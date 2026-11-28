@@ -209,8 +209,13 @@ export class RunWatcher {
   private samples = new Map<string, SampleState>();
   name: string | null = null;
 
-  constructor(dir: string) {
+  /** index：実験の番号（指定の順）。withSamples：牌譜を見張るか（今の実験＝最後に指定したものだけ） */
+  readonly index: number;
+  readonly withSamples: boolean;
+  constructor(dir: string, index = 0, withSamples = true) {
     this.dir = dir;
+    this.index = index;
+    this.withSamples = withSamples;
     this.stats = new JsonlTail(join(dir, "stats.jsonl"));
     this.evals = new JsonlTail(join(dir, "eval.jsonl"));
     this.rating = new JsonlTail(join(dir, "rating.jsonl"));
@@ -239,7 +244,7 @@ export class RunWatcher {
         map.set(s.update, s);
         fresh.push(s);
       }
-      if (reset || fresh.length > 0) out.push({ type, reset, rows: reset ? [...map.values()] : fresh } as unknown as ServerMessage);
+      if (reset || fresh.length > 0) out.push({ type, run: this.index, reset, rows: reset ? [...map.values()] : fresh } as unknown as ServerMessage);
     };
     series(this.stats, this.statsRows, slimStats, "stats");
     series(this.evals, this.evalRows, slimEval, "eval");
@@ -248,7 +253,7 @@ export class RunWatcher {
       const last = rows.length > 0 ? slimRating(rows[rows.length - 1]!) : null;
       if (reset) this.ratingLatest = null;
       if (last) this.ratingLatest = last;
-      if (reset || last) out.push({ type: "rating", latest: this.ratingLatest });
+      if (reset || last) out.push({ type: "rating", run: this.index, latest: this.ratingLatest });
     }
     {
       const { reset, rows } = this.curriculum.poll();
@@ -264,7 +269,7 @@ export class RunWatcher {
         if (row.reached === true && !reachedAt) reachedAt = { update, time: num(row.time) };
         this.curriculumLatest = { update, stage, target: str(row.target), reached: row.reached === true, reached_at: reachedAt };
       }
-      if (reset || r) out.push({ type: "curriculum", latest: this.curriculumLatest });
+      if (reset || r) out.push({ type: "curriculum", run: this.index, latest: this.curriculumLatest });
     }
     {
       const { reset, rows } = this.events.poll();
@@ -274,22 +279,22 @@ export class RunWatcher {
         return event ? [{ event, update: num(r.update), time: num(r.time) }] : [];
       });
       this.eventRows.push(...fresh);
-      if (reset || fresh.length > 0) out.push({ type: "events", reset, rows: reset ? this.eventRows : fresh });
+      if (reset || fresh.length > 0) out.push({ type: "events", run: this.index, reset, rows: reset ? this.eventRows : fresh });
     }
-    if (this.pollSamples()) out.push({ type: "samples", list: this.sampleList() });
+    if (this.withSamples && this.pollSamples()) out.push({ type: "samples", list: this.sampleList() });
     return out;
   }
 
   /** 接続したばかりの画面に送る、今の全部 */
-  snapshot(defaultMode: Mode): ServerMessage[] {
+  snapshot(): ServerMessage[] {
+    const i = this.index;
     return [
-      { type: "hello", name: this.name, defaultMode },
-      { type: "stats", reset: true, rows: [...this.statsRows.values()] },
-      { type: "eval", reset: true, rows: [...this.evalRows.values()] },
-      { type: "rating", latest: this.ratingLatest },
-      { type: "curriculum", latest: this.curriculumLatest },
-      { type: "samples", list: this.sampleList() },
-      { type: "events", reset: true, rows: this.eventRows },
+      { type: "stats", run: i, reset: true, rows: [...this.statsRows.values()] },
+      { type: "eval", run: i, reset: true, rows: [...this.evalRows.values()] },
+      { type: "rating", run: i, latest: this.ratingLatest },
+      { type: "curriculum", run: i, latest: this.curriculumLatest },
+      { type: "events", run: i, reset: true, rows: this.eventRows },
+      ...(this.withSamples ? [{ type: "samples", list: this.sampleList() } as ServerMessage] : []),
     ];
   }
 

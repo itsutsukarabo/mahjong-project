@@ -1,5 +1,5 @@
 {
-  "run": "C:/path/to/mahjong-project/runs/s1a-night1",
+  "run": ["C:/path/to/mahjong-project/runs/s1a-night1", "C:/path/to/mahjong-project/runs/s1b-xxx"],
   "port": 5180,
   "mode": "greedy",
   "poll": 1000

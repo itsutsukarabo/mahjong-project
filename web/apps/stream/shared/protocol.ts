@@ -80,13 +80,15 @@ export interface CurriculumState {
 }
 
 export type ServerMessage =
-  | { type: "hello"; name: string | null; defaultMode: Mode }
-  | { type: "stats"; reset: boolean; rows: StatsRow[] }
-  | { type: "eval"; reset: boolean; rows: EvalRow[] }
-  | { type: "rating"; latest: RatingSnapshot | null }
-  | { type: "curriculum"; latest: CurriculumState | null }
+  /** runs：指定した実験の名前（config.json の name）を指定の順に。最後が今の実験（牌譜はそこから） */
+  | { type: "hello"; runs: (string | null)[]; defaultMode: Mode }
+  // run：その実験の番号（runs の中の位置）
+  | { type: "stats"; run: number; reset: boolean; rows: StatsRow[] }
+  | { type: "eval"; run: number; reset: boolean; rows: EvalRow[] }
+  | { type: "rating"; run: number; latest: RatingSnapshot | null }
+  | { type: "curriculum"; run: number; latest: CurriculumState | null }
   | { type: "samples"; list: SampleEntry[] }
-  | { type: "events"; reset: boolean; rows: TrainingEvent[] };
+  | { type: "events"; run: number; reset: boolean; rows: TrainingEvent[] };
 
 /** 段の名前（"1a" → "①-a"） */
 export function stageLabel(stage: string | null | undefined): string {

@@ -1,8 +1,10 @@
 // 配信画面のサーバー（docs/spec/STREAM_UI.md §2）。学習の runs/<実験名>/ を読み取り専用で見張り、変わった分を
 // WebSocket で画面に送る。画面（dist/）と牌譜も配る。この PC の中（127.0.0.1）からだけ受け付ける。
 //
-//   node server/main.ts --run <runs/<実験名> のフォルダ> [--port 5180] [--mode greedy|sample] [--poll 1000]
-//   node server/main.ts --config <設定ファイル.json>   （{"run": "...", "port": 5180, "mode": "greedy", "poll": 1000}）
+//   node server/main.ts --run <runs/<実験名> のフォルダ> [--run <次の実験> ...] [--port 5180] [--mode greedy|sample] [--poll 1000]
+//   node server/main.ts --config <設定ファイル.json>   （{"run": ["...", "..."], "port": 5180, "mode": "greedy", "poll": 1000}。run は1つなら文字列でもよい）
+//
+// --run は段の順に何度でも書ける（段を切り替えると新しい実験になるので、つなげて見せる）。最後が今の実験で、牌譜はそこから流す。
 //
 // 学習のフォルダの場所に既定値はない（指定がなければ止まる）。ファイルには書き込まない。
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -14,7 +16,7 @@ import type { Mode } from "../shared/protocol.ts";
 import { RunWatcher } from "./watch.ts";
 
 interface Options {
-  run: string;
+  runs: string[];
   port: number;
   mode: Mode;
   poll: number;
@@ -28,13 +30,15 @@ function usage(msg: string): never {
 
 function parseArgs(argv: string[]): Options {
   const a = new Map<string, string>();
+  const runArgs: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i]!;
     if (k === "--") continue;
     if (!k.startsWith("--")) usage(`unknown argument: ${k}`);
     const v = argv[i + 1];
     if (v === undefined || v.startsWith("--")) usage(`missing value for ${k}`);
-    a.set(k.slice(2), v);
+    if (k === "--run") runArgs.push(v);
+    else a.set(k.slice(2), v);
     i++;
   }
   let cfg: Record<string, unknown> = {};
@@ -47,11 +51,14 @@ function parseArgs(argv: string[]): Options {
     }
   }
   const pick = (k: string) => a.get(k) ?? (cfg[k] === undefined ? undefined : String(cfg[k]));
-  const run = pick("run");
-  if (!run) usage("the training run folder (--run or \"run\" in the config file) is required");
-  // 設定ファイルの中の相対パスは、設定ファイルの場所から
-  const runDir = resolve(cfgPath && !a.has("run") ? dirname(resolve(cfgPath)) : process.cwd(), run);
-  if (!existsSync(runDir) || !statSync(runDir).isDirectory()) usage(`not a folder: ${runDir}`);
+  // 実験のフォルダ：引数の --run（書いた順）、なければ設定ファイルの run（文字列か配列）。設定ファイルの中の相対パスは設定ファイルの場所から
+  const cfgRun = cfg.run;
+  const fromCfg = typeof cfgRun === "string" ? [cfgRun] : Array.isArray(cfgRun) ? cfgRun.filter((x): x is string => typeof x === "string") : [];
+  const base = runArgs.length > 0 || !cfgPath ? process.cwd() : dirname(resolve(cfgPath));
+  const runs = (runArgs.length > 0 ? runArgs : fromCfg).map((r) => resolve(base, r));
+  if (runs.length === 0) usage("the training run folder (--run or \"run\" in the config file) is required");
+  for (const r of runs) if (!existsSync(r) || !statSync(r).isDirectory()) usage(`not a folder: ${r}`);
+  if (new Set(runs).size !== runs.length) usage("the same run folder is given twice");
   const mode = pick("mode") ?? "greedy";
   if (mode !== "greedy" && mode !== "sample") usage(`--mode must be greedy or sample (got ${mode})`);
   const port = Number(pick("port") ?? 5180);
@@ -59,7 +66,7 @@ function parseArgs(argv: string[]): Options {
   if (!Number.isInteger(port) || port <= 0 || port > 65535) usage(`bad port: ${port}`);
   if (!(poll >= 100)) usage(`bad poll interval (ms, >= 100): ${poll}`);
   const here = dirname(fileURLToPath(import.meta.url));
-  return { run: runDir, port, mode, poll, dist: resolve(pick("dist") ?? join(here, "..", "dist")) };
+  return { runs, port, mode, poll, dist: resolve(pick("dist") ?? join(here, "..", "dist")) };
 }
 
 const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
@@ -86,7 +93,10 @@ function allowed(req: IncomingMessage, port: number): boolean {
 function main(): void {
   const opt = parseArgs(process.argv.slice(2));
   if (!existsSync(join(opt.dist, "index.html"))) usage(`the page is not built (${opt.dist}): run "pnpm --filter @mj/stream build"`);
-  const watcher = new RunWatcher(opt.run);
+  // 実験ごとに見張る。牌譜は今の実験（最後）からだけ
+  const watchers = opt.runs.map((r, i) => new RunWatcher(r, i, i === opt.runs.length - 1));
+  const watcher = watchers[watchers.length - 1]!;
+  const hello = () => ({ type: "hello", runs: watchers.map((w) => w.name), defaultMode: opt.mode });
   const clients = new Set<WebSocket>();
   const send = (ws: WebSocket, msg: unknown) => ws.send(JSON.stringify(msg));
 
@@ -129,18 +139,20 @@ function main(): void {
     }
     wss.handleUpgrade(req, socket, head, (ws) => {
       clients.add(ws);
-      for (const m of watcher.snapshot(opt.mode)) send(ws, m);
+      send(ws, hello());
+      for (const w of watchers) for (const m of w.snapshot()) send(ws, m);
       ws.on("close", () => clients.delete(ws));
     });
   });
 
-  let lastName: string | null = null;
+  let lastNames = "";
   const tick = () => {
     try {
-      const msgs = watcher.poll();
-      if (watcher.name !== lastName) {
-        lastName = watcher.name;
-        msgs.unshift({ type: "hello", name: watcher.name, defaultMode: opt.mode });
+      const msgs: unknown[] = watchers.flatMap((w) => w.poll());
+      const names = JSON.stringify(watchers.map((w) => w.name));
+      if (names !== lastNames) {
+        lastNames = names;
+        msgs.unshift(hello());
       }
       for (const ws of clients) for (const m of msgs) send(ws, m);
     } catch (e) {
@@ -150,7 +162,7 @@ function main(): void {
   tick();
   setInterval(tick, opt.poll);
   server.listen(opt.port, "127.0.0.1", () => {
-    console.log(`stream: http://127.0.0.1:${opt.port}/  (mode ${opt.mode}, poll ${opt.poll} ms)`);
+    console.log(`stream: http://127.0.0.1:${opt.port}/  (runs ${opt.runs.length}, mode ${opt.mode}, poll ${opt.poll} ms)`);
   });
 }
 
