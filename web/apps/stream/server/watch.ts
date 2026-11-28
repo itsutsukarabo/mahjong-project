@@ -1,0 +1,354 @@
+// 学習の runs/<実験名>/ を読み取り専用で見張る（docs/spec/STREAM_UI.md §2）。ファイルには書き込まない。
+// fs.watch は Windows で追記を取りこぼすことがあるので、一定の間隔でファイルの大きさを見て、増えた分だけ読む。
+import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
+import type { EvalRow, EvalVs, Mode, PlayRates, RatingSnapshot, SampleEntry, ServerMessage, StatsRow } from "../shared/protocol.ts";
+
+type Json = Record<string, unknown>;
+
+/**
+ * JSONL の末尾を追う。読んだ位置を覚えて、増えた分だけ読む。最後の改行より後ろ（学習が書きかけの行）は次まで待つ。
+ * 途中で切れた行・壊れた行は読み飛ばして数える。ファイルが前より小さくなったら（再開で切り詰めた）最初から読み直す
+ */
+export class JsonlTail {
+  private offset = 0;
+  private rest: Buffer = Buffer.alloc(0);
+  /** 読んだ位置の直前の数バイト（書き直しを見分ける） */
+  private sig: Buffer = Buffer.alloc(0);
+  /** 読み飛ばした行の数（壊れた行） */
+  skipped = 0;
+  readonly path: string;
+  constructor(path: string) {
+    this.path = path;
+  }
+
+  /** 増えた行を返す。reset は最初から読み直したとき */
+  poll(): { reset: boolean; rows: Json[] } {
+    let size: number;
+    try {
+      size = statSync(this.path).size;
+    } catch {
+      const reset = this.offset > 0;
+      this.offset = 0;
+      this.rest = Buffer.alloc(0);
+      this.sig = Buffer.alloc(0);
+      return { reset, rows: [] };
+    }
+    let reset = false;
+    // 前に読んだ最後の数バイトが変わっていたら、ファイルが書き直された（追記ではない）とみなして最初から読む
+    if (size >= this.offset && this.sig.length > 0) {
+      const now = Buffer.alloc(this.sig.length);
+      const fd = openSync(this.path, "r");
+      try {
+        readSync(fd, now, 0, now.length, this.offset - this.sig.length);
+      } finally {
+        closeSync(fd);
+      }
+      if (!now.equals(this.sig)) this.offset = size + 1;
+    }
+    if (size < this.offset) {
+      reset = true;
+      this.offset = 0;
+      this.rest = Buffer.alloc(0);
+      this.sig = Buffer.alloc(0);
+    }
+    if (size === this.offset) return { reset, rows: [] };
+    const buf = Buffer.alloc(size - this.offset);
+    const fd = openSync(this.path, "r");
+    let got = 0;
+    try {
+      got = readSync(fd, buf, 0, buf.length, this.offset);
+    } finally {
+      closeSync(fd);
+    }
+    this.offset += got;
+    // 直前の 32 バイトを覚える（短い読みでも前の分とつないで）
+    const joined = Buffer.concat([this.sig, buf.subarray(0, got)]);
+    this.sig = Buffer.from(joined.subarray(Math.max(0, joined.length - 32)));
+    const data = Buffer.concat([this.rest, buf.subarray(0, got)]);
+    const last = data.lastIndexOf(0x0a);
+    if (last < 0) {
+      this.rest = data;
+      return { reset, rows: [] };
+    }
+    this.rest = Buffer.from(data.subarray(last + 1));
+    const rows: Json[] = [];
+    for (const line of data.subarray(0, last).toString("utf8").split("\n")) {
+      const t = line.trim();
+      if (!t) continue;
+      try {
+        const v = JSON.parse(t) as unknown;
+        if (v && typeof v === "object" && !Array.isArray(v)) rows.push(v as Json);
+        else this.skipped++;
+      } catch {
+        this.skipped++;
+      }
+    }
+    return { reset, rows };
+  }
+
+  /** 書きかけの行が残っているか */
+  get pending(): boolean {
+    return this.rest.length > 0;
+  }
+}
+
+const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+const obj = (v: unknown): Json => (v && typeof v === "object" && !Array.isArray(v) ? (v as Json) : {});
+const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
+
+function rates(p: Json): PlayRates {
+  return {
+    hora_rate: num(p.hora_rate),
+    deal_in_rate: num(p.deal_in_rate),
+    riichi_rate: num(p.riichi_rate),
+    call_rate: num(p.call_rate),
+    avg_hora_points: num(p.avg_hora_points),
+  };
+}
+
+export function slimStats(r: Json): StatsRow | null {
+  const update = num(r.update);
+  if (update === null) return null;
+  return {
+    update,
+    time: num(r.time),
+    elapsed: num(r.elapsed),
+    stage: str(r.stage),
+    kyokus: num(obj(r.totals).kyokus),
+    kyokus_per_s: num(obj(r.throughput).kyokus_per_s),
+    play: rates(obj(obj(r.play).latest)),
+  };
+}
+
+/** 評価の1つの相手の結果（metrics の a・b と counts から平均打点） */
+function slimVs(res: Json): EvalVs {
+  const m = obj(res.metrics);
+  const counts = obj(res.counts);
+  const side = (k: "a" | "b") => {
+    const g = (name: string) => num(obj(m[name])[k]);
+    const c = obj(counts[k]);
+    const hora = num(c.hora);
+    const pts = num(c.hora_points);
+    return {
+      hora_rate: g("hora_rate"),
+      deal_in_rate: g("deal_in_rate"),
+      riichi_rate: g("riichi_rate"),
+      call_rate: g("call_rate"),
+      avg_hora_points: hora && pts !== null ? pts / hora : null,
+      avg_rank: g("avg_rank"),
+    };
+  };
+  const diff: EvalVs["diff"] = {};
+  for (const [k, v] of Object.entries(m)) {
+    const d = num(obj(v).diff);
+    const ci = obj(v).ci95;
+    if (d === null) continue;
+    diff[k] = { diff: d, ci95: Array.isArray(ci) && ci.length === 2 && ci.every((x) => typeof x === "number") ? [ci[0] as number, ci[1] as number] : null };
+  }
+  return { a: side("a"), b: side("b"), diff };
+}
+
+function slimResults(results: Json, best: string | null): { rulebot?: EvalVs; best?: EvalVs } {
+  const out: { rulebot?: EvalVs; best?: EvalVs } = {};
+  if (results.rulebot) out.rulebot = slimVs(obj(results.rulebot));
+  if (best && results[best]) out.best = slimVs(obj(results[best]));
+  return out;
+}
+
+export function slimEval(r: Json): EvalRow | null {
+  const update = num(r.update);
+  const candidate = str(r.candidate);
+  if (update === null || !candidate) return null;
+  const mode = str(r.mode) ?? "sample";
+  const best = str(r.best_before);
+  const by_mode: EvalRow["by_mode"] = { [mode]: slimResults(obj(r.results), best) };
+  for (const [k, v] of Object.entries(obj(r.results_by_mode))) by_mode[k] = slimResults(obj(v), best);
+  return { update, time: num(r.time), candidate, mode, best_before: best, became_best: typeof r.became_best === "boolean" ? r.became_best : null, by_mode };
+}
+
+export function slimRating(r: Json): RatingSnapshot | null {
+  const update = num(r.update);
+  if (update === null) return null;
+  const mode = str(r.mode) ?? "sample";
+  const pick = (v: unknown) => Object.fromEntries(Object.entries(obj(v)).filter((e): e is [string, number] => num(e[1]) !== null));
+  const by_mode: Record<string, Record<string, number>> = {};
+  for (const [k, v] of Object.entries(obj(r.by_mode))) by_mode[k] = pick(v);
+  if (!by_mode[mode]) by_mode[mode] = pick(r.ratings);
+  return { update, time: num(r.time), mode, by_mode };
+}
+
+const SAMPLE_DIR = /^u(\d+)$/;
+const SAMPLE_FILE = /^([A-Za-z0-9._-]+)\.(sample|greedy)\.mjlog\.jsonl$/;
+
+interface SampleState {
+  entry: SampleEntry;
+  logPath: string;
+  annotPath: string;
+  logSize: number;
+  annotSize: number;
+  ready: boolean;
+}
+
+/**
+ * runs/<実験名>/ を見張る。変わったものだけを ServerMessage にして send に渡す。
+ * 牌譜は「最後の行が game_end」「注釈がある」「注釈の大きさが前の見回りから変わっていない」で書き終わったとみなす
+ */
+export class RunWatcher {
+  readonly dir: string;
+  private stats: JsonlTail;
+  private evals: JsonlTail;
+  private rating: JsonlTail;
+  private curriculum: JsonlTail;
+  private statsRows = new Map<number, StatsRow>();
+  private evalRows = new Map<number, EvalRow>();
+  private ratingLatest: RatingSnapshot | null = null;
+  private curriculumLatest: Extract<ServerMessage, { type: "curriculum" }>["latest"] = null;
+  private samples = new Map<string, SampleState>();
+  name: string | null = null;
+
+  constructor(dir: string) {
+    this.dir = dir;
+    this.stats = new JsonlTail(join(dir, "stats.jsonl"));
+    this.evals = new JsonlTail(join(dir, "eval.jsonl"));
+    this.rating = new JsonlTail(join(dir, "rating.jsonl"));
+    this.curriculum = new JsonlTail(join(dir, "curriculum.jsonl"));
+  }
+
+  /** 1回見回る。変わった分のメッセージを返す */
+  poll(): ServerMessage[] {
+    const out: ServerMessage[] = [];
+    if (this.name === null) {
+      try {
+        this.name = str(obj(JSON.parse(readFileSync(join(this.dir, "config.json"), "utf8"))).name);
+      } catch {
+        // まだない・書きかけ：次の見回りで読む
+      }
+    }
+    const series = <T extends { update: number }>(tail: JsonlTail, map: Map<number, T>, slim: (r: Json) => T | null, type: "stats" | "eval") => {
+      const { reset, rows } = tail.poll();
+      if (reset) map.clear();
+      const fresh: T[] = [];
+      for (const r of rows) {
+        const s = slim(r);
+        if (!s) continue;
+        // 再開で切り詰めて書き直した行（同じ更新の番号）は新しい方で置き換える
+        map.set(s.update, s);
+        fresh.push(s);
+      }
+      if (reset || fresh.length > 0) out.push({ type, reset, rows: reset ? [...map.values()] : fresh } as unknown as ServerMessage);
+    };
+    series(this.stats, this.statsRows, slimStats, "stats");
+    series(this.evals, this.evalRows, slimEval, "eval");
+    {
+      const { reset, rows } = this.rating.poll();
+      const last = rows.length > 0 ? slimRating(rows[rows.length - 1]!) : null;
+      if (reset) this.ratingLatest = null;
+      if (last) this.ratingLatest = last;
+      if (reset || last) out.push({ type: "rating", latest: this.ratingLatest });
+    }
+    {
+      const { reset, rows } = this.curriculum.poll();
+      const r = rows.length > 0 ? rows[rows.length - 1]! : null;
+      if (reset) this.curriculumLatest = null;
+      if (r && num(r.update) !== null) this.curriculumLatest = { update: num(r.update)!, stage: str(r.stage), target: str(r.target), reached: r.reached === true };
+      if (reset || r) out.push({ type: "curriculum", latest: this.curriculumLatest });
+    }
+    if (this.pollSamples()) out.push({ type: "samples", list: this.sampleList() });
+    return out;
+  }
+
+  /** 接続したばかりの画面に送る、今の全部 */
+  snapshot(defaultMode: Mode): ServerMessage[] {
+    return [
+      { type: "hello", name: this.name, defaultMode },
+      { type: "stats", reset: true, rows: [...this.statsRows.values()] },
+      { type: "eval", reset: true, rows: [...this.evalRows.values()] },
+      { type: "rating", latest: this.ratingLatest },
+      { type: "curriculum", latest: this.curriculumLatest },
+      { type: "samples", list: this.sampleList() },
+    ];
+  }
+
+  sampleList(): SampleEntry[] {
+    return [...this.samples.values()].filter((s) => s.ready).map((s) => s.entry).sort((a, b) => b.update - a.update || a.game.localeCompare(b.game));
+  }
+
+  /** 牌譜の中身（id は sampleList にあるものだけ。それ以外は null） */
+  readSample(id: string, kind: "log" | "annot"): string | null {
+    const s = this.samples.get(id);
+    if (!s || !s.ready) return null;
+    try {
+      return readFileSync(kind === "log" ? s.logPath : s.annotPath, "utf8");
+    } catch {
+      return null;
+    }
+  }
+
+  private pollSamples(): boolean {
+    const root = join(this.dir, "samples");
+    if (!existsSync(root)) return false;
+    let changed = false;
+    let dirs: string[] = [];
+    try {
+      dirs = readdirSync(root).filter((d) => SAMPLE_DIR.test(d));
+    } catch {
+      return false;
+    }
+    for (const d of dirs) {
+      const update = Number(SAMPLE_DIR.exec(d)![1]);
+      let files: string[] = [];
+      try {
+        files = readdirSync(join(root, d));
+      } catch {
+        continue;
+      }
+      for (const f of files) {
+        const m = SAMPLE_FILE.exec(f);
+        if (!m) continue;
+        const id = `${d}/${m[1]}.${m[2]}`;
+        let s = this.samples.get(id);
+        if (s?.ready) continue;
+        const logPath = join(root, d, f);
+        const annotPath = join(root, d, `${m[1]}.${m[2]}.annot.jsonl`);
+        if (!s) {
+          s = { entry: { id, update, mode: m[2] as Mode, game: m[1]!, time: 0 }, logPath, annotPath, logSize: -1, annotSize: -1, ready: false };
+          this.samples.set(id, s);
+        }
+        let logSize: number;
+        let annotSize: number;
+        let mtime: number;
+        try {
+          const st = statSync(logPath);
+          logSize = st.size;
+          mtime = st.mtimeMs;
+          annotSize = statSync(annotPath).size;
+        } catch {
+          continue;
+        }
+        const stable = logSize === s.logSize && annotSize === s.annotSize;
+        s.logSize = logSize;
+        s.annotSize = annotSize;
+        if (!stable || logSize === 0 || annotSize === 0) continue;
+        if (!endsWithGameEnd(logPath)) continue;
+        s.entry.time = mtime / 1000;
+        s.ready = true;
+        changed = true;
+      }
+    }
+    return changed;
+  }
+}
+
+/** 牌譜の最後の行が game_end で、改行で終わっている（書き終わった）か */
+function endsWithGameEnd(path: string): boolean {
+  try {
+    const text = readFileSync(path, "utf8");
+    if (!text.endsWith("\n")) return false;
+    const lines = text.trimEnd().split("\n");
+    const last = JSON.parse(lines[lines.length - 1]!) as Json;
+    return last.type === "game_end";
+  } catch {
+    return false;
+  }
+}

@@ -1,0 +1,81 @@
+// 配信画面のサーバー（server/）と画面（src/）の間で WebSocket で送る内容（docs/spec/STREAM_UI.md §3）。
+// 学習のファイルの欄を、画面に要るものだけに絞って送る。PC のパス・ユーザー名は送らない（実験の名前は config.json の name だけ）。
+
+export type Mode = "sample" | "greedy";
+
+/** 打ち方の統計（stats.jsonl の play.latest、評価の metrics の a・b と同じ名前にそろえる） */
+export interface PlayRates {
+  hora_rate: number | null;
+  deal_in_rate: number | null;
+  riichi_rate: number | null;
+  call_rate: number | null;
+  avg_hora_points: number | null;
+}
+
+/** stats.jsonl の1行（1更新）から */
+export interface StatsRow {
+  update: number;
+  time: number | null;
+  elapsed: number | null;
+  stage: string | null;
+  kyokus: number | null;
+  kyokus_per_s: number | null;
+  play: PlayRates;
+}
+
+/** 評価の1つの相手との結果（a = 候補、b = 相手） */
+export interface EvalVs {
+  a: PlayRates & { avg_rank: number | null };
+  b: PlayRates & { avg_rank: number | null };
+  /** 主な差と 95% の区間（a − b） */
+  diff: Record<string, { diff: number; ci95: [number, number] | null }>;
+}
+
+/** eval.jsonl の1行から */
+export interface EvalRow {
+  update: number;
+  time: number | null;
+  candidate: string;
+  /** 最良のモデルの更新に使った選び方（eval.rating_mode） */
+  mode: Mode | string;
+  best_before: string | null;
+  became_best: boolean | null;
+  /** 選び方 → 相手（"rulebot"・"best"） → 結果 */
+  by_mode: Record<string, { rulebot?: EvalVs; best?: EvalVs }>;
+}
+
+/** rating.jsonl の最後の行（全打ち手の今のレーティング。選び方ごと） */
+export interface RatingSnapshot {
+  update: number;
+  time: number | null;
+  mode: string;
+  /** 選び方 → 打ち手（u0001725・rulebot など） → レーティング */
+  by_mode: Record<string, Record<string, number>>;
+}
+
+/** 再生できる牌譜（samples/u<更新>/<名前>.<選び方>.mjlog.jsonl と注釈がそろい、書き終わったもの） */
+export interface SampleEntry {
+  /** サーバーに牌譜を頼むときの名前（"u0001700/mjpy-777-68.sample"） */
+  id: string;
+  update: number;
+  mode: Mode;
+  game: string;
+  time: number;
+}
+
+export type ServerMessage =
+  | { type: "hello"; name: string | null; defaultMode: Mode }
+  | { type: "stats"; reset: boolean; rows: StatsRow[] }
+  | { type: "eval"; reset: boolean; rows: EvalRow[] }
+  | { type: "rating"; latest: RatingSnapshot | null }
+  | { type: "curriculum"; latest: { update: number; stage: string | null; target: string | null; reached: boolean } | null }
+  | { type: "samples"; list: SampleEntry[] };
+
+/** 段の名前（"1a" → "①-a"） */
+export function stageLabel(stage: string | null | undefined): string {
+  if (!stage) return "—";
+  const m = /^(\d)([a-z]?)$/.exec(stage);
+  if (!m) return stage;
+  const circled = "⓪①②③④⑤⑥⑦⑧⑨"[Number(m[1])] ?? m[1];
+  return m[2] ? `${circled}-${m[2]}` : circled!;
+}

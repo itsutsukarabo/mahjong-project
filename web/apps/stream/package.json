@@ -1,0 +1,30 @@
+{
+  "name": "@mj/stream",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "配信画面（OBS のブラウザソース用）：学習の runs/<実験名>/ を読み取り専用で監視し、最新の自己対戦の牌譜と学習の統計を出す",
+  "scripts": {
+    "build": "vite build",
+    "start": "vite build && node server/main.ts",
+    "serve": "node server/main.ts",
+    "typecheck": "tsc -p .",
+    "test": "vitest run",
+    "e2e": "playwright test"
+  },
+  "dependencies": {
+    "@mj/engine": "workspace:*",
+    "@mj/log-types": "workspace:*",
+    "@mj/render-2d": "workspace:*",
+    "@mj/table-model": "workspace:*",
+    "ws": "8.18.3"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "@types/node": "24.19.4",
+    "@types/ws": "8.18.1",
+    "typescript": "5.9.3",
+    "vite": "7.3.8",
+    "vitest": "3.2.7"
+  }
+}

@@ -1,0 +1,98 @@
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { JsonlTail, RunWatcher, slimEval, slimStats } from "../server/watch";
+
+let dir = "";
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "mj-stream-"));
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+describe("JsonlTail", () => {
+  it("waits for a line cut in the middle and skips broken lines without throwing", () => {
+    const p = join(dir, "a.jsonl");
+    writeFileSync(p, '{"update": 1}\n{"update": 2, "x":');
+    const t = new JsonlTail(p);
+    expect(t.poll().rows).toEqual([{ update: 1 }]);
+    expect(t.pending).toBe(true);
+    appendFileSync(p, ' 3}\nnot json\n[1,2]\n{"update": 3}\n');
+    expect(t.poll().rows).toEqual([{ update: 2, x: 3 }, { update: 3 }]);
+    expect(t.skipped).toBe(2);
+    expect(t.poll().rows).toEqual([]);
+  });
+
+  it("keeps a multi-byte character split across two reads", () => {
+    const p = join(dir, "b.jsonl");
+    const bytes = Buffer.from('{"stage": "段"}\n', "utf8");
+    writeFileSync(p, bytes.subarray(0, 12));
+    const t = new JsonlTail(p);
+    expect(t.poll().rows).toEqual([]);
+    appendFileSync(p, bytes.subarray(12));
+    expect(t.poll().rows).toEqual([{ stage: "段" }]);
+  });
+
+  it("reads again from the start when the file shrinks (resume truncated it)", () => {
+    const p = join(dir, "c.jsonl");
+    writeFileSync(p, '{"update": 1}\n{"update": 2}\n{"update": 3}\n');
+    const t = new JsonlTail(p);
+    t.poll();
+    writeFileSync(p, '{"update": 1}\n');
+    expect(t.poll()).toEqual({ reset: true, rows: [{ update: 1 }] });
+  });
+
+  it("reads again from the start when the file is rewritten larger (not appended)", () => {
+    const p = join(dir, "d.jsonl");
+    writeFileSync(p, '{"update": 1}\n{"update": 2, "ti');
+    const t = new JsonlTail(p);
+    expect(t.poll().rows).toEqual([{ update: 1 }]);
+    writeFileSync(p, '{"update": 10}\n{"update": 20}\n{"update": 30}\n');
+    expect(t.poll()).toEqual({ reset: true, rows: [{ update: 10 }, { update: 20 }, { update: 30 }] });
+  });
+
+  it("is quiet while the file does not exist", () => {
+    const t = new JsonlTail(join(dir, "none.jsonl"));
+    expect(t.poll()).toEqual({ reset: false, rows: [] });
+  });
+});
+
+describe("slimming", () => {
+  it("keeps only the numbers the screen needs", () => {
+    const s = slimStats({ update: 5, elapsed: 60, stage: "1a", totals: { kyokus: 10 }, throughput: { kyokus_per_s: 2.5 }, play: { latest: { hora_rate: 0.2 } }, train: { loss: 1 } });
+    expect(s).toEqual({ update: 5, time: null, elapsed: 60, stage: "1a", kyokus: 10, kyokus_per_s: 2.5, play: { hora_rate: 0.2, deal_in_rate: null, riichi_rate: null, call_rate: null, avg_hora_points: null } });
+    expect(slimStats({ nothing: true })).toBeNull();
+  });
+  it("reads eval results per mode with RuleBot and the best model", () => {
+    const vs = (a: number, b: number) => ({ metrics: { hora_rate: { a, b, diff: a - b, ci95: [0, 0.1] } }, counts: { a: { hora: 2, hora_points: 16000 }, b: { hora: 1, hora_points: 8000 } } });
+    const e = slimEval({ update: 25, candidate: "u0000025", mode: "sample", best_before: "u0000000", became_best: true, results: { rulebot: vs(0.2, 0.4), u0000000: vs(0.2, 0.1) }, results_by_mode: { greedy: { rulebot: vs(0.25, 0.4) } } })!;
+    expect(e.by_mode.sample?.rulebot?.a.hora_rate).toBe(0.2);
+    expect(e.by_mode.sample?.rulebot?.a.avg_hora_points).toBe(8000);
+    expect(e.by_mode.sample?.best?.diff.hora_rate?.ci95).toEqual([0, 0.1]);
+    expect(e.by_mode.greedy?.rulebot?.a.hora_rate).toBe(0.25);
+  });
+});
+
+describe("RunWatcher samples", () => {
+  const log = (end: boolean) => `{"type":"game_start"}\n${end ? '{"type":"game_end"}\n' : ""}`;
+  it("lists a log only after it ends with game_end, has annotations and stopped growing", () => {
+    const d = join(dir, "samples", "u0000050");
+    mkdirSync(d, { recursive: true });
+    const w = new RunWatcher(dir);
+    writeFileSync(join(d, "g-1.greedy.mjlog.jsonl"), log(false));
+    w.poll();
+    w.poll();
+    expect(w.sampleList()).toEqual([]);
+    appendFileSync(join(d, "g-1.greedy.mjlog.jsonl"), '{"type":"game_end"}\n');
+    w.poll();
+    expect(w.sampleList()).toEqual([]); // 注釈がまだない
+    writeFileSync(join(d, "g-1.greedy.annot.jsonl"), '{"a":1}\n');
+    w.poll(); // 大きさを覚える
+    expect(w.sampleList()).toEqual([]);
+    const msgs = w.poll(); // 変わっていない → 書き終わった
+    expect(msgs.some((m) => m.type === "samples")).toBe(true);
+    expect(w.sampleList().map((s) => [s.id, s.update, s.mode])).toEqual([["u0000050/g-1.greedy", 50, "greedy"]]);
+    expect(w.readSample("u0000050/g-1.greedy", "log")).toContain("game_end");
+    expect(w.readSample("../config", "log")).toBeNull();
+  });
+});

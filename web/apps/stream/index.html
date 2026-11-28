@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>麻雀 AI 学習の配信画面</title>
+    <style>
+      /* 1920×1080 の横画面に固定（OBS のブラウザソース）。文字は画面の高さに合わせる（1080 で約 23px、720 で約 16px） */
+      html { font-size: calc(100vh / 46); }
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #0f1419; color: #f0efec; font-family: "Noto Sans JP", "Yu Gothic UI", "Meiryo", system-ui, sans-serif; }
+      body[data-bg="transparent"], body[data-bg="transparent"] html { background: transparent; }
+      #stage { display: grid; grid-template-columns: 1fr 31.25vw; width: 100vw; height: 100vh; }
+      #table { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+      #table { padding: 1.2vh 1vw; box-sizing: border-box; }
+      #table .stage { justify-content: center; }
+      /* 卓の中の文字を配信で読める大きさに（zoom は transform と違い、拡大した大きさで描き直すのでにじまない） */
+      #table .result { zoom: 1.3; }
+      #table .result-close { display: none; } /* 配信では押さない（自動で閉じる） */
+      /* ドラ表示は左下（盤が横幅いっぱいになると左上は左の席の手牌と重なる）。カンで増えたら上へ折り返す */
+      #table .dora-corner { top: auto; bottom: 8px; max-width: 14%; }
+      #table .dora-corner .dora-tiles { flex-wrap: wrap-reverse; }
+      #table .plate { font-size: 17px; }
+      #table .plate-rank, #table .plate-riichi, #table .plate-arrow, #table .plate-oya::after { font-size: 13px; }
+      #table .ai-list { zoom: 1.4; }
+      #table .band-p { font-size: 15px; font-weight: 700; }
+      #panel { display: flex; flex-direction: column; gap: 0.45rem; padding: 0.6rem 0.8rem; box-sizing: border-box; background: #1a1a19; border-left: 2px solid #2c2c29; min-height: 0; overflow: hidden; }
+      body[data-bg="transparent"] #panel { background: rgba(26, 26, 25, 0.86); border-left-color: transparent; }
+      #head { display: flex; align-items: baseline; gap: 0.6rem; }
+      #head h1 { font-size: 1.15rem; margin: 0; font-weight: 800; letter-spacing: 0.02em; }
+      #stageBadge { font-size: 1.05rem; font-weight: 800; padding: 0.05rem 0.5rem; border-radius: 0.35rem; background: #2d4a6e; }
+      #runName { font-size: 0.75rem; color: #c3c2b7; margin-left: auto; }
+      #status { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.3rem; }
+      .stat { background: #232321; border-radius: 0.35rem; padding: 0.2rem 0.45rem; }
+      .stat .k { font-size: 0.62rem; color: #c3c2b7; display: block; }
+      .stat .v { font-size: 1.05rem; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+      .stat .v small { font-size: 0.62rem; font-weight: 400; color: #c3c2b7; margin-left: 0.25rem; }
+      #legend { font-size: 0.6rem; color: #c3c2b7; display: flex; gap: 0.8rem; flex-wrap: wrap; }
+      #legend i { display: inline-block; width: 1.2rem; height: 0; border-top: 3px solid #3987e5; vertical-align: middle; margin-right: 0.25rem; }
+      #legend i.dot { width: 0.5rem; height: 0.5rem; border: none; border-radius: 50%; background: #3987e5; }
+      #legend i.base { border-top: 2px dashed #8f8e88; }
+      #charts { display: grid; grid-template-columns: 1fr 1fr; gap: 0.3rem 0.6rem; }
+      .chart { min-width: 0; }
+      .chart .title { font-size: 0.66rem; color: #c3c2b7; display: flex; justify-content: space-between; }
+      .chart .title b { color: #f0efec; font-size: 0.8rem; font-variant-numeric: tabular-nums; }
+      .chart .plot { height: 8.5vh; }
+      #ratingBox .plot { height: 12vh; }
+      .chart.wide { grid-column: 1 / -1; }
+      #eval { background: #232321; border-radius: 0.35rem; padding: 0.3rem 0.5rem; font-size: 0.68rem; }
+      #eval .ehead { display: flex; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.15rem; }
+      #eval .ehead b { font-size: 0.78rem; }
+      #eval table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+      #eval th { color: #c3c2b7; font-weight: 400; text-align: right; padding: 0 0.3rem; }
+      #eval th:first-child, #eval td:first-child { text-align: left; }
+      #eval td { text-align: right; padding: 0 0.3rem; font-size: 0.78rem; }
+      #eval .best { margin-top: 0.15rem; color: #c3c2b7; }
+      #eval .best b { color: #f0efec; }
+      #now { font-size: 0.66rem; color: #c3c2b7; margin-top: auto; }
+      #now b { color: #f0efec; }
+      #error { font-size: 0.6rem; color: #e66767; }
+      #empty { position: absolute; inset: 0; display: grid; place-items: center; font-size: 1.2rem; color: #c3c2b7; }
+    </style>
+  </head>
+  <body>
+    <div id="stage">
+      <div id="table"><div id="empty">牌譜を待っています</div></div>
+      <aside id="panel">
+        <div id="head"><h1>麻雀 AI 学習中</h1><span id="stageBadge">—</span><span id="runName"></span></div>
+        <div id="status">
+          <div class="stat"><span class="k">更新の回数</span><span class="v" id="sUpdate">—</span></div>
+          <div class="stat"><span class="k">局/秒</span><span class="v" id="sKps">—</span></div>
+          <div class="stat"><span class="k">経過時間</span><span class="v" id="sElapsed">—</span></div>
+          <div class="stat"><span class="k">学習した局</span><span class="v" id="sKyokus">—</span></div>
+          <div class="stat"><span class="k">最新の評価</span><span class="v" id="sEvalTime">—</span></div>
+          <div class="stat"><span class="k">次の段へ</span><span class="v" id="sCurriculum">—</span></div>
+        </div>
+        <div id="legend"><span><i></i>学習の対局（自己対戦）</span><span><i class="dot"></i>評価での AI（対 RuleBot）</span><span><i class="base"></i>評価での RuleBot</span></div>
+        <div id="charts"></div>
+        <div id="eval"></div>
+        <div id="now"></div>
+        <div id="error"></div>
+      </aside>
+    </div>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

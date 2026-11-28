@@ -1,0 +1,5 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": { "types": ["vite/client", "node"], "allowImportingTsExtensions": true },
+  "include": ["src", "server", "shared", "tests", "vite.config.ts", "vitest.config.ts", "playwright.config.ts", "playwright.project.ts"]
+}
