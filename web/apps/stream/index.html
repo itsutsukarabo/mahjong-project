@@ -7,64 +7,112 @@
     <style>
       /* 1920×1080 の横画面に固定（OBS のブラウザソース）。文字は画面の高さに合わせる（1080 で約 23px、720 で約 16px） */
       html { font-size: calc(100vh / 46); }
-      html, body { margin: 0; height: 100%; overflow: hidden; background: #0f1419; color: #f0efec; font-family: "Noto Sans JP", "Yu Gothic UI", "Meiryo", system-ui, sans-serif; }
-      body[data-bg="transparent"], body[data-bg="transparent"] html { background: transparent; }
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #0f1419; color: #f0efec; font-family: "Noto Sans JP", "Noto Sans CJK JP", "Yu Gothic UI", "Meiryo", system-ui, sans-serif; }
       #stage { display: grid; grid-template-columns: 1fr 31.25vw; width: 100vw; height: 100vh; }
-      #table { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
-      #table { padding: 1.2vh 1vw; box-sizing: border-box; }
+      #left { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+
+      /* 席の帯：席ごとの札と判断カード（卓の上の空いた場所） */
+      #seatband { flex: none; height: 23vh; display: grid; grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr)); gap: 0.5rem; padding: 0.45rem 0.8rem 0; box-sizing: border-box; }
+      .seatp { min-width: 0; display: flex; flex-direction: column; gap: 0.2rem; }
+      .seatp-head { display: flex; align-items: baseline; gap: 0.35rem; font-size: 0.78rem; white-space: nowrap; overflow: hidden; }
+      .seatp-arrow { color: #e6c229; font-weight: 800; }
+      .seatp-wind { font-weight: 800; }
+      .seatp-wind i { font-style: normal; font-size: 0.6rem; background: #b3261e; color: #fff; border-radius: 0.2rem; padding: 0 0.2rem; margin-left: 0.2rem; vertical-align: 0.1rem; }
+      .seatp-name { font-weight: 700; overflow: hidden; text-overflow: ellipsis; }
+      .dcard { flex: 1; min-height: 0; overflow: hidden; background: #1c232c; border: 2px solid #2c3746; border-radius: 0.45rem; padding: 0.25rem 0.45rem; box-sizing: border-box; display: flex; flex-direction: column; gap: 0.15rem; --tw: 0.95rem; --th: 1.29rem; }
+      .dcard-fresh { border-color: #e6c229; box-shadow: 0 0 0 1px rgba(230, 194, 41, 0.35); }
+      .dcard-none { color: #8d9bad; font-size: 0.7rem; justify-content: center; align-items: center; }
+      .dcard-head { display: flex; align-items: center; gap: 0.35rem; font-size: 0.78rem; font-weight: 700; white-space: nowrap; }
+      .dcard-label { font-size: 0.58rem; font-weight: 400; color: #c3c2b7; }
+      .dcard-fresh .dcard-label { color: #e6c229; font-weight: 700; }
+      .dcard-p { margin-left: auto; font-variant-numeric: tabular-nums; }
+      .dcard-list { display: flex; flex-direction: column; gap: 0.08rem; }
+      .drow { display: grid; grid-template-columns: 1rem minmax(0, 7.2rem) 1fr 2.4rem; align-items: center; gap: 0.3rem; font-size: 0.66rem; color: #c3c2b7; white-space: nowrap; }
+      .drow-chosen { color: #f0efec; font-weight: 700; }
+      .drow-rank { text-align: center; color: #e6c229; }
+      .drow-bar { height: 0.42rem; background: #2a333f; border-radius: 0.2rem; overflow: hidden; }
+      .drow-bar i { display: block; height: 100%; background: #3987e5; border-radius: 0.2rem; }
+      .drow-chosen .drow-bar i { background: #e6c229; }
+      .drow-p { text-align: right; font-variant-numeric: tabular-nums; }
+      .act { display: inline-flex; align-items: center; gap: 0.2rem; min-width: 0; overflow: hidden; }
+      .act-tiles { display: inline-flex; gap: 1px; }
+      .act-extra { font-size: 0.55rem; color: #c3c2b7; font-weight: 400; }
+      .dcard-foot { margin-top: auto; display: flex; gap: 0.6rem; align-items: baseline; font-size: 0.62rem; color: #c3c2b7; white-space: nowrap; }
+      .dcard-differs { color: #ffb4a8; font-weight: 700; }
+
+      #table { position: relative; flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
       #table .stage { justify-content: center; }
       /* 卓の中の文字を配信で読める大きさに（zoom は transform と違い、拡大した大きさで描き直すのでにじまない） */
       #table .result { zoom: 1.3; }
       #table .result-close { display: none; } /* 配信では押さない（自動で閉じる） */
-      /* ドラ表示は左下（盤が横幅いっぱいになると左上は左の席の手牌と重なる）。カンで増えたら上へ折り返す */
-      #table .dora-corner { top: auto; bottom: 8px; max-width: 14%; }
-      #table .dora-corner .dora-tiles { flex-wrap: wrap-reverse; }
       #table .plate { font-size: 17px; }
       #table .plate-rank, #table .plate-riichi, #table .plate-arrow, #table .plate-oya::after { font-size: 13px; }
       #table .ai-list { zoom: 1.4; }
       #table .band-p { font-size: 15px; font-weight: 700; }
-      #panel { display: flex; flex-direction: column; gap: 0.45rem; padding: 0.6rem 0.8rem; box-sizing: border-box; background: #1a1a19; border-left: 2px solid #2c2c29; min-height: 0; overflow: hidden; }
+      #table .dora-top { font-size: 14px; color: #e6ebf2; }
+      #empty { position: absolute; inset: 0; display: grid; place-items: center; font-size: 1.2rem; color: #c3c2b7; }
+
+      #panel { display: flex; flex-direction: column; gap: 0.3rem; padding: 0.5rem 0.8rem; box-sizing: border-box; background: #1a1a19; border-left: 2px solid #2c2c29; min-height: 0; overflow: hidden; }
       body[data-bg="transparent"] #panel { background: rgba(26, 26, 25, 0.86); border-left-color: transparent; }
+      body[data-bg="transparent"] .dcard { background: rgba(28, 35, 44, 0.9); }
       #head { display: flex; align-items: baseline; gap: 0.6rem; }
-      #head h1 { font-size: 1.15rem; margin: 0; font-weight: 800; letter-spacing: 0.02em; }
-      #stageBadge { font-size: 1.05rem; font-weight: 800; padding: 0.05rem 0.5rem; border-radius: 0.35rem; background: #2d4a6e; }
-      #runName { font-size: 0.75rem; color: #c3c2b7; margin-left: auto; }
-      #status { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.3rem; }
-      .stat { background: #232321; border-radius: 0.35rem; padding: 0.2rem 0.45rem; }
-      .stat .k { font-size: 0.62rem; color: #c3c2b7; display: block; }
-      .stat .v { font-size: 1.05rem; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
-      .stat .v small { font-size: 0.62rem; font-weight: 400; color: #c3c2b7; margin-left: 0.25rem; }
-      #legend { font-size: 0.6rem; color: #c3c2b7; display: flex; gap: 0.8rem; flex-wrap: wrap; }
-      #legend i { display: inline-block; width: 1.2rem; height: 0; border-top: 3px solid #3987e5; vertical-align: middle; margin-right: 0.25rem; }
+      #head h1 { font-size: 1.1rem; margin: 0; font-weight: 800; letter-spacing: 0.02em; }
+      #stageBadge { font-size: 1rem; font-weight: 800; padding: 0.05rem 0.5rem; border-radius: 0.35rem; background: #2d4a6e; }
+      #runName { font-size: 0.7rem; color: #c3c2b7; margin-left: auto; }
+      #idle { display: none; align-items: center; gap: 0.5rem; padding: 0.25rem 0.5rem; border-radius: 0.35rem; background: #4a3a12; border: 1px solid #e6c229; font-size: 0.8rem; font-weight: 700; }
+      body[data-idle="1"] #idle { display: flex; }
+      #idle small { font-weight: 400; color: #f0efec; }
+      #status { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.25rem; }
+      .stat { background: #232321; border-radius: 0.35rem; padding: 0.15rem 0.45rem; }
+      .stat .k { font-size: 0.58rem; color: #c3c2b7; display: block; }
+      .stat .v { font-size: 0.95rem; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+      .stat .v small { font-size: 0.58rem; font-weight: 400; color: #c3c2b7; margin-left: 0.25rem; }
+      #legend { font-size: 0.58rem; color: #c3c2b7; display: flex; gap: 0.7rem; flex-wrap: wrap; align-items: center; }
+      #legend i { display: inline-block; width: 1.1rem; height: 0; border-top: 3px solid #3987e5; vertical-align: middle; margin-right: 0.25rem; }
       #legend i.dot { width: 0.5rem; height: 0.5rem; border: none; border-radius: 50%; background: #3987e5; }
       #legend i.base { border-top: 2px dashed #8f8e88; }
-      #charts { display: grid; grid-template-columns: 1fr 1fr; gap: 0.3rem 0.6rem; }
+      #range { margin-left: auto; display: inline-flex; border: 1px solid #45453f; border-radius: 0.3rem; overflow: hidden; }
+      #range button { font: inherit; font-size: 0.58rem; color: #c3c2b7; background: transparent; border: none; padding: 0.05rem 0.45rem; cursor: pointer; }
+      #range button[aria-pressed="true"] { background: #2d4a6e; color: #f0efec; font-weight: 700; }
+      #charts { display: grid; grid-template-columns: 1fr 1fr; gap: 0.15rem 0.6rem; }
       .chart { min-width: 0; }
-      .chart .title { font-size: 0.66rem; color: #c3c2b7; display: flex; justify-content: space-between; }
-      .chart .title b { color: #f0efec; font-size: 0.8rem; font-variant-numeric: tabular-nums; }
-      .chart .plot { height: 8.5vh; }
-      #ratingBox .plot { height: 12vh; }
+      .chart .title { font-size: 0.64rem; color: #c3c2b7; display: flex; justify-content: space-between; gap: 0.4rem; white-space: nowrap; }
+      .chart .title b { color: #f0efec; font-size: 0.76rem; font-variant-numeric: tabular-nums; }
+      .chart .plot { height: 7vh; }
+      .chart .title small { font-size: 0.56rem; color: #e6c229; }
+      #ratingBox .plot { height: 8.5vh; }
       .chart.wide { grid-column: 1 / -1; }
-      #eval { background: #232321; border-radius: 0.35rem; padding: 0.3rem 0.5rem; font-size: 0.68rem; }
-      #eval .ehead { display: flex; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.15rem; }
-      #eval .ehead b { font-size: 0.78rem; }
+      #eval { background: #232321; border-radius: 0.35rem; padding: 0.25rem 0.5rem; font-size: 0.64rem; }
+      #eval .ehead { display: flex; justify-content: space-between; gap: 0.5rem; }
+      #eval .ehead b { font-size: 0.72rem; }
       #eval table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
       #eval th { color: #c3c2b7; font-weight: 400; text-align: right; padding: 0 0.3rem; }
       #eval th:first-child, #eval td:first-child { text-align: left; }
-      #eval td { text-align: right; padding: 0 0.3rem; font-size: 0.78rem; }
-      #eval .best { margin-top: 0.15rem; color: #c3c2b7; }
+      #eval td { text-align: right; padding: 0 0.3rem; font-size: 0.72rem; }
+      #eval .best { color: #c3c2b7; }
       #eval .best b { color: #f0efec; }
-      #now { font-size: 0.66rem; color: #c3c2b7; margin-top: auto; }
+      #ticker { flex: none; overflow: hidden; display: flex; flex-direction: column; gap: 0.1rem; font-size: 0.64rem; }
+      #ticker .tk-title { font-size: 0.58rem; color: #c3c2b7; }
+      .tk { flex: none; display: flex; gap: 0.5rem; white-space: nowrap; overflow: hidden; color: #c3c2b7; }
+      .tk time { font-variant-numeric: tabular-nums; flex: none; }
+      .tk-new { color: #f0efec; font-weight: 700; }
+      .tk-new::before { content: "●"; color: #e6c229; margin-right: -0.2rem; }
+      #tip { flex: none; font-size: 0.64rem; color: #c3c2b7; border-left: 3px solid #3987e5; padding-left: 0.45rem; }
+      #tip b { color: #f0efec; }
+      #now { flex: none; font-size: 0.6rem; color: #c3c2b7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       #now b { color: #f0efec; }
       #error { font-size: 0.6rem; color: #e66767; }
-      #empty { position: absolute; inset: 0; display: grid; place-items: center; font-size: 1.2rem; color: #c3c2b7; }
     </style>
   </head>
   <body>
     <div id="stage">
-      <div id="table"><div id="empty">牌譜を待っています</div></div>
+      <div id="left">
+        <div id="seatband"></div>
+        <div id="table"><div id="empty">牌譜を待っています</div></div>
+      </div>
       <aside id="panel">
         <div id="head"><h1>麻雀 AI 学習中</h1><span id="stageBadge">—</span><span id="runName"></span></div>
+        <div id="idle"><span>⏸ 学習は休止中</span><small id="idleFor"></small></div>
         <div id="status">
           <div class="stat"><span class="k">更新の回数</span><span class="v" id="sUpdate">—</span></div>
           <div class="stat"><span class="k">局/秒</span><span class="v" id="sKps">—</span></div>
@@ -73,9 +121,11 @@
           <div class="stat"><span class="k">最新の評価</span><span class="v" id="sEvalTime">—</span></div>
           <div class="stat"><span class="k">次の段へ</span><span class="v" id="sCurriculum">—</span></div>
         </div>
-        <div id="legend"><span><i></i>学習の対局（自己対戦）</span><span><i class="dot"></i>評価での AI（対 RuleBot）</span><span><i class="base"></i>評価での RuleBot</span></div>
+        <div id="legend"><span><i></i>学習の対局</span><span><i class="dot"></i>評価での AI</span><span><i class="base"></i>ルールベースのボット（評価。レーティングは 1000）</span><span id="range"></span></div>
         <div id="charts"></div>
         <div id="eval"></div>
+        <div id="ticker"><span class="tk-title">学習の出来事</span></div>
+        <div id="tip"></div>
         <div id="now"></div>
         <div id="error"></div>
       </aside>

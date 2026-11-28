@@ -1,8 +1,10 @@
-// 配信画面のテスト（docs/spec/STREAM_UI.md §5）。テスト用の一時フォルダに学習の runs/<実験名>/ の形を作り、
+// 配信画面のテスト（docs/spec/STREAM_UI.md §4）。テスト用の一時フォルダに学習の runs/<実験名>/ の形を作り、
 // サーバーを起動して、ファイルが後から足される・書き足される・書きかけで止まる・切り詰められる状況に画面が付いていくかを確かめる。
+// 判断カード（どの席の判断でも出る・はみ出さない・重ならない）、グラフ（目盛り・期間の切り替え・ラベルが重ならない）、
+// 学習の出来事、休止中の表示、言葉の説明、席ごとのモデルの名前も確かめる。
 // 牌譜は牌譜再生画面の試験用の牌譜（学習の自己対戦 rl-u157）を写して使う。スナップショットは ubuntu の CI でだけ比べる
 import { type ChildProcess, execSync, spawn } from "node:child_process";
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,9 +16,10 @@ const fixtures = join(app, "..", "replay", "public", "fixtures");
 const shots = join(app, "..", "replay", "tests", "__screenshots__");
 
 const T0 = 1795860000; // 学習の時刻（秒）。スナップショットのために固定する
-const statsRow = (u: number) =>
+/** stats.jsonl の1行。step は1更新あたりの経過時間（秒）。既定 300 秒（120 行で 10 時間） */
+const statsRow = (u: number, step = 300, stage = "1a") =>
   JSON.stringify({
-    update: u, time: T0 + u * 10, elapsed: u * 10.5, stage: "1a",
+    update: u, time: T0 + u * 10, elapsed: u * step, stage,
     totals: { games: u * 1600, kyokus: u * 1600, decisions: u * 64000 },
     throughput: { kyokus_per_s: 150 + (u % 7) },
     play: { latest: { hora_rate: 0.1 + 0.18 * (1 - Math.exp(-u / 30)), deal_in_rate: 0.25 - 0.08 * (1 - Math.exp(-u / 40)), riichi_rate: 0.5 * (1 - Math.exp(-u / 25)), call_rate: 0.6 * Math.exp(-u / 20) + 0.01, avg_hora_points: 7000 + 2000 * (1 - Math.exp(-u / 50)) } },
@@ -44,28 +47,34 @@ const ratingRow = (u: number) => {
   return JSON.stringify({ update: u, time: T0 + u * 10 + 61, mode: "sample", ratings: r(0), by_mode: { sample: r(0), greedy: r(8) } });
 };
 
-/** samples/u<更新>/<名前>.<選び方>.mjlog.jsonl と注釈を置く */
-function putSample(run: string, update: number, name: string, mode: "greedy" | "sample"): void {
+/** samples/u<更新>/<名前>.<選び方>.mjlog.jsonl と注釈を置く。players を渡すと牌譜の players の name を書き換える */
+function putSample(run: string, update: number, name: string, mode: "greedy" | "sample", players?: string[]): void {
   const d = join(run, "samples", `u${String(update).padStart(7, "0")}`);
   mkdirSync(d, { recursive: true });
-  copyFileSync(join(fixtures, "rl-u157.mjlog.jsonl"), join(d, `${name}.${mode}.mjlog.jsonl`));
+  let log = readFileSync(join(fixtures, "rl-u157.mjlog.jsonl"), "utf8");
+  // 学習のセッションが書く予定の、席ごとのモデルの名前
+  if (players) players.forEach((p, i) => (log = log.replace(`{"seat":${i},"name":"seat${i}"}`, `{"seat":${i},"name":"${p}"}`)));
+  writeFileSync(join(d, `${name}.${mode}.mjlog.jsonl`), log);
   copyFileSync(join(fixtures, "rl-u157.annot.jsonl"), join(d, `${name}.${mode}.annot.jsonl`));
 }
 
 let run = "";
+let dist = "";
 let server: ChildProcess | null = null;
 let base = "";
 
 test.beforeAll(async ({}, info) => {
-  execSync("pnpm exec vite build", { cwd: app, stdio: "ignore" });
+  // 画面は worker ごとの場所に作る（2つの project が同時に作っても壊れないように）
+  dist = join(app, `dist-test-${info.workerIndex}`);
+  execSync(`pnpm exec vite build --outDir ${dist} --emptyOutDir`, { cwd: app, stdio: "ignore" });
   run = mkdtempSync(join(tmpdir(), "mj-stream-run-"));
   writeFileSync(join(run, "config.json"), JSON.stringify({ name: "s1a", purpose: "テスト" }));
-  writeFileSync(join(run, "stats.jsonl"), `${[1, 2, 3, 4, 5].map(statsRow).join("\n")}\n{"update": 6, "time"`); // 最後の行は書きかけ
+  writeFileSync(join(run, "stats.jsonl"), `${[1, 2, 3, 4, 5].map((u) => statsRow(u)).join("\n")}\n{"update": 6, "time"`); // 最後の行は書きかけ
   putSample(run, 5, "mjpy-777-1", "greedy");
   putSample(run, 5, "mjpy-777-2", "sample");
   const port = 5190 + info.workerIndex;
   base = `http://127.0.0.1:${port}`;
-  server = spawn(process.execPath, [join(app, "server", "main.ts"), "--run", run, "--port", String(port), "--poll", "150"], { stdio: ["ignore", "pipe", "pipe"] });
+  server = spawn(process.execPath, [join(app, "server", "main.ts"), "--run", run, "--port", String(port), "--poll", "150", "--dist", dist], { stdio: ["ignore", "pipe", "pipe"] });
   await new Promise<void>((resolve, reject) => {
     const t = setTimeout(() => reject(new Error("server did not start")), 20_000);
     server!.stdout!.on("data", (d: Buffer) => {
@@ -81,6 +90,7 @@ test.beforeAll(async ({}, info) => {
 test.afterAll(() => {
   server?.kill();
   if (run) rmSync(run, { recursive: true, force: true });
+  if (dist) rmSync(dist, { recursive: true, force: true });
 });
 
 async function open(page: Page, query = ""): Promise<string[]> {
@@ -102,9 +112,9 @@ test("follows the training files as they are added, appended, cut mid-line and t
   // 既定は一番確率の高い行動の牌譜
   await expect.poll(() => page.evaluate(() => window.__stream.current())).toBe("u0000005/mjpy-777-1.greedy");
   // 書きかけの行の続きと、新しい行
-  appendFileSync(join(run, "stats.jsonl"), `: ${T0}, "stage": "1a", "elapsed": 63, "play": {"latest": {"hora_rate": 0.2}}}\n${[7, 8, 9, 10].map(statsRow).join("\n")}\n`);
+  appendFileSync(join(run, "stats.jsonl"), `: ${T0}, "stage": "1a", "elapsed": 63, "play": {"latest": {"hora_rate": 0.2}}}\n${[7, 8, 9, 10].map((u) => statsRow(u)).join("\n")}\n`);
   await expect(page.locator("body")).toHaveAttribute("data-stats", "10");
-  await expect(page.locator("#sUpdate")).toHaveText("10");
+  await expect.poll(() => page.evaluate(() => document.querySelector("#sUpdate")?.firstChild?.textContent)).toBe("10");
   await expect(page.locator("#chart-hora_rate")).toHaveAttribute("data-points", "10");
   // 壊れた行（途中で切れて改行が入った）も読み飛ばす
   appendFileSync(join(run, "stats.jsonl"), `{"update": 11, "pla\n${statsRow(12)}\n`);
@@ -114,12 +124,12 @@ test("follows the training files as they are added, appended, cut mid-line and t
   writeFileSync(join(run, "rating.jsonl"), `${ratingRow(25)}\n`);
   writeFileSync(join(run, "curriculum.jsonl"), `${JSON.stringify({ update: 25, stage: "1a", target: "1b", reached: false })}\n`);
   await expect(page.locator("#eval")).toContainText("最新の評価（一番確率の高い行動で対局）");
-  await expect(page.locator("#eval")).toContainText("RuleBot");
+  await expect(page.locator("#eval")).toContainText("ボット");
   await expect(page.locator("#sCurriculum")).toContainText("まだ");
   // 新しい牌譜：書きかけ（game_end がない）のうちは一覧に出ない
   const d = join(run, "samples", "u0000010");
   mkdirSync(d, { recursive: true });
-  const full = (await import("node:fs")).readFileSync(join(fixtures, "rl-u157.mjlog.jsonl"), "utf8");
+  const full = readFileSync(join(fixtures, "rl-u157.mjlog.jsonl"), "utf8");
   writeFileSync(join(d, "mjpy-777-3.greedy.mjlog.jsonl"), full.slice(0, Math.floor(full.length / 2)));
   await page.waitForTimeout(800);
   expect(await page.evaluate(() => window.__stream.samples())).not.toContain("u0000010/mjpy-777-3.greedy");
@@ -131,7 +141,7 @@ test("follows the training files as they are added, appended, cut mid-line and t
   await expect.poll(() => page.evaluate(() => window.__stream.current()), { timeout: 15_000 }).toBe("u0000010/mjpy-777-3.greedy");
   await expect.poll(() => page.evaluate(() => window.__stream.event())).toBeGreaterThan(0);
   // 学習の再開で stats.jsonl が切り詰められた → 最初から読み直す
-  writeFileSync(join(run, "stats.jsonl"), `${[1, 2, 3].map(statsRow).join("\n")}\n`);
+  writeFileSync(join(run, "stats.jsonl"), `${[1, 2, 3].map((u) => statsRow(u)).join("\n")}\n`);
   await expect(page.locator("body")).toHaveAttribute("data-stats", "3");
   expect(errors).toEqual([]);
 });
@@ -151,27 +161,225 @@ test("plays sampled logs when asked and keeps paths off the screen", async ({ pa
   expect(errors).toEqual([]);
 });
 
+/** 決まった状態にする：統計 120 行（10 時間、91 行目から ①-b）・評価 4 行・レーティング・カリキュラム・出来事、一番新しい牌譜 u0000010 */
+function fixedState(): void {
+  writeFileSync(join(run, "stats.jsonl"), `${Array.from({ length: 120 }, (_, i) => statsRow(i + 1, 300, i + 1 > 90 ? "1b" : "1a")).join("\n")}\n`);
+  writeFileSync(join(run, "eval.jsonl"), `${[25, 50, 75, 100].map(evalRow).join("\n")}\n`);
+  writeFileSync(join(run, "rating.jsonl"), `${ratingRow(100)}\n`);
+  const cur = [
+    { update: 80, stage: "1a", target: "1b", reached: true, time: T0 + 800 },
+    { update: 100, stage: "1b", target: "2", reached: false, time: T0 + 1000 },
+  ];
+  writeFileSync(join(run, "curriculum.jsonl"), `${cur.map((c) => JSON.stringify(c)).join("\n")}\n`);
+  const events = [
+    { event: "start", update: 0, time: T0 },
+    { event: "resume", update: 60, from: "C:\\secret\\path\\ckpt.pt", time: T0 + 610 },
+    { event: "memorial", update: 100, reason: "interval", time: T0 + 1001 },
+  ];
+  writeFileSync(join(run, "events.jsonl"), `${events.map((e) => JSON.stringify(e)).join("\n")}\n`);
+  putSample(run, 10, "mjpy-777-3", "greedy");
+}
+
+interface Box {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+/** 2つの箱が重なるか */
+const overlap = (a: Box, b: Box) => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
+
+test("shows a decision card for every seat's decision, without clipping or overlap", async ({ page }) => {
+  fixedState();
+  const errors = await open(page, "&speed=100000");
+  await expect.poll(() => page.evaluate(() => window.__stream.current())).toBe("u0000010/mjpy-777-3.greedy");
+  const decisions = await page.evaluate(() => window.__stream.decisions());
+  expect(new Set(decisions.map((d) => d.seat)).size).toBe(3); // 3 席とも判断がある
+  let differs = 0;
+  for (const d of decisions) {
+    await page.evaluate((e) => window.__stream.hold(e), d.event);
+    const card = page.locator(`[data-part=decision-card][data-seat="${d.seat}"]`);
+    await expect(card).toHaveAttribute("data-event", String(d.event));
+    await expect(card).toHaveClass(/dcard-fresh/);
+    const bad = await page.evaluate(() => {
+      const out: string[] = [];
+      const vw = document.documentElement.clientWidth;
+      const vh = document.documentElement.clientHeight;
+      const table = document.querySelector(".stage")!.getBoundingClientRect();
+      for (const c of document.querySelectorAll<HTMLElement>("[data-part=decision-card]")) {
+        const r = c.getBoundingClientRect();
+        // 中身が箱からはみ出していない（読めなくならない）、画面の中、卓と重ならない
+        if (c.scrollHeight > c.clientHeight + 1) out.push(`card ${c.dataset.seat} clipped (${c.scrollHeight} > ${c.clientHeight})`);
+        if (r.left < 0 || r.top < 0 || r.right > vw || r.bottom > vh) out.push(`card ${c.dataset.seat} outside the screen`);
+        if (r.bottom > table.top + 0.5) out.push(`card ${c.dataset.seat} overlaps the table`);
+        for (const row of c.querySelectorAll<HTMLElement>(".drow, .dcard-head, .dcard-foot")) {
+          const rr = row.getBoundingClientRect();
+          if (rr.bottom > r.bottom + 0.5 || rr.right > r.right + 0.5) out.push(`card ${c.dataset.seat}: a row is cut`);
+        }
+      }
+      return out;
+    });
+    expect(bad, `event ${d.event} seat ${d.seat}`).toEqual([]);
+    differs += await card.locator("[data-part=differs]").count();
+  }
+  // 抽選の牌譜（rl-u157）なので、最大確率でない手を選んだ判断がある
+  expect(differs).toBeGreaterThan(0);
+  // カードどうしは重ならない（横に並ぶ）
+  const boxes = await page.locator("[data-part=decision-card]").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().toJSON() as Box));
+  expect(boxes.length).toBe(3);
+  for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) expect(overlap(boxes[i]!, boxes[j]!)).toBe(false);
+  expect(errors).toEqual([]);
+});
+
+test("shows the model names from players when the log has them, and the old names otherwise", async ({ page }) => {
+  putSample(run, 30, "mjpy-777-9", "sample", ["s1a@u2066", "pool@u1700", "rulebot"]);
+  const errors = await open(page, "&mode=sample&speed=100000");
+  await expect.poll(() => page.evaluate(() => window.__stream.current())).toBe("u0000030/mjpy-777-9.sample");
+  await page.evaluate(() => window.__stream.hold(10));
+  expect((await page.locator("[data-part=seat-name]").allInnerTexts()).sort()).toEqual(["ルールベースのボット", "最新の AI（u2066）", "過去の AI（u1700）"].sort());
+  const plates = (await page.locator(".board .plate").allInnerTexts()).join("|");
+  for (const short of ["AI u2066", "過去 u1700", "ボット"]) expect(plates).toContain(short);
+  // 名前のない古い牌譜は今までどおり
+  await page.goto(`${base}/?anim=0&speed=100000`);
+  await expect.poll(() => page.evaluate(() => window.__stream.current())).toBe("u0000010/mjpy-777-3.greedy");
+  await expect.poll(async () => (await page.locator("[data-part=seat-name]").allInnerTexts()).sort().join(",")).toBe("seat0,seat1,seat2");
+  expect(errors).toEqual([]);
+});
+
+test("charts have axes, switch between the recent hours and the whole run, and labels do not overlap", async ({ page }) => {
+  fixedState();
+  await page.clock.setFixedTime(new Date((T0 + 1300) * 1000));
+  const errors = await open(page, "&speed=100000");
+  await expect(page.locator("body")).toHaveAttribute("data-stats", "120");
+  await expect(page.locator("body")).toHaveAttribute("data-range", "3");
+  const svg = page.locator("#chart-hora_rate svg");
+  // 既定は直近 3 時間：10 時間の学習なら 7〜10 時間
+  await expect(svg).toHaveAttribute("data-x0", "7.000");
+  await expect(svg).toHaveAttribute("data-x1", "10.000");
+  expect(await svg.locator("[data-tick=x]").count()).toBeGreaterThanOrEqual(2);
+  expect(await svg.locator("[data-tick=y]").count()).toBeGreaterThanOrEqual(2);
+  const noOverlap = () =>
+    page.evaluate(() => {
+      const bad: string[] = [];
+      for (const s of document.querySelectorAll<SVGSVGElement>("#charts svg")) {
+        const id = s.parentElement?.parentElement?.id;
+        const box = s.getBoundingClientRect();
+        const labels = [...s.querySelectorAll<SVGTextElement>("[data-label=end]")].map((t) => t.getBoundingClientRect());
+        for (const l of labels) if (l.top < box.top - 0.5 || l.bottom > box.bottom + 0.5 || l.right > box.right + 0.5) bad.push(`${id}: label outside`);
+        for (let i = 0; i < labels.length; i++)
+          for (let j = i + 1; j < labels.length; j++) {
+            const a = labels[i]!;
+            const b = labels[j]!;
+            if (a.left < b.right && b.left < a.right && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5) bad.push(`${id}: labels overlap`);
+          }
+      }
+      return bad;
+    });
+  expect(await noOverlap()).toEqual([]);
+  // 全期間に切り替える（OBS の「操作」でボタンを押す、または r）
+  await page.locator('#range button[data-range="all"]').click();
+  await expect(page.locator("body")).toHaveAttribute("data-range", "all");
+  await expect(svg).toHaveAttribute("data-x0", "0.000");
+  expect(await noOverlap()).toEqual([]);
+  await page.keyboard.press("r");
+  await expect(svg).toHaveAttribute("data-x0", "7.000");
+  // レーティングに段の切り替え（①-b）と最良のモデルの更新の印
+  await expect(page.locator("#ratingBox [data-mark=stage]")).toHaveCount(1);
+  expect(await page.locator("#ratingBox [data-mark=best]").count()).toBeGreaterThan(0);
+  expect(errors).toEqual([]);
+});
+
+test("lists training happenings and never shows the checkpoint path", async ({ page }) => {
+  fixedState();
+  await page.clock.setFixedTime(new Date((T0 + 1300) * 1000));
+  await open(page, "&speed=100000");
+  await expect(page.locator("body")).toHaveAttribute("data-stats", "120");
+  const items = page.locator("[data-part=happening]");
+  await expect(items.first()).toBeVisible();
+  // 新しい順：最初は最良のモデルの更新（T0 + 1060）
+  await expect(items.first()).toContainText("最良のモデルが u100 に更新された");
+  const n = await items.count();
+  expect(n).toBeGreaterThanOrEqual(1);
+  expect(n).toBeLessThanOrEqual(4);
+  const text = (await items.allInnerTexts()).join("\n");
+  expect(text).not.toContain("secret");
+  if (page.viewportSize()!.height >= 1000) {
+    expect(n).toBe(4);
+    expect(text).toContain("節目のモデルを保存した（u100）");
+    expect(text).toContain("段が ①-b に切り替わった");
+  }
+  // 右の欄は画面に収まる（出来事の行が途中で切れない）。休止中の表示が出て欄が詰まっても同じ
+  const fits = () => page.evaluate(() => {
+    const p = document.querySelector<HTMLElement>("#panel")!;
+    return p.scrollHeight <= p.clientHeight + 1;
+  });
+  expect(await fits()).toBe(true);
+  await page.clock.setFixedTime(new Date((T0 + 1200 + 7980) * 1000));
+  await page.reload();
+  await expect(page.locator("body")).toHaveAttribute("data-idle", "1");
+  await expect(items.first()).toBeVisible();
+  await expect.poll(fits).toBe(true);
+});
+
+test("shows that training is paused when no new statistics come for a while", async ({ page }) => {
+  fixedState();
+  // 最後の統計（T0 + 1200）から 100 秒：休止中ではない
+  await page.clock.setFixedTime(new Date((T0 + 1300) * 1000));
+  await open(page, "&speed=100000");
+  await expect(page.locator("body")).toHaveAttribute("data-stats", "120");
+  await expect(page.locator("body")).not.toHaveAttribute("data-idle", "1");
+  await expect(page.locator("#idle")).toBeHidden();
+  // 2 時間 13 分たった：休止中と、最後の更新からの時間
+  await page.clock.setFixedTime(new Date((T0 + 1200 + 7980) * 1000));
+  await page.reload();
+  await expect(page.locator("body")).toHaveAttribute("data-stats", "120");
+  await expect(page.locator("body")).toHaveAttribute("data-idle", "1");
+  await expect(page.locator("#idle")).toBeVisible();
+  await expect(page.locator("#idleFor")).toContainText("最後の更新から 2時間13分");
+  // 新しい統計が来たら消える
+  await page.clock.setFixedTime(new Date((T0 + 1210 + 30) * 1000));
+  appendFileSync(join(run, "stats.jsonl"), `${statsRow(121)}\n`);
+  await expect(page.locator("body")).toHaveAttribute("data-stats", "121");
+  await expect(page.locator("body")).not.toHaveAttribute("data-idle", "1");
+});
+
+test("rotates short explanations of the words", async ({ page }) => {
+  await open(page, "&speed=100000&tip=1");
+  const tip = page.locator("#tip");
+  await expect(tip).toContainText("和了率");
+  await expect(tip).not.toHaveAttribute("data-tip", "0", { timeout: 3000 });
+  const words: [number, string][] = [
+    [0, "和了率"],
+    [1, "放銃率"],
+    [2, "立直率"],
+    [3, "副露率"],
+    [5, "レーティング"],
+  ];
+  for (const [i, word] of words) {
+    await page.evaluate((n) => window.__stream.tip(n), i);
+    await expect(tip).toContainText(word);
+  }
+});
+
 const compare = !!process.env.CI && process.platform === "linux";
-for (const [name, query] of [
-  ["start", "&speed=100000"],
-  ["transparent", "&speed=100000&bg=transparent"],
-] as const) {
-  test(`screenshot ${name}`, async ({ page }) => {
+const SHOTS: [string, string, number][] = [
+  ["start", "&speed=100000", 1300],
+  ["transparent", "&speed=100000&bg=transparent", 1300],
+  ["idle", "&speed=100000", 1200 + 7980],
+];
+for (const [name, query, at] of SHOTS) {
+  test(`screenshot ${name}`, async ({ page }, info) => {
     test.skip(!compare && !process.env.UPDATE_SNAPSHOTS, "スナップショットは ubuntu の CI でだけ比べる");
-    test.skip(!process.env.UPDATE_SNAPSHOTS && !existsSync(join(shots, `stream-${name}-stream.png`)), "まだスナップショットがない");
-    // 決まった状態：統計 120 行・評価 4 行（前のテストの後の状態に関係なく書き直す）
-    writeFileSync(join(run, "stats.jsonl"), `${Array.from({ length: 120 }, (_, i) => statsRow(i + 1)).join("\n")}\n`);
-    writeFileSync(join(run, "eval.jsonl"), `${[25, 50, 75, 100].map(evalRow).join("\n")}\n`);
-    writeFileSync(join(run, "rating.jsonl"), `${ratingRow(100)}\n`);
-    // 前のテストが足したものも、このテストだけを回したときも、同じ状態にする（一番新しい牌譜 u0000010、カリキュラム）
-    writeFileSync(join(run, "curriculum.jsonl"), `${JSON.stringify({ update: 100, stage: "1a", target: "1b", reached: false })}\n`);
-    putSample(run, 10, "mjpy-777-3", "greedy");
-    await page.clock.setFixedTime(new Date((T0 + 1300) * 1000));
+    test.skip(!process.env.UPDATE_SNAPSHOTS && !existsSync(join(shots, `stream-${name}-${info.project.name}.png`)), "まだスナップショットがない");
+    fixedState();
+    await page.clock.setFixedTime(new Date((T0 + at) * 1000));
     await open(page, query);
     await expect(page.locator("body")).toHaveAttribute("data-stats", "120");
     await expect(page.locator("body")).toHaveAttribute("data-evals", "4");
     await expect.poll(() => page.evaluate(() => window.__stream.current())).toBe("u0000010/mjpy-777-3.greedy");
+    // 席0 の判断の時点（判断カードが光る）。言葉の説明は最初のもの
     await page.evaluate(() => window.__stream.hold(59));
+    await page.evaluate(() => window.__stream.tip(0));
     await expect(page).toHaveScreenshot(`${name}.png`);
   });
 }

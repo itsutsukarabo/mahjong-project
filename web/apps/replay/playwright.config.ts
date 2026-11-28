@@ -1,5 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
-import { streamProject } from "../stream/playwright.project";
+import { streamProjects } from "../stream/playwright.project";
 
 // 2つの画面の大きさで回す（docs/spec/REPLAY_UI.md §9）：PC の横画面 1440×900 と、スマホの縦画面 390×844（devicePixelRatio 2、タッチ）。
 // 画面のスナップショット（tests/__screenshots__/<名前>-<project>.png）は CI の ubuntu-24.04 で撮ったものを正とする
@@ -22,7 +22,7 @@ export default defineConfig({
       use: { ...devices["Desktop Chrome"], viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
     },
     // 配信画面（web/apps/stream、1920×1080）も CI の同じ Playwright で回す。サーバーはそのテストが自分で起動する
-    streamProject("replay"),
+    ...streamProjects("replay"),
   ],
   webServer: {
     command: "pnpm preview",

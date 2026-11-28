@@ -2,11 +2,16 @@
 // 最新の自己対戦の牌譜を自動で再生する（牌譜再生画面の部品：@mj/engine・@mj/table-model・@mj/render-2d）。
 // 画面側でルールの処理はしない（原則1）。PC のパス・ユーザー名は出さない（サーバーも送らない）。
 // URL の引数：mode（greedy/sample：流す牌譜の選び方。既定はサーバーの設定、なければ greedy）、bg（transparent で背景を透過）、
-//   anim（0/1）、speed（ms/手、既定 500）、hold（結果の窓を出しておく ms、既定 5000）、seat（下の席、既定 0）
+//   anim（0/1）、speed（ms/手、既定 500）、hold（結果の窓を出しておく ms、既定 5000）、seat（下の席、既定 0）、
+//   range（グラフの期間：時間の数か all、既定 3）、idle（統計が何秒来なければ「休止中」、既定 600）、tip（言葉の説明を切り替える秒、既定 12）
 import { Engine } from "@mj/engine";
 import { captureRects, computeMetrics, css, ensureTileSprite, playCues, render } from "@mj/render-2d";
 import { ReplayModel, type SelectionMode, cuesBetween, detectSelectionMode, layoutAnnotation } from "@mj/table-model";
-import { type EvalRow, type Mode, type PlayRates, type RatingSnapshot, type SampleEntry, type ServerMessage, type StatsRow, stageLabel } from "../shared/protocol";
+import {
+  type CurriculumState, type EvalRow, type Mode, type PlayRates, type RatingSnapshot, type SampleEntry, type ServerMessage, type StatsRow,
+  type TrainingEvent, stageLabel,
+} from "../shared/protocol";
+import { displayName, renderSeatBand } from "./cards";
 import { COLORS, downsample, lineChart, type Series } from "./charts";
 
 const $ = <T extends HTMLElement>(id: string): T => {
@@ -24,7 +29,13 @@ const SPEED = num("speed", 500);
 const HOLD = num("hold", 5000);
 const ANIM = params.get("anim") !== "0";
 const SEAT = num("seat", 0);
+const IDLE = num("idle", 600);
+const TIP = num("tip", 12);
 const urlMode = params.get("mode");
+/** グラフの「直近」の期間（時間） */
+const RANGE_H = params.get("range") === "all" ? 3 : num("range", 3);
+/** 今のグラフの期間（Infinity は全期間） */
+let range: number = params.get("range") === "all" ? Number.POSITIVE_INFINITY : RANGE_H;
 if (params.get("bg") === "transparent") {
   document.body.dataset.bg = "transparent";
   document.documentElement.style.background = "transparent";
@@ -42,8 +53,9 @@ const state = {
   stats: new Map<number, StatsRow>(),
   evals: new Map<number, EvalRow>(),
   rating: null as RatingSnapshot | null,
-  curriculum: null as Extract<ServerMessage, { type: "curriculum" }>["latest"],
+  curriculum: null as CurriculumState | null,
   samples: [] as SampleEntry[],
+  events: [] as TrainingEvent[],
   connected: false,
 };
 const mode = (): Mode => (urlMode === "sample" || urlMode === "greedy" ? urlMode : state.defaultMode);
@@ -52,6 +64,7 @@ const MODE_SHORT: Record<string, string> = { greedy: "最大確率", sample: "�
 
 // ---- 表示の書式 ----
 const pct = (v: number | null | undefined) => (v === null || v === undefined ? "—" : `${(v * 100).toFixed(1)}%`);
+const pctTick = (v: number) => `${+(v * 100).toFixed(1)}%`;
 const int = (v: number | null | undefined) => (v === null || v === undefined ? "—" : Math.round(v).toLocaleString("ja-JP"));
 const hms = (s: number | null | undefined) => {
   if (s === null || s === undefined) return "—";
@@ -63,11 +76,14 @@ const clock = (t: number | null) => {
   const d = new Date(t * 1000);
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 };
-const ago = (t: number | null) => {
-  if (t === null) return "";
-  const m = Math.max(0, Math.round((Date.now() / 1000 - t) / 60));
-  return m < 60 ? `${m}分前` : `${Math.floor(m / 60)}時間前`;
+/** 長さ（秒）を「2時間13分」「5分」「40秒」 */
+const span = (sec: number) => {
+  const t = Math.max(0, Math.floor(sec));
+  if (t < 60) return `${t}秒`;
+  const m = Math.floor(t / 60);
+  return m < 60 ? `${m}分` : `${Math.floor(m / 60)}時間${m % 60}分`;
 };
+const since = (t: number | null) => (t === null ? "" : `${span(Date.now() / 1000 - t)}前`);
 /** 打ち手の名前を短く（u0001725 → u1725） */
 const shortName = (name: string) => {
   const m = /^u(\d+)$/.exec(name);
@@ -77,13 +93,14 @@ const updateOf = (name: string) => {
   const m = /^u(\d+)$/.exec(name);
   return m ? Number(m[1]) : null;
 };
+const sortedStats = () => [...state.stats.values()].sort((a, b) => a.update - b.update);
 
-// ---- 右の欄 ----
-const CHARTS: { key: keyof PlayRates; title: string; format: (v: number) => string }[] = [
-  { key: "hora_rate", title: "和了率", format: pct },
-  { key: "deal_in_rate", title: "放銃率", format: pct },
-  { key: "riichi_rate", title: "立直率", format: pct },
-  { key: "call_rate", title: "副露率", format: pct },
+// ---- グラフ ----
+const CHARTS: { key: keyof PlayRates; title: string; format: (v: number) => string; tick?: (v: number) => string }[] = [
+  { key: "hora_rate", title: "和了率", format: pct, tick: pctTick },
+  { key: "deal_in_rate", title: "放銃率", format: pct, tick: pctTick },
+  { key: "riichi_rate", title: "立直率", format: pct, tick: pctTick },
+  { key: "call_rate", title: "副露率", format: pct, tick: pctTick },
   { key: "avg_hora_points", title: "平均打点", format: (v) => int(v) },
 ];
 
@@ -99,79 +116,166 @@ function chartBox(id: string, title: string, wide = false): HTMLElement {
   return box;
 }
 
+/** 更新の番号 → 学習の経過時間（時間）。stats.jsonl の行の間は線形に補う */
+function hoursOf(rows: StatsRow[], update: number): number | null {
+  const pts = rows.filter((r) => r.elapsed !== null);
+  if (pts.length === 0) return null;
+  const h = (r: StatsRow) => r.elapsed! / 3600;
+  let lo = 0;
+  let hi = pts.length - 1;
+  if (update <= pts[0]!.update) return update <= 0 ? 0 : (h(pts[0]!) * update) / pts[0]!.update;
+  if (update >= pts[hi]!.update) {
+    const a = pts[Math.max(0, hi - 1)]!;
+    const b = pts[hi]!;
+    return b.update === a.update ? h(b) : h(b) + ((h(b) - h(a)) / (b.update - a.update)) * (update - b.update);
+  }
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (pts[mid]!.update <= update) lo = mid;
+    else hi = mid;
+  }
+  const a = pts[lo]!;
+  const b = pts[hi]!;
+  return h(a) + ((h(b) - h(a)) * (update - a.update)) / (b.update - a.update);
+}
+
+/** 段の切り替え（stats.jsonl の stage が変わった行） */
+function stageChanges(rows: StatsRow[]): { update: number; time: number | null; stage: string }[] {
+  const out: { update: number; time: number | null; stage: string }[] = [];
+  for (let i = 1; i < rows.length; i++) {
+    const s = rows[i]!.stage;
+    const p = rows[i - 1]!.stage;
+    if (s && p && s !== p) out.push({ update: rows[i]!.update, time: rows[i]!.time, stage: s });
+  }
+  return out;
+}
+
+function drawRangeButtons(): void {
+  const box = $("range");
+  if (box.childElementCount === 0) {
+    const opts: [number, string][] = [
+      [RANGE_H, `直近${RANGE_H}時間`],
+      [Number.POSITIVE_INFINITY, "全期間"],
+    ];
+    for (const [v, label] of opts) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = label;
+      b.dataset.range = Number.isFinite(v) ? String(v) : "all";
+      b.onclick = () => {
+        range = v;
+        drawCharts();
+      };
+      box.append(b);
+    }
+  }
+  const cur = Number.isFinite(range) ? String(range) : "all";
+  for (const b of box.querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.range === cur));
+  document.body.dataset.range = cur;
+}
+
 function drawCharts(): void {
-  const rows = [...state.stats.values()].sort((a, b) => a.update - b.update);
+  const rows = sortedStats();
   const evals = [...state.evals.values()].sort((a, b) => a.update - b.update);
   const latestEval = evals[evals.length - 1];
   const m = mode();
   const vsRule = (e: EvalRow) => e.by_mode[m]?.rulebot ?? e.by_mode[e.mode]?.rulebot;
+  const H = (u: number) => hoursOf(rows, u);
+  const last = rows[rows.length - 1];
+  const x1 = Math.max(last ? (H(last.update) ?? 0) : 0, 0.05);
+  const x0 = Number.isFinite(range) ? Math.max(0, x1 - range) : 0;
   for (const c of CHARTS) {
     const box = chartBox(`chart-${c.key}`, c.title);
     box.dataset.points = String(rows.length);
     const plot = box.querySelector<HTMLElement>(".plot")!;
-    const line: [number, number][] = rows.flatMap((r) => (r.play[c.key] === null ? [] : [[r.update, r.play[c.key]!] as [number, number]]));
+    const line: [number, number][] = rows.flatMap((r) => {
+      const v = r.play[c.key];
+      const x = H(r.update);
+      return v === null || x === null ? [] : [[x, v] as [number, number]];
+    });
     const dots: [number, number][] = evals.flatMap((e) => {
       const v = vsRule(e)?.a[c.key];
-      return v === null || v === undefined ? [] : [[e.update, v] as [number, number]];
+      const x = H(e.update);
+      return v === null || v === undefined || x === null ? [] : [[x, v] as [number, number]];
     });
     const base = latestEval ? vsRule(latestEval)?.b[c.key] : null;
     const series: Series[] = [
-      { name: "学習", color: COLORS.line, points: downsample(line, 240) },
+      { name: "学習", color: COLORS.line, points: downsample(line.filter(([x]) => x >= x0), 240) },
       { name: "評価", color: COLORS.line, points: dots, dots: true },
     ];
     plot.innerHTML = lineChart({
       width: plot.clientWidth,
       height: plot.clientHeight,
       series,
-      baseline: base === null || base === undefined ? null : { value: base, label: `RB ${c.format(base)}` },
+      x0,
+      x1,
+      baseline: base === null || base === undefined ? null : { value: base, label: c.format(base) },
       format: c.format,
-      include: c.key === "avg_hora_points" ? [] : [0],
+      tick: c.tick,
     });
-    const last = line[line.length - 1];
-    box.querySelector("b")!.textContent = last ? c.format(last[1]) : "—";
+    const lv = line[line.length - 1];
+    box.querySelector("b")!.textContent = lv ? c.format(lv[1]) : "—";
   }
-  // レーティング（AI の強さの推移）：最新の rating.jsonl の全打ち手。RuleBot = 基準線
-  const rbox = chartBox("ratingBox", "レーティング（RuleBot = 1000）", true);
+  // レーティング（AI の強さの推移）：最新の rating.jsonl の全打ち手。ルールベースのボット = 1000 の破線。
+  // 印：▲ = 最良のモデルの更新（eval の became_best）、縦の破線 = 段の切り替え
+  const rbox = chartBox("ratingBox", "レーティング<small>　▲最良の更新　┆段の切り替え</small>", true);
   const rplot = rbox.querySelector<HTMLElement>(".plot")!;
   const r = state.rating;
   const series: Series[] = [];
   let baseline: { value: number; label: string } | null = null;
+  const pmarks: { x: number; y: number }[] = [];
   if (r) {
     const modes = Object.keys(r.by_mode).sort((a, b) => (a === m ? -1 : b === m ? 1 : a.localeCompare(b)));
     modes.forEach((k, i) => {
       const pts = Object.entries(r.by_mode[k]!)
         .flatMap(([name, v]) => {
           const u = updateOf(name);
-          return u === null ? [] : [[u, v] as [number, number]];
+          const x = u === null ? null : H(u);
+          return x === null ? [] : [[x, v] as [number, number]];
         })
         .sort((a, b) => a[0] - b[0]);
       series.push({ name: MODE_SHORT[k] ?? k, color: i === 0 ? COLORS.line : COLORS.second, points: pts });
     });
     const rb = r.by_mode[r.mode]?.rulebot;
-    if (rb !== undefined) baseline = { value: rb, label: `RB ${Math.round(rb)}` };
+    if (rb !== undefined) baseline = { value: rb, label: String(Math.round(rb)) };
+    const first = r.by_mode[modes[0] ?? r.mode] ?? {};
+    for (const e of evals) {
+      const v = first[e.candidate];
+      const x = H(e.update);
+      if (e.became_best && v !== undefined && x !== null) pmarks.push({ x, y: v });
+    }
   }
-  rplot.innerHTML = lineChart({ width: rplot.clientWidth, height: rplot.clientHeight, series, baseline, format: (v) => String(Math.round(v)) });
-  const top = series[0]?.points.at(-1);
-  rbox.querySelector("b")!.innerHTML = series.length
-    ? series.map((s) => `<span style="color:${s.color}">●</span> ${s.name} ${s.points.at(-1) ? Math.round(s.points.at(-1)![1]) : "—"}`).join("　")
-    : top
-      ? String(Math.round(top[1]))
-      : "—";
+  const vmarks = stageChanges(rows).flatMap((c) => {
+    const x = H(c.update);
+    return x === null ? [] : [{ x, label: stageLabel(c.stage) }];
+  });
+  rplot.innerHTML = lineChart({ width: rplot.clientWidth, height: rplot.clientHeight, series, x0, x1, baseline, format: (v) => String(Math.round(v)), vmarks, pmarks });
+  rbox.querySelector("b")!.innerHTML = series
+    .map((s) => `<span style="color:${s.color}">●</span> ${s.name} ${s.points.at(-1) ? Math.round(s.points.at(-1)![1]) : "—"}`)
+    .join("　");
+  drawRangeButtons();
 }
 
+// ---- 状況・評価 ----
 function drawStatus(): void {
-  const rows = [...state.stats.values()].sort((a, b) => a.update - b.update);
+  const rows = sortedStats();
   const last = rows[rows.length - 1];
   const stage = last?.stage ?? state.curriculum?.stage ?? null;
   $("stageBadge").textContent = stageLabel(stage);
   $("runName").textContent = state.name ? `実験 ${state.name}` : "";
-  $("sUpdate").textContent = last ? last.update.toLocaleString("ja-JP") : "—";
+  $("sUpdate").innerHTML = last ? `${last.update.toLocaleString("ja-JP")}<small>${since(last.time)}</small>` : "—";
   $("sKps").textContent = last?.kyokus_per_s === null || last?.kyokus_per_s === undefined ? "—" : last.kyokus_per_s.toFixed(1);
   $("sElapsed").textContent = hms(last?.elapsed);
   $("sKyokus").textContent = int(last?.kyokus);
+  // 休止中：最後の統計から IDLE 秒より長くたった
+  const idleFor = last && last.time !== null ? Date.now() / 1000 - last.time : null;
+  const idle = idleFor !== null && idleFor > IDLE;
+  if (idle) document.body.dataset.idle = "1";
+  else delete document.body.dataset.idle;
+  $("idleFor").textContent = idle && last ? `最後の更新から ${span(idleFor!)}（${clock(last.time)}）` : "";
   const evals = [...state.evals.values()].sort((a, b) => a.update - b.update);
   const e = evals[evals.length - 1];
-  $("sEvalTime").innerHTML = e ? `${clock(e.time)}<small>${ago(e.time)}</small>` : "—";
+  $("sEvalTime").innerHTML = e ? `${clock(e.time)}<small>${since(e.time)}</small>` : "—";
   const c = state.curriculum;
   $("sCurriculum").innerHTML = c ? (c.reached ? `達した<small>→ ${stageLabel(c.target)}</small>` : `まだ<small>→ ${stageLabel(c.target)}</small>`) : "—";
   drawEval(e);
@@ -196,18 +300,103 @@ function drawEval(e: EvalRow | undefined): void {
   const rb = res?.rulebot;
   const row = (label: string, a: string, b: string) => `<tr><td>${label}</td><td>${a}</td><td>${b}</td></tr>`;
   const table = rb
-    ? `<table><tr><th></th><th>AI（${shortName(e.candidate)}）</th><th>RuleBot</th></tr>${row("平均順位", rb.a.avg_rank?.toFixed(3) ?? "—", rb.b.avg_rank?.toFixed(3) ?? "—")}${row("和了率", pct(rb.a.hora_rate), pct(rb.b.hora_rate))}${row("放銃率", pct(rb.a.deal_in_rate), pct(rb.b.deal_in_rate))}${row("平均打点", int(rb.a.avg_hora_points), int(rb.b.avg_hora_points))}</table>`
+    ? `<table><tr><th></th><th>AI（${shortName(e.candidate)}）</th><th>ボット</th></tr>${row("平均順位", rb.a.avg_rank?.toFixed(3) ?? "—", rb.b.avg_rank?.toFixed(3) ?? "—")}${row("和了率", pct(rb.a.hora_rate), pct(rb.b.hora_rate))}${row("放銃率", pct(rb.a.deal_in_rate), pct(rb.b.deal_in_rate))}${row("平均打点", int(rb.a.avg_hora_points), int(rb.b.avg_hora_points))}</table>`
     : "";
   let best = "";
   if (e.best_before && res?.best) {
     // 段の主な指標（RL_TRAINING §6.3：①-a は和了率、①-b は局収支、②・③ は報酬）
-    const stage = [...state.stats.values()].at(-1)?.stage ?? state.curriculum?.stage ?? "1a";
+    const stage = sortedStats().at(-1)?.stage ?? state.curriculum?.stage ?? "1a";
     const [key, label, fmt] = MAIN_METRIC[stage] ?? MAIN_METRIC["2"]!;
     const d = res.best.diff[key];
     const ci = d?.ci95 ? `［${fmt(d.ci95[0], false)}, ${fmt(d.ci95[1], false)}］` : "";
-    best = `<div class="best">最良（${shortName(e.best_before)}）との${label}の差 <b>${d ? fmt(d.diff, true) : "—"}</b>${ci}　→ <b>${e.became_best ? "最良に更新" : "更新なし"}</b>${m !== e.mode ? `（最良の判定は${MODE_JA[e.mode] ?? e.mode}）` : ""}</div>`;
+    best = `<div class="best">最良（${shortName(e.best_before)}）との${label}の差 <b>${d ? fmt(d.diff, true) : "—"}</b>${ci} → <b>${e.became_best ? "最良に更新" : "更新なし"}</b>${m !== e.mode ? `（判定は${MODE_SHORT[e.mode] ?? e.mode}）` : ""}</div>`;
   }
   box.innerHTML = `<div class="ehead"><b>最新の評価（${MODE_JA[m] ?? m}で対局）</b><span>${clock(e.time)}</span></div>${table}${best}`;
+}
+
+// ---- 学習の出来事（画面の端に短く。新しい順に 4 件） ----
+interface Happening {
+  time: number;
+  text: string;
+}
+const EVENT_JA: Record<string, (e: TrainingEvent) => string | null> = {
+  start: () => "学習を開始した",
+  resume: (e) => `学習を再開した${e.update !== null ? `（更新 ${e.update.toLocaleString("ja-JP")} から）` : ""}`,
+  stop: (e) => `学習を止めた${e.update !== null ? `（更新 ${e.update.toLocaleString("ja-JP")}）` : ""}`,
+  memorial: (e) => (e.update ? `節目のモデルを保存した（u${e.update}）` : null),
+};
+
+function happenings(): Happening[] {
+  const out: Happening[] = [];
+  for (const e of state.events) {
+    const t = EVENT_JA[e.event]?.(e);
+    if (t && e.time !== null) out.push({ time: e.time, text: t });
+  }
+  for (const e of state.evals.values()) if (e.became_best && e.time !== null) out.push({ time: e.time, text: `最良のモデルが ${shortName(e.candidate)} に更新された` });
+  const c = state.curriculum;
+  if (c?.reached_at && c.reached_at.time !== null) out.push({ time: c.reached_at.time, text: `次の段（${stageLabel(c.target)}）の目安に達した` });
+  for (const s of stageChanges(sortedStats())) if (s.time !== null) out.push({ time: s.time, text: `段が ${stageLabel(s.stage)} に切り替わった` });
+  return out.sort((a, b) => b.time - a.time);
+}
+
+function drawTicker(): void {
+  const box = $("ticker");
+  const list = happenings().slice(0, 4);
+  const now = Date.now() / 1000;
+  const title = box.querySelector(".tk-title");
+  box.replaceChildren(...(title ? [title] : []));
+  for (const h of list) {
+    const row = document.createElement("div");
+    row.className = now - h.time < 15 * 60 ? "tk tk-new" : "tk";
+    row.dataset.part = "happening";
+    const t = document.createElement("time");
+    t.textContent = clock(h.time);
+    const tx = document.createElement("span");
+    tx.textContent = h.text;
+    row.append(t, tx);
+    box.append(row);
+  }
+  if (list.length === 0) {
+    const row = document.createElement("div");
+    row.className = "tk";
+    row.textContent = "まだありません";
+    box.append(row);
+  }
+  trimTicker();
+}
+
+/**
+ * 入りきらない出来事の行は出さない（途中で切れた行を見せない）：右の欄全体が画面に収まるまで、古い方から消す。最低 1 件は残す。
+ * 欄の大きさは文字の読み込みや休止中の表示で後から変わるので、欄の大きさが変わるたびにも呼ぶ（ResizeObserver）
+ */
+function trimTicker(): void {
+  const panel = $("panel");
+  const rows = [...$("ticker").querySelectorAll<HTMLElement>(".tk")];
+  while (rows.length > 1 && panel.scrollHeight > panel.clientHeight + 1) rows.pop()!.remove();
+}
+new ResizeObserver(() => trimTicker()).observe(document.getElementById("panel")!);
+for (const id of ["eval", "status", "charts", "idle", "tip", "now", "error"]) new ResizeObserver(() => trimTicker()).observe(document.getElementById(id)!);
+void document.fonts.ready.then(() => drawTicker());
+
+// ---- 言葉の説明（一定時間ごとに切り替える） ----
+const TIPS: [string, string][] = [
+  ["和了率", "1局のうちに和了（あがり）できた割合"],
+  ["放銃率", "1局のうちに、ほかの人の和了牌を捨ててしまった割合"],
+  ["立直率", "1局のうちに立直（リーチ）をかけた割合"],
+  ["副露率", "1局のうちにポン・チー・カンで鳴いた割合"],
+  ["平均打点", "和了ったときの点数の平均"],
+  ["レーティング", "AI の強さの物差し。ルールベースのボットを 1000 として、評価の対局の成績から出す"],
+  ["評価", "学習とは別に、同じ牌山で席を入れ替えてボットや前の AI と打たせ、強くなったかを確かめる"],
+  ["最良のモデル", "これまでの評価で一番強かった AI。評価ではっきり上回ると入れ替わる"],
+  ["段", "学習の課題の段階。①-a は「和了ること」だけを報酬にして学ぶ段"],
+  ["判断カード", "その席の AI が考えた手の候補と確率。★ は一番確率の高い手、黄色は実際に選んだ手"],
+];
+let tipIndex = 0;
+function drawTip(): void {
+  const i = tipIndex % TIPS.length;
+  const [k, v] = TIPS[i]!;
+  $("tip").innerHTML = `<b>${k}</b>：${v}`;
+  $("tip").dataset.tip = String(i);
 }
 
 // ---- 牌譜の再生 ----
@@ -240,12 +429,14 @@ const resultKey = () => (model?.view.result ? `${model.view.kyoku_idx}:${model.v
 function draw(animate = false): void {
   if (!model) return;
   const host = $("table");
-  const v = model.view;
-  const metrics = computeMetrics(host.clientWidth, host.clientHeight, model.meta.num_players, "landscape", 52);
+  const raw = model.view;
+  // 席の札は見せる名前に（学習のセッションが players の name に席ごとのモデルを書く予定。古い牌譜は seat0 などのまま）
+  const v = { ...raw, seats: raw.seats.map((x) => ({ ...x, name: displayName(x.name, state.name).short })) };
+  // 卓の周りに少し余白（左右 12px・下 8px）
+  const metrics = computeMetrics(host.clientWidth - 24, host.clientHeight - 8, model.meta.num_players, "landscape", { maxRiver: 52, doraTop: true });
   const seat = Math.min(SEAT, model.meta.num_players - 1);
-  const here = model.annotations;
-  const mine = here.find((a) => a.seat === seat);
-  const s = v.seats[seat];
+  const mine = model.annotations.find((a) => a.seat === seat);
+  const s = raw.seats[seat];
   const before = animate && ANIM ? captureRects(host) : null;
   const rk = resultKey();
   render(host, v, {
@@ -257,13 +448,12 @@ function draw(animate = false): void {
     showResult: rk !== null && rk !== closedResult,
     showGameEnd: model.atEnd && !!model.meta.game_end && gameEndShown,
   });
-  if (before) playCues(host, before, cuesBetween(model.previous, v), { duration: Math.min(240, Math.round(SPEED * 0.6)) });
+  if (before) playCues(host, before, cuesBetween(model.previous, raw), { duration: Math.min(240, Math.round(SPEED * 0.6)) });
+  renderSeatBand($("seatband"), raw, model.allAnnotations, seat, state.name);
   const c = current;
-  $("now").innerHTML = c
-    ? `再生中：<b>更新 ${c.update.toLocaleString("ja-JP")}</b> の自己対戦（${MODE_JA[c.mode] ?? c.mode}）　${model.meta.game_id}`
-    : "";
+  $("now").innerHTML = c ? `再生中：<b>更新 ${c.update.toLocaleString("ja-JP")}</b> の自己対戦（${MODE_JA[c.mode] ?? c.mode}）　${model.meta.game_id}` : "";
   document.body.dataset.sample = c?.id ?? "";
-  document.body.dataset.event = String(v.event_idx);
+  document.body.dataset.event = String(raw.event_idx);
 }
 
 async function load(entry: SampleEntry): Promise<void> {
@@ -306,10 +496,7 @@ async function tick(): Promise<void> {
       return schedule(model ? SPEED : 1000);
     }
     const rk = resultKey();
-    if (rk !== null && rk !== closedResult) {
-      // 結果の窓を出している：閉じて進む
-      closedResult = rk;
-    }
+    if (rk !== null && rk !== closedResult) closedResult = rk; // 結果の窓を出している：閉じて進む
     if (gameEndShown) {
       const next = pickNext();
       if (next) await load(next);
@@ -359,6 +546,10 @@ function handle(msg: ServerMessage): void {
     case "samples":
       state.samples = msg.list;
       break;
+    case "events":
+      if (msg.reset) state.events = [];
+      state.events.push(...msg.rows);
+      break;
   }
   messages++;
   scheduleRedraw();
@@ -372,6 +563,7 @@ function scheduleRedraw(): void {
     redraw = null;
     drawStatus();
     drawCharts();
+    drawTicker();
     document.body.dataset.stats = String(state.stats.size);
     document.body.dataset.evals = String(state.evals.size);
     document.body.dataset.samples = String(state.samples.length);
@@ -400,6 +592,13 @@ window.addEventListener("resize", () => {
   draw();
   scheduleRedraw();
 });
+window.addEventListener("keydown", (e) => {
+  // r：グラフの期間（直近／全期間）を切り替える（OBS の「操作」から）
+  if (e.key === "r") {
+    range = Number.isFinite(range) ? Number.POSITIVE_INFINITY : RANGE_H;
+    drawCharts();
+  }
+});
 
 /** テスト（Playwright）用の入口 */
 declare global {
@@ -414,6 +613,10 @@ declare global {
       finish(): Promise<void>;
       /** 自動再生を止めて、今の牌譜の決まった時点を出す（スナップショット用） */
       hold(eventIdx: number): Promise<void>;
+      /** 今の局の注釈がある時点（event_idx と席） */
+      decisions(): { event: number; seat: number }[];
+      /** 言葉の説明を n 番目に */
+      tip(n: number): void;
     };
   }
 }
@@ -439,9 +642,28 @@ window.__stream = {
     await model.gotoKyoku(0, eventIdx);
     draw();
   },
+  decisions: () => {
+    const m = model;
+    return m ? m.allAnnotations.filter((a) => a.kyoku_idx === m.view.kyoku_idx).map((a) => ({ event: a.event_idx, seat: a.seat })) : [];
+  },
+  tip(n) {
+    tipIndex = n;
+    drawTip();
+  },
 };
 
 drawStatus();
 drawCharts();
+drawTicker();
+drawTip();
 connect();
 schedule(300);
+// 時刻で変わる表示（何分前・休止中）と、言葉の説明の切り替え
+window.setInterval(() => {
+  drawStatus();
+  drawTicker();
+}, 5000);
+window.setInterval(() => {
+  tipIndex++;
+  drawTip();
+}, TIP * 1000);
