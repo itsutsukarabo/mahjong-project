@@ -1,5 +1,6 @@
 //! `docs/spec/SCENARIOS.md` の生成（`gen`）と、最新かの確認（`check`。CI）。
 //! `show [id]`：局面を定義のルールで回し、和了・流局と点数の移動を表示する（局面を書くときの確認用）
+//! `export <id> <out_dir>`：局面を1局戦の牌譜（全情報版）として `<out_dir>/scenario-<id>.mjlog.jsonl` に書き出す（牌譜再生画面のテスト用）
 
 use std::path::Path;
 
@@ -61,8 +62,27 @@ fn main() {
                 }
             }
         }
+        "export" => {
+            let id = std::env::args()
+                .nth(2)
+                .expect("usage: export <id> <out_dir>");
+            let out = std::path::PathBuf::from(
+                std::env::args()
+                    .nth(3)
+                    .expect("usage: export <id> <out_dir>"),
+            );
+            let d = defs
+                .iter()
+                .find(|d| d.id == id)
+                .unwrap_or_else(|| panic!("unknown scenario {id}"));
+            let log = mj_scenarios::export_log(d).unwrap_or_else(|e| panic!("{e}"));
+            std::fs::create_dir_all(&out).expect("mkdir");
+            let path = out.join(format!("scenario-{id}.mjlog.jsonl"));
+            std::fs::write(&path, mj_log::to_jsonl(&log)).expect("write");
+            eprintln!("written {} ({} events)", path.display(), log.len());
+        }
         _ => {
-            eprintln!("usage: mj-scenarios gen|check|show [id]");
+            eprintln!("usage: mj-scenarios gen|check|show [id]|export <id> <out_dir>");
             std::process::exit(2);
         }
     }

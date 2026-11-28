@@ -11,6 +11,7 @@
 - **差分テスト**：`difftest-riichienv` と `difftest-majiang` が毎回すべて回す（CI も同じ）。比較用のルール（`fixtures/rules/riichienv-sanma.toml`・`majiang-yonma-game.toml`）で台本が通らない局面は「除外」として数える。比較相手と本PJのルールが違う項目は比較用のルールで合わせ、本PJの値は仕様テストで確かめる
 - 台本：1要素がその場の1回の判断で `席=行動`（例 `1=pon:5p,5p`、`0=ron`、同じ場で2人なら `1=ron 2=ron`）。台本の次の1歩が「その席に判断ポイントがあり、行動が選択肢にある」場で使い、それ以外の場は既定の行動（見送り → ツモ切り）で進める。台本を使い切らずに局が終わればテストは失敗
 - 局面の結果の確認：`cargo run -p mj-scenarios -- show [id]`
+- 局面を牌譜（全情報版、1局戦・`seed.rng = "manual"`）として書き出す：`cargo run -p mj-scenarios -- export <id> fixtures/scenarios/logs`（牌譜再生画面のテスト用。書き出したものは `fixtures/scenarios/logs/scenario-<id>.mjlog.jsonl` に置き、今のエンジンで書き出したものと同じかを `cargo test -p mj-scenarios` が確かめる。親・場風・本場・持ち点が対局の始まりと違う局面は書き出せない）
 
 ## 局面を足す（オーナー向け）
 `fixtures/scenarios/<id>.toml` を作り、文章の欄だけを書いて `status = "requested"` にする。配牌・台本・期待の数値は実装側が埋める。
@@ -36,6 +37,7 @@ status = "requested"
 | [地和（三麻）](#chiihou-sanma) | 天和・地和 | tenhou-sanma | riichienv | テストあり |
 | [地和（四麻）](#chiihou-yonma) | 天和・地和 | test-yonma | majiang | テストあり |
 | [北抜きの補充での嶺上開花とカンドラ](#kita-rinshan-kan-dora) | 北抜きの補充での嶺上開花 | tenhou-sanma | riichienv | テストあり |
+| [4翻30符の切り上げ満貫（三麻）](#mangan-4han30fu-kiriage) | 点数の区分 | tenhou-sanma | 仕様テストのみ | テストあり |
 | [流し満貫（三麻）](#nagashi-sanma) | 流し満貫 | tenhou-sanma | riichienv | テストあり |
 | [流し満貫（四麻）](#nagashi-yonma) | 流し満貫 | test-yonma | majiang | テストあり |
 | [包：複合役満（大三元＋字一色）](#pao-compound) | 包 | tenhou-sanma | riichienv | テストあり |
@@ -84,6 +86,13 @@ status = "requested"
 - **局面**：席1 が席0 の中を大明槓し、嶺上牌の北をそのまま抜く。北抜きの補充の嶺上牌 2s でツモ和了する
 - **期待される結果**：大明槓のカンドラは、北抜きの補充の嶺上牌をツモる直前にめくる（D-040）。和了は嶺上開花
 - **出典**：オーナー確認（2026-11-28）D-040
+
+### 4翻30符の切り上げ満貫（三麻）
+<a id="mangan-4han30fu-kiriage"></a>`fixtures/scenarios/mangan-4han30fu-kiriage.toml`
+
+- **局面**：席0（親）が 1巡目は普通に打牌し、2巡目に立直。1巡回った後（一発なし）、席1 が切った 9s を席0 が平和・両面でロンする。立直・平和・ドラ2（9p の雀頭）の 4翻30符。ルールは天鳳三麻に切り上げ満貫（points.kiriage_mangan = true）を足したもの
+- **期待される結果**：席0 の和了は 4翻30符で、切り上げ満貫により満貫（hora.limit = mangan）。親の満貫 12,000（切り上げがなければ 11,600）
+- **出典**：オーナー指示（2026-11-29）：3・4 翻の満貫（例：4翻30符）が出る局面を牌譜再生画面のテストに使う
 
 ### 流し満貫（三麻）
 <a id="nagashi-sanma"></a>`fixtures/scenarios/nagashi-sanma.toml`

@@ -39,6 +39,18 @@ pub struct GameSpec {
     pub game_seed: u64,
     /// 席ごとに RuleBot が打つか（全員がボットの対局は作れない）
     pub bots: Vec<bool>,
+    /// 牌譜の `players[].name`（席ごとの打ち手。`None` なら `seat{n}`／`rulebot`）
+    pub names: Option<Vec<String>>,
+}
+
+/// RuleBot の席の判断（`record_logs` のときだけ記録する。注釈のキーと選んだ行動、LOG_FORMAT §6）
+#[derive(Debug, Clone)]
+pub struct BotDecision {
+    pub kyoku_idx: i32,
+    pub event_idx: i32,
+    pub seat: u8,
+    pub decision: String,
+    pub choices: Vec<String>,
 }
 
 /// 環境の設定
@@ -135,6 +147,8 @@ pub struct Finished {
     pub stats: Vec<SeatStats>,
     /// RuleBot が打った席
     pub bots: Vec<bool>,
+    /// RuleBot の席の判断（`record_logs` のときだけ）
+    pub bot_decisions: Vec<BotDecision>,
     /// この対局でイベント列が上限を超えた行の数（D-045）
     pub overflow: u32,
     pub log_jsonl: Option<String>,
@@ -153,6 +167,8 @@ struct Table {
     game: Game,
     presets: Vec<&'static Preset>,
     bots: Vec<bool>,
+    names: Option<Vec<String>>,
+    bot_decisions: Vec<BotDecision>,
     /// Python に返す判断ポイント（ボットでない席）
     pending: Vec<Pending>,
     /// 同じ場のボットの席の行動（Python の答えと合わせて進める）
@@ -327,6 +343,8 @@ impl VecEnv {
                 game: Game::new(cfg.rules.clone(), WallSource::Seed(0)),
                 presets: Vec::new(),
                 bots: Vec::new(),
+                names: None,
+                bot_decisions: Vec::new(),
                 pending: Vec::new(),
                 bot_actions: Vec::new(),
                 next_decision: (idx as i64) << 40,
@@ -501,6 +519,8 @@ impl VecEnv {
                         t.game_id = s.game_id;
                         t.game_seed = s.game_seed;
                         t.bots = s.bots;
+                        t.names = s.names;
+                        t.bot_decisions.clear();
                         t.overflow = 0;
                         t.game = Game::new(self.cfg.rules.clone(), WallSource::Seed(s.game_seed));
                         let n = self.cfg.rules.table.num_players;
@@ -553,6 +573,7 @@ impl VecEnv {
                     game_id: i as i64,
                     game_seed: game_seed(self.cfg.seed, i),
                     bots: vec![false; n],
+                    names: None,
                 })
             }
         }
@@ -636,6 +657,15 @@ fn settle(cfg: &EnvConfig, key: &str, t: &mut Table) -> Option<Finished> {
         for d in t.game.decisions() {
             if t.bots[usize::from(d.seat)] {
                 let a = with_worker(&cfg.rules, key, |_, bot| bot.choose(k, d));
+                if cfg.record_logs {
+                    t.bot_decisions.push(BotDecision {
+                        kyoku_idx: t.game.kyokus().count() as i32 - 1,
+                        event_idx: k.events().len() as i32 - 1,
+                        seat: d.seat,
+                        decision: a.to_string(),
+                        choices: d.choices.iter().map(|c| c.to_string()).collect(),
+                    });
+                }
                 bot_actions.push((d.seat, a));
             } else {
                 pending.push(Pending {
@@ -672,12 +702,10 @@ fn finish(cfg: &EnvConfig, t: &Table) -> Finished {
         let meta = mj_log::write::GameMeta {
             game_id: log_game_id(cfg.seed, t.game_id),
             players: (0..n)
-                .map(|s| {
-                    if t.bots[usize::from(s)] {
-                        format!("rulebot-{s}")
-                    } else {
-                        format!("seat{s}")
-                    }
+                .map(|s| match &t.names {
+                    Some(v) => v[usize::from(s)].clone(),
+                    None if t.bots[usize::from(s)] => format!("rulebot-{s}"),
+                    None => format!("seat{s}"),
                 })
                 .collect(),
             engine_version: env!("CARGO_PKG_VERSION").to_string(),
@@ -698,6 +726,7 @@ fn finish(cfg: &EnvConfig, t: &Table) -> Finished {
         kyokus: t.game.kyokus().count() as u32,
         stats: game_seat_stats(t.game.kyokus(), n),
         bots: t.bots.clone(),
+        bot_decisions: t.bot_decisions.clone(),
         overflow: t.overflow,
         log_jsonl,
     }
@@ -879,6 +908,7 @@ mod tests {
                 game_id: 1000 + g,
                 game_seed: 77 + (g as u64) / 3,
                 bots,
+                names: None,
             });
         }
         let mut env = VecEnv::new(EnvConfig {

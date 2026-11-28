@@ -443,6 +443,51 @@ pub fn run_spec(d: &Def) -> Result<Kyoku, String> {
     Ok(k)
 }
 
+/// 局面を1局戦の対局（`table.length = single`、手で組んだ牌山 `seed.rng = "manual"`）として台本どおりに回し、
+/// 牌譜（全情報版、LOG_FORMAT）を返す。牌譜再生画面のテストに使う（`export`）。
+/// 対局として回した局のイベント列が `run_spec` の局と一致しなければ誤り（親・場風・本場・持ち点などが対局の始まりと違う局面は書き出せない）
+pub fn export_log(d: &Def) -> Result<Vec<serde_json::Value>, String> {
+    let spec = run_spec(d)?;
+    let rules = presets::with(&d.rules()?, "[table]\nlength = 'single'");
+    let sc = d.scenario(&rules)?;
+    let mut g = mj_core::game::Game::new(
+        rules.clone(),
+        mj_core::game::WallSource::Manual(vec![sc.wall()]),
+    );
+    let mut p = d.script()?;
+    for _ in 0..10_000 {
+        if g.is_over() {
+            break;
+        }
+        let ds = g.decisions().to_vec();
+        let acts = p.act(g.current_kyoku(), &ds);
+        g.step(&acts).map_err(|e| format!("engine rejected: {e}"))?;
+    }
+    if !g.is_over() {
+        return Err("no progress".into());
+    }
+    let k = g.kyokus().next().ok_or("no kyoku")?;
+    if k != spec.events() {
+        return Err(format!(
+            "{}: the game does not reproduce the scenario kyoku (setup differs from a game start: oya/bakaze/honba/scores)",
+            d.id
+        ));
+    }
+    let meta = mj_log::write::GameMeta {
+        game_id: format!("scenario-{}", d.id),
+        players: (0..rules.table.num_players)
+            .map(|s| format!("seat{s}"))
+            .collect(),
+        engine_version: env!("CARGO_PKG_VERSION").to_string(),
+        engine_git: "scenario".to_string(),
+    };
+    // テスト用の固定の salt（本番は OS の乱数、LOG_FORMAT §4.6）
+    let mut salt = |k: u64| format!("{:032x}", 0x5ce7_0000 + k);
+    let log = mj_log::write::game_log(&g, &meta, &mut salt);
+    mj_log::validate_full(&log).map_err(|e| format!("{}: {e}", d.id))?;
+    Ok(log)
+}
+
 const BEGIN: &str = "<!-- BEGIN GENERATED: cargo run -p mj-scenarios -- gen -->";
 const END: &str = "<!-- END GENERATED -->";
 

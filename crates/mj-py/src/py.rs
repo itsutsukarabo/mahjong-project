@@ -132,6 +132,17 @@ fn to_py<'py>(py: Python<'py>, inner: &Inner, b: Batch) -> PyResult<Bound<'py, P
         x.set_item("kyokus", f.kyokus)?;
         x.set_item("stats", stats_dict(py, &f.stats)?)?;
         x.set_item("bots", f.bots)?;
+        let bd = PyList::empty(py);
+        for b in &f.bot_decisions {
+            let y = PyDict::new(py);
+            y.set_item("kyoku_idx", b.kyoku_idx)?;
+            y.set_item("event_idx", b.event_idx)?;
+            y.set_item("seat", b.seat)?;
+            y.set_item("decision", &b.decision)?;
+            y.set_item("choices", &b.choices)?;
+            bd.append(y)?;
+        }
+        x.set_item("bot_decisions", bd)?;
         x.set_item("overflow", f.overflow)?;
         x.set_item("log_jsonl", f.log_jsonl)?;
         fin.append(x)?;
@@ -143,7 +154,7 @@ fn to_py<'py>(py: Python<'py>, inner: &Inner, b: Batch) -> PyResult<Bound<'py, P
 #[pymethods]
 impl VecEnv {
     #[new]
-    #[pyo3(signature = (rules="tenhou-sanma", num_tables=64, seed=0, threads=0, reward="tenhou-sanma-7dan+", record_logs=false, max_events=192, overrides="", first_game_index=0, schedule=None, debug_obs=false))]
+    #[pyo3(signature = (rules="tenhou-sanma", num_tables=64, seed=0, threads=0, reward="tenhou-sanma-7dan+", record_logs=false, max_events=192, overrides="", first_game_index=0, schedule=None, debug_obs=false, player_names=None))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         rules: &str,
@@ -157,6 +168,7 @@ impl VecEnv {
         first_game_index: u64,
         schedule: Option<Vec<(i64, u64, Vec<bool>)>>,
         debug_obs: bool,
+        player_names: Option<Vec<Vec<String>>>,
     ) -> PyResult<Self> {
         let base = match rules {
             "tenhou-sanma" => presets::tenhou_sanma(),
@@ -175,8 +187,22 @@ impl VecEnv {
         let schedule = match schedule {
             None => None,
             Some(s) => {
+                if let Some(pn) = &player_names
+                    && pn.len() != s.len()
+                {
+                    return Err(PyValueError::new_err(
+                        "player_names must have one entry per schedule game",
+                    ));
+                }
+                let mut names_it = player_names.map(|v| v.into_iter());
                 let mut v = Vec::with_capacity(s.len());
                 for (game_id, game_seed, bots) in s {
+                    let names = names_it.as_mut().and_then(|it| it.next());
+                    if names.as_ref().is_some_and(|x| x.len() != n) {
+                        return Err(PyValueError::new_err(format!(
+                            "game {game_id}: player_names must have {n} names"
+                        )));
+                    }
                     if bots.len() != n || bots.iter().all(|&b| b) {
                         return Err(PyValueError::new_err(format!(
                             "game {game_id}: bots must have {n} seats and at least one non-bot seat"
@@ -186,6 +212,7 @@ impl VecEnv {
                         game_id,
                         game_seed,
                         bots,
+                        names,
                     });
                 }
                 Some(v)

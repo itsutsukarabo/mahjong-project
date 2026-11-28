@@ -271,7 +271,9 @@ version = "0.1.0"
 dependencies = [
  "mj-bots",
  "mj-core",
+ "mj-log",
  "serde",
+ "serde_json",
  "toml",
 ]
 

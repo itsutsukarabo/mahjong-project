@@ -313,10 +313,10 @@ def test_reward_1b_is_signed_log1p_of_hora_delta():
 
     fa = {"hora_delta": np.array([[12000, -12000, 0], [-3900, 0, 3900]]), "score_delta": np.array([[11000, -12000, 1000], [0, 0, 0]]),
           "hora": np.array([[1, 0, 0], [0, 0, 1]])}
-    r = terminal_reward(RewardCfg(stage="1b"), fa)
+    r = terminal_reward(RewardCfg(stage="1b", b_source="hora_delta"), fa)
     assert np.allclose(r, np.sign(fa["hora_delta"]) * np.log1p(np.abs(fa["hora_delta"]) / 10000))
     assert r[0, 0] == pytest.approx(np.log1p(1.2)) and r[0, 1] == pytest.approx(-np.log1p(1.2)) and r[0, 2] == 0
-    r2 = terminal_reward(RewardCfg(stage="1b", b_source="score_delta"), fa)
+    r2 = terminal_reward(RewardCfg(stage="1b"), fa)  # D-073：既定は局の点数の移動すべて（score_delta）
     assert r2[0, 2] == pytest.approx(np.log1p(0.1))
     assert (terminal_reward(RewardCfg(stage="1a"), fa) == fa["hora"]).all()
 
@@ -536,3 +536,57 @@ def test_s1a2_options_run(tmp_path):
 
     m = load_model_file(tmp_path / "s" / "models" / "snap_u0000003.pt", torch.device("cpu"))
     assert m.cand_head is not None
+
+
+def test_reward_1b_extreme_values():
+    """D-074：大きな放銃（負の値）・大きな和了でも計算が壊れない（有限・符号を保つ・単調・0 は 0）"""
+    from mjrl.config import RewardCfg
+    from mjrl.rollout import terminal_reward
+
+    v = np.array([[-10**9, -200000, -96000, -48000, -12000, -1000, -100, 0, 100, 1000, 12000, 48000, 96000, 200000, 10**9]], dtype=np.int64)
+    r = terminal_reward(RewardCfg(stage="1b"), {"score_delta": v})[0]
+    assert np.isfinite(r).all()
+    assert (np.sign(r) == np.sign(v[0])).all()
+    assert (np.diff(r) > 0).all()
+    assert r[7] == 0
+    assert np.allclose(r, -r[::-1])  # 正と負で同じ大きさ
+    assert r[3] == pytest.approx(-np.log1p(4.8))  # 48,000 の放銃 → −1.758
+
+
+def test_samples_names_and_all_seat_annotations(tmp_path):
+    """牌譜の players の name に席の打ち手を書き、相手の席の判断にも注釈を書く（過去のモデルは確率と価値、RuleBot は選んだ行動だけ）"""
+    from mjrl.pool import LATEST, Pool
+
+    cfg = tiny(pool__self_only=False, pool__n=2, pool__latest_frac=0.5)
+    cfg.samples.games = 4
+    t = env_batch(8)
+    from mjrl.model import dims_of
+
+    env = mj_py.VecEnv(num_tables=1, seed=0, overrides="[table]\nlength = 'single'")
+    dims = dims_of(env)
+    latest = MjModel(cfg.model, dims)
+    past = MjModel(cfg.model, dims)
+    pool = Pool(cfg.pool, 0)
+    f = tmp_path / "v.pt"
+    torch.save({"model": past.state_dict()}, f)
+    pool.add(200, f, tmp_path / "pool")
+    paths = play_and_write(cfg, latest, torch.device("cpu"), tmp_path / "out", 0, "tiny@u300", pool, {200: past}, bots=[False, False, True])
+    assert len(paths) == 8
+    seen_names = set()
+    for p in paths:
+        log = [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines()]
+        names = [x["name"] for x in log[0]["players"]]
+        seen_names |= set(names)
+        assert names[2] == "rulebot" and all(n in ("tiny@u300", "pool@u200") for n in names[:2])
+        ann_path = p.with_name(p.name.replace(".mjlog.jsonl", ".annot.jsonl"))
+        n = mj_py.validate_annotations(p.read_text(encoding="utf-8"), ann_path.read_text(encoding="utf-8"))
+        rows = [json.loads(x) for x in ann_path.read_text(encoding="utf-8").splitlines()]
+        assert n == len(rows)
+        for r in rows:
+            assert r["model"] == names[r["seat"]]
+            if r["model"] == "rulebot":
+                assert "policy" not in r and "value" not in r
+            else:
+                assert "policy" in r and "value" in r
+        assert any(r["model"] == "rulebot" for r in rows)
+    assert "pool@u200" in seen_names and "tiny@u300" in seen_names

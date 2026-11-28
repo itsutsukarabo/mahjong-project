@@ -186,7 +186,7 @@ class Trainer:
         if c.samples.every and u % c.samples.every == 0:
             with self.timer("samples"):
                 rnd = u // c.samples.every
-                play_and_write(c, self.model, self.dev, self.run / "samples" / f"u{u:07d}", rnd, f"{c.name}@u{u}")
+                play_and_write(c, self.model, self.dev, self.run / "samples" / f"u{u:07d}", rnd, f"{c.name}@u{u}", self.pool, self.opponents)
         if u % c.ckpt.every == 0:
             self.save()
 
@@ -319,7 +319,7 @@ class Trainer:
                 # 終わりの時点の自己対戦の牌譜も残す（途中の分は periodic が書く）
                 u = self.update_idx
                 with self.timer("samples"):
-                    play_and_write(c, self.model, self.dev, self.run / "samples" / f"u{u:07d}", 10_000 + u, f"{c.name}@u{u}")
+                    play_and_write(c, self.model, self.dev, self.run / "samples" / f"u{u:07d}", 10_000 + u, f"{c.name}@u{u}", self.pool, self.opponents)
             p = self.save()
             self.events_log.append({"event": "stop", "update": self.update_idx, "checkpoint": str(p), "time": time.time()})
 
