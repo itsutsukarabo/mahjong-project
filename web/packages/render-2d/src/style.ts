@@ -168,6 +168,10 @@ export const css = `
 .result-limit { font-size: 22px; font-weight: 800; color: #b3261e; }
 .result-points { font-size: 22px; font-weight: 800; font-variant-numeric: tabular-nums; }
 .result-pao { font-size: 12px; color: #8a2b2b; }
+.result-pay { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; margin-top: 2px; }
+.pay-text { font-size: 18px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.pay-list { font-size: 13px; font-variant-numeric: tabular-nums; }
+.pay-extra { font-size: 13px; color: #555; font-variant-numeric: tabular-nums; }
 /* 和了形：14 枚＋副露が窓の幅に1段で入る大きさ（28px まで） */
 .result-hand {
   display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-end;

@@ -7,4 +7,5 @@ export { type TileOptions, type TileRenderer, ensureTileSprite, svgTiles, tileKi
 export { tileArt, ALL_TILES } from "./tile-art";
 export { YAKU_JA, REASON_JA, actionLabel, limitName } from "./labels";
 export { css } from "./style";
+export { type Payments, horaPayments } from "./payments";
 export { renderSide, sideCss } from "./side";

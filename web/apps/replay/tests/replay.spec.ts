@@ -219,6 +219,28 @@ test("result window names the hand from hora.limit, and from han only in old log
   await expect(page.locator(".result-limit")).toHaveCount(0);
 });
 
+test("tsumo result shows per-player payments with honba and kyotaku apart", async ({ page }) => {
+  // 三麻（ツモ損）：親のツモ 12,000 → 6,000オール、供託 1,000
+  await open(page, "log=fixtures/rulebot.mjlog.jsonl&kyoku=0&event=82&anim=0");
+  const pay = page.locator("[data-part=payments]");
+  await expect(pay.locator(".pay-text")).toHaveText("6,000オール");
+  await expect(pay.locator(".pay-kyotaku")).toHaveText("供託 +1,000");
+  await expect(pay.locator(".pay-honba")).toHaveCount(0);
+  // 子のツモ・2本場：2,000・4,000、本場 +2,000、供託 +1,000
+  await open(page, "log=fixtures/rulebot.mjlog.jsonl&kyoku=6&event=98&anim=0");
+  await expect(pay.locator(".pay-text")).toHaveText("2,000・4,000");
+  await expect(pay.locator(".pay-honba")).toHaveText("本場 +2,000");
+  await expect(pay.locator(".pay-kyotaku")).toHaveText("供託 +1,000");
+  // 四麻：親のツモ・1本場 → 3,900オール、本場 +300
+  await open(page, "log=fixtures/yonma.mjlog.jsonl&kyoku=11&event=50&anim=0");
+  await expect(pay.locator(".pay-text")).toHaveText("3,900オール");
+  await expect(pay.locator(".pay-honba")).toHaveText("本場 +300");
+  // ロンは書き方なし、本場・供託だけ
+  await open(page, "log=fixtures/rulebot.mjlog.jsonl&kyoku=2&event=107&anim=0");
+  await expect(pay.locator(".pay-text")).toHaveCount(0);
+  await expect(pay.locator(".pay-honba")).toHaveText("本場 +2,000");
+});
+
 test("kita is shown as one tile with its count", async ({ page }) => {
   await open(page, "log=fixtures/rulebot.mjlog.jsonl&kyoku=0&event=60&anim=0&seat=1");
   const kita = page.locator(".self [data-part=kita]");

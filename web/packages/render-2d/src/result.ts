@@ -2,6 +2,7 @@
 import type { Hora, ReplayMeta, TableView } from "@mj/log-types";
 import { DORA_IDS, REASON_JA, WIND_JA, YAKU_JA, limitName, signed } from "./labels";
 import { el, meldEl } from "./dom";
+import { horaPayments } from "./payments";
 import type { TileRenderer } from "./tiles";
 
 function closeButton(onClose?: () => void): HTMLElement {
@@ -54,6 +55,16 @@ function horaEl(view: TableView, h: Hora, tiles: TileRenderer): HTMLElement {
   value.append(el("span", "result-points", `${h.points.toLocaleString("ja-JP")}点`));
   if (h.pao !== undefined) value.append(el("span", "result-pao", `包：${seatName(view, h.pao)}`));
   box.append(value);
+  // 支払いの書き方（ツモ）と、本場・供託の分（牌譜の deltas から分ける。点数は計算しない）
+  const pay = horaPayments(h, view.oya);
+  const payRow = el("div", "result-pay");
+  payRow.dataset.part = "payments";
+  if (pay.text) payRow.append(el("span", "pay-text", pay.text));
+  else if (h.actor === h.target || h.pao !== undefined)
+    payRow.append(el("span", "pay-list", pay.paid.map((p) => `${seatName(view, p.seat)} ${p.amount.toLocaleString("ja-JP")}`).join("・")));
+  if (pay.honba > 0) payRow.append(el("span", "pay-extra pay-honba", `本場 +${pay.honba.toLocaleString("ja-JP")}`));
+  if (pay.kyotaku > 0) payRow.append(el("span", "pay-extra pay-kyotaku", `供託 +${pay.kyotaku.toLocaleString("ja-JP")}`));
+  if (payRow.childElementCount > 0) box.append(payRow);
   // 和了形：手牌＋和了牌＋副露
   const hand = el("div", "result-hand");
   hand.append(tilesRow(h.hand.tehai, tiles), tilesRow([h.pai], tiles, "result-win"));
