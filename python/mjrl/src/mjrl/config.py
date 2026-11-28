@@ -79,9 +79,9 @@ class RewardCfg:
     stage: str = "1a"
     # ポテンシャル Φ = −シャンテン数 × shanten_coef（γ は ppo.gamma と同じ、D-051）
     shanten_coef: float = 0.1
-    # 1b：局収支のもと。"hora_delta"（和了の精算 hora.deltas の和：和了者 ＋、放銃者・ツモの支払い −。本場・供託を含み、
+    # 1b：局収支のもと（D-073 で既定は "score_delta"）。"hora_delta"（和了の精算 hora.deltas の和：和了者 ＋、放銃者・ツモの支払い −。本場・供託を含み、
     # 立直棒・ノーテン罰符を含まない）か "score_delta"（局の始めと終わりの持ち点の差。立直棒・ノーテン罰符も含む）
-    b_source: str = "hora_delta"
+    b_source: str = "score_delta"
     # 1b：報酬 = sign(v) · log1p(|v| / score_scale)（02_RL_DESIGN：1万点で割って log1p）
     score_scale: float = 10000.0
 

@@ -3,7 +3,7 @@ name = "s1b"
 purpose = """
 何を確かめる実験か：①-a の最良のモデルから、報酬を局収支（和了の精算 ÷ 1万点 を log1p で縮める）に変え、
 対戦相手を最新 50%・過去 50%（D-052）にして、和了率を大きく落とさずに放銃率が下がり平均打点・局収支が上がるか。
-始め方：--set 'init_from="runs/<①-a の実験>/best.pt"'
+始め方：--set 'init_from="runs/s1a2/best.pt"'（s1a2 と同じモデルの形：cand_head）
 """
 device = "cuda"
 seed = 1
@@ -20,6 +20,9 @@ layers = 4
 d_model = 256
 heads = 8
 ff = 1024
+# D-071
+cand_head = true
+cand_hidden = 64
 
 [ppo]
 steps_per_update = 128
@@ -29,6 +32,9 @@ minibatch = 512
 epochs = 2
 length_grouped = true
 adv_norm = "batch"
+# D-070：①-b 以降も続ける
+call_ent_coef = 0.5
+call_ent_floor = 0.3
 gamma = 0.995
 lam = 0.95
 lr = 3e-4
@@ -37,8 +43,11 @@ total_updates = 20000
 
 [reward]
 stage = "1b"
-b_source = "hora_delta"
+# D-073：局の点数の移動をすべて入れる（和了・立直棒・聴牌料・本場・供託）
+b_source = "score_delta"
+# D-074：符号(Δ) × log(1 + |Δ| ÷ 10000)
 score_scale = 10000.0
+# D-075：シャンテン数のポテンシャル型の報酬を残す（shanten_coef = 0.1）
 shanten_coef = 0.1
 
 [pool]
@@ -55,8 +64,10 @@ every = 10
 keep = 3
 
 [samples]
-every = 50
+every = 25
 games = 2
+games_sample = 2
+games_greedy = 4
 
 [eval]
 every = 25
