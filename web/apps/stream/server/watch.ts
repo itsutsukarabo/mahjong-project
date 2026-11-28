@@ -2,7 +2,7 @@
 // fs.watch は Windows で追記を取りこぼすことがあるので、一定の間隔でファイルの大きさを見て、増えた分だけ読む。
 import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import type { EvalRow, EvalVs, Mode, PlayRates, RatingSnapshot, SampleEntry, ServerMessage, StatsRow } from "../shared/protocol.ts";
+import type { CurriculumState, EvalRow, EvalVs, Mode, PlayRates, RatingSnapshot, SampleEntry, ServerMessage, StatsRow, TrainingEvent } from "../shared/protocol.ts";
 
 type Json = Record<string, unknown>;
 
@@ -200,10 +200,12 @@ export class RunWatcher {
   private evals: JsonlTail;
   private rating: JsonlTail;
   private curriculum: JsonlTail;
+  private events: JsonlTail;
+  private eventRows: TrainingEvent[] = [];
   private statsRows = new Map<number, StatsRow>();
   private evalRows = new Map<number, EvalRow>();
   private ratingLatest: RatingSnapshot | null = null;
-  private curriculumLatest: Extract<ServerMessage, { type: "curriculum" }>["latest"] = null;
+  private curriculumLatest: CurriculumState | null = null;
   private samples = new Map<string, SampleState>();
   name: string | null = null;
 
@@ -213,6 +215,7 @@ export class RunWatcher {
     this.evals = new JsonlTail(join(dir, "eval.jsonl"));
     this.rating = new JsonlTail(join(dir, "rating.jsonl"));
     this.curriculum = new JsonlTail(join(dir, "curriculum.jsonl"));
+    this.events = new JsonlTail(join(dir, "events.jsonl"));
   }
 
   /** 1回見回る。変わった分のメッセージを返す */
@@ -251,8 +254,27 @@ export class RunWatcher {
       const { reset, rows } = this.curriculum.poll();
       const r = rows.length > 0 ? rows[rows.length - 1]! : null;
       if (reset) this.curriculumLatest = null;
-      if (r && num(r.update) !== null) this.curriculumLatest = { update: num(r.update)!, stage: str(r.stage), target: str(r.target), reached: r.reached === true };
+      for (const row of rows) {
+        const update = num(row.update);
+        if (update === null) continue;
+        const stage = str(row.stage);
+        const prev = this.curriculumLatest;
+        // 段が変わったら「初めて達した行」を数え直す
+        let reachedAt = prev && prev.stage === stage ? prev.reached_at : null;
+        if (row.reached === true && !reachedAt) reachedAt = { update, time: num(row.time) };
+        this.curriculumLatest = { update, stage, target: str(row.target), reached: row.reached === true, reached_at: reachedAt };
+      }
       if (reset || r) out.push({ type: "curriculum", latest: this.curriculumLatest });
+    }
+    {
+      const { reset, rows } = this.events.poll();
+      if (reset) this.eventRows = [];
+      const fresh = rows.flatMap((r) => {
+        const event = str(r.event);
+        return event ? [{ event, update: num(r.update), time: num(r.time) }] : [];
+      });
+      this.eventRows.push(...fresh);
+      if (reset || fresh.length > 0) out.push({ type: "events", reset, rows: reset ? this.eventRows : fresh });
     }
     if (this.pollSamples()) out.push({ type: "samples", list: this.sampleList() });
     return out;
@@ -267,6 +289,7 @@ export class RunWatcher {
       { type: "rating", latest: this.ratingLatest },
       { type: "curriculum", latest: this.curriculumLatest },
       { type: "samples", list: this.sampleList() },
+      { type: "events", reset: true, rows: this.eventRows },
     ];
   }
 

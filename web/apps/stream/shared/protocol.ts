@@ -63,13 +63,30 @@ export interface SampleEntry {
   time: number;
 }
 
+/** events.jsonl の1行（学習の開始・再開・停止・記念のモデルの保存）。種類・更新の番号・時刻だけ（チェックポイントのパスは送らない） */
+export interface TrainingEvent {
+  event: string;
+  update: number | null;
+  time: number | null;
+}
+
+/** curriculum.jsonl の最後の行と、その段で初めて目安に達した行（出来事の表示に使う） */
+export interface CurriculumState {
+  update: number;
+  stage: string | null;
+  target: string | null;
+  reached: boolean;
+  reached_at: { update: number; time: number | null } | null;
+}
+
 export type ServerMessage =
   | { type: "hello"; name: string | null; defaultMode: Mode }
   | { type: "stats"; reset: boolean; rows: StatsRow[] }
   | { type: "eval"; reset: boolean; rows: EvalRow[] }
   | { type: "rating"; latest: RatingSnapshot | null }
-  | { type: "curriculum"; latest: { update: number; stage: string | null; target: string | null; reached: boolean } | null }
-  | { type: "samples"; list: SampleEntry[] };
+  | { type: "curriculum"; latest: CurriculumState | null }
+  | { type: "samples"; list: SampleEntry[] }
+  | { type: "events"; reset: boolean; rows: TrainingEvent[] };
 
 /** 段の名前（"1a" → "①-a"） */
 export function stageLabel(stage: string | null | undefined): string {
