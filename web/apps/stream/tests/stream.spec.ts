@@ -265,7 +265,10 @@ test("charts have axes, switch between the recent hours and the whole run, and l
         const id = s.parentElement?.parentElement?.id;
         const box = s.getBoundingClientRect();
         const labels = [...s.querySelectorAll<SVGTextElement>("[data-label=end]")].map((t) => t.getBoundingClientRect());
+        const ticks = [...s.querySelectorAll<SVGTextElement>("[data-tick]")].map((t) => t.getBoundingClientRect());
         for (const l of labels) if (l.top < box.top - 0.5 || l.bottom > box.bottom + 0.5 || l.right > box.right + 0.5) bad.push(`${id}: label outside`);
+        // 値のラベルと目盛りの文字も重ならない
+        for (const l of labels) for (const t of ticks) if (l.left < t.right - 0.5 && t.left < l.right - 0.5 && l.top < t.bottom - 0.5 && t.top < l.bottom - 0.5) bad.push(`${id}: label on a tick`);
         for (let i = 0; i < labels.length; i++)
           for (let j = i + 1; j < labels.length; j++) {
             const a = labels[i]!;

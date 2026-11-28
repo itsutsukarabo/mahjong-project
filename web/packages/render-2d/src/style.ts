@@ -84,7 +84,7 @@ export const css = `
 .dora { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: #aebccc; }
 .dora-corner { position: absolute; left: 6px; top: 6px; z-index: 2; }
 .dora-top { position: absolute; transform: translateX(-50%); flex-direction: row; align-items: center; gap: 8px; z-index: 2; }
-.dora-top .dora-label { writing-mode: vertical-rl; letter-spacing: 0.1em; }
+.dora-top .dora-label { white-space: nowrap; }
 .dora-tiles { display: flex; gap: 1px; }
 
 /* 縦画面：他家の段 */

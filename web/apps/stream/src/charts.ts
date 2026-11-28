@@ -145,10 +145,14 @@ export function lineChart(o: ChartOptions): string {
     parts.push(`<text x="${padL - 5}" y="${y}" fill="${COLORS.muted}" font-size="${fs * 0.9}" text-anchor="end" dominant-baseline="middle" font-variant-numeric="tabular-nums" data-tick="y">${esc(tickFmt(v))}</text>`);
   }
   parts.push(`<line x1="${padL}" x2="${w - padR}" y1="${h - padB}" y2="${h - padB}" stroke="${COLORS.axis}" stroke-width="1"/>`);
+  const plotR = w - padR;
   for (const v of hourTicks(o.x0, o.x1)) {
-    const x = X(v).toFixed(1);
+    const xv = X(v);
+    const x = xv.toFixed(1);
+    // 両端の目盛りの文字は描く範囲の内側に寄せる（右の値のラベルの欄にはみ出さない）
+    const anchor = xv > plotR - fs * 1.2 ? "end" : xv < padL + fs * 1.2 ? "start" : "middle";
     parts.push(`<line x1="${x}" x2="${x}" y1="${h - padB}" y2="${h - padB + 4}" stroke="${COLORS.axis}" stroke-width="1"/>`);
-    parts.push(`<text x="${x}" y="${h - padB + fs * 0.95}" fill="${COLORS.muted}" font-size="${fs * 0.9}" text-anchor="middle" dominant-baseline="middle" data-tick="x">${hourLabel(v)}</text>`);
+    parts.push(`<text x="${x}" y="${h - padB + fs * 0.95}" fill="${COLORS.muted}" font-size="${fs * 0.9}" text-anchor="${anchor}" dominant-baseline="middle" data-tick="x">${hourLabel(v)}</text>`);
   }
   for (const m of o.vmarks ?? []) {
     if (m.x < o.x0 || m.x > o.x1) continue;
@@ -188,7 +192,8 @@ export function lineChart(o: ChartOptions): string {
     }
   }
   // 文字の箱の高さは約 1.5 字（中心より少し上に寄る）：中心の間を 1.7 字あけ、上は 1 字・下は 0.8 字の内側に置く
-  const pos = spreadLabels(labels.map((l) => l.y), fs * 1.7, fs, h - fs * 0.8);
+  // 下は横軸の線まで（目盛りの文字の段に入れない）
+  const pos = spreadLabels(labels.map((l) => l.y), fs * 1.7, fs, h - padB - fs * 0.2);
   labels.forEach((l, i) => {
     if (l.base) parts.push(`<line x1="${w - padR + 2}" x2="${w - padR + 2 + fs * 0.6}" y1="${pos[i]!.toFixed(1)}" y2="${pos[i]!.toFixed(1)}" stroke="${COLORS.baseline}" stroke-width="2" stroke-dasharray="3 2"/>`);
     parts.push(`<text x="${w - padR + (l.base ? 4 + fs * 0.7 : 6)}" y="${pos[i]!.toFixed(1)}" fill="${l.color}" font-size="${fs}" dominant-baseline="middle" font-variant-numeric="tabular-nums" data-label="end">${esc(l.text)}</text>`);
