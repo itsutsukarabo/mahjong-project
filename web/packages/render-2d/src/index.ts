@@ -2,10 +2,10 @@
 // しない（原則1）。配置・帯・アニメーションの決めごとは docs/spec/REPLAY_UI.md。牌の絵は tile-art.ts（1か所）。
 export { type AiOptions, type RenderOptions, render } from "./table";
 export { captureRects, playCues, type PlayOptions, type Rects } from "./anim";
-export { type LayoutKind, type Metrics, chooseLayout, computeMetrics, relPos } from "./layout";
+export { type LayoutKind, type LayoutOptions, type Metrics, ROT, chooseLayout, computeMetrics, relPos, tileH } from "./layout";
 export { type TileOptions, type TileRenderer, ensureTileSprite, svgTiles, tileKind } from "./tiles";
 export { tileArt, ALL_TILES } from "./tile-art";
-export { YAKU_JA, REASON_JA, actionLabel, limitName } from "./labels";
+export { YAKU_JA, REASON_JA, WIND_JA, actionLabel, limitName, pct } from "./labels";
 export { css } from "./style";
 export { type Payments, horaPayments } from "./payments";
 export { renderSide, sideCss } from "./side";

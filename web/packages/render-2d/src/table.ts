@@ -220,6 +220,15 @@ function boardEl(view: TableView, opts: RenderOptions, tiles: TileRenderer, turn
       board.append(plate);
     }
   }
+  if (m.layout === "landscape" && m.doraTop) {
+    // ドラ表示牌：三麻の空いた上の腕の、中央パネルの真上（配信画面）
+    const w = Math.min(m.rw, Math.floor((m.topArm - 8) / 1.36));
+    const d = doraEl(view, w, tiles);
+    d.classList.add("dora-top");
+    d.style.left = `${m.cx}px`;
+    d.style.top = `${Math.max(0, Math.round((m.topArm - tileH(w)) / 2) - 2)}px`;
+    board.append(d);
+  }
   if (m.layout === "portrait") {
     // ドラ表示牌：盤の左上（四麻は左上の隅、三麻は詰めた上の腕）
     const d = doraEl(view, m.doraW, tiles);
@@ -384,9 +393,12 @@ export function render(container: HTMLElement, view: TableView, opts: RenderOpti
   stage.style.height = `${m.height}px`;
   stage.style.setProperty("--shout", `${Math.round(m.rw * 1.5)}px`);
   if (m.layout === "landscape") {
-    const d = doraEl(view, m.rw, tiles);
-    d.classList.add("dora-corner");
-    stage.append(d);
+    // ドラ表示牌：左上の隅（doraTop なら盤の中、中央パネルの上：boardEl）
+    if (!m.doraTop) {
+      const d = doraEl(view, m.rw, tiles);
+      d.classList.add("dora-corner");
+      stage.append(d);
+    }
     stage.append(boardEl(view, opts, tiles, turn));
   } else {
     stage.append(oppRowsEl(view, opts, tiles, turn), boardEl(view, opts, tiles, turn));

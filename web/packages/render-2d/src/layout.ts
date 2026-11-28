@@ -56,6 +56,8 @@ export interface Metrics {
   stripCy: number;
   /** 縦画面：他家の1段の高さ */
   oppRowH: number;
+  /** 三麻の横画面で、ドラ表示を中央パネルの上（空いた上の腕）に置く（LayoutOptions.doraTop） */
+  doraTop: boolean;
   /** 自分の手牌の段（副露の段・手牌・帯・一覧）の高さ */
   selfH: number;
 }
@@ -79,10 +81,12 @@ function base(width: number, height: number, n: number, layout: LayoutKind, rw: 
  * 横画面：盤の左右（と四麻なら上）に他家の手牌の帯、盤の下に自分の手牌と帯。
  * 河の牌の幅を大きい方から試し、全体が入る最大のものを使う
  */
-function landscape(width: number, height: number, n: number, maxRiver = 40): Metrics {
-  for (let rw = maxRiver; rw >= 12; rw--) {
+function landscape(width: number, height: number, n: number, opts: LayoutOptions): Metrics {
+  const doraTop = !!opts.doraTop && n === 3;
+  for (let rw = opts.maxRiver ?? 40; rw >= 12; rw--) {
     const b = base(width, height, n, "landscape", rw);
-    const topArm = n === 4 ? b.gap + b.riverH : Math.min(b.gap + b.riverH, 72);
+    // 三麻の上の腕は名前が入るだけ（72px）。ドラ表示を置くなら牌1枚の高さ＋余白まで広げる
+    const topArm = n === 4 ? b.gap + b.riverH : Math.min(b.gap + b.riverH, doraTop ? Math.max(72, b.rh + 16) : 72);
     const armsH = topArm + b.center + b.gap + b.riverH;
     const ow = Math.min(rw, Math.floor(armsH / 21));
     const oh = tileH(ow);
@@ -102,7 +106,7 @@ function landscape(width: number, height: number, n: number, maxRiver = 40): Met
       const cy = top + topArm + Math.round(b.center / 2);
       const stripLen = n === 4 ? b.cross : armsH;
       const stripCy = n === 4 ? cy : top + Math.round(armsH / 2);
-      return { ...b, ow, oh, od, hw, hh, mw, mh, bandH, listH, boardW, boardH, cx: Math.round(boardW / 2), cy, stripGap, topArm, stripLen, stripCy, oppRowH: 0, selfH };
+      return { ...b, ow, oh, od, hw, hh, mw, mh, bandH, listH, boardW, boardH, cx: Math.round(boardW / 2), cy, stripGap, topArm, stripLen, stripCy, oppRowH: 0, selfH, doraTop };
     }
   }
   return portrait(width, height, n);
@@ -142,7 +146,7 @@ function portrait(width: number, height: number, n: number): Metrics {
     const selfH = self0 - band0 + bandH;
     const m: Metrics = {
       ...b, centerW, centerH, sidePer, sideDepth, doraW, ow, oh, od, hw, hh, mw, mh, bandH, listH, boardW, boardH,
-      cx: Math.round(boardW / 2), cy: topArm + Math.round(centerH / 2), stripGap: 0, topArm, stripLen: 0, stripCy: 0, oppRowH, selfH,
+      cx: Math.round(boardW / 2), cy: topArm + Math.round(centerH / 2), stripGap: 0, topArm, stripLen: 0, stripCy: 0, oppRowH, selfH, doraTop: false,
     };
     return { m, ok: boardW <= width && used <= height };
   };
@@ -162,9 +166,15 @@ export function chooseLayout(width: number, height: number): LayoutKind {
   return width < 700 || width < height * 0.8 ? "portrait" : "landscape";
 }
 
-/** maxRiver：河の牌の幅の上限（既定 40px。配信画面の 1920×1080 のように広い画面で大きくするとき） */
-export function computeMetrics(width: number, height: number, n: number, layout: LayoutKind = chooseLayout(width, height), maxRiver = 40): Metrics {
-  return layout === "landscape" ? landscape(width, height, n, maxRiver) : portrait(width, height, n);
+export interface LayoutOptions {
+  /** 河の牌の幅の上限（既定 40px。配信画面の 1920×1080 のように広い画面で大きくするとき） */
+  maxRiver?: number;
+  /** 三麻の横画面で、ドラ表示を左上の隅でなく中央パネルの上（空いた上の腕）に置く（配信画面） */
+  doraTop?: boolean;
+}
+
+export function computeMetrics(width: number, height: number, n: number, layout: LayoutKind = chooseLayout(width, height), opts: LayoutOptions = {}): Metrics {
+  return layout === "landscape" ? landscape(width, height, n, opts) : portrait(width, height, n);
 }
 
 /** 席の位置（視点の席からの相対。0 = 下、1 = 右（下家）、2 = 上（対面）、3 = 左（上家））。三麻は 0・1・3 を使う（上を空ける） */
