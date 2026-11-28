@@ -79,8 +79,8 @@ function base(width: number, height: number, n: number, layout: LayoutKind, rw: 
  * 横画面：盤の左右（と四麻なら上）に他家の手牌の帯、盤の下に自分の手牌と帯。
  * 河の牌の幅を大きい方から試し、全体が入る最大のものを使う
  */
-function landscape(width: number, height: number, n: number): Metrics {
-  for (let rw = 40; rw >= 12; rw--) {
+function landscape(width: number, height: number, n: number, maxRiver = 40): Metrics {
+  for (let rw = maxRiver; rw >= 12; rw--) {
     const b = base(width, height, n, "landscape", rw);
     const topArm = n === 4 ? b.gap + b.riverH : Math.min(b.gap + b.riverH, 72);
     const armsH = topArm + b.center + b.gap + b.riverH;
@@ -162,8 +162,9 @@ export function chooseLayout(width: number, height: number): LayoutKind {
   return width < 700 || width < height * 0.8 ? "portrait" : "landscape";
 }
 
-export function computeMetrics(width: number, height: number, n: number, layout: LayoutKind = chooseLayout(width, height)): Metrics {
-  return layout === "landscape" ? landscape(width, height, n) : portrait(width, height, n);
+/** maxRiver：河の牌の幅の上限（既定 40px。配信画面の 1920×1080 のように広い画面で大きくするとき） */
+export function computeMetrics(width: number, height: number, n: number, layout: LayoutKind = chooseLayout(width, height), maxRiver = 40): Metrics {
+  return layout === "landscape" ? landscape(width, height, n, maxRiver) : portrait(width, height, n);
 }
 
 /** 席の位置（視点の席からの相対。0 = 下、1 = 右（下家）、2 = 上（対面）、3 = 左（上家））。三麻は 0・1・3 を使う（上を空ける） */
