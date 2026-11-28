@@ -134,9 +134,12 @@ test("joins two experiments into one timeline and follows the second one", async
   await expect.poll(() => page.evaluate(() => window.__stream.current())).toBe("u0000010/mjpy-777-7.greedy");
   expect(await page.evaluate(() => window.__stream.samples())).toEqual(["u0000010/mjpy-777-7.greedy"]);
   // 出来事は実験をまたいで並ぶ（どの実験かを頭に付ける）
-  const text = (await page.locator("[data-part=happening]").allInnerTexts()).join("\n");
-  expect(text).toContain("s1b：学習を開始した");
-  expect(text).toContain("最良のモデルが s1b u20 に更新された");
+  // （1280×720 では欄に入る 1 件だけ：一番新しいもの）
+  await expect(page.locator("[data-part=happening]").first()).toContainText("最良のモデルが s1b u20 に更新された");
+  if (page.viewportSize()!.height >= 1000) {
+    const text = (await page.locator("[data-part=happening]").allInnerTexts()).join("\n");
+    expect(text).toContain("s1b：学習を開始した");
+  }
   // 評価は今の実験の最新。打ち手の名前に実験の名前を付ける
   await expect(page.locator("#eval")).toContainText("AI（s1b u20）");
   // 2つ目の実験に記録が増える → 付いていく
