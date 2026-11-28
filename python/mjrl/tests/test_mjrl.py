@@ -333,3 +333,144 @@ def test_pool_runs_with_1b(tmp_path):
     # 対局が終わらなかった更新は None（小さな設定では起こる）
     assert any(r["reward"]["terminal_mean_latest"] is not None for r in st)
     assert all("hora_delta" in r["play"]["latest"]["counts"] for r in st if "latest" in r["play"])
+
+
+class _DiscardStub(torch.nn.Module):
+    """打牌の候補のうち「切った後のシャンテン数」が最大（worst）か最小（best）の牌を選ぶ打ち手（シャンテン報酬のテスト用）"""
+
+    def __init__(self, layout, dims, worst: bool):
+        super().__init__()
+        from mjrl.stats import dahai_tiles
+
+        off = {n: o for n, o, _ in layout}
+        self.dc = off["discard_candidates"]
+        self.tile = torch.from_numpy(dahai_tiles(mj_py.action_names()))
+        self.worst = worst
+        self.dims = dims
+        self.w = torch.nn.Parameter(torch.zeros(1))
+
+    def forward(self, policy, events, events_len, mask, critic):
+        from mjrl.model import Output
+
+        b = policy.shape[0]
+        sh = policy[:, self.dc + 37 : self.dc + 74] * 8 - 1  # (B, 37)
+        t = self.tile.clamp(min=0)
+        score = sh[:, t] * (1.0 if self.worst else -1.0)  # 打牌の行動ごとの切った後のシャンテン数
+        logits = torch.where(self.tile >= 0, score * 50.0, torch.zeros_like(score))
+        logits = logits.masked_fill(~mask, -1e9)
+        z = torch.zeros(b)
+        return Output(logits=logits, value=z, hand=torch.zeros(b, 3, 34, 5), shanten=torch.zeros(b, 3, 10), tenpai=torch.zeros(b, 3), waits=torch.zeros(b, 3, 34))
+
+
+@pytest.mark.parametrize("worst", [True, False])
+def test_shanten_shaping_sign_and_timing(worst):
+    """ポテンシャル型のシャンテン報酬（D-051）：行の報酬 = γΦ(その席の次の判断ポイント) − Φ(この判断ポイント)、局の終わりは 終わりの報酬 − Φ。
+    Φ = −係数 × シャンテン数（普通の手・七対子・国士無双の最小、観測の自分のシャンテン数）。
+    シャンテン数が戻る（次の判断ポイントで増える）行は負、進む行は正。わざとシャンテン数を戻す打ち手では負の行が多く、最善の打ち手では少ない"""
+    from mjrl.pool import Pool
+    from mjrl.rollout import Collector
+    from mjrl.stats import Accum
+    from mjrl.timing import GpuSampler, Timer
+
+    cfg = tiny()
+    cfg.env.tables = 16
+    cfg.ppo.steps_per_update = 150
+    col = Collector(cfg, Pool(cfg.pool, 0), torch.device("cpu"))
+    stub = _DiscardStub(col.env.policy_layout, None, worst)
+
+    class _G:
+        def sample(self):
+            pass
+
+    rows = col.collect(stub, {}, Timer(), _G(), Accum())
+    g, c = cfg.ppo.gamma, cfg.reward.shanten_coef
+    sh = -rows.phi / c
+    nxt = rows.next
+    mid = (nxt >= 0) & ~rows.done
+    exp = g * rows.phi[nxt[mid]] - rows.phi[mid]
+    assert np.allclose(rows.reward[mid], exp)
+    up = mid.copy()
+    up[mid] = sh[nxt[mid]] > sh[mid]  # 次の判断ポイントでシャンテン数が増えた（戻った）
+    down = mid.copy()
+    down[mid] = sh[nxt[mid]] < sh[mid]
+    assert up.any() and down.any()
+    assert (rows.reward[up] < 0).all() and (rows.reward[down] > 0).all()
+    # 次の判断ポイントは同じ卓・同じ席・同じ対局で、後の step
+    assert (rows.table[nxt[mid]] == rows.table[mid]).all() and (rows.seat[nxt[mid]] == rows.seat[mid]).all()
+    assert (rows.game_id[nxt[mid]] == rows.game_id[mid]).all() and (rows.step[nxt[mid]] > rows.step[mid]).all()
+    # 局の終わり：①-a は 和了 − Φ（Φ_end = 0）
+    d = rows.done
+    assert d.any()
+    assert np.allclose(rows.reward[d] + rows.phi[d], np.round(rows.reward[d] + rows.phi[d]))
+    frac_up = up.sum() / mid.sum()
+    if worst:
+        assert frac_up > 0.15, frac_up
+    else:
+        assert frac_up < 0.1, frac_up
+
+
+class _TripletBreaker(_DiscardStub):
+    """暗刻があればその牌を切り、なければ切った後のシャンテン数が最小の牌を切る"""
+
+    def __init__(self, layout, dims):
+        super().__init__(layout, dims, worst=False)
+        off = {n: o for n, o, _ in layout}
+        self.ho = off["hand"]
+        from mjrl.diagnose import SLOT_KIND
+
+        self.kind = torch.from_numpy(SLOT_KIND)
+
+    def forward(self, policy, events, events_len, mask, critic):
+        out = super().forward(policy, events, events_len, mask, critic)
+        cnt = torch.round(policy[:, self.ho : self.ho + 34] * 4)  # 手の中の牌の種類ごとの枚数
+        t = self.tile.clamp(min=0)
+        trip = (cnt[:, self.kind[t]] == 3) & (self.tile >= 0)
+        out.logits = torch.where(trip & mask, out.logits + 1000.0, out.logits)
+        return out
+
+
+def test_breaking_a_triplet_gets_negative_shaping():
+    """暗刻から1枚切ってシャンテン数が戻る打牌：その席の次の判断ポイントが（ツモの前の）他家の打牌への応答なら、報酬は負（γΦ' − Φ < 0）"""
+    from mjrl.diagnose import SLOT_KIND
+    from mjrl.pool import Pool
+    from mjrl.rollout import Collector
+    from mjrl.stats import Accum
+    from mjrl.timing import Timer
+
+    cfg = tiny()
+    cfg.env.tables = 32
+    cfg.ppo.steps_per_update = 150
+    col = Collector(cfg, Pool(cfg.pool, 0), torch.device("cpu"))
+    off = {n: o for n, o, _ in col.env.policy_layout}
+    dc, ho = off["discard_candidates"], off["hand"]
+    stub = _TripletBreaker(col.env.policy_layout, None)
+
+    class _G:
+        def sample(self):
+            pass
+
+    rows = col.collect(stub, {}, Timer(), _G(), Accum())
+    pol = rows.t["policy"].numpy()
+    act = rows.t["action"].numpy()
+    msk = rows.t["mask"].numpy()
+    tile = stub.tile.numpy()
+    names = mj_py.action_names()
+    pass_id = names.index("pass")
+    checked = 0
+    for i in np.nonzero((rows.next >= 0) & ~rows.done)[0]:
+        t = tile[act[i]]
+        if t < 0:
+            continue
+        k = SLOT_KIND[t]
+        if round(pol[i, ho + k] * 4) != 3:
+            continue
+        cand = pol[i, dc : dc + 37] > 0.5
+        csh = np.rint(pol[i, dc + 37 : dc + 74] * 8 - 1)
+        if not csh[t] > csh[cand].min():
+            continue  # 暗刻を崩してもシャンテン数が戻らない場面
+        j = rows.next[i]
+        if not msk[j, pass_id]:
+            continue  # 次がツモの後の判断（ツモでシャンテン数が戻ることがある）
+        assert rows.reward[i] < 0, (i, rows.reward[i])
+        checked += 1
+    assert checked >= 3, checked

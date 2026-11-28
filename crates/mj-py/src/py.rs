@@ -93,6 +93,27 @@ fn to_py<'py>(py: Python<'py>, inner: &Inner, b: Batch) -> PyResult<Bound<'py, P
             .map_err(err)?
             .into_pyarray(py),
     )?;
+    if !b.debug_melds.is_empty() {
+        d.set_item(
+            "debug_hand",
+            Array2::from_shape_vec((n, 34), b.debug_hand)
+                .map_err(err)?
+                .into_pyarray(py),
+        )?;
+        d.set_item("debug_melds", b.debug_melds.into_pyarray(py))?;
+        d.set_item(
+            "debug_cand_shanten",
+            Array2::from_shape_vec((n, 34), b.debug_cand_shanten)
+                .map_err(err)?
+                .into_pyarray(py),
+        )?;
+        d.set_item(
+            "debug_cand_shanten_std",
+            Array2::from_shape_vec((n, 34), b.debug_cand_shanten_std)
+                .map_err(err)?
+                .into_pyarray(py),
+        )?;
+    }
     let fin = PyList::empty(py);
     for f in b.finished {
         let x = PyDict::new(py);
@@ -122,7 +143,7 @@ fn to_py<'py>(py: Python<'py>, inner: &Inner, b: Batch) -> PyResult<Bound<'py, P
 #[pymethods]
 impl VecEnv {
     #[new]
-    #[pyo3(signature = (rules="tenhou-sanma", num_tables=64, seed=0, threads=0, reward="tenhou-sanma-7dan+", record_logs=false, max_events=192, overrides="", first_game_index=0, schedule=None))]
+    #[pyo3(signature = (rules="tenhou-sanma", num_tables=64, seed=0, threads=0, reward="tenhou-sanma-7dan+", record_logs=false, max_events=192, overrides="", first_game_index=0, schedule=None, debug_obs=false))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         rules: &str,
@@ -135,6 +156,7 @@ impl VecEnv {
         overrides: &str,
         first_game_index: u64,
         schedule: Option<Vec<(i64, u64, Vec<bool>)>>,
+        debug_obs: bool,
     ) -> PyResult<Self> {
         let base = match rules {
             "tenhou-sanma" => presets::tenhou_sanma(),
@@ -176,6 +198,7 @@ impl VecEnv {
                 max_events,
                 first_game_index,
                 schedule,
+                debug_obs,
                 ..EnvConfig::new(rules, num_tables, seed, reward)
             }),
         })

@@ -59,6 +59,8 @@ pub struct EnvConfig {
     pub first_game_index: u64,
     /// 決めた対局の一覧（`None` なら通し番号から牌山を作り続ける）
     pub schedule: Option<Vec<GameSpec>>,
+    /// 観測の確かめ用に、行ごとにエンジンの値を返す（`debug_hand`・`debug_melds`・`debug_cand_shanten`）。学習では使わない
+    pub debug_obs: bool,
 }
 
 impl EnvConfig {
@@ -73,6 +75,7 @@ impl EnvConfig {
             max_events: mj_features::obs::MAX_EVENTS,
             first_game_index: 0,
             schedule: None,
+            debug_obs: false,
         }
     }
 }
@@ -102,6 +105,15 @@ pub struct Batch {
     pub critic: Vec<f32>,
     /// 行 × aux の次元（補助タスクのラベル）
     pub aux: Vec<f32>,
+    /// `debug_obs` のときだけ：行 × 34 のエンジンの手の中の牌（`Kyoku::concealed_counts`）
+    pub debug_hand: Vec<u8>,
+    /// `debug_obs` のときだけ：副露・暗槓の数（`Kyoku::melds` の長さ）
+    pub debug_melds: Vec<u8>,
+    /// `debug_obs` のときだけ：行 × 34、打牌の選択肢にある牌の種類ごとに、切った後のシャンテン数を
+    /// エンジンの手（`debug_hand`）と mj-core の `ShantenCalc` で直接計算したもの（観測を作る処理を通さない）。候補でない種類は -2
+    pub debug_cand_shanten: Vec<i8>,
+    /// `debug_obs` のときだけ：同じく、普通の手（4面子1雀頭）だけのシャンテン数（七対子・国士無双を除く）
+    pub debug_cand_shanten_std: Vec<i8>,
     /// この呼び出しの間に終わった対局
     pub finished: Vec<Finished>,
 }
@@ -232,7 +244,42 @@ struct Row {
     mask: Vec<bool>,
     critic: Vec<f32>,
     aux: Vec<f32>,
+    debug: Option<DebugRow>,
 }
+
+thread_local! {
+    /// 観測の確かめ用のシャンテン数の計算器（`debug_obs` のときだけ作る）
+    static DEBUG_CALC: RefCell<Option<mj_core::shanten::ShantenCalc>> = const { RefCell::new(None) };
+}
+
+/// エンジンの手から、打牌の選択肢の牌の種類ごとに切った後のシャンテン数を直接計算する（観測を作る処理を通さない）
+fn debug_row(rules: &Rules, k: &mj_core::kyoku::Kyoku, seat: u8, choices: &[Action]) -> DebugRow {
+    let hand = k.concealed_counts(seat);
+    let melds = k.melds(seat).len() as u8;
+    let mut cand = [-2i8; 34];
+    let mut cand_std = [-2i8; 34];
+    DEBUG_CALC.with(|c| {
+        let mut c = c.borrow_mut();
+        let calc = c.get_or_insert_with(|| mj_core::shanten::ShantenCalc::new(rules.tiles.manzu));
+        for a in choices {
+            if let Action::Dahai { tile, .. } = a {
+                let kind = tile.kind().index();
+                if cand[kind] == -2 {
+                    let mut h = hand;
+                    h[kind] -= 1;
+                    cand[kind] = calc.shanten(&h, melds);
+                    cand_std[kind] = calc.shanten_standard(&h, melds);
+                }
+            }
+        }
+    });
+    let mut out = [0u8; 34];
+    out.copy_from_slice(&hand[..34]);
+    (out, melds, cand, cand_std)
+}
+
+/// 観測の確かめ用の行（手・副露の数・候補ごとの切った後のシャンテン数（最小・普通の手だけ））
+type DebugRow = ([u8; 34], u8, [i8; 34], [i8; 34]);
 
 pub struct VecEnv {
     cfg: EnvConfig,
@@ -540,6 +587,12 @@ impl VecEnv {
             b.policy.extend(&r.policy);
             b.critic.extend(&r.critic);
             b.aux.extend(&r.aux);
+            if let Some((h, m, c, cs)) = &r.debug {
+                b.debug_hand.extend(h);
+                b.debug_melds.push(*m);
+                b.debug_cand_shanten.extend(c);
+                b.debug_cand_shanten_std.extend(cs);
+            }
             b.mask.extend(&r.mask);
             // 上限を超えたら先頭から l 個を入れ、印を付けて数える（D-045）
             let over = r.events.len() > l;
@@ -669,6 +722,9 @@ fn rows_of(cfg: &EnvConfig, key: &str, t: &Table) -> Vec<Row> {
             .map(|p| {
                 let reward = t.presets[usize::from(p.seat)].input(n);
                 let o = obs.observe(k.events(), p.seat, &p.choices, &reward);
+                let debug = cfg
+                    .debug_obs
+                    .then(|| debug_row(&cfg.rules, k, p.seat, &p.choices));
                 debug_assert!(p.choices.iter().all(|a| action_to_id(a).is_some()));
                 Row {
                     decision_id: p.decision_id,
@@ -683,6 +739,7 @@ fn rows_of(cfg: &EnvConfig, key: &str, t: &Table) -> Vec<Row> {
                     mask: o.mask,
                     critic: o.critic,
                     aux: o.aux,
+                    debug,
                 }
             })
             .collect()
