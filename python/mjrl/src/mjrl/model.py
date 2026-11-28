@@ -4,6 +4,9 @@
 - 状態トークン：方策の入力ベクトル（policy）を MLP で1トークンにして先頭に置く（案 A）
 - Transformer エンコーダ（pre-LN、パディングはマスク）→ 先頭トークンの出力 h
 - 方策の頭（325、合法手マスク）・補助タスクの頭は h から。価値の頭だけが隠れた情報（critic）を見る（案1）
+- D-071（`cand_head`）：打牌（手出し・ツモ切り・立直の打牌）の行動の logit に、その候補の牌自身の特徴
+  （候補か・切った後のシャンテン数・受け入れ枚数・最善の候補とのシャンテン数の差・手の中の同じ種類の枚数・ツモった牌か）から、
+  37 種の牌で共有する小さな MLP で計算した項を足す。最後の層は 0 で始めるので、入れた直後の方策は入れないときと同じ
 """
 
 from __future__ import annotations
@@ -35,6 +38,9 @@ class Dims:
     policy: int
     critic: int
     max_events: int
+    # 方策の入力の区画の始まり（mj-py の policy_layout。D-071 の cand_head で使う。-1 は不明）
+    cand_offset: int = -1
+    hand_offset: int = -1
 
 
 @dataclass
@@ -72,6 +78,33 @@ class MjModel(nn.Module):
         self.shanten_head = nn.Linear(d, 3 * SHANTEN_CLASSES)
         self.tenpai_head = nn.Linear(d, 3)
         self.waits_head = nn.Linear(d, 3 * NUM_KINDS)
+        self.cand_head = None
+        if cfg.cand_head:
+            if dims.cand_offset < 0 or dims.hand_offset < 0:
+                raise ValueError("cand_head needs Dims.cand_offset and hand_offset (mj_py policy_layout)")
+            self.cand_head = mlp(CAND_FEATURES, cfg.cand_hidden, 1)
+            nn.init.zeros_(self.cand_head[-1].weight)
+            nn.init.zeros_(self.cand_head[-1].bias)
+            slot, kind = cand_tables()
+            self.register_buffer("cand_slot", torch.from_numpy(slot), persistent=False)
+            self.register_buffer("slot_kind", torch.from_numpy(kind), persistent=False)
+
+    def cand_logits(self, policy: torch.Tensor) -> torch.Tensor:
+        """D-071：打牌の候補ごとの項（B, 325）。打牌でない行動は 0"""
+        c0, h0 = self.dims.cand_offset, self.dims.hand_offset
+        p = policy.float()
+        cand = p[:, c0 : c0 + 37]
+        sh = p[:, c0 + 37 : c0 + 74]
+        uk = p[:, c0 + 74 : c0 + 111]
+        is_c = cand > 0.5
+        best = torch.where(is_c, sh, torch.full_like(sh, 1e3)).min(dim=1, keepdim=True).values
+        gap = torch.where(is_c, sh - best, torch.zeros_like(sh))
+        count = p[:, h0 : h0 + NUM_KINDS][:, self.slot_kind]
+        drawn = p[:, h0 + NUM_KINDS + 3 : h0 + NUM_KINDS + 3 + 37]
+        x = torch.stack([cand, sh, uk, gap, count, drawn], dim=-1)  # (B, 37, 6)
+        g = self.cand_head(x).squeeze(-1).float()  # (B, 37)
+        s = self.cand_slot
+        return torch.where(s >= 0, g[:, s.clamp(min=0)], torch.zeros((), device=g.device))
 
     def trunk_parameters(self) -> list[nn.Parameter]:
         """共有の幹（埋め込み・状態トークン・Transformer・最後の LayerNorm）。頭（方策・価値・補助タスク）は含まない（D-061）"""
@@ -101,7 +134,10 @@ class MjModel(nn.Module):
         critic: torch.Tensor | None,
     ) -> Output:
         h = self.trunk(policy, events, events_len).float()
-        logits = self.policy_head(h).float().masked_fill(~mask, -1e9)
+        logits = self.policy_head(h).float()
+        if self.cand_head is not None:
+            logits = logits + self.cand_logits(policy)
+        logits = logits.masked_fill(~mask, -1e9)
         b = h.shape[0]
         if critic is None:
             value = torch.zeros(b, device=h.device)
@@ -115,6 +151,37 @@ class MjModel(nn.Module):
             tenpai=self.tenpai_head(h),
             waits=self.waits_head(h).view(b, 3, NUM_KINDS),
         )
+
+
+CAND_FEATURES = 6
+
+
+def cand_tables():
+    """行動の番号 → 打牌する牌の番号（0〜36。打牌・立直の打牌のほかは -1）と、牌の番号 → 牌の種類（0〜33）"""
+    import mj_py
+    import numpy as np
+
+    from .stats import TILE_NAMES
+
+    idx = {n: i for i, n in enumerate(TILE_NAMES)}
+    names = mj_py.action_names()
+    slot = np.full(len(names), -1, np.int64)
+    for a, n in enumerate(names):
+        p = n.split(":")
+        if p[0] in ("dahai", "reach"):
+            slot[a] = idx[p[1]]
+    honors = ("E", "S", "W", "N", "P", "F", "C")
+    kind = np.array([27 + honors.index(n) if n in honors else {"m": 0, "p": 9, "s": 18}[n[1]] + int(n[0]) - 1 for n in TILE_NAMES])
+    return slot, kind
+
+
+def dims_of(env) -> Dims:
+    """mj-py の VecEnv から Dims（方策の入力の区画の位置を含む）"""
+    off = {n: o for n, o, _ in env.policy_layout}
+    return Dims(
+        policy=env.policy_dim, critic=env.critic_dim, max_events=env.max_events,
+        cand_offset=off["discard_candidates"], hand_offset=off["hand"],
+    )
 
 
 def num_params(m: nn.Module) -> int:

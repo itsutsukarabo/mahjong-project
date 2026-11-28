@@ -12,6 +12,18 @@ from .model import MjModel, aux_losses
 from .rollout import Rows, forward
 
 AUX_NAMES = ("opp_hand", "opp_shanten", "opp_tenpai", "opp_waits")
+_CALL_IDS: torch.Tensor | None = None
+
+
+def call_ids() -> torch.Tensor:
+    """ポン・大明槓の行動の番号（D-070：これが合法手にある判断が「鳴きの判断」）"""
+    global _CALL_IDS
+    if _CALL_IDS is None:
+        import mj_py
+
+        names = mj_py.action_names()
+        _CALL_IDS = torch.tensor([i for i, n in enumerate(names) if n.split(":")[0] in ("pon", "daiminkan")])
+    return _CALL_IDS
 
 
 def schedule(cfg: Config, update: int) -> tuple[float, float]:
@@ -80,6 +92,7 @@ def update(
     elif p.adv_norm != "minibatch":
         raise ValueError(f"ppo.adv_norm = {p.adv_norm!r}")
     trunk = model.trunk_parameters()
+    cids = call_ids().to(dev)
     gacc: dict[str, torch.Tensor] = {}
     gcount = 0
     acc: dict[str, torch.Tensor] = {}
@@ -106,12 +119,21 @@ def update(
             r = ret_t[mb]
             vf = 0.5 * torch.max((out.value - r) ** 2, (v_clip - r) ** 2).mean()
             probs = logp_all.exp()
-            ent = -(probs * logp_all).sum(-1).mean()
+            ent_rows = -(probs * logp_all).sum(-1)
+            ent = ent_rows.mean()
+            # D-070：鳴きの判断（ポン・大明槓が合法手にある行）のエントロピーの下限
+            is_call = t["mask"][:, cids].any(1)
+            n_call = is_call.sum()
+            call_ent = torch.where(is_call, ent_rows, torch.zeros_like(ent_rows))
+            call_short = torch.where(is_call, (p.call_ent_floor - ent_rows).clamp(min=0), torch.zeros_like(ent_rows))
+            call_floor = call_short.sum() / n_call.clamp(min=1)
             aux = aux_losses(out, t["aux"], num_players)
             aux_total = sum(aux_w[k] * aux[k] for k in AUX_NAMES)
-            loss = pg + p.vf_coef * vf - ent_coef * ent + aux_total
+            loss = pg + p.vf_coef * vf - ent_coef * ent + aux_total + p.call_ent_coef * call_floor
             if gcount < p.grad_share_minibatches and torch.isfinite(loss):
                 terms = {"policy": pg, "value": p.vf_coef * vf, "entropy": -ent_coef * ent}
+                if p.call_ent_coef > 0 and bool(n_call > 0):
+                    terms["call_floor"] = p.call_ent_coef * call_floor
                 terms |= {k: aux_w[k] * aux[k] for k in AUX_NAMES}
                 for k, v in grad_norms(terms, trunk).items():
                     gacc[k] = gacc[k] + v.detach() if k in gacc else v.detach()
@@ -136,6 +158,10 @@ def update(
                     "clip_frac": ((ratio - 1).abs() > p.clip).float().mean(),
                     "grad_norm": gn,
                     "loss_aux_weighted": aux_total,
+                    "loss_call_floor": call_floor,
+                    "call_rows": n_call.float(),
+                    "call_entropy_sum": call_ent.sum(),
+                    "call_below_floor": ((ent_rows < p.call_ent_floor) & is_call).float().sum(),
                 }
                 for k in AUX_NAMES:
                     parts[f"loss_{k}"] = aux[k]
@@ -149,6 +175,14 @@ def update(
             break
     sums = {k: float(v) for k, v in acc.items()}
     out = {k: v / max(count, 1) for k, v in sums.items()}
+    # 鳴きの判断の行の平均（D-070）：行の数で割り直す
+    ncall = sums.pop("call_rows", 0.0)
+    out.pop("call_rows", None)
+    out["call_rows"] = ncall / max(count, 1)
+    out["call_entropy"] = sums["call_entropy_sum"] / ncall if ncall else None
+    out["call_below_floor_frac"] = sums["call_below_floor"] / ncall if ncall else None
+    out.pop("call_entropy_sum", None)
+    out.pop("call_below_floor", None)
     # 全体の損失に占める割合（各項の絶対値の和に対して。D-050）
     terms = {
         "policy": abs(out.get("loss_policy", 0.0)),

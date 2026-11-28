@@ -474,3 +474,65 @@ def test_breaking_a_triplet_gets_negative_shaping():
         assert rows.reward[i] < 0, (i, rows.reward[i])
         checked += 1
     assert checked >= 3, checked
+
+
+def _cand_env_batch():
+    env = mj_py.VecEnv(num_tables=16, seed=5, overrides="[table]\nlength = 'single'")
+    from mjrl.model import dims_of
+
+    return env, dims_of(env)
+
+
+def test_cand_head_starts_at_zero_and_maps_discards():
+    """D-071：候補ごとの項は 0 から始まる（入れた直後の方策は入れないときと同じ）。打牌・立直の打牌の行動だけに、その牌の候補の項が足される"""
+    from mjrl.config import ModelCfg
+    from mjrl.model import cand_tables
+
+    env, dims = _cand_env_batch()
+    t = env_batch(64)
+    torch.manual_seed(0)
+    a = MjModel(ModelCfg(layers=1, d_model=32, heads=2, ff=64, critic_hidden=16), dims)
+    torch.manual_seed(0)
+    b = MjModel(ModelCfg(layers=1, d_model=32, heads=2, ff=64, critic_hidden=16, cand_head=True, cand_hidden=8), dims)
+    b.load_state_dict(a.state_dict(), strict=False)
+    oa = a(t["policy"], t["events"], t["events_len"], t["mask"], t["critic"])
+    ob = b(t["policy"], t["events"], t["events_len"], t["mask"], t["critic"])
+    assert torch.equal(oa.logits, ob.logits)
+    # 最後の層を動かすと、打牌の行動だけが変わり、同じ牌の手出し・ツモ切り・立直の打牌には同じ項が足される
+    torch.nn.init.normal_(b.cand_head[-1].weight)
+    term = b.cand_logits(t["policy"])
+    slot, _ = cand_tables()
+    names = mj_py.action_names()
+    assert (term[:, torch.from_numpy(slot < 0)] == 0).all()
+    i5 = names.index("dahai:5m")
+    assert torch.allclose(term[:, i5], term[:, names.index("dahai:5m:tsumogiri")])
+    assert torch.allclose(term[:, i5], term[:, names.index("reach:5m")])
+    # 隠れた情報を変えても方策は変わらない（D-049）
+    t2 = dict(t)
+    t2["critic"] = torch.rand_like(t["critic"])
+    assert torch.equal(b(t["policy"], t["events"], t["events_len"], t["mask"], t["critic"]).logits,
+                       b(t2["policy"], t2["events"], t2["events_len"], t2["mask"], t2["critic"]).logits)
+
+
+def test_s1a2_options_run(tmp_path):
+    """D-070・D-071・D-072 の設定で学習が回る：鳴きの判断のエントロピーと下限の損失が記録され、決めた更新の回数で止まり、
+    比べるためのモデルが残り、牌譜は選び方ごとの局の数だけ書かれる"""
+    cfg = tiny(model__cand_head=True, model__cand_hidden=8, ppo__call_ent_coef=0.5, ckpt__model_snapshots=(2, 3),
+               samples__every=3, samples__games_sample=1, samples__games_greedy=2)
+    cfg.stop_at_update = 4
+    tr = run_updates(tmp_path / "s", cfg, 10)
+    assert tr.update_idx == 4
+    st = read_jsonl(tmp_path / "s" / "stats.jsonl")
+    assert len(st) == 4
+    assert all("loss_call_floor" in r["train"] and "call_below_floor_frac" in r["train"] for r in st)
+    assert any(r["train"]["call_rows"] > 0 for r in st)
+    assert sorted(p.name for p in (tmp_path / "s" / "models").glob("snap_*")) == ["snap_u0000002.pt", "snap_u0000003.pt"]
+    s3 = sorted(p.name for p in (tmp_path / "s" / "samples" / "u0000003").glob("*.mjlog.jsonl"))
+    assert sum(".greedy." in n for n in s3) == 2 and sum(".sample." in n for n in s3) == 1
+    ev = [json.loads(x)["event"] for x in (tmp_path / "s" / "events.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert "stop_at_update" in ev
+    # スナップショットは cand_head 付きで読み直せる
+    from mjrl.train import load_model_file
+
+    m = load_model_file(tmp_path / "s" / "models" / "snap_u0000003.pt", torch.device("cpu"))
+    assert m.cand_head is not None

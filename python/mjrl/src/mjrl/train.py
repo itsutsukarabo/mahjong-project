@@ -11,6 +11,7 @@ uv run mjrl-train --config python/mjrl/configs/s1a.toml [--run-dir runs/<name>] 
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import random
 import shutil
@@ -24,7 +25,7 @@ import torch
 
 from . import checkpoint
 from .config import Config, from_dict, load
-from .model import Dims, MjModel, num_params
+from .model import Dims, MjModel, dims_of, num_params
 from .pool import Pool
 from .ppo import update as ppo_update
 from .rollout import Collector, gae, take_terminal
@@ -44,7 +45,7 @@ def model_file(model: MjModel, cfg: Config, update: int) -> dict:
         "update": update,
         "model": model.state_dict(),
         "model_cfg": cfg.to_dict()["model"],
-        "dims": {"policy": d.policy, "critic": d.critic, "max_events": d.max_events},
+        "dims": dataclasses.asdict(d),
         "name": cfg.name,
     }
 
@@ -90,7 +91,7 @@ class Trainer:
             first_game_index = self.state["env"]["next_game_index"]
         self.collector = Collector(cfg, self.pool, self.dev, first_game_index)
         env = self.collector.env
-        self.dims = Dims(policy=env.policy_dim, critic=env.critic_dim, max_events=env.max_events)
+        self.dims = dims_of(env)
         self.model = build_model(cfg, self.dims, self.dev)
         self.opt = torch.optim.Adam(self.model.parameters(), lr=cfg.ppo.lr, eps=1e-5)
         self.opponents: dict[int, MjModel] = {}
@@ -178,6 +179,10 @@ class Trainer:
                 q = self.run / "eval_queue"
                 q.mkdir(exist_ok=True)
                 shutil.move(str(mf), q / mf.name)
+        if u in c.ckpt.model_snapshots:
+            snap = models / f"snap_u{u:07d}.pt"
+            if not snap.exists():
+                checkpoint.atomic_save(model_file(self.model, c, u), snap)
         if c.samples.every and u % c.samples.every == 0:
             with self.timer("samples"):
                 rnd = u // c.samples.every
@@ -291,6 +296,9 @@ class Trainer:
                 if max_seconds is not None and time.perf_counter() - start >= max_seconds:
                     break
                 if self.stop_requested or (self.run / "STOP").exists():
+                    break
+                if self.cfg.stop_at_update and self.update_idx >= self.cfg.stop_at_update:
+                    self.events_log.append({"event": "stop_at_update", "update": self.update_idx, "time": time.time()})
                     break
                 row = self.step()
                 done += 1

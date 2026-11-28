@@ -35,6 +35,9 @@ class ModelCfg:
     heads: int = 8
     ff: int = 1024
     critic_hidden: int = 128
+    # D-071：打牌の行動の logit に、その候補自身の特徴から全候補で共有する小さなネットワークで計算した項を足す
+    cand_head: bool = False
+    cand_hidden: int = 64
 
 
 @dataclass
@@ -64,6 +67,10 @@ class PpoCfg:
     adv_norm: str = "minibatch"
     # D-061：共有の幹にかかる勾配の大きさを項ごとに測るミニバッチの数（1回の更新の最初から。0 で測らない）
     grad_share_minibatches: int = 1
+    # D-070：ポン・大明槓ができる判断にだけ、エントロピーの下限の損失 call_ent_coef × max(0, call_ent_floor − H) を足す
+    # （その判断の行の平均。0 で足さない）
+    call_ent_coef: float = 0.0
+    call_ent_floor: float = 0.3
 
 
 @dataclass
@@ -106,6 +113,8 @@ class PoolCfg:
 class CkptCfg:
     every: int = 10
     keep: int = 3
+    # この更新の回数のモデルを runs/<name>/models/ に残す（後で比べるため。評価の待ちとは別）
+    model_snapshots: tuple[int, ...] = ()
 
 
 @dataclass
@@ -116,6 +125,9 @@ class SamplesCfg:
     seed: int = 777
     # 行動の選び方："sample"（確率どおりに抽選）・"greedy"（一番確率の高い行動）。それぞれ games 局（同じ牌山）
     modes: tuple[str, ...] = ("sample", "greedy")
+    # 選び方ごとの局の数（0 なら games）。greedy の局は sample の局と同じ牌山から順に使う
+    games_sample: int = 0
+    games_greedy: int = 0
 
 
 @dataclass
@@ -140,6 +152,8 @@ class EvalCfg:
     modes: tuple[str, ...] = ("sample", "greedy")
     # 最良のモデルの更新・カリキュラムの目安・rating.jsonl の ratings に使う選び方（ほかの選び方は by_mode に記録する）
     rating_mode: str = "sample"
+    # 目安（D-060 など）に達したら、学習を止める（runs/<name>/STOP を置く。段の切り替えはしない、D-056。D-072）
+    stop_training_on_gate: bool = False
 
 
 @dataclass
@@ -148,6 +162,8 @@ class Config:
     purpose: str = ""
     device: str = "cuda"
     seed: int = 1
+    # この更新の回数に達したら止める（再開をまたいで数える。0 なら止めない。D-072：①-a は 500）
+    stop_at_update: int = 0
     # 新しい実験を、前の段のモデル（models/・best.pt・memorial/ のモデルのファイル、または ckpt/ のチェックポイント）の重みから始める。
     # 最適化器・プール・統計は新しく始める（RL_TRAINING §2.3：段を切り替えるときは新しい実験にする）。再開のときは使わない
     init_from: str = ""

@@ -20,7 +20,7 @@ import torch
 
 from .config import from_dict
 from .diagnose import SLOT_KIND, Names, kind_class, load_any
-from .model import Dims
+from .model import Dims, dims_of
 from .rollout import TENSOR_KEYS, forward, to_device
 
 
@@ -78,7 +78,7 @@ def main() -> None:
     run_dir = Path(a.run)
     cfg = from_dict(json.loads((run_dir / "config.json").read_text(encoding="utf-8")))
     probe = mj_py.VecEnv(rules=cfg.env.rules, num_tables=1, seed=0, reward=cfg.env.reward, overrides=cfg.env.overrides())
-    dims = Dims(probe.policy_dim, probe.critic_dim, probe.max_events)
+    dims = dims_of(probe)
     nm = Names()
     res = {}
     for rel in a.models.split(","):

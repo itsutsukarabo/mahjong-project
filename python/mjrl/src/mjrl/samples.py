@@ -51,12 +51,16 @@ def play_mode(
     s = cfg.samples
     e = cfg.env
     nplayers = 3 if "sanma" in e.rules else 4
-    first = round_idx * s.games
+    # 1回あたりの局の数（選び方ごと。牌山の番号は回ごとに最大の数だけ進める）
+    per = {"sample": s.games_sample or s.games, "greedy": s.games_greedy or s.games}
+    stride = max(per[m] for m in cfg.samples.modes)
+    games = per[mode]
+    first = round_idx * stride
     off = GREEDY_OFFSET if mode == "greedy" else 0
-    sched = [(off + i, mj_py.game_seed(s.seed, i), [False] * nplayers) for i in range(first, first + s.games)]
+    sched = [(off + i, mj_py.game_seed(s.seed, i), [False] * nplayers) for i in range(first, first + games)]
     env = mj_py.VecEnv(
         rules=e.rules,
-        num_tables=s.games,
+        num_tables=games,
         seed=s.seed,
         threads=1,
         reward=e.reward,
@@ -106,7 +110,7 @@ def play_mode(
         b = env.step(b["decision_id"], a_np.astype(np.int64))
         for f in b["finished"]:
             logs[f["game_id"]] = f["log_jsonl"]
-    assert len(logs) == s.games, (len(logs), s.games)
+    assert len(logs) == games, (len(logs), games)
     out_dir.mkdir(parents=True, exist_ok=True)
     paths = []
     for gid, log in sorted(logs.items()):

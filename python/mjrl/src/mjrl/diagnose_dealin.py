@@ -19,7 +19,7 @@ import torch
 from .config import from_dict
 from .diagnose import load_any
 from .evaluate import ARRANGEMENTS_3, eval_seed
-from .model import Dims
+from .model import Dims, dims_of
 from .rollout import TENSOR_KEYS, forward, take, to_device
 
 
@@ -72,7 +72,7 @@ def main() -> None:
     run = Path(a.run)
     cfg = from_dict(json.loads((run / "config.json").read_text(encoding="utf-8")))
     probe = mj_py.VecEnv(rules=cfg.env.rules, num_tables=1, seed=0, reward=cfg.env.reward, overrides=cfg.env.overrides())
-    m, upd = load_any(run / a.model, cfg, Dims(probe.policy_dim, probe.critic_dim, probe.max_events))
+    m, upd = load_any(run / a.model, cfg, dims_of(probe))
     out = {}
     for mode in ("greedy", "sample"):
         c = play(cfg, m, a.walls, mode == "greedy", 7)

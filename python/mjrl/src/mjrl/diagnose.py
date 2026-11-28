@@ -26,7 +26,7 @@ import numpy as np
 import torch
 
 from .config import ModelCfg, from_dict
-from .model import Dims, MjModel
+from .model import Dims, MjModel, dims_of
 from .rollout import TENSOR_KEYS, forward, to_device
 from .stats import TILE_NAMES
 
@@ -278,7 +278,7 @@ def main() -> None:
     run = Path(a.run)
     cfg = from_dict(json.loads((run / "config.json").read_text(encoding="utf-8")))
     probe = mj_py.VecEnv(rules=cfg.env.rules, num_tables=1, seed=0, reward=cfg.env.reward, overrides=cfg.env.overrides())
-    dims = Dims(probe.policy_dim, probe.critic_dim, probe.max_events)
+    dims = dims_of(probe)
     layout = probe.policy_layout
     nm = Names()
     res = {}

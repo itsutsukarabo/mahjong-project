@@ -354,6 +354,10 @@ class Evaluator:
             target = "3"
         out = {"update": row["update"], "stage": stage, "target": target, "reached": reached, "conditions": cond, "time": time.time()}
         self.cur_log.append(out)
+        if reached and self.cfg.eval.stop_training_on_gate and not (self.run / "STOP").exists():
+            # D-072：目安に達したら学習を止める（段の切り替えはしない、D-056）
+            (self.run / "STOP").write_text(f"gate reached at {row['candidate']}\n", encoding="utf-8")
+            print(f"*** wrote STOP (eval.stop_training_on_gate) at {row['candidate']} ***", flush=True)
         if reached:
             print(f"*** curriculum: stage {stage} -> {target} criteria reached at {row['candidate']} (D-056: not switching) ***", flush=True)
 
