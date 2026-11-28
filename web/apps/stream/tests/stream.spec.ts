@@ -108,6 +108,7 @@ test("follows the training files as they are added, appended, cut mid-line and t
   // 書きかけの行は読み飛ばす：5 行
   await expect(page.locator("body")).toHaveAttribute("data-stats", "5");
   await expect(page.locator("#stageBadge")).toHaveText("①-a");
+  await expect(page.locator("#sUpdateK")).toHaveText("更新の回数"); // 実験が1つなら今までどおり（通算は出さない）
   await expect(page.locator("#runName")).toHaveText("実験 s1a");
   // 既定は一番確率の高い行動の牌譜
   await expect.poll(() => page.evaluate(() => window.__stream.current())).toBe("u0000005/mjpy-777-1.greedy");

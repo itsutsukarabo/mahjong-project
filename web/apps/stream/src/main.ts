@@ -46,17 +46,26 @@ style.textContent = css;
 document.head.append(style);
 ensureTileSprite();
 
-// ---- 受け取った状態 ----
+// ---- 受け取った状態（実験ごと。最後が今の実験） ----
+interface RunState {
+  name: string | null;
+  stats: Map<number, StatsRow>;
+  evals: Map<number, EvalRow>;
+  rating: RatingSnapshot | null;
+  curriculum: CurriculumState | null;
+  events: TrainingEvent[];
+}
+const newRun = (name: string | null = null): RunState => ({ name, stats: new Map(), evals: new Map(), rating: null, curriculum: null, events: [] });
 const state = {
-  name: null as string | null,
+  runs: [newRun()] as RunState[],
   defaultMode: "greedy" as Mode,
-  stats: new Map<number, StatsRow>(),
-  evals: new Map<number, EvalRow>(),
-  rating: null as RatingSnapshot | null,
-  curriculum: null as CurriculumState | null,
   samples: [] as SampleEntry[],
-  events: [] as TrainingEvent[],
   connected: false,
+};
+const cur = () => state.runs[state.runs.length - 1]!;
+const runOf = (i: number) => {
+  while (state.runs.length <= i) state.runs.push(newRun());
+  return state.runs[i]!;
 };
 const mode = (): Mode => (urlMode === "sample" || urlMode === "greedy" ? urlMode : state.defaultMode);
 const MODE_JA: Record<string, string> = { greedy: "一番確率の高い行動", sample: "確率どおりに抽選" };
@@ -93,7 +102,58 @@ const updateOf = (name: string) => {
   const m = /^u(\d+)$/.exec(name);
   return m ? Number(m[1]) : null;
 };
-const sortedStats = () => [...state.stats.values()].sort((a, b) => a.update - b.update);
+const sortedStats = (r: RunState = cur()) => [...r.stats.values()].sort((a, b) => a.update - b.update);
+const sortedEvals = (r: RunState) => [...r.evals.values()].sort((a, b) => a.update - b.update);
+const multi = () => state.runs.length > 1;
+/** 実験が複数のとき、打ち手の名前に実験の名前を付ける（更新の番号は実験ごとに 0 から数え直すため） */
+const playerName = (r: RunState, name: string) => (multi() && r.name ? `${r.name} ${shortName(name)}` : shortName(name));
+
+/**
+ * 実験を指定の順につないだ時間の軸。経過時間は実験をまたいで足す（実験 i の時間 = それより前の実験の最後の経過時間の和 + その実験の中の経過時間）。
+ * 更新の回数も同じように足して「通算」にする
+ */
+interface Timeline {
+  /** 実験 i・更新 u の、つないだ軸の上の時間（時間） */
+  x(i: number, update: number): number | null;
+  /** 実験の切れ目（実験 i の始まり）の時間 */
+  starts: number[];
+  end: number;
+  totalUpdates: number;
+  totalElapsed: number;
+  totalKyokus: number;
+}
+function timeline(): Timeline {
+  let offH = 0;
+  let offU = 0;
+  let sec = 0;
+  let kyokus = 0;
+  const offs: number[] = [];
+  const rowsOf: StatsRow[][] = [];
+  for (const r of state.runs) {
+    const rows = sortedStats(r);
+    rowsOf.push(rows);
+    offs.push(offH);
+    const last = rows[rows.length - 1];
+    if (last) {
+      offH += (hoursOf(rows, last.update) ?? 0);
+      offU += last.update;
+      sec += last.elapsed ?? 0;
+      kyokus += last.kyokus ?? 0;
+    }
+  }
+  return {
+    x: (i, u) => {
+      const h = hoursOf(rowsOf[i] ?? [], u);
+      return h === null ? null : offs[i]! + h;
+    },
+    starts: offs,
+    end: offH,
+    totalUpdates: offU,
+    totalElapsed: sec,
+    totalKyokus: kyokus,
+  };
+}
+
 
 // ---- グラフ ----
 const CHARTS: { key: keyof PlayRates; title: string; format: (v: number) => string; tick?: (v: number) => string }[] = [
@@ -175,29 +235,43 @@ function drawRangeButtons(): void {
 }
 
 function drawCharts(): void {
-  const rows = sortedStats();
-  const evals = [...state.evals.values()].sort((a, b) => a.update - b.update);
-  const latestEval = evals[evals.length - 1];
+  const T = timeline();
   const m = mode();
   const vsRule = (e: EvalRow) => e.by_mode[m]?.rulebot ?? e.by_mode[e.mode]?.rulebot;
-  const H = (u: number) => hoursOf(rows, u);
-  const last = rows[rows.length - 1];
-  const x1 = Math.max(last ? (H(last.update) ?? 0) : 0, 0.05);
+  // ボットの基準線：一番新しい評価（今の実験になければ前の実験）
+  const latestEval = [...state.runs].reverse().map((r) => sortedEvals(r).at(-1)).find((e) => e !== undefined);
+  const x1 = Math.max(T.end, 0.05);
   const x0 = Number.isFinite(range) ? Math.max(0, x1 - range) : 0;
+  // 段の切り替えの印：実験の切れ目（2つ目から）と、実験の中で stage が変わったところ
+  const vmarks: { x: number; label: string }[] = [];
+  state.runs.forEach((r, i) => {
+    const rows = sortedStats(r);
+    if (i > 0) vmarks.push({ x: T.starts[i]!, label: stageLabel(rows[0]?.stage ?? r.curriculum?.stage) !== "—" ? stageLabel(rows[0]?.stage ?? r.curriculum?.stage) : (r.name ?? `実験${i + 1}`) });
+    for (const c of stageChanges(rows)) {
+      const x = T.x(i, c.update);
+      if (x !== null) vmarks.push({ x, label: stageLabel(c.stage) });
+    }
+  });
+  const allRows = state.runs.reduce((a, r) => a + r.stats.size, 0);
   for (const c of CHARTS) {
     const box = chartBox(`chart-${c.key}`, c.title);
-    box.dataset.points = String(rows.length);
+    box.dataset.points = String(allRows);
     const plot = box.querySelector<HTMLElement>(".plot")!;
-    const line: [number, number][] = rows.flatMap((r) => {
-      const v = r.play[c.key];
-      const x = H(r.update);
-      return v === null || x === null ? [] : [[x, v] as [number, number]];
-    });
-    const dots: [number, number][] = evals.flatMap((e) => {
-      const v = vsRule(e)?.a[c.key];
-      const x = H(e.update);
-      return v === null || v === undefined || x === null ? [] : [[x, v] as [number, number]];
-    });
+    // 実験をまたいで1本の線につなげる
+    const line: [number, number][] = state.runs.flatMap((r, i) =>
+      sortedStats(r).flatMap((row) => {
+        const v = row.play[c.key];
+        const x = T.x(i, row.update);
+        return v === null || x === null ? [] : [[x, v] as [number, number]];
+      }),
+    );
+    const dots: [number, number][] = state.runs.flatMap((r, i) =>
+      sortedEvals(r).flatMap((e) => {
+        const v = vsRule(e)?.a[c.key];
+        const x = T.x(i, e.update);
+        return v === null || v === undefined || x === null ? [] : [[x, v] as [number, number]];
+      }),
+    );
     const base = latestEval ? vsRule(latestEval)?.b[c.key] : null;
     const series: Series[] = [
       { name: "学習", color: COLORS.line, points: downsample(line.filter(([x]) => x >= x0), 240) },
@@ -212,45 +286,49 @@ function drawCharts(): void {
       baseline: base === null || base === undefined ? null : { value: base, label: c.format(base) },
       format: c.format,
       tick: c.tick,
+      vmarks,
     });
     const lv = line[line.length - 1];
     box.querySelector("b")!.textContent = lv ? c.format(lv[1]) : "—";
   }
-  // レーティング（AI の強さの推移）：最新の rating.jsonl の全打ち手。ルールベースのボット = 1000 の破線。
+  // レーティング（AI の強さの推移）：各実験の最新の rating.jsonl の行の、各チェックポイントの今の値。ルールベースのボット = 1000 の破線。
+  // 実験ごとに別の計算（その実験の pairs.jsonl だけで解く）なので、実験をまたいで線をつながない（STREAM_UI §3.4）。
   // 印：▲ = 最良のモデルの更新（eval の became_best）、縦の破線 = 段の切り替え
-  const rbox = chartBox("ratingBox", "レーティング<small>　▲最良の更新　┆段の切り替え</small>", true);
+  const rbox = chartBox("ratingBox", "", true);
+  rbox.querySelector(".title > span")!.innerHTML = `レーティング${multi() ? "（実験ごとの計算・つないでいない）" : ""}<small>　▲最良の更新　┆段の切り替え</small>`;
   const rplot = rbox.querySelector<HTMLElement>(".plot")!;
-  const r = state.rating;
   const series: Series[] = [];
+  const legend: Series[] = [];
   let baseline: { value: number; label: string } | null = null;
   const pmarks: { x: number; y: number }[] = [];
-  if (r) {
+  state.runs.forEach((run, i) => {
+    const r = run.rating;
+    if (!r) return;
+    const last = i === state.runs.length - 1;
     const modes = Object.keys(r.by_mode).sort((a, b) => (a === m ? -1 : b === m ? 1 : a.localeCompare(b)));
-    modes.forEach((k, i) => {
+    modes.forEach((k, j) => {
       const pts = Object.entries(r.by_mode[k]!)
         .flatMap(([name, v]) => {
           const u = updateOf(name);
-          const x = u === null ? null : H(u);
+          const x = u === null ? null : T.x(i, u);
           return x === null ? [] : [[x, v] as [number, number]];
         })
         .sort((a, b) => a[0] - b[0]);
-      series.push({ name: MODE_SHORT[k] ?? k, color: i === 0 ? COLORS.line : COLORS.second, points: pts });
+      const sr: Series = { name: MODE_SHORT[k] ?? k, color: j === 0 ? COLORS.line : COLORS.second, points: pts, label: last };
+      series.push(sr);
+      if (last) legend.push(sr);
     });
     const rb = r.by_mode[r.mode]?.rulebot;
     if (rb !== undefined) baseline = { value: rb, label: String(Math.round(rb)) };
     const first = r.by_mode[modes[0] ?? r.mode] ?? {};
-    for (const e of evals) {
+    for (const e of sortedEvals(run)) {
       const v = first[e.candidate];
-      const x = H(e.update);
+      const x = T.x(i, e.update);
       if (e.became_best && v !== undefined && x !== null) pmarks.push({ x, y: v });
     }
-  }
-  const vmarks = stageChanges(rows).flatMap((c) => {
-    const x = H(c.update);
-    return x === null ? [] : [{ x, label: stageLabel(c.stage) }];
   });
   rplot.innerHTML = lineChart({ width: rplot.clientWidth, height: rplot.clientHeight, series, x0, x1, baseline, format: (v) => String(Math.round(v)), vmarks, pmarks });
-  rbox.querySelector("b")!.innerHTML = series
+  rbox.querySelector("b")!.innerHTML = legend
     .map((s) => `<span style="color:${s.color}">●</span> ${s.name} ${s.points.at(-1) ? Math.round(s.points.at(-1)![1]) : "—"}`)
     .join("　");
   drawRangeButtons();
@@ -258,27 +336,43 @@ function drawCharts(): void {
 
 // ---- 状況・評価 ----
 function drawStatus(): void {
-  const rows = sortedStats();
+  const T = timeline();
+  const run = cur();
+  const rows = sortedStats(run);
   const last = rows[rows.length - 1];
-  const stage = last?.stage ?? state.curriculum?.stage ?? null;
+  // 今の実験にまだ統計がなければ、前の実験の最後の行
+  const lastAny = [...state.runs].reverse().map((r) => sortedStats(r).at(-1)).find((x) => x !== undefined);
+  const curriculum = [...state.runs].reverse().map((r) => r.curriculum).find((c) => c !== null) ?? null;
+  const stage = last?.stage ?? run.curriculum?.stage ?? lastAny?.stage ?? null;
   $("stageBadge").textContent = stageLabel(stage);
-  $("runName").textContent = state.name ? `実験 ${state.name}` : "";
-  $("sUpdate").innerHTML = last ? `${last.update.toLocaleString("ja-JP")}<small>${since(last.time)}</small>` : "—";
+  const names = state.runs.map((r) => r.name).filter((x): x is string => !!x);
+  $("runName").textContent = names.length > 0 ? `実験 ${names.join(" → ")}` : "";
+  // 更新の回数：実験ごとに 0 から数え直すので、今の段の回数と通算を分ける（実験が1つなら今までどおり）
+  $("sUpdateK").textContent = multi() ? `${stageLabel(stage)} の更新の回数` : "更新の回数";
+  const n = last ? last.update : 0;
+  $("sUpdate").innerHTML = lastAny
+    ? `${n.toLocaleString("ja-JP")}<small>${multi() ? `通算 ${T.totalUpdates.toLocaleString("ja-JP")} 回・` : ""}${since(lastAny.time)}</small>`
+    : "—";
   $("sKps").textContent = last?.kyokus_per_s === null || last?.kyokus_per_s === undefined ? "—" : last.kyokus_per_s.toFixed(1);
-  $("sElapsed").textContent = hms(last?.elapsed);
-  $("sKyokus").textContent = int(last?.kyokus);
+  $("sElapsed").textContent = lastAny ? hms(T.totalElapsed) : "—";
+  $("sKyokus").textContent = lastAny ? int(T.totalKyokus) : "—";
   // 休止中：最後の統計から IDLE 秒より長くたった
-  const idleFor = last && last.time !== null ? Date.now() / 1000 - last.time : null;
+  const idleFor = lastAny && lastAny.time !== null ? Date.now() / 1000 - lastAny.time : null;
   const idle = idleFor !== null && idleFor > IDLE;
   if (idle) document.body.dataset.idle = "1";
   else delete document.body.dataset.idle;
-  $("idleFor").textContent = idle && last ? `最後の更新から ${span(idleFor!)}（${clock(last.time)}）` : "";
-  const evals = [...state.evals.values()].sort((a, b) => a.update - b.update);
-  const e = evals[evals.length - 1];
+  $("idleFor").textContent = idle && lastAny ? `最後の更新から ${span(idleFor!)}（${clock(lastAny.time)}）` : "";
+  // 評価：今の実験の最新（なければ前の実験の最新）
+  let evalRun = run;
+  let e = sortedEvals(run).at(-1);
+  for (let i = state.runs.length - 2; !e && i >= 0; i--) {
+    evalRun = state.runs[i]!;
+    e = sortedEvals(evalRun).at(-1);
+  }
   $("sEvalTime").innerHTML = e ? `${clock(e.time)}<small>${since(e.time)}</small>` : "—";
-  const c = state.curriculum;
+  const c = curriculum;
   $("sCurriculum").innerHTML = c ? (c.reached ? `達した<small>→ ${stageLabel(c.target)}</small>` : `まだ<small>→ ${stageLabel(c.target)}</small>`) : "—";
-  drawEval(e);
+  drawEval(e, evalRun, stage);
 }
 
 const sign = (v: number) => (v >= 0 ? "+" : "");
@@ -289,7 +383,7 @@ const MAIN_METRIC: Record<string, [string, string, (v: number, unit: boolean) =>
 };
 MAIN_METRIC["3"] = MAIN_METRIC["2"]!;
 
-function drawEval(e: EvalRow | undefined): void {
+function drawEval(e: EvalRow | undefined, run: RunState, stageNow: string | null): void {
   const box = $("eval");
   if (!e) {
     box.innerHTML = `<div class="ehead"><b>評価の結果</b><span>まだありません</span></div>`;
@@ -300,16 +394,16 @@ function drawEval(e: EvalRow | undefined): void {
   const rb = res?.rulebot;
   const row = (label: string, a: string, b: string) => `<tr><td>${label}</td><td>${a}</td><td>${b}</td></tr>`;
   const table = rb
-    ? `<table><tr><th></th><th>AI（${shortName(e.candidate)}）</th><th>ボット</th></tr>${row("平均順位", rb.a.avg_rank?.toFixed(3) ?? "—", rb.b.avg_rank?.toFixed(3) ?? "—")}${row("和了率", pct(rb.a.hora_rate), pct(rb.b.hora_rate))}${row("放銃率", pct(rb.a.deal_in_rate), pct(rb.b.deal_in_rate))}${row("平均打点", int(rb.a.avg_hora_points), int(rb.b.avg_hora_points))}</table>`
+    ? `<table><tr><th></th><th>AI（${playerName(run, e.candidate)}）</th><th>ボット</th></tr>${row("平均順位", rb.a.avg_rank?.toFixed(3) ?? "—", rb.b.avg_rank?.toFixed(3) ?? "—")}${row("和了率", pct(rb.a.hora_rate), pct(rb.b.hora_rate))}${row("放銃率", pct(rb.a.deal_in_rate), pct(rb.b.deal_in_rate))}${row("平均打点", int(rb.a.avg_hora_points), int(rb.b.avg_hora_points))}</table>`
     : "";
   let best = "";
   if (e.best_before && res?.best) {
     // 段の主な指標（RL_TRAINING §6.3：①-a は和了率、①-b は局収支、②・③ は報酬）
-    const stage = sortedStats().at(-1)?.stage ?? state.curriculum?.stage ?? "1a";
+    const stage = stageNow ?? "1a";
     const [key, label, fmt] = MAIN_METRIC[stage] ?? MAIN_METRIC["2"]!;
     const d = res.best.diff[key];
     const ci = d?.ci95 ? `［${fmt(d.ci95[0], false)}, ${fmt(d.ci95[1], false)}］` : "";
-    best = `<div class="best">最良（${shortName(e.best_before)}）との${label}の差 <b>${d ? fmt(d.diff, true) : "—"}</b>${ci} → <b>${e.became_best ? "最良に更新" : "更新なし"}</b>${m !== e.mode ? `（判定は${MODE_SHORT[e.mode] ?? e.mode}）` : ""}</div>`;
+    best = `<div class="best">最良（${playerName(run, e.best_before)}）との${label}の差 <b>${d ? fmt(d.diff, true) : "—"}</b>${ci} → <b>${e.became_best ? "最良に更新" : "更新なし"}</b>${m !== e.mode ? `（判定は${MODE_SHORT[e.mode] ?? e.mode}）` : ""}</div>`;
   }
   box.innerHTML = `<div class="ehead"><b>最新の評価（${MODE_JA[m] ?? m}で対局）</b><span>${clock(e.time)}</span></div>${table}${best}`;
 }
@@ -328,14 +422,18 @@ const EVENT_JA: Record<string, (e: TrainingEvent) => string | null> = {
 
 function happenings(): Happening[] {
   const out: Happening[] = [];
-  for (const e of state.events) {
-    const t = EVENT_JA[e.event]?.(e);
-    if (t && e.time !== null) out.push({ time: e.time, text: t });
+  // 実験が複数のときは、どの実験の出来事かを頭に付ける
+  for (const r of state.runs) {
+    const pre = multi() && r.name ? `${r.name}：` : "";
+    for (const e of r.events) {
+      const t = EVENT_JA[e.event]?.(e);
+      if (t && e.time !== null) out.push({ time: e.time, text: pre + t });
+    }
+    for (const e of r.evals.values()) if (e.became_best && e.time !== null) out.push({ time: e.time, text: `最良のモデルが ${playerName(r, e.candidate)} に更新された` });
+    const c = r.curriculum;
+    if (c?.reached_at && c.reached_at.time !== null) out.push({ time: c.reached_at.time, text: `${pre}次の段（${stageLabel(c.target)}）の目安に達した` });
+    for (const s of stageChanges(sortedStats(r))) if (s.time !== null) out.push({ time: s.time, text: `${pre}段が ${stageLabel(s.stage)} に切り替わった` });
   }
-  for (const e of state.evals.values()) if (e.became_best && e.time !== null) out.push({ time: e.time, text: `最良のモデルが ${shortName(e.candidate)} に更新された` });
-  const c = state.curriculum;
-  if (c?.reached_at && c.reached_at.time !== null) out.push({ time: c.reached_at.time, text: `次の段（${stageLabel(c.target)}）の目安に達した` });
-  for (const s of stageChanges(sortedStats())) if (s.time !== null) out.push({ time: s.time, text: `段が ${stageLabel(s.stage)} に切り替わった` });
   return out.sort((a, b) => b.time - a.time);
 }
 
@@ -431,7 +529,7 @@ function draw(animate = false): void {
   const host = $("table");
   const raw = model.view;
   // 席の札は見せる名前に（学習のセッションが players の name に席ごとのモデルを書く予定。古い牌譜は seat0 などのまま）
-  const v = { ...raw, seats: raw.seats.map((x) => ({ ...x, name: displayName(x.name, state.name).short })) };
+  const v = { ...raw, seats: raw.seats.map((x) => ({ ...x, name: displayName(x.name, cur().name).short })) };
   // 卓の周りに少し余白（左右 12px・下 8px）
   const metrics = computeMetrics(host.clientWidth - 24, host.clientHeight - 8, model.meta.num_players, "landscape", { maxRiver: 52, doraTop: true });
   const seat = Math.min(SEAT, model.meta.num_players - 1);
@@ -449,7 +547,7 @@ function draw(animate = false): void {
     showGameEnd: model.atEnd && !!model.meta.game_end && gameEndShown,
   });
   if (before) playCues(host, before, cuesBetween(model.previous, raw), { duration: Math.min(240, Math.round(SPEED * 0.6)) });
-  renderSeatBand($("seatband"), raw, model.allAnnotations, seat, state.name);
+  renderSeatBand($("seatband"), raw, model.allAnnotations, seat, cur().name);
   const c = current;
   $("now").innerHTML = c ? `再生中：<b>更新 ${c.update.toLocaleString("ja-JP")}</b> の自己対戦（${MODE_JA[c.mode] ?? c.mode}）　${model.meta.game_id}` : "";
   document.body.dataset.sample = c?.id ?? "";
@@ -526,30 +624,36 @@ async function tick(): Promise<void> {
 // ---- WebSocket ----
 function handle(msg: ServerMessage): void {
   switch (msg.type) {
-    case "hello":
-      state.name = msg.name;
+    case "hello": {
       state.defaultMode = msg.defaultMode;
+      const n = Math.max(1, msg.runs.length);
+      state.runs.length = Math.min(state.runs.length, n);
+      for (let i = 0; i < n; i++) runOf(i).name = msg.runs[i] ?? null;
       break;
+    }
     case "stats":
     case "eval": {
-      const map = (msg.type === "stats" ? state.stats : state.evals) as Map<number, StatsRow | EvalRow>;
+      const r = runOf(msg.run);
+      const map = (msg.type === "stats" ? r.stats : r.evals) as Map<number, StatsRow | EvalRow>;
       if (msg.reset) map.clear();
-      for (const r of msg.rows) map.set(r.update, r);
+      for (const row of msg.rows) map.set(row.update, row);
       break;
     }
     case "rating":
-      state.rating = msg.latest;
+      runOf(msg.run).rating = msg.latest;
       break;
     case "curriculum":
-      state.curriculum = msg.latest;
+      runOf(msg.run).curriculum = msg.latest;
       break;
     case "samples":
       state.samples = msg.list;
       break;
-    case "events":
-      if (msg.reset) state.events = [];
-      state.events.push(...msg.rows);
+    case "events": {
+      const r = runOf(msg.run);
+      if (msg.reset) r.events = [];
+      r.events.push(...msg.rows);
       break;
+    }
   }
   messages++;
   scheduleRedraw();
@@ -564,8 +668,9 @@ function scheduleRedraw(): void {
     drawStatus();
     drawCharts();
     drawTicker();
-    document.body.dataset.stats = String(state.stats.size);
-    document.body.dataset.evals = String(state.evals.size);
+    document.body.dataset.stats = String(state.runs.reduce((a, r) => a + r.stats.size, 0));
+    document.body.dataset.evals = String(state.runs.reduce((a, r) => a + r.evals.size, 0));
+    document.body.dataset.runs = String(state.runs.length);
     document.body.dataset.samples = String(state.samples.length);
   }, 50);
 }
@@ -625,7 +730,7 @@ window.__stream = {
   event: () => (model ? model.view.event_idx : null),
   messages: () => messages,
   samples: () => state.samples.map((s) => s.id),
-  stats: () => state.stats.size,
+  stats: () => state.runs.reduce((a, r) => a + r.stats.size, 0),
   async finish() {
     if (!model) return;
     await model.gotoKyoku(model.meta.kyokus.length - 1, -1);
