@@ -159,15 +159,18 @@ for (const [name, query] of [
   test(`screenshot ${name}`, async ({ page }) => {
     test.skip(!compare && !process.env.UPDATE_SNAPSHOTS, "スナップショットは ubuntu の CI でだけ比べる");
     test.skip(!process.env.UPDATE_SNAPSHOTS && !existsSync(join(shots, `stream-${name}-stream.png`)), "まだスナップショットがない");
-    // 決まった状態：統計 3 行・評価 1 行（前のテストの後の状態に関係なく書き直す）
+    // 決まった状態：統計 120 行・評価 4 行（前のテストの後の状態に関係なく書き直す）
     writeFileSync(join(run, "stats.jsonl"), `${Array.from({ length: 120 }, (_, i) => statsRow(i + 1)).join("\n")}\n`);
     writeFileSync(join(run, "eval.jsonl"), `${[25, 50, 75, 100].map(evalRow).join("\n")}\n`);
     writeFileSync(join(run, "rating.jsonl"), `${ratingRow(100)}\n`);
+    // 前のテストが足したものも、このテストだけを回したときも、同じ状態にする（一番新しい牌譜 u0000010、カリキュラム）
+    writeFileSync(join(run, "curriculum.jsonl"), `${JSON.stringify({ update: 100, stage: "1a", target: "1b", reached: false })}\n`);
+    putSample(run, 10, "mjpy-777-3", "greedy");
     await page.clock.setFixedTime(new Date((T0 + 1300) * 1000));
     await open(page, query);
     await expect(page.locator("body")).toHaveAttribute("data-stats", "120");
     await expect(page.locator("body")).toHaveAttribute("data-evals", "4");
-    await expect.poll(() => page.evaluate(() => window.__stream.current())).not.toBeNull();
+    await expect.poll(() => page.evaluate(() => window.__stream.current())).toBe("u0000010/mjpy-777-3.greedy");
     await page.evaluate(() => window.__stream.hold(59));
     await expect(page).toHaveScreenshot(`${name}.png`);
   });
