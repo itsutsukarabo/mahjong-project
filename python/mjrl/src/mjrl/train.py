@@ -184,6 +184,8 @@ class Trainer:
             if not snap.exists():
                 checkpoint.atomic_save(model_file(self.model, c, u), snap)
         if c.samples.every and u % c.samples.every == 0:
+            # プールに入れたばかりの版が席に座ることがあるので、牌譜の前に相手のモデルを読み直す
+            self._opponents()
             with self.timer("samples"):
                 rnd = u // c.samples.every
                 play_and_write(c, self.model, self.dev, self.run / "samples" / f"u{u:07d}", rnd, f"{c.name}@u{u}", self.pool, self.opponents)
@@ -319,6 +321,7 @@ class Trainer:
             if done and c.samples.every and self.update_idx % c.samples.every != 0:
                 # 終わりの時点の自己対戦の牌譜も残す（途中の分は periodic が書く）
                 u = self.update_idx
+                self._opponents()
                 with self.timer("samples"):
                     play_and_write(c, self.model, self.dev, self.run / "samples" / f"u{u:07d}", 10_000 + u, f"{c.name}@u{u}", self.pool, self.opponents)
             p = self.save()

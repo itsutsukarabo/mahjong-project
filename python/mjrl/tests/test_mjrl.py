@@ -644,3 +644,15 @@ def test_open_hand_end_stats(tmp_path):
     lat = [r["play"]["latest"] for r in st if "latest" in r["play"]]
     assert any("open_other_called_per_kyoku" in x or "open_yakuhai_called_per_kyoku" in x for x in lat)
     assert all("terminal_by_outcome" in r["reward"] for r in st)
+
+
+def test_samples_right_after_pool_add(tmp_path):
+    """プールに入れたばかりの版が牌譜の席に座っても落ちない（s1b の u100 で落ちた不具合の回帰テスト：
+    プールの窓を 1 にして、牌譜の更新と同じ更新でプールに入れる）"""
+    cfg = tiny(pool__self_only=False, pool__save_every=2, pool__n=1, pool__latest_frac=0.0, samples__every=2, samples__games=2)
+    tr = run_updates(tmp_path / "p", cfg, 4)
+    assert tr.update_idx == 4
+    names = set()
+    for p in (tmp_path / "p" / "samples" / "u0000004").glob("*.mjlog.jsonl"):
+        names |= {x["name"] for x in json.loads(p.read_text(encoding="utf-8").splitlines()[0])["players"]}
+    assert "pool@u4" in names
