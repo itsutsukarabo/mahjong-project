@@ -126,6 +126,8 @@ pub struct Batch {
     pub debug_cand_shanten: Vec<i8>,
     /// `debug_obs` のときだけ：同じく、普通の手（4面子1雀頭）だけのシャンテン数（七対子・国士無双を除く）
     pub debug_cand_shanten_std: Vec<i8>,
+    /// `debug_obs` のときだけ：行 × `DEBUG_ANALYSIS` の局面の分析（mj-core の `kyoku::analysis`。並びは `debug_row` の説明）
+    pub debug_analysis: Vec<f32>,
     /// この呼び出しの間に終わった対局
     pub finished: Vec<Finished>,
 }
@@ -276,6 +278,7 @@ fn debug_row(rules: &Rules, k: &mj_core::kyoku::Kyoku, seat: u8, choices: &[Acti
     let melds = k.melds(seat).len() as u8;
     let mut cand = [-2i8; 34];
     let mut cand_std = [-2i8; 34];
+    let mut ana = vec![0f32; DEBUG_ANALYSIS];
     DEBUG_CALC.with(|c| {
         let mut c = c.borrow_mut();
         let calc = c.get_or_insert_with(|| mj_core::shanten::ShantenCalc::new(rules.tiles.manzu));
@@ -287,17 +290,55 @@ fn debug_row(rules: &Rules, k: &mj_core::kyoku::Kyoku, seat: u8, choices: &[Acti
                     h[kind] -= 1;
                     cand[kind] = calc.shanten(&h, melds);
                     cand_std[kind] = calc.shanten_standard(&h, melds);
+                    // 切ったときの待ちの情報（聴牌でなければ残り -1）
+                    let o = kind * 5;
+                    match k.discard_wait_info(seat, tile.kind()) {
+                        Some(w) => {
+                            ana[o] = f32::from(w.remaining);
+                            ana[o + 1] = f32::from(w.kinds);
+                            ana[o + 2] = f32::from(w.dama_remaining);
+                            ana[o + 3] = w.dama_points;
+                            ana[o + 4] = w.riichi_points;
+                        }
+                        None => ana[o] = -1.0,
+                    }
                 }
             }
+            if let Action::Pon(t0, _) = a
+                && ana[170] == 0.0
+                && let Some(p) = k.pon_lookahead(calc, seat, t0.kind())
+            {
+                ana[170] = 1.0;
+                ana[171] = f32::from(p.shanten);
+                ana[172] = f32::from(p.ukeire);
+                ana[173] = f32::from(p.wait_remaining);
+                ana[174] = f32::from(u8::from(p.yaku_fixed));
+                ana[175] = t0.kind().index() as f32;
+            }
         }
+        let s = k.current_shape(calc, seat);
+        ana[176] = f32::from(s.shanten);
+        ana[177] = f32::from(s.ukeire);
     });
+    let (rn, safe) = k.riichi_safe_mask(seat);
+    ana[178] = f32::from(rn);
+    for kk in 0..34 {
+        ana[179 + kk] = f32::from(u8::from(safe & (1 << kk) != 0));
+    }
+    ana[213] = k.discards_of(seat) as f32;
     let mut out = [0u8; 34];
     out.copy_from_slice(&hand[..34]);
-    (out, melds, cand, cand_std)
+    (out, melds, cand, cand_std, ana)
 }
 
-/// 観測の確かめ用の行（手・副露の数・候補ごとの切った後のシャンテン数（最小・普通の手だけ））
-type DebugRow = ([u8; 34], u8, [i8; 34], [i8; 34]);
+/// 局面の分析の次元。並び：[0, 170) 牌の種類 k ごとに 5 つ（k を切ったときの待ちの残り枚数（聴牌でなければ -1）・待ちの種類の数・
+/// ダマで和了できる残り枚数・ダマの点数・立直の点数）、[170, 176) ポンの先読み（ポンできるか・シャンテン数・受け入れ・待ちの残り・
+/// 役が確定・ポンの牌の種類）、[176, 178) 今の形（シャンテン数・受け入れ）、178 立直している他家の数、[179, 213) その全員の現物、
+/// 213 自分が切った牌の数
+pub const DEBUG_ANALYSIS: usize = 214;
+
+/// 観測の確かめ用の行（手・副露の数・候補ごとの切った後のシャンテン数（最小・普通の手だけ）・局面の分析）
+type DebugRow = ([u8; 34], u8, [i8; 34], [i8; 34], Vec<f32>);
 
 pub struct VecEnv {
     cfg: EnvConfig,
@@ -610,11 +651,12 @@ impl VecEnv {
             b.policy.extend(&r.policy);
             b.critic.extend(&r.critic);
             b.aux.extend(&r.aux);
-            if let Some((h, m, c, cs)) = &r.debug {
+            if let Some((h, m, c, cs, an)) = &r.debug {
                 b.debug_hand.extend(h);
                 b.debug_melds.push(*m);
                 b.debug_cand_shanten.extend(c);
                 b.debug_cand_shanten_std.extend(cs);
+                b.debug_analysis.extend(an);
             }
             b.mask.extend(&r.mask);
             // 上限を超えたら先頭から l 個を入れ、印を付けて数える（D-045）

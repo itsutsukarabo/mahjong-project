@@ -18,6 +18,9 @@ use crate::wall::Wall;
 use crate::yaku::{self, OpenKind, OpenSet, RiichiKind, WinInput, WinResult, Yaku};
 use std::sync::Arc;
 
+mod analysis;
+pub use analysis::{PonLook, Shape, WaitInfo};
+
 const NORTH: usize = 30;
 
 /// 局の始まりの状態。

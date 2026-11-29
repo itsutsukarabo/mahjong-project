@@ -113,6 +113,12 @@ fn to_py<'py>(py: Python<'py>, inner: &Inner, b: Batch) -> PyResult<Bound<'py, P
                 .map_err(err)?
                 .into_pyarray(py),
         )?;
+        d.set_item(
+            "debug_analysis",
+            Array2::from_shape_vec((n, crate::env::DEBUG_ANALYSIS), b.debug_analysis)
+                .map_err(err)?
+                .into_pyarray(py),
+        )?;
     }
     let fin = PyList::empty(py);
     for f in b.finished {
