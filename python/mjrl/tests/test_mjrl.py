@@ -590,3 +590,57 @@ def test_samples_names_and_all_seat_annotations(tmp_path):
                 assert "policy" in r and "value" in r
         assert any(r["model"] == "rulebot" for r in rows)
     assert "pool@u200" in seen_names and "tiny@u300" in seen_names
+
+
+def test_lineage_rating_links_runs(tmp_path):
+    """D-078：2つの実験の pairs.jsonl をつなぐと、つないだ点（前の実験の u175 と次の実験の u0）が同じ打ち手になり、
+    同じ強さで、RuleBot は 1000 のまま。名前には実験の名前が付き、実験ごとの名前の衝突（両方の u0）が起きない"""
+    from mjrl.evaluate import lineage_pairs
+    from mjrl.rating import fit
+
+    a, b = tmp_path / "s1a2", tmp_path / "s1b"
+    for d, name, link in ((a, "s1a2", ""), (b, "s1b", "s1a2/u0000175")):
+        d.mkdir()
+        (d / "config.json").write_text(json.dumps({"name": name, "eval": {"link_u0_to": link}}), encoding="utf-8")
+    row = lambda x, y, wa, wb: {"a": x, "b": y, "update": 0, "mode": "sample", "wins_a": wa, "wins_b": wb, "draws": 0}  # noqa: E731
+    pa = [row("u0000000", "rulebot", 10, 90), row("u0000175", "rulebot", 45, 55), row("u0000175", "u0000000", 80, 20)]
+    pb = [row("u0000000", "rulebot", 45, 55), row("u0000025", "u0000000", 60, 40), row("u0000025", "rulebot", 50, 50)]
+    for d, rows in ((a, pa), (b, pb)):
+        (d / "pairs.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    lp, links = lineage_pairs(b, [str(a)])
+    assert links == {"s1b/u0000000": "s1a2/u0000175"}
+    names = {r["a"] for r in lp} | {r["b"] for r in lp}
+    assert names == {"s1a2/u0000000", "s1a2/u0000175", "s1b/u0000025", "rulebot"}
+    r = fit(lp)
+    assert r["rulebot"] == 1000.0
+    # つないだ点は1つの打ち手：s1b/u0 の強さは s1a2/u175 の強さ（同じ値）
+    assert r[links["s1b/u0000000"]] == r["s1a2/u0000175"]
+    # 実験ごとのレーティング（つながない）は今までどおり
+    ra = fit(read_jsonl(a / "pairs.jsonl"))
+    assert set(ra) == {"u0000000", "u0000175", "rulebot"} and ra["rulebot"] == 1000.0
+    # 次の実験の u0 の対戦結果（45-55）が s1a2/u175 の結果に足されている
+    assert r["s1b/u0000025"] > r["s1a2/u0000175"] > r["s1a2/u0000000"]
+
+
+def test_open_hand_end_stats(tmp_path):
+    """鳴いた後の局の終わりの形（Rust の Kyoku::open_hand_end）：役牌を鳴いた手は、聴牌なら必ず役のある待ちがある。
+    学習の統計に鳴いた局の数と役のない聴牌の割合が出る"""
+    env = mj_py.VecEnv(num_tables=64, seed=3, overrides="[table]\nlength = 'single'")
+    rng = np.random.default_rng(0)
+    b = env.observe()
+    fins = []
+    while len(fins) < 300:
+        a = (rng.random(b["mask"].shape) * b["mask"]).argmax(1).astype(np.int64)
+        b = env.step(b["decision_id"], a)
+        fins += b["finished"]
+    oe = np.array([f["open_end"] for f in fins])
+    oy = np.array([f["open_yakuhai"] for f in fins])
+    assert (oe >= 0).sum() > 100 and oy.any()
+    assert not (oy & (oe == 1)).any()
+    assert ((oe == -1) <= ~oy).all()
+    cfg = tiny(samples__every=0)
+    run_updates(tmp_path / "o", cfg, 8)
+    st = read_jsonl(tmp_path / "o" / "stats.jsonl")
+    lat = [r["play"]["latest"] for r in st if "latest" in r["play"]]
+    assert any("open_other_called_per_kyoku" in x or "open_yakuhai_called_per_kyoku" in x for x in lat)
+    assert all("terminal_by_outcome" in r["reward"] for r in st)

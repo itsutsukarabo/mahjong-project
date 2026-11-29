@@ -154,6 +154,14 @@ class EvalCfg:
     rating_mode: str = "sample"
     # 目安（D-060 など）に達したら、学習を止める（runs/<name>/STOP を置く。段の切り替えはしない、D-056。D-072）
     stop_training_on_gate: bool = False
+    # D-078：レーティングを実験をまたいでつなぐ。前の段の実験の run-dir（古い順）。その pairs.jsonl も読み、
+    # 名前に実験の名前を付けて（s1a2/u0000175 など）1つの計算にまとめ、runs/<name>/rating_lineage.jsonl に書く
+    lineage_runs: tuple[str, ...] = ()
+    # この実験の u0（u0000000）と同じ打ち手として結ぶ、前の実験の打ち手（例 "s1a2/u0000175"。init_from のモデル）
+    link_u0_to: str = ""
+    # D-079：段を切り替えたときだけ、前の段の最良のモデルと対局させる（u0 の次の評価で1回）
+    prev_best: str = ""
+    prev_best_name: str = ""
 
 
 @dataclass

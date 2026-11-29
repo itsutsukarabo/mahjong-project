@@ -3,8 +3,12 @@ name = "s1b"
 purpose = """
 何を確かめる実験か：①-a の最良のモデルから、報酬を局収支（和了の精算 ÷ 1万点 を log1p で縮める）に変え、
 対戦相手を最新 50%・過去 50%（D-052）にして、和了率を大きく落とさずに放銃率が下がり平均打点・局収支が上がるか。
-始め方：--set 'init_from="runs/s1a2/best.pt"'（s1a2 と同じモデルの形：cand_head）
+D-076：runs/s1a2/best.pt（u175）から始める。D-077：約 4 時間（1,200 更新）で止めて報告する
 """
+# D-076
+init_from = "runs/s1a2/best.pt"
+# D-077
+stop_at_update = 1200
 device = "cuda"
 seed = 1
 
@@ -62,6 +66,7 @@ memorial_every = 1000
 [ckpt]
 every = 10
 keep = 3
+model_snapshots = [50, 100, 200, 400, 600, 800, 1000, 1200]
 
 [samples]
 every = 25
@@ -70,5 +75,12 @@ games_sample = 2
 games_greedy = 4
 
 [eval]
-every = 25
+# 2,000 牌山 × 2 つの選び方 × 相手 3〜4 で評価1回 約 6 分［推測：s1a2 の実測からの比例］。25 更新（約 5 分）では評価が追いつかないので 50
+every = 50
 walls = 2000  # D-062
+# D-078：s1a2 → s1b でレーティングをつなぐ（runs/s1b/rating_lineage.jsonl）。s1b の u0 は s1a2/u0000175 と同じ打ち手
+lineage_runs = ["runs/s1a2"]
+link_u0_to = "s1a2/u0000175"
+# D-079：段の切り替えで1回だけ、前の段の最良のモデルと対局
+prev_best = "runs/s1a2/best.pt"
+prev_best_name = "s1a2/u0000175"

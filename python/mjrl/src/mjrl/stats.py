@@ -36,6 +36,31 @@ def finished_arrays(finished: list[dict]) -> dict[str, np.ndarray]:
     out["table"] = np.array([f["table"] for f in finished], dtype=np.int64)
     out["game_id"] = np.array([f["game_id"] for f in finished], dtype=np.int64)
     out["overflow"] = np.array([f["overflow"] for f in finished], dtype=np.int64)
+    # 最後の局の鳴いた手の形（-1 鳴いていない、0 ノーテン、1 聴牌で役のある待ちなし、2 役のある待ちあり）と役牌の鳴き
+    if "open_end" in finished[0]:
+        out["open_end"] = np.array([f["open_end"] for f in finished], dtype=np.int64)
+        out["open_yakuhai"] = np.array([f["open_yakuhai"] for f in finished], dtype=bool)
+    return out
+
+
+OPEN_KEYS = ("called", "hora", "tenpai_yaku", "tenpai_yakuless", "noten")
+
+
+def open_counts(arrays: dict[str, np.ndarray], m: np.ndarray) -> dict[str, float]:
+    """鳴いた局（席）の終わりの形を数える（m：数える席の印、G × 席）。役牌の鳴きがあるか（yakuhai）・ないか（other）で分ける"""
+    out: dict[str, float] = {}
+    if "open_end" not in arrays:
+        return out
+    oe = arrays["open_end"]
+    oy = arrays["open_yakuhai"]
+    hora = arrays["hora"] > 0
+    for grp, g in (("yakuhai", oy), ("other", ~oy)):
+        c = m & (oe >= 0) & g
+        out[f"open_{grp}_called"] = float(c.sum())
+        out[f"open_{grp}_hora"] = float((c & hora).sum())
+        out[f"open_{grp}_tenpai_yaku"] = float((c & ~hora & (oe == 2)).sum())
+        out[f"open_{grp}_tenpai_yakuless"] = float((c & ~hora & (oe == 1)).sum())
+        out[f"open_{grp}_noten"] = float((c & ~hora & (oe == 0)).sum())
     return out
 
 
@@ -56,6 +81,8 @@ class Accum:
                 d[k] += float(arrays[k][m].sum())
             d["rank_sum"] += float(arrays["rank"][m].sum())
             d["seat_games"] += float(m.sum())
+            for k, v in open_counts(arrays, m).items():
+                d[k] = d.get(k, 0.0) + v
 
     def take(self) -> dict[str, dict[str, float]]:
         out = {k: rates(v) for k, v in self.c.items()}
@@ -81,6 +108,16 @@ def rates(d: dict[str, float]) -> dict[str, float]:
         "avg_score_delta": d["score_delta"] / k,
         "tsumo_rate": d["tsumo"] / k,
     }
+    # 鳴いた後に役がない形で局が終わった割合（和了しなかった鳴いた局のうち、聴牌で役のある待ちがない）。役牌の鳴きの有無で分ける
+    for grp in ("yakuhai", "other"):
+        called = d.get(f"open_{grp}_called", 0.0)
+        if called:
+            r[f"open_{grp}_called_per_kyoku"] = called / k
+            r[f"open_{grp}_hora_rate"] = d[f"open_{grp}_hora"] / called
+            r[f"open_{grp}_yakuless_tenpai_rate"] = d[f"open_{grp}_tenpai_yakuless"] / called
+            tp = d[f"open_{grp}_tenpai_yaku"] + d[f"open_{grp}_tenpai_yakuless"]
+            r[f"open_{grp}_yakuless_share_of_tenpai"] = d[f"open_{grp}_tenpai_yakuless"] / tp if tp else None
+            r[f"open_{grp}_noten_rate"] = d[f"open_{grp}_noten"] / called
     r["counts"] = dict(d)
     return r
 

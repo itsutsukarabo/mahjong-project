@@ -74,6 +74,17 @@ pub enum MeldKind {
     Ankan,
 }
 
+/// 鳴いた手の局の終わりの形（`Kyoku::open_hand_end`）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct OpenHandEnd {
+    /// 役牌（三元牌・場風・自風）のポン・大明槓・加槓がある
+    pub yakuhai_call: bool,
+    /// 聴牌している
+    pub tenpai: bool,
+    /// ロンで役が付く待ちがある
+    pub yaku_wait: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Meld {
     pub kind: MeldKind,
@@ -771,6 +782,46 @@ impl Kyoku {
                 kita: 0,
             };
             yaku::evaluate(&input).is_some()
+        })
+    }
+
+    /// 鳴いた手（チー・ポン・大明槓・加槓のどれかがある席）の今の形：役牌（三元牌・場風・自風）の鳴きがあるか、
+    /// 聴牌か、ロンで役が付く待ちがあるか（ドラは役に数えない。今の立直・場の状態で判定する。フリテンは見ない）。
+    /// 鳴いていなければ `None`。学習の統計「鳴いた後に役がない形になった割合」に使う（RL_TRAINING §12）
+    pub fn open_hand_end(&self, seat: u8) -> Option<OpenHandEnd> {
+        let p = &self.players[usize::from(seat)];
+        let open: Vec<&Meld> = p
+            .melds
+            .iter()
+            .filter(|m| m.kind != MeldKind::Ankan)
+            .collect();
+        if open.is_empty() {
+            return None;
+        }
+        let yakuhai =
+            |k: TileKind| k.index() >= 31 || k == self.bakaze_kind() || k == self.jikaze(seat);
+        let yakuhai_call = open
+            .iter()
+            .any(|m| m.kind != MeldKind::Chi && yakuhai(m.tiles[0].kind()));
+        let total: u32 = p.c.iter().map(|&x| u32::from(x)).sum();
+        if total % 3 != 1 {
+            return Some(OpenHandEnd {
+                yakuhai_call,
+                tenpai: false,
+                yaku_wait: false,
+            });
+        }
+        let waits = agari::waits(&p.c, false);
+        let yaku_wait = agari::mask_kinds(waits).any(|w| {
+            let mut h = p.c;
+            h[w.index()] += 1;
+            self.evaluate_win(seat, &h, Tile::plain(w), false, false, false, false)
+                .is_some_and(|r| r.yakuman > 0 || r.yaku_han() > 0)
+        });
+        Some(OpenHandEnd {
+            yakuhai_call,
+            tenpai: waits != 0,
+            yaku_wait,
         })
     }
 

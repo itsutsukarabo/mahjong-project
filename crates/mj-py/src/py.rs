@@ -143,6 +143,24 @@ fn to_py<'py>(py: Python<'py>, inner: &Inner, b: Batch) -> PyResult<Bound<'py, P
             bd.append(y)?;
         }
         x.set_item("bot_decisions", bd)?;
+        // 席ごとの最後の局の鳴いた手の形：-1 鳴いていない、0 ノーテン、1 聴牌で役のある待ちなし、2 聴牌で役のある待ちあり（和了は stats の hora）
+        let oe: Vec<i8> = f
+            .open_end
+            .iter()
+            .map(|o| match o {
+                None => -1,
+                Some(e) if !e.tenpai => 0,
+                Some(e) if !e.yaku_wait => 1,
+                Some(_) => 2,
+            })
+            .collect();
+        let oy: Vec<bool> = f
+            .open_end
+            .iter()
+            .map(|o| o.is_some_and(|e| e.yakuhai_call))
+            .collect();
+        x.set_item("open_end", oe)?;
+        x.set_item("open_yakuhai", oy)?;
         x.set_item("overflow", f.overflow)?;
         x.set_item("log_jsonl", f.log_jsonl)?;
         fin.append(x)?;

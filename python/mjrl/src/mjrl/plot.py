@@ -103,6 +103,17 @@ def main() -> None:
         )
         save(fig, "discard", "シャンテン数を悪化させる打牌の割合")
 
+    if any("open_yakuhai_called_per_kyoku" in r.get("play", {}).get("latest", {}) or "terminal_by_outcome" in r.get("reward", {}) for r in st):
+        fig, axs = plt.subplots(1, 3, figsize=(17, 4))
+        lines(axs[0], st, [(f"{'役牌の鳴きあり' if g == 'yakuhai' else '役牌の鳴きなし'}・{lab}", ("play", "latest", f"open_{g}_{k}"))
+                           for g in ("yakuhai", "other") for k, lab in (("yakuless_tenpai_rate", "役のない聴牌"), ("hora_rate", "和了"))], k,
+              "鳴いた局の終わり（鳴いた局に対する割合）")
+        lines(axs[1], st, [(lab, ("reward", "terminal_by_outcome", c, "mean")) for c, lab in (("hora", "和了"), ("deal_in", "放銃"), ("other", "それ以外"))], k,
+              "局の終わりの報酬の平均（和了・放銃・それ以外）")
+        lines(axs[2], st, [("鳴きの判断のエントロピー", ("train", "call_entropy")), ("下限を下回る割合", ("train", "call_below_floor_frac"))], k,
+              "鳴きの判断（D-070、下限 0.3）")
+        save(fig, "calls", "鳴いた後の形・局の終わりの報酬・鳴きの判断")
+
     fig, axs = plt.subplots(2, 2, figsize=(12, 8))
     lines(axs[0, 0], st, [("方策", ("train", "loss_policy")), ("価値", ("train", "loss_value"))], k, "損失：方策・価値")
     lines(axs[0, 1], st, [(n, ("train", f"loss_{n}")) for n in ("opp_hand", "opp_shanten", "opp_tenpai", "opp_waits")], k, "補助タスクの損失（重みを掛ける前）")

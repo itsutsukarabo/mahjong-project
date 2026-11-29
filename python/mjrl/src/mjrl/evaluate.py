@@ -200,6 +200,33 @@ def significant(m: dict) -> bool:
     return m["ci95"][0] > 0
 
 
+def qualify(run_name: str, player: str) -> str:
+    """打ち手の名前に実験の名前を付ける（rulebot と、すでに付いているものはそのまま。D-078）"""
+    return player if player == "rulebot" or "/" in player else f"{run_name}/{player}"
+
+
+def lineage_pairs(run: Path, lineage_runs: tuple[str, ...] | list[str]) -> tuple[list[dict], dict[str, str]]:
+    """前の段の実験と今の実験の pairs.jsonl を、実験の名前を付けた名前でつなぐ（D-078）。
+    各実験の u0 は、その実験の設定の eval.link_u0_to（前の実験の打ち手）と同じ打ち手として扱う（名前を置き換える）"""
+    out: list[dict] = []
+    links: dict[str, str] = {}
+    for r in [*(Path(x) for x in lineage_runs), run]:
+        rc = json.loads((r / "config.json").read_text(encoding="utf-8"))
+        name = rc["name"]
+        link = rc.get("eval", {}).get("link_u0_to", "")
+        u0 = f"{name}/u0000000"
+        if link:
+            links[u0] = link
+
+        def q(p: str, name=name, u0=u0, link=link) -> str:
+            x = qualify(name, p)
+            return link if link and x == u0 else x
+
+        for row in read_jsonl(r / "pairs.jsonl"):
+            out.append(row | {"a": q(row["a"]), "b": q(row["b"])})
+    return out, links
+
+
 class Evaluator:
     def __init__(self, run: Path, walls: int | None = None):
         self.run = run
@@ -214,6 +241,7 @@ class Evaluator:
         self.pairs_log = JsonlLog(run / "pairs.jsonl")
         self.rating_log = JsonlLog(run / "rating.jsonl")
         self.cur_log = JsonlLog(run / "curriculum.jsonl")
+        self.lineage_log = JsonlLog(run / "rating_lineage.jsonl")
         # 段ごとの主な指標（①-a は和了率。①-b 以降は局収支、②以降は報酬）
         self.key = {"1a": "hora_rate", "1b": "score_delta"}.get(cfg.reward.stage, "reward")
         self.modes = list(cfg.eval.modes)
@@ -274,6 +302,10 @@ class Evaluator:
             if mn not in seen and mn != name:
                 opps.append(Player(mn, load_model(mp, self.dev)))
                 seen.add(mn)
+        # D-079：段を切り替えたときだけ、前の段の最良のモデルと1回対局させる（u0 の次の評価）
+        pb = cfg.eval.prev_best
+        if pb and upd > 0 and not any(r["b"] == cfg.eval.prev_best_name for r in read_jsonl(self.run / "pairs.jsonl")):
+            opps.append(Player(cfg.eval.prev_best_name, load_model(Path(pb), self.dev)))
         opps.append(Player("rulebot", None))
         by_mode = {
             m: play_duplicate(cfg, cand, opps, cfg.eval.walls, self.dev, cfg.eval.seed + upd, greedy=(m == "greedy"))
@@ -318,6 +350,21 @@ class Evaluator:
         self.rating_log.append(
             {"update": upd, "time": time.time(), "mode": self.primary, "ratings": ratings, "by_mode": ratings_by_mode}
         )
+        if cfg.eval.lineage_runs:
+            lp, links = lineage_pairs(self.run, cfg.eval.lineage_runs)
+            lin = {m: fit([r for r in lp if r.get("mode", "sample") == m]) for m in self.modes}
+            self.lineage_log.append(
+                {
+                    "update": upd,
+                    "time": time.time(),
+                    "candidate": qualify(cfg.name, name),
+                    "mode": self.primary,
+                    "runs": [json.loads((Path(x) / "config.json").read_text(encoding="utf-8"))["name"] for x in cfg.eval.lineage_runs] + [cfg.name],
+                    "links": links,
+                    "ratings": lin[self.primary],
+                    "by_mode": lin,
+                }
+            )
         self.curriculum(row)
         path.unlink()
         return row

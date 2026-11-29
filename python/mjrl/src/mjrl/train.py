@@ -28,7 +28,7 @@ from .config import Config, from_dict, load
 from .model import Dims, MjModel, dims_of, num_params
 from .pool import Pool
 from .ppo import update as ppo_update
-from .rollout import Collector, gae, take_terminal
+from .rollout import Collector, gae, take_terminal, take_terminal_by_cat
 from .samples import play_and_write
 from .stats import Accum, JsonlLog
 from .timing import Gpu, GpuSampler, Timer
@@ -234,6 +234,7 @@ class Trainer:
             "events_overflow_finished_rows": col.overflow_rows,
             "reward": {
                 "terminal_mean_latest": take_terminal(col),
+                "terminal_by_outcome": take_terminal_by_cat(col),
                 "step_reward_mean": float(rows.reward[train].mean()) if train.any() else None,
                 "adv_mean": float(adv[train].mean()) if train.any() else None,
                 "return_mean": float(ret[train].mean()) if train.any() else None,

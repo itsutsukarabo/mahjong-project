@@ -107,6 +107,8 @@ class Collector:
         # 最新のモデルの席の局の終わりの報酬の和と数（この更新の分。stats の reward.terminal_mean_latest）
         self.term_sum = 0.0
         self.term_n = 0
+        # 局の終わりの報酬の和と数を、和了・放銃・それ以外に分けて（最新のモデルの席）
+        self.term_cat = {c: [0.0, 0] for c in ("hora", "deal_in", "other")}
         # シャンテン数を悪化させる打牌の割合（最新のモデルの席。抽選・一番確率の高い行動）
         self.discard = DiscardStats(self.env.policy_layout, mj_py.action_names(), self.num_players)
 
@@ -214,8 +216,15 @@ class Collector:
                     # 局の終わり：学習する席の最後の行に報酬（①-a：和了 = +1）と終わりの印
                     term = terminal_reward(cfg.reward, fa)
                     lat = models == LATEST
-                    self.term_sum += float(term[:, : self.num_players][lat].sum())
+                    tl = term[:, : self.num_players]
+                    self.term_sum += float(tl[lat].sum())
                     self.term_n += int(lat.sum())
+                    h = fa["hora"][:, : self.num_players] > 0
+                    di = fa["deal_in"][:, : self.num_players] > 0
+                    for cat, cm in (("hora", h), ("deal_in", di & ~h), ("other", ~h & ~di)):
+                        sel = lat & cm
+                        self.term_cat[cat][0] += float(tl[sel].sum())
+                        self.term_cat[cat][1] += int(sel.sum())
                     for s_ in range(self.num_players):
                         key = ft * self.seats + s_
                         last = self.last[key]
@@ -274,6 +283,15 @@ def take_terminal(col: "Collector") -> float | None:
     m = col.term_sum / col.term_n if col.term_n else None
     col.term_sum, col.term_n = 0.0, 0
     return m
+
+
+def take_terminal_by_cat(col: "Collector") -> dict:
+    """この更新の局の終わりの報酬の平均（和了・放銃・それ以外）と数（取ったら 0 に戻す）"""
+    out = {}
+    for c, (s, n) in col.term_cat.items():
+        out[c] = {"mean": s / n if n else None, "n": n}
+        col.term_cat[c] = [0.0, 0]
+    return out
 
 
 def terminal_reward(rc, fa: dict[str, np.ndarray]) -> np.ndarray:

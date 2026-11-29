@@ -149,6 +149,8 @@ pub struct Finished {
     pub bots: Vec<bool>,
     /// RuleBot の席の判断（`record_logs` のときだけ）
     pub bot_decisions: Vec<BotDecision>,
+    /// 席ごとの、最後の局の終わりの鳴いた手の形（鳴いていなければ None。1局戦の統計用）
+    pub open_end: Vec<Option<mj_core::kyoku::OpenHandEnd>>,
     /// この対局でイベント列が上限を超えた行の数（D-045）
     pub overflow: u32,
     pub log_jsonl: Option<String>,
@@ -727,6 +729,9 @@ fn finish(cfg: &EnvConfig, t: &Table) -> Finished {
         stats: game_seat_stats(t.game.kyokus(), n),
         bots: t.bots.clone(),
         bot_decisions: t.bot_decisions.clone(),
+        open_end: (0..n)
+            .map(|s| t.game.current_kyoku().open_hand_end(s))
+            .collect(),
         overflow: t.overflow,
         log_jsonl,
     }
