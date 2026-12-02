@@ -1045,6 +1045,21 @@ fn ranks_of(scores: &[i32], _oya: u8) -> Vec<u8> {
 
 /// ルール設定の特徴：カタログの「打ち方に効く」項目（`Item::play`）を、カタログの順に数値にする
 /// （真偽値は 0/1、整数は 10000 で割る（点の項目）か 10 で割る、順位点は人数分、列挙は one-hot、集合は multi-hot）
+/// `rule_features` の各次元がどのルールの項目か（カタログのキー。同じ項目の次元は同じキーが続く）。
+/// 項目を足す前に学習したモデルを、足した後の観測で動かすとき（足した項目の次元を外す）に使う
+pub fn rule_feature_keys() -> Vec<&'static str> {
+    let mut out = Vec::new();
+    for it in CATALOG.iter().filter(|i| i.play) {
+        let n = match it.kind {
+            Kind::Bool { .. } | Kind::Int { .. } => 1,
+            Kind::IntPerRank { .. } => 4,
+            Kind::Enum(vals) | Kind::EnumSet(vals) => vals.len(),
+        };
+        out.extend(std::iter::repeat_n(it.key, n));
+    }
+    out
+}
+
 pub fn rule_features(rules: &Rules) -> Vec<f32> {
     let t = rules_to_table(rules);
     let mut f = Vec::new();

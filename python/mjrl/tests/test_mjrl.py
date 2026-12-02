@@ -723,3 +723,40 @@ def test_cand_v2_starts_at_zero_and_heads_touch_only_their_actions():
     pmask = torch.from_numpy(pas)
     assert (d[:, ~pmask].abs() == 0).all()
     assert (d[~pon_rows][:, pmask].abs() == 0).all() and (d[pon_rows][:, pmask].abs() > 0).any()
+
+
+
+def test_reshuffle_keeps_everything_seen_and_the_remaining_tiles():
+    """D-093：局面から混ぜ直して打ち直すと、局面での観測（方策の入力）と、他家の手牌・シャンテン数（critic）・山の進みは同じ"""
+    from mjrl.riichi_branch import obs_digest
+
+    over = "[table]\nlength = 'single'"
+    gs = mj_py.game_seed(5, 0)
+    rng = np.random.default_rng(0)
+    env = mj_py.VecEnv(num_tables=1, seed=5, overrides=over, schedule=[(0, gs, [False] * 3)])
+    b = env.observe()
+    hist = []
+    for _ in range(25):
+        a = (rng.random(b["mask"].shape) * b["mask"]).argmax(1).astype(np.int64)
+        hist.append([(int(b["kyoku_idx"][i]), int(b["event_idx"][i]), int(b["seat"][i]), int(a[i])) for i in range(len(a))])
+        b = env.step(b["decision_id"], a)
+        if env.is_done:
+            break
+    assert len(b["decision_id"]) > 0
+    i = 0
+    target = (int(b["kyoku_idx"][i]), int(b["event_idx"][i]), int(b["seat"][i]))
+    dig, critic, prog = obs_digest(b, i), b["critic"][i].copy(), env.wall_progress(int(b["decision_id"][i]))
+    for seed in (1, 2):
+        e2 = mj_py.VecEnv(num_tables=1, seed=5, overrides=over, schedule=[(0, gs, [False] * 3)], reshuffles=[(*prog, seed)])
+        b2 = e2.observe()
+        for step in hist:
+            acts = {(k, ev, s): a for k, ev, s, a in step}
+            b2 = e2.step(b2["decision_id"], np.array([acts[(int(b2["kyoku_idx"][j]), int(b2["event_idx"][j]), int(b2["seat"][j]))]
+                                                    for j in range(len(b2["decision_id"]))], dtype=np.int64))
+        j = [(int(b2["kyoku_idx"][x]), int(b2["event_idx"][x]), int(b2["seat"][x])) for x in range(len(b2["decision_id"]))].index(target)
+        assert obs_digest(b2, j) == dig
+        # 他家の手牌（critic の先頭 102）と他家のシャンテン数（最後の 3）は同じ。ツモ山の残り・裏ドラの区画は混ぜ直しで変わりうる
+        # （見ていない牌の集合が同じことは mj-py の reshuffle_keeps_seen_tiles_and_the_multiset で確かめる）
+        assert np.array_equal(b2["critic"][j][:102], critic[:102])
+        assert np.array_equal(b2["critic"][j][-3:], critic[-3:])
+        assert e2.wall_progress(int(b2["decision_id"][j])) == prog

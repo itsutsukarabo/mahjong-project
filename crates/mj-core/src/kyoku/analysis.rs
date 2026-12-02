@@ -441,6 +441,12 @@ impl Kyoku {
         (n, if n == 0 { 0 } else { mask })
     }
 
+    /// 牌山の進み：（ツモ山の先頭から引いた枚数、末尾から引いた嶺上牌の枚数、めくれたドラ表示牌の枚数）。
+    /// 局面から枝分かれさせるときに、まだ誰も見ていない山の牌を混ぜ直すのに使う（D-093。局の状態は変えない）
+    pub fn wall_progress(&self) -> (usize, usize, usize) {
+        (self.front, self.pile.len() - self.back, self.revealed)
+    }
+
     /// 席 `seat` が切った牌の数（巡目の目安）
     pub fn discards_of(&self, seat: u8) -> usize {
         self.players[usize::from(seat)].discards.len()

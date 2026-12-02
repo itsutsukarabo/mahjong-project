@@ -184,7 +184,7 @@ fn to_py<'py>(py: Python<'py>, inner: &Inner, b: Batch) -> PyResult<Bound<'py, P
 #[pymethods]
 impl VecEnv {
     #[new]
-    #[pyo3(signature = (rules="tenhou-sanma", num_tables=64, seed=0, threads=0, reward="tenhou-sanma-7dan+", record_logs=false, max_events=192, overrides="", first_game_index=0, schedule=None, debug_obs=false, player_names=None))]
+    #[pyo3(signature = (rules="tenhou-sanma", num_tables=64, seed=0, threads=0, reward="tenhou-sanma-7dan+", record_logs=false, max_events=192, overrides="", first_game_index=0, schedule=None, debug_obs=false, player_names=None, reshuffles=None))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         rules: &str,
@@ -199,6 +199,7 @@ impl VecEnv {
         schedule: Option<Vec<(i64, u64, Vec<bool>)>>,
         debug_obs: bool,
         player_names: Option<Vec<Vec<String>>>,
+        reshuffles: Option<Vec<Option<(u64, u64, u64, u64)>>>,
     ) -> PyResult<Self> {
         let base = match rules {
             "tenhou-sanma" => presets::tenhou_sanma(),
@@ -224,7 +225,22 @@ impl VecEnv {
                         "player_names must have one entry per schedule game",
                     ));
                 }
+                if let Some(r) = &reshuffles
+                    && r.len() != s.len()
+                {
+                    return Err(PyValueError::new_err(
+                        "reshuffles must have one entry per schedule game",
+                    ));
+                }
+                if reshuffles
+                    .as_ref()
+                    .is_some_and(|r| r.iter().any(|x| x.is_some()))
+                    && rules.table.length != mj_core::rules::GameLength::Single
+                {
+                    return Err(PyValueError::new_err("reshuffles need single-kyoku games"));
+                }
                 let mut names_it = player_names.map(|v| v.into_iter());
+                let mut resh_it = reshuffles.map(|v| v.into_iter());
                 let mut v = Vec::with_capacity(s.len());
                 for (game_id, game_seed, bots) in s {
                     let names = names_it.as_mut().and_then(|it| it.next());
@@ -243,6 +259,7 @@ impl VecEnv {
                         game_seed,
                         bots,
                         names,
+                        reshuffle: resh_it.as_mut().and_then(|it| it.next()).flatten(),
                     });
                 }
                 Some(v)
@@ -338,6 +355,13 @@ impl VecEnv {
         to_py(py, &self.inner, b)
     }
 
+    /// 待っている判断ポイントの卓の牌山の進み：(ツモ山の先頭から引いた枚数, 末尾から引いた嶺上の枚数, めくれた表示牌の枚数)
+    fn wall_progress(&self, decision_id: i64) -> PyResult<(u64, u64, u64)> {
+        self.inner
+            .wall_progress(decision_id)
+            .map_err(|e| PyValueError::new_err(e.to_string()))
+    }
+
     /// 待っている判断ポイントで RuleBot が選ぶ行動の番号（`no_riichi` なら立直を選ばない）。局の状態は変えない
     #[pyo3(signature = (decision_id, no_riichi=false))]
     fn bot_actions<'py>(
@@ -395,6 +419,15 @@ fn game_seed(seed: u64, game_index: u64) -> u64 {
     crate::env::game_seed(seed, game_index)
 }
 
+/// 方策の入力の `rules` 区画の各次元のルールの項目（カタログのキー）
+#[pyfunction]
+fn rule_feature_keys() -> Vec<String> {
+    mj_features::obs::rule_feature_keys()
+        .into_iter()
+        .map(String::from)
+        .collect()
+}
+
 /// 補助タスクのラベルの区画（名前, 次元）
 #[pyfunction]
 fn aux_sections() -> Vec<(String, usize)> {
@@ -424,6 +457,7 @@ fn mj_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(log_game_id, m)?)?;
     m.add_function(wrap_pyfunction!(aux_sections, m)?)?;
     m.add_function(wrap_pyfunction!(game_seed, m)?)?;
+    m.add_function(wrap_pyfunction!(rule_feature_keys, m)?)?;
     m.add_function(wrap_pyfunction!(validate_annotations, m)?)?;
     Ok(())
 }

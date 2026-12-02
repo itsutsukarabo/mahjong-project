@@ -41,6 +41,42 @@ pub struct GameSpec {
     pub bots: Vec<bool>,
     /// 牌譜の `players[].name`（席ごとの打ち手。`None` なら `seat{n}`／`rulebot`）
     pub names: Option<Vec<String>>,
+    /// まだ誰も見ていない山の牌を混ぜ直す（D-093）：(ツモ山の先頭から引いた枚数, 末尾から引いた嶺上の枚数, めくれた表示牌の枚数, 混ぜる種)。
+    /// `game_seed` の1局目の牌山から、配牌・引いた牌・めくれた表示牌の位置はそのままにして、残り（ツモ山の残り・めくれていない表示牌・
+    /// 裏ドラ表示牌）だけを並べ替えた牌山で打つ（1局戦だけ）
+    pub reshuffle: Option<(u64, u64, u64, u64)>,
+}
+
+/// 牌山のうち、まだ誰も見ていない牌（ツモ山の `front` から末尾の `back_used` 枚の手前まで・`revealed` 枚目より後のドラ表示牌・
+/// 裏ドラ表示牌）を、種 `seed` で並べ替える（D-093）。配牌・引いた牌・めくれた表示牌の位置は変えない
+pub fn reshuffle_wall(
+    wall: &mut mj_core::wall::Wall,
+    front: usize,
+    back_used: usize,
+    revealed: usize,
+    seed: u64,
+) {
+    use rand_core::SeedableRng;
+    let end = wall.pile.len() - back_used;
+    let mut slots: Vec<&mut mj_core::tile::Tile> = Vec::new();
+    for t in &mut wall.pile[front..end] {
+        slots.push(t);
+    }
+    for t in wall.dora_indicators.iter_mut().skip(revealed) {
+        slots.push(t);
+    }
+    for t in &mut wall.ura_indicators {
+        slots.push(t);
+    }
+    let mut tiles: Vec<mj_core::tile::Tile> = slots.iter().map(|t| **t).collect();
+    let mut rng = rand_chacha::ChaCha8Rng::seed_from_u64(seed);
+    for i in (1..tiles.len()).rev() {
+        let j = mj_core::wall::uniform_below(&mut rng, (i + 1) as u32) as usize;
+        tiles.swap(i, j);
+    }
+    for (s, t) in slots.into_iter().zip(tiles) {
+        *s = t;
+    }
 }
 
 /// RuleBot の席の判断（`record_logs` のときだけ記録する。注釈のキーと選んだ行動、LOG_FORMAT §6）
@@ -468,6 +504,17 @@ impl VecEnv {
     }
 
     /// 行動を与えて進め、次の判断ポイントの観測を返す。`decision_ids` と `actions` は同じ長さ
+    /// 待っている判断ポイントの卓の牌山の進み（`Kyoku::wall_progress`。D-093 の混ぜ直しに使う）
+    pub fn wall_progress(&self, decision_id: i64) -> Result<(u64, u64, u64), EnvError> {
+        let t = self
+            .tables
+            .iter()
+            .find(|t| t.pending.iter().any(|p| p.decision_id == decision_id))
+            .ok_or(EnvError::UnknownDecision(decision_id))?;
+        let (a, b, c) = t.game.current_kyoku().wall_progress();
+        Ok((a as u64, b as u64, c as u64))
+    }
+
     /// 待っている判断ポイントで RuleBot が選ぶ行動（番号）。`no_riichi` なら立直の行動を選択肢から外して選ぶ
     /// （作業 7b の D2-bot：ダマを貫く。局の状態は変えない）
     pub fn bot_actions(&self, decision_ids: &[i64], no_riichi: bool) -> Result<Vec<i64>, EnvError> {
@@ -602,7 +649,28 @@ impl VecEnv {
                         t.names = s.names;
                         t.bot_decisions.clear();
                         t.overflow = 0;
-                        t.game = Game::new(self.cfg.rules.clone(), WallSource::Seed(s.game_seed));
+                        t.game = match s.reshuffle {
+                            None => {
+                                Game::new(self.cfg.rules.clone(), WallSource::Seed(s.game_seed))
+                            }
+                            Some((front, back_used, revealed, seed)) => {
+                                let rules = &self.cfg.rules;
+                                let spec = mj_core::wall::WallSpec {
+                                    num_players: rules.table.num_players,
+                                    tiles: rules.tiles.clone(),
+                                    dora_indicator_slots: rules.wall.dora_indicator_slots,
+                                };
+                                let mut w = mj_core::wall::generate_wall(&spec, s.game_seed, 0);
+                                reshuffle_wall(
+                                    &mut w,
+                                    front as usize,
+                                    back_used as usize,
+                                    revealed as usize,
+                                    seed,
+                                );
+                                Game::new(rules.clone(), WallSource::Manual(vec![w]))
+                            }
+                        };
                         let n = self.cfg.rules.table.num_players;
                         t.presets = (0..n)
                             .map(|p| self.cfg.reward.pick(s.game_seed, p))
@@ -654,6 +722,7 @@ impl VecEnv {
                     game_seed: game_seed(self.cfg.seed, i),
                     bots: vec![false; n],
                     names: None,
+                    reshuffle: None,
                 })
             }
         }
@@ -879,6 +948,48 @@ mod tests {
         }
     }
 
+    #[test]
+    fn reshuffle_keeps_seen_tiles_and_the_multiset() {
+        use mj_core::wall::{WallSpec, generate_wall};
+        let r = presets::tenhou_sanma();
+        let spec = WallSpec {
+            num_players: 3,
+            tiles: r.tiles.clone(),
+            dora_indicator_slots: r.wall.dora_indicator_slots,
+        };
+        let w0 = generate_wall(&spec, 12345, 0);
+        let (front, back_used, revealed) = (17usize, 2usize, 2usize);
+        let mut w = w0.clone();
+        reshuffle_wall(&mut w, front, back_used, revealed, 99);
+        // 配牌・引いた牌（先頭・末尾）・めくれた表示牌はそのまま
+        assert_eq!(w.haipai, w0.haipai);
+        assert_eq!(w.pile[..front], w0.pile[..front]);
+        let end = w0.pile.len() - back_used;
+        assert_eq!(w.pile[end..], w0.pile[end..]);
+        assert_eq!(
+            w.dora_indicators[..revealed],
+            w0.dora_indicators[..revealed]
+        );
+        assert_eq!(w.pile.len(), w0.pile.len());
+        // 見ていない牌の集合は同じで、並びは変わる
+        let unseen = |w: &mj_core::wall::Wall| {
+            let mut v: Vec<_> = w.pile[front..end]
+                .iter()
+                .chain(&w.dora_indicators[revealed..])
+                .chain(&w.ura_indicators)
+                .copied()
+                .collect();
+            v.sort();
+            v
+        };
+        assert_eq!(unseen(&w), unseen(&w0));
+        assert_ne!(w.pile, w0.pile);
+        // 同じ種なら同じ混ぜ方
+        let mut w2 = w0.clone();
+        reshuffle_wall(&mut w2, front, back_used, revealed, 99);
+        assert_eq!(w, w2);
+    }
+
     /// 合法手のうち番号が最小のものを選ぶ（決定論の確認用）
     fn first_legal(b: &Batch) -> Vec<i64> {
         (0..b.decision_id.len())
@@ -995,6 +1106,7 @@ mod tests {
                 game_seed: 77 + (g as u64) / 3,
                 bots,
                 names: None,
+                reshuffle: None,
             });
         }
         let mut env = VecEnv::new(EnvConfig {

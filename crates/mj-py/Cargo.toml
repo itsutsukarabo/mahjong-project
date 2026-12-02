@@ -20,13 +20,11 @@ mj-features.workspace = true
 mj-log.workspace = true
 mj-bots.workspace = true
 serde_json.workspace = true
+rand_chacha.workspace = true
+rand_core.workspace = true
 rayon = "1.12"
 pyo3 = { version = "0.30", optional = true, features = ["abi3-py310"] }
 numpy = { version = "0.30", optional = true }
-
-[dev-dependencies]
-rand_chacha.workspace = true
-rand_core.workspace = true
 
 [lints]
 workspace = true

@@ -83,6 +83,7 @@ class MjModel(nn.Module):
         self.shanten_head = nn.Linear(d, 3 * SHANTEN_CLASSES)
         self.tenpai_head = nn.Linear(d, 3)
         self.waits_head = nn.Linear(d, 3 * NUM_KINDS)
+        self.policy_keep: torch.Tensor | None = None
         self.cand_head = None
         if cfg.cand_head:
             if dims.cand_offset < 0 or dims.hand_offset < 0:
@@ -174,6 +175,9 @@ class MjModel(nn.Module):
         critic: torch.Tensor | None,
         cand_x: torch.Tensor | None = None,
     ) -> Output:
+        if self.policy_keep is not None:
+            # 項目を足す前に学習したモデル：足した項目の次元を外す（adapt_policy）
+            policy = policy[:, self.policy_keep]
         h = self.trunk(policy, events, events_len).float()
         logits = self.policy_head(h).float()
         if self.cand_head is not None:
@@ -228,6 +232,34 @@ def cand_tables():
     honors = ("E", "S", "W", "N", "P", "F", "C")
     kind = np.array([27 + honors.index(n) if n in honors else {"m": 0, "p": 9, "s": 18}[n[1]] + int(n[0]) - 1 for n in TILE_NAMES])
     return slot, kind
+
+
+# 後から足したルールの項目（足す前に学習したモデルでは、この項目の次元を外して動かす）。古い順
+ADDED_RULE_KEYS = ("dora.ippatsu_on_chankan",)
+
+
+def adapt_policy(model: "MjModel", env) -> None:
+    """モデルの方策の入力の次元が今の観測より小さければ、後から足したルールの項目の次元を外すようにする（D-090 の項目など）。
+    `rules` 区画より前の区画は変わっていないことを前提にする（項目は `rules` 区画にだけ足される）"""
+    import mj_py
+
+    want = model.dims.policy
+    have = env.policy_dim
+    if want == have:
+        return
+    off = {n: (o, d) for n, o, d in env.policy_layout}
+    r0, rn = off["rules"]
+    keys = mj_py.rule_feature_keys()
+    assert len(keys) == rn, (len(keys), rn)
+    drop: list[int] = []
+    for k in reversed(ADDED_RULE_KEYS):
+        if have - len(drop) == want:
+            break
+        drop += [r0 + i for i, x in enumerate(keys) if x == k]
+    if have - len(drop) != want:
+        raise ValueError(f"model policy dim {want} does not match env {have} after dropping {ADDED_RULE_KEYS}")
+    keep = [i for i in range(have) if i not in set(drop)]
+    model.policy_keep = torch.tensor(keep, device=next(model.parameters()).device)
 
 
 def dims_of(env) -> Dims:

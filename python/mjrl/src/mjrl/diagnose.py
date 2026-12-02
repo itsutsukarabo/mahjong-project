@@ -73,6 +73,12 @@ def load_any(path: Path, run_cfg, dims: Dims) -> tuple[MjModel, int | None]:
     m = MjModel(mcfg, Dims(**d["dims"]) if "dims" in d else dims)
     m.load_state_dict(d["model"])
     m.eval()
+    if m.dims.policy != dims.policy:
+        # 項目を足す前に学習したモデル（今の観測で動かす）
+        from .model import adapt_policy
+
+        probe = mj_py.VecEnv(rules=run_cfg.env.rules, num_tables=1, seed=0, reward=run_cfg.env.reward, overrides=run_cfg.env.overrides())
+        adapt_policy(m, probe)
     return m, d.get("update")
 
 

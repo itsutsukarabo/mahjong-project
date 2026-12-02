@@ -14,6 +14,10 @@ uv run python -m mjrl.riichi_branch --run runs/s1b --model runs/s1a2/best.pt --n
    参考の D2bot（`--variants` に入れたとき）：ダマを貫き、その席の分かれた後の判断は RuleBot が決める（立直の行動を外して選ぶ。
    mj-py の `VecEnv.bot_actions`）。モデルのダマの打ち方の下手さで結果がどれだけ変わるかの目安
    注意：今のモデルはほとんどダマをしたことがないので、ダマの後の打ち方は上手くないはず。この比べ方のダマの値は低めに出る
+5. 作業 10（D-092・D-093）：`--opponents rulebot` で相手の2席を RuleBot にする（モデルの席は対局ごとに 0・1・2 を回す）。
+   `--reshuffle` で、繰り返しのたびにまだ誰も見ていない山の牌（ツモ山の残り・めくれていない表示牌・裏ドラ表示牌）を混ぜ直す
+   （他家の手牌はそのまま。同じ繰り返しの中では全部の枝で同じ混ぜ方と同じ行動の乱数。mj-py の `reshuffles`・`wall_progress`）。
+   RuleBot が立直に対して降りた割合：R の枝で、立直の後の RuleBot の打牌のうち、現物を切れるときに現物を切った割合と、立直者への放銃率
 4. 比べる：その席の ①-a の報酬（和了）、①-b の報酬（点数の移動 Δ と 符号(Δ)·log(1+|Δ|/10000)）、和了率・放銃率・和了の平均打点。
    局面ごとに 8 回の平均を取り、差（R − D1、R − D2）の平均と 95% の信頼区間（局面について正規近似）を分け方ごとに出す
 """
@@ -38,6 +42,8 @@ from .model import dims_of
 from .rollout import TENSOR_KEYS, forward, to_device
 
 VARIANTS = ("R", "D1", "D2")
+# 環境のスレッド数（0 は全部。学習と並べて回すときは少なくする）
+THREADS = 0
 ALL_VARIANTS = ("R", "D1", "D2", "D2bot")
 
 
@@ -67,17 +73,25 @@ def policy_probs(model, b: dict, rows: np.ndarray) -> np.ndarray:
         return torch.softmax(forward(model, sub, False, critic=False).logits.float(), -1).numpy()
 
 
-def make_env(cfg, sched, debug: bool = False):
+def make_env(cfg, sched, debug: bool = False, reshuffles=None, logs: bool = False):
     e = cfg.env
-    return mj_py.VecEnv(rules=e.rules, num_tables=min(256, len(sched)), seed=cfg.env.seed, threads=0, reward=e.reward,
-                        max_events=e.max_events, overrides=e.overrides(), schedule=sched, debug_obs=debug)
+    return mj_py.VecEnv(rules=e.rules, num_tables=min(256, len(sched)), seed=cfg.env.seed, threads=THREADS, reward=e.reward,
+                        max_events=e.max_events, overrides=e.overrides(), schedule=sched, debug_obs=debug,
+                        reshuffles=reshuffles, record_logs=logs)
 
 
-def collect(model, cfg, games: int, seed: int, acts: Acts, layout) -> list[dict]:
-    """自己対戦で局面を集める"""
+def bots_for(game: int, opponents: str) -> list[bool]:
+    """相手の席が RuleBot なら、モデルの席を対局ごとに回す（席 game % 3 がモデル）"""
+    if opponents == "model":
+        return [False] * 3
+    return [s != game % 3 for s in range(3)]
+
+
+def collect(model, cfg, games: int, seed: int, acts: Acts, layout, opponents: str = "model") -> list[dict]:
+    """自己対戦（または相手 RuleBot の対局）で局面を集める"""
     off = {n: o for n, o, _ in layout}
     to = off["table"]
-    sched = [(i, mj_py.game_seed(seed, i), [False] * 3) for i in range(games)]
+    sched = [(i, mj_py.game_seed(seed, i), bots_for(i, opponents)) for i in range(games)]
     env = make_env(cfg, sched, debug=True)
     history: dict[int, list] = defaultdict(list)  # 対局 → [(キー, 行動)]（判断の順）
     states: list[dict] = []
@@ -103,6 +117,7 @@ def collect(model, cfg, games: int, seed: int, acts: Acts, layout) -> list[dict]
                 oya = bool(b["policy"][i, to + 8] > 0.5)
                 states.append({
                     "game": g, "seat": s, "key": key, "prefix": list(history[g]),
+                    "wall_progress": list(env.wall_progress(int(b["decision_id"][i]))),
                     "reach_action": r_act, "dahai_action": int(d_act), "digest": obs_digest(b, i),
                     "wait": float(an[i, k * W]), "dama_yaku": bool(an[i, k * W + 2] > 0),
                     "dama_points": float(an[i, k * W + 3]), "riichi_points": float(an[i, k * W + 4]),
@@ -114,18 +129,28 @@ def collect(model, cfg, games: int, seed: int, acts: Acts, layout) -> list[dict]
     return states
 
 
-def branch(model, cfg, states: list[dict], seed: int, reps: int, acts: Acts, variants=VARIANTS) -> dict:
+def branch(model, cfg, states: list[dict], seed: int, reps: int, acts: Acts, variants=VARIANTS,
+           opponents: str = "model", reshuffle: bool = False) -> dict:
     """局面ごと・打ち分けごと・回ごとに打ち直し、その席の結果を返す"""
     specs = []
+    resh = []
     meta = {}
     gid = 0
     for si, st in enumerate(states):
         for v in variants:
             for r in range(reps):
-                specs.append((gid, mj_py.game_seed(seed, st["game"]), [False] * 3))
+                specs.append((gid, mj_py.game_seed(seed, st["game"]), bots_for(st["game"], opponents)))
+                # D-093：繰り返し r ごとの混ぜ方（全部の枝で同じ）
+                if reshuffle:
+                    f, b_, rv = st["wall_progress"]
+                    resh.append((f, b_, rv, int(crn_uniform(seed, si, r, 777) * 2**62)))
+                else:
+                    resh.append(None)
                 meta[gid] = (si, v, r)
                 gid += 1
-    env = make_env(cfg, specs)
+    logs = opponents == "rulebot"
+    env = make_env(cfg, specs, reshuffles=resh if reshuffle else None, logs=logs)
+    fold = {"decisions_with_genbutsu": 0, "chose_genbutsu": 0, "seat_kyokus_facing_riichi": 0, "deal_in_to_riichi": 0}
     prefix = [dict((tuple(k), a) for k, a in st["prefix"]) for st in states]
     results: dict[tuple[int, str, int], dict] = {}
     mismatch = 0
@@ -168,13 +193,51 @@ def branch(model, cfg, states: list[dict], seed: int, reps: int, acts: Acts, var
             si, v, r = meta[f["game_id"]]
             s = states[si]["seat"]
             stt = f["stats"]
+            if logs and v == "R":
+                bot_fold(f, s, fold)
             d = stt["score_delta"][s]
             results[(si, v, r)] = {
                 "hora": int(stt["hora"][s] > 0), "tsumo": int(stt["tsumo"][s] > 0), "deal_in": int(stt["deal_in"][s] > 0),
                 "delta": d, "reward_1b": math.copysign(math.log1p(abs(d) / 10000), d) if d else 0.0,
                 "hora_points": stt["hora_points"][s], "riichi": int(stt["riichi"][s] > 0),
             }
-    return {"results": results, "mismatch": mismatch}
+    return {"results": results, "mismatch": mismatch, "rulebot_fold": fold}
+
+
+def bot_fold(f: dict, riichi_seat: int, acc: dict) -> None:
+    """R の枝の牌譜から、立直者（モデルの席）に対する RuleBot の降り：現物（立直者の河と、立直の後に通った牌）を切れるときに切ったか、
+    立直者に放銃したか"""
+    events = [json.loads(x) for x in f["log_jsonl"].splitlines()]
+    by_key = {(d["kyoku_idx"], d["event_idx"], d["seat"]): d for d in f["bot_decisions"]}
+    river: set[str] = set()
+    riichi = False
+    faced: set[int] = set()
+    for e in events:
+        if e.get("kyoku_idx", -1) < 0:
+            continue
+        t = e["type"]
+        kind = lambda p: p.rstrip("r") if p and p[-1] == "r" else p  # noqa: E731
+        if t == "dahai":
+            if e["actor"] == riichi_seat or riichi:
+                river.add(kind(e["pai"]))
+        elif t == "reach_accepted" and e["actor"] == riichi_seat:
+            riichi = True
+        elif t == "hora" and riichi and e["actor"] == riichi_seat and e["target"] != riichi_seat and f["bots"][e["target"]]:
+            acc["deal_in_to_riichi"] += 1
+        if riichi:
+            for seat in range(3):
+                d = by_key.get((e["kyoku_idx"], e["event_idx"], seat))
+                if d is None or not f["bots"][seat]:
+                    continue
+                faced.add(seat)
+                dah = [c for c in d["choices"] if c.startswith("dahai:")]
+                if not dah:
+                    continue
+                safe = [c for c in dah if kind(c.split(":")[1]) in river]
+                if safe:
+                    acc["decisions_with_genbutsu"] += 1
+                    acc["chose_genbutsu"] += int(d["decision"].startswith("dahai:") and kind(d["decision"].split(":")[1]) in river)
+    acc["seat_kyokus_facing_riichi"] += len(faced)
 
 
 def summarize(states, results, reps, variants=VARIANTS) -> dict:
@@ -235,26 +298,32 @@ def main() -> None:
     ap.add_argument("--seed", type=int, default=777001)
     ap.add_argument("--out", required=True)
     ap.add_argument("--variants", default="R,D1,D2", help="R,D1,D2 に参考の D2bot を足せる")
+    ap.add_argument("--opponents", default="model", choices=["model", "rulebot"], help="相手の2席（作業 10、D-092）")
+    ap.add_argument("--reshuffle", action="store_true", help="繰り返しのたびに見ていない山の牌を混ぜ直す（D-093）")
+    ap.add_argument("--threads", type=int, default=0)
     a = ap.parse_args()
+    global THREADS
+    THREADS = a.threads
     variants = tuple(a.variants.split(","))
     assert set(variants) <= set(ALL_VARIANTS) and variants[0] == "R", variants
     cfg = from_dict(json.loads((Path(a.run) / "config.json").read_text(encoding="utf-8")))
     probe = mj_py.VecEnv(rules=cfg.env.rules, num_tables=1, seed=0, reward=cfg.env.reward, overrides=cfg.env.overrides())
     model, upd = load_any(Path(a.model), cfg, dims_of(probe))
     acts = Acts()
-    states = collect(model, cfg, a.games, a.seed, acts, probe.policy_layout)
+    states = collect(model, cfg, a.games, a.seed, acts, probe.policy_layout, a.opponents)
     rng = np.random.default_rng(a.seed)
     yaku = [s for s in states if s["dama_yaku"]]
     no = [s for s in states if not s["dama_yaku"]]
     n_y = min(len(yaku), max(a.min_yaku, a.states - len(no)))
     pick = [yaku[i] for i in rng.permutation(len(yaku))[:n_y]] + [no[i] for i in rng.permutation(len(no))[: a.states - n_y]]
     print(f"{a.name}: collected {len(states)} states ({len(yaku)} with dama yaku); using {len(pick)} ({n_y} with yaku)", flush=True)
-    br = branch(model, cfg, pick, a.seed, a.reps, acts, variants)
+    br = branch(model, cfg, pick, a.seed, a.reps, acts, variants, a.opponents, a.reshuffle)
     table = summarize(pick, br["results"], a.reps, variants)
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     res = {"name": a.name, "model": a.model, "update": upd, "states": len(pick), "with_yaku": n_y, "reps": a.reps, "variants": list(variants),
-           "collected": len(states), "replay_obs_mismatch": br["mismatch"], "table": table}
+           "collected": len(states), "replay_obs_mismatch": br["mismatch"], "opponents": a.opponents, "reshuffle": a.reshuffle,
+           "rulebot_fold": br["rulebot_fold"], "table": table}
     (out / f"{a.name}.json").write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"{a.name}: replay observation mismatches {br['mismatch']}; wrote {out / (a.name + '.json')}", flush=True)
 
