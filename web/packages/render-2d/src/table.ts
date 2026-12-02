@@ -36,6 +36,8 @@ export interface RenderOptions {
   tiles?: TileRenderer;
   onCloseResult?: () => void;
   onSwitchSeat?: (seat: number) => void;
+  /** 名札に「段位 —」を出さない席（段位のない打ち手：AI・ボット。配信画面） */
+  rankless?: number[];
 }
 
 /** 要素の大きさと位置を、盤の座標の中心 (x, y) と回転で決める（回転は要素の中心のまわり） */
@@ -110,7 +112,7 @@ function riverEl(s: SeatView, tiles: TileRenderer, perRow = 6): HTMLElement {
 }
 
 /** 名前などのプレイヤー情報（控えめに。段位は牌譜にまだないので枠だけ） */
-function plateEl(view: TableView, s: SeatView, turn: number | null, arrow = ""): HTMLElement {
+function plateEl(view: TableView, s: SeatView, turn: number | null, arrow = "", showRank = true): HTMLElement {
   const p = el("div", "plate");
   p.dataset.seat = String(s.seat);
   if (turn === s.seat) p.classList.add("plate-turn");
@@ -118,7 +120,7 @@ function plateEl(view: TableView, s: SeatView, turn: number | null, arrow = ""):
   const l1 = el("span", "plate-line");
   l1.append(...(arrow ? [el("span", "plate-arrow", arrow)] : []), wind, el("span", "plate-name", s.name || `席${s.seat}`));
   const l2 = el("span", "plate-line");
-  l2.append(el("span", "plate-rank", "段位 —"));
+  if (showRank) l2.append(el("span", "plate-rank", "段位 —"));
   if (s.riichi) l2.append(el("span", "plate-riichi", "立直"));
   p.append(l1, l2);
   return p;
@@ -215,7 +217,7 @@ function boardEl(view: TableView, opts: RenderOptions, tiles: TileRenderer, turn
       // 名前：その席の手牌の始まる側の角（下＝左下、右＝右下、上＝右上、左＝左上）
       const corner: Record<number, [number, number]> = { 0: [-1, 1], 1: [1, 1], 2: [1, -1], 3: [-1, -1] };
       const [qx, qy] = corner[p] ?? [0, 0];
-      const plate = place(plateEl(view, s, turn), cornerX(qx), cornerY(qy), cornerSize - 8, cornerH(qy));
+      const plate = place(plateEl(view, s, turn, "", !opts.rankless?.includes(s.seat)), cornerX(qx), cornerY(qy), cornerSize - 8, cornerH(qy));
       plate.classList.add(`plate-corner-${qy < 0 ? "t" : "b"}`);
       board.append(plate);
     }
@@ -254,7 +256,7 @@ function oppRowsEl(view: TableView, opts: RenderOptions, tiles: TileRenderer, tu
     row.dataset.seat = String(s.seat);
     row.style.height = `${m.oppRowH}px`;
     if (turn === s.seat) row.classList.add("opp-turn");
-    row.append(plateEl(view, s, turn, ARROW[p]), handGroup(s, n, opts.devMode, tiles));
+    row.append(plateEl(view, s, turn, ARROW[p], !opts.rankless?.includes(s.seat)), handGroup(s, n, opts.devMode, tiles));
     box.append(row);
   }
   return box;
@@ -354,7 +356,7 @@ function selfEl(view: TableView, opts: RenderOptions, tiles: TileRenderer, turn:
   if (m.layout === "portrait") {
     const top = el("div", "self-top");
     top.style.height = `${2 * m.mw + 4}px`;
-    top.append(plateEl(view, s, turn), meldBox);
+    top.append(plateEl(view, s, turn, "", !opts.rankless?.includes(s.seat)), meldBox);
     box.append(top);
   }
   const row = el("div", "self-row");
