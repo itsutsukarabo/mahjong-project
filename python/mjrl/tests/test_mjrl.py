@@ -760,3 +760,29 @@ def test_reshuffle_keeps_everything_seen_and_the_remaining_tiles():
         assert np.array_equal(b2["critic"][j][:102], critic[:102])
         assert np.array_equal(b2["critic"][j][-3:], critic[-3:])
         assert e2.wall_progress(int(b2["decision_id"][j])) == prog
+
+
+@pytest.mark.parametrize("stage,rank_hi,deal_in_a,reached", [
+    ("1b", -0.01, 0.30, True),   # D-097：①-b → ② は伸びが止まった＋レーティングが RuleBot を有意に上回るだけ（放銃率は見ない）
+    ("1b", 0.01, 0.10, False),   # RuleBot を有意に上回らない
+    ("2", -0.01, 0.30, False),   # ② → ③ は放銃率が RuleBot ＋3 ポイント以下も要る
+    ("2", -0.01, 0.12, True),
+])
+def test_curriculum_gate_d097(tmp_path, stage, rank_hi, deal_in_a, reached):
+    from types import SimpleNamespace
+
+    from mjrl.evaluate import EXTREME, Evaluator
+    from mjrl.stats import JsonlLog
+
+    hist = [{"best_before": "u1", "became_best": False}] * 3
+    (tmp_path / "eval.jsonl").write_text("".join(json.dumps(h) + "\n" for h in hist), encoding="utf-8")
+    m = {k: {"a": (lo + hi) / 2, "b": (lo + hi) / 2, "ci95": [-1.0, 1.0]} for k, (lo, hi) in EXTREME.items()}
+    m["avg_rank"] = {"a": 1.9, "b": 2.05, "ci95": [rank_hi - 0.05, rank_hi]}
+    m["deal_in_rate"] = {"a": deal_in_a, "b": 0.11, "ci95": [0.0, 0.0]}
+    m["reward"] = {"a": 0.1, "b": 0.0, "ci95": [0.01, 0.2]}
+    m["hora_rate"] = {"a": 0.3, "b": 0.3, "ci95": [-0.01, 0.01]}
+    fake = SimpleNamespace(cfg=SimpleNamespace(reward=SimpleNamespace(stage=stage), eval=SimpleNamespace(stop_training_on_gate=False)),
+                           run=tmp_path, cur_log=JsonlLog(tmp_path / "curriculum.jsonl"))
+    Evaluator.curriculum(fake, {"update": 10, "candidate": "u10", "results": {"rulebot": {"metrics": m}}})
+    row = read_jsonl(tmp_path / "curriculum.jsonl")[-1]
+    assert row["reached"] is reached, row

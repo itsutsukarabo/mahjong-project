@@ -1,0 +1,93 @@
+# ①-b（局収支）の学習を s1a3 から（D-086・D-094・D-097）。設定は s1b.toml と同じで、モデルは s1a3 と同じ（cand_v2）
+name = "s1b3"
+purpose = """
+何を確かめる実験か：s1a3 の u150（D-094：u225 との直接対局の差が有意でないので評価の最良）から s1b と同じ設定で ①-b を回し、
+s1b と比べて、自己対戦の中で降りが育つか（立直への放銃率・現物以外を切る割合）、立直の確率とダマの局の数、
+他家の立直がない局面でシャンテンが悪くなる打牌の割合、役が確定しないポンが役のない形で終わる割合がどう動くか。
+止める条件は作業 5 と同じ（と、他家の立直がない局面でシャンテンが悪くなる打牌が 3% を超えたとき）。② への目安は D-097。上限 1,200 更新
+"""
+# D-076
+init_from = "runs/s1a3/best.pt"
+# D-077
+stop_at_update = 1200
+device = "cuda"
+seed = 1
+
+[env]
+rules = "tenhou-sanma"
+length = "single"
+tables = 512
+seed = 20261202
+reward = "tenhou-sanma-7dan+"
+
+[model]
+layers = 4
+d_model = 256
+heads = 8
+ff = 1024
+# D-071
+cand_head = true
+cand_hidden = 64
+# D-083・D-084・D-087（s1a3 と同じ）
+cand_v2 = true
+
+[ppo]
+steps_per_update = 128
+# 4096 は VRAM に収まらない（学習の1歩で 20GB）。512 が速さ・VRAM とも良い（RL_TRAINING §1.5 の実測）
+minibatch = 512
+# D-063：エポック 3 → 2、長さの近い行でミニバッチを作る（アドバンテージの正規化は更新のデータ全体で1回）
+epochs = 2
+length_grouped = true
+adv_norm = "batch"
+# D-070：①-b 以降も続ける
+call_ent_coef = 0.5
+call_ent_floor = 0.3
+gamma = 0.995
+lam = 0.95
+lr = 3e-4
+lr_final = 3e-5
+total_updates = 20000
+
+[reward]
+stage = "1b"
+# D-073：局の点数の移動をすべて入れる（和了・立直棒・聴牌料・本場・供託）
+b_source = "score_delta"
+# D-074：符号(Δ) × log(1 + |Δ| ÷ 10000)
+score_scale = 10000.0
+# D-075：シャンテン数のポテンシャル型の報酬を残す（shanten_coef = 0.1）
+shanten_coef = 0.1
+
+[pool]
+# D-052・RL_TRAINING §3.3 の初期値
+self_only = false
+latest_frac = 0.5
+n = 10
+save_every = 50
+decay = 0.8
+memorial_every = 1000
+
+[ckpt]
+every = 10
+keep = 3
+model_snapshots = [50, 100, 200, 400, 600, 800, 1000, 1200]
+
+[samples]
+every = 25
+games = 2
+games_sample = 2
+games_greedy = 4
+
+[eval]
+# 2,000 牌山 × 2 つの選び方 × 相手 3〜4 で評価1回 約 6 分［推測：s1a2 の実測からの比例］。25 更新（約 5 分）では評価が追いつかないので 50
+every = 50
+walls = 2000  # D-062
+# D-078：s1a3 → s1b3 でレーティングをつなぐ（runs/s1b3/rating_lineage.jsonl）。s1b3 の u0 は s1a3/u0000150 と同じ打ち手
+lineage_runs = ["runs/s1a3"]
+link_u0_to = "s1a3/u0000150"
+# D-079：段の切り替えで1回だけ、前の段の最良のモデルと対局
+prev_best = "runs/s1a3/best.pt"
+prev_best_name = "s1a3/u0000150"
+# D-088
+behavior_games = 600
+# D-097 の目安に届いたら止める（D-072 と同じ）
+stop_training_on_gate = true

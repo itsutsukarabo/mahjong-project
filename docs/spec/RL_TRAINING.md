@@ -607,7 +607,7 @@ loop:
 | `update` | 今の実験の評価した更新の回数 |
 | `candidate` | 今回評価した打ち手（実験の名前付き） |
 | `mode` | `ratings` の選び方（`eval.rating_mode`、既定は抽選 `sample`） |
-| `runs` | つないだ実験の名前（古い順、最後が今の実験）。D-080：本線は s1a2 → s1b（s1a-night1 は入れない） |
+| `runs` | つないだ実験の名前（古い順、最後が今の実験）。D-080：本線は s1a3 → s1b3（D-086 で s1a2 → s1b から変えた。s1a-night1・s1a2・s1b は入れない） |
 | `links` | 同じ打ち手として結んだ名前（左の名前は `ratings` に出てこない。右の名前の値を使う）。s1b の u0 は s1a2/u175 と同じ重み（`init_from`） |
 | `ratings` | 打ち手の名前（`<実験>/u<7桁>`・`rulebot`）→ レーティング。RuleBot は 1000 に固定（Bradley–Terry、§6.2）。最新の評価までのすべての対戦の結果で毎回解き直すので、過去の打ち手の値も少し動く。**線を描くときは最新の行の `ratings` を使う** |
 | `by_mode` | 選び方（`sample`・`greedy`）ごとの `ratings` |

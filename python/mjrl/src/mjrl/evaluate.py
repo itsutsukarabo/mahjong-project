@@ -409,11 +409,17 @@ class Evaluator:
             target = "1b"
         elif stage == "1b":
             cond["score_delta_plateau"] = plateau
-            reached = plateau and not flags
+            # D-097：評価のレーティングが RuleBot を有意に上回る（レーティングは着順から出すので、牌山ごとの平均着順の差の 95% 区間が 0 より下）
+            cond["rating_above_rulebot"] = rb["avg_rank"]["ci95"][1] < 0
+            # 放銃率が RuleBot ＋3 ポイント以下は ② → ③ の目安に移した（D-097。参考として記録だけする）
+            cond["deal_in_within_rulebot_plus_3pt"] = rb["deal_in_rate"]["a"] <= rb["deal_in_rate"]["b"] + 0.03
+            reached = plateau and cond["rating_above_rulebot"] and not flags
             target = "2"
         else:
             cond["beats_rulebot"] = significant(rb["reward"])
-            reached = cond["beats_rulebot"] and plateau and not flags
+            # D-097：放銃率が RuleBot ＋3 ポイント以下（D-082 から移した）
+            cond["deal_in_within_rulebot_plus_3pt"] = rb["deal_in_rate"]["a"] <= rb["deal_in_rate"]["b"] + 0.03
+            reached = cond["beats_rulebot"] and cond["deal_in_within_rulebot_plus_3pt"] and plateau and not flags
             target = "3"
         out = {"update": row["update"], "stage": stage, "target": target, "reached": reached, "conditions": cond, "time": time.time()}
         self.cur_log.append(out)
