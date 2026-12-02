@@ -13,6 +13,7 @@ import { dirname, extname, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer, type WebSocket } from "ws";
 import type { Mode } from "../shared/protocol.ts";
+import { checkWasm } from "./wasm-check.ts";
 import { RunWatcher } from "./watch.ts";
 
 interface Options {
@@ -93,6 +94,12 @@ function allowed(req: IncomingMessage, port: number): boolean {
 function main(): void {
   const opt = parseArgs(process.argv.slice(2));
   if (!existsSync(join(opt.dist, "index.html"))) usage(`the page is not built (${opt.dist}): run "pnpm --filter @mj/stream build"`);
+  // WASM を作ったときの mj-core などのコミットと、今のコミットを比べる（違えば知らせるだけで、起動は続ける）
+  {
+    const here = dirname(fileURLToPath(import.meta.url));
+    const root = resolve(here, "..", "..", "..", "..");
+    for (const w of checkWasm(root, join(root, "web", "packages", "engine", "pkg"), opt.dist)) console.warn(`注意：${w}`);
+  }
   // 実験ごとに見張る。牌譜は今の実験（最後）からだけ
   const watchers = opt.runs.map((r, i) => new RunWatcher(r, i, i === opt.runs.length - 1));
   const watcher = watchers[watchers.length - 1]!;
