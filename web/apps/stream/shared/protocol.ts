@@ -79,6 +79,27 @@ export interface CurriculumState {
   reached_at: { update: number; time: number | null } | null;
 }
 
+/** behavior.jsonl の1行（評価のたびの打ち方の指標。RL_TRAINING §14.1）。値が null はその判断が1回もなかった */
+export interface BehaviorRow {
+  update: number;
+  time: number | null;
+  candidate: string | null;
+  riichi: { p: number | null; byWait: Record<string, number | null>; byDamaYaku: { yes: number | null; no: number | null } };
+  tenpaiMaxWait: number | null;
+  pon: { yakuFixed: number | null; noYakuFixed: number | null; afterPonBest: number | null; yakulessEnd: number | null };
+  defense: { notGenbutsu: number | null; dealInToRiichi: number | null };
+}
+
+/** rating_lineage.jsonl の最後の行（実験をつないだレーティング。RL_TRAINING §12.1）。名前は「<実験>/u<7桁>」と rulebot */
+export interface LineageSnapshot {
+  update: number;
+  time: number | null;
+  mode: string;
+  runs: string[];
+  links: Record<string, string>;
+  by_mode: Record<string, Record<string, number>>;
+}
+
 export type ServerMessage =
   /** runs：指定した実験の名前（config.json の name）を指定の順に。最後が今の実験（牌譜はそこから） */
   | { type: "hello"; runs: (string | null)[]; defaultMode: Mode }
@@ -88,7 +109,9 @@ export type ServerMessage =
   | { type: "rating"; run: number; latest: RatingSnapshot | null }
   | { type: "curriculum"; run: number; latest: CurriculumState | null }
   | { type: "samples"; list: SampleEntry[] }
-  | { type: "events"; run: number; reset: boolean; rows: TrainingEvent[] };
+  | { type: "events"; run: number; reset: boolean; rows: TrainingEvent[] }
+  | { type: "behavior"; run: number; reset: boolean; rows: BehaviorRow[] }
+  | { type: "lineage"; run: number; latest: LineageSnapshot | null };
 
 /** 段の名前（"1a" → "①-a"） */
 export function stageLabel(stage: string | null | undefined): string {

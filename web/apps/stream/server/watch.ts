@@ -2,7 +2,7 @@
 // fs.watch は Windows で追記を取りこぼすことがあるので、一定の間隔でファイルの大きさを見て、増えた分だけ読む。
 import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import type { CurriculumState, EvalRow, EvalVs, Mode, PlayRates, RatingSnapshot, SampleEntry, ServerMessage, StatsRow, TrainingEvent } from "../shared/protocol.ts";
+import type { BehaviorRow, CurriculumState, EvalRow, LineageSnapshot, EvalVs, Mode, PlayRates, RatingSnapshot, SampleEntry, ServerMessage, StatsRow, TrainingEvent } from "../shared/protocol.ts";
 
 type Json = Record<string, unknown>;
 
@@ -178,6 +178,40 @@ export function slimRating(r: Json): RatingSnapshot | null {
   return { update, time: num(r.time), mode, by_mode };
 }
 
+/** behavior.jsonl の1行から（RL_TRAINING §14.1 の欄） */
+export function slimBehavior(r: Json): BehaviorRow | null {
+  const update = num(r.update);
+  if (update === null) return null;
+  const ri = obj(r.riichi);
+  const bw = obj(ri.by_wait);
+  const dy = obj(ri.by_dama_yaku);
+  const pon = obj(r.pon);
+  const df = obj(r.defense);
+  return {
+    update,
+    time: num(r.time),
+    candidate: str(r.candidate),
+    riichi: { p: num(ri.p_riichi), byWait: Object.fromEntries(["0-2", "3-4", "5-8", "9+"].map((k) => [k, num(bw[k])])), byDamaYaku: { yes: num(dy.yes), no: num(dy.no) } },
+    tenpaiMaxWait: num(r.tenpai_max_wait),
+    pon: { yakuFixed: num(pon.p_pon_yaku_fixed), noYakuFixed: num(pon.p_pon_no_yaku_fixed), afterPonBest: num(pon.after_pon_best_discard), yakulessEnd: num(pon.yakuless_end_other) },
+    defense: { notGenbutsu: num(df.p_not_genbutsu), dealInToRiichi: num(df.deal_in_to_riichi) },
+  };
+}
+
+/** rating_lineage.jsonl の1行から（RL_TRAINING §12.1 の欄） */
+export function slimLineage(r: Json): LineageSnapshot | null {
+  const update = num(r.update);
+  if (update === null) return null;
+  const mode = str(r.mode) ?? "sample";
+  const pick = (v: unknown) => Object.fromEntries(Object.entries(obj(v)).filter((e): e is [string, number] => num(e[1]) !== null));
+  const by_mode: Record<string, Record<string, number>> = {};
+  for (const [k, v] of Object.entries(obj(r.by_mode))) by_mode[k] = pick(v);
+  if (!by_mode[mode]) by_mode[mode] = pick(r.ratings);
+  const runs = Array.isArray(r.runs) ? r.runs.filter((x): x is string => typeof x === "string") : [];
+  const links = Object.fromEntries(Object.entries(obj(r.links)).filter((e): e is [string, string] => typeof e[1] === "string"));
+  return { update, time: num(r.time), mode, runs, links, by_mode };
+}
+
 const SAMPLE_DIR = /^u(\d+)$/;
 const SAMPLE_FILE = /^([A-Za-z0-9._-]+)\.(sample|greedy)\.mjlog\.jsonl$/;
 
@@ -201,6 +235,10 @@ export class RunWatcher {
   private rating: JsonlTail;
   private curriculum: JsonlTail;
   private events: JsonlTail;
+  private behavior: JsonlTail;
+  private lineage: JsonlTail;
+  private behaviorRows = new Map<number, BehaviorRow>();
+  private lineageLatest: LineageSnapshot | null = null;
   private eventRows: TrainingEvent[] = [];
   private statsRows = new Map<number, StatsRow>();
   private evalRows = new Map<number, EvalRow>();
@@ -221,6 +259,8 @@ export class RunWatcher {
     this.rating = new JsonlTail(join(dir, "rating.jsonl"));
     this.curriculum = new JsonlTail(join(dir, "curriculum.jsonl"));
     this.events = new JsonlTail(join(dir, "events.jsonl"));
+    this.behavior = new JsonlTail(join(dir, "behavior.jsonl"));
+    this.lineage = new JsonlTail(join(dir, "rating_lineage.jsonl"));
   }
 
   /** 1回見回る。変わった分のメッセージを返す */
@@ -281,6 +321,25 @@ export class RunWatcher {
       this.eventRows.push(...fresh);
       if (reset || fresh.length > 0) out.push({ type: "events", run: this.index, reset, rows: reset ? this.eventRows : fresh });
     }
+    {
+      const { reset, rows } = this.behavior.poll();
+      if (reset) this.behaviorRows.clear();
+      const fresh: BehaviorRow[] = [];
+      for (const r of rows) {
+        const b = slimBehavior(r);
+        if (!b) continue;
+        this.behaviorRows.set(b.update, b);
+        fresh.push(b);
+      }
+      if (reset || fresh.length > 0) out.push({ type: "behavior", run: this.index, reset, rows: reset ? [...this.behaviorRows.values()] : fresh });
+    }
+    {
+      const { reset, rows } = this.lineage.poll();
+      const last = rows.length > 0 ? slimLineage(rows[rows.length - 1]!) : null;
+      if (reset) this.lineageLatest = null;
+      if (last) this.lineageLatest = last;
+      if (reset || last) out.push({ type: "lineage", run: this.index, latest: this.lineageLatest });
+    }
     if (this.withSamples && this.pollSamples()) out.push({ type: "samples", list: this.sampleList() });
     return out;
   }
@@ -294,6 +353,8 @@ export class RunWatcher {
       { type: "rating", run: i, latest: this.ratingLatest },
       { type: "curriculum", run: i, latest: this.curriculumLatest },
       { type: "events", run: i, reset: true, rows: this.eventRows },
+      { type: "behavior", run: i, reset: true, rows: [...this.behaviorRows.values()] },
+      { type: "lineage", run: i, latest: this.lineageLatest },
       ...(this.withSamples ? [{ type: "samples", list: this.sampleList() } as ServerMessage] : []),
     ];
   }

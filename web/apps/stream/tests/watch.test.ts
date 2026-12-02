@@ -2,7 +2,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { JsonlTail, RunWatcher, slimEval, slimStats } from "../server/watch";
+import { JsonlTail, RunWatcher, slimBehavior, slimEval, slimLineage, slimStats } from "../server/watch";
 
 let dir = "";
 beforeEach(() => {
@@ -94,5 +94,30 @@ describe("RunWatcher samples", () => {
     expect(w.sampleList().map((s) => [s.id, s.update, s.mode])).toEqual([["u0000050/g-1.greedy", 50, "greedy"]]);
     expect(w.readSample("u0000050/g-1.greedy", "log")).toContain("game_end");
     expect(w.readSample("../config", "log")).toBeNull();
+  });
+});
+
+describe("behavior and lineage", () => {
+  it("reads behavior.jsonl rows (RL_TRAINING 14.1) and keeps null as no decision", () => {
+    const b = slimBehavior({
+      update: 100, candidate: "u0000100", time: 5,
+      riichi: { p_riichi: 0.93, by_wait: { "0-2": 0.87, "3-4": 0.94, "5-8": 0.95, "9+": null }, by_dama_yaku: { yes: 0.92, no: 0.94 } },
+      tenpai_max_wait: 0.51,
+      pon: { p_pon_yaku_fixed: 0.72, p_pon_no_yaku_fixed: 0.18, after_pon_best_discard: 0.74, yakuless_end_other: 0.35 },
+      defense: { p_not_genbutsu: 0.67, deal_in_to_riichi: 0.21 },
+    })!;
+    expect(b.riichi.p).toBe(0.93);
+    expect(b.riichi.byWait).toEqual({ "0-2": 0.87, "3-4": 0.94, "5-8": 0.95, "9+": null });
+    expect(b.pon).toEqual({ yakuFixed: 0.72, noYakuFixed: 0.18, afterPonBest: 0.74, yakulessEnd: 0.35 });
+    expect(b.defense).toEqual({ notGenbutsu: 0.67, dealInToRiichi: 0.21 });
+    expect(slimBehavior({ update: 1 })!.tenpaiMaxWait).toBeNull();
+    expect(slimBehavior({})).toBeNull();
+  });
+  it("reads rating_lineage.jsonl rows (RL_TRAINING 12.1)", () => {
+    const l = slimLineage({ update: 100, mode: "sample", runs: ["s1a2", "s1b"], links: { "s1b/u0000000": "s1a2/u0000175" }, ratings: { rulebot: 1000, "s1b/u0000100": 1003.2 }, by_mode: { greedy: { rulebot: 1000 } } })!;
+    expect(l.runs).toEqual(["s1a2", "s1b"]);
+    expect(l.links).toEqual({ "s1b/u0000000": "s1a2/u0000175" });
+    expect(l.by_mode.sample).toEqual({ rulebot: 1000, "s1b/u0000100": 1003.2 });
+    expect(l.by_mode.greedy).toEqual({ rulebot: 1000 });
   });
 });
