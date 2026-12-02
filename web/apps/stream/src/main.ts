@@ -4,7 +4,8 @@
 // URL の引数：mode（greedy/sample：流す牌譜の選び方。既定はサーバーの設定、なければ greedy）、bg（transparent で背景を透過）、
 //   anim（0/1）、speed（ms/手、既定 500）、hold（結果の窓を出しておく ms、既定 5000）、seat（下の席、既定 0）、
 //   range（グラフの期間：時間の数か all、既定 3）、idle（統計が何秒来なければ「休止中」、既定 600）、tip（言葉の説明を切り替える秒、既定 12）、
-//   page（rotate：打ち方のグラフと打ち方の指標を交互に、charts・behavior：片方だけ。既定 rotate）、pagesec（交互に切り替える秒、既定 20）
+//   page（rotate：打ち方のグラフと打ち方の指標を交互に、charts・behavior：片方だけ。既定 rotate）、pagesec（交互に切り替える秒、既定 20）、
+//   controls（0 で再生の操作の部品を出さない。既定は出す＝マウスを乗せたときだけ）
 import { Engine } from "@mj/engine";
 import { captureRects, computeMetrics, css, ensureTileSprite, playCues, render } from "@mj/render-2d";
 import { ReplayModel, type SelectionMode, cuesBetween, detectSelectionMode, layoutAnnotation } from "@mj/table-model";
@@ -14,6 +15,7 @@ import {
 } from "../shared/protocol";
 import { renderBehavior } from "./behavior";
 import { displayName, renderSeatBand } from "./cards";
+import { type ControlState, createControls, kyokuName } from "./controls";
 import { COLORS, downsample, lineChart, type Series } from "./charts";
 
 const $ = <T extends HTMLElement>(id: string): T => {
@@ -34,6 +36,7 @@ const ANIM = params.get("anim") !== "0";
 const SEAT: number | null = params.has("seat") ? num("seat", 0) : null;
 const PAGE = params.get("page") === "charts" || params.get("page") === "behavior" ? params.get("page")! : "rotate";
 const PAGESEC = num("pagesec", 20);
+const CONTROLS = params.get("controls") !== "0";
 const IDLE = num("idle", 600);
 const TIP = num("tip", 12);
 const urlMode = params.get("mode");
@@ -593,6 +596,15 @@ let timer: number | null = null;
 let closedResult: string | null = null;
 let gameEndShown = false;
 let loading = false;
+/** 今の速さ（ms/手）。画面の操作で変えられる */
+let speed = SPEED;
+/**
+ * 手で操作している（STREAM_UI §3.8）。一時停止・1手・局の移動・飛ぶ・過去の牌譜を選ぶと true になり、
+ * そのあいだは次の牌譜へ自動で進まない（今の牌譜の終わりで止まる）。「最新に戻る」で false（いつもの自動再生）
+ */
+let manual = false;
+/** 最後の操作（画面の隅の表示に使う） */
+let lastAction: "pause" | "back" | "forward" | "jump" | "pick" | "play" = "play";
 
 /**
  * 読めなかった牌譜（id → 理由）。飛ばして次の牌譜へ進み、同じ牌譜を何度も読み直さない。
@@ -663,14 +675,19 @@ function draw(animate = false): void {
     meta: model.meta,
     ai: { show: true, loaded: true, annotation: mine && s ? layoutAnnotation(mine, s) : null, mode: selection, otherSeats: [] },
     showResult: rk !== null && rk !== closedResult,
-    showGameEnd: model.atEnd && !!model.meta.game_end && gameEndShown,
+    // 手で操作しているときは、牌譜の最後にいれば対局の終わりの窓を出す
+    showGameEnd: model.atEnd && !!model.meta.game_end && (gameEndShown || manual),
+    // 段位のない打ち手（AI・ボット）の名札に「段位 —」を出さない
+    rankless: raw.seats.filter((x) => isAiName(x.name)).map((x) => x.seat),
   });
-  if (before) playCues(host, before, cuesBetween(model.previous, raw), { duration: Math.min(240, Math.round(SPEED * 0.6)) });
+  if (before) playCues(host, before, cuesBetween(model.previous, raw), { duration: Math.min(240, Math.round(speed * 0.6)) });
   renderSeatBand($("seatband"), raw, model.allAnnotations, seat, cur().name);
   const c = current;
   $("now").innerHTML = c ? `再生中：<b>更新 ${c.update.toLocaleString("ja-JP")}</b> の自己対戦（${MODE_JA[c.mode] ?? c.mode}）　${model.meta.game_id}` : "";
   document.body.dataset.sample = c?.id ?? "";
   document.body.dataset.event = String(raw.event_idx);
+  document.body.dataset.kyoku = String(model.kyokuPos);
+  drawMode();
 }
 
 async function load(entry: SampleEntry): Promise<void> {
@@ -720,35 +737,265 @@ async function tick(): Promise<void> {
       const next = pickNext();
       if (next && !loading) await load(next);
       // 読めない牌譜だったら、すぐ次を試す（読める牌譜がなければ 5 秒おきに一覧を見直す）
-      return schedule(model ? SPEED : next && bad.has(next.id) ? 50 : next ? 1000 : 5000);
+      return schedule(model ? speed : next && bad.has(next.id) ? 50 : next ? 1000 : 5000);
     }
     const rk = resultKey();
     if (rk !== null && rk !== closedResult) closedResult = rk; // 結果の窓を出している：閉じて進む
     if (gameEndShown) {
+      // 手で操作しているあいだは次の牌譜へ進まない
+      if (manual) return setPaused(true);
       const next = pickNext();
       if (next) await load(next);
-      return schedule(next && bad.has(next.id) ? 50 : SPEED);
+      return schedule(next && bad.has(next.id) ? 50 : speed);
     }
     const moved = await model.next();
     if (!moved) {
+      if (manual) {
+        draw();
+        return setPaused(true);
+      }
       if (model.meta.game_end) gameEndShown = true;
       else {
         const next = pickNext();
         if (next) await load(next);
-        return schedule(next && bad.has(next.id) ? 50 : SPEED);
+        return schedule(next && bad.has(next.id) ? 50 : speed);
       }
       draw();
       return schedule(HOLD);
     }
     draw(true);
     const nk = resultKey();
-    schedule(nk !== null && nk !== closedResult ? HOLD : SPEED);
+    schedule(nk !== null && nk !== closedResult ? HOLD : speed);
   } catch (e) {
     $("error").textContent = String(e instanceof Error ? e.message : e);
     model = null;
     schedule(2000);
   }
 }
+
+// ---- 再生の操作（STREAM_UI §3.8） ----
+/** 段位のない打ち手（AI・ボット）か：学習のセッションが書く名前（<実験>@u…・pool@u…・rulebot）、ボット同士の牌譜（rulebot-0 など）、名前のない自己対戦（seat0 など） */
+function isAiName(name: string): boolean {
+  return /^rulebot(-\d+)?$/.test(name) || /@u\d+$/.test(name) || /^seat\d+$/.test(name);
+}
+
+function setPaused(p: boolean): void {
+  paused = p;
+  if (p) {
+    if (timer !== null) window.clearTimeout(timer);
+    timer = null;
+  } else schedule(speed);
+  drawMode();
+}
+
+/** 手で操作し始める（自動で次の牌譜へ進まない）。結果の窓は、移った先で出し直す */
+function takeControl(action: typeof lastAction, pause = true): void {
+  manual = true;
+  lastAction = action;
+  closedResult = null;
+  gameEndShown = false;
+  if (pause) setPaused(true);
+}
+
+/** 画面の隅の小さな表示：今が自動再生でないこと（配信を見ている人にも分かるように） */
+function drawMode(): void {
+  const box = $("modeBadge");
+  const newest = state.samples.find((x) => x.mode === current?.mode)?.id ?? state.samples[0]?.id;
+  const past = current !== null && newest !== undefined && current.id !== newest ? "・過去の牌譜" : "";
+  let text = "";
+  if (manual) text = paused ? (lastAction === "back" ? `⏪ 巻き戻し中${past}` : `⏸ 一時停止中${past}`) : `▶ 手動で再生中${past}`;
+  box.textContent = text;
+  box.hidden = text === "";
+  document.body.dataset.manual = manual ? "1" : "";
+  document.body.dataset.paused = paused ? "1" : "";
+  updateControls?.(controlState());
+}
+
+/** 今の局面を人に伝える文（牌譜の名前・game_id・局・event_idx・席・牌譜再生画面のリンク） */
+function positionText(): string | null {
+  if (!model || !current) return null;
+  const v = model.view;
+  const k = model.meta.kyokus[model.kyokuPos]!;
+  const seat = Math.min(SEAT ?? learnerSeat(v), model.meta.num_players - 1);
+  const run = cur().name;
+  return [
+    `牌譜: ${current.id}${run ? `（実験 ${run}）` : ""}`,
+    `game_id: ${model.meta.game_id}`,
+    `局: ${kyokuName(k)}（kyoku_idx ${v.kyoku_idx}、局の一覧の ${model.kyokuPos + 1} 番目）`,
+    `event_idx: ${v.event_idx}（${v.event_type}）`,
+    `席: ${seat}（下の席、${v.seats[seat]?.name ?? ""}）`,
+    `牌譜再生画面: ${replayUrl() ?? "（牌譜再生画面が作られていない）"}`,
+  ].join("\n");
+}
+
+/** 同じ局面を牌譜再生画面（このサーバーの /replay/）で開くリンク */
+function replayUrl(): string | null {
+  if (!model || !current) return null;
+  const q = encodeURIComponent(current.id);
+  const seat = Math.min(SEAT ?? learnerSeat(model.view), model.meta.num_players - 1);
+  const p = new URLSearchParams({
+    log: `/api/log?id=${q}`,
+    annot: `/api/annot?id=${q}`,
+    kyoku: String(model.kyokuPos),
+    event: String(model.view.event_idx),
+    seat: String(seat),
+  });
+  return `${location.origin}/replay/?${p.toString()}`;
+}
+
+function controlState(): ControlState {
+  return {
+    meta: model?.meta ?? null,
+    view: model?.view ?? null,
+    kyokuPos: model?.kyokuPos ?? 0,
+    length: model?.length ?? 0,
+    paused,
+    manual,
+    speed,
+    samples: state.samples,
+    current: current?.id ?? null,
+    replayUrl: replayUrl(),
+  };
+}
+
+let toastTimer: number | null = null;
+function toast(text: string): void {
+  const t = $("toast");
+  t.textContent = text;
+  t.hidden = false;
+  if (toastTimer !== null) window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => (t.hidden = true), 2500);
+}
+
+/** 操作は1つずつ順に行う（キーを続けて押したとき、前の移動が終わる前に次の移動が始まって位置が食い違わないように） */
+let chain: Promise<unknown> = Promise.resolve();
+const serial = (f: () => Promise<void> | void): Promise<void> => {
+  const next = chain.then(f, f);
+  chain = next.catch(() => undefined);
+  return next as Promise<void>;
+};
+
+const actions = {
+  togglePause() {
+    if (paused) {
+      lastAction = "play";
+      manual = true;
+      setPaused(false);
+    } else takeControl("pause");
+  },
+  step: (dir: 1 | -1) =>
+    serial(async () => {
+      if (!model) return;
+      takeControl(dir < 0 ? "back" : "forward");
+      const moved = dir > 0 ? await model.next() : await model.prev();
+      draw(moved && dir > 0);
+    }),
+  kyokuStart: () =>
+    serial(async () => {
+      if (!model) return;
+      takeControl("back");
+      await model.gotoKyoku(model.kyokuPos, 0);
+      draw();
+    }),
+  kyoku: (dir: 1 | -1) =>
+    serial(async () => {
+      if (!model) return;
+      takeControl(dir < 0 ? "back" : "jump");
+      const pos = Math.max(0, Math.min(model.meta.kyokus.length - 1, model.kyokuPos + dir));
+      await model.gotoKyoku(pos, 0);
+      draw();
+    }),
+  jump: (kyokuPos: number, eventIdx: number) =>
+    serial(async () => {
+      if (!model) return;
+      takeControl("jump");
+      const pos = Math.max(0, Math.min(model.meta.kyokus.length - 1, Math.floor(kyokuPos) || 0));
+      await model.gotoKyoku(pos, 0);
+      const e = Math.max(0, Math.min(model.length - 1, Math.floor(eventIdx) || 0));
+      if (e > 0) await model.gotoKyoku(pos, e);
+      draw();
+    }),
+  setSpeed(ms: number) {
+    speed = ms;
+    if (!paused) schedule(speed);
+    drawMode();
+  },
+  pick: (id: string) =>
+    serial(async () => {
+      const entry = state.samples.find((x) => x.id === id);
+      if (!entry) return;
+      takeControl("pick");
+      await load(entry);
+      drawMode();
+    }),
+  latest() {
+    // いつもの自動再生に戻る：最新の牌譜から流し直す
+    manual = false;
+    lastAction = "play";
+    played.clear();
+    model = null;
+    current = null;
+    gameEndShown = false;
+    paused = false;
+    schedule(10);
+    drawMode();
+  },
+  async copy() {
+    const text = positionText();
+    if (!text) return;
+    lastCopied = text;
+    try {
+      await navigator.clipboard.writeText(text);
+      toast("局面を写しました（クリップボード）");
+    } catch {
+      // OBS などでクリップボードが使えないときは、選んで写せるように出す
+      toast(text);
+    }
+  },
+};
+let lastCopied: string | null = null;
+let updateControls: ((s: ControlState) => void) | null = null;
+if (CONTROLS) updateControls = createControls($("left"), actions);
+
+window.addEventListener("keydown", (e) => {
+  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.ctrlKey || e.metaKey || e.altKey) return;
+  const k = e.key;
+  const handled = () => {
+    e.preventDefault();
+    (window as unknown as { __showControls?: () => void }).__showControls?.();
+  };
+  if (k === " ") {
+    handled();
+    actions.togglePause();
+  } else if (k === "ArrowRight") {
+    handled();
+    void actions.step(1);
+  } else if (k === "ArrowLeft") {
+    handled();
+    void actions.step(-1);
+  } else if (k === "ArrowUp") {
+    handled();
+    void actions.kyoku(-1);
+  } else if (k === "ArrowDown") {
+    handled();
+    void actions.kyoku(1);
+  } else if (k === "Home") {
+    handled();
+    void actions.kyokuStart();
+  } else if (k === "l" || k === "L") {
+    handled();
+    actions.latest();
+  } else if (k === "c" || k === "C") {
+    handled();
+    void actions.copy();
+  } else if (k === "+" || k === "-") {
+    handled();
+    const list = [1000, 500, 250, 100];
+    const i = list.indexOf(speed);
+    const j = Math.max(0, Math.min(list.length - 1, (i < 0 ? 1 : i) + (k === "+" ? 1 : -1)));
+    actions.setSpeed(list[j]!);
+  }
+});
 
 // ---- WebSocket ----
 function handle(msg: ServerMessage): void {
@@ -776,6 +1023,7 @@ function handle(msg: ServerMessage): void {
       break;
     case "samples":
       state.samples = msg.list;
+      drawMode();
       break;
     case "events": {
       const r = runOf(msg.run);
@@ -867,6 +1115,12 @@ declare global {
       seat(): number | null;
       /** 読めなかった牌譜の id */
       bad(): string[];
+      /** 今の位置（局の一覧の番号・event_idx・手で操作しているか・一時停止か） */
+      position(): { kyoku: number; event: number; manual: boolean; paused: boolean } | null;
+      /** 局面を人に伝える文（「局面を写す」で写すもの） */
+      positionText(): string | null;
+      /** 最後に写した文 */
+      copied(): string | null;
     };
   }
 }
@@ -902,6 +1156,9 @@ window.__stream = {
   },
   page: (p) => showPage(p),
   bad: () => [...bad.keys()],
+  position: () => (model ? { kyoku: model.kyokuPos, event: model.view.event_idx, manual, paused } : null),
+  positionText: () => positionText(),
+  copied: () => lastCopied,
   seat: () => (model ? Math.min(SEAT ?? learnerSeat(model.view), model.meta.num_players - 1) : null),
 };
 

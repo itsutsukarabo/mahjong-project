@@ -22,6 +22,8 @@ interface Options {
   mode: Mode;
   poll: number;
   dist: string;
+  /** 牌譜再生画面（apps/replay）の dist。/replay/ で配る（今の局面を牌譜再生画面で開くリンクのため。同じオリジンなので牌譜を読める） */
+  replay: string;
 }
 
 function usage(msg: string): never {
@@ -67,7 +69,7 @@ function parseArgs(argv: string[]): Options {
   if (!Number.isInteger(port) || port <= 0 || port > 65535) usage(`bad port: ${port}`);
   if (!(poll >= 100)) usage(`bad poll interval (ms, >= 100): ${poll}`);
   const here = dirname(fileURLToPath(import.meta.url));
-  return { runs, port, mode, poll, dist: resolve(pick("dist") ?? join(here, "..", "dist")) };
+  return { runs, port, mode, poll, dist: resolve(pick("dist") ?? join(here, "..", "dist")), replay: resolve(pick("replay") ?? join(here, "..", "..", "replay", "dist")) };
 }
 
 const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
@@ -128,10 +130,13 @@ function main(): void {
       }
       return;
     }
-    // 画面（dist/ の中だけ）
-    const rel = normalize(decodeURIComponent(url.pathname === "/" ? "/index.html" : url.pathname)).replace(/^([/\\])+/, "");
-    const path = resolve(opt.dist, rel);
-    if (!path.startsWith(opt.dist + sep) || !existsSync(path) || !statSync(path).isFile()) {
+    // 画面（dist/ の中だけ）。/replay/ の下は牌譜再生画面の dist の中だけ
+    const isReplay = url.pathname === "/replay" || url.pathname.startsWith("/replay/");
+    const baseDir = isReplay ? opt.replay : opt.dist;
+    const sub = isReplay ? url.pathname.slice("/replay".length) : url.pathname;
+    const rel = normalize(decodeURIComponent(sub === "" || sub === "/" ? "/index.html" : sub)).replace(/^([/\\])+/, "");
+    const path = resolve(baseDir, rel);
+    if (!path.startsWith(baseDir + sep) || !existsSync(path) || !statSync(path).isFile()) {
       res.writeHead(404).end();
       return;
     }

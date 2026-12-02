@@ -56,6 +56,22 @@
       /* 牌譜を読めなかったときの知らせ（卓の上に重ねる。学習の数字の表示は続ける） */
       #notice { position: absolute; left: 1.2rem; right: 1.2rem; top: calc(23vh + 0.6rem); z-index: 5; padding: 0.5rem 0.8rem; border-radius: 0.45rem; background: rgba(74, 24, 20, 0.95); border: 2px solid #e66767; color: #fff; font-size: 0.8rem; font-weight: 700; line-height: 1.45; }
       #notice[hidden] { display: none; }
+      /* 再生の操作（STREAM_UI §3.8）：マウスを乗せたときだけ出す */
+      .ctl { position: absolute; left: 50%; bottom: 0.6rem; transform: translateX(-50%); z-index: 8; display: flex; flex-direction: column; gap: 0.3rem; padding: 0.45rem 0.6rem; border-radius: 0.5rem; background: rgba(15, 20, 25, 0.94); border: 1px solid #45453f; box-shadow: 0 0.3rem 1rem rgba(0, 0, 0, 0.5); font-size: 0.62rem; opacity: 0; pointer-events: none; transition: opacity 0.2s; max-width: calc(100% - 1.2rem); box-sizing: border-box; }
+      .ctl.ctl-on { opacity: 1; pointer-events: auto; }
+      .ctl-row { display: flex; gap: 0.3rem; align-items: center; flex-wrap: wrap; }
+      .ctl-b { font: inherit; color: #f0efec; background: #2a333f; border: 1px solid #45526a; border-radius: 0.3rem; padding: 0.12rem 0.5rem; cursor: pointer; white-space: nowrap; text-decoration: none; }
+      .ctl-b:hover { background: #2d4a6e; }
+      .ctl-b:disabled, .ctl-b[aria-disabled="true"] { opacity: 0.45; cursor: default; }
+      .ctl-b[data-ctl="pause"] { min-width: 5.6rem; font-weight: 700; }
+      .ctl-s, .ctl-n { font: inherit; color: #f0efec; background: #1c232c; border: 1px solid #45526a; border-radius: 0.3rem; padding: 0.08rem 0.25rem; }
+      .ctl-n { width: 3.6rem; }
+      .ctl-wide { max-width: 18rem; }
+      .ctl-t { color: #c3c2b7; white-space: nowrap; }
+      /* 手で操作しているときの小さな表示（配信にも映る） */
+      #modeBadge { position: absolute; right: 0.8rem; top: calc(23vh + 0.4rem); z-index: 6; padding: 0.12rem 0.55rem; border-radius: 0.35rem; background: rgba(230, 194, 41, 0.92); color: #1a1a19; font-size: 0.66rem; font-weight: 800; }
+      #modeBadge[hidden], #toast[hidden] { display: none; }
+      #toast { position: absolute; left: 50%; top: calc(23vh + 3rem); transform: translateX(-50%); z-index: 9; max-width: 80%; white-space: pre-wrap; user-select: text; padding: 0.4rem 0.7rem; border-radius: 0.4rem; background: rgba(28, 35, 44, 0.97); border: 1px solid #3987e5; font-size: 0.62rem; }
       #empty { position: absolute; inset: 0; display: grid; place-items: center; font-size: 1.2rem; color: #c3c2b7; }
 
       /* 右の欄の中身は縮めない（入りきらないときは学習の出来事の行を減らす：trimTicker） */
@@ -140,6 +156,8 @@
         <div id="seatband"></div>
         <div id="table"><div id="empty">牌譜を待っています</div></div>
         <div id="notice" role="alert" hidden></div>
+        <div id="modeBadge" hidden></div>
+        <div id="toast" hidden></div>
       </div>
       <aside id="panel">
         <div id="head"><h1>麻雀 AI 学習中</h1><span id="stageBadge">—</span><span id="runName"></span></div>
