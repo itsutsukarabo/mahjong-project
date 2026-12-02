@@ -46,11 +46,14 @@ jobs:
             --out difftest-out
         # シードは summary.json に記録されるので、失敗したケースは同じシードで再現できる
 
+      # majiang-core の差分テストが失敗しても RiichiEnv の差分テストは回す（前の段が失敗すると venv が作られず、別の原因で落ちていた）
       - uses: actions/setup-python@v6
+        if: always()
         with:
           python-version: "3.12.10"
 
       - name: install RiichiEnv in an isolated venv (D-010, pinned)
+        if: always()
         run: |
           python -m venv .venv-riichienv
           .venv-riichienv/bin/python -m pip install --quiet -r tools/difftest-riichienv/harness/requirements.txt
