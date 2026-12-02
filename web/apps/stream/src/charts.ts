@@ -70,15 +70,28 @@ export function niceTicks(lo: number, hi: number, count: number): number[] {
 }
 
 /** 経過時間の目盛り（時間） */
-function hourTicks(x0: number, x1: number): number[] {
+/**
+ * 経過時間の目盛り（時間）。描く幅（px）と文字の大きさから、目盛りの文字が重ならない一番細かい刻みを選ぶ
+ * （幅が狭いとき＝1280×720 や OBS で幅を狭めたときは間引く）。目盛りは 5 本まで
+ */
+export function hourTicks(x0: number, x1: number, plotW = Number.POSITIVE_INFINITY, fs = 10): number[] {
   const span = x1 - x0;
-  const step = [0.25, 0.5, 1, 2, 3, 6, 12, 24, 48].find((s) => span / s <= 4) ?? 96;
+  if (!(span > 0)) return [x0];
+  const steps = [0.25, 0.5, 1, 2, 3, 6, 12, 24, 48, 96, 192];
+  const labelW = (step: number) => Math.max(...[x0, x1, step].map((v) => hourLabel(Math.ceil(v / step) * step).length)) * fs * 0.9 * 0.62 + fs;
+  const step = steps.find((s) => span / s <= 4.0001 && (plotW * s) / span >= labelW(s)) ?? steps[steps.length - 1]!;
   const out: number[] = [];
-  for (let v = Math.ceil(x0 / step - 1e-9) * step; v <= x1 + 1e-9; v += step) out.push(v);
-  return out;
+  for (let v = Math.ceil(x0 / step - 1e-9) * step; v <= x1 + 1e-9; v += step) out.push(Number(v.toPrecision(12)));
+  if (out.length >= 2) return out;
+  // 1 本しか入らないほど狭いときは両端（始まりと今）だけ（文字は内側に寄せる）。両端の文字も入らなければ今だけ
+  const ends = [Number(x0.toFixed(2)), Number(x1.toFixed(2))];
+  const endW = Math.max(...ends.map((v) => hourLabel(v).length)) * fs * 0.9 * 0.62 + fs;
+  return plotW >= 2 * endW ? ends : [ends[1]!];
 }
 
-const hourLabel = (h: number) => (Number.isInteger(h) ? `${h}h` : `${h.toFixed(h * 4 === Math.round(h * 4) && (h * 2) % 1 !== 0 ? 2 : 1)}h`);
+function hourLabel(h: number): string {
+  return `${Number(h.toFixed(2))}h`;
+}
 
 /** ラベルを縦に重ならないよう並べる（上下の端の中に収める） */
 export function spreadLabels(ys: number[], gap: number, top: number, bottom: number): number[] {
@@ -146,7 +159,7 @@ export function lineChart(o: ChartOptions): string {
   }
   parts.push(`<line x1="${padL}" x2="${w - padR}" y1="${h - padB}" y2="${h - padB}" stroke="${COLORS.axis}" stroke-width="1"/>`);
   const plotR = w - padR;
-  for (const v of hourTicks(o.x0, o.x1)) {
+  for (const v of hourTicks(o.x0, o.x1, plotR - padL, fs)) {
     const xv = X(v);
     const x = xv.toFixed(1);
     // 両端の目盛りの文字は描く範囲の内側に寄せる（右の値のラベルの欄にはみ出さない）

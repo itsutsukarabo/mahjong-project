@@ -52,8 +52,14 @@
       #table .ai-list { zoom: 1.4; }
       #table .band-p { font-size: 15px; font-weight: 700; }
       #table .dora-top { font-size: 14px; color: #e6ebf2; }
+      #left { position: relative; }
+      /* 牌譜を読めなかったときの知らせ（卓の上に重ねる。学習の数字の表示は続ける） */
+      #notice { position: absolute; left: 1.2rem; right: 1.2rem; top: calc(23vh + 0.6rem); z-index: 5; padding: 0.5rem 0.8rem; border-radius: 0.45rem; background: rgba(74, 24, 20, 0.95); border: 2px solid #e66767; color: #fff; font-size: 0.8rem; font-weight: 700; line-height: 1.45; }
+      #notice[hidden] { display: none; }
       #empty { position: absolute; inset: 0; display: grid; place-items: center; font-size: 1.2rem; color: #c3c2b7; }
 
+      /* 右の欄の中身は縮めない（入りきらないときは学習の出来事の行を減らす：trimTicker） */
+      #panel > * { flex-shrink: 0; }
       #panel { display: flex; flex-direction: column; gap: 0.3rem; padding: 0.5rem 0.8rem; box-sizing: border-box; background: #1a1a19; border-left: 2px solid #2c2c29; min-height: 0; overflow: hidden; }
       body[data-bg="transparent"] #panel { background: rgba(26, 26, 25, 0.86); border-left-color: transparent; }
       body[data-bg="transparent"] .dcard { background: rgba(28, 35, 44, 0.9); }
@@ -133,6 +139,7 @@
       <div id="left">
         <div id="seatband"></div>
         <div id="table"><div id="empty">牌譜を待っています</div></div>
+        <div id="notice" role="alert" hidden></div>
       </div>
       <aside id="panel">
         <div id="head"><h1>麻雀 AI 学習中</h1><span id="stageBadge">—</span><span id="runName"></span></div>

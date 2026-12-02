@@ -290,6 +290,35 @@ test("charts have axes, switch between the recent hours and the whole run, and l
   // レーティングに段の切り替え（①-b）と最良のモデルの更新の印
   await expect(page.locator("#ratingBox [data-mark=stage]")).toHaveCount(1);
   expect(await page.locator("#ratingBox [data-mark=best]").count()).toBeGreaterThan(0);
+  // 横軸の目盛りの文字どうしが重ならない：1920×1080・1280×720・OBS で幅を狭めたとき（960・800 幅）、直近と全期間、短い学習（1 時間未満）
+  const tickOverlaps = () =>
+    page.evaluate(() => {
+      const bad: string[] = [];
+      for (const s of document.querySelectorAll<SVGSVGElement>("#charts svg, #ratingWrap svg")) {
+        const t = [...s.querySelectorAll<SVGTextElement>("[data-tick=x]")].map((e) => e.getBoundingClientRect()).sort((a, b) => a.left - b.left);
+        for (let i = 1; i < t.length; i++) if (t[i]!.left < t[i - 1]!.right + 2) bad.push(`${s.parentElement?.parentElement?.id}: x ticks overlap`);
+        // 1280 幅以上では 2 本以上。それより狭いときは間引いて 1 本（今）まで
+        if (t.length < (document.documentElement.clientWidth >= 1280 ? 2 : 1)) bad.push(`${s.parentElement?.parentElement?.id}: too few x ticks (${t.length})`);
+      }
+      return bad;
+    });
+  for (const [w, h] of [[1920, 1080], [1280, 720], [960, 1080], [800, 600]] as const) {
+    await page.setViewportSize({ width: w, height: h });
+    for (const r of ["all", "3"]) {
+      await page.locator(`#range button[data-range="${r}"]`).click();
+      await expect(page.locator("body")).toHaveAttribute("data-range", r);
+      await page.waitForTimeout(150);
+      expect(await tickOverlaps(), `${w}x${h} range ${r}`).toEqual([]);
+    }
+  }
+  // 短い学習（0.9 時間）：0.25 時間ごとの目盛りが入るか、狭ければ間引かれる
+  writeFileSync(join(run, "stats.jsonl"), `${Array.from({ length: 30 }, (_, i) => statsRow(i + 1, 108)).join("\n")}\n`);
+  await expect(page.locator("body")).toHaveAttribute("data-stats", "30");
+  for (const [w, h] of [[1920, 1080], [1280, 720], [800, 600]] as const) {
+    await page.setViewportSize({ width: w, height: h });
+    await page.waitForTimeout(150);
+    expect(await tickOverlaps(), `short run ${w}x${h}`).toEqual([]);
+  }
   expect(errors).toEqual([]);
 });
 

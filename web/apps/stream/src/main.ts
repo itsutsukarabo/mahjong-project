@@ -594,10 +594,36 @@ let closedResult: string | null = null;
 let gameEndShown = false;
 let loading = false;
 
+/**
+ * 読めなかった牌譜（id → 理由）。飛ばして次の牌譜へ進み、同じ牌譜を何度も読み直さない。
+ * WASM の知らないルールの項目がある牌譜（学習の側が新しい版のルールで書いた）は、知らない項目の名前を画面に出す（STREAM_UI §3.7）
+ */
+const bad = new Map<string, { update: number; message: string }>();
+
+/** WASM の読み込みの失敗を、画面に出す文に（ルールの知らない項目なら作り直しの案内と項目の名前） */
+function explainLoadError(id: string, raw: string): string {
+  const unknown = /unknown field `([^`]+)`/.exec(raw);
+  if (unknown && /rules/.test(raw)) {
+    return `この牌譜は新しい版のルールで書かれています。最新を取り込み、WASM を作り直してください（pnpm build:wasm）。知らない項目：${unknown[1]}（牌譜：${id}）`;
+  }
+  return `牌譜を読めませんでした（${id}）：${raw.replace(/^Error:\s*/, "")}`;
+}
+
+function drawNotice(): void {
+  const box = $("notice");
+  // 今流している牌譜より新しい牌譜が読めなかったときだけ出す（古い牌譜が読めないだけなら、新しい牌譜を流していれば出さない）
+  const newest = [...bad.entries()].sort((a, b) => b[1].update - a[1].update)[0];
+  const show = newest !== undefined && (current === null || newest[1].update >= current.update);
+  box.hidden = !show;
+  box.textContent = show ? newest[1].message : "";
+  document.body.dataset.notice = show ? "1" : "";
+}
+
 function pickNext(): SampleEntry | null {
   const m = mode();
-  let list = state.samples.filter((s) => s.mode === m);
-  if (list.length === 0) list = state.samples;
+  const ok = state.samples.filter((s) => !bad.has(s.id));
+  let list = ok.filter((s) => s.mode === m);
+  if (list.length === 0) list = ok;
   if (list.length === 0) return null;
   // 新しい順（更新の番号の大きい順）。まだ流していないものの中で一番新しいもの
   const fresh = list.find((s) => !played.has(s.id));
@@ -653,7 +679,15 @@ async function load(entry: SampleEntry): Promise<void> {
     const q = encodeURIComponent(entry.id);
     const [log, annot] = await Promise.all([fetch(`api/log?id=${q}`), fetch(`api/annot?id=${q}`)]);
     if (!log.ok || !annot.ok) throw new Error(`牌譜を読めませんでした（${entry.id}）`);
-    const meta = await engine.load(await log.text());
+    let meta: Awaited<ReturnType<Engine["load"]>>;
+    try {
+      meta = await engine.load(await log.text());
+    } catch (e) {
+      // ルールの読み込みは厳密なまま（知らない項目を無視して再生しない）。この牌譜は飛ばし、学習の数字の表示は続ける
+      bad.set(entry.id, { update: entry.update, message: explainLoadError(entry.id, String(e instanceof Error ? e.message : e)) });
+      drawNotice();
+      return;
+    }
     const m = await ReplayModel.open(meta, (k) => engine.kyokuStates(k));
     m.setAnnotations(await engine.annotations(await annot.text()));
     selection = detectSelectionMode(m.allAnnotations, entry.id);
@@ -664,6 +698,7 @@ async function load(entry: SampleEntry): Promise<void> {
     gameEndShown = false;
     document.getElementById("empty")?.remove(); // 最初の牌譜を描くまでの「待っています」
     $("error").textContent = "";
+    drawNotice();
     draw();
   } finally {
     loading = false;
@@ -684,14 +719,15 @@ async function tick(): Promise<void> {
     if (!model) {
       const next = pickNext();
       if (next && !loading) await load(next);
-      return schedule(model ? SPEED : 1000);
+      // 読めない牌譜だったら、すぐ次を試す（読める牌譜がなければ 5 秒おきに一覧を見直す）
+      return schedule(model ? SPEED : next && bad.has(next.id) ? 50 : next ? 1000 : 5000);
     }
     const rk = resultKey();
     if (rk !== null && rk !== closedResult) closedResult = rk; // 結果の窓を出している：閉じて進む
     if (gameEndShown) {
       const next = pickNext();
       if (next) await load(next);
-      return schedule(SPEED);
+      return schedule(next && bad.has(next.id) ? 50 : SPEED);
     }
     const moved = await model.next();
     if (!moved) {
@@ -699,7 +735,7 @@ async function tick(): Promise<void> {
       else {
         const next = pickNext();
         if (next) await load(next);
-        return schedule(SPEED);
+        return schedule(next && bad.has(next.id) ? 50 : SPEED);
       }
       draw();
       return schedule(HOLD);
@@ -829,6 +865,8 @@ declare global {
       page(p: "charts" | "behavior"): void;
       /** 下に置いている席 */
       seat(): number | null;
+      /** 読めなかった牌譜の id */
+      bad(): string[];
     };
   }
 }
@@ -863,6 +901,7 @@ window.__stream = {
     drawTip();
   },
   page: (p) => showPage(p),
+  bad: () => [...bad.keys()],
   seat: () => (model ? Math.min(SEAT ?? learnerSeat(model.view), model.meta.num_players - 1) : null),
 };
 
