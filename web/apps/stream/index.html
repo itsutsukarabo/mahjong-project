@@ -29,6 +29,8 @@
       .dcard-list { display: flex; flex-direction: column; gap: 0.08rem; }
       .drow { display: grid; grid-template-columns: 1rem minmax(0, 7.2rem) 1fr 2.4rem; align-items: center; gap: 0.3rem; font-size: 0.66rem; color: #c3c2b7; white-space: nowrap; }
       .drow-chosen { color: #f0efec; font-weight: 700; }
+      .drow-plain { grid-template-columns: 1rem 1fr; }
+      .drow-note { font-size: 0.56rem; color: #8d9bad; }
       .drow-rank { text-align: center; color: #e6c229; }
       .drow-bar { height: 0.42rem; background: #2a333f; border-radius: 0.2rem; overflow: hidden; }
       .drow-bar i { display: block; height: 100%; background: #3987e5; border-radius: 0.2rem; }
@@ -59,7 +61,7 @@
       #head h1 { font-size: 1.1rem; margin: 0; font-weight: 800; letter-spacing: 0.02em; }
       #stageBadge { font-size: 1rem; font-weight: 800; padding: 0.05rem 0.5rem; border-radius: 0.35rem; background: #2d4a6e; }
       #runName { font-size: 0.7rem; color: #c3c2b7; margin-left: auto; }
-      #idle { display: none; align-items: center; gap: 0.5rem; padding: 0.25rem 0.5rem; border-radius: 0.35rem; background: #4a3a12; border: 1px solid #e6c229; font-size: 0.8rem; font-weight: 700; }
+      #idle { display: none; align-items: center; gap: 0.5rem; padding: 0.1rem 0.5rem; border-radius: 0.35rem; background: #4a3a12; border: 1px solid #e6c229; font-size: 0.8rem; font-weight: 700; }
       body[data-idle="1"] #idle { display: flex; }
       #idle small { font-weight: 400; color: #f0efec; }
       #status { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.25rem; }
@@ -67,18 +69,39 @@
       .stat .k { font-size: 0.58rem; color: #c3c2b7; display: block; }
       .stat .v { font-size: 0.95rem; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
       .stat .v small { font-size: 0.58rem; font-weight: 400; color: #c3c2b7; margin-left: 0.25rem; }
-      #legend { font-size: 0.58rem; color: #c3c2b7; display: flex; gap: 0.7rem; flex-wrap: wrap; align-items: center; }
+      #legend { font-size: 0.56rem; color: #c3c2b7; display: flex; gap: 0.6rem; flex-wrap: nowrap; align-items: center; white-space: nowrap; overflow: hidden; }
       #legend i { display: inline-block; width: 1.1rem; height: 0; border-top: 3px solid #3987e5; vertical-align: middle; margin-right: 0.25rem; }
       #legend i.dot { width: 0.5rem; height: 0.5rem; border: none; border-radius: 50%; background: #3987e5; }
       #legend i.base { border-top: 2px dashed #8f8e88; }
+      #ctrl { display: flex; align-items: center; gap: 0.5rem; }
       #range { margin-left: auto; display: inline-flex; border: 1px solid #45453f; border-radius: 0.3rem; overflow: hidden; }
       #range button { font: inherit; font-size: 0.58rem; color: #c3c2b7; background: transparent; border: none; padding: 0.05rem 0.45rem; cursor: pointer; }
       #range button[aria-pressed="true"] { background: #2d4a6e; color: #f0efec; font-weight: 700; }
       #charts { display: grid; grid-template-columns: 1fr 1fr; gap: 0.15rem 0.6rem; }
+      /* ページ：打ち方のグラフ ⇄ 打ち方の指標（同じ高さで入れ替える） */
+      #pagetabs { display: flex; gap: 0.3rem; font-size: 0.6rem; }
+      #pagetabs span { padding: 0.02rem 0.5rem; border-radius: 0.3rem; color: #c3c2b7; border: 1px solid #45453f; cursor: pointer; }
+      #pagetabs span[aria-selected="true"] { background: #2d4a6e; color: #f0efec; border-color: #2d4a6e; font-weight: 700; }
+      #behavior { display: none; overflow: hidden; }
+      body[data-page="behavior"] #charts { display: none; }
+      body[data-page="behavior"] #behavior { display: block; }
+      .bh-head { display: flex; justify-content: space-between; gap: 0.5rem; font-size: 0.64rem; color: #c3c2b7; white-space: nowrap; }
+      .bh-head b { color: #f0efec; font-size: 0.74rem; }
+      .bh-grid { display: grid; grid-template-columns: 1fr auto auto auto; align-items: center; column-gap: 0.6rem; row-gap: 0.02rem; font-size: 0.66rem; margin-top: 0.05rem; line-height: 1.25; }
+      .bh-h { font-size: 0.54rem; color: #c3c2b7; text-align: right; }
+      .bh-l { color: #f0efec; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .bh-v { font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; font-size: 0.74rem; }
+      .bh-sub { grid-column: 1 / -1; font-size: 0.56rem; color: #c3c2b7; padding-left: 0.8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.15; }
+      .bh-s svg { display: block; }
+      .bd { font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; font-size: 0.6rem; }
+      .bd-good { color: #3ec27a; }
+      .bd-bad { color: #ff8a80; }
+      .bd-neutral { color: #f0efec; }
+      .bd-flat, .bd-none { color: #8d9bad; }
       .chart { min-width: 0; }
       .chart .title { font-size: 0.64rem; color: #c3c2b7; display: flex; justify-content: space-between; gap: 0.4rem; white-space: nowrap; }
       .chart .title b { color: #f0efec; font-size: 0.76rem; font-variant-numeric: tabular-nums; }
-      .chart .plot { height: 7vh; }
+      .chart .plot { height: 6.6vh; }
       .chart .title small { font-size: 0.56rem; color: #e6c229; }
       #ratingBox .plot { height: 8.5vh; }
       .chart.wide { grid-column: 1 / -1; }
@@ -122,8 +145,11 @@
           <div class="stat"><span class="k">最新の評価</span><span class="v" id="sEvalTime">—</span></div>
           <div class="stat"><span class="k">次の段へ</span><span class="v" id="sCurriculum">—</span></div>
         </div>
-        <div id="legend"><span><i></i>学習の対局</span><span><i class="dot"></i>評価での AI</span><span><i class="base"></i>ルールベースのボット（評価。レーティングは 1000）</span><span id="range"></span></div>
+        <div id="ctrl"><div id="pagetabs" role="tablist"><span data-page="charts" role="tab">打ち方のグラフ</span><span data-page="behavior" role="tab">打ち方の指標</span></div><span id="range"></span></div>
+        <div id="legend"><span><i></i>学習の対局</span><span><i class="dot"></i>評価での AI</span><span><i class="base"></i>ルールベースのボット（評価・レーティング 1000）</span></div>
         <div id="charts"></div>
+        <div id="behavior"></div>
+        <div id="ratingWrap"></div>
         <div id="eval"></div>
         <div id="ticker"><span class="tk-title">学習の出来事</span></div>
         <div id="tip"></div>

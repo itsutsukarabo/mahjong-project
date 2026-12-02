@@ -103,6 +103,26 @@ function cardEl(a: Annotation, fresh: boolean): HTMLElement {
       list.append(row);
     }
     card.append(list);
+  } else if (a.choices && a.choices.length > 0) {
+    // 確率のない打ち手（ルールベースのボット）：選択肢を並べるだけ（選んだ行動は黄色）
+    const list = document.createElement("div");
+    list.className = "dcard-list";
+    list.dataset.part = "choices";
+    const note = document.createElement("div");
+    note.className = "drow-note";
+    note.textContent = `選択肢 ${a.choices.length} 件（ボットは確率を出さない）`;
+    list.append(note);
+    const chosenFirst = [a.decision, ...a.choices.filter((c) => c !== a.decision)];
+    for (const act of chosenFirst.slice(0, TOP - 1)) {
+      const row = document.createElement("div");
+      row.className = act === a.decision ? "drow drow-plain drow-chosen" : "drow drow-plain";
+      const mark = document.createElement("span");
+      mark.className = "drow-rank";
+      mark.textContent = act === a.decision ? "▶" : "・";
+      row.append(mark, actionEl(act));
+      list.append(row);
+    }
+    card.append(list);
   }
   const foot = document.createElement("div");
   foot.className = "dcard-foot";

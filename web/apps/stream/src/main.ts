@@ -3,14 +3,16 @@
 // 画面側でルールの処理はしない（原則1）。PC のパス・ユーザー名は出さない（サーバーも送らない）。
 // URL の引数：mode（greedy/sample：流す牌譜の選び方。既定はサーバーの設定、なければ greedy）、bg（transparent で背景を透過）、
 //   anim（0/1）、speed（ms/手、既定 500）、hold（結果の窓を出しておく ms、既定 5000）、seat（下の席、既定 0）、
-//   range（グラフの期間：時間の数か all、既定 3）、idle（統計が何秒来なければ「休止中」、既定 600）、tip（言葉の説明を切り替える秒、既定 12）
+//   range（グラフの期間：時間の数か all、既定 3）、idle（統計が何秒来なければ「休止中」、既定 600）、tip（言葉の説明を切り替える秒、既定 12）、
+//   page（rotate：打ち方のグラフと打ち方の指標を交互に、charts・behavior：片方だけ。既定 rotate）、pagesec（交互に切り替える秒、既定 20）
 import { Engine } from "@mj/engine";
 import { captureRects, computeMetrics, css, ensureTileSprite, playCues, render } from "@mj/render-2d";
 import { ReplayModel, type SelectionMode, cuesBetween, detectSelectionMode, layoutAnnotation } from "@mj/table-model";
 import {
-  type CurriculumState, type EvalRow, type Mode, type PlayRates, type RatingSnapshot, type SampleEntry, type ServerMessage, type StatsRow,
+  type BehaviorRow, type LineageSnapshot, type CurriculumState, type EvalRow, type Mode, type PlayRates, type RatingSnapshot, type SampleEntry, type ServerMessage, type StatsRow,
   type TrainingEvent, stageLabel,
 } from "../shared/protocol";
+import { renderBehavior } from "./behavior";
 import { displayName, renderSeatBand } from "./cards";
 import { COLORS, downsample, lineChart, type Series } from "./charts";
 
@@ -28,7 +30,10 @@ const num = (k: string, d: number) => {
 const SPEED = num("speed", 500);
 const HOLD = num("hold", 5000);
 const ANIM = params.get("anim") !== "0";
-const SEAT = num("seat", 0);
+/** 下に置く席。URL で指定がなければ、牌譜ごとに学習している席（players の name が「<今の実験>@u…」の席）、なければ席 0 */
+const SEAT: number | null = params.has("seat") ? num("seat", 0) : null;
+const PAGE = params.get("page") === "charts" || params.get("page") === "behavior" ? params.get("page")! : "rotate";
+const PAGESEC = num("pagesec", 20);
 const IDLE = num("idle", 600);
 const TIP = num("tip", 12);
 const urlMode = params.get("mode");
@@ -54,8 +59,10 @@ interface RunState {
   rating: RatingSnapshot | null;
   curriculum: CurriculumState | null;
   events: TrainingEvent[];
+  behavior: Map<number, BehaviorRow>;
+  lineage: LineageSnapshot | null;
 }
-const newRun = (name: string | null = null): RunState => ({ name, stats: new Map(), evals: new Map(), rating: null, curriculum: null, events: [] });
+const newRun = (name: string | null = null): RunState => ({ name, stats: new Map(), evals: new Map(), rating: null, curriculum: null, events: [], behavior: new Map(), lineage: null });
 const state = {
   runs: [newRun()] as RunState[],
   defaultMode: "greedy" as Mode,
@@ -164,14 +171,14 @@ const CHARTS: { key: keyof PlayRates; title: string; format: (v: number) => stri
   { key: "avg_hora_points", title: "平均打点", format: (v) => int(v) },
 ];
 
-function chartBox(id: string, title: string, wide = false): HTMLElement {
+function chartBox(id: string, title: string, wide = false, parent = "charts"): HTMLElement {
   let box = document.getElementById(id);
   if (!box) {
     box = document.createElement("div");
     box.id = id;
     box.className = wide ? "chart wide" : "chart";
     box.innerHTML = `<div class="title"><span>${title}</span><b></b></div><div class="plot"></div>`;
-    $("charts").append(box);
+    $(parent).append(box);
   }
   return box;
 }
@@ -294,16 +301,51 @@ function drawCharts(): void {
   // レーティング（AI の強さの推移）：各実験の最新の rating.jsonl の行の、各チェックポイントの今の値。ルールベースのボット = 1000 の破線。
   // 実験ごとに別の計算（その実験の pairs.jsonl だけで解く）なので、実験をまたいで線をつながない（STREAM_UI §3.4）。
   // 印：▲ = 最良のモデルの更新（eval の became_best）、縦の破線 = 段の切り替え
-  const rbox = chartBox("ratingBox", "", true);
-  rbox.querySelector(".title > span")!.innerHTML = `レーティング${multi() ? "（実験ごとの計算・つないでいない）" : ""}<small>　▲最良の更新　┆段の切り替え</small>`;
+  const rbox = chartBox("ratingBox", "", true, "ratingWrap");
+  // 今の実験に rating_lineage.jsonl（実験をつないだ計算、RL_TRAINING §12.1）があれば、それで1本につなぐ
+  const lineage = cur().lineage;
+  const joined = multi() && lineage !== null;
+  rbox.dataset.joined = String(joined);
+  rbox.querySelector(".title > span")!.innerHTML = `レーティング${joined ? "（実験をつないだ計算）" : multi() ? "（実験ごとの計算・つないでいない）" : ""}<small>　▲最良の更新　┆段の切り替え</small>`;
   const rplot = rbox.querySelector<HTMLElement>(".plot")!;
   const series: Series[] = [];
   const legend: Series[] = [];
   let baseline: { value: number; label: string } | null = null;
   const pmarks: { x: number; y: number }[] = [];
+  if (joined) {
+    // 名前は「<実験>/u<7桁>」。実験の名前（config.json の name）で、指定した実験の番号を引く。指定していない実験の打ち手は描かない
+    const idx = new Map(state.runs.map((r, i) => [r.name, i] as const));
+    const xOf = (name: string): number | null => {
+      const mm = /^(.+)\/u(\d+)$/.exec(name);
+      const i = mm ? idx.get(mm[1]!) : undefined;
+      return mm && i !== undefined ? T.x(i, Number(mm[2])) : null;
+    };
+    const modes = Object.keys(lineage.by_mode).sort((a, b) => (a === m ? -1 : b === m ? 1 : a.localeCompare(b)));
+    modes.forEach((k, j) => {
+      const pts = Object.entries(lineage.by_mode[k]!)
+        .flatMap(([name, v]) => {
+          const x = xOf(name);
+          return x === null ? [] : [[x, v] as [number, number]];
+        })
+        .sort((a, b) => a[0] - b[0]);
+      const sr: Series = { name: MODE_SHORT[k] ?? k, color: j === 0 ? COLORS.line : COLORS.second, points: pts };
+      series.push(sr);
+      legend.push(sr);
+    });
+    const rb = lineage.by_mode[lineage.mode]?.rulebot;
+    if (rb !== undefined) baseline = { value: rb, label: String(Math.round(rb)) };
+    const first = lineage.by_mode[modes[0] ?? lineage.mode] ?? {};
+    state.runs.forEach((run, i) => {
+      for (const e of sortedEvals(run)) {
+        const v = first[`${run.name}/${e.candidate}`];
+        const x = T.x(i, e.update);
+        if (e.became_best && v !== undefined && x !== null) pmarks.push({ x, y: v });
+      }
+    });
+  }
   state.runs.forEach((run, i) => {
     const r = run.rating;
-    if (!r) return;
+    if (!r || joined) return;
     const last = i === state.runs.length - 1;
     const modes = Object.keys(r.by_mode).sort((a, b) => (a === m ? -1 : b === m ? 1 : a.localeCompare(b)));
     modes.forEach((k, j) => {
@@ -476,6 +518,42 @@ new ResizeObserver(() => trimTicker()).observe(document.getElementById("panel")!
 for (const id of ["eval", "status", "charts", "idle", "tip", "now", "error"]) new ResizeObserver(() => trimTicker()).observe(document.getElementById(id)!);
 void document.fonts.ready.then(() => drawTicker());
 
+// ---- 打ち方の指標（behavior.jsonl）と、グラフとの切り替え ----
+function behaviorRows(): BehaviorRow[] {
+  const T = timeline();
+  return state.runs
+    .flatMap((r, i) => [...r.behavior.values()].map((b) => ({ b, x: T.x(i, b.update) ?? i * 1e6 + b.update })))
+    .sort((a, b) => a.x - b.x)
+    .map((v) => v.b);
+}
+
+function drawBehavior(): void {
+  const rows = behaviorRows();
+  const last = rows[rows.length - 1];
+  const title = last ? `評価のたびに測る・${last.candidate ? shortName(last.candidate) : `更新 ${last.update}`}・${clock(last.time)}` : "";
+  const host = $("behavior");
+  renderBehavior(host, rows, title, Math.max(40, Math.round(host.clientWidth * 0.16)));
+  document.body.dataset.behavior = String(rows.length);
+}
+
+/** 今のページ（charts：打ち方のグラフ、behavior：打ち方の指標）。指標がまだなければグラフ */
+let page: "charts" | "behavior" = PAGE === "behavior" ? "behavior" : "charts";
+function showPage(p: "charts" | "behavior"): void {
+  const charts = $("charts");
+  const beh = $("behavior");
+  // 指標のページはグラフと同じ高さにする（ページを替えても右の欄の並びが動かない）
+  if (charts.offsetHeight > 0) beh.style.height = `${charts.offsetHeight}px`;
+  page = p;
+  document.body.dataset.page = p;
+  for (const t of document.querySelectorAll<HTMLElement>("#pagetabs [data-page]")) t.setAttribute("aria-selected", String(t.dataset.page === p));
+  if (p === "behavior") drawBehavior();
+}
+window.setInterval(() => {
+  if (PAGE !== "rotate") return;
+  const has = state.runs.some((r) => r.behavior.size > 0);
+  showPage(page === "charts" && has ? "behavior" : "charts");
+}, PAGESEC * 1000);
+
 // ---- 言葉の説明（一定時間ごとに切り替える） ----
 const TIPS: [string, string][] = [
   ["和了率", "1局のうちに和了（あがり）できた割合"],
@@ -488,6 +566,14 @@ const TIPS: [string, string][] = [
   ["最良のモデル", "これまでの評価で一番強かった AI。評価ではっきり上回ると入れ替わる"],
   ["段", "学習の課題の段階。①-a は「和了ること」だけを報酬にして学ぶ段"],
   ["判断カード", "その席の AI が考えた手の候補と確率。★ は一番確率の高い手、黄色は実際に選んだ手"],
+  ["打ち方の指標", "評価のたびに AI 同士で 600 局打って測る。「前回から」は 1 つ前の評価との差（▲上がった・▼下がった）"],
+  ["立直の確率", "立直できるときに立直を選ぶ確率。待ちの残り枚数別・ダマ（立直しない）でも役があるかどうか別にも出す"],
+  ["一番広い待ちを選ぶ", "聴牌の取り方が何通りかあるとき、残りの枚数が一番多い待ちを選ぶ確率"],
+  ["ポン（役が確定する・しない）", "ポンできるときにポンする確率。ポンした後に役が確定する（役牌など）か、しないかで分ける"],
+  ["ポンの後に一番良い打牌", "ポンした直後に、和了に一番近づく牌（シャンテン数・受け入れ）を切る確率"],
+  ["役のないポンが役なしで終わる", "役牌のないポンをした局のうち、局の終わりに役のない聴牌（和了できない形）だった割合"],
+  ["立直に現物があるのに危ない牌", "他家の立直に対して、通る牌（現物）があるのに通っていない牌を切る確率（自分が 2 シャンテン以上のとき）"],
+  ["立直への放銃率", "他家が立直した局のうち、その立直者に振り込んだ割合"],
 ];
 let tipIndex = 0;
 function drawTip(): void {
@@ -522,6 +608,13 @@ function pickNext(): SampleEntry | null {
   return newest.find((s) => s.id !== current?.id) ?? newest[0]!;
 }
 
+/** 学習している席：players の name が「<今の実験>@u…」の席（学習のセッションが書く。RL_TRAINING §12.2）。なければ席 0 */
+function learnerSeat(v: { seats: { seat: number; name: string }[] }): number {
+  const run = cur().name;
+  const s = run ? v.seats.find((x) => x.name.startsWith(`${run}@u`)) : undefined;
+  return s ? s.seat : 0;
+}
+
 const resultKey = () => (model?.view.result ? `${model.view.kyoku_idx}:${model.view.result.horas.length}:${model.view.result.ryukyoku ? 1 : 0}` : null);
 
 function draw(animate = false): void {
@@ -532,7 +625,7 @@ function draw(animate = false): void {
   const v = { ...raw, seats: raw.seats.map((x) => ({ ...x, name: displayName(x.name, cur().name).short })) };
   // 卓の周りに少し余白（左右 12px・下 8px）
   const metrics = computeMetrics(host.clientWidth - 24, host.clientHeight - 8, model.meta.num_players, "landscape", { maxRiver: 52, doraTop: true });
-  const seat = Math.min(SEAT, model.meta.num_players - 1);
+  const seat = Math.min(SEAT ?? learnerSeat(raw), model.meta.num_players - 1);
   const mine = model.annotations.find((a) => a.seat === seat);
   const s = raw.seats[seat];
   const before = animate && ANIM ? captureRects(host) : null;
@@ -654,6 +747,15 @@ function handle(msg: ServerMessage): void {
       r.events.push(...msg.rows);
       break;
     }
+    case "behavior": {
+      const r = runOf(msg.run);
+      if (msg.reset) r.behavior.clear();
+      for (const row of msg.rows) r.behavior.set(row.update, row);
+      break;
+    }
+    case "lineage":
+      runOf(msg.run).lineage = msg.latest;
+      break;
   }
   messages++;
   scheduleRedraw();
@@ -667,6 +769,7 @@ function scheduleRedraw(): void {
     redraw = null;
     drawStatus();
     drawCharts();
+    drawBehavior();
     drawTicker();
     document.body.dataset.stats = String(state.runs.reduce((a, r) => a + r.stats.size, 0));
     document.body.dataset.evals = String(state.runs.reduce((a, r) => a + r.evals.size, 0));
@@ -722,6 +825,10 @@ declare global {
       decisions(): { event: number; seat: number }[];
       /** 言葉の説明を n 番目に */
       tip(n: number): void;
+      /** 打ち方のグラフ（charts）と打ち方の指標（behavior）を切り替える */
+      page(p: "charts" | "behavior"): void;
+      /** 下に置いている席 */
+      seat(): number | null;
     };
   }
 }
@@ -755,12 +862,17 @@ window.__stream = {
     tipIndex = n;
     drawTip();
   },
+  page: (p) => showPage(p),
+  seat: () => (model ? Math.min(SEAT ?? learnerSeat(model.view), model.meta.num_players - 1) : null),
 };
 
 drawStatus();
 drawCharts();
+drawBehavior();
 drawTicker();
 drawTip();
+for (const t of document.querySelectorAll<HTMLElement>("#pagetabs [data-page]")) t.onclick = () => showPage(t.dataset.page === "behavior" ? "behavior" : "charts");
+showPage(page);
 connect();
 schedule(300);
 // 時刻で変わる表示（何分前・休止中）と、言葉の説明の切り替え
