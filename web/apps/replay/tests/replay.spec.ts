@@ -22,6 +22,7 @@ const LOGS: [string, string | null][] = [
   ["fixtures/mjpy-selfplay.mjlog.jsonl", null],
   ["fixtures/rl-u157.mjlog.jsonl", "fixtures/rl-u157.annot.jsonl"],
   ["fixtures/yonma.mjlog.jsonl", null],
+  ["fixtures/kiriage-mangan.mjlog.jsonl", null],
 ];
 
 async function open(page: Page, query: string): Promise<string[]> {
@@ -217,6 +218,15 @@ test("result window names the hand from hora.limit, and from han only in old log
   await open(page, "log=fixtures/rulebot-v04.mjlog.jsonl&kyoku=4&event=102&anim=0");
   await expect(page.locator("[data-part=result]")).toBeVisible();
   await expect(page.locator(".result-limit")).toHaveCount(0);
+});
+
+test("result window names a 4 han 30 fu kiriage mangan from hora.limit", async ({ page }) => {
+  // mj-scenarios が書き出した局面（fixtures/scenarios/mangan-4han30fu-kiriage、rules.points.kiriage_mangan = true）：
+  // 4翻30符（子 7700 → 切り上げて 8000）。親のロンなので 12,000点。翻数だけでは満貫と決まらない形（limit があるから出せる）
+  await open(page, "log=fixtures/kiriage-mangan.mjlog.jsonl&kyoku=0&event=19&anim=0");
+  await expect(page.locator(".result-limit")).toHaveText("満貫");
+  await expect(page.locator(".result-points")).toHaveText("12,000点");
+  await expect(page.locator(".result-sum")).toHaveText("4翻 30符");
 });
 
 test("tsumo result shows per-player payments with honba and kyotaku apart", async ({ page }) => {
