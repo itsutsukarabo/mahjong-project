@@ -209,7 +209,9 @@ pub fn our_rk(events: &[Event]) -> (usize, usize) {
 pub type MakePlayer<'a> = &'a dyn Fn() -> Box<dyn Player>;
 
 /// R・K を合わせながら回す。写し方が違うと (R+1) 回目の嶺上ツモで食い違って止まるので、R・K は1回に1つずつ
-/// 増えていく（R ≤ 8、K ≤ 4 なので最大 10 回）。合わなければ食い違いとして返す
+/// 増えていく。R は嶺上ツモの上限（`wall.rinshan_max`、三麻は 8）、K はカンドラの枚数（表示牌の枠 − 1）までなので、
+/// 最大 R + K + 1 回で合う（以前は 10 回で打ち切っていて、北抜きと槓の多い局（R = 8・K = 4）で wall_unstable になった）。
+/// 合わなければ食い違いとして返す
 pub fn run_until_stable(
     h: &mut Harness,
     rules: &Rules,
@@ -220,7 +222,9 @@ pub fn run_until_stable(
 ) -> GameOutcome {
     let mut guess = manual.map(|m| m.rk).unwrap_or((0, 0));
     let mut tried = Vec::new();
-    for _ in 0..10 {
+    let tries =
+        usize::from(rules.wall.rinshan_max) + usize::from(rules.wall.dora_indicator_slots) + 2;
+    for _ in 0..tries {
         let (o, actual) = run(h, rules, seed, gid, guess, make, manual);
         if actual == guess {
             let mut o = o;

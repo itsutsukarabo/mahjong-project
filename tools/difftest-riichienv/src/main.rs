@@ -1,7 +1,7 @@
 //! mj-core と RiichiEnv 0.4.11 の三麻の差分テスト。
 //!
 //! ```text
-//! difftest-riichienv [--cases 20000] [--hora-cases N] [--game-cases N] [--seed S | --random-seed]
+//! difftest-riichienv [--cases 20000] [--hora-cases N] [--game-cases N] [--seed S | --random-seed] [--kan-heavy]
 //!     [--python PATH] [--harness PATH] [--out DIR] [--inject-fault]
 //! ```
 //! - 層：手牌（シャンテン数・待ち）、和了・点数、局進行（北抜きを含む、`game.rs`）
@@ -130,6 +130,8 @@ fn main() {
     let mut only_game: Option<u64> = None;
     // --game-seed の局の打ち手（rule / mixed）
     let mut only_player = "rule".to_string();
+    // 全部の局を、全席が槓・北抜きを必ず選ぶ探索用ボットにする（嶺上ツモ・カンドラの多い局で牌山の写し方を確かめる。作業 11）
+    let mut kan_heavy = false;
     // 回帰用の局（fixtures/difftest-riichienv/regression_games.txt）を足す
     let mut seeds_file: Option<PathBuf> = None;
     let mut seed: u64 = 20_261_128;
@@ -147,6 +149,7 @@ fn main() {
             "--game-cases" => game_n = Some(val().parse().unwrap()),
             "--game-seed" => only_game = Some(val().parse().unwrap()),
             "--game-player" => only_player = val(),
+            "--kan-heavy" => kan_heavy = true,
             "--game-seeds-file" => seeds_file = Some(PathBuf::from(val())),
             "--seed" => seed = val().parse().unwrap(),
             "--random-seed" => random_seed = true,
@@ -378,14 +381,25 @@ tenhou_win_tile = 'drawn'",
     let mut by_player: BTreeMap<&str, Counts> = BTreeMap::new();
     for (gi, &gseed) in game_seeds.iter().enumerate() {
         // 乱数の局の奇数番は探索用ボットを混ぜる（回帰用の局は RuleBot）
-        let mixed = match only_game {
-            Some(_) => only_player == "mixed",
-            None => gi < game_n && gi % 2 == 1,
-        };
+        let mixed = kan_heavy
+            || match only_game {
+                Some(_) => only_player == "mixed",
+                None => gi < game_n && gi % 2 == 1,
+            };
         let player = if mixed { "mixed" } else { "rule" };
         let r2 = rules.clone();
         let make = move || -> Box<dyn mj_bots::Player> {
-            if mixed {
+            if kan_heavy {
+                Box::new(mj_bots::explore::MixedBots::all_explore(
+                    &r2,
+                    mj_bots::explore::ExploreConfig {
+                        seed: gseed,
+                        kan: 100,
+                        kita: 100,
+                        ..Default::default()
+                    },
+                ))
+            } else if mixed {
                 Box::new(mj_bots::explore::MixedBots::new(&r2, gseed))
             } else {
                 Box::new(mj_bots::RuleBot::new(&r2))

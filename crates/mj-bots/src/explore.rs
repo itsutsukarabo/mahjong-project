@@ -132,6 +132,16 @@ impl MixedBots {
         }
     }
 
+    /// 全席を探索用ボットにする（設定を指定。差分テストで槓・北抜きの多い局を意図して作るとき）
+    pub fn all_explore(rules: &Rules, cfg: ExploreConfig) -> Self {
+        let n = usize::from(rules.table.num_players);
+        Self {
+            normal: RuleBot::new(rules),
+            explorer: ExplorerBot::new(rules, cfg),
+            explore_seats: vec![true; n],
+        }
+    }
+
     pub fn choose(&self, k: &Kyoku, d: &Decision) -> Action {
         if self.explore_seats[usize::from(d.seat)] {
             self.explorer.choose(k, d)
