@@ -1079,8 +1079,11 @@ impl Kyoku {
             if can_ron {
                 opts.push(Action::Ron);
             }
-            // 鳴き（打牌だけ。立直中・河底（ルールで許さない場合）は不可）
+            // 鳴き（打牌だけ。立直中・河底（ルールで許さない場合）・四槓散了になる打牌（`draws.suukaikan_ron_only`。D-095）は不可）
+            let suukaikan_discard =
+                self.suukaikan_pending && rules.draws.suukaikan && rules.draws.suukaikan_ron_only;
             if kind == RespondKind::Discard
+                && !suukaikan_discard
                 && p.riichi.is_none()
                 && (!houtei || rules.calls.haitei_call)
                 && (self.live() > 0 || rules.calls.haitei_call)

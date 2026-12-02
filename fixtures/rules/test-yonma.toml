@@ -96,6 +96,7 @@ ankan_north = true
 [draws]
 kyushu_kyuhai = true
 suukaikan = true
+suukaikan_ron_only = true
 all_riichi = true
 same_wind_discards = true
 all_ron = true

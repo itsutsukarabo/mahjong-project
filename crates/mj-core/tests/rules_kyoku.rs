@@ -663,6 +663,37 @@ fn suukaikan_true_and_false() {
 }
 
 #[test]
+fn suukaikan_ron_only_true_and_false() {
+    // suukaikan_true_and_false と同じ4つの暗槓。席2 は 8s の対子を持ち、席1 の4つ目の槓の後の打牌 8s をポンできる
+    let s0 = "E E E E S S S S 1p 2p 3p 4p 5p";
+    let s1 = "W W W W P P P P 1s 2s 3s 4s 9m";
+    let run = |rules: Rules| {
+        let s2 = "1m 1m 9m 6p 9p 3s 8s 8s F F C C 2s";
+        let mut k = Scenario::new(rules, &[s0, s1, s2])
+            .draws("6p 6s")
+            .rinshan("7p 8p 7s 8s")
+            .kyoku();
+        act(&mut k, 0, "ankan:E");
+        act(&mut k, 0, "ankan:S");
+        act(&mut k, 0, "dahai:8p:tsumogiri");
+        act(&mut k, 1, "ankan:W");
+        act(&mut k, 1, "ankan:P");
+        act(&mut k, 1, "dahai:8s:tsumogiri");
+        k
+    };
+    // D-095：ロンだけを聞くので、ポンを聞かずにその打牌で流局
+    let k = run(sanma());
+    assert!(k.is_done(), "ポンを聞かない");
+    assert_eq!(ryukyoku(&k).reason, "suukaikan");
+    // false：ポンを聞くが、ポンしても流局の判定が先（局の結果は同じ）
+    let mut k = run(with("[draws]\nsuukaikan_ron_only = false"));
+    assert!(!k.is_done(), "ポンを聞く");
+    act(&mut k, 2, "pon:8s,8s");
+    assert!(k.is_done());
+    assert_eq!(ryukyoku(&k).reason, "suukaikan");
+}
+
+#[test]
 fn all_riichi_true_and_false() {
     let s1 = "1s 2s 3s 4s 5s 6s 7s 8s 9s 2p 3p 7p 7p";
     let s2 = "E E E S S S W W W 6p 8p C C";

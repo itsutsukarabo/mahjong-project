@@ -102,6 +102,7 @@ ankan_north = true                       # オーナー確認（2026-11-28）D-0
 [draws]
 kyushu_kyuhai = true                     # M4「途中流局は九種九牌・四槓散了のみ」
 suukaikan = true                         # M4（同上）
+suukaikan_ron_only = true                # オーナー確認（2026-12-03）D-095（天鳳三麻と同じ）
 all_riichi = false                       # M4（同上）
 same_wind_discards = false               # M4（同上）
 all_ron = false                          # M4「ダブロンあり」（流局にしない）

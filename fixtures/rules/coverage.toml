@@ -563,6 +563,16 @@ value = "false"
 tests = ["mj-core::suukaikan_true_and_false"]
 
 [[case]]
+key = "draws.suukaikan_ron_only"
+value = "true"
+tests = ["mj-core::suukaikan_ron_only_true_and_false"]
+
+[[case]]
+key = "draws.suukaikan_ron_only"
+value = "false"
+tests = ["mj-core::suukaikan_ron_only_true_and_false"]
+
+[[case]]
 key = "draws.all_riichi"
 value = "true"
 tests = ["mj-core::all_riichi_true_and_false"]

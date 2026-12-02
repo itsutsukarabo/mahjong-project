@@ -9,7 +9,7 @@
 - テスト対応表：`fixtures/rules/coverage.toml`。下の「値」の行ごとに、その分岐を確かめるテストを対応付ける（数値の項目は1つ以上）
 - 「打ち方」：打ち方に効く項目（RL の観測のルール設定に入れる。D-042）。全項目に必須の印（`Item::play`）で、付け忘れはコンパイルエラーになる
 
-項目数：**103**、テスト対応表の行数（項目 × 値）：**194**
+項目数：**104**、テスト対応表の行数（項目 × 値）：**196**
 
 ## A. 対局の形（`table`）
 
@@ -125,7 +125,8 @@
 | キー | 名前 | 型 | 取りうる値と意味 | 既定値 | 打ち方 | 関連項目 |
 |---|---|---|---|---|---|---|
 | `draws.kyushu_kyuhai` | 九種九牌 | 真偽値 | `true`：第1ツモで么九牌が9種以上あれば流局を宣言できる（鳴き・北抜きの前）<br>`false`：九種九牌の流局なし | `true` | 効く | `draws.abortive_renchan`<br>`kita.breaks_first_turn` |
-| `draws.suukaikan` | 四槓散了 | 真偽値 | `true`：2人以上で合わせて4回槓したら、4回目の槓の後の打牌が通った時点で流局<br>`false`：四槓散了なし（槓は合わせて4回まで） | `true` | 効く | `wall.rinshan_max` |
+| `draws.suukaikan` | 四槓散了 | 真偽値 | `true`：2人以上で合わせて4回槓したら、4回目の槓の後の打牌が通った時点で流局<br>`false`：四槓散了なし（槓は合わせて4回まで） | `true` | 効く | `wall.rinshan_max`<br>`draws.suukaikan_ron_only` |
+| `draws.suukaikan_ron_only` | 四槓散了になる打牌への鳴き<br>`draws.suukaikan` が true のときだけ効く。どちらの値でも局の結果は同じで、出す選択肢だけが違うので、打ち方には効かない（観測のルール設定に入れない） | 真偽値 | `true`：4回目の槓の後の打牌では、ロンだけを聞く（ポン・チー・大明槓は出さない）。ロンがなければその打牌で流局<br>`false`：ロンのほかに鳴きも聞く（鳴いても流局の判定が先なので何も起きない） | `true` | — | `draws.suukaikan` |
 | `draws.all_riichi` | 全員の立直（四家立直・三家立直） | 真偽値 | `true`：全員が立直したら、最後の立直が成立した時点で流局<br>`false`：流局しない | `false` | 効く | `draws.abortive_renchan` |
 | `draws.same_wind_discards` | 第1打が全員同じ風牌（四風連打） | 真偽値 | `true`：鳴き・北抜きのない第1巡で全員の第1打が同じ風牌なら流局<br>`false`：流局しない | `false` | 効く | `draws.abortive_renchan` |
 | `draws.all_ron` | 放銃者以外の全員のロン（三家和・三麻のダブロン） | 真偽値 | `true`：放銃者以外の全員がロンしたら和了にせず流局<br>`false`：流局にしない（`calls.max_ron` まで和了） | `false` | 効く | `calls.max_ron` |

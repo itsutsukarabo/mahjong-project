@@ -99,6 +99,7 @@ ankan_north = true                       # オーナー確認（2026-11-28）D-0
 [draws]
 kyushu_kyuhai = true                     # 途中流局「九種九牌…四槓散了…」
 suukaikan = true
+suukaikan_ron_only = true                # オーナー確認（2026-12-03）D-095「ロンだけを聞く」（夜間の RiichiEnv との差分テストで見つかった）
 all_riichi = false                       # オーナー（3人全員の立直では流局しない）
 same_wind_discards = false               # オーナー（第1打が3人とも同じ風牌でも流局しない）
 all_ron = false                          # オーナー（放銃者以外の2人が同時にロンなら両方和了）

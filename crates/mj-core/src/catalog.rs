@@ -862,8 +862,20 @@ pub const CATALOG: &[Item] = &[
         ),
         desc: "",
         default: "true",
-        related: &["wall.rinshan_max"],
+        related: &["wall.rinshan_max", "draws.suukaikan_ron_only"],
         play: true,
+    },
+    Item {
+        key: "draws.suukaikan_ron_only",
+        title: "四槓散了になる打牌への鳴き",
+        kind: b(
+            "4回目の槓の後の打牌では、ロンだけを聞く（ポン・チー・大明槓は出さない）。ロンがなければその打牌で流局",
+            "ロンのほかに鳴きも聞く（鳴いても流局の判定が先なので何も起きない）",
+        ),
+        desc: "`draws.suukaikan` が true のときだけ効く。どちらの値でも局の結果は同じで、出す選択肢だけが違うので、打ち方には効かない（観測のルール設定に入れない）",
+        default: "true",
+        related: &["draws.suukaikan"],
+        play: false,
     },
     Item {
         key: "draws.all_riichi",

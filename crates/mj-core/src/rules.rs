@@ -320,6 +320,10 @@ rule_enum! {
 pub struct DrawRules {
     pub kyushu_kyuhai: bool,
     pub suukaikan: bool,
+    /// 四槓散了になる打牌（別々の人による4つ目の槓の後の打牌）では、ロンだけを聞き、ポン・チー・大明槓は出さない（D-095）。
+    /// 項目のない古い牌譜は false（鳴きを聞くが、鳴いても流局の判定が先なので何も起きない）
+    #[serde(default)]
+    pub suukaikan_ron_only: bool,
     pub all_riichi: bool,
     pub same_wind_discards: bool,
     pub all_ron: bool,

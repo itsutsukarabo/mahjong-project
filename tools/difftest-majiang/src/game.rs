@@ -376,6 +376,8 @@ pub fn judge_scenario(ours: &Value, theirs: &Value) -> GameVerdict {
     v
 }
 
+/// 局の流れ・カンドラ・局の結果だけを比べる（各席に出した選択肢は比べない）。四槓散了になる打牌で、こちらはロンだけを聞き
+/// （D-095、`draws.suukaikan_ron_only`）、majiang-core は鳴きも聞くが、流局の判定が先なので局の結果は同じになる。この違いは許す
 pub fn judge(ours: &Value, theirs: &Value) -> GameVerdict {
     // 検出の確認用（--inject-fault）：こちらの最初の和了の点数の移動を 100 点ずらす
     let mut ours = ours.clone();
