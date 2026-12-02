@@ -73,6 +73,7 @@ kan_dora = true
 kan_ura = true
 kan_dora_timing = "ankan_immediate"
 kan_dora_on_kita = true
+ippatsu_on_chankan = true
 
 [kita]
 mode = "none"

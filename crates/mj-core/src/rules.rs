@@ -256,6 +256,10 @@ pub struct DoraRules {
     pub kan_ura: bool,
     pub kan_dora_timing: KanDoraTiming,
     pub kan_dora_on_kita: bool,
+    /// 加槓への槍槓に一発が付く（加槓が一発を消すのは、加槓が通った後。D-090）。
+    /// この項目のない牌譜（2026-12-03 より前）は false として読む（そのときのエンジンは加槓の時点で一発を消していた）
+    #[serde(default)]
+    pub ippatsu_on_chankan: bool,
 }
 
 rule_enum! {

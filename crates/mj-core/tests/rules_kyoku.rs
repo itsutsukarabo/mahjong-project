@@ -513,6 +513,38 @@ fn kita_breaks_ippatsu_true_and_false() {
 }
 
 #[test]
+fn dora_ippatsu_on_chankan_true_and_false() {
+    // 席1 が席2 の 5p をポン。席0 が立直（4p6p の嵌張で 5p 待ち）、一発の巡目のうちに席1 が赤の 5p で加槓し、席0 が槍槓
+    let run = |rules: Rules| {
+        let mut k = Scenario::new(
+            rules,
+            &[
+                "1p 2p 3p 4p 6p 7s 8s 9s 2s 3s 4s E W",
+                "5p 5p 1s 1s 9s 2p 6s 7s S S W C 3p",
+                "5p 1m 9m 9m 3p 7p 8p 2s 6s 8s S F F",
+            ],
+        )
+        .draws("C P 1m 9p E 5pr")
+        .kyoku();
+        act(&mut k, 0, "dahai:C:tsumogiri");
+        act(&mut k, 1, "dahai:P:tsumogiri");
+        act(&mut k, 2, "dahai:5p");
+        act(&mut k, 1, "pon:5p,5p");
+        act(&mut k, 1, "dahai:C");
+        act(&mut k, 2, "dahai:9p:tsumogiri");
+        act(&mut k, 0, "reach:W");
+        act(&mut k, 1, "kakan:5pr");
+        act(&mut k, 0, "ron");
+        let h = last_hora(&k);
+        assert!(h.yaku.iter().any(|y| y.yaku == Yaku::Chankan), "槍槓");
+        h.yaku.iter().any(|y| y.yaku == Yaku::Ippatsu)
+    };
+    assert!(run(sanma()), "D-090：加槓への槍槓に一発が付く");
+    assert!(!run(with("[dora]\nippatsu_on_chankan = false")));
+    // 加槓が通れば一発は消える（その後の自分のツモ和了に一発は付かない）ことは、一発の既存のテストと同じ扱い
+}
+
+#[test]
 fn kita_ippatsu_on_kita_ron_true_and_false() {
     // 席1 が立直（北の単騎待ち）。一発の巡目のうちに席0 が北を抜き、席1 がロン
     let run = |rules: Rules| {

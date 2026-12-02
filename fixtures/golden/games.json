@@ -8,8 +8,8 @@
       "steps": 530,
       "hora": 7,
       "ryukyoku": 4,
-      "bytes": 133679,
-      "sha256": "a7a11395c2b05240a9a675f99f2a2a77fe5c5dd2ec05c93372381a7910c7fdb7"
+      "bytes": 133705,
+      "sha256": "59cad47f0bc0d5277598612a71c7b545e0e8e06fa86ee7c9966f2c75fa7baadf"
     },
     {
       "name": "sanma-hanchan-2",
@@ -18,8 +18,8 @@
       "steps": 448,
       "hora": 6,
       "ryukyoku": 3,
-      "bytes": 114711,
-      "sha256": "1039036bdf8dc774bcf41f8d117b2b5b086cca408a5172e8c3e4893286f1e984"
+      "bytes": 114737,
+      "sha256": "070e3879ec515f39354c43bc7644ae4c49a9bca85728f0854979bc5a78e04c3c"
     },
     {
       "name": "sanma-tonpuu-3",
@@ -28,8 +28,8 @@
       "steps": 103,
       "hora": 3,
       "ryukyoku": 0,
-      "bytes": 30432,
-      "sha256": "2ad33e13325e72b117929636e5b4a0210d7c580c9490f5ee7828e0f26d8e3f20"
+      "bytes": 30458,
+      "sha256": "77981cc5c5670946ed28633359be3624de46fd176d5461da40b942234427b39a"
     },
     {
       "name": "sanma-single-4",
@@ -38,8 +38,8 @@
       "steps": 31,
       "hora": 1,
       "ryukyoku": 0,
-      "bytes": 10418,
-      "sha256": "3525f35670b2ab0646e4d56618b296cb7e3254094c9dd907e13a0498b86fa60a"
+      "bytes": 10444,
+      "sha256": "c6c5b1b5da73c4b1db751ff26e72d7930347d9fd7e4c2d40ee7a23edebdcbd2c"
     },
     {
       "name": "yonma-hanchan-1",
@@ -48,8 +48,8 @@
       "steps": 960,
       "hora": 8,
       "ryukyoku": 5,
-      "bytes": 207425,
-      "sha256": "6a1df237264982316498ed4a1680b3dbd2d8f9e2c9a06424fc3186d03d1cfdc3"
+      "bytes": 207451,
+      "sha256": "f4d69bc4914ac0abfd17b8ffab73e1c5879e8e4e0c6f0ccf6b74e17979343dbe"
     }
   ]
 }

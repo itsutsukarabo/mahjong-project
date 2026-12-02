@@ -958,6 +958,16 @@ value = "false"
 tests = ["mj-core::furiten_on_yakuless_pass_true_and_false"]
 
 [[case]]
+key = "dora.ippatsu_on_chankan"
+value = "true"
+tests = ["mj-core::dora_ippatsu_on_chankan_true_and_false"]
+
+[[case]]
+key = "dora.ippatsu_on_chankan"
+value = "false"
+tests = ["mj-core::dora_ippatsu_on_chankan_true_and_false"]
+
+[[case]]
 key = "kita.ippatsu_on_kita_ron"
 value = "true"
 tests = ["mj-core::kita_ippatsu_on_kita_ron_true_and_false"]

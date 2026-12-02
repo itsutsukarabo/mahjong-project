@@ -1386,7 +1386,12 @@ impl Kyoku {
         self.kans[usize::from(actor)] += 1;
         self.note_kan();
         self.drawn = None;
-        self.interrupt();
+        // 一発を消すのは加槓の時点か、加槓が通った後か（`dora.ippatsu_on_chankan`。後なら槍槓に一発が付く。D-090）
+        if self.rules.dora.ippatsu_on_chankan {
+            self.uninterrupted = false;
+        } else {
+            self.interrupt();
+        }
         self.emit(Event::Kakan {
             actor,
             pai: t,
@@ -1554,6 +1559,9 @@ impl Kyoku {
                 self.draw(next, false);
             }
             RespondKind::Kakan | RespondKind::Ankan => {
+                if kind == RespondKind::Kakan && self.rules.dora.ippatsu_on_chankan {
+                    self.break_ippatsu_all();
+                }
                 self.draw(actor, true);
             }
             RespondKind::Kita => {

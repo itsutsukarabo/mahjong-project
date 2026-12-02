@@ -662,6 +662,18 @@ pub const CATALOG: &[Item] = &[
         related: &["dora.kan_dora_timing", "kita.mode"],
         play: true,
     },
+    Item {
+        key: "dora.ippatsu_on_chankan",
+        title: "加槓への槍槓の一発",
+        kind: b(
+            "立直者が一発の巡目のうちに、他家の加槓を槍槓したら一発が付く（加槓が一発を消すのは、加槓が通った後）",
+            "加槓の時点で一発が消えるので、加槓への槍槓に一発は付かない",
+        ),
+        desc: "暗槓（国士無双の槍槓）と北抜き（`kita.ippatsu_on_kita_ron`）は別の項目",
+        default: "true",
+        related: &["dora.ippatsu", "kita.ippatsu_on_kita_ron"],
+        play: true,
+    },
     // ---- D. kita
     Item {
         key: "kita.mode",
