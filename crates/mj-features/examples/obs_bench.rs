@@ -45,6 +45,8 @@ fn main() {
     let mut obs_time = Duration::ZERO;
     let mut n_obs = 0u64;
     let mut digest = 0xcbf2_9ce4_8422_2325u64;
+    // 候補ごとの特徴（cand_x、D-083・D-084・D-087）の指紋は別に出す（上の指紋は今までの観測と比べられるように変えない）
+    let mut digest_cand = 0xcbf2_9ce4_8422_2325u64;
     let fnv = |h: u64, x: u64| (h ^ x).wrapping_mul(0x0100_0000_01b3);
     for g_i in 0..games {
         let mut g = Game::new(rules.clone(), WallSource::Seed((seed << 32) + g_i));
@@ -67,6 +69,9 @@ fn main() {
                 }
                 for m in &o.mask {
                     digest = fnv(digest, u64::from(*m));
+                }
+                for x in &o.cand_x {
+                    digest_cand = fnv(digest_cand, u64::from(x.to_bits()));
                 }
                 acts.push((d.seat, bot.choose(k, d)));
             }
@@ -101,7 +106,7 @@ fn main() {
     println!("tokens per kyoku: avg={ak:.1} p99={pk} p99.9={pk999} max={mk}");
     println!("tokens per game:  avg={ag:.1} p99={pg} p99.9={pg999} max={mg}");
     println!(
-        "observe(): {n_obs} observations, {:.2} us each (1 thread), digest {digest:016x}",
+        "observe(): {n_obs} observations, {:.2} us each (1 thread), digest {digest:016x} cand_x digest {digest_cand:016x}",
         obs_time.as_secs_f64() * 1e6 / n_obs as f64
     );
     let l = obs.layout();

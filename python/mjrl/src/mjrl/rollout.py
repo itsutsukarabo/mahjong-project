@@ -23,7 +23,7 @@ from .pool import LATEST, Pool
 from .stats import Accum, DiscardStats, finished_arrays
 from .timing import GpuSampler, Timer
 
-TENSOR_KEYS = ("policy", "events", "events_len", "mask", "critic", "aux")
+TENSOR_KEYS = ("policy", "events", "events_len", "mask", "critic", "aux", "cand_x")
 
 
 @dataclass
@@ -47,6 +47,8 @@ class Rows:
 def to_device(b: dict, keys, dev: torch.device) -> dict[str, torch.Tensor]:
     out = {}
     for k in keys:
+        if k not in b:
+            continue  # 古い mj-py（cand_x のない版）でも動くように
         x = torch.from_numpy(b[k])
         if dev.type == "cuda":
             x = x.pin_memory().to(dev, non_blocking=True)
@@ -67,7 +69,8 @@ def forward(model: MjModel, t: dict[str, torch.Tensor], bf16: bool, critic: bool
     ml = min(-(-ml // LEN_BUCKET) * LEN_BUCKET, t["events"].shape[1])
     with torch.autocast(t["policy"].device.type, dtype=torch.bfloat16, enabled=bf16):
         return model(
-            t["policy"], t["events"][:, :ml], t["events_len"], t["mask"], t["critic"] if critic else None
+            t["policy"], t["events"][:, :ml], t["events_len"], t["mask"], t["critic"] if critic else None,
+            t.get("cand_x"),
         )
 
 
@@ -240,7 +243,7 @@ class Collector:
                     self.overflow_rows += int(fa["overflow"].sum())
         with timer("bookkeeping"):
             out = Rows(
-                t={k: torch.cat([p[k] for p in parts]) for k in (*TENSOR_KEYS, "action", "logp", "value")}
+                t={k: torch.cat([p[k] for p in parts]) for k in parts[0]}
                 if parts
                 else {},
                 table=TB[:n].copy(),

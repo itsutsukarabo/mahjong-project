@@ -38,6 +38,9 @@ class ModelCfg:
     # D-071：打牌の行動の logit に、その候補自身の特徴から全候補で共有する小さなネットワークで計算した項を足す
     cand_head: bool = False
     cand_hidden: int = 64
+    # D-083・D-084・D-087：候補ごとの項に、mj-features の cand_x（待ち・ダマの役と点数・良い形・守り）を足し、
+    # 立直の打牌だけに足す項・ポンの項・見送りの項を持つ（cand_head と一緒に使う）
+    cand_v2: bool = False
 
 
 @dataclass
@@ -162,6 +165,8 @@ class EvalCfg:
     # D-079：段を切り替えたときだけ、前の段の最良のモデルと対局させる（u0 の次の評価で1回）
     prev_best: str = ""
     prev_best_name: str = ""
+    # D-088：評価のたびに、候補同士の自己対戦（評価の牌山の名前空間）で行動の指標を測って behavior.jsonl に書く局の数（0 で測らない）
+    behavior_games: int = 0
 
 
 @dataclass

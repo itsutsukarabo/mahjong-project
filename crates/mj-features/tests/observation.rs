@@ -146,6 +146,20 @@ fn check(rules: Rules, games: u64, random: bool) -> (u64, u64) {
                 assert_eq!(a.policy, b.policy, "policy leaked hidden information");
                 assert_eq!(a.events, b.events, "event tokens leaked hidden information");
                 assert_eq!(a.mask, b.mask);
+                assert_eq!(
+                    a.cand_x, b.cand_x,
+                    "candidate features leaked hidden information"
+                );
+                assert_eq!(a.cand_x.len(), mj_features::obs::CAND_X);
+                assert!(a.cand_x.iter().all(|x| x.is_finite()));
+                // D-085：観測の側でイベント列から組み立てた席の情報（手・副露・見えている牌・現物など）が、エンジンの状態と同じ
+                assert_eq!(
+                    obs.seat_view(events, d.seat),
+                    k.seat_view(d.seat),
+                    "seat view differs from the engine (seat {}, event {})",
+                    d.seat,
+                    events.len() - 1
+                );
                 if a.critic != b.critic {
                     critic_changed += 1;
                 }

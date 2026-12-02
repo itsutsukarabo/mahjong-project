@@ -93,6 +93,12 @@ fn to_py<'py>(py: Python<'py>, inner: &Inner, b: Batch) -> PyResult<Bound<'py, P
             .map_err(err)?
             .into_pyarray(py),
     )?;
+    d.set_item(
+        "cand_x",
+        Array2::from_shape_vec((n, mj_features::obs::CAND_X), b.cand_x)
+            .map_err(err)?
+            .into_pyarray(py),
+    )?;
     if !b.debug_melds.is_empty() {
         d.set_item(
             "debug_hand",
@@ -280,6 +286,12 @@ impl VecEnv {
         self.inner.critic_dim()
     }
 
+    /// 打牌・ポン・見送りの候補ごとの特徴の次元（`cand_x`、D-083・D-084・D-087）
+    #[getter]
+    fn cand_x_dim(&self) -> usize {
+        mj_features::obs::CAND_X
+    }
+
     #[getter]
     fn aux_dim(&self) -> usize {
         self.inner.aux_dim()
@@ -324,6 +336,22 @@ impl VecEnv {
         let inner = &mut self.inner;
         let b = py.detach(|| inner.observe());
         to_py(py, &self.inner, b)
+    }
+
+    /// 待っている判断ポイントで RuleBot が選ぶ行動の番号（`no_riichi` なら立直を選ばない）。局の状態は変えない
+    #[pyo3(signature = (decision_id, no_riichi=false))]
+    fn bot_actions<'py>(
+        &self,
+        py: Python<'py>,
+        decision_id: PyReadonlyArray1<'py, i64>,
+        no_riichi: bool,
+    ) -> PyResult<Bound<'py, numpy::PyArray1<i64>>> {
+        let ids = decision_id.as_slice()?.to_vec();
+        let out = self
+            .inner
+            .bot_actions(&ids, no_riichi)
+            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        Ok(out.into_pyarray(py))
     }
 
     fn step<'py>(

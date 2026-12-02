@@ -1,11 +1,16 @@
-//! 局面の分析（学習の観測と計測に使う、席から見た情報だけの計算。D-083〜D-085）。
+//! 局面の分析（学習の観測と計測に使う、席から見た情報だけの計算。D-083〜D-087、D-085）。
 //!
-//! 局の状態を変えない問い合わせだけを置く。和了の判定・役・点数は `yaku::evaluate`（エンジンと同じ）で求める。
-//! 「見えない牌」は、その席から見て所在の分からない牌（4 − 自分の手牌・全員の河・副露（鳴いた牌は河で数える）・
-//! 北抜き・めくれたドラ表示牌）。他家の手牌と山の区別はしない。
+//! 計算は [`SeatView`]（席から見える情報）の上の関数として1つだけ持つ。エンジン（`Kyoku::seat_view`）と
+//! 観測（mj-features がイベント列から組み立てる）の両方がこれを呼ぶ。和了の判定・役・点数は `yaku::evaluate`（エンジンと同じ）。
+//! 「見えない牌」は、その席から見て所在の分からない牌（4 − 自分の手牌・全員の河・副露・北抜き・めくれたドラ表示牌）。
+//! 他家の手牌と山の区別はしない。
 
 use super::*;
+use crate::rules::{Manzu, Rules};
 use crate::shanten::ShantenCalc;
+
+/// 1シャンテンのとき「良い形の聴牌」とみなす待ちの残り枚数（以上。両面で 3 枚まで見えている形）
+pub const GOOD_WAIT_REMAINING: u8 = 5;
 
 /// 聴牌の形の待ちの情報（席から見た見えない牌で数える）
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -41,45 +46,76 @@ pub struct Shape {
     pub ukeire: u8,
 }
 
-impl Kyoku {
-    /// 席 `seat` から見えない牌の枚数（種類ごと）
-    pub fn unseen_counts(&self, seat: u8) -> KindCounts {
-        let mut seen = self.players[usize::from(seat)].c;
-        for p in &self.players {
-            for t in &p.discards {
-                seen[t.kind().index()] += 1;
-            }
-            for m in &p.melds {
-                // 鳴いた牌は河で数えているので、手から出した牌だけ（暗槓は4枚とも）
-                let mut skip = m.called;
-                for t in &m.tiles {
-                    if skip == Some(*t) {
-                        skip = None;
-                        continue;
-                    }
-                    seen[t.kind().index()] += 1;
-                }
-            }
-            seen[NORTH] += p.kita;
-        }
-        for t in &self.dora_indicators[..self.revealed] {
-            seen[t.kind().index()] += 1;
-        }
+/// 打牌の候補の牌の安全度（立直している他家に対して。D-087）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Safety {
+    /// 立直している他家の数
+    pub riichi: u8,
+    /// 立直者全員に現物（その人の河にある、またはその人の立直の後に他家が切って和了されなかった牌）
+    pub genbutsu_all: bool,
+    /// 立直者全員に、両面待ちでは当たらない（筋。ルールにない牌・字牌は両面にならない）
+    pub ryanmen_safe_all: bool,
+}
+
+/// 席から見える情報（自分の手・副露、見えている牌、場の情報、立直者の現物）
+#[derive(Debug, Clone, PartialEq)]
+pub struct SeatView {
+    /// 自分の手の中の牌（3n+1 か 3n+2 枚）
+    pub hand: KindCounts,
+    /// 自分の副露（暗槓を含む）
+    pub sets: Vec<OpenSet>,
+    /// 門前（暗槓だけなら門前）
+    pub closed: bool,
+    /// 見えている牌（自分の手を含む）
+    pub seen: KindCounts,
+    /// めくれたドラ表示牌
+    pub dora_indicators: Vec<TileKind>,
+    pub bakaze: TileKind,
+    pub jikaze: TileKind,
+    pub oya: bool,
+    /// 自分の赤牌の数（手と副露）
+    pub aka: u8,
+    pub kita: u8,
+    /// 立直している他家ごとの現物のマスク（牌の種類のビット。席の順）
+    pub riichi_genbutsu: Vec<u64>,
+}
+
+/// ルールで使う牌か（三麻の萬子は 1・9 だけ）
+fn kind_exists(rules: &Rules, k: usize) -> bool {
+    if k < 9 && rules.tiles.manzu != Manzu::All {
+        return k == 0 || k == 8;
+    }
+    true
+}
+
+impl SeatView {
+    pub fn unseen(&self) -> KindCounts {
         let mut out = [0u8; NUM_KINDS];
         for k in 0..NUM_KINDS {
-            out[k] = 4u8.saturating_sub(seen[k]);
+            out[k] = 4u8.saturating_sub(self.seen[k]);
         }
         out
     }
 
-    fn yakuhai_kind(&self, seat: u8, k: TileKind) -> bool {
-        k.index() >= 31 || k == self.bakaze_kind() || k == self.jikaze(seat)
+    fn melds(&self) -> u8 {
+        self.sets.len() as u8
     }
 
-    /// 13枚形の手 `hand`（副露は `sets`、門前か `closed`）が聴牌なら待ちの情報
-    fn wait_info_with(
+    fn yakuhai(&self, k: TileKind) -> bool {
+        k.index() >= 31 || k == self.bakaze || k == self.jikaze
+    }
+
+    /// 副露（暗槓を含む）に役牌の刻子・槓子がある
+    pub fn open_yakuhai(&self) -> bool {
+        self.sets
+            .iter()
+            .any(|s| s.kind != OpenKind::Chi && self.yakuhai(s.tile))
+    }
+
+    /// 13枚形の手 `hand`（副露は `sets`）が聴牌なら待ちの情報
+    fn wait_info_sets(
         &self,
-        seat: u8,
+        rules: &Rules,
         hand: &KindCounts,
         sets: &[OpenSet],
         closed: bool,
@@ -89,14 +125,11 @@ impl Kyoku {
         if waits == 0 {
             return None;
         }
-        let p = &self.players[usize::from(seat)];
-        let dora = self.dora_kinds();
-        let oya = seat == self.oya;
         let points = |w: TileKind, riichi: RiichiKind| -> i64 {
             let mut h = *hand;
             h[w.index()] += 1;
             let input = WinInput {
-                rules: &self.rules,
+                rules,
                 hand: h,
                 win_tile: w,
                 sets,
@@ -108,17 +141,17 @@ impl Kyoku {
                 rinshan: false,
                 chankan: false,
                 first_draw: false,
-                oya,
-                bakaze: self.bakaze_kind(),
-                jikaze: self.jikaze(seat),
-                dora_indicators: &dora,
+                oya: self.oya,
+                bakaze: self.bakaze,
+                jikaze: self.jikaze,
+                dora_indicators: &self.dora_indicators,
                 ura_indicators: &[],
-                aka: p.aka_total(),
-                kita: p.kita,
+                aka: self.aka,
+                kita: self.kita,
             };
             match yaku::evaluate(&input) {
                 Some(r) if r.yakuman > 0 || r.yaku_han() > 0 => {
-                    yaku::round_up_100(r.base * if oya { 6 } else { 4 })
+                    yaku::round_up_100(r.base * if self.oya { 6 } else { 4 })
                 }
                 _ => 0,
             }
@@ -145,23 +178,19 @@ impl Kyoku {
         Some(info)
     }
 
-    /// 席 `seat` の手（13枚形）が聴牌なら待ちの情報
-    pub fn wait_info(&self, seat: u8) -> Option<WaitInfo> {
-        let p = &self.players[usize::from(seat)];
-        let unseen = self.unseen_counts(seat);
-        self.wait_info_with(seat, &p.c, &p.sets(), p.closed(), &unseen)
+    /// 自分の手（13枚形）が聴牌なら待ちの情報
+    pub fn wait_info(&self, rules: &Rules) -> Option<WaitInfo> {
+        self.wait_info_sets(rules, &self.hand, &self.sets, self.closed, &self.unseen())
     }
 
-    /// 席 `seat` の手（ツモの後・鳴いた後の 3n+2 枚形）から `kind` を1枚切ったときの待ちの情報（聴牌でなければ None）
-    pub fn discard_wait_info(&self, seat: u8, kind: TileKind) -> Option<WaitInfo> {
-        let p = &self.players[usize::from(seat)];
-        if p.c[kind.index()] == 0 {
+    /// 自分の手（3n+2 枚形）から `kind` を1枚切ったときの待ちの情報（聴牌でなければ None）
+    pub fn discard_wait_info(&self, rules: &Rules, kind: TileKind) -> Option<WaitInfo> {
+        if self.hand[kind.index()] == 0 {
             return None;
         }
-        let mut h = p.c;
+        let mut h = self.hand;
         h[kind.index()] -= 1;
-        let unseen = self.unseen_counts(seat);
-        self.wait_info_with(seat, &h, &p.sets(), p.closed(), &unseen)
+        self.wait_info_sets(rules, &h, &self.sets, self.closed, &self.unseen())
     }
 
     fn shape_of(calc: &ShantenCalc, hand: &KindCounts, melds: u8, unseen: &KindCounts) -> Shape {
@@ -183,23 +212,21 @@ impl Kyoku {
         }
     }
 
-    /// 席 `seat` の手の今の形（13枚形ならそのまま、3n+2 枚形なら一番良い打牌の後）
-    pub fn current_shape(&self, calc: &ShantenCalc, seat: u8) -> Shape {
-        let p = &self.players[usize::from(seat)];
-        let melds = p.melds.len() as u8;
-        let unseen = self.unseen_counts(seat);
-        let total: u32 = p.c.iter().map(|&x| u32::from(x)).sum();
+    /// 手の今の形（13枚形ならそのまま、3n+2 枚形なら一番良い打牌の後）
+    pub fn current_shape(&self, calc: &ShantenCalc) -> Shape {
+        let unseen = self.unseen();
+        let total: u32 = self.hand.iter().map(|&x| u32::from(x)).sum();
         if total % 3 == 1 {
-            return Self::shape_of(calc, &p.c, melds, &unseen);
+            return Self::shape_of(calc, &self.hand, self.melds(), &unseen);
         }
         let mut best: Option<Shape> = None;
         for k in 0..NUM_KINDS {
-            if p.c[k] == 0 {
+            if self.hand[k] == 0 {
                 continue;
             }
-            let mut h = p.c;
+            let mut h = self.hand;
             h[k] -= 1;
-            let s = Self::shape_of(calc, &h, melds, &unseen);
+            let s = Self::shape_of(calc, &h, self.melds(), &unseen);
             if best.is_none_or(|b| {
                 (s.shanten, std::cmp::Reverse(s.ukeire)) < (b.shanten, std::cmp::Reverse(b.ukeire))
             }) {
@@ -209,25 +236,63 @@ impl Kyoku {
         best.unwrap_or_default()
     }
 
-    /// 席 `seat` が `kind` をポンした後の先読み（喰い替えになる同じ種類の打牌は除く）
-    pub fn pon_lookahead(&self, calc: &ShantenCalc, seat: u8, kind: TileKind) -> Option<PonLook> {
-        let p = &self.players[usize::from(seat)];
-        if p.c[kind.index()] < 2 {
+    /// 1シャンテンの 13枚形 `hand` で、引くと良い形の聴牌（待ちの残り `GOOD_WAIT_REMAINING` 枚以上）を取れる牌の見えない枚数。
+    /// 1シャンテンでなければ 0
+    pub fn good_shape_count(&self, calc: &ShantenCalc, hand: &KindCounts) -> u8 {
+        if calc.shanten(hand, self.melds()) != 1 {
+            return 0;
+        }
+        let unseen = self.unseen();
+        let mut out = 0u8;
+        for k in 0..NUM_KINDS {
+            if unseen[k] == 0 || hand[k] >= 4 {
+                continue;
+            }
+            let mut h = *hand;
+            h[k] += 1;
+            let mut u = unseen;
+            u[k] -= 1;
+            let mut best = None::<u8>;
+            for d in 0..NUM_KINDS {
+                if h[d] == 0 {
+                    continue;
+                }
+                let mut h2 = h;
+                h2[d] -= 1;
+                let w = agari::waits(&h2, self.closed);
+                if w == 0 {
+                    continue;
+                }
+                let rem: u8 = agari::mask_kinds(w).map(|x| u[x.index()]).sum();
+                best = Some(best.map_or(rem, |b| b.max(rem)));
+            }
+            if best.is_some_and(|b| b >= GOOD_WAIT_REMAINING) {
+                out += unseen[k];
+            }
+        }
+        out
+    }
+
+    /// `kind` をポンした後の先読み（喰い替えになる同じ種類の打牌は除く）。対子がなければ None
+    pub fn pon_lookahead(
+        &self,
+        rules: &Rules,
+        calc: &ShantenCalc,
+        kind: TileKind,
+    ) -> Option<PonLook> {
+        if self.hand[kind.index()] < 2 {
             return None;
         }
-        let mut h = p.c;
+        let mut h = self.hand;
         h[kind.index()] -= 2;
-        let melds = p.melds.len() as u8 + 1;
-        let unseen = self.unseen_counts(seat);
-        let mut sets = p.sets();
+        let melds = self.melds() + 1;
+        let unseen = self.unseen();
+        let mut sets = self.sets.clone();
         sets.push(OpenSet {
             kind: OpenKind::Pon,
             tile: kind,
         });
-        let yaku_fixed = self.yakuhai_kind(seat, kind)
-            || p.melds.iter().any(|m| {
-                m.is_open() && m.kind != MeldKind::Chi && self.yakuhai_kind(seat, m.tiles[0].kind())
-            });
+        let yaku_fixed = self.yakuhai(kind) || self.open_yakuhai();
         let mut best: Option<PonLook> = None;
         for k in 0..NUM_KINDS {
             if h[k] == 0 || k == kind.index() {
@@ -237,7 +302,7 @@ impl Kyoku {
             h2[k] -= 1;
             let s = Self::shape_of(calc, &h2, melds, &unseen);
             let wait_remaining = if s.shanten == 0 {
-                self.wait_info_with(seat, &h2, &sets, false, &unseen)
+                self.wait_info_sets(rules, &h2, &sets, false, &unseen)
                     .map_or(0, |w| w.remaining)
             } else {
                 0
@@ -262,17 +327,117 @@ impl Kyoku {
         best
     }
 
-    /// 立直している他家（`seat` 以外）の数と、その全員の現物（河にある牌の種類）のマスク
-    pub fn riichi_safe_mask(&self, seat: u8) -> (u8, u64) {
-        let mut n = 0u8;
-        let mut mask = u64::MAX;
-        for (i, p) in self.players.iter().enumerate() {
-            if i as u8 == seat || p.riichi.is_none() {
-                continue;
-            }
-            n += 1;
-            mask &= p.discard_mask;
+    /// 牌の種類 `kind` の安全度（立直者全員について。立直者がいなければ riichi = 0 で他は false）
+    pub fn safety(&self, rules: &Rules, kind: TileKind) -> Safety {
+        let n = self.riichi_genbutsu.len() as u8;
+        if n == 0 {
+            return Safety::default();
         }
+        let k = kind.index();
+        let bit = |x: usize| 1u64 << x;
+        let genbutsu_all = self.riichi_genbutsu.iter().all(|m| m & bit(k) != 0);
+        let ryanmen_safe_all = self.riichi_genbutsu.iter().all(|m| {
+            if k >= 27 {
+                return true;
+            }
+            let (base, num) = (k / 9 * 9, k % 9);
+            // 下の両面（num-2・num-1 の塔子で num-3・num 待ち）。塔子の牌と num-3 がルールにあるときだけ
+            let below = num >= 3
+                && kind_exists(rules, base + num - 2)
+                && kind_exists(rules, base + num - 1)
+                && kind_exists(rules, base + num - 3);
+            // 上の両面（num+1・num+2 の塔子で num・num+3 待ち）
+            let above = num + 3 <= 8
+                && kind_exists(rules, base + num + 1)
+                && kind_exists(rules, base + num + 2)
+                && kind_exists(rules, base + num + 3);
+            (!below || m & bit(base + num - 3) != 0) && (!above || m & bit(base + num + 3) != 0)
+        });
+        Safety {
+            riichi: n,
+            genbutsu_all,
+            ryanmen_safe_all,
+        }
+    }
+}
+
+impl Kyoku {
+    /// エンジンの状態から作った、席 `seat` から見える情報（観測の側の組み立てと突き合わせるテストにも使う）
+    pub fn seat_view(&self, seat: u8) -> SeatView {
+        let p = &self.players[usize::from(seat)];
+        let mut seen = p.c;
+        for q in &self.players {
+            for t in &q.discards {
+                seen[t.kind().index()] += 1;
+            }
+            for m in &q.melds {
+                // 鳴いた牌は河で数えているので、手から出した牌だけ（暗槓は4枚とも）
+                let mut skip = m.called;
+                for t in &m.tiles {
+                    if skip == Some(*t) {
+                        skip = None;
+                        continue;
+                    }
+                    seen[t.kind().index()] += 1;
+                }
+            }
+            seen[NORTH] += q.kita;
+        }
+        for t in &self.dora_indicators[..self.revealed] {
+            seen[t.kind().index()] += 1;
+        }
+        let riichi_genbutsu = self
+            .players
+            .iter()
+            .enumerate()
+            .filter(|(i, q)| *i as u8 != seat && q.riichi.is_some())
+            .map(|(_, q)| q.discard_mask | q.riichi_passed)
+            .collect();
+        SeatView {
+            hand: p.c,
+            sets: p.sets(),
+            closed: p.closed(),
+            seen,
+            dora_indicators: self.dora_kinds(),
+            bakaze: self.bakaze_kind(),
+            jikaze: self.jikaze(seat),
+            oya: seat == self.oya,
+            aka: p.aka_total(),
+            kita: p.kita,
+            riichi_genbutsu,
+        }
+    }
+
+    /// 席 `seat` から見えない牌の枚数（種類ごと）
+    pub fn unseen_counts(&self, seat: u8) -> KindCounts {
+        self.seat_view(seat).unseen()
+    }
+
+    /// 席 `seat` の手（13枚形）が聴牌なら待ちの情報
+    pub fn wait_info(&self, seat: u8) -> Option<WaitInfo> {
+        self.seat_view(seat).wait_info(&self.rules)
+    }
+
+    /// 席 `seat` の手（3n+2 枚形）から `kind` を1枚切ったときの待ちの情報
+    pub fn discard_wait_info(&self, seat: u8, kind: TileKind) -> Option<WaitInfo> {
+        self.seat_view(seat).discard_wait_info(&self.rules, kind)
+    }
+
+    /// 席 `seat` の手の今の形
+    pub fn current_shape(&self, calc: &ShantenCalc, seat: u8) -> Shape {
+        self.seat_view(seat).current_shape(calc)
+    }
+
+    /// 席 `seat` が `kind` をポンした後の先読み
+    pub fn pon_lookahead(&self, calc: &ShantenCalc, seat: u8, kind: TileKind) -> Option<PonLook> {
+        self.seat_view(seat).pon_lookahead(&self.rules, calc, kind)
+    }
+
+    /// 立直している他家（`seat` 以外）の数と、その全員の現物のマスク
+    pub fn riichi_safe_mask(&self, seat: u8) -> (u8, u64) {
+        let v = self.seat_view(seat);
+        let n = v.riichi_genbutsu.len() as u8;
+        let mask = v.riichi_genbutsu.iter().fold(u64::MAX, |a, m| a & m);
         (n, if n == 0 { 0 } else { mask })
     }
 
@@ -335,6 +500,23 @@ mod tests {
     }
 
     #[test]
+    fn wait_counts_only_seen_tiles() {
+        // 中の単騎。中の残り3枚は王牌（ドラ表示牌の列）にあるが、めくれているのは1枚目だけ：見えているのは自分の1枚と表示牌の1枚
+        let k1 = Scenario::new(
+            presets::tenhou_sanma(),
+            &[
+                "1m 1m 1m 9m 9m 9m E E E S S S W",
+                "2p 3p 4p 5p 6p 7p 3s 4s 5s P P P C",
+                "1p 1p 9p 9p 1s 9s 9s 2s 2s 2s F F F",
+            ],
+        )
+        .dora("C C C")
+        .kyoku();
+        let w = k1.wait_info(1).unwrap();
+        assert_eq!((w.kinds, w.remaining), (1, 2));
+    }
+
+    #[test]
     fn pon_lookahead_yaku() {
         let k1 = kyoku("P P 5p 5p 2s 3s 6s 7s 1p 2p 4p E W", "8s");
         let calc = ShantenCalc::new(presets::tenhou_sanma().tiles.manzu);
@@ -342,11 +524,132 @@ mod tests {
         let p = k1.pon_lookahead(&calc, 1, k("P")).unwrap();
         assert!(p.yaku_fixed);
         assert!(p.shanten <= now.shanten);
+        // 5p のポンは役が確定しない（タンヤオは確定ではない）
         let q = k1.pon_lookahead(&calc, 1, k("5p")).unwrap();
         assert!(!q.yaku_fixed);
         // 対子がなければポンの先読みはない
         assert!(k1.pon_lookahead(&calc, 1, k("6s")).is_none());
         // 立直者はいない
         assert_eq!(k1.riichi_safe_mask(1), (0, 0));
+    }
+
+    #[test]
+    fn good_shape_count_counts_tenpai_draws_with_wide_waits() {
+        // 2p3p 6p7p 345s 55s 888s 9p（13枚、1シャンテン）
+        let k1 = kyoku("2p 3p 6p 7p 3s 4s 5s 5s 5s 8s 8s 8s 9p", "E");
+        let calc = ShantenCalc::new(presets::tenhou_sanma().tiles.manzu);
+        let v = k1.seat_view(1);
+        assert_eq!(calc.shanten(&v.hand, 0), 1);
+        // 1p・4p・5p・8p を引けば、9p を切ってもう一方の両面（残り 8 枚）の聴牌
+        let g = v.good_shape_count(&calc, &v.hand);
+        assert!(g >= 16, "{g}");
+        // 13 枚形が聴牌なら 0（1シャンテンだけを数える）
+        let t = kyoku("2p 3p 4p 6p 7p 8p 3s 4s 5s 7s 8s 9p 9p", "E").seat_view(1);
+        assert_eq!(t.good_shape_count(&calc, &t.hand), 0);
+    }
+
+    /// 台本どおりに進める（台本にない判断は見送り・ツモ切り）
+    fn play(k: &mut super::Kyoku, script: &[(u8, &str)]) {
+        let mut it = script.iter().peekable();
+        while it.peek().is_some() {
+            let ds = k.decisions().to_vec();
+            let mut acts = Vec::new();
+            for d in &ds {
+                let a = match it.peek() {
+                    Some((s, a)) if *s == d.seat => {
+                        let a: crate::action::Action = a.parse().unwrap();
+                        let a = if d.choices.contains(&a) {
+                            a
+                        } else {
+                            // 手出しとツモ切りの違いは問わない
+                            *d.choices
+                                .iter()
+                                .find(|c| {
+                                    c.to_string()
+                                        .split(':')
+                                        .take(2)
+                                        .eq(a.to_string().split(':').take(2))
+                                })
+                                .unwrap_or_else(|| panic!("{a} not in {:?}", d.choices))
+                        };
+                        it.next();
+                        a
+                    }
+                    _ => crate::scenario::default_action(&d.choices),
+                };
+                acts.push((d.seat, a));
+            }
+            k.step(&acts).unwrap();
+        }
+    }
+
+    fn riichi_kyoku(seat1: &str, script: &[(u8, &str)]) -> super::Kyoku {
+        let mut k1 = Scenario::new(
+            presets::tenhou_sanma(),
+            &[
+                "2p 3p 4p 6p 7p 8p 3s 4s 5s 7s 8s 9p 9p",
+                seat1,
+                "1m 9m 1p 5p 3s 4s 6s 8s S W F P P",
+            ],
+        )
+        .draws("E 1s C")
+        .dora("N")
+        .kyoku();
+        play(&mut k1, script);
+        k1
+    }
+
+    #[test]
+    fn safety_genbutsu_passed_and_suji() {
+        // 席0 が E で立直、席1 が立直の後に 1s を切って通った。席2 から見て：
+        let k1 = riichi_kyoku(
+            "1p 2p 3p 4p 5p 6p 7s 8s 9s 9p 9p 2s 2s",
+            &[(0, "reach:E"), (1, "dahai:1s")],
+        );
+        let v = k1.seat_view(2);
+        let r = presets::tenhou_sanma();
+        let s = |t: &str| v.safety(&r, k(t));
+        assert_eq!(s("E").riichi, 1);
+        assert!(s("E").genbutsu_all, "立直者の河にある");
+        assert!(s("1s").genbutsu_all, "立直の後に他家が切って通った");
+        assert!(!s("4s").genbutsu_all);
+        // 4s：下の両面（2s3s）は 1s が現物なので当たらないが、上の両面（5s6s）は 7s が現物でないので当たりうる
+        assert!(!s("4s").ryanmen_safe_all);
+        // 2s：下の両面はない（1s2s… の 1s 待ちは辺張）、上の両面（3s4s）は 5s が現物でないので当たりうる
+        assert!(!s("2s").ryanmen_safe_all);
+        // 三麻の萬子（1m・9m だけ）は両面にならない。字牌も
+        assert!(s("9m").ryanmen_safe_all && !s("9m").genbutsu_all);
+        assert!(s("W").ryanmen_safe_all);
+        // 立直していない席に対しては安全度の情報はない
+        assert_eq!(k1.seat_view(0).safety(&r, k("1s")).riichi, 0);
+    }
+
+    #[test]
+    fn safety_two_riichi_players() {
+        // 席0 が E で立直、席1 も 1s で立直。E は席1 の立直の前に切られたので席1 には現物でない。1s は両方に現物
+        let k1 = riichi_kyoku(
+            "1p 2p 3p 4p 5p 6p 7s 8s 9s 9p 9p 2s 2s",
+            &[(0, "reach:E"), (1, "reach:1s")],
+        );
+        let v = k1.seat_view(2);
+        let r = presets::tenhou_sanma();
+        assert_eq!(v.riichi_genbutsu.len(), 2);
+        assert_eq!(v.safety(&r, k("E")).riichi, 2);
+        assert!(!v.safety(&r, k("E")).genbutsu_all);
+        assert!(v.safety(&r, k("1s")).genbutsu_all);
+        // 4s：両方に 1s は現物だが 7s はどちらにも現物でない
+        assert!(!v.safety(&r, k("4s")).ryanmen_safe_all);
+    }
+
+    #[test]
+    fn empty_wait_when_all_copies_are_seen() {
+        // 中の単騎で、中の残り3枚が見えている（河・表示牌など）：待ちの残り 0（空聴）。ダマの残りも 0
+        let mut v = kyoku("2p 3p 4p 5p 6p 7p 3s 4s 5s P P P C", "E").seat_view(1);
+        let r = presets::tenhou_sanma();
+        assert_eq!(v.wait_info(&r).unwrap().remaining, 1 + 2);
+        v.seen[k("C").index()] = 4;
+        let w = v.wait_info(&r).unwrap();
+        assert_eq!((w.kinds, w.remaining, w.dama_remaining), (1, 0, 0));
+        assert_eq!((w.dama_points, w.riichi_points), (0.0, 0.0));
     }
 }

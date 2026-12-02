@@ -117,6 +117,8 @@ pub struct Batch {
     pub critic: Vec<f32>,
     /// 行 × aux の次元（補助タスクのラベル）
     pub aux: Vec<f32>,
+    /// 行 × `CAND_X`（打牌・ポン・見送りの候補ごとの特徴、D-083・D-084・D-087）
+    pub cand_x: Vec<f32>,
     /// `debug_obs` のときだけ：行 × 34 のエンジンの手の中の牌（`Kyoku::concealed_counts`）
     pub debug_hand: Vec<u8>,
     /// `debug_obs` のときだけ：副露・暗槓の数（`Kyoku::melds` の長さ）
@@ -264,6 +266,7 @@ struct Row {
     mask: Vec<bool>,
     critic: Vec<f32>,
     aux: Vec<f32>,
+    cand_x: Vec<f32>,
     debug: Option<DebugRow>,
 }
 
@@ -465,6 +468,40 @@ impl VecEnv {
     }
 
     /// 行動を与えて進め、次の判断ポイントの観測を返す。`decision_ids` と `actions` は同じ長さ
+    /// 待っている判断ポイントで RuleBot が選ぶ行動（番号）。`no_riichi` なら立直の行動を選択肢から外して選ぶ
+    /// （作業 7b の D2-bot：ダマを貫く。局の状態は変えない）
+    pub fn bot_actions(&self, decision_ids: &[i64], no_riichi: bool) -> Result<Vec<i64>, EnvError> {
+        let mut out = Vec::with_capacity(decision_ids.len());
+        for &d in decision_ids {
+            let (t, p) = self
+                .tables
+                .iter()
+                .find_map(|t| {
+                    t.pending
+                        .iter()
+                        .find(|p| p.decision_id == d)
+                        .map(|p| (t, p))
+                })
+                .ok_or(EnvError::UnknownDecision(d))?;
+            let choices: Vec<Action> = p
+                .choices
+                .iter()
+                .filter(|a| !(no_riichi && matches!(a, Action::Reach { .. })))
+                .copied()
+                .collect();
+            let dec = mj_core::kyoku::Decision {
+                seat: p.seat,
+                choices,
+            };
+            let k = t.game.current_kyoku();
+            let a = with_worker(&self.cfg.rules, &self.rules_key, |_, bot| {
+                bot.choose(k, &dec)
+            });
+            out.push(i64::from(action_to_id(&a).expect("bot action has an id").0));
+        }
+        Ok(out)
+    }
+
     pub fn step(&mut self, decision_ids: &[i64], actions: &[i64]) -> Result<Batch, EnvError> {
         let t0 = std::time::Instant::now();
         // ID で突き合わせる：どの卓のどの判断ポイントか
@@ -651,6 +688,7 @@ impl VecEnv {
             b.policy.extend(&r.policy);
             b.critic.extend(&r.critic);
             b.aux.extend(&r.aux);
+            b.cand_x.extend(&r.cand_x);
             if let Some((h, m, c, cs, an)) = &r.debug {
                 b.debug_hand.extend(h);
                 b.debug_melds.push(*m);
@@ -815,6 +853,7 @@ fn rows_of(cfg: &EnvConfig, key: &str, t: &Table) -> Vec<Row> {
                     mask: o.mask,
                     critic: o.critic,
                     aux: o.aux,
+                    cand_x: o.cand_x,
                     debug,
                 }
             })

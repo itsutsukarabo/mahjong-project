@@ -38,6 +38,9 @@ class Acts:
         from .stats import TILE_NAMES
 
         idx = {n: i for i, n in enumerate(TILE_NAMES)}
+        # 立直の打牌の行動 → 同じ牌・同じツモ切りの区別の打牌の行動（作業 7b の D1・D2）
+        ids = {n: i for i, n in enumerate(names)}
+        self.dahai_of_reach = {a: ids["dahai:" + n.split(":", 1)[1]] for a, n in enumerate(names) if n.startswith("reach:")}
         self.tile_kind = np.full(len(names), -1)
         for a, n in enumerate(names):
             p = n.split(":")
@@ -55,7 +58,7 @@ def wait_bucket(r: float) -> str:
     return "9+"
 
 
-def run(model, cfg, games: int, seed: int, bots: tuple[int, ...], acts: Acts, layout) -> dict:
+def run(model, cfg, games: int, seed: int, bots: tuple[int, ...], acts: Acts, layout, dev: torch.device | None = None) -> dict:
     e = cfg.env
     sched = [(i, mj_py.game_seed(seed, i), [s in bots for s in range(3)]) for i in range(games)]
     env = mj_py.VecEnv(rules=e.rules, num_tables=min(256, games), seed=seed, threads=0, reward=e.reward, max_events=e.max_events,
@@ -63,6 +66,7 @@ def run(model, cfg, games: int, seed: int, bots: tuple[int, ...], acts: Acts, la
     off = {n: o for n, o, _ in layout}
     dc, to = off["discard_candidates"], off["table"]
     gen = torch.Generator().manual_seed(seed)
+    dama_kyokus = 0
     R = defaultdict(lambda: [0, 0.0, 0])  # 立直の判断：(分け方) → [判断の数, 立直の確率の和, 抽選で立直した数]
     first_ready: dict[tuple[int, int], tuple] = {}  # (対局, 席) → 最初の立直できる判断の分け方
     empty_riichi = [0, 0]  # [抽選で立直した数, そのうち待ちの残り 0]
@@ -76,9 +80,9 @@ def run(model, cfg, games: int, seed: int, bots: tuple[int, ...], acts: Acts, la
     fins += b["finished"]
     while not env.is_done:
         n = len(b["decision_id"])
-        t = to_device(b, TENSOR_KEYS, torch.device("cpu"))
+        t = to_device(b, TENSOR_KEYS, dev or torch.device("cpu"))
         with torch.no_grad():
-            pr = torch.softmax(forward(model, t, False, critic=False).logits.float(), -1).numpy()
+            pr = torch.softmax(forward(model, t, cfg.ppo.bf16 and (dev is not None and dev.type == "cuda"), critic=False).logits.float(), -1).cpu().numpy()
         a = torch.multinomial(torch.from_numpy(pr), 1, generator=gen).squeeze(1).numpy()
         an = b["debug_analysis"]
         mask = b["mask"]
@@ -170,6 +174,7 @@ def run(model, cfg, games: int, seed: int, bots: tuple[int, ...], acts: Acts, la
             if key in first_ready and not f["bots"][s]:
                 c = first_ready[key]
                 rk = "riichi" if st["riichi"][s] > 0 else "dama"
+                dama_kyokus += int(rk == "dama")
                 for kk in (("wait", c[0]), ("dama", c[1]), ("dama_points", c[2]), ("turn", c[3]), ("all", "all")):
                     o = O[(rk, *kk)]
                     o["n"] += 1
@@ -209,8 +214,38 @@ def run(model, cfg, games: int, seed: int, bots: tuple[int, ...], acts: Acts, la
         "defense": {"n": D[0], "p_not_genbutsu": D[1] / max(D[0], 1)},
         "deal_in_to_riichi": {k: {"seat_kyokus_with_opp_riichi": v[0], "deal_in_to_riichi": v[1], "rate": v[1] / max(v[0], 1)} for k, v in rin.items()},
         "games": len(fins),
+        "dama_kyokus": dama_kyokus,
     }
     return out
+
+
+def behavior_row(m: dict) -> dict:
+    """D-088：評価のたびに記録する行動の指標（behavior.jsonl の1行の中身。measure.run の結果から）"""
+    rd = m["riichi_decisions"]
+    pick = lambda k, f: (rd.get(k) or {}).get(f)  # noqa: E731
+    pon = m["pon"]
+    oy = m["open_yakuless_end"]
+    return {
+        "riichi": {
+            "p_riichi": pick("all|all", "p_riichi"),
+            "decisions": pick("all|all", "n"),
+            "by_wait": {w: pick(f"wait|{w}", "p_riichi") for w in ("0-2", "3-4", "5-8", "9+")},
+            "by_dama_yaku": {"yes": pick("dama|dama_yaku", "p_riichi"), "no": pick("dama|no_dama_yaku", "p_riichi")},
+            "dama_kyokus": m["dama_kyokus"],
+        },
+        "tenpai_max_wait": m["tenpai_choice"]["multi_tenpai"]["p_max_wait"],
+        "tenpai_max_wait_given_tenpai": m["tenpai_choice"]["multi_tenpai"]["p_max_wait_given_tenpai"],
+        "pon": {
+            "p_pon_yaku_fixed": (pon.get("all|yaku_fixed") or {}).get("p_pon"),
+            "p_pon_no_yaku_fixed": (pon.get("all|no_yaku_fixed") or {}).get("p_pon"),
+            "after_pon_best_discard": m["after_pon_best_discard"]["p_best"],
+            "yakuless_end_other": (oy.get("other") or {}).get("rate"),
+        },
+        "defense": {
+            "p_not_genbutsu": m["defense"]["p_not_genbutsu"],
+            "deal_in_to_riichi": m["deal_in_to_riichi"]["ai"]["rate"],
+        },
+    }
 
 
 def main() -> None:

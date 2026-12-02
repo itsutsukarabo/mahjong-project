@@ -7,6 +7,9 @@
 - D-071（`cand_head`）：打牌（手出し・ツモ切り・立直の打牌）の行動の logit に、その候補の牌自身の特徴
   （候補か・切った後のシャンテン数・受け入れ枚数・最善の候補とのシャンテン数の差・手の中の同じ種類の枚数・ツモった牌か）から、
   37 種の牌で共有する小さな MLP で計算した項を足す。最後の層は 0 で始めるので、入れた直後の方策は入れないときと同じ
+- D-083・D-084・D-087（`cand_v2`）：候補ごとの特徴に mj-features の `cand_x`（牌ごと 11：聴牌・待ちの種類と残り・ダマの役と点数・
+  立直の点数・良い形・立直者の数・現物・筋・見えている枚数）を足す。立直の打牌の行動にだけ足す項（`riichi_head`）、ポンの行動の項
+  （`pon_head`、ポンの先読み 5）、見送りの項（`pass_head`、今の手のまま 5。ポンできる判断のときだけ）を持つ。最後の層はすべて 0 で始める
 """
 
 from __future__ import annotations
@@ -41,6 +44,8 @@ class Dims:
     # 方策の入力の区画の始まり（mj-py の policy_layout。D-071 の cand_head で使う。-1 は不明）
     cand_offset: int = -1
     hand_offset: int = -1
+    # mj-features の cand_x の次元（D-083・D-084・D-087。0 は使わない）
+    cand_x: int = 0
 
 
 @dataclass
@@ -88,9 +93,25 @@ class MjModel(nn.Module):
             slot, kind = cand_tables()
             self.register_buffer("cand_slot", torch.from_numpy(slot), persistent=False)
             self.register_buffer("slot_kind", torch.from_numpy(kind), persistent=False)
+        self.cand_v2 = bool(cfg.cand_v2)
+        if self.cand_v2:
+            if self.cand_head is None or dims.cand_x != CAND_X:
+                raise ValueError(f"cand_v2 needs cand_head and Dims.cand_x == {CAND_X} (got {dims.cand_x})")
+            # 候補ごとの項の入力を 6 + 11 にする（cand_head を作り直す）
+            self.cand_head = mlp(CAND_FEATURES + CAND_PER_TILE, cfg.cand_hidden, 1)
+            self.riichi_head = mlp(CAND_FEATURES + CAND_PER_TILE, cfg.cand_hidden, 1)
+            self.pon_head = mlp(CAND_CALL, cfg.cand_hidden // 2, 1)
+            self.pass_head = mlp(CAND_CALL, cfg.cand_hidden // 2, 1)
+            for h in (self.cand_head, self.riichi_head, self.pon_head, self.pass_head):
+                nn.init.zeros_(h[-1].weight)
+                nn.init.zeros_(h[-1].bias)
+            reach, pon, pas = call_tables()
+            self.register_buffer("is_reach", torch.from_numpy(reach), persistent=False)
+            self.register_buffer("is_pon", torch.from_numpy(pon), persistent=False)
+            self.register_buffer("is_pass", torch.from_numpy(pas), persistent=False)
 
-    def cand_logits(self, policy: torch.Tensor) -> torch.Tensor:
-        """D-071：打牌の候補ごとの項（B, 325）。打牌でない行動は 0"""
+    def cand_logits(self, policy: torch.Tensor, cand_x: torch.Tensor | None = None) -> torch.Tensor:
+        """D-071：打牌の候補ごとの項（B, 325）。打牌でない行動は 0。cand_v2 なら D-083・D-084・D-087 の項も足す"""
         c0, h0 = self.dims.cand_offset, self.dims.hand_offset
         p = policy.float()
         cand = p[:, c0 : c0 + 37]
@@ -102,9 +123,28 @@ class MjModel(nn.Module):
         count = p[:, h0 : h0 + NUM_KINDS][:, self.slot_kind]
         drawn = p[:, h0 + NUM_KINDS + 3 : h0 + NUM_KINDS + 3 + 37]
         x = torch.stack([cand, sh, uk, gap, count, drawn], dim=-1)  # (B, 37, 6)
-        g = self.cand_head(x).squeeze(-1).float()  # (B, 37)
         s = self.cand_slot
-        return torch.where(s >= 0, g[:, s.clamp(min=0)], torch.zeros((), device=g.device))
+        zero = torch.zeros((), device=x.device)
+        if not self.cand_v2:
+            g = self.cand_head(x).squeeze(-1).float()  # (B, 37)
+            return torch.where(s >= 0, g[:, s.clamp(min=0)], zero)
+        if cand_x is None:
+            raise ValueError("cand_v2 needs cand_x")
+        cx = cand_x.float()
+        b = cx.shape[0]
+        per = cx[:, : 37 * CAND_PER_TILE].view(b, 37, CAND_PER_TILE)
+        x = torch.cat([x, per], dim=-1)  # (B, 37, 17)
+        g = self.cand_head(x).squeeze(-1).float()
+        r = self.riichi_head(x).squeeze(-1).float()
+        out = torch.where(s >= 0, g[:, s.clamp(min=0)], zero)
+        out = out + torch.where(self.is_reach & (s >= 0), r[:, s.clamp(min=0)], zero)
+        o = 37 * CAND_PER_TILE
+        pon_x = cx[:, o : o + CAND_CALL]
+        pass_x = cx[:, o + CAND_CALL : o + 2 * CAND_CALL]
+        pon_t = self.pon_head(pon_x).float() * pon_x[:, :1]  # (B, 1)。ポンできる判断だけ
+        pass_t = self.pass_head(pass_x).float() * pass_x[:, :1]
+        out = out + torch.where(self.is_pon, pon_t, zero) + torch.where(self.is_pass, pass_t, zero)
+        return out
 
     def trunk_parameters(self) -> list[nn.Parameter]:
         """共有の幹（埋め込み・状態トークン・Transformer・最後の LayerNorm）。頭（方策・価値・補助タスク）は含まない（D-061）"""
@@ -132,11 +172,12 @@ class MjModel(nn.Module):
         events_len: torch.Tensor,
         mask: torch.Tensor,
         critic: torch.Tensor | None,
+        cand_x: torch.Tensor | None = None,
     ) -> Output:
         h = self.trunk(policy, events, events_len).float()
         logits = self.policy_head(h).float()
         if self.cand_head is not None:
-            logits = logits + self.cand_logits(policy)
+            logits = logits + self.cand_logits(policy, cand_x)
         logits = logits.masked_fill(~mask, -1e9)
         b = h.shape[0]
         if critic is None:
@@ -154,6 +195,20 @@ class MjModel(nn.Module):
 
 
 CAND_FEATURES = 6
+# mj-features の cand_x（obs::CAND_PER_TILE・CAND_CALL・CAND_X と同じ値。mj_py の cand_x_dim で確かめる）
+CAND_PER_TILE = 11
+CAND_CALL = 5
+CAND_X = 37 * CAND_PER_TILE + 2 * CAND_CALL
+
+
+def call_tables():
+    """行動の番号 → 立直の打牌か・ポンか・見送り（pass）か"""
+    import mj_py
+    import numpy as np
+
+    kinds = np.array([n.split(":")[0] for n in mj_py.action_names()])
+    names = np.array(mj_py.action_names())
+    return kinds == "reach", kinds == "pon", names == "pass"
 
 
 def cand_tables():
@@ -180,7 +235,7 @@ def dims_of(env) -> Dims:
     off = {n: o for n, o, _ in env.policy_layout}
     return Dims(
         policy=env.policy_dim, critic=env.critic_dim, max_events=env.max_events,
-        cand_offset=off["discard_candidates"], hand_offset=off["hand"],
+        cand_offset=off["discard_candidates"], hand_offset=off["hand"], cand_x=env.cand_x_dim,
     )
 
 

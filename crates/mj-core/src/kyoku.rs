@@ -19,7 +19,7 @@ use crate::yaku::{self, OpenKind, OpenSet, RiichiKind, WinInput, WinResult, Yaku
 use std::sync::Arc;
 
 mod analysis;
-pub use analysis::{PonLook, Shape, WaitInfo};
+pub use analysis::{GOOD_WAIT_REMAINING, PonLook, Safety, SeatView, Shape, WaitInfo};
 
 const NORTH: usize = 30;
 
@@ -172,6 +172,8 @@ struct Player {
     ippatsu: bool,
     furiten_temp: bool,
     furiten_riichi: bool,
+    /// 立直の後に他家が切った牌の種類（この人が和了しなかった牌。現物の計算に使う。D-087）
+    riichi_passed: u64,
     /// 門前の牌が 3n+1 枚のときの待ち
     waits: u64,
     first_discard_done: bool,
@@ -194,6 +196,7 @@ impl Player {
             ippatsu: false,
             furiten_temp: false,
             furiten_riichi: false,
+            riichi_passed: 0,
             waits: 0,
             first_discard_done: false,
             pao: Vec::new(),
@@ -1277,6 +1280,13 @@ impl Kyoku {
             p.furiten_temp = false;
             p.first_discard_done = true;
             p.update_waits();
+        }
+        // 立直している他家には、この牌は現物になる（ロンしなければ。現物の計算、D-087）
+        let bit = 1u64 << tile.kind().index();
+        for (i, q) in self.players.iter_mut().enumerate() {
+            if i != usize::from(actor) && q.riichi.is_some() {
+                q.riichi_passed |= bit;
+            }
         }
         self.drawn = None;
         if self.uninterrupted && self.discard_total < usize::from(self.n) {

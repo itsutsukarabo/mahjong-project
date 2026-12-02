@@ -1,0 +1,74 @@
+# ①-a のやり直し（D-086）：s1a2 に、ポンの先読み（D-083）・打牌と立直の候補ごとの待ち・ダマの役と点数・良い形（D-084）・
+# 守り（D-087）の特徴と、立直の打牌だけ・ポン・見送りの項を足したもの（model.cand_v2）。s1a2 と同じ牌山の列・同じ乱数の種
+name = "s1a3"
+purpose = """
+何を確かめる実験か：候補ごとの待ち・ダマの役・点数・守り・ポンの先読みを入れた ①-a で、s1a2 と同じ更新の回数（50・100・200・250）を比べて、
+聴牌の取り方（一番多い待ちを選ぶ確率）・立直とダマの使い分け・ポンの選び方（役が確定するか・シャンテン数が下がるか）・守りが良くなるか。
+上限 500 更新、目安（D-060）に届いたら止める（D-072）。評価のたびに行動の指標を behavior.jsonl に書く（D-088）
+"""
+stop_at_update = 500
+device = "cuda"
+seed = 1
+
+[env]
+rules = "tenhou-sanma"
+length = "single"
+tables = 512
+seed = 20261201
+reward = "tenhou-sanma-7dan+"
+
+[model]
+layers = 4
+d_model = 256
+heads = 8
+ff = 1024
+# D-071：打牌の候補ごとの項
+cand_head = true
+cand_hidden = 64
+# D-083・D-084・D-087
+cand_v2 = true
+
+[ppo]
+steps_per_update = 128
+# 4096 は VRAM に収まらない（学習の1歩で 20GB）。512 が速さ・VRAM とも良い（RL_TRAINING §1.5 の実測）
+minibatch = 512
+# D-063：エポック 3 → 2、長さの近い行でミニバッチを作る（アドバンテージの正規化は更新のデータ全体で1回）
+epochs = 2
+length_grouped = true
+adv_norm = "batch"
+# D-070：鳴きの判断のエントロピーの下限 c × max(0, 0.3 − H)
+call_ent_coef = 0.5
+call_ent_floor = 0.3
+gamma = 0.995
+lam = 0.95
+lr = 3e-4
+lr_final = 3e-5
+total_updates = 20000
+
+[reward]
+stage = "1a"
+shanten_coef = 0.1
+
+[pool]
+self_only = true
+
+[ckpt]
+every = 10
+keep = 3
+# s1a-night1 と比べる更新の回数のモデルを残す
+model_snapshots = [25, 50, 100, 150, 200, 250, 300, 400, 500]
+
+[samples]
+# 配信用：25 更新ごとに一番確率の高い行動 4 局・抽選 2 局
+every = 25
+games = 2
+games_sample = 2
+games_greedy = 4
+
+[eval]
+every = 25
+walls = 1000  # D-062
+# D-072：目安に達したら学習を止める
+stop_training_on_gate = true
+# D-088：評価のたびに行動の指標（候補同士の自己対戦 600 局）
+behavior_games = 600

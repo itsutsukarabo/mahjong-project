@@ -242,6 +242,7 @@ class Evaluator:
         self.rating_log = JsonlLog(run / "rating.jsonl")
         self.cur_log = JsonlLog(run / "curriculum.jsonl")
         self.lineage_log = JsonlLog(run / "rating_lineage.jsonl")
+        self.behavior_log = JsonlLog(run / "behavior.jsonl")
         # 段ごとの主な指標（①-a は和了率。①-b 以降は局収支、②以降は報酬）
         self.key = {"1a": "hora_rate", "1b": "score_delta"}.get(cfg.reward.stage, "reward")
         self.modes = list(cfg.eval.modes)
@@ -365,9 +366,24 @@ class Evaluator:
                     "by_mode": lin,
                 }
             )
+        if cfg.eval.behavior_games:
+            self.behavior(cand, upd, name)
         self.curriculum(row)
         path.unlink()
         return row
+
+    def behavior(self, cand: Player, upd: int, name: str) -> None:
+        """D-088：候補同士の自己対戦（抽選、評価の牌山の名前空間）で、立直・聴牌の取り方・ポン・守りの指標を測る"""
+        from .measure import Acts, behavior_row, run as measure_run
+
+        cfg = self.cfg
+        t0 = time.time()
+        probe = mj_py.VecEnv(rules=cfg.env.rules, num_tables=1, seed=0, reward=cfg.env.reward, overrides=cfg.env.overrides())
+        m = measure_run(cand.model, cfg, cfg.eval.behavior_games, cfg.eval.seed + 7_000_000, (), Acts(), probe.policy_layout, self.dev)
+        self.behavior_log.append(
+            {"update": upd, "candidate": name, "time": time.time(), "seconds": time.time() - t0,
+             "games": m["games"], "mode": "sample", **behavior_row(m)}
+        )
 
     def curriculum(self, row: dict) -> None:
         """D-055 の目安に達したかの判定（切り替えはしない。D-056）"""

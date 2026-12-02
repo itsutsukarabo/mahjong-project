@@ -349,7 +349,7 @@ class _DiscardStub(torch.nn.Module):
         self.dims = dims
         self.w = torch.nn.Parameter(torch.zeros(1))
 
-    def forward(self, policy, events, events_len, mask, critic):
+    def forward(self, policy, events, events_len, mask, critic, cand_x=None):
         from mjrl.model import Output
 
         b = policy.shape[0]
@@ -420,8 +420,8 @@ class _TripletBreaker(_DiscardStub):
 
         self.kind = torch.from_numpy(SLOT_KIND)
 
-    def forward(self, policy, events, events_len, mask, critic):
-        out = super().forward(policy, events, events_len, mask, critic)
+    def forward(self, policy, events, events_len, mask, critic, cand_x=None):
+        out = super().forward(policy, events, events_len, mask, critic, cand_x)
         cnt = torch.round(policy[:, self.ho : self.ho + 34] * 4)  # 手の中の牌の種類ごとの枚数
         t = self.tile.clamp(min=0)
         trip = (cnt[:, self.kind[t]] == 3) & (self.tile >= 0)
@@ -673,3 +673,53 @@ def test_measure_runs_and_debug_analysis_shape(tmp_path):
     assert out["games"] == 20
     assert out["riichi_decisions"] or out["pon"]
     assert 0 <= out["defense"]["p_not_genbutsu"] <= 1
+
+
+def test_cand_v2_starts_at_zero_and_heads_touch_only_their_actions():
+    """D-083・D-084・D-087（cand_v2）：0 で始めた項で、入れた直後の方策は入れないとき（cand_head だけ）と同じ。
+    立直の打牌だけの項は立直の行動だけを、ポンと見送りの項はポンできる判断だけを動かす"""
+    from mjrl.config import ModelCfg
+    from mjrl.model import CAND_PER_TILE, CAND_X, call_tables, dims_of
+
+    env = mj_py.VecEnv(num_tables=32, seed=9, overrides="[table]\nlength = 'single'")
+    assert env.cand_x_dim == CAND_X
+    dims = dims_of(env)
+    rng = np.random.default_rng(0)
+    b = env.observe()
+    rows = []
+    while sum(len(x["decision_id"]) for x in rows) < 400:
+        rows.append(b)
+        a = (rng.random(b["mask"].shape) * b["mask"]).argmax(1).astype(np.int64)
+        b = env.step(b["decision_id"], a)
+    keys = ["policy", "events", "events_len", "mask", "critic", "cand_x"]
+    t = {k: torch.from_numpy(np.concatenate([x[k] for x in rows])) for k in keys}
+    assert t["cand_x"].shape[1] == CAND_X
+    reach, pon, pas = call_tables()
+    pon_rows = t["mask"][:, torch.from_numpy(pon)].any(1)
+    o = 37 * CAND_PER_TILE
+    # ポンできる判断のときだけ、ポン・見送りの特徴に「ある」が立つ
+    assert torch.equal(t["cand_x"][:, o + 5] > 0.5, pon_rows)
+    assert pon_rows.any() and (~pon_rows).any()
+    mc = dict(layers=1, d_model=32, heads=2, ff=64, critic_hidden=16, cand_head=True, cand_hidden=8)
+    torch.manual_seed(0)
+    a1 = MjModel(ModelCfg(**mc), dims)
+    torch.manual_seed(0)
+    a2 = MjModel(ModelCfg(**mc, cand_v2=True), dims)
+    # cand_head は入力の幅が違う（6 と 17）ので写さない（どちらも 0 で始まる）
+    a2.load_state_dict({k: v for k, v in a1.state_dict().items() if not k.startswith("cand_head")}, strict=False)
+    run = lambda m: m(t["policy"], t["events"], t["events_len"], t["mask"], t["critic"], t["cand_x"]).logits  # noqa: E731
+    base = run(a2)
+    assert torch.equal(base, run(a1))
+    # 立直の打牌だけの項
+    torch.nn.init.normal_(a2.riichi_head[-1].weight)
+    d = run(a2) - base
+    rmask = torch.from_numpy(reach)
+    assert (d[:, ~rmask].abs() == 0).all() and (d[:, rmask].abs() > 0).any()
+    torch.nn.init.zeros_(a2.riichi_head[-1].weight)
+    # 見送りの項：ポンできる判断の pass だけ
+    torch.nn.init.normal_(a2.pass_head[-1].weight)
+    torch.nn.init.normal_(a2.pass_head[-1].bias)
+    d = run(a2) - base
+    pmask = torch.from_numpy(pas)
+    assert (d[:, ~pmask].abs() == 0).all()
+    assert (d[~pon_rows][:, pmask].abs() == 0).all() and (d[pon_rows][:, pmask].abs() > 0).any()
