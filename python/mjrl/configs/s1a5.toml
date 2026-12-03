@@ -71,6 +71,12 @@ games_greedy = 4
 
 [eval]
 every = 25
+# D-109：判断の質は 50 更新ごとに種類あたり 100 局面（16 回ではなく 8 回）
+quality_per_kind = 100
+quality_reps = 8
+quality_every = 50
+# D-112・D-113：評価のたびに放銃の予測の較正・順番の正しさ（自己対戦 400 局）
+predict_games = 400
 walls = 1000  # D-062
 # D-072：目安に達したら学習を止める
 stop_training_on_gate = true

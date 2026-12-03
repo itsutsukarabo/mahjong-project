@@ -223,3 +223,104 @@ def expected_rank(scores: np.ndarray, p_winner: np.ndarray, delta_given_winner: 
         rank[order] = np.arange(1, n + 1)
         out += p_winner[w] * rank
     return out
+
+
+def isotonic_map(p: np.ndarray, y: np.ndarray, bins: int = 20) -> list[dict]:
+    """D-112：単調な対応表（予測の分位で区切り、区切りごとの答えの平均を PAV で単調にする）。方策の外でだけ使う"""
+    if len(p) == 0:
+        return []
+    edges = np.unique(np.quantile(p, np.linspace(0, 1, bins + 1)))
+    b = np.clip(np.searchsorted(edges, p, side="right") - 1, 0, len(edges) - 2)
+    blocks = [[float(y[b == i].sum()), float((b == i).sum()), float(edges[i + 1])] for i in range(len(edges) - 1) if (b == i).any()]
+    out: list[list[float]] = []
+    for s, n_, hi in blocks:  # PAV：前の区切りより下がったら合わせる
+        out.append([s, n_, hi])
+        while len(out) > 1 and out[-2][0] / out[-2][1] > out[-1][0] / out[-1][1]:
+            s2, n2, h2 = out.pop()
+            out[-1] = [out[-1][0] + s2, out[-1][1] + n2, h2]
+    return [{"pred_upper": hi, "calibrated": s / n_, "n": int(n_)} for s, n_, hi in out]
+
+
+def deal_in_eval(model, cfg, games: int, seed: int, dev) -> dict:
+    """D-112・D-113：自己対戦（抽選）の打牌の判断で、全部の候補の放銃の予測の較正・単調な対応表・判断の中の順番の正しさ（一番高い予測が放銃の牌か、
+    判断ごとの AUC）を、全部と危ない局面（他家が聴牌）に分けて。和了する人の予測の較正（選んだ行動、局の結果で）も"""
+    import mj_py
+
+    from .model import AUX_TENPAI
+    from .rollout import TENSOR_KEYS, forward, to_device
+
+    e = cfg.env
+    n = 3 if "sanma" in e.rules else 4
+    sched = [(i, mj_py.game_seed(seed, i), [False] * n) for i in range(games)]
+    env = mj_py.VecEnv(rules=e.rules, num_tables=min(256, games), seed=seed, threads=0, reward=e.reward,
+                       max_events=e.max_events, overrides=e.overrides(), schedule=sched)
+    dk = discard_kind()
+    rng = np.random.default_rng(seed)
+    P, Y, D, G = [], [], [], []  # 組ごとの予測・答え・判断の番号・危ない局面か
+    wins, gids, seats = [], [], []
+    outcome: dict[int, int] = {}
+    dec = 0
+    b = env.observe()
+    while not env.is_done:
+        nrow = len(b["decision_id"])
+        acts = np.zeros(nrow, np.int64)
+        for s0 in range(0, nrow, 2048):
+            sub = {k: b[k][s0 : s0 + 2048] for k in (*TENSOR_KEYS, "label_deal_in") if k in b}
+            t = to_device(sub, TENSOR_KEYS, dev)
+            with torch.no_grad():
+                out = forward(model, t, False, critic=False)
+            pr = torch.softmax(out.logits.float(), -1).cpu().numpy()
+            c = np.cumsum(pr, 1)
+            u = rng.random(len(pr))
+            acts[s0 : s0 + len(pr)] = np.minimum((c < (u * c[:, -1])[:, None]).sum(1), pr.shape[1] - 1)
+            pd = out.pred
+            rows, aa = pd["rows"].cpu().numpy(), pd["acts"].cpu().numpy()
+            dl = torch.sigmoid(pd["b"]["deal_in"]).cpu().numpy()
+            kind = dk[aa]
+            danger = sub["aux"][:, AUX_TENPAI][:, : n - 1].max(1) > 0.5
+            seen = set()
+            for j in np.nonzero(kind >= 0)[0]:
+                key = (rows[j], kind[j])
+                if key in seen:  # 立直の打牌と同じ牌の打牌は1つに
+                    continue
+                seen.add(key)
+                P.append(dl[j])
+                Y.append(sub["label_deal_in"][rows[j], kind[j]])
+                D.append(dec + rows[j])
+                G.append(danger[rows[j]])
+            sel = acts[s0 : s0 + len(pr)][rows] == aa
+            wp = torch.softmax(pd["b"]["winner"], -1).cpu().numpy()
+            for j in np.nonzero(sel)[0]:
+                wins.append(wp[j])
+                gids.append(int(sub["game_id"][rows[j]]))
+                seats.append(int(sub["seat"][rows[j]]))
+            dec += len(pr)
+        b = env.step(b["decision_id"], acts)
+        for f in b["finished"]:
+            ws = [s_ for s_ in range(n) if f["stats"]["hora"][s_] > 0]
+            outcome[int(f["game_id"])] = ws[0] if ws else -1
+    P, Y, D, G = (np.array(x) for x in (P, Y, D, G))
+
+    def rank_stats(m):
+        top, auc = [], []
+        for d_ in np.unique(D[m]):
+            mm = m & (D == d_)
+            y_, p_ = Y[mm], P[mm]
+            if y_.min() == y_.max():
+                continue
+            top.append(float(y_[np.argmax(p_)] > 0.5))
+            pos, neg = p_[y_ > 0.5], p_[y_ < 0.5]
+            auc.append(float(((pos[:, None] > neg[None, :]).sum() + 0.5 * (pos[:, None] == neg[None, :]).sum()) / (len(pos) * len(neg))))
+        return {"decisions_with_both": len(top), "top_is_deal_in": float(np.mean(top)) if top else None, "auc_mean": float(np.mean(auc)) if auc else None}
+
+    out = {"games": games, "pairs": int(len(P)), "label_rate": float(Y.mean()) if len(Y) else None}
+    for name, m in (("all", np.ones(len(P), bool)), ("danger", G.astype(bool))):
+        out[name] = {"pairs": int(m.sum()), "ece": ece(P[m], Y[m]), "calibration": calib_table(P[m], Y[m]), **rank_stats(m)}
+    out["isotonic_map"] = isotonic_map(P, Y)
+    if wins:
+        w = np.array(wins)
+        wr = np.array([n if outcome[g] < 0 else (outcome[g] - s_) % n for g, s_ in zip(gids, seats)])
+        out["winner"] = {"rows": int(len(wr)), "self_win_ece": ece(w[:, 0], (wr == 0).astype(float)),
+                         "brier": float(((w - np.eye(n + 1)[wr]) ** 2).sum(1).mean()),
+                         "top_ece": ece(w.max(1), (w.argmax(1) == wr).astype(float))}
+    return out

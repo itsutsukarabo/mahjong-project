@@ -193,6 +193,10 @@ class EvalCfg:
     # D-107：評価のたびに、判断の種類ごとにこの数を抜き取って判断の質（期待値の高い方を選んだ割合）を測り quality.jsonl に書く（0 で測らない）
     quality_per_kind: int = 0
     quality_reps: int = 8
+    # D-109：判断の質は何更新ごとに測るか
+    quality_every: int = 50
+    # D-112・D-113：model.predict のとき、評価のたびに放銃の予測の較正・順番の正しさを測る自己対戦の局の数（0 で測らない）
+    predict_games: int = 0
 
 
 @dataclass

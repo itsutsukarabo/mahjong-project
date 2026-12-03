@@ -958,3 +958,21 @@ def test_d100_predict_in_training_starts_at_zero_and_trains(tmp_path):
     assert {"loss_predict_yaku", "loss_predict_deal_in"} <= keys
     assert any("loss_predict_winner" in r["train"] for r in st)
     assert all(np.isfinite(r["train"]["loss_total"]) for r in st)
+
+
+def test_isotonic_map_is_monotone_and_deal_in_eval_runs():
+    """D-112：単調な対応表は予測が上がると補正後も下がらない。D-113 の記録が回る（0 から始めた頭で）"""
+    from mjrl.model import MjModel, dims_of
+    from mjrl.predict import deal_in_eval, isotonic_map
+
+    rng = np.random.default_rng(0)
+    p = rng.random(5000)
+    y = (rng.random(5000) < p * 0.7).astype(float)
+    m = isotonic_map(p, y)
+    cal = [x["calibrated"] for x in m]
+    assert all(a <= b + 1e-12 for a, b in zip(cal, cal[1:]))
+    cfg = tiny(model__cand_head=True, model__cand_v2=True, model__cand_kan=True, model__predict=True)
+    env = mj_py.VecEnv(num_tables=4, seed=3, overrides="[table]\nlength = 'single'")
+    model = MjModel(cfg.model, dims_of(env)).eval()
+    r = deal_in_eval(model, cfg, 6, 5, torch.device("cpu"))
+    assert r["pairs"] > 0 and {"all", "danger", "isotonic_map", "winner"} <= set(r)

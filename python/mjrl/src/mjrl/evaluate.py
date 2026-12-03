@@ -247,6 +247,7 @@ class Evaluator:
         self.lineage_log = JsonlLog(run / "rating_lineage.jsonl")
         self.behavior_log = JsonlLog(run / "behavior.jsonl")
         self.quality_log = JsonlLog(run / "quality.jsonl")
+        self.predict_log = JsonlLog(run / "predict_eval.jsonl")
         # 段ごとの主な指標（①-a は和了率。①-b 以降は局収支、②以降は報酬）
         self.key = {"1a": "hora_rate", "1b": "score_delta"}.get(cfg.reward.stage, "reward")
         self.modes = list(cfg.eval.modes)
@@ -370,8 +371,14 @@ class Evaluator:
                     "by_mode": lin,
                 }
             )
-        if cfg.eval.quality_per_kind:
+        if cfg.eval.quality_per_kind and upd % cfg.eval.quality_every == 0:
             self.quality(cand, upd, name)
+        if cfg.eval.predict_games and getattr(cand.model, "predict", None) is not None:
+            from .predict import deal_in_eval
+
+            t0 = time.time()
+            r = deal_in_eval(cand.model, cfg, cfg.eval.predict_games, cfg.eval.seed + 11_000_000, self.dev)
+            self.predict_log.append({"update": upd, "candidate": name, "time": time.time(), "seconds": time.time() - t0, **r})
         if cfg.eval.behavior_games:
             self.behavior(cand, upd, name)
         self.curriculum(row)
