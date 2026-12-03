@@ -244,6 +244,9 @@ fn yaku_labels(k: &mj_core::kyoku::Kyoku, n: u8) -> Vec<Option<Vec<u8>>> {
         .collect()
 }
 
+/// D-107 の分析の1行：(行動の番号, 後の形の待ち（種類のビット）, 見えている牌から数えた待ちの残り, 引ける山の残り, 王牌の残り)
+pub type WaitDetail = (i64, u64, u8, u8, u8);
+
 /// 枝分かれの卓（D-099）：もとの判断ポイントの ID・判断した席・候補の番号・繰り返しの番号
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BranchInfo {
@@ -710,6 +713,70 @@ impl VecEnv {
             .ok_or(EnvError::UnknownDecision(decision_id))?;
         let (a, b, c) = t.game.current_kyoku().wall_progress();
         Ok((a as u64, b as u64, c as u64))
+    }
+
+    /// D-107 の分析：待っている判断ポイントの、打牌・北抜き・槓の候補ごとの（行動の番号, 後の形の待ち（種類のビット）, 見えている牌から
+    /// 数えた待ちの残り, ツモで引ける山に残っている待ちの枚数, 王牌に残っている待ちの枚数）。隠れた情報を含むので分析だけに使う
+    pub fn wait_detail(&self, decision_id: i64) -> Result<Vec<WaitDetail>, EnvError> {
+        use mj_core::kyoku::KanAct;
+        let (t, p) = self
+            .tables
+            .iter()
+            .find_map(|t| {
+                t.pending
+                    .iter()
+                    .find(|p| p.decision_id == decision_id)
+                    .map(|p| (t, p))
+            })
+            .ok_or(EnvError::UnknownDecision(decision_id))?;
+        let k = t.game.current_kyoku();
+        let v = k.seat_view(p.seat);
+        let rules = &self.cfg.rules;
+        let calc = mj_core::shanten::ShantenCalc::new(rules.tiles.manzu);
+        let (live, dead) = k.wall_counts();
+        let unseen = v.unseen();
+        let count = |m: u64, c: &[u8; 34]| -> u8 {
+            (0..34).filter(|x| m & (1 << x) != 0).map(|x| c[x]).sum()
+        };
+        let last = k.events().iter().rev().find_map(|e| match e {
+            mj_core::event::Event::Dahai { pai, .. } => Some(pai.kind()),
+            _ => None,
+        });
+        let mut out = Vec::new();
+        for a in &p.choices {
+            let waits = match a {
+                Action::Dahai { tile, .. } | Action::Reach { tile, .. } => {
+                    v.discard_waits(rules, &calc, tile.kind())
+                }
+                Action::Kita => v
+                    .kan_lookahead(
+                        rules,
+                        &calc,
+                        KanAct::Kita,
+                        mj_core::tile::TileKind::new(30).expect("north"),
+                    )
+                    .map_or(0, |l| l.waits),
+                Action::Ankan(kd) => v
+                    .kan_lookahead(rules, &calc, KanAct::Ankan, *kd)
+                    .map_or(0, |l| l.waits),
+                Action::Kakan(tl) => v
+                    .kan_lookahead(rules, &calc, KanAct::Kakan, tl.kind())
+                    .map_or(0, |l| l.waits),
+                Action::Daiminkan => last
+                    .and_then(|kd| v.kan_lookahead(rules, &calc, KanAct::Daiminkan, kd))
+                    .map_or(0, |l| l.waits),
+                _ => continue,
+            };
+            let id = i64::from(action_to_id(a).expect("id").0);
+            out.push((
+                id,
+                waits,
+                count(waits, &unseen),
+                count(waits, &live),
+                count(waits, &dead),
+            ));
+        }
+        Ok(out)
     }
 
     /// 待っている判断ポイントで RuleBot が選ぶ行動（番号）。`no_riichi` なら立直の行動を選択肢から外して選ぶ

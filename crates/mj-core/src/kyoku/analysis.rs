@@ -75,6 +75,8 @@ pub struct KanLook {
     pub wait_remaining: u8,
     /// 前と後の両方で聴牌し、待ちの種類が同じ（前：北抜き・暗槓・加槓はその牌を切った形、大明槓は今の 13枚形）
     pub waits_same: bool,
+    /// 後の形の待ち（牌の種類のビット。聴牌でなければ 0）
+    pub waits: u64,
 }
 
 /// 席から見える情報（自分の手・副露、見えている牌、場の情報、立直者の現物）
@@ -274,7 +276,31 @@ impl SeatView {
             ukeire: sh.ukeire,
             wait_remaining: wait.map_or(0, |w| w.remaining),
             waits_same: after_m != 0 && after_m == before_m,
+            waits: after_m,
         })
+    }
+
+    /// 自分の手（3n+2 枚形）から `kind` を1枚切ったときの待ち（牌の種類のビット。聴牌でなければ 0）
+    pub fn discard_waits(&self, rules: &Rules, calc: &ShantenCalc, kind: TileKind) -> u64 {
+        let k = kind.index();
+        if self.hand[k] == 0 {
+            return 0;
+        }
+        let mut h = self.hand;
+        h[k] -= 1;
+        let m = self.melds();
+        let mut out = 0u64;
+        for x in 0..NUM_KINDS {
+            if h[x] >= 4 || !kind_exists(rules, x) {
+                continue;
+            }
+            let mut hh = h;
+            hh[x] += 1;
+            if calc.shanten(&hh, m) == -1 {
+                out |= 1 << x;
+            }
+        }
+        out
     }
 
     /// 自分の手（13枚形）が聴牌なら待ちの情報
@@ -628,6 +654,24 @@ impl Kyoku {
         Some(out)
     }
 
+    /// 牌山に残っている牌の種類ごとの枚数（隠れた情報。分析だけに使う）：（ツモで引ける山、王牌（嶺上牌・めくれていない表示牌・裏ドラ表示牌））
+    pub fn wall_counts(&self) -> (KindCounts, KindCounts) {
+        let mut live = [0u8; NUM_KINDS];
+        let mut dead = [0u8; NUM_KINDS];
+        let end = self.back.saturating_sub(self.reserve).max(self.front);
+        for t in &self.pile[self.front..end] {
+            live[t.kind().index()] += 1;
+        }
+        for t in self.pile[end..self.back]
+            .iter()
+            .chain(&self.dora_indicators[self.revealed..])
+            .chain(&self.ura_indicators)
+        {
+            dead[t.kind().index()] += 1;
+        }
+        (live, dead)
+    }
+
     /// 席 `seat` が切った牌の数（巡目の目安）
     pub fn discards_of(&self, seat: u8) -> usize {
         self.players[usize::from(seat)].discards.len()
@@ -659,6 +703,28 @@ mod tests {
                 .map(|d| (d.seat, d.choices[0]))
                 .collect();
             g.step(&acts).unwrap();
+        }
+    }
+
+    #[test]
+    fn wall_counts_add_up_to_unseen() {
+        // 席0 から見えない牌 ＝ ツモで引ける山 ＋ 王牌 ＋ 他家の手（種類ごと）
+        use crate::game::{Game, WallSource};
+        let mut g = Game::new(presets::tenhou_sanma(), WallSource::Seed(77));
+        for n in [0usize, 9, 25] {
+            advance(&mut g, n);
+            let kk = g.current_kyoku();
+            let (live, dead) = kk.wall_counts();
+            let unseen = kk.seat_view(0).unseen();
+            let (c1, c2) = (kk.concealed_counts(1), kk.concealed_counts(2));
+            let rules = presets::tenhou_sanma();
+            for x in (0..NUM_KINDS).filter(|&x| super::kind_exists(&rules, x)) {
+                assert_eq!(
+                    unseen[x],
+                    live[x] + dead[x] + c1[x] + c2[x],
+                    "kind {x} after {n}"
+                );
+            }
         }
     }
 
@@ -792,6 +858,10 @@ mod tests {
             .unwrap();
         assert_eq!((l.shanten, l.waits_same), (0, true));
         assert_eq!(l.wait_remaining, 8);
+        assert_eq!(
+            l.waits,
+            (1u64 << k("4p").index()) | (1u64 << k("7p").index())
+        );
         // できない形：白のポンがないのに加槓、4枚ないのに暗槓
         assert!(
             v.kan_lookahead(&rules, &calc, KanAct::Kakan, k("5p"))

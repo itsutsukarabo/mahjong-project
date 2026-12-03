@@ -403,6 +403,13 @@ impl VecEnv {
             .map_err(|e| PyValueError::new_err(e.to_string()))
     }
 
+    /// D-107 の分析：打牌・北抜き・槓の候補ごとの (行動の番号, 待ちのビット, 見えている牌から数えた残り, 引ける山の残り, 王牌の残り)
+    fn wait_detail(&self, decision_id: i64) -> PyResult<Vec<crate::env::WaitDetail>> {
+        self.inner
+            .wait_detail(decision_id)
+            .map_err(|e| PyValueError::new_err(e.to_string()))
+    }
+
     /// 待っている判断ポイントで RuleBot が選ぶ行動の番号（`no_riichi` なら立直を選ばない）。局の状態は変えない
     #[pyo3(signature = (decision_id, no_riichi=false))]
     fn bot_actions<'py>(
