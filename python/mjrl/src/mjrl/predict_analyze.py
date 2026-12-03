@@ -181,6 +181,31 @@ def main() -> None:
                    "total_var_self_delta": tot, "unexplainable_share_lower_bound": float(np.mean(gv) / tot) if gv else None,
                    "note": "同じ局面・同じ行動でも、見えていない牌と他の人の行動の乱数で結果がばらつく。そのばらつきの平均が全体のばらつきに占める割合は、どんな予測でも説明できない部分の目安（R² の上限 ≒ 1 − この割合）"}
 
+    # ---- D-105：山の残りの予測（種類ごと）。実際＝見えていない枚数 − 他家の実際の手。予測＝見えていない枚数 − 段 A の他家の手の期待値
+    from .model import AUX_HAND, NUM_KINDS
+
+    k_ = n - 1
+    unseen = r["unseen"].astype(np.float64)
+    opp_actual = r["aux"][:, AUX_HAND].reshape(-1, 3, NUM_KINDS)[:, :k_].sum(1)
+    hand_pred = []
+    with torch.no_grad():
+        for s in range(0, len(unseen), 4096):
+            h = r["h"][s : s + 4096].to(dev).float()
+            hand_pred.append(heads.stage_a(model, h)["hand_exp"][:, :k_].sum(1).cpu().numpy())
+    opp_pred = np.concatenate(hand_pred)
+    actual_wall = np.clip(unseen - opp_actual, 0, None)
+    pred_wall = np.clip(unseen - opp_pred, 0, None)
+    # 見えている牌だけから数えた場合：見えていない枚数そのもの（今の「待ちの残り」の数え方）と、他家の手の枚数（見えている）の分を一様に引いたもの
+    opp_n = opp_actual.sum(1, keepdims=True)  # 他家の手の枚数は見えている（副露の数から決まる）
+    scaled = unseen * np.clip(1 - opp_n / np.maximum(unseen.sum(1, keepdims=True), 1), 0, 1)
+    def mae(x):
+        return float(np.abs(x - actual_wall).mean())
+    res["wall_remaining_d105"] = {
+        "rows": int(len(unseen)), "actual_wall_tiles_mean": float(actual_wall.sum(1).mean()),
+        "mae_per_kind": {"unseen_count": mae(unseen), "unseen_scaled_by_hand_sizes": mae(scaled), "stage_a_prediction": mae(pred_wall)},
+        "note": "種類ごとの山（王牌を含む）に残っている枚数の、行・種類の平均の絶対誤差。unseen_count は見えている牌だけから数えた残り（今の候補ごとの特徴の数え方）",
+    }
+
     # ---- 3. 槓の判断の「誰が和了するか」
     kind = r["kind"]
     wp = P["winner"]

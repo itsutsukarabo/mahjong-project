@@ -43,6 +43,8 @@ def play_chunk(model, cfg, seed: int, first: int, games: int, dev, branch_frac: 
     env = mj_py.VecEnv(rules=e.rules, num_tables=min(256, games), seed=seed, threads=0, reward=e.reward,
                        max_events=e.max_events, overrides=e.overrides(), schedule=sched)
     kinds = action_kind_names()
+    # 見えている枚数（自分の手を含む、方策の入力の tiles 区画の後ろ 34。÷4）
+    vis_off = {nm: o for nm, o, _ in env.policy_layout}["tiles"] + 34
     rows = defaultdict(list)
     br_parent: dict[int, int] = {}  # 枝分かれのもとの判断 ID → 行の番号
     br_cands: dict[int, list[int]] = {}
@@ -81,6 +83,7 @@ def play_chunk(model, cfg, seed: int, first: int, games: int, dev, branch_frac: 
             for k in ("aux", "label_deal_in"):
                 rows[k].append(b[k][nbi])
             rows["shanten"].append(b["shanten"][nbi].astype(np.int64))
+            rows["unseen"].append(4 - np.rint(b["policy"][nbi, vis_off : vis_off + 34] * 4.0).astype(np.int64))
             rows["step"].append(np.full(len(nbi), step, np.int64))
             for k in ("seat", "game_id", "decision_id"):
                 rows[k].append(b[k][nbi].astype(np.int64))
