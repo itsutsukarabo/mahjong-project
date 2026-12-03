@@ -21,6 +21,11 @@
 
 uv run python -m mjrl.recheck confidence --run runs/s1a3 --model runs/s1a3/best.pt --games 2000 --out runs/recheck/s1a3_u150
 uv run python -m mjrl.recheck regret --run runs/s1a3 --model runs/s1a3/best.pt --decisions 1500 --reps 8 --out runs/recheck/s1a3_u150
+
+作業 16 の 1（`kitakan`、D-101 の見立ての確認）：北抜き・暗槓・加槓・大明槓ができる判断で、それを選ばなかった割合（北抜きは
+「北を切る打牌の後に聴牌か」で分ける）と、選ばなかった局面で「実際の行動」と「北抜き・槓」を局の終わりまで打ち比べた差（混ぜ直しあり、
+繰り返し 32 回。2つの候補を決めてから比べるので勝者の呪いはない）。差が大きい局面の牌譜・注釈・結果も残す
+uv run python -m mjrl.recheck kitakan --run runs/s1a3 --model runs/s1a3/best.pt --games 4000 --reps 32 --out runs/recheck/s1a3_u150_kitakan
 """
 
 from __future__ import annotations
@@ -303,6 +308,83 @@ def stability(states, results, reps_full: int) -> dict:
     return out
 
 
+def collect_kitakan(model, cfg, games: int, seed: int, layout) -> tuple[dict, list[dict], dict, dict]:
+    """北抜き・槓ができる判断の数え上げと、それを選ばなかった局面（枝分かれの候補：[実際の行動, 北抜き・槓]）"""
+    from .stats import dahai_tiles
+
+    names = mj_py.action_names()
+    head = np.array([n.split(":")[0] for n in names])
+    tile = dahai_tiles(names)
+    off = {n: o for n, o, _ in layout}
+    dc, so = off["discard_candidates"], off["seats"]
+    sched = [(i, mj_py.game_seed(seed, i), [False] * 3) for i in range(games)]
+    env = make_env(cfg, sched, logs=True)
+    history: dict[int, list] = defaultdict(list)
+    annots: dict[int, list] = defaultdict(list)
+    logs: dict[int, str] = {}
+    counts: dict = defaultdict(lambda: {"opportunities": 0, "skipped": 0, "p_alt_sum": 0.0, "skipped_p_ge_0.9": 0})
+    states: list[dict] = []
+    b = env.observe()
+    while not env.is_done:
+        n = len(b["decision_id"])
+        p = policy_probs(model, b, np.arange(n))
+        a = np.array([sample_crn(p[i], crn_uniform(seed, int(b["game_id"][i]), int(b["kyoku_idx"][i]), int(b["event_idx"][i]), int(b["seat"][i])))
+                      for i in range(n)])
+        for i in range(n):
+            g = int(b["game_id"][i])
+            key = (int(b["kyoku_idx"][i]), int(b["event_idx"][i]), int(b["seat"][i]))
+            legal = np.nonzero(b["mask"][i])[0]
+            pi = p[i]
+            annots[g].append({"game_id": mj_py.log_game_id(seed, g), "kyoku_idx": key[0], "event_idx": key[1], "seat": key[2],
+                              "decision": names[a[i]], "choices": [names[j] for j in legal], "model": "model",
+                              "policy": [[names[j], round(float(pi[j]), 6)] for j in legal], "selection": "sample"})
+            for kind in ("kita", "ankan", "kakan", "daiminkan"):
+                alts = [int(j) for j in legal if head[j] == kind]
+                if not alts:
+                    continue
+                alt = max(alts, key=lambda j: pi[j])
+                chosen = int(a[i])
+                riichi = bool(b["policy"][i, so + 3] > 0.5)
+                cat = kind
+                if kind == "kita":
+                    # 北を切る打牌の後に聴牌か（打牌の候補ごとのシャンテン数。観測の区画）
+                    nslot = [int(tile[j]) for j in legal if head[j] == "dahai" and tile[j] >= 0 and names[j].split(":")[1] == "N"]
+                    csh = np.rint(b["policy"][i, dc + 37 : dc + 74] * 8.0 - 1.0)
+                    ten = bool(nslot) and bool(csh[nslot[0]] == 0)
+                    cat = f"kita|{'riichi' if riichi else ('tenpai' if ten else 'not_tenpai')}"
+                    skipped_kind = "dahai:N" if head[chosen] == "dahai" and names[chosen].split(":")[1] == "N" else head[chosen]
+                else:
+                    cat = f"{kind}|{'riichi' if riichi else 'no_riichi'}"
+                    skipped_kind = head[chosen]
+                c = counts[cat]
+                c["opportunities"] += 1
+                c["p_alt_sum"] += float(pi[alt])
+                if head[chosen] != kind:
+                    c["skipped"] += 1
+                    c.setdefault("skipped_as", defaultdict(int))[skipped_kind] += 1
+                    c["skipped_p_ge_0.9"] += int(pi[chosen] >= 0.9)
+                # 枝分かれさせるのは、北抜きは「北を切った」とき、槓は和了以外を選んだとき（北を残して別の牌を切るのは後で抜ける）
+                branch_it = head[chosen] != kind and head[chosen] not in ("tsumo", "ron") and (kind != "kita" or skipped_kind == "dahai:N")
+                if branch_it:
+                    states.append({"game": g, "key": key, "prefix_len": len(history[g]),
+                                   "wall_progress": list(env.wall_progress(int(b["decision_id"][i]))), "digest": obs_digest(b, i),
+                                   "kind": cat, "p_top": float(pi[legal].max()), "chosen": chosen, "cands": [chosen, alt],
+                                   "cand_p": [float(pi[chosen]), float(pi[alt])], "cand_names": [names[chosen], names[alt]],
+                                   "sampling": "kitakan"})
+            history[g].append((key, int(a[i])))
+        b = env.step(b["decision_id"], a.astype(np.int64))
+        for f in b["finished"]:
+            logs[f["game_id"]] = f["log_jsonl"]
+    for st in states:
+        st["prefix"] = history[st["game"]][: st.pop("prefix_len")]
+    out = {}
+    for cat, c in sorted(counts.items()):
+        out[cat] = {"opportunities": c["opportunities"], "skipped": c["skipped"], "skip_rate": c["skipped"] / c["opportunities"],
+                    "p_alt_mean": c["p_alt_sum"] / c["opportunities"], "skipped_with_p_chosen_ge_0.9": c["skipped_p_ge_0.9"],
+                    "skipped_as": dict(c.get("skipped_as", {}))}
+    return out, states, logs, annots
+
+
 def write_examples(out: Path, states, per, logs, annots, seed: int, n_per_kind: int) -> list[str]:
     """後悔（交差、①-b）が大きい局面を種類ごとに数局：牌譜・注釈・候補ごとの結果"""
     ex = out / "examples"
@@ -331,7 +413,8 @@ def write_examples(out: Path, states, per, logs, annots, seed: int, n_per_kind: 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("stage", choices=["confidence", "regret"])
+    ap.add_argument("stage", choices=["confidence", "regret", "kitakan"])
+    ap.add_argument("--per-category", type=int, default=150, help="kitakan：種類ごとに枝分かれさせる局面の数の上限")
     ap.add_argument("--run", required=True, help="設定（config.json）を読む実験")
     ap.add_argument("--model", required=True)
     ap.add_argument("--out", required=True)
@@ -349,6 +432,48 @@ def main() -> None:
     cfg, model, upd = load(a.run, a.model)
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
+    if a.stage == "kitakan":
+        probe = mj_py.VecEnv(rules=cfg.env.rules, num_tables=1, seed=0, reward=cfg.env.reward, overrides=cfg.env.overrides())
+        t0 = time.time()
+        counts, states, logs, annots = collect_kitakan(model, cfg, a.games, a.seed, probe.policy_layout)
+        rng = np.random.default_rng(a.seed)
+        by = defaultdict(list)
+        for st in states:
+            by[st["kind"]].append(st)
+        pick = []
+        for k in sorted(by):
+            pick += [by[k][i] for i in rng.permutation(len(by[k]))[: a.per_category]]
+        print(f"kitakan: {len(states)} skipped decisions; branching {len(pick)}", flush=True)
+        br = branch(model, cfg, pick, a.seed, a.reps)
+        per = []
+        table = {}
+        groups = defaultdict(list)
+        for si, st in enumerate(pick):
+            row = {"si": si, "kind": st["kind"]}
+            for m in ("hora", "reward_1b", "delta"):
+                v = np.array([[br["results"][(si, ci, r)][m] for r in range(a.reps)] for ci in range(2)], float)
+                row[m] = {"chosen": float(v[0].mean()), "alt": float(v[1].mean()), "alt_minus_chosen": float(v[1].mean() - v[0].mean())}
+            row["p_chosen"], row["p_alt"] = st["cand_p"]
+            per.append(row)
+            groups[st["kind"]].append(row)
+            groups[st["kind"].split("|")[0] + "|all"].append(row)
+        for g, rs in sorted(groups.items()):
+            table[g] = {"decisions": len(rs)}
+            for m in ("hora", "reward_1b", "delta"):
+                table[g][f"{m}_alt_minus_chosen"] = ci([r[m]["alt_minus_chosen"] for r in rs])
+            table[g]["frac_alt_better_1b"] = float(np.mean([r["reward_1b"]["alt_minus_chosen"] > 0 for r in rs]))
+            table[g]["p_chosen_mean"] = float(np.mean([r["p_chosen"] for r in rs]))
+        # 例：差（①-b、北抜き・槓 − 実際）が大きい局面を種類ごとに
+        ex_rows = [{**r, "kind": r["kind"].replace("|", "_"), "reward_1b": {"cross": r["reward_1b"]["alt_minus_chosen"],
+                                                                         "means": [r["reward_1b"]["chosen"], r["reward_1b"]["alt"]]},
+                    "hora": {"means": [r["hora"]["chosen"], r["hora"]["alt"]]}} for r in per]
+        ex = write_examples(out, pick, ex_rows, logs, annots, a.seed, a.examples)
+        res = {"model": a.model, "update": upd, "games": a.games, "reps": a.reps, "counts": counts, "branched": len(pick),
+               "replay_obs_mismatch": br["mismatch"], "table": table, "examples": ex, "seconds": time.time() - t0,
+               "note": "alt_minus_chosen：北抜き・槓をした枝 − 実際の行動の枝（判断した席。D-093 の混ぜ直しあり）"}
+        (out / "kitakan.json").write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
+        print("wrote", out / "kitakan.json", flush=True)
+        return
     if a.stage == "confidence":
         t0 = time.time()
         res = confidence(model, cfg, a.games, a.seed)
