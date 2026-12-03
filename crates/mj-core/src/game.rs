@@ -334,6 +334,11 @@ impl Game {
         &self.current
     }
 
+    /// 今の局のまだ誰も見ていない牌を並べ替える（`Kyoku::reshuffle_unseen`。D-099 の枝分かれ）
+    pub fn reshuffle_unseen(&mut self, seed: u64) {
+        self.current.reshuffle_unseen(seed);
+    }
+
     pub fn step(&mut self, actions: &[(u8, Action)]) -> Result<(), EngineError> {
         if self.end.is_some() {
             return Err(EngineError("game is over".into()));

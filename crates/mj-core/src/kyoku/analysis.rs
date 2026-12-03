@@ -447,6 +447,88 @@ impl Kyoku {
         (self.front, self.pile.len() - self.back, self.revealed)
     }
 
+    /// まだ誰も見ていない牌（ツモ山の残り・めくれていないドラ表示牌・裏ドラ表示牌）を、種 `seed` で並べ替える（D-093・D-099：
+    /// 局面を複製して枝分かれさせるとき）。手牌・河・副露・めくれた表示牌・山の進み（`wall_progress`）は変えない。
+    /// 並べ替えの順（ツモ山の残り → めくれていない表示牌 → 裏ドラ表示牌に、ChaCha8 の Fisher–Yates）は mj-py の `reshuffle_wall` と同じ
+    pub fn reshuffle_unseen(&mut self, seed: u64) {
+        use rand_core::SeedableRng;
+        let mut tiles: Vec<Tile> = self.pile[self.front..self.back]
+            .iter()
+            .chain(&self.dora_indicators[self.revealed..])
+            .chain(&self.ura_indicators)
+            .copied()
+            .collect();
+        let mut rng = rand_chacha::ChaCha8Rng::seed_from_u64(seed);
+        for i in (1..tiles.len()).rev() {
+            let j = crate::wall::uniform_below(&mut rng, (i + 1) as u32) as usize;
+            tiles.swap(i, j);
+        }
+        let mut it = tiles.into_iter();
+        for t in self.pile[self.front..self.back]
+            .iter_mut()
+            .chain(self.dora_indicators[self.revealed..].iter_mut())
+            .chain(self.ura_indicators.iter_mut())
+        {
+            *t = it.next().expect("same length");
+        }
+    }
+
+    /// D-100 の答えのデータ：席 `seat` が今その種類の牌を切ったら、他家のだれかがロンできるか（待ち・役・フリテン・北のロンの規則を
+    /// 今の状態で判定。牌の種類ごとのビット）。見逃しがありうるので「実際に放銃する」とは限らない（実際に切った牌の結果で較正する）
+    pub fn deal_in_kinds(&self, seat: u8) -> u64 {
+        let houtei = self.live() == 0;
+        let mut out = 0u64;
+        for o in 0..self.n {
+            if o == seat {
+                continue;
+            }
+            let waits = self.players[usize::from(o)].waits;
+            for k in 0..34usize {
+                if waits & (1 << k) == 0 || out & (1 << k) != 0 {
+                    continue;
+                }
+                if k == NORTH && !self.rules.kita.ron_on_discard {
+                    continue;
+                }
+                let t = Tile::plain(TileKind::new(k as u8).expect("kind"));
+                if self.ron_result(o, t, false, houtei).is_some() {
+                    out |= 1 << k;
+                }
+            }
+        }
+        out
+    }
+
+    /// D-100 の答えのデータ：席 `seat` が聴牌していれば、その形でつく役（待ちの牌ごとにロンで和了したとしたときの役の和集合。
+    /// フリテンは見ない。ドラ・赤・裏・北は役ではないので除く）。聴牌していなければ None。役がない待ちだけなら空
+    pub fn tenpai_yaku(&self, seat: u8) -> Option<Vec<crate::yaku::Yaku>> {
+        use crate::yaku::Yaku;
+        let p = &self.players[usize::from(seat)];
+        if p.waits == 0 {
+            return None;
+        }
+        let mut out: Vec<Yaku> = Vec::new();
+        for k in 0..34usize {
+            if p.waits & (1 << k) == 0 {
+                continue;
+            }
+            let t = Tile::plain(TileKind::new(k as u8).expect("kind"));
+            let mut h = p.c;
+            h[k] += 1;
+            if let Some(w) = self.evaluate_win(seat, &h, t, false, false, false, false) {
+                for y in w.yaku {
+                    if !matches!(y.yaku, Yaku::Dora | Yaku::Aka | Yaku::Ura | Yaku::Kita)
+                        && !out.contains(&y.yaku)
+                    {
+                        out.push(y.yaku);
+                    }
+                }
+            }
+        }
+        out.sort();
+        Some(out)
+    }
+
     /// 席 `seat` が切った牌の数（巡目の目安）
     pub fn discards_of(&self, seat: u8) -> usize {
         self.players[usize::from(seat)].discards.len()
@@ -462,6 +544,56 @@ mod tests {
 
     fn k(s: &str) -> TileKind {
         s.parse::<crate::tile::Tile>().unwrap().kind()
+    }
+
+    /// 各判断で選択肢の最初を選んで `n` 回進める（D-099 のテスト用）
+    fn advance(g: &mut crate::game::Game, n: usize) {
+        for _ in 0..n {
+            if g.is_over() {
+                return;
+            }
+            let acts: Vec<_> = g
+                .decisions()
+                .iter()
+                .map(|d| (d.seat, d.choices[0]))
+                .collect();
+            g.step(&acts).unwrap();
+        }
+    }
+
+    #[test]
+    fn reshuffle_unseen_keeps_everything_seen() {
+        // D-093・D-099：局面を複製して見ていない牌を混ぜ直しても、手牌・河（イベント列）・山の進み・各席から見て見えない牌の集合は同じ。
+        // 同じ種なら同じ混ぜ方（その後の進み方も同じ）、種が違えばその後のツモが変わる
+        use crate::game::{Game, WallSource};
+        let mut g = Game::new(presets::tenhou_sanma(), WallSource::Seed(4242));
+        advance(&mut g, 12);
+        let k0 = g.current_kyoku().clone();
+        let mut differs = false;
+        for seed in 1..6u64 {
+            let mut g1 = g.clone();
+            g1.reshuffle_unseen(seed);
+            let k1 = g1.current_kyoku();
+            assert_eq!(k1.wall_progress(), k0.wall_progress());
+            assert_eq!(k1.events(), k0.events());
+            for s in 0..3 {
+                assert_eq!(k1.concealed_counts(s), k0.concealed_counts(s));
+                assert_eq!(k1.unseen_counts(s), k0.unseen_counts(s));
+            }
+            let mut g2 = g.clone();
+            g2.reshuffle_unseen(seed);
+            advance(&mut g1, 30);
+            advance(&mut g2, 30);
+            assert_eq!(
+                g1.current_kyoku().events(),
+                g2.current_kyoku().events(),
+                "same seed, same future"
+            );
+            let mut g0 = g.clone();
+            advance(&mut g0, 30);
+            differs |= g0.current_kyoku().events() != g1.current_kyoku().events();
+        }
+        assert!(differs, "reshuffling changes the future draws");
     }
 
     /// 席1（子、13枚）の手を決めた局
@@ -490,6 +622,24 @@ mod tests {
         let w = k2.wait_info(1).unwrap();
         assert_eq!((w.remaining, w.dama_remaining), (7, 7));
         assert_eq!((w.dama_points, w.riichi_points), (2000.0, 3900.0));
+    }
+
+    #[test]
+    fn deal_in_and_tenpai_yaku_labels() {
+        // D-100 の答えのデータ。席1 が 6s・9s の両面で平和：役は {平和}、席0 が 6s か 9s を切れば放銃
+        use crate::yaku::Yaku;
+        let k1 = kyoku("2p 3p 4p 6p 7p 8p 3s 4s 5s 7s 8s 9p 9p", "E");
+        assert_eq!(k1.tenpai_yaku(1), Some(vec![Yaku::Pinfu]));
+        let bits = k1.deal_in_kinds(0);
+        let want = (1u64 << k("6s").index()) | (1u64 << k("9s").index());
+        assert_eq!(bits, want);
+        // 役のないシャンポン：役は空、だれが切ってもロンできない（役がない）
+        let k2 = kyoku("1p 2p 3p 4p 5p 6p 7s 8s 9s 9p 9p 1s 1s", "E");
+        assert_eq!(k2.tenpai_yaku(1), Some(vec![]));
+        assert_eq!(k2.deal_in_kinds(0), 0);
+        // 1シャンテン：答えなし
+        let k3 = kyoku("1p 2p 3p 4p 5p 6p 7s 8s 9s 9p 2s 1s 1s", "E");
+        assert_eq!(k3.tenpai_yaku(1), None);
     }
 
     #[test]
