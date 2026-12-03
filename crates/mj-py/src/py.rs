@@ -62,6 +62,12 @@ fn to_py<'py>(py: Python<'py>, inner: &Inner, b: Batch) -> PyResult<Bound<'py, P
     d.set_item("event_idx", Array1::from(b.event_idx).into_pyarray(py))?;
     d.set_item("shanten", Array1::from(b.shanten).into_pyarray(py))?;
     d.set_item("branch_of", Array1::from(b.branch_of).into_pyarray(py))?;
+    d.set_item(
+        "cand_waits",
+        Array2::from_shape_vec((n, mj_features::obs::CAND_WAIT_SLOTS), b.cand_waits)
+            .map_err(err)?
+            .into_pyarray(py),
+    )?;
     d.set_item("branch_rep", Array1::from(b.branch_rep).into_pyarray(py))?;
     // D-100 の答え（隠れた情報。損失だけに使う）：行 × 34、その種類の牌を今切ったら他家がロンできるか
     d.set_item(

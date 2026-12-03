@@ -234,7 +234,13 @@ pub struct Observation {
     pub aux: Vec<f32>,
     /// 打牌・ポン・見送りの候補ごとの特徴（D-083・D-084・D-087。見えている情報だけから。並びは [`CAND_X`] の説明）
     pub cand_x: Vec<f32>,
+    /// D-105：候補ごとの、その行動の後の形の待ち（牌の種類のビット。聴牌でなければ 0。見えている情報だけから）。
+    /// 並びは [`CAND_WAIT_SLOTS`]：打牌の牌の番号 37、続いて北抜き・槓の 70（`cand_x` の D-101 の区画と同じ並び）
+    pub cand_waits: Vec<u64>,
 }
+
+/// D-105 の `cand_waits` の長さ（打牌 37 ＋ 北抜き・槓 70）
+pub const CAND_WAIT_SLOTS: usize = 37 + CAND_KAN_SLOTS;
 
 /// 打牌の候補（牌の番号 37）ごとの特徴の数（D-084・D-087）：
 /// 0 その牌を切ると聴牌か、1 待ちの種類の数 / 3、2 待ちの見えない枚数 / 12、3 ダマでロンして役の付く待ちの見えない枚数 / 12、
@@ -341,6 +347,7 @@ impl Observer {
         let (st, tokens) = self.replay(&view, seat);
         let policy = self.policy_vector(&st, seat, choices, reward);
         let cand_x = self.cand_features(&st, seat, choices);
+        let cand_waits = self.cand_waits(&st, seat, choices);
         // self 区画の先頭は (シャンテン数 + 1) / 8（小さな整数なので f32 で正確に戻せる）
         let shanten = (policy[N_HAND] * 8.0 - 1.0).round() as i8;
         Observation {
@@ -355,7 +362,57 @@ impl Observer {
             critic,
             aux,
             cand_x,
+            cand_waits,
         }
+    }
+
+    /// D-105：候補ごとの後の形の待ち（[`CAND_WAIT_SLOTS`]）
+    fn cand_waits(&self, st: &State, seat: u8, choices: &[Action]) -> Vec<u64> {
+        let rules = &self.rules;
+        let v = self.view_of(st, seat);
+        let mut out = vec![0u64; CAND_WAIT_SLOTS];
+        let mut by_kind: [Option<u64>; NUM_KINDS] = [None; NUM_KINDS];
+        for a in choices {
+            let (slot, w) = match a {
+                Action::Dahai { tile, .. } | Action::Reach { tile, .. } => {
+                    let k = tile.kind().index();
+                    let w = *by_kind[k]
+                        .get_or_insert_with(|| v.discard_waits(rules, &self.calc, tile.kind()));
+                    (tile_index(*tile), w)
+                }
+                Action::Kita => (
+                    37,
+                    v.kan_lookahead(
+                        rules,
+                        &self.calc,
+                        KanAct::Kita,
+                        TileKind::new(30).expect("north"),
+                    )
+                    .map_or(0, |l| l.waits),
+                ),
+                Action::Daiminkan => match st.last_discard {
+                    Some(k) => (
+                        38,
+                        v.kan_lookahead(rules, &self.calc, KanAct::Daiminkan, k)
+                            .map_or(0, |l| l.waits),
+                    ),
+                    None => continue,
+                },
+                Action::Ankan(k) => (
+                    39 + k.index(),
+                    v.kan_lookahead(rules, &self.calc, KanAct::Ankan, *k)
+                        .map_or(0, |l| l.waits),
+                ),
+                Action::Kakan(t) => (
+                    39 + 34 + t.kind().index(),
+                    v.kan_lookahead(rules, &self.calc, KanAct::Kakan, t.kind())
+                        .map_or(0, |l| l.waits),
+                ),
+                _ => continue,
+            };
+            out[slot] = w;
+        }
+        out
     }
 
     /// 局の全情報のイベント列から、その席から見える情報（[`SeatView`]）をイベント列だけで組み立てる（観測と同じ組み立て）。

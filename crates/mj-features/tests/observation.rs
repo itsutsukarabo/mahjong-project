@@ -151,6 +151,12 @@ fn check(rules: Rules, games: u64, random: bool) -> (u64, u64) {
                     "candidate features leaked hidden information"
                 );
                 assert_eq!(a.cand_x.len(), mj_features::obs::CAND_X);
+                // D-105：候補ごとの待ちも見えている情報だけ
+                assert_eq!(
+                    a.cand_waits, b.cand_waits,
+                    "candidate waits leaked hidden information"
+                );
+                assert_eq!(a.cand_waits.len(), mj_features::obs::CAND_WAIT_SLOTS);
                 assert!(a.cand_x.iter().all(|x| x.is_finite()));
                 // D-085：観測の側でイベント列から組み立てた席の情報（手・副露・見えている牌・現物など）が、エンジンの状態と同じ
                 assert_eq!(

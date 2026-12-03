@@ -159,6 +159,8 @@ pub struct Batch {
     pub branch_of: Vec<i64>,
     /// 枝分かれの卓の行の繰り返しの番号（共通乱数に使う。D-093）。ふつうの卓は -1
     pub branch_rep: Vec<i32>,
+    /// D-105：行 × `CAND_WAIT_SLOTS`、候補ごとの後の形の待ち（牌の種類のビット。見えている情報だけ）
+    pub cand_waits: Vec<i64>,
     /// D-100 の答えのデータ（隠れた情報。学習の損失だけに使う）：行 × 34、その種類の牌を今切ったら他家がロンできるか
     /// （`Kyoku::deal_in_kinds`。打牌の判断でない行も同じ計算）
     pub deal_in: Vec<f32>,
@@ -376,6 +378,7 @@ struct Row {
     critic: Vec<f32>,
     aux: Vec<f32>,
     cand_x: Vec<f32>,
+    cand_waits: Vec<u64>,
     debug: Option<DebugRow>,
     branch_of: i64,
     branch_rep: i32,
@@ -1032,6 +1035,7 @@ impl VecEnv {
             b.critic.extend(&r.critic);
             b.aux.extend(&r.aux);
             b.cand_x.extend(&r.cand_x);
+            b.cand_waits.extend(r.cand_waits.iter().map(|&x| x as i64));
             b.branch_of.push(r.branch_of);
             b.branch_rep.push(r.branch_rep);
             b.deal_in
@@ -1209,6 +1213,7 @@ fn rows_of(cfg: &EnvConfig, key: &str, t: &Table, pos: usize) -> Vec<Row> {
                     critic: o.critic,
                     aux: o.aux,
                     cand_x: o.cand_x,
+                    cand_waits: o.cand_waits,
                     debug,
                     branch_of: t.branch.map_or(-1, |b| b.parent),
                     branch_rep: t.branch.map_or(-1, |b| b.rep as i32),
