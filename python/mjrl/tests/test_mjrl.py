@@ -952,7 +952,7 @@ def test_d100_predict_in_training_starts_at_zero_and_trains(tmp_path):
         b = env.step(b["decision_id"], np.array([int(np.nonzero(m)[0][0]) for m in b["mask"]], np.int64))
     cfg = tiny(model__cand_head=True, model__cand_v2=True, model__cand_kan=True, model__predict=True,
                recheck__enabled=True, recheck__frac=0.05, recheck__reps=2, samples__every=0)
-    run_updates(tmp_path / "p", cfg, 3)
+    run_updates(tmp_path / "p", cfg, 12)
     st = read_jsonl(tmp_path / "p" / "stats.jsonl")
     keys = set().union(*(set(r["train"]) for r in st))
     assert {"loss_predict_yaku", "loss_predict_deal_in"} <= keys

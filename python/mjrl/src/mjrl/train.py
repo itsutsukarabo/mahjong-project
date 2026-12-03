@@ -210,7 +210,8 @@ class Trainer:
         with self.timer("train"):
             rb = col.recheck.batch(self.update_idx, self.dev) if col.recheck is not None else None
             losses = ppo_update(
-                c, self.model, self.opt, rows, adv, ret, train, self.update_idx, col.num_players, self.gen, recheck=rb
+                c, self.model, self.opt, rows, adv, ret, train, self.update_idx, col.num_players, self.gen, recheck=rb,
+                pred_extra=getattr(col, "pred_ready", None),
             )
             if self.dev.type == "cuda":
                 torch.cuda.synchronize()

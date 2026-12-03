@@ -76,6 +76,7 @@ def update(
     num_players: int,
     gen: torch.Generator,
     recheck: dict | None = None,
+    pred_extra: dict | None = None,
 ) -> dict[str, float]:
     p = cfg.ppo
     dev = rows.t["policy"].device
@@ -137,6 +138,11 @@ def update(
 
                 _init_discard_kind()
                 pl = predict_losses(out.pred, t, num_players)
+                if pred_extra is not None and mbi == 0:
+                    # 前の回の、局をまたいだ行（局が終わって答えが付いたもの）でも予測の頭を学ぶ（エポックごとに1回）
+                    oe = forward(model, pred_extra, p.bf16, critic=False)
+                    for k, v in predict_losses(oe.pred, pred_extra, num_players).items():
+                        pl[k] = (pl[k] + v) / 2 if k in pl else v
                 aux_total = aux_total + sum(getattr(cfg.predict_loss, k) * v for k, v in pl.items())
             loss = pg + p.vf_coef * vf - ent_coef * ent + aux_total + p.call_ent_coef * call_floor
             # D-099：抜き取り再検証の目標（エポックごとに最初のミニバッチで1回。完了した判断は1回の更新で数十）

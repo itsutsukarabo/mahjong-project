@@ -125,6 +125,8 @@ class Collector:
         self.update_idx = 0
         # D-100：終わった対局の答え（和了した席・全員の点数の移動・席ごとのあがり役）。行には game_id で付ける
         self.game_outcome: dict[int, tuple] = {}
+        self.pred_pending: list[dict] = []
+        self.pred_ready: dict | None = None
 
     def _assign_new_games(self, table: np.ndarray, game_id: np.ndarray) -> None:
         new = self.table_game[table] != game_id
@@ -294,10 +296,12 @@ class Collector:
                 done=D[:n].copy(),
                 next=N[:n].copy(),
             )
+            if cfg.model.predict and parts:
+                self._stash_and_ready(out)
         return out
 
-    def _attach_outcomes(self, parts: list[dict], gid: np.ndarray, seat: np.ndarray) -> None:
-        """D-100：この回の行に、局の結果の答えを game_id で付ける（終わっていない対局の行は outcome_ok = False）。parts の最後に足す"""
+    def _labels_for(self, gid: np.ndarray, seat: np.ndarray) -> dict[str, np.ndarray]:
+        """D-100：行に局の結果の答えを game_id で付ける（終わっていない対局の行は outcome_ok = False）"""
         from .predict import YAKU_LABELS
 
         n = self.num_players
@@ -321,10 +325,52 @@ class Collector:
                     if y is not None:
                         yk[i, j - 1] = y
                         yh[i, j - 1] = True
-        # 行の並びは parts をつないだ並びと同じ：答えだけの塊を作り、Rows.t に足す（collect の最後に連結される）
-        lab = {"outcome_ok": ok, "winner_rel": win, "delta_rel": dl, "yaku": yk, "yaku_has": yh}
-        self._labels = {k: torch.from_numpy(v).to(self.dev) for k, v in lab.items()}
-        self.game_outcome = {}
+        return {"outcome_ok": ok, "winner_rel": win, "delta_rel": dl, "yaku": yk, "yaku_has": yh}
+
+    def _attach_outcomes(self, parts: list[dict], gid: np.ndarray, seat: np.ndarray) -> None:
+        """D-100：この回の行の答え（Rows.t に足す）"""
+        self._labels = {k: torch.from_numpy(v).to(self.dev) for k, v in self._labels_for(gid, seat).items()}
+
+    def _stash_and_ready(self, rows: Rows) -> None:
+        """D-100：局が終わっていない行（次の回に持ち越す末尾を除く）を CPU に取っておき、局が終わったら答えを付けて、
+        次の更新で予測の頭だけの追加のまとまりに使う（局をまたぐ行の答えが落ちて、局の終わりに近い行に偏るのを防ぐ）"""
+        MAX_KEEP, MAX_READY = 50_000, 8_192
+        keep = [p for p in self.pred_pending if p["gid"].size]
+        # 前の回に取っておいた行のうち、局が終わったものに答えを付ける
+        ready = []
+        rest = []
+        for p in keep:
+            lab = self._labels_for(p["gid"], p["seat"])
+            ok = lab["outcome_ok"]
+            if ok.any():
+                ready.append({k: v[torch.from_numpy(ok)] for k, v in p["t"].items()} | {k: torch.from_numpy(v[ok]) for k, v in lab.items()})
+            if (~ok).any() and self.update_idx - p["update"] < 4:
+                m = torch.from_numpy(~ok)
+                rest.append({"t": {k: v[m] for k, v in p["t"].items()}, "gid": p["gid"][~ok], "seat": p["seat"][~ok], "update": p["update"]})
+        # この回の、局が終わっていない行（末尾を除く）を取っておく
+        ok_now = self._labels["outcome_ok"].cpu().numpy() if hasattr(self, "_labels") else np.zeros(len(rows), bool)
+        tail = (~rows.done) & (rows.next < 0)
+        sel = np.nonzero(~ok_now & ~tail)[0]
+        room = MAX_KEEP - sum(len(p["gid"]) for p in rest)
+        if len(sel) > max(room, 0):
+            sel = np.sort(np.random.default_rng(self.update_idx).choice(sel, max(room, 0), replace=False))
+        if len(sel):
+            idx = torch.from_numpy(sel).to(self.dev)
+            keys = [k for k in (*TENSOR_KEYS, "action") if k in rows.t]
+            rest.append({"t": {k: rows.t[k][idx].cpu() for k in keys}, "gid": rows.game_id[sel], "seat": rows.seat[sel], "update": self.update_idx})
+        self.pred_pending = rest
+        if ready:
+            cat = {k: torch.cat([r[k] for r in ready]) for k in ready[0]}
+            n = len(cat["outcome_ok"])
+            if n > MAX_READY:
+                pick = torch.from_numpy(np.random.default_rng(self.update_idx + 1).choice(n, MAX_READY, replace=False))
+                cat = {k: v[pick] for k, v in cat.items()}
+            self.pred_ready = {k: v.to(self.dev) for k, v in cat.items()}
+        else:
+            self.pred_ready = None
+        # 使わなくなった局の答えを捨てる（取っておいた行の局だけ残す）
+        live = set(int(g) for p in self.pred_pending for g in np.unique(p["gid"]))
+        self.game_outcome = {g: o for g, o in self.game_outcome.items() if g in live}
 
     def split_carry(self, rows: Rows) -> Rows:
         """次の判断ポイントがまだない行（末尾）を次の回に持ち越す。持ち越す行の番号を付け直す"""
