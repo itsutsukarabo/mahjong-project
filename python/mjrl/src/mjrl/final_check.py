@@ -17,7 +17,7 @@ from pathlib import Path
 import torch
 
 from .config import from_dict
-from .evaluate import Player, eval_seed, load_model, play_duplicate
+from .evaluate import Player, eval_seed, play_duplicate
 
 MODES = ("sample", "greedy")
 
@@ -42,14 +42,16 @@ def main() -> None:
     dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     import mj_py
 
-    from .model import adapt_policy
-
     probe = mj_py.VecEnv(rules=cfg.env.rules, num_tables=1, seed=0, reward=cfg.env.reward, overrides=cfg.env.overrides())
     players = []
     for item in a.models.split(","):
         name, path = item.split("=")
-        m = load_model(Path(path), dev)
-        adapt_policy(m, probe)  # 項目を足す前に学習したモデル（s1a2 など。D-090）
+        # モデルのファイルとチェックポイントのどちらも読める（項目を足す前に学習したモデルは観測を合わせる。D-090）
+        from .diagnose import load_any
+        from .model import dims_of
+
+        m, _ = load_any(Path(path), cfg, dims_of(probe))
+        m.to(dev).eval()
         players.append(Player(name, m))
     rb = Player("rulebot", None)
     res: dict = {"final_seed": cfg.eval.final_seed, "walls": walls, "first_wall_seed": eval_seed(cfg.eval.final_seed, 0), "matches": []}
