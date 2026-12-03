@@ -36,16 +36,22 @@ BUCKETS = (0.02, 0.05, 0.1)
 BUCKET_NAMES = ("<0.02", "0.02-0.05", "0.05-0.1", ">=0.1")
 
 
-def policy_probs(model, b, dev) -> np.ndarray:
-    t = to_device(b, TENSOR_KEYS, dev)
-    with torch.no_grad():
-        ml = max(int(t["events_len"].max()), 1)
-        pol = t["policy"] if model.policy_keep is None else t["policy"][:, model.policy_keep]
-        h = model.trunk(pol, t["events"][:, :ml], t["events_len"]).float()
-        logits = model.policy_head(h).float()
-        if model.cand_head is not None:
-            logits = logits + model.cand_logits(pol, t.get("cand_x"))
-        return torch.softmax(logits.masked_fill(~t["mask"], -1e9), -1).cpu().numpy()
+def policy_probs(model, b, dev, chunk: int = 2048) -> np.ndarray:
+    """方策の確率（学習と並べて動かすので、GPU のメモリを抑えるため chunk 行ずつ）"""
+    out = []
+    n = len(b["decision_id"])
+    for s0 in range(0, n, chunk):
+        sub = {k: b[k][s0 : s0 + chunk] for k in TENSOR_KEYS if k in b}
+        t = to_device(sub, TENSOR_KEYS, dev)
+        with torch.no_grad():
+            ml = max(int(t["events_len"].max()), 1)
+            pol = t["policy"] if model.policy_keep is None else t["policy"][:, model.policy_keep]
+            h = model.trunk(pol, t["events"][:, :ml], t["events_len"]).float()
+            logits = model.policy_head(h).float()
+            if model.cand_head is not None:
+                logits = logits + model.cand_logits(pol, t.get("cand_x"))
+            out.append(torch.softmax(logits.masked_fill(~t["mask"], -1e9), -1).cpu().numpy())
+    return np.concatenate(out) if out else np.zeros((0, 325), np.float32)
 
 
 def collect(model, cfg, games: int, seed: int, per_kind: int, reps: int, dev, rng) -> tuple[list[dict], dict]:
