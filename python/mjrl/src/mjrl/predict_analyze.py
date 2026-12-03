@@ -162,6 +162,36 @@ def main() -> None:
         "after": {"ece": ece(p_cal, act[test].astype(float)), "brier": float(((p_cal - act[test]) ** 2).mean()), "table": calib_table(p_cal, act[test].astype(float))},
     }
 
+    # ---- D-108：全部の打牌の候補（選ばれた牌・選ばれなかった牌）で、答え（その時点の待ち・役・フリテン）と比べた較正
+    from .predict_train import pairs_of
+
+    pr_ = pairs_of(r, ch, 10**9, rng)["deal"]
+    preds = []
+    with torch.no_grad():
+        for s0 in range(0, len(pr_["rows"]), 8192):
+            sl = slice(s0, s0 + 8192)
+            ru = np.unique(pr_["rows"][sl])
+            loc = {int(x): i for i, x in enumerate(ru)}
+            h = r["h"][ru].to(dev).float()
+            a_ = heads.stage_a(model, h)
+            bb = heads.stage_b(h, a_, r["cand_x"][ru].to(dev), torch.tensor([loc[int(x)] for x in pr_["rows"][sl]], device=dev),
+                               torch.from_numpy(pr_["acts"][sl]).to(dev))
+            preds.append(torch.sigmoid(bb["deal_in"]).cpu().numpy())
+    pa = np.concatenate(preds)
+    ya = pr_["y"].astype(float)
+    chosen = r["action"][pr_["rows"]] == pr_["acts"]
+    def table(m):
+        p_, y_ = pa[m], ya[m]
+        out = []
+        for lo, hi in ((0, 0.1), (0.1, 0.2), (0.2, 0.3), (0.3, 0.4), (0.4, 0.5), (0.5, 0.7), (0.7, 1.01)):
+            mm = (p_ >= lo) & (p_ < hi)
+            if mm.any():
+                se = float(np.sqrt(y_[mm].mean() * (1 - y_[mm].mean()) / mm.sum()))
+                out.append({"bin": f"{lo:.1f}-{min(hi, 1):.1f}", "n": int(mm.sum()), "pred": float(p_[mm].mean()), "label": float(y_[mm].mean()), "label_se": se})
+        return {"pairs": int(m.sum()), "ece": ece(p_, y_), "brier": float(((p_ - y_) ** 2).mean()), "table": out}
+    res["deal_in_all_candidates_d108"] = {"all": table(np.ones(len(pa), bool)), "chosen": table(chosen), "not_chosen": table(~chosen),
+                                          "note": "答えはその時点の他家の待ち・役・フリテンから計算したもの（全部の打牌の候補で同じ作り方）"}
+
     # ---- 2. 点数の移動の区切りごとの較正
     d_act = r["delta_rel"]
     res["delta_calibration"] = {f"rel_seat_{s_}": binned(P["delta"][:, s_], d_act[:, s_]) for s_ in range(n)}
