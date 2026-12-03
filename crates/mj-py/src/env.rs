@@ -283,6 +283,8 @@ struct Table {
     fresh: bool,
     /// 枝分かれの卓（D-099）。局が終わったら消す（新しい対局は割り当てない）
     branch: Option<BranchInfo>,
+    /// 観測を返す前に作った枝分かれの卓：次の `step` では進めず、答えも求めない（その次の観測から返す）
+    hold: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -512,6 +514,7 @@ impl VecEnv {
                 idle: false,
                 fresh: false,
                 branch: None,
+                hold: false,
             })
             .collect();
         let mut env = Self {
@@ -579,6 +582,10 @@ impl VecEnv {
     /// 今の判断ポイントの観測（行動を受け取る前）
     pub fn observe(&mut self) -> Batch {
         let rows = self.collect_rows();
+        // ここで返した枝分かれの卓の判断ポイントは、次の step で答えを求める
+        for t in &mut self.tables {
+            t.hold = false;
+        }
         let mut fin = std::mem::take(&mut self.startup_finished);
         fin.append(&mut self.branch_finished);
         self.pack(rows, fin)
@@ -667,6 +674,7 @@ impl VecEnv {
                     needs_game: false,
                     idle: false,
                     fresh: false,
+                    hold: true,
                     branch: Some(BranchInfo {
                         parent: decision_id,
                         seat,
@@ -772,6 +780,9 @@ impl VecEnv {
             }
         }
         for (ti, t) in self.tables.iter().enumerate() {
+            if t.hold {
+                continue;
+            }
             for (pi, p) in t.pending.iter().enumerate() {
                 if chosen[ti][pi].is_none() {
                     return Err(EnvError::Unanswered(p.decision_id));
@@ -785,7 +796,7 @@ impl VecEnv {
                 .par_iter_mut()
                 .zip(chosen.into_par_iter())
                 .filter_map(|(t, ch)| {
-                    if t.idle || t.pending.is_empty() {
+                    if t.idle || t.pending.is_empty() || t.hold {
                         return None;
                     }
                     let mut acts: Vec<(u8, Action)> = t
@@ -803,6 +814,9 @@ impl VecEnv {
         });
         self.start_games(&mut finished);
         finished.append(&mut self.branch_finished);
+        for t in &mut self.tables {
+            t.hold = false;
+        }
         // 終わった枝分かれの卓を消す（ふつうの卓は先頭に並んだまま。D-099）
         self.tables.retain(|t| !(t.branch.is_some() && t.idle));
         let t1 = std::time::Instant::now();

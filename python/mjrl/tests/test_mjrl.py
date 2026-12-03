@@ -693,7 +693,7 @@ def test_cand_v2_starts_at_zero_and_heads_touch_only_their_actions():
         b = env.step(b["decision_id"], a)
     keys = ["policy", "events", "events_len", "mask", "critic", "cand_x"]
     t = {k: torch.from_numpy(np.concatenate([x[k] for x in rows])) for k in keys}
-    assert t["cand_x"].shape[1] == CAND_X
+    assert t["cand_x"].shape[1] == CAND_X_KAN
     reach, pon, pas = call_tables()
     pon_rows = t["mask"][:, torch.from_numpy(pon)].any(1)
     o = 37 * CAND_PER_TILE
@@ -829,9 +829,9 @@ def test_d101_kan_term_starts_at_zero_and_matches_north_discard():
     assert env.cand_x_dim == CAND_X_KAN
     dims = dims_of(env)
     torch.manual_seed(0)
-    base = tiny(model__cand_v2=True).model
+    base = tiny(model__cand_head=True, model__cand_v2=True).model
     a = MjModel(base, dims)
-    kan_cfg = tiny(model__cand_v2=True, model__cand_kan=True).model
+    kan_cfg = tiny(model__cand_head=True, model__cand_v2=True, model__cand_kan=True).model
     b_ = MjModel(kan_cfg, dims)
     b_.load_state_dict(a.state_dict(), strict=False)
     rng = np.random.default_rng(0)
