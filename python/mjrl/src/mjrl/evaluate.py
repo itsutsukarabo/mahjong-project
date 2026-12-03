@@ -64,17 +64,20 @@ class Player:
 
 
 def play_duplicate(
-    cfg: Config, a: Player, opps: list[Player], walls: int, dev: torch.device, seed: int, greedy: bool = False
+    cfg: Config, a: Player, opps: list[Player], walls: int, dev: torch.device, seed: int, greedy: bool = False,
+    wall_base: int | None = None,
 ) -> dict:
     """A と各相手のデュプリケート。greedy なら両方とも一番確率の高い行動、でなければ確率どおりに抽選（RuleBot は Rust の中で決まった手）。
+    牌山は `eval_seed(wall_base, w)`（既定は `cfg.eval.seed`＝選定用。D-098 の最終確認用は `cfg.eval.final_seed`）。
     返り値：相手の名前 → 牌山ごとの指標・2席の組の勝ち負け"""
+    base = cfg.eval.seed if wall_base is None else wall_base
     e = cfg.env
     nseat = 3
     arr = ARRANGEMENTS_3
     sched = []
     for oi, b in enumerate(opps):
         for w in range(walls):
-            gs = eval_seed(cfg.eval.seed, w)
+            gs = eval_seed(base, w)
             for ai, pat in enumerate(arr):
                 gid = (oi * walls + w) * len(arr) + ai
                 bots = [(not x) and b.model is None for x in pat]
