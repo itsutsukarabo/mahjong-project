@@ -58,6 +58,20 @@ def binned(pred: np.ndarray, actual: np.ndarray, q: int = 10) -> list[dict]:
             for i in range(len(edges) - 1) if (b == i).any()]
 
 
+def logistic(x: np.ndarray, y: np.ndarray, iters: int = 200) -> np.ndarray:
+    """p = σ(x · w)（x に定数の列を含める）を最尤で当てはめる（ニュートン法）"""
+    w = np.zeros(x.shape[1])
+    for _ in range(iters):
+        p = 1 / (1 + np.exp(-(x @ w)))
+        g = x.T @ (p - y)
+        hm = (x * (p * (1 - p))[:, None]).T @ x + 1e-6 * np.eye(x.shape[1])
+        step = np.linalg.solve(hm, g)
+        w -= step
+        if np.abs(step).max() < 1e-9:
+            break
+    return w
+
+
 def platt(logit: np.ndarray, y: np.ndarray, iters: int = 500) -> tuple[float, float]:
     """p = σ(a × logit + b) を最尤で当てはめる（ニュートン法）"""
     a, b = 1.0, 0.0
@@ -133,6 +147,15 @@ def main() -> None:
     fit, test = ci[: len(ci) // 2], ci[len(ci) // 2 :]
     pa, pb = platt(P["deal_logit"][fit], act[fit].astype(float))
     p_cal = 1 / (1 + np.exp(-(pa * P["deal_logit"][test] + pb)))
+    # 案 2：選んだ確率も使う較正（選ばれ方の偏り：方策が危なそうな牌をあえて切るのは、何か分かっているとき）
+    def feats(i):
+        lp = np.log(np.clip(r["p_chosen"][i], 1e-6, 1))
+        return np.stack([P["deal_logit"][i], lp, P["deal_logit"][i] * lp, np.ones(len(i))], 1)
+    w2 = logistic(feats(fit), act[fit].astype(float))
+    p_cal2 = 1 / (1 + np.exp(-(feats(test) @ w2)))
+    res["deal_in_recalibration_with_policy_prob"] = {
+        "weights": w2.tolist(), "after": {"ece": ece(p_cal2, act[test].astype(float)), "brier": float(((p_cal2 - act[test]) ** 2).mean()),
+                                          "table": calib_table(p_cal2, act[test].astype(float))}}
     res["deal_in_recalibration"] = {
         "platt": {"a": pa, "b": pb}, "test_rows": int(len(test)),
         "before": {"ece": ece(pr[test], act[test].astype(float)), "brier": float(((pr[test] - act[test]) ** 2).mean()), "table": calib_table(pr[test], act[test].astype(float))},
