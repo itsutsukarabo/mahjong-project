@@ -679,10 +679,10 @@ def test_cand_v2_starts_at_zero_and_heads_touch_only_their_actions():
     """D-083・D-084・D-087（cand_v2）：0 で始めた項で、入れた直後の方策は入れないとき（cand_head だけ）と同じ。
     立直の打牌だけの項は立直の行動だけを、ポンと見送りの項はポンできる判断だけを動かす"""
     from mjrl.config import ModelCfg
-    from mjrl.model import CAND_PER_TILE, CAND_X, call_tables, dims_of
+    from mjrl.model import CAND_PER_TILE, CAND_X, CAND_X_KAN, call_tables, dims_of
 
     env = mj_py.VecEnv(num_tables=32, seed=9, overrides="[table]\nlength = 'single'")
-    assert env.cand_x_dim == CAND_X
+    assert env.cand_x_dim == CAND_X_KAN and CAND_X < CAND_X_KAN  # D-101 で末尾に北抜き・槓の区画を足した（cand_v2 の区画の位置は同じ）
     dims = dims_of(env)
     rng = np.random.default_rng(0)
     b = env.observe()
