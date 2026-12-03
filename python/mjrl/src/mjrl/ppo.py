@@ -75,6 +75,7 @@ def update(
     update_idx: int,
     num_players: int,
     gen: torch.Generator,
+    recheck: dict | None = None,
 ) -> dict[str, float]:
     p = cfg.ppo
     dev = rows.t["policy"].device
@@ -102,7 +103,7 @@ def update(
     model.train()
     for epoch in range(p.epochs):
         kls = []
-        for mb in minibatches(idx_all, lens, p.minibatch, p.length_grouped, gen):
+        for mbi, mb in enumerate(minibatches(idx_all, lens, p.minibatch, p.length_grouped, gen)):
             t = {k: v[mb] for k, v in rows.t.items()}
             out = forward(model, t, p.bf16)
             logp_all = torch.log_softmax(out.logits, dim=-1)
@@ -130,10 +131,19 @@ def update(
             aux = aux_losses(out, t["aux"], num_players)
             aux_total = sum(aux_w[k] * aux[k] for k in AUX_NAMES)
             loss = pg + p.vf_coef * vf - ent_coef * ent + aux_total + p.call_ent_coef * call_floor
+            # D-099：抜き取り再検証の目標（エポックごとに最初のミニバッチで1回。完了した判断は1回の更新で数十）
+            rl = None
+            if recheck is not None and mbi == 0:
+                from .recheck_train import recheck_loss
+
+                rl = recheck_loss(model, recheck, p.bf16)
+                loss = loss + cfg.recheck.coef * rl
             if gcount < p.grad_share_minibatches and torch.isfinite(loss):
                 terms = {"policy": pg, "value": p.vf_coef * vf, "entropy": -ent_coef * ent}
                 if p.call_ent_coef > 0 and bool(n_call > 0):
                     terms["call_floor"] = p.call_ent_coef * call_floor
+                if rl is not None:
+                    terms["recheck"] = cfg.recheck.coef * rl
                 terms |= {k: aux_w[k] * aux[k] for k in AUX_NAMES}
                 for k, v in grad_norms(terms, trunk).items():
                     gacc[k] = gacc[k] + v.detach() if k in gacc else v.detach()
@@ -163,6 +173,9 @@ def update(
                     "call_entropy_sum": call_ent.sum(),
                     "call_below_floor": ((ent_rows < p.call_ent_floor) & is_call).float().sum(),
                 }
+                if rl is not None:
+                    parts["loss_recheck_sum"] = rl
+                    parts["recheck_minibatches"] = torch.ones((), device=rl.device)
                 for k in AUX_NAMES:
                     parts[f"loss_{k}"] = aux[k]
                     parts[f"loss_{k}_weighted"] = aux_w[k] * aux[k]
@@ -183,6 +196,12 @@ def update(
     out["call_below_floor_frac"] = sums["call_below_floor"] / ncall if ncall else None
     out.pop("call_entropy_sum", None)
     out.pop("call_below_floor", None)
+    nrc = sums.pop("recheck_minibatches", 0.0)
+    out.pop("recheck_minibatches", None)
+    rcs = sums.pop("loss_recheck_sum", None)
+    out.pop("loss_recheck_sum", None)
+    out["loss_recheck"] = rcs / nrc if nrc else None
+    out["recheck_rows"] = len(recheck["weight"]) if recheck is not None else 0
     # 全体の損失に占める割合（各項の絶対値の和に対して。D-050）
     terms = {
         "policy": abs(out.get("loss_policy", 0.0)),

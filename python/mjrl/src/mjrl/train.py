@@ -200,13 +200,15 @@ class Trainer:
         self._opponents()
         col = self.collector
         g0, k0, d0 = col.games, col.kyokus, col.decisions
+        col.update_idx = self.update_idx
         rows = col.collect(self.model, self.opponents, self.timer, self.sampler, self.accum)
         with self.timer("gae"):
             value = rows.t["value"].float().cpu().numpy().astype(np.float64)
             adv, ret, train = gae(rows, value, c.ppo.gamma, c.ppo.lam)
         with self.timer("train"):
+            rb = col.recheck.batch(self.update_idx, self.dev) if col.recheck is not None else None
             losses = ppo_update(
-                c, self.model, self.opt, rows, adv, ret, train, self.update_idx, col.num_players, self.gen
+                c, self.model, self.opt, rows, adv, ret, train, self.update_idx, col.num_players, self.gen, recheck=rb
             )
             if self.dev.type == "cuda":
                 torch.cuda.synchronize()
@@ -245,6 +247,8 @@ class Trainer:
             "train": losses,
             "play": play,
             "discard": col.discard.take(),
+            # D-099：抜き取り再検証（枝分かれさせた判断・作った卓・完了・学習に使った数）
+            "recheck": col.recheck.take_stats() if col.recheck is not None else None,
             "timing": timing,
             "gpu": self.sampler.take(),
             "throughput": {

@@ -1,0 +1,192 @@
+"""確信している判断の抜き取り再検証を学習に組み込む（D-099、作業 13 の段 3、docs/research/RECHECK_PLAN.md §3）。
+
+1. 抜き取り：学習する席の判断（合法手が2つ以上）から、割合 `recheck.frac` を目安に抜き取る。抜き取りの確率
+   q ＝ frac × (random_share ＋ (1 − random_share) × w ／ w̄)（w は一番の確率が `conf_threshold` 以上なら `conf_boost`、ほかは 1、
+   w̄ はその step の w の平均）。q を記録する
+2. 枝分かれ：候補（選んだ行動・確率の上位の残り2つ・でたらめな合法手1つ）ごと・繰り返し `reps` 回、エンジンの状態を複製して
+   局の終わりまで打つ（mj-py の `VecEnv.branch`。繰り返しのたびに見えていない牌を混ぜ直し、同じ回では全部の候補で同じ山。D-093）。
+   枝分かれの卓の判断は、学習の対局と同じ推論でまとめて打つ（席ごとの打ち手は枝分かれした時点のもの）。行動の乱数は
+   （もとの判断・繰り返し・局・イベント・席）から決める共通乱数で、同じ回では全部の候補で同じ
+3. 結果：判断した席の局の終わりの報酬（その段の報酬：①-a は和了、①-b は局の点数の移動の log 圧縮。`rollout.terminal_reward`）。
+   候補 c の良さ A_c ＝ 平均_c − 候補の平均の平均、τ ＝ max(tau_min, tau_mult × 候補の平均の SE の中央値)
+4. 目標：π_target(c) ∝ π_old(c) × exp(A_c／τ)（候補の中で、候補の確率の和は π_old のまま。候補でない行動は π_old のまま）。
+   損失 coef × Σ w_i KL(π_target_i ‖ π_θ) ／ Σ w_i、w_i ＝ min(1／q_i, weight_cap)
+5. D-100 のデータ：枝ごとの全員の点数の移動と和了した席を `outcomes` に残す
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import numpy as np
+import torch
+
+from .config import Config
+
+
+def crn_u(parent: np.ndarray, rep: np.ndarray, kyoku: np.ndarray, event: np.ndarray, seat: np.ndarray) -> np.ndarray:
+    """共通乱数：キーから決まる [0, 1) の数（splitmix64 を numpy の uint64 で）"""
+    with np.errstate(over="ignore"):
+        x = parent.astype(np.uint64)
+        for v in (rep, kyoku, event, seat):
+            x = x * np.uint64(0x9E3779B97F4A7C15) + v.astype(np.int64).astype(np.uint64)
+            x ^= x >> np.uint64(30)
+            x *= np.uint64(0xBF58476D1CE4E5B9)
+            x ^= x >> np.uint64(27)
+            x *= np.uint64(0x94D049BB133111EB)
+            x ^= x >> np.uint64(31)
+    return (x >> np.uint64(11)).astype(np.float64) / float(1 << 53)
+
+
+def sample_with(probs: np.ndarray, u: np.ndarray) -> np.ndarray:
+    c = np.cumsum(probs, axis=1)
+    k = (c < (u * c[:, -1])[:, None]).sum(1)
+    return np.minimum(k, probs.shape[1] - 1)
+
+
+@dataclass
+class Pending:
+    seat: int
+    cands: list[int]
+    q: float
+    p_old: np.ndarray  # (325,) この判断の π_old
+    t: dict[str, torch.Tensor]  # この判断の観測（CPU）
+    models: np.ndarray  # 席ごとの打ち手（枝分かれした時点）
+    update: int
+    vals: np.ndarray = field(default_factory=lambda: np.zeros(0))
+    got: np.ndarray = field(default_factory=lambda: np.zeros(0, bool))
+
+
+@dataclass
+class Done:
+    t: dict[str, torch.Tensor]
+    target: np.ndarray
+    weight: float
+    update: int
+
+
+class Rechecker:
+    def __init__(self, cfg: Config, env, num_players: int, seed: int):
+        self.cfg = cfg
+        self.rc = cfg.recheck
+        self.env = env
+        self.n = num_players
+        self.rng = np.random.default_rng(seed)
+        self.seed = seed
+        self.pending: dict[int, Pending] = {}
+        self.done: list[Done] = []
+        # D-100 のデータ：（もとの判断, 候補, 繰り返し, 判断した席, 候補の行動, 全員の点数の移動, 和了した席（なければ -1））
+        self.outcomes: list[tuple] = []
+        self.stats = {"branched": 0, "branch_tables": 0, "completed": 0, "confident": 0, "branch_rows": 0}
+
+    # ---- 1・2：抜き取りと枝分かれ
+    def select(self, b: dict, li: np.ndarray, probs: torch.Tensor, actions: np.ndarray, models: np.ndarray, update: int) -> None:
+        """学習する席の行（バッチの番号 li、確率 probs は GPU、models は行ごとの卓の席の打ち手）から抜き取り、枝分かれの卓を作る"""
+        rc = self.rc
+        if not rc.enabled or len(li) == 0:
+            return
+        mask = b["mask"][li]
+        multi = mask.sum(1) >= 2
+        if not multi.any():
+            return
+        p_top = probs.max(1).values.float().cpu().numpy()
+        w = np.where(p_top >= rc.conf_threshold, rc.conf_boost, 1.0)
+        wbar = float(w[multi].mean())
+        q = rc.frac * (rc.random_share + (1 - rc.random_share) * w / wbar)
+        pick = np.nonzero(multi & (self.rng.random(len(li)) < q))[0][: rc.max_per_step]
+        if len(pick) == 0:
+            return
+        pk = probs[torch.from_numpy(pick).to(probs.device)].float().cpu().numpy()
+        for j, r in zip(pick, pk):
+            i = int(li[j])
+            legal = np.nonzero(mask[j])[0]
+            chosen = int(actions[i])
+            order = legal[np.argsort(-r[legal])]
+            cands = [chosen] + [int(x) for x in order if int(x) != chosen][:2]
+            rest = [int(x) for x in legal if int(x) not in cands]
+            if rest:
+                cands.append(int(self.rng.choice(rest)))
+            did = int(b["decision_id"][i])
+            made = self.env.branch(did, cands, rc.reps, int(self.rng.integers(1 << 62)))
+            self.stats["branched"] += 1
+            self.stats["branch_tables"] += made
+            self.stats["confident"] += int(p_top[j] >= rc.conf_threshold)
+            self.pending[did] = Pending(
+                seat=int(b["seat"][i]), cands=cands, q=float(q[j]), p_old=r.astype(np.float64),
+                t={k: torch.from_numpy(np.ascontiguousarray(b[k][i : i + 1])) for k in ("policy", "events", "events_len", "mask", "critic", "aux", "cand_x") if k in b},
+                models=models[j].copy(), update=update,
+                vals=np.zeros((len(cands), rc.reps)), got=np.zeros((len(cands), rc.reps), bool),
+            )
+
+    def branch_models(self, b: dict, rows: np.ndarray) -> np.ndarray:
+        """枝分かれの卓の行の打ち手（枝分かれした時点の席の割り当て）"""
+        par = b["branch_of"][rows]
+        seat = b["seat"][rows].astype(np.int64)
+        return np.array([self.pending[int(p)].models[s] for p, s in zip(par, seat)], np.int64)
+
+    def branch_actions(self, b: dict, rows: np.ndarray, probs: np.ndarray) -> np.ndarray:
+        u = crn_u(b["branch_of"][rows], b["branch_rep"][rows], b["kyoku_idx"][rows], b["event_idx"][rows], b["seat"][rows])
+        self.stats["branch_rows"] += len(rows)
+        return sample_with(probs, u)
+
+    # ---- 3・4：結果と目標
+    def finished(self, fin: list[dict], term: np.ndarray) -> None:
+        """枝分かれの卓の終わり（fin は branch の付いたもの、term はその局の終わりの報酬（席ごと））"""
+        for f, tr in zip(fin, term):
+            parent, seat, cand, rep = f["branch"]
+            p = self.pending.get(int(parent))
+            if p is None:
+                continue
+            p.vals[cand, rep] = tr[seat]
+            p.got[cand, rep] = True
+            st = f["stats"]
+            deltas = [int(st["score_delta"][s]) for s in range(self.n)]
+            winners = [s for s in range(self.n) if st["hora"][s] > 0]
+            self.outcomes.append((int(parent), int(cand), int(rep), int(seat), int(p.cands[cand]), deltas, winners[0] if winners else -1))
+            if p.got.all():
+                self._complete(int(parent), p)
+
+    def _complete(self, did: int, p: Pending) -> None:
+        rc = self.rc
+        mean = p.vals.mean(1)
+        se = p.vals.std(1, ddof=1) / np.sqrt(p.vals.shape[1])
+        tau = max(rc.tau_min, rc.tau_mult * float(np.median(se)))
+        a = mean - mean.mean()
+        c = np.array(p.cands)
+        po = p.p_old.copy()
+        mass = po[c].sum()
+        z = po[c] * np.exp((a - a.max()) / tau)
+        target = po.copy()
+        target[c] = mass * z / max(z.sum(), 1e-12) if mass > 0 else 0.0
+        target = target / target.sum()
+        self.done.append(Done(t=p.t, target=target.astype(np.float32), weight=min(1.0 / max(p.q, 1e-12), rc.weight_cap), update=p.update))
+        self.stats["completed"] += 1
+        del self.pending[did]
+
+    def batch(self, update: int, dev: torch.device) -> dict | None:
+        """学習に使う完了した判断（古いものは捨てる）。weight は平均 1 に割り直す"""
+        self.done = [d for d in self.done if update - d.update <= self.rc.keep_updates]
+        if not self.done:
+            return None
+        t = {k: torch.cat([d.t[k] for d in self.done]).to(dev) for k in self.done[0].t}
+        w = np.array([d.weight for d in self.done])
+        return {"t": t, "target": torch.from_numpy(np.stack([d.target for d in self.done])).to(dev),
+                "weight": torch.from_numpy(w / w.mean()).float().to(dev)}
+
+    def take_stats(self) -> dict:
+        out = dict(self.stats) | {"pending": len(self.pending), "buffer": len(self.done), "outcomes": len(self.outcomes)}
+        for k in self.stats:
+            self.stats[k] = 0
+        return out
+
+
+def recheck_loss(model, rt: dict, bf16: bool) -> torch.Tensor:
+    """Σ w KL(π_target ‖ π_θ) ／ Σ w"""
+    from .rollout import forward
+
+    out = forward(model, rt["t"], bf16, critic=False)
+    logp = torch.log_softmax(out.logits.float(), -1)
+    tgt = rt["target"]
+    kl = (tgt * (torch.log(tgt.clamp(min=1e-12)) - logp)).masked_fill(tgt <= 0, 0.0).sum(-1)
+    w = rt["weight"]
+    return (w * kl).sum() / w.sum()

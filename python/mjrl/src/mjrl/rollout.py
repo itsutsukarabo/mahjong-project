@@ -114,6 +114,13 @@ class Collector:
         self.term_cat = {c: [0.0, 0] for c in ("hora", "deal_in", "other")}
         # シャンテン数を悪化させる打牌の割合（最新のモデルの席。抽選・一番確率の高い行動）
         self.discard = DiscardStats(self.env.policy_layout, mj_py.action_names(), self.num_players)
+        # D-099：抜き取り再検証（枝分かれの卓は学習の行に入れない）
+        self.recheck = None
+        if cfg.recheck.enabled:
+            from .recheck_train import Rechecker
+
+            self.recheck = Rechecker(cfg, self.env, self.num_players, cfg.seed)
+        self.update_idx = 0
 
     def _assign_new_games(self, table: np.ndarray, game_id: np.ndarray) -> None:
         new = self.table_game[table] != game_id
@@ -157,9 +164,16 @@ class Collector:
                 table = b["table"]
                 seat = b["seat"].astype(np.int64)
                 game_id = b["game_id"]
-                self._assign_new_games(table, game_id)
-                who = self.seat_model[table, seat]
-                learner = who == LATEST
+                # 枝分かれの卓の行（D-099）：席の割り当ては枝分かれした時点のもの。学習の行にしない
+                isb = b["branch_of"] >= 0 if "branch_of" in b else np.zeros(len(table), bool)
+                nb = ~isb
+                self._assign_new_games(table[nb], game_id[nb])
+                who = np.full(len(table), LATEST, np.int64)
+                who[nb] = self.seat_model[table[nb], seat[nb]]
+                bi = np.nonzero(isb)[0]
+                if len(bi):
+                    who[bi] = self.recheck.branch_models(b, bi)
+                learner = (who == LATEST) & nb
             with timer("h2d"):
                 t = to_device(b, TENSOR_KEYS, self.dev)
             actions = np.zeros(len(table), np.int64)
@@ -175,11 +189,21 @@ class Collector:
                     lt["value"] = out.value
                     actions[li] = a.cpu().numpy()
                     greedy = out.logits.argmax(-1).cpu().numpy()
-                for v in np.unique(who[~learner]):
-                    oi = np.nonzero(who == v)[0]
+                for v in np.unique(who[~learner & nb]):
+                    oi = np.nonzero((who == v) & nb)[0]
                     ot = take(t, torch.from_numpy(oi).to(self.dev))
                     o = forward(opponents[int(v)], ot, cfg.ppo.bf16, critic=False)
                     actions[oi] = torch.distributions.Categorical(logits=o.logits).sample().cpu().numpy()
+                # 枝分かれの卓の行：打ち手ごとにまとめて推論し、共通乱数で選ぶ（D-093・D-099）
+                for v in np.unique(who[bi]) if len(bi) else ():
+                    oi = bi[who[bi] == v]
+                    m = model if int(v) == LATEST else opponents[int(v)]
+                    o = forward(m, take(t, torch.from_numpy(oi).to(self.dev)), cfg.ppo.bf16, critic=False)
+                    pr = torch.softmax(o.logits.float(), -1).cpu().numpy()
+                    actions[oi] = self.recheck.branch_actions(b, oi, pr)
+                # 抜き取り（枝分かれの卓は step の前に作る：判断ポイントが待っている間だけ複製できる）
+                if self.recheck is not None and len(li):
+                    self.recheck.select(b, li, torch.softmax(out.logits.float(), -1), actions, self.seat_model[table[li]], self.update_idx)
             gpu.sample()
             with timer("bookkeeping"):
                 k = len(li)
@@ -197,7 +221,7 @@ class Collector:
                     self.last[key] = idx
                     TB[idx], SE[idx], GI[idx], ST[idx], P[idx] = table[li], seat[li], game_id[li], step, phi
                     n += k
-                self.decisions += len(table)
+                self.decisions += int(nb.sum())
             s = time.perf_counter()
             self.batch = self.env.step(b["decision_id"], actions)
             el = time.perf_counter() - s
@@ -209,7 +233,10 @@ class Collector:
             timer.add("env_pack", d[2])
             timer.add("transfer_rust_to_numpy", max(el - d.sum(), 0.0))
             with timer("bookkeeping"):
-                fin = self.batch["finished"]
+                fin = [f for f in self.batch["finished"] if f.get("branch") is None]
+                fbr = [f for f in self.batch["finished"] if f.get("branch") is not None]
+                if fbr and self.recheck is not None:
+                    self.recheck.finished(fbr, terminal_reward(cfg.reward, finished_arrays(fbr)))
                 if fin:
                     fa = finished_arrays(fin)
                     ft = fa["table"]

@@ -41,6 +41,8 @@ class ModelCfg:
     # D-083・D-084・D-087：候補ごとの項に、mj-features の cand_x（待ち・ダマの役と点数・良い形・守り）を足し、
     # 立直の打牌だけに足す項・ポンの項・見送りの項を持つ（cand_head と一緒に使う）
     cand_v2: bool = False
+    # D-101：北抜き・暗槓・加槓・大明槓の候補ごとの項（cand_x の末尾の 70 × 6。最後の層は 0 で始める。cand_v2 が要る）
+    cand_kan: bool = False
 
 
 @dataclass
