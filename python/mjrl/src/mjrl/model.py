@@ -96,8 +96,9 @@ class MjModel(nn.Module):
             self.register_buffer("slot_kind", torch.from_numpy(kind), persistent=False)
         self.cand_v2 = bool(cfg.cand_v2)
         if self.cand_v2:
-            if self.cand_head is None or dims.cand_x != CAND_X:
-                raise ValueError(f"cand_v2 needs cand_head and Dims.cand_x == {CAND_X} (got {dims.cand_x})")
+            # cand_x は D-101 で末尾に区画を足した（前の区画の位置は同じ）ので、足す前の長さ以上ならよい
+            if self.cand_head is None or dims.cand_x < CAND_X:
+                raise ValueError(f"cand_v2 needs cand_head and Dims.cand_x >= {CAND_X} (got {dims.cand_x})")
             # 候補ごとの項の入力を 6 + 11 にする（cand_head を作り直す）
             self.cand_head = mlp(CAND_FEATURES + CAND_PER_TILE, cfg.cand_hidden, 1)
             self.riichi_head = mlp(CAND_FEATURES + CAND_PER_TILE, cfg.cand_hidden, 1)
@@ -110,6 +111,14 @@ class MjModel(nn.Module):
             self.register_buffer("is_reach", torch.from_numpy(reach), persistent=False)
             self.register_buffer("is_pon", torch.from_numpy(pon), persistent=False)
             self.register_buffer("is_pass", torch.from_numpy(pas), persistent=False)
+        self.cand_kan = bool(getattr(cfg, "cand_kan", False))
+        if self.cand_kan:
+            if not self.cand_v2 or dims.cand_x < CAND_X_KAN:
+                raise ValueError(f"cand_kan needs cand_v2 and Dims.cand_x >= {CAND_X_KAN} (got {dims.cand_x})")
+            self.kan_head = mlp(CAND_KAN, cfg.cand_hidden // 2, 1)
+            nn.init.zeros_(self.kan_head[-1].weight)
+            nn.init.zeros_(self.kan_head[-1].bias)
+            self.register_buffer("kan_slot", torch.from_numpy(kan_tables()), persistent=False)
 
     def cand_logits(self, policy: torch.Tensor, cand_x: torch.Tensor | None = None) -> torch.Tensor:
         """D-071：打牌の候補ごとの項（B, 325）。打牌でない行動は 0。cand_v2 なら D-083・D-084・D-087 の項も足す"""
@@ -145,6 +154,13 @@ class MjModel(nn.Module):
         pon_t = self.pon_head(pon_x).float() * pon_x[:, :1]  # (B, 1)。ポンできる判断だけ
         pass_t = self.pass_head(pass_x).float() * pass_x[:, :1]
         out = out + torch.where(self.is_pon, pon_t, zero) + torch.where(self.is_pass, pass_t, zero)
+        if self.cand_kan:
+            # D-101：北抜き・槓の候補ごとの項（できる候補だけ）
+            q = 37 * CAND_PER_TILE + 2 * CAND_CALL
+            kx = cx[:, q : q + CAND_KAN_SLOTS * CAND_KAN].view(b, CAND_KAN_SLOTS, CAND_KAN)
+            kt = self.kan_head(kx).squeeze(-1).float() * kx[..., 0]
+            ks = self.kan_slot
+            out = out + torch.where(ks >= 0, kt[:, ks.clamp(min=0)], zero)
         return out
 
     def trunk_parameters(self) -> list[nn.Parameter]:
@@ -203,6 +219,34 @@ CAND_FEATURES = 6
 CAND_PER_TILE = 11
 CAND_CALL = 5
 CAND_X = 37 * CAND_PER_TILE + 2 * CAND_CALL
+# D-101（obs::CAND_KAN・CAND_KAN_SLOTS）：北抜き 1・大明槓 1・暗槓 34・加槓 34 の候補ごとに 6
+CAND_KAN = 6
+CAND_KAN_SLOTS = 2 + 34 + 34
+CAND_X_KAN = CAND_X + CAND_KAN_SLOTS * CAND_KAN
+
+
+def kan_tables():
+    """行動の番号 → 北抜き・槓の候補の位置（北抜き 0、大明槓 1、暗槓 2 ＋ 牌の種類、加槓 36 ＋ 牌の種類。ほかは -1）"""
+    import mj_py
+    import numpy as np
+
+    slot_tile, kind = cand_tables()
+    from .stats import TILE_NAMES
+
+    idx = {n: i for i, n in enumerate(TILE_NAMES)}
+    names = mj_py.action_names()
+    out = np.full(len(names), -1, np.int64)
+    for a, n in enumerate(names):
+        p = n.split(":")
+        if p[0] == "kita":
+            out[a] = 0
+        elif p[0] == "daiminkan":
+            out[a] = 1
+        elif p[0] == "ankan":
+            out[a] = 2 + int(kind[idx[p[1]]])
+        elif p[0] == "kakan":
+            out[a] = 2 + 34 + int(kind[idx[p[1]]])
+    return out
 
 
 def call_tables():

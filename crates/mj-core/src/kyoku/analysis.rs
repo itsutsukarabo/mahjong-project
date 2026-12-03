@@ -57,6 +57,26 @@ pub struct Safety {
     pub ryanmen_safe_all: bool,
 }
 
+/// 北抜き・槓の種類（D-101）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KanAct {
+    Kita,
+    Ankan,
+    Kakan,
+    Daiminkan,
+}
+
+/// 北抜き・槓の後の形（D-101。嶺上牌を引く前の 13枚形）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KanLook {
+    pub shanten: i8,
+    pub ukeire: u8,
+    /// 聴牌なら待ちの残り枚数（見えていない枚数）、聴牌でなければ 0
+    pub wait_remaining: u8,
+    /// 前と後の両方で聴牌し、待ちの種類が同じ（前：北抜き・暗槓・加槓はその牌を切った形、大明槓は今の 13枚形）
+    pub waits_same: bool,
+}
+
 /// 席から見える情報（自分の手・副露、見えている牌、場の情報、立直者の現物）
 #[derive(Debug, Clone, PartialEq)]
 pub struct SeatView {
@@ -176,6 +196,85 @@ impl SeatView {
             info.riichi_points = riichi_sum as f32 / f32::from(info.remaining);
         }
         Some(info)
+    }
+
+    /// D-101：北抜き・暗槓・加槓・大明槓（`kind` の牌）をした後の形。できない形なら None
+    pub fn kan_lookahead(
+        &self,
+        rules: &Rules,
+        calc: &ShantenCalc,
+        act: KanAct,
+        kind: TileKind,
+    ) -> Option<KanLook> {
+        let k = kind.index();
+        let mut h = self.hand;
+        let mut sets = self.sets.clone();
+        let mut closed = self.closed;
+        // 前の形（待ちを比べる）
+        let mut before = self.hand;
+        match act {
+            KanAct::Kita | KanAct::Kakan => {
+                if h[k] == 0 {
+                    return None;
+                }
+                h[k] -= 1;
+                before[k] -= 1;
+                if act == KanAct::Kakan {
+                    let i = sets
+                        .iter()
+                        .position(|s| s.kind == OpenKind::Pon && s.tile == kind)?;
+                    sets[i].kind = OpenKind::Minkan;
+                }
+            }
+            KanAct::Ankan => {
+                if h[k] < 4 {
+                    return None;
+                }
+                h[k] -= 4;
+                before[k] -= 1;
+                sets.push(OpenSet {
+                    kind: OpenKind::Ankan,
+                    tile: kind,
+                });
+            }
+            KanAct::Daiminkan => {
+                if h[k] < 3 {
+                    return None;
+                }
+                h[k] -= 3;
+                sets.push(OpenSet {
+                    kind: OpenKind::Minkan,
+                    tile: kind,
+                });
+                closed = false;
+            }
+        }
+        let unseen = self.unseen();
+        let melds = sets.len() as u8;
+        let sh = Self::shape_of(calc, &h, melds, &unseen);
+        let wait = self.wait_info_sets(rules, &h, &sets, closed, &unseen);
+        let mask = |hand: &KindCounts, m: u8| -> u64 {
+            let mut out = 0u64;
+            for x in 0..NUM_KINDS {
+                if hand[x] >= 4 || !kind_exists(rules, x) {
+                    continue;
+                }
+                let mut hh = *hand;
+                hh[x] += 1;
+                if calc.shanten(&hh, m) == -1 {
+                    out |= 1 << x;
+                }
+            }
+            out
+        };
+        let after_m = mask(&h, melds);
+        let before_m = mask(&before, self.melds());
+        Some(KanLook {
+            shanten: sh.shanten,
+            ukeire: sh.ukeire,
+            wait_remaining: wait.map_or(0, |w| w.remaining),
+            waits_same: after_m != 0 && after_m == before_m,
+        })
     }
 
     /// 自分の手（13枚形）が聴牌なら待ちの情報
@@ -537,10 +636,12 @@ impl Kyoku {
 
 #[cfg(test)]
 mod tests {
+    use super::{KanAct, NUM_KINDS, SeatView};
     use crate::rules::presets;
     use crate::scenario::Scenario;
     use crate::shanten::ShantenCalc;
     use crate::tile::TileKind;
+    use crate::yaku::{OpenKind, OpenSet};
 
     fn k(s: &str) -> TileKind {
         s.parse::<crate::tile::Tile>().unwrap().kind()
@@ -622,6 +723,90 @@ mod tests {
         let w = k2.wait_info(1).unwrap();
         assert_eq!((w.remaining, w.dama_remaining), (7, 7));
         assert_eq!((w.dama_points, w.riichi_points), (2000.0, 3900.0));
+    }
+
+    /// 手（と副露）だけを決めた席の視点（見えている牌は自分の手と副露だけ）
+    fn view(hand: &str, sets: Vec<OpenSet>) -> SeatView {
+        let mut h = [0u8; NUM_KINDS];
+        for t in hand.split_whitespace() {
+            h[k(t).index()] += 1;
+        }
+        let mut seen = h;
+        for st in &sets {
+            let n = if matches!(st.kind, OpenKind::Pon) {
+                3
+            } else {
+                4
+            };
+            seen[st.tile.index()] += n;
+        }
+        SeatView {
+            hand: h,
+            closed: sets.iter().all(|x| x.kind == OpenKind::Ankan),
+            sets,
+            seen,
+            dora_indicators: vec![k("E")],
+            bakaze: k("E"),
+            jikaze: k("S"),
+            oya: false,
+            aka: 0,
+            kita: 0,
+            riichi_genbutsu: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn kan_lookahead_hand_counted() {
+        // D-101：北抜き・暗槓・加槓・大明槓の後の形（手で数えた局面）
+        let rules = presets::tenhou_sanma();
+        let calc = ShantenCalc::new(rules.tiles.manzu);
+        // 聴牌（1s・4s 待ち）で北を引いた：北抜きの後も同じ 13枚形で聴牌、待ちは同じ、残りは 1s・4s の見えない 4 ＋ 4 − 手の 0 ＝ 8 枚
+        let v = view("1p 2p 3p 4p 5p 6p 7s 8s 9s 2s 3s 9p 9p N", vec![]);
+        let l = v
+            .kan_lookahead(&rules, &calc, KanAct::Kita, k("N"))
+            .unwrap();
+        assert_eq!((l.shanten, l.wait_remaining, l.waits_same), (0, 8, true));
+        // 暗槓で待ちが変わらない：2p を4枚目を引いて暗槓、9p の単騎のまま（9p の見えない 3 枚）
+        let v = view("2p 2p 2p 2p 5p 6p 7p 3s 4s 5s 7s 8s 9s 9p", vec![]);
+        let l = v
+            .kan_lookahead(&rules, &calc, KanAct::Ankan, k("2p"))
+            .unwrap();
+        assert_eq!((l.shanten, l.wait_remaining, l.waits_same), (0, 3, true));
+        // 暗槓で待ちが変わる：3p を暗槓すると 4p5p の両面（3p・6p）と 9p の対子だけになり、切る前（3p を切った形）の待ちと違う
+        let v = view("3p 3p 3p 3p 4p 5p 7s 8s 9s 3s 4s 5s 9p 9p", vec![]);
+        let l = v
+            .kan_lookahead(&rules, &calc, KanAct::Ankan, k("3p"))
+            .unwrap();
+        assert_eq!(l.shanten, 0);
+        assert!(!l.waits_same);
+        // 加槓：ポンしてある白に4枚目を足す。残りは 4p・7p の両面のまま
+        let v = view(
+            "P 5p 6p 3s 4s 5s 7s 8s 9s 9p 9p",
+            vec![OpenSet {
+                kind: OpenKind::Pon,
+                tile: k("P"),
+            }],
+        );
+        let l = v
+            .kan_lookahead(&rules, &calc, KanAct::Kakan, k("P"))
+            .unwrap();
+        assert_eq!((l.shanten, l.waits_same), (0, true));
+        assert_eq!(l.wait_remaining, 8);
+        // できない形：白のポンがないのに加槓、4枚ないのに暗槓
+        assert!(
+            v.kan_lookahead(&rules, &calc, KanAct::Kakan, k("5p"))
+                .is_none()
+        );
+        assert!(
+            v.kan_lookahead(&rules, &calc, KanAct::Ankan, k("9p"))
+                .is_none()
+        );
+        // 大明槓（13枚形から）：3枚持っている 7p を大明槓すると 10枚＋槓
+        let v = view("7p 7p 7p 2s 3s 4s 6s 7s 8s 9p 9p 1s 2s", vec![]);
+        let l = v
+            .kan_lookahead(&rules, &calc, KanAct::Daiminkan, k("7p"))
+            .unwrap();
+        assert_eq!(l.shanten, 0);
     }
 
     #[test]

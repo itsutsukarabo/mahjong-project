@@ -19,7 +19,9 @@ use crate::yaku::{self, OpenKind, OpenSet, RiichiKind, WinInput, WinResult, Yaku
 use std::sync::Arc;
 
 mod analysis;
-pub use analysis::{GOOD_WAIT_REMAINING, PonLook, Safety, SeatView, Shape, WaitInfo};
+pub use analysis::{
+    GOOD_WAIT_REMAINING, KanAct, KanLook, PonLook, Safety, SeatView, Shape, WaitInfo,
+};
 
 const NORTH: usize = 30;
 

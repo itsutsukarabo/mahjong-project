@@ -12,7 +12,7 @@ use mj_core::action::Action;
 use mj_core::agari;
 use mj_core::catalog::{CATALOG, Kind};
 use mj_core::event::Event;
-use mj_core::kyoku::SeatView;
+use mj_core::kyoku::{KanAct, SeatView};
 use mj_core::rules::{AnkanVisibility, GameLength, Rules, lookup, rules_to_table};
 use mj_core::shanten::ShantenCalc;
 use mj_core::tile::{KindCounts, NUM_KINDS, Tile, TileKind};
@@ -246,8 +246,14 @@ pub const CAND_PER_TILE: usize = 11;
 /// ポン（D-083）と見送りの特徴：それぞれ [ある、シャンテン数 / 8、受け入れ / 60、聴牌なら待ちの見えない枚数 / 12、役が確定]。
 /// ポンはポンした後に一番良い牌を切ったとき、見送りは今の手のまま。ポンできる判断のときだけ（ほかは 0）
 pub const CAND_CALL: usize = 5;
-/// `cand_x` の次元（37 × 11 ＋ ポン 5 ＋ 見送り 5）
-pub const CAND_X: usize = 37 * CAND_PER_TILE + 2 * CAND_CALL;
+/// 北抜き・暗槓・加槓・大明槓の候補ごとの特徴の数（D-101）：その行動の後（嶺上牌を引く前の 13枚形）の
+/// [できる、シャンテン数 / 8、受け入れ / 60、聴牌なら待ちの見えない枚数 / 12、嶺上牌を引く（できるなら 1）、
+/// 待ちが変わらない（前と後の両方で聴牌し待ちの種類が同じ。前は、北抜き・暗槓・加槓はその牌を切った形、大明槓は今の 13枚形）]
+pub const CAND_KAN: usize = 6;
+/// 北抜き・槓の候補の並び（D-101）：北抜き 1、大明槓 1、暗槓（牌の種類 34）、加槓（牌の種類 34）
+pub const CAND_KAN_SLOTS: usize = 2 + 34 + 34;
+/// `cand_x` の次元（37 × 11 ＋ ポン 5 ＋ 見送り 5 ＋ 北抜き・槓 70 × 6）。D-101 の区画は末尾に足した（前の区画の位置は変えない）
+pub const CAND_X: usize = 37 * CAND_PER_TILE + 2 * CAND_CALL + CAND_KAN_SLOTS * CAND_KAN;
 
 /// 補助タスクのラベルの区画（相対の席 1〜3 の順。三麻・四麻で同じ長さ。いない席は 0）
 /// - `opp_hand`：他家の手の中の牌の枚数（34 種 × 3、0〜4 の整数）
@@ -394,6 +400,36 @@ impl Observer {
         let mut done = [false; NUM_KINDS];
         let mut per_kind = [[0f32; CAND_PER_TILE]; NUM_KINDS];
         let mut pon: Option<TileKind> = None;
+        // D-101：北抜き・槓の候補ごとの項
+        let kan_base = 37 * CAND_PER_TILE + 2 * CAND_CALL;
+        let kan_slot = |slot: usize, act: KanAct, kind: TileKind, out: &mut Vec<f32>| {
+            if let Some(l) = v.kan_lookahead(rules, &self.calc, act, kind) {
+                let o = kan_base + slot * CAND_KAN;
+                out[o] = 1.0;
+                out[o + 1] = f32::from(l.shanten) / 8.0;
+                out[o + 2] = f32::from(l.ukeire) / 60.0;
+                out[o + 3] = f32::from(l.wait_remaining) / 12.0;
+                out[o + 4] = 1.0;
+                out[o + 5] = f32::from(u8::from(l.waits_same));
+            }
+        };
+        for a in choices {
+            match a {
+                Action::Kita => {
+                    kan_slot(0, KanAct::Kita, TileKind::new(30).expect("north"), &mut out)
+                }
+                Action::Daiminkan => {
+                    if let Some(k) = st.last_discard {
+                        kan_slot(1, KanAct::Daiminkan, k, &mut out);
+                    }
+                }
+                Action::Ankan(k) => kan_slot(2 + k.index(), KanAct::Ankan, *k, &mut out),
+                Action::Kakan(t) => {
+                    kan_slot(2 + 34 + t.kind().index(), KanAct::Kakan, t.kind(), &mut out)
+                }
+                _ => {}
+            }
+        }
         for a in choices {
             let tile = match a {
                 Action::Dahai { tile, .. } | Action::Reach { tile, .. } => *tile,
@@ -516,6 +552,7 @@ impl Observer {
                         st.drawn = None;
                     }
                     st.discards[usize::from(*actor)].push(*tile);
+                    st.last_discard = Some(tile.kind());
                     st.visible[tile.kind().index()] += 1;
                     let bit = 1u64 << tile.kind().index();
                     st.disc_mask[usize::from(*actor)] |= bit;
@@ -976,6 +1013,8 @@ struct State {
     disc_mask: Vec<u64>,
     /// 席ごとの、その人の立直の後に他家が切った牌の種類（現物、D-087）
     passed: Vec<u64>,
+    /// 最後に切られた牌の種類（大明槓の候補の牌。D-101）
+    last_discard: Option<TileKind>,
 }
 
 impl State {
@@ -1003,6 +1042,7 @@ impl State {
             own_sets: Vec::new(),
             own_meld_red: 0,
             disc_mask: vec![0; n],
+            last_discard: None,
             passed: vec![0; n],
         }
     }
