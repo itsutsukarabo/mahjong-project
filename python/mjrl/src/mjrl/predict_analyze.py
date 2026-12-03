@@ -189,6 +189,24 @@ def main() -> None:
                 se = float(np.sqrt(y_[mm].mean() * (1 - y_[mm].mean()) / mm.sum()))
                 out.append({"bin": f"{lo:.1f}-{min(hi, 1):.1f}", "n": int(mm.sum()), "pred": float(p_[mm].mean()), "label": float(y_[mm].mean()), "label_se": se})
         return {"pairs": int(m.sum()), "ece": ece(p_, y_), "brier": float(((p_ - y_) ** 2).mean()), "table": out}
+    # 直し方の案（D-108）：全部の候補の答えで較正（Platt。対局の半分で当てはめ、残りの半分で確かめる）
+    g_ = r["game_id"][pr_["rows"]]
+    fit_m = (g_ % 2) == 0
+    lg = np.log(np.clip(pa, 1e-6, 1 - 1e-6) / np.clip(1 - pa, 1e-6, 1))
+    ca, cb = platt(lg[fit_m], ya[fit_m])
+    pa_cal = 1 / (1 + np.exp(-(ca * lg + cb)))
+    def table_with(p_all, m):
+        p_, y_ = p_all[m], ya[m]
+        out = []
+        for lo, hi in ((0, 0.1), (0.1, 0.2), (0.2, 0.3), (0.3, 0.4), (0.4, 0.5), (0.5, 0.7), (0.7, 1.01)):
+            mm = (p_ >= lo) & (p_ < hi)
+            if mm.any():
+                out.append({"bin": f"{lo:.1f}-{min(hi, 1):.1f}", "n": int(mm.sum()), "pred": float(p_[mm].mean()), "label": float(y_[mm].mean())})
+        return {"pairs": int(m.sum()), "ece": ece(p_, y_), "table": out}
+    res["deal_in_recalibration_all_candidates_d108"] = {
+        "platt": {"a": ca, "b": cb}, "fit": "game_id が偶数の対局の全部の候補",
+        "test_all": table_with(pa_cal, ~fit_m), "test_chosen": table_with(pa_cal, ~fit_m & chosen), "test_not_chosen": table_with(pa_cal, ~fit_m & ~chosen),
+        "test_all_before": table_with(pa, ~fit_m)}
     res["deal_in_all_candidates_d108"] = {"all": table(np.ones(len(pa), bool)), "chosen": table(chosen), "not_chosen": table(~chosen),
                                           "note": "答えはその時点の他家の待ち・役・フリテンから計算したもの（全部の打牌の候補で同じ作り方）"}
 
