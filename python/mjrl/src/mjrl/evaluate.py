@@ -239,7 +239,8 @@ class Evaluator:
         self.cfg = cfg
         self.dev = torch.device("cuda" if torch.cuda.is_available() and cfg.device == "cuda" else "cpu")
         if self.dev.type == "cuda":
-            torch.cuda.set_per_process_memory_fraction(0.15)
+            # 学習（gpu.memory_fraction）と分け合う。D-100 の頭のあるモデルの記録（predict_eval・quality）のために 0.15 から 0.2 に
+            torch.cuda.set_per_process_memory_fraction(0.2)
         self.eval_log = JsonlLog(run / "eval.jsonl")
         self.pairs_log = JsonlLog(run / "pairs.jsonl")
         self.rating_log = JsonlLog(run / "rating.jsonl")
