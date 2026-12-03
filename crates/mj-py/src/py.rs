@@ -193,7 +193,16 @@ fn to_py<'py>(py: Python<'py>, inner: &Inner, b: Batch) -> PyResult<Bound<'py, P
             f.branch.map(|b| (b.parent, b.seat, b.cand, b.rep)),
         )?;
         // D-100：席ごとのあがり役の答え（46 の 0/1、答えがない席は None）
-        x.set_item("yaku_label", f.yaku_label)?;
+        // Vec<u8> のままだと bytes になるので整数の list にする
+        let yl: Vec<Option<Vec<i64>>> = f
+            .yaku_label
+            .iter()
+            .map(|o| {
+                o.as_ref()
+                    .map(|v| v.iter().map(|&x| i64::from(x)).collect())
+            })
+            .collect();
+        x.set_item("yaku_label", yl)?;
         fin.append(x)?;
     }
     d.set_item("finished", fin)?;
