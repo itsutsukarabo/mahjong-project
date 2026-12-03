@@ -360,7 +360,18 @@ export class RunWatcher {
   }
 
   sampleList(): SampleEntry[] {
-    return [...this.samples.values()].filter((s) => s.ready).map((s) => s.entry).sort((a, b) => b.update - a.update || a.game.localeCompare(b.game));
+    const ready = [...this.samples.values()].filter((s) => s.ready).map((s) => s.entry);
+    // 同じ選び方・同じ名前（牌山の種）が、いくつの更新にあるか
+    const seen = new Map<string, Set<number>>();
+    for (const e of ready) {
+      const k = `${e.mode}:${e.game}`;
+      seen.set(k, (seen.get(k) ?? new Set()).add(e.update));
+    }
+    for (const e of ready) {
+      const token = /(^|[._-])(same|fixed)([._-]|$)/i.test(e.game) ? "same" : /(^|[._-])(fresh|new)([._-]|$)/i.test(e.game) ? "new" : null;
+      e.wall = token ?? ((seen.get(`${e.mode}:${e.game}`)?.size ?? 0) > 1 ? "same" : "new");
+    }
+    return ready.sort((a, b) => b.update - a.update || a.game.localeCompare(b.game));
   }
 
   /** 牌譜の中身（id は sampleList にあるものだけ。それ以外は null） */

@@ -61,6 +61,11 @@ export interface SampleEntry {
   mode: Mode;
   game: string;
   time: number;
+  /**
+   * 牌山：same = 同じ牌山（ほかの更新でも同じ牌山で打った牌譜）、new = 毎回新しい牌山。牌譜の名前に same・fixed／fresh・new の印が
+   * あればそれ、なければ同じ名前（牌山の種）が2つ以上の更新にあるかで決める（STREAM_UI §3.8）
+   */
+  wall?: "same" | "new";
 }
 
 /** events.jsonl の1行（学習の開始・再開・停止・記念のモデルの保存）。種類・更新の番号・時刻だけ（チェックポイントのパスは送らない） */

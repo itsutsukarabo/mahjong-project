@@ -69,6 +69,29 @@ async function open(page: Page, query = ""): Promise<string[]> {
 
 const pos = (page: Page) => page.evaluate(() => window.__stream.position());
 
+/** 部品を出す（たたんでいれば開く） */
+async function showControls(page: Page): Promise<void> {
+  await page.evaluate(() => (window as unknown as { __showControls: () => void }).__showControls());
+  const bar = page.locator("#controls");
+  if (await bar.evaluate((b) => b.classList.contains("ctl-collapsed"))) await bar.locator("[data-ctl=toggle]").click();
+  await expect(bar).not.toHaveClass(/ctl-collapsed/);
+}
+
+/** 部品が、牌（手牌・河・副露・北抜き・他家の手牌）・判断カード・結果の窓・対局の終わりの窓に重なっていないか */
+const overlapsWithTable = (page: Page) =>
+  page.evaluate(() => {
+    const c = document.querySelector("#controls")!.getBoundingClientRect();
+    const out: string[] = [];
+    for (const e of document.querySelectorAll("#table .tile, #table .result, #table [data-part=kita], [data-part=decision-card], #table .dora")) {
+      const r = e.getBoundingClientRect();
+      if (r.width > 0 && c.left < r.right - 0.5 && r.left < c.right - 0.5 && c.top < r.bottom - 0.5 && r.top < c.bottom - 0.5) out.push((e as HTMLElement).className || e.tagName);
+    }
+    // 画面と卓の領域（#left）からはみ出さない
+    const left = document.querySelector("#left")!.getBoundingClientRect();
+    if (c.right > left.right + 0.5 || c.bottom > left.bottom + 0.5 || c.left < left.left - 0.5) out.push("outside #left");
+    return out;
+  });
+
 /**
  * 今の時点で、表示が注釈どおりか：判断カード（全席）はその局の今までの最後の判断、手牌の下の帯は下の席の今の時点の判断があるときだけ確率が出る
  */
@@ -107,7 +130,7 @@ test("pauses, steps, moves between kyoku, jumps, picks a past log and returns to
   // 下の席の判断の時点へ飛ぶ（局と手を選ぶ）→ 帯に確率、その席のカードが「いまの判断」
   const seat = (await page.evaluate(() => window.__stream.seat()))!;
   const d = (await page.evaluate(() => window.__stream.decisions())).filter((x) => x.seat === seat)[3]!;
-  await page.evaluate(() => (window as unknown as { __showControls: () => void }).__showControls());
+  await showControls(page);
   await page.locator("[data-ctl=event]").fill(String(d.event));
   await page.locator("[data-ctl=event]").press("Enter");
   await expect.poll(async () => (await pos(page))!.event).toBe(d.event);
@@ -138,7 +161,7 @@ test("pauses, steps, moves between kyoku, jumps, picks a past log and returns to
   await page.keyboard.press("Home");
   await expect.poll(async () => await pos(page)).toMatchObject({ kyoku: 1, event: 0 });
   // 局の一覧から選ぶ
-  await page.evaluate(() => (window as unknown as { __showControls: () => void }).__showControls());
+  await showControls(page);
   await page.locator("[data-ctl=kyoku]").selectOption("4");
   await expect.poll(async () => await pos(page)).toMatchObject({ kyoku: 4, event: 0 });
   await expectDecisionsShown(page);
@@ -171,6 +194,35 @@ test("pauses, steps, moves between kyoku, jumps, picks a past log and returns to
   // 名札に「段位 —」を出さない（AI・ボットの席）
   await expect(page.locator(".plate-rank")).toHaveCount(0);
   expect(errors).toEqual([]);
+});
+
+test("puts the controls in the free space right of the table without covering tiles, folding them when the space is small", async ({ page }) => {
+  await open(page);
+  await page.keyboard.press(" ");
+  // 和了の結果の窓が出ている時点と、ふつうの時点の両方で
+  // 局 0 の和了（結果の窓）・局 3 の途中・最後の局の終わり（対局の終わりの窓）
+  for (const [k, e] of [[0, 82], [3, 20], [9, 9999]] as const) {
+    await showControls(page);
+    await page.locator("[data-ctl=kyoku]").selectOption(String(k));
+    await expect.poll(async () => (await pos(page))!.kyoku).toBe(k);
+    await showControls(page);
+    await page.locator("[data-ctl=event]").fill(String(e));
+    await page.locator("[data-ctl=event]").press("Enter");
+    await expect.poll(async () => (await pos(page))!.event).toBeGreaterThan(0);
+    await page.evaluate(() => (window as unknown as { __showControls: () => void }).__showControls());
+    const bar = page.locator("#controls");
+    await expect(bar).toHaveClass(/ctl-on/);
+    // たたんだ状態（1280×720）でも、開いた状態でも重ならない
+    expect(await overlapsWithTable(page), `kyoku ${k} event ${e}`).toEqual([]);
+    await showControls(page);
+    expect(await overlapsWithTable(page), `kyoku ${k} event ${e} (open)`).toEqual([]);
+    // 盤の右側：部品の左端が盤（右の席の手牌の帯を含む）の右端より右
+    const [cl, br] = await page.evaluate(() => [document.querySelector("#controls")!.getBoundingClientRect().left, document.querySelector("#table .board")!.getBoundingClientRect().right]);
+    expect(cl!).toBeGreaterThan(br!);
+  }
+  // 1920×1080 は全部を開いて入る（たたまない）。1280×720 はたたむ（小さなボタンだけ）
+  const wide = page.viewportSize()!.width >= 1920;
+  expect(await page.locator("#controls").evaluate((b) => b.classList.contains("ctl-collapsible"))).toBe(!wide);
 });
 
 test("shows the controls only while the mouse moves, and not at all with controls=0", async ({ page }) => {

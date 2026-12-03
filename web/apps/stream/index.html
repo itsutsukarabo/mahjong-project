@@ -46,6 +46,8 @@
       #table .stage { justify-content: center; }
       /* 卓の中の文字を配信で読める大きさに（zoom は transform と違い、拡大した大きさで描き直すのでにじまない） */
       #table .result { zoom: 1.3; }
+      /* 低い画面（1280×720 など）では拡大しない（右側の操作の部品の場所に結果の窓がはみ出さないように） */
+      @media (max-height: 800px) { #table .result { zoom: 1; } }
       #table .result-close { display: none; } /* 配信では押さない（自動で閉じる） */
       #table .plate { font-size: 17px; }
       #table .plate-rank, #table .plate-riichi, #table .plate-arrow, #table .plate-oya::after { font-size: 13px; }
@@ -57,16 +59,31 @@
       #notice { position: absolute; left: 1.2rem; right: 1.2rem; top: calc(23vh + 0.6rem); z-index: 5; padding: 0.5rem 0.8rem; border-radius: 0.45rem; background: rgba(74, 24, 20, 0.95); border: 2px solid #e66767; color: #fff; font-size: 0.8rem; font-weight: 700; line-height: 1.45; }
       #notice[hidden] { display: none; }
       /* 再生の操作（STREAM_UI §3.8）：マウスを乗せたときだけ出す */
-      .ctl { position: absolute; left: 50%; bottom: 0.6rem; transform: translateX(-50%); z-index: 8; display: flex; flex-direction: column; gap: 0.3rem; padding: 0.45rem 0.6rem; border-radius: 0.5rem; background: rgba(15, 20, 25, 0.94); border: 1px solid #45453f; box-shadow: 0 0.3rem 1rem rgba(0, 0, 0, 0.5); font-size: 0.62rem; opacity: 0; pointer-events: none; transition: opacity 0.2s; max-width: calc(100% - 1.2rem); box-sizing: border-box; }
+      /* 卓の右側の空きに縦に並べる（位置と大きさは main.ts の controlsArea）。入りきらなければたたむ */
+      .ctl { position: absolute; z-index: 8; display: flex; flex-direction: column; gap: 0.25rem; padding: 0.35rem 0.4rem; border-radius: 0.5rem; background: rgba(15, 20, 25, 0.94); border: 1px solid #45453f; box-shadow: 0 0.3rem 1rem rgba(0, 0, 0, 0.5); font-size: 0.6rem; opacity: 0; pointer-events: none; transition: opacity 0.2s; box-sizing: border-box; overflow: hidden; }
       .ctl.ctl-on { opacity: 1; pointer-events: auto; }
+      .ctl.ctl-collapsed { height: auto !important; }
+      .ctl.ctl-collapsed .ctl-body { display: none; }
+      .ctl-body { display: flex; flex-direction: column; gap: 0.2rem; overflow-y: auto; min-height: 0; }
+      .ctl-body > * { flex-shrink: 0; }
+      .ctl-grid .ctl-b { padding: 0.1rem 0.15rem; font-size: 0.56rem; text-align: center; }
+      .ctl-toggle { font: inherit; color: #f0efec; background: #2d4a6e; border: 1px solid #45526a; border-radius: 0.3rem; padding: 0.12rem 0.4rem; cursor: pointer; white-space: nowrap; }
+      .ctl[data-open="true"]:not(.ctl-collapsible) .ctl-toggle { display: none; }
+      .ctl-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0.2rem; }
+      .ctl-span { grid-column: 1 / -1; }
+      .ctl-label { margin-top: 0.1rem; }
+      .ctl-half { flex: 1 1 0; min-width: 0; }
+      .ctl-s { width: 100%; min-width: 0; }
+      .ctl-link { text-align: center; }
       .ctl-row { display: flex; gap: 0.3rem; align-items: center; flex-wrap: wrap; }
       .ctl-b { font: inherit; color: #f0efec; background: #2a333f; border: 1px solid #45526a; border-radius: 0.3rem; padding: 0.12rem 0.5rem; cursor: pointer; white-space: nowrap; text-decoration: none; }
       .ctl-b:hover { background: #2d4a6e; }
       .ctl-b:disabled, .ctl-b[aria-disabled="true"] { opacity: 0.45; cursor: default; }
-      .ctl-b[data-ctl="pause"] { min-width: 5.6rem; font-weight: 700; }
+      .ctl-b[data-ctl="pause"] { font-weight: 700; }
+      .ctl-b { overflow: hidden; text-overflow: ellipsis; }
       .ctl-s, .ctl-n { font: inherit; color: #f0efec; background: #1c232c; border: 1px solid #45526a; border-radius: 0.3rem; padding: 0.08rem 0.25rem; }
       .ctl-n { width: 3.6rem; }
-      .ctl-wide { max-width: 18rem; }
+
       .ctl-t { color: #c3c2b7; white-space: nowrap; }
       /* 手で操作しているときの小さな表示（配信にも映る） */
       #modeBadge { position: absolute; right: 0.8rem; top: calc(23vh + 0.4rem); z-index: 6; padding: 0.12rem 0.55rem; border-radius: 0.35rem; background: rgba(230, 194, 41, 0.92); color: #1a1a19; font-size: 0.66rem; font-weight: 800; }

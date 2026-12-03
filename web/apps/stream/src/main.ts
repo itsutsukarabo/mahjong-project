@@ -15,7 +15,7 @@ import {
 } from "../shared/protocol";
 import { renderBehavior } from "./behavior";
 import { displayName, renderSeatBand } from "./cards";
-import { type ControlState, createControls, kyokuName } from "./controls";
+import { type Area, type ControlState, type Controls, createControls, kyokuName } from "./controls";
 import { COLORS, downsample, lineChart, type Series } from "./charts";
 
 const $ = <T extends HTMLElement>(id: string): T => {
@@ -688,6 +688,7 @@ function draw(animate = false): void {
   document.body.dataset.event = String(raw.event_idx);
   document.body.dataset.kyoku = String(model.kyokuPos);
   drawMode();
+  controls?.place(controlsArea());
 }
 
 async function load(entry: SampleEntry): Promise<void> {
@@ -954,8 +955,35 @@ const actions = {
   },
 };
 let lastCopied: string | null = null;
+let controls: Controls | null = null;
 let updateControls: ((s: ControlState) => void) | null = null;
-if (CONTROLS) updateControls = createControls($("left"), actions);
+if (CONTROLS) {
+  controls = createControls($("left"), actions);
+  updateControls = (s) => controls?.update(s);
+}
+
+/**
+ * 操作の部品を置ける空き：盤の右端（右の席の手牌の帯を含む）から卓の領域（#left）の右端まで、盤の上端（隅の表示の下）から
+ * 下の席の手牌の段の上端まで。手牌・河・副露・北抜き・判断カード・結果の窓のどれにも重ならない（STREAM_UI §3.8）
+ */
+function controlsArea(): Area | null {
+  const left = $("left").getBoundingClientRect();
+  const board = document.querySelector("#table .board")?.getBoundingClientRect();
+  const self = document.querySelector("#table .self")?.getBoundingClientRect();
+  if (!board || !self) return null;
+  const gap = 8;
+  const badge = $("modeBadge").getBoundingClientRect();
+  // 隅の表示（一時停止中など）は出ていなくても場所を空けておく（出たり消えたりで部品が動かないように）
+  const badgeBottom = badge.height > 0 ? badge.bottom : $("seatband").getBoundingClientRect().bottom + 0.4 * 23 + 30;
+  const top = Math.max(board.top, badgeBottom + gap);
+  // 結果の窓・対局の終わりの窓が盤より右に出ていれば、その右から
+  const windows = [...document.querySelectorAll("#table .result")].map((e) => e.getBoundingClientRect().right);
+  const x0 = Math.max(board.right, ...windows) + gap;
+  const x1 = left.right - gap;
+  const bottom = self.top - gap;
+  if (x1 - x0 < 60 || bottom - top < 60) return null;
+  return { left: x0 - left.left, top: top - left.top, width: x1 - x0, height: bottom - top };
+}
 
 window.addEventListener("keydown", (e) => {
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.ctrlKey || e.metaKey || e.altKey) return;
