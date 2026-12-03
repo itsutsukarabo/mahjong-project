@@ -976,3 +976,29 @@ def test_isotonic_map_is_monotone_and_deal_in_eval_runs():
     model = MjModel(cfg.model, dims_of(env)).eval()
     r = deal_in_eval(model, cfg, 6, 5, torch.device("cpu"))
     assert r["pairs"] > 0 and {"all", "danger", "isotonic_map", "winner"} <= set(r)
+
+
+def test_samples_fresh_half_names_and_walls(tmp_path):
+    """2026-12-04：配信用の牌譜は半分が毎回同じ牌山（fixed）、半分が毎回新しい牌山（fresh）。名前で分かり、fixed は回をまたいで同じ配牌"""
+    from mjrl.model import MjModel, dims_of
+    from mjrl.samples import play_and_write
+
+    cfg = tiny(samples__fresh_half=True, samples__games=4)
+    env = mj_py.VecEnv(num_tables=2, seed=3, overrides="[table]\nlength = 'single'")
+    model = MjModel(cfg.model, dims_of(env)).eval()
+    out = []
+    for rnd in (0, 1):
+        ps = play_and_write(cfg, model, torch.device("cpu"), tmp_path / f"r{rnd}", rnd, f"t@u{rnd}")
+        out.append(sorted(p.name for p in ps))
+    names = out[0]
+    assert sum(".fixed.sample." in n for n in names) == 2 and sum(".fresh.sample." in n for n in names) == 2
+    def deal(p):
+        ev = [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines()]
+        return [e["tehais"] for e in ev if e.get("type") == "kyoku_start"]
+    f0 = [p for p in (tmp_path / "r0").glob("*.fixed.sample.mjlog.jsonl")]
+    f1 = [p for p in (tmp_path / "r1").glob("*.fixed.sample.mjlog.jsonl")]
+    assert sorted(x.name for x in f0) == sorted(x.name for x in f1)
+    assert all(deal(a) == deal(tmp_path / "r1" / a.name) for a in f0), "fixed walls repeat across rounds"
+    n0 = sorted(p.name for p in (tmp_path / "r0").glob("*.fresh.sample.mjlog.jsonl"))
+    n1 = sorted(p.name for p in (tmp_path / "r1").glob("*.fresh.sample.mjlog.jsonl"))
+    assert not set(n0) & set(n1), "fresh walls are new each round"

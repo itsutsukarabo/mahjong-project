@@ -31,6 +31,9 @@ from .rollout import TENSOR_KEYS, forward, to_device
 _NAMES: list[str] | None = None
 # greedy の対局の game_id ＝ 同じ牌山の sample の対局の番号 ＋ これ
 GREEDY_OFFSET = 1_000_000_000
+# fresh_half：新しい牌山の対局の game_id の始まりと、牌山の種の名前空間（学習の game_seed(env.seed, i)・評価の eval_seed とは別）
+FRESH_GID = 100_000_000
+FRESH_NS = 0x5A4D_504C_455F_4E45
 
 
 def action_names() -> list[str]:
@@ -84,7 +87,18 @@ def play_mode(
     games = per[mode]
     first = round_idx * stride
     off = GREEDY_OFFSET if mode == "greedy" else 0
-    idx = np.arange(first, first + games)
+    kind_of: dict[int, str] = {}
+    if s.fresh_half:
+        # 半分は毎回同じ牌山（番号 0..）、半分は毎回新しい牌山（番号 FRESH_GID ＋ 回ごとに進める）
+        n_fixed = (games + 1) // 2
+        fixed = np.arange(n_fixed)
+        fresh = FRESH_GID + first + np.arange(games - n_fixed)
+        idx = np.concatenate([fixed, fresh])
+        seeds = [mj_py.game_seed(s.seed, int(i)) for i in fixed] + [mj_py.game_seed(s.seed ^ FRESH_NS, int(i)) for i in fresh]
+        kind_of = {int(off + i): ("fixed" if i < FRESH_GID else "fresh") for i in idx}
+    else:
+        idx = np.arange(first, first + games)
+        seeds = [mj_py.game_seed(s.seed, int(i)) for i in idx]
     gids = off + idx
     # 席の打ち手（学習と同じ決め方。牌山の番号で決めるので、sample と greedy の同じ牌山は同じ席の割り当て）
     who = pool.assign(idx, nplayers) if pool is not None else np.full((games, nplayers), LATEST, np.int64)
@@ -95,7 +109,7 @@ def play_mode(
     label_of = {LATEST: label, -2: "rulebot", **{v: f"pool@u{v}" for v in opponents}}
     names = [[label_of[int(who[g, p])] for p in range(nplayers)] for g in range(games)]
     seat_model = {int(gids[g]): who[g] for g in range(games)}
-    sched = [(int(gids[g]), mj_py.game_seed(s.seed, int(idx[g])), list(bots)) for g in range(games)]
+    sched = [(int(gids[g]), int(seeds[g]), list(bots)) for g in range(games)]
     env = mj_py.VecEnv(
         rules=e.rules,
         num_tables=games,
@@ -174,7 +188,7 @@ def play_mode(
     out_dir.mkdir(parents=True, exist_ok=True)
     paths = []
     for gid, log in sorted(logs.items()):
-        stem = f"{mj_py.log_game_id(s.seed, gid)}.{mode}"
+        stem = f"{mj_py.log_game_id(s.seed, gid)}.{kind_of[gid]}.{mode}" if kind_of else f"{mj_py.log_game_id(s.seed, gid)}.{mode}"
         lp = out_dir / f"{stem}.mjlog.jsonl"
         lp.write_text(log, encoding="utf-8")
         rows = sorted(annots.get(gid, []), key=lambda r: (r["kyoku_idx"], r["event_idx"], r["seat"]))

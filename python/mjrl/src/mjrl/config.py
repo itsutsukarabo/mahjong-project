@@ -151,6 +151,9 @@ class SamplesCfg:
     # 選び方ごとの局の数（0 なら games）。greedy の局は sample の局と同じ牌山から順に使う
     games_sample: int = 0
     games_greedy: int = 0
+    # 2026-12-04：半分は毎回同じ牌山（fixed：同じ配牌で打ち方の変化を見る）、半分は毎回新しい牌山（fresh：学習・評価と重ならない名前空間）。
+    # ファイルは <game_id>.<fixed|fresh>.<sample|greedy>.mjlog.jsonl（RL_TRAINING §18）。False なら今までどおり（回ごとに牌山を進める）
+    fresh_half: bool = False
 
 
 @dataclass
