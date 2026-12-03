@@ -155,6 +155,10 @@ pub struct Batch {
     pub aux: Vec<f32>,
     /// 行 × `CAND_X`（打牌・ポン・見送りの候補ごとの特徴、D-083・D-084・D-087）
     pub cand_x: Vec<f32>,
+    /// 枝分かれの卓の行なら、枝分かれのもとの判断ポイントの ID（D-099。学習の行に入れない）。ふつうの卓は -1
+    pub branch_of: Vec<i64>,
+    /// 枝分かれの卓の行の繰り返しの番号（共通乱数に使う。D-093）。ふつうの卓は -1
+    pub branch_rep: Vec<i32>,
     /// `debug_obs` のときだけ：行 × 34 のエンジンの手の中の牌（`Kyoku::concealed_counts`）
     pub debug_hand: Vec<u8>,
     /// `debug_obs` のときだけ：副露・暗槓の数（`Kyoku::melds` の長さ）
@@ -194,6 +198,17 @@ pub struct Finished {
     /// この対局でイベント列が上限を超えた行の数（D-045）
     pub overflow: u32,
     pub log_jsonl: Option<String>,
+    /// 枝分かれの卓なら、その情報（D-099）。局の終わりで終わる
+    pub branch: Option<BranchInfo>,
+}
+
+/// 枝分かれの卓（D-099）：もとの判断ポイントの ID・判断した席・候補の番号・繰り返しの番号
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BranchInfo {
+    pub parent: i64,
+    pub seat: u8,
+    pub cand: u32,
+    pub rep: u32,
 }
 
 struct Pending {
@@ -224,6 +239,8 @@ struct Table {
     idle: bool,
     /// 対局を割り当てたばかり（まだ進めていない）
     fresh: bool,
+    /// 枝分かれの卓（D-099）。局が終わったら消す（新しい対局は割り当てない）
+    branch: Option<BranchInfo>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -231,8 +248,16 @@ pub enum EnvError {
     UnknownDecision(i64),
     Unanswered(i64),
     Duplicate(i64),
-    BadAction { decision_id: i64, action: i64 },
-    IllegalAction { decision_id: i64, action: String },
+    BadAction {
+        decision_id: i64,
+        action: i64,
+    },
+    IllegalAction {
+        decision_id: i64,
+        action: String,
+    },
+    /// 枝分かれは1局戦だけ（局の終わりで終える。D-099）
+    BranchNeedsSingleKyoku,
 }
 
 impl std::fmt::Display for EnvError {
@@ -256,6 +281,7 @@ impl std::fmt::Display for EnvError {
             } => {
                 write!(f, "{action} is not legal at decision {decision_id}")
             }
+            EnvError::BranchNeedsSingleKyoku => write!(f, "branch needs single-kyoku games"),
         }
     }
 }
@@ -304,6 +330,10 @@ struct Row {
     aux: Vec<f32>,
     cand_x: Vec<f32>,
     debug: Option<DebugRow>,
+    branch_of: i64,
+    branch_rep: i32,
+    /// 集めたときの卓の位置（`tables` の添え字。枝分かれの卓は消えるので `table` とは別）
+    pos: usize,
 }
 
 thread_local! {
@@ -399,6 +429,10 @@ pub struct VecEnv {
     timing: Timing,
     /// 作った時点でボットだけで終わった対局（最初の `observe` で返す）
     startup_finished: Vec<Finished>,
+    /// 枝分かれの卓の数（判断ポイントの ID の区画に使う。D-099）
+    branches_made: i64,
+    /// 枝分かれを作った時点で終わった枝（次の `observe`／`step` で返す）
+    branch_finished: Vec<Finished>,
 }
 
 impl VecEnv {
@@ -434,6 +468,7 @@ impl VecEnv {
                 needs_game: true,
                 idle: false,
                 fresh: false,
+                branch: None,
             })
             .collect();
         let mut env = Self {
@@ -448,6 +483,8 @@ impl VecEnv {
             schedule_pos: 0,
             overflow_total: 0,
             startup_finished: Vec::new(),
+            branches_made: 0,
+            branch_finished: Vec::new(),
             timing: Timing::default(),
             cfg,
         };
@@ -499,8 +536,117 @@ impl VecEnv {
     /// 今の判断ポイントの観測（行動を受け取る前）
     pub fn observe(&mut self) -> Batch {
         let rows = self.collect_rows();
-        let fin = std::mem::take(&mut self.startup_finished);
+        let mut fin = std::mem::take(&mut self.startup_finished);
+        fin.append(&mut self.branch_finished);
         self.pack(rows, fin)
+    }
+
+    /// 待っている判断ポイント `decision_id` の局面を複製し、候補 `actions` ごと・繰り返し `reps` 回の枝分かれの卓を作る（D-099）。
+    /// 繰り返し r では、まだ誰も見ていない牌を種 `mix(seed, r)` で混ぜ直す（同じ r なら全部の候補で同じ混ぜ方。D-093）。
+    /// 判断した席は候補の行動を取り、同じ場のほかの席の判断ポイントは枝分かれの卓の判断ポイントとして返す（`branch_of` に印）。
+    /// 枝分かれの卓は局の終わりで終わり、`finished` に `branch` 付きで出る。もとの卓は変えない。作った卓の数を返す
+    pub fn branch(
+        &mut self,
+        decision_id: i64,
+        actions: &[i64],
+        reps: u32,
+        seed: u64,
+    ) -> Result<usize, EnvError> {
+        if self.cfg.rules.table.length != mj_core::rules::GameLength::Single {
+            return Err(EnvError::BranchNeedsSingleKyoku);
+        }
+        let (ti, pi) = self
+            .tables
+            .iter()
+            .enumerate()
+            .find_map(|(ti, t)| {
+                t.pending
+                    .iter()
+                    .position(|p| p.decision_id == decision_id)
+                    .map(|pi| (ti, pi))
+            })
+            .ok_or(EnvError::UnknownDecision(decision_id))?;
+        let mut forced = Vec::with_capacity(actions.len());
+        for &a in actions {
+            if !(0..NUM_ACTIONS as i64).contains(&a) {
+                return Err(EnvError::BadAction {
+                    decision_id,
+                    action: a,
+                });
+            }
+            let act = id_to_action(ActionId(a as u16));
+            if !self.tables[ti].pending[pi].choices.contains(&act) {
+                return Err(EnvError::IllegalAction {
+                    decision_id,
+                    action: act.to_string(),
+                });
+            }
+            forced.push(act);
+        }
+        let seat = self.tables[ti].pending[pi].seat;
+        let mut made = 0;
+        for (ci, act) in forced.iter().enumerate() {
+            for r in 0..reps {
+                let parent = &self.tables[ti];
+                let mut game = parent.game.clone();
+                game.reshuffle_unseen(splitmix64(seed ^ splitmix64(u64::from(r))));
+                // 判断ポイントの ID の区画：ふつうの卓は (卓の番号 << 40)、枝分かれの卓は (1 << 55) から 2^24 ずつ
+                let base = (1i64 << 55) + (self.branches_made << 24);
+                self.branches_made += 1;
+                let mut next = base;
+                let mut pending = Vec::new();
+                for (k, p) in parent.pending.iter().enumerate() {
+                    if k == pi {
+                        continue;
+                    }
+                    pending.push(Pending {
+                        decision_id: next,
+                        seat: p.seat,
+                        choices: p.choices.clone(),
+                    });
+                    next += 1;
+                }
+                let mut bot_actions = parent.bot_actions.clone();
+                bot_actions.push((seat, *act));
+                let mut t = Table {
+                    idx: self.tables.len(),
+                    game_id: parent.game_id,
+                    game_seed: parent.game_seed,
+                    game,
+                    presets: parent.presets.clone(),
+                    bots: parent.bots.clone(),
+                    names: parent.names.clone(),
+                    bot_decisions: Vec::new(),
+                    pending,
+                    bot_actions,
+                    next_decision: next,
+                    overflow: 0,
+                    needs_game: false,
+                    idle: false,
+                    fresh: false,
+                    branch: Some(BranchInfo {
+                        parent: decision_id,
+                        seat,
+                        cand: ci as u32,
+                        rep: r,
+                    }),
+                };
+                if t.pending.is_empty() {
+                    // 判断した席だけの場：その場で進める
+                    let mut acts = std::mem::take(&mut t.bot_actions);
+                    acts.sort_by_key(|a| a.0);
+                    t.game.step(&acts).expect("checked legal");
+                    if let Some(f) = settle(&self.cfg, &self.rules_key, &mut t) {
+                        self.branch_finished.push(f);
+                        made += 1;
+                        continue;
+                    }
+                }
+                self.tables.push(t);
+                made += 1;
+            }
+        }
+        Ok(made)
     }
 
     /// 行動を与えて進め、次の判断ポイントの観測を返す。`decision_ids` と `actions` は同じ長さ
@@ -613,6 +759,9 @@ impl VecEnv {
                 .collect()
         });
         self.start_games(&mut finished);
+        finished.append(&mut self.branch_finished);
+        // 終わった枝分かれの卓を消す（ふつうの卓は先頭に並んだまま。D-099）
+        self.tables.retain(|t| !(t.branch.is_some() && t.idle));
         let t1 = std::time::Instant::now();
         let rows = self.collect_rows();
         let t2 = std::time::Instant::now();
@@ -734,7 +883,8 @@ impl VecEnv {
         let rows: Vec<Vec<Row>> = self.pool.install(|| {
             self.tables
                 .par_iter()
-                .map(|t| rows_of(cfg, key, t))
+                .enumerate()
+                .map(|(pos, t)| rows_of(cfg, key, t, pos))
                 .collect()
         });
         rows.into_iter().flatten().collect()
@@ -758,6 +908,8 @@ impl VecEnv {
             b.critic.extend(&r.critic);
             b.aux.extend(&r.aux);
             b.cand_x.extend(&r.cand_x);
+            b.branch_of.push(r.branch_of);
+            b.branch_rep.push(r.branch_rep);
             if let Some((h, m, c, cs, an)) = &r.debug {
                 b.debug_hand.extend(h);
                 b.debug_melds.push(*m);
@@ -770,7 +922,7 @@ impl VecEnv {
             let over = r.events.len() > l;
             if over {
                 self.overflow_total += 1;
-                self.tables[r.table as usize].overflow += 1;
+                self.tables[r.pos].overflow += 1;
                 eprintln!(
                     "warning: event sequence {} > max_events {l} (table {}, decision {})",
                     r.events.len(),
@@ -799,7 +951,12 @@ fn settle(cfg: &EnvConfig, key: &str, t: &mut Table) -> Option<Finished> {
             let fin = finish(cfg, t);
             t.pending.clear();
             t.bot_actions.clear();
-            t.needs_game = true;
+            if t.branch.is_some() {
+                // 枝分かれの卓は消す（D-099）
+                t.idle = true;
+            } else {
+                t.needs_game = true;
+            }
             return Some(fin);
         }
         let k = t.game.current_kyoku();
@@ -849,7 +1006,8 @@ fn finish(cfg: &EnvConfig, t: &Table) -> Finished {
     let norm: Vec<f32> = (0..usize::from(n))
         .map(|s| rewards[s] / t.presets[s].scale(n))
         .collect();
-    let log_jsonl = cfg.record_logs.then(|| {
+    // 枝分かれの卓（D-099）は牌譜を書かない：全情報版の牌譜の牌山は対局の始めの牌山で、混ぜ直した牌山と合わないため
+    let log_jsonl = (cfg.record_logs && t.branch.is_none()).then(|| {
         let meta = mj_log::write::GameMeta {
             game_id: log_game_id(cfg.seed, t.game_id),
             players: (0..n)
@@ -883,6 +1041,7 @@ fn finish(cfg: &EnvConfig, t: &Table) -> Finished {
             .collect(),
         overflow: t.overflow,
         log_jsonl,
+        branch: t.branch,
     }
 }
 
@@ -891,7 +1050,7 @@ pub fn log_game_id(seed: u64, game_id: i64) -> String {
     format!("mjpy-{seed}-{game_id}")
 }
 
-fn rows_of(cfg: &EnvConfig, key: &str, t: &Table) -> Vec<Row> {
+fn rows_of(cfg: &EnvConfig, key: &str, t: &Table, pos: usize) -> Vec<Row> {
     if t.idle || t.pending.is_empty() {
         return Vec::new();
     }
@@ -924,6 +1083,9 @@ fn rows_of(cfg: &EnvConfig, key: &str, t: &Table) -> Vec<Row> {
                     aux: o.aux,
                     cand_x: o.cand_x,
                     debug,
+                    branch_of: t.branch.map_or(-1, |b| b.parent),
+                    branch_rep: t.branch.map_or(-1, |b| b.rep as i32),
+                    pos,
                 }
             })
             .collect()
@@ -1091,6 +1253,100 @@ mod tests {
         });
         let ids: Vec<i64> = env2.tables.iter().map(|t| t.game_id).collect();
         assert_eq!(ids, (0..8).map(|i| next as i64 + i).collect::<Vec<_>>());
+    }
+
+    /// D-099：枝分かれの卓は、もとの局面の複製（牌譜は枝分かれの点まで同じで、次は決めた候補の行動）。候補ごと・繰り返しごとに
+    /// 1つずつ局の終わりで終わり、`branch` の印が付く。枝分かれの卓の行は `branch_of` に印が付き、もとの卓は変わらず進む
+    #[test]
+    fn branch_tables_copy_the_state() {
+        let mut env = VecEnv::new(cfg(31, 2));
+        let mut b = env.observe();
+        // 合法手が3つ以上ある判断まで進める
+        let did = loop {
+            let i = (0..b.decision_id.len()).find(|&i| {
+                b.mask[i * NUM_ACTIONS..(i + 1) * NUM_ACTIONS]
+                    .iter()
+                    .filter(|&&x| x)
+                    .count()
+                    >= 3
+            });
+            if let Some(i) = i {
+                break b.decision_id[i];
+            }
+            let a = first_legal(&b);
+            b = env.step(&b.decision_id, &a).unwrap();
+        };
+        let i = b.decision_id.iter().position(|&d| d == did).unwrap();
+        let legal: Vec<i64> = (0..NUM_ACTIONS as i64)
+            .filter(|&a| b.mask[i * NUM_ACTIONS + a as usize])
+            .collect();
+        let cands = [legal[0], legal[legal.len() - 1]];
+        let parent = env
+            .tables
+            .iter()
+            .find(|t| t.pending.iter().any(|p| p.decision_id == did))
+            .unwrap();
+        let k0 = parent.game.current_kyoku().clone();
+        let seat = parent
+            .pending
+            .iter()
+            .find(|p| p.decision_id == did)
+            .unwrap()
+            .seat;
+        let n_tables = env.tables.len();
+        assert_eq!(env.branch(did, &cands, 3, 7).unwrap(), 6);
+        assert!(env.branch(did, &[-1], 1, 7).is_err());
+        // 複製：もとの局のイベント列がそのまま先頭にある
+        for t in &env.tables[n_tables..] {
+            let k = t.game.current_kyoku();
+            assert_eq!(
+                &k.events()[..k0.events().len()],
+                k0.events(),
+                "same history up to the branch point"
+            );
+            // 判断した席以外の手は同じか、その後のツモの1枚だけ増えている（判断した席だけの場はその場で進めるため）
+            for s in 0..3u8 {
+                if s != seat {
+                    let (now, before) = (k.concealed_counts(s), k0.concealed_counts(s));
+                    let added: i32 = (0..34)
+                        .map(|x| i32::from(now[x]) - i32::from(before[x]))
+                        .inspect(|d| assert!(*d >= 0))
+                        .sum();
+                    assert!(added <= 1);
+                }
+            }
+        }
+        // 判断ポイントの ID は重ならない
+        let b = env.observe();
+        let mut ids = b.decision_id.clone();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), b.decision_id.len());
+        assert!(b.branch_of.iter().all(|&x| x == -1 || x == did));
+        // 全部を局の終わりまで進める：枝ごとに1回だけ終わり、印が付く。終わった枝分かれの卓は消える
+        let mut fins: Vec<Finished> = b.finished.clone();
+        let mut b = b;
+        for _ in 0..2000 {
+            if !env.tables.iter().any(|t| t.branch.is_some()) {
+                break;
+            }
+            let a = first_legal(&b);
+            b = env.step(&b.decision_id, &a).unwrap();
+            fins.extend(b.finished.iter().filter(|f| f.branch.is_some()).cloned());
+        }
+        assert_eq!(
+            env.tables.len(),
+            n_tables,
+            "finished branch tables are removed"
+        );
+        let mut seen = std::collections::BTreeSet::new();
+        for f in fins.iter().filter(|f| f.branch.is_some()) {
+            let br = f.branch.unwrap();
+            assert_eq!((br.parent, br.seat), (did, seat));
+            assert!(f.log_jsonl.is_none());
+            seen.insert((br.cand, br.rep));
+        }
+        assert_eq!(seen.len(), 6, "each branch ends once");
     }
 
     /// 決めた対局の一覧とボットの席：ボットの席の判断は返さず、一覧が尽きたら終わる

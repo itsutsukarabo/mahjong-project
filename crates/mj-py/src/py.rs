@@ -47,6 +47,9 @@ fn stats_dict<'py>(py: Python<'py>, stats: &[SeatStats]) -> PyResult<Bound<'py, 
     Ok(d)
 }
 
+/// 見ていない牌の混ぜ直し（D-093）：(ツモ山の先頭から引いた枚数, 末尾から引いた嶺上の枚数, めくれた表示牌の枚数, 混ぜる種)
+type Reshuffle = (u64, u64, u64, u64);
+
 fn to_py<'py>(py: Python<'py>, inner: &Inner, b: Batch) -> PyResult<Bound<'py, PyDict>> {
     let n = b.decision_id.len();
     let d = PyDict::new(py);
@@ -58,6 +61,8 @@ fn to_py<'py>(py: Python<'py>, inner: &Inner, b: Batch) -> PyResult<Bound<'py, P
     d.set_item("kyoku_idx", Array1::from(b.kyoku_idx).into_pyarray(py))?;
     d.set_item("event_idx", Array1::from(b.event_idx).into_pyarray(py))?;
     d.set_item("shanten", Array1::from(b.shanten).into_pyarray(py))?;
+    d.set_item("branch_of", Array1::from(b.branch_of).into_pyarray(py))?;
+    d.set_item("branch_rep", Array1::from(b.branch_rep).into_pyarray(py))?;
     d.set_item(
         "policy",
         Array2::from_shape_vec((n, inner.policy_dim()), b.policy)
@@ -175,6 +180,11 @@ fn to_py<'py>(py: Python<'py>, inner: &Inner, b: Batch) -> PyResult<Bound<'py, P
         x.set_item("open_yakuhai", oy)?;
         x.set_item("overflow", f.overflow)?;
         x.set_item("log_jsonl", f.log_jsonl)?;
+        // 枝分かれの卓（D-099）：(もとの判断ポイントの ID, 判断した席, 候補の番号, 繰り返しの番号)。ふつうの対局は None
+        x.set_item(
+            "branch",
+            f.branch.map(|b| (b.parent, b.seat, b.cand, b.rep)),
+        )?;
         fin.append(x)?;
     }
     d.set_item("finished", fin)?;
@@ -199,7 +209,7 @@ impl VecEnv {
         schedule: Option<Vec<(i64, u64, Vec<bool>)>>,
         debug_obs: bool,
         player_names: Option<Vec<Vec<String>>>,
-        reshuffles: Option<Vec<Option<(u64, u64, u64, u64)>>>,
+        reshuffles: Option<Vec<Option<Reshuffle>>>,
     ) -> PyResult<Self> {
         let base = match rules {
             "tenhou-sanma" => presets::tenhou_sanma(),
@@ -359,6 +369,19 @@ impl VecEnv {
     fn wall_progress(&self, decision_id: i64) -> PyResult<(u64, u64, u64)> {
         self.inner
             .wall_progress(decision_id)
+            .map_err(|e| PyValueError::new_err(e.to_string()))
+    }
+
+    /// 待っている判断ポイントの局面を複製して、候補ごと・繰り返しごとの枝分かれの卓を作る（D-099。`VecEnv::branch`）。作った卓の数を返す
+    fn branch(
+        &mut self,
+        decision_id: i64,
+        actions: Vec<i64>,
+        reps: u32,
+        seed: u64,
+    ) -> PyResult<usize> {
+        self.inner
+            .branch(decision_id, &actions, reps, seed)
             .map_err(|e| PyValueError::new_err(e.to_string()))
     }
 
