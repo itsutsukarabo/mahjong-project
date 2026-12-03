@@ -50,7 +50,11 @@ def main() -> None:
         from .diagnose import load_any
         from .model import dims_of
 
-        m, _ = load_any(Path(path), cfg, dims_of(probe))
+        # モデルはそれぞれの実験の設定で組み立てる（実験によってモデルの頭が違う。runs/<実験>/{best.pt, models/…, ckpt/…}）
+        pp = Path(path)
+        rd = pp.parent.parent if pp.parent.name in ("models", "ckpt", "memorial") else pp.parent
+        mcfg = from_dict(json.loads((rd / "config.json").read_text(encoding="utf-8"))) if (rd / "config.json").exists() else cfg
+        m, _ = load_any(pp, mcfg, dims_of(probe))
         m.to(dev).eval()
         players.append(Player(name, m))
     rb = Player("rulebot", None)
