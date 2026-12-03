@@ -78,6 +78,7 @@ def play_chunk(model, cfg, seed: int, first: int, games: int, dev, branch_frac: 
             rows["mask"].append(torch.from_numpy(b["mask"][nbi]))
             for k in ("aux", "label_deal_in"):
                 rows[k].append(b[k][nbi])
+            rows["shanten"].append(b["shanten"][nbi].astype(np.int64))
             for k in ("seat", "game_id", "decision_id"):
                 rows[k].append(b[k][nbi].astype(np.int64))
             rows["action"].append(actions[nbi])
