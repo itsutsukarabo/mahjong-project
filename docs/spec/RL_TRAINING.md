@@ -981,3 +981,10 @@ scratchpad の `speed_check.py`（s1a3 の設定から更新 25 回ずつ、6〜
 
 - 区切りごとの全部の数字は mahjong-dev の `runs/quality/<モデル>/quality.json`
 
+
+## 18. 配信用の牌譜（samples）の書き出し方（2026-12-04）
+- `samples.fresh_half = true` のとき、1回の書き出しの局の半分は**毎回同じ牌山**（fixed：牌山の番号 0〜、種は今までと同じ `game_seed(samples.seed, 番号)`。同じ配牌で打ち方の変化を見る）、半分は**毎回新しい牌山**（fresh：番号 100,000,000 ＋ 回 × 局の数 ＋ k、種は `game_seed(samples.seed ^ 0x5A4D504C455F4E45, 番号)`。学習の `game_seed(env.seed, 通し番号)`・評価の `eval_seed(…)` とは別の名前空間）
+- ファイル名：`<game_id>.<fixed|fresh>.<sample|greedy>.mjlog.jsonl`（と `.annot.jsonl`）。今までの `<game_id>.<sample|greedy>.mjlog.jsonl` と同じく、末尾は `.sample.mjlog.jsonl`／`.greedy.mjlog.jsonl`。game_id は `mjpy-<samples.seed>-<番号>`（greedy は番号 ＋ 1,000,000,000）。fixed の game_id は回をまたいで同じ（書き出しのディレクトリ `samples/u<更新>/` で区別）
+- `fresh_half = false`（今までの実験）は今までどおり（回ごとに牌山の番号を進める。実験をまたぐと同じ列になる）
+- 書き出しの間隔は次の実験から 10 更新ごと（`samples.every = 10`）。s1a5 は始めた後なので変えない（学習の process が始めの設定を読んでいるため）
+- 副露のイベント（ポン・チー・大明槓）には `target`（鳴いた相手の席）が入る（`crates/mj-log/src/write.rs`。s1a3・s1a4 の牌譜のポン 184・大明槓 9 で全部に入っていて、`actor` と違うことを確かめた）
