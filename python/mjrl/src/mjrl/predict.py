@@ -265,7 +265,7 @@ def deal_in_eval(model, cfg, games: int, seed: int, dev) -> dict:
         nrow = len(b["decision_id"])
         acts = np.zeros(nrow, np.int64)
         for s0 in range(0, nrow, 2048):
-            sub = {k: b[k][s0 : s0 + 2048] for k in (*TENSOR_KEYS, "label_deal_in") if k in b}
+            sub = {k: b[k][s0 : s0 + 2048] for k in (*TENSOR_KEYS, "label_deal_in", "game_id", "seat") if k in b}
             t = to_device(sub, TENSOR_KEYS, dev)
             with torch.no_grad():
                 out = forward(model, t, False, critic=False)
