@@ -167,6 +167,37 @@ class EvalCfg:
     prev_best_name: str = ""
     # D-088：評価のたびに、候補同士の自己対戦（評価の牌山の名前空間）で行動の指標を測って behavior.jsonl に書く局の数（0 で測らない）
     behavior_games: int = 0
+    # D-098：段の終わりの比較（実験どうし・目安の確認）に使う最終確認用の牌山。最良のモデルの選定には一度も使わない（mjrl.final_check）
+    final_seed: int = 4200001
+    final_walls: int = 2000
+
+
+@dataclass
+class RecheckCfg:
+    """D-099：確信している判断の抜き取り再検証を学習に組み込む（docs/research/RECHECK_PLAN.md §3）"""
+
+    enabled: bool = False
+    # 学習する席の判断のうち枝分かれさせる割合の目安（0.05〜0.1%）
+    frac: float = 0.0005
+    # 一番の確率がこれ以上の判断を優先する（確信している判断）
+    conf_threshold: float = 0.9
+    # 確信している判断の抜き取りの重み（そうでない判断は 1）
+    conf_boost: float = 4.0
+    # でたらめな抜き取りの割合（残りは確信を優先する抜き取り。偏りの補正と比べるため）
+    random_share: float = 0.25
+    # 繰り返しの数（D-093 の混ぜ直し、同じ回では全部の候補で同じ山と同じ行動の乱数）
+    reps: int = 8
+    # 方策の追加の目標 π_target ∝ π_old × exp(A/τ) の τ ＝ この倍数 × 候補の平均のぶれ（SE）の中央値（下限 tau_min）
+    tau_mult: float = 2.0
+    tau_min: float = 0.02
+    # 抜き取りの偏りの補正の重み 1/q の上限（平均 1 に割り直す前）
+    weight_cap: float = 20.0
+    # 損失の係数（KL(π_target ‖ π_θ)）
+    coef: float = 0.5
+    # 学習に使う完了した判断を、何回の更新まで持っておくか（古い π_old の目標を使い続けない）
+    keep_updates: int = 4
+    # 1回の判断で枝分かれさせる数の上限（1 step あたり）
+    max_per_step: int = 4
 
 
 @dataclass
@@ -190,6 +221,7 @@ class Config:
     samples: SamplesCfg = field(default_factory=SamplesCfg)
     gpu: GpuCfg = field(default_factory=GpuCfg)
     eval: EvalCfg = field(default_factory=EvalCfg)
+    recheck: RecheckCfg = field(default_factory=RecheckCfg)
 
     def to_dict(self) -> dict[str, Any]:
         return dataclasses.asdict(self)

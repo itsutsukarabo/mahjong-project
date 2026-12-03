@@ -786,3 +786,16 @@ def test_curriculum_gate_d097(tmp_path, stage, rank_hi, deal_in_a, reached):
     Evaluator.curriculum(fake, {"update": 10, "candidate": "u10", "results": {"rulebot": {"metrics": m}}})
     row = read_jsonl(tmp_path / "curriculum.jsonl")[-1]
     assert row["reached"] is reached, row
+
+
+def test_final_check_walls_are_disjoint_from_selection_walls():
+    """D-098：最終確認用の牌山は選定用の牌山と重ならない（既定の設定と s1a3 の設定で）"""
+    from mjrl.config import Config, load
+    from mjrl.evaluate import eval_seed
+    from mjrl.final_check import check_disjoint
+
+    for cfg in (Config(), load("python/mjrl/configs/s1a3.toml")):
+        check_disjoint(cfg)
+        sel = {eval_seed(cfg.eval.seed, w) for w in range(max(cfg.eval.walls, 2000))}
+        fin = {eval_seed(cfg.eval.final_seed, w) for w in range(cfg.eval.final_walls)}
+        assert len(fin) == cfg.eval.final_walls and not (sel & fin)
