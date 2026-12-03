@@ -927,3 +927,34 @@ def test_recheck_strata_and_per_kind_sampling(tmp_path):
     later = rc[1:]
     assert sum(sum(r["branched_by_kind"].values()) for r in later) > 0
     assert set(later[-1]["branched_by_kind"]) == set(STRATA)
+
+
+def test_d100_predict_in_training_starts_at_zero_and_trains(tmp_path):
+    """D-100・D-105：予測の頭を学習に入れる。0 で始めた方策の項で、入れた直後の方策は入れないときと同じ。学習が回り、予測の損失が出る"""
+    from mjrl.model import MjModel, dims_of
+    from mjrl.rollout import TENSOR_KEYS, forward, to_device
+    from mjrl.stats import read_jsonl
+
+    env = mj_py.VecEnv(num_tables=16, seed=3, overrides="[table]\nlength = 'single'")
+    dims = dims_of(env)
+    torch.manual_seed(0)
+    a = MjModel(tiny(model__cand_head=True, model__cand_v2=True, model__cand_kan=True).model, dims)
+    b_ = MjModel(tiny(model__cand_head=True, model__cand_v2=True, model__cand_kan=True, model__predict=True).model, dims)
+    b_.load_state_dict(a.state_dict(), strict=False)
+    b = env.observe()
+    for _ in range(20):
+        t = to_device(b, TENSOR_KEYS, torch.device("cpu"))
+        with torch.no_grad():
+            la = forward(a, t, False, critic=False).logits
+            ob = forward(b_, t, False, critic=False)
+        assert torch.equal(la, ob.logits)
+        assert ob.pred is not None and len(ob.pred["rows"]) == int(b["mask"].sum())
+        b = env.step(b["decision_id"], np.array([int(np.nonzero(m)[0][0]) for m in b["mask"]], np.int64))
+    cfg = tiny(model__cand_head=True, model__cand_v2=True, model__cand_kan=True, model__predict=True,
+               recheck__enabled=True, recheck__frac=0.05, recheck__reps=2, samples__every=0)
+    run_updates(tmp_path / "p", cfg, 3)
+    st = read_jsonl(tmp_path / "p" / "stats.jsonl")
+    keys = set().union(*(set(r["train"]) for r in st))
+    assert {"loss_predict_yaku", "loss_predict_deal_in"} <= keys
+    assert any("loss_predict_winner" in r["train"] for r in st)
+    assert all(np.isfinite(r["train"]["loss_total"]) for r in st)

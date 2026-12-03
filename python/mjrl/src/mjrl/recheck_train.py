@@ -74,6 +74,8 @@ class Pending:
     update: int
     vals: np.ndarray = field(default_factory=lambda: np.zeros(0))
     got: np.ndarray = field(default_factory=lambda: np.zeros(0, bool))
+    winner: np.ndarray = field(default_factory=lambda: np.zeros(0))
+    deltas: np.ndarray = field(default_factory=lambda: np.zeros(0))
 
 
 @dataclass
@@ -82,6 +84,10 @@ class Done:
     target: np.ndarray
     weight: float
     update: int
+    # D-100：候補ごと・繰り返しごとの和了した人（判断した席から見た相対、流局は人数）と全員の点数の移動（相対の席の順）
+    cands: list[int] = field(default_factory=list)
+    winner: np.ndarray = field(default_factory=lambda: np.zeros(0))
+    deltas: np.ndarray = field(default_factory=lambda: np.zeros(0))
 
 
 class Rechecker:
@@ -157,6 +163,7 @@ class Rechecker:
                 t={k: torch.from_numpy(np.ascontiguousarray(b[k][i : i + 1])) for k in ("policy", "events", "events_len", "mask", "critic", "aux", "cand_x") if k in b},
                 models=models[j].copy(), update=update,
                 vals=np.zeros((len(cands), rc.reps)), got=np.zeros((len(cands), rc.reps), bool),
+                winner=np.zeros((len(cands), rc.reps), np.int64), deltas=np.zeros((len(cands), rc.reps, self.n), np.float32),
             )
 
     def branch_models(self, b: dict, rows: np.ndarray) -> np.ndarray:
@@ -184,6 +191,8 @@ class Rechecker:
             deltas = [int(st["score_delta"][s]) for s in range(self.n)]
             winners = [s for s in range(self.n) if st["hora"][s] > 0]
             self.outcomes.append((int(parent), int(cand), int(rep), int(seat), int(p.cands[cand]), deltas, winners[0] if winners else -1))
+            p.winner[cand, rep] = self.n if not winners else (winners[0] - seat) % self.n
+            p.deltas[cand, rep] = [deltas[(seat + j) % self.n] for j in range(self.n)]
             if p.got.all():
                 self._complete(int(parent), p)
 
@@ -200,7 +209,8 @@ class Rechecker:
         target = po.copy()
         target[c] = mass * z / max(z.sum(), 1e-12) if mass > 0 else 0.0
         target = target / target.sum()
-        self.done.append(Done(t=p.t, target=target.astype(np.float32), weight=min(1.0 / max(p.q, 1e-12), rc.weight_cap), update=p.update))
+        self.done.append(Done(t=p.t, target=target.astype(np.float32), weight=min(1.0 / max(p.q, 1e-12), rc.weight_cap), update=p.update,
+                              cands=list(p.cands), winner=p.winner, deltas=p.deltas))
         self.stats["completed"] += 1
         del self.pending[did]
 
@@ -211,8 +221,18 @@ class Rechecker:
             return None
         t = {k: torch.cat([d.t[k] for d in self.done]).to(dev) for k in self.done[0].t}
         w = np.array([d.weight for d in self.done])
+        # D-100：選ばなかった候補を含む候補ごとの結果（行, 行動, 和了した人の繰り返しごと, 点数の移動の繰り返しごと）
+        cr, ca, cw, cd = [], [], [], []
+        for i, d in enumerate(self.done):
+            for c, act in enumerate(d.cands):
+                cr.append(i)
+                ca.append(act)
+                cw.append(d.winner[c])
+                cd.append(d.deltas[c])
         return {"t": t, "target": torch.from_numpy(np.stack([d.target for d in self.done])).to(dev),
-                "weight": torch.from_numpy(w / w.mean()).float().to(dev)}
+                "weight": torch.from_numpy(w / w.mean()).float().to(dev),
+                "cand_rows": torch.tensor(cr, device=dev), "cand_acts": torch.tensor(ca, device=dev),
+                "cand_winner": torch.from_numpy(np.stack(cw)).to(dev), "cand_deltas": torch.from_numpy(np.stack(cd)).to(dev)}
 
     def take_stats(self) -> dict:
         out = dict(self.stats) | {"pending": len(self.pending), "buffer": len(self.done), "outcomes": len(self.outcomes),
@@ -233,4 +253,18 @@ def recheck_loss(model, rt: dict, bf16: bool) -> torch.Tensor:
     tgt = rt["target"]
     kl = (tgt * (torch.log(tgt.clamp(min=1e-12)) - logp)).masked_fill(tgt <= 0, 0.0).sum(-1)
     w = rt["weight"]
-    return (w * kl).sum() / w.sum()
+    loss = (w * kl).sum() / w.sum()
+    if out.pred is not None and len(rt.get("cand_rows", [])):
+        # D-100：枝分かれの候補ごとの結果で、段 B の和了する人と点数の移動を学ぶ（繰り返しの平均。選ばなかった候補を含む）
+        import torch.nn.functional as F
+
+        p = model.predict
+        a = p.stage_a(model, out.pred["h"]) if "h" in out.pred else out.pred["a"]
+        b = p.stage_b(out.pred["h"], a, rt["t"]["cand_x"], rt["cand_rows"], rt["cand_acts"])
+        n = p.n
+        reps = rt["cand_winner"].shape[1]
+        lw = F.cross_entropy(b["winner"].repeat_interleave(reps, 0), rt["cand_winner"].reshape(-1))
+        dl = rt["cand_deltas"].float().mean(1)
+        ld = F.mse_loss(b["delta"], dl / 10000.0)
+        loss = loss + model.predict_branch_coef * (lw + ld)
+    return loss

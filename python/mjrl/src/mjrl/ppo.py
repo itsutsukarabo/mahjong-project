@@ -130,6 +130,14 @@ def update(
             call_floor = call_short.sum() / n_call.clamp(min=1)
             aux = aux_losses(out, t["aux"], num_players)
             aux_total = sum(aux_w[k] * aux[k] for k in AUX_NAMES)
+            # D-100：予測の頭の損失
+            pl = {}
+            if out.pred is not None:
+                from .predict import _init_discard_kind, predict_losses
+
+                _init_discard_kind()
+                pl = predict_losses(out.pred, t, num_players)
+                aux_total = aux_total + sum(getattr(cfg.predict_loss, k) * v for k, v in pl.items())
             loss = pg + p.vf_coef * vf - ent_coef * ent + aux_total + p.call_ent_coef * call_floor
             # D-099：抜き取り再検証の目標（エポックごとに最初のミニバッチで1回。完了した判断は1回の更新で数十）
             rl = None
@@ -145,6 +153,7 @@ def update(
                 if rl is not None:
                     terms["recheck"] = cfg.recheck.coef * rl
                 terms |= {k: aux_w[k] * aux[k] for k in AUX_NAMES}
+                terms |= {f"predict_{k}": getattr(cfg.predict_loss, k) * v for k, v in pl.items()}
                 for k, v in grad_norms(terms, trunk).items():
                     gacc[k] = gacc[k] + v.detach() if k in gacc else v.detach()
                 gcount += 1
@@ -176,6 +185,8 @@ def update(
                 if rl is not None:
                     parts["loss_recheck_sum"] = rl
                     parts["recheck_minibatches"] = torch.ones((), device=rl.device)
+                for k, v in pl.items():
+                    parts[f"loss_predict_{k}"] = v
                 for k in AUX_NAMES:
                     parts[f"loss_{k}"] = aux[k]
                     parts[f"loss_{k}_weighted"] = aux_w[k] * aux[k]

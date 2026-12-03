@@ -43,6 +43,12 @@ class ModelCfg:
     cand_v2: bool = False
     # D-101：北抜き・暗槓・加槓・大明槓の候補ごとの項（cand_x の末尾の 70 × 6。最後の層は 0 で始める。cand_v2 が要る）
     cand_kan: bool = False
+    # D-100・D-105：判断の材料を予測する頭（mjrl.predict）を学習の中に入れ、段 B の予測（放銃・和了する人・点数の移動）と
+    # 山の残りの読み（待ちの、山に残っていそうな枚数と見えている牌から数えた残り）を、候補ごとの方策の項の入力に足す（最後の層は 0 で始める）
+    predict: bool = False
+    predict_hidden: int = 128
+    # 予測の頭の人数（三麻は 3）
+    predict_players: int = 3
 
 
 @dataclass
@@ -76,6 +82,18 @@ class PpoCfg:
     # （その判断の行の平均。0 で足さない）
     call_ent_coef: float = 0.0
     call_ent_floor: float = 0.3
+
+
+@dataclass
+class PredictLossCfg:
+    """D-100：予測の頭の損失の重み（model.predict のとき）"""
+
+    yaku: float = 0.1
+    deal_in: float = 0.1
+    winner: float = 0.1
+    delta: float = 0.1
+    # 選ばなかった候補（D-099 の枝分かれの結果）の重み
+    branch: float = 0.1
 
 
 @dataclass
@@ -227,6 +245,7 @@ class Config:
     gpu: GpuCfg = field(default_factory=GpuCfg)
     eval: EvalCfg = field(default_factory=EvalCfg)
     recheck: RecheckCfg = field(default_factory=RecheckCfg)
+    predict_loss: PredictLossCfg = field(default_factory=PredictLossCfg)
 
     def to_dict(self) -> dict[str, Any]:
         return dataclasses.asdict(self)

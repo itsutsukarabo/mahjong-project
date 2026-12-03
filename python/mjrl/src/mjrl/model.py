@@ -56,6 +56,8 @@ class Output:
     shanten: torch.Tensor  # (B, 3, 10)
     tenpai: torch.Tensor  # (B, 3)
     waits: torch.Tensor  # (B, 3, 34)
+    # D-100：予測の頭の出力（model.predict のとき。段 A、段 B の (行, 行動) の組、組ごとの予測）
+    pred: dict | None = None
 
 
 def mlp(i: int, h: int, o: int) -> nn.Sequential:
@@ -111,6 +113,19 @@ class MjModel(nn.Module):
             self.register_buffer("is_reach", torch.from_numpy(reach), persistent=False)
             self.register_buffer("is_pon", torch.from_numpy(pon), persistent=False)
             self.register_buffer("is_pass", torch.from_numpy(pas), persistent=False)
+        self.predict = None
+        if getattr(cfg, "predict", False):
+            from .predict import PredictHeads, wait_slot_table
+
+            n = int(cfg.predict_players)
+            self.predict = PredictHeads(d, n, hidden=cfg.predict_hidden)
+            # 方策の項の入力：放銃 1・和了する人 n＋1・log の点数の移動 n・D-105 の山の残り（予測・見えている牌から）2
+            self.pred_policy = mlp(1 + (n + 1) + n + 2, 32, 1)
+            nn.init.zeros_(self.pred_policy[-1].weight)
+            nn.init.zeros_(self.pred_policy[-1].bias)
+            self.register_buffer("wait_slot", torch.from_numpy(wait_slot_table()), persistent=False)
+            # 枝分かれの候補ごとの結果の損失の重み（cfg.predict_loss.branch を学習の始めに入れる）
+            self.predict_branch_coef = 0.1
         self.cand_kan = bool(getattr(cfg, "cand_kan", False))
         if self.cand_kan:
             if not self.cand_v2 or dims.cand_x < CAND_X_KAN:
@@ -190,6 +205,7 @@ class MjModel(nn.Module):
         mask: torch.Tensor,
         critic: torch.Tensor | None,
         cand_x: torch.Tensor | None = None,
+        cand_waits: torch.Tensor | None = None,
     ) -> Output:
         if self.policy_keep is not None:
             # 項目を足す前に学習したモデル：足した項目の次元を外す（adapt_policy）
@@ -198,6 +214,10 @@ class MjModel(nn.Module):
         logits = self.policy_head(h).float()
         if self.cand_head is not None:
             logits = logits + self.cand_logits(policy, cand_x)
+        pred = None
+        if self.predict is not None:
+            pred = self.predict_terms(h, policy, mask, cand_x, cand_waits)
+            logits = logits.index_put((pred["rows"], pred["acts"]), pred["term"], accumulate=True)
         logits = logits.masked_fill(~mask, -1e9)
         b = h.shape[0]
         if critic is None:
@@ -211,7 +231,33 @@ class MjModel(nn.Module):
             shanten=self.shanten_head(h).view(b, 3, SHANTEN_CLASSES),
             tenpai=self.tenpai_head(h),
             waits=self.waits_head(h).view(b, 3, NUM_KINDS),
+            pred=pred,
         )
+
+    def predict_terms(self, h, policy, mask, cand_x, cand_waits) -> dict:
+        """D-100・D-105：合法な候補ごとに段 B の予測を出し、方策の項を作る（予測は止めた勾配で方策の項の入力にする）"""
+        from .predict import POLICY_TILES_VISIBLE
+
+        rows, acts = mask.nonzero(as_tuple=True)
+        a = self.predict.stage_a(self, h)
+        bb = self.predict.stage_b(h, a, cand_x, rows, acts)
+        n = self.predict.n
+        # D-105：見えていない枚数（見えている牌から）と、山に残っていそうな枚数（見えていない枚数 − 段 A の他家の手の期待値）
+        vis = policy[:, POLICY_TILES_VISIBLE : POLICY_TILES_VISIBLE + NUM_KINDS].float()
+        unseen = (4.0 - torch.round(vis * 4.0)).clamp(min=0)
+        wall = (unseen - a["hand_exp"][:, : n - 1].sum(1)).clamp(min=0)
+        slot = self.wait_slot[acts]
+        if cand_waits is not None:
+            w = cand_waits[rows, slot.clamp(min=0)]
+            bits = ((w.unsqueeze(-1) >> torch.arange(NUM_KINDS, device=w.device)) & 1).float() * (slot >= 0).float().unsqueeze(-1)
+        else:
+            bits = torch.zeros(len(rows), NUM_KINDS, device=h.device)
+        w_wall = (bits * wall[rows]).sum(-1) / 12.0
+        w_vis = (bits * unseen[rows]).sum(-1) / 12.0
+        x = torch.cat([torch.sigmoid(bb["deal_in"]).unsqueeze(-1), torch.softmax(bb["winner"], -1), bb["delta_log"],
+                       w_wall.unsqueeze(-1), w_vis.unsqueeze(-1)], -1).detach()
+        term = self.pred_policy(x).squeeze(-1).float()
+        return {"rows": rows, "acts": acts, "a": a, "b": bb, "term": term, "wait_wall": w_wall, "wait_visible": w_vis, "h": h}
 
 
 CAND_FEATURES = 6

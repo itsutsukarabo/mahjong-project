@@ -23,7 +23,9 @@ from .pool import LATEST, Pool
 from .stats import Accum, DiscardStats, finished_arrays
 from .timing import GpuSampler, Timer
 
-TENSOR_KEYS = ("policy", "events", "events_len", "mask", "critic", "aux", "cand_x")
+# D-100：collect の最後に game_id で付ける答え（持ち越さない）
+LABEL_KEYS = ("outcome_ok", "winner_rel", "delta_rel", "yaku", "yaku_has")
+TENSOR_KEYS = ("policy", "events", "events_len", "mask", "critic", "aux", "cand_x", "cand_waits", "label_deal_in")
 
 
 @dataclass
@@ -70,7 +72,7 @@ def forward(model: MjModel, t: dict[str, torch.Tensor], bf16: bool, critic: bool
     with torch.autocast(t["policy"].device.type, dtype=torch.bfloat16, enabled=bf16):
         return model(
             t["policy"], t["events"][:, :ml], t["events_len"], t["mask"], t["critic"] if critic else None,
-            t.get("cand_x"),
+            t.get("cand_x"), t.get("cand_waits"),
         )
 
 
@@ -121,6 +123,8 @@ class Collector:
 
             self.recheck = Rechecker(cfg, self.env, self.num_players, cfg.seed)
         self.update_idx = 0
+        # D-100：終わった対局の答え（和了した席・全員の点数の移動・席ごとのあがり役）。行には game_id で付ける
+        self.game_outcome: dict[int, tuple] = {}
 
     def _assign_new_games(self, table: np.ndarray, game_id: np.ndarray) -> None:
         new = self.table_game[table] != game_id
@@ -237,6 +241,12 @@ class Collector:
                 fbr = [f for f in self.batch["finished"] if f.get("branch") is not None]
                 if fbr and self.recheck is not None:
                     self.recheck.finished(fbr, terminal_reward(cfg.reward, finished_arrays(fbr)))
+                if fin and cfg.model.predict:
+                    for f in fin:
+                        st_ = f["stats"]
+                        ws = [s_ for s_ in range(self.num_players) if st_["hora"][s_] > 0]
+                        self.game_outcome[int(f["game_id"])] = (ws[0] if ws else -1, [int(x) for x in st_["score_delta"][: self.num_players]],
+                                                                 f.get("yaku_label"))
                 if fin:
                     fa = finished_arrays(fin)
                     ft = fa["table"]
@@ -269,8 +279,10 @@ class Collector:
                     self.kyokus += int(fa["kyokus"][:, 0].sum())
                     self.overflow_rows += int(fa["overflow"].sum())
         with timer("bookkeeping"):
+            if cfg.model.predict and parts:
+                self._attach_outcomes(parts, GI[:n], SE[:n])
             out = Rows(
-                t={k: torch.cat([p[k] for p in parts]) for k in parts[0]}
+                t=({k: torch.cat([p[k] for p in parts]) for k in parts[0]} | getattr(self, "_labels", {}))
                 if parts
                 else {},
                 table=TB[:n].copy(),
@@ -284,7 +296,35 @@ class Collector:
             )
         return out
 
-    def split_carry(self, rows: Rows) -> Rows:
+    def _attach_outcomes(self, parts: list[dict], gid: np.ndarray, seat: np.ndarray) -> None:
+        """D-100：この回の行に、局の結果の答えを game_id で付ける（終わっていない対局の行は outcome_ok = False）。parts の最後に足す"""
+        from .predict import YAKU_LABELS
+
+        n = self.num_players
+        m = len(gid)
+        ok = np.zeros(m, bool)
+        win = np.full(m, n, np.int64)
+        dl = np.zeros((m, n), np.float32)
+        yk = np.zeros((m, 3, YAKU_LABELS), np.float32)
+        yh = np.zeros((m, 3), bool)
+        for i in range(m):
+            o = self.game_outcome.get(int(gid[i]))
+            if o is None:
+                continue
+            s = int(seat[i])
+            ok[i] = True
+            win[i] = n if o[0] < 0 else (o[0] - s) % n
+            dl[i] = [o[1][(s + j) % n] for j in range(n)]
+            if o[2] is not None:
+                for j in range(1, n):
+                    y = o[2][(s + j) % n]
+                    if y is not None:
+                        yk[i, j - 1] = y
+                        yh[i, j - 1] = True
+        # 行の並びは parts をつないだ並びと同じ：答えだけの塊を作り、Rows.t に足す（collect の最後に連結される）
+        lab = {"outcome_ok": ok, "winner_rel": win, "delta_rel": dl, "yaku": yk, "yaku_has": yh}
+        self._labels = {k: torch.from_numpy(v).to(self.dev) for k, v in lab.items()}
+        self.game_outcome = {}
         """次の判断ポイントがまだない行（末尾）を次の回に持ち越す。持ち越す行の番号を付け直す"""
         tail = (~rows.done) & (rows.next < 0)
         ti = np.nonzero(tail)[0]
@@ -292,7 +332,8 @@ class Collector:
         remap[ti] = np.arange(len(ti))
         idx = torch.from_numpy(ti).to(self.dev)
         self.carry = Rows(
-            t={k: v[idx] for k, v in rows.t.items()},
+            # 局の結果の答え（D-100）は次の回に付け直すので持ち越さない
+            t={k: v[idx] for k, v in rows.t.items() if k not in LABEL_KEYS},
             table=rows.table[ti],
             seat=rows.seat[ti],
             game_id=rows.game_id[ti],

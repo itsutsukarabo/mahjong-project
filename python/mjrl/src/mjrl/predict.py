@@ -25,6 +25,8 @@ from torch import nn
 from .model import CAND_CALL, CAND_KAN, CAND_KAN_SLOTS, CAND_PER_TILE, NUM_KINDS, cand_tables, kan_tables
 
 YAKU_LABELS = 46
+# 方策の入力の tiles 区画の「見えている枚数（自分の手を含む）÷4」の位置（OBSERVATION の区画：tiles は 238 から、後ろの 34）
+POLICY_TILES_VISIBLE = 238 + 34
 MAX_OPP = 3
 # 段 B の候補の特徴の幅（打牌の牌ごと 11・ポン／見送り 5・北抜き／槓 6 を 11 にそろえる）
 CF = CAND_PER_TILE
@@ -58,6 +60,13 @@ def cand_feature_index() -> np.ndarray:
         elif kan[a] >= 0:
             out[a, :CAND_KAN] = o_kan + kan[a] * CAND_KAN + np.arange(CAND_KAN)
     return out
+
+
+def wait_slot_table() -> np.ndarray:
+    """行動の番号 → cand_waits の位置（打牌・立直の打牌は牌の番号 0〜36、北抜き 37、大明槓 38、暗槓 39 ＋ 種類、加槓 73 ＋ 種類。ほかは -1）"""
+    slot, _ = cand_tables()
+    kan = kan_tables()
+    return np.where(slot >= 0, slot, np.where(kan >= 0, 37 + kan, -1))
 
 
 def discard_kind() -> np.ndarray:
@@ -115,6 +124,48 @@ class PredictHeads(nn.Module):
             "delta": self.delta(z),
             "delta_log": self.delta_log(z),
         }
+
+
+def predict_losses(pred: dict, t: dict, n: int) -> dict[str, torch.Tensor]:
+    """D-100 の損失（学習の中）：あがり役（答えのある他家）、放銃（打牌の候補ごと、その時点の答え）、和了する人と点数の移動
+    （選んだ行動の組で、局が終わって答えのある行だけ）"""
+    import torch.nn.functional as F
+
+    a, b, rows, acts = pred["a"], pred["b"], pred["rows"], pred["acts"]
+    k = n - 1
+    out: dict[str, torch.Tensor] = {}
+    if "yaku" in t:
+        yh = t["yaku_has"][:, :k].float()
+        ly = F.binary_cross_entropy_with_logits(a["yaku_logit"][:, :k], t["yaku"][:, :k].float(), reduction="none").mean(-1)
+        out["yaku"] = (ly * yh).sum() / yh.sum().clamp(min=1)
+    if "label_deal_in" in t:
+        dk = DISCARD_KIND.to(acts.device)[acts]
+        m = dk >= 0
+        if m.any():
+            y = t["label_deal_in"][rows[m], dk[m]].float()
+            out["deal_in"] = F.binary_cross_entropy_with_logits(b["deal_in"][m], y)
+    if "outcome_ok" in t and "action" in t:
+        m = (acts == t["action"][rows]) & t["outcome_ok"][rows]
+        if m.any():
+            r = rows[m]
+            w = t["winner_rel"][r]
+            dl = t["delta_rel"][r].float()
+            out["winner"] = F.cross_entropy(b["winner"][m], w)
+            d = F.mse_loss(b["delta"][m], dl / 10000.0) + F.mse_loss(b["delta_log"][m], torch.sign(dl) * torch.log1p(dl.abs() / 10000.0))
+            won = w < n
+            if won.any():
+                d = d + F.mse_loss(b["delta_given_winner"][m][won, w[won]], dl[won] / 10000.0)
+            out["delta"] = d
+    return out
+
+
+DISCARD_KIND = torch.zeros(0, dtype=torch.long)
+
+
+def _init_discard_kind() -> None:
+    global DISCARD_KIND
+    if len(DISCARD_KIND) == 0:
+        DISCARD_KIND = torch.from_numpy(discard_kind())
 
 
 def wall_remaining(unseen: torch.Tensor, hand_exp: torch.Tensor, num_players: int) -> torch.Tensor:
