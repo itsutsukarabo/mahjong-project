@@ -137,13 +137,13 @@ def attach_outcomes(ch: dict) -> dict:
             if y is not None:
                 yk[i, j - 1] = y
                 has[i, j - 1] = True
-    # 実際の放銃：放銃した席の、局が終わった step の打牌の行（加槓・北抜きへのロンは打牌の放銃にしない）
+    # 実際の放銃：放銃した席の、局が終わった step の1つ前（ロンの判断の直前）の打牌の行（加槓・北抜きへのロンは打牌の放銃にしない）
     actual = np.zeros(len(gid), bool)
     dk = discard_kind()
     end = {g: rec for g, rec in ch["games"].items()}
     for i in range(len(gid)):
         rec = end[int(gid[i])]
-        if dk[r["action"][i]] >= 0 and int(r["seat"][i]) in rec["deal_in_seat"] and int(r["step"][i]) == rec["end_step"]:
+        if dk[r["action"][i]] >= 0 and int(r["seat"][i]) in rec["deal_in_seat"] and int(r["step"][i]) == rec["end_step"] - 1:
             actual[i] = True
     r.update({"winner_rel": w_rel, "delta_rel": d_rel, "yaku": yk, "yaku_has": has, "actual_deal_in": actual})
     return r
