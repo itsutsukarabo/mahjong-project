@@ -1,5 +1,6 @@
 // DOM の小さな部品（卓と結果の窓で共有する）
 import type { Meld } from "@mj/log-types";
+import { type MeldTile, meldLayout } from "@mj/table-model";
 import type { TileRenderer } from "./tiles";
 
 export function el(tag: string, cls: string, text?: string): HTMLElement {
@@ -9,30 +10,27 @@ export function el(tag: string, cls: string, text?: string): HTMLElement {
   return e;
 }
 
+/**
+ * 副露1つを描く。牌の並び・横向き・伏せ・重ねは @mj/table-model の meldLayout が決める（REPLAY_UI §2.4）。
+ * 横の牌・伏せた牌も赤5は赤で描く（伏せた牌は裏）。どの席でも同じ決まりで描き、席の向きは外側の回転で合わせる
+ */
 export function meldEl(m: Meld, seat: number, n: number, tiles: TileRenderer, key?: string): HTMLElement {
   const box = el("span", `meld meld-${m.type}`);
   box.dataset.meld = m.type;
   if (key) box.dataset.key = key;
-  if (m.type === "ankan") {
-    // 暗槓：両端を伏せる
-    m.consumed.forEach((t, i) => box.append(tiles.render(i === 0 || i === 3 ? "?" : t)));
-    return box;
+  for (const slot of meldLayout(m, seat, n)) {
+    const one = (t: MeldTile) => {
+      const e = tiles.render(t.faceDown ? "?" : t.tile, { sideways: t.sideways, classes: t.sideways ? ["tile-called"] : [] });
+      e.dataset.meldTile = t.faceDown ? "down" : t.sideways ? "side" : "up";
+      if (t.faceDown) e.dataset.hidden = t.tile;
+      return e;
+    };
+    if (slot.length > 1) {
+      // 加槓：横の牌の上に、加えた牌を横向きで重ねる（上が加えた牌）
+      const stack = el("span", "kakan-stack");
+      stack.append(...slot.map(one));
+      box.append(stack);
+    } else if (slot[0]) box.append(one(slot[0]));
   }
-  // 鳴いた牌（pai）を、鳴いた相手の向きに横にして置く（上家＝左、対面＝中、下家＝右）
-  const own = m.type === "kakan" ? m.consumed.slice(0, 2) : m.consumed.slice();
-  const rel = m.target === undefined ? 0 : (m.target - seat + n) % n;
-  const pos = rel === n - 1 ? 0 : rel === 1 ? own.length : Math.floor(own.length / 2);
-  const parts = own.map((t) => tiles.render(t));
-  const called = tiles.render(m.pai ?? "?", { sideways: true, classes: ["tile-called"] });
-  if (m.type === "kakan") {
-    // 加槓：横にした牌の上に加えた牌を重ねる
-    const stack = el("span", "kakan-stack");
-    stack.append(tiles.render(m.consumed[3] ?? m.consumed[2] ?? "?", { sideways: true }), called);
-    parts.splice(pos, 0, stack);
-  } else {
-    parts.splice(pos, 0, called);
-  }
-  box.append(...parts);
   return box;
 }
-

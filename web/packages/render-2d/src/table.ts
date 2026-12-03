@@ -350,7 +350,10 @@ function selfEl(view: TableView, opts: RenderOptions, tiles: TileRenderer, turn:
   const n = view.seats.length;
   const meldBox = sized(el("div", "self-melds"), m.mw);
   meldBox.dataset.part = "melds";
-  s.melds.forEach((x, i) => meldBox.append(meldEl(x, s.seat, n, tiles, placeKey({ kind: "meld", seat: s.seat, index: i }))));
+  // 副露は右から左へ（最初の副露が一番右）。北抜きは副露とは別に、その右
+  const inner = el("span", "melds");
+  s.melds.forEach((x, i) => inner.append(meldEl(x, s.seat, n, tiles, placeKey({ kind: "meld", seat: s.seat, index: i }))));
+  meldBox.append(inner);
   const k = kitaEl(s, tiles);
   if (k) meldBox.append(k);
   if (m.layout === "portrait") {

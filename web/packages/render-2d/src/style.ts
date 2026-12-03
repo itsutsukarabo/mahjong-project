@@ -30,7 +30,8 @@ export const css = `
 .hand-group { display: flex; align-items: flex-end; gap: calc(var(--tw) * 0.3); }
 .hand { display: flex; align-items: flex-end; gap: 1px; }
 .tile-drawn { margin-left: calc(var(--tw) * 0.35); }
-.melds { display: flex; gap: 4px; align-items: flex-end; }
+/* 副露は手牌の右側に、最初の副露を一番右、後の副露ほど左に並べる（REPLAY_UI §2.4） */
+.melds { display: flex; flex-direction: row-reverse; gap: 4px; align-items: flex-end; }
 .meld { display: inline-flex; align-items: flex-end; }
 .kakan-stack { display: inline-flex; flex-direction: column; }
 .kita { display: inline-flex; align-items: flex-end; position: relative; padding-right: 2px; }
@@ -98,6 +99,7 @@ export const css = `
 .self-top { display: flex; justify-content: space-between; align-items: flex-end; width: 100%; box-sizing: border-box; padding: 0 4px; }
 .self-row { display: flex; align-items: flex-start; gap: 14px; }
 .self-melds { display: flex; gap: 6px; align-items: flex-end; }
+.self-melds > .melds { gap: 6px; }
 .band { display: flex; align-items: flex-start; }
 .slot { display: flex; flex-direction: column; width: var(--tw); flex: none; }
 .slot .tile-drawn { margin-left: 0; }

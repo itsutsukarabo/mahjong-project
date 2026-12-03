@@ -286,6 +286,52 @@ for (const [name, query] of SNAPSHOTS) {
   });
 }
 
+// 副露の晒し方（REPLAY_UI §2.4）：テスト用の見本のページ（melds.html）で、どの席にも同じ形の副露を置いて描く。
+// 牌の並び（横・伏せ・重ね）が決まりどおりか、最初の副露が一番右か（下の席）、赤5が見えるかを確かめ、全部の席の向きをスナップショットに撮る
+const MELD_SETS: [string, string[]][] = [
+  // 席の副露を、最初の副露から順に（横 = _、伏せ = #、重ね = [上/下]）
+  ["sanma-a", ["_ | r", "| | _", "_ | | |", "| | | _"]],
+  ["sanma-b", ["[_/_] | |", "| | [_r/_]", "# | | #", "# r | #"]],
+  ["yonma-a", ["| _ |", "_ | r", "| _ | |", "_ | |"]],
+  ["yonma-b", ["| [_/_] |", "# r | #", "| | _", "r | | _"]],
+];
+for (const [set, want] of MELD_SETS) {
+  test(`melds are laid out by the common rules (${set})`, async ({ page }, info) => {
+    await page.goto(`/melds.html?set=${set}${info.project.name === "phone" ? "&layout=portrait" : ""}`);
+    await page.waitForSelector("body[data-ready]");
+    const got = await page.evaluate(() =>
+      [...document.querySelectorAll<HTMLElement>(".seat[data-seat]")].map((seat) => ({
+        seat: seat.dataset.seat,
+        melds: [...seat.querySelectorAll<HTMLElement>("[data-part=melds] .meld")].map((m) =>
+          [...m.children]
+            .map((c) => {
+              const t = (e: Element) => {
+                const d = (e as HTMLElement).dataset;
+                const red = (d.hidden ?? e.querySelector("use")?.getAttribute("href") ?? "").endsWith("r");
+                return d.meldTile === "down" ? "#" : d.meldTile === "side" ? (red ? "_r" : "_") : red ? "r" : "|";
+              };
+              return c.classList.contains("kakan-stack") ? `[${[...c.children].map(t).join("/")}]` : t(c);
+            })
+            .join(" "),
+        ),
+      })),
+    );
+    expect(got.length).toBe(set.startsWith("yonma") ? 4 : 3);
+    for (const g of got) expect(g.melds, `seat ${g.seat}`).toEqual(want);
+    // 下の席：最初の副露が一番右（後の副露ほど左）
+    const xs = await page.locator(".self [data-part=melds] .meld").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().left));
+    for (let i = 1; i < xs.length; i++) expect(xs[i]!).toBeLessThan(xs[i - 1]!);
+  });
+  test(`screenshot melds-${set}`, async ({ page }, info) => {
+    test.skip(process.platform !== "linux", "snapshots are taken on the ubuntu CI");
+    const file = fileURLToPath(new URL(`./__screenshots__/melds-${set}-${info.project.name}.png`, import.meta.url));
+    test.skip(!existsSync(file) && !process.env.UPDATE_SNAPSHOTS, `no committed snapshot melds-${set}-${info.project.name}.png yet`);
+    await page.goto(`/melds.html?set=${set}${info.project.name === "phone" ? "&layout=portrait" : ""}`);
+    await page.waitForSelector("body[data-ready]");
+    await expect(page).toHaveScreenshot(`melds-${set}.png`);
+  });
+}
+
 test("animation performance (PERF=1)", async ({ page }, info) => {
   test.skip(!process.env.PERF, "set PERF=1 to measure");
   await open(page, "log=fixtures/rulebot.mjlog.jsonl&annot=fixtures/rulebot.annot.jsonl&speed=40");

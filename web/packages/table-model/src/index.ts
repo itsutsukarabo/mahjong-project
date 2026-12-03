@@ -4,6 +4,7 @@ import type { Annotation, KyokuSummary, ReplayMeta, TableView } from "@mj/log-ty
 
 export * from "./band";
 export * from "./cues";
+export * from "./melds";
 
 /** 1局の卓の状態を返す（実際は Engine.kyokuStates） */
 export type StatesLoader = (kyokuIdx: number) => Promise<TableView[]>;
