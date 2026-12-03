@@ -63,6 +63,13 @@ fn to_py<'py>(py: Python<'py>, inner: &Inner, b: Batch) -> PyResult<Bound<'py, P
     d.set_item("shanten", Array1::from(b.shanten).into_pyarray(py))?;
     d.set_item("branch_of", Array1::from(b.branch_of).into_pyarray(py))?;
     d.set_item("branch_rep", Array1::from(b.branch_rep).into_pyarray(py))?;
+    // D-100 の答え（隠れた情報。損失だけに使う）：行 × 34、その種類の牌を今切ったら他家がロンできるか
+    d.set_item(
+        "label_deal_in",
+        Array2::from_shape_vec((n, 34), b.deal_in)
+            .map_err(err)?
+            .into_pyarray(py),
+    )?;
     d.set_item(
         "policy",
         Array2::from_shape_vec((n, inner.policy_dim()), b.policy)
@@ -185,6 +192,8 @@ fn to_py<'py>(py: Python<'py>, inner: &Inner, b: Batch) -> PyResult<Bound<'py, P
             "branch",
             f.branch.map(|b| (b.parent, b.seat, b.cand, b.rep)),
         )?;
+        // D-100：席ごとのあがり役の答え（46 の 0/1、答えがない席は None）
+        x.set_item("yaku_label", f.yaku_label)?;
         fin.append(x)?;
     }
     d.set_item("finished", fin)?;

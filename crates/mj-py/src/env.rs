@@ -159,6 +159,9 @@ pub struct Batch {
     pub branch_of: Vec<i64>,
     /// 枝分かれの卓の行の繰り返しの番号（共通乱数に使う。D-093）。ふつうの卓は -1
     pub branch_rep: Vec<i32>,
+    /// D-100 の答えのデータ（隠れた情報。学習の損失だけに使う）：行 × 34、その種類の牌を今切ったら他家がロンできるか
+    /// （`Kyoku::deal_in_kinds`。打牌の判断でない行も同じ計算）
+    pub deal_in: Vec<f32>,
     /// `debug_obs` のときだけ：行 × 34 のエンジンの手の中の牌（`Kyoku::concealed_counts`）
     pub debug_hand: Vec<u8>,
     /// `debug_obs` のときだけ：副露・暗槓の数（`Kyoku::melds` の長さ）
@@ -200,6 +203,45 @@ pub struct Finished {
     pub log_jsonl: Option<String>,
     /// 枝分かれの卓なら、その情報（D-099）。局の終わりで終わる
     pub branch: Option<BranchInfo>,
+    /// D-100 の答えのデータ：席ごとの、最後の局のあがり役（和了した席は和了の役、和了しなかった席は聴牌ならその形でつく役。
+    /// 役の番号は `mj_core::yaku::Yaku` の並び（ドラ・赤・裏・北を除く 0〜45）の multi-hot。答えがない席（聴牌していない）は None
+    pub yaku_label: Vec<Option<Vec<u8>>>,
+}
+
+/// D-100 のあがり役の答えの次元（`Yaku` のドラより前の役の数）
+pub const YAKU_LABELS: usize = mj_core::yaku::Yaku::Dora as usize;
+
+fn yaku_labels(k: &mj_core::kyoku::Kyoku, n: u8) -> Vec<Option<Vec<u8>>> {
+    use mj_core::event::Event;
+    (0..n)
+        .map(|s| {
+            let won: Vec<mj_core::yaku::Yaku> = k
+                .events()
+                .iter()
+                .filter_map(|e| match e {
+                    Event::Hora(h) if h.actor == s => {
+                        Some(h.yaku.iter().map(|y| y.yaku).collect::<Vec<_>>())
+                    }
+                    _ => None,
+                })
+                .next()
+                .unwrap_or_default();
+            let ys = if !won.is_empty() {
+                Some(won)
+            } else {
+                k.tenpai_yaku(s)
+            };
+            ys.map(|ys| {
+                let mut v = vec![0u8; YAKU_LABELS];
+                for y in ys {
+                    if (y as usize) < YAKU_LABELS {
+                        v[y as usize] = 1;
+                    }
+                }
+                v
+            })
+        })
+        .collect()
 }
 
 /// 枝分かれの卓（D-099）：もとの判断ポイントの ID・判断した席・候補の番号・繰り返しの番号
@@ -332,6 +374,7 @@ struct Row {
     debug: Option<DebugRow>,
     branch_of: i64,
     branch_rep: i32,
+    deal_in: u64,
     /// 集めたときの卓の位置（`tables` の添え字。枝分かれの卓は消えるので `table` とは別）
     pos: usize,
 }
@@ -910,6 +953,8 @@ impl VecEnv {
             b.cand_x.extend(&r.cand_x);
             b.branch_of.push(r.branch_of);
             b.branch_rep.push(r.branch_rep);
+            b.deal_in
+                .extend((0..34).map(|x| f32::from(u8::from(r.deal_in & (1 << x) != 0))));
             if let Some((h, m, c, cs, an)) = &r.debug {
                 b.debug_hand.extend(h);
                 b.debug_melds.push(*m);
@@ -1042,6 +1087,7 @@ fn finish(cfg: &EnvConfig, t: &Table) -> Finished {
         overflow: t.overflow,
         log_jsonl,
         branch: t.branch,
+        yaku_label: yaku_labels(t.game.current_kyoku(), n),
     }
 }
 
@@ -1085,6 +1131,7 @@ fn rows_of(cfg: &EnvConfig, key: &str, t: &Table, pos: usize) -> Vec<Row> {
                     debug,
                     branch_of: t.branch.map_or(-1, |b| b.parent),
                     branch_rep: t.branch.map_or(-1, |b| b.rep as i32),
+                    deal_in: k.deal_in_kinds(p.seat),
                     pos,
                 }
             })

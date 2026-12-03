@@ -1,0 +1,153 @@
+"""判断の材料を予測する頭（D-100）。入力は方策と同じく見えている情報だけ（幹の出力 h と候補ごとの特徴 cand_x）。
+隠れた情報（他家の手・山・局の結果）は答えのデータにだけ使う。
+
+段 A（牌を切る前の読み。自分以外の各プレイヤー、相対の席 1〜3）：
+- シャンテン数・待ち・所持牌・聴牌：今の補助タスクの頭（`MjModel.shanten_head`・`waits_head`・`hand_head`・`tenpai_head`）をそのまま使う
+- あがり役（`yaku_head`）：その局で和了したときの役、和了しなかったときは聴牌していればその形でつく役（mj-py の `yaku_label`）。役ごとの確率
+- 山の残り：見えていない牌から予測した他家の所持牌（所持牌の頭の期待値）を引いたもの（`wall_remaining`。計算で出す）
+
+段 B（合法な候補ごと）：その行動をした場合の
+- 放銃（打牌・立直の打牌の候補だけ）：答えは mj-py の `label_deal_in`（その時点の他家の待ち・役・フリテンから）。
+  見逃しがありうるので、実際に切った牌がその場でロンされたかで較正を測る
+- その局で誰が和了するか（自分・相対の席 1〜（人数 − 1）・流局）
+- 和了した人ごとの全員の点数の移動の期待値（その人が和了したと仮定。相対の席の順）
+- その局の全員の点数の移動の期待値（聴牌料・立直棒・本場・供託を含む）を、点数 ÷ 10000 と 符号(Δ)·log(1+|Δ|/10000) の両方で
+段 B は段 A の出力（他家ごとの聴牌・待ち・役の確率）を入力に使う（`detach_a` で段 A への勾配を止められる）。
+選んだ行動の答えは自己対戦の局の結果、選ばなかった候補の答えは枝分かれ（D-099）の結果
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import torch
+from torch import nn
+
+from .model import CAND_CALL, CAND_KAN, CAND_KAN_SLOTS, CAND_PER_TILE, NUM_KINDS, cand_tables, kan_tables
+
+YAKU_LABELS = 46
+MAX_OPP = 3
+# 段 B の候補の特徴の幅（打牌の牌ごと 11・ポン／見送り 5・北抜き／槓 6 を 11 にそろえる）
+CF = CAND_PER_TILE
+
+
+def action_kind_names() -> np.ndarray:
+    import mj_py
+
+    return np.array([n.split(":")[0] for n in mj_py.action_names()])
+
+
+def cand_feature_index() -> np.ndarray:
+    """行動の番号 → cand_x の中の位置（CF 個、使わない所は -1）"""
+    import mj_py
+
+    names = mj_py.action_names()
+    slot, _ = cand_tables()
+    kan = kan_tables()
+    out = np.full((len(names), CF), -1, np.int64)
+    o_pon = 37 * CAND_PER_TILE
+    o_pass = o_pon + CAND_CALL
+    o_kan = o_pass + CAND_CALL
+    for a, n in enumerate(names):
+        h = n.split(":")[0]
+        if slot[a] >= 0:
+            out[a] = slot[a] * CAND_PER_TILE + np.arange(CAND_PER_TILE)
+        elif h == "pon":
+            out[a, :CAND_CALL] = o_pon + np.arange(CAND_CALL)
+        elif n == "pass":
+            out[a, :CAND_CALL] = o_pass + np.arange(CAND_CALL)
+        elif kan[a] >= 0:
+            out[a, :CAND_KAN] = o_kan + kan[a] * CAND_KAN + np.arange(CAND_KAN)
+    return out
+
+
+def discard_kind() -> np.ndarray:
+    """行動の番号 → 打牌（立直の打牌を含む）なら牌の種類（0〜33）、ほかは -1"""
+    slot, kind = cand_tables()
+    return np.where(slot >= 0, kind[np.maximum(slot, 0)], -1)
+
+
+def mlp(i: int, h: int, o: int) -> nn.Sequential:
+    return nn.Sequential(nn.Linear(i, h), nn.GELU(), nn.Linear(h, h), nn.GELU(), nn.Linear(h, o))
+
+
+class PredictHeads(nn.Module):
+    def __init__(self, d: int, num_players: int, hidden: int = 128, act_emb: int = 32, detach_a: bool = True):
+        super().__init__()
+        self.n = num_players
+        self.detach_a = detach_a
+        self.yaku_head = nn.Linear(d, MAX_OPP * YAKU_LABELS)
+        self.act = nn.Embedding(325, act_emb)
+        a_dim = MAX_OPP * (1 + NUM_KINDS + YAKU_LABELS)
+        self.b = mlp(d + act_emb + CF + a_dim, hidden, hidden)
+        n1 = num_players + 1
+        self.deal_in = nn.Linear(hidden, 1)
+        self.winner = nn.Linear(hidden, n1)
+        self.delta_given_winner = nn.Linear(hidden, num_players * num_players)
+        self.delta = nn.Linear(hidden, num_players)
+        self.delta_log = nn.Linear(hidden, num_players)
+        self.register_buffer("cf_index", torch.from_numpy(cand_feature_index()), persistent=False)
+
+    def stage_a(self, model, h: torch.Tensor) -> dict[str, torch.Tensor]:
+        """段 A：他家ごとの聴牌・待ち・役の確率と、所持牌の期待値（今の補助タスクの頭 ＋ 役の頭）"""
+        b = h.shape[0]
+        tenpai = torch.sigmoid(model.tenpai_head(h).float())  # (B, 3)
+        waits = torch.sigmoid(model.waits_head(h).float()).view(b, MAX_OPP, NUM_KINDS)
+        hand = torch.softmax(model.hand_head(h).float().view(b, MAX_OPP, NUM_KINDS, 5), -1)
+        hand_exp = (hand * torch.arange(5, device=h.device).float()).sum(-1)  # (B, 3, 34)
+        yaku_logit = self.yaku_head(h).float().view(b, MAX_OPP, YAKU_LABELS)
+        return {"tenpai": tenpai, "waits": waits, "hand_exp": hand_exp, "yaku_logit": yaku_logit, "yaku": torch.sigmoid(yaku_logit)}
+
+    def stage_b(self, h: torch.Tensor, a: dict, cand_x: torch.Tensor, rows: torch.Tensor, acts: torch.Tensor) -> dict[str, torch.Tensor]:
+        """段 B：(行, 行動) の組ごとの予測。rows・acts は同じ長さ"""
+        summ = torch.cat([a["tenpai"].unsqueeze(-1), a["waits"], a["yaku"]], -1).flatten(1)  # (B, 3 × 81)
+        if self.detach_a:
+            summ = summ.detach()
+        idx = self.cf_index[acts]  # (P, CF)
+        cx = cand_x[rows].float()
+        f = torch.where(idx >= 0, cx.gather(1, idx.clamp(min=0)), torch.zeros((), device=cx.device))
+        x = torch.cat([h[rows].float(), self.act(acts), f, summ[rows]], -1)
+        z = self.b(x)
+        n = self.n
+        return {
+            "deal_in": self.deal_in(z).squeeze(-1),
+            "winner": self.winner(z),
+            "delta_given_winner": self.delta_given_winner(z).view(-1, n, n),
+            "delta": self.delta(z),
+            "delta_log": self.delta_log(z),
+        }
+
+
+def wall_remaining(unseen: torch.Tensor, hand_exp: torch.Tensor, num_players: int) -> torch.Tensor:
+    """山の残り（D-100 段 A）：見えていない牌（種類ごとの枚数）から、予測した他家の所持牌の期待値を引いたもの（0 未満は 0）"""
+    return (unseen - hand_exp[:, : num_players - 1].sum(1)).clamp(min=0)
+
+
+def compress(x: np.ndarray) -> np.ndarray:
+    return np.sign(x) * np.log1p(np.abs(x) / 10000.0)
+
+
+def rel_outcome(seat: np.ndarray, winner: np.ndarray, deltas: np.ndarray, n: int) -> tuple[np.ndarray, np.ndarray]:
+    """絶対の席の結果を、判断した席から見た相対の順に直す。winner は和了した席（-1 は流局）→ 0 自分・1〜n−1 他家・n 流局。
+    deltas（行 × n、絶対の席）→ 相対の席の順"""
+    w = np.where(winner < 0, n, (winner - seat) % n)
+    order = (seat[:, None] + np.arange(n)[None, :]) % n
+    return w, np.take_along_axis(deltas, order, 1)
+
+
+def ece(p: np.ndarray, y: np.ndarray, bins: int = 10) -> float:
+    """期待較正誤差（予測の確率を区間に分け、区間ごとの |平均の予測 − 実際の割合| を数で重み付け）"""
+    if len(p) == 0:
+        return float("nan")
+    b = np.minimum((p * bins).astype(int), bins - 1)
+    out = 0.0
+    for i in range(bins):
+        m = b == i
+        if m.any():
+            out += m.mean() * abs(p[m].mean() - y[m].mean())
+    return float(out)
+
+
+def calib_table(p: np.ndarray, y: np.ndarray, bins: int = 10) -> list[dict]:
+    b = np.minimum((p * bins).astype(int), bins - 1)
+    return [{"bin": f"{i / bins:.1f}-{(i + 1) / bins:.1f}", "n": int((b == i).sum()), "pred": float(p[b == i].mean()), "actual": float(y[b == i].mean())}
+            for i in range(bins) if (b == i).any()]

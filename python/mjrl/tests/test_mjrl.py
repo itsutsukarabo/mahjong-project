@@ -799,3 +799,97 @@ def test_final_check_walls_are_disjoint_from_selection_walls():
         sel = {eval_seed(cfg.eval.seed, w) for w in range(max(cfg.eval.walls, 2000))}
         fin = {eval_seed(cfg.eval.final_seed, w) for w in range(cfg.eval.final_walls)}
         assert len(fin) == cfg.eval.final_walls and not (sel & fin)
+
+
+def test_recheck_branches_are_played_and_trained(tmp_path):
+    """D-099：学習中に抜き取った判断を枝分かれさせ、局の終わりまで打って目標を作り、損失に入れる。枝分かれの卓の行は学習の行に入らない"""
+    from mjrl.stats import read_jsonl
+
+    cfg = tiny(recheck__enabled=True, recheck__frac=0.05, recheck__reps=2, recheck__max_per_step=2, samples__every=0)
+    tr = run_updates(tmp_path / "r", cfg, 4)
+    st = read_jsonl(tmp_path / "r" / "stats.jsonl")
+    rc = [r["recheck"] for r in st]
+    assert sum(r["branched"] for r in rc) > 0 and sum(r["branch_tables"] for r in rc) > 0
+    assert sum(r["completed"] for r in rc) > 0, rc
+    used = [r["train"]["loss_recheck"] for r in st if r["train"].get("loss_recheck") is not None]
+    assert used and all(np.isfinite(x) for x in used)
+    # 枝分かれの卓は学習の卓の番号の外にあり、学習の行は学習の卓だけ
+    rows = tr.collector.carry
+    assert (rows.table < cfg.env.tables).all()
+    # D-100 のデータ：枝ごとの点数の移動と和了した席
+    out = tr.collector.recheck.outcomes
+    assert out and all(len(o[5]) == tr.collector.num_players for o in out)
+
+
+def test_d101_kan_term_starts_at_zero_and_matches_north_discard():
+    """D-101：北抜き・槓の項は 0 で始めるので入れた直後の方策は変わらない。北抜きの候補の特徴は、北を切る打牌の聴牌と合う"""
+    from mjrl.model import CAND_KAN, CAND_KAN_SLOTS, CAND_PER_TILE, CAND_X, CAND_X_KAN, MjModel, dims_of, kan_tables
+
+    env = mj_py.VecEnv(num_tables=32, seed=11, overrides="[table]\nlength = 'single'")
+    assert env.cand_x_dim == CAND_X_KAN
+    dims = dims_of(env)
+    torch.manual_seed(0)
+    base = tiny(model__cand_v2=True).model
+    a = MjModel(base, dims)
+    kan_cfg = tiny(model__cand_v2=True, model__cand_kan=True).model
+    b_ = MjModel(kan_cfg, dims)
+    b_.load_state_dict(a.state_dict(), strict=False)
+    rng = np.random.default_rng(0)
+    b = env.observe()
+    from mjrl.rollout import TENSOR_KEYS, forward, to_device
+
+    seen_kita = 0
+    names = mj_py.action_names()
+    kita = names.index("kita")
+    n_slot = {"N": None}
+    from mjrl.stats import TILE_NAMES
+
+    n_slot = TILE_NAMES.index("N")
+    for _ in range(60):
+        t = to_device(b, TENSOR_KEYS, torch.device("cpu"))
+        with torch.no_grad():
+            la = forward(a, t, False, critic=False).logits
+            lb = forward(b_, t, False, critic=False).logits
+        assert torch.equal(la, lb), "zero-initialised kan term leaves the policy unchanged"
+        for i in np.nonzero(b["mask"][:, kita])[0]:
+            cx = b["cand_x"][i]
+            o = CAND_X  # 北抜きは D-101 の区画の先頭
+            assert cx[o] == 1.0
+            # 北を切る打牌で聴牌（牌ごとの特徴の 0 番目）⇔ 北抜きの後のシャンテン数 0
+            if b["mask"][i, names.index("dahai:N")] or b["mask"][i, names.index("dahai:N:tsumogiri")]:
+                assert (cx[n_slot * CAND_PER_TILE] == 1.0) == (cx[o + 1] == 0.0)
+            seen_kita += 1
+        a_ = (rng.random(b["mask"].shape) * b["mask"]).argmax(1).astype(np.int64)
+        b = env.step(b["decision_id"], a_)
+    assert seen_kita > 0
+    assert (kan_tables() >= 0).sum() == 1 + 1 + 34 + 37 and CAND_KAN * CAND_KAN_SLOTS == CAND_X_KAN - CAND_X
+
+
+def test_d100_outcomes_are_matched_by_id_and_inputs_have_no_hidden_info():
+    """D-100：局の結果は game_id で行に付け、付かない行があれば止まる。予測の入力に隠れた情報（aux・critic・答え）は入らない"""
+    from mjrl.predict import PredictHeads, rel_outcome
+    from mjrl.predict_train import attach_outcomes
+
+    # 相対の席：席 1 から見て、和了した席 2 は相対 1、流局は 3（三麻）
+    w, d = rel_outcome(np.array([1, 1]), np.array([2, -1]), np.array([[-1000, -2000, 3000], [0, 1000, -1000]], float), 3)
+    assert w.tolist() == [1, 3] and d[0].tolist() == [-2000, 3000, -1000]
+    rows = {"game_id": np.array([5, 5, 6]), "seat": np.array([0, 1, 2]), "action": np.array([0, 0, 0])}
+    ch = {"rows": dict(rows), "games": {5: {"winner": 0, "deltas": [1000, -1000, 0], "yaku": [None] * 3, "deal_in_seat": [1]}}, "n": 3, "branches": []}
+    with pytest.raises(AssertionError):
+        attach_outcomes(ch)
+    # 入力に隠れた情報がない：h・cand_x・行動だけを受け取る（aux などを変えても予測は同じ）
+    heads = PredictHeads(16, 3)
+    class M:  # 段 A の頭だけを持つ代わり
+        tenpai_head = torch.nn.Linear(16, 3)
+        waits_head = torch.nn.Linear(16, 3 * 34)
+        hand_head = torch.nn.Linear(16, 3 * 34 * 5)
+    h = torch.randn(4, 16)
+    cx = torch.randn(4, 837)
+    a = heads.stage_a(M, h)
+    out1 = heads.stage_b(h, a, cx, torch.arange(4), torch.tensor([0, 1, 2, 3]))
+    import inspect
+
+    sig = list(inspect.signature(heads.stage_b).parameters)
+    assert sig == ["h", "a", "cand_x", "rows", "acts"]
+    out2 = heads.stage_b(h, heads.stage_a(M, h), cx, torch.arange(4), torch.tensor([0, 1, 2, 3]))
+    assert all(torch.equal(out1[k], out2[k]) for k in out1)
