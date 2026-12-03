@@ -7,13 +7,15 @@
 export const ART_W = 60;
 export const ART_H = 80;
 
-const INK: Record<string, string> = { m: "#7b2d5b", p: "#1d5aa6", s: "#1b7445" };
+// 色だけに頼らず明るさにも差をつける（OKLab の L：萬 0.43・筒 0.56・索 0.37。筒と索の差 0.19、地 #fbf8ef との
+// コントラストは 萬 8.4・筒 4.6・索 9.4）。印の形（◆・○・｜）と下の字（萬・筒・索）でも分かる
+const INK: Record<string, string> = { m: "#7b2d5b", p: "#2a6fd6", s: "#0b4d2a" };
 const HONOR: Record<string, [string, string]> = {
   E: ["東", "#23304a"],
   S: ["南", "#23304a"],
   W: ["西", "#23304a"],
   N: ["北", "#23304a"],
-  F: ["發", "#1b7445"],
+  F: ["發", "#0b4d2a"],
   C: ["中", "#c22a33"],
 };
 const SUIT_JA: Record<string, string> = { m: "萬", p: "筒", s: "索" };
@@ -58,8 +60,9 @@ export function tileArt(tile: string): string {
     face(red ? "#fff0ee" : undefined) +
     suitMark(s, color) +
     (red ? `<circle cx="49" cy="11" r="4" fill="${RED}"/>` : "") +
-    `<text x="30" y="47" text-anchor="middle" font-size="38" font-weight="700" fill="${color}" ${FONT}>${n}</text>` +
-    `<text x="30" y="67" text-anchor="middle" font-size="14" fill="${color}" ${FONT}>${SUIT_JA[s] ?? s}</text>`
+    // 下の「萬・筒・索」は小さな牌（河・副露・他家の手牌）でも読めるように大きく太く（14 → 20）
+    `<text x="30" y="45" text-anchor="middle" font-size="36" font-weight="700" fill="${color}" ${FONT}>${n}</text>` +
+    `<text x="30" y="69" text-anchor="middle" font-size="20" font-weight="700" fill="${color}" ${FONT}>${SUIT_JA[s] ?? s}</text>`
   );
 }
 
