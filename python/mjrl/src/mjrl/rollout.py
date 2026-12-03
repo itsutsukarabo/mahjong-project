@@ -325,6 +325,8 @@ class Collector:
         lab = {"outcome_ok": ok, "winner_rel": win, "delta_rel": dl, "yaku": yk, "yaku_has": yh}
         self._labels = {k: torch.from_numpy(v).to(self.dev) for k, v in lab.items()}
         self.game_outcome = {}
+
+    def split_carry(self, rows: Rows) -> Rows:
         """次の判断ポイントがまだない行（末尾）を次の回に持ち越す。持ち越す行の番号を付け直す"""
         tail = (~rows.done) & (rows.next < 0)
         ti = np.nonzero(tail)[0]

@@ -349,7 +349,7 @@ class _DiscardStub(torch.nn.Module):
         self.dims = dims
         self.w = torch.nn.Parameter(torch.zeros(1))
 
-    def forward(self, policy, events, events_len, mask, critic, cand_x=None):
+    def forward(self, policy, events, events_len, mask, critic, cand_x=None, cand_waits=None):
         from mjrl.model import Output
 
         b = policy.shape[0]
@@ -420,7 +420,7 @@ class _TripletBreaker(_DiscardStub):
 
         self.kind = torch.from_numpy(SLOT_KIND)
 
-    def forward(self, policy, events, events_len, mask, critic, cand_x=None):
+    def forward(self, policy, events, events_len, mask, critic, cand_x=None, cand_waits=None):
         out = super().forward(policy, events, events_len, mask, critic, cand_x)
         cnt = torch.round(policy[:, self.ho : self.ho + 34] * 4)  # 手の中の牌の種類ごとの枚数
         t = self.tile.clamp(min=0)
