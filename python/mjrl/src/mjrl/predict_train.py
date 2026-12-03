@@ -49,8 +49,10 @@ def play_chunk(model, cfg, seed: int, first: int, games: int, dev, branch_frac: 
     br_out = []  # (行の番号, 候補の行動, 和了した席, 全員の点数の移動)
     games_out: dict[int, dict] = {}
     nrow = 0
+    step = 0
     b = env.observe()
     while not env.is_done:
+        step += 1
         isb = b["branch_of"] >= 0
         t = to_device(b, TENSOR_KEYS, dev)
         with torch.no_grad():
@@ -79,6 +81,7 @@ def play_chunk(model, cfg, seed: int, first: int, games: int, dev, branch_frac: 
             for k in ("aux", "label_deal_in"):
                 rows[k].append(b[k][nbi])
             rows["shanten"].append(b["shanten"][nbi].astype(np.int64))
+            rows["step"].append(np.full(len(nbi), step, np.int64))
             for k in ("seat", "game_id", "decision_id"):
                 rows[k].append(b[k][nbi].astype(np.int64))
             rows["action"].append(actions[nbi])
@@ -104,7 +107,7 @@ def play_chunk(model, cfg, seed: int, first: int, games: int, dev, branch_frac: 
             st = f["stats"]
             winners = [s for s in range(n) if st["hora"][s] > 0]
             rec = {"winner": winners[0] if winners else -1, "deltas": [int(st["score_delta"][s]) for s in range(n)],
-                   "yaku": f["yaku_label"], "deal_in_seat": [s for s in range(n) if st["deal_in"][s] > 0]}
+                   "yaku": f["yaku_label"], "deal_in_seat": [s for s in range(n) if st["deal_in"][s] > 0], "end_step": step}
             if f.get("branch") is not None:
                 parent, seat, cand, rep = f["branch"]
                 br_out.append((br_parent[int(parent)], br_cands[int(parent)][cand], rec["winner"], rec["deltas"]))
@@ -134,17 +137,14 @@ def attach_outcomes(ch: dict) -> dict:
             if y is not None:
                 yk[i, j - 1] = y
                 has[i, j - 1] = True
-    # 実際の放銃：放銃した席のその局の最後の打牌の行
+    # 実際の放銃：放銃した席の、局が終わった step の打牌の行（加槓・北抜きへのロンは打牌の放銃にしない）
     actual = np.zeros(len(gid), bool)
     dk = discard_kind()
-    last: dict[tuple[int, int], int] = {}
+    end = {g: rec for g, rec in ch["games"].items()}
     for i in range(len(gid)):
-        if dk[r["action"][i]] >= 0:
-            last[(int(gid[i]), int(r["seat"][i]))] = i
-    for g, rec in ch["games"].items():
-        for s in rec["deal_in_seat"]:
-            if (g, s) in last:
-                actual[last[(g, s)]] = True
+        rec = end[int(gid[i])]
+        if dk[r["action"][i]] >= 0 and int(r["seat"][i]) in rec["deal_in_seat"] and int(r["step"][i]) == rec["end_step"]:
+            actual[i] = True
     r.update({"winner_rel": w_rel, "delta_rel": d_rel, "yaku": yk, "yaku_has": has, "actual_deal_in": actual})
     return r
 
