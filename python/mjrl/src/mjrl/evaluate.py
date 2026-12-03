@@ -246,6 +246,7 @@ class Evaluator:
         self.cur_log = JsonlLog(run / "curriculum.jsonl")
         self.lineage_log = JsonlLog(run / "rating_lineage.jsonl")
         self.behavior_log = JsonlLog(run / "behavior.jsonl")
+        self.quality_log = JsonlLog(run / "quality.jsonl")
         # 段ごとの主な指標（①-a は和了率。①-b 以降は局収支、②以降は報酬）
         self.key = {"1a": "hora_rate", "1b": "score_delta"}.get(cfg.reward.stage, "reward")
         self.modes = list(cfg.eval.modes)
@@ -369,6 +370,8 @@ class Evaluator:
                     "by_mode": lin,
                 }
             )
+        if cfg.eval.quality_per_kind:
+            self.quality(cand, upd, name)
         if cfg.eval.behavior_games:
             self.behavior(cand, upd, name)
         self.curriculum(row)
@@ -387,6 +390,18 @@ class Evaluator:
             {"update": upd, "candidate": name, "time": time.time(), "seconds": time.time() - t0,
              "games": m["games"], "mode": "sample", **behavior_row(m)}
         )
+
+    def quality(self, cand: Player, upd: int, name: str) -> None:
+        """D-107：判断の質（判断の種類ごと、差の大きさの区切りごとに期待値の高い方を選んだ割合。mjrl.quality と同じ測り方）"""
+        from .quality import collect as q_collect, summarize as q_summarize
+
+        cfg = self.cfg
+        t0 = time.time()
+        rng = np.random.default_rng(cfg.eval.seed + 9_000_000)
+        decs, counts = q_collect(cand.model, cfg, max(2000, cfg.eval.quality_per_kind * 20), cfg.eval.seed + 9_000_000,
+                                 cfg.eval.quality_per_kind, cfg.eval.quality_reps, self.dev, rng)
+        self.quality_log.append({"update": upd, "candidate": name, "time": time.time(), "seconds": time.time() - t0,
+                                 "reps": cfg.eval.quality_reps, "counts": counts, "quality": q_summarize(decs, cfg.eval.quality_reps)})
 
     def curriculum(self, row: dict) -> None:
         """D-055 の目安に達したかの判定（切り替えはしない。D-056）"""

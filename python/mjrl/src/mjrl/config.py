@@ -190,6 +190,9 @@ class EvalCfg:
     # D-098：段の終わりの比較（実験どうし・目安の確認）に使う最終確認用の牌山。最良のモデルの選定には一度も使わない（mjrl.final_check）
     final_seed: int = 4200001
     final_walls: int = 2000
+    # D-107：評価のたびに、判断の種類ごとにこの数を抜き取って判断の質（期待値の高い方を選んだ割合）を測り quality.jsonl に書く（0 で測らない）
+    quality_per_kind: int = 0
+    quality_reps: int = 8
 
 
 @dataclass

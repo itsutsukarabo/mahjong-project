@@ -1,0 +1,87 @@
+# ①-a のやり直し（D-102）：s1a4 に、判断の材料を予測する頭（D-100、model.predict）と山の残りの読み（D-105）を足したもの。
+# s1a3 → s1a4（北抜きの直し・再検証）と s1a4 → s1a5（判断の材料）の効果を分けて測る。始めるのはオーナーの確認の後
+name = "s1a5"
+purpose = """
+何を確かめる実験か：s1a4 に判断の材料を予測する頭（D-100）と山の残りの読み（D-105）を足した ①-a で、s1a4 と同じ更新の回数を比べて、
+判断の質（D-107）、放銃率・立直への放銃、北抜き・槓の判断、予測の当たり具合がどう変わるか。段の終わりの比較は
+最終確認用の牌山（D-098、mjrl.final_check）で行う。上限 500 更新、目安（D-060）に届いたら止める（D-072）。行動の指標は behavior.jsonl（D-088）
+"""
+stop_at_update = 500
+device = "cuda"
+seed = 1
+
+[env]
+rules = "tenhou-sanma"
+length = "single"
+tables = 512
+seed = 20261201
+reward = "tenhou-sanma-7dan+"
+
+[model]
+layers = 4
+d_model = 256
+heads = 8
+ff = 1024
+# D-071：打牌の候補ごとの項
+cand_head = true
+cand_hidden = 64
+# D-083・D-084・D-087
+cand_v2 = true
+# D-101
+cand_kan = true
+# D-100・D-105
+predict = true
+
+[ppo]
+steps_per_update = 128
+# 4096 は VRAM に収まらない（学習の1歩で 20GB）。512 が速さ・VRAM とも良い（RL_TRAINING §1.5 の実測）
+minibatch = 512
+# D-063：エポック 3 → 2、長さの近い行でミニバッチを作る（アドバンテージの正規化は更新のデータ全体で1回）
+epochs = 2
+length_grouped = true
+adv_norm = "batch"
+# D-070：鳴きの判断のエントロピーの下限 c × max(0, 0.3 − H)
+call_ent_coef = 0.5
+call_ent_floor = 0.3
+gamma = 0.995
+lam = 0.95
+lr = 3e-4
+lr_final = 3e-5
+total_updates = 20000
+
+[reward]
+stage = "1a"
+shanten_coef = 0.1
+
+[pool]
+self_only = true
+
+[ckpt]
+every = 10
+keep = 3
+# s1a-night1 と比べる更新の回数のモデルを残す
+model_snapshots = [25, 50, 100, 150, 200, 250, 300, 400, 500]
+
+[samples]
+# 配信用：25 更新ごとに一番確率の高い行動 4 局・抽選 2 局
+every = 25
+games = 2
+games_sample = 2
+games_greedy = 4
+
+[eval]
+every = 25
+walls = 1000  # D-062
+# D-072：目安に達したら学習を止める
+stop_training_on_gate = true
+# D-088：評価のたびに行動の指標（候補同士の自己対戦 600 局）
+behavior_games = 600
+
+[recheck]
+# D-099：抜き取りは 0.05〜0.1%（RECHECK_PLAN §3.3 の見積もりで 1 回の更新 +10〜21%［推測］）。τ はぶれに合わせる（候補の SE の中央値 × 2）
+enabled = true
+frac = 0.001
+reps = 8
+# D-106：暗槓・加槓・大明槓・北抜き・立直などのまれな種類も、1 回の更新で少なくとも 5 回は抜き取る見込みに
+per_kind_min = 5
+max_per_step = 16

@@ -30,7 +30,7 @@ from .config import from_dict
 from .diagnose import load_any
 from .model import dims_of
 from .recheck_train import STRATA, crn_u, sample_with, strata_tables, stratum_of
-from .rollout import TENSOR_KEYS, to_device
+from .rollout import TENSOR_KEYS, forward, to_device
 
 BUCKETS = (0.02, 0.05, 0.1)
 BUCKET_NAMES = ("<0.02", "0.02-0.05", "0.05-0.1", ">=0.1")
@@ -44,13 +44,9 @@ def policy_probs(model, b, dev, chunk: int = 2048) -> np.ndarray:
         sub = {k: b[k][s0 : s0 + chunk] for k in TENSOR_KEYS if k in b}
         t = to_device(sub, TENSOR_KEYS, dev)
         with torch.no_grad():
-            ml = max(int(t["events_len"].max()), 1)
-            pol = t["policy"] if model.policy_keep is None else t["policy"][:, model.policy_keep]
-            h = model.trunk(pol, t["events"][:, :ml], t["events_len"]).float()
-            logits = model.policy_head(h).float()
-            if model.cand_head is not None:
-                logits = logits + model.cand_logits(pol, t.get("cand_x"))
-            out.append(torch.softmax(logits.masked_fill(~t["mask"], -1e9), -1).cpu().numpy())
+            # モデルの forward をそのまま使う（候補ごとの項・D-100 の項を含む）
+            logits = forward(model, t, False, critic=False).logits.float()
+            out.append(torch.softmax(logits, -1).cpu().numpy())
     return np.concatenate(out) if out else np.zeros((0, 325), np.float32)
 
 
