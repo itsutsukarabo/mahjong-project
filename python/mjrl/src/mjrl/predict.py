@@ -151,3 +151,24 @@ def calib_table(p: np.ndarray, y: np.ndarray, bins: int = 10) -> list[dict]:
     b = np.minimum((p * bins).astype(int), bins - 1)
     return [{"bin": f"{i / bins:.1f}-{(i + 1) / bins:.1f}", "n": int((b == i).sum()), "pred": float(p[b == i].mean()), "actual": float(y[b == i].mean())}
             for i in range(bins) if (b == i).any()]
+
+
+def expected_rank(scores: np.ndarray, p_winner: np.ndarray, delta_given_winner: np.ndarray, delta: np.ndarray) -> np.ndarray:
+    """D-100（② 以降・③ とつなぐ）：局の終わりの順位の期待値（相対の席の順。1 が一番上）。
+    scores：今の持ち点（相対の席の順、n）、p_winner：和了する人の確率（自分・他家・流局の n＋1）、
+    delta_given_winner：その人が和了したときの全員の点数の移動（n × n、点）、delta：局の全員の点数の移動の期待値（n、点）。
+    流局のときの点数の移動は、全体の期待値から和了のときの分を引いた残りを流局の確率で割ったもの。同点は席の順（相対の席 0 が上）"""
+    n = len(scores)
+    p_draw = p_winner[n]
+    won = (p_winner[:n, None] * delta_given_winner).sum(0)
+    draw_delta = (delta - won) / p_draw if p_draw > 1e-6 else np.zeros(n)
+    out = np.zeros(n)
+    for w in range(n + 1):
+        d = draw_delta if w == n else delta_given_winner[w]
+        final = scores + d
+        # 順位：点の高い順、同点は席の順
+        order = sorted(range(n), key=lambda s: (-final[s], s))
+        rank = np.empty(n)
+        rank[order] = np.arange(1, n + 1)
+        out += p_winner[w] * rank
+    return out

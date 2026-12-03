@@ -893,3 +893,17 @@ def test_d100_outcomes_are_matched_by_id_and_inputs_have_no_hidden_info():
     assert sig == ["h", "a", "cand_x", "rows", "acts"]
     out2 = heads.stage_b(h, heads.stage_a(M, h), cx, torch.arange(4), torch.tensor([0, 1, 2, 3]))
     assert all(torch.equal(out1[k], out2[k]) for k in out1)
+
+
+def test_expected_rank_from_winner_predictions():
+    """D-100：和了する人ごとの点数の移動の予測と持ち点から順位の期待値（手で数えた例）"""
+    from mjrl.predict import expected_rank
+
+    scores = np.array([30000.0, 35000.0, 40000.0])
+    dgw = np.array([[12000, -6000, -6000], [-8000, 8000, 0], [0, -3000, 3000]], float)
+    # 自分が和了すれば 42000 で1位、他家1 なら 22000・43000・40000 で3位、他家2 なら 30000・32000・43000 で3位、流局（移動なし）なら3位
+    p = np.array([0.5, 0.25, 0.25, 0.0])
+    delta = (p[:3, None] * dgw).sum(0)
+    r = expected_rank(scores, p, dgw, delta)
+    assert abs(r[0] - (0.5 * 1 + 0.25 * 3 + 0.25 * 3)) < 1e-9
+    assert abs(r.sum() - 6.0) < 1e-9
