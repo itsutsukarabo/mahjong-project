@@ -907,3 +907,23 @@ def test_expected_rank_from_winner_predictions():
     r = expected_rank(scores, p, dgw, delta)
     assert abs(r[0] - (0.5 * 1 + 0.25 * 3 + 0.25 * 3)) < 1e-9
     assert abs(r.sum() - 6.0) < 1e-9
+
+
+def test_recheck_strata_and_per_kind_sampling(tmp_path):
+    """D-106：判断の種類は合法手でまれな行動から順に決め、種類ごとに少なくとも per_kind_min を見込んで抜き取る"""
+    from mjrl.recheck_train import STRATA, strata_tables, stratum_of
+    from mjrl.stats import read_jsonl
+
+    names = mj_py.action_names()
+    t = strata_tables()
+    m = np.zeros((3, len(names)), bool)
+    m[0, [names.index("dahai:1p"), names.index("kita")]] = True
+    m[1, [names.index("dahai:1p"), names.index("reach:1p"), names.index("ankan:1p")]] = True
+    m[2, [names.index("pass"), names.index("pon:1p,1p")]] = True
+    assert [STRATA[k] for k in stratum_of(m, t)] == ["kita", "ankan", "pon"]
+    cfg = tiny(recheck__enabled=True, recheck__frac=0.0001, recheck__reps=2, recheck__per_kind_min=3, recheck__max_per_step=8, samples__every=0)
+    run_updates(tmp_path / "k", cfg, 4)
+    rc = [r["recheck"] for r in read_jsonl(tmp_path / "k" / "stats.jsonl")]
+    later = rc[1:]
+    assert sum(sum(r["branched_by_kind"].values()) for r in later) > 0
+    assert set(later[-1]["branched_by_kind"]) == set(STRATA)

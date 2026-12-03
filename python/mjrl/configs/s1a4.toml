@@ -80,3 +80,6 @@ behavior_games = 600
 enabled = true
 frac = 0.001
 reps = 8
+# D-106：暗槓・加槓・大明槓・北抜き・立直などのまれな種類も、1 回の更新で少なくとも 5 回は抜き取る見込みに
+per_kind_min = 5
+max_per_step = 16

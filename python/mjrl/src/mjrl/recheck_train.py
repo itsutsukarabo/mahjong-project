@@ -23,6 +23,25 @@ import torch
 
 from .config import Config
 
+STRATA = ("ankan", "kakan", "daiminkan", "kita", "riichi", "pon", "discard", "other")
+
+
+def strata_tables() -> dict[str, np.ndarray]:
+    """行動の番号 → その種類の行動か（D-106 の判断の種類を合法手で決める）"""
+    import mj_py
+
+    head = np.array([n.split(":")[0] for n in mj_py.action_names()])
+    return {"ankan": head == "ankan", "kakan": head == "kakan", "daiminkan": head == "daiminkan", "kita": head == "kita",
+            "riichi": head == "reach", "pon": head == "pon", "discard": head == "dahai"}
+
+
+def stratum_of(mask: np.ndarray, tables: dict[str, np.ndarray]) -> np.ndarray:
+    """判断ごとの種類：合法手に、まれな行動から順に（暗槓 → 加槓 → 大明槓 → 北抜き → 立直 → ポン → 打牌）あればその種類、なければ other"""
+    out = np.full(len(mask), len(STRATA) - 1, np.int64)
+    for i, k in reversed(list(enumerate(STRATA[:-1]))):
+        out[(mask & tables[k][None, :]).any(1)] = i
+    return out
+
 
 def crn_u(parent: np.ndarray, rep: np.ndarray, kyoku: np.ndarray, event: np.ndarray, seat: np.ndarray) -> np.ndarray:
     """共通乱数：キーから決まる [0, 1) の数（splitmix64 を numpy の uint64 で）"""
@@ -78,6 +97,12 @@ class Rechecker:
         # D-100 のデータ：（もとの判断, 候補, 繰り返し, 判断した席, 候補の行動, 全員の点数の移動, 和了した席（なければ -1））
         self.outcomes: list[tuple] = []
         self.stats = {"branched": 0, "branch_tables": 0, "completed": 0, "confident": 0, "branch_rows": 0}
+        # D-106：種類ごとの判断の数（1 回の更新あたりの移動平均）と、この更新の数・抜き取った数
+        self.strata = strata_tables()
+        self.kind_rows_ema = np.zeros(len(STRATA))
+        self.kind_rows_cur = np.zeros(len(STRATA))
+        self.kind_branched = np.zeros(len(STRATA), np.int64)
+        self.cur_update = -1
 
     # ---- 1・2：抜き取りと枝分かれ
     def select(self, b: dict, li: np.ndarray, probs: torch.Tensor, actions: np.ndarray, models: np.ndarray, update: int) -> None:
@@ -87,13 +112,28 @@ class Rechecker:
             return
         mask = b["mask"][li]
         multi = mask.sum(1) >= 2
+        if update != self.cur_update:
+            if self.cur_update >= 0:
+                first = not self.kind_rows_ema.any()
+                self.kind_rows_ema = self.kind_rows_cur.copy() if first else 0.7 * self.kind_rows_ema + 0.3 * self.kind_rows_cur
+            self.kind_rows_cur[:] = 0
+            self.cur_update = update
+        kind = stratum_of(mask, self.strata)
+        np.add.at(self.kind_rows_cur, kind[multi], 1)
         if not multi.any():
             return
         p_top = probs.max(1).values.float().cpu().numpy()
         w = np.where(p_top >= rc.conf_threshold, rc.conf_boost, 1.0)
         wbar = float(w[multi].mean())
         q = rc.frac * (rc.random_share + (1 - rc.random_share) * w / wbar)
-        pick = np.nonzero(multi & (self.rng.random(len(li)) < q))[0][: rc.max_per_step]
+        if rc.per_kind_min > 0 and self.kind_rows_ema.any():
+            # D-106：まれな種類は、1 回の更新で per_kind_min 回は抜き取る見込みの割合に上げる
+            q_kind = np.minimum(1.0, rc.per_kind_min / np.maximum(self.kind_rows_ema, 1.0))
+            q = np.maximum(q, q_kind[kind])
+        pick = np.nonzero(multi & (self.rng.random(len(li)) < q))[0]
+        if len(pick) > rc.max_per_step:
+            # 上限を超えたら、でたらめに選ぶ（並びの先頭に偏らない）
+            pick = self.rng.choice(pick, rc.max_per_step, replace=False)
         if len(pick) == 0:
             return
         pk = probs[torch.from_numpy(pick).to(probs.device)].float().cpu().numpy()
@@ -111,6 +151,7 @@ class Rechecker:
             self.stats["branched"] += 1
             self.stats["branch_tables"] += made
             self.stats["confident"] += int(p_top[j] >= rc.conf_threshold)
+            self.kind_branched[kind[j]] += 1
             self.pending[did] = Pending(
                 seat=int(b["seat"][i]), cands=cands, q=float(q[j]), p_old=r.astype(np.float64),
                 t={k: torch.from_numpy(np.ascontiguousarray(b[k][i : i + 1])) for k in ("policy", "events", "events_len", "mask", "critic", "aux", "cand_x") if k in b},
@@ -174,9 +215,12 @@ class Rechecker:
                 "weight": torch.from_numpy(w / w.mean()).float().to(dev)}
 
     def take_stats(self) -> dict:
-        out = dict(self.stats) | {"pending": len(self.pending), "buffer": len(self.done), "outcomes": len(self.outcomes)}
+        out = dict(self.stats) | {"pending": len(self.pending), "buffer": len(self.done), "outcomes": len(self.outcomes),
+                                  "branched_by_kind": {k: int(v) for k, v in zip(STRATA, self.kind_branched)},
+                                  "decisions_by_kind_ema": {k: float(v) for k, v in zip(STRATA, self.kind_rows_ema)}}
         for k in self.stats:
             self.stats[k] = 0
+        self.kind_branched[:] = 0
         return out
 
 
