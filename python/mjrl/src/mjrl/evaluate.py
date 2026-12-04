@@ -291,6 +291,7 @@ class Evaluator:
         self.predict_log = JsonlLog(run / "predict_eval.jsonl")
         self.heads_log = JsonlLog(run / "heads_eval.jsonl")
         self.light_log = JsonlLog(run / "light.jsonl")
+        self.card_log = JsonlLog(run / "predict_card.jsonl")
         # 段ごとの主な指標（①-a は和了率。①-b 以降は局収支、②以降は報酬）
         # D-114：①-b の主な指標は ①-b の報酬（log 圧縮）。D-128・D-132：② は採用（非劣性）を着順で、伸びの判定を ② の報酬で
         self.key = {"1a": "hora_rate", "1b": "reward_1b", "2": "avg_rank"}.get(cfg.reward.stage, "reward")
@@ -457,6 +458,13 @@ class Evaluator:
             self.predict_log.append({"update": upd, "candidate": name, "time": time.time(), "seconds": time.time() - t0, **r})
         if cfg.eval.behavior_games:
             self.behavior(cand, upd, name)
+        if cfg.eval.predict_card_games and getattr(cand.model, "predict", None) is not None:
+            # D-134：予測の通信簿
+            from .predict_card import card
+
+            self.card_log.append({"update": upd, "candidate": name, "time": time.time(),
+                                  **card(cand.model, cfg, cfg.eval.predict_card_games, cfg.eval.seed + 13_000_000 + upd, self.dev,
+                                         cfg.eval.predict_card_branch_per_kind, cfg.eval.predict_card_reps)})
         self.heads(upd)
         self.curriculum(row)
         path.unlink()

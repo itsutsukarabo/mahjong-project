@@ -83,7 +83,8 @@ class GenState:
 
 
 class Generator:
-    def __init__(self, run: Path, out: Path, seats: list[str], modes: list[str], threads: int, keep: int, min_ckpt_age: float = 2.0):
+    def __init__(self, run: Path, out: Path, seats: list[str], modes: list[str], threads: int, keep: int, min_ckpt_age: float = 2.0,
+                 predict_detail: bool = True):
         torch.set_num_threads(max(1, threads))
         self.run = run
         self.out = out
@@ -94,6 +95,7 @@ class Generator:
         self.modes = modes
         self.keep = keep
         self.min_ckpt_age = min_ckpt_age
+        self.predict_detail = predict_detail
         e = self.cfg.env
         self.n = 3 if "sanma" in e.rules else 4
         probe = mj_py.VecEnv(rules=e.rules, num_tables=1, seed=0, reward=e.reward, overrides=e.overrides())
@@ -183,7 +185,7 @@ class Generator:
         mode = self.modes[counter % len(self.modes)]
         seed = wall_seed(counter)
         t0 = time.time()
-        log, annots = play_game(self.cfg, players, mode, counter, seed, self.n)
+        log, annots = play_game(self.cfg, players, mode, counter, seed, self.n, self.predict_detail)
         secs = time.time() - t0
         gid = mj_py.log_game_id(STREAM_LABEL, counter)
         stem = f"{gid}.{mode}"
@@ -283,8 +285,11 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def play_game(cfg: Config, players: list[Seat], mode: str, counter: int, seed: int, n: int) -> tuple[str, list[dict]]:
-    """1 局を打つ（CPU）。注釈は samples と同じ形（モデルの席は確率・価値と、予測の頭があれば選んだ行動の予測 `predict`）"""
+def play_game(cfg: Config, players: list[Seat], mode: str, counter: int, seed: int, n: int, predict_detail: bool = True) -> tuple[str, list[dict]]:
+    """1 局を打つ（CPU）。注釈は samples と同じ形（モデルの席は確率・価値と、予測の頭があれば `predict`。predict_detail なら全部の候補の
+    予測と切る前の読みも、LOG_FORMAT §6.1、D-134）"""
+    from .predict import annotation
+
     e = cfg.env
     bots = [p.spec == "rulebot" for p in players]
     env = mj_py.VecEnv(rules=e.rules, num_tables=1, seed=STREAM_LABEL, threads=1, reward=e.reward, record_logs=True,
@@ -315,7 +320,7 @@ def play_game(cfg: Config, players: list[Seat], mode: str, counter: int, seed: i
                    "event_idx": int(b["event_idx"][i]), "seat": int(b["seat"][i]), "decision": an[a], "choices": [an[j] for j in legal],
                    "model": p.label, "policy": [[an[j], round(float(probs[j]), 6)] for j in legal],
                    "value": round(float(out.value.float()[0]), 6), "selection": mode}
-            pr = predict_of(out, a, n)
+            pr = annotation(out, 0, a, n, list(an), predict_detail)
             if pr:
                 row["predict"] = pr
             annots.append(row)
@@ -330,25 +335,6 @@ def play_game(cfg: Config, players: list[Seat], mode: str, counter: int, seed: i
         raise RuntimeError("game did not finish")
     annots.sort(key=lambda r: (r["kyoku_idx"], r["event_idx"], r["seat"]))
     return log, annots
-
-
-def predict_of(out, act: int, n: int) -> dict | None:
-    """D-100 の予測の頭の、選んだ行動の予測：和了する人（自分・下家・…・流局、自分から見た並び）、放銃の確率（打牌のとき）"""
-    pd = getattr(out, "pred", None)
-    if pd is None:
-        return None
-    from . import predict as P
-
-    if not len(P.DISCARD_KIND):
-        P._init_discard_kind()
-    j = torch.nonzero(pd["acts"] == act).flatten()
-    if len(j) == 0:
-        return None
-    j = int(j[0])
-    r = {"winner": [round(float(x), 4) for x in torch.softmax(pd["b"]["winner"][j].float(), -1)]}
-    if int(P.DISCARD_KIND[act]) >= 0:
-        r["deal_in"] = round(float(torch.sigmoid(pd["b"]["deal_in"][j].float())), 4)
-    return r
 
 
 # ---- HTTP
@@ -393,7 +379,7 @@ def make_handler(gen: Generator, wait_seconds: float):
 
 
 def serve(a) -> None:
-    gen = Generator(Path(a.run), Path(a.out), a.seats.split(","), a.modes.split(","), a.threads, a.keep)
+    gen = Generator(Path(a.run), Path(a.out), a.seats.split(","), a.modes.split(","), a.threads, a.keep, predict_detail=not a.no_predict_detail)
     stop = threading.Event()
     th = threading.Thread(target=gen.loop, args=(a.prefill, stop), daemon=True)
     th.start()
@@ -457,6 +443,7 @@ def main() -> None:
     ap.add_argument("--seats", default="latest,latest,latest", help="席ごとに latest・rulebot・snap:<更新>")
     # D-127：配信の局は最大確率だけ（抽選の局は、見ている人には下手な手に見える）。交互に戻すなら --modes greedy,sample
     ap.add_argument("--modes", default="greedy", help="選び方を局ごとに順に回す（既定は greedy だけ、D-127）")
+    ap.add_argument("--no-predict-detail", action="store_true", help="注釈に全部の候補の予測と切る前の読みを書かない（D-134。既定は書く）")
     ap.add_argument("--wait", type=float, default=20.0, help="/api/next で作り置きがないとき待つ秒数（過ぎたら 503）")
     a, rest = ap.parse_known_args()
     if a.cmd == "stop":

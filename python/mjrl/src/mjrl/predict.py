@@ -332,3 +332,79 @@ def deal_in_eval(model, cfg, games: int, seed: int, dev) -> dict:
                          "brier": float(((w - np.eye(n + 1)[wr]) ** 2).sum(1).mean()),
                          "top_ece": ece(w.max(1), (w.argmax(1) == wr).astype(float))}
     return out
+
+
+# D-134：あがり役の答えの並び（mj-core の `Yaku` のドラより前、46）
+YAKU_NAMES = (
+    "riichi", "double_riichi", "ippatsu", "menzen_tsumo", "pinfu", "tanyao", "iipeikou", "yakuhai_haku", "yakuhai_hatsu", "yakuhai_chun",
+    "yakuhai_bakaze", "yakuhai_jikaze", "yakuhai_north", "haitei", "houtei", "rinshan", "chankan", "chiitoitsu", "chanta", "ittsu",
+    "sanshoku", "sanshoku_doukou", "toitoi", "sanankou", "sankantsu", "shousangen", "honroutou", "honitsu", "junchan", "ryanpeikou",
+    "chinitsu", "tenhou", "chiihou", "kokushi", "kokushi13", "suuankou", "suuankou_tanki", "daisangen", "shousuushii", "daisuushii",
+    "tsuuiisou", "ryuuiisou", "chinroutou", "chuuren", "junsei_chuuren", "suukantsu",
+)
+assert len(YAKU_NAMES) == YAKU_LABELS
+
+
+def yaku_names() -> tuple[str, ...]:
+    return YAKU_NAMES
+
+
+def _kind_names() -> tuple[str, ...]:
+    from .stats import TILE_NAMES
+
+    return tuple(x for x in TILE_NAMES if not x.endswith("r"))
+
+
+# 牌の種類 0〜33 の表記（赤の区別なし）
+KIND_NAMES = _kind_names()
+
+
+def annotation(out, li: int, chosen: int, n: int, names: list[str], full: bool = True) -> dict | None:
+    """D-134：注釈の `predict`（LOG_FORMAT §6.1）。out は forward の出力、li はその中の行。full なら全部の候補の予測と切る前の読みも"""
+    pd = getattr(out, "pred", None)
+    if pd is None:
+        return None
+    if not len(DISCARD_KIND):
+        _init_discard_kind()
+    rows = pd["rows"]
+    js = torch.nonzero(rows == li).flatten().tolist()
+    if not js:
+        return None
+    b = pd["b"]
+    r: dict = {}
+    cands = []
+    for j in js:
+        act = int(pd["acts"][j])
+        w = [round(float(x), 4) for x in torch.softmax(b["winner"][j].float(), -1)]
+        dk = int(DISCARD_KIND[act])
+        di = round(float(torch.sigmoid(b["deal_in"][j].float())), 4) if dk >= 0 else None
+        if act == chosen:
+            r["winner"] = w
+            if di is not None:
+                r["deal_in"] = di
+        if full:
+            c = {"action": names[act]}
+            if di is not None:
+                c["deal_in"] = di
+            c["winner"] = w
+            c["delta"] = [int(round(float(x) * 10000)) for x in b["delta"][j].float()]
+            c["delta_given_winner"] = [[int(round(float(x) * 10000)) for x in row] for row in b["delta_given_winner"][j].float()]
+            cands.append(c)
+    if full:
+        r["candidates"] = cands
+        k = n - 1
+        sh = torch.softmax(out.shanten[li, :k].float(), -1)
+        tp = torch.sigmoid(out.tenpai[li, :k].float())
+        wt = torch.sigmoid(out.waits[li, :k].float())
+        hexp = (torch.softmax(out.hand[li, :k].float(), -1) * torch.arange(5, device=out.hand.device)).sum(-1)
+        yk = pd["a"]["yaku"][li, :k].float()
+        reads = []
+        for o in range(k):
+            top_w = torch.argsort(wt[o], descending=True)[:5].tolist()
+            top_y = torch.argsort(yk[o], descending=True)[:5].tolist()
+            reads.append({"seat_rel": o + 1, "shanten": [round(float(x), 4) for x in sh[o]], "tenpai": round(float(tp[o]), 4),
+                          "waits": [[KIND_NAMES[t], round(float(wt[o, t]), 4)] for t in top_w if float(wt[o, t]) >= 0.01],
+                          "yaku": [[YAKU_NAMES[y], round(float(yk[o, y]), 4)] for y in top_y if float(yk[o, y]) >= 0.01],
+                          "hand": [[KIND_NAMES[t], round(float(hexp[o, t]), 3)] for t in range(NUM_KINDS) if float(hexp[o, t]) >= 0.05]})
+        r["reads"] = reads
+    return r

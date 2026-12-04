@@ -163,6 +163,8 @@ class SamplesCfg:
     # 2026-12-04：半分は毎回同じ牌山（fixed：同じ配牌で打ち方の変化を見る）、半分は毎回新しい牌山（fresh：学習・評価と重ならない名前空間）。
     # ファイルは <game_id>.<fixed|fresh>.<sample|greedy>.mjlog.jsonl（RL_TRAINING §18）。False なら今までどおり（回ごとに牌山を進める）
     fresh_half: bool = False
+    # D-134：注釈に全部の候補の予測と切る前の読みを書く（LOG_FORMAT §6.1。予測の頭のあるモデルのとき）
+    predict_detail: bool = True
 
 
 @dataclass
@@ -232,6 +234,11 @@ class EvalCfg:
     heads_stop: bool = True
     # この更新より前の評価は数えない（学び始めの頭は割合だけの予測より悪いのが当たり前）
     heads_stop_from: int = 50
+    # D-134：評価のたびに予測の通信簿（mjrl.predict_card）を predict_card.jsonl に書く自己対戦の局の数（0 で書かない）と、選ばなかった候補を
+    # 複製して打つ判断の数（種類ごと）・繰り返し
+    predict_card_games: int = 0
+    predict_card_branch_per_kind: int = 30
+    predict_card_reps: int = 16
     # D-112・D-113：model.predict のとき、評価のたびに放銃の予測の較正・順番の正しさを測る自己対戦の局の数（0 で測らない）
     predict_games: int = 0
 

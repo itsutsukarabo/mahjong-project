@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import tempfile
 from pathlib import Path
 
 import mj_py
@@ -1417,3 +1418,57 @@ def test_d128_stage2_reward_and_d132_gate(tmp_path):
 
     c = read_jsonl(tmp_path / "r" / "curriculum.jsonl")[-1]
     assert c["target"] == "3" and {"reward_2_plateau", "rank_beats_rulebot", "deal_in_within_rulebot_plus_3pt"} <= set(c["conditions"])
+
+
+def test_d134_predict_card_and_annotation_detail(tmp_path):
+    """D-134：予測の通信簿の項目がそろい、何も読まない場合と並ぶ。注釈の predict（LOG_FORMAT §6.1）に全部の候補と切る前の読みが入り、
+    エンジンの注釈の検査を通る"""
+    from mjrl.model import MjModel, dims_of
+    from mjrl.predict_card import card
+    from mjrl.samples import play_mode
+
+    cfg = tiny(model__cand_head=True, model__cand_v2=True, model__cand_kan=True, model__predict=True, samples__games=2)
+    env = mj_py.VecEnv(num_tables=2, seed=3, overrides="[table]\nlength = 'single'")
+    model = MjModel(cfg.model, dims_of(env)).eval()
+    c = card(model, cfg, 12, 5, torch.device("cpu"), branch_per_kind=2, reps=4)
+    for k in ("shanten", "tenpai", "waits", "hand_and_wall", "deal_in_all_candidates", "winner_chosen", "delta_chosen", "checks"):
+        assert k in c, k
+    assert {"accuracy", "accuracy_base", "cross_entropy_base"} <= set(c["shanten"])
+    assert {"wall_mae_per_kind", "wall_mae_per_kind_base"} <= set(c["hand_and_wall"])
+    paths = play_mode(cfg, model, torch.device("cpu"), tmp_path, 0, "x", "greedy")
+    for p in paths:
+        ann = p.with_name(p.name.replace(".mjlog.jsonl", ".annot.jsonl")).read_text(encoding="utf-8")
+        assert mj_py.validate_annotations(p.read_text(encoding="utf-8"), ann) > 0
+        rows = [json.loads(x) for x in ann.splitlines()]
+        pr = [r["predict"] for r in rows if "predict" in r]
+        assert pr and all("candidates" in x and "reads" in x and "winner" in x for x in pr)
+        x = pr[0]
+        assert {c_["action"] for c_ in x["candidates"]} <= set(next(r for r in rows if r.get("predict") is x)["choices"])
+        assert len(x["reads"]) == 2 and len(x["reads"][0]["shanten"]) == 10
+
+
+def test_replay_reads_calls_after_riichi_and_overridden_calls():
+    """エンジンでの牌譜の再生（mj_log::replay）：立直の宣言牌のポン（dahai → reach_accepted → pon）を読み、ほかの席のロンが優先されて
+    牌譜に残らなかったポンの注釈も通す。乱数のモデル・プール・RuleBot の席で打った牌譜を、前は 30 の種のうち 11 局で読めなかった"""
+    from mjrl.model import dims_of
+    from mjrl.pool import Pool
+    from mjrl.samples import play_and_write
+
+    bad = []
+    for seed in (0, 7, 13, 16):
+        torch.manual_seed(seed)
+        cfg = tiny(pool__self_only=False, pool__n=2, pool__latest_frac=0.5)
+        cfg.samples.games = 4
+        env = mj_py.VecEnv(num_tables=1, seed=0, overrides="[table]\nlength = 'single'")
+        dims = dims_of(env)
+        latest, past = MjModel(cfg.model, dims), MjModel(cfg.model, dims)
+        d = Path(tempfile.mkdtemp())
+        pool = Pool(cfg.pool, 0)
+        torch.save({"model": past.state_dict()}, d / "v.pt")
+        pool.add(200, d / "v.pt", d / "pool")
+        for p in play_and_write(cfg, latest, torch.device("cpu"), d / "out", 0, "x", pool, {200: past}, bots=[False, False, True]):
+            try:
+                mj_py.validate_annotations(p.read_text(encoding="utf-8"), p.with_name(p.name.replace(".mjlog.jsonl", ".annot.jsonl")).read_text(encoding="utf-8"))
+            except ValueError as e:
+                bad.append((seed, p.name, str(e)[:120]))
+    assert not bad, bad

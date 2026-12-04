@@ -138,6 +138,7 @@ def play_mode(
         a_np = np.zeros(n, np.int64)
         p_np = np.zeros((n, len(an)), np.float32)
         v_np = np.zeros(n, np.float32)
+        pred_np: list[dict | None] = [None] * n
         for v in np.unique(rows_who):
             ix = np.nonzero(rows_who == v)[0]
             m = model if v == LATEST else opponents[int(v)]
@@ -152,6 +153,12 @@ def play_mode(
             a_np[ix] = a.cpu().numpy()
             p_np[ix] = probs.cpu().numpy()
             v_np[ix] = out.value.float().cpu().numpy()
+            if out.pred is not None:
+                # D-134：予測の頭の値（LOG_FORMAT §6.1）
+                from .predict import annotation
+
+                for q, gi in enumerate(ix):
+                    pred_np[gi] = annotation(out, q, int(a_np[gi]), nplayers, list(an), s.predict_detail)
         for i in range(n):
             legal = np.nonzero(b["mask"][i])[0]
             gid = int(b["game_id"][i])
@@ -167,6 +174,7 @@ def play_mode(
                     "policy": [[an[j], round(float(p_np[i, j]), 6)] for j in legal],
                     "value": round(float(v_np[i]), 6),
                     "selection": mode,
+                    **({"predict": pred_np[i]} if pred_np[i] else {}),
                 }
             )
         b = env.step(b["decision_id"], a_np.astype(np.int64))
