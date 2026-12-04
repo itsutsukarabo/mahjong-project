@@ -1,0 +1,129 @@
+# ①-b（局収支）を s1a6/u225 から（D-119）。s1b3 と同じ ①-b（対戦相手のプール、D-070、D-097 の目安）に、s1a6 の仕組み
+# （D-099・D-101・D-106・D-100/D-116・D-105・D-117）と D-114/D-120、D-122、D-123、D-124 を足したもの
+name = "s1b5"
+purpose = """
+何を確かめる実験か：s1a6/u225（正しく学んだ予測の頭の入ったモデル）から ①-b を回し、s1b・s1b3 と比べて、降りが育つか
+（立直への放銃率・現物以外を切る割合）、立直の確率とダマの局の数、シャンテンが悪くなる打牌（D-122：止めずに記録）、
+予測の頭の新しい対局での当たり具合（D-117。特に点数の移動）、再検証の目標が方策を動かす大きさ（D-123）、北抜きの見送りと
+判断の質（D-124）、軽い評価の推移と伸びの判定（D-114/D-120）。② への目安は D-097。上限 1,200 更新
+"""
+init_from = "runs/s1a6/best.pt"
+stop_at_update = 1200
+device = "cuda"
+seed = 1
+
+[env]
+rules = "tenhou-sanma"
+length = "single"
+tables = 512
+seed = 20261205
+reward = "tenhou-sanma-7dan+"
+
+[model]
+layers = 4
+d_model = 256
+heads = 8
+ff = 1024
+cand_head = true
+cand_hidden = 64
+cand_v2 = true
+# D-101
+cand_kan = true
+# D-100・D-105・D-116
+predict = true
+
+[ppo]
+steps_per_update = 128
+minibatch = 512
+epochs = 2
+length_grouped = true
+adv_norm = "batch"
+# D-070
+call_ent_coef = 0.5
+call_ent_floor = 0.3
+gamma = 0.995
+lam = 0.95
+lr = 3e-4
+lr_final = 3e-5
+total_updates = 20000
+
+[reward]
+stage = "1b"
+# D-073・D-074・D-075（s1b3 と同じ）
+b_source = "score_delta"
+score_scale = 10000.0
+shanten_coef = 0.1
+
+[pool]
+# s1b3 と同じ（D-052・RL_TRAINING §3.3）
+self_only = false
+latest_frac = 0.5
+n = 10
+save_every = 50
+decay = 0.8
+memorial_every = 1000
+
+[ckpt]
+every = 10
+keep = 3
+model_snapshots = [25, 50, 100, 150, 200, 300, 400, 600, 800, 1000, 1200]
+
+[samples]
+# 10 更新ごと、半分は毎回同じ牌山（fixed）、半分は毎回新しい牌山（fresh）（RL_TRAINING §18）
+every = 10
+fresh_half = true
+games = 2
+games_sample = 2
+games_greedy = 4
+
+[predict_loss]
+# D-116（s1a6 と同じ）
+winner = 0.05
+delta = 0.05
+outcome_every = 8
+outcome_buffer_updates = 4
+outcome_rows_per_update = 16000
+
+[recheck]
+# D-099・D-106（s1a6 と同じ）。D-123：繰り返しは作業 22 の 1 の実測で決める
+enabled = true
+frac = 0.001
+reps = 16
+per_kind_min = 5
+max_per_step = 16
+
+[eval]
+# D-114・D-120：重い評価は 25 更新ごと 2,000 牌山（最新と今の最良と RuleBot）、毎回新しい牌山。主な判断は最大確率、採用は非劣性 0.017（①-b の報酬）
+every = 25
+walls = 2000
+memorials = 0
+duplicate = false
+rating_mode = "greedy"
+adopt = "noninferior"
+noninferior_margin = 0.017
+# D-114：軽い評価（5 更新ごと、300 牌山）と伸びの判定。growth_min は ①-a の和了率 1 ポイント／60 更新を、1 局あたりの差の SD の比
+# （①-b の報酬 0.698 ÷ 和了率 0.675、作業 20 の 1）で ①-b の報酬に直した 0.01
+light_every = 5
+light_walls = 300
+growth_evals = 12
+growth_span = 60
+growth_min = 0.01
+# D-124：軽い評価のたびに北抜きの見送りの割合と、北抜きだけの判断の質（100 局面）
+kita_watch_per_kind = 100
+kita_watch_games = 400
+# D-078・D-079：s1a6 → s1b5 でレーティングをつなぎ、段の切り替えで 1 回だけ前の段の最良と対局
+lineage_runs = ["runs/s1a6"]
+link_u0_to = "s1a6/u0000225"
+prev_best = "runs/s1a6/best.pt"
+prev_best_name = "s1a6/u0000225"
+# D-088・D-107・D-109・D-112・D-113
+behavior_games = 600
+quality_per_kind = 100
+quality_reps = 8
+quality_every = 50
+predict_games = 400
+# D-097 の目安に届いたら止める（D-072）
+stop_training_on_gate = true
+
+[gpu]
+memory_fraction = 0.75
