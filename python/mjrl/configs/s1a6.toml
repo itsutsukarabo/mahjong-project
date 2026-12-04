@@ -1,0 +1,117 @@
+# ①-a のやり直し（D-116）：s1a5 に、結果の予測の頭を幹から切り離してためた対局から学ぶ直し（D-116）、予測の頭の見張り（D-117）、
+# 評価の仕組み（D-114：軽い評価・伸びの判定・非劣性の採用）を足したもの。配信用の牌譜は 10 更新ごと、半分は新しい牌山
+name = "s1a6"
+purpose = """
+何を確かめる実験か：s1a5 で起きた「結果の予測の頭が、学んだ局の答えを丸暗記して、新しい局で外れた予測を方策に渡す」ことを、
+幹から切り離した頭（D-116）と、直近 4 更新の終わった対局から学ぶことで直し、①-a をやり直す。新しい局での予測の当たり具合が、頭だけを
+単独で学ばせたとき（和了する人の較正誤差 0.008）と同じくらい出るか、頭ごとの学ぶ前・後の損失の差（D-117）、北抜き・槓の判断、
+D-114 の軽い評価の推移と伸びの判定を見る。段の終わりは最終確認用の牌山（D-098）で s1a4/u185 と比べ、D-110 で出発点を選ぶ。上限 500 更新
+"""
+stop_at_update = 500
+device = "cuda"
+seed = 1
+
+[env]
+rules = "tenhou-sanma"
+length = "single"
+tables = 512
+seed = 20261201
+reward = "tenhou-sanma-7dan+"
+
+[model]
+layers = 4
+d_model = 256
+heads = 8
+ff = 1024
+# D-071：打牌の候補ごとの項
+cand_head = true
+cand_hidden = 64
+# D-083・D-084・D-087
+cand_v2 = true
+# D-101
+cand_kan = true
+# D-100・D-105
+predict = true
+
+[ppo]
+steps_per_update = 128
+# 4096 は VRAM に収まらない（学習の1歩で 20GB）。512 が速さ・VRAM とも良い（RL_TRAINING §1.5 の実測）
+minibatch = 512
+# D-063：エポック 3 → 2、長さの近い行でミニバッチを作る（アドバンテージの正規化は更新のデータ全体で1回）
+epochs = 2
+length_grouped = true
+adv_norm = "batch"
+# D-070：鳴きの判断のエントロピーの下限 c × max(0, 0.3 − H)
+call_ent_coef = 0.5
+call_ent_floor = 0.3
+gamma = 0.995
+lam = 0.95
+lr = 3e-4
+lr_final = 3e-5
+total_updates = 20000
+
+[reward]
+stage = "1a"
+shanten_coef = 0.1
+
+[pool]
+self_only = true
+
+[ckpt]
+every = 10
+keep = 3
+# s1a-night1 と比べる更新の回数のモデルを残す
+model_snapshots = [25, 50, 100, 150, 200, 250, 300, 400, 500]
+
+[samples]
+# 配信用：10 更新ごとに一番確率の高い行動 4 局・抽選 2 局。半分は毎回同じ牌山（fixed）、半分は毎回新しい牌山（fresh）（RL_TRAINING §18）
+every = 10
+fresh_half = true
+games = 2
+games_sample = 2
+games_greedy = 4
+
+[eval]
+every = 25
+# D-109：判断の質は 50 更新ごとに種類あたり 100 局面（16 回ではなく 8 回）
+quality_per_kind = 100
+quality_reps = 8
+quality_every = 50
+# D-112・D-113：評価のたびに放銃の予測の較正・順番の正しさ（自己対戦 400 局）
+predict_games = 400
+# D-114：重い評価（25 更新ごと、最新と今の最良）は 2,000 牌山。採用は非劣性
+walls = 2000
+memorials = 0
+adopt = "noninferior"
+noninferior_margin = 0.015
+# D-114：軽い評価（5 更新ごと、300 牌山、RuleBot と、毎回新しい牌山）と伸びの判定（直近 12 回の傾きの 95% 区間の上端が 60 更新で 1 ポイント未満）
+light_every = 5
+light_walls = 300
+growth_evals = 12
+growth_span = 60
+growth_min = 0.01
+# D-072：目安に達したら学習を止める
+stop_training_on_gate = true
+# D-088：評価のたびに行動の指標（候補同士の自己対戦 600 局）
+behavior_games = 600
+
+[predict_loss]
+# D-116：結果の予測（和了する人・点数の移動）は幹から切り離し、重みを 0.1 から下げる。直近 4 更新の終わった対局（1 回 16,000 行まで）から 8 ミニバッチごとに学ぶ
+winner = 0.05
+delta = 0.05
+outcome_every = 8
+outcome_buffer_updates = 4
+outcome_rows_per_update = 16000
+
+[recheck]
+# D-099：抜き取りは 0.05〜0.1%（RECHECK_PLAN §3.3 の見積もりで 1 回の更新 +10〜21%［推測］）。τ はぶれに合わせる（候補の SE の中央値 × 2）
+enabled = true
+frac = 0.001
+reps = 8
+# D-106：暗槓・加槓・大明槓・北抜き・立直などのまれな種類も、1 回の更新で少なくとも 5 回は抜き取る見込みに
+per_kind_min = 5
+max_per_step = 16
+
+[gpu]
+# D-100 の頭のぶん GPU のメモリが増える（速さの計測で最大 8.9 GB を確保、9.8 GB を予約。既定の 0.6 = 9.55 GB では足りない）。評価は 0.2
+memory_fraction = 0.75
