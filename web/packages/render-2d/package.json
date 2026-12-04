@@ -16,6 +16,7 @@
     "@mj/table-model": "workspace:*"
   },
   "devDependencies": {
+    "opentype.js": "1.3.4",
     "typescript": "5.9.3",
     "vitest": "3.2.7"
   }

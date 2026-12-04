@@ -332,6 +332,38 @@ for (const [set, want] of MELD_SETS) {
   });
 }
 
+// 牌の絵（REPLAY_UI §7）：一覧のページ（tiles.html）に 34 種・赤5・裏が大・小・横向きで並び、一枚絵（テクスチャアトラス）ができる
+test("tile list: every tile in every size, and the texture atlas", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await page.goto("/tiles.html");
+  await page.waitForSelector("body[data-ready]");
+  for (const id of ["big", "small", "side"]) await expect(page.locator(`#${id} > *`)).toHaveCount(38);
+  // 横向きは幅と高さが入れ替わる
+  const side = await page.locator("#side > *").first().boundingBox();
+  expect(side!.width).toBeGreaterThan(side!.height);
+  const atlas = await page.evaluate(() => (window as unknown as { __atlas: { tiles: number; tileW: number; tileH: number } }).__atlas);
+  expect(atlas).toMatchObject({ tiles: 76, tileW: 64, tileH: 85 });
+  // 一枚絵に何か描かれている（真っ白・透明でない）
+  const painted = await page.evaluate(() => {
+    const c = document.querySelector<HTMLCanvasElement>("#atlas canvas")!;
+    const d = c.getContext("2d")!.getImageData(0, 0, c.width, c.height).data;
+    let n = 0;
+    for (let i = 3; i < d.length; i += 4) if (d[i]! > 0) n++;
+    return n / (d.length / 4);
+  });
+  expect(painted).toBeGreaterThan(0.5);
+  expect(errors).toEqual([]);
+});
+test("screenshot tiles", async ({ page }, info) => {
+  test.skip(process.platform !== "linux", "snapshots are taken on the ubuntu CI");
+  const file = fileURLToPath(new URL(`./__screenshots__/tiles-${info.project.name}.png`, import.meta.url));
+  test.skip(!existsSync(file) && !process.env.UPDATE_SNAPSHOTS, `no committed snapshot tiles-${info.project.name}.png yet`);
+  await page.goto("/tiles.html");
+  await page.waitForSelector("body[data-ready]");
+  await expect(page).toHaveScreenshot("tiles.png", { fullPage: true });
+});
+
 test("animation performance (PERF=1)", async ({ page }, info) => {
   test.skip(!process.env.PERF, "set PERF=1 to measure");
   await open(page, "log=fixtures/rulebot.mjlog.jsonl&annot=fixtures/rulebot.annot.jsonl&speed=40");

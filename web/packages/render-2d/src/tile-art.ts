@@ -1,72 +1,166 @@
-// 牌の絵（仮）：「牌の種類 → 絵」の対応はこのファイルの tileArt だけ（docs/spec/REPLAY_UI.md §7）。
-// 絵はコードで作る簡単な独自のもの（他のゲームの牌の画像は使わない。docs/03_FRONTEND.md「素材の権利」）。
-// 差し替えるときは tileArt を、同じ座標系（幅 60 × 高さ 80）の SVG の中身（<image href="..."> でもよい）を返すものに変える。
-// 絵は文書に1回だけ <symbol> として入れ、各牌は <use> で参照する（DOM の数を減らす。テクスチャアトラスの代わり）。
+// 牌の絵：「牌の種類 → 絵」の対応はこのファイルの tileArt だけ（docs/spec/REPLAY_UI.md §7）。
+// 絵はすべてコード（SVG のパス）で描く独自のもの。他のゲームの牌の画像・見た目は使わない（docs/03_FRONTEND.md「素材の権利」）。
+// 字（萬子の漢数字・萬・字牌・下の数字）は Noto Serif JP Bold（SIL OFL 1.1）の形をパスにしたもの（tile-glyphs.ts。
+// 実行時にフォントを読まないので、どの PC・OBS でも同じ形で、どの大きさでもくっきり描ける）。
+// 見た目（色・線の太さ・字の大きさ）は TILE_STYLE の一か所で変える（変えたら rebuildTileSprite・buildTileAtlas で作り直す）。
+// 座標系：幅 60 × 高さ 80（面は y 1〜74、下の 6 は厚み）。
+
+import { GLYPHS } from "./tile-glyphs";
 
 /** 牌の絵の座標系 */
 export const ART_W = 60;
 export const ART_H = 80;
 
-// 色だけに頼らず明るさにも差をつける（OKLab の L：萬 0.43・筒 0.56・索 0.37。筒と索の差 0.19、地 #fbf8ef との
-// コントラストは 萬 8.4・筒 4.6・索 9.4）。印の形（◆・○・｜）と下の字（萬・筒・索）でも分かる
-const INK: Record<string, string> = { m: "#7b2d5b", p: "#2a6fd6", s: "#0b4d2a" };
-const HONOR: Record<string, [string, string]> = {
-  E: ["東", "#23304a"],
-  S: ["南", "#23304a"],
-  W: ["西", "#23304a"],
-  N: ["北", "#23304a"],
-  F: ["發", "#0b4d2a"],
-  C: ["中", "#c22a33"],
+/** 牌の見た目の設定（色・線の太さ・字の大きさ）。ここを変えると全部の牌が変わる */
+export const TILE_STYLE = {
+  /** 面・厚み・ふち */
+  face: "#fbf8ef",
+  faceRed: "#fff1ec",
+  side: "#c9c1ad",
+  edge: "#8f8774",
+  edgeWidth: 1.5,
+  /**
+   * 種類の色。筒と索は色だけでなく形（○と｜）と明るさでも分かれる（OKLab の L：萬 0.43・筒 0.56・索 0.37。
+   * 地とのコントラスト：萬 8.4・筒 4.6・索 9.4）
+   */
+  man: "#7b2d5b",
+  manSuit: "#a0242c",
+  pin: "#2a6fd6",
+  sou: "#0b4d2a",
+  red: "#d3192b",
+  wind: "#23304a",
+  green: "#0b4d2a",
+  dragonRed: "#c22a33",
+  white: "#5b7fa8",
+  /** 筒の輪の太さ、索の棒の幅 */
+  pinRing: 2.4,
+  souWidth: 6,
+  /** 字の大きさ（面の中の箱の高さ、座標系の単位）：萬子の漢数字・萬・字牌・下の数字 */
+  manNumeral: 30,
+  manSuitSize: 21,
+  honor: 40,
+  index: 15,
+  /** 裏 */
+  back: "#2f7480",
+  backDark: "#1d4a52",
+  backLine: "#9fd0d6",
 };
-const SUIT_JA: Record<string, string> = { m: "萬", p: "筒", s: "索" };
-const RED = "#d3192b";
 
-const FONT = `font-family="'Noto Sans CJK JP','Noto Sans JP','Yu Gothic UI','Meiryo',sans-serif"`;
+export type TileStyle = typeof TILE_STYLE;
 
-/** 表の地（牌の面と、下の厚み） */
-const face = (tint = "#fbf8ef") =>
-  `<rect x="1" y="1" width="58" height="78" rx="8" fill="#c9c1ad"/>` +
-  `<rect x="1" y="1" width="58" height="73" rx="8" fill="${tint}" stroke="#8f8774" stroke-width="1.5"/>`;
+const r1 = (v: number) => Math.round(v * 10) / 10;
 
-/** 数牌の左上の印（種類ごとに形を変える。色だけに頼らない） */
-function suitMark(s: string, color: string): string {
-  if (s === "p") return `<circle cx="11" cy="11" r="4.5" fill="none" stroke="${color}" stroke-width="2.2"/>`;
-  if (s === "s") return `<rect x="8" y="5" width="5" height="12" rx="2.5" fill="${color}"/>`;
-  return `<rect x="7" y="7" width="8" height="8" transform="rotate(45 11 11)" fill="${color}"/>`;
+/** 字の形を、箱（x, y, w, h）の中に縦横の比を保って収め、真ん中に置く */
+function glyph(ch: string, x: number, y: number, w: number, h: number, fill: string): string {
+  const g = GLYPHS[ch];
+  if (!g) return "";
+  const [x1, y1, x2, y2] = g.box;
+  const s = Math.min(w / (x2 - x1), h / (y2 - y1));
+  const tx = x + (w - (x2 - x1) * s) / 2 - x1 * s;
+  const ty = y + (h - (y2 - y1) * s) / 2 - y1 * s;
+  return `<path d="${g.d}" fill="${fill}" transform="translate(${r1(tx)} ${r1(ty)}) scale(${Math.round(s * 1000) / 1000})"/>`;
+}
+
+/** 面（表の地と下の厚み） */
+const face = (st: TileStyle, red = false) =>
+  `<rect x="1" y="1" width="58" height="78" rx="8" fill="${st.side}"/>` +
+  `<rect x="1" y="1" width="58" height="73" rx="8" fill="${red ? st.faceRed : st.face}" stroke="${st.edge}" stroke-width="${st.edgeWidth}"/>`;
+
+/** 筒の玉の位置（中心と半径）。面の上の部分（y 5〜57）に置き、下に数字を置く */
+const PIPS: Record<number, [number, number, number][]> = {
+  1: [[30, 31, 15]],
+  2: [[30, 16, 9], [30, 45, 9]],
+  3: [[16, 13, 7.5], [30, 31, 7.5], [44, 49, 7.5]],
+  4: [[19, 18, 8.5], [41, 18, 8.5], [19, 44, 8.5], [41, 44, 8.5]],
+  5: [[17, 14, 7], [43, 14, 7], [30, 31, 7], [17, 48, 7], [43, 48, 7]],
+  6: [[20, 12, 7], [40, 12, 7], [20, 31, 7], [40, 31, 7], [20, 50, 7], [40, 50, 7]],
+  7: [[16, 10, 5.8], [30, 18, 5.8], [44, 26, 5.8], [20, 38, 5.8], [40, 38, 5.8], [20, 51, 5.8], [40, 51, 5.8]],
+  8: [[20, 10, 5.6], [40, 10, 5.6], [20, 24, 5.6], [40, 24, 5.6], [20, 38, 5.6], [40, 38, 5.6], [20, 52, 5.6], [40, 52, 5.6]],
+  9: [[15, 12, 5.6], [30, 12, 5.6], [45, 12, 5.6], [15, 31, 5.6], [30, 31, 5.6], [45, 31, 5.6], [15, 50, 5.6], [30, 50, 5.6], [45, 50, 5.6]],
+};
+
+/** 索の棒の位置（中心）。棒は縦長の角の丸い長方形に節の線 */
+const STICKS: Record<number, [number, number][]> = {
+  2: [[30, 17], [30, 45]],
+  3: [[30, 17], [19, 45], [41, 45]],
+  4: [[19, 17], [41, 17], [19, 45], [41, 45]],
+  5: [[16, 17], [44, 17], [30, 31], [16, 45], [44, 45]],
+  6: [[15, 17], [30, 17], [45, 17], [15, 45], [30, 45], [45, 45]],
+  7: [[30, 10], [15, 31], [30, 31], [45, 31], [15, 50], [30, 50], [45, 50]],
+  8: [[13, 17], [24, 17], [36, 17], [47, 17], [13, 45], [24, 45], [36, 45], [47, 45]],
+  9: [[15, 11], [30, 11], [45, 11], [15, 31], [30, 31], [45, 31], [15, 51], [30, 51], [45, 51]],
+};
+
+/** 筒子：輪と真ん中の点の玉 */
+function pinArt(st: TileStyle, n: number, red: boolean): string {
+  const c = red ? st.red : st.pin;
+  return (PIPS[n] ?? [])
+    .map(([cx, cy, r]) => `<circle cx="${cx}" cy="${cy}" r="${r1(r - st.pinRing / 2)}" fill="none" stroke="${c}" stroke-width="${st.pinRing}"/><circle cx="${cx}" cy="${cy}" r="${r1(r * 0.32)}" fill="${c}"/>`)
+    .join("");
+}
+
+/** 索子：節のある棒。1 索は太い1本の棒に節を3つ（独自の意匠） */
+function souArt(st: TileStyle, n: number, red: boolean): string {
+  const c = red ? st.red : st.sou;
+  if (n === 1) {
+    const w = st.souWidth * 1.8;
+    const x = 30 - w / 2;
+    return (
+      `<rect x="${r1(x)}" y="7" width="${r1(w)}" height="48" rx="${r1(w / 2)}" fill="${c}"/>` +
+      [19, 31, 43].map((y) => `<rect x="${r1(x - 1.5)}" y="${y}" width="${r1(w + 3)}" height="2.2" rx="1" fill="${c}"/><rect x="${r1(x + 1.5)}" y="${y + 0.6}" width="${r1(w - 3)}" height="1" fill="${st.face}"/>`).join("")
+    );
+  }
+  const h = n >= 7 ? 15 : 22;
+  const w = st.souWidth;
+  return (STICKS[n] ?? [])
+    .map(([cx, cy]) => `<rect x="${r1(cx - w / 2)}" y="${r1(cy - h / 2)}" width="${w}" height="${h}" rx="${r1(w / 2)}" fill="${c}"/><rect x="${r1(cx - w / 2 + 1.2)}" y="${r1(cy - 0.6)}" width="${r1(w - 2.4)}" height="1.2" fill="${st.face}"/>`)
+    .join("");
 }
 
 /** 牌の表記（`5pr`・`E`・`?`）→ SVG の中身（幅 60 × 高さ 80） */
-export function tileArt(tile: string): string {
+export function tileArt(tile: string, st: TileStyle = TILE_STYLE): string {
   if (tile === "?") {
+    // 裏：濃い青緑に、細い格子とふち（独自の意匠）
+    const lattice =
+      [15, 25, 35, 45].map((x) => `<line x1="${x}" y1="8" x2="${x}" y2="67" stroke="${st.backLine}" stroke-width="0.8" opacity="0.35"/>`).join("") +
+      [18, 31, 44, 57].map((y) => `<line x1="8" y1="${y}" x2="52" y2="${y}" stroke="${st.backLine}" stroke-width="0.8" opacity="0.35"/>`).join("");
     return (
-      `<rect x="1" y="1" width="58" height="78" rx="8" fill="#1d4a52"/>` +
-      `<rect x="1" y="1" width="58" height="73" rx="8" fill="#2f7480" stroke="#1d4a52" stroke-width="1.5"/>` +
-      `<rect x="9" y="9" width="42" height="57" rx="5" fill="none" stroke="#9fd0d6" stroke-width="1.5" opacity="0.7"/>` +
-      `<path d="M30 20 L40 37 L30 54 L20 37 Z" fill="#9fd0d6" opacity="0.55"/>`
+      `<rect x="1" y="1" width="58" height="78" rx="8" fill="${st.backDark}"/>` +
+      `<rect x="1" y="1" width="58" height="73" rx="8" fill="${st.back}" stroke="${st.backDark}" stroke-width="${st.edgeWidth}"/>` +
+      `<rect x="7" y="7" width="46" height="61" rx="5" fill="none" stroke="${st.backLine}" stroke-width="1.5" opacity="0.7"/>` +
+      lattice +
+      `<path d="M30 26 L38 37.5 L30 49 L22 37.5 Z" fill="${st.backLine}" opacity="0.6"/>`
     );
   }
   if (tile === "P") {
-    return face() + `<rect x="13" y="15" width="34" height="44" rx="4" fill="none" stroke="#5b7fa8" stroke-width="3"/>`;
+    // 白：二重の枠だけ
+    return face(st) + `<rect x="12" y="12" width="36" height="51" rx="4" fill="none" stroke="${st.white}" stroke-width="3"/><rect x="17" y="17" width="26" height="41" rx="2" fill="none" stroke="${st.white}" stroke-width="1.2"/>`;
   }
+  const HONOR: Record<string, [string, string]> = { E: ["東", st.wind], S: ["南", st.wind], W: ["西", st.wind], N: ["北", st.wind], F: ["發", st.green], C: ["中", st.dragonRed] };
   const h = HONOR[tile];
-  if (h) {
-    return face() + `<text x="30" y="51" text-anchor="middle" font-size="36" font-weight="700" fill="${h[1]}" ${FONT}>${h[0]}</text>`;
-  }
-  const n = tile[0] ?? "";
+  if (h) return face(st) + glyph(h[0], 9, 37 - st.honor / 2, 42, st.honor, h[1]);
+  const n = Number(tile[0]);
   const s = tile[1] ?? "";
   const red = tile.endsWith("r");
-  const color = red ? RED : (INK[s] ?? "#222");
-  return (
-    face(red ? "#fff0ee" : undefined) +
-    suitMark(s, color) +
-    (red ? `<circle cx="49" cy="11" r="4" fill="${RED}"/>` : "") +
-    // 下の「萬・筒・索」は小さな牌（河・副露・他家の手牌）でも読めるように大きく太く（14 → 20）
-    `<text x="30" y="45" text-anchor="middle" font-size="36" font-weight="700" fill="${color}" ${FONT}>${n}</text>` +
-    `<text x="30" y="69" text-anchor="middle" font-size="20" font-weight="700" fill="${color}" ${FONT}>${SUIT_JA[s] ?? s}</text>`
-  );
+  // 赤5：模様と字を赤に、地をうすい赤に、右上に赤い点
+  const mark = red ? `<circle cx="51" cy="9" r="3.6" fill="${st.red}"/>` : "";
+  if (s === "m") {
+    // 萬子：漢数字（上）と萬（下）
+    const numeral = "一二三四五六七八九"[n - 1] ?? "";
+    return (
+      face(st, red) +
+      glyph(numeral, 8, 5, 44, st.manNumeral, red ? st.red : st.man) +
+      glyph("萬", 12, 72 - 4 - st.manSuitSize, 36, st.manSuitSize, red ? st.red : st.manSuit) +
+      mark
+    );
+  }
+  // 筒子・索子：模様（上）と、小さな牌でも読める数字（下）
+  const art = s === "p" ? pinArt(st, n, red) : souArt(st, n, red);
+  const color = red ? st.red : s === "p" ? st.pin : st.sou;
+  return face(st, red) + art + glyph(String(n), 22, 71 - st.index, 16, st.index, color) + mark;
 }
 
-/** 牌の表記の一覧（スプライトに入れるもの）。`?` は裏 */
+/** 牌の表記の一覧（スプライト・一枚絵に入れるもの）。`?` は裏。34 種と赤5 */
 export const ALL_TILES: string[] = [
   ..."123456789".split("").flatMap((n) => ["m", "p", "s"].map((s) => `${n}${s}`)),
   "5mr", "5pr", "5sr",

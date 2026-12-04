@@ -21,6 +21,12 @@ const SVG = "http://www.w3.org/2000/svg";
 const SPRITE_ID = "mj-tile-sprite";
 
 /** 牌の絵を <symbol> として文書に1回だけ入れる */
+/** 牌の見た目（TILE_STYLE）を変えた後に、文書の中の牌の絵を作り直す */
+export function rebuildTileSprite(doc: Document = document): void {
+  doc.getElementById(SPRITE_ID)?.remove();
+  ensureTileSprite(doc);
+}
+
 export function ensureTileSprite(doc: Document = document): void {
   if (doc.getElementById(SPRITE_ID)) return;
   const svg = doc.createElementNS(SVG, "svg");

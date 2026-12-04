@@ -3,8 +3,9 @@
 export { type AiOptions, type RenderOptions, render } from "./table";
 export { captureRects, playCues, type PlayOptions, type Rects } from "./anim";
 export { type LayoutKind, type LayoutOptions, type Metrics, ROT, chooseLayout, computeMetrics, relPos, tileH } from "./layout";
-export { type TileOptions, type TileRenderer, ensureTileSprite, svgTiles, tileKind } from "./tiles";
-export { tileArt, ALL_TILES } from "./tile-art";
+export { type TileOptions, type TileRenderer, ensureTileSprite, rebuildTileSprite, svgTiles, tileKind } from "./tiles";
+export { type AtlasCell, type TileAtlas, atlasJson, buildTileAtlas, tileSvg } from "./atlas";
+export { tileArt, ALL_TILES, TILE_STYLE, type TileStyle } from "./tile-art";
 export { YAKU_JA, REASON_JA, WIND_JA, actionLabel, limitName, pct } from "./labels";
 export { css } from "./style";
 export { type Payments, horaPayments } from "./payments";
