@@ -17,6 +17,8 @@ export class JsonlTail {
   private sig: Buffer = Buffer.alloc(0);
   /** 読み飛ばした行の数（壊れた行） */
   skipped = 0;
+  /** 読めなかった回数（ファイルがない・ふさがっている） */
+  failures = 0;
   readonly path: string;
   constructor(path: string) {
     this.path = path;
@@ -28,21 +30,25 @@ export class JsonlTail {
     try {
       size = statSync(this.path).size;
     } catch {
-      const reset = this.offset > 0;
-      this.offset = 0;
-      this.rest = Buffer.alloc(0);
-      this.sig = Buffer.alloc(0);
-      return { reset, rows: [] };
+      // 読めない（学習が書き換えの途中・一時的にふさがっている・まだない）ときは、今までに読んだ分をそのまま使う。
+      // 空にはしない（配信のグラフが消えないように。STREAM_UI §2）。読めるようになったら続きから読む
+      this.failures++;
+      return { reset: false, rows: [] };
     }
     let reset = false;
     // 前に読んだ最後の数バイトが変わっていたら、ファイルが書き直された（追記ではない）とみなして最初から読む
     if (size >= this.offset && this.sig.length > 0) {
       const now = Buffer.alloc(this.sig.length);
-      const fd = openSync(this.path, "r");
       try {
-        readSync(fd, now, 0, now.length, this.offset - this.sig.length);
-      } finally {
-        closeSync(fd);
+        const fd = openSync(this.path, "r");
+        try {
+          readSync(fd, now, 0, now.length, this.offset - this.sig.length);
+        } finally {
+          closeSync(fd);
+        }
+      } catch {
+        this.failures++;
+        return { reset: false, rows: [] };
       }
       if (!now.equals(this.sig)) this.offset = size + 1;
     }
@@ -54,12 +60,18 @@ export class JsonlTail {
     }
     if (size === this.offset) return { reset, rows: [] };
     const buf = Buffer.alloc(size - this.offset);
-    const fd = openSync(this.path, "r");
     let got = 0;
     try {
-      got = readSync(fd, buf, 0, buf.length, this.offset);
-    } finally {
-      closeSync(fd);
+      const fd = openSync(this.path, "r");
+      try {
+        got = readSync(fd, buf, 0, buf.length, this.offset);
+      } finally {
+        closeSync(fd);
+      }
+    } catch {
+      // 読めなかった：今までに読んだ分はそのまま、次の見回りでもう一度
+      this.failures++;
+      return { reset, rows: [] };
     }
     this.offset += got;
     // 直前の 32 バイトを覚える（短い読みでも前の分とつないで）
