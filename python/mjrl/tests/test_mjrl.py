@@ -1141,3 +1141,32 @@ def test_d116_old_predict_weights_load_with_the_same_predictions():
     for k, v in m2.state_dict().items():
         if k.startswith("predict.b_out."):
             assert torch.equal(v, old["predict.b." + k[len("predict.b_out."):]])
+
+
+def test_d121_gae_same_seat_consecutive_decisions_by_hand():
+    """D-121：同じ席が続けて判断する場面（北抜き → 嶺上の打牌、ロンの見送り → 自分の手番、立直の宣言 → 次の判断）と、前の回から
+    持ち越した行（step = −1）で、gae が手で計算した値と一致する。次の行の値・アドバンテージが北抜きの行に伝わる"""
+    from mjrl.rollout import Rows, gae
+
+    g, lam = 0.9, 0.5
+    # 席 0：行 0 =（持ち越し、step −1）打牌 → 行 1 = 北抜き（step 0）→ 行 3 = 嶺上の打牌（step 1）→ 行 5 = 和了（step 3、done）
+    # 席 1：行 2 = ロンの見送り（step 0）→ 行 4 = 自分の手番で立直の宣言（step 2）→ 行 6 = 次の判断（step 4、末尾で次がない）
+    step = np.array([-1, 0, 0, 1, 2, 3, 4])
+    nxt = np.array([1, 3, 4, 5, 6, -1, -1])
+    done = np.array([False, False, False, False, False, True, False])
+    rew = np.array([0.0, 0.1, 0.0, -0.1, 0.0, 1.0, 0.0])
+    val = np.array([0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8])
+    rows = Rows(table=np.zeros(7, np.int64), seat=np.array([0, 0, 1, 0, 1, 0, 1]), game_id=np.zeros(7, np.int64), step=step,
+                phi=np.zeros(7), reward=rew, done=done, next=nxt)
+    adv, ret, train = gae(rows, val, g, lam)
+    # 手で：後ろから
+    a5 = 1.0 - 0.7
+    a3 = (-0.1 + g * 0.7 - 0.5) + g * lam * a5
+    a1 = (0.1 + g * 0.5 - 0.3) + g * lam * a3
+    a0 = (0.0 + g * 0.3 - 0.2) + g * lam * a1
+    a4 = 0.0 + g * 0.8 - 0.6  # 次の行（行 6）は末尾なのでアドバンテージ 0、値だけ使う
+    a2 = (0.0 + g * 0.6 - 0.4) + g * lam * a4
+    want = np.array([a0, a1, a2, a3, a4, a5, 0.0])
+    assert np.allclose(adv, want, atol=1e-12)
+    assert train.tolist() == [True] * 6 + [False]
+    assert np.allclose(ret[:6], want[:6] + val[:6])
