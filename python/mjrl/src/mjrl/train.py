@@ -165,7 +165,9 @@ class Trainer:
         c = self.cfg
         u = self.update_idx
         models = self.run / "models"
-        if u % c.eval.every == 0 or u % c.pool.save_every == 0 or u % c.pool.memorial_every == 0:
+        light = bool(c.eval.light_every) and u % c.eval.light_every == 0
+        due = u % c.eval.every == 0 or light
+        if due or u % c.pool.save_every == 0 or u % c.pool.memorial_every == 0:
             models.mkdir(parents=True, exist_ok=True)
             mf = models / f"u{u:07d}.pt"
             checkpoint.atomic_save(model_file(self.model, c, u), mf)
@@ -174,7 +176,7 @@ class Trainer:
             if u % c.pool.memorial_every == 0:
                 self.pool.add_memorial(u, mf, self.run / "memorial", "interval")
                 self.events_log.append({"event": "memorial", "update": u, "reason": "interval", "time": time.time()})
-            if u % c.eval.every != 0:
+            if not due:
                 mf.unlink()
             else:
                 # 評価のプロセスが読む（読んだら消すか、最良のモデルとして残す）
@@ -212,6 +214,7 @@ class Trainer:
             losses = ppo_update(
                 c, self.model, self.opt, rows, adv, ret, train, self.update_idx, col.num_players, self.gen, recheck=rb,
                 pred_extra=getattr(col, "pred_ready", None),
+                pred_new=getattr(col, "pred_new", None),
             )
             if self.dev.type == "cuda":
                 torch.cuda.synchronize()

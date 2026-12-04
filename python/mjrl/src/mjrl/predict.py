@@ -88,6 +88,8 @@ class PredictHeads(nn.Module):
         self.act = nn.Embedding(325, act_emb)
         a_dim = MAX_OPP * (1 + NUM_KINDS + YAKU_LABELS)
         self.b = mlp(d + act_emb + CF + a_dim, hidden, hidden)
+        # D-116：結果の予測（和了する人・点数の移動）は、幹から切り離した特徴で別の小さなネットワークを通す（幹に勾配を流さない）
+        self.b_out = mlp(d + act_emb + CF + a_dim, hidden, hidden)
         n1 = num_players + 1
         self.deal_in = nn.Linear(hidden, 1)
         self.winner = nn.Linear(hidden, n1)
@@ -116,17 +118,23 @@ class PredictHeads(nn.Module):
         f = torch.where(idx >= 0, cx.gather(1, idx.clamp(min=0)), torch.zeros((), device=cx.device))
         x = torch.cat([h[rows].float(), self.act(acts), f, summ[rows]], -1)
         z = self.b(x)
+        # D-116：結果の予測は幹から切り離す（h を止めた入力で b_out を通す。頭の中の重みは学ぶ）
+        x_out = torch.cat([h[rows].float().detach(), self.act(acts), f, summ[rows].detach()], -1)
+        zo = self.b_out(x_out)
         n = self.n
         return {
             "deal_in": self.deal_in(z).squeeze(-1),
-            "winner": self.winner(z),
-            "delta_given_winner": self.delta_given_winner(z).view(-1, n, n),
-            "delta": self.delta(z),
-            "delta_log": self.delta_log(z),
+            "winner": self.winner(zo),
+            "delta_given_winner": self.delta_given_winner(zo).view(-1, n, n),
+            "delta": self.delta(zo),
+            "delta_log": self.delta_log(zo),
         }
 
 
-def predict_losses(pred: dict, t: dict, n: int) -> dict[str, torch.Tensor]:
+OUTCOME_KEYS = ("winner", "delta")
+
+
+def predict_losses(pred: dict, t: dict, n: int, keys: tuple[str, ...] = ("yaku", "deal_in", "winner", "delta")) -> dict[str, torch.Tensor]:
     """D-100 の損失（学習の中）：あがり役（答えのある他家）、放銃（打牌の候補ごと、その時点の答え）、和了する人と点数の移動
     （選んだ行動の組で、局が終わって答えのある行だけ）"""
     import torch.nn.functional as F
@@ -134,17 +142,17 @@ def predict_losses(pred: dict, t: dict, n: int) -> dict[str, torch.Tensor]:
     a, b, rows, acts = pred["a"], pred["b"], pred["rows"], pred["acts"]
     k = n - 1
     out: dict[str, torch.Tensor] = {}
-    if "yaku" in t:
+    if "yaku" in t and "yaku" in keys:
         yh = t["yaku_has"][:, :k].float()
         ly = F.binary_cross_entropy_with_logits(a["yaku_logit"][:, :k], t["yaku"][:, :k].float(), reduction="none").mean(-1)
         out["yaku"] = (ly * yh).sum() / yh.sum().clamp(min=1)
-    if "label_deal_in" in t:
+    if "label_deal_in" in t and "deal_in" in keys:
         dk = DISCARD_KIND.to(acts.device)[acts]
         m = dk >= 0
         if m.any():
             y = t["label_deal_in"][rows[m], dk[m]].float()
             out["deal_in"] = F.binary_cross_entropy_with_logits(b["deal_in"][m], y)
-    if "outcome_ok" in t and "action" in t:
+    if "outcome_ok" in t and "action" in t and "winner" in keys:
         m = (acts == t["action"][rows]) & t["outcome_ok"][rows]
         if m.any():
             r = rows[m]

@@ -78,6 +78,8 @@ class PpoCfg:
     adv_norm: str = "minibatch"
     # D-061：共有の幹にかかる勾配の大きさを項ごとに測るミニバッチの数（1回の更新の最初から。0 で測らない）
     grad_share_minibatches: int = 1
+    # D-117：頭ごとの損失を、学ぶ前（新しい対局の行）と学んだ後で測る行の数（0 で測らない）
+    heads_check_rows: int = 2048
     # D-070：ポン・大明槓ができる判断にだけ、エントロピーの下限の損失 call_ent_coef × max(0, call_ent_floor − H) を足す
     # （その判断の行の平均。0 で足さない）
     call_ent_coef: float = 0.0
@@ -94,6 +96,11 @@ class PredictLossCfg:
     delta: float = 0.1
     # 選ばなかった候補（D-099 の枝分かれの結果）の重み
     branch: float = 0.1
+    # D-116：結果の予測は、ためた終わった対局から何ミニバッチごとに学ぶか
+    outcome_every: int = 8
+    # D-116：ためる更新の数と、1回の更新でためる行の数の上限
+    outcome_buffer_updates: int = 4
+    outcome_rows_per_update: int = 16_000
 
 
 @dataclass
@@ -198,6 +205,23 @@ class EvalCfg:
     quality_reps: int = 8
     # D-109：判断の質は何更新ごとに測るか
     quality_every: int = 50
+    # D-114：軽い評価（RuleBot と、毎回新しい牌山）。何更新ごとか（0 で使わない）と牌山の数、牌山の名前空間
+    light_every: int = 0
+    light_walls: int = 300
+    light_seed: int = 7_100_001
+    # D-114：伸びが止まった判定（light_every のとき）。直近 growth_evals 回の軽い評価の傾き（growth_span 更新あたり）の 95% 区間の上端が
+    # growth_min より小さい（growth_modes の全部で）
+    growth_evals: int = 12
+    growth_span: int = 60
+    growth_min: float = 0.01
+    growth_modes: tuple[str, ...] = ("sample", "greedy")
+    # D-114：最良の採用。"significant"（今まで：有意に勝つ）か "noninferior"（差の区間の下端が −noninferior_margin より上）
+    adopt: str = "significant"
+    noninferior_margin: float = 0.015
+    # D-117：頭の新しい行の損失が、評価で 2 回続けて割合だけの予測より悪ければ学習を止める（heads_eval.jsonl）
+    heads_stop: bool = True
+    # この更新より前の評価は数えない（学び始めの頭は割合だけの予測より悪いのが当たり前）
+    heads_stop_from: int = 50
     # D-112・D-113：model.predict のとき、評価のたびに放銃の予測の較正・順番の正しさを測る自己対戦の局の数（0 で測らない）
     predict_games: int = 0
 

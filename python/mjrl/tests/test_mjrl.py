@@ -1002,3 +1002,127 @@ def test_samples_fresh_half_names_and_walls(tmp_path):
     n0 = sorted(p.name for p in (tmp_path / "r0").glob("*.fresh.sample.mjlog.jsonl"))
     n1 = sorted(p.name for p in (tmp_path / "r1").glob("*.fresh.sample.mjlog.jsonl"))
     assert not set(n0) & set(n1), "fresh walls are new each round"
+
+
+def test_d116_outcome_losses_do_not_reach_the_trunk():
+    """D-116：和了する人・点数の移動の損失は共有の幹に勾配を流さない（頭の中の重みには流れる）。放銃の損失は今までどおり幹に流れる"""
+    from mjrl.model import MjModel, dims_of
+    from mjrl.predict import _init_discard_kind, predict_losses
+    from mjrl.rollout import TENSOR_KEYS, forward, to_device
+
+    _init_discard_kind()
+    env = mj_py.VecEnv(num_tables=8, seed=3, overrides="[table]\nlength = 'single'")
+    cfg = tiny(model__cand_head=True, model__cand_v2=True, model__cand_kan=True, model__predict=True)
+    torch.manual_seed(0)
+    m = MjModel(cfg.model, dims_of(env))
+    b = env.observe()
+    for _ in range(30):
+        b = env.step(b["decision_id"], np.array([int(np.nonzero(x)[0][0]) for x in b["mask"]], np.int64))
+    t = to_device(b, TENSOR_KEYS, torch.device("cpu"))
+    nrow = len(t["mask"])
+    g = torch.Generator().manual_seed(1)
+    t["action"] = torch.tensor([int(np.nonzero(x)[0][0]) for x in b["mask"]])
+    t["outcome_ok"] = torch.ones(nrow, dtype=torch.bool)
+    t["winner_rel"] = torch.randint(0, 4, (nrow,), generator=g)
+    t["delta_rel"] = torch.randn(nrow, 3, generator=g) * 5000
+    trunk = list(m.trunk_parameters())
+
+    def grads(keys):
+        m.zero_grad(set_to_none=True)
+        out = forward(m, t, False, critic=False)
+        sum(predict_losses(out.pred, t, 3, keys=keys).values()).backward()
+        tr = sum(float(p.grad.abs().sum()) for p in trunk if p.grad is not None)
+        head = sum(float(p.grad.abs().sum()) for p in m.predict.b_out.parameters() if p.grad is not None)
+        return tr, head
+
+    tr, head = grads(("winner", "delta"))
+    assert tr == 0.0 and head > 0.0
+    tr2, _ = grads(("deal_in",))
+    assert tr2 > 0.0
+
+
+def test_d116_buffer_labels_match_by_game_id_and_d117_heads_are_logged(tmp_path):
+    """D-116：ためた行の答え（和了した席・点数の移動）は、その行の game_id の局の結果と一致する。D-117：頭ごとの学ぶ前・後と割合だけの損失が記録される"""
+    from mjrl.rollout import Collector
+    from mjrl.stats import read_jsonl
+
+    cfg = tiny(model__cand_head=True, model__cand_v2=True, model__cand_kan=True, model__predict=True, samples__every=0)
+    seen: dict[int, tuple] = {}
+    orig = Collector._stash_and_ready
+
+    def spy(self, rows):
+        seen.update(self.game_outcome)
+        return orig(self, rows)
+
+    Collector._stash_and_ready = spy
+    try:
+        tr = Trainer(cfg, tmp_path / "r")
+        checked = 0
+        for _ in range(6):
+            tr.step()
+            new = tr.collector.pred_new
+            if new is None:
+                continue
+            n = tr.collector.num_players
+            for i in range(len(new["outcome_ok"])):
+                gid, seat = int(new["game_id"][i]), int(new["seat"][i])
+                w, d = seen[gid][0], seen[gid][1]
+                assert int(new["winner_rel"][i]) == (n if w < 0 else (w - seat) % n)
+                assert [float(x) for x in new["delta_rel"][i]] == [float(d[(seat + j) % n]) for j in range(n)]
+                checked += 1
+        assert checked > 0
+        # ためる行は直近 outcome_buffer_updates 回の更新分だけ
+        assert len(tr.collector.pred_buffer) <= cfg.predict_loss.outcome_buffer_updates
+    finally:
+        Collector._stash_and_ready = orig
+    st = read_jsonl(tmp_path / "r" / "stats.jsonl")
+    keys = set().union(*(set(r["train"]) for r in st))
+    for h in ("value", "opp_tenpai", "deal_in"):
+        assert {f"heads_fresh_{h}_loss", f"heads_fresh_{h}_base", f"heads_post_{h}_loss"} <= keys, h
+    assert any("heads_fresh_winner_loss" in r["train"] for r in st)
+
+
+def test_d117_stops_when_a_head_is_worse_than_the_base_rate_twice():
+    """D-117：評価のたびに前の評価からの更新の平均で比べ、同じ頭が 2 回続けて割合だけの予測より悪ければ止める。始めの評価は数えない"""
+    from mjrl.heads_check import judge, should_stop
+
+    def stats(u, winner, base=1.0):
+        return {"update": u, "train": {"heads_fresh_winner_loss": winner, "heads_fresh_winner_base": base, "heads_post_winner_loss": 0.3,
+                                        "heads_fresh_value_loss": 0.1, "heads_fresh_value_base": 0.2}}
+
+    rows = [stats(u, 0.9) for u in range(1, 26)] + [stats(u, 1.2) for u in range(26, 51)] + [stats(u, 1.3) for u in range(51, 76)]
+    h = []
+    for lo, hi in ((0, 25), (25, 50), (50, 75)):
+        h.append({"update": hi, **judge(rows, lo, hi)})
+    assert h[0]["heads"]["winner"]["worse_than_base"] is False
+    assert abs(h[1]["heads"]["winner"]["fresh_minus_post"] - 0.9) < 1e-9
+    assert should_stop(h[:2]) == []  # 1 回だけ
+    assert should_stop(h) == ["winner"]  # 2 回続けて
+    assert should_stop(h, start=75) == []  # 始めの評価は数えない
+
+
+def test_d114_light_eval_growth_and_noninferior_adoption(tmp_path):
+    """D-114：軽い評価は light_every ごとに毎回新しい牌山で、重い評価は every ごと。伸びの判定は傾きの区間の上端、採用は非劣性"""
+    from mjrl.evaluate import growth, noninferior, t975
+    from mjrl.stats import read_jsonl
+
+    # 傾き：決まった直線なら区間の幅は 0。t 分布の点は表の値に近い（自由度 10 で 2.228）
+    rows = [{"update": u, "by_mode": {"sample": {"hora_rate": {"diff": 0.001 * u}}}} for u in range(0, 60, 5)]
+    g = growth(rows, "hora_rate", "sample", 12, 60)
+    assert abs(g["slope"] - 0.06) < 1e-12 and abs(g["ci95"][1] - 0.06) < 1e-9
+    assert growth(rows, "hora_rate", "sample", 13, 60) is None
+    assert abs(t975(10) - 2.228) < 0.005
+    assert noninferior({"ci95": [-0.01, 0.02]}, 0.015) and not noninferior({"ci95": [-0.02, 0.01]}, 0.015)
+    assert noninferior({"ci95": [-0.05, 0.02]}, 0.03, lower_is_better=True)
+    cfg = tiny(eval__every=4, eval__light_every=2, eval__light_walls=2, eval__growth_evals=3, eval__adopt="noninferior", samples__every=0)
+    run_updates(tmp_path / "r", cfg, 8)
+    ev = Evaluator(tmp_path / "r", walls=2)
+    rows = [ev.evaluate(p) for p in ev.pending()]
+    heavy = [r for r in rows if r is not None]
+    light = read_jsonl(tmp_path / "r" / "light.jsonl")
+    assert [r["update"] for r in light] == sorted({u for u in range(0, 9) if u % 2 == 0} & {r["update"] for r in light})
+    assert {r["update"] for r in light} >= {2, 6} and {r["update"] for r in heavy} <= {0, 4, 8}
+    assert all(set(r["by_mode"]) == {"sample", "greedy"} for r in light)
+    assert not list((tmp_path / "r" / "eval_queue").glob("*.pt"))
+    cur = read_jsonl(tmp_path / "r" / "curriculum.jsonl")
+    assert cur and "growth" in cur[-1]["conditions"]

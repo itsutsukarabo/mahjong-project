@@ -988,3 +988,20 @@ scratchpad の `speed_check.py`（s1a3 の設定から更新 25 回ずつ、6〜
 - `fresh_half = false`（今までの実験）は今までどおり（回ごとに牌山の番号を進める。実験をまたぐと同じ列になる）
 - 書き出しの間隔は次の実験から 10 更新ごと（`samples.every = 10`）。s1a5 は始めた後なので変えない（学習の process が始めの設定を読んでいるため）
 - 副露のイベント（ポン・チー・大明槓）には `target`（鳴いた相手の席）が入る（`crates/mj-log/src/write.rs`。s1a3・s1a4 の牌譜のポン 184・大明槓 9 で全部に入っていて、`actor` と違うことを確かめた）
+
+
+## 19. s1a6 の仕組み（D-114・D-116・D-117、2026-12-04）
+### D-116 結果の予測の頭
+- 段 B の「和了する人」「点数の移動」「和了した人ごとの点数の移動」「log の点数の移動」は、幹の出力 h（と段 A の要約）を止めた入力で別の小さなネットワーク `PredictHeads.b_out` を通す。損失は共有の幹に勾配を流さない（`tests::test_d116_outcome_losses_do_not_reach_the_trunk`）。放銃は今までどおり `PredictHeads.b`（幹に流れる）
+- 今のミニバッチでは役・放銃だけを学ぶ。結果の予測は、終わった対局の行を直近 `predict_loss.outcome_buffer_updates`（4）回の更新分ためたもの（1 回 `outcome_rows_per_update` = 16,000 行まで、CPU）から、`outcome_every`（8）ミニバッチごとにミニバッチの大きさだけ取って学ぶ。1 行が学ばれるのは、ためている間に平均 1 回くらい
+- ためる行の答えは game_id と席で局の結果から付ける（`Collector._labels_for`）。ためた行は `game_id`・`seat` を持ち、テストで局の結果と一致を確かめる。ためた行はチェックポイントに入れない（再開すると空から）
+- 重みは `predict_loss.winner`・`delta` = 0.05（s1a5 は 0.1）
+### D-117 予測の頭の見張り
+- 毎回の更新で、学ぶ前に決まった 2,048 行（`ppo.heads_check_rows`。その更新で初めて見る対局の行）で頭ごとの損失 `heads_fresh_<頭>_loss` と「割合（平均）だけを言う予測」の損失 `heads_fresh_<頭>_base` を、学んだ後に同じ行で `heads_post_<頭>_loss` を測り、stats.jsonl の train に書く。頭：value・opp_hand・opp_shanten・opp_tenpai・opp_waits・yaku・deal_in・winner・delta。2 値の頭は較正誤差 `_ece` も。結果の予測はこの回にためた行で測る
+- 割合だけの予測は、同じ行の答えから作る（行の中で一番有利な定数なので、見張りとしては厳しめ）
+- 評価のたび（evaluate.py `heads`）に前の評価からの更新の平均を比べて heads_eval.jsonl に書き、`eval.heads_stop_from`（50）以降の評価で同じ頭が 2 回続けて割合より悪ければ STOP を書く
+### D-114 評価
+- 軽い評価：`eval.light_every`（5）更新ごとに、RuleBot と 300 牌山、抽選と最大確率の両方。牌山は毎回新しい（`eval_seed(light_seed ＋ 更新, w)`）。light.jsonl
+- 伸びが止まった判定：直近 `growth_evals`（12）回の軽い評価の（モデル − RuleBot）の差の、更新に対する直線の傾き（`growth_span` = 60 更新あたり）の 95% 区間（t 分布）の上端が `growth_min` より小さい（`growth_modes` の全部で）。curriculum.jsonl の `conditions.growth`
+- 採用：25 更新ごとの重い評価（2,000 牌山、最新と今の最良と RuleBot）で、`adopt = "noninferior"` なら差の 95% 区間の下端が `−noninferior_margin` より上で最良にする
+- 主な指標：①-a は和了率、①-b は ①-b の報酬の形 `reward_1b`（符号 · log(1 + |局収支| / 1万)、対局全体の局収支で近似）

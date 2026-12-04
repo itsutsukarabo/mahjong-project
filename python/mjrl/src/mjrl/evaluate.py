@@ -47,6 +47,8 @@ METRICS = (
     "avg_rank",
     "score_delta",
     "reward",
+    # ①-b の報酬の形（符号 · log(1 + |局収支| / 1万)。対局全体の局収支で近似。D-114 で ①-b の主な指標）
+    "reward_1b",
 )
 # D-055 の「極端な値」：この範囲の外なら報酬の抜け道の兆候
 EXTREME = {"deal_in_rate": (0.005, 0.6), "call_rate": (0.005, 0.95), "riichi_rate": (0.005, 0.9)}
@@ -148,6 +150,7 @@ def summarize(fins: list[dict], opps: list[Player], walls: int, arr, nseat: int)
                     acc["avg_rank"][side].append(f["ranks"][s])
                     acc["score_delta"][side].append(st["score_delta"][s] / k)
                     acc["reward"][side].append(f["rewards_normalized"][s])
+                    acc["reward_1b"][side].append(math.copysign(math.log1p(abs(st["score_delta"][s]) / 10000.0), st["score_delta"][s]))
                     sd = "a" if pat[s] else "b"
                     for c in COUNTS:
                         counts[sd][c] += st[c][s]
@@ -203,6 +206,34 @@ def significant(m: dict) -> bool:
     return m["ci95"][0] > 0
 
 
+def noninferior(m: dict, margin: float, lower_is_better: bool = False) -> bool:
+    """D-114：差（候補 − 最良）の 95% 区間が −margin より上（着順なら +margin より下）"""
+    return m["ci95"][1] < margin if lower_is_better else m["ci95"][0] > -margin
+
+
+def growth(rows: list[dict], key: str, mode: str, n: int, span: int) -> dict | None:
+    """D-114：直近 n 回の軽い評価の（モデル − RuleBot）の差の、更新の番号に対する直線の傾き（span 更新あたり）と 95% 区間。
+    着順は小さいほど良いので符号を反す"""
+    r = [x for x in rows if mode in x["by_mode"]][-n:]
+    if len(r) < n or n < 3:
+        return None
+    u = np.array([x["update"] for x in r], float)
+    y = np.array([x["by_mode"][mode][key]["diff"] for x in r], float) * (-1.0 if key == "avg_rank" else 1.0)
+    uc = u - u.mean()
+    slope = float((uc * (y - y.mean())).sum() / (uc ** 2).sum())
+    resid = y - y.mean() - slope * uc
+    se = float(np.sqrt((resid ** 2).sum() / (n - 2) / (uc ** 2).sum()))
+    half = t975(n - 2) * se
+    return {"from": int(u[0]), "to": int(u[-1]), "slope": slope * span, "se": se * span,
+            "ci95": [(slope - half) * span, (slope + half) * span]}
+
+
+def t975(df: int) -> float:
+    """t 分布の 97.5% 点（正規分布の点からの展開。df ≥ 3 で誤差 0.01 未満）"""
+    z = 1.959963985
+    return z + (z ** 3 + z) / (4 * df) + (5 * z ** 5 + 16 * z ** 3 + 3 * z) / (96 * df ** 2) + (3 * z ** 7 + 19 * z ** 5 + 17 * z ** 3 - 15 * z) / (384 * df ** 3)
+
+
 def qualify(run_name: str, player: str) -> str:
     """打ち手の名前に実験の名前を付ける（rulebot と、すでに付いているものはそのまま。D-078）"""
     return player if player == "rulebot" or "/" in player else f"{run_name}/{player}"
@@ -249,8 +280,11 @@ class Evaluator:
         self.behavior_log = JsonlLog(run / "behavior.jsonl")
         self.quality_log = JsonlLog(run / "quality.jsonl")
         self.predict_log = JsonlLog(run / "predict_eval.jsonl")
+        self.heads_log = JsonlLog(run / "heads_eval.jsonl")
+        self.light_log = JsonlLog(run / "light.jsonl")
         # 段ごとの主な指標（①-a は和了率。①-b 以降は局収支、②以降は報酬）
-        self.key = {"1a": "hora_rate", "1b": "score_delta"}.get(cfg.reward.stage, "reward")
+        # D-114：①-b の主な指標は ①-b の報酬（log 圧縮）
+        self.key = {"1a": "hora_rate", "1b": "reward_1b"}.get(cfg.reward.stage, "reward")
         self.modes = list(cfg.eval.modes)
         self.primary = cfg.eval.rating_mode
         if self.primary not in self.modes:
@@ -291,12 +325,32 @@ class Evaluator:
                 out.append(p)
         return out
 
-    def evaluate(self, path: Path) -> dict:
+    def light(self, cand: Player, upd: int) -> dict:
+        """D-114：軽い評価。RuleBot と、抽選と最大確率の両方。毎回新しい牌山（light_seed ＋ 更新の番号の名前空間）"""
+        cfg = self.cfg
+        t0 = time.time()
+        res = {}
+        for m in self.modes:
+            r = play_duplicate(cfg, cand, [Player("rulebot", None)], cfg.eval.light_walls, self.dev, cfg.eval.light_seed + upd,
+                               greedy=(m == "greedy"), wall_base=cfg.eval.light_seed + upd)["rulebot"]
+            res[m] = {k: {x: v[x] for x in ("a", "b", "diff", "ci95")} for k, v in r["metrics"].items()}
+        row = {"update": upd, "candidate": cand.name, "time": time.time(), "seconds": time.time() - t0, "walls": cfg.eval.light_walls,
+               "key": self.key, "by_mode": res}
+        self.light_log.append(row)
+        return row
+
+    def evaluate(self, path: Path) -> dict | None:
         cfg = self.cfg
         upd = int(path.stem[1:])
         name = f"u{upd:07d}"
         t0 = time.time()
         cand = Player(name, load_model(path, self.dev))
+        if cfg.eval.light_every and upd % cfg.eval.light_every == 0 and not any(r["update"] == upd for r in read_jsonl(self.run / "light.jsonl")):
+            self.light(cand, upd)
+        if upd % cfg.eval.every != 0:
+            # 軽い評価だけの版
+            path.unlink()
+            return None
         opps: list[Player] = []
         best_meta = self.run / "best.json"
         best = json.loads(best_meta.read_text(encoding="utf-8")) if best_meta.exists() else None
@@ -327,7 +381,13 @@ class Evaluator:
         ratings_by_mode = {m: fit([r for r in all_pairs if r.get("mode", "sample") == m]) for m in self.modes}
         ratings = ratings_by_mode[self.primary]
         key = self.key
-        became_best = best is None or (best["name"] in res and significant(res[best["name"]]["metrics"][key]))
+        if cfg.eval.adopt == "noninferior":
+            # D-114：最新が今の最良より許容幅を超えて悪くなければ採用（着順は小さいほど良い）
+            became_best = best is None or (
+                best["name"] in res and noninferior(res[best["name"]]["metrics"][key], cfg.eval.noninferior_margin, key == "avg_rank")
+            )
+        else:
+            became_best = best is None or (best["name"] in res and significant(res[best["name"]]["metrics"][key]))
         row = {
             "update": upd,
             "candidate": name,
@@ -382,9 +442,27 @@ class Evaluator:
             self.predict_log.append({"update": upd, "candidate": name, "time": time.time(), "seconds": time.time() - t0, **r})
         if cfg.eval.behavior_games:
             self.behavior(cand, upd, name)
+        self.heads(upd)
         self.curriculum(row)
         path.unlink()
         return row
+
+    def heads(self, upd: int) -> None:
+        """D-117：前の評価からの更新で、頭ごとの新しい行の損失を割合だけの予測と比べる。2 回続けて悪い頭があれば学習を止める"""
+        from .heads_check import judge, should_stop
+
+        hist = read_jsonl(self.run / "heads_eval.jsonl")
+        lo = hist[-1]["update"] if hist else -1
+        j = judge(read_jsonl(self.run / "stats.jsonl"), lo, upd)
+        if not j["heads"]:
+            return
+        row = {"update": upd, "time": time.time(), **j}
+        bad = should_stop([*hist, row], self.cfg.eval.heads_stop_from)
+        row["stop_heads"] = bad
+        self.heads_log.append(row)
+        if bad and self.cfg.eval.heads_stop and not (self.run / "STOP").exists():
+            (self.run / "STOP").write_text(f"D-117: heads worse than base rate twice at u{upd:07d}: {bad}\n", encoding="utf-8")
+            print(f"*** D-117: wrote STOP ({bad} worse than the base-rate prediction twice) ***", flush=True)
 
     def behavior(self, cand: Player, upd: int, name: str) -> None:
         """D-088：候補同士の自己対戦（抽選、評価の牌山の名前空間）で、立直・聴牌の取り方・ポン・守りの指標を測る"""
@@ -418,16 +496,26 @@ class Evaluator:
         rb = res["rulebot"]["metrics"]
         hist = read_jsonl(self.run / "eval.jsonl")
         last3 = hist[-3:]
-        # 伸びが止まった：直近3回の評価で、候補が直近の最良のモデルに有意に勝てなかった
-        plateau = len(last3) == 3 and all(
-            h["best_before"] is not None and not h["became_best"] for h in last3
-        )
+        ev = self.cfg.eval
+        if ev.light_every:
+            # D-114：直近 growth_evals 回の軽い評価の傾きの 95% 区間の上端が、意味のある伸び（growth_span 更新で growth_min）より小さい
+            # （growth_modes の全部で）。「傾きが有意に 0 より大きくない」では判定しない
+            lr = read_jsonl(self.run / "light.jsonl")
+            g = {m: growth(lr, self.key, m, ev.growth_evals, ev.growth_span) for m in ev.growth_modes}
+            plateau = all(x is not None and x["ci95"][1] < ev.growth_min for x in g.values())
+            cond_growth = {"growth": g, "growth_min": ev.growth_min}
+        else:
+            # 伸びが止まった：直近3回の評価で、候補が直近の最良のモデルに有意に勝てなかった
+            plateau = len(last3) == 3 and all(
+                h["best_before"] is not None and not h["became_best"] for h in last3
+            )
+            cond_growth = {}
         flags = []
         for m, (lo, hi) in EXTREME.items():
             v = rb[m]["a"]
             if not (lo <= v <= hi):
                 flags.append(f"{m}={v:.4f} outside [{lo}, {hi}]")
-        cond: dict = {"plateau_last3": plateau, "not_extreme": not flags, "extreme_flags": flags}
+        cond: dict = {"plateau_last3": plateau, "not_extreme": not flags, "extreme_flags": flags, **cond_growth}
         if stage == "1a":
             # D-060：RuleBot の和了率を上回ることは目安から外した（参考として記録だけする）
             cond["hora_above_rulebot"] = significant(rb["hora_rate"])
@@ -478,6 +566,8 @@ def main() -> None:
             time.sleep(a.poll)
             continue
         r = ev.evaluate(p[0])
+        if r is None:
+            continue
         rb = r["results"]["rulebot"]["metrics"]
         print(
             f"eval {r['candidate']}: rating={r['rating']:.0f} best={r['became_best']} "

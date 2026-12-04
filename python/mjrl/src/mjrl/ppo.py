@@ -77,6 +77,7 @@ def update(
     gen: torch.Generator,
     recheck: dict | None = None,
     pred_extra: dict | None = None,
+    pred_new: dict | None = None,
 ) -> dict[str, float]:
     p = cfg.ppo
     dev = rows.t["policy"].device
@@ -101,6 +102,8 @@ def update(
     skipped = 0
     count = 0
     stopped_epoch = p.epochs
+    # D-117：学ぶ前の損失（この更新で初めて見る行）。結果の予測はこの回にためた行（pred_new）で
+    heads_pre = _heads_check(model, rows, idx_all, ret_t, pred_new, num_players, p, update_idx) if p.heads_check_rows else {}
     model.train()
     for epoch in range(p.epochs):
         kls = []
@@ -137,16 +140,17 @@ def update(
                 from .predict import _init_discard_kind, predict_losses
 
                 _init_discard_kind()
-                pl = predict_losses(out.pred, t, num_players)
-                if pred_extra is not None and mbi == 0:
-                    # 前の回の、局をまたいだ行（局が終わって答えが付いたもの）でも予測の頭を学ぶ（エポックごとに1回、ミニバッチの大きさだけ
-                    # でたらめに取る：まとめて全部を通すと GPU のメモリが足りない）
+                # D-116：今のミニバッチでは役・放銃だけ。結果の予測（和了する人・点数の移動）は、直近の数更新の終わった対局をためた
+                # もの（pred_extra）から、`predict_loss.outcome_every` ミニバッチごとにミニバッチの大きさだけ取って学ぶ（同じ局の行が同じ答えを
+                # 持つことによる丸暗記を起こしにくくする。結果の頭は幹から切り離してある）
+                pl = predict_losses(out.pred, t, num_players, keys=("yaku", "deal_in"))
+                if pred_extra is not None and mbi % cfg.predict_loss.outcome_every == 0:
                     ne = len(pred_extra["outcome_ok"])
-                    pick = torch.randperm(ne, generator=gen, device="cpu")[: p.minibatch].to(dev)
-                    sub = {k: v[pick] for k, v in pred_extra.items()}
+                    pick = torch.randperm(ne, generator=gen, device="cpu")[: p.minibatch]
+                    # ためた行は CPU にある（D-116）。取った分だけ GPU に送る
+                    sub = {k: v[pick.to(v.device)].to(dev, non_blocking=True) for k, v in pred_extra.items()}
                     oe = forward(model, sub, p.bf16, critic=False)
-                    for k, v in predict_losses(oe.pred, sub, num_players).items():
-                        pl[k] = (pl[k] + v) / 2 if k in pl else v
+                    pl.update(predict_losses(oe.pred, sub, num_players, keys=("winner", "delta")))
                 aux_total = aux_total + sum(getattr(cfg.predict_loss, k) * v for k, v in pl.items())
             loss = pg + p.vf_coef * vf - ent_coef * ent + aux_total + p.call_ent_coef * call_floor
             # D-099：抜き取り再検証の目標（エポックごとに最初のミニバッチで1回。完了した判断は1回の更新で数十）
@@ -244,5 +248,33 @@ def update(
         v = rows.t["value"][idx_all].float()
         r = ret_t[idx_all]
         out["explained_variance"] = float(1 - (r - v).var() / (r.var() + 1e-8))
+    if p.heads_check_rows:
+        from .heads_check import flat
+
+        heads_post = _heads_check(model, rows, idx_all, ret_t, pred_new, num_players, p, update_idx)
+        out |= flat("fresh", heads_pre) | flat("post", heads_post)
     out |= {"nonfinite_skipped": skipped, "lr": lr, "ent_coef": ent_coef, "epochs_run": stopped_epoch, "minibatches": count, "train_rows": len(idx_all), "grad_share_minibatches": gcount}
     return out
+
+
+def _heads_check(model, rows: Rows, idx_all: torch.Tensor, ret_t: torch.Tensor, pred_new: dict | None, n: int, p, update_idx: int) -> dict:
+    """D-117：決まった行（更新の番号で選ぶ。学ぶ前と後で同じ行）で頭ごとの損失と割合だけの予測の損失"""
+    from .heads_check import head_report
+
+    g = torch.Generator().manual_seed(update_idx)
+    dev = idx_all.device
+    sel = idx_all[torch.randperm(len(idx_all), generator=g)[: p.heads_check_rows].to(dev)]
+    with torch.no_grad():
+        t = {k: v[sel] for k, v in rows.t.items()}
+        rep = head_report(forward(model, t, p.bf16), t, ret_t[sel], n)
+        # この回の行の結果の答えは見ない（結果の予測は pred_new で測る）
+        rep.pop("winner", None)
+        rep.pop("delta", None)
+        if pred_new is not None and len(pred_new["outcome_ok"]):
+            pick = torch.randperm(len(pred_new["outcome_ok"]), generator=g)[: p.heads_check_rows]
+            sub = {k: v[pick.to(v.device)].to(dev) for k, v in pred_new.items()}
+            r2 = head_report(forward(model, sub, p.bf16, critic=False), sub, None, n)
+            for k in ("winner", "delta"):
+                if k in r2:
+                    rep[k] = r2[k]
+    return rep

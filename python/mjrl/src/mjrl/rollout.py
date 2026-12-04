@@ -127,6 +127,9 @@ class Collector:
         self.game_outcome: dict[int, tuple] = {}
         self.pred_pending: list[dict] = []
         self.pred_ready: dict | None = None
+        # D-116：結果の予測の頭が学ぶ、終わった対局の行（直近 outcome_buffer_updates 回の更新分。CPU に置く）
+        self.pred_buffer: list[tuple[int, dict]] = []
+        self.pred_new: dict | None = None
 
     def _assign_new_games(self, table: np.ndarray, game_id: np.ndarray) -> None:
         new = self.table_game[table] != game_id
@@ -334,7 +337,7 @@ class Collector:
     def _stash_and_ready(self, rows: Rows) -> None:
         """D-100：局が終わっていない行（次の回に持ち越す末尾を除く）を CPU に取っておき、局が終わったら答えを付けて、
         次の更新で予測の頭だけの追加のまとまりに使う（局をまたぐ行の答えが落ちて、局の終わりに近い行に偏るのを防ぐ）"""
-        MAX_KEEP, MAX_READY = 50_000, 8_192
+        MAX_KEEP = 50_000
         keep = [p for p in self.pred_pending if p["gid"].size]
         # 前の回に取っておいた行のうち、局が終わったものに答えを付ける
         ready = []
@@ -343,7 +346,8 @@ class Collector:
             lab = self._labels_for(p["gid"], p["seat"])
             ok = lab["outcome_ok"]
             if ok.any():
-                ready.append({k: v[torch.from_numpy(ok)] for k, v in p["t"].items()} | {k: torch.from_numpy(v[ok]) for k, v in lab.items()})
+                ready.append({k: v[torch.from_numpy(ok)] for k, v in p["t"].items()} | {k: torch.from_numpy(v[ok]) for k, v in lab.items()}
+                             | {"game_id": torch.from_numpy(p["gid"][ok]), "seat": torch.from_numpy(p["seat"][ok])})
             if (~ok).any() and self.update_idx - p["update"] < 4:
                 m = torch.from_numpy(~ok)
                 rest.append({"t": {k: v[m] for k, v in p["t"].items()}, "gid": p["gid"][~ok], "seat": p["seat"][~ok], "update": p["update"]})
@@ -359,13 +363,29 @@ class Collector:
             keys = [k for k in (*TENSOR_KEYS, "action") if k in rows.t]
             rest.append({"t": {k: rows.t[k][idx].cpu() for k in keys}, "gid": rows.game_id[sel], "seat": rows.seat[sel], "update": self.update_idx})
         self.pred_pending = rest
+        # D-116：この回に局が終わった行（この回の中で答えが付いたもの）も、ためる側に入れる
+        okn = np.nonzero(ok_now)[0]
+        if len(okn):
+            idx = torch.from_numpy(okn).to(self.dev)
+            keys = [k for k in (*TENSOR_KEYS, "action", *LABEL_KEYS) if k in rows.t]
+            ready.append({k: rows.t[k][idx].cpu() for k in keys}
+                         | {"game_id": torch.from_numpy(rows.game_id[okn]), "seat": torch.from_numpy(rows.seat[okn])})
+        pl = self.cfg.predict_loss
         if ready:
-            cat = {k: torch.cat([r[k] for r in ready]) for k in ready[0]}
+            keys = set(ready[0]).intersection(*ready[1:])
+            cat = {k: torch.cat([r[k] for r in ready]) for k in keys}
             n = len(cat["outcome_ok"])
-            if n > MAX_READY:
-                pick = torch.from_numpy(np.random.default_rng(self.update_idx + 1).choice(n, MAX_READY, replace=False))
+            if n > pl.outcome_rows_per_update:
+                pick = torch.from_numpy(np.sort(np.random.default_rng(self.update_idx + 1).choice(n, pl.outcome_rows_per_update, replace=False)))
                 cat = {k: v[pick] for k, v in cat.items()}
-            self.pred_ready = {k: v.to(self.dev) for k, v in cat.items()}
+            self.pred_buffer.append((self.update_idx, cat))
+            self.pred_new = cat
+        else:
+            self.pred_new = None
+        self.pred_buffer = [(u, c) for u, c in self.pred_buffer if self.update_idx - u < pl.outcome_buffer_updates]
+        if self.pred_buffer:
+            keys = set(self.pred_buffer[0][1]).intersection(*(c for _, c in self.pred_buffer[1:]))
+            self.pred_ready = {k: torch.cat([c[k] for _, c in self.pred_buffer]) for k in keys}
         else:
             self.pred_ready = None
         # 使わなくなった局の答えを捨てる（取っておいた行の局だけ残す）
