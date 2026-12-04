@@ -425,7 +425,8 @@ def stop_cmd(a) -> None:
             continue
         try:
             if os.name == "nt":
-                subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True)
+                # Windows の venv の python.exe は本体を子として起動するので、子まで止める（/T）
+                subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True)
             else:
                 os.kill(pid, 15)
             print(f"stopped {k} {pid}")
