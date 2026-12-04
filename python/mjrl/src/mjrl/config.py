@@ -218,6 +218,11 @@ class EvalCfg:
     # D-114：最良の採用。"significant"（今まで：有意に勝つ）か "noninferior"（差の区間の下端が −noninferior_margin より上）
     adopt: str = "significant"
     noninferior_margin: float = 0.015
+    # D-124：軽い評価のたびに、北抜きの見送りの割合と北抜きだけの判断の質を測る（抜き取る北抜きの判断の数。0 で測らない）と自己対戦の局の数
+    kita_watch_per_kind: int = 0
+    kita_watch_games: int = 400
+    # D-120：重い評価・軽い評価をデュプリケートで打つか（False なら 1 局ごとに新しい牌山。重い評価も評価ごとに新しい牌山）
+    duplicate: bool = True
     # D-117：頭の新しい行の損失が、評価で 2 回続けて割合だけの予測より悪ければ学習を止める（heads_eval.jsonl）
     heads_stop: bool = True
     # この更新より前の評価は数えない（学び始めの頭は割合だけの予測より悪いのが当たり前）

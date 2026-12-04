@@ -76,6 +76,7 @@ class Pending:
     got: np.ndarray = field(default_factory=lambda: np.zeros(0, bool))
     winner: np.ndarray = field(default_factory=lambda: np.zeros(0))
     deltas: np.ndarray = field(default_factory=lambda: np.zeros(0))
+    kind: int = -1
 
 
 @dataclass
@@ -103,6 +104,8 @@ class Rechecker:
         # D-100 のデータ：（もとの判断, 候補, 繰り返し, 判断した席, 候補の行動, 全員の点数の移動, 和了した席（なければ -1））
         self.outcomes: list[tuple] = []
         self.stats = {"branched": 0, "branch_tables": 0, "completed": 0, "confident": 0, "branch_rows": 0}
+        # D-123：完了した判断の τ と、目標が π_old から動いた大きさ（全変動距離）。種類ごと（この更新の分）
+        self.tau_log: list[tuple[int, float, float]] = []
         # D-106：種類ごとの判断の数（1 回の更新あたりの移動平均）と、この更新の数・抜き取った数
         self.strata = strata_tables()
         self.kind_rows_ema = np.zeros(len(STRATA))
@@ -161,7 +164,7 @@ class Rechecker:
             self.pending[did] = Pending(
                 seat=int(b["seat"][i]), cands=cands, q=float(q[j]), p_old=r.astype(np.float64),
                 t={k: torch.from_numpy(np.ascontiguousarray(b[k][i : i + 1])) for k in ("policy", "events", "events_len", "mask", "critic", "aux", "cand_x") if k in b},
-                models=models[j].copy(), update=update,
+                models=models[j].copy(), update=update, kind=int(kind[j]),
                 vals=np.zeros((len(cands), rc.reps)), got=np.zeros((len(cands), rc.reps), bool),
                 winner=np.zeros((len(cands), rc.reps), np.int64), deltas=np.zeros((len(cands), rc.reps, self.n), np.float32),
             )
@@ -209,6 +212,7 @@ class Rechecker:
         target = po.copy()
         target[c] = mass * z / max(z.sum(), 1e-12) if mass > 0 else 0.0
         target = target / target.sum()
+        self.tau_log.append((p.kind, tau, float(0.5 * np.abs(target - po).sum())))
         self.done.append(Done(t=p.t, target=target.astype(np.float32), weight=min(1.0 / max(p.q, 1e-12), rc.weight_cap), update=p.update,
                               cands=list(p.cands), winner=p.winner, deltas=p.deltas))
         self.stats["completed"] += 1
@@ -238,6 +242,10 @@ class Rechecker:
         out = dict(self.stats) | {"pending": len(self.pending), "buffer": len(self.done), "outcomes": len(self.outcomes),
                                   "branched_by_kind": {k: int(v) for k, v in zip(STRATA, self.kind_branched)},
                                   "decisions_by_kind_ema": {k: float(v) for k, v in zip(STRATA, self.kind_rows_ema)}}
+        tl = self.tau_log
+        out["tau_by_kind"] = {STRATA[k]: float(np.median([t for kk, t, _ in tl if kk == k])) for k in sorted({x[0] for x in tl}) if k >= 0}
+        out["target_tv_by_kind"] = {STRATA[k]: float(np.mean([v for kk, _, v in tl if kk == k])) for k in sorted({x[0] for x in tl}) if k >= 0}
+        self.tau_log = []
         for k in self.stats:
             self.stats[k] = 0
         self.kind_branched[:] = 0

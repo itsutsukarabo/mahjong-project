@@ -67,7 +67,7 @@ class Player:
 
 def play_duplicate(
     cfg: Config, a: Player, opps: list[Player], walls: int, dev: torch.device, seed: int, greedy: bool = False,
-    wall_base: int | None = None,
+    wall_base: int | None = None, duplicate: bool = True,
 ) -> dict:
     """A と各相手のデュプリケート。greedy なら両方とも一番確率の高い行動、でなければ確率どおりに抽選（RuleBot は Rust の中で決まった手）。
     牌山は `eval_seed(wall_base, w)`（既定は `cfg.eval.seed`＝選定用。D-098 の最終確認用は `cfg.eval.final_seed`）。
@@ -79,8 +79,9 @@ def play_duplicate(
     sched = []
     for oi, b in enumerate(opps):
         for w in range(walls):
-            gs = eval_seed(base, w)
             for ai, pat in enumerate(arr):
+                # D-120：デュプリケートでなければ 1 局ごとに別の牌山（席の並びの 6 局をまとめて 1 つの単位として数えるのは同じ）
+                gs = eval_seed(base, w) if duplicate else eval_seed(base, w * len(arr) + ai)
                 gid = (oi * walls + w) * len(arr) + ai
                 bots = [(not x) and b.model is None for x in pat]
                 sched.append((gid, gs, bots))
@@ -332,10 +333,12 @@ class Evaluator:
         res = {}
         for m in self.modes:
             r = play_duplicate(cfg, cand, [Player("rulebot", None)], cfg.eval.light_walls, self.dev, cfg.eval.light_seed + upd,
-                               greedy=(m == "greedy"), wall_base=cfg.eval.light_seed + upd)["rulebot"]
+                               greedy=(m == "greedy"), wall_base=cfg.eval.light_seed + upd, duplicate=cfg.eval.duplicate)["rulebot"]
             res[m] = {k: {x: v[x] for x in ("a", "b", "diff", "ci95")} for k, v in r["metrics"].items()}
         row = {"update": upd, "candidate": cand.name, "time": time.time(), "seconds": time.time() - t0, "walls": cfg.eval.light_walls,
                "key": self.key, "by_mode": res}
+        if cfg.eval.kita_watch_per_kind and cand.model is not None:
+            row["kita_watch"] = self.kita_watch(cand, upd)
         self.light_log.append(row)
         return row
 
@@ -368,8 +371,11 @@ class Evaluator:
         if pb and upd > 0 and not any(r["b"] == cfg.eval.prev_best_name for r in read_jsonl(self.run / "pairs.jsonl")):
             opps.append(Player(cfg.eval.prev_best_name, load_model(Path(pb), self.dev)))
         opps.append(Player("rulebot", None))
+        # D-120：デュプリケートをやめるときは、評価ごとに新しい牌山（eval.seed ＋ 更新の番号の名前空間）
+        wb = None if cfg.eval.duplicate else cfg.eval.seed + upd
         by_mode = {
-            m: play_duplicate(cfg, cand, opps, cfg.eval.walls, self.dev, cfg.eval.seed + upd, greedy=(m == "greedy"))
+            m: play_duplicate(cfg, cand, opps, cfg.eval.walls, self.dev, cfg.eval.seed + upd, greedy=(m == "greedy"), wall_base=wb,
+                              duplicate=cfg.eval.duplicate)
             for m in self.modes
         }
         res = by_mode[self.primary]
@@ -476,6 +482,21 @@ class Evaluator:
             {"update": upd, "candidate": name, "time": time.time(), "seconds": time.time() - t0,
              "games": m["games"], "mode": "sample", **behavior_row(m)}
         )
+
+    def kita_watch(self, cand: Player, upd: int) -> dict:
+        """D-124：北抜きの見送りの割合（立直中・聴牌・聴牌でない）と、北抜きの判断だけの判断の質（D-107 と同じ測り方）。自己対戦（抽選）"""
+        from .quality import collect as q_collect, summarize as q_summarize
+
+        cfg = self.cfg
+        t0 = time.time()
+        seed = cfg.eval.light_seed + 50_000_000 + upd
+        skip: dict = {}
+        decs, counts = q_collect(cand.model, cfg, cfg.eval.kita_watch_games, seed, cfg.eval.kita_watch_per_kind, cfg.eval.quality_reps,
+                                 self.dev, np.random.default_rng(seed), kinds=("kita",), kita_skip=skip)
+        q = q_summarize(decs, cfg.eval.quality_reps).get("kita", {})
+        return {"seconds": time.time() - t0, "skip": {k: {**v, "rate": v["skipped"] / v["opportunities"] if v["opportunities"] else None}
+                                                     for k, v in sorted(skip.items())},
+                "quality": q, "taken": counts["taken"]["kita"]}
 
     def quality(self, cand: Player, upd: int, name: str) -> None:
         """D-107：判断の質（判断の種類ごと、差の大きさの区切りごとに期待値の高い方を選んだ割合。mjrl.quality と同じ測り方）"""

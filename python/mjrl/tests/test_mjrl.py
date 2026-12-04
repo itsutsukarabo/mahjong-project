@@ -1170,3 +1170,34 @@ def test_d121_gae_same_seat_consecutive_decisions_by_hand():
     assert np.allclose(adv, want, atol=1e-12)
     assert train.tolist() == [True] * 6 + [False]
     assert np.allclose(ret[:6], want[:6] + val[:6])
+
+
+def test_d120_non_duplicate_walls_and_d124_kita_watch(tmp_path, monkeypatch):
+    """D-120：デュプリケートをやめると 1 局ごとに別の牌山（評価ごとにも別）。D-124：軽い評価のたびに北抜きの見送りの割合と判断の質を記録する"""
+    import mjrl.evaluate as E
+    from mjrl.stats import read_jsonl
+
+    seen = []
+    real = E.mj_py.VecEnv
+
+    def spy(*a, **k):
+        if "schedule" in k:
+            seen.append([s[1] for s in k["schedule"]])
+        return real(*a, **k)
+
+    cfg = tiny(eval__every=4, eval__light_every=2, eval__light_walls=2, eval__duplicate=False, eval__kita_watch_per_kind=3,
+               eval__kita_watch_games=12, samples__every=0)
+    run_updates(tmp_path / "r", cfg, 4)
+    monkeypatch.setattr(E.mj_py, "VecEnv", spy)
+    ev = Evaluator(tmp_path / "r", walls=2)
+    for p in ev.pending():
+        ev.evaluate(p)
+    light = read_jsonl(tmp_path / "r" / "light.jsonl")
+    assert light and all("kita_watch" in r for r in light)
+    kw = light[-1]["kita_watch"]
+    assert set(kw["skip"]) <= {"riichi", "tenpai", "not_tenpai"} and kw["taken"] <= 3
+    assert sum(v["opportunities"] for v in kw["skip"].values()) > 0
+    # 評価の対局（席の並び 6 局 × 2 牌山 = 相手ごとに 12 局）の牌山の種は相手ごとに全部ちがう（相手どうしは同じ牌山）。評価の間でも重ならない
+    evals = [[s[i : i + 12] for i in range(0, len(s), 12)] for s in seen if len(s) % 12 == 0]
+    assert evals and all(len(set(b)) == 12 for e in evals for b in e)
+    assert not set(evals[0][0]) & set(evals[-1][0])

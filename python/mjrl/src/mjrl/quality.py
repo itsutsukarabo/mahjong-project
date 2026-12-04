@@ -50,7 +50,18 @@ def policy_probs(model, b, dev, chunk: int = 512) -> np.ndarray:
     return np.concatenate(out) if out else np.zeros((0, 325), np.float32)
 
 
-def collect(model, cfg, games: int, seed: int, per_kind: int, reps: int, dev, rng) -> tuple[list[dict], dict]:
+def kita_category(b: dict, i: int, legal: np.ndarray, names: list[str], head: np.ndarray, tile: np.ndarray, dc: int, so: int) -> str:
+    """北抜きができる判断の局面（mjrl.recheck kitakan と同じ分け方）：立直中・聴牌（北を切ると聴牌）・聴牌でない"""
+    if b["policy"][i, so + 3] > 0.5:
+        return "riichi"
+    nslot = [int(tile[j]) for j in legal if head[j] == "dahai" and tile[j] >= 0 and names[j].split(":")[1] == "N"]
+    csh = np.rint(b["policy"][i, dc + 37 : dc + 74] * 8.0 - 1.0)
+    return "tenpai" if nslot and csh[nslot[0]] == 0 else "not_tenpai"
+
+
+def collect(model, cfg, games: int, seed: int, per_kind: int, reps: int, dev, rng,
+            kinds: tuple[str, ...] | None = None, kita_skip: dict | None = None) -> tuple[list[dict], dict]:
+    """kinds を渡すと、その種類の判断だけ抜き取る。kita_skip（dict）を渡すと、北抜きができる判断の局面ごとの数と見送った数を足す（D-124）"""
     e = cfg.env
     n = 3 if "sanma" in e.rules else 4
     sched = [(i, mj_py.game_seed(seed, i), [False] * n) for i in range(games)]
@@ -59,6 +70,14 @@ def collect(model, cfg, games: int, seed: int, per_kind: int, reps: int, dev, rn
     names = mj_py.action_names()
     head = np.array([x.split(":")[0] for x in names])
     tables = strata_tables()
+    want = np.array([kinds is None or s in kinds for s in STRATA])
+    if kita_skip is not None:
+        from .stats import dahai_tiles
+
+        tile = dahai_tiles(names)
+        off = {nm: o for nm, o, _ in env.policy_layout}
+        dc, so = off["discard_candidates"], off["seats"]
+        kita = names.index("kita")
     taken = np.zeros(len(STRATA), np.int64)
     seen = np.zeros(len(STRATA), np.int64)
     decisions: dict[int, dict] = {}
@@ -78,8 +97,16 @@ def collect(model, cfg, games: int, seed: int, per_kind: int, reps: int, dev, rn
             multi = mask.sum(1) >= 2
             kind = stratum_of(mask, tables)
             np.add.at(seen, kind[multi], 1)
+            if kita_skip is not None:
+                for j in np.nonzero(mask[:, kita])[0]:
+                    i = nbi[j]
+                    c = kita_skip.setdefault(kita_category(b, i, np.nonzero(mask[j])[0], names, head, tile, dc, so), {"opportunities": 0, "skipped": 0})
+                    c["opportunities"] += 1
+                    c["skipped"] += int(actions[i] != kita)
             for j in np.nonzero(multi)[0]:
                 k = kind[j]
+                if not want[k]:
+                    continue
                 # まれな種類は全部、多い種類は少しずつ（局の数に対して偏らないよう、でたらめに）
                 if taken[k] >= per_kind or rng.random() > (1.0 if k < STRATA.index("pon") else 0.02):
                     continue
