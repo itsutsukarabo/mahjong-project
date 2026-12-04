@@ -25,7 +25,7 @@ import torch
 
 from . import checkpoint
 from .config import Config, from_dict, load
-from .model import Dims, MjModel, dims_of, num_params
+from .model import Dims, MjModel, dims_of, num_params, upgrade_state_dict
 from .pool import Pool
 from .ppo import update as ppo_update
 from .rollout import Collector, gae, take_terminal, take_terminal_by_cat
@@ -55,7 +55,7 @@ def load_model_file(path: Path, dev: torch.device) -> MjModel:
 
     d = torch.load(path, map_location=dev, weights_only=False)
     m = MjModel(ModelCfg(**d["model_cfg"]), Dims(**d["dims"])).to(dev)
-    m.load_state_dict(d["model"])
+    m.load_state_dict(upgrade_state_dict(d["model"]))
     m.eval()
     return m
 
@@ -101,7 +101,7 @@ class Trainer:
             self._restore(self.state, ck)
         elif cfg.init_from:
             src = torch.load(cfg.init_from, map_location=self.dev, weights_only=False)
-            self.model.load_state_dict(src["model"])
+            self.model.load_state_dict(upgrade_state_dict(src["model"]))
             self.events_log.append(
                 {"event": "init_from", "path": cfg.init_from, "source_update": src.get("update"), "source_name": src.get("name"), "time": time.time()}
             )

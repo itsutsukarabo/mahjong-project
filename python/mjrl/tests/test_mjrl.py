@@ -1126,3 +1126,18 @@ def test_d114_light_eval_growth_and_noninferior_adoption(tmp_path):
     assert not list((tmp_path / "r" / "eval_queue").glob("*.pt"))
     cur = read_jsonl(tmp_path / "r" / "curriculum.jsonl")
     assert cur and "growth" in cur[-1]["conditions"]
+
+
+def test_d116_old_predict_weights_load_with_the_same_predictions():
+    """D-116 より前の予測の頭の重み（b_out がない）は、b の写しを b_out に入れて読み、予測は前と同じ"""
+    from mjrl.model import MjModel, dims_of, upgrade_state_dict
+
+    env = mj_py.VecEnv(num_tables=2, seed=3, overrides="[table]\nlength = 'single'")
+    cfg = tiny(model__cand_head=True, model__cand_v2=True, model__cand_kan=True, model__predict=True)
+    m = MjModel(cfg.model, dims_of(env))
+    old = {k: v for k, v in m.state_dict().items() if not k.startswith("predict.b_out.")}
+    m2 = MjModel(cfg.model, dims_of(env))
+    m2.load_state_dict(upgrade_state_dict(old))
+    for k, v in m2.state_dict().items():
+        if k.startswith("predict.b_out."):
+            assert torch.equal(v, old["predict.b." + k[len("predict.b_out."):]])

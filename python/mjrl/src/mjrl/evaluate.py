@@ -497,7 +497,7 @@ class Evaluator:
         hist = read_jsonl(self.run / "eval.jsonl")
         last3 = hist[-3:]
         ev = self.cfg.eval
-        if ev.light_every:
+        if getattr(ev, "light_every", 0):
             # D-114：直近 growth_evals 回の軽い評価の傾きの 95% 区間の上端が、意味のある伸び（growth_span 更新で growth_min）より小さい
             # （growth_modes の全部で）。「傾きが有意に 0 より大きくない」では判定しない
             lr = read_jsonl(self.run / "light.jsonl")

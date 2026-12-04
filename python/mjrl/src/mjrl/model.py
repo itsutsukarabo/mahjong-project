@@ -325,6 +325,16 @@ def cand_tables():
 
 
 # 後から足したルールの項目（足す前に学習したモデルでは、この項目の次元を外して動かす）。古い順
+def upgrade_state_dict(sd: dict) -> dict:
+    """古い版のモデルの重みを今の形に合わせる。D-116 より前（s1a5）の予測の頭は結果の予測も b を通していたので、b_out に b の写しを入れる
+    （予測は前と同じになる）"""
+    if any(k.startswith("predict.b.") for k in sd) and not any(k.startswith("predict.b_out.") for k in sd):
+        sd = dict(sd)
+        for k in [k for k in sd if k.startswith("predict.b.")]:
+            sd["predict.b_out." + k[len("predict.b."):]] = sd[k].clone()
+    return sd
+
+
 ADDED_RULE_KEYS = ("dora.ippatsu_on_chankan",)
 
 

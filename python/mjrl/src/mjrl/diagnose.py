@@ -26,7 +26,7 @@ import numpy as np
 import torch
 
 from .config import ModelCfg, from_dict
-from .model import Dims, MjModel, dims_of
+from .model import Dims, MjModel, dims_of, upgrade_state_dict
 from .rollout import TENSOR_KEYS, forward, to_device
 from .stats import TILE_NAMES
 
@@ -71,7 +71,7 @@ def load_any(path: Path, run_cfg, dims: Dims) -> tuple[MjModel, int | None]:
     d = torch.load(path, map_location="cpu", weights_only=False)
     mcfg = ModelCfg(**d["model_cfg"]) if "model_cfg" in d else run_cfg.model
     m = MjModel(mcfg, Dims(**d["dims"]) if "dims" in d else dims)
-    m.load_state_dict(d["model"])
+    m.load_state_dict(upgrade_state_dict(d["model"]))
     m.eval()
     if m.dims.policy != dims.policy:
         # 項目を足す前に学習したモデル（今の観測で動かす）
