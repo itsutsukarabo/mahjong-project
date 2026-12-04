@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import shutil
 import time
 from pathlib import Path
@@ -49,6 +50,8 @@ METRICS = (
     "reward",
     # ①-b の報酬の形（符号 · log(1 + |局収支| / 1万)。対局全体の局収支で近似。D-114 で ①-b の主な指標）
     "reward_1b",
+    # D-128：② の報酬（①-b の報酬の形 ＋ 席の段位のプリセットの順位点を正規化したもの）
+    "reward_2",
 )
 # D-055 の「極端な値」：この範囲の外なら報酬の抜け道の兆候
 EXTREME = {"deal_in_rate": (0.005, 0.6), "call_rate": (0.005, 0.95), "riichi_rate": (0.005, 0.9)}
@@ -152,6 +155,7 @@ def summarize(fins: list[dict], opps: list[Player], walls: int, arr, nseat: int)
                     acc["score_delta"][side].append(st["score_delta"][s] / k)
                     acc["reward"][side].append(f["rewards_normalized"][s])
                     acc["reward_1b"][side].append(math.copysign(math.log1p(abs(st["score_delta"][s]) / 10000.0), st["score_delta"][s]))
+                    acc["reward_2"][side].append(acc["reward_1b"][side][-1] + f["rewards_normalized"][s])
                     sd = "a" if pat[s] else "b"
                     for c in COUNTS:
                         counts[sd][c] += st[c][s]
@@ -269,10 +273,14 @@ class Evaluator:
         if walls:
             cfg.eval.walls = walls
         self.cfg = cfg
+        if cfg.gpu.alloc_conf:
+            # D-129：GPU のメモリを最初に確保するより前に
+            os.environ["PYTORCH_CUDA_ALLOC_CONF"] = cfg.gpu.alloc_conf
         self.dev = torch.device("cuda" if torch.cuda.is_available() and cfg.device == "cuda" else "cpu")
         if self.dev.type == "cuda":
-            # 学習（gpu.memory_fraction）と分け合う。D-100 の頭のあるモデルの記録（predict_eval・quality）のために 0.15 から 0.2 に
-            torch.cuda.set_per_process_memory_fraction(0.2)
+            # 学習（gpu.memory_fraction）と分け合う。D-100 の頭のあるモデルの記録（predict_eval・quality）のために 0.15 から 0.2 に。
+            # D-129：設定（gpu.eval_memory_fraction）で 0.1 にもできる
+            torch.cuda.set_per_process_memory_fraction(cfg.gpu.eval_memory_fraction)
         self.eval_log = JsonlLog(run / "eval.jsonl")
         self.pairs_log = JsonlLog(run / "pairs.jsonl")
         self.rating_log = JsonlLog(run / "rating.jsonl")
@@ -284,8 +292,9 @@ class Evaluator:
         self.heads_log = JsonlLog(run / "heads_eval.jsonl")
         self.light_log = JsonlLog(run / "light.jsonl")
         # 段ごとの主な指標（①-a は和了率。①-b 以降は局収支、②以降は報酬）
-        # D-114：①-b の主な指標は ①-b の報酬（log 圧縮）
-        self.key = {"1a": "hora_rate", "1b": "reward_1b"}.get(cfg.reward.stage, "reward")
+        # D-114：①-b の主な指標は ①-b の報酬（log 圧縮）。D-128・D-132：② は採用（非劣性）を着順で、伸びの判定を ② の報酬で
+        self.key = {"1a": "hora_rate", "1b": "reward_1b", "2": "avg_rank"}.get(cfg.reward.stage, "reward")
+        self.growth_key = {"1a": "hora_rate", "1b": "reward_1b", "2": "reward_2"}.get(cfg.reward.stage, "reward")
         self.modes = list(cfg.eval.modes)
         self.primary = cfg.eval.rating_mode
         if self.primary not in self.modes:
@@ -522,7 +531,7 @@ class Evaluator:
             # D-114：直近 growth_evals 回の軽い評価の傾きの 95% 区間の上端が、意味のある伸び（growth_span 更新で growth_min）より小さい
             # （growth_modes の全部で）。「傾きが有意に 0 より大きくない」では判定しない
             lr = read_jsonl(self.run / "light.jsonl")
-            g = {m: growth(lr, self.key, m, ev.growth_evals, ev.growth_span) for m in ev.growth_modes}
+            g = {m: growth(lr, self.growth_key, m, ev.growth_evals, ev.growth_span) for m in ev.growth_modes}
             plateau = all(x is not None and x["ci95"][1] < ev.growth_min for x in g.values())
             cond_growth = {"growth": g, "growth_min": ev.growth_min}
         else:
@@ -544,12 +553,21 @@ class Evaluator:
             target = "1b"
         elif stage == "1b":
             cond["score_delta_plateau"] = plateau
-            # D-097：評価のレーティングが RuleBot を有意に上回る（レーティングは着順から出すので、牌山ごとの平均着順の差の 95% 区間が 0 より下）
+            # D-132：①-b の報酬で RuleBot に負けていない（非劣性。着順は使わない）。そのままの点数の収支と着順は参考として記録する
+            cond["reward_1b_noninferior_to_rulebot"] = noninferior(rb["reward_1b"], ev.noninferior_margin)
+            cond["score_delta_vs_rulebot"] = rb["score_delta"]["diff"]
             cond["rating_above_rulebot"] = rb["avg_rank"]["ci95"][1] < 0
-            # 放銃率が RuleBot ＋3 ポイント以下は ② → ③ の目安に移した（D-097。参考として記録だけする）
             cond["deal_in_within_rulebot_plus_3pt"] = rb["deal_in_rate"]["a"] <= rb["deal_in_rate"]["b"] + 0.03
-            reached = plateau and cond["rating_above_rulebot"] and not flags
+            reached = plateau and cond["reward_1b_noninferior_to_rulebot"] and not flags
             target = "2"
+        elif stage == "2":
+            # D-132：② の報酬の伸びが止まった、RuleBot に着順で勝つ（必要条件）、放銃率が RuleBot ＋3 ポイント以下
+            cond["reward_2_plateau"] = plateau
+            cond["rank_beats_rulebot"] = rb["avg_rank"]["ci95"][1] < 0
+            cond["deal_in_within_rulebot_plus_3pt"] = rb["deal_in_rate"]["a"] <= rb["deal_in_rate"]["b"] + 0.03
+            cond["reward_2_vs_rulebot"] = rb["reward_2"]["diff"]
+            reached = plateau and cond["rank_beats_rulebot"] and cond["deal_in_within_rulebot_plus_3pt"] and not flags
+            target = "3"
         else:
             cond["beats_rulebot"] = significant(rb["reward"])
             # D-097：放銃率が RuleBot ＋3 ポイント以下（D-082 から移した）

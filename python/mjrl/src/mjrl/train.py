@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import json
+import os
 import random
 import shutil
 import signal
@@ -65,6 +66,9 @@ class Trainer:
         self.cfg = cfg
         self.run = run_dir
         run_dir.mkdir(parents=True, exist_ok=True)
+        if cfg.gpu.alloc_conf:
+            # D-129：GPU のメモリを最初に確保するより前に
+            os.environ["PYTORCH_CUDA_ALLOC_CONF"] = cfg.gpu.alloc_conf
         self.dev = torch.device(cfg.device if (cfg.device != "cuda" or torch.cuda.is_available()) else "cpu")
         if self.dev.type == "cuda":
             torch.cuda.set_per_process_memory_fraction(cfg.gpu.memory_fraction)

@@ -762,13 +762,14 @@ def test_reshuffle_keeps_everything_seen_and_the_remaining_tiles():
         assert e2.wall_progress(int(b2["decision_id"][j])) == prog
 
 
-@pytest.mark.parametrize("stage,rank_hi,deal_in_a,reached", [
-    ("1b", -0.01, 0.30, True),   # D-097：①-b → ② は伸びが止まった＋レーティングが RuleBot を有意に上回るだけ（放銃率は見ない）
-    ("1b", 0.01, 0.10, False),   # RuleBot を有意に上回らない
-    ("2", -0.01, 0.30, False),   # ② → ③ は放銃率が RuleBot ＋3 ポイント以下も要る
-    ("2", -0.01, 0.12, True),
+@pytest.mark.parametrize("stage,rank_hi,deal_in_a,r1b_lo,reached", [
+    ("1b", 0.05, 0.30, -0.01, True),   # D-132：①-b → ② は伸びが止まった＋①-b の報酬で RuleBot に負けていない（着順・放銃率は見ない）
+    ("1b", -0.05, 0.10, -0.03, False),  # ①-b の報酬が許容幅（0.017）を超えて RuleBot より悪い
+    ("2", -0.01, 0.30, 0.0, False),     # ② → ③ は放銃率が RuleBot ＋3 ポイント以下も要る
+    ("2", 0.01, 0.12, 0.0, False),      # 着順で RuleBot に勝つ（必要条件）
+    ("2", -0.01, 0.12, 0.0, True),
 ])
-def test_curriculum_gate_d097(tmp_path, stage, rank_hi, deal_in_a, reached):
+def test_curriculum_gate_d132(tmp_path, stage, rank_hi, deal_in_a, r1b_lo, reached):
     from types import SimpleNamespace
 
     from mjrl.evaluate import EXTREME, Evaluator
@@ -781,7 +782,11 @@ def test_curriculum_gate_d097(tmp_path, stage, rank_hi, deal_in_a, reached):
     m["deal_in_rate"] = {"a": deal_in_a, "b": 0.11, "ci95": [0.0, 0.0]}
     m["reward"] = {"a": 0.1, "b": 0.0, "ci95": [0.01, 0.2]}
     m["hora_rate"] = {"a": 0.3, "b": 0.3, "ci95": [-0.01, 0.01]}
-    fake = SimpleNamespace(cfg=SimpleNamespace(reward=SimpleNamespace(stage=stage), eval=SimpleNamespace(stop_training_on_gate=False)),
+    m["reward_1b"] = {"a": 0.0, "b": 0.0, "diff": 0.0, "ci95": [r1b_lo, r1b_lo + 0.02]}
+    m["reward_2"] = {"a": 0.0, "b": 0.0, "diff": 0.0, "ci95": [-0.01, 0.01]}
+    m["score_delta"] = {"a": 0.0, "b": 0.0, "diff": 0.0, "ci95": [-1.0, 1.0]}
+    fake = SimpleNamespace(cfg=SimpleNamespace(reward=SimpleNamespace(stage=stage),
+                                               eval=SimpleNamespace(stop_training_on_gate=False, noninferior_margin=0.017)),
                            run=tmp_path, cur_log=JsonlLog(tmp_path / "curriculum.jsonl"))
     Evaluator.curriculum(fake, {"update": 10, "candidate": "u10", "results": {"rulebot": {"metrics": m}}})
     row = read_jsonl(tmp_path / "curriculum.jsonl")[-1]
@@ -1352,3 +1357,63 @@ def test_d126_stream_walls_never_repeat(tmp_path):
     for base in (900001, 900001 + 500, 7_100_001, 7_100_001 + 500, 4_200_001, 5_300_001, 8_300_001):
         others |= {eval_seed(base, i) for i in range(20_000)}
     assert len(mine) == 20_000 and not mine & others
+
+
+def test_d130_pool_active_subset_keeps_the_opponent_distribution():
+    """D-130：更新ごとに active_k 個の版を引き、席はその中から。1 回の更新の過去の版は active_k 個以下で、更新をまたいだ版ごとの割合は
+    全部の版から引く今までの割合（∝ decay^j）に近い"""
+    from mjrl.config import PoolCfg
+    from mjrl.pool import LATEST, Entry, Pool
+
+    def pool(k):
+        p = Pool(PoolCfg(self_only=False, n=10, decay=0.8, active_k=k), seed=7)
+        p.past = [Entry(v, f"v{v}", "") for v in range(50, 550, 50)]
+        return p
+
+    full, sub = pool(0), pool(3)
+    cnt_full, cnt_sub = {}, {}
+    gid = 0
+    for upd in range(400):
+        g = np.arange(gid, gid + 300)
+        gid += 300
+        full.begin_update(upd)
+        sub.begin_update(upd)
+        a, b = full.assign(g, 3), sub.assign(g, 3)
+        vs = set(b[b != LATEST].tolist())
+        assert len(vs) <= 3
+        for arr, cnt in ((a, cnt_full), (b, cnt_sub)):
+            for v in arr[arr != LATEST].tolist():
+                cnt[v] = cnt.get(v, 0) + 1
+    tf, ts = sum(cnt_full.values()), sum(cnt_sub.values())
+    assert abs(tf - ts) / tf < 0.02  # 最新と過去の割合は同じ
+    for v in cnt_full:
+        assert abs(cnt_full[v] / tf - cnt_sub.get(v, 0) / ts) < 0.02, v
+    # 同じ更新の番号なら同じ版（再開しても同じ）
+    sub.begin_update(5)
+    x = sub.active.copy()
+    sub.begin_update(6)
+    sub.begin_update(5)
+    assert (sub.active == x).all()
+
+
+def test_d128_stage2_reward_and_d132_gate(tmp_path):
+    """D-128：② の報酬 ＝ ①-b の報酬の形 ＋ 席の順位点（正規化）。D-132：② → ③ は伸びが止まった・着順で RuleBot に勝つ・放銃率 RuleBot ＋3 ポイント以下"""
+    from mjrl.config import RewardCfg
+    from mjrl.rollout import terminal_reward
+
+    fa = {"score_delta": np.array([[12000, -6000, -6000]]), "rewards_normalized": np.array([[1.0, 0.0, -1.0]]),
+          "hora_delta": np.array([[0, 0, 0]])}
+    r = terminal_reward(RewardCfg(stage="2"), fa)
+    want = np.sign(fa["score_delta"]) * np.log1p(np.abs(fa["score_delta"]) / 10000.0) + fa["rewards_normalized"]
+    assert np.allclose(r, want)
+    cfg = tiny(reward__stage="2", pool__self_only=False, eval__every=2, eval__light_every=1, eval__light_walls=2, eval__growth_evals=3,
+               eval__adopt="noninferior", eval__noninferior_margin=0.027, samples__every=0)
+    run_updates(tmp_path / "r", cfg, 4)
+    ev = Evaluator(tmp_path / "r", walls=2)
+    assert ev.key == "avg_rank" and ev.growth_key == "reward_2"
+    rows = [x for x in (ev.evaluate(p) for p in ev.pending()) if x is not None]
+    assert rows and "reward_2" in rows[-1]["results"]["rulebot"]["metrics"]
+    from mjrl.stats import read_jsonl
+
+    c = read_jsonl(tmp_path / "r" / "curriculum.jsonl")[-1]
+    assert c["target"] == "3" and {"reward_2_plateau", "rank_beats_rulebot", "deal_in_within_rulebot_plus_3pt"} <= set(c["conditions"])

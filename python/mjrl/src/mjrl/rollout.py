@@ -149,6 +149,8 @@ class Collector:
         gamma = cfg.ppo.gamma
         coef = cfg.reward.shanten_coef
         parts: list[dict] = []
+        # D-130：この更新で過去の席に座らせる版を引く
+        self.pool.begin_update(self.update_idx)
         rows = self.carry
         base = len(rows)
         # この回のデータの行の配列（容量を見込んで確保する。1回の step で1卓から返る行は席の数まで）
@@ -444,7 +446,14 @@ def terminal_reward(rc, fa: dict[str, np.ndarray]) -> np.ndarray:
             raise ValueError(f"reward.b_source = {rc.b_source!r}")
         v = fa[rc.b_source].astype(np.float64)
         return np.sign(v) * np.log1p(np.abs(v) / rc.score_scale)
-    raise NotImplementedError(f"reward stage {rc.stage}（② 以降は次の段で作る）")
+    if rc.stage == "2":
+        # D-128：② ＝ 局収支（①-b と同じ形）＋ 順位点（席ごとに抽選した段位のプリセットの順位点を正規化したもの、REWARD_CONFIG §4。
+        # 天鳳は持ち点の係数 0 なので順位だけ）
+        if rc.b_source not in ("hora_delta", "score_delta"):
+            raise ValueError(f"reward.b_source = {rc.b_source!r}")
+        v = fa[rc.b_source].astype(np.float64)
+        return np.sign(v) * np.log1p(np.abs(v) / rc.score_scale) + fa["rewards_normalized"]
+    raise NotImplementedError(f"reward stage {rc.stage}（③ は次の段で作る）")
 
 
 def gae(rows: Rows, value: np.ndarray, gamma: float, lam: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:

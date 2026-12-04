@@ -62,6 +62,21 @@ class Pool:
     # 古い順
     past: list[Entry] = field(default_factory=list)
     memorial: list[Entry] = field(default_factory=list)
+    # D-130：この更新で過去の席に座らせる版（active_k 個を重み ∝ decay^j で重複ありで引いたもの。None なら全部の版から）
+    active: np.ndarray | None = None
+
+    def begin_update(self, update: int) -> None:
+        """D-130：更新ごとに active_k 個の版を引く（種と更新の番号で決まるので、再開しても同じ）。席はこの中から一様に選ぶので、
+        版ごとの選ばれる割合は全部の版から引く今までの割合と同じ（重複ありで引くため）"""
+        k = self.cfg.active_k
+        if self.cfg.self_only or k <= 0:
+            self.active = None
+            return
+        n = self.cfg.n
+        w = self.cfg.decay ** np.arange(n)
+        cdf = np.cumsum(w) / w.sum()
+        u = _unit(np.arange(k, dtype=np.int64) + np.int64(update) * 1_000_003, 0, 3, self.seed)
+        self.active = np.searchsorted(cdf, u, side="right").clip(0, n - 1)
 
     def assign(self, game_ids: np.ndarray, seats: int) -> np.ndarray:
         """新しい対局の席ごとの打ち手（G × 席）。LATEST か、past の version"""
@@ -77,7 +92,11 @@ class Pool:
         for s in range(seats):
             u_latest = _unit(game_ids, s, 1, self.seed)
             u_pick = _unit(game_ids, s, 2, self.seed)
-            j = np.searchsorted(cdf, u_pick, side="right").clip(0, n - 1)
+            if self.active is not None:
+                # D-130：この更新で引いた版の中から一様に
+                j = self.active[np.minimum((u_pick * len(self.active)).astype(np.int64), len(self.active) - 1)]
+            else:
+                j = np.searchsorted(cdf, u_pick, side="right").clip(0, n - 1)
             out[:, s] = np.where(u_latest < self.cfg.latest_frac, LATEST, versions[j])
         none_latest = (out != LATEST).all(axis=1)
         out[none_latest, 0] = LATEST

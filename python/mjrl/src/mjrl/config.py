@@ -137,6 +137,8 @@ class PoolCfg:
     decay: float = 0.8
     # 記念のチェックポイント（D-053）を残す間隔
     memorial_every: int = 1000
+    # D-130：1 回の更新で過去の席に座らせる版の数（重み ∝ decay^j で重複ありで引く。0 なら窓の全部から）
+    active_k: int = 0
 
 
 @dataclass
@@ -170,6 +172,9 @@ class GpuCfg:
     temp_resume: int = 78
     # PyTorch が使ってよい VRAM の割合（ほかのアプリと合わせて VRAM を超えると、Windows は共有メモリに溢れさせて極端に遅くなる）
     memory_fraction: float = 0.6
+    # D-129：評価のプロセスの割合と、PyTorch のメモリの確保の仕方（PYTORCH_CUDA_ALLOC_CONF。空なら触らない。最初の確保より前に設定する）
+    eval_memory_fraction: float = 0.2
+    alloc_conf: str = ""
 
 
 @dataclass

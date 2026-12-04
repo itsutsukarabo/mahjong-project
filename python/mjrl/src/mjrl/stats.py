@@ -36,6 +36,9 @@ def finished_arrays(finished: list[dict]) -> dict[str, np.ndarray]:
     out["table"] = np.array([f["table"] for f in finished], dtype=np.int64)
     out["game_id"] = np.array([f["game_id"] for f in finished], dtype=np.int64)
     out["overflow"] = np.array([f["overflow"] for f in finished], dtype=np.int64)
+    # 席ごとの段位のプリセットの順位点を正規化したもの（REWARD_CONFIG §4。② の報酬に使う）
+    if "rewards_normalized" in finished[0]:
+        out["rewards_normalized"] = np.array([f["rewards_normalized"] for f in finished], dtype=np.float64)
     # 最後の局の鳴いた手の形（-1 鳴いていない、0 ノーテン、1 聴牌で役のある待ちなし、2 役のある待ちあり）と役牌の鳴き
     if "open_end" in finished[0]:
         out["open_end"] = np.array([f["open_end"] for f in finished], dtype=np.int64)
