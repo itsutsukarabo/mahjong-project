@@ -119,8 +119,10 @@ pub fn replay(events: &[Value]) -> Result<Vec<ReplayedDecision>, LogError> {
                 let hidden = !is_turn
                     && a == Action::Pass
                     && log.get(at).is_some_and(|e| {
-                        matches!(e["type"].as_str(), Some("hora" | "pon" | "chi" | "daiminkan"))
-                            && e["actor"].as_u64() != Some(u64::from(d.seat))
+                        matches!(
+                            e["type"].as_str(),
+                            Some("hora" | "pon" | "chi" | "daiminkan")
+                        ) && e["actor"].as_u64() != Some(u64::from(d.seat))
                     });
                 if !d.choices.contains(&a) {
                     return err(format!(
