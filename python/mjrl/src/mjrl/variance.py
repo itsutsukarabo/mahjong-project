@@ -31,7 +31,7 @@ from .rollout import TENSOR_KEYS, forward, to_device
 METRICS = ("hora", "delta", "reward_1b", "rank")
 
 
-def play(model, cfg, walls: int, reps: int, base: int, dev) -> np.ndarray:
+def play(model, cfg, walls: int, reps: int, base: int, dev, greedy: bool = False) -> np.ndarray:
     """結果の配列 [牌山, 席の並び, 繰り返し, 指標, (モデル, RuleBot)]（席の平均）"""
     e = cfg.env
     arr = ARRANGEMENTS_3
@@ -55,7 +55,10 @@ def play(model, cfg, walls: int, reps: int, base: int, dev) -> np.ndarray:
             t = to_device({k: b[k][s0 : s0 + 2048] for k in TENSOR_KEYS if k in b}, TENSOR_KEYS, dev)
             with torch.no_grad():
                 pr = torch.softmax(forward(model, t, cfg.ppo.bf16, critic=False).logits.float(), -1)
-            acts[s0 : s0 + len(pr)] = torch.multinomial(pr, 1, generator=gen).squeeze(1).cpu().numpy()
+            if greedy:
+                acts[s0 : s0 + len(pr)] = pr.argmax(-1).cpu().numpy()
+            else:
+                acts[s0 : s0 + len(pr)] = torch.multinomial(pr, 1, generator=gen).squeeze(1).cpu().numpy()
         b = env.step(b["decision_id"], acts)
         fins += b["finished"]
     for f in fins:
@@ -103,6 +106,7 @@ def main() -> None:
     ap.add_argument("--reps", type=int, default=3)
     ap.add_argument("--base", type=int, default=5_300_001, help="牌山の種の区画（選定・最終確認用とは別）")
     ap.add_argument("--sub-walls", default="100,300,1000", help="区間の当たり具合を数える評価の大きさ（牌山の数）")
+    ap.add_argument("--greedy", action="store_true", help="モデルは一番確率の高い行動（打ち方の抽選なし。繰り返しは 1 で足りる）")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
     dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -111,10 +115,10 @@ def main() -> None:
     model, upd = load_any(Path(a.model), cfg, dims_of(probe))
     model.to(dev).eval()
     t0 = time.time()
-    y = play(model, cfg, a.walls, a.reps, a.base, dev)
+    y = play(model, cfg, a.walls, a.reps, a.base, dev, a.greedy)
     secs = time.time() - t0
     rng = np.random.default_rng(a.base)
-    res: dict = {"model": a.model, "update": upd, "walls": a.walls, "reps": a.reps, "games": int(a.walls * 6 * a.reps), "seconds": secs, "metrics": {}}
+    res: dict = {"model": a.model, "update": upd, "greedy": a.greedy, "walls": a.walls, "reps": a.reps, "games": int(a.walls * 6 * a.reps), "seconds": secs, "metrics": {}}
     for mi, m in enumerate(METRICS):
         mod, rb = y[..., mi, 0], y[..., mi, 1]
         diff = mod - rb
