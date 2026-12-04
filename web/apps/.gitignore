@@ -1,0 +1,2 @@
+# 根の .gitignore の `stream/`（牌譜を作るサーバーの出力、STREAM_GEN）が配信画面のフォルダにも当たるので、ここでは外す
+!stream/
