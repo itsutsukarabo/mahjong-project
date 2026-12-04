@@ -45,6 +45,9 @@ pub struct ReplayedDecision {
     pub seat: u8,
     pub choices: Vec<Action>,
     pub chosen: Action,
+    /// 応答の判断で、ほかの席のロン・鳴きが先に決まったため、この席の選んだ行動が牌譜から分からない（ロン以外のどれでもあり得る）。
+    /// 例：ポンを選んだが、ほかの席のロンが優先された。`chosen` は見送りとして再生する
+    pub hidden: bool,
 }
 
 /// 全情報版の牌譜を局ごとに再生する（各局は `kyoku_start` の状態と牌山から始める。途中で打ち切った牌譜も扱える）。
@@ -96,8 +99,29 @@ pub fn replay(events: &[Value]) -> Result<Vec<ReplayedDecision>, LogError> {
             // 判断ポイントの直前のイベント＝エンジンが出した最後のイベント
             let last = produced - 1;
             let mut acts = Vec::new();
+            // 応答（鳴き・ロン・見送り）を決めるイベントは、立直の成立（`reach_accepted`）や後めくりのドラ（`dora`）の後にあることがある
+            // （立直の宣言牌をポン：dahai → reach_accepted → pon）。手番の判断は次のイベントそのもの
+            let mut resp = produced;
+            while log
+                .get(resp)
+                .is_some_and(|e| e["type"] == "reach_accepted" || e["type"] == "dora")
+            {
+                resp += 1;
+            }
             for d in &ds {
-                let a = read_action(d, log.get(produced), log.get(produced + 1))?;
+                let is_turn = d
+                    .choices
+                    .iter()
+                    .any(|a| matches!(a, Action::Dahai { .. } | Action::Reach { .. }));
+                let at = if is_turn { produced } else { resp };
+                let a = read_action(d, log.get(at), log.get(at + 1))?;
+                // ほかの席のロン・鳴きで決まった応答（この席の行動は牌譜に残らない）
+                let hidden = !is_turn
+                    && a == Action::Pass
+                    && log.get(at).is_some_and(|e| {
+                        matches!(e["type"].as_str(), Some("hora" | "pon" | "chi" | "daiminkan"))
+                            && e["actor"].as_u64() != Some(u64::from(d.seat))
+                    });
                 if !d.choices.contains(&a) {
                     return err(format!(
                         "kyoku {ki} event {last}: seat {} chose {a}, not among engine choices",
@@ -110,6 +134,7 @@ pub fn replay(events: &[Value]) -> Result<Vec<ReplayedDecision>, LogError> {
                     seat: d.seat,
                     choices: d.choices.clone(),
                     chosen: a,
+                    hidden,
                 });
                 acts.push((d.seat, a));
             }
@@ -249,7 +274,12 @@ pub fn check_annotations(
                     "annotation {k}/{e}/seat {seat} is not a decision point"
                 ))
             })?;
-        if a["decision"].as_str() != Some(d.chosen.to_string().as_str()) {
+        // ほかの席が先に決めた応答は、ロン以外の選択肢のどれでもよい（ロンなら牌譜に hora が残る）
+        let ok_hidden = d.hidden
+            && d.choices.iter().any(|c| {
+                *c != Action::Ron && a["decision"].as_str() == Some(c.to_string().as_str())
+            });
+        if !ok_hidden && a["decision"].as_str() != Some(d.chosen.to_string().as_str()) {
             return err(format!(
                 "annotation {k}/{e}/seat {seat}: decision {} != replay {}",
                 a["decision"], d.chosen
