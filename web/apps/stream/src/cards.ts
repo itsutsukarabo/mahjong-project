@@ -2,7 +2,7 @@
 // 判断カードは注釈（D-022）をそのまま並べるだけ：選んだ行動、確率の高い順に上位 4 件、価値、選んだ行動が最大確率でないか。
 // 視点は回さない。並びは画面の上の席の位置に合わせる（左の席 → 左、右の席 → 右、下の席 → 真ん中）
 import type { Annotation, TableView } from "@mj/log-types";
-import { WIND_JA, actionLabel, relPos, svgTiles } from "@mj/render-2d";
+import { WIND_JA, actionLabel, relPos, tilesNow } from "@mj/render-2d";
 
 /** 牌譜の players の name（学習のセッションが席ごとのモデルを書く予定：s1a@u2066・pool@u1700・rulebot）を見せる名前に */
 export function displayName(raw: string, runName: string | null): { short: string; long: string } {
@@ -25,7 +25,7 @@ const TOP = 4;
 function tilesOf(tiles: string[], cls: string): HTMLElement {
   const box = document.createElement("span");
   box.className = cls;
-  for (const t of tiles) box.append(svgTiles.render(t));
+  for (const t of tiles) box.append(tilesNow().render(t));
   return box;
 }
 

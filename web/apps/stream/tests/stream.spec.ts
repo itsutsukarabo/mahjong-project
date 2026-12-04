@@ -427,7 +427,7 @@ test("BGM: off with bgm=0 (the synth library is not even loaded); otherwise star
   await expect(page.locator("#bgmBox")).toBeHidden();
   const withoutBgm = new Set(requested);
 
-  await open(page, "&bgmvol=20&bgmseed=3");
+  await open(page, "&bgmvol=20&bgmseed=3&bgmrebuild=4");
   await expect.poll(() => page.evaluate(() => (window as unknown as { __bgm?: { info: { state: string } } }).__bgm?.info.state)).toMatch(/blocked|playing/);
   // Tone.js は BGM を使うときだけ別のファイルで読む
   expect(requested.filter((u) => u.endsWith(".js") && !withoutBgm.has(u)).length).toBeGreaterThan(0);
@@ -441,5 +441,9 @@ test("BGM: off with bgm=0 (the synth library is not even loaded); otherwise star
   await expect(page.locator("#bgmBox input")).toHaveValue("20");
   await page.locator("#bgmBox input").fill("50");
   expect(await page.evaluate(() => (window as unknown as { __bgm: { info: { volume: number } } }).__bgm.info.volume)).toBe(0.5);
+  // 楽器の組み直し（STREAM_UI §3.10）：4 小節ごとに組み直しても、鳴り続ける
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __bgm: { info: { bar: number } } }).__bgm.info.bar), { timeout: 40_000 }).toBeGreaterThan(5);
+  expect(await page.evaluate(() => (window as unknown as { __bgm: { rebuilds: number; info: { state: string } } }).__bgm.rebuilds)).toBeGreaterThanOrEqual(1);
+  expect(await page.evaluate(() => (window as unknown as { __bgm: { info: { state: string } } }).__bgm.info.state)).toBe("playing");
   expect(errors).toEqual([]);
 });

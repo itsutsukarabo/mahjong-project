@@ -7,7 +7,7 @@
 //   page（rotate：打ち方のグラフと打ち方の指標を交互に、charts・behavior：片方だけ。既定 rotate）、pagesec（交互に切り替える秒、既定 20）、
 //   controls（0 で再生の操作の部品を出さない。既定は出す＝マウスを乗せたときだけ）
 import { Engine } from "@mj/engine";
-import { captureRects, computeMetrics, css, ensureTileSprite, playCues, render } from "@mj/render-2d";
+import { captureRects, computeMetrics, css, ensureTileSprite, prepareTiles, playCues, render } from "@mj/render-2d";
 import { ReplayModel, type SelectionMode, cuesBetween, detectSelectionMode, layoutAnnotation } from "@mj/table-model";
 import {
   type BehaviorRow, type GenGame, type LineageSnapshot, type CurriculumState, type EvalRow, type Mode, type PlayRates, type RatingSnapshot, type SampleEntry, type ServerMessage, type StatsRow,
@@ -15,6 +15,7 @@ import {
 } from "../shared/protocol";
 import type { TableView } from "@mj/log-types";
 import { type BgmState, Bgm } from "./bgm";
+import { PerfMonitor, perfLog, perfOverlay, timed } from "./perf";
 import { renderBehavior } from "./behavior";
 import { displayName, renderSeatBand } from "./cards";
 import { type Area, type ControlState, type Controls, createControls, kyokuName } from "./controls";
@@ -34,6 +35,9 @@ const num = (k: string, d: number) => {
 const SPEED = num("speed", 500);
 const HOLD = num("hold", 5000);
 const ANIM = params.get("anim") !== "0";
+/** 重いときの手当て（STREAM_UI §3.10）：コマが続けて遅れたら、牌の動きを切り、BGM を軽い音色にする。autolight=0 で入れない */
+const AUTOLIGHT = params.get("autolight") !== "0";
+let lightMode = false;
 /** 下に置く席。URL で指定がなければ、牌譜ごとに学習している席（players の name が「<今の実験>@u…」の席）、なければ席 0 */
 const SEAT: number | null = params.has("seat") ? num("seat", 0) : null;
 const PAGE = params.get("page") === "charts" || params.get("page") === "behavior" ? params.get("page")! : "rotate";
@@ -41,8 +45,10 @@ const PAGESEC = num("pagesec", 20);
 const CONTROLS = params.get("controls") !== "0";
 /** 牌譜を作るサーバーにつながらないとき、やり直すまでの間の上限（ms。1, 2, 4… 秒と延ばす） */
 const GENRETRY = num("genretry", 30000);
+/** 今打った局の選び方（D-127）：greedy（既定）なら一番確率の高い行動の局だけを流し、抽選の局が来たら流さずに次を頼む。any なら両方 */
+const LIVE_MODE = params.get("livemode") === "any" ? "any" : params.get("livemode") === "sample" ? "sample" : "greedy";
 const IDLE = num("idle", 600);
-/** BGM（STREAM_UI §3.9）：bgm=0 で鳴らさない。bgmvol は音量（0〜100、既定 35）、bgmmood は雰囲気が替わる小節の数（既定 180：約 10 分） */
+/** BGM（STREAM_UI §3.9）：bgm=0 で鳴らさない。bgmvol は音量（0〜100、既定 35）、bgmmood は雰囲気が替わる小節の数（既定 180：約 10 分）、bgmrebuild は楽器を組み直す小節の数（既定 180、§3.10） */
 const BGM_ON = params.get("bgm") !== "0";
 const BGM_VOL = Math.max(0, Math.min(100, num("bgmvol", 35))) / 100;
 const TIP = num("tip", 12);
@@ -60,6 +66,13 @@ const style = document.createElement("style");
 style.textContent = css;
 document.head.append(style);
 ensureTileSprite();
+// 牌の描き方（REPLAY_UI §7）：既定は FluffyStuff の CC0 の素材の一枚絵。?tiles=own で自前の SVG、?tiles=svg で前の描き方
+// 一枚絵を作り終えるまで（REPLAY_UI §7.2 の実測）は前の描き方で描き、できたら描き直す（画面の立ち上がりを止めない）
+const tilesReady = prepareTiles(params.get("tiles"))
+  .then(() => {
+    if (model) draw();
+  })
+  .catch((e: unknown) => console.warn("tiles", e));
 
 // ---- 受け取った状態（実験ごと。最後が今の実験） ----
 interface RunState {
@@ -256,6 +269,10 @@ function drawRangeButtons(): void {
 /** グラフを描き直しそこねた（隠れていた）ので、見えたときに描く */
 let chartsDirty = false;
 function drawCharts(): void {
+  timed("charts", drawChartsNow);
+}
+
+function drawChartsNow(): void {
   // 隠れているあいだ（打ち方の指標のページ）は描かない。描くと大きさ 0 の空のグラフになり、ページを戻したときに
   // 次の統計が来るまで空のまま見えていた（作業 1 の原因）。前に描いたものを残し、見えたときに描き直す
   if ($("charts").offsetWidth === 0) {
@@ -664,6 +681,8 @@ const recentSeeds: string[] = [];
 /** 牌譜を作るサーバーの直近の様子（画面の隅の表示に使う） */
 /** ok：つながっている、down：つながらない・遅い・エラー、busy：作り置きがない（503）、none：まだ頼んでいない */
 let liveState: "ok" | "down" | "busy" | "none" = "none";
+/** 流さなかった今打った局（選び方が livemode と違う）の数 */
+let liveSkipped = 0;
 let liveDupes = 0;
 /** 予備の牌譜を流した回数（まんべんなく選ぶ） */
 const playCount = new Map<string, number>();
@@ -689,9 +708,11 @@ function prefetch(): void {
       liveFailures = 0;
       liveState = "ok";
       if (!g.key || !g.log) throw new Error("bad game");
-      // 念のための確かめ：直近に流した局と同じ牌山なら流さずに次を頼む
-      if (recentSeeds.includes(g.wallSeed) || liveReady.some((x) => x.wallSeed === g.wallSeed)) {
-        liveDupes++;
+      // 念のための確かめ：直近に流した局と同じ牌山・流さない選び方（livemode）の局なら、流さずに次を頼む
+      const wrongMode = LIVE_MODE !== "any" && g.mode !== LIVE_MODE;
+      if (wrongMode || recentSeeds.includes(g.wallSeed) || liveReady.some((x) => x.wallSeed === g.wallSeed)) {
+        if (wrongMode) liveSkipped++;
+        else liveDupes++;
         livePending = false;
         window.clearTimeout(t);
         window.setTimeout(prefetch, 200);
@@ -769,6 +790,10 @@ function learnerSeat(v: { seats: { seat: number; name: string }[] }): number {
 const resultKey = () => (model?.view.result ? `${model.view.kyoku_idx}:${model.view.result.horas.length}:${model.view.result.ryukyoku ? 1 : 0}` : null);
 
 function draw(animate = false): void {
+  timed("table", () => drawNow(animate));
+}
+
+function drawNow(animate = false): void {
   if (!model) return;
   const host = $("table");
   const raw = model.view;
@@ -779,7 +804,7 @@ function draw(animate = false): void {
   const seat = Math.min(SEAT ?? learnerSeat(raw), model.meta.num_players - 1);
   const mine = model.annotations.find((a) => a.seat === seat);
   const s = raw.seats[seat];
-  const before = animate && ANIM ? captureRects(host) : null;
+  const before = animate && ANIM && !lightMode ? captureRects(host) : null;
   const rk = resultKey();
   render(host, v, {
     devMode: true, // 全情報版の牌譜：全員の手牌を表に出す
@@ -812,14 +837,41 @@ function draw(animate = false): void {
 /** 「今打った局／保存した牌譜」の表示は、盤の左側の空き（左の席の手牌の帯より左）の上に置く（牌に重ねない） */
 function placeLiveBadge(): void {
   const box = $("liveBadge");
+  if (box.hidden) return;
   const left = $("left").getBoundingClientRect();
   const board = document.querySelector("#table .board")?.getBoundingClientRect();
+  const self = document.querySelector("#table .self")?.getBoundingClientRect();
   if (!board) return;
-  const w = board.left - left.left - 16;
-  box.style.left = "8px";
-  box.style.top = `${Math.round(board.top - left.top)}px`;
-  box.style.maxWidth = `${Math.max(0, Math.round(w))}px`;
-  box.style.display = w < 60 ? "none" : "";
+  // 重ねてはいけないもの：卓の牌すべて・中央の表示・結果の窓・判断カード・隅の表示・再生の操作
+  const blocks = [...document.querySelectorAll<HTMLElement>("#table .tile, #table .center, #table .result, #seatband > *, #modeBadge, .ctl")]
+    .map((e) => e.getBoundingClientRect())
+    .filter((r) => r.width > 0 && r.height > 0);
+  const hit = (x: number, y: number, w: number, h: number) => blocks.some((r) => x < r.right + 4 && x + w > r.left - 4 && y < r.bottom + 4 && y + h > r.top - 4);
+  const gap = 8;
+  const leftW = board.left - left.left - 2 * gap;
+  const area = controlsArea();
+  // 置き場所の候補（画面の座標）：盤の左の空きの上・下、盤の右の空きの下
+  const cands: { name: string; x: number; y: (h: number) => number; w: number }[] = [
+    { name: "left-top", x: left.left + gap, y: () => board.top, w: leftW },
+    { name: "left-bottom", x: left.left + gap, y: (h) => (self ? self.top : board.bottom) - gap - h, w: leftW },
+  ];
+  if (area) cands.push({ name: "right-bottom", x: left.left + area.left, y: (h) => left.top + area.top + area.height - h, w: area.width });
+  box.style.display = "";
+  for (const c of cands) {
+    if (c.w < 60) continue;
+    box.style.maxWidth = `${Math.round(c.w)}px`;
+    const w = box.offsetWidth;
+    const h = box.offsetHeight;
+    const y = c.y(h);
+    if (y < left.top || y + h > left.bottom || hit(c.x, y, w, h)) continue;
+    box.style.left = `${Math.round(c.x - left.left)}px`;
+    box.style.top = `${Math.round(y - left.top)}px`;
+    box.dataset.place = c.name;
+    return;
+  }
+  // どこにも置けなければ出さない（牌に重ねるよりよい）
+  box.style.display = "none";
+  box.dataset.place = "none";
 }
 
 async function load(entry: SampleEntry): Promise<void> {
@@ -879,6 +931,7 @@ function schedule(delay: number): void {
 let paused = false;
 async function tick(): Promise<void> {
   timer = null;
+  await tilesReady;
   if (paused) return;
   try {
     if (!model) {
@@ -1248,7 +1301,8 @@ function connect(): void {
   };
   ws.onmessage = (ev) => {
     try {
-      handle(JSON.parse(String(ev.data)) as ServerMessage);
+      const msg = timed("message-parse", () => JSON.parse(String(ev.data)) as ServerMessage);
+      timed(`message-${msg.type}`, () => handle(msg));
     } catch (e) {
       $("error").textContent = `受け取った内容を読めませんでした：${String(e)}`;
     }
@@ -1300,11 +1354,14 @@ declare global {
       positionText(): string | null;
       /** 最後に写した文 */
       copied(): string | null;
+      /** 今打った局：同じ牌山で流さなかった数・選び方（livemode）が違って流さなかった数 */
+      liveCounts(): { dupes: number; skipped: number };
     };
   }
 }
 window.__stream = {
   current: () => current?.id ?? null,
+  liveCounts: () => ({ dupes: liveDupes, skipped: liveSkipped }),
   event: () => (model ? model.view.event_idx : null),
   messages: () => messages,
   samples: () => state.samples.map((s) => s.id),
@@ -1375,7 +1432,7 @@ if (BGM_ON) {
   const label = box.querySelector<HTMLElement>("span")!;
   vol.value = String(Math.round(BGM_VOL * 100));
   box.hidden = false;
-  bgm = new Bgm(BGM_VOL, params.has("bgmseed") ? num("bgmseed", 1) : undefined, num("bgmmood", 180));
+  bgm = new Bgm(BGM_VOL, params.has("bgmseed") ? num("bgmseed", 1) : undefined, num("bgmmood", 180), Math.max(4, num("bgmrebuild", 180)));
   const show = (st: BgmState) => {
     box.dataset.state = st.state;
     label.textContent = st.state === "blocked" ? "♪ クリックで音楽を流す" : st.state === "loading" ? "♪ 準備中" : `♪ ${bgm!.styleLabel}`;
@@ -1402,3 +1459,34 @@ if (BGM_ON) {
   });
   (window as unknown as { __bgm: Bgm }).__bgm = bgm;
 }
+
+// ---- 重さを測る（STREAM_UI §3.10）：?perf=1 で隅に出す、?perflog=1 でサーバーへ送る（perflabel で名前を付ける） ----
+const perf = new PerfMonitor(num("perfsec", 10) * 1000);
+if (params.get("perf") === "1") perfOverlay(perf);
+if (params.get("perflog") === "1") perfLog(perf, params.get("perflabel") ?? "");
+(window as unknown as { __perf: PerfMonitor }).__perf = perf;
+// 重いとき：10 秒のまとめが 2 回続けて悪い（p95 が 25ms 超、または 50ms 超のコマが 3 つ以上）なら軽くする。
+// 3 回続けて良い（p95 が 18ms 以下で 50ms 超のコマがない）なら戻す。画面が隠れていた区間は数えない
+let badRun = 0;
+let goodRun = 0;
+const setLight = (on: boolean) => {
+  lightMode = on;
+  perf.degraded = on;
+  bgm?.setLight(on);
+  document.body.dataset.light = on ? "1" : "";
+};
+if (AUTOLIGHT) {
+  const prevSummary = perf.onSummary;
+  perf.onSummary = (s) => {
+    if (!s.hidden && s.frames > 0) {
+      const bad = s.p95 > 25 || s.over50 >= 3;
+      const good = s.p95 <= 18 && s.over50 === 0;
+      badRun = bad ? badRun + 1 : 0;
+      goodRun = good ? goodRun + 1 : 0;
+      if (!lightMode && badRun >= 2) setLight(true);
+      else if (lightMode && goodRun >= 3) setLight(false);
+    }
+    prevSummary(s);
+  };
+}
+(window as unknown as { __light: (on: boolean) => void }).__light = setLight;

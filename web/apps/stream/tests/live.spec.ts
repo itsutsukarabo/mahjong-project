@@ -18,7 +18,7 @@ const LOG = readFileSync(join(fixtures, "rl-u157.mjlog.jsonl"), "utf8");
 const ANNOT = readFileSync(join(fixtures, "rl-u157.annot.jsonl"), "utf8");
 
 /** 試験用の「牌譜を作るサーバー」の振る舞い */
-type GenMode = "ok" | "slow" | "down" | "error" | "busy" | "dup";
+type GenMode = "ok" | "slow" | "down" | "error" | "busy" | "dup" | "mixed";
 let genMode: GenMode = "ok";
 let genSeed = 1000;
 let genCalls = 0;
@@ -62,14 +62,17 @@ test.beforeAll(async ({}, info) => {
       if (req.url === "/api/status")
         return res.end(JSON.stringify({ model: "s1a6@u230", model_update: 230, stage: "1a", stage_label: "①-a", ready: 2, generated: genSeed - 1000, last_generated_at: "2026-12-05T00:53:21+00:00", last_error: null }));
       const seed = genMode === "dup" ? 7 : genSeed++;
-      const rows = (t: string) => t.trim().split("\n").map((l) => JSON.parse(l) as unknown);
+      const rows = (t: string) => t.trim().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>);
+      // 注釈の任意の欄 predict（LOG_FORMAT §6、D-100）：モデルの席の注釈に入れる。画面はまだ使わないが、入っていても崩れないこと
+      const annot = rows(ANNOT).map((a) => (a.policy ? { ...a, predict: { winner: [0.31, 0.12, 0.07, 0.5], deal_in: 0.04 } } : a));
       res.writeHead(200, { "content-type": "application/json" });
       res.end(
         JSON.stringify({
           game_id: `mjpy-9090-${seed}`,
           counter: seed,
           wall_seed: `0x${seed.toString(16).padStart(16, "0")}`,
-          selection: "greedy",
+          // mixed：最大確率と抽選を交互に返す（学習の側の --modes greedy,sample のまま）
+          selection: genMode === "mixed" && seed % 2 === 1 ? "sample" : "greedy",
           model: "s1a6@u230",
           players: ["s1a6@u230", "s1a6@u230", "s1a6@u230"],
           stage: "1a",
@@ -77,7 +80,7 @@ test.beforeAll(async ({}, info) => {
           created_at: "2026-12-05T00:53:21+00:00",
           served_at: "2026-12-05T00:55:02+00:00",
           mjlog: rows(LOG),
-          annot: rows(ANNOT),
+          annot,
         }),
       );
     };
@@ -214,6 +217,31 @@ test("never plays two games with the same wall in a row even if the generator re
   // 牌山の種 7 の局は、続けて流れない（同じ種の局を受け取ったら流さずに次を頼み、その間は予備の牌譜）
   for (let i = 1; i < seen.length; i++) expect(seen[i]!.live && seen[i - 1]!.live).toBe(false);
   await expectFlowing(page);
+  genMode = "ok";
+});
+
+test("plays only greedy live games by default (D-127), and both with livemode=any; the predict field does not break anything", async ({ page }) => {
+  genMode = "mixed";
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  page.on("console", (m) => {
+    if (m.type() === "error") errors.push(m.text());
+  });
+  await page.goto(`${base}/?anim=0&speed=40&hold=100&genretry=1000`);
+  await expect.poll(() => cur(page), { timeout: 15_000 }).toMatch(/^live-/);
+  for (let i = 0; i < 3; i++) await nextGame(page);
+  // 抽選の局は流さずに次を頼んでいる。隅の表示は最大確率だけ
+  expect((await page.evaluate(() => window.__stream.liveCounts())).skipped).toBeGreaterThan(0);
+  await expect(page.locator("#liveBadge")).toContainText("最大確率");
+  // 注釈に predict があっても、判断カードと手牌の下の帯は今までどおり
+  await expect(page.locator("#seatband .dcard").first()).toBeVisible();
+  await expectFlowing(page);
+
+  await page.goto(`${base}/?anim=0&speed=40&hold=100&genretry=1000&livemode=any`);
+  await expect.poll(() => cur(page), { timeout: 15_000 }).toMatch(/^live-/);
+  for (let i = 0; i < 3; i++) await nextGame(page);
+  expect((await page.evaluate(() => window.__stream.liveCounts())).skipped).toBe(0);
+  expect(errors).toEqual([]);
   genMode = "ok";
 });
 

@@ -7,7 +7,7 @@
 // --run は段の順に何度でも書ける（段を切り替えると新しい実験になるので、つなげて見せる）。最後が今の実験で、牌譜はそこから流す。
 //
 // 学習のフォルダの場所に既定値はない（指定がなければ止まる）。ファイルには書き込まない。
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { dirname, extname, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -29,6 +29,8 @@ interface Options {
   gen: string | null;
   /** そのサーバーに次の1局を頼むときに待つ時間（ms） */
   genTimeout: number;
+  /** 画面の重さのまとめ（?perflog=1 の画面が送る）を1行ずつ書くファイル（STREAM_UI §3.10）。なければ受け取って捨てる */
+  perfLog: string | null;
 }
 
 function usage(msg: string): never {
@@ -89,7 +91,8 @@ function parseArgs(argv: string[]): Options {
   }
   const genTimeout = Number(pick("gen-timeout") ?? 10000);
   if (!(genTimeout >= 100)) usage(`bad --gen-timeout (ms): ${genTimeout}`);
-  return { gen, genTimeout, runs, port, mode, poll, dist: resolve(pick("dist") ?? join(here, "..", "dist")), replay: resolve(pick("replay") ?? join(here, "..", "..", "replay", "dist")) };
+  const perfLog = pick("perf-log") ?? null;
+  return { perfLog: perfLog ? resolve(perfLog) : null, gen, genTimeout, runs, port, mode, poll, dist: resolve(pick("dist") ?? join(here, "..", "dist")), replay: resolve(pick("replay") ?? join(here, "..", "..", "replay", "dist")) };
 }
 
 const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
@@ -143,6 +146,23 @@ function main(): void {
       return;
     }
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    // 画面の重さのまとめ（?perflog=1）。どのブラウザか（OBS・Chrome）は User-Agent で分ける。1 件は 4 KB まで
+    if (url.pathname === "/api/perf" && req.method === "POST") {
+      let body = "";
+      req.on("data", (d: Buffer) => {
+        if (body.length < 4096) body += String(d);
+      });
+      req.on("end", () => {
+        try {
+          const v = JSON.parse(body) as Record<string, unknown>;
+          if (opt.perfLog) appendFileSync(opt.perfLog, `${JSON.stringify({ ...v, ua: String(req.headers["user-agent"] ?? "").slice(0, 200) })}\n`);
+          res.writeHead(204).end();
+        } catch {
+          res.writeHead(400).end();
+        }
+      });
+      return;
+    }
     // 牌譜を作るサーバーへの取り次ぎ（時間を区切る。つながらない・遅い・エラーは 502／504、作り置きがないときは 503 で返し、画面は予備の牌譜を流す）
     const genApi = /^\/api\/gen\/(next|status)$/.exec(url.pathname);
     if (genApi) {
