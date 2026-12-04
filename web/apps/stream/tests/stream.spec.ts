@@ -416,3 +416,30 @@ for (const [name, query, at] of SHOTS) {
     await expect(page).toHaveScreenshot(`${name}.png`);
   });
 }
+
+test("BGM: off with bgm=0 (the synth library is not even loaded); otherwise starts on the first click and keeps composing", async ({ page }) => {
+  const requested: string[] = [];
+  page.on("request", (r) => requested.push(r.url()));
+  const errors = await open(page, "&bgm=0");
+  await expect(page.locator("#table .board")).toBeVisible();
+  await page.waitForTimeout(500);
+  expect(await page.evaluate(() => "__bgm" in window)).toBe(false);
+  await expect(page.locator("#bgmBox")).toBeHidden();
+  const withoutBgm = new Set(requested);
+
+  await open(page, "&bgmvol=20&bgmseed=3");
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __bgm?: { info: { state: string } } }).__bgm?.info.state)).toMatch(/blocked|playing/);
+  // Tone.js は BGM を使うときだけ別のファイルで読む
+  expect(requested.filter((u) => u.endsWith(".js") && !withoutBgm.has(u)).length).toBeGreaterThan(0);
+  // 普通のブラウザは操作の後で鳴らし始める
+  await page.mouse.click(5, 5);
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __bgm: { info: { state: string } } }).__bgm.info.state)).toBe("playing");
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __bgm: { info: { bar: number } } }).__bgm.info.bar), { timeout: 15_000 }).toBeGreaterThan(1);
+  // 音量の部品はマウスを動かしたときだけ見える
+  await page.mouse.move(300, 300);
+  await expect(page.locator("#bgmBox")).toHaveClass(/on/);
+  await expect(page.locator("#bgmBox input")).toHaveValue("20");
+  await page.locator("#bgmBox input").fill("50");
+  expect(await page.evaluate(() => (window as unknown as { __bgm: { info: { volume: number } } }).__bgm.info.volume)).toBe(0.5);
+  expect(errors).toEqual([]);
+});

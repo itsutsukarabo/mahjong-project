@@ -87,7 +87,15 @@
       .ctl-t { color: #c3c2b7; white-space: nowrap; }
       /* 手で操作しているときの小さな表示（配信にも映る） */
       #modeBadge { position: absolute; right: 0.8rem; top: calc(23vh + 0.4rem); z-index: 6; padding: 0.12rem 0.55rem; border-radius: 0.35rem; background: rgba(230, 194, 41, 0.92); color: #1a1a19; font-size: 0.66rem; font-weight: 800; }
-      #modeBadge[hidden], #toast[hidden] { display: none; }
+      #modeBadge[hidden], #toast[hidden], #liveBadge[hidden] { display: none; }
+      /* 今流している局：最新のモデルで今打った局か、保存した牌譜か（卓の左下の隅に小さく） */
+      #liveBadge { position: absolute; z-index: 6; box-sizing: border-box; padding: 0.1rem 0.45rem; border-radius: 0.35rem; background: rgba(28, 35, 44, 0.9); border: 1px solid #45526a; color: #c3c2b7; font-size: 0.56rem; line-height: 1.35; }
+      #liveBadge[data-kind="live"] { color: #f0efec; border-color: #3ec27a; }
+      /* BGM の音量（マウスを動かしたときだけ出す。操作待ちのときも同じ） */
+      #bgmBox { position: absolute; left: 0.5rem; bottom: 0.5rem; z-index: 9; display: flex; align-items: center; gap: 0.4rem; padding: 0.2rem 0.5rem; border-radius: 0.35rem; background: rgba(15, 20, 25, 0.94); border: 1px solid #45453f; font-size: 0.6rem; color: #c3c2b7; opacity: 0; pointer-events: none; transition: opacity 0.2s; }
+      #bgmBox.on { opacity: 1; pointer-events: auto; }
+      #bgmBox[hidden] { display: none; }
+      #bgmBox input { width: 6rem; }
       #toast { position: absolute; left: 50%; top: calc(23vh + 3rem); transform: translateX(-50%); z-index: 9; max-width: 80%; white-space: pre-wrap; user-select: text; padding: 0.4rem 0.7rem; border-radius: 0.4rem; background: rgba(28, 35, 44, 0.97); border: 1px solid #3987e5; font-size: 0.62rem; }
       #empty { position: absolute; inset: 0; display: grid; place-items: center; font-size: 1.2rem; color: #c3c2b7; }
 
@@ -174,6 +182,8 @@
         <div id="table"><div id="empty">牌譜を待っています</div></div>
         <div id="notice" role="alert" hidden></div>
         <div id="modeBadge" hidden></div>
+        <div id="liveBadge" hidden></div>
+        <div id="bgmBox" hidden><span>♪</span><input type="range" min="0" max="100" step="1" aria-label="音楽の音量" /></div>
         <div id="toast" hidden></div>
       </div>
       <aside id="panel">

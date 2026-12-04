@@ -66,6 +66,10 @@ export interface SampleEntry {
    * あればそれ、なければ同じ名前（牌山の種）が2つ以上の更新にあるかで決める（STREAM_UI §3.8）
    */
   wall?: "same" | "new";
+  /** 牌譜を作るサーバーが今打った局（live）。model はその局を打ったモデル */
+  live?: boolean;
+  model?: string | null;
+  wallSeed?: string;
 }
 
 /** events.jsonl の1行（学習の開始・再開・停止・記念のモデルの保存）。種類・更新の番号・時刻だけ（チェックポイントのパスは送らない） */
@@ -105,9 +109,41 @@ export interface LineageSnapshot {
   by_mode: Record<string, Record<string, number>>;
 }
 
+/** 配信用の牌譜を作るサーバーが今打った1局（/api/gen/next。STREAM_UI §2.3） */
+export interface GenGame {
+  id: string | null;
+  log: string;
+  annot: string;
+  model: string | null;
+  mode: Mode;
+  /** 牌山の種（同じ牌山の局を続けて流さないための確かめ） */
+  wallSeed: string;
+  /** 作った時刻（秒） */
+  created: number | null;
+  stage: string | null;
+  /** 段の名前（「①-b」） */
+  stageLabel: string | null;
+  /** 配信のサーバーが覚えておく名前（/api/log?id= で牌譜をもう一度読める。直近 30 局） */
+  key?: string;
+}
+
+/** 配信用の牌譜を作るサーバーの様子（/api/gen/status） */
+/** 牌譜を作るサーバーの状態（STREAM_GEN.md §4 の /api/status から、画面で使う欄だけ） */
+export interface GenStatus {
+  model: string | null;
+  stageLabel: string | null;
+  /** 作り置きの局の数 */
+  ready: number | null;
+  generated: number | null;
+  /** 最後に局を作った時刻（秒） */
+  lastGenerated: number | null;
+  /** 直近のエラーの文（パスは向こうで伏せてある） */
+  lastError: string | null;
+}
+
 export type ServerMessage =
   /** runs：指定した実験の名前（config.json の name）を指定の順に。最後が今の実験（牌譜はそこから） */
-  | { type: "hello"; runs: (string | null)[]; defaultMode: Mode }
+  | { type: "hello"; runs: (string | null)[]; defaultMode: Mode; gen: boolean }
   // run：その実験の番号（runs の中の位置）
   | { type: "stats"; run: number; reset: boolean; rows: StatsRow[] }
   | { type: "eval"; run: number; reset: boolean; rows: EvalRow[] }

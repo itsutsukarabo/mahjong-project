@@ -13,6 +13,7 @@ import { dirname, extname, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer, type WebSocket } from "ws";
 import type { Mode } from "../shared/protocol.ts";
+import { NotReady, fetchJson, slimGame, slimStatus } from "./gen.ts";
 import { checkWasm } from "./wasm-check.ts";
 import { RunWatcher } from "./watch.ts";
 
@@ -24,6 +25,10 @@ interface Options {
   dist: string;
   /** 牌譜再生画面（apps/replay）の dist。/replay/ で配る（今の局面を牌譜再生画面で開くリンクのため。同じオリジンなので牌譜を読める） */
   replay: string;
+  /** 配信用の牌譜を作るサーバー（http://127.0.0.1:<port>。なければ samples の牌譜だけを流す） */
+  gen: string | null;
+  /** そのサーバーに次の1局を頼むときに待つ時間（ms） */
+  genTimeout: number;
 }
 
 function usage(msg: string): never {
@@ -69,7 +74,22 @@ function parseArgs(argv: string[]): Options {
   if (!Number.isInteger(port) || port <= 0 || port > 65535) usage(`bad port: ${port}`);
   if (!(poll >= 100)) usage(`bad poll interval (ms, >= 100): ${poll}`);
   const here = dirname(fileURLToPath(import.meta.url));
-  return { runs, port, mode, poll, dist: resolve(pick("dist") ?? join(here, "..", "dist")), replay: resolve(pick("replay") ?? join(here, "..", "..", "replay", "dist")) };
+  // 牌譜を作るサーバー：この PC の中（127.0.0.1・localhost）だけ
+  const genRaw = pick("gen") ?? null;
+  let gen: string | null = null;
+  if (genRaw) {
+    let u: URL;
+    try {
+      u = new URL(genRaw);
+    } catch {
+      usage(`bad --gen url: ${genRaw}`);
+    }
+    if (u.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(u.hostname)) usage("--gen must be http://127.0.0.1:<port> (this PC only)");
+    gen = u.origin;
+  }
+  const genTimeout = Number(pick("gen-timeout") ?? 10000);
+  if (!(genTimeout >= 100)) usage(`bad --gen-timeout (ms): ${genTimeout}`);
+  return { gen, genTimeout, runs, port, mode, poll, dist: resolve(pick("dist") ?? join(here, "..", "dist")), replay: resolve(pick("replay") ?? join(here, "..", "..", "replay", "dist")) };
 }
 
 const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
@@ -105,7 +125,10 @@ function main(): void {
   // 実験ごとに見張る。牌譜は今の実験（最後）からだけ
   const watchers = opt.runs.map((r, i) => new RunWatcher(r, i, i === opt.runs.length - 1));
   const watcher = watchers[watchers.length - 1]!;
-  const hello = () => ({ type: "hello", runs: watchers.map((w) => w.name), defaultMode: opt.mode });
+  // 牌譜を作るサーバーから受け取った局を、直近 30 局だけ覚える（牌譜再生画面のリンク・局面の写しで、もう一度読めるように）
+  const live = new Map<string, { log: string; annot: string }>();
+  let liveCount = 0;
+  const hello = () => ({ type: "hello", runs: watchers.map((w) => w.name), defaultMode: opt.mode, gen: opt.gen !== null });
   const clients = new Set<WebSocket>();
   const send = (ws: WebSocket, msg: unknown) => ws.send(JSON.stringify(msg));
 
@@ -120,9 +143,38 @@ function main(): void {
       return;
     }
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    // 牌譜を作るサーバーへの取り次ぎ（時間を区切る。つながらない・遅い・エラーは 502／504、作り置きがないときは 503 で返し、画面は予備の牌譜を流す）
+    const genApi = /^\/api\/gen\/(next|status)$/.exec(url.pathname);
+    if (genApi) {
+      const json = (code: number, body: unknown) => {
+        res.writeHead(code, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+        res.end(JSON.stringify(body));
+      };
+      if (!opt.gen) return json(404, { error: "no generator (--gen)" });
+      const which = genApi[1]!;
+      fetchJson(`${opt.gen}/api/${which}`, which === "next" ? opt.genTimeout : Math.min(3000, opt.genTimeout))
+        .then((v) => {
+          if (which === "status") return json(200, slimStatus(v));
+          const g = slimGame(v);
+          if (!g) return json(502, { error: "bad response from the generator" });
+          const key = `live-${++liveCount}`;
+          live.set(key, { log: g.log, annot: g.annot });
+          for (const k of live.keys()) if (live.size > 30) live.delete(k);
+          return json(200, { ...g, key });
+        })
+        .catch((e: unknown) => {
+          // 作り置きがない：503 と、いつ頼み直せばよいか（retry_after 秒）をそのまま返す
+          if (e instanceof NotReady) return json(503, { error: "not_ready", retryAfter: e.retryAfter });
+          const timeout = (e as Error)?.name === "AbortError";
+          return json(timeout ? 504 : 502, { error: timeout ? "timeout" : "unavailable" });
+        });
+      return;
+    }
     const api = /^\/api\/(log|annot)$/.exec(url.pathname);
     if (api) {
-      const text = watcher.readSample(url.searchParams.get("id") ?? "", api[1] as "log" | "annot");
+      const id = url.searchParams.get("id") ?? "";
+      const l = live.get(id);
+      const text = l ? (api[1] === "log" ? l.log : l.annot) : watcher.readSample(id, api[1] as "log" | "annot");
       if (text === null) res.writeHead(404).end();
       else {
         res.writeHead(200, { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" });
@@ -174,7 +226,7 @@ function main(): void {
   tick();
   setInterval(tick, opt.poll);
   server.listen(opt.port, "127.0.0.1", () => {
-    console.log(`stream: http://127.0.0.1:${opt.port}/  (runs ${opt.runs.length}, mode ${opt.mode}, poll ${opt.poll} ms)`);
+    console.log(`stream: http://127.0.0.1:${opt.port}/  (runs ${opt.runs.length}, mode ${opt.mode}, poll ${opt.poll} ms${opt.gen ? `, gen ${opt.gen}` : ""})`);
   });
 }
 

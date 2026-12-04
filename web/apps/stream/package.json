@@ -17,6 +17,7 @@
     "@mj/log-types": "workspace:*",
     "@mj/render-2d": "workspace:*",
     "@mj/table-model": "workspace:*",
+    "tone": "15.1.22",
     "ws": "8.18.3"
   },
   "devDependencies": {

@@ -10,9 +10,11 @@ import { Engine } from "@mj/engine";
 import { captureRects, computeMetrics, css, ensureTileSprite, playCues, render } from "@mj/render-2d";
 import { ReplayModel, type SelectionMode, cuesBetween, detectSelectionMode, layoutAnnotation } from "@mj/table-model";
 import {
-  type BehaviorRow, type LineageSnapshot, type CurriculumState, type EvalRow, type Mode, type PlayRates, type RatingSnapshot, type SampleEntry, type ServerMessage, type StatsRow,
+  type BehaviorRow, type GenGame, type LineageSnapshot, type CurriculumState, type EvalRow, type Mode, type PlayRates, type RatingSnapshot, type SampleEntry, type ServerMessage, type StatsRow,
   type TrainingEvent, stageLabel,
 } from "../shared/protocol";
+import type { TableView } from "@mj/log-types";
+import { type BgmState, Bgm } from "./bgm";
 import { renderBehavior } from "./behavior";
 import { displayName, renderSeatBand } from "./cards";
 import { type Area, type ControlState, type Controls, createControls, kyokuName } from "./controls";
@@ -37,7 +39,12 @@ const SEAT: number | null = params.has("seat") ? num("seat", 0) : null;
 const PAGE = params.get("page") === "charts" || params.get("page") === "behavior" ? params.get("page")! : "rotate";
 const PAGESEC = num("pagesec", 20);
 const CONTROLS = params.get("controls") !== "0";
+/** 牌譜を作るサーバーにつながらないとき、やり直すまでの間の上限（ms。1, 2, 4… 秒と延ばす） */
+const GENRETRY = num("genretry", 30000);
 const IDLE = num("idle", 600);
+/** BGM（STREAM_UI §3.9）：bgm=0 で鳴らさない。bgmvol は音量（0〜100、既定 35）、bgmmood は雰囲気が替わる小節の数（既定 180：約 10 分） */
+const BGM_ON = params.get("bgm") !== "0";
+const BGM_VOL = Math.max(0, Math.min(100, num("bgmvol", 35))) / 100;
 const TIP = num("tip", 12);
 const urlMode = params.get("mode");
 /** グラフの「直近」の期間（時間） */
@@ -67,6 +74,8 @@ interface RunState {
 }
 const newRun = (name: string | null = null): RunState => ({ name, stats: new Map(), evals: new Map(), rating: null, curriculum: null, events: [], behavior: new Map(), lineage: null });
 const state = {
+  /** 配信用の牌譜を作るサーバーがあるか（配信のサーバーの --gen） */
+  gen: false,
   runs: [newRun()] as RunState[],
   defaultMode: "greedy" as Mode,
   samples: [] as SampleEntry[],
@@ -244,7 +253,17 @@ function drawRangeButtons(): void {
   document.body.dataset.range = cur;
 }
 
+/** グラフを描き直しそこねた（隠れていた）ので、見えたときに描く */
+let chartsDirty = false;
 function drawCharts(): void {
+  // 隠れているあいだ（打ち方の指標のページ）は描かない。描くと大きさ 0 の空のグラフになり、ページを戻したときに
+  // 次の統計が来るまで空のまま見えていた（作業 1 の原因）。前に描いたものを残し、見えたときに描き直す
+  if ($("charts").offsetWidth === 0) {
+    chartsDirty = true;
+    drawRangeButtons();
+    return;
+  }
+  chartsDirty = false;
   const T = timeline();
   const m = mode();
   const vsRule = (e: EvalRow) => e.by_mode[m]?.rulebot ?? e.by_mode[e.mode]?.rulebot;
@@ -550,6 +569,7 @@ function showPage(p: "charts" | "behavior"): void {
   document.body.dataset.page = p;
   for (const t of document.querySelectorAll<HTMLElement>("#pagetabs [data-page]")) t.setAttribute("aria-selected", String(t.dataset.page === p));
   if (p === "behavior") drawBehavior();
+  else if (chartsDirty || [...document.querySelectorAll("#charts .plot svg")].some((s) => !(Number(s.getAttribute("width")) > 0))) drawCharts();
 }
 window.setInterval(() => {
   if (PAGE !== "rotate") return;
@@ -631,19 +651,112 @@ function drawNotice(): void {
   document.body.dataset.notice = show ? "1" : "";
 }
 
-function pickNext(): SampleEntry | null {
+// ---- 次に流す局（STREAM_UI §2.3）：牌譜を作るサーバーが今打った局を先に頼んでおき、なければ予備の牌譜 ----
+/** 頼んで受け取った、まだ流していない局（先頭から流す） */
+const liveReady: SampleEntry[] = [];
+/** 受け取った局の牌譜と注釈（読み込みのときに使う。配信のサーバーにも直近 30 局ある） */
+const liveTexts = new Map<string, { log: string; annot: string }>();
+let livePending = false;
+let liveFailures = 0;
+let liveRetryAt = 0;
+/** 直近に流した・受け取った局の牌山の種（同じ牌山の局を続けて流さない。D-126） */
+const recentSeeds: string[] = [];
+/** 牌譜を作るサーバーの直近の様子（画面の隅の表示に使う） */
+/** ok：つながっている、down：つながらない・遅い・エラー、busy：作り置きがない（503）、none：まだ頼んでいない */
+let liveState: "ok" | "down" | "busy" | "none" = "none";
+let liveDupes = 0;
+/** 予備の牌譜を流した回数（まんべんなく選ぶ） */
+const playCount = new Map<string, number>();
+
+/** 次の1局を頼んでおく（今の局を流しているあいだに）。つながらない・遅い・エラーは、間をあけてやり直す */
+function prefetch(): void {
+  if (!state.gen || livePending || liveReady.length > 0 || Date.now() < liveRetryAt) return;
+  livePending = true;
+  const ac = new AbortController();
+  const t = window.setTimeout(() => ac.abort(), 15000);
+  void (async () => {
+    try {
+      const res = await fetch("api/gen/next", { signal: ac.signal, cache: "no-store" });
+      if (res.status === 503) {
+        // 作り置きがない：向こうの言う秒数（上限 genretry）だけ待って頼み直す。その間は予備の牌譜
+        const b = (await res.json().catch(() => ({}))) as { retryAfter?: number };
+        liveState = "busy";
+        liveRetryAt = Date.now() + Math.min(GENRETRY, Math.max(1, b.retryAfter ?? 5) * 1000);
+        return;
+      }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const g = (await res.json()) as GenGame;
+      liveFailures = 0;
+      liveState = "ok";
+      if (!g.key || !g.log) throw new Error("bad game");
+      // 念のための確かめ：直近に流した局と同じ牌山なら流さずに次を頼む
+      if (recentSeeds.includes(g.wallSeed) || liveReady.some((x) => x.wallSeed === g.wallSeed)) {
+        liveDupes++;
+        livePending = false;
+        window.clearTimeout(t);
+        window.setTimeout(prefetch, 200);
+        return;
+      }
+      liveTexts.set(g.key, { log: g.log, annot: g.annot });
+      for (const k of liveTexts.keys()) if (liveTexts.size > 10) liveTexts.delete(k);
+      liveReady.push({ id: g.key, update: -1, mode: g.mode, game: g.id ?? g.key, time: g.created ?? Date.now() / 1000, wall: "new", live: true, model: g.model, wallSeed: g.wallSeed });
+    } catch {
+      liveFailures++;
+      liveState = "down";
+      liveRetryAt = Date.now() + Math.min(GENRETRY, 1000 * 2 ** Math.min(liveFailures, 5));
+    } finally {
+      window.clearTimeout(t);
+      livePending = false;
+      drawLiveBadge();
+    }
+  })();
+}
+window.setInterval(prefetch, 2000);
+
+/**
+ * 予備の牌譜：新しい牌山の局（.fresh.・同じ名前がほかの更新にない局）だけ。固定の牌山の局（.fixed.）は流さない。
+ * 流した回数の少ないものから（同じなら新しい更新から）、今の局とは違うものを選ぶ
+ */
+function pickFallback(): SampleEntry | null {
   const m = mode();
-  const ok = state.samples.filter((s) => !bad.has(s.id));
-  let list = ok.filter((s) => s.mode === m);
+  const ok = state.samples.filter((x) => !bad.has(x.id) && x.wall !== "same");
+  let list = ok.filter((x) => x.mode === m);
   if (list.length === 0) list = ok;
   if (list.length === 0) return null;
-  // 新しい順（更新の番号の大きい順）。まだ流していないものの中で一番新しいもの
-  const fresh = list.find((s) => !played.has(s.id));
-  if (fresh) return fresh;
-  // 全部流した：一番新しい更新の牌譜を、今のもの以外から順に
-  played.clear();
-  const newest = list.filter((s) => s.update === list[0]!.update);
-  return newest.find((s) => s.id !== current?.id) ?? newest[0]!;
+  const count = (x: SampleEntry) => playCount.get(x.id) ?? 0;
+  const sorted = [...list].sort((a, b) => count(a) - count(b) || b.update - a.update || a.game.localeCompare(b.game));
+  return sorted.find((x) => x.id !== current?.id) ?? sorted[0]!;
+}
+
+/** 次に流す局：牌譜を作るサーバーの局があればそれ、なければ予備の牌譜（待たない。画面を止めない） */
+function pickNext(): SampleEntry | null {
+  prefetch();
+  while (liveReady.length > 0) {
+    const g = liveReady.shift()!;
+    if (!g.wallSeed || !recentSeeds.includes(g.wallSeed)) return g;
+  }
+  return pickFallback();
+}
+
+/** 画面の隅：今流している局が「最新のモデルで今打った局」か、予備の牌譜か */
+function drawLiveBadge(): void {
+  const box = $("liveBadge");
+  const c = current;
+  if (!c) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  const modeJa = MODE_SHORT[c.mode] ?? c.mode;
+  if (c.live) {
+    box.dataset.kind = "live";
+    box.textContent = `● 最新のモデルで今打った局・${c.model ? displayName(c.model, cur().name).long : "AI"}（${modeJa}）`;
+  } else {
+    box.dataset.kind = "saved";
+    const why = !state.gen ? "" : liveState === "down" ? "・牌譜を作るサーバーにつながらないため" : liveState === "busy" ? "・牌譜を作るサーバーの作り置きを待っているため" : "";
+    box.textContent = `保存した牌譜（更新 ${c.update.toLocaleString("ja-JP")}・${c.wall === "same" ? "同じ牌山" : "新しい牌山"}・${modeJa}${why}）`;
+  }
+  document.body.dataset.live = c.live ? "1" : "";
 }
 
 /** 学習している席：players の name が「<今の実験>@u…」の席（学習のセッションが書く。RL_TRAINING §12.2）。なければ席 0 */
@@ -683,23 +796,49 @@ function draw(animate = false): void {
   if (before) playCues(host, before, cuesBetween(model.previous, raw), { duration: Math.min(240, Math.round(speed * 0.6)) });
   renderSeatBand($("seatband"), raw, model.allAnnotations, seat, cur().name);
   const c = current;
-  $("now").innerHTML = c ? `再生中：<b>更新 ${c.update.toLocaleString("ja-JP")}</b> の自己対戦（${MODE_JA[c.mode] ?? c.mode}）　${model.meta.game_id}` : "";
+  $("now").innerHTML = !c
+    ? ""
+    : c.live
+      ? `再生中：<b>最新のモデルで今打った局</b>（${MODE_JA[c.mode] ?? c.mode}）　${model.meta.game_id}`
+      : `再生中：<b>更新 ${c.update.toLocaleString("ja-JP")}</b> の自己対戦（${MODE_JA[c.mode] ?? c.mode}）　${model.meta.game_id}`;
   document.body.dataset.sample = c?.id ?? "";
   document.body.dataset.event = String(raw.event_idx);
   document.body.dataset.kyoku = String(model.kyokuPos);
   drawMode();
   controls?.place(controlsArea());
+  placeLiveBadge();
+}
+
+/** 「今打った局／保存した牌譜」の表示は、盤の左側の空き（左の席の手牌の帯より左）の上に置く（牌に重ねない） */
+function placeLiveBadge(): void {
+  const box = $("liveBadge");
+  const left = $("left").getBoundingClientRect();
+  const board = document.querySelector("#table .board")?.getBoundingClientRect();
+  if (!board) return;
+  const w = board.left - left.left - 16;
+  box.style.left = "8px";
+  box.style.top = `${Math.round(board.top - left.top)}px`;
+  box.style.maxWidth = `${Math.max(0, Math.round(w))}px`;
+  box.style.display = w < 60 ? "none" : "";
 }
 
 async function load(entry: SampleEntry): Promise<void> {
   loading = true;
   try {
     const q = encodeURIComponent(entry.id);
-    const [log, annot] = await Promise.all([fetch(`api/log?id=${q}`), fetch(`api/annot?id=${q}`)]);
-    if (!log.ok || !annot.ok) throw new Error(`牌譜を読めませんでした（${entry.id}）`);
+    let texts = liveTexts.get(entry.id);
+    if (!texts) {
+      const [log, annot] = await Promise.all([fetch(`api/log?id=${q}`), fetch(`api/annot?id=${q}`)]);
+      if (!log.ok || !annot.ok) {
+        // 読めない（一覧から消えた・サーバーが止まった）：この局は飛ばす（画面は止めない）
+        bad.set(entry.id, { update: entry.update, message: `牌譜を読めませんでした（${entry.id}）` });
+        return;
+      }
+      texts = { log: await log.text(), annot: await annot.text() };
+    }
     let meta: Awaited<ReturnType<Engine["load"]>>;
     try {
-      meta = await engine.load(await log.text());
+      meta = await engine.load(texts.log);
     } catch (e) {
       // ルールの読み込みは厳密なまま（知らない項目を無視して再生しない）。この牌譜は飛ばし、学習の数字の表示は続ける
       bad.set(entry.id, { update: entry.update, message: explainLoadError(entry.id, String(e instanceof Error ? e.message : e)) });
@@ -707,11 +846,19 @@ async function load(entry: SampleEntry): Promise<void> {
       return;
     }
     const m = await ReplayModel.open(meta, (k) => engine.kyokuStates(k));
-    m.setAnnotations(await engine.annotations(await annot.text()));
+    m.setAnnotations(await engine.annotations(texts.annot));
     selection = detectSelectionMode(m.allAnnotations, entry.id);
     model = m;
     current = entry;
     played.add(entry.id);
+    playCount.set(entry.id, (playCount.get(entry.id) ?? 0) + 1);
+    if (entry.wallSeed) {
+      recentSeeds.push(entry.wallSeed);
+      if (recentSeeds.length > 50) recentSeeds.shift();
+    }
+    // 今の局を流しているあいだに、次の局を頼んでおく
+    prefetch();
+    drawLiveBadge();
     closedResult = null;
     gameEndShown = false;
     document.getElementById("empty")?.remove(); // 最初の牌譜を描くまでの「待っています」
@@ -764,7 +911,9 @@ async function tick(): Promise<void> {
       draw();
       return schedule(HOLD);
     }
+    const prevView = model.previous;
     draw(true);
+    bgmCue(prevView);
     const nk = resultKey();
     schedule(nk !== null && nk !== closedResult ? HOLD : speed);
   } catch (e) {
@@ -802,7 +951,7 @@ function takeControl(action: typeof lastAction, pause = true): void {
 function drawMode(): void {
   const box = $("modeBadge");
   const newest = state.samples.find((x) => x.mode === current?.mode)?.id ?? state.samples[0]?.id;
-  const past = current !== null && newest !== undefined && current.id !== newest ? "・過去の牌譜" : "";
+  const past = current !== null && !current.live && newest !== undefined && current.id !== newest ? "・過去の牌譜" : "";
   let text = "";
   if (manual) text = paused ? (lastAction === "back" ? `⏪ 巻き戻し中${past}` : `⏸ 一時停止中${past}`) : `▶ 手動で再生中${past}`;
   box.textContent = text;
@@ -1030,6 +1179,8 @@ function handle(msg: ServerMessage): void {
   switch (msg.type) {
     case "hello": {
       state.defaultMode = msg.defaultMode;
+      state.gen = msg.gen === true;
+      if (state.gen) prefetch();
       const n = Math.max(1, msg.runs.length);
       state.runs.length = Math.min(state.runs.length, n);
       for (let i = 0; i < n; i++) runOf(i).name = msg.runs[i] ?? null;
@@ -1208,3 +1359,46 @@ window.setInterval(() => {
   tipIndex++;
   drawTip();
 }, TIP * 1000);
+
+// ---- BGM（STREAM_UI §3.9）：その場で組み立てて鳴らす。対局の出来事（立直・和了・流局）を伝える ----
+let bgm: Bgm | null = null;
+function bgmCue(prev: TableView | null): void {
+  if (!bgm || !model || !prev) return;
+  const shout = cuesBetween(prev, model.view).shout;
+  if (shout?.kind === "reach") bgm.cue("riichi");
+  else if (shout?.kind === "ron" || shout?.kind === "tsumo") bgm.cue("hora");
+  else if (model.view.result?.ryukyoku && !prev.result) bgm.cue("ryukyoku");
+}
+if (BGM_ON) {
+  const box = $("bgmBox");
+  const vol = box.querySelector<HTMLInputElement>("input")!;
+  const label = box.querySelector<HTMLElement>("span")!;
+  vol.value = String(Math.round(BGM_VOL * 100));
+  box.hidden = false;
+  bgm = new Bgm(BGM_VOL, params.has("bgmseed") ? num("bgmseed", 1) : undefined, num("bgmmood", 180));
+  const show = (st: BgmState) => {
+    box.dataset.state = st.state;
+    label.textContent = st.state === "blocked" ? "♪ クリックで音楽を流す" : st.state === "loading" ? "♪ 準備中" : `♪ ${bgm!.styleLabel}`;
+  };
+  bgm.onChange = show;
+  show(bgm.info);
+  vol.oninput = () => bgm!.setVolume(Number(vol.value) / 100);
+  vol.onkeydown = (e) => e.stopPropagation();
+  // 普通のブラウザは操作の後でないと音を出せない：最初の操作で鳴らし始める
+  const kick = () => {
+    if (bgm?.info.state === "blocked") void bgm.resume();
+  };
+  window.addEventListener("pointerdown", kick);
+  window.addEventListener("keydown", kick);
+  let hideBgm: number | null = null;
+  window.addEventListener("mousemove", () => {
+    box.classList.add("on");
+    if (hideBgm !== null) window.clearTimeout(hideBgm);
+    hideBgm = window.setTimeout(() => box.classList.remove("on"), 3000);
+  });
+  bgm.init().catch((e) => {
+    label.textContent = "♪ 音楽を鳴らせない";
+    console.warn("bgm", e);
+  });
+  (window as unknown as { __bgm: Bgm }).__bgm = bgm;
+}
