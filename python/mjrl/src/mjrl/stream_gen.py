@@ -137,8 +137,9 @@ class Generator:
             return
         if self.latest is not None and self.latest[2] == ck.name:
             return
-        if time.time() - ck.stat().st_mtime < self.min_ckpt_age:
-            return  # 書き終わった直後は次の局で読む
+        # 書き終わった直後は次の局で読む（0 なら待たない。ファイルの時刻は丸めで今より少し先になることがあるので、0 のときは比べない）
+        if self.min_ckpt_age > 0 and time.time() - ck.stat().st_mtime < self.min_ckpt_age:
+            return
         try:
             m, upd = load_any(ck, self.cfg, self.dims)
             m.eval()
@@ -252,20 +253,29 @@ class Generator:
                     "seconds_per_game_recent": round(float(np.mean(s.seconds_recent)), 3) if s.seconds_recent else None,
                     "selection_cycle": self.modes, "seats": [x.spec for x in self.seats]}
 
+    def fill_once(self, prefill: int) -> str:
+        """作り置きが prefill より少なければ 1 局作る。例外は記録する。返り値："made"・"full"・"error\""""
+        try:
+            if len(self.ready()) >= prefill:
+                return "full"
+            self.play_one()
+            return "made"
+        except Exception as ex:  # noqa: BLE001
+            self.error(f"{ex!r}\n{traceback.format_exc(limit=3)}")
+            return "error"
+
     def loop(self, prefill: int, stop: threading.Event) -> None:
-        """作り置きが prefill より少なければ 1 局作る。例外は記録して、間を空けて続ける"""
+        """fill_once を繰り返す。満ちていれば頼まれるまで待ち、例外のあとは間を空けて続ける"""
         fails = 0
         while not stop.is_set():
-            try:
-                if len(self.ready()) < prefill:
-                    self.play_one()
-                    fails = 0
-                    continue
+            r = self.fill_once(prefill)
+            if r == "made":
+                fails = 0
+            elif r == "full":
                 with self.cv:
                     self.cv.wait(timeout=5.0)
-            except Exception as ex:  # noqa: BLE001
+            else:
                 fails += 1
-                self.error(f"{ex!r}\n{traceback.format_exc(limit=3)}")
                 stop.wait(min(60.0, 2.0 ** min(fails, 6)))
 
 
@@ -445,7 +455,8 @@ def main() -> None:
     ap.add_argument("--prefill", type=int, default=3, help="作り置きの局の数")
     ap.add_argument("--keep", type=int, default=2000, help="保存しておく局の数の上限（古いものから消す）")
     ap.add_argument("--seats", default="latest,latest,latest", help="席ごとに latest・rulebot・snap:<更新>")
-    ap.add_argument("--modes", default="greedy,sample", help="選び方を局ごとに順に回す")
+    # D-127：配信の局は最大確率だけ（抽選の局は、見ている人には下手な手に見える）。交互に戻すなら --modes greedy,sample
+    ap.add_argument("--modes", default="greedy", help="選び方を局ごとに順に回す（既定は greedy だけ、D-127）")
     ap.add_argument("--wait", type=float, default=20.0, help="/api/next で作り置きがないとき待つ秒数（過ぎたら 503）")
     a, rest = ap.parse_known_args()
     if a.cmd == "stop":

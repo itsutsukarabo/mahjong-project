@@ -1,7 +1,7 @@
 # 学習の出力（チェックポイント・統計・牌譜シャード）
 runs/
 # 配信用の牌譜を作るサーバーの出力（STREAM_GEN）
-stream/
+/stream/
 # Rust
 target/
 # Python

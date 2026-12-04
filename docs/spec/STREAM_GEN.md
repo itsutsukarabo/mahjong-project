@@ -30,7 +30,7 @@ uv run python -m mjrl.stream_gen stop --out stream
 | `--prefill` | 3 | 作り置きの局の数 |
 | `--keep` | 2000 | 保存しておく局の数の上限（超えたら、渡したものの古い順に消す） |
 | `--seats` | `latest,latest,latest` | 席ごとの打ち手：`latest`（最新のチェックポイント）・`rulebot`・`snap:<更新>`（`runs/<実験>/models/snap_u*.pt`） |
-| `--modes` | `greedy,sample` | 選び方を局ごとに順に回す（`greedy`：一番確率の高い行動、`sample`：確率どおりに抽選） |
+| `--modes` | `greedy` | 選び方を局ごとに順に回す（`greedy`：一番確率の高い行動、`sample`：確率どおりに抽選）。D-127：配信の局は最大確率だけ（抽選の局は、AI がわざと確率の低い手を選ぶ場面があり、見ている人には下手な手に見える）。交互に戻すなら `--modes greedy,sample` |
 | `--wait` | 20 | `/api/next` で作り置きがないとき待つ秒数（過ぎたら 503） |
 
 ## 4. やり取りの形
@@ -75,6 +75,12 @@ uv run python -m mjrl.stream_gen stop --out stream
 - 牌譜の `game_id` は `mjpy-9090-<通し番号>`、種は牌譜の `game_start.seed.game_seed` に入るので、同じ局をあとで再現できる
 - 保存：`<out>/games/<game_id>.<greedy|sample>.mjlog.jsonl`・`.annot.jsonl`・`.meta.json`（返す欄のうち牌譜・注釈以外。`served_at` が渡した印）
 
+- 新しい実験に移ったら（例：s1b5 → 次の実験）、`stop` で止めてから `--run` を新しい実験に替えて `serve` で起動し直す。`--out` は同じでよい（通し番号は続きから数えるので、牌山は前の実験の局とも重ならない）。新しい実験のチェックポイント（`runs/<新しい実験>/ckpt/u*.pt`）が 1 つもできる前は、局を作れず `last_error` に記録して待つ
+  ```
+  uv run python -m mjrl.stream_gen stop --out stream
+  uv run python -m mjrl.stream_gen serve --run runs/<新しい実験> --out stream --port 8790 --threads 2 --prefill 3
+  ```
+- 動かしたままにする（放置配信）ときは、見張り役を画面のないプロセスとして起動し、`pids.json` の PID を控える
 - Windows では venv の `python.exe` が本体を子として起動するので、`pids.json` の PID の下にもう 1 つプロセスがある。`stop` は木ごと止める（`taskkill /T`）
 
 ## 6. 実測（2026-12-05、s1b5 の学習中、`--threads 2`）

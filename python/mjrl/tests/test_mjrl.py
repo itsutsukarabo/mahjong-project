@@ -1280,8 +1280,6 @@ def test_d125_stream_games_replay_and_have_the_samples_shape(tmp_path):
 def test_d125_stream_reloads_only_finished_checkpoints_and_recovers(tmp_path):
     """D-125：新しいチェックポイントに次の局から読み替える。書きかけ（.tmp）は読まない、壊れたものは前のモデルで続ける。例外から立ち直る"""
     import shutil
-    import threading
-    import time
 
     from mjrl import stream_gen
     from mjrl.stream_gen import Generator
@@ -1315,18 +1313,13 @@ def test_d125_stream_reloads_only_finished_checkpoints_and_recovers(tmp_path):
 
     stream_gen.play_game = flaky
     try:
+        # 時間に頼らず、1 回ずつ呼んで確かめる（PC に負荷がかかっていても同じ結果）
         before = len(g.ready())
-        stop = threading.Event()
-        th = threading.Thread(target=g.loop, args=(before + 1, stop), daemon=True)
-        th.start()
-        t0 = time.time()
-        while len(g.ready()) <= before and time.time() - t0 < 120:
-            time.sleep(0.2)
-        stop.set()
-        th.join(timeout=10)
+        assert g.fill_once(before + 1) == "error" and "boom" in g.st.last_error["message"]
+        assert g.fill_once(before + 1) == "made" and len(g.ready()) == before + 1
+        assert g.fill_once(before + 1) == "full"
     finally:
         stream_gen.play_game = real
-    assert len(g.ready()) > before and "boom" in g.st.last_error["message"]
     shutil.rmtree(run / "ckpt")
     g.play_one()  # チェックポイントが消えても前のモデルで続ける
 
