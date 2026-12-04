@@ -259,6 +259,8 @@ class Generator:
         """作り置きが prefill より少なければ 1 局作る。例外は記録する。返り値："made"・"full"・"error\""""
         try:
             if len(self.ready()) >= prefill:
+                # 作り置きが満ちている間も、新しいチェックポイントは読んでおく（/api/status の model が今のモデルを指すように）
+                self.refresh_model()
                 return "full"
             self.play_one()
             return "made"
