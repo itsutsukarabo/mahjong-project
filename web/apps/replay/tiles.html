@@ -9,6 +9,7 @@
       main { padding: 10px 14px; }
       h2 { font-size: 13px; color: #aebccc; margin: 10px 0 4px; font-weight: 600; }
       .row { display: flex; flex-wrap: wrap; gap: 3px; align-items: flex-end; }
+      #atlas { display: flex; gap: 12px; align-items: flex-start; }
       #atlas canvas { display: block; background: #1c232c; max-width: 100%; }
       a { color: #9fd0d6; margin-right: 12px; }
       .note { color: #8d9bad; }
@@ -16,14 +17,14 @@
   </head>
   <body>
     <main>
-      <div class="note">牌の絵（コードで描く SVG。字は Noto Serif JP Bold の形、SIL OFL 1.1）。見た目は render-2d の TILE_STYLE で変える</div>
+      <div class="note">牌の絵：<span id="setName"></span>。牌は一枚絵（テクスチャアトラス）から描く</div>
       <h2>大（幅 56px）：萬子・筒子・索子・字牌・赤5・裏</h2>
       <div class="row" id="big"></div>
       <h2>小（幅 20px：河・他家の手牌くらい）</h2>
       <div class="row" id="small"></div>
       <h2>横向き（幅 30px）</h2>
       <div class="row" id="side"></div>
-      <h2>一枚絵（テクスチャアトラス：牌の幅 32px × 倍率 2）<span id="links"></span></h2>
+      <h2>一枚絵（牌の幅 64 画素の段。縦向き・横向き。ほかに 32・128 の段がある）<span id="links"></span></h2>
       <div id="atlas"></div>
     </main>
     <script type="module" src="./src/tiles-gallery.ts"></script>

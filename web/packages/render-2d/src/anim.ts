@@ -41,13 +41,16 @@ export function playCues(root: HTMLElement, before: Rects, cues: Cues, opts: Pla
     const lx = dx * Math.cos(t) - dy * Math.sin(t);
     const ly = dx * Math.sin(t) + dy * Math.cos(t);
     const s = Math.sqrt((from.width * from.height) / (to.width * to.height));
-    target.animate(
-      [
-        { transform: `translate(${lx.toFixed(1)}px, ${ly.toFixed(1)}px) scale(${s.toFixed(3)})`, zIndex: 5 },
-        { transform: "none", zIndex: 5 },
-      ],
+    // 動く間だけ上に重ねる。z-index はキーフレームに入れない（transform だけのアニメーションは合成のスレッドで動き、
+    // 画面の処理が重いときもカクつかない。z-index を入れると毎コマ画面の処理で動かすことになる）
+    target.style.zIndex = "5";
+    const a = target.animate(
+      [{ transform: `translate(${lx.toFixed(1)}px, ${ly.toFixed(1)}px) scale(${s.toFixed(3)})` }, { transform: "none" }],
       { duration: mv.role === "main" ? d : Math.round(d * 0.8), easing: "cubic-bezier(.2,.7,.3,1)" },
     );
+    a.onfinish = a.oncancel = () => {
+      target.style.zIndex = "";
+    };
     count++;
   }
   for (const p of cues.appear) {

@@ -15,6 +15,9 @@ export const css = `
 /* 牌 */
 .tile { display: inline-block; flex: none; position: relative; width: var(--tw); height: var(--th); }
 .tile svg { display: block; width: 100%; height: 100%; overflow: visible; }
+/* 一枚絵（atlas.ts）の牌：10 列 × 4 行のマスの1つを背景として見せる */
+.tile-a { background-image: var(--tiles-up); background-repeat: no-repeat; background-size: 1000% 400%; }
+.tile-a.tile-sideways { background-image: var(--tiles-side); }
 .tile-sideways { width: var(--th); height: var(--tw); }
 .tile-dim { opacity: 0.42; }
 

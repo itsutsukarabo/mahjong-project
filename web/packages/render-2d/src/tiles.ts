@@ -15,6 +15,8 @@ export interface TileOptions {
 
 export interface TileRenderer {
   render(tile: string, opts?: TileOptions): HTMLElement;
+  /** 牌を幅 w（CSS px）で見せる所に付ける CSS の変数（一枚絵の大きさの段。atlas.ts）。なければ何も付けない */
+  vars?(w: number): Record<string, string>;
 }
 
 const SVG = "http://www.w3.org/2000/svg";
@@ -45,6 +47,15 @@ export function tileKind(tile: string): string {
   if (tile === "?") return "back";
   if (/^[ESWNPFC]$/.test(tile)) return `z-${tile}`;
   return tile[1] ?? "x";
+}
+
+/** 今使う牌の描き方（prepareTiles で決める。決める前は SVG の <use>） */
+let current: TileRenderer | null = null;
+export function useTiles(r: TileRenderer): void {
+  current = r;
+}
+export function tilesNow(): TileRenderer {
+  return current ?? svgTiles;
 }
 
 export const svgTiles: TileRenderer = {

@@ -141,19 +141,32 @@ URL の引数：`log`・`annot`（URL）、`kyoku`（局の番号 0〜）、`eve
 
 → 学習のセッションへの提案は §8。
 
-## 7. 牌の絵（コードで描く SVG。2026-12-05）
-- `web/packages/render-2d/src/tile-art.ts` の `tileArt(牌の表記, style?)` だけが「牌の種類 → 絵」の対応（幅 60 × 高さ 80 の SVG の中身。面は y 1〜74、下の 6 は厚み）。34 種・赤5（`5mr`・`5pr`・`5sr`）・裏（`?`）。横向きは同じ絵を左に 90° 倒す（立直の宣言牌・鳴いた牌・加槓）
-- **すべてコードで描く独自の意匠**（画像生成 AI・他のゲームの牌の画像や見た目は使わない）：
-  - 萬子：上に漢数字（一〜九）、下に「萬」。筒子：輪＋真ん中の点の玉（1〜9 の独自の並び）。索子：節のある角の丸い棒（1 索は太い1本に節3つ）。筒と索は**形（○ と ｜）でも分かれる**
-  - 筒子・索子は下に小さな算用数字（小さな牌でも数が読める）。字牌は漢字1字、白は二重の枠だけ
-  - 赤5：模様と字を赤、地をうすい赤、右上に赤い点。裏：青緑の地に内側の枠・細い格子・菱形
-- **字の形**：萬子の漢数字・萬・字牌・下の数字は Noto Serif JP Bold（© 2017-2024 Adobe、**SIL Open Font License 1.1**）の字の形をパスにしたもの（`src/tile-glyphs.ts`、25 字・15,271 バイト）。実行時にフォントを読まないので、どの PC・OBS でも同じ形で、どの大きさでもくっきり描ける。ライセンスの文は `web/packages/render-2d/assets/fonts/OFL-NotoSerifJP.txt`。作り直し：`node scripts/gen-glyphs.mjs <NotoSerifJP-Bold.otf>`（opentype.js、MIT、開発用の依存）。フォントのファイルそのものはリポジトリに入れない
-- **見た目は1か所で変える**：`TILE_STYLE`（地・厚み・ふちの色と線の太さ、萬・筒・索・赤・字牌の色、筒の輪の太さ・索の棒の幅、字の大きさ：漢数字 30・萬 21・字牌 40・下の数字 15、裏の色）。変えたら `rebuildTileSprite()`（文書の中の牌）と `buildTileAtlas()`（一枚絵）で作り直す
-- 色：萬 `#7b2d5b`・萬の字 `#a0242c`、筒 `#2a6fd6`、索・發 `#0b4d2a`、中 `#c22a33`、風 `#23304a`。**明るさにも差**（OKLab の L：萬 0.43・筒 0.56・索 0.37）。地 `#fbf8ef` とのコントラスト：萬 8.4・筒 4.6・索 9.4
-- 絵は文書に1回だけ `<symbol>` で入れ、各牌は `<use>` で参照する（DOM の数を減らす）
-- **一枚絵（テクスチャアトラス）**：`buildTileAtlas(牌の幅 px, 倍率)` が全部の牌（38 枚）と横向き（38 枚）を canvas に描いて1枚に並べ、`map`（牌の表記 → 位置。横向きは `~5pr`）を返す。`atlasJson()` で位置を json にする。canvas の描画・将来の 3D のテクスチャ用。今の DOM の卓は SVG のまま（拡大してもぼやけない）
-- 一覧のページ：`/tiles.html`（大 56px・小 20px・横向き・裏と、一枚絵（32px × 2）。png・json で保存できる）
-- テスト：`render-2d/tests/tile-art.test.ts`（38 枚がある、`<text>` を使わない、赤5は赤・ほかは赤を使わない、筒は輪・索は輪なし、`TILE_STYLE` の1か所で全部の牌が変わる）
+## 7. 牌の絵（2026-12-05 第2版：FluffyStuff の CC0 の素材を既定に・一枚絵で描く）
+### 7.1 素材と出典
+- **既定の絵**：FluffyStuff の **riichi-mahjong-tiles**（https://github.com/FluffyStuff/riichi-mahjong-tiles）の `Regular/` の SVG。
+  - ライセンスは、リポジトリの `LICENSE.md` を直接読んで確かめた（2026-12-05）：「This work is in the public domain. For more information, visit https://creativecommons.org/publicdomain/zero/1.0/.」。README の License にも「All assets are in the public domain」。**CC0 1.0、条件なし**（GitHub の判定は「Other」だが、本文は CC0）
+  - 作者：FluffyStuff。取り込んだコミット：26e127ba2117f45cdce5ea0225748cc0cfad3169。CC0 なので出典を書く義務はないが、ここと同梱の `web/packages/render-2d/assets/tiles/fluffy/SOURCE.md`・`LICENSE.md`（写し）に書く
+  - そろっているか：数牌 27（Man・Pin・Sou の 1〜9）、字牌 7（Ton・Nan・Shaa・Pei・Haku・Hatsu・Chun）、赤 5（Man5-Dora・Pin5-Dora・Sou5-Dora）、裏（Back）、表の地（Front）。足りないものはない（`Blank.svg` は「?」の絵なので入れていない）。SVG に script・外部の参照・埋め込みの画像がないことも確かめた
+  - ファイルは手を加えずに置く（39 ファイル、約 860 KB。画面は使う大きさの一枚絵にしてから使うので、実行時に描くのは最初の 1 回だけ）
+- 形の組み立て（`atlas.ts` の `loadTileSet("fluffy")`）：自前の絵と同じ座標系（幅 60 × 高さ 80）で、下に厚み（`TILE_STYLE.side`）、面に `Front.svg`、その上に各牌の模様（透明の地。面の 6%・5% 内側）、ふちの線。裏は `Back.svg`（赤）。白は模様なし（素材のまま）
+- **自前の SVG の絵**（第1版、`tile-art.ts`・`tile-glyphs.ts`、字は Noto Serif JP Bold、SIL OFL 1.1）は消さずに残す。URL の `?tiles=own` で使う。`?tiles=svg` は前の描き方（自前の絵を牌ごとに SVG の `<use>` で描く）
+
+### 7.2 描き方（一枚絵、テクスチャアトラス）
+- `prepareTiles(kind)`（アプリの起動のとき 1 回）が、牌の絵を **使う大きさの段（牌の幅 32・64・128 画素）**ごとに、縦向きと横向き（左に 90° 倒したもの）の一枚絵（canvas → png の blob URL）にする。38 枚 × 2 向き × 3 段。作る時間は §7.2 の末尾の実測、その間は前の描き方で描き、できたら描き直す（画面の立ち上がりを止めない）
+- 各牌は `<span class="tile tile-a">` 1 つで、一枚絵のマス（10 列 × 4 行）の1つを背景として見せる（`background-position` を % で書くので、どの大きさで見せても同じ）。牌ごとに SVG の図形を描かない（前は牌 1 枚が span・svg・use の 3 つの要素で、描くたびに図形を描いていた）
+- 段は、その場所の牌の幅 × devicePixelRatio 以上の一番小さい段（`sized()` が場所ごとに CSS の変数 `--tiles-up`・`--tiles-side` を付ける。縮める割合を小さくして、小さな牌でもぼやけにくく）
+- 横向きの牌（立直の宣言牌・鳴いた牌・加槓）は、横向きの一枚絵のマス（前もって回転して描いたもの）。赤 5 は赤 5 の絵のマス（`tile-red` のクラスと `data-tile="5pr"` も付く）
+- 一枚絵を作る時間（2026-12-05、`tiles.html` の `__atlas.buildMs`、Playwright の Chromium（ヘッドレス）、Ryzen 9 9900X、5 回）：FluffyStuff の素材 136〜166ms、自前の絵 58〜102ms（素材の SVG を読む・3 段 × 2 向きを描く・png にする）。配信の PC の OBS の上では未実測
+- 一覧のページ：`/tiles.html`（大・小・横向き・裏と、64 画素の段の一枚絵。png・json で保存できる。`?tiles=own` で自前の絵、`?big=39&small=26&side=24` で大きさを変えられる）
+
+### 7.3 小さな牌が読めるか（1280×720 の配信画面）
+- 配信画面の 1280×720 の牌の大きさ（2026-12-05 の実測、`#table` の中の `.tile` の矩形）：手牌 39×53、河 26×35、他家の手牌（横向き）24×18。1920×1080 では 61×83・45×61・39×29
+- その大きさで 34 種・赤 5 を並べて拡大して見た（`tiles.html?small=26&side=24`）：萬子の数字・筒子の玉の数・索子の棒の数・字牌は読める。一番つらいのは横向き 24×18 の 7〜9 筒（玉が詰まる）
+- 案（今回は入れていない）：1280×720 では判断カードの高さを少し詰めて、その分だけ他家の手牌の帯を太くする（`computeMetrics` の `ow` の上限 `armsH / 21` を緩める）。河の牌はもう縦の空きの上限なので、大きくするなら盤の外の左右の空き（今は隅の表示と再生の操作）を使う
+
+### 7.4 自前の絵の設定（`?tiles=own`）
+- `tile-art.ts` の `tileArt(牌の表記, style?)` が「牌の種類 → 絵」の対応（幅 60 × 高さ 80 の SVG の中身）。見た目は `TILE_STYLE` の1か所（色・線の太さ・字の大きさ）。字は Noto Serif JP Bold の形をパスにしたもの（`tile-glyphs.ts`、ライセンスの文は `render-2d/assets/fonts/OFL-NotoSerifJP.txt`）
+- テスト：`render-2d/tests/tile-art.test.ts`（38 枚・`<text>` を使わない・赤5の色・筒と索の形・`TILE_STYLE` で全部変わる）。Playwright：`tiles.html` に 38 枚が 3 つの大きさで並び、一枚絵が描かれ、牌に SVG がない。`?tiles=own`・`?tiles=svg` で切り替わる。スナップショット `tiles`
 
 ## 8. 牌譜・WASM に足りない情報（mj-core・mj-log の変更が要るもの。今回は直していない）
 | 足りないもの | 今の扱い | 提案 |

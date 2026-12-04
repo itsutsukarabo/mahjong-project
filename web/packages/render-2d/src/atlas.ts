@@ -1,78 +1,203 @@
-// 牌の一枚絵（テクスチャアトラス）：全部の牌（34 種・赤5・裏）と横向きの牌を、使う大きさの画像に前もって描いて1枚に並べる。
-// 描く速さのため（canvas・将来の 3D のテクスチャ）。絵は tileArt と同じ（TILE_STYLE で見た目が変わる）。
-// 返す map は「牌の表記（横向きは先頭に ~）→ 一枚絵の中の位置（px）」。json は保存用（docs/spec/REPLAY_UI.md §7）。
+// 牌の一枚絵（テクスチャアトラス）と、それで牌を描く TileRenderer（docs/spec/REPLAY_UI.md §7）。
+// 牌の絵（既定は FluffyStuff の CC0 の素材、設定で自前の SVG）を、使う大きさの画像に前もって描いて1枚に並べ、
+// 各牌は <span> の背景としてその一部を見せる。牌ごとに SVG の図形を描かないので、描画が軽い。
+// 一枚絵は大きさの段（既定は牌の幅 32・64・128 画素）ごとに、縦向きと横向き（左に 90° 倒したもの）の 2 枚。
+// 一枚絵は同じ大きさのマス（10 列）に並べるので、背景の位置を % で書けば、牌をどの大きさで見せても同じ書き方で済む。
 import { ALL_TILES, ART_H, ART_W, TILE_STYLE, type TileStyle, tileArt } from "./tile-art";
+import { FLUFFY_URLS, fluffyName } from "./tiles-fluffy";
+import { type TileOptions, type TileRenderer, ensureTileSprite, svgTiles, tileKind, useTiles } from "./tiles";
 
-export interface AtlasCell {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
+/** 牌の絵の一式。fluffy：FluffyStuff の riichi-mahjong-tiles（CC0）、own：自前の SVG（tile-art.ts） */
+export type TileSetId = "fluffy" | "own";
+
+/** 牌の絵を、canvas のマスに描けるもの（画像を読み終えた後は同期で描ける） */
+export interface TileImages {
+  id: TileSetId;
+  /** (x, y) から幅 w・高さ h のマスに牌を1枚描く（縦向き） */
+  draw(ctx: CanvasRenderingContext2D, tile: string, x: number, y: number, w: number, h: number): void;
 }
 
-export interface TileAtlas {
-  canvas: HTMLCanvasElement;
-  /** 牌の表記（横向きは "~5pr" のように ~ を付ける）→ 位置（px） */
-  map: Record<string, AtlasCell>;
-  /** 牌1枚の幅・高さ（px、縦向き） */
-  tileW: number;
-  tileH: number;
+function loadImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error(`tile image failed: ${src.slice(0, 80)}`));
+    img.src = src;
+  });
 }
 
-/** 牌1枚の SVG（単独の文書） */
+/** 牌1枚の SVG（自前の絵、単独の文書） */
 export function tileSvg(tile: string, st: TileStyle = TILE_STYLE): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${ART_W}" height="${ART_H}" viewBox="0 0 ${ART_W} ${ART_H}">${tileArt(tile, st)}</svg>`;
 }
 
-function loadImage(svg: string): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error("tile image failed"));
-    img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+/** 牌の絵の一式を読む */
+export async function loadTileSet(id: TileSetId, st: TileStyle = TILE_STYLE): Promise<TileImages> {
+  if (id === "own") {
+    const imgs = new Map<string, HTMLImageElement>();
+    await Promise.all(ALL_TILES.map(async (t) => imgs.set(t, await loadImage(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(tileSvg(t, st))}`))));
+    return { id, draw: (ctx, tile, x, y, w, h) => ctx.drawImage(imgs.get(tile) ?? imgs.get("?")!, x, y, w, h) };
+  }
+  const imgs = new Map<string, HTMLImageElement>();
+  await Promise.all(Object.entries(FLUFFY_URLS).map(async ([k, u]) => imgs.set(k, await loadImage(u))));
+  return {
+    id,
+    draw(ctx, tile, x, y, w, h) {
+      // 自前の絵と同じ座標系（幅 60 × 高さ 80）：下に厚み（y 74〜79）、面は (1, 1)〜(59, 74)
+      const sx = w / ART_W;
+      const sy = h / ART_H;
+      const r = 7 * sx;
+      ctx.fillStyle = TILE_STYLE.side;
+      ctx.beginPath();
+      ctx.roundRect(x + sx, y + sy, 58 * sx, 78 * sy, r);
+      ctx.fill();
+      const fx = x + sx;
+      const fy = y + sy;
+      const fw = 58 * sx;
+      const fh = 73 * sy;
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(fx, fy, fw, fh, r);
+      ctx.clip();
+      const name = fluffyName(tile) ?? "Back";
+      if (name === "Back") ctx.drawImage(imgs.get("Back")!, fx, fy, fw, fh);
+      else {
+        ctx.drawImage(imgs.get("Front")!, fx, fy, fw, fh);
+        // 模様は面いっぱいに描かれているので、少し内側に（ふちと重ならないように）
+        const ix = fw * 0.06;
+        const iy = fh * 0.05;
+        const sym = imgs.get(name);
+        if (sym) ctx.drawImage(sym, fx + ix, fy + iy, fw - 2 * ix, fh - 2 * iy);
+      }
+      ctx.restore();
+      ctx.strokeStyle = TILE_STYLE.edge;
+      ctx.lineWidth = Math.max(1, 1.2 * sx);
+      ctx.beginPath();
+      ctx.roundRect(fx, fy, fw, fh, r);
+      ctx.stroke();
+    },
+  };
+}
+
+export const ATLAS_COLS = 10;
+
+export interface TileAtlas {
+  /** 縦向きの一枚絵・横向きの一枚絵 */
+  up: HTMLCanvasElement;
+  side: HTMLCanvasElement;
+  /** 縦向きのマスの幅・高さ（画素）。横向きのマスは幅と高さが入れ替わる */
+  cellW: number;
+  cellH: number;
+  cols: number;
+  rows: number;
+  /** 牌の表記 → マスの番号（左上から右へ） */
+  index: Map<string, number>;
+  /** 牌の表記（横向きは先頭に ~）→ 一枚絵の中の位置（画素） */
+  map: Record<string, { x: number; y: number; w: number; h: number }>;
+}
+
+/** 一枚絵を作る（cellW：牌の幅の画素）。牌はマスの 1 画素内側に描く（隣のマスがにじまないように） */
+export function buildTileAtlas(set: TileImages, cellW: number, tiles: string[] = ALL_TILES): TileAtlas {
+  const cellH = Math.round((cellW * ART_H) / ART_W);
+  const cols = ATLAS_COLS;
+  const rows = Math.ceil(tiles.length / cols);
+  const up = document.createElement("canvas");
+  up.width = cols * cellW;
+  up.height = rows * cellH;
+  const side = document.createElement("canvas");
+  side.width = cols * cellH;
+  side.height = rows * cellW;
+  const cu = up.getContext("2d")!;
+  const cs = side.getContext("2d")!;
+  const index = new Map<string, number>();
+  const map: TileAtlas["map"] = {};
+  tiles.forEach((t, i) => {
+    const c = i % cols;
+    const r = Math.floor(i / cols);
+    index.set(t, i);
+    set.draw(cu, t, c * cellW + 1, r * cellH + 1, cellW - 2, cellH - 2);
+    map[t] = { x: c * cellW, y: r * cellH, w: cellW, h: cellH };
+    // 横向き：左に 90° 倒す（卓の横向きの牌と同じ向き）
+    const x = c * cellH;
+    const y = r * cellW;
+    cs.save();
+    cs.translate(x, y + cellW);
+    cs.rotate(-Math.PI / 2);
+    set.draw(cs, t, 1, 1, cellW - 2, cellH - 2);
+    cs.restore();
+    map[`~${t}`] = { x, y, w: cellH, h: cellW };
   });
+  return { up, side, cellW, cellH, cols, rows, index, map };
 }
 
 /**
- * 一枚絵を作る。tileW は牌1枚の幅（CSS px）、scale は画素の倍率（高 DPI なら 2 など）。
- * 縦向きの牌を 1 行 10 枚で並べ、その下に横向きの牌（幅と高さを入れ替えたもの）を並べる。牌の間は 2px あける（にじみ止め）
+ * 牌の描き方を決めて、以後の描画（render・判断カードなど）で使う。kind は URL の tiles の値：
+ * fluffy（既定。FluffyStuff の CC0 の素材の一枚絵）・own（自前の SVG の一枚絵）・svg（自前の SVG を <use> で。前の描き方）
  */
-export async function buildTileAtlas(tileW: number, scale = 1, st: TileStyle = TILE_STYLE, tiles: string[] = ALL_TILES): Promise<TileAtlas> {
-  const w = Math.round(tileW * scale);
-  const h = Math.round((tileW * ART_H) / ART_W * scale);
-  const pad = 2;
-  const cols = 10;
-  const rowsUp = Math.ceil(tiles.length / cols);
-  const sideCols = Math.max(1, Math.floor((cols * (w + pad)) / (h + pad)));
-  const rowsSide = Math.ceil(tiles.length / sideCols);
-  const canvas = document.createElement("canvas");
-  canvas.width = cols * (w + pad) + pad;
-  canvas.height = rowsUp * (h + pad) + rowsSide * (w + pad) + 2 * pad;
-  const ctx = canvas.getContext("2d")!;
-  const map: Record<string, AtlasCell> = {};
-  const imgs = await Promise.all(tiles.map((t) => loadImage(tileSvg(t, st))));
-  imgs.forEach((img, i) => {
-    const x = pad + (i % cols) * (w + pad);
-    const y = pad + Math.floor(i / cols) * (h + pad);
-    ctx.drawImage(img, x, y, w, h);
-    map[tiles[i]!] = { x, y, w, h };
-  });
-  // 横向き：左に 90° 倒す（卓の横向きの牌と同じ向き）
-  const top = pad + rowsUp * (h + pad) + pad;
-  imgs.forEach((img, i) => {
-    const x = pad + (i % sideCols) * (h + pad);
-    const y = top + Math.floor(i / sideCols) * (w + pad);
-    ctx.save();
-    ctx.translate(x, y + w);
-    ctx.rotate(-Math.PI / 2);
-    ctx.drawImage(img, 0, 0, w, h);
-    ctx.restore();
-    map[`~${tiles[i]!}`] = { x, y, w: h, h: w };
-  });
-  return { canvas, map, tileW: w, tileH: h };
+export async function prepareTiles(kind: string | null = null): Promise<TileRenderer> {
+  ensureTileSprite();
+  if (kind === "svg") {
+    useTiles(svgTiles);
+    return svgTiles;
+  }
+  const r = await createAtlasTiles({ set: kind === "own" ? "own" : "fluffy" });
+  useTiles(r);
+  return r;
 }
 
 /** 保存用の json（一枚絵の大きさと位置） */
 export function atlasJson(a: TileAtlas): string {
-  return JSON.stringify({ width: a.canvas.width, height: a.canvas.height, tileW: a.tileW, tileH: a.tileH, tiles: a.map });
+  return JSON.stringify({ up: { width: a.up.width, height: a.up.height }, side: { width: a.side.width, height: a.side.height }, cellW: a.cellW, cellH: a.cellH, tiles: a.map });
+}
+
+const toUrl = (c: HTMLCanvasElement): Promise<string> =>
+  new Promise((resolve, reject) => c.toBlob((b) => (b ? resolve(URL.createObjectURL(b)) : reject(new Error("atlas blob failed"))), "image/png"));
+
+export interface AtlasRenderer extends TileRenderer {
+  set: TileSetId;
+  /** 大きさの段ごとの一枚絵（cellW の小さい順） */
+  levels: { cellW: number; atlas: TileAtlas; upUrl: string; sideUrl: string }[];
+}
+
+/**
+ * 一枚絵で牌を描く TileRenderer を作る。levels は一枚絵の牌の幅（画素）の段。
+ * 牌を見せる幅 × devicePixelRatio 以上の一番小さい段を使う（縮める割合を小さくして、小さな牌でもぼやけにくく）
+ */
+export async function createAtlasTiles(opts: { set?: TileSetId; levels?: number[]; dpr?: number; style?: TileStyle } = {}): Promise<AtlasRenderer> {
+  const id = opts.set ?? "fluffy";
+  const images = await loadTileSet(id, opts.style);
+  const dpr = opts.dpr ?? (typeof window === "undefined" ? 1 : window.devicePixelRatio || 1);
+  const levels = await Promise.all(
+    [...(opts.levels ?? [32, 64, 128])].sort((a, b) => a - b).map(async (cellW) => {
+      const atlas = buildTileAtlas(images, cellW);
+      return { cellW, atlas, upUrl: await toUrl(atlas.up), sideUrl: await toUrl(atlas.side) };
+    }),
+  );
+  const top = levels[levels.length - 1]!;
+  const { cols, rows, index } = top.atlas;
+  const varsOf = (l: (typeof levels)[number]) => ({ "--tiles-up": `url("${l.upUrl}")`, "--tiles-side": `url("${l.sideUrl}")` });
+  // 大きさの決まっていない所（結果の窓など）は一番大きな段
+  const root = document.documentElement;
+  for (const [k, v] of Object.entries(varsOf(top))) root.style.setProperty(k, v);
+  const pos = (i: number) => `${((i % cols) / (cols - 1)) * 100}% ${(Math.floor(i / cols) / Math.max(1, rows - 1)) * 100}%`;
+  return {
+    set: id,
+    levels,
+    vars(w: number) {
+      const need = w * dpr;
+      return varsOf(levels.find((l) => l.cellW >= need) ?? top);
+    },
+    render(tile: string, o: TileOptions = {}) {
+      const known = index.has(tile) ? tile : "?";
+      const e = document.createElement("span");
+      e.className = ["tile", "tile-a", `tile-${tileKind(known)}`, ...(o.classes ?? [])].join(" ");
+      if (known.endsWith("r")) e.classList.add("tile-red");
+      if (o.sideways) e.classList.add("tile-sideways");
+      if (o.dim) e.classList.add("tile-dim");
+      e.dataset.tile = tile;
+      if (o.key) e.dataset.key = o.key;
+      e.style.backgroundPosition = pos(index.get(known)!);
+      return e;
+    },
+  };
 }

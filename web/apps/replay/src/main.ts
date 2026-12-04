@@ -5,7 +5,7 @@
 import { Engine } from "@mj/engine";
 import type { TableView } from "@mj/log-types";
 import {
-  captureRects, chooseLayout, computeMetrics, css, ensureTileSprite, type LayoutKind, playCues, render, renderSide, sideCss,
+  captureRects, chooseLayout, computeMetrics, css, ensureTileSprite, prepareTiles, type LayoutKind, playCues, render, renderSide, sideCss,
 } from "@mj/render-2d";
 import { ReplayModel, type SelectionMode, cuesBetween, detectSelectionMode, layoutAnnotation } from "@mj/table-model";
 
@@ -37,6 +37,9 @@ const style = document.createElement("style");
 style.textContent = css + sideCss;
 document.head.append(style);
 ensureTileSprite();
+// 牌の描き方（REPLAY_UI §7）：既定は FluffyStuff の CC0 の素材の一枚絵。?tiles=own で自前の SVG、?tiles=svg で前の描き方
+// 一枚絵を作り終えるまで（REPLAY_UI §7.2 の実測）は前の描き方で描き、できたら描き直す（画面の立ち上がりを止めない）
+const tilesReady = prepareTiles(new URLSearchParams(location.search).get("tiles")).catch((e: unknown) => console.warn("tiles", e));
 
 const engine = new Engine();
 const params = new URLSearchParams(location.search);
@@ -316,6 +319,7 @@ declare global {
 
 setup();
 const ready = (async () => {
+  await tilesReady;
   const log = params.get("log");
   if (!log) return;
   await openUrl(log, params.get("annot"));

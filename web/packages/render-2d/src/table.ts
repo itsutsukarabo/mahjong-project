@@ -6,7 +6,7 @@ import { WIND_JA, actionLabel, pct } from "./labels";
 import { DIR, type Metrics, ROT, relPos, tileH } from "./layout";
 import { el, meldEl } from "./dom";
 import { gameEndEl, resultEl } from "./result";
-import { type TileRenderer, svgTiles } from "./tiles";
+import { type TileRenderer, tilesNow } from "./tiles";
 
 export interface AiOptions {
   /** 表示するか（配信で切るため） */
@@ -53,10 +53,14 @@ function place(e: HTMLElement, x: number, y: number, w: number, h: number, rot =
   return e;
 }
 
-/** 牌の大きさを CSS の変数にする（その中の .tile がこの大きさになる） */
+/** 今描いている卓の牌の描き方（render の頭で決める。sized が一枚絵の大きさの段を選ぶのに使う） */
+let activeTiles: TileRenderer | null = null;
+
+/** 牌の大きさを CSS の変数にする（その中の .tile がこの大きさになる）。一枚絵で描くなら、その大きさに合う段も */
 function sized(e: HTMLElement, w: number): HTMLElement {
   e.style.setProperty("--tw", `${w}px`);
   e.style.setProperty("--th", `${tileH(w)}px`);
+  for (const [k, v] of Object.entries(activeTiles?.vars?.(w) ?? {})) e.style.setProperty(k, v);
   return e;
 }
 
@@ -365,6 +369,7 @@ function selfEl(view: TableView, opts: RenderOptions, tiles: TileRenderer, turn:
   const row = el("div", "self-row");
   row.style.setProperty("--tw", `${m.hw}px`);
   row.style.setProperty("--th", `${m.hh}px`);
+  for (const [k, v] of Object.entries(activeTiles?.vars?.(m.hw) ?? {})) row.style.setProperty(k, v);
   row.style.setProperty("--band", `${m.bandH}px`);
   const hand = el("div", "band");
   hand.dataset.part = "hand";
@@ -389,7 +394,8 @@ function selfEl(view: TableView, opts: RenderOptions, tiles: TileRenderer, turn:
 
 /** 卓を描く（container の中身を置き換える） */
 export function render(container: HTMLElement, view: TableView, opts: RenderOptions): void {
-  const tiles = opts.tiles ?? svgTiles;
+  const tiles = opts.tiles ?? tilesNow();
+  activeTiles = tiles;
   const m = opts.metrics;
   const turn = turnSeat(view);
   const stage = el("div", `stage stage-${m.layout}`);

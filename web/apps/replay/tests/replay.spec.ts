@@ -307,7 +307,7 @@ for (const [set, want] of MELD_SETS) {
             .map((c) => {
               const t = (e: Element) => {
                 const d = (e as HTMLElement).dataset;
-                const red = (d.hidden ?? e.querySelector("use")?.getAttribute("href") ?? "").endsWith("r");
+                const red = (d.hidden ?? d.tile ?? "").endsWith("r");
                 return d.meldTile === "down" ? "#" : d.meldTile === "side" ? (red ? "_r" : "_") : red ? "r" : "|";
               };
               return c.classList.contains("kakan-stack") ? `[${[...c.children].map(t).join("/")}]` : t(c);
@@ -342,11 +342,15 @@ test("tile list: every tile in every size, and the texture atlas", async ({ page
   // 横向きは幅と高さが入れ替わる
   const side = await page.locator("#side > *").first().boundingBox();
   expect(side!.width).toBeGreaterThan(side!.height);
-  const atlas = await page.evaluate(() => (window as unknown as { __atlas: { tiles: number; tileW: number; tileH: number } }).__atlas);
-  expect(atlas).toMatchObject({ tiles: 76, tileW: 64, tileH: 85 });
+  const atlas = await page.evaluate(() => (window as unknown as { __atlas: unknown }).__atlas);
+  // 既定は FluffyStuff の素材。大きさの段は 3 つ、牌は 38 枚（34 種・赤5・裏）
+  expect(atlas).toMatchObject({ set: "fluffy", levels: [32, 64, 128], tiles: 38, cellW: 64, cellH: 85, up: [640, 340], side: [850, 256] });
+  // 牌は一枚絵の背景で描く（SVG の図形を牌ごとに描かない）
+  expect(await page.locator("#big .tile svg").count()).toBe(0);
+  expect(await page.locator("#big .tile-a").count()).toBe(38);
   // 一枚絵に何か描かれている（真っ白・透明でない）
   const painted = await page.evaluate(() => {
-    const c = document.querySelector<HTMLCanvasElement>("#atlas canvas")!;
+    const c = document.querySelectorAll<HTMLCanvasElement>("#atlas canvas")[0]!;
     const d = c.getContext("2d")!.getImageData(0, 0, c.width, c.height).data;
     let n = 0;
     for (let i = 3; i < d.length; i += 4) if (d[i]! > 0) n++;
@@ -355,6 +359,24 @@ test("tile list: every tile in every size, and the texture atlas", async ({ page
   expect(painted).toBeGreaterThan(0.5);
   expect(errors).toEqual([]);
 });
+test("tile art can be switched: own SVG art through the atlas (tiles=own), the old vector drawing (tiles=svg)", async ({ page }) => {
+  await page.goto("/tiles.html?tiles=own");
+  await page.waitForSelector("body[data-ready]");
+  expect(await page.evaluate(() => (window as unknown as { __atlas: { set: string } }).__atlas.set)).toBe("own");
+  await page.goto("/?log=fixtures/rulebot.mjlog.jsonl&kyoku=0&event=60&anim=0&dev=1&tiles=svg");
+  await page.waitForFunction(() => (window as unknown as { __replay?: unknown }).__replay);
+  await page.evaluate(() => (window as unknown as { __replay: { ready: Promise<void> } }).__replay.ready);
+  expect(await page.locator(".self .tile svg use").count()).toBeGreaterThan(0);
+  expect(await page.locator(".self .tile-a").count()).toBe(0);
+  // 既定（一枚絵）：赤5は赤5のマスで描く
+  await page.goto("/?log=fixtures/rulebot.mjlog.jsonl&kyoku=0&event=60&anim=0&dev=1");
+  await page.waitForFunction(() => (window as unknown as { __replay?: unknown }).__replay);
+  await page.evaluate(() => (window as unknown as { __replay: { ready: Promise<void> } }).__replay.ready);
+  expect(await page.locator(".self .tile-a").count()).toBeGreaterThan(0);
+  const red = page.locator("#table .tile-red").first();
+  if ((await red.count()) > 0) expect(await red.getAttribute("data-tile")).toMatch(/^5[mps]r$/);
+});
+
 test("screenshot tiles", async ({ page }, info) => {
   test.skip(process.platform !== "linux", "snapshots are taken on the ubuntu CI");
   const file = fileURLToPath(new URL(`./__screenshots__/tiles-${info.project.name}.png`, import.meta.url));
