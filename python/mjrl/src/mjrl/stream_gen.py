@@ -1,0 +1,459 @@
+"""配信用の牌譜を作るサーバー（D-125・D-126、docs/spec/STREAM_GEN.md）。
+
+学習とは別のプロセスで、実験の最新のチェックポイントを CPU で読み、1 局ごとに新しい牌山で打った牌譜（全情報版）と注釈を作り置きして、
+127.0.0.1 の HTTP で渡す。
+
+  uv run python -m mjrl.stream_gen serve --run runs/s1b5 [--out stream] [--port 8790] [--threads 2] [--prefill 3]
+  uv run python -m mjrl.stream_gen stop [--out stream]
+
+- `serve` は見張り役（子のプロセスが落ちたら立ち上げ直す）と子（サーバー本体）の 2 つのプロセスで動き、PID を <out>/pids.json に書く
+- 牌山の種：`game_seed(STREAM_SEED, 通し番号)`。通し番号は <out>/state.json に、打つ前に進めて書く（再起動しても重ならない）
+- 返す内容にパスを入れない（エラーの文もパスを伏せる）
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+import traceback
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import mj_py
+import numpy as np
+import torch
+
+from . import checkpoint
+from .config import Config, from_dict
+from .diagnose import load_any
+from .model import dims_of
+from .rollout import TENSOR_KEYS, forward, to_device
+
+# 牌山の種の名前空間（学習 game_seed(env.seed, i)・samples game_seed(777, i)／game_seed(777 ^ FRESH_NS, i)・評価 eval_seed(…) と別）
+STREAM_SEED = 0x5354_5245_414D_4744  # "STREAMGD"
+# 牌譜の game_id の前の部分（mjpy-<これ>-<通し番号>）
+STREAM_LABEL = 9090
+STAGE_LABEL = {"1a": "①-a", "1b": "①-b", "2": "②", "3": "③"}
+
+
+def wall_seed(counter: int) -> int:
+    return int(mj_py.game_seed(STREAM_SEED, int(counter)))
+
+
+def scrub(msg: str) -> str:
+    """エラーの文からパス・ユーザー名を伏せる"""
+    msg = re.sub(r"[A-Za-z]:[\\/][^\s'\"]*", "<path>", msg)
+    msg = re.sub(r"(?<![\w.])/(?:Users|home|tmp|mnt)/[^\s'\"]*", "<path>", msg)
+    return msg[-2000:]
+
+
+def atomic_write(path: Path, text: str) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
+
+@dataclass
+class Seat:
+    """席の打ち手の決め方：latest（実験の最新）・rulebot・snap:<更新>（実験の models/snap_u*.pt）"""
+
+    spec: str
+    label: str = ""
+    model: object = None
+    update: int | None = None
+
+
+@dataclass
+class GenState:
+    model_label: str = ""
+    model_update: int | None = None
+    model_file: str = ""
+    generated: int = 0
+    last_generated_at: str | None = None
+    last_error: dict | None = None
+    seconds_recent: list = field(default_factory=list)
+
+
+class Generator:
+    def __init__(self, run: Path, out: Path, seats: list[str], modes: list[str], threads: int, keep: int, min_ckpt_age: float = 2.0):
+        torch.set_num_threads(max(1, threads))
+        self.run = run
+        self.out = out
+        self.games = out / "games"
+        self.games.mkdir(parents=True, exist_ok=True)
+        self.cfg: Config = from_dict(json.loads((run / "config.json").read_text(encoding="utf-8")))
+        self.run_name = self.cfg.name
+        self.modes = modes
+        self.keep = keep
+        self.min_ckpt_age = min_ckpt_age
+        e = self.cfg.env
+        self.n = 3 if "sanma" in e.rules else 4
+        probe = mj_py.VecEnv(rules=e.rules, num_tables=1, seed=0, reward=e.reward, overrides=e.overrides())
+        self.dims = dims_of(probe)
+        if len(seats) != self.n:
+            raise ValueError(f"seats: {self.n} 席分が要る（{seats}）")
+        self.seats = [Seat(s) for s in seats]
+        self.st = GenState()
+        self.lock = threading.Lock()
+        self.cv = threading.Condition(self.lock)
+        self.counter = self._load_counter()
+        self.latest = None  # (model, update, file name)
+
+    # ---- 通し番号（牌山の種）
+    def _load_counter(self) -> int:
+        c = 0
+        sp = self.out / "state.json"
+        if sp.exists():
+            c = int(json.loads(sp.read_text(encoding="utf-8"))["next_counter"])
+        # state.json が古くても、保存済みの局より後から数える
+        for p in self.games.glob("*.meta.json"):
+            try:
+                c = max(c, int(json.loads(p.read_text(encoding="utf-8"))["counter"]) + 1)
+            except (ValueError, KeyError, OSError):
+                continue
+        return c
+
+    def _reserve(self) -> int:
+        c = self.counter
+        self.counter += 1
+        atomic_write(self.out / "state.json", json.dumps({"next_counter": self.counter}))
+        return c
+
+    # ---- モデル
+    def refresh_model(self) -> None:
+        """実験の最新のチェックポイント（書き終わったもの）に読み替える。読めなければ前のモデルのまま"""
+        ck = checkpoint.latest(self.run / "ckpt")
+        if ck is None:
+            if self.latest is None:
+                raise FileNotFoundError("no checkpoint yet")
+            return
+        if self.latest is not None and self.latest[2] == ck.name:
+            return
+        if time.time() - ck.stat().st_mtime < self.min_ckpt_age:
+            return  # 書き終わった直後は次の局で読む
+        try:
+            m, upd = load_any(ck, self.cfg, self.dims)
+            m.eval()
+            self.latest = (m, upd, ck.name)
+            with self.lock:
+                self.st.model_label = f"{self.run_name}@u{upd}"
+                self.st.model_update = upd
+                self.st.model_file = ck.name
+        except Exception as ex:  # noqa: BLE001
+            self.error(f"checkpoint {ck.name} not loaded, keeping previous model: {ex!r}")
+            if self.latest is None:
+                raise
+
+    def seat_players(self) -> list[Seat]:
+        out = []
+        for s in self.seats:
+            if s.spec == "latest":
+                m, upd, _ = self.latest
+                out.append(Seat("latest", f"{self.run_name}@u{upd}", m, upd))
+            elif s.spec == "rulebot":
+                out.append(Seat("rulebot", "rulebot"))
+            elif s.spec.startswith("snap:"):
+                if s.model is None:
+                    u = int(s.spec[5:])
+                    s.model, s.update = load_any(self.run / "models" / f"snap_u{u:07d}.pt", self.cfg, self.dims)
+                    s.label = f"{self.run_name}@u{s.update if s.update is not None else u}"
+                out.append(s)
+            else:
+                raise ValueError(f"seat spec {s.spec!r}")
+        return out
+
+    def error(self, msg: str) -> None:
+        with self.lock:
+            self.st.last_error = {"time": now_iso(), "message": scrub(msg)}
+
+    # ---- 1 局
+    def play_one(self) -> dict:
+        self.refresh_model()
+        players = self.seat_players()
+        counter = self._reserve()
+        mode = self.modes[counter % len(self.modes)]
+        seed = wall_seed(counter)
+        t0 = time.time()
+        log, annots = play_game(self.cfg, players, mode, counter, seed, self.n)
+        secs = time.time() - t0
+        gid = mj_py.log_game_id(STREAM_LABEL, counter)
+        stem = f"{gid}.{mode}"
+        meta = {"game_id": gid, "counter": counter, "wall_seed": f"{seed:#x}", "selection": mode,
+                "model": players[0].label if players[0].spec != "rulebot" else self.st.model_label,
+                "players": [p.label for p in players], "stage": self.cfg.reward.stage,
+                "stage_label": STAGE_LABEL.get(self.cfg.reward.stage, self.cfg.reward.stage),
+                "created_at": now_iso(), "seconds": round(secs, 3), "served_at": None}
+        (self.games / f"{stem}.mjlog.jsonl").write_text(log, encoding="utf-8")
+        (self.games / f"{stem}.annot.jsonl").write_text("".join(json.dumps(a, ensure_ascii=False) + "\n" for a in annots), encoding="utf-8")
+        atomic_write(self.games / f"{stem}.meta.json", json.dumps(meta, ensure_ascii=False))
+        with self.lock:
+            self.st.generated += 1
+            self.st.last_generated_at = meta["created_at"]
+            self.st.seconds_recent = (self.st.seconds_recent + [secs])[-20:]
+        self.prune()
+        return meta
+
+    # ---- 作り置き
+    def metas(self) -> list[dict]:
+        out = []
+        for p in self.games.glob("*.meta.json"):
+            try:
+                out.append(json.loads(p.read_text(encoding="utf-8")))
+            except (ValueError, OSError):
+                continue
+        return sorted(out, key=lambda m: m["counter"])
+
+    def ready(self) -> list[dict]:
+        return [m for m in self.metas() if m["served_at"] is None]
+
+    def take(self) -> dict | None:
+        """一番古い、まだ渡していない局を渡す（渡した印を付ける）"""
+        with self.lock:
+            r = self.ready()
+            if not r:
+                return None
+            m = r[0]
+            stem = f"{m['game_id']}.{m['selection']}"
+            m["served_at"] = now_iso()
+            atomic_write(self.games / f"{stem}.meta.json", json.dumps(m, ensure_ascii=False))
+            self.cv.notify_all()
+        log = (self.games / f"{stem}.mjlog.jsonl").read_text(encoding="utf-8")
+        ann = (self.games / f"{stem}.annot.jsonl").read_text(encoding="utf-8")
+        return {**{k: v for k, v in m.items() if k != "seconds"},
+                "mjlog": [json.loads(x) for x in log.splitlines() if x.strip()],
+                "annot": [json.loads(x) for x in ann.splitlines() if x.strip()]}
+
+    def prune(self) -> None:
+        """保存する局の数を keep 以下にする（古いものから。渡したものを先に消す）"""
+        ms = self.metas()
+        extra = len(ms) - self.keep
+        if extra <= 0:
+            return
+        order = [m for m in ms if m["served_at"] is not None] + [m for m in ms if m["served_at"] is None]
+        for m in order[:extra]:
+            stem = f"{m['game_id']}.{m['selection']}"
+            for suf in (".meta.json", ".mjlog.jsonl", ".annot.jsonl"):
+                (self.games / f"{stem}{suf}").unlink(missing_ok=True)
+
+    def status(self) -> dict:
+        with self.lock:
+            s = self.st
+            return {"model": s.model_label or None, "model_update": s.model_update, "stage": self.cfg.reward.stage,
+                    "stage_label": STAGE_LABEL.get(self.cfg.reward.stage, self.cfg.reward.stage), "ready": len(self.ready()),
+                    "generated": s.generated, "last_generated_at": s.last_generated_at, "last_error": s.last_error,
+                    "seconds_per_game_recent": round(float(np.mean(s.seconds_recent)), 3) if s.seconds_recent else None,
+                    "selection_cycle": self.modes, "seats": [x.spec for x in self.seats]}
+
+    def loop(self, prefill: int, stop: threading.Event) -> None:
+        """作り置きが prefill より少なければ 1 局作る。例外は記録して、間を空けて続ける"""
+        fails = 0
+        while not stop.is_set():
+            try:
+                if len(self.ready()) < prefill:
+                    self.play_one()
+                    fails = 0
+                    continue
+                with self.cv:
+                    self.cv.wait(timeout=5.0)
+            except Exception as ex:  # noqa: BLE001
+                fails += 1
+                self.error(f"{ex!r}\n{traceback.format_exc(limit=3)}")
+                stop.wait(min(60.0, 2.0 ** min(fails, 6)))
+
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def play_game(cfg: Config, players: list[Seat], mode: str, counter: int, seed: int, n: int) -> tuple[str, list[dict]]:
+    """1 局を打つ（CPU）。注釈は samples と同じ形（モデルの席は確率・価値と、予測の頭があれば選んだ行動の予測 `predict`）"""
+    e = cfg.env
+    bots = [p.spec == "rulebot" for p in players]
+    env = mj_py.VecEnv(rules=e.rules, num_tables=1, seed=STREAM_LABEL, threads=1, reward=e.reward, record_logs=True,
+                       max_events=e.max_events, overrides=e.overrides(), schedule=[(int(counter), int(seed), bots)],
+                       player_names=[[p.label for p in players]])
+    an = np.array(mj_py.action_names(), dtype=object)
+    gen = torch.Generator().manual_seed(int(seed) & 0x7FFF_FFFF_FFFF_FFFF)
+    annots: list[dict] = []
+    log = None
+    dev = torch.device("cpu")
+    b = env.observe()
+    while not env.is_done:
+        nrow = len(b["decision_id"])
+        if nrow == 0:
+            break
+        t = to_device(b, TENSOR_KEYS, dev)
+        acts = np.zeros(nrow, np.int64)
+        for i in range(nrow):
+            p = players[int(b["seat"][i])]
+            sub = {k: x[i : i + 1] for k, x in t.items()}
+            with torch.no_grad():
+                out = forward(p.model, sub, False)
+            probs = torch.softmax(out.logits.float(), -1)[0]
+            a = int(probs.argmax()) if mode == "greedy" else int(torch.multinomial(probs, 1, generator=gen))
+            acts[i] = a
+            legal = np.nonzero(b["mask"][i])[0]
+            row = {"game_id": mj_py.log_game_id(STREAM_LABEL, int(b["game_id"][i])), "kyoku_idx": int(b["kyoku_idx"][i]),
+                   "event_idx": int(b["event_idx"][i]), "seat": int(b["seat"][i]), "decision": an[a], "choices": [an[j] for j in legal],
+                   "model": p.label, "policy": [[an[j], round(float(probs[j]), 6)] for j in legal],
+                   "value": round(float(out.value.float()[0]), 6), "selection": mode}
+            pr = predict_of(out, a, n)
+            if pr:
+                row["predict"] = pr
+            annots.append(row)
+        b = env.step(b["decision_id"], acts)
+        for f in b["finished"]:
+            log = f["log_jsonl"]
+            for d in f["bot_decisions"]:
+                annots.append({"game_id": mj_py.log_game_id(STREAM_LABEL, f["game_id"]), "kyoku_idx": d["kyoku_idx"],
+                               "event_idx": d["event_idx"], "seat": d["seat"], "decision": d["decision"], "choices": d["choices"],
+                               "model": "rulebot", "selection": mode})
+    if log is None:
+        raise RuntimeError("game did not finish")
+    annots.sort(key=lambda r: (r["kyoku_idx"], r["event_idx"], r["seat"]))
+    return log, annots
+
+
+def predict_of(out, act: int, n: int) -> dict | None:
+    """D-100 の予測の頭の、選んだ行動の予測：和了する人（自分・下家・…・流局、自分から見た並び）、放銃の確率（打牌のとき）"""
+    pd = getattr(out, "pred", None)
+    if pd is None:
+        return None
+    from . import predict as P
+
+    if not len(P.DISCARD_KIND):
+        P._init_discard_kind()
+    j = torch.nonzero(pd["acts"] == act).flatten()
+    if len(j) == 0:
+        return None
+    j = int(j[0])
+    r = {"winner": [round(float(x), 4) for x in torch.softmax(pd["b"]["winner"][j].float(), -1)]}
+    if int(P.DISCARD_KIND[act]) >= 0:
+        r["deal_in"] = round(float(torch.sigmoid(pd["b"]["deal_in"][j].float())), 4)
+    return r
+
+
+# ---- HTTP
+def make_handler(gen: Generator, wait_seconds: float):
+    class H(BaseHTTPRequestHandler):
+        def _send(self, code: int, obj: dict, extra: dict | None = None) -> None:
+            body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            for k, v in (extra or {}).items():
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self) -> None:  # noqa: N802
+            path = self.path.split("?", 1)[0]
+            if path == "/api/status":
+                self._send(200, gen.status())
+            elif path == "/api/next":
+                deadline = time.time() + wait_seconds
+                while True:
+                    g = gen.take()
+                    if g is not None:
+                        self._send(200, g)
+                        return
+                    if time.time() >= deadline:
+                        self._send(503, {"status": "not_ready", "retry_after": 5}, {"Retry-After": "5"})
+                        return
+                    with gen.cv:
+                        gen.cv.notify_all()
+                    time.sleep(0.5)
+            else:
+                self._send(404, {"status": "not_found"})
+
+        def log_message(self, fmt, *args) -> None:  # アクセスの記録は出さない（パスを出さない）
+            return
+
+    return H
+
+
+def serve(a) -> None:
+    gen = Generator(Path(a.run), Path(a.out), a.seats.split(","), a.modes.split(","), a.threads, a.keep)
+    stop = threading.Event()
+    th = threading.Thread(target=gen.loop, args=(a.prefill, stop), daemon=True)
+    th.start()
+    srv = ThreadingHTTPServer(("127.0.0.1", a.port), make_handler(gen, a.wait))
+    try:
+        srv.serve_forever(poll_interval=0.5)
+    finally:
+        stop.set()
+        srv.server_close()
+
+
+def supervise(a, argv: list[str]) -> None:
+    """子のプロセス（サーバー本体）を立ち上げ、落ちたら間を空けて立ち上げ直す。PID は <out>/pids.json"""
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    child_args = [sys.executable, "-m", "mjrl.stream_gen", "child", *argv]
+    fails: list[float] = []
+    while True:
+        p = subprocess.Popen(child_args)
+        atomic_write(out / "pids.json", json.dumps({"supervisor": os.getpid(), "child": p.pid, "started_at": now_iso(), "port": a.port}))
+        code = p.wait()
+        now = time.time()
+        fails = [t for t in fails if now - t < 600] + [now]
+        with open(out / "restarts.jsonl", "a", encoding="utf-8") as f:
+            f.write(json.dumps({"time": now_iso(), "exit_code": code}) + "\n")
+        time.sleep(min(60.0, 2.0 ** min(len(fails), 6)))
+
+
+def stop_cmd(a) -> None:
+    """pids.json に書いた自分のプロセス（見張り役と子）だけを止める"""
+    pf = Path(a.out) / "pids.json"
+    if not pf.exists():
+        print("no pids.json")
+        return
+    pids = json.loads(pf.read_text(encoding="utf-8"))
+    for k in ("supervisor", "child"):
+        pid = pids.get(k)
+        if not pid:
+            continue
+        try:
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True)
+            else:
+                os.kill(pid, 15)
+            print(f"stopped {k} {pid}")
+        except OSError as ex:
+            print(f"{k} {pid}: {ex}")
+    pf.unlink(missing_ok=True)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("cmd", choices=["serve", "child", "stop"])
+    ap.add_argument("--run", default="runs/s1b5", help="実験のフォルダ（config.json と ckpt/ を読む）")
+    ap.add_argument("--out", default="stream", help="作った牌譜・状態・PID を置くフォルダ（runs/ の実験のフォルダとは別）")
+    ap.add_argument("--port", type=int, default=8790)
+    ap.add_argument("--threads", type=int, default=2, help="推論に使う CPU のスレッドの数")
+    ap.add_argument("--prefill", type=int, default=3, help="作り置きの局の数")
+    ap.add_argument("--keep", type=int, default=2000, help="保存しておく局の数の上限（古いものから消す）")
+    ap.add_argument("--seats", default="latest,latest,latest", help="席ごとに latest・rulebot・snap:<更新>")
+    ap.add_argument("--modes", default="greedy,sample", help="選び方を局ごとに順に回す")
+    ap.add_argument("--wait", type=float, default=20.0, help="/api/next で作り置きがないとき待つ秒数（過ぎたら 503）")
+    a, rest = ap.parse_known_args()
+    if a.cmd == "stop":
+        stop_cmd(a)
+    elif a.cmd == "child":
+        serve(a)
+    else:
+        supervise(a, [x for x in sys.argv[2:]])
+
+
+if __name__ == "__main__":
+    main()

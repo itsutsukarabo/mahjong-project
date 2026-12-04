@@ -1201,3 +1201,161 @@ def test_d120_non_duplicate_walls_and_d124_kita_watch(tmp_path, monkeypatch):
     evals = [[s[i : i + 12] for i in range(0, len(s), 12)] for s in seen if len(s) % 12 == 0]
     assert evals and all(len(set(b)) == 12 for e in evals for b in e)
     assert not set(evals[0][0]) & set(evals[-1][0])
+
+
+def _stream_run(tmp_path):
+    cfg = tiny(model__cand_head=True, model__cand_v2=True, model__cand_kan=True, model__predict=True, samples__every=0, ckpt__every=1)
+    run_updates(tmp_path / "run", cfg, 2)
+    return tmp_path / "run"
+
+
+def _wall_key(log: str) -> str:
+    ks = [json.loads(x) for x in log.splitlines() if '"kyoku_start"' in x]
+    return json.dumps([[k["tehais"], k["wall"]] for k in ks])
+
+
+def test_d125_stream_games_replay_and_have_the_samples_shape(tmp_path):
+    """D-125：配信用の牌譜はエンジンで最初から再生して同じイベント列になり、注釈が判断ポイントと一致する。全情報版で、イベントの
+    欄は samples の牌譜と同じ。返す内容にパスが入らない"""
+    import urllib.request
+    from http.server import ThreadingHTTPServer
+    import threading
+
+    from mjrl.samples import play_mode
+    from mjrl.stream_gen import Generator, make_handler
+
+    run = _stream_run(tmp_path)
+    g = Generator(run, tmp_path / "stream", ["latest", "latest", "rulebot"], ["greedy", "sample"], 1, 50, min_ckpt_age=0)
+    metas = [g.play_one() for _ in range(4)]
+    assert [m["selection"] for m in metas] == ["greedy", "sample", "greedy", "sample"]
+    keys: dict[str, set] = {}
+    for m in metas:
+        stem = g.games / f"{m['game_id']}.{m['selection']}"
+        log = stem.with_name(stem.name + ".mjlog.jsonl").read_text(encoding="utf-8")
+        ann = stem.with_name(stem.name + ".annot.jsonl").read_text(encoding="utf-8")
+        assert mj_py.validate_annotations(log, ann) > 0
+        ev = [json.loads(x) for x in log.splitlines()]
+        assert ev[0]["visibility"] == "full" and ev[0]["seed"]["game_seed"] == m["wall_seed"]
+        assert [p["name"] for p in ev[0]["players"]] == m["players"] and m["players"][2] == "rulebot"
+        for e in ev:
+            keys.setdefault(e["type"], set()).update(e)
+    cfg = g.cfg
+    cfg.samples.games = 2
+    sp = play_mode(cfg, g.latest[0], torch.device("cpu"), tmp_path / "samples", 0, "x", "greedy")
+    skeys: dict[str, set] = {}
+    for p in sp:
+        for x in p.read_text(encoding="utf-8").splitlines():
+            e = json.loads(x)
+            skeys.setdefault(e["type"], set()).update(e)
+    # 隠れた情報の扱いが samples と同じ（全情報版：配牌・牌山・塩・ツモの牌が見える。欄の集まりは局の中身で変わるので、見える情報で比べる）
+    def full_info(lines):
+        for e in lines:
+            if e["type"] == "kyoku_start":
+                assert "wall" in e and "wall_salt" in e and all("?" not in h for h in e["tehais"])
+            if e["type"] == "tsumo":
+                assert e["pai"] != "?"
+        return True
+
+    assert full_info([json.loads(x) for m in metas for x in (g.games / f"{m['game_id']}.{m['selection']}.mjlog.jsonl").read_text(encoding="utf-8").splitlines()])
+    assert full_info([json.loads(x) for p in sp for x in p.read_text(encoding="utf-8").splitlines()])
+    assert {"kyoku_start", "tsumo", "dahai"} <= set(keys) & set(skeys)
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(g, 1.0))
+    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th.start()
+    try:
+        base = f"http://127.0.0.1:{srv.server_address[1]}"
+        st = urllib.request.urlopen(base + "/api/status").read().decode("utf-8")
+        nx = urllib.request.urlopen(base + "/api/next").read().decode("utf-8")
+        import re
+
+        for body in (st, nx):
+            assert not re.search(r"[A-Za-z]:[\\/]", body) and "Users" not in body and str(tmp_path.name) not in body
+        d = json.loads(nx)
+        assert d["game_id"] == metas[0]["game_id"] and d["mjlog"][0]["type"] == "game_start" and d["annot"]
+        assert {"model", "selection", "wall_seed", "created_at", "stage", "stage_label"} <= set(d)
+    finally:
+        srv.shutdown()
+
+
+def test_d125_stream_reloads_only_finished_checkpoints_and_recovers(tmp_path):
+    """D-125：新しいチェックポイントに次の局から読み替える。書きかけ（.tmp）は読まない、壊れたものは前のモデルで続ける。例外から立ち直る"""
+    import shutil
+    import threading
+    import time
+
+    from mjrl import stream_gen
+    from mjrl.stream_gen import Generator
+
+    run = _stream_run(tmp_path)
+    g = Generator(run, tmp_path / "stream", ["latest"] * 3, ["greedy"], 1, 50, min_ckpt_age=0)
+    g.play_one()
+    first = g.st.model_update
+    ck = sorted((run / "ckpt").glob("u*.pt"))[-1]
+    (run / "ckpt" / "u0000098.pt.tmp").write_bytes(b"partial")
+    g.play_one()
+    assert g.st.model_update == first and g.st.last_error is None
+    (run / "ckpt" / "u0000099.pt").write_bytes(b"broken")
+    g.play_one()
+    assert g.st.model_update == first and "u0000099.pt" in g.st.last_error["message"]
+    assert "Users" not in g.st.last_error["message"]
+    d = torch.load(ck, map_location="cpu", weights_only=False)
+    d["update"] = 100
+    torch.save(d, run / "ckpt" / "u0000100.pt")
+    m = g.play_one()
+    assert g.st.model_update == 100 and m["model"].endswith("@u100")
+    # 例外から立ち直る（1 回目の局で例外、その後は作れる）
+    real = stream_gen.play_game
+    calls = {"n": 0}
+
+    def flaky(*a, **k):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("boom")
+        return real(*a, **k)
+
+    stream_gen.play_game = flaky
+    try:
+        before = len(g.ready())
+        stop = threading.Event()
+        th = threading.Thread(target=g.loop, args=(before + 1, stop), daemon=True)
+        th.start()
+        t0 = time.time()
+        while len(g.ready()) <= before and time.time() - t0 < 120:
+            time.sleep(0.2)
+        stop.set()
+        th.join(timeout=10)
+    finally:
+        stream_gen.play_game = real
+    assert len(g.ready()) > before and "boom" in g.st.last_error["message"]
+    shutil.rmtree(run / "ckpt")
+    g.play_one()  # チェックポイントが消えても前のモデルで続ける
+
+
+def test_d126_stream_walls_never_repeat(tmp_path):
+    """D-126：続けて作った局と、サーバーを作り直した前後で、牌山の種と中身が重ならない。種は学習・評価・最終確認・samples の種とも重ならない"""
+    from mjrl.evaluate import eval_seed
+    from mjrl.samples import FRESH_NS
+    from mjrl.stream_gen import Generator, wall_seed
+
+    run = _stream_run(tmp_path)
+    out = tmp_path / "stream"
+    g = Generator(run, out, ["latest"] * 3, ["greedy", "sample"], 1, 10_000, min_ckpt_age=0)
+    metas = [g.play_one() for _ in range(60)]
+    # 作り直す（state.json を消しても、保存した局の後から数える）
+    (out / "state.json").unlink()
+    g2 = Generator(run, out, ["latest"] * 3, ["greedy", "sample"], 1, 10_000, min_ckpt_age=0)
+    metas += [g2.play_one() for _ in range(30)]
+    counters = [m["counter"] for m in metas]
+    assert counters == list(range(90))
+    seeds = [m["wall_seed"] for m in metas]
+    assert len(set(seeds)) == 90
+    walls = [_wall_key((g.games / f"{m['game_id']}.{m['selection']}.mjlog.jsonl").read_text(encoding="utf-8")) for m in metas]
+    assert len(set(walls)) == 90
+    # 種の名前空間：通し番号 0..19,999 の種は、学習・samples・評価・最終確認の種（それぞれ 0..19,999）と重ならない
+    mine = {wall_seed(i) for i in range(20_000)}
+    others = set()
+    for base in (20261201, 20261202, 20261205, 777, 777 ^ FRESH_NS):
+        others |= {int(mj_py.game_seed(base, i)) for i in range(20_000)}
+    for base in (900001, 900001 + 500, 7_100_001, 7_100_001 + 500, 4_200_001, 5_300_001, 8_300_001):
+        others |= {eval_seed(base, i) for i in range(20_000)}
+    assert len(mine) == 20_000 and not mine & others
