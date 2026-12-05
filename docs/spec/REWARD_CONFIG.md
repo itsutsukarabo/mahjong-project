@@ -21,6 +21,8 @@
 
 雀魂の段位点 ＝ 順位点 ＋（終局時の持ち点 − 初期持ち点）÷ 1000（出典：game8 の段位戦の解説。下の G8）。
 
+カリキュラムの ②（`docs/02_RL_DESIGN.md`）の報酬は、この式を §4 で正規化したものそのもの（D-135。①-b の点数の部分は足さない。実装は `mj_features::reward::Preset::reward` と、それを正規化した `rewards_normalized`）。1 局戦では「終局時の持ち点」はその局の後の持ち点。
+
 ## 2. 設定の形式（TOML）
 ```toml
 [preset.tenhou-sanma-7dan-tonnan]
