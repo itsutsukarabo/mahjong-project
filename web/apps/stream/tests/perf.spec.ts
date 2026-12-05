@@ -75,15 +75,17 @@ async function measure(page: Page, seconds: number, throttle = 1): Promise<{ win
   await page.waitForTimeout(5000);
   await page.evaluate(() => (window as unknown as { __perf: { flush(): void } }).__perf.flush());
   const pos = () => page.evaluate(() => `${window.__stream.current()}#${window.__stream.event()}`);
-  const p0 = await pos();
-  const counts = new Set<string>();
+  // 10 秒ごとの位置が、毎回その前と違う（止まった画面を測っていない）。牌譜は 2 つしかなく繰り返すので、
+  // 「全部が違う」ではなく「続けて同じでない」で確かめる（同じ位置に 10 秒いたら止まっている）
+  let prev = await pos();
+  let same = 0;
   for (let t = 0; t < seconds; t += 10) {
     await page.waitForTimeout(10_000);
-    counts.add(await pos());
+    const now = await pos();
+    if (now === prev) same++;
+    prev = now;
   }
-  // 測っている間、牌譜は進み続けている（止まった画面を測っていない）
-  expect(counts.size, "playback advanced during the measurement").toBeGreaterThanOrEqual(Math.floor(seconds / 10) - 1);
-  expect([...counts]).not.toContain(p0);
+  expect(same, "playback advanced during every 10 seconds of the measurement").toBe(0);
   const windows = await page.evaluate(() => {
     const p = (window as unknown as { __perf: { flush(): PerfSummary; history: PerfSummary[] } }).__perf;
     p.flush();
