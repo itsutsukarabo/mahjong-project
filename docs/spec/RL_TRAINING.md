@@ -1062,6 +1062,7 @@ scratchpad の `speed_check.py`（s1a3 の設定から更新 25 回ずつ、6〜
   - Transformer の層の中の値を backward で計算し直す（`gpu.grad_checkpoint = true`、`model.CkptEncoderLayer`）。GPU では同じ設定で 2 回回しても重みが 0.003 ほど違い（GPU の計算の順の揺らぎ）、計算し直しありとなしの差も同じ大きさ（0.0028）
   - 学習の上限 0.65 → 0.45、評価 0.1、`expandable_segments:True`（設定の既定値も D-138 の値にした）
 - 測定（s2b-B の設定、学習だけ、6 更新）：学習の確保の最大 9.05 → 4.0〜4.3GiB、GPU 全体 11.5 → 7.4〜7.6GB、1 更新 34〜37 → 35〜38 秒（学習の段 10.0 → 11.4 秒）
+- 確かめ（やり直した s2b-B の u0〜36、学習・評価・配信が同時に動いている状態。`runs/d138/gpu_200ms.csv` の 0.2 秒ごとの nvidia-smi、7,227 点）：GPU 全体の最大 9,116MiB（u25 の重い評価の最中。u0 の重い評価の最中は 8,357MiB）、中央値 8,640MiB、99% 点 9,097MiB。学習の予約の最大 5,128MiB・確保の最大 4,072MiB。1 更新の時間（u2〜30 の中央値）37.9 秒（重い評価と重ならない 22 更新）、44.8 秒（重なる 7 更新）。比べ：D-138 の直しの前の同じ設定（学習だけ）33〜37 秒
 
 ## 21. 予測の通信簿（D-134）
 - 道具：`uv run python -m mjrl.predict_card --run runs/<実験> --model <モデル> --games 3000 --branch-per-kind 300 --reps 32 --out runs/predict_card/<名前>`（`predict_card.json`）。評価のたびにも書ける（`eval.predict_card_games` > 0 のとき、`runs/<実験>/predict_card.jsonl` に 1 行 1 評価。小さめの設定 `predict_card_branch_per_kind`・`predict_card_reps`）
