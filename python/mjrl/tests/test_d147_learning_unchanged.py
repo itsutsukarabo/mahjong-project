@@ -1,0 +1,286 @@
+"""D-147：北抜き・暗槓・加槓の「ツモった牌を使ったか」（D-146）は学習の仕組みに入れない。それを実装の前と後で同じ値になることで確かめる。
+
+- 実装の前の値を `d147_golden.json` に固定し、実装の後に同じかを比べる（作り直し：`MJ_D147_BLESS=1`。実装の前のコードでだけ作り直す）
+- 学習の入力（全部の判断ポイントの観測）・合法手の印・行動の番号・報酬・対局の終わりの記録（予測の頭の答えを含む）・rollout の行・AI の注釈
+- 牌譜を読む学習の道具（validate_annotations・打ち方の指標・放銃の内訳・放銃と着順・runs の比べ）が、牌譜の新しい欄があってもなくても、
+  欄の値が何でも同じ結果になる
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from pathlib import Path
+
+import mj_py
+import numpy as np
+import pytest
+import torch
+
+from mjrl.config import load
+
+ROOT = Path(__file__).resolve().parents[3]
+GOLDEN = Path(__file__).with_name("d147_golden.json")
+BLESS = os.environ.get("MJ_D147_BLESS") == "1"
+CONFIGS = ROOT / "python" / "mjrl" / "configs"
+ROW_KEYS = ("policy", "events_len", "events_overflow", "mask", "critic", "aux", "cand_x", "cand_waits", "label_deal_in", "shanten",
+            "branch_of", "branch_rep")
+SPECIAL = ("kita", "ankan", "kakan", "daiminkan")
+NAMES = mj_py.action_names()
+SPECIAL_IDX = np.array([i for i, n in enumerate(NAMES) if n.split(":")[0] in SPECIAL])
+
+
+def golden() -> dict:
+    return json.loads(GOLDEN.read_text(encoding="utf-8")) if GOLDEN.exists() else {}
+
+
+def check_golden(key: str, value: dict) -> None:
+    g = golden()
+    if BLESS:
+        g[key] = value
+        GOLDEN.write_text(json.dumps(g, ensure_ascii=False, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+        return
+    assert key in g, f"{key}: 固定の値がない（MJ_D147_BLESS=1 で実装の前のコードから作る）"
+    assert value == g[key], f"{key}: 実装の前と違う"
+
+
+def sha(*parts: bytes) -> str:
+    h = hashlib.sha256()
+    for p in parts:
+        h.update(p)
+    return h.hexdigest()
+
+
+def choose(row_key: tuple, mask: np.ndarray) -> int:
+    """局面の ID だけで決まる行動（表の並びに依らない）。北抜き・槓ができれば多めに選ぶ（その場面を多く通るため）"""
+    legal = np.nonzero(mask)[0]
+    rng = np.random.default_rng(int.from_bytes(hashlib.sha256(repr(row_key).encode()).digest()[:8], "little"))
+    special = np.intersect1d(legal, SPECIAL_IDX)
+    if len(special) and rng.random() < 0.6:
+        return int(rng.choice(special))
+    return int(rng.choice(legal))
+
+
+def play_rows(rules: str, games: int, length: str, seed: int) -> dict:
+    sched = []
+    for g in range(games):
+        # 半分の対局は 1 席を RuleBot（RuleBot の注釈も通す）。全席 RuleBot の卓は環境が受け付けない
+        bots = [False] * 3 if g % 2 == 0 else [s == g % 3 for s in range(3)]
+        sched.append((g, int(mj_py.game_seed(seed, g)), bots))
+    env = mj_py.VecEnv(rules=rules, num_tables=16, seed=seed, threads=1, record_logs=True, overrides=f"[table]\nlength = '{length}'",
+                       schedule=sched)
+    rows: dict[tuple, str] = {}
+    fins = []
+    b = env.observe()
+    while not env.is_done:
+        n = len(b["decision_id"])
+        acts = np.zeros(n, np.int64)
+        for i in range(n):
+            key = (int(b["game_id"][i]), int(b["kyoku_idx"][i]), int(b["event_idx"][i]), int(b["seat"][i]))
+            assert key not in rows
+            acts[i] = choose(key, b["mask"][i])
+            el = int(b["events_len"][i])
+            parts = [np.ascontiguousarray(b[k][i]).tobytes() for k in ROW_KEYS] + [np.ascontiguousarray(b["events"][i][:el]).tobytes()]
+            rows[key] = sha(*parts, str(int(acts[i])).encode())
+        b = env.step(b["decision_id"], acts)
+        fins += b["finished"]
+    assert len(fins) == games
+    kinds = {k: 0 for k in SPECIAL}
+    fin_digest = {}
+    for f in fins:
+        for line in f["log_jsonl"].splitlines():
+            t = json.loads(line)["type"]
+            if t in kinds:
+                kinds[t] += 1
+        rest = {k: v for k, v in f.items() if k != "log_jsonl"}
+        fin_digest[int(f["game_id"])] = sha(json.dumps(rest, sort_keys=True, default=str).encode())
+    return {
+        "games": games, "decisions": len(rows), "events": kinds,
+        "rows_sha": sha(*(f"{k}:{v}".encode() for k, v in sorted(rows.items()))),
+        "finished_sha": sha(*(f"{k}:{v}".encode() for k, v in sorted(fin_digest.items()))),
+    }
+
+
+@pytest.mark.parametrize("rules", ["tenhou-sanma", "mjsoul-sanma"])
+@pytest.mark.parametrize("length,games", [("single", 200), ("hanchan", 20)])
+def test_d147_observations_rewards_and_records_unchanged(rules, length, games):
+    """全部の判断ポイントの観測（バイト）・選んだ行動・対局の終わりの記録（報酬・統計・予測の頭の答え・RuleBot の判断）が実装の前と同じ。
+    北抜き・暗槓・加槓を通る局が入っている"""
+    r = play_rows(rules, games, length, 20261206)
+    assert r["events"]["kita"] > 0 and r["events"]["ankan"] > 0 and r["events"]["kakan"] > 0, r["events"]
+    check_golden(f"rows/{rules}/{length}", r)
+
+
+def test_d147_action_space_unchanged():
+    """行動の番号と名前の対応、観測の区画の大きさ（合法手の印の並び）が同じ。北抜きは 74 番の `kita` 1 つ"""
+    env = mj_py.VecEnv(rules="tenhou-sanma", num_tables=1, seed=0)
+    v = {"names_sha": sha("\n".join(NAMES).encode()), "num_actions": env.num_actions, "policy_layout": env.policy_layout,
+         "policy_dim": env.policy_dim, "critic_dim": env.critic_dim, "cand_x_dim": env.cand_x_dim, "aux_dim": env.aux_dim,
+         "max_events": env.max_events, "aux_sections": mj_py.aux_sections(), "rule_feature_keys": mj_py.rule_feature_keys()}
+    v = json.loads(json.dumps(v))
+    assert [n for n in NAMES if n.startswith("kita")] == ["kita"] and NAMES.index("kita") == 74
+    check_golden("action_space", v)
+
+
+def tiny_cfg():
+    cfg = load(CONFIGS / "tiny-test.toml")
+    cfg.env.threads = 1
+    cfg.samples.every = 0
+    return cfg
+
+
+def test_d147_rollout_rows_unchanged(tmp_path, monkeypatch):
+    """小さな設定（CPU）で決まった種の 3 回の更新の rollout の行（観測・行動・報酬・done・next・確率）と、更新の後の重みが同じ"""
+    from mjrl import rollout
+    from mjrl.train import Trainer
+
+    torch.manual_seed(0)
+    seen = []
+    real = rollout.Collector.collect
+
+    def wrapped(self, *a, **k):
+        rows = real(self, *a, **k)
+        parts = [np.ascontiguousarray(x).tobytes() for x in (rows.table, rows.seat, rows.game_id, rows.step, rows.phi, rows.reward,
+                                                             rows.done, rows.next)]
+        for name in sorted(rows.t):
+            parts.append(name.encode() + rows.t[name].detach().cpu().contiguous().numpy().tobytes())
+        seen.append(sha(*parts))
+        return rows
+
+    monkeypatch.setattr(rollout.Collector, "collect", wrapped)
+    tr = Trainer(tiny_cfg(), tmp_path / "run")
+    tr.train(max_updates=3, log_every=0)
+    w = sha(*(k.encode() + v.detach().cpu().contiguous().numpy().tobytes() for k, v in sorted(tr.model.state_dict().items())))
+    assert len(seen) == 3
+    check_golden("rollout_tiny", {"rows": seen, "weights": w})
+
+
+def tiny_model(cfg):
+    from mjrl.model import Dims, MjModel
+
+    env = mj_py.VecEnv(rules=cfg.env.rules, num_tables=1, seed=0, reward=cfg.env.reward, overrides=cfg.env.overrides())
+    torch.manual_seed(7)
+    return MjModel(cfg.model, Dims(env.policy_dim, env.critic_dim, env.max_events)).eval()
+
+
+def test_d147_annotations_unchanged(tmp_path):
+    """AI の注釈の decision・choices（と RuleBot の注釈）が同じ。北抜きは `kita` のまま（`kita:tsumogiri` を出さない）"""
+    from mjrl.samples import play_mode
+
+    cfg = tiny_cfg()
+    cfg.samples.games = 40
+    m = tiny_model(cfg)
+    out = {}
+    for mode in ("greedy", "sample"):
+        paths = play_mode(cfg, m, torch.device("cpu"), tmp_path / mode, 0, "d147", mode)
+        rows = []
+        assert paths and all(p.name.endswith(".mjlog.jsonl") for p in paths)
+        for p in sorted(paths):
+            for x in p.with_name(p.name.replace(".mjlog.", ".annot.")).read_text(encoding="utf-8").splitlines():
+                a = json.loads(x)
+                rows.append(json.dumps([a["game_id"], a["kyoku_idx"], a["event_idx"], a["seat"], a["model"], a["decision"], a.get("choices")]))
+                assert "kita:tsumogiri" not in [a["decision"], *(a.get("choices") or [])]
+        out[mode] = {"n": len(rows), "sha": sha(*(r.encode() for r in rows)),
+                     "kita": sum('"kita"' in r for r in rows)}
+    assert out["greedy"]["kita"] + out["sample"]["kita"] > 0
+    check_golden("annotations_tiny", out)
+
+
+# ---- 牌譜を読む学習の道具：新しい欄があってもなくても、値が何でも同じ結果
+VARIANTS = ("as_is", "stripped", "all_true", "all_false")
+
+
+def edit_log(log: str, variant: str) -> str:
+    if variant == "as_is":
+        return log
+    out = []
+    for line in log.splitlines():
+        e = json.loads(line)
+        if e["type"] in ("kita", "ankan", "kakan"):
+            e.pop("tsumogiri", None)
+            if variant != "stripped":
+                e["tsumogiri"] = variant == "all_true"
+        out.append(json.dumps(e, ensure_ascii=False))
+    return "\n".join(out) + "\n"
+
+
+class EditedEnv:
+    """mj_py.VecEnv の代わり：終わった対局の牌譜の kita・ankan・kakan の欄を変える（ほかは同じ）"""
+
+    variant = "as_is"
+
+    def __init__(self, *a, **k):
+        k["threads"] = 1  # 表の並びを決める（抽選の乱数の割り当てが変わらないように）
+        self._env = mj_py.VecEnv(*a, **k)
+
+    def __getattr__(self, name):
+        return getattr(self._env, name)
+
+    def _fix(self, b):
+        for f in b["finished"]:
+            if f.get("log_jsonl"):
+                f["log_jsonl"] = edit_log(f["log_jsonl"], EditedEnv.variant)
+        return b
+
+    def observe(self):
+        return self._fix(self._env.observe())
+
+    def step(self, *a, **k):
+        return self._fix(self._env.step(*a, **k))
+
+
+def validate(log: str, ann: str):
+    try:
+        return mj_py.validate_annotations(log, ann)
+    except ValueError as ex:
+        return f"error: {ex}"
+
+
+def run_log_tools(variant: str, tmp: Path, monkeypatch) -> dict:
+    from mjrl import dealin_rank, diagnose_dealin, measure, samples
+
+    EditedEnv.variant = variant
+    fake = type("mj_py_edited", (), {k: getattr(mj_py, k) for k in dir(mj_py) if not k.startswith("__")})
+    fake.VecEnv = EditedEnv
+    for mod in (dealin_rank, diagnose_dealin, measure, samples):
+        monkeypatch.setattr(mod, "mj_py", fake, raising=False)
+    cfg = tiny_cfg()
+    cfg.eval.walls = 6
+    cfg.samples.games = 12
+    m = tiny_model(cfg)
+    dev = torch.device("cpu")
+    res = {}
+    fins = dealin_rank.play(cfg, m, 6, True, dev, 3)
+    res["dealin_rank"] = dealin_rank.count(fins)
+    res["diagnose_dealin"] = dict(diagnose_dealin.play(cfg, m, 6, True, 3))
+    acts = measure.Acts()
+    layout = mj_py.VecEnv(rules=cfg.env.rules, num_tables=1, seed=0, overrides=cfg.env.overrides()).policy_layout
+    res["measure"] = measure.run(m, cfg, 12, 5, (1,), acts, layout, dev)
+    paths = samples.play_mode(cfg, m, dev, tmp / variant, 0, "d147", "greedy")
+    logs = sorted(p for p in paths if p.name.endswith(".mjlog.jsonl"))
+    res["validate"] = [validate(p.read_text(encoding="utf-8"), p.with_name(p.name.replace(".mjlog.", ".annot.")).read_text(encoding="utf-8"))
+                       for p in logs]
+    return json.loads(json.dumps(res, default=str, sort_keys=True))
+
+
+@pytest.mark.parametrize("variant", VARIANTS[1:])
+def test_d147_log_tools_ignore_the_field(variant, tmp_path, monkeypatch):
+    """放銃と着順（dealin_rank）・放銃の内訳（diagnose_dealin）・打ち方の指標（measure）・注釈の再生の確かめ（validate_annotations）が、
+    kita・ankan・kakan の tsumogiri の欄を消しても、全部 true・全部 false にしても、そのままのときと同じ"""
+    base = run_log_tools("as_is", tmp_path, monkeypatch)
+    other = run_log_tools(variant, tmp_path, monkeypatch)
+    if variant != "stripped" and engine_format_version() == "0.5":
+        # 実装の前の再生（mj-log replay）は牌譜のイベントの欄を全部比べるので、欄を足した牌譜は通らない。実装の後は通ることを確かめる
+        base.pop("validate")
+        other.pop("validate")
+    assert other == base
+
+
+def engine_format_version() -> str:
+    env = mj_py.VecEnv(rules="tenhou-sanma", num_tables=1, seed=0, record_logs=True, overrides="[table]\nlength = 'single'")
+    b = env.observe()
+    while True:
+        b = env.step(b["decision_id"], np.array([int(np.nonzero(m)[0][0]) for m in b["mask"]], np.int64))
+        if b["finished"]:
+            return json.loads(b["finished"][0]["log_jsonl"].splitlines()[0])["format_version"]

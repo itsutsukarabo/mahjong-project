@@ -1,0 +1,270 @@
+{
+ "action_space": {
+  "aux_dim": 210,
+  "aux_sections": [
+   [
+    "opp_hand",
+    102
+   ],
+   [
+    "opp_shanten",
+    3
+   ],
+   [
+    "opp_tenpai",
+    3
+   ],
+   [
+    "opp_waits",
+    102
+   ]
+  ],
+  "cand_x_dim": 837,
+  "critic_dim": 173,
+  "max_events": 192,
+  "names_sha": "136314da6a33d288f0b5d4ca8e3841dff5468bbb1ccb7f5967c5901a28772d67",
+  "num_actions": 325,
+  "policy_dim": 441,
+  "policy_layout": [
+   [
+    "hand",
+    0,
+    74
+   ],
+   [
+    "self",
+    74,
+    4
+   ],
+   [
+    "discard_candidates",
+    78,
+    111
+   ],
+   [
+    "table",
+    189,
+    17
+   ],
+   [
+    "seats",
+    206,
+    32
+   ],
+   [
+    "tiles",
+    238,
+    68
+   ],
+   [
+    "rules",
+    306,
+    129
+   ],
+   [
+    "reward",
+    435,
+    6
+   ]
+  ],
+  "rule_feature_keys": [
+   "table.num_players",
+   "table.length",
+   "table.length",
+   "table.length",
+   "table.extension",
+   "table.extension",
+   "table.extension_threshold",
+   "table.extension_threshold_counts_kyotaku",
+   "table.extension_last_wind",
+   "table.extension_last_wind",
+   "table.extension_last_wind",
+   "table.extension_last_wind",
+   "table.extension_renchan",
+   "table.extension_renchan",
+   "table.oorasu_stop",
+   "table.oorasu_stop",
+   "table.tobi",
+   "table.tobi",
+   "table.tobi",
+   "table.tie_break",
+   "table.tie_break",
+   "table.leftover_kyotaku",
+   "table.leftover_kyotaku",
+   "points.starting",
+   "points.returning",
+   "points.uma",
+   "points.uma",
+   "points.uma",
+   "points.uma",
+   "points.tsumo_payment",
+   "points.tsumo_payment",
+   "points.tsumo_payment",
+   "points.honba_ron",
+   "points.honba_tsumo_each",
+   "points.noten_penalty_total",
+   "points.riichi_deposit",
+   "points.kiriage_mangan",
+   "points.kazoe_yakuman",
+   "points.min_han",
+   "points.double_wind_pair_fu",
+   "points.rinshan_tsumo_fu",
+   "tiles.manzu",
+   "tiles.manzu",
+   "tiles.red_fives.m",
+   "tiles.red_fives.p",
+   "tiles.red_fives.s",
+   "wall.dora_indicator_slots",
+   "wall.dead_wall",
+   "wall.rinshan_max",
+   "calls.chi",
+   "calls.kuitan",
+   "calls.atozuke",
+   "calls.kuikae",
+   "calls.kuikae",
+   "calls.kuikae",
+   "calls.haitei_call",
+   "calls.max_ron",
+   "calls.multi_ron_deposit",
+   "calls.multi_ron_deposit",
+   "calls.furiten_on_yakuless_pass",
+   "riichi.min_points",
+   "riichi.requires_draw",
+   "riichi.furiten_riichi",
+   "riichi.ankan_after_riichi",
+   "riichi.ankan_after_riichi",
+   "riichi.ankan_after_riichi",
+   "riichi.no_deposit_on_deal_in",
+   "riichi.pure_karaten_riichi",
+   "dora.ippatsu",
+   "dora.ura",
+   "dora.kan_dora",
+   "dora.kan_ura",
+   "dora.kan_dora_timing",
+   "dora.kan_dora_timing",
+   "dora.kan_dora_timing",
+   "dora.kan_dora_timing",
+   "dora.kan_dora_on_kita",
+   "dora.ippatsu_on_chankan",
+   "kita.mode",
+   "kita.mode",
+   "kita.mandatory",
+   "kita.after_pon",
+   "kita.after_riichi",
+   "kita.after_riichi",
+   "kita.ron_on_kita",
+   "kita.ron_on_discard",
+   "kita.ron_counts_as_chankan",
+   "kita.breaks_ippatsu",
+   "kita.ippatsu_on_kita_ron",
+   "kita.breaks_first_turn",
+   "kita.north_as_meld",
+   "kita.north_as_meld",
+   "kita.dora_per_kita",
+   "kita.furiten",
+   "kita.pon_north",
+   "kita.daiminkan_north",
+   "kita.ankan_north",
+   "draws.kyushu_kyuhai",
+   "draws.suukaikan",
+   "draws.all_riichi",
+   "draws.same_wind_discards",
+   "draws.all_ron",
+   "draws.abortive_renchan",
+   "draws.nagashi_mangan",
+   "draws.nagashi_payment",
+   "draws.nagashi_payment",
+   "draws.nagashi_pays_honba",
+   "draws.nagashi_takes_kyotaku",
+   "draws.nagashi_with_own_calls",
+   "draws.renchan",
+   "draws.renchan",
+   "draws.renchan",
+   "draws.keishiki_tenpai",
+   "draws.keishiki_tenpai",
+   "draws.keishiki_tenpai",
+   "draws.noten_declaration",
+   "yakuman.composite",
+   "yakuman.double_special",
+   "yakuman.pao",
+   "yakuman.pao",
+   "yakuman.pao",
+   "yakuman.pao_ron_split",
+   "yakuman.pao_scope",
+   "yakuman.pao_scope",
+   "yakuman.pao_honba",
+   "yakuman.pao_honba",
+   "yakuman.pao_tsumo_honba",
+   "yakuman.pao_tsumo_honba",
+   "yakuman.kokushi_ron_on_ankan"
+  ]
+ },
+ "annotations_tiny": {
+  "greedy": {
+   "kita": 651,
+   "n": 2368,
+   "sha": "b825ceda469151877eec7f58ce1c49493c9cc61b1f8f547ab0e0d50d367292dd"
+  },
+  "sample": {
+   "kita": 660,
+   "n": 2471,
+   "sha": "edae2452fbea2cf3cb9f56e08215ed9346da3e5236189c113cc12f648f7a119e"
+  }
+ },
+ "rollout_tiny": {
+  "rows": [
+   "5f3403f9efa3fa8ac9fb243a2eefa197d90f5dd9b682386e811162222f706599",
+   "4bdfb19b03e686e3d65941fb07d46f3030c523a4500ec436f0badcb852dc158f",
+   "9ca02447ec611e2eab640171bc3ff9b832bc43c87fb665b7d577b35804eb743f"
+  ],
+  "weights": "503c3276af5a65be77aba28a3fef6fbefc8ead9b17d455717e078286d958bc38"
+ },
+ "rows/mjsoul-sanma/hanchan": {
+  "decisions": 7496,
+  "events": {
+   "ankan": 24,
+   "daiminkan": 19,
+   "kakan": 37,
+   "kita": 459
+  },
+  "finished_sha": "c1c2925189c9f3b29fd5f2ba07625e7d773dcd7971bb5b5660804471ea19433f",
+  "games": 20,
+  "rows_sha": "0af172c929f2b10a6be58834bd911f37f68d4928b1f442f6aa757953d288e332"
+ },
+ "rows/mjsoul-sanma/single": {
+  "decisions": 9223,
+  "events": {
+   "ankan": 20,
+   "daiminkan": 29,
+   "kakan": 25,
+   "kita": 616
+  },
+  "finished_sha": "d32089c3f536021a354389801cab3aec4c7f6befb85992cec8a23b0ebbc62cfa",
+  "games": 200,
+  "rows_sha": "e6ab06c98737332b052e308c2f86e6696645b1d6bc91d7995591dbf8e8d00c4f"
+ },
+ "rows/tenhou-sanma/hanchan": {
+  "decisions": 7333,
+  "events": {
+   "ankan": 23,
+   "daiminkan": 19,
+   "kakan": 36,
+   "kita": 446
+  },
+  "finished_sha": "977173f923c0768a3e3f53d446204cd2182f87841d494b89950d0c82d9d96081",
+  "games": 20,
+  "rows_sha": "2ab67b509e372570ff5a5e6850dc9b2b30b2a022371ab80cfc9e6046ed842a11"
+ },
+ "rows/tenhou-sanma/single": {
+  "decisions": 9223,
+  "events": {
+   "ankan": 20,
+   "daiminkan": 29,
+   "kakan": 25,
+   "kita": 616
+  },
+  "finished_sha": "d32089c3f536021a354389801cab3aec4c7f6befb85992cec8a23b0ebbc62cfa",
+  "games": 200,
+  "rows_sha": "bf4bbf15fe106529ae298a32552862dffd34c6af284e35d20d96505613a339f4"
+ }
+}
