@@ -87,3 +87,86 @@ export function playCues(root: HTMLElement, before: Rects, cues: Cues, opts: Pla
   }
   return count;
 }
+
+/** ツモった牌を使った北抜き・暗槓・加槓の色（ツモ切りの牌と同じ明るさ。style.ts の .river-tsumogiri）と時間（REPLAY_UI §5.4） */
+export const FLASH_DIM = 0.86;
+export const FLASH_HOLD_MS = 2000;
+export const FLASH_FADE_MS = 200;
+
+/** 色を変えるもの（@mj/table-model の DrawnUse のうち、ここで使う所） */
+export interface FlashUse {
+  kyoku_idx: number;
+  event_idx: number;
+  actor: number;
+  kind: "kita" | "ankan" | "kakan";
+  tile: string;
+  meld_index: number | null;
+  kita_index: number | null;
+}
+
+/**
+ * 色を変える牌の要素：北抜きは抜いた北、加槓は加えた牌、暗槓は槓の牌の中でツモった牌と同じ牌（赤 5 も区別する）。
+ * 暗槓は表の牌を選ぶ（伏せた牌の裏の色は変えない）。表に同じ牌がないとき（赤 5 が表の 2 枚を占めるなど）だけ伏せた牌
+ */
+export function flashElement(root: HTMLElement, u: FlashUse): HTMLElement | null {
+  const q = (k: string) => root.querySelector<HTMLElement>(`[data-key="${k}"]`);
+  if (u.kind === "kita") return u.kita_index === null ? null : q(placeKey({ kind: "kita", seat: u.actor, index: u.kita_index }));
+  if (u.meld_index === null) return null;
+  if (u.kind === "kakan") return q(placeKey({ kind: "kakan", seat: u.actor, index: u.meld_index }));
+  const meld = q(placeKey({ kind: "meld", seat: u.actor, index: u.meld_index }));
+  if (!meld) return null;
+  const tiles = [...meld.querySelectorAll<HTMLElement>(".tile")];
+  const up = tiles.filter((t) => t.dataset.meldTile === "up" && t.dataset.tile === u.tile);
+  return up[up.length - 1] ?? tiles.find((t) => t.dataset.meldTile === "down" && t.dataset.hidden === u.tile) ?? null;
+}
+
+/**
+ * ツモった牌を使った北抜き・暗槓・加槓の色の変化（2 秒そのまま、0.2 秒で戻る）。卓は 1 手ごとに描き直すので、
+ * 始めた時刻を覚えておき、描き直すたびに新しい要素へ、経った時間の所から続きを付ける。filter だけのアニメーションで、
+ * 合成のスレッドで動く（毎フレームの JS はない）
+ */
+export class Flashes {
+  private list: { use: FlashUse; start: number }[] = [];
+
+  add(use: FlashUse, now = performance.now()): void {
+    this.list = this.list.filter((x) => !(x.use.kyoku_idx === use.kyoku_idx && x.use.event_idx === use.event_idx));
+    this.list.push({ use, start: now });
+  }
+
+  clear(): void {
+    this.list = [];
+  }
+
+  /** 続いている数（テスト用） */
+  get size(): number {
+    return this.list.length;
+  }
+
+  /**
+   * 描き直した後に呼ぶ。今の時点（局・イベント）より後のもの、別の局のもの、終わったものは捨てる。付けたアニメーションの数を返す
+   */
+  apply(root: HTMLElement, at: { kyoku_idx: number; event_idx: number }, now = performance.now()): number {
+    const total = FLASH_HOLD_MS + FLASH_FADE_MS;
+    this.list = this.list.filter((x) => x.use.kyoku_idx === at.kyoku_idx && x.use.event_idx <= at.event_idx && now - x.start < total);
+    let count = 0;
+    for (const { use, start } of this.list) {
+      const e = flashElement(root, use);
+      if (!e || e.dataset.flash) continue;
+      e.dataset.flash = "drawn";
+      const a = e.animate(
+        [
+          { filter: `brightness(${FLASH_DIM})` },
+          { filter: `brightness(${FLASH_DIM})`, offset: FLASH_HOLD_MS / total },
+          { filter: "brightness(1)" },
+        ],
+        { duration: total, easing: "linear" },
+      );
+      a.currentTime = Math.max(0, now - start);
+      a.onfinish = () => {
+        delete e.dataset.flash;
+      };
+      count++;
+    }
+    return count;
+  }
+}

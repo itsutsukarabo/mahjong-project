@@ -12,9 +12,10 @@ export function el(tag: string, cls: string, text?: string): HTMLElement {
 
 /**
  * 副露1つを描く。牌の並び・横向き・伏せ・重ねは @mj/table-model の meldLayout が決める（REPLAY_UI §2.4）。
- * 横の牌・伏せた牌も赤5は赤で描く（伏せた牌は裏）。どの席でも同じ決まりで描き、席の向きは外側の回転で合わせる
+ * 横の牌・伏せた牌も赤5は赤で描く（伏せた牌は裏）。どの席でも同じ決まりで描き、席の向きは外側の回転で合わせる。
+ * addedKey は加槓で加えた牌のキー（アニメーション・色の変化の行き先）
  */
-export function meldEl(m: Meld, seat: number, n: number, tiles: TileRenderer, key?: string): HTMLElement {
+export function meldEl(m: Meld, seat: number, n: number, tiles: TileRenderer, key?: string, addedKey?: string): HTMLElement {
   const box = el("span", `meld meld-${m.type}`);
   box.dataset.meld = m.type;
   if (key) box.dataset.key = key;
@@ -28,7 +29,9 @@ export function meldEl(m: Meld, seat: number, n: number, tiles: TileRenderer, ke
     if (slot.length > 1) {
       // 加槓：横の牌の上に、加えた牌を横向きで重ねる（上が加えた牌）
       const stack = el("span", "kakan-stack");
-      stack.append(...slot.map(one));
+      const ts = slot.map(one);
+      if (addedKey && ts[0]) ts[0].dataset.key = addedKey;
+      stack.append(...ts);
       box.append(stack);
     } else if (slot[0]) box.append(one(slot[0]));
   }

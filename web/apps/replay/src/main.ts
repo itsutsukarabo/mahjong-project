@@ -1,14 +1,14 @@
 // 牌譜再生画面。牌譜を WASM（Worker）に渡して卓の状態を受け取り、2D レンダラーで描くだけ（原則1）。
 // 配置・帯・アニメーション・結果の窓の決めごとは docs/spec/REPLAY_UI.md。
 // URL の引数：log（牌譜の URL）、annot（注釈の URL）、kyoku（局の番号 0〜）、event（event_idx、負なら後ろから）、
-// dev（0/1）、seat（下の席）、ai（0/1：AI の判断）、anim（0/1：アニメーション）、layout（auto/landscape/portrait）、speed（ms/手）、
+// hide（1：他家の手牌を伏せる。前の dev=0 も同じ）、hideseed（伏せた手牌のでたらめな位置の種。既定は開くたびに変わる）、seat（下の席）、ai（0/1：AI の判断）、anim（0/1：アニメーション）、layout（auto/landscape/portrait）、speed（ms/手）、
 // predict（1：予測の確認を開いておく。REPLAY_UI §12）
 import { Engine } from "@mj/engine";
 import type { TableView } from "@mj/log-types";
 import {
-  captureRects, chooseLayout, computeMetrics, css, ensureTileSprite, prepareTiles, type LayoutKind, playCues, render, renderSide, sideCss,
+  Flashes, captureRects, chooseLayout, computeMetrics, css, ensureTileSprite, prepareTiles, type LayoutKind, playCues, render, renderSide, sideCss,
 } from "@mj/render-2d";
-import { ReplayModel, type SelectionMode, cuesBetween, detectSelectionMode, layoutAnnotation, parsePredictEntries } from "@mj/table-model";
+import { type Cues, type DrawnUse, ReplayModel, type SelectionMode, cuesBetween, detectSelectionMode, layoutAnnotation, parsePredictEntries } from "@mj/table-model";
 import { PredictPanel, predictCss } from "./predict-panel";
 
 const FIXTURES: [string, string, string | null][] = [
@@ -58,10 +58,18 @@ let closedGameEnd = false;
 let source: { log: string | null; annot: string | null } = { log: null, annot: null };
 /** 計測（テスト用）：描画にかかった時間（ms）と、最後に動かしたアニメーションの数 */
 const perf = { renders: 0, totalMs: 0, maxMs: 0, lastAnims: 0 };
+/** 北抜き・暗槓・加槓でツモった牌を使ったときの色（REPLAY_UI §5.4） */
+const flashes = new Flashes();
+/** 伏せた手牌のでたらめな位置の種（REPLAY_UI §5.5。テストでは hideseed で決める） */
+const hideSeed = params.get("hideseed") !== null ? Number(params.get("hideseed")) : Math.floor(Math.random() * 2 ** 31);
+/** 最後に動かした手がかり（テスト用） */
+let lastCues: Cues | null = null;
 
 const speed = () => Number($<HTMLSelectElement>("speed").value || 400);
 const animOn = () => $<HTMLInputElement>("anim").checked;
 const viewSeat = () => Number($<HTMLSelectElement>("viewSeat").value || 0);
+/** 他家の手牌を伏せるか（GAME_UI の見せ方で描く） */
+const hiding = () => $<HTMLInputElement>("hide").checked;
 const resultKey = (v: TableView) => (v.result ? `${v.kyoku_idx}:${v.result.horas.length}:${v.result.ryukyoku ? 1 : 0}` : null);
 const resultVisible = () => {
   if (!model) return false;
@@ -97,8 +105,11 @@ function draw(animate = false): void {
   const mine = here.find((a) => a.seat === seat);
   const s = v.seats[seat];
   const before = animate && animOn() ? captureRects(host) : null;
+  const hide = hiding();
+  // 伏せている間は、ほかの席の判断（選んだ打牌などから手牌が分かる）を出さない
+  const shown = hide ? here.filter((a) => a.seat === seat) : here;
   render(host, v, {
-    devMode: $<HTMLInputElement>("dev").checked,
+    devMode: !hide,
     viewSeat: seat,
     metrics,
     meta: model.meta,
@@ -107,7 +118,7 @@ function draw(animate = false): void {
       loaded: annotLoaded,
       annotation: mine && s ? layoutAnnotation(mine, s) : null,
       mode,
-      otherSeats: here.filter((a) => a.seat !== seat).map((a) => a.seat),
+      otherSeats: shown.filter((a) => a.seat !== seat).map((a) => a.seat),
     },
     showResult: resultVisible(),
     showGameEnd: gameEndVisible(),
@@ -123,9 +134,17 @@ function draw(animate = false): void {
   });
   if (before) {
     const d = timer !== null ? Math.min(MOVE_MS, Math.round(speed() * 0.6)) : MOVE_MS;
-    perf.lastAnims = playCues(host, before, cuesBetween(model.previous, v), { duration: d });
-  } else perf.lastAnims = 0;
-  if (kind === "landscape") renderSide($("side"), here, v, annotLoaded ? mode : null, showAi);
+    const use = model.drawnUse;
+    lastCues = cuesBetween(model.previous, v, { hidden: (x) => hide && x !== seat, seed: hideSeed, use });
+    perf.lastAnims = playCues(host, before, lastCues, { duration: d });
+    if (use?.used === "drawn") flashes.add(use);
+  } else {
+    perf.lastAnims = 0;
+    lastCues = null;
+  }
+  flashes.apply(host, v);
+  panel.setLocked(hide);
+  if (kind === "landscape") renderSide($("side"), shown, v, annotLoaded ? mode : null, showAi);
   $<HTMLSelectElement>("kyoku").value = String(model.kyokuPos);
   for (const [id, label] of [["junme", "junmeLabel"], ["junmeMenu", "junmeMenuLabel"]] as const) {
     const j = $<HTMLInputElement>(id);
@@ -193,7 +212,7 @@ async function openLog(text: string, annot: string | null, annotName: string | n
   stop();
   showError(null);
   const meta = await engine.load(text);
-  const m = await ReplayModel.open(meta, (k) => engine.kyokuStates(k));
+  const m = await ReplayModel.open(meta, (k) => engine.kyokuStates(k), (k) => engine.drawnUses(k));
   annotLoaded = false;
   mode = null;
   if (annot) {
@@ -269,7 +288,7 @@ function setup(): void {
   for (const id of ["junme", "junmeMenu"]) {
     $<HTMLInputElement>(id).oninput = (ev) => step((m) => m.seekJunme(Number((ev.target as HTMLInputElement).value)));
   }
-  for (const id of ["dev", "ai", "anim", "viewSeat", "layout"]) $(id).onchange = () => draw();
+  for (const id of ["hide", "ai", "anim", "viewSeat", "layout"]) $(id).onchange = () => draw();
   $("play").onclick = () => play();
   window.addEventListener("keydown", (e) => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
@@ -306,7 +325,7 @@ function setup(): void {
     if (resizeTimer !== null) window.clearTimeout(resizeTimer);
     resizeTimer = window.setTimeout(() => draw(), 60);
   });
-  $<HTMLInputElement>("dev").checked = params.get("dev") !== "0";
+  $<HTMLInputElement>("hide").checked = params.get("hide") === "1" || params.get("dev") === "0";
   $<HTMLInputElement>("ai").checked = params.get("ai") !== "0";
   $<HTMLInputElement>("anim").checked = params.get("anim") !== "0";
   const lay = params.get("layout");
@@ -328,6 +347,12 @@ declare global {
       stop(): void;
       playing(): boolean;
       predict: PredictPanel;
+      /** 最後に 1 手進めたときの手がかり（伏せた手牌の位置の確かめ） */
+      lastCues(): Cues | null;
+      /** この時点の北抜き・暗槓・加槓の「ツモった牌を使ったか」 */
+      drawnUse(): DrawnUse | null;
+      flashes: Flashes;
+      hideSeed: number;
     };
   }
 }
@@ -421,4 +446,8 @@ window.__replay = {
   stop,
   playing: () => timer !== null,
   predict: panel,
+  lastCues: () => lastCues,
+  drawnUse: () => model?.drawnUse ?? null,
+  flashes,
+  hideSeed,
 };

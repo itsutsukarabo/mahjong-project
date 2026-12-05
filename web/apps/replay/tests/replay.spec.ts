@@ -26,6 +26,12 @@ const LOGS: [string, string | null][] = [
   ["fixtures/rl-s2b-reachpon.mjlog.jsonl", "fixtures/rl-s2b-reachpon.annot.jsonl"],
   ["fixtures/yonma.mjlog.jsonl", null],
   ["fixtures/kiriage-mangan.mjlog.jsonl", null],
+  // 北抜き・暗槓・加槓の色の試験用（REPLAY_UI §5.4）：手の 4 枚の暗槓・ツモった赤 5 の暗槓・立直中の暗槓・赤 5 の加槓・立直中の北抜き
+  ["fixtures/rl-ankan-hand.mjlog.jsonl", null],
+  ["fixtures/rl-ankan-red.mjlog.jsonl", null],
+  ["fixtures/rl-ankan-riichi.mjlog.jsonl", null],
+  ["fixtures/rl-kakan-red.mjlog.jsonl", null],
+  ["fixtures/rl-kita-riichi.mjlog.jsonl", null],
 ];
 
 async function open(page: Page, query: string): Promise<string[]> {

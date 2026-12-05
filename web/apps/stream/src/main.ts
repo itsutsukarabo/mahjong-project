@@ -7,7 +7,7 @@
 //   page（rotate：打ち方のグラフと打ち方の指標を交互に、charts・behavior：片方だけ。既定 rotate）、pagesec（交互に切り替える秒、既定 20）、
 //   controls（0 で再生の操作の部品を出さない。既定は出す＝マウスを乗せたときだけ）
 import { Engine } from "@mj/engine";
-import { captureRects, computeMetrics, css, ensureTileSprite, prepareTiles, playCues, render } from "@mj/render-2d";
+import { Flashes, captureRects, computeMetrics, css, ensureTileSprite, prepareTiles, playCues, render } from "@mj/render-2d";
 import { ReplayModel, type SelectionMode, cuesBetween, detectSelectionMode, layoutAnnotation, parsePredictEntries } from "@mj/table-model";
 import {
   type BehaviorRow, type GenGame, type LineageSnapshot, type CurriculumState, type EvalRow, type Mode, type PlayRates, type RatingSnapshot, type SampleEntry, type ServerMessage, type StatsRow,
@@ -38,6 +38,8 @@ const ANIM = params.get("anim") !== "0";
 /** 重いときの手当て（STREAM_UI §3.10）：コマが続けて遅れたら、牌の動きを切り、BGM を軽い音色にする。autolight=0 で入れない */
 const AUTOLIGHT = params.get("autolight") !== "0";
 let lightMode = false;
+/** 北抜き・暗槓・加槓でツモった牌を使ったときの色（REPLAY_UI §5.4、STREAM_UI §3.1） */
+const flashes = new Flashes();
 /** 下に置く席。URL で指定がなければ、牌譜ごとに学習している席（players の name が「<今の実験>@u…」の席）、なければ席 0 */
 const SEAT: number | null = params.has("seat") ? num("seat", 0) : null;
 const PAGE = params.get("page") === "charts" || params.get("page") === "behavior" ? params.get("page")! : "rotate";
@@ -829,7 +831,12 @@ function drawNow(animate = false): void {
     // 段位のない打ち手（AI・ボット）の名札に「段位 —」を出さない
     rankless: raw.seats.filter((x) => isAiName(x.name)).map((x) => x.seat),
   });
-  if (before) playCues(host, before, cuesBetween(model.previous, raw), { duration: Math.min(240, Math.round(speed * 0.6)) });
+  if (before) {
+    const use = model.drawnUse;
+    playCues(host, before, cuesBetween(model.previous, raw, { use }), { duration: Math.min(240, Math.round(speed * 0.6)) });
+    if (use?.used === "drawn") flashes.add(use);
+  }
+  flashes.apply(host, raw);
   renderSeatBand($("seatband"), raw, model.allAnnotations, seat, cur().name, reads);
   const c = current;
   $("now").innerHTML = !c
@@ -908,8 +915,9 @@ async function load(entry: SampleEntry): Promise<void> {
       drawNotice();
       return;
     }
-    const m = await ReplayModel.open(meta, (k) => engine.kyokuStates(k));
+    const m = await ReplayModel.open(meta, (k) => engine.kyokuStates(k), (k) => engine.drawnUses(k));
     m.setAnnotations(await engine.annotations(texts.annot));
+    flashes.clear();
     const pe = READS ? parsePredictEntries(texts.annot).filter((e) => e.game_id === meta.game_id) : [];
     reads = pe.length > 0 ? new StreamReads(pe) : null;
     selection = detectSelectionMode(m.allAnnotations, entry.id);
@@ -1351,6 +1359,12 @@ declare global {
       finish(): Promise<void>;
       /** 自動再生を止めて、今の牌譜の決まった時点を出す（スナップショット用） */
       hold(eventIdx: number, kyoku?: number): Promise<void>;
+      /** 1 つ前のイベントで止め、そこから 1 手進めて（アニメーションつきで）止める */
+      stepTo(eventIdx: number, kyoku?: number): Promise<void>;
+      /** 色を変えている北抜き・暗槓・加槓の数 */
+      flashes(): number;
+      /** その局の北抜き・暗槓・加槓のうち、ツモった牌を使ったもの */
+      drawnUses(kyoku?: number): Promise<{ event: number; kind: string; used: string }[]>;
       /** 今の牌譜の局の数 */
       kyokus(): number;
       /** 今の局の注釈がある時点（event_idx と席） */
@@ -1400,6 +1414,26 @@ window.__stream = {
     if (!model) return;
     await model.gotoKyoku(kyoku, eventIdx);
     draw();
+  },
+  async stepTo(eventIdx, kyoku = 0) {
+    if (timer !== null) window.clearTimeout(timer);
+    timer = null;
+    paused = true;
+    if (!model) return;
+    await model.gotoKyoku(kyoku, eventIdx - 1);
+    draw();
+    await model.next();
+    draw(true);
+  },
+  flashes: () => flashes.size,
+  async drawnUses(kyoku = 0) {
+    if (!model) return [];
+    const k = model.meta.kyokus[kyoku];
+    if (!k) return [];
+    return (await engine.drawnUses(k.kyoku_idx)).map((x) => {
+      const u = x as { event_idx: number; kind: string; used: string };
+      return { event: u.event_idx, kind: u.kind, used: u.used };
+    });
   },
   decisions: () => {
     const m = model;

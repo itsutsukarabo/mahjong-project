@@ -100,7 +100,7 @@ function horaEl(view: TableView, h: Hora, tiles: TileRenderer): HTMLElement {
 }
 
 /** 局の結果の窓 */
-export function resultEl(view: TableView, tiles: TileRenderer, onClose?: () => void): HTMLElement {
+export function resultEl(view: TableView, tiles: TileRenderer, onClose?: () => void, hidden: (seat: number) => boolean = () => false): HTMLElement {
   const r = view.result;
   const box = el("div", "result");
   box.dataset.part = "result";
@@ -125,8 +125,10 @@ export function resultEl(view: TableView, tiles: TileRenderer, onClose?: () => v
     list.style.setProperty("--th", "33px");
     k.tenpai.forEach((t, i) => {
       const row = el("div", t ? "ryu-row ryu-tenpai" : "ryu-row");
+      row.dataset.seat = String(i);
       row.append(el("span", "ryu-name", seatName(view, i)), el("span", "ryu-state", t ? "聴牌" : "ノーテン"));
-      const h = k.hands[i];
+      // 手牌を伏せている席は、ノーテンの手を見せない（聴牌の手は流局で公開される）
+      const h = hidden(i) && !t ? null : k.hands[i];
       if (h) row.append(tilesRow(h, tiles));
       else row.append(el("span", "ind-none", t ? "（手牌は非公開）" : ""));
       list.append(row);

@@ -114,7 +114,7 @@ function handGroup(s: SeatView, n: number, show: boolean, tiles: TileRenderer): 
   row.append(hand);
   const melds = el("span", "melds");
   melds.dataset.part = "melds";
-  s.melds.forEach((m, i) => melds.append(meldEl(m, s.seat, n, tiles, placeKey({ kind: "meld", seat: s.seat, index: i }))));
+  s.melds.forEach((m, i) => melds.append(meldEl(m, s.seat, n, tiles, placeKey({ kind: "meld", seat: s.seat, index: i }), placeKey({ kind: "kakan", seat: s.seat, index: i }))));
   row.append(melds);
   const k = kitaEl(s, tiles);
   if (k) row.append(k);
@@ -387,7 +387,7 @@ function selfEl(view: TableView, opts: RenderOptions, tiles: TileRenderer, turn:
   meldBox.dataset.part = "melds";
   // 副露は右から左へ（最初の副露が一番右）。北抜きは副露とは別に、その右
   const inner = el("span", "melds");
-  s.melds.forEach((x, i) => inner.append(meldEl(x, s.seat, n, tiles, placeKey({ kind: "meld", seat: s.seat, index: i }))));
+  s.melds.forEach((x, i) => inner.append(meldEl(x, s.seat, n, tiles, placeKey({ kind: "meld", seat: s.seat, index: i }), placeKey({ kind: "kakan", seat: s.seat, index: i }))));
   meldBox.append(inner);
   const k = kitaEl(s, tiles);
   if (k) meldBox.append(k);
@@ -449,7 +449,7 @@ export function render(container: HTMLElement, view: TableView, opts: RenderOpti
   if (opts.showGameEnd && opts.meta.game_end) {
     stage.append(gameEndEl(opts.meta, opts.onCloseResult));
   } else if (opts.showResult && view.result) {
-    stage.append(resultEl(view, tiles, opts.onCloseResult));
+    stage.append(resultEl(view, tiles, opts.onCloseResult, (x) => !opts.devMode && x !== opts.viewSeat));
   }
   container.replaceChildren(stage);
 }

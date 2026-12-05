@@ -319,6 +319,13 @@ export class PredictPanel {
     else if (this.open) void this.show();
   }
 
+  /** 他家の手牌を伏せている間は使えない（本当の値に他家の手牌が出るため） */
+  setLocked(locked: boolean): void {
+    if (locked && this.open) this.close();
+    this.button.disabled = locked;
+    this.button.title = locked ? "他家の手牌を伏せている間は使えない（本当の値に他家の手牌が出るため）" : "AI の予測と全情報版の本当の値を並べて確かめる（予測の付いた注釈のときだけ）";
+  }
+
   get count(): number {
     return this.entries.length;
   }

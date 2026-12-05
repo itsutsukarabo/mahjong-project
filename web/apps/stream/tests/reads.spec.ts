@@ -1,7 +1,8 @@
 // AI の読み（STREAM_UI §3.2.1）と、低い画面の他家の手牌（REPLAY_UI §7.3）のテスト。予測の付いた注釈（s2b-A u300 の
 // rl-s2b-predict、LOG_FORMAT §6.1 の predict.candidates・reads）を流し、名前の行の聴牌・和了の確率と、判断カードの候補ごとの
 // 放銃の確率が注釈の値のとおりに出ること、どの時点でもはみ出さないこと、reads=0 で出ないことを確かめる。
-// 予測のない注釈で何も出ないことは stream.spec.ts（rl-u157）で確かめる
+// 予測のない注釈で何も出ないことは stream.spec.ts（rl-u157）で確かめる。
+// あわせて、ツモった北を抜いたときの色（REPLAY_UI §5.4）が配信画面でも出ることを確かめる
 import { type ChildProcess, execSync, spawn } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -70,7 +71,7 @@ async function open(page: Page, query = ""): Promise<string[]> {
   page.on("console", (m) => {
     if (m.type() === "error") errors.push(m.text());
   });
-  await page.goto(`${base}/?anim=0&bgm=0&speed=100000${query}`);
+  await page.goto(`${base}/?bgm=0&speed=100000${query.includes("anim=") ? "" : "&anim=0"}${query}`);
   await expect.poll(() => page.evaluate(() => window.__stream.current()), { timeout: 30_000 }).toBe(SAMPLE);
   return errors;
 }
@@ -161,6 +162,26 @@ test("opponents' sideways tiles are larger on 1280×720 and never leave their st
   // 横向きの牌の短い辺：1280×720 は前の 18px から 22px 以上（REPLAY_UI §7.3）、1920×1080 は前と同じ 29px
   if (info.project.name === "stream-720") expect(Math.min(...sizes)).toBeGreaterThanOrEqual(22);
   else expect([...sizes]).toEqual([29]);
+});
+
+test("kita with the drawn north darkens that north for 2 s (REPLAY_UI §5.4); kita from the hand does not", async ({ page }) => {
+  const errors = await open(page, "&anim=1");
+  const uses = await page.evaluate(() => window.__stream.drawnUses(0));
+  expect(uses).toEqual([
+    { event: 4, kind: "kita", used: "hand" },
+    { event: 14, kind: "kita", used: "hand" },
+    { event: 90, kind: "kita", used: "drawn" },
+  ]);
+  await page.evaluate(() => window.__stream.stepTo(90));
+  const f = page.locator("[data-flash]");
+  await expect(f).toHaveCount(1);
+  expect(await f.evaluate((e) => [e.dataset.key, e.dataset.tile, e.getAnimations().some((a) => (a.effect as KeyframeEffect).getKeyframes().some((k) => k.filter === "brightness(0.86)"))])).toEqual(["k:1:1", "N", true]);
+  // 2.2 秒たつと消える（本当の時間で待つ）
+  await expect(f).toHaveCount(0, { timeout: 5000 });
+  await page.evaluate(() => window.__stream.stepTo(4));
+  await expect(page.locator("[data-flash]")).toHaveCount(0);
+  expect(await page.evaluate(() => window.__stream.flashes())).toBe(0);
+  expect(errors).toEqual([]);
 });
 
 const compare = !!process.env.CI && process.platform === "linux";

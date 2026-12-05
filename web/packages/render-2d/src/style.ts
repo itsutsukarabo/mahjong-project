@@ -24,7 +24,8 @@ export const css = `
 /* 河（6 枚ずつ。局所座標で中央から外へ段が増える） */
 .river { display: flex; flex-direction: column; gap: 2px; }
 .river-row { display: flex; gap: 1px; align-items: flex-end; height: var(--th); }
-.river-tsumogiri svg { filter: brightness(0.86); }
+/* ツモ切りの牌は少し暗く（SVG の牌は中の svg、一枚絵の牌は要素に。北抜き・暗槓・加槓でツモった牌を使ったときの一時的な色も同じ明るさ：anim.ts の FLASH_DIM） */
+.river-tsumogiri svg, .river-tsumogiri.tile-a { filter: brightness(0.86); }
 .river-called { outline: 1px dashed #9fb3c8; outline-offset: -1px; }
 .river-ron { outline: 2px solid var(--minus); outline-offset: 0; border-radius: 3px; }
 
