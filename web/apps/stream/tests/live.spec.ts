@@ -29,6 +29,8 @@ let root = "";
 let dist = "";
 let server: ChildProcess | null = null;
 let base = "";
+/** 配信のサーバーのコンソールの行 */
+const out: string[] = [];
 const T0 = 1795860000;
 const statsRow = (u: number) =>
   JSON.stringify({ update: u, time: T0 + u * 10, elapsed: u * 600, stage: "1a", totals: { kyokus: u * 1000 }, play: { latest: { hora_rate: 0.2 + (u % 10) / 200, deal_in_rate: 0.18, riichi_rate: 0.5, call_rate: 0.02, avg_hora_points: 9000 } } });
@@ -105,6 +107,7 @@ test.beforeAll(async ({}, info) => {
   const port = 5690 + info.workerIndex;
   base = `http://127.0.0.1:${port}`;
   server = spawn(process.execPath, [join(app, "server", "main.ts"), "--run", root, "--port", String(port), "--poll", "150", "--dist", dist, "--gen", `http://127.0.0.1:${genPort}`, "--gen-timeout", "1500"], { stdio: ["ignore", "pipe", "pipe"] });
+  server.stdout!.on("data", (d: Buffer) => out.push(...String(d).split(/\r?\n/).filter((l) => l.trim())));
   await new Promise<void>((resolve, reject) => {
     const t = setTimeout(() => reject(new Error("server did not start")), 20_000);
     server!.stdout!.on("data", (d: Buffer) => {
@@ -167,6 +170,11 @@ test("plays games the generator just played, asking for the next one while the c
   expect((await page.request.get(`${base}/api/log?id=${id}`)).status()).toBe(200);
   // 画面に出るのはモデル名だけ（パス・ユーザー名なし）
   expect(await page.locator("body").innerText()).not.toMatch(/[A-Za-z]:\\|Users|runs\//);
+  // 配信のサーバーのコンソールに 1 局ごとに 1 行：牌譜を作るサーバーの局・モデル名・更新の番号（STREAM_UI §2.3）
+  expect(await page.evaluate(() => window.__stream.playing())).toMatchObject({ source: "gen", reason: null, model: "s1a6@u230", update: 230 });
+  await expect.poll(() => out.filter((l) => l.includes("from=gen (latest model, just played) model=s1a6@u230 update=230")).length).toBeGreaterThanOrEqual(ids.length);
+  // --gen を付けたときは、付け忘れの知らせは出ない
+  expect(out.some((l) => l.includes("--gen なし"))).toBe(false);
   expect(errors).toEqual([]);
 });
 
@@ -186,6 +194,10 @@ for (const bad of ["down", "slow", "error", "busy"] as const) {
     expect(ids.some((x) => x.includes(".fixed."))).toBe(false);
     for (let i = 1; i < ids.length; i++) expect(ids[i]).not.toBe(ids[i - 1]);
     expect(new Set(ids).size).toBe(3);
+    // 予備の牌譜でも一番新しい更新（20）から。コンソールの 1 行に理由が出る
+    expect(ids[0]).toMatch(/^u0000020\//);
+    const why = { down: "generator unreachable", slow: "generator unreachable", error: "generator unreachable", busy: "generator has no game ready" }[bad];
+    await expect.poll(() => out.some((l) => l.includes(`from=samples (${why}) model=`))).toBe(true);
     if (bad === "down") await expect(page.locator("#liveBadge")).toContainText("つながらない");
     if (bad === "busy") await expect(page.locator("#liveBadge")).toContainText("作り置きを待っている");
     // 直ったら自動で戻る（次の局から今打った局）

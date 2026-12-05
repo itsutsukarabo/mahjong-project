@@ -14,6 +14,10 @@ import { fileURLToPath } from "node:url";
 import { WebSocketServer, type WebSocket } from "ws";
 import type { Mode } from "../shared/protocol.ts";
 import { NotReady, fetchJson, slimGame, slimStatus } from "./gen.ts";
+import { playingLine } from "./playing.ts";
+
+/** 牌譜を作るサーバーの既定の場所（STREAM_GEN.md §2） */
+const DEFAULT_GEN = "http://127.0.0.1:8790";
 import { checkWasm } from "./wasm-check.ts";
 import { RunWatcher } from "./watch.ts";
 
@@ -163,6 +167,24 @@ function main(): void {
       });
       return;
     }
+    // 画面が局を流し始めた：コンソールに 1 行（どこから取ったか・モデル名・更新の番号。server/playing.ts）
+    if (url.pathname === "/api/playing" && req.method === "POST") {
+      let body = "";
+      req.on("data", (d: Buffer) => {
+        if (body.length < 2048) body += String(d);
+      });
+      req.on("end", () => {
+        let line: string | null = null;
+        try {
+          line = playingLine(JSON.parse(body));
+        } catch {
+          line = null;
+        }
+        if (line) console.log(line);
+        res.writeHead(line ? 204 : 400).end();
+      });
+      return;
+    }
     // 牌譜を作るサーバーへの取り次ぎ（時間を区切る。つながらない・遅い・エラーは 502／504、作り置きがないときは 503 で返し、画面は予備の牌譜を流す）
     const genApi = /^\/api\/gen\/(next|status)$/.exec(url.pathname);
     if (genApi) {
@@ -247,6 +269,10 @@ function main(): void {
   setInterval(tick, opt.poll);
   server.listen(opt.port, "127.0.0.1", () => {
     console.log(`stream: http://127.0.0.1:${opt.port}/  (runs ${opt.runs.length}, mode ${opt.mode}, poll ${opt.poll} ms${opt.gen ? `, gen ${opt.gen}` : ""})`);
+    if (!opt.gen) {
+      // --gen の付け忘れ：保存した牌譜（新しい更新のもの）だけを流すことを知らせる（牌譜を作るサーバーには自分からつながない）
+      console.warn(`注意：--gen なし。保存した牌譜（samples/ の新しい更新のもの）だけを流します。最新のモデルで今打った局を流すには --gen ${DEFAULT_GEN}`);
+    }
   });
 }
 

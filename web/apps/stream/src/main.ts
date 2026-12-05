@@ -19,6 +19,7 @@ import { PerfMonitor, perfLog, perfOverlay, timed } from "./perf";
 import { renderBehavior } from "./behavior";
 import { StreamReads, displayName, renderSeatBand } from "./cards";
 import { type Area, type ControlState, type Controls, createControls, kyokuName } from "./controls";
+import { type PlayingInfo, chooseFallback, playingInfo } from "./fallback";
 import { COLORS, downsample, lineChart, type Series } from "./charts";
 
 const $ = <T extends HTMLElement>(id: string): T => {
@@ -695,8 +696,10 @@ let liveState: "ok" | "down" | "busy" | "none" = "none";
 /** 流さなかった今打った局（選び方が livemode と違う）の数 */
 let liveSkipped = 0;
 let liveDupes = 0;
-/** 予備の牌譜を流した回数（まんべんなく選ぶ） */
+/** 予備の牌譜を流した回数（新しい更新の局の中でまんべんなく選ぶ） */
 const playCount = new Map<string, number>();
+/** 最後に流し始めた局の情報（テスト用） */
+let lastPlaying: PlayingInfo | null = null;
 
 /** 次の1局を頼んでおく（今の局を流しているあいだに）。つながらない・遅い・エラーは、間をあけてやり直す */
 function prefetch(): void {
@@ -747,17 +750,10 @@ window.setInterval(prefetch, 2000);
 
 /**
  * 予備の牌譜：新しい牌山の局（.fresh.・同じ名前がほかの更新にない局）だけ。固定の牌山の局（.fixed.）は流さない。
- * 流した回数の少ないものから（同じなら新しい更新から）、今の局とは違うものを選ぶ
+ * 新しい更新の局だけ（古い更新へ戻っていかない）から、流した回数の少ないものを選ぶ（src/fallback.ts）
  */
 function pickFallback(): SampleEntry | null {
-  const m = mode();
-  const ok = state.samples.filter((x) => !bad.has(x.id) && x.wall !== "same");
-  let list = ok.filter((x) => x.mode === m);
-  if (list.length === 0) list = ok;
-  if (list.length === 0) return null;
-  const count = (x: SampleEntry) => playCount.get(x.id) ?? 0;
-  const sorted = [...list].sort((a, b) => count(a) - count(b) || b.update - a.update || a.game.localeCompare(b.game));
-  return sorted.find((x) => x.id !== current?.id) ?? sorted[0]!;
+  return chooseFallback(state.samples, { mode: mode(), bad: (id) => bad.has(id), playCount: (id) => playCount.get(id) ?? 0, currentId: current?.id ?? null });
 }
 
 /** 次に流す局：牌譜を作るサーバーの局があればそれ、なければ予備の牌譜（待たない。画面を止めない） */
@@ -830,6 +826,8 @@ function drawNow(animate = false): void {
     showGameEnd: model.atEnd && !!model.meta.game_end && (gameEndShown || manual),
     // 段位のない打ち手（AI・ボット）の名札に「段位 —」を出さない
     rankless: raw.seats.filter((x) => isAiName(x.name)).map((x) => x.seat),
+    // ツモった牌でした暗槓は表の 1 枚をツモった牌に（REPLAY_UI §5.4）
+    ankanDrawn: model.ankanDrawn(),
   });
   if (before) {
     const use = model.drawnUse;
@@ -925,6 +923,10 @@ async function load(entry: SampleEntry): Promise<void> {
     current = entry;
     played.add(entry.id);
     playCount.set(entry.id, (playCount.get(entry.id) ?? 0) + 1);
+    // 配信のサーバーのコンソールに 1 行（どこから取ったか・モデル名・更新の番号）
+    const info = playingInfo(entry, meta.players, state.gen, liveState);
+    lastPlaying = info;
+    void fetch("api/playing", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(info) }).catch(() => undefined);
     if (entry.wallSeed) {
       recentSeeds.push(entry.wallSeed);
       if (recentSeeds.length > 50) recentSeeds.shift();
@@ -1387,12 +1389,18 @@ declare global {
       copied(): string | null;
       /** 今打った局：同じ牌山で流さなかった数・選び方（livemode）が違って流さなかった数 */
       liveCounts(): { dupes: number; skipped: number };
+      /** 最後に流し始めた局（どこから取ったか・モデル名・更新の番号。配信のサーバーのコンソールにも出す） */
+      playing(): PlayingInfo | null;
+      /** 保存した牌譜を選んで流す（再生の操作の「過去の牌譜」と同じ） */
+      pick(id: string): Promise<void>;
     };
   }
 }
 window.__stream = {
   current: () => current?.id ?? null,
   liveCounts: () => ({ dupes: liveDupes, skipped: liveSkipped }),
+  playing: () => lastPlaying,
+  pick: (id) => actions.pick(id),
   event: () => (model ? model.view.event_idx : null),
   reads: () => reads?.size ?? 0,
   messages: () => messages,

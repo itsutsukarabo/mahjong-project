@@ -100,26 +100,48 @@ async function measure(page: Page, seconds: number, throttle = 1): Promise<{ win
   return { windows: windows.filter((w) => !w.hidden && w.frames > 0), minutes: seconds / 60 };
 }
 
-function check(name: string, r: { windows: PerfSummary[]; minutes: number }, b: (typeof BUDGET)["normal"]): void {
+/** 上限を超えたものの一覧（空なら合格） */
+function problems(name: string, r: { windows: PerfSummary[]; minutes: number }, b: (typeof BUDGET)["normal"]): string[] {
   const w = r.windows;
   const p95 = Math.max(...w.map((x) => x.p95));
   const over50 = w.reduce((a, x) => a + x.over50, 0);
   const longs = w.reduce((a, x) => a + x.longTasks, 0);
   const longMax = Math.max(0, ...w.map((x) => x.longMax));
   console.log(`${name}: windows ${w.length}, worst p95 ${p95}ms, over50 ${over50}, long tasks ${longs} (max ${longMax}ms), heap ${w[0]?.heapMB}→${w.at(-1)?.heapMB}MB, dom ${w[0]?.nodes}→${w.at(-1)?.nodes}`);
-  expect(w.length).toBeGreaterThan(0);
-  expect(p95, `${name}: worst 10s-window p95 frame time`).toBeLessThanOrEqual(b.p95);
-  expect(over50 / r.minutes, `${name}: frames over 50ms per minute`).toBeLessThanOrEqual(b.over50PerMin);
-  expect(longs / r.minutes, `${name}: long tasks per minute`).toBeLessThanOrEqual(b.longTasksPerMin);
-  expect(longMax, `${name}: longest task`).toBeLessThanOrEqual(b.longMax);
+  const out: string[] = [];
+  if (w.length === 0) out.push("no windows");
+  if (p95 > b.p95) out.push(`worst 10s-window p95 frame time ${p95} > ${b.p95}`);
+  if (over50 / r.minutes > b.over50PerMin) out.push(`frames over 50ms per minute ${over50 / r.minutes} > ${b.over50PerMin}`);
+  if (longs / r.minutes > b.longTasksPerMin) out.push(`long tasks per minute ${longs / r.minutes} > ${b.longTasksPerMin}`);
+  if (longMax > b.longMax) out.push(`longest task ${longMax} > ${b.longMax}`);
+  return out;
+}
+
+/**
+ * 測って上限と比べる。超えたら、新しいページでもう 1 回だけ測り、2 回とも超えたときだけ失敗にする。
+ * CI の機械のぶれで、1 分のうちの 10 秒の 1 つだけがコマ 1 枚ぶん（16.7ms → 33.3ms → 50ms と飛ぶ）遅れて落ちることがあるため
+ * （STREAM_UI §3.10.1）。上限そのものは緩めない：本当に重くなったら 2 回とも超えて落ちる。測り直したことは結果に残す
+ */
+async function checkWithRetry(name: string, page: Page, seconds: number, throttle: number, b: (typeof BUDGET)["normal"]): Promise<void> {
+  const first = problems(name, await measure(page, seconds, throttle), b);
+  if (first.length === 0) return;
+  test.info().annotations.push({ type: "perf-retry", description: `${name}: ${first.join("; ")}` });
+  console.log(`${name}: over the budget once (${first.join("; ")}), measuring again`);
+  const again = await page.context().newPage();
+  try {
+    const second = problems(`${name} (again)`, await measure(again, seconds, throttle), b);
+    expect(second, `${name}: over the budget twice in a row (first: ${first.join("; ")})`).toEqual([]);
+  } finally {
+    await again.close();
+  }
 }
 
 test("stays within the frame budget while playing (2 minutes)", async ({ page }) => {
-  test.setTimeout(240_000);
-  check("normal", await measure(page, 120), BUDGET.normal);
+  test.setTimeout(480_000);
+  await checkWithRetry("normal", page, 120, 1, BUDGET.normal);
 });
 
 test("stays within the frame budget with the CPU 4x slower (1 minute)", async ({ page }) => {
-  test.setTimeout(180_000);
-  check("slow4x", await measure(page, 60, 4), BUDGET.slow4x);
+  test.setTimeout(360_000);
+  await checkWithRetry("slow4x", page, 60, 4, BUDGET.slow4x);
 });
