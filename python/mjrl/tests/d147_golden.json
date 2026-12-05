@@ -211,14 +211,6 @@
    "sha": "edae2452fbea2cf3cb9f56e08215ed9346da3e5236189c113cc12f648f7a119e"
   }
  },
- "rollout_tiny/linux": {
-  "rows": [
-   "17faa9a81e7a36f16a1390fa2fa665ffa0df1a86f8b483ff4ef726ad96d063f6",
-   "c5a9ccd9b1cca95b01bd4a290be8b6e3a3e0af336a832bd99b9b8d1df1ba52d5",
-   "d445b5e87def0b0adcc10fe13f036573f7d317bbbc9a1ca034b81302945155cd"
-  ],
-  "weights": "18a085c74987c5b3e31802ad947e54a9849d6edeb6c02d2cd9d38f0128d3babd"
- },
  "rollout_tiny/win32": {
   "rows": [
    "5f3403f9efa3fa8ac9fb243a2eefa197d90f5dd9b682386e811162222f706599",

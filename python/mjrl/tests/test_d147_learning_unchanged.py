@@ -160,8 +160,14 @@ def test_d147_rollout_rows_unchanged(tmp_path, monkeypatch):
     tr.train(max_updates=3, log_every=0)
     w = sha(*(k.encode() + v.detach().cpu().contiguous().numpy().tobytes() for k, v in sorted(tr.model.state_dict().items())))
     assert len(seen) == 3
-    # 小さなモデルの計算（PyTorch の CPU の浮動小数点）は OS で結果が少し違うので、固定の値は OS ごと（どちらも実装の前のコードで作る）
-    check_golden(f"rollout_tiny/{sys.platform}", {"rows": seen, "weights": w})
+    # 小さなモデルの計算（PyTorch の CPU の浮動小数点）は計算機で結果が少し違う。固定の値は Windows（実装の前と後を手元で比べた）だけ。
+    # Linux の CI は、実装の前の同じコード（2de0e61）を 2 回回して値が違った（run 47557164784：rows[0] 17faa9a8… → 再実行 96172650…。
+    # ランナーの CPU が変わるため）ので、値を出すだけで比べない
+    got = {"rows": seen, "weights": w}
+    if sys.platform != "win32":
+        warnings.warn(f"D147_GOLDEN rollout_tiny/{sys.platform} {json.dumps(got, sort_keys=True)}")
+        pytest.skip("rollout の固定の値は Windows だけ（Linux の CI は同じコードでも計算機で値が変わる）")
+    check_golden(f"rollout_tiny/{sys.platform}", got)
 
 
 def tiny_model(cfg):
