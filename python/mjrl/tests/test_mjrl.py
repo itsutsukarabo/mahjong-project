@@ -1370,6 +1370,61 @@ def test_d126_stream_walls_never_repeat(tmp_path):
     assert len(mine) == 20_000 and not mine & others
 
 
+def test_d143_stream_serves_only_the_current_run_and_model(tmp_path):
+    """D-143：前の実験の作り置きが残っているフォルダで別の実験で起動しても、前の実験の局は渡さない（D-143 より前の欄のない作り置きも）。
+    新しいモデルに読み替えた後は、古いモデルの作り置きを渡さず、新しいモデルで作り直す。/api/status に候補の数と外した数が出る"""
+    import shutil
+
+    from mjrl.stream_gen import Generator
+
+    run_a = _stream_run(tmp_path)
+    run_b = tmp_path / "run_b"
+    shutil.copytree(run_a, run_b)
+    c = json.loads((run_b / "config.json").read_text(encoding="utf-8"))
+    c["name"] = "other-run"
+    (run_b / "config.json").write_text(json.dumps(c), encoding="utf-8")
+    out = tmp_path / "stream"
+    ga = Generator(run_a, out, ["latest"] * 3, ["greedy"], 1, 50, min_ckpt_age=0)
+    old = [ga.play_one() for _ in range(3)]
+    # D-143 より前の作り置き（run・model_update の欄がない）
+    legacy = ga.games / f"{old[0]['game_id']}.greedy.meta.json"
+    m0 = json.loads(legacy.read_text(encoding="utf-8"))
+    for k in ("run", "model_update", "model_file"):
+        m0.pop(k)
+    legacy.write_text(json.dumps(m0), encoding="utf-8")
+    assert ga.status()["ready"] == 3 and ga.status()["excluded"] == 0
+
+    gb = Generator(run_b, out, ["latest"] * 3, ["greedy"], 1, 50, min_ckpt_age=0)
+    assert gb.take() is None  # モデルを読む前も、前の実験の局は渡さない
+    st = gb.status()
+    assert st["ready"] == 0 and st["excluded_other_run"] == 3 and st["excluded"] == 3
+    assert gb.fill_once(2) == "made" and gb.fill_once(2) == "made" and gb.fill_once(2) == "full"
+    served = [gb.take(), gb.take()]
+    assert all(d["run"] == "other-run" and d["model"].startswith("other-run@") for d in served)
+    assert gb.take() is None and gb.status()["excluded_other_run"] == 3
+    assert all(json.loads((out / "games" / f"{m['game_id']}.greedy.meta.json").read_text(encoding="utf-8"))["served_at"] is None for m in old)
+
+    # 同じ実験で新しいモデルに読み替えると、古いモデルの作り置きは候補から外れ、新しいモデルで作り直す
+    assert gb.fill_once(2) == "made" and gb.fill_once(2) == "made"
+    first = gb.st.model_update
+    ck = sorted((run_b / "ckpt").glob("u*.pt"))[-1]
+    d = torch.load(ck, map_location="cpu", weights_only=False)
+    d["update"] = first + 10
+    torch.save(d, run_b / "ckpt" / f"u{first + 10:07d}.pt")
+    assert gb.fill_once(2) == "made"
+    st = gb.status()
+    assert st["model_update"] == first + 10 and st["ready"] == 1 and st["excluded_old_model"] == 2
+    g = gb.take()
+    assert g["model_update"] == first + 10 and g["model"].endswith(f"@u{first + 10}")
+    assert gb.take() is None  # 古いモデルの 2 局は渡さない
+    # --max-lag を広げれば古いモデルの局も候補になり、新しいモデルの局から渡す
+    gb.max_lag = 10
+    gb.play_one()
+    assert gb.status()["ready"] == 3
+    assert gb.take()["model_update"] == first + 10
+    assert [gb.take()["model_update"], gb.take()["model_update"]] == [first, first]
+
+
 def test_d130_pool_active_subset_keeps_the_opponent_distribution():
     """D-130：更新ごとに active_k 個の版を引き、席はその中から。1 回の更新の過去の版は active_k 個以下で、更新をまたいだ版ごとの割合は
     全部の版から引く今までの割合（∝ decay^j）に近い"""

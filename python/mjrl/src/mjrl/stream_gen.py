@@ -9,6 +9,8 @@
 - `serve` は見張り役（子のプロセスが落ちたら立ち上げ直す）と子（サーバー本体）の 2 つのプロセスで動き、PID を <out>/pids.json に書く
 - 牌山の種：`game_seed(STREAM_SEED, 通し番号)`。通し番号は <out>/state.json に、打つ前に進めて書く（再起動しても重ならない）
 - 返す内容にパスを入れない（エラーの文もパスを伏せる）
+- D-143：渡すのは今の実験（--run）の、今のモデルから --max-lag 更新以内のモデルで打った作り置きだけ（前の実験の局・古いモデルの局は
+  保存のフォルダに残すが渡さない）
 """
 
 from __future__ import annotations
@@ -84,7 +86,7 @@ class GenState:
 
 class Generator:
     def __init__(self, run: Path, out: Path, seats: list[str], modes: list[str], threads: int, keep: int, min_ckpt_age: float = 2.0,
-                 predict_detail: bool = True):
+                 predict_detail: bool = True, max_lag: int = 0):
         torch.set_num_threads(max(1, threads))
         self.run = run
         self.out = out
@@ -96,6 +98,7 @@ class Generator:
         self.keep = keep
         self.min_ckpt_age = min_ckpt_age
         self.predict_detail = predict_detail
+        self.max_lag = max_lag
         e = self.cfg.env
         self.n = 3 if "sanma" in e.rules else 4
         probe = mj_py.VecEnv(rules=e.rules, num_tables=1, seed=0, reward=e.reward, overrides=e.overrides())
@@ -191,6 +194,7 @@ class Generator:
         stem = f"{gid}.{mode}"
         meta = {"game_id": gid, "counter": counter, "wall_seed": f"{seed:#x}", "selection": mode,
                 "model": players[0].label if players[0].spec != "rulebot" else self.st.model_label,
+                "run": self.run_name, "model_update": self.latest[1], "model_file": self.latest[2],
                 "players": [p.label for p in players], "stage": self.cfg.reward.stage,
                 "stage_label": STAGE_LABEL.get(self.cfg.reward.stage, self.cfg.reward.stage),
                 "created_at": now_iso(), "seconds": round(secs, 3), "served_at": None}
@@ -214,16 +218,37 @@ class Generator:
                 continue
         return sorted(out, key=lambda m: m["counter"])
 
+    def classify(self, m: dict) -> str:
+        """まだ渡していない作り置きの分け方（D-143）："ready"（渡す候補）・"other_run"（今の --run と違う実験）・"old_model"（今のモデルより
+        max_lag 更新を超えて古い、またはモデルをまだ読んでいない）。D-143 より前の作り置きは run・model_update の欄がないので、model の
+        ラベル（"<実験>@u<更新>"）から読む"""
+        run, upd = meta_run_update(m)
+        if run != self.run_name:
+            return "other_run"
+        cur = self.latest
+        if cur is None:
+            return "old_model"
+        if upd is None or cur[1] is None:
+            return "ready" if m.get("model_file") == cur[2] else "old_model"
+        return "ready" if upd >= cur[1] - self.max_lag else "old_model"
+
+    def unserved(self) -> dict[str, list[dict]]:
+        out: dict[str, list[dict]] = {"ready": [], "other_run": [], "old_model": []}
+        for m in self.metas():
+            if m["served_at"] is None:
+                out[self.classify(m)].append(m)
+        return out
+
     def ready(self) -> list[dict]:
-        return [m for m in self.metas() if m["served_at"] is None]
+        return self.unserved()["ready"]
 
     def take(self) -> dict | None:
-        """一番古い、まだ渡していない局を渡す（渡した印を付ける）"""
+        """渡す候補のうち、一番新しいモデルの、一番古い局を渡す（渡した印を付ける）。候補がなければ None（D-143）"""
         with self.lock:
             r = self.ready()
             if not r:
                 return None
-            m = r[0]
+            m = min(r, key=lambda x: (-(meta_run_update(x)[1] or 0), x["counter"]))
             stem = f"{m['game_id']}.{m['selection']}"
             m["served_at"] = now_iso()
             atomic_write(self.games / f"{stem}.meta.json", json.dumps(m, ensure_ascii=False))
@@ -247,10 +272,13 @@ class Generator:
                 (self.games / f"{stem}{suf}").unlink(missing_ok=True)
 
     def status(self) -> dict:
+        u = self.unserved()
         with self.lock:
             s = self.st
             return {"model": s.model_label or None, "model_update": s.model_update, "stage": self.cfg.reward.stage,
-                    "stage_label": STAGE_LABEL.get(self.cfg.reward.stage, self.cfg.reward.stage), "ready": len(self.ready()),
+                    "stage_label": STAGE_LABEL.get(self.cfg.reward.stage, self.cfg.reward.stage), "run": self.run_name,
+                    "ready": len(u["ready"]), "excluded": len(u["other_run"]) + len(u["old_model"]),
+                    "excluded_other_run": len(u["other_run"]), "excluded_old_model": len(u["old_model"]), "max_lag": self.max_lag,
                     "generated": s.generated, "last_generated_at": s.last_generated_at, "last_error": s.last_error,
                     "seconds_per_game_recent": round(float(np.mean(s.seconds_recent)), 3) if s.seconds_recent else None,
                     "selection_cycle": self.modes, "seats": [x.spec for x in self.seats]}
@@ -258,9 +286,9 @@ class Generator:
     def fill_once(self, prefill: int) -> str:
         """作り置きが prefill より少なければ 1 局作る。例外は記録する。返り値："made"・"full"・"error\""""
         try:
+            # 先に新しいチェックポイントを読む（/api/status の model が今のモデルを指し、古いモデルの作り置きが候補から外れる。D-143）
+            self.refresh_model()
             if len(self.ready()) >= prefill:
-                # 作り置きが満ちている間も、新しいチェックポイントは読んでおく（/api/status の model が今のモデルを指すように）
-                self.refresh_model()
                 return "full"
             self.play_one()
             return "made"
@@ -281,6 +309,20 @@ class Generator:
             else:
                 fails += 1
                 stop.wait(min(60.0, 2.0 ** min(fails, 6)))
+
+
+def meta_run_update(m: dict) -> tuple[str, int | None]:
+    """作り置きの実験の名前と、打ったモデルの更新。欄がなければ model のラベル（"<実験>@u<更新>"）から読む"""
+    if "run" in m:
+        return m["run"], m.get("model_update")
+    label = m.get("model") or ""
+    run, sep, upd = label.rpartition("@u")
+    if not sep:
+        return label, None
+    try:
+        return run, int(upd)
+    except ValueError:
+        return run, None
 
 
 def now_iso() -> str:
@@ -381,7 +423,8 @@ def make_handler(gen: Generator, wait_seconds: float):
 
 
 def serve(a) -> None:
-    gen = Generator(Path(a.run), Path(a.out), a.seats.split(","), a.modes.split(","), a.threads, a.keep, predict_detail=not a.no_predict_detail)
+    gen = Generator(Path(a.run), Path(a.out), a.seats.split(","), a.modes.split(","), a.threads, a.keep, predict_detail=not a.no_predict_detail,
+                    max_lag=a.max_lag)
     stop = threading.Event()
     th = threading.Thread(target=gen.loop, args=(a.prefill, stop), daemon=True)
     th.start()
@@ -446,6 +489,8 @@ def main() -> None:
     # D-127：配信の局は最大確率だけ（抽選の局は、見ている人には下手な手に見える）。交互に戻すなら --modes greedy,sample
     ap.add_argument("--modes", default="greedy", help="選び方を局ごとに順に回す（既定は greedy だけ、D-127）")
     ap.add_argument("--no-predict-detail", action="store_true", help="注釈に全部の候補の予測と切る前の読みを書かない（D-134。既定は書く）")
+    ap.add_argument("--max-lag", type=int, default=0,
+                    help="D-143：今のモデルより何更新古いモデルの作り置きまで渡すか（0 は今のモデルの局だけ。前の実験の局は渡さない）")
     ap.add_argument("--wait", type=float, default=20.0, help="/api/next で作り置きがないとき待つ秒数（過ぎたら 503）")
     a, rest = ap.parse_known_args()
     if a.cmd == "stop":

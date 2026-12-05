@@ -1,10 +1,11 @@
-# 配信用の牌譜を作るサーバー（STREAM_GEN、D-125・D-126）
+# 配信用の牌譜を作るサーバー（STREAM_GEN、D-125・D-126・D-143）
 
 配信画面（フロント）が流す局を、学習中の最新のモデルでその場で打って渡すサーバー。学習とは別のプロセスで、CPU で推論する。
 実装は `python/mjrl/src/mjrl/stream_gen.py`。
 
 ## 1. 役割
 - 実験の**最新のチェックポイント**（`runs/<実験>/ckpt/u*.pt`、最良ではなく最新）を読み、頼まれる前に数局を**作り置き**して、`GET /api/next` で 1 局ずつ渡す
+- 渡すのは **今の実験（`--run`）の、今のモデルで打った局だけ**（D-143）。前の実験の局と、今のモデルより古いモデルの作り置きは保存のフォルダに残すが渡さない（§4）
 - 新しいチェックポイントができたら、**次の局から**読み替える。読むのは書き終わったもの（学習は `*.tmp` に書いてから名前を変える。名前が `u0000000.pt` の形のものだけ、更新から 2 秒たったものだけ読む）。読めなければ前のモデルで打ち続け、`last_error` に記録する
 - 1 局ごとに**必ず違う牌山**（D-126）。同じ牌山を二度使わない
 - サーバーが止まっていても学習には影響しない（学習のファイルは読むだけ）。止まっているときの配信は、フロントの側で samples の新しい牌山の局（`*.fresh.*`）を流す（D-125・D-126）
@@ -31,13 +32,14 @@ uv run python -m mjrl.stream_gen stop --out stream
 | `--keep` | 2000 | 保存しておく局の数の上限（超えたら、渡したものの古い順に消す） |
 | `--seats` | `latest,latest,latest` | 席ごとの打ち手：`latest`（最新のチェックポイント）・`rulebot`・`snap:<更新>`（`runs/<実験>/models/snap_u*.pt`） |
 | `--modes` | `greedy` | 選び方を局ごとに順に回す（`greedy`：一番確率の高い行動、`sample`：確率どおりに抽選）。D-127：配信の局は最大確率だけ（抽選の局は、AI がわざと確率の低い手を選ぶ場面があり、見ている人には下手な手に見える）。交互に戻すなら `--modes greedy,sample` |
+| `--max-lag` | 0 | D-143：今のモデルより何更新古いモデルの作り置きまで渡すか（0：今のモデルの局だけ。チェックポイントは 10 更新ごとなので、10 なら 1 つ前のチェックポイントの局まで） |
 | `--wait` | 20 | `/api/next` で作り置きがないとき待つ秒数（過ぎたら 503） |
 
 ## 4. やり取りの形
 返す内容に **PC のパス・ユーザー名は入れない**（エラーの文もパスを `<path>` に伏せる）。文字コードは UTF-8 の JSON。
 
 ### `GET /api/next`
-一番古い、まだ渡していない局を 1 つ返し、渡した印を付ける（同じ局を二度渡さない）。作り置きがなければ、作り終わるまで最大 `--wait` 秒待ち、それでもなければ **503**（`{"status": "not_ready", "retry_after": 5}`、ヘッダ `Retry-After: 5`）。
+**渡す候補**（まだ渡していない局のうち、今の `--run` の実験の、今のモデルから `--max-lag` 更新以内のモデルで打った局。D-143）から、一番新しいモデルの一番古い局を 1 つ返し、渡した印を付ける（同じ局を二度渡さない）。候補から外れた局は渡さない（保存のフォルダには残る）。作り置きがなければ、作り終わるまで最大 `--wait` 秒待ち、それでもなければ **503**（`{"status": "not_ready", "retry_after": 5}`、ヘッダ `Retry-After: 5`）。
 1 局は CPU で 0.1〜0.5 秒ほどで作れる（§6）ので、ふつうは待たずに返る。
 
 ```json
@@ -62,10 +64,12 @@ uv run python -m mjrl.stream_gen stop --out stream
 
 ### `GET /api/status`
 ```json
-{"model": "s1b5@u930", "model_update": 930, "stage": "1b", "stage_label": "①-b", "ready": 3, "generated": 57,
+{"model": "s1b5@u930", "model_update": 930, "stage": "1b", "stage_label": "①-b", "run": "s1b5",
+ "ready": 3, "excluded": 40, "excluded_other_run": 37, "excluded_old_model": 3, "max_lag": 0, "generated": 57,
  "last_generated_at": "2026-12-05T00:53:21+00:00", "last_error": null, "seconds_per_game_recent": 0.236,
  "selection_cycle": ["greedy", "sample"], "seats": ["latest", "latest", "latest"]}
 ```
+- `ready`：渡す候補の作り置きの数。`excluded`：まだ渡していないが候補から外した作り置きの数（`excluded_other_run`：前の実験の局、`excluded_old_model`：今のモデルより `--max-lag` 更新を超えて古いモデルの局）。D-143
 - `last_error`：`{"time": ..., "message": ...}`（直近の 1 つ。パスは伏せる）
 
 ## 5. 牌山の種（D-126）
@@ -73,9 +77,9 @@ uv run python -m mjrl.stream_gen stop --out stream
 - 学習（`game_seed(env.seed, i)`）・samples（`game_seed(777, i)`・`game_seed(777 ^ FRESH_NS, i)`）・評価・軽い評価・最終確認（`eval_seed(…)`、別の混ぜ方）とは名前空間が違う。テストで、それぞれ 20,000 個の種と重ならないことを確かめる
 - 通し番号は `<out>/state.json`（`{"next_counter": N}`）に、**打つ前に**進めて書く。起動のときは `state.json` と、保存してある局の番号の一番大きいものの次の、大きい方から数える（`state.json` が消えても重ならない）
 - 牌譜の `game_id` は `mjpy-9090-<通し番号>`、種は牌譜の `game_start.seed.game_seed` に入るので、同じ局をあとで再現できる
-- 保存：`<out>/games/<game_id>.<greedy|sample>.mjlog.jsonl`・`.annot.jsonl`・`.meta.json`（返す欄のうち牌譜・注釈以外。`served_at` が渡した印）
+- 保存：`<out>/games/<game_id>.<greedy|sample>.mjlog.jsonl`・`.annot.jsonl`・`.meta.json`（返す欄のうち牌譜・注釈以外。`served_at` が渡した印。`run`・`model_update`・`model_file` が打った実験とモデル。D-143 より前の作り置きはこの欄がないので、`model` のラベル `<実験>@u<更新>` から読む）
 
-- 新しい実験に移ったら（例：s1b5 → 次の実験）、`stop` で止めてから `--run` を新しい実験に替えて `serve` で起動し直す。`--out` は同じでよい（通し番号は続きから数えるので、牌山は前の実験の局とも重ならない）。新しい実験のチェックポイント（`runs/<新しい実験>/ckpt/u*.pt`）が 1 つもできる前は、局を作れず `last_error` に記録して待つ
+- 新しい実験に移ったら（例：s1b5 → 次の実験）、`stop` で止めてから `--run` を新しい実験に替えて `serve` で起動し直す。`--out` は同じでよい（通し番号は続きから数えるので、牌山は前の実験の局とも重ならない）。**前の実験の作り置きは消さなくてよい**：保存のフォルダに残るが、新しい実験で起動したサーバーは渡さない（`/api/status` の `excluded_other_run` に数える。D-143）。古い作り置きは `--keep` を超えたときに古い順に消える。新しい実験のモデルで打った局ができるまでは `/api/next` は待って 503 を返す新しい実験のチェックポイント（`runs/<新しい実験>/ckpt/u*.pt`）が 1 つもできる前は、局を作れず `last_error` に記録して待つ
   ```
   uv run python -m mjrl.stream_gen stop --out stream
   uv run python -m mjrl.stream_gen serve --run runs/<新しい実験> --out stream --port 8790 --threads 2 --prefill 3
