@@ -74,7 +74,7 @@ R3 の確認（場の解決 → 必ず出るイベント）：
 | `reach:<牌>`／`reach:<牌>:tsumogiri` | 立直して切る（複合行動） |
 | `ankan:<牌の種類>` | 暗槓（赤を含めて4枚すべて） |
 | `kakan:<牌>` | 加槓（加える牌） |
-| `kita` | 北抜き |
+| `kita` | 北抜き（AI・ボット・注釈の表記。ツモった牌が北ならツモった北を抜いたことになる。D-148） |
 | `tsumo` | ツモ和了（嶺上開花を含む） |
 | `kyushu` | 九種九牌の流局 |
 | `ron` | ロン和了（槍槓・北抜きへのロンを含む） |
@@ -82,6 +82,8 @@ R3 の確認（場の解決 → 必ず出るイベント）：
 | `daiminkan` | 大明槓 |
 | `pass` | 見送り |
 | `pass:noten`／`declare:tenpai`／`declare:noten` | ノーテン宣言（16） |
+
+**人が打つときの表記（D-148）**：北抜きだけ、人の受け口（`Kyoku::human_choices`・`Action::parse_human`）では `kita`＝手牌の北、`kita:tsumogiri`＝ツモった北に分ける（打牌の `dahai:<牌>`／`dahai:<牌>:tsumogiri` と同じ形）。ツモった牌が北なら `kita:tsumogiri`、ツモった牌を除いた手牌に北があれば `kita`（立直中は `kita:tsumogiri` だけ。ポンの後は `kita` だけ）。判断ポイントの選択肢・注釈の `decision`・`choices`・AI の行動の番号は `kita` 1つのまま（D-147）
 
 牌は MJAI の表記（LOG_FORMAT §3）。**並び順**は次の順で固定する（同じ局面・同じルールなら常に同じ並び）：
 1. 行動の種類：`tsumo` → `ron` → `kyushu` → `ankan` → `kakan` → `kita` → `daiminkan` → `pon` → `chi` → `reach` → `dahai` → `declare` → `pass`
