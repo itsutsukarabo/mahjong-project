@@ -1635,3 +1635,21 @@ def test_d138_grad_checkpoint_same_gradients():
     for n in grads[0]:
         assert torch.allclose(grads[0][n], grads[1][n], atol=1e-6), n
     assert set(m.state_dict()) == set(ref)
+
+
+def test_d149_predict_audit_records_every_rule(tmp_path):
+    """D-149：予測のつじつまの検品が、小さなモデルの自己対戦の全部の判断で全部の決まりを数える（直す前は記録だけ。破れの割合は確かめない）。
+    作りの上で守られるはずの決まり（直した後に 0 になることを確かめるもの）はまだない。現物の数え方は、本当の放銃の答えと矛盾しない"""
+    from mjrl.predict_audit import RULES, audit_play
+
+    run = _stream_run(tmp_path)
+    res = audit_play(run, sorted((run / "ckpt").glob("u*.pt"))[-1], 12, 3, 1, "sample")
+    assert res["stats"]["decisions"] > 0 and res["stats"]["pairs"] > 0
+    for tab in ("strict", "loose"):
+        assert set(res[tab]) == set(RULES)
+    for r in ("R1_same_tile_deal_in", "R2_genbutsu_bound", "R3_tenpai_bound", "R4_wait_le_tenpai", "R6_shanten_vs_tenpai", "R7_winner_ge_deal_in",
+              "R8a_hand_count", "R9a_winner_gains", "R10_delta_decomposition"):
+        assert res["strict"][r]["checked"] > 0, r
+    # 全員の現物を切る候補は、本当の答えも必ず放銃しない（現物の数え方がエンジンのフリテンと矛盾しない）
+    v = res["card"].get("deal_in/all_genbutsu")
+    assert v is None or v["mean_label"] == 0.0
