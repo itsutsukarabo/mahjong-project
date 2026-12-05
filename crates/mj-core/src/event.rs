@@ -45,18 +45,24 @@ pub enum Event {
         pai: Tile,
         consumed: Vec<Tile>,
     },
+    /// `tsumogiri`：D-146。直前にツモった牌（嶺上牌を含む）を槓に使った。卓で見える動きで、学習の入力には入れない（D-147）
     Ankan {
         actor: u8,
         consumed: Vec<Tile>,
+        tsumogiri: bool,
     },
+    /// `tsumogiri`：D-146。加えた牌が直前にツモった牌（嶺上牌を含む）
     Kakan {
         actor: u8,
         pai: Tile,
         consumed: Vec<Tile>,
+        tsumogiri: bool,
     },
+    /// `tsumogiri`：D-146。抜いた北が直前にツモった北（D-148：AI の `kita` はツモった牌が北ならツモった北）
     Kita {
         actor: u8,
         pai: Tile,
+        tsumogiri: bool,
     },
     Dora {
         dora_indicator: Tile,

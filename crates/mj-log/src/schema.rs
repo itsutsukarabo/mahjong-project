@@ -175,6 +175,11 @@ pub struct Call {
 pub struct Ankan {
     pub actor: u8,
     pub consumed: Vec<String>,
+    /// D-146（v0.6）：直前にツモった牌を槓に使った。v0.5 以前の牌譜にはない（分からない）。
+    /// TS の型にはまだ出さない（web/ の型の作り直しはフロントのセッションで）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(skip))]
+    pub tsumogiri: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -183,6 +188,10 @@ pub struct Kakan {
     pub actor: u8,
     pub pai: String,
     pub consumed: Vec<String>,
+    /// D-146（v0.6）：加えた牌が直前にツモった牌
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(skip))]
+    pub tsumogiri: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -190,6 +199,10 @@ pub struct Kakan {
 pub struct Kita {
     pub actor: u8,
     pub pai: String,
+    /// D-146（v0.6）：抜いた北が直前にツモった北
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(skip))]
+    pub tsumogiri: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

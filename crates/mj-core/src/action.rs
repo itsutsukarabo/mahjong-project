@@ -16,7 +16,13 @@ pub enum Action {
     Ankan(TileKind),
     /// 加槓（加える牌）
     Kakan(Tile),
+    /// 北抜き。AI・ボットの行動（D-147・D-148）：ツモった牌が北ならツモった北を抜いたことにする
     Kita,
+    /// D-148：人が打つときだけの北抜き（`tsumogiri` = ツモった北か手牌の北か）。判断ポイントの選択肢には出ない。
+    /// 人の選択肢は [`crate::kyoku::Kyoku::human_choices`]、表記は `kita`（手牌の北）・`kita:tsumogiri`（ツモった北）
+    KitaFrom {
+        tsumogiri: bool,
+    },
     Daiminkan,
     /// 手から出す2枚（並びは牌の順）
     Pon(Tile, Tile),
@@ -45,7 +51,7 @@ impl Action {
             Action::Kyushu => 2,
             Action::Ankan(_) => 3,
             Action::Kakan(_) => 4,
-            Action::Kita => 5,
+            Action::Kita | Action::KitaFrom { .. } => 5,
             Action::Daiminkan => 6,
             Action::Pon(..) => 7,
             Action::Chi(..) => 8,
@@ -64,6 +70,13 @@ impl Action {
         match *self {
             Action::Ankan(k) => (r, Some(Tile::plain(k)), None, false),
             Action::Kakan(t) => (r, Some(t), None, false),
+            // 北抜き（AI の Kita とは鍵を分ける。Ord と Eq を揃える）
+            Action::KitaFrom { tsumogiri } => (
+                r,
+                Some(Tile::plain(TileKind::new(30).expect("north"))),
+                None,
+                tsumogiri,
+            ),
             Action::Pon(a, b) | Action::Chi(a, b) => (r, Some(a), Some(b), false),
             Action::Reach { tile, tsumogiri } | Action::Dahai { tile, tsumogiri } => {
                 (r, Some(tile), None, tsumogiri)
@@ -93,7 +106,8 @@ impl fmt::Display for Action {
             Action::Kyushu => write!(f, "kyushu"),
             Action::Ankan(k) => write!(f, "ankan:{k}"),
             Action::Kakan(t) => write!(f, "kakan:{t}"),
-            Action::Kita => write!(f, "kita"),
+            Action::Kita | Action::KitaFrom { tsumogiri: false } => write!(f, "kita"),
+            Action::KitaFrom { tsumogiri: true } => write!(f, "kita:tsumogiri"),
             Action::Daiminkan => write!(f, "daiminkan"),
             Action::Pon(a, b) => write!(f, "pon:{a},{b}"),
             Action::Chi(a, b) => write!(f, "chi:{a},{b}"),
@@ -130,6 +144,17 @@ impl fmt::Display for ParseActionError {
 
 impl std::error::Error for ParseActionError {}
 
+impl Action {
+    /// D-148：人が打つときの表記を読む。`kita` は手牌の北、`kita:tsumogiri` はツモった北（[`Action::KitaFrom`]）。
+    /// ほかは [`FromStr`] と同じ（AI・ボットの表記では `kita` は [`Action::Kita`]）
+    pub fn parse_human(s: &str) -> Result<Action, ParseActionError> {
+        match s {
+            "kita" => Ok(Action::KitaFrom { tsumogiri: false }),
+            _ => s.parse(),
+        }
+    }
+}
+
 impl FromStr for Action {
     type Err = ParseActionError;
 
@@ -146,6 +171,7 @@ impl FromStr for Action {
             ["ron"] => Action::Ron,
             ["kyushu"] => Action::Kyushu,
             ["kita"] => Action::Kita,
+            ["kita", "tsumogiri"] => Action::KitaFrom { tsumogiri: true },
             ["daiminkan"] => Action::Daiminkan,
             ["pass"] => Action::Pass,
             ["pass", "noten"] => Action::PassNoten,

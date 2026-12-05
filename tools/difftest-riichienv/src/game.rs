@@ -258,7 +258,8 @@ fn canon(a: &Action) -> String {
         Action::Daiminkan => "daiminkan".into(),
         Action::Ankan(k) => format!("ankan:{}", Tile::plain(*k)),
         Action::Kakan(t) => format!("kakan:{t}"),
-        Action::Kita => "kita".into(),
+        // D-146：北抜きは、どちらの北でも RiichiEnv には kita として送る
+        Action::Kita | Action::KitaFrom { .. } => "kita".into(),
         Action::Tsumo => "tsumo".into(),
         Action::Ron => "ron".into(),
         Action::Kyushu => "kyushu".into(),
@@ -278,7 +279,7 @@ fn request(a: &Action) -> Value {
         Action::Daiminkan => json!({"type": "daiminkan"}),
         Action::Ankan(k) => json!({"type": "ankan", "kind": Tile::plain(*k).to_string()}),
         Action::Kakan(t) => json!({"type": "kakan", "pai": t.to_string()}),
-        Action::Kita => json!({"type": "kita"}),
+        Action::Kita | Action::KitaFrom { .. } => json!({"type": "kita"}),
         Action::Tsumo => json!({"type": "tsumo"}),
         Action::Ron => json!({"type": "ron"}),
         Action::Kyushu => json!({"type": "kyushu"}),
@@ -310,7 +311,9 @@ pub(crate) fn our_flow(events: &[Event]) -> Vec<Value> {
             Event::Pon { actor, pai, .. } => json!(["pon", actor, pai.to_string()]),
             Event::Chi { actor, pai, .. } => json!(["chi", actor, pai.to_string()]),
             Event::Daiminkan { actor, pai, .. } => json!(["daiminkan", actor, pai.to_string()]),
-            Event::Ankan { actor, consumed } => {
+            Event::Ankan {
+                actor, consumed, ..
+            } => {
                 json!(["ankan", actor, Tile::plain(consumed[0].kind()).to_string()])
             }
             Event::Kakan { actor, pai, .. } => json!(["kakan", actor, pai.to_string()]),

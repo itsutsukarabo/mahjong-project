@@ -493,6 +493,48 @@ impl Kyoku {
         &self.players[usize::from(seat)].melds
     }
 
+    /// D-148：人が打つときの選択肢。判断ポイントの選択肢の `Kita` を、選べる北抜き（`KitaFrom`：手牌の北・ツモった北）に置き換える。
+    /// AI・ボットは [`Kyoku::decisions`] の選択肢を使う（D-147）。この席の判断ポイントがなければ空
+    pub fn human_choices(&self, seat: u8) -> Vec<Action> {
+        let Some(d) = self.decisions.iter().find(|d| d.seat == seat) else {
+            return Vec::new();
+        };
+        let mut out: Vec<Action> = Vec::new();
+        for a in &d.choices {
+            if *a == Action::Kita {
+                for tsumogiri in [false, true] {
+                    if self.kita_choice_ok(seat, tsumogiri) {
+                        out.push(Action::KitaFrom { tsumogiri });
+                    }
+                }
+            } else {
+                out.push(*a);
+            }
+        }
+        out.sort();
+        out
+    }
+
+    /// D-148：この席が今、ツモった北（`tsumogiri`）／手牌の北を抜けるか。北抜きが選択肢にあるときだけ true になりうる。
+    /// ツモった北：ツモった牌が北。手牌の北：立直していなくて、ツモった牌を除いた手牌に北がある（ポンの後はツモった牌がない）
+    pub fn kita_choice_ok(&self, seat: u8, tsumogiri: bool) -> bool {
+        let offered = self
+            .decisions
+            .iter()
+            .any(|d| d.seat == seat && d.choices.contains(&Action::Kita));
+        if !offered {
+            return false;
+        }
+        let north = Tile::plain(TileKind::new(NORTH as u8).expect("N"));
+        let p = &self.players[usize::from(seat)];
+        let drawn_north = self.drawn == Some(north);
+        if tsumogiri {
+            drawn_north
+        } else {
+            p.riichi.is_none() && usize::from(p.c[NORTH]) > usize::from(drawn_north)
+        }
+    }
+
     /// 判断ポイントのすべての席の行動を受け取って進める。
     pub fn step(&mut self, actions: &[(u8, Action)]) -> Result<(), EngineError> {
         if self.decisions.is_empty() {
@@ -506,6 +548,10 @@ impl Kyoku {
                 .collect();
             match mine.as_slice() {
                 [a] if d.choices.contains(a) => {}
+                // D-148：人の北抜き（ツモった北か手牌の北か）。選択肢には AI の `Kita` だけが出る
+                [Action::KitaFrom { tsumogiri }]
+                    if d.choices.contains(&Action::Kita)
+                        && self.kita_choice_ok(d.seat, *tsumogiri) => {}
                 [a] => return Err(EngineError(format!("seat {}: {a} is not a choice", d.seat))),
                 _ => {
                     return Err(EngineError(format!(
@@ -1251,7 +1297,13 @@ impl Kyoku {
             Action::Reach { tile, tsumogiri } => self.discard(actor, tile, tsumogiri, true),
             Action::Ankan(k) => self.ankan(actor, k),
             Action::Kakan(t) => self.kakan(actor, t),
-            Action::Kita => self.kita(actor),
+            // D-148：AI・ボットの北抜きは、ツモった牌が北ならツモった北
+            Action::Kita => {
+                let north = Tile::plain(TileKind::new(NORTH as u8).expect("N"));
+                let tsumogiri = self.drawn == Some(north);
+                self.kita(actor, tsumogiri)
+            }
+            Action::KitaFrom { tsumogiri } => self.kita(actor, tsumogiri),
             other => panic!("{other} is not a turn action"),
         }
     }
@@ -1339,6 +1391,8 @@ impl Kyoku {
     }
 
     fn ankan(&mut self, actor: u8, k: TileKind) {
+        // D-146：ツモった牌の種類が槓の種類なら、4 枚目はツモった牌
+        let tsumogiri = self.drawn.is_some_and(|d| d.kind() == k);
         let tiles: Vec<Tile> = {
             let p = &self.players[usize::from(actor)];
             let r = p.red_of(k);
@@ -1363,6 +1417,7 @@ impl Kyoku {
         self.emit(Event::Ankan {
             actor,
             consumed: tiles.clone(),
+            tsumogiri,
         });
         self.after_kan_dora(MeldKind::Ankan);
         self.phase = Phase::Respond {
@@ -1375,6 +1430,8 @@ impl Kyoku {
     }
 
     fn kakan(&mut self, actor: u8, t: Tile) {
+        // D-146：その種類の 4 枚目は 1 枚しかないので、ツモった牌の種類が同じならツモった牌
+        let tsumogiri = self.drawn.is_some_and(|d| d.kind() == t.kind());
         let consumed = {
             let p = &mut self.players[usize::from(actor)];
             p.remove(t);
@@ -1401,6 +1458,7 @@ impl Kyoku {
             actor,
             pai: t,
             consumed,
+            tsumogiri,
         });
         self.after_kan_dora(MeldKind::Kakan);
         self.phase = Phase::Respond {
@@ -1418,7 +1476,7 @@ impl Kyoku {
         }
     }
 
-    fn kita(&mut self, actor: u8) {
+    fn kita(&mut self, actor: u8, tsumogiri: bool) {
         let north = Tile::plain(TileKind::new(NORTH as u8).expect("N"));
         {
             let p = &mut self.players[usize::from(actor)];
@@ -1437,7 +1495,11 @@ impl Kyoku {
         if self.rules.kita.breaks_ippatsu && !self.rules.kita.ippatsu_on_kita_ron {
             self.break_ippatsu_all();
         }
-        self.emit(Event::Kita { actor, pai: north });
+        self.emit(Event::Kita {
+            actor,
+            pai: north,
+            tsumogiri,
+        });
         self.phase = Phase::Respond {
             kind: RespondKind::Kita,
             actor,

@@ -23,7 +23,7 @@ from collections import Counter
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, "..", "..", ".."))
 GAME_ID = "g-20261122-000001"
-FORMAT_VERSION = "0.5"
+FORMAT_VERSION = "0.6"
 HIDDEN = "?"
 
 KINDS = ([f"{n}m" for n in range(1, 10)] + [f"{n}p" for n in range(1, 10)]
@@ -117,7 +117,7 @@ E(K, "kyoku_start", bakaze="E", kyoku=1, honba=0, kyotaku=0, oya=0,
 E(K, "tsumo", actor=0, pai="1m")
 E(K, "dahai", actor=0, pai="W", tsumogiri=False)
 E(K, "tsumo", actor=1, pai="8p")
-E(K, "kita", actor=1, pai="N")
+E(K, "kita", actor=1, pai="N", tsumogiri=False)  # D-146：8p をツモって手牌の北を抜いた
 E(K, "tsumo", actor=1, pai="1m", rinshan=True)
 E(K, "dahai", actor=1, pai="1m", tsumogiri=True)
 E(K, "tsumo", actor=2, pai="P")

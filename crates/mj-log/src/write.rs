@@ -127,18 +127,28 @@ pub fn event_body(e: &Event) -> Value {
         } => {
             json!({"type": "daiminkan", "actor": actor, "target": target, "pai": pai.to_string(), "consumed": tiles(consumed)})
         }
-        Event::Ankan { actor, consumed } => {
-            json!({"type": "ankan", "actor": actor, "consumed": tiles(consumed)})
+        // D-146：tsumogiri（ツモった牌を使ったか）。卓で見える動きなので全部の版に載せる（redact はそのまま通す）
+        Event::Ankan {
+            actor,
+            consumed,
+            tsumogiri,
+        } => {
+            json!({"type": "ankan", "actor": actor, "consumed": tiles(consumed), "tsumogiri": tsumogiri})
         }
         Event::Kakan {
             actor,
             pai,
             consumed,
+            tsumogiri,
         } => {
-            json!({"type": "kakan", "actor": actor, "pai": pai.to_string(), "consumed": tiles(consumed)})
+            json!({"type": "kakan", "actor": actor, "pai": pai.to_string(), "consumed": tiles(consumed), "tsumogiri": tsumogiri})
         }
-        Event::Kita { actor, pai } => {
-            json!({"type": "kita", "actor": actor, "pai": pai.to_string()})
+        Event::Kita {
+            actor,
+            pai,
+            tsumogiri,
+        } => {
+            json!({"type": "kita", "actor": actor, "pai": pai.to_string(), "tsumogiri": tsumogiri})
         }
         Event::Dora { dora_indicator } => {
             json!({"type": "dora", "dora_indicator": dora_indicator.to_string()})

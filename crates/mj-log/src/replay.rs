@@ -50,9 +50,29 @@ pub struct ReplayedDecision {
     pub hidden: bool,
 }
 
+/// D-146 の欄（`kita`・`ankan`・`kakan` の `tsumogiri`）。学習の道具の再生では比べない（D-147）
+const EXT_FIELD: &str = "tsumogiri";
+
+fn has_ext_field(e: &Value) -> bool {
+    matches!(e["type"].as_str(), Some("kita" | "ankan" | "kakan"))
+}
+
 /// 全情報版の牌譜を局ごとに再生する（各局は `kyoku_start` の状態と牌山から始める。途中で打ち切った牌譜も扱える）。
 /// エンジンのイベントが牌譜と食い違えばエラー。
+///
+/// D-146・D-147：`kita`・`ankan`・`kakan` の `tsumogiri` は比べない（欄のない v0.5 以前の牌譜も、欄の値が何でも、同じ判断ポイントと
+/// 選択肢になる）。北抜きは、牌譜の欄が人の選べる北抜き（D-148）なら、その北で再生する（局の状態はどちらでも同じ）。
+/// 欄の値まで確かめるときは [`replay_strict`]
 pub fn replay(events: &[Value]) -> Result<Vec<ReplayedDecision>, LogError> {
+    replay_inner(events, false)
+}
+
+/// [`replay`] に加えて、牌譜に `tsumogiri` の欄があれば、エンジンが出す値と同じかも確かめる（D-146 のテスト・牌譜の検査用）
+pub fn replay_strict(events: &[Value]) -> Result<Vec<ReplayedDecision>, LogError> {
+    replay_inner(events, true)
+}
+
+fn replay_inner(events: &[Value], strict: bool) -> Result<Vec<ReplayedDecision>, LogError> {
     let gs = events.first().ok_or_else(|| LogError("empty log".into()))?;
     let rules: Rules =
         serde_json::from_value(gs["rules"].clone()).map_err(|e| LogError(format!("rules: {e}")))?;
@@ -138,7 +158,14 @@ pub fn replay(events: &[Value]) -> Result<Vec<ReplayedDecision>, LogError> {
                     chosen: a,
                     hidden,
                 });
-                acts.push((d.seat, a));
+                // D-148：牌譜の北抜きの欄が、人の選べる北（ツモった北・手牌の北）なら、その北で再生する。判断ポイントの記録は `Kita` のまま
+                let play = match (a, log.get(at).and_then(|e| e[EXT_FIELD].as_bool())) {
+                    (Action::Kita, Some(t)) if k.kita_choice_ok(d.seat, t) => {
+                        Action::KitaFrom { tsumogiri: t }
+                    }
+                    _ => a,
+                };
+                acts.push((d.seat, play));
             }
             k.step(&acts).map_err(|e| LogError(format!("{e}")))?;
         }
@@ -152,8 +179,17 @@ pub fn replay(events: &[Value]) -> Result<Vec<ReplayedDecision>, LogError> {
             ));
         }
         for (ei, (e, l)) in eng.iter().zip(log).enumerate() {
-            let mine = event_body(e);
+            let mut mine = event_body(e);
             let mut theirs = (*l).clone();
+            // D-146：欄を比べるのは strict で、牌譜に欄があるときだけ
+            if has_ext_field(&theirs) && !(strict && theirs.get(EXT_FIELD).is_some()) {
+                for o in [mine.as_object_mut(), theirs.as_object_mut()]
+                    .into_iter()
+                    .flatten()
+                {
+                    o.remove(EXT_FIELD);
+                }
+            }
             if let Some(o) = theirs.as_object_mut() {
                 for key in [
                     "game_id",

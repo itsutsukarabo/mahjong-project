@@ -185,7 +185,9 @@ pub fn kyoku_log(events: &[Event]) -> Vec<Value> {
                     json!({"fulou": {"l": l(*actor, oya), "m": format!("{}{body}", suit(*pai))}}),
                 );
             }
-            Event::Ankan { actor, consumed } => {
+            Event::Ankan {
+                actor, consumed, ..
+            } => {
                 let m = format!("{}{}", suit(consumed[0]), same_digits(consumed));
                 out.push(json!({"gang": {"l": l(*actor, oya), "m": m}}));
             }

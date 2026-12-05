@@ -1,4 +1,4 @@
-//! 牌譜（`docs/spec/LOG_FORMAT.md` v0.4）の読み書き・検証・情報の秘匿（redact）。
+//! 牌譜（`docs/spec/LOG_FORMAT.md` v0.6）の読み書き・検証・情報の秘匿（redact）。
 //!
 //! 検証と変換は `serde_json::Value` の上で行う。エンジン（`mj-core`）の型付きのイベントから
 //! 牌譜を作るのは [`write`]。
@@ -11,12 +11,14 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 
+pub mod mjai;
 pub mod replay;
 pub mod schema;
+pub mod tsumogiri;
 pub mod view;
 pub mod write;
 
-pub const FORMAT_VERSION: &str = "0.5";
+pub const FORMAT_VERSION: &str = "0.6";
 pub const HIDDEN: &str = "?";
 
 #[derive(Debug, Clone, PartialEq, Eq)]

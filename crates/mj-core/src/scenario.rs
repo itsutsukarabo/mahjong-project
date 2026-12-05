@@ -223,6 +223,36 @@ pub fn act(k: &mut Kyoku, seat: u8, a: &str) {
     k.step(&acts).expect("legal step");
 }
 
+/// D-148：人の表記（[`Action::parse_human`]）で席 `seat` の行動を選ぶ。人の選択肢（[`Kyoku::human_choices`]）にあることを確かめる
+pub fn act_human(k: &mut Kyoku, seat: u8, a: &str) {
+    let a = Action::parse_human(a).unwrap_or_else(|e| panic!("{e}"));
+    let hc = k.human_choices(seat);
+    assert!(
+        hc.contains(&a),
+        "seat {seat}: {a} not in human choices {hc:?}"
+    );
+    let acts: Vec<(u8, Action)> = k
+        .decisions()
+        .iter()
+        .map(|d| {
+            if d.seat == seat {
+                (seat, a)
+            } else {
+                (d.seat, default_action(&d.choices))
+            }
+        })
+        .collect();
+    k.step(&acts).expect("legal step");
+}
+
+/// D-148：人の選択肢の表記（北抜きは `kita`＝手牌の北・`kita:tsumogiri`＝ツモった北）
+pub fn human_choices(k: &Kyoku, seat: u8) -> Vec<String> {
+    k.human_choices(seat)
+        .iter()
+        .map(|a| a.to_string())
+        .collect()
+}
+
 /// 今の場を既定の行動で1回進める。
 pub fn auto(k: &mut Kyoku) {
     let acts: Vec<(u8, Action)> = k

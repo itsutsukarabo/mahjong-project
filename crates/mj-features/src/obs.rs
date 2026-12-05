@@ -182,7 +182,9 @@ pub fn seat_view(rules: &Rules, events: &[Event], seat: u8) -> Vec<ViewEvent> {
                 pai,
                 consumed,
             } => call(ev::DAIMINKAN, *actor, *target, *pai, consumed),
-            Event::Ankan { actor, consumed } => ViewEvent::Ankan {
+            Event::Ankan {
+                actor, consumed, ..
+            } => ViewEvent::Ankan {
                 actor: *actor,
                 consumed: (*actor == seat || rules.log_visibility.ankan == AnkanVisibility::Open)
                     .then(|| consumed.clone()),
@@ -191,7 +193,7 @@ pub fn seat_view(rules: &Rules, events: &[Event], seat: u8) -> Vec<ViewEvent> {
                 actor: *actor,
                 tile: *pai,
             },
-            Event::Kita { actor, pai } => ViewEvent::Kita {
+            Event::Kita { actor, pai, .. } => ViewEvent::Kita {
                 actor: *actor,
                 tile: *pai,
             },
@@ -955,7 +957,9 @@ impl Observer {
                 | Event::Daiminkan {
                     actor, consumed, ..
                 }
-                | Event::Ankan { actor, consumed } => {
+                | Event::Ankan {
+                    actor, consumed, ..
+                } => {
                     for t in consumed {
                         dec(&mut hands[usize::from(*actor)], t.kind().index());
                     }
@@ -967,7 +971,7 @@ impl Observer {
                 Event::Kakan { actor, pai, .. } => {
                     dec(&mut hands[usize::from(*actor)], pai.kind().index())
                 }
-                Event::Kita { actor, pai } => {
+                Event::Kita { actor, pai, .. } => {
                     dec(&mut hands[usize::from(*actor)], pai.kind().index())
                 }
                 Event::Dora { .. } => revealed += 1,
