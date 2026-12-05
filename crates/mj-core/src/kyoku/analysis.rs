@@ -601,24 +601,29 @@ impl Kyoku {
     /// D-100 の答えのデータ：席 `seat` が今その種類の牌を切ったら、他家のだれかがロンできるか（待ち・役・フリテン・北のロンの規則を
     /// 今の状態で判定。牌の種類ごとのビット）。見逃しがありうるので「実際に放銃する」とは限らない（実際に切った牌の結果で較正する）
     pub fn deal_in_kinds(&self, seat: u8) -> u64 {
+        (0..self.n)
+            .filter(|&o| o != seat)
+            .fold(0u64, |acc, o| acc | self.ron_kinds_by(seat, o))
+    }
+
+    /// D-151 の答えのデータ：席 `seat` が今その種類の牌を切ったら、席 `o` がロンできるか（[`Kyoku::deal_in_kinds`] の相手ごとの内訳）
+    pub fn ron_kinds_by(&self, seat: u8, o: u8) -> u64 {
+        if o == seat {
+            return 0;
+        }
         let houtei = self.live() == 0;
+        let waits = self.players[usize::from(o)].waits;
         let mut out = 0u64;
-        for o in 0..self.n {
-            if o == seat {
+        for k in 0..34usize {
+            if waits & (1 << k) == 0 {
                 continue;
             }
-            let waits = self.players[usize::from(o)].waits;
-            for k in 0..34usize {
-                if waits & (1 << k) == 0 || out & (1 << k) != 0 {
-                    continue;
-                }
-                if k == NORTH && !self.rules.kita.ron_on_discard {
-                    continue;
-                }
-                let t = Tile::plain(TileKind::new(k as u8).expect("kind"));
-                if self.ron_result(o, t, false, houtei).is_some() {
-                    out |= 1 << k;
-                }
+            if k == NORTH && !self.rules.kita.ron_on_discard {
+                continue;
+            }
+            let t = Tile::plain(TileKind::new(k as u8).expect("kind"));
+            if self.ron_result(o, t, false, houtei).is_some() {
+                out |= 1 << k;
             }
         }
         out

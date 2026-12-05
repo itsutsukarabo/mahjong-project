@@ -76,6 +76,31 @@ fn to_py<'py>(py: Python<'py>, inner: &Inner, b: Batch) -> PyResult<Bound<'py, P
             .map_err(err)?
             .into_pyarray(py),
     )?;
+    // D-151・D-152
+    d.set_item(
+        "opp_facts",
+        Array3::from_shape_vec((n, 3, mj_features::obs::OPP_FACT_WIDTH), b.opp_facts)
+            .map_err(err)?
+            .into_pyarray(py),
+    )?;
+    d.set_item(
+        "table_facts",
+        Array2::from_shape_vec((n, mj_features::obs::TABLE_FACTS), b.table_facts)
+            .map_err(err)?
+            .into_pyarray(py),
+    )?;
+    d.set_item(
+        "label_ron_by",
+        Array3::from_shape_vec((n, 3, 34), b.ron_by)
+            .map_err(err)?
+            .into_pyarray(py),
+    )?;
+    d.set_item(
+        "label_tenpai_rule",
+        Array2::from_shape_vec((n, 3), b.tenpai_rule)
+            .map_err(err)?
+            .into_pyarray(py),
+    )?;
     d.set_item(
         "policy",
         Array2::from_shape_vec((n, inner.policy_dim()), b.policy)

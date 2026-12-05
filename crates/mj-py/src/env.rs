@@ -164,6 +164,14 @@ pub struct Batch {
     /// D-100 の答えのデータ（隠れた情報。学習の損失だけに使う）：行 × 34、その種類の牌を今切ったら他家がロンできるか
     /// （`Kyoku::deal_in_kinds`。打牌の判断でない行も同じ計算）
     pub deal_in: Vec<f32>,
+    /// D-151：行 × `OPP_FACTS`（相手ごとの見えている事実。予測の頭だけが読む）
+    pub opp_facts: Vec<f32>,
+    /// D-151：行 × `TABLE_FACTS`（卓の見えている事実）
+    pub table_facts: Vec<f32>,
+    /// D-151 の答えのデータ（隠れた情報）：行 × 3（相対の席 1〜3）× 34、その種類の牌を今切ったらその相手がロンできるか（`Kyoku::ron_kinds_by`）
+    pub ron_by: Vec<f32>,
+    /// D-152 の答えのデータ（隠れた情報）：行 × 3（相対の席 1〜3）、ルールの聴牌か（`Kyoku::tenpai_by_rule`。いない席は 0）
+    pub tenpai_rule: Vec<f32>,
     /// `debug_obs` のときだけ：行 × 34 のエンジンの手の中の牌（`Kyoku::concealed_counts`）
     pub debug_hand: Vec<u8>,
     /// `debug_obs` のときだけ：副露・暗槓の数（`Kyoku::melds` の長さ）
@@ -383,6 +391,10 @@ struct Row {
     branch_of: i64,
     branch_rep: i32,
     deal_in: u64,
+    opp_facts: Vec<f32>,
+    table_facts: Vec<f32>,
+    ron_by: [u64; 3],
+    tenpai_rule: [bool; 3],
     /// 集めたときの卓の位置（`tables` の添え字。枝分かれの卓は消えるので `table` とは別）
     pos: usize,
 }
@@ -1040,6 +1052,14 @@ impl VecEnv {
             b.branch_rep.push(r.branch_rep);
             b.deal_in
                 .extend((0..34).map(|x| f32::from(u8::from(r.deal_in & (1 << x) != 0))));
+            b.opp_facts.extend(&r.opp_facts);
+            b.table_facts.extend(&r.table_facts);
+            for m in r.ron_by {
+                b.ron_by
+                    .extend((0..34).map(|x| f32::from(u8::from(m & (1 << x) != 0))));
+            }
+            b.tenpai_rule
+                .extend(r.tenpai_rule.iter().map(|&t| f32::from(u8::from(t))));
             if let Some((h, m, c, cs, an)) = &r.debug {
                 b.debug_hand.extend(h);
                 b.debug_melds.push(*m);
@@ -1218,6 +1238,20 @@ fn rows_of(cfg: &EnvConfig, key: &str, t: &Table, pos: usize) -> Vec<Row> {
                     branch_of: t.branch.map_or(-1, |b| b.parent),
                     branch_rep: t.branch.map_or(-1, |b| b.rep as i32),
                     deal_in: k.deal_in_kinds(p.seat),
+                    opp_facts: o.opp_facts,
+                    table_facts: o.table_facts,
+                    ron_by: std::array::from_fn(|i| {
+                        let o = i as u8 + 1;
+                        if o < n {
+                            k.ron_kinds_by(p.seat, (p.seat + o) % n)
+                        } else {
+                            0
+                        }
+                    }),
+                    tenpai_rule: std::array::from_fn(|i| {
+                        let o = i as u8 + 1;
+                        o < n && k.tenpai_by_rule((p.seat + o) % n)
+                    }),
                     pos,
                 }
             })

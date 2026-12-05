@@ -239,7 +239,20 @@ pub struct Observation {
     /// D-105：候補ごとの、その行動の後の形の待ち（牌の種類のビット。聴牌でなければ 0。見えている情報だけから）。
     /// 並びは [`CAND_WAIT_SLOTS`]：打牌の牌の番号 37、続いて北抜き・槓の 70（`cand_x` の D-101 の区画と同じ並び）
     pub cand_waits: Vec<u64>,
+    /// D-151：相手ごと（相対の席 1〜3、いない席は 0）の見えている事実 [`OPP_FACTS`]：その種類の牌がその相手に対して安全（その相手の河・
+    /// その相手の立直の後に切られた牌・その相手の最後の打牌の後に見逃した牌。フリテンで、その相手からはロンされない）34、立直を宣言した 1、
+    /// 門前の枚数 / 13 1。予測の頭（`model.predict_v2`）だけが読む（方策の入力 `policy` には入れない）
+    pub opp_facts: Vec<f32>,
+    /// D-151：卓の見えている事実 [`TABLE_FACTS`]：供託の本数、自分が立直を宣言したか、聴牌料の合計 / 10000、局の始めの供託の本数
+    pub table_facts: Vec<f32>,
 }
+
+/// D-151：相手ごとの事実の幅（安全 34 ＋ 立直 1 ＋ 門前の枚数 1）
+pub const OPP_FACT_WIDTH: usize = NUM_KINDS + 2;
+/// D-151：相手ごとの事実の長さ（相対の席 3 人分）
+pub const OPP_FACTS: usize = 3 * OPP_FACT_WIDTH;
+/// D-151：卓の事実の長さ
+pub const TABLE_FACTS: usize = 4;
 
 /// D-105 の `cand_waits` の長さ（打牌 37 ＋ 北抜き・槓 70）
 pub const CAND_WAIT_SLOTS: usize = 37 + CAND_KAN_SLOTS;
@@ -350,6 +363,7 @@ impl Observer {
         let policy = self.policy_vector(&st, seat, choices, reward);
         let cand_x = self.cand_features(&st, seat, choices);
         let cand_waits = self.cand_waits(&st, seat, choices);
+        let (opp_facts, table_facts) = facts(&st, seat, self.rules.points.noten_penalty_total);
         // self 区画の先頭は (シャンテン数 + 1) / 8（小さな整数なので f32 で正確に戻せる）
         let shanten = (policy[N_HAND] * 8.0 - 1.0).round() as i8;
         Observation {
@@ -365,6 +379,8 @@ impl Observer {
             aux,
             cand_x,
             cand_waits,
+            opp_facts,
+            table_facts,
         }
     }
 
@@ -620,6 +636,13 @@ impl Observer {
                             st.passed[p] |= bit;
                         }
                     }
+                    // D-151：同巡の見逃し（その人の次の打牌まで）
+                    st.doujun[usize::from(*actor)] = 0;
+                    for p in 0..st.doujun.len() {
+                        if p != usize::from(*actor) {
+                            st.doujun[p] |= bit;
+                        }
+                    }
                     let reach = i16::from(st.pending_reach == Some(*actor));
                     st.pending_reach = None;
                     push(
@@ -645,6 +668,7 @@ impl Observer {
                 } => {
                     st.scores = scores.clone();
                     st.kyotaku = *kyotaku;
+                    st.riichi_accepted += 1;
                     push(
                         [ev::REACH_ACCEPTED, rel(*actor), NO_TILE, 0, 0],
                         &mut tokens,
@@ -724,6 +748,12 @@ impl Observer {
                     push([ev::ANKAN, rel(*actor), tile, 0, 0], &mut tokens);
                 }
                 ViewEvent::Kakan { actor, tile } => {
+                    // D-151：加槓の牌を見逃すと同巡のフリテン（槍槓）
+                    for p in 0..st.doujun.len() {
+                        if p != usize::from(*actor) {
+                            st.doujun[p] |= 1u64 << tile.kind().index();
+                        }
+                    }
                     if *actor == seat {
                         st.remove_own(*tile);
                         st.drawn = None;
@@ -746,6 +776,18 @@ impl Observer {
                     }
                     st.visible[tile.kind().index()] += 1;
                     st.kita[usize::from(*actor)] += 1;
+                    // D-151：北抜きへのロン（`kita.ron_on_kita`）を見逃すと同巡のフリテン。抜いた北を捨て牌とみなすルール（`kita.furiten`）
+                    let nb = 1u64 << tile.kind().index();
+                    if self.rules.kita.ron_on_kita {
+                        for p in 0..st.doujun.len() {
+                            if p != usize::from(*actor) {
+                                st.doujun[p] |= nb;
+                            }
+                        }
+                    }
+                    if self.rules.kita.furiten {
+                        st.disc_mask[usize::from(*actor)] |= nb;
+                    }
                     push([ev::KITA, rel(*actor), ti(*tile), 0, 0], &mut tokens);
                 }
                 ViewEvent::Dora { indicator } => {
@@ -1074,8 +1116,35 @@ struct State {
     disc_mask: Vec<u64>,
     /// 席ごとの、その人の立直の後に他家が切った牌の種類（現物、D-087）
     passed: Vec<u64>,
+    /// D-151：席ごとの、その人の最後の打牌の後に他家が切った（見逃した）牌の種類
+    doujun: Vec<u64>,
+    /// D-151：この局で成立した立直の数（局の始めの供託 ＝ 今の供託 − これ）
+    riichi_accepted: u32,
     /// 最後に切られた牌の種類（大明槓の候補の牌。D-101）
     last_discard: Option<TileKind>,
+}
+
+/// D-151：相手ごとの事実と卓の事実（[`Observation::opp_facts`]・[`Observation::table_facts`]）。見えている情報だけ
+fn facts(st: &State, seat: u8, noten_total: i32) -> (Vec<f32>, Vec<f32>) {
+    let n = st.riichi.len();
+    let mut opp = vec![0f32; OPP_FACTS];
+    for o in 1..n {
+        let p = (usize::from(seat) + o) % n;
+        let safe = st.disc_mask[p] | st.passed[p] | st.doujun[p];
+        let f = &mut opp[(o - 1) * OPP_FACT_WIDTH..o * OPP_FACT_WIDTH];
+        for (k, x) in f.iter_mut().enumerate().take(NUM_KINDS) {
+            *x = f32::from(u8::from(safe & (1 << k) != 0));
+        }
+        f[NUM_KINDS] = f32::from(u8::from(st.riichi[p]));
+        f[NUM_KINDS + 1] = f32::from(13 - 3 * st.melds[p].min(4)) / 13.0;
+    }
+    let table = vec![
+        st.kyotaku as f32,
+        f32::from(u8::from(st.riichi[usize::from(seat)])),
+        noten_total as f32 / 10000.0,
+        st.kyotaku.saturating_sub(st.riichi_accepted) as f32,
+    ];
+    (opp, table)
 }
 
 impl State {
@@ -1105,6 +1174,8 @@ impl State {
             disc_mask: vec![0; n],
             last_discard: None,
             passed: vec![0; n],
+            doujun: vec![0; n],
+            riichi_accepted: 0,
         }
     }
 

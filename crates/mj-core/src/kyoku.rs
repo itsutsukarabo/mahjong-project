@@ -1898,10 +1898,13 @@ impl Kyoku {
 
     /// 荒牌流局時の聴牌（形式聴牌・ノーテン宣言のルールに従う）
     fn tenpai_for_draw(&self, s: u8) -> bool {
+        !self.players[usize::from(s)].declared_noten && self.tenpai_by_rule(s)
+    }
+
+    /// D-152：ルールの聴牌（形式聴牌のルール `draws.keishiki_tenpai` に従う。ノーテン宣言は見ない）。
+    /// 流局の聴牌と予測の「聴牌」の答えの両方に使う、ただ 1 つの定義
+    pub fn tenpai_by_rule(&self, s: u8) -> bool {
         let p = &self.players[usize::from(s)];
-        if p.declared_noten {
-            return false;
-        }
         let closed = p.melds.is_empty();
         if !agari::is_tenpai(&p.c, closed) {
             return false;
