@@ -1,7 +1,7 @@
 // 卓を描く（DOM）。卓の状態（WASM の TableView）と画面の寸法（layout.ts）から要素を作るだけで、
 // 和了判定・点数計算・合法手の判定はしない（原則1）。配置は docs/spec/REPLAY_UI.md §3。
 import type { ReplayMeta, SeatView, TableView } from "@mj/log-types";
-import { type AnnotationLayout, type ChoiceView, type SelectionMode, bandSlots, placeKey } from "@mj/table-model";
+import { type AnnotationLayout, type ChoiceView, type SelectionMode, bandSlots, meldLayout, placeKey } from "@mj/table-model";
 import { WIND_JA, actionLabel, pct } from "./labels";
 import { DIR, type Metrics, ROT, relPos, tileH } from "./layout";
 import { el, meldEl } from "./dom";
@@ -62,6 +62,32 @@ function sized(e: HTMLElement, w: number): HTMLElement {
   e.style.setProperty("--th", `${tileH(w)}px`);
   for (const [k, v] of Object.entries(activeTiles?.vars?.(w) ?? {})) e.style.setProperty(k, v);
   return e;
+}
+
+/**
+ * 他家の手牌の帯の中身の長さ（px）：手牌・ツモ牌・副露（横向きの牌は高さの分）・抜いた北。style.ts の間隔と同じ数え方。
+ * 手牌は「13 − 3 × 副露の数」枚とツモ牌 1 枚の形で数える（ツモ・鳴いた直後で牌の大きさが変わらないように。
+ * 変わるのは副露・北抜きが増えたときだけ）
+ */
+export function stripLength(s: SeatView, n: number, w: number): number {
+  const h = tileH(w);
+  const k = Math.max(13 - 3 * s.melds.length, s.hand.length - (s.drawn === null ? 1 : 0));
+  let len = k * w + Math.max(0, k - 1);
+  len += 1 + w * 1.35;
+  len += w * 0.3; // 手牌と副露の間（副露がなくても枠はある）
+  s.melds.forEach((m, i) => {
+    if (i > 0) len += 4;
+    for (const slot of meldLayout(m, s.seat, n)) len += slot.some((t) => t.sideways) ? h : w;
+  });
+  if (s.kita.length > 0) len += w * 0.3 + w + 2 + 3 + 24; // 北 1 枚と「×枚数」
+  return len;
+}
+
+/** 帯に入る牌の幅：既定の幅で入らなければ、入るまで 1px ずつ縮める */
+export function fitStrip(s: SeatView, n: number, w: number, len: number): number {
+  let x = w;
+  while (x > 8 && stripLength(s, n, x) > len - 2) x--;
+  return x;
 }
 
 /** 抜いた北：1枚だけ置き、枚数を添える（重ねると字の欠けた牌に見えるため）。アニメーションの行き先は最後の1枚のキー */
@@ -195,6 +221,11 @@ function boardEl(view: TableView, opts: RenderOptions, tiles: TileRenderer, turn
   const cornerX = (qx: number) => m.cx + qx * (m.cross / 2 - cornerSize / 2);
   const cornerY = (qy: number) => (qy < 0 ? m.cy - m.center / 2 - m.topArm / 2 : m.cy + m.center / 2 + cornerSize / 2);
   const cornerH = (qy: number) => (qy < 0 ? m.topArm : cornerSize) - 8;
+  // 他家の手牌の帯の牌の幅：どれかの席が入りきらなければ、全員そろえて縮める（席ごとに大きさが違うと見づらい）
+  const stripW = m.layout !== "landscape" ? m.ow : Math.min(m.ow, ...view.seats.map((s) => {
+    const p = relPos(s.seat, opts.viewSeat, n);
+    return p === 0 ? m.ow : fitStrip(s, n, m.ow, p === 2 ? m.cross : m.stripLen);
+  }));
   for (const s of view.seats) {
     const p = relPos(s.seat, opts.viewSeat, n);
     const [dx, dy] = DIR[p];
@@ -212,7 +243,7 @@ function boardEl(view: TableView, opts: RenderOptions, tiles: TileRenderer, turn
         const sx = m.cross / 2 + m.stripGap + m.od / 2;
         const sy = m.center / 2 + m.topArm + m.stripGap + m.od / 2;
         const [x, y, len] = p === 2 ? [m.cx, m.cy - sy, m.cross] : [m.cx + dx * sx, m.stripCy, m.stripLen];
-        const strip = sized(place(el("div", "strip"), x, y, len, m.od, ROT[p]), m.ow);
+        const strip = sized(place(el("div", "strip"), x, y, len, m.od, ROT[p]), stripW);
         strip.dataset.seat = String(s.seat);
         strip.classList.add("seat");
         strip.append(handGroup(s, n, opts.devMode || s.seat === opts.viewSeat, tiles));

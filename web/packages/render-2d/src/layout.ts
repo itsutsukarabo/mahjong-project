@@ -88,7 +88,7 @@ function landscape(width: number, height: number, n: number, opts: LayoutOptions
     // 三麻の上の腕は名前が入るだけ（72px）。ドラ表示を置くなら牌1枚の高さ＋余白まで広げる
     const topArm = n === 4 ? b.gap + b.riverH : Math.min(b.gap + b.riverH, doraTop ? Math.max(72, b.rh + 16) : 72);
     const armsH = topArm + b.center + b.gap + b.riverH;
-    const ow = Math.min(rw, Math.floor(armsH / 21));
+    const ow = Math.min(rw, Math.floor(armsH / (opts.oppUnits ?? 21)));
     const oh = tileH(ow);
     const od = Math.max(oh, 2 * ow);
     const stripGap = Math.max(4, Math.round(rw * 0.3));
@@ -171,6 +171,11 @@ export interface LayoutOptions {
   maxRiver?: number;
   /** 三麻の横画面で、ドラ表示を左上の隅でなく中央パネルの上（空いた上の腕）に置く（配信画面） */
   doraTop?: boolean;
+  /**
+   * 横画面の他家の手牌の帯の長さを、牌の幅の何枚分にするか（既定 21：槓 4 つでも入る）。小さくすると他家の牌が大きくなる
+   * （配信画面の 1280×720、REPLAY_UI §7.3）。帯に入りきらない席があれば、他家の牌を全員そろえて縮める（table.ts の fitStrip）
+   */
+  oppUnits?: number;
 }
 
 export function computeMetrics(width: number, height: number, n: number, layout: LayoutKind = chooseLayout(width, height), opts: LayoutOptions = {}): Metrics {
