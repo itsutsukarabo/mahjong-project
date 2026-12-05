@@ -283,6 +283,8 @@ version = "0.1.0"
 dependencies = [
  "mj-core",
  "mj-log",
+ "rand_chacha",
+ "rand_core",
  "serde_json",
  "wasm-bindgen",
 ]
