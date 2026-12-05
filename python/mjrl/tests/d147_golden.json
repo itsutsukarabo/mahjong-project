@@ -211,7 +211,7 @@
    "sha": "edae2452fbea2cf3cb9f56e08215ed9346da3e5236189c113cc12f648f7a119e"
   }
  },
- "rollout_tiny": {
+ "rollout_tiny/win32": {
   "rows": [
    "5f3403f9efa3fa8ac9fb243a2eefa197d90f5dd9b682386e811162222f706599",
    "4bdfb19b03e686e3d65941fb07d46f3030c523a4500ec436f0badcb852dc158f",
