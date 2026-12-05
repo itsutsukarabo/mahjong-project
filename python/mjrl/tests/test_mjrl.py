@@ -1538,3 +1538,25 @@ def test_d136_schedule_follows_run_length():
     cfg.ppo.total_updates, cfg.stop_at_update = 0, 0
     with pytest.raises(ValueError):
         schedule(cfg, 1)
+
+
+def test_d138_grad_checkpoint_same_gradients():
+    """D-138：層の中の値を backward で計算し直しても、勾配と重みの名前は同じ（CPU では同じ値）"""
+    torch.manual_seed(0)
+    cfg = tiny()
+    t = env_batch()
+    m = MjModel(cfg.model, Dims(t["policy"].shape[1], t["critic"].shape[1], 192))
+    ref = {k: v.clone() for k, v in m.state_dict().items()}
+    grads = []
+    for on in (False, True):
+        m.load_state_dict(ref)
+        m.set_grad_checkpoint(on)
+        m.train()
+        m.zero_grad()
+        out = m(t["policy"], t["events"], t["events_len"], t["mask"], t["critic"])
+        (out.logits.logsumexp(-1).mean() + out.value.pow(2).mean()).backward()
+        grads.append({n: p.grad.clone() for n, p in m.named_parameters() if p.grad is not None})
+    assert grads[0].keys() == grads[1].keys() and len(grads[0]) > 10
+    for n in grads[0]:
+        assert torch.allclose(grads[0][n], grads[1][n], atol=1e-6), n
+    assert set(m.state_dict()) == set(ref)

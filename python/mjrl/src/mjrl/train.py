@@ -97,6 +97,7 @@ class Trainer:
         env = self.collector.env
         self.dims = dims_of(env)
         self.model = build_model(cfg, self.dims, self.dev)
+        self.model.set_grad_checkpoint(cfg.gpu.grad_checkpoint)
         if getattr(self.model, "predict", None) is not None:
             self.model.predict_branch_coef = cfg.predict_loss.branch
         self.opt = torch.optim.Adam(self.model.parameters(), lr=cfg.ppo.lr, eps=1e-5)

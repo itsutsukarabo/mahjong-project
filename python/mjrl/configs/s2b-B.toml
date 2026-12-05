@@ -33,8 +33,10 @@ predict = true
 
 [ppo]
 steps_per_update = 128
+# D-137 の直し：データは 2 倍（1,024 卓）、1 回の更新の学習の回数（ミニバッチの数 × エポック）は s2b-A と同じにする。
+# ミニバッチ 1,024 は学習の上限 0.65（10.35GiB）でもメモリが足りなかった（D-138 の測定）ので、ミニバッチ 512 のままエポックを 2 → 1 に
 minibatch = 512
-epochs = 2
+epochs = 1
 length_grouped = true
 adv_norm = "batch"
 # D-070
@@ -133,7 +135,9 @@ predict_games = 400
 stop_training_on_gate = false
 
 [gpu]
-# D-129：学習 0.75 → 0.65、評価 0.2 → 0.1、PyTorch のメモリの確保を伸び縮みする形に
-memory_fraction = 0.65
+# D-138：学習・評価・配信を合わせて一番重い瞬間でも 13.0GB 以下。層の中の値を backward で計算し直し（学習の最大 9.0 → 4.3GiB）、
+# 学習の上限 0.65 → 0.45（7.3GiB）。評価 0.1・メモリの確保の仕方は D-129 のまま
+memory_fraction = 0.45
 eval_memory_fraction = 0.1
 alloc_conf = "expandable_segments:True"
+grad_checkpoint = true

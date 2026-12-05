@@ -18,6 +18,7 @@ from dataclasses import dataclass
 
 import torch
 import torch.nn.functional as F
+from torch.utils.checkpoint import checkpoint
 from torch import nn
 
 from .config import ModelCfg
@@ -64,6 +65,18 @@ def mlp(i: int, h: int, o: int) -> nn.Sequential:
     return nn.Sequential(nn.Linear(i, h), nn.GELU(), nn.Linear(h, o))
 
 
+class CkptEncoderLayer(nn.TransformerEncoderLayer):
+    """D-138：学習中（勾配を取るとき）だけ、層の中の値を backward のときに計算し直す（activation checkpointing）。
+    計算そのものは同じで、GPU のメモリの最大が下がり、学習の時間が少し延びる。重みの名前は nn.TransformerEncoderLayer と同じ"""
+
+    grad_checkpoint = False
+
+    def forward(self, *args, **kwargs):
+        if self.grad_checkpoint and self.training and torch.is_grad_enabled():
+            return checkpoint(super().forward, *args, use_reentrant=False, **kwargs)
+        return super().forward(*args, **kwargs)
+
+
 class MjModel(nn.Module):
     def __init__(self, cfg: ModelCfg, dims: Dims):
         super().__init__()
@@ -73,7 +86,7 @@ class MjModel(nn.Module):
         self.pos_emb = nn.Embedding(dims.max_events + 1, d)
         self.state = mlp(dims.policy, d, d)
         self.state_type = nn.Parameter(torch.zeros(d))
-        layer = nn.TransformerEncoderLayer(
+        layer = CkptEncoderLayer(
             d, cfg.heads, cfg.ff, dropout=0.0, activation="gelu", batch_first=True, norm_first=True
         )
         self.encoder = nn.TransformerEncoder(layer, cfg.layers, enable_nested_tensor=False)
@@ -177,6 +190,11 @@ class MjModel(nn.Module):
             ks = self.kan_slot
             out = out + torch.where(ks >= 0, kt[:, ks.clamp(min=0)], zero)
         return out
+
+    def set_grad_checkpoint(self, on: bool) -> None:
+        """D-138（`gpu.grad_checkpoint`）"""
+        for layer in self.encoder.layers:
+            layer.grad_checkpoint = on
 
     def trunk_parameters(self) -> list[nn.Parameter]:
         """共有の幹（埋め込み・状態トークン・Transformer・最後の LayerNorm）。頭（方策・価値・補助タスク）は含まない（D-061）"""

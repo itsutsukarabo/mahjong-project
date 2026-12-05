@@ -1053,6 +1053,16 @@ scratchpad の `speed_check.py`（s1a3 の設定から更新 25 回ずつ、6〜
 - PPO（`runs/s2a/stats.jsonl`、区間の平均）：エントロピー 0.80（u1〜60）→ 0.81（u181〜243）、KL 0.023 → 0.025、クリップの割合 0.20、勾配の大きさ 0.48 → 0.53（クリップ 0.5）。学習率 3e-4・エントロピーの係数 0.01 はほぼ一定（total_updates = 20000）
 - D-117 の見張りは止めなかった。② → ③ の目安（D-132）は u225 まで未達（伸びが止まった、が成り立たない）
 
+### GPU のメモリ（D-138）
+- 上限：学習・評価・配信を合わせて一番重い瞬間でも 13.0GB 以下（nvidia-smi の使用量。配信画面のカクつきを防ぐ）
+- 学習の 1 更新のメモリの最大は、PPO のミニバッチの Transformer の層の中の値（注意の確率・FF の中間・残差の流れ。ミニバッチ 512 行・長さ 199 で約 4.5GB）と、
+  8 ミニバッチごとの結果の予測の別の行の forward（約 1.1GB）が同時に載るところだった（`d138_profile`、s2b-B の設定、1,024 卓）
+- 直し（学習の中身は同じ）：
+  - 結果の予測（D-116）・再検証（D-099）の別の行の forward と backward を、今のミニバッチの backward の後に回して勾配を足す（`ppo.update`）。古いコードと同じ重み・統計（CPU、tiny、6 更新、差 0）
+  - Transformer の層の中の値を backward で計算し直す（`gpu.grad_checkpoint = true`、`model.CkptEncoderLayer`）。GPU では同じ設定で 2 回回しても重みが 0.003 ほど違い（GPU の計算の順の揺らぎ）、計算し直しありとなしの差も同じ大きさ（0.0028）
+  - 学習の上限 0.65 → 0.45、評価 0.1、`expandable_segments:True`（設定の既定値も D-138 の値にした）
+- 測定（s2b-B の設定、学習だけ、6 更新）：学習の確保の最大 9.05 → 4.0〜4.3GiB、GPU 全体 11.5 → 7.4〜7.6GB、1 更新 34〜37 → 35〜38 秒（学習の段 10.0 → 11.4 秒）
+
 ## 21. 予測の通信簿（D-134）
 - 道具：`uv run python -m mjrl.predict_card --run runs/<実験> --model <モデル> --games 3000 --branch-per-kind 300 --reps 32 --out runs/predict_card/<名前>`（`predict_card.json`）。評価のたびにも書ける（`eval.predict_card_games` > 0 のとき、`runs/<実験>/predict_card.jsonl` に 1 行 1 評価。小さめの設定 `predict_card_branch_per_kind`・`predict_card_reps`）
 - 自己対戦（抽選、全席同じモデル）の判断ポイントごとに予測と本当の値を並べる。どの項目も何も読まない場合（`*_base`）と並べる

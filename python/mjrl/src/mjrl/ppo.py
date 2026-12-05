@@ -151,39 +151,63 @@ def update(
                 # もの（pred_extra）から、`predict_loss.outcome_every` ミニバッチごとにミニバッチの大きさだけ取って学ぶ（同じ局の行が同じ答えを
                 # 持つことによる丸暗記を起こしにくくする。結果の頭は幹から切り離してある）
                 pl = predict_losses(out.pred, t, num_players, keys=("yaku", "deal_in"))
-                if pred_extra is not None and mbi % cfg.predict_loss.outcome_every == 0:
-                    ne = len(pred_extra["outcome_ok"])
-                    pick = torch.randperm(ne, generator=gen, device="cpu")[: p.minibatch]
-                    # ためた行は CPU にある（D-116）。取った分だけ GPU に送る
-                    sub = {k: v[pick.to(v.device)].to(dev, non_blocking=True) for k, v in pred_extra.items()}
-                    oe = forward(model, sub, p.bf16, critic=False)
-                    pl.update(predict_losses(oe.pred, sub, num_players, keys=("winner", "delta")))
                 aux_total = aux_total + sum(getattr(cfg.predict_loss, k) * v for k, v in pl.items())
             loss = pg + p.vf_coef * vf - ent_coef * ent + aux_total + p.call_ent_coef * call_floor
+            # D-138：結果の予測（D-116）と抜き取り再検証（D-099）の別の行の forward は、今のミニバッチの backward の後に回して、
+            # 勾配を足し合わせる（勾配は和の勾配と同じ。勾配のクリップと opt.step は両方の後に 1 回）。2 つの計算のグラフが同時に
+            # メモリに載らないので、学習の GPU メモリの最大が下がる
+            pick = None
+            if out.pred is not None and pred_extra is not None and mbi % cfg.predict_loss.outcome_every == 0:
+                ne = len(pred_extra["outcome_ok"])
+                pick = torch.randperm(ne, generator=gen, device="cpu")[: p.minibatch]
+            measure = gcount < p.grad_share_minibatches
+            opt.zero_grad(set_to_none=True)
+            if not torch.isfinite(loss):
+                # 重みを壊さないように飛ばして数える（統計の nonfinite_skipped）
+                skipped += 1
+                continue
+            if measure:
+                terms = {"policy": pg, "value": p.vf_coef * vf, "entropy": -ent_coef * ent}
+                if p.call_ent_coef > 0 and bool(n_call > 0):
+                    terms["call_floor"] = p.call_ent_coef * call_floor
+                terms |= {k: aux_w[k] * aux[k] for k in AUX_NAMES}
+                terms |= {f"predict_{k}": getattr(cfg.predict_loss, k) * v for k, v in pl.items()}
+                gshare = grad_norms(terms, trunk)
+            loss.backward()
+            del out, logp_all, probs
+            extra = []
+            if pick is not None:
+                # ためた行は CPU にある（D-116）。取った分だけ GPU に送る
+                sub = {k: v[pick.to(v.device)].to(dev, non_blocking=True) for k, v in pred_extra.items()}
+                oe = forward(model, sub, p.bf16, critic=False)
+                po = predict_losses(oe.pred, sub, num_players, keys=("winner", "delta"))
+                pl.update(po)
+                extra.append({f"predict_{k}": getattr(cfg.predict_loss, k) * v for k, v in po.items()})
             # D-099：抜き取り再検証の目標（エポックごとに最初のミニバッチで1回。完了した判断は1回の更新で数十）
             rl = None
             if recheck is not None and mbi == 0:
                 from .recheck_train import recheck_loss
 
                 rl = recheck_loss(model, recheck, p.bf16)
-                loss = loss + cfg.recheck.coef * rl
-            if gcount < p.grad_share_minibatches and torch.isfinite(loss):
-                terms = {"policy": pg, "value": p.vf_coef * vf, "entropy": -ent_coef * ent}
-                if p.call_ent_coef > 0 and bool(n_call > 0):
-                    terms["call_floor"] = p.call_ent_coef * call_floor
-                if rl is not None:
-                    terms["recheck"] = cfg.recheck.coef * rl
-                terms |= {k: aux_w[k] * aux[k] for k in AUX_NAMES}
-                terms |= {f"predict_{k}": getattr(cfg.predict_loss, k) * v for k, v in pl.items()}
-                for k, v in grad_norms(terms, trunk).items():
-                    gacc[k] = gacc[k] + v.detach() if k in gacc else v.detach()
-                gcount += 1
-            opt.zero_grad(set_to_none=True)
-            if not torch.isfinite(loss):
-                # 重みを壊さないように飛ばして数える（統計の nonfinite_skipped）
+                extra.append({"recheck": cfg.recheck.coef * rl})
+            bad = False
+            for ex in extra:
+                el = sum(ex.values())
+                if not torch.isfinite(el):
+                    bad = True
+                    break
+                if measure:
+                    gshare |= grad_norms(ex, trunk)
+                el.backward()
+                loss = loss + el.detach()
+            if bad:
+                opt.zero_grad(set_to_none=True)
                 skipped += 1
                 continue
-            loss.backward()
+            if measure:
+                for k, v in gshare.items():
+                    gacc[k] = gacc[k] + v.detach() if k in gacc else v.detach()
+                gcount += 1
             gn = torch.nn.utils.clip_grad_norm_(model.parameters(), p.max_grad_norm)
             opt.step()
             with torch.no_grad():
