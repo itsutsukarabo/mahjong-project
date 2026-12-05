@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-fn tile_of_id(id: u64) -> Tile {
+pub(crate) fn tile_of_id(id: u64) -> Tile {
     let red = matches!(id, 16 | 52 | 88);
     Tile::new(TileKind::new((id / 4) as u8).expect("kind"), red).expect("tile")
 }
@@ -88,7 +88,7 @@ pub fn our_wall(t: &[Tile], hands: Vec<Vec<Tile>>, r: usize, k: usize) -> Wall {
 }
 
 /// RiichiEnv の流れから、嶺上ツモの回数（槓・北抜きの直後のツモ）とめくったカンドラの枚数
-fn rinshan_and_kan_dora(flow: &[Value]) -> (usize, usize) {
+pub(crate) fn rinshan_and_kan_dora(flow: &[Value]) -> (usize, usize) {
     let mut r = 0;
     let mut after_kan = false;
     for v in flow {
@@ -299,7 +299,7 @@ fn request_of_canon(c: &str, drawn: Option<&str>) -> Value {
 }
 
 /// 局の流れの比較用：（種類, 席, 牌）
-fn our_flow(events: &[Event]) -> Vec<Value> {
+pub(crate) fn our_flow(events: &[Event]) -> Vec<Value> {
     let mut out = Vec::new();
     for e in events {
         let v = match e {
@@ -325,7 +325,7 @@ fn our_flow(events: &[Event]) -> Vec<Value> {
     out
 }
 
-fn their_flow(events: &[Value]) -> Vec<Value> {
+pub(crate) fn their_flow(events: &[Value]) -> Vec<Value> {
     let mut out = Vec::new();
     for e in events {
         let ty = e["type"].as_str().unwrap_or("");
@@ -354,11 +354,11 @@ fn their_flow(events: &[Value]) -> Vec<Value> {
 }
 
 /// ドラ（めくる位置が両者で違う）を除いた流れ
-fn flow_no_dora(f: &[Value]) -> Vec<Value> {
+pub(crate) fn flow_no_dora(f: &[Value]) -> Vec<Value> {
     f.iter().filter(|v| v[0] != "dora").cloned().collect()
 }
 
-fn doras(f: &[Value]) -> Vec<Value> {
+pub(crate) fn doras(f: &[Value]) -> Vec<Value> {
     f.iter().filter(|v| v[0] == "dora").cloned().collect()
 }
 
@@ -399,37 +399,7 @@ fn run(
     if let Some(e) = st.get("error") {
         panic!("harness error: {e}");
     }
-    let mut wall: Vec<Tile> = st["wall"]
-        .as_array()
-        .expect("wall")
-        .iter()
-        .map(|v| tile_of_id(v.as_u64().expect("id")))
-        .collect();
-    let drawn_id = st["drawn_id"].as_u64().expect("oya drew");
-    wall.push(tile_of_id(drawn_id));
-    let oya = st["oya"].as_u64().expect("oya") as u8;
-    let hands: Vec<Vec<Tile>> = st["hands"]
-        .as_array()
-        .expect("hands")
-        .iter()
-        .enumerate()
-        .map(|(s, hv)| {
-            let mut ids: Vec<u64> = hv
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|v| v.as_u64().unwrap())
-                .collect();
-            if s == usize::from(oya)
-                && let Some(i) = ids.iter().position(|&x| x == drawn_id)
-            {
-                ids.remove(i);
-            }
-            let mut t: Vec<Tile> = ids.into_iter().map(tile_of_id).collect();
-            t.sort();
-            t
-        })
-        .collect();
+    let (wall, hands, oya) = start_info(&st);
     let setup = KyokuSetup {
         bakaze: 0,
         kyoku: oya,
@@ -442,180 +412,17 @@ fn run(
     let mut k = Kyoku::new(Arc::new(rules.clone()), setup);
     let mut their_events: Vec<Value> = st["events"].as_array().cloned().unwrap_or_default();
     let mut state = st;
-    let mut guard = 0;
-    let fail = |out: &mut GameOutcome, v: Value| {
-        if out.mismatch.is_none() {
-            out.mismatch = Some(v);
-        }
-    };
-    while out.mismatch.is_none() {
-        guard += 1;
-        assert!(guard < 2000, "too many steps");
-        let seats: BTreeMap<u8, Vec<String>> = state["seats"]
-            .as_object()
-            .map(|o| {
-                o.iter()
-                    .map(|(s, v)| {
-                        let l: Vec<String> = v
-                            .as_array()
-                            .unwrap()
-                            .iter()
-                            .map(|x| x.as_str().unwrap().to_string())
-                            .collect();
-                        (s.parse::<u8>().unwrap(), l)
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        let their_done = state["done"].as_bool().unwrap_or(false);
-        if k.is_done() && their_done {
-            break;
-        }
-        if their_done && !k.is_done() {
-            fail(
-                &mut out,
-                json!({"item": "kyoku_end", "ours_done": false, "riichienv_done": true,
-                                  "ours_tail": tail_of(&our_flow(k.events())), "riichienv_tail": tail_of(&their_flow(&their_events)),
-                                  "ours_flow": our_flow(k.events()), "riichienv_flow": their_flow(&their_events),
-                                  "ours_live": k.live_remaining(), "rk": [rk.0, rk.1],
-                                  "ours_decisions": k.decisions().iter().map(|d| json!([d.seat, d.choices.iter().map(|c| c.to_string()).collect::<Vec<_>>()])).collect::<Vec<_>>(),
-                                  "hands": (0..rules.table.num_players).map(|s| k.concealed(s).iter().map(|t| t.to_string()).collect::<Vec<_>>()).collect::<Vec<_>>()}),
-            );
-            break;
-        }
-        let ours = k.decisions().to_vec();
-        if ours.is_empty() && k.is_done() && !seats.values().all(|l| l.len() == 1) {
-            fail(
-                &mut out,
-                json!({"item": "kyoku_end", "ours_done": true, "riichienv_done": false, "riichienv_seats": seats,
-                                  "ours_tail": tail_of(&our_flow(k.events())), "riichienv_tail": tail_of(&their_flow(&their_events))}),
-            );
-            break;
-        }
-        let drawn = state["drawn"].as_str().map(String::from);
-        // mj-core は選択肢が1つの場面（立直後のツモ切りなど）を自動で進めるので、RiichiEnv が選択肢1つの席だけを
-        // 待っていて、RiichiEnv の流れが mj-core より遅れていれば、RiichiEnv だけを先に進める
-        let behind = flow_no_dora(&their_flow(&their_events)).len()
-            < flow_no_dora(&our_flow(k.events())).len();
-        if !seats.is_empty() && seats.values().all(|l| l.len() == 1) && behind {
-            let mut m = serde_json::Map::new();
-            for (s, l) in &seats {
-                m.insert(s.to_string(), request_of_canon(&l[0], drawn.as_deref()));
-            }
-            state = h.ask(json!({"op": "game_step", "game": gid, "actions": m}));
-            if let Some(e) = state.get("error") {
-                fail(
-                    &mut out,
-                    json!({"item": "riichienv_rejected", "error": e, "actions": m}),
-                );
-                break;
-            }
-            their_events.extend(state["events"].as_array().cloned().unwrap_or_default());
-            continue;
-        }
-        let mut acts_theirs = serde_json::Map::new();
-        // RiichiEnv で選択肢が1つで、mj-core に判断ポイントがない席は自動で進める
-        for (s, l) in &seats {
-            if l.len() == 1 && !ours.iter().any(|d| d.seat == *s) {
-                acts_theirs.insert(s.to_string(), request_of_canon(&l[0], drawn.as_deref()));
-            }
-        }
-        let their_multi: BTreeSet<u8> = seats
-            .iter()
-            .filter(|(_, l)| l.len() > 1)
-            .map(|(s, _)| *s)
-            .collect();
-        let our_seats: BTreeSet<u8> = ours.iter().map(|d| d.seat).collect();
-        if their_multi.difference(&our_seats).next().is_some() {
-            fail(
-                &mut out,
-                json!({"item": "decision_seats", "ours": our_seats, "riichienv": seats, "flow": our_flow(k.events())}),
-            );
-            break;
-        }
-        let mut acts_ours = Vec::new();
-        let picks = player.act(&k, &ours);
-        let mut reach_seat: Option<(u8, Action, BTreeSet<String>)> = None;
-        for d in &ours {
-            out.decisions += 1;
-            let mine: BTreeSet<String> = d.choices.iter().map(canon).collect();
-            let theirs: BTreeSet<String> = seats
-                .get(&d.seat)
-                .cloned()
-                .unwrap_or_default()
-                .into_iter()
-                .collect();
-            // RiichiEnv で選択肢が1つ（自動）でも、mj-core が2つ以上なら食い違い
-            if mine != theirs && !(theirs.is_empty() && mine.len() == 1) {
-                let tail: Vec<Value> = their_events.iter().rev().take(8).rev().cloned().collect();
-                fail(
-                    &mut out,
-                    json!({"item": "choices", "seat": d.seat, "ours": mine, "riichienv": theirs,
-                                      "riichienv_seats": seats, "riichienv_events_tail": tail,
-                                      "flow": our_flow(k.events())}),
-                );
-                break;
-            }
-            let a = picks
-                .iter()
-                .find(|(s, _)| *s == d.seat)
-                .map(|(_, a)| *a)
-                .expect("player answers every decision");
-            if let Action::Reach { .. } = a {
-                let tiles: BTreeSet<String> = d
-                    .choices
-                    .iter()
-                    .filter_map(|c| match c {
-                        Action::Reach { tile, .. } => Some(format!("dahai:{tile}")),
-                        _ => None,
-                    })
-                    .collect();
-                reach_seat = Some((d.seat, a, tiles));
-                acts_theirs.insert(d.seat.to_string(), json!({"type": "reach"}));
-            } else {
-                acts_theirs.insert(d.seat.to_string(), request(&a));
-            }
-            acts_ours.push((d.seat, a));
-        }
-        if out.mismatch.is_some() {
-            break;
-        }
-        state = h.ask(json!({"op": "game_step", "game": gid, "actions": acts_theirs}));
-        if let Some(e) = state.get("error") {
-            fail(
-                &mut out,
-                json!({"item": "riichienv_rejected", "error": e, "actions": acts_theirs,
-                                  "flow": our_flow(k.events())}),
-            );
-            break;
-        }
-        their_events.extend(state["events"].as_array().cloned().unwrap_or_default());
-        if let Some((s, a, tiles)) = reach_seat {
-            // 立直の後の打牌の選択肢（立直できる牌）を比べてから、打牌を送る
-            let theirs: BTreeSet<String> = state["seats"][s.to_string()]
-                .as_array()
-                .map(|v| v.iter().map(|x| x.as_str().unwrap().to_string()).collect())
-                .unwrap_or_default();
-            if theirs != tiles {
-                fail(
-                    &mut out,
-                    json!({"item": "riichi_discards", "seat": s, "ours": tiles, "riichienv": theirs}),
-                );
-                break;
-            }
-            let mut m = serde_json::Map::new();
-            m.insert(s.to_string(), request(&a));
-            state = h.ask(json!({"op": "game_step", "game": gid, "actions": m}));
-            if let Some(e) = state.get("error") {
-                fail(&mut out, json!({"item": "riichienv_rejected", "error": e}));
-                break;
-            }
-            their_events.extend(state["events"].as_array().cloned().unwrap_or_default());
-        }
-        if let Err(e) = k.step(&acts_ours) {
-            panic!("our engine rejected the bot's action: {e}");
-        }
-    }
+    lockstep(
+        h,
+        rules,
+        gid,
+        rk,
+        &mut k,
+        &mut state,
+        &mut their_events,
+        player.as_mut(),
+        &mut out,
+    );
     h.ask(json!({"op": "game_end", "game": gid}));
     let actual = rinshan_and_kan_dora(&their_flow(&their_events));
     if actual != rk {
@@ -672,4 +479,231 @@ fn run(
         _ => None,
     });
     (out, actual)
+}
+
+/// 1局を RiichiEnv と並べて進める（判断ポイントの席・選択肢を比べ、ボットの行動を両方に与える）。
+/// `state` は RiichiEnv のその局の今の状態（局の終わりの状態で返る）、`their_events` はその局の RiichiEnv のイベント
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn lockstep(
+    h: &mut Harness,
+    rules: &Rules,
+    gid: &str,
+    rk: (usize, usize),
+    k: &mut Kyoku,
+    state: &mut Value,
+    their_events: &mut Vec<Value>,
+    player: &mut dyn Player,
+    out: &mut GameOutcome,
+) {
+    let fail = |out: &mut GameOutcome, v: Value| {
+        if out.mismatch.is_none() {
+            out.mismatch = Some(v);
+        }
+    };
+    let mut guard = 0;
+    while out.mismatch.is_none() {
+        guard += 1;
+        assert!(guard < 2000, "too many steps");
+        let seats: BTreeMap<u8, Vec<String>> = state["seats"]
+            .as_object()
+            .map(|o| {
+                o.iter()
+                    .map(|(s, v)| {
+                        let l: Vec<String> = v
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|x| x.as_str().unwrap().to_string())
+                            .collect();
+                        (s.parse::<u8>().unwrap(), l)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        // 局が終わったか（1局戦なら対局の終わり。半荘なら次の局が始まった）
+        let their_done = state["kyoku_over"].as_bool().unwrap_or(false);
+        if k.is_done() && their_done {
+            break;
+        }
+        if their_done && !k.is_done() {
+            fail(
+                out,
+                json!({"item": "kyoku_end", "ours_done": false, "riichienv_done": true,
+                                  "ours_tail": tail_of(&our_flow(k.events())), "riichienv_tail": tail_of(&their_flow(their_events)),
+                                  "ours_flow": our_flow(k.events()), "riichienv_flow": their_flow(their_events),
+                                  "ours_live": k.live_remaining(), "rk": [rk.0, rk.1],
+                                  "ours_decisions": k.decisions().iter().map(|d| json!([d.seat, d.choices.iter().map(|c| c.to_string()).collect::<Vec<_>>()])).collect::<Vec<_>>(),
+                                  "hands": (0..rules.table.num_players).map(|s| k.concealed(s).iter().map(|t| t.to_string()).collect::<Vec<_>>()).collect::<Vec<_>>()}),
+            );
+            break;
+        }
+        let ours = k.decisions().to_vec();
+        if ours.is_empty() && k.is_done() && !seats.values().all(|l| l.len() == 1) {
+            fail(
+                out,
+                json!({"item": "kyoku_end", "ours_done": true, "riichienv_done": false, "riichienv_seats": seats,
+                                  "ours_tail": tail_of(&our_flow(k.events())), "riichienv_tail": tail_of(&their_flow(their_events))}),
+            );
+            break;
+        }
+        let drawn = state["drawn"].as_str().map(String::from);
+        // mj-core は選択肢が1つの場面（立直後のツモ切りなど）を自動で進めるので、RiichiEnv が選択肢1つの席だけを
+        // 待っていて、RiichiEnv の流れが mj-core より遅れていれば、RiichiEnv だけを先に進める
+        let behind = flow_no_dora(&their_flow(their_events)).len()
+            < flow_no_dora(&our_flow(k.events())).len();
+        if !seats.is_empty() && seats.values().all(|l| l.len() == 1) && behind {
+            let mut m = serde_json::Map::new();
+            for (s, l) in &seats {
+                m.insert(s.to_string(), request_of_canon(&l[0], drawn.as_deref()));
+            }
+            *state = h.ask(json!({"op": "game_step", "game": gid, "actions": m}));
+            if let Some(e) = state.get("error") {
+                fail(
+                    out,
+                    json!({"item": "riichienv_rejected", "error": e, "actions": m}),
+                );
+                break;
+            }
+            their_events.extend(state["events"].as_array().cloned().unwrap_or_default());
+            continue;
+        }
+        let mut acts_theirs = serde_json::Map::new();
+        // RiichiEnv で選択肢が1つで、mj-core に判断ポイントがない席は自動で進める
+        for (s, l) in &seats {
+            if l.len() == 1 && !ours.iter().any(|d| d.seat == *s) {
+                acts_theirs.insert(s.to_string(), request_of_canon(&l[0], drawn.as_deref()));
+            }
+        }
+        let their_multi: BTreeSet<u8> = seats
+            .iter()
+            .filter(|(_, l)| l.len() > 1)
+            .map(|(s, _)| *s)
+            .collect();
+        let our_seats: BTreeSet<u8> = ours.iter().map(|d| d.seat).collect();
+        if their_multi.difference(&our_seats).next().is_some() {
+            fail(
+                out,
+                json!({"item": "decision_seats", "ours": our_seats, "riichienv": seats, "flow": our_flow(k.events())}),
+            );
+            break;
+        }
+        let mut acts_ours = Vec::new();
+        let picks = player.act(k, &ours);
+        let mut reach_seat: Option<(u8, Action, BTreeSet<String>)> = None;
+        for d in &ours {
+            out.decisions += 1;
+            let mine: BTreeSet<String> = d.choices.iter().map(canon).collect();
+            let theirs: BTreeSet<String> = seats
+                .get(&d.seat)
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .collect();
+            // RiichiEnv で選択肢が1つ（自動）でも、mj-core が2つ以上なら食い違い
+            if mine != theirs && !(theirs.is_empty() && mine.len() == 1) {
+                let tail: Vec<Value> = their_events.iter().rev().take(8).rev().cloned().collect();
+                fail(
+                    out,
+                    json!({"item": "choices", "seat": d.seat, "ours": mine, "riichienv": theirs,
+                                      "riichienv_seats": seats, "riichienv_events_tail": tail,
+                                      "flow": our_flow(k.events())}),
+                );
+                break;
+            }
+            let a = picks
+                .iter()
+                .find(|(s, _)| *s == d.seat)
+                .map(|(_, a)| *a)
+                .expect("player answers every decision");
+            if let Action::Reach { .. } = a {
+                let tiles: BTreeSet<String> = d
+                    .choices
+                    .iter()
+                    .filter_map(|c| match c {
+                        Action::Reach { tile, .. } => Some(format!("dahai:{tile}")),
+                        _ => None,
+                    })
+                    .collect();
+                reach_seat = Some((d.seat, a, tiles));
+                acts_theirs.insert(d.seat.to_string(), json!({"type": "reach"}));
+            } else {
+                acts_theirs.insert(d.seat.to_string(), request(&a));
+            }
+            acts_ours.push((d.seat, a));
+        }
+        if out.mismatch.is_some() {
+            break;
+        }
+        *state = h.ask(json!({"op": "game_step", "game": gid, "actions": acts_theirs}));
+        if let Some(e) = state.get("error") {
+            fail(
+                out,
+                json!({"item": "riichienv_rejected", "error": e, "actions": acts_theirs,
+                                  "flow": our_flow(k.events())}),
+            );
+            break;
+        }
+        their_events.extend(state["events"].as_array().cloned().unwrap_or_default());
+        if let Some((s, a, tiles)) = reach_seat {
+            // 立直の後の打牌の選択肢（立直できる牌）を比べてから、打牌を送る
+            let theirs: BTreeSet<String> = state["seats"][s.to_string()]
+                .as_array()
+                .map(|v| v.iter().map(|x| x.as_str().unwrap().to_string()).collect())
+                .unwrap_or_default();
+            if theirs != tiles {
+                fail(
+                    out,
+                    json!({"item": "riichi_discards", "seat": s, "ours": tiles, "riichienv": theirs}),
+                );
+                break;
+            }
+            let mut m = serde_json::Map::new();
+            m.insert(s.to_string(), request(&a));
+            *state = h.ask(json!({"op": "game_step", "game": gid, "actions": m}));
+            if let Some(e) = state.get("error") {
+                fail(out, json!({"item": "riichienv_rejected", "error": e}));
+                break;
+            }
+            their_events.extend(state["events"].as_array().cloned().unwrap_or_default());
+        }
+        if let Err(e) = k.step(&acts_ours) {
+            panic!("our engine rejected the bot's action: {e}");
+        }
+    }
+}
+
+/// RiichiEnv の局の始まりの状態から、配牌後の 69 枚（親の第1ツモを末尾に足したもの）・各席の配牌（親の第1ツモを除く）・親
+pub(crate) fn start_info(st: &Value) -> (Vec<Tile>, Vec<Vec<Tile>>, u8) {
+    let mut wall: Vec<Tile> = st["wall"]
+        .as_array()
+        .expect("wall")
+        .iter()
+        .map(|v| tile_of_id(v.as_u64().expect("id")))
+        .collect();
+    let drawn_id = st["drawn_id"].as_u64().expect("oya drew");
+    wall.push(tile_of_id(drawn_id));
+    let oya = st["oya"].as_u64().expect("oya") as u8;
+    let hands: Vec<Vec<Tile>> = st["hands"]
+        .as_array()
+        .expect("hands")
+        .iter()
+        .enumerate()
+        .map(|(s, hv)| {
+            let mut ids: Vec<u64> = hv
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_u64().unwrap())
+                .collect();
+            if s == usize::from(oya)
+                && let Some(i) = ids.iter().position(|&x| x == drawn_id)
+            {
+                ids.remove(i);
+            }
+            let mut t: Vec<Tile> = ids.into_iter().map(tile_of_id).collect();
+            t.sort();
+            t
+        })
+        .collect();
+    (wall, hands, oya)
 }

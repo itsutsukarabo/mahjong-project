@@ -61,7 +61,7 @@ jobs:
       - name: difftest vs RiichiEnv (sanma, large, random seed)
         if: always()
         run: |
-          cargo run --release --locked -p difftest-riichienv --             --cases "${{ github.event.inputs.cases || '2000000' }}" --game-cases 20000 --random-seed             --python .venv-riichienv/bin/python --out difftest-riichienv-out
+          cargo run --release --locked -p difftest-riichienv --             --cases "${{ github.event.inputs.cases || '2000000' }}" --game-cases 20000 --hanchan-cases 300 --random-seed             --python .venv-riichienv/bin/python --out difftest-riichienv-out
 
       - name: summary
         if: always()

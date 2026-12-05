@@ -125,6 +125,9 @@ cargo run --release -p difftest-riichienv -- --cases 20000 --game-cases 200 --se
 ```
 - 結果は `difftest-riichienv-out/summary.json`（層ごとの比較・除外・不一致、変換表の件数）。不一致は `*_failures.jsonl`
 - 変換表に当たった手の例（`conversions.jsonl`）は `fixtures/difftest-riichienv/` に写して回帰テストにする
+- 半荘の層（`--hanchan-cases N`、既定 0。D-142）：RiichiEnv の `3p-red-half` と局をまたいで並べて進め、局の始まりの状態（場・局・本場・供託・親・持ち点）、局の中（1局戦と同じ）、終局かどうか（西入・40,000 点・飛び・和了止め・聴牌止め）、終局の持ち点と順位を比べる。結果は `hanchan_failures.jsonl`。CI は 10 半荘、夜間は 300 半荘
+- `--hanchan-override "<toml>"`：半荘の層のこちらのルールだけを上書きする（検出の確かめ用。例 `"[table]
+extension_threshold = 30000"` なら西入の半荘で終局の判定が食い違う）
 
 ### RL 環境（mj-py、PyO3・maturin）
 ```bash

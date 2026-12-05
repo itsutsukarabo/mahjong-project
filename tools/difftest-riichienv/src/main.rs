@@ -1,10 +1,11 @@
 //! mj-core と RiichiEnv 0.4.11 の三麻の差分テスト。
 //!
 //! ```text
-//! difftest-riichienv [--cases 20000] [--hora-cases N] [--game-cases N] [--seed S | --random-seed] [--kan-heavy]
+//! difftest-riichienv [--cases 20000] [--hora-cases N] [--game-cases N] [--hanchan-cases N] [--seed S | --random-seed] [--kan-heavy]
 //!     [--python PATH] [--harness PATH] [--out DIR] [--inject-fault]
 //! ```
-//! - 層：手牌（シャンテン数・待ち）、和了・点数、局進行（北抜きを含む、`game.rs`）
+//! - 層：手牌（シャンテン数・待ち）、和了・点数、局進行（北抜きを含む、`game.rs`）、半荘（局をまたぐ進行・終局、`hanchan.rs`。
+//!   `--hanchan-cases`、既定 0）
 //! - RiichiEnv は隔離した venv の Python で動かす（D-010。`--python` はその venv の python）
 //! - 結果は層ごとに「比較した件数／除外した件数／不一致件数」。不一致は最小化して `--out` に書く
 //! - 局進行の打ち手：乱数の牌山の局は、偶数番が通常のボット（RuleBot）、奇数番が通常のボットと探索用ボット
@@ -14,6 +15,7 @@
 //! - シャンテン数の定義の違い（D-018）は、下の [`convert_shanten`] の変換表で吸収する
 
 mod game;
+mod hanchan;
 mod hand;
 mod harness;
 mod hora;
@@ -126,6 +128,10 @@ fn main() {
     let mut cases: usize = 20_000;
     let mut hora_n: Option<usize> = None;
     let mut game_n: Option<usize> = None;
+    // 半荘の層（D-142）。既定は回さない
+    let mut hanchan_n: usize = 0;
+    // 半荘の層のこちらのルールへの上書き（検出の確かめ用。例：終了点数を変えれば終局の判定が食い違う）
+    let mut hanchan_override = String::new();
     // 1局だけ回す（失敗した局の再現用。summary の game_seed を渡す）
     let mut only_game: Option<u64> = None;
     // --game-seed の局の打ち手（rule / mixed）
@@ -147,6 +153,8 @@ fn main() {
             "--cases" => cases = val().parse().unwrap(),
             "--hora-cases" => hora_n = Some(val().parse().unwrap()),
             "--game-cases" => game_n = Some(val().parse().unwrap()),
+            "--hanchan-cases" => hanchan_n = val().parse().unwrap(),
+            "--hanchan-override" => hanchan_override = val().replace("\\n", "\n"),
             "--game-seed" => only_game = Some(val().parse().unwrap()),
             "--game-player" => only_player = val(),
             "--kan-heavy" => kan_heavy = true,
@@ -439,6 +447,57 @@ tenhou_win_tile = 'drawn'",
         }
     }
 
+    // ---- 半荘（D-142）：偶数番は RuleBot、奇数番は RuleBot と探索用ボットを席ごとに混ぜる
+    let mut hrules = presets::with(
+        &rules,
+        "[table]
+length = 'hanchan'",
+    );
+    if !hanchan_override.is_empty() {
+        hrules = presets::with(&hrules, &hanchan_override);
+    }
+    let mut hanchan = Counts::default();
+    let mut hanchan_items: BTreeMap<String, u64> = BTreeMap::new();
+    let mut hanchan_failures: Vec<Value> = Vec::new();
+    let mut hanchan_kyokus: BTreeMap<u32, u64> = BTreeMap::new();
+    let mut hanchan_last: BTreeMap<String, u64> = BTreeMap::new();
+    let (mut h_west, mut h_tobi, mut h_stop, mut h_decisions, mut h_tries) =
+        (0u64, 0u64, 0u64, 0u64, 0u64);
+    for hi in 0..hanchan_n {
+        let hseed = (seed ^ 0x68616e).wrapping_add(hi as u64) % (1 << 62);
+        let mixed = hi % 2 == 1;
+        let r2 = hrules.clone();
+        let make = move || -> Box<dyn mj_bots::Player> {
+            if mixed {
+                Box::new(mj_bots::explore::MixedBots::new(&r2, hseed))
+            } else {
+                Box::new(mj_bots::RuleBot::new(&r2))
+            }
+        };
+        let o = hanchan::run_until_stable(&mut h, &hrules, hseed, &format!("h{hi}"), &make);
+        hanchan.compared += 1;
+        h_decisions += o.game.decisions;
+        h_tries += u64::from(o.tries);
+        if let Some(m) = &o.game.mismatch {
+            hanchan.mismatched += 1;
+            *hanchan_items
+                .entry(m["item"].as_str().unwrap_or("?").to_string())
+                .or_default() += 1;
+            if hanchan_failures.len() < 100 {
+                hanchan_failures.push(json!({"seed": seed, "hanchan_seed": hseed, "player": if mixed { "mixed" } else { "rule" },
+                                              "kyokus": o.kyokus, "mismatch": m}));
+            }
+            continue;
+        }
+        *hanchan_kyokus.entry(o.kyokus).or_default() += 1;
+        *hanchan_last
+            .entry(o.last_kyoku.split('-').next().unwrap_or("").to_string())
+            .or_default() += 1;
+        h_west += u64::from(o.west);
+        h_tobi += u64::from(o.tobi);
+        h_stop += u64::from(o.oorasu_stop);
+    }
+
     // ---- 狙った局面（D-047）
     let mut scen = Counts::default();
     let mut scen_rows: Vec<Value> = Vec::new();
@@ -521,12 +580,24 @@ tenhou_win_tile = 'drawn'",
         "game_mismatch_items": game_items,
         "games_by_player": by_player,
         "game_player_note": "rule＝RuleBot だけ、mixed＝RuleBot と探索用ボット（mj_bots::explore）を席ごとに混ぜた局（乱数の局の奇数番）",
+        "hanchan": hanchan,
+        "hanchan_mode": hanchan::MODE,
+        "hanchan_rules": "比較用のルール ＋ [table] length = 'hanchan'",
+        "hanchan_mismatch_items": hanchan_items,
+        "hanchan_kyokus": hanchan_kyokus,
+        "hanchan_last_kyoku": hanchan_last,
+        "hanchan_west": h_west,
+        "hanchan_tobi": h_tobi,
+        "hanchan_oorasu_stop": h_stop,
+        "hanchan_decisions_compared": h_decisions,
+        "hanchan_runs": h_tries,
         "scenarios": scen,
         "scenario_rare_events": scen_rare,
         "scenario_results": scen_rows,
         "hand_failures": hand_failures.len(),
         "hora_failures": hora_failures.len(),
         "game_failures": game_failures.len(),
+        "hanchan_failures": hanchan_failures.len(),
     });
     println!("{}", serde_json::to_string_pretty(&summary).unwrap());
     if let Some(dir) = out_dir {
@@ -540,6 +611,7 @@ tenhou_win_tile = 'drawn'",
             ("hand_failures.jsonl", &hand_failures),
             ("hora_failures.jsonl", &hora_failures),
             ("game_failures.jsonl", &game_failures),
+            ("hanchan_failures.jsonl", &hanchan_failures),
             ("conversions.jsonl", &converted_examples),
         ] {
             let mut f = std::fs::File::create(dir.join(name)).unwrap();
@@ -557,6 +629,9 @@ tenhou_win_tile = 'drawn'",
     for r in game_failures.iter().take(5) {
         eprintln!("GAME MISMATCH {r}");
     }
+    for r in hanchan_failures.iter().take(5) {
+        eprintln!("HANCHAN MISMATCH {r}");
+    }
     for r in scen_rows.iter().filter(|r| r["result"] != "match") {
         eprintln!("SCENARIO {r}");
     }
@@ -564,6 +639,7 @@ tenhou_win_tile = 'drawn'",
         + waits.mismatched
         + hora_counts.mismatched
         + games.mismatched
+        + hanchan.mismatched
         + scen.mismatched
         > 0
     {

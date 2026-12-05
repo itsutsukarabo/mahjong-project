@@ -172,8 +172,20 @@ class G:
             "drawn": None if drawn is None else mjai_of(drawn),
             "events": events,
             "scores": list(env.scores()),
+            "ranks": list(env.ranks()),
         }
-        if first:
+        # 半荘（"3p-red-half"）：局が終わると同じ step の中で次の局が始まる。新しい start_kyoku から後は次の局の
+        # イベント（next_events）として分け、次の局の牌山・配牌を付ける。kyoku_over は今の局が終わったか（1局戦なら done と同じ）
+        starts = [i for i, e in enumerate(events) if e.get("type") == "start_kyoku"]
+        new = [i for i in starts if not (first and i == starts[0])]
+        out["kyoku_over"] = env.done() or bool(new)
+        if new:
+            i = new[0]
+            out["events"], out["next_events"] = events[:i], events[i:]
+            out["kyoku_end_scores"] = events[i].get("scores")
+        else:
+            out["kyoku_end_scores"] = list(env.scores())
+        if first or new:
             out["wall"] = list(env.wall)
             out["drawn_id"] = drawn
             out["hands"] = [list(h) for h in env.hands]
