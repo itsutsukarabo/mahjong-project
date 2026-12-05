@@ -9,6 +9,7 @@
 //    スナップショットは CI の「web-snapshots」ワークフロー（--update-snapshots）で撮り、成果物を取り込んでコミットする。
 //    まだコミットされていないスナップショットの比較は飛ばす（UPDATE_SNAPSHOTS=1 のときは撮る）
 // 6. アニメーションの性能（PERF=1 のときだけ。docs/spec/REPLAY_UI.md §10）
+// 7. 予測の確認（REPLAY_UI §12）：予測の付いた注釈でだけボタンが出る、本当の値がエンジンから来る、外れを順に見る、局面を写す
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { type Page, expect, test } from "@playwright/test";
@@ -21,6 +22,8 @@ const LOGS: [string, string | null][] = [
   ["fixtures/rulebot-v04.mjlog.jsonl", null],
   ["fixtures/mjpy-selfplay.mjlog.jsonl", null],
   ["fixtures/rl-u157.mjlog.jsonl", "fixtures/rl-u157.annot.jsonl"],
+  ["fixtures/rl-s2b-predict.mjlog.jsonl", "fixtures/rl-s2b-predict.annot.jsonl"],
+  ["fixtures/rl-s2b-reachpon.mjlog.jsonl", "fixtures/rl-s2b-reachpon.annot.jsonl"],
   ["fixtures/yonma.mjlog.jsonl", null],
   ["fixtures/kiriage-mangan.mjlog.jsonl", null],
 ];
@@ -375,6 +378,56 @@ test("tile art can be switched: own SVG art through the atlas (tiles=own), the o
   expect(await page.locator(".self .tile-a").count()).toBeGreaterThan(0);
   const red = page.locator("#table .tile-red").first();
   if ((await red.count()) > 0) expect(await red.getAttribute("data-tile")).toMatch(/^5[mps]r$/);
+});
+
+test("predict review: shown only for annotations with predict detail, truth from the engine, misses in order, copy", async ({ page }) => {
+  // 予測のない注釈（D-134 より前）：ボタンを出さず、predict=1 でも開かない
+  let errors = await open(page, "log=fixtures/rl-u157.mjlog.jsonl&annot=fixtures/rl-u157.annot.jsonl&predict=1");
+  await expect(page.locator("#predictBtn")).toBeHidden();
+  await expect(page.locator("#predict")).toBeHidden();
+  // 予測の付いた注釈：開くまで本当の値を頼まない
+  errors = await open(page, "log=fixtures/rl-s2b-reachpon.mjlog.jsonl&annot=fixtures/rl-s2b-reachpon.annot.jsonl");
+  await expect(page.locator("#predictBtn")).toBeVisible();
+  expect(await page.evaluate(() => (window.__replay.predict as unknown as { reviews: unknown }).reviews)).toBeNull();
+  await page.click("#predictBtn");
+  await expect(page.locator("#predict")).toBeVisible();
+  await page.waitForFunction(() => document.body.dataset.predict === "1");
+  // 外れ ▶：最初の大きな外れ（聴牌の上家を聴牌 2% と読んだ、event 49）
+  await page.click('#predict [data-act="next-miss"]');
+  await expect(page.locator("#predict")).toHaveAttribute("data-key", "0:49:0");
+  await expect(page.locator('#predict .pv-flags li[data-level="big"]')).toContainText("聴牌の上家");
+  await expect(page.locator("#predict .bad")).not.toHaveCount(0);
+  expect(await page.evaluate(() => window.__replay.position())).toEqual({ kyoku: 0, event: 49 });
+  // 本当の値：上家は聴牌で待ちは F（エンジンが出した値）
+  const kami = page.locator('#predict .pv-read[data-seat-rel="2"]');
+  await expect(kami).toContainText("聴牌");
+  await expect(kami.locator("tr", { hasText: "待ち" }).locator('.col-true .tile[data-tile="F"]')).toHaveCount(1);
+  // 局面を写す
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]).catch(() => undefined);
+  await page.click('#predict [data-act="copy"]');
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __lastPredictCopy?: string }).__lastPredictCopy ?? "")).toContain("event_idx=49 seat=0");
+  const copied = await page.evaluate(() => (window as unknown as { __lastPredictCopy: string }).__lastPredictCopy);
+  expect(copied).toContain("[大] 聴牌の上家");
+  expect(copied).toContain("predict=1");
+  // 外れを順に：次へ進むと位置が先へ、最後は動かない
+  const seen: number[] = [49];
+  for (let i = 0; i < 5; i++) {
+    await page.click('#predict [data-act="next-miss"]');
+    const ev = (await page.evaluate(() => window.__replay.position()))!.event;
+    if (ev === seen[seen.length - 1]) break;
+    expect(ev).toBeGreaterThan(seen[seen.length - 1]!);
+    seen.push(ev);
+  }
+  expect(seen.length).toBeGreaterThan(1);
+  // ロンに負けたポン（event 92 の席 2）：注釈はポン、エンジンの再生は見送り（隠れた行動）と示す
+  await open(page, "log=fixtures/rl-s2b-predict.mjlog.jsonl&annot=fixtures/rl-s2b-predict.annot.jsonl&kyoku=0&event=92&seat=2&predict=1");
+  await page.waitForFunction(() => document.body.dataset.predict === "1");
+  await expect(page.locator("#predict")).toHaveAttribute("data-key", "0:92:2");
+  await expect(page.locator("#predict .pv-head")).toContainText("優先され");
+  // 閉じると消える
+  await page.click('#predict [data-act="close"]');
+  await expect(page.locator("#predict")).toBeHidden();
+  expect(errors).toEqual([]);
 });
 
 test("screenshot tiles", async ({ page }, info) => {

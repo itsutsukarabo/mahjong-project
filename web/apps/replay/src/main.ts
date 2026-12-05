@@ -1,13 +1,15 @@
 // 牌譜再生画面。牌譜を WASM（Worker）に渡して卓の状態を受け取り、2D レンダラーで描くだけ（原則1）。
 // 配置・帯・アニメーション・結果の窓の決めごとは docs/spec/REPLAY_UI.md。
 // URL の引数：log（牌譜の URL）、annot（注釈の URL）、kyoku（局の番号 0〜）、event（event_idx、負なら後ろから）、
-// dev（0/1）、seat（下の席）、ai（0/1：AI の判断）、anim（0/1：アニメーション）、layout（auto/landscape/portrait）、speed（ms/手）
+// dev（0/1）、seat（下の席）、ai（0/1：AI の判断）、anim（0/1：アニメーション）、layout（auto/landscape/portrait）、speed（ms/手）、
+// predict（1：予測の確認を開いておく。REPLAY_UI §12）
 import { Engine } from "@mj/engine";
 import type { TableView } from "@mj/log-types";
 import {
   captureRects, chooseLayout, computeMetrics, css, ensureTileSprite, prepareTiles, type LayoutKind, playCues, render, renderSide, sideCss,
 } from "@mj/render-2d";
-import { ReplayModel, type SelectionMode, cuesBetween, detectSelectionMode, layoutAnnotation } from "@mj/table-model";
+import { ReplayModel, type SelectionMode, cuesBetween, detectSelectionMode, layoutAnnotation, parsePredictEntries } from "@mj/table-model";
+import { PredictPanel, predictCss } from "./predict-panel";
 
 const FIXTURES: [string, string, string | null][] = [
   ["サンプル（全情報版、1局）", "fixtures/sample.mjlog.jsonl", "fixtures/sample.annot.jsonl"],
@@ -16,6 +18,8 @@ const FIXTURES: [string, string, string | null][] = [
   ["RuleBot 同士の半荘（公開情報版）", "fixtures/rulebot.public.mjlog.jsonl", null],
   ["mj-py の自己対戦（一様な乱数の行動）", "fixtures/mjpy-selfplay.mjlog.jsonl", null],
   ["学習の自己対戦（s1a u157、抽選＋注釈）", "fixtures/rl-u157.mjlog.jsonl", "fixtures/rl-u157.annot.jsonl"],
+  ["学習の自己対戦（s2b-A u300、予測の注釈・ロンに負けたポン）", "fixtures/rl-s2b-predict.mjlog.jsonl", "fixtures/rl-s2b-predict.annot.jsonl"],
+  ["学習の自己対戦（s2b-A u150、予測の注釈・立直の宣言牌のポン）", "fixtures/rl-s2b-reachpon.mjlog.jsonl", "fixtures/rl-s2b-reachpon.annot.jsonl"],
   ["四麻（ゴールデンの yonma-hanchan-1、チー・槓あり）", "fixtures/yonma.mjlog.jsonl", null],
 ];
 const SPEEDS: [number, string][] = [
@@ -34,7 +38,7 @@ const $ = <T extends HTMLElement>(id: string): T => {
 };
 
 const style = document.createElement("style");
-style.textContent = css + sideCss;
+style.textContent = css + sideCss + predictCss;
 document.head.append(style);
 ensureTileSprite();
 // 牌の描き方（REPLAY_UI §7）：既定は FluffyStuff の CC0 の素材の一枚絵。?tiles=own で自前の SVG、?tiles=svg で前の描き方
@@ -50,6 +54,8 @@ let timer: number | null = null;
 /** 閉じた結果の窓（局・和了の数・流局で区別する） */
 let closedResult: string | null = null;
 let closedGameEnd = false;
+/** 開いている牌譜・注釈の名前（予測の確認の「局面を写す」に書く。ファイルは名前だけで、PC の場所は書かない） */
+let source: { log: string | null; annot: string | null } = { log: null, annot: null };
 /** 計測（テスト用）：描画にかかった時間（ms）と、最後に動かしたアニメーションの数 */
 const perf = { renders: 0, totalMs: 0, maxMs: 0, lastAnims: 0 };
 
@@ -132,6 +138,7 @@ function draw(animate = false): void {
   $("info").textContent = `${model.meta.game_id}（${model.meta.visibility}）${mode ? `　選び方：${mode.detail}` : ""}`;
   document.body.dataset.kyoku = String(v.kyoku_idx);
   document.body.dataset.event = String(v.event_idx);
+  panel.update();
   const ms = performance.now() - t0;
   perf.renders++;
   perf.totalMs += ms;
@@ -182,7 +189,7 @@ async function step(f: (m: ReplayModel) => Promise<unknown> | unknown, animate =
 const forward = () => step(async (m) => m.next(), true);
 const backward = () => step((m) => m.prev());
 
-async function openLog(text: string, annot: string | null, annotName: string | null): Promise<void> {
+async function openLog(text: string, annot: string | null, annotName: string | null, logName: string | null = null): Promise<void> {
   stop();
   showError(null);
   const meta = await engine.load(text);
@@ -195,6 +202,9 @@ async function openLog(text: string, annot: string | null, annotName: string | n
     mode = detectSelectionMode(m.allAnnotations, annotName);
   }
   model = m;
+  source = { log: logName, annot: annotName };
+  // 予測の確認：predict.candidates・predict.reads のある注釈だけ（古い注釈ではボタンを出さない）
+  panel.setEntries(annot ? parsePredictEntries(annot).filter((e) => e.game_id === meta.game_id) : []);
   closedResult = null;
   closedGameEnd = false;
   $<HTMLSelectElement>("kyoku").replaceChildren(
@@ -209,7 +219,7 @@ async function openLog(text: string, annot: string | null, annotName: string | n
 async function openUrl(log: string, annot: string | null): Promise<void> {
   const text = await (await fetch(log)).text();
   const a = annot ? await (await fetch(annot)).text() : null;
-  await openLog(text, a, annot);
+  await openLog(text, a, annot, log);
 }
 
 function setup(): void {
@@ -233,15 +243,19 @@ function setup(): void {
   }
   $<HTMLInputElement>("logFile").onchange = async (ev) => {
     const file = (ev.target as HTMLInputElement).files?.[0];
-    if (file) await openLog(await file.text(), null, null).catch(showError);
+    if (file) await openLog(await file.text(), null, null, file.name).catch(showError);
   };
   $<HTMLInputElement>("annotFile").onchange = async (ev) => {
     const file = (ev.target as HTMLInputElement).files?.[0];
     if (!file || !model) return;
     try {
-      model.setAnnotations(await engine.annotations(await file.text()));
+      const text = await file.text();
+      model.setAnnotations(await engine.annotations(text));
       annotLoaded = true;
       mode = detectSelectionMode(model.allAnnotations, file.name);
+      source = { ...source, annot: file.name };
+      const gid = model.meta.game_id;
+      panel.setEntries(parsePredictEntries(text).filter((x) => x.game_id === gid));
       draw();
     } catch (e) {
       showError(e);
@@ -313,9 +327,54 @@ declare global {
       play(): void;
       stop(): void;
       playing(): boolean;
+      predict: PredictPanel;
     };
   }
 }
+
+const roundLabel = (kyokuIdx: number): string => {
+  const k = model?.meta.kyokus.find((x) => x.kyoku_idx === kyokuIdx);
+  if (!k) return `局 ${kyokuIdx}`;
+  const w = k.bakaze === "E" ? "東" : k.bakaze === "S" ? "南" : k.bakaze === "W" ? "西" : k.bakaze;
+  return `${w}${k.kyoku}局 ${k.honba}本場`;
+};
+const panel = new PredictPanel(
+  {
+    async goto(kyokuIdx, eventIdx, seat) {
+      if (!model) return;
+      const pos = model.meta.kyokus.findIndex((k) => k.kyoku_idx === kyokuIdx);
+      if (pos < 0) return;
+      stop();
+      await model.gotoKyoku(pos, eventIdx);
+      $<HTMLSelectElement>("viewSeat").value = String(seat);
+      draw();
+    },
+    position: () => (model ? { kyoku: model.view.kyoku_idx, event: model.view.event_idx, seat: viewSeat() } : null),
+    truth: (keys) => engine.predictTruth(keys),
+    names: () => model?.meta.players ?? [],
+    numPlayers: () => model?.meta.num_players ?? 4,
+    roundLabel,
+    source: () => {
+      // 再生画面の URL は、牌譜を URL で開いたときだけ（ファイルを選んだときは名前だけ）
+      const v = model?.view;
+      let url: string | null = null;
+      if (v && source.log && /^(https?:|fixtures\/|\/)/.test(source.log)) {
+        const u = new URL(location.href);
+        u.search = "";
+        u.searchParams.set("log", source.log);
+        if (source.annot) u.searchParams.set("annot", source.annot);
+        u.searchParams.set("kyoku", String(model!.kyokuPos));
+        u.searchParams.set("event", String(v.event_idx));
+        u.searchParams.set("seat", String(viewSeat()));
+        u.searchParams.set("predict", "1");
+        url = u.href;
+      }
+      return { log: source.log ? (source.log.split(/[\\/]/).pop() ?? source.log) : null, annot: source.annot ? (source.annot.split(/[\\/]/).pop() ?? source.annot) : null, url };
+    },
+  },
+  document.body,
+  $<HTMLButtonElement>("predictBtn"),
+);
 
 setup();
 const ready = (async () => {
@@ -331,6 +390,7 @@ const ready = (async () => {
     await m.gotoKyoku(Number(k), e === null ? 0 : Number(e));
     draw();
   }
+  if (params.get("predict") === "1") await panel.show();
 })().catch((e) => {
   showError(e);
   throw e;
@@ -360,4 +420,5 @@ window.__replay = {
   play,
   stop,
   playing: () => timer !== null,
+  predict: panel,
 };

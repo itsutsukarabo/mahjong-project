@@ -45,6 +45,14 @@ export class Engine {
     return JSON.parse(await this.call({ op: "annotations", text })) as Annotation[];
   }
 
+  /**
+   * 予測の確認（REPLAY_UI §12）：読み込んだ牌譜（全情報版）の判断ポイント [kyoku_idx, event_idx, seat] ごとの本当の値
+   * （mj-wasm の predict_truth）。全情報版でなければ例外。型は @mj/table-model の PredictTruth
+   */
+  async predictTruth(keys: [number, number, number][]): Promise<unknown> {
+    return JSON.parse(await this.call({ op: "predict_truth", keys })) as unknown;
+  }
+
   terminate(): void {
     this.worker.terminate();
   }

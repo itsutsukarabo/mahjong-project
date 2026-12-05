@@ -1,0 +1,85 @@
+import { describe, expect, it } from "vitest";
+import { type KyokuTruth, type PointTruth, describeReview, discardKind, parsePredictEntries, reviewAll, reviewPoint, seekReview } from "../src/index";
+
+const row = (event_idx: number, seat: number, predict: unknown, decision = "dahai:5p") =>
+  JSON.stringify({ game_id: "g", kyoku_idx: 0, event_idx, seat, decision, policy: [["dahai:5p", 0.7], ["dahai:E", 0.3]], predict });
+
+const read = (seat_rel: number, extra: object = {}) => ({
+  seat_rel, shanten: [0, 0.05, 0.6, 0.3, 0.05, 0, 0, 0, 0, 0], tenpai: 0.05, waits: [], yaku: [["riichi", 0.6]], hand: [["1p", 0.9], ["E", 1.2]], ...extra,
+});
+const cand = (action: string, deal_in: number) => ({ action, deal_in, winner: [0.3, 0.3, 0.3, 0.1], delta: [100, -50, -50], delta_given_winner: [[8000, -4000, -4000], [-4000, 8000, -4000], [-4000, -4000, 8000]] });
+
+const truth = (opp: Partial<PointTruth["opponents"][number]>[], deal_in: string[] | null): PointTruth => ({
+  kyoku_idx: 0, event_idx: 10, seat: 0, chosen: "dahai:5p", hidden: false,
+  opponents: opp.map((o, i) => ({ seat_rel: i + 1, seat: i + 1, shanten: 1, tenpai: false, waits: [], tenpai_yaku: null, hand: [["1p", 1], ["E", 1]], tiles: 13, ...o })),
+  unseen: [["1p", 3], ["E", 2]], unseen_total: 5, wall: [["1p", 1]], wall_total: 1, deal_in,
+});
+const kyoku: KyokuTruth = { kyoku_idx: 0, horas: [{ actor: 2, target: 0, yaku: ["riichi"] }], ryukyoku: null, delta: [-8000, 0, 8000] };
+
+describe("predict entries", () => {
+  it("skips rows without predict.candidates / predict.reads (older annotations) and broken lines", () => {
+    const text = [
+      JSON.stringify({ game_id: "g", kyoku_idx: 0, event_idx: 1, seat: 0, decision: "pass" }),
+      JSON.stringify({ game_id: "g", kyoku_idx: 0, event_idx: 2, seat: 0, decision: "pass", predict: { winner: [0.2, 0.3, 0.4, 0.1], deal_in: 0.1 } }),
+      "not json",
+      row(10, 0, { candidates: [cand("dahai:5p", 0.01), { action: 3 }], reads: [read(1), { seat_rel: "x" }] }),
+      row(5, 1, { reads: [read(1)] }),
+    ].join("\n");
+    const e = parsePredictEntries(text);
+    expect(e.map((x) => x.event_idx)).toEqual([5, 10]);
+    expect(e[1]!.predict.candidates).toHaveLength(1);
+    expect(e[1]!.predict.reads).toHaveLength(1);
+    expect(e[1]!.policy.get("dahai:5p")).toBe(0.7);
+  });
+
+  it("reads the discarded kind without the red mark", () => {
+    expect(discardKind("dahai:5pr:tsumogiri")).toBe("5p");
+    expect(discardKind("reach:E")).toBe("E");
+    expect(discardKind("pon:F,F")).toBeNull();
+  });
+});
+
+describe("review", () => {
+  const [entry] = parsePredictEntries(row(10, 0, { candidates: [cand("dahai:5p", 0.02), cand("dahai:E", 0.6)], reads: [read(1), read(2)] }));
+
+  it("flags a low deal-in read on a real winning tile, and a tenpai opponent read as far from tenpai", () => {
+    const r = reviewPoint(entry!, truth([{ shanten: 0, tenpai: true, waits: ["5p"] }, {}], ["5p"]), kyoku, 3);
+    const big = r.flags.filter((f) => f.level === "big").map((f) => f.where);
+    expect(big).toContain("cand:dahai:5p:deal_in");
+    expect(big).toContain("read:1:tenpai");
+    // 放銃 60% と読んだ E は当たり牌でない（小）
+    expect(r.flags.find((f) => f.where === "cand:dahai:E:deal_in")?.level).toBe("minor");
+    expect(r.cands.find((c) => c.action === "dahai:5p")?.dealIn).toBe(true);
+    // 和了した人・点数の移動は判断した席から見た並び
+    expect(r.winnersRel).toEqual([2]);
+    expect(r.deltaRel).toEqual([-8000, 0, 8000]);
+    // 山の残りの予測 = 見えない枚数 − 予測の所持牌の合計（0 未満は 0）
+    expect(r.wall.find((w) => w.kind === "1p")).toEqual({ kind: "1p", pred: 3 - 1.8, truth: 1 });
+    expect(r.wall.find((w) => w.kind === "E")?.pred).toBe(0);
+  });
+
+  it("does not flag when the reads match", () => {
+    const r = reviewPoint(entry!, truth([{}, {}], []), kyoku, 3);
+    expect(r.flags.filter((f) => f.level === "big")).toEqual([]);
+  });
+
+  it("works without truth (public log) and rejects a truth for another key", () => {
+    const r = reviewPoint(entry!, null, null, 3);
+    expect(r.flags).toEqual([]);
+    expect(r.reads[0]!.truth).toBeNull();
+    expect(() => reviewPoint(entry!, { ...truth([], null), event_idx: 11 }, null, 3)).toThrow(/differs|!=/);
+  });
+
+  it("steps through big misses in order", () => {
+    const e = parsePredictEntries([row(3, 0, { reads: [read(1)] }), row(10, 0, { reads: [read(1)] }), row(20, 0, { reads: [read(1)] })].join("\n"));
+    const t = { points: [3, 10, 20].map((ev) => ({ ...truth([ev === 10 ? {} : { shanten: 0, tenpai: true, waits: ["1p"] }], null), event_idx: ev })), kyokus: [kyoku] };
+    const list = reviewAll(e, t, 3);
+    const big = (x: (typeof list)[number]) => x.flags.some((f) => f.level === "big");
+    expect(seekReview(list, 0, 3, 0, 1, big)).toBe(2);
+    expect(seekReview(list, 0, 20, 0, -1, big)).toBe(0);
+    expect(seekReview(list, 0, 20, 0, 1, big)).toBeNull();
+    const text = describeReview(list[2]!, { log: "a.mjlog.jsonl", annot: null, url: null, round: "東1局 0本場" });
+    expect(text).toContain("event_idx=20");
+    expect(text).toContain("[大]");
+  });
+});
