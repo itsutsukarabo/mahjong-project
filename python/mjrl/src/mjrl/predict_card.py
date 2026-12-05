@@ -132,8 +132,8 @@ def collect(model, cfg, games: int, seed: int, dev, branch_per_kind: int, reps: 
             shp = torch.softmax(out.shanten.float(), -1).cpu().numpy()[:, :k]
             tnp = torch.sigmoid(out.tenpai.float()).cpu().numpy()[:, :k]
             wtp = torch.sigmoid(out.waits.float()).cpu().numpy()[:, :k]
-            hnd = torch.softmax(out.hand.float(), -1).cpu().numpy()[:, :k]  # (B, k, 34, 5)
-            hexp = (hnd * np.arange(5)).sum(-1)
+            # 相手の所持牌の期待値（predict_v2 は段 A の配り方。D-151）
+            hexp = out.hand_exp.float().cpu().numpy()[:, :k]
             yk = pd["a"]["yaku"].cpu().numpy()[:, :k]
             aux = sub["aux"]
             rows_p, acts_p = pd["rows"].cpu().numpy(), pd["acts"].cpu().numpy()
@@ -154,7 +154,8 @@ def collect(model, cfg, games: int, seed: int, dev, branch_per_kind: int, reps: 
                 R["kind"].append(int(kinds[li]))
                 R["shanten_true"].append((aux[li, AUX_SHANTEN].astype(np.int64) + 1).clip(0, SHANTEN_CLASSES - 1)[:k])
                 R["shanten_pred"].append(shp[li])
-                R["tenpai_true"].append(aux[li, AUX_TENPAI][:k])
+                # D-152：聴牌の答えはルールの聴牌（mj-py が出すとき）
+                R["tenpai_true"].append(sub["label_tenpai_rule"][li][:k] if "label_tenpai_rule" in sub else aux[li, AUX_TENPAI][:k])
                 R["tenpai_pred"].append(tnp[li])
                 R["waits_true"].append(aux[li, AUX_WAITS].reshape(3, NUM_KINDS)[:k])
                 R["waits_pred"].append(wtp[li])
@@ -285,6 +286,8 @@ def summarize(d: dict) -> dict:
     wall_pred = np.clip(unseen - hp.sum(1), 0, None)
     wall_base = np.clip(unseen - hb.sum(1), 0, None)
     out["hand_and_wall"] = {"hand_mae_per_kind": float(np.abs(hp - ht).mean()), "hand_mae_per_kind_base": float(np.abs(hb - ht).mean()),
+                            # D-151：相手ごとの所持牌の期待値の合計と本当の門前の枚数の差（作りで守るなら 0）
+                            "hand_count_mae": float(np.abs(hp.sum(-1) - ht.sum(-1)).mean()),
                             "wall_mae_per_kind": float(np.abs(wall_pred - wall_true).mean()), "wall_mae_per_kind_base": float(np.abs(wall_base - wall_true).mean()),
                             "wall_mae_per_kind_unseen_count": float(np.abs(unseen - wall_true).mean()),
                             "note": "base は見えている牌だけから数えた場合（見えていない枚数を他家の手と山に枚数の割合で分ける）。unseen_count は見えていない枚数をそのまま山の残りとした場合"}

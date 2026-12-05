@@ -1,0 +1,245 @@
+"""予測の作りの直し（案 1、D-151〜D-153、docs/research/PREDICT_CONSISTENCY.md §6）。`model.predict_v2` のとき使う。
+
+段 A（切る前の読み）：相手ごとの理解 u_j を 1 つ作り、そこから読みを一緒に出す（相手ごとに同じ頭）
+- u_j ＝ MLP([幹の先頭の出力 h, 幹のトークンへの相手ごとの注意の出力, 相手ごとの見えている事実（安全な牌 34・立直・門前の枚数）])
+- シャンテン数（10 クラス）。聴牌 ＝ 0 シャンテンのクラスの確率（D-152：答えはルールの聴牌。立直している相手は聴牌 1、ルールの事実）
+- 待ち ＝ 聴牌 × P(待ち k ｜ 聴牌)（待ち ≤ 聴牌は作りで守る）
+- 所持牌：相手ごとの門前の枚数と、牌の種類ごとの見えていない枚数を、相手と山に配る（Sinkhorn）。相手ごとの合計 ＝ 門前の枚数、
+  種類ごとの合計 ＝ 見えていない枚数、山の残り ≥ 0 を作りで守る
+- 役（46）、流局したときの聴牌（自分と相手。局の結果の答えなので、幹と u_j から切り離して学ぶ）
+
+段 B（読みから順序立てて）
+- 相手 j から牌の種類 k でロンされる確率 p_jk ＝ 聴牌_j × P(待ち k｜聴牌_j) × P(ロンできる｜j, k) × (1 − 安全_jk)（安全はエンジンの事実）
+- 放銃 D_k ＝ 1 − Π_j (1 − p_jk)。牌の種類ごとに 1 回だけ計算し、同じ牌の候補（打牌・立直・手出し・ツモ切り・赤 5）で共有する
+- 和了する人：今ロンされる分（D_k を p_jk の割合で分ける）＋ (1 − D_k) × 後で和了する割合（自分・他家・流局で足して 1）
+- 和了した人ごとの点数の移動：和了した人 ＝ 局の始めの供託 ＋ 打点（> 0）、ほかの人がその打点を分けて払う（合計 ＝ 局の始めの供託）
+- 局の点数の移動の期待値 ＝ Σ 和了する人 × 和了した人ごとの移動 ＋ 流局の確率 × 流局したときの移動（聴牌料の期待値 − 払った立直棒）
+勾配（D-153）：放銃の答え（相手ごと・全体）は読みと幹に流す。局の結果の答え（和了する人・点数の移動・流局したときの聴牌）は、
+幹にも段 A にも流さない（入力を止める。D-116）
+"""
+
+from __future__ import annotations
+
+import torch
+from torch import nn
+
+from .predict import CF, MAX_OPP, YAKU_LABELS
+
+NUM_KINDS = 34
+SHANTEN_CLASSES = 10
+OPP_FACT_WIDTH = NUM_KINDS + 2
+TABLE_FACTS = 4
+SINKHORN_ITERS = 30
+
+
+def mlp(i: int, h: int, o: int) -> nn.Sequential:
+    return nn.Sequential(nn.Linear(i, h), nn.GELU(), nn.Linear(h, h), nn.GELU(), nn.Linear(h, o))
+
+
+def allocate(w_opp: torch.Tensor, w_wall: torch.Tensor, conc: torch.Tensor, present: torch.Tensor, unseen: torch.Tensor,
+             iters: int = SINKHORN_ITERS) -> tuple[torch.Tensor, torch.Tensor]:
+    """見えていない牌を相手と山に配る（Sinkhorn）。w_opp (B, 3, 34)・w_wall (B, 34) は正の重み、conc (B, 3) は門前の枚数、present (B, 3) は
+    いる相手、unseen (B, 34) は見えていない枚数。返り値：相手の所持牌の期待値 (B, 3, 34)（行の合計 ＝ conc）、山の残り (B, 34)。
+    最後に行をそろえるので、相手ごとの合計は正確、種類ごとの合計は繰り返しの数だけ近づく"""
+    avail = (unseen > 0).float()
+    m = torch.cat([w_opp * present.unsqueeze(-1), w_wall.unsqueeze(1)], 1) * avail.unsqueeze(1) + 1e-12 * avail.unsqueeze(1)
+    rows = torch.cat([conc * present, (unseen.sum(-1) - (conc * present).sum(-1)).clamp(min=0).unsqueeze(-1)], 1)  # (B, 4)
+    for _ in range(iters):
+        m = m * (unseen / m.sum(1).clamp(min=1e-12)).unsqueeze(1)
+        m = m * (rows / m.sum(2).clamp(min=1e-12)).unsqueeze(-1)
+    return m[:, :MAX_OPP], m[:, MAX_OPP]
+
+
+def noten_expectation(t: torch.Tensor, total: torch.Tensor, n: int) -> torch.Tensor:
+    """流局したときの聴牌料の期待値（相対の席の順、n 人）。t (B, n) は各人が流局のとき聴牌している確率（独立とみなす）、total (B,) は聴牌料の合計。
+    聴牌の人数が 0 か n なら移動なし。それ以外は聴牌の人が total / 聴牌の人数を受け取り、ノーテンの人が total / ノーテンの人数を払う"""
+    out = torch.zeros_like(t)
+    for mask in range(1, 2**n - 1):
+        bits = torch.tensor([(mask >> i) & 1 for i in range(n)], device=t.device, dtype=t.dtype)
+        p = torch.prod(torch.where(bits.bool(), t, 1 - t), -1)  # (B,)
+        k = float(bits.sum())
+        gain = torch.where(bits.bool(), total.unsqueeze(-1) / k, -total.unsqueeze(-1) / (n - k))
+        out = out + p.unsqueeze(-1) * gain
+    return out
+
+
+class PredictV2(nn.Module):
+    def __init__(self, d: int, num_players: int, hidden: int = 128, u_dim: int = 128, act_emb: int = 32, heads: int = 4):
+        super().__init__()
+        self.n = num_players
+        self.query = nn.Parameter(torch.randn(MAX_OPP, d) * 0.02)
+        self.attn = nn.MultiheadAttention(d, heads, batch_first=True)
+        self.u = mlp(2 * d + OPP_FACT_WIDTH, hidden, u_dim)
+        # 段 A の頭（相手ごとに同じ）
+        self.shanten = nn.Linear(u_dim, SHANTEN_CLASSES)
+        self.wait = nn.Linear(u_dim, NUM_KINDS)
+        self.ron_ok = nn.Linear(u_dim, NUM_KINDS)
+        self.yaku = nn.Linear(u_dim, YAKU_LABELS)
+        self.hand = nn.Linear(u_dim, NUM_KINDS)
+        self.wall = nn.Linear(d, NUM_KINDS)
+        # 流局したときの聴牌（局の結果の答え。止めた入力で学ぶ）
+        self.draw_opp = nn.Linear(u_dim, 1)
+        self.draw_self = mlp(d, hidden, 1)
+        # 結果の予測（止めた入力）
+        self.act = nn.Embedding(325, act_emb)
+        # 入力：h・行動の埋め込み・候補の特徴・相手ごとの読みの要約（聴牌・今この牌でロンされる確率）・今ロンされる確率・卓の事実
+        b_in = d + act_emb + CF + 2 * MAX_OPP + 1 + TABLE_FACTS
+        self.b_out = mlp(b_in, hidden, hidden)
+        n1 = num_players + 1
+        self.later = nn.Linear(hidden, n1)
+        self.gain = nn.Linear(hidden, num_players)
+        self.payer = nn.Linear(hidden, num_players * num_players)
+
+    # ---- 段 A
+    def stage_a(self, h: torch.Tensor, y: torch.Tensor, pad: torch.Tensor, opp_facts: torch.Tensor, unseen: torch.Tensor) -> dict:
+        b = h.shape[0]
+        q = self.query.unsqueeze(0).expand(b, -1, -1)
+        att, _ = self.attn(q, y.float(), y.float(), key_padding_mask=pad, need_weights=False)
+        of = opp_facts.float()
+        safe, riichi, conc = of[..., :NUM_KINDS], of[..., NUM_KINDS], of[..., NUM_KINDS + 1] * 13.0
+        present = (torch.arange(MAX_OPP, device=h.device) < self.n - 1).float().expand(b, -1)
+        u = self.u(torch.cat([h.float().unsqueeze(1).expand(-1, MAX_OPP, -1), att.float(), of], -1))  # (B, 3, u)
+        sh_logit = self.shanten(u)
+        sh = torch.softmax(sh_logit, -1)
+        # 立直している相手は聴牌（ルールの事実）：0 シャンテンのクラスに置く
+        one = torch.zeros_like(sh)
+        one[..., 1] = 1.0
+        sh = torch.where(riichi.unsqueeze(-1) > 0.5, one, sh)
+        tenpai = sh[..., 1] * present
+        wait_c = torch.sigmoid(self.wait(u))
+        waits = tenpai.unsqueeze(-1) * wait_c
+        ron_ok = torch.sigmoid(self.ron_ok(u))
+        p_ron = waits * ron_ok * (1.0 - safe) * present.unsqueeze(-1)  # (B, 3, 34)
+        hand, wall = allocate(torch.exp(self.hand(u).clamp(-20, 20)), torch.exp(self.wall(h.float()).clamp(-20, 20)), conc, present, unseen)
+        ud = u.detach()
+        draw_t = torch.cat([torch.sigmoid(self.draw_self(h.float().detach())), torch.sigmoid(self.draw_opp(ud).squeeze(-1))], -1)  # (B, 1 + 3)
+        return {"u": u, "shanten_logit": sh_logit, "shanten": sh, "tenpai": tenpai, "wait_cond": wait_c, "waits": waits, "ron_ok": ron_ok,
+                "p_ron": p_ron, "deal_in_kind": 1.0 - torch.prod(1.0 - p_ron, 1), "hand_exp": hand, "wall": wall,
+                "yaku_logit": self.yaku(u), "yaku": torch.sigmoid(self.yaku(u)), "draw_tenpai": draw_t[:, : self.n], "present": present,
+                "riichi": riichi, "safe": safe}
+
+    # ---- 段 B
+    def stage_b(self, h: torch.Tensor, a: dict, cand_x: torch.Tensor, table_facts: torch.Tensor, rows: torch.Tensor, acts: torch.Tensor,
+                discard_kind: torch.Tensor, cf_index: torch.Tensor) -> dict:
+        n = self.n
+        dk = discard_kind[acts]  # (P,)
+        is_d = dk >= 0
+        dkc = dk.clamp(min=0)
+        p_now = a["p_ron"][rows, :, dkc] * is_d.unsqueeze(-1).float()  # (P, 3)
+        deal_in = a["deal_in_kind"][rows, dkc] * is_d.float()  # (P,)
+        idx = cf_index[acts]
+        cx = cand_x[rows].float()
+        f = torch.where(idx >= 0, cx.gather(1, idx.clamp(min=0)), torch.zeros((), device=cx.device))
+        tf = table_facts[rows].float()
+        x = torch.cat([h[rows].float().detach(), self.act(acts), f, a["tenpai"][rows].detach(), p_now.detach(), deal_in.detach().unsqueeze(-1),
+                       tf], -1)
+        z = self.b_out(x)
+        # 和了する人（相対の席：自分 0・相手 1〜n−1・流局 n）
+        later = torch.softmax(self.later(z), -1)
+        now = torch.zeros(len(rows), n + 1, device=z.device)
+        tot = p_now[:, : n - 1].detach().sum(-1, keepdim=True).clamp(min=1e-12)
+        now[:, 1:n] = deal_in.detach().unsqueeze(-1) * p_now[:, : n - 1].detach() / tot
+        winner = now + (1.0 - deal_in.detach()).unsqueeze(-1) * later
+        # 和了した人ごとの点数の移動（点 ÷ 10000）：和了した人 ＝ 局の始めの供託 ＋ 打点、ほかの人が打点を分けて払う
+        k0 = tf[:, 3] * 0.1
+        gain = nn.functional.softplus(self.gain(z))  # (P, n)
+        pay = self.payer(z).view(-1, n, n)
+        eye = torch.eye(n, device=z.device, dtype=torch.bool)
+        pay = torch.softmax(pay.masked_fill(eye.unsqueeze(0), -1e9), -1)  # 和了した人 w の行：ほかの人の払う割合
+        dgw = -gain.unsqueeze(-1) * pay
+        dgw = dgw + torch.diag_embed(gain + k0.unsqueeze(-1))
+        # 流局したときの移動：聴牌料の期待値 − 払った立直棒（自分と立直している相手。相対の席の順）
+        draw_t = a["draw_tenpai"][rows]
+        noten = noten_expectation(draw_t, tf[:, 2], n)
+        sticks = torch.cat([tf[:, 1:2], a["riichi"][rows, : n - 1]], -1) * 0.1
+        draw_delta = noten - sticks
+        delta = (winner[:, :n].unsqueeze(-1) * dgw).sum(1) + winner[:, n:] * draw_delta
+        logit = lambda p: torch.log(p.clamp(1e-7, 1 - 1e-7)) - torch.log1p(-p.clamp(1e-7, 1 - 1e-7))  # noqa: E731
+        return {
+            # 今までの頭と同じ形（ロジット）でも出す（注釈・通信簿・検品が同じ読み方で読める）
+            "deal_in": logit(deal_in),
+            "deal_in_prob": deal_in,
+            "deal_in_by": p_now[:, : n - 1],
+            "winner": torch.log(winner.clamp(min=1e-12)),
+            "winner_prob": winner,
+            "delta_given_winner": dgw,
+            "delta": delta,
+            "delta_log": torch.sign(delta) * torch.log1p(delta.abs()),
+            "draw_delta": draw_delta,
+            "later": later,
+        }
+
+
+def _bce(p: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
+    return nn.functional.binary_cross_entropy(p.float().clamp(1e-6, 1 - 1e-6), y.float())
+
+
+def shanten_target(aux_shanten: torch.Tensor, tenpai_rule: torch.Tensor) -> torch.Tensor:
+    """D-152：シャンテン数の答えのクラス（−1〜8 → 0〜9）を、聴牌のクラス（1）がルールの聴牌と一致するように直す。
+    ルールの聴牌なら 1、形は 0 シャンテンでもルールの聴牌でない（雀魂三麻の純カラなど）なら 2（1 シャンテンと同じ扱い）"""
+    cls = (aux_shanten.long() + 1).clamp(0, SHANTEN_CLASSES - 1)
+    cls = torch.where(tenpai_rule > 0.5, torch.ones_like(cls), torch.where(cls == 1, torch.full_like(cls, 2), cls))
+    return cls
+
+
+def read_losses(pred: dict, t: dict, n: int) -> dict[str, torch.Tensor]:
+    """D-151：段 A の読みの損失（今までの補助タスクの名前：opp_hand・opp_shanten・opp_tenpai・opp_waits）。幹と相手ごとの理解に流す"""
+    from .model import AUX_HAND, AUX_SHANTEN, AUX_WAITS
+
+    a = pred["a"]
+    k = n - 1
+    aux = t["aux"]
+    b = aux.shape[0]
+    hand = aux[:, AUX_HAND].view(b, 3, NUM_KINDS)[:, :k].float()
+    waits = aux[:, AUX_WAITS].view(b, 3, NUM_KINDS)[:, :k].float()
+    tr = t["label_tenpai_rule"][:, :k].float()
+    cls = shanten_target(aux[:, AUX_SHANTEN][:, :k], tr)
+    return {
+        "opp_hand": nn.functional.mse_loss(a["hand_exp"][:, :k].float(), hand),
+        "opp_shanten": nn.functional.cross_entropy(a["shanten_logit"][:, :k].reshape(-1, SHANTEN_CLASSES).float(), cls.reshape(-1)),
+        "opp_tenpai": _bce(a["tenpai"][:, :k], tr),
+        "opp_waits": _bce(a["waits"][:, :k], waits),
+    }
+
+
+def predict_losses_v2(pred: dict, t: dict, n: int, keys: tuple[str, ...]) -> dict[str, torch.Tensor]:
+    """D-151 の損失。yaku・deal_in・ron_by は今のミニバッチ（読みと幹に流す、D-153）、winner・delta・draw_tenpai はためた終わった対局
+    （入力を止めてあるので、幹と段 A には流れない。D-116）"""
+    import torch.nn.functional as F
+
+    a, b, rows, acts = pred["a"], pred["b"], pred["rows"], pred["acts"]
+    k = n - 1
+    out: dict[str, torch.Tensor] = {}
+    if "yaku" in keys and "yaku" in t:
+        yh = t["yaku_has"][:, :k].float()
+        ly = F.binary_cross_entropy_with_logits(a["yaku_logit"][:, :k].float(), t["yaku"][:, :k].float(), reduction="none").mean(-1)
+        out["yaku"] = (ly * yh).sum() / yh.sum().clamp(min=1)
+    if "ron_by" in keys and "label_ron_by" in t:
+        out["ron_by"] = _bce(a["p_ron"][:, :k], t["label_ron_by"][:, :k])
+    if "deal_in" in keys and "label_deal_in" in t:
+        from .predict import DISCARD_KIND, _init_discard_kind
+
+        _init_discard_kind()
+        dk = DISCARD_KIND.to(acts.device)[acts]
+        m = dk >= 0
+        if m.any():
+            out["deal_in"] = _bce(b["deal_in_prob"][m], t["label_deal_in"][rows[m], dk[m]])
+    if "outcome_ok" in t and "action" in t and ("winner" in keys or "delta" in keys):
+        m = (acts == t["action"][rows]) & t["outcome_ok"][rows]
+        if m.any():
+            r = rows[m]
+            w = t["winner_rel"][r]
+            dl = t["delta_rel"][r].float()
+            if "winner" in keys:
+                out["winner"] = -torch.log(b["winner_prob"][m].gather(1, w.unsqueeze(1)).clamp(min=1e-12)).mean()
+            if "delta" in keys:
+                d = F.mse_loss(b["delta"][m], dl / 10000.0) + F.mse_loss(b["delta_log"][m], torch.sign(dl) * torch.log1p(dl.abs() / 10000.0))
+                won = w < n
+                if won.any():
+                    d = d + F.mse_loss(b["delta_given_winner"][m][won, w[won]], dl[won] / 10000.0)
+                out["delta"] = d
+    if "draw_tenpai" in keys and "draw_ok" in t:
+        ok = t["draw_ok"].bool()
+        if ok.any():
+            out["draw_tenpai"] = _bce(a["draw_tenpai"][ok], t["draw_tenpai_rel"][ok])
+    return out

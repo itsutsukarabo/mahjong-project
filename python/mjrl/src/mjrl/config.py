@@ -49,6 +49,9 @@ class ModelCfg:
     predict_hidden: int = 128
     # 予測の頭の人数（三麻は 3）
     predict_players: int = 3
+    # D-151：予測の作りの直し（案 1、mjrl.predict_v2）。読みは相手ごとの理解から一緒に、結論は読みから順序立てて組み立てる。
+    # predict と一緒に使う（predict の段 A・段 B と方策の項の入り口を置き換える。入り口は 0 で始める）
+    predict_v2: bool = False
 
 
 @dataclass
@@ -102,6 +105,10 @@ class PredictLossCfg:
     # D-116：ためる更新の数と、1回の更新でためる行の数の上限
     outcome_buffer_updates: int = 4
     outcome_rows_per_update: int = 16_000
+    # D-151（predict_v2）：相手ごとの「今この牌でロンされるか」の答え（段 A と段 B をつなぐ。読みと幹に流す、D-153）
+    ron_by: float = 0.1
+    # D-151（predict_v2）：流局したときの聴牌（局の結果の答え。幹と段 A には流さない）
+    draw_tenpai: float = 0.05
 
 
 @dataclass
@@ -244,6 +251,8 @@ class EvalCfg:
     # D-134：評価のたびに予測の通信簿（mjrl.predict_card）を predict_card.jsonl に書く自己対戦の局の数（0 で書かない）と、選ばなかった候補を
     # 複製して打つ判断の数（種類ごと）・繰り返し
     predict_card_games: int = 0
+    # D-156：評価のたびに予測のつじつまの検品（mjrl.predict_audit）を predict_audit.jsonl に書く自己対戦の局の数（0 で書かない）
+    predict_audit_games: int = 0
     predict_card_branch_per_kind: int = 30
     predict_card_reps: int = 16
     # D-112・D-113：model.predict のとき、評価のたびに放銃の予測の較正・順番の正しさを測る自己対戦の局の数（0 で測らない）

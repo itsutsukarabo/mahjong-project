@@ -137,6 +137,10 @@ def tiny_cfg():
     return cfg
 
 
+# D-151・D-152 で足した行の欄（予測の頭 predict_v2 の入力と答え。predict_v2 を使わない学習では使わない）
+D151_NEW_KEYS = {"opp_facts", "table_facts", "label_ron_by", "label_tenpai_rule", "draw_ok", "draw_tenpai_rel"}
+
+
 def test_d147_rollout_rows_unchanged(tmp_path, monkeypatch):
     """小さな設定（CPU）で決まった種の 3 回の更新の rollout の行（観測・行動・報酬・done・next・確率）と、更新の後の重みが同じ"""
     from mjrl import rollout
@@ -150,7 +154,8 @@ def test_d147_rollout_rows_unchanged(tmp_path, monkeypatch):
         rows = real(self, *a, **k)
         parts = [np.ascontiguousarray(x).tobytes() for x in (rows.table, rows.seat, rows.game_id, rows.step, rows.phi, rows.reward,
                                                              rows.done, rows.next)]
-        for name in sorted(rows.t):
+        # D-147 で固定した欄（D-151・D-152 で足した欄は除く）
+        for name in sorted(k for k in rows.t if k not in D151_NEW_KEYS):
             parts.append(name.encode() + rows.t[name].detach().cpu().contiguous().numpy().tobytes())
         seen.append(sha(*parts))
         return rows
@@ -321,6 +326,9 @@ class SeededCategorical:
 
 # モデルの出力（小数）から作る欄は比べない
 FLOAT_FROM_MODEL = {"logp", "value"}
+# D-150 で固定した欄（D-151・D-152 で足した予測の頭の入力・答えの欄は、今までの欄が変わらないことを見るために外す。足した欄は別のテスト）
+D150_KEYS = ("action", "aux", "cand_waits", "cand_x", "critic", "delta_rel", "events", "events_len", "label_deal_in", "mask", "outcome_ok",
+             "policy", "winner_rel", "yaku", "yaku_has")
 
 
 def test_d150_rollout_rows_with_seeded_actions(tmp_path, monkeypatch):
@@ -343,7 +351,7 @@ def test_d150_rollout_rows_with_seeded_actions(tmp_path, monkeypatch):
         rows = tr.collector.collect(tr.model, tr.opponents, tr.timer, tr.sampler, tr.accum)
         parts = [np.ascontiguousarray(x).tobytes() for x in (rows.table, rows.seat, rows.game_id, rows.step, rows.phi, rows.reward,
                                                              rows.done, rows.next)]
-        keys = sorted(k for k in rows.t if k not in FLOAT_FROM_MODEL)
+        keys = sorted(k for k in rows.t if k in D150_KEYS)
         for name in keys:
             parts.append(name.encode() + rows.t[name].detach().cpu().contiguous().numpy().tobytes())
         out.append({"n": len(rows), "done": int(rows.done.sum()), "sha": sha(*parts)})

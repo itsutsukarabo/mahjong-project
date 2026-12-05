@@ -163,7 +163,9 @@ class Rechecker:
             self.kind_branched[kind[j]] += 1
             self.pending[did] = Pending(
                 seat=int(b["seat"][i]), cands=cands, q=float(q[j]), p_old=r.astype(np.float64),
-                t={k: torch.from_numpy(np.ascontiguousarray(b[k][i : i + 1])) for k in ("policy", "events", "events_len", "mask", "critic", "aux", "cand_x") if k in b},
+                # D-151：predict_v2 のモデルが読む事実（今までのモデルは使わない）
+                t={k: torch.from_numpy(np.ascontiguousarray(b[k][i : i + 1]))
+                   for k in ("policy", "events", "events_len", "mask", "critic", "aux", "cand_x", "opp_facts", "table_facts") if k in b},
                 models=models[j].copy(), update=update, kind=int(kind[j]),
                 vals=np.zeros((len(cands), rc.reps)), got=np.zeros((len(cands), rc.reps), bool),
                 winner=np.zeros((len(cands), rc.reps), np.int64), deltas=np.zeros((len(cands), rc.reps, self.n), np.float32),
@@ -262,6 +264,17 @@ def recheck_loss(model, rt: dict, bf16: bool) -> torch.Tensor:
     kl = (tgt * (torch.log(tgt.clamp(min=1e-12)) - logp)).masked_fill(tgt <= 0, 0.0).sum(-1)
     w = rt["weight"]
     loss = (w * kl).sum() / w.sum()
+    if out.pred is not None and out.pred.get("v2") and len(rt.get("cand_rows", [])):
+        # D-151：同じく、案 1 の組み立てた和了する人・点数の移動で（入力は止めてあるので幹と段 A には流れない）
+        import torch.nn.functional as F
+
+        p2 = model.predict2
+        b = p2.stage_b(out.pred["h"], out.pred["a"], rt["t"]["cand_x"], rt["t"]["table_facts"], rt["cand_rows"], rt["cand_acts"],
+                       model.discard_kind_t, model.cf_index_t)
+        reps = rt["cand_winner"].shape[1]
+        lw = -torch.log(b["winner_prob"].repeat_interleave(reps, 0).gather(1, rt["cand_winner"].reshape(-1, 1)).clamp(min=1e-12)).mean()
+        ld = F.mse_loss(b["delta"], rt["cand_deltas"].float().mean(1) / 10000.0)
+        return loss + model.predict_branch_coef * (lw + ld)
     if out.pred is not None and len(rt.get("cand_rows", [])):
         # D-100：枝分かれの候補ごとの結果で、段 B の和了する人と点数の移動を学ぶ（繰り返しの平均。選ばなかった候補を含む）
         import torch.nn.functional as F

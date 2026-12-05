@@ -102,6 +102,9 @@ def update(
     elif p.adv_norm != "minibatch":
         raise ValueError(f"ppo.adv_norm = {p.adv_norm!r}")
     trunk = model.trunk_parameters()
+    # D-151：段 A の相手ごとの理解（注意・u の MLP）にかかる勾配の項ごとの大きさ（読みの頭どうしの取り合いの見張り）
+    shared_a = [*model.predict2.attn.parameters(), model.predict2.query, *model.predict2.u.parameters()] if getattr(model, "predict2", None) is not None else []
+    gacc_a: dict[str, torch.Tensor] = {}
     cids = call_ids().to(dev)
     gacc: dict[str, torch.Tensor] = {}
     gcount = 0
@@ -139,7 +142,13 @@ def update(
             call_ent = torch.where(is_call, ent_rows, torch.zeros_like(ent_rows))
             call_short = torch.where(is_call, (p.call_ent_floor - ent_rows).clamp(min=0), torch.zeros_like(ent_rows))
             call_floor = call_short.sum() / n_call.clamp(min=1)
-            aux = aux_losses(out, t["aux"], num_players)
+            if out.pred is not None and out.pred.get("v2"):
+                # D-151：読みの損失（今までの補助タスクの名前で記録する）は段 A の相手ごとの理解から
+                from .predict_v2 import read_losses
+
+                aux = read_losses(out.pred, t, num_players)
+            else:
+                aux = aux_losses(out, t["aux"], num_players)
             aux_total = sum(aux_w[k] * aux[k] for k in AUX_NAMES)
             # D-100：予測の頭の損失
             pl = {}
@@ -150,7 +159,12 @@ def update(
                 # D-116：今のミニバッチでは役・放銃だけ。結果の予測（和了する人・点数の移動）は、直近の数更新の終わった対局をためた
                 # もの（pred_extra）から、`predict_loss.outcome_every` ミニバッチごとにミニバッチの大きさだけ取って学ぶ（同じ局の行が同じ答えを
                 # 持つことによる丸暗記を起こしにくくする。結果の頭は幹から切り離してある）
-                pl = predict_losses(out.pred, t, num_players, keys=("yaku", "deal_in"))
+                if out.pred.get("v2"):
+                    from .predict_v2 import predict_losses_v2
+
+                    pl = predict_losses_v2(out.pred, t, num_players, keys=("yaku", "deal_in", "ron_by"))
+                else:
+                    pl = predict_losses(out.pred, t, num_players, keys=("yaku", "deal_in"))
                 aux_total = aux_total + sum(getattr(cfg.predict_loss, k) * v for k, v in pl.items())
             loss = pg + p.vf_coef * vf - ent_coef * ent + aux_total + p.call_ent_coef * call_floor
             # D-138：結果の予測（D-116）と抜き取り再検証（D-099）の別の行の forward は、今のミニバッチの backward の後に回して、
@@ -173,6 +187,7 @@ def update(
                 terms |= {k: aux_w[k] * aux[k] for k in AUX_NAMES}
                 terms |= {f"predict_{k}": getattr(cfg.predict_loss, k) * v for k, v in pl.items()}
                 gshare = grad_norms(terms, trunk)
+                gshare_a = grad_norms(terms, shared_a) if shared_a else {}
             loss.backward()
             del out, logp_all, probs
             extra = []
@@ -180,7 +195,12 @@ def update(
                 # ためた行は CPU にある（D-116）。取った分だけ GPU に送る
                 sub = {k: v[pick.to(v.device)].to(dev, non_blocking=True) for k, v in pred_extra.items()}
                 oe = forward(model, sub, p.bf16, critic=False)
-                po = predict_losses(oe.pred, sub, num_players, keys=("winner", "delta"))
+                if oe.pred.get("v2"):
+                    from .predict_v2 import predict_losses_v2
+
+                    po = predict_losses_v2(oe.pred, sub, num_players, keys=("winner", "delta", "draw_tenpai"))
+                else:
+                    po = predict_losses(oe.pred, sub, num_players, keys=("winner", "delta"))
                 pl.update(po)
                 extra.append({f"predict_{k}": getattr(cfg.predict_loss, k) * v for k, v in po.items()})
             # D-099：抜き取り再検証の目標（エポックごとに最初のミニバッチで1回。完了した判断は1回の更新で数十）
@@ -198,6 +218,8 @@ def update(
                     break
                 if measure:
                     gshare |= grad_norms(ex, trunk)
+                    if shared_a:
+                        gshare_a |= grad_norms(ex, shared_a)
                 el.backward()
                 loss = loss + el.detach()
             if bad:
@@ -207,6 +229,8 @@ def update(
             if measure:
                 for k, v in gshare.items():
                     gacc[k] = gacc[k] + v.detach() if k in gacc else v.detach()
+                for k, v in gshare_a.items():
+                    gacc_a[k] = gacc_a[k] + v.detach() if k in gacc_a else v.detach()
                 gcount += 1
             gn = torch.nn.utils.clip_grad_norm_(model.parameters(), p.max_grad_norm)
             opt.step()
@@ -275,6 +299,12 @@ def update(
         for k, v in gn.items():
             out[f"grad_trunk_{k}"] = v
             out[f"grad_share_{k}"] = v / gtot
+        if gacc_a:
+            ga = {k: float(v) / gcount for k, v in gacc_a.items()}
+            atot = sum(ga.values()) or 1.0
+            for k, v in ga.items():
+                out[f"grad_reads_{k}"] = v
+                out[f"grad_reads_share_{k}"] = v / atot
     with torch.no_grad():
         v = rows.t["value"][idx_all].float()
         r = ret_t[idx_all]

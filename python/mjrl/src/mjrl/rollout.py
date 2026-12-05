@@ -24,8 +24,10 @@ from .stats import Accum, DiscardStats, finished_arrays
 from .timing import GpuSampler, Timer
 
 # D-100：collect の最後に game_id で付ける答え（持ち越さない）
-LABEL_KEYS = ("outcome_ok", "winner_rel", "delta_rel", "yaku", "yaku_has")
-TENSOR_KEYS = ("policy", "events", "events_len", "mask", "critic", "aux", "cand_x", "cand_waits", "label_deal_in")
+LABEL_KEYS = ("outcome_ok", "winner_rel", "delta_rel", "yaku", "yaku_has", "draw_ok", "draw_tenpai_rel")
+TENSOR_KEYS = ("policy", "events", "events_len", "mask", "critic", "aux", "cand_x", "cand_waits", "label_deal_in",
+               # D-151・D-152：予測の頭（predict_v2）の入力と答え。mj-py の古い版にはない（to_device が飛ばす）
+               "opp_facts", "table_facts", "label_ron_by", "label_tenpai_rule")
 
 
 @dataclass
@@ -69,10 +71,12 @@ LEN_BUCKET = 16
 def forward(model: MjModel, t: dict[str, torch.Tensor], bf16: bool, critic: bool = True):
     ml = max(int(t["events_len"].max()), 1) if len(t["events_len"]) else 1
     ml = min(-(-ml // LEN_BUCKET) * LEN_BUCKET, t["events"].shape[1])
+    # D-151：相手ごとの事実・卓の事実は predict_v2 のモデルにだけ渡す（今までのモデル・テストの代わりの物の呼び方は変えない）
+    extra = (t.get("opp_facts"), t.get("table_facts")) if getattr(model, "predict2", None) is not None else ()
     with torch.autocast(t["policy"].device.type, dtype=torch.bfloat16, enabled=bf16):
         return model(
             t["policy"], t["events"][:, :ml], t["events_len"], t["mask"], t["critic"] if critic else None,
-            t.get("cand_x"), t.get("cand_waits"),
+            t.get("cand_x"), t.get("cand_waits"), *extra,
         )
 
 
@@ -252,8 +256,11 @@ class Collector:
                     for f in fin:
                         st_ = f["stats"]
                         ws = [s_ for s_ in range(self.num_players) if st_["hora"][s_] > 0]
+                        # D-151：荒牌流局（流し満貫を含む）の局なら、席ごとの流局の聴牌
+                        draw = ([bool(x) for x in st_["exhaustive_tenpai"][: self.num_players]]
+                                if int(st_["exhaustive"][0]) > 0 else None)
                         self.game_outcome[int(f["game_id"])] = (ws[0] if ws else -1, [int(x) for x in st_["score_delta"][: self.num_players]],
-                                                                 f.get("yaku_label"))
+                                                                 f.get("yaku_label"), draw)
                 if fin:
                     fa = finished_arrays(fin)
                     ft = fa["table"]
@@ -316,6 +323,8 @@ class Collector:
         dl = np.zeros((m, n), np.float32)
         yk = np.zeros((m, 3, YAKU_LABELS), np.float32)
         yh = np.zeros((m, 3), bool)
+        dok = np.zeros(m, bool)
+        dt = np.zeros((m, n), np.float32)
         for i in range(m):
             o = self.game_outcome.get(int(gid[i]))
             if o is None:
@@ -330,7 +339,10 @@ class Collector:
                     if y is not None:
                         yk[i, j - 1] = y
                         yh[i, j - 1] = True
-        return {"outcome_ok": ok, "winner_rel": win, "delta_rel": dl, "yaku": yk, "yaku_has": yh}
+            if len(o) > 3 and o[3] is not None:
+                dok[i] = True
+                dt[i] = [float(o[3][(s + j) % n]) for j in range(n)]
+        return {"outcome_ok": ok, "winner_rel": win, "delta_rel": dl, "yaku": yk, "yaku_has": yh, "draw_ok": dok, "draw_tenpai_rel": dt}
 
     def _attach_outcomes(self, parts: list[dict], gid: np.ndarray, seat: np.ndarray) -> None:
         """D-100：この回の行の答え（Rows.t に足す）"""

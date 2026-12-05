@@ -453,7 +453,8 @@ class Evaluator:
             )
         if cfg.eval.quality_per_kind and upd % cfg.eval.quality_every == 0:
             self.quality(cand, upd, name)
-        if cfg.eval.predict_games and getattr(cand.model, "predict", None) is not None:
+        has_pred = getattr(cand.model, "predict", None) is not None or getattr(cand.model, "predict2", None) is not None
+        if cfg.eval.predict_games and has_pred:
             from .predict import deal_in_eval
 
             t0 = time.time()
@@ -461,13 +462,21 @@ class Evaluator:
             self.predict_log.append({"update": upd, "candidate": name, "time": time.time(), "seconds": time.time() - t0, **r})
         if cfg.eval.behavior_games:
             self.behavior(cand, upd, name)
-        if cfg.eval.predict_card_games and getattr(cand.model, "predict", None) is not None:
+        if cfg.eval.predict_card_games and has_pred:
             # D-134：予測の通信簿
             from .predict_card import card
 
             self.card_log.append({"update": upd, "candidate": name, "time": time.time(),
                                   **card(cand.model, cfg, cfg.eval.predict_card_games, cfg.eval.seed + 13_000_000 + upd, self.dev,
                                          cfg.eval.predict_card_branch_per_kind, cfg.eval.predict_card_reps)})
+        if cfg.eval.predict_audit_games and has_pred:
+            # D-156：予測のつじつまの検品（決まりごとの破れの割合と大きさ）を predict_audit.jsonl に書く
+            from .predict_audit import audit_model
+
+            t0 = time.time()
+            r = audit_model(cand.model, cfg, cfg.eval.predict_audit_games, cfg.eval.seed + 14_000_000 + upd, self.dev, "sample")
+            JsonlLog(self.run / "predict_audit.jsonl").append({"update": upd, "candidate": name, "time": time.time(),
+                                                               "seconds": round(time.time() - t0, 1), **r})
         self.heads(upd)
         self.curriculum(row)
         path.unlink()

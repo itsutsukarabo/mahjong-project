@@ -263,16 +263,29 @@ def audit_play(run: Path, ckpt: Path, games: int, seed: int, threads: int, mode:
 
     from .config import from_dict
     from .diagnose import load_any
-    from .model import AUX_TENPAI, dims_of
-    from .predict import POLICY_TILES_VISIBLE
-    from .rollout import TENSOR_KEYS, forward, to_device
+    from .model import dims_of
 
     torch.set_num_threads(threads)
     cfg = from_dict(json.loads((run / "config.json").read_text(encoding="utf-8")))
     e = cfg.env
-    n = 3 if "sanma" in e.rules else 4
     probe = mj_py.VecEnv(rules=e.rules, num_tables=1, seed=0, reward=e.reward, overrides=e.overrides())
     model, upd = load_any(ckpt, cfg, dims_of(probe))
+    model.eval()
+    return {"run": str(run), "model": f"{cfg.name}@u{upd}"} | audit_model(model, cfg, games, seed, torch.device("cpu"), mode)
+
+
+def audit_model(model, cfg, games: int, seed: int, dev, mode: str) -> dict:
+    """D-156：モデルを受け取って検品する（評価のプロセスから、その装置で）"""
+    import mj_py
+    import torch
+
+    from .model import AUX_TENPAI
+    from .predict import POLICY_TILES_VISIBLE
+    from .rollout import TENSOR_KEYS, forward, to_device
+
+    e = cfg.env
+    n = 3 if "sanma" in e.rules else 4
+    was_training = model.training
     model.eval()
     names = mj_py.action_names()
     sched = [(i, mj_py.game_seed(seed, i), [False] * n) for i in range(games)]
@@ -288,22 +301,23 @@ def audit_play(run: Path, ckpt: Path, games: int, seed: int, threads: int, mode:
     b = env.observe()
     while not env.is_done:
         nrow = len(b["decision_id"])
-        t = to_device(b, TENSOR_KEYS, torch.device("cpu"))
+        t = to_device(b, TENSOR_KEYS, dev)
         with torch.no_grad():
             out = forward(model, t, False, critic=False)
-        pr = torch.softmax(out.logits.float(), -1).numpy()
+        out_ = out
+        pr = torch.softmax(out.logits.float(), -1).cpu().numpy()
         acts = pr.argmax(1) if mode == "greedy" else np.array([rng.choice(len(p), p=p / p.sum()) for p in pr])
         pd = out.pred
-        rows, aa = pd["rows"].numpy(), pd["acts"].numpy()
-        di = torch.sigmoid(pd["b"]["deal_in"]).numpy()
-        wn = torch.softmax(pd["b"]["winner"], -1).numpy()
-        dl = pd["b"]["delta"].numpy() * 10000.0
-        dg = pd["b"]["delta_given_winner"].numpy() * 10000.0
+        rows, aa = pd["rows"].cpu().numpy(), pd["acts"].cpu().numpy()
+        di = torch.sigmoid(pd["b"]["deal_in"].float()).cpu().numpy()
+        wn = torch.softmax(pd["b"]["winner"].float(), -1).cpu().numpy()
+        dl = pd["b"]["delta"].float().cpu().numpy() * 10000.0
+        dg = pd["b"]["delta_given_winner"].float().cpu().numpy() * 10000.0
         k = n - 1
-        sh = torch.softmax(out.shanten[:, :k].float(), -1).numpy()
-        tp = torch.sigmoid(out.tenpai[:, :k].float()).numpy()
-        wt = torch.sigmoid(out.waits[:, :k].float()).numpy()
-        he = (torch.softmax(out.hand[:, :k].float(), -1) * torch.arange(5).float()).sum(-1).numpy()
+        sh = torch.softmax(out_.shanten[:, :k].float(), -1).cpu().numpy()
+        tp = torch.sigmoid(out_.tenpai[:, :k].float()).cpu().numpy()
+        wt = torch.sigmoid(out_.waits[:, :k].float()).cpu().numpy()
+        he = out_.hand_exp[:, :k].float().cpu().numpy()
         vis = np.round(b["policy"][:, POLICY_TILES_VISIBLE : POLICY_TILES_VISIBLE + 34] * 4.0)
         for i in range(nrow):
             js = np.nonzero(rows == i)[0]
@@ -347,7 +361,8 @@ def audit_play(run: Path, ckpt: Path, games: int, seed: int, threads: int, mode:
                         brier[key][1] += (c["deal_in"] - c["label"]) ** 2
                     stats["pairs"] += 1
             stats["games"] += 1
-    return {"run": str(run), "model": f"{cfg.name}@u{upd}", "games": games, "mode": mode, "seconds": round(time.time() - t0, 1),
+    model.train(was_training)
+    return {"games": games, "mode": mode, "seconds": round(time.time() - t0, 1),
             "stats": dict(stats), "strict": tally.table(1e-4, 1.0), "loose": tally.table(0.01, 100.0),
             "card": {k: {"pairs": v[0], "mean_pred": round(v[1] / max(v[0], 1), 4), "mean_label": round(v[2] / max(v[0], 1), 4),
                          "brier": round(brier[k][1] / max(brier[k][0], 1), 5)} for k, v in card.items()},

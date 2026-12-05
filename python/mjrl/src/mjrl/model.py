@@ -59,6 +59,8 @@ class Output:
     waits: torch.Tensor  # (B, 3, 34)
     # D-100：予測の頭の出力（model.predict のとき。段 A、段 B の (行, 行動) の組、組ごとの予測）
     pred: dict | None = None
+    # 相手の所持牌の期待値 (B, 3, 34)（predict_v2 は段 A の配り方、それ以外は hand の 5 クラスの期待値）
+    hand_exp: torch.Tensor | None = None
 
 
 def mlp(i: int, h: int, o: int) -> nn.Sequential:
@@ -139,6 +141,24 @@ class MjModel(nn.Module):
             self.register_buffer("wait_slot", torch.from_numpy(wait_slot_table()), persistent=False)
             # 枝分かれの候補ごとの結果の損失の重み（cfg.predict_loss.branch を学習の始めに入れる）
             self.predict_branch_coef = 0.1
+        self.predict2 = None
+        self.predict_branch_coef = 0.1
+        if getattr(cfg, "predict_v2", False):
+            from .predict import cand_feature_index, discard_kind
+            from .predict_v2 import PredictV2
+
+            if self.predict is None:
+                raise ValueError("predict_v2 needs predict")
+            n = int(cfg.predict_players)
+            # D-151：段 A・段 B を置き換える（今までの頭は持たない）
+            self.predict = None
+            del self.pred_policy
+            self.predict2 = PredictV2(d, n, hidden=cfg.predict_hidden)
+            self.pred_policy2 = mlp(1 + (n + 1) + n + 2, 32, 1)
+            nn.init.zeros_(self.pred_policy2[-1].weight)
+            nn.init.zeros_(self.pred_policy2[-1].bias)
+            self.register_buffer("discard_kind_t", torch.from_numpy(discard_kind()), persistent=False)
+            self.register_buffer("cf_index_t", torch.from_numpy(cand_feature_index()), persistent=False)
         self.cand_kan = bool(getattr(cfg, "cand_kan", False))
         if self.cand_kan:
             if not self.cand_v2 or dims.cand_x < CAND_X_KAN:
@@ -203,6 +223,16 @@ class MjModel(nn.Module):
 
     def trunk(self, policy: torch.Tensor, events: torch.Tensor, events_len: torch.Tensor) -> torch.Tensor:
         """先頭トークンの出力 h（B, d）。events は (B, L, 6) の整数（-1 はパディング）"""
+        y, _ = self._encode(policy, events, events_len)
+        return self.norm(y[:, 0])
+
+    def trunk_tokens(self, policy: torch.Tensor, events: torch.Tensor, events_len: torch.Tensor):
+        """幹の出力：先頭トークン h（B, d。trunk と同じ計算）、全部のトークン（最後の LayerNorm の後、B, L+1, d）、パディングの印（B, L+1）。
+        D-151 の相手ごとの注意が使う"""
+        y, pad = self._encode(policy, events, events_len)
+        return self.norm(y[:, 0]), self.norm(y), pad
+
+    def _encode(self, policy: torch.Tensor, events: torch.Tensor, events_len: torch.Tensor):
         b, length, _ = events.shape
         ev = events.long() + 1
         x = self.pos_emb(ev[..., 5].clamp(0, self.dims.max_events))
@@ -212,8 +242,7 @@ class MjModel(nn.Module):
         x = torch.cat([s, x], dim=1)
         ar = torch.arange(length + 1, device=events.device)
         pad = ar.unsqueeze(0) > events_len.unsqueeze(1)  # 先頭（状態トークン）は常に有効
-        y = self.encoder(x, src_key_padding_mask=pad)
-        return self.norm(y[:, 0])
+        return self.encoder(x, src_key_padding_mask=pad), pad
 
     def forward(
         self,
@@ -224,11 +253,17 @@ class MjModel(nn.Module):
         critic: torch.Tensor | None,
         cand_x: torch.Tensor | None = None,
         cand_waits: torch.Tensor | None = None,
+        opp_facts: torch.Tensor | None = None,
+        table_facts: torch.Tensor | None = None,
     ) -> Output:
         if self.policy_keep is not None:
             # 項目を足す前に学習したモデル：足した項目の次元を外す（adapt_policy）
             policy = policy[:, self.policy_keep]
-        h = self.trunk(policy, events, events_len).float()
+        if self.predict2 is not None:
+            h, y, pad = self.trunk_tokens(policy, events, events_len)
+        else:
+            h, y, pad = self.trunk(policy, events, events_len), None, None
+        h = h.float()
         logits = self.policy_head(h).float()
         if self.cand_head is not None:
             logits = logits + self.cand_logits(policy, cand_x)
@@ -236,21 +271,55 @@ class MjModel(nn.Module):
         if self.predict is not None:
             pred = self.predict_terms(h, policy, mask, cand_x, cand_waits)
             logits = logits.index_put((pred["rows"], pred["acts"]), pred["term"], accumulate=True)
+        elif self.predict2 is not None:
+            pred = self.predict_terms_v2(h, y, pad, policy, mask, cand_x, cand_waits, opp_facts, table_facts)
+            logits = logits.index_put((pred["rows"], pred["acts"]), pred["term"], accumulate=True)
         logits = logits.masked_fill(~mask, -1e9)
         b = h.shape[0]
         if critic is None:
             value = torch.zeros(b, device=h.device)
         else:
             value = self.value_head(torch.cat([h, self.critic_in(critic)], dim=-1)).squeeze(-1).float()
+        hand = self.hand_head(h).view(b, 3, NUM_KINDS, 5)
+        if self.predict2 is not None:
+            # D-151：読みは段 A の相手ごとの理解から（今までの補助タスクの頭は使わない）。同じ読み方で読めるよう、ロジットの形でも出す
+            a = pred["a"]
+            return Output(logits=logits, value=value, hand=hand, shanten=torch.log(a["shanten"].clamp(min=1e-12)), tenpai=_logit(a["tenpai"]),
+                          waits=_logit(a["waits"]), pred=pred, hand_exp=a["hand_exp"])
         return Output(
             logits=logits,
             value=value,
-            hand=self.hand_head(h).view(b, 3, NUM_KINDS, 5),
+            hand=hand,
             shanten=self.shanten_head(h).view(b, 3, SHANTEN_CLASSES),
             tenpai=self.tenpai_head(h),
             waits=self.waits_head(h).view(b, 3, NUM_KINDS),
             pred=pred,
+            hand_exp=(torch.softmax(hand.float(), -1) * torch.arange(5, device=h.device).float()).sum(-1),
         )
+
+    def predict_terms_v2(self, h, y, pad, policy, mask, cand_x, cand_waits, opp_facts, table_facts) -> dict:
+        """D-151：案 1 の段 A・段 B と方策の項（予測は止めた値で方策の項の入力にする。入り口は 0 で始める）"""
+        from .predict import POLICY_TILES_VISIBLE
+
+        if opp_facts is None or table_facts is None:
+            raise ValueError("predict_v2 needs opp_facts and table_facts (mj-py D-151)")
+        rows, acts = mask.nonzero(as_tuple=True)
+        vis = policy[:, POLICY_TILES_VISIBLE : POLICY_TILES_VISIBLE + NUM_KINDS].float()
+        unseen = (4.0 - torch.round(vis * 4.0)).clamp(min=0)
+        a = self.predict2.stage_a(h, y, pad, opp_facts, unseen)
+        bb = self.predict2.stage_b(h, a, cand_x, table_facts, rows, acts, self.discard_kind_t, self.cf_index_t)
+        slot = self.wait_slot[acts]
+        if cand_waits is not None:
+            w = cand_waits[rows, slot.clamp(min=0)]
+            bits = ((w.unsqueeze(-1) >> torch.arange(NUM_KINDS, device=w.device)) & 1).float() * (slot >= 0).float().unsqueeze(-1)
+        else:
+            bits = torch.zeros(len(rows), NUM_KINDS, device=h.device)
+        w_wall = (bits * a["wall"][rows]).sum(-1) / 12.0
+        w_vis = (bits * unseen[rows]).sum(-1) / 12.0
+        x = torch.cat([bb["deal_in_prob"].unsqueeze(-1), bb["winner_prob"], bb["delta_log"], w_wall.unsqueeze(-1), w_vis.unsqueeze(-1)], -1).detach()
+        term = self.pred_policy2(x).squeeze(-1).float()
+        return {"rows": rows, "acts": acts, "a": a, "b": bb, "term": term, "wait_wall": w_wall, "wait_visible": w_vis, "h": h, "v2": True,
+                "unseen": unseen}
 
     def predict_terms(self, h, policy, mask, cand_x, cand_waits) -> dict:
         """D-100・D-105：合法な候補ごとに段 B の予測を出し、方策の項を作る（予測は止めた勾配で方策の項の入力にする）"""
@@ -276,6 +345,11 @@ class MjModel(nn.Module):
                        w_wall.unsqueeze(-1), w_vis.unsqueeze(-1)], -1).detach()
         term = self.pred_policy(x).squeeze(-1).float()
         return {"rows": rows, "acts": acts, "a": a, "b": bb, "term": term, "wait_wall": w_wall, "wait_visible": w_vis, "h": h}
+
+
+def _logit(p: torch.Tensor) -> torch.Tensor:
+    p = p.clamp(1e-7, 1 - 1e-7)
+    return torch.log(p) - torch.log1p(-p)
 
 
 CAND_FEATURES = 6

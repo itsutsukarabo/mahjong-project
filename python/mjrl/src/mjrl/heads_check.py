@@ -50,15 +50,29 @@ def head_report(out, t: dict, ret: torch.Tensor | None, n: int) -> dict[str, dic
     sh = (aux[:, AUX_SHANTEN].long() + 1).clamp(0, SHANTEN_CLASSES - 1)[:, :k]
     tp = aux[:, AUX_TENPAI][:, :k]
     wt = aux[:, AUX_WAITS].view(b, 3, NUM_KINDS)[:, :k]
-    # 手牌の枚数は牌の種類ごとの割合（席・牌の種類ごとに枚数 0〜4 の分布）
-    hb = torch.stack([_ce_base(hand[:, :, j], 5) for j in range(NUM_KINDS)]).mean()
-    r["opp_hand"] = {"loss": float(F.cross_entropy(out.hand[:, :k].reshape(-1, 5).float(), hand.reshape(-1))), "base": float(hb)}
+    v2 = out.pred is not None and out.pred.get("v2")
+    if v2:
+        # D-151・D-152：所持牌は期待値（配り方）の二乗誤差、聴牌・シャンテン数の答えはルールの聴牌
+        from .predict_v2 import shanten_target
+
+        tp = t["label_tenpai_rule"][:, :k].float()
+        sh = shanten_target(aux[:, AUX_SHANTEN][:, :k], tp)
+        hf = hand.float()
+        r["opp_hand"] = {"loss": float(F.mse_loss(out.hand_exp[:, :k].float(), hf)), "base": float(((hf - hf.mean(0, keepdim=True)) ** 2).mean())}
+    else:
+        # 手牌の枚数は牌の種類ごとの割合（席・牌の種類ごとに枚数 0〜4 の分布）
+        hb = torch.stack([_ce_base(hand[:, :, j], 5) for j in range(NUM_KINDS)]).mean()
+        r["opp_hand"] = {"loss": float(F.cross_entropy(out.hand[:, :k].reshape(-1, 5).float(), hand.reshape(-1))), "base": float(hb)}
     r["opp_shanten"] = {"loss": float(F.cross_entropy(out.shanten[:, :k].reshape(-1, SHANTEN_CLASSES).float(), sh.reshape(-1))),
                         "base": float(_ce_base(sh, SHANTEN_CLASSES))}
-    pt = torch.sigmoid(out.tenpai[:, :k].float())
+    pt = torch.sigmoid(out.tenpai[:, :k].float()).clamp(1e-6, 1 - 1e-6)
     r["opp_tenpai"] = {"loss": float(F.binary_cross_entropy(pt, tp)), "base": float(_bce_base(tp)),
                        "ece": _ece(pt.reshape(-1).cpu().numpy(), tp.reshape(-1).cpu().numpy())}
     r["opp_waits"] = {"loss": float(F.binary_cross_entropy_with_logits(out.waits[:, :k].float(), wt)), "base": float(_bce_base(wt))}
+    if v2 and "label_ron_by" in t:
+        y = t["label_ron_by"][:, :k].float()
+        r["ron_by"] = {"loss": float(F.binary_cross_entropy(out.pred["a"]["p_ron"][:, :k].float().clamp(1e-6, 1 - 1e-6), y)),
+                       "base": float(_bce_base(y))}
     pd = out.pred
     if pd is None:
         return r

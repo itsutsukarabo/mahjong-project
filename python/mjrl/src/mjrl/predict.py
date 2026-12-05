@@ -386,6 +386,9 @@ def annotation(out, li: int, chosen: int, n: int, names: list[str], full: bool =
             c = {"action": names[act]}
             if di is not None:
                 c["deal_in"] = di
+                # D-151：相手ごとの「今この牌でロンされる確率」（相対の席 1〜、放銃はこれを 1 − Π(1 − p) で合わせたもの）
+                if "deal_in_by" in b:
+                    c["deal_in_by"] = [round(float(x), 4) for x in b["deal_in_by"][j].float()]
             c["winner"] = w
             c["delta"] = [int(round(float(x) * 10000)) for x in b["delta"][j].float()]
             c["delta_given_winner"] = [[int(round(float(x) * 10000)) for x in row] for row in b["delta_given_winner"][j].float()]
@@ -396,7 +399,7 @@ def annotation(out, li: int, chosen: int, n: int, names: list[str], full: bool =
         sh = torch.softmax(out.shanten[li, :k].float(), -1)
         tp = torch.sigmoid(out.tenpai[li, :k].float())
         wt = torch.sigmoid(out.waits[li, :k].float())
-        hexp = (torch.softmax(out.hand[li, :k].float(), -1) * torch.arange(5, device=out.hand.device)).sum(-1)
+        hexp = out.hand_exp[li, :k].float()
         yk = pd["a"]["yaku"][li, :k].float()
         reads = []
         for o in range(k):
