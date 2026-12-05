@@ -17,8 +17,8 @@
       select, button { background: #1d2938; border: 1px solid #3a4a5e; border-radius: 6px; }
       #topbar { grid-area: top; display: flex; gap: 8px; align-items: center; padding: 4px 8px; height: 36px; box-sizing: border-box; background: #121b26; border-bottom: 1px solid #243244; }
       #topbar select { height: 28px; padding: 0 4px; max-width: 46vw; }
-      /* 狭い画面でも「予測の確認」が押せるように、局・視点の選択を縮める */
-      #topbar #kyoku, #topbar #viewSeat { flex: 0 1 auto; min-width: 0; }
+      /* 狭い画面でも「予測の確認」が押せるように、ボタンがあるときだけ局・視点の選択を縮める（ないときの見た目は変えない） */
+      #topbar:has(#predictBtn:not([hidden])) #kyoku, #topbar:has(#predictBtn:not([hidden])) #viewSeat { flex: 0 1 auto; min-width: 0; }
       #predictBtn { flex: none; white-space: nowrap; }
       #status { font-variant-numeric: tabular-nums; color: #8d9bad; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
       #menu { position: relative; }
