@@ -764,14 +764,16 @@ def test_reshuffle_keeps_everything_seen_and_the_remaining_tiles():
         assert e2.wall_progress(int(b2["decision_id"][j])) == prog
 
 
-@pytest.mark.parametrize("stage,rank_hi,deal_in_a,r1b_lo,reached", [
-    ("1b", 0.05, 0.30, -0.01, True),   # D-132：①-b → ② は伸びが止まった＋①-b の報酬で RuleBot に負けていない（着順・放銃率は見ない）
-    ("1b", -0.05, 0.10, -0.03, False),  # ①-b の報酬が許容幅（0.017）を超えて RuleBot より悪い
-    ("2", -0.01, 0.30, 0.0, False),     # ② → ③ は放銃率が RuleBot ＋3 ポイント以下も要る
-    ("2", 0.01, 0.12, 0.0, False),      # 着順で RuleBot に勝つ（必要条件）
-    ("2", -0.01, 0.12, 0.0, True),
+@pytest.mark.parametrize("stage,rank_hi,deal_in_a,r1b_lo,ref_lo,reached", [
+    ("1b", 0.05, 0.30, -0.01, None, True),   # D-132：①-b → ② は伸びが止まった＋①-b の報酬で RuleBot に負けていない（着順・放銃率は見ない）
+    ("1b", -0.05, 0.10, -0.03, None, False),  # ①-b の報酬が許容幅（0.017）を超えて RuleBot より悪い
+    ("2", -0.01, 0.30, 0.0, None, True),      # D-139：② → ③ は放銃率を見ない（記録だけ）
+    ("2", 0.01, 0.12, 0.0, None, False),      # 着順で RuleBot に勝つ（必要条件）
+    ("2", -0.01, 0.12, 0.0, None, True),
+    ("2", -0.01, 0.12, 0.0, -0.01, True),     # D-141：基準のモデルに着順で負けていない（差の区間の上端 +0.01 が許容幅 0.017 より下）
+    ("2", -0.01, 0.12, 0.0, 0.02, False),     # 基準のモデルに許容幅を超えて負けている（着順は大きいほど悪い）
 ])
-def test_curriculum_gate_d132(tmp_path, stage, rank_hi, deal_in_a, r1b_lo, reached):
+def test_curriculum_gate_d132(tmp_path, stage, rank_hi, deal_in_a, r1b_lo, ref_lo, reached):
     from types import SimpleNamespace
 
     from mjrl.evaluate import EXTREME, Evaluator
@@ -787,12 +789,19 @@ def test_curriculum_gate_d132(tmp_path, stage, rank_hi, deal_in_a, r1b_lo, reach
     m["reward_1b"] = {"a": 0.0, "b": 0.0, "diff": 0.0, "ci95": [r1b_lo, r1b_lo + 0.02]}
     m["reward_2"] = {"a": 0.0, "b": 0.0, "diff": 0.0, "ci95": [-0.01, 0.01]}
     m["score_delta"] = {"a": 0.0, "b": 0.0, "diff": 0.0, "ci95": [-1.0, 1.0]}
+    ref = "s2b-B/u0000300" if ref_lo is not None else ""
     fake = SimpleNamespace(cfg=SimpleNamespace(reward=SimpleNamespace(stage=stage),
-                                               eval=SimpleNamespace(stop_training_on_gate=False, noninferior_margin=0.017)),
+                                               eval=SimpleNamespace(stop_training_on_gate=False, noninferior_margin=0.017,
+                                                                    reference="ref.pt" if ref else "", reference_name=ref)),
                            run=tmp_path, cur_log=JsonlLog(tmp_path / "curriculum.jsonl"))
-    Evaluator.curriculum(fake, {"update": 10, "candidate": "u10", "results": {"rulebot": {"metrics": m}}})
+    res = {"rulebot": {"metrics": m}}
+    if ref:
+        res[ref] = {"metrics": {"avg_rank": {"a": 2.0, "b": 2.0, "diff": ref_lo + 0.01, "ci95": [ref_lo, ref_lo + 0.02]}}}
+    Evaluator.curriculum(fake, {"update": 10, "candidate": "u10", "results": res})
     row = read_jsonl(tmp_path / "curriculum.jsonl")[-1]
     assert row["reached"] is reached, row
+    if stage == "2":
+        assert row["conditions"]["deal_in_within_rulebot_plus_3pt"] is (deal_in_a <= 0.11 + 0.03)
 
 
 def test_final_check_walls_are_disjoint_from_selection_walls():
