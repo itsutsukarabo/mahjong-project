@@ -62,7 +62,10 @@ test("sequences for the report", async ({ page }, info) => {
   await sequence(page, "1-kita-drawn", "ツモった北を抜く（RuleBot 東1局 event 6）", "log=fixtures/rulebot.mjlog.jsonl&seat=1", 0, 6, selfRow, flash);
   await sequence(page, "2-kita-hand", "手牌の北を抜く（RuleBot 東1局 event 4）", "log=fixtures/rulebot.mjlog.jsonl&seat=1", 0, 4, selfRow, flash);
   await sequence(page, "3-kita-unknown", "ツモも手牌も北で、分からない（mj-py の自己対戦 局 8 event 58）", "log=fixtures/mjpy-selfplay.mjlog.jsonl&seat=1", 7, 58, selfRow, flash);
-  await sequence(page, "4-ankan-drawn-red", "ツモった赤 5 で暗槓（学習の自己対戦 event 32）", "log=fixtures/rl-ankan-red.mjlog.jsonl&seat=1", 0, 32, selfRow, flash);
+  // 暗槓（D-145 の判断 1：表の左の 1 枚をツモった牌にして、その牌だけ色を変える）
+  await sequence(page, "4-ankan-drawn", "ツモった普通の牌で暗槓（v0.6 の自己対戦 局 2 event 89）", "log=fixtures/v06-selfplay.mjlog.jsonl&seat=0", 1, 89, selfRow, flash);
+  await sequence(page, "4b-ankan-drawn-red", "ツモった赤 5 で暗槓（学習の自己対戦 event 32）", "log=fixtures/rl-ankan-red.mjlog.jsonl&seat=1", 0, 32, selfRow, flash);
+  await sequence(page, "4c-ankan-drawn-normal5-red-in-hand", "ツモった普通の 5 で暗槓・手に赤 5（学習の自己対戦 event 42）", "log=fixtures/rl-ankan-normal5.mjlog.jsonl&seat=1", 0, 42, selfRow, flash);
   await sequence(page, "5-ankan-hand", "手の 4 枚で暗槓（赤 5 を含む。学習の自己対戦 event 54）", "log=fixtures/rl-ankan-hand.mjlog.jsonl&seat=2", 0, 54, selfRow, flash);
   await sequence(page, "6-ankan-riichi", "立直中にツモった牌で暗槓（学習の自己対戦 event 54）", "log=fixtures/rl-ankan-riichi.mjlog.jsonl&seat=1", 0, 54, selfRow, flash);
   await sequence(page, "7-kakan-drawn", "ツモった牌で加槓（mj-py の自己対戦 局 4 event 90）", "log=fixtures/mjpy-selfplay.mjlog.jsonl&seat=1", 3, 90, selfRow, flash);

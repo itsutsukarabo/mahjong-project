@@ -44,6 +44,11 @@ export const TILE_STYLE = {
   back: "#2f7480",
   backDark: "#1d4a52",
   backLine: "#9fd0d6",
+  /**
+   * ツモ切りの牌の暗さ（CSS の brightness）。河のツモ切りと、北抜き・暗槓・加槓でツモった牌を使ったときの一時的な色の両方
+   * （style.ts の .river-tsumogiri・anim.ts の FLASH_DIM）。牌の絵は変わらないので、変えても作り直しは要らない
+   */
+  tsumogiriDim: 0.86,
 };
 
 export type TileStyle = typeof TILE_STYLE;

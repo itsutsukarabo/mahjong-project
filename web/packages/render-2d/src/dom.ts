@@ -15,15 +15,17 @@ export function el(tag: string, cls: string, text?: string): HTMLElement {
  * 横の牌・伏せた牌も赤5は赤で描く（伏せた牌は裏）。どの席でも同じ決まりで描き、席の向きは外側の回転で合わせる。
  * addedKey は加槓で加えた牌のキー（アニメーション・色の変化の行き先）
  */
-export function meldEl(m: Meld, seat: number, n: number, tiles: TileRenderer, key?: string, addedKey?: string): HTMLElement {
+/** drawn：ツモった牌でした暗槓のツモった牌（meldLayout。表の 1 枚に data-drawn-tile を付ける） */
+export function meldEl(m: Meld, seat: number, n: number, tiles: TileRenderer, key?: string, addedKey?: string, drawn?: string): HTMLElement {
   const box = el("span", `meld meld-${m.type}`);
   box.dataset.meld = m.type;
   if (key) box.dataset.key = key;
-  for (const slot of meldLayout(m, seat, n)) {
+  for (const slot of meldLayout(m, seat, n, drawn)) {
     const one = (t: MeldTile) => {
       const e = tiles.render(t.faceDown ? "?" : t.tile, { sideways: t.sideways, classes: t.sideways ? ["tile-called"] : [] });
       e.dataset.meldTile = t.faceDown ? "down" : t.sideways ? "side" : "up";
       if (t.faceDown) e.dataset.hidden = t.tile;
+      if (t.drawn) e.dataset.drawnTile = "1";
       return e;
     };
     if (slot.length > 1) {

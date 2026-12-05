@@ -3,6 +3,7 @@
 // （前後の卓の状態の差）が決める。ルールの判断はしない。Web Animations API だけを使い、毎フレームの JS を書かない。
 import { type Cues, placeKey } from "@mj/table-model";
 import { SHOUT_JA } from "./labels";
+import { TILE_STYLE } from "./tile-art";
 
 export type Rects = Map<string, DOMRect>;
 
@@ -89,7 +90,7 @@ export function playCues(root: HTMLElement, before: Rects, cues: Cues, opts: Pla
 }
 
 /** ツモった牌を使った北抜き・暗槓・加槓の色（ツモ切りの牌と同じ明るさ。style.ts の .river-tsumogiri）と時間（REPLAY_UI §5.4） */
-export const FLASH_DIM = 0.86;
+export const FLASH_DIM = TILE_STYLE.tsumogiriDim;
 export const FLASH_HOLD_MS = 2000;
 export const FLASH_FADE_MS = 200;
 
@@ -105,8 +106,8 @@ export interface FlashUse {
 }
 
 /**
- * 色を変える牌の要素：北抜きは抜いた北、加槓は加えた牌、暗槓は槓の牌の中でツモった牌と同じ牌（赤 5 も区別する）。
- * 暗槓は表の牌を選ぶ（伏せた牌の裏の色は変えない）。表に同じ牌がないとき（赤 5 が表の 2 枚を占めるなど）だけ伏せた牌
+ * 色を変える牌の要素：北抜きは抜いた北、加槓は加えた牌、暗槓はツモった牌として見せる表の 1 枚（meldLayout の drawn。
+ * D-145 の判断 1：伏せた牌の色はどの場合も変えない）
  */
 export function flashElement(root: HTMLElement, u: FlashUse): HTMLElement | null {
   const q = (k: string) => root.querySelector<HTMLElement>(`[data-key="${k}"]`);
@@ -115,9 +116,7 @@ export function flashElement(root: HTMLElement, u: FlashUse): HTMLElement | null
   if (u.kind === "kakan") return q(placeKey({ kind: "kakan", seat: u.actor, index: u.meld_index }));
   const meld = q(placeKey({ kind: "meld", seat: u.actor, index: u.meld_index }));
   if (!meld) return null;
-  const tiles = [...meld.querySelectorAll<HTMLElement>(".tile")];
-  const up = tiles.filter((t) => t.dataset.meldTile === "up" && t.dataset.tile === u.tile);
-  return up[up.length - 1] ?? tiles.find((t) => t.dataset.meldTile === "down" && t.dataset.hidden === u.tile) ?? null;
+  return meld.querySelector<HTMLElement>("[data-drawn-tile]");
 }
 
 /**

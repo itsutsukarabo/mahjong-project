@@ -38,6 +38,8 @@ export interface RenderOptions {
   onSwitchSeat?: (seat: number) => void;
   /** 名札に「段位 —」を出さない席（段位のない打ち手：AI・ボット。配信画面） */
   rankless?: number[];
+  /** ツモった牌でした暗槓：`席:副露の番号` → ツモった牌（表の 1 枚をツモった牌として見せる。ReplayModel.ankanDrawn） */
+  ankanDrawn?: Record<string, string>;
 }
 
 /** 要素の大きさと位置を、盤の座標の中心 (x, y) と回転で決める（回転は要素の中心のまわり） */
@@ -55,6 +57,9 @@ function place(e: HTMLElement, x: number, y: number, w: number, h: number, rot =
 
 /** 今描いている卓の牌の描き方（render の頭で決める。sized が一枚絵の大きさの段を選ぶのに使う） */
 let activeTiles: TileRenderer | null = null;
+/** 今描いている卓の、ツモった牌でした暗槓（RenderOptions.ankanDrawn） */
+let activeAnkanDrawn: Record<string, string> = {};
+const drawnOf = (seat: number, i: number): string | undefined => activeAnkanDrawn[`${seat}:${i}`];
 
 /** 牌の大きさを CSS の変数にする（その中の .tile がこの大きさになる）。一枚絵で描くなら、その大きさに合う段も */
 function sized(e: HTMLElement, w: number): HTMLElement {
@@ -114,7 +119,7 @@ function handGroup(s: SeatView, n: number, show: boolean, tiles: TileRenderer): 
   row.append(hand);
   const melds = el("span", "melds");
   melds.dataset.part = "melds";
-  s.melds.forEach((m, i) => melds.append(meldEl(m, s.seat, n, tiles, placeKey({ kind: "meld", seat: s.seat, index: i }), placeKey({ kind: "kakan", seat: s.seat, index: i }))));
+  s.melds.forEach((m, i) => melds.append(meldEl(m, s.seat, n, tiles, placeKey({ kind: "meld", seat: s.seat, index: i }), placeKey({ kind: "kakan", seat: s.seat, index: i }), drawnOf(s.seat, i))));
   row.append(melds);
   const k = kitaEl(s, tiles);
   if (k) row.append(k);
@@ -387,7 +392,7 @@ function selfEl(view: TableView, opts: RenderOptions, tiles: TileRenderer, turn:
   meldBox.dataset.part = "melds";
   // 副露は右から左へ（最初の副露が一番右）。北抜きは副露とは別に、その右
   const inner = el("span", "melds");
-  s.melds.forEach((x, i) => inner.append(meldEl(x, s.seat, n, tiles, placeKey({ kind: "meld", seat: s.seat, index: i }), placeKey({ kind: "kakan", seat: s.seat, index: i }))));
+  s.melds.forEach((x, i) => inner.append(meldEl(x, s.seat, n, tiles, placeKey({ kind: "meld", seat: s.seat, index: i }), placeKey({ kind: "kakan", seat: s.seat, index: i }), drawnOf(s.seat, i))));
   meldBox.append(inner);
   const k = kitaEl(s, tiles);
   if (k) meldBox.append(k);
@@ -427,6 +432,7 @@ function selfEl(view: TableView, opts: RenderOptions, tiles: TileRenderer, turn:
 export function render(container: HTMLElement, view: TableView, opts: RenderOptions): void {
   const tiles = opts.tiles ?? tilesNow();
   activeTiles = tiles;
+  activeAnkanDrawn = opts.ankanDrawn ?? {};
   const m = opts.metrics;
   const turn = turnSeat(view);
   const stage = el("div", `stage stage-${m.layout}`);

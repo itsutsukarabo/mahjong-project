@@ -90,6 +90,19 @@ export class ReplayModel {
     return this.uses.get(this.eventIdx) ?? null;
   }
 
+  /**
+   * 今の時点までに、ツモった牌でした暗槓：`席:副露の番号` → ツモった牌（表の 1 枚をツモった牌として見せる。REPLAY_UI §5.4）。
+   * hidden の席はツモった牌を "?" にする（伏せた手牌の見せ方は公開版の牌譜と同じ情報だけを使う：REPLAY_UI §5.5）
+   */
+  ankanDrawn(hidden: (seat: number) => boolean = () => false): Record<string, string> {
+    const out: Record<string, string> = {};
+    for (const u of this.uses.values()) {
+      if (u.kind !== "ankan" || u.used !== "drawn" || u.event_idx > this.eventIdx || u.meld_index === null) continue;
+      out[`${u.actor}:${u.meld_index}`] = hidden(u.actor) ? "?" : u.tile;
+    }
+    return out;
+  }
+
   get length(): number {
     return this.states.length;
   }

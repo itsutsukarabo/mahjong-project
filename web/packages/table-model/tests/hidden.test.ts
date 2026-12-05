@@ -127,4 +127,23 @@ describe("drawn uses from the engine", () => {
     await m.next();
     expect(m.drawnUse?.kind).toBe("kita");
   });
+
+  it("gives the ankans made with the drawn tile up to now, with the tile hidden for hidden seats", async () => {
+    const st = [view(0, "kyoku_start", null, []), view(1, "tsumo", 1, []), view(2, "ankan", 1, []), view(3, "tsumo", 2, []), view(4, "ankan", 2, [])];
+    const meta: ReplayMeta = { game_id: "g", visibility: "full", num_players: 3, players: ["a", "b", "c"], game_end: null, kyokus: [{ kyoku_idx: 0, bakaze: "E", kyoku: 1, honba: 0, end: "hora", events: 5 }] };
+    const list = [
+      use({ event_idx: 2, kind: "ankan", tile: "5pr", meld_index: 0, kita_index: null }),
+      use({ event_idx: 4, actor: 2, kind: "ankan", used: "hand", tile: "E", meld_index: 0, kita_index: null }),
+    ];
+    const m = await ReplayModel.open(meta, async () => st, async () => list);
+    expect(m.ankanDrawn()).toEqual({});
+    await m.next();
+    await m.next();
+    expect(m.ankanDrawn()).toEqual({ "1:0": "5pr" });
+    expect(m.ankanDrawn((s) => s === 1)).toEqual({ "1:0": "?" });
+    await m.next();
+    await m.next();
+    // 手の 4 枚の暗槓は入らない
+    expect(m.ankanDrawn()).toEqual({ "1:0": "5pr" });
+  });
 });

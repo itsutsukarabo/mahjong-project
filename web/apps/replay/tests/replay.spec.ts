@@ -32,6 +32,10 @@ const LOGS: [string, string | null][] = [
   ["fixtures/rl-ankan-riichi.mjlog.jsonl", null],
   ["fixtures/rl-kakan-red.mjlog.jsonl", null],
   ["fixtures/rl-kita-riichi.mjlog.jsonl", null],
+  ["fixtures/rl-ankan-normal5.mjlog.jsonl", null],
+  ["fixtures/v06-selfplay.mjlog.jsonl", null],
+  ["fixtures/v06-selfplay.public.mjlog.jsonl", null],
+  ["fixtures/v05-selfplay.mjlog.jsonl", null],
 ];
 
 async function open(page: Page, query: string): Promise<string[]> {

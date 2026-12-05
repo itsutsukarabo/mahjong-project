@@ -122,6 +122,8 @@ function draw(animate = false): void {
     },
     showResult: resultVisible(),
     showGameEnd: gameEndVisible(),
+    // ツモった牌でした暗槓は表の 1 枚をツモった牌に（伏せている席は公開版と同じく、ツモった牌が赤かを使わない）
+    ankanDrawn: model.ankanDrawn((x) => hide && x !== seat),
     onCloseResult: () => {
       if (gameEndVisible()) closedGameEnd = true;
       else closedResult = resultKey(model!.view);

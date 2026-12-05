@@ -56,4 +56,29 @@ describe("meld layout (REPLAY_UI 2.4)", () => {
     expect(show({ type: "ankan", consumed: ["5s", "5s", "5sr", "5s"] }, 0, 3)).toBe("#5s 5sr 5s #5s");
     expect(show({ type: "ankan", consumed: ["5p", "5pr", "5p", "5p"] }, 1, 4)).toBe("#5p 5pr 5p #5p");
   });
+
+  // D-145 の判断 1：ツモった牌でした暗槓は、表の左の 1 枚をツモった牌に（*）。伏せた位置は変えない
+  const drawnShow = (consumed: string[], drawn: string) =>
+    meldLayout({ type: "ankan", consumed }, 0, 3, drawn)
+      .map(([x]) => `${x!.faceDown ? "#" : ""}${x!.tile}${x!.drawn ? "*" : ""}`)
+      .join(" ");
+  it("shows the drawn tile face up on the left for an ankan with the drawn tile", () => {
+    // 普通の牌
+    expect(drawnShow(["E", "E", "E", "E"], "E")).toBe("#E E* E #E");
+    // ツモった赤 5：表の左が赤 5（色を変える）、右は普通の 5
+    expect(drawnShow(["5p", "5p", "5p", "5pr"], "5pr")).toBe("#5p 5pr* 5p #5p");
+    // ツモった普通の 5 で手に赤 5：表の左がツモった普通の 5、右が赤 5（赤が見えるように）
+    expect(drawnShow(["5s", "5sr", "5s", "5s"], "5s")).toBe("#5s 5s* 5sr #5s");
+    // ツモった牌が見えない（公開版）：普通の 5 をツモった牌として見せ、赤 5 は表の右
+    expect(drawnShow(["5s", "5sr", "5s", "5s"], "?")).toBe("#5s 5s* 5sr #5s");
+    expect(drawnShow(["?", "?", "?", "?"], "?")).toBe("#? ?* ? #?");
+    // 手の 4 枚（drawn なし）は今までどおりで、色を変える牌の印はない
+    expect(meldLayout({ type: "ankan", consumed: ["5s", "5s", "5sr", "5s"] }, 0, 3).some(([x]) => x!.drawn)).toBe(false);
+    // どの場合も伏せた牌は両端の 2 枚で、印は付かない
+    for (const d of ["5s", "5sr", "?"]) {
+      const l = meldLayout({ type: "ankan", consumed: ["5s", "5sr", "5s", "5s"] }, 0, 3, d);
+      expect(l.map(([x]) => x!.faceDown)).toEqual([true, false, false, true]);
+      expect(l.filter(([x]) => x!.faceDown && x!.drawn)).toHaveLength(0);
+    }
+  });
 });

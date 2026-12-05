@@ -44,6 +44,8 @@ const SCENES: [string, number, number, number, string, string, { key: string; ti
   ["mjpy-selfplay", 3, 90, 1, "kakan", "drawn", { key: "ka:1:1", tile: "P", meldTile: "side" }],
   ["yonma", 0, 108, 3, "kakan", "hand", null],
   ["yonma", 5, 86, 1, "ankan", "drawn", { key: "m:1:1", tile: "5p", meldTile: "up" }],
+  ["rl-ankan-normal5", 0, 42, 1, "ankan", "drawn", { key: "m:1:1", tile: "5s", meldTile: "up" }],
+  ["v06-selfplay", 1, 89, 0, "ankan", "drawn", { key: "m:0:0", tile: "6s", meldTile: "up" }],
   ["rl-ankan-hand", 0, 54, 2, "ankan", "hand", null],
   ["rl-ankan-red", 0, 32, 1, "ankan", "drawn", { key: "m:1:0", tile: "5sr", meldTile: "up" }],
   ["rl-kakan-red", 0, 66, 1, "kakan", "hand", null],
@@ -108,6 +110,117 @@ test("the colour holds for 2 s, comes back in 0.2 s, and goes on across redraws"
   await page.evaluate(() => window.__replay.goto(0, 120));
   const river = await page.locator(".river-tsumogiri").first().evaluate((e) => getComputedStyle(e).filter);
   expect(river).toBe("brightness(0.86)");
+});
+
+// D-145 の判断 1：ツモった牌でした暗槓は表の左の 1 枚をツモった牌にして色を変える。ツモった普通の 5 で手に赤 5 があれば、表の右を赤 5。
+// 伏せた牌の色はどの場合も変えない。手の 4 枚の暗槓は今までどおりの並びで、色を変えない
+// [牌譜, 局, event_idx, 席, 副露の番号, 晒し方（# 伏せ、* ツモった牌として見せる牌）]
+const ANKANS: [string, string, number, number, number, number, string][] = [
+  ["ツモった普通の牌", "v06-selfplay", 1, 89, 0, 0, "#6s 6s* 6s #6s"],
+  ["ツモった赤 5", "rl-ankan-red", 0, 32, 1, 0, "#5s 5sr* 5s #5s"],
+  ["ツモった普通の 5・手に赤 5", "rl-ankan-normal5", 0, 42, 1, 1, "#5s 5s* 5sr #5s"],
+  ["ツモった普通の 5・手に赤 5（四麻）", "yonma", 5, 86, 1, 1, "#5p 5p* 5pr #5p"],
+  ["手の 4 枚（赤 5 を含む）", "rl-ankan-hand", 0, 54, 2, 0, "#5s 5sr 5s #5s"],
+  ["立直中にツモった牌", "rl-ankan-riichi", 0, 54, 1, 0, "#1p 1p* 1p #1p"],
+];
+
+/** 副露の晒し方を短い文字列に */
+const meldShape = (page: Page, key: string) =>
+  page.locator(`[data-key="${key}"]`).evaluate((m) =>
+    [...m.querySelectorAll<HTMLElement>(".tile")]
+      .map((t) => (t.dataset.meldTile === "down" ? `#${t.dataset.hidden}` : `${t.dataset.tile}${t.dataset.drawnTile ? "*" : ""}`))
+      .join(" "),
+  );
+
+for (const [title, log, kyoku, event, seat, meld, shape] of ANKANS) {
+  test(`ankan layout and colour: ${title} (${log} ${kyoku}:${event})`, async ({ page }) => {
+    await page.clock.install({ time: new Date("2026-12-06T00:00:00Z") });
+    const errors = await open(page, `log=fixtures/${log}.mjlog.jsonl&kyoku=${kyoku}&event=0`);
+    await page.clock.pauseAt(new Date("2026-12-06T00:01:00Z"));
+    await stepTo(page, kyoku, event);
+    const key = `m:${seat}:${meld}`;
+    expect(await meldShape(page, key)).toBe(shape);
+    const drawn = shape.includes("*");
+    // 色が変わるのは「*」の牌だけ（伏せた牌は変えない）
+    const marks = await page.locator(`[data-key="${key}"] .tile`).evaluateAll((ts) => ts.map((t) => `${(t as HTMLElement).dataset.meldTile}:${(t as HTMLElement).dataset.flash ?? ""}:${(t as HTMLElement).dataset.drawnTile ?? ""}`));
+    expect(marks.filter((m) => m.includes(":drawn:"))).toEqual(drawn ? ["up:drawn:1"] : []);
+    expect(marks.filter((m) => m.startsWith("down:") && m.includes("drawn"))).toEqual([]);
+    if (drawn) {
+      // 2 秒そのまま、0.2 秒で戻る（アニメーションの時間を進めて読む）
+      const at = (ms: number) =>
+        page.locator(`[data-key="${key}"] [data-flash]`).evaluate((e, t) => {
+          const a = e.getAnimations().find((x) => (x.effect as KeyframeEffect).getKeyframes().some((k) => "filter" in k))!;
+          a.pause();
+          a.currentTime = t;
+          return Number(/brightness\(([\d.]+)\)/.exec(getComputedStyle(e).filter)?.[1] ?? 1);
+        }, ms);
+      expect(await at(0)).toBeCloseTo(0.86, 3);
+      expect(await at(1999)).toBeCloseTo(0.86, 3);
+      expect(await at(2100)).toBeCloseTo(0.93, 2);
+      expect(await at(2199)).toBeGreaterThan(0.995);
+      // 伏せた牌には filter のアニメーションがない
+      const downAnims = await page.locator(`[data-key="${key}"] [data-meld-tile="down"]`).evaluateAll((ts) => ts.map((t) => t.getAnimations().length));
+      expect(downAnims).toEqual([0, 0]);
+      // 2.2 秒たって描き直すと色は戻り、並びは同じ（表の左はツモった牌のまま）
+      await page.clock.runFor(2300);
+      await page.evaluate(() => window.__replay.next());
+      await expect(page.locator("[data-flash]")).toHaveCount(0);
+      expect(await meldShape(page, key)).toBe(shape);
+    }
+    // 局の始めから飛んで来ても（アニメーションなし）並びは同じ
+    await page.evaluate(([k, e]) => window.__replay.goto(k!, e!), [kyoku, event]);
+    expect(await meldShape(page, key)).toBe(shape);
+    expect(errors).toEqual([]);
+  });
+}
+
+// 牌譜の欄（LOG_FORMAT v0.6）がある牌譜とない牌譜（同じ対局の v0.5 の形）：全部の北抜き・暗槓・加槓で、色の変わる牌が同じ。
+// 違うのは全情報からも決まらない北抜きだけ（v0.6 は欄のとおり、v0.5 は「分からない」で色を変えない）
+test("the same game with and without the tsumogiri field shows the same colours", async ({ page }) => {
+  test.setTimeout(120_000);
+  const scan = async (log: string) => {
+    await open(page, `log=fixtures/${log}.mjlog.jsonl&kyoku=0&event=0`);
+    const kyokus = await page.locator("#kyoku option").count();
+    const out: { at: string; kind: string; used: string; source: string; flash: string[] }[] = [];
+    for (let k = 0; k < kyokus; k++) {
+      const events = await page.evaluate(async (kk) => {
+        const list: number[] = [];
+        for (let e = 1; ; e++) {
+          await window.__replay.goto(kk, e);
+          const v = window.__replay.view()!;
+          if (v.event_idx !== e || v.kyoku_idx !== kk) break;
+          if (["kita", "ankan", "kakan"].includes(v.event_type)) list.push(e);
+        }
+        return list;
+      }, k);
+      for (const e of events) {
+        await stepTo(page, k, e);
+        const u = (await page.evaluate(() => window.__replay.drawnUse()))!;
+        out.push({ at: `${k}:${e}`, kind: u.kind, used: u.used, source: u.source, flash: (await flashed(page)).map((f) => `${f.key}/${f.tile}`) });
+      }
+    }
+    return out;
+  };
+  const v06 = await scan("v06-selfplay");
+  const v05 = await scan("v05-selfplay");
+  expect(v06.length).toBeGreaterThan(10);
+  expect(v06.map((x) => x.at)).toEqual(v05.map((x) => x.at));
+  let ambiguous = 0;
+  for (const [a, b] of v06.map((x, i) => [x, v05[i]!] as const)) {
+    expect(a.source).toBe("log");
+    expect(b.source).toBe("inferred");
+    if (b.used === "unknown") {
+      ambiguous++;
+      expect(a.kind).toBe("kita");
+      expect(b.flash).toEqual([]);
+      expect(a.flash.length).toBe(a.used === "drawn" ? 1 : 0);
+    } else {
+      expect(a).toEqual({ ...b, source: "log" });
+    }
+  }
+  expect(ambiguous).toBeGreaterThan(0);
+  expect(v06.some((x) => x.kind === "ankan" && x.used === "drawn")).toBe(true);
+  expect(v06.some((x) => x.kind === "kakan" && x.used === "hand")).toBe(true);
 });
 
 test("no colour change when the animation is off", async ({ page }) => {
@@ -190,20 +303,22 @@ test("hidden hands: kan and kakan from the drawn tile or a random position (four
   }
 });
 
-test("hidden hands: nothing of the other hands is in the DOM (same as the public log, apart from the own seat)", async ({ page, browser }, info) => {
+// rulebot：北抜きの多い対局。v06-selfplay：席 0 がツモった牌で暗槓する（伏せた席の暗槓は、ツモった牌が赤かを使わずに公開版と同じ並び）
+for (const [log, seat, min] of [["rulebot", 0, 500], ["v06-selfplay", 1, 600]] as const) {
+test(`hidden hands: nothing of the other hands is in the DOM (same as the public log, apart from the own seat) — ${log}`, async ({ page, browser }, info) => {
   test.skip(info.project.name !== "pc", "横画面の 1 つで確かめる（縦画面は描く関数が同じ）");
   test.setTimeout(300_000);
   const pub = await browser.newPage({ viewport: page.viewportSize() ?? undefined });
   // 注釈は読まない（下の席の判断は自分の手なので、ここでは比べない）。ほかの席の判断が出ないことは下で確かめる
-  await open(page, "log=fixtures/rulebot.mjlog.jsonl&anim=0&hide=1&seat=0");
-  await open(pub, "log=fixtures/rulebot.public.mjlog.jsonl&anim=0&hide=1&seat=0");
+  await open(page, `log=fixtures/${log}.mjlog.jsonl&anim=0&hide=1&seat=${seat}`);
+  await open(pub, `log=fixtures/${log}.public.mjlog.jsonl&anim=0&hide=1&seat=${seat}`);
   const snap = (p: Page) =>
-    p.evaluate(() => {
+    p.evaluate((own) => {
       const t = document.querySelector("#table")!.cloneNode(true) as HTMLElement;
-      t.querySelectorAll(".self, .ryu-row[data-seat='0']").forEach((e) => e.remove());
+      t.querySelectorAll(`.self, .ryu-row[data-seat='${own}']`).forEach((e) => e.remove());
       t.querySelectorAll("[data-flash]").forEach((e) => e.removeAttribute("data-flash"));
       return t.innerHTML.replace(/blob:[^)&"]+/g, "blob");
-    });
+    }, seat);
   const kyokus = await page.evaluate(() => document.querySelectorAll("#kyoku option").length);
   let compared = 0;
   for (let k = 0; k < kyokus; k++) {
@@ -219,9 +334,10 @@ test("hidden hands: nothing of the other hands is in the DOM (same as the public
       compared++;
     }
   }
-  expect(compared).toBeGreaterThan(500);
+  expect(compared).toBeGreaterThan(min);
   await pub.close();
 });
+}
 
 test("hidden hands: other seats' AI decisions are not shown, and the predict review is locked", async ({ page }, info) => {
   test.skip(info.project.name !== "pc", "判断の一覧（横の欄）は横画面だけ");

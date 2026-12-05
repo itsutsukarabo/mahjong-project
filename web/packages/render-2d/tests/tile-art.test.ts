@@ -1,3 +1,5 @@
+import { FLASH_DIM } from "../src/anim";
+import { css as rendererCss } from "../src/style";
 import { describe, expect, it } from "vitest";
 import { ALL_TILES, TILE_STYLE, tileArt } from "../src/tile-art";
 import { GLYPHS } from "../src/tile-glyphs";
@@ -30,5 +32,13 @@ describe("tile art (REPLAY_UI 7)", () => {
     // 表の地（赤5は赤5の地）
     for (const t of ALL_TILES.filter((x) => x !== "?")) expect(tileArt(t, st), t).toContain(t.endsWith("r") ? "#654321" : "#123456");
     expect(tileArt("7p", st)).toContain("#abcdef");
+  });
+});
+
+describe("tsumogiri dim (TILE_STYLE.tsumogiriDim)", () => {
+  it("is set in one place and used by the river and the flash", () => {
+    expect(TILE_STYLE.tsumogiriDim).toBe(0.86);
+    expect(FLASH_DIM).toBe(TILE_STYLE.tsumogiriDim);
+    expect(rendererCss).toContain(`brightness(${TILE_STYLE.tsumogiriDim})`);
   });
 });
