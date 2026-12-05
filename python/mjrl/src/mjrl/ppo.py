@@ -26,9 +26,16 @@ def call_ids() -> torch.Tensor:
     return _CALL_IDS
 
 
+def schedule_updates(cfg: Config) -> int:
+    n = cfg.ppo.total_updates or cfg.stop_at_update
+    if n <= 0:
+        raise ValueError("ppo.total_updates = 0 needs stop_at_update（D-136：学習率・エントロピー係数を実験の長さで下げる）")
+    return n
+
+
 def schedule(cfg: Config, update: int) -> tuple[float, float]:
-    """学習率とエントロピー係数（更新の回数で線形に下げる）"""
-    f = min(update / max(cfg.ppo.total_updates, 1), 1.0)
+    """学習率とエントロピー係数（更新の回数で線形に下げる）。D-136：下げきる回数は total_updates、0 なら実験の長さ（stop_at_update）"""
+    f = min(update / max(schedule_updates(cfg), 1), 1.0)
     p = cfg.ppo
     return p.lr + (p.lr_final - p.lr) * f, p.ent_coef + (p.ent_coef_final - p.ent_coef) * f
 

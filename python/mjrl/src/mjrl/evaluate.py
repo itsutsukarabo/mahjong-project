@@ -155,7 +155,7 @@ def summarize(fins: list[dict], opps: list[Player], walls: int, arr, nseat: int)
                     acc["score_delta"][side].append(st["score_delta"][s] / k)
                     acc["reward"][side].append(f["rewards_normalized"][s])
                     acc["reward_1b"][side].append(math.copysign(math.log1p(abs(st["score_delta"][s]) / 10000.0), st["score_delta"][s]))
-                    acc["reward_2"][side].append(acc["reward_1b"][side][-1] + f["rewards_normalized"][s])
+                    acc["reward_2"][side].append(f["rewards_normalized"][s])  # D-135：② の報酬（reward と同じ値。D-132 の鍵の名前として残す）
                     sd = "a" if pat[s] else "b"
                     for c in COUNTS:
                         counts[sd][c] += st[c][s]

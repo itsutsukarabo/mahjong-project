@@ -447,12 +447,9 @@ def terminal_reward(rc, fa: dict[str, np.ndarray]) -> np.ndarray:
         v = fa[rc.b_source].astype(np.float64)
         return np.sign(v) * np.log1p(np.abs(v) / rc.score_scale)
     if rc.stage == "2":
-        # D-128：② ＝ 局収支（①-b と同じ形）＋ 順位点（席ごとに抽選した段位のプリセットの順位点を正規化したもの、REWARD_CONFIG §4。
-        # 天鳳は持ち点の係数 0 なので順位だけ）
-        if rc.b_source not in ("hora_delta", "score_delta"):
-            raise ValueError(f"reward.b_source = {rc.b_source!r}")
-        v = fa[rc.b_source].astype(np.float64)
-        return np.sign(v) * np.log1p(np.abs(v) / rc.score_scale) + fa["rewards_normalized"]
+        # D-135：② ＝（順位点 ＋ 係数 ×（持ち点 − 基準））÷ scale。席ごとに抽選した段位のプリセット（REWARD_CONFIG §3〜§5）で、
+        # エンジンの `rewards_normalized` そのもの。天鳳は係数 0 なので順位点だけ、雀魂は持ち点の部分が入る（D-128 の ①-b の点数の部分は外した）
+        return fa["rewards_normalized"].astype(np.float64)
     raise NotImplementedError(f"reward stage {rc.stage}（③ は次の段で作る）")
 
 

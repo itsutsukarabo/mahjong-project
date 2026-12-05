@@ -1397,16 +1397,8 @@ def test_d130_pool_active_subset_keeps_the_opponent_distribution():
     assert (sub.active == x).all()
 
 
-def test_d128_stage2_reward_and_d132_gate(tmp_path):
-    """D-128：② の報酬 ＝ ①-b の報酬の形 ＋ 席の順位点（正規化）。D-132：② → ③ は伸びが止まった・着順で RuleBot に勝つ・放銃率 RuleBot ＋3 ポイント以下"""
-    from mjrl.config import RewardCfg
-    from mjrl.rollout import terminal_reward
-
-    fa = {"score_delta": np.array([[12000, -6000, -6000]]), "rewards_normalized": np.array([[1.0, 0.0, -1.0]]),
-          "hora_delta": np.array([[0, 0, 0]])}
-    r = terminal_reward(RewardCfg(stage="2"), fa)
-    want = np.sign(fa["score_delta"]) * np.log1p(np.abs(fa["score_delta"]) / 10000.0) + fa["rewards_normalized"]
-    assert np.allclose(r, want)
+def test_d132_stage2_gate(tmp_path):
+    """D-132：② → ③ は伸びが止まった・着順で RuleBot に勝つ・放銃率 RuleBot ＋3 ポイント以下（② の報酬の中身は D-135 のテスト）"""
     cfg = tiny(reward__stage="2", pool__self_only=False, eval__every=2, eval__light_every=1, eval__light_walls=2, eval__growth_evals=3,
                eval__adopt="noninferior", eval__noninferior_margin=0.027, samples__every=0)
     run_updates(tmp_path / "r", cfg, 4)
@@ -1472,3 +1464,77 @@ def test_replay_reads_calls_after_riichi_and_overridden_calls():
             except ValueError as e:
                 bad.append((seed, p.name, str(e)[:120]))
     assert not bad, bad
+
+
+# REWARD_CONFIG §3 のプリセット（順位点、持ち点の係数、基準点）
+_PRESETS = {
+    "tenhou-sanma-7dan-tonnan": ([135, 0, -135], 0.0, 0),
+    "tenhou-sanma-8dan-tonnan": ([135, 0, -150], 0.0, 0),
+    "tenhou-sanma-9dan-tonnan": ([135, 0, -165], 0.0, 0),
+    "tenhou-sanma-10dan-tonnan": ([135, 0, -180], 0.0, 0),
+    "mjsoul-sanma-jansei1-ouza-tonnan": ([255, 0, -255], 0.001, 35000),
+    "mjsoul-sanma-jansei2-ouza-tonnan": ([255, 0, -280], 0.001, 35000),
+    "mjsoul-sanma-jansei3-ouza-tonnan": ([255, 0, -305], 0.001, 35000),
+}
+
+
+def _random_finished(reward: str, games: int) -> list[dict]:
+    env = mj_py.VecEnv(num_tables=16, seed=11, reward=reward, overrides="[table]\nlength = 'single'")
+    rng = np.random.default_rng(1)
+    b = env.observe()
+    fin = []
+    while len(fin) < games:
+        a = (rng.random(b["mask"].shape) * b["mask"]).argmax(1).astype(np.int64)
+        b = env.step(b["decision_id"], a)
+        fin += b["finished"]
+    return fin
+
+
+def test_d135_stage2_reward_is_preset_reward():
+    """D-135：② の報酬 ＝（順位点 ＋ 係数 ×（持ち点 − 基準））÷（1 着と 3 着の差の半分）。天鳳のプリセットは順位点だけ（持ち点に依らない）、
+    雀魂のプリセットは持ち点の部分が入る。①-b の点数の部分は入らない"""
+    from mjrl.config import RewardCfg
+    from mjrl.rollout import terminal_reward
+    from mjrl.stats import finished_arrays
+
+    for dist, coef in (("tenhou-sanma-7dan+", 0.0), ("mjsoul-sanma-jansei+", 0.001)):
+        fin = _random_finished(dist, 40)
+        r = terminal_reward(RewardCfg(stage="2", score_scale=10000.0, b_source="score_delta"), finished_arrays(fin))
+        seen = set()
+        for g, f in enumerate(fin):
+            for s in range(3):
+                rp, c, base = _PRESETS[f["presets"][s]]
+                assert c == coef
+                seen.add(f["presets"][s])
+                want = (rp[f["ranks"][s] - 1] + c * (f["scores"][s] - base)) / ((rp[0] - rp[2]) / 2)
+                assert abs(r[g, s] - want) < 1e-5, (dist, f["presets"][s], f["ranks"][s], f["scores"][s], r[g, s], want)
+        assert len(seen) >= 2
+        if coef == 0.0:
+            # 天鳳：同じプリセット・同じ着順なら持ち点が違っても同じ報酬
+            assert set(np.round(r[:, 0][np.array([f["ranks"][0] == 1 and f["presets"][0] == "tenhou-sanma-7dan-tonnan" for f in fin])], 6)) <= {1.0}
+        else:
+            # 雀魂：1 着の報酬は持ち点で変わる
+            top = [r[g, s] for g, f in enumerate(fin) for s in range(3) if f["ranks"][s] == 1]
+            assert len(set(np.round(top, 6))) > 1
+
+
+def test_d136_schedule_follows_run_length():
+    """D-136：学習率とエントロピー係数は、total_updates = 0 なら実験の長さ（stop_at_update）で下げきる"""
+    from mjrl.ppo import schedule
+
+    cfg = tiny()
+    cfg.ppo.total_updates, cfg.stop_at_update = 0, 300
+    cfg.ppo.lr, cfg.ppo.lr_final, cfg.ppo.ent_coef, cfg.ppo.ent_coef_final = 1e-4, 0.0, 0.003, 0.0003
+    lr0, e0 = schedule(cfg, 0)
+    lr1, e1 = schedule(cfg, 150)
+    lr2, e2 = schedule(cfg, 300)
+    assert np.isclose(lr0, 1e-4) and np.isclose(e0, 0.003)
+    assert np.isclose(lr1, 5e-5) and np.isclose(e1, 0.00165)
+    assert lr2 == 0.0 and np.isclose(e2, 0.0003)
+    assert schedule(cfg, 400) == schedule(cfg, 300)
+    # 明示した total_updates はそのまま（以前の実験の再開）
+    cfg.ppo.total_updates = 20000
+    assert np.isclose(schedule(cfg, 300)[0], 1e-4 - 1e-4 * 300 / 20000)
+    cfg.ppo.total_updates, cfg.stop_at_update = 0, 0
+    with pytest.raises(ValueError):
+        schedule(cfg, 1)

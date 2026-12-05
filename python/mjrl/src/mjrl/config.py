@@ -67,8 +67,9 @@ class PpoCfg:
     value_clip: float = 0.2
     max_grad_norm: float = 0.5
     target_kl: float = 0.02
-    # 学習率・エントロピー係数を下げきる更新の回数
-    total_updates: int = 20000
+    # 学習率・エントロピー係数を下げきる更新の回数。D-136：0 なら実験の長さ（stop_at_update）に合わせる
+    # （以前の既定 20,000 では実際にはほぼ一定だった。以前の実験は config に 20000 と書いてあるのでそのまま再開できる）
+    total_updates: int = 0
     # BF16 の自動混合精度（Transformer の部分）
     bf16: bool = True
     # D-063 案1：イベント列の長さの近い行でミニバッチを作る（ミニバッチの順番は乱数で混ぜる）
