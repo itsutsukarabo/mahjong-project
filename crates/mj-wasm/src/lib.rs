@@ -10,6 +10,8 @@
 
 use wasm_bindgen::prelude::*;
 
+pub mod truth;
+
 #[wasm_bindgen]
 pub struct Replay {
     inner: mj_log::view::Replay,
@@ -44,4 +46,11 @@ impl Replay {
 pub fn parse_annotations(jsonl: &str) -> Result<String, JsError> {
     let a = mj_log::schema::parse_annotations(jsonl).map_err(|e| JsError::new(&e))?;
     Ok(serde_json::to_string(&a).expect("serialize"))
+}
+
+/// 予測の確認（REPLAY_UI §12）：全情報版の牌譜と判断ポイントのキー `[[kyoku_idx, event_idx, seat], ...]` から、
+/// 本当の値（他家のシャンテン数・待ち・手牌、山の残り、打牌の候補の当たり牌、局の結果）の JSON を返す（`truth.rs`）
+#[wasm_bindgen]
+pub fn predict_truth(jsonl: &str, keys_json: &str) -> Result<String, JsError> {
+    truth::predict_truth(jsonl, keys_json).map_err(|e| JsError::new(&e))
 }

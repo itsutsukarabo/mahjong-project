@@ -281,6 +281,7 @@ dependencies = [
 name = "mj-wasm"
 version = "0.1.0"
 dependencies = [
+ "mj-core",
  "mj-log",
  "serde_json",
  "wasm-bindgen",

@@ -12,6 +12,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 # WASM では OS の乱数を使わない（牌山の塩は作らない）
 mj-log = { workspace = true, default-features = false }
+mj-core.workspace = true
 serde_json.workspace = true
 wasm-bindgen = "=0.2.130"
 
