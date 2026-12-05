@@ -1,0 +1,146 @@
+# D-140：② の本番。s2b-B の設定で s2b-B/u300 から。学習率 1e-4 → 600 更新で 1e-5（その後は 1e-5 のまま）、エントロピーの係数 0.003 → 600 更新で 0.0003（その後はそのまま）。
+# D-139・D-141：② → ③ の目安（伸びが止まった・RuleBot に着順で勝つ・基準のモデルに負けていない）に届いたら止める
+name = "s2c"
+purpose = """
+何を確かめる実験か：D-140 の ② の本番。s2b-B（1,024 卓・ミニバッチ 512・エポック 1・学習率とエントロピーの係数を減らす）の設定のまま、学習率とエントロピーの係数の下限を始めの 1/10 にして
+伸びの判定で止まるまで回す。重い評価と最終確認で RuleBot と基準のモデル（s2b-B/u300、D-141）に対する着順を見る。D-139 の目安に届いたら止めて報告する（③ には進まない）
+"""
+init_from = "runs/s2b-B/models/snap_u0000300.pt"
+# 伸びの判定（D-139 の目安）で止める。これは上限
+stop_at_update = 3000
+device = "cuda"
+seed = 1
+
+[env]
+rules = "tenhou-sanma"
+length = "single"
+tables = 1024
+seed = 20261206
+reward = "tenhou-sanma-7dan+"
+
+[model]
+layers = 4
+d_model = 256
+heads = 8
+ff = 1024
+cand_head = true
+cand_hidden = 64
+cand_v2 = true
+# D-101
+cand_kan = true
+# D-100・D-105・D-116
+predict = true
+
+[ppo]
+steps_per_update = 128
+# D-137 の直し（s2b-B と同じ、D-140）：データは 2 倍（1,024 卓）、1 回の更新の学習の回数（ミニバッチの数 × エポック）は s2b-A と同じにする。
+# ミニバッチ 1,024 は学習の上限 0.65（10.35GiB）でもメモリが足りなかった（D-138 の測定）ので、ミニバッチ 512 のままエポックを 2 → 1 に
+minibatch = 512
+epochs = 1
+length_grouped = true
+adv_norm = "batch"
+# D-070
+call_ent_coef = 0.5
+call_ent_floor = 0.15
+gamma = 0.995
+lam = 0.95
+# D-140：600 更新で始めの 1/10 まで下げ、その後は下限のまま（schedule は total_updates を過ぎたら lr_final・ent_coef_final）
+lr = 1e-4
+lr_final = 1e-5
+ent_coef = 0.003
+ent_coef_final = 0.0003
+total_updates = 600
+
+[reward]
+# D-135：② ＝（順位点 ＋ 係数 ×（持ち点 − 基準））÷ scale（env.reward の段位のプリセットの抽選、REWARD_CONFIG §3〜§5）。天鳳は順位点だけ
+stage = "2"
+# D-137：シャンテン数の報酬は今のまま
+shanten_coef = 0.1
+
+[pool]
+# s1b3 と同じ（D-052・RL_TRAINING §3.3）
+self_only = false
+latest_frac = 0.5
+n = 10
+save_every = 50
+decay = 0.8
+memorial_every = 1000
+# D-130：1 回の更新で過去の席に座らせる版の数
+active_k = 3
+
+[ckpt]
+every = 10
+keep = 3
+model_snapshots = [25, 50, 100, 150, 200, 300, 400, 500, 600, 800, 1000, 1200, 1500, 2000, 2500, 3000]
+
+[samples]
+# 10 更新ごと、半分は毎回同じ牌山（fixed）、半分は毎回新しい牌山（fresh）（RL_TRAINING §18）
+every = 10
+fresh_half = true
+games = 2
+games_sample = 2
+games_greedy = 4
+
+[predict_loss]
+# D-116（s1a6 と同じ）
+winner = 0.05
+delta = 0.05
+outcome_every = 8
+outcome_buffer_updates = 4
+outcome_rows_per_update = 16000
+
+[recheck]
+# D-099・D-106（s1a6 と同じ）。D-123：繰り返しは作業 22 の 1 の実測で決める
+enabled = true
+frac = 0.001
+reps = 16
+per_kind_min = 5
+max_per_step = 16
+
+[eval]
+# D-114・D-120：重い評価は 25 更新ごと 2,000 牌山（最新と今の最良と RuleBot）、毎回新しい牌山。主な判断は最大確率、採用は非劣性 0.017（①-b の報酬）
+every = 25
+walls = 2000
+memorials = 0
+duplicate = false
+rating_mode = "greedy"
+adopt = "noninferior"
+# ② の採用は着順（小さいほど良い）で非劣性。許容幅 0.026 ＝ 2.8 × SE（モデルどうし 2,000 牌山の最大確率の牌山ごとの SD 0.405 ÷ √2000、
+# runs/final_check/s1b5_d110）。同じ強さのモデルが通る確率 約 0.82
+noninferior_margin = 0.026
+# D-114：軽い評価（5 更新ごと、300 牌山）と伸びの判定。growth_min は ①-a の和了率 1 ポイント／60 更新を、1 局あたりの差の SD の比
+# （①-b の報酬 0.698 ÷ 和了率 0.675、作業 20 の 1）で ①-b の報酬に直した 0.01
+light_every = 5
+light_walls = 300
+growth_evals = 12
+growth_span = 60
+# ② の伸びの判定は ② の報酬で（D-132）。①-a の和了率 1 ポイント／60 更新を、牌山ごとの SD の比（D-135 の ② の報酬 0.431 ÷ 和了率 0.235、
+# 対 RuleBot の最大確率、runs/final_check/s1b5_d110 の matches[1] の reward）で ② の報酬に直した 0.018
+growth_min = 0.018
+# D-124：軽い評価のたびに北抜きの見送りの割合と、北抜きだけの判断の質（100 局面）
+kita_watch_per_kind = 100
+kita_watch_games = 400
+# D-078・D-079：s1a6 → s1b5 でレーティングをつなぎ、段の切り替えで 1 回だけ前の段の最良と対局
+lineage_runs = ["runs/s1b5", "runs/s2b-B"]
+link_u0_to = "s2b-B/u0000300"
+prev_best = ""
+prev_best_name = ""
+# D-141：基準のモデル（s2b-B/u300 の写し。重い評価と最終確認で毎回打ち、② → ③ の目安で非劣性を見る）
+reference = "runs/reference/s2b-B_u300.pt"
+reference_name = "s2b-B/u0000300"
+# D-088・D-107・D-109・D-112・D-113
+behavior_games = 600
+quality_per_kind = 100
+quality_reps = 8
+quality_every = 50
+predict_games = 400
+# D-140：D-139 の目安に届いたら止める
+stop_training_on_gate = true
+
+[gpu]
+# D-138：学習・評価・配信を合わせて一番重い瞬間でも 13.0GB 以下。層の中の値を backward で計算し直し（学習の最大 9.0 → 4.3GiB）、
+# 学習の上限 0.65 → 0.45（7.3GiB）。評価 0.1・メモリの確保の仕方は D-129 のまま
+memory_fraction = 0.45
+eval_memory_fraction = 0.1
+alloc_conf = "expandable_segments:True"
+grad_checkpoint = true

@@ -44,7 +44,11 @@ def main() -> None:
 
     probe = mj_py.VecEnv(rules=cfg.env.rules, num_tables=1, seed=0, reward=cfg.env.reward, overrides=cfg.env.overrides())
     players = []
-    for item in a.models.split(","):
+    items = a.models.split(",")
+    # D-141：基準のモデルも毎回並べる（--models に無ければ足す）
+    if cfg.eval.reference and cfg.eval.reference_name not in {x.split("=")[0] for x in items}:
+        items.append(f"{cfg.eval.reference_name}={cfg.eval.reference}")
+    for item in items:
         name, path = item.split("=")
         # モデルのファイルとチェックポイントのどちらも読める（項目を足す前に学習したモデルは観測を合わせる。D-090）
         from .diagnose import load_any

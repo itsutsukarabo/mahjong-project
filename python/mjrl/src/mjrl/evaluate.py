@@ -380,6 +380,9 @@ class Evaluator:
         pb = cfg.eval.prev_best
         if pb and upd > 0 and not any(r["b"] == cfg.eval.prev_best_name for r in read_jsonl(self.run / "pairs.jsonl")):
             opps.append(Player(cfg.eval.prev_best_name, load_model(Path(pb), self.dev)))
+        # D-141：基準のモデルとも毎回打つ（今の最良と同じなら重ねない）
+        if cfg.eval.reference and cfg.eval.reference_name not in {p.name for p in opps}:
+            opps.append(Player(cfg.eval.reference_name, load_model(Path(cfg.eval.reference), self.dev)))
         opps.append(Player("rulebot", None))
         # D-120：デュプリケートをやめるときは、評価ごとに新しい牌山（eval.seed ＋ 更新の番号の名前空間）
         wb = None if cfg.eval.duplicate else cfg.eval.seed + upd
@@ -569,12 +572,19 @@ class Evaluator:
             reached = plateau and cond["reward_1b_noninferior_to_rulebot"] and not flags
             target = "2"
         elif stage == "2":
-            # D-132：② の報酬の伸びが止まった、RuleBot に着順で勝つ（必要条件）、放銃率が RuleBot ＋3 ポイント以下
+            # D-132・D-139：② の報酬の伸びが止まった、RuleBot に着順で勝つ（必要条件）、D-141 の基準のモデルに着順で負けていない（非劣性）。
+            # 放銃率（RuleBot ＋3 ポイント以下か）は記録だけ（D-139：着順の差が放銃の損を含んで測っている）
             cond["reward_2_plateau"] = plateau
             cond["rank_beats_rulebot"] = rb["avg_rank"]["ci95"][1] < 0
             cond["deal_in_within_rulebot_plus_3pt"] = rb["deal_in_rate"]["a"] <= rb["deal_in_rate"]["b"] + 0.03
             cond["reward_2_vs_rulebot"] = rb["reward_2"]["diff"]
-            reached = plateau and cond["rank_beats_rulebot"] and cond["deal_in_within_rulebot_plus_3pt"] and not flags
+            ref = self.cfg.eval.reference_name
+            if self.cfg.eval.reference:
+                rr = row["results"].get(ref)
+                # 候補が基準のモデルそのもの（u0）なら対局しないので負けていない
+                cond["rank_noninferior_to_reference"] = rr is None or noninferior(rr["metrics"]["avg_rank"], self.cfg.eval.noninferior_margin, True)
+                cond["rank_vs_reference"] = rr["metrics"]["avg_rank"]["diff"] if rr else None
+            reached = plateau and cond["rank_beats_rulebot"] and cond.get("rank_noninferior_to_reference", True) and not flags
             target = "3"
         else:
             cond["beats_rulebot"] = significant(rb["reward"])

@@ -206,6 +206,9 @@ class EvalCfg:
     # D-079：段を切り替えたときだけ、前の段の最良のモデルと対局させる（u0 の次の評価で1回）
     prev_best: str = ""
     prev_best_name: str = ""
+    # D-141：基準のモデル。重い評価のたびに RuleBot と並べて対局させ（レーティングにも載る）、② → ③ の目安で非劣性を見る（空なら使わない）
+    reference: str = ""
+    reference_name: str = ""
     # D-088：評価のたびに、候補同士の自己対戦（評価の牌山の名前空間）で行動の指標を測って behavior.jsonl に書く局の数（0 で測らない）
     behavior_games: int = 0
     # D-098：段の終わりの比較（実験どうし・目安の確認）に使う最終確認用の牌山。最良のモデルの選定には一度も使わない（mjrl.final_check）

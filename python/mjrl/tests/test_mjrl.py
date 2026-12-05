@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import tempfile
 from pathlib import Path
 
@@ -1398,18 +1399,28 @@ def test_d130_pool_active_subset_keeps_the_opponent_distribution():
 
 
 def test_d132_stage2_gate(tmp_path):
-    """D-132：② → ③ は伸びが止まった・着順で RuleBot に勝つ・放銃率 RuleBot ＋3 ポイント以下（② の報酬の中身は D-135 のテスト）"""
+    """D-132・D-139・D-141：② → ③ は伸びが止まった・着順で RuleBot に勝つ・基準のモデルに着順で負けていない。放銃率は記録だけで、
+    目安に入れない。基準のモデルは重い評価のたびに対局の相手に入る（② の報酬の中身は D-135 のテスト）"""
     cfg = tiny(reward__stage="2", pool__self_only=False, eval__every=2, eval__light_every=1, eval__light_walls=2, eval__growth_evals=3,
                eval__adopt="noninferior", eval__noninferior_margin=0.027, samples__every=0)
-    run_updates(tmp_path / "r", cfg, 4)
-    ev = Evaluator(tmp_path / "r", walls=2)
+    run = tmp_path / "r"
+    run_updates(run, cfg, 4)
+    shutil.copyfile(run / "eval_queue" / "u0000000.pt", tmp_path / "ref.pt")
+    c_ = json.loads((run / "config.json").read_text(encoding="utf-8"))
+    c_["eval"] |= {"reference": str(tmp_path / "ref.pt"), "reference_name": "ref/u0"}
+    (run / "config.json").write_text(json.dumps(c_), encoding="utf-8")
+    ev = Evaluator(run, walls=2)
     assert ev.key == "avg_rank" and ev.growth_key == "reward_2"
     rows = [x for x in (ev.evaluate(p) for p in ev.pending()) if x is not None]
     assert rows and "reward_2" in rows[-1]["results"]["rulebot"]["metrics"]
+    assert all("ref/u0" in r["results"] for r in rows)
     from mjrl.stats import read_jsonl
 
-    c = read_jsonl(tmp_path / "r" / "curriculum.jsonl")[-1]
-    assert c["target"] == "3" and {"reward_2_plateau", "rank_beats_rulebot", "deal_in_within_rulebot_plus_3pt"} <= set(c["conditions"])
+    assert "ref/u0" in read_jsonl(run / "rating.jsonl")[-1]["ratings"]
+    for c in read_jsonl(run / "curriculum.jsonl"):
+        k = c["conditions"]
+        assert c["target"] == "3" and {"reward_2_plateau", "rank_beats_rulebot", "deal_in_within_rulebot_plus_3pt", "rank_noninferior_to_reference"} <= set(k)
+        assert c["reached"] == (k["reward_2_plateau"] and k["rank_beats_rulebot"] and k["rank_noninferior_to_reference"] and k["not_extreme"])
 
 
 def test_d134_predict_card_and_annotation_detail(tmp_path):
