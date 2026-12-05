@@ -298,3 +298,101 @@ def engine_format_version() -> str:
         b = env.step(b["decision_id"], np.array([int(np.nonzero(m)[0][0]) for m in b["mask"]], np.int64))
         if b["finished"]:
             return json.loads(b["finished"][0]["log_jsonl"].splitlines()[0])["format_version"]
+
+
+# ---- D-150：Linux の CI でも見張る形（小数の計算のぶれに左右されない）
+class SeededCategorical:
+    """モデルの出力に頼らない行動の選び方：合法手（ロジットが -1e9 で埋められていないもの）から、種で決まる乱数で選ぶ。
+    表の並びは env.threads = 1 で決まるので、同じコードなら OS・計算機によらず同じ行動になる"""
+
+    rng = np.random.default_rng(0)
+
+    def __init__(self, logits=None, **_):
+        self.logits = logits
+
+    def sample(self):
+        lg = self.logits.detach().float().cpu().numpy()
+        a = [int(SeededCategorical.rng.choice(np.nonzero(r > -1e8)[0])) for r in lg]
+        return torch.tensor(a, dtype=torch.int64, device=self.logits.device)
+
+    def log_prob(self, a):
+        return torch.zeros(len(a), device=a.device)
+
+
+# モデルの出力（小数）から作る欄は比べない
+FLOAT_FROM_MODEL = {"logp", "value"}
+
+
+def test_d150_rollout_rows_with_seeded_actions(tmp_path, monkeypatch):
+    """種で決まる行動で 3 回分の rollout を集め、行（観測・合法手の印・行動・報酬・done・next・φ・予測の頭の答え）をバイト単位で比べる。
+    モデルの出力（logp・value）以外は、エンジンと numpy の決まった計算なので、どの OS でも同じ値になる（Linux の CI でも見張る）"""
+    from mjrl import rollout
+    from mjrl.train import Trainer
+
+    torch.manual_seed(0)
+    SeededCategorical.rng = np.random.default_rng(20261206)
+    monkeypatch.setattr(rollout.torch.distributions, "Categorical", SeededCategorical)
+    cfg = tiny_cfg()
+    cfg.ppo.steps_per_update = 120  # 1 局が終わる（done・報酬・予測の頭の答えの行が入る）だけの長さ
+    cfg.model.predict = cfg.model.cand_head = cfg.model.cand_v2 = cfg.model.cand_kan = True  # 予測の頭の答え（D-100）の行も作る
+    tr = Trainer(cfg, tmp_path / "run")
+    tr._opponents()
+    out = []
+    keys = None
+    for _ in range(3):
+        rows = tr.collector.collect(tr.model, tr.opponents, tr.timer, tr.sampler, tr.accum)
+        parts = [np.ascontiguousarray(x).tobytes() for x in (rows.table, rows.seat, rows.game_id, rows.step, rows.phi, rows.reward,
+                                                             rows.done, rows.next)]
+        keys = sorted(k for k in rows.t if k not in FLOAT_FROM_MODEL)
+        for name in keys:
+            parts.append(name.encode() + rows.t[name].detach().cpu().contiguous().numpy().tobytes())
+        out.append({"n": len(rows), "done": int(rows.done.sum()), "sha": sha(*parts)})
+    assert all(o["n"] > 0 for o in out) and sum(o["done"] for o in out) > 0
+    assert "action" in keys and "mask" in keys
+    check_golden("rollout_seeded", {"updates": out, "keys": keys})
+
+
+PROBE = r"""
+import hashlib, json, os, sys, tempfile
+from pathlib import Path
+import numpy as np, torch
+sys.path.insert(0, sys.argv[1])
+from test_d147_learning_unchanged import tiny_cfg
+from mjrl.train import Trainer
+if os.environ.get("D150_THREADS"):
+    torch.set_num_threads(int(os.environ["D150_THREADS"]))
+torch.manual_seed(0)
+tr = Trainer(tiny_cfg(), Path(tempfile.mkdtemp()) / "run")
+tr.train(max_updates=3, log_every=0)
+h = hashlib.sha256()
+for k, v in sorted(tr.model.state_dict().items()):
+    h.update(k.encode() + v.detach().cpu().contiguous().numpy().tobytes())
+print("D150_PROBE_RESULT", h.hexdigest())
+"""
+
+
+def test_d150_float_variance_probe(tmp_path):
+    """D-150 の調べ（比べない）：小さなモデルの 3 回の更新の後の重みが、PyTorch のスレッドの数・CPU の命令の選び方の設定でどう変わるかを出す。
+    CI を何度か回して、同じ設定で値が変わらないかを見る（結果は警告として出る）"""
+    import platform
+    import subprocess
+
+    cpu = platform.processor() or ""
+    try:
+        cpu = next(x.split(":", 1)[1].strip() for x in Path("/proc/cpuinfo").read_text().splitlines() if x.startswith("model name"))
+    except (OSError, StopIteration):
+        pass
+    settings = {
+        "default": {},
+        "threads1": {"D150_THREADS": "1", "OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1"},
+        "threads1_generic_cpu": {"D150_THREADS": "1", "OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1", "ATEN_CPU_CAPABILITY": "default",
+                                 "MKL_CBWR": "COMPATIBLE", "DNNL_MAX_CPU_ISA": "SSE41"},
+    }
+    res = {}
+    for name, env in settings.items():
+        r = subprocess.run([sys.executable, "-c", PROBE, str(Path(__file__).parent)], env={**os.environ, **env}, capture_output=True,
+                           text=True, timeout=900)
+        line = [x for x in r.stdout.splitlines() if x.startswith("D150_PROBE_RESULT")]
+        res[name] = line[0].split()[1][:16] if line else f"error {r.returncode}: {r.stderr[-300:]}"
+    warnings.warn(f"D150_PROBE {sys.platform} cpu={cpu!r} {json.dumps(res)}")
+    assert all(not v.startswith("error") for v in res.values()), res

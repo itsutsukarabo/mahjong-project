@@ -211,6 +211,42 @@
    "sha": "edae2452fbea2cf3cb9f56e08215ed9346da3e5236189c113cc12f648f7a119e"
   }
  },
+ "rollout_seeded": {
+  "keys": [
+   "action",
+   "aux",
+   "cand_waits",
+   "cand_x",
+   "critic",
+   "delta_rel",
+   "events",
+   "events_len",
+   "label_deal_in",
+   "mask",
+   "outcome_ok",
+   "policy",
+   "winner_rel",
+   "yaku",
+   "yaku_has"
+  ],
+  "updates": [
+   {
+    "done": 27,
+    "n": 960,
+    "sha": "9432b2697c8b273f32491d516e84236cf673e77153c06d9b56173a7a55620b9e"
+   },
+   {
+    "done": 48,
+    "n": 960,
+    "sha": "84299105d9c68ecda58fab93ff2ae3942011f36f859c55ced07d84c0dd7ab803"
+   },
+   {
+    "done": 45,
+    "n": 960,
+    "sha": "944e27495f182e61f0ae0baa92c0947ce855b1d54ac6d19c7c5059bf231591f6"
+   }
+  ]
+ },
  "rollout_tiny/win32": {
   "rows": [
    "5f3403f9efa3fa8ac9fb243a2eefa197d90f5dd9b682386e811162222f706599",
