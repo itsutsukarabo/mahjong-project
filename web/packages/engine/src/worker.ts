@@ -24,6 +24,10 @@ self.onmessage = async (ev: MessageEvent<Request>) => {
         if (!replay) throw new Error("no log loaded");
         reply({ id: req.id, ok: true, json: replay.kyoku_states(req.kyoku_idx) });
         break;
+      case "drawn_uses":
+        if (!replay) throw new Error("no log loaded");
+        reply({ id: req.id, ok: true, json: replay.drawn_uses(req.kyoku_idx) });
+        break;
       case "predict_truth":
         if (logText === null) throw new Error("no log loaded");
         reply({ id: req.id, ok: true, json: predict_truth(logText, JSON.stringify(req.keys)) });

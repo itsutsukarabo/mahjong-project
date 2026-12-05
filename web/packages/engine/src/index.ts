@@ -40,6 +40,14 @@ export class Engine {
     return JSON.parse(await this.call({ op: "kyoku_states", kyoku_idx: kyokuIdx })) as TableView[];
   }
 
+  /**
+   * 1局の北抜き・暗槓・加槓で、ツモった牌を使ったか（mj-wasm の drawn_uses。REPLAY_UI §5.4）。
+   * 型は @mj/table-model の DrawnUse
+   */
+  async drawnUses(kyokuIdx: number): Promise<unknown[]> {
+    return JSON.parse(await this.call({ op: "drawn_uses", kyoku_idx: kyokuIdx })) as unknown[];
+  }
+
   /** 注釈（*.annot.jsonl）を読む */
   async annotations(text: string): Promise<Annotation[]> {
     return JSON.parse(await this.call({ op: "annotations", text })) as Annotation[];

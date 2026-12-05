@@ -1,14 +1,18 @@
 // 牌譜の再生の位置を持つ（どの局の何番目のイベントか）。卓の状態（TableView）は WASM が作ったものを受け取るだけで、
 // ここでは和了判定・点数計算・合法手の判定をしない（原則1）。注釈は (kyoku_idx, event_idx, seat) で突き合わせる（CLAUDE.md）。
 import type { Annotation, KyokuSummary, ReplayMeta, TableView } from "@mj/log-types";
+import { type DrawnUse, checkDrawnUses } from "./drawn";
 
 export * from "./band";
 export * from "./cues";
+export * from "./drawn";
 export * from "./melds";
 export * from "./predict";
 
 /** 1局の卓の状態を返す（実際は Engine.kyokuStates） */
 export type StatesLoader = (kyokuIdx: number) => Promise<TableView[]>;
+/** 1局の北抜き・暗槓・加槓で、ツモった牌を使ったか（実際は Engine.drawnUses） */
+export type UsesLoader = (kyokuIdx: number) => Promise<unknown[]>;
 
 export const annotationKey = (kyokuIdx: number, eventIdx: number, seat: number): string =>
   `${kyokuIdx}:${eventIdx}:${seat}`;
@@ -16,7 +20,10 @@ export const annotationKey = (kyokuIdx: number, eventIdx: number, seat: number):
 export class ReplayModel {
   readonly meta: ReplayMeta;
   private loader: StatesLoader;
+  private usesLoader: UsesLoader | null;
   private cache = new Map<number, TableView[]>();
+  private usesCache = new Map<number, Map<number, DrawnUse>>();
+  private uses = new Map<number, DrawnUse>();
   private annots = new Map<string, Annotation>();
   /** meta.kyokus の何番目か */
   kyokuPos = 0;
@@ -24,14 +31,15 @@ export class ReplayModel {
   eventIdx = 0;
   private states: TableView[] = [];
 
-  private constructor(meta: ReplayMeta, loader: StatesLoader) {
+  private constructor(meta: ReplayMeta, loader: StatesLoader, usesLoader: UsesLoader | null) {
     this.meta = meta;
     this.loader = loader;
+    this.usesLoader = usesLoader;
   }
 
-  static async open(meta: ReplayMeta, loader: StatesLoader): Promise<ReplayModel> {
+  static async open(meta: ReplayMeta, loader: StatesLoader, usesLoader: UsesLoader | null = null): Promise<ReplayModel> {
     if (meta.kyokus.length === 0) throw new Error("the log has no kyoku");
-    const m = new ReplayModel(meta, loader);
+    const m = new ReplayModel(meta, loader, usesLoader);
     await m.gotoKyoku(0);
     return m;
   }
@@ -77,6 +85,11 @@ export class ReplayModel {
     return this.annots.get(annotationKey(kyokuIdx, eventIdx, seat));
   }
 
+  /** この時点のイベントが北抜き・暗槓・加槓なら、ツモった牌を使ったか（読み込んでいなければ null） */
+  get drawnUse(): DrawnUse | null {
+    return this.uses.get(this.eventIdx) ?? null;
+  }
+
   get length(): number {
     return this.states.length;
   }
@@ -117,6 +130,12 @@ export class ReplayModel {
       });
       this.cache.set(k.kyoku_idx, states);
     }
+    let uses = this.usesCache.get(k.kyoku_idx);
+    if (!uses && this.usesLoader) {
+      uses = new Map(checkDrawnUses(await this.usesLoader(k.kyoku_idx), states).map((u) => [u.event_idx, u]));
+      this.usesCache.set(k.kyoku_idx, uses);
+    }
+    this.uses = uses ?? new Map();
     this.kyokuPos = pos;
     this.states = states;
     this.eventIdx = Math.max(0, Math.min(eventIdx < 0 ? states.length + eventIdx : eventIdx, states.length - 1));

@@ -10,11 +10,14 @@
 
 use wasm_bindgen::prelude::*;
 
+pub mod drawn;
 pub mod truth;
 
 #[wasm_bindgen]
 pub struct Replay {
     inner: mj_log::view::Replay,
+    /// 北抜き・暗槓・加槓の「ツモった牌を使ったか」の欄（`drawn.rs`。欄のない古い牌譜では空）
+    logged: std::collections::HashMap<(i32, u32), bool>,
 }
 
 #[wasm_bindgen]
@@ -22,7 +25,10 @@ impl Replay {
     #[wasm_bindgen(constructor)]
     pub fn new(jsonl: &str) -> Result<Replay, JsError> {
         mj_log::view::Replay::from_jsonl(jsonl)
-            .map(|inner| Replay { inner })
+            .map(|inner| Replay {
+                inner,
+                logged: drawn::logged_fields(jsonl),
+            })
             .map_err(|e| JsError::new(&e))
     }
 
@@ -36,6 +42,13 @@ impl Replay {
         let v = self
             .inner
             .kyoku_states(kyoku_idx)
+            .map_err(|e| JsError::new(&e))?;
+        Ok(serde_json::to_string(&v).expect("serialize"))
+    }
+
+    /// 1局の北抜き・暗槓・加槓で、ツモった牌を使ったか（`drawn.rs`）の JSON 配列
+    pub fn drawn_uses(&self, kyoku_idx: i32) -> Result<String, JsError> {
+        let v = drawn::drawn_uses(&self.inner, &self.logged, kyoku_idx)
             .map_err(|e| JsError::new(&e))?;
         Ok(serde_json::to_string(&v).expect("serialize"))
     }
