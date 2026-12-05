@@ -8,7 +8,7 @@
 //   controls（0 で再生の操作の部品を出さない。既定は出す＝マウスを乗せたときだけ）
 import { Engine } from "@mj/engine";
 import { captureRects, computeMetrics, css, ensureTileSprite, prepareTiles, playCues, render } from "@mj/render-2d";
-import { ReplayModel, type SelectionMode, cuesBetween, detectSelectionMode, layoutAnnotation } from "@mj/table-model";
+import { ReplayModel, type SelectionMode, cuesBetween, detectSelectionMode, layoutAnnotation, parsePredictEntries } from "@mj/table-model";
 import {
   type BehaviorRow, type GenGame, type LineageSnapshot, type CurriculumState, type EvalRow, type Mode, type PlayRates, type RatingSnapshot, type SampleEntry, type ServerMessage, type StatsRow,
   type TrainingEvent, stageLabel,
@@ -17,7 +17,7 @@ import type { TableView } from "@mj/log-types";
 import { type BgmState, Bgm } from "./bgm";
 import { PerfMonitor, perfLog, perfOverlay, timed } from "./perf";
 import { renderBehavior } from "./behavior";
-import { displayName, renderSeatBand } from "./cards";
+import { StreamReads, displayName, renderSeatBand } from "./cards";
 import { type Area, type ControlState, type Controls, createControls, kyokuName } from "./controls";
 import { COLORS, downsample, lineChart, type Series } from "./charts";
 
@@ -43,6 +43,10 @@ const SEAT: number | null = params.has("seat") ? num("seat", 0) : null;
 const PAGE = params.get("page") === "charts" || params.get("page") === "behavior" ? params.get("page")! : "rotate";
 const PAGESEC = num("pagesec", 20);
 const CONTROLS = params.get("controls") !== "0";
+/** AI の読み（STREAM_UI §3.2.1）：注釈の predict（聴牌・和了・放銃の確率）を席の帯に出す。reads=0 で出さない */
+const READS = params.get("reads") !== "0";
+/** 低い画面での他家の手牌の帯の長さ（牌の幅の何枚分か。既定 21 より小さいほど牌が大きい） */
+const OPP_UNITS_LOW = num("oppunits", 18);
 /** 牌譜を作るサーバーにつながらないとき、やり直すまでの間の上限（ms。1, 2, 4… 秒と延ばす） */
 const GENRETRY = num("genretry", 30000);
 /** 今打った局の選び方（D-127）：greedy（既定）なら一番確率の高い行動の局だけを流し、抽選の局が来たら流さずに次を頼む。any なら両方 */
@@ -614,6 +618,9 @@ const TIPS: [string, string][] = [
   ["役のないポンが役なしで終わる", "役牌のないポンをした局のうち、局の終わりに役のない聴牌（和了できない形）だった割合"],
   ["立直に現物があるのに危ない牌", "他家の立直に対して、通る牌（現物）があるのに通っていない牌を切る確率（自分が 2 シャンテン以上のとき）"],
   ["立直への放銃率", "他家が立直した局のうち、その立直者に振り込んだ割合"],
+  // AI の読み（§3.2.1）。後ろに足す（テストが番号で引くため）
+  ["AI の読み（聴牌・和了）", "席の名前の横の % は、下の席の AI が見えている情報だけから読んだ確率（相手の手牌は見ていない）。立直していない相手を聴牌 50% 以上と読むと橙色"],
+  ["放銃（判断カード）", "その牌を切ったら、ほかの人に振り込むと AI が読んだ確率。3% 以上は黄色、10% 以上は赤"],
 ];
 let tipIndex = 0;
 function drawTip(): void {
@@ -628,6 +635,8 @@ const engine = new Engine();
 let model: ReplayModel | null = null;
 let current: SampleEntry | null = null;
 let selection: SelectionMode | null = null;
+/** 今の牌譜の注釈の predict（AI の読み）。予測のない注釈・reads=0 なら null */
+let reads: StreamReads | null = null;
 const played = new Set<string>();
 let timer: number | null = null;
 let closedResult: string | null = null;
@@ -800,7 +809,9 @@ function drawNow(animate = false): void {
   // 席の札は見せる名前に（学習のセッションが players の name に席ごとのモデルを書く予定。古い牌譜は seat0 などのまま）
   const v = { ...raw, seats: raw.seats.map((x) => ({ ...x, name: displayName(x.name, cur().name).short })) };
   // 卓の周りに少し余白（左右 12px・下 8px）
-  const metrics = computeMetrics(host.clientWidth - 24, host.clientHeight - 8, model.meta.num_players, "landscape", { maxRiver: 52, doraTop: true });
+  // 低い画面（1280×720 など）では他家の手牌の帯を太くする（横向きの 7〜9 筒が読める大きさに。REPLAY_UI §7.3）。
+  // 帯に入らない席（槓が多いなど）があれば render-2d が他家の牌をそろえて縮める
+  const metrics = computeMetrics(host.clientWidth - 24, host.clientHeight - 8, model.meta.num_players, "landscape", { maxRiver: 52, doraTop: true, oppUnits: window.innerHeight <= 800 ? OPP_UNITS_LOW : 21 });
   const seat = Math.min(SEAT ?? learnerSeat(raw), model.meta.num_players - 1);
   const mine = model.annotations.find((a) => a.seat === seat);
   const s = raw.seats[seat];
@@ -819,7 +830,7 @@ function drawNow(animate = false): void {
     rankless: raw.seats.filter((x) => isAiName(x.name)).map((x) => x.seat),
   });
   if (before) playCues(host, before, cuesBetween(model.previous, raw), { duration: Math.min(240, Math.round(speed * 0.6)) });
-  renderSeatBand($("seatband"), raw, model.allAnnotations, seat, cur().name);
+  renderSeatBand($("seatband"), raw, model.allAnnotations, seat, cur().name, reads);
   const c = current;
   $("now").innerHTML = !c
     ? ""
@@ -899,6 +910,8 @@ async function load(entry: SampleEntry): Promise<void> {
     }
     const m = await ReplayModel.open(meta, (k) => engine.kyokuStates(k));
     m.setAnnotations(await engine.annotations(texts.annot));
+    const pe = READS ? parsePredictEntries(texts.annot).filter((e) => e.game_id === meta.game_id) : [];
+    reads = pe.length > 0 ? new StreamReads(pe) : null;
     selection = detectSelectionMode(m.allAnnotations, entry.id);
     model = m;
     current = entry;
@@ -1337,7 +1350,9 @@ declare global {
       /** 今の牌譜の最後まで飛ばす（次の牌譜へ進むのを確かめる） */
       finish(): Promise<void>;
       /** 自動再生を止めて、今の牌譜の決まった時点を出す（スナップショット用） */
-      hold(eventIdx: number): Promise<void>;
+      hold(eventIdx: number, kyoku?: number): Promise<void>;
+      /** 今の牌譜の局の数 */
+      kyokus(): number;
       /** 今の局の注釈がある時点（event_idx と席） */
       decisions(): { event: number; seat: number }[];
       /** 言葉の説明を n 番目に */
@@ -1346,6 +1361,8 @@ declare global {
       page(p: "charts" | "behavior"): void;
       /** 下に置いている席 */
       seat(): number | null;
+      /** 今の牌譜の、予測（predict.candidates・reads）のある注釈の数（AI の読み。reads=0 なら 0） */
+      reads(): number;
       /** 読めなかった牌譜の id */
       bad(): string[];
       /** 今の位置（局の一覧の番号・event_idx・手で操作しているか・一時停止か） */
@@ -1363,6 +1380,7 @@ window.__stream = {
   current: () => current?.id ?? null,
   liveCounts: () => ({ dupes: liveDupes, skipped: liveSkipped }),
   event: () => (model ? model.view.event_idx : null),
+  reads: () => reads?.size ?? 0,
   messages: () => messages,
   samples: () => state.samples.map((s) => s.id),
   stats: () => state.runs.reduce((a, r) => a + r.stats.size, 0),
@@ -1374,12 +1392,13 @@ window.__stream = {
     draw();
     schedule(10);
   },
-  async hold(eventIdx) {
+  kyokus: () => model?.meta.kyokus.length ?? 0,
+  async hold(eventIdx, kyoku = 0) {
     if (timer !== null) window.clearTimeout(timer);
     timer = null;
     paused = true;
     if (!model) return;
-    await model.gotoKyoku(0, eventIdx);
+    await model.gotoKyoku(kyoku, eventIdx);
     draw();
   },
   decisions: () => {

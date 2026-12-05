@@ -7,18 +7,20 @@
     <style>
       /* 1920×1080 の横画面に固定（OBS のブラウザソース）。文字は画面の高さに合わせる（1080 で約 23px、720 で約 16px） */
       html { font-size: calc(100vh / 46); }
+      /* 席の帯（判断カード）の高さ。低い画面（1280×720 など）では詰めて、その分を卓（他家の手牌の帯）に回す（REPLAY_UI §7.3） */
+      :root { --band: 23vh; }
       html, body { margin: 0; height: 100%; overflow: hidden; background: #0f1419; color: #f0efec; font-family: "Noto Sans JP", "Noto Sans CJK JP", "Yu Gothic UI", "Meiryo", system-ui, sans-serif; }
       #stage { display: grid; grid-template-columns: 1fr 31.25vw; width: 100vw; height: 100vh; }
       #left { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 
       /* 席の帯：席ごとの札と判断カード（卓の上の空いた場所） */
-      #seatband { flex: none; height: 23vh; display: grid; grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr)); gap: 0.5rem; padding: 0.45rem 0.8rem 0; box-sizing: border-box; }
+      #seatband { flex: none; height: var(--band); display: grid; grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr)); gap: 0.5rem; padding: 0.45rem 0.8rem 0; box-sizing: border-box; }
       .seatp { min-width: 0; display: flex; flex-direction: column; gap: 0.2rem; }
       .seatp-head { display: flex; align-items: baseline; gap: 0.35rem; font-size: 0.78rem; white-space: nowrap; overflow: hidden; }
       .seatp-arrow { color: #e6c229; font-weight: 800; }
       .seatp-wind { font-weight: 800; }
       .seatp-wind i { font-style: normal; font-size: 0.6rem; background: #b3261e; color: #fff; border-radius: 0.2rem; padding: 0 0.2rem; margin-left: 0.2rem; vertical-align: 0.1rem; }
-      .seatp-name { font-weight: 700; overflow: hidden; text-overflow: ellipsis; }
+      .seatp-name { font-weight: 700; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
       .dcard { flex: 1; min-height: 0; overflow: hidden; background: #1c232c; border: 2px solid #2c3746; border-radius: 0.45rem; padding: 0.25rem 0.45rem; box-sizing: border-box; display: flex; flex-direction: column; gap: 0.15rem; --tw: 0.95rem; --th: 1.29rem; }
       .dcard-fresh { border-color: #e6c229; box-shadow: 0 0 0 1px rgba(230, 194, 41, 0.35); }
       .dcard-none { color: #8d9bad; font-size: 0.7rem; justify-content: center; align-items: center; }
@@ -36,6 +38,20 @@
       .drow-bar i { display: block; height: 100%; background: #3987e5; border-radius: 0.2rem; }
       .drow-chosen .drow-bar i { background: #e6c229; }
       .drow-p { text-align: right; font-variant-numeric: tabular-nums; }
+      /* AI の読み（STREAM_UI §3.2.1）：候補ごとの放銃の確率（行の右端）と、名前の行の聴牌・和了の確率 */
+      .drow-reads { grid-template-columns: 1rem minmax(0, 5.6rem) 1fr 2.4rem 3.1rem; }
+      .drow-deal { text-align: right; font-variant-numeric: tabular-nums; color: #c3c2b7; font-weight: 400; }
+      .drow-deal small { font-size: 0.5rem; margin-right: 0.12rem; color: #8d9bad; }
+      .drow-deal[data-level="mid"] { color: #f2c46d; }
+      .drow-deal[data-level="high"] { color: #ff8a80; font-weight: 700; }
+      .rd { margin-left: auto; display: inline-flex; align-items: center; gap: 0.5rem; font-size: 0.62rem; font-weight: 700; font-variant-numeric: tabular-nums; flex: none; }
+      .rd small { font-size: 0.5rem; font-weight: 400; color: #c3c2b7; margin-right: 0.15rem; }
+      .rd-tenpai { display: inline-flex; align-items: center; gap: 0.15rem; }
+      .rd-meter { display: inline-block; width: 2.2rem; height: 0.42rem; background: #2a333f; border-radius: 0.2rem; overflow: hidden; }
+      .rd-meter i { display: block; height: 100%; background: #3987e5; }
+      .rd-tenpai[data-level="high"] { color: #ffb86b; }
+      .rd-tenpai[data-level="high"] .rd-meter i { background: #f08c2e; }
+      .rd-tenpai[data-level="riichi"] .rd-meter i { background: #c8463d; }
       .act { display: inline-flex; align-items: center; gap: 0.2rem; min-width: 0; overflow: hidden; }
       .act-tiles { display: inline-flex; gap: 1px; }
       .act-extra { font-size: 0.55rem; color: #c3c2b7; font-weight: 400; }
@@ -56,7 +72,7 @@
       #table .dora-top { font-size: 14px; color: #e6ebf2; }
       #left { position: relative; }
       /* 牌譜を読めなかったときの知らせ（卓の上に重ねる。学習の数字の表示は続ける） */
-      #notice { position: absolute; left: 1.2rem; right: 1.2rem; top: calc(23vh + 0.6rem); z-index: 5; padding: 0.5rem 0.8rem; border-radius: 0.45rem; background: rgba(74, 24, 20, 0.95); border: 2px solid #e66767; color: #fff; font-size: 0.8rem; font-weight: 700; line-height: 1.45; }
+      #notice { position: absolute; left: 1.2rem; right: 1.2rem; top: calc(var(--band) + 0.6rem); z-index: 5; padding: 0.5rem 0.8rem; border-radius: 0.45rem; background: rgba(74, 24, 20, 0.95); border: 2px solid #e66767; color: #fff; font-size: 0.8rem; font-weight: 700; line-height: 1.45; }
       #notice[hidden] { display: none; }
       /* 再生の操作（STREAM_UI §3.8）：マウスを乗せたときだけ出す */
       /* 卓の右側の空きに縦に並べる（位置と大きさは main.ts の controlsArea）。入りきらなければたたむ */
@@ -86,7 +102,7 @@
 
       .ctl-t { color: #c3c2b7; white-space: nowrap; }
       /* 手で操作しているときの小さな表示（配信にも映る） */
-      #modeBadge { position: absolute; right: 0.8rem; top: calc(23vh + 0.4rem); z-index: 6; padding: 0.12rem 0.55rem; border-radius: 0.35rem; background: rgba(230, 194, 41, 0.92); color: #1a1a19; font-size: 0.66rem; font-weight: 800; }
+      #modeBadge { position: absolute; right: 0.8rem; top: calc(var(--band) + 0.4rem); z-index: 6; padding: 0.12rem 0.55rem; border-radius: 0.35rem; background: rgba(230, 194, 41, 0.92); color: #1a1a19; font-size: 0.66rem; font-weight: 800; }
       #modeBadge[hidden], #toast[hidden], #liveBadge[hidden] { display: none; }
       /* 今流している局：最新のモデルで今打った局か、保存した牌譜か（卓の左下の隅に小さく） */
       #liveBadge { position: absolute; z-index: 6; box-sizing: border-box; padding: 0.1rem 0.45rem; border-radius: 0.35rem; background: rgba(28, 35, 44, 0.9); border: 1px solid #45526a; color: #c3c2b7; font-size: 0.56rem; line-height: 1.35; }
@@ -96,7 +112,7 @@
       #bgmBox.on { opacity: 1; pointer-events: auto; }
       #bgmBox[hidden] { display: none; }
       #bgmBox input { width: 6rem; }
-      #toast { position: absolute; left: 50%; top: calc(23vh + 3rem); transform: translateX(-50%); z-index: 9; max-width: 80%; white-space: pre-wrap; user-select: text; padding: 0.4rem 0.7rem; border-radius: 0.4rem; background: rgba(28, 35, 44, 0.97); border: 1px solid #3987e5; font-size: 0.62rem; }
+      #toast { position: absolute; left: 50%; top: calc(var(--band) + 3rem); transform: translateX(-50%); z-index: 9; max-width: 80%; white-space: pre-wrap; user-select: text; padding: 0.4rem 0.7rem; border-radius: 0.4rem; background: rgba(28, 35, 44, 0.97); border: 1px solid #3987e5; font-size: 0.62rem; }
       #empty { position: absolute; inset: 0; display: grid; place-items: center; font-size: 1.2rem; color: #c3c2b7; }
 
       /* 右の欄の中身は縮めない（入りきらないときは学習の出来事の行を減らす：trimTicker） */
@@ -173,6 +189,13 @@
       #now { flex: none; font-size: 0.6rem; color: #c3c2b7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       #now b { color: #f0efec; }
       #error { font-size: 0.6rem; color: #e66767; }
+      /* 低い画面（1280×720 など）：席の帯を詰める（上の --band と合わせて。後ろに置いて上の指定より優先する） */
+      @media (max-height: 800px) {
+        :root { --band: 20.5vh; }
+        .dcard { padding: 0.12rem 0.4rem; gap: 0.04rem; --tw: 0.8rem; --th: 1.09rem; }
+        .dcard-list { gap: 0; }
+        .seatp { gap: 0.1rem; }
+      }
     </style>
   </head>
   <body>

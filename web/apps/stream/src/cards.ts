@@ -3,6 +3,38 @@
 // 視点は回さない。並びは画面の上の席の位置に合わせる（左の席 → 左、右の席 → 右、下の席 → 真ん中）
 import type { Annotation, TableView } from "@mj/log-types";
 import { WIND_JA, actionLabel, relPos, tilesNow } from "@mj/render-2d";
+import type { PredictEntry } from "@mj/table-model";
+
+/**
+ * AI の読み（STREAM_UI §3.2.1、LOG_FORMAT §6.1 の predict）。注釈の predict は見えている情報だけから出した予測なので配信に出してよい
+ * （本当の値・相手の手牌・山は出さない）。エンジンの注釈の型は predict を持たないので、注釈の文を @mj/table-model の
+ * parsePredictEntries で読み、(kyoku_idx, event_idx, seat) のキーで判断カードと結び付ける
+ */
+export class StreamReads {
+  private readonly byKey = new Map<string, PredictEntry>();
+  constructor(readonly entries: PredictEntry[]) {
+    for (const e of entries) this.byKey.set(`${e.kyoku_idx}:${e.event_idx}:${e.seat}`, e);
+  }
+  get size(): number {
+    return this.entries.length;
+  }
+  at(a: Pick<Annotation, "kyoku_idx" | "event_idx" | "seat">): PredictEntry | undefined {
+    return this.byKey.get(`${a.kyoku_idx}:${a.event_idx}:${a.seat}`);
+  }
+  /** その局の、その席の今の時点までの最後の読み（reads か winner のあるもの） */
+  latest(kyoku: number, event: number, seat: number): PredictEntry | undefined {
+    let best: PredictEntry | undefined;
+    for (const e of this.entries) {
+      if (e.kyoku_idx !== kyoku || e.seat !== seat || e.event_idx > event) continue;
+      if (!e.predict.reads && !e.predict.winner) continue;
+      if (!best || e.event_idx > best.event_idx) best = e;
+    }
+    return best;
+  }
+}
+
+/** 確率の表記（整数の %。0.5% 未満は「<1%」） */
+const pc = (p: number): string => (p >= 0.995 ? "100%" : p < 0.005 ? "<1%" : `${Math.round(p * 100)}%`);
 
 /** 牌譜の players の name（学習のセッションが席ごとのモデルを書く予定：s1a@u2066・pool@u1700・rulebot）を見せる名前に */
 export function displayName(raw: string, runName: string | null): { short: string; long: string } {
@@ -59,7 +91,7 @@ export function lastDecisions(all: Annotation[], view: TableView): Map<number, A
   return out;
 }
 
-function cardEl(a: Annotation, fresh: boolean): HTMLElement {
+function cardEl(a: Annotation, fresh: boolean, pred: PredictEntry | undefined): HTMLElement {
   const card = document.createElement("div");
   card.className = fresh ? "dcard dcard-fresh" : "dcard";
   card.dataset.part = "decision-card";
@@ -84,10 +116,12 @@ function cardEl(a: Annotation, fresh: boolean): HTMLElement {
   card.append(head);
   if (policy.length > 0) {
     const list = document.createElement("div");
+    if (pred?.predict.candidates) card.dataset.reads = "1";
     list.className = "dcard-list";
     for (const [i, [act, p]] of policy.slice(0, TOP).entries()) {
       const row = document.createElement("div");
       row.className = act === a.decision ? "drow drow-chosen" : "drow";
+      if (pred?.predict.candidates) row.classList.add("drow-reads");
       const rank = document.createElement("span");
       rank.className = "drow-rank";
       rank.textContent = i === 0 ? "★" : String(i + 1);
@@ -100,6 +134,18 @@ function cardEl(a: Annotation, fresh: boolean): HTMLElement {
       pct.className = "drow-p";
       pct.textContent = p >= 0.995 ? "100%" : p < 0.005 ? "0%" : `${(p * 100).toFixed(0)}%`;
       row.append(rank, actionEl(act), bar, pct);
+      if (pred?.predict.candidates) {
+        // 候補ごとの放銃の確率（打牌・立直の候補だけ。鳴き・見送りなどは空ける）
+        const di = pred.predict.candidates.find((c) => c.action === act)?.deal_in;
+        const d = document.createElement("span");
+        d.className = "drow-deal";
+        if (typeof di === "number") {
+          d.dataset.part = "deal-in";
+          d.dataset.level = di >= 0.1 ? "high" : di >= 0.03 ? "mid" : "low";
+          d.innerHTML = `<small>放銃</small>${pc(di)}`;
+        }
+        row.append(d);
+      }
       list.append(row);
     }
     card.append(list);
@@ -143,10 +189,56 @@ function cardEl(a: Annotation, fresh: boolean): HTMLElement {
   return card;
 }
 
-/** 席の帯を描く */
-export function renderSeatBand(host: HTMLElement, view: TableView, all: Annotation[], viewSeat: number, runName: string | null): void {
+/** 名前の行の右の、AI（下の席）の読み：他家は聴牌の確率の目盛りと和了の確率、下の席は自分の和了と流局の確率 */
+function readsEl(view: TableView, seat: number, viewSeat: number, e: PredictEntry): HTMLElement | null {
+  const n = view.seats.length;
+  const rel = (seat - viewSeat + n) % n;
+  const box = document.createElement("span");
+  box.className = "rd";
+  box.dataset.part = "reads";
+  box.dataset.seat = String(seat);
+  const win = e.predict.winner;
+  if (rel !== 0) {
+    const r = e.predict.reads?.find((x) => x.seat_rel === rel);
+    if (r && typeof r.tenpai === "number") {
+      const riichi = !!view.seats[seat]?.riichi;
+      const t = document.createElement("span");
+      t.className = "rd-tenpai";
+      t.dataset.part = "read-tenpai";
+      // 立直していない相手を聴牌 50% 以上と読んだ（察知）
+      t.dataset.level = riichi ? "riichi" : r.tenpai >= 0.5 ? "high" : "low";
+      const meter = document.createElement("span");
+      meter.className = "rd-meter";
+      const fill = document.createElement("i");
+      fill.style.width = `${Math.max(2, Math.round(r.tenpai * 100))}%`;
+      meter.append(fill);
+      t.innerHTML = "<small>聴牌</small>";
+      t.append(meter, document.createTextNode(pc(r.tenpai)));
+      box.append(t);
+    }
+  }
+  if (win && win.length === n + 1 && typeof win[rel] === "number") {
+    const w = document.createElement("span");
+    w.className = "rd-win";
+    w.dataset.part = "read-win";
+    w.innerHTML = `<small>和了</small>${pc(win[rel]!)}`;
+    box.append(w);
+    if (rel === 0 && typeof win[n] === "number") {
+      const r = document.createElement("span");
+      r.className = "rd-win";
+      r.dataset.part = "read-ryukyoku";
+      r.innerHTML = `<small>流局</small>${pc(win[n]!)}`;
+      box.append(r);
+    }
+  }
+  return box.childElementCount > 0 ? box : null;
+}
+
+/** 席の帯を描く。reads を渡すと AI の読み（予測）も出す（?reads=0 で渡さない） */
+export function renderSeatBand(host: HTMLElement, view: TableView, all: Annotation[], viewSeat: number, runName: string | null, reads: StreamReads | null = null): void {
   const n = view.seats.length;
   const last = lastDecisions(all, view);
+  const mine = reads ? reads.latest(view.kyoku_idx, view.event_idx, viewSeat) : undefined;
   const panels = view.seats
     .map((s) => ({ s, p: relPos(s.seat, viewSeat, n) }))
     .sort((a, b) => ORDER.indexOf(a.p) - ORDER.indexOf(b.p));
@@ -164,9 +256,13 @@ export function renderSeatBand(host: HTMLElement, view: TableView, all: Annotati
     nm.dataset.part = "seat-name";
     nm.textContent = name.long;
     head.append(nm);
+    if (mine) {
+      const r = readsEl(view, s.seat, viewSeat, mine);
+      if (r) head.append(r);
+    }
     panel.append(head);
     const a = last.get(s.seat);
-    if (a) panel.append(cardEl(a, a.event_idx === view.event_idx));
+    if (a) panel.append(cardEl(a, a.event_idx === view.event_idx, reads?.at(a)));
     else {
       const none = document.createElement("div");
       none.className = "dcard dcard-none";

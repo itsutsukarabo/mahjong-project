@@ -225,6 +225,9 @@ test("shows a decision card for every seat's decision, without clipping or overl
   }
   // 抽選の牌譜（rl-u157）なので、最大確率でない手を選んだ判断がある
   expect(differs).toBeGreaterThan(0);
+  // 予測（predict.candidates・reads）のない注釈：AI の読みは何も出さない（STREAM_UI §3.2.1。出るほうは reads.spec.ts）
+  expect(await page.evaluate(() => window.__stream.reads())).toBe(0);
+  await expect(page.locator("[data-part=reads], [data-part=deal-in], .drow-reads")).toHaveCount(0);
   // カードどうしは重ならない（横に並ぶ）
   const boxes = await page.locator("[data-part=decision-card]").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().toJSON() as Box));
   expect(boxes.length).toBe(3);

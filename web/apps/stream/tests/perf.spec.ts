@@ -33,8 +33,8 @@ test.beforeAll(async ({}, info) => {
   writeFileSync(join(run, "config.json"), JSON.stringify({ name: "s1b5" }));
   const row = (u: number) => JSON.stringify({ update: u, time: T0 + u * 40, elapsed: u * 40, stage: "1b", totals: { kyokus: u * 1700 }, play: { latest: { hora_rate: 0.27 + (u % 7) / 300, deal_in_rate: 0.13, riichi_rate: 0.36, call_rate: 0.3, avg_hora_points: 8400 } } });
   writeFileSync(join(run, "stats.jsonl"), `${Array.from({ length: 1000 }, (_, i) => row(i + 1)).join("\n")}\n`);
-  // RuleBot 同士の半荘（10 局）と学習の自己対戦（注釈つき）
-  for (const [u, name, src] of [[999, "mjpy-777-100000001.fresh.greedy", "rulebot"], [1000, "mjpy-777-100000002.fresh.greedy", "rl-u157"]] as const) {
+  // RuleBot 同士の半荘（10 局）と学習の自己対戦（予測つきの注釈：AI の読みも描く。STREAM_UI §3.2.1）
+  for (const [u, name, src] of [[999, "mjpy-777-100000001.fresh.greedy", "rulebot"], [1000, "mjpy-777-100000002.fresh.greedy", "rl-s2b-predict"]] as const) {
     const d = join(run, "samples", `u${String(u).padStart(7, "0")}`);
     mkdirSync(d, { recursive: true });
     copyFileSync(join(fixtures, `${src}.mjlog.jsonl`), join(d, `${name}.mjlog.jsonl`));
@@ -79,13 +79,18 @@ async function measure(page: Page, seconds: number, throttle = 1): Promise<{ win
   // 「全部が違う」ではなく「続けて同じでない」で確かめる（同じ位置に 10 秒いたら止まっている）
   let prev = await pos();
   let same = 0;
+  // AI の読み（予測つきの注釈の牌譜を流している時間）も測っていること
+  const reads = () => page.evaluate(() => window.__stream.reads());
+  let readsSeen = await reads();
   for (let t = 0; t < seconds; t += 10) {
     await page.waitForTimeout(10_000);
     const now = await pos();
     if (now === prev) same++;
     prev = now;
+    readsSeen = Math.max(readsSeen, await reads());
   }
   expect(same, "playback advanced during every 10 seconds of the measurement").toBe(0);
+  expect(readsSeen, "a log with the AI's reads was played during the measurement").toBeGreaterThan(0);
   const windows = await page.evaluate(() => {
     const p = (window as unknown as { __perf: { flush(): PerfSummary; history: PerfSummary[] } }).__perf;
     p.flush();
