@@ -85,7 +85,11 @@ def pretrain(config: Path, init: Path, run: Path, updates: int, lr: float, out: 
     out.parent.mkdir(parents=True, exist_ok=True)
     meta = {"init": str(init), "source_update": src.get("update"), "source_name": src.get("name"), "updates": tr.update_idx, "lr": lr,
             "frozen_sha256": got, "run": str(run)}
-    torch.save({"model": tr.model.state_dict(), "update": 0, "name": f"{src.get('name')}+predict_v2", "predict_pretrain": meta}, out)
+    import dataclasses
+
+    # 学習のチェックポイントと同じく、モデルの設定と次元も書く（load_any・init_from・評価がそのまま読める）
+    torch.save({"model": tr.model.state_dict(), "update": 0, "name": f"{src.get('name')}+predict_v2", "predict_pretrain": meta,
+                "model_cfg": cfg.to_dict()["model"], "dims": dataclasses.asdict(tr.model.dims)}, out)
     (out.with_suffix(".json")).write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
     return meta
 

@@ -292,6 +292,11 @@ def test_d154_pretrain_changes_only_the_plan1_heads(tmp_path):
     c2.init_from = str(out)
     t2 = Trainer(c2, tmp_path / "s2d")
     assert frozen_digest(t2.model) == meta["frozen_sha256"]
+    # 評価の道具の読み方（load_any）でも読める：チェックポイントにモデルの設定と次元がある
+    from mjrl.diagnose import load_any
+
+    m2, _ = load_any(out, load(CONFIGS / "tiny-test.toml"), t2.model.dims)
+    assert m2.predict2 is not None
     # 続きから：もう一度呼ぶと、学んだ更新の数は変わらず、同じ結果
     meta2 = pretrain(cfg_path, init, tmp_path / "pre", 2, 1e-3, tmp_path / "init" / "v2b.pt")
     assert meta2["updates"] == meta["updates"] == 2
