@@ -251,17 +251,19 @@ test("measuring again closes the first page: only one page is open during the se
 });
 
 // わざと遅くした確かめ（2026-12-06 オーナーの判断）。今の判定（上限と比べ、超えたら 1 回だけ測り直す）でも、本当に重くなったら
-// 毎回落ちること。2026-12-06 の手元の実測では、どちらも 3 回とも上限を超えた（§3.10「CI の見張り」）。夜間だけ（MJ_PERF_SELFCHECK=1）
+// 毎回落ちること。2026-12-06 の手元の実測では、どちらも 3 回とも上限を超えた（§3.10「CI の見張り」）。夜間だけ（MJ_PERF_SELFCHECK=1）。
+// 向き：判定が遅さを見つけた（2 回とも上限を超えた）らこのテストは合格、見逃したら失敗（夜間が赤になるのは見逃したときだけ）。
+// MJ_PERF_SELFCHECK_NOSLOW=1 では遅くする処理を差し込まない：このテストが失敗する（見逃しを検出できる）ことを確かめる用
 for (const [label, slow] of [
   ["+14ms on every frame", { burn: 14 }],
   ["an 80ms stop every 2 seconds", { stop: 80, every: 2000 }],
 ] as const) {
-  test(`deliberately slow (${label}, CPU 4x slower): the judgment fails twice in a row`, async ({ page }) => {
+  test(`deliberately slow (${label}, CPU 4x slower): the judgment catches it (over the budget twice in a row)`, async ({ page }) => {
     test.skip(process.env.MJ_PERF_SELFCHECK !== "1", "夜間だけ（MJ_PERF_SELFCHECK=1）");
     test.setTimeout(360_000);
-    const j = await judge(`selfcheck ${label}`, page, 60, 4, BUDGET.slow4x, slow);
-    expect(j.first.problems.length, "over the budget on the first measurement").toBeGreaterThan(0);
-    expect(j.second?.problems.length ?? 0, "over the budget again on the second measurement").toBeGreaterThan(0);
+    const j = await judge(`selfcheck ${label}`, page, 60, 4, BUDGET.slow4x, process.env.MJ_PERF_SELFCHECK_NOSLOW === "1" ? {} : slow);
+    expect(j.first.problems.length, "the judgment missed the deliberate slowness on the first measurement (expected over the budget)").toBeGreaterThan(0);
+    expect(j.second?.problems.length ?? 0, "the judgment missed the deliberate slowness on the second measurement (expected over the budget again)").toBeGreaterThan(0);
     expect(j.second!.pages).toBe(1);
     test.info().annotations.length = 0;
   });
