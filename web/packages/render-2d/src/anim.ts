@@ -99,18 +99,22 @@ export interface FlashUse {
   kyoku_idx: number;
   event_idx: number;
   actor: number;
-  kind: "kita" | "ankan" | "kakan";
+  /** dahai は対戦モードの河のツモ切り（GAME_UI §4。RenderOptions.tsumogiriDim = "flash"） */
+  kind: "kita" | "ankan" | "kakan" | "dahai";
   tile: string;
   meld_index: number | null;
   kita_index: number | null;
+  /** dahai：河の何枚目か */
+  river_index?: number | null;
 }
 
 /**
- * 色を変える牌の要素：北抜きは抜いた北、加槓は加えた牌、暗槓はツモった牌として見せる表の 1 枚（meldLayout の drawn。
+ * 色を変える牌の要素：対戦モードの河のツモ切りは河に置いた牌、北抜きは抜いた北、加槓は加えた牌、暗槓はツモった牌として見せる表の 1 枚（meldLayout の drawn。
  * D-145 の判断 1：伏せた牌の色はどの場合も変えない）
  */
 export function flashElement(root: HTMLElement, u: FlashUse): HTMLElement | null {
   const q = (k: string) => root.querySelector<HTMLElement>(`[data-key="${k}"]`);
+  if (u.kind === "dahai") return u.river_index == null ? null : q(placeKey({ kind: "river", seat: u.actor, index: u.river_index }));
   if (u.kind === "kita") return u.kita_index === null ? null : q(placeKey({ kind: "kita", seat: u.actor, index: u.kita_index }));
   if (u.meld_index === null) return null;
   if (u.kind === "kakan") return q(placeKey({ kind: "kakan", seat: u.actor, index: u.meld_index }));

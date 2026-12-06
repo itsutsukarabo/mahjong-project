@@ -1,0 +1,206 @@
+[
+  {
+    "name": "reach_and_win",
+    "seed": "0x8",
+    "seat": 2,
+    "actions": [
+      "dahai:4p",
+      "dahai:C",
+      "dahai:W",
+      "dahai:F:tsumogiri",
+      "dahai:1m:tsumogiri",
+      "dahai:9m",
+      "dahai:9s",
+      "dahai:9p:tsumogiri",
+      "dahai:2s",
+      "dahai:E:tsumogiri",
+      "dahai:2p",
+      "reach:6s",
+      "ron"
+    ]
+  },
+  {
+    "name": "tsumo",
+    "seed": "0xc",
+    "seat": 0,
+    "actions": [
+      "dahai:F",
+      "dahai:C",
+      "dahai:F:tsumogiri",
+      "dahai:8p",
+      "dahai:3s",
+      "reach:2s",
+      "kita:tsumogiri",
+      "tsumo"
+    ]
+  },
+  {
+    "name": "ron",
+    "seed": "0x6",
+    "seat": 0,
+    "actions": [
+      "dahai:E:tsumogiri",
+      "dahai:1p",
+      "dahai:2p:tsumogiri",
+      "kita:tsumogiri",
+      "dahai:9m:tsumogiri",
+      "dahai:9s",
+      "pon:C,C",
+      "dahai:9p",
+      "dahai:S:tsumogiri",
+      "dahai:1m:tsumogiri",
+      "dahai:4p:tsumogiri",
+      "dahai:5p:tsumogiri",
+      "pass",
+      "dahai:3s:tsumogiri",
+      "ron"
+    ]
+  },
+  {
+    "name": "pon",
+    "seed": "0x2",
+    "seat": 2,
+    "actions": [
+      "kita",
+      "dahai:E",
+      "dahai:P",
+      "dahai:C",
+      "dahai:6p",
+      "pon:8p,8p",
+      "dahai:F",
+      "dahai:F",
+      "dahai:3p",
+      "dahai:2s",
+      "dahai:1s",
+      "dahai:1s",
+      "dahai:9p",
+      "dahai:1p:tsumogiri",
+      "ron"
+    ]
+  },
+  {
+    "name": "pass_on_pon",
+    "seed": "0x2",
+    "seat": 2,
+    "actions": [
+      "kita",
+      "dahai:E",
+      "dahai:P",
+      "dahai:C",
+      "dahai:6p",
+      "pass",
+      "pass",
+      "dahai:C:tsumogiri",
+      "dahai:1p:tsumogiri",
+      "reach:8p"
+    ]
+  },
+  {
+    "name": "ankan",
+    "seed": "0x42",
+    "seat": 0,
+    "actions": [
+      "dahai:C",
+      "dahai:1m",
+      "dahai:E:tsumogiri",
+      "kita:tsumogiri",
+      "dahai:F:tsumogiri",
+      "dahai:1m:tsumogiri",
+      "dahai:9m",
+      "ankan:6s",
+      "dahai:3p",
+      "dahai:2p:tsumogiri",
+      "dahai:5p:tsumogiri",
+      "dahai:5sr",
+      "reach:3s"
+    ]
+  },
+  {
+    "name": "kakan",
+    "seed": "0x5",
+    "seat": 2,
+    "actions": [
+      "dahai:S",
+      "dahai:P",
+      "kita:tsumogiri",
+      "dahai:E",
+      "pon:C,C",
+      "dahai:F",
+      "dahai:9m",
+      "dahai:5pr",
+      "dahai:1p",
+      "dahai:W:tsumogiri",
+      "pon:1m,1m",
+      "dahai:1p",
+      "dahai:2p",
+      "kakan:C",
+      "kakan:1m",
+      "dahai:2p"
+    ]
+  },
+  {
+    "name": "kita_drawn",
+    "seed": "0x7f",
+    "seat": 1,
+    "actions": [
+      "kita:tsumogiri",
+      "kita",
+      "dahai:1m",
+      "pon:P,P",
+      "dahai:9m",
+      "dahai:2p",
+      "dahai:1s",
+      "ron"
+    ]
+  },
+  {
+    "name": "kita_hand",
+    "seed": "0x7f",
+    "seat": 1,
+    "actions": [
+      "kita",
+      "kita",
+      "dahai:1m",
+      "pon:P,P",
+      "dahai:9m",
+      "dahai:2p",
+      "dahai:1s",
+      "ron"
+    ]
+  },
+  {
+    "name": "kyushu",
+    "seed": "0x16",
+    "seat": 1,
+    "actions": [
+      "kyushu"
+    ]
+  },
+  {
+    "name": "exhaustive_draw",
+    "seed": "0x5",
+    "seat": 2,
+    "actions": [
+      "dahai:S",
+      "dahai:P",
+      "kita:tsumogiri",
+      "dahai:E",
+      "pon:C,C",
+      "dahai:F",
+      "dahai:9m",
+      "dahai:5pr",
+      "dahai:1p",
+      "dahai:W:tsumogiri",
+      "pass",
+      "dahai:1m",
+      "dahai:1m",
+      "dahai:1p",
+      "dahai:2p",
+      "dahai:2p",
+      "dahai:S:tsumogiri",
+      "dahai:7s",
+      "dahai:7p:tsumogiri",
+      "dahai:8p:tsumogiri"
+    ]
+  }
+]

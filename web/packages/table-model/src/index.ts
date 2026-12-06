@@ -6,6 +6,7 @@ import { type DrawnUse, checkDrawnUses } from "./drawn";
 export * from "./band";
 export * from "./cues";
 export * from "./drawn";
+export * from "./game-controls";
 export * from "./melds";
 export * from "./predict";
 

@@ -13,6 +13,9 @@ crate-type = ["cdylib", "rlib"]
 # WASM では OS の乱数を使わない（牌山の塩は作らない）
 mj-log = { workspace = true, default-features = false }
 mj-core.workspace = true
+# 対戦モード（game.rs、段 G1）：相手の RuleBot と、相手の観測（G3 でモデルに渡す。D-043）
+mj-bots.workspace = true
+mj-features.workspace = true
 serde_json.workspace = true
 wasm-bindgen = "=0.2.130"
 

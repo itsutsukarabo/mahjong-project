@@ -11,6 +11,7 @@
 use wasm_bindgen::prelude::*;
 
 pub mod drawn;
+pub mod game;
 pub mod truth;
 
 #[wasm_bindgen]
@@ -63,4 +64,60 @@ pub fn parse_annotations(jsonl: &str) -> Result<String, JsError> {
 #[wasm_bindgen]
 pub fn predict_truth(jsonl: &str, keys_json: &str) -> Result<String, JsError> {
     truth::predict_truth(jsonl, keys_json).map_err(|e| JsError::new(&e))
+}
+
+/// 対戦モード（段 G1、docs/spec/GAME_PROTOCOL.md）：Worker の中で 1 局戦を進める（`game.rs`）。
+/// 画面へ渡すのは `update` の中身（人の席から見てよいものだけ）と、終わった後の `finished_log` だけ
+#[wasm_bindgen]
+pub struct GameSession {
+    inner: game::Session,
+}
+
+#[wasm_bindgen]
+impl GameSession {
+    /// `start` の設定（JSON：seed・human_seat・salt・game_id・players・engine_git）
+    #[wasm_bindgen(constructor)]
+    pub fn new(config_json: &str) -> Result<GameSession, JsError> {
+        let cfg = game::Config::from_json(config_json).map_err(|e| JsError::new(&e))?;
+        let inner = game::Session::new(cfg).map_err(|e| JsError::new(&e))?;
+        Ok(GameSession { inner })
+    }
+
+    /// 席視点版の牌譜の `from` 行目からの差分（GAME_PROTOCOL §5 の update）の JSON
+    pub fn update(&self, from: usize) -> Result<String, JsError> {
+        let v = self.inner.update(from).map_err(|e| JsError::new(&e))?;
+        Ok(v.to_string())
+    }
+
+    /// 相手の席の選択肢 `[[席, [表記…]], …]` の JSON（人の席は入らない）
+    pub fn opponents(&self) -> String {
+        serde_json::to_string(&self.inner.pending().bots).expect("serialize")
+    }
+
+    /// RuleBot の行動（表記）
+    pub fn rulebot(&self, seat: u8) -> Result<String, JsError> {
+        self.inner.rulebot(seat).map_err(|e| JsError::new(&e))
+    }
+
+    /// 相手の席の観測（方策の入力・合法手のマスク）の JSON。G3 でモデルに渡す
+    pub fn observation(&self, seat: u8) -> Result<String, JsError> {
+        let v = self.inner.observation(seat).map_err(|e| JsError::new(&e))?;
+        Ok(v.to_string())
+    }
+
+    /// 判断ポイントの全部の席の行動 `[[席, 表記], …]` を受け取って進める（拒んだら例外で、何も変わらない）
+    pub fn act(&mut self, actions_json: &str) -> Result<(), JsError> {
+        let a: Vec<(u8, String)> =
+            serde_json::from_str(actions_json).map_err(|e| JsError::new(&format!("act: {e}")))?;
+        self.inner.act(&a).map_err(|e| JsError::new(&e))
+    }
+
+    pub fn is_over(&self) -> bool {
+        self.inner.is_over()
+    }
+
+    /// 全情報版の牌譜（JSONL）。終わってからだけ
+    pub fn finished_log(&self) -> Result<String, JsError> {
+        self.inner.finished_log().map_err(|e| JsError::new(&e))
+    }
 }

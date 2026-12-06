@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>対戦（AI と打つ）</title>
+    <style>
+      :root { color-scheme: dark; }
+      html, body { height: 100%; }
+      body {
+        margin: 0; background: #0d141c; color: #e6ebf2; overflow: hidden;
+        font-family: "Noto Sans CJK JP", "Noto Sans JP", "Yu Gothic UI", "Meiryo", sans-serif; font-size: 13px;
+        display: grid; grid-template-rows: auto minmax(0, 1fr) auto;
+      }
+      button, select, input { font: inherit; color: inherit; }
+      button { background: #1d2938; border: 1px solid #3a4a5e; border-radius: 6px; cursor: pointer; }
+      button:disabled { opacity: .4; cursor: default; }
+      #topbar { display: flex; gap: 14px; align-items: center; padding: 4px 10px; height: 36px; box-sizing: border-box; background: #121b26; border-bottom: 1px solid #243244; }
+      #topbar label { display: flex; gap: 4px; align-items: center; white-space: nowrap; }
+      #topbar .title { font-weight: 700; }
+      #status { margin-left: auto; color: #8d9bad; white-space: nowrap; }
+      #table { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+      #controls { display: flex; gap: 8px; align-items: center; justify-content: center; min-height: 64px; padding: 6px 10px; background: #121b26; border-top: 1px solid #243244; box-sizing: border-box; }
+      #controls button { min-width: 84px; height: 48px; font-size: 17px; font-weight: 700; padding: 0 14px; }
+      #controls button[data-action="pass"], #controls button[data-cancel] { font-weight: 400; }
+      #controls .hint { color: #8d9bad; }
+      /* 押せる区画・押せない区画（帯の区画を押して打牌する。GAME_UI §7） */
+      body[data-turn="1"] #table .slot[data-enabled="1"] { cursor: pointer; }
+      body[data-turn="1"] #table .slot[data-enabled="1"]:hover .tile { transform: translateY(-6px); }
+      body[data-turn="1"] #table .slot[data-enabled="0"] .tile { opacity: .55; }
+      /* 対局中に AI の読み・予測は出さない（オーナーの要件 7）。帯の下の「注釈なし」も出さない */
+      #table .ai-none { display: none; }
+      #end { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 60; display: flex; gap: 10px; align-items: center; background: rgba(18,27,38,.95); border: 1px solid #3a4a5e; border-radius: 10px; padding: 10px 14px; }
+      #end[hidden] { display: none; }
+      #end button { height: 40px; padding: 0 14px; font-size: 15px; }
+      #end .scores { font-variant-numeric: tabular-nums; margin-right: 6px; }
+      #error { position: fixed; left: 8px; bottom: 80px; right: 8px; color: #ffb4a9; white-space: pre-wrap; pointer-events: none; z-index: 200; }
+      #error:empty { display: none; }
+    </style>
+  </head>
+  <body>
+    <header id="topbar">
+      <span class="title">対戦（天鳳三麻・1 局戦、相手は RuleBot）</span>
+      <label title="ツモ和了・ロンができたら聞かずに和了る"><input id="autoWin" type="checkbox" /> 自動和了</label>
+      <label title="ポン・カンができても聞かずに見送る（ロンは聞く）"><input id="noCalls" type="checkbox" /> 鳴きなし</label>
+      <label title="ツモった牌をそのまま切る（ツモ和了・ロンができるときは聞く）"><input id="autoDiscard" type="checkbox" /> ツモ切り</label>
+      <span id="status"></span>
+    </header>
+    <main id="table"></main>
+    <footer id="controls"></footer>
+    <div id="end" hidden>
+      <span class="scores" id="endScores"></span>
+      <button id="again">もう 1 局</button>
+      <button id="save">牌譜を保存</button>
+      <button id="openReplay">牌譜再生で開く</button>
+    </div>
+    <div id="error"></div>
+    <script type="module" src="./src/game/main.ts"></script>
+  </body>
+</html>

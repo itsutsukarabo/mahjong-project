@@ -1,5 +1,5 @@
 {
   "extends": "../../tsconfig.base.json",
-  "compilerOptions": { "types": ["vite/client", "node"] },
+  "compilerOptions": { "types": ["vite/client", "node"], "resolveJsonModule": true },
   "include": ["src", "tests", "vite.config.ts", "playwright.config.ts"]
 }

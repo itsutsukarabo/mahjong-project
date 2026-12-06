@@ -1,0 +1,81 @@
+// 対戦モードの画面の側の受け口（GAME_PROTOCOL）。局を進める側（game-worker.ts）に start・act・log を送り、update などを受け取る。
+// Phase 3 で対戦サーバーに置き換えるときは、同じ形のメッセージを WebSocket でやり取りする別の実装に替える。
+import type { GameConfig, GameMessage, GameRequest, OpponentKind, SelfplayResult } from "./game-protocol";
+
+export class GameClient {
+  private worker: Worker;
+  private listeners: ((m: GameMessage) => void)[] = [];
+
+  constructor() {
+    this.worker = new Worker(new URL("./game-worker.ts", import.meta.url), { type: "module" });
+    this.worker.onmessage = (ev: MessageEvent<GameMessage>) => {
+      for (const l of [...this.listeners]) l(ev.data);
+    };
+  }
+
+  private send(r: GameRequest): void {
+    this.worker.postMessage(r);
+  }
+
+  /** update・rejected・error を受け取る */
+  onMessage(f: (m: GameMessage) => void): void {
+    this.listeners.push(f);
+  }
+
+  private once<T extends GameMessage["type"]>(type: T): Promise<Extract<GameMessage, { type: T }>> {
+    return new Promise((resolve, reject) => {
+      const f = (m: GameMessage) => {
+        if (m.type === type || m.type === "error") {
+          this.listeners = this.listeners.filter((x) => x !== f);
+          if (m.type === "error") reject(new Error(m.message));
+          else resolve(m as Extract<GameMessage, { type: T }>);
+        }
+      };
+      this.listeners.push(f);
+    });
+  }
+
+  start(config: GameConfig, opponent: OpponentKind = "rulebot", botDelayMs = 600): void {
+    this.send({ op: "start", config, opponent, botDelayMs });
+  }
+
+  /** 人の行動（人の表記） */
+  act(action: string): void {
+    this.send({ op: "act", action });
+  }
+
+  /** 全情報版の牌譜（終わってからだけ） */
+  async finishedLog(): Promise<string> {
+    const p = this.once("log");
+    this.send({ op: "log" });
+    return (await p).text;
+  }
+
+  /** テスト用：Worker の中で RuleBot 同士を回す */
+  async selfplay(games: number, seed: number): Promise<SelfplayResult> {
+    const p = this.once("selfplay");
+    this.send({ op: "selfplay", games, seed });
+    return (await p).result;
+  }
+
+  terminate(): void {
+    this.worker.terminate();
+  }
+}
+
+/** 16 進の乱数（crypto.getRandomValues） */
+export function randomHex(bytes: number): string {
+  const b = new Uint8Array(bytes);
+  crypto.getRandomValues(b);
+  return [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+}
+
+/** 新しい対局の設定：種・塩・人の席は crypto.getRandomValues（GAME_PROTOCOL §3）。テストでは種と席を決められる */
+export function newGameConfig(opts: { seed?: string | null; humanSeat?: number | null; names: { human: string; opponent: string }; engineGit: string }): GameConfig {
+  const seed = opts.seed ?? `0x${randomHex(8)}`;
+  const seatByte = new Uint8Array(1);
+  crypto.getRandomValues(seatByte);
+  const human = opts.humanSeat ?? seatByte[0]! % 3;
+  const players = [0, 1, 2].map((s) => (s === human ? opts.names.human : opts.names.opponent));
+  return { seed, human_seat: human, salt: randomHex(16), game_id: `game-${new Date().toISOString().replace(/[-:.TZ]/g, "").slice(0, 14)}-${randomHex(4)}`, players, engine_git: opts.engineGit };
+}

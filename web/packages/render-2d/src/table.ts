@@ -40,6 +40,11 @@ export interface RenderOptions {
   rankless?: number[];
   /** ツモった牌でした暗槓：`席:副露の番号` → ツモった牌（表の 1 枚をツモった牌として見せる。ReplayModel.ankanDrawn） */
   ankanDrawn?: Record<string, string>;
+  /**
+   * 河のツモ切りの牌の色（GAME_UI §4）：`stay`（観戦の画面。ずっと少し暗い、既定）／`flash`（対戦モード。ここでは暗くせず、
+   * 置いたときに Flashes で 2 秒・0.2 秒だけ色を変える。class は river-tsumogiri-flash）
+   */
+  tsumogiriDim?: "stay" | "flash";
 }
 
 /** 要素の大きさと位置を、盤の座標の中心 (x, y) と回転で決める（回転は要素の中心のまわり） */
@@ -60,6 +65,8 @@ let activeTiles: TileRenderer | null = null;
 /** 今描いている卓の、ツモった牌でした暗槓（RenderOptions.ankanDrawn） */
 let activeAnkanDrawn: Record<string, string> = {};
 const drawnOf = (seat: number, i: number): string | undefined => activeAnkanDrawn[`${seat}:${i}`];
+/** 今描いている卓の、河のツモ切りの色（RenderOptions.tsumogiriDim） */
+let activeTsumogiriDim: "stay" | "flash" = "stay";
 
 /** 牌の大きさを CSS の変数にする（その中の .tile がこの大きさになる）。一枚絵で描くなら、その大きさに合う段も */
 function sized(e: HTMLElement, w: number): HTMLElement {
@@ -136,7 +143,7 @@ function riverEl(s: SeatView, tiles: TileRenderer, perRow = 6): HTMLElement {
       river.append(row);
       row = el("div", "river-row");
     }
-    const classes = [r.tsumogiri ? "river-tsumogiri" : "river-tedashi"];
+    const classes = [r.tsumogiri ? (activeTsumogiriDim === "flash" ? "river-tsumogiri-flash" : "river-tsumogiri") : "river-tedashi"];
     if (r.called) classes.push("river-called");
     if (r.ron) classes.push("river-ron");
     if (r.riichi) classes.push("river-riichi");
@@ -433,6 +440,7 @@ export function render(container: HTMLElement, view: TableView, opts: RenderOpti
   const tiles = opts.tiles ?? tilesNow();
   activeTiles = tiles;
   activeAnkanDrawn = opts.ankanDrawn ?? {};
+  activeTsumogiriDim = opts.tsumogiriDim ?? "stay";
   const m = opts.metrics;
   const turn = turnSeat(view);
   const stage = el("div", `stage stage-${m.layout}`);

@@ -44,6 +44,7 @@
    - 再生画面に操作を足す形で作る
    - 打牌は手牌の下の帯の区画を押して選べるようにする（区画と行動の表記の対応は `@mj/table-model` の `bandSlots`。REPLAY_UI §4.2）
    - 他家の打牌・北抜き・暗槓・加槓の見せ方、ツモ切りの色、人の北抜きの選び方は `docs/spec/GAME_UI.md`（D-145）
+   - 段 G1（2026-12-06）：ブラウザの Worker の中で局を進め（WASM の `GameSession`）、相手は RuleBot。画面は `web/apps/replay/game.html`。やり取りの形は `docs/spec/GAME_PROTOCOL.md`、画面は GAME_UI §7。学習したモデル（ONNX）は段 G3 で相手の打ち手に入れる（GAME_PROTOCOL §6）
 
 ## 品質（高画質・高フレームレート）
 

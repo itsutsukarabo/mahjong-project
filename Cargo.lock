@@ -281,7 +281,9 @@ dependencies = [
 name = "mj-wasm"
 version = "0.1.0"
 dependencies = [
+ "mj-bots",
  "mj-core",
+ "mj-features",
  "mj-log",
  "rand_chacha",
  "rand_core",
