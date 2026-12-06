@@ -21,8 +21,9 @@ export default defineConfig({
       name: "phone",
       use: { ...devices["Desktop Chrome"], viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
     },
-    // 配信画面（web/apps/stream、1920×1080）も CI の同じ Playwright で回す。サーバーはそのテストが自分で起動する
-    ...streamProjects("replay"),
+    // 配信画面（web/apps/stream、1920×1080）も CI の同じ Playwright で回す。サーバーはそのテストが自分で起動する。
+    // 重さのテスト（stream-perf）は pc・phone・配信画面のテストが全部終わってから一人で回す
+    ...streamProjects("replay", ["pc", "phone"]),
   ],
   webServer: {
     command: "pnpm preview",

@@ -1,6 +1,8 @@
 // 重さの上限を守る（STREAM_UI §3.10）：配信画面を数分流して、コマの間隔と 50ms 以上止まる処理（long task）を測り、
 // 上限を超えたら失敗にする。CPU を 4 倍遅くした条件でも測る。1920×1080 の project でだけ回す（CI の時間を抑える）。
-// CI の機械（ヘッドレス・GPU なし）での上限で、実際の配信の PC の上限（§3.10 の表）より緩い。悪くなったことに気づくための見張り
+// CI の機械（ヘッドレス・GPU なし）での上限で、実際の配信の PC の上限（§3.10 の表）より緩い。悪くなったことに気づくための見張り。
+// ほかのテストが全部終わってから、この file だけを一人で回す（project「stream-perf」、playwright.project.ts。2026-12-06 オーナーの判断：案 B）。
+// わざと遅くした確かめ（MJ_PERF_SELFCHECK=1 のときだけ。夜間）：本当に重くなったら今の判定で必ず落ちること
 import { type ChildProcess, execSync, spawn } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -26,7 +28,7 @@ let server: ChildProcess | null = null;
 let base = "";
 
 test.beforeAll(async ({}, info) => {
-  test.skip(info.project.name !== "stream", "1920×1080 の project でだけ測る");
+  test.skip(info.project.name !== "stream-perf", "性能の project（stream-perf、1920×1080、ほかのテストの後に一人で）でだけ測る");
   dist = join(app, `dist-test-perf-${info.workerIndex}`);
   execSync(`pnpm exec vite build --outDir ${dist} --emptyOutDir`, { cwd: app, stdio: "ignore" });
   run = mkdtempSync(join(tmpdir(), "mj-stream-perf-"));
@@ -61,12 +63,84 @@ test.afterAll(() => {
   if (dist) rmSync(dist, { recursive: true, force: true });
 });
 
+/** わざと重くする（テストの側から差し込む。画面のコードは変えない）：コマごとに burn ms、every ms ごとに stop ms 止める */
+interface Slow {
+  burn?: number;
+  stop?: number;
+  every?: number;
+}
+
+/**
+ * その回の機械の速さ（記録だけ。判定には使わない：2026-12-06 オーナーの判断）。CPU を遅くする前の同じページで、
+ * 決まった計算（数の並べ替え・文字列・DOM を作って測る）を、1 回の慣らしの後に 7 回して中央値の ms を返す
+ */
+async function machineBench(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const once = () => {
+      const t = performance.now();
+      const a: number[] = [];
+      for (let i = 0; i < 200_000; i++) a.push((i * 7919) % 100_003);
+      a.sort((x, y) => x - y);
+      let s = "";
+      for (let i = 0; i < 20_000; i++) s += String.fromCharCode(48 + (a[i]! % 40));
+      const box = document.createElement("div");
+      for (let i = 0; i < 2000; i++) {
+        const d = document.createElement("div");
+        d.textContent = s.slice(i, i + 8);
+        box.appendChild(d);
+      }
+      document.body.appendChild(box);
+      const h = box.offsetHeight;
+      box.remove();
+      return performance.now() - t + (h < 0 ? 1 : 0);
+    };
+    once(); // 1 回目は JIT の準備で遅い（手元で 27〜44ms とぶれた）ので数えない。数えると 29.5〜32.9ms（8 回）
+    const ms = Array.from({ length: 7 }, once).sort((x, y) => x - y);
+    return Math.round(ms[3]! * 10) / 10;
+  });
+}
+
+/** CI の機械のふだんの machineBench（ms）。記録が集まるまでは null（倍率を書かない）。§3.10「CI の見張り」 */
+export const CI_BENCH_MS: number | null = null;
+
+const benchText = (ms: number) => (CI_BENCH_MS ? `${ms}ms = x${(ms / CI_BENCH_MS).toFixed(2)} of the usual CI machine (${CI_BENCH_MS}ms)` : `${ms}ms`);
+
+interface Measured {
+  windows: PerfSummary[];
+  minutes: number;
+  /** 測っている間に、この browser context で開いていたページの数の最大（測り直しで前のページが残っていないこと） */
+  pages: number;
+  bench: number;
+}
+
 /** 画面を流して seconds 秒測る（最初の warmup 秒は除く）。10 秒ごとのまとめを返す */
-async function measure(page: Page, seconds: number, throttle = 1): Promise<{ windows: PerfSummary[]; minutes: number }> {
+async function measure(page: Page, seconds: number, throttle = 1, slow: Slow = {}, checkReads = true): Promise<Measured> {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(String(e)));
+  const ctx = page.context();
+  let pages = ctx.pages().length;
+  // 機械の速さ（新しいページの about:blank で、CPU を遅くする前に。記録だけ）
+  const bench = await machineBench(page);
+  if (slow.burn || slow.stop) {
+    await page.addInitScript(([burn, stop, every]) => {
+      const spin = (ms: number) => {
+        const t = performance.now();
+        while (performance.now() - t < ms) {
+          // わざと CPU を使う
+        }
+      };
+      if (burn > 0) {
+        const f = () => {
+          spin(burn);
+          requestAnimationFrame(f);
+        };
+        requestAnimationFrame(f);
+      }
+      if (stop > 0) setInterval(() => spin(stop), every);
+    }, [slow.burn ?? 0, slow.stop ?? 0, slow.every ?? 2000] as const);
+  }
   if (throttle > 1) {
-    const cdp = await page.context().newCDPSession(page);
+    const cdp = await ctx.newCDPSession(page);
     await cdp.send("Emulation.setCPUThrottlingRate", { rate: throttle });
   }
   // 牌の動きは入れたまま、速めに流す（1 手 150ms）。BGM は CI では切る（音の装置がない）
@@ -84,30 +158,31 @@ async function measure(page: Page, seconds: number, throttle = 1): Promise<{ win
   let readsSeen = await reads();
   for (let t = 0; t < seconds; t += 10) {
     await page.waitForTimeout(10_000);
+    pages = Math.max(pages, ctx.pages().length);
     const now = await pos();
     if (now === prev) same++;
     prev = now;
     readsSeen = Math.max(readsSeen, await reads());
   }
   expect(same, "playback advanced during every 10 seconds of the measurement").toBe(0);
-  expect(readsSeen, "a log with the AI's reads was played during the measurement").toBeGreaterThan(0);
+  if (checkReads) expect(readsSeen, "a log with the AI's reads was played during the measurement").toBeGreaterThan(0);
   const windows = await page.evaluate(() => {
     const p = (window as unknown as { __perf: { flush(): PerfSummary; history: PerfSummary[] } }).__perf;
     p.flush();
     return p.history.slice(1);
   });
   expect(errors).toEqual([]);
-  return { windows: windows.filter((w) => !w.hidden && w.frames > 0), minutes: seconds / 60 };
+  return { windows: windows.filter((w) => !w.hidden && w.frames > 0), minutes: seconds / 60, pages, bench };
 }
 
 /** 上限を超えたものの一覧（空なら合格） */
-function problems(name: string, r: { windows: PerfSummary[]; minutes: number }, b: (typeof BUDGET)["normal"]): string[] {
+function problems(name: string, r: Measured, b: (typeof BUDGET)["normal"]): string[] {
   const w = r.windows;
   const p95 = Math.max(...w.map((x) => x.p95));
   const over50 = w.reduce((a, x) => a + x.over50, 0);
   const longs = w.reduce((a, x) => a + x.longTasks, 0);
   const longMax = Math.max(0, ...w.map((x) => x.longMax));
-  console.log(`${name}: windows ${w.length}, worst p95 ${p95}ms, over50 ${over50}, long tasks ${longs} (max ${longMax}ms), heap ${w[0]?.heapMB}→${w.at(-1)?.heapMB}MB, dom ${w[0]?.nodes}→${w.at(-1)?.nodes}`);
+  console.log(`${name}: windows ${w.length}, worst p95 ${p95}ms, over50 ${over50}, long tasks ${longs} (max ${longMax}ms), heap ${w[0]?.heapMB}→${w.at(-1)?.heapMB}MB, dom ${w[0]?.nodes}→${w.at(-1)?.nodes}, machine bench ${benchText(r.bench)}`);
   const out: string[] = [];
   if (w.length === 0) out.push("no windows");
   if (p95 > b.p95) out.push(`worst 10s-window p95 frame time ${p95} > ${b.p95}`);
@@ -117,31 +192,77 @@ function problems(name: string, r: { windows: PerfSummary[]; minutes: number }, 
   return out;
 }
 
+interface Judged {
+  first: { problems: string[]; pages: number; bench: number };
+  second?: { problems: string[]; pages: number; bench: number };
+  /** 測り直しの前に閉じた 1 回目のページ */
+  firstPage: Page;
+}
+
 /**
- * 測って上限と比べる。超えたら、新しいページでもう 1 回だけ測り、2 回とも超えたときだけ失敗にする。
- * CI の機械のぶれで、1 分のうちの 10 秒の 1 つだけがコマ 1 枚ぶん（16.7ms → 33.3ms → 50ms と飛ぶ）遅れて落ちることがあるため
- * （STREAM_UI §3.10.1）。上限そのものは緩めない：本当に重くなったら 2 回とも超えて落ちる。測り直したことは結果に残す
+ * 測って上限と比べる。超えたら、1 回目のページを閉じてから新しいページでもう 1 回だけ測る。2 回とも超えたときだけ失敗（呼ぶ側）。
+ * CI の機械のぶれで、1 分のうちの 10 秒の 1 つだけがコマ 1 枚ぶん遅れて落ちることがあるため（STREAM_UI §3.10）。
+ * 1 回目のページを閉じるのは、閉じないと CPU を遅くしたまま配信画面を流し続け、2 回目が CPU を取り合って不利になるため
+ * （2026-12-06 の調べ：run 47582353140 の 1 回目は 50ms 超のコマ 36、2 回目は 129。案 A）
  */
-async function checkWithRetry(name: string, page: Page, seconds: number, throttle: number, b: (typeof BUDGET)["normal"]): Promise<void> {
-  const first = problems(name, await measure(page, seconds, throttle), b);
-  if (first.length === 0) return;
-  test.info().annotations.push({ type: "perf-retry", description: `${name}: ${first.join("; ")}` });
-  console.log(`${name}: over the budget once (${first.join("; ")}), measuring again`);
-  const again = await page.context().newPage();
-  try {
-    const second = problems(`${name} (again)`, await measure(again, seconds, throttle), b);
-    expect(second, `${name}: over the budget twice in a row (first: ${first.join("; ")})`).toEqual([]);
-  } finally {
-    await again.close();
-  }
+async function judge(name: string, page: Page, seconds: number, throttle: number, b: (typeof BUDGET)["normal"], slow: Slow = {}, checkReads = true): Promise<Judged> {
+  const r1 = await measure(page, seconds, throttle, slow, checkReads);
+  const first = { problems: problems(name, r1, b), pages: r1.pages, bench: r1.bench };
+  if (first.problems.length === 0) return { first, firstPage: page };
+  test.info().annotations.push({ type: "perf-retry", description: `${name}: ${first.problems.join("; ")} (machine bench ${benchText(first.bench)})` });
+  console.log(`${name}: over the budget once (${first.problems.join("; ")}), measuring again on a new page after closing the first one`);
+  const ctx = page.context();
+  await page.close();
+  const again = await ctx.newPage();
+  const r2 = await measure(again, seconds, throttle, slow, checkReads);
+  return { first, second: { problems: problems(`${name} (again)`, r2, b), pages: r2.pages, bench: r2.bench }, firstPage: page };
+}
+
+/** 合格の判定：2 回続けて超えたら失敗。失敗のメッセージにその回の機械の速さを書く（判定には使わない） */
+function expectWithinBudget(name: string, j: Judged): void {
+  expect(j.first.pages, `${name}: only one page was open while measuring`).toBe(1);
+  if (!j.second) return;
+  expect(j.second.pages, `${name} (again): only one page was open while measuring (the first page was closed)`).toBe(1);
+  expect(j.second.problems, `${name}: over the budget twice in a row (first: ${j.first.problems.join("; ")}). Machine bench: first ${benchText(j.first.bench)}, again ${benchText(j.second.bench)}`).toEqual([]);
 }
 
 test("stays within the frame budget while playing (2 minutes)", async ({ page }) => {
   test.setTimeout(480_000);
-  await checkWithRetry("normal", page, 120, 1, BUDGET.normal);
+  expectWithinBudget("normal", await judge("normal", page, 120, 1, BUDGET.normal));
 });
 
 test("stays within the frame budget with the CPU 4x slower (1 minute)", async ({ page }) => {
   test.setTimeout(360_000);
-  await checkWithRetry("slow4x", page, 60, 4, BUDGET.slow4x);
+  expectWithinBudget("slow4x", await judge("slow4x", page, 60, 4, BUDGET.slow4x));
 });
+
+test("measuring again closes the first page: only one page is open during the second measurement", async ({ page }) => {
+  test.setTimeout(180_000);
+  // 上限を 0 にして、必ず測り直させる（10 秒ずつ）
+  const zero = { p95: 0, over50PerMin: -1, longTasksPerMin: -1, longMax: -1 };
+  const j = await judge("forced-retry", page, 10, 1, zero, {}, false);
+  expect(j.second, "measured again").toBeDefined();
+  expect(j.first.pages).toBe(1);
+  expect(j.firstPage.isClosed(), "the first page was closed before measuring again").toBe(true);
+  expect(j.second!.pages).toBe(1);
+  expect(j.first.bench).toBeGreaterThan(0);
+  expect(j.second!.bench).toBeGreaterThan(0);
+  test.info().annotations.length = 0; // 測り直しの注（perf-retry）は、わざと起こしたものなので残さない
+});
+
+// わざと遅くした確かめ（2026-12-06 オーナーの判断）。今の判定（上限と比べ、超えたら 1 回だけ測り直す）でも、本当に重くなったら
+// 毎回落ちること。2026-12-06 の手元の実測では、どちらも 3 回とも上限を超えた（§3.10「CI の見張り」）。夜間だけ（MJ_PERF_SELFCHECK=1）
+for (const [label, slow] of [
+  ["+14ms on every frame", { burn: 14 }],
+  ["an 80ms stop every 2 seconds", { stop: 80, every: 2000 }],
+] as const) {
+  test(`deliberately slow (${label}, CPU 4x slower): the judgment fails twice in a row`, async ({ page }) => {
+    test.skip(process.env.MJ_PERF_SELFCHECK !== "1", "夜間だけ（MJ_PERF_SELFCHECK=1）");
+    test.setTimeout(360_000);
+    const j = await judge(`selfcheck ${label}`, page, 60, 4, BUDGET.slow4x, slow);
+    expect(j.first.problems.length, "over the budget on the first measurement").toBeGreaterThan(0);
+    expect(j.second?.problems.length ?? 0, "over the budget again on the second measurement").toBeGreaterThan(0);
+    expect(j.second!.pages).toBe(1);
+    test.info().annotations.length = 0;
+  });
+}
