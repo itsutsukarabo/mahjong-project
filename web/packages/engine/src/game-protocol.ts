@@ -14,14 +14,29 @@ export interface GameConfig {
   engine_git: string;
 }
 
-export type OpponentKind = "rulebot";
+/** 相手の打ち手（GAME_PROTOCOL §6）：RuleBot か、学習したモデル（ONNX。model は public/models/ のフォルダ名 = index.json の id） */
+export type OpponentSpec = { kind: "rulebot" } | { kind: "onnx"; model: string; selection: "greedy" | "sample" };
+
+/** manifest.json の確かめの結果（mj-wasm の model_check） */
+export interface ModelCheck {
+  ok: boolean;
+  problems: string[];
+  inputs?: string[];
+}
 
 export type GameRequest =
-  | { op: "start"; config: GameConfig; opponent: OpponentKind; botDelayMs: number }
+  /** opponents：相手の席（絶対席番号の文字列）→ 打ち手。modelBase：モデルのフォルダの親の URL（…/models/） */
+  | { op: "start"; config: GameConfig; opponents: Record<string, OpponentSpec>; botDelayMs: number; modelBase: string }
   | { op: "act"; action: string }
   | { op: "log" }
-  /** テスト用：Worker の中で RuleBot 同士を n 対局回す（人の席も RuleBot） */
-  | { op: "selfplay"; games: number; seed: number };
+  /** manifest.json（本文）が対局に合うか */
+  | { op: "check_models"; manifests: Record<string, string> }
+  /** テスト用：Worker の中で n 対局回す。seats：3 席の打ち手（人の席も打ち手が打つ。省略すると全部 RuleBot） */
+  | { op: "selfplay"; games: number; seed: number; seats?: OpponentSpec[]; modelBase?: string }
+  /** テスト用：モデルの fixture で、観測（WASM）と推論（onnxruntime-web）が書き出しのときと同じか */
+  | { op: "verify_model"; id: string; modelBase: string }
+  /** 1 回の判断にかかった時間（この Worker で今までにモデルが打った判断） */
+  | { op: "timing" };
 
 /** 北抜き・暗槓・加槓で「ツモった牌を使ったか」（@mj/table-model の DrawnUse と同じ形） */
 export type DrawnUseJson = Record<string, unknown>;
@@ -45,6 +60,23 @@ export interface SelfplayResult {
   errors: string[];
   /** 終わり方の数（hora・exhaustive など） */
   ends: Record<string, number>;
+  /** 和了した席の打ち手の名前ごとの数 */
+  wins?: Record<string, number>;
+}
+
+export interface TimingSummary {
+  count: number;
+  mean: number;
+  p95: number;
+  max: number;
+}
+
+/** verify_model の結果 */
+export interface VerifyReport {
+  id: string;
+  /** WASM で fixture の局面を作り直した結果（mj-wasm の match_fixture） */
+  observation: Record<string, unknown>;
+  inference: { rows: number; max_abs_diff_legal: number; argmax_agree: number; timing: TimingSummary };
 }
 
 export type GameMessage =
@@ -52,4 +84,9 @@ export type GameMessage =
   | { type: "rejected"; action: string; message: string }
   | { type: "log"; text: string }
   | { type: "error"; message: string }
-  | { type: "selfplay"; result: SelfplayResult };
+  | { type: "selfplay"; result: SelfplayResult }
+  | { type: "models"; results: Record<string, ModelCheck> }
+  | { type: "verify"; report: VerifyReport }
+  | { type: "timing"; summary: TimingSummary }
+  /** 相手のモデルを読み込んでいる・読み込んだ（見せ方用） */
+  | { type: "loading"; done: boolean };

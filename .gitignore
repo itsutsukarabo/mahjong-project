@@ -21,6 +21,8 @@ rules-coverage.md
 .venv-mjpy/
 # WASM のビルド成果物（npm run build:wasm で作る）
 web/packages/engine/pkg/
+# 対戦の画面が読む学習したモデルの写し（web/scripts/copy-models.mjs。元は exports、G3）
+web/apps/replay/public/models/
 # Playwright
 web/apps/replay/test-results/
 web/apps/replay/playwright-report/

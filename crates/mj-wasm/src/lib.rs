@@ -12,6 +12,7 @@ use wasm_bindgen::prelude::*;
 
 pub mod drawn;
 pub mod game;
+pub mod model;
 pub mod truth;
 
 #[wasm_bindgen]
@@ -99,7 +100,13 @@ impl GameSession {
         self.inner.rulebot(seat).map_err(|e| JsError::new(&e))
     }
 
-    /// 相手の席の観測（方策の入力・合法手のマスク）の JSON。G3 でモデルに渡す
+    /// 相手の観測の報酬の区画に入れたプリセット
+    pub fn reward_preset(&self) -> String {
+        self.inner.reward_preset().to_string()
+    }
+
+    /// 相手の席の観測（選択肢と、モデルの入力の全部：policy・events・events_len・mask・cand_x・cand_waits・opp_facts・table_facts）の JSON。
+    /// G3 でモデルに渡す
     pub fn observation(&self, seat: u8) -> Result<String, JsError> {
         let v = self.inner.observation(seat).map_err(|e| JsError::new(&e))?;
         Ok(v.to_string())
@@ -119,5 +126,53 @@ impl GameSession {
     /// 全情報版の牌譜（JSONL）。終わってからだけ
     pub fn finished_log(&self) -> Result<String, JsError> {
         self.inner.finished_log().map_err(|e| JsError::new(&e))
+    }
+}
+
+/// 学習したモデル（ONNX）の manifest.json がこの対局で使えるか（`model.rs`）。`{ok, problems, inputs, engine}` の JSON
+#[wasm_bindgen]
+pub fn model_check(manifest_json: &str) -> String {
+    model::check_manifest(manifest_json).to_string()
+}
+
+/// 行動の番号（ACTION_SPACE）→ 表記（AI・ボットの表記）
+#[wasm_bindgen]
+pub fn action_name(id: usize) -> Result<String, JsError> {
+    model::action_name(id).map_err(|e| JsError::new(&e))
+}
+
+/// 相手の観測の報酬の区画に既定で入れるプリセット（学習で最も多く使われたもの）
+#[wasm_bindgen]
+pub fn default_reward_preset() -> String {
+    model::default_reward_preset().to_string()
+}
+
+/// テスト用：書き出しの fixture の局面を WASM の中で作り直し、作った入力と fixture の入力を比べる（`model::match_fixture`）
+#[wasm_bindgen]
+pub struct FixtureCheck {
+    inner: model::Fixture,
+}
+
+#[wasm_bindgen]
+impl FixtureCheck {
+    #[wasm_bindgen(constructor)]
+    pub fn new(index_json: &str, rows: usize, seed: f64) -> Result<FixtureCheck, JsError> {
+        let inner =
+            model::Fixture::new(index_json, rows, seed as u64).map_err(|e| JsError::new(&e))?;
+        Ok(FixtureCheck { inner })
+    }
+
+    /// index.json の名前（logits_torch を含む）
+    pub fn names(&self) -> Vec<String> {
+        self.inner.names()
+    }
+
+    pub fn add(&mut self, name: &str, bytes: Vec<u8>) -> Result<(), JsError> {
+        self.inner.add(name, bytes).map_err(|e| JsError::new(&e))
+    }
+
+    /// 突き合わせの結果の JSON
+    pub fn run(&self, reward_offset: usize) -> String {
+        model::match_fixture(&self.inner, reward_offset).to_string()
     }
 }

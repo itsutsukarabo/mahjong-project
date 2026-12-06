@@ -13,6 +13,7 @@ use mj_core::action::Action;
 use mj_core::game::{Game, WallSource};
 use mj_core::rules::{Rules, presets};
 use mj_features::obs::{Observer, RewardInput};
+
 use mj_log::view::Replay;
 use mj_log::write::{GameMeta, game_log};
 use mj_log::{Viewer, redact};
@@ -39,6 +40,8 @@ pub struct Config {
     pub players: Vec<String>,
     /// 牌譜の `engine.git`（WASM を作ったときのコミット。画面の側が build-info から渡す）
     pub engine_git: String,
+    /// 相手の観測の報酬の区画に入れるプリセット（mj-features の reward。None なら学習で最も多く使われたもの：model.rs）
+    pub reward_preset: Option<String>,
 }
 
 impl Config {
@@ -71,7 +74,9 @@ impl Config {
             })
             .collect::<Result<Vec<_>, _>>()?;
         let engine_git = v["engine_git"].as_str().unwrap_or("unknown").to_string();
+        let reward_preset = v["reward_preset"].as_str().map(str::to_string);
         Ok(Config {
+            reward_preset,
             seed,
             human_seat,
             salt,
@@ -90,6 +95,8 @@ pub struct Session {
     meta: GameMeta,
     bot: RuleBot,
     observer: Observer,
+    reward: RewardInput,
+    reward_preset: String,
 }
 
 /// 今の判断ポイント（GAME_PROTOCOL §4）
@@ -122,6 +129,11 @@ impl Session {
         }
         let observer = Observer::new(&rules);
         let bot = RuleBot::new(&rules);
+        let reward_preset = cfg
+            .reward_preset
+            .clone()
+            .unwrap_or_else(|| crate::model::default_reward_preset().to_string());
+        let reward = crate::model::reward_input(&reward_preset, &rules)?;
         Ok(Session {
             game: Game::new(rules, WallSource::Seed(cfg.seed)),
             human: cfg.human_seat,
@@ -134,6 +146,8 @@ impl Session {
             },
             bot,
             observer,
+            reward,
+            reward_preset,
         })
     }
 
@@ -189,22 +203,39 @@ impl Session {
         Ok(self.bot.choose(self.game.current_kyoku(), d).to_string())
     }
 
-    /// 相手の席の観測（mj-features。G3 でモデルに渡す）：方策の入力と合法手のマスク（行動の番号表 ACTION_SPACE）
-    pub fn observation(&self, seat: u8) -> Result<Value, String> {
+    /// 相手の観測の報酬の区画に入れたプリセット
+    pub fn reward_preset(&self) -> &str {
+        &self.reward_preset
+    }
+
+    /// 相手の席のモデルの入力（ONNX_EXPORT §2.1 の全部。観測は mj-features：D-043）。G3 でモデルに渡す
+    pub fn model_inputs(&self, seat: u8) -> Result<crate::model::ModelInputs, String> {
         if seat == self.human {
             return Err("observations are for the opponents' seats".into());
         }
         let d = self.decision(seat)?;
         let k = self.game.current_kyoku();
-        let o = self
-            .observer
-            .observe(k.events(), seat, &d.choices, &RewardInput::default());
-        Ok(json!({
-            "seat": seat,
-            "choices": d.choices.iter().map(ToString::to_string).collect::<Vec<_>>(),
-            "policy": o.policy,
-            "mask": o.mask,
-        }))
+        Ok(crate::model::ModelInputs::observe(
+            &self.observer,
+            k.events(),
+            seat,
+            &d.choices,
+            &self.reward,
+        ))
+    }
+
+    /// 相手の席の観測（JSON）：選択肢と、モデルの入力の全部
+    pub fn observation(&self, seat: u8) -> Result<Value, String> {
+        let d = self.decision(seat)?;
+        let mut v = self.model_inputs(seat)?.to_json();
+        v["seat"] = json!(seat);
+        v["choices"] = json!(
+            d.choices
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+        );
+        Ok(v)
     }
 
     /// 判断ポイントの全部の席の行動（`[(席, 表記)]`）を受け取って進める。人の席は人の表記で、人の選択肢にあるものだけ。
@@ -313,6 +344,7 @@ mod tests {
             game_id: format!("test-{seed}-{human}"),
             players: vec!["you".into(), "RuleBot".into(), "RuleBot".into()],
             engine_git: "test".into(),
+            reward_preset: None,
         }
     }
 

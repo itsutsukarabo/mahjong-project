@@ -1,0 +1,149 @@
+// 対戦モードの相手に学習したモデル（ONNX、段 G3、docs/spec/ONNX_EXPORT.md・GAME_PROTOCOL §6）。
+// 1. 観測が同じ：書き出しの fixture（500 判断）の局面を WASM の中で作り直し、全部の入力が fixture と同じ（整数はぴったり、小数は 1e-6 以下）
+// 2. 推論が同じ：fixture の入力を onnxruntime-web に入れ、PyTorch の logits との差が 1e-3 以下、最大確率の行動が 500 件とも同じ（3 つのモデル）
+// 3. 対局：Worker の中でモデル同士（と RuleBot を混ぜた卓）50 局。止まらない・例外が出ない。1 回の判断の時間（平均・95% 点）
+// 4. 画面：相手を選んで始める、モデルの名前が出る、人の手番に画面が固まらない、合わないモデルは選べない
+// 1〜3 と 4 の一部は、モデルの写し（pnpm models → public/models/、git に入れない）がある PC でだけ回す（CI にはモデルがない）。
+// 合わないモデルを選べないことは、写しがなくても、一覧と manifest を作って確かめる（CI でも回る）
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { type Page, expect, test } from "@playwright/test";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const indexFile = join(here, "..", "public", "models", "index.json");
+const MODELS = existsSync(indexFile) ? (JSON.parse(readFileSync(indexFile, "utf8")) as { models: { id: string; name: string; fixture: boolean }[] }).models : [];
+const has = (prefix: string) => MODELS.find((m) => m.id.startsWith(prefix));
+
+test.beforeEach(({}, info) => {
+  test.skip(info.project.name !== "pc", "PC の横画面で確かめる");
+});
+
+async function open(page: Page, query: string): Promise<string[]> {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  page.on("console", (m) => {
+    if (m.type() === "error") errors.push(m.text());
+  });
+  await page.goto(`/game.html?${query}`);
+  await page.evaluate(() => window.__game.ready);
+  return errors;
+}
+
+for (const m of MODELS.filter((x) => x.fixture)) {
+  test(`${m.name}: the observation (WASM) and the inference (onnxruntime-web) match the export's fixture`, async ({ page }) => {
+    test.setTimeout(180_000);
+    await open(page, "botdelay=0");
+    expect(await page.evaluate((id) => window.__game.models().find((x) => x.id === id)?.ok, m.id)).toBe(true);
+    const r = await page.evaluate((id) => window.__game.verifyModel(id), m.id);
+    console.log(`${m.name}: ${JSON.stringify(r)}`);
+    const o = r.observation as { rows: number; matched: number; int_mismatches: Record<string, number>; float_max_abs_diff: Record<string, number>; reward_presets: Record<string, number> };
+    // 観測：500 判断を全部作り直し、整数の入力はぴったり、小数の入力は 1e-6 以下
+    expect(o.matched).toBe(o.rows);
+    for (const [k, v] of Object.entries(o.int_mismatches)) expect(v, k).toBe(0);
+    for (const [k, v] of Object.entries(o.float_max_abs_diff)) expect(v, k).toBeLessThanOrEqual(1e-6);
+    expect(o.reward_presets["(none)"]).toBeUndefined();
+    // 推論：合法手の logits の差 1e-3 以下、最大確率の行動が全部同じ
+    expect(r.inference.rows).toBe(500);
+    expect(r.inference.max_abs_diff_legal).toBeLessThanOrEqual(1e-3);
+    expect(r.inference.argmax_agree).toBe(500);
+  });
+}
+
+test("models against models (and RuleBot) for 50 games inside the worker; decision time", async ({ page }) => {
+  const a = has("s2d@");
+  const b = has("s2c@");
+  const c = has("s2b-B@");
+  test.skip(!a || !b || !c, "モデルの写しがない（pnpm models）");
+  test.setTimeout(600_000);
+  await open(page, "botdelay=0");
+  const onnx = (id: string, selection: "greedy" | "sample" = "greedy") => ({ kind: "onnx" as const, model: id, selection });
+  // 人の席（g % 3）は RuleBot が打つ。残りの 2 席がモデル（モデル同士）か、モデルと RuleBot
+  const r1 = await page.evaluate((seats) => window.__game.selfplay(25, 7000, seats), [onnx(a!.id), onnx(b!.id), onnx(c!.id)]);
+  const r2 = await page.evaluate((seats) => window.__game.selfplay(25, 8000, seats), [onnx(a!.id, "sample"), { kind: "rulebot" as const }, onnx(c!.id)]);
+  console.log(`selfplay: ${JSON.stringify(r1)} ${JSON.stringify(r2)}`);
+  for (const r of [r1, r2]) {
+    expect(r.errors).toEqual([]);
+    expect(r.games).toBe(25);
+  }
+  const t = await page.evaluate(() => window.__game.timing());
+  console.log(`decision time: ${JSON.stringify(t)}`);
+  expect(t.count).toBeGreaterThan(500);
+});
+
+test("choose the opponents, start, see the model names; the screen does not freeze on your turn", async ({ page }) => {
+  const a = has("s2d@");
+  const b = has("s2c@");
+  test.skip(!a || !b, "モデルの写しがない（pnpm models）");
+  test.setTimeout(180_000);
+  const errors = await open(page, "seed=0x5&seat=0&botdelay=0&anim=0&hideseed=1");
+  await expect(page.locator("#setup")).toBeVisible();
+  await page.locator("#opp1").selectOption(a!.id);
+  await page.locator("#opp2").selectOption(b!.id);
+  await page.locator("#sel2").selectOption("sample");
+  // 画面のコマの間隔を測る（人の手番の画面が固まらないこと）
+  await page.evaluate(() => {
+    const w = window as unknown as { __gaps: number[] };
+    w.__gaps = [];
+    let last = performance.now();
+    const f = (t: number) => {
+      w.__gaps.push(t - last);
+      last = t;
+      requestAnimationFrame(f);
+    };
+    requestAnimationFrame(f);
+  });
+  await page.locator("#startBtn").click();
+  await expect(page.locator("#setup")).toBeHidden();
+  // 席の名前にモデルの名前（席 1 = 下家、席 2 = 上家）
+  await expect(page.locator("#opponents")).toHaveText(`相手：下家 ${a!.name}・上家 ${b!.name}（抽選）`);
+  await expect(page.locator("#table")).toContainText(a!.name);
+  // 人はツモ切りで打ち続け、終わるまで（相手の判断はモデル）
+  for (let i = 0; i < 40; i++) {
+    await expect.poll(async () => (await page.evaluate(() => window.__game.over())) || (await page.evaluate(() => window.__game.choices())) !== null, { timeout: 30_000 }).toBe(true);
+    if (await page.evaluate(() => window.__game.over())) break;
+    const ch = (await page.evaluate(() => window.__game.choices()))!;
+    const pick = ch.find((c) => c === "tsumo" || c === "ron") ?? ch.find((c) => c === "pass") ?? ch.find((c) => c.endsWith(":tsumogiri")) ?? ch.find((c) => c.startsWith("dahai:")) ?? ch[0]!;
+    if (pick.startsWith("dahai:")) await page.locator(`#table .slot[data-action="${pick}"][data-enabled="1"]`).first().click();
+    else await page.locator(`#controls button[data-action="${pick}"]`).click();
+  }
+  await expect.poll(() => page.evaluate(() => window.__game.over()), { timeout: 30_000 }).toBe(true);
+  const gaps = await page.evaluate(() => (window as unknown as { __gaps: number[] }).__gaps.slice(5));
+  const worst = Math.max(...gaps);
+  const t = await page.evaluate(() => window.__game.timing());
+  console.log(`main-thread worst frame gap ${worst.toFixed(1)}ms over ${gaps.length} frames; decision time ${JSON.stringify(t)}`);
+  // 推論は Worker の中なので、メインのスレッドのコマの間隔は 200ms を超えない（描き直しを含む）
+  expect(worst).toBeLessThan(200);
+  expect(errors).toEqual([]);
+});
+
+test("a model whose rules or action table do not fit the game cannot be chosen", async ({ page }) => {
+  // 写しがなくても回る：一覧と manifest を作る（ルールが半荘・行動の番号表が違う・ちょうど合う の 3 つ）
+  const ok = JSON.parse(readFileSync(join(here, "model-manifest-ok.json"), "utf8")) as Record<string, unknown> & { rules: Record<string, string>; actions: Record<string, unknown> };
+  const hanchan = { ...ok, rules: { ...ok.rules, overrides: "[table]\nlength = 'hanchan'", length: "hanchan" } };
+  const actions = { ...ok, actions: { ...ok.actions, names_sha256: "0".repeat(64) } };
+  const list = [
+    { id: "fit@u1", name: "fit@u1", role: "合う" },
+    { id: "hanchan@u1", name: "hanchan@u1", role: "半荘" },
+    { id: "actions@u1", name: "actions@u1", role: "番号表" },
+  ];
+  await page.route("**/models/index.json", (r) => r.fulfill({ json: { models: list } }));
+  await page.route("**/models/fit@u1/manifest.json", (r) => r.fulfill({ json: ok }));
+  await page.route("**/models/hanchan@u1/manifest.json", (r) => r.fulfill({ json: hanchan }));
+  await page.route("**/models/actions@u1/manifest.json", (r) => r.fulfill({ json: actions }));
+  await open(page, "botdelay=0");
+  await expect(page.locator("#setup")).toBeVisible();
+  const options = await page.locator("#opp1 option").evaluateAll((os) => os.map((o) => ({ value: (o as HTMLOptionElement).value, disabled: (o as HTMLOptionElement).disabled, title: (o as HTMLOptionElement).title })));
+  expect(options.map((o) => [o.value, o.disabled])).toEqual([
+    ["rulebot", false],
+    ["fit@u1", false],
+    ["hanchan@u1", true],
+    ["actions@u1", true],
+  ]);
+  expect(options[2]!.title).toContain("rules differ");
+  expect(options[3]!.title).toContain("action table");
+  // 選べないモデルは、URL で指定しても RuleBot になる
+  await page.goto("/game.html?opp1=hanchan@u1&autostart=1&botdelay=0");
+  await page.evaluate(() => window.__game.ready);
+  await expect(page.locator("#opponents")).toHaveText("相手：下家 RuleBot・上家 RuleBot");
+});

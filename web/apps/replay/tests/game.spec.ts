@@ -43,7 +43,8 @@ async function open(page: Page, query: string): Promise<string[]> {
       }
     };
   });
-  await page.goto(`/game.html?${query}`);
+  // 既定は相手を選ぶ窓を出す。テストは autostart=1（相手は URL の opp1・opp2、既定は RuleBot）
+  await page.goto(`/game.html?${query}${query.includes("autostart=") ? "" : `${query ? "&" : ""}autostart=1`}`);
   await page.evaluate(() => window.__game.ready);
   return errors;
 }

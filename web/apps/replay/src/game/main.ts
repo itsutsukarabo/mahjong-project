@@ -1,17 +1,20 @@
-// 対戦モード（段 G1、docs/spec/GAME_UI.md・GAME_PROTOCOL.md）：人が手前の席で RuleBot 2 人と打つ。
+// 対戦モード（段 G1・G3、docs/spec/GAME_UI.md・GAME_PROTOCOL.md）：人が手前の席で、RuleBot か学習したモデル（ONNX）の 2 人と打つ。
 // 局を進めるのは Worker の中のエンジン（@mj/engine/game）。画面は受け取った卓の状態（人の席から見てよいものだけ）を
 // 牌譜再生画面と同じ部品（@mj/render-2d・@mj/table-model）で描き、受け取った選択肢から人に選ばせて送り返すだけ（原則1）。
 // URL の引数（テスト・確かめる用）：seed（牌山の種 0x…）、seat（人の席）、botdelay（相手の手番の間 ms、既定 600）、
-// anim（0 でアニメーションを切る）、hideseed（伏せた手牌のでたらめな位置の種）
+// anim（0 でアニメーションを切る）、hideseed（伏せた手牌のでたらめな位置の種）、
+// autostart（1 で相手を選ぶ窓を出さずに始める）、opp1・opp2（下家・上家の打ち手：rulebot かモデルの id）、sel1・sel2（greedy／sample）
 import buildInfo from "@mj/engine/build-info";
 import { GameClient, newGameConfig, randomHex } from "@mj/engine/game";
-import type { GameConfig, GameMessage, GameUpdate } from "@mj/engine/game-protocol";
+import type { GameConfig, GameMessage, GameUpdate, ModelCheck, OpponentSpec } from "@mj/engine/game-protocol";
 import type { GameEnd, ReplayMeta, TableView } from "@mj/log-types";
 import { Flashes, type FlashUse, captureRects, chooseLayout, computeMetrics, css, ensureTileSprite, playCues, prepareTiles, render } from "@mj/render-2d";
 import { type AutoSettings, type BandMode, type DrawnUse, autoAction, cuesBetween, gameButtons, slotAction } from "@mj/table-model";
 
 const params = new URLSearchParams(location.search);
 const NAMES = { human: "あなた", opponent: "RuleBot" };
+/** 学習したモデルの写しの置き場所（web/scripts/copy-models.mjs が写す。git には入れない） */
+const MODEL_BASE = new URL("models/", location.href).href;
 /** 1 つの出来事を描いてから次を描くまで（牌が動く時間） */
 const MOVE_MS = 240;
 const botDelay = Number(params.get("botdelay") ?? 600);
@@ -261,10 +264,76 @@ client.onMessage((m: GameMessage) => {
     rejected.push(m.action);
     showError(`送れませんでした：${m.message}`);
   } else if (m.type === "error") showError(m.message);
+  else if (m.type === "loading") status(m.done ? "" : "相手のモデルを読み込み中…");
 });
 
+/** 写したモデルの一覧（public/models/index.json）と、この対局で使えるか（エンジンが manifest を確かめる） */
+interface ModelInfo {
+  id: string;
+  name: string;
+  role: string;
+  ok: boolean;
+  problems: string[];
+}
+let models: ModelInfo[] = [];
+
+async function loadModels(): Promise<void> {
+  try {
+    const res = await fetch(new URL("index.json", MODEL_BASE));
+    if (!res.ok) throw new Error(String(res.status));
+    const index = (await res.json()) as { models: { id: string; name: string; role: string }[] };
+    const manifests: Record<string, string> = {};
+    for (const m of index.models) manifests[m.id] = await (await fetch(new URL(`${m.id}/manifest.json`, MODEL_BASE))).text();
+    const checks: Record<string, ModelCheck> = await client.checkModels(manifests);
+    models = index.models.map((m) => ({ id: m.id, name: m.name, role: m.role, ok: checks[m.id]?.ok === true, problems: checks[m.id]?.problems ?? ["not checked"] }));
+  } catch {
+    models = [];
+  }
+  $("modelsNote").textContent = models.length === 0 ? "学習したモデルがありません（pnpm models で写すと選べます）。今は RuleBot だけ" : "";
+  for (const [sel, i] of [["opp1", 1], ["opp2", 2]] as const) {
+    const e = $<HTMLSelectElement>(sel);
+    const opts = [new Option("RuleBot", "rulebot")];
+    for (const m of models) {
+      const o = new Option(`${m.name}（${m.role}）${m.ok ? "" : "：使えない"}`, m.id);
+      // ルール・行動の番号表・観測の形が合わないモデルは選べない
+      o.disabled = !m.ok;
+      if (!m.ok) o.title = m.problems.join("\n");
+      opts.push(o);
+    }
+    e.replaceChildren(...opts);
+    // 既定：URL → 前回選んだもの → 使える一番新しいモデル（autostart=1 で URL に指定がなければ RuleBot：テストの局面は RuleBot が相手）
+    const want = params.get(sel) ?? (params.get("autostart") === "1" ? "rulebot" : (localStorage.getItem(`game.${sel}`) ?? models.filter((m) => m.ok).at(-1)?.id ?? "rulebot"));
+    e.value = opts.some((o) => o.value === want && !o.disabled) ? want : "rulebot";
+    const s = $<HTMLSelectElement>(`sel${i}`);
+    s.value = params.get(`sel${i}`) ?? (params.get("autostart") === "1" ? "greedy" : (localStorage.getItem(`game.sel${i}`) ?? "greedy"));
+  }
+}
+
+/** 選んだ打ち手（下家・上家） */
+function chosen(i: 1 | 2): { spec: OpponentSpec; name: string } {
+  const id = $<HTMLSelectElement>(`opp${i}`).value;
+  const sel = $<HTMLSelectElement>(`sel${i}`).value === "sample" ? "sample" : "greedy";
+  const m = models.find((x) => x.id === id && x.ok);
+  if (!m) return { spec: { kind: "rulebot" }, name: NAMES.opponent };
+  return { spec: { kind: "onnx", model: m.id, selection: sel }, name: sel === "sample" ? `${m.name}（抽選）` : m.name };
+}
+
 function startGame(): void {
+  $("setup").hidden = true;
+  for (const k of ["opp1", "opp2", "sel1", "sel2"]) localStorage.setItem(`game.${k}`, $<HTMLSelectElement>(k).value);
   config = newGameConfig({ seed: params.get("seed"), humanSeat: params.has("seat") ? Number(params.get("seat")) : null, names: NAMES, engineGit: buildInfo.sources_commit ?? "unknown" });
+  // 相手の席：下家 = 人の次の席、上家 = その次（三麻）。席の名前にモデルの名前（例 s2d@u410）を出す
+  const h = config.human_seat;
+  const opponents: Record<number, OpponentSpec> = {};
+  const names: string[] = [];
+  for (const i of [1, 2] as const) {
+    const seat = (h + i) % 3;
+    const c = chosen(i);
+    opponents[seat] = c.spec;
+    config.players[seat] = c.name;
+    names.push(`${i === 1 ? "下家" : "上家"} ${c.name}`);
+  }
+  $("opponents").textContent = `相手：${names.join("・")}`;
   hideSeed = params.has("hideseed") ? Number(params.get("hideseed")) : parseInt(randomHex(4), 16);
   lines = [];
   states = [];
@@ -278,7 +347,7 @@ function startGame(): void {
   flashes.clear();
   $("end").hidden = true;
   showError(null);
-  client.start(config, "rulebot", botDelay);
+  client.start(config, opponents, botDelay, MODEL_BASE);
 }
 
 async function fullLog(): Promise<string> {
@@ -295,6 +364,12 @@ function setup(): void {
     };
   }
   $("again").onclick = () => startGame();
+  $("startBtn").onclick = () => startGame();
+  // 相手を選び直す：終わりの帯から、相手を選ぶ窓へ
+  $("rechoose").onclick = () => {
+    $("end").hidden = true;
+    $("setup").hidden = false;
+  };
   // 牌譜を保存：全情報版（同じ種と同じ行動の列から同じ局を再現できる）
   $("save").onclick = async () => {
     try {
@@ -341,7 +416,13 @@ declare global {
       /** 局を進める側に、選択肢を通さずに行動を送る（拒むことの確かめ用） */
       rawAct(action: string): void;
       fullLog(): Promise<string>;
-      selfplay(games: number, seed: number): ReturnType<GameClient["selfplay"]>;
+      selfplay(games: number, seed: number, seats?: OpponentSpec[]): ReturnType<GameClient["selfplay"]>;
+      /** 写したモデルの一覧と、使えるか */
+      models(): ModelInfo[];
+      verifyModel(id: string): ReturnType<GameClient["verifyModel"]>;
+      timing(): ReturnType<GameClient["timing"]>;
+      start(): void;
+      modelBase: string;
       flashes: Flashes;
       hideSeed(): number;
     };
@@ -351,7 +432,10 @@ declare global {
 setup();
 const ready = (async () => {
   await tilesReady;
-  startGame();
+  await loadModels();
+  // 既定は相手を選ぶ窓を出す。autostart=1 なら選んだもの（URL・前回）で始める
+  if (params.get("autostart") === "1") startGame();
+  else $("setup").hidden = false;
 })();
 window.__game = {
   ready,
@@ -365,7 +449,12 @@ window.__game = {
   bandMode: () => bandMode,
   rawAct: (a) => client.act(a),
   fullLog,
-  selfplay: (g, s) => client.selfplay(g, s),
+  selfplay: (g, s, seats) => client.selfplay(g, s, seats, MODEL_BASE),
+  models: () => models,
+  verifyModel: (id) => client.verifyModel(id, MODEL_BASE),
+  timing: () => client.timing(),
+  start: startGame,
+  modelBase: MODEL_BASE,
   flashes,
   hideSeed: () => hideSeed,
 };

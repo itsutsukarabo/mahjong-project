@@ -1,6 +1,6 @@
 # 対戦モードの画面の決まり（GAME_UI）
 
-人が AI と打つ対戦モードの見せ方の決まりを置く（2026-12-06 第1版、オーナーの決定 D-145 の作業 2。同日 第2版：暗槓の並べ方・ツモ牌を入れる位置・人の北抜きの表記をオーナーが決めた。同日 第3版：段 G1 の対戦の画面を作った（§7）、槓で晒す牌を選ばせる TODO（§5））。やり取りの形は `docs/spec/GAME_PROTOCOL.md`。対戦モードの決まりがほかに出てきたら、ここに足していく。
+人が AI と打つ対戦モードの見せ方の決まりを置く（2026-12-06 第1版、オーナーの決定 D-145 の作業 2。同日 第2版：暗槓の並べ方・ツモ牌を入れる位置・人の北抜きの表記をオーナーが決めた。同日 第3版：段 G1 の対戦の画面を作った（§7）、槓で晒す牌を選ばせる TODO（§5）。2026-12-07 第4版：段 G3 で相手に学習したモデルを選べる（§7.2））。やり取りの形は `docs/spec/GAME_PROTOCOL.md`。対戦モードの決まりがほかに出てきたら、ここに足していく。
 
 観戦の画面（配信画面・牌譜再生画面）の決まりは REPLAY_UI・STREAM_UI。この文書と違うところは §4 にまとめる。
 
@@ -54,8 +54,8 @@
 - オーナーが、他の麻雀ゲームの観戦の画面の録画を参考に見せた（手出しの位置がでたらめ、ツモ切りは右端から）。**見せ方の動きだけを参考にし、見た目（絵・色・配置・効果）は真似しない**。録画はリポジトリに入れない
 
 ## 7. 対戦の画面（段 G1、2026-12-06）
-- 開き方：`pnpm build:wasm` → `pnpm --filter @mj/replay build` → `pnpm --filter @mj/replay preview` → `http://localhost:4173/game.html`（開発中は `pnpm --filter @mj/replay dev` → `http://localhost:5173/game.html`）。牌譜再生画面と同じアプリの別のページ（`web/apps/replay/game.html`・`src/game/main.ts`）で、この PC の中だけで使う
-- 対局：天鳳三麻の 1 局戦、人 1 人と RuleBot 2 人。人の席は対局ごとにでたらめで、手前に置く。牌山の種・塩・人の席・伏せた手牌のでたらめな位置の種は対局ごとに `crypto.getRandomValues`（GAME_PROTOCOL §3）。種は牌譜に残る
+- 開き方：`pnpm build:wasm` →（学習したモデルと打つなら `pnpm models`、§7.2）→ `pnpm --filter @mj/replay build` → `pnpm --filter @mj/replay preview` → `http://localhost:4173/game.html`（開発中は `pnpm --filter @mj/replay dev` → `http://localhost:5173/game.html`）。牌譜再生画面と同じアプリの別のページ（`web/apps/replay/game.html`・`src/game/main.ts`）で、この PC の中だけで使う
+- 対局：天鳳三麻の 1 局戦、人 1 人と相手 2 人（RuleBot か学習したモデル、§7.2）。人の席は対局ごとにでたらめで、手前に置く。牌山の種・塩・人の席・伏せた手牌のでたらめな位置の種は対局ごとに `crypto.getRandomValues`（GAME_PROTOCOL §3）。種は牌譜に残る
 - 卓の描き方は牌譜再生画面と同じ部品（`@mj/render-2d`・`@mj/table-model`）。他家の手牌は伏せ（§2）、ツモ切りの色は §4 の対戦モード（河の牌も 2 秒・0.2 秒。`RenderOptions.tsumogiriDim = "flash"`）。対局中に AI の読み・予測は出さない
 - 打牌：手牌の下の帯の区画を押す（区画と行動の対応は `bandSlots`。押せるのはエンジンの選択肢にある打牌だけ）
 - ボタン（選択肢があるときだけ。`@mj/table-model` の `gameButtons`）：ツモ・ロン・立直・暗槓 X・加槓 X・北抜き・カン・ポン（赤の有無で 2 つあれば手から出す 2 枚を書き分ける）・九種九牌・見送り
@@ -71,3 +71,11 @@
 - Rust（`crates/mj-wasm/src/game.rs`）：GAME_PROTOCOL §7
 - vitest（`web/packages/table-model/tests/game-controls.test.ts`）：選択肢 → ボタン・帯の区画、立直・北抜きの帯の選び方、自動の切り替え
 - Playwright（`web/apps/replay/tests/game.spec.ts`、project pc）：種と人の席を固定した局面（`tests/game-scenarios.json`。`game.rs` のテストが今のエンジンで作り直して同じことを確かめる。エンジンが変わったら `MJ_WRITE_GAME_SCENARIOS=1 cargo test -p mj-wasm game_scenarios` で作り直す）を、画面の操作で打って確かめる：打牌（帯の区画）・立直・ツモ和了・ロン・ポン・見送り・暗槓・加槓・北抜き（両方あるときの選び分け 2 通り）・九種九牌・流局・結果の窓・もう 1 局・牌譜の保存（全情報版、同じ種と同じ行動の列で同じ局）・牌譜再生で開く・自動の切り替え・拒まれた行動・ツモ切りの色（2 秒で戻る）・画面が受け取る中身に牌山・他家の手牌・他家のツモがない・Worker の中の RuleBot 同士 200 対局・相手の手番の間
+
+### 7.2 学習したモデルと打つ（段 G3、2026-12-07）
+- 学習のセッションが書き出したモデル（ONNX、docs/spec/ONNX_EXPORT.md）を `pnpm models` で写す（GAME_PROTOCOL §6.3。git に入れない）。写した後は画面を作り直す（`pnpm --filter @mj/replay build`。開発中の `dev` なら作り直さなくてよい）
+- 開くと**相手を選ぶ窓**が出る：下家・上家ごとに、RuleBot か写したモデル（例「s2d@u410（s2d の最新）」）と、行動の選び方（最大確率〔既定〕／抽選）を選んで「始める」。前回選んだものを覚える（この PC の localStorage）。選べるのはルール・行動の番号表・観測の形が対局と合うモデルだけ（合わないものは灰色で、理由を出す。GAME_PROTOCOL §6.2）
+- 画面の上と席の名札に、相手の名前（モデルは `<実験>@u<更新>`、抽選なら「（抽選）」）を出す。終わりの帯の「相手を選び直す」で窓に戻る
+- 初めてモデルと打つときは、Worker がモデル（16〜19 MB）を読み込む間「相手のモデルを読み込み中…」と出す
+- 推論は Worker の中（onnxruntime-web）。1 回の判断は手元（Ryzen 9 9900X、ブラウザは Chromium、GPU なし）で平均 48 ms・95% 点 66 ms（50 対局・1044 判断）。相手の手番の間（0.6 秒）より短い
+- テスト（Playwright、`tests/game-models.spec.ts`、写したモデルがある PC だけ。最後の 1 本は CI でも回る）：3 つのモデルで観測（WASM で fixture の局面を作り直す）と推論（onnxruntime-web と PyTorch の logits、差 1e-3 以下・最大確率の行動 500/500）が同じ、モデル同士とモデルと RuleBot の卓で 50 対局（止まらない・例外 0）と判断の時間、相手を選んで始める・名前が出る・人の手番に画面のコマの間隔が 200 ms を超えない、合わないモデル（半荘のルール・違う番号表）は選べず URL で指定しても RuleBot になる

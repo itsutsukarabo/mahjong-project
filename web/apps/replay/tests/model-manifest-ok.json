@@ -1,0 +1,186 @@
+{
+ "format": "mj-onnx-policy/1",
+ "experiment": "fit",
+ "update": 1,
+ "model": {
+  "predict_v2": false,
+  "predict": true,
+  "cand_head": true,
+  "trained_policy_dim": 441,
+  "drops_added_rule_features": false,
+  "value_head": false
+ },
+ "rules": {
+  "preset": "tenhou-sanma",
+  "overrides": "[table]\nlength = 'single'",
+  "length": "single"
+ },
+ "reward": {
+  "spec": "tenhou-sanma-7dan+",
+  "note": "観測の policy の reward 区画（REWARD_CONFIG §5）。学習では席ごとに抽選したプリセットの値が入る。ブラウザでは observed のどれか（学習で使った値）を入れる",
+  "section": {
+   "offset": 435,
+   "length": 6,
+   "observed": [
+    {
+     "values": [
+      0.857142984867096,
+      0.0,
+      -1.1428569555282593,
+      0.0,
+      0.0,
+      0.0
+     ],
+     "rows": 2
+    },
+    {
+     "values": [
+      0.8999999761581421,
+      0.0,
+      -1.100000023841858,
+      0.0,
+      0.0,
+      0.0
+     ],
+     "rows": 18
+    },
+    {
+     "values": [
+      0.9473680257797241,
+      0.0,
+      -1.0526319742202759,
+      0.0,
+      0.0,
+      0.0
+     ],
+     "rows": 125
+    },
+    {
+     "values": [
+      1.0,
+      0.0,
+      -1.0,
+      0.0,
+      0.0,
+      0.0
+     ],
+     "rows": 355
+    }
+   ]
+  }
+ },
+ "observation": {
+  "policy_dim": 441,
+  "policy_layout": [
+   [
+    "hand",
+    0,
+    74
+   ],
+   [
+    "self",
+    74,
+    4
+   ],
+   [
+    "discard_candidates",
+    78,
+    111
+   ],
+   [
+    "table",
+    189,
+    17
+   ],
+   [
+    "seats",
+    206,
+    32
+   ],
+   [
+    "tiles",
+    238,
+    68
+   ],
+   [
+    "rules",
+    306,
+    129
+   ],
+   [
+    "reward",
+    435,
+    6
+   ]
+  ],
+  "rule_feature_keys_sha256": "093a26ccdc03e4861e7cecba14ce8ee703f5ca01a27dfd55c129ed0bbb0cc95f",
+  "max_events": 192,
+  "events_padding": -1
+ },
+ "inputs": [
+  {
+   "name": "policy",
+   "dtype": "float32",
+   "shape": [
+    "batch",
+    441
+   ]
+  },
+  {
+   "name": "events",
+   "dtype": "int16",
+   "shape": [
+    "batch",
+    192,
+    6
+   ]
+  },
+  {
+   "name": "events_len",
+   "dtype": "int32",
+   "shape": [
+    "batch"
+   ]
+  },
+  {
+   "name": "mask",
+   "dtype": "bool",
+   "shape": [
+    "batch",
+    325
+   ]
+  },
+  {
+   "name": "cand_x",
+   "dtype": "float32",
+   "shape": [
+    "batch",
+    837
+   ]
+  },
+  {
+   "name": "cand_waits",
+   "dtype": "int64",
+   "shape": [
+    "batch",
+    107
+   ]
+  }
+ ],
+ "outputs": [
+  {
+   "name": "logits",
+   "dtype": "float32",
+   "shape": [
+    "batch",
+    325
+   ],
+   "note": "使えない行動は -1e+09。softmax が方策の確率"
+  }
+ ],
+ "actions": {
+  "count": 325,
+  "names_sha256": "136314da6a33d288f0b5d4ca8e3841dff5468bbb1ccb7f5967c5901a28772d67",
+  "spec": "docs/spec/ACTION_SPACE.md（D-038：番号は変えない。0〜324）"
+ }
+}

@@ -34,13 +34,24 @@
       #end[hidden] { display: none; }
       #end button { height: 40px; padding: 0 14px; font-size: 15px; }
       #end .scores { font-variant-numeric: tabular-nums; margin-right: 6px; }
+      #setup { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 80; background: #162130; border: 1px solid #3a4a5e; border-radius: 10px; padding: 16px 20px; min-width: 420px; box-shadow: 0 8px 24px rgba(0,0,0,.5); }
+      #setup[hidden] { display: none; }
+      #setup h2 { margin: 0 0 10px; font-size: 16px; }
+      #setup .row { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
+      #setup .row span { width: 3em; }
+      #setup select { height: 32px; background: #1d2938; border: 1px solid #3a4a5e; border-radius: 6px; }
+      #setup select:first-of-type { flex: 1; }
+      #setup .note { color: #8d9bad; font-size: 12px; margin: 6px 0; }
+      #setup button { height: 40px; padding: 0 24px; font-size: 16px; font-weight: 700; margin-top: 6px; }
+      #opponents { color: #c9d4e2; }
       #error { position: fixed; left: 8px; bottom: 80px; right: 8px; color: #ffb4a9; white-space: pre-wrap; pointer-events: none; z-index: 200; }
       #error:empty { display: none; }
     </style>
   </head>
   <body>
     <header id="topbar">
-      <span class="title">対戦（天鳳三麻・1 局戦、相手は RuleBot）</span>
+      <span class="title">対戦（天鳳三麻・1 局戦）</span>
+      <span id="opponents"></span>
       <label title="ツモ和了・ロンができたら聞かずに和了る"><input id="autoWin" type="checkbox" /> 自動和了</label>
       <label title="ポン・カンができても聞かずに見送る（ロンは聞く）"><input id="noCalls" type="checkbox" /> 鳴きなし</label>
       <label title="ツモった牌をそのまま切る（ツモ和了・ロンができるときは聞く）"><input id="autoDiscard" type="checkbox" /> ツモ切り</label>
@@ -53,6 +64,15 @@
       <button id="again">もう 1 局</button>
       <button id="save">牌譜を保存</button>
       <button id="openReplay">牌譜再生で開く</button>
+      <button id="rechoose">相手を選び直す</button>
+    </div>
+    <div id="setup" hidden>
+      <h2>相手を選ぶ</h2>
+      <div class="row"><span>下家</span><select id="opp1" aria-label="下家の打ち手"></select><select id="sel1" aria-label="下家の行動の選び方"><option value="greedy">最大確率</option><option value="sample">抽選</option></select></div>
+      <div class="row"><span>上家</span><select id="opp2" aria-label="上家の打ち手"></select><select id="sel2" aria-label="上家の行動の選び方"><option value="greedy">最大確率</option><option value="sample">抽選</option></select></div>
+      <p class="note">最大確率：モデルが一番よいとした行動を選ぶ（既定）。抽選：モデルの確率どおりに選ぶ。RuleBot はどちらでも同じ。<br />ルール・行動の番号表が対局と合わないモデルは選べません。</p>
+      <p class="note" id="modelsNote"></p>
+      <button id="startBtn">始める</button>
     </div>
     <div id="error"></div>
     <script type="module" src="./src/game/main.ts"></script>

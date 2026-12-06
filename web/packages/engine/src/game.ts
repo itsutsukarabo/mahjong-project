@@ -1,6 +1,6 @@
 // 対戦モードの画面の側の受け口（GAME_PROTOCOL）。局を進める側（game-worker.ts）に start・act・log を送り、update などを受け取る。
 // Phase 3 で対戦サーバーに置き換えるときは、同じ形のメッセージを WebSocket でやり取りする別の実装に替える。
-import type { GameConfig, GameMessage, GameRequest, OpponentKind, SelfplayResult } from "./game-protocol";
+import type { GameConfig, GameMessage, GameRequest, ModelCheck, OpponentSpec, SelfplayResult, TimingSummary, VerifyReport } from "./game-protocol";
 
 export class GameClient {
   private worker: Worker;
@@ -35,8 +35,30 @@ export class GameClient {
     });
   }
 
-  start(config: GameConfig, opponent: OpponentKind = "rulebot", botDelayMs = 600): void {
-    this.send({ op: "start", config, opponent, botDelayMs });
+  /** opponents：相手の席（絶対席番号）→ 打ち手。modelBase：モデルのフォルダの親の URL（…/models/） */
+  start(config: GameConfig, opponents: Record<number, OpponentSpec>, botDelayMs = 600, modelBase = ""): void {
+    this.send({ op: "start", config, opponents: Object.fromEntries(Object.entries(opponents)), botDelayMs, modelBase });
+  }
+
+  /** manifest.json（本文）ごとに、この対局で使えるか（エンジンが確かめる） */
+  async checkModels(manifests: Record<string, string>): Promise<Record<string, ModelCheck>> {
+    const p = this.once("models");
+    this.send({ op: "check_models", manifests });
+    return (await p).results;
+  }
+
+  /** テスト用：モデルの fixture で、観測と推論が書き出しのときと同じか */
+  async verifyModel(id: string, modelBase: string): Promise<VerifyReport> {
+    const p = this.once("verify");
+    this.send({ op: "verify_model", id, modelBase });
+    return (await p).report;
+  }
+
+  /** モデルが打った判断の時間 */
+  async timing(): Promise<TimingSummary> {
+    const p = this.once("timing");
+    this.send({ op: "timing" });
+    return (await p).summary;
   }
 
   /** 人の行動（人の表記） */
@@ -52,9 +74,9 @@ export class GameClient {
   }
 
   /** テスト用：Worker の中で RuleBot 同士を回す */
-  async selfplay(games: number, seed: number): Promise<SelfplayResult> {
+  async selfplay(games: number, seed: number, seats?: OpponentSpec[], modelBase?: string): Promise<SelfplayResult> {
     const p = this.once("selfplay");
-    this.send({ op: "selfplay", games, seed });
+    this.send({ op: "selfplay", games, seed, seats, modelBase });
     return (await p).result;
   }
 

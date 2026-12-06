@@ -1,9 +1,10 @@
 // 対戦モードの局を進める側（docs/spec/GAME_PROTOCOL.md）。Worker の中で mj-wasm の GameSession を動かす。
 // 画面へ送るのは GameSession.update の中身（人の席から見てよいものだけ）と、終わった後の全情報版の牌譜だけ。
 // ルールは書かない（原則1）：選択肢も行動の確かめも、エンジン（mj-core）が行う。
-import init, { GameSession } from "../pkg/mj_wasm.js";
-import type { GameConfig, GameMessage, GameRequest, GameUpdate, SelfplayResult } from "./game-protocol";
-import { type Observation, type Opponent, RuleBotOpponent } from "./opponent";
+// 相手の打ち手は RuleBot（mj-bots）か、学習したモデル（ONNX、onnxruntime-web。G3）。推論もこの Worker の中で行う。
+import init, { FixtureCheck, GameSession, action_name, model_check } from "../pkg/mj_wasm.js";
+import type { GameConfig, GameMessage, GameRequest, GameUpdate, ModelCheck, OpponentSpec, SelfplayResult, VerifyReport } from "./game-protocol";
+import { type Observation, OnnxModel, OnnxOpponent, type Opponent, RuleBotOpponent, type Row, Timing } from "./opponent";
 
 let ready: Promise<unknown> | null = null;
 const post = (m: GameMessage) => (self as unknown as Worker).postMessage(m);
@@ -14,19 +15,48 @@ let session: GameSession | null = null;
 let gen = 0;
 /** 人の行動を待っている間の受け口 */
 let humanWait: ((action: string) => void) | null = null;
+/** 読み込んだモデル（id → モデル。対局をまたいで使い回す） */
+const models = new Map<string, Promise<OnnxModel>>();
+/** モデルが打った判断の時間 */
+const timing = new Timing();
 
 type Pair = [number, string];
 
-/** AI の表記の北抜き（ツモった北、D-148）を、人の表記に直す（selfplay で人の席を RuleBot が打つため） */
+function loadModel(id: string, base: string): Promise<OnnxModel> {
+  let m = models.get(id);
+  if (!m) {
+    m = OnnxModel.load(id, new URL(`${id}/`, base).href);
+    models.set(id, m);
+    m.catch(() => models.delete(id));
+  }
+  return m;
+}
+
+/** 打ち手を作る。RuleBot は今の session のエンジンを呼ぶ */
+async function makeOpponent(spec: OpponentSpec, base: string, rulebot: (seat: number) => string): Promise<Opponent> {
+  if (spec.kind === "rulebot") return new RuleBotOpponent(rulebot);
+  const m = await loadModel(spec.model, base);
+  return new OnnxOpponent(m, spec.selection, action_name, timing);
+}
+
+/** AI の表記の北抜き（ツモった北、D-148）を、人の表記に直す（selfplay で人の席を打ち手が打つため） */
 function asHuman(action: string, choices: string[]): string {
   if (action === "kita") return choices.includes("kita:tsumogiri") ? "kita:tsumogiri" : "kita";
   return action;
 }
 
-async function run(config: GameConfig, opponent: Opponent, botDelayMs: number, my: number): Promise<void> {
+async function run(config: GameConfig, opponents: Record<string, OpponentSpec>, botDelayMs: number, modelBase: string, my: number): Promise<void> {
   session?.free();
   session = new GameSession(JSON.stringify(config));
   const s = session;
+  const rulebot = (seat: number) => s.rulebot(seat);
+  // 相手の打ち手を用意する（モデルは初めての時だけ読み込む）
+  const needsLoad = Object.values(opponents).some((o) => o.kind === "onnx");
+  if (needsLoad) post({ type: "loading", done: false });
+  const opp = new Map<number, Opponent>();
+  for (const [seat, spec] of Object.entries(opponents)) opp.set(Number(seat), await makeOpponent(spec, modelBase, rulebot));
+  if (needsLoad) post({ type: "loading", done: true });
+  if (my !== gen) return;
   let sent = 0;
   let lastBotStep = 0;
   for (;;) {
@@ -35,14 +65,13 @@ async function run(config: GameConfig, opponent: Opponent, botDelayMs: number, m
     sent += u.events.length;
     post({ type: "update", ...u });
     if (u.over) return;
-    const opps = JSON.parse(s.opponents()) as [number, string[]][];
-    const bots: Pair[] = await Promise.all(
-      opps.map(async ([seat, choices]): Promise<Pair> => {
-        const a = await opponent.choose({ seat, choices, observation: () => JSON.parse(s.observation(seat)) as Observation });
-        return [seat, a];
-      }),
-    );
-    if (my !== gen) return;
+    const pending = JSON.parse(s.opponents()) as [number, string[]][];
+    const bots: Pair[] = [];
+    for (const [seat, choices] of pending) {
+      const o = opp.get(seat) ?? new RuleBotOpponent(rulebot);
+      bots.push([seat, await o.choose({ seat, choices, observation: () => JSON.parse(s.observation(seat)) as Observation })]);
+      if (my !== gen) return;
+    }
     // 相手の手番は最短 botDelayMs の間を置く（相手が全員見送るだけのときは置かない）
     if (u.choices === null && bots.some(([, a]) => a !== "pass")) {
       const wait = botDelayMs - (performance.now() - lastBotStep);
@@ -72,22 +101,23 @@ async function run(config: GameConfig, opponent: Opponent, botDelayMs: number, m
   }
 }
 
-/** テスト用：RuleBot 同士（人の席も RuleBot）で n 対局。止まらない・例外が出ないことを確かめる */
-function selfplay(games: number, seed0: number): SelfplayResult {
-  const out: SelfplayResult = { games: 0, events: 0, errors: [], ends: {} };
+/** テスト用：3 席とも打ち手が打つ（人の席も）。止まらない・例外が出ないことを確かめる */
+async function selfplay(games: number, seed0: number, seats: OpponentSpec[], base: string): Promise<SelfplayResult> {
+  const out: SelfplayResult = { games: 0, events: 0, errors: [], ends: {}, wins: {} };
   for (let g = 0; g < games; g++) {
     const human = g % 3;
-    const salt = (seed0 + g).toString(16).padStart(32, "0");
     const cfg: GameConfig = {
       seed: `0x${(seed0 + g).toString(16)}`,
       human_seat: human,
-      salt,
+      salt: (seed0 + g).toString(16).padStart(32, "0"),
       game_id: `selfplay-${seed0 + g}`,
-      players: ["RuleBot", "RuleBot", "RuleBot"],
+      players: ["a", "b", "c"],
       engine_git: "selfplay",
     };
     const s = new GameSession(JSON.stringify(cfg));
+    const rulebot = (seat: number) => s.rulebot(seat);
     try {
+      const opp = await Promise.all(seats.map((sp) => makeOpponent(sp, base, rulebot)));
       let sent = 0;
       for (let steps = 0; ; steps++) {
         if (steps > 2000) throw new Error("the game did not end in 2000 steps");
@@ -95,16 +125,25 @@ function selfplay(games: number, seed0: number): SelfplayResult {
         sent += u.events.length;
         if (u.over) {
           for (const e of u.events) {
-            if (e.type === "hora") out.ends.hora = (out.ends.hora ?? 0) + 1;
+            if (e.type === "hora") {
+              out.ends.hora = (out.ends.hora ?? 0) + 1;
+              const w = opp[Number(e.actor)]!.name;
+              out.wins![w] = (out.wins![w] ?? 0) + 1;
+            }
             if (e.type === "ryukyoku") out.ends[String(e.reason)] = (out.ends[String(e.reason)] ?? 0) + 1;
           }
           break;
         }
-        const acts: Pair[] = (JSON.parse(s.opponents()) as [number, string[]][]).map(([seat]) => [seat, s.rulebot(seat)]);
-        if (u.choices !== null) acts.push([human, asHuman(s.rulebot(human), u.choices)]);
+        const acts: Pair[] = [];
+        for (const [seat, choices] of JSON.parse(s.opponents()) as [number, string[]][]) {
+          acts.push([seat, await opp[seat]!.choose({ seat, choices, observation: () => JSON.parse(s.observation(seat)) as Observation })]);
+        }
+        if (u.choices !== null) {
+          // 人の席：観測は相手の席にしか作らないので、人の席は RuleBot が打つ（打ち手が RuleBot でなくても）
+          acts.push([human, asHuman(s.rulebot(human), u.choices)]);
+        }
         s.act(JSON.stringify(acts));
       }
-      // 全情報版の牌譜も、終わった後に受け取れる
       out.events += s.finished_log().trim().split("\n").length;
       out.games++;
     } catch (e) {
@@ -116,6 +155,64 @@ function selfplay(games: number, seed0: number): SelfplayResult {
   return out;
 }
 
+const TYPED: Record<string, (b: ArrayBuffer) => ArrayLike<number> | BigInt64Array> = {
+  float32: (b) => new Float32Array(b),
+  int16: (b) => new Int16Array(b),
+  int32: (b) => new Int32Array(b),
+  int64: (b) => new BigInt64Array(b),
+  bool: (b) => new Uint8Array(b),
+};
+
+/** テスト用：fixture の局面を WASM で作り直して観測を比べ（mj-wasm の match_fixture）、fixture の入力を onnxruntime-web に入れて PyTorch の logits と比べる */
+async function verifyModel(id: string, base: string): Promise<VerifyReport> {
+  const dir = new URL(`${id}/`, base);
+  const manifest = (await (await fetch(new URL("manifest.json", dir))).json()) as {
+    fixture: { rows: number; seed: number };
+    reward: { section: { offset: number } };
+    inputs: { name: string }[];
+  };
+  const index = (await (await fetch(new URL("fixture/index.json", dir))).json()) as Record<string, { file: string; dtype: string; shape: number[] }>;
+  const raw: Record<string, ArrayBuffer> = {};
+  for (const [k, v] of Object.entries(index)) raw[k] = await (await fetch(new URL(`fixture/${v.file}`, dir))).arrayBuffer();
+  // 観測：WASM の中で局面を作り直す
+  const fc = new FixtureCheck(JSON.stringify(index), manifest.fixture.rows, manifest.fixture.seed);
+  for (const k of Object.keys(index)) fc.add(k, new Uint8Array(raw[k]!));
+  const observation = JSON.parse(fc.run(manifest.reward.section.offset)) as Record<string, unknown>;
+  fc.free();
+  // 推論：1 行ずつ（batch 1、対局と同じ）
+  const model = await loadModel(id, base);
+  const arr: Record<string, ArrayLike<number> | BigInt64Array> = {};
+  for (const [k, v] of Object.entries(index)) arr[k] = TYPED[v.dtype]!(raw[k]!);
+  const rows = manifest.fixture.rows;
+  const width = (k: string) => index[k]!.shape.slice(1).reduce((a, b) => a * b, 1);
+  const torch = arr.logits_torch as Float32Array;
+  const mask = arr.mask as Uint8Array;
+  const t = new Timing();
+  let maxDiff = 0;
+  let agree = 0;
+  for (let r = 0; r < rows; r++) {
+    const row: Row = {};
+    for (const inp of manifest.inputs) {
+      const w = width(inp.name);
+      const a = arr[inp.name]!;
+      row[inp.name] = (a as Float32Array).subarray(r * w, (r + 1) * w);
+    }
+    const t0 = performance.now();
+    const lg = await model.logits(row);
+    t.add(performance.now() - t0);
+    let best = -1;
+    let bestT = -1;
+    for (let i = 0; i < 325; i++) {
+      if (!mask[r * 325 + i]) continue;
+      maxDiff = Math.max(maxDiff, Math.abs(lg[i]! - torch[r * 325 + i]!));
+      if (best < 0 || lg[i]! > lg[best]!) best = i;
+      if (bestT < 0 || torch[r * 325 + i]! > torch[r * 325 + bestT]!) bestT = i;
+    }
+    if (best === bestT) agree++;
+  }
+  return { id, observation, inference: { rows, max_abs_diff_legal: maxDiff, argmax_agree: agree, timing: t.summary() } };
+}
+
 self.onmessage = async (ev: MessageEvent<GameRequest>) => {
   const req = ev.data;
   try {
@@ -125,8 +222,7 @@ self.onmessage = async (ev: MessageEvent<GameRequest>) => {
       case "start": {
         const my = ++gen;
         humanWait = null;
-        const opp: Opponent = new RuleBotOpponent((seat) => session!.rulebot(seat));
-        run(req.config, opp, req.botDelayMs, my).catch((e: unknown) => post({ type: "error", message: String(e) }));
+        run(req.config, req.opponents, req.botDelayMs, req.modelBase, my).catch((e: unknown) => post({ type: "error", message: String(e) }));
         break;
       }
       case "act":
@@ -137,8 +233,20 @@ self.onmessage = async (ev: MessageEvent<GameRequest>) => {
         if (!session) throw new Error("no game");
         post({ type: "log", text: session.finished_log() });
         break;
+      case "check_models": {
+        const results: Record<string, ModelCheck> = {};
+        for (const [id, text] of Object.entries(req.manifests)) results[id] = JSON.parse(model_check(text)) as ModelCheck;
+        post({ type: "models", results });
+        break;
+      }
       case "selfplay":
-        post({ type: "selfplay", result: selfplay(req.games, req.seed) });
+        post({ type: "selfplay", result: await selfplay(req.games, req.seed, req.seats ?? [{ kind: "rulebot" }, { kind: "rulebot" }, { kind: "rulebot" }], req.modelBase ?? "") });
+        break;
+      case "verify_model":
+        post({ type: "verify", report: await verifyModel(req.id, req.modelBase) });
+        break;
+      case "timing":
+        post({ type: "timing", summary: timing.summary() });
         break;
     }
   } catch (e) {
