@@ -43,7 +43,16 @@ def load_rules():
 
     rules = read("rules/tenhou-sanma.toml")
     del rules["meta"]
+    # 牌譜の形式 0.6 の後に足したキーは、足す前の動作の値なら書かない（LOG_FORMAT §4.3、mj-core の rules::ADDED_KEYS と同じ表。
+    # Rust の書き出し mj_log::write::rules_json と同じになることは crates/mj-log/tests/samples.rs の sample_rules_equal_main_preset で確かめる）
+    for key, legacy in ADDED_KEYS:
+        sec, name = key.split(".")
+        if rules[sec].get(name) == legacy:
+            del rules[sec][name]
     return rules
+
+
+ADDED_KEYS = [("calls.kan_on_haitei", False), ("kita.on_haitei", False), ("kita.discardable", True)]
 
 
 def tile_multiset(rules):

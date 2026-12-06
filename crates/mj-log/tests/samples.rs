@@ -169,6 +169,31 @@ fn sample_rules_equal_main_preset() {
     let ev = parse_jsonl(FULL).unwrap();
     let in_log: Rules = serde_json::from_value(ev[0]["rules"].clone()).unwrap();
     assert_eq!(in_log, mj_core::rules::presets::tenhou_sanma());
+    // 書き方も Rust の牌譜の書き出しと同じ（足したキーは足す前の動作の値なら書かない。LOG_FORMAT §4.3）
+    let want = mj_log::write::rules_json(&mj_core::rules::presets::tenhou_sanma());
+    let got: std::collections::BTreeSet<String> = ev[0]["rules"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .flat_map(|(s, v)| {
+            v.as_object()
+                .unwrap()
+                .keys()
+                .map(move |k| format!("{s}.{k}"))
+        })
+        .collect();
+    let exp: std::collections::BTreeSet<String> = want
+        .as_object()
+        .unwrap()
+        .iter()
+        .flat_map(|(s, v)| {
+            v.as_object()
+                .unwrap()
+                .keys()
+                .map(move |k| format!("{s}.{k}"))
+        })
+        .collect();
+    assert_eq!(got, exp, "same keys as mj_log::write::rules_json");
 }
 
 #[test]
