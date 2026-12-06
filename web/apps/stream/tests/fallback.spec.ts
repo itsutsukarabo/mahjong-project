@@ -40,7 +40,8 @@ test.beforeAll(async ({}, info) => {
   // 更新 10〜120 に 2 局ずつ（新しい牌山）。更新 5 に固定の牌山の暗槓の局（予備の牌譜には選ばれない。手で選んで見る）
   for (let u = 10; u <= 120; u += 10) for (const g of [0, 1]) putSample(u, `mjpy-777-1${String(u * 10 + g).padStart(8, "0")}.fresh`);
   putSample(5, "mjpy-777-5.fixed", "rl-ankan-normal5");
-  const port = 5990 + info.workerIndex;
+  // 6000 番は Chrome が通さない（ERR_UNSAFE_PORT）ので、5990 番台から移した
+  const port = 6290 + info.workerIndex;
   base = `http://127.0.0.1:${port}`;
   // --gen none（保存した牌譜だけ。既定でつなぐ場合は defaultgen.spec.ts）
   server = spawn(process.execPath, [join(app, "server", "main.ts"), "--gen", "none", "--run", run, "--port", String(port), "--poll", "150", "--dist", dist], { stdio: ["ignore", "pipe", "pipe"] });
