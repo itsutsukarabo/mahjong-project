@@ -49,7 +49,7 @@ export function chooseFallback(samples: SampleEntry[], o: FallbackOptions): Samp
 export interface PlayingInfo {
   /** gen：牌譜を作るサーバーが今打った局、samples：保存した牌譜 */
   source: "gen" | "samples";
-  /** 保存した牌譜を流す理由：no-gen（--gen なし）、busy（作り置きがない）、down（つながらない）、waiting（まだ返事がない） */
+  /** 保存した牌譜を流す理由：no-gen（--gen none）、busy（作り置きがない）、down（つながらない）、waiting（まだ返事がない） */
   reason: "no-gen" | "busy" | "down" | "waiting" | null;
   /** 打ったモデルの名前（牌譜の players の名前。例 s2c@u419） */
   model: string | null;

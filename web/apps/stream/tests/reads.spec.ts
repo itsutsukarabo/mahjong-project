@@ -46,7 +46,7 @@ test.beforeAll(async ({}, info) => {
   for (const x of ["mjlog", "annot"]) copyFileSync(join(fixtures, `rl-s2b-predict.${x}.jsonl`), join(d, `mjpy-777-100000060.fresh.greedy.${x}.jsonl`));
   const port = 5890 + info.workerIndex;
   base = `http://127.0.0.1:${port}`;
-  server = spawn(process.execPath, [join(app, "server", "main.ts"), "--run", run, "--port", String(port), "--poll", "150", "--dist", dist], { stdio: ["ignore", "pipe", "pipe"] });
+  server = spawn(process.execPath, [join(app, "server", "main.ts"), "--gen", "none", "--run", run, "--port", String(port), "--poll", "150", "--dist", dist], { stdio: ["ignore", "pipe", "pipe"] });
   await new Promise<void>((resolve, reject) => {
     const t = setTimeout(() => reject(new Error("server did not start")), 20_000);
     server!.stdout!.on("data", (b: Buffer) => {

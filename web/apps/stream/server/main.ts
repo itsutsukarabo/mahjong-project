@@ -1,7 +1,7 @@
 // 配信画面のサーバー（docs/spec/STREAM_UI.md §2）。学習の runs/<実験名>/ を読み取り専用で見張り、変わった分を
 // WebSocket で画面に送る。画面（dist/）と牌譜も配る。この PC の中（127.0.0.1）からだけ受け付ける。
 //
-//   node server/main.ts --run <runs/<実験名> のフォルダ> [--run <次の実験> ...] [--port 5180] [--mode greedy|sample] [--poll 1000]
+//   node server/main.ts --run <runs/<実験名> のフォルダ> [--run <次の実験> ...] [--port 5180] [--mode greedy|sample] [--poll 1000] [--gen http://127.0.0.1:8790 | none]
 //   node server/main.ts --config <設定ファイル.json>   （{"run": ["...", "..."], "port": 5180, "mode": "greedy", "poll": 1000}。run は1つなら文字列でもよい）
 //
 // --run は段の順に何度でも書ける（段を切り替えると新しい実験になるので、つなげて見せる）。最後が今の実験で、牌譜はそこから流す。
@@ -13,11 +13,9 @@ import { dirname, extname, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer, type WebSocket } from "ws";
 import type { Mode } from "../shared/protocol.ts";
-import { NotReady, fetchJson, slimGame, slimStatus } from "./gen.ts";
+import { DEFAULT_GEN, NotReady, fetchJson, resolveGen, slimGame, slimStatus } from "./gen.ts";
 import { playingLine } from "./playing.ts";
 
-/** 牌譜を作るサーバーの既定の場所（STREAM_GEN.md §2） */
-const DEFAULT_GEN = "http://127.0.0.1:8790";
 import { checkWasm } from "./wasm-check.ts";
 import { RunWatcher } from "./watch.ts";
 
@@ -29,8 +27,10 @@ interface Options {
   dist: string;
   /** 牌譜再生画面（apps/replay）の dist。/replay/ で配る（今の局面を牌譜再生画面で開くリンクのため。同じオリジンなので牌譜を読める） */
   replay: string;
-  /** 配信用の牌譜を作るサーバー（http://127.0.0.1:<port>。なければ samples の牌譜だけを流す） */
+  /** 配信用の牌譜を作るサーバー（http://127.0.0.1:<port>。既定は 127.0.0.1:8790。--gen none なら null で samples の牌譜だけを流す） */
   gen: string | null;
+  /** 頼む先の決まり方：default（--gen なし）・arg（--gen <URL>）・none（--gen none） */
+  genSource: "default" | "arg" | "none";
   /** そのサーバーに次の1局を頼むときに待つ時間（ms） */
   genTimeout: number;
   /** 画面の重さのまとめ（?perflog=1 の画面が送る）を1行ずつ書くファイル（STREAM_UI §3.10）。なければ受け取って捨てる */
@@ -80,23 +80,15 @@ function parseArgs(argv: string[]): Options {
   if (!Number.isInteger(port) || port <= 0 || port > 65535) usage(`bad port: ${port}`);
   if (!(poll >= 100)) usage(`bad poll interval (ms, >= 100): ${poll}`);
   const here = dirname(fileURLToPath(import.meta.url));
-  // 牌譜を作るサーバー：この PC の中（127.0.0.1・localhost）だけ
-  const genRaw = pick("gen") ?? null;
-  let gen: string | null = null;
-  if (genRaw) {
-    let u: URL;
-    try {
-      u = new URL(genRaw);
-    } catch {
-      usage(`bad --gen url: ${genRaw}`);
-    }
-    if (u.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(u.hostname)) usage("--gen must be http://127.0.0.1:<port> (this PC only)");
-    gen = u.origin;
-  }
+  // 牌譜を作るサーバー：既定で 127.0.0.1:8790 に頼む。--gen none で頼まない。--gen <URL> はこの PC の中（127.0.0.1・localhost）だけ
+  const g = resolveGen(pick("gen"), process.env.MJ_STREAM_DEFAULT_GEN);
+  if ("error" in g) usage(g.error);
+  const gen = g.gen;
+  const genSource = g.source;
   const genTimeout = Number(pick("gen-timeout") ?? 10000);
   if (!(genTimeout >= 100)) usage(`bad --gen-timeout (ms): ${genTimeout}`);
   const perfLog = pick("perf-log") ?? null;
-  return { perfLog: perfLog ? resolve(perfLog) : null, gen, genTimeout, runs, port, mode, poll, dist: resolve(pick("dist") ?? join(here, "..", "dist")), replay: resolve(pick("replay") ?? join(here, "..", "..", "replay", "dist")) };
+  return { perfLog: perfLog ? resolve(perfLog) : null, gen, genSource, genTimeout, runs, port, mode, poll, dist: resolve(pick("dist") ?? join(here, "..", "dist")), replay: resolve(pick("replay") ?? join(here, "..", "..", "replay", "dist")) };
 }
 
 const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
@@ -270,8 +262,10 @@ function main(): void {
   server.listen(opt.port, "127.0.0.1", () => {
     console.log(`stream: http://127.0.0.1:${opt.port}/  (runs ${opt.runs.length}, mode ${opt.mode}, poll ${opt.poll} ms${opt.gen ? `, gen ${opt.gen}` : ""})`);
     if (!opt.gen) {
-      // --gen の付け忘れ：保存した牌譜（新しい更新のもの）だけを流すことを知らせる（牌譜を作るサーバーには自分からつながない）
-      console.warn(`注意：--gen なし。保存した牌譜（samples/ の新しい更新のもの）だけを流します。最新のモデルで今打った局を流すには --gen ${DEFAULT_GEN}`);
+      // --gen none：保存した牌譜（新しい更新のもの）だけを流すことを知らせる
+      console.warn(`注意：--gen none。保存した牌譜（samples/ の新しい更新のもの）だけを流します。最新のモデルで今打った局を流すには --gen を外すか --gen ${DEFAULT_GEN}`);
+    } else if (opt.genSource === "default") {
+      console.log(`gen: ${opt.gen} (default; --gen none to turn off). 牌譜を作るサーバーが動いていなければ保存した牌譜を流し、動き出したら今打った局に戻ります`);
     }
   });
 }

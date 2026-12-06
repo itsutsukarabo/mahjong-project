@@ -94,7 +94,7 @@ let server: ChildProcess | null = null;
 let base = "";
 
 function startServer(args: string[]): Promise<{ proc: ChildProcess; out: string }> {
-  const proc = spawn(process.execPath, [join(app, "server", "main.ts"), ...args, "--dist", dist], { stdio: ["ignore", "pipe", "pipe"] });
+  const proc = spawn(process.execPath, [join(app, "server", "main.ts"), "--gen", "none", ...args, "--dist", dist], { stdio: ["ignore", "pipe", "pipe"] });
   return new Promise((resolve, reject) => {
     const t = setTimeout(() => reject(new Error("server did not start")), 20_000);
     proc.stdout!.on("data", (d: Buffer) => {

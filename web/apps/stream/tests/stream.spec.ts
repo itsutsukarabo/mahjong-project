@@ -74,7 +74,7 @@ test.beforeAll(async ({}, info) => {
   putSample(run, 5, "mjpy-777-2", "sample");
   const port = 5190 + info.workerIndex;
   base = `http://127.0.0.1:${port}`;
-  server = spawn(process.execPath, [join(app, "server", "main.ts"), "--run", run, "--port", String(port), "--poll", "150", "--dist", dist], { stdio: ["ignore", "pipe", "pipe"] });
+  server = spawn(process.execPath, [join(app, "server", "main.ts"), "--gen", "none", "--run", run, "--port", String(port), "--poll", "150", "--dist", dist], { stdio: ["ignore", "pipe", "pipe"] });
   await new Promise<void>((resolve, reject) => {
     const t = setTimeout(() => reject(new Error("server did not start")), 20_000);
     server!.stdout!.on("data", (d: Buffer) => {

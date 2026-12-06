@@ -60,3 +60,26 @@ export async function fetchJson(url: string, timeoutMs: number): Promise<unknown
     clearTimeout(t);
   }
 }
+
+/** 牌譜を作るサーバーの既定の場所（STREAM_GEN.md §2）。--gen がなければここに頼む（2026-12-06 オーナーの決定） */
+export const DEFAULT_GEN = "http://127.0.0.1:8790";
+
+/**
+ * --gen の値から、頼む先を決める（STREAM_UI §1）。
+ * - なし：既定（DEFAULT_GEN）。envDefault（環境変数 MJ_STREAM_DEFAULT_GEN）は、テストが既定の先を試験用のサーバーに替えるためだけのもの
+ * - `none`：頼まない（保存した牌譜だけ）
+ * - URL：その先。この PC の中（127.0.0.1・localhost・[::1]）の http だけ
+ */
+export function resolveGen(raw: string | undefined, envDefault?: string): { gen: string | null; source: "default" | "arg" | "none" } | { error: string } {
+  if (raw !== undefined && raw.trim().toLowerCase() === "none") return { gen: null, source: "none" };
+  const source = raw === undefined || raw === "" ? "default" : "arg";
+  const text = source === "default" ? envDefault || DEFAULT_GEN : raw!;
+  let u: URL;
+  try {
+    u = new URL(text);
+  } catch {
+    return { error: `bad --gen url: ${text}` };
+  }
+  if (u.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(u.hostname)) return { error: "--gen must be http://127.0.0.1:<port> (this PC only) or none" };
+  return { gen: u.origin, source };
+}

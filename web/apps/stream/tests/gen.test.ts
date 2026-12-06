@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { slimGame, slimStatus } from "../server/gen.ts";
+import { DEFAULT_GEN, resolveGen, slimGame, slimStatus } from "../server/gen.ts";
 
 // STREAM_GEN.md §4 の例の形
 const game = {
@@ -48,5 +48,27 @@ describe("generator responses (STREAM_GEN.md 4)", () => {
       lastError: "cannot read <path>",
     });
     expect(slimStatus({ last_error: null }).lastError).toBeNull();
+  });
+});
+
+describe("where to ask for games (--gen, STREAM_UI 1)", () => {
+  it("asks the default generator when --gen is not given", () => {
+    expect(resolveGen(undefined)).toEqual({ gen: "http://127.0.0.1:8790", source: "default" });
+    expect(DEFAULT_GEN).toBe("http://127.0.0.1:8790");
+    // テストだけが既定の先を替える（本物の 8790 番に触らないため）
+    expect(resolveGen(undefined, "http://127.0.0.1:6123")).toEqual({ gen: "http://127.0.0.1:6123", source: "default" });
+  });
+
+  it("turns off with --gen none and takes another address on this PC with --gen <URL>", () => {
+    expect(resolveGen("none")).toEqual({ gen: null, source: "none" });
+    expect(resolveGen("NONE", "http://127.0.0.1:6123")).toEqual({ gen: null, source: "none" });
+    expect(resolveGen("http://localhost:9000/x")).toEqual({ gen: "http://localhost:9000", source: "arg" });
+  });
+
+  it("refuses addresses outside this PC and broken URLs", () => {
+    expect(resolveGen("http://192.168.0.5:8790")).toHaveProperty("error");
+    expect(resolveGen("https://127.0.0.1:8790")).toHaveProperty("error");
+    expect(resolveGen("8790")).toHaveProperty("error");
+    expect(resolveGen(undefined, "http://example.com:1")).toHaveProperty("error");
   });
 });

@@ -1,4 +1,4 @@
-// 配信画面：--gen なしで、保存した牌譜の新しい更新の局だけを流し、古い更新へ戻っていかないこと（STREAM_UI §2.3。
+// 配信画面：--gen none で、保存した牌譜の新しい更新の局だけを流し、古い更新へ戻っていかないこと（STREAM_UI §2.3。
 // 2026-12-06 のオーナーの報告「更新 400 → 260 → 250 → 240」の直し）。配信のサーバーのコンソールに 1 局ごとに
 // 「どこから取ったか・モデル名・更新の番号」の 1 行が出ること、--gen の付け忘れを起動のときに知らせること。
 // あわせて、配信画面でもツモった牌でした暗槓の表の 1 枚がツモった牌になり、その牌の色だけが変わること（REPLAY_UI §5.4）
@@ -42,8 +42,8 @@ test.beforeAll(async ({}, info) => {
   putSample(5, "mjpy-777-5.fixed", "rl-ankan-normal5");
   const port = 5990 + info.workerIndex;
   base = `http://127.0.0.1:${port}`;
-  // --gen なし
-  server = spawn(process.execPath, [join(app, "server", "main.ts"), "--run", run, "--port", String(port), "--poll", "150", "--dist", dist], { stdio: ["ignore", "pipe", "pipe"] });
+  // --gen none（保存した牌譜だけ。既定でつなぐ場合は defaultgen.spec.ts）
+  server = spawn(process.execPath, [join(app, "server", "main.ts"), "--gen", "none", "--run", run, "--port", String(port), "--poll", "150", "--dist", dist], { stdio: ["ignore", "pipe", "pipe"] });
   const keep = (d: Buffer) => out.push(...String(d).split(/\r?\n/).filter((l) => l.trim()));
   server.stdout!.on("data", keep);
   server.stderr!.on("data", keep);
@@ -78,10 +78,10 @@ async function open(page: Page, query = ""): Promise<string[]> {
 
 const cur = (page: Page) => page.evaluate(() => window.__stream.current());
 
-test("without --gen: plays only the newest updates' saved games and never walks back; one console line per game", async ({ page }) => {
+test("--gen none: plays only the newest updates' saved games and never walks back; one console line per game", async ({ page }) => {
   test.setTimeout(180_000);
-  // 起動のときに --gen の付け忘れを知らせる
-  expect(out.some((l) => l.includes("--gen なし") && l.includes("--gen http://127.0.0.1:8790"))).toBe(true);
+  // 起動のときに --gen none（今打った局を流さない）ことを知らせる
+  expect(out.some((l) => l.includes("--gen none") && l.includes("--gen http://127.0.0.1:8790"))).toBe(true);
   const errors = await open(page);
   const seen: string[] = [(await cur(page))!];
   // 最初は一番新しい更新
@@ -97,14 +97,14 @@ test("without --gen: plays only the newest updates' saved games and never walks 
   expect(Math.min(...updates)).toBe(90);
   expect(new Set(seen).size).toBe(8);
   for (let i = 1; i < seen.length; i++) expect(seen[i]).not.toBe(seen[i - 1]);
-  // コンソールに 1 局ごとに 1 行：どこから（保存した牌譜・--gen なし）・モデル名・更新の番号
+  // コンソールに 1 局ごとに 1 行：どこから（保存した牌譜・--gen none）・モデル名・更新の番号
   const p = await page.evaluate(() => window.__stream.playing());
   expect(p).toMatchObject({ source: "samples", reason: "no-gen", update: updates.at(-1), model: `s2c@u${updates.at(-1)}` });
   await expect
     .poll(() => out.filter((l) => l.startsWith("play ")).length, { timeout: 5000 })
     .toBeGreaterThanOrEqual(seen.length);
   const lines = out.filter((l) => l.startsWith("play "));
-  expect(lines.at(-1)).toMatch(new RegExp(`^play \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d from=samples \\(no --gen\\) model=s2c@u${updates.at(-1)} update=${updates.at(-1)} game=u0+${updates.at(-1)}/`));
+  expect(lines.at(-1)).toMatch(new RegExp(`^play \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d from=samples \\(--gen none\\) model=s2c@u${updates.at(-1)} update=${updates.at(-1)} game=u0+${updates.at(-1)}/`));
   // パス・ユーザー名は出さない
   expect(lines.join("\n")).not.toContain(run);
   expect(errors).toEqual([]);

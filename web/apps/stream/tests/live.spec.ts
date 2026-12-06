@@ -174,7 +174,7 @@ test("plays games the generator just played, asking for the next one while the c
   expect(await page.evaluate(() => window.__stream.playing())).toMatchObject({ source: "gen", reason: null, model: "s1a6@u230", update: 230 });
   await expect.poll(() => out.filter((l) => l.includes("from=gen (latest model, just played) model=s1a6@u230 update=230")).length).toBeGreaterThanOrEqual(ids.length);
   // --gen を付けたときは、付け忘れの知らせは出ない
-  expect(out.some((l) => l.includes("--gen なし"))).toBe(false);
+  expect(out.some((l) => l.includes("--gen none"))).toBe(false);
   expect(errors).toEqual([]);
 });
 

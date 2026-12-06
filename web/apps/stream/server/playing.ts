@@ -3,7 +3,7 @@
 
 const clean = (v: unknown, max = 80): string | null => (typeof v === "string" && v !== "" ? v.replace(/[^\w@.\-/+:]/g, "_").slice(0, max) : null);
 
-const REASON: Record<string, string> = { "no-gen": "no --gen", busy: "generator has no game ready", down: "generator unreachable", waiting: "waiting for the generator" };
+const REASON: Record<string, string> = { "no-gen": "--gen none", busy: "generator has no game ready", down: "generator unreachable", waiting: "waiting for the generator" };
 
 /** 1 行（読めなければ null） */
 export function playingLine(v: unknown, now = new Date()): string | null {

@@ -94,7 +94,7 @@ describe("one console line per game", () => {
     expect(playingLine(live, now)).toBe("play 2026-12-06 09:05:07 from=gen (latest model, just played) model=s2c@u419 update=419 game=mjpy-9090-0");
     const saved = playingInfo(e(400, "mjpy-777-1100000336"), ["s2c@u400", "s2c@u400", "s2c@u400"], false, "none");
     expect(saved).toEqual({ source: "samples", reason: "no-gen", model: "s2c@u400", update: 400, id: "u0000400/mjpy-777-1100000336.greedy" });
-    expect(playingLine(saved, now)).toBe("play 2026-12-06 09:05:07 from=samples (no --gen) model=s2c@u400 update=400 game=u0000400/mjpy-777-1100000336.greedy");
+    expect(playingLine(saved, now)).toBe("play 2026-12-06 09:05:07 from=samples (--gen none) model=s2c@u400 update=400 game=u0000400/mjpy-777-1100000336.greedy");
     expect(playingInfo(e(400, "g"), ["a"], true, "down").reason).toBe("down");
     expect(playingInfo(e(400, "g"), ["a"], true, "busy").reason).toBe("busy");
   });
@@ -103,6 +103,6 @@ describe("one console line per game", () => {
     expect(playingLine(null)).toBeNull();
     expect(playingLine({ source: "x", id: "a" })).toBeNull();
     expect(playingLine({ source: "gen", id: "" })).toBeNull();
-    expect(playingLine({ source: "samples", reason: "no-gen", id: "a\nb c", model: "m\r\n", update: 3 }, now)).toBe("play 2026-12-06 09:05:07 from=samples (no --gen) model=m__ update=3 game=a_b_c");
+    expect(playingLine({ source: "samples", reason: "no-gen", id: "a\nb c", model: "m\r\n", update: 3 }, now)).toBe("play 2026-12-06 09:05:07 from=samples (--gen none) model=m__ update=3 game=a_b_c");
   });
 });
