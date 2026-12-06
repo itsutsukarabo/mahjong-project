@@ -101,6 +101,7 @@
 
 ### 4.3 ルールとシード
 - `game_start.rules`：`mj-core::rules::Rules` をそのまま JSON にしたもの（**全項目必須**。プリセット名ではなく値そのものを書く）。キーは `rules/*.toml` と同じ
+- **形式 0.6 の後に足したキー**（`mj-core::rules::ADDED_KEYS`、2026-12-07 から：`calls.kan_on_haitei`・`kita.on_haitei`・`kita.discardable`）は、足す前の動作の値（`false`・`false`・`true`）と同じなら**書かない**。読むときは、ないキーをその値で読む（`Rules` の serde の既定値）。これで、足す前の牌譜も読め、天鳳三麻・雀魂三麻の牌譜は足す前と 1 バイトも同じ（`mj_log::write::rules_json`、テスト `crates/mj-log/tests/f10_added_keys.rs`・`golden_games.rs`）。違う値のキーがある牌譜は、足す前の読み手（`deny_unknown_fields`）では読めない
 - `game_start.seed.rng`：牌山の作り方
   - `"chacha8-v1"`：`game_seed`（u64 を `"0x…"` の16進文字列）と `kyoku_idx` から `mj-core::wall::generate_wall` で生成（定義は `crates/mj-core/src/wall.rs` の冒頭）
   - `"manual"`：手で組んだ牌山（テスト・サンプル・状況再現）。`game_seed` は `null`

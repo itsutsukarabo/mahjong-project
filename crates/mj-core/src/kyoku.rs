@@ -650,6 +650,13 @@ impl Kyoku {
         self.live() > 0 && self.rinshan_draws < self.rules.wall.rinshan_max
     }
 
+    /// 手番の北抜き・暗槓・加槓で嶺上牌を引けるか。`haitei_ok`（`kita.on_haitei`・`calls.kan_on_haitei`）なら、海底（通常のツモの残り 0）でも
+    /// 嶺上牌が残っていれば引ける。`haitei_ok = false` なら [`Self::can_rinshan`] と同じ（足す前の動作）
+    fn can_rinshan_on_turn(&self, haitei_ok: bool) -> bool {
+        self.rinshan_draws < self.rules.wall.rinshan_max
+            && (self.live() > 0 || (haitei_ok && self.back > self.front))
+    }
+
     fn kan_total(&self) -> u8 {
         self.kans.iter().sum()
     }
@@ -931,19 +938,33 @@ impl Kyoku {
                 && kind == MeldKind::Pon
                 && rules.kita.after_pon
                 && n_kind(NORTH) > 0
-                && self.can_rinshan();
+                && self.can_rinshan_on_turn(rules.kita.on_haitei);
             let must_kita = kita_ok && rules.kita.mandatory;
             if kita_ok {
                 out.push(Action::Kita);
             }
             if !must_kita {
-                for t in p.distinct_tiles() {
-                    if self.kuikae_ok(forbidden, t) {
-                        out.push(Action::Dahai {
-                            tile: t,
-                            tsumogiri: false,
-                        });
+                let mut tiles: Vec<Tile> = p
+                    .distinct_tiles()
+                    .into_iter()
+                    .filter(|&t| self.kuikae_ok(forbidden, t))
+                    .collect();
+                if kita_mode && !rules.kita.discardable {
+                    let keep: Vec<Tile> = tiles
+                        .iter()
+                        .copied()
+                        .filter(|t| t.kind().index() != NORTH)
+                        .collect();
+                    // 北を切れないとき：ほかに切れる牌も北抜きもなければ切れる（選べる手を 0 にしない）
+                    if !keep.is_empty() || kita_ok {
+                        tiles = keep;
                     }
+                }
+                for t in tiles {
+                    out.push(Action::Dahai {
+                        tile: t,
+                        tsumogiri: false,
+                    });
                 }
             }
             out.sort();
@@ -967,7 +988,7 @@ impl Kyoku {
                 out.push(Action::Kyushu);
             }
         }
-        let kan_ok = self.kan_total() < 4 && self.can_rinshan();
+        let kan_ok = self.kan_total() < 4 && self.can_rinshan_on_turn(rules.calls.kan_on_haitei);
         let riichi = p.riichi.is_some();
         // 暗槓
         if kan_ok {
@@ -1003,7 +1024,7 @@ impl Kyoku {
         let north = Tile::plain(TileKind::new(NORTH as u8).expect("N"));
         let kita_ok = kita_mode
             && n_kind(NORTH) > 0
-            && self.can_rinshan()
+            && self.can_rinshan_on_turn(rules.kita.on_haitei)
             && (!riichi
                 || (rules.kita.after_riichi == KitaAfterRiichi::DrawnOnly && drawn == north));
         if kita_ok {
@@ -1024,6 +1045,17 @@ impl Kyoku {
         }
         if must_kita {
             discards.retain(|(t, _)| t.kind().index() != NORTH);
+        }
+        if kita_mode && !rules.kita.discardable {
+            let keep: Vec<(Tile, bool)> = discards
+                .iter()
+                .copied()
+                .filter(|(t, _)| t.kind().index() != NORTH)
+                .collect();
+            // 北を切れないとき：ほかに切れる牌も北抜きもなければ切れる（立直中にツモった北を抜けないときなど。選べる手を 0 にしない）
+            if !keep.is_empty() || kita_ok {
+                discards = keep;
+            }
         }
         // 立直
         let can_riichi = !riichi

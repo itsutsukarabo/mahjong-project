@@ -230,6 +230,7 @@ dependencies = [
  "mj-core",
  "rand_chacha",
  "rand_core",
+ "sha2",
  "toml",
 ]
 

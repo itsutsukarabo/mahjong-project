@@ -9,7 +9,7 @@
 - テスト対応表：`fixtures/rules/coverage.toml`。下の「値」の行ごとに、その分岐を確かめるテストを対応付ける（数値の項目は1つ以上）
 - 「打ち方」：打ち方に効く項目（RL の観測のルール設定に入れる。D-042）。全項目に必須の印（`Item::play`）で、付け忘れはコンパイルエラーになる
 
-項目数：**104**、テスト対応表の行数（項目 × 値）：**196**
+項目数：**107**、テスト対応表の行数（項目 × 値）：**202**
 
 ## A. 対局の形（`table`）
 
@@ -72,6 +72,7 @@
 | `calls.atozuke` | 後付け | 真偽値 | `true`：副露した手は、和了の時点で役があればよい<br>`false`：副露した手は、待ちのどの牌で和了っても役が付く形でなければ和了できない（片和了りの禁止）。判定に使う役は手の形・場風・自風・ドラ以外で決まるもの | `true` | 効く | `points.min_han` |
 | `calls.kuikae` | 喰い替え<br>ポン・チーの直後の打牌の制限 | 列挙 | `forbidden`：喰い替えなし。鳴いた牌と同じ種類の牌も、チーの筋の牌も、その打牌では切れない<br>`suji_allowed`：鳴いた牌と同じ種類の牌（現物）は切れないが、チーの筋の牌は切れる<br>`allowed`：喰い替えあり。制限なし | `"forbidden"` | 効く | `calls.chi` |
 | `calls.haitei_call` | 河底牌の鳴き | 真偽値 | `true`：最後のツモ牌を切った牌（河底牌）をポン・チー・大明槓できる<br>`false`：河底牌はロン以外できない | `false` | 効く |  |
+| `calls.kan_on_haitei` | 海底での槓<br>2026-12-07 に足した（段 F1-0）。足す前の動作は `false`（天鳳三麻・雀魂三麻。DECISION_POINTS #14）。海底の牌への大明槓は `calls.haitei_call` | 真偽値 | `true`：海底（最後の通常のツモ）の後も、嶺上牌が残っていれば暗槓・加槓できる。嶺上牌を引いて打牌し、ロンがなければ荒牌流局<br>`false`：海底では暗槓・加槓できない | `false` | 効く | `kita.on_haitei`<br>`calls.haitei_call`<br>`wall.rinshan_max` |
 | `calls.max_ron` | 同時に和了できる人数<br>1つの打牌に対して和了できる最大人数。1 は頭ハネ（放銃者から見て下家から順に優先）。これを超えた人は和了できない | 整数 | 1〜3（人） | `2` | 効く | `draws.all_ron`<br>`calls.multi_ron_deposit` |
 | `calls.multi_ron_deposit` | 複数の和了の積み棒・供託 | 列挙 | `upstream`：上家取り。複数の和了のとき、積み棒と供託は頭ハネで最優先の和了者（放銃者の下家から数えて最初の和了者。ほかの和了者から見て上家）が全部受け取る<br>`split`：積み棒は各和了者がそれぞれ受け取り、供託は和了者で等分する（1000点単位、余りは上家側から） | `"upstream"` | 効く | `calls.max_ron`<br>`points.honba_ron` |
 | `calls.furiten_on_yakuless_pass` | 役のない和了牌の見逃し<br>暗槓（国士無双の槍槓を除き、ルール上ロンできない）では見逃しにしない | 真偽値 | `true`：和了の形になる牌（打牌・加槓・北抜き）を和了しなかったら、役がなくてロンできなかったときも見逃しとして同巡フリテン（立直中なら以後フリテン）<br>`false`：見逃しになるのは、ロンできた（役があった）のに和了しなかったときだけ | `true` | 効く | `riichi.furiten_riichi` |
@@ -119,6 +120,8 @@
 | `kita.pon_north` | 捨てられた北のポン<br>北抜きあり（`kita.mode = "nukidora"`）のときだけ使う | 真偽値 | `true`：捨てられた北をポンできる<br>`false`：捨てられた北はポンできない | `true` | 効く | `kita.mode`<br>`kita.daiminkan_north`<br>`kita.ankan_north` |
 | `kita.daiminkan_north` | 捨てられた北の大明槓<br>北抜きあり（`kita.mode = "nukidora"`）のときだけ使う | 真偽値 | `true`：捨てられた北を大明槓できる<br>`false`：捨てられた北は大明槓できない | `true` | 効く | `kita.pon_north` |
 | `kita.ankan_north` | 北の暗槓<br>北抜きあり（`kita.mode = "nukidora"`）のときだけ使う | 真偽値 | `true`：北を4枚持てば暗槓できる<br>`false`：北は暗槓できない（北抜きだけ） | `true` | 効く | `kita.pon_north`<br>`kita.mandatory` |
+| `kita.on_haitei` | 海底での北抜き<br>2026-12-07 に足した（段 F1-0）。足す前の動作は `false`（天鳳三麻・雀魂三麻。DECISION_POINTS #14）。海底での槓は `calls.kan_on_haitei` | 真偽値 | `true`：海底（最後の通常のツモ）の後も、嶺上牌が残っていれば北を抜ける。嶺上牌を引いて打牌し（嶺上開花もある）、ロンがなければ荒牌流局<br>`false`：海底では北を抜けない | `false` | 効く | `calls.kan_on_haitei`<br>`kita.discardable`<br>`wall.rinshan_max` |
+| `kita.discardable` | 北（抜きドラの牌）の打牌<br>2026-12-07 に足した（段 F1-0）。足す前の動作は `true`。選べる手が 1 つもない場面を作らないため、ほかに手がないときは切れる（テスト `no_decision_without_choices_for_every_haitei_and_discard_combination`） | 真偽値 | `true`：北を打牌できる<br>`false`：北は打牌できない（抜くか手に残す）。ただし、ほかに切れる牌も北抜きもないとき（立直中にツモった北を抜けないときなど）は切れる | `true` | 効く | `kita.on_haitei`<br>`kita.mandatory`<br>`kita.after_riichi` |
 
 ## F. 流局（`draws`）
 

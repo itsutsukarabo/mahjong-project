@@ -342,6 +342,12 @@ impl VecEnv {
         self.inner.policy_dim()
     }
 
+    /// 観測の `rules_ext`（ルールの項目のうち `policy` の `rules` 区画にないもの。並びは `rule_ext_keys()`。OBSERVATION §5.5）
+    #[getter]
+    fn rules_ext(&self) -> Vec<f32> {
+        self.inner.rules_ext().to_vec()
+    }
+
     /// 方策の入力の区画：(名前, 始まりの位置, 次元)。OBSERVATION §2 の順
     #[getter]
     fn policy_layout(&self) -> Vec<(String, usize, usize)> {
@@ -507,6 +513,12 @@ fn rule_feature_keys() -> Vec<String> {
         .collect()
 }
 
+/// `rules_ext` の各次元がどのルールの項目か（足した列挙の値は `キー=値`）
+#[pyfunction]
+fn rule_ext_keys() -> Vec<String> {
+    mj_features::obs::rule_ext_keys()
+}
+
 /// 補助タスクのラベルの区画（名前, 次元）
 #[pyfunction]
 fn aux_sections() -> Vec<(String, usize)> {
@@ -537,6 +549,7 @@ fn mj_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(aux_sections, m)?)?;
     m.add_function(wrap_pyfunction!(game_seed, m)?)?;
     m.add_function(wrap_pyfunction!(rule_feature_keys, m)?)?;
+    m.add_function(wrap_pyfunction!(rule_ext_keys, m)?)?;
     m.add_function(wrap_pyfunction!(validate_annotations, m)?)?;
     Ok(())
 }

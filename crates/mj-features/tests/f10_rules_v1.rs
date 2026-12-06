@@ -1,0 +1,86 @@
+//! 段 F1-0（2026-12-07）：観測の `rules` 区画は固定の表 `RULES_V1` だけから作り、足したルールの項目は `rules_ext` に入る（OBSERVATION §5.5）。
+//! 天鳳三麻・雀魂三麻の観測（今までのモデルの入力）が 1 ビットも変わらないことを、作りで守る
+
+use mj_core::catalog::CATALOG;
+use mj_core::rules::{ADDED_KEYS, presets};
+use mj_features::obs::{Observer, RULES_V1, rule_ext_keys, rule_feature_keys, rule_features};
+use sha2::{Digest, Sha256};
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+#[test]
+fn rules_v1_table_is_frozen() {
+    // rule_feature_keys の指紋は、表を作る前（2026-12-06 の mj-py、G2 の manifest の observation.rule_feature_keys_sha256）と同じ。
+    // フロント（mj-wasm の model.rs）もこの値で照らし合わせる。表を書き換えるとここで失敗する
+    let keys = rule_feature_keys();
+    assert_eq!(keys.len(), 129);
+    assert_eq!(
+        hex(&Sha256::digest(keys.join("\n").as_bytes())),
+        "093a26ccdc03e4861e7cecba14ce8ee703f5ca01a27dfd55c129ed0bbb0cc95f"
+    );
+    assert_eq!(RULES_V1.len(), 90);
+    // 表の列挙の値の並びも固定（値の追加は rules_ext へ）
+    let spec: Vec<String> = RULES_V1.iter().map(|(k, v)| format!("{k}:{v:?}")).collect();
+    assert_eq!(
+        hex(&Sha256::digest(spec.join("\n").as_bytes())),
+        RULES_V1_SPEC_SHA256
+    );
+}
+
+/// `RULES_V1` の中身（キーと形と列挙の値）の指紋。表を作ったとき（2026-12-07）の値
+const RULES_V1_SPEC_SHA256: &str =
+    "3c4ba1a90d501832e271a5d5e1f399199d75f0a6f58e959d5e146e08e88b2222";
+
+#[test]
+fn every_play_item_is_in_rules_or_rules_ext_but_not_both() {
+    let v1: Vec<&str> = RULES_V1.iter().map(|(k, _)| *k).collect();
+    for (k, _) in RULES_V1 {
+        let it = CATALOG
+            .iter()
+            .find(|i| i.key == *k)
+            .unwrap_or_else(|| panic!("{k} not in catalog"));
+        assert!(it.play, "{k} is a play item");
+    }
+    let ext = rule_ext_keys();
+    for it in CATALOG.iter().filter(|i| i.play) {
+        let in_v1 = v1.contains(&it.key);
+        let in_ext = ext.iter().any(|e| e == it.key);
+        assert!(
+            in_v1 ^ in_ext || (in_v1 && ext.iter().any(|e| e.starts_with(&format!("{}=", it.key)))),
+            "{}",
+            it.key
+        );
+    }
+    // 2026-12-07 に足した 3 つは全部 rules_ext に（カタログの順）
+    let added: Vec<&str> = ADDED_KEYS.iter().map(|(k, _)| *k).collect();
+    assert_eq!(ext.len(), 3);
+    for e in &ext {
+        assert!(added.contains(&e.as_str()), "{e}");
+    }
+}
+
+#[test]
+fn presets_rules_section_is_unchanged_and_rules_ext_holds_the_added_keys() {
+    for r in [presets::tenhou_sanma(), presets::mjsoul_sanma()] {
+        let o = Observer::new(&r);
+        let f = rule_features(&r);
+        assert_eq!(f.len(), 129);
+        let rules_dim = o
+            .layout()
+            .sections
+            .iter()
+            .find(|(n, _)| *n == "rules")
+            .unwrap()
+            .1;
+        assert_eq!(rules_dim, 129, "rules 区画は伸びない");
+        // 今の動作の値：海底の槓 false・海底の北抜き false・北の打牌 true（カタログの順）
+        let ext = rule_ext_keys();
+        let want: Vec<f32> = ext
+            .iter()
+            .map(|k| if k == "kita.discardable" { 1.0 } else { 0.0 })
+            .collect();
+        assert_eq!(o.rule_ext(), want);
+    }
+}

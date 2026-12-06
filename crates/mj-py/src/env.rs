@@ -496,6 +496,8 @@ pub struct VecEnv {
     branches_made: i64,
     /// 枝分かれを作った時点で終わった枝（次の `observe`／`step` で返す）
     branch_finished: Vec<Finished>,
+    /// 観測の `rules_ext`（ルールが決まれば一定。`policy` には入れない。OBSERVATION §5.5）
+    rules_ext: Vec<f32>,
 }
 
 impl VecEnv {
@@ -549,6 +551,7 @@ impl VecEnv {
             startup_finished: Vec::new(),
             branches_made: 0,
             branch_finished: Vec::new(),
+            rules_ext: obs.rule_ext(),
             timing: Timing::default(),
             cfg,
         };
@@ -560,6 +563,10 @@ impl VecEnv {
 
     pub fn policy_dim(&self) -> usize {
         self.policy_dim
+    }
+
+    pub fn rules_ext(&self) -> &[f32] {
+        &self.rules_ext
     }
 
     pub fn policy_sections(&self) -> &[(&'static str, usize)] {

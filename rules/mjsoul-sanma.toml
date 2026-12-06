@@ -60,6 +60,7 @@ kuitan = true                            # M4「喰い断：あり」
 atozuke = true                           # M4「後付け：あり」
 kuikae = "forbidden"                     # オーナー確認（2026-11-28）質問票 Q12
 haitei_call = false                      # オーナー確認（2026-11-28）質問票 Q13
+kan_on_haitei = false                    # 本PJ（今の動作のまま。2026-12-07 に足したキー、DECISION_POINTS #14）
 max_ron = 2                              # M4 三人麻雀「ダブロンあり」
 multi_ron_deposit = "upstream"           # M4「積み棒/供託は上家取り」
 furiten_on_yakuless_pass = true          # オーナー確認（2026-11-28）（天鳳三麻と同じ）
@@ -98,6 +99,8 @@ furiten = false                          # オーナー確認（2026-11-28）D-0
 pon_north = true                         # オーナー確認（2026-11-28）D-033 B6・D-041
 daiminkan_north = true                   # オーナー確認（2026-11-28）D-041
 ankan_north = true                       # オーナー確認（2026-11-28）D-041
+on_haitei = false                        # 本PJ（今の動作のまま。2026-12-07 に足したキー、DECISION_POINTS #14）
+discardable = true                       # 本PJ（今の動作のまま。2026-12-07 に足したキー、DECISION_POINTS #14）
 
 [draws]
 kyushu_kyuhai = true                     # M4「途中流局は九種九牌・四槓散了のみ」

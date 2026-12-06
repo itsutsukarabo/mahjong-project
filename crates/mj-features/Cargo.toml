@@ -14,6 +14,7 @@ rand_core.workspace = true
 
 [dev-dependencies]
 mj-bots.workspace = true
+sha2.workspace = true
 
 [lints]
 workspace = true

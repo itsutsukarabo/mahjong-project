@@ -212,7 +212,7 @@ pub fn game_log(
         json!({
             "type": "game_start", "format_version": FORMAT_VERSION, "visibility": "full",
             "engine": {"name": "mj-core", "version": meta.engine_version, "git": meta.engine_git},
-            "rules": serde_json::to_value(game.rules()).expect("rules serialize"),
+            "rules": rules_json(game.rules()),
             "seed": seed, "players": players,
         }),
     ));
@@ -238,4 +238,22 @@ pub fn game_log(
         ));
     }
     out
+}
+
+/// `game_start.rules`：[`mj_core::rules::ADDED_KEYS`]（牌譜の形式 0.6 の後に足したキー）は、足す前の動作の値と同じなら書かない
+/// （足す前の牌譜と 1 バイトも同じ。読むときは serde の既定値で同じ値になる。LOG_FORMAT §4.3）
+pub fn rules_json(rules: &mj_core::rules::Rules) -> serde_json::Value {
+    let mut v = serde_json::to_value(rules).expect("rules serialize");
+    for (key, legacy) in mj_core::rules::ADDED_KEYS {
+        let (sec, name) = key.split_once('.').expect("section.key");
+        // 足す前の動作の値は JSON としても同じ表記（真偽値・数・文字列）
+        let want: serde_json::Value = serde_json::from_str(legacy).expect("legacy value is JSON");
+        if let Some(obj) = v.get_mut(sec).and_then(|x| x.as_object_mut())
+            && obj.get(name) == Some(&want)
+        {
+            // 順番を保って消す（`remove` は末尾と入れ替えるので、足す前の牌譜とキーの順番が変わる）
+            obj.shift_remove(name);
+        }
+    }
+    v
 }

@@ -56,7 +56,7 @@ R3 の確認（場の解決 → 必ず出るイベント）：
 | 11 | 1つの打牌に2人以上がロンできるとき（ダブロン） | ロンできるそれぞれの人 | 各自 `ron`／`pass`（鳴きもできれば加わる） | `dahai` | 同じ `event_idx` で**席が違う**判断ポイントが2つ。互いの選択を知らずに選ぶ。`calls.max_ron` を超えたら頭ハネ（放銃者の下家から順に優先） |
 | 12 | 大明槓・加槓の後の打牌（カンドラ後めくり） | 4 と同じ | 4 と同じ | `dahai`（天鳳三麻・雀魂三麻。`kan_dora_timing = "ankan_immediate_after_pass"`）／`dora`（`ankan_immediate`・`all_delayed`） | 天鳳三麻・雀魂三麻：打牌 → 応答 → 打牌が通れば `dora`（ロンされたら `dora` は出ない。D-027、オーナー回答 C）。majiang-core と同じ値（`ankan_immediate`）では 打牌 → `dora` → 応答 の順で、直前のイベントは `dora` |
 | 13 | 立直中にツモったとき | ツモった人 | ツモ和了（`tsumo`）、ツモ切り（`dahai:6p:tsumogiri`）、待ちの変わらない暗槓、ツモった北の北抜き（`kita.after_riichi = "drawn_only"`） | `tsumo` | ツモ切りしかなければ判断ポイントにしない |
-| 14 | 最後のツモ（海底） | ツモった人 | ツモ和了、打牌 | `tsumo` | 槓・北抜きはできない（王牌は常に `wall.dead_wall` 枚で、補充する山が残っていないため）。`riichi.requires_draw = true` なら立直もできない |
+| 14 | 最後のツモ（海底） | ツモった人 | ツモ和了、打牌（`calls.kan_on_haitei`・`kita.on_haitei` なら槓・北抜きも） | `tsumo` | 槓・北抜きができるかはキーで決める（2026-12-07、段 F1-0）：`calls.kan_on_haitei`・`kita.on_haitei`。天鳳三麻・雀魂三麻は両方 `false`（今の動作：王牌は常に `wall.dead_wall` 枚で、補充する山が残っていないため）。`true` なら嶺上牌を引いて打牌し、ロンがなければ荒牌流局。`riichi.requires_draw = true` なら立直もできない |
 | 15 | 最後の打牌（河底）への応答 | ロンできる人（`calls.haitei_call = true` なら鳴ける人も） | `ron`、`pass` | `dahai` | ノーテン宣言ありなら 16 と合わせる |
 | 16 | 荒牌流局の直前（ノーテン宣言、`draws.noten_declaration = true` のときだけ） | 聴牌している人 | 打牌者：`declare:tenpai`／`declare:noten`。それ以外：`pass`（聴牌のまま）／`pass:noten`（ノーテンと宣言）／`ron` | 河底の `dahai` | 15 と同じ場（R1）。宣言は見送りと1つの行動にする（R2）。天鳳三麻相当では出ない |
 

@@ -10,7 +10,7 @@
 use crate::{NUM_ACTIONS, legal_mask, tile_index};
 use mj_core::action::Action;
 use mj_core::agari;
-use mj_core::catalog::{CATALOG, Kind};
+use mj_core::catalog::{CATALOG, Item, Kind};
 use mj_core::event::Event;
 use mj_core::kyoku::{KanAct, SeatView};
 use mj_core::rules::{AnkanVisibility, GameLength, Rules, lookup, rules_to_table};
@@ -330,6 +330,11 @@ impl Observer {
             rule_features: rule_features(rules),
             live0: tile_multiset(&rules.tiles).len() - 13 * n - usize::from(rules.wall.dead_wall),
         }
+    }
+
+    /// 観測の `rules_ext`（[`rule_ext_features`]、ルールが決まれば一定）。今の `policy` には入れない（OBSERVATION §5.5）
+    pub fn rule_ext(&self) -> Vec<f32> {
+        rule_ext_features(&self.rules)
     }
 
     pub fn layout(&self) -> Layout {
@@ -1215,55 +1220,362 @@ fn ranks_of(scores: &[i32], _oya: u8) -> Vec<u8> {
         .collect()
 }
 
-/// ルール設定の特徴：カタログの「打ち方に効く」項目（`Item::play`）を、カタログの順に数値にする
-/// （真偽値は 0/1、整数は 10000 で割る（点の項目）か 10 で割る、順位点は人数分、列挙は one-hot、集合は multi-hot）
-/// `rule_features` の各次元がどのルールの項目か（カタログのキー。同じ項目の次元は同じキーが続く）。
+/// 観測の `rules` 区画の項目の固定の表（2026-12-07、段 F1-0）：その時点のカタログの「打ち方に効く」項目（`Item::play`）を、カタログの順に、
+/// 列挙はその時点の値の並びで。**`rules` 区画はこの表だけから作る**ので、カタログに項目や列挙の値を足しても `rules` 区画は変わらない
+/// （今までのモデルと天鳳三麻・雀魂三麻の観測が 1 ビットも変わらない）。足した項目・値は [`rule_ext_features`]（`rules_ext`）に入る。
+/// この表は書き換えない（テスト `rules_v1_table_is_frozen`）
+#[derive(Debug, Clone, Copy)]
+pub enum V1 {
+    Bool,
+    Int { points: bool },
+    IntPerRank,
+    Enum(&'static [&'static str]),
+    EnumSet(&'static [&'static str]),
+}
+
+pub const RULES_V1: &[(&str, V1)] = &[
+    ("table.num_players", V1::Int { points: false }),
+    ("table.length", V1::Enum(&["single", "tonpuu", "hanchan"])),
+    ("table.extension", V1::Enum(&["none", "sudden_death"])),
+    ("table.extension_threshold", V1::Int { points: true }),
+    ("table.extension_threshold_counts_kyotaku", V1::Bool),
+    (
+        "table.extension_last_wind",
+        V1::Enum(&["east", "south", "west", "north"]),
+    ),
+    (
+        "table.extension_renchan",
+        V1::Enum(&["continue", "end_if_reached"]),
+    ),
+    ("table.oorasu_stop", V1::Enum(&["none", "auto"])),
+    (
+        "table.tobi",
+        V1::Enum(&["none", "below_zero", "zero_or_below"]),
+    ),
+    ("table.tie_break", V1::Enum(&["seat_order", "split"])),
+    ("table.leftover_kyotaku", V1::Enum(&["top", "discard"])),
+    ("points.starting", V1::Int { points: true }),
+    ("points.returning", V1::Int { points: true }),
+    ("points.uma", V1::IntPerRank),
+    (
+        "points.tsumo_payment",
+        V1::Enum(&["standard", "loss", "split"]),
+    ),
+    ("points.honba_ron", V1::Int { points: true }),
+    ("points.honba_tsumo_each", V1::Int { points: true }),
+    ("points.noten_penalty_total", V1::Int { points: true }),
+    ("points.riichi_deposit", V1::Int { points: true }),
+    ("points.kiriage_mangan", V1::Bool),
+    ("points.kazoe_yakuman", V1::Bool),
+    ("points.min_han", V1::Int { points: false }),
+    ("points.double_wind_pair_fu", V1::Int { points: false }),
+    ("points.rinshan_tsumo_fu", V1::Bool),
+    ("tiles.manzu", V1::Enum(&["all", "terminals_only"])),
+    ("tiles.red_fives.m", V1::Int { points: false }),
+    ("tiles.red_fives.p", V1::Int { points: false }),
+    ("tiles.red_fives.s", V1::Int { points: false }),
+    ("wall.dora_indicator_slots", V1::Int { points: false }),
+    ("wall.dead_wall", V1::Int { points: false }),
+    ("wall.rinshan_max", V1::Int { points: false }),
+    ("calls.chi", V1::Bool),
+    ("calls.kuitan", V1::Bool),
+    ("calls.atozuke", V1::Bool),
+    (
+        "calls.kuikae",
+        V1::Enum(&["forbidden", "suji_allowed", "allowed"]),
+    ),
+    ("calls.haitei_call", V1::Bool),
+    ("calls.max_ron", V1::Int { points: false }),
+    ("calls.multi_ron_deposit", V1::Enum(&["upstream", "split"])),
+    ("calls.furiten_on_yakuless_pass", V1::Bool),
+    ("riichi.min_points", V1::Int { points: true }),
+    ("riichi.requires_draw", V1::Bool),
+    ("riichi.furiten_riichi", V1::Bool),
+    (
+        "riichi.ankan_after_riichi",
+        V1::Enum(&["forbidden", "wait_unchanged", "form_unchanged"]),
+    ),
+    ("riichi.no_deposit_on_deal_in", V1::Bool),
+    ("riichi.pure_karaten_riichi", V1::Bool),
+    ("dora.ippatsu", V1::Bool),
+    ("dora.ura", V1::Bool),
+    ("dora.kan_dora", V1::Bool),
+    ("dora.kan_ura", V1::Bool),
+    (
+        "dora.kan_dora_timing",
+        V1::Enum(&[
+            "ankan_immediate",
+            "all_immediate",
+            "all_delayed",
+            "ankan_immediate_after_pass",
+        ]),
+    ),
+    ("dora.kan_dora_on_kita", V1::Bool),
+    ("dora.ippatsu_on_chankan", V1::Bool),
+    ("kita.mode", V1::Enum(&["none", "nukidora"])),
+    ("kita.mandatory", V1::Bool),
+    ("kita.after_pon", V1::Bool),
+    ("kita.after_riichi", V1::Enum(&["forbidden", "drawn_only"])),
+    ("kita.ron_on_kita", V1::Bool),
+    ("kita.ron_on_discard", V1::Bool),
+    ("kita.ron_counts_as_chankan", V1::Bool),
+    ("kita.breaks_ippatsu", V1::Bool),
+    ("kita.ippatsu_on_kita_ron", V1::Bool),
+    ("kita.breaks_first_turn", V1::Bool),
+    ("kita.north_as_meld", V1::Enum(&["otakaze", "yakuhai"])),
+    ("kita.dora_per_kita", V1::Int { points: false }),
+    ("kita.furiten", V1::Bool),
+    ("kita.pon_north", V1::Bool),
+    ("kita.daiminkan_north", V1::Bool),
+    ("kita.ankan_north", V1::Bool),
+    ("draws.kyushu_kyuhai", V1::Bool),
+    ("draws.suukaikan", V1::Bool),
+    ("draws.all_riichi", V1::Bool),
+    ("draws.same_wind_discards", V1::Bool),
+    ("draws.all_ron", V1::Bool),
+    ("draws.abortive_renchan", V1::Bool),
+    ("draws.nagashi_mangan", V1::Bool),
+    (
+        "draws.nagashi_payment",
+        V1::Enum(&["as_tsumo", "split_mangan"]),
+    ),
+    ("draws.nagashi_pays_honba", V1::Bool),
+    ("draws.nagashi_takes_kyotaku", V1::Bool),
+    ("draws.nagashi_with_own_calls", V1::Bool),
+    ("draws.renchan", V1::Enum(&["agari", "tenpai", "always"])),
+    (
+        "draws.keishiki_tenpai",
+        V1::Enum(&["any", "no_pure_karaten", "yaku_required"]),
+    ),
+    ("draws.noten_declaration", V1::Bool),
+    ("yakuman.composite", V1::Bool),
+    ("yakuman.double_special", V1::Bool),
+    (
+        "yakuman.pao",
+        V1::EnumSet(&["daisangen", "daisuushii", "suukantsu"]),
+    ),
+    ("yakuman.pao_ron_split", V1::Bool),
+    ("yakuman.pao_scope", V1::Enum(&["full", "pao_yaku_only"])),
+    ("yakuman.pao_honba", V1::Enum(&["pao", "normal"])),
+    (
+        "yakuman.pao_tsumo_honba",
+        V1::Enum(&["tsumo_total", "ron_amount"]),
+    ),
+    ("yakuman.kokushi_ron_on_ankan", V1::Bool),
+];
+
+fn v1_width(k: V1) -> usize {
+    match k {
+        V1::Bool | V1::Int { .. } => 1,
+        V1::IntPerRank => 4,
+        V1::Enum(v) | V1::EnumSet(v) => v.len(),
+    }
+}
+
+fn push_value(f: &mut Vec<f32>, k: V1, v: &toml::Value) {
+    match k {
+        V1::Bool => f.push(f32::from(u8::from(v.as_bool().unwrap_or(false)))),
+        V1::Int { points } => {
+            let x = v.as_integer().unwrap_or(0) as f32;
+            f.push(if points { x / 10000.0 } else { x / 10.0 });
+        }
+        V1::IntPerRank => {
+            let a = v.as_array().cloned().unwrap_or_default();
+            for i in 0..4 {
+                f.push(a.get(i).and_then(|x| x.as_integer()).unwrap_or(0) as f32 / 10000.0);
+            }
+        }
+        V1::Enum(vals) => {
+            let s = v.as_str().unwrap_or("");
+            for name in vals {
+                f.push(f32::from(u8::from(*name == s)));
+            }
+        }
+        V1::EnumSet(vals) => {
+            let a = v.as_array().cloned().unwrap_or_default();
+            for name in vals {
+                f.push(f32::from(u8::from(
+                    a.iter().any(|x| x.as_str() == Some(name)),
+                )));
+            }
+        }
+    }
+}
+
+/// ルール設定の特徴（観測の `rules` 区画）：[`RULES_V1`] の項目を、表の順に数値にする
+/// （真偽値は 0/1、整数は 10000 で割る（点の項目）か 10 で割る、順位点は人数分、列挙は one-hot、集合は multi-hot）。
+/// `rule_features` の各次元がどのルールの項目か（同じ項目の次元は同じキーが続く）。
 /// 項目を足す前に学習したモデルを、足した後の観測で動かすとき（足した項目の次元を外す）に使う
 pub fn rule_feature_keys() -> Vec<&'static str> {
+    RULES_V1
+        .iter()
+        .flat_map(|&(key, k)| std::iter::repeat_n(key, v1_width(k)))
+        .collect()
+}
+
+pub fn rule_features(rules: &Rules) -> Vec<f32> {
+    features_v1(RULES_V1, &rules_to_table(rules))
+}
+
+/// [`RULES_V1`] にない「打ち方に効く」項目と、表の列挙・集合に後から足された値（観測の `rules_ext`。表にあるキーの足された値は
+/// `キー=値` の名前で 1 次元ずつ）。今の `rules` 区画を伸ばさずにルールを足すための区画（OBSERVATION §5.5）。
+/// 振り分けはカタログと [`RULES_V1`] だけで決まる（新しい項目に印を付ける手作業はない）
+pub fn rule_ext_keys() -> Vec<String> {
+    ext_keys(CATALOG, RULES_V1)
+}
+
+pub fn rule_ext_features(rules: &Rules) -> Vec<f32> {
+    ext_features(CATALOG, RULES_V1, &rules_to_table(rules))
+}
+
+/// `rules` 区画の値（表 `v1` だけから。カタログは見ない）
+fn features_v1(v1: &[(&str, V1)], t: &toml::Table) -> Vec<f32> {
+    let mut f = Vec::new();
+    for &(key, k) in v1 {
+        let v = lookup(t, key).unwrap_or_else(|| panic!("{key} missing"));
+        push_value(&mut f, k, v);
+    }
+    f
+}
+
+/// カタログの項目の、`v1` での形（`v1` にない項目は None）と、`rules_ext` に入る形
+fn ext_parts<'a>(cat: &'a [Item], v1: &[(&str, V1)]) -> Vec<(&'a Item, Option<V1>)> {
+    cat.iter()
+        .filter(|i| i.play)
+        .map(|it| (it, v1.iter().find(|(k, _)| *k == it.key).map(|&(_, k)| k)))
+        .collect()
+}
+
+fn full_kind(kind: Kind) -> (V1, Option<&'static [(&'static str, &'static str)]>) {
+    match kind {
+        Kind::Bool { .. } => (V1::Bool, None),
+        Kind::Int { unit, .. } => (
+            V1::Int {
+                points: unit == "点",
+            },
+            None,
+        ),
+        Kind::IntPerRank { .. } => (V1::IntPerRank, None),
+        Kind::Enum(vals) => (V1::Enum(&[]), Some(vals)),
+        Kind::EnumSet(vals) => (V1::EnumSet(&[]), Some(vals)),
+    }
+}
+
+/// 列挙・集合の値のうち `rules_ext` に入るもの（`v1` にない項目なら全部、ある項目なら足された値だけ）
+fn ext_values(it: &Item, old: Option<V1>) -> Vec<&'static str> {
+    let (_, vals) = full_kind(it.kind);
+    let old: &[&str] = match old {
+        Some(V1::Enum(o) | V1::EnumSet(o)) => o,
+        _ => &[],
+    };
+    vals.map(|v| {
+        v.iter()
+            .map(|(n, _)| *n)
+            .filter(|n| !old.contains(n))
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+fn ext_keys(cat: &[Item], v1: &[(&str, V1)]) -> Vec<String> {
     let mut out = Vec::new();
-    for it in CATALOG.iter().filter(|i| i.play) {
-        let n = match it.kind {
-            Kind::Bool { .. } | Kind::Int { .. } => 1,
-            Kind::IntPerRank { .. } => 4,
-            Kind::Enum(vals) | Kind::EnumSet(vals) => vals.len(),
-        };
-        out.extend(std::iter::repeat_n(it.key, n));
+    for (it, old) in ext_parts(cat, v1) {
+        let (k, vals) = full_kind(it.kind);
+        match (old, vals) {
+            (None, None) => out.extend(std::iter::repeat_n(it.key.to_string(), v1_width(k))),
+            (None, Some(_)) => out.extend(ext_values(it, None).iter().map(|_| it.key.to_string())),
+            (Some(_), Some(_)) => out.extend(
+                ext_values(it, old)
+                    .iter()
+                    .map(|n| format!("{}={n}", it.key)),
+            ),
+            (Some(_), None) => {}
+        }
     }
     out
 }
 
-pub fn rule_features(rules: &Rules) -> Vec<f32> {
-    let t = rules_to_table(rules);
+fn ext_features(cat: &[Item], v1: &[(&str, V1)], t: &toml::Table) -> Vec<f32> {
     let mut f = Vec::new();
-    for it in CATALOG.iter().filter(|i| i.play) {
-        let v = lookup(&t, it.key).unwrap_or_else(|| panic!("{} missing", it.key));
-        match it.kind {
-            Kind::Bool { .. } => f.push(f32::from(u8::from(v.as_bool().unwrap_or(false)))),
-            Kind::Int { unit, .. } => {
-                let x = v.as_integer().unwrap_or(0) as f32;
-                f.push(if unit == "点" { x / 10000.0 } else { x / 10.0 });
-            }
-            Kind::IntPerRank { .. } => {
-                let a = v.as_array().cloned().unwrap_or_default();
-                for i in 0..4 {
-                    f.push(a.get(i).and_then(|x| x.as_integer()).unwrap_or(0) as f32 / 10000.0);
+    for (it, old) in ext_parts(cat, v1) {
+        let v = lookup(t, it.key).unwrap_or_else(|| panic!("{} missing", it.key));
+        let (k, vals) = full_kind(it.kind);
+        match (old, vals) {
+            (None, None) => push_value(&mut f, k, v),
+            (_, Some(_)) => {
+                let set: Vec<String> = match v.as_array() {
+                    Some(a) => a
+                        .iter()
+                        .filter_map(|x| x.as_str().map(String::from))
+                        .collect(),
+                    None => v.as_str().map(|s| vec![s.to_string()]).unwrap_or_default(),
+                };
+                for n in ext_values(it, old) {
+                    f.push(f32::from(u8::from(set.iter().any(|x| x == n))));
                 }
             }
-            Kind::Enum(vals) => {
-                let s = v.as_str().unwrap_or("");
-                for (name, _) in vals {
-                    f.push(f32::from(u8::from(*name == s)));
-                }
-            }
-            Kind::EnumSet(vals) => {
-                let a = v.as_array().cloned().unwrap_or_default();
-                for (name, _) in vals {
-                    f.push(f32::from(u8::from(
-                        a.iter().any(|x| x.as_str() == Some(name)),
-                    )));
-                }
-            }
+            (Some(_), None) => {}
         }
     }
     f
+}
+
+#[cfg(test)]
+mod rules_v1_tests {
+    use super::*;
+
+    const fn item(key: &'static str, kind: Kind) -> Item {
+        Item {
+            key,
+            title: "",
+            kind,
+            desc: "",
+            default: "",
+            related: &[],
+            play: true,
+        }
+    }
+
+    const AB: &[(&str, &str)] = &[("a", ""), ("b", "")];
+    const ABC: &[(&str, &str)] = &[("a", ""), ("b", ""), ("c", "")];
+
+    /// 試しのカタログに項目を 1 つ足し、表にある列挙に値を 1 つ足しても、`rules` 区画（表だけから作る）は変わらず、
+    /// `rules_ext` に足した項目と足した値だけが入る
+    #[test]
+    fn adding_items_or_enum_values_only_grows_rules_ext() {
+        let v1: &[(&str, V1)] = &[("x.flag", V1::Bool), ("x.mode", V1::Enum(&["a", "b"]))];
+        let before = [
+            item("x.flag", Kind::Bool { on: "", off: "" }),
+            item("x.mode", Kind::Enum(AB)),
+        ];
+        let after = [
+            item("x.flag", Kind::Bool { on: "", off: "" }),
+            item("x.mode", Kind::Enum(ABC)),
+            item("x.new", Kind::Bool { on: "", off: "" }),
+        ];
+        let mut t: toml::Table = toml::from_str(
+            "[x]
+flag = true
+mode = 'c'
+new = true",
+        )
+        .unwrap();
+        assert_eq!(
+            features_v1(v1, &t),
+            vec![1.0, 0.0, 0.0],
+            "新しい値 c は rules 区画では全部 0"
+        );
+        assert!(ext_keys(&before, v1).is_empty());
+        assert_eq!(
+            ext_keys(&after, v1),
+            vec!["x.mode=c".to_string(), "x.new".to_string()]
+        );
+        assert_eq!(ext_features(&after, v1, &t), vec![1.0, 1.0]);
+        t["x"]
+            .as_table_mut()
+            .unwrap()
+            .insert("mode".into(), toml::Value::String("a".into()));
+        assert_eq!(features_v1(v1, &t), vec![1.0, 1.0, 0.0]);
+        assert_eq!(ext_features(&after, v1, &t), vec![0.0, 1.0]);
+    }
 }

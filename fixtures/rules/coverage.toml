@@ -986,3 +986,33 @@ tests = ["mj-core::kita_ippatsu_on_kita_ron_true_and_false"]
 key = "kita.ippatsu_on_kita_ron"
 value = "false"
 tests = ["mj-core::kita_ippatsu_on_kita_ron_true_and_false"]
+
+[[case]]
+key = "calls.kan_on_haitei"
+value = "true"
+tests = ["mj-core::calls_kan_on_haitei_true_and_false", "mj-core::no_decision_without_choices_for_every_haitei_and_discard_combination"]
+
+[[case]]
+key = "calls.kan_on_haitei"
+value = "false"
+tests = ["mj-core::calls_kan_on_haitei_true_and_false", "mj-core::no_decision_without_choices_for_every_haitei_and_discard_combination"]
+
+[[case]]
+key = "kita.on_haitei"
+value = "true"
+tests = ["mj-core::kita_on_haitei_true_and_false", "mj-core::no_decision_without_choices_for_every_haitei_and_discard_combination"]
+
+[[case]]
+key = "kita.on_haitei"
+value = "false"
+tests = ["mj-core::kita_on_haitei_true_and_false", "mj-core::no_decision_without_choices_for_every_haitei_and_discard_combination"]
+
+[[case]]
+key = "kita.discardable"
+value = "true"
+tests = ["mj-core::kita_discardable_true_and_false", "mj-core::riichi_draws_north_at_haitei_and_cannot_kita_still_has_a_choice", "mj-core::no_decision_without_choices_for_every_haitei_and_discard_combination"]
+
+[[case]]
+key = "kita.discardable"
+value = "false"
+tests = ["mj-core::kita_discardable_true_and_false", "mj-core::riichi_draws_north_at_haitei_and_cannot_kita_still_has_a_choice", "mj-core::no_decision_without_choices_for_every_haitei_and_discard_combination"]

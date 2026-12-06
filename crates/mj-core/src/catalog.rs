@@ -511,6 +511,18 @@ pub const CATALOG: &[Item] = &[
         play: true,
     },
     Item {
+        key: "calls.kan_on_haitei",
+        title: "海底での槓",
+        kind: b(
+            "海底（最後の通常のツモ）の後も、嶺上牌が残っていれば暗槓・加槓できる。嶺上牌を引いて打牌し、ロンがなければ荒牌流局",
+            "海底では暗槓・加槓できない",
+        ),
+        desc: "2026-12-07 に足した（段 F1-0）。足す前の動作は `false`（天鳳三麻・雀魂三麻。DECISION_POINTS #14）。海底の牌への大明槓は `calls.haitei_call`",
+        default: "false",
+        related: &["kita.on_haitei", "calls.haitei_call", "wall.rinshan_max"],
+        play: true,
+    },
+    Item {
         key: "calls.max_ron",
         title: "同時に和了できる人数",
         kind: int(1, 3, "人"),
@@ -838,6 +850,34 @@ pub const CATALOG: &[Item] = &[
         desc: "北抜きあり（`kita.mode = \"nukidora\"`）のときだけ使う",
         default: "true",
         related: &["kita.pon_north", "kita.mandatory"],
+        play: true,
+    },
+    Item {
+        key: "kita.on_haitei",
+        title: "海底での北抜き",
+        kind: b(
+            "海底（最後の通常のツモ）の後も、嶺上牌が残っていれば北を抜ける。嶺上牌を引いて打牌し（嶺上開花もある）、ロンがなければ荒牌流局",
+            "海底では北を抜けない",
+        ),
+        desc: "2026-12-07 に足した（段 F1-0）。足す前の動作は `false`（天鳳三麻・雀魂三麻。DECISION_POINTS #14）。海底での槓は `calls.kan_on_haitei`",
+        default: "false",
+        related: &[
+            "calls.kan_on_haitei",
+            "kita.discardable",
+            "wall.rinshan_max",
+        ],
+        play: true,
+    },
+    Item {
+        key: "kita.discardable",
+        title: "北（抜きドラの牌）の打牌",
+        kind: b(
+            "北を打牌できる",
+            "北は打牌できない（抜くか手に残す）。ただし、ほかに切れる牌も北抜きもないとき（立直中にツモった北を抜けないときなど）は切れる",
+        ),
+        desc: "2026-12-07 に足した（段 F1-0）。足す前の動作は `true`。選べる手が 1 つもない場面を作らないため、ほかに手がないときは切れる（テスト `no_decision_without_choices_for_every_haitei_and_discard_combination`）",
+        default: "true",
+        related: &["kita.on_haitei", "kita.mandatory", "kita.after_riichi"],
         play: true,
     },
     // ---- F. draws

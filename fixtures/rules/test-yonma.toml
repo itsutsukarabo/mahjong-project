@@ -54,6 +54,7 @@ kuitan = true
 atozuke = true
 kuikae = "forbidden"
 haitei_call = false
+kan_on_haitei = false                    # 今の動作のまま
 max_ron = 2
 multi_ron_deposit = "upstream"
 furiten_on_yakuless_pass = true
@@ -92,6 +93,8 @@ furiten = false
 pon_north = true
 daiminkan_north = true
 ankan_north = true
+on_haitei = false                        # 今の動作のまま
+discardable = true                       # 今の動作のまま
 
 [draws]
 kyushu_kyuhai = true

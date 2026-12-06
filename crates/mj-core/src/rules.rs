@@ -208,6 +208,9 @@ pub struct CallRules {
     pub atozuke: bool,
     pub kuikae: Kuikae,
     pub haitei_call: bool,
+    /// 2026-12-07 に足した（段 F1-0）。足す前の牌譜にはないので、ないときは今までの動作の値で読む（[`ADDED_KEYS`]）
+    #[serde(default)]
+    pub kan_on_haitei: bool,
     pub max_ron: u8,
     pub multi_ron_deposit: MultiRonDeposit,
     pub furiten_on_yakuless_pass: bool,
@@ -291,7 +294,26 @@ pub struct KitaRules {
     pub pon_north: bool,
     pub daiminkan_north: bool,
     pub ankan_north: bool,
+    /// 2026-12-07 に足した（段 F1-0。下の 2 つも）。ないときは今までの動作の値で読む（[`ADDED_KEYS`]）
+    #[serde(default)]
+    pub on_haitei: bool,
+    #[serde(default = "yes")]
+    pub discardable: bool,
 }
+
+fn yes() -> bool {
+    true
+}
+
+/// 牌譜の形式 0.6 の後に足したキーと、足す前の動作の値（TOML の表記）。
+/// - 牌譜を書くとき（`game_start.rules`）は、値がこの値と同じならキーを書かない（足す前の牌譜と 1 バイトも同じ。LOG_FORMAT §4.3）
+/// - 牌譜を読むとき、ないキーはこの値で読む（`Rules` の serde の既定値。テスト `added_keys_default_to_legacy_values` で同じことを確かめる）
+/// - プリセット（`rules/*.toml`）には、どの値でも書く（D-025）
+pub const ADDED_KEYS: &[(&str, &str)] = &[
+    ("calls.kan_on_haitei", "false"),
+    ("kita.on_haitei", "false"),
+    ("kita.discardable", "true"),
+];
 
 rule_enum! {
     KitaMode {
