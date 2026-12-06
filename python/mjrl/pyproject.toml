@@ -12,7 +12,12 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["pytest>=8.4,<9"]
+dev = [
+    "onnx>=1.19,<2",
+    "onnxruntime>=1.23,<2",
+    "onnxscript>=0.5,<1",
+    "pytest>=8.4,<9",
+]
 
 [project.scripts]
 mjrl-train = "mjrl.train:main"

@@ -2,6 +2,8 @@
 runs/
 # 配信用の牌譜を作るサーバーの出力（STREAM_GEN）
 /stream/
+# ONNX に書き出したモデルと確かめの資料（G2、mjrl.export_onnx）
+/exports/
 # Rust
 target/
 # Python

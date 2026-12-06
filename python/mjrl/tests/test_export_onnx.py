@@ -1,0 +1,104 @@
+"""G2：方策の ONNX への書き出し（mjrl.export_onnx）のテスト（D-145）。小さなモデルで、ONNX Runtime の logits が PyTorch と同じになることを確かめる"""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+from pathlib import Path
+
+import mj_py
+import numpy as np
+import pytest
+import torch
+
+from mjrl.config import load
+from mjrl.model import MjModel, adapt_policy, dims_of, wait_bits
+
+pytest.importorskip("onnxruntime")
+pytest.importorskip("onnxscript")
+
+from mjrl.export_onnx import export_model, load_fixture, policy_inputs, verify  # noqa: E402
+
+CONFIGS = Path(__file__).resolve().parents[1] / "configs"
+
+
+def cfg_with(*flags: str):
+    cfg = load(CONFIGS / "tiny-test.toml")
+    for k in flags:
+        setattr(cfg.model, k, True)
+    return cfg
+
+
+def make(cfg, policy_dim_delta: int = 0):
+    e = cfg.env
+    env = mj_py.VecEnv(rules=e.rules, num_tables=1, seed=0, reward=e.reward, overrides=e.overrides())
+    dims = dims_of(env)
+    if policy_dim_delta:
+        dims = dataclasses.replace(dims, policy=dims.policy + policy_dim_delta)
+    torch.manual_seed(0)
+    m = MjModel(cfg.model, dims)
+    with torch.no_grad():
+        # 0 で始まる最後の層（候補ごとの項・予測の項）も効くように、全部の重みを少し揺らす
+        for p in m.parameters():
+            p.add_(torch.randn_like(p) * 0.05)
+    if policy_dim_delta:
+        adapt_policy(m, env)
+    return m.eval()
+
+
+CASES = {
+    "plain": (),
+    "predict": ("predict", "cand_head", "cand_v2", "cand_kan"),
+    "predict_v2": ("predict", "cand_head", "cand_v2", "cand_kan", "predict_v2"),
+}
+
+
+@pytest.mark.parametrize("case", list(CASES))
+def test_onnx_logits_match_torch(case, tmp_path):
+    """どの作りでも、ONNX Runtime の logits が PyTorch（rollout.forward）と合法手で 1e-3 以内、最大確率の行動が全部同じ、使えない行動は −1e9"""
+    cfg = cfg_with(*CASES[case])
+    m = make(cfg)
+    man = export_model(m, cfg, tmp_path / case, {"checkpoint": "(test)", "update": 0}, rows=60, seed=5)
+    v = man["verification"]
+    assert v["ok"], v
+    assert v["rows"] == 60 and v["argmax_agree"] == 1.0 and v["max_abs_diff_legal"] <= 1e-3 and v["illegal_all_masked"]
+    assert [x["name"] for x in man["inputs"]] == policy_inputs(m)
+    if case == "predict_v2":
+        assert {"opp_facts", "table_facts", "cand_waits"} <= set(policy_inputs(m))
+        assert man["model"]["predict_v2"]
+    # 書き出した後に確かめ直しても同じ
+    assert verify(tmp_path / case)["ok"]
+
+
+def test_manifest_records_rules_reward_inputs_and_action_table(tmp_path):
+    cfg = cfg_with(*CASES["predict"])
+    m = make(cfg)
+    man = export_model(m, cfg, tmp_path / "e", {"checkpoint": "(test)", "update": 7}, rows=40, seed=6)
+    disk = json.loads((tmp_path / "e" / "manifest.json").read_text(encoding="utf-8"))
+    assert disk == json.loads(json.dumps(man))
+    assert man["update"] == 7 and man["rules"]["preset"] == cfg.env.rules and man["reward"]["spec"] == cfg.env.reward
+    assert man["actions"]["count"] == 325 == mj_py.NUM_ACTIONS
+    assert man["model"]["value_head"] is False
+    sec = man["reward"]["section"]
+    assert sec["length"] == 6 and sum(o["rows"] for o in sec["observed"]) == 40
+    inputs, ref = load_fixture(tmp_path / "e" / "fixture")
+    assert ref.shape == (40, 325) and inputs["policy"].shape[1] == man["observation"]["policy_dim"]
+    assert inputs["events"].dtype == np.int16 and inputs["mask"].dtype == np.bool_
+
+
+def test_model_trained_before_added_rule_features_takes_current_observation(tmp_path):
+    """D-090 の項目を足す前に学習したモデル（方策の入力が 1 次元少ない）：外す処理も ONNX に入り、今の観測の次元をそのまま受け取る"""
+    cfg = cfg_with(*CASES["predict"])
+    m = make(cfg, policy_dim_delta=-1)
+    assert m.policy_keep is not None
+    man = export_model(m, cfg, tmp_path / "old", {"checkpoint": "(test)", "update": 0}, rows=40, seed=7)
+    assert man["verification"]["ok"] and man["model"]["drops_added_rule_features"]
+    assert man["inputs"][0]["shape"][1] == man["observation"]["policy_dim"] == m.dims.policy + 1
+
+
+def test_wait_bits_equal_bit_shift():
+    """ONNX 向けに書き換えた待ちのビットの取り出しが、前のビットのシフトと同じ値（学習の結果を変えない）"""
+    g = torch.Generator().manual_seed(1)
+    w = torch.randint(0, 2**34, (500, 107), dtype=torch.int64, generator=g)
+    old = ((w.unsqueeze(-1) >> torch.arange(34)) & 1).float()
+    assert torch.equal(wait_bits(w), old)

@@ -311,7 +311,7 @@ class MjModel(nn.Module):
         slot = self.wait_slot[acts]
         if cand_waits is not None:
             w = cand_waits[rows, slot.clamp(min=0)]
-            bits = ((w.unsqueeze(-1) >> torch.arange(NUM_KINDS, device=w.device)) & 1).float() * (slot >= 0).float().unsqueeze(-1)
+            bits = wait_bits(w) * (slot >= 0).float().unsqueeze(-1)
         else:
             bits = torch.zeros(len(rows), NUM_KINDS, device=h.device)
         w_wall = (bits * a["wall"][rows]).sum(-1) / 12.0
@@ -336,7 +336,7 @@ class MjModel(nn.Module):
         slot = self.wait_slot[acts]
         if cand_waits is not None:
             w = cand_waits[rows, slot.clamp(min=0)]
-            bits = ((w.unsqueeze(-1) >> torch.arange(NUM_KINDS, device=w.device)) & 1).float() * (slot >= 0).float().unsqueeze(-1)
+            bits = wait_bits(w) * (slot >= 0).float().unsqueeze(-1)
         else:
             bits = torch.zeros(len(rows), NUM_KINDS, device=h.device)
         w_wall = (bits * wall[rows]).sum(-1) / 12.0
@@ -428,6 +428,13 @@ def upgrade_state_dict(sd: dict) -> dict:
 
 
 ADDED_RULE_KEYS = ("dora.ippatsu_on_chankan",)
+
+
+def wait_bits(w: torch.Tensor) -> torch.Tensor:
+    """待ちのビット列（牌の種類 0〜33 のビット、非負）を (…, 34) の 0/1 にする。ONNX の書き出し（G2）で通るよう、ビットのシフトではなく
+    2 のべき乗での整数の割り算と 2 の余りで取り出す（非負の整数では同じ値）"""
+    pow2 = torch.pow(torch.full((NUM_KINDS,), 2, dtype=w.dtype, device=w.device), torch.arange(NUM_KINDS, device=w.device, dtype=w.dtype))
+    return torch.remainder(torch.div(w.unsqueeze(-1), pow2, rounding_mode="floor"), 2).float()
 
 
 def adapt_policy(model: "MjModel", env) -> None:
