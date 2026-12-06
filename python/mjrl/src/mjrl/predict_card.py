@@ -134,7 +134,7 @@ def collect(model, cfg, games: int, seed: int, dev, branch_per_kind: int, reps: 
             wtp = torch.sigmoid(out.waits.float()).cpu().numpy()[:, :k]
             # 相手の所持牌の期待値（predict_v2 は段 A の配り方。D-151）
             hexp = out.hand_exp.float().cpu().numpy()[:, :k]
-            yk = pd["a"]["yaku"].cpu().numpy()[:, :k]
+            yk = pd["a"]["yaku"].float().cpu().numpy()[:, :k]
             aux = sub["aux"]
             rows_p, acts_p = pd["rows"].cpu().numpy(), pd["acts"].cpu().numpy()
             bp = {kk: v.float().cpu() for kk, v in pd["b"].items()}

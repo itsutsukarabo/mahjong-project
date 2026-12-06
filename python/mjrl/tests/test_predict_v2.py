@@ -300,3 +300,16 @@ def test_d154_pretrain_changes_only_the_plan1_heads(tmp_path):
     # 続きから：もう一度呼ぶと、学んだ更新の数は変わらず、同じ結果
     meta2 = pretrain(cfg_path, init, tmp_path / "pre", 2, 1e-3, tmp_path / "init" / "v2b.pt")
     assert meta2["updates"] == meta["updates"] == 2
+
+
+def test_v2_predict_card_runs_under_bf16():
+    """予測の通信簿（D-134）が predict_v2 のモデルを bf16 の autocast（学習・GPU の設定）でも作れる（段 A の役の出力を numpy にする前に float にする）"""
+    from mjrl.predict_card import card
+
+    cfg = v2_cfg()
+    cfg.ppo.bf16 = True
+    env = mj_py.VecEnv(rules=cfg.env.rules, num_tables=1, seed=0, reward=cfg.env.reward, overrides=cfg.env.overrides())
+    torch.manual_seed(0)
+    m = MjModel(cfg.model, dims_of(env)).eval()
+    res = card(m, cfg, 4, 7, torch.device("cpu"), 1, 2)
+    assert res["tenpai"]["rows"] > 0 and 0.0 <= res["tenpai"]["brier"] <= 1.0
