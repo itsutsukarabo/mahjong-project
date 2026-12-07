@@ -1,7 +1,8 @@
 // AI の読み（STREAM_UI §3.2.1）と、低い画面の他家の手牌（REPLAY_UI §7.3）のテスト。予測の付いた注釈（s2b-A u300 の
 // rl-s2b-predict、LOG_FORMAT §6.1 の predict.candidates・reads）を流し、名前の行の聴牌・和了の確率と、判断カードの候補ごとの
 // 放銃の確率が注釈の値のとおりに出ること、どの時点でもはみ出さないこと、reads=0 で出ないことを確かめる。
-// 予測のない注釈で何も出ないことは stream.spec.ts（rl-u157）で確かめる。
+// 予測のない注釈で何も出ないことは stream.spec.ts（rl-u157）で確かめる。deal_in_by のない注釈で相手ごとの内訳が出ないこともここ
+// （ある注釈は dealinby.spec.ts）。
 // あわせて、ツモった北を抜いたときの色（REPLAY_UI §5.4）が配信画面でも出ることを確かめる
 import { type ChildProcess, execSync, spawn } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -129,6 +130,8 @@ test("shows the AI's reads: tenpai and win chances by the names, deal-in chance 
     const rows = await card.locator(".drow").evaluateAll((els) =>
       els.map((r) => ({ act: (r as HTMLElement).innerText, deal: r.querySelector("[data-part=deal-in]")?.textContent ?? null })),
     );
+    // この注釈（s2b-A、予測の作りを直す前のモデル）には deal_in_by がないので、相手ごとの内訳は出ない（合計だけ）
+    await expect(page.locator("[data-part=deal-in-by]")).toHaveCount(0);
     const withDeal = (a.predict?.candidates ?? []).filter((c) => typeof c.deal_in === "number");
     if (withDeal.length > 0) {
       expect(rows.some((r) => r.deal !== null), `event ${d.event}`).toBe(true);

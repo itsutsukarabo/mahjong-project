@@ -44,6 +44,12 @@
       .drow-deal small { font-size: 0.5rem; margin-right: 0.12rem; color: #8d9bad; }
       .drow-deal[data-level="mid"] { color: #f2c46d; }
       .drow-deal[data-level="high"] { color: #ff8a80; font-weight: 700; }
+      /* 放銃の確率の相手ごとの内訳（deal_in_by）：同じ行の右の列に小さく。矢印と風は席の札と同じ */
+      .drow-withby { grid-template-columns: 1rem minmax(0, 5.2rem) 1fr 2.4rem 4.2rem; }
+      .drow-withby .drow-deal { display: flex; flex-direction: column; align-items: flex-end; line-height: 1.1; }
+      .drow-by { display: flex; gap: 0.3rem; font-size: 0.5rem; line-height: 1.05; color: #c3c2b7; font-weight: 400; font-variant-numeric: tabular-nums; white-space: nowrap; }
+      .drow-by-seat[data-level="mid"] { color: #f2c46d; }
+      .drow-by-seat[data-level="high"] { color: #ff8a80; font-weight: 700; }
       .rd { margin-left: auto; display: inline-flex; align-items: center; gap: 0.5rem; font-size: 0.62rem; font-weight: 700; font-variant-numeric: tabular-nums; flex: none; }
       .rd small { font-size: 0.5rem; font-weight: 400; color: #c3c2b7; margin-right: 0.15rem; }
       .rd-tenpai { display: inline-flex; align-items: center; gap: 0.15rem; }

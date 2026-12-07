@@ -32,6 +32,14 @@ describe("predict entries", () => {
     expect(e[1]!.policy.get("dahai:5p")).toBe(0.7);
   });
 
+  it("keeps deal_in_by (per-opponent deal-in, D-151) when the annotation has it, and leaves it out otherwise", () => {
+    const text = [
+      row(10, 0, { candidates: [{ ...cand("dahai:5p", 0.0496), deal_in_by: [0.03, 0.02] }, cand("dahai:E", 0.01), { ...cand("dahai:1p", 0.1), deal_in_by: "x" }] }),
+    ].join(String.fromCharCode(10));
+    const [e] = parsePredictEntries(text);
+    expect(e!.predict.candidates!.map((c) => c.deal_in_by)).toEqual([[0.03, 0.02], undefined, undefined]);
+  });
+
   it("reads the discarded kind without the red mark", () => {
     expect(discardKind("dahai:5pr:tsumogiri")).toBe("5p");
     expect(discardKind("reach:E")).toBe("E");

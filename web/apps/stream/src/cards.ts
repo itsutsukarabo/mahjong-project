@@ -91,7 +91,38 @@ export function lastDecisions(all: Annotation[], view: TableView): Map<number, A
   return out;
 }
 
-function cardEl(a: Annotation, fresh: boolean, pred: PredictEntry | undefined): HTMLElement {
+/**
+ * 候補の放銃の確率の、相手ごとの内訳（LOG_FORMAT §6.1 の deal_in_by。判断した席から見た相対の席 1〜の順）。
+ * 相対の席 r の相手は絶対席 (判断した席 + r) mod 人数（三麻の空いた位置は画面の配置だけで、席の番号にはない）。
+ * 相手は、画面の席の札と同じ矢印（画面の上の位置）と風で示す。値は注釈のまま（計算しない）
+ */
+function dealByEl(by: number[], seat: number, view: TableView, viewSeat: number, runName: string | null): HTMLElement | null {
+  const n = view.seats.length;
+  if (by.length !== n - 1) return null;
+  const box = document.createElement("span");
+  box.className = "drow-by";
+  box.dataset.part = "deal-in-by";
+  box.title = "放銃の確率の相手ごとの内訳（矢印と風は席の札と同じ）";
+  by.forEach((p, i) => {
+    const rel = i + 1;
+    const target = (seat + rel) % n;
+    const s = view.seats[target];
+    if (!s) return;
+    const pos = relPos(target, viewSeat, n);
+    const x = document.createElement("span");
+    x.className = "drow-by-seat";
+    x.dataset.seat = String(target);
+    x.dataset.rel = String(rel);
+    x.dataset.pos = String(pos);
+    x.dataset.level = p >= 0.1 ? "high" : p >= 0.03 ? "mid" : "low";
+    x.title = displayName(s.name, runName).long;
+    x.textContent = `${ARROW[pos]}${WIND_JA[s.wind] ?? s.wind} ${pc(p)}`;
+    box.append(x);
+  });
+  return box;
+}
+
+function cardEl(a: Annotation, fresh: boolean, pred: PredictEntry | undefined, view: TableView, viewSeat: number, runName: string | null): HTMLElement {
   const card = document.createElement("div");
   card.className = fresh ? "dcard dcard-fresh" : "dcard";
   card.dataset.part = "decision-card";
@@ -118,9 +149,13 @@ function cardEl(a: Annotation, fresh: boolean, pred: PredictEntry | undefined): 
     const list = document.createElement("div");
     if (pred?.predict.candidates) card.dataset.reads = "1";
     list.className = "dcard-list";
+    // 相手ごとの放銃の確率（deal_in_by）のある注釈か（s2d の案 1 のモデル。ない注釈は今までどおり合計だけ）
+    const withBy = !!pred?.predict.candidates?.some((c) => Array.isArray(c.deal_in_by));
+    if (withBy) card.dataset.dealInBy = "1";
     for (const [i, [act, p]] of policy.slice(0, TOP).entries()) {
       const row = document.createElement("div");
       row.className = act === a.decision ? "drow drow-chosen" : "drow";
+      row.dataset.action = act;
       if (pred?.predict.candidates) row.classList.add("drow-reads");
       const rank = document.createElement("span");
       rank.className = "drow-rank";
@@ -136,13 +171,24 @@ function cardEl(a: Annotation, fresh: boolean, pred: PredictEntry | undefined): 
       row.append(rank, actionEl(act), bar, pct);
       if (pred?.predict.candidates) {
         // 候補ごとの放銃の確率（打牌・立直の候補だけ。鳴き・見送りなどは空ける）
-        const di = pred.predict.candidates.find((c) => c.action === act)?.deal_in;
+        const cand = pred.predict.candidates.find((c) => c.action === act);
+        const di = cand?.deal_in;
         const d = document.createElement("span");
         d.className = "drow-deal";
         if (typeof di === "number") {
           d.dataset.part = "deal-in";
           d.dataset.level = di >= 0.1 ? "high" : di >= 0.03 ? "mid" : "low";
-          d.innerHTML = `<small>放銃</small>${pc(di)}`;
+          const total = document.createElement("span");
+          total.className = "drow-deal-total";
+          total.innerHTML = `<small>放銃</small>${pc(di)}`;
+          d.append(total);
+        }
+        // 相手ごとの内訳（deal_in_by のあるモデルだけ）：合計の下に小さく。合計が 1% 未満なら出さない（0% の並びは出さない）
+        if (withBy) {
+          row.classList.add("drow-withby");
+          const by = cand?.deal_in_by;
+          const e = Array.isArray(by) && typeof di === "number" && di >= 0.005 ? dealByEl(by, a.seat, view, viewSeat, runName) : null;
+          if (e) d.append(e);
         }
         row.append(d);
       }
@@ -262,7 +308,7 @@ export function renderSeatBand(host: HTMLElement, view: TableView, all: Annotati
     }
     panel.append(head);
     const a = last.get(s.seat);
-    if (a) panel.append(cardEl(a, a.event_idx === view.event_idx, reads?.at(a)));
+    if (a) panel.append(cardEl(a, a.event_idx === view.event_idx, reads?.at(a), view, viewSeat, runName));
     else {
       const none = document.createElement("div");
       none.className = "dcard dcard-none";

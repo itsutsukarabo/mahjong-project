@@ -13,6 +13,11 @@ export const KINDS = [
 export interface PredictCandidate {
   action: string;
   deal_in?: number;
+  /**
+   * 相手ごとの放銃の確率（LOG_FORMAT §6.1、D-151。予測の作りを直したモデル predict_v2 だけ）：判断した席から見た並び
+   * （添え字 0 = 下家〔相対の席 1〕、1 = 相対の席 2 …）。deal_in はこれを 1 − Π(1 − p) で合わせたもの
+   */
+  deal_in_by?: number[];
   winner?: number[];
   delta?: number[];
   delta_given_winner?: number[][];
@@ -96,7 +101,7 @@ function readCandidate(x: unknown): PredictCandidate | null {
   const o = x as Record<string, unknown>;
   if (typeof o.action !== "string") return null;
   const dgw = Array.isArray(o.delta_given_winner) && o.delta_given_winner.every((r) => numArr(r)) ? (o.delta_given_winner as number[][]) : undefined;
-  return { action: o.action, deal_in: isNum(o.deal_in) ? o.deal_in : undefined, winner: numArr(o.winner), delta: numArr(o.delta), delta_given_winner: dgw };
+  return { action: o.action, deal_in: isNum(o.deal_in) ? o.deal_in : undefined, deal_in_by: numArr(o.deal_in_by), winner: numArr(o.winner), delta: numArr(o.delta), delta_given_winner: dgw };
 }
 
 function readRead(x: unknown): PredictRead | null {
