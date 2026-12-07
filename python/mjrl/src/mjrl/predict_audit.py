@@ -279,7 +279,8 @@ def audit_model(model, cfg, games: int, seed: int, dev, mode: str) -> dict:
     import mj_py
     import torch
 
-    from .model import AUX_TENPAI
+    from .learned_audit import LearnedTally
+    from .model import AUX_HAND, AUX_TENPAI, AUX_WAITS
     from .predict import POLICY_TILES_VISIBLE
     from .rollout import TENSOR_KEYS, forward, to_device
 
@@ -297,6 +298,8 @@ def audit_model(model, cfg, games: int, seed: int, dev, mode: str) -> dict:
     card = defaultdict(lambda: [0, 0.0, 0.0])  # 区分 → [組の数, 予測の合計, 答えの合計]
     brier = defaultdict(lambda: [0, 0.0])
     stats = defaultdict(int)
+    # 学びでしか守れない決まり（learned_audit）：案 1 のモデルだけ
+    learned = LearnedTally(n) if getattr(model, "predict2", None) is not None else None
     t0 = time.time()
     b = env.observe()
     while not env.is_done:
@@ -319,6 +322,14 @@ def audit_model(model, cfg, games: int, seed: int, dev, mode: str) -> dict:
         wt = torch.sigmoid(out_.waits[:, :k].float()).cpu().numpy()
         he = out_.hand_exp[:, :k].float().cpu().numpy()
         vis = np.round(b["policy"][:, POLICY_TILES_VISIBLE : POLICY_TILES_VISIBLE + 34] * 4.0)
+        if learned is not None:
+            an = {key: pd["a"][key].float().cpu().numpy() for key in ("waits", "p_ron", "hand_exp", "yaku")}
+            for i in range(nrow):
+                js = np.nonzero(rows == i)[0]
+                ch = np.nonzero(aa[js] == acts[i])[0]
+                dks = sorted({pa["kind"] for pa in (parse_action(names[aa[j]]) for j in js) if pa})
+                learned.add(b, i, {key: v[i] for key, v in an.items()}, wn[js[ch[0]]] if len(ch) else None, dks,
+                            {"hand": AUX_HAND, "waits": AUX_WAITS}, POLICY_TILES_VISIBLE)
         for i in range(nrow):
             js = np.nonzero(rows == i)[0]
             cands = []
@@ -366,7 +377,8 @@ def audit_model(model, cfg, games: int, seed: int, dev, mode: str) -> dict:
             "stats": dict(stats), "strict": tally.table(1e-4, 1.0), "loose": tally.table(0.01, 100.0),
             "card": {k: {"pairs": v[0], "mean_pred": round(v[1] / max(v[0], 1), 4), "mean_label": round(v[2] / max(v[0], 1), 4),
                          "brier": round(brier[k][1] / max(brier[k][0], 1), 5)} for k, v in card.items()},
-            "tenpai_brier": round(brier["tenpai"][1] / max(brier["tenpai"][0], 1), 5)}
+            "tenpai_brier": round(brier["tenpai"][1] / max(brier["tenpai"][0], 1), 5),
+            "learned": learned.table() if learned is not None else {}}
 
 
 def main() -> None:
