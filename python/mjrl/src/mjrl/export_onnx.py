@@ -75,7 +75,7 @@ def actions_version() -> dict:
             "spec": "docs/spec/ACTION_SPACE.md（D-038：番号は変えない。0〜324）"}
 
 
-def collect(model, cfg, rows: int, seed: int) -> tuple[dict[str, np.ndarray], np.ndarray]:
+def collect(model, cfg, rows: int, seed: int) -> tuple[dict[str, np.ndarray], np.ndarray, list[dict]]:
     """決まった種の局をモデルの最大確率の行動で打ち、判断ごとの入力と PyTorch の logits（学習・評価と同じ `rollout.forward`、fp32）を集める"""
     import mj_py
 
@@ -90,6 +90,7 @@ def collect(model, cfg, rows: int, seed: int) -> tuple[dict[str, np.ndarray], np
                        overrides=e.overrides(), schedule=sched)
     got: dict[str, list[np.ndarray]] = {k: [] for k in keys}
     logits: list[np.ndarray] = []
+    meta: list[dict] = []
     total = 0
     b = env.observe()
     while not env.is_done and total < rows:
@@ -100,14 +101,19 @@ def collect(model, cfg, rows: int, seed: int) -> tuple[dict[str, np.ndarray], np
         for k in keys:
             got[k].append(np.asarray(b[k])[:take])
         logits.append(lg[:take])
+        # 行ごとの局面の場所（フロントが同じ局面を作り直すため）：対局の番号と種（u64 なので 16 進の文字列）・席・局・イベントの番号
+        for i in range(take):
+            g = int(b["game_id"][i])
+            meta.append({"row": total + i, "game_id": g, "game_seed": f"0x{mj_py.game_seed(seed, g):016x}", "seat": int(b["seat"][i]),
+                         "kyoku_idx": int(b["kyoku_idx"][i]), "event_idx": int(b["event_idx"][i])})
         total += take
         b = env.step(b["decision_id"], lg.argmax(1).astype(np.int64))
     if total < rows:
         raise RuntimeError(f"only {total} decisions from {games} games")
-    return {k: np.concatenate(v) for k, v in got.items()}, np.concatenate(logits)
+    return {k: np.concatenate(v) for k, v in got.items()}, np.concatenate(logits), meta
 
 
-def save_fixture(d: Path, inputs: dict[str, np.ndarray], logits: np.ndarray) -> dict:
+def save_fixture(d: Path, inputs: dict[str, np.ndarray], logits: np.ndarray, meta: list[dict] | None = None) -> dict:
     d.mkdir(parents=True, exist_ok=True)
     index = {}
     for k, v in [*inputs.items(), ("logits_torch", logits)]:
@@ -115,6 +121,8 @@ def save_fixture(d: Path, inputs: dict[str, np.ndarray], logits: np.ndarray) -> 
         v.astype(v.dtype.newbyteorder("<")).tofile(d / f"{k}.bin")
         index[k] = {"file": f"{k}.bin", "dtype": str(v.dtype), "shape": list(v.shape)}
     (d / "index.json").write_text(json.dumps(index, ensure_ascii=False, indent=1), encoding="utf-8")
+    if meta is not None:
+        (d / "rows.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
     return index
 
 
@@ -167,14 +175,14 @@ def export_model(model, cfg, out: Path, source: dict, rows: int = 500, seed: int
     model = model.eval().float().cpu()
     keys = policy_inputs(model)
     e = cfg.env
-    inputs, ref = collect(model, cfg, rows, seed)
+    inputs, ref, meta = collect(model, cfg, rows, seed)
     out.mkdir(parents=True, exist_ok=True)
     onnx_path = out / "model.onnx"
     args = tuple(torch.from_numpy(inputs[k][:2]) for k in keys)
     batch = torch.export.Dim("batch")
     torch.onnx.export(PolicyLogits(model, keys).eval(), args, str(onnx_path), input_names=keys, output_names=["logits"], dynamo=True,
                       dynamic_shapes=(tuple({0: batch} for _ in keys),), opset_version=OPSET, external_data=False, verbose=False)
-    save_fixture(out / "fixture", inputs, ref)
+    save_fixture(out / "fixture", inputs, ref, meta)
     ver = check(onnx_path, inputs, ref)
     probe = mj_py.VecEnv(rules=e.rules, num_tables=1, seed=0, reward=e.reward, overrides=e.overrides())
     manifest = {
@@ -198,7 +206,10 @@ def export_model(model, cfg, out: Path, source: dict, rows: int = 500, seed: int
         "onnx": {"file": "model.onnx", "sha256": sha256_file(onnx_path), "bytes": onnx_path.stat().st_size, "opset": OPSET,
                  "torch": torch.__version__, "onnxruntime": ort.__version__},
         "fixture": {"dir": "fixture", "rows": rows, "seed": seed, "selection": "最大確率の行動で打った自己対戦の全部の判断（先頭から rows 件）",
-                    "reference": "mjrl.rollout.forward（fp32、CPU）の logits"},
+                    "reference": "mjrl.rollout.forward（fp32、CPU）の logits",
+                    "rows_file": "rows.json",
+                    "rows_note": "行ごとの局面の場所：row・game_id・game_seed（mj_py.game_seed(seed, game_id)、16 進の文字列）・seat・kyoku_idx・event_idx。"
+                                 "対局は rules と seed（chacha8-v1 の牌山）から、全員がこのモデルの最大確率の行動で打って作り直せる"},
         "verification": ver,
         "exported_at": time.strftime("%Y-%m-%d %H:%M:%S"),
         "git": git_commit(),

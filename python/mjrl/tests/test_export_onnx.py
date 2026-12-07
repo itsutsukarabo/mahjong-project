@@ -102,3 +102,28 @@ def test_wait_bits_equal_bit_shift():
     w = torch.randint(0, 2**34, (500, 107), dtype=torch.int64, generator=g)
     old = ((w.unsqueeze(-1) >> torch.arange(34)) & 1).float()
     assert torch.equal(wait_bits(w), old)
+
+
+def test_fixture_rows_record_game_seed_seat_kyoku_and_event(tmp_path):
+    """フロントの依頼（G3）：fixture の行ごとに、対局の種・席・局・イベントの番号を書く（rows.json）。行の数と並びが入力と同じで、
+    同じ種から局面を作り直すと、その行の観測（policy）が同じになる"""
+    cfg = cfg_with(*CASES["predict"])
+    m = make(cfg)
+    man = export_model(m, cfg, tmp_path / "r", {"checkpoint": "(test)", "update": 0}, rows=30, seed=9)
+    rows = json.loads((tmp_path / "r" / "fixture" / "rows.json").read_text(encoding="utf-8"))
+    inputs, _ = load_fixture(tmp_path / "r" / "fixture")
+    assert man["fixture"]["rows_file"] == "rows.json"
+    assert [r["row"] for r in rows] == list(range(30)) == list(range(len(inputs["policy"])))
+    for r in rows:
+        assert r["game_seed"] == f"0x{mj_py.game_seed(9, r['game_id']):016x}"
+        assert set(r) == {"row", "game_id", "game_seed", "seat", "kyoku_idx", "event_idx"}
+    # 最初の行：その対局の種から作り直した最初の観測と同じ
+    e = cfg.env
+    r0 = rows[0]
+    env = mj_py.VecEnv(rules=e.rules, num_tables=1, seed=9, reward=e.reward, max_events=e.max_events, overrides=e.overrides(),
+                       schedule=[(r0["game_id"], int(r0["game_seed"], 16), [False] * 3)])
+    b = env.observe()
+    i = [j for j in range(len(b["seat"])) if (int(b["seat"][j]), int(b["kyoku_idx"][j]), int(b["event_idx"][j])) == (r0["seat"], r0["kyoku_idx"], r0["event_idx"])]
+    assert i, "同じ局面がある"
+    assert np.array_equal(b["policy"][i[0]], inputs["policy"][0])
+

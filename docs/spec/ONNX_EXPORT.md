@@ -17,7 +17,7 @@ uv run python -m mjrl.export_onnx --verify exports/s2c/u1150                    
 |---|---|
 | `model.onnx` | 方策の logits だけ（価値の頭は入れない）。opset 18。案 1（`model.predict_v2`）のモデルは、方策に入る予測の頭も含む。項目を足す前に学習したモデル（`adapt_policy`）は、足した項目の次元を外す処理も含む（入力は今の観測の次元） |
 | `manifest.json` | 実験・更新の番号・元のチェックポイントの sha256、ルール（プリセット・上書き・対局の長さ）、報酬の設定と観測の報酬の区画の値、観測の区画の並び、入力の名前・型・形と順番、出力、行動の番号表の版（325 個の表記の sha256）、確かめの結果 |
-| `fixture/` | 決まった種の局（モデルの最大確率の行動で打った自己対戦）の判断 500 件の、入力ごとの配列と PyTorch の logits（`mjrl.rollout.forward`、fp32、CPU）。入力ごとに `<名前>.bin`（リトルエンディアンの生の配列）、型と形は `index.json` |
+| `fixture/` | 決まった種の局（モデルの最大確率の行動で打った自己対戦）の判断 500 件の、入力ごとの配列と PyTorch の logits（`mjrl.rollout.forward`、fp32、CPU）。入力ごとに `<名前>.bin`（リトルエンディアンの生の配列）、型と形は `index.json`。行ごとの局面の場所は `rows.json`（`row`・`game_id`・`game_seed`〔`mj_py.game_seed(seed, game_id)`、16 進の文字列〕・`seat`・`kyoku_idx`・`event_idx`。2026-12-07、フロントの依頼。これより前に書き出したものにはない） |
 
 ### 2.1 入力（観測は mj-features が作る。D-043）
 | 名前 | 型 | 形 | 要るモデル |
