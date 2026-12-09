@@ -138,7 +138,9 @@ def tiny_cfg():
 
 
 # D-151・D-152 で足した行の欄（予測の頭 predict_v2 の入力と答え。predict_v2 を使わない学習では使わない）
-D151_NEW_KEYS = {"opp_facts", "table_facts", "label_ron_by", "label_tenpai_rule", "draw_ok", "draw_tenpai_rel"}
+D151_NEW_KEYS = {"opp_facts", "table_facts", "label_ron_by", "label_tenpai_rule", "draw_ok", "draw_tenpai_rel",
+                 # 2026-12-10：予測の頭だけが読む足した事実（方策の観測ではない）
+                 "opp_facts_ext"}
 
 
 def test_d147_rollout_rows_unchanged(tmp_path, monkeypatch):

@@ -103,6 +103,12 @@
 - `table_facts`（4）：供託の本数、自分が立直を宣言したか、聴牌料の合計 / 10000、局の始めの供託の本数（今の供託 − この局で成立した立直の数）
 - 答えのデータ（隠れた情報、損失だけ）：`label_ron_by`（3 × 34、その種類の牌を今切ったらその相手がロンできるか。`Kyoku::ron_kinds_by`。合わせると `label_deal_in`）、`label_tenpai_rule`（3、ルールの聴牌。`Kyoku::tenpai_by_rule`、D-152）
 - テスト：`crates/mj-features/tests/d151_facts.rs`（手で組んだ局面）
+- **2026-12-10 に足した別の配列 `opp_facts_ext`（3 × 40。調査 ④B・L3、③ から使う）**。`opp_facts`（36）の形は変えない（今までのモデル・書き出した ONNX・WASM の入力のまま）：
+  - 通った牌 34：その種類の牌が、その相手の最後の手の変化（手出し・チー・ポン・大明槓・暗槓・加槓・北抜き）の後にほかの人に切られ、その後その相手はツモ切りだけ
+    （ツモ切りの立直は手が変わらないので消えない）。安全の事実ではない（ツモ切りの立直・河底・見逃しでロンされうる）ので、予測を作りで 0 にはせず、重みは頭が学ぶ
+  - 役牌の副露 6：白・發・中・場風・その相手の自風・北（北は `kita.north_as_meld = "yakuhai"` のときだけ）をポン・大明槓・暗槓したか
+  - 読むのは `model.opp_fact_width = 76` の予測の頭だけ（`opp_facts` と `opp_facts_ext` をつないで読む）。s2d までのモデル（36）は読まない。学習の行にも、読むモデルのときだけ入れる（今までの設定の学習は 1 ビットも変わらない。D-147）。方策の入力 `policy`・`events`・`mask` は変えていない
+  - テスト：`crates/mj-features/tests/f20_tsumo_only_yakuhai_facts.rs`、`python/mjrl/tests/test_f20_facts.py`
 
 ### 5.5 ルールの足した項目 `rules_ext`（2026-12-07、段 F1-0）
 - `policy` の `rules` 区画は固定の表 `RULES_V1`（`crates/mj-features/src/obs.rs`）だけから作る。カタログに項目を足しても、表の列挙・集合に値を足しても、`rules` 区画（129）と今の観測（天鳳三麻・雀魂三麻）は 1 ビットも変わらない

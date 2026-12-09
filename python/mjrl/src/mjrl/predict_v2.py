@@ -28,6 +28,9 @@ from .predict import CF, MAX_OPP, YAKU_LABELS
 NUM_KINDS = 34
 SHANTEN_CLASSES = 10
 OPP_FACT_WIDTH = NUM_KINDS + 2
+# 2026-12-10：観測の事実の幅（mj-features の OPP_FACT_WIDTH）。末尾に通った牌 34 と役牌の副露 6（白・發・中・場風・自風・北）を足した
+OPP_FACT_FULL = OPP_FACT_WIDTH + NUM_KINDS + 6
+YAKUHAI_FACT_LABELS = ("yakuhai_haku", "yakuhai_hatsu", "yakuhai_chun", "yakuhai_bakaze", "yakuhai_jikaze", "yakuhai_north")
 TABLE_FACTS = 4
 SINKHORN_ITERS = 30
 
@@ -64,12 +67,23 @@ def noten_expectation(t: torch.Tensor, total: torch.Tensor, n: int) -> torch.Ten
 
 
 class PredictV2(nn.Module):
-    def __init__(self, d: int, num_players: int, hidden: int = 128, u_dim: int = 128, act_emb: int = 32, heads: int = 4):
+    def __init__(self, d: int, num_players: int, hidden: int = 128, u_dim: int = 128, act_emb: int = 32, heads: int = 4,
+                 fact_width: int = OPP_FACT_WIDTH, yakuhai_fixed: bool = False):
         super().__init__()
+        if fact_width not in (OPP_FACT_WIDTH, OPP_FACT_FULL):
+            raise ValueError(f"opp_fact_width must be {OPP_FACT_WIDTH} or {OPP_FACT_FULL}")
+        if yakuhai_fixed and fact_width != OPP_FACT_FULL:
+            raise ValueError("yakuhai_fixed needs opp_fact_width = 76 (the yakuhai meld facts)")
         self.n = num_players
+        self.fact_width = fact_width
+        self.yakuhai_fixed = yakuhai_fixed
+        if yakuhai_fixed:
+            from .predict import YAKU_NAMES
+
+            self.register_buffer("yakuhai_idx", torch.tensor([YAKU_NAMES.index(x) for x in YAKUHAI_FACT_LABELS]), persistent=False)
         self.query = nn.Parameter(torch.randn(MAX_OPP, d) * 0.02)
         self.attn = nn.MultiheadAttention(d, heads, batch_first=True)
-        self.u = mlp(2 * d + OPP_FACT_WIDTH, hidden, u_dim)
+        self.u = mlp(2 * d + fact_width, hidden, u_dim)
         # 段 A の頭（相手ごとに同じ）
         self.shanten = nn.Linear(u_dim, SHANTEN_CLASSES)
         self.wait = nn.Linear(u_dim, NUM_KINDS)
@@ -95,7 +109,8 @@ class PredictV2(nn.Module):
         b = h.shape[0]
         q = self.query.unsqueeze(0).expand(b, -1, -1)
         att, _ = self.attn(q, y.float(), y.float(), key_padding_mask=pad, need_weights=False)
-        of = opp_facts.float()
+        # 学習したときの幅だけ読む（観測は常に OPP_FACT_FULL。s2d までのモデルは先頭の 36 だけ）
+        of = opp_facts.float()[..., : self.fact_width]
         safe, riichi, conc = of[..., :NUM_KINDS], of[..., NUM_KINDS], of[..., NUM_KINDS + 1] * 13.0
         present = (torch.arange(MAX_OPP, device=h.device) < self.n - 1).float().expand(b, -1)
         u = self.u(torch.cat([h.float().unsqueeze(1).expand(-1, MAX_OPP, -1), att.float(), of], -1))  # (B, 3, u)
@@ -113,9 +128,18 @@ class PredictV2(nn.Module):
         hand, wall = allocate(torch.exp(self.hand(u).clamp(-20, 20)), torch.exp(self.wall(h.float()).clamp(-20, 20)), conc, present, unseen)
         ud = u.detach()
         draw_t = torch.cat([torch.sigmoid(self.draw_self(h.float().detach())), torch.sigmoid(self.draw_opp(ud).squeeze(-1))], -1)  # (B, 1 + 3)
+        yaku_logit = self.yaku(u)
+        yaku = torch.sigmoid(yaku_logit)
+        if self.yakuhai_fixed:
+            # L3：役牌の副露がある相手は、和了したときその役牌の役が必ず付く（ルールの事実。立直している相手を聴牌に置くのと同じ）
+            fixed = of[..., OPP_FACT_WIDTH + NUM_KINDS :]  # (B, 3, 6)
+            cur = yaku[..., self.yakuhai_idx]
+            yaku = yaku.index_copy(-1, self.yakuhai_idx, torch.where(fixed > 0.5, torch.ones_like(cur), cur))
+            big = torch.full_like(yaku_logit[..., self.yakuhai_idx], 30.0)
+            yaku_logit = yaku_logit.index_copy(-1, self.yakuhai_idx, torch.where(fixed > 0.5, big, yaku_logit[..., self.yakuhai_idx]))
         return {"u": u, "shanten_logit": sh_logit, "shanten": sh, "tenpai": tenpai, "wait_cond": wait_c, "waits": waits, "ron_ok": ron_ok,
                 "p_ron": p_ron, "deal_in_kind": 1.0 - torch.prod(1.0 - p_ron, 1), "hand_exp": hand, "wall": wall,
-                "yaku_logit": self.yaku(u), "yaku": torch.sigmoid(self.yaku(u)), "draw_tenpai": draw_t[:, : self.n], "present": present,
+                "yaku_logit": yaku_logit, "yaku": yaku, "draw_tenpai": draw_t[:, : self.n], "present": present,
                 "riichi": riichi, "safe": safe}
 
     # ---- 段 B

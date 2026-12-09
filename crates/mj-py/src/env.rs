@@ -166,6 +166,7 @@ pub struct Batch {
     pub deal_in: Vec<f32>,
     /// D-151：行 × `OPP_FACTS`（相手ごとの見えている事実。予測の頭だけが読む）
     pub opp_facts: Vec<f32>,
+    pub opp_facts_ext: Vec<f32>,
     /// D-151：行 × `TABLE_FACTS`（卓の見えている事実）
     pub table_facts: Vec<f32>,
     /// D-151 の答えのデータ（隠れた情報）：行 × 3（相対の席 1〜3）× 34、その種類の牌を今切ったらその相手がロンできるか（`Kyoku::ron_kinds_by`）
@@ -392,6 +393,7 @@ struct Row {
     branch_rep: i32,
     deal_in: u64,
     opp_facts: Vec<f32>,
+    opp_facts_ext: Vec<f32>,
     table_facts: Vec<f32>,
     ron_by: [u64; 3],
     tenpai_rule: [bool; 3],
@@ -1060,6 +1062,7 @@ impl VecEnv {
             b.deal_in
                 .extend((0..34).map(|x| f32::from(u8::from(r.deal_in & (1 << x) != 0))));
             b.opp_facts.extend(&r.opp_facts);
+            b.opp_facts_ext.extend(&r.opp_facts_ext);
             b.table_facts.extend(&r.table_facts);
             for m in r.ron_by {
                 b.ron_by
@@ -1246,6 +1249,7 @@ fn rows_of(cfg: &EnvConfig, key: &str, t: &Table, pos: usize) -> Vec<Row> {
                     branch_rep: t.branch.map_or(-1, |b| b.rep as i32),
                     deal_in: k.deal_in_kinds(p.seat),
                     opp_facts: o.opp_facts,
+                    opp_facts_ext: o.opp_facts_ext,
                     table_facts: o.table_facts,
                     ron_by: std::array::from_fn(|i| {
                         let o = i as u8 + 1;

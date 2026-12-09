@@ -27,7 +27,9 @@ from .timing import GpuSampler, Timer
 LABEL_KEYS = ("outcome_ok", "winner_rel", "delta_rel", "yaku", "yaku_has", "draw_ok", "draw_tenpai_rel")
 TENSOR_KEYS = ("policy", "events", "events_len", "mask", "critic", "aux", "cand_x", "cand_waits", "label_deal_in",
                # D-151・D-152：予測の頭（predict_v2）の入力と答え。mj-py の古い版にはない（to_device が飛ばす）
-               "opp_facts", "table_facts", "label_ron_by", "label_tenpai_rule")
+               "opp_facts", "table_facts", "label_ron_by", "label_tenpai_rule",
+               # 2026-12-10：相手ごとの足した事実（通った牌・役牌の副露）。model.opp_fact_width = 76 のモデルだけが読む
+               "opp_facts_ext")
 
 
 @dataclass
@@ -46,6 +48,17 @@ class Rows:
 
     def __len__(self) -> int:
         return len(self.table)
+
+
+def reads_fact_ext(cfg) -> bool:
+    """2026-12-10：このモデルの設定が、相手ごとの足した事実（opp_facts_ext）を読むか（opp_fact_width = 76 の案 1 の頭）"""
+    m = cfg.model
+    return bool(getattr(m, "predict_v2", False)) and int(getattr(m, "opp_fact_width", 36)) > 36
+
+
+def row_keys(cfg) -> tuple[str, ...]:
+    """学習の行に持つ観測のキー：足した事実は、それを読むモデルのときだけ持つ（今までの設定の学習の行と結果は 1 ビットも変えない。D-147）"""
+    return TENSOR_KEYS if reads_fact_ext(cfg) else tuple(k for k in TENSOR_KEYS if k != "opp_facts_ext")
 
 
 def to_device(b: dict, keys, dev: torch.device) -> dict[str, torch.Tensor]:
@@ -72,7 +85,7 @@ def forward(model: MjModel, t: dict[str, torch.Tensor], bf16: bool, critic: bool
     ml = max(int(t["events_len"].max()), 1) if len(t["events_len"]) else 1
     ml = min(-(-ml // LEN_BUCKET) * LEN_BUCKET, t["events"].shape[1])
     # D-151：相手ごとの事実・卓の事実は predict_v2 のモデルにだけ渡す（今までのモデル・テストの代わりの物の呼び方は変えない）
-    extra = (t.get("opp_facts"), t.get("table_facts")) if getattr(model, "predict2", None) is not None else ()
+    extra = (t.get("opp_facts"), t.get("table_facts"), t.get("opp_facts_ext")) if getattr(model, "predict2", None) is not None else ()
     with torch.autocast(t["policy"].device.type, dtype=torch.bfloat16, enabled=bf16):
         return model(
             t["policy"], t["events"][:, :ml], t["events_len"], t["mask"], t["critic"] if critic else None,
@@ -190,7 +203,7 @@ class Collector:
                     who[bi] = self.recheck.branch_models(b, bi)
                 learner = (who == LATEST) & nb
             with timer("h2d"):
-                t = to_device(b, TENSOR_KEYS, self.dev)
+                t = to_device(b, row_keys(self.cfg), self.dev)
             actions = np.zeros(len(table), np.int64)
             with timer("infer"), torch.no_grad():
                 li = np.nonzero(learner)[0]

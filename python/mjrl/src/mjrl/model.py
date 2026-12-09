@@ -153,7 +153,8 @@ class MjModel(nn.Module):
             # D-151：段 A・段 B を置き換える（今までの頭は持たない）
             self.predict = None
             del self.pred_policy
-            self.predict2 = PredictV2(d, n, hidden=cfg.predict_hidden)
+            self.predict2 = PredictV2(d, n, hidden=cfg.predict_hidden, fact_width=int(getattr(cfg, "opp_fact_width", 36)),
+                                      yakuhai_fixed=bool(getattr(cfg, "yakuhai_fixed", False)))
             self.pred_policy2 = mlp(1 + (n + 1) + n + 2, 32, 1)
             nn.init.zeros_(self.pred_policy2[-1].weight)
             nn.init.zeros_(self.pred_policy2[-1].bias)
@@ -255,6 +256,7 @@ class MjModel(nn.Module):
         cand_waits: torch.Tensor | None = None,
         opp_facts: torch.Tensor | None = None,
         table_facts: torch.Tensor | None = None,
+        opp_facts_ext: torch.Tensor | None = None,
     ) -> Output:
         if self.policy_keep is not None:
             # 項目を足す前に学習したモデル：足した項目の次元を外す（adapt_policy）
@@ -272,6 +274,11 @@ class MjModel(nn.Module):
             pred = self.predict_terms(h, policy, mask, cand_x, cand_waits)
             logits = logits.index_put((pred["rows"], pred["acts"]), pred["term"], accumulate=True)
         elif self.predict2 is not None:
+            if self.predict2.fact_width > opp_facts.shape[-1]:
+                # 2026-12-10：足した事実（通った牌・役牌の副露）を読むモデル（opp_fact_width = 76）
+                if opp_facts_ext is None:
+                    raise ValueError("this model reads opp_facts_ext (mj-py 2026-12-10)")
+                opp_facts = torch.cat([opp_facts, opp_facts_ext.to(opp_facts.dtype)], -1)
             pred = self.predict_terms_v2(h, y, pad, policy, mask, cand_x, cand_waits, opp_facts, table_facts)
             logits = logits.index_put((pred["rows"], pred["acts"]), pred["term"], accumulate=True)
         logits = logits.masked_fill(~mask, -1e9)

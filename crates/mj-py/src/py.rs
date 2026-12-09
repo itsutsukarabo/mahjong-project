@@ -83,6 +83,16 @@ fn to_py<'py>(py: Python<'py>, inner: &Inner, b: Batch) -> PyResult<Bound<'py, P
             .map_err(err)?
             .into_pyarray(py),
     )?;
+    // 2026-12-10：相手ごとの足した事実（通った牌・役牌の副露）
+    d.set_item(
+        "opp_facts_ext",
+        Array3::from_shape_vec(
+            (n, 3, mj_features::obs::OPP_FACT_EXT_WIDTH),
+            b.opp_facts_ext,
+        )
+        .map_err(err)?
+        .into_pyarray(py),
+    )?;
     d.set_item(
         "table_facts",
         Array2::from_shape_vec((n, mj_features::obs::TABLE_FACTS), b.table_facts)

@@ -25,7 +25,11 @@ CONFIGS = Path(__file__).resolve().parents[1] / "configs"
 def cfg_with(*flags: str):
     cfg = load(CONFIGS / "tiny-test.toml")
     for k in flags:
-        setattr(cfg.model, k, True)
+        if "=" in k:
+            name, v = k.split("=")
+            setattr(cfg.model, name, int(v))
+        else:
+            setattr(cfg.model, k, True)
     return cfg
 
 
@@ -48,6 +52,7 @@ def make(cfg, policy_dim_delta: int = 0):
 
 CASES = {
     "plain": (),
+    "predict_v2_facts76": ("predict", "cand_head", "cand_v2", "cand_kan", "predict_v2", "opp_fact_width=76", "yakuhai_fixed"),
     "predict": ("predict", "cand_head", "cand_v2", "cand_kan"),
     "predict_v2": ("predict", "cand_head", "cand_v2", "cand_kan", "predict_v2"),
 }
@@ -66,6 +71,9 @@ def test_onnx_logits_match_torch(case, tmp_path):
     if case == "predict_v2":
         assert {"opp_facts", "table_facts", "cand_waits"} <= set(policy_inputs(m))
         assert man["model"]["predict_v2"]
+        assert "opp_facts_ext" not in policy_inputs(m), "今までの作り（幅 36）の入力は変えない"
+    if case == "predict_v2_facts76":
+        assert policy_inputs(m)[-1] == "opp_facts_ext"
     # 書き出した後に確かめ直しても同じ
     assert verify(tmp_path / case)["ok"]
 

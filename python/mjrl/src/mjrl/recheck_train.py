@@ -22,6 +22,7 @@ import numpy as np
 import torch
 
 from .config import Config
+from .rollout import reads_fact_ext
 
 STRATA = ("ankan", "kakan", "daiminkan", "kita", "riichi", "pon", "discard", "other")
 
@@ -139,10 +140,19 @@ class Rechecker:
             # D-106：まれな種類は、1 回の更新で per_kind_min 回は抜き取る見込みの割合に上げる
             q_kind = np.minimum(1.0, rc.per_kind_min / np.maximum(self.kind_rows_ema, 1.0))
             q = np.maximum(q, q_kind[kind])
-        pick = np.nonzero(multi & (self.rng.random(len(li)) < q))[0]
-        if len(pick) > rc.max_per_step:
+        # 必ず抜き取る種類（recheck.always_kinds）：その種類の行動が合法手にある判断は q ＝ 1、1 step の上限より優先
+        always = np.zeros(len(li), bool)
+        for k in rc.always_kinds:
+            always |= (mask & self.strata[k][None, :]).any(1)
+        always &= multi
+        q = np.where(always, 1.0, q)
+        must = np.nonzero(always)[0]
+        rest = np.nonzero(multi & ~always & (self.rng.random(len(li)) < q))[0]
+        room = max(rc.max_per_step - len(must), 0)
+        if len(rest) > room:
             # 上限を超えたら、でたらめに選ぶ（並びの先頭に偏らない）
-            pick = self.rng.choice(pick, rc.max_per_step, replace=False)
+            rest = self.rng.choice(rest, room, replace=False) if room else rest[:0]
+        pick = np.concatenate([must, rest]).astype(np.int64)
         if len(pick) == 0:
             return
         pk = probs[torch.from_numpy(pick).to(probs.device)].float().cpu().numpy()
@@ -155,6 +165,11 @@ class Rechecker:
             rest = [int(x) for x in legal if int(x) not in cands]
             if rest:
                 cands.append(int(self.rng.choice(rest)))
+            # 必ず抜き取る種類の行動は候補に必ず入れる（その種類の中で確率の一番高いもの）
+            for k in rc.always_kinds:
+                ks = [int(x) for x in legal if self.strata[k][x]]
+                if ks and not any(c in ks for c in cands):
+                    cands.append(max(ks, key=lambda x: r[x]))
             did = int(b["decision_id"][i])
             made = self.env.branch(did, cands, rc.reps, int(self.rng.integers(1 << 62)))
             self.stats["branched"] += 1
@@ -165,7 +180,8 @@ class Rechecker:
                 seat=int(b["seat"][i]), cands=cands, q=float(q[j]), p_old=r.astype(np.float64),
                 # D-151：predict_v2 のモデルが読む事実（今までのモデルは使わない）
                 t={k: torch.from_numpy(np.ascontiguousarray(b[k][i : i + 1]))
-                   for k in ("policy", "events", "events_len", "mask", "critic", "aux", "cand_x", "opp_facts", "table_facts") if k in b},
+                   for k in ("policy", "events", "events_len", "mask", "critic", "aux", "cand_x", "opp_facts", "table_facts", "opp_facts_ext")
+                   if k in b and (k != "opp_facts_ext" or reads_fact_ext(self.cfg))},
                 models=models[j].copy(), update=update, kind=int(kind[j]),
                 vals=np.zeros((len(cands), rc.reps)), got=np.zeros((len(cands), rc.reps), bool),
                 winner=np.zeros((len(cands), rc.reps), np.int64), deltas=np.zeros((len(cands), rc.reps, self.n), np.float32),

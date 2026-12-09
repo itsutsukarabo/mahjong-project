@@ -42,6 +42,9 @@ def policy_inputs(model) -> list[str]:
         keys.append("cand_waits")
     if model.predict2 is not None:
         keys += ["opp_facts", "table_facts"]
+        if model.predict2.fact_width > 36:
+            # 2026-12-10：足した事実を読むモデルだけ（今までのモデルの入力は変えない）
+            keys.append("opp_facts_ext")
     return keys
 
 
@@ -55,7 +58,7 @@ class PolicyLogits(torch.nn.Module):
 
     def forward(self, *xs):
         t = dict(zip(self.keys, xs))
-        extra = (t["opp_facts"], t["table_facts"]) if self.model.predict2 is not None else ()
+        extra = (t["opp_facts"], t["table_facts"], t.get("opp_facts_ext")) if self.model.predict2 is not None else ()
         return self.model(t["policy"], t["events"], t["events_len"], t["mask"], None, t.get("cand_x"), t.get("cand_waits"), *extra).logits
 
 

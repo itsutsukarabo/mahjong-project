@@ -45,6 +45,20 @@ def init_digest(sd: dict) -> str:
     return h.hexdigest()
 
 
+def widen_fact_inputs(sd: dict, target: dict) -> dict:
+    """2026-12-10：相手ごとの事実の幅を広げたモデル（`model.opp_fact_width = 76`）に、狭い幅（36）で学習した案 1 の頭を読み込む。
+    事実を読む最初の層（`predict2.u.0.weight`）の足した列の重みは 0 にする（読み込んだ直後の出力は元と同じ）"""
+    k = "predict2.u.0.weight"
+    if k in sd and k in target and sd[k].shape != target[k].shape:
+        old, want = sd[k], target[k]
+        if old.shape[0] != want.shape[0] or old.shape[1] > want.shape[1]:
+            raise ValueError(f"{k}: cannot widen {tuple(old.shape)} to {tuple(want.shape)}")
+        new = torch.zeros_like(want)
+        new[:, : old.shape[1]] = old
+        sd = {**sd, k: new}
+    return sd
+
+
 def pretrain(config: Path, init: Path, run: Path, updates: int, lr: float, out: Path, overrides: dict | None = None) -> dict:
     from .train import Trainer
 
@@ -66,6 +80,7 @@ def pretrain(config: Path, init: Path, run: Path, updates: int, lr: float, out: 
     sd = upgrade_state_dict(src["model"])
     want = init_digest(sd)
     tr = Trainer(cfg, run)
+    sd = widen_fact_inputs(sd, tr.model.state_dict())
     if tr.update_idx == 0:
         missing, unexpected = tr.model.load_state_dict({k: v for k, v in sd.items() if not k.startswith(OLD_KEYS)}, strict=False)
         bad_missing = [k for k in missing if not k.startswith(NEW_KEYS)]
