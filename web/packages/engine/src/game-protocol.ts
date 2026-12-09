@@ -12,7 +12,11 @@ export interface GameConfig {
   /** 席の名前（絶対席番号の順） */
   players: string[];
   engine_git: string;
+  /** 対局の形：1 局戦（既定）か半荘（東南戦）。ルールは天鳳三麻のプリセット（GAME_PROTOCOL §2） */
+  length?: GameLength;
 }
+
+export type GameLength = "single" | "hanchan";
 
 /** 相手の打ち手（GAME_PROTOCOL §6）：RuleBot か、学習したモデル（ONNX。model は public/models/ のフォルダ名 = index.json の id） */
 export type OpponentSpec = { kind: "rulebot" } | { kind: "onnx"; model: string; selection: "greedy" | "sample" };
@@ -30,9 +34,11 @@ export type GameRequest =
   | { op: "act"; action: string }
   | { op: "log" }
   /** manifest.json（本文）が対局に合うか */
-  | { op: "check_models"; manifests: Record<string, string> }
+  | { op: "check_models"; manifests: Record<string, string>; length: GameLength }
+  /** 半荘で、局の結果を見終えて次の局へ進む（局を進める側は、局が終わったらこれを待ってから相手を打たせる） */
+  | { op: "next_kyoku" }
   /** テスト用：Worker の中で n 対局回す。seats：3 席の打ち手（人の席も打ち手が打つ。省略すると全部 RuleBot） */
-  | { op: "selfplay"; games: number; seed: number; seats?: OpponentSpec[]; modelBase?: string }
+  | { op: "selfplay"; games: number; seed: number; seats?: OpponentSpec[]; modelBase?: string; length?: GameLength }
   /** テスト用：モデルの fixture で、観測（WASM）と推論（onnxruntime-web）が書き出しのときと同じか */
   | { op: "verify_model"; id: string; modelBase: string }
   /** 1 回の判断にかかった時間（この Worker で今までにモデルが打った判断） */

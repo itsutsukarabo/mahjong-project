@@ -23,8 +23,35 @@ use crate::drawn;
 
 /// 対戦モードのルール：天鳳三麻の 1 局戦（GAME_PROTOCOL §2）
 pub fn game_rules() -> Rules {
-    presets::with(&presets::tenhou_sanma(), "[table]\nlength = 'single'")
+    game_rules_for(Length::Single)
 }
+
+/// 対局の形（GAME_PROTOCOL §2）：1 局戦か半荘（東南戦）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Length {
+    Single,
+    Hanchan,
+}
+
+impl Length {
+    pub fn parse(s: &str) -> Result<Length, String> {
+        match s {
+            "single" => Ok(Length::Single),
+            "hanchan" => Ok(Length::Hanchan),
+            _ => Err(format!("length {s:?} is not single or hanchan")),
+        }
+    }
+}
+
+/// 対局の形ごとのルール：天鳳三麻のプリセット（半荘はプリセットのまま `table.length = "hanchan"`、西入あり）。1 局戦は長さだけ替える
+pub fn game_rules_for(length: Length) -> Rules {
+    match length {
+        Length::Single => presets::with(&presets::tenhou_sanma(), SINGLE),
+        Length::Hanchan => presets::tenhou_sanma(),
+    }
+}
+
+const SINGLE: &str = "[table]\nlength = 'single'";
 
 /// 対局を始めるときの設定（GAME_PROTOCOL §3 の `start`）。種と塩は画面の側が `crypto.getRandomValues` で作って渡す
 #[derive(Debug, Clone)]
@@ -42,6 +69,8 @@ pub struct Config {
     pub engine_git: String,
     /// 相手の観測の報酬の区画に入れるプリセット（mj-features の reward。None なら学習で最も多く使われたもの：model.rs）
     pub reward_preset: Option<String>,
+    /// 対局の形（既定は 1 局戦）
+    pub length: Length,
 }
 
 impl Config {
@@ -75,8 +104,10 @@ impl Config {
             .collect::<Result<Vec<_>, _>>()?;
         let engine_git = v["engine_git"].as_str().unwrap_or("unknown").to_string();
         let reward_preset = v["reward_preset"].as_str().map(str::to_string);
+        let length = Length::parse(v["length"].as_str().unwrap_or("single"))?;
         Ok(Config {
             reward_preset,
+            length,
             seed,
             human_seat,
             salt,
@@ -110,7 +141,7 @@ pub struct Pending {
 
 impl Session {
     pub fn new(cfg: Config) -> Result<Session, String> {
-        let rules = game_rules();
+        let rules = game_rules_for(cfg.length);
         let n = rules.table.num_players;
         if cfg.human_seat >= n {
             return Err(format!(
@@ -287,29 +318,29 @@ impl Session {
         let lines = self.seat_events()?;
         let text = mj_log::to_jsonl(&lines);
         let replay = Replay::from_jsonl(&text)?;
-        let states = replay.kyoku_states(0)?;
         let fields = drawn::Fields::from_jsonl(&text)?;
-        let uses = drawn::drawn_uses(&replay, &fields, 0)?;
         let new_lines = lines.get(from..).unwrap_or_default();
-        let from_event = new_lines
-            .iter()
-            .filter_map(|e| {
-                (e["kyoku_idx"] == 0)
-                    .then(|| e["event_idx"].as_u64())
-                    .flatten()
-            })
-            .min();
-        let new_states: Vec<&mj_log::view::TableView> = match from_event {
-            Some(e) => states.iter().skip(e as usize).collect(),
-            None => Vec::new(),
-        };
-        let new_uses: Vec<&Value> = match from_event {
-            Some(e) => uses
-                .iter()
-                .filter(|u| u["event_idx"].as_u64().is_some_and(|x| x >= e))
-                .collect(),
-            None => Vec::new(),
-        };
+        // 新しい行が触れる局ごとに、その局の最初の新しいイベントから後ろの卓の状態（半荘は局をまたぐ。局の順）
+        let mut first: std::collections::BTreeMap<i64, u64> = std::collections::BTreeMap::new();
+        for e in new_lines {
+            if let (Some(k), Some(i)) = (e["kyoku_idx"].as_i64(), e["event_idx"].as_u64())
+                && k >= 0
+            {
+                let x = first.entry(k).or_insert(i);
+                *x = (*x).min(i);
+            }
+        }
+        let mut new_states: Vec<mj_log::view::TableView> = Vec::new();
+        let mut new_uses: Vec<Value> = Vec::new();
+        for (&k, &e0) in &first {
+            let states = replay.kyoku_states(k as i32)?;
+            new_states.extend(states.into_iter().skip(e0 as usize));
+            new_uses.extend(
+                drawn::drawn_uses(&replay, &fields, k as i32)?
+                    .into_iter()
+                    .filter(|u| u["event_idx"].as_u64().is_some_and(|x| x >= e0)),
+            );
+        }
         let p = self.pending();
         Ok(json!({
             "from": from,
@@ -345,6 +376,7 @@ mod tests {
             players: vec!["you".into(), "RuleBot".into(), "RuleBot".into()],
             engine_git: "test".into(),
             reward_preset: None,
+            length: Length::Single,
         }
     }
 
@@ -709,10 +741,14 @@ mod tests {
             .any(|e| e["type"] == ty && e["actor"] == human)
     }
 
-    fn find(w: &Want) -> Value {
+    fn find(w: &Want, length: Length) -> Value {
         for seed in 1..20_000u64 {
             let human = (seed % 3) as u8;
-            let mut s = Session::new(cfg(seed, human)).unwrap();
+            let mut s = Session::new(Config {
+                length,
+                ..cfg(seed, human)
+            })
+            .unwrap();
             let mut acts = Vec::new();
             let mut forced = 0;
             while !s.is_over() {
@@ -738,7 +774,11 @@ mod tests {
             }
             let ev = mj_log::parse_jsonl(&s.finished_log().unwrap()).unwrap();
             if forced > 0 && (w.done)(&ev, human) || w.max == 0 && (w.done)(&ev, human) {
-                return json!({"name": w.name, "seed": format!("{seed:#x}"), "seat": human, "actions": acts});
+                let mut v = json!({"name": w.name, "seed": format!("{seed:#x}"), "seat": human, "actions": acts});
+                if length == Length::Hanchan {
+                    v["length"] = json!("hanchan");
+                }
+                return v;
             }
         }
         panic!("no seed for {}", w.name);
@@ -855,7 +895,24 @@ mod tests {
                 },
             },
         ];
-        Value::Array(wants.iter().map(find).collect())
+        let mut out: Vec<Value> = wants.iter().map(|w| find(w, Length::Single)).collect();
+        // 半荘（東南戦）：人は RuleBot と同じに打つ。西入（延長戦）・連荘（本場が 1 以上の局）・荒牌流局がそろう対局
+        let hanchan = [Want {
+            name: "hanchan_west",
+            target: |_| None,
+            max: 0,
+            done: |e, _| {
+                e.iter()
+                    .any(|x| x["type"] == "kyoku_start" && x["bakaze"] == "W")
+                    && e.iter().any(|x| {
+                        x["type"] == "kyoku_start" && x["honba"].as_u64().unwrap_or(0) >= 1
+                    })
+                    && e.iter()
+                        .any(|x| x["type"] == "ryukyoku" && x["reason"] == "exhaustive")
+            },
+        }];
+        out.extend(hanchan.iter().map(|w| find(w, Length::Hanchan)));
+        Value::Array(out)
     }
 
     /// 画面のテストの局面の一覧（web/apps/replay/tests/game-scenarios.json）が、今のエンジンで作ったものと同じこと。
@@ -877,5 +934,111 @@ mod tests {
             saved, now,
             "game-scenarios.json is stale: rerun with MJ_WRITE_GAME_SCENARIOS=1"
         );
+    }
+
+    /// 半荘：同じ種と同じ人の行動の列から同じ牌譜、牌譜の検査、局をまたいだ卓の状態が欠けずに続く、見えてよい情報だけ、終局まで
+    #[test]
+    fn hanchan_games_are_whole_and_checked() {
+        let mut wests = 0;
+        for seed in 0..20u64 {
+            let human = (seed % 3) as u8;
+            let c = Config {
+                length: Length::Hanchan,
+                ..cfg(seed, human)
+            };
+            let mut a = Session::new(c.clone()).unwrap();
+            let mut pick = chooser(seed);
+            let mut from = 0usize;
+            let mut last: Option<(i64, i64)> = None;
+            let mut acts_log = Vec::new();
+            loop {
+                let u = a.update(from).unwrap();
+                check_visible(&u, human, seed);
+                // 卓の状態は (局, イベント) が 1 つずつ続く。局が替わったら次の局の 0 から
+                for st in u["states"].as_array().unwrap() {
+                    let k = st["kyoku_idx"].as_i64().unwrap();
+                    let e = st["event_idx"].as_i64().unwrap();
+                    match last {
+                        None => assert_eq!((k, e), (0, 0)),
+                        Some((lk, le)) => assert!(
+                            (k == lk && e == le + 1) || (k == lk + 1 && e == 0),
+                            "seed {seed}: {lk}:{le} -> {k}:{e}"
+                        ),
+                    }
+                    last = Some((k, e));
+                }
+                from += u["events"].as_array().unwrap().len();
+                if a.is_over() {
+                    break;
+                }
+                let p = a.pending();
+                let mut v: Vec<(u8, String)> = p
+                    .bots
+                    .iter()
+                    .map(|(x, _)| (*x, a.rulebot(*x).unwrap()))
+                    .collect();
+                if let Some(h) = &p.human {
+                    let x = pick(h);
+                    acts_log.push(x.clone());
+                    v.push((human, x));
+                }
+                a.act(&v).unwrap();
+            }
+            let log = a.finished_log().unwrap();
+            let events = mj_log::parse_jsonl(&log).unwrap();
+            mj_log::validate_full(&events).unwrap();
+            mj_log::replay::replay_strict(&events).unwrap();
+            assert_eq!(events[0]["rules"]["table"]["length"], "hanchan");
+            assert_eq!(events.last().unwrap()["type"], "game_end");
+            let kyokus = events.iter().filter(|e| e["type"] == "kyoku_start").count();
+            // 1 局で終わるのは飛び（点数が 0 未満）のときだけ
+            let tobi = events.last().unwrap()["tobi"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|t| t == true);
+            assert!(
+                kyokus >= 2 || tobi,
+                "seed {seed}: a hanchan ended after one kyoku without tobi"
+            );
+            wests += usize::from(
+                events
+                    .iter()
+                    .any(|e| e["type"] == "kyoku_start" && e["bakaze"] == "W"),
+            );
+            // 同じ種・同じ人の行動 → 同じ牌譜
+            let mut b = Session::new(c).unwrap();
+            let mut it = acts_log.iter();
+            play(&mut b, &mut |_| it.next().unwrap().clone());
+            assert_eq!(b.finished_log().unwrap(), log);
+            // 全部をつないだ席視点版は、全情報版を redact したもの
+            assert_eq!(
+                redact(&events, Viewer::Seat(human)).unwrap(),
+                a.seat_events().unwrap()
+            );
+        }
+        eprintln!("hanchan: {wests} of 20 went into the west round");
+    }
+
+    /// 半荘の対局では、1 局戦で学んだモデル（manifest のルールが 1 局戦）は使えない
+    #[test]
+    fn single_kyoku_models_do_not_fit_hanchan() {
+        let m = json!({
+            "format": "mj-onnx-policy/1",
+            "rules": {"preset": "tenhou-sanma", "overrides": format!("[table]{}length = 'single'", char::from(10)), "length": "single"},
+            "actions": {"count": 325, "names_sha256": crate::model::actions_sha256()},
+            "observation": {"policy_dim": 441, "rule_feature_keys_sha256": crate::model::rule_feature_keys_sha256(), "max_events": 192},
+            "inputs": [{"name": "policy"}],
+            "reward": {"spec": "tenhou-sanma-7dan+"},
+        })
+        .to_string();
+        assert_eq!(
+            crate::model::check_manifest_for(&m, Length::Single)["ok"],
+            true
+        );
+        let h = crate::model::check_manifest_for(&m, Length::Hanchan);
+        assert_eq!(h["ok"], false);
+        assert!(h["problems"][0].as_str().unwrap().contains("hanchan"));
+        assert!(Length::parse("tonpuu").is_err());
     }
 }

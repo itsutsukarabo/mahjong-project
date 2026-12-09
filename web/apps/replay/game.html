@@ -44,13 +44,16 @@
       #setup .note { color: #8d9bad; font-size: 12px; margin: 6px 0; }
       #setup button { height: 40px; padding: 0 24px; font-size: 16px; font-weight: 700; margin-top: 6px; }
       #opponents { color: #c9d4e2; }
+      #round { font-weight: 700; }
+      #controls #nextKyoku { min-width: 160px; }
       #error { position: fixed; left: 8px; bottom: 80px; right: 8px; color: #ffb4a9; white-space: pre-wrap; pointer-events: none; z-index: 200; }
       #error:empty { display: none; }
     </style>
   </head>
   <body>
     <header id="topbar">
-      <span class="title">対戦（天鳳三麻・1 局戦）</span>
+      <span class="title">対戦（天鳳三麻）</span>
+      <span id="round"></span>
       <span id="opponents"></span>
       <label title="ツモ和了・ロンができたら聞かずに和了る"><input id="autoWin" type="checkbox" /> 自動和了</label>
       <label title="ポン・カンができても聞かずに見送る（ロンは聞く）"><input id="noCalls" type="checkbox" /> 鳴きなし</label>
@@ -68,6 +71,7 @@
     </div>
     <div id="setup" hidden>
       <h2>相手を選ぶ</h2>
+      <div class="row"><span>対局</span><select id="length" aria-label="対局の形"><option value="single">1 局戦</option><option value="hanchan">半荘（東南戦）</option></select></div>
       <div class="row"><span>下家</span><select id="opp1" aria-label="下家の打ち手"></select><select id="sel1" aria-label="下家の行動の選び方"><option value="greedy">最大確率</option><option value="sample">抽選</option></select></div>
       <div class="row"><span>上家</span><select id="opp2" aria-label="上家の打ち手"></select><select id="sel2" aria-label="上家の行動の選び方"><option value="greedy">最大確率</option><option value="sample">抽選</option></select></div>
       <p class="note">最大確率：モデルが一番よいとした行動を選ぶ（既定）。抽選：モデルの確率どおりに選ぶ。RuleBot はどちらでも同じ。<br />ルール・行動の番号表が対局と合わないモデルは選べません。</p>

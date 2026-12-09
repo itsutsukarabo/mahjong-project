@@ -1,6 +1,6 @@
 // 対戦モードの画面の側の受け口（GAME_PROTOCOL）。局を進める側（game-worker.ts）に start・act・log を送り、update などを受け取る。
 // Phase 3 で対戦サーバーに置き換えるときは、同じ形のメッセージを WebSocket でやり取りする別の実装に替える。
-import type { GameConfig, GameMessage, GameRequest, ModelCheck, OpponentSpec, SelfplayResult, TimingSummary, VerifyReport } from "./game-protocol";
+import type { GameConfig, GameLength, GameMessage, GameRequest, ModelCheck, OpponentSpec, SelfplayResult, TimingSummary, VerifyReport } from "./game-protocol";
 
 export class GameClient {
   private worker: Worker;
@@ -41,9 +41,9 @@ export class GameClient {
   }
 
   /** manifest.json（本文）ごとに、この対局で使えるか（エンジンが確かめる） */
-  async checkModels(manifests: Record<string, string>): Promise<Record<string, ModelCheck>> {
+  async checkModels(manifests: Record<string, string>, length: GameLength = "single"): Promise<Record<string, ModelCheck>> {
     const p = this.once("models");
-    this.send({ op: "check_models", manifests });
+    this.send({ op: "check_models", manifests, length });
     return (await p).results;
   }
 
@@ -61,6 +61,11 @@ export class GameClient {
     return (await p).summary;
   }
 
+  /** 半荘：局の結果を見終えて次の局へ */
+  nextKyoku(): void {
+    this.send({ op: "next_kyoku" });
+  }
+
   /** 人の行動（人の表記） */
   act(action: string): void {
     this.send({ op: "act", action });
@@ -74,9 +79,9 @@ export class GameClient {
   }
 
   /** テスト用：Worker の中で RuleBot 同士を回す */
-  async selfplay(games: number, seed: number, seats?: OpponentSpec[], modelBase?: string): Promise<SelfplayResult> {
+  async selfplay(games: number, seed: number, seats?: OpponentSpec[], modelBase?: string, length?: GameLength): Promise<SelfplayResult> {
     const p = this.once("selfplay");
-    this.send({ op: "selfplay", games, seed, seats, modelBase });
+    this.send({ op: "selfplay", games, seed, seats, modelBase, length });
     return (await p).result;
   }
 

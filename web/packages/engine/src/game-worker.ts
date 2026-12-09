@@ -15,6 +15,8 @@ let session: GameSession | null = null;
 let gen = 0;
 /** 人の行動を待っている間の受け口 */
 let humanWait: ((action: string) => void) | null = null;
+/** 局が終わった後、画面が「次の局へ」を押すのを待っている間の受け口（半荘） */
+let nextWait: (() => void) | null = null;
 /** 読み込んだモデル（id → モデル。対局をまたいで使い回す） */
 const models = new Map<string, Promise<OnnxModel>>();
 /** モデルが打った判断の時間 */
@@ -65,6 +67,15 @@ async function run(config: GameConfig, opponents: Record<string, OpponentSpec>, 
     sent += u.events.length;
     post({ type: "update", ...u });
     if (u.over) return;
+    // 局が終わった（半荘の局の間）：画面がその局の結果を見せ終えて「次の局へ」を送るまで、次の局の相手を打たせない
+    if (u.events.some((e) => e.type === "kyoku_end")) {
+      await new Promise<void>((resolve) => {
+        nextWait = resolve;
+      });
+      nextWait = null;
+      if (my !== gen) return;
+      lastBotStep = performance.now();
+    }
     const pending = JSON.parse(s.opponents()) as [number, string[]][];
     const bots: Pair[] = [];
     for (const [seat, choices] of pending) {
@@ -102,7 +113,7 @@ async function run(config: GameConfig, opponents: Record<string, OpponentSpec>, 
 }
 
 /** テスト用：3 席とも打ち手が打つ（人の席も）。止まらない・例外が出ないことを確かめる */
-async function selfplay(games: number, seed0: number, seats: OpponentSpec[], base: string): Promise<SelfplayResult> {
+async function selfplay(games: number, seed0: number, seats: OpponentSpec[], base: string, length: GameConfig["length"] = "single"): Promise<SelfplayResult> {
   const out: SelfplayResult = { games: 0, events: 0, errors: [], ends: {}, wins: {} };
   for (let g = 0; g < games; g++) {
     const human = g % 3;
@@ -113,6 +124,7 @@ async function selfplay(games: number, seed0: number, seats: OpponentSpec[], bas
       game_id: `selfplay-${seed0 + g}`,
       players: ["a", "b", "c"],
       engine_git: "selfplay",
+      length,
     };
     const s = new GameSession(JSON.stringify(cfg));
     const rulebot = (seat: number) => s.rulebot(seat);
@@ -224,9 +236,13 @@ self.onmessage = async (ev: MessageEvent<GameRequest>) => {
       case "start": {
         const my = ++gen;
         humanWait = null;
+        nextWait = null;
         run(req.config, req.opponents, req.botDelayMs, req.modelBase, my).catch((e: unknown) => post({ type: "error", message: String(e) }));
         break;
       }
+      case "next_kyoku":
+        nextWait?.();
+        break;
       case "act":
         if (humanWait) humanWait(req.action);
         else post({ type: "rejected", action: req.action, message: "no decision is waiting for you" });
@@ -237,12 +253,12 @@ self.onmessage = async (ev: MessageEvent<GameRequest>) => {
         break;
       case "check_models": {
         const results: Record<string, ModelCheck> = {};
-        for (const [id, text] of Object.entries(req.manifests)) results[id] = JSON.parse(model_check(text)) as ModelCheck;
+        for (const [id, text] of Object.entries(req.manifests)) results[id] = JSON.parse(model_check(text, req.length)) as ModelCheck;
         post({ type: "models", results });
         break;
       }
       case "selfplay":
-        post({ type: "selfplay", result: await selfplay(req.games, req.seed, req.seats ?? [{ kind: "rulebot" }, { kind: "rulebot" }, { kind: "rulebot" }], req.modelBase ?? "") });
+        post({ type: "selfplay", result: await selfplay(req.games, req.seed, req.seats ?? [{ kind: "rulebot" }, { kind: "rulebot" }, { kind: "rulebot" }], req.modelBase ?? "", req.length) });
         break;
       case "verify_model":
         post({ type: "verify", report: await verifyModel(req.id, req.modelBase) });

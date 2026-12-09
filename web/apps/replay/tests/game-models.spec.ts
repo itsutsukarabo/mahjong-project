@@ -149,6 +149,12 @@ test("a model whose rules or action table do not fit the game cannot be chosen",
   ]);
   expect(options[2]!.title).toContain("rules differ");
   expect(options[3]!.title).toContain("action table");
+  // 半荘にすると、1 局戦で学んだモデル（fit@u1）も選べない（ルールが半荘と違う）
+  await page.locator("#length").selectOption("hanchan");
+  await expect.poll(() => page.locator('#opp1 option[value="fit@u1"]').evaluate((o) => (o as HTMLOptionElement).disabled)).toBe(true);
+  expect(await page.locator('#opp1 option[value="fit@u1"]').getAttribute("title")).toContain("hanchan");
+  await page.locator("#length").selectOption("single");
+  await expect.poll(() => page.locator('#opp1 option[value="fit@u1"]').evaluate((o) => (o as HTMLOptionElement).disabled)).toBe(false);
   // 選べないモデルは、URL で指定しても RuleBot になる
   await page.goto("/game.html?opp1=hanchan@u1&autostart=1&botdelay=0");
   await page.evaluate(() => window.__game.ready);

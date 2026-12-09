@@ -135,6 +135,11 @@ pub const KNOWN_INPUTS: &[&str] = &[
 
 /// manifest.json がこの対局で使えるか。使えない理由の一覧（空なら使える）と、エンジンの側の値
 pub fn check_manifest(text: &str) -> Value {
+    check_manifest_for(text, crate::game::Length::Single)
+}
+
+/// manifest.json が、その形（1 局戦・半荘）の対局で使えるか（ルールを対局の形のルールと比べる）
+pub fn check_manifest_for(text: &str, length: crate::game::Length) -> Value {
     let mut problems: Vec<String> = Vec::new();
     let m: Value = match serde_json::from_str(text) {
         Ok(v) => v,
@@ -144,7 +149,7 @@ pub fn check_manifest(text: &str) -> Value {
         problems.push(format!("format {} is not mj-onnx-policy/1", m["format"]));
     }
     // ルール：manifest のプリセットと上書きから作ったルールが、対局のルール（天鳳三麻の 1 局戦）と同じ
-    let game = game_rules();
+    let game = crate::game::game_rules_for(length);
     match (
         m["rules"]["preset"].as_str(),
         m["rules"]["overrides"].as_str(),
@@ -153,7 +158,12 @@ pub fn check_manifest(text: &str) -> Value {
             match std::panic::catch_unwind(|| presets::with(&presets::tenhou_sanma(), o)) {
                 Ok(r) if r == game => {}
                 Ok(_) => problems.push(format!(
-                    "rules differ from the game (tenhou-sanma, single kyoku): overrides {o:?}"
+                    "rules differ from the game (tenhou-sanma, {}): overrides {o:?}",
+                    if length == crate::game::Length::Single {
+                        "single kyoku"
+                    } else {
+                        "hanchan"
+                    }
                 )),
                 Err(_) => problems.push(format!("rules overrides cannot be read: {o:?}")),
             }

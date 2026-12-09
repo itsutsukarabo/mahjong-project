@@ -131,8 +131,9 @@ impl GameSession {
 
 /// 学習したモデル（ONNX）の manifest.json がこの対局で使えるか（`model.rs`）。`{ok, problems, inputs, engine}` の JSON
 #[wasm_bindgen]
-pub fn model_check(manifest_json: &str) -> String {
-    model::check_manifest(manifest_json).to_string()
+pub fn model_check(manifest_json: &str, length: &str) -> Result<String, JsError> {
+    let l = game::Length::parse(length).map_err(|e| JsError::new(&e))?;
+    Ok(model::check_manifest_for(manifest_json, l).to_string())
 }
 
 /// 行動の番号（ACTION_SPACE）→ 表記（AI・ボットの表記）

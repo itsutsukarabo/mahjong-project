@@ -6,9 +6,9 @@
 // autostart（1 で相手を選ぶ窓を出さずに始める）、opp1・opp2（下家・上家の打ち手：rulebot かモデルの id）、sel1・sel2（greedy／sample）
 import buildInfo from "@mj/engine/build-info";
 import { GameClient, newGameConfig, randomHex } from "@mj/engine/game";
-import type { GameConfig, GameMessage, GameUpdate, ModelCheck, OpponentSpec } from "@mj/engine/game-protocol";
+import type { GameConfig, GameLength, GameMessage, GameUpdate, ModelCheck, OpponentSpec } from "@mj/engine/game-protocol";
 import type { GameEnd, ReplayMeta, TableView } from "@mj/log-types";
-import { Flashes, type FlashUse, captureRects, chooseLayout, computeMetrics, css, ensureTileSprite, playCues, prepareTiles, render } from "@mj/render-2d";
+import { Flashes, type FlashUse, WIND_JA, captureRects, chooseLayout, computeMetrics, css, ensureTileSprite, playCues, prepareTiles, render } from "@mj/render-2d";
 import { type AutoSettings, type BandMode, type DrawnUse, autoAction, cuesBetween, gameButtons, slotAction } from "@mj/table-model";
 
 const params = new URLSearchParams(location.search);
@@ -64,28 +64,48 @@ function showError(e: unknown): void {
   $("error").textContent = e ? String(e instanceof Error ? e.message : e) : "";
 }
 
-/** 受け取った牌譜の行から、描くのに要る対局の情報（名前・局・終わり）を作る */
+/** 受け取った牌譜の行から、描くのに要る対局の情報（名前・局の一覧と終わり方・対局の終わり）を作る（値は牌譜のまま） */
 function meta(): ReplayMeta {
   const gs = lines.find((l) => l.type === "game_start") as { players?: { seat: number; name: string }[]; visibility?: string; game_id?: string } | undefined;
-  const ks = lines.find((l) => l.type === "kyoku_start") as { bakaze?: string; kyoku?: number; honba?: number } | undefined;
   const ge = lines.find((l) => l.type === "game_end") as GameEnd | undefined;
-  const end = lines.find((l) => l.type === "hora" || l.type === "ryukyoku");
+  const kyokus = lines
+    .filter((l) => l.type === "kyoku_start")
+    .map((ks) => {
+      const k = Number(ks.kyoku_idx);
+      const end = lines.find((l) => Number(l.kyoku_idx) === k && (l.type === "hora" || l.type === "ryukyoku"));
+      return {
+        kyoku_idx: k,
+        bakaze: String(ks.bakaze ?? "E"),
+        kyoku: Number(ks.kyoku ?? 1),
+        honba: Number(ks.honba ?? 0),
+        end: end ? (end.type === "hora" ? "hora" : String(end.reason)) : "unfinished",
+        events: lines.filter((l) => Number(l.kyoku_idx) === k).length,
+      };
+    });
   return {
     game_id: gs?.game_id ?? config?.game_id ?? "",
     visibility: gs?.visibility ?? "",
     num_players: 3,
     players: (gs?.players ?? []).map((p) => p.name),
-    kyokus: [{ kyoku_idx: 0, bakaze: ks?.bakaze ?? "E", kyoku: ks?.kyoku ?? 1, honba: ks?.honba ?? 0, end: end ? (end.type === "hora" ? "hora" : String(end.reason)) : "unfinished", events: states.length }],
+    kyokus,
     game_end: ge ?? null,
   } as ReplayMeta;
 }
 
-/** 今描いている時点までの、ツモった牌でした暗槓（表の 1 枚をツモった牌として見せる。GAME_UI §4） */
-function ankanDrawn(upTo: number): Record<string, string> {
+/** 今描いている時点までの、その局のツモった牌でした暗槓（表の 1 枚をツモった牌として見せる。GAME_UI §4） */
+function ankanDrawn(v: TableView): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const u of uses) if (u.kind === "ankan" && u.used === "drawn" && u.event_idx <= upTo && u.meld_index !== null) out[`${u.actor}:${u.meld_index}`] = u.tile;
+  for (const u of uses) {
+    if (u.kind === "ankan" && u.used === "drawn" && u.kyoku_idx === v.kyoku_idx && u.event_idx <= v.event_idx && u.meld_index !== null) out[`${u.actor}:${u.meld_index}`] = u.tile;
+  }
   return out;
 }
+
+/** その時点の北抜き・暗槓・加槓（局とイベントで引く） */
+const useAt = (v: TableView) => uses.find((u) => u.kyoku_idx === v.kyoku_idx && u.event_idx === v.event_idx) ?? null;
+
+/** 局の名前（「東2局 1本場」） */
+const roundName = (v: TableView) => `${WIND_JA[v.bakaze] ?? v.bakaze}${v.kyoku}局${v.honba > 0 ? ` ${v.honba}本場` : ""}`;
 
 const human = () => config?.human_seat ?? 0;
 
@@ -105,10 +125,11 @@ function draw(animate: boolean): void {
     meta: m,
     ai: { show: false, annotation: null, mode: null, otherSeats: [], loaded: false },
     showResult: !!v.result && !closedResult,
-    showGameEnd: false,
+    // 対局の終わり（局の結果の窓を閉じた後）：順位・点数・精算（ウマ・オカを含む。牌譜の game_end のまま）
+    showGameEnd: over && shown === states.length - 1 && (closedResult || !v.result),
     // 段位はまだないので、どの席にも「段位 —」を出さない
     rankless: [0, 1, 2],
-    ankanDrawn: ankanDrawn(v.event_idx),
+    ankanDrawn: ankanDrawn(v),
     tsumogiriDim: "flash",
     onCloseResult: () => {
       closedResult = true;
@@ -116,12 +137,15 @@ function draw(animate: boolean): void {
     },
   });
   if (before) {
-    const use = uses.find((u) => u.event_idx === v.event_idx) ?? null;
-    playCues(host, before, cuesBetween(states[shown - 1] ?? null, v, { hidden: (x) => x !== human(), seed: hideSeed, use }), { duration: MOVE_MS });
+    const prev = states[shown - 1];
+    // 局が替わったら前の局との差では動かさない
+    playCues(host, before, cuesBetween(prev && prev.kyoku_idx === v.kyoku_idx ? prev : null, v, { hidden: (x) => x !== human(), seed: hideSeed, use: useAt(v) }), { duration: MOVE_MS });
   }
   flashes.apply(host, v);
   wireBand();
   document.body.dataset.event = String(v.event_idx);
+  document.body.dataset.kyoku = String(v.kyoku_idx);
+  $("round").textContent = roundName(v);
 }
 
 /** 新しく描いた時点の色の変化（GAME_UI §4：河のツモ切り・ツモった牌を使った北抜き・暗槓・加槓。2 秒・0.2 秒） */
@@ -134,7 +158,7 @@ function flashFor(v: TableView): void {
       flashes.add(f);
     }
   }
-  const u = uses.find((x) => x.event_idx === v.event_idx);
+  const u = useAt(v);
   if (u?.used === "drawn") flashes.add(u);
 }
 
@@ -144,6 +168,14 @@ async function drain(): Promise<void> {
   drawing = true;
   try {
     while (shown < states.length - 1) {
+      // 半荘の局の間：その局の結果を見せたまま止め、「次の局へ」を押したら次の局を描く（局を進める側も、それまで相手を打たせない）
+      const cur = states[shown];
+      const next = states[shown + 1]!;
+      if (cur && cur.result && next.kyoku_idx !== cur.kyoku_idx && !nextPressed.has(cur.kyoku_idx)) {
+        waitingNext = cur.kyoku_idx;
+        break;
+      }
+      if (cur && next.kyoku_idx !== cur.kyoku_idx) closedResult = false;
       shown++;
       flashFor(states[shown]!);
       draw(shown > 0);
@@ -172,7 +204,8 @@ function send(action: string): void {
 
 /** 帯の区画を押して打牌（立直・北抜きのときは、その牌を選ぶ） */
 function wireBand(): void {
-  const turn = !!choices && !drawing;
+  // 局の間（「次の局へ」を待っている間）は、次の局の選択肢が来ていても押させない
+  const turn = !!choices && !drawing && waitingNext === null;
   document.body.dataset.turn = turn ? "1" : "0";
   for (const slot of $("table").querySelectorAll<HTMLElement>(".slot[data-action]")) {
     const a = turn ? slotAction(choices!, slot.dataset.action!, bandMode) : null;
@@ -184,6 +217,15 @@ function wireBand(): void {
 function showControls(): void {
   const bar = $("controls");
   bar.replaceChildren();
+  if (waitingNext !== null) {
+    // 局の間：結果の窓（点数の移動・今の点数）を見せ、「次の局へ」で進む
+    status("局の終わり");
+    const b = Object.assign(document.createElement("button"), { id: "nextKyoku", textContent: "次の局へ" });
+    b.onclick = () => nextKyoku();
+    bar.append(b);
+    wireBand();
+    return;
+  }
   if (over) {
     status("終局");
     showEnd();
@@ -231,6 +273,19 @@ function showControls(): void {
   wireBand();
 }
 
+/** 局の間で止まっているときの局の番号（なければ null）と、「次の局へ」を押した局 */
+let waitingNext: number | null = null;
+const nextPressed = new Set<number>();
+
+function nextKyoku(): void {
+  if (waitingNext === null) return;
+  nextPressed.add(waitingNext);
+  waitingNext = null;
+  closedResult = false;
+  client.nextKyoku();
+  void drain();
+}
+
 function showEnd(): void {
   const ge = lines.find((l) => l.type === "game_end") as GameEnd | undefined;
   const names = meta().players;
@@ -245,8 +300,11 @@ function onUpdate(u: GameUpdate): void {
   }
   lines.push(...u.events);
   for (const s of u.states) {
-    if (s.event_idx !== states.length) {
-      showError(`state ${s.event_idx} does not continue ${states.length}`);
+    // 卓の状態は (局, イベント) が 1 つずつ続く。局が替わったら次の局の 0 から（ID で確かめる）
+    const last = states[states.length - 1];
+    const ok = last ? (s.kyoku_idx === last.kyoku_idx && s.event_idx === last.event_idx + 1) || (s.kyoku_idx === last.kyoku_idx + 1 && s.event_idx === 0) : s.kyoku_idx === 0 && s.event_idx === 0;
+    if (!ok) {
+      showError(`state ${s.kyoku_idx}:${s.event_idx} does not continue ${last ? `${last.kyoku_idx}:${last.event_idx}` : "the start"}`);
       return;
     }
     states.push(s);
@@ -284,7 +342,7 @@ async function loadModels(): Promise<void> {
     const index = (await res.json()) as { models: { id: string; name: string; role: string }[] };
     const manifests: Record<string, string> = {};
     for (const m of index.models) manifests[m.id] = await (await fetch(new URL(`${m.id}/manifest.json`, MODEL_BASE))).text();
-    const checks: Record<string, ModelCheck> = await client.checkModels(manifests);
+    const checks: Record<string, ModelCheck> = await client.checkModels(manifests, gameLength());
     models = index.models.map((m) => ({ id: m.id, name: m.name, role: m.role, ok: checks[m.id]?.ok === true, problems: checks[m.id]?.problems ?? ["not checked"] }));
   } catch {
     models = [];
@@ -309,6 +367,9 @@ async function loadModels(): Promise<void> {
   }
 }
 
+/** 選んだ対局の形（1 局戦・半荘） */
+const gameLength = (): GameLength => ($<HTMLSelectElement>("length").value === "hanchan" ? "hanchan" : "single");
+
 /** 選んだ打ち手（下家・上家） */
 function chosen(i: 1 | 2): { spec: OpponentSpec; name: string } {
   const id = $<HTMLSelectElement>(`opp${i}`).value;
@@ -320,8 +381,9 @@ function chosen(i: 1 | 2): { spec: OpponentSpec; name: string } {
 
 function startGame(): void {
   $("setup").hidden = true;
-  for (const k of ["opp1", "opp2", "sel1", "sel2"]) localStorage.setItem(`game.${k}`, $<HTMLSelectElement>(k).value);
+  for (const k of ["opp1", "opp2", "sel1", "sel2", "length"]) localStorage.setItem(`game.${k}`, $<HTMLSelectElement>(k).value);
   config = newGameConfig({ seed: params.get("seed"), humanSeat: params.has("seat") ? Number(params.get("seat")) : null, names: NAMES, engineGit: buildInfo.sources_commit ?? "unknown" });
+  config.length = gameLength();
   // 相手の席：下家 = 人の次の席、上家 = その次（三麻）。席の名前にモデルの名前（例 s2d@u410）を出す
   const h = config.human_seat;
   const opponents: Record<number, OpponentSpec> = {};
@@ -342,6 +404,8 @@ function startGame(): void {
   choices = null;
   over = false;
   closedResult = false;
+  waitingNext = null;
+  nextPressed.clear();
   sent = [];
   rejected = [];
   flashes.clear();
@@ -365,6 +429,9 @@ function setup(): void {
   }
   $("again").onclick = () => startGame();
   $("startBtn").onclick = () => startGame();
+  // 対局の形を替えたら、使えるモデルを確かめ直す（今のモデルは 1 局戦で学んだので、半荘では選べない）
+  $<HTMLSelectElement>("length").value = params.get("length") ?? (params.get("autostart") === "1" ? "single" : (localStorage.getItem("game.length") ?? "single"));
+  $("length").onchange = () => void loadModels();
   // 相手を選び直す：終わりの帯から、相手を選ぶ窓へ
   $("rechoose").onclick = () => {
     $("end").hidden = true;
@@ -416,12 +483,15 @@ declare global {
       /** 局を進める側に、選択肢を通さずに行動を送る（拒むことの確かめ用） */
       rawAct(action: string): void;
       fullLog(): Promise<string>;
-      selfplay(games: number, seed: number, seats?: OpponentSpec[]): ReturnType<GameClient["selfplay"]>;
+      selfplay(games: number, seed: number, seats?: OpponentSpec[], length?: GameLength): ReturnType<GameClient["selfplay"]>;
       /** 写したモデルの一覧と、使えるか */
       models(): ModelInfo[];
       verifyModel(id: string): ReturnType<GameClient["verifyModel"]>;
       timing(): ReturnType<GameClient["timing"]>;
       start(): void;
+      /** 局の間で止まっている局（なければ null） */
+      waitingNext(): number | null;
+      nextKyoku(): void;
       modelBase: string;
       flashes: Flashes;
       hideSeed(): number;
@@ -440,7 +510,7 @@ const ready = (async () => {
 window.__game = {
   ready,
   config: () => config,
-  choices: () => (choices && !drawing ? choices : null),
+  choices: () => (choices && !drawing && waitingNext === null ? choices : null),
   over: () => over && !drawing,
   view: () => states[shown] ?? null,
   lines: () => lines,
@@ -449,11 +519,13 @@ window.__game = {
   bandMode: () => bandMode,
   rawAct: (a) => client.act(a),
   fullLog,
-  selfplay: (g, s, seats) => client.selfplay(g, s, seats, MODEL_BASE),
+  selfplay: (g, s, seats, length) => client.selfplay(g, s, seats, MODEL_BASE, length),
   models: () => models,
   verifyModel: (id) => client.verifyModel(id, MODEL_BASE),
   timing: () => client.timing(),
   start: startGame,
+  waitingNext: () => (drawing ? null : waitingNext),
+  nextKyoku,
   modelBase: MODEL_BASE,
   flashes,
   hideSeed: () => hideSeed,
