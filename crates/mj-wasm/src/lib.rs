@@ -171,6 +171,11 @@ impl FixtureCheck {
         self.inner.add(name, bytes).map_err(|e| JsError::new(&e))
     }
 
+    /// rows.json（行ごとの対局の種・席・局・イベント）。あれば種・席で局面を作る
+    pub fn set_rows(&mut self, rows_json: &str) -> Result<(), JsError> {
+        self.inner.set_rows(rows_json).map_err(|e| JsError::new(&e))
+    }
+
     /// 突き合わせの結果の JSON
     pub fn run(&self, reward_offset: usize) -> String {
         model::match_fixture(&self.inner, reward_offset).to_string()

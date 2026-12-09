@@ -83,6 +83,6 @@
 
 ## 7. テスト
 - Rust（`crates/mj-wasm/src/game.rs`）：同じ種と同じ人の行動の列から同じ牌譜、牌譜の検査（`mj_log::validate_full`・`replay_strict`）、人の選択肢がエンジンの `human_choices` と同じ、北の選び分け（`kita`・`kita:tsumogiri` で牌譜の `tsumogiri` が変わる）、間違った行動を拒んで何も変えない、全情報版の牌譜は終わってからだけ、**画面へ渡す中身に牌山・他家の手牌・他家のツモが入らない**（200 対局の全部の `update`）、相手の観測のマスクの数が選択肢の数と同じ
-- Rust（`crates/mj-wasm/src/model.rs`）：既定の報酬のプリセット（7 段、`[1, 0, −1, 0]`）、入力の形（ONNX_EXPORT §2.1）、合わない manifest を拒む（ルール・番号表・入力の名前・読めない）。**観測が同じ**：3 つのモデルの fixture の 500 判断の局面を作り直し（書き出しの道具と同じ種の対局を、各判断で fixture の行の PyTorch の logits の最大の行動で進める。行は中身で突き合わせる）、8 つの入力が全部同じ（整数ぴったり・小数 1e-6 以下）、報酬の区画がどれも学習のプリセット、既定の値が manifest の observed のどれか。書き出し（exports）がある PC でだけ回る
+- Rust（`crates/mj-wasm/src/model.rs`）：既定の報酬のプリセット（7 段、`[1, 0, −1, 0]`）、入力の形（ONNX_EXPORT §2.1）、合わない manifest を拒む（ルール・番号表・入力の名前・読めない）。**観測が同じ**：exports の全部のモデルの fixture の 500 判断の局面を作り直し（各判断で fixture の行の PyTorch の logits の最大の行動で進める。2026-12-10：`fixture/rows.json`〔行ごとの対局の番号と牌山の種・席・局・イベント、ONNX_EXPORT §2〕があれば、その種で対局を作り、行を (対局・席・局・イベント) で引き、引いた行と作った局面の中身が同じことも確かめる。ない古い書き出しは、書き出しの道具と同じ種〔mj-py の game_seed と同じ式をテストの中に置いた `fixture_game_seed`。古い書き出しのためだけに残す〕の対局を作り、行を中身で突き合わせる）、8 つの入力が全部同じ（整数ぴったり・小数 1e-6 以下）、報酬の区画がどれも学習のプリセット、既定の値が manifest の observed のどれか。書き出し（exports）がある PC でだけ回る。試験用の fixture（Rust の中で作る）で、種・席で作る形と中身で突き合わせる形の両方と、rows.json の誤り（席の入れ替え・行の数・重なり・1 局に 2 つの種）が見つかることは CI でも回る
 - 画面（Playwright、`web/apps/replay/tests/game.spec.ts`）：GAME_UI の §7
 - 画面（Playwright、`web/apps/replay/tests/game-models.spec.ts`）：GAME_UI §7.1

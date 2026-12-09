@@ -163,11 +163,11 @@ const TYPED: Record<string, (b: ArrayBuffer) => ArrayLike<number> | BigInt64Arra
   bool: (b) => new Uint8Array(b),
 };
 
-/** テスト用：fixture の局面を WASM で作り直して観測を比べ（mj-wasm の match_fixture）、fixture の入力を onnxruntime-web に入れて PyTorch の logits と比べる */
+/** テスト用：fixture の局面を WASM で作り直して観測を比べ（mj-wasm の match_fixture。rows.json があれば種・席で、なければ中身で）、fixture の入力を onnxruntime-web に入れて PyTorch の logits と比べる */
 async function verifyModel(id: string, base: string): Promise<VerifyReport> {
   const dir = new URL(`${id}/`, base);
   const manifest = (await (await fetch(new URL("manifest.json", dir))).json()) as {
-    fixture: { rows: number; seed: number };
+    fixture: { rows: number; seed: number; rows_file?: string };
     reward: { section: { offset: number } };
     inputs: { name: string }[];
   };
@@ -177,6 +177,8 @@ async function verifyModel(id: string, base: string): Promise<VerifyReport> {
   // 観測：WASM の中で局面を作り直す
   const fc = new FixtureCheck(JSON.stringify(index), manifest.fixture.rows, manifest.fixture.seed);
   for (const k of Object.keys(index)) fc.add(k, new Uint8Array(raw[k]!));
+  // 行ごとの対局の種・席・局・イベント（2026-12-07 からの書き出し）があれば、それで局面を作る。なければ中身で突き合わせる
+  if (manifest.fixture.rows_file) fc.set_rows(await (await fetch(new URL(`fixture/${manifest.fixture.rows_file}`, dir))).text());
   const observation = JSON.parse(fc.run(manifest.reward.section.offset)) as Record<string, unknown>;
   fc.free();
   // 推論：1 行ずつ（batch 1、対局と同じ）

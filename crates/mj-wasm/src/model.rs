@@ -231,6 +231,19 @@ pub struct Fixture {
     pub rows: usize,
     pub seed: u64,
     arrays: std::collections::HashMap<String, (String, Vec<usize>, Vec<u8>)>,
+    /// 行ごとの局面の場所（fixture/rows.json、2026-12-07 の書き出しから。ONNX_EXPORT §2）。古い書き出しにはない
+    places: Option<Vec<Place>>,
+}
+
+/// rows.json の 1 行：その行の局面がどの対局（番号と牌山の種）の、どの席・局・イベントか
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Place {
+    pub row: usize,
+    pub game_id: i64,
+    pub game_seed: u64,
+    pub seat: u8,
+    pub kyoku_idx: i32,
+    pub event_idx: i32,
 }
 
 impl Fixture {
@@ -248,7 +261,63 @@ impl Fixture {
                 .collect();
             arrays.insert(k.clone(), (dtype, shape, Vec::new()));
         }
-        Ok(Fixture { rows, seed, arrays })
+        Ok(Fixture {
+            rows,
+            seed,
+            arrays,
+            places: None,
+        })
+    }
+
+    /// rows.json を読む。行の番号が 0〜rows−1 を 1 回ずつ、同じ対局の番号には同じ種であること
+    pub fn set_rows(&mut self, rows_json: &str) -> Result<(), String> {
+        let v: Value = serde_json::from_str(rows_json).map_err(|e| format!("rows.json: {e}"))?;
+        let list = v.as_array().ok_or("rows.json is not an array")?;
+        let mut places = Vec::with_capacity(list.len());
+        for x in list {
+            let num = |k: &str| {
+                x[k].as_i64()
+                    .ok_or_else(|| format!("rows.json: {k} in {x}"))
+            };
+            let seed_hex = x["game_seed"]
+                .as_str()
+                .ok_or_else(|| format!("rows.json: game_seed in {x}"))?;
+            places.push(Place {
+                row: num("row")? as usize,
+                game_id: num("game_id")?,
+                game_seed: u64::from_str_radix(seed_hex.trim_start_matches("0x"), 16)
+                    .map_err(|e| format!("rows.json: game_seed {seed_hex}: {e}"))?,
+                seat: num("seat")? as u8,
+                kyoku_idx: num("kyoku_idx")? as i32,
+                event_idx: num("event_idx")? as i32,
+            });
+        }
+        if places.len() != self.rows {
+            return Err(format!(
+                "rows.json has {} rows, the fixture {}",
+                places.len(),
+                self.rows
+            ));
+        }
+        let mut seen = vec![false; self.rows];
+        let mut seeds = std::collections::HashMap::new();
+        for p in &places {
+            if p.row >= self.rows || std::mem::replace(&mut seen[p.row], true) {
+                return Err(format!(
+                    "rows.json: row {} is out of range or repeated",
+                    p.row
+                ));
+            }
+            if *seeds.entry(p.game_id).or_insert(p.game_seed) != p.game_seed {
+                return Err(format!("rows.json: game {} has two seeds", p.game_id));
+            }
+        }
+        self.places = Some(places);
+        Ok(())
+    }
+
+    pub fn has_rows(&self) -> bool {
+        self.places.is_some()
     }
 
     pub fn names(&self) -> Vec<String> {
@@ -347,9 +416,12 @@ pub fn fixture_game_seed(seed: u64, game_index: u64) -> u64 {
     splitmix64(seed ^ splitmix64(game_index)) >> 1
 }
 
-/// fixture の局面を作り直して、作った入力と fixture の入力を比べる。
-/// 書き出しの道具と同じ種の対局（`rows / 20` 局、最低 8 局）を、各判断で fixture の行の logits の最大の行動で進める。
-/// どの行がどの局面かは中身（events・mask・報酬の区画を除いた policy）で突き合わせる（行の並び順には頼らない）。
+/// fixture の局面を作り直して、作った入力と fixture の入力を比べる。各判断で fixture の行の PyTorch の logits の最大の行動で進める。
+/// - rows.json があれば（`Fixture::set_rows`）：その対局の番号と牌山の種で対局を作り、各判断の行を (対局・席・局・イベント) で引く。
+///   引いた行と、作った局面の中身（events・mask・報酬の区画を除いた policy）が同じことも確かめる（`content_mismatches`）
+/// - なければ（2026-12-07 より前の書き出し）：書き出しの道具と同じ種の対局（`rows / 20` 局、最低 8 局。種は `fixture_game_seed`）を作り、
+///   行を中身で突き合わせる（行の並び順には頼らない）
+///
 /// 報酬の区画は、mj-features の学習の抽選（`tenhou-sanma-7dan+`）のプリセットのうち、その行と同じ値になるものを使う
 pub fn match_fixture(fx: &Fixture, reward_offset: usize) -> Value {
     let rules = game_rules();
@@ -361,27 +433,53 @@ pub fn match_fixture(fx: &Fixture, reward_offset: usize) -> Value {
         .collect();
     let names = fx.names();
     let has = |n: &str| names.iter().any(|x| x == n);
-    let games = (fx.rows / 20).max(8);
+    // 対局の一覧（番号と牌山の種）と、行の引き方
+    let by_place: Option<std::collections::HashMap<(i64, u8, i32, i32), usize>> =
+        fx.places.as_ref().map(|ps| {
+            ps.iter()
+                .map(|p| ((p.game_id, p.seat, p.kyoku_idx, p.event_idx), p.row))
+                .collect()
+        });
+    let games: Vec<(i64, u64)> = match &fx.places {
+        Some(ps) => {
+            let mut g: Vec<(i64, u64)> = ps.iter().map(|p| (p.game_id, p.game_seed)).collect();
+            g.sort_unstable();
+            g.dedup();
+            g
+        }
+        None => (0..(fx.rows / 20).max(8) as i64)
+            .map(|i| (i, fixture_game_seed(fx.seed, i as u64)))
+            .collect(),
+    };
     let mut used = vec![false; fx.rows];
     let mut matched = 0usize;
+    let mut content_mismatches = 0usize;
     let mut float_diff = std::collections::BTreeMap::<&str, f32>::new();
     let mut int_mismatch = std::collections::BTreeMap::<&str, usize>::new();
     let mut presets_used = std::collections::BTreeMap::<&str, usize>::new();
     let mut argmax_from_rows = 0usize;
-    // 行の events を前もって読む（突き合わせの鍵）
     let row_events: Vec<Vec<i16>> = (0..fx.rows)
         .map(|r| fx.i16s("events", r).unwrap_or_default())
         .collect();
     let row_mask: Vec<Vec<bool>> = (0..fx.rows)
         .map(|r| fx.bools("mask", r).unwrap_or_default())
         .collect();
-    for g in 0..games {
-        let mut game = Game::new(
-            rules.clone(),
-            WallSource::Seed(fixture_game_seed(fx.seed, g as u64)),
-        );
+    // 中身が同じか（報酬の区画を除く。報酬の区画は行ごとに抽選したプリセットで違う）
+    let same_content = |r: usize, base: &ModelInputs| {
+        row_events[r] == base.events && row_mask[r] == base.mask && {
+            let p = fx.f32s("policy", r).unwrap_or_default();
+            p.len() == base.policy.len()
+                && p.iter().zip(&base.policy).enumerate().all(|(i, (a, b))| {
+                    (reward_offset..reward_offset + 6).contains(&i) || (a - b).abs() <= 1e-6
+                })
+        }
+    };
+    for (gid, seed) in &games {
+        let mut game = Game::new(rules.clone(), WallSource::Seed(*seed));
         'steps: while !game.is_over() {
             let k = game.current_kyoku();
+            let kyoku_idx = game.kyokus().count() as i32 - 1;
+            let event_idx = k.events().len() as i32 - 1;
             let mut acts: Vec<(u8, Action)> = Vec::new();
             for d in game.decisions() {
                 let base = ModelInputs::observe(
@@ -391,22 +489,22 @@ pub fn match_fixture(fx: &Fixture, reward_offset: usize) -> Value {
                     &d.choices,
                     &RewardInput::default(),
                 );
-                let found = (0..fx.rows).find(|&r| {
-                    !used[r] && row_events[r] == base.events && row_mask[r] == base.mask && {
-                        let p = fx.f32s("policy", r).unwrap_or_default();
-                        p.len() == base.policy.len()
-                            && p.iter().zip(&base.policy).enumerate().all(|(i, (a, b))| {
-                                (reward_offset..reward_offset + 6).contains(&i)
-                                    || (a - b).abs() <= 1e-6
-                            })
-                    }
-                });
+                let found = match &by_place {
+                    Some(m) => m
+                        .get(&(*gid, d.seat, kyoku_idx, event_idx))
+                        .copied()
+                        .filter(|&r| !used[r]),
+                    None => (0..fx.rows).find(|&r| !used[r] && same_content(r, &base)),
+                };
                 let Some(r) = found else {
                     // この局はここから先が fixture にない（先頭から rows 件で切った）
                     break 'steps;
                 };
                 used[r] = true;
                 matched += 1;
+                if by_place.is_some() && !same_content(r, &base) {
+                    content_mismatches += 1;
+                }
                 // 報酬の区画がその行と同じになるプリセットで作り直し、全部の入力を比べる
                 let row_policy = fx.f32s("policy", r).unwrap_or_default();
                 let section = reward_section(&row_policy, reward_offset);
@@ -435,29 +533,14 @@ pub fn match_fixture(fx: &Fixture, reward_offset: usize) -> Value {
                     *e = e.max(v);
                 };
                 put("policy", fdiff(&mine.policy, &row_policy));
-                if has("cand_x") {
-                    put(
-                        "cand_x",
-                        fdiff(&mine.cand_x, &fx.f32s("cand_x", r).unwrap_or_default()),
-                    );
-                }
-                if has("opp_facts") {
-                    put(
-                        "opp_facts",
-                        fdiff(
-                            &mine.opp_facts,
-                            &fx.f32s("opp_facts", r).unwrap_or_default(),
-                        ),
-                    );
-                }
-                if has("table_facts") {
-                    put(
-                        "table_facts",
-                        fdiff(
-                            &mine.table_facts,
-                            &fx.f32s("table_facts", r).unwrap_or_default(),
-                        ),
-                    );
+                for (name, mine_v) in [
+                    ("cand_x", &mine.cand_x),
+                    ("opp_facts", &mine.opp_facts),
+                    ("table_facts", &mine.table_facts),
+                ] {
+                    if has(name) {
+                        put(name, fdiff(mine_v, &fx.f32s(name, r).unwrap_or_default()));
+                    }
                 }
                 let mut bad = |n: &'static str, same: bool| {
                     *int_mismatch.entry(n).or_default() += usize::from(!same);
@@ -491,9 +574,11 @@ pub fn match_fixture(fx: &Fixture, reward_offset: usize) -> Value {
         }
     }
     json!({
+        "method": if by_place.is_some() { "rows" } else { "content" },
         "rows": fx.rows,
         "matched": matched,
-        "games": games,
+        "content_mismatches": content_mismatches,
+        "games": games.len(),
         "float_max_abs_diff": float_diff,
         "int_mismatches": int_mismatch,
         "reward_presets": presets_used,
@@ -603,7 +688,193 @@ mod tests {
             fx.add(&n, std::fs::read(fxd.join(format!("{n}.bin"))).unwrap())
                 .unwrap();
         }
+        // rows.json（2026-12-07 からの書き出し）があれば、種・席で局面を作る
+        if let Some(f) = manifest["fixture"]["rows_file"].as_str() {
+            fx.set_rows(&std::fs::read_to_string(fxd.join(f)).unwrap())
+                .unwrap();
+        }
         (fx, manifest)
+    }
+
+    /// 試験用の fixture：`games` 局を、書き出しの道具と同じ種（fixture_game_seed）で作り、各判断で選択肢の先頭を選ぶ。
+    /// 入力は mj-features の観測（報酬の区画は 7 段）、logits は選んだ行動だけ 1・ほかの合法手 0・使えない行動 −1e9。
+    /// 行は対局ごとに続けて並べる（書き出しの道具の並びとは違う：どちらの作り直し方も並びには頼らない）
+    fn synthetic(seed: u64, games: usize) -> (Fixture, String) {
+        let rules = game_rules();
+        let obs = Observer::new(&rules);
+        let ri = reward_input(default_reward_preset(), &rules).unwrap();
+        let mut cols: std::collections::BTreeMap<&str, Vec<u8>> = std::collections::BTreeMap::new();
+        let mut places = Vec::new();
+        let mut n = 0usize;
+        for g in 0..games {
+            let gs = fixture_game_seed(seed, g as u64);
+            let mut game = Game::new(rules.clone(), WallSource::Seed(gs));
+            while !game.is_over() {
+                let k = game.current_kyoku();
+                let mut acts = Vec::new();
+                for d in game.decisions() {
+                    let x = ModelInputs::observe(&obs, k.events(), d.seat, &d.choices, &ri);
+                    let mut put =
+                        |name: &'static str, b: Vec<u8>| cols.entry(name).or_default().extend(b);
+                    put(
+                        "policy",
+                        x.policy.iter().flat_map(|v| v.to_le_bytes()).collect(),
+                    );
+                    put(
+                        "events",
+                        x.events.iter().flat_map(|v| v.to_le_bytes()).collect(),
+                    );
+                    put("events_len", x.events_len.to_le_bytes().to_vec());
+                    put("mask", x.mask.iter().map(|&b| u8::from(b)).collect());
+                    put(
+                        "cand_x",
+                        x.cand_x.iter().flat_map(|v| v.to_le_bytes()).collect(),
+                    );
+                    put(
+                        "cand_waits",
+                        x.cand_waits.iter().flat_map(|v| v.to_le_bytes()).collect(),
+                    );
+                    put(
+                        "opp_facts",
+                        x.opp_facts.iter().flat_map(|v| v.to_le_bytes()).collect(),
+                    );
+                    put(
+                        "table_facts",
+                        x.table_facts.iter().flat_map(|v| v.to_le_bytes()).collect(),
+                    );
+                    let pick = mj_features::action_to_id(&d.choices[0]).unwrap().0 as usize;
+                    let lg: Vec<f32> = (0..NUM_ACTIONS)
+                        .map(|i| {
+                            if i == pick {
+                                1.0
+                            } else if x.mask[i] {
+                                0.0
+                            } else {
+                                -1e9
+                            }
+                        })
+                        .collect();
+                    put(
+                        "logits_torch",
+                        lg.iter().flat_map(|v| v.to_le_bytes()).collect(),
+                    );
+                    places.push(json!({"row": n, "game_id": g, "game_seed": format!("0x{gs:016x}"), "seat": d.seat,
+                        "kyoku_idx": game.kyokus().count() as i32 - 1, "event_idx": k.events().len() as i32 - 1}));
+                    n += 1;
+                    acts.push((d.seat, d.choices[0]));
+                }
+                game.step(&acts).unwrap();
+            }
+        }
+        let shapes: [(&str, &str, Vec<usize>); 9] = [
+            ("policy", "float32", vec![n, 441]),
+            ("events", "int16", vec![n, MAX_EVENTS, EVENT_FIELDS]),
+            ("events_len", "int32", vec![n]),
+            ("mask", "bool", vec![n, NUM_ACTIONS]),
+            ("cand_x", "float32", vec![n, mj_features::obs::CAND_X]),
+            (
+                "cand_waits",
+                "int64",
+                vec![n, mj_features::obs::CAND_WAIT_SLOTS],
+            ),
+            (
+                "opp_facts",
+                "float32",
+                vec![n, 3, mj_features::obs::OPP_FACT_WIDTH],
+            ),
+            (
+                "table_facts",
+                "float32",
+                vec![n, mj_features::obs::TABLE_FACTS],
+            ),
+            ("logits_torch", "float32", vec![n, NUM_ACTIONS]),
+        ];
+        let index: serde_json::Map<String, Value> = shapes
+            .iter()
+            .map(|(k, t, sh)| {
+                (
+                    k.to_string(),
+                    json!({"file": format!("{k}.bin"), "dtype": t, "shape": sh}),
+                )
+            })
+            .collect();
+        let mut fx = Fixture::new(&Value::Object(index).to_string(), n, seed).unwrap();
+        for (k, b) in cols {
+            fx.add(k, b).unwrap();
+        }
+        (fx, Value::Array(places).to_string())
+    }
+
+    /// 種・席で作り直す形（rows.json あり）と、中身で突き合わせる形（なし）のどちらでも、全部の行を作り直して全部同じ。CI でも回る
+    #[test]
+    fn synthetic_fixture_is_rebuilt_both_ways() {
+        // 8 局（rows.json のない形は rows / 20 局、最低 8 局を作るので、行の数に関わらず 8 局）
+        let (mut fx, rows) = synthetic(20261207, 8);
+        assert!(fx.rows > 50);
+        for with_rows in [false, true] {
+            if with_rows {
+                fx.set_rows(&rows).unwrap();
+            }
+            let r = match_fixture(&fx, 435);
+            assert_eq!(r["method"], if with_rows { "rows" } else { "content" });
+            assert_eq!(r["matched"], json!(fx.rows), "{r}");
+            assert_eq!(r["content_mismatches"], 0);
+            for v in r["int_mismatches"].as_object().unwrap().values() {
+                assert_eq!(v, &json!(0), "{r}");
+            }
+            for v in r["float_max_abs_diff"].as_object().unwrap().values() {
+                assert_eq!(v.as_f64().unwrap(), 0.0, "{r}");
+            }
+            assert_eq!(
+                r["reward_presets"],
+                json!({"tenhou-sanma-7dan-tonnan": fx.rows})
+            );
+        }
+    }
+
+    /// rows.json が局面と合わない（席を入れ替えた）なら、作り直せない・中身が違うことが結果に出る
+    #[test]
+    fn wrong_rows_json_shows_up() {
+        let (mut fx, rows) = synthetic(7, 8);
+        let mut v: Vec<Value> = serde_json::from_str(&rows).unwrap();
+        // 最初の対局の、最初の 2 つの判断の席を入れ替える（同じ局面に別の席の行を当てる）
+        let s0 = v[0]["seat"].clone();
+        v[0]["seat"] = v[1]["seat"].clone();
+        v[1]["seat"] = s0;
+        if v[0]["seat"] == v[1]["seat"] {
+            v[0]["seat"] = json!((v[0]["seat"].as_u64().unwrap() + 1) % 3);
+        }
+        fx.set_rows(&Value::Array(v).to_string()).unwrap();
+        let r = match_fixture(&fx, 435);
+        assert!(
+            r["matched"].as_u64().unwrap() < fx.rows as u64
+                || r["content_mismatches"].as_u64().unwrap() > 0,
+            "{r}"
+        );
+    }
+
+    #[test]
+    fn rows_json_is_checked() {
+        let (mut fx, rows) = synthetic(3, 8);
+        let mut v: Vec<Value> = serde_json::from_str(&rows).unwrap();
+        assert!(fx.set_rows("{}").is_err());
+        let short = Value::Array(v[1..].to_vec()).to_string();
+        assert!(
+            fx.set_rows(&short).is_err(),
+            "the count must be the fixture's"
+        );
+        let mut dup = v.clone();
+        dup[1]["row"] = json!(0);
+        assert!(
+            fx.set_rows(&Value::Array(dup).to_string()).is_err(),
+            "rows are 0..n once each"
+        );
+        v[1]["game_seed"] = json!("0x1");
+        assert!(
+            fx.set_rows(&Value::Array(v).to_string()).is_err(),
+            "one game has one seed"
+        );
+        assert!(!fx.has_rows());
     }
 
     /// JSON の小数（manifest は f64 で書く）と f32 の並びが 1e-6 以内で同じ
@@ -622,13 +893,20 @@ mod tests {
             eprintln!("skip: no exports directory");
             return;
         };
-        for m in ["s2c/u1150", "s2b-B/u300", "s2d/u410"] {
-            let dir = root.join(m);
-            if !dir.is_dir() {
-                eprintln!("skip {m}");
-                continue;
+        // exports の全部のモデル（実験/u<更新>）。rows.json のあるものは種・席で、ないものは中身で突き合わせて作る
+        let mut models = Vec::new();
+        for e in std::fs::read_dir(&root).unwrap().flatten() {
+            for u in std::fs::read_dir(e.path()).unwrap().flatten() {
+                if u.path().join("manifest.json").is_file() && u.path().join("fixture").is_dir() {
+                    models.push(u.path());
+                }
             }
-            let (fx, manifest) = load(&dir);
+        }
+        models.sort();
+        assert!(!models.is_empty());
+        for dir in &models {
+            let m = dir.strip_prefix(&root).unwrap().display().to_string();
+            let (fx, manifest) = load(dir);
             assert_eq!(
                 check_manifest(&manifest.to_string())["ok"],
                 true,
@@ -642,6 +920,11 @@ mod tests {
                 r["matched"],
                 json!(fx.rows),
                 "{m}: every fixture row is rebuilt"
+            );
+            assert_eq!(r["method"], if fx.has_rows() { "rows" } else { "content" });
+            assert_eq!(
+                r["content_mismatches"], 0,
+                "{m}: the rows found by game, seat, kyoku and event have the same content"
             );
             for (k, v) in r["int_mismatches"].as_object().unwrap() {
                 assert_eq!(v, &json!(0), "{m}: {k}");
