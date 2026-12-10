@@ -18,7 +18,6 @@ use mj_features::{ActionId, NUM_ACTIONS, id_to_action};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::game::game_rules;
 
 /// 学習で使った報酬の抽選（manifest の `reward.spec`）
 pub const TRAINED_REWARD_SPEC: &str = "tenhou-sanma-7dan+";
@@ -123,6 +122,11 @@ pub fn action_name(id: usize) -> Result<String, String> {
         return Err(format!("action id {id} is out of 0..{NUM_ACTIONS}"));
     }
     Ok(id_to_action(ActionId(id as u16)).to_string())
+}
+
+/// manifest のルールの対局の形（rules.length：single か hanchan。ほかは None）
+pub fn manifest_length(m: &Value) -> Option<crate::game::Length> {
+    crate::game::Length::parse(m["rules"]["length"].as_str()?).ok()
 }
 
 /// この画面で扱える入力の名前（ONNX_EXPORT §2.1）
@@ -430,11 +434,20 @@ impl Fixture {
 ///
 /// 報酬の区画は、mj-features の学習の抽選（`tenhou-sanma-7dan+`）のプリセットのうち、その行と同じ値になるものを使う
 pub fn match_fixture(fx: &Fixture, reward_offset: usize) -> Result<Value, String> {
+    match_fixture_for(fx, reward_offset, crate::game::Length::Single)
+}
+
+/// その形（1 局戦・半荘）のルールで fixture の局面を作り直す（③ の半荘のモデルの fixture は半荘の対局）
+pub fn match_fixture_for(
+    fx: &Fixture,
+    reward_offset: usize,
+    length: crate::game::Length,
+) -> Result<Value, String> {
     let places = fx
         .places
         .as_ref()
         .ok_or("the fixture has no rows.json (export it again)")?;
-    let rules = game_rules();
+    let rules = crate::game::game_rules_for(length);
     let obs = Observer::new(&rules);
     let presets: Vec<(&str, RewardInput)> = distribution(TRAINED_REWARD_SPEC)
         .expect("spec")
@@ -586,6 +599,7 @@ pub fn match_fixture(fx: &Fixture, reward_offset: usize) -> Result<Value, String
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game::game_rules;
     use std::path::{Path, PathBuf};
 
     #[test]
@@ -905,7 +919,11 @@ mod tests {
         };
         // exports の全部のモデル（実験/u<更新>）。rows.json のあるものを種・席で作る。ないもの（古い書き出し）は使えないことを確かめる
         let mut models = Vec::new();
-        for e in std::fs::read_dir(&root).unwrap().flatten() {
+        for e in std::fs::read_dir(&root)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.path().is_dir())
+        {
             for u in std::fs::read_dir(e.path()).unwrap().flatten() {
                 if u.path().join("manifest.json").is_file() && u.path().join("fixture").is_dir() {
                     models.push(u.path());
@@ -914,29 +932,47 @@ mod tests {
         }
         models.sort();
         assert!(!models.is_empty());
+        let mut usable: Vec<String> = Vec::new();
+        let mut skipped: Vec<String> = Vec::new();
         for dir in &models {
             let m = dir.strip_prefix(&root).unwrap().display().to_string();
             let (fx, manifest) = load(dir);
-            if !fx.has_rows() {
-                let c = check_manifest(&manifest.to_string());
-                assert_eq!(
-                    c["ok"], false,
-                    "{m}: an export without rows.json cannot be chosen"
+            // 使えるか、理由つきで選べないかのどちらか。対局の形は manifest のルールの length（1 局戦・半荘）
+            let length = manifest_length(&manifest);
+            let c = check_manifest_for(
+                &manifest.to_string(),
+                length.unwrap_or(crate::game::Length::Single),
+            );
+            if c["ok"] != true || length.is_none() {
+                let reasons = c["problems"].as_array().map(|a| a.len()).unwrap_or(0);
+                assert!(
+                    reasons > 0 || length.is_none(),
+                    "{m}: not usable without a reason: {c}"
                 );
-                assert!(c["problems"].to_string().contains("rows.json"), "{m}: {c}");
-                assert!(match_fixture(&fx, 435).is_err());
-                eprintln!("{m}: no rows.json, not usable");
+                eprintln!("{m}: not usable: {}", c["problems"]);
+                if !fx.has_rows() {
+                    assert!(c["problems"].to_string().contains("rows.json"), "{m}: {c}");
+                    assert!(match_fixture(&fx, 435).is_err());
+                }
+                skipped.push(m.clone());
                 continue;
             }
+            let length = length.unwrap();
+            // 使えるモデルは、もう一方の形の対局では選べない（1 局戦のモデルは半荘で、半荘のモデルは 1 局戦で）
+            let other = if length == crate::game::Length::Single {
+                crate::game::Length::Hanchan
+            } else {
+                crate::game::Length::Single
+            };
             assert_eq!(
-                check_manifest(&manifest.to_string())["ok"],
-                true,
-                "{m}: {}",
-                check_manifest(&manifest.to_string())
+                check_manifest_for(&manifest.to_string(), other)["ok"],
+                false,
+                "{m}: fits only its own length"
             );
             let off = manifest["reward"]["section"]["offset"].as_u64().unwrap() as usize;
-            let r = match_fixture(&fx, off).unwrap();
-            eprintln!("{m}: {r}");
+            let r = match_fixture_for(&fx, off, length).unwrap();
+            eprintln!("{m} ({length:?}): {r}");
+            usable.push(m.clone());
             assert_eq!(
                 r["matched"],
                 json!(fx.rows),
@@ -1006,5 +1042,7 @@ mod tests {
                 );
             }
         }
+        eprintln!("usable {usable:?}; not usable {skipped:?}");
+        assert!(!usable.is_empty(), "at least one export is usable");
     }
 }

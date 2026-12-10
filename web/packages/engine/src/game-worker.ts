@@ -180,6 +180,7 @@ async function verifyModel(id: string, base: string): Promise<VerifyReport> {
   const dir = new URL(`${id}/`, base);
   const manifest = (await (await fetch(new URL("manifest.json", dir))).json()) as {
     fixture: { rows: number; seed: number; rows_file?: string };
+    rules: { length?: string };
     reward: { section: { offset: number } };
     inputs: { name: string }[];
   };
@@ -191,7 +192,8 @@ async function verifyModel(id: string, base: string): Promise<VerifyReport> {
   for (const k of Object.keys(index)) fc.add(k, new Uint8Array(raw[k]!));
   // 行ごとの対局の種・席・局・イベント（rows.json）で局面を作る（ない古い書き出しは作り直さない：run が例外）
   if (manifest.fixture.rows_file) fc.set_rows(await (await fetch(new URL(`fixture/${manifest.fixture.rows_file}`, dir))).text());
-  const observation = JSON.parse(fc.run(manifest.reward.section.offset)) as Record<string, unknown>;
+  // fixture の対局の形は manifest のルールのまま（③ のモデルは半荘）
+  const observation = JSON.parse(fc.run(manifest.reward.section.offset, manifest.rules.length === "hanchan" ? "hanchan" : "single")) as Record<string, unknown>;
   fc.free();
   // 推論：1 行ずつ（batch 1、対局と同じ）
   const model = await loadModel(id, base);

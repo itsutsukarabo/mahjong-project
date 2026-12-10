@@ -2,7 +2,8 @@
 // 元（exports）は読むだけで書き込まない。写し先 web/apps/replay/public/models/ は git に入れない（.gitignore）。
 //
 //   pnpm models                         # 既定の元 C:\Users\tetsu\mahjong-dev\exports から、実験ごとに一番新しい更新を写す
-//   pnpm models -- --from <exports のフォルダ> [--all] [--no-fixture]
+//   pnpm models -- --from <exports のフォルダ> [--from <もう 1 つ>…] [--all] [--no-fixture]
+//     --from は何度でも書ける（全部を写して 1 つの一覧にする。例：③ の書き出しが exports に移る前の mj-exports-next）
 //     --all：全部の更新を写す　--no-fixture：確かめの資料（fixture、1 モデル 5MB ほど）を写さない（テストの推論の確かめに要る）
 //
 // 写し先：public/models/<実験>@u<更新>/{model.onnx, manifest.json, fixture/}、一覧 public/models/index.json
@@ -18,20 +19,24 @@ const opt = (k) => {
   const i = args.indexOf(k);
   return i >= 0 ? args[i + 1] : null;
 };
-const from = opt("--from") ?? process.env.MJ_EXPORTS ?? "C:/Users/tetsu/mahjong-dev/exports";
+const froms = args.flatMap((a, i) => (a === "--from" ? [args[i + 1]] : []));
+if (froms.length === 0) froms.push(process.env.MJ_EXPORTS ?? "C:/Users/tetsu/mahjong-dev/exports");
 const all = args.includes("--all");
 const withFixture = !args.includes("--no-fixture");
 
-if (!existsSync(from)) {
-  console.error(`no exports directory: ${from}（--from で指定する）`);
-  process.exit(1);
+for (const from of froms) {
+  if (!existsSync(from)) {
+    console.error(`no exports directory: ${from}（--from で指定する）`);
+    process.exit(1);
+  }
 }
 
 /** 実験ごとの呼び名（画面の一覧の説明） */
-const ROLE = { "s2b-B": "基準", s2c: "s2c の最良", s2d: "s2d の最新", s3_init: "③ の出発点", s3: "③ の最新" };
+const ROLE = { "s2b-B": "基準", s2c: "s2c の最良", s2d: "s2d の最新", s3_init: "③ の出発点", s3: "③（半荘）" };
 const sha256 = (p) => createHash("sha256").update(readFileSync(p)).digest("hex");
 
 const entries = [];
+for (const from of froms)
 for (const exp of readdirSync(from).sort()) {
   const ed = join(from, exp);
   if (!statSync(ed).isDirectory()) continue;

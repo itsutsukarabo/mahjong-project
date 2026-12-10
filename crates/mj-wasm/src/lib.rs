@@ -178,8 +178,10 @@ impl FixtureCheck {
     }
 
     /// 突き合わせの結果の JSON
-    pub fn run(&self, reward_offset: usize) -> Result<String, JsError> {
-        model::match_fixture(&self.inner, reward_offset)
+    /// length：その fixture の対局の形（manifest の rules.length：single・hanchan）
+    pub fn run(&self, reward_offset: usize, length: &str) -> Result<String, JsError> {
+        let l = game::Length::parse(length).map_err(|e| JsError::new(&e))?;
+        model::match_fixture_for(&self.inner, reward_offset, l)
             .map(|v| v.to_string())
             .map_err(|e| JsError::new(&e))
     }

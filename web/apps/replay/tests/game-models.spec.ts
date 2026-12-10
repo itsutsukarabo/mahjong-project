@@ -32,10 +32,17 @@ async function open(page: Page, query: string): Promise<string[]> {
   return errors;
 }
 
+/** 写したモデルの manifest のルールの対局の形（③ のモデルは hanchan） */
+const lengthOf = (id: string): "single" | "hanchan" => {
+  const m = JSON.parse(readFileSync(join(here, "..", "public", "models", id, "manifest.json"), "utf8")) as { rules: { length?: string } };
+  return m.rules.length === "hanchan" ? "hanchan" : "single";
+};
+
 for (const m of MODELS.filter((x) => x.fixture)) {
   test(`${m.name}: the observation (WASM) and the inference (onnxruntime-web) match the export's fixture`, async ({ page }) => {
     test.setTimeout(180_000);
-    await open(page, "botdelay=0");
+    // そのモデルの対局の形の画面で（半荘のモデルは半荘でだけ選べる）
+    await open(page, `botdelay=0&length=${lengthOf(m.id)}`);
     // rows.json（行ごとの対局の種・席・局・イベント）のない古い書き出しは選べない（理由を出す）
     if (!existsSync(join(here, "..", "public", "models", m.id, "fixture", "rows.json"))) {
       const info = await page.evaluate((id) => window.__game.models().find((x) => x.id === id), m.id);
@@ -172,4 +179,56 @@ test("a model whose rules or action table do not fit the game cannot be chosen",
   await page.goto("/game.html?opp1=hanchan@u1&autostart=1&botdelay=0");
   await page.evaluate(() => window.__game.ready);
   await expect(page.locator("#opponents")).toHaveText("相手：下家 RuleBot・上家 RuleBot");
+});
+
+test("③ models (hanchan) can be chosen only for a hanchan, and play whole hanchan games inside the worker", async ({ page }) => {
+  const s3 = MODELS.filter((x) => x.id.startsWith("s3@")).sort((a, b) => b.update - a.update);
+  test.skip(s3.length < 2, "③ のモデルの写しがない（pnpm models）");
+  test.setTimeout(900_000);
+  await open(page, "botdelay=0&length=hanchan");
+  const list = await page.evaluate(() => window.__game.models());
+  for (const m of list) expect(m.ok, `${m.id}: ${m.problems.join(" ")}`).toBe(lengthOf(m.id) === "hanchan");
+  await page.locator("#length").selectOption("single");
+  await expect.poll(async () => (await page.evaluate(() => window.__game.models().filter((x) => x.ok).map((x) => x.id))).map(lengthOf)).not.toContain("hanchan");
+  // 半荘を Worker の中で 3 局：③ の最新・その前・RuleBot（人の席は RuleBot）
+  const onnx = (id: string) => ({ kind: "onnx" as const, model: id, selection: "greedy" as const });
+  const r = await page.evaluate((seats) => window.__game.selfplay(3, 4100, seats, "hanchan"), [onnx(s3[0]!.id), onnx(s3[1]!.id), { kind: "rulebot" as const }]);
+  console.log(`hanchan with ③ models: ${JSON.stringify(r)}`);
+  expect(r.errors).toEqual([]);
+  expect(r.games).toBe(3);
+  const t = await page.evaluate(() => window.__game.timing());
+  console.log(`decision time: ${JSON.stringify(t)}`);
+});
+
+test("a whole hanchan against two ③ models on the game screen", async ({ page }) => {
+  const s3 = MODELS.filter((x) => x.id.startsWith("s3@")).sort((a, b) => b.update - a.update);
+  test.skip(s3.length < 2, "③ のモデルの写しがない（pnpm models）");
+  test.setTimeout(900_000);
+  // 人の手は自動の切り替え（自動和了・鳴きなし・ツモ切り）で打ち、局の間は「次の局へ」を押す
+  await page.addInitScript(() => {
+    for (const k of ["autoWin", "noCalls", "autoDiscard"]) localStorage.setItem(`game.${k}`, "1");
+  });
+  const errors = await open(page, `seed=0x33&seat=0&botdelay=0&anim=0&length=hanchan&opp1=${s3[0]!.id}&opp2=${s3[1]!.id}&autostart=1`);
+  await expect(page.locator("#opponents")).toHaveText(`相手：下家 ${s3[0]!.name}・上家 ${s3[1]!.name}`);
+  let betweens = 0;
+  for (let i = 0; i < 2000; i++) {
+    const st = await page.evaluate(() => (window.__game.over() ? "over" : window.__game.waitingNext() !== null ? "between" : window.__game.choices() ? "choices" : "wait"));
+    if (st === "over") break;
+    if (st === "between") {
+      betweens++;
+      await page.locator("#nextKyoku").click();
+    } else if (st === "choices") {
+      // 自動の切り替えで決まらない判断（まれ）は、選択肢の先頭のツモ切り・打牌・見送りを送る
+      const ch = (await page.evaluate(() => window.__game.choices()))!;
+      const a = ch.find((c) => c.endsWith(":tsumogiri")) ?? ch.find((c) => c.startsWith("dahai:")) ?? ch.find((c) => c === "pass") ?? ch[0]!;
+      await page.evaluate((x) => window.__game.rawAct(x), a);
+    }
+    await page.waitForTimeout(150);
+  }
+  await expect.poll(() => page.evaluate(() => window.__game.over()), { timeout: 60_000 }).toBe(true);
+  const lines = (await page.evaluate(() => window.__game.lines())) as { type: string }[];
+  expect(lines.filter((l) => l.type === "kyoku_start").length).toBe(betweens + 1);
+  expect(lines.at(-1)?.type).toBe("game_end");
+  console.log(`hanchan vs ③ on the screen: ${betweens + 1} kyoku`);
+  expect(errors).toEqual([]);
 });
