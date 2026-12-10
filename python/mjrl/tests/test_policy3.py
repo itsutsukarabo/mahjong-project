@@ -114,11 +114,18 @@ def test_training_runs_and_syncs_the_rank_net(tmp_path):
 
     cfg = cfg_s3(True)
     cfg.ppo.steps_per_update = 48
+    # 分岐の学び直し（大明槓の抜き取りも）を入れて、その学習の通り道でも局の後の材料が要ることを確かめる
+    cfg.recheck.enabled = True
+    cfg.recheck.frac = 0.2
+    cfg.recheck.reps = 2
+    cfg.recheck.always_kinds = ["daiminkan"]
+    cfg.recheck.always_per_update = 4
     torch.manual_seed(0)
     tr = Trainer(cfg, tmp_path / "r")
     tr.train(max_updates=3, log_every=0)
     st = read_jsonl(tmp_path / "r" / "stats.jsonl")
     assert len(st) == 3
+    assert sum((s.get("recheck") or {}).get("completed", 0) for s in st) > 0, "分岐の学び直しの損失まで通った"
     if tr.collector.s3["net"] is not None:
         assert bool(tr.model.rank_net_ready)
         for a_, b_ in zip(tr.model.rank_net.state_dict().values(), tr.collector.s3["net"].state_dict().values()):

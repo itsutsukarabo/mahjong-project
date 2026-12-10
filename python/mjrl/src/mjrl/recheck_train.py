@@ -22,7 +22,7 @@ import numpy as np
 import torch
 
 from .config import Config
-from .rollout import reads_fact_ext
+from .rollout import RANK_KEYS, reads_fact_ext
 
 # D-163：必ず抜き取る判断の間隔の余裕（1 更新の数が移動平均より多いときに上限で後の場面が落ちないように）
 ALWAYS_SLACK = 1.15
@@ -210,6 +210,7 @@ class Rechecker:
                 # D-151：predict_v2 のモデルが読む事実（今までのモデルは使わない）
                 t={k: torch.from_numpy(np.ascontiguousarray(b[k][i : i + 1]))
                    for k in ("policy", "events", "events_len", "mask", "critic", "aux", "cand_x", "opp_facts", "table_facts", "opp_facts_ext")
+                   + (RANK_KEYS if getattr(self.cfg.model, "pred_policy3", False) else ())
                    if k in b and (k != "opp_facts_ext" or reads_fact_ext(self.cfg))},
                 models=models[j].copy(), update=update, kind=int(kind[j]),
                 vals=np.zeros((len(cands), rc.reps)), got=np.zeros((len(cands), rc.reps), bool),
