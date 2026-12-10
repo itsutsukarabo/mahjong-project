@@ -180,7 +180,7 @@ async function verifyModel(id: string, base: string): Promise<VerifyReport> {
   const dir = new URL(`${id}/`, base);
   const manifest = (await (await fetch(new URL("manifest.json", dir))).json()) as {
     fixture: { rows: number; seed: number; rows_file?: string };
-    rules: { length?: string };
+    rules: { length?: string }; verification?: { prob_tolerance?: number };
     reward: { section: { offset: number } };
     inputs: { name: string }[];
   };
@@ -205,7 +205,15 @@ async function verifyModel(id: string, base: string): Promise<VerifyReport> {
   const mask = arr.mask as Uint8Array;
   const t = new Timing();
   let maxDiff = 0;
+  let maxProb = 0;
   let agree = 0;
+  // 確率（使える行動の中の softmax）：判定は確率の差と最大確率の行動の一致（ONNX_EXPORT、2026-12-11。logits の差は記録だけ）
+  const softmax = (v: ArrayLike<number>, off: number, legal: number[]): number[] => {
+    const mx = Math.max(...legal.map((i) => v[off + i]!));
+    const e = legal.map((i) => Math.exp(v[off + i]! - mx));
+    const z = e.reduce((a, b) => a + b, 0);
+    return e.map((x) => x / z);
+  };
   for (let r = 0; r < rows; r++) {
     const row: Row = {};
     for (const inp of manifest.inputs) {
@@ -225,8 +233,14 @@ async function verifyModel(id: string, base: string): Promise<VerifyReport> {
       if (bestT < 0 || torch[r * 325 + i]! > torch[r * 325 + bestT]!) bestT = i;
     }
     if (best === bestT) agree++;
+    const legal: number[] = [];
+    for (let i = 0; i < 325; i++) if (mask[r * 325 + i]) legal.push(i);
+    const po = softmax(lg, 0, legal);
+    const pt = softmax(torch, r * 325, legal);
+    for (let j = 0; j < legal.length; j++) maxProb = Math.max(maxProb, Math.abs(po[j]! - pt[j]!));
   }
-  return { id, observation, inference: { rows, max_abs_diff_legal: maxDiff, argmax_agree: agree, timing: t.summary() } };
+  const tol = manifest.verification?.prob_tolerance ?? 1e-4;
+  return { id, observation, inference: { rows, max_abs_diff_legal: maxDiff, max_prob_diff_legal: maxProb, prob_tolerance: tol, argmax_agree: agree, timing: t.summary() } };
 }
 
 self.onmessage = async (ev: MessageEvent<GameRequest>) => {

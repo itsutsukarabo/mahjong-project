@@ -82,7 +82,8 @@ export interface VerifyReport {
   id: string;
   /** WASM で fixture の局面を作り直した結果（mj-wasm の match_fixture） */
   observation: Record<string, unknown>;
-  inference: { rows: number; max_abs_diff_legal: number; argmax_agree: number; timing: TimingSummary };
+  /** 判定は max_prob_diff_legal ≤ prob_tolerance（manifest の verification.prob_tolerance、なければ 1e-4）と argmax_agree = rows。max_abs_diff_legal（logits）は記録だけ */
+  inference: { rows: number; max_abs_diff_legal: number; max_prob_diff_legal: number; prob_tolerance: number; argmax_agree: number; timing: TimingSummary };
 }
 
 export type GameMessage =

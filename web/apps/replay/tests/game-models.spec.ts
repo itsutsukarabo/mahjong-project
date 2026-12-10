@@ -32,6 +32,15 @@ async function open(page: Page, query: string): Promise<string[]> {
   return errors;
 }
 
+test("the hanchan opponents default to the newest usable ③ model (u560 once it is copied)", async ({ page }) => {
+  const s3 = MODELS.filter((x) => x.id.startsWith("s3@")).sort((a, b) => b.update - a.update);
+  test.skip(s3.length === 0, "③ のモデルの写しがない（pnpm models）");
+  await open(page, "botdelay=0&length=hanchan");
+  // 新しいページ（前回選んだものがない）では「使える一番新しいモデル」
+  for (const sel of ["#opp1", "#opp2"]) await expect(page.locator(sel)).toHaveValue(s3[0]!.id);
+  console.log(`hanchan default opponent: ${s3[0]!.id}`);
+});
+
 /** 写したモデルの manifest のルールの対局の形（③ のモデルは hanchan） */
 const lengthOf = (id: string): "single" | "hanchan" => {
   const m = JSON.parse(readFileSync(join(here, "..", "public", "models", id, "manifest.json"), "utf8")) as { rules: { length?: string } };
@@ -62,9 +71,11 @@ for (const m of MODELS.filter((x) => x.fixture)) {
     for (const [k, v] of Object.entries(o.int_mismatches)) expect(v, k).toBe(0);
     for (const [k, v] of Object.entries(o.float_max_abs_diff)) expect(v, k).toBeLessThanOrEqual(1e-6);
     expect(o.reward_presets["(none)"]).toBeUndefined();
-    // 推論：合法手の logits の差 1e-3 以下、最大確率の行動が全部同じ
+    // 推論（2026-12-11、ONNX_EXPORT の判定に合わせる）：使える行動の確率（softmax の後）の差が prob_tolerance（manifest、なければ 1e-4）以下で、
+    // 最大確率の行動が全部同じ。logits の差は記録だけ（PyTorch 自身でも CPU と GPU で 2e-3 ほど違う）
     expect(r.inference.rows).toBe(500);
-    expect(r.inference.max_abs_diff_legal).toBeLessThanOrEqual(1e-3);
+    expect(r.inference.prob_tolerance).toBeLessThanOrEqual(1e-4);
+    expect(r.inference.max_prob_diff_legal).toBeLessThanOrEqual(r.inference.prob_tolerance);
     expect(r.inference.argmax_agree).toBe(500);
   });
 }
