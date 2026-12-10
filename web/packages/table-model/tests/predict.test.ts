@@ -52,6 +52,13 @@ describe("predict entries", () => {
     expect([c[1]!.rank, c[1]!.rank_expected, c[2]!.rank]).toEqual([undefined, undefined, undefined]);
   });
 
+  it("reads the provisional margin_by (point gap per opponent) and rank_gain fields, ignoring other shapes", () => {
+    const text = [row(10, 0, { candidates: [{ ...cand("dahai:5p", 0.01), margin_by: [1200, -300], rank_gain: 0.04 }, { ...cand("dahai:E", 0.02), margin_by: "x", rank_gain: "y" }] })].join(String.fromCharCode(10));
+    const c = parsePredictEntries(text)[0]!.predict.candidates!;
+    expect([c[0]!.margin_by, c[0]!.rank_gain]).toEqual([[1200, -300], 0.04]);
+    expect([c[1]!.margin_by, c[1]!.rank_gain]).toEqual([undefined, undefined]);
+  });
+
   it("reads the discarded kind without the red mark", () => {
     expect(discardKind("dahai:5pr:tsumogiri")).toBe("5p");
     expect(discardKind("reach:E")).toBe("E");

@@ -269,6 +269,216 @@ const pts = (v: number): string => {
   return r === 0 ? "±0" : r > 0 ? `+${r.toLocaleString("ja-JP")}` : `−${(-r).toLocaleString("ja-JP")}`;
 };
 
+// ---- ③ の点の予測の見せ方（2026-12-10 オーナー）。候補に margin_by（各相手との点差の変化の期待値）のある注釈だけ。値は注釈のまま ----
+
+/**
+ * 見立ての置き場（?outlook=seat|strip）。seat：判断した席の名前の行に「西の見立て 対東 … 対南 …」、各席の名前の行にその席の着順の確率。
+ * strip：席の帯の上に 1 行（「西の見立て｜点差 …｜着順 …」）
+ */
+let outlookLayout: "seat" | "strip" = "strip";
+export function setOutlookLayout(v: string | null): void {
+  // 既定は strip（2026-12-10 の写しの見比べ：seat は 1920×1080 で名前の行に入りきらず、名前・着順・点差が切れた）
+  outlookLayout = v === "seat" ? "seat" : "strip";
+}
+
+const hasMargin = (c: PredictCandidate | undefined): boolean => !!c && Array.isArray(c.margin_by);
+
+/** 相手の札（画面の席の札と同じ矢印と風） */
+function oppTag(target: number, view: TableView, viewSeat: number): string {
+  const s = view.seats[target];
+  return `${ARROW[relPos(target, viewSeat, view.seats.length)]}${s ? (WIND_JA[s.wind] ?? s.wind) : "?"}`;
+}
+
+/** 着順への寄与の表記（符号つき、小数 2 桁） */
+const gain = (v: number): string => (Math.abs(v) < 0.005 ? "±0.00" : `${v > 0 ? "+" : "−"}${Math.abs(v).toFixed(2)}`);
+const signOf = (v: number, eps: number) => (v > eps ? "plus" : v < -eps ? "minus" : "zero");
+
+/** 各相手との点差（判断した席 seat から見た margin_by。相対の席 1〜）：「←東 +1,200・↓南 −300」。vs：「対」を付ける */
+function marginEl(by: number[], seat: number, view: TableView, viewSeat: number, vs: boolean): HTMLElement {
+  const n = view.seats.length;
+  const box = document.createElement("span");
+  box.className = "mg";
+  box.dataset.part = "margin";
+  by.forEach((v, i) => {
+    const target = (seat + i + 1) % n;
+    const x = document.createElement("span");
+    x.className = "mg-opp";
+    x.dataset.seat = String(target);
+    x.dataset.sign = signOf(v, 0.5);
+    x.textContent = `${vs ? "対" : ""}${oppTag(target, view, viewSeat)}${vs ? " " : ""}${pts(v)}`;
+    box.append(x);
+  });
+  box.title = "各相手との点差の変化の期待値（自分の点数の移動 − その相手の点数の移動。この局の終わりまで）";
+  return box;
+}
+
+/** 1 席の着順の確率：「1位 45% 2位 35% 3位 20%」（期待の着順は指を合わせたとき） */
+function rankDistEl(probs: number[], expected: number | undefined): HTMLElement {
+  const x = document.createElement("span");
+  x.className = "rk";
+  x.dataset.part = "rank-dist";
+  x.innerHTML = probs.map((p, i) => `<b data-rank="${i + 1}">${i + 1}位 ${pc(p)}</b>`).join("");
+  x.title = `半荘の最後の着順の確率${typeof expected === "number" ? `（期待の着順 ${expected.toFixed(2)}）` : ""}`;
+  return x;
+}
+
+/** 「西の見立て」の札 */
+function viewerEl(view: TableView, seat: number): HTMLElement {
+  const s = view.seats[seat];
+  const x = document.createElement("span");
+  x.className = "viewer";
+  x.dataset.part = "viewer";
+  x.dataset.seat = String(seat);
+  x.textContent = `${s ? (WIND_JA[s.wind] ?? s.wind) : "?"}の見立て`;
+  x.title = "この値は、この席の AI が直前の判断で出した予測（選んだ候補の値）";
+  return x;
+}
+
+/** 見立ての帯（strip）：席の帯の上に 1 行 */
+function stripEl(view: TableView, viewSeat: number, chosen: { seat: number; cand: PredictCandidate }): HTMLElement {
+  const n = view.seats.length;
+  const box = document.createElement("div");
+  box.className = "olstrip";
+  box.dataset.part = "outlook-strip";
+  box.append(viewerEl(view, chosen.seat));
+  const mg = document.createElement("span");
+  mg.className = "olstrip-sec";
+  mg.innerHTML = "<small>点差</small>";
+  mg.append(marginEl(chosen.cand.margin_by!, chosen.seat, view, viewSeat, true));
+  box.append(mg);
+  const probs = chosen.cand.rank;
+  if (probs) {
+    const rk = document.createElement("span");
+    rk.className = "olstrip-sec";
+    rk.innerHTML = "<small>着順</small>";
+    // 席の帯と同じ並び（← ↓ → ↑）
+    const seats = view.seats.map((x) => x.seat).sort((a, b) => ORDER.indexOf(relPos(a, viewSeat, n)) - ORDER.indexOf(relPos(b, viewSeat, n)));
+    for (const s of seats) {
+      const rel = (s - chosen.seat + n) % n;
+      const p = probs[rel];
+      if (!p) continue;
+      const one = document.createElement("span");
+      one.className = "olstrip-seat";
+      one.dataset.seat = String(s);
+      one.textContent = oppTag(s, view, viewSeat);
+      one.append(rankDistEl(p, chosen.cand.rank_expected?.[rel]));
+      rk.append(one);
+    }
+    box.append(rk);
+  }
+  return box;
+}
+
+/** 席の名前の行（seat）：判断した席は「西の見立て 対東 … 対南 …」、各席はその席の着順の確率 */
+function seatOutlook3El(view: TableView, seat: number, viewSeat: number, chosen: { seat: number; cand: PredictCandidate }): HTMLElement | null {
+  const n = view.seats.length;
+  const rel = (seat - chosen.seat + n) % n;
+  const box = document.createElement("span");
+  box.className = "ol ol3";
+  box.dataset.part = "outlook";
+  box.dataset.seat = String(seat);
+  if (seat === chosen.seat) {
+    box.append(viewerEl(view, seat), marginEl(chosen.cand.margin_by!, chosen.seat, view, viewSeat, true));
+  }
+  const p = chosen.cand.rank?.[rel];
+  if (p) box.append(rankDistEl(p, chosen.cand.rank_expected?.[rel]));
+  return box.childElementCount > 0 ? box : null;
+}
+
+/**
+ * ③ の判断カード（margin_by のある注釈）：候補ごとに「放銃」「点差への寄与」「着順への寄与」を 1 行で。
+ * simple（今判断している席でない左右のカード）：候補は 3 つ、確信度の棒・順番の数字・放銃の相手ごとの内訳・価値の行を省く
+ */
+function card3El(a: Annotation, fresh: boolean, pred: PredictEntry, view: TableView, viewSeat: number, runName: string | null, simple: boolean): HTMLElement {
+  const card = document.createElement("div");
+  card.className = `dcard dcard3${fresh ? " dcard-fresh" : ""}${simple ? " dcard3-simple" : ""}`;
+  card.dataset.part = "decision-card";
+  card.dataset.seat = String(a.seat);
+  card.dataset.event = String(a.event_idx);
+  card.dataset.view = simple ? "simple" : "full";
+  card.dataset.reads = "1";
+  const policy = [...(a.policy ?? [])].sort((x, y) => y[1] - x[1]);
+  const chosenP = policy.find(([act]) => act === a.decision)?.[1] ?? null;
+  const head = document.createElement("div");
+  head.className = "dcard-head";
+  const label = document.createElement("span");
+  label.className = "dcard-label";
+  label.textContent = fresh ? "いまの判断" : "前の判断";
+  head.append(label, actionEl(a.decision));
+  if (chosenP !== null && !simple) {
+    const p = document.createElement("span");
+    p.className = "dcard-p";
+    // 価値は見出しの行に（行を 1 つ空けて、候補 4 つを見立ての帯の下でも収める）
+    p.innerHTML = `${typeof a.value === "number" ? `<small class="dcard-value">価値 ${a.value >= 0 ? "+" : ""}${a.value.toFixed(2)}</small>` : ""}${Math.round(chosenP * 100)}%`;
+    head.append(p);
+  }
+  card.append(head);
+  const list = document.createElement("div");
+  list.className = "dcard-list";
+  const cols = document.createElement("div");
+  cols.className = "drow3 drow3-cols";
+  cols.innerHTML = `${simple ? "" : "<span></span>"}<span></span>${simple ? "" : "<span></span>"}<span>放銃</span><span>点差への寄与</span><span>着順</span>`;
+  list.append(cols);
+  for (const [i, [act, p]] of policy.slice(0, simple ? 3 : TOP).entries()) {
+    const cand = pred.predict.candidates?.find((c) => c.action === act);
+    const row = document.createElement("div");
+    row.className = act === a.decision ? "drow3 drow-chosen" : "drow3";
+    row.dataset.action = act;
+    if (!simple) {
+      const rank = document.createElement("span");
+      rank.className = "drow-rank";
+      rank.textContent = i === 0 ? "★" : String(i + 1);
+      row.append(rank);
+    }
+    row.append(actionEl(act));
+    if (!simple) {
+      const bar = document.createElement("span");
+      bar.className = "drow-bar";
+      const fill = document.createElement("i");
+      fill.style.width = `${Math.max(1, Math.round(p * 100))}%`;
+      bar.append(fill);
+      bar.title = `${Math.round(p * 100)}%`;
+      row.append(bar);
+    }
+    // 放銃（合計。詳しいカードは相手ごとの内訳も）
+    const d = document.createElement("span");
+    d.className = "drow3-deal";
+    const di = cand?.deal_in;
+    if (typeof di === "number") {
+      d.dataset.part = "deal-in";
+      d.dataset.level = di >= 0.1 ? "high" : di >= 0.03 ? "mid" : "low";
+      d.textContent = pc(di);
+      if (!simple && Array.isArray(cand?.deal_in_by) && di >= 0.005) {
+        const prev = dealByLayout;
+        dealByLayout = "inline";
+        const e = dealByEl(cand!.deal_in_by!, a.seat, view, viewSeat, runName);
+        dealByLayout = prev;
+        // ③ のカードは括弧を付けない（幅を詰める）
+        if (e?.firstChild?.nodeType === Node.TEXT_NODE) e.firstChild.remove();
+        if (e?.lastChild?.nodeType === Node.TEXT_NODE) e.lastChild.remove();
+        if (e) d.append(e);
+      }
+    }
+    // 点差への寄与（各相手、注釈の margin_by のまま）
+    const m = document.createElement("span");
+    m.className = "drow3-margin";
+    if (cand?.margin_by) m.append(marginEl(cand.margin_by, a.seat, view, viewSeat, false));
+    // 着順への寄与
+    const g = document.createElement("span");
+    g.className = "drow3-gain";
+    if (typeof cand?.rank_gain === "number") {
+      g.dataset.part = "rank-gain";
+      g.dataset.sign = signOf(cand.rank_gain, 0.005);
+      g.textContent = gain(cand.rank_gain);
+      g.title = "着順への寄与（この候補を選んだときの、自分の着順の点の期待値の見込みの変化）";
+    }
+    row.append(d, m, g);
+    list.append(row);
+  }
+  card.append(list);
+  return card;
+}
+
 /**
  * ③：その席のこの局の点数の移動の期待値と、半荘の最後の着順の予測（直前の判断の注釈の、選んだ候補の delta・rank のまま。計算しない）。
  * delta・rank は判断した席から見た並び：画面の席 s は相対の席 (s − 判断した席) mod 人数
@@ -357,6 +567,12 @@ export function renderSeatBand(host: HTMLElement, view: TableView, all: Annotati
   const last = lastDecisions(all, view);
   const mine = reads ? reads.latest(view.kyoku_idx, view.event_idx, viewSeat) : undefined;
   const chosen = reads ? reads.latestChosen(view.kyoku_idx, view.event_idx) : undefined;
+  // ③ の新しい見せ方：直前の判断の注釈に margin_by がある（ない注釈は今までどおり）
+  const v3 = chosen && hasMargin(chosen.cand) ? chosen : undefined;
+  // 今判断している席：一番新しい判断の席（そのカードを詳しく、左右は簡易に）
+  let deciding = -1;
+  let decidingEvent = -1;
+  for (const [seat, a] of last) if (a.event_idx > decidingEvent) [deciding, decidingEvent] = [seat, a.event_idx];
   const panels = view.seats
     .map((s) => ({ s, p: relPos(s.seat, viewSeat, n) }))
     .sort((a, b) => ORDER.indexOf(a.p) - ORDER.indexOf(b.p));
@@ -378,13 +594,20 @@ export function renderSeatBand(host: HTMLElement, view: TableView, all: Annotati
       const r = readsEl(view, s.seat, viewSeat, mine);
       if (r) head.append(r);
     }
-    if (chosen) {
+    if (v3) {
+      if (outlookLayout === "seat") {
+        const o = seatOutlook3El(view, s.seat, viewSeat, v3);
+        if (o) head.append(o);
+      }
+    } else if (chosen) {
       const o = outlookEl(view, s.seat, chosen);
       if (o) head.append(o);
     }
     panel.append(head);
     const a = last.get(s.seat);
-    if (a) panel.append(cardEl(a, a.event_idx === view.event_idx, reads?.at(a), view, viewSeat, runName));
+    const pa = a ? reads?.at(a) : undefined;
+    if (a && pa && pa.predict.candidates?.some(hasMargin)) panel.append(card3El(a, a.event_idx === view.event_idx, pa, view, viewSeat, runName, s.seat !== deciding));
+    else if (a) panel.append(cardEl(a, a.event_idx === view.event_idx, pa, view, viewSeat, runName));
     else {
       const none = document.createElement("div");
       none.className = "dcard dcard-none";
@@ -393,6 +616,10 @@ export function renderSeatBand(host: HTMLElement, view: TableView, all: Annotati
     }
     frag.append(panel);
   }
+  if (v3 && outlookLayout === "strip") {
+    frag.prepend(stripEl(view, viewSeat, v3));
+    host.dataset.strip = "1";
+  } else delete host.dataset.strip;
   host.replaceChildren(frag);
   host.style.setProperty("--cols", String(n));
 }

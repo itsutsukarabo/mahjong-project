@@ -25,6 +25,13 @@ export interface PredictCandidate {
   rank?: number[][];
   /** 期待の着順（candidates[].rank.expected：判断した席から見た並びの席ごと、1 始まり）。画面では計算しない */
   rank_expected?: number[];
+  /**
+   * 各相手との点差の変化の期待値（自分の点数の移動 − その相手の点数の移動。判断した席から見た相対の席 1〜人数−1 の順）。
+   * 2026-12-10 オーナー：学習のセッションが足す。欄の名前と形はまだ仮（注釈の `margin_by`）。決まったらこの読み方だけを合わせる
+   */
+  margin_by?: number[];
+  /** 着順への寄与（その候補を選んだときの、自分の着順の点の期待値の見込みの変化）。仮の欄の名前 `rank_gain` */
+  rank_gain?: number;
   winner?: number[];
   delta?: number[];
   delta_given_winner?: number[][];
@@ -112,7 +119,7 @@ function readCandidate(x: unknown): PredictCandidate | null {
   const ro = o.rank && typeof o.rank === "object" ? (o.rank as Record<string, unknown>) : null;
   const rank = ro && Array.isArray(ro.probs) && ro.probs.every((r) => numArr(r)) ? (ro.probs as number[][]) : undefined;
   const rankExpected = ro ? numArr(ro.expected) : undefined;
-  return { action: o.action, deal_in: isNum(o.deal_in) ? o.deal_in : undefined, deal_in_by: numArr(o.deal_in_by), winner: numArr(o.winner), delta: numArr(o.delta), delta_given_winner: dgw, rank, rank_expected: rankExpected };
+  return { action: o.action, deal_in: isNum(o.deal_in) ? o.deal_in : undefined, deal_in_by: numArr(o.deal_in_by), winner: numArr(o.winner), delta: numArr(o.delta), delta_given_winner: dgw, rank, rank_expected: rankExpected, margin_by: numArr(o.margin_by), rank_gain: isNum(o.rank_gain) ? o.rank_gain : undefined };
 }
 
 function readRead(x: unknown): PredictRead | null {
