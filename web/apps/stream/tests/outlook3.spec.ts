@@ -107,13 +107,14 @@ async function hold(page: Page, rows: Row[], kyoku: number) {
   return { ...m, view, tag, score, chosen: m.last.predict!.candidates!.find((c) => c.action === m.last.decision)! };
 }
 
-/** 言い方（オーナーの 4 つと、同じ持ち点・0 の案） */
+/** 言い方（2026-12-11 オーナーの決定：4 つ、同じ持ち点、0、逆転する・される） */
 function phrase(opp: string, gap: number, me: number, them: number): string {
   if (Math.round(gap) === 0) return `${opp}との差は変わらない`;
   const n = `${num(gap)} 点`;
-  const st = me > them ? "above" : me < them ? "below" : "even";
-  if (gap > 0) return st === "below" ? `${opp}に ${n}詰める` : st === "above" ? `${opp}を ${n}引き離す` : `${opp}から ${n}抜け出す`;
-  return st === "below" ? `${opp}に ${n}離される` : st === "above" ? `${opp}に ${n}詰められる` : `${opp}に ${n}抜け出される`;
+  const diff = me - them;
+  if (diff === 0) return gap > 0 ? `${opp}から ${n}抜け出す` : `${opp}に ${n}抜け出される`;
+  if (gap > 0) return diff < 0 ? (gap > -diff ? `${opp}を逆転（${n}詰める）` : `${opp}に ${n}詰める`) : `${opp}を ${n}引き離す`;
+  return diff > 0 ? (-gap > diff ? `${opp}に逆転される（${n}詰められる）` : `${opp}に ${n}詰められる`) : `${opp}に ${n}離される`;
 }
 
 for (const which of ["first kyoku", "oorasu"] as const) {
@@ -202,6 +203,124 @@ test("annotations without gap/rank show only the deal-in, never the everyone's-p
   await expect(page.locator("[data-part=decision-card]").first()).toBeVisible();
   await expect(page.locator(".dcard3, [data-part=viewer], [data-part=outlook-strip], [data-part=outlook-delta], [data-part=outlook]")).toHaveCount(0);
   await expect(page.locator(".seatp-head")).not.toContainText(["点"]);
+  expect(errors).toEqual([]);
+});
+
+/** その局で 3 席とも候補のある判断がそろった最初の時点（東 1 局のはじめは全員 35,000 点） */
+function firstMoment(rows: Row[], kyoku: number): { kyoku: number; event: number; last: Row } {
+  for (const a of rows) {
+    if (a.kyoku_idx !== kyoku || !a.predict?.candidates || (a.policy?.length ?? 0) < 3) continue;
+    const before = rows.filter((b) => b.kyoku_idx === kyoku && b.event_idx <= a.event_idx && b.predict?.candidates);
+    if (new Set(before.map((b) => b.seat)).size === 3) return { kyoku, event: a.event_idx, last: a };
+  }
+  throw new Error("no first moment");
+}
+
+/** 本物の牌譜の写しで、ある判断の選んだ候補の gap だけを替えた牌譜を足す（サーバーは動いたまま新しい牌譜を読む）。返すのは牌譜の id */
+let sceneNo = 0;
+function sceneSample(at: Row, gap: [number, number]): string {
+  const u = `u${String(561 + sceneNo++).padStart(7, "0")}`;
+  const name = `mjpy-9090-5268-scene${sceneNo}.fresh.greedy`;
+  mkdirSync(join(run, "samples", u), { recursive: true });
+  copyFileSync(join(fixtures, "rl-s3-u560.mjlog.jsonl"), join(run, "samples", u, `${name}.mjlog.jsonl`));
+  const rows = real.map((r) =>
+    r === at ? { ...r, predict: { ...r.predict, candidates: r.predict!.candidates!.map((c) => (c.action === r.decision ? { ...c, gap } : c)) } } : r,
+  );
+  writeFileSync(join(run, "samples", u, `${name}.annot.jsonl`), rows.map((r) => JSON.stringify(r)).join(NL) + NL);
+  return `${u}/${name}`;
+}
+
+async function pickScene(page: Page, id: string, m: { kyoku: number; event: number }) {
+  await expect.poll(async () => {
+    await page.evaluate((x) => window.__stream.pick(x), id);
+    return page.evaluate(() => window.__stream.current());
+  }, { timeout: 15_000 }).toBe(id);
+  await page.evaluate(([e, k]) => window.__stream.hold(e!, k), [m.event, m.kyoku]);
+}
+
+test("the four scenes of the gap wording on the real log: same points, zero gap, overtaking, being overtaken (screenshots at 1920 and 2560)", async ({ page }, info) => {
+  test.setTimeout(180_000);
+  const errors = await open(page, REAL);
+  const shots = info.project.name === "stream";
+  const scoresAt = async (m: { kyoku: number; event: number }) => {
+    await page.evaluate(([e, k]) => window.__stream.hold(e!, k), [m.event, m.kyoku]);
+    const v = await page.evaluate(() => window.__stream.view()!);
+    return v.seats.map((x) => x.score);
+  };
+  const viewSeat = (await page.evaluate(() => window.__stream.seat()))!;
+  const tagOf = async () => {
+    const v = await page.evaluate(() => window.__stream.view()!);
+    return (s: number) => `${ARROW[(s - viewSeat + 3) % 3 === 0 ? 0 : (s - viewSeat + 3) % 3 === 1 ? 1 : 3]}${WIND[v.seats[s]!.wind]}`;
+  };
+  // 場面を探す：同じ持ち点は東 1 局のはじめ。0・逆転する・される は、判断した席が誰かより下で、誰かより上の時点（局の終わりの方から探す）
+  const even = firstMoment(real, 0);
+  const evenScores = await scoresAt(even);
+  const o = [(even.last.seat + 1) % 3, (even.last.seat + 2) % 3];
+  expect(evenScores[o[0]!]).toBe(evenScores[even.last.seat]);
+  let mixed: { m: ReturnType<typeof moment>; sc: number[] } | null = null;
+  for (let k = LAST_KYOKU; k >= 0 && !mixed; k--) {
+    const m = moment(real, k);
+    const sc = await scoresAt(m);
+    const me = sc[m.last.seat]!;
+    const a = sc[(m.last.seat + 1) % 3]!;
+    const b = sc[(m.last.seat + 2) % 3]!;
+    if ((a > me && b < me) || (a < me && b > me)) mixed = { m, sc };
+  }
+  expect(mixed, "a moment where the deciding seat is between the other two").not.toBeNull();
+  const { m, sc } = mixed!;
+  const me = sc[m.last.seat]!;
+  const rel = [1, 2].map((r) => (m.last.seat + r) % 3);
+  const diffs = rel.map((t) => me - sc[t]!);
+  // 下の相手には今の差より 1,500 点多く詰め（逆転）、上の相手には今の差より 1,500 点多く詰められる（逆転される）
+  const over = diffs.map((d) => (d < 0 ? -d + 1500 : -(d + 1500))) as [number, number];
+  const scenes: [string, Row, { kyoku: number; event: number }, [number, number]][] = [
+    ["even", even.last, even, [800, -500]],
+    ["zero", m.last, m, [0, 0]],
+    ["overtake", m.last, m, over],
+  ];
+  for (const [name, at, mm, gap] of scenes) {
+    const id = sceneSample(at, gap);
+    await pickScene(page, id, mm);
+    const tag = await tagOf();
+    const v = await page.evaluate(() => window.__stream.view()!);
+    const opp = page.locator("[data-part=outlook-strip] [data-part=gap] .gp-opp");
+    const want = [0, 1].map((i) => {
+      const t = (at.seat + i + 1) % 3;
+      return phrase(tag(t), gap[i]!, v.seats[at.seat]!.score, v.seats[t]!.score);
+    });
+    await expect(opp).toHaveText(want);
+    console.log(`${name}: ${want.join(" / ")}`);
+    // 帯は 1 行で、右が切れない（逆転の言い方は長い）。CI（Linux）の字は幅があるので、字を 5% 広げても収まること
+    const strip = page.locator("[data-part=outlook-strip]");
+    for (const [w, h] of [[1920, 1080], [2560, 1440], [1280, 720]] as const) {
+      await page.setViewportSize({ width: w, height: h });
+      await expect(strip).toBeVisible();
+      for (const widen of [false, true]) {
+        if (widen) await strip.evaluate((e) => (e.style.letterSpacing = "0.05em"));
+        const fit = await strip.evaluate((e) => ({
+          content: Math.round([...e.querySelectorAll("*")].reduce((r, c) => Math.max(r, c.getBoundingClientRect().right), 0) - e.getBoundingClientRect().left),
+          width: Math.round(e.clientWidth),
+        }));
+        console.log(`strip ${name} ${w}${widen ? " widened" : ""}: content ${fit.content} / ${fit.width}`);
+        expect(fit.content, `${name} ${w}${widen ? " widened" : ""}`).toBeLessThanOrEqual(fit.width);
+        if (widen) await strip.evaluate((e) => (e.style.letterSpacing = ""));
+      }
+    }
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    if (name === "even") expect(want.join()).toMatch(/抜け出す.*抜け出される/);
+    if (name === "zero") expect(want.every((x) => x.endsWith("との差は変わらない"))).toBe(true);
+    if (name === "overtake") {
+      expect(want.some((x) => /を逆転（[0-9,]+ 点詰める）$/.test(x))).toBe(true);
+      expect(want.some((x) => /に逆転される（[0-9,]+ 点詰められる）$/.test(x))).toBe(true);
+    }
+    if (shots) {
+      for (const [w, h] of [[1920, 1080], [2560, 1440]] as const) {
+        await page.setViewportSize({ width: w, height: h });
+        await page.locator("#seatband").screenshot({ path: info.outputPath(`scene-${name}-${w}.png`) });
+      }
+      await page.setViewportSize({ width: 1920, height: 1080 });
+    }
+  }
   expect(errors).toEqual([]);
 });
 

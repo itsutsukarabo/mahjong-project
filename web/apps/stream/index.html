@@ -72,9 +72,12 @@
       .act-extra { font-size: 0.55rem; color: #c3c2b7; font-weight: 400; }
       /* ③ の点の予測（margin_by のある注釈）：見立て・点差・着順の確率、詳しいカードと簡易のカード */
       #seatband[data-strip] { grid-template-rows: auto minmax(0, 1fr); }
-      .olstrip { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 0.9rem; font-size: 0.64rem; white-space: nowrap; overflow: hidden; font-variant-numeric: tabular-nums; }
+      .olstrip { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 0.4rem; font-size: 0.58rem; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; font-variant-numeric: tabular-nums; }
       .olstrip small { font-size: 0.5rem; color: #c3c2b7; margin-right: 0.2rem; }
-      .olstrip-sec { display: inline-flex; align-items: baseline; gap: 0.5rem; }
+      .olstrip-sec { display: inline-flex; align-items: baseline; gap: 0.35rem; }
+      /* 着順の確率は少し小さく（逆転の言い方が長いとき、1920 でも 1 行に収める。2026-12-11） */
+      .olstrip .rk { font-size: 0.5rem; gap: 0.18rem; }
+      .olstrip-seat { font-size: 0.56rem; }
       .olstrip-seat { display: inline-flex; align-items: baseline; gap: 0.2rem; font-weight: 700; }
       .viewer { font-weight: 800; color: #0f1419; background: #e6c229; border-radius: 0.2rem; padding: 0 0.3rem; font-size: 0.56rem; }
       .gp { display: inline-flex; gap: 0.35rem; font-variant-numeric: tabular-nums; }

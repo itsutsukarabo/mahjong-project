@@ -284,18 +284,23 @@ function standing(view: TableView, me: number, them: number): "above" | "below" 
   return a > b ? "above" : a < b ? "below" : "even";
 }
 
+/** 今の持ち点の差（自分 − 相手）。言い方（逆転するか）を決めるためだけに使う（2026-12-11 オーナー） */
+const scoreDiff = (view: TableView, me: number, them: number): number => (view.seats[me]?.score ?? 0) - (view.seats[them]?.score ?? 0);
+
 /** 点の表記（符号なし）：1,200 */
 const num = (v: number): string => Math.round(Math.abs(v)).toLocaleString("ja-JP");
 
 /**
- * 点差の言い方（gap の符号と今の上下）。上で gap が正：引き離す、下で正：詰める、下で負：離される、上で負：詰められる。
- * 同じ持ち点：正なら「抜け出す」、負なら「抜け出される」。gap が 0：差は変わらない
+ * 点差の言い方（2026-12-11 オーナーの決定）。diff は今の持ち点の差（自分 − 相手）。
+ * 上で gap が正：引き離す、下で正：詰める（今の差より大きければ「逆転（△ 点詰める）」）、下で負：離される、
+ * 上で負：詰められる（今の差より大きければ「逆転される（△ 点詰められる）」）。同じ持ち点：正「抜け出す」、負「抜け出される」。gap が 0：差は変わらない
  */
-export function gapPhrase(opp: string, gap: number, st: "above" | "below" | "even"): string {
+export function gapPhrase(opp: string, gap: number, diff: number): string {
   if (Math.round(gap) === 0) return `${opp}との差は変わらない`;
   const n = `${num(gap)} 点`;
-  if (gap > 0) return st === "below" ? `${opp}に ${n}詰める` : st === "above" ? `${opp}を ${n}引き離す` : `${opp}から ${n}抜け出す`;
-  return st === "below" ? `${opp}に ${n}離される` : st === "above" ? `${opp}に ${n}詰められる` : `${opp}に ${n}抜け出される`;
+  if (diff === 0) return gap > 0 ? `${opp}から ${n}抜け出す` : `${opp}に ${n}抜け出される`;
+  if (gap > 0) return diff < 0 ? (gap > -diff ? `${opp}を逆転（${n}詰める）` : `${opp}に ${n}詰める`) : `${opp}を ${n}引き離す`;
+  return diff > 0 ? (-gap > diff ? `${opp}に逆転される（${n}詰められる）` : `${opp}に ${n}詰められる`) : `${opp}に ${n}離される`;
 }
 
 /** 差が詰まる（−）か開く（＋）か：下で gap 正・上で gap 負は詰まる。同じ持ち点からは開く */
@@ -316,7 +321,7 @@ function gapEl(gap: number[], seat: number, view: TableView, viewSeat: number, l
     // 色は自分にとって得（gap 正）か損か
     x.dataset.sign = Math.round(v) === 0 ? "zero" : v > 0 ? "plus" : "minus";
     x.dataset.dir = Math.round(v) === 0 ? "same" : closes(v, st) ? "close" : "open";
-    const phrase = gapPhrase(oppTag(target, view, viewSeat), v, st);
+    const phrase = gapPhrase(oppTag(target, view, viewSeat), v, scoreDiff(view, seat, target));
     if (long) x.textContent = phrase;
     else {
       // カードの中は風だけ（「東 −1,200」。オーナーの例のとおり、幅も詰める）
