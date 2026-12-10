@@ -66,7 +66,8 @@ def test_onnx_logits_match_torch(case, tmp_path):
     man = export_model(m, cfg, tmp_path / case, {"checkpoint": "(test)", "update": 0}, rows=60, seed=5)
     v = man["verification"]
     assert v["ok"], v
-    assert v["rows"] == 60 and v["argmax_agree"] == 1.0 and v["max_abs_diff_legal"] <= 1e-3 and v["illegal_all_masked"]
+    assert v["rows"] == 60 and v["argmax_agree"] == 1.0 and v["max_prob_diff_legal"] <= 1e-4 and v["illegal_all_masked"]
+    assert v["batch1_max_prob_diff_legal"] <= 1e-4 and v["prob_tolerance"] == 1e-4 and "max_abs_diff_legal" in v, "logits の差は記録だけ"
     assert [x["name"] for x in man["inputs"]] == policy_inputs(m)
     if case == "predict_v2":
         assert {"opp_facts", "table_facts", "cand_waits"} <= set(policy_inputs(m))
@@ -170,3 +171,47 @@ def test_wait_bits_are_exact_in_onnx_runtime(tmp_path):
     o = ort.InferenceSession(str(p)).run(None, {"w": w.numpy()})[0]
     ref = ((w.unsqueeze(-1) >> torch.arange(34)) & 1).float().numpy()
     assert (o == ref).all()
+
+
+def test_check_judges_by_probability_not_logits(tmp_path, monkeypatch):
+    """2026-12-11（オーナーの判断 案 2）：logits が 1e-3 を超えてずれても、確率の差が 1e-4 以下で最大確率が同じなら通る。確率がずれれば通らない"""
+    import mjrl.export_onnx as ex
+
+    rng = np.random.default_rng(0)
+    ref = rng.normal(size=(30, 6)).astype(np.float32) * 3
+    mask = np.ones((30, 6), bool)
+    mask[:, 5] = False
+    ref[:, 5] = ex.ILLEGAL
+
+    class Sess:
+        def __init__(self, out):
+            self.out = out
+
+        def run(self, names, feed):
+            n = len(feed["mask"])
+            return [self.out[:n] if n == len(self.out) else self.out[self.i : self.i + 1]]
+
+    def fake(out):
+        class S(Sess):
+            i = 0
+
+            def run(self, names, feed):
+                if len(feed["mask"]) == 1:
+                    r = [self.out[S.i : S.i + 1]]
+                    S.i += 1
+                    return r
+                return [self.out]
+        return lambda *a, **k: S(out)
+
+    import onnxruntime as ort
+
+    shifted = ref.copy()
+    shifted[:, :5] += 0.002  # 全部の合法手を同じだけずらす：logits の差 2e-3、確率は同じ
+    monkeypatch.setattr(ort, "InferenceSession", fake(shifted))
+    v = ex.check(tmp_path / "x.onnx", {"mask": mask}, ref)
+    assert v["max_abs_diff_legal"] > 1e-3 and v["max_prob_diff_legal"] < 1e-6 and v["ok"]
+    bad = ref.copy()
+    bad[:, 0] += 0.05
+    monkeypatch.setattr(ort, "InferenceSession", fake(bad))
+    v = ex.check(tmp_path / "x.onnx", {"mask": mask}, ref)
+    assert v["max_prob_diff_legal"] > 1e-4 and not v["ok"]

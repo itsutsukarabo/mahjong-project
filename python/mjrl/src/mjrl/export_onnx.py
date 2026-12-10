@@ -29,7 +29,9 @@ import torch
 
 FORMAT = "mj-onnx-policy/1"
 OPSET = 18
-TOLERANCE = 1e-3
+# 2026-12-11（オーナーの判断 案 2）：確かめは確率（合法手の softmax の後）の差 ≤ PROB_TOLERANCE と、最大確率の行動の一致で判定する。
+# logits の差は記録だけ（PyTorch 自身でも CPU と GPU で logits が 2e-3 ほど違う。ONNX_EXPORT §3）
+PROB_TOLERANCE = 1e-4
 ILLEGAL = -1e9
 
 
@@ -143,16 +145,28 @@ def check(onnx_path: Path, inputs: dict[str, np.ndarray], ref: np.ndarray, singl
     got = s.run(["logits"], inputs)[0]
     legal = inputs["mask"].astype(bool)
     diff = np.abs(got - ref)[legal]
-    single = 0.0
+    pdiff = np.abs(legal_probs(got, legal) - legal_probs(ref, legal))
+    single, single_p = 0.0, 0.0
     for i in range(min(single_rows, len(ref))):
-        g = s.run(["logits"], {k: v[i : i + 1] for k, v in inputs.items()})[0][0]
-        single = max(single, float(np.abs(g - ref[i])[legal[i]].max()))
+        g = s.run(["logits"], {k: v[i : i + 1] for k, v in inputs.items()})[0]
+        single = max(single, float(np.abs(g[0] - ref[i])[legal[i]].max()))
+        single_p = max(single_p, float(np.abs(legal_probs(g, legal[i : i + 1]) - legal_probs(ref[i : i + 1], legal[i : i + 1])).max()))
     am_g = np.where(legal, got, -np.inf).argmax(1)
     am_r = np.where(legal, ref, -np.inf).argmax(1)
-    return {"rows": int(len(ref)), "max_abs_diff_legal": float(diff.max()), "mean_abs_diff_legal": float(diff.mean()),
-            "batch1_rows": min(single_rows, len(ref)), "batch1_max_abs_diff_legal": single, "tolerance": TOLERANCE,
+    return {"rows": int(len(ref)), "max_prob_diff_legal": float(pdiff.max()), "batch1_max_prob_diff_legal": single_p,
+            "prob_tolerance": PROB_TOLERANCE, "criterion": "確率の差 ≤ prob_tolerance と最大確率の行動の一致（logits の差は記録だけ）",
+            "max_abs_diff_legal": float(diff.max()), "mean_abs_diff_legal": float(diff.mean()),
+            "batch1_rows": min(single_rows, len(ref)), "batch1_max_abs_diff_legal": single,
             "argmax_agree": float((am_g == am_r).mean()), "illegal_all_masked": bool((got[~legal] <= ILLEGAL / 2).all()),
-            "ok": bool(diff.max() <= TOLERANCE and single <= TOLERANCE and (am_g == am_r).all() and (got[~legal] <= ILLEGAL / 2).all())}
+            "ok": bool(pdiff.max() <= PROB_TOLERANCE and single_p <= PROB_TOLERANCE and (am_g == am_r).all() and (got[~legal] <= ILLEGAL / 2).all())}
+
+
+def legal_probs(logits: np.ndarray, legal: np.ndarray) -> np.ndarray:
+    """合法手だけの softmax（float64。使えない行動は 0）"""
+    x = np.where(legal, logits.astype(np.float64), -np.inf)
+    x = x - x.max(1, keepdims=True)
+    e = np.where(legal, np.exp(x), 0.0)
+    return e / e.sum(1, keepdims=True)
 
 
 def reward_section(inputs: dict[str, np.ndarray], layout) -> dict:

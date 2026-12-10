@@ -35,9 +35,13 @@ uv run python -m mjrl.export_onnx --verify exports/s2c/u1150                    
 - 出力 `logits`（float32、(batch, 325)）：使えない行動は −1e9。softmax が方策の確率。行動の番号は ACTION_SPACE（D-038）
 
 ## 3. 確かめ（書き出すたびに行い、manifest の `verification` に書く。失敗なら書き出しを失敗にする）
-- fixture の全部の行を ONNX Runtime（Python、CPU）で 1 回に流し、合法手の logits の差の最大が **1e-3 以下**
+- fixture の全部の行を ONNX Runtime（Python、CPU）で 1 回に流し、**合法手の確率（合法手だけの softmax の後）の差の最大が 1e-4 以下**
 - 先頭 20 行を 1 行ずつ（batch 1、ブラウザと同じ）流しても同じ上限以下
 - 最大確率の行動が全部同じ、使えない行動は全部 −1e9
+- logits の差（`max_abs_diff_legal`・`batch1_max_abs_diff_legal`）は**記録だけ**（判定に使わない）
+- 判定を logits の差 ≤ 1e-3 から確率に変えた理由（2026-12-11、オーナーの判断 案 2、D-164）：③ の学習が進むにつれ、ONNX と PyTorch の logits の差が u0 の 2e-5 から u300 の 5.5e-4 に増えた
+  （確率の差は 1.2e-5 以下、最大確率は全部一致）。予測の頭の計算が数値の丸めに敏感で、学習で育った予測の項の重みがその差を広げる。
+  **PyTorch 自身でも、同じモデル（③ の u50・u300）で CPU と GPU の logits が 1.7e-3〜2.6e-3 違う**ので、logits の 1e-3 は計算の順の違いで超えうる。方策として効くのは確率なので、確率で判定する
 - テスト（CI）：小さなモデルの 3 つの作り（予測の頭なし・あり・案 1）と、項目を足す前に学習したモデルで、上の確かめが通ること。manifest の中身
 
 ## 4. 書き出したもの（2026-12-07）
