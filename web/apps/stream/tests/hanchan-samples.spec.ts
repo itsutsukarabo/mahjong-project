@@ -69,7 +69,7 @@ test.afterAll(async () => {
   if (dist) rmSync(dist, { recursive: true, force: true });
 });
 
-test("plays the learning session's three ③ hanchan samples one after another: every kyoku with its result, the final window, the expected points", async ({ page }, info) => {
+test("plays the learning session's three ③ hanchan samples one after another: every kyoku with its result, the final window, never the point-move form", async ({ page }, info) => {
   test.skip(!README, "見本がない（学習のフォルダの exports/stream-hanchan-samples）");
   test.skip(info.project.name !== "stream", "1920×1080 で確かめる");
   test.setTimeout(300_000);
@@ -90,7 +90,8 @@ test("plays the learning session's three ③ hanchan samples one after another: 
         if (r && pos && x.results.at(-1) !== `${pos.kyoku}`) x.results.push(`${pos.kyoku}`);
         const g = document.querySelector<HTMLElement>("#table [data-part=game-end]");
         if (g && !x.final) x.final = g.innerText;
-        if (document.querySelector("[data-part=outlook-delta]")) x.outlook = true;
+        // 全員の点数の移動の形（「点 +1,230」）は出さない（2026-12-11 オーナー）。見本の注釈には gap・rank がない
+        if (document.querySelector("[data-part=outlook-delta], [data-part=outlook]")) x.outlook = true;
       }
       requestAnimationFrame(f);
     };
@@ -115,7 +116,7 @@ test("plays the learning session's three ③ hanchan samples one after another: 
     for (const sc of g.final) expect(x.final).toContain(sc.toLocaleString("ja-JP"));
     expect(x.final).not.toContain("s3@u0");
     // ① 点数の移動の期待値が出た
-    expect(x.outlook).toBe(true);
+    expect(x.outlook).toBe(false);
   }
   expect(errors).toEqual([]);
 });

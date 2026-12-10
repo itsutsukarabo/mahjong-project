@@ -1,5 +1,5 @@
 // ③（半荘）の配信の見せ方（2026-12-10 オーナーの見直し。STREAM_UI §3.2.1）：
-// ① 各席の帯に、その席のこの局の点数の移動の期待値（直前の判断の注釈の、選んだ候補の delta。相対の席を画面の席に直す）
+// ① 全員の点数の移動の形（「点 +1,230」）は出さない（2026-12-11 オーナー。見立ての帯は outlook3.spec）
 // ② 放銃の合計と相手ごとの内訳を 1 列に　③ 候補の行の確信度の数字を消す（棒は残す。カードの右上の数字は残す）
 // 牌譜は runs/s3 の u100 の自己対戦の半荘 1 つ（rl-s3-hanchan。注釈は画面で使わない欄を削ったもの）
 import { type ChildProcess, execSync, spawn } from "node:child_process";
@@ -113,8 +113,6 @@ test("screenshots (1920×1080 and 2560×1440)", async ({ page }, info) => {
       await page.setViewportSize({ width: w, height: h });
       await open(page, `&dealby=${dealby}&rankview=${rankview}`, MOCKED);
       await page.evaluate(([e, k]) => window.__stream.hold(e!, k), [at.event, at.kyoku]);
-      const cols = await page.locator(".drow-withby").first().evaluate((e) => `${getComputedStyle(e).gridTemplateColumns} / row ${Math.round(e.getBoundingClientRect().width)} / rem ${getComputedStyle(document.documentElement).fontSize}`);
-      console.log(`${dealby} ${w}: ${cols}`);
       await page.screenshot({ path: info.outputPath(`s3-${dealby}-${rankview}-${w}.png`) });
       await page.locator("#seatband").screenshot({ path: info.outputPath(`s3-band-${dealby}-${rankview}-${w}.png`) });
     }
@@ -185,61 +183,32 @@ test("on the stream too, hands, melds and the north slot do not move as tiles ar
   expect(errors).toEqual([]);
 });
 
-const pts = (v: number) => {
-  const r = Math.round(v);
-  return r === 0 ? "±0" : r > 0 ? `+${r.toLocaleString("ja-JP")}` : `−${(-r).toLocaleString("ja-JP")}`;
-};
-
-/** その局の今の時点までの、選んだ候補に delta のある最後の判断（cards.ts の latestChosen と同じ選び方） */
-function chosenAt(kyoku: number, event: number): { seat: number; cand: Cand } | null {
-  let best: { seat: number; event: number; cand: Cand } | null = null;
-  for (const a of annot) {
-    if (a.kyoku_idx !== kyoku || a.event_idx > event) continue;
-    const c = a.predict?.candidates?.find((x) => x.action === a.decision);
-    if (!c?.delta) continue;
-    if (!best || a.event_idx > best.event || (a.event_idx === best.event && a.seat > best.seat)) best = { seat: a.seat, event: a.event_idx, cand: c };
-  }
-  return best;
-}
-
-test("① each seat shows its expected point change this kyoku from the latest decision's chosen candidate (relative seats mapped to the screen)", async ({ page }) => {
-  test.setTimeout(180_000);
+test("① the everyone's-point-move form (「点 +1,230」) is never shown, even when the annotation has delta (2026-12-11 owner)", async ({ page }) => {
   const errors = await open(page);
-  let checked = 0;
   for (const k of [0, 3, 6]) {
     await page.evaluate((x) => window.__stream.hold(0, x), k);
     const decisions = await page.evaluate(() => window.__stream.decisions());
-    for (const d of decisions.filter((_, i) => i % 3 === 0)) {
-      await page.evaluate(([e, x]) => window.__stream.hold(e!, x), [d.event, k]);
-      const c = chosenAt(k, d.event);
-      if (!c) continue;
-      for (let s = 0; s < 3; s++) {
-        const rel = (s - c.seat + 3) % 3;
-        await expect(page.locator(`[data-part=outlook][data-seat="${s}"] [data-part=outlook-delta]`)).toHaveText(`点${pts(c.cand.delta![rel]!)}`);
-      }
-      checked++;
-    }
+    const d = decisions[Math.floor(decisions.length / 2)]!;
+    await page.evaluate(([e, x]) => window.__stream.hold(e!, x), [d.event, k]);
+    await expect(page.locator("[data-part=decision-card]").first()).toBeVisible();
+    // delta はあるが gap・rank はない注釈：見立ての帯も出さず、カードは放銃だけ
+    await expect(page.locator("[data-part=outlook-delta], [data-part=outlook], [data-part=outlook-strip], .dcard3")).toHaveCount(0);
+    await expect(page.locator(".seatp-head")).not.toContainText(["点"]);
   }
-  expect(checked).toBeGreaterThan(20);
-  // 着順の予測の欄はまだない注釈なので出さない
-  await expect(page.locator("[data-part=outlook-rank]")).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
-test("① the final-rank prediction shows the annotation's expected rank, with the 1st-3rd probabilities on hover (mocked values)", async ({ page }) => {
+test("① an annotation with rank but no gap shows the forecaster and everyone's rank probabilities, without gap wording (mocked rank values)", async ({ page }) => {
   const errors = await open(page, "", MOCKED);
   const at = busiest();
   await page.evaluate(([e, k]) => window.__stream.hold(e!, k), [at.event, at.kyoku]);
-  const c = chosenAt(at.kyoku, at.event)!;
-  const EXP = [1.75, 2.0, 2.25];
+  const strip = page.locator("[data-part=outlook-strip]");
+  await expect(strip.locator("[data-part=viewer]")).toBeVisible();
+  await expect(strip.locator("[data-part=gap]")).toHaveCount(0);
+  await expect(strip.locator("[data-part=rank-dist]")).toHaveCount(3);
   const MOCK = [[0.45, 0.35, 0.2], [0.3, 0.4, 0.3], [0.25, 0.25, 0.5]];
-  for (let s = 0; s < 3; s++) {
-    const rel = (s - c.seat + 3) % 3;
-    const el = page.locator(`[data-part=outlook][data-seat="${s}"] [data-part=outlook-rank]`);
-    await expect(el).toHaveText(`着順${EXP[rel]!.toFixed(1)}`);
-    const pcs = MOCK[rel]!.map((p, i) => `${i + 1}位 ${Math.round(p * 100)}%`).join("・");
-    expect(await el.getAttribute("title")).toContain(pcs);
-  }
+  const texts = await strip.locator("[data-part=rank-dist]").allTextContents();
+  expect(texts.sort()).toEqual(MOCK.map((r) => r.map((p, i) => `${i + 1}位 ${Math.round(p * 100)}%`).join("")).sort());
   expect(errors).toEqual([]);
 });
 

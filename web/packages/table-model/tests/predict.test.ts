@@ -52,11 +52,11 @@ describe("predict entries", () => {
     expect([c[1]!.rank, c[1]!.rank_expected, c[2]!.rank]).toEqual([undefined, undefined, undefined]);
   });
 
-  it("reads the provisional margin_by (point gap per opponent) and rank_gain fields, ignoring other shapes", () => {
-    const text = [row(10, 0, { candidates: [{ ...cand("dahai:5p", 0.01), margin_by: [1200, -300], rank_gain: 0.04 }, { ...cand("dahai:E", 0.02), margin_by: "x", rank_gain: "y" }] })].join(String.fromCharCode(10));
+  it("reads gap and value_outlook (LOG_FORMAT 6.1), ignoring other shapes", () => {
+    const text = [row(10, 0, { candidates: [{ ...cand("dahai:5p", 0.01), gap: [1204, -121], value_outlook: { expected: -0.0198, change: -0.0282 } }, { ...cand("dahai:E", 0.02), gap: "x", value_outlook: { expected: 1 } }] })].join(String.fromCharCode(10));
     const c = parsePredictEntries(text)[0]!.predict.candidates!;
-    expect([c[0]!.margin_by, c[0]!.rank_gain]).toEqual([[1200, -300], 0.04]);
-    expect([c[1]!.margin_by, c[1]!.rank_gain]).toEqual([undefined, undefined]);
+    expect([c[0]!.gap, c[0]!.value_outlook]).toEqual([[1204, -121], { expected: -0.0198, change: -0.0282 }]);
+    expect([c[1]!.gap, c[1]!.value_outlook]).toEqual([undefined, undefined]);
   });
 
   it("reads the discarded kind without the red mark", () => {
