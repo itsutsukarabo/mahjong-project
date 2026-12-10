@@ -98,3 +98,22 @@ for (const [w, h] of [[0, 0], [1920, 1080]] as const) {
     expect(problems.slice(0, 20)).toEqual([]);
   });
 }
+
+for (const [w, h] of [[0, 0], [1920, 1080]] as const) {
+  test(`the bottom hand's reserved row sits in the middle of the table (${w ? `${w}×${h}` : "the project's size"})`, async ({ page }, info) => {
+    test.skip(info.project.name !== "pc", "横画面で確かめる");
+    if (w) await page.setViewportSize({ width: w, height: h });
+    await page.goto("/?log=fixtures/rl-s3-hanchan.mjlog.jsonl&anim=0&seat=0");
+    await page.evaluate(() => window.__replay.ready);
+    const c = await page.evaluate(() => {
+      const r = document.querySelector("#table .self-row")!.getBoundingClientRect();
+      const b = document.querySelector("#table [data-part=board]")!.getBoundingClientRect();
+      const t = document.querySelector("#table")!.getBoundingClientRect();
+      return { row: r.left + r.width / 2, board: b.left + b.width / 2, gapL: r.left - t.left, gapR: t.right - r.right };
+    });
+    // 取っておく幅（手牌 14 枚＋ツモ牌＋副露と北の置き場）ごと、卓の中央に（2026-12-10 オーナー）
+    expect(Math.abs(c.row - c.board)).toBeLessThanOrEqual(2);
+    // 取っておく幅が卓の幅いっぱいにならない（いっぱいだと中央でも手牌が左端に寄って見える。1ca936c の時の配信の画面）
+    expect(Math.min(c.gapL, c.gapR)).toBeGreaterThan(20);
+  });
+}

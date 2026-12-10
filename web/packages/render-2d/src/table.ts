@@ -407,14 +407,21 @@ function aiListEl(opts: RenderOptions, tiles: TileRenderer): HTMLElement {
 
 /** 自分（視点の席）の手牌・帯・副露 */
 /**
- * 自分の手牌の行の幅（横画面）：卓の幅（boardW）か、手牌 14 枚分（ツモ牌の隙間を含む）＋副露 3 つ（ポン：縦 2 枚と横 1 枚）＋北の置き場が入る幅の
- * 大きい方。画面の幅（width）を超えない。牌の数によらないので、ツモ・打牌・鳴きで行の位置は変わらない
+ * 自分の手牌の行の幅（横画面）＝取っておく幅：手牌（ツモ牌と隙間を含む）と副露と北の置き場が同時に並ぶときの一番広い幅。
+ * 副露を 1 つすると手牌は 3 枚減るので、副露 k 個（0〜4、一番広い槓の形で数える）のときの「手牌 14 − 3k 枚＋副露 k 個＋北の置き場」の最大。
+ * 画面の幅（width）を超えない。行は卓の中央にそろえる（.self が中央に置く。2026-12-10 オーナー：手牌 14 枚と副露 3 つを足した幅では
+ * 配信の画面の幅いっぱいになり、手牌が左端に寄って見えたため）。牌の数によらないので、ツモ・打牌・鳴きで行の位置は変わらない
  */
 export function selfRowWidth(m: Metrics): number {
-  const hand = 14 * m.hw + 13 + 0.4 * m.hw;
-  const pon = 2 * m.mw + tileH(m.mw) + 2;
-  const exposed = 3 * pon + 2 * 6 + 6 + (m.mw + 29);
-  return Math.min(m.width, Math.max(m.boardW, hand + 14 + exposed));
+  const kan = Math.max(4 * m.mw, 3 * m.mw + tileH(m.mw)) + 3;
+  const kita = m.mw + 29;
+  let need = 0;
+  for (let k = 0; k <= 4; k++) {
+    const n = 14 - 3 * k;
+    const hand = n * m.hw + (n - 1) + 0.4 * m.hw;
+    need = Math.max(need, hand + 14 + k * kan + Math.max(0, k - 1) * 6 + 6 + kita);
+  }
+  return Math.min(m.width, need);
 }
 
 function selfEl(view: TableView, opts: RenderOptions, tiles: TileRenderer, turn: number | null): HTMLElement {
@@ -441,8 +448,8 @@ function selfEl(view: TableView, opts: RenderOptions, tiles: TileRenderer, turn:
     box.append(top);
   }
   const row = el("div", "self-row");
-  // 行の幅は画面の大きさだけで決める（牌の数で変えない：手牌は行の左端、副露・北は右端にそろえるので、牌の数が変わっても動かない。
-  // 2026-12-10）。卓の幅にそろえるが、手牌 14 枚分＋副露 3 つ＋北の置き場が入らなければ、入るまで左右に同じだけ広げる（画面の幅まで）
+  // 行の幅は画面の大きさだけで決め（牌の数で変えない：手牌は行の左端、副露・北は右端にそろえるので、牌の数が変わっても動かない）、
+  // 卓の中央にそろえる（2026-12-10）
   if (m.layout === "landscape") row.style.width = `${Math.round(selfRowWidth(m))}px`;
   row.style.setProperty("--tw", `${m.hw}px`);
   row.style.setProperty("--th", `${m.hh}px`);

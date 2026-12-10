@@ -272,3 +272,17 @@ test("② ③ the deal-in total and the per-opponent breakdown sit in one column
   }
   expect(errors).toEqual([]);
 });
+
+test("the bottom hand's reserved row sits in the middle of the table on the stream", async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => window.__stream.hold(10, 0));
+  const c = await page.evaluate(() => {
+    const r = document.querySelector("#table .self-row")!.getBoundingClientRect();
+    const b = document.querySelector("#table [data-part=board]")!.getBoundingClientRect();
+    const t = document.querySelector("#table")!.getBoundingClientRect();
+    return { row: r.left + r.width / 2, board: b.left + b.width / 2, gapL: r.left - t.left, gapR: t.right - r.right };
+  });
+  expect(Math.abs(c.row - c.board)).toBeLessThanOrEqual(2);
+  // 取っておく幅が卓の幅いっぱいにならない（いっぱいだと中央でも手牌が左端に寄って見える。1ca936c の時の配信の画面）
+  expect(Math.min(c.gapL, c.gapR)).toBeGreaterThan(20);
+});
