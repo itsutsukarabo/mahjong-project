@@ -175,3 +175,27 @@ def test_s3b_and_s3c_differ_only_in_policy3_and_start():
         c = load(CONFIGS / f"{n}.toml")
         assert c.stop_at_update == 300 and not c.eval.stop_training_on_gate and c.stage3.init_net_from.endswith("u0000560.pt")
         assert c.ckpt.model_snapshots == (25, 50, 100, 150, 200, 250, 300)
+
+
+
+def test_s3b_init_writes_a_model_file_the_evaluator_can_load(tmp_path):
+    """評価の基準に使えるよう、model_cfg・dims 付きのモデルのファイルを書く（s3b の出発点・s3c の基準の両方）"""
+    from mjrl.s3b_init import write
+    from mjrl.train import load_model_file
+
+    m0, _, b, _ = models(3)
+    ck = tmp_path / "u.pt"
+    torch.save({"model": m0.state_dict(), "update": 560}, ck)
+    t = to_device(b, TENSOR_KEYS, torch.device("cpu"))
+    with torch.no_grad():
+        want = forward(m0, t, False, critic=False).logits
+    for p3 in (True, False):
+        cfg = cfg_s3(p3)
+        e = cfg.env
+        probe = mj_py.VecEnv(rules=e.rules, num_tables=1, seed=0, reward=e.reward, overrides=e.overrides())
+        out = tmp_path / f"{p3}.pt"
+        write(cfg, ck, out, dims_of(probe))
+        m = load_model_file(out, torch.device("cpu"))
+        assert (m.pred_policy3 is not None) == p3
+        with torch.no_grad():
+            assert torch.equal(forward(m, t, False, critic=False).logits, want)

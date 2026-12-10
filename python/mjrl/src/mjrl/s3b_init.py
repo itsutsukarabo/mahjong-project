@@ -2,6 +2,7 @@
 着順の予測の仕組みの写し（チェックポイントの stage3 の版）を足す。始めた直後の方策は元と同じ（テストで確かめる）。
 
 使い方（mahjong-project で）：python -m mjrl.s3b_init --config python/mjrl/configs/s3b.toml --ckpt runs/s3/ckpt/u0000560.pt --out runs/s3b_init/u560_p3.pt
+s3c の基準（u560 そのもの、評価・プール用のモデルのファイルの形）：--config python/mjrl/configs/s3c.toml --out runs/s3_ref/u560.pt
 """
 
 from __future__ import annotations
@@ -19,15 +20,28 @@ def build(cfg, ckpt: Path, dims) -> tuple[torch.nn.Module, dict]:
     src = torch.load(ckpt, map_location="cpu", weights_only=False)
     model = MjModel(cfg.model, dims)
     missing, unexpected = model.load_state_dict(upgrade_state_dict(src["model"]), strict=False)
-    new = sorted(k for k in missing if not (k.startswith("pred_policy3.") or k.startswith("p3_h.") or k.startswith("rank_net") ))
+    new = sorted(k for k in missing if not (k.startswith("pred_policy3.") or k.startswith("p3_h.") or k.startswith("rank_net")))
     if new or unexpected:
         raise ValueError(f"unexpected keys: missing {new} unexpected {unexpected}")
     st = src.get("stage3")
-    if st and st.get("net") is not None:
+    has_net = bool(st and st.get("net") is not None)
+    if model.pred_policy3 is not None and has_net:
         model.rank_net.load_state_dict(st["net"])
         model.rank_net_ready.fill_(True)
-    return model, {"source": str(ckpt), "source_update": src.get("update"), "rank_net": bool(st and st.get("net") is not None),
+    return model, {"source": str(ckpt), "source_update": src.get("update"), "rank_net": has_net and model.pred_policy3 is not None,
                    "rank_net_last_retrain": (st or {}).get("last_retrain")}
+
+
+def write(cfg, ckpt: Path, out: Path, dims) -> dict:
+    """出発点（または基準）を、評価・プール用のモデルのファイルの形（model_cfg・dims 付き。init_from にも使える）で書く"""
+    from .train import model_file
+
+    model, info = build(cfg, Path(ckpt), dims)
+    out = Path(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    torch.save({**model_file(model, cfg, int(info["source_update"] or 0)), "name": f"{cfg.name}_init"}, out)
+    out.with_suffix(".json").write_text(json.dumps(info, ensure_ascii=False, indent=1), encoding="utf-8")
+    return info
 
 
 def main() -> None:
@@ -44,11 +58,7 @@ def main() -> None:
     cfg = load(a.config)
     e = cfg.env
     probe = mj_py.VecEnv(rules=e.rules, num_tables=1, seed=0, reward=e.reward, overrides=e.overrides())
-    model, info = build(cfg, Path(a.ckpt), dims_of(probe))
-    out = Path(a.out)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    torch.save({"model": model.state_dict(), "update": info["source_update"], "name": "s3b_init"}, out)
-    out.with_suffix(".json").write_text(json.dumps(info, ensure_ascii=False, indent=1), encoding="utf-8")
+    info = write(cfg, Path(a.ckpt), Path(a.out), dims_of(probe))
     print(json.dumps(info))
 
 

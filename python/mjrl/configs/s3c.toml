@@ -131,7 +131,7 @@ noninferior_margin = 0.05
 # 1 局戦の軽い評価は使わない（壊れていないかの見張りは重い評価の検品で見る）
 light_every = 0
 # 基準：③ を始める前のモデル（s2d/u1087 の頭を学ばせ直したもの）にそのまま半荘を打たせる。③ の目安で非劣性を見る
-reference = "runs/s3/ckpt/u0000560.pt"
+reference = "runs/s3_ref/u560.pt"
 reference_name = "s3/u560"
 behavior_games = 600
 predict_games = 400
