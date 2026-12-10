@@ -290,12 +290,13 @@ test("the four scenes of the gap wording on the real log: same points, zero gap,
     });
     await expect(opp).toHaveText(want);
     console.log(`${name}: ${want.join(" / ")}`);
-    // 帯は 1 行で、右が切れない（逆転の言い方は長い）。CI（Linux）の字は幅があるので、字を 5% 広げても収まること
+    // 帯は 1 行で、右が切れない（逆転の言い方は長い）。CI（Linux）の字は Windows より約 7% 幅がある（1,170 → 1,253 px）ので、
+    // Linux 以外では字を 5% 広げても収まることを確かめる（Linux ではその字のまま測る。広げると二重に数えて落ちた：run 48668838228）
     const strip = page.locator("[data-part=outlook-strip]");
     for (const [w, h] of [[1920, 1080], [2560, 1440], [1280, 720]] as const) {
       await page.setViewportSize({ width: w, height: h });
       await expect(strip).toBeVisible();
-      for (const widen of [false, true]) {
+      for (const widen of process.platform === "linux" ? [false] : [false, true]) {
         if (widen) await strip.evaluate((e) => (e.style.letterSpacing = "0.05em"));
         const fit = await strip.evaluate((e) => ({
           content: Math.round([...e.querySelectorAll("*")].reduce((r, c) => Math.max(r, c.getBoundingClientRect().right), 0) - e.getBoundingClientRect().left),
