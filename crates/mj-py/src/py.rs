@@ -61,6 +61,7 @@ fn to_py<'py>(py: Python<'py>, inner: &Inner, b: Batch) -> PyResult<Bound<'py, P
     d.set_item("kyoku_idx", Array1::from(b.kyoku_idx).into_pyarray(py))?;
     d.set_item("event_idx", Array1::from(b.event_idx).into_pyarray(py))?;
     d.set_item("shanten", Array1::from(b.shanten).into_pyarray(py))?;
+    d.set_item("kyotaku_now", Array1::from(b.kyotaku_now).into_pyarray(py))?;
     d.set_item("branch_of", Array1::from(b.branch_of).into_pyarray(py))?;
     d.set_item(
         "cand_waits",
@@ -347,17 +348,7 @@ impl VecEnv {
         player_names: Option<Vec<Vec<String>>>,
         reshuffles: Option<Vec<Option<Reshuffle>>>,
     ) -> PyResult<Self> {
-        let base = match rules {
-            "tenhou-sanma" => presets::tenhou_sanma(),
-            "mjsoul-sanma" => presets::mjsoul_sanma(),
-            "test-yonma" => presets::test_yonma(),
-            other => return Err(PyValueError::new_err(format!("unknown rules {other}"))),
-        };
-        let rules = if overrides.is_empty() {
-            base
-        } else {
-            presets::with(&base, overrides)
-        };
+        let rules = build_rules(rules, overrides)?;
         let reward = RewardSpec::parse(reward)
             .ok_or_else(|| PyValueError::new_err(format!("unknown reward {reward}")))?;
         let n = usize::from(rules.table.num_players);
@@ -572,6 +563,112 @@ impl VecEnv {
 }
 
 /// 行動の番号（0〜324）の表記（DECISION_POINTS §5。注釈の `decision`・`choices` に使う）
+/// プリセットの名前と上書き（TOML）からルールを作る
+fn build_rules(rules: &str, overrides: &str) -> PyResult<mj_core::rules::Rules> {
+    let base = match rules {
+        "tenhou-sanma" => presets::tenhou_sanma(),
+        "mjsoul-sanma" => presets::mjsoul_sanma(),
+        "test-yonma" => presets::test_yonma(),
+        other => return Err(PyValueError::new_err(format!("unknown rules {other}"))),
+    };
+    Ok(if overrides.is_empty() {
+        base
+    } else {
+        presets::with(&base, overrides)
+    })
+}
+
+/// ③ の注釈の「半荘の最後の着順の予測」（2026-12-10、オーナーの判断 案 A）：局の始まりの状態（`kyoku_start_*` と同じ形の dict。何局目は 1 始まり）と
+/// 仮の局の結果から、次の局の始まりの状態か半荘の終わりを返す（mj-core の `game::after_kyoku`。ルールは Python に書かない）。
+/// `hora`：和了なら `oya_flag` は「和了した人に親がいる」、荒牌流局なら「親が聴牌」。
+/// 戻り値：{"game_over", "next"（状態の dict、終局なら None）, "scores"（終局の持ち点）, "ranks"（終局の順位、1 始まり）}
+#[pyfunction]
+#[pyo3(signature = (rules, overrides, start, scores_after, kyotaku_next, hora, oya_flag))]
+#[allow(clippy::too_many_arguments)]
+fn after_kyoku<'py>(
+    py: Python<'py>,
+    rules: &str,
+    overrides: &str,
+    start: &Bound<'py, PyDict>,
+    scores_after: Vec<i32>,
+    kyotaku_next: u32,
+    hora: bool,
+    oya_flag: bool,
+) -> PyResult<Bound<'py, PyDict>> {
+    use mj_core::game::{AfterKyoku, KyokuResult, TableState};
+    // ルールは（名前, 上書き）ごとに 1 回だけ作る（注釈 1 半荘で 2 万回ほど呼ぶ。毎回 TOML を読むと 1 回 約 235µs だった）
+    thread_local! {
+        static RULES: std::cell::RefCell<std::collections::HashMap<(String, String), std::sync::Arc<mj_core::rules::Rules>>> =
+            std::cell::RefCell::new(std::collections::HashMap::new());
+    }
+    let key = (rules.to_string(), overrides.to_string());
+    let cached = RULES.with(|c| c.borrow().get(&key).cloned());
+    let r = match cached {
+        Some(r) => r,
+        None => {
+            let r = std::sync::Arc::new(build_rules(rules, overrides)?);
+            RULES.with(|c| c.borrow_mut().insert(key, r.clone()));
+            r
+        }
+    };
+    let get = |k: &str| -> PyResult<Bound<'py, PyAny>> {
+        start
+            .get_item(k)?
+            .ok_or_else(|| PyValueError::new_err(format!("start.{k} is missing")))
+    };
+    let n = usize::from(r.table.num_players);
+    let scores: Vec<i32> = get("scores")?.extract()?;
+    if scores.len() < n || scores_after.len() != n {
+        return Err(PyValueError::new_err("scores length"));
+    }
+    let kyoku: u8 = get("kyoku")?.extract()?;
+    if kyoku == 0 {
+        return Err(PyValueError::new_err("start.kyoku is 1-based"));
+    }
+    let st = TableState {
+        bakaze: get("bakaze")?.extract()?,
+        kyoku_num: kyoku - 1,
+        honba: get("honba")?.extract()?,
+        kyotaku: get("kyotaku")?.extract()?,
+        oya: get("oya")?.extract()?,
+        scores: scores[..n].to_vec(),
+    };
+    let result = if hora {
+        KyokuResult::Hora { oya_won: oya_flag }
+    } else {
+        KyokuResult::Exhaustive {
+            oya_tenpai: oya_flag,
+        }
+    };
+    let d = PyDict::new(py);
+    match mj_core::game::after_kyoku(&r, &st, &scores_after, kyotaku_next, result) {
+        AfterKyoku::Next(s) => {
+            let x = PyDict::new(py);
+            x.set_item("scores", s.scores.clone())?;
+            x.set_item("bakaze", s.bakaze)?;
+            x.set_item("kyoku", s.kyoku_num + 1)?;
+            x.set_item("honba", s.honba)?;
+            x.set_item("kyotaku", s.kyotaku)?;
+            x.set_item("oya", s.oya)?;
+            d.set_item("game_over", false)?;
+            d.set_item("next", x)?;
+            d.set_item("scores", py.None())?;
+            d.set_item("ranks", py.None())?;
+        }
+        AfterKyoku::End(e) => {
+            d.set_item("game_over", true)?;
+            d.set_item("next", py.None())?;
+            d.set_item("scores", e.scores.clone())?;
+            // Vec<u8> は bytes になるので整数の list で渡す
+            d.set_item(
+                "ranks",
+                e.ranks.iter().map(|&r| u32::from(r)).collect::<Vec<_>>(),
+            )?;
+        }
+    }
+    Ok(d)
+}
+
 #[pyfunction]
 fn action_names() -> Vec<String> {
     (0..NUM_ACTIONS)
@@ -632,6 +729,7 @@ fn mj_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<VecEnv>()?;
     m.add("NUM_ACTIONS", NUM_ACTIONS)?;
     m.add_function(wrap_pyfunction!(action_names, m)?)?;
+    m.add_function(wrap_pyfunction!(after_kyoku, m)?)?;
     m.add_function(wrap_pyfunction!(log_game_id, m)?)?;
     m.add_function(wrap_pyfunction!(aux_sections, m)?)?;
     m.add_function(wrap_pyfunction!(game_seed, m)?)?;

@@ -140,6 +140,8 @@ pub struct Batch {
     pub event_idx: Vec<i32>,
     /// 自分のシャンテン数（`Observation::shanten`）
     pub shanten: Vec<i8>,
+    /// 行：判断のときの供託（局の始まりの供託 ＋ この局で出た立直棒。③ の注釈の着順の予測で流局の次の局の供託に使う、2026-12-10）
+    pub kyotaku_now: Vec<i32>,
     /// 行 × policy の次元
     pub policy: Vec<f32>,
     /// 行 × max_events × EVENT_FIELDS（足りない分は -1）
@@ -520,6 +522,7 @@ struct Row {
     kyoku_idx: i32,
     event_idx: i32,
     shanten: i8,
+    kyotaku_now: u32,
     policy: Vec<f32>,
     events: Vec<[i16; EVENT_FIELDS]>,
     mask: Vec<bool>,
@@ -1218,6 +1221,7 @@ impl VecEnv {
                 i32::from(ks.oya),
             ]);
             b.shanten.push(r.shanten);
+            b.kyotaku_now.push(r.kyotaku_now as i32);
             b.policy.extend(&r.policy);
             b.critic.extend(&r.critic);
             b.aux.extend(&r.aux);
@@ -1458,6 +1462,7 @@ fn rows_of(cfg: &EnvConfig, key: &str, t: &Table, pos: usize) -> Vec<Row> {
                     kyoku_idx,
                     event_idx,
                     shanten: o.shanten,
+                    kyotaku_now: k.kyotaku(),
                     policy: o.policy,
                     events: o.events,
                     mask: o.mask,

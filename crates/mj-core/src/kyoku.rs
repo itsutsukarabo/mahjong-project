@@ -59,6 +59,22 @@ pub struct KyokuOutcome {
     pub oya_tenpai: bool,
 }
 
+/// 和了で局が終わったときの（連荘か, 次の本場）。和了した人に親がいれば連荘
+/// （エンジンの局の進行と、③ の注釈の仮の局の結果 `game::after_kyoku` が同じものを使う）
+pub fn hora_continuation(oya_won: bool, honba: u32) -> (bool, u32) {
+    (oya_won, if oya_won { honba + 1 } else { 0 })
+}
+
+/// 荒牌流局（流し満貫を含む）で局が終わったときの（連荘か, 次の本場）
+pub fn exhaustive_continuation(rules: &Rules, oya_tenpai: bool, honba: u32) -> (bool, u32) {
+    let renchan = match rules.draws.renchan {
+        Renchan::Agari => false,
+        Renchan::Tenpai => oya_tenpai,
+        Renchan::Always => true,
+    };
+    (renchan, honba + 1)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EngineError(pub String);
 
@@ -1869,14 +1885,8 @@ impl Kyoku {
             self.emit(Event::Hora(Box::new(ev)));
         }
         self.kyotaku = 0;
-        let renchan = winners.contains(&self.oya);
-        self.finish(
-            "hora",
-            renchan,
-            if renchan { self.honba + 1 } else { 0 },
-            true,
-            false,
-        );
+        let (renchan, honba_next) = hora_continuation(winners.contains(&self.oya), self.honba);
+        self.finish("hora", renchan, honba_next, true, false);
     }
 
     /// 包の人と、包の対象の役満の基本点
@@ -2054,12 +2064,8 @@ impl Kyoku {
             deltas,
             scores: self.scores.clone(),
         })));
-        let renchan = match rules.draws.renchan {
-            Renchan::Agari => false,
-            Renchan::Tenpai => oya_tenpai,
-            Renchan::Always => true,
-        };
-        self.finish("ryukyoku", renchan, self.honba + 1, false, oya_tenpai);
+        let (renchan, honba_next) = exhaustive_continuation(&rules, oya_tenpai, self.honba);
+        self.finish("ryukyoku", renchan, honba_next, false, oya_tenpai);
     }
 
     fn abortive(&mut self, reason: &'static str, declarer: Option<u8>) {

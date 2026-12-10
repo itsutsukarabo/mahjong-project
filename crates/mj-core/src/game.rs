@@ -17,7 +17,10 @@
 
 use crate::action::Action;
 use crate::event::Event;
-use crate::kyoku::{Decision, EngineError, Kyoku, KyokuOutcome, KyokuSetup};
+use crate::kyoku::{
+    Decision, EngineError, Kyoku, KyokuOutcome, KyokuSetup, exhaustive_continuation,
+    hora_continuation,
+};
 use crate::rules::*;
 use crate::wall::{Wall, WallSpec, generate_wall};
 use std::sync::Arc;
@@ -226,6 +229,60 @@ pub fn settle(rules: &Rules, scores: &[i32], kyotaku: u32, chips_total: Vec<i32>
         ranks,
         settlement,
         chips_total,
+    }
+}
+
+/// 仮の局の結果（③ の注釈の「半荘の最後の着順の予測」、2026-12-10、オーナーの判断 案 A）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KyokuResult {
+    /// 和了（`oya_won`：和了した人に親がいる）
+    Hora { oya_won: bool },
+    /// 荒牌流局（流し満貫を含む）
+    Exhaustive { oya_tenpai: bool },
+}
+
+/// 局の後：次の局の始まりの状態か、半荘の終わり
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AfterKyoku {
+    Next(TableState),
+    End(GameEnd),
+}
+
+/// 局の始まりの状態 `start` と仮の局の結果（局の後の持ち点 `scores_after`・次の局の供託 `kyotaku_next`・和了か流局か）から、
+/// 次の局の始まりの状態か半荘の終わりを返す。局の進行（`Game` の局の後始末）と同じ `progress`・`settle` を使う（ルールを Python に書かない）。
+/// 途中流局は扱わない。祝儀は 0 とする
+pub fn after_kyoku(
+    rules: &Rules,
+    start: &TableState,
+    scores_after: &[i32],
+    kyotaku_next: u32,
+    result: KyokuResult,
+) -> AfterKyoku {
+    let n = scores_after.len();
+    let (renchan, honba_next, hora, oya_tenpai) = match result {
+        KyokuResult::Hora { oya_won } => {
+            let (r, h) = hora_continuation(oya_won, start.honba);
+            (r, h, true, false)
+        }
+        KyokuResult::Exhaustive { oya_tenpai } => {
+            let (r, h) = exhaustive_continuation(rules, oya_tenpai, start.honba);
+            (r, h, false, oya_tenpai)
+        }
+    };
+    let o = KyokuOutcome {
+        hora,
+        renchan,
+        honba_next,
+        kyotaku_next,
+        scores: scores_after.to_vec(),
+        chip_deltas: vec![0; n],
+        oya_tenpai,
+    };
+    let mut st = start.clone();
+    if progress(rules, &mut st, &o) {
+        AfterKyoku::End(settle(rules, &st.scores, st.kyotaku, vec![0; n]))
+    } else {
+        AfterKyoku::Next(st)
     }
 }
 
