@@ -185,18 +185,10 @@ def run(model, cfg, games: int, seed: int, bots: tuple[int, ...], acts: Acts, la
                 g = "yakuhai" if f["open_yakuhai"][s] else "other"
                 open_[g][0] += 1
                 open_[g][1] += int(f["open_end"][s] == 1 and st["hora"][s] == 0)
-        # 立直者への放銃（牌譜から）
-        riichi_seats: set[int] = set()
-        for line in f["log_jsonl"].splitlines():
-            ev = json.loads(line)
-            if ev["type"] == "reach_accepted":
-                riichi_seats.add(ev["actor"])
-            elif ev["type"] == "hora" and ev["actor"] != ev["target"] and ev["actor"] in riichi_seats:
-                who = "rulebot" if f["bots"][ev["target"]] else "ai"
-                rin[who][1] += 1
-        for s in range(3):
-            if riichi_seats - {s}:
-                rin["rulebot" if f["bots"][s] else "ai"][0] += 1
+        # 立直者への放銃（牌譜から。局ごとに数える）
+        for k, v in deal_in_to_riichi_counts(f["log_jsonl"], f["bots"]).items():
+            rin[k][0] += v[0]
+            rin[k][1] += v[1]
     out = {
         "riichi_decisions": {f"{a}|{b_}": {"n": v[0], "p_riichi": v[1] / v[0], "sampled_riichi_rate": v[2] / v[0]} for (a, b_), v in sorted(R.items())},
         "riichi_outcomes": {f"{r}|{a}|{b_}": {"n": o["n"], "hora_rate": o["hora"] / o["n"], "deal_in_rate": o["deal_in"] / o["n"], "score_delta_mean": o["score"] / o["n"]}
@@ -216,6 +208,39 @@ def run(model, cfg, games: int, seed: int, bots: tuple[int, ...], acts: Acts, la
         "games": len(fins),
         "dama_kyokus": dama_kyokus,
     }
+    return out
+
+
+def deal_in_to_riichi_counts(log_jsonl: str, bots, n: int = 3) -> dict[str, list[int]]:
+    """立直者への放銃の数え方：{"ai"・"rulebot": [他家の立直があった（席, 局）の数, そのうち立直者に放銃した数]}。
+    局ごとに数える（2026-12-10：前は対局の牌譜をまとめて数え、立直した席を局ごとに戻さず、分母も対局に 1 回だったので、半荘では 100% を超えた）。
+    同じ局で 2 人の立直者に放銃することはない（放銃で局が終わる）ので、分子は分母を超えない"""
+    out = {"ai": [0, 0], "rulebot": [0, 0]}
+    riichi: set[int] = set()
+    dealt: set[int] = set()
+
+    def flush():
+        for s in range(n):
+            if riichi - {s}:
+                who = "rulebot" if bots[s] else "ai"
+                out[who][0] += 1
+                out[who][1] += int(s in dealt)
+
+    started = False
+    for line in log_jsonl.splitlines():
+        ev = json.loads(line)
+        t = ev["type"]
+        if t == "kyoku_start":
+            if started:
+                flush()
+            started = True
+            riichi, dealt = set(), set()
+        elif t == "reach_accepted":
+            riichi.add(ev["actor"])
+        elif t == "hora" and ev["actor"] != ev["target"] and ev["actor"] in riichi:
+            dealt.add(ev["target"])
+    if started:
+        flush()
     return out
 
 
