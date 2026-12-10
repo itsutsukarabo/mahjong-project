@@ -59,6 +59,11 @@ def test_yakuhai_labels_for_dragons_round_and_seat_wind():
     assert yakuhai_labels(28, 2) == []
     assert yakuhai_labels(30, 1) == [], "北は数えない"
 
+    # 半荘（2026-12-10）：南場の場風は南、自風は親から数えた席の風
+    assert yakuhai_labels(28, 2, bakaze=1, oya=1) == ["yakuhai_bakaze", "yakuhai_jikaze"], "南場・親が席 1 のとき席 2 は南家"
+    assert yakuhai_labels(27, 2, bakaze=1, oya=2) == ["yakuhai_jikaze"], "南場の東は場風ではない。親の自風は東"
+    assert yakuhai_labels(27, 0, bakaze=1, oya=1) == [], "南場・親が席 1 のとき席 0 は西家"
+
 
 def test_suji_kinds_from_genbutsu():
     p = lambda n: 9 + n - 1  # noqa: E731

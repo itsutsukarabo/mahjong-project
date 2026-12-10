@@ -67,14 +67,16 @@ def dyed_suit(kinds: list[int]) -> int | None:
     return suits.pop() if len(suits) == 1 else None
 
 
-def yakuhai_labels(k: int, opp_abs_seat: int, bakaze: int = 0) -> list[str]:
-    """役牌の副露 k から付く役（三元牌・場風・自風。三麻の北は北の扱いのキーによるので数えない。1 局戦は東場、自風は席 0 から東南西）"""
+def yakuhai_labels(k: int, opp_abs_seat: int, bakaze: int = 0, oya: int = 0, n: int = 3) -> list[str]:
+    """役牌の副露 k から付く役（三元牌・場風・自風。三麻の北は北の扱いのキーによるので数えない）。
+    場風はその局の場風（0 ＝ 東）、自風は親から数えた席の風（2026-12-10：前は 1 局戦の形〔東場・席 0 が親〕に決めていて、
+    半荘の南場・親が席 0 でない局で役を取り違え、③ の L3 が 0.87 に見えていた）"""
     out = []
     if k in (31, 32, 33):
         out.append(("yakuhai_haku", "yakuhai_hatsu", "yakuhai_chun")[k - 31])
     if k == 27 + bakaze:
         out.append("yakuhai_bakaze")
-    if k == 27 + opp_abs_seat:
+    if k == 27 + (opp_abs_seat - oya) % n:
         out.append("yakuhai_jikaze")
     return out
 
@@ -139,7 +141,8 @@ class LearnedTally:
                     self.acc["L2"].append((pred, true))
             # L3
             for k in set(mk):
-                for lab in yakuhai_labels(k, (seat + rel) % self.n):
+                info = b["kyoku_start_info"][i] if "kyoku_start_info" in b else (0, 1, 0, 0, 0)
+                for lab in yakuhai_labels(k, (seat + rel) % self.n, int(info[0]), int(info[4]), self.n):
                     self.acc["L3"].append(float(a["yaku"][o][YAKU_NAMES.index(lab)]))
             # L4
             if riichi[o] > 0.5:
