@@ -1,0 +1,56 @@
+"""s3b の出発点を作る（2026-12-11、オーナーの判断）：③ のチェックポイント（u560）の重みに、候補ごとの項 pred_policy3（最後の層は 0）と、
+着順の予測の仕組みの写し（チェックポイントの stage3 の版）を足す。始めた直後の方策は元と同じ（テストで確かめる）。
+
+使い方（mahjong-project で）：python -m mjrl.s3b_init --config python/mjrl/configs/s3b.toml --ckpt runs/s3/ckpt/u0000560.pt --out runs/s3b_init/u560_p3.pt
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+import torch
+
+
+def build(cfg, ckpt: Path, dims) -> tuple[torch.nn.Module, dict]:
+    from .model import MjModel, upgrade_state_dict
+
+    src = torch.load(ckpt, map_location="cpu", weights_only=False)
+    model = MjModel(cfg.model, dims)
+    missing, unexpected = model.load_state_dict(upgrade_state_dict(src["model"]), strict=False)
+    new = sorted(k for k in missing if not (k.startswith("pred_policy3.") or k.startswith("p3_h.") or k.startswith("rank_net") ))
+    if new or unexpected:
+        raise ValueError(f"unexpected keys: missing {new} unexpected {unexpected}")
+    st = src.get("stage3")
+    if st and st.get("net") is not None:
+        model.rank_net.load_state_dict(st["net"])
+        model.rank_net_ready.fill_(True)
+    return model, {"source": str(ckpt), "source_update": src.get("update"), "rank_net": bool(st and st.get("net") is not None),
+                   "rank_net_last_retrain": (st or {}).get("last_retrain")}
+
+
+def main() -> None:
+    import mj_py
+
+    from .config import load
+    from .model import dims_of
+
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--config", required=True)
+    ap.add_argument("--ckpt", required=True)
+    ap.add_argument("--out", required=True)
+    a = ap.parse_args()
+    cfg = load(a.config)
+    e = cfg.env
+    probe = mj_py.VecEnv(rules=e.rules, num_tables=1, seed=0, reward=e.reward, overrides=e.overrides())
+    model, info = build(cfg, Path(a.ckpt), dims_of(probe))
+    out = Path(a.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    torch.save({"model": model.state_dict(), "update": info["source_update"], "name": "s3b_init"}, out)
+    out.with_suffix(".json").write_text(json.dumps(info, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(json.dumps(info))
+
+
+if __name__ == "__main__":
+    main()

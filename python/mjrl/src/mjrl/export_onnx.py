@@ -189,6 +189,9 @@ def export_model(model, cfg, out: Path, source: dict, rows: int = 500, seed: int
     import mj_py
     import onnxruntime as ort
 
+    if getattr(model, "pred_policy3", None) is not None:
+        # 2026-12-11（s3b）：方策の項がエンジン（局の後の計算）と着順の予測を挟むので、ONNX だけでは同じ方策にならない
+        raise ValueError("pred_policy3 models need the engine between the predict head and the policy term; not exportable to ONNX as is")
     model = model.eval().float().cpu()
     keys = policy_inputs(model)
     e = cfg.env

@@ -29,7 +29,10 @@ TENSOR_KEYS = ("policy", "events", "events_len", "mask", "critic", "aux", "cand_
                # D-151・D-152：予測の頭（predict_v2）の入力と答え。mj-py の古い版にはない（to_device が飛ばす）
                "opp_facts", "table_facts", "label_ron_by", "label_tenpai_rule",
                # 2026-12-10：相手ごとの足した事実（通った牌・役牌の副露）。model.opp_fact_width = 76 のモデルだけが読む
-               "opp_facts_ext")
+               "opp_facts_ext",
+               # 2026-12-11（s3b）：局の始まりの状態・判断のときの供託・席・報酬の設定。model.pred_policy3 のモデルだけが読む（局の後の計算）
+               "seat", "kyoku_start_scores", "kyoku_start_info", "kyotaku_now", "reward_rank_points", "reward_coef", "reward_base")
+RANK_KEYS = ("seat", "kyoku_start_scores", "kyoku_start_info", "kyotaku_now", "reward_rank_points", "reward_coef", "reward_base")
 
 
 @dataclass
@@ -59,8 +62,11 @@ def reads_fact_ext(cfg) -> bool:
 
 
 def row_keys(cfg) -> tuple[str, ...]:
-    """学習の行に持つ観測のキー：足した事実は、それを読むモデルのときだけ持つ（今までの設定の学習の行と結果は 1 ビットも変えない。D-147）"""
-    return TENSOR_KEYS if reads_fact_ext(cfg) else tuple(k for k in TENSOR_KEYS if k != "opp_facts_ext")
+    """学習の行に持つ観測のキー：足した事実・局の後の計算の材料は、それを読むモデルのときだけ持つ（今までの設定の学習の行と結果は 1 ビットも変えない。D-147）"""
+    keys = TENSOR_KEYS if reads_fact_ext(cfg) else tuple(k for k in TENSOR_KEYS if k != "opp_facts_ext")
+    if not getattr(cfg.model, "pred_policy3", False):
+        keys = tuple(k for k in keys if k not in RANK_KEYS)
+    return keys
 
 
 def to_device(b: dict, keys, dev: torch.device) -> dict[str, torch.Tensor]:
@@ -92,10 +98,16 @@ def forward(model: MjModel, t: dict[str, torch.Tensor], bf16: bool, critic: bool
     # D-151：相手ごとの事実・卓の事実は predict_v2 のモデルにだけ渡す（今までのモデル・テストの代わりの物の呼び方は変えない）
     extra = (t.get("opp_facts"), t.get("table_facts"), t.get("opp_facts_ext")) if getattr(model, "predict2", None) is not None else ()
     with torch.autocast(t["policy"].device.type, dtype=torch.bfloat16, enabled=bf16):
-        return model(
+        out = model(
             t["policy"], t["events"][:, :ml], t["events_len"], t["mask"], t["critic"] if critic else None,
             t.get("cand_x"), t.get("cand_waits"), *extra,
         )
+    if getattr(model, "pred_policy3", None) is not None:
+        # 2026-12-11（s3b）：局の後の計算（エンジン・着順の予測）を挟んで、候補ごとの項を足す
+        from .rank_contrib import add_policy3
+
+        out = add_policy3(model, out, t)
+    return out
 
 
 class Collector:
@@ -160,6 +172,10 @@ class Collector:
             bank = PredictorBank(RuleRankPredictor(self.num_players))
             self.s3 = {"bank": bank, "ledger": Ledger(bank), "data": RankData(self.num_players, cfg.stage3.data_cap),
                        "presets": {}, "net": None, "reports": [], "last_retrain": 0}
+            if cfg.stage3.init_net_from:
+                # 2026-12-11（s3b・s3c）：③ の続き。もとの実験の着順の予測の仕組みを最初の版にする（学ばせ直しはそこから続ける）
+                st = torch.load(cfg.stage3.init_net_from, map_location="cpu", weights_only=False)["stage3"]
+                self.s3_load({**st, "last_retrain": 0, "reports": []})
 
     def _assign_new_games(self, table: np.ndarray, game_id: np.ndarray) -> None:
         new = self.table_game[table] != game_id
@@ -201,6 +217,10 @@ class Collector:
             parts.append(rows.t)
         if self.s3 is not None:
             self._s3_maybe_retrain()
+            if getattr(model, "pred_policy3", None) is not None and self.s3["net"] is not None:
+                # s3b：方策の項が読む着順の予測の仕組みを、今の版に写す（その対局の版でなく今の版。材料として使う）
+                model.rank_net.load_state_dict(self.s3["net"].state_dict())
+                model.rank_net_ready.fill_(True)
         n = base
         model.eval()
         for step in range(cfg.ppo.steps_per_update):

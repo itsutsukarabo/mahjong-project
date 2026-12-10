@@ -58,6 +58,15 @@ class ModelCfg:
     # L3：役牌をポン・槓した相手の、その役牌の役の予測を作りで 1 にする（立直している相手を聴牌に置くのと同じく、ルールで決まる事実。
     # opp_fact_width = 76 のときだけ使える）
     yakuhai_fixed: bool = False
+    # 2026-12-11（オーナーの判断、s3b）：方策の候補ごとの項に、予測の頭の材料を全部（相手ごとの放銃・和了する人・和了した人ごとの点の動き・
+    # 点差・局の後の着順の確率・着順への寄与・待ちの残り）入れる、少し大きな項（mjrl.rank_contrib.POLICY3_FEATS）。最後の層は 0 で始める。
+    # 着順の予測の仕組み（RankNet）の写しをモデルの中に持つ（学習はしない。③ の学ばせ直しのたびに写す）。predict_v2 と一緒に使う
+    pred_policy3: bool = False
+    # pred_policy3 の局の後の計算に使うルール（Config を読むときに env から入れる）と、着順の予測の仕組みの大きさ・配給原点
+    rank_rules: str = ""
+    rank_overrides: str = ""
+    rank_hidden: int = 64
+    rank_start_points: int = 35000
 
 
 @dataclass
@@ -145,6 +154,8 @@ class Stage3Cfg:
     hidden: int = 64
     # 配給原点（予測の仕組みの入力の持ち点の基準）
     start_points: int = 35000
+    # 2026-12-11（s3b・s3c）：③ の続きを始めるとき、このチェックポイントの着順の予測の仕組み（stage3 の版）を最初の版にする（空なら版 0）
+    init_net_from: str = ""
 
 
 @dataclass
@@ -364,7 +375,15 @@ def _merge(obj: Any, d: dict[str, Any], path: str = "") -> Any:
 
 
 def from_dict(d: dict[str, Any]) -> Config:
-    return _merge(Config(), d)
+    cfg = _merge(Config(), d)
+    m = cfg.model
+    if m.pred_policy3 and not m.rank_rules:
+        # s3b：局の後の計算は学習の対局と同じルールで
+        m.rank_rules = cfg.env.rules
+        m.rank_overrides = cfg.env.overrides()
+        m.rank_hidden = cfg.stage3.hidden
+        m.rank_start_points = cfg.stage3.start_points
+    return cfg
 
 
 def load(path: str | Path) -> Config:

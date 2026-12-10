@@ -160,6 +160,26 @@ class MjModel(nn.Module):
             nn.init.zeros_(self.pred_policy2[-1].bias)
             self.register_buffer("discard_kind_t", torch.from_numpy(discard_kind()), persistent=False)
             self.register_buffer("cf_index_t", torch.from_numpy(cand_feature_index()), persistent=False)
+        self.pred_policy3 = None
+        if getattr(cfg, "pred_policy3", False):
+            # 2026-12-11（s3b）：予測の材料を全部読む候補ごとの項（mjrl.rank_contrib）。前の項（pred_policy2：入力 10・隠れ 32・1 層）より強く、
+            # 材料 37 と幹の状態の写し 32 を読む 2 層（128・64）。最後の層は 0 で始める（始めた直後の方策は前と同じ）
+            from .rank_contrib import POLICY3_FEATS
+            from .stage3 import RankNet
+
+            if self.predict2 is None:
+                raise ValueError("pred_policy3 needs predict_v2")
+            n = int(cfg.predict_players)
+            self.p3_h = nn.Linear(d, 32)
+            self.pred_policy3 = nn.Sequential(nn.Linear(POLICY3_FEATS + 32, 128), nn.GELU(), nn.Linear(128, 64), nn.GELU(), nn.Linear(64, 1))
+            nn.init.zeros_(self.pred_policy3[-1].weight)
+            nn.init.zeros_(self.pred_policy3[-1].bias)
+            # 着順の予測の仕組みの写し（学習しない。③ の学ばせ直しのたびに Collector が写す。まだなければ版 0：今の持ち点の順位）
+            self.rank_net = RankNet(n, int(getattr(cfg, "rank_hidden", 64)))
+            for p_ in self.rank_net.parameters():
+                p_.requires_grad_(False)
+            self.register_buffer("rank_net_ready", torch.zeros((), dtype=torch.bool))
+            self.rank_env = (str(getattr(cfg, "rank_rules", "")), str(getattr(cfg, "rank_overrides", "")), int(getattr(cfg, "rank_start_points", 35000)))
         self.cand_kan = bool(getattr(cfg, "cand_kan", False))
         if self.cand_kan:
             if not self.cand_v2 or dims.cand_x < CAND_X_KAN:

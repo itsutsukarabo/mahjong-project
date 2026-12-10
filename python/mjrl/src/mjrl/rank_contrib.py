@@ -35,14 +35,16 @@ def state_features_batch(info: np.ndarray, scores: np.ndarray, n: int, start_poi
 
 @torch.no_grad()
 def batch_value(net, info: np.ndarray, scores: np.ndarray, seats: np.ndarray, rank_points: np.ndarray, coef: np.ndarray, base: np.ndarray,
-                n: int, start_points: int, dev) -> np.ndarray:
-    """V(状態, 席) をまとめて（net が None なら版 0：今の持ち点の順位と持ち点）"""
+                n: int, start_points: int, dev, marginals: bool = False):
+    """V(状態, 席) をまとめて（net が None なら版 0：今の持ち点の順位と持ち点）。marginals なら席ごとの着順の確率 (B, n 席, n 着順) も"""
     pl = np.array(perms(n))  # (P, n)
     if net is None:
         from .stage3 import rule_ranks
 
-        rk = np.array([rule_ranks(tuple(s[:n]))[int(t)] for s, t in zip(scores, seats)])
-        return rank_points[np.arange(len(rk)), rk] + coef * (scores[np.arange(len(rk)), seats] - base)
+        rks = np.array([rule_ranks(tuple(int(x) for x in s[:n])) for s in scores]).reshape(-1, n)
+        rk = rks[np.arange(len(rks)), seats]
+        v = rank_points[np.arange(len(rk)), rk] + coef * (scores[np.arange(len(rk)), seats] - base)
+        return (v, np.eye(n)[rks]) if marginals else v
     seat_f, table_f = state_features_batch(info, scores, n, start_points, dev)
     pl_logit, adj = net(seat_f, table_f)
     p = torch.softmax(pl_logit.float(), -1)  # (B, P)
@@ -54,7 +56,11 @@ def batch_value(net, info: np.ndarray, scores: np.ndarray, seats: np.ndarray, ra
     exp_score = torch.as_tensor(scores[:, :n], dtype=torch.float32, device=dev) + adj.float() * 10000.0
     v_score = torch.as_tensor(coef, dtype=torch.float32, device=dev) * (exp_score[torch.arange(len(seats), device=dev), seats_t]
                                                                         - torch.as_tensor(base, dtype=torch.float32, device=dev))
-    return (v_rank + v_score).double().cpu().numpy()
+    v = (v_rank + v_score).double().cpu().numpy()
+    if not marginals:
+        return v
+    onehot = torch.nn.functional.one_hot(pl_t, n).float()  # (P, n 席, n 着順)
+    return v, torch.einsum("bp,psk->bsk", p, onehot).double().cpu().numpy()
 
 
 def contributions(rows: np.ndarray, winner_prob: np.ndarray, dgw: np.ndarray, draw_delta: np.ndarray, draw_tenpai: np.ndarray, b: dict,
@@ -100,16 +106,73 @@ def contributions(rows: np.ndarray, winner_prob: np.ndarray, dgw: np.ndarray, dr
     base = np.repeat(b["reward_base"][rows].astype(np.float64), K)
     st_seat = np.repeat(seat, K)
     v = np.zeros(P * K)
+    marg = np.zeros((P * K, n, n))
     if over.any():
+        ro = res["ranks"][over].astype(np.int64) - 1
+        marg[over] = np.eye(n)[ro]
         rk = res["ranks"][over][np.arange(int(over.sum())), st_seat[over]] - 1
         v[over] = rp[over][np.arange(len(rk)), rk] + coef[over] * (res["next_scores"][over][np.arange(len(rk)), st_seat[over]] - base[over])
     nx = ~over
     if nx.any():
-        v[nx] = batch_value(net, res["next_info"][nx], res["next_scores"][nx].astype(np.float64), st_seat[nx], rp[nx], coef[nx], base[nx], n,
-                            start_points, dev)
+        v[nx], marg[nx] = batch_value(net, res["next_info"][nx], res["next_scores"][nx].astype(np.float64), st_seat[nx], rp[nx], coef[nx], base[nx],
+                                      n, start_points, dev, marginals=True)
     v = v.reshape(P, K)
     mass = np.maximum(prob.sum(1), 1e-12)
     ve = (prob * v).sum(1) / mass
+    m_abs = (prob[:, :, None, None] * marg.reshape(P, K, n, n)).sum(1) / mass[:, None, None]  # (P, 席, 着順)
+    m_rel = np.take_along_axis(m_abs, rel_to_abs[:, :, None].repeat(n, 2), axis=1)  # 相対の席の順
     v0 = batch_value(net, info, start.astype(np.float64), seat, b["reward_rank_points"][rows][:, :n].astype(np.float64),
                      b["reward_coef"][rows].astype(np.float64), b["reward_base"][rows].astype(np.float64), n, start_points, dev)
-    return {"value": ve, "change": ve - v0}
+    return {"value": ve, "change": ve - v0, "rank_probs": m_rel}
+
+
+# 2026-12-11（s3b）：方策の候補ごとの項（model.pred_policy3）が読む材料の数。並び：放銃 1・相手ごとの放銃 2・和了する人 4・
+# 和了した人ごとの点の動き 9（1 万点単位）・この局の点の動き 3・各相手との点差の変化 2・待ちの残り 2・局の後の着順の確率 9（相対の席 × 着順）・
+# 期待の着順 3（÷ 3）・局の後の V の見込み 1・着順への寄与（V の変化 × 10）1
+POLICY3_FEATS = 37
+
+
+def policy3_features(model, out, t: dict) -> torch.Tensor:
+    """forward の出力 out（予測の頭）と行の材料 t から、候補ごとの材料 (P, POLICY3_FEATS)。予測は止めた値（勾配を流さない）"""
+    n = 3
+    pd = out.pred
+    bb = pd["b"]
+    rows = pd["rows"]
+    missing = [k for k in ("seat", "kyoku_start_scores", "kyoku_start_info", "kyotaku_now", "reward_rank_points", "reward_coef", "reward_base")
+               if k not in t]
+    if missing:
+        raise ValueError(f"pred_policy3 needs {missing} in the batch (rollout.TENSOR_KEYS, mj-py 2026-12-10)")
+    rows_np = rows.cpu().numpy()
+    b = {k: t[k].cpu().numpy() for k in ("seat", "kyoku_start_scores", "kyoku_start_info", "kyotaku_now", "reward_rank_points", "reward_coef",
+                                           "reward_base")}
+    rules, overrides, start_points = model.rank_env
+    net = model.rank_net if bool(model.rank_net_ready) else None
+    wp = bb["winner_prob"].detach().float()
+    dgw = bb["delta_given_winner"].detach().float()
+    delta = bb["delta"].detach().float()
+    c = contributions(rows_np, wp.cpu().numpy(), dgw.cpu().numpy(), bb["draw_delta"].detach().float().cpu().numpy(),
+                      pd["a"]["draw_tenpai"][rows].detach().float().cpu().numpy(), b, rules, overrides, net, n, start_points, wp.device)
+    dev = wp.device
+    rp = torch.as_tensor(c["rank_probs"], dtype=torch.float32, device=dev)  # (P, n, n)
+    exp_rank = (rp * torch.arange(1, n + 1, device=dev).float()).sum(-1) / n
+    gap = delta[:, :1] - delta[:, 1:]
+    x = torch.cat([bb["deal_in_prob"].detach().float().unsqueeze(-1), bb["deal_in_by"].detach().float(), wp, dgw.reshape(len(rows_np), -1), delta, gap,
+                   pd["wait_wall"].detach().float().unsqueeze(-1), pd["wait_visible"].detach().float().unsqueeze(-1), rp.reshape(len(rows_np), -1), exp_rank,
+                   torch.as_tensor(c["value"], dtype=torch.float32, device=dev).unsqueeze(-1),
+                   torch.as_tensor(c["change"] * 10.0, dtype=torch.float32, device=dev).unsqueeze(-1)], -1)
+    assert x.shape[1] == POLICY3_FEATS, x.shape
+    return x
+
+
+def add_policy3(model, out, t: dict):
+    """候補ごとの項 pred_policy3（材料 ＋ 幹の状態の写し）を logits に足した Output"""
+    import dataclasses
+
+    pd = out.pred
+    if pd is None or len(pd["rows"]) == 0:
+        return out
+    x = policy3_features(model, out, t)
+    hp = model.p3_h(pd["h"][pd["rows"]].float())
+    term = model.pred_policy3(torch.cat([x, hp], -1)).squeeze(-1).float()
+    logits = out.logits.index_put((pd["rows"], pd["acts"]), term, accumulate=True)
+    return dataclasses.replace(out, logits=logits)
