@@ -19,6 +19,8 @@ export interface Observation {
   cand_waits: number[];
   opp_facts: number[];
   table_facts: number[];
+  /** 相手ごとの足した事実（3 × 40、③ のモデルから。manifest の inputs にあるモデルにだけ渡す：toFeeds は manifest の入力だけを作る） */
+  opp_facts_ext: number[];
 }
 
 export interface OpponentInput {
@@ -135,6 +137,7 @@ export function observationRow(o: Observation): Row {
     cand_waits: o.cand_waits,
     opp_facts: o.opp_facts,
     table_facts: o.table_facts,
+    opp_facts_ext: o.opp_facts_ext,
   };
 }
 

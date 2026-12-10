@@ -52,6 +52,8 @@ pub struct ModelInputs {
     pub cand_waits: Vec<i64>,
     pub opp_facts: Vec<f32>,
     pub table_facts: Vec<f32>,
+    /// 相手ごとの足した事実（3 × 40、2026-12-10 の ③ の準備〔D-161〕。読むモデルの manifest の inputs にあるときだけ渡す）
+    pub opp_facts_ext: Vec<f32>,
 }
 
 impl ModelInputs {
@@ -79,6 +81,7 @@ impl ModelInputs {
             cand_waits: o.cand_waits.iter().map(|&x| x as i64).collect(),
             opp_facts: o.opp_facts,
             table_facts: o.table_facts,
+            opp_facts_ext: o.opp_facts_ext,
         }
     }
 
@@ -92,6 +95,7 @@ impl ModelInputs {
             "cand_waits": self.cand_waits,
             "opp_facts": self.opp_facts,
             "table_facts": self.table_facts,
+            "opp_facts_ext": self.opp_facts_ext,
         })
     }
 }
@@ -131,6 +135,7 @@ pub const KNOWN_INPUTS: &[&str] = &[
     "cand_waits",
     "opp_facts",
     "table_facts",
+    "opp_facts_ext",
 ];
 
 /// manifest.json がこの対局で使えるか。使えない理由の一覧（空なら使える）と、エンジンの側の値
@@ -529,6 +534,7 @@ pub fn match_fixture(fx: &Fixture, reward_offset: usize) -> Result<Value, String
                     ("cand_x", &mine.cand_x),
                     ("opp_facts", &mine.opp_facts),
                     ("table_facts", &mine.table_facts),
+                    ("opp_facts_ext", &mine.opp_facts_ext),
                 ] {
                     if has(name) {
                         put(name, fdiff(mine_v, &fx.f32s(name, r).unwrap_or_default()));
@@ -616,6 +622,10 @@ mod tests {
         assert_eq!(x.cand_waits.len(), mj_features::obs::CAND_WAIT_SLOTS);
         assert_eq!(x.opp_facts.len(), 3 * mj_features::obs::OPP_FACT_WIDTH);
         assert_eq!(x.table_facts.len(), mj_features::obs::TABLE_FACTS);
+        assert_eq!(
+            x.opp_facts_ext.len(),
+            3 * mj_features::obs::OPP_FACT_EXT_WIDTH
+        );
         assert_eq!(
             reward_section(&x.policy, 435),
             vec![1.0, 0.0, -1.0, 0.0, 0.0, 0.0]
@@ -734,6 +744,13 @@ mod tests {
                         "table_facts",
                         x.table_facts.iter().flat_map(|v| v.to_le_bytes()).collect(),
                     );
+                    put(
+                        "opp_facts_ext",
+                        x.opp_facts_ext
+                            .iter()
+                            .flat_map(|v| v.to_le_bytes())
+                            .collect(),
+                    );
                     let pick = mj_features::action_to_id(&d.choices[0]).unwrap().0 as usize;
                     let lg: Vec<f32> = (0..NUM_ACTIONS)
                         .map(|i| {
@@ -758,7 +775,7 @@ mod tests {
                 game.step(&acts).unwrap();
             }
         }
-        let shapes: [(&str, &str, Vec<usize>); 9] = [
+        let shapes: [(&str, &str, Vec<usize>); 10] = [
             ("policy", "float32", vec![n, 441]),
             ("events", "int16", vec![n, MAX_EVENTS, EVENT_FIELDS]),
             ("events_len", "int32", vec![n]),
@@ -778,6 +795,11 @@ mod tests {
                 "table_facts",
                 "float32",
                 vec![n, mj_features::obs::TABLE_FACTS],
+            ),
+            (
+                "opp_facts_ext",
+                "float32",
+                vec![n, 3, mj_features::obs::OPP_FACT_EXT_WIDTH],
             ),
             ("logits_torch", "float32", vec![n, NUM_ACTIONS]),
         ];

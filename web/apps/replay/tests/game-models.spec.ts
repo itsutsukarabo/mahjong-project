@@ -78,6 +78,14 @@ test("models against models (and RuleBot) for 50 games inside the worker; decisi
     expect(r.errors).toEqual([]);
     expect(r.games).toBe(25);
   }
+  // ③ の出発点（opp_facts_ext を読むモデル）があれば、それも相手に（足した入力を渡して打てる）
+  const s3 = has("s3_init@");
+  if (s3) {
+    const r3 = await page.evaluate((seats) => window.__game.selfplay(10, 9000, seats), [onnx(s3.id), onnx(a!.id), { kind: "rulebot" as const }]);
+    console.log(`selfplay with s3_init: ${JSON.stringify(r3)}`);
+    expect(r3.errors).toEqual([]);
+    expect(r3.games).toBe(10);
+  }
   const t = await page.evaluate(() => window.__game.timing());
   console.log(`decision time: ${JSON.stringify(t)}`);
   expect(t.count).toBeGreaterThan(500);

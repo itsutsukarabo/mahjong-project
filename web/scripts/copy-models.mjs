@@ -28,7 +28,7 @@ if (!existsSync(from)) {
 }
 
 /** 実験ごとの呼び名（画面の一覧の説明） */
-const ROLE = { "s2b-B": "基準", s2c: "s2c の最良", s2d: "s2d の最新" };
+const ROLE = { "s2b-B": "基準", s2c: "s2c の最良", s2d: "s2d の最新", s3_init: "③ の出発点", s3: "③ の最新" };
 const sha256 = (p) => createHash("sha256").update(readFileSync(p)).digest("hex");
 
 const entries = [];

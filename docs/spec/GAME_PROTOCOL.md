@@ -1,6 +1,6 @@
 # 対戦モードのやり取り（GAME_PROTOCOL）
 
-状態：第3版（2026-12-10：半荘〔§2・§3・§5〕、rows.json のない書き出しは使わない〔§6.2・§7〕）。第2版（2026-12-07、段 G3：相手に学習したモデル〔ONNX〕を選べる。§3・§6）。第1版（2026-12-06、段 G1）。人が AI と打つ対戦モードで、**局を進める側**と**画面**の間でやり取りする中身を決める。
+状態：第4版（2026-12-10：③ のモデルの入力 opp_facts_ext〔§6〕。第3版：半荘〔§2・§3・§5〕、rows.json のない書き出しは使わない〔§6.2・§7〕）。第2版（2026-12-07、段 G3：相手に学習したモデル〔ONNX〕を選べる。§3・§6）。第1版（2026-12-06、段 G1）。人が AI と打つ対戦モードで、**局を進める側**と**画面**の間でやり取りする中身を決める。
 
 - G1 では局を進める側は**ブラウザの Worker**（`web/packages/engine/src/game-worker.ts`、エンジンは WASM の `GameSession`、`crates/mj-wasm/src/game.rs`）。画面はメインのスレッド（`web/apps/replay/game.html`）
 - Phase 3 で対戦サーバーに置き換えるときは、同じ中身を WebSocket で送る。**画面はこの文書の中身だけを使う**ので、そのまま使える
@@ -65,7 +65,7 @@
   interface Opponent { readonly name: string; choose(input: OpponentInput): Promise<string> }
   ```
   - `choices` は AI・ボットの表記（DECISION_POINTS §5。北抜きは `kita` 1 つ、D-147）。返すのはそのどれか
-  - `observation()` は `GameSession.observation(seat)`：選択肢と、モデルの入力の全部（ONNX_EXPORT §2.1 の `policy`・`events`・`events_len`・`mask`・`cand_x`・`cand_waits`・`opp_facts`・`table_facts`）。作るのは mj-features の `Observer::observe` だけ（D-043）。mj-wasm がするのは学習の側（mj-py の `pack`）と同じ並べ方だけ（`events` を 192 行にして足りない行を −1、`events_len`、`cand_waits` を i64 に。`crates/mj-wasm/src/model.rs`）
+  - `observation()` は `GameSession.observation(seat)`：選択肢と、モデルの入力の全部（ONNX_EXPORT §2.1 の `policy`・`events`・`events_len`・`mask`・`cand_x`・`cand_waits`・`opp_facts`・`table_facts`、2026-12-10 から `opp_facts_ext`〔相手ごとの足した事実 3 × 40、③ のモデルが読む。D-161〕）。モデルには manifest の `inputs` にある入力だけを渡す（今までのモデルには `opp_facts_ext` を渡さない）。作るのは mj-features の `Observer::observe` だけ（D-043）。mj-wasm がするのは学習の側（mj-py の `pack`）と同じ並べ方だけ（`events` を 192 行にして足りない行を −1、`events_len`、`cand_waits` を i64 に。`crates/mj-wasm/src/model.rs`）
 - **RuleBot**（`RuleBotOpponent`）：観測を使わず、Worker の中のエンジンの `GameSession.rulebot(seat)`
 - **学習したモデル**（`OnnxOpponent`、段 G3）：Worker の中で onnxruntime-web（1.31.1 に固定、WASM・1 スレッド）。manifest の `inputs` の順・型・形でテンソルを作り（batch 1）、出力の logits の、使える行動の中から選ぶ。`selection`：`greedy`（logits の一番大きい行動、既定）／`sample`（softmax の確率で抽選）。番号 → 表記はエンジン（mj-wasm の `action_name`、ACTION_SPACE）。選んだ表記が選択肢になければ例外。同じモデルは席どうしで 1 つの InferenceSession を使い回す
 - 時間（`botDelayMs`）は打ち手ではなく局を進める側が決める（打ち手が速くても遅くても、見え方は同じ）
@@ -78,9 +78,10 @@
 次の全部が合うモデルだけ選べる（画面では選べない項目にし、理由を出す）：
 - `format` が `mj-onnx-policy/1`
 - ルール：manifest の `rules.preset`・`rules.overrides` から作ったルールが、対局のルール（選んだ形：天鳳三麻の 1 局戦か半荘）と同じ。今のモデルは 1 局戦で学んだので、半荘では選べない
+- ③ の半荘のモデル（manifest のルールが天鳳三麻の半荘）は半荘の対局でだけ選べる（1 局戦のモデルは半荘で、半荘のモデルは 1 局戦で選べない）
 - 確かめの資料の行ごとの局面の場所（`fixture.rows_file`、rows.json）がある（2026-12-10。ない古い書き出しは局面を作り直して確かめられないので使わない）
 - 行動の番号表の版：`actions.names_sha256`（325 個の表記を改行でつないだものの sha256）が、エンジン（mj-features の番号表）から作った値と同じ。違えば読み込まない
-- 観測の形：`policy_dim`（441）、`rule_feature_keys_sha256`、`max_events`（192）がエンジンと同じ。入力の名前が §6 の 8 つのどれか。`reward.spec` が `tenhou-sanma-7dan+`
+- 観測の形：`policy_dim`（441）、`rule_feature_keys_sha256`、`max_events`（192）がエンジンと同じ。入力の名前が §6 の 9 つのどれか。`reward.spec` が `tenhou-sanma-7dan+`
 
 ### 6.3 モデルの写し
 - 学習のセッションの書き出し（`C:\Users\tetsu\mahjong-dev\exports\<実験>\u<更新>\`、ONNX_EXPORT）は読むだけ。`pnpm models`（`web/scripts/copy-models.mjs`）が `web/apps/replay/public/models/<実験>@u<更新>/` に写す（git に入れない）。実験ごとに一番新しい更新だけ（`--all` で全部）。manifest の `verification.ok` が true で、model.onnx の sha256 が manifest と同じものだけ写す。一覧は `public/models/index.json`
