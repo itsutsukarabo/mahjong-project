@@ -45,6 +45,8 @@ class Rows:
     reward: np.ndarray = field(default_factory=lambda: np.zeros(0, np.float64))
     done: np.ndarray = field(default_factory=lambda: np.zeros(0, bool))
     next: np.ndarray = field(default_factory=lambda: np.zeros(0, np.int64))
+    # 局の結果の答え（D-100）の鍵：1 局戦は game_id、③ の半荘は game_id × 64 ＋ 局の番号（2026-12-10）
+    okey: np.ndarray = field(default_factory=lambda: np.zeros(0, np.int64))
 
     def __len__(self) -> int:
         return len(self.table)
@@ -147,6 +149,14 @@ class Collector:
         # D-116：結果の予測の頭が学ぶ、終わった対局の行（直近 outcome_buffer_updates 回の更新分。CPU に置く）
         self.pred_buffer: list[tuple[int, dict]] = []
         self.pred_new: dict | None = None
+        # ③（2026-12-10）：着順の予測の仕組み（版の固定）、局ごとの報酬の帳簿、学ばせるデータ。席の報酬のプリセットは行から取っておく
+        self.s3 = None
+        if cfg.reward.stage == "3":
+            from .stage3 import Ledger, PredictorBank, RankData, RuleRankPredictor
+
+            bank = PredictorBank(RuleRankPredictor(self.num_players))
+            self.s3 = {"bank": bank, "ledger": Ledger(bank), "data": RankData(self.num_players, cfg.stage3.data_cap),
+                       "presets": {}, "net": None, "reports": [], "last_retrain": 0}
 
     def _assign_new_games(self, table: np.ndarray, game_id: np.ndarray) -> None:
         new = self.table_game[table] != game_id
@@ -180,10 +190,14 @@ class Collector:
         R = np.zeros(cap)
         D = np.zeros(cap, bool)
         N = np.full(cap, -1, np.int64)
+        OK = np.zeros(cap, np.int64)
         if base:
             TB[:base], SE[:base], GI[:base], ST[:base] = rows.table, rows.seat, rows.game_id, rows.step
             P[:base], R[:base], D[:base], N[:base] = rows.phi, rows.reward, rows.done, rows.next
+            OK[:base] = rows.okey
             parts.append(rows.t)
+        if self.s3 is not None:
+            self._s3_maybe_retrain()
         n = base
         model.eval()
         for step in range(cfg.ppo.steps_per_update):
@@ -244,6 +258,12 @@ class Collector:
                     phi = -coef * sh
                     prev = self.last[key]
                     has = prev >= 0
+                    if self.s3 is not None:
+                        # ③：前の行が別の局なら、前の行で局を区切る（形 A）。報酬 V(この行の局の始まり) − V(前の行の局の始まり)
+                        has = has & ~self._s3_rows(b, li, idx, key, D, R, P)
+                        OK[idx] = game_id[li] * 64 + b["kyoku_idx"][li].astype(np.int64)
+                    else:
+                        OK[idx] = game_id[li]
                     N[prev[has]] = idx[has]
                     R[prev[has]] += gamma * phi[has] - P[prev[has]]
                     self.last[key] = idx
@@ -264,8 +284,10 @@ class Collector:
                 fin = [f for f in self.batch["finished"] if f.get("branch") is None]
                 fbr = [f for f in self.batch["finished"] if f.get("branch") is not None]
                 if fbr and self.recheck is not None:
-                    self.recheck.finished(fbr, terminal_reward(cfg.reward, finished_arrays(fbr)))
-                if fin and cfg.model.predict:
+                    self.recheck.finished(fbr, self._s3_branch_values(fbr) if self.s3 is not None else terminal_reward(cfg.reward, finished_arrays(fbr)))
+                if self.s3 is not None:
+                    self._s3_kyoku_ends(self.batch.get("kyoku_ends", []))
+                if fin and cfg.model.predict and self.s3 is None:
                     for f in fin:
                         st_ = f["stats"]
                         ws = [s_ for s_ in range(self.num_players) if st_["hora"][s_] > 0]
@@ -281,7 +303,8 @@ class Collector:
                     labels = np.where(models == LATEST, "latest", np.char.add("v", models.astype(str)))
                     accum.add(fa, labels)
                     # 局の終わり：学習する席の最後の行に報酬（①-a：和了 = +1）と終わりの印
-                    term = terminal_reward(cfg.reward, fa)
+                    # ③：最後の行には 本当の最終の報酬 − V(最後の行の局の始まり)（帳簿）
+                    term = terminal_reward(cfg.reward, fa) if self.s3 is None else self._s3_terminal(fin)
                     lat = models == LATEST
                     tl = term[:, : self.num_players]
                     self.term_sum += float(tl[lat].sum())
@@ -300,6 +323,8 @@ class Collector:
                         D[li_] = True
                         R[li_] += term[m, s_] - P[li_]
                         self.last[key] = -1
+                    if self.s3 is not None:
+                        self._s3_release(fin)
                     # 次の対局が同じ卓で始まったら、席の割り当ては次の観測で付け直す
                     self.table_game[ft] = -1
                     self.games += len(fin)
@@ -307,7 +332,7 @@ class Collector:
                     self.overflow_rows += int(fa["overflow"].sum())
         with timer("bookkeeping"):
             if cfg.model.predict and parts:
-                self._attach_outcomes(parts, GI[:n], SE[:n])
+                self._attach_outcomes(parts, OK[:n], SE[:n])
             out = Rows(
                 t=({k: torch.cat([p[k] for p in parts]) for k in parts[0]} | getattr(self, "_labels", {}))
                 if parts
@@ -320,10 +345,128 @@ class Collector:
                 reward=R[:n].copy(),
                 done=D[:n].copy(),
                 next=N[:n].copy(),
+                okey=OK[:n].copy(),
             )
             if cfg.model.predict and parts:
                 self._stash_and_ready(out)
         return out
+
+    # ---- ③（2026-12-10、STAGE3_PLAN §6）
+    def _s3_preset(self, b: dict, i: int):
+        from .stage3 import Preset
+
+        return Preset(tuple(float(x) for x in b["reward_rank_points"][i]), float(b["reward_coef"][i]), int(b["reward_base"][i]))
+
+    def _s3_rows(self, b: dict, li: np.ndarray, idx: np.ndarray, key: np.ndarray, D: np.ndarray, R: np.ndarray, P: np.ndarray) -> np.ndarray:
+        """学習する席の新しい行を帳簿に足す。前の行が別の局なら、前の行で局を区切る（終わりの印と報酬 V(この行の局の始まり) − V(前の行の局の始まり)）。
+        区切った行は True（次の行につながない）"""
+        from .stage3 import KState
+
+        n = self.num_players
+        led, data = self.s3["ledger"], self.s3["data"]
+        closed = np.zeros(len(li), bool)
+        for j, i in enumerate(li):
+            g, s_ = int(b["game_id"][i]), int(b["seat"][i])
+            st = KState.from_row(b["kyoku_start_scores"][i], b["kyoku_start_info"][i], n)
+            pr = self._s3_preset(b, i)
+            self.s3["presets"][(g, s_)] = pr
+            data.add_state(g, st)
+            r = led.row(int(key[j]), int(idx[j]), g, int(b["kyoku_idx"][i]), st, s_, pr)
+            if r is not None:
+                pi, v = r
+                assert pi == self.last[key[j]], "the ledger and the row chain agree"
+                D[pi] = True
+                R[pi] += v - P[pi]
+                closed[j] = True
+        return closed
+
+    def _s3_kyoku_ends(self, recs: list) -> None:
+        """終わった局：着順の予測の仕組みの学ばせるデータ（局の始まりの状態）と、予測の頭の局ごとの答え（D-100、鍵は game_id × 64 ＋ 局）"""
+        from .stage3 import KState
+
+        for r in recs:
+            g = int(r["game_id"])
+            self.s3["data"].add_state(g, KState.from_dict(r["start"]))
+            if self.cfg.model.predict:
+                ws = list(r["winners"])
+                draw = [bool(x) for x in r["tenpai"][: self.num_players]] if r["exhaustive"] else None
+                self.game_outcome[g * 64 + int(r["kyoku_idx"])] = (ws[0] if ws else -1, [int(x) for x in r["deltas"][: self.num_players]],
+                                                                   r["yaku_label"], draw)
+
+    def _s3_terminal(self, fin: list[dict]) -> np.ndarray:
+        """対局の終わり：席の最後の行に 本当の最終の報酬（② と同じ rewards_normalized）− V(最後の行の局の始まり)"""
+        term = np.zeros((len(fin), self.seats))
+        led = self.s3["ledger"]
+        for gi, f in enumerate(fin):
+            g, t_ = int(f["game_id"]), int(f["table"])
+            for s_ in range(self.num_players):
+                r = led.finish(t_ * self.seats + s_, g, float(f["rewards_normalized"][s_]))
+                if r is not None:
+                    term[gi, s_] = r[1]
+        return term
+
+    def _s3_release(self, fin: list[dict]) -> None:
+        for f in fin:
+            g = int(f["game_id"])
+            self.s3["data"].finish(g, tuple(int(x) for x in f["scores"][: self.num_players]), tuple(int(x) - 1 for x in f["ranks"][: self.num_players]))
+            self.s3["bank"].release(g)
+            for s_ in range(self.num_players):
+                self.s3["presets"].pop((g, s_), None)
+
+    def _s3_branch_values(self, fbr: list[dict]) -> np.ndarray:
+        """半荘の枝分かれの卓（D-099）の結果：局の終わりの V(次の局の始まり)（終局なら本当の最終の報酬）。V の版はもとの対局のもの"""
+        from .stage3 import KState, value
+
+        out = np.zeros((len(fbr), self.seats))
+        for i, f in enumerate(fbr):
+            rec = f.get("kyoku_end")
+            g = int(f["game_id"])
+            for s_ in range(self.num_players):
+                if rec is None or rec["game_over"]:
+                    out[i, s_] = float(f["rewards_normalized"][s_])
+                    continue
+                pr = self.s3["presets"].get((g, s_))
+                if pr is not None:
+                    out[i, s_] = float(value(self.s3["bank"].for_game(g), [KState.from_dict(rec["next"])], [s_], [pr])[0])
+        return out
+
+    def _s3_maybe_retrain(self) -> None:
+        """着順の予測の仕組みを stage3.retrain_every 回の更新ごとに学ばせ直す（新しい版は、これから始まる対局から使う）"""
+        from .stage3 import NetRankPredictor, train_rank_net
+
+        c = self.cfg.stage3
+        if self.update_idx - self.s3["last_retrain"] < c.retrain_every or len(self.s3["data"].states) < c.min_states:
+            return
+        net, rep = train_rank_net(self.s3["data"], c.start_points, epochs=c.epochs, lr=c.lr, hidden=c.hidden, seed=self.update_idx,
+                                  init=self.s3["net"])
+        v = self.s3["bank"].add(NetRankPredictor(net, self.num_players, c.start_points, f"u{self.update_idx}"))
+        self.s3["net"] = net
+        self.s3["last_retrain"] = self.update_idx
+        self.s3["reports"].append({"update": self.update_idx, "version": v, **rep})
+
+    def s3_state(self) -> dict:
+        net = self.s3["net"]
+        return {"net": None if net is None else net.state_dict(), "hidden": self.cfg.stage3.hidden, "last_retrain": self.s3["last_retrain"],
+                "reports": self.s3["reports"][-20:]}
+
+    def s3_load(self, st: dict) -> None:
+        from .stage3 import NetRankPredictor, RankNet
+
+        self.s3["last_retrain"] = st["last_retrain"]
+        self.s3["reports"] = list(st["reports"])
+        if st["net"] is not None:
+            net = RankNet(self.num_players, st["hidden"])
+            net.load_state_dict(st["net"])
+            self.s3["net"] = net
+            self.s3["bank"].add(NetRankPredictor(net, self.num_players, self.cfg.stage3.start_points, f"u{st['last_retrain']}"))
+
+    def s3_stats(self) -> dict:
+        """③ の着順の予測の仕組みの記録（stats.jsonl）"""
+        if self.s3 is None:
+            return {}
+        last = self.s3["reports"][-1] if self.s3["reports"] else {}
+        return {"predictor_version": self.s3["bank"].current, "pinned_games": len(self.s3["bank"].pinned),
+                "data_states": len(self.s3["data"].states), "last_retrain": last}
 
     def _labels_for(self, gid: np.ndarray, seat: np.ndarray) -> dict[str, np.ndarray]:
         """D-100：行に局の結果の答えを game_id で付ける（終わっていない対局の行は outcome_ok = False）"""
@@ -388,7 +531,7 @@ class Collector:
         if len(sel):
             idx = torch.from_numpy(sel).to(self.dev)
             keys = [k for k in (*TENSOR_KEYS, "action") if k in rows.t]
-            rest.append({"t": {k: rows.t[k][idx].cpu() for k in keys}, "gid": rows.game_id[sel], "seat": rows.seat[sel], "update": self.update_idx})
+            rest.append({"t": {k: rows.t[k][idx].cpu() for k in keys}, "gid": rows.okey[sel], "seat": rows.seat[sel], "update": self.update_idx})
         self.pred_pending = rest
         # D-116：この回に局が終わった行（この回の中で答えが付いたもの）も、ためる側に入れる
         okn = np.nonzero(ok_now)[0]
@@ -396,7 +539,7 @@ class Collector:
             idx = torch.from_numpy(okn).to(self.dev)
             keys = [k for k in (*TENSOR_KEYS, "action", *LABEL_KEYS) if k in rows.t]
             ready.append({k: rows.t[k][idx].cpu() for k in keys}
-                         | {"game_id": torch.from_numpy(rows.game_id[okn]), "seat": torch.from_numpy(rows.seat[okn])})
+                         | {"game_id": torch.from_numpy(rows.okey[okn]), "seat": torch.from_numpy(rows.seat[okn])})
         pl = self.cfg.predict_loss
         if ready:
             keys = set(ready[0]).intersection(*ready[1:])
@@ -437,10 +580,13 @@ class Collector:
             reward=rows.reward[ti],
             done=rows.done[ti],
             next=np.full(len(ti), -1, np.int64),
+            okey=rows.okey[ti],
         )
         live = self.last >= 0
         self.last[live] = remap[self.last[live]]
         assert (self.last[live] >= 0).all(), "every live seat has its last row carried over"
+        if self.s3 is not None:
+            self.s3["ledger"].remap(remap)
         return self.carry
 
 
@@ -471,6 +617,9 @@ def terminal_reward(rc, fa: dict[str, np.ndarray]) -> np.ndarray:
             raise ValueError(f"reward.b_source = {rc.b_source!r}")
         v = fa[rc.b_source].astype(np.float64)
         return np.sign(v) * np.log1p(np.abs(v) / rc.score_scale)
+    if rc.stage == "3":
+        # ③：対局の終わりの本当の報酬（② と同じ式）。局ごとの報酬は Collector の帳簿（stage3.Ledger）が V の差で付ける
+        return fa["rewards_normalized"].astype(np.float64)
     if rc.stage == "2":
         # D-135：② ＝（順位点 ＋ 係数 ×（持ち点 − 基準））÷ scale。席ごとに抽選した段位のプリセット（REWARD_CONFIG §3〜§5）で、
         # エンジンの `rewards_normalized` そのもの。天鳳は係数 0 なので順位点だけ、雀魂は持ち点の部分が入る（D-128 の ①-b の点数の部分は外した）

@@ -131,6 +131,23 @@ class RewardCfg:
 
 
 @dataclass
+class Stage3Cfg:
+    """③（半荘、STAGE3_PLAN §6、2026-12-10）：着順の予測の仕組みを ③ の対局で並列に学ぶ"""
+
+    # この回数の更新ごとに学ばせ直す（新しい版は、それから始まる対局から使う。進行中の対局は始めの版のまま）
+    retrain_every: int = 25
+    # 学ばせ直すのに要る局の始まりの状態の数（それまでは版 0：今の持ち点の順位）
+    min_states: int = 20_000
+    # 取っておく状態の数の上限（古いものから捨てる）
+    data_cap: int = 200_000
+    epochs: int = 3
+    lr: float = 1e-3
+    hidden: int = 64
+    # 配給原点（予測の仕組みの入力の持ち点の基準）
+    start_points: int = 35000
+
+
+@dataclass
 class AuxCfg:
     # D-050：重み 0.1 から（タスクごと）
     opp_hand: float = 0.1
@@ -321,6 +338,7 @@ class Config:
     gpu: GpuCfg = field(default_factory=GpuCfg)
     eval: EvalCfg = field(default_factory=EvalCfg)
     recheck: RecheckCfg = field(default_factory=RecheckCfg)
+    stage3: Stage3Cfg = field(default_factory=Stage3Cfg)
     predict_loss: PredictLossCfg = field(default_factory=PredictLossCfg)
 
     def to_dict(self) -> dict[str, Any]:

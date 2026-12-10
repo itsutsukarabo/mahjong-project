@@ -1,0 +1,143 @@
+# ③（半荘）の最初の実験（STAGE3_PLAN §6、D-161、オーナー 2026-12-10）。s2d/u1087 から、案 1 の頭を足した事実（幅 76・役牌の固定）で学ばせ直したもの
+# （runs/s3_init/s2d_u1087_f76.pt、mjrl.predict_pretrain）から始める。報酬は ③（局ごとに V の差、STAGE3_PLAN §3 の形 A）。着順の予測の仕組みは ③ の対局で並列に学ぶ
+name = "s3"
+purpose = """
+何を確かめる実験か：③。半荘で、局ごとの報酬（着順の予測の仕組みの期待報酬の差。足し合わせると半荘の最終の報酬）で学ぶ。
+着順の予測の仕組みは今の持ち点の順位から始め、③ の半荘で 25 更新ごとに学ばせ直す（進行中の対局は始めの版のまま）。
+止める目安：半荘の着順の伸びが止まり、RuleBot に着順で有意に勝ち、③ を始める前のモデル（基準）に負けていない（非劣性）。上限 u1500
+"""
+init_from = "runs/s3_init/s2d_u1087_f76.pt"
+stop_at_update = 1500
+device = "cuda"
+seed = 3
+
+[env]
+rules = "tenhou-sanma"
+# ③：半荘（東南戦）
+length = "hanchan"
+tables = 1024
+seed = 20261210
+reward = "tenhou-sanma-7dan+"
+
+[model]
+layers = 4
+d_model = 256
+heads = 8
+ff = 1024
+cand_head = true
+cand_hidden = 64
+cand_v2 = true
+# D-101
+cand_kan = true
+# D-100・D-105・D-116
+predict = true
+# D-151〜D-153：予測の作りの直し（案 1）
+predict_v2 = true
+# D-161：相手ごとの足した事実（通った牌・役牌の副露）を読み、役牌の副露の役を作りで 1 にする
+opp_fact_width = 76
+yakuhai_fixed = true
+
+[ppo]
+steps_per_update = 128
+# D-137 の直し（s2b-B と同じ、D-140）：データは 2 倍（1,024 卓）、1 回の更新の学習の回数（ミニバッチの数 × エポック）は s2b-A と同じにする。
+# ミニバッチ 1,024 は学習の上限 0.65（10.35GiB）でもメモリが足りなかった（D-138 の測定）ので、ミニバッチ 512 のままエポックを 2 → 1 に
+minibatch = 512
+epochs = 1
+length_grouped = true
+adv_norm = "batch"
+# D-070
+call_ent_coef = 0.5
+call_ent_floor = 0.15
+gamma = 0.995
+lam = 0.95
+# D-140：600 更新で始めの 1/10 まで下げ、その後は下限のまま（schedule は total_updates を過ぎたら lr_final・ent_coef_final）
+lr = 1e-4
+lr_final = 1e-5
+ent_coef = 0.003
+ent_coef_final = 0.0003
+total_updates = 600
+
+[reward]
+# ③：局ごとの報酬 V(次の局の始まり) − V(この局の始まり)、対局の終わりは 本当の最終の報酬（② と同じ式）− V(最後の局の始まり)。
+# 足し合わせると最終の報酬 − V(最初の局の始まり)（mjrl.stage3、テスト test_stage3）
+stage = "3"
+# D-137：シャンテン数の報酬は今のまま
+shanten_coef = 0.1
+
+[pool]
+# s1b3 と同じ（D-052・RL_TRAINING §3.3）
+self_only = false
+latest_frac = 0.5
+n = 10
+save_every = 50
+decay = 0.8
+memorial_every = 1000
+# D-130：1 回の更新で過去の席に座らせる版の数
+active_k = 3
+
+[ckpt]
+every = 10
+keep = 3
+model_snapshots = [25, 50, 100, 150, 200, 300, 400, 500, 600, 800, 1000, 1200, 1500]
+
+[samples]
+# 10 更新ごと、半分は毎回同じ牌山（fixed）、半分は毎回新しい牌山（fresh）（RL_TRAINING §18）
+every = 10
+fresh_half = true
+games = 2
+games_sample = 2
+games_greedy = 4
+
+[predict_loss]
+# D-116（s1a6 と同じ）
+winner = 0.05
+delta = 0.05
+outcome_every = 8
+outcome_buffer_updates = 4
+outcome_rows_per_update = 16000
+
+[recheck]
+# D-099・D-106（s1a6 と同じ）。D-123：繰り返しは作業 22 の 1 の実測で決める
+enabled = true
+frac = 0.001
+reps = 16
+per_kind_min = 5
+max_per_step = 16
+# D-161 の 2（調査 ② の案 A）：大明槓ができる判断は必ず抜き取る
+always_kinds = ["daiminkan"]
+
+[stage3]
+# 着順の予測の仕組みを 25 更新ごとに学ばせ直す（STAGE3_PLAN §6.3）。それまでは今の持ち点の順位
+retrain_every = 25
+min_states = 20000
+
+[eval]
+# ③ の重い評価（STAGE3_PLAN §4・§6.3、オーナー 2026-12-10）：50 更新ごと、半荘を新しい牌山で（1 局戦で同じ牌山を席を回して打たせても
+# ばらつきが減らなかった D-115・D-120 と同じく、デュプリケートにしない）、最大確率で RuleBot と基準（③ を始める前のモデル）と
+every = 50
+walls = 650
+memorials = 0
+duplicate = false
+modes = ["greedy"]
+rating_mode = "greedy"
+adopt = "noninferior"
+# 半荘の牌山ごとの着順の差の SD 0.4555（STAGE3_PLAN §4.1）÷ √650 × 2.8 ≈ 0.05
+noninferior_margin = 0.05
+# 1 局戦の軽い評価は使わない（壊れていないかの見張りは重い評価の検品で見る）
+light_every = 0
+# 基準：③ を始める前のモデル（s2d/u1087 の頭を学ばせ直したもの）にそのまま半荘を打たせる。③ の目安で非劣性を見る
+reference = "runs/s3_init/s2d_u1087_f76.pt"
+reference_name = "s3_init/s2d_u1087"
+behavior_games = 600
+predict_games = 400
+predict_audit_games = 100
+# ③ の目安（半荘の伸びが止まり、RuleBot に着順で有意に勝ち、基準に負けていない）に届いたら止める
+stop_training_on_gate = true
+
+[gpu]
+# D-138：学習・評価・配信を合わせて一番重い瞬間でも 13.0GB 以下。層の中の値を backward で計算し直し（学習の最大 9.0 → 4.3GiB）、
+# 学習の上限 0.65 → 0.45（7.3GiB）。評価 0.1・メモリの確保の仕方は D-129 のまま
+memory_fraction = 0.45
+eval_memory_fraction = 0.1
+alloc_conf = "expandable_segments:True"
+grad_checkpoint = true

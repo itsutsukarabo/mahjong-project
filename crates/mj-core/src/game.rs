@@ -240,6 +240,9 @@ pub struct Game {
     current: Kyoku,
     finished: Vec<Vec<Event>>,
     end: Option<GameEnd>,
+    /// 直前の `step`（と `new`）の間に終わって次の局に入れ替わった局（局の終わりの状態。③ の局ごとの答え・報酬に使う。2026-12-10）。
+    /// 終局した局は入らない（`current_kyoku` が最後の局のまま）
+    recent: Vec<Kyoku>,
 }
 
 impl Game {
@@ -266,6 +269,7 @@ impl Game {
             current,
             finished: Vec::new(),
             end: None,
+            recent: Vec::new(),
         };
         g.settle_done_kyoku();
         g
@@ -329,6 +333,11 @@ impl Game {
             .chain((self.end.is_none()).then(|| self.current.events()))
     }
 
+    /// 直前の `step` の間に終わって次の局に入れ替わった局（終わった順）。終局した最後の局は入らない（[`Self::current_kyoku`]）
+    pub fn recently_finished(&self) -> &[Kyoku] {
+        &self.recent
+    }
+
     /// 進行中の局（終局後は最後の局）
     pub fn current_kyoku(&self) -> &Kyoku {
         &self.current
@@ -343,6 +352,7 @@ impl Game {
         if self.end.is_some() {
             return Err(EngineError("game is over".into()));
         }
+        self.recent.clear();
         self.current.step(actions)?;
         self.settle_done_kyoku();
         Ok(())
@@ -372,7 +382,11 @@ impl Game {
             }
             self.kyoku_idx += 1;
             let wall = Self::wall_for(&self.walls, &self.spec, self.kyoku_idx);
-            self.current = Kyoku::new(self.rules.clone(), Self::setup(&self.state, wall));
+            let prev = std::mem::replace(
+                &mut self.current,
+                Kyoku::new(self.rules.clone(), Self::setup(&self.state, wall)),
+            );
+            self.recent.push(prev);
         }
     }
 }

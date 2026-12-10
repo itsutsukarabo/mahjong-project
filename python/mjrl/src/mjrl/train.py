@@ -131,6 +131,8 @@ class Trainer:
         self.stage = s["stage"]
         self.stats_log.truncate(s["stats_lines"])
         self.events_log.truncate(s["events_lines"])
+        if "stage3" in s and self.collector.s3 is not None:
+            self.collector.s3_load(s["stage3"])
         self.events_log.append({"event": "resume", "update": self.update_idx, "from": str(path), "time": time.time()})
 
     def state_dict(self) -> dict:
@@ -150,6 +152,8 @@ class Trainer:
             "stage": self.stage,
             "config": self.cfg.to_dict(),
             "git": checkpoint.git_commit(),
+            # ③：着順の予測の仕組みの今の版（再開したら、これから始まる対局はこの版。学ばせるデータは持ち越さない）
+            **({"stage3": self.collector.s3_state()} if self.collector.s3 is not None else {}),
         }
 
     def save(self) -> Path:
@@ -260,6 +264,7 @@ class Trainer:
             "discard": col.discard.take(),
             # D-099：抜き取り再検証（枝分かれさせた判断・作った卓・完了・学習に使った数）
             "recheck": col.recheck.take_stats() if col.recheck is not None else None,
+            **({"stage3": col.s3_stats()} if col.s3 is not None else {}),
             "timing": timing,
             "gpu": self.sampler.take(),
             "throughput": {

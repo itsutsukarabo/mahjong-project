@@ -186,6 +186,139 @@ pub struct Batch {
     pub debug_analysis: Vec<f32>,
     /// この呼び出しの間に終わった対局
     pub finished: Vec<Finished>,
+    /// 行 × 4（いない席は 0）：その局の始まりの持ち点（③、2026-12-10）
+    pub kyoku_start_scores: Vec<i32>,
+    /// 行 × 5：その局の始まりの [場風（0 = 東）, 何局目（1 始まり）, 本場, 供託, 親]
+    pub kyoku_start_info: Vec<i32>,
+    /// この呼び出しの間に終わった局（ふつうの卓。枝分かれの卓は `Finished::kyoku_end`）
+    pub kyoku_ends: Vec<KyokuEndRec>,
+    /// 行 × 4：その席の報酬の正規化した順位点（1 位から）、行：持ち点の係数（正規化）、行：基準点（③ の V）
+    pub reward_rank_points: Vec<f32>,
+    pub reward_coef: Vec<f32>,
+    pub reward_base: Vec<i32>,
+}
+
+/// 局の始まりの状態（③ の局ごとの報酬の V と、着順の予測の仕組みの入力。2026-12-10）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KyokuState {
+    pub scores: Vec<i32>,
+    /// 場風（0 = 東）
+    pub bakaze: u8,
+    /// その場の何局目か（1 始まり）
+    pub kyoku: u8,
+    pub honba: u32,
+    pub kyotaku: u32,
+    pub oya: u8,
+}
+
+fn kyoku_state_of(events: &[mj_core::event::Event]) -> KyokuState {
+    match events.first() {
+        Some(mj_core::event::Event::KyokuStart(k)) => KyokuState {
+            scores: k.scores.clone(),
+            bakaze: (k.bakaze.kind().index() - 27) as u8,
+            kyoku: k.kyoku,
+            honba: k.honba,
+            kyotaku: k.kyotaku,
+            oya: k.oya,
+        },
+        _ => panic!("kyoku starts with kyoku_start"),
+    }
+}
+
+/// 終わった局の記録（2026-12-10、③）：始まりと終わりの状態、次の局の始まりの状態（終局なら None）、局の答え（和了した席・点数の移動・
+/// 席ごとの役・荒牌流局の聴牌）。半荘の局の区切りの報酬 r_k ＝ V(次の局の始まり) − V(この局の始まり) と、予測の頭の局ごとの答えに使う
+#[derive(Debug, Clone)]
+pub struct KyokuEndRec {
+    pub table: i64,
+    pub game_id: i64,
+    pub kyoku_idx: i32,
+    pub start: KyokuState,
+    pub scores_after: Vec<i32>,
+    pub next: Option<KyokuState>,
+    pub game_over: bool,
+    pub winners: Vec<u8>,
+    pub deltas: Vec<i32>,
+    pub yaku_label: Vec<Option<Vec<u8>>>,
+    pub exhaustive: bool,
+    pub tenpai: Vec<bool>,
+}
+
+fn kyoku_end_rec(
+    t: &Table,
+    k: &mj_core::kyoku::Kyoku,
+    kyoku_idx: i32,
+    next: Option<KyokuState>,
+    n: u8,
+) -> KyokuEndRec {
+    use mj_core::event::Event;
+    let ev = k.events();
+    let start = kyoku_state_of(ev);
+    let scores_after = ev
+        .iter()
+        .rev()
+        .find_map(|e| match e {
+            Event::KyokuEnd(x) => Some(x.scores.clone()),
+            _ => None,
+        })
+        .expect("kyoku_end");
+    let mut winners = Vec::new();
+    let mut exhaustive = false;
+    let mut tenpai = vec![false; usize::from(n)];
+    for e in ev {
+        match e {
+            Event::Hora(h) => winners.push(h.actor),
+            Event::Ryukyoku(r) if r.reason == "exhaustive" || r.reason == "nagashi_mangan" => {
+                exhaustive = true;
+                tenpai = r.tenpai.clone();
+            }
+            _ => {}
+        }
+    }
+    KyokuEndRec {
+        table: t.idx as i64,
+        game_id: t.game_id,
+        kyoku_idx,
+        deltas: scores_after
+            .iter()
+            .zip(&start.scores)
+            .map(|(a, b)| a - b)
+            .collect(),
+        start,
+        scores_after,
+        game_over: next.is_none(),
+        next,
+        winners,
+        yaku_label: yaku_labels(k, n),
+        exhaustive,
+        tenpai,
+    }
+}
+
+/// `game.step` の後：この step で終わった局の記録を卓に足す（`was_over`：step の前に終局していたか）
+fn record_kyoku_ends(t: &mut Table, was_over: bool, n: u8) {
+    let over_now = t.game.is_over() && !was_over;
+    let mut list: Vec<&mj_core::kyoku::Kyoku> = t.game.recently_finished().iter().collect();
+    if over_now {
+        list.push(t.game.current_kyoku());
+    }
+    if list.is_empty() {
+        return;
+    }
+    let c = t.game.kyokus().count();
+    let last_ex = if t.game.is_over() { c } else { c - 1 };
+    let first = last_ex - list.len();
+    let mut recs = Vec::with_capacity(list.len());
+    for (i, k) in list.iter().enumerate() {
+        let next = if i + 1 < list.len() {
+            Some(kyoku_state_of(list[i + 1].events()))
+        } else if !t.game.is_over() {
+            Some(kyoku_state_of(t.game.current_kyoku().events()))
+        } else {
+            None
+        };
+        recs.push(kyoku_end_rec(t, k, (first + i) as i32, next, n));
+    }
+    t.kyoku_ends.extend(recs);
 }
 
 /// 終わった対局の結果と報酬
@@ -212,6 +345,8 @@ pub struct Finished {
     /// この対局でイベント列が上限を超えた行の数（D-045）
     pub overflow: u32,
     pub log_jsonl: Option<String>,
+    /// 半荘の枝分かれの卓（③）なら、その局の終わりの記録（局の終わりで終わる。対局は続いているので順位・報酬は 0）
+    pub kyoku_end: Option<KyokuEndRec>,
     /// 枝分かれの卓なら、その情報（D-099）。局の終わりで終わる
     pub branch: Option<BranchInfo>,
     /// D-100 の答えのデータ：席ごとの、最後の局のあがり役（和了した席は和了の役、和了しなかった席は聴牌ならその形でつく役。
@@ -265,6 +400,8 @@ pub struct BranchInfo {
     pub seat: u8,
     pub cand: u32,
     pub rep: u32,
+    /// 枝分かれした局（半荘ではこの局の終わりで終わる）
+    pub kyoku_idx: i32,
 }
 
 struct Pending {
@@ -299,6 +436,8 @@ struct Table {
     branch: Option<BranchInfo>,
     /// 観測を返す前に作った枝分かれの卓：次の `step` では進めず、答えも求めない（その次の観測から返す）
     hold: bool,
+    /// まだ返していない、終わった局の記録（③、2026-12-10）
+    kyoku_ends: Vec<KyokuEndRec>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -397,6 +536,10 @@ struct Row {
     table_facts: Vec<f32>,
     ron_by: [u64; 3],
     tenpai_rule: [bool; 3],
+    /// その局の始まりの状態（③、2026-12-10）
+    kyoku_start: KyokuState,
+    /// その席の報酬のプリセット（正規化した順位点 4・持ち点の係数・基準点。REWARD_CONFIG §5。③ の V に使う）
+    reward_in: mj_features::obs::RewardInput,
     /// 集めたときの卓の位置（`tables` の添え字。枝分かれの卓は消えるので `table` とは別）
     pos: usize,
 }
@@ -537,6 +680,7 @@ impl VecEnv {
                 fresh: false,
                 branch: None,
                 hold: false,
+                kyoku_ends: Vec::new(),
             })
             .collect();
         let mut env = Self {
@@ -629,9 +773,6 @@ impl VecEnv {
         reps: u32,
         seed: u64,
     ) -> Result<usize, EnvError> {
-        if self.cfg.rules.table.length != mj_core::rules::GameLength::Single {
-            return Err(EnvError::BranchNeedsSingleKyoku);
-        }
         let (ti, pi) = self
             .tables
             .iter()
@@ -702,11 +843,13 @@ impl VecEnv {
                     idle: false,
                     fresh: false,
                     hold: true,
+                    kyoku_ends: Vec::new(),
                     branch: Some(BranchInfo {
                         parent: decision_id,
                         seat,
                         cand: ci as u32,
                         rep: r,
+                        kyoku_idx: parent.game.kyokus().count() as i32 - 1,
                     }),
                 };
                 if t.pending.is_empty() {
@@ -714,6 +857,7 @@ impl VecEnv {
                     let mut acts = std::mem::take(&mut t.bot_actions);
                     acts.sort_by_key(|a| a.0);
                     t.game.step(&acts).expect("checked legal");
+                    record_kyoku_ends(&mut t, false, self.cfg.rules.table.num_players);
                     if let Some(f) = settle(&self.cfg, &self.rules_key, &mut t) {
                         self.branch_finished.push(f);
                         made += 1;
@@ -899,6 +1043,7 @@ impl VecEnv {
                     acts.append(&mut t.bot_actions);
                     acts.sort_by_key(|a| a.0);
                     t.game.step(&acts).expect("checked legal");
+                    record_kyoku_ends(t, false, cfg.rules.table.num_players);
                     settle(cfg, key, t)
                 })
                 .collect()
@@ -1044,6 +1189,12 @@ impl VecEnv {
             finished,
             ..Default::default()
         };
+        // 終わった局の記録（ふつうの卓。枝分かれの卓の記録は Finished::kyoku_end で返す）
+        for t in &mut self.tables {
+            if t.branch.is_none() {
+                b.kyoku_ends.append(&mut t.kyoku_ends);
+            }
+        }
         for r in rows {
             b.decision_id.push(r.decision_id);
             b.table.push(r.table);
@@ -1051,6 +1202,21 @@ impl VecEnv {
             b.game_id.push(r.game_id);
             b.kyoku_idx.push(r.kyoku_idx);
             b.event_idx.push(r.event_idx);
+            for i in 0..4 {
+                b.kyoku_start_scores
+                    .push(r.kyoku_start.scores.get(i).copied().unwrap_or(0));
+            }
+            b.reward_rank_points.extend(r.reward_in.rank_points);
+            b.reward_coef.push(r.reward_in.score_coef);
+            b.reward_base.push(r.reward_in.score_base);
+            let ks = &r.kyoku_start;
+            b.kyoku_start_info.extend([
+                i32::from(ks.bakaze),
+                i32::from(ks.kyoku),
+                ks.honba as i32,
+                ks.kyotaku as i32,
+                i32::from(ks.oya),
+            ]);
             b.shanten.push(r.shanten);
             b.policy.extend(&r.policy);
             b.critic.extend(&r.critic);
@@ -1107,6 +1273,17 @@ impl VecEnv {
 /// ボットの行動を取っておく。対局が終わったら結果を返し、新しい対局を待つ印を付ける
 fn settle(cfg: &EnvConfig, key: &str, t: &mut Table) -> Option<Finished> {
     loop {
+        // 半荘の枝分かれの卓（③）：枝分かれした局が終わったら、対局が続いていてもそこで終える（1 局戦は終局と同じ）
+        if let Some(br) = t.branch
+            && !t.game.is_over()
+            && t.game.kyokus().count() as i32 - 1 > br.kyoku_idx
+        {
+            let fin = finish_branch_kyoku(cfg, t, br.kyoku_idx);
+            t.pending.clear();
+            t.bot_actions.clear();
+            t.idle = true;
+            return Some(fin);
+        }
         if t.game.is_over() {
             let fin = finish(cfg, t);
             t.pending.clear();
@@ -1145,6 +1322,7 @@ fn settle(cfg: &EnvConfig, key: &str, t: &mut Table) -> Option<Finished> {
         }
         if pending.is_empty() {
             t.game.step(&bot_actions).expect("bot plays legal");
+            record_kyoku_ends(t, false, cfg.rules.table.num_players);
             continue;
         }
         for p in &mut pending {
@@ -1154,6 +1332,42 @@ fn settle(cfg: &EnvConfig, key: &str, t: &mut Table) -> Option<Finished> {
         t.pending = pending;
         t.bot_actions = bot_actions;
         return None;
+    }
+}
+
+/// 半荘の枝分かれの卓の、枝分かれした局の終わりの結果（対局は続いているので順位・報酬は 0。打ち方の統計はその局だけ）
+fn finish_branch_kyoku(cfg: &EnvConfig, t: &Table, kyoku_idx: i32) -> Finished {
+    let n = cfg.rules.table.num_players;
+    let rec = t
+        .kyoku_ends
+        .iter()
+        .find(|r| r.kyoku_idx == kyoku_idx)
+        .cloned()
+        .expect("branch kyoku end recorded");
+    let ev = t
+        .game
+        .kyokus()
+        .nth(kyoku_idx as usize)
+        .expect("kyoku events");
+    Finished {
+        game_id: t.game_id,
+        game_seed: t.game_seed,
+        table: t.idx as i64,
+        scores: rec.scores_after.clone(),
+        ranks: vec![0; usize::from(n)],
+        rewards: vec![0.0; usize::from(n)],
+        rewards_normalized: vec![0.0; usize::from(n)],
+        presets: t.presets.iter().map(|p| p.id).collect(),
+        kyokus: 1,
+        stats: game_seat_stats(std::iter::once(ev), n),
+        bots: t.bots.clone(),
+        bot_decisions: t.bot_decisions.clone(),
+        open_end: vec![None; usize::from(n)],
+        overflow: t.overflow,
+        log_jsonl: None,
+        branch: t.branch,
+        yaku_label: rec.yaku_label.clone(),
+        kyoku_end: Some(rec),
     }
 }
 
@@ -1203,6 +1417,13 @@ fn finish(cfg: &EnvConfig, t: &Table) -> Finished {
         log_jsonl,
         branch: t.branch,
         yaku_label: yaku_labels(t.game.current_kyoku(), n),
+        // 半荘の枝分かれの卓が終局で終わったとき（オーラスなど）も、その局の記録を付ける
+        kyoku_end: t.branch.and_then(|br| {
+            t.kyoku_ends
+                .iter()
+                .find(|r| r.kyoku_idx == br.kyoku_idx)
+                .cloned()
+        }),
     }
 }
 
@@ -1263,6 +1484,8 @@ fn rows_of(cfg: &EnvConfig, key: &str, t: &Table, pos: usize) -> Vec<Row> {
                         let o = i as u8 + 1;
                         o < n && k.tenpai_by_rule((p.seat + o) % n)
                     }),
+                    kyoku_start: kyoku_state_of(k.events()),
+                    reward_in: reward,
                     pos,
                 }
             })
@@ -1435,6 +1658,153 @@ mod tests {
 
     /// D-099：枝分かれの卓は、もとの局面の複製（牌譜は枝分かれの点まで同じで、次は決めた候補の行動）。候補ごと・繰り返しごとに
     /// 1つずつ局の終わりで終わり、`branch` の印が付く。枝分かれの卓の行は `branch_of` に印が付き、もとの卓は変わらず進む
+    fn hanchan_cfg(seed: u64) -> EnvConfig {
+        EnvConfig {
+            threads: 2,
+            record_logs: true,
+            ..EnvConfig::new(
+                presets::tenhou_sanma(),
+                4,
+                seed,
+                RewardSpec::parse("tenhou-sanma-7dan+").unwrap(),
+            )
+        }
+    }
+
+    /// ③（2026-12-10）：半荘で、終わった局の記録が全部の局について 1 回ずつ出て、次の局の始まりの状態がその次の局の行の
+    /// 「局の始まり」と同じ、点数の移動 ＝ 終わり − 始まり、終局の局だけ next が None。行の局の始まりの状態は牌譜の kyoku_start と同じ
+    #[test]
+    fn hanchan_kyoku_ends_chain_into_the_next_kyoku_start() {
+        let mut env = VecEnv::new(EnvConfig {
+            schedule: Some(
+                (0..4)
+                    .map(|g| GameSpec {
+                        game_id: g,
+                        game_seed: 100 + g as u64,
+                        bots: vec![false; 3],
+                        names: None,
+                        reshuffle: None,
+                    })
+                    .collect(),
+            ),
+            ..hanchan_cfg(5)
+        });
+        let mut b = env.observe();
+        let mut ends: Vec<KyokuEndRec> = Vec::new();
+        let mut starts: std::collections::BTreeMap<(i64, i32), (Vec<i32>, Vec<i32>)> =
+            Default::default();
+        let mut fins = Vec::new();
+        let mut steps = 0;
+        loop {
+            for i in 0..b.decision_id.len() {
+                let key = (b.game_id[i], b.kyoku_idx[i]);
+                let sc = b.kyoku_start_scores[i * 4..i * 4 + 3].to_vec();
+                let info = b.kyoku_start_info[i * 5..i * 5 + 5].to_vec();
+                let prev = starts.insert(key, (sc.clone(), info.clone()));
+                assert!(
+                    prev.is_none_or(|p| p == (sc, info)),
+                    "same kyoku, same start state"
+                );
+            }
+            ends.extend(b.kyoku_ends.iter().cloned());
+            fins.extend(b.finished.iter().cloned());
+            if env.is_done() {
+                break;
+            }
+            let a = first_legal(&b);
+            b = env.step(&b.decision_id, &a).unwrap();
+            steps += 1;
+            assert!(steps < 20_000);
+        }
+        assert_eq!(fins.len(), 4);
+        for f in &fins {
+            let mut ks: Vec<&KyokuEndRec> =
+                ends.iter().filter(|r| r.game_id == f.game_id).collect();
+            ks.sort_by_key(|r| r.kyoku_idx);
+            assert_eq!(ks.len() as u32, f.kyokus, "every kyoku once");
+            for (i, r) in ks.iter().enumerate() {
+                assert_eq!(r.kyoku_idx, i as i32);
+                assert_eq!(
+                    r.deltas,
+                    r.scores_after
+                        .iter()
+                        .zip(&r.start.scores)
+                        .map(|(a, b)| a - b)
+                        .collect::<Vec<_>>()
+                );
+                if i + 1 < ks.len() {
+                    assert!(!r.game_over);
+                    assert_eq!(
+                        r.next.as_ref(),
+                        Some(&ks[i + 1].start),
+                        "next = start of the next kyoku"
+                    );
+                } else {
+                    assert!(r.game_over && r.next.is_none());
+                }
+                if let Some((sc, info)) = starts.get(&(f.game_id, r.kyoku_idx)) {
+                    assert_eq!(sc, &r.start.scores[..3].to_vec());
+                    assert_eq!(
+                        info,
+                        &vec![
+                            i32::from(r.start.bakaze),
+                            i32::from(r.start.kyoku),
+                            r.start.honba as i32,
+                            r.start.kyotaku as i32,
+                            i32::from(r.start.oya)
+                        ]
+                    );
+                }
+            }
+        }
+    }
+
+    /// ③：半荘の枝分かれの卓は、枝分かれした局の終わりで終わり、その局の記録（次の局の始まり）が付く。もとの卓は続く
+    #[test]
+    fn hanchan_branch_tables_end_at_the_kyoku_end() {
+        let mut env = VecEnv::new(hanchan_cfg(9));
+        let mut b = env.observe();
+        let (did, kyoku) = loop {
+            let i = (0..b.decision_id.len()).find(|&i| {
+                b.mask[i * NUM_ACTIONS..(i + 1) * NUM_ACTIONS]
+                    .iter()
+                    .filter(|&&x| x)
+                    .count()
+                    >= 2
+            });
+            if let Some(i) = i {
+                break (b.decision_id[i], b.kyoku_idx[i]);
+            }
+            let a = first_legal(&b);
+            b = env.step(&b.decision_id, &a).unwrap();
+        };
+        let i = b.decision_id.iter().position(|&d| d == did).unwrap();
+        let legal: Vec<i64> = (0..NUM_ACTIONS as i64)
+            .filter(|&a| b.mask[i * NUM_ACTIONS + a as usize])
+            .collect();
+        env.branch(did, &legal[..2], 2, 3).unwrap();
+        let mut got = Vec::new();
+        for _ in 0..5000 {
+            got.extend(b.finished.iter().filter(|f| f.branch.is_some()).cloned());
+            if got.len() >= 4 {
+                break;
+            }
+            let a = first_legal(&b);
+            b = env.step(&b.decision_id, &a).unwrap();
+        }
+        assert_eq!(got.len(), 4, "2 candidates x 2 reps");
+        for f in &got {
+            let r = f.kyoku_end.as_ref().expect("kyoku end record");
+            assert_eq!(r.kyoku_idx, kyoku);
+            assert_eq!(f.scores, r.scores_after);
+            assert!(r.game_over || r.next.is_some());
+        }
+        assert!(
+            !env.tables.iter().any(|t| t.branch.is_some()),
+            "finished branch tables are removed"
+        );
+    }
+
     #[test]
     fn branch_tables_copy_the_state() {
         let mut env = VecEnv::new(cfg(31, 2));

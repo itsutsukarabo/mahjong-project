@@ -244,9 +244,86 @@ fn to_py<'py>(py: Python<'py>, inner: &Inner, b: Batch) -> PyResult<Bound<'py, P
             })
             .collect();
         x.set_item("yaku_label", yl)?;
+        // ③：半荘の枝分かれの卓の、その局の終わりの記録（ほかは None）
+        match &f.kyoku_end {
+            Some(r) => x.set_item("kyoku_end", kyoku_end_dict(py, r)?)?,
+            None => x.set_item("kyoku_end", py.None())?,
+        }
         fin.append(x)?;
     }
     d.set_item("finished", fin)?;
+    // ③（2026-12-10）：行ごとのその局の始まりの状態と、この呼び出しの間に終わった局の記録
+    d.set_item(
+        "kyoku_start_scores",
+        Array2::from_shape_vec((n, 4), b.kyoku_start_scores)
+            .map_err(err)?
+            .into_pyarray(py),
+    )?;
+    d.set_item(
+        "kyoku_start_info",
+        Array2::from_shape_vec((n, 5), b.kyoku_start_info)
+            .map_err(err)?
+            .into_pyarray(py),
+    )?;
+    d.set_item(
+        "reward_rank_points",
+        Array2::from_shape_vec((n, 4), b.reward_rank_points)
+            .map_err(err)?
+            .into_pyarray(py),
+    )?;
+    d.set_item("reward_coef", Array1::from(b.reward_coef).into_pyarray(py))?;
+    d.set_item("reward_base", Array1::from(b.reward_base).into_pyarray(py))?;
+    let ke = PyList::empty(py);
+    for r in &b.kyoku_ends {
+        ke.append(kyoku_end_dict(py, r)?)?;
+    }
+    d.set_item("kyoku_ends", ke)?;
+    Ok(d)
+}
+
+fn state_dict<'py>(py: Python<'py>, s: &crate::env::KyokuState) -> PyResult<Bound<'py, PyDict>> {
+    let d = PyDict::new(py);
+    d.set_item("scores", s.scores.clone())?;
+    d.set_item("bakaze", s.bakaze)?;
+    d.set_item("kyoku", s.kyoku)?;
+    d.set_item("honba", s.honba)?;
+    d.set_item("kyotaku", s.kyotaku)?;
+    d.set_item("oya", s.oya)?;
+    Ok(d)
+}
+
+/// 終わった局の記録（`env::KyokuEndRec`）
+fn kyoku_end_dict<'py>(
+    py: Python<'py>,
+    r: &crate::env::KyokuEndRec,
+) -> PyResult<Bound<'py, PyDict>> {
+    let d = PyDict::new(py);
+    d.set_item("table", r.table)?;
+    d.set_item("game_id", r.game_id)?;
+    d.set_item("kyoku_idx", r.kyoku_idx)?;
+    d.set_item("start", state_dict(py, &r.start)?)?;
+    d.set_item("scores_after", r.scores_after.clone())?;
+    match &r.next {
+        Some(nx) => d.set_item("next", state_dict(py, nx)?)?,
+        None => d.set_item("next", py.None())?,
+    }
+    d.set_item("game_over", r.game_over)?;
+    d.set_item(
+        "winners",
+        r.winners.iter().map(|&w| i64::from(w)).collect::<Vec<_>>(),
+    )?;
+    d.set_item("deltas", r.deltas.clone())?;
+    let yl: Vec<Option<Vec<i64>>> = r
+        .yaku_label
+        .iter()
+        .map(|o| {
+            o.as_ref()
+                .map(|v| v.iter().map(|&x| i64::from(x)).collect())
+        })
+        .collect();
+    d.set_item("yaku_label", yl)?;
+    d.set_item("exhaustive", r.exhaustive)?;
+    d.set_item("tenpai", r.tenpai.clone())?;
     Ok(d)
 }
 

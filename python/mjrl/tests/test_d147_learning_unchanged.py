@@ -100,7 +100,8 @@ def play_rows(rules: str, games: int, length: str, seed: int) -> dict:
             t = json.loads(line)["type"]
             if t in kinds:
                 kinds[t] += 1
-        rest = {k: v for k, v in f.items() if k != "log_jsonl"}
+        # kyoku_end（2026-12-10、③）：半荘の枝分かれの卓だけが持つ局の終わりの記録（ふつうの卓は None）。対局の中身ではないので数えない
+        rest = {k: v for k, v in f.items() if k not in ("log_jsonl", "kyoku_end")}
         fin_digest[int(f["game_id"])] = sha(json.dumps(rest, sort_keys=True, default=str).encode())
     return {
         "games": games, "decisions": len(rows), "events": kinds,

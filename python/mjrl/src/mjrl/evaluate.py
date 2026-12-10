@@ -595,6 +595,17 @@ class Evaluator:
                 cond["rank_vs_reference"] = rr["metrics"]["avg_rank"]["diff"] if rr else None
             reached = plateau and cond["rank_beats_rulebot"] and cond.get("rank_noninferior_to_reference", True) and not flags
             target = "3"
+        elif stage == "3":
+            # ③ の目安（オーナー 2026-12-10、D-139 と同じ考え方）：半荘の伸びが止まり（直近 3 回の重い評価で最良が更新されない）、RuleBot に着順で
+            # 有意に勝ち、③ を始める前のモデル（基準、eval.reference）に着順で負けていない（非劣性）
+            cond["hanchan_plateau"] = plateau
+            cond["rank_beats_rulebot"] = rb["avg_rank"]["ci95"][1] < 0
+            ref = self.cfg.eval.reference_name
+            rr = row["results"].get(ref) if self.cfg.eval.reference else None
+            cond["rank_noninferior_to_reference"] = rr is None or noninferior(rr["metrics"]["avg_rank"], self.cfg.eval.noninferior_margin, True)
+            cond["rank_vs_reference"] = rr["metrics"]["avg_rank"]["diff"] if rr else None
+            reached = plateau and cond["rank_beats_rulebot"] and cond["rank_noninferior_to_reference"] and not flags
+            target = "done"
         else:
             cond["beats_rulebot"] = significant(rb["reward"])
             # D-097：放銃率が RuleBot ＋3 ポイント以下（D-082 から移した）
