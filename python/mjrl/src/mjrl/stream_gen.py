@@ -43,6 +43,7 @@ from .rollout import TENSOR_KEYS, forward, to_device
 STREAM_SEED = 0x5354_5245_414D_4744  # "STREAMGD"
 # 牌譜の game_id の前の部分（mjpy-<これ>-<通し番号>）
 STREAM_LABEL = 9090
+ACTION_INDEX = {nm: i for i, nm in enumerate(mj_py.action_names())}
 STAGE_LABEL = {"1a": "①-a", "1b": "①-b", "2": "②", "3": "③"}
 
 
@@ -111,6 +112,8 @@ class Generator:
         self.cv = threading.Condition(self.lock)
         self.counter = self._load_counter()
         self.latest = None  # (model, update, file name)
+        # ③ の着順の予測（チェックポイントの stage3 の版。注釈の rank に使う。半荘で ③ の実験だけ、2026-12-10）
+        self.ranker = None
 
     # ---- 通し番号（牌山の種）
     def _load_counter(self) -> int:
@@ -148,6 +151,7 @@ class Generator:
         try:
             m, upd = load_any(ck, self.cfg, self.dims)
             m.eval()
+            self.ranker = load_ranker(ck, self.cfg, self.n)
             self.latest = (m, upd, ck.name)
             with self.lock:
                 self.st.model_label = f"{self.run_name}@u{upd}"
@@ -188,7 +192,7 @@ class Generator:
         mode = self.modes[counter % len(self.modes)]
         seed = wall_seed(counter)
         t0 = time.time()
-        log, annots = play_game(self.cfg, players, mode, counter, seed, self.n, self.predict_detail)
+        log, annots = play_game(self.cfg, players, mode, counter, seed, self.n, self.predict_detail, self.ranker)
         secs = time.time() - t0
         gid = mj_py.log_game_id(STREAM_LABEL, counter)
         stem = f"{gid}.{mode}"
@@ -329,10 +333,28 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def play_game(cfg: Config, players: list[Seat], mode: str, counter: int, seed: int, n: int, predict_detail: bool = True) -> tuple[str, list[dict]]:
+def load_ranker(ck: Path, cfg: Config, n: int):
+    """チェックポイントの ③ の着順の予測（stage3 の版）。③ の半荘の実験でなければ None（注釈に rank を出さない）。
+    学ばせた版がまだなければ版 0（今の持ち点の順位）"""
+    if cfg.reward.stage != "3" or cfg.env.length == "single":
+        return None
+    from .stage3 import NetRankPredictor, RankNet, RuleRankPredictor
+
+    st = torch.load(ck, map_location="cpu", weights_only=False).get("stage3")
+    if not st or st.get("net") is None:
+        return RuleRankPredictor(n)
+    net = RankNet(n, st["hidden"])
+    net.load_state_dict(st["net"])
+    return NetRankPredictor(net, n, cfg.stage3.start_points, f"u{st['last_retrain']}")
+
+
+def play_game(cfg: Config, players: list[Seat], mode: str, counter: int, seed: int, n: int, predict_detail: bool = True,
+              ranker=None) -> tuple[str, list[dict]]:
     """1 局を打つ（CPU）。注釈は samples と同じ形（モデルの席は確率・価値と、予測の頭があれば `predict`。predict_detail なら全部の候補の
-    予測と切る前の読みも、LOG_FORMAT §6.1、D-134）"""
+    予測と切る前の読みも、LOG_FORMAT §6.1、D-134）。ranker（③ の着順の予測）があれば候補ごとの半荘の最後の着順の予測 `rank` も"""
     from .predict import annotation
+    from .rank_forecast import rank_annotation
+    from .stage3 import KState
 
     e = cfg.env
     bots = [p.spec == "rulebot" for p in players]
@@ -365,6 +387,15 @@ def play_game(cfg: Config, players: list[Seat], mode: str, counter: int, seed: i
                    "model": p.label, "policy": [[an[j], round(float(probs[j]), 6)] for j in legal],
                    "value": round(float(out.value.float()[0]), 6), "selection": mode}
             pr = annotation(out, 0, a, n, list(an), predict_detail)
+            if pr and ranker is not None:
+                st = KState.from_row(b["kyoku_start_scores"][i], b["kyoku_start_info"][i], n)
+                fc = rank_annotation(out, 0, st, int(b["seat"][i]), int(b["kyotaku_now"][i]), e.rules, e.overrides(), ranker, n)
+                if a in fc:
+                    pr["rank"] = fc[a]
+                for c in pr.get("candidates", []):
+                    j = ACTION_INDEX[c["action"]]
+                    if j in fc:
+                        c["rank"] = fc[j]
             if pr:
                 row["predict"] = pr
             annots.append(row)
