@@ -55,7 +55,8 @@ test.beforeAll(async ({}, info) => {
     join(m, "mjpy-777-1100000041.fresh.greedy.annot.jsonl"),
     annot.map((a) => JSON.stringify({ ...a, predict: a.predict ? { ...a.predict, candidates: a.predict.candidates?.map((c) => ({ ...c, rank: MOCK })) } : undefined })).join(String.fromCharCode(10)) + String.fromCharCode(10),
   );
-  const port = 6690 + info.workerIndex;
+  // 6697 番は Chrome が通さない（ERR_UNSAFE_PORT。CI の worker 7 で当たった）ので 6790 番台に
+  const port = 6790 + info.workerIndex;
   base = `http://127.0.0.1:${port}`;
   server = spawn(process.execPath, [join(app, "server", "main.ts"), "--gen", "none", "--run", run, "--port", String(port), "--poll", "150", "--dist", dist], { stdio: ["ignore", "pipe", "pipe"] });
   await new Promise<void>((resolve, reject) => {
