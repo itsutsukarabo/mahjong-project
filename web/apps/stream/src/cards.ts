@@ -263,15 +263,6 @@ function cardEl(a: Annotation, fresh: boolean, pred: PredictEntry | undefined, v
   return card;
 }
 
-/**
- * 着順の予測の見せ方（?rankview=exp|dist）。既定は exp（期待の着順 1 つ：名前の行に収まる。dist〔1 位〜3 位の確率の並び〕は
- * 1920×1080 では名前の行からはみ出す。2026-12-10 の写しの見比べ）
- */
-let rankView: "dist" | "exp" = "exp";
-export function setRankView(v: string | null): void {
-  rankView = v === "dist" ? "dist" : "exp";
-}
-
 /** 点数（整数の点）の表記：+1,230・−450・±0 */
 const pts = (v: number): string => {
   const r = Math.round(v);
@@ -287,7 +278,8 @@ function outlookEl(view: TableView, seat: number, chosen: { seat: number; cand: 
   const rel = (seat - chosen.seat + n) % n;
   const d = chosen.cand.delta?.[rel];
   const r = chosen.cand.rank?.[rel];
-  if (typeof d !== "number" && !r) return null;
+  const e = chosen.cand.rank_expected?.[rel];
+  if (typeof d !== "number" && typeof e !== "number") return null;
   const box = document.createElement("span");
   box.className = "ol";
   box.dataset.part = "outlook";
@@ -301,18 +293,14 @@ function outlookEl(view: TableView, seat: number, chosen: { seat: number; cand: 
     x.innerHTML = `<small>点</small>${pts(d)}`;
     box.append(x);
   }
-  if (r && r.length > 0) {
+  // 着順の予測：期待の着順（注釈の値のまま。2026-12-10 オーナー：画面では計算しない）。指を合わせると 1 位〜の確率（注釈の値のまま）
+  if (typeof e === "number") {
     const x = document.createElement("span");
     x.className = "ol-rank";
     x.dataset.part = "outlook-rank";
-    x.title = "半荘の最後の着順の予測（直前の判断の AI の予測）";
-    if (rankView === "exp") {
-      // 期待の着順は Σ 着順 × 確率（表示のための並べ替えで、ルールの計算ではない）
-      const e = r.reduce((a, p, i) => a + (i + 1) * p, 0);
-      x.innerHTML = `<small>着順</small>${e.toFixed(1)}`;
-    } else {
-      x.innerHTML = `<small>着順</small>${r.map((p, i) => `<b data-rank="${i + 1}">${i + 1}位 ${pc(p)}</b>`).join("")}`;
-    }
+    const dist = r && r.length > 0 ? `：${r.map((p, i) => `${i + 1}位 ${pc(p)}`).join("・")}` : "";
+    x.title = `半荘の最後の着順の予測（直前の判断の AI の予測）${dist}`;
+    x.innerHTML = `<small>着順</small>${e.toFixed(1)}`;
     box.append(x);
   }
   return box;

@@ -51,9 +51,11 @@ test.beforeAll(async ({}, info) => {
   mkdirSync(m, { recursive: true });
   copyFileSync(join(fixtures, "rl-s3-hanchan.mjlog.jsonl"), join(m, "mjpy-777-1100000041.fresh.greedy.mjlog.jsonl"));
   const MOCK = [[0.45, 0.35, 0.2], [0.3, 0.4, 0.3], [0.25, 0.25, 0.5]];
+  // 期待の着順も注釈の欄（画面は計算しない）。仮の値
+  const MOCK_EXP = [1.75, 2.0, 2.25];
   writeFileSync(
     join(m, "mjpy-777-1100000041.fresh.greedy.annot.jsonl"),
-    annot.map((a) => JSON.stringify({ ...a, predict: a.predict ? { ...a.predict, candidates: a.predict.candidates?.map((c) => ({ ...c, rank: MOCK })) } : undefined })).join(String.fromCharCode(10)) + String.fromCharCode(10),
+    annot.map((a) => JSON.stringify({ ...a, predict: a.predict ? { ...a.predict, candidates: a.predict.candidates?.map((c) => ({ ...c, rank: MOCK, rank_expected: MOCK_EXP })) } : undefined })).join(String.fromCharCode(10)) + String.fromCharCode(10),
   );
   // 6697 番は Chrome が通さない（ERR_UNSAFE_PORT。CI の worker 7 で当たった）ので 6790 番台に
   const port = 6790 + info.workerIndex;
@@ -106,7 +108,7 @@ test("screenshots (1920×1080 and 2560×1440)", async ({ page }, info) => {
   test.skip(info.project.name !== "stream", "写しは 1 つの project で撮る（比べない）");
   const at = busiest();
   // 案：放銃の内訳（stack／inline）× 着順の予測（dist：確率の並び／exp：期待の着順。仮の値の写し MOCKED で）
-  for (const [dealby, rankview] of [["stack", "dist"], ["inline", "exp"]] as const) {
+  for (const [dealby, rankview] of [["stack", "-"], ["inline", "exp"]] as const) {
     for (const [w, h] of [[1920, 1080], [2560, 1440]] as const) {
       await page.setViewportSize({ width: w, height: h });
       await open(page, `&dealby=${dealby}&rankview=${rankview}`, MOCKED);
@@ -224,16 +226,19 @@ test("① each seat shows its expected point change this kyoku from the latest d
   expect(errors).toEqual([]);
 });
 
-test("① the final-rank prediction is shown only when the annotation has it (mocked values), as the expected rank by default", async ({ page }) => {
+test("① the final-rank prediction shows the annotation's expected rank, with the 1st-3rd probabilities on hover (mocked values)", async ({ page }) => {
   const errors = await open(page, "", MOCKED);
   const at = busiest();
   await page.evaluate(([e, k]) => window.__stream.hold(e!, k), [at.event, at.kyoku]);
   const c = chosenAt(at.kyoku, at.event)!;
+  const EXP = [1.75, 2.0, 2.25];
   const MOCK = [[0.45, 0.35, 0.2], [0.3, 0.4, 0.3], [0.25, 0.25, 0.5]];
   for (let s = 0; s < 3; s++) {
     const rel = (s - c.seat + 3) % 3;
-    const e = MOCK[rel]!.reduce((a, p, i) => a + (i + 1) * p, 0);
-    await expect(page.locator(`[data-part=outlook][data-seat="${s}"] [data-part=outlook-rank]`)).toHaveText(`着順${e.toFixed(1)}`);
+    const el = page.locator(`[data-part=outlook][data-seat="${s}"] [data-part=outlook-rank]`);
+    await expect(el).toHaveText(`着順${EXP[rel]!.toFixed(1)}`);
+    const pcs = MOCK[rel]!.map((p, i) => `${i + 1}位 ${Math.round(p * 100)}%`).join("・");
+    expect(await el.getAttribute("title")).toContain(pcs);
   }
   expect(errors).toEqual([]);
 });

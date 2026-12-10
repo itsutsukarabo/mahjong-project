@@ -17,7 +17,7 @@ import type { TableView } from "@mj/log-types";
 import { type BgmState, Bgm } from "./bgm";
 import { PerfMonitor, perfLog, perfOverlay, timed } from "./perf";
 import { renderBehavior } from "./behavior";
-import { StreamReads, displayName, renderSeatBand, setDealByLayout, setRankView } from "./cards";
+import { StreamReads, displayName, renderSeatBand, setDealByLayout } from "./cards";
 import { type Area, type ControlState, type Controls, createControls, kyokuName } from "./controls";
 import { type PlayingInfo, chooseFallback, playingInfo } from "./fallback";
 import { COLORS, downsample, lineChart, type Series } from "./charts";
@@ -43,7 +43,6 @@ let lightMode = false;
 const flashes = new Flashes();
 /** 下に置く席。URL で指定がなければ、牌譜ごとに学習している席（players の name が「<今の実験>@u…」の席）、なければ席 0 */
 setDealByLayout(params.get("dealby"));
-setRankView(params.get("rankview"));
 const SEAT: number | null = params.has("seat") ? num("seat", 0) : null;
 const PAGE = params.get("page") === "charts" || params.get("page") === "behavior" ? params.get("page")! : "rotate";
 const PAGESEC = num("pagesec", 20);

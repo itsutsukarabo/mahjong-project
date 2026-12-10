@@ -23,6 +23,8 @@ export interface PredictCandidate {
    * [1 位, 2 位, …] の確率。値がない注釈では undefined
    */
   rank?: number[][];
+  /** 期待の着順（③、学習のセッションが足す予定。仮の形：判断した席から見た並びの席ごとの値）。画面では計算しない */
+  rank_expected?: number[];
   winner?: number[];
   delta?: number[];
   delta_given_winner?: number[][];
@@ -107,7 +109,7 @@ function readCandidate(x: unknown): PredictCandidate | null {
   if (typeof o.action !== "string") return null;
   const dgw = Array.isArray(o.delta_given_winner) && o.delta_given_winner.every((r) => numArr(r)) ? (o.delta_given_winner as number[][]) : undefined;
   const rank = Array.isArray(o.rank) && o.rank.every((r) => numArr(r)) ? (o.rank as number[][]) : undefined;
-  return { action: o.action, deal_in: isNum(o.deal_in) ? o.deal_in : undefined, deal_in_by: numArr(o.deal_in_by), winner: numArr(o.winner), delta: numArr(o.delta), delta_given_winner: dgw, rank };
+  return { action: o.action, deal_in: isNum(o.deal_in) ? o.deal_in : undefined, deal_in_by: numArr(o.deal_in_by), winner: numArr(o.winner), delta: numArr(o.delta), delta_given_winner: dgw, rank, rank_expected: numArr(o.rank_expected) };
 }
 
 function readRead(x: unknown): PredictRead | null {
