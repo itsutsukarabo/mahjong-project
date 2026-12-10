@@ -42,3 +42,39 @@ def test_kyotaku_now_is_in_the_batch():
     b = env.observe()
     assert b["kyotaku_now"].shape == (len(b["decision_id"]),)
     assert (b["kyotaku_now"] >= b["kyoku_start_info"][:, 3]).all()
+
+
+def test_kyoku_end_records_deal_in_and_dora_han_and_branch_cand():
+    """2026-12-11（検品の分岐）：局の記録に放銃した席（dealt_in）と和了のドラの翻（dora_han）、枝分かれの卓の行に候補の番号（branch_cand）"""
+    ov = "[table]\nlength = 'hanchan'"
+    # 2 席は RuleBot（和了・放銃が起きるように。無作為な打ち方は役がなく和了しない）
+    env = mj_py.VecEnv(rules="tenhou-sanma", num_tables=8, seed=5, overrides=ov,
+                       schedule=[(g, mj_py.game_seed(5, g), [s != 0 for s in range(3)]) for g in range(8)])
+    rng = np.random.default_rng(1)
+    seen = {"ron": 0, "dora": 0, "branch": 0}
+    b = env.observe()
+    assert (b["branch_cand"] == -1).all()
+    branched = False
+    while not env.is_done:
+        for r in b["kyoku_ends"]:
+            assert len(r["dealt_in"]) == 3 and len(r["dora_han"]) == 3
+            for s in range(3):
+                if r["dealt_in"][s]:
+                    assert s not in r["winners"] and r["winners"]
+                    seen["ron"] += 1
+                if r["dora_han"][s]:
+                    assert s in r["winners"]
+                    seen["dora"] += 1
+        if not branched and len(b["decision_id"]):
+            i = 0
+            legal = np.nonzero(b["mask"][i])[0]
+            if len(legal) >= 2:
+                env.branch(int(b["decision_id"][i]), [int(legal[0]), int(legal[1])], 2, 3)
+                branched = True
+        br = b["branch_of"] >= 0
+        if br.any():
+            assert set(np.unique(b["branch_cand"][br])) <= {0, 1}
+            seen["branch"] += 1
+        acts = np.array([int(rng.choice(np.nonzero(m)[0])) for m in b["mask"]], np.int64)
+        b = env.step(b["decision_id"], acts)
+    assert seen["ron"] > 0 and seen["dora"] > 0 and seen["branch"] > 0, seen

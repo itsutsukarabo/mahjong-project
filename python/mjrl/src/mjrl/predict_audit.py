@@ -330,6 +330,13 @@ def audit_model(model, cfg, games: int, seed: int, dev, mode: str) -> dict:
                 dks = sorted({pa["kind"] for pa in (parse_action(names[aa[j]]) for j in js) if pa})
                 learned.add(b, i, {key: v[i] for key, v in an.items()}, wn[js[ch[0]]] if len(ch) else None, dks,
                             {"hand": AUX_HAND, "waits": AUX_WAITS}, POLICY_TILES_VISIBLE)
+                if e.length != "single" and "kyoku_start_info" in b:
+                    # L6（2026-12-11）：着順を意識した判断（半荘だけ）
+                    info = b["kyoku_start_info"][i]
+                    start = (tuple(int(x) for x in b["kyoku_start_scores"][i][:n]), int(info[0]), int(info[1]), int(info[2]), int(info[3]), int(info[4]))
+                    cl = [{"name": names[aa[j]], "p": float(pr[i, aa[j]]), "dgw": dg[j], "deal_in": float(di[j]) if parse_action(names[aa[j]]) else None}
+                          for j in js]
+                    learned.add_rank(start, int(b["seat"][i]), cl, names[int(acts[i])], bool((b["opp_facts"][i][:, 34] > 0.5).any()), e.rules, e.overrides())
         for i in range(nrow):
             js = np.nonzero(rows == i)[0]
             cands = []

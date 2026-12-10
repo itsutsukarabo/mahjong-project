@@ -158,8 +158,48 @@ class LearnedTally:
                     sub = "L5|riichi_after" if passed[k] else ("L5|live0" if live < 0.5 else "L5|plain")
                     self.acc[sub].append((float(a["p_ron"][o][k]), float(b["label_ron_by"][i][o][k])))
 
+    def add_rank(self, start: tuple, seat: int, cands: list[dict], chosen: str, opp_riichi: bool, rules: str, overrides: str) -> None:
+        """L6（2026-12-11、オーナーの指示 5-3。半荘だけ）：半荘が終わりうる局（南 3 局・西場）の、立直できる判断。
+        予測の頭の「和了した人ごとの点数の移動」から、エンジン（mj_py.after_kyoku）で局の後を出し、
+        自分が和了しても着順が上がらず（立直の候補で）、相手の和了で着順が下がる場面（「上がらず・下がる」）を選ぶ。
+        L6a：その場面で立直を選んだ割合。L6b：その場面で他家が立直しているとき、放銃の予測 ≤ 0.01 の打牌があるのに ≥ 0.05 の打牌を選んだ割合。
+        局が続く場合の着順は局の後の持ち点の順位（着順の予測は使わない）。相手の和了の点数の移動はツモとロンの期待値（ロンだけより小さい）"""
+        import mj_py
+
+        from .stage3 import rule_ranks
+
+        scores, bakaze, kyoku, honba, kyotaku, oya = start
+        if not (bakaze >= 2 or (bakaze == 1 and kyoku == self.n)):
+            return
+        reach = [c for c in cands if c["name"].startswith("reach:")]
+        if not reach:
+            return
+        n = self.n
+        sd = {"scores": list(scores[:n]), "bakaze": bakaze, "kyoku": kyoku, "honba": honba, "kyotaku": kyotaku, "oya": oya}
+        rank_now = rule_ranks(tuple(scores[:n]))[seat] + 1
+
+        def rank_after(dgw_row, winner_abs: int) -> int:
+            after = [int(scores[a] + round(dgw_row[(a - seat) % n])) for a in range(n)]
+            res = mj_py.after_kyoku(rules, overrides, sd, after, 0, True, winner_abs == oya)
+            return int(res["ranks"][seat]) if res["game_over"] else rule_ranks(tuple(after))[seat] + 1
+
+        best = max(reach, key=lambda c: c["p"])
+        gain = rank_after(best["dgw"][0], seat) < rank_now
+        loss = any(rank_after(best["dgw"][o], (seat + o) % n) > rank_now for o in range(1, n))
+        key = "L6|no_gain_loss" if (not gain and loss) else ("L6|gain" if gain else "L6|other")
+        self.acc[key + "|riichi"].append(float(chosen.startswith("reach:")))
+        if key == "L6|no_gain_loss" and opp_riichi:
+            ds = [c for c in cands if c["deal_in"] is not None]
+            if ds and min(c["deal_in"] for c in ds) <= 0.01:
+                ch = next((c for c in ds if c["name"] == chosen), None)
+                if ch is not None:
+                    self.acc["L6b"].append(float(ch["deal_in"] >= 0.05))
+
     def table(self) -> dict:
         out = {}
+        for key in ("L6|no_gain_loss|riichi", "L6|gain|riichi", "L6|other|riichi", "L6b"):
+            v = np.array(self.acc.get(key, []), float)
+            out[key] = {"n": int(len(v)), "share": float(v.mean()) if len(v) else None}
         for key in ("L1|dead", "L1|live"):
             v = np.array(self.acc.get(key, []), float)
             out[key] = {"n": int(len(v)), "pred_winner_mean": float(v.mean()) if len(v) else None,

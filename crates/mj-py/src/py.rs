@@ -70,6 +70,7 @@ fn to_py<'py>(py: Python<'py>, inner: &Inner, b: Batch) -> PyResult<Bound<'py, P
             .into_pyarray(py),
     )?;
     d.set_item("branch_rep", Array1::from(b.branch_rep).into_pyarray(py))?;
+    d.set_item("branch_cand", Array1::from(b.branch_cand).into_pyarray(py))?;
     // D-100 の答え（隠れた情報。損失だけに使う）：行 × 34、その種類の牌を今切ったら他家がロンできるか
     d.set_item(
         "label_deal_in",
@@ -325,6 +326,8 @@ fn kyoku_end_dict<'py>(
     d.set_item("yaku_label", yl)?;
     d.set_item("exhaustive", r.exhaustive)?;
     d.set_item("tenpai", r.tenpai.clone())?;
+    d.set_item("dealt_in", r.dealt_in.clone())?;
+    d.set_item("dora_han", r.dora_han.clone())?;
     Ok(d)
 }
 
@@ -578,6 +581,129 @@ fn build_rules(rules: &str, overrides: &str) -> PyResult<mj_core::rules::Rules> 
     })
 }
 
+/// ルールは（名前, 上書き）ごとに 1 回だけ作る（注釈 1 半荘で 2 万回ほど呼ぶ。毎回 TOML を読むと 1 回 約 235µs だった）
+fn cached_rules(rules: &str, overrides: &str) -> PyResult<std::sync::Arc<mj_core::rules::Rules>> {
+    thread_local! {
+        static RULES: std::cell::RefCell<std::collections::HashMap<(String, String), std::sync::Arc<mj_core::rules::Rules>>> =
+            std::cell::RefCell::new(std::collections::HashMap::new());
+    }
+    let key = (rules.to_string(), overrides.to_string());
+    if let Some(r) = RULES.with(|c| c.borrow().get(&key).cloned()) {
+        return Ok(r);
+    }
+    let r = std::sync::Arc::new(build_rules(rules, overrides)?);
+    RULES.with(|c| c.borrow_mut().insert(key, r.clone()));
+    Ok(r)
+}
+
+/// `after_kyoku` をまとめて（2026-12-11、オーナーの指示 5-4：着順への寄与を学習の中で出すときの重さを測るため）。
+/// 行 × [場風（0 = 東）, 何局目（1 始まり）, 本場, 供託, 親] の `start_info`、行 × 人数の `start_scores`・`scores_after`、
+/// 行の `kyotaku_next`・`hora`（0/1）・`oya_flag`（0/1、和了なら「和了した人に親がいる」、流局なら「親が聴牌」）。
+/// 戻り値：{"game_over"（行、0/1）, "next_info"（行 × 5、終局なら 0）, "next_scores"（行 × 人数）, "ranks"（行 × 人数、終局の順位 1 始まり、続くなら 0）}
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+fn after_kyoku_batch<'py>(
+    py: Python<'py>,
+    rules: &str,
+    overrides: &str,
+    start_info: numpy::PyReadonlyArray2<'py, i32>,
+    start_scores: numpy::PyReadonlyArray2<'py, i32>,
+    scores_after: numpy::PyReadonlyArray2<'py, i32>,
+    kyotaku_next: PyReadonlyArray1<'py, i32>,
+    hora: PyReadonlyArray1<'py, i32>,
+    oya_flag: PyReadonlyArray1<'py, i32>,
+) -> PyResult<Bound<'py, PyDict>> {
+    use mj_core::game::{AfterKyoku, KyokuResult, TableState};
+    let r = cached_rules(rules, overrides)?;
+    let n = usize::from(r.table.num_players);
+    let info = start_info.as_array();
+    let ss = start_scores.as_array();
+    let sa = scores_after.as_array();
+    let kt = kyotaku_next.as_slice()?;
+    let ho = hora.as_slice()?;
+    let fl = oya_flag.as_slice()?;
+    let rows = info.nrows();
+    if info.ncols() != 5
+        || ss.nrows() != rows
+        || sa.nrows() != rows
+        || ss.ncols() < n
+        || sa.ncols() < n
+        || kt.len() != rows
+        || ho.len() != rows
+        || fl.len() != rows
+    {
+        return Err(PyValueError::new_err("after_kyoku_batch: shapes"));
+    }
+    let mut over = vec![0u8; rows];
+    let mut next_info = vec![0i32; rows * 5];
+    let mut next_scores = vec![0i32; rows * n];
+    let mut ranks = vec![0i32; rows * n];
+    for i in 0..rows {
+        if info[[i, 1]] < 1 {
+            return Err(PyValueError::new_err("start kyoku is 1-based"));
+        }
+        let st = TableState {
+            bakaze: info[[i, 0]] as u8,
+            kyoku_num: (info[[i, 1]] - 1) as u8,
+            honba: info[[i, 2]] as u32,
+            kyotaku: info[[i, 3]] as u32,
+            oya: info[[i, 4]] as u8,
+            scores: (0..n).map(|s| ss[[i, s]]).collect(),
+        };
+        let after: Vec<i32> = (0..n).map(|s| sa[[i, s]]).collect();
+        let result = if ho[i] != 0 {
+            KyokuResult::Hora {
+                oya_won: fl[i] != 0,
+            }
+        } else {
+            KyokuResult::Exhaustive {
+                oya_tenpai: fl[i] != 0,
+            }
+        };
+        match mj_core::game::after_kyoku(&r, &st, &after, kt[i].max(0) as u32, result) {
+            AfterKyoku::Next(t) => {
+                next_info[i * 5..i * 5 + 5].copy_from_slice(&[
+                    i32::from(t.bakaze),
+                    i32::from(t.kyoku_num) + 1,
+                    t.honba as i32,
+                    t.kyotaku as i32,
+                    i32::from(t.oya),
+                ]);
+                next_scores[i * n..i * n + n].copy_from_slice(&t.scores);
+            }
+            AfterKyoku::End(e) => {
+                over[i] = 1;
+                next_scores[i * n..i * n + n].copy_from_slice(&e.scores);
+                for s in 0..n {
+                    ranks[i * n + s] = i32::from(e.ranks[s]);
+                }
+            }
+        }
+    }
+    let err = |e: numpy::ndarray::ShapeError| PyValueError::new_err(e.to_string());
+    let d = PyDict::new(py);
+    d.set_item("game_over", Array1::from(over).into_pyarray(py))?;
+    d.set_item(
+        "next_info",
+        Array2::from_shape_vec((rows, 5), next_info)
+            .map_err(err)?
+            .into_pyarray(py),
+    )?;
+    d.set_item(
+        "next_scores",
+        Array2::from_shape_vec((rows, n), next_scores)
+            .map_err(err)?
+            .into_pyarray(py),
+    )?;
+    d.set_item(
+        "ranks",
+        Array2::from_shape_vec((rows, n), ranks)
+            .map_err(err)?
+            .into_pyarray(py),
+    )?;
+    Ok(d)
+}
+
 /// ③ の注釈の「半荘の最後の着順の予測」（2026-12-10、オーナーの判断 案 A）：局の始まりの状態（`kyoku_start_*` と同じ形の dict。何局目は 1 始まり）と
 /// 仮の局の結果から、次の局の始まりの状態か半荘の終わりを返す（mj-core の `game::after_kyoku`。ルールは Python に書かない）。
 /// `hora`：和了なら `oya_flag` は「和了した人に親がいる」、荒牌流局なら「親が聴牌」。
@@ -596,21 +722,7 @@ fn after_kyoku<'py>(
     oya_flag: bool,
 ) -> PyResult<Bound<'py, PyDict>> {
     use mj_core::game::{AfterKyoku, KyokuResult, TableState};
-    // ルールは（名前, 上書き）ごとに 1 回だけ作る（注釈 1 半荘で 2 万回ほど呼ぶ。毎回 TOML を読むと 1 回 約 235µs だった）
-    thread_local! {
-        static RULES: std::cell::RefCell<std::collections::HashMap<(String, String), std::sync::Arc<mj_core::rules::Rules>>> =
-            std::cell::RefCell::new(std::collections::HashMap::new());
-    }
-    let key = (rules.to_string(), overrides.to_string());
-    let cached = RULES.with(|c| c.borrow().get(&key).cloned());
-    let r = match cached {
-        Some(r) => r,
-        None => {
-            let r = std::sync::Arc::new(build_rules(rules, overrides)?);
-            RULES.with(|c| c.borrow_mut().insert(key, r.clone()));
-            r
-        }
-    };
+    let r = cached_rules(rules, overrides)?;
     let get = |k: &str| -> PyResult<Bound<'py, PyAny>> {
         start
             .get_item(k)?
@@ -730,6 +842,7 @@ fn mj_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("NUM_ACTIONS", NUM_ACTIONS)?;
     m.add_function(wrap_pyfunction!(action_names, m)?)?;
     m.add_function(wrap_pyfunction!(after_kyoku, m)?)?;
+    m.add_function(wrap_pyfunction!(after_kyoku_batch, m)?)?;
     m.add_function(wrap_pyfunction!(log_game_id, m)?)?;
     m.add_function(wrap_pyfunction!(aux_sections, m)?)?;
     m.add_function(wrap_pyfunction!(game_seed, m)?)?;

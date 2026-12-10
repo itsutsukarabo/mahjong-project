@@ -94,6 +94,37 @@ def test_audit_play_records_learned_rules_for_predict_v2():
     res = audit_play(run, sorted((run / "ckpt").glob("u*.pt"))[-1], 24, 5, 1, "sample")
     assert set(res["strict"]) == set(RULES)
     lt = res["learned"]
-    assert set(lt) == {"L1|dead", "L1|live", "L2", "L3", "L4|suji", "L4|non_suji", "L5|plain", "L5|riichi_after", "L5|live0"}
+    assert set(lt) == {"L1|dead", "L1|live", "L2", "L3", "L4|suji", "L4|non_suji", "L5|plain", "L5|riichi_after", "L5|live0",
+                       "L6|no_gain_loss|riichi", "L6|gain|riichi", "L6|other|riichi", "L6b"}
     assert all(isinstance(v["n"], int) for v in lt.values())
     assert lt["L5|plain"]["n"] > 0, "前に通った牌の場面は 24 局で出る"
+
+
+def test_l6_rank_aware_scenes_in_oorasu():
+    """L6（2026-12-11）：オーラス（南 3 局、親は席 2）。席 0 は 1 位（40000）、席 1 は 38000。
+    自分の和了（＋3000）では着順が変わらず、席 1 の和了（自分 −5000）で 2 位に下がる →「上がらず・下がる」の場面"""
+    from mjrl.learned_audit import LearnedTally
+
+    ov = "[table]\nlength = 'hanchan'"
+    start = ((40000, 38000, 27000), 1, 3, 0, 0, 2)
+    dgw = [[3000, -1500, -1500], [-5000, 5000, 0], [-2000, 0, 2000]]
+    reach = {"name": "reach:3s", "p": 0.6, "dgw": dgw, "deal_in": 0.2}
+    safe = {"name": "dahai:3s", "p": 0.1, "dgw": dgw, "deal_in": 0.2}
+    gen = {"name": "dahai:E", "p": 0.3, "dgw": dgw, "deal_in": 0.005}
+    t = LearnedTally(3)
+    t.add_rank(start, 0, [reach, safe, gen], "reach:3s", True, "tenhou-sanma", ov)
+    t.add_rank(start, 0, [reach, safe, gen], "dahai:3s", True, "tenhou-sanma", ov)
+    t.add_rank(start, 0, [reach, safe, gen], "dahai:E", True, "tenhou-sanma", ov)
+    tab = t.table()
+    assert tab["L6|no_gain_loss|riichi"]["n"] == 3 and abs(tab["L6|no_gain_loss|riichi"]["share"] - 1 / 3) < 1e-9
+    # L6b：安全な打牌（0.005）があるのに 0.2 の打牌を選んだ（2 回目）。立直（1 回目）も 0.2 なので数える
+    assert tab["L6b"]["n"] == 3 and abs(tab["L6b"]["share"] - 2 / 3) < 1e-9
+    # 3 位（席 2、27000）の和了で着順が上がる場面は「上がる」
+    t2 = LearnedTally(3)
+    dgw2 = [[15000, -7500, -7500], [-2000, 2000, 0], [-2000, 0, 2000]]
+    t2.add_rank(start, 2, [{"name": "reach:3s", "p": 0.5, "dgw": dgw2, "deal_in": 0.1}], "reach:3s", False, "tenhou-sanma", ov)
+    assert t2.table()["L6|gain|riichi"]["n"] == 1
+    # 東場では数えない
+    t3 = LearnedTally(3)
+    t3.add_rank(((35000,) * 3, 0, 1, 0, 0, 0), 0, [reach], "reach:3s", False, "tenhou-sanma", ov)
+    assert t3.table()["L6|no_gain_loss|riichi"]["n"] == 0

@@ -161,6 +161,8 @@ pub struct Batch {
     pub branch_of: Vec<i64>,
     /// 枝分かれの卓の行の繰り返しの番号（共通乱数に使う。D-093）。ふつうの卓は -1
     pub branch_rep: Vec<i32>,
+    /// 枝分かれの卓の行の候補の番号（`branch` に渡した候補の並び。検品の分岐で「ポン＋打牌」を分けるのに使う、2026-12-11）。ふつうの卓は -1
+    pub branch_cand: Vec<i32>,
     /// D-105：行 × `CAND_WAIT_SLOTS`、候補ごとの後の形の待ち（牌の種類のビット。見えている情報だけ）
     pub cand_waits: Vec<i64>,
     /// D-100 の答えのデータ（隠れた情報。学習の損失だけに使う）：行 × 34、その種類の牌を今切ったら他家がロンできるか
@@ -243,6 +245,10 @@ pub struct KyokuEndRec {
     pub yaku_label: Vec<Option<Vec<u8>>>,
     pub exhaustive: bool,
     pub tenpai: Vec<bool>,
+    /// 席ごと：この局でロンされた（放銃した）か（2026-12-11、検品の分岐の放銃率）
+    pub dealt_in: Vec<bool>,
+    /// 席ごと：和了したときのドラ・赤・裏・抜きドラの翻の合計（和了していなければ 0）
+    pub dora_han: Vec<i32>,
 }
 
 fn kyoku_end_rec(
@@ -266,9 +272,23 @@ fn kyoku_end_rec(
     let mut winners = Vec::new();
     let mut exhaustive = false;
     let mut tenpai = vec![false; usize::from(n)];
+    let mut dealt_in = vec![false; usize::from(n)];
+    let mut dora_han = vec![0i32; usize::from(n)];
     for e in ev {
         match e {
-            Event::Hora(h) => winners.push(h.actor),
+            Event::Hora(h) => {
+                winners.push(h.actor);
+                if h.target != h.actor {
+                    dealt_in[usize::from(h.target)] = true;
+                }
+                use mj_core::yaku::Yaku;
+                dora_han[usize::from(h.actor)] += h
+                    .yaku
+                    .iter()
+                    .filter(|y| matches!(y.yaku, Yaku::Dora | Yaku::Aka | Yaku::Ura | Yaku::Kita))
+                    .map(|y| i32::from(y.han))
+                    .sum::<i32>();
+            }
             Event::Ryukyoku(r) if r.reason == "exhaustive" || r.reason == "nagashi_mangan" => {
                 exhaustive = true;
                 tenpai = r.tenpai.clone();
@@ -293,6 +313,8 @@ fn kyoku_end_rec(
         yaku_label: yaku_labels(k, n),
         exhaustive,
         tenpai,
+        dealt_in,
+        dora_han,
     }
 }
 
@@ -533,6 +555,7 @@ struct Row {
     debug: Option<DebugRow>,
     branch_of: i64,
     branch_rep: i32,
+    branch_cand: i32,
     deal_in: u64,
     opp_facts: Vec<f32>,
     opp_facts_ext: Vec<f32>,
@@ -1229,6 +1252,7 @@ impl VecEnv {
             b.cand_waits.extend(r.cand_waits.iter().map(|&x| x as i64));
             b.branch_of.push(r.branch_of);
             b.branch_rep.push(r.branch_rep);
+            b.branch_cand.push(r.branch_cand);
             b.deal_in
                 .extend((0..34).map(|x| f32::from(u8::from(r.deal_in & (1 << x) != 0))));
             b.opp_facts.extend(&r.opp_facts);
@@ -1473,6 +1497,7 @@ fn rows_of(cfg: &EnvConfig, key: &str, t: &Table, pos: usize) -> Vec<Row> {
                     debug,
                     branch_of: t.branch.map_or(-1, |b| b.parent),
                     branch_rep: t.branch.map_or(-1, |b| b.rep as i32),
+                    branch_cand: t.branch.map_or(-1, |b| b.cand as i32),
                     deal_in: k.deal_in_kinds(p.seat),
                     opp_facts: o.opp_facts,
                     opp_facts_ext: o.opp_facts_ext,
