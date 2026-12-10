@@ -289,7 +289,14 @@ function nextKyoku(): void {
 function showEnd(): void {
   const ge = lines.find((l) => l.type === "game_end") as GameEnd | undefined;
   const names = meta().players;
-  $("endScores").textContent = ge ? ge.scores.map((s, i) => `${ge.ranks[i]}位 ${names[i]} ${s.toLocaleString("ja-JP")}`).join("　") : "";
+  // 順位の順に（値は牌譜の game_end のまま）
+  $("endScores").textContent = ge
+    ? ge.scores
+        .map((s, i) => ({ s, i, r: ge.ranks[i]! }))
+        .sort((a, b) => a.r - b.r)
+        .map(({ s, i, r }) => `${r}位 ${names[i]} ${s.toLocaleString("ja-JP")}`)
+        .join("　")
+    : "";
   $("end").hidden = false;
 }
 
