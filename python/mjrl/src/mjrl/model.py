@@ -439,9 +439,15 @@ ADDED_RULE_KEYS = ("dora.ippatsu_on_chankan",)
 
 def wait_bits(w: torch.Tensor) -> torch.Tensor:
     """待ちのビット列（牌の種類 0〜33 のビット、非負）を (…, 34) の 0/1 にする。ONNX の書き出し（G2）で通るよう、ビットのシフトではなく
-    2 のべき乗での整数の割り算と 2 の余りで取り出す（非負の整数では同じ値）"""
-    pow2 = torch.pow(torch.full((NUM_KINDS,), 2, dtype=w.dtype, device=w.device), torch.arange(NUM_KINDS, device=w.device, dtype=w.dtype))
-    return torch.remainder(torch.div(w.unsqueeze(-1), pow2, rounding_mode="floor"), 2).float()
+    2 のべき乗での整数の割り算と 2 の余りで取り出す（非負の整数では同じ値）。
+    2026-12-10：34 ビットのまま割ると ONNX Runtime では float32 を通るらしく、大きな値（字牌を含む待ち）で下のビットが崩れた
+    （s3/u50 の書き出しの確かめで見つけた）。17 ビットずつ（float32 で正確な範囲）に分けてから取り出す。PyTorch の値は前と同じ"""
+    half = 1 << (NUM_KINDS // 2)
+    lo = torch.remainder(w, half)
+    hi = torch.div(w - lo, half, rounding_mode="trunc")
+    pow2 = torch.pow(torch.full((NUM_KINDS // 2,), 2, dtype=w.dtype, device=w.device), torch.arange(NUM_KINDS // 2, device=w.device, dtype=w.dtype))
+    bits = lambda x: torch.remainder(torch.div(x.unsqueeze(-1), pow2, rounding_mode="trunc"), 2)  # noqa: E731
+    return torch.cat([bits(lo), bits(hi)], -1).float()
 
 
 def adapt_policy(model: "MjModel", env) -> None:

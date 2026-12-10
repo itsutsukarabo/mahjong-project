@@ -135,3 +135,38 @@ def test_fixture_rows_record_game_seed_seat_kyoku_and_event(tmp_path):
     assert i, "同じ局面がある"
     assert np.array_equal(b["policy"][i[0]], inputs["policy"][0])
 
+
+
+def test_experiment_name_is_the_checkpoint_folder_when_outside_the_run(tmp_path):
+    """実験のフォルダの外のチェックポイント（runs/s3_init の出発点を --run runs/s2d で書き出す）は、そのフォルダの名前を実験名にする"""
+    from mjrl.export_onnx import experiment_name
+
+    run = tmp_path / "runs" / "s2d"
+    (run / "ckpt").mkdir(parents=True)
+    (tmp_path / "runs" / "s3_init").mkdir()
+    assert experiment_name(run, run / "ckpt" / "u0001087.pt", "s2d") == "s2d"
+    assert experiment_name(run, run / "best.pt", "s2d") == "s2d"
+    assert experiment_name(run, tmp_path / "runs" / "s3_init" / "s2d_u1087_f76.pt", "s2d") == "s3_init"
+    cfg = cfg_with(*CASES["predict"])
+    man = export_model(make(cfg), cfg, tmp_path / "e", {"checkpoint": "(test)", "update": 0, "experiment": "s3_init"}, rows=20, seed=6)
+    assert man["experiment"] == "s3_init"
+
+
+def test_wait_bits_are_exact_in_onnx_runtime(tmp_path):
+    """待ちのビットの取り出しが ONNX Runtime でも全部のビットで正しい（34 ビットのまま割ると大きな値で崩れた、2026-12-10）"""
+    import onnxruntime as ort
+
+    class M(torch.nn.Module):
+        def forward(self, w):
+            return wait_bits(w)
+
+    g = torch.Generator().manual_seed(2)
+    w = torch.randint(0, 2**34, (300, 107), dtype=torch.int64, generator=g)
+    w[0, :34] = 1 << torch.arange(34)  # 1 ビットだけの値（全部の種類）
+    w[1, 0] = 2**34 - 1
+    p = tmp_path / "w.onnx"
+    torch.onnx.export(M(), (w[:2],), str(p), input_names=["w"], output_names=["o"], dynamo=True,
+                      dynamic_shapes=({0: torch.export.Dim("b")},), opset_version=18, verbose=False)
+    o = ort.InferenceSession(str(p)).run(None, {"w": w.numpy()})[0]
+    ref = ((w.unsqueeze(-1) >> torch.arange(34)) & 1).float().numpy()
+    assert (o == ref).all()

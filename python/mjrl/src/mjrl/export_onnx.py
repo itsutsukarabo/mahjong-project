@@ -190,7 +190,7 @@ def export_model(model, cfg, out: Path, source: dict, rows: int = 500, seed: int
     probe = mj_py.VecEnv(rules=e.rules, num_tables=1, seed=0, reward=e.reward, overrides=e.overrides())
     manifest = {
         "format": FORMAT,
-        "experiment": cfg.name,
+        "experiment": source.get("experiment", cfg.name),
         "update": source.get("update"),
         "source": source,
         "model": {"predict_v2": model.predict2 is not None, "predict": model.predict is not None, "cand_head": model.cand_head is not None,
@@ -232,6 +232,16 @@ def latest_checkpoint(run: Path, settle_seconds: float = 120.0) -> Path:
     return ok[-1]
 
 
+def experiment_name(run: Path, ckpt: Path, cfg_name: str) -> str:
+    """manifest の実験名：チェックポイントが実験のフォルダの中なら設定の名前、外（たとえば runs/s3_init の出発点）ならそのフォルダの名前
+    （2026-12-10：s3_init を --run runs/s2d で書き出すと実験名が s2d になり、出発点が分からなかった）"""
+    try:
+        ckpt.resolve().relative_to(run.resolve())
+        return cfg_name
+    except ValueError:
+        return ckpt.resolve().parent.name
+
+
 def export_checkpoint(run: Path, ckpt: Path, out: Path | None, out_root: Path | None, rows: int, seed: int) -> dict:
     import mj_py
 
@@ -243,9 +253,10 @@ def export_checkpoint(run: Path, ckpt: Path, out: Path | None, out_root: Path | 
     e = cfg.env
     probe = mj_py.VecEnv(rules=e.rules, num_tables=1, seed=0, reward=e.reward, overrides=e.overrides())
     model, upd = load_any(ckpt, cfg, dims_of(probe))
+    name = experiment_name(run, ckpt, cfg.name)
     if out is None:
-        out = (out_root or Path("exports")) / cfg.name / f"u{upd}"
-    src = {"checkpoint": str(ckpt), "sha256": sha256_file(ckpt), "update": upd, "run": str(run)}
+        out = (out_root or Path("exports")) / name / f"u{upd}"
+    src = {"checkpoint": str(ckpt), "sha256": sha256_file(ckpt), "update": upd, "run": str(run), "experiment": name, "config_name": cfg.name}
     m = export_model(model, cfg, out, src, rows, seed)
     return {"out": str(out), "verification": m["verification"]}
 
