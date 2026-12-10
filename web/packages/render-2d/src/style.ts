@@ -33,14 +33,17 @@ export const css = `
 
 /* 他家の手牌の帯（横画面）・段（縦画面） */
 .strip { display: flex; align-items: flex-end; }
-.hand-group { display: flex; align-items: flex-end; gap: calc(var(--tw) * 0.3); }
+/* 手牌は帯の始まりにそろえ、副露・抜いた北（exposed）は反対の端にそろえる：牌の数が変わっても残りの牌が動かない */
+.hand-group { display: flex; align-items: flex-end; gap: calc(var(--tw) * 0.3); flex: 1 1 auto; min-width: 0; }
+.exposed { display: flex; align-items: flex-end; gap: calc(var(--tw) * 0.3); margin-left: auto; flex: none; }
 .hand { display: flex; align-items: flex-end; gap: 1px; }
 .tile-drawn { margin-left: calc(var(--tw) * 0.35); }
 /* 副露は手牌の右側に、最初の副露を一番右、後の副露ほど左に並べる（REPLAY_UI §2.4） */
 .melds { display: flex; flex-direction: row-reverse; gap: 4px; align-items: flex-end; }
 .meld { display: inline-flex; align-items: flex-end; }
 .kakan-stack { display: inline-flex; flex-direction: column; }
-.kita { display: inline-flex; align-items: flex-end; position: relative; padding-right: 2px; }
+.kita { display: inline-flex; align-items: flex-end; position: relative; padding-right: 2px; width: calc(var(--tw) + 29px); flex: none; box-sizing: border-box; }
+.kita-empty { height: var(--th); visibility: hidden; }
 .kita-count {
   align-self: flex-start; margin-left: 3px; font-size: 11px; font-weight: 700; line-height: 1.3;
   background: rgba(0, 0, 0, 0.55); color: #fff; padding: 0 4px; border-radius: 3px;
@@ -103,8 +106,10 @@ export const css = `
 /* 自分の手牌と、その下の帯 */
 .self { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 100%; flex: none; }
 .self-top { display: flex; justify-content: space-between; align-items: flex-end; width: 100%; box-sizing: border-box; padding: 0 4px; }
+/* 自分の手牌は左端にそろえ、副露・抜いた北は右端に（牌の数が変わっても動かない。2026-12-10） */
 .self-row { display: flex; align-items: flex-start; gap: 14px; }
-.self-melds { display: flex; gap: 6px; align-items: flex-end; }
+/* 副露の箱の高さは決めておき、下にそろえる（横向きの牌・加槓の 2 段が来ても、今ある副露・北が上下に動かない） */
+.self-melds { display: flex; gap: 6px; align-items: flex-end; margin-left: auto; height: calc(2 * var(--tw) + 6px); }
 .self-melds > .melds { gap: 6px; }
 .band { display: flex; align-items: flex-start; }
 .slot { display: flex; flex-direction: column; width: var(--tw); flex: none; }

@@ -18,8 +18,10 @@ describe("opponent strip", () => {
     // ポンした直後（11 枚・ツモ牌なし）と、切った後（10 枚）・次のツモ（10 枚＋ツモ牌）は同じ長さ
     const after = [seat(11, false, [pon]), seat(10, false, [pon]), seat(10, true, [pon])].map((s) => stripLength(s, 3, w));
     expect(new Set(after).size).toBe(1);
-    // 13 枚＋ツモ牌の分＋手牌と副露の間
-    expect(stripLength(seat(13, false), 3, w)).toBeCloseTo(13 * w + 12 + 1 + 1.35 * w + 0.3 * w, 5);
+    // 13 枚＋ツモ牌の分＋手牌と副露の間＋北の置き場（三麻は北を抜く前から取っておく：2026-12-10）
+    expect(stripLength(seat(13, false), 3, w)).toBeCloseTo(13 * w + 12 + 1 + 1.35 * w + 0.3 * w + (0.3 * w + w + 29), 5);
+    // 北を抜いても長さは変わらない（置き場は前から取ってある）
+    expect(stripLength(seat(13, false, [], 2), 3, w)).toBeCloseTo(stripLength(seat(13, false), 3, w), 5);
     // 横向きの牌は高さの分（手牌から 3 枚減り、牌の間の 1px も 3 つ減る）
     expect(stripLength(seat(10, false, [pon]), 3, w) - stripLength(seat(13, false), 3, w)).toBeCloseTo(-3 * w - 3 + 2 * w + tileH(w), 5);
   });
