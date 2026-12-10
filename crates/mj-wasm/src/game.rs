@@ -1030,6 +1030,7 @@ mod tests {
             "observation": {"policy_dim": 441, "rule_feature_keys_sha256": crate::model::rule_feature_keys_sha256(), "max_events": 192},
             "inputs": [{"name": "policy"}],
             "reward": {"spec": "tenhou-sanma-7dan+"},
+            "fixture": {"rows": 500, "seed": 1, "rows_file": "rows.json"},
         })
         .to_string();
         assert_eq!(

@@ -1,6 +1,6 @@
 // 対戦モードの相手に学習したモデル（ONNX、段 G3、docs/spec/ONNX_EXPORT.md・GAME_PROTOCOL §6）。
 // 1. 観測が同じ：書き出しの fixture（500 判断）の局面を WASM の中で作り直し、全部の入力が fixture と同じ（整数はぴったり、小数は 1e-6 以下）。
-//    局面は rows.json（行ごとの対局の種・席・局・イベント）があればそれで作り、引いた行の中身が同じことも確かめる。ない古い書き出しは中身で突き合わせる
+//    局面は rows.json（行ごとの対局の種・席・局・イベント）で作り、引いた行の中身が同じことも確かめる。rows.json のない古い書き出しは選べない
 // 2. 推論が同じ：fixture の入力を onnxruntime-web に入れ、PyTorch の logits との差が 1e-3 以下、最大確率の行動が 500 件とも同じ（3 つのモデル）
 // 3. 対局：Worker の中でモデル同士（と RuleBot を混ぜた卓）50 局。止まらない・例外が出ない。1 回の判断の時間（平均・95% 点）
 // 4. 画面：相手を選んで始める、モデルの名前が出る、人の手番に画面が固まらない、合わないモデルは選べない
@@ -36,13 +36,18 @@ for (const m of MODELS.filter((x) => x.fixture)) {
   test(`${m.name}: the observation (WASM) and the inference (onnxruntime-web) match the export's fixture`, async ({ page }) => {
     test.setTimeout(180_000);
     await open(page, "botdelay=0");
+    // rows.json（行ごとの対局の種・席・局・イベント）のない古い書き出しは選べない（理由を出す）
+    if (!existsSync(join(here, "..", "public", "models", m.id, "fixture", "rows.json"))) {
+      const info = await page.evaluate((id) => window.__game.models().find((x) => x.id === id), m.id);
+      expect(info?.ok).toBe(false);
+      expect(info?.problems.join(" ")).toContain("rows.json");
+      await expect(page.locator(`#opp1 option[value="${m.id}"]`)).toBeDisabled();
+      return;
+    }
     expect(await page.evaluate((id) => window.__game.models().find((x) => x.id === id)?.ok, m.id)).toBe(true);
     const r = await page.evaluate((id) => window.__game.verifyModel(id), m.id);
     console.log(`${m.name}: ${JSON.stringify(r)}`);
-    const o = r.observation as { method: string; rows: number; matched: number; content_mismatches: number; int_mismatches: Record<string, number>; float_max_abs_diff: Record<string, number>; reward_presets: Record<string, number> };
-    // rows.json（行ごとの対局の種・席・局・イベント）のある書き出しは種・席で、ない古い書き出しは中身で局面を作る
-    const hasRows = existsSync(join(here, "..", "public", "models", m.id, "fixture", "rows.json"));
-    expect(o.method).toBe(hasRows ? "rows" : "content");
+    const o = r.observation as { rows: number; matched: number; content_mismatches: number; int_mismatches: Record<string, number>; float_max_abs_diff: Record<string, number>; reward_presets: Record<string, number> };
     // 種・席で引いた行の中身が、作った局面と同じ
     expect(o.content_mismatches).toBe(0);
     // 観測：500 判断を全部作り直し、整数の入力はぴったり、小数の入力は 1e-6 以下

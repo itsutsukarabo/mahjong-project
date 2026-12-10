@@ -178,7 +178,9 @@ impl FixtureCheck {
     }
 
     /// 突き合わせの結果の JSON
-    pub fn run(&self, reward_offset: usize) -> String {
-        model::match_fixture(&self.inner, reward_offset).to_string()
+    pub fn run(&self, reward_offset: usize) -> Result<String, JsError> {
+        model::match_fixture(&self.inner, reward_offset)
+            .map(|v| v.to_string())
+            .map_err(|e| JsError::new(&e))
     }
 }

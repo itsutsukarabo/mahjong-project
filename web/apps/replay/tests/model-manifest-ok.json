@@ -182,5 +182,11 @@
   "count": 325,
   "names_sha256": "136314da6a33d288f0b5d4ca8e3841dff5468bbb1ccb7f5967c5901a28772d67",
   "spec": "docs/spec/ACTION_SPACE.md（D-038：番号は変えない。0〜324）"
+ },
+ "fixture": {
+  "dir": "fixture",
+  "rows": 500,
+  "seed": 20261207,
+  "rows_file": "rows.json"
  }
 }

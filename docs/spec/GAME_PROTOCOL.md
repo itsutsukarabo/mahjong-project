@@ -1,6 +1,6 @@
 # 対戦モードのやり取り（GAME_PROTOCOL）
 
-状態：第2版（2026-12-07、段 G3：相手に学習したモデル〔ONNX〕を選べる。§3・§6）。第1版（2026-12-06、段 G1）。人が AI と打つ対戦モードで、**局を進める側**と**画面**の間でやり取りする中身を決める。
+状態：第3版（2026-12-10：半荘〔§2・§3・§5〕、rows.json のない書き出しは使わない〔§6.2・§7〕）。第2版（2026-12-07、段 G3：相手に学習したモデル〔ONNX〕を選べる。§3・§6）。第1版（2026-12-06、段 G1）。人が AI と打つ対戦モードで、**局を進める側**と**画面**の間でやり取りする中身を決める。
 
 - G1 では局を進める側は**ブラウザの Worker**（`web/packages/engine/src/game-worker.ts`、エンジンは WASM の `GameSession`、`crates/mj-wasm/src/game.rs`）。画面はメインのスレッド（`web/apps/replay/game.html`）
 - Phase 3 で対戦サーバーに置き換えるときは、同じ中身を WebSocket で送る。**画面はこの文書の中身だけを使う**ので、そのまま使える
@@ -13,7 +13,10 @@
 - 同じ種（`seed`）・同じ塩（`salt`）・同じ人の行動の列からは同じ牌譜になる（決定論）。牌譜の `seed.game_seed` に種が残る
 
 ## 2. 対局の形（G1）
-- ルールは**天鳳三麻の 1 局戦だけ**（`rules/tenhou-sanma.toml` に `table.length = "single"`。学習のモデルが学んだ形。`crates/mj-wasm/src/game.rs` の `game_rules`）
+- ルールは天鳳三麻のプリセット。対局の形は `start.config.length` で選ぶ（`crates/mj-wasm/src/game.rs` の `game_rules_for`）：
+  - `single`（既定）：**1 局戦**（`rules/tenhou-sanma.toml` に `table.length = "single"`。今の学習のモデルが学んだ形）
+  - `hanchan`：**半荘（東南戦）**。プリセットのまま（`table.length = "hanchan"`、西入あり〔延長戦〕・飛びあり）。2026-12-10、③ のモデルへの準備。局の進み（連荘・流局・延長戦・終局）と点数・順位・精算はエンジン（mj-core の `Game`）が決め、画面は牌譜の値を出すだけ
+- 半荘の局の間：局が終わった `update`（`kyoku_end` を含む）を送った後、局を進める側は画面から `next_kyoku` が来るまで次の局の相手を打たせない（画面はその局の結果の窓を見せ、「次の局へ」で送る）。人の最初の判断がその `update` に入っていても、画面は「次の局へ」までは選ばせない
 - 人は 1 人。席は対局ごとにでたらめ（画面では人の席を手前に置く）。相手 2 席は「相手の打ち手」（§6）
 - 時間制限なし。相手の手番は最短 `botDelayMs`（既定 600 ms、画面の設定）の間を置いて進める。相手が全員見送るだけのとき（人の打牌への応答）は間を置かない
 
@@ -23,7 +26,8 @@
 | `start` | `config`：`{ seed: "0x…"（u64 の 16 進）, human_seat: 席, salt: 16 バイトの 16 進 32 文字, game_id, players: [名前 × 3], engine_git, reward_preset?（§6.1） }`、`opponents`：相手の席 → 打ち手（`{kind: "rulebot"}`／`{kind: "onnx", model: <モデルの id>, selection: "greedy" \| "sample"}`）、`botDelayMs`、`modelBase`（モデルの写しの置き場所の URL） | 対局を始める。種・塩・人の席は画面が `crypto.getRandomValues` で作る（塩は LOG_FORMAT §4.6 のとおり種から作らない）。サーバーに置き換えたときは、サーバーが作る |
 | `act` | `action`：人の表記の 1 つ（今の `choices` のどれか） | 人の行動。選択肢にない・人の判断がないときは `rejected` が返り、何も変わらない |
 | `log` | なし | 全情報版の牌譜をもらう（終わってからだけ。途中なら `error`） |
-| `check_models` | `manifests`：モデルの id → manifest.json の本文 | モデルがこの対局で使えるか（§6.2）。`models` が返る |
+| `check_models` | `manifests`：モデルの id → manifest.json の本文、`length`（対局の形） | モデルがその形の対局で使えるか（§6.2）。`models` が返る |
+| `next_kyoku` | なし | 半荘で、局の結果を見終えて次の局へ（§2） |
 
 ## 4. 人の選択肢（`update.choices`）
 - 人の席に判断ポイントがあるときだけ配列（2 つ以上。エンジンの `Kyoku::human_choices` そのまま、DECISION_POINTS §5 の並び）。ないときは `null`
@@ -45,7 +49,7 @@
 |---|---|
 | `from` | `events` の先頭が、席視点版の牌譜の何行目か（0 始まり。前の `update` の続き） |
 | `events` | 席視点版の牌譜（LOG_FORMAT §5、`visibility: "seat:<人の席>"`）の新しい行。`game_start` から `game_end` まで、つなぐと席視点版の牌譜の全部になる |
-| `states` | `events` のうち局のイベント（`kyoku_idx` 0）の、それぞれを当てた直後の卓（`TableView`、mj_log::view。席視点版の牌譜だけから作るので、他家の手牌は `?`） |
+| `states` | `events` のうち局のイベントの、それぞれを当てた直後の卓（半荘は局をまたぐ。(局, イベント) が 1 つずつ続き、局が替わったら次の局の 0 から。画面は ID で確かめる）（`TableView`、mj_log::view。席視点版の牌譜だけから作るので、他家の手牌は `?`） |
 | `uses` | `events` の中の北抜き・暗槓・加槓で、ツモった牌を使ったか（`DrawnUse`、REPLAY_UI §5.4・GAME_UI §3。暗槓はツモった牌そのもの〔赤 5 か〕も。槓で表に出る牌なので、他家の手牌は分からない） |
 | `choices` | 人の選択肢（§4）。なければ `null` |
 | `waiting` | 判断を待っている相手の席（見せ方用。中身は送らない） |
@@ -73,7 +77,8 @@
 ### 6.2 使えるモデルの確かめ（mj-wasm の `model_check`）
 次の全部が合うモデルだけ選べる（画面では選べない項目にし、理由を出す）：
 - `format` が `mj-onnx-policy/1`
-- ルール：manifest の `rules.preset`・`rules.overrides` から作ったルールが、対局のルール（天鳳三麻の 1 局戦）と同じ
+- ルール：manifest の `rules.preset`・`rules.overrides` から作ったルールが、対局のルール（選んだ形：天鳳三麻の 1 局戦か半荘）と同じ。今のモデルは 1 局戦で学んだので、半荘では選べない
+- 確かめの資料の行ごとの局面の場所（`fixture.rows_file`、rows.json）がある（2026-12-10。ない古い書き出しは局面を作り直して確かめられないので使わない）
 - 行動の番号表の版：`actions.names_sha256`（325 個の表記を改行でつないだものの sha256）が、エンジン（mj-features の番号表）から作った値と同じ。違えば読み込まない
 - 観測の形：`policy_dim`（441）、`rule_feature_keys_sha256`、`max_events`（192）がエンジンと同じ。入力の名前が §6 の 8 つのどれか。`reward.spec` が `tenhou-sanma-7dan+`
 
@@ -83,6 +88,6 @@
 
 ## 7. テスト
 - Rust（`crates/mj-wasm/src/game.rs`）：同じ種と同じ人の行動の列から同じ牌譜、牌譜の検査（`mj_log::validate_full`・`replay_strict`）、人の選択肢がエンジンの `human_choices` と同じ、北の選び分け（`kita`・`kita:tsumogiri` で牌譜の `tsumogiri` が変わる）、間違った行動を拒んで何も変えない、全情報版の牌譜は終わってからだけ、**画面へ渡す中身に牌山・他家の手牌・他家のツモが入らない**（200 対局の全部の `update`）、相手の観測のマスクの数が選択肢の数と同じ
-- Rust（`crates/mj-wasm/src/model.rs`）：既定の報酬のプリセット（7 段、`[1, 0, −1, 0]`）、入力の形（ONNX_EXPORT §2.1）、合わない manifest を拒む（ルール・番号表・入力の名前・読めない）。**観測が同じ**：exports の全部のモデルの fixture の 500 判断の局面を作り直し（各判断で fixture の行の PyTorch の logits の最大の行動で進める。2026-12-10：`fixture/rows.json`〔行ごとの対局の番号と牌山の種・席・局・イベント、ONNX_EXPORT §2〕があれば、その種で対局を作り、行を (対局・席・局・イベント) で引き、引いた行と作った局面の中身が同じことも確かめる。ない古い書き出しは、書き出しの道具と同じ種〔mj-py の game_seed と同じ式をテストの中に置いた `fixture_game_seed`。古い書き出しのためだけに残す〕の対局を作り、行を中身で突き合わせる）、8 つの入力が全部同じ（整数ぴったり・小数 1e-6 以下）、報酬の区画がどれも学習のプリセット、既定の値が manifest の observed のどれか。書き出し（exports）がある PC でだけ回る。試験用の fixture（Rust の中で作る）で、種・席で作る形と中身で突き合わせる形の両方と、rows.json の誤り（席の入れ替え・行の数・重なり・1 局に 2 つの種）が見つかることは CI でも回る
+- Rust（`crates/mj-wasm/src/model.rs`）：既定の報酬のプリセット（7 段、`[1, 0, −1, 0]`）、入力の形（ONNX_EXPORT §2.1）、合わない manifest を拒む（ルール・番号表・入力の名前・読めない）。**観測が同じ**：exports の全部のモデルの fixture の 500 判断を、`fixture/rows.json`（行ごとの対局の番号と牌山の種・席・局・イベント、ONNX_EXPORT §2）の種で対局を作り、行を (対局・席・局・イベント) で引いて作り直す（各判断で行の PyTorch の logits の最大の行動で進める）。引いた行と作った局面の中身が同じことも確かめる。8 つの入力が全部同じ（整数ぴったり・小数 1e-6 以下）、報酬の区画がどれも学習のプリセット、既定の値が manifest の observed のどれか。rows.json のない書き出しは使えないことを確かめる（2026-12-10 に中身での突き合わせと、mj-py の game_seed と同じ式は消した）。書き出し（exports）がある PC でだけ回る。試験用の fixture（Rust の中で作る）で、種・席で作り直せること・rows.json がなければ作り直さないことと、rows.json の誤り（席の入れ替え・行の数・重なり・1 局に 2 つの種）が見つかることは CI でも回る
 - 画面（Playwright、`web/apps/replay/tests/game.spec.ts`）：GAME_UI の §7
 - 画面（Playwright、`web/apps/replay/tests/game-models.spec.ts`）：GAME_UI §7.1
