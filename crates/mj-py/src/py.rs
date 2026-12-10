@@ -781,6 +781,28 @@ fn after_kyoku<'py>(
     Ok(d)
 }
 
+/// 報酬のプリセットの表（REWARD_CONFIG §3、2026-12-11：注釈の V を段位の pt に戻すため）：
+/// [{"id", "rank_points"（正規化の前、1 位から）, "score_coef", "score_base", "scale"（人数 n での正規化の幅）}]
+#[pyfunction]
+#[pyo3(signature = (num_players=3))]
+fn reward_presets(py: Python<'_>, num_players: u8) -> PyResult<Vec<Bound<'_, PyDict>>> {
+    mj_features::reward::PRESETS
+        .iter()
+        .map(|p| {
+            let d = PyDict::new(py);
+            d.set_item("id", p.id)?;
+            d.set_item(
+                "rank_points",
+                p.rank_points[..usize::from(num_players)].to_vec(),
+            )?;
+            d.set_item("score_coef", p.score_coef)?;
+            d.set_item("score_base", p.score_base)?;
+            d.set_item("scale", p.scale(num_players))?;
+            Ok(d)
+        })
+        .collect()
+}
+
 #[pyfunction]
 fn action_names() -> Vec<String> {
     (0..NUM_ACTIONS)
@@ -842,6 +864,7 @@ fn mj_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("NUM_ACTIONS", NUM_ACTIONS)?;
     m.add_function(wrap_pyfunction!(action_names, m)?)?;
     m.add_function(wrap_pyfunction!(after_kyoku, m)?)?;
+    m.add_function(wrap_pyfunction!(reward_presets, m)?)?;
     m.add_function(wrap_pyfunction!(after_kyoku_batch, m)?)?;
     m.add_function(wrap_pyfunction!(log_game_id, m)?)?;
     m.add_function(wrap_pyfunction!(aux_sections, m)?)?;

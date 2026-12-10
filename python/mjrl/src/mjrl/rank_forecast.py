@@ -107,6 +107,25 @@ def mix(cases_by_cand: list[list[tuple[float, dict]]], predictor, seat: int, n: 
     return out
 
 
+def match_preset(preset: Preset, n: int = 3) -> dict | None:
+    """行の報酬の設定（正規化した順位点・係数・基準点）から、プリセット（id・正規化の幅 scale）を探す（2026-12-11、注釈の pt）。見つからなければ None"""
+    for p in _presets(n):
+        s = p["scale"]
+        if (abs(p["score_base"] - preset.base) == 0 and abs(p["score_coef"] / s - preset.coef) < 1e-6
+                and all(abs(r / s - x) < 1e-4 for r, x in zip(p["rank_points"], preset.rank_points[:n]))):
+            return p
+    return None
+
+
+_PRESETS: dict[int, list] = {}
+
+
+def _presets(n: int) -> list:
+    if n not in _PRESETS:
+        _PRESETS[n] = mj_py.reward_presets(n)
+    return _PRESETS[n]
+
+
 def rank_annotation(out, li: int, start: KState, seat: int, kyotaku_now: int, rules: str, overrides: str, predictor, n: int,
                     preset: Preset | None = None) -> dict[int, dict]:
     """forward の出力 out の行 li の合法な候補ごとの注釈（行動の番号 → {"rank", "value", "gap"}）。予測の頭（predict_v2）がなければ空。
@@ -125,6 +144,13 @@ def rank_annotation(out, li: int, start: KState, seat: int, kyotaku_now: int, ru
                                     b["delta_given_winner"][j].float().cpu().numpy(), b["draw_delta"][j].float().cpu().numpy(), draw_t, n))
     v_start = float(value(predictor, [start], [seat], [preset])[0]) if preset is not None else None
     res = mix(cases, predictor, seat, n, preset, v_start)
+    mp = match_preset(preset, n) if preset is not None else None
+    for r in res:
+        if r["value"] is not None and mp is not None:
+            # 2026-12-11（オーナーの指示 7）：その席の段位のプリセットの pt（割ってそろえる前の値。V × 正規化の幅）
+            r["value"]["preset"] = mp["id"]
+            r["value"]["expected_pt"] = round(r["value"]["expected"] * mp["scale"], 1)
+            r["value"]["change_pt"] = round(r["value"]["change"] * mp["scale"], 1) if r["value"]["change"] is not None else None
     for j, r in zip(js, res):
         d = b["delta"][j].float().cpu().numpy() * 10000.0
         r["gap"] = [int(round(float(d[0] - d[o]))) for o in range(1, n)]

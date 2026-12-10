@@ -113,7 +113,7 @@ def test_stream_annotations_have_rank_in_stage3_hanchan_and_validate(tmp_path):
             # gap ＝ 自分の点数の移動 − 相手の点数の移動（候補の delta から、丸めの差は 1 点まで）
             assert len(c["gap"]) == N - 1
             assert all(abs(c["gap"][o - 1] - (c["delta"][0] - c["delta"][o])) <= 1 for o in range(1, N))
-            assert set(c["value_outlook"]) == {"expected", "change"}
+            assert {"expected", "change"} <= set(c["value_outlook"])
         P = np.array(p["rank"]["probs"])
         assert P.shape == (N, N) and np.allclose(P.sum(1), 1, atol=2e-3) and np.allclose(P.sum(0), 1, atol=2e-3)
         assert len(p["rank"]["expected"]) == N
@@ -155,3 +155,25 @@ def test_status_tells_which_environment_and_annotation_extras(tmp_path):
     assert st["annotation_extras"] == ["rank", "value_outlook", "gap"]
     text = json.dumps(st, ensure_ascii=False)
     assert "\\" not in text and "/Users/" not in text, "パスを出さない"
+
+
+def test_value_outlook_has_preset_points():
+    """2026-12-11（オーナーの指示 7）：value_outlook に、その席の段位のプリセットの id と pt（V × 正規化の幅）"""
+    from mjrl.rank_forecast import match_preset
+
+    p8 = next(p for p in mj_py.reward_presets(3) if p["id"] == "tenhou-sanma-8dan-tonnan")
+    assert p8["rank_points"] == [135.0, 0.0, -150.0] and abs(p8["scale"] - 142.5) < 1e-6
+    pre = Preset(tuple(x / p8["scale"] for x in p8["rank_points"]) + (0.0,), 0.0, 0)
+    assert match_preset(pre)["id"] == "tenhou-sanma-8dan-tonnan"
+    assert match_preset(Preset((0.5, 0.0, -0.5, 0.0), 0.0, 0)) is None
+
+
+def test_stream_value_outlook_points(tmp_path):
+    g, log, ann = play(tiny_s3_run(tmp_path), tmp_path / "out")
+    rows = [json.loads(x) for x in ann.splitlines()]
+    vs = [c["value_outlook"] for r in rows if "predict" in r for c in r["predict"]["candidates"]]
+    assert vs and all(v["preset"].startswith("tenhou-sanma-") for v in vs)
+    scale = {p["id"]: p["scale"] for p in mj_py.reward_presets(3)}
+    for v in vs[:200]:
+        assert abs(v["expected_pt"] - v["expected"] * scale[v["preset"]]) <= 0.06 + 1e-3 * abs(v["expected_pt"])
+        assert abs(v["change_pt"] - v["change"] * scale[v["preset"]]) <= 0.06 + 1e-3 * abs(v["change_pt"])
