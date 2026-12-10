@@ -19,11 +19,11 @@ export interface PredictCandidate {
    */
   deal_in_by?: number[];
   /**
-   * 半荘の最後の着順の予測（③、学習のセッションが足す予定。2026-12-10 の時点では仮の形）：判断した席から見た並びの席ごとに
+   * 半荘の最後の着順の予測（LOG_FORMAT §6.1 の candidates[].rank.probs、③ の半荘の配信用の牌譜だけ）：判断した席から見た並びの席ごとに
    * [1 位, 2 位, …] の確率。値がない注釈では undefined
    */
   rank?: number[][];
-  /** 期待の着順（③、学習のセッションが足す予定。仮の形：判断した席から見た並びの席ごとの値）。画面では計算しない */
+  /** 期待の着順（candidates[].rank.expected：判断した席から見た並びの席ごと、1 始まり）。画面では計算しない */
   rank_expected?: number[];
   winner?: number[];
   delta?: number[];
@@ -108,8 +108,11 @@ function readCandidate(x: unknown): PredictCandidate | null {
   const o = x as Record<string, unknown>;
   if (typeof o.action !== "string") return null;
   const dgw = Array.isArray(o.delta_given_winner) && o.delta_given_winner.every((r) => numArr(r)) ? (o.delta_given_winner as number[][]) : undefined;
-  const rank = Array.isArray(o.rank) && o.rank.every((r) => numArr(r)) ? (o.rank as number[][]) : undefined;
-  return { action: o.action, deal_in: isNum(o.deal_in) ? o.deal_in : undefined, deal_in_by: numArr(o.deal_in_by), winner: numArr(o.winner), delta: numArr(o.delta), delta_given_winner: dgw, rank, rank_expected: numArr(o.rank_expected) };
+  // rank は {probs: [[1 位…] × 人数], expected: [人数]}（LOG_FORMAT §6.1）
+  const ro = o.rank && typeof o.rank === "object" ? (o.rank as Record<string, unknown>) : null;
+  const rank = ro && Array.isArray(ro.probs) && ro.probs.every((r) => numArr(r)) ? (ro.probs as number[][]) : undefined;
+  const rankExpected = ro ? numArr(ro.expected) : undefined;
+  return { action: o.action, deal_in: isNum(o.deal_in) ? o.deal_in : undefined, deal_in_by: numArr(o.deal_in_by), winner: numArr(o.winner), delta: numArr(o.delta), delta_given_winner: dgw, rank, rank_expected: rankExpected };
 }
 
 function readRead(x: unknown): PredictRead | null {

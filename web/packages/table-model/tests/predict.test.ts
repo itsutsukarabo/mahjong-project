@@ -40,6 +40,18 @@ describe("predict entries", () => {
     expect(e!.predict.candidates!.map((c) => c.deal_in_by)).toEqual([[0.03, 0.02], undefined, undefined]);
   });
 
+  it("reads rank {probs, expected} (the final-rank prediction of a hanchan, LOG_FORMAT 6.1) and ignores other shapes", () => {
+    const probs = [[0.5, 0.3, 0.2], [0.3, 0.4, 0.3], [0.2, 0.3, 0.5]];
+    const text = [
+      row(10, 0, { candidates: [{ ...cand("dahai:5p", 0.01), rank: { probs, expected: [1.7, 2.0, 2.3] } }, { ...cand("dahai:E", 0.02), rank: [[1, 0, 0]] }, cand("dahai:1p", 0.03)] }),
+    ].join(String.fromCharCode(10));
+    const [e] = parsePredictEntries(text);
+    const c = e!.predict.candidates!;
+    expect(c[0]!.rank).toEqual(probs);
+    expect(c[0]!.rank_expected).toEqual([1.7, 2.0, 2.3]);
+    expect([c[1]!.rank, c[1]!.rank_expected, c[2]!.rank]).toEqual([undefined, undefined, undefined]);
+  });
+
   it("reads the discarded kind without the red mark", () => {
     expect(discardKind("dahai:5pr:tsumogiri")).toBe("5p");
     expect(discardKind("reach:E")).toBe("E");

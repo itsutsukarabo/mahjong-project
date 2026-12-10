@@ -51,11 +51,11 @@ test.beforeAll(async ({}, info) => {
   mkdirSync(m, { recursive: true });
   copyFileSync(join(fixtures, "rl-s3-hanchan.mjlog.jsonl"), join(m, "mjpy-777-1100000041.fresh.greedy.mjlog.jsonl"));
   const MOCK = [[0.45, 0.35, 0.2], [0.3, 0.4, 0.3], [0.25, 0.25, 0.5]];
-  // 期待の着順も注釈の欄（画面は計算しない）。仮の値
+  // 着順の予測は注釈の rank（LOG_FORMAT §6.1：{probs, expected}。画面は計算しない）。値は見本
   const MOCK_EXP = [1.75, 2.0, 2.25];
   writeFileSync(
     join(m, "mjpy-777-1100000041.fresh.greedy.annot.jsonl"),
-    annot.map((a) => JSON.stringify({ ...a, predict: a.predict ? { ...a.predict, candidates: a.predict.candidates?.map((c) => ({ ...c, rank: MOCK, rank_expected: MOCK_EXP })) } : undefined })).join(String.fromCharCode(10)) + String.fromCharCode(10),
+    annot.map((a) => JSON.stringify({ ...a, predict: a.predict ? { ...a.predict, candidates: a.predict.candidates?.map((c) => ({ ...c, rank: { probs: MOCK, expected: MOCK_EXP } })) } : undefined })).join(String.fromCharCode(10)) + String.fromCharCode(10),
   );
   // 6697 番は Chrome が通さない（ERR_UNSAFE_PORT。CI の worker 7 で当たった）ので 6790 番台に
   const port = 6790 + info.workerIndex;
