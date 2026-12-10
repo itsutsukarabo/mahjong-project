@@ -95,8 +95,9 @@
       .drow3 .act-extra { font-size: 0.44rem; margin-left: 0.1rem; }
       .drow3-cols { font-size: 0.48rem; color: #8d9bad; line-height: 1; }
       .drow3-cols span:nth-last-child(-n+3) { text-align: right; }
-      .drow3-deal { text-align: right; display: inline-flex; gap: 0.15rem; align-items: baseline; justify-content: flex-end; }
-      .drow3-deal .drow-by { flex-direction: row; font-size: 0.46rem; letter-spacing: -0.02em; }
+      .drow3-deal { text-align: right; display: flex; gap: 0.15rem; align-items: baseline; justify-content: flex-end; min-width: 0; overflow: hidden; }
+      .drow3-deal-total { flex: none; }
+      .drow3-deal .drow-by { display: block; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.46rem; letter-spacing: -0.02em; }
       .drow3-deal[data-level="mid"] { color: #f2c46d; }
       .drow3-deal[data-level="high"] { color: #ff8a80; font-weight: 700; }
       .drow3-gap { text-align: right; font-size: 0.54rem; }

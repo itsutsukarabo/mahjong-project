@@ -143,6 +143,8 @@ for (const which of ["first kyoku", "oorasu"] as const) {
 
 test("cards: the deciding seat's card is full, the others simple; each candidate shows deal-in, the gap per opponent (− closes, + opens) and my expected rank on one line", async ({ page }) => {
   const errors = await open(page, REAL);
+  // CI（Linux）の字は Windows より幅がある（2026-12-11 にここで落ちた）。手元でも同じ所を確かめるため、カードの字を 6% 広げて確かめる
+  await page.addStyleTag({ content: ".dcard3 { letter-spacing: 0.06em; }" });
   const { last, kyoku, tag, score } = await hold(page, real, LAST_KYOKU);
   const full = page.locator(`[data-part=decision-card][data-view=full]`);
   await expect(full).toHaveCount(1);

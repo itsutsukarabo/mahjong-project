@@ -450,7 +450,11 @@ function card3El(a: Annotation, fresh: boolean, pred: PredictEntry, view: TableV
     if (typeof di === "number") {
       d.dataset.part = "deal-in";
       d.dataset.level = di >= 0.1 ? "high" : di >= 0.03 ? "mid" : "low";
-      d.textContent = pc(di);
+      // 合計は縮めない。内訳は幅が足りなければ「…」で切る（CI の Linux の字は Windows より幅があり、はみ出した）
+      const total = document.createElement("span");
+      total.className = "drow3-deal-total";
+      total.textContent = pc(di);
+      d.append(total);
       if (!simple && Array.isArray(cand?.deal_in_by) && di >= 0.005) {
         const prev = dealByLayout;
         dealByLayout = "inline";
