@@ -819,7 +819,8 @@ function drawNow(animate = false): void {
     devMode: true, // 全情報版の牌譜：全員の手牌を表に出す
     viewSeat: seat,
     metrics,
-    meta: model.meta,
+    // 対局の終わりの窓（順位・精算）の名前も、席の札と同じ見せる名前に（半荘の牌譜。2026-12-10）
+    meta: { ...model.meta, players: model.meta.players.map((p) => displayName(p, cur().name).short) },
     ai: { show: true, loaded: true, annotation: mine && s ? layoutAnnotation(mine, s) : null, mode: selection, otherSeats: [] },
     showResult: rk !== null && rk !== closedResult,
     // 手で操作しているときは、牌譜の最後にいれば対局の終わりの窓を出す

@@ -1042,4 +1042,97 @@ mod tests {
         assert!(h["problems"][0].as_str().unwrap().contains("hanchan"));
         assert!(Length::parse("tonpuu").is_err());
     }
+
+    /// 配信画面のテスト用の半荘の牌譜と注釈（web/apps/replay/public/fixtures/game-hanchan.{mjlog,annot}.jsonl）：
+    /// 局面 hanchan_west と同じ種（0x1f）で、3 席とも RuleBot が打つ。注釈は判断ポイントごとの選んだ行動と選択肢（AI の表記）。
+    /// 席 0 の名前は学習している席に見えるように「s3@u100」。MJ_WRITE_GAME_HANCHAN=1 で書き、ふだんは書いたものと同じかを確かめる
+    #[test]
+    fn hanchan_stream_fixture_is_current() {
+        let mut c = cfg(0x1f, 1);
+        c.length = Length::Hanchan;
+        c.players = vec!["s3@u100".into(), "rulebot".into(), "rulebot".into()];
+        c.game_id = "game-hanchan-0x1f".into();
+        let mut s = Session::new(c).unwrap();
+        let mut annot = Vec::new();
+        while !s.is_over() {
+            let k = s.game.kyokus().count() as i64 - 1;
+            let e = s.game.current_kyoku().events().len() as i64 - 1;
+            let mut acts = Vec::new();
+            for d in s.game.decisions().to_vec() {
+                let a = s.rulebot(d.seat).unwrap();
+                annot.push(json!({"game_id": "game-hanchan-0x1f", "kyoku_idx": k, "event_idx": e, "seat": d.seat,
+                    "decision": a, "choices": d.choices.iter().map(ToString::to_string).collect::<Vec<_>>(), "model": "rulebot"}));
+                let a = if d.seat == s.human_seat() {
+                    as_human(a, &s.pending().human.unwrap())
+                } else {
+                    a
+                };
+                acts.push((d.seat, a));
+            }
+            s.act(&acts).unwrap();
+        }
+        let log = s.finished_log().unwrap();
+        let events = mj_log::parse_jsonl(&log).unwrap();
+        mj_log::validate_full(&events).unwrap();
+        mj_log::validate_annotations(&annot, &events).unwrap();
+        assert!(
+            events
+                .iter()
+                .any(|x| x["type"] == "kyoku_start" && x["bakaze"] == "W")
+        );
+        let annot_text = mj_log::to_jsonl(&annot);
+        let dir = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../web/apps/replay/public/fixtures/"
+        );
+        if std::env::var("MJ_WRITE_GAME_HANCHAN").is_ok() {
+            std::fs::write(format!("{dir}game-hanchan.mjlog.jsonl"), &log).unwrap();
+            std::fs::write(format!("{dir}game-hanchan.annot.jsonl"), &annot_text).unwrap();
+        }
+        let read = |n: &str| {
+            std::fs::read_to_string(format!("{dir}{n}"))
+                .unwrap_or_default()
+                .replace(char::from(13), "")
+        };
+        assert_eq!(
+            read("game-hanchan.mjlog.jsonl"),
+            log,
+            "rerun with MJ_WRITE_GAME_HANCHAN=1"
+        );
+        assert_eq!(
+            read("game-hanchan.annot.jsonl"),
+            annot_text,
+            "rerun with MJ_WRITE_GAME_HANCHAN=1"
+        );
+    }
+
+    /// ③ の半荘のモデル（manifest のルールが天鳳三麻の半荘：上書きなし、または length = 'hanchan'）は半荘で選べ、1 局戦では選べない
+    #[test]
+    fn hanchan_models_fit_hanchan_only() {
+        for overrides in [
+            String::new(),
+            format!("[table]{}length = 'hanchan'", char::from(10)),
+        ] {
+            let m = json!({
+                "format": "mj-onnx-policy/1",
+                "rules": {"preset": "tenhou-sanma", "overrides": overrides, "length": "hanchan"},
+                "actions": {"count": 325, "names_sha256": crate::model::actions_sha256()},
+                "observation": {"policy_dim": 441, "rule_feature_keys_sha256": crate::model::rule_feature_keys_sha256(), "max_events": 192},
+                "inputs": [{"name": "policy"}, {"name": "opp_facts_ext"}],
+                "reward": {"spec": "tenhou-sanma-7dan+"},
+                "fixture": {"rows": 500, "seed": 1, "rows_file": "rows.json"},
+            })
+            .to_string();
+            assert_eq!(
+                crate::model::check_manifest_for(&m, Length::Hanchan)["ok"],
+                true,
+                "{overrides:?}"
+            );
+            assert_eq!(
+                crate::model::check_manifest_for(&m, Length::Single)["ok"],
+                false,
+                "{overrides:?}"
+            );
+        }
+    }
 }
