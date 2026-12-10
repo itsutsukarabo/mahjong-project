@@ -81,6 +81,9 @@ def take(t: dict[str, torch.Tensor], idx: torch.Tensor) -> dict[str, torch.Tenso
 
 # イベント列の長さを切り上げる単位（形の種類を減らし、GPU のメモリの断片化を防ぐ）
 LEN_BUCKET = 16
+# 枝分かれの卓の行を一度に推論する行の数の上限（2026-12-10：③ の半荘では枝分かれの卓が局の終わりまで残り、大明槓を必ず抜き取ると
+# 1 回の推論が 4 万行になって学習の GPU のメモリの上限 D-138 を超えた。分けても選ぶ行動は同じ確率から共通乱数で選ぶ）
+BRANCH_CHUNK = 4096
 
 
 def forward(model: MjModel, t: dict[str, torch.Tensor], bf16: bool, critic: bool = True):
@@ -240,8 +243,10 @@ class Collector:
                 for v in np.unique(who[bi]) if len(bi) else ():
                     oi = bi[who[bi] == v]
                     m = model if int(v) == LATEST else opponents[int(v)]
-                    o = forward(m, take(t, torch.from_numpy(oi).to(self.dev)), cfg.ppo.bf16, critic=False)
-                    pr = torch.softmax(o.logits.float(), -1).cpu().numpy()
+                    pr = np.concatenate([
+                        torch.softmax(forward(m, take(t, torch.from_numpy(oi[s:s + BRANCH_CHUNK]).to(self.dev)), cfg.ppo.bf16, critic=False)
+                                      .logits.float(), -1).cpu().numpy()
+                        for s in range(0, len(oi), BRANCH_CHUNK)])
                     actions[oi] = self.recheck.branch_actions(b, oi, pr)
                 # 抜き取り（枝分かれの卓は step の前に作る：判断ポイントが待っている間だけ複製できる）
                 if self.recheck is not None and len(li):

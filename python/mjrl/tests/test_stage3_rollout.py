@@ -168,3 +168,33 @@ def test_s3_config_differs_from_s2d_only_where_planned():
     assert b["env.length"] == "hanchan" and b["reward.stage"] == "3" and b["stop_at_update"] == 1500
     load(CONFIGS / "s3.toml")
     pytest.importorskip("tomllib")
+
+
+def test_branch_rows_are_inferred_in_chunks(tmp_path, monkeypatch):
+    """枝分かれの卓の行は BRANCH_CHUNK 行ずつ推論する（③ の半荘で 1 回 4 万行になり GPU のメモリを超えた、2026-12-10）"""
+    from mjrl import rollout
+    from mjrl.stats import read_jsonl
+    from mjrl.train import Trainer
+
+    sizes = []
+    orig = rollout.forward
+
+    def rec(model, t, bf16, critic=True):
+        if not critic:
+            sizes.append(len(t["policy"]))
+        return orig(model, t, bf16, critic)
+
+    monkeypatch.setattr(rollout, "forward", rec)
+    monkeypatch.setattr(rollout, "BRANCH_CHUNK", 5)
+    cfg = cfg_s3()
+    cfg.ppo.steps_per_update = 48
+    cfg.recheck.enabled = True
+    cfg.recheck.frac = 0.2
+    cfg.recheck.reps = 4
+    cfg.recheck.always_kinds = ["daiminkan"]
+    torch.manual_seed(3)
+    tr = Trainer(cfg, tmp_path / "r")
+    tr.train(max_updates=2, log_every=0)
+    assert 5 in sizes, "5 行ずつに分けた"
+    st = read_jsonl(tmp_path / "r" / "stats.jsonl")
+    assert sum((s.get("recheck") or {}).get("completed", 0) for s in st) > 0

@@ -277,6 +277,9 @@ def main() -> None:
     ap.add_argument("--once", action="store_true", help="いま書かれている評価の行だけ測って終わる")
     ap.add_argument("--idle-exit", type=float, default=3600.0, help="学習が止まった後、新しい評価の行がこの秒数なければ終わる（最後の評価を待つ）")
     a = ap.parse_args()
+    # 学習と同時に起動したとき、学習が config.json を書くまで待つ
+    while not (Path(a.run) / "config.json").exists():
+        time.sleep(a.poll)
     w = Watch(Path(a.run), Path(a.export_root) if a.export_root else None, a.calls_games, a.card_games, a.threads)
     last = time.time()
     while True:
