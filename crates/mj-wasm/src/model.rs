@@ -18,7 +18,6 @@ use mj_features::{ActionId, NUM_ACTIONS, id_to_action};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-
 /// 学習で使った報酬の抽選（manifest の `reward.spec`）
 pub const TRAINED_REWARD_SPEC: &str = "tenhou-sanma-7dan+";
 
