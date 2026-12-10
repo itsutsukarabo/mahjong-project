@@ -29,7 +29,7 @@
       .dcard-fresh .dcard-label { color: #e6c229; font-weight: 700; }
       .dcard-p { margin-left: auto; font-variant-numeric: tabular-nums; }
       .dcard-list { display: flex; flex-direction: column; gap: 0.08rem; }
-      .drow { display: grid; grid-template-columns: 1rem minmax(0, 7.2rem) 1fr 2.4rem; align-items: center; gap: 0.3rem; font-size: 0.66rem; color: #c3c2b7; white-space: nowrap; }
+      .drow { display: grid; grid-template-columns: 1rem minmax(0, 7.2rem) 1fr; align-items: center; gap: 0.3rem; font-size: 0.66rem; color: #c3c2b7; white-space: nowrap; }
       .drow-chosen { color: #f0efec; font-weight: 700; }
       .drow-plain { grid-template-columns: 1rem 1fr; }
       .drow-note { font-size: 0.56rem; color: #8d9bad; }
@@ -39,17 +39,34 @@
       .drow-chosen .drow-bar i { background: #e6c229; }
       .drow-p { text-align: right; font-variant-numeric: tabular-nums; }
       /* AI の読み（STREAM_UI §3.2.1）：候補ごとの放銃の確率（行の右端）と、名前の行の聴牌・和了の確率 */
-      .drow-reads { grid-template-columns: 1rem minmax(0, 5.6rem) 1fr 2.4rem 3.1rem; }
+      .drow-reads { grid-template-columns: 1rem minmax(0, 5.6rem) 1fr 3.1rem; }
       .drow-deal { text-align: right; font-variant-numeric: tabular-nums; color: #c3c2b7; font-weight: 400; }
       .drow-deal small { font-size: 0.5rem; margin-right: 0.12rem; color: #8d9bad; }
       .drow-deal[data-level="mid"] { color: #f2c46d; }
       .drow-deal[data-level="high"] { color: #ff8a80; font-weight: 700; }
-      /* 放銃の確率の相手ごとの内訳（deal_in_by）：同じ行の右の列に小さく。矢印と風は席の札と同じ */
-      .drow-withby { grid-template-columns: 1rem minmax(0, 5.2rem) 1fr 2.4rem 4.2rem; }
-      .drow-withby .drow-deal { display: flex; flex-direction: column; align-items: flex-end; line-height: 1.1; }
-      .drow-by { display: flex; gap: 0.3rem; font-size: 0.5rem; line-height: 1.05; color: #c3c2b7; font-weight: 400; font-variant-numeric: tabular-nums; white-space: nowrap; }
+      /* 放銃の確率の相手ごとの内訳（deal_in_by）：合計と同じ列に右そろえ。矢印と風は席の札と同じ。
+         stack：合計の下に 1 人 1 行（小さく）／inline：合計の後ろに（…・…）で 1 行 */
+      .drow-withby .drow-deal { display: flex; flex-direction: column; align-items: flex-end; line-height: 1.05; }
+      .drow-by { display: flex; flex-direction: column; align-items: flex-end; font-size: 0.48rem; line-height: 1.05; color: #c3c2b7; font-weight: 400; font-variant-numeric: tabular-nums; white-space: nowrap; }
+      .drow-by-stack { grid-template-columns: 1rem minmax(0, 5.6rem) 1fr 3.4rem; }
+      /* inline：放銃の欄は決まった幅（一番長い「放銃 12%（←南10%・↓西10%）」が入る幅）で右そろえ、残りを棒に。
+         幅を行ごとに中身で決めると、行ごとに棒の長さが変わる（subgrid は OBS の古いブラウザで使えないことがある） */
+      .drow-by-inline { grid-template-columns: 1rem minmax(0, 4.4rem) minmax(1.6rem, 1fr) 7.6rem; }
+      .drow-by-inline .drow-deal { justify-content: flex-end; }
+      .drow-by-inline .drow-deal { flex-direction: row; align-items: baseline; gap: 0.15rem; }
+      .drow-by-inline .drow-by { flex-direction: row; font-size: 0.46rem; letter-spacing: -0.02em; }
+      .drow-by-inline .drow-by-seat + .drow-by-seat { margin-left: 0; }
       .drow-by-seat[data-level="mid"] { color: #f2c46d; }
       .drow-by-seat[data-level="high"] { color: #ff8a80; font-weight: 700; }
+      /* ③ の見通し：点数の移動の期待値と、半荘の最後の着順の予測（名前の行の右、AI の読みの後ろ） */
+      .ol { display: inline-flex; align-items: center; gap: 0.45rem; font-size: 0.62rem; font-weight: 700; font-variant-numeric: tabular-nums; flex: none; margin-left: 0.5rem; }
+      .rd + .ol { margin-left: 0.5rem; }
+      .seatp-head > .ol:not(.rd + .ol) { margin-left: auto; }
+      .ol small { font-size: 0.5rem; font-weight: 400; color: #c3c2b7; margin-right: 0.15rem; }
+      .ol-delta[data-sign="plus"] { color: #7fd99a; }
+      .ol-delta[data-sign="minus"] { color: #ff8a80; }
+      .ol-rank b { font-weight: 700; margin-left: 0.3rem; }
+      .ol-rank b[data-rank="1"] { color: #e6c229; }
       .rd { margin-left: auto; display: inline-flex; align-items: center; gap: 0.5rem; font-size: 0.62rem; font-weight: 700; font-variant-numeric: tabular-nums; flex: none; }
       .rd small { font-size: 0.5rem; font-weight: 400; color: #c3c2b7; margin-right: 0.15rem; }
       .rd-tenpai { display: inline-flex; align-items: center; gap: 0.15rem; }

@@ -3,7 +3,7 @@
 // 視点は回さない。並びは画面の上の席の位置に合わせる（左の席 → 左、右の席 → 右、下の席 → 真ん中）
 import type { Annotation, TableView } from "@mj/log-types";
 import { WIND_JA, actionLabel, relPos, tilesNow } from "@mj/render-2d";
-import type { PredictEntry } from "@mj/table-model";
+import type { PredictCandidate, PredictEntry } from "@mj/table-model";
 
 /**
  * AI の読み（STREAM_UI §3.2.1、LOG_FORMAT §6.1 の predict）。注釈の predict は見えている情報だけから出した予測なので配信に出してよい
@@ -20,6 +20,20 @@ export class StreamReads {
   }
   at(a: Pick<Annotation, "kyoku_idx" | "event_idx" | "seat">): PredictEntry | undefined {
     return this.byKey.get(`${a.kyoku_idx}:${a.event_idx}:${a.seat}`);
+  }
+  /**
+   * その局の今の時点までの、選んだ行動の候補に点数の移動の期待値（delta）のある最後の判断（どの席の判断でもよい）。
+   * 返すのは判断した席と、その候補（delta・rank は判断した席から見た並び）
+   */
+  latestChosen(kyoku: number, event: number): { seat: number; event: number; cand: PredictCandidate } | undefined {
+    let best: { seat: number; event: number; cand: PredictCandidate } | undefined;
+    for (const e of this.entries) {
+      if (e.kyoku_idx !== kyoku || e.event_idx > event) continue;
+      const c = e.predict.candidates?.find((x) => x.action === e.decision);
+      if (!c?.delta) continue;
+      if (!best || e.event_idx > best.event || (e.event_idx === best.event && e.seat > best.seat)) best = { seat: e.seat, event: e.event_idx, cand: c };
+    }
+    return best;
   }
   /** その局の、その席の今の時点までの最後の読み（reads か winner のあるもの） */
   latest(kyoku: number, event: number, seat: number): PredictEntry | undefined {
@@ -103,7 +117,9 @@ function dealByEl(by: number[], seat: number, view: TableView, viewSeat: number,
   box.className = "drow-by";
   box.dataset.part = "deal-in-by";
   box.title = "放銃の確率の相手ごとの内訳（矢印と風は席の札と同じ）";
+  if (dealByLayout === "inline") box.append(document.createTextNode("（"));
   by.forEach((p, i) => {
+    if (i > 0 && dealByLayout === "inline") box.append(document.createTextNode("・"));
     const rel = i + 1;
     const target = (seat + rel) % n;
     const s = view.seats[target];
@@ -116,10 +132,21 @@ function dealByEl(by: number[], seat: number, view: TableView, viewSeat: number,
     x.dataset.pos = String(pos);
     x.dataset.level = p >= 0.1 ? "high" : p >= 0.03 ? "mid" : "low";
     x.title = displayName(s.name, runName).long;
-    x.textContent = `${ARROW[pos]}${WIND_JA[s.wind] ?? s.wind} ${pc(p)}`;
+    // inline は詰めて（「←南2%」）、stack は空けて（「←南 2%」）
+    x.textContent = `${ARROW[pos]}${WIND_JA[s.wind] ?? s.wind}${dealByLayout === "inline" ? "" : " "}${pc(p)}`;
     box.append(x);
   });
+  if (dealByLayout === "inline") box.append(document.createTextNode("）"));
   return box;
+}
+
+/**
+ * 放銃の相手ごとの内訳の並べ方（?dealby=inline|stack）。既定は inline（合計の後ろに 1 行：行の高さが変わらず、1920×1080 でもカードに収まる。
+ * stack は合計の下に 1 人 1 行で、1920×1080 では行が伸びてカードからはみ出す。2026-12-10 の写しの見比べ）
+ */
+let dealByLayout: "stack" | "inline" = "inline";
+export function setDealByLayout(v: string | null): void {
+  dealByLayout = v === "stack" ? "stack" : "inline";
 }
 
 function cardEl(a: Annotation, fresh: boolean, pred: PredictEntry | undefined, view: TableView, viewSeat: number, runName: string | null): HTMLElement {
@@ -165,10 +192,10 @@ function cardEl(a: Annotation, fresh: boolean, pred: PredictEntry | undefined, v
       const fill = document.createElement("i");
       fill.style.width = `${Math.max(1, Math.round(p * 100))}%`;
       bar.append(fill);
-      const pct = document.createElement("span");
-      pct.className = "drow-p";
-      pct.textContent = p >= 0.995 ? "100%" : p < 0.005 ? "0%" : `${(p * 100).toFixed(0)}%`;
-      row.append(rank, actionEl(act), bar, pct);
+      // 候補の行の確信度は棒だけで見せる（数字は放銃の欄と重なるので出さない。2026-12-10 オーナー。カードの右上の選んだ行動の数字は残す）
+      bar.title = p >= 0.995 ? "100%" : p < 0.005 ? "0%" : `${(p * 100).toFixed(0)}%`;
+      row.dataset.p = String(p);
+      row.append(rank, actionEl(act), bar);
       if (pred?.predict.candidates) {
         // 候補ごとの放銃の確率（打牌・立直の候補だけ。鳴き・見送りなどは空ける）
         const cand = pred.predict.candidates.find((c) => c.action === act);
@@ -183,9 +210,10 @@ function cardEl(a: Annotation, fresh: boolean, pred: PredictEntry | undefined, v
           total.innerHTML = `<small>放銃</small>${pc(di)}`;
           d.append(total);
         }
-        // 相手ごとの内訳（deal_in_by のあるモデルだけ）：合計の下に小さく。合計が 1% 未満なら出さない（0% の並びは出さない）
+        // 相手ごとの内訳（deal_in_by のあるモデルだけ）：合計と同じ列に、右そろえで（DEAL_BY：stack は合計の下に 1 人 1 行、
+        // inline は合計の後ろに「（←南 2%・↓西 10%）」）。合計が 1% 未満なら出さない（0% の並びは出さない）
         if (withBy) {
-          row.classList.add("drow-withby");
+          row.classList.add("drow-withby", `drow-by-${dealByLayout}`);
           const by = cand?.deal_in_by;
           const e = Array.isArray(by) && typeof di === "number" && di >= 0.005 ? dealByEl(by, a.seat, view, viewSeat, runName) : null;
           if (e) d.append(e);
@@ -233,6 +261,61 @@ function cardEl(a: Annotation, fresh: boolean, pred: PredictEntry | undefined, v
   }
   card.append(foot);
   return card;
+}
+
+/**
+ * 着順の予測の見せ方（?rankview=exp|dist）。既定は exp（期待の着順 1 つ：名前の行に収まる。dist〔1 位〜3 位の確率の並び〕は
+ * 1920×1080 では名前の行からはみ出す。2026-12-10 の写しの見比べ）
+ */
+let rankView: "dist" | "exp" = "exp";
+export function setRankView(v: string | null): void {
+  rankView = v === "dist" ? "dist" : "exp";
+}
+
+/** 点数（整数の点）の表記：+1,230・−450・±0 */
+const pts = (v: number): string => {
+  const r = Math.round(v);
+  return r === 0 ? "±0" : r > 0 ? `+${r.toLocaleString("ja-JP")}` : `−${(-r).toLocaleString("ja-JP")}`;
+};
+
+/**
+ * ③：その席のこの局の点数の移動の期待値と、半荘の最後の着順の予測（直前の判断の注釈の、選んだ候補の delta・rank のまま。計算しない）。
+ * delta・rank は判断した席から見た並び：画面の席 s は相対の席 (s − 判断した席) mod 人数
+ */
+function outlookEl(view: TableView, seat: number, chosen: { seat: number; cand: PredictCandidate }): HTMLElement | null {
+  const n = view.seats.length;
+  const rel = (seat - chosen.seat + n) % n;
+  const d = chosen.cand.delta?.[rel];
+  const r = chosen.cand.rank?.[rel];
+  if (typeof d !== "number" && !r) return null;
+  const box = document.createElement("span");
+  box.className = "ol";
+  box.dataset.part = "outlook";
+  box.dataset.seat = String(seat);
+  if (typeof d === "number") {
+    const x = document.createElement("span");
+    x.className = "ol-delta";
+    x.dataset.part = "outlook-delta";
+    x.dataset.sign = d > 0.5 ? "plus" : d < -0.5 ? "minus" : "zero";
+    x.title = "この局の点数の移動の期待値（直前の判断の AI の予測）";
+    x.innerHTML = `<small>点</small>${pts(d)}`;
+    box.append(x);
+  }
+  if (r && r.length > 0) {
+    const x = document.createElement("span");
+    x.className = "ol-rank";
+    x.dataset.part = "outlook-rank";
+    x.title = "半荘の最後の着順の予測（直前の判断の AI の予測）";
+    if (rankView === "exp") {
+      // 期待の着順は Σ 着順 × 確率（表示のための並べ替えで、ルールの計算ではない）
+      const e = r.reduce((a, p, i) => a + (i + 1) * p, 0);
+      x.innerHTML = `<small>着順</small>${e.toFixed(1)}`;
+    } else {
+      x.innerHTML = `<small>着順</small>${r.map((p, i) => `<b data-rank="${i + 1}">${i + 1}位 ${pc(p)}</b>`).join("")}`;
+    }
+    box.append(x);
+  }
+  return box;
 }
 
 /** 名前の行の右の、AI（下の席）の読み：他家は聴牌の確率の目盛りと和了の確率、下の席は自分の和了と流局の確率 */
@@ -285,6 +368,7 @@ export function renderSeatBand(host: HTMLElement, view: TableView, all: Annotati
   const n = view.seats.length;
   const last = lastDecisions(all, view);
   const mine = reads ? reads.latest(view.kyoku_idx, view.event_idx, viewSeat) : undefined;
+  const chosen = reads ? reads.latestChosen(view.kyoku_idx, view.event_idx) : undefined;
   const panels = view.seats
     .map((s) => ({ s, p: relPos(s.seat, viewSeat, n) }))
     .sort((a, b) => ORDER.indexOf(a.p) - ORDER.indexOf(b.p));
@@ -305,6 +389,10 @@ export function renderSeatBand(host: HTMLElement, view: TableView, all: Annotati
     if (mine) {
       const r = readsEl(view, s.seat, viewSeat, mine);
       if (r) head.append(r);
+    }
+    if (chosen) {
+      const o = outlookEl(view, s.seat, chosen);
+      if (o) head.append(o);
     }
     panel.append(head);
     const a = last.get(s.seat);

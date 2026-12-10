@@ -164,7 +164,8 @@ for (const view of [0, 1, 2]) {
           expect(x.seat).toBe(target);
           expect(x.pos).toBe(pos3(target, view));
           expect(x.pos).not.toBe(2); // 三麻の空いた位置（上）の席はない
-          expect(x.text).toBe(`${ARROW[x.pos]}${windOf(target)} ${pc(c.deal_in_by![x.rel - 1]!)}`);
+          // 既定の並べ方（inline、2026-12-10）は矢印・風と値を詰める（「→南<1%」）
+          expect(x.text).toBe(`${ARROW[x.pos]}${windOf(target)}${pc(c.deal_in_by![x.rel - 1]!)}`);
           // 画面の席の札の矢印・風と同じ
           const head = await page.locator(`.seatp[data-seat="${target}"] .seatp-head`).innerText();
           expect(head.replace(/\s/g, "")).toContain(`${ARROW[x.pos]}${windOf(target)}`);

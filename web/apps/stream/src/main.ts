@@ -17,7 +17,7 @@ import type { TableView } from "@mj/log-types";
 import { type BgmState, Bgm } from "./bgm";
 import { PerfMonitor, perfLog, perfOverlay, timed } from "./perf";
 import { renderBehavior } from "./behavior";
-import { StreamReads, displayName, renderSeatBand } from "./cards";
+import { StreamReads, displayName, renderSeatBand, setDealByLayout, setRankView } from "./cards";
 import { type Area, type ControlState, type Controls, createControls, kyokuName } from "./controls";
 import { type PlayingInfo, chooseFallback, playingInfo } from "./fallback";
 import { COLORS, downsample, lineChart, type Series } from "./charts";
@@ -42,6 +42,8 @@ let lightMode = false;
 /** 北抜き・暗槓・加槓でツモった牌を使ったときの色（REPLAY_UI §5.4、STREAM_UI §3.1） */
 const flashes = new Flashes();
 /** 下に置く席。URL で指定がなければ、牌譜ごとに学習している席（players の name が「<今の実験>@u…」の席）、なければ席 0 */
+setDealByLayout(params.get("dealby"));
+setRankView(params.get("rankview"));
 const SEAT: number | null = params.has("seat") ? num("seat", 0) : null;
 const PAGE = params.get("page") === "charts" || params.get("page") === "behavior" ? params.get("page")! : "rotate";
 const PAGESEC = num("pagesec", 20);
@@ -1370,6 +1372,8 @@ declare global {
       drawnUses(kyoku?: number): Promise<{ event: number; kind: string; used: string }[]>;
       /** 今の牌譜の局の数 */
       kyokus(): number;
+      /** 今の時点の卓の状態（テスト用） */
+      view(): TableView | null;
       /** 今の局の注釈がある時点（event_idx と席） */
       decisions(): { event: number; seat: number }[];
       /** 言葉の説明を n 番目に */
@@ -1416,6 +1420,7 @@ window.__stream = {
     schedule(10);
   },
   kyokus: () => model?.meta.kyokus.length ?? 0,
+  view: () => model?.view ?? null,
   async hold(eventIdx, kyoku = 0) {
     if (timer !== null) window.clearTimeout(timer);
     timer = null;
