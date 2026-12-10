@@ -2,7 +2,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { JsonlTail, RunWatcher, slimBehavior, slimEval, slimLineage, slimStats } from "../server/watch";
+import { JsonlTail, RunWatcher, slimBehavior, slimEval, slimLineage, slimStage3, slimStats } from "../server/watch";
 
 let dir = "";
 beforeEach(() => {
@@ -112,6 +112,33 @@ describe("behavior and lineage", () => {
     expect(b.defense).toEqual({ notGenbutsu: 0.67, dealInToRiichi: 0.21 });
     expect(slimBehavior({ update: 1 })!.tenpaiMaxWait).toBeNull();
     expect(slimBehavior({})).toBeNull();
+  });
+  it("keeps the other eval opponents (③'s starting point) by their jsonl name", () => {
+    const vs = (d: number) => ({ metrics: { avg_rank: { a: 1.9, b: 2.1, diff: d, ci95: [-0.175, -0.107] } } });
+    const e = slimEval({ update: 400, candidate: "u0000400", mode: "greedy", best_before: "u0000300", results: { u0000300: vs(0.01), rulebot: vs(-0.1), "s3_init/s2d_u1087": vs(-0.14) } })!;
+    const r = e.by_mode.greedy!;
+    expect(r.rulebot?.diff.avg_rank?.diff).toBe(-0.1);
+    expect(r.best?.diff.avg_rank?.diff).toBe(0.01);
+    expect(Object.keys(r.others ?? {})).toEqual(["s3_init/s2d_u1087"]);
+    expect(r.others?.["s3_init/s2d_u1087"]?.diff.avg_rank?.ci95).toEqual([-0.175, -0.107]);
+    expect(slimEval({ update: 1, candidate: "u1", results: { rulebot: vs(0) } })!.by_mode.sample!.others).toBeUndefined();
+  });
+  it("reads stage3_watch.jsonl rows (STAGE3_PLAN 6.4) as written, null where missing", () => {
+    const s = slimStage3({
+      update: 400, candidate: "u0000400", time: 9,
+      kita_first: { n: 1320, p_kita_mean: 0.1696, share_argmax_kita: 0.172 },
+      calls: { daiminkan_legal: { chosen_share: 0.0539 }, daiminkan_per_kyoku: 0.0125 },
+      rank: { last_retrain: { version: 15, val_brier: 0.6925, rule_brier: 1.1988, val_accuracy: 0.4048, rule_accuracy: 0.4006 } },
+    })!;
+    expect(s).toEqual({
+      update: 400, time: 9, candidate: "u0000400",
+      rank: { brier: 0.6925, ruleBrier: 1.1988, accuracy: 0.4048, ruleAccuracy: 0.4006, version: 15 },
+      kita: { p: 0.1696, argmax: 0.172 },
+      daiminkan: { perKyoku: 0.0125, chosenShare: 0.0539 },
+    });
+    // u0 の行は着順の予測がまだ（rank: null）
+    expect(slimStage3({ update: 0, rank: null, kita_first: { p_kita_mean: 0.136 } })!.rank.brier).toBeNull();
+    expect(slimStage3({})).toBeNull();
   });
   it("reads rating_lineage.jsonl rows (RL_TRAINING 12.1)", () => {
     const l = slimLineage({ update: 100, mode: "sample", runs: ["s1a2", "s1b"], links: { "s1b/u0000000": "s1a2/u0000175" }, ratings: { rulebot: 1000, "s1b/u0000100": 1003.2 }, by_mode: { greedy: { rulebot: 1000 } } })!;

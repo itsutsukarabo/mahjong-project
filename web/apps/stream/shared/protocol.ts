@@ -40,8 +40,8 @@ export interface EvalRow {
   mode: Mode | string;
   best_before: string | null;
   became_best: boolean | null;
-  /** 選び方 → 相手（"rulebot"・"best"） → 結果 */
-  by_mode: Record<string, { rulebot?: EvalVs; best?: EvalVs }>;
+  /** 選び方 → 相手（"rulebot"・"best"・others：ほかの相手。③ の出発点 "s3_init/…" など、jsonl の名前のまま） → 結果 */
+  by_mode: Record<string, { rulebot?: EvalVs; best?: EvalVs; others?: Record<string, EvalVs> }>;
 }
 
 /** rating.jsonl の最後の行（全打ち手の今のレーティング。選び方ごと） */
@@ -86,6 +86,21 @@ export interface CurriculumState {
   target: string | null;
   reached: boolean;
   reached_at: { update: number; time: number | null } | null;
+}
+
+/**
+ * stage3_watch.jsonl の1行（③ の見張り。STAGE3_PLAN §6.4。評価のたびに学習の側が測る）。値は書かれたままで、ない欄は null
+ */
+export interface Stage3Row {
+  update: number;
+  time: number | null;
+  candidate: string | null;
+  /** 着順の予測の当たり（rank.last_retrain）：検証の Brier・正解率と、点数の順位だけで当てたときの値 */
+  rank: { brier: number | null; ruleBrier: number | null; accuracy: number | null; ruleAccuracy: number | null; version: number | null };
+  /** 親の第 1 ツモの北抜き（kita_first）：北を抜く確率の平均・最大確率で抜く割合 */
+  kita: { p: number | null; argmax: number | null };
+  /** 大明槓（calls）：1 局あたりの回数・できるときにする割合 */
+  daiminkan: { perKyoku: number | null; chosenShare: number | null };
 }
 
 /** behavior.jsonl の1行（評価のたびの打ち方の指標。RL_TRAINING §14.1）。値が null はその判断が1回もなかった */
@@ -152,6 +167,7 @@ export type ServerMessage =
   | { type: "samples"; list: SampleEntry[] }
   | { type: "events"; run: number; reset: boolean; rows: TrainingEvent[] }
   | { type: "behavior"; run: number; reset: boolean; rows: BehaviorRow[] }
+  | { type: "stage3"; run: number; reset: boolean; rows: Stage3Row[] }
   | { type: "lineage"; run: number; latest: LineageSnapshot | null };
 
 /** 段の名前（"1a" → "①-a"） */

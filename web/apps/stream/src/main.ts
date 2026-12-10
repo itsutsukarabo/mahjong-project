@@ -10,13 +10,13 @@ import { Engine } from "@mj/engine";
 import { Flashes, captureRects, computeMetrics, css, ensureTileSprite, prepareTiles, playCues, render } from "@mj/render-2d";
 import { ReplayModel, type SelectionMode, cuesBetween, detectSelectionMode, layoutAnnotation, parsePredictEntries } from "@mj/table-model";
 import {
-  type BehaviorRow, type GenGame, type LineageSnapshot, type CurriculumState, type EvalRow, type Mode, type PlayRates, type RatingSnapshot, type SampleEntry, type ServerMessage, type StatsRow,
+  type BehaviorRow, type Stage3Row, type EvalVs, type GenGame, type LineageSnapshot, type CurriculumState, type EvalRow, type Mode, type PlayRates, type RatingSnapshot, type SampleEntry, type ServerMessage, type StatsRow,
   type TrainingEvent, stageLabel,
 } from "../shared/protocol";
 import type { TableView } from "@mj/log-types";
 import { type BgmState, Bgm } from "./bgm";
 import { PerfMonitor, perfLog, perfOverlay, timed } from "./perf";
-import { renderBehavior } from "./behavior";
+import { renderBehavior, renderStage3 } from "./behavior";
 import { StreamReads, displayName, renderSeatBand, setDealByLayout } from "./cards";
 import { type Area, type ControlState, type Controls, createControls, kyokuName } from "./controls";
 import { type PlayingInfo, chooseFallback, playingInfo } from "./fallback";
@@ -44,7 +44,8 @@ const flashes = new Flashes();
 /** 下に置く席。URL で指定がなければ、牌譜ごとに学習している席（players の name が「<今の実験>@u…」の席）、なければ席 0 */
 setDealByLayout(params.get("dealby"));
 const SEAT: number | null = params.has("seat") ? num("seat", 0) : null;
-const PAGE = params.get("page") === "charts" || params.get("page") === "behavior" ? params.get("page")! : "rotate";
+type Page = "charts" | "behavior" | "stage3";
+const PAGE: Page | "rotate" = params.get("page") === "charts" || params.get("page") === "behavior" || params.get("page") === "stage3" ? (params.get("page") as Page) : "rotate";
 const PAGESEC = num("pagesec", 20);
 const CONTROLS = params.get("controls") !== "0";
 /** AI の読み（STREAM_UI §3.2.1）：注釈の predict（聴牌・和了・放銃の確率）を席の帯に出す。reads=0 で出さない */
@@ -91,9 +92,11 @@ interface RunState {
   curriculum: CurriculumState | null;
   events: TrainingEvent[];
   behavior: Map<number, BehaviorRow>;
+  /** ③ の見張り（stage3_watch.jsonl） */
+  stage3: Map<number, Stage3Row>;
   lineage: LineageSnapshot | null;
 }
-const newRun = (name: string | null = null): RunState => ({ name, stats: new Map(), evals: new Map(), rating: null, curriculum: null, events: [], behavior: new Map(), lineage: null });
+const newRun = (name: string | null = null): RunState => ({ name, stats: new Map(), evals: new Map(), rating: null, curriculum: null, events: [], behavior: new Map(), stage3: new Map(), lineage: null });
 const state = {
   /** 配信用の牌譜を作るサーバーがあるか（配信のサーバーの --gen） */
   gen: false,
@@ -472,6 +475,14 @@ const MAIN_METRIC: Record<string, [string, string, (v: number, unit: boolean) =>
 };
 MAIN_METRIC["3"] = MAIN_METRIC["2"]!;
 
+/** 平均着順の差の表記（小数 3 桁、符号つき） */
+const rankDiff = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : "±"}${Math.abs(v).toFixed(3)}`;
+/** 評価の相手の名前（jsonl の名前）の見せ方：③ の出発点（s3_init/…）は「③ の出発点」 */
+function opponentLabel(run: RunState, key: string): string {
+  if (key.startsWith("s3_init/")) return "③ の出発点";
+  return playerName(run, key);
+}
+
 function drawEval(e: EvalRow | undefined, run: RunState, stageNow: string | null): void {
   const box = $("eval");
   if (!e) {
@@ -494,7 +505,17 @@ function drawEval(e: EvalRow | undefined, run: RunState, stageNow: string | null
     const ci = d?.ci95 ? `［${fmt(d.ci95[0], false)}, ${fmt(d.ci95[1], false)}］` : "";
     best = `<div class="best">最良（${playerName(run, e.best_before)}）との${label}の差 <b>${d ? fmt(d.diff, true) : "—"}</b>${ci} → <b>${e.became_best ? "最良に更新" : "更新なし"}</b>${m !== e.mode ? `（判定は${MODE_SHORT[e.mode] ?? e.mode}）` : ""}</div>`;
   }
-  box.innerHTML = `<div class="ehead"><b>最新の評価（${MODE_JA[m] ?? m}で対局）</b><span>${clock(e.time)}</span></div>${table}${best}`;
+  // ③：平均着順の差（AI − 相手）と 95% の区間（eval.jsonl の値のまま。2026-12-10 オーナー）。対ボットと、ほかの相手（③ の出発点など）
+  let ranks = "";
+  if (stageNow === "3" && res) {
+    const vs: [string, EvalVs | undefined][] = [["ボット", res.rulebot], ...Object.entries(res.others ?? {}).map(([k, v]) => [opponentLabel(run, k), v] as [string, EvalVs])];
+    const items = vs
+      .map(([label, v]) => [label, v?.diff.avg_rank] as const)
+      .filter((x): x is readonly [string, { diff: number; ci95: [number, number] | null }] => !!x[1])
+      .map(([label, d]) => `<span data-part="rank-diff">対${label} <b>${rankDiff(d.diff)}</b>${d.ci95 ? `［${rankDiff(d.ci95[0])}, ${rankDiff(d.ci95[1])}］` : ""}</span>`);
+    if (items.length > 0) ranks = `<div class="rankdiff" data-part="eval-rank">平均着順の差（AI − 相手、95% の区間。小さいほど良い）：${items.join("・")}</div>`;
+  }
+  box.innerHTML = `<div class="ehead"><b>最新の評価（${MODE_JA[m] ?? m}で対局）</b><span>${clock(e.time)}</span></div>${table}${ranks}${best}`;
 }
 
 // ---- 学習の出来事（画面の端に短く。新しい順に 4 件） ----
@@ -574,18 +595,28 @@ function behaviorRows(): BehaviorRow[] {
     .map((v) => v.b);
 }
 
+/** ③ の見張りの行（実験をまたいで時間の順） */
+function stage3Rows(): Stage3Row[] {
+  const T = timeline();
+  return state.runs
+    .flatMap((r, i) => [...r.stage3.values()].map((b) => ({ b, x: T.x(i, b.update) ?? i * 1e6 + b.update })))
+    .sort((a, b) => a.x - b.x)
+    .map((v) => v.b);
+}
+
 function drawBehavior(): void {
   const rows = behaviorRows();
   const last = rows[rows.length - 1];
   const title = last ? `評価のたびに測る・${last.candidate ? shortName(last.candidate) : `更新 ${last.update}`}・${clock(last.time)}` : "";
   const host = $("behavior");
-  renderBehavior(host, rows, title, Math.max(40, Math.round(host.clientWidth * 0.16)));
+  if (page === "stage3") renderStage3(host, stage3Rows(), Math.max(40, Math.round(host.clientWidth * 0.16)));
+  else renderBehavior(host, rows, title, Math.max(40, Math.round(host.clientWidth * 0.16)));
   document.body.dataset.behavior = String(rows.length);
 }
 
 /** 今のページ（charts：打ち方のグラフ、behavior：打ち方の指標）。指標がまだなければグラフ */
-let page: "charts" | "behavior" = PAGE === "behavior" ? "behavior" : "charts";
-function showPage(p: "charts" | "behavior"): void {
+let page: Page = PAGE === "rotate" ? "charts" : PAGE;
+function showPage(p: Page): void {
   const charts = $("charts");
   const beh = $("behavior");
   // 指標のページはグラフと同じ高さにする（ページを替えても右の欄の並びが動かない）
@@ -593,13 +624,16 @@ function showPage(p: "charts" | "behavior"): void {
   page = p;
   document.body.dataset.page = p;
   for (const t of document.querySelectorAll<HTMLElement>("#pagetabs [data-page]")) t.setAttribute("aria-selected", String(t.dataset.page === p));
-  if (p === "behavior") drawBehavior();
+  if (p === "behavior" || p === "stage3") drawBehavior();
   else if (chartsDirty || [...document.querySelectorAll("#charts .plot svg")].some((s) => !(Number(s.getAttribute("width")) > 0))) drawCharts();
 }
 window.setInterval(() => {
   if (PAGE !== "rotate") return;
-  const has = state.runs.some((r) => r.behavior.size > 0);
-  showPage(page === "charts" && has ? "behavior" : "charts");
+  // グラフ → 打ち方の指標 → ③ の見張り（あれば）→ グラフ
+  const hasB = state.runs.some((r) => r.behavior.size > 0);
+  const has3 = state.runs.some((r) => r.stage3.size > 0);
+  const order: Page[] = ["charts", ...(hasB ? (["behavior"] as Page[]) : []), ...(has3 ? (["stage3"] as Page[]) : [])];
+  showPage(order[(order.indexOf(page) + 1) % order.length] ?? "charts");
 }, PAGESEC * 1000);
 
 // ---- 言葉の説明（一定時間ごとに切り替える） ----
@@ -1294,6 +1328,14 @@ function handle(msg: ServerMessage): void {
       for (const row of msg.rows) r.behavior.set(row.update, row);
       break;
     }
+    case "stage3": {
+      const r = runOf(msg.run);
+      if (msg.reset) r.stage3.clear();
+      for (const row of msg.rows) r.stage3.set(row.update, row);
+      if (r.stage3.size > 0) document.body.dataset.stage3 = "1";
+      if (page === "stage3") drawBehavior();
+      break;
+    }
     case "lineage":
       runOf(msg.run).lineage = msg.latest;
       break;
@@ -1378,7 +1420,7 @@ declare global {
       /** 言葉の説明を n 番目に */
       tip(n: number): void;
       /** 打ち方のグラフ（charts）と打ち方の指標（behavior）を切り替える */
-      page(p: "charts" | "behavior"): void;
+      page(p: "charts" | "behavior" | "stage3"): void;
       /** 下に置いている席 */
       seat(): number | null;
       /** 今の牌譜の、予測（predict.candidates・reads）のある注釈の数（AI の読み。reads=0 なら 0） */
@@ -1469,7 +1511,7 @@ drawCharts();
 drawBehavior();
 drawTicker();
 drawTip();
-for (const t of document.querySelectorAll<HTMLElement>("#pagetabs [data-page]")) t.onclick = () => showPage(t.dataset.page === "behavior" ? "behavior" : "charts");
+for (const t of document.querySelectorAll<HTMLElement>("#pagetabs [data-page]")) t.onclick = () => showPage(t.dataset.page === "behavior" || t.dataset.page === "stage3" ? t.dataset.page : "charts");
 showPage(page);
 connect();
 schedule(300);

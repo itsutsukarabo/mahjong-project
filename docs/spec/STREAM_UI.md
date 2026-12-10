@@ -51,7 +51,7 @@ pnpm --filter @mj/stream serve -- --run C:/Users/<you>/mahjong-project/runs/s2c
 | `reads` | 1 | `0` で AI の読み（聴牌・和了・放銃の確率、§3.2.1）を出さない |
 | `oppunits` | 18 | 高さ 800px 以下の画面での、他家の手牌の帯の長さ（牌の幅の何枚分か。小さいほど他家の牌が大きい。§3.2.2） |
 | `seat` | 学習している席 | 下に置く席（手牌の下の帯の AI の判断はこの席のもの。判断カードは全席）。指定がなければ牌譜ごとに、`players` の name が「<今の実験>@u…」の席（学習しているモデル）、なければ席 0。1局の間は変えない |
-| `page` | `rotate` | `rotate`：打ち方のグラフと打ち方の指標を交互に（指標がまだなければグラフのまま）。`charts`・`behavior`：片方だけ |
+| `page` | `rotate` | `rotate`：打ち方のグラフ → 打ち方の指標 → ③ の見張り（あれば）の順に（指標がまだなければグラフのまま）。`charts`・`behavior`・`stage3`：その 1 つだけ |
 | `pagesec` | 20 | 交互に切り替える間隔（秒） |
 | `controls` | 1 | `0` で再生の操作の部品を作らない（キーボードの操作は使える）。既定は作る（マウスを乗せたときだけ出る） |
 | `range` | 3 | グラフの「直近」の期間（時間）。`all` で全期間から始める。画面のボタン（OBS の「操作」）か `r` キーで切り替える |
@@ -78,9 +78,10 @@ pnpm --filter @mj/stream serve -- --run C:/Users/<you>/mahjong-project/runs/s2c
 |---|---|---|
 | `config.json` | `name` だけ | 「実験 s1a」 |
 | `stats.jsonl`（1行1更新） | `update`・`time`・`elapsed`・`stage`・`totals.kyokus`・`throughput.kyokus_per_s`・`play.latest` の `hora_rate`・`deal_in_rate`・`riichi_rate`・`call_rate`・`avg_hora_points` | 状況の欄、打ち方のグラフの線 |
-| `eval.jsonl`（1行1評価） | `update`・`time`・`candidate`・`mode`・`best_before`・`became_best`・`results`（`rulebot` と最良）・`results_by_mode`（ほかの選び方）の `metrics` の `a`・`b`・`diff`・`ci95` と `counts` の `hora`・`hora_points`（平均打点） | グラフの点（評価での AI）と破線（評価での RuleBot）、最新の評価の表 |
+| `eval.jsonl`（1行1評価） | `update`・`time`・`candidate`・`mode`・`best_before`・`became_best`・`results`（`rulebot` と最良と、ほかの相手〔③ の出発点 `s3_init/…`〕）・`results_by_mode`（ほかの選び方）の `metrics` の `a`・`b`・`diff`・`ci95` と `counts` の `hora`・`hora_points`（平均打点） | グラフの点（評価での AI）と破線（評価での RuleBot）、最新の評価の表 |
 | `rating.jsonl` | 最後の行の `by_mode`（なければ `ratings`）、`mode` | レーティングのグラフ（全チェックポイントの今の値。RuleBot = 1000 が破線） |
 | `curriculum.jsonl` | 最後の行の `stage`・`target`・`reached`、その段で初めて `reached` になった行の `update`・`time` | 「次の段へ」、出来事「次の段の目安に達した」 |
+| `stage3_watch.jsonl`（③ の見張り、評価のたびに1行、STAGE3_PLAN §6.4） | `update`・`time`・`candidate`・`kita_first`（`p_kita_mean`・`share_argmax_kita`）・`calls`（`daiminkan_per_kyoku`・`daiminkan_legal.chosen_share`）・`rank.last_retrain`（`val_brier`・`rule_brier`・`val_accuracy`・`rule_accuracy`・`version`） | ③ の見張りのページ（§3.5） |
 | `behavior.jsonl`（評価のたびに1行、RL_TRAINING §14.1） | `update`・`time`・`candidate`・`riichi`（`p_riichi`・`by_wait`・`by_dama_yaku`）・`tenpai_max_wait`・`pon`（`p_pon_yaku_fixed`・`p_pon_no_yaku_fixed`・`after_pon_best_discard`・`yakuless_end_other`）・`defense`（`p_not_genbutsu`・`deal_in_to_riichi`）。`null` はその判断がなかった | 打ち方の指標のページ（§3.5） |
 | `rating_lineage.jsonl`（今の実験にだけある、RL_TRAINING §12.1） | 最後の行の `mode`・`runs`・`links`・`by_mode`（なければ `ratings`）。名前は「<実験>/u<7桁>」と `rulebot` | 実験をつないだレーティング（§2.2） |
 | `events.jsonl` | `event`（`start`・`resume`・`stop`・`memorial`）・`update`・`time` だけ（`resume` の `from`・`stop` の `checkpoint` のパスは送らない） | 出来事「学習を開始・再開・停止した」「節目のモデルを保存した」 |
@@ -212,6 +213,7 @@ pnpm --filter @mj/stream serve -- --run C:/Users/<you>/mahjong-project/runs/s2c
   - 線の右端の値のラベルは重ならないように並べ直す（文字の箱の高さ 1.5 字に対して中心の間を 1.7 字）。右の余白はラベルの長さから決める
 - **レーティング**：最新の `rating.jsonl` の行の、各チェックポイントの今の値（選び方ごとに 2 本：青 = 画面で選んだ選び方、橙 = もう一方）。印：▲ = 最良のモデルの更新（`eval.became_best`）、黄色の縦の破線と段の名前 = 段の切り替え（`stats.stage` が変わった更新）
 - 最新の評価：対ボットの平均順位・和了率・放銃率・平均打点、最良のモデルとの段の主な指標の差と 95% の区間（①-a は和了率、①-b は局収支、②・③ は報酬。RL_TRAINING §6.3）、最良に更新したか
+  - ③（2026-12-10 オーナー）：「平均着順の差（AI − 相手、95% の区間。小さいほど良い）：対ボット −0.107［−0.140, −0.075］・対③ の出発点 −0.141［−0.175, −0.107］」の 1 行を足す（`results.*.metrics.avg_rank` の `diff`・`ci95` のまま）。段が ③ のときだけ。学習の対局の平均着順（`stats.jsonl` の `play.latest.avg_rank`）は自己対戦で 2.0 からほとんど動かないので出さない
 - **学習の出来事**：新しい順に最大 4 件（入りきらない行は出さない。1280×720 では 1〜2 件）。15 分以内のものは ● と太字
   - 学習を開始した／再開した（更新 N から）／止めた（更新 N）／節目のモデルを保存した（uN）（`events.jsonl`）
   - 最良のモデルが uN に更新された（`eval.jsonl` の `became_best`）
@@ -237,6 +239,12 @@ pnpm --filter @mj/stream serve -- --run C:/Users/<you>/mahjong-project/runs/s2c
 
 - 前回からの差はパーセントポイントで「▲ +3.0pt」「▼ −1.0pt」、0.5pt 未満は「→ ±0」。望ましい向きが決まっている行だけ、良い向きは緑・悪い向きは赤（矢印と符号があるので色だけに頼らない）。値が `null`（その判断がなかった）は「—」
 - 言葉の説明に、打ち方の指標と各指標の意味を足した（「立直への放銃率：他家が立直した局のうち、その立直者に振り込んだ割合」など）
+- **③ の見張り（2026-12-10 オーナー：C 着順の予測の当たり・D 親の第 1 ツモの北抜き・E 大明槓を評価ごとの推移で）**：`stage3_watch.jsonl`（③ の実験だけ。STAGE3_PLAN §6.4）の値を、打ち方の指標と同じ形（今・前回から・推移）で出す。
+  打ち方の指標のページには入りきらない（1920×1080・2560×1440 とも、足した 3 行のうち 1 行しか入らず切れた）ので、続きのページ「③ の見張り」にし、タブと回す順（グラフ → 打ち方の指標 → ③ の見張り）に足す。`stage3_watch.jsonl` がない実験ではタブも出ない
+  - 着順の予測の外れ（`rank.last_retrain.val_brier`、小さいほど良い。下の行に点数の順位だけで当てたときの `rule_brier`・正解率 `val_accuracy`・`rule_accuracy`・予測の版）
+  - 親の第 1 ツモで北を抜く確率（`kita_first.p_kita_mean`。下の行に一番確率の高い手が北抜きの割合 `share_argmax_kita`）
+  - 大明槓ができるときにする割合（`calls.daiminkan_legal.chosen_share`。下の行に 1 局あたりの回数 `calls.daiminkan_per_kyoku`）
+  - 値は jsonl のまま。前回からの差は割合ならパーセントポイント、Brier は値の差（小数 3 桁）
 
 ### 3.6 そのほかの直し（第4版）
 - 学習している席を下に置く（§1 の `seat`）。①-b からは席の打ち手が席ごとに違い、学習しているモデルが席 0 とは限らないため

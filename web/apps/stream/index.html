@@ -169,8 +169,10 @@
       #pagetabs span { padding: 0.02rem 0.5rem; border-radius: 0.3rem; color: #c3c2b7; border: 1px solid #45453f; cursor: pointer; }
       #pagetabs span[aria-selected="true"] { background: #2d4a6e; color: #f0efec; border-color: #2d4a6e; font-weight: 700; }
       #behavior { display: none; overflow: hidden; }
-      body[data-page="behavior"] #charts { display: none; }
-      body[data-page="behavior"] #behavior { display: block; }
+      body[data-page="behavior"] #charts, body[data-page="stage3"] #charts { display: none; }
+      body[data-page="behavior"] #behavior, body[data-page="stage3"] #behavior { display: block; }
+      #pagetabs span[data-page="stage3"] { display: none; }
+      body[data-stage3] #pagetabs span[data-page="stage3"] { display: inline; }
       .bh-head { display: flex; justify-content: space-between; gap: 0.5rem; font-size: 0.64rem; color: #c3c2b7; white-space: nowrap; }
       .bh-head b { color: #f0efec; font-size: 0.74rem; }
       .bh-grid { display: grid; grid-template-columns: 1fr auto auto auto; align-items: center; column-gap: 0.6rem; row-gap: 0.02rem; font-size: 0.66rem; margin-top: 0.05rem; line-height: 1.25; }
@@ -179,6 +181,8 @@
       .bh-v { font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; font-size: 0.74rem; }
       .bh-sub { grid-column: 1 / -1; font-size: 0.56rem; color: #c3c2b7; padding-left: 0.8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.15; }
       .bh-s svg { display: block; }
+      #eval .rankdiff { font-size: 0.6rem; color: #c3c2b7; margin-top: 0.1rem; line-height: 1.25; }
+      #eval .rankdiff b { color: #f0efec; font-variant-numeric: tabular-nums; }
       .bd { font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; font-size: 0.6rem; }
       .bd-good { color: #3ec27a; }
       .bd-bad { color: #ff8a80; }
@@ -243,7 +247,7 @@
           <div class="stat"><span class="k">最新の評価</span><span class="v" id="sEvalTime">—</span></div>
           <div class="stat"><span class="k">次の段へ</span><span class="v" id="sCurriculum">—</span></div>
         </div>
-        <div id="ctrl"><div id="pagetabs" role="tablist"><span data-page="charts" role="tab">打ち方のグラフ</span><span data-page="behavior" role="tab">打ち方の指標</span></div><span id="range"></span></div>
+        <div id="ctrl"><div id="pagetabs" role="tablist"><span data-page="charts" role="tab">打ち方のグラフ</span><span data-page="behavior" role="tab">打ち方の指標</span><span data-page="stage3" role="tab">③ の見張り</span></div><span id="range"></span></div>
         <div id="legend"><span><i></i>学習の対局</span><span><i class="dot"></i>評価での AI</span><span><i class="base"></i>ルールベースのボット（評価・レーティング 1000）</span></div>
         <div id="charts"></div>
         <div id="behavior"></div>

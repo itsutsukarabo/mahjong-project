@@ -2,7 +2,7 @@
 // fs.watch は Windows で追記を取りこぼすことがあるので、一定の間隔でファイルの大きさを見て、増えた分だけ読む。
 import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import type { BehaviorRow, CurriculumState, EvalRow, LineageSnapshot, EvalVs, Mode, PlayRates, RatingSnapshot, SampleEntry, ServerMessage, StatsRow, TrainingEvent } from "../shared/protocol.ts";
+import type { BehaviorRow, Stage3Row, CurriculumState, EvalRow, LineageSnapshot, EvalVs, Mode, PlayRates, RatingSnapshot, SampleEntry, ServerMessage, StatsRow, TrainingEvent } from "../shared/protocol.ts";
 
 type Json = Record<string, unknown>;
 
@@ -161,10 +161,15 @@ function slimVs(res: Json): EvalVs {
   return { a: side("a"), b: side("b"), diff };
 }
 
-function slimResults(results: Json, best: string | null): { rulebot?: EvalVs; best?: EvalVs } {
-  const out: { rulebot?: EvalVs; best?: EvalVs } = {};
+function slimResults(results: Json, best: string | null): { rulebot?: EvalVs; best?: EvalVs; others?: Record<string, EvalVs> } {
+  const out: { rulebot?: EvalVs; best?: EvalVs; others?: Record<string, EvalVs> } = {};
   if (results.rulebot) out.rulebot = slimVs(obj(results.rulebot));
   if (best && results[best]) out.best = slimVs(obj(results[best]));
+  // ほかの相手（③ の出発点 "s3_init/…" など）は名前のまま
+  for (const [k, v] of Object.entries(results)) {
+    if (k === "rulebot" || k === best) continue;
+    (out.others ??= {})[k] = slimVs(obj(v));
+  }
   return out;
 }
 
@@ -210,6 +215,23 @@ export function slimBehavior(r: Json): BehaviorRow | null {
   };
 }
 
+/** stage3_watch.jsonl の1行から（STAGE3_PLAN §6.4 の欄。値はそのまま） */
+export function slimStage3(r: Json): Stage3Row | null {
+  const update = num(r.update);
+  if (update === null) return null;
+  const lr = obj(obj(r.rank).last_retrain);
+  const kf = obj(r.kita_first);
+  const calls = obj(r.calls);
+  return {
+    update,
+    time: num(r.time),
+    candidate: str(r.candidate),
+    rank: { brier: num(lr.val_brier), ruleBrier: num(lr.rule_brier), accuracy: num(lr.val_accuracy), ruleAccuracy: num(lr.rule_accuracy), version: num(lr.version) },
+    kita: { p: num(kf.p_kita_mean), argmax: num(kf.share_argmax_kita) },
+    daiminkan: { perKyoku: num(calls.daiminkan_per_kyoku), chosenShare: num(obj(calls.daiminkan_legal).chosen_share) },
+  };
+}
+
 /** rating_lineage.jsonl の1行から（RL_TRAINING §12.1 の欄） */
 export function slimLineage(r: Json): LineageSnapshot | null {
   const update = num(r.update);
@@ -250,6 +272,8 @@ export class RunWatcher {
   private behavior: JsonlTail;
   private lineage: JsonlTail;
   private behaviorRows = new Map<number, BehaviorRow>();
+  private stage3: JsonlTail;
+  private stage3Rows = new Map<number, Stage3Row>();
   private lineageLatest: LineageSnapshot | null = null;
   private eventRows: TrainingEvent[] = [];
   private statsRows = new Map<number, StatsRow>();
@@ -272,6 +296,7 @@ export class RunWatcher {
     this.curriculum = new JsonlTail(join(dir, "curriculum.jsonl"));
     this.events = new JsonlTail(join(dir, "events.jsonl"));
     this.behavior = new JsonlTail(join(dir, "behavior.jsonl"));
+    this.stage3 = new JsonlTail(join(dir, "stage3_watch.jsonl"));
     this.lineage = new JsonlTail(join(dir, "rating_lineage.jsonl"));
   }
 
@@ -346,6 +371,19 @@ export class RunWatcher {
       if (reset || fresh.length > 0) out.push({ type: "behavior", run: this.index, reset, rows: reset ? [...this.behaviorRows.values()] : fresh });
     }
     {
+      // ③ の見張り（stage3_watch.jsonl。③ の実験だけにある）
+      const { reset, rows } = this.stage3.poll();
+      if (reset) this.stage3Rows.clear();
+      const fresh: Stage3Row[] = [];
+      for (const r of rows) {
+        const b = slimStage3(r);
+        if (!b) continue;
+        this.stage3Rows.set(b.update, b);
+        fresh.push(b);
+      }
+      if (reset || fresh.length > 0) out.push({ type: "stage3", run: this.index, reset, rows: reset ? [...this.stage3Rows.values()] : fresh });
+    }
+    {
       const { reset, rows } = this.lineage.poll();
       const last = rows.length > 0 ? slimLineage(rows[rows.length - 1]!) : null;
       if (reset) this.lineageLatest = null;
@@ -366,6 +404,7 @@ export class RunWatcher {
       { type: "curriculum", run: i, latest: this.curriculumLatest },
       { type: "events", run: i, reset: true, rows: this.eventRows },
       { type: "behavior", run: i, reset: true, rows: [...this.behaviorRows.values()] },
+      { type: "stage3", run: i, reset: true, rows: [...this.stage3Rows.values()] },
       { type: "lineage", run: i, latest: this.lineageLatest },
       ...(this.withSamples ? [{ type: "samples", list: this.sampleList() } as ServerMessage] : []),
     ];
