@@ -11,7 +11,7 @@ import torch
 
 from mjrl.config import load
 from mjrl.rank_forecast import forecast_cases, mix, rank_marginals
-from mjrl.stage3 import KState, RuleRankPredictor, perms
+from mjrl.stage3 import KState, Preset, RuleRankPredictor, perms, value
 
 CONFIGS = Path(__file__).resolve().parents[1] / "configs"
 OV = "[table]\nlength = 'hanchan'"
@@ -42,9 +42,13 @@ def test_oorasu_win_ends_the_game_and_ranks_come_from_the_engine():
     c = cases_for(start, 1, [0, 0, 1, 0], dgw, [0, 0, 0], [0, 0, 0])
     assert len(c) == 1 and c[0][1]["game_over"]
     assert c[0][1]["ranks"] == [1, 3, 2]  # 席 0 50000・席 1 20000・席 2 35000
-    r = mix([c], RuleRankPredictor(N), 1, N)[0]
-    assert r["probs"] == [[0, 0, 1], [0, 1, 0], [1, 0, 0]]
-    assert r["expected"] == [3.0, 2.0, 1.0]
+    pre = Preset((1.0, 0.0, -1.0, 0.0), 0.0001, 35000)
+    r = mix([c], RuleRankPredictor(N), 1, N, pre, v_start=0.5)[0]
+    assert r["rank"]["probs"] == [[0, 0, 1], [0, 1, 0], [1, 0, 0]]
+    assert r["rank"]["expected"] == [3.0, 2.0, 1.0]
+    # 半荘の終わりの V は本当の報酬の式：席 1 は 3 位（順位点 −1）、持ち点 20000
+    assert abs(r["value"]["expected"] - (-1.0 + 0.0001 * (20000 - 35000))) < 1e-9
+    assert abs(r["value"]["change"] - (r["value"]["expected"] - 0.5)) < 1e-9
 
 
 def test_draw_splits_on_dealer_tenpai_and_mixes():
@@ -58,9 +62,10 @@ def test_draw_splits_on_dealer_tenpai_and_mixes():
     assert draws[0][1]["next"]["kyotaku"] == 2, "流局の次の局の供託は判断のときの供託"
     assert c[0][1]["next"]["kyotaku"] == 0, "和了なら供託は 0"
     r = mix([c], RuleRankPredictor(N), 0, N)[0]
-    P = np.array(r["probs"])
+    assert r["value"] is None, "報酬の設定がなければ V は出さない"
+    P = np.array(r["rank"]["probs"])
     assert np.allclose(P.sum(0), 1, atol=1e-3) and np.allclose(P.sum(1), 1, atol=1e-3)
-    assert np.allclose(r["expected"], (P * np.arange(1, N + 1)).sum(1), atol=2e-3)
+    assert np.allclose(r["rank"]["expected"], (P * np.arange(1, N + 1)).sum(1), atol=2e-3)
 
 
 def tiny_s3_run(tmp_path: Path, length: str = "hanchan", stage: str = "3") -> Path:
@@ -101,9 +106,14 @@ def test_stream_annotations_have_rank_in_stage3_hanchan_and_validate(tmp_path):
     assert mj_py.validate_annotations(log, ann) == len(ann.splitlines())
     rows = [json.loads(x) for x in ann.splitlines()]
     pr = [r["predict"] for r in rows if "predict" in r]
-    assert pr and all("rank" in p for p in pr)
+    assert pr and all("rank" in p and "value_outlook" in p and "gap" in p for p in pr)
     for p in pr:
-        assert all("rank" in c for c in p["candidates"])
+        assert all("rank" in c and "value_outlook" in c and "gap" in c for c in p["candidates"])
+        for c in p["candidates"]:
+            # gap ＝ 自分の点数の移動 − 相手の点数の移動（候補の delta から、丸めの差は 1 点まで）
+            assert len(c["gap"]) == N - 1
+            assert all(abs(c["gap"][o - 1] - (c["delta"][0] - c["delta"][o])) <= 1 for o in range(1, N))
+            assert set(c["value_outlook"]) == {"expected", "change"}
         P = np.array(p["rank"]["probs"])
         assert P.shape == (N, N) and np.allclose(P.sum(1), 1, atol=2e-3) and np.allclose(P.sum(0), 1, atol=2e-3)
         assert len(p["rank"]["expected"]) == N
@@ -117,4 +127,31 @@ def test_no_rank_in_single_kyoku_or_without_stage3(tmp_path):
         assert g.ranker is None
         rows = [json.loads(x) for x in ann.splitlines()]
         assert all("rank" not in r.get("predict", {}) for r in rows)
-        assert all("rank" not in c for r in rows for c in r.get("predict", {}).get("candidates", []))
+        assert all("rank" not in c and "gap" not in c and "value_outlook" not in c for r in rows for c in r.get("predict", {}).get("candidates", []))
+
+
+def test_value_change_is_relative_to_the_kyoku_start_value():
+    """V の変化 ＝ 局の後の V の見込み − 局の始まりの V（stage3.value と同じ定義）。場合が 1 つで次の局があれば、その局の V と同じ"""
+    start = KState((35000, 35000, 35000), 0, 1, 0, 0, 0)
+    pre = Preset((1.0, 0.0, -1.0, 0.0), 0.0, 0)
+    dgw = np.zeros((N, N))
+    dgw[0] = [0.8, -0.4, -0.4]
+    c = cases_for(start, 0, [1, 0, 0, 0], dgw, [0, 0, 0], [0, 0, 0])
+    pred = RuleRankPredictor(N)
+    v0 = float(value(pred, [start], [0], [pre])[0])
+    r = mix([c], pred, 0, N, pre, v0)[0]
+    nxt = KState.from_dict(c[0][1]["next"])
+    assert abs(r["value"]["expected"] - float(value(pred, [nxt], [0], [pre])[0])) < 1e-9
+    assert abs(r["value"]["change"] - (r["value"]["expected"] - v0)) < 1e-9
+    assert r["value"]["expected"] == 1.0  # 和了して 1 位（版 0：今の持ち点の順位）
+
+
+def test_status_tells_which_environment_and_annotation_extras(tmp_path):
+    g, _, _ = play(tiny_s3_run(tmp_path), tmp_path / "out")
+    st = g.status()
+    import sys
+
+    assert st["python_env"] == Path(sys.prefix).name and st["mj_py_built_at"]
+    assert st["annotation_extras"] == ["rank", "value_outlook", "gap"]
+    text = json.dumps(st, ensure_ascii=False)
+    assert "\\" not in text and "/Users/" not in text, "パスを出さない"

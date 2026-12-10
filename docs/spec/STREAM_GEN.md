@@ -18,6 +18,18 @@ uv run python -m mjrl.stream_gen serve --run runs/s1b5 --out stream --port 8790 
 uv run python -m mjrl.stream_gen stop --out stream
 ```
 - 受けるのは **127.0.0.1 だけ**
+
+### 2.1 配信のサーバー専用の Python の環境（2026-12-10、オーナーの判断）
+学習と同じ環境（`.venv`）で動かすと、学習が mj-py を読み込んでいる間は Windows がファイルを掴むので mj-py を入れ替えられない。
+配信のサーバーは専用の環境 **`.venv-stream`**（mahjong-project の中、同じ main から作る）で動かし、学習を止めずに入れ替える。
+`/api/status` の `python_env`（環境の名前）・`mj_py_built_at`（mj-py を作った時刻）・`annotation_extras`（注釈に足す欄）で、どちらの環境のどの mj-py かを確かめる。
+
+入れ替えの手順（push の後、mahjong-project で）：
+1. `git pull --ff-only`（学習のプロセスは読み込み済みのコードで動き続ける。Python のファイルだけの変更なら、次に起動したときに読まれる）
+2. 配信の環境を作り直す：`UV_PROJECT_ENVIRONMENT=.venv-stream python -m uv sync --reinstall-package mj-py`（初めてなら `--reinstall-package` なしで作る）
+3. 配信のサーバーを止める：`.venv-stream/Scripts/python -m mjrl.stream_gen stop --out stream`（`stream/pids.json` に書いた自分のプロセスだけを止める）
+4. 起動し直す：`.venv-stream/Scripts/python -m mjrl.stream_gen serve --run runs/<実験> --out stream --port 8790 --threads 2 --prefill 3`（launcher の PID を `stream/launch.txt` に記録する）
+5. 確かめる：`/api/status` の `python_env` が `.venv-stream`、`mj_py_built_at` が今作った時刻、`ready` が 0 にならない、`last_error` がない。`/api/next` の牌譜の注釈に、足した欄がある
 - 落ちて立ち上げ直した記録：`<out>/restarts.jsonl`（時刻と終了コード。間を 2, 4, 8 … 最大 60 秒空ける）
 - 局を作る途中の例外（モデルが読めない、エンジンの例外など）は子の中で記録して、間を空けて続ける（`/api/status` の `last_error`）
 

@@ -7,6 +7,9 @@
 3. 場合ごとに、エンジン（mj_py.after_kyoku）で次の局の始まりの状態か半荘の終わりを出す（ルールは Python に書かない）
 4. 次の局があれば ③ の着順の予測（mjrl.stage3、その対局で使っている版）の並びの確率から席ごとの着順の確率、半荘が終わればエンジンの順位
 5. 場合の確率で混ぜる。出すのは相対の席の順（自分 0・下家 1・…）の 1 位〜n 位の確率と、期待の着順（1 始まり）
+6. あわせて（2026-12-10、オーナーの指示 4）：判断した席の V（mjrl.stage3.value と同じ定義：Σ P(着順) × 順位点 ＋ 係数 ×（持ち点の期待値 − 基準点）。
+   半荘が終われば本当の報酬と同じ式）の、局の後の見込み（場合の確率で混ぜる）と、局の始まりの V からの変化。
+   各相手との点差の変化の期待値（自分の点数の移動 − その相手の点数の移動、この局の期待値。予測の頭の delta から）
 
 近似（推測を含む）：和了の点数の移動は予測の期待値（打点の幅は見ない）、途中流局は流局に含めて荒牌流局として扱う、
 流局の次の局の供託は判断のときの供託（この後の立直は見ない）、ダブロンは見ない
@@ -17,7 +20,7 @@ from __future__ import annotations
 import mj_py
 import numpy as np
 
-from .stage3 import KState
+from .stage3 import KState, Preset, value, value_from
 
 
 def rank_marginals(p_perm: np.ndarray, perm_list: list[tuple[int, ...]], n: int) -> np.ndarray:
@@ -54,41 +57,60 @@ def forecast_cases(rules: str, overrides: str, start: KState, seat: int, kyotaku
     return out
 
 
-def mix(cases_by_cand: list[list[tuple[float, dict]]], predictor, seat: int, n: int) -> list[dict]:
-    """候補ごとの場合分けを混ぜる。次の局の状態はまとめて着順の予測にかける"""
+def mix(cases_by_cand: list[list[tuple[float, dict]]], predictor, seat: int, n: int, preset: Preset | None = None,
+        v_start: float | None = None) -> list[dict]:
+    """候補ごとの場合分けを混ぜる。次の局の状態はまとめて着順の予測にかける。
+    返り値：候補ごとに {"rank": {"probs", "expected"}, "value": {"expected", "change"}}（preset がなければ value は None）"""
     states, where = [], []
     for ci, cases in enumerate(cases_by_cand):
         for k, (_, res) in enumerate(cases):
             if not res["game_over"]:
                 states.append(KState.from_dict(res["next"]))
                 where.append((ci, k))
-    marg = {}
+    marg, vals = {}, {}
     if states:
-        p_perm, _ = predictor.predict(states)
+        p_perm, sc = predictor.predict(states)
         m = rank_marginals(np.asarray(p_perm, dtype=np.float64), predictor.perm_list, n)
         marg = {w: m[i] for i, w in enumerate(where)}
+        if preset is not None:
+            v = value_from(p_perm, sc, predictor.perm_list, n, [seat] * len(states), [preset] * len(states))
+            vals = {w: float(v[i]) for i, w in enumerate(where)}
     out = []
     for ci, cases in enumerate(cases_by_cand):
         tot = np.zeros((n, n))
+        vsum = 0.0
         mass = 0.0
         for k, (p, res) in enumerate(cases):
             if res["game_over"]:
                 r = np.zeros((n, n))
                 for s, rk in enumerate(res["ranks"]):
                     r[s, int(rk) - 1] = 1.0
+                if preset is not None:
+                    # 半荘の終わり：本当の報酬と同じ式（順位点 ＋ 係数 ×（終局の持ち点 − 基準点））
+                    v = preset.rank_points[int(res["ranks"][seat]) - 1] + preset.coef * (float(res["scores"][seat]) - preset.base)
             else:
                 r = marg[(ci, k)]
+                v = vals.get((ci, k), 0.0)
             tot += p * r
+            if preset is not None:
+                vsum += p * v
             mass += p
         tot /= max(mass, 1e-12)
         rel = tot[[(seat + o) % n for o in range(n)]]  # 相対の席の順
-        out.append({"probs": [[round(float(x), 4) for x in row] for row in rel],
-                    "expected": [round(float((row * np.arange(1, n + 1)).sum()), 3) for row in rel]})
+        item = {"rank": {"probs": [[round(float(x), 4) for x in row] for row in rel],
+                         "expected": [round(float((row * np.arange(1, n + 1)).sum()), 3) for row in rel]},
+                "value": None}
+        if preset is not None:
+            ve = vsum / max(mass, 1e-12)
+            item["value"] = {"expected": round(ve, 4), "change": round(ve - v_start, 4) if v_start is not None else None}
+        out.append(item)
     return out
 
 
-def rank_annotation(out, li: int, start: KState, seat: int, kyotaku_now: int, rules: str, overrides: str, predictor, n: int) -> dict[int, dict]:
-    """forward の出力 out の行 li の合法な候補ごとの `rank`（行動の番号 → {"probs", "expected"}）。予測の頭（predict_v2）がなければ空"""
+def rank_annotation(out, li: int, start: KState, seat: int, kyotaku_now: int, rules: str, overrides: str, predictor, n: int,
+                    preset: Preset | None = None) -> dict[int, dict]:
+    """forward の出力 out の行 li の合法な候補ごとの注釈（行動の番号 → {"rank", "value", "gap"}）。予測の頭（predict_v2）がなければ空。
+    gap：各相手（相対の席 1〜n−1）との点差の変化の期待値（点、自分の点数の移動 − その相手の点数の移動）"""
     pd = getattr(out, "pred", None)
     if pd is None or not pd.get("v2"):
         return {}
@@ -101,5 +123,9 @@ def rank_annotation(out, li: int, start: KState, seat: int, kyotaku_now: int, ru
     for j in js:
         cases.append(forecast_cases(rules, overrides, start, seat, kyotaku_now, b["winner_prob"][j].float().cpu().numpy(),
                                     b["delta_given_winner"][j].float().cpu().numpy(), b["draw_delta"][j].float().cpu().numpy(), draw_t, n))
-    res = mix(cases, predictor, seat, n)
+    v_start = float(value(predictor, [start], [seat], [preset])[0]) if preset is not None else None
+    res = mix(cases, predictor, seat, n, preset, v_start)
+    for j, r in zip(js, res):
+        d = b["delta"][j].float().cpu().numpy() * 10000.0
+        r["gap"] = [int(round(float(d[0] - d[o]))) for o in range(1, n)]
     return {int(pd["acts"][j]): r for j, r in zip(js, res)}

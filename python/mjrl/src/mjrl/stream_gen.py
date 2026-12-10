@@ -285,7 +285,7 @@ class Generator:
                     "excluded_other_run": len(u["other_run"]), "excluded_old_model": len(u["old_model"]), "max_lag": self.max_lag,
                     "generated": s.generated, "last_generated_at": s.last_generated_at, "last_error": s.last_error,
                     "seconds_per_game_recent": round(float(np.mean(s.seconds_recent)), 3) if s.seconds_recent else None,
-                    "selection_cycle": self.modes, "seats": [x.spec for x in self.seats]}
+                    "selection_cycle": self.modes, "seats": [x.spec for x in self.seats], **runtime_info(self.ranker is not None)}
 
     def fill_once(self, prefill: int) -> str:
         """作り置きが prefill より少なければ 1 局作る。例外は記録する。返り値："made"・"full"・"error\""""
@@ -333,6 +333,14 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def runtime_info(ranker: bool) -> dict:
+    """どの Python の環境（と mj-py）で動いているか（2026-12-10：配信のサーバーは専用の環境 .venv-stream で動かす。パスは出さず名前だけ）"""
+    built = datetime.fromtimestamp(Path(mj_py.__file__).stat().st_mtime, tz=timezone.utc).isoformat(timespec="seconds")
+    has = hasattr(mj_py, "after_kyoku")
+    return {"python_env": Path(sys.prefix).name, "mj_py_built_at": built,
+            "annotation_extras": ["rank", "value_outlook", "gap"] if ranker and has else []}
+
+
 def load_ranker(ck: Path, cfg: Config, n: int):
     """チェックポイントの ③ の着順の予測（stage3 の版）。③ の半荘の実験でなければ None（注釈に rank を出さない）。
     学ばせた版がまだなければ版 0（今の持ち点の順位）"""
@@ -354,7 +362,7 @@ def play_game(cfg: Config, players: list[Seat], mode: str, counter: int, seed: i
     予測と切る前の読みも、LOG_FORMAT §6.1、D-134）。ranker（③ の着順の予測）があれば候補ごとの半荘の最後の着順の予測 `rank` も"""
     from .predict import annotation
     from .rank_forecast import rank_annotation
-    from .stage3 import KState
+    from .stage3 import KState, Preset
 
     e = cfg.env
     bots = [p.spec == "rulebot" for p in players]
@@ -389,13 +397,14 @@ def play_game(cfg: Config, players: list[Seat], mode: str, counter: int, seed: i
             pr = annotation(out, 0, a, n, list(an), predict_detail)
             if pr and ranker is not None:
                 st = KState.from_row(b["kyoku_start_scores"][i], b["kyoku_start_info"][i], n)
-                fc = rank_annotation(out, 0, st, int(b["seat"][i]), int(b["kyotaku_now"][i]), e.rules, e.overrides(), ranker, n)
-                if a in fc:
-                    pr["rank"] = fc[a]
-                for c in pr.get("candidates", []):
-                    j = ACTION_INDEX[c["action"]]
+                preset = Preset(tuple(float(x) for x in b["reward_rank_points"][i]), float(b["reward_coef"][i]), int(b["reward_base"][i]))
+                fc = rank_annotation(out, 0, st, int(b["seat"][i]), int(b["kyotaku_now"][i]), e.rules, e.overrides(), ranker, n, preset)
+                # LOG_FORMAT §6.1：rank（着順の予測）・value（V の見込みと変化）・gap（各相手との点差の変化の期待値）
+                for tgt, j in [(pr, a)] + [(c, ACTION_INDEX[c["action"]]) for c in pr.get("candidates", [])]:
                     if j in fc:
-                        c["rank"] = fc[j]
+                        tgt["rank"] = fc[j]["rank"]
+                        tgt["value_outlook"] = fc[j]["value"]
+                        tgt["gap"] = fc[j]["gap"]
             if pr:
                 row["predict"] = pr
             annots.append(row)

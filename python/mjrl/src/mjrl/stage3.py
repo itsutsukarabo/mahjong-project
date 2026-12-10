@@ -137,10 +137,15 @@ class NetRankPredictor:
 def value(pred, states: list[KState], seats: list[int], presets: list[Preset]) -> np.ndarray:
     """V(状態, 席) ＝ Σ_k P(着順 = k) × 順位点[k] ＋ 係数 ×（持ち点の期待値 − 基準点）"""
     p, sc = pred.predict(states)
-    pl = np.array(pred.perm_list)  # (P, n)
-    out = np.zeros(len(states))
+    return value_from(p, sc, pred.perm_list, pred.n, seats, presets)
+
+
+def value_from(p: np.ndarray, sc: np.ndarray, perm_list: list[tuple[int, ...]], n: int, seats: list[int], presets: list[Preset]) -> np.ndarray:
+    """value の式を、もう出した予測（並びの確率 p・持ち点の期待値 sc）から（同じ状態で予測を 2 回呼ばないため）"""
+    pl = np.array(perm_list)  # (P, n)
+    out = np.zeros(len(seats))
     for i, (s, pr) in enumerate(zip(seats, presets)):
-        rp = np.array(pr.rank_points[: pred.n])
+        rp = np.array(pr.rank_points[:n])
         out[i] = float(p[i] @ rp[pl[:, s]]) + pr.coef * (float(sc[i, s]) - pr.base)
     return out
 
