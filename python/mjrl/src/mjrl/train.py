@@ -278,6 +278,11 @@ class Trainer:
             row["gpu"]["torch_max_allocated_mb"] = torch.cuda.max_memory_allocated() / 2**20
             row["gpu"]["torch_max_reserved_mb"] = torch.cuda.max_memory_reserved() / 2**20
             torch.cuda.reset_peak_memory_stats()
+        # 2026-12-10：PC 本体のメモリ（学習のプロセスと PC の空き、GB）
+        from .hostmem import free_gb, process_gb
+
+        pm = process_gb()
+        row["host_mem"] = {"process_gb": round(pm["rss"], 2), "process_peak_gb": round(pm["peak"], 2), "free_gb": round(free_gb(), 2)}
         row["slow_update"] = self._check_slow(el, timing)
         self.stats_log.append(row)
         self.periodic()

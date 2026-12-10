@@ -115,3 +115,14 @@ def test_best_source_uses_best_pt_only_when_the_update_matches(tmp_path):
     assert sw.best_source(run, 75) == run / "best.pt"
     assert sw.best_source(run, 50) == run / "ckpt" / "u0000050.pt"
     assert sw.best_source(run, 60) is None
+
+
+def test_export_timeout_is_recorded_and_does_not_raise(tmp_path, monkeypatch):
+    import subprocess
+
+    def slow(*a, **k):
+        raise subprocess.TimeoutExpired(cmd="x", timeout=k.get("timeout"))
+
+    monkeypatch.setattr(subprocess, "run", slow)
+    r = sw.export_onnx(tmp_path, tmp_path / "m.pt", tmp_path / "out", timeout=1)
+    assert r["ok"] is False and "timeout" in r["error"]

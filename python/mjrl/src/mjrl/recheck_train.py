@@ -24,6 +24,8 @@ import torch
 from .config import Config
 from .rollout import reads_fact_ext
 
+# D-163：必ず抜き取る判断の間隔の余裕（1 更新の数が移動平均より多いときに上限で後の場面が落ちないように）
+ALWAYS_SLACK = 1.15
 STRATA = ("ankan", "kakan", "daiminkan", "kita", "riichi", "pon", "discard", "other")
 
 
@@ -113,6 +115,11 @@ class Rechecker:
         self.kind_rows_cur = np.zeros(len(STRATA))
         self.kind_branched = np.zeros(len(STRATA), np.int64)
         self.cur_update = -1
+        # D-163：必ず抜き取る種類の判断の数（1 回の更新あたりの移動平均と、この更新の数・選んだ数）
+        self.always_rows_ema = 0.0
+        self.always_rows_cur = 0
+        self.always_taken_cur = 0
+        self.always_acc = 0.0
 
     # ---- 1・2：抜き取りと枝分かれ
     def select(self, b: dict, li: np.ndarray, probs: torch.Tensor, actions: np.ndarray, models: np.ndarray, update: int) -> None:
@@ -126,7 +133,12 @@ class Rechecker:
             if self.cur_update >= 0:
                 first = not self.kind_rows_ema.any()
                 self.kind_rows_ema = self.kind_rows_cur.copy() if first else 0.7 * self.kind_rows_ema + 0.3 * self.kind_rows_cur
+                self.always_rows_ema = float(self.always_rows_cur) if self.always_rows_ema == 0 else (
+                    0.7 * self.always_rows_ema + 0.3 * self.always_rows_cur)
             self.kind_rows_cur[:] = 0
+            self.always_rows_cur = 0
+            self.always_taken_cur = 0
+            self.always_acc = float(self.rng.random())
             self.cur_update = update
         kind = stratum_of(mask, self.strata)
         np.add.at(self.kind_rows_cur, kind[multi], 1)
@@ -145,7 +157,24 @@ class Rechecker:
         for k in rc.always_kinds:
             always |= (mask & self.strata[k][None, :]).any(1)
         always &= multi
-        q = np.where(always, 1.0, q)
+        if rc.always_per_update > 0 and always.any():
+            # D-163：1 更新あたり always_per_update 個まで。等間隔（間隔 ＝ 移動平均 × ALWAYS_SLACK ／ 数、始まりは更新ごとにでたらめ）に選ぶので、
+            # 更新の前の方・後の方に偏らない。間隔に余裕を持たせ、上限で後の場面が落ちることを減らす。最初の更新（移動平均なし）は上限まで全部
+            nmax = rc.always_per_update
+            q_a = min(1.0, nmax / (self.always_rows_ema * ALWAYS_SLACK)) if self.always_rows_ema > 0 else 1.0
+            idx_all = np.nonzero(always)[0]
+            self.always_rows_cur += len(idx_all)
+            cum = self.always_acc + q_a * np.arange(1, len(idx_all) + 1)
+            hit = np.floor(cum) > np.floor(np.concatenate([[self.always_acc], cum[:-1]]))
+            self.always_acc = float(cum[-1]) % 1.0
+            idx = idx_all[hit][: max(nmax - self.always_taken_cur, 0)]
+            self.always_taken_cur += len(idx)
+            # 選んだ判断の q は選ばれる確率 q_a（重み 1／q）。選ばれなかった判断は今までの抜き取りの q のまま
+            always = np.zeros(len(li), bool)
+            always[idx] = True
+            q = np.where(always, q_a, q)
+        else:
+            q = np.where(always, 1.0, q)
         must = np.nonzero(always)[0]
         rest = np.nonzero(multi & ~always & (self.rng.random(len(li)) < q))[0]
         room = max(rc.max_per_step - len(must), 0)
@@ -259,6 +288,7 @@ class Rechecker:
     def take_stats(self) -> dict:
         out = dict(self.stats) | {"pending": len(self.pending), "buffer": len(self.done), "outcomes": len(self.outcomes),
                                   "branched_by_kind": {k: int(v) for k, v in zip(STRATA, self.kind_branched)},
+                                  "always_rows_ema": round(self.always_rows_ema, 1), "always_taken": int(self.always_taken_cur),
                                   "decisions_by_kind_ema": {k: float(v) for k, v in zip(STRATA, self.kind_rows_ema)}}
         tl = self.tau_log
         out["tau_by_kind"] = {STRATA[k]: float(np.median([t for kk, t, _ in tl if kk == k])) for k in sorted({x[0] for x in tl}) if k >= 0}

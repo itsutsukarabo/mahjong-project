@@ -314,6 +314,9 @@ class RecheckCfg:
     # 2026-12-10（オーナーの判断、調査 ② の案 A。③ から使う）：この種類の行動が合法手にある判断は、割合 frac によらず必ず抜き取る
     # （"daiminkan" など。STRATA の名前）。候補にはその種類の行動を必ず入れる。1 step の上限 max_per_step より優先する。空なら今までどおり
     always_kinds: list = field(default_factory=list)
+    # 2026-12-10（オーナーの判断、D-163。D-161 ② の直し）：always_kinds の判断から 1 更新あたりこの数だけ、でたらめに選んで必ず抜き取る
+    # （確率 q ＝ min(1, 数 ／ その判断の 1 更新あたりの数の移動平均)、1 更新の上限はこの数）。0 なら全部（2026-12-10 の始めの形）
+    always_per_update: int = 0
 
 
 @dataclass

@@ -158,7 +158,7 @@ def test_s3_config_differs_from_s2d_only_where_planned():
     b = flat(tomllib.loads((CONFIGS / "s3.toml").read_text(encoding="utf-8")))
     diff = {k for k in set(a) | set(b) if a.get(k) != b.get(k)}
     planned = {"name", "purpose", "init_from", "stop_at_update", "seed", "env.length", "env.seed", "model.opp_fact_width", "model.yakuhai_fixed",
-               "reward.stage", "ckpt.model_snapshots", "recheck.always_kinds", "stage3.retrain_every", "stage3.min_states",
+               "reward.stage", "ckpt.model_snapshots", "recheck.always_kinds", "recheck.always_per_update", "stage3.retrain_every", "stage3.min_states",
                # 評価：半荘の重い評価（50 更新ごと 650 牌山、最大確率）、軽い評価なし、基準は ③ を始める前のモデル
                "eval.every", "eval.walls", "eval.modes", "eval.noninferior_margin", "eval.light_every", "eval.light_walls", "eval.growth_evals",
                "eval.growth_span", "eval.growth_min", "eval.kita_watch_per_kind", "eval.kita_watch_games", "eval.lineage_runs", "eval.link_u0_to",

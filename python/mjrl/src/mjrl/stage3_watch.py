@@ -195,15 +195,26 @@ def best_source(run: Path, upd: int) -> Path | None:
     return candidate_path(run, upd)
 
 
-def export_onnx(run: Path, model: Path, out: Path) -> dict:
-    """mjrl.export_onnx を別のプロセスで（CPU）。出力の最後の JSON 行を返す"""
+EXPORT_TIMEOUT_S = 1800.0
+
+
+def export_onnx(run: Path, model: Path, out: Path, timeout: float = EXPORT_TIMEOUT_S) -> dict:
+    """mjrl.export_onnx を別のプロセスで（CPU）。出力の最後の JSON 行を返す。時間切れなら書き出しをあきらめて測るのを続ける"""
     env = {**os.environ, "CUDA_VISIBLE_DEVICES": "", "PYTHONIOENCODING": "utf-8"}
-    r = subprocess.run([sys.executable, "-X", "utf8", "-m", "mjrl.export_onnx", "--run", str(run), "--model", str(model), "--out", str(out)],
-                       capture_output=True, text=True, encoding="utf-8", env=env)
+    try:
+        r = subprocess.run([sys.executable, "-X", "utf8", "-m", "mjrl.export_onnx", "--run", str(run), "--model", str(model), "--out", str(out)],
+                           capture_output=True, text=True, encoding="utf-8", env=env, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return {"returncode": None, "out": str(out), "model": str(model), "ok": False, "error": f"timeout after {timeout:.0f}s"}
     lines = [x for x in r.stdout.splitlines() if x.startswith("{")]
     res = json.loads(lines[-1]) if lines else {}
     return {"returncode": r.returncode, "out": str(out), "model": str(model), "ok": bool(res.get("verification", {}).get("ok")) and r.returncode == 0,
             "verification": res.get("verification"), "stderr_tail": r.stderr[-400:] if r.returncode else ""}
+
+
+def say(msg: str) -> None:
+    """段ごとの時刻（どこで時間がかかったかを後から読めるように）"""
+    print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}", flush=True)
 
 
 class Watch:
@@ -232,6 +243,7 @@ class Watch:
         path = candidate_path(self.run, upd)
         if row.get("became_best") and self.export_root is not None:
             src = best_source(self.run, upd)
+            say(f"u{upd} onnx export from {src}")
             out["onnx"] = export_onnx(self.run, src, self.export_root / self.cfg.name / f"u{upd}") if src else {"ok": False, "error": "no checkpoint"}
         if path is None:
             out["error"] = f"no checkpoint for u{upd:07d}"
@@ -241,11 +253,15 @@ class Watch:
         model, _ = load_any(path, self.cfg, dims_of(probe))
         model.eval()
         t0 = time.time()
+        say(f"u{upd} kita_first")
         out["kita_first"] = kita_first(model, self.cfg)
         if self.calls_games:
+            say(f"u{upd} calls")
             out["calls"] = calls(model, self.cfg, self.calls_games, self.cfg.eval.seed + 61_000_000 + upd)
         if self.card_games:
+            say(f"u{upd} card")
             out["card"] = card_calibration(model, self.cfg, self.card_games)
+        say(f"u{upd} done in {time.time() - t0:.0f}s")
         out["rank"] = rank_report(self.run, upd)
         out["seconds"] = round(time.time() - t0, 1)
         return out

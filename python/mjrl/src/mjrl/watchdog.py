@@ -8,6 +8,8 @@ uv run python -m mjrl.watchdog --config python/mjrl/configs/s1a.toml --run-dir r
 - `--crash-window-min` 分のうちに `--max-crashes` 回を超えて落ちたら、再開をやめて止まる（`give_up`）
 - 学習が 0 で終わったら（時間切れ・STOP）、評価の待ち（eval_queue）がなくなるのを待ってから評価を止める
 - 記録：runs/<name>/watchdog.jsonl（起動・終了・再開・理由）、pids.txt（プロセスの番号）
+- 2026-12-10：PC 本体の空きメモリが `--min-free-gb` GB を下回ったら、学習を落として再開せずに止まる（`low_memory`、評価は残りを済ませて止める）。
+  配信の牌譜を作るサーバーなど、見張り役が起動していないプロセスには触らない
 - 止め方：runs/<name>/STOP を置く（学習がチェックポイントを書いて終わり、評価の残りを済ませてから終わる）
 """
 
@@ -21,6 +23,8 @@ import sys
 import time
 from collections import deque
 from pathlib import Path
+
+from .hostmem import free_gb
 
 POLL_S = 5.0
 
@@ -123,6 +127,8 @@ def main() -> None:
     ap.add_argument("--hang-minutes", type=float, default=20.0)
     ap.add_argument("--restart-delay", type=float, default=15.0)
     ap.add_argument("--eval-drain-minutes", type=float, default=30.0)
+    # 2026-12-10：③ の始めに学習のプロセスが 5 更新で 34GB になり、PC 全体の空きが 3.8GB（全体 61.7GB）まで減った。空きがこれを下回ったら止める
+    ap.add_argument("--min-free-gb", type=float, default=8.0)
     a = ap.parse_args()
     run = Path(a.run_dir)
     run.mkdir(parents=True, exist_ok=True)
@@ -154,6 +160,14 @@ def main() -> None:
             time.sleep(POLL_S)
             now = time.time()
             # ---- 学習
+            if not train_done and train.poll() is None:
+                free = free_gb()
+                if free < a.min_free_gb:
+                    kill_tree(train.p)
+                    log.write({"event": "low_memory", "proc": "train", "free_gb": round(free, 2), "min_free_gb": a.min_free_gb,
+                               "stats_lines": stats_lines(run)})
+                    status = "low_memory"
+                    train_done = True
             if not train_done:
                 code = train.poll()
                 n = stats_lines(run)
