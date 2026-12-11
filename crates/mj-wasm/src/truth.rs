@@ -213,15 +213,8 @@ pub fn predict_truth(jsonl: &str, keys_json: &str) -> Result<String, String> {
         let setup = setup_of(log[0])?;
         // この局で使う牌の種類（配牌と牌山に出てくる種類）
         let mut in_use = [false; NUM_KINDS];
-        for t in setup
-            .wall
-            .haipai
-            .iter()
-            .flatten()
-            .chain(&setup.wall.pile)
-            .chain(&setup.wall.dora_indicators)
-            .chain(&setup.wall.ura_indicators)
-        {
+        // 牌山の欄を並べず mj-core の all_tiles を使う（牌山に欄が増えても〔F1-1b の嶺上牌など〕そのまま数える）
+        for t in setup.wall.all_tiles() {
             in_use[t.kind().index()] = true;
         }
         let start = setup.scores.clone();
