@@ -1,0 +1,236 @@
+// ③ の判断カードを想定ポイントで（2026-12-11 オーナー。STREAM_UI §3.2.1）。本物の配信の牌譜（rl-s3-pt：s3@u560 の半荘 8 局、
+// 七段と八段の席がある。注釈の value_outlook に preset・expected_pt・change_pt〔LOG_FORMAT §6.1〕）で確かめる。
+// ・候補の行：期待の着順の代わりに想定ポイントへの寄与（change_pt、例 −8.1pt。正は緑・負は赤）。期待の着順は指を合わせたとき
+// ・見立ての帯：判断した席の段位（preset から言い換え）と想定ポイント（expected_pt）
+// ・pt の欄がない注釈（rl-s3-u560）は今までどおり期待の着順
+import { type ChildProcess, execSync, spawn } from "node:child_process";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { type Page, expect, test } from "@playwright/test";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const app = join(here, "..");
+const fixtures = join(app, "..", "replay", "public", "fixtures");
+const T0 = 1795860000;
+const NL = String.fromCharCode(10);
+const PT = "u0000560/mjpy-9090-5332.fresh.greedy";
+const NOPT = "u0000560/mjpy-9090-5268.fresh.greedy";
+
+interface VO {
+  expected: number;
+  change: number;
+  preset?: string;
+  expected_pt?: number;
+  change_pt?: number;
+}
+interface Cand {
+  action: string;
+  rank?: { probs: number[][]; expected: number[] };
+  value_outlook?: VO;
+}
+interface Row {
+  kyoku_idx: number;
+  event_idx: number;
+  seat: number;
+  decision: string;
+  policy?: [string, number][];
+  predict?: { candidates?: Cand[] };
+}
+const rows: Row[] = readFileSync(join(fixtures, "rl-s3-pt.annot.jsonl"), "utf8").trim().split(NL).map((l) => JSON.parse(l) as Row);
+const LAST_KYOKU = Math.max(...rows.map((r) => r.kyoku_idx));
+
+let run = "";
+let dist = "";
+let server: ChildProcess | null = null;
+let base = "";
+
+test.beforeAll(async ({}, info) => {
+  dist = join(app, `dist-test-pt-${info.workerIndex}`);
+  execSync(`pnpm exec vite build --outDir ${dist} --emptyOutDir`, { cwd: app, stdio: "ignore" });
+  run = mkdtempSync(join(tmpdir(), "mj-stream-pt-"));
+  writeFileSync(join(run, "config.json"), JSON.stringify({ name: "s3" }));
+  writeFileSync(join(run, "stats.jsonl"), JSON.stringify({ update: 560, time: T0, elapsed: 100, stage: "3", totals: { kyokus: 1000 }, play: { latest: { hora_rate: 0.27 } } }) + NL);
+  for (const [id, fx] of [[PT, "rl-s3-pt"], [NOPT, "rl-s3-u560"]] as const) {
+    const [u, name] = id.split("/") as [string, string];
+    mkdirSync(join(run, "samples", u), { recursive: true });
+    for (const x of ["mjlog", "annot"]) copyFileSync(join(fixtures, `${fx}.${x}.jsonl`), join(run, "samples", u, `${name}.${x}.jsonl`));
+  }
+  // 7490 番台（Chrome が通さない番号・配信の 5180・8790 を避ける）
+  const port = 7490 + info.workerIndex;
+  base = `http://127.0.0.1:${port}`;
+  server = spawn(process.execPath, [join(app, "server", "main.ts"), "--gen", "none", "--run", run, "--port", String(port), "--poll", "150", "--dist", dist], { stdio: ["ignore", "pipe", "pipe"] });
+  await new Promise<void>((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error("server did not start")), 20_000);
+    server!.stdout!.on("data", (b: Buffer) => {
+      if (String(b).includes("stream: http")) {
+        clearTimeout(t);
+        resolve();
+      }
+    });
+    server!.on("exit", (c) => reject(new Error(`server exited ${c}`)));
+  });
+});
+
+test.afterAll(() => {
+  server?.kill();
+  if (run) rmSync(run, { recursive: true, force: true });
+  if (dist) rmSync(dist, { recursive: true, force: true });
+});
+
+async function open(page: Page, sample: string): Promise<string[]> {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await page.goto(`${base}/?bgm=0&speed=100000&hold=100000&anim=0`);
+  await expect.poll(() => page.evaluate(() => window.__stream.current()), { timeout: 30_000 }).not.toBeNull();
+  await page.evaluate((id) => window.__stream.pick(id), sample);
+  await expect.poll(() => page.evaluate(() => window.__stream.current())).toBe(sample);
+  return errors;
+}
+
+/** その局で、3 席とも候補のある判断がそろい、一番新しい判断に候補が 3 つ以上ある時点（局の後ろの方） */
+function moment(all: Row[], kyoku: number): { kyoku: number; event: number; last: Row } {
+  for (const a of [...all].reverse()) {
+    if (a.kyoku_idx !== kyoku || !a.predict?.candidates || (a.policy?.length ?? 0) < 3) continue;
+    const before = all.filter((b) => b.kyoku_idx === kyoku && b.event_idx <= a.event_idx && b.predict?.candidates);
+    if (new Set(before.map((b) => b.seat)).size === 3) return { kyoku, event: a.event_idx, last: a };
+  }
+  throw new Error(`no moment in kyoku ${kyoku}`);
+}
+async function hold(page: Page, m: { kyoku: number; event: number }) {
+  await page.evaluate(([e, k]) => window.__stream.hold(e!, k), [m.event, m.kyoku]);
+}
+const ptText = (v: number) => (Math.abs(v) < 0.05 ? "±0.0pt" : `${v > 0 ? "+" : "−"}${Math.abs(v).toFixed(1)}pt`);
+const DAN: Record<string, string> = { "tenhou-sanma-7dan-tonnan": "七段", "tenhou-sanma-8dan-tonnan": "八段", "tenhou-sanma-9dan-tonnan": "九段" };
+
+for (const which of ["first kyoku", "oorasu"] as const) {
+  test(`cards show each candidate's contribution to the expected points (change_pt), the strip the seat's rank and expected points (${which})`, async ({ page }) => {
+    const errors = await open(page, PT);
+    // CI（Linux）の字の幅を Windows でも確かめる（outlook3.spec と同じ）
+    if (process.platform !== "linux") await page.addStyleTag({ content: ".dcard3 { letter-spacing: 0.06em; }" });
+    const m = moment(rows, which === "oorasu" ? LAST_KYOKU : 0);
+    await hold(page, m);
+    // 見立ての帯：判断した席の段位と想定ポイント（選んだ候補の expected_pt）
+    const chosen = m.last.predict!.candidates!.find((c) => c.action === m.last.decision)!;
+    const vo = chosen.value_outlook!;
+    const strip = page.locator("[data-part=outlook-strip] [data-part=expected-pt]");
+    await expect(strip).toHaveText(`${DAN[vo.preset!]}・想定 ${ptText(vo.expected_pt!).replace("+", "")}`);
+    // カード：どの候補の行も change_pt（指を合わせると期待の着順）
+    let checked = 0;
+    for (const card of await page.locator(".dcard3").all()) {
+      const seat = Number(await card.getAttribute("data-seat"));
+      const a = [...rows].reverse().find((r) => r.seat === seat && r.predict?.candidates && r.kyoku_idx === m.kyoku && r.event_idx <= m.event)!;
+      await expect(card.locator(".drow3-cols span").last()).toHaveText("想定pt");
+      for (const r of await card.locator(".drow3:not(.drow3-cols)").filter({ visible: true }).all()) {
+        const c = a.predict!.candidates!.find((x) => x.action === (r.getAttribute("data-action") as unknown as string));
+        const act = (await r.getAttribute("data-action"))!;
+        const cand = a.predict!.candidates!.find((x) => x.action === act) ?? c;
+        if (!cand?.value_outlook?.change_pt && cand?.value_outlook?.change_pt !== 0) continue;
+        const el = r.locator("[data-part=change-pt]");
+        await expect(el).toHaveText(ptText(cand.value_outlook.change_pt));
+        await expect(el).toHaveAttribute("data-sign", cand.value_outlook.change_pt > 0.05 ? "plus" : cand.value_outlook.change_pt < -0.05 ? "minus" : "zero");
+        expect(await el.getAttribute("title")).toContain(`期待の着順 ${cand.rank!.expected[0]!.toFixed(2)}`);
+        checked++;
+        // 1 行でカードに収まる（セルの中身が左右にはみ出さない）
+        const fits = await r.evaluate((e) => {
+          const rb = e.getBoundingClientRect();
+          return rb.right <= e.closest(".dcard")!.getBoundingClientRect().right + 0.5 && [...e.children].every((c) => {
+            const cb = c.getBoundingClientRect();
+            return c.scrollWidth <= c.clientWidth + 1 && cb.right <= rb.right + 0.5 && [...c.querySelectorAll("*")].every((d) => d.getBoundingClientRect().left >= cb.left - 0.5);
+          });
+        });
+        if (!fits) console.log("NOFIT", act, JSON.stringify(await r.evaluate((e) => [Math.round(e.getBoundingClientRect().width), getComputedStyle(e).gridTemplateColumns, [...e.children].map((c) => [c.className, Math.round(c.getBoundingClientRect().left), Math.round(c.clientWidth), c.scrollWidth, Math.round(Math.min(...[...c.querySelectorAll("*")].map((d) => d.getBoundingClientRect().left), 1e9))])])));
+        expect(fits, act).toBe(true);
+      }
+    }
+    expect(checked).toBeGreaterThan(5);
+    expect(errors).toEqual([]);
+  });
+}
+
+test("the rank of each seat's preset is shown in Japanese (七段・八段); both appear in this hanchan", async ({ page }) => {
+  const errors = await open(page, PT);
+  const seen = new Set<string>();
+  for (let k = 0; k <= LAST_KYOKU && seen.size < 2; k++) {
+    await hold(page, moment(rows, k));
+    const t = await page.locator("[data-part=expected-pt]").textContent();
+    seen.add(t!.split("・")[0]!);
+  }
+  expect([...seen].sort()).toEqual(["七段", "八段"]);
+  expect(errors).toEqual([]);
+});
+
+test("annotations without the pt fields keep my expected rank in the cards and no points in the strip", async ({ page }) => {
+  const errors = await open(page, NOPT);
+  await hold(page, { kyoku: 0, event: 60 });
+  await expect(page.locator("[data-part=rank-exp]").first()).toBeVisible();
+  await expect(page.locator("[data-part=change-pt], [data-part=expected-pt]")).toHaveCount(0);
+  await expect(page.locator(".drow3-cols span").last()).toHaveText("着順");
+  expect(errors).toEqual([]);
+});
+
+test("the longest strip (overtaking both ways plus the rank and expected points) stays on one line at 1920, 2560 and 1280 (it steps the font down only when needed)", async ({ page }, info) => {
+  const errors = await open(page, PT);
+  const m = moment(rows, LAST_KYOKU);
+  await hold(page, m);
+  const v = await page.evaluate(() => window.__stream.view()!);
+  const me = v.seats[m.last.seat]!.score;
+  // 下の相手は今の差 + 15,000 点で逆転、上の相手には今の差 + 15,000 点で逆転される（5 桁の言い方）
+  const gap = [1, 2].map((r) => {
+    const d = me - v.seats[(m.last.seat + r) % 3]!.score;
+    return d < 0 ? -d + 15000 : -(d + 15000);
+  });
+  const u = "u0000570";
+  const name = "mjpy-9090-5332-long.fresh.greedy";
+  mkdirSync(join(run, "samples", u), { recursive: true });
+  copyFileSync(join(fixtures, "rl-s3-pt.mjlog.jsonl"), join(run, "samples", u, `${name}.mjlog.jsonl`));
+  const changed = rows.map((r) => (r === m.last ? { ...r, predict: { ...r.predict, candidates: r.predict!.candidates!.map((c) => (c.action === r.decision ? { ...c, gap } : c)) } } : r));
+  writeFileSync(join(run, "samples", u, `${name}.annot.jsonl`), changed.map((r) => JSON.stringify(r)).join(NL) + NL);
+  await expect.poll(async () => {
+    await page.evaluate((x) => window.__stream.pick(x), `${u}/${name}`);
+    return page.evaluate(() => window.__stream.current());
+  }, { timeout: 15_000 }).toBe(`${u}/${name}`);
+  await hold(page, m);
+  const strip = page.locator("[data-part=outlook-strip]");
+  await expect(strip).toContainText("逆転される");
+  await expect(strip).toContainText("を逆転");
+  await expect(strip.locator("[data-part=expected-pt]")).toBeVisible();
+  for (const [w, h] of [[1920, 1080], [2560, 1440], [1280, 720]] as const) {
+    await page.setViewportSize({ width: w, height: h });
+    // 大きさが変わると描き直す（字の段もそのとき決め直す）
+    await hold(page, m);
+    for (const widen of process.platform === "linux" ? [false] : [false, true]) {
+      if (widen) {
+        // Linux の字の幅（約 7% 広い）を Windows で確かめる：字を広げて描き直す
+        await page.addStyleTag({ content: ".olstrip { letter-spacing: 0.05em !important; }" });
+        await hold(page, m);
+      }
+      const fit = await strip.evaluate((e) => ({
+        content: Math.round([...e.querySelectorAll("*")].reduce((r, c) => Math.max(r, c.getBoundingClientRect().right), 0) - e.getBoundingClientRect().left),
+        width: Math.round(e.clientWidth),
+        tight: e.dataset.tight ?? "0",
+      }));
+      console.log(`long strip ${w}${widen ? " widened" : ""}: content ${fit.content} / ${fit.width}, tight ${fit.tight}`);
+      expect(fit.content, `${w}${widen ? " widened" : ""}`).toBeLessThanOrEqual(fit.width);
+    }
+    if (info.project.name === "stream" && w !== 1280) await page.locator("#seatband").screenshot({ path: info.outputPath(`pt-long-${w}.png`) });
+    await page.reload();
+    await page.evaluate((x) => window.__stream.pick(x), `${u}/${name}`);
+    await expect.poll(() => page.evaluate(() => window.__stream.current())).toBe(`${u}/${name}`);
+  }
+  expect(errors).toEqual([]);
+});
+
+test("screenshots of the points view on the real stream log (1920×1080 and 2560×1440, first kyoku and oorasu)", async ({ page }, info) => {
+  test.skip(info.project.name !== "stream", "写しは 1 つの project で撮る（比べない）");
+  for (const [w, h] of [[1920, 1080], [2560, 1440]] as const) {
+    for (const [tag, k] of [["k0", 0], ["oorasu", LAST_KYOKU]] as const) {
+      await page.setViewportSize({ width: w, height: h });
+      await open(page, PT);
+      await hold(page, moment(rows, k));
+      await page.screenshot({ path: info.outputPath(`pt-${tag}-${w}.png`) });
+      await page.locator("#seatband").screenshot({ path: info.outputPath(`pt-band-${tag}-${w}.png`) });
+    }
+  }
+});

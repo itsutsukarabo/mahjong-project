@@ -30,8 +30,12 @@ export interface PredictCandidate {
    * 自分の点数の移動 − その相手の点数の移動。点、整数。正なら差が開く＝自分が得）
    */
   gap?: number[];
-  /** 局の後の V（③ の報酬の値）の見込み（value_outlook.expected）と、局の始まりの V からの変化（value_outlook.change） */
-  value_outlook?: { expected: number; change: number };
+  /**
+   * 局の後の V（③ の報酬の値）の見込み（value_outlook.expected）と、局の始まりの V からの変化（value_outlook.change）。
+   * preset・expected_pt・change_pt（2026-12-11、LOG_FORMAT §6.1）：その席の報酬のプリセットと、その pt での想定ポイントの見込みと変化（割ってそろえる前の値）。
+   * プリセットが見つからない行にはない
+   */
+  value_outlook?: ValueOutlook;
   winner?: number[];
   delta?: number[];
   delta_given_winner?: number[][];
@@ -110,11 +114,24 @@ const numArr = (x: unknown): number[] | undefined => (Array.isArray(x) && x.ever
 const pairs = (x: unknown): [string, number][] | undefined =>
   Array.isArray(x) && x.every((p) => Array.isArray(p) && typeof p[0] === "string" && isNum(p[1])) ? (x as [string, number][]) : undefined;
 
-/** value_outlook = {expected, change}（どちらも数）でなければ undefined */
-function valueOutlook(v: unknown): { expected: number; change: number } | undefined {
+export interface ValueOutlook {
+  expected: number;
+  change: number;
+  preset?: string;
+  expected_pt?: number;
+  change_pt?: number;
+}
+
+/** value_outlook = {expected, change}（どちらも数）でなければ undefined。preset・expected_pt・change_pt は型が合うときだけ */
+function valueOutlook(v: unknown): ValueOutlook | undefined {
   if (!v || typeof v !== "object") return undefined;
   const o = v as Record<string, unknown>;
-  return typeof o.expected === "number" && typeof o.change === "number" ? { expected: o.expected, change: o.change } : undefined;
+  if (typeof o.expected !== "number" || typeof o.change !== "number") return undefined;
+  const out: ValueOutlook = { expected: o.expected, change: o.change };
+  if (typeof o.preset === "string") out.preset = o.preset;
+  if (typeof o.expected_pt === "number") out.expected_pt = o.expected_pt;
+  if (typeof o.change_pt === "number") out.change_pt = o.change_pt;
+  return out;
 }
 
 function readCandidate(x: unknown): PredictCandidate | null {

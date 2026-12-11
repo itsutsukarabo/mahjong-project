@@ -59,6 +59,14 @@ describe("predict entries", () => {
     expect([c[1]!.gap, c[1]!.value_outlook]).toEqual([undefined, undefined]);
   });
 
+  it("reads value_outlook's preset, expected_pt and change_pt when present (LOG_FORMAT 6.1), and leaves them out otherwise", () => {
+    const vo = { expected: 0.39, change: -0.0597, preset: "tenhou-sanma-7dan-tonnan", expected_pt: 52.6, change_pt: -8.1 };
+    const text = [row(10, 0, { candidates: [{ ...cand("dahai:5p", 0.01), value_outlook: vo }, { ...cand("dahai:E", 0.02), value_outlook: { expected: 0.1, change: 0.02, expected_pt: "x" } }] })].join(String.fromCharCode(10));
+    const c = parsePredictEntries(text)[0]!.predict.candidates!;
+    expect(c[0]!.value_outlook).toEqual(vo);
+    expect(c[1]!.value_outlook).toEqual({ expected: 0.1, change: 0.02 });
+  });
+
   it("reads the discarded kind without the red mark", () => {
     expect(discardKind("dahai:5pr:tsumogiri")).toBe("5p");
     expect(discardKind("reach:E")).toBe("E");

@@ -334,6 +334,22 @@ function gapEl(gap: number[], seat: number, view: TableView, viewSeat: number, l
   return box;
 }
 
+const KANJI = ["", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十"];
+/**
+ * 報酬のプリセットの id から段位の名前（2026-12-11 オーナー：言い換えだけ許す）。tenhou-sanma-7dan-tonnan → 七段、tenhou-sanma-tenhoui → 天鳳位。
+ * 知らない id はそのまま
+ */
+export function presetRankName(id: string): string {
+  const m = /^tenhou-sanma-(\d+)dan(?:-tonnan|-tonpu)?$/.exec(id);
+  if (m && KANJI[Number(m[1])]) return `${KANJI[Number(m[1])]}段`;
+  if (/^tenhou-sanma-tenhoui(?:-tonnan|-tonpu)?$/.test(id)) return "天鳳位";
+  return id;
+}
+
+/** 想定ポイントの表記（小数 1 桁、符号つき）：+12.0pt・−8.1pt・±0.0pt。sign=false は負だけ符号（見込みの値） */
+export const ptText = (v: number, sign = true): string =>
+  Math.abs(v) < 0.05 ? (sign ? "±0.0pt" : "0.0pt") : `${v > 0 ? (sign ? "+" : "") : "−"}${Math.abs(v).toFixed(1)}pt`;
+
 /** 1 席の着順の確率：「1位 45% 2位 35% 3位 20%」（期待の着順は指を合わせたとき） */
 function rankDistEl(probs: number[], expected: number | undefined): HTMLElement {
   const x = document.createElement("span");
@@ -363,6 +379,16 @@ function stripEl(view: TableView, viewSeat: number, chosen: { seat: number; cand
   box.className = "olstrip";
   box.dataset.part = "outlook-strip";
   box.append(viewerEl(view, chosen.seat));
+  // 判断した席の段位と想定ポイント（選んだ候補の value_outlook.expected_pt。値のまま）
+  const vo = chosen.cand.value_outlook;
+  if (vo && typeof vo.expected_pt === "number") {
+    const e = document.createElement("span");
+    e.className = "olstrip-pt";
+    e.dataset.part = "expected-pt";
+    e.textContent = `${vo.preset ? `${presetRankName(vo.preset)}・` : ""}想定 ${ptText(vo.expected_pt, false)}`;
+    e.title = "この席の想定ポイント（報酬の段位ポイントの期待値の見込み。この局の後）";
+    box.append(e);
+  }
   if (chosen.cand.gap) {
     const g = document.createElement("span");
     g.className = "olstrip-sec";
@@ -425,7 +451,9 @@ function card3El(a: Annotation, fresh: boolean, pred: PredictEntry, view: TableV
   list.className = "dcard-list";
   const cols = document.createElement("div");
   cols.className = "drow3 drow3-cols";
-  cols.innerHTML = `${simple ? "" : "<span></span>"}<span></span>${simple ? "" : "<span></span>"}<span>放銃</span><span title="− 詰まる・＋ 開く">点差</span><span>着順</span>`;
+  // 想定ポイントの欄（change_pt）があるカードは「想定pt」、なければ今までどおり期待の着順
+  const withPt = !!pred.predict.candidates?.some((c) => typeof c.value_outlook?.change_pt === "number");
+  cols.innerHTML = `${simple ? "" : "<span></span>"}<span></span>${simple ? "" : "<span></span>"}<span>放銃</span><span title="− 詰まる・＋ 開く">点差</span><span${withPt ? ' title="想定ポイントへの寄与"' : ""}>${withPt ? "想定pt" : "着順"}</span>`;
   list.append(cols);
   for (const [i, [act, p]] of policy.slice(0, simple ? 3 : TOP).entries()) {
     const cand = pred.predict.candidates?.find((c) => c.action === act);
@@ -475,11 +503,19 @@ function card3El(a: Annotation, fresh: boolean, pred: PredictEntry, view: TableV
     const m = document.createElement("span");
     m.className = "drow3-gap";
     if (cand?.gap) m.append(gapEl(cand.gap, a.seat, view, viewSeat, false));
-    // 自分の期待の着順（rank.expected[0]）。指を合わせると value_outlook.change
+    // 想定ポイントへの寄与（value_outlook.change_pt。指を合わせると期待の着順）。なければ自分の期待の着順（rank.expected[0]）
     const g = document.createElement("span");
     g.className = "drow3-rank";
     const e0 = cand?.rank_expected?.[0];
-    if (typeof e0 === "number") {
+    const cp = cand?.value_outlook?.change_pt;
+    if (withPt) {
+      if (typeof cp === "number") {
+        g.dataset.part = "change-pt";
+        g.dataset.sign = cp > 0.05 ? "plus" : cp < -0.05 ? "minus" : "zero";
+        g.textContent = ptText(cp);
+        g.title = `想定ポイントへの寄与${typeof e0 === "number" ? `（期待の着順 ${e0.toFixed(2)}）` : ""}`;
+      }
+    } else if (typeof e0 === "number") {
       g.dataset.part = "rank-exp";
       g.textContent = e0.toFixed(2);
       const ch = cand?.value_outlook?.change;
@@ -583,10 +619,19 @@ export function renderSeatBand(host: HTMLElement, view: TableView, all: Annotati
     }
     frag.append(panel);
   }
+  let strip: HTMLElement | null = null;
   if (v3) {
-    frag.prepend(stripEl(view, viewSeat, v3));
+    strip = stripEl(view, viewSeat, v3);
+    frag.prepend(strip);
     host.dataset.strip = "1";
   } else delete host.dataset.strip;
   host.replaceChildren(frag);
+  // 帯が 1 行に入りきらないとき（逆転の言い方と想定ポイントが重なったとき）だけ、字を 1 段・2 段小さくする（帯 1 つを測るだけ）
+  if (strip) {
+    for (const t of ["1", "2"]) {
+      if (strip.scrollWidth <= strip.clientWidth + 1) break;
+      strip.dataset.tight = t;
+    }
+  }
   host.style.setProperty("--cols", String(n));
 }
