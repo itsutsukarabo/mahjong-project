@@ -11,7 +11,7 @@
 //!
 //! 牌譜は牌山そのものを持つので、再生にこの定義は要らない。定義を変えるときは rng 名の版を上げる。
 
-use crate::rules::{Manzu, TileRules};
+use crate::rules::{Manzu, Rules, TileRules, WallLayout};
 use crate::tile::{Suit, Tile, TileKind, Variant};
 use rand_chacha::ChaCha8Rng;
 use rand_core::{RngCore, SeedableRng};
@@ -25,6 +25,22 @@ pub struct WallSpec {
     pub num_players: u8,
     pub tiles: TileRules,
     pub dora_indicator_slots: u8,
+    /// 段 F1-1b（2026-12-12）：山の形（`wall.layout`）と、`fixed_rinshan` の嶺上牌の枚数（`wall.rinshan_tiles`）
+    pub layout: WallLayout,
+    pub rinshan_tiles: u8,
+}
+
+impl WallSpec {
+    /// ルールから（外のクレートは欄を並べずにこれを使う）
+    pub fn of(rules: &Rules) -> Self {
+        WallSpec {
+            num_players: rules.table.num_players,
+            tiles: rules.tiles.clone(),
+            dora_indicator_slots: rules.wall.dora_indicator_slots,
+            layout: rules.wall.layout,
+            rinshan_tiles: rules.wall.rinshan_tiles,
+        }
+    }
 }
 
 /// その種類の牌がこのルールで使われるか。
@@ -123,10 +139,12 @@ pub struct Wall {
     pub pile: Vec<Tile>,
     pub dora_indicators: Vec<Tile>,
     pub ura_indicators: Vec<Tile>,
+    /// 段 F1-1b（2026-12-12）：`wall.layout = "fixed_rinshan"` の嶺上牌（引く順。ツモ山の外の別の列）。今の形（`dead_wall_constant`）では空
+    pub rinshan: Vec<Tile>,
 }
 
 impl Wall {
-    /// 配牌・ツモ山（引く順）・ドラ表示牌・裏ドラ表示牌から（これから足す欄は既定の値）
+    /// 配牌・ツモ山（引く順）・ドラ表示牌・裏ドラ表示牌から（嶺上牌の別の列は空。入れるときは [`Wall::with_rinshan`]）
     pub fn new(
         haipai: Vec<Vec<Tile>>,
         pile: Vec<Tile>,
@@ -138,10 +156,17 @@ impl Wall {
             pile,
             dora_indicators,
             ura_indicators,
+            rinshan: Vec::new(),
         }
     }
 
-    /// すべての牌（配牌・ツモ山・表示牌）。
+    /// 嶺上牌の別の列（`fixed_rinshan`、引く順）を入れる
+    pub fn with_rinshan(mut self, rinshan: Vec<Tile>) -> Self {
+        self.rinshan = rinshan;
+        self
+    }
+
+    /// すべての牌（配牌・ツモ山・表示牌・嶺上牌の別の列）。
     pub fn all_tiles(&self) -> impl Iterator<Item = &Tile> {
         self.haipai
             .iter()
@@ -149,6 +174,7 @@ impl Wall {
             .chain(&self.pile)
             .chain(&self.dora_indicators)
             .chain(&self.ura_indicators)
+            .chain(&self.rinshan)
     }
 }
 
@@ -183,8 +209,19 @@ pub fn shuffled_tiles(spec: &WallSpec, game_seed: u64, kyoku_idx: u64) -> Vec<Ti
     tiles
 }
 
+/// 牌山を作る。今の形（`dead_wall_constant`）は「配牌 → ドラ表示 `slots` → 裏 `slots` → 残りがツモ山」、
+/// `fixed_rinshan` は [`crate::wall_layout::cut_fixed_rinshan`]（配牌 → ドラ表示 1 → 裏 1 → 嶺上 → 残りがツモ山）。並べ替えはどちらも同じ
 pub fn generate_wall(spec: &WallSpec, game_seed: u64, kyoku_idx: u64) -> Wall {
     let tiles = shuffled_tiles(spec, game_seed, kyoku_idx);
+    if spec.layout == WallLayout::FixedRinshan {
+        let c = crate::wall_layout::cut_fixed_rinshan(
+            tiles,
+            spec.num_players,
+            usize::from(spec.rinshan_tiles),
+        );
+        return Wall::new(c.haipai, c.pile, c.dora_indicators, c.ura_indicators)
+            .with_rinshan(c.rinshan);
+    }
     let n = usize::from(spec.num_players);
     let slots = usize::from(spec.dora_indicator_slots);
     let mut rest = tiles.into_iter();
@@ -198,12 +235,7 @@ pub fn generate_wall(spec: &WallSpec, game_seed: u64, kyoku_idx: u64) -> Wall {
     let dora_indicators = rest.by_ref().take(slots).collect();
     let ura_indicators = rest.by_ref().take(slots).collect();
     let pile = rest.collect();
-    Wall {
-        haipai,
-        pile,
-        dora_indicators,
-        ura_indicators,
-    }
+    Wall::new(haipai, pile, dora_indicators, ura_indicators)
 }
 
 #[cfg(test)]
@@ -223,6 +255,8 @@ mod tests {
                 pocchi: 0,
             },
             dora_indicator_slots: 5,
+            layout: WallLayout::DeadWallConstant,
+            rinshan_tiles: 0,
         }
     }
 
@@ -237,6 +271,8 @@ mod tests {
                 pocchi: 0,
             },
             dora_indicator_slots: 5,
+            layout: WallLayout::DeadWallConstant,
+            rinshan_tiles: 0,
         }
     }
 
@@ -282,6 +318,8 @@ mod tests {
             num_players: 3,
             tiles: fever(),
             dora_indicator_slots: 5,
+            layout: WallLayout::DeadWallConstant,
+            rinshan_tiles: 0,
         };
         let w = generate_wall(&spec, 7, 0);
         let mut all: Vec<Tile> = w.all_tiles().copied().collect();
@@ -458,6 +496,8 @@ mod tests {
         for slots in [1u8, 3, 5] {
             let spec = WallSpec {
                 dora_indicator_slots: slots,
+                layout: WallLayout::DeadWallConstant,
+                rinshan_tiles: 0,
                 ..sanma()
             };
             let w = generate_wall(&spec, 7, 0);

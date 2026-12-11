@@ -305,11 +305,7 @@ pub struct Game {
 impl Game {
     pub fn new(rules: Rules, walls: WallSource) -> Self {
         let n = rules.table.num_players;
-        let spec = WallSpec {
-            num_players: n,
-            tiles: rules.tiles.clone(),
-            dora_indicator_slots: rules.wall.dora_indicator_slots,
-        };
+        let spec = WallSpec::of(&rules);
         let state = TableState::start(&rules);
         let rules = Arc::new(rules);
         let current = Kyoku::new(

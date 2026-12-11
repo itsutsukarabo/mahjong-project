@@ -83,6 +83,16 @@ fn hora_json(h: &Hora) -> Value {
     o
 }
 
+/// `kyoku_start.wall`（段 F1-1b：嶺上牌の別の列 `rinshan` は fixed_rinshan のときだけ書く。LOG_FORMAT §4.2.1）
+fn wall_body(k: &mj_core::event::KyokuStart) -> Value {
+    let mut w = json!({"pile": tiles(&k.pile), "dora_indicators": tiles(&k.dora_indicators),
+                       "ura_indicators": tiles(&k.ura_indicators)});
+    if !k.rinshan.is_empty() {
+        w["rinshan"] = tiles(&k.rinshan);
+    }
+    w
+}
+
 /// 局のイベント1つを、共通フィールドなしの JSON にする（`kyoku_start` の牌山のコミットは呼び出し側で足す）。
 pub fn event_body(e: &Event) -> Value {
     match e {
@@ -91,8 +101,7 @@ pub fn event_body(e: &Event) -> Value {
             "honba": k.honba, "kyotaku": k.kyotaku, "oya": k.oya, "scores": k.scores,
             "dora_indicator": k.dora_indicator.to_string(),
             "tehais": Value::Array(k.tehais.iter().map(|h| tiles(h)).collect()),
-            "wall": {"pile": tiles(&k.pile), "dora_indicators": tiles(&k.dora_indicators),
-                     "ura_indicators": tiles(&k.ura_indicators)},
+            "wall": wall_body(k),
         }),
         Event::Tsumo {
             actor,

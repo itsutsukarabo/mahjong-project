@@ -53,7 +53,8 @@ fn every_play_item_is_in_rules_or_rules_ext_but_not_both() {
             it.key
         );
     }
-    // 2026-12-07 に足した 3 つと、2026-12-11（段 F1-1a）に足した 7 つ・萬子の新しい値は全部 rules_ext に（表 RULES_V1 は変わらない）
+    // 2026-12-07 に足した 3 つと、2026-12-11（段 F1-1a）に足した 7 つ・萬子の新しい値、2026-12-12（段 F1-1b）に足した 3 つ
+    // （列挙の 2 つは値ごとの one-hot で 2 次元ずつ）は全部 rules_ext に（表 RULES_V1 は変わらない）
     let mut want: Vec<String> = [
         "calls.kan_on_haitei",
         "kita.on_haitei",
@@ -66,6 +67,11 @@ fn every_play_item_is_in_rules_or_rules_ext_but_not_both() {
         "tiles.rainbow_sevens.s",
         "tiles.pocchi",
         "tiles.manzu=ones_sevens_fi_ba",
+        "wall.layout",
+        "wall.layout",
+        "wall.rinshan_tiles",
+        "wall.kan_dora_column_drawn",
+        "wall.kan_dora_column_drawn",
     ]
     .iter()
     .map(|s| s.to_string())
@@ -101,11 +107,20 @@ fn presets_rules_section_is_unchanged_and_rules_ext_holds_the_added_keys() {
             .unwrap()
             .1;
         assert_eq!(rules_dim, 129, "rules 区画は伸びない");
-        // 今の動作の値：海底の槓 false・海底の北抜き false・北の打牌 true（カタログの順）
+        // 今の動作の値（カタログの順）：牌の項目 0、山の形 dead_wall_constant（one-hot の 1 つ目）・嶺上牌の別の列 0・
+        // カンドラの列 no_kan（one-hot の 1 つ目）、海底の槓 false・海底の北抜き false・北の打牌 true
         let ext = rule_ext_keys();
+        let mut seen = std::collections::HashSet::new();
         let want: Vec<f32> = ext
             .iter()
-            .map(|k| if k == "kita.discardable" { 1.0 } else { 0.0 })
+            .map(|k| {
+                let first = seen.insert(k.clone());
+                match k.as_str() {
+                    "kita.discardable" => 1.0,
+                    "wall.layout" | "wall.kan_dora_column_drawn" if first => 1.0,
+                    _ => 0.0,
+                }
+            })
             .collect();
         assert_eq!(o.rule_ext(), want);
     }

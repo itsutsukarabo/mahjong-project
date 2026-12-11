@@ -125,6 +125,12 @@ impl Scenario {
         let dora: Vec<Tile> = self.dora.iter().map(|t| take(*t, "dora")).collect();
         let ura: Vec<Tile> = self.ura.iter().map(|t| take(*t, "ura")).collect();
         let haitei = self.haitei.map(|t| take(t, "haitei"));
+        // 狙った局面の山は今の形（`dead_wall_constant`）だけ（`fixed_rinshan` の局面は手で Wall を組む。段 F1-1b のテスト）
+        assert_eq!(
+            self.rules.wall.layout,
+            crate::rules::WallLayout::DeadWallConstant,
+            "scenario walls support wall.layout = dead_wall_constant only"
+        );
         let slots = usize::from(self.rules.wall.dora_indicator_slots);
         let fill = |v: Vec<Tile>, pool: &mut Vec<Tile>| {
             let mut v = v;
@@ -149,12 +155,7 @@ impl Scenario {
         assert_eq!(mid.len(), middle);
         pile.extend(mid);
         pile.extend(back);
-        Wall {
-            haipai: self.hands.clone(),
-            pile,
-            dora_indicators,
-            ura_indicators,
-        }
+        Wall::new(self.hands.clone(), pile, dora_indicators, ura_indicators)
     }
 
     pub fn setup(&self) -> KyokuSetup {

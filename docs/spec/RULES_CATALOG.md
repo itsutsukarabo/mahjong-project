@@ -9,7 +9,7 @@
 - テスト対応表：`fixtures/rules/coverage.toml`。下の「値」の行ごとに、その分岐を確かめるテストを対応付ける（数値の項目は1つ以上）
 - 「打ち方」：打ち方に効く項目（RL の観測のルール設定に入れる。D-042）。全項目に必須の印（`Item::play`）で、付け忘れはコンパイルエラーになる
 
-項目数：**114**、テスト対応表の行数（項目 × 値）：**210**
+項目数：**117**、テスト対応表の行数（項目 × 値）：**215**
 
 ## A. 対局の形（`table`）
 
@@ -69,6 +69,9 @@
 | `wall.dora_indicator_slots` | ドラ表示牌の枠<br>表ドラ1枚＋カンドラの最大数。裏ドラの枠も同じ枚数 | 整数 | 1〜5（枚） | `5` | 効く | `wall.dead_wall`<br>`dora.kan_dora` |
 | `wall.dead_wall` | 王牌の枚数<br>王牌は常にこの枚数を保つ。牌譜の形では表示牌の枠（`2 × dora_indicator_slots` 枚）＋ `pile` の末尾（残りの枚数。ハイテイの位置）。嶺上ツモ（槓・北抜き）は `pile` の末尾から取るので、そのたびにハイテイが1枚手前にずれる（D-017） | 整数 | 0〜40（枚） | `14` | 効く | `wall.dora_indicator_slots`<br>`wall.rinshan_max` |
 | `wall.rinshan_max` | 嶺上ツモの最大回数<br>槓と北抜きの補充の合計の上限。上限に達したら槓・北抜きはできない | 整数 | 0〜16（回） | `8` | 効く | `wall.dead_wall`<br>`draws.suukaikan` |
+| `wall.layout` | 山の形（王牌）<br>2026-12-12 に足した（段 F1-1b）。足す前の動作は `dead_wall_constant`（天鳳三麻・雀魂三麻。D-017）。`fixed_rinshan` のときは `wall.dead_wall`・`wall.dora_indicator_slots` を山の形に使わない（ドラ表示牌・裏は 1 枚ずつ、カンドラはツモ山の末尾の列）。牌譜の形は LOG_FORMAT §4.2 | 列挙 | `dead_wall_constant`：王牌は常に `wall.dead_wall` 枚（D-017）。嶺上ツモは `pile` の末尾から取り、そのたびにハイテイが1枚手前にずれる。カンドラは表示牌の枠（`wall.dora_indicator_slots`）<br>`fixed_rinshan`：嶺上牌 `wall.rinshan_tiles` 枚をツモ山と別の列に持つ（牌譜の `wall.rinshan`）。嶺上を引いてもハイテイは動かない。k 回目の槓のカンドラ・カン裏はツモ山の末尾の列（`pile` の末尾から 2 枚ずつ）で、その 2 枚はツモ山から外れる。ドラ表示牌・裏は 1 枚ずつ。使い切ったら槓・北抜きはできない（FEVER_RULES_PLAN §1） | `"dead_wall_constant"` | 効く | `wall.rinshan_tiles`<br>`wall.kan_dora_column_drawn`<br>`wall.dead_wall`<br>`wall.rinshan_max` |
+| `wall.rinshan_tiles` | 嶺上牌の別の列の枚数<br>2026-12-12 に足した（段 F1-1b）。足す前の動作は 0。`wall.layout = "fixed_rinshan"` のときだけ使い、1 以上（`wall.rinshan_max` 以上）。ほかの形では 0 | 整数 | 0〜16（枚） | `0` | 効く | `wall.layout`<br>`wall.rinshan_max` |
+| `wall.kan_dora_column_drawn` | カンドラの列がもう引かれていたときの槓<br>2026-12-12 に足した（段 F1-1b）。`wall.layout = "fixed_rinshan"` のときだけ使う（今の形ではカンドラの表示牌は王牌にあり、引かれることはない）。足す前の動作の値は `no_kan`（使わない）。フィーバーの三麻は `no_kan`（オーナー確認 2026-12-11、FEVER_RULES_PLAN §9.2 の (a)） | 列挙 | `no_kan`：その槓のカンドラの列（ツモ山の末尾の 2 枚）の牌がもう通常のツモで引かれていたら、その槓はできない（通常のツモの残りが 2 枚以上のときだけ槓できる）<br>`kan_without_dora`：槓はでき、その槓のカンドラ・カン裏はない（ツモ山から列を外さない） | `"no_kan"` | 効く | `wall.layout`<br>`dora.kan_dora` |
 
 ## E. 鳴き・和了（`calls`）
 

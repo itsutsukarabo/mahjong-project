@@ -54,7 +54,9 @@ def load_rules():
 
 ADDED_KEYS = [("calls.kan_on_haitei", False), ("kita.on_haitei", False), ("kita.discardable", True),
               # 段 F1-1a（2026-12-11）
-              ("tiles.red_sevens", {"m": 0, "p": 0, "s": 0}), ("tiles.rainbow_sevens", {"m": 0, "p": 0, "s": 0}), ("tiles.pocchi", 0)]
+              ("tiles.red_sevens", {"m": 0, "p": 0, "s": 0}), ("tiles.rainbow_sevens", {"m": 0, "p": 0, "s": 0}), ("tiles.pocchi", 0),
+              # 段 F1-1b（2026-12-12）
+              ("wall.layout", "dead_wall_constant"), ("wall.rinshan_tiles", 0), ("wall.kan_dora_column_drawn", "no_kan")]
 
 
 def tile_multiset(rules):

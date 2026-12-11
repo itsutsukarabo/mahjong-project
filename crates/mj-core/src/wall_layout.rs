@@ -2,8 +2,8 @@
 //! FEVER_RULES_PLAN §1.1・§1.2。嶺上牌はツモ山の外の別の列で、嶺上を引いても海底は動かない。k 回目の槓のカンドラ・カン裏は
 //! ツモ山の末尾の列 c(k−1) の上段・下段で、その 2 枚はツモ山から外れる。
 //!
-//! まだ局の進行（[`crate::kyoku::Kyoku`]）と牌山の型（[`crate::wall::Wall`]）にはつないでいない。嶺上牌の欄を `Wall` に足すのは、
-//! フロント（mj-wasm）が欄の増減で壊れない書き方になってから（オーナーの判断 2026-12-11）。
+//! 段 F1-1b（2026-12-12）で牌山の型（[`crate::wall::Wall`] の `rinshan`）・山の生成（[`crate::wall::generate_wall`]）・
+//! 局の進行（[`crate::kyoku::Kyoku`]）につないだ。局の進行は位置をこの型で数えず、`pile` の末尾から列を外す形で同じ位置になる（テスト `kyoku_follows_plan_table`）。
 
 use crate::tile::Tile;
 use crate::wall::HAND_SIZE;
@@ -29,7 +29,8 @@ impl FixedRinshan {
     }
 
     /// `k` 回目（1 始まり）の槓のカンドラ表示牌・カン裏表示牌の `pile` の位置（列 c(k−1) の上段・下段）。
-    /// 通常のツモで `drawn` 枚引いた後で、その列の牌がもう引かれていたら `None`（そのときの扱いは未決。FEVER_RULES_PLAN §9.2 の確認）
+    /// 通常のツモで `drawn` 枚引いた後で、その列の牌がもう引かれていたら `None`（そのときの扱いはキー `wall.kan_dora_column_drawn`。
+    /// フィーバーは `no_kan`：その槓はできない。オーナー確認（2026-12-11）、FEVER_RULES_PLAN §9.2）
     pub fn kan_dora_index(&self, k: usize, drawn: usize) -> Option<(usize, usize)> {
         if k == 0 {
             return None;
@@ -54,7 +55,7 @@ impl FixedRinshan {
     }
 }
 
-/// `fixed_rinshan` の山の切り方の結果（嶺上牌は `Wall` の欄にまだないので、別の型で返す）
+/// `fixed_rinshan` の山の切り方の結果（[`crate::wall::generate_wall`] が `Wall` に入れる）
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FixedRinshanCut {
     pub haipai: Vec<Vec<Tile>>,
@@ -96,7 +97,7 @@ pub fn cut_fixed_rinshan(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rules::{Manzu, RedFives, TileRules};
+    use crate::rules::{Manzu, RedFives, TileRules, WallLayout};
     use crate::wall::{WallSpec, generate_wall, shuffled_tiles, tile_multiset};
 
     const FEVER: FixedRinshan = FixedRinshan {
@@ -115,6 +116,8 @@ mod tests {
                 pocchi: 1,
             },
             dora_indicator_slots: 1,
+            layout: WallLayout::DeadWallConstant,
+            rinshan_tiles: 0,
         }
     }
 
@@ -155,7 +158,7 @@ mod tests {
         assert!(!FEVER.rinshan_left(12));
     }
 
-    /// カンドラの列がもう引かれていたら None（扱いは未決）
+    /// カンドラの列がもう引かれていたら None（扱いはキー `wall.kan_dora_column_drawn`）
     #[test]
     fn kan_dora_column_already_drawn() {
         // 1 回目の槓：列 c0（pile[57]・pile[58]）。57 枚引いた後（残り 2）なら取れる、58 枚引いた後（残り 1）は上段が引かれている
@@ -223,5 +226,23 @@ mod tests {
             },
             FEVER
         );
+    }
+
+    /// `wall.layout = "fixed_rinshan"` の牌山の生成（`generate_wall`）は切り方（`cut_fixed_rinshan`）と同じで、嶺上牌は `Wall::rinshan` に入る
+    #[test]
+    fn generate_wall_cuts_fixed_rinshan() {
+        let mut spec = fever_spec();
+        spec.layout = WallLayout::FixedRinshan;
+        spec.rinshan_tiles = 12;
+        let w = generate_wall(&spec, 7, 0);
+        let cut = cut_fixed_rinshan(shuffled_tiles(&spec, 7, 0), 3, 12);
+        assert_eq!(w.haipai, cut.haipai);
+        assert_eq!(w.pile, cut.pile);
+        assert_eq!(w.dora_indicators, cut.dora_indicators);
+        assert_eq!(w.ura_indicators, cut.ura_indicators);
+        assert_eq!(w.rinshan, cut.rinshan);
+        assert_eq!(w.all_tiles().count(), 112);
+        // 今の形の牌山は嶺上牌の別の列を持たない
+        assert!(generate_wall(&fever_spec(), 7, 0).rinshan.is_empty());
     }
 }

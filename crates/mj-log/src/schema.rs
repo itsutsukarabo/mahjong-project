@@ -104,6 +104,10 @@ pub struct Wall {
     pub pile: Vec<String>,
     pub dora_indicators: Vec<String>,
     pub ura_indicators: Vec<String>,
+    /// 段 F1-1b：嶺上牌の別の列（`rules.wall.layout = "fixed_rinshan"` のときだけ。LOG_FORMAT §4.2.1）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub rinshan: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

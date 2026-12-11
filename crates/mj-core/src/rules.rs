@@ -198,6 +198,41 @@ pub struct WallRules {
     pub dora_indicator_slots: u8,
     pub dead_wall: u8,
     pub rinshan_max: u8,
+    /// 2026-12-12 に足した（段 F1-1b。下の 2 つも）。ないときは今までの動作の値で読む（[`ADDED_KEYS`]）
+    #[serde(default)]
+    pub layout: WallLayout,
+    #[serde(default)]
+    pub rinshan_tiles: u8,
+    #[serde(default)]
+    pub kan_dora_column_drawn: KanDoraColumnDrawn,
+}
+
+rule_enum! {
+    WallLayout {
+        DeadWallConstant = "dead_wall_constant" => "王牌は常に `wall.dead_wall` 枚（D-017）。嶺上ツモは `pile` の末尾から取り、そのたびにハイテイが1枚手前にずれる。カンドラは表示牌の枠（`wall.dora_indicator_slots`）",
+        FixedRinshan = "fixed_rinshan" => "嶺上牌 `wall.rinshan_tiles` 枚をツモ山と別の列に持つ（牌譜の `wall.rinshan`）。嶺上を引いてもハイテイは動かない。k 回目の槓のカンドラ・カン裏はツモ山の末尾の列（`pile` の末尾から 2 枚ずつ）で、その 2 枚はツモ山から外れる。ドラ表示牌・裏は 1 枚ずつ。使い切ったら槓・北抜きはできない（FEVER_RULES_PLAN §1）",
+    }
+}
+
+impl Default for WallLayout {
+    /// 足す前の動作（[`ADDED_KEYS`]）
+    fn default() -> Self {
+        WallLayout::DeadWallConstant
+    }
+}
+
+rule_enum! {
+    KanDoraColumnDrawn {
+        NoKan = "no_kan" => "その槓のカンドラの列（ツモ山の末尾の 2 枚）の牌がもう通常のツモで引かれていたら、その槓はできない（通常のツモの残りが 2 枚以上のときだけ槓できる）",
+        KanWithoutDora = "kan_without_dora" => "槓はでき、その槓のカンドラ・カン裏はない（ツモ山から列を外さない）",
+    }
+}
+
+impl Default for KanDoraColumnDrawn {
+    /// 足す前の動作の値（`fixed_rinshan` でないルールでは使わない。[`ADDED_KEYS`]）
+    fn default() -> Self {
+        KanDoraColumnDrawn::NoKan
+    }
 }
 
 impl WallRules {
@@ -205,7 +240,13 @@ impl WallRules {
     /// 嶺上ツモは `pile` の末尾から取るので、嶺上を引くたびにハイテイが1枚手前にずれ、
     /// 王牌は常に `dead_wall` 枚を保つ（LOG_FORMAT §4.2、D-017）。
     pub fn reserve(&self) -> usize {
-        usize::from(self.dead_wall) - 2 * usize::from(self.dora_indicator_slots)
+        match self.layout {
+            WallLayout::DeadWallConstant => {
+                usize::from(self.dead_wall) - 2 * usize::from(self.dora_indicator_slots)
+            }
+            // `fixed_rinshan`：`pile` は全部が通常のツモ（嶺上牌は別の列。カンドラの列は槓のたびに末尾から外す）
+            WallLayout::FixedRinshan => 0,
+        }
     }
 }
 
@@ -327,6 +368,10 @@ pub const ADDED_KEYS: &[(&str, &str)] = &[
     ("tiles.red_sevens", r#"{"m":0,"p":0,"s":0}"#),
     ("tiles.rainbow_sevens", r#"{"m":0,"p":0,"s":0}"#),
     ("tiles.pocchi", "0"),
+    // 段 F1-1b（2026-12-12）
+    ("wall.layout", r#""dead_wall_constant""#),
+    ("wall.rinshan_tiles", "0"),
+    ("wall.kan_dora_column_drawn", r#""no_kan""#),
 ];
 
 rule_enum! {
@@ -550,6 +595,33 @@ impl Rules {
         if usize::from(self.wall.dead_wall) < 2 * usize::from(self.wall.dora_indicator_slots) {
             errs.push("wall.dead_wall must be >= 2 * wall.dora_indicator_slots".into());
         }
+        // 段 F1-1b：嶺上牌の別の列は `fixed_rinshan` のときだけ
+        match self.wall.layout {
+            WallLayout::DeadWallConstant => {
+                if self.wall.rinshan_tiles != 0 {
+                    errs.push(
+                        "wall.rinshan_tiles must be 0 unless wall.layout = fixed_rinshan".into(),
+                    );
+                }
+            }
+            WallLayout::FixedRinshan => {
+                if self.wall.rinshan_tiles == 0 {
+                    errs.push(
+                        "wall.rinshan_tiles must be >= 1 with wall.layout = fixed_rinshan".into(),
+                    );
+                }
+                if self.wall.rinshan_max > self.wall.rinshan_tiles {
+                    errs.push("wall.rinshan_max must be <= wall.rinshan_tiles with wall.layout = fixed_rinshan".into());
+                }
+                // 北抜きでめくるカンドラの位置（どの列か）は決まっていない（FEVER_RULES_PLAN §9.2）
+                if self.dora.kan_dora_on_kita {
+                    errs.push(
+                        "dora.kan_dora_on_kita must be false with wall.layout = fixed_rinshan"
+                            .into(),
+                    );
+                }
+            }
+        }
         if self.calls.max_ron >= n {
             errs.push("calls.max_ron must be < num_players".into());
         }
@@ -669,10 +741,27 @@ impl PresetFile {
         let dora_indicator_slots = get("wall.dora_indicator_slots")?
             .try_into()
             .map_err(|e: toml::de::Error| RulesError::Parse(e.to_string()))?;
+        // 段 F1-1b で足したキー（ないときは足す前の動作の値。ADDED_KEYS）
+        let layout: WallLayout = match lookup(&self.body, "wall.layout") {
+            Some(v) => v
+                .clone()
+                .try_into()
+                .map_err(|e: toml::de::Error| RulesError::Parse(e.to_string()))?,
+            None => WallLayout::default(),
+        };
+        let rinshan_tiles: u8 = match lookup(&self.body, "wall.rinshan_tiles") {
+            Some(v) => v
+                .clone()
+                .try_into()
+                .map_err(|e: toml::de::Error| RulesError::Parse(e.to_string()))?,
+            None => 0,
+        };
         Ok(crate::wall::WallSpec {
             num_players,
             tiles,
             dora_indicator_slots,
+            layout,
+            rinshan_tiles,
         })
     }
 }
@@ -903,5 +992,47 @@ mod tests {
         ] {
             assert!(matches!(bad(o), RulesError::Invalid(_)), "{o}");
         }
+    }
+
+    /// 段 F1-1b：`wall.layout` と嶺上牌の別の列のキーの組み合わせ
+    #[test]
+    fn fixed_rinshan_validation() {
+        let base = tenhou_sanma();
+        let try_ = |o: &str| {
+            let mut t = rules_to_table(&base);
+            merge(&mut t, &o.parse().unwrap());
+            rules_from_table(t)
+        };
+        let fixed = "[dora]
+kan_dora_on_kita = false
+[wall]
+layout = 'fixed_rinshan'
+rinshan_max = 12
+";
+        let ok = try_(&format!("{fixed}rinshan_tiles = 12")).unwrap();
+        assert_eq!(ok.wall.layout, WallLayout::FixedRinshan);
+        assert_eq!(ok.wall.reserve(), 0);
+        for o in [
+            // 今の形で嶺上牌の別の列を持つ
+            "[wall]
+rinshan_tiles = 12"
+                .to_string(),
+            // fixed_rinshan で嶺上牌が 0、回数の上限が枚数より多い
+            format!("{fixed}rinshan_tiles = 0"),
+            format!("{fixed}rinshan_tiles = 8"),
+            // 北抜きでめくるカンドラの列は決まっていない
+            "[wall]
+layout = 'fixed_rinshan'
+rinshan_max = 12
+rinshan_tiles = 12"
+                .to_string(),
+        ] {
+            assert!(
+                matches!(try_(&o).unwrap_err(), RulesError::Invalid(_)),
+                "{o}"
+            );
+        }
+        // 今の形の reserve は変わらない
+        assert_eq!(base.wall.reserve(), 4);
     }
 }

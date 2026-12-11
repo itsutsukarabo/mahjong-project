@@ -395,6 +395,8 @@ pub struct Kyoku {
     revealed: usize,
     pending_dora: usize,
     rinshan_draws: u8,
+    /// 段 F1-1b：`wall.layout = "fixed_rinshan"` の嶺上牌の別の列（引く順）。今の形では空で、嶺上は `pile` の末尾から
+    rinshan: Vec<Tile>,
     kans: Vec<u8>,
     players: Vec<Player>,
     drawn: Option<Tile>,
@@ -447,6 +449,7 @@ impl Kyoku {
             revealed: 1,
             pending_dora: 0,
             rinshan_draws: 0,
+            rinshan: setup.wall.rinshan.clone(),
             kans: vec![0; usize::from(n)],
             players,
             drawn: None,
@@ -475,6 +478,7 @@ impl Kyoku {
             pile: setup.wall.pile,
             dora_indicators: setup.wall.dora_indicators,
             ura_indicators: setup.wall.ura_indicators,
+            rinshan: setup.wall.rinshan,
         })));
         k.draw(k.oya, false);
         k.advance();
@@ -687,14 +691,56 @@ impl Kyoku {
     }
 
     fn can_rinshan(&self) -> bool {
-        self.live() > 0 && self.rinshan_draws < self.rules.wall.rinshan_max
+        self.live() > 0 && self.rinshan_left()
+    }
+
+    /// 嶺上牌をまだ引けるか（回数の上限 `wall.rinshan_max`。`fixed_rinshan` は嶺上牌の別の列の残りも）
+    fn rinshan_left(&self) -> bool {
+        self.rinshan_draws < self.rules.wall.rinshan_max
+            && (!self.fixed_rinshan() || usize::from(self.rinshan_draws) < self.rinshan.len())
+    }
+
+    /// 嶺上牌の別の列（`fixed_rinshan`）のうち引いた枚数（今の形は列が空なので 0）
+    fn rinshan_used(&self) -> usize {
+        if self.fixed_rinshan() {
+            usize::from(self.rinshan_draws)
+        } else {
+            0
+        }
+    }
+
+    fn fixed_rinshan(&self) -> bool {
+        self.rules.wall.layout == WallLayout::FixedRinshan
+    }
+
+    /// 段 F1-1b：槓ができるか（カンドラの列）。`fixed_rinshan` で、この槓のカンドラの列（`pile` の末尾の 2 枚）の上段がもう
+    /// 通常のツモで引かれていたら（通常のツモの残りが 2 枚未満）、`wall.kan_dora_column_drawn = "no_kan"` ならできない。今の形は常にできる
+    fn kan_column_ok(&self) -> bool {
+        !self.fixed_rinshan()
+            || self.live() >= 2
+            || self.rules.wall.kan_dora_column_drawn == KanDoraColumnDrawn::KanWithoutDora
+    }
+
+    /// 段 F1-1b：`fixed_rinshan` の槓で、カンドラ・カン裏の列（`pile` の末尾の 2 枚：上段がカンドラ、下段がカン裏）をツモ山から外し、
+    /// めくる表示牌の列に足す（FEVER_RULES_PLAN §1.2：k 回目は `pile[len − 2k]`・`pile[len − 2k + 1]`）。列がもう引かれていたら
+    /// （`kan_without_dora` のときだけ来る）外さず、この槓のカンドラはない
+    fn take_kan_dora_column(&mut self) {
+        if !self.fixed_rinshan() || self.live() < 2 {
+            return;
+        }
+        let top = self.pile[self.back - 2];
+        let bottom = self.pile[self.back - 1];
+        self.back -= 2;
+        self.dora_indicators.push(top);
+        self.ura_indicators.push(bottom);
     }
 
     /// 手番の北抜き・暗槓・加槓で嶺上牌を引けるか。`haitei_ok`（`kita.on_haitei`・`calls.kan_on_haitei`）なら、海底（通常のツモの残り 0）でも
     /// 嶺上牌が残っていれば引ける。`haitei_ok = false` なら [`Self::can_rinshan`] と同じ（足す前の動作）
     fn can_rinshan_on_turn(&self, haitei_ok: bool) -> bool {
-        self.rinshan_draws < self.rules.wall.rinshan_max
-            && (self.live() > 0 || (haitei_ok && self.back > self.front))
+        // `fixed_rinshan` は嶺上牌が別の列なので、海底でも嶺上牌が残っていれば引ける（今の形は `pile` に牌が残っていること）
+        let left = self.fixed_rinshan() || self.back > self.front;
+        self.rinshan_left() && (self.live() > 0 || (haitei_ok && left))
     }
 
     fn kan_total(&self) -> u8 {
@@ -702,7 +748,12 @@ impl Kyoku {
     }
 
     fn draw(&mut self, seat: u8, rinshan: bool) {
-        let t = if rinshan {
+        let t = if rinshan && self.fixed_rinshan() {
+            // 段 F1-1b：嶺上牌の別の列から。海底は動かない
+            let t = self.rinshan[usize::from(self.rinshan_draws)];
+            self.rinshan_draws += 1;
+            t
+        } else if rinshan {
             self.back -= 1;
             self.rinshan_draws += 1;
             self.pile[self.back]
@@ -1028,7 +1079,9 @@ impl Kyoku {
                 out.push(Action::Kyushu);
             }
         }
-        let kan_ok = self.kan_total() < 4 && self.can_rinshan_on_turn(rules.calls.kan_on_haitei);
+        let kan_ok = self.kan_total() < 4
+            && self.can_rinshan_on_turn(rules.calls.kan_on_haitei)
+            && self.kan_column_ok();
         let riichi = p.riichi.is_some();
         // 暗槓
         if kan_ok {
@@ -1213,7 +1266,12 @@ impl Kyoku {
                 let nuki_north = ki == NORTH && rules.kita.mode == KitaMode::Nukidora;
                 let can_pon = !nuki_north || rules.kita.pon_north;
                 let can_daiminkan = !nuki_north || rules.kita.daiminkan_north;
-                if can_daiminkan && n >= 3 && self.kan_total() < 4 && self.can_rinshan() {
+                if can_daiminkan
+                    && n >= 3
+                    && self.kan_total() < 4
+                    && self.can_rinshan()
+                    && self.kan_column_ok()
+                {
                     opts.push(Action::Daiminkan);
                 }
                 if can_pon && n >= 2 {
@@ -1543,6 +1601,7 @@ impl Kyoku {
     }
 
     fn note_kan(&mut self) {
+        self.take_kan_dora_column();
         if self.kan_total() == 4 && self.kans.iter().filter(|&&n| n > 0).count() >= 2 {
             self.suukaikan_pending = true;
         }

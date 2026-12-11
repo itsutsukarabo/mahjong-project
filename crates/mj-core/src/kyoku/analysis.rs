@@ -574,13 +574,16 @@ impl Kyoku {
 
     /// まだ誰も見ていない牌（ツモ山の残り・めくれていないドラ表示牌・裏ドラ表示牌）を、種 `seed` で並べ替える（D-093・D-099：
     /// 局面を複製して枝分かれさせるとき）。手牌・河・副露・めくれた表示牌・山の進み（`wall_progress`）は変えない。
-    /// 並べ替えの順（ツモ山の残り → めくれていない表示牌 → 裏ドラ表示牌に、ChaCha8 の Fisher–Yates）は mj-py の `reshuffle_wall` と同じ
+    /// 並べ替えの順（ツモ山の残り → めくれていない表示牌 → 裏ドラ表示牌に、ChaCha8 の Fisher–Yates）は mj-py の `reshuffle_wall` と同じ。
+    /// 段 F1-1b：`fixed_rinshan` は嶺上牌の別の列のまだ引いていない牌も（末尾に）混ぜる（今の形では空なので、今の並べ替えは同じ）
     pub fn reshuffle_unseen(&mut self, seed: u64) {
         use rand_core::SeedableRng;
+        let used = self.rinshan_used();
         let mut tiles: Vec<Tile> = self.pile[self.front..self.back]
             .iter()
             .chain(&self.dora_indicators[self.revealed..])
             .chain(&self.ura_indicators)
+            .chain(&self.rinshan[used..])
             .copied()
             .collect();
         let mut rng = rand_chacha::ChaCha8Rng::seed_from_u64(seed);
@@ -593,6 +596,7 @@ impl Kyoku {
             .iter_mut()
             .chain(self.dora_indicators[self.revealed..].iter_mut())
             .chain(self.ura_indicators.iter_mut())
+            .chain(self.rinshan[used..].iter_mut())
         {
             *t = it.next().expect("same length");
         }
@@ -671,6 +675,7 @@ impl Kyoku {
             .iter()
             .chain(&self.dora_indicators[self.revealed..])
             .chain(&self.ura_indicators)
+            .chain(&self.rinshan[self.rinshan_used()..])
         {
             dead[t.kind().index()] += 1;
         }

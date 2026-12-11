@@ -303,6 +303,31 @@ value = "*"
 tests = ["mj-core::rinshan_max_values"]
 
 [[case]]
+key = "wall.layout"
+value = "dead_wall_constant"
+tests = ["mj-core::dead_wall_values", "mj-core::rinshan_max_values"]
+
+[[case]]
+key = "wall.layout"
+value = "fixed_rinshan"
+tests = ["mj-core::no_kan_draws_the_whole_pile", "mj-core::ankan_takes_the_last_column_and_rinshan_row", "mj-core::wall_layout::tests::generate_wall_cuts_fixed_rinshan", "mj-log::fixed_rinshan_logs_validate_replay_and_round_trip"]
+
+[[case]]
+key = "wall.rinshan_tiles"
+value = "*"
+tests = ["mj-core::kita_uses_rinshan_row_and_stops_when_it_runs_out", "mj-core::rules::tests::fixed_rinshan_validation"]
+
+[[case]]
+key = "wall.kan_dora_column_drawn"
+value = "no_kan"
+tests = ["mj-core::no_kan_when_the_kan_dora_column_is_drawn", "mj-core::kan_with_exactly_the_column_left"]
+
+[[case]]
+key = "wall.kan_dora_column_drawn"
+value = "kan_without_dora"
+tests = ["mj-core::kan_without_dora_when_the_column_is_drawn"]
+
+[[case]]
 key = "calls.chi"
 value = "true"
 tests = ["mj-core::chi_true_and_false"]

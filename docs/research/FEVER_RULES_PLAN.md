@@ -330,6 +330,24 @@ mj-wasm の `setup_of` は mj-log の `replay` の中の組み立てとほぼ同
   mj-py・mj-scenarios・mj-log のテストと例を切り替えた（値は同じ。牌譜の golden の sha256 は同じ）。mj-wasm の game.rs・drawn.rs の `GameMeta` はフロントが切り替え、
   その後に `GameMeta` にも `#[non_exhaustive]` を付ける
 
+### 9.4 F1-1b でやったこと（2026-12-12、フロントの truth.rs の切り替え 2de60e7 の後。テスト付き）
+- キー（足す前の動作の値は ADDED_KEYS：牌譜に書かない）：`wall.layout`（`dead_wall_constant`〔今〕／`fixed_rinshan`）、`wall.rinshan_tiles`（今の形では 0）、
+  `wall.kan_dora_column_drawn`（`no_kan`：カンドラの列の上段がもう引かれていたらその槓はできない〔オーナー確認 2026-12-11、§9.2 の (a)〕／`kan_without_dora`：槓はでき、その槓のカンドラ・カン裏はない）。
+  ルールの確かめ：今の形で `rinshan_tiles ≠ 0`、`fixed_rinshan` で `rinshan_tiles = 0` か `rinshan_max > rinshan_tiles`、`fixed_rinshan` と `dora.kan_dora_on_kita = true` の組み合わせ（北抜きでめくるカンドラの列は決まっていない。下の未決）は不正
+- 牌山：`Wall::rinshan`（`Wall::new` は空、`Wall::with_rinshan` で入れる）、`WallSpec::of(&Rules)`、`generate_wall` が `fixed_rinshan` なら `cut_fixed_rinshan` で切る。`Wall::all_tiles` に嶺上牌を含む
+- 局の進行（`Kyoku`）：嶺上ツモは別の列の先頭から（海底は動かない）。槓のたびに `pile` の末尾の 2 枚（上段 ＝ カンドラ、下段 ＝ カン裏）をツモ山から外して表示牌の列に足す（§1.2 の位置）。
+  嶺上牌を使い切ったら槓・北抜きはできない。今の形の動作は同じ（分岐は `wall.layout` だけ）。混ぜ直し（D-093 の `reshuffle_unseen`）と山の残りの数え（`wall_counts`）は、別の列のまだ引いていない嶺上牌も含める
+- 牌譜（LOG_FORMAT §4.2.1）：`kyoku_start.wall.rinshan`（`fixed_rinshan` のときだけ）。`mj_log::replay::kyoku_setup`・検査 `validate_full`（嶺上ツモは別の列から、槓で外す列、`dora` は外した列の上段、`no_kan` の破れ）・TS の型（`Wall.rinshan?`）
+- mj-py：`WallSpec::of` を使う。1 局戦の牌山の混ぜ直し（`reshuffles`）は今の形だけ（`fixed_rinshan` ではエラー）
+- フロント（mj-wasm）は直していない（`cargo build --workspace` で mj-wasm も変えずに通る）
+- テスト：`crates/mj-core/tests/f11b_fixed_rinshan.rs`（手で組んだ山：槓なしで pile を全部ツモ、暗槓で嶺上 ＝ rinshan[0]・カンドラ ＝ pile[len − 2]・海底 ＝ pile[len − 3]、
+  北抜きは別の列から・使い切ったら北抜きなし、残り 1 で `no_kan` は暗槓なし・`kan_without_dora` は暗槓あり〔カンドラなし、海底は pile[len − 1] のまま〕、残りちょうど 2 で暗槓できその列がカンドラ）、
+  `crates/mj-log/tests/f11b_rinshan_log.rs`（自己対戦 30 半荘〔東風〕130 局・槓 18・北抜き 245・嶺上ツモ 263 の牌譜が検査・再生・局の始まりの往復を通る、嶺上牌・カンドラの書き換えを検査が止める、
+  席視点版・公開情報版に牌山が載らない、今の形の牌譜に `rinshan` を書かない）、`wall_layout::tests::generate_wall_cuts_fixed_rinshan`、`rules::tests::fixed_rinshan_validation`。テスト対応表 215 / 215 行
+- まだ（F1-1c 以降）：観測（`obs.rs` の「ツモ山の残り」は `wall.dead_wall` から数えるので、`fixed_rinshan` では槓の列・嶺上の数え方が違う。今の形は同じ）、
+  1 局戦の牌山の混ぜ直し（mj-py の `reshuffle_wall`）、フィーバーのプリセット（K1：F1-4 の終わり）
+- **未決（質問）**：`fixed_rinshan` で北抜きのときにカンドラをめくるルール（`dora.kan_dora_on_kita = true`）の、めくる列（槓と同じくツモ山の末尾の列を外すか）。今は組み合わせを不正にしている（フィーバーの仕様書には北抜きのカンドラの記述がない［推測：めくらない］）
+
 ## 10. F1-1c の設計（案、2026-12-11。決めてもらう点は ◆）
 ### 10.1 牌ごとの抜きドラ（`kita.tiles`）
 - キー `kita.tiles`：抜きドラの牌の種類の集合（天鳳三麻・雀魂三麻 `["N"]`、足す前の動作。ADDED_KEYS）。フィーバーは 1m・フィ萬・バ萬。`kita.*` の全キー（任意・強制、立直後、ロン、フリテン、一発、`discardable`・`on_haitei` など）を集合の牌に効かせる

@@ -50,6 +50,9 @@ pocchi = 0                               # 今の動作のまま
 dora_indicator_slots = 5
 dead_wall = 14
 rinshan_max = 4
+layout = "dead_wall_constant"
+rinshan_tiles = 0
+kan_dora_column_drawn = "no_kan"
 
 [calls]
 chi = true

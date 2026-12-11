@@ -385,6 +385,16 @@ impl VecEnv {
                 {
                     return Err(PyValueError::new_err("reshuffles need single-kyoku games"));
                 }
+                // 段 F1-1b：1 局戦の牌山の混ぜ直しは今の山の形だけ
+                if reshuffles
+                    .as_ref()
+                    .is_some_and(|r| r.iter().any(|x| x.is_some()))
+                    && rules.wall.layout != mj_core::rules::WallLayout::DeadWallConstant
+                {
+                    return Err(PyValueError::new_err(
+                        "reshuffles need wall.layout = dead_wall_constant",
+                    ));
+                }
                 let mut names_it = player_names.map(|v| v.into_iter());
                 let mut resh_it = reshuffles.map(|v| v.into_iter());
                 let mut v = Vec::with_capacity(s.len());

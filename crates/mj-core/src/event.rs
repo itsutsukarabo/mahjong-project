@@ -87,6 +87,8 @@ pub struct KyokuStart {
     pub pile: Vec<Tile>,
     pub dora_indicators: Vec<Tile>,
     pub ura_indicators: Vec<Tile>,
+    /// 段 F1-1b：`wall.layout = "fixed_rinshan"` の嶺上牌の別の列（引く順）。今の形では空（牌譜には書かない。LOG_FORMAT §4.2）
+    pub rinshan: Vec<Tile>,
 }
 
 /// 副露の表示（`hora.hand.melds`）

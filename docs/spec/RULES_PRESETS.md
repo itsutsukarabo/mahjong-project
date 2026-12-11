@@ -125,6 +125,9 @@
 | `wall.dora_indicator_slots` | `5` | T4「カンドラあり」「四槓散了」から 1＋4 枚と導いた（直接の記載なし） | `5` | **オーナー確認（2026-11-28）**質問票 Q10 |
 | `wall.dead_wall` | `14` | **オーナー確認（2026-11-22）**「王牌は常に14枚」 | `14` | **オーナー確認（2026-11-28）**質問票 Q11 |
 | `wall.rinshan_max` | `8` | T3「嶺上牌は8枚」 | `8` | M4「嶺上牌は8枚」 |
+| `wall.layout` | `"dead_wall_constant"` | 本PJ（今の動作のまま。2026-12-12 に足したキー、段 F1-1b） | `"dead_wall_constant"` | 本PJ（同じ） |
+| `wall.rinshan_tiles` | `0` | 本PJ（今の動作のまま。2026-12-12 に足したキー、段 F1-1b） | `0` | 本PJ（同じ） |
+| `wall.kan_dora_column_drawn` | `"no_kan"` | 本PJ（今の動作のまま。`layout` が `dead_wall_constant` なので使わない。段 F1-1b） | `"no_kan"` | 本PJ（同じ） |
 
 ### E. 鳴き・和了（`calls`）
 

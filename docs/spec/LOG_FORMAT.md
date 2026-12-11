@@ -99,9 +99,21 @@
 - 配牌 `tehais` ＋ `pile` ＋表示牌の合計が、ルールの牌の多重集合（`mj-core::wall::tile_multiset`）と一致すること（読み込み時に検証）
 - 配り方（何枚ずつ・どこから）に依存しない**正規化した形**。エンジンの配牌手順や RNG を後で変えても古い牌譜を再生できる
 
+#### 4.2.1 嶺上牌を別の列に持つ山（`rules.wall.layout = "fixed_rinshan"`、2026-12-12 に足した任意の欄。段 F1-1b、FEVER_RULES_PLAN §1）
+```json
+{"pile": [...], "dora_indicators": ["P"], "ura_indicators": ["F"], "rinshan": [...]}
+```
+- `rinshan`：嶺上牌（`rules.wall.rinshan_tiles` 枚、引く順）。**嶺上ツモ（槓・北抜きの補充）は `rinshan` の先頭から**取り、`pile` は通常のツモだけ（先頭から）。嶺上を引いてもハイテイは動かない
+- `pile` は全部が通常のツモ（王牌を残さない）。**k 回目の槓**で、`pile` のまだ外していない末尾の 2 枚（上段 ＝ 先に並ぶ方がカンドラ表示牌、下段 ＝ 末尾の方がカン裏表示牌）をツモ山から外す：
+  槓が k 回のとき、カンドラ・カン裏は `pile[len − 2k]`・`pile[len − 2k + 1]`、ハイテイは `pile[len − 1 − 2k]`。外した列の牌は引かない
+- その列の上段がもう通常のツモで引かれていたら（通常のツモの残りが 2 枚未満）、`rules.wall.kan_dora_column_drawn` が `no_kan` ならその槓はできず、`kan_without_dora` なら槓はでき、列を外さずカンドラ・カン裏はない
+- `dora_indicators`・`ura_indicators` は 1 枚ずつ（局の始まりのドラ表示牌・裏）。`rules.wall.dead_wall`・`dora_indicator_slots` はこの形では山に使わない。`dora` イベントの表示牌は、外した列の上段の順
+- 多重集合の検証：配牌 ＋ `pile` ＋ 表示牌 ＋ `rinshan` ＝ ルールの牌の多重集合
+- 今の形（`dead_wall_constant`）の牌譜には `rinshan` を書かない（天鳳三麻・雀魂三麻の牌譜は足す前と 1 バイトも同じ。版も 0.6 のまま。§4.3 の足したキーと同じ考え）。`rinshan` のない牌譜は空の列として読む
+
 ### 4.3 ルールとシード
 - `game_start.rules`：`mj-core::rules::Rules` をそのまま JSON にしたもの（**全項目必須**。プリセット名ではなく値そのものを書く）。キーは `rules/*.toml` と同じ
-- **形式 0.6 の後に足したキー**（`mj-core::rules::ADDED_KEYS`、2026-12-07 から：`calls.kan_on_haitei`・`kita.on_haitei`・`kita.discardable`）は、足す前の動作の値（`false`・`false`・`true`）と同じなら**書かない**。読むときは、ないキーをその値で読む（`Rules` の serde の既定値）。これで、足す前の牌譜も読め、天鳳三麻・雀魂三麻の牌譜は足す前と 1 バイトも同じ（`mj_log::write::rules_json`、テスト `crates/mj-log/tests/f10_added_keys.rs`・`golden_games.rs`）。違う値のキーがある牌譜は、足す前の読み手（`deny_unknown_fields`）では読めない
+- **形式 0.6 の後に足したキー**（`mj-core::rules::ADDED_KEYS`、2026-12-07 から：`calls.kan_on_haitei`・`kita.on_haitei`・`kita.discardable`。2026-12-11 から `tiles.red_sevens`・`rainbow_sevens`・`pocchi`、2026-12-12 から `wall.layout`・`wall.rinshan_tiles`・`wall.kan_dora_column_drawn`）は、足す前の動作の値（`ADDED_KEYS` の表）と同じなら**書かない**。読むときは、ないキーをその値で読む（`Rules` の serde の既定値）。これで、足す前の牌譜も読め、天鳳三麻・雀魂三麻の牌譜は足す前と 1 バイトも同じ（`mj_log::write::rules_json`、テスト `crates/mj-log/tests/f10_added_keys.rs`・`golden_games.rs`）。違う値のキーがある牌譜は、足す前の読み手（`deny_unknown_fields`）では読めない
 - `game_start.seed.rng`：牌山の作り方
   - `"chacha8-v1"`：`game_seed`（u64 を `"0x…"` の16進文字列）と `kyoku_idx` から `mj-core::wall::generate_wall` で生成（定義は `crates/mj-core/src/wall.rs` の冒頭）
   - `"manual"`：手で組んだ牌山（テスト・サンプル・状況再現）。`game_seed` は `null`

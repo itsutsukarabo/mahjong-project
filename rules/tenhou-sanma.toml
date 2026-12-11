@@ -53,6 +53,9 @@ pocchi = 0                               # 本PJ（今の動作のまま。2026-
 dora_indicator_slots = 5                 # カンドラあり・四槓散了から最大 1+4 枚
 dead_wall = 14                           # オーナー（王牌は常に14枚）
 rinshan_max = 8                          # 3人打ち「嶺上牌は8枚」
+layout = "dead_wall_constant"            # 本PJ（今の動作のまま。2026-12-12 に足したキー、段 F1-1b）
+rinshan_tiles = 0                        # 本PJ（今の動作のまま。2026-12-12 に足したキー、段 F1-1b）
+kan_dora_column_drawn = "no_kan"         # 本PJ（今の動作のまま。layout が dead_wall_constant なので使わない。段 F1-1b）
 
 [calls]
 chi = false                              # 3人打ち「チーはできない」

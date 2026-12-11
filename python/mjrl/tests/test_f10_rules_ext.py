@@ -11,9 +11,11 @@ def test_rules_ext_is_separate_from_policy():
         assert layout["rules"] == 129 == len(mj_py.rule_feature_keys())
         keys = mj_py.rule_ext_keys()
         # カタログの順（2026-12-11：段 F1-1a の牌の項目は tiles の位置に入る。rules_ext を読むモデルはまだない。並びは F1-6 の前に固める）
+        # 2026-12-12（段 F1-1b）：山の形・嶺上牌の別の列・カンドラの列のキー（列挙は値ごとの one-hot）が wall の位置に入る
         assert keys == ["tiles.manzu=ones_sevens_fi_ba", "tiles.red_sevens.m", "tiles.red_sevens.p", "tiles.red_sevens.s", "tiles.rainbow_sevens.m",
-                        "tiles.rainbow_sevens.p", "tiles.rainbow_sevens.s", "tiles.pocchi", "calls.kan_on_haitei", "kita.on_haitei", "kita.discardable"]
-        assert list(env.rules_ext) == [0.0] * 10 + [1.0]
+                        "tiles.rainbow_sevens.p", "tiles.rainbow_sevens.s", "tiles.pocchi", "wall.layout", "wall.layout", "wall.rinshan_tiles",
+                        "wall.kan_dora_column_drawn", "wall.kan_dora_column_drawn", "calls.kan_on_haitei", "kita.on_haitei", "kita.discardable"]
+        assert list(env.rules_ext) == [0.0] * 8 + [1.0, 0.0, 0.0, 1.0, 0.0] + [0.0, 0.0, 1.0]
     env = mj_py.VecEnv(rules="tenhou-sanma", num_tables=1, seed=0, overrides="[kita]\non_haitei = true\ndiscardable = false")
     assert list(env.rules_ext)[-3:] == [0.0, 1.0, 0.0]
     assert env.policy_dim == 441

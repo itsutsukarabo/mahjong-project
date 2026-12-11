@@ -55,7 +55,13 @@ pub fn kyoku_setup(ks: &Value) -> Result<KyokuSetup, LogError> {
         tiles(&ks["wall"]["pile"])?,
         tiles(&ks["wall"]["dora_indicators"])?,
         tiles(&ks["wall"]["ura_indicators"])?,
-    );
+    )
+    // 段 F1-1b：嶺上牌の別の列（fixed_rinshan の牌譜だけ。ないときは空。LOG_FORMAT §4.2.1）
+    .with_rinshan(if ks["wall"]["rinshan"].is_null() {
+        Vec::new()
+    } else {
+        tiles(&ks["wall"]["rinshan"])?
+    });
     Ok(KyokuSetup::new(
         wind as u8,
         ks["kyoku"].as_u64().unwrap_or(1) as u8 - 1,

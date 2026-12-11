@@ -521,6 +521,38 @@ pub const CATALOG: &[Item] = &[
         related: &["wall.dead_wall", "draws.suukaikan"],
         play: true,
     },
+    Item {
+        key: "wall.layout",
+        title: "山の形（王牌）",
+        kind: Kind::Enum(WallLayout::VALUES),
+        desc: "2026-12-12 に足した（段 F1-1b）。足す前の動作は `dead_wall_constant`（天鳳三麻・雀魂三麻。D-017）。`fixed_rinshan` のときは `wall.dead_wall`・`wall.dora_indicator_slots` を山の形に使わない（ドラ表示牌・裏は 1 枚ずつ、カンドラはツモ山の末尾の列）。牌譜の形は LOG_FORMAT §4.2",
+        default: "\"dead_wall_constant\"",
+        related: &[
+            "wall.rinshan_tiles",
+            "wall.kan_dora_column_drawn",
+            "wall.dead_wall",
+            "wall.rinshan_max",
+        ],
+        play: true,
+    },
+    Item {
+        key: "wall.rinshan_tiles",
+        title: "嶺上牌の別の列の枚数",
+        kind: int(0, 16, "枚"),
+        desc: "2026-12-12 に足した（段 F1-1b）。足す前の動作は 0。`wall.layout = \"fixed_rinshan\"` のときだけ使い、1 以上（`wall.rinshan_max` 以上）。ほかの形では 0",
+        default: "0",
+        related: &["wall.layout", "wall.rinshan_max"],
+        play: true,
+    },
+    Item {
+        key: "wall.kan_dora_column_drawn",
+        title: "カンドラの列がもう引かれていたときの槓",
+        kind: Kind::Enum(KanDoraColumnDrawn::VALUES),
+        desc: "2026-12-12 に足した（段 F1-1b）。`wall.layout = \"fixed_rinshan\"` のときだけ使う（今の形ではカンドラの表示牌は王牌にあり、引かれることはない）。足す前の動作の値は `no_kan`（使わない）。フィーバーの三麻は `no_kan`（オーナー確認 2026-12-11、FEVER_RULES_PLAN §9.2 の (a)）",
+        default: "\"no_kan\"",
+        related: &["wall.layout", "dora.kan_dora"],
+        play: true,
+    },
     // ---- E. calls
     Item {
         key: "calls.chi",
@@ -1476,6 +1508,12 @@ mod tests {
             TsumoPayment::as_str,
         );
         check(Kuikae::ALL, Kuikae::VALUES, Kuikae::as_str);
+        check(WallLayout::ALL, WallLayout::VALUES, WallLayout::as_str);
+        check(
+            KanDoraColumnDrawn::ALL,
+            KanDoraColumnDrawn::VALUES,
+            KanDoraColumnDrawn::as_str,
+        );
         check(PaoYaku::ALL, PaoYaku::VALUES, PaoYaku::as_str);
         check(Renchan::ALL, Renchan::VALUES, Renchan::as_str);
         check(

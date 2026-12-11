@@ -690,6 +690,13 @@ impl VecEnv {
             for g in s {
                 assert_eq!(g.bots.len(), n, "bots per seat (game {})", g.game_id);
                 assert!(!g.bots.iter().all(|&b| b), "all-bot game {}", g.game_id);
+                // 段 F1-1b：1 局戦の牌山の混ぜ直し（`reshuffle_wall`）は今の山の形だけ（fixed_rinshan の嶺上牌の別の列は混ぜない）
+                assert!(
+                    g.reshuffle.is_none()
+                        || cfg.rules.wall.layout == mj_core::rules::WallLayout::DeadWallConstant,
+                    "reshuffle needs wall.layout = dead_wall_constant (game {})",
+                    g.game_id
+                );
             }
         }
         let tables = (0..cfg.num_tables)
@@ -1128,11 +1135,7 @@ impl VecEnv {
                             }
                             Some((front, back_used, revealed, seed)) => {
                                 let rules = &self.cfg.rules;
-                                let spec = mj_core::wall::WallSpec {
-                                    num_players: rules.table.num_players,
-                                    tiles: rules.tiles.clone(),
-                                    dora_indicator_slots: rules.wall.dora_indicator_slots,
-                                };
+                                let spec = mj_core::wall::WallSpec::of(rules);
                                 let mut w = mj_core::wall::generate_wall(&spec, s.game_seed, 0);
                                 reshuffle_wall(
                                     &mut w,
@@ -1559,11 +1562,7 @@ mod tests {
     fn reshuffle_keeps_seen_tiles_and_the_multiset() {
         use mj_core::wall::{WallSpec, generate_wall};
         let r = presets::tenhou_sanma();
-        let spec = WallSpec {
-            num_players: 3,
-            tiles: r.tiles.clone(),
-            dora_indicator_slots: r.wall.dora_indicator_slots,
-        };
+        let spec = WallSpec::of(&r);
         let w0 = generate_wall(&spec, 12345, 0);
         let (front, back_used, revealed) = (17usize, 2usize, 2usize);
         let mut w = w0.clone();

@@ -3,7 +3,7 @@
 //! 検証と変換は `serde_json::Value` の上で行う。エンジン（`mj-core`）の型付きのイベントから
 //! 牌譜を作るのは [`write`]。
 
-use mj_core::rules::{AnkanVisibility, Rules, RyukyokuReveal};
+use mj_core::rules::{AnkanVisibility, KanDoraColumnDrawn, Rules, RyukyokuReveal, WallLayout};
 use mj_core::tile::Tile;
 use mj_core::wall::{Wall, tile_multiset};
 use serde_json::{Map, Value, json};
@@ -60,11 +60,15 @@ fn tiles_json(t: &[Tile]) -> Value {
 /// 牌山を牌譜の形にする：(`tehais`, `wall`)。
 pub fn wall_to_json(w: &Wall) -> (Value, Value) {
     let tehais = Value::Array(w.haipai.iter().map(|h| tiles_json(h)).collect());
-    let wall = json!({
+    let mut wall = json!({
         "pile": tiles_json(&w.pile),
         "dora_indicators": tiles_json(&w.dora_indicators),
         "ura_indicators": tiles_json(&w.ura_indicators),
     });
+    // 段 F1-1b：嶺上牌の別の列は fixed_rinshan のときだけ（今の形の牌譜は 1 バイトも同じ。LOG_FORMAT §4.2.1）
+    if !w.rinshan.is_empty() {
+        wall["rinshan"] = tiles_json(&w.rinshan);
+    }
     (tehais, wall)
 }
 
@@ -279,6 +283,12 @@ pub fn validate_full(events: &[Value]) -> Result<Report, LogError> {
     };
     let mut pile: Vec<Tile> = Vec::new();
     let (mut front, mut back) = (0usize, 0usize);
+    // 段 F1-1b（LOG_FORMAT §4.2.1）：嶺上牌の別の列と、槓で外したカンドラの列の上段（dora イベントの順）
+    let fixed = rules.wall.layout == WallLayout::FixedRinshan;
+    let mut rinshan: Vec<Tile> = Vec::new();
+    let mut rinshan_used = 0usize;
+    let mut kan_tops: Vec<Tile> = Vec::new();
+    let mut dora_seen = 0usize;
     for e in events {
         match e["type"].as_str() {
             Some("kyoku_start") => {
@@ -295,16 +305,37 @@ pub fn validate_full(events: &[Value]) -> Result<Report, LogError> {
                 pile = tile_list(&wall["pile"], "wall.pile")?;
                 let dora = tile_list(&wall["dora_indicators"], "wall.dora_indicators")?;
                 let ura = tile_list(&wall["ura_indicators"], "wall.ura_indicators")?;
-                let slots = usize::from(rules.wall.dora_indicator_slots);
+                let slots = if fixed {
+                    1
+                } else {
+                    usize::from(rules.wall.dora_indicator_slots)
+                };
                 if dora.len() != slots || ura.len() != slots {
                     return err("indicator count differs from rules.wall.dora_indicator_slots");
                 }
+                rinshan = if wall["rinshan"].is_null() {
+                    Vec::new()
+                } else {
+                    tile_list(&wall["rinshan"], "wall.rinshan")?
+                };
+                let want_rinshan = if fixed {
+                    usize::from(rules.wall.rinshan_tiles)
+                } else {
+                    0
+                };
+                if rinshan.len() != want_rinshan {
+                    return err("wall.rinshan length differs from rules.wall.rinshan_tiles");
+                }
+                rinshan_used = 0;
+                kan_tops.clear();
+                dora_seen = 0;
                 if e["dora_indicator"].as_str() != Some(dora[0].to_string().as_str()) {
                     return err("kyoku_start.dora_indicator != wall.dora_indicators[0]");
                 }
                 all.extend(pile.iter().copied());
                 all.extend(dora);
                 all.extend(ura);
+                all.extend(rinshan.iter().copied());
                 all.sort();
                 if all != expected {
                     return err(format!(
@@ -327,8 +358,13 @@ pub fn validate_full(events: &[Value]) -> Result<Report, LogError> {
                     .ok_or_else(|| LogError("tsumo.pai".into()))?
                     .parse()
                     .map_err(|x| LogError(format!("tsumo.pai: {x}")))?;
-                let rinshan = e["rinshan"].as_bool().unwrap_or(false);
-                let got = if rinshan {
+                let rinshan_draw = e["rinshan"].as_bool().unwrap_or(false);
+                let got = if rinshan_draw && fixed {
+                    // 嶺上牌の別の列の先頭から
+                    report.rinshan_draws += 1;
+                    rinshan_used += 1;
+                    rinshan.get(rinshan_used - 1)
+                } else if rinshan_draw {
                     report.rinshan_draws += 1;
                     back = back
                         .checked_sub(1)
@@ -346,8 +382,36 @@ pub fn validate_full(events: &[Value]) -> Result<Report, LogError> {
                     ));
                 }
                 // 王牌は常に dead_wall 枚：通常のツモの後も、まだ引いていない枚数が reserve 以上残る
-                if !rinshan && back - front < rules.wall.reserve() {
+                if !rinshan_draw && back - front < rules.wall.reserve() {
                     return err("drew past haitei (rules.wall.dead_wall)");
+                }
+            }
+            // fixed_rinshan の槓：pile のまだ外していない末尾の 2 枚（カンドラ・カン裏の列）を外す。列の上段がもう引かれていたら
+            // wall.kan_dora_column_drawn（no_kan ならその槓は不正、kan_without_dora なら外さない）
+            Some("ankan" | "kakan" | "daiminkan") if fixed => {
+                if back - front >= 2 {
+                    kan_tops.push(pile[back - 2]);
+                    back -= 2;
+                } else if rules.wall.kan_dora_column_drawn == KanDoraColumnDrawn::NoKan {
+                    return err(format!(
+                        "{:?}: kan after its kan-dora column was drawn (rules.wall.kan_dora_column_drawn = no_kan)",
+                        event_key(e)?
+                    ));
+                }
+            }
+            Some("dora") if fixed => {
+                let ind = e["dora_indicator"].as_str().unwrap_or("");
+                dora_seen += 1;
+                if kan_tops
+                    .get(dora_seen - 1)
+                    .map(|t| t.to_string())
+                    .as_deref()
+                    != Some(ind)
+                {
+                    return err(format!(
+                        "{:?}: dora indicator is not the top of the removed kan column",
+                        event_key(e)?
+                    ));
                 }
             }
             _ => {}
