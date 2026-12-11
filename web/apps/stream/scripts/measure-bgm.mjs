@@ -45,7 +45,41 @@ async function measure(query) {
   return { query, state, oneCore: `${pct.toFixed(1)}%`, allCores: `${(pct / cpus().length).toFixed(2)}%` };
 }
 
+/** 機械の速さ（perf.spec.ts の machineBench と同じ処理。2 回目以降の中央値、ms。PC が重い日の値と分かるように一緒に出す） */
+async function machineBench() {
+  const b = await chromium.launch();
+  const p = await b.newPage();
+  const ms = await p.evaluate(() => {
+    const once = () => {
+      const t = performance.now();
+      const a = [];
+      for (let i = 0; i < 200_000; i++) a.push((i * 7919) % 100_003);
+      a.sort((x, y) => x - y);
+      let s = "";
+      for (let i = 0; i < 20_000; i++) s += String.fromCharCode(48 + (a[i] % 40));
+      const box = document.createElement("div");
+      for (let i = 0; i < 2000; i++) {
+        const d = document.createElement("div");
+        d.textContent = s.slice(i, i + 8);
+        box.appendChild(d);
+      }
+      document.body.appendChild(box);
+      const h = box.offsetHeight;
+      box.remove();
+      return performance.now() - t + (h < 0 ? 1 : 0);
+    };
+    once();
+    const xs = Array.from({ length: 5 }, once).sort((x, y) => x - y);
+    return Math.round(xs[2] * 10) / 10;
+  });
+  await b.close();
+  return ms;
+}
+
+// BGM なし・合成音（?bgm=synth）・楽器の録音（既定、2026-12-11）を 2 回ずつ
 const res = [];
-for (const q of ["?bgm=0", "?bgmseed=11", "?bgm=0", "?bgmseed=12"]) res.push(await measure(q));
-console.log(`${cpus()[0].model.trim()}・${cpus().length} スレッド・${secs} 秒`);
+const before = await machineBench();
+for (const q of ["?bgm=0", "?bgm=synth&bgmseed=11", "?bgmseed=11", "?bgm=0", "?bgm=synth&bgmseed=12", "?bgmseed=12"]) res.push(await measure(q));
+const after = await machineBench();
+console.log(`${cpus()[0].model.trim()}・${cpus().length} スレッド・${secs} 秒・機械の速さ ${before}ms → ${after}ms`);
 console.table(res);

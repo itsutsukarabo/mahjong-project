@@ -1540,7 +1540,11 @@ if (BGM_ON) {
   const label = box.querySelector<HTMLElement>("span")!;
   vol.value = String(Math.round(BGM_VOL * 100));
   box.hidden = false;
-  bgm = new Bgm(BGM_VOL, params.has("bgmseed") ? num("bgmseed", 1) : undefined, num("bgmmood", 180), Math.max(4, num("bgmrebuild", 180)));
+  // 音色：既定は楽器の録音、?bgm=synth で前の合成音。?bgmpad=organ は和音をパイプオルガンの録音に（聞き比べ用）
+  bgm = new Bgm(BGM_VOL, params.has("bgmseed") ? num("bgmseed", 1) : undefined, num("bgmmood", 180), Math.max(4, num("bgmrebuild", 180)), {
+    voice: params.get("bgm") === "synth" ? "synth" : "sampled",
+    pad: params.get("bgmpad") === "organ" ? "organ" : "synth",
+  });
   const show = (st: BgmState) => {
     box.dataset.state = st.state;
     label.textContent = st.state === "blocked" ? "♪ クリックで音楽を流す" : st.state === "loading" ? "♪ 準備中" : `♪ ${bgm!.styleLabel}`;

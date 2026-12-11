@@ -420,7 +420,19 @@ for (const [name, query, at] of SHOTS) {
   });
 }
 
-test("BGM: off with bgm=0 (the synth library is not even loaded); otherwise starts on the first click and keeps composing", async ({ page }) => {
+test("BGM: bgm=synth keeps the previous synth voice and loads no recordings", async ({ page }) => {
+  const requested: string[] = [];
+  page.on("request", (r) => requested.push(r.url()));
+  const errors = await open(page, "&bgm=synth&bgmvol=20&bgmseed=3");
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __bgm?: { info: { state: string } } }).__bgm?.info.state)).toMatch(/blocked|playing/);
+  await page.mouse.click(5, 5);
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __bgm: { info: { bar: number } } }).__bgm.info.bar), { timeout: 15_000 }).toBeGreaterThan(1);
+  expect(await page.evaluate(() => (window as unknown as { __bgm: { info: { voice: string } } }).__bgm.info.voice)).toBe("synth");
+  expect(requested.filter((u) => u.endsWith(".ogg"))).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("BGM: off with bgm=0 (neither the library nor the recordings are loaded); otherwise starts on the first click and keeps composing with the recorded instruments", async ({ page }) => {
   const requested: string[] = [];
   page.on("request", (r) => requested.push(r.url()));
   const errors = await open(page, "&bgm=0");
@@ -429,11 +441,17 @@ test("BGM: off with bgm=0 (the synth library is not even loaded); otherwise star
   expect(await page.evaluate(() => "__bgm" in window)).toBe(false);
   await expect(page.locator("#bgmBox")).toBeHidden();
   const withoutBgm = new Set(requested);
+  // 楽器の録音も読まない（2026-12-11）
+  expect(requested.filter((u) => u.endsWith(".ogg"))).toEqual([]);
 
   await open(page, "&bgmvol=20&bgmseed=3&bgmrebuild=4");
   await expect.poll(() => page.evaluate(() => (window as unknown as { __bgm?: { info: { state: string } } }).__bgm?.info.state)).toMatch(/blocked|playing/);
   // Tone.js は BGM を使うときだけ別のファイルで読む
   expect(requested.filter((u) => u.endsWith(".js") && !withoutBgm.has(u)).length).toBeGreaterThan(0);
+  // 既定の音色は楽器の録音（VCSL）：読み込んで sampled で鳴らす
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __bgm: { info: { voice: string } } }).__bgm.info.voice)).toBe("sampled");
+  expect(requested.filter((u) => /bgm\/vcsl\/piano_C4\.ogg$/.test(u)).length).toBe(1);
+  expect(requested.filter((u) => /bgm\/vcsl\/.+\.ogg$/.test(u)).length).toBe(13 + 6 + 3);
   // 普通のブラウザは操作の後で鳴らし始める
   await page.mouse.click(5, 5);
   await expect.poll(() => page.evaluate(() => (window as unknown as { __bgm: { info: { state: string } } }).__bgm.info.state)).toBe("playing");

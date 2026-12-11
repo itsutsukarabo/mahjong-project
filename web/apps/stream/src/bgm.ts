@@ -1,5 +1,6 @@
-// BGM（STREAM_UI §3.9）：composer.ts が1小節ずつ作る和音・旋律・リズムを、Tone.js（MIT）の合成音でその場で鳴らす。
-// 音のファイルは使わない（全部シンセ）。Tone.js は BGM を使うときだけ読み込む（?bgm=0 なら読まない）。
+// BGM（STREAM_UI §3.9）：composer.ts が1小節ずつ作る和音・旋律・リズムを、Tone.js（MIT）でその場で鳴らす。
+// 音色（2026-12-11 オーナー）：既定は楽器の録音（VCSL、CC0。public/bgm/vcsl/、出典は SOURCES.md）を Tone.Sampler で鳴らす。
+// ?bgm=synth で前の合成音。Tone.js と録音は BGM を使うときだけ読み込む（?bgm=0 なら読まない）。
 // 普通のブラウザは、クリックなどの操作の後でないと音を出せない。止められているときは最初の操作で鳴らし始める
 // （OBS のブラウザソースは操作なしで鳴る。設定は STREAM_UI §3.9）。
 import { type Bar, Composer, type Cue } from "./composer";
@@ -15,7 +16,25 @@ export interface BgmState {
   bar: number;
   /** 鳴らせずに飛ばした音の数（STREAM_UI §3.10） */
   dropped: number;
+  /** 音色：sampled（楽器の録音）・synth（合成音）。録音が読めなければ synth に戻る */
+  voice: "sampled" | "synth";
 }
+
+/** 音色の選び方（?bgm=synth・?bgmpad=organ） */
+export interface BgmVoice {
+  voice: "sampled" | "synth";
+  /** 和音（パッド）：synth は合成音のまま、organ はパイプオルガンの静かな音の録音（聞き比べ用。録音は bgm/organ/ にあるときだけ） */
+  pad: "synth" | "organ";
+}
+
+/** 録音の置き場（画面からの相対）と、音の名前 → ファイル */
+const VCSL = "bgm/vcsl/";
+const PIANO = ["C2", "E2", "G#2", "C3", "E3", "G#3", "C4", "E4", "G#4", "C5", "E5", "G#5", "C6"];
+const GLOCK = ["G4", "C5", "G5", "C6", "G6", "C7"];
+const ORGAN = ["C3", "D#3", "F#3", "A3", "C4", "D#4", "F#4", "A4", "C5"];
+const file = (prefix: string, note: string) => `${prefix}_${note.replace("#", "s")}.ogg`;
+
+type Buffers = { piano: Map<string, AudioBuffer>; glock: Map<string, AudioBuffer>; kick: AudioBuffer; snare: AudioBuffer; hat: AudioBuffer; organ: Map<string, AudioBuffer> | null };
 
 const toDb = (v: number) => (v <= 0.001 ? -Infinity : 20 * Math.log10(v));
 
@@ -33,9 +52,33 @@ export class Bgm {
   private reverbWet: ((v: number) => void) | null = null;
   onChange: (s: BgmState) => void = () => {};
 
-  constructor(volume: number, seed?: number, moodBars?: number, private rebuildBars = 180) {
+  /** 読み込んだ録音（組み直しのたびに読み直さない。楽器には AudioBuffer を渡すので、楽器を捨てても録音は残る） */
+  private buffers: Buffers | null = null;
+
+  constructor(volume: number, seed?: number, moodBars?: number, private rebuildBars = 180, private readonly voice: BgmVoice = { voice: "sampled", pad: "synth" }) {
     this.composer = new Composer(seed, moodBars);
-    this.info = { state: "loading", volume, style: this.composer.style.name, bar: 0, dropped: 0 };
+    this.info = { state: "loading", volume, style: this.composer.style.name, bar: 0, dropped: 0, voice: voice.voice };
+  }
+
+  /** 録音を読み込む（失敗したら null：合成音で鳴らす） */
+  private async loadBuffers(Tone: ToneNs): Promise<Buffers | null> {
+    const one = async (url: string) => (await new Tone.ToneAudioBuffer().load(url)).get()!;
+    const many = async (prefix: string, notes: string[], dir = VCSL) => new Map(await Promise.all(notes.map(async (n) => [n, await one(dir + file(prefix, n))] as const)));
+    try {
+      const [piano, glock, kick, snare, hat] = await Promise.all([many("piano", PIANO), many("glock", GLOCK), one(`${VCSL}kick.ogg`), one(`${VCSL}snare.ogg`), one(`${VCSL}hat.ogg`)]);
+      let organ: Map<string, AudioBuffer> | null = null;
+      if (this.voice.pad === "organ") {
+        try {
+          organ = await many("organ", ORGAN, "bgm/organ/");
+        } catch (e) {
+          console.warn("bgm: organ samples not found, the pad stays synth", e);
+        }
+      }
+      return { piano, glock, kick, snare, hat, organ };
+    } catch (e) {
+      console.warn("bgm: samples could not be loaded, using the synth voice", e);
+      return null;
+    }
   }
 
   get styleLabel(): string {
@@ -74,6 +117,75 @@ export class Bgm {
    * 鳴り終わってから捨てる（Tone.js の音の部品は捨てるまで予約の記録を持ち続けるので、長く流すと少しずつ増える。STREAM_UI §3.10）
    */
   private build(Tone: ToneNs, master: import("tone").Volume): { play: (b: Bar, time: number) => void; dispose: () => void } {
+    return this.buffers ? this.buildSampled(Tone, master, this.buffers) : this.buildSynth(Tone, master);
+  }
+
+  /**
+   * 楽器の録音（VCSL）で鳴らす組。旋律はピアノ、ベースは同じピアノの低い音（高い音を削る）、鐘はグロッケンシュピール、
+   * 太鼓はバスドラム・スネア・ハイハットの録音。和音は合成音（既定）かパイプオルガンの録音（?bgmpad=organ）。持続音は合成音のまま
+   */
+  private buildSampled(Tone: ToneNs, master: import("tone").Volume, buf: Buffers): { play: (b: Bar, time: number) => void; dispose: () => void } {
+    // 録音の組は合成音より平均の音の大きさが 2〜3 dB 小さかった（30 秒の録音の RMS、雰囲気 3 つ）ので、出口で 2.5 dB 上げてそろえる
+    const trim = new Tone.Volume(2.5).connect(master);
+    const comp = new Tone.Compressor(-18, 3).connect(trim);
+    const reverb = new Tone.Reverb({ decay: 3, wet: this.light ? 0.12 : 0.3 }).connect(comp);
+    this.reverbWet = (v) => reverb.wet.rampTo(v, 1);
+    const delay = new Tone.FeedbackDelay({ delayTime: "8n.", feedback: 0.22, wet: 0.12 }).connect(reverb);
+    const urls = (m: Map<string, AudioBuffer>) => Object.fromEntries(m);
+    const padFilter = new Tone.Filter(1800, "lowpass").connect(reverb);
+    const pad = buf.organ
+      ? new Tone.Sampler({ urls: urls(buf.organ), attack: 0.6, release: 2.2, volume: -20 }).connect(padFilter)
+      : new Tone.PolySynth(Tone.Synth, { oscillator: { type: "triangle" }, envelope: { attack: 1.2, decay: 0.5, sustain: 0.7, release: 2.5 }, volume: -23 }).connect(padFilter);
+    if (pad instanceof Tone.PolySynth) pad.maxPolyphony = 8;
+    const lead = new Tone.Sampler({ urls: urls(buf.piano), release: 1.2, volume: -8 }).connect(delay);
+    const bell = new Tone.Sampler({ urls: urls(buf.glock), release: 1.5, volume: -20 }).connect(reverb);
+    const bassFilter = new Tone.Filter(700, "lowpass").connect(comp);
+    const bass = new Tone.Sampler({ urls: urls(buf.piano), release: 0.5, volume: -6 }).connect(bassFilter);
+    const drumBus = new Tone.Filter(9000, "lowpass").connect(comp);
+    const kick = new Tone.Sampler({ urls: { C2: buf.kick }, release: 0.2, volume: -8 }).connect(drumBus);
+    const snare = new Tone.Sampler({ urls: { C2: buf.snare }, release: 0.15, volume: -18 }).connect(drumBus);
+    const hat = new Tone.Sampler({ urls: { C2: buf.hat }, release: 0.08, volume: -24 }).connect(drumBus);
+    const drone = new Tone.Synth({ oscillator: { type: "sine" }, envelope: { attack: 1.5, decay: 0, sustain: 1, release: 2 }, volume: -28 }).connect(reverb);
+    const f = (m: number) => Tone.Frequency(m, "midi").toFrequency();
+    const play = (b: Bar, time: number) => {
+      const t = Tone.Transport;
+      if (Math.abs(t.bpm.value - b.bpm) > 0.01) t.bpm.setValueAtTime(b.bpm, time);
+      const e = 30 / b.bpm;
+      const barLen = e * 8;
+      const lt = this.light;
+      const safe = (fn: () => void) => {
+        try {
+          fn();
+        } catch {
+          this.info.dropped++;
+        }
+      };
+      // 録音の楽器は和音が鳴らせる（前の音より後に置く必要はない）。過ぎた時刻は少し先へ寄せる
+      const at = (x: number) => Math.max(x, Tone.getContext().rawContext.currentTime + 0.005);
+      safe(() => pad.triggerAttackRelease((lt ? b.chord.slice(0, 3) : b.chord).map(f), barLen * 0.98, at(time), b.cadence ? 0.55 : 0.4));
+      for (const n of b.bass) safe(() => bass.triggerAttackRelease(f(n.midi), n.len * e * 0.9, at(time + n.step * e), n.vel));
+      const swing = (s: number) => (s % 2 ? e * 0.12 : 0);
+      for (const n of b.melody) {
+        const x = time + n.step * e + swing(n.step);
+        safe(() => lead.triggerAttackRelease(f(n.midi), n.len * e * 0.95, at(x), n.vel));
+        if (n.len >= 3 && !lt) safe(() => bell.triggerAttackRelease(f(n.midi + 12), e * 2, at(x), n.vel * 0.6));
+      }
+      for (let i = 0; i < 8; i++) {
+        const x = time + i * e + swing(i);
+        if (b.kick[i]) safe(() => kick.triggerAttackRelease("C2", e, at(x), b.kick[i]));
+        if (b.snare[i]) safe(() => snare.triggerAttackRelease("C2", e / 2, at(x), b.snare[i]));
+        if (b.hat[i] && !lt) safe(() => hat.triggerAttackRelease("C2", e / 4, at(x), b.hat[i]));
+      }
+      const pedal = b.pedal;
+      if (pedal !== null && !lt) safe(() => drone.triggerAttackRelease(f(pedal), barLen, at(time), 0.5));
+      if (b.cadence) safe(() => bell.triggerAttackRelease(f(b.chord[0]! + 24), barLen, at(time + e * 2), 0.5));
+    };
+    const parts = [trim, comp, reverb, delay, padFilter, pad, lead, bell, bassFilter, bass, drumBus, kick, snare, hat, drone];
+    return { play, dispose: () => parts.forEach((x) => x.dispose()) };
+  }
+
+  /** 合成音の組（?bgm=synth、録音が読めないとき） */
+  private buildSynth(Tone: ToneNs, master: import("tone").Volume): { play: (b: Bar, time: number) => void; dispose: () => void } {
     const comp = new Tone.Compressor(-18, 3).connect(master);
     // 残響（ConvolverNode。作るのは組み直しのときだけで、鳴らしている間の計算は軽い）
     const reverb = new Tone.Reverb({ decay: 3, wet: this.light ? 0.12 : 0.32 }).connect(comp);
@@ -154,6 +266,10 @@ export class Bgm {
     // 遅れて鳴るより、少し先まで決めて安定させる（配信の PC の負荷が高くても途切れにくい）
     Tone.getContext().lookAhead = 0.2;
     const master = (this.master = new Tone.Volume(toDb(this.info.volume)).toDestination());
+    if (this.voice.voice === "sampled") {
+      this.buffers = await this.loadBuffers(Tone);
+      if (!this.buffers) this.info.voice = "synth";
+    }
     this.graph = this.build(Tone, master);
     Tone.Transport.bpm.value = this.composer.tempo;
     Tone.Transport.scheduleRepeat((time) => {
