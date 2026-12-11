@@ -693,12 +693,12 @@ mod tests {
                     .collect();
                 g.step(&acts).unwrap();
             }
-            let meta = GameMeta {
-                game_id: format!("v06-selfplay-{seed}"),
-                players: (0..3).map(|i| format!("bot{i}")).collect(),
-                engine_version: "0.1.0".into(),
-                engine_git: "0000000".into(),
-            };
+            let meta = GameMeta::new(
+                format!("v06-selfplay-{seed}"),
+                (0..3).map(|i| format!("bot{i}")).collect(),
+                "0.1.0".into(),
+                "0000000".into(),
+            );
             let mut salt = |i: u64| format!("{:032x}", 0xd145 + i);
             let log = game_log(&g, &meta, &mut salt);
             let d = derive(&log).unwrap();

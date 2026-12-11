@@ -169,12 +169,13 @@ impl Session {
             game: Game::new(rules, WallSource::Seed(cfg.seed)),
             human: cfg.human_seat,
             salt: cfg.salt.to_lowercase(),
-            meta: GameMeta {
-                game_id: cfg.game_id,
-                players: cfg.players,
-                engine_version: env!("CARGO_PKG_VERSION").to_string(),
-                engine_git: cfg.engine_git,
-            },
+            // mj-log の組み立て（GameMeta::new、80592a8）を使う。欄が増えても直すのは mj-log の 1 か所
+            meta: GameMeta::new(
+                cfg.game_id,
+                cfg.players,
+                env!("CARGO_PKG_VERSION").to_string(),
+                cfg.engine_git,
+            ),
             bot,
             observer,
             reward,
