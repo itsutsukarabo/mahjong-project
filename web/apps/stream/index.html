@@ -14,7 +14,7 @@
       #left { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 
       /* 席の帯：席ごとの札と判断カード（卓の上の空いた場所） */
-      #seatband { flex: none; height: var(--band); display: grid; grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr)); gap: 0.5rem; padding: 0.45rem 0.8rem 0; box-sizing: border-box; }
+      #seatband { flex: none; height: var(--band); display: grid; grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr); gap: 0.5rem; padding: 0.45rem 0.8rem 0; box-sizing: border-box; }
       .seatp { min-width: 0; display: flex; flex-direction: column; gap: 0.2rem; }
       .seatp-head { display: flex; align-items: baseline; gap: 0.35rem; font-size: 0.78rem; white-space: nowrap; overflow: hidden; }
       .seatp-arrow { color: #e6c229; font-weight: 800; }
@@ -71,7 +71,6 @@
       .act-tiles { display: inline-flex; gap: 1px; }
       .act-extra { font-size: 0.55rem; color: #c3c2b7; font-weight: 400; }
       /* ③ の点の予測（margin_by のある注釈）：見立て・点差・着順の確率、詳しいカードと簡易のカード */
-      #seatband[data-strip] { grid-template-rows: auto minmax(0, 1fr); }
       .olstrip { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 0.4rem; font-size: 0.58rem; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; font-variant-numeric: tabular-nums; }
       .olstrip small { font-size: 0.5rem; color: #c3c2b7; margin-right: 0.2rem; }
       .olstrip-sec { display: inline-flex; align-items: baseline; gap: 0.35rem; }
@@ -90,7 +89,8 @@
       .rk b[data-rank="1"] { color: #e6c229; }
       .dcard3 { --tw: 0.78rem; --th: 1.06rem; gap: 0.1rem; container-type: size; }
       /* 候補 4 つには中身の高さ（余白と枠を除く）が約 6.1rem 要る。見立ての帯の下で 1920・2560 は約 6.7rem、1280×720 は約 5.2rem なので 4 つ目を出さない */
-      @container (max-height: 6.3rem) { .drow3:nth-child(5) { display: none; } }
+      /* カードに入りきらない候補の行は、描いた後に下から隠す（cards.ts の fitCards。字の幅・高さが違う Linux でも測って決める） */
+      .drow3[hidden], .drow[hidden] { display: none; }
       .dcard3 .dcard-list { gap: 0.04rem; }
       .drow3 { display: grid; grid-template-columns: 0.7rem max-content 0.8rem minmax(0, 1fr) max-content 2.8rem; align-items: center; gap: 0.3rem; font-size: 0.62rem; color: #c3c2b7; white-space: nowrap; font-variant-numeric: tabular-nums; }
       .dcard3-simple .drow3 { grid-template-columns: max-content minmax(0, 1fr) max-content 2.8rem; }
@@ -115,6 +115,25 @@
       .olstrip[data-tight="2"] { font-size: 0.48rem; gap: 0.25rem; letter-spacing: -0.02em; }
       .olstrip[data-tight="2"] .rk { font-size: 0.42rem; gap: 0.1rem; }
       .olstrip[data-tight="2"] .olstrip-seat { font-size: 0.46rem; }
+      /* その席の AI の読みと見立て（カードの中の表。2026-12-11 オーナー：推測の値はすべてその席のカードの中に） */
+      .vw { display: grid; grid-template-columns: 1.7rem 1.45rem 1.45rem minmax(0, 1fr); column-gap: 0.2rem; font-size: 0.5rem; line-height: 1.3; font-variant-numeric: tabular-nums; white-space: nowrap; color: #c3c2b7; border-top: 1px solid #2c3746; border-bottom: 1px solid #2c3746; padding: 0.06rem 0; }
+      .vw-rank { grid-template-columns: 1.7rem 1.45rem 1.45rem 1.4rem 1.4rem 1.4rem minmax(0, 1fr); }
+      /* 見立ての言い方が入りきらないときだけ、表の字を 1 段小さく（fitCards） */
+      .vw[data-tight] { font-size: 0.46rem; letter-spacing: -0.03em; }
+      .vw[data-wrap] .vw-g { white-space: normal; overflow-wrap: anywhere; }
+      .vw-row { display: contents; }
+      .vw-row > * { text-align: right; overflow: hidden; text-overflow: ellipsis; }
+      .vw-row > .vw-tag { text-align: left; font-weight: 700; color: #f0efec; }
+      .vw-row > .vw-g { text-align: left; padding-left: 0.2rem; }
+      .vw-head > * { font-size: 0.42rem; color: #8d9bad; font-weight: 400 !important; }
+      .vw-head > .vw-tag { color: #8d9bad; overflow: visible; }
+      .vw-self > * { color: #f0efec; }
+      .vw-t[data-level="high"] { color: #ffb86b; font-weight: 700; }
+      .vw-t[data-level="riichi"] { color: #ff8a80; font-weight: 700; }
+      .vw-r[data-rank="1"] { color: #e6c229; }
+      .vw-g[data-sign="plus"] { color: #7fd99a; }
+      .vw-g[data-sign="minus"] { color: #ff8a80; }
+      .vw-g[data-part="expected-pt"] { font-weight: 700; }
       .dcard-foot { margin-top: auto; display: flex; gap: 0.6rem; align-items: baseline; font-size: 0.62rem; color: #c3c2b7; white-space: nowrap; }
       .dcard-differs { color: #ffb4a8; font-weight: 700; }
 
@@ -259,6 +278,8 @@
         .dcard { padding: 0.12rem 0.4rem; gap: 0.04rem; --tw: 0.8rem; --th: 1.09rem; }
         .dcard-list { gap: 0; }
         .seatp { gap: 0.1rem; }
+        .vw { font-size: 0.56rem; line-height: 1.25; }
+        .vw[data-tight] { font-size: 0.52rem; }
       }
     </style>
   </head>

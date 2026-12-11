@@ -105,7 +105,7 @@ const ptText = (v: number) => (Math.abs(v) < 0.05 ? "±0.0pt" : `${v > 0 ? "+" :
 const DAN: Record<string, string> = { "tenhou-sanma-7dan-tonnan": "七段", "tenhou-sanma-8dan-tonnan": "八段", "tenhou-sanma-9dan-tonnan": "九段" };
 
 for (const which of ["first kyoku", "oorasu"] as const) {
-  test(`cards show each candidate's contribution to the expected points (change_pt), the strip the seat's rank and expected points (${which})`, async ({ page }) => {
+  test(`cards show each candidate's contribution to the expected points (change_pt), each card the rank and expected points of its own seat (${which})`, async ({ page }) => {
     const errors = await open(page, PT);
     // CI（Linux）の字の幅を Windows でも確かめる（outlook3.spec と同じ）
     if (process.platform !== "linux") await page.addStyleTag({ content: ".dcard3 { letter-spacing: 0.06em; }" });
@@ -114,8 +114,17 @@ for (const which of ["first kyoku", "oorasu"] as const) {
     // 見立ての帯：判断した席の段位と想定ポイント（選んだ候補の expected_pt）
     const chosen = m.last.predict!.candidates!.find((c) => c.action === m.last.decision)!;
     const vo = chosen.value_outlook!;
-    const strip = page.locator("[data-part=outlook-strip] [data-part=expected-pt]");
-    await expect(strip).toHaveText(`${DAN[vo.preset!]}・想定 ${ptText(vo.expected_pt!).replace("+", "")}`);
+    // その席のカードの中（自分の行）。見立ての帯は出さない（2026-12-11 オーナー）
+    const mine = page.locator(`.dcard[data-seat="${m.last.seat}"] [data-part=seat-outlook] [data-part=expected-pt]`);
+    await expect(mine).toHaveText(`${DAN[vo.preset!]}・想定 ${ptText(vo.expected_pt!).replace("+", "")}`);
+    await expect(page.locator("[data-part=outlook-strip]")).toHaveCount(0);
+    // どのカードも、その席の注釈の想定ポイント（自分の分）
+    for (const card of await page.locator(".dcard3").all()) {
+      const seat = Number(await card.getAttribute("data-seat"));
+      const a = [...rows].reverse().find((r) => r.seat === seat && r.predict?.candidates && r.kyoku_idx === m.kyoku && r.event_idx <= m.event)!;
+      const c = a.predict!.candidates!.find((x) => x.action === a.decision)!;
+      await expect(card.locator("[data-part=expected-pt]")).toHaveText(`${DAN[c.value_outlook!.preset!]}・想定 ${ptText(c.value_outlook!.expected_pt!).replace("+", "")}`);
+    }
     // カード：どの候補の行も change_pt（指を合わせると期待の着順）
     let checked = 0;
     for (const card of await page.locator(".dcard3").all()) {
@@ -144,7 +153,8 @@ for (const which of ["first kyoku", "oorasu"] as const) {
         expect(fits, act).toBe(true);
       }
     }
-    expect(checked).toBeGreaterThan(5);
+    // 1280×720 はカードに読みと見立ての表が入ったので、見える候補の行が減る（3 枚で 5 行ほど）
+    expect(checked).toBeGreaterThanOrEqual(4);
     expect(errors).toEqual([]);
   });
 }
@@ -153,8 +163,9 @@ test("the rank of each seat's preset is shown in Japanese (七段・八段); bot
   const errors = await open(page, PT);
   const seen = new Set<string>();
   for (let k = 0; k <= LAST_KYOKU && seen.size < 2; k++) {
-    await hold(page, moment(rows, k));
-    const t = await page.locator("[data-part=expected-pt]").textContent();
+    const mk = moment(rows, k);
+    await hold(page, mk);
+    const t = await page.locator(`.dcard[data-seat="${mk.last.seat}"] [data-part=expected-pt]`).textContent();
     seen.add(t!.split("・")[0]!);
   }
   expect([...seen].sort()).toEqual(["七段", "八段"]);
@@ -170,7 +181,7 @@ test("annotations without the pt fields keep my expected rank in the cards and n
   expect(errors).toEqual([]);
 });
 
-test("the longest strip (overtaking both ways plus the rank and expected points) stays on one line at 1920, 2560 and 1280 (it steps the font down only when needed)", async ({ page }, info) => {
+test("the longest wording (overtaking both ways, 5 digits) and the expected points stay inside the deciding seat's card at 1920, 2560 and 1280 (smaller font, then wrapped, never cut)", async ({ page }) => {
   const errors = await open(page, PT);
   const m = moment(rows, LAST_KYOKU);
   await hold(page, m);
@@ -192,29 +203,30 @@ test("the longest strip (overtaking both ways plus the rank and expected points)
     return page.evaluate(() => window.__stream.current());
   }, { timeout: 15_000 }).toBe(`${u}/${name}`);
   await hold(page, m);
-  const strip = page.locator("[data-part=outlook-strip]");
-  await expect(strip).toContainText("逆転される");
-  await expect(strip).toContainText("を逆転");
-  await expect(strip.locator("[data-part=expected-pt]")).toBeVisible();
+  const ol = page.locator(`.dcard[data-seat="${m.last.seat}"] [data-part=seat-outlook]`);
+  await expect(ol).toContainText("逆転される");
+  await expect(ol).toContainText("を逆転");
+  await expect(ol.locator("[data-part=expected-pt]")).toBeVisible();
   for (const [w, h] of [[1920, 1080], [2560, 1440], [1280, 720]] as const) {
     await page.setViewportSize({ width: w, height: h });
-    // 大きさが変わると描き直す（字の段もそのとき決め直す）
-    await hold(page, m);
     for (const widen of process.platform === "linux" ? [false] : [false, true]) {
-      if (widen) {
-        // Linux の字の幅（約 7% 広い）を Windows で確かめる：字を広げて描き直す
-        await page.addStyleTag({ content: ".olstrip { letter-spacing: 0.05em !important; }" });
-        await hold(page, m);
-      }
-      const fit = await strip.evaluate((e) => ({
-        content: Math.round([...e.querySelectorAll("*")].reduce((r, c) => Math.max(r, c.getBoundingClientRect().right), 0) - e.getBoundingClientRect().left),
-        width: Math.round(e.clientWidth),
-        tight: e.dataset.tight ?? "0",
-      }));
-      console.log(`long strip ${w}${widen ? " widened" : ""}: content ${fit.content} / ${fit.width}, tight ${fit.tight}`);
-      expect(fit.content, `${w}${widen ? " widened" : ""}`).toBeLessThanOrEqual(fit.width);
+      // Linux の字の幅（約 7% 広い）を Windows で確かめる：字を広げて描き直す（描くときに 1 回測って字の段・折り返しを決める）
+      if (widen) await page.addStyleTag({ content: ".vw { letter-spacing: 0.05em !important; }" });
+      await hold(page, m);
+      const fit = await ol.evaluate((e) => {
+        const card = e.closest(".dcard")!.getBoundingClientRect();
+        const cells = [...e.querySelectorAll<HTMLElement>(".vw-g, .vw-t, .vw-w, .vw-r")];
+        return {
+          cut: cells.filter((g) => g.scrollWidth > g.clientWidth + 1 || g.scrollHeight > g.clientHeight + 1).map((g) => g.textContent),
+          inside: e.getBoundingClientRect().bottom <= card.bottom + 0.5,
+          tight: (e as HTMLElement).dataset.tight ?? "0",
+          wrap: (e as HTMLElement).dataset.wrap ?? "0",
+        };
+      });
+      console.log(`long wording ${w}${widen ? " widened" : ""}: tight ${fit.tight}, wrap ${fit.wrap}`);
+      expect(fit.cut, `${w}${widen ? " widened" : ""}`).toEqual([]);
+      expect(fit.inside).toBe(true);
     }
-    if (info.project.name === "stream" && w !== 1280) await page.locator("#seatband").screenshot({ path: info.outputPath(`pt-long-${w}.png`) });
     await page.reload();
     await page.evaluate((x) => window.__stream.pick(x), `${u}/${name}`);
     await expect.poll(() => page.evaluate(() => window.__stream.current())).toBe(`${u}/${name}`);

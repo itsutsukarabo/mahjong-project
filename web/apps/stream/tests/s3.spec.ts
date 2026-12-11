@@ -208,17 +208,20 @@ test("① the everyone's-point-move form (「点 +1,230」) is never shown, even
   expect(errors).toEqual([]);
 });
 
-test("① an annotation with rank but no gap shows the forecaster and everyone's rank probabilities, without gap wording (mocked rank values)", async ({ page }) => {
+test("① an annotation with rank but no gap shows everyone's rank probabilities inside the deciding seat's card, without gap wording (mocked rank values)", async ({ page }) => {
   const errors = await open(page, "", MOCKED);
   const at = busiest();
   await page.evaluate(([e, k]) => window.__stream.hold(e!, k), [at.event, at.kyoku]);
-  const strip = page.locator("[data-part=outlook-strip]");
-  await expect(strip.locator("[data-part=viewer]")).toBeVisible();
-  await expect(strip.locator("[data-part=gap]")).toHaveCount(0);
-  await expect(strip.locator("[data-part=rank-dist]")).toHaveCount(3);
+  // 見立ての帯は出さない（2026-12-11 オーナー）。今判断している席のカードの中に、全員の着順の確率
+  await expect(page.locator("[data-part=outlook-strip], [data-part=viewer]")).toHaveCount(0);
+  const ol = page.locator("[data-part=decision-card][data-view=full] [data-part=seat-outlook]");
+  await expect(ol).toHaveCount(1);
+  await expect(ol.locator("[data-part=gap]")).toHaveCount(0);
+  const rowsEl = ol.locator(".vw-row:not(.vw-head)");
+  await expect(rowsEl).toHaveCount(3);
   const MOCK = [[0.45, 0.35, 0.2], [0.3, 0.4, 0.3], [0.25, 0.25, 0.5]];
-  const texts = await strip.locator("[data-part=rank-dist]").allTextContents();
-  expect(texts.sort()).toEqual(MOCK.map((r) => r.map((p, i) => `${i + 1}位 ${Math.round(p * 100)}%`).join("")).sort());
+  const texts = await rowsEl.evaluateAll((rs) => rs.map((r) => [...r.querySelectorAll("[data-part=rank-prob]")].map((c) => c.textContent).join(" ")));
+  expect(texts.sort()).toEqual(MOCK.map((r) => r.map((p) => `${Math.round(p * 100)}%`).join(" ")).sort());
   expect(errors).toEqual([]);
 });
 

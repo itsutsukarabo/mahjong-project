@@ -103,7 +103,7 @@ const layoutProblems = (page: Page) =>
     return [...new Set(out)];
   });
 
-test("shows the AI's reads: tenpai and win chances by the names, deal-in chance for each candidate, as in the annotation", async ({ page }) => {
+test("shows each seat's AI reads inside its own card (tenpai and win chances), deal-in chance for each candidate, as in the annotation", async ({ page }) => {
   const errors = await open(page);
   expect(await page.evaluate(() => window.__stream.reads())).toBe(annot.filter((a) => a.predict?.reads || a.predict?.candidates).length);
   const decisions = await page.evaluate(() => window.__stream.decisions());
@@ -113,17 +113,24 @@ test("shows the AI's reads: tenpai and win chances by the names, deal-in chance 
   for (const d of decisions) {
     await page.evaluate((e) => window.__stream.hold(e), d.event);
     expect(await layoutProblems(page), `event ${d.event}`).toEqual([]);
-    // 名前の行：下の席（席 0）の今までの最後の読み
-    const mine = annot.filter((a) => a.kyoku_idx === 0 && a.seat === 0 && a.event_idx <= d.event && (a.predict?.reads || a.predict?.winner)).at(-1);
-    if (mine) {
-      for (const rel of [1, 2]) {
-        const t = mine.predict!.reads!.find((r) => r.seat_rel === rel)!.tenpai!;
-        await expect(page.locator(`[data-part=reads][data-seat="${rel}"] [data-part=read-tenpai]`)).toHaveText(`聴牌${pc(t)}`);
+    // 各席のカードの中：その席の今までの最後の判断の読み（2026-12-11 オーナー：推測の値はその席のカードの中に。名前の行には出さない）
+    await expect(page.locator("[data-part=reads]")).toHaveCount(0);
+    await expect(page.locator(".seatp-head")).not.toContainText(["%"]);
+    for (const s of [0, 1, 2]) {
+      const last = annot.filter((x) => x.kyoku_idx === 0 && x.seat === s && x.event_idx <= d.event).at(-1);
+      const ol = page.locator(`.dcard[data-seat="${s}"] [data-part=seat-outlook]`);
+      if (!last || !(last.predict?.reads || last.predict?.winner)) {
+        await expect(ol).toHaveCount(0);
+        continue;
       }
-      for (const rel of [0, 1, 2]) await expect(page.locator(`[data-part=reads][data-seat="${rel}"] [data-part=read-win]`)).toHaveText(`和了${pc(mine.predict!.winner![rel]!)}`);
-      await expect(page.locator("[data-part=read-ryukyoku]")).toHaveText(`流局${pc(mine.predict!.winner![3]!)}`);
-      await expect(page.locator(`[data-part=reads][data-seat="0"] [data-part=read-tenpai]`)).toHaveCount(0); // 自分の聴牌は出さない
-    } else await expect(page.locator("[data-part=reads]")).toHaveCount(0);
+      for (const rel of [1, 2]) {
+        const t = last.predict!.reads!.find((r) => r.seat_rel === rel)!.tenpai!;
+        await expect(ol.locator(`.vw-row[data-seat="${(s + rel) % 3}"] [data-part=read-tenpai]`)).toHaveText(pc(t));
+      }
+      for (const rel of [0, 1, 2]) await expect(ol.locator(`.vw-row[data-seat="${(s + rel) % 3}"] [data-part=read-win]`)).toHaveText(pc(last.predict!.winner![rel]!));
+      await expect(ol.locator("[data-part=read-ryukyoku]")).toHaveText(`流局 ${pc(last.predict!.winner![3]!)}`);
+      await expect(ol.locator(`.vw-row[data-seat="${s}"] [data-part=read-tenpai]`)).toHaveCount(0); // 自分の聴牌は出さない
+    }
     // 判断カード：候補ごとの放銃の確率（打牌の候補）
     const a = annot.find((x) => x.kyoku_idx === 0 && x.event_idx === d.event && x.seat === d.seat)!;
     const card = page.locator(`[data-part=decision-card][data-seat="${d.seat}"]`);
@@ -148,7 +155,7 @@ test("reads=0 shows none of the reads", async ({ page }) => {
   expect(await page.evaluate(() => window.__stream.reads())).toBe(0);
   await page.evaluate(() => window.__stream.hold(49));
   await expect(page.locator("[data-part=decision-card]")).toHaveCount(3);
-  await expect(page.locator("[data-part=reads], [data-part=deal-in], .drow-reads")).toHaveCount(0);
+  await expect(page.locator("[data-part=reads], [data-part=deal-in], .drow-reads, [data-part=seat-outlook]")).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 

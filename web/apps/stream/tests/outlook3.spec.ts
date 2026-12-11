@@ -33,6 +33,7 @@ interface Row {
   seat: number;
   decision: string;
   policy?: [string, number][];
+  value?: number;
   predict?: { candidates?: Cand[] };
 }
 const real: Row[] = readFileSync(join(fixtures, "rl-s3-u560.annot.jsonl"), "utf8").trim().split(NL).map((l) => JSON.parse(l) as Row);
@@ -118,26 +119,31 @@ function phrase(opp: string, gap: number, me: number, them: number): string {
 }
 
 for (const which of ["first kyoku", "oorasu"] as const) {
-  test(`the strip (${which}): whose forecast, how many points each gap closes or opens, everyone's rank probabilities`, async ({ page }) => {
+  test(`the deciding seat's card (${which}) holds its own forecast: how many points each gap closes or opens, everyone's rank probabilities; nothing outside the cards`, async ({ page }) => {
     const errors = await open(page, REAL);
     const { last, tag, score, chosen } = await hold(page, real, which === "oorasu" ? LAST_KYOKU : 0);
-    const strip = page.locator("[data-part=outlook-strip]");
-    await expect(strip.locator("[data-part=viewer]")).toHaveText(`${tag(last.seat).slice(1)}の見立て`);
-    const opp = strip.locator("[data-part=gap] .gp-opp");
-    await expect(opp).toHaveCount(2);
+    // 2026-12-11 オーナー：推測の値はすべてその席のカードの中に。見立ての帯・名前の行の読みは出さない
+    await expect(page.locator("[data-part=outlook-strip], [data-part=viewer], [data-part=reads]")).toHaveCount(0);
+    const ol = page.locator(`.dcard[data-seat="${last.seat}"] [data-part=seat-outlook]`);
+    await expect(ol).toHaveCount(1);
     for (let i = 0; i < 2; i++) {
       const t = (last.seat + i + 1) % 3;
-      await expect(opp.nth(i)).toHaveText(phrase(tag(t), chosen.gap![i]!, score(last.seat), score(t)));
+      // 言い方の相手は風だけ（矢印は行の頭の札）
+      await expect(ol.locator(`.vw-row[data-seat="${t}"] [data-part=gap]`)).toHaveText(phrase(tag(t).slice(1), chosen.gap![i]!, score(last.seat), score(t)));
+      await expect(ol.locator(`.vw-row[data-seat="${t}"] .vw-tag`)).toHaveText(tag(t));
     }
     for (let s = 0; s < 3; s++) {
       const rel = (s - last.seat + 3) % 3;
-      const el = page.locator(`.olstrip-seat[data-seat="${s}"] [data-part=rank-dist]`);
-      await expect(el).toHaveText(chosen.rank!.probs[rel]!.map((p, i) => `${i + 1}位 ${p >= 0.995 ? "100%" : p < 0.005 ? "<1%" : `${Math.round(p * 100)}%`}`).join(""));
-      expect(await el.getAttribute("title")).toContain(`期待の着順 ${chosen.rank!.expected[rel]!.toFixed(2)}`);
+      const row = ol.locator(`.vw-row[data-seat="${s}"]`);
+      await expect(row.locator("[data-part=rank-prob]")).toHaveText(chosen.rank!.probs[rel]!.map((p) => (p >= 0.995 ? "100%" : p < 0.005 ? "<1%" : `${Math.round(p * 100)}%`)));
+      expect(await row.getAttribute("title")).toContain(`期待の着順 ${chosen.rank!.expected[rel]!.toFixed(2)}`);
     }
-    // 全員の点数の移動の形（「点 +16,758」）は出さない
+    // 自分の行が先頭
+    await expect(ol.locator(".vw-row:not(.vw-head)").first()).toHaveAttribute("data-seat", String(last.seat));
+    // 全員の点数の移動の形（「点 +16,758」）は出さない。名前の行には推測の値（%・点）を置かない
     await expect(page.locator("[data-part=outlook-delta], [data-part=outlook]")).toHaveCount(0);
     await expect(page.locator(".seatp-head")).not.toContainText(["点"]);
+    await expect(page.locator(".seatp-head")).not.toContainText(["%"]);
     expect(errors).toEqual([]);
   });
 }
@@ -158,10 +164,15 @@ test("cards: the deciding seat's card is full, the others simple; each candidate
     const rows = card.locator(".drow3:not(.drow3-cols)");
     await expect(rows).toHaveCount(Math.min(simple ? 3 : 4, a.policy!.length));
     await expect(card.locator(".drow-bar")).toHaveCount(simple ? 0 : await rows.count());
-    if (simple) await expect(card.locator(".drow-by, .dcard-foot, .drow-rank, .dcard-value")).toHaveCount(0);
+    if (simple) await expect(card.locator(".drow-by, .dcard-foot, .drow-rank")).toHaveCount(0);
+    // 価値は簡易のカードにも出す（2026-12-11 オーナー：各席のカードに価値）
+    await expect(card.locator(".dcard-value")).toHaveCount(typeof a.value === "number" ? 1 : 0);
     const inCard = await card.evaluate((c) => [...c.querySelectorAll(".drow3")].every((r) => r.getBoundingClientRect().bottom <= c.getBoundingClientRect().bottom + 0.5));
     expect(inCard).toBe(true);
-    await expect(rows.filter({ visible: true })).toHaveCount(Math.min(simple ? 3 : page.viewportSize()!.height >= 1080 ? 4 : 3, a.policy!.length));
+    // 入りきらない候補の行は下から隠す（読みと見立ての表がカードの中に入ったので。見えている行は上から続き、少なくとも 2 つ）
+    const vis = await rows.evaluateAll((es) => es.map((e) => !(e as HTMLElement).hidden));
+    expect(vis.indexOf(false) === -1 || vis.slice(vis.indexOf(false)).every((x) => !x)).toBe(true);
+    expect(vis.filter(Boolean).length).toBeGreaterThanOrEqual(Math.min(2, a.policy!.length));
     for (const r of await rows.filter({ visible: true }).all()) {
       const act = (await r.getAttribute("data-action"))!;
       const c = a.predict!.candidates!.find((x) => x.action === act);
@@ -283,29 +294,40 @@ test("the four scenes of the gap wording on the real log: same points, zero gap,
     await pickScene(page, id, mm);
     const tag = await tagOf();
     const v = await page.evaluate(() => window.__stream.view()!);
-    const opp = page.locator("[data-part=outlook-strip] [data-part=gap] .gp-opp");
+    const ol = page.locator(`.dcard[data-seat="${at.seat}"] [data-part=seat-outlook]`);
     const want = [0, 1].map((i) => {
       const t = (at.seat + i + 1) % 3;
-      return phrase(tag(t), gap[i]!, v.seats[at.seat]!.score, v.seats[t]!.score);
+      return phrase(tag(t).slice(1), gap[i]!, v.seats[at.seat]!.score, v.seats[t]!.score);
     });
-    await expect(opp).toHaveText(want);
+    for (const i of [0, 1]) await expect(ol.locator(`.vw-row[data-seat="${(at.seat + i + 1) % 3}"] [data-part=gap]`)).toHaveText(want[i]!);
     console.log(`${name}: ${want.join(" / ")}`);
-    // 帯は 1 行で、右が切れない（逆転の言い方は長い）。CI（Linux）の字は Windows より約 7% 幅がある（1,170 → 1,253 px）ので、
-    // Linux 以外では字を 5% 広げても収まることを確かめる（Linux ではその字のまま測る。広げると二重に数えて落ちた：run 48668838228）
-    const strip = page.locator("[data-part=outlook-strip]");
+    // 言い方は切れない（逆転の言い方は長い。入りきらなければ字を 1 段小さく、それでも入らなければ 2 行に折り返す）。表と見えている候補の行は
+    // カードの中に収まる。CI（Linux）の字は Windows より約 7% 幅があるので、Linux 以外では字を 5% 広げて描き直しても収まることを確かめる
     for (const [w, h] of [[1920, 1080], [2560, 1440], [1280, 720]] as const) {
       await page.setViewportSize({ width: w, height: h });
-      await expect(strip).toBeVisible();
       for (const widen of process.platform === "linux" ? [false] : [false, true]) {
-        if (widen) await strip.evaluate((e) => (e.style.letterSpacing = "0.05em"));
-        const fit = await strip.evaluate((e) => ({
-          content: Math.round([...e.querySelectorAll("*")].reduce((r, c) => Math.max(r, c.getBoundingClientRect().right), 0) - e.getBoundingClientRect().left),
-          width: Math.round(e.clientWidth),
-        }));
-        console.log(`strip ${name} ${w}${widen ? " widened" : ""}: content ${fit.content} / ${fit.width}`);
-        expect(fit.content, `${name} ${w}${widen ? " widened" : ""}`).toBeLessThanOrEqual(fit.width);
-        if (widen) await strip.evaluate((e) => (e.style.letterSpacing = ""));
+        if (widen) await page.addStyleTag({ content: ".vw { letter-spacing: 0.05em !important; }" });
+        await page.evaluate(([e, k]) => window.__stream.hold(e!, k), [mm.event, mm.kyoku]);
+        const fit = await ol.evaluate((e) => {
+          const card = e.closest(".dcard")!;
+          const cb = card.getBoundingClientRect();
+          const cells = [...e.querySelectorAll<HTMLElement>(".vw-g")];
+          const shown = [...card.querySelectorAll<HTMLElement>(".drow3:not(.drow3-cols)")].filter((r) => !r.hidden);
+          return {
+            cut: cells.filter((g) => g.scrollWidth > g.clientWidth + 1 || g.scrollHeight > g.clientHeight + 1).map((g) => `${g.textContent} ${g.scrollWidth}/${g.clientWidth} ${g.scrollHeight}/${g.clientHeight}`),
+            inside: Math.max(e.getBoundingClientRect().bottom, ...shown.map((r) => r.getBoundingClientRect().bottom)) <= cb.bottom + 0.5,
+            rows: shown.length,
+            tight: (e as HTMLElement).dataset.tight ?? "0",
+            wrap: (e as HTMLElement).dataset.wrap ?? "0",
+          };
+        });
+        console.log(`card ${name} ${w}${widen ? " widened" : ""}: rows ${fit.rows}, tight ${fit.tight}, wrap ${fit.wrap}`);
+        expect(fit.cut, `${name} ${w}${widen ? " widened" : ""}`).toEqual([]);
+        expect(fit.inside).toBe(true);
+        expect(fit.rows).toBeGreaterThanOrEqual(1);
       }
+      await page.reload();
+      await pickScene(page, id, mm);
     }
     await page.setViewportSize({ width: 1920, height: 1080 });
     if (name === "even") expect(want.join()).toMatch(/抜け出す.*抜け出される/);
