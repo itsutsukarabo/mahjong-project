@@ -148,31 +148,29 @@ for (const which of ["first kyoku", "oorasu"] as const) {
   });
 }
 
-test("cards: the deciding seat's card is full, the others simple; each candidate shows deal-in, the gap per opponent (− closes, + opens) and my expected rank on one line", async ({ page }) => {
+test("cards: every card is the same table (no full/simple switch); each candidate shows deal-in, the gap per opponent (− closes, + opens) and my expected rank on one line", async ({ page }) => {
   const errors = await open(page, REAL);
   // CI（Linux）の字は Windows より幅がある（2026-12-11 にここで落ちた）。手元でも同じ所を確かめるため、カードの字を 6% 広げて確かめる
-  await page.addStyleTag({ content: ".dcard3 { letter-spacing: 0.06em; }" });
+  await page.addStyleTag({ content: ".dcard { letter-spacing: 0.06em; }" });
   const { last, kyoku, tag, score } = await hold(page, real, LAST_KYOKU);
-  const full = page.locator(`[data-part=decision-card][data-view=full]`);
-  await expect(full).toHaveCount(1);
-  await expect(full).toHaveAttribute("data-seat", String(last.seat));
-  await expect(page.locator(`[data-part=decision-card][data-view=simple]`)).toHaveCount(2);
-  for (const card of await page.locator(".dcard3").all()) {
-    const simple = (await card.getAttribute("data-view")) === "simple";
+  // 2026-12-12 オーナー：詳しい形・簡易の形の切り替えはしない。どのカードも同じ列（見出しの行の並びが同じ）、候補の数も同じ
+  const heads = await page.locator("[data-part=decision-card] .drow3-cols").evaluateAll((es) => es.map((e) => [...e.children].map((c) => c.textContent).join("|")));
+  expect(heads).toHaveLength(3);
+  expect(new Set(heads).size).toBe(1);
+  const per = page.viewportSize()!.height > 800 ? 3 : 2;
+  for (const card of await page.locator("[data-part=decision-card]").all()) {
     const seat = Number(await card.getAttribute("data-seat"));
     const a = [...real].reverse().find((r) => r.seat === seat && r.predict?.candidates && r.event_idx <= last.event_idx && r.kyoku_idx === kyoku)!;
     const rows = card.locator(".drow3:not(.drow3-cols)");
-    await expect(rows).toHaveCount(Math.min(simple ? 3 : 4, a.policy!.length));
-    await expect(card.locator(".drow-bar")).toHaveCount(simple ? 0 : await rows.count());
-    if (simple) await expect(card.locator(".drow-by, .dcard-foot, .drow-rank")).toHaveCount(0);
-    // 価値は簡易のカードにも出す（2026-12-11 オーナー：各席のカードに価値）
+    await expect(rows).toHaveCount(Math.min(per, a.policy!.length));
+    // どの行も 6 つの欄（データがない所は空欄）、どの行にも確信度の棒
+    expect(await rows.evaluateAll((es) => es.map((e) => e.children.length))).toEqual(Array(await rows.count()).fill(6));
+    await expect(card.locator(".drow-bar i")).toHaveCount(await rows.count());
     await expect(card.locator(".dcard-value")).toHaveCount(typeof a.value === "number" ? 1 : 0);
     const inCard = await card.evaluate((c) => [...c.querySelectorAll(".drow3")].every((r) => r.getBoundingClientRect().bottom <= c.getBoundingClientRect().bottom + 0.5));
     expect(inCard).toBe(true);
-    // 入りきらない候補の行は下から隠す（読みと見立ての表がカードの中に入ったので。見えている行は上から続き、少なくとも 2 つ）
-    const vis = await rows.evaluateAll((es) => es.map((e) => !(e as HTMLElement).hidden));
-    expect(vis.indexOf(false) === -1 || vis.slice(vis.indexOf(false)).every((x) => !x)).toBe(true);
-    expect(vis.filter(Boolean).length).toBeGreaterThanOrEqual(Math.min(2, a.policy!.length));
+    // 隠した行はない（候補の数で調整する。全部のカードで同じ数）
+    await expect(card.locator(".drow3[hidden]")).toHaveCount(0);
     for (const r of await rows.filter({ visible: true }).all()) {
       const act = (await r.getAttribute("data-action"))!;
       const c = a.predict!.candidates!.find((x) => x.action === act);
@@ -212,7 +210,7 @@ test("annotations without gap/rank show only the deal-in, never the everyone's-p
   const errors = await open(page, OLD);
   await page.evaluate(() => window.__stream.hold(60, 0));
   await expect(page.locator("[data-part=decision-card]").first()).toBeVisible();
-  await expect(page.locator(".dcard3, [data-part=viewer], [data-part=outlook-strip], [data-part=outlook-delta], [data-part=outlook]")).toHaveCount(0);
+  await expect(page.locator("[data-part=gap], [data-part=change-pt], [data-part=rank-exp], [data-part=viewer], [data-part=outlook-strip], [data-part=outlook-delta], [data-part=outlook]")).toHaveCount(0);
   await expect(page.locator(".seatp-head")).not.toContainText(["点"]);
   expect(errors).toEqual([]);
 });
@@ -314,7 +312,7 @@ test("the four scenes of the gap wording on the real log: same points, zero gap,
           const cells = [...e.querySelectorAll<HTMLElement>(".vw-g")];
           const shown = [...card.querySelectorAll<HTMLElement>(".drow3:not(.drow3-cols)")].filter((r) => !r.hidden);
           return {
-            cut: cells.filter((g) => g.scrollWidth > g.clientWidth + 1 || g.scrollHeight > g.clientHeight + 1).map((g) => `${g.textContent} ${g.scrollWidth}/${g.clientWidth} ${g.scrollHeight}/${g.clientHeight}`),
+            cut: cells.filter((g) => g.scrollWidth > g.clientWidth || g.scrollHeight > g.clientHeight + 1).map((g) => `${g.textContent} ${g.scrollWidth}/${g.clientWidth} ${g.scrollHeight}/${g.clientHeight}`),
             inside: Math.max(e.getBoundingClientRect().bottom, ...shown.map((r) => r.getBoundingClientRect().bottom)) <= cb.bottom + 0.5,
             rows: shown.length,
             tight: (e as HTMLElement).dataset.tight ?? "0",

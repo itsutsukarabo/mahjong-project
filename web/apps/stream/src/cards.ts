@@ -42,7 +42,6 @@ export function displayName(raw: string, runName: string | null): { short: strin
 const ARROW: Record<number, string> = { 0: "↓", 1: "→", 2: "↑", 3: "←" };
 /** 帯の中の並び（左から）：左の席・上の席・下の席・右の席 */
 const ORDER = [3, 2, 0, 1];
-const TOP = 4;
 
 function tilesOf(tiles: string[], cls: string): HTMLElement {
   const box = document.createElement("span");
@@ -86,7 +85,7 @@ export function lastDecisions(all: Annotation[], view: TableView): Map<number, A
  * 相対の席 r の相手は絶対席 (判断した席 + r) mod 人数（三麻の空いた位置は画面の配置だけで、席の番号にはない）。
  * 相手は、画面の席の札と同じ矢印（画面の上の位置）と風で示す。値は注釈のまま（計算しない）
  */
-function dealByEl(by: number[], seat: number, view: TableView, viewSeat: number, runName: string | null): HTMLElement | null {
+function dealByEl(by: number[], seat: number, view: TableView, viewSeat: number, runName: string | null, arrow = true): HTMLElement | null {
   const n = view.seats.length;
   if (by.length !== n - 1) return null;
   const box = document.createElement("span");
@@ -109,7 +108,7 @@ function dealByEl(by: number[], seat: number, view: TableView, viewSeat: number,
     x.dataset.level = p >= 0.1 ? "high" : p >= 0.03 ? "mid" : "low";
     x.title = displayName(s.name, runName).long;
     // inline は詰めて（「←南2%」）、stack は空けて（「←南 2%」）
-    x.textContent = `${ARROW[pos]}${WIND_JA[s.wind] ?? s.wind}${dealByLayout === "inline" ? "" : " "}${pc(p)}`;
+    x.textContent = `${arrow ? ARROW[pos] : ""}${WIND_JA[s.wind] ?? s.wind}${dealByLayout === "inline" ? "" : " "}${pc(p)}`;
     box.append(x);
   });
   if (dealByLayout === "inline") box.append(document.createTextNode("）"));
@@ -125,126 +124,9 @@ export function setDealByLayout(v: string | null): void {
   dealByLayout = v === "stack" ? "stack" : "inline";
 }
 
-function cardEl(a: Annotation, fresh: boolean, pred: PredictEntry | undefined, view: TableView, viewSeat: number, runName: string | null): HTMLElement {
-  const card = document.createElement("div");
-  card.className = fresh ? "dcard dcard-fresh" : "dcard";
-  card.dataset.part = "decision-card";
-  card.dataset.seat = String(a.seat);
-  card.dataset.event = String(a.event_idx);
-  const policy = [...(a.policy ?? [])].sort((x, y) => y[1] - x[1]);
-  const best = policy[0];
-  const chosenP = policy.find(([act]) => act === a.decision)?.[1] ?? null;
-  const differs = best !== undefined && chosenP !== null && chosenP < best[1];
-  const head = document.createElement("div");
-  head.className = "dcard-head";
-  const label = document.createElement("span");
-  label.className = "dcard-label";
-  label.textContent = fresh ? "いまの判断" : "前の判断";
-  head.append(label, actionEl(a.decision));
-  if (chosenP !== null) {
-    const p = document.createElement("span");
-    p.className = "dcard-p";
-    p.textContent = `${Math.round(chosenP * 100)}%`;
-    head.append(p);
-  }
-  card.append(head);
-  if (policy.length > 0) {
-    const list = document.createElement("div");
-    if (pred?.predict.candidates) card.dataset.reads = "1";
-    list.className = "dcard-list";
-    // 相手ごとの放銃の確率（deal_in_by）のある注釈か（s2d の案 1 のモデル。ない注釈は今までどおり合計だけ）
-    const withBy = !!pred?.predict.candidates?.some((c) => Array.isArray(c.deal_in_by));
-    if (withBy) card.dataset.dealInBy = "1";
-    for (const [i, [act, p]] of policy.slice(0, TOP).entries()) {
-      const row = document.createElement("div");
-      row.className = act === a.decision ? "drow drow-chosen" : "drow";
-      row.dataset.action = act;
-      if (pred?.predict.candidates) row.classList.add("drow-reads");
-      const rank = document.createElement("span");
-      rank.className = "drow-rank";
-      rank.textContent = i === 0 ? "★" : String(i + 1);
-      const bar = document.createElement("span");
-      bar.className = "drow-bar";
-      const fill = document.createElement("i");
-      fill.style.width = `${Math.max(1, Math.round(p * 100))}%`;
-      bar.append(fill);
-      // 候補の行の確信度は棒だけで見せる（数字は放銃の欄と重なるので出さない。2026-12-10 オーナー。カードの右上の選んだ行動の数字は残す）
-      bar.title = p >= 0.995 ? "100%" : p < 0.005 ? "0%" : `${(p * 100).toFixed(0)}%`;
-      row.dataset.p = String(p);
-      row.append(rank, actionEl(act), bar);
-      if (pred?.predict.candidates) {
-        // 候補ごとの放銃の確率（打牌・立直の候補だけ。鳴き・見送りなどは空ける）
-        const cand = pred.predict.candidates.find((c) => c.action === act);
-        const di = cand?.deal_in;
-        const d = document.createElement("span");
-        d.className = "drow-deal";
-        if (typeof di === "number") {
-          d.dataset.part = "deal-in";
-          d.dataset.level = di >= 0.1 ? "high" : di >= 0.03 ? "mid" : "low";
-          const total = document.createElement("span");
-          total.className = "drow-deal-total";
-          total.innerHTML = `<small>放銃</small>${pc(di)}`;
-          d.append(total);
-        }
-        // 相手ごとの内訳（deal_in_by のあるモデルだけ）：合計と同じ列に、右そろえで（DEAL_BY：stack は合計の下に 1 人 1 行、
-        // inline は合計の後ろに「（←南 2%・↓西 10%）」）。合計が 1% 未満なら出さない（0% の並びは出さない）
-        if (withBy) {
-          row.classList.add("drow-withby", `drow-by-${dealByLayout}`);
-          const by = cand?.deal_in_by;
-          const e = Array.isArray(by) && typeof di === "number" && di >= 0.005 ? dealByEl(by, a.seat, view, viewSeat, runName) : null;
-          if (e) d.append(e);
-        }
-        row.append(d);
-      }
-      list.append(row);
-    }
-    card.append(list);
-  } else if (a.choices && a.choices.length > 0) {
-    // 確率のない打ち手（ルールベースのボット）：選択肢を並べるだけ（選んだ行動は黄色）
-    const list = document.createElement("div");
-    list.className = "dcard-list";
-    list.dataset.part = "choices";
-    const note = document.createElement("div");
-    note.className = "drow-note";
-    note.textContent = `選択肢 ${a.choices.length} 件（ボットは確率を出さない）`;
-    list.append(note);
-    const chosenFirst = [a.decision, ...a.choices.filter((c) => c !== a.decision)];
-    for (const act of chosenFirst.slice(0, TOP - 1)) {
-      const row = document.createElement("div");
-      row.className = act === a.decision ? "drow drow-plain drow-chosen" : "drow drow-plain";
-      const mark = document.createElement("span");
-      mark.className = "drow-rank";
-      mark.textContent = act === a.decision ? "▶" : "・";
-      row.append(mark, actionEl(act));
-      list.append(row);
-    }
-    card.append(list);
-  }
-  const foot = document.createElement("div");
-  foot.className = "dcard-foot";
-  if (typeof a.value === "number") {
-    const v = document.createElement("span");
-    v.className = "dcard-value";
-    v.textContent = `価値 ${a.value >= 0 ? "+" : ""}${a.value.toFixed(2)}`;
-    foot.append(v);
-  }
-  if (differs) {
-    const d = document.createElement("span");
-    d.className = "dcard-differs";
-    d.dataset.part = "differs";
-    d.textContent = "最大確率ではない手を選んだ";
-    foot.append(d);
-  }
-  card.append(foot);
-  return card;
-}
-
-
 // ---- ③ の点の予測の見せ方（2026-12-10・11 オーナー。STREAM_UI §3.2.1）。注釈の gap・rank・value_outlook のまま ----
 // 全員の点数の移動をそのまま並べる形（「点 +16,758」）は、どの注釈でも出さない（2026-12-11 オーナー）
 
-/** ③ の欄（gap か rank）のある候補か */
-const has3 = (c: PredictCandidate | undefined): boolean => !!c && (Array.isArray(c.gap) || !!c.rank);
 
 /** 相手の札（画面の席の札と同じ矢印と風） */
 function oppTag(target: number, view: TableView, viewSeat: number): string {
@@ -332,88 +214,99 @@ export const ptText = (v: number, sign = true): string =>
   Math.abs(v) < 0.05 ? (sign ? "±0.0pt" : "0.0pt") : `${v > 0 ? (sign ? "+" : "") : "−"}${Math.abs(v).toFixed(1)}pt`;
 
 /**
- * ③ の判断カード（gap・rank のある注釈）：候補ごとに「放銃」「点差（相手ごと、− 詰まる・＋ 開く）」「自分の期待の着順（rank.expected[0]）」を 1 行で。
- * 着順に指を合わせると value_outlook.change（補助）。simple（今判断している席でない左右のカード）：候補は 3 つ、
- * 確信度の棒・順番の数字・放銃の相手ごとの内訳・価値・選んだ行動の確率を省く
+ * 判断カード（STREAM_UI §3.2.3。2026-12-12 オーナー：どのカードも同じ列の表。詳しい形・簡易の形の切り替えはしない）。
+ * 中身はその席の今の時点までの最後の判断（注釈）だけで決まり、その席の次の判断まで変わらない（ほかの席の判断では変わらない）。
+ * 見出し：「いまの判断／前の判断」・選んだ行動・最大確率でない印・価値・選んだ行動の確率。
+ * 読みと見立ての表（reads を渡したとき）：outlookEl。候補の表：どのカードも同じ列「順位・行動・確信度の棒・放銃（合計と相手ごと）・点差・想定pt（なければ着順）」。
+ * データがない所は行・列ごと省かずに空欄（北抜き・鳴き・見送りの放銃、③ より前の注釈の点差・想定pt、ボットの棒など）。
+ * 候補の数は全部のカードで同じ（candidateRows：画面の高さで決める）
  */
-function card3El(a: Annotation, fresh: boolean, pred: PredictEntry, view: TableView, viewSeat: number, runName: string | null, simple: boolean): HTMLElement {
+function decisionCardEl(a: Annotation, fresh: boolean, pred: PredictEntry | undefined, view: TableView, viewSeat: number, runName: string | null, withReads: boolean): HTMLElement {
   const card = document.createElement("div");
-  card.className = `dcard dcard3${fresh ? " dcard-fresh" : ""}${simple ? " dcard3-simple" : ""}`;
+  card.className = fresh ? "dcard dcard-fresh" : "dcard";
   card.dataset.part = "decision-card";
   card.dataset.seat = String(a.seat);
   card.dataset.event = String(a.event_idx);
-  card.dataset.view = simple ? "simple" : "full";
-  card.dataset.reads = "1";
+  const cands = pred?.predict.candidates;
+  if (cands) card.dataset.reads = "1";
   const policy = [...(a.policy ?? [])].sort((x, y) => y[1] - x[1]);
+  const best = policy[0];
   const chosenP = policy.find(([act]) => act === a.decision)?.[1] ?? null;
+  const differs = best !== undefined && chosenP !== null && chosenP < best[1];
+  // 見出し
   const head = document.createElement("div");
   head.className = "dcard-head";
   const label = document.createElement("span");
   label.className = "dcard-label";
   label.textContent = fresh ? "いまの判断" : "前の判断";
   head.append(label, actionEl(a.decision));
-  if (simple && typeof a.value === "number") {
-    // 簡易のカードも価値は出す（2026-12-11 オーナー：各席のカードに価値）
-    const p = document.createElement("span");
-    p.className = "dcard-p";
-    p.innerHTML = `<small class="dcard-value">価値 ${a.value >= 0 ? "+" : ""}${a.value.toFixed(2)}</small>`;
-    head.append(p);
+  if (differs) {
+    const d = document.createElement("span");
+    d.className = "dcard-differs";
+    d.dataset.part = "differs";
+    d.textContent = "最大確率でない";
+    d.title = "最大確率ではない手を選んだ（抽選で選んだとき）";
+    head.append(d);
   }
-  if (chosenP !== null && !simple) {
-    const p = document.createElement("span");
-    p.className = "dcard-p";
-    // 価値は見出しの行に（行を 1 つ空けて、候補 4 つを見立ての帯の下でも収める）
-    p.innerHTML = `${typeof a.value === "number" ? `<small class="dcard-value">価値 ${a.value >= 0 ? "+" : ""}${a.value.toFixed(2)}</small>` : ""}${Math.round(chosenP * 100)}%`;
-    head.append(p);
-  }
+  const p = document.createElement("span");
+  p.className = "dcard-p";
+  const value = typeof a.value === "number" ? `<small class="dcard-value">価値 ${a.value >= 0 ? "+" : ""}${a.value.toFixed(2)}</small>` : "";
+  p.innerHTML = `${value}${chosenP !== null ? `${Math.round(chosenP * 100)}%` : ""}`;
+  if (chosenP === null && (a.choices?.length ?? 0) > 0) p.title = "ボットは確率を出さない";
+  head.append(p);
   card.append(head);
+  // 読みと見立ての表
+  if (withReads) card.append(outlookEl(a, pred, view, viewSeat));
+  // 候補の表
   const list = document.createElement("div");
   list.className = "dcard-list";
+  const withPt = !!cands?.some((c) => typeof c.value_outlook?.change_pt === "number");
+  const withExp = !withPt && !!cands?.some((c) => Array.isArray(c.rank_expected));
   const cols = document.createElement("div");
   cols.className = "drow3 drow3-cols";
-  // 想定ポイントの欄（change_pt）があるカードは「想定pt」、なければ今までどおり期待の着順
-  const withPt = !!pred.predict.candidates?.some((c) => typeof c.value_outlook?.change_pt === "number");
-  cols.innerHTML = `${simple ? "" : "<span></span>"}<span></span>${simple ? "" : "<span></span>"}<span>放銃</span><span title="− 詰まる・＋ 開く">点差</span><span${withPt ? ' title="想定ポイントへの寄与"' : ""}>${withPt ? "想定pt" : "着順"}</span>`;
+  cols.innerHTML = `<span></span><span></span><span></span><span>放銃</span><span title="− 詰まる・＋ 開く">点差</span><span title="${withExp ? "自分の期待の着順" : "想定ポイントへの寄与"}">${withExp ? "着順" : "想定pt"}</span>`;
   list.append(cols);
-  for (const [i, [act, p]] of policy.slice(0, simple ? 3 : TOP).entries()) {
-    const cand = pred.predict.candidates?.find((c) => c.action === act);
+  // 確率のない打ち手（ルールベースのボット）は選択肢を並べる（選んだ行動が先頭。棒・放銃・点差は空欄）
+  const bot = policy.length === 0 && (a.choices?.length ?? 0) > 0;
+  if (bot) list.dataset.part = "choices";
+  const rows: [string, number | null][] = bot ? [a.decision, ...a.choices!.filter((c) => c !== a.decision)].map((x) => [x, null]) : policy;
+  for (const [i, [act, prob]] of rows.slice(0, candidateRows()).entries()) {
+    const cand = cands?.find((c) => c.action === act);
     const row = document.createElement("div");
     row.className = act === a.decision ? "drow3 drow-chosen" : "drow3";
+    if (cands) row.classList.add("drow-reads");
     row.dataset.action = act;
-    if (!simple) {
-      const rank = document.createElement("span");
-      rank.className = "drow-rank";
-      rank.textContent = i === 0 ? "★" : String(i + 1);
-      row.append(rank);
-    }
-    row.append(actionEl(act));
-    if (!simple) {
-      const bar = document.createElement("span");
-      bar.className = "drow-bar";
+    if (prob !== null) row.dataset.p = String(prob);
+    const rank = document.createElement("span");
+    rank.className = "drow-rank";
+    rank.textContent = bot ? (act === a.decision ? "▶" : "・") : i === 0 ? "★" : String(i + 1);
+    // 確信度の棒（数字は棒の title。ボットは空欄）
+    const bar = document.createElement("span");
+    bar.className = "drow-bar";
+    if (prob !== null) {
       const fill = document.createElement("i");
-      fill.style.width = `${Math.max(1, Math.round(p * 100))}%`;
+      fill.style.width = `${Math.max(1, Math.round(prob * 100))}%`;
       bar.append(fill);
-      bar.title = `${Math.round(p * 100)}%`;
-      row.append(bar);
-    }
-    // 放銃（合計。詳しいカードは相手ごとの内訳も）
+      bar.title = prob >= 0.995 ? "100%" : prob < 0.005 ? "0%" : `${Math.round(prob * 100)}%`;
+    } else bar.classList.add("drow-bar-none");
+    // 放銃（合計と相手ごと。打牌・立直の候補だけ。ほかは空欄）
     const d = document.createElement("span");
     d.className = "drow3-deal";
     const di = cand?.deal_in;
     if (typeof di === "number") {
       d.dataset.part = "deal-in";
       d.dataset.level = di >= 0.1 ? "high" : di >= 0.03 ? "mid" : "low";
-      // 合計は縮めない。内訳は幅が足りなければ「…」で切る（CI の Linux の字は Windows より幅があり、はみ出した）
       const total = document.createElement("span");
-      total.className = "drow3-deal-total";
+      total.className = "drow3-deal-total drow-deal-total";
       total.textContent = pc(di);
       d.append(total);
-      if (!simple && Array.isArray(cand?.deal_in_by) && di >= 0.005) {
+      if (Array.isArray(cand?.deal_in_by)) {
+        row.classList.add("drow-withby");
         const prev = dealByLayout;
         dealByLayout = "inline";
-        const e = dealByEl(cand!.deal_in_by!, a.seat, view, viewSeat, runName);
+        // カードの中は風だけ（点差の欄と同じ。矢印は相手の札と行の頭にある。2026-12-12：全部のカードに出すので幅を詰める）
+        const e = di >= 0.005 ? dealByEl(cand!.deal_in_by!, a.seat, view, viewSeat, runName, false) : null;
         dealByLayout = prev;
-        // ③ のカードは括弧を付けない（幅を詰める）
         if (e?.firstChild?.nodeType === Node.TEXT_NODE) e.firstChild.remove();
         if (e?.lastChild?.nodeType === Node.TEXT_NODE) e.lastChild.remove();
         if (e) d.append(e);
@@ -423,84 +316,70 @@ function card3El(a: Annotation, fresh: boolean, pred: PredictEntry, view: TableV
     const m = document.createElement("span");
     m.className = "drow3-gap";
     if (cand?.gap) m.append(gapEl(cand.gap, a.seat, view, viewSeat, false));
-    // 想定ポイントへの寄与（value_outlook.change_pt。指を合わせると期待の着順）。なければ自分の期待の着順（rank.expected[0]）
+    // 想定ポイントへの寄与（change_pt。指を合わせると期待の着順）。pt の欄がない注釈は自分の期待の着順（rank.expected[0]）
     const g = document.createElement("span");
     g.className = "drow3-rank";
     const e0 = cand?.rank_expected?.[0];
     const cp = cand?.value_outlook?.change_pt;
-    if (withPt) {
-      if (typeof cp === "number") {
-        g.dataset.part = "change-pt";
-        g.dataset.sign = cp > 0.05 ? "plus" : cp < -0.05 ? "minus" : "zero";
-        g.textContent = ptText(cp);
-        g.title = `想定ポイントへの寄与${typeof e0 === "number" ? `（期待の着順 ${e0.toFixed(2)}）` : ""}`;
-      }
-    } else if (typeof e0 === "number") {
+    if (typeof cp === "number") {
+      g.dataset.part = "change-pt";
+      g.dataset.sign = cp > 0.05 ? "plus" : cp < -0.05 ? "minus" : "zero";
+      g.textContent = ptText(cp);
+      g.title = `想定ポイントへの寄与${typeof e0 === "number" ? `（期待の着順 ${e0.toFixed(2)}）` : ""}`;
+    } else if (withExp && typeof e0 === "number") {
       g.dataset.part = "rank-exp";
       g.textContent = e0.toFixed(2);
       const ch = cand?.value_outlook?.change;
       g.title = `自分の期待の着順${typeof ch === "number" ? `（V の見込みの局の始まりからの変化 ${ch >= 0 ? "+" : "−"}${Math.abs(ch).toFixed(4)}）` : ""}`;
     }
-    row.append(d, m, g);
+    row.append(rank, actionEl(act), bar, d, m, g);
     list.append(row);
   }
   card.append(list);
   return card;
 }
 
-/**
- * 視点の情報の並べ方（?seatview=a|b。2026-12-11 オーナー：推測の値はすべてその席のカードの中に）。
- * a：どのカードも読みと見立ての表を全部（簡易のカードも着順の確率と点差の言い方を出す）
- * b：今判断している席のカードは表を全部、左右の簡易のカードは着順の確率を省き、点差は短く（「南 −2,354」。言い方と着順は指を合わせたとき）
- */
-let seatView: "a" | "b" = "b";
-export function setSeatView(v: string | null): void {
-  seatView = v === "a" ? "a" : "b";
-}
+/** 候補の表の行の数（全部のカードで同じ。画面の高さで決める：高さ 800px より大きい画面は 3、低い画面は 2） */
+const candidateRows = (): number => (window.innerHeight > 800 ? 3 : 2);
 
 /**
- * その席の AI の読みと見立て（2026-12-11 オーナー：ある席の AI が推測した情報は、すべてその席のカードの中に）。
- * 値はすべて、そのカードの判断（a。その席の、今の時点までの最後の判断）の注釈の predict のまま：
- * 聴牌（相手ごと、reads[].tenpai）・和了（winner、自分と相手）・流局（winner の最後）・着順の確率（選んだ候補の rank）・
- * 点差の言い方（相手ごと、選んだ候補の gap）・想定ポイント（自分、選んだ候補の value_outlook.expected_pt と preset）。
+ * その席の AI の読みと見立ての表（2026-12-11・12 オーナー：ある席の AI が推測した情報は、すべてその席のカードの中に。
+ * どのカードも同じ列、データがない所は空欄）。値はすべて、そのカードの判断の注釈の predict のまま：
+ * 聴牌（相手ごと、reads[].tenpai）・和了（winner）・流局（winner の最後、左上）・着順の確率（選んだ候補の rank）・
+ * 見立て（相手：選んだ候補の gap の言い方、自分：段位と想定ポイント value_outlook.preset・expected_pt）。
  * 席は自分を先に、相手は席の帯と同じ並び（← ↓ →）。札は画面の席の札と同じ矢印と風
  */
-function outlookEl(a: Annotation, pred: PredictEntry, view: TableView, viewSeat: number, short: boolean): HTMLElement | null {
+function outlookEl(a: Annotation, pred: PredictEntry | undefined, view: TableView, viewSeat: number): HTMLElement {
   const n = view.seats.length;
   const me = a.seat;
-  const win = pred.predict.winner && pred.predict.winner.length === n + 1 ? pred.predict.winner : undefined;
-  const reads = pred.predict.reads;
-  const cand = pred.predict.candidates?.find((c) => c.action === a.decision);
+  const win = pred?.predict.winner && pred.predict.winner.length === n + 1 ? pred.predict.winner : undefined;
+  const reads = pred?.predict.reads;
+  const cand = pred?.predict.candidates?.find((c) => c.action === a.decision);
   const rank = cand?.rank;
   const gap = cand?.gap;
   const vo = cand?.value_outlook;
-  const withRank = !!rank && !short;
-  const withGap = Array.isArray(gap) || typeof vo?.expected_pt === "number";
-  if (!win && !reads && !rank && !withGap) return null;
   const box = document.createElement("div");
-  box.className = `vw${withRank ? " vw-rank" : ""}${withGap ? " vw-gap" : ""}${short ? " vw-short" : ""}`;
+  box.className = "vw";
   box.dataset.part = "seat-outlook";
   box.dataset.seat = String(me);
   box.title = "この席の AI が、見えている情報だけから出した読みと見立て（このカードの判断の注釈の値）";
-  // 列は出すものだけ（着順の確率・見立てのない注釈では列を作らない。行の中の数と列の数を合わせる）
-  box.style.gridTemplateColumns = `var(--vw-tag) var(--vw-num) var(--vw-num)${withRank ? " var(--vw-rk)".repeat(n) : ""}${withGap ? " minmax(0, 1fr)" : ""}`;
-  const cell = (cls: string, html = ""): HTMLElement => {
+  box.style.gridTemplateColumns = `var(--vw-tag) var(--vw-num) var(--vw-num)${" var(--vw-rk)".repeat(n)} minmax(0, 1fr)`;
+  const cell = (cls: string, text = ""): HTMLElement => {
     const x = document.createElement("span");
     x.className = cls;
-    x.innerHTML = html;
+    x.textContent = text;
     return x;
   };
-  // 見出しの行：流局の確率は表の左上に
   const head = document.createElement("div");
   head.className = "vw-row vw-head";
   const ryu = cell("vw-tag");
   if (win && typeof win[n] === "number") {
     ryu.dataset.part = "read-ryukyoku";
-    ryu.innerHTML = `流局 ${pc(win[n]!)}`;
+    ryu.textContent = `流局 ${pc(win[n]!)}`;
   }
   head.append(ryu, cell("vw-t", "聴牌"), cell("vw-w", "和了"));
-  if (withRank) for (let k = 1; k <= n; k++) head.append(cell("vw-r", `${k}位`));
-  if (withGap) head.append(cell("vw-g", "見立て"));
+  for (let k = 1; k <= n; k++) head.append(cell("vw-r", `${k}位`));
+  head.append(cell("vw-g", "見立て"));
   box.append(head);
   const others = view.seats
     .map((x) => x.seat)
@@ -513,59 +392,49 @@ function outlookEl(a: Annotation, pred: PredictEntry, view: TableView, viewSeat:
     row.dataset.seat = String(target);
     row.dataset.rel = String(rel);
     const tag = cell("vw-tag", oppTag(target, view, viewSeat));
-    tag.title = rel === 0 ? "この席（自分）" : (view.seats[target] ? displayName(view.seats[target]!.name, null).long : "");
-    // 聴牌（相手だけ。自分の聴牌は読まない）
+    tag.title = rel === 0 ? "この席（自分）" : view.seats[target] ? displayName(view.seats[target]!.name, null).long : "";
+    // 聴牌（相手だけ。自分の聴牌は読まないので空欄）
     const t = cell("vw-t");
     const r = rel === 0 ? undefined : reads?.find((x) => x.seat_rel === rel);
     if (r && typeof r.tenpai === "number") {
       t.dataset.part = "read-tenpai";
       t.dataset.level = view.seats[target]?.riichi ? "riichi" : r.tenpai >= 0.5 ? "high" : "low";
       t.textContent = pc(r.tenpai);
-    } else if (rel === 0) t.textContent = "—";
+    }
     const w = cell("vw-w");
     if (win && typeof win[rel] === "number") {
       w.dataset.part = "read-win";
       w.textContent = pc(win[rel]!);
     }
     row.append(tag, t, w);
-    // 着順の確率（選んだ候補の rank。期待の着順は指を合わせたとき）
     const probs = rank?.[rel];
-    if (withRank) {
-      for (let k = 0; k < n; k++) {
-        const x = cell("vw-r");
-        if (probs && typeof probs[k] === "number") {
-          x.dataset.part = "rank-prob";
-          x.dataset.rank = String(k + 1);
-          x.textContent = pc(probs[k]!);
-        }
-        row.append(x);
+    for (let k = 0; k < n; k++) {
+      const x = cell("vw-r");
+      if (probs && typeof probs[k] === "number") {
+        x.dataset.part = "rank-prob";
+        x.dataset.rank = String(k + 1);
+        x.textContent = pc(probs[k]!);
       }
-    } else if (probs) tag.title += `　着順 ${probs.map((p, k) => `${k + 1}位 ${pc(p)}`).join(" ")}`;
-    if (probs && typeof cand?.rank_expected?.[rel] === "number") row.title = `期待の着順 ${cand.rank_expected[rel]!.toFixed(2)}`;
-    // 見立て：相手は点差の言い方（gap のまま）、自分は段位と想定ポイント（value_outlook のまま）
-    if (withGap) {
-      const g = cell("vw-g");
-      if (rel === 0) {
-        if (typeof vo?.expected_pt === "number") {
-          g.dataset.part = "expected-pt";
-          g.textContent = `${vo.preset ? `${presetRankName(vo.preset)}・` : ""}想定 ${ptText(vo.expected_pt, false)}`;
-          g.title = "この席の想定ポイント（報酬の段位ポイントの期待値の見込み。この局の後）";
-        }
-      } else if (Array.isArray(gap) && typeof gap[rel - 1] === "number") {
-        const v = gap[rel - 1]!;
-        const st = standing(view, me, target);
-        g.dataset.part = "gap";
-        g.dataset.sign = Math.round(v) === 0 ? "zero" : v > 0 ? "plus" : "minus";
-        g.dataset.dir = Math.round(v) === 0 ? "same" : closes(v, st) ? "close" : "open";
-        // 言い方の文（相手は風だけ：「南に 2,354 点詰められる」。矢印は行の頭の札にある）
-        const phrase = gapPhrase(windOf(view, target), v, scoreDiff(view, me, target));
-        if (short) {
-          g.textContent = Math.round(v) === 0 ? "±0" : `${closes(v, st) ? "−" : "+"}${num(v)}`;
-          g.title = gapPhrase(oppTag(target, view, viewSeat), v, scoreDiff(view, me, target));
-        } else g.textContent = phrase;
-      }
-      row.append(g);
+      row.append(x);
     }
+    if (probs && typeof cand?.rank_expected?.[rel] === "number") row.title = `期待の着順 ${cand.rank_expected[rel]!.toFixed(2)}`;
+    const g = cell("vw-g");
+    if (rel === 0) {
+      if (typeof vo?.expected_pt === "number") {
+        g.dataset.part = "expected-pt";
+        g.textContent = `${vo.preset ? `${presetRankName(vo.preset)}・` : ""}想定 ${ptText(vo.expected_pt, false)}`;
+        g.title = "この席の想定ポイント（報酬の段位ポイントの期待値の見込み。この局の後）";
+      }
+    } else if (Array.isArray(gap) && typeof gap[rel - 1] === "number") {
+      const v = gap[rel - 1]!;
+      const st = standing(view, me, target);
+      g.dataset.part = "gap";
+      g.dataset.sign = Math.round(v) === 0 ? "zero" : v > 0 ? "plus" : "minus";
+      g.dataset.dir = Math.round(v) === 0 ? "same" : closes(v, st) ? "close" : "open";
+      // 言い方の文（相手は風だけ：「南に 2,354 点詰められる」。矢印は行の頭の札にある）
+      g.textContent = gapPhrase(windOf(view, target), v, scoreDiff(view, me, target));
+    }
+    row.append(g);
     box.append(row);
   }
   return box;
@@ -575,10 +444,6 @@ function outlookEl(a: Annotation, pred: PredictEntry, view: TableView, viewSeat:
 export function renderSeatBand(host: HTMLElement, view: TableView, all: Annotation[], viewSeat: number, runName: string | null, reads: StreamReads | null = null): void {
   const n = view.seats.length;
   const last = lastDecisions(all, view);
-  // 今判断している席：一番新しい判断の席（そのカードを詳しく、左右は簡易に）
-  let deciding = -1;
-  let decidingEvent = -1;
-  for (const [seat, a] of last) if (a.event_idx > decidingEvent) [deciding, decidingEvent] = [seat, a.event_idx];
   const panels = view.seats
     .map((s) => ({ s, p: relPos(s.seat, viewSeat, n) }))
     .sort((a, b) => ORDER.indexOf(a.p) - ORDER.indexOf(b.p));
@@ -599,21 +464,12 @@ export function renderSeatBand(host: HTMLElement, view: TableView, all: Annotati
     head.append(nm);
     panel.append(head);
     const a = last.get(s.seat);
-    const pa = a ? reads?.at(a) : undefined;
-    const simple = s.seat !== deciding;
     let card: HTMLElement;
-    if (a && pa && pa.predict.candidates?.some(has3)) card = card3El(a, a.event_idx === view.event_idx, pa, view, viewSeat, runName, simple);
-    else if (a) card = cardEl(a, a.event_idx === view.event_idx, pa, view, viewSeat, runName);
+    if (a) card = decisionCardEl(a, a.event_idx === view.event_idx, reads?.at(a), view, viewSeat, runName, !!reads);
     else {
       card = document.createElement("div");
       card.className = "dcard dcard-none";
       card.textContent = "まだ判断なし";
-    }
-    // その席の AI の読みと見立て（判断の見出しの下）
-    const ol = a && pa ? outlookEl(a, pa, view, viewSeat, simple && seatView === "b") : null;
-    if (ol) {
-      card.classList.add("dcard-vw");
-      card.querySelector(".dcard-head")!.after(ol);
     }
     panel.append(card);
     frag.append(panel);
@@ -621,22 +477,29 @@ export function renderSeatBand(host: HTMLElement, view: TableView, all: Annotati
   host.replaceChildren(frag);
   host.style.setProperty("--cols", String(n));
   fitCards(host);
+  // 字体の読み込みの前に測ると幅が違う（読み込んだら測り直す。読み込んだ後は毎回ここを通らない）
+  if (document.fonts.status !== "loaded") void document.fonts.ready.then(() => host.isConnected && fitCards(host));
 }
 
 /**
- * 描いた後に 1 回測って直す（字の幅・高さは OS で違う。CI の Linux の字は約 7% 広い）：
- * 読みと見立ての表の言い方が切れるなら字を 1 段小さく（それでも切れれば折り返す）、カードの高さに入りきらない候補の行は下から隠す（1 行は残す）
+ * 描いた後に 1 回測って直す（字の幅・高さは OS で違う。CI の Linux の字は約 7% 広い）。カードの中身（行・列・候補の数）は変えず、字だけ変える：
+ * 読みと見立ての表の言い方が切れるなら字を 1 段・2 段小さく、それでも切れれば言い方を折り返す。
+ * 折り返してカードの高さに入りきらないときだけ、候補の表の字を詰める（data-squeeze）
  */
 function fitCards(host: HTMLElement): void {
-  const cut = (vw: HTMLElement) => [...vw.querySelectorAll<HTMLElement>(".vw-g")].some((g) => g.scrollWidth > g.clientWidth + 1);
+  // 1px でもはみ出すと「…」になるので、余裕を見ない
+  const cut = (vw: HTMLElement) => [...vw.querySelectorAll<HTMLElement>(".vw-g")].some((g) => g.scrollWidth > g.clientWidth);
   for (const vw of host.querySelectorAll<HTMLElement>(".vw")) {
-    if (!cut(vw)) continue;
-    vw.dataset.tight = "1";
-    // それでも切れるとき（低い画面で逆転の言い方が長いとき）は、言い方を 2 行に折り返す（候補の行が 1 つ減る）
+    delete vw.dataset.tight;
+    delete vw.dataset.wrap;
+    for (const t of ["1", "2"]) {
+      if (!cut(vw)) break;
+      vw.dataset.tight = t;
+    }
     if (cut(vw)) vw.dataset.wrap = "1";
   }
   for (const card of host.querySelectorAll<HTMLElement>(".dcard")) {
-    const rows = [...card.querySelectorAll<HTMLElement>(".drow3:not(.drow3-cols), .dcard-list > .drow")];
-    for (let i = rows.length - 1; i >= 1 && card.scrollHeight > card.clientHeight + 1; i--) rows[i]!.hidden = true;
+    delete card.dataset.squeeze;
+    if (card.scrollHeight > card.clientHeight + 1) card.dataset.squeeze = "1";
   }
 }

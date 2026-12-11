@@ -1,0 +1,214 @@
+// 判断カードの表（STREAM_UI §3.2.3。2026-12-12 オーナー：どのカードも同じ列・空欄・次の判断まで同じ中身）。本物の配信の牌譜 rl-s3-pt・rl-s3-u560 で確かめる
+import { type ChildProcess, execSync, spawn } from "node:child_process";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { type Page, expect, test } from "@playwright/test";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const app = join(here, "..");
+const fixtures = join(app, "..", "replay", "public", "fixtures");
+const T0 = 1795860000;
+const NL = String.fromCharCode(10);
+const PT = "u0000560/mjpy-9090-5332.fresh.greedy";
+const NOPT = "u0000560/mjpy-9090-5268.fresh.greedy";
+
+interface VO {
+  expected: number;
+  change: number;
+  preset?: string;
+  expected_pt?: number;
+  change_pt?: number;
+}
+interface Cand {
+  action: string;
+  rank?: { probs: number[][]; expected: number[] };
+  value_outlook?: VO;
+}
+interface Row {
+  kyoku_idx: number;
+  event_idx: number;
+  seat: number;
+  decision: string;
+  policy?: [string, number][];
+  predict?: { candidates?: Cand[] };
+}
+const rows: Row[] = readFileSync(join(fixtures, "rl-s3-pt.annot.jsonl"), "utf8").trim().split(NL).map((l) => JSON.parse(l) as Row);
+const LAST_KYOKU = Math.max(...rows.map((r) => r.kyoku_idx));
+
+let run = "";
+let dist = "";
+let server: ChildProcess | null = null;
+let base = "";
+
+test.beforeAll(async ({}, info) => {
+  dist = join(app, `dist-test-cards-${info.workerIndex}`);
+  execSync(`pnpm exec vite build --outDir ${dist} --emptyOutDir`, { cwd: app, stdio: "ignore" });
+  run = mkdtempSync(join(tmpdir(), "mj-stream-cards-"));
+  writeFileSync(join(run, "config.json"), JSON.stringify({ name: "s3" }));
+  writeFileSync(join(run, "stats.jsonl"), JSON.stringify({ update: 560, time: T0, elapsed: 100, stage: "3", totals: { kyokus: 1000 }, play: { latest: { hora_rate: 0.27 } } }) + NL);
+  for (const [id, fx] of [[PT, "rl-s3-pt"], [NOPT, "rl-s3-u560"]] as const) {
+    const [u, name] = id.split("/") as [string, string];
+    mkdirSync(join(run, "samples", u), { recursive: true });
+    for (const x of ["mjlog", "annot"]) copyFileSync(join(fixtures, `${fx}.${x}.jsonl`), join(run, "samples", u, `${name}.${x}.jsonl`));
+  }
+  // 7490 番台（Chrome が通さない番号・配信の 5180・8790 を避ける）
+  const port = 7470 + info.workerIndex;
+  base = `http://127.0.0.1:${port}`;
+  server = spawn(process.execPath, [join(app, "server", "main.ts"), "--gen", "none", "--run", run, "--port", String(port), "--poll", "150", "--dist", dist], { stdio: ["ignore", "pipe", "pipe"] });
+  await new Promise<void>((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error("server did not start")), 20_000);
+    server!.stdout!.on("data", (b: Buffer) => {
+      if (String(b).includes("stream: http")) {
+        clearTimeout(t);
+        resolve();
+      }
+    });
+    server!.on("exit", (c) => reject(new Error(`server exited ${c}`)));
+  });
+});
+
+test.afterAll(() => {
+  server?.kill();
+  if (run) rmSync(run, { recursive: true, force: true });
+  if (dist) rmSync(dist, { recursive: true, force: true });
+});
+
+async function open(page: Page, sample: string): Promise<string[]> {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await page.goto(`${base}/?bgm=0&se=0&speed=100000&hold=100000&anim=0`);
+  await expect.poll(() => page.evaluate(() => window.__stream.current()), { timeout: 30_000 }).not.toBeNull();
+  await page.evaluate((id) => window.__stream.pick(id), sample);
+  await expect.poll(() => page.evaluate(() => window.__stream.current())).toBe(sample);
+  return errors;
+}
+
+/** カードの中身（見出しの「いまの判断／前の判断」と、その色を除く）。席の帯の 3 枚 */
+const cards = (page: Page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>("[data-part=decision-card]")].map((c) => ({
+      seat: c.dataset.seat!,
+      event: c.dataset.event ?? "",
+      text: [...c.children].filter((x) => !x.classList.contains("dcard-head")).map((x) => (x as HTMLElement).innerText).join("\n") + "|" + [...c.querySelectorAll(".dcard-head > :not(.dcard-label)")].map((x) => (x as HTMLElement).innerText).join(" "),
+      scores: "",
+    })),
+  );
+
+// 2026-12-12 オーナー（STREAM_UI §3.2.3）：
+// 1. どのカードも同じ列の表（読みと見立ての表・候補の表）。データがない所は行・列ごと省かずに空欄
+// 2. 詳しい形・簡易の形の切り替えをやめる。カードの中身はその席の次の判断まで変わらない（ほかの席の判断では変わらない）
+for (const k of ["first", "oorasu"] as const) {
+  test(`2. a card keeps the same content until that seat's next decision, at every moment of the kyoku (${k})`, async ({ page }) => {
+    test.setTimeout(240_000);
+    const errors = await open(page, PT);
+    const kyoku = k === "first" ? 0 : LAST_KYOKU;
+    const seen = new Map<string, { text: string; at: number; score: string }>();
+    const problems: string[] = [];
+    let compared = 0;
+    for (let e = 0; ; e++) {
+      await page.evaluate(([ev, kk]) => window.__stream.hold(ev!, kk), [e, kyoku]);
+      const v = await page.evaluate(() => window.__stream.view()!);
+      if (v.event_idx < e || v.kyoku_idx !== kyoku) break;
+      // 点差の言い方は今の持ち点の差で決まる（2026-12-11 オーナー）ので、持ち点が変わった（立直の供託）ときは別に数える
+      const score = v.seats.map((s) => s.score).join(",");
+      for (const c of await cards(page)) {
+        const key = `${c.seat}:${c.event}`;
+        const before = seen.get(key);
+        if (!before) seen.set(key, { text: c.text, at: e, score });
+        else if (before.score === score) {
+          compared++;
+          if (before.text !== c.text) problems.push(`seat ${c.seat} decision ${c.event}: changed between ${before.at} and ${e}`);
+        }
+      }
+    }
+    console.log(`${k}: ${seen.size} decisions, ${compared} comparisons`);
+    expect(compared).toBeGreaterThan(100);
+    expect(problems.slice(0, 10)).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+}
+
+test("1. every card has the same columns; cells without data are left blank, never dropped (kita/call/skip rows, my own tenpai)", async ({ page }) => {
+  test.setTimeout(240_000);
+  const errors = await open(page, PT);
+  const n = 3;
+  let blankDeal = 0;
+  let checked = 0;
+  for (const kyoku of [0, 1, 2, LAST_KYOKU]) {
+    const ds = await page.evaluate(async (kk) => {
+      await window.__stream.hold(0, kk);
+      return window.__stream.decisions();
+    }, kyoku);
+    for (const d of ds.filter((_, i) => i % 3 === 0)) {
+      await page.evaluate(([ev, kk]) => window.__stream.hold(ev!, kk), [d.event, kyoku]);
+      const r = await page.evaluate(() =>
+        [...document.querySelectorAll<HTMLElement>("[data-part=decision-card]")].map((c) => ({
+          head: [...c.querySelectorAll(".drow3-cols > *")].map((x) => x.textContent).join("|"),
+          rowCells: [...c.querySelectorAll(".drow3:not(.drow3-cols)")].map((x) => x.children.length),
+          vwCells: [...c.querySelectorAll(".vw-row")].map((x) => x.children.length),
+          vwRows: c.querySelectorAll(".vw-row:not(.vw-head)").length,
+          selfTenpai: c.querySelector<HTMLElement>(".vw-self .vw-t")?.innerText ?? null,
+          blankDeals: [...c.querySelectorAll<HTMLElement>(".drow3:not(.drow3-cols)")].filter((x) => !/^(打|立直)/.test((x as HTMLElement).dataset.action ?? "") || x.querySelector(".drow3-deal")!.textContent === "").filter((x) => x.querySelector(".drow3-deal") && x.querySelector(".drow3-deal")!.textContent === "").length,
+          actions: [...c.querySelectorAll<HTMLElement>(".drow3:not(.drow3-cols)")].map((x) => x.dataset.action ?? ""),
+        })),
+      );
+      // どのカードも同じ見出し（列の並び）。候補の行は 6 つの欄、読みと見立ての表は 3 + 人数 + 1 の欄、行は全員
+      expect(new Set(r.map((x) => x.head)).size).toBe(1);
+      for (const c of r) {
+        expect(c.rowCells.every((x) => x === 6)).toBe(true);
+        expect(c.vwCells.every((x) => x === 3 + n + 1)).toBe(true);
+        expect(c.vwRows).toBe(n);
+        // 自分の行の聴牌は読まないので空欄（欄はある）
+        expect(c.selfTenpai).toBe("");
+        blankDeal += c.blankDeals;
+        checked++;
+      }
+    }
+  }
+  console.log(`cards checked ${checked}, blank deal-in cells ${blankDeal}`);
+  expect(checked).toBeGreaterThan(30);
+  // 北抜き・鳴き・見送りなどの候補の行の放銃は空欄で残る
+  expect(blankDeal).toBeGreaterThan(0);
+  expect(errors).toEqual([]);
+});
+
+test("1. annotations without the points fields keep the same columns, with the gap and points cells blank", async ({ page }) => {
+  const errors = await open(page, NOPT);
+  await page.evaluate(() => window.__stream.hold(60, 0));
+  const r = await page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>("[data-part=decision-card]")].map((c) => ({
+      head: [...c.querySelectorAll(".drow3-cols > *")].map((x) => x.textContent).join("|"),
+      cells: [...c.querySelectorAll(".drow3:not(.drow3-cols)")].map((x) => x.children.length),
+      vw: [...c.querySelectorAll(".vw-row")].map((x) => x.children.length),
+    })),
+  );
+  expect(r).toHaveLength(3);
+  expect(new Set(r.map((x) => x.head)).size).toBe(1);
+  for (const c of r) {
+    expect(c.cells.every((x) => x === 6)).toBe(true);
+    expect(c.vw.every((x) => x === 7)).toBe(true);
+  }
+  expect(errors).toEqual([]);
+});
+
+test("screenshots of the cards (1920×1080 and 2560×1440; the deciding seat and the others; blank cells)", async ({ page }, info) => {
+  test.skip(info.project.name !== "stream", "写しは 1 つの project で撮る（比べない）");
+  for (const [w, h] of [[1920, 1080], [2560, 1440]] as const) {
+    await page.setViewportSize({ width: w, height: h });
+    await open(page, PT);
+    for (const [tag, k] of [["k0", 0], ["oorasu", LAST_KYOKU]] as const) {
+      const ds = await page.evaluate(async (kk) => {
+        await window.__stream.hold(0, kk);
+        return window.__stream.decisions();
+      }, k);
+      // 3 席とも判断がそろった後の、後ろの方の判断 2 つ（今判断している席が替わる前と後）
+      const i = Math.floor(ds.length * 0.7);
+      for (const j of [i, i + 1]) {
+        await page.evaluate(([ev, kk]) => window.__stream.hold(ev!, kk), [ds[j]!.event, k]);
+        await page.locator("#seatband").screenshot({ path: info.outputPath(`cards-${tag}-${w}-${j - i}.png`) });
+      }
+    }
+  }
+});

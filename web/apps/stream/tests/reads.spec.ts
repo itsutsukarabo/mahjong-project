@@ -87,7 +87,7 @@ const layoutProblems = (page: Page) =>
       const r = c.getBoundingClientRect();
       if (c.scrollHeight > c.clientHeight + 1) out.push(`card ${c.dataset.seat} clipped`);
       if (r.bottom > table.top + 0.5) out.push(`card ${c.dataset.seat} overlaps the table`);
-      for (const row of c.querySelectorAll<HTMLElement>(".drow")) {
+      for (const row of c.querySelectorAll<HTMLElement>(".drow3")) {
         if (row.scrollWidth > row.clientWidth + 1) out.push(`card ${c.dataset.seat}: a row overflows`);
         const rr = row.getBoundingClientRect();
         if (rr.bottom > r.bottom + 0.5 || rr.right > r.right + 0.5) out.push(`card ${c.dataset.seat}: a row is cut`);
@@ -137,7 +137,7 @@ test("shows each seat's AI reads inside its own card (tenpai and win chances), d
     // 判断カード：候補ごとの放銃の確率（打牌の候補）
     const a = annot.find((x) => x.kyoku_idx === 0 && x.event_idx === d.event && x.seat === d.seat)!;
     const card = page.locator(`[data-part=decision-card][data-seat="${d.seat}"]`);
-    const rows = await card.locator(".drow").evaluateAll((els) =>
+    const rows = await card.locator(".drow3:not(.drow3-cols)").evaluateAll((els) =>
       els.map((r) => ({ act: (r as HTMLElement).innerText, deal: r.querySelector("[data-part=deal-in]")?.textContent ?? null })),
     );
     // この注釈（s2b-A、予測の作りを直す前のモデル）には deal_in_by がないので、相手ごとの内訳は出ない（合計だけ）
@@ -145,7 +145,7 @@ test("shows each seat's AI reads inside its own card (tenpai and win chances), d
     const withDeal = (a.predict?.candidates ?? []).filter((c) => typeof c.deal_in === "number");
     if (withDeal.length > 0) {
       expect(rows.some((r) => r.deal !== null), `event ${d.event}`).toBe(true);
-      for (const r of rows.filter((x) => x.deal !== null)) expect(withDeal.map((c) => `放銃${pc(c.deal_in!)}`)).toContain(r.deal);
+      for (const r of rows.filter((x) => x.deal !== null)) expect(withDeal.map((c) => pc(c.deal_in!))).toContain(r.deal);
       checked++;
     }
   }

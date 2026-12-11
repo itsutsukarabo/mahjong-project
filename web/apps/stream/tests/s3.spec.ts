@@ -202,7 +202,7 @@ test("① the everyone's-point-move form (「点 +1,230」) is never shown, even
     await page.evaluate(([e, x]) => window.__stream.hold(e!, x), [d.event, k]);
     await expect(page.locator("[data-part=decision-card]").first()).toBeVisible();
     // delta はあるが gap・rank はない注釈：見立ての帯も出さず、カードは放銃だけ
-    await expect(page.locator("[data-part=outlook-delta], [data-part=outlook], [data-part=outlook-strip], .dcard3")).toHaveCount(0);
+    await expect(page.locator("[data-part=outlook-delta], [data-part=outlook], [data-part=outlook-strip], [data-part=gap], [data-part=change-pt], [data-part=rank-exp]")).toHaveCount(0);
     await expect(page.locator(".seatp-head")).not.toContainText(["点"]);
   }
   expect(errors).toEqual([]);
@@ -214,7 +214,7 @@ test("① an annotation with rank but no gap shows everyone's rank probabilities
   await page.evaluate(([e, k]) => window.__stream.hold(e!, k), [at.event, at.kyoku]);
   // 見立ての帯は出さない（2026-12-11 オーナー）。今判断している席のカードの中に、全員の着順の確率
   await expect(page.locator("[data-part=outlook-strip], [data-part=viewer]")).toHaveCount(0);
-  const ol = page.locator("[data-part=decision-card][data-view=full] [data-part=seat-outlook]");
+  const ol = page.locator(`[data-part=decision-card][data-event="${at.event}"] [data-part=seat-outlook]`);
   await expect(ol).toHaveCount(1);
   await expect(ol.locator("[data-part=gap]")).toHaveCount(0);
   const rowsEl = ol.locator(".vw-row:not(.vw-head)");
@@ -232,26 +232,29 @@ test("② ③ the deal-in total and the per-opponent breakdown sit in one column
   // ③ 候補の行の確信度の数字はない（棒は残る）。カードの右上の、選んだ行動の数字は残す
   await expect(page.locator(".drow-p")).toHaveCount(0);
   expect(await page.locator(".drow-reads .drow-bar").count()).toBeGreaterThan(0);
-  await expect(page.locator("[data-part=decision-card] .dcard-p").first()).toHaveText(/^\d+%$/);
+  // 見出しの右：価値（小さく）と選んだ行動の確率（2026-12-12 から全部のカードで同じ）
+  await expect(page.locator("[data-part=decision-card] .dcard-p").first()).toHaveText(/^(価値 [+-]\d\.\d\d)?\d+%$/);
   // ② 合計と内訳が 1 行（同じ欄）で、棒と重ならず、カードからはみ出さない
   // カードに入りきらず隠した行（読みと見立ての表がカードに入ったので。fitCards）は除く
   const rows = await page.locator(".drow-withby:not([hidden])").evaluateAll((els) =>
     els.map((r) => {
       const bar = r.querySelector(".drow-bar")!.getBoundingClientRect();
-      const deal = r.querySelector(".drow-deal")!.getBoundingClientRect();
+      const deal = r.querySelector(".drow3-deal")!.getBoundingClientRect();
       const card = r.closest("[data-part=decision-card]")!.getBoundingClientRect();
       const by = r.querySelector("[data-part=deal-in-by]");
-      const dealEl = r.querySelector(".drow-deal") as HTMLElement;
-      return { cut: dealEl.scrollWidth > dealEl.clientWidth + 1, barW: bar.width, overlap: deal.left < bar.right - 0.5, out: deal.right > card.right + 0.5, text: (r.querySelector(".drow-deal") as HTMLElement).innerText.replace(/\s+/g, ""), by: !!by, oneLine: deal.height < 2 * parseFloat(getComputedStyle(r).fontSize) * 1.6 };
+      const dealEl = r.querySelector(".drow3-deal") as HTMLElement;
+      return { cut: dealEl.scrollWidth > dealEl.clientWidth + 1, barW: bar.width, overlap: deal.left < bar.right - 0.5, out: deal.right > card.right + 0.5, text: (r.querySelector(".drow3-deal") as HTMLElement).innerText.replace(/\s+/g, ""), by: !!by, oneLine: deal.height < 2 * parseFloat(getComputedStyle(r).fontSize) * 1.6 };
     }),
   );
   expect(rows.length).toBeGreaterThanOrEqual(4);
   for (const r of rows) {
     expect(r.overlap, r.text).toBe(false);
     expect(r.cut, `${r.text}: the deal-in column is cut`).toBe(false);
-    expect(r.barW, `${r.text}: the bar keeps some width`).toBeGreaterThan(20);
+    // 2026-12-12 から、どのカードも ③ のカードと同じ列（棒は決まった幅 0.7rem：1080 で約 16px）
+    expect(r.barW, `${r.text}: the bar keeps some width`).toBeGreaterThan(10);
     expect(r.out, r.text).toBe(false);
-    if (r.by) expect(r.text).toMatch(/^放銃(<1|\d+)%（[←→↓][東南西](<1|\d+)%・[←→↓][東南西](<1|\d+)%）$/);
+    // 2026-12-12 から：列の見出しが「放銃」、内訳は風と値（「2%西<1%・東2%」）
+    if (r.by) expect(r.text).toMatch(/^(<1|\d+)%[東南西](<1|\d+)%・[東南西](<1|\d+)%$/);
   }
   expect(errors).toEqual([]);
 });

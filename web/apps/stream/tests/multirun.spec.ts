@@ -222,8 +222,10 @@ test("puts the learning seat at the bottom and shows the RuleBot card without pr
   const d = (await page.evaluate(() => window.__stream.decisions())).find((x) => x.seat === 2)!;
   await page.evaluate((e) => window.__stream.hold(e), d.event);
   const card = page.locator('[data-part=decision-card][data-seat="2"]');
-  await expect(card.locator("[data-part=choices]")).toContainText("ボットは確率を出さない");
-  await expect(card.locator(".drow-bar")).toHaveCount(0);
+  // 2026-12-12：どのカードも同じ列の表。ボットの棒・放銃・点差の欄は空欄（「ボットは確率を出さない」は確率の欄の title）
+  await expect(card.locator("[data-part=choices]")).toBeVisible();
+  await expect(card.locator(".dcard-p")).toHaveAttribute("title", "ボットは確率を出さない");
+  await expect(card.locator(".drow-bar i")).toHaveCount(0);
   await expect(card.locator(".drow-chosen")).toHaveCount(1);
   const clipped = await card.evaluate((c) => c.scrollHeight > c.clientHeight + 1);
   expect(clipped).toBe(false);

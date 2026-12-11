@@ -19,7 +19,7 @@ import { activeCredits, renderCredits } from "./credits";
 import { Se } from "./se";
 import { PerfMonitor, perfLog, perfOverlay, timed } from "./perf";
 import { renderBehavior, renderStage3 } from "./behavior";
-import { StreamReads, displayName, renderSeatBand, setDealByLayout, setSeatView } from "./cards";
+import { StreamReads, displayName, renderSeatBand, setDealByLayout } from "./cards";
 import { type Area, type ControlState, type Controls, createControls, kyokuName } from "./controls";
 import { type PlayingInfo, chooseFallback, playingInfo } from "./fallback";
 import { COLORS, downsample, lineChart, type Series } from "./charts";
@@ -45,7 +45,6 @@ let lightMode = false;
 const flashes = new Flashes();
 /** 下に置く席。URL で指定がなければ、牌譜ごとに学習している席（players の name が「<今の実験>@u…」の席）、なければ席 0 */
 setDealByLayout(params.get("dealby"));
-setSeatView(params.get("seatview"));
 const SEAT: number | null = params.has("seat") ? num("seat", 0) : null;
 type Page = "charts" | "behavior" | "stage3";
 const PAGE: Page | "rotate" = params.get("page") === "charts" || params.get("page") === "behavior" || params.get("page") === "stage3" ? (params.get("page") as Page) : "rotate";

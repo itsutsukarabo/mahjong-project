@@ -213,7 +213,7 @@ test("shows a decision card for every seat's decision, without clipping or overl
         if (c.scrollHeight > c.clientHeight + 1) out.push(`card ${c.dataset.seat} clipped (${c.scrollHeight} > ${c.clientHeight})`);
         if (r.left < 0 || r.top < 0 || r.right > vw || r.bottom > vh) out.push(`card ${c.dataset.seat} outside the screen`);
         if (r.bottom > table.top + 0.5) out.push(`card ${c.dataset.seat} overlaps the table`);
-        for (const row of c.querySelectorAll<HTMLElement>(".drow, .dcard-head, .dcard-foot")) {
+        for (const row of c.querySelectorAll<HTMLElement>(".drow3, .dcard-head")) {
           const rr = row.getBoundingClientRect();
           if (rr.bottom > r.bottom + 0.5 || rr.right > r.right + 0.5) out.push(`card ${c.dataset.seat}: a row is cut`);
         }

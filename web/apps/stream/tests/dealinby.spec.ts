@@ -101,7 +101,7 @@ const clipped = (page: Page) =>
       const r = c.getBoundingClientRect();
       if (c.scrollHeight > c.clientHeight + 1) out.push(`card ${c.dataset.seat} clipped`);
       if (r.bottom > table.top + 0.5) out.push(`card ${c.dataset.seat} overlaps the table`);
-      for (const row of c.querySelectorAll<HTMLElement>(".drow, .drow-by")) {
+      for (const row of c.querySelectorAll<HTMLElement>(".drow3, .drow-by")) {
         if (row.scrollWidth > row.clientWidth + 1) out.push(`card ${c.dataset.seat}: a row overflows`);
         const rr = row.getBoundingClientRect();
         if (rr.bottom > r.bottom + 0.5 || rr.right > r.right + 0.5) out.push(`card ${c.dataset.seat}: a row is cut`);
@@ -151,7 +151,8 @@ for (const view of [0, 1, 2]) {
           continue;
         }
         // 合計は今までどおり
-        expect(r.deal).toBe(`放銃${pc(c.deal_in)}`);
+        // 「放銃」は列の見出し（2026-12-12：どのカードも同じ列の表）
+        expect(r.deal).toBe(pc(c.deal_in));
         if (c.deal_in < 0.005) {
           expect(r.by, `${d.event} ${r.action}: no breakdown under 1%`).toBeNull();
           continue;
@@ -164,8 +165,8 @@ for (const view of [0, 1, 2]) {
           expect(x.seat).toBe(target);
           expect(x.pos).toBe(pos3(target, view));
           expect(x.pos).not.toBe(2); // 三麻の空いた位置（上）の席はない
-          // 既定の並べ方（inline、2026-12-10）は矢印・風と値を詰める（「→南<1%」）
-          expect(x.text).toBe(`${ARROW[x.pos]}${windOf(target)}${pc(c.deal_in_by![x.rel - 1]!)}`);
+          // カードの中は風と値を詰める（「南<1%」。2026-12-12 から矢印は省く：点差の欄と同じ。矢印は data-pos と相手の札）
+          expect(x.text).toBe(`${windOf(target)}${pc(c.deal_in_by![x.rel - 1]!)}`);
           // 画面の席の札の矢印・風と同じ
           const head = await page.locator(`.seatp[data-seat="${target}"] .seatp-head`).innerText();
           expect(head.replace(/\s/g, "")).toContain(`${ARROW[x.pos]}${windOf(target)}`);

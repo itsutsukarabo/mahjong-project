@@ -108,7 +108,7 @@ for (const which of ["first kyoku", "oorasu"] as const) {
   test(`cards show each candidate's contribution to the expected points (change_pt), each card the rank and expected points of its own seat (${which})`, async ({ page }) => {
     const errors = await open(page, PT);
     // CI（Linux）の字の幅を Windows でも確かめる（outlook3.spec と同じ）
-    if (process.platform !== "linux") await page.addStyleTag({ content: ".dcard3 { letter-spacing: 0.06em; }" });
+    if (process.platform !== "linux") await page.addStyleTag({ content: ".dcard { letter-spacing: 0.06em; }" });
     const m = moment(rows, which === "oorasu" ? LAST_KYOKU : 0);
     await hold(page, m);
     // 見立ての帯：判断した席の段位と想定ポイント（選んだ候補の expected_pt）
@@ -119,7 +119,7 @@ for (const which of ["first kyoku", "oorasu"] as const) {
     await expect(mine).toHaveText(`${DAN[vo.preset!]}・想定 ${ptText(vo.expected_pt!).replace("+", "")}`);
     await expect(page.locator("[data-part=outlook-strip]")).toHaveCount(0);
     // どのカードも、その席の注釈の想定ポイント（自分の分）
-    for (const card of await page.locator(".dcard3").all()) {
+    for (const card of await page.locator("[data-part=decision-card]").all()) {
       const seat = Number(await card.getAttribute("data-seat"));
       const a = [...rows].reverse().find((r) => r.seat === seat && r.predict?.candidates && r.kyoku_idx === m.kyoku && r.event_idx <= m.event)!;
       const c = a.predict!.candidates!.find((x) => x.action === a.decision)!;
@@ -127,7 +127,7 @@ for (const which of ["first kyoku", "oorasu"] as const) {
     }
     // カード：どの候補の行も change_pt（指を合わせると期待の着順）
     let checked = 0;
-    for (const card of await page.locator(".dcard3").all()) {
+    for (const card of await page.locator("[data-part=decision-card]").all()) {
       const seat = Number(await card.getAttribute("data-seat"));
       const a = [...rows].reverse().find((r) => r.seat === seat && r.predict?.candidates && r.kyoku_idx === m.kyoku && r.event_idx <= m.event)!;
       await expect(card.locator(".drow3-cols span").last()).toHaveText("想定pt");
@@ -217,7 +217,7 @@ test("the longest wording (overtaking both ways, 5 digits) and the expected poin
         const card = e.closest(".dcard")!.getBoundingClientRect();
         const cells = [...e.querySelectorAll<HTMLElement>(".vw-g, .vw-t, .vw-w, .vw-r")];
         return {
-          cut: cells.filter((g) => g.scrollWidth > g.clientWidth + 1 || g.scrollHeight > g.clientHeight + 1).map((g) => g.textContent),
+          cut: cells.filter((g) => g.scrollWidth > g.clientWidth || g.scrollHeight > g.clientHeight + 1).map((g) => g.textContent),
           inside: e.getBoundingClientRect().bottom <= card.bottom + 0.5,
           tight: (e as HTMLElement).dataset.tight ?? "0",
           wrap: (e as HTMLElement).dataset.wrap ?? "0",
