@@ -12,6 +12,8 @@ import { Flashes, type FlashUse, WIND_JA, captureRects, chooseLayout, computeMet
 import { type AutoSettings, type BandMode, type DrawnUse, autoAction, cuesBetween, gameButtons, slotAction } from "@mj/table-model";
 
 const params = new URLSearchParams(location.search);
+/** 手牌と晒した牌の置き方（REPLAY_UI §3.1、2026-12-12）：?handblock=ends で前の形、?meldfit=pon で案 B（既定は 1 つのかたまり・案 A） */
+const BLOCK = { handBlock: params.get("handblock") === "ends" ? "ends" : "center", meldFit: params.get("meldfit") === "pon" ? "pon" : "kan" } as const;
 const NAMES = { human: "あなた", opponent: "RuleBot" };
 /** 学習したモデルの写しの置き場所（web/scripts/copy-models.mjs が写す。git には入れない） */
 const MODEL_BASE = new URL("models/", location.href).href;
@@ -115,7 +117,7 @@ function draw(animate: boolean): void {
   if (!v || !config) return;
   const host = $("table");
   const kind = chooseLayout(window.innerWidth, window.innerHeight);
-  const metrics = computeMetrics(host.clientWidth, host.clientHeight, 3, kind);
+  const metrics = computeMetrics(host.clientWidth, host.clientHeight, 3, kind, BLOCK);
   const before = animate && animOn ? captureRects(host) : null;
   const m = meta();
   render(host, v, {

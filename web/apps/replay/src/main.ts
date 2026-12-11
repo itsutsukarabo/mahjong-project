@@ -47,6 +47,8 @@ const tilesReady = prepareTiles(new URLSearchParams(location.search).get("tiles"
 
 const engine = new Engine();
 const params = new URLSearchParams(location.search);
+/** 手牌と晒した牌の置き方（REPLAY_UI §3.1、2026-12-12）：?handblock=ends で前の形、?meldfit=pon で案 B（既定は 1 つのかたまり・案 A） */
+const BLOCK = { handBlock: params.get("handblock") === "ends" ? "ends" : "center", meldFit: params.get("meldfit") === "pon" ? "pon" : "kan" } as const;
 let model: ReplayModel | null = null;
 let mode: SelectionMode | null = null;
 let annotLoaded = false;
@@ -98,7 +100,7 @@ function draw(animate = false): void {
   if (kind === "landscape" && window.innerWidth < 1200) document.body.dataset.narrow = "1";
   else delete document.body.dataset.narrow;
   const host = $("table");
-  const metrics = computeMetrics(host.clientWidth, host.clientHeight, model.meta.num_players, kind);
+  const metrics = computeMetrics(host.clientWidth, host.clientHeight, model.meta.num_players, kind, BLOCK);
   const seat = viewSeat();
   const showAi = $<HTMLInputElement>("ai").checked;
   const here = model.annotations;

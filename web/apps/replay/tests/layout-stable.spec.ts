@@ -1,4 +1,5 @@
-// 手牌がずれないこと（2026-12-10 オーナー：REPLAY_UI §3、GAME_UI §2.1）。手牌は帯の始まりの端に、副露・抜いた北は反対の端にそろえる。
+// 手牌がずれないこと（2026-12-10 オーナー：REPLAY_UI §3、GAME_UI §2.1）。2026-12-12 から手牌と晒した牌を 1 つのかたまりで中央に（副露 1 つに手牌 3 枚分の枠。案 A）。
+// 他家のかたまりが帯の中央にあることも確かめる。
 // 牌譜（③ の自己対戦の半荘 rl-s3-hanchan：ポン 18・北抜き 19・暗槓 3・加槓 3）の全部の局の全部のイベントを 1 手ずつ進め、
 // 進める前と後の画面の位置（data-key の要素の中心）を比べる。3 人とも（下の席と左右の帯）、PC の大きさと 1920×1080 で：
 // - 手牌：前と後で同じ牌が続く所（左から、最初に違う牌の手前まで）は動かない。ツモ・ツモ切り・ツモった北の北抜きでは全部動かない
@@ -17,6 +18,8 @@ interface Snap {
   at: Record<string, [number, number]>;
   /** 席 → 北の置き場の中心 */
   kita: Record<string, [number, number]>;
+  /** 帯の中央からずれた他家のかたまり */
+  off: string[];
 }
 
 async function snap(page: Page): Promise<Snap> {
@@ -34,7 +37,24 @@ async function snap(page: Page): Promise<Snap> {
       const b = e.getBoundingClientRect();
       if (seat !== undefined) kita[seat] = [r2(b.left + b.width), r2(b.top + b.height / 2)];
     }
-    return { kyoku: v.kyoku_idx, event: v.event_idx, type: v.event_type, actor: v.actor, hands: v.seats.map((s) => s.hand), at, kita };
+    // 1 つのかたまり（REPLAY_UI §3.1、2026-12-12）：他家の帯の中で、手牌から北の置き場までが帯の中央にある（帯の長い向きで比べる）
+    const off: string[] = [];
+    for (const st of document.querySelectorAll<HTMLElement>("#table .strip")) {
+      const sb = st.getBoundingClientRect();
+      const kids = [...st.querySelectorAll<HTMLElement>(".hand-group > *")].map((e) => e.getBoundingClientRect());
+      const vertical = sb.height > sb.width;
+      const lo = Math.min(...kids.map((b) => (vertical ? b.top : b.left)));
+      const hi = Math.max(...kids.map((b) => (vertical ? b.bottom : b.right)));
+      const c = vertical ? sb.top + sb.height / 2 : sb.left + sb.width / 2;
+      if (Math.abs((lo + hi) / 2 - c) > 2) off.push(`strip ${st.dataset.seat} off centre by ${Math.round((lo + hi) / 2 - c)}`);
+      // 手牌（ツモ牌の置き場を含む）と晒した牌は隣り合う（間は牌 1 枚分より狭い。前の形のように反対の端に離れない）
+      const h = st.querySelector(".hand-group > .hand")!.getBoundingClientRect();
+      const x = st.querySelector(".hand-group > .exposed")!.getBoundingClientRect();
+      const tile = st.querySelector(".hand .tile")?.getBoundingClientRect();
+      const between = vertical ? Math.max(x.top - h.bottom, h.top - x.bottom) : Math.max(x.left - h.right, h.left - x.right);
+      if (tile && between > Math.min(tile.width, tile.height)) off.push(`strip ${st.dataset.seat}: hand and melds ${Math.round(between)}px apart`);
+    }
+    return { kyoku: v.kyoku_idx, event: v.event_idx, type: v.event_type, actor: v.actor, hands: v.seats.map((s) => s.hand), at, kita, off };
   });
 }
 
@@ -90,6 +110,7 @@ for (const [w, h] of [[0, 0], [1920, 1080]] as const) {
           kakanMeld = i >= 0 ? `m:${after.actor}:${i}` : null;
         }
         problems.push(...moved(before, after, kakanMeld));
+        problems.push(...after.off.map((x) => `${after.kyoku}:${after.event} ${x}`));
         before = after;
       }
     }
@@ -111,7 +132,7 @@ for (const [w, h] of [[0, 0], [1920, 1080]] as const) {
       const t = document.querySelector("#table")!.getBoundingClientRect();
       return { row: r.left + r.width / 2, board: b.left + b.width / 2, gapL: r.left - t.left, gapR: t.right - r.right };
     });
-    // 取っておく幅（手牌 14 枚＋ツモ牌＋副露と北の置き場）ごと、卓の中央に（2026-12-10 オーナー）
+    // 手牌と晒した牌のかたまりごと、卓の中央に（2026-12-10・12 オーナー）
     expect(Math.abs(c.row - c.board)).toBeLessThanOrEqual(2);
     // 取っておく幅が卓の幅いっぱいにならない（いっぱいだと中央でも手牌が左端に寄って見える。1ca936c の時の配信の画面）
     expect(Math.min(c.gapL, c.gapR)).toBeGreaterThan(20);

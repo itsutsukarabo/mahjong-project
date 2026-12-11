@@ -138,12 +138,12 @@ async function snap(page: Page) {
     // 他家の帯の牌の幅（帯に入りきらなくなると、render-2d が全員の帯の牌をそろえて縮める）
     const tw: Record<string, string> = {};
     for (const e of document.querySelectorAll<HTMLElement>("#table .strip[data-seat]")) tw[e.dataset.seat!] = e.style.getPropertyValue("--tw");
-    // 下の席の手牌のかたまりと、副露・北の置き場（2026-12-11 オーナー：手牌は卓の中央、副露・北は卓の右の余白に積む）
+    // 下の席の手牌と晒した牌のかたまり（2026-12-12 オーナー：手牌・副露・北を 1 つのかたまりで卓の中央に。REPLAY_UI §3.1）
     const row = document.querySelector("#table .self-row")!.getBoundingClientRect();
     const board = document.querySelector("#table [data-part=board]")!.getBoundingClientRect();
     const stage = document.querySelector("#table .stage")!.getBoundingClientRect();
-    const side = document.querySelector("#table .self-melds-side")?.getBoundingClientRect();
-    const geo = { row: (row.left + row.right) / 2, board: (board.left + board.right) / 2, sideL: side?.left ?? null, sideR: side?.right ?? null, sideT: side?.top ?? null, boardR: board.right, stageR: stage.right, stageT: stage.top };
+    const melds = document.querySelector("#table .self-row .self-melds")?.getBoundingClientRect();
+    const geo = { row: (row.left + row.right) / 2, board: (board.left + board.right) / 2, inRow: !!melds && melds.left >= row.left - 0.5 && melds.right <= row.right + 0.5, stageL: stage.left, stageR: stage.right, rowL: row.left, rowR: row.right };
     return { kyoku: v.kyoku_idx, event: v.event_idx, type: v.event_type, actor: v.actor, hands: v.seats.map((s) => s.hand), melds: v.seats.map((s) => s.melds.map((m) => m.type)), at, kita, tw, geo };
   });
 }
@@ -166,10 +166,10 @@ test("on the stream too, hands, melds and the north slot do not move as tiles ar
       if (after.event !== e || after.kyoku !== before.kyoku) break;
       seen.add(after.type);
       const where = `${k}:${e} ${after.type}`;
-      // 手牌のかたまりは卓の中央。副露・北は卓（他家の帯を含む盤）の右の余白に入り、画面の外に出ない
+      // 手牌と晒した牌のかたまりは卓の中央、副露・北の置き場は手牌と同じ行の中、画面の外に出ない
       const g = after.geo;
-      if (Math.abs(g.row - g.board) > 2) problems.push(`${where}: the hand row is not centred (${g.row} vs ${g.board})`);
-      if (g.sideL === null || g.sideL < g.boardR - 0.5 || g.sideR! > g.stageR + 0.5 || g.sideT! < g.stageT) problems.push(`${where}: the melds column leaves the right margin (${JSON.stringify(g)})`);
+      if (Math.abs(g.row - g.board) > 2) problems.push(`${where}: the hand block is not centred (${g.row} vs ${g.board})`);
+      if (!g.inRow || g.rowL < g.stageL - 0.5 || g.rowR > g.stageR + 0.5) problems.push(`${where}: the melds leave the hand row (${JSON.stringify(g)})`);
       const shrunk = Object.keys(after.tw).some((x) => after.tw[x] !== before.tw[x]);
       if (shrunk) resized.push(where);
       for (let seat = 0; seat < before.hands.length; seat++) {

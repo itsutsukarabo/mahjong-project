@@ -3,7 +3,7 @@
 import type { ReplayMeta, SeatView, TableView } from "@mj/log-types";
 import { type AnnotationLayout, type ChoiceView, type SelectionMode, bandSlots, meldLayout, placeKey } from "@mj/table-model";
 import { WIND_JA, actionLabel, pct } from "./labels";
-import { DIR, type Metrics, ROT, relPos, tileH } from "./layout";
+import { DIR, type HandBlock, type MeldFit, type Metrics, ROT, relPos, slotMeldW, tileH } from "./layout";
 import { el, meldEl } from "./dom";
 import { gameEndEl, resultEl } from "./result";
 import { type TileRenderer, tilesNow } from "./tiles";
@@ -81,7 +81,20 @@ function sized(e: HTMLElement, w: number): HTMLElement {
  * 手牌は「13 − 3 × 副露の数」枚とツモ牌 1 枚の形で数える（ツモ・鳴いた直後で牌の大きさが変わらないように。
  * 変わるのは副露・北抜きが増えたときだけ）
  */
-export function stripLength(s: SeatView, n: number, w: number): number {
+export function stripLength(s: SeatView, n: number, w: number, block: HandBlock = "ends", fit: MeldFit = "kan"): number {
+  if (block === "center") {
+    // 1 つのかたまり：手牌 13 枚分とツモ牌の置き場（副露 1 つで手牌 3 枚分が副露の枠になるので、合わせた長さは変わらない）。
+    // 枠からはみ出す副露（案 B の暗槓・大明槓）はその分だけ長い
+    const mw = slotMeldW(3 * (w + 1), fit);
+    let len = 13 * (w + 1) - 1 + w * 1.35 + w * 0.3;
+    s.melds.forEach((m) => {
+      let mlen = 0;
+      for (const slot of meldLayout(m, s.seat, n)) mlen += slot.some((t) => t.sideways) ? tileH(mw) : mw;
+      len += Math.max(0, mlen - 3 * (w + 1));
+    });
+    if (s.kita.length > 0 || n === 3) len += mw * 0.3 + mw + 29;
+    return len;
+  }
   const h = tileH(w);
   const k = Math.max(13 - 3 * s.melds.length, s.hand.length - (s.drawn === null ? 1 : 0));
   let len = k * w + Math.max(0, k - 1);
@@ -97,9 +110,9 @@ export function stripLength(s: SeatView, n: number, w: number): number {
 }
 
 /** 帯に入る牌の幅：既定の幅で入らなければ、入るまで 1px ずつ縮める */
-export function fitStrip(s: SeatView, n: number, w: number, len: number): number {
+export function fitStrip(s: SeatView, n: number, w: number, len: number, block: HandBlock = "ends", fit: MeldFit = "kan"): number {
   let x = w;
-  while (x > 8 && stripLength(s, n, x) > len - 2) x--;
+  while (x > 8 && stripLength(s, n, x, block, fit) > len - 2) x--;
   return x;
 }
 
@@ -132,8 +145,8 @@ function kitaSlot(s: SeatView, n: number, tiles: TileRenderer): HTMLElement | nu
  * 副露と抜いた北は反対の端にそろえ（exposed、margin-left: auto）、増えるときは手牌の側へ伸びる。牌の数が変わっても、
  * 残っている手牌と今ある晒した牌は動かない（2026-12-10 オーナー。手出しで抜けた所を詰めるのは GAME_UI §2.1 のとおり）
  */
-function handGroup(s: SeatView, n: number, show: boolean, tiles: TileRenderer): HTMLElement {
-  const row = el("div", "hand-group");
+function handGroup(s: SeatView, n: number, show: boolean, tiles: TileRenderer, block?: { w: number; fit: MeldFit }): HTMLElement {
+  const row = el("div", block ? "hand-group hand-group-center" : "hand-group");
   const hand = el("span", "hand");
   hand.dataset.part = "hand";
   s.hand.forEach((t, i) => hand.append(tiles.render(show ? t : "?", { key: placeKey({ kind: "hand", seat: s.seat, index: i }) })));
@@ -149,6 +162,15 @@ function handGroup(s: SeatView, n: number, show: boolean, tiles: TileRenderer): 
   const k = kitaSlot(s, n, tiles);
   if (k) exposed.append(k);
   row.append(exposed);
+  if (block) {
+    // 1 つのかたまりを中央に（REPLAY_UI §3.1、2026-12-12）：手牌は「13 − 3 × 副露の数」枚とツモ牌の置き場の幅を取り、
+    // 副露は 1 つに手牌 3 枚分の枠（牌の間の 1px を含む）。北の置き場も取っておく。幅の和は副露の数によらない
+    const slot = 3 * (block.w + 1);
+    const left = Math.max(0, 13 - 3 * s.melds.length);
+    hand.style.minWidth = `${left * (block.w + 1) - 1 + Math.round(block.w * 1.35)}px`;
+    sized(exposed, slotMeldW(slot, block.fit));
+    for (const m of melds.children) (m as HTMLElement).style.minWidth = `${slot}px`;
+  }
   return row;
 }
 
@@ -255,7 +277,7 @@ function boardEl(view: TableView, opts: RenderOptions, tiles: TileRenderer, turn
   // 他家の手牌の帯の牌の幅：どれかの席が入りきらなければ、全員そろえて縮める（席ごとに大きさが違うと見づらい）
   const stripW = m.layout !== "landscape" ? m.ow : Math.min(m.ow, ...view.seats.map((s) => {
     const p = relPos(s.seat, opts.viewSeat, n);
-    return p === 0 ? m.ow : fitStrip(s, n, m.ow, p === 2 ? m.cross : m.stripLen);
+    return p === 0 ? m.ow : fitStrip(s, n, m.ow, p === 2 ? m.cross : m.stripLen, m.handBlock, m.meldFit);
   }));
   for (const s of view.seats) {
     const p = relPos(s.seat, opts.viewSeat, n);
@@ -277,7 +299,7 @@ function boardEl(view: TableView, opts: RenderOptions, tiles: TileRenderer, turn
         const strip = sized(place(el("div", "strip"), x, y, len, m.od, ROT[p]), stripW);
         strip.dataset.seat = String(s.seat);
         strip.classList.add("seat");
-        strip.append(handGroup(s, n, opts.devMode || s.seat === opts.viewSeat, tiles));
+        strip.append(handGroup(s, n, opts.devMode || s.seat === opts.viewSeat, tiles, m.handBlock === "center" ? { w: stripW, fit: m.meldFit } : undefined));
         board.append(strip);
       }
       // 名前：その席の手牌の始まる側の角（下＝左下、右＝右下、上＝右上、左＝左上）
@@ -322,7 +344,7 @@ function oppRowsEl(view: TableView, opts: RenderOptions, tiles: TileRenderer, tu
     row.dataset.seat = String(s.seat);
     row.style.height = `${m.oppRowH}px`;
     if (turn === s.seat) row.classList.add("opp-turn");
-    row.append(plateEl(view, s, turn, ARROW[p], !opts.rankless?.includes(s.seat)), handGroup(s, n, opts.devMode, tiles));
+    row.append(plateEl(view, s, turn, ARROW[p], !opts.rankless?.includes(s.seat)), handGroup(s, n, opts.devMode, tiles, m.handBlock === "center" ? { w: m.ow, fit: m.meldFit } : undefined));
     box.append(row);
   }
   return box;
@@ -434,12 +456,16 @@ function selfEl(view: TableView, opts: RenderOptions, tiles: TileRenderer, turn:
   if (!s) return box;
   box.dataset.seat = String(s.seat);
   const n = view.seats.length;
-  const mode = m.layout === "landscape" ? m.selfMelds : "row";
-  const meldBox = sized(el("div", `self-melds self-melds-${mode}`), mode === "side" ? m.sideMw : m.mw);
+  // 横画面の自分の行：selfMelds（配信の案 A・B）か、1 つのかたまり（handBlock "center"、2026-12-12）か、今までの形
+  const mode = m.layout !== "landscape" ? "row" : m.selfMelds !== "row" ? m.selfMelds : m.handBlock === "center" ? "center" : "row";
+  // 1 つのかたまり：副露 1 つに手牌 3 枚分の枠（帯の区画は間がないので 3 × 手牌の幅）。副露の牌はその枠に入る大きさ
+  const slotW = 3 * m.hw;
+  const meldBox = sized(el("div", `self-melds self-melds-${mode}`), mode === "side" ? m.sideMw : mode === "center" ? slotMeldW(slotW, m.meldFit) : m.mw);
   meldBox.dataset.part = "melds";
   // 副露は右から左へ（最初の副露が一番右）。北抜きは副露とは別に、その右
   const inner = el("span", "melds");
   s.melds.forEach((x, i) => inner.append(meldEl(x, s.seat, n, tiles, placeKey({ kind: "meld", seat: s.seat, index: i }), placeKey({ kind: "kakan", seat: s.seat, index: i }), drawnOf(s.seat, i))));
+  if (mode === "center") for (const x of inner.children) (x as HTMLElement).style.minWidth = `${slotW}px`;
   meldBox.append(inner);
   // 北の置き場は三麻なら北を抜く前から取っておく（抜いたときに副露が動かない）。案 A は下から積むので北の置き場を先に（一番下）
   const k = kitaSlot(s, n, tiles);
@@ -456,7 +482,7 @@ function selfEl(view: TableView, opts: RenderOptions, tiles: TileRenderer, turn:
   const row = el("div", "self-row");
   // 行の幅は画面の大きさだけで決め（牌の数で変えない：手牌は行の左端、副露・北は右端にそろえるので、牌の数が変わっても動かない）、
   // 卓の中央にそろえる（2026-12-10）
-  if (m.layout === "landscape") row.style.width = `${Math.round(selfRowWidth(m))}px`;
+  if (m.layout === "landscape" && mode !== "center") row.style.width = `${Math.round(selfRowWidth(m))}px`;
   row.style.setProperty("--tw", `${m.hw}px`);
   row.style.setProperty("--th", `${m.hh}px`);
   for (const [k, v] of Object.entries(activeTiles?.vars?.(m.hw) ?? {})) row.style.setProperty(k, v);
@@ -476,8 +502,13 @@ function selfEl(view: TableView, opts: RenderOptions, tiles: TileRenderer, turn:
     col.append(t, cell);
     hand.append(col);
   }
+  if (mode === "center") {
+    // 手牌の帯は「13 − 3 × 副露の数」枚とツモ牌の置き場（隙間 0.4 枚＋1 枚）の幅を取る（行の幅が副露の数によらない）
+    hand.style.minWidth = `${(Math.max(0, 13 - 3 * s.melds.length) + 1.4) * m.hw}px`;
+    row.classList.add("self-row-center");
+  }
   row.append(hand);
-  if (mode === "row" && m.layout === "landscape") row.append(meldBox);
+  if ((mode === "row" || mode === "center") && m.layout === "landscape") row.append(meldBox);
   if (mode === "above") {
     // 案 B：手牌の上の段（手牌と同じ幅、右端にそろえる。高さは決めておくので副露が増えても手牌は動かない）
     const above = el("div", "self-above");

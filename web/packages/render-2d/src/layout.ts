@@ -64,7 +64,25 @@ export interface Metrics {
   selfMelds: SelfMelds;
   /** selfMelds が "side" のとき、卓の右の余白に積む副露の牌の幅（余白に加槓が入る大きさ） */
   sideMw: number;
+  /** 手牌と晒した牌の置き方（LayoutOptions.handBlock） */
+  handBlock: HandBlock;
+  /** 副露の枠に入れる副露の形（LayoutOptions.meldFit） */
+  meldFit: MeldFit;
 }
+
+/**
+ * 手牌と晒した牌（副露・抜いた北）の置き方（REPLAY_UI §3.1）。
+ * - "ends"：手牌は帯（下の席は行）の始まりの端、晒した牌は反対の端（2026-12-10 の形）
+ * - "center"：手牌と晒した牌を 1 つのかたまりにして中央にそろえる（2026-12-12 オーナー）。副露 1 つに手牌 3 枚分の枠を取る
+ *   （ポン・槓で手牌が 3 枚減り、枠が 1 つ増えるので、かたまりの幅は変わらない）。ツモ牌の置き場と北の置き場も取っておく
+ */
+export type HandBlock = "ends" | "center";
+/**
+ * 副露の枠（手牌 3 枚分）に入れる副露の牌の大きさ（handBlock "center"）。
+ * - "kan"（案 A）：大明槓（3 枚＋横向き 1 枚）まで枠に入る大きさ（手牌の約 0.68 倍）。どの鳴きでも晒した牌・手牌は動かない
+ * - "pon"（案 B）：ポン・加槓（2 枚＋横向き 1 枚）まで入る大きさ（約 0.89 倍）。暗槓・大明槓は枠からはみ出し、かたまりが広がるので中央に寄せ直す（はみ出した分の半分だけ動く）
+ */
+export type MeldFit = "kan" | "pon";
 
 /**
  * 自分の副露・抜いた北をどこに置くか（横画面）。
@@ -123,10 +141,10 @@ function landscape(width: number, height: number, n: number, opts: LayoutOptions
       const cy = top + topArm + Math.round(b.center / 2);
       const stripLen = n === 4 ? b.cross : armsH;
       const stripCy = n === 4 ? cy : top + Math.round(armsH / 2);
-      return { ...b, ow, oh, od, hw, hh, mw, mh, bandH, listH, boardW, boardH, cx: Math.round(boardW / 2), cy, stripGap, topArm, stripLen, stripCy, oppRowH: 0, selfH, doraTop, selfMelds, sideMw };
+      return { ...b, ow, oh, od, hw, hh, mw, mh, bandH, listH, boardW, boardH, cx: Math.round(boardW / 2), cy, stripGap, topArm, stripLen, stripCy, oppRowH: 0, selfH, doraTop, selfMelds, sideMw, handBlock: opts.handBlock ?? "center", meldFit: opts.meldFit ?? "kan" };
     }
   }
-  return portrait(width, height, n);
+  return portrait(width, height, n, opts);
 }
 
 /**
@@ -135,7 +153,7 @@ function landscape(width: number, height: number, n: number, opts: LayoutOptions
  * 三麻は上の席がないので、上の腕はドラ表示牌の高さだけにする。河の牌を大きい方から試し、入る最大のものを使い、
  * 余った高さは帯に回す（72px まで）
  */
-function portrait(width: number, height: number, n: number): Metrics {
+function portrait(width: number, height: number, n: number, opts: LayoutOptions = {}): Metrics {
   const ow = Math.max(12, Math.min(24, Math.floor((width - 8) / 20)));
   const oh = tileH(ow);
   const od = Math.max(oh, 2 * ow);
@@ -163,7 +181,7 @@ function portrait(width: number, height: number, n: number): Metrics {
     const selfH = self0 - band0 + bandH;
     const m: Metrics = {
       ...b, centerW, centerH, sidePer, sideDepth, doraW, ow, oh, od, hw, hh, mw, mh, bandH, listH, boardW, boardH,
-      cx: Math.round(boardW / 2), cy: topArm + Math.round(centerH / 2), stripGap: 0, topArm, stripLen: 0, stripCy: 0, oppRowH, selfH, doraTop: false, selfMelds: "row", sideMw: mw,
+      cx: Math.round(boardW / 2), cy: topArm + Math.round(centerH / 2), stripGap: 0, topArm, stripLen: 0, stripCy: 0, oppRowH, selfH, doraTop: false, selfMelds: "row", sideMw: mw, handBlock: opts.handBlock ?? "center", meldFit: opts.meldFit ?? "kan",
     };
     return { m, ok: boardW <= width && used <= height };
   };
@@ -195,10 +213,22 @@ export interface LayoutOptions {
   oppUnits?: number;
   /** 自分の副露・抜いた北の置き場（既定 "row"。SelfMelds） */
   selfMelds?: SelfMelds;
+  /** 手牌と晒した牌の置き方（既定 "center"。HandBlock） */
+  handBlock?: HandBlock;
+  /** 副露の枠に入れる副露の形（既定 "kan"。MeldFit） */
+  meldFit?: MeldFit;
+}
+
+/** 副露の枠（幅 slot px）に入る副露の牌の幅：kan は大明槓（3 枚＋横向き 1 枚）、pon はポン・加槓（2 枚＋横向き 1 枚）が入る一番大きい幅 */
+export function slotMeldW(slot: number, fit: MeldFit): number {
+  let x = Math.floor(slot / 2);
+  const need = (w: number) => (fit === "kan" ? 3 : 2) * w + tileH(w);
+  while (x > 6 && need(x) > slot) x--;
+  return x;
 }
 
 export function computeMetrics(width: number, height: number, n: number, layout: LayoutKind = chooseLayout(width, height), opts: LayoutOptions = {}): Metrics {
-  return layout === "landscape" ? landscape(width, height, n, opts) : portrait(width, height, n);
+  return layout === "landscape" ? landscape(width, height, n, opts) : portrait(width, height, n, opts);
 }
 
 /** 席の位置（視点の席からの相対。0 = 下、1 = 右（下家）、2 = 上（対面）、3 = 左（上家））。三麻は 0・1・3 を使う（上を空ける） */
