@@ -317,6 +317,13 @@ mj-wasm の `setup_of` は mj-log の `replay` の中の組み立てとほぼ同
 - 進め方（C1 のとき）：mj-core に作る関数と `#[non_exhaustive]`、mj-log に `setup_from_kyoku_start` を足すのは、欄を足さない変更なので先に push できる。ただし `#[non_exhaustive]` は今の mj-wasm の書き方をコンパイルできなくするので、
   mj-wasm が関数に移るのと同じコミット（フロントのセッションの作業）で付けるか、フロントの直しが入った後に付ける。mj-wasm の側の直しは `setup_of` を `mj_log::setup_from_kyoku_start` の呼び出しに置き換えるだけ
 
+- **オーナーの判断（2026-12-11）：フロントの提案 1**。mj-log に `pub fn mj_log::replay::kyoku_setup(ks: &serde_json::Value) -> Result<KyokuSetup, LogError>` を出した（`replay` もこれを使う。動作は同じ。
+  牌山のない牌譜は "the log has no wall" のエラー）。フロントが `truth.rs` の `setup_of` をこれに切り替え、それが main に入ってから F1-1b の嶺上牌の欄を足す（足すときに直すのは `kyoku_setup` と mj-core の中だけ）。
+  `#[non_exhaustive]` と mj-core の作る関数は今は付けない
+- 同じ考えで作る関数を用意できる所（案。今は作らない）：`mj_log::write::GameMeta`（mj-py・mj-scenarios・mj-wasm の game.rs・drawn.rs が欄を並べて作る。`GameMeta::new(game_id, players)` で
+  engine_version・engine_git をクレートの版から埋める）、`mj_core::wall::WallSpec`（mj-py の env.rs が欄を並べて作る。mj-core に今ある、ルールから作る関数を使う形に）、
+  `mj_core::game::TableState`（mj-py の py.rs の after_kyoku が作る）
+
 ## 10. F1-1c の設計（案、2026-12-11。決めてもらう点は ◆）
 ### 10.1 牌ごとの抜きドラ（`kita.tiles`）
 - キー `kita.tiles`：抜きドラの牌の種類の集合（天鳳三麻・雀魂三麻 `["N"]`、足す前の動作。ADDED_KEYS）。フィーバーは 1m・フィ萬・バ萬。`kita.*` の全キー（任意・強制、立直後、ロン、フリテン、一発、`discardable`・`on_haitei` など）を集合の牌に効かせる

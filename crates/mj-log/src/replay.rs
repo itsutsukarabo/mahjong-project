@@ -37,6 +37,36 @@ fn tiles(v: &Value) -> Result<Vec<Tile>, LogError> {
         .collect()
 }
 
+/// 全情報版の牌譜の `kyoku_start` のイベント（JSON）から、局を始める状態（[`KyokuSetup`]：場・持ち点・配牌・牌山）を作る。
+/// [`replay`] とフロント（mj-wasm）が同じ組み立てを使う（2026-12-11。mj-core の `Wall`・`KyokuSetup` に欄が増えても、直すのはここ 1 か所）。
+/// 牌山（`wall`）のない牌譜（席視点版・公開情報版）はエラー
+pub fn kyoku_setup(ks: &Value) -> Result<KyokuSetup, LogError> {
+    if ks["wall"].is_null() {
+        return err("the log has no wall (not the full-information version)");
+    }
+    let wind = tile(&ks["bakaze"])?.kind().index() - 27;
+    Ok(KyokuSetup {
+        bakaze: wind as u8,
+        kyoku: ks["kyoku"].as_u64().unwrap_or(1) as u8 - 1,
+        honba: ks["honba"].as_u64().unwrap_or(0) as u32,
+        kyotaku: ks["kyotaku"].as_u64().unwrap_or(0) as u32,
+        oya: ks["oya"].as_u64().unwrap_or(0) as u8,
+        scores: serde_json::from_value(ks["scores"].clone())
+            .map_err(|e| LogError(format!("scores: {e}")))?,
+        wall: Wall {
+            haipai: ks["tehais"]
+                .as_array()
+                .ok_or_else(|| LogError("tehais".into()))?
+                .iter()
+                .map(tiles)
+                .collect::<Result<_, _>>()?,
+            pile: tiles(&ks["wall"]["pile"])?,
+            dora_indicators: tiles(&ks["wall"]["dora_indicators"])?,
+            ura_indicators: tiles(&ks["wall"]["ura_indicators"])?,
+        },
+    })
+}
+
 /// 判断ポイント1つ（局、直前のイベント、席、選択肢、選んだ行動）
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReplayedDecision {
@@ -91,27 +121,7 @@ fn replay_inner(events: &[Value], strict: bool) -> Result<Vec<ReplayedDecision>,
         if ks["type"] != "kyoku_start" {
             return err(format!("kyoku {ki} does not start with kyoku_start"));
         }
-        let wind = tile(&ks["bakaze"])?.kind().index() - 27;
-        let setup = KyokuSetup {
-            bakaze: wind as u8,
-            kyoku: ks["kyoku"].as_u64().unwrap_or(1) as u8 - 1,
-            honba: ks["honba"].as_u64().unwrap_or(0) as u32,
-            kyotaku: ks["kyotaku"].as_u64().unwrap_or(0) as u32,
-            oya: ks["oya"].as_u64().unwrap_or(0) as u8,
-            scores: serde_json::from_value(ks["scores"].clone())
-                .map_err(|e| LogError(format!("scores: {e}")))?,
-            wall: Wall {
-                haipai: ks["tehais"]
-                    .as_array()
-                    .ok_or_else(|| LogError("tehais".into()))?
-                    .iter()
-                    .map(tiles)
-                    .collect::<Result<_, _>>()?,
-                pile: tiles(&ks["wall"]["pile"])?,
-                dora_indicators: tiles(&ks["wall"]["dora_indicators"])?,
-                ura_indicators: tiles(&ks["wall"]["ura_indicators"])?,
-            },
-        };
+        let setup = kyoku_setup(ks)?;
         let mut k = Kyoku::new(rules.clone(), setup);
         while !k.is_done() {
             let ds: Vec<Decision> = k.decisions().to_vec();
