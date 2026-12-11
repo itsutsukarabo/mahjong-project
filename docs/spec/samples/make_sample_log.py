@@ -52,7 +52,9 @@ def load_rules():
     return rules
 
 
-ADDED_KEYS = [("calls.kan_on_haitei", False), ("kita.on_haitei", False), ("kita.discardable", True)]
+ADDED_KEYS = [("calls.kan_on_haitei", False), ("kita.on_haitei", False), ("kita.discardable", True),
+              # 段 F1-1a（2026-12-11）
+              ("tiles.red_sevens", {"m": 0, "p": 0, "s": 0}), ("tiles.rainbow_sevens", {"m": 0, "p": 0, "s": 0}), ("tiles.pocchi", 0)]
 
 
 def tile_multiset(rules):
