@@ -210,6 +210,12 @@ AI の判断の記録・行動確率・価値の推定などは牌譜に混ぜ�
     候補どうしの `change` の差が「その候補を選んだときの着順への寄与の差」
     2026-12-11（オーナーの指示 7）：`value_outlook` に `preset`（その席の報酬のプリセットの id、例 `tenhou-sanma-7dan-tonnan`）・`expected_pt`・`change_pt`
     （そのプリセットの pt、割ってそろえる前の値 ＝ V × 正規化の幅〔REWARD_CONFIG §4。七段なら 135〕、小数 1 桁。例：`change_pt: 12.0` は ＋12pt）を足した。プリセットが見つからない行では書かない
+    2026-12-11（オーナーの依頼、配信の帯）：`value_outlook` に全員の分 `seats_expected_pt: [人数]`（自分から見た並び、0 ＝ 自分。その席のその候補の後の想定ポイント、
+    その席のプリセットの pt、割ってそろえる前の値、小数 1 桁）と `seats_preset: [人数]`（その席のプリセットの id）を足した。値は `rank.probs[o]`（その席の着順の確率）と
+    その席の段位の順位点から（mjrl.stage3.value と同じ式。点数の係数のあるプリセットでは ＋ 係数 ×〔持ち点の期待値 − 基準点〕）。`seats_expected_pt[0]` は `expected_pt` と同じ、
+    `seats_preset[0]` は `preset` と同じ。席ごとのプリセットは対局の中で変わらない（行の `reward_preset_ids`、mj-py）。例（南 3 局、西の判断）：
+    `"seats_expected_pt": [7.3, 127.7, -135.0], "seats_preset": ["tenhou-sanma-7dan-tonnan", "tenhou-sanma-7dan-tonnan", "tenhou-sanma-7dan-tonnan"]`（西・東・南）。
+    式の確かめ：`python -m mjrl.value_outlook_check --games <配信の牌譜のフォルダ>`
   - `gap`：`[人数 − 1]`、各相手（自分から見た並びの 1〜人数−1）との点差の変化の期待値（点、整数）＝ 自分の点数の移動 − その相手の点数の移動（この局の期待値。`delta` から）。正なら差が開く（自分が得）
 - `predict_v2` のモデルでは、`reads.tenpai` はルールの聴牌（D-152：形式聴牌のルール `draws.keishiki_tenpai` に従う）の確率で、`shanten` の 1（聴牌のクラス）と同じ値。立直している他家は 1。`reads.hand` の枚数の合計はその人の門前の枚数
 - 本当の値（全情報版の牌譜から分かる他家の手・待ち、その局の結果）と並べて確かめる表示に使う（D-134）

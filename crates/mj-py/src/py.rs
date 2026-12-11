@@ -275,6 +275,12 @@ fn to_py<'py>(py: Python<'py>, inner: &Inner, b: Batch) -> PyResult<Bound<'py, P
     )?;
     d.set_item("reward_coef", Array1::from(b.reward_coef).into_pyarray(py))?;
     d.set_item("reward_base", Array1::from(b.reward_base).into_pyarray(py))?;
+    d.set_item(
+        "reward_preset_ids",
+        Array2::from_shape_vec((n, 4), b.reward_preset_ids)
+            .map_err(err)?
+            .into_pyarray(py),
+    )?;
     let ke = PyList::empty(py);
     for r in &b.kyoku_ends {
         ke.append(kyoku_end_dict(py, r)?)?;

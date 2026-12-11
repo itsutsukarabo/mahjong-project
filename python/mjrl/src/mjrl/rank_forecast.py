@@ -58,16 +58,17 @@ def forecast_cases(rules: str, overrides: str, start: KState, seat: int, kyotaku
 
 
 def mix(cases_by_cand: list[list[tuple[float, dict]]], predictor, seat: int, n: int, preset: Preset | None = None,
-        v_start: float | None = None) -> list[dict]:
+        v_start: float | None = None, presets_all: list[Preset] | None = None) -> list[dict]:
     """候補ごとの場合分けを混ぜる。次の局の状態はまとめて着順の予測にかける。
-    返り値：候補ごとに {"rank": {"probs", "expected"}, "value": {"expected", "change"}}（preset がなければ value は None）"""
+    返り値：候補ごとに {"rank": {"probs", "expected"}, "value": {"expected", "change"}}（preset がなければ value は None）。
+    presets_all（席の番号の順の、全員の報酬のプリセット）があれば、value に全員の V の見込み "seats"（相対の席の順、0 ＝ 自分。同じ式）も（2026-12-11）"""
     states, where = [], []
     for ci, cases in enumerate(cases_by_cand):
         for k, (_, res) in enumerate(cases):
             if not res["game_over"]:
                 states.append(KState.from_dict(res["next"]))
                 where.append((ci, k))
-    marg, vals = {}, {}
+    marg, vals, vals_all = {}, {}, {}
     if states:
         p_perm, sc = predictor.predict(states)
         m = rank_marginals(np.asarray(p_perm, dtype=np.float64), predictor.perm_list, n)
@@ -75,10 +76,14 @@ def mix(cases_by_cand: list[list[tuple[float, dict]]], predictor, seat: int, n: 
         if preset is not None:
             v = value_from(p_perm, sc, predictor.perm_list, n, [seat] * len(states), [preset] * len(states))
             vals = {w: float(v[i]) for i, w in enumerate(where)}
+        if presets_all is not None:
+            va = np.stack([value_from(p_perm, sc, predictor.perm_list, n, [s] * len(states), [presets_all[s]] * len(states)) for s in range(n)], 1)
+            vals_all = {w: va[i] for i, w in enumerate(where)}
     out = []
     for ci, cases in enumerate(cases_by_cand):
         tot = np.zeros((n, n))
         vsum = 0.0
+        vall = np.zeros(n)
         mass = 0.0
         for k, (p, res) in enumerate(cases):
             if res["game_over"]:
@@ -88,12 +93,18 @@ def mix(cases_by_cand: list[list[tuple[float, dict]]], predictor, seat: int, n: 
                 if preset is not None:
                     # 半荘の終わり：本当の報酬と同じ式（順位点 ＋ 係数 ×（終局の持ち点 − 基準点））
                     v = preset.rank_points[int(res["ranks"][seat]) - 1] + preset.coef * (float(res["scores"][seat]) - preset.base)
+                if presets_all is not None:
+                    va = np.array([presets_all[s].rank_points[int(res["ranks"][s]) - 1] + presets_all[s].coef * (float(res["scores"][s]) - presets_all[s].base)
+                                   for s in range(n)])
             else:
                 r = marg[(ci, k)]
                 v = vals.get((ci, k), 0.0)
+                va = vals_all.get((ci, k))
             tot += p * r
             if preset is not None:
                 vsum += p * v
+            if presets_all is not None:
+                vall += p * va
             mass += p
         tot /= max(mass, 1e-12)
         rel = tot[[(seat + o) % n for o in range(n)]]  # 相対の席の順
@@ -103,8 +114,17 @@ def mix(cases_by_cand: list[list[tuple[float, dict]]], predictor, seat: int, n: 
         if preset is not None:
             ve = vsum / max(mass, 1e-12)
             item["value"] = {"expected": round(ve, 4), "change": round(ve - v_start, 4) if v_start is not None else None}
+            if presets_all is not None:
+                # 全員の V の見込み（相対の席の順、小数 4 桁。自分の分は expected と同じ値）
+                item["value"]["seats"] = [round(ve, 4)] + [round(float(vall[(seat + o) % n] / max(mass, 1e-12)), 4) for o in range(1, n)]
         out.append(item)
     return out
+
+
+def preset_of(p: dict, n: int) -> Preset:
+    """mj_py.reward_presets の 1 つ（割ってそろえる前の pt）から、正規化した Preset（③ の V の式に使う形）"""
+    s = p["scale"]
+    return Preset(tuple(x / s for x in p["rank_points"][:n]) + (0.0,) * (4 - n), p["score_coef"] / s, p["score_base"])
 
 
 def match_preset(preset: Preset, n: int = 3) -> dict | None:
@@ -127,7 +147,7 @@ def _presets(n: int) -> list:
 
 
 def rank_annotation(out, li: int, start: KState, seat: int, kyotaku_now: int, rules: str, overrides: str, predictor, n: int,
-                    preset: Preset | None = None) -> dict[int, dict]:
+                    preset: Preset | None = None, preset_ids: list[int] | None = None) -> dict[int, dict]:
     """forward の出力 out の行 li の合法な候補ごとの注釈（行動の番号 → {"rank", "value", "gap"}）。予測の頭（predict_v2）がなければ空。
     gap：各相手（相対の席 1〜n−1）との点差の変化の期待値（点、自分の点数の移動 − その相手の点数の移動）"""
     pd = getattr(out, "pred", None)
@@ -143,7 +163,10 @@ def rank_annotation(out, li: int, start: KState, seat: int, kyotaku_now: int, ru
         cases.append(forecast_cases(rules, overrides, start, seat, kyotaku_now, b["winner_prob"][j].float().cpu().numpy(),
                                     b["delta_given_winner"][j].float().cpu().numpy(), b["draw_delta"][j].float().cpu().numpy(), draw_t, n))
     v_start = float(value(predictor, [start], [seat], [preset])[0]) if preset is not None else None
-    res = mix(cases, predictor, seat, n, preset, v_start)
+    # 2026-12-11（オーナーの依頼 2）：全員の想定ポイント。preset_ids は席の番号の順の、mj_py.reward_presets の添え字（行の reward_preset_ids）
+    table = _presets(n)
+    seat_tab = [table[int(i)] for i in preset_ids[:n]] if preset is not None and preset_ids is not None and all(0 <= int(i) < len(table) for i in preset_ids[:n]) else None
+    res = mix(cases, predictor, seat, n, preset, v_start, [preset_of(p, n) for p in seat_tab] if seat_tab else None)
     mp = match_preset(preset, n) if preset is not None else None
     for r in res:
         if r["value"] is not None and mp is not None:
@@ -151,6 +174,13 @@ def rank_annotation(out, li: int, start: KState, seat: int, kyotaku_now: int, ru
             r["value"]["preset"] = mp["id"]
             r["value"]["expected_pt"] = round(r["value"]["expected"] * mp["scale"], 1)
             r["value"]["change_pt"] = round(r["value"]["change"] * mp["scale"], 1) if r["value"]["change"] is not None else None
+        if r["value"] is not None:
+            seats_v = r["value"].pop("seats", None)
+            if seats_v is not None and mp is not None:
+                # 全員（相対の席の順、0 ＝ 自分）の想定ポイント（その席のプリセットの pt）と、その席のプリセットの id
+                rel = [seat_tab[(seat + o) % n] for o in range(n)]
+                r["value"]["seats_expected_pt"] = [round(v * q["scale"], 1) for v, q in zip(seats_v, rel)]
+                r["value"]["seats_preset"] = [q["id"] for q in rel]
     for j, r in zip(js, res):
         d = b["delta"][j].float().cpu().numpy() * 10000.0
         r["gap"] = [int(round(float(d[0] - d[o]))) for o in range(1, n)]

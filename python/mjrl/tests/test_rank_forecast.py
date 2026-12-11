@@ -177,3 +177,52 @@ def test_stream_value_outlook_points(tmp_path):
     for v in vs[:200]:
         assert abs(v["expected_pt"] - v["expected"] * scale[v["preset"]]) <= 0.06 + 1e-3 * abs(v["expected_pt"])
         assert abs(v["change_pt"] - v["change"] * scale[v["preset"]]) <= 0.06 + 1e-3 * abs(v["change_pt"])
+
+
+def test_value_outlook_formulas_hold_on_every_decision(tmp_path):
+    """2026-12-11（オーナーの依頼 1）：配信の牌譜の全部の判断で、想定ポイントの式が成り立つ（mjrl.value_outlook_check）。
+    局の始まりの V は、牌譜の kyoku_start の状態から着順の予測で計算し直した値と同じ"""
+    from mjrl.value_outlook_check import check
+
+    g, log, ann = play(tiny_s3_run(tmp_path), tmp_path / "out")
+    r = check(log, ann, N, g.ranker)
+    assert r["violations"] == [], r["violations"][:3]
+    assert r["checked_candidates"] > 100 and r["checked_formula"] == r["checked_candidates"]
+    assert r["checked_v_start_recomputed"] >= 3 and r["checked_seats_pt"] == r["checked_candidates"]
+
+
+def test_value_outlook_has_every_seats_points(tmp_path):
+    """2026-12-11（オーナーの依頼 2）：候補ごとに全員（相対の席の順、0 ＝ 自分）の想定ポイントとその席のプリセット。自分の分は expected_pt と同じ"""
+    g, log, ann = play(tiny_s3_run(tmp_path), tmp_path / "out")
+    rows = [json.loads(x) for x in ann.splitlines()]
+    vs = [c["value_outlook"] for r in rows if "predict" in r for c in [r["predict"]] + r["predict"]["candidates"]]
+    assert vs and all(len(v["seats_expected_pt"]) == N and len(v["seats_preset"]) == N for v in vs)
+    assert all(v["seats_expected_pt"][0] == v["expected_pt"] and v["seats_preset"][0] == v["preset"] for v in vs)
+    # 同じ判断の候補どうしで、相手の席のプリセットは同じ。席ごとのプリセットは半荘の中で変わらない（絶対の席に直して比べる）
+    by_seat = {}
+    for r in rows:
+        if "predict" not in r:
+            continue
+        for c in [r["predict"]] + r["predict"]["candidates"]:
+            for o, pid in enumerate(c["value_outlook"]["seats_preset"]):
+                assert by_seat.setdefault((r["seat"] + o) % N, pid) == pid
+    assert mj_py.validate_annotations(log, ann) == len(ann.splitlines())
+
+
+def test_batch_has_every_seats_preset():
+    """2026-12-11：行の reward_preset_ids（席の番号の順の、mj_py.reward_presets の添え字）。判断した席の分は行の報酬の設定と同じ、いない席は −1"""
+    env = mj_py.VecEnv(rules="tenhou-sanma", num_tables=16, seed=3, reward="tenhou-sanma-7dan+")
+    table = mj_py.reward_presets(3)
+    seen = {}
+    rng = np.random.default_rng(0)
+    b = env.observe()
+    for _ in range(30):
+        ids = b["reward_preset_ids"]
+        assert ids.shape == (len(b["seat"]), 4) and (ids[:, 3] == -1).all()
+        for i in range(len(b["seat"])):
+            p = table[ids[i][int(b["seat"][i])]]
+            assert np.allclose(np.array(p["rank_points"]) / p["scale"], b["reward_rank_points"][i][:3], atol=1e-6)
+            for s in range(3):
+                assert seen.setdefault((int(b["game_id"][i]), s), int(ids[i][s])) == int(ids[i][s])
+        b = env.step(b["decision_id"], np.array([int(rng.choice(np.nonzero(x)[0])) for x in b["mask"]]))
+    assert len({v for v in seen.values()}) >= 2, "段位の混ぜ（7 段〜）で 2 種類以上"

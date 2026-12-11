@@ -200,6 +200,9 @@ pub struct Batch {
     pub reward_rank_points: Vec<f32>,
     pub reward_coef: Vec<f32>,
     pub reward_base: Vec<i32>,
+    /// 行 × 4：卓の各席（席の番号の順、いない席は −1）の報酬のプリセットの番号（`mj_py.reward_presets` の並びの添え字。
+    /// 注釈の全員の想定ポイント用、2026-12-11。学習の入力には使わない）
+    pub reward_preset_ids: Vec<i32>,
 }
 
 /// 局の始まりの状態（③ の局ごとの報酬の V と、着順の予測の仕組みの入力。2026-12-10）
@@ -566,6 +569,8 @@ struct Row {
     kyoku_start: KyokuState,
     /// その席の報酬のプリセット（正規化した順位点 4・持ち点の係数・基準点。REWARD_CONFIG §5。③ の V に使う）
     reward_in: mj_features::obs::RewardInput,
+    /// 卓の各席の報酬のプリセットの番号（`mj_features::reward::PRESETS` の添え字、いない席は −1）
+    preset_ids: [i32; 4],
     /// 集めたときの卓の位置（`tables` の添え字。枝分かれの卓は消えるので `table` とは別）
     pos: usize,
 }
@@ -1235,6 +1240,7 @@ impl VecEnv {
             b.reward_rank_points.extend(r.reward_in.rank_points);
             b.reward_coef.push(r.reward_in.score_coef);
             b.reward_base.push(r.reward_in.score_base);
+            b.reward_preset_ids.extend(r.preset_ids);
             let ks = &r.kyoku_start;
             b.kyoku_start_info.extend([
                 i32::from(ks.bakaze),
@@ -1516,6 +1522,14 @@ fn rows_of(cfg: &EnvConfig, key: &str, t: &Table, pos: usize) -> Vec<Row> {
                     }),
                     kyoku_start: kyoku_state_of(k.events()),
                     reward_in: reward,
+                    preset_ids: std::array::from_fn(|s| {
+                        t.presets.get(s).map_or(-1, |q| {
+                            mj_features::reward::PRESETS
+                                .iter()
+                                .position(|x| x.id == q.id)
+                                .map_or(-1, |i| i as i32)
+                        })
+                    }),
                     pos,
                 }
             })

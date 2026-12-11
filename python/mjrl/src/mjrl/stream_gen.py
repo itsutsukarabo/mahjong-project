@@ -398,7 +398,8 @@ def play_game(cfg: Config, players: list[Seat], mode: str, counter: int, seed: i
             if pr and ranker is not None:
                 st = KState.from_row(b["kyoku_start_scores"][i], b["kyoku_start_info"][i], n)
                 preset = Preset(tuple(float(x) for x in b["reward_rank_points"][i]), float(b["reward_coef"][i]), int(b["reward_base"][i]))
-                fc = rank_annotation(out, 0, st, int(b["seat"][i]), int(b["kyotaku_now"][i]), e.rules, e.overrides(), ranker, n, preset)
+                ids = [int(x) for x in b["reward_preset_ids"][i]] if "reward_preset_ids" in b else None
+                fc = rank_annotation(out, 0, st, int(b["seat"][i]), int(b["kyotaku_now"][i]), e.rules, e.overrides(), ranker, n, preset, ids)
                 # LOG_FORMAT §6.1：rank（着順の予測）・value（V の見込みと変化）・gap（各相手との点差の変化の期待値）
                 for tgt, j in [(pr, a)] + [(c, ACTION_INDEX[c["action"]]) for c in pr.get("candidates", [])]:
                     if j in fc:
