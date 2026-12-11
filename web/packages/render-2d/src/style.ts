@@ -111,6 +111,15 @@ export const css = `
 /* 副露の箱の高さは決めておき、下にそろえる（横向きの牌・加槓の 2 段が来ても、今ある副露・北が上下に動かない） */
 .self-melds { display: flex; gap: 6px; align-items: flex-end; margin-left: auto; height: calc(2 * var(--tw) + 6px); }
 .self-melds > .melds { gap: 6px; }
+/* 案 B（selfMelds "above"）：手牌の上の段。右端にそろえ、下にそろえる */
+.self-above { display: flex; justify-content: flex-end; align-items: flex-end; flex: none; }
+.self-above > .self-melds { margin-left: 0; }
+/* 案 A（selfMelds "side"）：卓の右の余白に、下から上へ積む（北の置き場が一番下、その上に最初の副露、…） */
+.self { position: relative; }
+.self-melds-side { position: absolute; right: 4px; height: auto; flex-direction: column-reverse; align-items: flex-end; margin-left: 0; }
+.self-melds-side > .melds { flex-direction: column-reverse; align-items: flex-end; }
+/* 積むので、どの副露も加槓の 2 段の高さを取っておく（ポンが加槓になって高くなっても、上の副露が動かない） */
+.self-melds-side > .melds > .meld { height: calc(2 * var(--tw) + 2px); }
 .band { display: flex; align-items: flex-start; }
 .slot { display: flex; flex-direction: column; width: var(--tw); flex: none; }
 .slot .tile-drawn { margin-left: 0; }

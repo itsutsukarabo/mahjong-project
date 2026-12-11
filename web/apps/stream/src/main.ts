@@ -50,6 +50,8 @@ const PAGESEC = num("pagesec", 20);
 const CONTROLS = params.get("controls") !== "0";
 /** AI の読み（STREAM_UI §3.2.1）：注釈の predict（聴牌・和了・放銃の確率）を席の帯に出す。reads=0 で出さない */
 const READS = params.get("reads") !== "0";
+/** 下の席の副露・北の置き場（STREAM_UI §3.1。?selfmelds=side|above|row） */
+const SELF_MELDS = ((v) => (v === "row" || v === "above" ? v : "side"))(params.get("selfmelds")) as "row" | "side" | "above";
 /** 低い画面での他家の手牌の帯の長さ（牌の幅の何枚分か。既定 21 より小さいほど牌が大きい） */
 const OPP_UNITS_LOW = num("oppunits", 18);
 /** 牌譜を作るサーバーにつながらないとき、やり直すまでの間の上限（ms。1, 2, 4… 秒と延ばす） */
@@ -844,7 +846,7 @@ function drawNow(animate = false): void {
   // 卓の周りに少し余白（左右 12px・下 8px）
   // 低い画面（1280×720 など）では他家の手牌の帯を太くする（横向きの 7〜9 筒が読める大きさに。REPLAY_UI §7.3）。
   // 帯に入らない席（槓が多いなど）があれば render-2d が他家の牌をそろえて縮める
-  const metrics = computeMetrics(host.clientWidth - 24, host.clientHeight - 8, model.meta.num_players, "landscape", { maxRiver: 52, doraTop: true, oppUnits: window.innerHeight <= 800 ? OPP_UNITS_LOW : 21 });
+  const metrics = computeMetrics(host.clientWidth - 24, host.clientHeight - 8, model.meta.num_players, "landscape", { maxRiver: 52, doraTop: true, oppUnits: window.innerHeight <= 800 ? OPP_UNITS_LOW : 21, selfMelds: SELF_MELDS });
   const seat = Math.min(SEAT ?? learnerSeat(raw), model.meta.num_players - 1);
   const mine = model.annotations.find((a) => a.seat === seat);
   const s = raw.seats[seat];

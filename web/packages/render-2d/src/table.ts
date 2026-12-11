@@ -413,6 +413,8 @@ function aiListEl(opts: RenderOptions, tiles: TileRenderer): HTMLElement {
  * 配信の画面の幅いっぱいになり、手牌が左端に寄って見えたため）。牌の数によらないので、ツモ・打牌・鳴きで行の位置は変わらない
  */
 export function selfRowWidth(m: Metrics): number {
+  // 案 A・B（副露・北を手牌の行の外に置く）：手牌 14 枚とツモ牌の隙間だけ
+  if (m.layout === "landscape" && m.selfMelds !== "row") return Math.min(m.width, 14 * m.hw + 13 + 0.4 * m.hw);
   const kan = Math.max(4 * m.mw, 3 * m.mw + tileH(m.mw)) + 3;
   const kita = m.mw + 29;
   let need = 0;
@@ -432,15 +434,19 @@ function selfEl(view: TableView, opts: RenderOptions, tiles: TileRenderer, turn:
   if (!s) return box;
   box.dataset.seat = String(s.seat);
   const n = view.seats.length;
-  const meldBox = sized(el("div", "self-melds"), m.mw);
+  const mode = m.layout === "landscape" ? m.selfMelds : "row";
+  const meldBox = sized(el("div", `self-melds self-melds-${mode}`), mode === "side" ? m.sideMw : m.mw);
   meldBox.dataset.part = "melds";
   // 副露は右から左へ（最初の副露が一番右）。北抜きは副露とは別に、その右
   const inner = el("span", "melds");
   s.melds.forEach((x, i) => inner.append(meldEl(x, s.seat, n, tiles, placeKey({ kind: "meld", seat: s.seat, index: i }), placeKey({ kind: "kakan", seat: s.seat, index: i }), drawnOf(s.seat, i))));
   meldBox.append(inner);
-  // 北の置き場は三麻なら北を抜く前から取っておく（抜いたときに副露が動かない）
+  // 北の置き場は三麻なら北を抜く前から取っておく（抜いたときに副露が動かない）。案 A は下から積むので北の置き場を先に（一番下）
   const k = kitaSlot(s, n, tiles);
-  if (k) meldBox.append(k);
+  if (k) {
+    if (mode === "side") meldBox.prepend(k);
+    else meldBox.append(k);
+  }
   if (m.layout === "portrait") {
     const top = el("div", "self-top");
     top.style.height = `${2 * m.mw + 4}px`;
@@ -471,8 +477,21 @@ function selfEl(view: TableView, opts: RenderOptions, tiles: TileRenderer, turn:
     hand.append(col);
   }
   row.append(hand);
-  if (m.layout === "landscape") row.append(meldBox);
+  if (mode === "row" && m.layout === "landscape") row.append(meldBox);
+  if (mode === "above") {
+    // 案 B：手牌の上の段（手牌と同じ幅、右端にそろえる。高さは決めておくので副露が増えても手牌は動かない）
+    const above = el("div", "self-above");
+    above.style.width = row.style.width;
+    above.style.height = `${2 * m.mw + 6}px`;
+    above.append(meldBox);
+    box.append(above);
+  }
   box.append(row, aiListEl(opts, tiles));
+  if (mode === "side") {
+    // 案 A：卓の右の余白に、手牌の牌の下端から上へ積む（最初の副露が一番下。後の副露ほど上に足すので、今ある副露・北は動かない）
+    meldBox.style.bottom = `${m.listH + m.bandH + 4 + 4}px`;
+    box.append(meldBox);
+  }
   return box;
 }
 

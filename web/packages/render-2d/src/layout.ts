@@ -60,7 +60,19 @@ export interface Metrics {
   doraTop: boolean;
   /** 自分の手牌の段（副露の段・手牌・帯・一覧）の高さ */
   selfH: number;
+  /** 横画面の自分の副露・抜いた北の置き場（LayoutOptions.selfMelds）。縦画面は "row"（上の段に置く今の形） */
+  selfMelds: SelfMelds;
+  /** selfMelds が "side" のとき、卓の右の余白に積む副露の牌の幅（余白に加槓が入る大きさ） */
+  sideMw: number;
 }
+
+/**
+ * 自分の副露・抜いた北をどこに置くか（横画面）。
+ * - "row"：手牌の行の右端（手牌と副露・北の置き場を合わせた幅を卓の中央に。今までの形）
+ * - "side"：手牌（14 枚＋ツモ牌）だけを卓の中央にそろえ、副露・北は卓の右の余白に下から上へ積む（配信画面の案 A、2026-12-11）
+ * - "above"：手牌だけを卓の中央にそろえ、副露・北は手牌の上の段に、手牌の右端にそろえて置く（配信画面の案 B）
+ */
+export type SelfMelds = "row" | "side" | "above";
 
 /** 牌の高さ（幅の 1.36 倍、整数） */
 export const tileH = (w: number): number => Math.round(w * 1.36);
@@ -101,12 +113,17 @@ function landscape(width: number, height: number, n: number, opts: LayoutOptions
     const mh = tileH(mw);
     const bandH = Math.max(40, Math.round(hh * 0.62));
     const listH = 34;
-    const selfH = hh + bandH + listH + 10;
+    const selfMelds = opts.selfMelds ?? "row";
+    // 案 B：手牌の上に副露の段（加槓の 2 段が入る高さ）を足す
+    const selfH = hh + bandH + listH + 10 + (selfMelds === "above" ? 2 * mw + 6 + 4 : 0);
+    // 案 A：卓の右の余白（盤の右端から画面の右端まで）に、一番広い加槓（3 枚＋横向き 1 枚）が入る牌の幅
+    const margin = Math.floor((width - boardW) / 2) - 8;
+    const sideMw = Math.max(12, Math.min(mw, Math.floor((margin - 3) / (3 + 1.36))));
     if (boardW <= width && boardH + selfH <= height) {
       const cy = top + topArm + Math.round(b.center / 2);
       const stripLen = n === 4 ? b.cross : armsH;
       const stripCy = n === 4 ? cy : top + Math.round(armsH / 2);
-      return { ...b, ow, oh, od, hw, hh, mw, mh, bandH, listH, boardW, boardH, cx: Math.round(boardW / 2), cy, stripGap, topArm, stripLen, stripCy, oppRowH: 0, selfH, doraTop };
+      return { ...b, ow, oh, od, hw, hh, mw, mh, bandH, listH, boardW, boardH, cx: Math.round(boardW / 2), cy, stripGap, topArm, stripLen, stripCy, oppRowH: 0, selfH, doraTop, selfMelds, sideMw };
     }
   }
   return portrait(width, height, n);
@@ -146,7 +163,7 @@ function portrait(width: number, height: number, n: number): Metrics {
     const selfH = self0 - band0 + bandH;
     const m: Metrics = {
       ...b, centerW, centerH, sidePer, sideDepth, doraW, ow, oh, od, hw, hh, mw, mh, bandH, listH, boardW, boardH,
-      cx: Math.round(boardW / 2), cy: topArm + Math.round(centerH / 2), stripGap: 0, topArm, stripLen: 0, stripCy: 0, oppRowH, selfH, doraTop: false,
+      cx: Math.round(boardW / 2), cy: topArm + Math.round(centerH / 2), stripGap: 0, topArm, stripLen: 0, stripCy: 0, oppRowH, selfH, doraTop: false, selfMelds: "row", sideMw: mw,
     };
     return { m, ok: boardW <= width && used <= height };
   };
@@ -176,6 +193,8 @@ export interface LayoutOptions {
    * （配信画面の 1280×720、REPLAY_UI §7.3）。帯に入りきらない席があれば、他家の牌を全員そろえて縮める（table.ts の fitStrip）
    */
   oppUnits?: number;
+  /** 自分の副露・抜いた北の置き場（既定 "row"。SelfMelds） */
+  selfMelds?: SelfMelds;
 }
 
 export function computeMetrics(width: number, height: number, n: number, layout: LayoutKind = chooseLayout(width, height), opts: LayoutOptions = {}): Metrics {
