@@ -26,7 +26,7 @@ def test_ece_and_alerts():
     assert abs(pm.ece(np.array([0.1, 0.1, 0.9, 0.9]), np.array([0, 0, 1, 1])) - 0.1) < 1e-12
     base = {m: {"splits": {"all": {"tenpai_ece_no_riichi": 0.01, "waits_auc": 0.8}, "round=oorasu": {"gap_bias": 50.0}}, "ci95": {}} for m in ("sample", "greedy", "fixed")}
     cur = {m: {"splits": {"all": {"tenpai_ece_no_riichi": 0.03, "waits_auc": 0.8}, "round=oorasu": {"gap_bias": 400.0}},
-               "ci95": {"tenpai_ece_no_riichi": [0.025, 0.035], "waits_auc": [0.79, 0.81]}} for m in ("sample", "greedy", "fixed")}
+               "ci95": {"tenpai_ece_no_riichi": [0.025, 0.035], "waits_auc": [0.79, 0.81], "oorasu_gap_bias": [200.0, 600.0]}} for m in ("sample", "greedy", "fixed")}
     al = pm.alerts([{"metrics": cur}], base)
     assert any("tenpai_ece_no_riichi worse" in x for x in al) and any("oorasu gap_bias grew" in x for x in al)
     assert not any("waits_auc worse" in x for x in al)
@@ -55,3 +55,31 @@ def test_measure_on_a_tiny_model_gives_all_metrics(tmp_path):
             assert k in a, (mode, k)
         assert set(res[mode]["splits"]) >= {"round=east", "rank=1", "riichi_any=no"}
         assert "winner_ce" in res[mode]["ci95"]
+
+
+def test_oorasu_alert_needs_the_interval_to_exclude_the_baseline():
+    base = {m: {"splits": {"all": {}, "round=oorasu": {"gap_bias": 300.0}}, "ci95": {}} for m in ("sample", "greedy", "fixed")}
+    cur = {m: {"splits": {"all": {}, "round=oorasu": {"gap_bias": 500.0}}, "ci95": {"oorasu_gap_bias": [100.0, 900.0]}} for m in ("sample", "greedy", "fixed")}
+    assert not pm.alerts([{"metrics": cur}], base), "区間に出発点の値が入っていれば知らせない（揺れ）"
+
+
+def test_sampling_is_seeded(tmp_path):
+    """同じモデル・同じ種なら抽選の対局も同じ（出発点と比べるときの揺れを減らす）"""
+    from mjrl.config import from_dict, load
+    from mjrl.model import MjModel, dims_of
+
+    d = load(CONFIGS / "tiny-test.toml").to_dict()
+    for k in ("predict", "cand_head", "cand_v2", "cand_kan", "predict_v2"):
+        d["model"][k] = True
+    d["env"]["length"] = "hanchan"
+    d["reward"]["stage"] = "3"
+    cfg = from_dict(d)
+    e = cfg.env
+    probe = mj_py.VecEnv(rules=e.rules, num_tables=1, seed=0, reward=e.reward, overrides=e.overrides())
+    torch.manual_seed(0)
+    m = MjModel(cfg.model, dims_of(probe)).eval()
+    a = pm.summarize(pm.collect(m, m, cfg, 2, 9, "sample", torch.device("cpu"), None))
+    b = pm.summarize(pm.collect(m, m, cfg, 2, 9, "sample", torch.device("cpu"), None))
+    import json
+
+    assert json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)  # nan どうしも同じとみなす

@@ -79,6 +79,8 @@ def collect(model, behavior, cfg, games: int, seed: int, mode: str, dev, ranker_
     env = mj_py.VecEnv(rules=e.rules, num_tables=min(64, games), seed=e.seed, threads=2, reward=e.reward, max_events=e.max_events,
                        overrides=e.overrides(), schedule=[(g, mj_py.game_seed(seed, g), [False] * N) for g in range(games)])
     rng = np.random.default_rng(seed)
+    # 抽選は種を決める（同じモデルなら同じ対局。出発点と比べるときの揺れを減らす）
+    gen = torch.Generator(device=dev).manual_seed(int(seed))
     R = defaultdict(list)  # 種類 → 行（dict）
     pend_k = defaultdict(list)  # (対局, 局) → 選んだ行動の行
     pend_g = defaultdict(list)  # 対局 → 選んだ行動の行（着順）
@@ -98,7 +100,7 @@ def collect(model, behavior, cfg, games: int, seed: int, mode: str, dev, ranker_
             o = forward(model, t, False, critic=False)
             ob = o if behavior is model else forward(behavior, t, False, critic=False)
         pr = torch.softmax(ob.logits.float(), -1)
-        acts = (pr.argmax(-1) if mode == "greedy" else torch.multinomial(pr, 1).squeeze(-1)).cpu().numpy()
+        acts = (pr.argmax(-1) if mode == "greedy" else torch.multinomial(pr, 1, generator=gen).squeeze(-1)).cpu().numpy()
         pd = o.pred
         rows, aa = pd["rows"].cpu().numpy(), pd["acts"].cpu().numpy()
         bb = pd["b"]
@@ -257,15 +259,19 @@ for _a in ("yes", "no"):
 
 
 def bootstrap(R: dict, keys=KEY_METRICS, reps: int = 30, seed: int = 0) -> dict:
-    """主な指標の 95% 区間（対局ではなく行のブートストラップ。行の間の相関は見ないので、区間はやや狭い［推測］）"""
+    """主な指標の 95% 区間（対局ではなく行のブートストラップ。行の間の相関は見ないので、区間はやや狭い［推測］）。オーラスの点差の偏り oorasu_gap_bias も"""
     rng = np.random.default_rng(seed)
     vals = defaultdict(list)
+    oorasu = SPLITS["round=oorasu"]
     for _ in range(reps):
         Rb = {k: [v[i] for i in rng.integers(0, len(v), len(v))] if v else [] for k, v in R.items()}
         s = summarize(Rb)
         for k in keys:
             if s.get(k) is not None:
                 vals[k].append(s[k])
+        g = summarize({"tenpai": [], "waits": [], "shanten": [], "hand": [], "deal_in": [], "deal_in_by": [], "chosen": Rb["chosen"]}, oorasu).get("gap_bias")
+        if g is not None:
+            vals["oorasu_gap_bias"].append(g)
     return {k: [float(np.quantile(v, 0.025)), float(np.quantile(v, 0.975))] for k, v in vals.items() if v}
 
 
@@ -296,8 +302,10 @@ def alerts(rows: list[dict], base: dict) -> list[str]:
                 out.append(f"{mode}:{k} worse than baseline ({c.get(k):.4f} vs {b[k]:.4f}, ci {lo:.4f}..{hi:.4f})")
         bo = (base[mode]["splits"].get("round=oorasu") or {}).get("gap_bias")
         co = (cur[mode]["splits"].get("round=oorasu") or {}).get("gap_bias")
-        if bo is not None and co is not None and abs(co) > abs(bo) + 150:
-            out.append(f"{mode}:oorasu gap_bias grew ({co:.0f} vs baseline {bo:.0f})")
+        cio = ci.get("oorasu_gap_bias")
+        # オーラスの点差の偏りが大きくなった：区間が出発点の値を外れ、出発点より 0 から遠い（揺れが大きいので区間で見る）
+        if bo is not None and co is not None and cio is not None and abs(co) > abs(bo) and not (cio[0] <= bo <= cio[1]):
+            out.append(f"{mode}:oorasu gap_bias grew ({co:.0f} vs baseline {bo:.0f}, ci {cio[0]:.0f}..{cio[1]:.0f})")
     if len(rows) >= 3:
         for mode in ("sample", "fixed"):
             for k in ("tenpai_ece_no_riichi", "waits_auc", "deal_in_ece"):
