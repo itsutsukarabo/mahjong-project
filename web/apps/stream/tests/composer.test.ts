@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type Bar, Composer, STYLES } from "../src/composer";
+import { type Bar, Composer, STYLES, bgmTone } from "../src/composer";
 
 const run = (c: Composer, n: number): Bar[] => Array.from({ length: n }, () => c.next());
 const sig = (b: Bar) => `${b.chord.join(",")}|${b.melody.map((m) => `${m.step}:${m.midi}:${m.len}`).join(",")}`;
@@ -67,6 +67,12 @@ describe("BGM brightness proposals (bgmtone)", () => {
     return m / bars.filter((b) => !b.cadence && !b.tension).length;
   };
   const avg = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
+  it("the stream plays b unless ?bgmtone= says now, a or c (owner's choice 2026-12-12)", () => {
+    expect(bgmTone(null)).toBe("b");
+    expect(bgmTone("b")).toBe("b");
+    expect(bgmTone("x")).toBe("b");
+    for (const v of ["now", "a", "c"] as const) expect(bgmTone(v)).toBe(v);
+  });
   it("now is exactly the current music (same seed, same bars)", () => {
     expect(run(new Composer(5), 200).map(sig)).toEqual(run(new Composer(5, 180, undefined, "now"), 200).map(sig));
   });

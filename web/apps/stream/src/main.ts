@@ -15,6 +15,7 @@ import {
 } from "../shared/protocol";
 import type { TableView } from "@mj/log-types";
 import { type BgmState, Bgm } from "./bgm";
+import { bgmTone } from "./composer";
 import { activeCredits, renderCredits } from "./credits";
 import { Se } from "./se";
 import { PerfMonitor, perfLog, perfOverlay, timed } from "./perf";
@@ -1582,11 +1583,12 @@ if (BGM_ON) {
   const label = box.querySelector<HTMLElement>("span")!;
   vol.value = String(Math.round(BGM_VOL * 100));
   box.hidden = false;
-  // 音色：既定は楽器の録音、?bgm=synth で前の合成音。?bgmpad=organ は和音をパイプオルガンの録音に（聞き比べ用）
+  // 音色：既定は楽器の録音、?bgm=synth で前の合成音。?bgmpad=organ は和音をパイプオルガンの録音に（聞き比べ用）。
+  // 明るさ：既定は案 b（2026-12-12 オーナーの決定）、?bgmtone=now で前の音、a・c は聞き比べた案（bgmTone）
   bgm = new Bgm(BGM_VOL, params.has("bgmseed") ? num("bgmseed", 1) : undefined, num("bgmmood", 180), Math.max(4, num("bgmrebuild", 180)), {
     voice: params.get("bgm") === "synth" ? "synth" : "sampled",
     pad: params.get("bgmpad") === "organ" ? "organ" : "synth",
-  }, ((v) => (v === "a" || v === "b" || v === "c" ? v : "now"))(params.get("bgmtone")));
+  }, bgmTone(params.get("bgmtone")));
   const show = (st: BgmState) => {
     box.dataset.state = st.state;
     label.textContent = st.state === "blocked" ? "♪ クリックで音楽を流す" : st.state === "loading" ? "♪ 準備中" : `♪ ${bgm!.styleLabel}`;
