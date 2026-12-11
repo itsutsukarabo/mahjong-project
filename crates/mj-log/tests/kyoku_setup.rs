@@ -35,14 +35,14 @@ fn play(rules: &Rules, seed: u64) -> Vec<Value> {
             .collect();
         g.step(&acts).unwrap();
     }
-    let meta = GameMeta {
-        game_id: format!("setup-{seed}"),
-        players: (0..rules.table.num_players)
+    let meta = GameMeta::new(
+        format!("setup-{seed}"),
+        (0..rules.table.num_players)
             .map(|i| format!("greedy-{i}"))
             .collect(),
-        engine_version: "0.1.0".into(),
-        engine_git: "test".into(),
-    };
+        "0.1.0".into(),
+        "test".into(),
+    );
     let mut salt = |k: u64| format!("{:032x}", k);
     game_log(&g, &meta, &mut salt)
 }

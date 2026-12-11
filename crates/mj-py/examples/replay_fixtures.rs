@@ -81,12 +81,12 @@ fn main() {
             .collect();
         g.step(&acts).unwrap();
     }
-    let meta = GameMeta {
-        game_id: game_id.into(),
-        players: vec!["rulebot-0".into(), "rulebot-1".into(), "rulebot-2".into()],
-        engine_version: env!("CARGO_PKG_VERSION").into(),
-        engine_git: "fixture".into(),
-    };
+    let meta = GameMeta::new(
+        game_id.into(),
+        vec!["rulebot-0".into(), "rulebot-1".into(), "rulebot-2".into()],
+        env!("CARGO_PKG_VERSION").into(),
+        "fixture".into(),
+    );
     let full = game_log(&g, &meta, &mut |k| format!("{:032x}", 0xf1_7700 + k));
     mj_log::validate_annotations(&annots, &full).expect("annotations");
     std::fs::write(out.join("rulebot.mjlog.jsonl"), to_jsonl(&full)).unwrap();

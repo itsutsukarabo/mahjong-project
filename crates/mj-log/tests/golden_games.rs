@@ -49,12 +49,12 @@ fn rules_for(name: &str, length: Option<&str>) -> Rules {
 }
 
 fn meta(name: &str, n: u8) -> GameMeta {
-    GameMeta {
-        game_id: format!("golden-{name}"),
-        players: (0..n).map(|i| format!("greedy-{i}")).collect(),
-        engine_version: "0.1.0".into(),
-        engine_git: "golden".into(),
-    }
+    GameMeta::new(
+        format!("golden-{name}"),
+        (0..n).map(|i| format!("greedy-{i}")).collect(),
+        "0.1.0".into(),
+        "golden".into(),
+    )
 }
 
 fn test_salt(kyoku_idx: u64) -> String {

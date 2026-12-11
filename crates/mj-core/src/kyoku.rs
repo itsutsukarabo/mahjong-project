@@ -25,8 +25,9 @@ pub use analysis::{
 
 const NORTH: usize = 30;
 
-/// 局の始まりの状態。
+/// 局の始まりの状態。外のクレートは [`KyokuSetup::new`] で作る（`#[non_exhaustive]`：欄が増えても外が壊れない。2026-12-11、FEVER_RULES_PLAN §9.3 の C1）
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct KyokuSetup {
     /// 場風（0 = 東）
     pub bakaze: u8,
@@ -37,6 +38,29 @@ pub struct KyokuSetup {
     pub oya: u8,
     pub scores: Vec<i32>,
     pub wall: Wall,
+}
+
+impl KyokuSetup {
+    /// 局の始まりの状態（`kyoku` は 0 始まり、`bakaze` は 0 = 東）
+    pub fn new(
+        bakaze: u8,
+        kyoku: u8,
+        honba: u32,
+        kyotaku: u32,
+        oya: u8,
+        scores: Vec<i32>,
+        wall: Wall,
+    ) -> Self {
+        KyokuSetup {
+            bakaze,
+            kyoku,
+            honba,
+            kyotaku,
+            oya,
+            scores,
+            wall,
+        }
+    }
 }
 
 /// 判断ポイント：ある席に提示した選択肢（2つ以上、DECISION_POINTS §5 の並び）。

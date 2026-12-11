@@ -115,7 +115,9 @@ pub fn dora_from_indicator(manzu: Manzu, indicator: TileKind) -> TileKind {
     }
 }
 
+/// 牌山。外のクレートは [`Wall::new`] で作る（`#[non_exhaustive]`：欄が増えても外が壊れない。2026-12-11、FEVER_RULES_PLAN §9.3 の C1）
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Wall {
     pub haipai: Vec<Vec<Tile>>,
     pub pile: Vec<Tile>,
@@ -124,6 +126,21 @@ pub struct Wall {
 }
 
 impl Wall {
+    /// 配牌・ツモ山（引く順）・ドラ表示牌・裏ドラ表示牌から（これから足す欄は既定の値）
+    pub fn new(
+        haipai: Vec<Vec<Tile>>,
+        pile: Vec<Tile>,
+        dora_indicators: Vec<Tile>,
+        ura_indicators: Vec<Tile>,
+    ) -> Self {
+        Wall {
+            haipai,
+            pile,
+            dora_indicators,
+            ura_indicators,
+        }
+    }
+
     /// すべての牌（配牌・ツモ山・表示牌）。
     pub fn all_tiles(&self) -> impl Iterator<Item = &Tile> {
         self.haipai
@@ -299,6 +316,32 @@ mod tests {
             assert_eq!(count("Pp"), usize::from(po));
             assert_eq!(count("P"), usize::from(4 - po));
         }
+    }
+
+    /// 2026-12-11（C1）：作る関数は欄を並べて作ったものと同じ
+    #[test]
+    fn wall_new_is_the_same_as_the_struct() {
+        let w = generate_wall(&sanma(), 3, 1);
+        let v = Wall::new(
+            w.haipai.clone(),
+            w.pile.clone(),
+            w.dora_indicators.clone(),
+            w.ura_indicators.clone(),
+        );
+        assert_eq!(v, w);
+        let s = crate::kyoku::KyokuSetup::new(1, 2, 3, 4, 2, vec![1, 2, 3], v.clone());
+        assert_eq!(
+            (
+                s.bakaze,
+                s.kyoku,
+                s.honba,
+                s.kyotaku,
+                s.oya,
+                s.scores.clone()
+            ),
+            (1, 2, 3, 4, 2, vec![1, 2, 3])
+        );
+        assert_eq!(s.wall, w);
     }
 
     #[test]

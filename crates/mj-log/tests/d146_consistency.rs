@@ -20,12 +20,12 @@ use std::collections::{BTreeMap, BTreeSet};
 const GAMES: u64 = 60;
 
 fn meta(n: u8, g: u64) -> GameMeta {
-    GameMeta {
-        game_id: format!("d146-{g}"),
-        players: (0..n).map(|i| format!("p{i}")).collect(),
-        engine_version: "0.1.0".into(),
-        engine_git: "test".into(),
-    }
+    GameMeta::new(
+        format!("d146-{g}"),
+        (0..n).map(|i| format!("p{i}")).collect(),
+        "0.1.0".into(),
+        "test".into(),
+    )
 }
 
 /// 1 対局。北抜きで人の選び方をしたときの（北抜きの通し番号 → 選んだ値）も返す

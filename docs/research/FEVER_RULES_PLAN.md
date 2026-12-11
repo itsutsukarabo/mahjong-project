@@ -324,6 +324,12 @@ mj-wasm の `setup_of` は mj-log の `replay` の中の組み立てとほぼ同
   engine_version・engine_git をクレートの版から埋める）、`mj_core::wall::WallSpec`（mj-py の env.rs が欄を並べて作る。mj-core に今ある、ルールから作る関数を使う形に）、
   `mj_core::game::TableState`（mj-py の py.rs の after_kyoku が作る）
 
+- **C1 の続き（2026-12-11、フロントが truth.rs を kyoku_setup に切り替えた後。オーナーの判断）**：`mj_core::wall::Wall::new(haipai, pile, dora_indicators, ura_indicators)`・
+  `mj_core::kyoku::KyokuSetup::new(bakaze, kyoku, honba, kyotaku, oya, scores, wall)` を足し、両方に `#[non_exhaustive]` を付けた（外のクレートは欄を並べて作れない）。
+  `mj_log::replay::kyoku_setup` と tools/difftest-riichienv を切り替えた。`mj_log::write::GameMeta::new(game_id, players, engine_version, engine_git)` を足し、
+  mj-py・mj-scenarios・mj-log のテストと例を切り替えた（値は同じ。牌譜の golden の sha256 は同じ）。mj-wasm の game.rs・drawn.rs の `GameMeta` はフロントが切り替え、
+  その後に `GameMeta` にも `#[non_exhaustive]` を付ける
+
 ## 10. F1-1c の設計（案、2026-12-11。決めてもらう点は ◆）
 ### 10.1 牌ごとの抜きドラ（`kita.tiles`）
 - キー `kita.tiles`：抜きドラの牌の種類の集合（天鳳三麻・雀魂三麻 `["N"]`、足す前の動作。ADDED_KEYS）。フィーバーは 1m・フィ萬・バ萬。`kita.*` の全キー（任意・強制、立直後、ロン、フリテン、一発、`discardable`・`on_haitei` など）を集合の牌に効かせる

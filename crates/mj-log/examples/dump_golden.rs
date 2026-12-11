@@ -33,14 +33,14 @@ fn main() {
         let acts: Vec<(u8, Action)> = s.iter().map(|(x, a)| (*x, a.parse().unwrap())).collect();
         g.step(&acts).unwrap();
     }
-    let meta = GameMeta {
-        game_id: format!("golden-{name}"),
-        players: (0..rules.table.num_players)
+    let meta = GameMeta::new(
+        format!("golden-{name}"),
+        (0..rules.table.num_players)
             .map(|i| format!("greedy-{i}"))
             .collect(),
-        engine_version: "0.1.0".into(),
-        engine_git: "golden".into(),
-    };
+        "0.1.0".into(),
+        "golden".into(),
+    );
     let mut salt = |k: u64| format!("{:032x}", 0x60_1d_e1 + k);
     print!("{}", to_jsonl(&game_log(&g, &meta, &mut salt)));
 }

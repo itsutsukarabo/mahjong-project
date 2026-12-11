@@ -44,12 +44,12 @@ fn play(rules: &Rules, seed: u64) -> Vec<Value> {
         g.step(&acts).unwrap();
     }
     let n = rules.table.num_players;
-    let meta = GameMeta {
-        game_id: format!("schema-{seed}"),
-        players: (0..n).map(|i| format!("p{i}")).collect(),
-        engine_version: "0.1.0".into(),
-        engine_git: "test".into(),
-    };
+    let meta = GameMeta::new(
+        format!("schema-{seed}"),
+        (0..n).map(|i| format!("p{i}")).collect(),
+        "0.1.0".into(),
+        "test".into(),
+    );
     game_log(&g, &meta, &mut |k| format!("{k:032x}"))
 }
 

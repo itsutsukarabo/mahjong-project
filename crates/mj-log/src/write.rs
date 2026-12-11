@@ -10,12 +10,29 @@ use mj_core::wall::RNG_NAME;
 use serde_json::{Value, json};
 
 /// 牌譜の対局全体の情報。
+/// 外のクレートは [`GameMeta::new`] で作る（2026-12-11。欄が増えても外が壊れないように。mj-wasm が切り替えたら `#[non_exhaustive]` を付ける）
 #[derive(Debug, Clone)]
 pub struct GameMeta {
     pub game_id: String,
     pub players: Vec<String>,
     pub engine_version: String,
     pub engine_git: String,
+}
+
+impl GameMeta {
+    pub fn new(
+        game_id: String,
+        players: Vec<String>,
+        engine_version: String,
+        engine_git: String,
+    ) -> Self {
+        GameMeta {
+            game_id,
+            players,
+            engine_version,
+            engine_git,
+        }
+    }
 }
 
 fn tiles(t: &[Tile]) -> Value {

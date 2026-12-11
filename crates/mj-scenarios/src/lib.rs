@@ -473,14 +473,14 @@ pub fn export_log(d: &Def) -> Result<Vec<serde_json::Value>, String> {
             d.id
         ));
     }
-    let meta = mj_log::write::GameMeta {
-        game_id: format!("scenario-{}", d.id),
-        players: (0..rules.table.num_players)
+    let meta = mj_log::write::GameMeta::new(
+        format!("scenario-{}", d.id),
+        (0..rules.table.num_players)
             .map(|s| format!("seat{s}"))
             .collect(),
-        engine_version: env!("CARGO_PKG_VERSION").to_string(),
-        engine_git: "scenario".to_string(),
-    };
+        env!("CARGO_PKG_VERSION").to_string(),
+        "scenario".to_string(),
+    );
     // テスト用の固定の salt（本番は OS の乱数、LOG_FORMAT §4.6）
     let mut salt = |k: u64| format!("{:032x}", 0x5ce7_0000 + k);
     let log = mj_log::write::game_log(&g, &meta, &mut salt);

@@ -79,12 +79,7 @@ pub fn our_wall(t: &[Tile], hands: Vec<Vec<Tile>>, r: usize, k: usize) -> Wall {
     fill(&mut ura);
     assert!(rest.next().is_none(), "all tiles placed");
     let un = |v: Vec<Option<Tile>>| v.into_iter().map(|x| x.expect("placed")).collect();
-    Wall {
-        haipai: hands,
-        pile: un(pile),
-        dora_indicators: un(dora),
-        ura_indicators: un(ura),
-    }
+    Wall::new(hands, un(pile), un(dora), un(ura))
 }
 
 /// RiichiEnv の流れから、嶺上ツモの回数（槓・北抜きの直後のツモ）とめくったカンドラの枚数
@@ -403,15 +398,15 @@ fn run(
         panic!("harness error: {e}");
     }
     let (wall, hands, oya) = start_info(&st);
-    let setup = KyokuSetup {
-        bakaze: 0,
-        kyoku: oya,
-        honba: 0,
-        kyotaku: 0,
+    let setup = KyokuSetup::new(
+        0,
         oya,
-        scores: vec![rules.points.starting; 3],
-        wall: our_wall(&wall, hands, rk.0, rk.1),
-    };
+        0,
+        0,
+        oya,
+        vec![rules.points.starting; 3],
+        our_wall(&wall, hands, rk.0, rk.1),
+    );
     let mut k = Kyoku::new(Arc::new(rules.clone()), setup);
     let mut their_events: Vec<Value> = st["events"].as_array().cloned().unwrap_or_default();
     let mut state = st;

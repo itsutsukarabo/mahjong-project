@@ -1416,18 +1416,18 @@ fn finish(cfg: &EnvConfig, t: &Table) -> Finished {
         .collect();
     // 枝分かれの卓（D-099）は牌譜を書かない：全情報版の牌譜の牌山は対局の始めの牌山で、混ぜ直した牌山と合わないため
     let log_jsonl = (cfg.record_logs && t.branch.is_none()).then(|| {
-        let meta = mj_log::write::GameMeta {
-            game_id: log_game_id(cfg.seed, t.game_id),
-            players: (0..n)
+        let meta = mj_log::write::GameMeta::new(
+            log_game_id(cfg.seed, t.game_id),
+            (0..n)
                 .map(|s| match &t.names {
                     Some(v) => v[usize::from(s)].clone(),
                     None if t.bots[usize::from(s)] => format!("rulebot-{s}"),
                     None => format!("seat{s}"),
                 })
                 .collect(),
-            engine_version: env!("CARGO_PKG_VERSION").to_string(),
-            engine_git: "0000000".to_string(),
-        };
+            env!("CARGO_PKG_VERSION").to_string(),
+            "0000000".to_string(),
+        );
         let mut salt = |_k: u64| mj_log::generate_salt().expect("salt");
         mj_log::to_jsonl(&mj_log::write::game_log(&t.game, &meta, &mut salt))
     });

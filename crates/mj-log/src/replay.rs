@@ -45,26 +45,27 @@ pub fn kyoku_setup(ks: &Value) -> Result<KyokuSetup, LogError> {
         return err("the log has no wall (not the full-information version)");
     }
     let wind = tile(&ks["bakaze"])?.kind().index() - 27;
-    Ok(KyokuSetup {
-        bakaze: wind as u8,
-        kyoku: ks["kyoku"].as_u64().unwrap_or(1) as u8 - 1,
-        honba: ks["honba"].as_u64().unwrap_or(0) as u32,
-        kyotaku: ks["kyotaku"].as_u64().unwrap_or(0) as u32,
-        oya: ks["oya"].as_u64().unwrap_or(0) as u8,
-        scores: serde_json::from_value(ks["scores"].clone())
+    let wall = Wall::new(
+        ks["tehais"]
+            .as_array()
+            .ok_or_else(|| LogError("tehais".into()))?
+            .iter()
+            .map(tiles)
+            .collect::<Result<_, _>>()?,
+        tiles(&ks["wall"]["pile"])?,
+        tiles(&ks["wall"]["dora_indicators"])?,
+        tiles(&ks["wall"]["ura_indicators"])?,
+    );
+    Ok(KyokuSetup::new(
+        wind as u8,
+        ks["kyoku"].as_u64().unwrap_or(1) as u8 - 1,
+        ks["honba"].as_u64().unwrap_or(0) as u32,
+        ks["kyotaku"].as_u64().unwrap_or(0) as u32,
+        ks["oya"].as_u64().unwrap_or(0) as u8,
+        serde_json::from_value(ks["scores"].clone())
             .map_err(|e| LogError(format!("scores: {e}")))?,
-        wall: Wall {
-            haipai: ks["tehais"]
-                .as_array()
-                .ok_or_else(|| LogError("tehais".into()))?
-                .iter()
-                .map(tiles)
-                .collect::<Result<_, _>>()?,
-            pile: tiles(&ks["wall"]["pile"])?,
-            dora_indicators: tiles(&ks["wall"]["dora_indicators"])?,
-            ura_indicators: tiles(&ks["wall"]["ura_indicators"])?,
-        },
-    })
+        wall,
+    ))
 }
 
 /// 判断ポイント1つ（局、直前のイベント、席、選択肢、選んだ行動）

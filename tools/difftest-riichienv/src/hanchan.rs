@@ -111,15 +111,15 @@ fn run(
         }
         let guess = rk.get(i).copied().unwrap_or((0, 0));
         let (wall, hands, oya) = start_info(&st);
-        let setup = KyokuSetup {
-            bakaze: table.bakaze,
-            kyoku: table.kyoku_num,
-            honba: table.honba,
-            kyotaku: table.kyotaku,
+        let setup = KyokuSetup::new(
+            table.bakaze,
+            table.kyoku_num,
+            table.honba,
+            table.kyotaku,
             oya,
-            scores: table.scores.clone(),
-            wall: our_wall(&wall, hands, guess.0, guess.1),
-        };
+            table.scores.clone(),
+            our_wall(&wall, hands, guess.0, guess.1),
+        );
         let mut k = Kyoku::new(Arc::new(rules.clone()), setup);
         let mut state = st;
         lockstep(
