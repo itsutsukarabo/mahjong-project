@@ -59,3 +59,45 @@ describe("BGM composer (STREAM_UI 3.9)", () => {
     expect(c.next().cadence).toBe(false);
   });
 });
+
+// 明るさの案（2026-12-12 オーナー：落ち着いたまま少し明るく。?bgmtone=。STREAM_UI §3.9）
+describe("BGM brightness proposals (bgmtone)", () => {
+  const minorShare = (bars: ReturnType<typeof run>) => {
+    const m = bars.filter((b) => !b.cadence && !b.tension && (((b.chord[1]! - b.chord[0]!) % 12) + 12) % 12 === 3).length;
+    return m / bars.filter((b) => !b.cadence && !b.tension).length;
+  };
+  const avg = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
+  it("now is exactly the current music (same seed, same bars)", () => {
+    expect(run(new Composer(5), 200).map(sig)).toEqual(run(new Composer(5, 180, undefined, "now"), 200).map(sig));
+  });
+  for (const mood of ["calm", "night", "dawn"]) {
+    it(`${mood}: the proposals lower the share of minor chords; b and c voice the chords higher and add no minor 7th on minor chords`, () => {
+      const share: Record<string, number> = {};
+      const low: Record<string, number> = {};
+      for (const t of ["now", "a", "b", "c"] as const) {
+        const bars = run(new Composer(11, 100000, mood, t), 2000);
+        share[t] = minorShare(bars);
+        low[t] = avg(bars.map((b) => Math.min(...b.chord)));
+        if (t === "b" || t === "c") {
+          for (const b of bars) {
+            expect(Math.min(...b.chord)).toBeGreaterThanOrEqual(55);
+            // 短和音（根音から短 3 度）に短 7 度（根音から 10 半音）を足さない
+            const r = b.chord[0]! % 12;
+            const rel = b.chord.map((c) => (((c - r) % 12) + 12) % 12);
+            if (!b.tension && rel.includes(3) && rel.includes(7)) expect(rel).not.toContain(10);
+          }
+        }
+      }
+      console.log(`${mood}: minor-chord share ${JSON.stringify(Object.fromEntries(Object.entries(share).map(([k, v]) => [k, Math.round(v * 100)])))} %, lowest chord note ${JSON.stringify(Object.fromEntries(Object.entries(low).map(([k, v]) => [k, Math.round(v * 10) / 10])))}`);
+      expect(share.a!).toBeLessThan(share.now!);
+      expect(low.b!).toBeGreaterThan(low.now!);
+    });
+  }
+  it("the night mood becomes a major-key evening in the proposals", () => {
+    expect(new Composer(1, 100000, "night", "now").style.scale).toEqual([0, 2, 3, 5, 7, 8, 10]);
+    const c = new Composer(1, 100000, "night", "a");
+    expect(c.style.label).toBe("夕方");
+    expect(c.style.scale).toEqual([0, 2, 4, 5, 7, 9, 11]);
+    expect(c.style.bpm).toEqual([62, 68]);
+  });
+});

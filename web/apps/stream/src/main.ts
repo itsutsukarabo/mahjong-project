@@ -1586,7 +1586,7 @@ if (BGM_ON) {
   bgm = new Bgm(BGM_VOL, params.has("bgmseed") ? num("bgmseed", 1) : undefined, num("bgmmood", 180), Math.max(4, num("bgmrebuild", 180)), {
     voice: params.get("bgm") === "synth" ? "synth" : "sampled",
     pad: params.get("bgmpad") === "organ" ? "organ" : "synth",
-  });
+  }, ((v) => (v === "a" || v === "b" || v === "c" ? v : "now"))(params.get("bgmtone")));
   const show = (st: BgmState) => {
     box.dataset.state = st.state;
     label.textContent = st.state === "blocked" ? "♪ クリックで音楽を流す" : st.state === "loading" ? "♪ 準備中" : `♪ ${bgm!.styleLabel}`;

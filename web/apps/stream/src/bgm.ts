@@ -3,7 +3,7 @@
 // ?bgm=synth で前の合成音。Tone.js と録音は BGM を使うときだけ読み込む（?bgm=0 なら読まない）。
 // 普通のブラウザは、クリックなどの操作の後でないと音を出せない。止められているときは最初の操作で鳴らし始める
 // （OBS のブラウザソースは操作なしで鳴る。設定は STREAM_UI §3.9）。
-import { type Bar, Composer, type Cue } from "./composer";
+import { type Bar, type Brightness, Composer, type Cue } from "./composer";
 import { type ToneNs, loadTone, toDb } from "./audio";
 import { timed } from "./perf";
 
@@ -54,8 +54,8 @@ export class Bgm {
   /** 読み込んだ録音（組み直しのたびに読み直さない。楽器には AudioBuffer を渡すので、楽器を捨てても録音は残る） */
   private buffers: Buffers | null = null;
 
-  constructor(volume: number, seed?: number, moodBars?: number, private rebuildBars = 180, private readonly voice: BgmVoice = { voice: "sampled", pad: "synth" }) {
-    this.composer = new Composer(seed, moodBars);
+  constructor(volume: number, seed?: number, moodBars?: number, private rebuildBars = 180, private readonly voice: BgmVoice = { voice: "sampled", pad: "synth" }, brightness: Brightness = "now") {
+    this.composer = new Composer(seed, moodBars, undefined, brightness);
     this.info = { state: "loading", volume, style: this.composer.style.name, bar: 0, dropped: 0, voice: voice.voice };
   }
 
@@ -137,7 +137,9 @@ export class Bgm {
       : new Tone.PolySynth(Tone.Synth, { oscillator: { type: "triangle" }, envelope: { attack: 1.2, decay: 0.5, sustain: 0.7, release: 2.5 }, volume: -23 }).connect(padFilter);
     if (pad instanceof Tone.PolySynth) pad.maxPolyphony = 8;
     const lead = new Tone.Sampler({ urls: urls(buf.piano), release: 1.2, volume: -8 }).connect(delay);
-    const bell = new Tone.Sampler({ urls: urls(buf.glock), release: 1.5, volume: -20 }).connect(reverb);
+    // 案 c（?bgmtone=c）はグロッケンシュピールを少し増やす：音量 +3 dB、2 拍以上の旋律の音と 1 拍目の音にも重ねる
+    const moreBell = this.composer.brightness === "c";
+    const bell = new Tone.Sampler({ urls: urls(buf.glock), release: 1.5, volume: moreBell ? -17 : -20 }).connect(reverb);
     const bassFilter = new Tone.Filter(700, "lowpass").connect(comp);
     const bass = new Tone.Sampler({ urls: urls(buf.piano), release: 0.5, volume: -6 }).connect(bassFilter);
     const drumBus = new Tone.Filter(9000, "lowpass").connect(comp);
@@ -167,7 +169,7 @@ export class Bgm {
       for (const n of b.melody) {
         const x = time + n.step * e + swing(n.step);
         safe(() => lead.triggerAttackRelease(f(n.midi), n.len * e * 0.95, at(x), n.vel));
-        if (n.len >= 3 && !lt) safe(() => bell.triggerAttackRelease(f(n.midi + 12), e * 2, at(x), n.vel * 0.6));
+        if ((n.len >= 3 || (moreBell && (n.len >= 2 || n.step === 0))) && !lt) safe(() => bell.triggerAttackRelease(f(n.midi + 12), e * 2, at(x), n.vel * 0.6));
       }
       for (let i = 0; i < 8; i++) {
         const x = time + i * e + swing(i);

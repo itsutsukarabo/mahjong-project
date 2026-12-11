@@ -73,6 +73,40 @@ export const STYLES: Style[] = [
   },
 ];
 
+/**
+ * 明るさの案（2026-12-12 オーナー：落ち着いたまま少し明るく。案を聞き比べてから決める。?bgmtone=）。テンポ・旋律の密度・太鼓は変えない。
+ * - now：今の音（変えない）
+ * - a：「夜」（短調）を長調の柔らかい「夕方」に替え、どの雰囲気も長和音（I・IV・V）へ移る重みを上げ、短和音（ii・iii・vi）を下げる
+ * - b：a に加えて、和音に足す音を 6 度・9 度（add6・add9）に寄せ、短和音に 7 度を足さない（V だけ 7 度を少し残す）。和音の音域を上げる（低い構成音を 1 オクターブ上へ。ベースは今のまま）
+ * - c：b に加えて、グロッケンシュピールを少し増やす（bgm.ts：2 拍以上の旋律の音と 1 拍目にも、音量 +3 dB）
+ */
+export type Brightness = "now" | "a" | "b" | "c";
+
+/** 案 a〜c の雰囲気（「夜」→「夕方」。進行は長和音寄り。名前は同じなので雰囲気の切り替え・録音の指定はそのまま） */
+const BRIGHT_STYLES: Style[] = [
+  {
+    ...STYLES[0]!,
+    // I → IV・V・vi・ii、ii → V・IV、iii → IV・vi、IV → I・V、V → I・IV・vi、vi → IV・ii
+    moves: { 0: [[3, 4], [4, 3], [5, 1], [1, 1]], 1: [[4, 3], [3, 1]], 2: [[3, 2], [5, 1]], 3: [[0, 3], [4, 3], [1, 1]], 4: [[0, 4], [3, 1], [5, 1]], 5: [[3, 3], [1, 1]] },
+  },
+  {
+    name: "night",
+    label: "夕方",
+    scale: MAJOR,
+    // 夜と同じくらいの低さの長調（C・D・F・B♭）
+    keys: [48, 50, 53, 46],
+    bpm: [62, 68],
+    moves: { 0: [[3, 3], [4, 2], [5, 1], [1, 1]], 1: [[4, 3]], 2: [[3, 2], [5, 1]], 3: [[0, 3], [4, 2], [1, 1]], 4: [[0, 4], [3, 1], [5, 1]], 5: [[3, 3], [1, 1]] },
+    color: 0.6,
+    density: 0.32,
+    drums: 0.45,
+  },
+  {
+    ...STYLES[2]!,
+    moves: { 0: [[3, 3], [4, 3], [5, 1]], 1: [[4, 3]], 2: [[3, 2], [5, 1]], 3: [[0, 2], [4, 3], [1, 1]], 4: [[0, 4], [3, 1], [5, 1]], 5: [[3, 3], [1, 1]] },
+  },
+];
+
 export interface NoteEv {
   /** 小節の頭からの時間（8 分音符の数：0〜7） */
   step: number;
@@ -128,9 +162,11 @@ export class Composer {
   private tensionLeft = 0;
   private cadenceNext = false;
   private lastMelody = 64;
-  constructor(seed = Date.now() % 2147483647, private moodBars = 180, firstStyle?: string) {
+  private readonly styles: Style[];
+  constructor(seed = Date.now() % 2147483647, private moodBars = 180, firstStyle?: string, readonly brightness: Brightness = "now") {
     this.r = rng(seed);
-    this.styleIdx = firstStyle ? Math.max(0, STYLES.findIndex((s) => s.name === firstStyle)) : Math.floor(this.r() * STYLES.length);
+    this.styles = brightness === "now" ? STYLES : BRIGHT_STYLES;
+    this.styleIdx = firstStyle ? Math.max(0, this.styles.findIndex((s) => s.name === firstStyle)) : Math.floor(this.r() * this.styles.length);
     this.enterStyle();
   }
 
@@ -139,7 +175,7 @@ export class Composer {
   }
 
   get style(): Style {
-    return STYLES[this.styleIdx]!;
+    return this.styles[this.styleIdx]!;
   }
 
   private enterStyle(): void {
@@ -161,7 +197,8 @@ export class Composer {
 
   /** 雰囲気を替える（name がなければ次の型） */
   setStyle(name?: string): void {
-    const i = name ? STYLES.findIndex((s) => s.name === name) : (this.styleIdx + 1 + Math.floor(this.r() * (STYLES.length - 1))) % STYLES.length;
+    const n = this.styles.length;
+    const i = name ? this.styles.findIndex((s) => s.name === name) : (this.styleIdx + 1 + Math.floor(this.r() * (n - 1))) % n;
     if (i >= 0) {
       this.styleIdx = i;
       this.enterStyle();
@@ -210,13 +247,26 @@ export class Composer {
     else if (index > 0) this.degree = pickWeighted(this.r, st.moves[this.degree] ?? [[0, 1]]);
     const root = this.note(this.degree, 50);
     const chord = [root, this.note(this.degree + 2, 50), this.note(this.degree + 4, 50)];
-    if (this.r() < st.color) chord.push(this.note(this.degree + 6, 50));
-    if (this.r() < st.color * 0.5) chord.push(this.note(this.degree + 8, 50));
+    if (this.brightness === "now" || this.brightness === "a") {
+      if (this.r() < st.color) chord.push(this.note(this.degree + 6, 50));
+      if (this.r() < st.color * 0.5) chord.push(this.note(this.degree + 8, 50));
+    } else {
+      // 案 b・c：長和音（3 度が長 3 度）には 6 度か 9 度、短和音には 7 度を足さず 9 度だけを少し、V は 7 度を少し残す
+      // （乱数を引く回数は今の音と同じ 2 回：同じ種で進行・旋律が今の音とそろう）
+      const major = chord[1]! - root === 4;
+      const x = this.r();
+      const y = this.r();
+      if (this.degree === 4 && x < st.color * 0.5) chord.push(this.note(this.degree + 6, 50));
+      else if (major && x < st.color) chord.push(this.note(this.degree + 5, 50));
+      if (y < st.color * (major ? 0.5 : 0.3)) chord.push(this.note(this.degree + 8, 50));
+    }
     // 緊張：sus4 の色（3 度を 4 度に）と、持続音
     if (tension) chord[1] = this.note(this.degree + 3, 50);
     const pedal = tension ? this.note(4, 62) : null;
     // ベース：1 拍目に根音、3 拍目に 5 度か根音
     const bassRoot = root - 12;
+    // 案 b・c：和音の音域を上げる（低い構成音を 1 オクターブ上へ：主音の MIDI 46〜55 の和音がこもって暗く聞こえるため）。ベースは上の根音のまま
+    if (this.brightness === "b" || this.brightness === "c") for (let i = 0; i < chord.length; i++) if (chord[i]! < 55) chord[i] = chord[i]! + 12;
     const bass: NoteEv[] = cadence
       ? [{ step: 0, midi: bassRoot, len: 8, vel: 0.7 }]
       : [{ step: 0, midi: bassRoot, len: 3, vel: 0.75 }, { step: 4, midi: this.r() < 0.6 ? bassRoot + 7 : bassRoot, len: 3, vel: 0.6 }];
