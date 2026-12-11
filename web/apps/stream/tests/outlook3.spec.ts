@@ -151,7 +151,8 @@ for (const which of ["first kyoku", "oorasu"] as const) {
 test("cards: every card is the same table (no full/simple switch); each candidate shows deal-in, the gap per opponent (− closes, + opens) and my expected rank on one line", async ({ page }) => {
   const errors = await open(page, REAL);
   // CI（Linux）の字は Windows より幅がある（2026-12-11 にここで落ちた）。手元でも同じ所を確かめるため、カードの字を 6% 広げて確かめる
-  await page.addStyleTag({ content: ".dcard { letter-spacing: 0.06em; }" });
+  // Linux では字そのものが広いので広げない（広げると二重に数える。pt.spec と同じ）
+  if (process.platform !== "linux") await page.addStyleTag({ content: ".dcard { letter-spacing: 0.06em; }" });
   const { last, kyoku, tag, score } = await hold(page, real, LAST_KYOKU);
   // 2026-12-12 オーナー：詳しい形・簡易の形の切り替えはしない。どのカードも同じ列（見出しの行の並びが同じ）、候補の数も同じ
   const heads = await page.locator("[data-part=decision-card] .drow3-cols").evaluateAll((es) => es.map((e) => [...e.children].map((c) => c.textContent).join("|")));
