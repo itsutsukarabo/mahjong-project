@@ -130,6 +130,9 @@ test("shows each seat's AI reads inside its own card (tenpai and win chances), d
       for (const rel of [0, 1, 2]) await expect(ol.locator(`.vw-row[data-seat="${(s + rel) % 3}"] [data-part=read-win]`)).toHaveText(pc(last.predict!.winner![rel]!));
       await expect(ol.locator("[data-part=read-ryukyoku]")).toHaveText(`流局 ${pc(last.predict!.winner![3]!)}`);
       await expect(ol.locator(`.vw-row[data-seat="${s}"] [data-part=read-tenpai]`)).toHaveCount(0); // 自分の聴牌は出さない
+      // 表の行ごとに、どのセルも同じ 1 行に並ぶ（列の数と行の中の数が合っている。CI の写しで、見立てのない注釈の表がずれていた）
+      const lines = await ol.evaluate((e) => [...e.querySelectorAll(".vw-row")].map((r) => new Set([...r.children].map((c) => Math.round(c.getBoundingClientRect().top))).size));
+      expect(lines.every((x) => x === 1), `event ${d.event} seat ${s}`).toBe(true);
     }
     // 判断カード：候補ごとの放銃の確率（打牌の候補）
     const a = annot.find((x) => x.kyoku_idx === 0 && x.event_idx === d.event && x.seat === d.seat)!;

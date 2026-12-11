@@ -482,6 +482,8 @@ function outlookEl(a: Annotation, pred: PredictEntry, view: TableView, viewSeat:
   box.dataset.part = "seat-outlook";
   box.dataset.seat = String(me);
   box.title = "この席の AI が、見えている情報だけから出した読みと見立て（このカードの判断の注釈の値）";
+  // 列は出すものだけ（着順の確率・見立てのない注釈では列を作らない。行の中の数と列の数を合わせる）
+  box.style.gridTemplateColumns = `var(--vw-tag) var(--vw-num) var(--vw-num)${withRank ? " var(--vw-rk)".repeat(n) : ""}${withGap ? " minmax(0, 1fr)" : ""}`;
   const cell = (cls: string, html = ""): HTMLElement => {
     const x = document.createElement("span");
     x.className = cls;

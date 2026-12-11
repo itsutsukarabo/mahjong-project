@@ -116,8 +116,7 @@
       .olstrip[data-tight="2"] .rk { font-size: 0.42rem; gap: 0.1rem; }
       .olstrip[data-tight="2"] .olstrip-seat { font-size: 0.46rem; }
       /* その席の AI の読みと見立て（カードの中の表。2026-12-11 オーナー：推測の値はすべてその席のカードの中に） */
-      .vw { display: grid; grid-template-columns: 1.7rem 1.45rem 1.45rem minmax(0, 1fr); column-gap: 0.2rem; font-size: 0.5rem; line-height: 1.3; font-variant-numeric: tabular-nums; white-space: nowrap; color: #c3c2b7; border-top: 1px solid #2c3746; border-bottom: 1px solid #2c3746; padding: 0.06rem 0; }
-      .vw-rank { grid-template-columns: 1.7rem 1.45rem 1.45rem 1.4rem 1.4rem 1.4rem minmax(0, 1fr); }
+      .vw { --vw-tag: 1.7rem; --vw-num: 1.45rem; --vw-rk: 1.4rem; display: grid; column-gap: 0.2rem; font-size: 0.5rem; line-height: 1.3; font-variant-numeric: tabular-nums; white-space: nowrap; color: #c3c2b7; border-top: 1px solid #2c3746; border-bottom: 1px solid #2c3746; padding: 0.06rem 0; }
       /* 見立ての言い方が入りきらないときだけ、表の字を 1 段小さく（fitCards） */
       .vw[data-tight] { font-size: 0.46rem; letter-spacing: -0.03em; }
       .vw[data-wrap] .vw-g { white-space: normal; overflow-wrap: anywhere; }
