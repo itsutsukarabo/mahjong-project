@@ -12,7 +12,7 @@
 //! 牌譜は牌山そのものを持つので、再生にこの定義は要らない。定義を変えるときは rng 名の版を上げる。
 
 use crate::rules::{Manzu, TileRules};
-use crate::tile::{Suit, Tile, TileKind};
+use crate::tile::{Suit, Tile, TileKind, Variant};
 use rand_chacha::ChaCha8Rng;
 use rand_core::{RngCore, SeedableRng};
 
@@ -31,25 +31,71 @@ pub struct WallSpec {
 pub fn kind_in_use(manzu: Manzu, k: TileKind) -> bool {
     match (manzu, k.suit(), k.num()) {
         (Manzu::TerminalsOnly, Some(Suit::Man), Some(n)) => n == 1 || n == 9,
+        // 段 F1-1a：1m・フィ萬（3m の枠）・バ萬（5m の枠）・7m
+        (Manzu::OnesSevensFiBa, Some(Suit::Man), Some(n)) => matches!(n, 1 | 3 | 5 | 7),
         _ => true,
     }
 }
 
-/// 使う牌の多重集合を正規順（種類の昇順、赤が先）で返す。
+/// その種類の牌の枚数（ふつうは 4。フィ萬・バ萬は 2）
+pub fn copies_of(manzu: Manzu, k: TileKind) -> u8 {
+    match (manzu, k.suit(), k.num()) {
+        (Manzu::OnesSevensFiBa, Some(Suit::Man), Some(3 | 5)) => 2,
+        _ if kind_in_use(manzu, k) => 4,
+        _ => 0,
+    }
+}
+
+/// 使う牌の多重集合を正規順（種類の昇順、同じ種類では 赤 → 虹 → 白ポッチ → ふつう）で返す。
 pub fn tile_multiset(tiles: &TileRules) -> Vec<Tile> {
     let mut out = Vec::with_capacity(136);
+    let per_suit = |c: &crate::rules::RedFives, s: Suit| match s {
+        Suit::Man => c.m,
+        Suit::Pin => c.p,
+        Suit::Sou => c.s,
+    };
     for k in TileKind::all().filter(|&k| kind_in_use(tiles.manzu, k)) {
-        let red = match (k.suit(), k.num()) {
-            (Some(Suit::Man), Some(5)) => tiles.red_fives.m,
-            (Some(Suit::Pin), Some(5)) => tiles.red_fives.p,
-            (Some(Suit::Sou), Some(5)) => tiles.red_fives.s,
-            _ => 0,
+        // 別の牌の印の枚数（赤・虹・白ポッチ。並びの先から）
+        let (red, rainbow, pocchi) = match (k.suit(), k.num()) {
+            (Some(s), Some(5)) if !(tiles.manzu == Manzu::OnesSevensFiBa && s == Suit::Man) => {
+                (per_suit(&tiles.red_fives, s), 0, 0)
+            }
+            (Some(s), Some(7)) => (
+                per_suit(&tiles.red_sevens, s),
+                per_suit(&tiles.rainbow_sevens, s),
+                0,
+            ),
+            (None, _) if k.index() == 31 => (0, 0, tiles.pocchi),
+            _ => (0, 0, 0),
         };
-        for i in 0..4 {
-            out.push(Tile::new(k, i < red).expect("red only on fives"));
+        for i in 0..copies_of(tiles.manzu, k) {
+            let v = if i < red {
+                Variant::Red
+            } else if i < red + rainbow {
+                Variant::Rainbow
+            } else if i < red + rainbow + pocchi {
+                Variant::Pocchi
+            } else {
+                Variant::Plain
+            };
+            out.push(Tile::with_variant(k, v).expect("variant allowed by rules validation"));
         }
     }
     out
+}
+
+/// ドラ表示牌からドラの種類（1 つ。フィ萬・バ萬の表示だけ 2 つ：段 F1-1a、どちらが表示でも両方がドラ）
+pub fn dora_kinds_from_indicator(manzu: Manzu, indicator: TileKind) -> Vec<TileKind> {
+    if manzu == Manzu::OnesSevensFiBa {
+        let man = |n: u8| TileKind::number(Suit::Man, n);
+        match (indicator.suit(), indicator.num()) {
+            (Some(Suit::Man), Some(1)) => return vec![man(7)],
+            (Some(Suit::Man), Some(7)) => return vec![man(1)],
+            (Some(Suit::Man), Some(3 | 5)) => return vec![man(3), man(5)],
+            _ => {}
+        }
+    }
+    vec![dora_from_indicator(manzu, indicator)]
 }
 
 /// ドラ表示牌からドラを求める（使われている種類の中で回る。三麻の 1m→9m→1m）。
@@ -149,6 +195,9 @@ mod tests {
             tiles: TileRules {
                 manzu: Manzu::TerminalsOnly,
                 red_fives: RedFives { m: 0, p: 1, s: 1 },
+                red_sevens: RedFives::default(),
+                rainbow_sevens: RedFives::default(),
+                pocchi: 0,
             },
             dora_indicator_slots: 5,
         }
@@ -160,8 +209,116 @@ mod tests {
             tiles: TileRules {
                 manzu: Manzu::All,
                 red_fives: RedFives { m: 1, p: 1, s: 1 },
+                red_sevens: RedFives::default(),
+                rainbow_sevens: RedFives::default(),
+                pocchi: 0,
             },
             dora_indicator_slots: 5,
+        }
+    }
+
+    /// フィーバーの三麻の牌（段 F1-1a）：萬子 1m 4・フィ萬 2・バ萬 2・7m 4、7 は各色 赤 3・虹 1、白ポッチ 1
+    fn fever() -> TileRules {
+        TileRules {
+            manzu: Manzu::OnesSevensFiBa,
+            red_fives: RedFives { m: 0, p: 0, s: 0 },
+            red_sevens: RedFives { m: 3, p: 3, s: 3 },
+            rainbow_sevens: RedFives { m: 1, p: 1, s: 1 },
+            pocchi: 1,
+        }
+    }
+
+    #[test]
+    fn fever_multiset_has_112_tiles_and_no_plain_seven() {
+        let t = tile_multiset(&fever());
+        assert_eq!(t.len(), 112);
+        let count = |s: &str| t.iter().filter(|x| x.to_string() == s).count();
+        for suit in ["m", "p", "s"] {
+            assert_eq!(count(&format!("7{suit}")), 0, "ふつうの 7{suit} は出ない");
+            assert_eq!(count(&format!("7{suit}r")), 3);
+            assert_eq!(count(&format!("7{suit}R")), 1);
+        }
+        assert_eq!(count("1m"), 4);
+        assert_eq!(count("3m"), 2, "フィ萬（3m の枠）");
+        assert_eq!(count("5m"), 2, "バ萬（5m の枠）");
+        for n in [2, 4, 6, 8, 9] {
+            assert_eq!(count(&format!("{n}m")), 0);
+        }
+        assert_eq!(count("Pp"), 1);
+        assert_eq!(count("P"), 3);
+        assert!(
+            t.iter().all(|x| !x.is_red()),
+            "赤 5 はない（赤 7 は赤ドラではない）"
+        );
+        // 正規順に並んでいる
+        let mut sorted = t.clone();
+        sorted.sort();
+        assert_eq!(sorted, t);
+        // 牌山にしても同じ多重集合
+        let spec = WallSpec {
+            num_players: 3,
+            tiles: fever(),
+            dora_indicator_slots: 5,
+        };
+        let w = generate_wall(&spec, 7, 0);
+        let mut all: Vec<Tile> = w.all_tiles().copied().collect();
+        all.sort();
+        assert_eq!(all, t);
+    }
+
+    #[test]
+    fn seven_and_pocchi_counts_follow_rules() {
+        // tiles.red_sevens.* ・ tiles.rainbow_sevens.* ・ tiles.pocchi：枚数を変えると牌の集合のその牌の枚数が変わる（四麻の萬子すべてで確かめる）
+        for (r, rb, po) in [(0, 0, 0), (1, 2, 1), (3, 1, 4), (4, 0, 2)] {
+            let tiles = TileRules {
+                manzu: Manzu::All,
+                red_fives: RedFives { m: 1, p: 1, s: 1 },
+                red_sevens: RedFives { m: r, p: r, s: r },
+                rainbow_sevens: RedFives {
+                    m: rb,
+                    p: rb,
+                    s: rb,
+                },
+                pocchi: po,
+            };
+            let set = tile_multiset(&tiles);
+            assert_eq!(set.len(), 136);
+            let count = |s: &str| set.iter().filter(|x| x.to_string() == s).count();
+            for suit in ["m", "p", "s"] {
+                assert_eq!(count(&format!("7{suit}r")), usize::from(r));
+                assert_eq!(count(&format!("7{suit}R")), usize::from(rb));
+                assert_eq!(count(&format!("7{suit}")), usize::from(4 - r - rb));
+                assert_eq!(count(&format!("5{suit}r")), 1, "赤 5 は変わらない");
+            }
+            assert_eq!(count("Pp"), usize::from(po));
+            assert_eq!(count("P"), usize::from(4 - po));
+        }
+    }
+
+    #[test]
+    fn fever_dora_rotation() {
+        let k = |s: &str| s.parse::<Tile>().unwrap().kind();
+        let m = Manzu::OnesSevensFiBa;
+        assert_eq!(dora_kinds_from_indicator(m, k("1m")), vec![k("7m")]);
+        assert_eq!(dora_kinds_from_indicator(m, k("7m")), vec![k("1m")]);
+        assert_eq!(
+            dora_kinds_from_indicator(m, k("3m")),
+            vec![k("3m"), k("5m")],
+            "フィ萬の表示はフィ萬・バ萬"
+        );
+        assert_eq!(
+            dora_kinds_from_indicator(m, k("5m")),
+            vec![k("3m"), k("5m")],
+            "バ萬の表示はフィ萬・バ萬"
+        );
+        assert_eq!(dora_kinds_from_indicator(m, k("9p")), vec![k("1p")]);
+        assert_eq!(dora_kinds_from_indicator(m, k("C")), vec![k("P")]);
+        // 今のルールは 1 つで、今までの関数と同じ
+        for kk in TileKind::all().filter(|&x| kind_in_use(Manzu::TerminalsOnly, x)) {
+            assert_eq!(
+                dora_kinds_from_indicator(Manzu::TerminalsOnly, kk),
+                vec![dora_from_indicator(Manzu::TerminalsOnly, kk)]
+            );
         }
     }
 
@@ -228,6 +385,9 @@ mod tests {
             let tiles = TileRules {
                 manzu: Manzu::All,
                 red_fives: RedFives { m, p, s },
+                red_sevens: RedFives::default(),
+                rainbow_sevens: RedFives::default(),
+                pocchi: 0,
             };
             let set = tile_multiset(&tiles);
             let reds = |suit: &str| {

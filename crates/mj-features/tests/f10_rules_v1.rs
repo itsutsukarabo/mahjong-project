@@ -53,11 +53,37 @@ fn every_play_item_is_in_rules_or_rules_ext_but_not_both() {
             it.key
         );
     }
-    // 2026-12-07 に足した 3 つは全部 rules_ext に（カタログの順）
+    // 2026-12-07 に足した 3 つと、2026-12-11（段 F1-1a）に足した 7 つ・萬子の新しい値は全部 rules_ext に（表 RULES_V1 は変わらない）
+    let mut want: Vec<String> = [
+        "calls.kan_on_haitei",
+        "kita.on_haitei",
+        "kita.discardable",
+        "tiles.red_sevens.m",
+        "tiles.red_sevens.p",
+        "tiles.red_sevens.s",
+        "tiles.rainbow_sevens.m",
+        "tiles.rainbow_sevens.p",
+        "tiles.rainbow_sevens.s",
+        "tiles.pocchi",
+        "tiles.manzu=ones_sevens_fi_ba",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    let mut got = ext.clone();
+    want.sort();
+    got.sort();
+    assert_eq!(got, want);
     let added: Vec<&str> = ADDED_KEYS.iter().map(|(k, _)| *k).collect();
-    assert_eq!(ext.len(), 3);
     for e in &ext {
-        assert!(added.contains(&e.as_str()), "{e}");
+        // 足したキー（tiles.red_sevens は m・p・s をまとめて 1 つ）か、前からのキーの新しい値
+        assert!(
+            added
+                .iter()
+                .any(|a| e.as_str() == *a || e.starts_with(&format!("{a}.")))
+                || e.contains('='),
+            "{e}"
+        );
     }
 }
 

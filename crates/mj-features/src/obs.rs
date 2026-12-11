@@ -16,7 +16,7 @@ use mj_core::kyoku::{KanAct, SeatView};
 use mj_core::rules::{AnkanVisibility, GameLength, Rules, lookup, rules_to_table};
 use mj_core::shanten::ShantenCalc;
 use mj_core::tile::{KindCounts, NUM_KINDS, Tile, TileKind};
-use mj_core::wall::{dora_from_indicator, tile_multiset};
+use mj_core::wall::{dora_kinds_from_indicator, tile_multiset};
 use mj_core::yaku::{OpenKind, OpenSet};
 
 const NORTH: usize = 30;
@@ -948,7 +948,9 @@ impl Observer {
         // ---- tiles：ドラになる牌の種類ごとの枚数（抜いた北のドラを含む）・見えている枚数
         let mut dora = [0f32; NUM_KINDS];
         for t in &st.indicators {
-            dora[dora_from_indicator(rules.tiles.manzu, t.kind()).index()] += 1.0;
+            for dk in dora_kinds_from_indicator(rules.tiles.manzu, t.kind()) {
+                dora[dk.index()] += 1.0;
+            }
         }
         if rules.kita.mode == mj_core::rules::KitaMode::Nukidora {
             dora[NORTH] += f32::from(rules.kita.dora_per_kita);

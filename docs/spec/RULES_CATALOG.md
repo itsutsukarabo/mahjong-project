@@ -9,7 +9,7 @@
 - テスト対応表：`fixtures/rules/coverage.toml`。下の「値」の行ごとに、その分岐を確かめるテストを対応付ける（数値の項目は1つ以上）
 - 「打ち方」：打ち方に効く項目（RL の観測のルール設定に入れる。D-042）。全項目に必須の印（`Item::play`）で、付け忘れはコンパイルエラーになる
 
-項目数：**107**、テスト対応表の行数（項目 × 値）：**202**
+項目数：**114**、テスト対応表の行数（項目 × 値）：**210**
 
 ## A. 対局の形（`table`）
 
@@ -50,10 +50,17 @@
 
 | キー | 名前 | 型 | 取りうる値と意味 | 既定値 | 打ち方 | 関連項目 |
 |---|---|---|---|---|---|---|
-| `tiles.manzu` | 萬子<br>四麻は `all` だけ | 列挙 | `all`：萬子を1m〜9mまですべて使う（四麻）<br>`terminals_only`：2m〜8mを抜き、1m・9mだけを使う（三麻）。ドラは1m→9m→1mと回る | `"terminals_only"` | 効く | `table.num_players`<br>`tiles.red_fives.m` |
+| `tiles.manzu` | 萬子<br>四麻は `all` だけ | 列挙 | `all`：萬子を1m〜9mまですべて使う（四麻）<br>`terminals_only`：2m〜8mを抜き、1m・9mだけを使う（三麻）。ドラは1m→9m→1mと回る<br>`ones_sevens_fi_ba`：1m・7m を各 4 枚、フィ萬・バ萬を各 2 枚（萬子 12 枚、フィーバーの三麻）。フィ萬・バ萬は 3m・5m の枠に置く。ドラは 1m→7m→1m、フィ萬・バ萬はどちらが表示でも両方 | `"terminals_only"` | 効く | `table.num_players`<br>`tiles.red_fives.m` |
 | `tiles.red_fives.m` | 赤5mの枚数<br>萬子が `terminals_only` なら0 | 整数 | 0〜4（枚） | `0` | 効く | `tiles.manzu`<br>`chips.values.aka` |
 | `tiles.red_fives.p` | 赤5pの枚数 | 整数 | 0〜4（枚） | `1` | 効く | `chips.values.aka` |
 | `tiles.red_fives.s` | 赤5sの枚数 | 整数 | 0〜4（枚） | `1` | 効く | `chips.values.aka` |
+| `tiles.red_sevens.m` | 赤7mの枚数<br>2026-12-11 に足した（段 F1-1a）。足す前の動作は 0。萬子の 7 のうち赤 7の枚数（赤 7 ＋ 虹 7 は 4 以下。4 なら、ふつうの 7 は出ない）。赤 7の翻は段 F1-2 | 整数 | 0〜4（枚） | `0` | 効く | `tiles.rainbow_sevens.m`<br>`tiles.manzu` |
+| `tiles.red_sevens.p` | 赤7pの枚数<br>2026-12-11 に足した（段 F1-1a）。足す前の動作は 0。筒子の 7 のうち赤 7の枚数（赤 7 ＋ 虹 7 は 4 以下。4 なら、ふつうの 7 は出ない）。赤 7の翻は段 F1-2 | 整数 | 0〜4（枚） | `0` | 効く | `tiles.rainbow_sevens.p`<br>`tiles.manzu` |
+| `tiles.red_sevens.s` | 赤7sの枚数<br>2026-12-11 に足した（段 F1-1a）。足す前の動作は 0。索子の 7 のうち赤 7の枚数（赤 7 ＋ 虹 7 は 4 以下。4 なら、ふつうの 7 は出ない）。赤 7の翻は段 F1-2 | 整数 | 0〜4（枚） | `0` | 効く | `tiles.rainbow_sevens.s`<br>`tiles.manzu` |
+| `tiles.rainbow_sevens.m` | 虹7mの枚数<br>2026-12-11 に足した（段 F1-1a）。足す前の動作は 0。萬子の 7 のうち虹 7の枚数（赤 7 ＋ 虹 7 は 4 以下。4 なら、ふつうの 7 は出ない）。虹 7の翻は段 F1-2 | 整数 | 0〜4（枚） | `0` | 効く | `tiles.red_sevens.m`<br>`tiles.manzu` |
+| `tiles.rainbow_sevens.p` | 虹7pの枚数<br>2026-12-11 に足した（段 F1-1a）。足す前の動作は 0。筒子の 7 のうち虹 7の枚数（赤 7 ＋ 虹 7 は 4 以下。4 なら、ふつうの 7 は出ない）。虹 7の翻は段 F1-2 | 整数 | 0〜4（枚） | `0` | 効く | `tiles.red_sevens.p`<br>`tiles.manzu` |
+| `tiles.rainbow_sevens.s` | 虹7sの枚数<br>2026-12-11 に足した（段 F1-1a）。足す前の動作は 0。索子の 7 のうち虹 7の枚数（赤 7 ＋ 虹 7 は 4 以下。4 なら、ふつうの 7 は出ない）。虹 7の翻は段 F1-2 | 整数 | 0〜4（枚） | `0` | 効く | `tiles.red_sevens.s`<br>`tiles.manzu` |
+| `tiles.pocchi` | 白ポッチの枚数<br>2026-12-11 に足した（段 F1-1a）。足す前の動作は 0。白のうち白ポッチの枚数。白ポッチの働き（立直後の自動のツモ和了など）は段 F1-4 | 整数 | 0〜4（枚） | `0` | 効く | `tiles.manzu` |
 
 ## C'. 王牌（`wall`）
 

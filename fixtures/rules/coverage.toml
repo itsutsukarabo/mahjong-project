@@ -248,6 +248,46 @@ value = "*"
 tests = ["mj-core::wall::tests::red_five_counts_follow_rules"]
 
 [[case]]
+key = "tiles.manzu"
+value = "ones_sevens_fi_ba"
+tests = ["mj-core::wall::tests::fever_multiset_has_112_tiles_and_no_plain_seven", "mj-core::wall::tests::fever_dora_rotation"]
+
+[[case]]
+key = "tiles.red_sevens.m"
+value = "*"
+tests = ["mj-core::wall::tests::seven_and_pocchi_counts_follow_rules", "mj-core::wall::tests::fever_multiset_has_112_tiles_and_no_plain_seven"]
+
+[[case]]
+key = "tiles.red_sevens.p"
+value = "*"
+tests = ["mj-core::wall::tests::seven_and_pocchi_counts_follow_rules", "mj-core::wall::tests::fever_multiset_has_112_tiles_and_no_plain_seven"]
+
+[[case]]
+key = "tiles.red_sevens.s"
+value = "*"
+tests = ["mj-core::wall::tests::seven_and_pocchi_counts_follow_rules", "mj-core::wall::tests::fever_multiset_has_112_tiles_and_no_plain_seven"]
+
+[[case]]
+key = "tiles.rainbow_sevens.m"
+value = "*"
+tests = ["mj-core::wall::tests::seven_and_pocchi_counts_follow_rules", "mj-core::wall::tests::fever_multiset_has_112_tiles_and_no_plain_seven"]
+
+[[case]]
+key = "tiles.rainbow_sevens.p"
+value = "*"
+tests = ["mj-core::wall::tests::seven_and_pocchi_counts_follow_rules", "mj-core::wall::tests::fever_multiset_has_112_tiles_and_no_plain_seven"]
+
+[[case]]
+key = "tiles.rainbow_sevens.s"
+value = "*"
+tests = ["mj-core::wall::tests::seven_and_pocchi_counts_follow_rules", "mj-core::wall::tests::fever_multiset_has_112_tiles_and_no_plain_seven"]
+
+[[case]]
+key = "tiles.pocchi"
+value = "*"
+tests = ["mj-core::wall::tests::seven_and_pocchi_counts_follow_rules", "mj-core::wall::tests::fever_multiset_has_112_tiles_and_no_plain_seven"]
+
+[[case]]
 key = "wall.dora_indicator_slots"
 value = "*"
 tests = ["mj-core::wall::tests::dora_indicator_slots_set_wall_layout"]

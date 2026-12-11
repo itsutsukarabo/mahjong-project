@@ -164,16 +164,26 @@ rule_enum! {
 pub struct TileRules {
     pub manzu: Manzu,
     pub red_fives: RedFives,
+    /// 2026-12-11（段 F1-1a）：色ごとの赤 7 の枚数（フィーバーの三麻は各 3）。足す前の動作は 0
+    #[serde(default)]
+    pub red_sevens: RedFives,
+    /// 2026-12-11（段 F1-1a）：色ごとの虹 7 の枚数（フィーバーの三麻は各 1）。足す前の動作は 0
+    #[serde(default)]
+    pub rainbow_sevens: RedFives,
+    /// 2026-12-11（段 F1-1a）：白のうち白ポッチの枚数（フィーバーの三麻は 1）。足す前の動作は 0
+    #[serde(default)]
+    pub pocchi: u8,
 }
 
 rule_enum! {
     Manzu {
         All = "all" => "萬子を1m〜9mまですべて使う（四麻）",
         TerminalsOnly = "terminals_only" => "2m〜8mを抜き、1m・9mだけを使う（三麻）。ドラは1m→9m→1mと回る",
+        OnesSevensFiBa = "ones_sevens_fi_ba" => "1m・7m を各 4 枚、フィ萬・バ萬を各 2 枚（萬子 12 枚、フィーバーの三麻）。フィ萬・バ萬は 3m・5m の枠に置く。ドラは 1m→7m→1m、フィ萬・バ萬はどちらが表示でも両方",
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RedFives {
     pub m: u8,
@@ -313,6 +323,10 @@ pub const ADDED_KEYS: &[(&str, &str)] = &[
     ("calls.kan_on_haitei", "false"),
     ("kita.on_haitei", "false"),
     ("kita.discardable", "true"),
+    // 段 F1-1a（2026-12-11）
+    ("tiles.red_sevens", r#"{"m":0,"p":0,"s":0}"#),
+    ("tiles.rainbow_sevens", r#"{"m":0,"p":0,"s":0}"#),
+    ("tiles.pocchi", "0"),
 ];
 
 rule_enum! {
@@ -501,6 +515,34 @@ impl Rules {
         }
         if self.tiles.manzu == Manzu::TerminalsOnly && self.tiles.red_fives.m != 0 {
             errs.push("tiles.red_fives.m must be 0 when 5m is not used".into());
+        }
+        // 段 F1-1a：赤 7・虹 7・白ポッチ
+        let t = &self.tiles;
+        for (suit, r, rb) in [
+            ("m", t.red_sevens.m, t.rainbow_sevens.m),
+            ("p", t.red_sevens.p, t.rainbow_sevens.p),
+            ("s", t.red_sevens.s, t.rainbow_sevens.s),
+        ] {
+            if u16::from(r) + u16::from(rb) > 4 {
+                errs.push(format!(
+                    "tiles.red_sevens.{suit} + tiles.rainbow_sevens.{suit} must be <= 4"
+                ));
+            }
+        }
+        if t.manzu == Manzu::TerminalsOnly && (t.red_sevens.m != 0 || t.rainbow_sevens.m != 0) {
+            errs.push(
+                "tiles.red_sevens.m / rainbow_sevens.m need 7m (manzu all or ones_sevens_fi_ba)"
+                    .into(),
+            );
+        }
+        if t.pocchi > 4 {
+            errs.push("tiles.pocchi must be <= 4".into());
+        }
+        if t.manzu == Manzu::OnesSevensFiBa && n != 3 {
+            errs.push("tiles.manzu = ones_sevens_fi_ba is for 3 players".into());
+        }
+        if t.manzu == Manzu::OnesSevensFiBa && t.red_fives.m != 0 {
+            errs.push("tiles.red_fives.m must be 0 with ones_sevens_fi_ba (no 5m)".into());
         }
         if n == 4 && self.kita.mode != KitaMode::None {
             errs.push("kita.mode must be none for 4 players".into());

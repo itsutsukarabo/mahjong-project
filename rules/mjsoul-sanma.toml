@@ -48,6 +48,9 @@ rinshan_tsumo_fu = true                  # M4「嶺上開花のツモ時は通�
 [tiles]
 manzu = "terminals_only"                 # M4「二萬～八萬を使用しない」「一萬」→九萬→一萬
 red_fives = { m = 0, p = 1, s = 1 }      # M4「赤ドラ：2枚」（m = 0 は萬子が1m・9mだけ）＋オーナー確認（2026-11-28）質問票 Q8・Q9（5p・5s 各1）
+red_sevens = { m = 0, p = 0, s = 0 }     # 本PJ（今の動作のまま。2026-12-11 に足したキー、段 F1-1a）
+rainbow_sevens = { m = 0, p = 0, s = 0 } # 本PJ（今の動作のまま。2026-12-11 に足したキー、段 F1-1a）
+pocchi = 0                               # 本PJ（今の動作のまま。2026-12-11 に足したキー、段 F1-1a）
 
 [wall]
 dora_indicator_slots = 5                 # オーナー確認（2026-11-28）質問票 Q10

@@ -45,6 +45,9 @@ rinshan_tsumo_fu = true                  # 「嶺上ツモも2符加算」
 [tiles]
 manzu = "terminals_only"                 # 3人打ち「二萬～八萬を使用しない」
 red_fives = { m = 0, p = 1, s = 1 }      # オーナー（赤あり 5p・5s 各1）。4人打ち「赤ありルールでの枚数：各1枚」
+red_sevens = { m = 0, p = 0, s = 0 }     # 本PJ（今の動作のまま。2026-12-11 に足したキー、段 F1-1a）
+rainbow_sevens = { m = 0, p = 0, s = 0 } # 本PJ（今の動作のまま。2026-12-11 に足したキー、段 F1-1a）
+pocchi = 0                               # 本PJ（今の動作のまま。2026-12-11 に足したキー、段 F1-1a）
 
 [wall]
 dora_indicator_slots = 5                 # カンドラあり・四槓散了から最大 1+4 枚

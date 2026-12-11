@@ -10,7 +10,7 @@
 use crate::agari::{self, Decomp, Set};
 use crate::rules::{NorthAsMeld, Rules};
 use crate::tile::{KindCounts, NUM_KINDS, TileKind};
-use crate::wall::dora_from_indicator;
+use crate::wall::dora_kinds_from_indicator;
 
 /// 副露（手の外の面子）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -394,10 +394,12 @@ impl<'a, 'b> Ctx<'a, 'b> {
             let mut n = 0u8;
             let mut north = 0u8;
             for ind in inds {
-                let d = dora_from_indicator(manzu, *ind).index();
-                n += c[d];
-                if d == NORTH {
-                    north += self.w.kita;
+                for dk in dora_kinds_from_indicator(manzu, *ind) {
+                    let d = dk.index();
+                    n += c[d];
+                    if d == NORTH {
+                        north += self.w.kita;
+                    }
                 }
             }
             (n, north)

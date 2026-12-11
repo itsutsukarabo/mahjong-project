@@ -42,6 +42,9 @@ rinshan_tsumo_fu = true
 [tiles]
 manzu = "all"
 red_fives = { m = 1, p = 1, s = 1 }
+red_sevens = { m = 0, p = 0, s = 0 }     # 今の動作のまま
+rainbow_sevens = { m = 0, p = 0, s = 0 } # 今の動作のまま
+pocchi = 0                               # 今の動作のまま
 
 [wall]
 dora_indicator_slots = 5
