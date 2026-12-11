@@ -402,6 +402,15 @@ test("rotates short explanations of the words", async ({ page }) => {
     await page.evaluate((n) => window.__stream.tip(n), i);
     await expect(tip).toContainText(word);
   }
+  // 第23版（2026-12-12 オーナー）：判断カードの「想定pt差」の意味（＋ は AI の予測で選んだ手より良いと見ている手。予測はまだ粗い）
+  let found = "";
+  for (let n = 0; n < 60 && !found; n++) {
+    await page.evaluate((x) => window.__stream.tip(x), n);
+    const t = await tip.innerText();
+    if (t.startsWith("想定pt差")) found = t;
+  }
+  expect(found).toContain("選んだ手より良いと見ている手");
+  expect(found).toContain("選んだ手が悪いとは限らない");
 });
 
 const compare = !!process.env.CI && process.platform === "linux";

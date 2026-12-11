@@ -94,6 +94,17 @@
       .dcard .dcard-list { gap: 0.04rem; }
       .drow3 { display: grid; grid-template-columns: 0.7rem max-content 0.7rem minmax(0, 1fr) max-content 2.8rem; align-items: center; gap: 0.22rem; font-size: 0.62rem; color: #c3c2b7; white-space: nowrap; font-variant-numeric: tabular-nums; }
       .dcard .dcard-p small { font-size: 0.52rem; font-weight: 400; color: #c3c2b7; margin-right: 0.4rem; }
+      /* 見出しの選んだ行動は縮めない（入りきらないときは段位と想定ポイントの側が縮み、fitCards が字を小さくする） */
+      .dcard-head > .act { flex: none; }
+      /* 見出しの段位と想定ポイント（その席の 1 つだけ。第23版） */
+      .dcard-pt { font-size: 0.6rem; color: #f0efec; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+      /* 見出しが 1 行に入りきらないときだけ、見出しの字を 1 段・2 段小さく（fitCards） */
+      .dcard-head[data-tight] { gap: 0.25rem; font-size: 0.72rem; }
+      .dcard-head[data-tight] .dcard-pt { font-size: 0.54rem; }
+      .dcard-head[data-tight] .dcard-p small { font-size: 0.48rem; margin-right: 0.25rem; }
+      .dcard-head[data-tight="2"] { gap: 0.18rem; font-size: 0.66rem; letter-spacing: -0.02em; }
+      .dcard-head[data-tight="2"] .dcard-pt { font-size: 0.5rem; }
+      .dcard-head[data-tight="2"] .dcard-label { font-size: 0.52rem; }
       .drow3 .act-extra { font-size: 0.44rem; margin-left: 0.1rem; }
       .drow3-cols { font-size: 0.48rem; color: #8d9bad; line-height: 1; }
       .drow3-cols span:nth-last-child(-n+3) { text-align: right; }
@@ -114,25 +125,18 @@
       .olstrip[data-tight="2"] { font-size: 0.48rem; gap: 0.25rem; letter-spacing: -0.02em; }
       .olstrip[data-tight="2"] .rk { font-size: 0.42rem; gap: 0.1rem; }
       .olstrip[data-tight="2"] .olstrip-seat { font-size: 0.46rem; }
-      /* その席の AI の読みと見立て（カードの中の表。2026-12-11 オーナー：推測の値はすべてその席のカードの中に） */
-      .vw { --vw-tag: 1.7rem; --vw-num: 1.45rem; --vw-rk: 1.4rem; display: grid; column-gap: 0.2rem; font-size: 0.5rem; line-height: 1.3; font-variant-numeric: tabular-nums; white-space: nowrap; color: #c3c2b7; border-top: 1px solid #2c3746; border-bottom: 1px solid #2c3746; padding: 0.06rem 0; }
-      /* 見立ての言い方が入りきらないときだけ、表の字を 1 段小さく（fitCards） */
-      .vw[data-tight] { font-size: 0.46rem; letter-spacing: -0.03em; }
-      .vw[data-tight="2"] { font-size: 0.43rem; letter-spacing: -0.04em; }
-      .vw[data-wrap] .vw-g { white-space: normal; overflow-wrap: anywhere; }
+      /* その席の AI の読み（カードの中の表。2026-12-11 オーナー：推測の値はすべてその席のカードの中に。列は札・聴牌・和了・1位〜n位、第23版で見立ての列をやめた） */
+      .vw { --vw-tag: 2.2rem; --vw-num: 1.75rem; --vw-rk: 1.6rem; display: grid; column-gap: 0.2rem; font-size: 0.5rem; line-height: 1.3; font-variant-numeric: tabular-nums; white-space: nowrap; color: #c3c2b7; border-top: 1px solid #2c3746; border-bottom: 1px solid #2c3746; padding: 0.06rem 0; }
       .vw-row { display: contents; }
       .vw-row > * { text-align: right; overflow: hidden; text-overflow: ellipsis; }
       .vw-row > .vw-tag { text-align: left; font-weight: 700; color: #f0efec; }
-      .vw-row > .vw-g { text-align: left; padding-left: 0.2rem; }
       .vw-head > * { font-size: 0.42rem; color: #8d9bad; font-weight: 400 !important; }
       .vw-head > .vw-tag { color: #8d9bad; overflow: visible; }
       .vw-self > * { color: #f0efec; }
       .vw-t[data-level="high"] { color: #ffb86b; font-weight: 700; }
       .vw-t[data-level="riichi"] { color: #ff8a80; font-weight: 700; }
       .vw-r[data-rank="1"] { color: #e6c229; }
-      .vw-g[data-sign="plus"] { color: #7fd99a; }
-      .vw-g[data-sign="minus"] { color: #ff8a80; }
-      .vw-g[data-part="expected-pt"] { font-weight: 700; }
+
       .dcard-foot { margin-top: auto; display: flex; gap: 0.6rem; align-items: baseline; font-size: 0.62rem; color: #c3c2b7; white-space: nowrap; }
       .dcard-differs { color: #ffb4a8; font-weight: 700; font-size: 0.5rem; }
       /* 確率のない打ち手（ボット）の棒は空欄 */

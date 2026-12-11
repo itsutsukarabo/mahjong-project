@@ -67,6 +67,16 @@ describe("predict entries", () => {
     expect(c[1]!.value_outlook).toEqual({ expected: 0.1, change: 0.02 });
   });
 
+  it("reads value_outlook.vs_chosen_pt (the gap to the chosen action's expected points, 2026-12-12) only when it is a number", () => {
+    const text = [row(10, 0, { candidates: [
+      { ...cand("dahai:5p", 0.01), value_outlook: { expected: 0.39, change: -0.05, change_pt: -8.1, vs_chosen_pt: 0 } },
+      { ...cand("dahai:E", 0.02), value_outlook: { expected: 0.4, change: -0.04, change_pt: -6.8, vs_chosen_pt: 1.3 } },
+      { ...cand("dahai:S", 0.03), value_outlook: { expected: 0.4, change: -0.04, vs_chosen_pt: "1.3" } },
+    ] })].join(String.fromCharCode(10));
+    const c = parsePredictEntries(text)[0]!.predict.candidates!;
+    expect(c.map((x) => x.value_outlook?.vs_chosen_pt)).toEqual([0, 1.3, undefined]);
+  });
+
   it("reads the discarded kind without the red mark", () => {
     expect(discardKind("dahai:5pr:tsumogiri")).toBe("5p");
     expect(discardKind("reach:E")).toBe("E");

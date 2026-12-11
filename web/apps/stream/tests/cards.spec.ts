@@ -1,10 +1,13 @@
-// 判断カードの表（STREAM_UI §3.2.3。2026-12-12 オーナー：どのカードも同じ列・空欄・次の判断まで同じ中身）。本物の配信の牌譜 rl-s3-pt・rl-s3-u560 で確かめる
+// 判断カードの表（STREAM_UI §3.2.3。2026-12-12 オーナー：どのカードも同じ列・空欄・次の判断まで同じ中身）。本物の配信の牌譜 rl-s3-pt・rl-s3-u560 で確かめる。
+// 第23版（2026-12-12 オーナー：カードを単純に）：読みの表に「見立て」の列がない、見出しに段位と想定ポイント、候補の表の最後の欄は想定pt差
+// （value_outlook.vs_chosen_pt。学習のセッションが足すまでは rl-s3-pt に仮の値を入れた写しで：mock-pt.ts）
 import { type ChildProcess, execSync, spawn } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Page, expect, test } from "@playwright/test";
+import { withMockVsChosen } from "./mock-pt";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const app = join(here, "..");
@@ -20,6 +23,7 @@ interface VO {
   preset?: string;
   expected_pt?: number;
   change_pt?: number;
+  vs_chosen_pt?: number;
 }
 interface Cand {
   action: string;
@@ -34,7 +38,7 @@ interface Row {
   policy?: [string, number][];
   predict?: { candidates?: Cand[] };
 }
-const rows: Row[] = readFileSync(join(fixtures, "rl-s3-pt.annot.jsonl"), "utf8").trim().split(NL).map((l) => JSON.parse(l) as Row);
+const rows: Row[] = withMockVsChosen(readFileSync(join(fixtures, "rl-s3-pt.annot.jsonl"), "utf8")).trim().split(NL).map((l) => JSON.parse(l) as Row);
 const LAST_KYOKU = Math.max(...rows.map((r) => r.kyoku_idx));
 
 let run = "";
@@ -51,7 +55,9 @@ test.beforeAll(async ({}, info) => {
   for (const [id, fx] of [[PT, "rl-s3-pt"], [NOPT, "rl-s3-u560"]] as const) {
     const [u, name] = id.split("/") as [string, string];
     mkdirSync(join(run, "samples", u), { recursive: true });
-    for (const x of ["mjlog", "annot"]) copyFileSync(join(fixtures, `${fx}.${x}.jsonl`), join(run, "samples", u, `${name}.${x}.jsonl`));
+    copyFileSync(join(fixtures, `${fx}.mjlog.jsonl`), join(run, "samples", u, `${name}.mjlog.jsonl`));
+    const annot = readFileSync(join(fixtures, `${fx}.annot.jsonl`), "utf8");
+    writeFileSync(join(run, "samples", u, `${name}.annot.jsonl`), fx === "rl-s3-pt" ? withMockVsChosen(annot) : annot);
   }
   // 7490 番台（Chrome が通さない番号・配信の 5180・8790 を避ける）
   const port = 7470 + info.workerIndex;
@@ -97,7 +103,7 @@ const cards = (page: Page) =>
   );
 
 // 2026-12-12 オーナー（STREAM_UI §3.2.3）：
-// 1. どのカードも同じ列の表（読みと見立ての表・候補の表）。データがない所は行・列ごと省かずに空欄
+// 1. どのカードも同じ列の表（読みの表・候補の表）。データがない所は行・列ごと省かずに空欄
 // 2. 詳しい形・簡易の形の切り替えをやめる。カードの中身はその席の次の判断まで変わらない（ほかの席の判断では変わらない）
 for (const k of ["first", "oorasu"] as const) {
   test(`2. a card keeps the same content until that seat's next decision, at every moment of the kyoku (${k})`, async ({ page }) => {
@@ -154,11 +160,12 @@ test("1. every card has the same columns; cells without data are left blank, nev
           actions: [...c.querySelectorAll<HTMLElement>(".drow3:not(.drow3-cols)")].map((x) => x.dataset.action ?? ""),
         })),
       );
-      // どのカードも同じ見出し（列の並び）。候補の行は 6 つの欄、読みと見立ての表は 3 + 人数 + 1 の欄、行は全員
+      // どのカードも同じ見出し（列の並び）。候補の行は 6 つの欄、読みの表は 3 + 人数の欄（札・聴牌・和了・1位〜n位。第23版で見立ての列をやめた）、行は全員
       expect(new Set(r.map((x) => x.head)).size).toBe(1);
+      expect(r[0]!.head).toBe("|||放銃|点差|想定pt差");
       for (const c of r) {
         expect(c.rowCells.every((x) => x === 6)).toBe(true);
-        expect(c.vwCells.every((x) => x === 3 + n + 1)).toBe(true);
+        expect(c.vwCells.every((x) => x === 3 + n)).toBe(true);
         expect(c.vwRows).toBe(n);
         // 自分の行の聴牌は読まないので空欄（欄はある）
         expect(c.selfTenpai).toBe("");
@@ -188,10 +195,98 @@ test("1. annotations without the points fields keep the same columns, with the g
   expect(new Set(r.map((x) => x.head)).size).toBe(1);
   for (const c of r) {
     expect(c.cells.every((x) => x === 6)).toBe(true);
-    expect(c.vw.every((x) => x === 7)).toBe(true);
+    expect(c.vw.every((x) => x === 6)).toBe(true);
   }
+  // 段位と想定ポイント・想定pt差の欄はあるが空（vs_chosen_pt・expected_pt のない注釈。画面で引き算はしない）
+  await expect(page.locator(".dcard-pt")).toHaveCount(3);
+  await expect(page.locator("[data-part=expected-pt], [data-part=vs-chosen-pt]")).toHaveCount(0);
+  expect(await page.locator(".dcard-pt").allInnerTexts()).toEqual(["", "", ""]);
+  expect((await page.locator(".drow3:not(.drow3-cols) .drow3-rank").allInnerTexts()).every((t) => t === "")).toBe(true);
   expect(errors).toEqual([]);
 });
+
+const DAN: Record<string, string> = { "tenhou-sanma-7dan-tonnan": "七段", "tenhou-sanma-8dan-tonnan": "八段" };
+const ptText = (v: number) => (Math.abs(v) < 0.05 ? "0.0pt" : `${v > 0 ? "" : "−"}${Math.abs(v).toFixed(1)}pt`);
+const vsText = (v: number) => (Math.abs(v) < 0.05 ? "0.0" : `${v > 0 ? "+" : "−"}${Math.abs(v).toFixed(1)}`);
+
+test("3. (v23) no outlook column; the head shows the seat's rank and expected points once; the last column is vs_chosen_pt as written (chosen 0.0)", async ({ page }) => {
+  test.setTimeout(240_000);
+  const errors = await open(page, PT);
+  let checked = 0;
+  let others = 0;
+  for (const kyoku of [0, LAST_KYOKU]) {
+    const ds = await page.evaluate(async (kk) => {
+      await window.__stream.hold(0, kk);
+      return window.__stream.decisions();
+    }, kyoku);
+    for (const d of ds.filter((_, i) => i % 4 === 0)) {
+      await page.evaluate(([ev, kk]) => window.__stream.hold(ev!, kk), [d.event, kyoku]);
+      const row = rows.find((r) => r.kyoku_idx === kyoku && r.event_idx === d.event && r.seat === d.seat);
+      if (!row) continue;
+      const card = page.locator(`.dcard[data-seat="${d.seat}"][data-event="${d.event}"]`);
+      // 見立ての列はない
+      await expect(card.locator(".vw-g")).toHaveCount(0);
+      expect(await card.locator(".vw-head").innerText()).not.toContain("見立て");
+      // 見出しに段位と想定ポイント（選んだ行動の value_outlook）が 1 つ
+      const vo = row.predict!.candidates!.find((c) => c.action === row.decision)!.value_outlook!;
+      await expect(card.locator("[data-part=expected-pt]")).toHaveCount(1);
+      await expect(card.locator(".dcard-head [data-part=expected-pt]")).toHaveText(`${DAN[vo.preset!]}・想定 ${ptText(vo.expected_pt!)}`);
+      // 候補の行の想定pt差：注釈の値のまま（選んだ行は 0.0）。指を合わせると局の始まりとの差と期待の着順
+      for (const r of await card.locator(".drow3:not(.drow3-cols)").all()) {
+        const act = (await r.getAttribute("data-action"))!;
+        const c = row.predict!.candidates!.find((x) => x.action === act);
+        const cell = r.locator(".drow3-rank");
+        if (typeof c?.value_outlook?.vs_chosen_pt !== "number") {
+          await expect(cell).toHaveText("");
+          continue;
+        }
+        const v = c.value_outlook.vs_chosen_pt;
+        await expect(cell).toHaveText(vsText(v));
+        if (act === row.decision) expect(await cell.innerText()).toBe("0.0");
+        else others++;
+        await expect(cell).toHaveAttribute("data-sign", v > 0.05 ? "plus" : v < -0.05 ? "minus" : "zero");
+        expect(await cell.getAttribute("title")).toContain(`局の始まりとの差 ${c.value_outlook.change_pt! > 0 ? "+" : ""}`);
+        checked++;
+      }
+    }
+  }
+  console.log(`vs_chosen_pt cells checked ${checked} (${others} not chosen)`);
+  expect(checked).toBeGreaterThan(20);
+  expect(others).toBeGreaterThan(10);
+  expect(errors).toEqual([]);
+});
+
+for (const [w, h] of [[1920, 1080], [2560, 1440], [1280, 720]] as const) {
+  test(`3. (v23) nothing in the cards is cut at ${w}×${h}, at every decision of the first and last kyoku`, async ({ page }, info) => {
+    test.skip(info.project.name !== "stream", "画面の大きさはこのテストの中で変える");
+    test.setTimeout(240_000);
+    await page.setViewportSize({ width: w, height: h });
+    const errors = await open(page, PT);
+    const cut: string[] = [];
+    let n = 0;
+    for (const kyoku of [0, LAST_KYOKU]) {
+      const ds = await page.evaluate(async (kk) => {
+        await window.__stream.hold(0, kk);
+        return window.__stream.decisions();
+      }, kyoku);
+      for (const d of ds) {
+        await page.evaluate(([ev, kk]) => window.__stream.hold(ev!, kk), [d.event, kyoku]);
+        await page.evaluate(() => document.fonts.ready);
+        cut.push(
+          ...(await page.evaluate(() =>
+            [...document.querySelectorAll<HTMLElement>("#seatband .dcard-head, #seatband .dcard-head > *, #seatband .drow3 > *, #seatband .vw-row > *")]
+              .filter((e) => e.scrollWidth > e.clientWidth)
+              .map((e) => `${e.className}「${e.textContent}」 ${e.scrollWidth}/${e.clientWidth}`),
+          )),
+        );
+        n++;
+      }
+    }
+    console.log(`${w}: ${n} moments`);
+    expect(cut.slice(0, 10)).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+}
 
 test("screenshots of the cards (1920×1080 and 2560×1440; the deciding seat and the others; blank cells)", async ({ page }, info) => {
   test.skip(info.project.name !== "stream", "写しは 1 つの project で撮る（比べない）");

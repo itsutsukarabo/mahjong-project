@@ -1,7 +1,8 @@
 // ③ の点の予測の見せ方（2026-12-10・11 オーナー。STREAM_UI §3.2.1）。本物の配信の牌譜（s3@u560 の半荘、rl-s3-u560：
 // 配信の牌譜を作るサーバーが作った局。注釈は画面で使う欄だけに削ったもの。gap・rank・value_outlook は LOG_FORMAT §6.1 のまま）で確かめる。
-// ・席の帯の上に 1 行：誰の見立てか、各相手と何点詰まる・開くか（gap と今の持ち点の上下で言い方を決める）、全員の 1〜3 位の確率
-// ・今判断している席のカードは詳しく、左右は簡易に。どのカードも候補ごとに放銃・点差・自分の期待の着順を 1 行で
+// ・各相手と何点詰まる・開くか（gap と今の持ち点の上下で言い方を決める）は、候補の行の点差に指を合わせたときの文（第23版で読みの表の
+//   「見立て」の列をやめた：点差は候補の表の選んだ行と同じ値で重複していた）。全員の 1〜3 位の確率はその席のカードの読みの表
+// ・どのカードも同じ表。候補ごとに放銃・点差・想定pt差（この牌譜には vs_chosen_pt がないので空欄、指を合わせると期待の着順）を 1 行で
 // ・全員の点数の移動をそのまま並べる形（「点 +16,758」）は、どの注釈でも出さない。欄のない注釈では放銃だけ
 import { type ChildProcess, execSync, spawn } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -119,17 +120,19 @@ function phrase(opp: string, gap: number, me: number, them: number): string {
 }
 
 for (const which of ["first kyoku", "oorasu"] as const) {
-  test(`the deciding seat's card (${which}) holds its own forecast: how many points each gap closes or opens, everyone's rank probabilities; nothing outside the cards`, async ({ page }) => {
+  test(`the deciding seat's card (${which}) holds its own forecast: how many points each gap closes or opens (on the chosen row), everyone's rank probabilities; nothing outside the cards`, async ({ page }) => {
     const errors = await open(page, REAL);
     const { last, tag, score, chosen } = await hold(page, real, which === "oorasu" ? LAST_KYOKU : 0);
     // 2026-12-11 オーナー：推測の値はすべてその席のカードの中に。見立ての帯・名前の行の読みは出さない
     await expect(page.locator("[data-part=outlook-strip], [data-part=viewer], [data-part=reads]")).toHaveCount(0);
     const ol = page.locator(`.dcard[data-seat="${last.seat}"] [data-part=seat-outlook]`);
     await expect(ol).toHaveCount(1);
+    // 第23版：読みの表に「見立て」の列はない。点差の言い方は、候補の表の選んだ行の点差に指を合わせたときの文
+    await expect(ol.locator("[data-part=gap], .vw-g")).toHaveCount(0);
+    const chosenGap = page.locator(`.dcard[data-seat="${last.seat}"] .drow-chosen [data-part=gap] .gp-opp`);
     for (let i = 0; i < 2; i++) {
       const t = (last.seat + i + 1) % 3;
-      // 言い方の相手は風だけ（矢印は行の頭の札）
-      await expect(ol.locator(`.vw-row[data-seat="${t}"] [data-part=gap]`)).toHaveText(phrase(tag(t).slice(1), chosen.gap![i]!, score(last.seat), score(t)));
+      await expect(chosenGap.nth(i)).toHaveAttribute("title", phrase(tag(t), chosen.gap![i]!, score(last.seat), score(t)));
       await expect(ol.locator(`.vw-row[data-seat="${t}"] .vw-tag`)).toHaveText(tag(t));
     }
     for (let s = 0; s < 3; s++) {
@@ -148,7 +151,7 @@ for (const which of ["first kyoku", "oorasu"] as const) {
   });
 }
 
-test("cards: every card is the same table (no full/simple switch); each candidate shows deal-in, the gap per opponent (− closes, + opens) and my expected rank on one line", async ({ page }) => {
+test("cards: every card is the same table (no full/simple switch); each candidate shows deal-in, the gap per opponent (− closes, + opens) and the vs-chosen points cell (blank here, expected rank on hover) on one line", async ({ page }) => {
   const errors = await open(page, REAL);
   // CI（Linux）の字は Windows より幅がある（2026-12-11 にここで落ちた）。手元でも同じ所を確かめるため、カードの字を 6% 広げて確かめる
   // Linux では字そのものが広いので広げない（広げると二重に数える。pt.spec と同じ）
@@ -176,10 +179,10 @@ test("cards: every card is the same table (no full/simple switch); each candidat
       const act = (await r.getAttribute("data-action"))!;
       const c = a.predict!.candidates!.find((x) => x.action === act);
       if (!c) continue;
-      // 自分の期待の着順（rank.expected[0]）、指を合わせると value_outlook.change
-      const rk = r.locator("[data-part=rank-exp]");
-      await expect(rk).toHaveText(c.rank!.expected[0]!.toFixed(2));
-      expect(await rk.getAttribute("title")).toContain(Math.abs(c.value_outlook!.change).toFixed(4));
+      // 想定pt差：この牌譜には vs_chosen_pt がないので空欄（画面で引き算はしない）。指を合わせると期待の着順（rank.expected[0]）
+      const rk = r.locator(".drow3-rank");
+      await expect(rk).toHaveText("");
+      expect(await rk.getAttribute("title")).toContain(`期待の着順 ${c.rank!.expected[0]!.toFixed(2)}`);
       // 点差：相手ごと、「←東 −1,200」（− 詰まる・＋ 開く）、指を合わせると言い方の文
       const g = r.locator("[data-part=gap] .gp-opp");
       for (let i = 0; i < 2; i++) {
@@ -294,30 +297,32 @@ test("the four scenes of the gap wording on the real log: same points, zero gap,
     const tag = await tagOf();
     const v = await page.evaluate(() => window.__stream.view()!);
     const ol = page.locator(`.dcard[data-seat="${at.seat}"] [data-part=seat-outlook]`);
+    // 言い方は選んだ行の点差に指を合わせたときの文（第23版：読みの表の見立ての列はやめた）
     const want = [0, 1].map((i) => {
       const t = (at.seat + i + 1) % 3;
-      return phrase(tag(t).slice(1), gap[i]!, v.seats[at.seat]!.score, v.seats[t]!.score);
+      return phrase(tag(t), gap[i]!, v.seats[at.seat]!.score, v.seats[t]!.score);
     });
-    for (const i of [0, 1]) await expect(ol.locator(`.vw-row[data-seat="${(at.seat + i + 1) % 3}"] [data-part=gap]`)).toHaveText(want[i]!);
+    const chosenGap = page.locator(`.dcard[data-seat="${at.seat}"] .drow-chosen [data-part=gap] .gp-opp`);
+    for (const i of [0, 1]) await expect(chosenGap.nth(i)).toHaveAttribute("title", want[i]!);
     console.log(`${name}: ${want.join(" / ")}`);
-    // 言い方は切れない（逆転の言い方は長い。入りきらなければ字を 1 段小さく、それでも入らなければ 2 行に折り返す）。表と見えている候補の行は
-    // カードの中に収まる。CI（Linux）の字は Windows より約 7% 幅があるので、Linux 以外では字を 5% 広げて描き直しても収まることを確かめる
+    // 表と候補の行の欄は切れず（点差は短い形「東 −1,200」）、カードの中に収まる。CI（Linux）の字は Windows より約 7% 幅があるので、
+    // Linux 以外では字を 5% 広げて描き直しても収まることを確かめる
     for (const [w, h] of [[1920, 1080], [2560, 1440], [1280, 720]] as const) {
       await page.setViewportSize({ width: w, height: h });
       for (const widen of process.platform === "linux" ? [false] : [false, true]) {
-        if (widen) await page.addStyleTag({ content: ".vw { letter-spacing: 0.05em !important; }" });
+        if (widen) await page.addStyleTag({ content: ".vw, .drow3, .dcard-head { letter-spacing: 0.05em !important; }" });
         await page.evaluate(([e, k]) => window.__stream.hold(e!, k), [mm.event, mm.kyoku]);
         const fit = await ol.evaluate((e) => {
           const card = e.closest(".dcard")!;
           const cb = card.getBoundingClientRect();
-          const cells = [...e.querySelectorAll<HTMLElement>(".vw-g")];
+          const cells = [...card.querySelectorAll<HTMLElement>(".vw-row > *, .drow3:not(.drow3-cols) > *, .dcard-head > *")];
           const shown = [...card.querySelectorAll<HTMLElement>(".drow3:not(.drow3-cols)")].filter((r) => !r.hidden);
           return {
             cut: cells.filter((g) => g.scrollWidth > g.clientWidth || g.scrollHeight > g.clientHeight + 1).map((g) => `${g.textContent} ${g.scrollWidth}/${g.clientWidth} ${g.scrollHeight}/${g.clientHeight}`),
             inside: Math.max(e.getBoundingClientRect().bottom, ...shown.map((r) => r.getBoundingClientRect().bottom)) <= cb.bottom + 0.5,
             rows: shown.length,
-            tight: (e as HTMLElement).dataset.tight ?? "0",
-            wrap: (e as HTMLElement).dataset.wrap ?? "0",
+            tight: card.querySelector<HTMLElement>(".dcard-head")!.dataset.tight ?? "0",
+            wrap: "0",
           };
         });
         console.log(`card ${name} ${w}${widen ? " widened" : ""}: rows ${fit.rows}, tight ${fit.tight}, wrap ${fit.wrap}`);
@@ -329,7 +334,7 @@ test("the four scenes of the gap wording on the real log: same points, zero gap,
       await pickScene(page, id, mm);
     }
     await page.setViewportSize({ width: 1920, height: 1080 });
-    if (name === "even") expect(want.join()).toMatch(/抜け出す.*抜け出される/);
+    if (name === "even") expect(want.join()).toMatch(/抜け出す.*抜け出される/s);
     if (name === "zero") expect(want.every((x) => x.endsWith("との差は変わらない"))).toBe(true);
     if (name === "overtake") {
       expect(want.some((x) => /を逆転（[0-9,]+ 点詰める）$/.test(x))).toBe(true);

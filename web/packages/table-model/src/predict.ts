@@ -33,6 +33,7 @@ export interface PredictCandidate {
   /**
    * 局の後の V（③ の報酬の値）の見込み（value_outlook.expected）と、局の始まりの V からの変化（value_outlook.change）。
    * preset・expected_pt・change_pt（2026-12-11、LOG_FORMAT §6.1）：その席の報酬のプリセットと、その pt での想定ポイントの見込みと変化（割ってそろえる前の値）。
+   * vs_chosen_pt（2026-12-12、学習のセッションが足す欄）：その候補の想定ポイント − 選んだ手の想定ポイント（選んだ手は 0）。
    * プリセットが見つからない行にはない
    */
   value_outlook?: ValueOutlook;
@@ -120,9 +121,11 @@ export interface ValueOutlook {
   preset?: string;
   expected_pt?: number;
   change_pt?: number;
+  /** 選んだ手との想定ポイントの差（2026-12-12。学習のセッションが足す。選んだ手は 0.0） */
+  vs_chosen_pt?: number;
 }
 
-/** value_outlook = {expected, change}（どちらも数）でなければ undefined。preset・expected_pt・change_pt は型が合うときだけ */
+/** value_outlook = {expected, change}（どちらも数）でなければ undefined。preset・expected_pt・change_pt・vs_chosen_pt は型が合うときだけ */
 function valueOutlook(v: unknown): ValueOutlook | undefined {
   if (!v || typeof v !== "object") return undefined;
   const o = v as Record<string, unknown>;
@@ -131,6 +134,7 @@ function valueOutlook(v: unknown): ValueOutlook | undefined {
   if (typeof o.preset === "string") out.preset = o.preset;
   if (typeof o.expected_pt === "number") out.expected_pt = o.expected_pt;
   if (typeof o.change_pt === "number") out.change_pt = o.change_pt;
+  if (isNum(o.vs_chosen_pt)) out.vs_chosen_pt = o.vs_chosen_pt;
   return out;
 }
 

@@ -1,14 +1,17 @@
 // ③ の判断カードを想定ポイントで（2026-12-11 オーナー。STREAM_UI §3.2.1）。本物の配信の牌譜（rl-s3-pt：s3@u560 の半荘 8 局、
 // 七段と八段の席がある。注釈の value_outlook に preset・expected_pt・change_pt〔LOG_FORMAT §6.1〕）で確かめる。
-// ・候補の行：期待の着順の代わりに想定ポイントへの寄与（change_pt、例 −8.1pt。正は緑・負は赤）。期待の着順は指を合わせたとき
-// ・見立ての帯：判断した席の段位（preset から言い換え）と想定ポイント（expected_pt）
-// ・pt の欄がない注釈（rl-s3-u560）は今までどおり期待の着順
+// 第23版（2026-12-12 オーナー：カードを単純に）：
+// ・候補の行の最後の欄は想定pt差（value_outlook.vs_chosen_pt：選んだ手との差、選んだ行は 0.0。正は緑・負は赤）。
+//   指を合わせると局の始まりとの差（change_pt）と期待の着順。学習のセッションが欄を足すまでは仮の値を入れた写しで（mock-pt.ts）
+// ・カードの見出しに、その席の段位（preset から言い換え）と想定ポイント（expected_pt）を 1 つ
+// ・pt の欄がない注釈（rl-s3-u560）は想定pt差も段位も空欄（指を合わせると期待の着順）
 import { type ChildProcess, execSync, spawn } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Page, expect, test } from "@playwright/test";
+import { withMockVsChosen } from "./mock-pt";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const app = join(here, "..");
@@ -24,6 +27,7 @@ interface VO {
   preset?: string;
   expected_pt?: number;
   change_pt?: number;
+  vs_chosen_pt?: number;
 }
 interface Cand {
   action: string;
@@ -38,7 +42,7 @@ interface Row {
   policy?: [string, number][];
   predict?: { candidates?: Cand[] };
 }
-const rows: Row[] = readFileSync(join(fixtures, "rl-s3-pt.annot.jsonl"), "utf8").trim().split(NL).map((l) => JSON.parse(l) as Row);
+const rows: Row[] = withMockVsChosen(readFileSync(join(fixtures, "rl-s3-pt.annot.jsonl"), "utf8")).trim().split(NL).map((l) => JSON.parse(l) as Row);
 const LAST_KYOKU = Math.max(...rows.map((r) => r.kyoku_idx));
 
 let run = "";
@@ -55,7 +59,9 @@ test.beforeAll(async ({}, info) => {
   for (const [id, fx] of [[PT, "rl-s3-pt"], [NOPT, "rl-s3-u560"]] as const) {
     const [u, name] = id.split("/") as [string, string];
     mkdirSync(join(run, "samples", u), { recursive: true });
-    for (const x of ["mjlog", "annot"]) copyFileSync(join(fixtures, `${fx}.${x}.jsonl`), join(run, "samples", u, `${name}.${x}.jsonl`));
+    copyFileSync(join(fixtures, `${fx}.mjlog.jsonl`), join(run, "samples", u, `${name}.mjlog.jsonl`));
+    const annot = readFileSync(join(fixtures, `${fx}.annot.jsonl`), "utf8");
+    writeFileSync(join(run, "samples", u, `${name}.annot.jsonl`), fx === "rl-s3-pt" ? withMockVsChosen(annot) : annot);
   }
   // 7490 番台（Chrome が通さない番号・配信の 5180・8790 を避ける）
   const port = 7490 + info.workerIndex;
@@ -102,22 +108,23 @@ async function hold(page: Page, m: { kyoku: number; event: number }) {
   await page.evaluate(([e, k]) => window.__stream.hold(e!, k), [m.event, m.kyoku]);
 }
 const ptText = (v: number) => (Math.abs(v) < 0.05 ? "±0.0pt" : `${v > 0 ? "+" : "−"}${Math.abs(v).toFixed(1)}pt`);
+const vsText = (v: number) => (Math.abs(v) < 0.05 ? "0.0" : `${v > 0 ? "+" : "−"}${Math.abs(v).toFixed(1)}`);
 const DAN: Record<string, string> = { "tenhou-sanma-7dan-tonnan": "七段", "tenhou-sanma-8dan-tonnan": "八段", "tenhou-sanma-9dan-tonnan": "九段" };
 
 for (const which of ["first kyoku", "oorasu"] as const) {
-  test(`cards show each candidate's contribution to the expected points (change_pt), each card the rank and expected points of its own seat (${which})`, async ({ page }) => {
+  test(`cards show each candidate's points against the chosen action (vs_chosen_pt), each card head the rank and expected points of its own seat (${which})`, async ({ page }) => {
     const errors = await open(page, PT);
     // CI（Linux）の字の幅を Windows でも確かめる（outlook3.spec と同じ）
     if (process.platform !== "linux") await page.addStyleTag({ content: ".dcard { letter-spacing: 0.06em; }" });
     const m = moment(rows, which === "oorasu" ? LAST_KYOKU : 0);
     await hold(page, m);
-    // 見立ての帯：判断した席の段位と想定ポイント（選んだ候補の expected_pt）
+    // 判断した席の段位と想定ポイント（選んだ候補の expected_pt）は、そのカードの見出しに 1 つだけ（第23版。読みの表には置かない）
     const chosen = m.last.predict!.candidates!.find((c) => c.action === m.last.decision)!;
     const vo = chosen.value_outlook!;
-    // その席のカードの中（自分の行）。見立ての帯は出さない（2026-12-11 オーナー）
-    const mine = page.locator(`.dcard[data-seat="${m.last.seat}"] [data-part=seat-outlook] [data-part=expected-pt]`);
-    await expect(mine).toHaveText(`${DAN[vo.preset!]}・想定 ${ptText(vo.expected_pt!).replace("+", "")}`);
-    await expect(page.locator("[data-part=outlook-strip]")).toHaveCount(0);
+    const mine = page.locator(`.dcard[data-seat="${m.last.seat}"] [data-part=expected-pt]`);
+    await expect(mine).toHaveCount(1);
+    await expect(page.locator(`.dcard[data-seat="${m.last.seat}"] .dcard-head [data-part=expected-pt]`)).toHaveText(`${DAN[vo.preset!]}・想定 ${ptText(vo.expected_pt!).replace("+", "")}`);
+    await expect(page.locator("[data-part=seat-outlook] [data-part=expected-pt], [data-part=outlook-strip]")).toHaveCount(0);
     // どのカードも、その席の注釈の想定ポイント（自分の分）
     for (const card of await page.locator("[data-part=decision-card]").all()) {
       const seat = Number(await card.getAttribute("data-seat"));
@@ -125,21 +132,24 @@ for (const which of ["first kyoku", "oorasu"] as const) {
       const c = a.predict!.candidates!.find((x) => x.action === a.decision)!;
       await expect(card.locator("[data-part=expected-pt]")).toHaveText(`${DAN[c.value_outlook!.preset!]}・想定 ${ptText(c.value_outlook!.expected_pt!).replace("+", "")}`);
     }
-    // カード：どの候補の行も change_pt（指を合わせると期待の着順）
+    // カード：どの候補の行も想定pt差（vs_chosen_pt のまま。選んだ行は 0.0）。指を合わせると局の始まりとの差（change_pt）と期待の着順
     let checked = 0;
     for (const card of await page.locator("[data-part=decision-card]").all()) {
       const seat = Number(await card.getAttribute("data-seat"));
       const a = [...rows].reverse().find((r) => r.seat === seat && r.predict?.candidates && r.kyoku_idx === m.kyoku && r.event_idx <= m.event)!;
-      await expect(card.locator(".drow3-cols span").last()).toHaveText("想定pt");
+      await expect(card.locator(".drow3-cols span").last()).toHaveText("想定pt差");
       for (const r of await card.locator(".drow3:not(.drow3-cols)").filter({ visible: true }).all()) {
         const c = a.predict!.candidates!.find((x) => x.action === (r.getAttribute("data-action") as unknown as string));
         const act = (await r.getAttribute("data-action"))!;
         const cand = a.predict!.candidates!.find((x) => x.action === act) ?? c;
-        if (!cand?.value_outlook?.change_pt && cand?.value_outlook?.change_pt !== 0) continue;
-        const el = r.locator("[data-part=change-pt]");
-        await expect(el).toHaveText(ptText(cand.value_outlook.change_pt));
-        await expect(el).toHaveAttribute("data-sign", cand.value_outlook.change_pt > 0.05 ? "plus" : cand.value_outlook.change_pt < -0.05 ? "minus" : "zero");
-        expect(await el.getAttribute("title")).toContain(`期待の着順 ${cand.rank!.expected[0]!.toFixed(2)}`);
+        const vs = cand?.value_outlook?.vs_chosen_pt;
+        if (typeof vs !== "number") continue;
+        const el = r.locator("[data-part=vs-chosen-pt]");
+        await expect(el).toHaveText(vsText(vs));
+        if (act === a.decision) await expect(el).toHaveText("0.0");
+        await expect(el).toHaveAttribute("data-sign", vs > 0.05 ? "plus" : vs < -0.05 ? "minus" : "zero");
+        expect(await el.getAttribute("title")).toContain(`局の始まりとの差 ${ptText(cand!.value_outlook!.change_pt!)}`);
+        expect(await el.getAttribute("title")).toContain(`期待の着順 ${cand!.rank!.expected[0]!.toFixed(2)}`);
         checked++;
         // 1 行でカードに収まる（セルの中身が左右にはみ出さない）
         const fits = await r.evaluate((e) => {
@@ -153,7 +163,7 @@ for (const which of ["first kyoku", "oorasu"] as const) {
         expect(fits, act).toBe(true);
       }
     }
-    // 1280×720 はカードに読みと見立ての表が入ったので、見える候補の行が減る（3 枚で 5 行ほど）
+    // 1280×720 は候補が 2 つ（3 枚で 6 行ほど）
     expect(checked).toBeGreaterThanOrEqual(4);
     expect(errors).toEqual([]);
   });
@@ -172,16 +182,19 @@ test("the rank of each seat's preset is shown in Japanese (七段・八段); bot
   expect(errors).toEqual([]);
 });
 
-test("annotations without the pt fields keep my expected rank in the cards and no points in the strip", async ({ page }) => {
+test("annotations without the pt fields leave the vs-chosen points and the rank/points of the head blank (the same columns; expected rank on hover)", async ({ page }) => {
   const errors = await open(page, NOPT);
   await hold(page, { kyoku: 0, event: 60 });
-  await expect(page.locator("[data-part=rank-exp]").first()).toBeVisible();
-  await expect(page.locator("[data-part=change-pt], [data-part=expected-pt]")).toHaveCount(0);
-  await expect(page.locator(".drow3-cols span").last()).toHaveText("着順");
+  await expect(page.locator("[data-part=vs-chosen-pt], [data-part=expected-pt], [data-part=change-pt], [data-part=rank-exp]")).toHaveCount(0);
+  await expect(page.locator(".drow3-cols span").last()).toHaveText("想定pt差");
+  const titles = await page.locator(".drow3:not(.drow3-cols) .drow3-rank").evaluateAll((es) => es.map((e) => [e.textContent, e.getAttribute("title") ?? ""]));
+  expect(titles.length).toBeGreaterThan(3);
+  expect(titles.every(([t]) => t === "")).toBe(true);
+  expect(titles.some(([, t]) => /期待の着順 [0-9.]+/.test(t!))).toBe(true);
   expect(errors).toEqual([]);
 });
 
-test("the longest wording (overtaking both ways, 5 digits) and the expected points stay inside the deciding seat's card at 1920, 2560 and 1280 (smaller font, then wrapped, never cut)", async ({ page }) => {
+test("the longest gaps (overtaking both ways, 5 digits) and the head's rank and expected points stay inside the deciding seat's card at 1920, 2560 and 1280 (smaller head font if needed, never cut)", async ({ page }) => {
   const errors = await open(page, PT);
   const m = moment(rows, LAST_KYOKU);
   await hold(page, m);
@@ -204,26 +217,28 @@ test("the longest wording (overtaking both ways, 5 digits) and the expected poin
   }, { timeout: 15_000 }).toBe(`${u}/${name}`);
   await hold(page, m);
   const ol = page.locator(`.dcard[data-seat="${m.last.seat}"] [data-part=seat-outlook]`);
-  await expect(ol).toContainText("逆転される");
-  await expect(ol).toContainText("を逆転");
-  await expect(ol.locator("[data-part=expected-pt]")).toBeVisible();
+  // 言い方は選んだ行の点差に指を合わせたときの文（第23版）
+  const titles = (await page.locator(`.dcard[data-seat="${m.last.seat}"] .drow-chosen [data-part=gap] .gp-opp`).evaluateAll((es) => es.map((e) => e.getAttribute("title")))).join(" ");
+  expect(titles).toContain("逆転される");
+  expect(titles).toContain("を逆転");
+  await expect(page.locator(`.dcard[data-seat="${m.last.seat}"] .dcard-head [data-part=expected-pt]`)).toBeVisible();
   for (const [w, h] of [[1920, 1080], [2560, 1440], [1280, 720]] as const) {
     await page.setViewportSize({ width: w, height: h });
     for (const widen of process.platform === "linux" ? [false] : [false, true]) {
       // Linux の字の幅（約 7% 広い）を Windows で確かめる：字を広げて描き直す（描くときに 1 回測って字の段・折り返しを決める）
-      if (widen) await page.addStyleTag({ content: ".vw { letter-spacing: 0.05em !important; }" });
+      if (widen) await page.addStyleTag({ content: ".vw, .drow3, .dcard-head { letter-spacing: 0.05em !important; }" });
       await hold(page, m);
       const fit = await ol.evaluate((e) => {
-        const card = e.closest(".dcard")!.getBoundingClientRect();
-        const cells = [...e.querySelectorAll<HTMLElement>(".vw-g, .vw-t, .vw-w, .vw-r")];
+        const c = e.closest(".dcard")!;
+        const card = c.getBoundingClientRect();
+        const cells = [...c.querySelectorAll<HTMLElement>(".vw-row > *, .drow3:not(.drow3-cols) > *, .dcard-head > *")];
         return {
           cut: cells.filter((g) => g.scrollWidth > g.clientWidth || g.scrollHeight > g.clientHeight + 1).map((g) => g.textContent),
-          inside: e.getBoundingClientRect().bottom <= card.bottom + 0.5,
-          tight: (e as HTMLElement).dataset.tight ?? "0",
-          wrap: (e as HTMLElement).dataset.wrap ?? "0",
+          inside: Math.max(e.getBoundingClientRect().bottom, ...[...c.querySelectorAll(".drow3")].map((r) => r.getBoundingClientRect().bottom)) <= card.bottom + 0.5,
+          tight: c.querySelector<HTMLElement>(".dcard-head")!.dataset.tight ?? "0",
         };
       });
-      console.log(`long wording ${w}${widen ? " widened" : ""}: tight ${fit.tight}, wrap ${fit.wrap}`);
+      console.log(`long gaps ${w}${widen ? " widened" : ""}: head tight ${fit.tight}`);
       expect(fit.cut, `${w}${widen ? " widened" : ""}`).toEqual([]);
       expect(fit.inside).toBe(true);
     }
