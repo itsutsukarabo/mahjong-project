@@ -797,6 +797,52 @@ fn after_kyoku<'py>(
     Ok(d)
 }
 
+/// 懸念 1 の Q1（オーナー 2026-12-12、P1）：翻・符の和了 1 人の点数の移動（mj-core の `yaku::base_and_limit` と `score::hora_deltas`。
+/// ルールは Python に書かない）。`start`：局の状態（`after_kyoku` と同じ形の dict。使うのは `oya`・`honba`・`kyotaku`〔和了の時点の供託の本数。局の中の立直の分を含めるのは呼び出し側〕）。
+/// `loser` が None ならツモ。供託（`kyotaku` × `points.riichi_deposit`）は和了者が受け取る（和了 1 人の局のエンジンと同じ）。包は扱わない。
+/// 戻り値：{"deltas"（席ごと、供託を含む。牌譜の `hora.deltas` と同じ）, "points"（手の値、本場を除く）, "base"（基本点）, "limit"（区分）}
+#[pyfunction]
+#[pyo3(signature = (rules, overrides, start, winner, loser, han, fu, yakuman=0))]
+#[allow(clippy::too_many_arguments)]
+fn hora_deltas<'py>(
+    py: Python<'py>,
+    rules: &str,
+    overrides: &str,
+    start: &Bound<'py, PyDict>,
+    winner: u8,
+    loser: Option<u8>,
+    han: u8,
+    fu: u8,
+    yakuman: u8,
+) -> PyResult<Bound<'py, PyDict>> {
+    let r = cached_rules(rules, overrides)?;
+    let get = |k: &str| -> PyResult<Bound<'py, PyAny>> {
+        start
+            .get_item(k)?
+            .ok_or_else(|| PyValueError::new_err(format!("start.{k} is missing")))
+    };
+    let n = r.table.num_players;
+    if winner >= n || loser.is_some_and(|l| l >= n || l == winner) {
+        return Err(PyValueError::new_err("hora_deltas: winner/loser"));
+    }
+    let ctx = mj_core::score::PayCtx {
+        n,
+        oya: get("oya")?.extract()?,
+        honba: get("honba")?.extract()?,
+    };
+    let kyotaku: u32 = get("kyotaku")?.extract()?;
+    let (base, limit) = mj_core::yaku::base_and_limit(&r, han, fu, yakuman);
+    let (mut deltas, points) =
+        mj_core::score::hora_deltas(&r, ctx, winner, loser, base, None, true);
+    deltas[usize::from(winner)] += kyotaku as i32 * r.points.riichi_deposit;
+    let d = PyDict::new(py);
+    d.set_item("deltas", deltas)?;
+    d.set_item("points", points)?;
+    d.set_item("base", base)?;
+    d.set_item("limit", limit.as_str())?;
+    Ok(d)
+}
+
 /// 報酬のプリセットの表（REWARD_CONFIG §3、2026-12-11：注釈の V を段位の pt に戻すため）：
 /// [{"id", "rank_points"（正規化の前、1 位から）, "score_coef", "score_base", "scale"（人数 n での正規化の幅）}]
 #[pyfunction]
@@ -882,6 +928,7 @@ fn mj_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(after_kyoku, m)?)?;
     m.add_function(wrap_pyfunction!(reward_presets, m)?)?;
     m.add_function(wrap_pyfunction!(after_kyoku_batch, m)?)?;
+    m.add_function(wrap_pyfunction!(hora_deltas, m)?)?;
     m.add_function(wrap_pyfunction!(log_game_id, m)?)?;
     m.add_function(wrap_pyfunction!(aux_sections, m)?)?;
     m.add_function(wrap_pyfunction!(game_seed, m)?)?;
