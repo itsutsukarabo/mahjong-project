@@ -1,0 +1,227 @@
+//! 段 F1-1b の準備（2026-12-11）：`wall.layout = "fixed_rinshan"`（フィーバーの山の形）の位置の関数と、山の切り方。
+//! FEVER_RULES_PLAN §1.1・§1.2。嶺上牌はツモ山の外の別の列で、嶺上を引いても海底は動かない。k 回目の槓のカンドラ・カン裏は
+//! ツモ山の末尾の列 c(k−1) の上段・下段で、その 2 枚はツモ山から外れる。
+//!
+//! まだ局の進行（[`crate::kyoku::Kyoku`]）と牌山の型（[`crate::wall::Wall`]）にはつないでいない。嶺上牌の欄を `Wall` に足すのは、
+//! フロント（mj-wasm）が欄の増減で壊れない書き方になってから（オーナーの判断 2026-12-11）。
+
+use crate::tile::Tile;
+use crate::wall::HAND_SIZE;
+
+/// `fixed_rinshan` の山の位置。`pile` は通常のツモ山（引く順）、`pile[0]` が最初のツモ
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FixedRinshan {
+    /// 配牌の後のツモ山の枚数（フィーバーの三麻：59）
+    pub pile_len: usize,
+    /// 嶺上牌の枚数（`wall.rinshan_tiles`。フィーバーの三麻：12）
+    pub rinshan_tiles: usize,
+}
+
+impl FixedRinshan {
+    /// 槓が `kans` 回あったときの海底（最後の通常のツモ）の `pile` の位置。槓 1 回ごとに 2 枚手前。嶺上を引いても動かない
+    pub fn haitei_index(&self, kans: usize) -> Option<usize> {
+        self.pile_len.checked_sub(1 + 2 * kans)
+    }
+
+    /// 槓が `kans` 回あり、通常のツモで `drawn` 枚引いたときの、通常のツモの残り
+    pub fn live_remaining(&self, drawn: usize, kans: usize) -> usize {
+        self.pile_len.saturating_sub(2 * kans).saturating_sub(drawn)
+    }
+
+    /// `k` 回目（1 始まり）の槓のカンドラ表示牌・カン裏表示牌の `pile` の位置（列 c(k−1) の上段・下段）。
+    /// 通常のツモで `drawn` 枚引いた後で、その列の牌がもう引かれていたら `None`（そのときの扱いは未決。FEVER_RULES_PLAN §9.2 の確認）
+    pub fn kan_dora_index(&self, k: usize, drawn: usize) -> Option<(usize, usize)> {
+        if k == 0 {
+            return None;
+        }
+        let top = self.pile_len.checked_sub(2 * k)?;
+        (top >= drawn).then_some((top, top + 1))
+    }
+
+    /// アリスで `m` 回目（0 始まり）にめくる牌の `pile` の位置（槓が `kans` 回のとき、列 c(kans + m) の上段。`alice.start = "after_kan_dora"`）
+    pub fn alice_index(&self, kans: usize, m: usize) -> Option<usize> {
+        self.pile_len.checked_sub(2 + 2 * (kans + m))
+    }
+
+    /// アリスでめくれる上限（まだツモっていない列の上段の数 ＝ ⌊通常のツモの残り ÷ 2⌋）
+    pub fn alice_limit(&self, drawn: usize, kans: usize) -> usize {
+        self.live_remaining(drawn, kans) / 2
+    }
+
+    /// 嶺上牌を `used` 枚使った後に、まだ嶺上牌を引けるか（使い切ったら抜きドラ・槓はできない。Q-B12）
+    pub fn rinshan_left(&self, used: usize) -> bool {
+        used < self.rinshan_tiles
+    }
+}
+
+/// `fixed_rinshan` の山の切り方の結果（嶺上牌は `Wall` の欄にまだないので、別の型で返す）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FixedRinshanCut {
+    pub haipai: Vec<Vec<Tile>>,
+    pub dora_indicators: Vec<Tile>,
+    pub ura_indicators: Vec<Tile>,
+    /// 嶺上牌（引く順）
+    pub rinshan: Vec<Tile>,
+    pub pile: Vec<Tile>,
+}
+
+/// 並べ替えた列（[`crate::wall::shuffled_tiles`]）を「配牌 → ドラ表示 1 → 裏 1 → 嶺上 → 残りがツモ山」に切る（FEVER_RULES_PLAN §4.3。
+/// 乱数の定義 `chacha8-v1` と並べ替えは今の形と同じ）
+pub fn cut_fixed_rinshan(
+    tiles: Vec<Tile>,
+    num_players: u8,
+    rinshan_tiles: usize,
+) -> FixedRinshanCut {
+    let mut rest = tiles.into_iter();
+    let haipai = (0..num_players)
+        .map(|_| {
+            let mut h: Vec<Tile> = rest.by_ref().take(HAND_SIZE).collect();
+            h.sort();
+            h
+        })
+        .collect();
+    let dora_indicators = rest.by_ref().take(1).collect();
+    let ura_indicators = rest.by_ref().take(1).collect();
+    let rinshan = rest.by_ref().take(rinshan_tiles).collect();
+    let pile = rest.collect();
+    FixedRinshanCut {
+        haipai,
+        dora_indicators,
+        ura_indicators,
+        rinshan,
+        pile,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rules::{Manzu, RedFives, TileRules};
+    use crate::wall::{WallSpec, generate_wall, shuffled_tiles, tile_multiset};
+
+    const FEVER: FixedRinshan = FixedRinshan {
+        pile_len: 59,
+        rinshan_tiles: 12,
+    };
+
+    fn fever_spec() -> WallSpec {
+        WallSpec {
+            num_players: 3,
+            tiles: TileRules {
+                manzu: Manzu::OnesSevensFiBa,
+                red_fives: RedFives { m: 0, p: 0, s: 0 },
+                red_sevens: RedFives { m: 3, p: 3, s: 3 },
+                rainbow_sevens: RedFives { m: 1, p: 1, s: 1 },
+                pocchi: 1,
+            },
+            dora_indicator_slots: 1,
+        }
+    }
+
+    /// FEVER_RULES_PLAN §1.2 の表の全部の行（槓 0〜4 回）
+    #[test]
+    fn plan_table_rows() {
+        for k in 0..=4usize {
+            // 海底 pile[58 − 2k]
+            assert_eq!(FEVER.haitei_index(k), Some(58 - 2 * k));
+            if k >= 1 {
+                // k 回目のカンドラ・カン裏 pile[59 − 2k]・pile[60 − 2k]
+                assert_eq!(FEVER.kan_dora_index(k, 0), Some((59 - 2 * k, 60 - 2 * k)));
+            }
+            for m in 0..3 {
+                // アリスの m 回目 pile[57 − 2(k + m)]
+                assert_eq!(FEVER.alice_index(k, m), Some(57 - 2 * (k + m)));
+            }
+        }
+        // 列 c_j の上段 ＝ pile[57 − 2j]、下段 ＝ pile[58 − 2j]。c29 の下段は pile[0]
+        assert_eq!(FEVER.alice_index(0, 28), Some(1));
+        assert_eq!(FEVER.alice_index(0, 29), None, "c29 の上段は配牌");
+        assert_eq!(FEVER.kan_dora_index(0, 0), None);
+    }
+
+    /// 嶺上を引いても海底は動かない（位置は槓の回数だけで決まる）。槓の列はツモ山から外れる
+    #[test]
+    fn haitei_moves_only_with_kans() {
+        assert_eq!(FEVER.live_remaining(0, 0), 59);
+        assert_eq!(FEVER.live_remaining(10, 1), 47);
+        // 海底まで引いたら残り 0
+        for k in 0..=4 {
+            let h = FEVER.haitei_index(k).unwrap();
+            assert_eq!(FEVER.live_remaining(h + 1, k), 0);
+            assert_eq!(FEVER.live_remaining(h, k), 1);
+        }
+        // 嶺上牌は 12 枚まで
+        assert!(FEVER.rinshan_left(11));
+        assert!(!FEVER.rinshan_left(12));
+    }
+
+    /// カンドラの列がもう引かれていたら None（扱いは未決）
+    #[test]
+    fn kan_dora_column_already_drawn() {
+        // 1 回目の槓：列 c0（pile[57]・pile[58]）。57 枚引いた後（残り 2）なら取れる、58 枚引いた後（残り 1）は上段が引かれている
+        assert_eq!(FEVER.kan_dora_index(1, 57), Some((57, 58)));
+        assert_eq!(FEVER.kan_dora_index(1, 58), None);
+    }
+
+    /// アリスの上限 ＝ まだ引いていない列の上段の数（総当たりで確かめる）
+    #[test]
+    fn alice_limit_counts_undrawn_tops() {
+        for k in 0..=4 {
+            for drawn in 0..=FEVER.haitei_index(k).unwrap() + 1 {
+                let live = FEVER.live_remaining(drawn, k);
+                let brute = (0..30)
+                    .filter_map(|m| FEVER.alice_index(k, m))
+                    .filter(|&i| i >= drawn && i < drawn + live)
+                    .count();
+                assert_eq!(FEVER.alice_limit(drawn, k), brute, "k={k} drawn={drawn}");
+            }
+        }
+    }
+
+    /// 切り方：配牌 39 ＋ ツモ山 59 ＋ 表示牌 2 ＋ 嶺上 12 ＝ 112。並べ替えは今の形と同じ乱数
+    #[test]
+    fn cut_has_the_plan_sizes_and_the_same_multiset() {
+        let spec = fever_spec();
+        let tiles = shuffled_tiles(&spec, 7, 0);
+        let cut = cut_fixed_rinshan(tiles.clone(), 3, 12);
+        assert_eq!(
+            cut.haipai.iter().map(Vec::len).collect::<Vec<_>>(),
+            vec![13, 13, 13]
+        );
+        assert_eq!(
+            (
+                cut.dora_indicators.len(),
+                cut.ura_indicators.len(),
+                cut.rinshan.len(),
+                cut.pile.len()
+            ),
+            (1, 1, 12, 59)
+        );
+        let mut all: Vec<Tile> = cut
+            .haipai
+            .iter()
+            .flatten()
+            .chain(&cut.dora_indicators)
+            .chain(&cut.ura_indicators)
+            .chain(&cut.rinshan)
+            .chain(&cut.pile)
+            .copied()
+            .collect();
+        all.sort();
+        assert_eq!(all, tile_multiset(&spec.tiles));
+        // 並べ替えの列は今の形（generate_wall）と同じ：配牌は同じ、その後の列の切り方だけが違う
+        let w = generate_wall(&spec, 7, 0);
+        assert_eq!(w.haipai, cut.haipai);
+        assert_eq!(w.dora_indicators, cut.dora_indicators);
+        assert_eq!(w.ura_indicators, cut.ura_indicators);
+        assert_eq!(&tiles[41..53], cut.rinshan.as_slice());
+        assert_eq!(&tiles[53..], cut.pile.as_slice());
+        assert_eq!(
+            FixedRinshan {
+                pile_len: cut.pile.len(),
+                rinshan_tiles: cut.rinshan.len()
+            },
+            FEVER
+        );
+    }
+}

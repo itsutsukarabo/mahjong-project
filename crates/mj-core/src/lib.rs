@@ -16,4 +16,5 @@ pub mod score;
 pub mod shanten;
 pub mod tile;
 pub mod wall;
+pub mod wall_layout;
 pub mod yaku;

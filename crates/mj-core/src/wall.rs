@@ -155,13 +155,19 @@ pub fn uniform_below(rng: &mut (impl RngCore + ?Sized), bound: u32) -> u32 {
     }
 }
 
-pub fn generate_wall(spec: &WallSpec, game_seed: u64, kyoku_idx: u64) -> Wall {
+/// 牌の集合を `chacha8-v1` で並べ替えた列（山の切り方の前。今の形と `fixed_rinshan` で同じ）
+pub fn shuffled_tiles(spec: &WallSpec, game_seed: u64, kyoku_idx: u64) -> Vec<Tile> {
     let mut tiles = tile_multiset(&spec.tiles);
     let mut rng = rng_for(game_seed, kyoku_idx);
     for i in (1..tiles.len()).rev() {
         let j = uniform_below(&mut rng, (i + 1) as u32) as usize;
         tiles.swap(i, j);
     }
+    tiles
+}
+
+pub fn generate_wall(spec: &WallSpec, game_seed: u64, kyoku_idx: u64) -> Wall {
+    let tiles = shuffled_tiles(spec, game_seed, kyoku_idx);
     let n = usize::from(spec.num_players);
     let slots = usize::from(spec.dora_indicator_slots);
     let mut rest = tiles.into_iter();
