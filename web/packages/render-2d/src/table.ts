@@ -3,7 +3,7 @@
 import type { ReplayMeta, SeatView, TableView } from "@mj/log-types";
 import { type AnnotationLayout, type ChoiceView, type SelectionMode, bandSlots, meldLayout, placeKey } from "@mj/table-model";
 import { WIND_JA, actionLabel, pct } from "./labels";
-import { DIR, type HandBlock, type MeldFit, type Metrics, ROT, relPos, slotMeldW, tileH } from "./layout";
+import { DIR, type HandBlock, type MeldFit, type Metrics, ROT, relPos, slotMeldGap, slotMeldW, tileH } from "./layout";
 import { el, meldEl } from "./dom";
 import { gameEndEl, resultEl } from "./result";
 import { type TileRenderer, tilesNow } from "./tiles";
@@ -84,15 +84,13 @@ function sized(e: HTMLElement, w: number): HTMLElement {
 export function stripLength(s: SeatView, n: number, w: number, block: HandBlock = "ends", fit: MeldFit = "kan"): number {
   if (block === "center") {
     // 1 つのかたまり：手牌 13 枚分とツモ牌の置き場（副露 1 つで手牌 3 枚分が副露の枠になるので、合わせた長さは変わらない）。
-    // 枠からはみ出す副露（案 B の暗槓・大明槓）はその分だけ長い
-    const mw = slotMeldW(3 * (w + 1), fit);
+    // 枠からはみ出す副露（案 B の暗槓・大明槓）はその分だけ長い。面子は後ろの隙間（slotMeldGap）ごと数える
+    const slot = 3 * (w + 1);
+    const mw = slotMeldW(slot, fit);
+    const gap = slotMeldGap(slot, fit);
     let len = 13 * (w + 1) - 1 + w * 1.35 + w * 0.3;
-    s.melds.forEach((m) => {
-      let mlen = 0;
-      for (const slot of meldLayout(m, s.seat, n)) mlen += slot.some((t) => t.sideways) ? tileH(mw) : mw;
-      len += Math.max(0, mlen - 3 * (w + 1));
-    });
-    if (s.kita.length > 0 || n === 3) len += mw * 0.3 + mw + 29;
+    for (const m of s.melds) len += Math.max(0, meldWidth(m, s.seat, n, mw) + gap - slot);
+    if (s.kita.length > 0 || n === 3) len += mw + 29;
     return len;
   }
   const h = tileH(w);
@@ -107,6 +105,27 @@ export function stripLength(s: SeatView, n: number, w: number, block: HandBlock 
   // 北 1 枚と「×枚数」。三麻は北を抜く前から置き場を取っておく（抜いたときに副露が動かないように。kitaSlot）
   if (s.kita.length > 0 || n === 3) len += w * 0.3 + w + 2 + 3 + 24;
   return len;
+}
+
+/** 副露の幅（px）：牌の幅 mw の牌を並べた幅（横向きの牌・加槓の重ねは高さの分。dom.ts の meldEl と同じ並び） */
+function meldWidth(m: SeatView["melds"][number], seat: number, n: number, mw: number): number {
+  let x = 0;
+  for (const slot of meldLayout(m, seat, n)) x += slot.some((t) => t.sideways) ? tileH(mw) : mw;
+  return x;
+}
+
+/**
+ * 1 つのかたまり（REPLAY_UI §3.1、2026-12-12）の副露の置き方：面子は後ろに決まった隙間（gap）を置いてくっつけ（面子どうし・面子と北の間）、
+ * 枠（手牌 3 枚分）の余りは面子の間に置かず、手牌の後ろの 1 か所にまとめる（spare）。手牌の置き場はその分だけ広い。
+ * 手牌の置き場＋面子と隙間の幅は副露の数によらず「手牌 13 枚＋ツモ牌の置き場」なので、ツモ・打牌・北抜き・鳴きで牌が動かない
+ * （枠からはみ出す副露〔案 B の暗槓・大明槓〕だけはかたまりが広がる）
+ */
+function meldBlock(s: SeatView, n: number, slot: number, fit: MeldFit): { mw: number; gap: number; spare: number } {
+  const mw = slotMeldW(slot, fit);
+  const gap = slotMeldGap(slot, fit);
+  let spare = 0;
+  for (const m of s.melds) spare += Math.max(0, slot - meldWidth(m, s.seat, n, mw) - gap);
+  return { mw, gap, spare };
 }
 
 /** 帯に入る牌の幅：既定の幅で入らなければ、入るまで 1px ずつ縮める */
@@ -164,12 +183,13 @@ function handGroup(s: SeatView, n: number, show: boolean, tiles: TileRenderer, b
   row.append(exposed);
   if (block) {
     // 1 つのかたまりを中央に（REPLAY_UI §3.1、2026-12-12）：手牌は「13 − 3 × 副露の数」枚とツモ牌の置き場の幅を取り、
-    // 副露は 1 つに手牌 3 枚分の枠（牌の間の 1px を含む）。北の置き場も取っておく。幅の和は副露の数によらない
+    // 副露は 1 つに手牌 3 枚分の枠（牌の間の 1px を含む）。面子は決まった隙間でくっつけ、枠の余りは手牌の後ろに（meldBlock）
     const slot = 3 * (block.w + 1);
+    const b = meldBlock(s, n, slot, block.fit);
     const left = Math.max(0, 13 - 3 * s.melds.length);
-    hand.style.minWidth = `${left * (block.w + 1) - 1 + Math.round(block.w * 1.35)}px`;
-    sized(exposed, slotMeldW(slot, block.fit));
-    for (const m of melds.children) (m as HTMLElement).style.minWidth = `${slot}px`;
+    hand.style.minWidth = `${left * (block.w + 1) - 1 + Math.round(block.w * 1.35) + b.spare}px`;
+    sized(exposed, b.mw);
+    exposed.style.setProperty("--meld-gap", `${b.gap}px`);
   }
   return row;
 }
@@ -460,12 +480,13 @@ function selfEl(view: TableView, opts: RenderOptions, tiles: TileRenderer, turn:
   const mode = m.layout !== "landscape" ? "row" : m.selfMelds !== "row" ? m.selfMelds : m.handBlock === "center" ? "center" : "row";
   // 1 つのかたまり：副露 1 つに手牌 3 枚分の枠（帯の区画は間がないので 3 × 手牌の幅）。副露の牌はその枠に入る大きさ
   const slotW = 3 * m.hw;
-  const meldBox = sized(el("div", `self-melds self-melds-${mode}`), mode === "side" ? m.sideMw : mode === "center" ? slotMeldW(slotW, m.meldFit) : m.mw);
+  const block = mode === "center" ? meldBlock(s, n, slotW, m.meldFit) : null;
+  const meldBox = sized(el("div", `self-melds self-melds-${mode}`), mode === "side" ? m.sideMw : block ? block.mw : m.mw);
+  if (block) meldBox.style.setProperty("--meld-gap", `${block.gap}px`);
   meldBox.dataset.part = "melds";
   // 副露は右から左へ（最初の副露が一番右）。北抜きは副露とは別に、その右
   const inner = el("span", "melds");
   s.melds.forEach((x, i) => inner.append(meldEl(x, s.seat, n, tiles, placeKey({ kind: "meld", seat: s.seat, index: i }), placeKey({ kind: "kakan", seat: s.seat, index: i }), drawnOf(s.seat, i))));
-  if (mode === "center") for (const x of inner.children) (x as HTMLElement).style.minWidth = `${slotW}px`;
   meldBox.append(inner);
   // 北の置き場は三麻なら北を抜く前から取っておく（抜いたときに副露が動かない）。案 A は下から積むので北の置き場を先に（一番下）
   const k = kitaSlot(s, n, tiles);
@@ -502,9 +523,9 @@ function selfEl(view: TableView, opts: RenderOptions, tiles: TileRenderer, turn:
     col.append(t, cell);
     hand.append(col);
   }
-  if (mode === "center") {
-    // 手牌の帯は「13 − 3 × 副露の数」枚とツモ牌の置き場（隙間 0.4 枚＋1 枚）の幅を取る（行の幅が副露の数によらない）
-    hand.style.minWidth = `${(Math.max(0, 13 - 3 * s.melds.length) + 1.4) * m.hw}px`;
+  if (block) {
+    // 手牌の帯は「13 − 3 × 副露の数」枚とツモ牌の置き場（隙間 0.4 枚＋1 枚）と枠の余りの幅を取る（行の幅が副露の数によらない）
+    hand.style.minWidth = `${(Math.max(0, 13 - 3 * s.melds.length) + 1.4) * m.hw + block.spare}px`;
     row.classList.add("self-row-center");
   }
   row.append(hand);

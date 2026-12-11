@@ -55,8 +55,8 @@ const READS = params.get("reads") !== "0";
 /** 下の席の副露・北の置き場（STREAM_UI §3.1。?selfmelds=side|above|row） */
 // 2026-12-12 から既定は "row"（手牌と晒した牌を 1 つのかたまりで中央に：handBlock）。side・above は前の案（比べる用）
 const SELF_MELDS = ((v) => (v === "side" || v === "above" ? v : "row"))(params.get("selfmelds")) as "row" | "side" | "above";
-/** 手牌と晒した牌の置き方（REPLAY_UI §3.1、2026-12-12）：?handblock=ends で前の形、?meldfit=pon で案 B（既定は 1 つのかたまり・案 A） */
-const BLOCK = { handBlock: params.get("handblock") === "ends" ? "ends" : "center", meldFit: params.get("meldfit") === "pon" ? "pon" : "kan" } as const;
+/** 手牌と晒した牌の置き方（REPLAY_UI §3.1、2026-12-12）：?handblock=ends で前の形、?meldfit=kan で案 A（既定は 1 つのかたまり・案 B：2026-12-12 オーナーの決定） */
+const BLOCK = { handBlock: params.get("handblock") === "ends" ? "ends" : "center", meldFit: params.get("meldfit") === "kan" ? "kan" : "pon" } as const;
 /** 低い画面での他家の手牌の帯の長さ（牌の幅の何枚分か。既定 21 より小さいほど牌が大きい） */
 const OPP_UNITS_LOW = num("oppunits", 18);
 /** 牌譜を作るサーバーにつながらないとき、やり直すまでの間の上限（ms。1, 2, 4… 秒と延ばす） */

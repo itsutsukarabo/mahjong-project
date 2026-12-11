@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import type { Meld, SeatView } from "@mj/log-types";
 import { fitStrip, stripLength } from "../src/table";
-import { tileH } from "../src/layout";
+import { meldGapMin, slotMeldGap, slotMeldW, tileH } from "../src/layout";
 
 const seat = (hand: number, drawn: boolean, melds: Meld[] = [], kita = 0): SeatView => ({
   seat: 1, name: "", wind: "S", score: 35000, hand: Array.from({ length: hand }, () => "1p"), drawn: drawn ? "2p" : null,
@@ -10,6 +10,7 @@ const seat = (hand: number, drawn: boolean, melds: Meld[] = [], kita = 0): SeatV
 });
 const pon: Meld = { type: "pon", pai: "E", consumed: ["E", "E"], target: 0 };
 const kan: Meld = { type: "daiminkan", pai: "S", consumed: ["S", "S", "S"], target: 0 };
+const kakan: Meld = { type: "kakan", pai: "E", consumed: ["E", "E", "E"], target: 0 };
 
 describe("opponent strip", () => {
   it("does not change with a drawn tile or right after a call (the tile size stays while the hand moves)", () => {
@@ -34,5 +35,35 @@ describe("opponent strip", () => {
     expect(w).toBeLessThan(23);
     expect(stripLength(busy, 3, w)).toBeLessThanOrEqual(len - 2);
     expect(stripLength(busy, 3, w + 1)).toBeGreaterThan(len - 2);
+  });
+});
+
+// 1 つのかたまり（REPLAY_UI §3.1、2026-12-12）：面子は決まった隙間でくっつけ、枠の余りは手牌の後ろに（table.ts の meldBlock）
+describe("one centred block", () => {
+  it("fits the chosen meld shape and the gap exactly into a 3-tile slot", () => {
+    for (const slot of [3 * 21, 3 * 25, 3 * 30, 3 * 48, 3 * 61]) {
+      for (const fit of ["pon", "kan"] as const) {
+        const mw = slotMeldW(slot, fit);
+        const gap = slotMeldGap(slot, fit);
+        // 隙間は下限以上で、牌を 1px 大きくすると下限が入らない（一番大きい牌）
+        expect(gap).toBeGreaterThanOrEqual(meldGapMin(slot));
+        const shape = (w: number) => (fit === "kan" ? 3 : 2) * w + tileH(w);
+        expect(shape(mw) + gap).toBe(slot);
+        expect(shape(mw + 1) + meldGapMin(slot)).toBeGreaterThan(slot);
+        // 隙間は小さい（牌の幅の 3 分の 1 より狭い）
+        expect(gap).toBeLessThan(mw / 3);
+      }
+    }
+  });
+
+  it("keeps the block length through draws, pon and kakan; only a kan wider than the slot (option B) lengthens it", () => {
+    const w = 24;
+    const L = (s: SeatView, fit: "pon" | "kan" = "pon") => stripLength(s, 3, w, "center", fit);
+    const base = L(seat(13, false));
+    for (const s of [seat(13, true), seat(13, false, [], 2), seat(10, false, [pon]), seat(10, true, [pon], 1), seat(7, true, [pon, pon], 3), seat(7, false, [kakan, pon])]) expect(L(s)).toBe(base);
+    // 案 B の大明槓は枠からはみ出す。案 A（kan）は大明槓でも長さが変わらない
+    expect(L(seat(10, false, [kan]))).toBeGreaterThan(base);
+    expect(L(seat(10, false, [kan]), "kan")).toBe(L(seat(13, false), "kan"));
+    expect(L(seat(7, false, [pon, kan]), "kan")).toBe(L(seat(13, false), "kan"));
   });
 });

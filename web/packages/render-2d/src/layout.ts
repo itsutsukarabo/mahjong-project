@@ -80,7 +80,8 @@ export type HandBlock = "ends" | "center";
 /**
  * 副露の枠（手牌 3 枚分）に入れる副露の牌の大きさ（handBlock "center"）。
  * - "kan"（案 A）：大明槓（3 枚＋横向き 1 枚）まで枠に入る大きさ（手牌の約 0.68 倍）。どの鳴きでも晒した牌・手牌は動かない
- * - "pon"（案 B）：ポン・加槓（2 枚＋横向き 1 枚）まで入る大きさ（約 0.89 倍）。暗槓・大明槓は枠からはみ出し、かたまりが広がるので中央に寄せ直す（はみ出した分の半分だけ動く）
+ * - "pon"（案 B、既定。2026-12-12 オーナーの決定）：ポン・加槓（2 枚＋横向き 1 枚）まで入る大きさ（約 0.87 倍）。暗槓・大明槓は枠からはみ出し、かたまりが広がるので中央に寄せ直す（はみ出した分の半分だけ動く）
+ * どちらも面子は決まった隙間でくっつけ、枠の余りは手牌の後ろの 1 か所にまとめる（table.ts の meldBlock）
  */
 export type MeldFit = "kan" | "pon";
 
@@ -141,7 +142,7 @@ function landscape(width: number, height: number, n: number, opts: LayoutOptions
       const cy = top + topArm + Math.round(b.center / 2);
       const stripLen = n === 4 ? b.cross : armsH;
       const stripCy = n === 4 ? cy : top + Math.round(armsH / 2);
-      return { ...b, ow, oh, od, hw, hh, mw, mh, bandH, listH, boardW, boardH, cx: Math.round(boardW / 2), cy, stripGap, topArm, stripLen, stripCy, oppRowH: 0, selfH, doraTop, selfMelds, sideMw, handBlock: opts.handBlock ?? "center", meldFit: opts.meldFit ?? "kan" };
+      return { ...b, ow, oh, od, hw, hh, mw, mh, bandH, listH, boardW, boardH, cx: Math.round(boardW / 2), cy, stripGap, topArm, stripLen, stripCy, oppRowH: 0, selfH, doraTop, selfMelds, sideMw, handBlock: opts.handBlock ?? "center", meldFit: opts.meldFit ?? "pon" };
     }
   }
   return portrait(width, height, n, opts);
@@ -181,7 +182,7 @@ function portrait(width: number, height: number, n: number, opts: LayoutOptions 
     const selfH = self0 - band0 + bandH;
     const m: Metrics = {
       ...b, centerW, centerH, sidePer, sideDepth, doraW, ow, oh, od, hw, hh, mw, mh, bandH, listH, boardW, boardH,
-      cx: Math.round(boardW / 2), cy: topArm + Math.round(centerH / 2), stripGap: 0, topArm, stripLen: 0, stripCy: 0, oppRowH, selfH, doraTop: false, selfMelds: "row", sideMw: mw, handBlock: opts.handBlock ?? "center", meldFit: opts.meldFit ?? "kan",
+      cx: Math.round(boardW / 2), cy: topArm + Math.round(centerH / 2), stripGap: 0, topArm, stripLen: 0, stripCy: 0, oppRowH, selfH, doraTop: false, selfMelds: "row", sideMw: mw, handBlock: opts.handBlock ?? "center", meldFit: opts.meldFit ?? "pon",
     };
     return { m, ok: boardW <= width && used <= height };
   };
@@ -215,16 +216,29 @@ export interface LayoutOptions {
   selfMelds?: SelfMelds;
   /** 手牌と晒した牌の置き方（既定 "center"。HandBlock） */
   handBlock?: HandBlock;
-  /** 副露の枠に入れる副露の形（既定 "kan"。MeldFit） */
+  /** 副露の枠に入れる副露の形（既定 "pon"＝案 B、2026-12-12 オーナーの決定。MeldFit） */
   meldFit?: MeldFit;
 }
 
-/** 副露の枠（幅 slot px）に入る副露の牌の幅：kan は大明槓（3 枚＋横向き 1 枚）、pon はポン・加槓（2 枚＋横向き 1 枚）が入る一番大きい幅 */
+/** 晒した面子どうし・面子と北の間の隙間の下限（px）：枠の幅の 3%、2px 以上（handBlock "center"、2026-12-12 オーナー：面子はくっつける） */
+export const meldGapMin = (slot: number): number => Math.max(2, Math.round(slot * 0.03));
+
+/** 枠に合わせる副露の形の幅：kan は大明槓（3 枚＋横向き 1 枚）、pon はポン・加槓（2 枚＋横向き 1 枚） */
+const fitWidth = (w: number, fit: MeldFit): number => (fit === "kan" ? 3 : 2) * w + tileH(w);
+
+/** 副露の枠（幅 slot px）に入る副露の牌の幅：枠に合わせる形（fitWidth）と隙間の下限（meldGapMin）が入る一番大きい幅 */
 export function slotMeldW(slot: number, fit: MeldFit): number {
   let x = Math.floor(slot / 2);
-  const need = (w: number) => (fit === "kan" ? 3 : 2) * w + tileH(w);
-  while (x > 6 && need(x) > slot) x--;
+  while (x > 6 && fitWidth(x, fit) + meldGapMin(slot) > slot) x--;
   return x;
+}
+
+/**
+ * 面子の後ろの隙間（px）：枠の幅から、枠に合わせる形の幅を引いた残り。どの面子の後ろにも同じ幅を置く（面子どうし・面子と北の間）。
+ * 枠に合わせる形の副露（案 B のポン・加槓、案 A の大明槓）は、隙間を含めてちょうど枠の幅になる
+ */
+export function slotMeldGap(slot: number, fit: MeldFit): number {
+  return slot - fitWidth(slotMeldW(slot, fit), fit);
 }
 
 export function computeMetrics(width: number, height: number, n: number, layout: LayoutKind = chooseLayout(width, height), opts: LayoutOptions = {}): Metrics {

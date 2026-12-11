@@ -1,5 +1,6 @@
-// 手牌がずれないこと（2026-12-10 オーナー：REPLAY_UI §3、GAME_UI §2.1）。2026-12-12 から手牌と晒した牌を 1 つのかたまりで中央に（副露 1 つに手牌 3 枚分の枠。案 A）。
-// 他家のかたまりが帯の中央にあることも確かめる。
+// 手牌がずれないこと（2026-12-10 オーナー：REPLAY_UI §3、GAME_UI §2.1）。2026-12-12 から手牌と晒した牌を 1 つのかたまりで中央に（副露 1 つに手牌 3 枚分の枠。
+// 既定は案 B〔ポン・加槓が枠に入る〕で、暗槓・大明槓をした席だけは動いてよい。?meldfit=kan〔案 A〕はどの場面でも動かない）。
+// 他家のかたまりが帯の中央にあること、晒した面子どうし・面子と北の間が決まった隙間（--meld-gap）でくっついていることも確かめる（2026-12-12 オーナー）。
 // 牌譜（③ の自己対戦の半荘 rl-s3-hanchan：ポン 18・北抜き 19・暗槓 3・加槓 3）の全部の局の全部のイベントを 1 手ずつ進め、
 // 進める前と後の画面の位置（data-key の要素の中心）を比べる。3 人とも（下の席と左右の帯）、PC の大きさと 1920×1080 で：
 // - 手牌：前と後で同じ牌が続く所（左から、最初に違う牌の手前まで）は動かない。ツモ・ツモ切り・ツモった北の北抜きでは全部動かない
@@ -18,8 +19,10 @@ interface Snap {
   at: Record<string, [number, number]>;
   /** 席 → 北の置き場の中心 */
   kita: Record<string, [number, number]>;
-  /** 帯の中央からずれた他家のかたまり */
+  /** 帯の中央からずれた他家のかたまり・離れた面子 */
   off: string[];
+  /** 面子どうし・面子と北の間の一番広い隙間（px） */
+  maxGap: number;
 }
 
 async function snap(page: Page): Promise<Snap> {
@@ -54,17 +57,39 @@ async function snap(page: Page): Promise<Snap> {
       const between = vertical ? Math.max(x.top - h.bottom, h.top - x.bottom) : Math.max(x.left - h.right, h.left - x.right);
       if (tile && between > Math.min(tile.width, tile.height)) off.push(`strip ${st.dataset.seat}: hand and melds ${Math.round(between)}px apart`);
     }
-    return { kyoku: v.kyoku_idx, event: v.event_idx, type: v.event_type, actor: v.actor, hands: v.seats.map((s) => s.hand), at, kita, off };
+    // 面子どうし・面子と北の間（下の席と他家の帯）：隣り合う面子・北の置き場の間は、決まった隙間（--meld-gap）＋丸めの 1px 以下
+    let maxGap = 0;
+    for (const ms of document.querySelectorAll<HTMLElement>("#table .strip .melds, #table .self .melds")) {
+      const box = ms.parentElement!;
+      const g = parseFloat(getComputedStyle(box).getPropertyValue("--meld-gap")) || 0;
+      const bb = box.getBoundingClientRect();
+      const vertical = bb.height > bb.width;
+      // 面子・北の置き場ごとに、中の牌の端から端まで（要素の箱でなく牌で測る：箱に余りがあっても見た目の隙間を数える）
+      const span = (e: Element): [number, number] => {
+        const ts = [...e.querySelectorAll(".tile")].map((t) => t.getBoundingClientRect());
+        const bs = ts.length ? ts : [e.getBoundingClientRect()];
+        return vertical ? [Math.min(...bs.map((x) => x.top)), Math.max(...bs.map((x) => x.bottom))] : [Math.min(...bs.map((x) => x.left)), Math.max(...bs.map((x) => x.right))];
+      };
+      const sorted = [...ms.querySelectorAll(":scope > .meld"), ...box.querySelectorAll(":scope > .kita:not(.kita-empty)")].map(span).sort((a, b) => a[0] - b[0]);
+      if (sorted.length < 2) continue;
+      for (let i = 1; i < sorted.length; i++) {
+        const gap = sorted[i]![0] - sorted[i - 1]![1];
+        maxGap = Math.max(maxGap, gap);
+        if (gap > g + 1) off.push(`${box.className}: melds ${Math.round(gap)}px apart (gap ${g}px)`);
+      }
+    }
+    return { kyoku: v.kyoku_idx, event: v.event_idx, type: v.event_type, actor: v.actor, hands: v.seats.map((s) => s.hand), at, kita, off, maxGap };
   });
 }
 
 const same = (a: [number, number] | undefined, b: [number, number] | undefined) => !!a && !!b && Math.abs(a[0] - b[0]) <= 1 && Math.abs(a[1] - b[1]) <= 1;
 
 /** 前と後の比べ：問題の一覧 */
-function moved(before: Snap, after: Snap, kakanMeld: string | null): string[] {
+function moved(before: Snap, after: Snap, kakanMeld: string | null, freeSeat: number | null): string[] {
   const out: string[] = [];
   const where = `${after.kyoku}:${after.event} ${after.type}`;
   for (let seat = 0; seat < before.hands.length; seat++) {
+    if (seat === freeSeat) continue;
     const h0 = before.hands[seat]!;
     const h1 = after.hands[seat]!;
     let k = 0;
@@ -82,17 +107,18 @@ function moved(before: Snap, after: Snap, kakanMeld: string | null): string[] {
   return out;
 }
 
-for (const [w, h] of [[0, 0], [1920, 1080]] as const) {
-  test(`hands, melds and the north slot do not move as tiles are drawn, discarded and called (${w ? `${w}×${h}` : "the project's size"})`, async ({ page }, info) => {
+for (const [w, h, fit] of [[0, 0, "pon"], [1920, 1080, "pon"], [1920, 1080, "kan"]] as const) {
+  test(`hands, melds and the north slot do not move as tiles are drawn, discarded and called (${w ? `${w}×${h}` : "the project's size"}, meldfit=${fit})`, async ({ page }, info) => {
     test.skip(info.project.name !== "pc", "横画面で確かめる（縦画面は帯の作りが違う）");
     test.setTimeout(300_000);
     if (w) await page.setViewportSize({ width: w, height: h });
-    await page.goto("/?log=fixtures/rl-s3-hanchan.mjlog.jsonl&anim=0&seat=0");
+    await page.goto(`/?log=fixtures/rl-s3-hanchan.mjlog.jsonl&anim=0&seat=0${fit === "kan" ? "&meldfit=kan" : ""}`);
     await page.evaluate(() => window.__replay.ready);
     const kyokus = await page.locator("#kyoku option").count();
     expect(kyokus).toBeGreaterThan(1);
     const problems: string[] = [];
     const seen = new Set<string>();
+    let maxGap = 0;
     for (let k = 0; k < kyokus; k++) {
       await page.evaluate((x) => window.__replay.goto(x, 0), k);
       let before = await snap(page);
@@ -109,7 +135,10 @@ for (const [w, h] of [[0, 0], [1920, 1080]] as const) {
           const i = v[after.actor]!.indexOf("kakan");
           kakanMeld = i >= 0 ? `m:${after.actor}:${i}` : null;
         }
-        problems.push(...moved(before, after, kakanMeld));
+        // 案 B（既定）：暗槓・大明槓は枠からはみ出すので、その席のかたまりは中央に寄せ直す（動いてよい）
+        const freeSeat = fit === "pon" && (after.type === "ankan" || after.type === "daiminkan") ? after.actor : null;
+        problems.push(...moved(before, after, kakanMeld, freeSeat));
+        maxGap = Math.max(maxGap, after.maxGap);
         problems.push(...after.off.map((x) => `${after.kyoku}:${after.event} ${x}`));
         before = after;
       }
@@ -117,6 +146,10 @@ for (const [w, h] of [[0, 0], [1920, 1080]] as const) {
     // ツモ・打牌・北抜き・ポン・暗槓・加槓を全部通った
     for (const t of ["tsumo", "dahai", "kita", "pon", "ankan", "kakan"]) expect([...seen], t).toContain(t);
     expect(problems.slice(0, 20)).toEqual([]);
+    // 面子どうしの隙間は小さい（決まった隙間は牌の幅の 3 分の 1 より狭い：render-2d の strip.test）
+    expect(maxGap).toBeGreaterThan(0);
+    expect(maxGap).toBeLessThanOrEqual(8);
+    info.annotations.push({ type: "max meld gap", description: `${maxGap}px` });
   });
 }
 

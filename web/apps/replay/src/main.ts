@@ -47,8 +47,8 @@ const tilesReady = prepareTiles(new URLSearchParams(location.search).get("tiles"
 
 const engine = new Engine();
 const params = new URLSearchParams(location.search);
-/** 手牌と晒した牌の置き方（REPLAY_UI §3.1、2026-12-12）：?handblock=ends で前の形、?meldfit=pon で案 B（既定は 1 つのかたまり・案 A） */
-const BLOCK = { handBlock: params.get("handblock") === "ends" ? "ends" : "center", meldFit: params.get("meldfit") === "pon" ? "pon" : "kan" } as const;
+/** 手牌と晒した牌の置き方（REPLAY_UI §3.1、2026-12-12）：?handblock=ends で前の形、?meldfit=kan で案 A（既定は 1 つのかたまり・案 B：2026-12-12 オーナーの決定） */
+const BLOCK = { handBlock: params.get("handblock") === "ends" ? "ends" : "center", meldFit: params.get("meldfit") === "kan" ? "kan" : "pon" } as const;
 let model: ReplayModel | null = null;
 let mode: SelectionMode | null = null;
 let annotLoaded = false;

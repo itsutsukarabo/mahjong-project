@@ -172,8 +172,11 @@ test("on the stream too, hands, melds and the north slot do not move as tiles ar
       if (!g.inRow || g.rowL < g.stageL - 0.5 || g.rowR > g.stageR + 0.5) problems.push(`${where}: the melds leave the hand row (${JSON.stringify(g)})`);
       const shrunk = Object.keys(after.tw).some((x) => after.tw[x] !== before.tw[x]);
       if (shrunk) resized.push(where);
+      // 既定の案 B（REPLAY_UI §3.1、2026-12-12 オーナーの決定）：暗槓・大明槓は枠からはみ出すので、その席のかたまりは中央に寄せ直す（動いてよい）
+      const kanSeat = after.type === "ankan" || after.type === "daiminkan" ? after.actor : null;
       for (let seat = 0; seat < before.hands.length; seat++) {
         if (shrunk && after.tw[String(seat)] !== undefined) continue;
+        if (seat === kanSeat) continue;
         const h0 = before.hands[seat]!;
         const h1 = after.hands[seat]!;
         let i = 0;

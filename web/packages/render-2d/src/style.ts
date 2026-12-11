@@ -36,11 +36,13 @@ export const css = `
 /* 手牌は帯の始まりにそろえ、副露・抜いた北（exposed）は反対の端にそろえる：牌の数が変わっても残りの牌が動かない */
 .hand-group { display: flex; align-items: flex-end; gap: calc(var(--tw) * 0.3); flex: 1 1 auto; min-width: 0; }
 .exposed { display: flex; align-items: flex-end; gap: calc(var(--tw) * 0.3); margin-left: auto; flex: none; }
-/* 1 つのかたまり（handBlock "center"、REPLAY_UI §3.1 2026-12-12）：帯の中央に。副露は枠（手牌 3 枚分）に入れ、枠どうしは詰める */
+/* 1 つのかたまり（handBlock "center"、REPLAY_UI §3.1 2026-12-12）：帯の中央に。面子は後ろに決まった隙間（--meld-gap、table.ts の meldBlock）を置いてくっつける
+   （面子どうし・面子と北の間。枠の余りは手牌の後ろ） */
 .hand-group-center { justify-content: center; }
-.hand-group-center > .exposed { margin-left: 0; }
+.hand-group-center > .exposed { margin-left: 0; gap: 0; }
 .hand-group-center .melds, .self-melds.self-melds-center > .melds { gap: 0; }
-.self-melds-center { margin-left: 0; }
+.hand-group-center .meld, .self-melds.self-melds-center .meld { margin-right: var(--meld-gap, 0px); }
+.self-melds.self-melds-center { margin-left: 0; gap: 0; }
 .hand { display: flex; align-items: flex-end; gap: 1px; }
 .tile-drawn { margin-left: calc(var(--tw) * 0.35); }
 /* 副露は手牌の右側に、最初の副露を一番右、後の副露ほど左に並べる（REPLAY_UI §2.4） */
