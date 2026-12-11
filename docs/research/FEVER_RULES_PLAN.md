@@ -333,7 +333,7 @@ mj-wasm の `setup_of` は mj-log の `replay` の中の組み立てとほぼ同
 ### 9.4 F1-1b でやったこと（2026-12-12、フロントの truth.rs の切り替え 2de60e7 の後。テスト付き）
 - キー（足す前の動作の値は ADDED_KEYS：牌譜に書かない）：`wall.layout`（`dead_wall_constant`〔今〕／`fixed_rinshan`）、`wall.rinshan_tiles`（今の形では 0）、
   `wall.kan_dora_column_drawn`（`no_kan`：カンドラの列の上段がもう引かれていたらその槓はできない〔オーナー確認 2026-12-11、§9.2 の (a)〕／`kan_without_dora`：槓はでき、その槓のカンドラ・カン裏はない）。
-  ルールの確かめ：今の形で `rinshan_tiles ≠ 0`、`fixed_rinshan` で `rinshan_tiles = 0` か `rinshan_max > rinshan_tiles`、`fixed_rinshan` と `dora.kan_dora_on_kita = true` の組み合わせ（北抜きでめくるカンドラの列は決まっていない。下の未決）は不正
+  ルールの確かめ：今の形で `rinshan_tiles ≠ 0`、`fixed_rinshan` で `rinshan_tiles = 0` か `rinshan_max > rinshan_tiles`は不正（`fixed_rinshan` と `dora.kan_dora_on_kita = true` の組み合わせも初めは不正にしていたが、D-166 で許した。下の「決まり」）
 - 牌山：`Wall::rinshan`（`Wall::new` は空、`Wall::with_rinshan` で入れる）、`WallSpec::of(&Rules)`、`generate_wall` が `fixed_rinshan` なら `cut_fixed_rinshan` で切る。`Wall::all_tiles` に嶺上牌を含む
 - 局の進行（`Kyoku`）：嶺上ツモは別の列の先頭から（海底は動かない）。槓のたびに `pile` の末尾の 2 枚（上段 ＝ カンドラ、下段 ＝ カン裏）をツモ山から外して表示牌の列に足す（§1.2 の位置）。
   嶺上牌を使い切ったら槓・北抜きはできない。今の形の動作は同じ（分岐は `wall.layout` だけ）。混ぜ直し（D-093 の `reshuffle_unseen`）と山の残りの数え（`wall_counts`）は、別の列のまだ引いていない嶺上牌も含める
@@ -346,7 +346,13 @@ mj-wasm の `setup_of` は mj-log の `replay` の中の組み立てとほぼ同
   席視点版・公開情報版に牌山が載らない、今の形の牌譜に `rinshan` を書かない）、`wall_layout::tests::generate_wall_cuts_fixed_rinshan`、`rules::tests::fixed_rinshan_validation`。テスト対応表 215 / 215 行
 - まだ（F1-1c 以降）：観測（`obs.rs` の「ツモ山の残り」は `wall.dead_wall` から数えるので、`fixed_rinshan` では槓の列・嶺上の数え方が違う。今の形は同じ）、
   1 局戦の牌山の混ぜ直し（mj-py の `reshuffle_wall`）、フィーバーのプリセット（K1：F1-4 の終わり）
-- **未決（質問）**：`fixed_rinshan` で北抜きのときにカンドラをめくるルール（`dora.kan_dora_on_kita = true`）の、めくる列（槓と同じくツモ山の末尾の列を外すか）。今は組み合わせを不正にしている（フィーバーの仕様書には北抜きのカンドラの記述がない［推測：めくらない］）
+- **決まり（D-166、オーナー確認 2026-12-12）**：`fixed_rinshan` で、明槓・加槓 → 嶺上ツモ → 打牌の前に抜きドラを抜いたら、残っている後めくりのカンドラは
+  抜きドラの補充の嶺上牌をツモる直前にめくる（天鳳三麻の `dora.kan_dora_on_kita = true` と同じ）。めくる列は槓のときに外した列のまま
+  （`take_kan_dora_column` は槓のとき〔`note_kan`〕に列を外し、めくるのは `dora_indicators[revealed]` を読むだけ。槓から北抜きまでにツモ山からは引かない）。
+  組み合わせの不正をやめた（`Rules::validate`）。テスト：`f11b_fixed_rinshan.rs` の `kita_after_daiminkan_flips_the_kan_dora_before_the_replacement_draw`
+  （true は「槓・嶺上ツモ・北抜き・めくる・補充ツモ・打牌」、false は打牌の後にめくる。どちらも列は pile[len − 2]）・`kita_after_kakan_…`（加槓でも同じ）・
+  `ron_on_kita_after_daiminkan_reveals_no_kan_dora`（北抜きにロンされたらめくらない）、`f11b_rinshan_log.rs` の `fixed_rinshan_with_kan_dora_on_kita_validates_and_replays`
+  （自己対戦 30 半荘の牌譜が検査・再生を通る）
 
 ## 10. F1-1c の設計（案、2026-12-11。決めてもらう点は ◆）
 ### 10.1 牌ごとの抜きドラ（`kita.tiles`）
@@ -370,5 +376,7 @@ mj-wasm の `setup_of` は mj-log の `replay` の中の組み立てとほぼ同
 - `policy`：変えない。別の牌・牌ごとの抜きドラの枚数は `fever_x`（§3.2、段 F1-6 の前に並びを固める）
 - mj-py：卓のルールから行動の数を返す（`env.num_actions`）。学習側（mjrl）は今は 325 だけを使う
 - RuleBot：牌ごとの抜きドラは北と同じく抜ける時に抜く。`kita.discardable = false` の牌は切らない（今の北と同じ）
+- テスト（RULES_QUESTIONS_FEVER の Q-B10 の回答 4、2026-12-06）：槓 4 回と抜きドラ 8 枚（1m 4・フィ萬 2・バ萬 2）を全部起こしても嶺上牌 12 枚で足りること、
+  5 回目の槓が合法手に出ないこと。牌ごとの抜きドラ（`kita.tiles`）とフィ萬・バ萬の牌ができるこの段（F1-1c）で作る
 - テスト：行動の番号 0〜324 の固定（今のテスト）、325〜の番号と表記の往復、フィーバーの牌での無作為の自己対戦（合法手・牌の数・選択肢のない判断が出ない）、D-147 の A（指紋・golden・学習の重み）
 

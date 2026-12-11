@@ -613,13 +613,6 @@ impl Rules {
                 if self.wall.rinshan_max > self.wall.rinshan_tiles {
                     errs.push("wall.rinshan_max must be <= wall.rinshan_tiles with wall.layout = fixed_rinshan".into());
                 }
-                // 北抜きでめくるカンドラの位置（どの列か）は決まっていない（FEVER_RULES_PLAN §9.2）
-                if self.dora.kan_dora_on_kita {
-                    errs.push(
-                        "dora.kan_dora_on_kita must be false with wall.layout = fixed_rinshan"
-                            .into(),
-                    );
-                }
             }
         }
         if self.calls.max_ron >= n {
@@ -1020,18 +1013,21 @@ rinshan_tiles = 12"
             // fixed_rinshan で嶺上牌が 0、回数の上限が枚数より多い
             format!("{fixed}rinshan_tiles = 0"),
             format!("{fixed}rinshan_tiles = 8"),
-            // 北抜きでめくるカンドラの列は決まっていない
-            "[wall]
-layout = 'fixed_rinshan'
-rinshan_max = 12
-rinshan_tiles = 12"
-                .to_string(),
         ] {
             assert!(
                 matches!(try_(&o).unwrap_err(), RulesError::Invalid(_)),
                 "{o}"
             );
         }
+        // 北抜きのカンドラ（kan_dora_on_kita = true）と組み合わせられる（D-166：列は槓のときに外すので、めくる時機だけが天鳳と同じ）
+        let on_kita = try_(
+            "[wall]
+layout = 'fixed_rinshan'
+rinshan_max = 12
+rinshan_tiles = 12",
+        )
+        .unwrap();
+        assert!(on_kita.dora.kan_dora_on_kita);
         // 今の形の reserve は変わらない
         assert_eq!(base.wall.reserve(), 4);
     }

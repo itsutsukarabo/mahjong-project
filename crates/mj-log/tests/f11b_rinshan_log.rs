@@ -17,9 +17,15 @@ use serde_json::Value;
 use std::sync::Arc;
 
 fn fixed() -> Rules {
+    fixed_with(false)
+}
+
+fn fixed_with(kan_dora_on_kita: bool) -> Rules {
     presets::with(
         &presets::tenhou_sanma(),
-        "[table]\nlength = 'tonpuu'\n[dora]\nkan_dora_on_kita = false\n[wall]\nlayout = 'fixed_rinshan'\nrinshan_tiles = 12\nrinshan_max = 12",
+        &format!(
+            "[table]\nlength = 'tonpuu'\n[dora]\nkan_dora_on_kita = {kan_dora_on_kita}\n[wall]\nlayout = 'fixed_rinshan'\nrinshan_tiles = 12\nrinshan_max = 12"
+        ),
     )
 }
 
@@ -173,4 +179,19 @@ fn dead_wall_constant_logs_have_no_rinshan_field() {
         gs["rules"]["wall"].get("layout").is_none(),
         "足す前の値は書かない"
     );
+}
+
+/// D-166：`fixed_rinshan` と `dora.kan_dora_on_kita = true`（北抜きの補充の嶺上ツモの直前に後めくりのカンドラをめくる）の牌譜も、
+/// 検査（`dora` は槓のときに外した列の上段、の順）と再生を通る
+#[test]
+fn fixed_rinshan_with_kan_dora_on_kita_validates_and_replays() {
+    let rules = fixed_with(true);
+    let mut dora_events = 0;
+    for seed in 1..=30u64 {
+        let log = play(&rules, seed);
+        validate_full(&log).unwrap_or_else(|e| panic!("seed {seed}: {e:?}"));
+        replay_strict(&log).unwrap_or_else(|e| panic!("seed {seed}: {e:?}"));
+        dora_events += count(&log, "dora");
+    }
+    assert!(dora_events >= 1, "カンドラがめくられた局がある");
 }

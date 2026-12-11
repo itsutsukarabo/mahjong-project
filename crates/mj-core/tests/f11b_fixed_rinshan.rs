@@ -20,10 +20,14 @@ fn rules(extra: &str) -> Rules {
 }
 
 fn rules_n(rinshan: usize, extra: &str) -> Rules {
+    rules_full(rinshan, false, extra)
+}
+
+fn rules_full(rinshan: usize, kan_dora_on_kita: bool, extra: &str) -> Rules {
     presets::with(
         &presets::tenhou_sanma(),
         &format!(
-            "[dora]\nkan_dora_on_kita = false\n[wall]\nlayout = 'fixed_rinshan'\nrinshan_tiles = {rinshan}\nrinshan_max = {rinshan}\n{extra}"
+            "[dora]\nkan_dora_on_kita = {kan_dora_on_kita}\n[wall]\nlayout = 'fixed_rinshan'\nrinshan_tiles = {rinshan}\nrinshan_max = {rinshan}\n{extra}"
         ),
     )
 }
@@ -328,4 +332,163 @@ fn auto_until_draw(k: &mut Kyoku, n: usize) -> bool {
         auto(k);
     }
     panic!("no progress")
+}
+
+/// イベントの種類の列（種類 `from` が最初に出たところから）
+fn types_from(k: &Kyoku, from: &str) -> Vec<&'static str> {
+    let t: Vec<&'static str> = k
+        .events()
+        .iter()
+        .map(|e| match e {
+            Event::KyokuStart(_) => "kyoku_start",
+            Event::Tsumo { .. } => "tsumo",
+            Event::Dahai { .. } => "dahai",
+            Event::Reach { .. } => "reach",
+            Event::ReachAccepted { .. } => "reach_accepted",
+            Event::Chi { .. } => "chi",
+            Event::Pon { .. } => "pon",
+            Event::Daiminkan { .. } => "daiminkan",
+            Event::Ankan { .. } => "ankan",
+            Event::Kakan { .. } => "kakan",
+            Event::Kita { .. } => "kita",
+            Event::Dora { .. } => "dora",
+            Event::Hora(_) => "hora",
+            Event::Ryukyoku(_) => "ryukyoku",
+            Event::KyokuEnd(_) => "kyoku_end",
+        })
+        .collect();
+    let i = t.iter().position(|x| *x == from).expect(from);
+    t[i..].to_vec()
+}
+
+const DMK_S0: &str = "C 1m 9m 2p 6p 9p 3s 7s S W F F P";
+const DMK_S1: &str = "C C C 1p 2p 3p 4p 5p 6p 7p 8p 9s 2s";
+const DMK_S2: &str = "1m 1m 9m 3p 4p 8p 3s 7s S W F E E";
+
+/// 席 0 の中を席 1 が大明槓 → 嶺上牌 N → 北抜き → 補充の嶺上牌 9m を切り、席 2 のツモまで
+fn daiminkan_then_kita(
+    kan_dora_on_kita: bool,
+) -> (Vec<&'static str>, Vec<Tile>, Vec<Tile>, Vec<Tile>) {
+    let r = rules_full(RINSHAN, kan_dora_on_kita, "");
+    let w = wall(
+        &r,
+        [DMK_S0, DMK_S1, DMK_S2],
+        &[(0, "E"), (PILE - 2, "8s"), (PILE - 1, "N")],
+        &[(0, "N"), (1, "9m")],
+    );
+    let pile = w.pile.clone();
+    let mut k = kyoku(r, w);
+    act(&mut k, 0, "dahai:C");
+    act(&mut k, 1, "daiminkan");
+    act(&mut k, 1, "kita");
+    // 北抜きが通る（ロンなし）→ 補充の嶺上ツモ
+    assert!(auto_until_seat(&mut k, 1));
+    act(&mut k, 1, "dahai:9m:tsumogiri");
+    assert!(auto_until_seat(&mut k, 2));
+    let t = types_from(&k, "daiminkan")[..7].to_vec();
+    (t, dora_events(&k), vec![pile[PILE - 2]], draws(&k).1)
+}
+
+/// D-166（オーナー確認 2026-12-12）：`fixed_rinshan` で、大明槓 → 嶺上ツモ → 打牌の前に北抜き なら、後めくりのカンドラは
+/// 北抜きの補充の嶺上牌をツモる直前にめくる（天鳳三麻の `dora.kan_dora_on_kita = true` と同じ）。めくるのは槓のときに外した列の上段
+/// （pile[len − 2]。槓から北抜きまでにツモ山からは引かないので、めくる時機を変えても列は同じ）。打牌の後にもう一度めくらない
+#[test]
+fn kita_after_daiminkan_flips_the_kan_dora_before_the_replacement_draw() {
+    let (t, dora, column_top, rinshan) = daiminkan_then_kita(true);
+    assert_eq!(
+        t,
+        [
+            "daiminkan",
+            "tsumo",
+            "kita",
+            "dora",
+            "tsumo",
+            "dahai",
+            "tsumo"
+        ],
+        "補充の嶺上ツモの直前にめくり、打牌の後にはめくらない"
+    );
+    assert_eq!(dora, column_top, "槓のときに外した列の上段");
+    assert_eq!(rinshan, tiles("N 9m"));
+    // false なら北抜きではめくらず、打牌の後にめくる（列は同じ）
+    let (t, dora, column_top, _) = daiminkan_then_kita(false);
+    assert_eq!(
+        t,
+        [
+            "daiminkan",
+            "tsumo",
+            "kita",
+            "tsumo",
+            "dahai",
+            "dora",
+            "tsumo"
+        ]
+    );
+    assert_eq!(dora, column_top);
+}
+
+/// 加槓 → 嶺上ツモ → 北抜きでも同じ（補充の嶺上ツモの直前にめくる。列は槓のときに外した pile[len − 2]）
+#[test]
+fn kita_after_kakan_flips_the_kan_dora_before_the_replacement_draw() {
+    // 席 0 が 1p を 2 枚持ち、席 1 の 1p をポン → 4 枚目の 1p（pile[4]）を引いて加槓 → 嶺上牌 N → 北抜き → 補充の嶺上牌
+    let s0 = "1p 1p 9m 2p 6p 9p 3s 7s S W F F P";
+    let s1 = "1p 2s 3s 4s 5s 6s 7s 8s 9s E E W C";
+    let s2 = "1m 1m 9m 3p 4p 8p 3s 7s S W F E C";
+    let r = rules_full(RINSHAN, true, "");
+    let w = wall(
+        &r,
+        [s0, s1, s2],
+        &[
+            (0, "C"),
+            (1, "9s"),
+            (2, "8p"),
+            (3, "1m"),
+            (4, "1p"),
+            (PILE - 2, "5p"),
+            (PILE - 1, "N"),
+        ],
+        &[(0, "N"), (1, "9m")],
+    );
+    let pile = w.pile.clone();
+    let mut k = kyoku(r, w);
+    act(&mut k, 0, "dahai:C:tsumogiri");
+    assert!(auto_until_seat(&mut k, 1));
+    act(&mut k, 1, "dahai:1p");
+    act(&mut k, 0, "pon:1p,1p");
+    act(&mut k, 0, "dahai:P");
+    assert!(auto_until_seat(&mut k, 0));
+    act(&mut k, 0, "kakan:1p");
+    assert!(auto_until_seat(&mut k, 0));
+    act(&mut k, 0, "kita");
+    assert!(auto_until_seat(&mut k, 0));
+    assert_eq!(
+        types_from(&k, "kakan")[..5].to_vec(),
+        ["kakan", "tsumo", "kita", "dora", "tsumo"]
+    );
+    assert_eq!(dora_events(&k), vec![pile[PILE - 2]]);
+}
+
+/// 北抜きにロンされたら、その北抜きではめくらない（めくるのは北抜きが通った後、補充の嶺上ツモの直前）
+#[test]
+fn ron_on_kita_after_daiminkan_reveals_no_kan_dora() {
+    // 席 2 は北の単騎待ち（東は場風の役牌）
+    let s2 = "1m 1m 1m 2p 3p 4p 5s 6s 7s E E E N";
+    let r = rules_full(RINSHAN, true, "");
+    let w = wall(
+        &r,
+        [DMK_S0, DMK_S1, s2],
+        &[(0, "W")],
+        &[(0, "N"), (1, "9m")],
+    );
+    let mut k = kyoku(r, w);
+    act(&mut k, 0, "dahai:C");
+    act(&mut k, 1, "daiminkan");
+    act(&mut k, 1, "kita");
+    act(&mut k, 2, "ron");
+    assert!(k.is_done());
+    assert!(dora_events(&k).is_empty(), "ロンされたらめくらない");
+    assert_eq!(
+        types_from(&k, "daiminkan"),
+        ["daiminkan", "tsumo", "kita", "hora", "kyoku_end"]
+    );
 }
