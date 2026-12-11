@@ -10,8 +10,9 @@ use mj_core::wall::RNG_NAME;
 use serde_json::{Value, json};
 
 /// 牌譜の対局全体の情報。
-/// 外のクレートは [`GameMeta::new`] で作る（2026-12-11。欄が増えても外が壊れないように。mj-wasm が切り替えたら `#[non_exhaustive]` を付ける）
+/// 外のクレートは [`GameMeta::new`] で作る（欄が増えても外が壊れないように、`#[non_exhaustive]`。2026-12-12、mj-wasm の切り替え f1cf750 の後）
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct GameMeta {
     pub game_id: String,
     pub players: Vec<String>,
