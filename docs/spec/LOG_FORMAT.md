@@ -227,6 +227,10 @@ AI の判断の記録・行動確率・価値の推定などは牌譜に混ぜ�
     その席の段位の順位点から（mjrl.stage3.value と同じ式。点数の係数のあるプリセットでは ＋ 係数 ×〔持ち点の期待値 − 基準点〕）。`seats_expected_pt[0]` は `expected_pt` と同じ、
     `seats_preset[0]` は `preset` と同じ。席ごとのプリセットは対局の中で変わらない（行の `reward_preset_ids`、mj-py）。例（南 3 局、西の判断）：
     `"seats_expected_pt": [7.3, 127.7, -135.0], "seats_preset": ["tenhou-sanma-7dan-tonnan", "tenhou-sanma-7dan-tonnan", "tenhou-sanma-7dan-tonnan"]`（西・東・南）。
+    2026-12-12（オーナーの決定、D-166 の 4：配信のカードの基準を選んだ候補 1 つにそろえる）：`candidates[].value_outlook` に `vs_chosen_pt`（選んだ手との差、pt、小数 1 桁）を足した。
+    ＝ その候補の `expected_pt` − 選んだ行動（`decision`）の `expected_pt`。丸める前の値どうしで引き、最後に丸める（表示の `expected_pt` どうしの差とは 0.1 違うことがある）。
+    選んだ行動と同じ候補は `0.0`。正なら、その候補の方が選んだ手より想定ポイントが高い。選んだ行動の `value_outlook`（`expected_pt`）がない行では書かない。
+    選んだ行動の欄（`predict.value_outlook`）には書かない。例：`"vs_chosen_pt": -3.4`
     式の確かめ：`python -m mjrl.value_outlook_check --games <配信の牌譜のフォルダ>`
   - `gap`：`[人数 − 1]`、各相手（自分から見た並びの 1〜人数−1）との点差の変化の期待値（点、整数）＝ 自分の点数の移動 − その相手の点数の移動（この局の期待値。`delta` から）。正なら差が開く（自分が得）
 - `predict_v2` のモデルでは、`reads.tenpai` はルールの聴牌（D-152：形式聴牌のルール `draws.keishiki_tenpai` に従う）の確率で、`shanten` の 1（聴牌のクラス）と同じ値。立直している他家は 1。`reads.hand` の枚数の合計はその人の門前の枚数

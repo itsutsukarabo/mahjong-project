@@ -8,6 +8,8 @@
 5. rank.probs が席ごと・着順ごとに合計 1
 7. （2026-12-11 の欄があれば）全員の想定ポイント seats_expected_pt[o] ＝ Σ_k rank.probs[o][k] × その席のプリセットの順位点（pt）、
    seats_expected_pt[0] ＝ expected_pt、seats_preset[0] ＝ preset
+8. （2026-12-12 の欄があれば）候補の選んだ手との差 vs_chosen_pt ＝ （その候補の expected − 選んだ行動の expected）× 正規化の幅
+   （丸めの差 0.07 まで）。選んだ行動と同じ候補は 0.0。選んだ行動の value_outlook がない行では、どの候補にも書かない
 6. （着順の予測を渡したとき）局の始まりの V が、牌譜の kyoku_start の状態から stage3.value で計算し直した値と同じ（どの状態・どの席・どの段位で計算したか）
 
 使い方：python -m mjrl.value_outlook_check --games stream_s3b/games [--ckpt runs/s3_probe/s3b_u120.pt --config runs/s3b/config.json]
@@ -71,6 +73,22 @@ def check(log_text: str, ann_text: str, n: int, ranker=None) -> dict:
             continue
         key = (r["game_id"], int(r["kyoku_idx"]), int(r["seat"]))
         cands = [p] + p.get("candidates", [])
+        # 8. 選んだ手との差
+        top = p.get("value_outlook")
+        for c in p.get("candidates", []):
+            vo = c.get("value_outlook") or {}
+            if "vs_chosen_pt" not in vo:
+                continue
+            where = {"game": r["game_id"], "kyoku_idx": r["kyoku_idx"], "event_idx": r["event_idx"], "seat": r["seat"], "action": c.get("action")}
+            if top is None or "expected_pt" not in top or vo.get("preset") != top.get("preset"):
+                fail("vs_chosen_without_chosen", **where)
+                continue
+            st["checked_vs_chosen"] += 1
+            s = pt[vo["preset"]]["scale"] if vo.get("preset") in pt else None
+            if c.get("action") == r["decision"] and vo["vs_chosen_pt"] != 0.0:
+                fail("vs_chosen_self", **where, vs_chosen_pt=vo["vs_chosen_pt"])
+            if s is not None and abs(vo["vs_chosen_pt"] - (vo["expected"] - top["expected"]) * s) > 0.07:
+                fail("vs_chosen_diff", **where, vs_chosen_pt=vo["vs_chosen_pt"], from_expected=round((vo["expected"] - top["expected"]) * s, 3))
         vs_here = []
         for c in cands:
             vo, rk = c.get("value_outlook"), c.get("rank")

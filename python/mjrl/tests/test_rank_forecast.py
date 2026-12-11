@@ -226,3 +226,48 @@ def test_batch_has_every_seats_preset():
                 assert seen.setdefault((int(b["game_id"][i]), s), int(ids[i][s])) == int(ids[i][s])
         b = env.step(b["decision_id"], np.array([int(rng.choice(np.nonzero(x)[0])) for x in b["mask"]]))
     assert len({v for v in seen.values()}) >= 2, "段位の混ぜ（7 段〜）で 2 種類以上"
+
+
+def test_vs_chosen_subtracts_before_rounding():
+    """2026-12-12（D-166 の 4）：選んだ手との差は丸める前の値どうしで引き、最後に小数 1 桁（丸めてから引くと 10.0 − 10.0 ＝ 0.0 になる例）"""
+    from mjrl.rank_forecast import vs_chosen
+
+    fc = {1: {"_expected_pt_raw": 10.04}, 2: {"_expected_pt_raw": 9.96}, 3: {"_expected_pt_raw": -5.0}, 4: {}}
+    d = vs_chosen(fc, 2)
+    assert d == {1: 0.1, 2: 0.0, 3: -15.0}
+    assert str(vs_chosen({1: {"_expected_pt_raw": 3.0}, 2: {"_expected_pt_raw": 3.04}}, 2)[1]) == "0.0", "−0.0 を書かない"
+    assert vs_chosen(fc, 4) == {} and vs_chosen(fc, 9) == {}
+
+
+def test_stream_candidates_have_vs_chosen_pt(tmp_path):
+    """2026-12-12（D-166 の 4）：配信の注釈の候補の value_outlook.vs_chosen_pt。選んだ候補は 0.0、差は expected の差 × 正規化の幅（丸めの差まで）、
+    選んだ行動の value_outlook がない行では書かない。value_outlook_check の 8 も通る"""
+    from mjrl.value_outlook_check import check
+
+    g, log, ann = play(tiny_s3_run(tmp_path), tmp_path / "out")
+    rows = [json.loads(x) for x in ann.splitlines()]
+    scale = {p["id"]: p["scale"] for p in mj_py.reward_presets(3)}
+    seen = {"self": 0, "other": 0, "nonzero": 0}
+    for r in rows:
+        p = r.get("predict")
+        if not p:
+            continue
+        top = p.get("value_outlook")
+        assert top is None or "vs_chosen_pt" not in top, "選んだ行動の欄には書かない"
+        for c in p.get("candidates", []):
+            vo = c.get("value_outlook")
+            if top is None or "expected_pt" not in top:
+                assert vo is None or "vs_chosen_pt" not in vo
+                continue
+            assert "vs_chosen_pt" in vo
+            want = (vo["expected"] - top["expected"]) * scale[vo["preset"]]
+            assert abs(vo["vs_chosen_pt"] - want) <= 0.07, (vo, top)
+            if c["action"] == r["decision"]:
+                assert vo["vs_chosen_pt"] == 0.0 and vo["expected_pt"] == top["expected_pt"]
+                seen["self"] += 1
+            else:
+                seen["other"] += 1
+                seen["nonzero"] += int(vo["vs_chosen_pt"] != 0.0)
+    assert seen["self"] > 10 and seen["other"] > 10 and seen["nonzero"] > 0, seen
+    res = check(log, ann, N, g.ranker)
+    assert res["violations"] == [] and res["checked_vs_chosen"] == seen["self"] + seen["other"], res

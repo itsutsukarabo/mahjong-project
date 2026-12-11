@@ -361,7 +361,7 @@ def play_game(cfg: Config, players: list[Seat], mode: str, counter: int, seed: i
     """1 局を打つ（CPU）。注釈は samples と同じ形（モデルの席は確率・価値と、予測の頭があれば `predict`。predict_detail なら全部の候補の
     予測と切る前の読みも、LOG_FORMAT §6.1、D-134）。ranker（③ の着順の予測）があれば候補ごとの半荘の最後の着順の予測 `rank` も"""
     from .predict import annotation
-    from .rank_forecast import rank_annotation
+    from .rank_forecast import rank_annotation, vs_chosen
     from .stage3 import KState, Preset
 
     e = cfg.env
@@ -401,11 +401,15 @@ def play_game(cfg: Config, players: list[Seat], mode: str, counter: int, seed: i
                 ids = [int(x) for x in b["reward_preset_ids"][i]] if "reward_preset_ids" in b else None
                 fc = rank_annotation(out, 0, st, int(b["seat"][i]), int(b["kyotaku_now"][i]), e.rules, e.overrides(), ranker, n, preset, ids)
                 # LOG_FORMAT §6.1：rank（着順の予測）・value（V の見込みと変化）・gap（各相手との点差の変化の期待値）
+                # 2026-12-12（D-166 の 4）：候補の value_outlook に選んだ手との差 vs_chosen_pt（選んだ行動の pt がない行では書かない）
+                diff = vs_chosen(fc, a)
                 for tgt, j in [(pr, a)] + [(c, ACTION_INDEX[c["action"]]) for c in pr.get("candidates", [])]:
                     if j in fc:
                         tgt["rank"] = fc[j]["rank"]
                         tgt["value_outlook"] = fc[j]["value"]
                         tgt["gap"] = fc[j]["gap"]
+                        if tgt is not pr and j in diff and fc[j]["value"] is not None:
+                            tgt["value_outlook"] = {**fc[j]["value"], "vs_chosen_pt": diff[j]}
             if pr:
                 row["predict"] = pr
             annots.append(row)

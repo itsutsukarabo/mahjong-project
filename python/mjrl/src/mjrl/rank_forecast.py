@@ -114,11 +114,22 @@ def mix(cases_by_cand: list[list[tuple[float, dict]]], predictor, seat: int, n: 
         if preset is not None:
             ve = vsum / max(mass, 1e-12)
             item["value"] = {"expected": round(ve, 4), "change": round(ve - v_start, 4) if v_start is not None else None}
+            # 丸める前の値（rank_annotation が選んだ手との差 vs_chosen_pt に使う。注釈には書かない）
+            item["_expected_raw"] = ve
             if presets_all is not None:
                 # 全員の V の見込み（相対の席の順、小数 4 桁。自分の分は expected と同じ値）
                 item["value"]["seats"] = [round(ve, 4)] + [round(float(vall[(seat + o) % n] / max(mass, 1e-12)), 4) for o in range(1, n)]
         out.append(item)
     return out
+
+
+def vs_chosen(fc: dict[int, dict], chosen: int) -> dict[int, float]:
+    """2026-12-12（オーナーの決定、D-166 の 4）：候補ごとの「選んだ手との差」（pt、行動の番号 → その候補の expected_pt − 選んだ行動の expected_pt）。
+    丸める前の値どうしで引き、最後に小数 1 桁にする（選んだ行動と同じ候補は 0.0）。選んだ行動の pt がなければ空"""
+    base = fc.get(chosen, {}).get("_expected_pt_raw")
+    if base is None:
+        return {}
+    return {j: round(r["_expected_pt_raw"] - base, 1) + 0.0 for j, r in fc.items() if r.get("_expected_pt_raw") is not None}
 
 
 def preset_of(p: dict, n: int) -> Preset:
@@ -169,6 +180,10 @@ def rank_annotation(out, li: int, start: KState, seat: int, kyotaku_now: int, ru
     res = mix(cases, predictor, seat, n, preset, v_start, [preset_of(p, n) for p in seat_tab] if seat_tab else None)
     mp = match_preset(preset, n) if preset is not None else None
     for r in res:
+        raw = r.pop("_expected_raw", None)
+        if raw is not None and mp is not None:
+            # 丸める前の expected_pt（vs_chosen で選んだ手との差を出すため。rank・value・gap だけを注釈に写すので、この欄は書かれない）
+            r["_expected_pt_raw"] = raw * mp["scale"]
         if r["value"] is not None and mp is not None:
             # 2026-12-11（オーナーの指示 7）：その席の段位のプリセットの pt（割ってそろえる前の値。V × 正規化の幅）
             r["value"]["preset"] = mp["id"]
