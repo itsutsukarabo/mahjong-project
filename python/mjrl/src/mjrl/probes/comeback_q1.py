@@ -1,0 +1,292 @@
+"""懸念 1 の Q1：逆転手の実態を数える（オーナー 2026-12-12。物差しは STAGE3_PLAN §11.1、回す前に決めたもの）。読むだけ。
+
+自己対戦（3 席とも同じモデル、最大確率）の半荘で、半荘が終わりうる局（オーラス ＝ 南 3 局、延長戦 ＝ 西場）の始まりで 1 位でない席を場面にする。
+道ごと（ツモ、各相手からのロン）に、和了 1 人で局が終わったときの局の後の順位が局の始まりより上がる、いちばん安い手（LADDER）を出し、
+場面の区分 ＝ 道の中でいちばん安い必要な打点の区分。点数の移動はエンジン（mj_py.hora_deltas）、順位は stage3.rule_ranks（エンジンの同点の決め方と同じ）。
+数えるもの（区分ごと）：場面の数・和了率・和了の打点の区分の分布、届いた和了の割合（局の後の順位が上がった）、着順が変わらない和了の割合（半荘の最終の着順）、
+押して放銃した場面（放銃の打牌で聴牌を保っていた）のうち、和了しても順位が上がらなかった割合。
+
+使い方（優先度を下げて、CPU）：python -m mjrl.probes.comeback_q1 run --run runs/s3 --ckpt runs/s3/ckpt/u0000560.pt --games 1500 --out <dir>
+まとめ：python -m mjrl.probes.comeback_q1 summary <dir>/q1.json [...]（Q3 の見込みは --branch runs/s3_probe/comeback_u560/scenes.json）
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import time
+from collections import Counter, defaultdict
+from functools import lru_cache
+from pathlib import Path
+
+import mj_py
+import numpy as np
+
+from ..stage3 import rule_ranks
+from .common import REACH, load, mean_ci, policy, tile_index_of_action
+
+N = 3
+CAND_PER_TILE = 11  # mj_features::obs::CAND_PER_TILE（聴牌の印 0、ダマの点数 4、立直の点数 5。点数は 1 万で割った値）
+TIERS = ["below_mangan", "mangan", "haneman", "baiman", "sanbaiman", "yakuman", "unreachable"]
+LIMIT_TIER = {"none": "below_mangan", "mangan": "mangan", "haneman": "haneman", "baiman": "baiman", "sanbaiman": "sanbaiman",
+              "yakuman": "yakuman", "kazoe_yakuman": "yakuman"}
+FU = (30, 40, 50, 60, 70, 80, 90, 100, 110)
+
+
+def ladder() -> list[tuple[int, int, int]]:
+    """手の並び (翻, 符, 役満)：1〜4 翻 × 符（20 はツモの 2 翻から、25 は七対子で 2 翻から）、満貫〜三倍満、役満"""
+    out = []
+    for han in range(1, 5):
+        out += [(han, fu, 0) for fu in FU]
+        if han >= 2:
+            out += [(han, 20, 0), (han, 25, 0)]
+    out += [(5, 30, 0), (6, 30, 0), (8, 30, 0), (11, 30, 0), (0, 0, 1)]
+    return out
+
+
+LADDER = ladder()
+
+
+def group_of(bakaze: int, kyoku: int) -> str | None:
+    """半荘が終わりうる局：オーラス（南 3 局）・延長戦（西場）"""
+    if bakaze >= 2:
+        return "west"
+    if bakaze == 1 and kyoku == 3:
+        return "oorasu"
+    return None
+
+
+@lru_cache(maxsize=None)
+def _deltas(rules: str, ov: str, oya: int, honba: int, kyotaku: int, w: int, loser: int | None, han: int, fu: int, ym: int) -> tuple:
+    d = mj_py.hora_deltas(rules, ov, {"oya": oya, "honba": honba, "kyotaku": kyotaku}, w, loser, han, fu, ym)
+    return tuple(d["deltas"]), d["limit"], d["points"]
+
+
+def paths(seat: int, n: int = N) -> list[int | None]:
+    """道：ツモ（None）と各相手からのロン（放銃者の席）"""
+    return [None] + [s for s in range(n) if s != seat]
+
+
+def required(rules: str, ov: str, scores: tuple, oya: int, honba: int, kyotaku: int, seat: int) -> dict:
+    """道ごとの、局の後の順位が局の始まりより上がるいちばん安い手：{道: (翻, 符, 役満, 区分, 自分の得点) か None（役満でも上がらない）}。
+    道の名前は "tsumo"・"ron:<放銃者の席>"。点数の移動は局の始まりの本場・供託（局の中の立直は含めない：近似）"""
+    n = len(scores)
+    r0 = rule_ranks(tuple(scores))[seat]
+    out = {}
+    for loser in paths(seat, n):
+        if loser is None:
+            cands = [x for x in LADDER if not (x[1] == 25 and x[0] < 2)]
+        else:
+            cands = [x for x in LADDER if x[1] != 20]
+        rows = []
+        for han, fu, ym in cands:
+            d, limit, _ = _deltas(rules, ov, oya, honba, kyotaku, seat, loser, han, fu, ym)
+            rows.append((d[seat], han, fu, ym, limit, d))
+        rows.sort(key=lambda r: r[0])
+        best = None
+        for gain, han, fu, ym, limit, d in rows:
+            after = tuple(int(scores[s]) + d[s] for s in range(n))
+            if rule_ranks(after)[seat] < r0:
+                best = (han, fu, ym, LIMIT_TIER[limit], int(gain))
+                break
+        out["tsumo" if loser is None else f"ron:{loser}"] = best
+    return out
+
+
+def scene_tier(req: dict) -> str:
+    """場面の区分 ＝ 道の中でいちばん安い必要な打点の区分"""
+    tiers = [TIERS.index(v[3]) for v in req.values() if v is not None]
+    return TIERS[min(tiers)] if tiers else "unreachable"
+
+
+def hand_entry(rules: str, ov: str, points: float, seat: int, oya: int) -> tuple[int, int, int] | None:
+    """聴牌の打点（ロンの手の値、本場を除く）を、手の並びの「その点数以下でいちばん高い手」に置き換える（なければ None）"""
+    loser = (seat + 1) % N
+    best = None
+    for han, fu, ym in LADDER:
+        if fu == 20:
+            continue
+        _, _, p = _deltas(rules, ov, oya, 0, 0, seat, loser, han, fu, ym)
+        if p <= points + 1e-6 and (best is None or p > best[0]):
+            best = (p, (han, fu, ym))
+    return None if best is None else best[1]
+
+
+def raises_on_some_path(rules: str, ov: str, scores: tuple, oya: int, honba: int, kyotaku: int, seat: int, entry) -> bool:
+    """その手でどれかの道で和了すれば、局の後の順位が局の始まりより上がるか"""
+    n = len(scores)
+    r0 = rule_ranks(tuple(scores))[seat]
+    han, fu, ym = entry
+    for loser in paths(seat, n):
+        d, _, _ = _deltas(rules, ov, oya, honba, kyotaku, seat, loser, han, fu, ym)
+        if rule_ranks(tuple(int(scores[s]) + d[s] for s in range(n)))[seat] < r0:
+            return True
+    return False
+
+
+def analyze_game(log_jsonl: str, rules: str, ov: str, last_discard: dict) -> list[dict]:
+    """1 半荘の牌譜から場面の記録。last_discard：(局の番号, 席) → その局のその席の最後の打牌の判断 {"tenpai", "dama", "riichi", "reach"}"""
+    evs = [json.loads(x) for x in log_jsonl.splitlines()]
+    final = next(e for e in evs if e["type"] == "game_end")
+    out = []
+    ks, horas, riichi = None, [], set()
+    for e in evs:
+        t = e["type"]
+        if t == "kyoku_start":
+            ks, horas, riichi = e, [], set()
+        elif t == "reach_accepted":
+            riichi.add(int(e["actor"]))
+        elif t == "hora":
+            horas.append(e)
+        elif t == "kyoku_end" and ks is not None:
+            bakaze = "ESWN".index(ks["bakaze"][0])
+            grp = group_of(bakaze, int(ks["kyoku"]))
+            if grp is None:
+                continue
+            scores = tuple(int(x) for x in ks["scores"])
+            r0 = rule_ranks(scores)
+            after = tuple(int(x) for x in e["scores"])
+            r1 = rule_ranks(after)
+            oya, honba, kyotaku = int(ks["oya"]), int(ks["honba"]), int(ks["kyotaku"])
+            for seat in range(len(scores)):
+                if r0[seat] == 0:
+                    continue
+                req = required(rules, ov, scores, oya, honba, kyotaku, seat)
+                rec = {"kyoku_idx": int(ks["kyoku_idx"]), "group": grp, "seat": seat, "rank_start": r0[seat] + 1, "gap_above":
+                       int(scores[[s for s in range(len(scores)) if r0[s] == r0[seat] - 1][0]] - scores[seat]), "oya": seat == oya,
+                       "tier": scene_tier(req), "required": {k: (None if v is None else list(v)) for k, v in req.items()},
+                       "won": False, "dealt_in": False}
+                mine = [h for h in horas if int(h["actor"]) == seat]
+                if mine:
+                    h = mine[0]
+                    path = "tsumo" if int(h["target"]) == seat else f"ron:{int(h['target'])}"
+                    rec.update(won=True, win_limit=LIMIT_TIER[h["limit"]], win_path=path, win_points=int(h["points"]),
+                               rank_after_kyoku=r1[seat] + 1, raised=r1[seat] < r0[seat], final_rank=int(final["ranks"][seat]),
+                               final_same=int(final["ranks"][seat]) == r0[seat] + 1)
+                deal = [h for h in horas if int(h["target"]) == seat and int(h["actor"]) != seat]
+                if deal:
+                    rec["dealt_in"] = True
+                    ld = last_discard.get((int(ks["kyoku_idx"]), seat))
+                    if ld is not None and ld["tenpai"]:
+                        pts = ld["riichi"] if (seat in riichi or ld["reach"]) else max(ld["dama"], ld["riichi"])
+                        ent = hand_entry(rules, ov, pts, seat, oya)
+                        rec["deal_in_tenpai"] = True
+                        rec["deal_in_points"] = round(pts)
+                        rec["deal_in_would_raise"] = bool(ent is not None and raises_on_some_path(rules, ov, scores, oya, honba, kyotaku, seat, ent))
+                    else:
+                        rec["deal_in_tenpai"] = False
+                out.append(rec)
+            ks = None
+    return out
+
+
+def run(a) -> None:
+    import torch
+
+    torch.set_num_threads(a.threads)
+    cfg, model, upd, _ = load(Path(a.run), Path(a.ckpt), "cpu")
+    e = cfg.env
+    sched = [(g, mj_py.game_seed(a.seed, g), [False] * N) for g in range(a.games)]
+    env = mj_py.VecEnv(rules=e.rules, num_tables=a.tables, seed=e.seed, threads=a.threads, reward=e.reward, max_events=e.max_events,
+                       overrides=e.overrides(), schedule=sched, record_logs=True)
+    last: dict[int, dict] = defaultdict(dict)  # 対局 → (局, 席) → 最後の打牌の判断
+    scenes: list[dict] = []
+    t0 = time.time()
+    b = env.observe()
+    games = 0
+    while True:
+        for f in b["finished"]:
+            if f.get("branch") is not None:
+                continue
+            g = int(f["game_id"])
+            for r in analyze_game(f["log_jsonl"], e.rules, e.overrides(), last.pop(g, {})):
+                scenes.append({"game": g, **r})
+            games += 1
+            if games % 100 == 0:
+                print(f"games {games} scenes {len(scenes)} {time.time() - t0:.0f}s", flush=True)
+        if env.is_done:
+            break
+        probs, _ = policy(model, b)
+        acts = probs.argmax(1) if len(probs) else np.zeros(0, np.int64)
+        for i, act in enumerate(acts):
+            ti = tile_index_of_action(int(act))
+            if ti is None:
+                continue
+            c = b["cand_x"][i][ti * CAND_PER_TILE:(ti + 1) * CAND_PER_TILE]
+            last[int(b["game_id"][i])][(int(b["kyoku_idx"][i]), int(b["seat"][i]))] = {
+                "tenpai": bool(c[0] > 0.5), "dama": float(c[4]) * 10000, "riichi": float(c[5]) * 10000, "reach": bool(REACH[int(act)])}
+        b = env.step(b["decision_id"], acts.astype(np.int64))
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "q1.json").write_text(json.dumps({"ckpt": a.ckpt, "update": upd, "games": a.games, "seed": a.seed, "seconds": round(time.time() - t0),
+                                             "scenes": scenes}, ensure_ascii=False), encoding="utf-8")
+    print(json.dumps(summarize(scenes), ensure_ascii=False), flush=True)
+
+
+def summarize(scenes: list[dict]) -> dict:
+    """区分ごとの数え（STAGE3_PLAN §11.1 の 1〜4）。区分 "mangan+" は満貫以上（役満でも届かないを含む）の合計"""
+    res = {}
+    groups = {t: [s for s in scenes if s["tier"] == t] for t in TIERS}
+    groups["mangan+"] = [s for s in scenes if TIERS.index(s["tier"]) >= 1]
+    groups["all"] = scenes
+    for t, ss in groups.items():
+        if not ss:
+            continue
+        wins = [s for s in ss if s["won"]]
+        di = [s for s in ss if s["dealt_in"]]
+        dt = [s for s in di if s.get("deal_in_tenpai")]
+        res[t] = {"n": len(ss), "win_rate": round(len(wins) / len(ss), 4),
+                  "win_limits": {k: round(v / len(wins), 4) for k, v in sorted(Counter(s["win_limit"] for s in wins).items(), key=lambda x: TIERS.index(x[0]))} if wins else {},
+                  "wins": len(wins),
+                  "reached_share": round(sum(s["raised"] for s in wins) / len(wins), 4) if wins else None,
+                  "final_same_share": round(sum(s["final_same"] for s in wins) / len(wins), 4) if wins else None,
+                  "deal_in": len(di), "deal_in_tenpai": len(dt),
+                  "deal_in_tenpai_no_raise_share": round(sum(not s["deal_in_would_raise"] for s in dt) / len(dt), 4) if dt else None}
+    return res
+
+
+def detectable(branch_scenes: list[dict], n_scenes: int, scale_pt: float = 135.0) -> dict:
+    """Q3 の見込み：分岐の比べで見分けられる差 ≈ 2.8 × s ÷ √n（両側 5%・検出力 80%）。s は場面ごとの 2 つの手の差（繰り返しの平均）のばらつき"""
+    d = []
+    for s in branch_scenes:
+        v0 = [x for x in s["val"][0] if x is not None]
+        v1 = [x for x in s["val"][1] if x is not None]
+        if v0 and v1:
+            d.append(np.mean(v0) - np.mean(v1))
+    sd = float(np.std(d, ddof=1)) if len(d) > 1 else float("nan")
+    mde = 2.8 * sd / np.sqrt(max(n_scenes, 1))
+    return {"branch_scenes": len(d), "sd_of_paired_diff": round(sd, 4), "n": n_scenes, "detectable_v": round(mde, 4), "detectable_pt": round(mde * scale_pt, 2),
+            "mean_ci_of_branch": mean_ci(d)}
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("run")
+    r.add_argument("--run", required=True)
+    r.add_argument("--ckpt", required=True)
+    r.add_argument("--games", type=int, default=1500)
+    r.add_argument("--seed", type=int, default=20261216)
+    r.add_argument("--tables", type=int, default=64)
+    r.add_argument("--threads", type=int, default=4)
+    r.add_argument("--out", required=True)
+    s = sub.add_parser("summary")
+    s.add_argument("files", nargs="+")
+    s.add_argument("--branch", help="分岐の場面（comeback_probe の scenes.json）から Q3 の見込み")
+    a = ap.parse_args()
+    if a.cmd == "run":
+        run(a)
+        return
+    out = {}
+    for p in a.files:
+        d = json.loads(Path(p).read_text(encoding="utf-8"))
+        res = summarize(d["scenes"])
+        if a.branch:
+            bs = json.loads(Path(a.branch).read_text(encoding="utf-8"))["scenes"]
+            res["q3_detectable"] = {t: detectable(bs, res[t]["n"]) for t in ("mangan+", "all") if t in res}
+        out[f"{p}|u{d['update']}"] = res
+    print(json.dumps(out, ensure_ascii=False, indent=1))
+
+
+if __name__ == "__main__":
+    main()
