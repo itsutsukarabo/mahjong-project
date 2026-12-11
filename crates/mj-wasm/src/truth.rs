@@ -16,27 +16,11 @@ use mj_core::agari;
 use mj_core::kyoku::{Kyoku, KyokuSetup, MeldKind};
 use mj_core::rules::Rules;
 use mj_core::shanten::ShantenCalc;
-use mj_core::tile::{KindCounts, NUM_KINDS, Tile, TileKind};
-use mj_core::wall::Wall;
-use mj_log::replay::{ReplayedDecision, replay};
+use mj_core::tile::{KindCounts, NUM_KINDS, TileKind};
+use mj_log::replay::{ReplayedDecision, kyoku_setup, replay};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
-
-fn tile(v: &Value) -> Result<Tile, String> {
-    v.as_str()
-        .ok_or_else(|| format!("not a tile: {v}"))?
-        .parse()
-        .map_err(|e| format!("{e}"))
-}
-
-fn tiles(v: &Value) -> Result<Vec<Tile>, String> {
-    v.as_array()
-        .ok_or_else(|| format!("not a tile list: {v}"))?
-        .iter()
-        .map(tile)
-        .collect()
-}
 
 fn kind_name(k: usize) -> String {
     TileKind::new(k as u8).expect("kind").to_string()
@@ -57,30 +41,10 @@ fn counts(c: &KindCounts) -> Vec<(String, u8)> {
         .collect()
 }
 
+/// 局を始める状態は mj-log の組み立て（`replay::kyoku_setup`）をそのまま使う（2026-12-11：mj-core の `Wall`・`KyokuSetup` に欄が増えても、
+/// 直すのは mj-log の 1 か所。牌山のない牌譜はそこでエラー）
 fn setup_of(ks: &Value) -> Result<KyokuSetup, String> {
-    if ks["wall"].is_null() {
-        return Err("the log has no wall (not the full-information version)".into());
-    }
-    let wind = tile(&ks["bakaze"])?.kind().index() - 27;
-    Ok(KyokuSetup {
-        bakaze: wind as u8,
-        kyoku: ks["kyoku"].as_u64().unwrap_or(1) as u8 - 1,
-        honba: ks["honba"].as_u64().unwrap_or(0) as u32,
-        kyotaku: ks["kyotaku"].as_u64().unwrap_or(0) as u32,
-        oya: ks["oya"].as_u64().unwrap_or(0) as u8,
-        scores: serde_json::from_value(ks["scores"].clone()).map_err(|e| format!("scores: {e}"))?,
-        wall: Wall {
-            haipai: ks["tehais"]
-                .as_array()
-                .ok_or("tehais")?
-                .iter()
-                .map(tiles)
-                .collect::<Result<_, _>>()?,
-            pile: tiles(&ks["wall"]["pile"])?,
-            dora_indicators: tiles(&ks["wall"]["dora_indicators"])?,
-            ura_indicators: tiles(&ks["wall"]["ura_indicators"])?,
-        },
-    })
+    kyoku_setup(ks).map_err(|e| e.to_string())
 }
 
 /// 判断した席 `seat` の、今の局面での本当の値
