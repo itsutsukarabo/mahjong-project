@@ -14,7 +14,7 @@ from pathlib import Path
 import torch
 
 
-def build(cfg, ckpt: Path, dims) -> tuple[torch.nn.Module, dict]:
+def build(cfg, ckpt: Path, dims, ranker_from: Path | None = None) -> tuple[torch.nn.Module, dict]:
     from .model import MjModel, upgrade_state_dict
 
     src = torch.load(ckpt, map_location="cpu", weights_only=False)
@@ -23,7 +23,8 @@ def build(cfg, ckpt: Path, dims) -> tuple[torch.nn.Module, dict]:
     new = sorted(k for k in missing if not (k.startswith("pred_policy3.") or k.startswith("p3_h.") or k.startswith("rank_net")))
     if new or unexpected:
         raise ValueError(f"unexpected keys: missing {new} unexpected {unexpected}")
-    st = src.get("stage3")
+    # 着順の予測の仕組みは ranker_from（なければ ckpt）の stage3 の版（頭を学ばせ直したファイルには stage3 がないため、2026-12-11）
+    st = torch.load(ranker_from, map_location="cpu", weights_only=False).get("stage3") if ranker_from else src.get("stage3")
     has_net = bool(st and st.get("net") is not None)
     if model.pred_policy3 is not None and has_net:
         model.rank_net.load_state_dict(st["net"])
@@ -32,11 +33,11 @@ def build(cfg, ckpt: Path, dims) -> tuple[torch.nn.Module, dict]:
                    "rank_net_last_retrain": (st or {}).get("last_retrain")}
 
 
-def write(cfg, ckpt: Path, out: Path, dims) -> dict:
+def write(cfg, ckpt: Path, out: Path, dims, ranker_from: Path | None = None) -> dict:
     """出発点（または基準）を、評価・プール用のモデルのファイルの形（model_cfg・dims 付き。init_from にも使える）で書く"""
     from .train import model_file
 
-    model, info = build(cfg, Path(ckpt), dims)
+    model, info = build(cfg, Path(ckpt), dims, ranker_from)
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
     torch.save({**model_file(model, cfg, int(info["source_update"] or 0)), "name": f"{cfg.name}_init"}, out)
@@ -54,11 +55,12 @@ def main() -> None:
     ap.add_argument("--config", required=True)
     ap.add_argument("--ckpt", required=True)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--ranker-from", default=None, help="着順の予測の仕組み（stage3）を取るチェックポイント（既定は --ckpt）")
     a = ap.parse_args()
     cfg = load(a.config)
     e = cfg.env
     probe = mj_py.VecEnv(rules=e.rules, num_tables=1, seed=0, reward=e.reward, overrides=e.overrides())
-    info = write(cfg, Path(a.ckpt), Path(a.out), dims_of(probe))
+    info = write(cfg, Path(a.ckpt), Path(a.out), dims_of(probe), Path(a.ranker_from) if a.ranker_from else None)
     print(json.dumps(info))
 
 

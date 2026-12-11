@@ -199,3 +199,22 @@ def test_s3b_init_writes_a_model_file_the_evaluator_can_load(tmp_path):
         assert (m.pred_policy3 is not None) == p3
         with torch.no_grad():
             assert torch.equal(forward(m, t, False, critic=False).logits, want)
+
+
+def test_s3b_init_takes_the_rank_net_from_another_checkpoint(tmp_path):
+    from mjrl.s3b_init import build
+    from mjrl.stage3 import RankNet
+
+    m0, _, _, c3 = models(4)
+    ck = tmp_path / "head.pt"
+    torch.save({"model": m0.state_dict(), "update": 0}, ck)  # 頭を学ばせ直したファイル（stage3 なし）
+    rk = tmp_path / "u560.pt"
+    net = RankNet(3, c3.model.rank_hidden)
+    torch.save({"model": m0.state_dict(), "update": 560, "stage3": {"net": net.state_dict(), "hidden": c3.model.rank_hidden, "last_retrain": 550}}, rk)
+    e = c3.env
+    probe = mj_py.VecEnv(rules=e.rules, num_tables=1, seed=0, reward=e.reward, overrides=e.overrides())
+    m3, info = build(c3, ck, dims_of(probe))
+    assert not info["rank_net"] and not bool(m3.rank_net_ready)
+    m3, info = build(c3, ck, dims_of(probe), rk)
+    assert info["rank_net"] and bool(m3.rank_net_ready)
+    assert torch.equal(m3.rank_net.state_dict()["phi.0.weight"], net.state_dict()["phi.0.weight"])

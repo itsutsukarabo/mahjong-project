@@ -51,6 +51,52 @@ def model_file(model: MjModel, cfg: Config, update: int) -> dict:
     }
 
 
+def build_optimizer(model: MjModel, cfg: Config) -> torch.optim.Optimizer:
+    """Adam。s3b（pred_policy3）では、候補ごとの項だけを別の組にする（学習率 ppo.p3_lr）。着順の予測の写し rank_net は学習しない。
+    それ以外のモデルは今までと同じ 1 つの組（学習の結果は 1 ビットも変わらない）"""
+    if getattr(model, "pred_policy3", None) is None:
+        return torch.optim.Adam(model.parameters(), lr=cfg.ppo.lr, eps=1e-5)
+    base, p3 = [], []
+    for name, p in model.named_parameters():
+        if name.startswith("rank_net."):
+            continue
+        (p3 if name.startswith(("pred_policy3.", "p3_h.")) else base).append(p)
+    return torch.optim.Adam([{"params": base, "name": "base"}, {"params": p3, "name": "p3", "lr": cfg.ppo.p3_lr}], lr=cfg.ppo.lr, eps=1e-5)
+
+
+def continue_optimizer(opt: torch.optim.Optimizer, model: MjModel, ckpt: Path) -> dict:
+    """チェックポイントの最適化の状態（Adam のモーメントと step）を、名前と形の同じ重みに写す（続きの実験。2026-12-11）。
+    チェックポイントの重みの並びは、その時のモデルの named_parameters の並び（state_dict のうち重みのキーの並び）"""
+    src = torch.load(ckpt, map_location="cpu", weights_only=False)
+    old_sd = upgrade_state_dict(src["model"])
+    st = src["optimizer"]
+    old_ids = [i for g in st["param_groups"] for i in g["params"]]
+    params = dict(model.named_parameters())
+    # 前のモデルの重みの名前（state_dict の並びのうち重みのもの。前のモデルは 1 つの組）
+    old_names = [k for k in old_sd if k in params or k.startswith(("predict.", "pred_policy."))]
+    if len(old_names) != len(old_ids):
+        # 前のモデルにあって今はない重み（OLD_KEYS など）を数え違えないよう、形で確かめる
+        raise ValueError(f"optimizer state has {len(old_ids)} params but checkpoint has {len(old_names)} weights")
+    new_index = {}
+    i = 0
+    for g in opt.param_groups:
+        for p in g["params"]:
+            new_index[id(p)] = i
+            i += 1
+    copied, skipped = 0, 0
+    new_state = opt.state_dict()
+    for oid, name in zip(old_ids, old_names):
+        p = params.get(name)
+        s = st["state"].get(oid)
+        if p is None or s is None or id(p) not in new_index or s["exp_avg"].shape != p.shape:
+            skipped += 1
+            continue
+        new_state["state"][new_index[id(p)]] = {k: (v.clone() if torch.is_tensor(v) else v) for k, v in s.items()}
+        copied += 1
+    opt.load_state_dict(new_state)
+    return {"copied": copied, "skipped": skipped, "new_without_state": sum(1 for g in opt.param_groups for p in g["params"]) - copied}
+
+
 def load_model_file(path: Path, dev: torch.device) -> MjModel:
     from .config import ModelCfg
 
@@ -100,7 +146,7 @@ class Trainer:
         self.model.set_grad_checkpoint(cfg.gpu.grad_checkpoint)
         if getattr(self.model, "predict", None) is not None or getattr(self.model, "predict2", None) is not None:
             self.model.predict_branch_coef = cfg.predict_loss.branch
-        self.opt = torch.optim.Adam(self.model.parameters(), lr=cfg.ppo.lr, eps=1e-5)
+        self.opt = build_optimizer(self.model, cfg)
         self.opponents: dict[int, MjModel] = {}
         if self.state is not None:
             self._restore(self.state, ck)
@@ -110,6 +156,9 @@ class Trainer:
             self.events_log.append(
                 {"event": "init_from", "path": cfg.init_from, "source_update": src.get("update"), "source_name": src.get("name"), "time": time.time()}
             )
+            if cfg.ppo.init_optimizer_from:
+                info = continue_optimizer(self.opt, self.model, Path(cfg.ppo.init_optimizer_from))
+                self.events_log.append({"event": "init_optimizer_from", "path": cfg.ppo.init_optimizer_from, **info, "time": time.time()})
         self.gpu = Gpu()
         self.sampler = GpuSampler(self.gpu)
         self.timer = Timer()

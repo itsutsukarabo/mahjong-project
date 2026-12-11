@@ -62,6 +62,8 @@ class ModelCfg:
     # 点差・局の後の着順の確率・着順への寄与・待ちの残り）入れる、少し大きな項（mjrl.rank_contrib.POLICY3_FEATS）。最後の層は 0 で始める。
     # 着順の予測の仕組み（RankNet）の写しをモデルの中に持つ（学習はしない。③ の学ばせ直しのたびに写す）。predict_v2 と一緒に使う
     pred_policy3: bool = False
+    # 2026-12-11（オーナーの判断、聴牌のずれの直し ①）：相手の聴牌を、シャンテン数の分類から切り離した専用の出力（BCE）で学ぶ。立直した相手は 1
+    tenpai_bce: bool = False
     # pred_policy3 の局の後の計算に使うルール（Config を読むときに env から入れる）と、着順の予測の仕組みの大きさ・配給原点
     rank_rules: str = ""
     rank_overrides: str = ""
@@ -71,6 +73,12 @@ class ModelCfg:
 
 @dataclass
 class PpoCfg:
+    # 2026-12-11（オーナーの判断、s3b・s3c の始め直し）：学習率・エントロピー係数の下げ方の位置をこの更新の数だけ進めて始める（続きの実験。u560 から続けるなら 560）
+    schedule_offset: int = 0
+    # 2026-12-11：このチェックポイントの最適化の状態（Adam のモーメント）を、名前の同じ重みに引き継ぐ（空なら引き継がない）
+    init_optimizer_from: str = ""
+    # 2026-12-11（s3b）：0 から育つ候補ごとの項 pred_policy3 だけの学習率（下げ方は本体と同じ割合）
+    p3_lr: float = 1e-4
     steps_per_update: int = 128
     minibatch: int = 4096
     epochs: int = 3

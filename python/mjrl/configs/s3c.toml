@@ -5,7 +5,7 @@ purpose = """
 何を確かめる実験か：s3b と同じ長さの、何も足さない ③ の続き（比べる相手）。
 s3b と s3c を同じ更新どうしで直接打たせて比べる。止める目安は使わず 300 更新で止める
 """
-init_from = "runs/s3/ckpt/u0000560.pt"
+init_from = "runs/s3_ref/u560_h.pt"
 stop_at_update = 300
 device = "cuda"
 seed = 3
@@ -35,8 +35,15 @@ predict_v2 = true
 # D-161：相手ごとの足した事実（通った牌・役牌の副露）を読み、役牌の副露の役を作りで 1 にする
 opp_fact_width = 76
 yakuhai_fixed = true
+# 2026-12-11（オーナーの判断、聴牌のずれの直し ①）：相手の聴牌はシャンテン数の分類から切り離した専用の出力（BCE）で学ぶ
+tenpai_bce = true
 
 [ppo]
+# 2026-12-11（オーナーの判断、始め直し 案 B）：u560 の続き。学習率・エントロピー係数の下げ方の位置を 560 進めて始め（学習率 1.6e-5・係数 0.000485 から、
+# 600 で下限 1e-5・0.0003）、最適化の状態（Adam のモーメント）も u560 から引き継ぐ。0 から育つ候補ごとの項 pred_policy3 だけ学習率 1e-4（s3c では使わない）
+schedule_offset = 560
+init_optimizer_from = "runs/s3/ckpt/u0000560.pt"
+p3_lr = 1e-4
 steps_per_update = 128
 # D-137 の直し（s2b-B と同じ、D-140）：データは 2 倍（1,024 卓）、1 回の更新の学習の回数（ミニバッチの数 × エポック）は s2b-A と同じにする。
 # ミニバッチ 1,024 は学習の上限 0.65（10.35GiB）でもメモリが足りなかった（D-138 の測定）ので、ミニバッチ 512 のままエポックを 2 → 1 に
@@ -131,7 +138,7 @@ noninferior_margin = 0.05
 # 1 局戦の軽い評価は使わない（壊れていないかの見張りは重い評価の検品で見る）
 light_every = 0
 # 基準：③ を始める前のモデル（s2d/u1087 の頭を学ばせ直したもの）にそのまま半荘を打たせる。③ の目安で非劣性を見る
-reference = "runs/s3_ref/u560.pt"
+reference = "runs/s3_ref/u560_h.pt"
 reference_name = "s3/u560"
 behavior_games = 600
 predict_games = 400
@@ -146,3 +153,11 @@ memory_fraction = 0.45
 eval_memory_fraction = 0.1
 alloc_conf = "expandable_segments:True"
 grad_checkpoint = true
+
+[aux]
+# 2026-12-11（オーナーの判断、聴牌のずれの直し ②）：読みの損失の重みを 0.1 → 0.3（公平な損失なので重みを上げても較正はゆがまない。方策の損失に比べて弱く、
+# 幹の取り合いで読みが押されていた見立て。0.3 は 3 倍で、u560 の頭の学ばせ直しの通信簿で確かめる）
+opp_hand = 0.3
+opp_shanten = 0.3
+opp_tenpai = 0.3
+opp_waits = 0.3

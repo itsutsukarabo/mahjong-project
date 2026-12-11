@@ -68,7 +68,7 @@ def noten_expectation(t: torch.Tensor, total: torch.Tensor, n: int) -> torch.Ten
 
 class PredictV2(nn.Module):
     def __init__(self, d: int, num_players: int, hidden: int = 128, u_dim: int = 128, act_emb: int = 32, heads: int = 4,
-                 fact_width: int = OPP_FACT_WIDTH, yakuhai_fixed: bool = False):
+                 fact_width: int = OPP_FACT_WIDTH, yakuhai_fixed: bool = False, tenpai_bce: bool = False):
         super().__init__()
         if fact_width not in (OPP_FACT_WIDTH, OPP_FACT_FULL):
             raise ValueError(f"opp_fact_width must be {OPP_FACT_WIDTH} or {OPP_FACT_FULL}")
@@ -86,6 +86,8 @@ class PredictV2(nn.Module):
         self.u = mlp(2 * d + fact_width, hidden, u_dim)
         # 段 A の頭（相手ごとに同じ）
         self.shanten = nn.Linear(u_dim, SHANTEN_CLASSES)
+        # 2026-12-11（聴牌のずれの直し ①）：聴牌だけの出力（シャンテン数の 10 クラスの取り合いから外す。門前のダマの聴牌を低く見ていた）
+        self.tenpai_head = nn.Linear(u_dim, 1) if tenpai_bce else None
         self.wait = nn.Linear(u_dim, NUM_KINDS)
         self.ron_ok = nn.Linear(u_dim, NUM_KINDS)
         self.yaku = nn.Linear(u_dim, YAKU_LABELS)
@@ -120,7 +122,12 @@ class PredictV2(nn.Module):
         one = torch.zeros_like(sh)
         one[..., 1] = 1.0
         sh = torch.where(riichi.unsqueeze(-1) > 0.5, one, sh)
-        tenpai = sh[..., 1] * present
+        if self.tenpai_head is not None:
+            # 聴牌の専用の出力（立直している相手は 1）
+            tp = torch.sigmoid(self.tenpai_head(u).squeeze(-1).float())
+            tenpai = torch.where(riichi > 0.5, torch.ones_like(tp), tp) * present
+        else:
+            tenpai = sh[..., 1] * present
         wait_c = torch.sigmoid(self.wait(u))
         waits = tenpai.unsqueeze(-1) * wait_c
         ron_ok = torch.sigmoid(self.ron_ok(u))

@@ -35,7 +35,7 @@ def schedule_updates(cfg: Config) -> int:
 
 def schedule(cfg: Config, update: int) -> tuple[float, float]:
     """学習率とエントロピー係数（更新の回数で線形に下げる）。D-136：下げきる回数は total_updates、0 なら実験の長さ（stop_at_update）"""
-    f = min(update / max(schedule_updates(cfg), 1), 1.0)
+    f = min((update + cfg.ppo.schedule_offset) / max(schedule_updates(cfg), 1), 1.0)
     p = cfg.ppo
     return p.lr + (p.lr_final - p.lr) * f, p.ent_coef + (p.ent_coef_final - p.ent_coef) * f
 
@@ -89,8 +89,10 @@ def update(
     p = cfg.ppo
     dev = rows.t["policy"].device
     lr, ent_coef = schedule(cfg, update_idx)
+    lr0 = schedule(cfg, 0)[0]
     for g in opt.param_groups:
-        g["lr"] = lr
+        # s3b：候補ごとの項 pred_policy3 だけは別の学習率（本体と同じ割合で下げる）
+        g["lr"] = p.p3_lr * lr / lr0 if g.get("name") == "p3" else lr
     idx_all = torch.from_numpy(np.nonzero(train)[0]).to(dev)
     adv_t = torch.from_numpy(adv).float().to(dev)
     ret_t = torch.from_numpy(ret).float().to(dev)

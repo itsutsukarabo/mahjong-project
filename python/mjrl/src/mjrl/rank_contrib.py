@@ -172,7 +172,8 @@ def add_policy3(model, out, t: dict):
     if pd is None or len(pd["rows"]) == 0:
         return out
     x = policy3_features(model, out, t)
-    hp = model.p3_h(pd["h"][pd["rows"]].float())
+    # 2026-12-11（オーナーの判断 案 C）：幹の状態の写しは勾配を止める（予測は読みとして育て、判断はそれを使う。方策の項が幹を動かさない）
+    hp = model.p3_h(pd["h"][pd["rows"]].float().detach())
     term = model.pred_policy3(torch.cat([x, hp], -1)).squeeze(-1).float()
     logits = out.logits.index_put((pd["rows"], pd["acts"]), term, accumulate=True)
     return dataclasses.replace(out, logits=logits)
