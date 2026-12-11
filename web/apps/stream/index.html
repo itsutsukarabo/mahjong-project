@@ -272,6 +272,11 @@
       #now { flex: none; font-size: 0.6rem; color: #c3c2b7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       #now b { color: #f0efec; }
       #error { font-size: 0.6rem; color: #e66767; }
+      /* 素材の出どころ（STREAM_UI §3.12）：右の欄の一番下に小さく */
+      #credits { margin-top: auto; font-size: 0.44rem; line-height: 1.35; color: #8d9bad; display: flex; flex-wrap: wrap; column-gap: 0.5rem; align-items: baseline; border-top: 1px solid #2c2c29; padding-top: 0.15rem; }
+      #credits[hidden] { display: none; }
+      #credits::before { content: "素材"; font-size: 0.42rem; color: #6f7a88; }
+      #credits .cr-item { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
       /* 低い画面（1280×720 など）：席の帯を詰める（上の --band と合わせて。後ろに置いて上の指定より優先する） */
       @media (max-height: 800px) {
         :root { --band: 20.5vh; }
@@ -315,6 +320,7 @@
         <div id="tip"></div>
         <div id="now"></div>
         <div id="error"></div>
+        <div id="credits" data-part="credits" hidden></div>
       </aside>
     </div>
     <script type="module" src="./src/main.ts"></script>

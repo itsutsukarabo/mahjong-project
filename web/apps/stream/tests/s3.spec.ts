@@ -234,7 +234,8 @@ test("② ③ the deal-in total and the per-opponent breakdown sit in one column
   expect(await page.locator(".drow-reads .drow-bar").count()).toBeGreaterThan(0);
   await expect(page.locator("[data-part=decision-card] .dcard-p").first()).toHaveText(/^\d+%$/);
   // ② 合計と内訳が 1 行（同じ欄）で、棒と重ならず、カードからはみ出さない
-  const rows = await page.locator(".drow-withby").evaluateAll((els) =>
+  // カードに入りきらず隠した行（読みと見立ての表がカードに入ったので。fitCards）は除く
+  const rows = await page.locator(".drow-withby:not([hidden])").evaluateAll((els) =>
     els.map((r) => {
       const bar = r.querySelector(".drow-bar")!.getBoundingClientRect();
       const deal = r.querySelector(".drow-deal")!.getBoundingClientRect();
@@ -244,7 +245,7 @@ test("② ③ the deal-in total and the per-opponent breakdown sit in one column
       return { cut: dealEl.scrollWidth > dealEl.clientWidth + 1, barW: bar.width, overlap: deal.left < bar.right - 0.5, out: deal.right > card.right + 0.5, text: (r.querySelector(".drow-deal") as HTMLElement).innerText.replace(/\s+/g, ""), by: !!by, oneLine: deal.height < 2 * parseFloat(getComputedStyle(r).fontSize) * 1.6 };
     }),
   );
-  expect(rows.length).toBeGreaterThan(4);
+  expect(rows.length).toBeGreaterThanOrEqual(4);
   for (const r of rows) {
     expect(r.overlap, r.text).toBe(false);
     expect(r.cut, `${r.text}: the deal-in column is cut`).toBe(false);

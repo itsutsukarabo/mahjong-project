@@ -340,10 +340,17 @@ test("lists training happenings and never shows the checkpoint path", async ({ p
   const text = (await items.allInnerTexts()).join("\n");
   expect(text).not.toContain("secret");
   if (page.viewportSize()!.height >= 1000) {
-    expect(n).toBe(4);
+    // 1920×1080 は 3 件（2026-12-11 から右の欄の一番下に素材の出どころを出すので、前の 4 件から 1 件減った。STREAM_UI §3.12）
+    expect(n).toBeGreaterThanOrEqual(3);
     expect(text).toContain("節目のモデルを保存した（u100）");
-    expect(text).toContain("段が ①-b に切り替わった");
   }
+  // 素材の出どころは欄の中に全部見える（出来事の行の方を減らす）
+  const cr = await page.locator("#credits").evaluate((e) => {
+    const p = document.querySelector("#panel")!.getBoundingClientRect();
+    const b = e.getBoundingClientRect();
+    return { inside: b.top >= p.top && b.bottom <= p.bottom + 0.5 && b.bottom <= window.innerHeight + 0.5, cut: [...e.querySelectorAll<HTMLElement>(".cr-item")].filter((x) => x.scrollWidth > x.clientWidth + 1).length };
+  });
+  expect(cr).toEqual({ inside: true, cut: 0 });
   // 右の欄は画面に収まる（出来事の行が途中で切れない）。休止中の表示が出て欄が詰まっても同じ
   const fits = () => page.evaluate(() => {
     const p = document.querySelector<HTMLElement>("#panel")!;
@@ -428,21 +435,23 @@ test("BGM: bgm=synth keeps the previous synth voice and loads no recordings", as
   await page.mouse.click(5, 5);
   await expect.poll(() => page.evaluate(() => (window as unknown as { __bgm: { info: { bar: number } } }).__bgm.info.bar), { timeout: 15_000 }).toBeGreaterThan(1);
   expect(await page.evaluate(() => (window as unknown as { __bgm: { info: { voice: string } } }).__bgm.info.voice)).toBe("synth");
-  expect(requested.filter((u) => u.endsWith(".ogg"))).toEqual([]);
+  // BGM の録音は読まない（効果音の録音は効果音の設定しだい：se.spec 相当は下の SE のテスト）
+  expect(requested.filter((u) => /\/bgm\/.+\.ogg$/.test(u))).toEqual([]);
   expect(errors).toEqual([]);
 });
 
 test("BGM: off with bgm=0 (neither the library nor the recordings are loaded); otherwise starts on the first click and keeps composing with the recorded instruments", async ({ page }) => {
   const requested: string[] = [];
   page.on("request", (r) => requested.push(r.url()));
-  const errors = await open(page, "&bgm=0");
+  // 効果音も消す（効果音も Tone.js を使うので、音を何も使わないときに Tone.js を読まないことを確かめる）
+  const errors = await open(page, "&bgm=0&se=0");
   await expect(page.locator("#table .board")).toBeVisible();
   await page.waitForTimeout(500);
   expect(await page.evaluate(() => "__bgm" in window)).toBe(false);
   await expect(page.locator("#bgmBox")).toBeHidden();
   const withoutBgm = new Set(requested);
-  // 楽器の録音も読まない（2026-12-11）
-  expect(requested.filter((u) => u.endsWith(".ogg"))).toEqual([]);
+  // 楽器の録音も読まない（2026-12-11。効果音の録音は別：SE のテスト）
+  expect(requested.filter((u) => /\/bgm\/.+\.ogg$/.test(u))).toEqual([]);
 
   await open(page, "&bgmvol=20&bgmseed=3&bgmrebuild=4");
   await expect.poll(() => page.evaluate(() => (window as unknown as { __bgm?: { info: { state: string } } }).__bgm?.info.state)).toMatch(/blocked|playing/);
@@ -466,5 +475,76 @@ test("BGM: off with bgm=0 (neither the library nor the recordings are loaded); o
   await expect.poll(() => page.evaluate(() => (window as unknown as { __bgm: { info: { bar: number } } }).__bgm.info.bar), { timeout: 40_000 }).toBeGreaterThan(5);
   expect(await page.evaluate(() => (window as unknown as { __bgm: { rebuilds: number; info: { state: string } } }).__bgm.rebuilds)).toBeGreaterThanOrEqual(1);
   expect(await page.evaluate(() => (window as unknown as { __bgm: { info: { state: string } } }).__bgm.info.state)).toBe("playing");
+  expect(errors).toEqual([]);
+});
+
+// ---- 効果音（STREAM_UI §3.11。2026-12-11 オーナー） ----
+type SeWin = { __se?: { info: { state: string; voice: string; volume: number; played: Record<string, number> }; play(k: string): void } };
+
+test("SE: se=0 loads neither the library nor the recordings; with bgm=0 too, the page loads no .ogg at all", async ({ page }) => {
+  const requested: string[] = [];
+  page.on("request", (r) => requested.push(r.url()));
+  const errors = await open(page, "&bgm=0&se=0");
+  await expect(page.locator("#table .board")).toBeVisible();
+  await page.waitForTimeout(500);
+  expect(await page.evaluate(() => "__se" in window)).toBe(false);
+  expect(requested.filter((u) => u.endsWith(".ogg"))).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("SE: by default loads the 9 recordings once (sampled); se=synth loads none; the volume is separate from the BGM (sevol)", async ({ page }) => {
+  const requested: string[] = [];
+  page.on("request", (r) => requested.push(r.url()));
+  const errors = await open(page, "&bgm=0&sevol=20");
+  await expect.poll(() => page.evaluate(() => (window as unknown as SeWin).__se?.info.state)).toBe("ready");
+  expect(await page.evaluate(() => (window as unknown as SeWin).__se!.info.voice)).toBe("sampled");
+  expect(await page.evaluate(() => (window as unknown as SeWin).__se!.info.volume)).toBe(0.2);
+  const se = requested.filter((u) => /\/se\/vcsl\/.+\.ogg$/.test(u));
+  expect(se.length).toBe(9);
+  expect(new Set(se).size).toBe(9);
+  expect(requested.filter((u) => /\/bgm\/.+\.ogg$/.test(u))).toEqual([]);
+  requested.length = 0;
+  await open(page, "&bgm=0&se=synth");
+  await expect.poll(() => page.evaluate(() => (window as unknown as SeWin).__se?.info.state)).toBe("ready");
+  expect(await page.evaluate(() => (window as unknown as SeWin).__se!.info.voice)).toBe("synth");
+  expect(requested.filter((u) => u.endsWith(".ogg"))).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("SE: plays on discards and on calls/riichi/kita/win/draw as the stream steps on by itself (not when holding a moment)", async ({ page }) => {
+  // 自動で 1 手ずつ進める（1 手 60ms）。止めた時点を出す hold では鳴らさない
+  const errors = await open(page, "&bgm=0&speed=60");
+  await expect.poll(() => page.evaluate(() => (window as unknown as SeWin).__se?.info.state)).toBe("ready");
+  // 普通のブラウザは操作の後で鳴らせる（BGM がないときは効果音の側が音の土台を動かす）
+  await page.mouse.click(5, 5);
+  await expect.poll(() => page.evaluate(() => (window as unknown as SeWin).__se!.info.played.dahai), { timeout: 20_000 }).toBeGreaterThan(10);
+  const played = await page.evaluate(() => ({ ...(window as unknown as SeWin).__se!.info.played }));
+  console.log("se played", JSON.stringify(played));
+  // 打牌が一番多い（ツモでは鳴らさない）
+  expect(played.dahai).toBeGreaterThan(played.naki! + played.riichi! + played.kita! + played.hora! + played.ryukyoku!);
+  expect(errors).toEqual([]);
+});
+
+// ---- 素材の出どころ（STREAM_UI §3.12。2026-12-11 オーナー） ----
+test("credits: the materials in use are named at the bottom right (tiles, the VCSL recordings for the BGM and SE, the font); credits=rotate shows one at a time; credits=0 none", async ({ page }) => {
+  // 既定は 800px より高い画面で全部を常に、低い画面では 1 つずつ入れ替える。ここでは line を指定して中身を確かめる
+  const errors = await open(page, "&speed=100000&credits=line");
+  const items = page.locator("#credits .cr-item");
+  await expect(items).toHaveText([
+    "牌の絵：riichi-mahjong-tiles（FluffyStuff、CC0 1.0）",
+    "BGM の楽器の録音・効果音：Versilian Community Sample Library（Versilian Studios、CC0 1.0）",
+    "字体：Noto Sans JP（Google、SIL Open Font License 1.1）",
+  ]);
+  await open(page, "&speed=100000&bgm=0&se=synth&credits=line");
+  await expect(items).toHaveText(["牌の絵：riichi-mahjong-tiles（FluffyStuff、CC0 1.0）", "字体：Noto Sans JP（Google、SIL Open Font License 1.1）"]);
+  await open(page, "&speed=100000&bgm=0&se=0&credits=rotate&creditsec=3");
+  await expect(items).toHaveCount(1);
+  const first = await items.textContent();
+  await expect.poll(() => items.textContent(), { timeout: 8000 }).not.toBe(first);
+  // 既定の形：800px より高ければ全部、低ければ 1 つ
+  await open(page, "&speed=100000");
+  await expect(items).toHaveCount(page.viewportSize()!.height > 800 ? 3 : 1);
+  await open(page, "&speed=100000&credits=0");
+  await expect(page.locator("#credits")).toBeHidden();
   expect(errors).toEqual([]);
 });

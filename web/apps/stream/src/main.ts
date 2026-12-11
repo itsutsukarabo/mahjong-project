@@ -15,6 +15,8 @@ import {
 } from "../shared/protocol";
 import type { TableView } from "@mj/log-types";
 import { type BgmState, Bgm } from "./bgm";
+import { activeCredits, renderCredits } from "./credits";
+import { Se } from "./se";
 import { PerfMonitor, perfLog, perfOverlay, timed } from "./perf";
 import { renderBehavior, renderStage3 } from "./behavior";
 import { StreamReads, displayName, renderSeatBand, setDealByLayout, setSeatView } from "./cards";
@@ -62,6 +64,9 @@ const LIVE_MODE = params.get("livemode") === "any" ? "any" : params.get("livemod
 const IDLE = num("idle", 600);
 /** BGM（STREAM_UI §3.9）：bgm=0 で鳴らさない。bgmvol は音量（0〜100、既定 35）、bgmmood は雰囲気が替わる小節の数（既定 180：約 10 分）、bgmrebuild は楽器を組み直す小節の数（既定 180、§3.10） */
 const BGM_ON = params.get("bgm") !== "0";
+/** 効果音（STREAM_UI §3.11）：se=0 で鳴らさない、se=synth は合成音（既定は楽器の録音）。sevol は音量（0〜100、既定 35。BGM と別） */
+const SE_ON = params.get("se") !== "0";
+const SE_VOL = Math.max(0, Math.min(100, num("sevol", 35))) / 100;
 const BGM_VOL = Math.max(0, Math.min(100, num("bgmvol", 35))) / 100;
 const TIP = num("tip", 12);
 const urlMode = params.get("mode");
@@ -1029,6 +1034,7 @@ async function tick(): Promise<void> {
     const prevView = model.previous;
     draw(true);
     bgmCue(prevView);
+    seCue(prevView);
     const nk = resultKey();
     schedule(nk !== null && nk !== closedResult ? HOLD : speed);
   } catch (e) {
@@ -1536,6 +1542,37 @@ function bgmCue(prev: TableView | null): void {
   if (shout?.kind === "reach") bgm.cue("riichi");
   else if (shout?.kind === "ron" || shout?.kind === "tsumo") bgm.cue("hora");
   else if (model.view.result?.ryukyoku && !prev.result) bgm.cue("ryukyoku");
+}
+// ---- 効果音（STREAM_UI §3.11）：自動で 1 手進めたときだけ鳴らす（手で飛ばしたとき・止めた時点を出すときは鳴らさない） ----
+let se: Se | null = null;
+function seCue(prev: TableView | null): void {
+  if (!se || !model || !prev) return;
+  const v = model.view;
+  const shout = cuesBetween(prev, v).shout;
+  if (shout) {
+    const k = shout.kind;
+    se.play(k === "reach" ? "riichi" : k === "ron" || k === "tsumo" ? "hora" : k === "kita" ? "kita" : "naki");
+  } else if (v.kyoku_idx === prev.kyoku_idx && v.event_idx === prev.event_idx + 1 && v.event_type === "dahai") se.play("dahai");
+  else if (v.result?.ryukyoku && !prev.result) se.play("ryukyoku");
+}
+if (SE_ON) {
+  se = new Se(SE_VOL, params.get("se") === "synth" ? "synth" : "sampled");
+  // BGM と同じ音の土台を使う（BGM が操作待ちなら、操作の後に一緒に鳴り始める）
+  se.init().catch((e) => console.warn("se", e));
+  // BGM を消しているときは、最初の操作で音の土台を動かす（BGM があれば BGM の側が動かす）
+  if (!BGM_ON) for (const ev of ["pointerdown", "keydown"]) window.addEventListener(ev, () => void se?.resume(), { once: true });
+  (window as unknown as { __se: Se }).__se = se;
+}
+// ---- 素材の出どころ（STREAM_UI §3.12）：?credits=line（既定）|rotate|0 ----
+if (params.get("credits") !== "0") {
+  const list = activeCredits({
+    bgm: !BGM_ON ? "off" : params.get("bgm") === "synth" ? "synth" : "sampled",
+    se: !SE_ON ? "off" : params.get("se") === "synth" ? "synth" : "sampled",
+  });
+  // 既定：高さ 800px より大きい画面は全部を常に、低い画面（1280×720 など）は 1 行で入れ替える（右の欄の学習の出来事を 2 件以上残す）
+  const cm = params.get("credits");
+  const mode = cm === "rotate" || cm === "line" ? cm : window.innerHeight <= 800 ? "rotate" : "line";
+  renderCredits($("credits"), list, mode, Math.max(3, num("creditsec", 12)) * 1000);
 }
 if (BGM_ON) {
   const box = $("bgmBox");

@@ -185,8 +185,9 @@ test("joins s1a3 and s1b3 into one timeline and follows the second one", async (
   // 出来事は実験をまたいで並ぶ（どの実験かを頭に付ける）。1280×720 では入る件数だけ（一番新しいものから）
   await expect(page.locator("[data-part=happening]").first()).toContainText("最良のモデルが s1b3 u20 に更新された");
   if (page.viewportSize()!.height >= 1000) {
-    const text = (await page.locator("[data-part=happening]").allInnerTexts()).join("\n");
-    expect(text).toContain("s1b3：学習を開始した");
+    // 2026-12-12 から右の欄の一番下に素材の出どころを出すので、一番古い「学習を開始した」は入らないことがある（STREAM_UI §3.12。件数は下の 2 件以上）
+    const text = (await page.locator("[data-part=happening]").allInnerTexts()).join(String.fromCharCode(10));
+    expect(text).toContain("s1b3");
   }
   // 1280×720 でも出来事は 2 件以上（前は 1 件しか入らなかった）
   expect(await page.locator("[data-part=happening]").count()).toBeGreaterThanOrEqual(2);

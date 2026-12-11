@@ -1,0 +1,72 @@
+// 画面に出す素材の出どころ（STREAM_UI §3.12。2026-12-11 オーナー：配信の規約違反を防ぐため）。
+// 同じ内容を docs/spec/ASSETS.md（素材の一覧）にまとめる。素材を足したら、ここと docs の一覧を一緒に直す（tests/credits.test.ts が突き合わせる）
+export interface Credit {
+  /** 一覧の id（docs の一覧の見出しと同じ。突き合わせに使う） */
+  id: string;
+  /** 何に使っているか */
+  use: string;
+  name: string;
+  author: string;
+  license: string;
+  url: string;
+}
+
+export const CREDITS: Credit[] = [
+  { id: "tiles-fluffy", use: "牌の絵", name: "riichi-mahjong-tiles", author: "FluffyStuff", license: "CC0 1.0", url: "https://github.com/FluffyStuff/riichi-mahjong-tiles" },
+  { id: "bgm-vcsl", use: "BGM の楽器の録音", name: "Versilian Community Sample Library", author: "Versilian Studios", license: "CC0 1.0", url: "https://github.com/sgossner/VCSL" },
+  { id: "se-vcsl", use: "効果音", name: "Versilian Community Sample Library", author: "Versilian Studios", license: "CC0 1.0", url: "https://github.com/sgossner/VCSL" },
+  { id: "font-noto-sans-jp", use: "字体", name: "Noto Sans JP", author: "Google", license: "SIL Open Font License 1.1", url: "https://fonts.google.com/noto/specimen/Noto+Sans+JP" },
+];
+
+/** 1 つの素材の表記の文（「牌の絵：riichi-mahjong-tiles（FluffyStuff、CC0 1.0）」） */
+export const creditText = (c: Credit): string => `${c.use}：${c.name}（${c.author}、${c.license}）`;
+
+/**
+ * 今の画面で使っている素材だけ（BGM・効果音を消していれば出さない。効果音を合成音にしていれば効果音は自前なので出さない。
+ * BGM の合成音〔?bgm=synth〕は録音を使わないので出さない）
+ */
+export function activeCredits(o: { bgm: "off" | "synth" | "sampled"; se: "off" | "synth" | "sampled" }): Credit[] {
+  return CREDITS.filter((c) => (c.id === "bgm-vcsl" ? o.bgm === "sampled" : c.id === "se-vcsl" ? o.se === "sampled" : true));
+}
+
+/**
+ * 表記を画面に置く（?credits=line|rotate|0）。line：右の欄の下に小さく常に全部（同じ配布元はまとめる）、
+ * rotate：1 つずつ、決まった秒数ごとに入れ替える
+ */
+export function renderCredits(host: HTMLElement, list: Credit[], mode: "line" | "rotate", everyMs = 12_000): () => void {
+  host.hidden = list.length === 0;
+  host.dataset.mode = mode;
+  host.title = list.map((c) => `${creditText(c)} ${c.url}`).join("\n");
+  if (mode === "line") {
+    // 同じ素材（名前・作者・使用許諾が同じ）は使い道をまとめる：「BGM・効果音：VCSL（…）」
+    const groups = new Map<string, { uses: string[]; c: Credit }>();
+    for (const c of list) {
+      const k = `${c.name}|${c.author}|${c.license}`;
+      const g = groups.get(k);
+      if (g) g.uses.push(c.use);
+      else groups.set(k, { uses: [c.use], c });
+    }
+    host.replaceChildren(
+      ...[...groups.values()].map(({ uses, c }) => {
+        const x = document.createElement("span");
+        x.className = "cr-item";
+        x.dataset.ids = list.filter((y) => y.name === c.name && y.author === c.author && y.license === c.license).map((y) => y.id).join(" ");
+        x.textContent = `${uses.join("・")}：${c.name}（${c.author}、${c.license}）`;
+        return x;
+      }),
+    );
+    return () => {};
+  }
+  let i = 0;
+  const show = () => {
+    const c = list[i++ % list.length]!;
+    const x = document.createElement("span");
+    x.className = "cr-item";
+    x.dataset.ids = c.id;
+    x.textContent = creditText(c);
+    host.replaceChildren(x);
+  };
+  show();
+  const t = window.setInterval(show, everyMs);
+  return () => window.clearInterval(t);
+}

@@ -4,9 +4,9 @@
 // 普通のブラウザは、クリックなどの操作の後でないと音を出せない。止められているときは最初の操作で鳴らし始める
 // （OBS のブラウザソースは操作なしで鳴る。設定は STREAM_UI §3.9）。
 import { type Bar, Composer, type Cue } from "./composer";
+import { type ToneNs, loadTone, toDb } from "./audio";
 import { timed } from "./perf";
 
-type ToneNs = typeof import("tone");
 
 export interface BgmState {
   /** off：?bgm=0、loading：読み込み中、blocked：操作待ち、playing：鳴っている */
@@ -36,7 +36,6 @@ const file = (prefix: string, note: string) => `${prefix}_${note.replace("#", "s
 
 type Buffers = { piano: Map<string, AudioBuffer>; glock: Map<string, AudioBuffer>; kick: AudioBuffer; snare: AudioBuffer; hat: AudioBuffer; organ: Map<string, AudioBuffer> | null };
 
-const toDb = (v: number) => (v <= 0.001 ? -Infinity : 20 * Math.log10(v));
 
 export class Bgm {
   private tone: ToneNs | null = null;
@@ -259,12 +258,8 @@ export class Bgm {
   }
 
   async init(): Promise<void> {
-    const Tone = (this.tone = await import("tone"));
-    // ブラウザそのものの AudioContext を渡す。Tone.js の既定（standardized-audio-context の包み）は、音ごとに作る
-    // 音源の付属の物（AudioParam の包み・Set・WeakMap）が解放されず、JS のヒープが 1 分に約 0.35MB ずつ増え続けた（STREAM_UI §3.10）
-    Tone.setContext(new Tone.Context(new AudioContext({ latencyHint: "playback" })));
-    // 遅れて鳴るより、少し先まで決めて安定させる（配信の PC の負荷が高くても途切れにくい）
-    Tone.getContext().lookAhead = 0.2;
+    // AudioContext は効果音（se.ts）と同じものを 1 回だけ作る（audio.ts）
+    const Tone = (this.tone = await loadTone());
     const master = (this.master = new Tone.Volume(toDb(this.info.volume)).toDestination());
     if (this.voice.voice === "sampled") {
       this.buffers = await this.loadBuffers(Tone);
@@ -301,6 +296,11 @@ export class Bgm {
     const dest = Tone.getContext().createMediaStreamDestination();
     this.master.connect(dest);
     return dest.stream;
+  }
+
+  /** 鳴っている音を、ほかの録音の出口にもつなぐ（効果音と混ぜて録って確かめる用。se.ts の recordingStream） */
+  connectRecorder(dest: AudioNode): void {
+    this.master?.connect(dest);
   }
 
   /** 音を出し始める（ブラウザが止めていれば blocked のまま。操作のときにもう一度呼ぶ） */
