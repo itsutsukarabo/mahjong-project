@@ -101,7 +101,7 @@
 ### 6.2 使えるモデルの確かめ（mj-wasm の `model_check`）
 次の全部が合うモデルだけ選べる（画面では選べない項目にし、理由を出す）：
 - `format` が `mj-onnx-policy/1`
-- ルール：manifest の `rules.preset`・`rules.overrides` から作ったルールが、対局のルール（選んだ形：天鳳三麻の 1 局戦か半荘）と同じ。今のモデルは 1 局戦で学んだので、半荘では選べない
+- ルール：manifest の `rules.preset`・`rules.overrides` から作ったルールと、対局のルール（選んだ形：天鳳三麻の 1 局戦か半荘）で、**打ち方に効く項目**（カタログの `Item::play`）が全部同じ（mj-core の `rules_diff::diff`、MODEL_CHECK_PLAN §2、2026-12-13）。違えば理由にキーの名前を出す（`rules differ from the game: table.length`）。持ち時間など効かない項目の違いは使えるままで、返り値の `notes` にだけ出す。今のモデルは 1 局戦で学んだので、半荘では選べない
 - ③ の半荘のモデル（manifest のルールが天鳳三麻の半荘）は半荘の対局でだけ選べる（1 局戦のモデルは半荘で、半荘のモデルは 1 局戦で選べない）
 - 確かめの資料の行ごとの局面の場所（`fixture.rows_file`、rows.json）がある（2026-12-10。ない古い書き出しは局面を作り直して確かめられないので使わない）
 - 行動の番号表の版：`actions.names_sha256`（325 個の表記を改行でつないだものの sha256）が、エンジン（mj-features の番号表）から作った値と同じ。違えば読み込まない

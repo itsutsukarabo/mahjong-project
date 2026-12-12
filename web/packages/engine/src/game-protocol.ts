@@ -26,6 +26,8 @@ export type OpponentSpec = { kind: "rulebot" } | { kind: "onnx"; model: string; 
 export interface ModelCheck {
   ok: boolean;
   problems: string[];
+  /** 使えるかどうかに関わらない違い（持ち時間など、打ち方に効かないルールのキー） */
+  notes?: string[];
   inputs?: string[];
 }
 

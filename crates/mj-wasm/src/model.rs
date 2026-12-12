@@ -12,6 +12,7 @@ use mj_core::action::Action;
 use mj_core::event::Event;
 use mj_core::game::{Game, WallSource};
 use mj_core::rules::{Rules, presets};
+use mj_core::rules_diff::{RuleDiff, diff};
 use mj_features::obs::{EVENT_FIELDS, MAX_EVENTS, Observer, RewardInput, rule_feature_keys};
 use mj_features::reward::{distribution, preset};
 use mj_features::{ActionId, NUM_ACTIONS, id_to_action};
@@ -148,7 +149,14 @@ pub fn check_manifest(text: &str) -> Value {
 
 /// manifest.json が、その形（1 局戦・半荘）の対局で使えるか（ルールを対局の形のルールと比べる）
 pub fn check_manifest_for(text: &str, length: crate::game::Length) -> Value {
+    check_manifest_rules(text, &crate::game::game_rules_for(length))
+}
+
+/// manifest.json が、そのルールの対局で使えるか。ルールは**打ち方に効く項目**だけを比べる（MODEL_CHECK_PLAN §2、D-170。
+/// 効かない項目〔持ち時間など〕の違いは使えるままにし、`notes` にだけ出す）
+pub fn check_manifest_rules(text: &str, game: &Rules) -> Value {
     let mut problems: Vec<String> = Vec::new();
+    let mut notes: Vec<String> = Vec::new();
     let m: Value = match serde_json::from_str(text) {
         Ok(v) => v,
         Err(e) => return json!({"ok": false, "problems": [format!("manifest.json: {e}")]}),
@@ -156,23 +164,28 @@ pub fn check_manifest_for(text: &str, length: crate::game::Length) -> Value {
     if m["format"] != "mj-onnx-policy/1" {
         problems.push(format!("format {} is not mj-onnx-policy/1", m["format"]));
     }
-    // ルール：manifest のプリセットと上書きから作ったルールが、対局のルール（天鳳三麻の 1 局戦）と同じ
-    let game = crate::game::game_rules_for(length);
+    // ルール：manifest のプリセットと上書きから作ったルールと、対局のルールで、打ち方に効く項目が全部同じ
     match (
         m["rules"]["preset"].as_str(),
         m["rules"]["overrides"].as_str(),
     ) {
         (Some("tenhou-sanma"), Some(o)) => {
             match std::panic::catch_unwind(|| presets::with(&presets::tenhou_sanma(), o)) {
-                Ok(r) if r == game => {}
-                Ok(_) => problems.push(format!(
-                    "rules differ from the game (tenhou-sanma, {}): overrides {o:?}",
-                    if length == crate::game::Length::Single {
-                        "single kyoku"
-                    } else {
-                        "hanchan"
+                Ok(r) => {
+                    let (play, other): (Vec<_>, Vec<_>) =
+                        diff(&r, game).into_iter().partition(|d| d.play);
+                    let keys =
+                        |v: &[RuleDiff]| v.iter().map(|d| d.key).collect::<Vec<_>>().join(", ");
+                    if !play.is_empty() {
+                        problems.push(format!("rules differ from the game: {}", keys(&play)));
                     }
-                )),
+                    if !other.is_empty() {
+                        notes.push(format!(
+                            "rules that do not affect play differ: {}",
+                            keys(&other)
+                        ));
+                    }
+                }
                 Err(_) => problems.push(format!("rules overrides cannot be read: {o:?}")),
             }
         }
@@ -189,7 +202,7 @@ pub fn check_manifest_for(text: &str, length: crate::game::Length) -> Value {
             m["actions"]["names_sha256"]
         ));
     }
-    let obs = Observer::new(&game);
+    let obs = Observer::new(game);
     let dim = obs.layout().policy();
     if m["observation"]["policy_dim"].as_u64() != Some(dim as u64) {
         problems.push(format!(
@@ -236,6 +249,7 @@ pub fn check_manifest_for(text: &str, length: crate::game::Length) -> Value {
     json!({
         "ok": problems.is_empty(),
         "problems": problems,
+        "notes": notes,
         "inputs": inputs,
         "engine": {"actions_sha256": engine_actions, "rule_feature_keys_sha256": rk, "policy_dim": dim, "max_events": MAX_EVENTS},
     })
@@ -676,6 +690,60 @@ mod tests {
         m["inputs"] = json!([{"name": "policy"}, {"name": "secret"}]);
         assert_eq!(check_manifest(&m.to_string())["ok"], false);
         assert_eq!(check_manifest("{")["ok"], false);
+    }
+
+    /// 打ち方に効く項目だけを比べる（MODEL_CHECK_PLAN §4 の 4）：持ち時間を変えても選べ、効く項目が違えばキーの名前が理由に出る
+    #[test]
+    fn only_rules_that_affect_play_decide_whether_a_model_fits() {
+        let m = sample_manifest().to_string();
+        let timed = presets::with(
+            &game_rules(),
+            "[time]\nenabled = true\nper_action = 3.0\nreserve = 20.0",
+        );
+        assert_ne!(timed, game_rules());
+        let c = check_manifest_rules(&m, &timed);
+        assert_eq!(c["ok"], true, "{c}");
+        assert_eq!(c["problems"], json!([]));
+        assert_eq!(
+            c["notes"],
+            json!([
+                "rules that do not affect play differ: time.enabled, time.per_action, time.reserve"
+            ])
+        );
+        assert_eq!(check_manifest(&m)["notes"], json!([]));
+
+        // 半荘の対局と 1 局戦のモデル。持ち時間の違いは理由に混ぜない
+        let c = check_manifest_rules(&m, &presets::with(&timed, "[table]\nlength = 'hanchan'"));
+        assert_eq!(c["ok"], false);
+        assert_eq!(
+            c["problems"],
+            json!(["rules differ from the game: table.length"])
+        );
+
+        // カタログの全部の項目を 1 つずつ変える：可否は「打ち方に効くか」の印と同じで、違うキーの名前が出る
+        for it in mj_core::catalog::CATALOG {
+            let r = mj_core::rules_diff::with_other_value(&game_rules(), it).unwrap();
+            let c = check_manifest_rules(&m, &r);
+            let rule_problem = c["problems"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p.as_str().unwrap().starts_with("rules differ"));
+            if it.play {
+                assert_eq!(c["ok"], false, "{}", it.key);
+                assert_eq!(
+                    rule_problem.unwrap(),
+                    &json!(format!("rules differ from the game: {}", it.key))
+                );
+            } else {
+                assert_eq!(c["ok"], true, "{}: {c}", it.key);
+                assert!(
+                    c["notes"][0].as_str().unwrap().ends_with(it.key),
+                    "{}",
+                    it.key
+                );
+            }
+        }
     }
 
     /// 書き出したもの（C:\Users\tetsu\mahjong-dev\exports、環境変数 MJ_EXPORTS で替えられる）。なければ飛ばす（CI にはない）

@@ -1422,7 +1422,7 @@ mod tests {
         );
         let h = crate::model::check_manifest_for(&m, Length::Hanchan);
         assert_eq!(h["ok"], false);
-        assert!(h["problems"][0].as_str().unwrap().contains("hanchan"));
+        assert!(h["problems"][0].as_str().unwrap().contains("table.length"));
         assert!(Length::parse("tonpuu").is_err());
     }
 
