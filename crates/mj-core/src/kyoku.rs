@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 mod analysis;
 pub use analysis::{
-    GOOD_WAIT_REMAINING, KanAct, KanLook, PonLook, Safety, SeatView, Shape, WaitInfo,
+    GOOD_WAIT_REMAINING, KanAct, KanLook, PonDetail, PonLook, Safety, SeatView, Shape, WaitInfo,
 };
 
 const NORTH: usize = 30;

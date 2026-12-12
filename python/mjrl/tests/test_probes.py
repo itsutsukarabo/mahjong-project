@@ -128,5 +128,23 @@ def test_pon_probe_runs_and_summarizes(tiny_run, tmp_path):
         assert x["meaningless"] == (not x["pon_yakuhai"] and not x["pass_flag"] and not x["yakuhai_anko"])
         # ポン側の印 ＝ ポンする牌が役牌か、副露に役牌（見送り側の印）
         assert x["pon_flag"] == (x["pon_yakuhai"] or x["pass_flag"])
+        # エンジンのポンの先読みの詳しい版（debug_analysis）：聴牌なら役の付く待ちの区分、1 シャンテンならタンヤオの形
+        if x["post_shanten"] == 0:
+            assert x["post_tenpai_yaku"] in ("yakuhai", "kuitan", "other", "none") and x["post_1shanten_tanyao"] is None
+            assert (x["post_tenpai_yaku"] == "yakuhai") == x["pon_flag"]
+            assert x["tenpai_discards"] >= 1
+            # 一番良い打牌で役が付くなら、どれかの打牌でも付く
+            assert x["post_tenpai_yaku"] == "none" or x["post_tenpai_yaku_any"] != "none"
+        else:
+            assert x["post_tenpai_yaku"] is None and x["tenpai_discards"] == 0
+            assert (x["post_1shanten_tanyao"] is None) == (x["post_shanten"] != 1)
     s = pon.summarize(r)
     assert s["all"]["n"] == len(r["rows"]) and "flags(pon,pass)" in s
+    assert "post_tenpai_yaku" in s and "post_1shanten_tanyao" in s
+
+
+def test_yaku_wait_labels():
+    assert pon.yaku_wait(True, 0, False) == "yakuhai"
+    assert pon.yaku_wait(False, 3, True) == "kuitan"
+    assert pon.yaku_wait(False, 3, False) == "other"
+    assert pon.yaku_wait(False, 0, True) == "none"

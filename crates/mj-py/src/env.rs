@@ -614,14 +614,19 @@ fn debug_row(rules: &Rules, k: &mj_core::kyoku::Kyoku, seat: u8, choices: &[Acti
             }
             if let Action::Pon(t0, _) = a
                 && ana[170] == 0.0
-                && let Some(p) = k.pon_lookahead(calc, seat, t0.kind())
+                && let Some(d) = k.pon_lookahead_detail(calc, seat, t0.kind())
             {
+                let p = d.look;
                 ana[170] = 1.0;
                 ana[171] = f32::from(p.shanten);
                 ana[172] = f32::from(p.ukeire);
                 ana[173] = f32::from(p.wait_remaining);
                 ana[174] = f32::from(u8::from(p.yaku_fixed));
                 ana[175] = t0.kind().index() as f32;
+                ana[214] = f32::from(d.best_dama_remaining);
+                ana[215] = f32::from(d.any_dama_remaining);
+                ana[216] = f32::from(d.tenpai_discards);
+                ana[217] = f32::from(u8::from(d.tanyao_shape));
             }
         }
         let s = k.current_shape(calc, seat);
@@ -642,8 +647,9 @@ fn debug_row(rules: &Rules, k: &mj_core::kyoku::Kyoku, seat: u8, choices: &[Acti
 /// 局面の分析の次元。並び：[0, 170) 牌の種類 k ごとに 5 つ（k を切ったときの待ちの残り枚数（聴牌でなければ -1）・待ちの種類の数・
 /// ダマで和了できる残り枚数・ダマの点数・立直の点数）、[170, 176) ポンの先読み（ポンできるか・シャンテン数・受け入れ・待ちの残り・
 /// 役が確定・ポンの牌の種類）、[176, 178) 今の形（シャンテン数・受け入れ）、178 立直している他家の数、[179, 213) その全員の現物、
-/// 213 自分が切った牌の数
-pub const DEBUG_ANALYSIS: usize = 214;
+/// 213 自分が切った牌の数、[214, 218) ポンの先読みの詳しい版（2026-12-12、無意味なポンの調べ：一番良い打牌の後の役の付く待ちの残り・
+/// 聴牌になる打牌のうち役の付く待ちの残りの最大・聴牌になる打牌の数・タンヤオの形か）
+pub const DEBUG_ANALYSIS: usize = 218;
 
 /// 観測の確かめ用の行（手・副露の数・候補ごとの切った後のシャンテン数（最小・普通の手だけ）・局面の分析）
 type DebugRow = ([u8; 34], u8, [i8; 34], [i8; 34], Vec<f32>);

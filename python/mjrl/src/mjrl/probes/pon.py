@@ -7,6 +7,11 @@
   - 門前か（自分のポン・大明槓がない）、ポンする牌を手に 3 枚持っているか（暗刻を崩すポン）
   - ポンの後のシャンテン数の変化（cand_x のポンの先読みのシャンテン − 今のシャンテン）
   - 役の形の近似（タンヤオ・混一色・対々和に近いか：shapes）
+  - 2026-12-12 追加（オーナーの見立て：役が確定しない鳴きの印が、鳴いてタンヤオの聴牌を取らない事象の原因でもある）。エンジンのポンの先読みの詳しい版
+    （mj-core の pon_lookahead_detail を mj-py の debug_obs の debug_analysis[214:218] で読む。観測には入らない）：
+    ポンの後の一番良い形が聴牌のとき、役の付く待ち（post_tenpai_yaku：yakuhai＝役牌で付く〔ポン側の印〕／kuitan＝喰いタンで付く／other＝ほかの役で付く／
+    none＝付かない）。一番良い打牌（観測の先読みと同じ選び方：シャンテン数・受け入れ・待ちの残り、役を見ない）の待ちと、聴牌になる打牌のどれかの待ち（_any）の 2 つ。
+    ポンの後が 1 シャンテンのとき、タンヤオの形か（post_1shanten_tanyao：ある打牌の後、手と副露が全部 2〜8 の数牌）
 意味のないポン：ポンする牌が役牌でなく、副露に役牌がなく、手に役牌の暗刻もない（役牌の道がない）。うち役の形の近似もないものを別に数える。
 分岐：意味のないポンの場面を、モデルの P(ポン) によらず --cap まで、ポン（確率の一番高いポンの組。その後の打牌はモデル）と見送りで比べる
   （D-099・D-093、--reps 回、共通乱数、③ の報酬）。選び方の偏り：ポン側はモデルがほとんど選ばない手を含む（まとめに P(ポン) の平均と、モデルの選び方ごとの差を出す）。
@@ -41,6 +46,30 @@ PASS = NAMES.index("pass")
 RON = NAMES.index("ron")
 DAIMINKAN = NAMES.index("daiminkan")
 HONORS = "ESWNPFC"
+# debug_analysis（mj-py env.rs の DEBUG_ANALYSIS の並び）：170 ポンできるか・171 シャンテン数・174 役が確定・175 ポンの牌の種類、
+# 214 一番良い打牌の後の役の付く待ちの残り・215 聴牌になる打牌のうち役の付く待ちの残りの最大・216 聴牌になる打牌の数・217 タンヤオの形か
+AN_PON, AN_SHANTEN, AN_FIXED, AN_KIND, AN_BEST_DAMA, AN_ANY_DAMA, AN_TENPAI_DISCARDS, AN_TANYAO = 170, 171, 174, 175, 214, 215, 216, 217
+
+
+def yaku_wait(fixed: bool, dama: float, tanyao: bool) -> str:
+    """ポンの後の聴牌の役の付く待ち：yakuhai（役牌で役が確定）・kuitan（役の付く待ちがあり、タンヤオの形）・other（役の付く待ちがあり、タンヤオの形でない）・none"""
+    if fixed:
+        return "yakuhai"
+    if dama > 0:
+        return "kuitan" if tanyao else "other"
+    return "none"
+
+
+def detail_of(an: np.ndarray, kind: int) -> dict:
+    """エンジンのポンの先読みの詳しい版（debug_analysis の行）から、ポンの後の聴牌の役の付く待ちと 1 シャンテンのタンヤオの形"""
+    assert an[AN_PON] > 0.5 and int(an[AN_KIND]) == kind, (an[AN_PON], an[AN_KIND], kind)
+    sh = int(an[AN_SHANTEN])
+    fixed, tanyao = bool(an[AN_FIXED] > 0.5), bool(an[AN_TANYAO] > 0.5)
+    return {"post_shanten": sh,
+            "post_tenpai_yaku": yaku_wait(fixed, float(an[AN_BEST_DAMA]), tanyao) if sh == 0 else None,
+            "post_tenpai_yaku_any": yaku_wait(fixed, float(an[AN_ANY_DAMA]), tanyao) if sh == 0 else None,
+            "tenpai_discards": int(an[AN_TENPAI_DISCARDS]),
+            "post_1shanten_tanyao": tanyao if sh == 1 else None}
 
 
 def kind_of_name(t: str) -> int:
@@ -78,7 +107,7 @@ def shapes(hand: np.ndarray, melded: dict, pon_kind: int) -> dict[str, bool]:
 
 
 def scene_of(row: dict, layout: dict, st: KState, seat: int, legal: set[int]) -> dict | None:
-    """ポンできる判断（ロンはできない）の分け方。row：その行の policy・events・events_len・cand_x"""
+    """ポンできる判断（ロンはできない）の分け方。row：その行の policy・events・events_len・cand_x（と、あれば debug_analysis）"""
     pons = sorted(j for j in legal if HEAD[j] == "pon")
     if not pons or RON in legal:
         return None
@@ -98,7 +127,8 @@ def scene_of(row: dict, layout: dict, st: KState, seat: int, legal: set[int]) ->
     return {"pons": pons, "kind": k, "pon_yakuhai": k in yh, "pon_flag": pon_flag, "pass_flag": pass_flag, "yakuhai_anko": anko,
             "closed": opened == 0, "from_triplet": bool(hand[k] >= 3), "shanten_now": sh_now,
             "shanten_change": None if sh_pon is None else sh_pon - sh_now, "shapes": sp,
-            "meaningless": not yaku_route, "meaningless_no_shape": not yaku_route and not any(sp.values())}
+            "meaningless": not yaku_route, "meaningless_no_shape": not yaku_route and not any(sp.values()),
+            **(detail_of(row["debug_analysis"], k) if row.get("debug_analysis") is not None else {})}
 
 
 def run(a) -> dict:
@@ -110,7 +140,7 @@ def run(a) -> dict:
     ranker = load_ranker(Path(a.ckpt), cfg, N)
     sched = [(g, mj_py.game_seed(a.seed, g), [False] * N) for g in range(a.games)]
     env = mj_py.VecEnv(rules=e.rules, num_tables=a.tables, seed=e.seed, threads=a.threads, reward=e.reward, max_events=e.max_events,
-                       overrides=e.overrides(), schedule=sched)
+                       overrides=e.overrides(), schedule=sched, debug_obs=True)
     rng = np.random.default_rng(a.seed)
     rows: list[dict] = []  # ポンできる判断の全部（分け方・モデルの選び方・P(ポン)）
     scenes: dict[int, dict] = {}
@@ -132,8 +162,8 @@ def run(a) -> dict:
                 continue
             st = KState.from_row(b["kyoku_start_scores"][i], b["kyoku_start_info"][i], N)
             seat = int(b["seat"][i])
-            sc = scene_of({"policy": b["policy"][i], "events": b["events"][i], "events_len": int(b["events_len"][i]), "cand_x": b["cand_x"][i]},
-                          layout, st, seat, legal)
+            sc = scene_of({"policy": b["policy"][i], "events": b["events"][i], "events_len": int(b["events_len"][i]), "cand_x": b["cand_x"][i],
+                           "debug_analysis": b["debug_analysis"][i]}, layout, st, seat, legal)
             if sc is None:
                 continue
             ch = int(acts[i])
@@ -141,7 +171,9 @@ def run(a) -> dict:
             rec = {k: v for k, v in sc.items() if k != "pons"}
             rec.update(choice=HEAD[ch], p_pon=round(p_pon, 4), p_pass=round(float(probs[i][PASS]), 4))
             rows.append(rec)
-            if not sc["meaningless"] or len(scenes) >= a.cap or rng.random() > a.prob:
+            # 2026-12-12：ポンの後が聴牌・1 シャンテンの場面は割合によらず分岐させる（区分ごとの比べの数を取るため）
+            near = sc.get("post_shanten") in (0, 1)
+            if not sc["meaningless"] or len(scenes) >= a.cap or (not near and rng.random() > a.prob):
                 continue
             best = max(sc["pons"], key=lambda j: probs[i][j])
             did = int(b["decision_id"][i])
@@ -195,6 +227,10 @@ def summarize(r: dict) -> dict:
         "meaningless_no_shape": lambda x: x["meaningless_no_shape"],
         "flags×anko": lambda x: f"{int(x['pon_flag'])},{int(x['pass_flag'])}|anko={int(x['yakuhai_anko'])}",
         "meaningless×closed×shanten_change": lambda x: f"{int(x['meaningless'])}|closed={int(x['closed'])}|d={x['shanten_change']}",
+        "post_tenpai_yaku": lambda x: x.get("post_tenpai_yaku"),
+        "post_tenpai_yaku_any": lambda x: x.get("post_tenpai_yaku_any"),
+        "post_1shanten_tanyao": lambda x: x.get("post_1shanten_tanyao"),
+        "post_tenpai_yaku×closed": lambda x: f"{x.get('post_tenpai_yaku')}|closed={int(x['closed'])}",
     }
     for name, f in splits.items():
         g = defaultdict(list)
@@ -204,8 +240,14 @@ def summarize(r: dict) -> dict:
     ml = [x for x in rows if x["meaningless"]]
     res["meaningless_share_of_pons"] = round(sum(x["choice"] == "pon" for x in ml) / max(1, sum(x["choice"] == "pon" for x in rows)), 4)
     br = {}
-    for sub in ("all", "model_pon", "model_pass"):
-        ss = [s for s in r["scenes"] if sub == "all" or s["choice"] == sub.split("_")[1]]
+    subs = {"all": lambda s: True, "model_pon": lambda s: s["choice"] == "pon", "model_pass": lambda s: s["choice"] == "pass"}
+    for v in ("yakuhai", "kuitan", "other", "none"):
+        subs[f"post_tenpai_yaku={v}"] = lambda s, v=v: s.get("post_tenpai_yaku") == v
+        subs[f"post_tenpai_yaku_any={v}"] = lambda s, v=v: s.get("post_tenpai_yaku_any") == v
+    for v in (True, False):
+        subs[f"post_1shanten_tanyao={v}"] = lambda s, v=v: s.get("post_1shanten_tanyao") is v
+    for sub, f in subs.items():
+        ss = [s for s in r["scenes"] if f(s)]
         if not ss:
             continue
         d = [np.mean(s["val"][0]) - np.mean(s["val"][1]) for s in ss]

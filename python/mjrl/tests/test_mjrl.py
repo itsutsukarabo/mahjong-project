@@ -661,12 +661,12 @@ def test_samples_right_after_pool_add(tmp_path):
 
 
 def test_measure_runs_and_debug_analysis_shape(tmp_path):
-    """作業 7 の計測が回る（局面の分析：mj-core の kyoku::analysis を debug_obs で返す。行 × 214）"""
+    """作業 7 の計測が回る（局面の分析：mj-core の kyoku::analysis を debug_obs で返す。行 × 218）"""
     from mjrl.measure import Acts, run
 
     env = mj_py.VecEnv(num_tables=4, seed=1, overrides="[table]\nlength = 'single'", debug_obs=True)
     b = env.observe()
-    assert b["debug_analysis"].shape == (len(b["decision_id"]), 214)
+    assert b["debug_analysis"].shape == (len(b["decision_id"]), 218)
     cfg = tiny()
     from mjrl.model import dims_of
 

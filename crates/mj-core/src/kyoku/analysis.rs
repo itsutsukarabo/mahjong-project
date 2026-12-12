@@ -39,6 +39,21 @@ pub struct PonLook {
     pub yaku_fixed: bool,
 }
 
+/// ポンの先読みの詳しい版（2026-12-12、無意味なポンの調べ。観測には入れない：mj-py の `debug_obs` だけ）
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct PonDetail {
+    /// 観測に入る先読み（`pon_lookahead` と同じ）
+    pub look: PonLook,
+    /// 一番良い打牌（`look` を選んだもの）の後が聴牌なら、役の付く待ちの見えない枚数（`WaitInfo::dama_remaining`。聴牌でなければ 0）
+    pub best_dama_remaining: u8,
+    /// 聴牌になる打牌のうち、役の付く待ちの見えない枚数が一番多いもの（一番良い打牌の選び方が役を見ていないので別に。なければ 0）
+    pub any_dama_remaining: u8,
+    /// 聴牌になる打牌の数（種類）
+    pub tenpai_discards: u8,
+    /// タンヤオの形：ある打牌の後、手と副露（このポンを含む）が全部 2〜8 の数牌
+    pub tanyao_shape: bool,
+}
+
 /// 手の今の形（13枚形ならその形、14枚形なら一番良い打牌の後）
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Shape {
@@ -405,6 +420,16 @@ impl SeatView {
         calc: &ShantenCalc,
         kind: TileKind,
     ) -> Option<PonLook> {
+        self.pon_lookahead_detail(rules, calc, kind).map(|d| d.look)
+    }
+
+    /// `pon_lookahead` の詳しい版（`look` は同じ値）
+    pub fn pon_lookahead_detail(
+        &self,
+        rules: &Rules,
+        calc: &ShantenCalc,
+        kind: TileKind,
+    ) -> Option<PonDetail> {
         if self.hand[kind.index()] < 2 {
             return None;
         }
@@ -418,20 +443,30 @@ impl SeatView {
             tile: kind,
         });
         let yaku_fixed = self.yakuhai(kind) || self.open_yakuhai();
+        let simple = |i: usize| i < 27 && (1..=7).contains(&(i % 9));
+        let sets_simple = sets.iter().all(|x| simple(x.tile.index()));
         let mut best: Option<PonLook> = None;
+        let mut best_dama = 0u8;
+        let (mut any_dama, mut tenpai_discards, mut tanyao_shape) = (0u8, 0u8, false);
         for k in 0..NUM_KINDS {
             if h[k] == 0 || k == kind.index() {
                 continue;
             }
             let mut h2 = h;
             h2[k] -= 1;
+            tanyao_shape |= sets_simple && (0..NUM_KINDS).all(|i| h2[i] == 0 || simple(i));
             let s = Self::shape_of(calc, &h2, melds, &unseen);
-            let wait_remaining = if s.shanten == 0 {
+            let info = if s.shanten == 0 {
                 self.wait_info_sets(rules, &h2, &sets, false, &unseen)
-                    .map_or(0, |w| w.remaining)
             } else {
-                0
+                None
             };
+            let wait_remaining = info.map_or(0, |w| w.remaining);
+            let dama = info.map_or(0, |w| w.dama_remaining);
+            if s.shanten == 0 {
+                tenpai_discards += 1;
+                any_dama = any_dama.max(dama);
+            }
             let cand = PonLook {
                 shanten: s.shanten,
                 ukeire: s.ukeire,
@@ -447,9 +482,16 @@ impl SeatView {
             };
             if best.as_ref().is_none_or(|b| key(&cand) < key(b)) {
                 best = Some(cand);
+                best_dama = dama;
             }
         }
-        best
+        best.map(|look| PonDetail {
+            look,
+            best_dama_remaining: best_dama,
+            any_dama_remaining: any_dama,
+            tenpai_discards,
+            tanyao_shape,
+        })
     }
 
     /// 牌の種類 `kind` の安全度（立直者全員について。立直者がいなければ riichi = 0 で他は false）
@@ -556,6 +598,17 @@ impl Kyoku {
     /// 席 `seat` が `kind` をポンした後の先読み
     pub fn pon_lookahead(&self, calc: &ShantenCalc, seat: u8, kind: TileKind) -> Option<PonLook> {
         self.seat_view(seat).pon_lookahead(&self.rules, calc, kind)
+    }
+
+    /// 席 `seat` が `kind` をポンした後の先読みの詳しい版（観測には入れない。調べ用）
+    pub fn pon_lookahead_detail(
+        &self,
+        calc: &ShantenCalc,
+        seat: u8,
+        kind: TileKind,
+    ) -> Option<PonDetail> {
+        self.seat_view(seat)
+            .pon_lookahead_detail(&self.rules, calc, kind)
     }
 
     /// 立直している他家（`seat` 以外）の数と、その全員の現物のマスク
@@ -938,6 +991,33 @@ mod tests {
     }
 
     #[test]
+    fn pon_lookahead_detail_kuitan_wait() {
+        // 5p をポン：W を切れば 6p の単騎（全部 2〜8 で喰いタンの役が付く）、6p を切れば W の単騎（役なし）。
+        // 待ちの残りは同じ 3 枚なので、一番良い打牌の選び方（シャンテン数・受け入れ・待ちの残り。役を見ない）は先の 6p 切りを選ぶ
+        let calc = ShantenCalc::new(presets::tenhou_sanma().tiles.manzu);
+        let k1 = kyoku("2p 3p 4p 6s 7s 8s 2s 3s 4s 5p 5p 6p W", "N");
+        let d = k1.pon_lookahead_detail(&calc, 1, k("5p")).unwrap();
+        assert_eq!(d.look.shanten, 0);
+        assert!(!d.look.yaku_fixed);
+        assert_eq!(d.tenpai_discards, 2);
+        assert_eq!(d.any_dama_remaining, 3);
+        assert_eq!(d.best_dama_remaining, 0);
+        assert!(d.tanyao_shape);
+        // 1p があると喰いタンにならない：役の付く待ちがない
+        let k2 = kyoku("1p 2p 3p 6s 7s 8s 2s 3s 4s 5p 5p 6p W", "N");
+        let d2 = k2.pon_lookahead_detail(&calc, 1, k("5p")).unwrap();
+        assert_eq!(
+            (
+                d2.look.shanten,
+                d2.any_dama_remaining,
+                d2.best_dama_remaining
+            ),
+            (0, 0, 0)
+        );
+        assert!(!d2.tanyao_shape);
+    }
+
+    #[test]
     fn pon_lookahead_yaku() {
         let k1 = kyoku("P P 5p 5p 2s 3s 6s 7s 1p 2p 4p E W", "8s");
         let calc = ShantenCalc::new(presets::tenhou_sanma().tiles.manzu);
@@ -950,6 +1030,9 @@ mod tests {
         assert!(!q.yaku_fixed);
         // 対子がなければポンの先読みはない
         assert!(k1.pon_lookahead(&calc, 1, k("6s")).is_none());
+        // 詳しい版の look は pon_lookahead と同じ
+        assert_eq!(k1.pon_lookahead_detail(&calc, 1, k("5p")).unwrap().look, q);
+        assert_eq!(k1.pon_lookahead_detail(&calc, 1, k("P")).unwrap().look, p);
         // 立直者はいない
         assert_eq!(k1.riichi_safe_mask(1), (0, 0));
     }
