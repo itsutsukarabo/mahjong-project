@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 import mj_py
+import pytest
 import torch
 
 from mjrl import stage3_watch as sw
@@ -126,3 +127,13 @@ def test_export_timeout_is_recorded_and_does_not_raise(tmp_path, monkeypatch):
     monkeypatch.setattr(subprocess, "run", slow)
     r = sw.export_onnx(tmp_path, tmp_path / "m.pt", tmp_path / "out", timeout=1)
     assert r["ok"] is False and "timeout" in r["error"]
+
+
+@pytest.mark.xfail(strict=True, reason="手順 ⓪ で見つけた誤り（LEARNING_SYSTEM §6）：学習が終わった後の最後の評価を待たずに終わる。s3b の u300 の行がない理由")
+def test_watch_does_not_finish_before_the_last_evaluation_is_written(tmp_path):
+    """学習が上限の更新まで終わっていても、その更新の評価の行がまだ eval.jsonl にない・測っていないなら、終わったことにしない"""
+    run = make_run(tmp_path)
+    (run / "stats.jsonl").write_text(json.dumps({"update": 100}) + "\n", encoding="utf-8")
+    rows = (run / "eval.jsonl").read_text(encoding="utf-8").splitlines()
+    (run / "eval.jsonl").write_text(rows[0] + "\n", encoding="utf-8")  # u50 だけ。u100 の評価はまだ
+    assert not sw.Watch(run, None, 0, 0, 1).finished()

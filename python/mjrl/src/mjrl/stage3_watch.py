@@ -8,6 +8,7 @@ runs/<実験>/stage3_watch.jsonl に書く。最良が更新されたら、そ�
   kita_first   親の第 1 ツモ（北抜きが合法手）での P(北抜き)。いつも同じ局面（牌山の種 20261207 の 3,000 局の最初の判断、約 1,320 局面）
   calls        自己対戦（抽選、共通乱数）での大明槓・鳴いてのタンヤオのポン（調査 ②・③ と同じ場面の切り方）
   card         予測の通信簿の較正（聴牌・放銃の ECE、和了する人の交差エントロピー、待ちの AUC。1 局戦、s3_init と同じ種で比べられる）
+  yardsticks   物差し：答えが分岐で分かっている間違いの割合（mjrl.yardsticks、手順 ⓪。自己対戦・最大確率。直す目標にはしない）
   rank         着順の予測の仕組みの直近の学ばせ直しの検証（stats.jsonl の stage3.last_retrain：Brier・対数損失、版 0 との比べ）
 
 使い方（mahjong-project で）：
@@ -44,6 +45,7 @@ YAOCHU = {0, 8, 9, 17, 18, 26, *range(27, 34)}
 TANYAO_OK = set(range(10, 17)) | set(range(19, 26))  # 筒子・索子の 2〜8（三麻は萬子の 2〜8 がない）
 KITA_SEED = 20261207
 KITA_GAMES = 3000
+YARDSTICK_SEED = 20261213
 CARD_SEED = 134_001  # mjrl.predict_card の既定（s2d/u1087・s3_init の通信簿と同じ局）
 
 
@@ -218,12 +220,13 @@ def say(msg: str) -> None:
 
 
 class Watch:
-    def __init__(self, run: Path, export_root: Path | None, calls_games: int, card_games: int, threads: int):
+    def __init__(self, run: Path, export_root: Path | None, calls_games: int, card_games: int, threads: int, yardstick_games: int = 0):
         torch.set_num_threads(max(1, threads))
         self.run = run
         self.export_root = export_root
         self.calls_games = calls_games
         self.card_games = card_games
+        self.yardstick_games = yardstick_games
         self.cfg: Config = from_dict(json.loads((run / "config.json").read_text(encoding="utf-8")))
         self.log = JsonlLog(run / "stage3_watch.jsonl")
 
@@ -261,6 +264,12 @@ class Watch:
         if self.card_games:
             say(f"u{upd} card")
             out["card"] = card_calibration(model, self.cfg, self.card_games)
+        if self.yardstick_games:
+            from .yardsticks import measure as yardsticks
+
+            # 牌山の種は更新によらず同じ（更新どうしを同じ牌山の始まりで比べる）
+            say(f"u{upd} yardsticks")
+            out["yardsticks"] = yardsticks(model, self.cfg, self.yardstick_games, YARDSTICK_SEED)
         say(f"u{upd} done in {time.time() - t0:.0f}s")
         out["rank"] = rank_report(self.run, upd)
         out["seconds"] = round(time.time() - t0, 1)
@@ -288,6 +297,7 @@ def main() -> None:
     ap.add_argument("--export-root", default=None, help="最良が更新されたら ONNX を <ここ>/<実験>/u<更新> に書き出す（なしなら書き出さない）")
     ap.add_argument("--calls-games", type=int, default=100, help="大明槓・タンヤオのポンを測る自己対戦の対局の数（その実験の長さ、③ は半荘）")
     ap.add_argument("--card-games", type=int, default=3000, help="頭の較正を測る通信簿の局の数（1 局戦）")
+    ap.add_argument("--yardstick-games", type=int, default=300, help="物差し（mjrl.yardsticks）を測る自己対戦の半荘の数（0 なら測らない）")
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--poll", type=float, default=60.0)
     ap.add_argument("--once", action="store_true", help="いま書かれている評価の行だけ測って終わる")
@@ -296,7 +306,7 @@ def main() -> None:
     # 学習と同時に起動したとき、学習が config.json を書くまで待つ
     while not (Path(a.run) / "config.json").exists():
         time.sleep(a.poll)
-    w = Watch(Path(a.run), Path(a.export_root) if a.export_root else None, a.calls_games, a.card_games, a.threads)
+    w = Watch(Path(a.run), Path(a.export_root) if a.export_root else None, a.calls_games, a.card_games, a.threads, a.yardstick_games)
     last = time.time()
     while True:
         n = w.once()
