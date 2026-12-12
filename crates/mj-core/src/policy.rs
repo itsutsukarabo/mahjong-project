@@ -35,6 +35,7 @@ pub fn biased_choice(rng: &mut impl RngCore, choices: &[Action]) -> Action {
                 | Action::Ankan(_)
                 | Action::Kakan(_)
                 | Action::Kita
+                | Action::KitaTile(_)
         )
     });
     if !calls.is_empty() && pct(rng, 40) {
@@ -90,6 +91,7 @@ pub fn greedy_choice(
                     | Action::Ankan(_)
                     | Action::Kakan(_)
                     | Action::Kita
+                    | Action::KitaTile(_)
             )
         })
         .collect();

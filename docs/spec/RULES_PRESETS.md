@@ -188,6 +188,9 @@
 | `kita.ankan_north` | `true` | **オーナー確認（2026-11-28）**D-041 | `true` | **オーナー確認（2026-11-28）**D-041 |
 | `kita.on_haitei` | `false` | 本PJ（今の動作のまま。2026-12-07 に足したキー、DECISION_POINTS #14。オーナー確認（2026-12-07）「天鳳三麻・雀魂三麻は抜けない」） | `false` | 本PJ（同じ） |
 | `kita.discardable` | `true` | 本PJ（今の動作のまま。2026-12-07 に足したキー） | `true` | 本PJ（同じ） |
+| `kita.tiles` | `["N"]` | 本PJ（今の動作のまま。2026-12-13 に足したキー、D-171） | `["N"]` | 本PJ（同じ） |
+| `kita.replacement_draw` | `rinshan` | 本PJ（今の動作のまま。2026-12-13 に足したキー、D-171） | `rinshan` | 本PJ（同じ） |
+| `kita.ron_on_kita_hands` | `any` | 本PJ（今の動作のまま。2026-12-13 に足したキー、D-171） | `any` | 本PJ（同じ） |
 
 ### F. 流局（`draws`）
 

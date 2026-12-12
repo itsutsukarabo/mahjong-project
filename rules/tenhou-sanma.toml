@@ -104,6 +104,9 @@ daiminkan_north = true                   # オーナー確認（2026-11-28）D-0
 ankan_north = true                       # オーナー確認（2026-11-28）D-041
 on_haitei = false                        # 本PJ（今の動作のまま。2026-12-07 に足したキー、DECISION_POINTS #14）
 discardable = true                       # 本PJ（今の動作のまま。2026-12-07 に足したキー、DECISION_POINTS #14）
+tiles = ["N"]                            # 本PJ（今の動作のまま。2026-12-13 に足したキー、D-171）
+replacement_draw = "rinshan"             # 本PJ（今の動作のまま。2026-12-13 に足したキー、D-171）
+ron_on_kita_hands = "any"                # 本PJ（今の動作のまま。2026-12-13 に足したキー、D-171）
 
 [draws]
 kyushu_kyuhai = true                     # 途中流局「九種九牌…四槓散了…」

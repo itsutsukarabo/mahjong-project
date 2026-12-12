@@ -495,7 +495,7 @@ tests = ["mj-core::kan_dora_timing_after_pass_and_ron"]
 [[case]]
 key = "dora.kan_dora_timing"
 value = "all_immediate"
-tests = ["mj-core::dora_kan_dora_true_and_false_and_timing"]
+tests = ["mj-core::dora_kan_dora_true_and_false_and_timing", "mj-core::every_kan_reveals_its_dora_at_once", "mj-core::chankan_counts_the_dora_of_that_kakan"]
 
 [[case]]
 key = "dora.kan_dora_timing"
@@ -575,22 +575,22 @@ tests = ["mj-core::kita_ron_on_kita_true_and_false_and_chankan"]
 [[case]]
 key = "kita.breaks_ippatsu"
 value = "true"
-tests = ["mj-core::kita_breaks_ippatsu_true_and_false"]
+tests = ["mj-core::kita_breaks_ippatsu_true_and_false", "mj-core::pulling_does_not_break_ippatsu"]
 
 [[case]]
 key = "kita.breaks_ippatsu"
 value = "false"
-tests = ["mj-core::kita_breaks_ippatsu_true_and_false"]
+tests = ["mj-core::kita_breaks_ippatsu_true_and_false", "mj-core::pulling_does_not_break_ippatsu"]
 
 [[case]]
 key = "kita.breaks_first_turn"
 value = "true"
-tests = ["mj-core::kita_breaks_first_turn_true_and_false"]
+tests = ["mj-core::kita_breaks_first_turn_true_and_false", "mj-core::first_turn_survives_pulling_for_tenhou_and_chiihou", "mj-core::first_turn_survives_pulling_for_double_riichi", "mj-core::first_turn_survives_pulling_for_kyushu_kyuhai"]
 
 [[case]]
 key = "kita.breaks_first_turn"
 value = "false"
-tests = ["mj-core::kita_breaks_first_turn_true_and_false"]
+tests = ["mj-core::kita_breaks_first_turn_true_and_false", "mj-core::first_turn_survives_pulling_for_tenhou_and_chiihou", "mj-core::first_turn_survives_pulling_for_double_riichi", "mj-core::first_turn_survives_pulling_for_kyushu_kyuhai"]
 
 [[case]]
 key = "kita.north_as_meld"
@@ -610,22 +610,22 @@ tests = ["mj-core::yaku::tests::dora_per_kita_values"]
 [[case]]
 key = "draws.kyushu_kyuhai"
 value = "true"
-tests = ["mj-core::kyushu_kyuhai_true_and_false"]
+tests = ["mj-core::kyushu_kyuhai_true_and_false", "mj-core::fever_has_no_kyushu_kyuhai"]
 
 [[case]]
 key = "draws.kyushu_kyuhai"
 value = "false"
-tests = ["mj-core::kyushu_kyuhai_true_and_false"]
+tests = ["mj-core::kyushu_kyuhai_true_and_false", "mj-core::fever_has_no_kyushu_kyuhai"]
 
 [[case]]
 key = "draws.suukaikan"
 value = "true"
-tests = ["mj-core::suukaikan_true_and_false"]
+tests = ["mj-core::suukaikan_true_and_false", "mj-core::the_game_goes_on_after_the_fourth_kan_for_every_split_of_seats"]
 
 [[case]]
 key = "draws.suukaikan"
 value = "false"
-tests = ["mj-core::suukaikan_true_and_false"]
+tests = ["mj-core::suukaikan_true_and_false", "mj-core::the_game_goes_on_after_the_fourth_kan_for_every_split_of_seats"]
 
 [[case]]
 key = "draws.suukaikan_ron_only"
@@ -640,12 +640,12 @@ tests = ["mj-core::suukaikan_ron_only_true_and_false"]
 [[case]]
 key = "draws.all_riichi"
 value = "true"
-tests = ["mj-core::all_riichi_true_and_false"]
+tests = ["mj-core::all_riichi_true_and_false", "mj-core::three_riichi_do_not_end_the_hand"]
 
 [[case]]
 key = "draws.all_riichi"
 value = "false"
-tests = ["mj-core::all_riichi_true_and_false"]
+tests = ["mj-core::all_riichi_true_and_false", "mj-core::three_riichi_do_not_end_the_hand"]
 
 [[case]]
 key = "draws.same_wind_discards"
@@ -1015,12 +1015,12 @@ tests = ["mj-core::kita_pon_north_and_daiminkan_north"]
 [[case]]
 key = "kita.ankan_north"
 value = "true"
-tests = ["mj-core::kita_ankan_north_true_and_false"]
+tests = ["mj-core::kita_ankan_north_true_and_false", "mj-core::four_1m_cannot_be_ankan_but_can_be_pulled"]
 
 [[case]]
 key = "kita.ankan_north"
 value = "false"
-tests = ["mj-core::kita_ankan_north_true_and_false"]
+tests = ["mj-core::kita_ankan_north_true_and_false", "mj-core::four_1m_cannot_be_ankan_but_can_be_pulled"]
 
 [[case]]
 key = "calls.furiten_on_yakuless_pass"
@@ -1101,3 +1101,43 @@ tests = ["mj-core::rules::tests::time_keys_parse_decimals_and_integers", "mj-cor
 key = "time.reserve"
 value = "*"
 tests = ["mj-core::rules::tests::time_keys_parse_decimals_and_integers", "mj-core::rules::tests::time_validation_rejects_bad_values", "mj-log::time_is_written_only_when_it_differs_from_the_default"]
+
+[[case]]
+key = "kita.tiles"
+value = "N"
+tests = ["mj-core::four_1m_cannot_be_ankan_but_can_be_pulled", "mj-core::tenhou_and_mjsoul_keep_their_behaviour_in_the_same_scenes"]
+
+[[case]]
+key = "kita.tiles"
+value = "1m"
+tests = ["mj-core::every_nuki_tile_can_be_pulled_and_counts_one_han", "mj-core::fever_selfplay_keeps_the_tiles_and_has_no_abortive_draw"]
+
+[[case]]
+key = "kita.tiles"
+value = "3m"
+tests = ["mj-core::every_nuki_tile_can_be_pulled_and_counts_one_han", "mj-core::fever_selfplay_keeps_the_tiles_and_has_no_abortive_draw"]
+
+[[case]]
+key = "kita.tiles"
+value = "5m"
+tests = ["mj-core::every_nuki_tile_can_be_pulled_and_counts_one_han", "mj-core::fever_selfplay_keeps_the_tiles_and_has_no_abortive_draw"]
+
+[[case]]
+key = "kita.replacement_draw"
+value = "rinshan"
+tests = ["mj-core::replacement_draw_inherits_the_original_draw", "mj-core::pulling_at_haitei_then_winning_on_the_replacement_is_haitei", "mj-core::first_turn_survives_pulling_for_tenhou_and_chiihou", "mj-core::first_turn_survives_pulling_for_kyushu_kyuhai"]
+
+[[case]]
+key = "kita.replacement_draw"
+value = "inherit"
+tests = ["mj-core::replacement_draw_inherits_the_original_draw", "mj-core::pulling_at_haitei_then_winning_on_the_replacement_is_haitei", "mj-core::first_turn_survives_pulling_for_tenhou_and_chiihou", "mj-core::first_turn_survives_pulling_for_kyushu_kyuhai"]
+
+[[case]]
+key = "kita.ron_on_kita_hands"
+value = "any"
+tests = ["mj-core::only_kokushi_can_ron_a_pulled_tile", "mj-core::a_hand_that_cannot_ron_the_pulled_tile_does_not_become_furiten"]
+
+[[case]]
+key = "kita.ron_on_kita_hands"
+value = "kokushi_only"
+tests = ["mj-core::only_kokushi_can_ron_a_pulled_tile", "mj-core::a_hand_that_cannot_ron_the_pulled_tile_does_not_become_furiten"]

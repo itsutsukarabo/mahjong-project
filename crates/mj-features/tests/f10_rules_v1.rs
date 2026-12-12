@@ -78,6 +78,15 @@ fn every_play_item_is_in_rules_or_rules_ext_but_not_both() {
         "wall.rinshan_tiles",
         "wall.kan_dora_column_drawn",
         "wall.kan_dora_column_drawn",
+        // 2026-12-13（段 F1-1c、D-171）：集合は牌ごと（N・1m・3m・5m）、列挙は値ごと
+        "kita.tiles",
+        "kita.tiles",
+        "kita.tiles",
+        "kita.tiles",
+        "kita.replacement_draw",
+        "kita.replacement_draw",
+        "kita.ron_on_kita_hands",
+        "kita.ron_on_kita_hands",
     ]
     .iter()
     .map(|s| s.to_string())
@@ -124,6 +133,10 @@ fn presets_rules_section_is_unchanged_and_rules_ext_holds_the_added_keys() {
                 match k.as_str() {
                     "kita.discardable" => 1.0,
                     "wall.layout" | "wall.kan_dora_column_drawn" if first => 1.0,
+                    // 抜きドラの牌は北だけ・補充は rinshan・ロンは any（どれも 1 つ目）
+                    "kita.tiles" | "kita.replacement_draw" | "kita.ron_on_kita_hands" if first => {
+                        1.0
+                    }
                     _ => 0.0,
                 }
             })

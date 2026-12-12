@@ -9,7 +9,7 @@
 - テスト対応表：`fixtures/rules/coverage.toml`。下の「値」の行ごとに、その分岐を確かめるテストを対応付ける（数値の項目は1つ以上）
 - 「打ち方」：打ち方に効く項目（RL の観測のルール設定に入れる。D-042）。全項目に必須の印（`Item::play`）で、付け忘れはコンパイルエラーになる
 
-項目数：**120**、テスト対応表の行数（項目 × 値）：**219**
+項目数：**123**、テスト対応表の行数（項目 × 値）：**227**
 
 ## A. 対局の形（`table`）
 
@@ -123,7 +123,7 @@
 | `kita.ron_counts_as_chankan` | 北抜きへのロンの槍槓 | 真偽値 | `true`：北抜きへのロンに槍槓（1翻）が付く<br>`false`：槍槓は付かない | `false` | 効く | `kita.ron_on_kita` |
 | `kita.breaks_ippatsu` | 北抜きで一発が消える | 真偽値 | `true`：誰かが北を抜いたら全員の一発が消える（鳴きと同じ）<br>`false`：北抜きでは一発は消えない | `true` | 効く | `dora.ippatsu` |
 | `kita.ippatsu_on_kita_ron` | 北抜きへのロンの一発<br>`kita.breaks_ippatsu = true` のときだけ違いが出る | 真偽値 | `true`：立直者が一発の巡目のうちに、他家が抜いた北でロンしたら一発が付く（北抜きが一発を消すのは、北抜きが通った後）<br>`false`：北抜きの時点で一発が消えるので、北抜きへのロンに一発は付かない | `true` | 効く | `kita.breaks_ippatsu`<br>`kita.ron_on_kita` |
-| `kita.breaks_first_turn` | 北抜きで第1巡が終わる | 真偽値 | `true`：誰かが北を抜いたら地和・九種九牌・ダブル立直の条件（第1巡で鳴きがない）が消える<br>`false`：北抜きでは消えない | `true` | 効く | `draws.kyushu_kyuhai` |
+| `kita.breaks_first_turn` | 北抜きで第1巡が終わる<br>`false` でも、補充のツモでの天和・地和・九種九牌が残るのは `kita.replacement_draw = "inherit"` のときだけ（ダブル立直は `false` だけで残る） | 真偽値 | `true`：誰かが北を抜いたら地和・九種九牌・ダブル立直の条件（第1巡で鳴きがない）が消える<br>`false`：北抜きでは消えない | `true` | 効く | `draws.kyushu_kyuhai`<br>`kita.replacement_draw` |
 | `kita.north_as_meld` | 北を面子に使ったとき | 列挙 | `otakaze`：北を刻子・雀頭に使ったら、自風・場風でなければ役も符もない字牌（オタ風）<br>`yakuhai`：北の刻子は常に役牌（1翻） | `"otakaze"` | 効く | `kita.mandatory` |
 | `kita.dora_per_kita` | 抜いた北1枚のドラ<br>抜いた北1枚あたりのドラの数（北がドラ表示でドラになっていれば、さらにその分を足す） | 整数 | 0〜4（翻） | `1` | 効く | `kita.mode` |
 | `kita.furiten` | 抜いた北とフリテン<br>流し満貫の条件にはどちらの値でも関わらない（北は么九牌なので、捨て牌とみなしても条件は変わらない） | 真偽値 | `true`：抜いた北を自分の捨て牌とみなす（北待ちならフリテン）<br>`false`：抜いた北は捨て牌ではない（フリテンに関わらない） | `false` | 効く | `draws.nagashi_mangan` |
@@ -132,6 +132,9 @@
 | `kita.ankan_north` | 北の暗槓<br>北抜きあり（`kita.mode = "nukidora"`）のときだけ使う | 真偽値 | `true`：北を4枚持てば暗槓できる<br>`false`：北は暗槓できない（北抜きだけ） | `true` | 効く | `kita.pon_north`<br>`kita.mandatory` |
 | `kita.on_haitei` | 海底での北抜き<br>2026-12-07 に足した（段 F1-0）。足す前の動作は `false`（天鳳三麻・雀魂三麻。DECISION_POINTS #14）。海底での槓は `calls.kan_on_haitei` | 真偽値 | `true`：海底（最後の通常のツモ）の後も、嶺上牌が残っていれば北を抜ける。嶺上牌を引いて打牌し（嶺上開花もある）、ロンがなければ荒牌流局<br>`false`：海底では北を抜けない | `false` | 効く | `calls.kan_on_haitei`<br>`kita.discardable`<br>`wall.rinshan_max` |
 | `kita.discardable` | 北（抜きドラの牌）の打牌<br>2026-12-07 に足した（段 F1-0）。足す前の動作は `true`。選べる手が 1 つもない場面を作らないため、ほかに手がないときは切れる（テスト `no_decision_without_choices_for_every_haitei_and_discard_combination`） | 真偽値 | `true`：北を打牌できる<br>`false`：北は打牌できない（抜くか手に残す）。ただし、ほかに切れる牌も北抜きもないとき（立直中にツモった北を抜けないときなど）は切れる | `true` | 効く | `kita.on_haitei`<br>`kita.mandatory`<br>`kita.after_riichi` |
+| `kita.tiles` | 抜きドラの牌<br>`kita.*` のキー（名前や説明に「北」とあるものも）は、`kita.north_as_meld` を除いて、どれもこの牌に効く。`3m`・`5m` は `tiles.manzu = "ones_sevens_fi_ba"` のときだけ（フィ萬・バ萬の枠。牌譜での表記は段 F1-5 で決める）。`kita.mode = "nukidora"` なら 1 つ以上。2026-12-13 に足した（段 F1-1c、D-171）。足す前の動作は `["N"]`（天鳳三麻・雀魂三麻） | 列挙の集合 | `N`：北<br>`1m`：1m<br>`3m`：フィ萬（`tiles.manzu = "ones_sevens_fi_ba"` の 3m の枠）<br>`5m`：バ萬（`tiles.manzu = "ones_sevens_fi_ba"` の 5m の枠） | `["N"]` | 効く | `kita.mode`<br>`tiles.manzu`<br>`kita.dora_per_kita` |
+| `kita.replacement_draw` | 抜いた後の補充のツモの扱い<br>嶺上開花・海底摸月・天和・地和・九種九牌の判定に使う。天和・地和・九種九牌が残るには `kita.breaks_first_turn = false` も要る。続けて抜いても、いちばん始めの引きを引き継ぐ。ポンの直後に抜いたときは通常のツモ。牌譜の `tsumo.rinshan` は嶺上牌の列から引いた印なので、どちらの値でも `true`。2026-12-13 に足した（段 F1-1c、D-171）。足す前の動作は `rinshan` | 列挙 | `rinshan`：いつも嶺上牌のツモ（ツモ和了に嶺上開花が付く。海底摸月・天和・地和・九種九牌はない）<br>`inherit`：元の引きの続き。通常のツモで抜いたなら通常のツモ（海底で抜いたなら海底摸月が付く。第1巡の天和・地和・九種九牌も残る）、槓の嶺上牌で抜いたなら嶺上牌のツモ | `"rinshan"` | 効く | `kita.breaks_first_turn`<br>`kita.on_haitei`<br>`draws.kyushu_kyuhai` |
+| `kita.ron_on_kita_hands` | 抜いた牌へのロンができる手<br>`kita.ron_on_kita = true` のときだけ使う。`kokushi_only` では、国士無双でない手の待ちの牌が抜かれても同巡フリテンにならない（ロンできない暗槓と同じ）。2026-12-13 に足した（段 F1-1c、D-171）。足す前の動作は `any` | 列挙 | `any`：その牌で役があって和了できる手なら、どの手でも<br>`kokushi_only`：国士無双だけ | `"any"` | 効く | `kita.ron_on_kita`<br>`yakuman.kokushi_ron_on_ankan` |
 
 ## F. 流局（`draws`）
 

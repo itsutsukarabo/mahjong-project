@@ -101,6 +101,9 @@ daiminkan_north = true
 ankan_north = true
 on_haitei = false                        # 今の動作のまま
 discardable = true                       # 今の動作のまま
+tiles = ["N"]
+replacement_draw = "rinshan"
+ron_on_kita_hands = "any"
 
 [draws]
 kyushu_kyuhai = true

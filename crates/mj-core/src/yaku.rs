@@ -341,12 +341,14 @@ enum Wait {
 
 struct Ctx<'a, 'b> {
     w: &'b WinInput<'a>,
+    /// 抜いた牌の種類ごとの枚数（表示牌でドラになった分を数える）
+    nuki: &'b KindCounts,
     closed: bool,
     yakuhai_pair_fu: [u8; NUM_KINDS],
 }
 
 impl<'a, 'b> Ctx<'a, 'b> {
-    fn new(w: &'b WinInput<'a>) -> Self {
+    fn new(w: &'b WinInput<'a>, nuki: &'b KindCounts) -> Self {
         let closed = w.sets.iter().all(|s| !s.is_open());
         let mut yakuhai_pair_fu = [0u8; NUM_KINDS];
         for k in [HAKU, HATSU, CHUN] {
@@ -365,6 +367,7 @@ impl<'a, 'b> Ctx<'a, 'b> {
         }
         Self {
             w,
+            nuki,
             closed,
             yakuhai_pair_fu,
         }
@@ -392,17 +395,15 @@ impl<'a, 'b> Ctx<'a, 'b> {
         let c = self.all_counts();
         let count_for = |inds: &[TileKind]| -> (u8, u8) {
             let mut n = 0u8;
-            let mut north = 0u8;
+            let mut pulled = 0u8;
             for ind in inds {
                 for dk in dora_kinds_from_indicator(manzu, *ind) {
                     let d = dk.index();
                     n += c[d];
-                    if d == NORTH {
-                        north += self.w.kita;
-                    }
+                    pulled += self.nuki[d];
                 }
             }
-            (n, north)
+            (n, pulled)
         };
         let mut out = Vec::new();
         let (dora, dn) = count_for(self.w.dora_indicators);
@@ -971,13 +972,21 @@ fn single_suit(tiles: &[usize]) -> Option<usize> {
 
 /// 和了の評価。役がない（`points.min_han` に届かない）、または和了形でなければ `None`。
 pub fn evaluate(w: &WinInput) -> Option<WinResult> {
+    let mut nuki = [0; NUM_KINDS];
+    nuki[NORTH] = w.kita;
+    evaluate_nuki(w, &nuki)
+}
+
+/// [`evaluate`] と同じで、抜いた牌の種類ごとの枚数を渡す（段 F1-1c、`kita.tiles`。合計は `w.kita`）。
+/// [`evaluate`] は抜いた牌を全部北とみなす
+pub fn evaluate_nuki(w: &WinInput, nuki: &KindCounts) -> Option<WinResult> {
     if !agari::is_agari(
         &w.hand,
         w.sets.iter().all(|s| !s.is_open()) && w.sets.is_empty(),
     ) {
         return None;
     }
-    Ctx::new(w).evaluate()
+    Ctx::new(w, nuki).evaluate()
 }
 
 #[cfg(test)]

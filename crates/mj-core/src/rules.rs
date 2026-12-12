@@ -8,6 +8,7 @@
 //! 足りない項目があれば全件を `RulesError::Missing` で返す。
 
 use crate::catalog;
+use crate::tile::TileKind;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fmt;
@@ -353,6 +354,61 @@ pub struct KitaRules {
     pub on_haitei: bool,
     #[serde(default = "yes")]
     pub discardable: bool,
+    /// 2026-12-13 に足した（段 F1-1c、D-171。下の 2 つも）。ないときは足す前の動作の値で読む（[`ADDED_KEYS`]）
+    #[serde(default = "north_only")]
+    pub tiles: Vec<KitaTile>,
+    #[serde(default = "replacement_rinshan")]
+    pub replacement_draw: ReplacementDraw,
+    #[serde(default = "any_hand")]
+    pub ron_on_kita_hands: RonOnKitaHands,
+}
+
+fn north_only() -> Vec<KitaTile> {
+    vec![KitaTile::N]
+}
+
+fn replacement_rinshan() -> ReplacementDraw {
+    ReplacementDraw::Rinshan
+}
+
+fn any_hand() -> RonOnKitaHands {
+    RonOnKitaHands::Any
+}
+
+rule_enum! {
+    /// 抜きドラにできる牌（行動の番号を決めた牌だけ。D-171 の 1）
+    KitaTile {
+        N = "N" => "北",
+        M1 = "1m" => "1m",
+        M3 = "3m" => "フィ萬（`tiles.manzu = \"ones_sevens_fi_ba\"` の 3m の枠）",
+        M5 = "5m" => "バ萬（`tiles.manzu = \"ones_sevens_fi_ba\"` の 5m の枠）",
+    }
+}
+
+impl KitaTile {
+    pub fn kind(self) -> TileKind {
+        let i = match self {
+            KitaTile::M1 => 0,
+            KitaTile::M3 => 2,
+            KitaTile::M5 => 4,
+            KitaTile::N => 30,
+        };
+        TileKind::new(i).expect("kind")
+    }
+}
+
+rule_enum! {
+    ReplacementDraw {
+        Rinshan = "rinshan" => "いつも嶺上牌のツモ（ツモ和了に嶺上開花が付く。海底摸月・天和・地和・九種九牌はない）",
+        Inherit = "inherit" => "元の引きの続き。通常のツモで抜いたなら通常のツモ（海底で抜いたなら海底摸月が付く。第1巡の天和・地和・九種九牌も残る）、槓の嶺上牌で抜いたなら嶺上牌のツモ",
+    }
+}
+
+rule_enum! {
+    RonOnKitaHands {
+        Any = "any" => "その牌で役があって和了できる手なら、どの手でも",
+        KokushiOnly = "kokushi_only" => "国士無双だけ",
+    }
 }
 
 fn yes() -> bool {
@@ -360,9 +416,9 @@ fn yes() -> bool {
 }
 
 impl KitaRules {
-    /// 抜きドラの牌か（`kita.*` のキーが効く牌）。今は北だけ。抜きドラの牌の集合 `kita.tiles`（段 F1-1c、D-171）を足したら、ここが集合を読む
-    pub fn is_nuki_tile(&self, k: crate::tile::TileKind) -> bool {
-        k.index() == 30
+    /// 抜きドラの牌か（`kita.*` のキーが効く牌。`kita.tiles`）
+    pub fn is_nuki_tile(&self, k: TileKind) -> bool {
+        self.tiles.iter().any(|t| t.kind() == k)
     }
 }
 
@@ -382,6 +438,10 @@ pub const ADDED_KEYS: &[(&str, &str)] = &[
     ("wall.layout", r#""dead_wall_constant""#),
     ("wall.rinshan_tiles", "0"),
     ("wall.kan_dora_column_drawn", r#""no_kan""#),
+    // 段 F1-1c（2026-12-13、D-171）
+    ("kita.tiles", r#"["N"]"#),
+    ("kita.replacement_draw", r#""rinshan""#),
+    ("kita.ron_on_kita_hands", r#""any""#),
     // 持ち時間（D-168、2026-12-12）。3 つとも足す前の値なら、牌譜には `time` の区画も書かない
     ("time.enabled", "false"),
     ("time.per_action", "0.0"),
@@ -656,6 +716,25 @@ impl Rules {
         }
         if n == 4 && self.kita.mode != KitaMode::None {
             errs.push("kita.mode must be none for 4 players".into());
+        }
+        // 段 F1-1c：抜きドラの牌
+        if self.kita.mode == KitaMode::Nukidora {
+            if self.kita.tiles.is_empty() {
+                errs.push("kita.tiles must not be empty with kita.mode = nukidora".into());
+            }
+            for (i, x) in self.kita.tiles.iter().enumerate() {
+                if self.kita.tiles[..i].contains(x) {
+                    errs.push(format!("kita.tiles has {} twice", x.as_str()));
+                }
+                // 3m・5m はフィ萬・バ萬の枠だけ（ふつうの 3m・5m は抜きドラにできない）
+                let fi_ba = matches!(x, KitaTile::M3 | KitaTile::M5);
+                if fi_ba && t.manzu != Manzu::OnesSevensFiBa {
+                    errs.push(format!(
+                        "kita.tiles {} needs tiles.manzu = ones_sevens_fi_ba",
+                        x.as_str()
+                    ));
+                }
+            }
         }
         if usize::from(self.wall.dead_wall) < 2 * usize::from(self.wall.dora_indicator_slots) {
             errs.push("wall.dead_wall must be >= 2 * wall.dora_indicator_slots".into());
@@ -1126,6 +1205,40 @@ mod tests {
     }
 
     /// 段 F1-1b：`wall.layout` と嶺上牌の別の列のキーの組み合わせ
+    #[test]
+    fn kita_tiles_validation() {
+        // 段 F1-1c（D-171）
+        let try_ = |o: &str| {
+            let mut t = rules_to_table(&tenhou_sanma());
+            merge(&mut t, &o.parse().unwrap());
+            rules_from_table(t)
+        };
+        let fi_ba = "[tiles]\nmanzu = 'ones_sevens_fi_ba'\nred_fives = { m = 0, p = 1, s = 1 }\n";
+        let r = try_(&format!("{fi_ba}[kita]\ntiles = ['1m', '3m', '5m']")).unwrap();
+        let on: Vec<String> = TileKind::all()
+            .filter(|&k| r.kita.is_nuki_tile(k))
+            .map(|k| k.to_string())
+            .collect();
+        assert_eq!(on, ["1m", "3m", "5m"]);
+        assert!(try_("[kita]\ntiles = ['1m', 'N']").is_ok());
+        // 北抜きなしなら使わないので、空でもよい
+        assert!(try_("[kita]\nmode = 'none'\ntiles = []").is_ok());
+        for o in [
+            "[kita]\ntiles = []",
+            "[kita]\ntiles = ['N', 'N']",
+            // ふつうの 3m・5m は抜きドラにできない（フィ萬・バ萬の枠だけ）
+            "[kita]\ntiles = ['3m']",
+            "[tiles]\nmanzu = 'all'\n[kita]\ntiles = ['5m']",
+        ] {
+            assert!(
+                matches!(try_(o).unwrap_err(), RulesError::Invalid(_)),
+                "{o}"
+            );
+        }
+        // 行動の番号を決めていない牌は書けない（D-171 の 1）
+        assert!(try_("[kita]\ntiles = ['9m']").is_err());
+    }
+
     #[test]
     fn fixed_rinshan_validation() {
         let base = tenhou_sanma();
