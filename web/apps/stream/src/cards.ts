@@ -3,7 +3,7 @@
 // 視点は回さない。並びは画面の上の席の位置に合わせる（左の席 → 左、右の席 → 右、下の席 → 真ん中）
 import type { Annotation, TableView } from "@mj/log-types";
 import { WIND_JA, actionLabel, relPos, tilesNow } from "@mj/render-2d";
-import type { PredictCandidate, PredictEntry } from "@mj/table-model";
+import { type PredictCandidate, type PredictEntry, parseModelName } from "@mj/table-model";
 
 /**
  * AI の読み（STREAM_UI §3.2.1、LOG_FORMAT §6.1 の predict）。注釈の predict は見えている情報だけから出した予測なので配信に出してよい
@@ -29,12 +29,13 @@ const pc = (p: number): string => (p >= 0.995 ? "100%" : p < 0.005 ? "<1%" : `${
 /** 牌譜の players の name（学習のセッションが席ごとのモデルを書く予定：s1a@u2066・pool@u1700・rulebot）を見せる名前に */
 export function displayName(raw: string, runName: string | null): { short: string; long: string } {
   if (raw === "rulebot") return { short: "ボット", long: "ルールベースのボット" };
-  const m = /^(.+)@u0*(\d+)$/.exec(raw);
-  if (m) {
-    const u = `u${m[2]}`;
-    if (m[1] === "pool") return { short: `過去 ${u}`, long: `過去の AI（${u}）` };
-    if (runName && m[1] === runName) return { short: `AI ${u}`, long: `最新の AI（${u}）` };
-    return { short: `${m[1]} ${u}`, long: `AI（${m[1]} ${u}）` };
+  const m = parseModelName(raw);
+  // 抽選の印のある名前は配信の牌譜には出ない。出たら印を落とさず、元の文字のまま見せる
+  if (m && !m.sample) {
+    const u = `u${m.update}`;
+    if (m.run === "pool") return { short: `過去 ${u}`, long: `過去の AI（${u}）` };
+    if (runName && m.run === runName) return { short: `AI ${u}`, long: `最新の AI（${u}）` };
+    return { short: `${m.run} ${u}`, long: `AI（${m.run} ${u}）` };
   }
   return { short: raw, long: raw };
 }

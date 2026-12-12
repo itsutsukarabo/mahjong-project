@@ -8,6 +8,7 @@ export * from "./cues";
 export * from "./drawn";
 export * from "./game-controls";
 export * from "./melds";
+export * from "./names";
 export * from "./predict";
 
 /** 1局の卓の状態を返す（実際は Engine.kyokuStates） */
