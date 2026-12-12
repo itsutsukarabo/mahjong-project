@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import json
+
 import mj_py
 import numpy as np
 import pytest
@@ -404,3 +406,31 @@ def test_recheck_rows_have_exactly_the_model_inputs_of_the_rollout_rows(p3):
         _same_inputs(rows.t, {**rt["t"], "cand_x": rt["t"]["cand_x"][:, :-1]})
     with pytest.raises(AssertionError):
         _same_inputs(rows.t, {**rt["t"], "cand_waits": rt["t"]["cand_waits"].int()})
+
+
+@pytest.mark.parametrize("size", [0.1, 100.0])
+def test_capped_backward_limits_the_added_gradient_and_keeps_the_rest(size):
+    """D-172：recheck の勾配だけを、ほかの勾配の cap 倍までに縮める。小さければそのまま、ほかの勾配と recheck の向きは変わらない"""
+    from mjrl.ppo import capped_backward
+
+    m = torch.nn.Linear(3, 1, bias=False)
+    x, y = torch.tensor([[3.0, 4.0, 0.0]]), torch.tensor([[0.0, 0.0, size]])
+    m(x).sum().backward()
+    f = float(capped_backward(m, m(y).sum(), 0.5))
+    assert f == pytest.approx(min(1.0, 2.5 / size))
+    assert torch.allclose(m.weight.grad, torch.tensor([[3.0, 4.0, min(size, 2.5)]]))
+
+
+def test_training_records_the_recheck_gradient_cap(tmp_path):
+    """学習のループ：grad_cap を使うと倍率が記録され、上限がとても小さければ倍率も小さい。既定では記録しない"""
+    from test_mjrl import run_updates, tiny
+
+    for cap in (0.0, 1e-4):
+        cfg = tiny(recheck__enabled=True, recheck__frac=0.05, recheck__reps=2, recheck__max_per_step=2, recheck__spread=True, samples__every=0,
+                   recheck__grad_cap=cap)
+        run = tmp_path / str(cap)
+        run_updates(run, cfg, 4)
+        rows = [json.loads(x)["train"] for x in (run / "stats.jsonl").read_text(encoding="utf-8").splitlines()]
+        got = [r["recheck_grad_scale"] for r in rows if "recheck_grad_scale" in r]
+        assert all(0 <= r["grad_clipped_frac"] <= 1 for r in rows)
+        assert (got == []) if cap == 0 else (got and max(got) < 0.5)

@@ -40,6 +40,27 @@ def schedule(cfg: Config, update: int) -> tuple[float, float]:
     return p.lr + (p.lr_final - p.lr) * f, p.ent_coef + (p.ent_coef_final - p.ent_coef) * f
 
 
+def capped_backward(model, loss: torch.Tensor, cap: float) -> torch.Tensor:
+    """D-172：今ある勾配（ほかの損失の和）に loss の勾配を足す。loss の勾配の大きさは、今ある勾配の大きさの cap 倍までに縮める（向きは同じ）。
+    掛けた倍率を返す。今ある勾配が 0 なら縮めない"""
+    ps = [q for q in model.parameters() if q.requires_grad]
+    old = [q.grad for q in ps]
+    for q in ps:
+        q.grad = None
+    loss.backward()
+    norm = lambda gs: torch.stack([g.pow(2).sum() for g in gs if g is not None] or [torch.zeros((), device=loss.device)]).sum().sqrt()  # noqa: E731
+    n0, n1 = norm(old), norm([q.grad for q in ps])
+    f = torch.where(n0 > 0, (cap * n0 / n1.clamp(min=1e-12)).clamp(max=1.0), torch.ones_like(n0))
+    for q, g in zip(ps, old):
+        if q.grad is None:
+            q.grad = g
+        else:
+            q.grad.mul_(f)
+            if g is not None:
+                q.grad.add_(g)
+    return f
+
+
 def minibatches(
     idx_all: torch.Tensor, lens: torch.Tensor, size: int, grouped: bool, gen: torch.Generator
 ) -> list[torch.Tensor]:
@@ -213,7 +234,7 @@ def update(
                 pl.update(po)
                 extra.append({f"predict_{k}": getattr(cfg.predict_loss, k) * v for k, v in po.items()})
             # D-099：抜き取り再検証の目標（エポックごとに最初のミニバッチで1回。完了した判断は1回の更新で数十）。D-170：spread なら分けたもの
-            rl = None
+            rl = rc_scale = None
             rc_mb = rc_parts[mbi] if rc_parts is not None else recheck if mbi == 0 else None
             if rc_mb is not None:
                 from .recheck_train import recheck_loss
@@ -230,7 +251,10 @@ def update(
                     gshare |= grad_norms(ex, trunk)
                     if shared_a:
                         gshare_a |= grad_norms(ex, shared_a)
-                el.backward()
+                if "recheck" in ex and cfg.recheck.grad_cap > 0:
+                    rc_scale = capped_backward(model, el, cfg.recheck.grad_cap)
+                else:
+                    el.backward()
                 loss = loss + el.detach()
             if bad:
                 opt.zero_grad(set_to_none=True)
@@ -264,6 +288,10 @@ def update(
                 if rl is not None:
                     parts["loss_recheck_sum"] = rl
                     parts["recheck_minibatches"] = torch.ones((), device=rl.device)
+                if rc_scale is not None:
+                    parts["recheck_grad_scale_sum"] = rc_scale
+                # D-172：モデル全体のクリップに掛かったミニバッチの割合（clip_frac は比のクリップで、別のもの）
+                parts["grad_clipped_frac"] = (gn > p.max_grad_norm).float()
                 for k, v in pl.items():
                     parts[f"loss_predict_{k}"] = v
                 for k in AUX_NAMES:
@@ -287,6 +315,10 @@ def update(
     out.pop("call_entropy_sum", None)
     out.pop("call_below_floor", None)
     nrc = sums.pop("recheck_minibatches", 0.0)
+    if "recheck_grad_scale_sum" in sums:
+        # recheck の勾配に掛けた倍率の平均（1 なら抑えていない）
+        out.pop("recheck_grad_scale_sum", None)
+        out["recheck_grad_scale"] = sums["recheck_grad_scale_sum"] / max(nrc, 1.0)
     out.pop("recheck_minibatches", None)
     rcs = sums.pop("loss_recheck_sum", None)
     out.pop("loss_recheck_sum", None)
