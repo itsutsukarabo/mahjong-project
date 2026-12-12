@@ -144,9 +144,10 @@ def update(
         # D-170：recheck.spread なら完了した判断を全部のミニバッチに分ける（乱数 gen を使うのはこの設定のときだけ）
         rc_parts = None
         if recheck is not None and cfg.recheck.spread:
-            from .recheck_train import split_batch
+            from .recheck_train import repeat_batch, split_batch
 
-            rc_parts = split_batch(recheck, len(mbs), gen)
+            k = cfg.recheck.rows_per_minibatch
+            rc_parts = repeat_batch(recheck, len(mbs), k, gen) if k else split_batch(recheck, len(mbs), gen)
         for mbi, mb in enumerate(mbs):
             t = {k: v[mb] for k, v in rows.t.items()}
             out = forward(model, t, p.bf16)

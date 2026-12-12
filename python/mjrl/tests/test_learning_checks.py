@@ -291,20 +291,21 @@ def test_training_with_spread_puts_recheck_in_many_minibatches(tmp_path):
         calls.append(len(batch["weight"]))
         return orig(model, batch, bf16)
 
-    n: dict[bool, list[int]] = {}
-    for spread in (False, True):
+    n: dict[tuple, list[int]] = {}
+    for spread, rows in ((False, 0), (True, 0), (True, 3)):
         calls.clear()
         cfg = tiny(recheck__enabled=True, recheck__frac=0.05, recheck__reps=2, recheck__max_per_step=2, recheck__spread=spread, samples__every=0,
-                   ppo__minibatch=64)
+                   ppo__minibatch=64, recheck__rows_per_minibatch=rows)
         rt.recheck_loss = count
         try:
-            tr = run_updates(tmp_path / str(spread), cfg, 4)
+            tr = run_updates(tmp_path / f"{spread}{rows}", cfg, 4)
         finally:
             rt.recheck_loss = orig
         assert calls and tr is not None
-        n[spread] = list(calls)
-    assert len(n[False]) <= 4 * cfg.ppo.epochs, "既定は 1 エポックに 1 回"
-    assert len(n[True]) > len(n[False]), "分けると、もっと多くのミニバッチに入る"
+        n[spread, rows] = list(calls)
+    assert len(n[False, 0]) <= 4 * cfg.ppo.epochs, "既定は 1 エポックに 1 回"
+    assert len(n[True, 0]) > len(n[False, 0]), "分けると、もっと多くのミニバッチに入る"
+    assert len(n[True, 3]) >= len(n[True, 0]) and max(n[True, 3]) <= 3, "使い回すと、recheck のある更新のどのミニバッチにも入る"
 
 
 @pytest.mark.parametrize("p3", [False, True])
@@ -434,3 +435,32 @@ def test_training_records_the_recheck_gradient_cap(tmp_path):
         got = [r["recheck_grad_scale"] for r in rows if "recheck_grad_scale" in r]
         assert all(0 <= r["grad_clipped_frac"] <= 1 for r in rows)
         assert (got == []) if cap == 0 else (got and max(got) < 0.5)
+
+
+def test_repeated_recheck_rows_are_used_evenly_and_keep_the_size_of_the_loss():
+    """D-172：どのミニバッチにも同じ数の判断が重なりなしで入り、使う回数がそろう。1 回りの平均は、分けない損失と同じ大きさ"""
+    from mjrl.recheck_train import repeat_batch
+
+    m, rt = recheck_batch(30)
+    rt["t"]["row"] = torch.arange(30)
+    strip = lambda q: {**q, "t": {k: v for k, v in q["t"].items() if k != "row"}}  # noqa: E731
+    sub = repeat_batch(rt, 12, 10, torch.Generator().manual_seed(3))
+    assert len(sub) == 12 and all(len(set(q["t"]["row"].tolist())) == 10 for q in sub)
+    assert np.bincount(torch.cat([q["t"]["row"] for q in sub]).numpy(), minlength=30).tolist() == [4] * 30
+    with torch.no_grad():
+        whole = float(recheck_loss(m, strip(rt), False))
+        assert abs(sum(float(recheck_loss(m, strip(q), False)) for q in sub) / 12 - whole) < 1e-5
+        few = repeat_batch(rt, 3, 100, torch.Generator().manual_seed(3))
+        assert [len(q["weight"]) for q in few] == [30] * 3 and abs(float(recheck_loss(m, strip(few[0]), False)) - whole) < 1e-5
+
+
+def test_repeated_rows_keep_candidate_results_with_their_decision():
+    from mjrl.recheck_train import repeat_batch
+
+    n = 7
+    cr = torch.tensor([i for i in range(n) for _ in range(3)])
+    rt = {"t": {"row": torch.arange(n)}, "target": torch.ones(n, 2), "weight": torch.ones(n), "cand_rows": cr, "cand_acts": cr * 10,
+          "cand_winner": cr[:, None].repeat(1, 2), "cand_deltas": cr[:, None, None].repeat(1, 2, 3)}
+    for q in repeat_batch(rt, 5, 3, torch.Generator().manual_seed(0)):
+        own = q["t"]["row"][q["cand_rows"]]
+        assert torch.equal(q["cand_acts"], own * 10) and len(own) == 9 and q["cand_share"] == pytest.approx(1.0)

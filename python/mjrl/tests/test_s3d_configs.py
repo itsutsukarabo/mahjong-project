@@ -42,6 +42,16 @@ def test_s3d1_is_s3c_with_another_schedule_only():
     assert schedule(c, 450) == pytest.approx((1e-5, 0.0003))
 
 
+def test_s3d2_differs_from_s3d1_only_in_how_recheck_is_learned():
+    d = diff("s3d1", "s3d2")
+    assert d.pop("name") == ("s3d1", "s3d2")
+    d.pop("purpose")
+    assert d == {"recheck.spread": (None, True), "recheck.rows_per_minibatch": (None, 32), "recheck.coef": (None, 0.2),
+                 "recheck.target_floor": (None, 0.05), "recheck.target_floor_se": (None, 2.0)}
+    r = load(CONFIGS / "s3d1.toml").recheck
+    assert (r.spread, r.rows_per_minibatch, r.coef, r.target_floor, r.grad_cap) == (False, 0, 0.5, 0.0, 0.0), "本 1 は今までの形のまま"
+
+
 def test_a_run_can_be_extended_by_a_larger_stop_at_update(tmp_path):
     """stop_at_update だけを大きくして再開すると、続きを学び、見張りが読む config.json も同じ長さになる。ほかの欄は変わらない"""
     def cfg(stop: int, total: int = 2):

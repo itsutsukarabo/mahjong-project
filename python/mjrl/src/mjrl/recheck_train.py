@@ -333,25 +333,34 @@ def split_batch(rt: dict, parts: int, gen: torch.Generator) -> list[dict | None]
     """D-170：完了した判断のまとまりを parts 個（1 エポックのミニバッチの数）に、でたらめな順で分ける（判断の数が足りない所は None）。
     どの判断もちょうど 1 回。`share` ＝ 1 / parts を付け、recheck_loss の分母を「全部の重みの和 × share」にする。
     全部の部分の損失の平均は、分けない損失と同じ（勾配も同じ）"""
+    return [take_batch(rt, ix, parts) if len(ix) else None for ix in torch.randperm(len(rt["weight"]), generator=gen).tensor_split(parts)]
+
+
+def repeat_batch(rt: dict, parts: int, rows: int, gen: torch.Generator) -> list[dict]:
+    """D-172：parts 個のミニバッチのどれにも rows 個ずつ。判断をでたらめに並べて前から取り、足りなくなったら並べ直す（1 つのミニバッチの中に同じ判断は 2 回入らない）。
+    どの判断も同じ見込みの回数だけ使う。大きさは split_batch と同じ数え方（どのミニバッチも「全部の判断の重み付き平均」の見込み）で、1 つのミニバッチの判断が多い分ぶれが小さい"""
     n = len(rt["weight"])
-    dev = rt["weight"].device
-    out: list[dict | None] = []
-    for ix in torch.randperm(n, generator=gen).tensor_split(parts):
-        if not len(ix):
-            out.append(None)
-            continue
-        ix = ix.to(dev)
-        sub = {"t": {k: v[ix] for k, v in rt["t"].items()}, "target": rt["target"][ix], "weight": rt["weight"][ix],
-               "weight_sum": rt["weight"].sum() / parts}
-        if "cand_rows" in rt:
-            # 候補ごとの結果は、行の番号を部分の中の番号に付け替える
-            new = torch.full((n,), -1, dtype=torch.long, device=dev)
-            new[ix] = torch.arange(len(ix), device=dev)
-            c = new[rt["cand_rows"]] >= 0
-            sub |= {"cand_rows": new[rt["cand_rows"][c]], "cand_acts": rt["cand_acts"][c], "cand_winner": rt["cand_winner"][c],
-                    "cand_deltas": rt["cand_deltas"][c], "cand_share": float(c.sum()) * parts / len(rt["cand_rows"])}
-        out.append(sub)
+    rows = min(rows, n)
+    out: list[dict] = []
+    while len(out) < parts:
+        p = torch.randperm(n, generator=gen)
+        out += [take_batch(rt, p[s : s + rows], n / rows) for s in range(0, n - rows + 1, rows)][: parts - len(out)]
     return out
+
+
+def take_batch(rt: dict, ix: torch.Tensor, scale: float) -> dict:
+    """判断 ix（重なりなし）だけのまとまり。損失の分母は「全部の重みの和 ÷ scale」"""
+    n, dev = len(rt["weight"]), rt["weight"].device
+    ix = ix.to(dev)
+    sub = {"t": {k: v[ix] for k, v in rt["t"].items()}, "target": rt["target"][ix], "weight": rt["weight"][ix], "weight_sum": rt["weight"].sum() / scale}
+    if "cand_rows" in rt:
+        # 候補ごとの結果は、行の番号を部分の中の番号に付け替える
+        new = torch.full((n,), -1, dtype=torch.long, device=dev)
+        new[ix] = torch.arange(len(ix), device=dev)
+        c = new[rt["cand_rows"]] >= 0
+        sub |= {"cand_rows": new[rt["cand_rows"][c]], "cand_acts": rt["cand_acts"][c], "cand_winner": rt["cand_winner"][c],
+                "cand_deltas": rt["cand_deltas"][c], "cand_share": float(c.sum()) * scale / len(rt["cand_rows"])}
+    return sub
 
 
 def recheck_loss(model, rt: dict, bf16: bool) -> torch.Tensor:
