@@ -212,3 +212,77 @@ def test_model_outputs_one_logit_per_action_name():
     cfg = tiny()
     m = MjModel(cfg.model, dims_of(mj_py.VecEnv(num_tables=1, seed=0, overrides="[table]\nlength = 'single'")))
     assert forward(m, b, False, critic=False).logits.shape[1] == len(NAMES) == b["mask"].shape[1]
+
+
+def recheck_batch(n: int, seed: int = 0) -> tuple:
+    """小さなモデルと、でたらめな目標・重みの完了した判断 n 個"""
+    cfg = tiny()
+    torch.manual_seed(seed)
+    m = MjModel(cfg.model, dims_of(mj_py.VecEnv(num_tables=1, seed=0, overrides="[table]\nlength = 'single'")))
+    t = env_batch(n)
+    g = torch.Generator().manual_seed(seed)
+    tgt = torch.rand(t["mask"].shape, generator=g) * t["mask"]
+    return m, {"t": t, "target": tgt / tgt.sum(1, keepdim=True), "weight": 0.1 + torch.rand(n, generator=g)}
+
+
+@pytest.mark.parametrize("parts", [1, 5, 40])
+def test_spread_recheck_uses_every_decision_once_and_averages_to_the_whole_loss(parts):
+    """D-170（誤り 2）：分けた部分の損失の平均と勾配の平均が、分けない損失と同じ。判断が部分より少なくてもよい"""
+    from mjrl.recheck_train import split_batch
+
+    m, rt = recheck_batch(30)
+    rt["t"]["row"] = torch.arange(30)
+    sub = split_batch(rt, parts, torch.Generator().manual_seed(3))
+    assert len(sub) == parts
+    assert sorted(i for q in sub if q is not None for i in q["t"]["row"].tolist()) == list(range(30))
+    par = [q for q in m.parameters() if q.requires_grad]
+    strip = lambda q: {**q, "t": {k: v for k, v in q["t"].items() if k != "row"}}  # noqa: E731
+    whole = recheck_loss(m, strip(rt), False)
+    gw = torch.autograd.grad(whole, par, allow_unused=True)
+    loss = sum(recheck_loss(m, strip(q), False) for q in sub if q is not None) / parts
+    gs = torch.autograd.grad(loss, par, allow_unused=True)
+    assert abs(float(whole.detach()) - float(loss.detach())) < 1e-5
+    assert max(float((a - b).abs().max()) for a, b in zip(gw, gs) if a is not None) < 1e-5
+
+
+def test_spread_keeps_candidate_results_with_their_decision():
+    from mjrl.recheck_train import split_batch
+
+    n = 7
+    cr = torch.tensor([i for i in range(n) for _ in range(3)])
+    rt = {"t": {"row": torch.arange(n)}, "target": torch.ones(n, 2), "weight": torch.ones(n), "cand_rows": cr, "cand_acts": cr * 10,
+          "cand_winner": cr[:, None].repeat(1, 2), "cand_deltas": cr[:, None, None].repeat(1, 2, 3)}
+    parts = split_batch(rt, 3, torch.Generator().manual_seed(0))
+    for q in parts:
+        own = q["t"]["row"][q["cand_rows"]]
+        assert torch.equal(q["cand_acts"], own * 10) and torch.equal(q["cand_winner"][:, 0], own) and torch.equal(q["cand_deltas"][:, 0, 0], own)
+        assert len(own) == 3 * len(q["weight"])
+    assert abs(sum(q["cand_share"] for q in parts) / 3 - 1) < 1e-6
+
+
+def test_training_with_spread_puts_recheck_in_many_minibatches(tmp_path):
+    """学習のループで、spread なら recheck の損失が 2 つ以上のミニバッチに入る。既定は 1 エポックに 1 回"""
+    import mjrl.recheck_train as rt
+    from test_mjrl import run_updates
+
+    calls: list[int] = []
+    orig = rt.recheck_loss
+
+    def count(model, batch, bf16):
+        calls.append(len(batch["weight"]))
+        return orig(model, batch, bf16)
+
+    n: dict[bool, list[int]] = {}
+    for spread in (False, True):
+        calls.clear()
+        cfg = tiny(recheck__enabled=True, recheck__frac=0.05, recheck__reps=2, recheck__max_per_step=2, recheck__spread=spread, samples__every=0,
+                   ppo__minibatch=64)
+        rt.recheck_loss = count
+        try:
+            tr = run_updates(tmp_path / str(spread), cfg, 4)
+        finally:
+            rt.recheck_loss = orig
+        assert calls and tr is not None
+        n[spread] = list(calls)
+    assert len(n[False]) <= 4 * cfg.ppo.epochs, "既定は 1 エポックに 1 回"
+    assert len(n[True]) > len(n[False]), "分けると、もっと多くのミニバッチに入る"

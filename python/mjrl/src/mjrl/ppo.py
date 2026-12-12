@@ -119,7 +119,14 @@ def update(
     model.train()
     for epoch in range(p.epochs):
         kls = []
-        for mbi, mb in enumerate(minibatches(idx_all, lens, p.minibatch, p.length_grouped, gen)):
+        mbs = minibatches(idx_all, lens, p.minibatch, p.length_grouped, gen)
+        # D-170：recheck.spread なら完了した判断を全部のミニバッチに分ける（乱数 gen を使うのはこの設定のときだけ）
+        rc_parts = None
+        if recheck is not None and cfg.recheck.spread:
+            from .recheck_train import split_batch
+
+            rc_parts = split_batch(recheck, len(mbs), gen)
+        for mbi, mb in enumerate(mbs):
             t = {k: v[mb] for k, v in rows.t.items()}
             out = forward(model, t, p.bf16)
             logp_all = torch.log_softmax(out.logits, dim=-1)
@@ -205,12 +212,13 @@ def update(
                     po = predict_losses(oe.pred, sub, num_players, keys=("winner", "delta"))
                 pl.update(po)
                 extra.append({f"predict_{k}": getattr(cfg.predict_loss, k) * v for k, v in po.items()})
-            # D-099：抜き取り再検証の目標（エポックごとに最初のミニバッチで1回。完了した判断は1回の更新で数十）
+            # D-099：抜き取り再検証の目標（エポックごとに最初のミニバッチで1回。完了した判断は1回の更新で数十）。D-170：spread なら分けたもの
             rl = None
-            if recheck is not None and mbi == 0:
+            rc_mb = rc_parts[mbi] if rc_parts is not None else recheck if mbi == 0 else None
+            if rc_mb is not None:
                 from .recheck_train import recheck_loss
 
-                rl = recheck_loss(model, recheck, p.bf16)
+                rl = recheck_loss(model, rc_mb, p.bf16)
                 extra.append({"recheck": cfg.recheck.coef * rl})
             bad = False
             for ex in extra:
