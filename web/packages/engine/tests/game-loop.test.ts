@@ -6,7 +6,7 @@ import init, { GameSession, action_name } from "../pkg/mj_wasm.js";
 import { type Engine, runGame } from "../src/game-loop";
 import type { GameMessage, GameUpdate } from "../src/game-protocol";
 import { OnnxOpponent, type Opponent, type PolicyModel, RuleBotOpponent, Timing } from "../src/opponent";
-import { type Clock, DEFAULT_PACING, NO_PACING, Pacer, type Pacing, cryptoRandom } from "../src/pacing";
+import { type Clock, DEFAULT_PACING, NO_PACING, Pacer, type Pacing, REPLACEMENT_MS, cryptoRandom } from "../src/pacing";
 
 beforeAll(async () => {
   await init({ module_or_path: readFileSync(new URL("../pkg/mj_wasm_bg.wasm", import.meta.url)) });
@@ -48,9 +48,27 @@ interface Opts {
   /** 人が返すまでの時間（ms） */
   humanThink?: number;
   opponent?: (s: GameSession) => Opponent;
+  /** 人の選び方（なければ、種から決まる乱数で選択肢のどれか） */
+  human?: Policy;
 }
+type Policy = (s: GameSession, seat: number, choices: string[]) => string;
+
+/** 先に選ぶ行動の種類（あれば）、ほかは RuleBot。crates/mj-wasm の game.rs の a_nuki_… の打ち方（bot・eager）と同じ */
+const prefer =
+  (...kinds: string[]): Policy =>
+  (s, seat, ch) => {
+    for (const k of kinds) {
+      const c = ch.find((x) => x.startsWith(k));
+      if (c) return c;
+    }
+    const a = s.rulebot(seat);
+    return a === "kita" && ch.includes("kita:tsumogiri") ? "kita:tsumogiri" : a;
+  };
+const OWN_CALLS = ["kita", "ankan", "kakan"];
 
 async function play(o: Opts): Promise<{ posts: Post[]; log: string; human: number; pacer: Pacer; actions: string[] }> {
+  // 偽の時計だけで進むと、ほかの仕事（vitest の報告）に回らないので、1 局ごとに譲る
+  await new Promise((r) => setImmediate(r));
   const human = o.seed % 3;
   const s = new GameSession(
     JSON.stringify({ seed: `0x${o.seed.toString(16)}`, human_seat: human, salt: "00112233445566778899aabbccddeeff", game_id: `t${o.seed}`, players: ["a", "b", "c"], engine_git: "test", length: o.length ?? "single" }),
@@ -77,15 +95,16 @@ async function play(o: Opts): Promise<{ posts: Post[]; log: string; human: numbe
       expect(u.from).toBe(total);
       total += u.events.length;
       choices = u.choices ?? [];
-      // 打牌で止まっている（後ろの行がまだない）ときだけ、その打牌への判断
-      const stopped = last(u).type === "dahai" && s.send_plan(total) === "[]";
+      // 打牌・人の抜きと槓で止まっている（後ろの行がまだない）ときだけ、その行動への判断
+      const own = OWN_CALLS.includes(last(u).type) && last(u).actor === human;
+      const stopped = (last(u).type === "dahai" || own) && s.send_plan(total) === "[]";
       posts.push({ t: clock.t, u, opponentsAsked: stopped && (JSON.parse(s.opponents()) as unknown[]).length > 0 });
     },
     human: async () => {
       // 選択肢は post の後に見える（Worker と同じ順）
       await Promise.resolve();
       clock.t += o.humanThink ?? 0;
-      const a = choices[Math.floor(pick() * choices.length)]!;
+      const a = o.human ? o.human(s, human, choices) : choices[Math.floor(pick() * choices.length)]!;
       actions.push(a);
       return a;
     },
@@ -178,14 +197,54 @@ describe("the waits (GAME_UI 9.7)", () => {
     expect(checked).toBeGreaterThan(5);
   }, 60_000);
 
-  it("does not wait after a nuki: it comes together with the replacement draw", async () => {
+  it("after the human's own nuki or kan: shown at once, then the same fixed pause whether or not an opponent could win on it", async () => {
+    // 相手がロンできる種（まれなので決めておく。外れたら game.rs の MJ_SCAN_NUKI=1 で探し直す）と、ふつうの種
+    const CAN_WIN: [number, Policy][] = [...[1124, 10290].map((s): [number, Policy] => [s, prefer("kita")]), ...[1755, 2117, 5764].map((s): [number, Policy] => [s, prefer("kakan", "ankan", "kita", "pon")])];
+    const games: [number, Policy][] = [...CAN_WIN, ...Array.from({ length: 40 }, (_, i): [number, Policy] => [i + 1, prefer("kakan", "ankan", "kita", "pon")])];
+    const run = async (think: () => number) => {
+      const out = { can: [] as number[], cannot: [] as number[], kinds: new Set<string>(), canKinds: new Set<string>(), late: 0 };
+      for (const [seed, human] of games) {
+        const r = await play({ seed, human, think, humanThink: 700, opponent: (s) => ({ name: "t", choose: async (i) => prefer("kita")(s, i.seat, i.choices) }) });
+        out.late += r.pacer.stats.late;
+        r.posts.forEach((p, i) => {
+          const e = last(p.u);
+          const own = p.u.events.filter((x) => OWN_CALLS.includes(x.type as string) && x.actor === r.human);
+          // 人の抜き・槓はいつも update の最後の行で、人が選んですぐ届く
+          expect(own.length).toBeLessThanOrEqual(1);
+          if (own.length === 0) return;
+          expect(e).toBe(own[0]);
+          expect(p.t - r.posts[i - 1]!.t).toBe(700);
+          out.kinds.add(e.type);
+          if (p.opponentsAsked) out.canKinds.add(e.type);
+          (p.opponentsAsked ? out.can : out.cannot).push(r.posts[i + 1]!.t - p.t);
+        });
+      }
+      return out;
+    };
+    const rnd = rng(7);
+    const a = await run(() => 20 + 100 * rnd());
+    console.log(`own nuki and kan: ${a.can.length} that an opponent could win on (${[...a.canKinds]}), ${a.cannot.length} not (${[...a.kinds]})`);
+    expect(a.can.length).toBeGreaterThanOrEqual(5);
+    expect(a.cannot.length).toBeGreaterThan(30);
+    expect([...a.canKinds].sort()).toEqual(["kakan", "kita"]);
+    expect([...a.kinds].sort()).toEqual(["ankan", "kakan", "kita"]);
+    for (const v of [...a.can, ...a.cannot]) expect(v).toBeCloseTo(REPLACEMENT_MS, 6);
+    expect(a.late).toBe(0);
+    // 推論がこの間より長ければ、延びて分かる：late に残る
+    const b = await run(() => 280);
+    expect(Math.min(...b.can)).toBeGreaterThan(REPLACEMENT_MS);
+    for (const v of b.cannot) expect(v).toBeCloseTo(REPLACEMENT_MS, 6);
+    expect(b.late).toBeGreaterThanOrEqual(b.can.length);
+  }, 120_000);
+
+  it("does not wait after an opponent's nuki: it comes together with the replacement draw", async () => {
     let nuki = 0;
     for (let seed = 1; seed <= 60; seed++) {
       const r = await play({ seed });
       for (const p of r.posts) {
         const ty = p.u.events.map((e) => e.type);
         ty.forEach((t, i) => {
-          if (t !== "kita" || (i === ty.length - 1 && p.u.choices?.includes("ron"))) return;
+          if (t !== "kita" || p.u.events[i]!.actor === r.human || (i === ty.length - 1 && p.u.choices?.includes("ron"))) return;
           nuki++;
           expect(["tsumo", "dora", "hora"]).toContain(ty[i + 1]);
         });

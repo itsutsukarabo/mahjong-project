@@ -22,7 +22,8 @@ const MODEL_BASE = new URL("models/", location.href).href;
 /** 1 つの出来事を描いてから次を描くまで（牌が動く時間） */
 const MOVE_MS = 240;
 const botDelay = params.get("botdelay");
-const pacing: Pacing = botDelay === null ? DEFAULT_PACING : { afterDiscard: [Number(botDelay), Number(botDelay)], turn: [Number(botDelay), Number(botDelay)] };
+const fixedWait: [number, number] = [Number(botDelay), Number(botDelay)];
+const pacing: Pacing = botDelay === null ? DEFAULT_PACING : { afterDiscard: fixedWait, turn: fixedWait, replacement: fixedWait };
 const animOn = params.get("anim") !== "0";
 
 const $ = <T extends HTMLElement>(id: string): T => {

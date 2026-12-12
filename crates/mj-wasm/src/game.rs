@@ -151,6 +151,8 @@ pub enum Wait {
     Discard,
     /// 相手の手番（ツモ・ポンの後、行動を見せるまで）
     Turn,
+    /// 人の抜き・暗槓・加槓の後（嶺上のツモか、相手のロンを見せるまで）
+    Replacement,
 }
 
 impl Wait {
@@ -158,6 +160,7 @@ impl Wait {
         match self {
             Wait::Discard => "discard",
             Wait::Turn => "turn",
+            Wait::Replacement => "replacement",
         }
     }
 }
@@ -366,7 +369,8 @@ impl Session {
     /// まだ送っていない行（`from` から後ろ）の送り方（GAME_PROTOCOL §5.1）。相手に選択肢があったかが、分かれ方から分からないようにする：
     /// - 打牌で必ず切る（反応できる席がなくて、次のツモまで続けて進んでいても）。相手のツモ・ポンの後も必ず切る
     ///   （立直中のツモ切りのように、選ぶことなく進んでいても）
-    /// - 残りの行があって、今の判断が相手だけのとき（抜き・槓へのロンを相手が選んでいる）は送らない。
+    /// - 人の抜き・暗槓・加槓の後も必ず切る（ロンできる相手がいてもいなくても。すぐ見せて、いつも同じ間を置く）
+    /// - 残りの行があって、今の判断が相手だけのとき（相手の抜き・槓へのロンを別の相手が選んでいる）は送らない。
     ///   相手の返事が決まってから、嶺上のツモ（またはロン）と一緒に送る
     pub fn send_plan(&self, from: usize) -> Result<Vec<SendStep>, String> {
         let lines = self.seat_events()?;
@@ -375,6 +379,9 @@ impl Session {
             let wait = match e["type"].as_str() {
                 Some("dahai") => Some(Wait::Discard),
                 Some("tsumo" | "pon" | "chi") if e["actor"] != self.human => Some(Wait::Turn),
+                Some("kita" | "ankan" | "kakan") if e["actor"] == self.human => {
+                    Some(Wait::Replacement)
+                }
                 _ => None,
             };
             if wait.is_some() {
@@ -912,14 +919,20 @@ mod tests {
         assert!(with > 100 && without > 1500);
     }
 
-    /// 抜き（と槓）は、相手の返事が決まってから、嶺上のツモかロンと同じ `update` で、待ちなしで送る。
-    /// 人がロンできるときだけ、先に送って聞く
+    /// 相手の抜き（と槓）は、ほかの席の返事が決まってから、嶺上のツモかロンと同じ `update` で、待ちなしで送る。
+    /// 人がロンできるときだけ、先に送って聞く。
+    /// 人の抜き・暗槓・加槓は、ロンできる相手がいてもいなくても、そこで切ってすぐ送り、同じ待ち（`replacement`）を置く
     #[test]
     fn a_nuki_is_sent_with_its_replacement_draw_after_the_others_replied() {
         // 人も相手も、抜けるなら抜く。ほかは RuleBot（抜きへのロンはする。`PASS` なら抜きへのロンを見送る）
         fn after_kita(s: &Session) -> bool {
-            let last = s.game.current_kyoku().events().last();
-            matches!(last, Some(mj_core::event::Event::Kita { .. }))
+            kita_actor(s).is_some()
+        }
+        fn kita_actor(s: &Session) -> Option<u8> {
+            match s.game.current_kyoku().events().last() {
+                Some(mj_core::event::Event::Kita { actor, .. }) => Some(*actor),
+                _ => None,
+            }
         }
         fn bot<const PASS: bool>(s: &Session, seat: u8, ch: &[String]) -> String {
             if PASS && after_kita(s) {
@@ -928,17 +941,32 @@ mod tests {
             let k = ch.iter().find(|c| c.starts_with("kita")).cloned();
             k.unwrap_or_else(|| as_human(s.rulebot(seat).unwrap(), ch))
         }
+        /// 人の加槓に相手がロンできる局面を作る打ち方：加槓・暗槓・抜き・ポンができればする。ほかは RuleBot。
+        /// web/packages/engine/tests/game-loop.test.ts の eager と同じ
+        fn eager(s: &Session, ch: &[String]) -> String {
+            ["kakan", "ankan", "kita", "pon"]
+                .iter()
+                .find_map(|k| ch.iter().find(|c| c.starts_with(k)).cloned())
+                .unwrap_or_else(|| as_human(s.rulebot(s.human_seat()).unwrap(), ch))
+        }
         // 抜きに反応できるのはまれ（1500 局に 1 回ほど）なので、種を決めておく。エンジンが変わって外れたら、
         // MJ_SCAN_NUKI=1 cargo test --release -p mj-wasm a_nuki -- --nocapture で探し直す
-        const ONLY_OPPONENTS: [u64; 3] = [1124, 6071, 7510];
+        const ONLY_OPPONENTS: [u64; 2] = [6071, 7510];
         const HUMAN: [u64; 2] = [4002, 6676];
+        // 人の抜き・加槓（加槓は人が eager で打つ）に相手がロンできる種（game-loop.test.ts でも使う）
+        const OWN_KITA: [u64; 2] = [1124, 10290];
+        const OWN_KAKAN: [u64; 3] = [1755, 2117, 5764];
         if std::env::var("MJ_SCAN_NUKI").is_ok() {
             for seed in 0..12_000u64 {
                 let mut s = Session::new(cfg(seed, (seed % 3) as u8)).unwrap();
                 while !s.is_over() {
                     let p = s.pending();
                     if after_kita(&s) {
-                        eprintln!("seed {seed}: the human is asked: {}", p.human.is_some());
+                        eprintln!(
+                            "seed {seed}: the human is asked: {}, the human's kita: {}",
+                            p.human.is_some(),
+                            kita_actor(&s) == Some(s.human_seat())
+                        );
                     }
                     let mut acts: Vec<(u8, String)> = p
                         .bots
@@ -950,34 +978,85 @@ mod tests {
                     }
                     s.act(&acts).unwrap();
                 }
+                let mut s = Session::new(cfg(seed, (seed % 3) as u8)).unwrap();
+                while !s.is_over() {
+                    let p = s.pending();
+                    let last = s.seat_events().unwrap().last().unwrap().clone();
+                    let t = last["type"].as_str().unwrap();
+                    if ["kita", "ankan", "kakan"].contains(&t) && last["actor"] == s.human_seat() {
+                        eprintln!("seed {seed}: eager: an opponent may win on the human's {t}");
+                    }
+                    let mut acts: Vec<(u8, String)> = p
+                        .bots
+                        .iter()
+                        .map(|(x, c)| (*x, bot::<false>(&s, *x, c)))
+                        .collect();
+                    if let Some(h) = &p.human {
+                        acts.push((s.human_seat(), eager(&s, h)));
+                    }
+                    s.act(&acts).unwrap();
+                }
             }
         }
         let (mut together, mut asked, mut won) = (0, 0, 0);
+        let (mut own_cuts, mut own_kans, mut own_won) = (0, 0, 0);
         let runs = (0..10)
             .chain(ONLY_OPPONENTS)
             .chain(HUMAN)
+            .chain(OWN_KITA)
+            .chain(OWN_KAKAN)
             .flat_map(|seed| [(seed, false), (seed, true)]);
         for (seed, pass) in runs {
             let mut s = Session::new(cfg(seed, (seed % 3) as u8)).unwrap();
             let f = if pass { bot::<true> } else { bot::<false> };
             // 相手だけが抜きに反応できた回数（そのたびに、抜きは送らずに返事を待つ）
             let held = std::cell::Cell::new(0);
+            // 人の抜きに、相手が反応できた回数
+            let own = std::cell::Cell::new(0);
             let opp = |s: &Session, seat: u8, ch: &[String]| {
-                if after_kita(s) && s.pending().human.is_none() {
-                    let sent = s.send_plan(0).unwrap().last().unwrap().to;
-                    assert!(sent < s.seat_events().unwrap().len(), "kita must wait");
+                let lines = s.seat_events().unwrap();
+                let sent = s.send_plan(0).unwrap().last().unwrap().to;
+                let last = lines.last().unwrap();
+                let t = last["type"].as_str().unwrap();
+                if ["kita", "ankan", "kakan"].contains(&t) && last["actor"] == s.human_seat() {
+                    assert_eq!(sent, lines.len(), "the human's {t} is shown at once");
+                    own.set(own.get() + 1);
+                } else if after_kita(s) && s.pending().human.is_none() {
+                    assert!(sent < lines.len(), "kita must wait");
                     held.set(held.get() + 1);
                 }
                 f(s, seat, ch)
             };
-            let sent = send_all(&mut s, &mut |s, ch| f(s, s.human_seat(), ch), &opp);
+            let mut human = |s: &Session, ch: &[String]| {
+                if OWN_KAKAN.contains(&seed) {
+                    eager(s, ch)
+                } else {
+                    f(s, s.human_seat(), ch)
+                }
+            };
+            let sent = send_all(&mut s, &mut human, &opp);
             if ONLY_OPPONENTS.contains(&seed) {
                 assert!(held.get() > 0, "seed {seed}: rerun with MJ_SCAN_NUKI=1");
             }
+            if OWN_KITA.contains(&seed) || OWN_KAKAN.contains(&seed) {
+                assert!(own.get() > 0, "seed {seed}: rerun with MJ_SCAN_NUKI=1");
+            }
             let asked0 = asked;
-            for x in &sent {
+            for (j, x) in sent.iter().enumerate() {
                 let ty = types(&x.u);
                 for (i, t) in ty.iter().enumerate() {
+                    let by_human = x.u["events"][i]["actor"] == s.human_seat();
+                    if by_human && ["kita", "ankan", "kakan"].contains(t) {
+                        // いつもここで切れ、同じ待ち。続き（嶺上のツモ・カンドラ・ロン）は次の `update`
+                        assert_eq!((i + 1, x.wait), (ty.len(), Some(Wait::Replacement)));
+                        assert!(x.u["choices"].is_null() && x.u["over"] == false);
+                        let next = types(&sent[j + 1].u)[0];
+                        assert!(["tsumo", "dora", "hora"].contains(&next), "{next}");
+                        own_cuts += 1;
+                        own_kans += usize::from(*t != "kita");
+                        own_won += usize::from(next == "hora");
+                        continue;
+                    }
                     if *t != "kita" {
                         continue;
                     }
@@ -1001,7 +1080,9 @@ mod tests {
             }
         }
         eprintln!("kita: {together} with the draw, {won} with a ron, {asked} asked the human");
-        assert!(together > 20 && won >= 3);
+        eprintln!("the human's: {own_cuts} cuts ({own_kans} kans), {own_won} with a ron");
+        assert!(together > 20 && won >= 1);
+        assert!(own_cuts > 20 && own_kans > 0 && own_won > 0);
     }
 
     /// 抽選の相手：同じ種・同じ人の行動なら同じ牌譜。乱数は席・判断の番号・種で変わり、0 以上 1 未満で偏らない
