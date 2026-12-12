@@ -282,13 +282,22 @@ class Watch:
             n += 1
         return n
 
-    def finished(self) -> bool:
+    def train_done(self) -> bool:
         """学習が止まった（STOP がある、または上限の更新まで学んだ）"""
         if (self.run / "STOP").exists():
             return True
         st = read_jsonl(self.run / "stats.jsonl")
         cap = self.cfg.stop_at_update
         return bool(cap and st and int(st[-1].get("update", 0)) >= cap)
+
+    def finished(self) -> bool:
+        """学習が止まり、評価の待ち（eval_queue。評価は行を書いてから消す）がなく、測っていない評価の行もない。
+        評価を止めた（STOP_EVAL）なら、残っている待ちはもう評価されないので見ない"""
+        if not self.train_done():
+            return False
+        # 待ち → 行 の順に見る（この間に評価が終わっても、行の方で気づく）
+        waiting = [] if (self.run / "STOP_EVAL").exists() else list((self.run / "eval_queue").glob("u*.pt"))
+        return not waiting and not self.pending()
 
 
 def main() -> None:
@@ -301,19 +310,21 @@ def main() -> None:
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--poll", type=float, default=60.0)
     ap.add_argument("--once", action="store_true", help="いま書かれている評価の行だけ測って終わる")
-    ap.add_argument("--idle-exit", type=float, default=3600.0, help="学習が止まった後、新しい評価の行がこの秒数なければ終わる（最後の評価を待つ）")
+    ap.add_argument("--idle-exit", type=float, default=600.0, help="学習が止まり、評価の待ちも測っていない行もない状態がこの秒数続けば終わる（最後の評価を待つ）")
     a = ap.parse_args()
     # 学習と同時に起動したとき、学習が config.json を書くまで待つ
     while not (Path(a.run) / "config.json").exists():
         time.sleep(a.poll)
     w = Watch(Path(a.run), Path(a.export_root) if a.export_root else None, a.calls_games, a.card_games, a.threads, a.yardstick_games)
-    last = time.time()
+    idle_since = None  # 全部終わっていると初めて分かった時刻
     while True:
         n = w.once()
         if n:
-            last = time.time()
             print(f"stage3_watch: measured {n} eval row(s)", flush=True)
-        if a.once or (w.finished() and time.time() - last > a.idle_exit):
+        if a.once:
+            break
+        idle_since = (idle_since or time.time()) if w.finished() else None
+        if idle_since is not None and time.time() - idle_since > a.idle_exit:
             break
         time.sleep(a.poll)
 

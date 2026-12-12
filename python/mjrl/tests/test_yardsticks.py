@@ -46,6 +46,15 @@ def test_measure_gives_every_item_in_the_screen_shape():
         assert 0 <= x["chosen"] <= x["n"]
         assert (x["share"] is None) == (x["n"] == 0)
         assert x["better"] in ("low", "high") and x["label"]
+        if x["key"] == "comeback_cheap_win":
+            assert x["bands"] == []
+        else:
+            assert sum(q["n"] for q in x["bands"]) == x["n"] and sum(q["chosen"] for q in x["bands"]) == x["chosen"]
+            assert all(q["lo"] - 1e-6 <= q["p_mean"] <= q["hi"] + 1e-6 for q in x["bands"] if q["n"])
+
+
+def test_bands_cover_every_probability():
+    assert [ys.band_of(p) for p in (0.0, 0.0999, 0.1, 0.5, 0.8999, 0.9, 1.0, 1.0000001)] == [0, 0, 1, 2, 2, 3, 3, 3]
 
 
 def test_cheap_wins_need_mangan_and_the_end_of_the_game(monkeypatch):

@@ -11,7 +11,8 @@
    候補 c の良さ A_c ＝ 平均_c − 候補の平均の平均、τ ＝ max(tau_min, tau_mult × 候補の平均の SE の中央値)
 4. 目標：π_target(c) ∝ π_old(c) × exp(A_c／τ)（候補の中で、候補の確率の和は π_old のまま。候補でない行動は π_old のまま）。
    損失 coef × Σ w_i KL(π_target_i ‖ π_θ) ／ Σ w_i、w_i ＝ min(1／q_i, weight_cap)
-5. D-100 のデータ：枝ごとの全員の点数の移動と和了した席を `outcomes` に残す
+5. D-100 のデータ：枝ごとの全員の点数の移動と和了した席は、完了した判断（`Done.winner`・`Done.deltas`、直近 keep_updates 回）に入る。
+   前は全部の枝を `outcomes` にも貯めていた（読む所がなく、1 更新 約 9,000 件・2.1 MB ずつ増え続けた。手順 ⓪ の誤り 8）。今は件数だけ数える
 """
 
 from __future__ import annotations
@@ -110,8 +111,8 @@ class Rechecker:
         self.seed = seed
         self.pending: dict[int, Pending] = {}
         self.done: list[Done] = []
-        # D-100 のデータ：（もとの判断, 候補, 繰り返し, 判断した席, 候補の行動, 全員の点数の移動, 和了した席（なければ -1））
-        self.outcomes: list[tuple] = []
+        # 終わった枝の数（始めから。stats の recheck.outcomes）
+        self.outcomes = 0
         self.stats = {"branched": 0, "branch_tables": 0, "completed": 0, "confident": 0, "branch_rows": 0}
         # D-123：完了した判断の τ と、目標が π_old から動いた大きさ（全変動距離）。種類ごと（この更新の分）。
         # 2026-12-12（オーナーの決定 5 (c)）：動いた向きも（見送りの確率の 目標 − π_old〔見送りが候補のときだけ、ほかは nan〕と、π_old の一番高い行動の 目標 − π_old）
@@ -249,7 +250,7 @@ class Rechecker:
             st = f["stats"]
             deltas = [int(st["score_delta"][s]) for s in range(self.n)]
             winners = [s for s in range(self.n) if st["hora"][s] > 0]
-            self.outcomes.append((int(parent), int(cand), int(rep), int(seat), int(p.cands[cand]), deltas, winners[0] if winners else -1))
+            self.outcomes += 1
             p.winner[cand, rep] = self.n if not winners else (winners[0] - seat) % self.n
             p.deltas[cand, rep] = [deltas[(seat + j) % self.n] for j in range(self.n)]
             if p.got.all():
@@ -297,7 +298,7 @@ class Rechecker:
                 "cand_winner": torch.from_numpy(np.stack(cw)).to(dev), "cand_deltas": torch.from_numpy(np.stack(cd)).to(dev)}
 
     def take_stats(self) -> dict:
-        out = dict(self.stats) | {"pending": len(self.pending), "buffer": len(self.done), "outcomes": len(self.outcomes),
+        out = dict(self.stats) | {"pending": len(self.pending), "buffer": len(self.done), "outcomes": self.outcomes,
                                   "branched_by_kind": {k: int(v) for k, v in zip(STRATA, self.kind_branched)},
                                   "always_rows_ema": round(self.always_rows_ema, 1), "always_taken": int(self.always_taken_cur),
                                   "decisions_by_kind_ema": {k: float(v) for k, v in zip(STRATA, self.kind_rows_ema)}}

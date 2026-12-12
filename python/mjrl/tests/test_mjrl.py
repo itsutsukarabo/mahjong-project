@@ -833,8 +833,11 @@ def test_recheck_branches_are_played_and_trained(tmp_path):
     rows = tr.collector.carry
     assert (rows.table < cfg.env.tables).all()
     # D-100 のデータ：枝ごとの点数の移動と和了した席
-    out = tr.collector.recheck.outcomes
-    assert out and all(len(o[5]) == tr.collector.num_players for o in out)
+    rk = tr.collector.recheck
+    assert rk.done and all(d.deltas.shape == (len(d.cands), 2, tr.collector.num_players) and d.winner.shape == (len(d.cands), 2) for d in rk.done)
+    # 終わった枝は件数だけ数える（貯めない。手順 ⓪ の誤り 8）
+    assert isinstance(rk.outcomes, int) and rk.outcomes >= sum(len(d.cands) * 2 for d in rk.done)
+    assert rc[-1]["outcomes"] == rk.outcomes
 
 
 def test_d101_kan_term_starts_at_zero_and_matches_north_discard():

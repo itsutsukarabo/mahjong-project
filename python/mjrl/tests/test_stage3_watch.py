@@ -6,7 +6,6 @@ import json
 from pathlib import Path
 
 import mj_py
-import pytest
 import torch
 
 from mjrl import stage3_watch as sw
@@ -129,11 +128,24 @@ def test_export_timeout_is_recorded_and_does_not_raise(tmp_path, monkeypatch):
     assert r["ok"] is False and "timeout" in r["error"]
 
 
-@pytest.mark.xfail(strict=True, reason="手順 ⓪ で見つけた誤り（LEARNING_SYSTEM §6）：学習が終わった後の最後の評価を待たずに終わる。s3b の u300 の行がない理由")
-def test_watch_does_not_finish_before_the_last_evaluation_is_written(tmp_path):
-    """学習が上限の更新まで終わっていても、その更新の評価の行がまだ eval.jsonl にない・測っていないなら、終わったことにしない"""
+def test_watch_does_not_finish_before_the_last_evaluation_is_measured(tmp_path):
+    """手順 ⓪ の誤り 7（s3b の u300 の行がない理由）：学習が上限まで終わっていても、最後の更新の評価が待っている・測っていないうちは終わらない"""
     run = make_run(tmp_path)
     (run / "stats.jsonl").write_text(json.dumps({"update": 100}) + "\n", encoding="utf-8")
     rows = (run / "eval.jsonl").read_text(encoding="utf-8").splitlines()
-    (run / "eval.jsonl").write_text(rows[0] + "\n", encoding="utf-8")  # u50 だけ。u100 の評価はまだ
-    assert not sw.Watch(run, None, 0, 0, 1).finished()
+    (run / "eval.jsonl").write_text(rows[0] + "\n", encoding="utf-8")
+    (run / "stage3_watch.jsonl").write_text(json.dumps({"update": 50}) + "\n", encoding="utf-8")
+    (run / "eval_queue").mkdir()
+    q = run / "eval_queue" / "u0000100.pt"
+    q.write_bytes(b"x")
+    w = sw.Watch(run, None, 0, 0, 1)
+    assert w.train_done() and not w.finished(), "u100 の評価が待っている"
+    (run / "eval.jsonl").write_text("\n".join(rows) + "\n", encoding="utf-8")
+    q.unlink()
+    assert not w.finished(), "評価は終わったが、まだ測っていない"
+    (run / "stage3_watch.jsonl").write_text('{"update": 50}\n{"update": 100}\n', encoding="utf-8")
+    assert w.finished()
+    q.write_bytes(b"x")
+    assert not w.finished()
+    (run / "STOP_EVAL").write_text("x", encoding="utf-8")
+    assert w.finished(), "評価を止めたら、残った待ちは見ない"

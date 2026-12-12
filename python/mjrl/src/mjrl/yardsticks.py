@@ -12,7 +12,10 @@
   kuitan_tenpai_pon     ポンすると喰いタンで役の付く聴牌になる判断で、ポンする（probes.pon の post_tenpai_yaku_any = kuitan）
   meaningless_pon       役牌の道も役の形（タンヤオ・混一色・対々和）もないポン（probes.pon の meaningless_no_shape）で、ポンする。良い手は見送り
 
-書き方（配信の画面がそのまま読める形）：{"games", "kyokus", "mode", "items": [{"key", "label", "n", "chosen", "share", "p_mean", "better"}]}
+書き方（配信の画面がそのまま読める形）：{"games", "kyokus", "mode", "items": [{"key", "label", "n", "chosen", "share", "p_mean", "better", "bands"}]}
+  bands ＝ その手の確率の帯（BANDS）ごとの数・選んだ数・確率の平均（オーナー 2026-12-13、D-170）。全体の割合を下げれば良いとは限らないものがある：
+  オーラス 1 位の立直は、確率 0.9 以上の帯では立直とダマに差がなく（+0.005 ±0.006、878 場面、u560）、0.1 未満の帯ではダマが良い（−0.032 ±0.011、478 場面）。3 位は 0.1 未満の帯で
+  立直が良い（+0.034 ±0.012、485 場面）。確率のない comeback_cheap_win は空
   share ＝ その手を選んだ割合（chosen / n、n = 0 なら null）、p_mean ＝ その手の確率の平均、better ＝ 割合が "low"（低い方が良い）か "high"
 """
 
@@ -27,6 +30,7 @@ from .probes.common import NAMES, policy
 from .probes.pon import DAIMINKAN, HEAD, N, PASS, scene_of
 from .stage3 import KState, rule_ranks
 
+BANDS = ((0.0, 0.1), (0.1, 0.5), (0.5, 0.9), (0.9, 1.0))
 WIN = [i for i, h in enumerate(HEAD) if h in ("ron", "tsumo")]
 REACH = HEAD == "reach"
 ITEMS = (
@@ -37,6 +41,11 @@ ITEMS = (
     ("kuitan_tenpai_pon", "喰いタンの聴牌のポン", "high"),
     ("meaningless_pon", "意味のないポン", "low"),
 )
+
+
+def band_of(p: float) -> int:
+    """確率の帯の番号（下を含み上を含まない。最後の帯だけ 1.0 を含む）"""
+    return next((j for j, (_, hi) in enumerate(BANDS) if p < hi), len(BANDS) - 1)
 
 
 def riichi_key(mask: np.ndarray, scores: np.ndarray, info: np.ndarray, seat: int) -> str | None:
@@ -84,6 +93,7 @@ def measure(model, cfg: Config, games: int, seed: int, tables: int = 64, threads
                        overrides=ov, schedule=sched, debug_obs=True, record_logs=True)
     layout = {n: (o, d) for n, o, d in env.policy_layout}
     acc = {k: [0, 0, 0.0] for k, _, _ in ITEMS}  # 数・選んだ数・確率の和
+    band = {k: [[0, 0, 0.0] for _ in BANDS] for k, _, _ in ITEMS}
     kyokus: set[tuple[int, int]] = set()
     b = env.observe()
     while True:
@@ -108,14 +118,18 @@ def measure(model, cfg: Config, games: int, seed: int, tables: int = 64, threads
                 if sc is not None:
                     hits += [(q, np.array(sc["pons"])) for q in pon_keys(sc, bool(mask[DAIMINKAN]))]
             for key, sel in hits:
-                a = acc[key]
-                a[0] += 1
-                a[1] += int(act in sel)
-                a[2] += float(probs[i][sel].sum())
+                ps = float(probs[i][sel].sum())
+                for a in (acc[key], band[key][band_of(ps)]):
+                    a[0] += 1
+                    a[1] += int(act in sel)
+                    a[2] += ps
         b = env.step(b["decision_id"], acts.astype(np.int64))
     items = []
     for key, label, better in ITEMS:
         n, c, p = acc[key]
         items.append({"key": key, "label": label, "n": n, "chosen": c, "share": round(c / n, 4) if n else None,
-                      "p_mean": round(p / n, 4) if n and key != "comeback_cheap_win" else None, "better": better})
+                      "p_mean": round(p / n, 4) if n and key != "comeback_cheap_win" else None, "better": better,
+                      "bands": [] if key == "comeback_cheap_win" else [
+                          {"lo": lo, "hi": hi, "n": m, "chosen": q, "p_mean": round(x / m, 4) if m else None}
+                          for (lo, hi), (m, q, x) in zip(BANDS, band[key])]})
     return {"games": games, "kyokus": len(kyokus), "mode": "greedy", "items": items}
