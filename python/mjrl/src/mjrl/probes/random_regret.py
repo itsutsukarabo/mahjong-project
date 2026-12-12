@@ -162,7 +162,9 @@ def build(a) -> None:
     mp = out / "set.json"
     if mp.exists():
         assert json.loads(mp.read_text(encoding="utf-8")) == meta, "同じフォルダに別の設定の場面がある"
-    write(mp, meta)
+    elif a.shard == 0:
+        # 何本かで並べて作るとき、同時に書くとぶつかるので、最初の 1 本だけが書く
+        write(mp, meta)
     cfg, model, _, _ = load(Path(a.run), Path(a.ckpt))
     ranker = load_ranker(Path(a.ckpt), cfg, N)
     for bi, gs in enumerate(blocks(a.games, a.block)):
