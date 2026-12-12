@@ -36,6 +36,8 @@ def read(d: Path) -> tuple[dict, np.ndarray, dict[str, torch.Tensor]]:
         t[name] = fl[:, o:o + w]
         o += w
     t["reward_coef"] = t["reward_coef"][:, 0]
+    for k in ("opp_facts", "opp_facts_ext"):
+        t[k] = t[k].reshape(n, 3, -1)
     st = raw("state", "<i4").reshape(n, 12)
     t |= {"seat": st[:, 0], "kyoku_start_scores": st[:, 1:5], "kyoku_start_info": st[:, 5:10], "kyotaku_now": st[:, 10], "reward_base": st[:, 11]}
     t["events"] = raw("events", "<i2").reshape(n, -1, 6)
