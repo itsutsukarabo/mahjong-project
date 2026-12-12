@@ -320,3 +320,32 @@
 - **見積もり**：1 更新の中央値は s3c で 75 秒、300 更新で 6.3 時間（実際の合計 6.6 時間）。3 本で約 20 時間と評価。新しい観測での遅れは未実測（手順 4 の `obs_bench` で測る）。
   GPU は s3c で最大 12.2 GB（全体、D-138 の 13 GB 以下）。学習のプロセスのメモリは最大 23.6 GB（D-167）。1 本ずつ順に回す
 - **途中で止める条件**：評価の頭の検品（今の `heads_stop`）は今のまま。`target_kl` 0.02 はエポックの終わりに見て次のエポックをやめる仕組みなので、エポック 1 の今の設定では何も止めない（`ppo.py` の `update`）。KL は見張りで見る。3 は始めの手が u560 と同じことを回す前に確かめる
+
+### 11.3 学習の再起動と配信の再開の手順（2026-12-13、準備だけ。始めるのはオーナーの合図の後）
+コマンドは `C:/Users/tetsu/mahjong-project` で回す。長いものは全部 `tools/launch_hidden.py` で（端末のタブに残さない、DEV_SETUP §7）。`PY=C:/Users/tetsu/mahjong-project/.venv/Scripts/python.exe`
+
+1. **学習フォルダを最新の main に**：`.venv` を使うプロセスがないことを確かめてから `git pull --ff-only` → `python -m uv sync --reinstall-package mj-py` →
+   `$PY -m pytest python/mjrl/tests/test_s3d_configs.py python/mjrl/tests/test_learning_checks.py -q`。3 本とも誤り 9 の直しが要るので必ず行う。
+   観測は変わらない：fb2eb9d のビルドと新しいビルドで、同じ種・同じ行動の 44,800 行ずつ（天鳳三麻・雀魂三麻）、33 個の配列がすべて同じ（2026-12-13 実測。新しいビルドにだけある
+   `reward_preset_ids` はモデルの入力ではない）
+2. **学習と評価**（見張り役が両方を起動する）：
+   `python tools/launch_hidden.py --name s3d1 --log runs/launch_logs/s3d1 --pids runs/launch_pids.jsonl --cwd C:/Users/tetsu/mahjong-project -- $PY -m mjrl.watchdog --config python/mjrl/configs/s3d1.toml --run-dir runs/s3d1 --hours 20`
+   最初の数更新で、`stats.jsonl` の `lr`（3e-5 から）・`host_mem`・GPU のメモリ・`approx_kl`・`recheck` の行の数を確かめる
+3. **見張り**（どれも CPU。`--cpu` を付ける）：
+   - `… --name s3d1_watch --log runs/launch_logs/s3d1_watch … --cpu -- $PY -m mjrl.stage3_watch --run runs/s3d1 --export-root C:/Users/tetsu/mj-exports-next --branch-ref runs/branch_ref/v2.pt`
+   - `… --name s3d1_predict --log runs/launch_logs/s3d1_predict … --cpu -- $PY -m mjrl.predict_monitor --run runs/s3d1 --baseline runs/s3_ref/u560_h.pt --fixed-model runs/s3_ref/u560.pt --ranker-ckpt runs/s3/ckpt/u0000560.pt`
+   - `… --name s3d1_tenpai --log runs/launch_logs/s3d1_tenpai … --cpu -- $PY -m mjrl.tenpai_watch --run runs/s3d1`
+4. **配信の牌譜を作るサーバー**：新しいポート **8793**（試しで使った番号で、今は空いている。127.0.0.1 だけ、環境は `.venv-stream`、CPU）
+   `… --name stream8793 --log runs/stream_logs/8793 … --cpu -- C:/Users/tetsu/mahjong-project/.venv-stream/Scripts/python.exe -m mjrl.stream_gen serve --run runs/s3d1 --out stream_s3d1 --port 8793 --threads 2 --prefill 3`
+   - 起動は `runs/s3d1/ckpt/u0000010.pt` ができてから（それまで打つモデルがない）。新しいチェックポイントは自動で読み替える
+   - `.venv-stream` の mj-py は 2026-12-12 18:43 に作ったもので、注釈の欄（rank・value_outlook・gap・全員の pt）はそろっている。**ただし `mjrl` は `C:/Users/tetsu/mahjong-stream`（c8eda3a）を読む。**
+     候補の「選んだ手との差」（`vs_chosen_pt`、D-166 の 4）はこの版にないので、配信に出すなら、そのフォルダを新しい main に進めてから起動する
+   - 確かめ：`/api/status` の `run` が s3d1、`ready` が 0 でない、`last_error` がない
+5. **配信の画面**（オーナーが起動し直す）：`pnpm --filter @mj/stream serve -- --run C:/Users/tetsu/mahjong-project/runs/s3 --run C:/Users/tetsu/mahjong-project/runs/s3d1 --gen http://127.0.0.1:8793`
+   （s3 の u560 から続くので、レーティングの線がつながるよう前に s3 を書く。8793 番が動く前に画面を開いても、保存した牌譜を流して待つ）
+6. **止めるとき**：記録した PID を `launch_hidden.same_process` で確かめてから、学習は `runs/s3d1/STOP` を置く、配信は `stream_gen stop --out stream_s3d1`
+
+**GPU とメモリの見積もり**（s3c の実測から）
+- GPU：全体の最大 12.2 GB（D-138 の 13 GB 以下）。s3d1 は s3c と同じ大きさのモデル・ミニバッチなので同じ見込み［推測］。配信と見張りは CPU なので足さない
+- PC のメモリ：学習のプロセスの最大 23.6 GB、空きの最小 10.4 GB（u42）。重ねる調べに使えるのは「一番の膨らみのときの空き − 8 GB」で、s3c の終わりの 100 更新の中央値では 11.0 − 8 ＝ **約 3 GB**
+  （配信のサーバー 3 本 ＋ そのころの調べが動いていた値）。配信のサーバーは 1 本で約 3.3 GB なので、2 本止めれば約 6.6 GB 増える。始める直前に測り直す
