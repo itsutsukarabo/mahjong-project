@@ -50,7 +50,7 @@ pnpm --filter @mj/stream serve -- --run C:/Users/<you>/mahjong-project/runs/s2c
 | `anim` | 1 | 0 でアニメーションを切る |
 | `reads` | 1 | `0` で AI の読み（聴牌・和了・放銃の確率・カードの中の読みと見立ての表、§3.2.1・§3.2.3）を出さない |
 | `selfmelds` | `row` | 下の席の副露・北の置き場（§3.1）：既定は手牌と晒した牌の 1 つのかたまり（REPLAY_UI §3.1）。`side` は卓の右の余白に積む前の案、`above` は手牌の上の段 |
-| `handblock`・`meldfit` | `center`・`pon` | 手牌と晒した牌の置き方（REPLAY_UI §3.1）：既定は案 B（2026-12-12 オーナーの決定）、`meldfit=kan` で案 A、`handblock=ends` で 2026-12-10 の形（牌譜再生画面にも同じ引数。対戦モードは既定が案 A のまま：REPLAY_UI §3.1） |
+| `handblock`・`meldfit` | `center`・`pon` | 手牌と晒した牌の置き方（REPLAY_UI §3.1）：既定は案 B（2026-12-12 オーナーの決定）、`meldfit=kan` で案 A、`handblock=ends` で 2026-12-10 の形（牌譜再生画面・対戦モードにも同じ引数と既定：REPLAY_UI §3.1） |
 | `oppunits` | 18 | 高さ 800px 以下の画面での、他家の手牌の帯の長さ（牌の幅の何枚分か。小さいほど他家の牌が大きい。§3.2.2） |
 | `seat` | 学習している席 | 下に置く席（手牌の下の帯の AI の判断はこの席のもの。判断カードは全席）。指定がなければ牌譜ごとに、`players` の name が「<今の実験>@u…」の席（学習しているモデル）、なければ席 0。1局の間は変えない |
 | `page` | `rotate` | `rotate`：打ち方のグラフ → 打ち方の指標 → ③ の見張り（あれば）の順に（指標がまだなければグラフのまま）。`charts`・`behavior`・`stage3`：その 1 つだけ |
