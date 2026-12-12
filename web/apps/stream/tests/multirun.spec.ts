@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Page, expect, test } from "@playwright/test";
+import { testPort } from "./ports";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const app = join(here, "..");
@@ -116,7 +117,7 @@ test.beforeAll(async ({}, info) => {
   run2 = makeRun(root, "s1b3", "s1b3", "1b", T1, 20, [10, "mjpy-777-7"], ["pool@u5", "s1b3@u10", "rulebot"]);
   // 設定ファイル：run に実験のフォルダを段の順に（相対パスは設定ファイルの場所から）
   writeFileSync(join(root, "stream.config.json"), JSON.stringify({ run: ["s1a3", "s1b3"], poll: 150 }));
-  const port = 5290 + info.workerIndex;
+  const port = testPort(5290, info.workerIndex);
   base = `http://127.0.0.1:${port}`;
   server = (await startServer(["--config", join(root, "stream.config.json"), "--port", String(port)])).proc;
 });
@@ -144,7 +145,7 @@ const panelFits = (page: Page) =>
   });
 
 test("the server takes --run more than once", async ({}, info) => {
-  const { proc, out } = await startServer(["--run", run1, "--run", run2, "--port", String(5390 + info.workerIndex)]);
+  const { proc, out } = await startServer(["--run", run1, "--run", run2, "--port", String(testPort(5390, info.workerIndex))]);
   proc.kill();
   expect(out).toContain("runs 2");
 });

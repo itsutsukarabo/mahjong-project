@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Page, expect, test } from "@playwright/test";
+import { testPort } from "./ports";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const app = join(here, "..");
@@ -104,7 +105,7 @@ test.beforeAll(async ({}, info) => {
   putSample(20, "mjpy-777-100000002.fresh");
   putSample(20, "mjpy-777-0.fixed");
   putSample(20, "mjpy-777-100000003.fresh");
-  const port = 5690 + info.workerIndex;
+  const port = testPort(5690, info.workerIndex);
   base = `http://127.0.0.1:${port}`;
   server = spawn(process.execPath, [join(app, "server", "main.ts"), "--run", root, "--port", String(port), "--poll", "150", "--dist", dist, "--gen", `http://127.0.0.1:${genPort}`, "--gen-timeout", "1500"], { stdio: ["ignore", "pipe", "pipe"] });
   server.stdout!.on("data", (d: Buffer) => out.push(...String(d).split(/\r?\n/).filter((l) => l.trim())));

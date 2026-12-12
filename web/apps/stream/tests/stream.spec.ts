@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Page, expect, test } from "@playwright/test";
+import { testPort } from "./ports";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const app = join(here, "..");
@@ -72,7 +73,7 @@ test.beforeAll(async ({}, info) => {
   writeFileSync(join(run, "stats.jsonl"), `${[1, 2, 3, 4, 5].map((u) => statsRow(u)).join("\n")}\n{"update": 6, "time"`); // 最後の行は書きかけ
   putSample(run, 5, "mjpy-777-1", "greedy");
   putSample(run, 5, "mjpy-777-2", "sample");
-  const port = 5190 + info.workerIndex;
+  const port = testPort(5190, info.workerIndex);
   base = `http://127.0.0.1:${port}`;
   server = spawn(process.execPath, [join(app, "server", "main.ts"), "--gen", "none", "--run", run, "--port", String(port), "--poll", "150", "--dist", dist], { stdio: ["ignore", "pipe", "pipe"] });
   await new Promise<void>((resolve, reject) => {

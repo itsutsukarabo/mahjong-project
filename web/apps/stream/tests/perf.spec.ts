@@ -10,6 +10,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Page, expect, test } from "@playwright/test";
 import type { PerfSummary } from "../src/perf";
+import { testPort } from "./ports";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const app = join(here, "..");
@@ -42,7 +43,7 @@ test.beforeAll(async ({}, info) => {
     copyFileSync(join(fixtures, `${src}.mjlog.jsonl`), join(d, `${name}.mjlog.jsonl`));
     copyFileSync(join(fixtures, `${src}.annot.jsonl`), join(d, `${name}.annot.jsonl`));
   }
-  const port = 5790 + info.workerIndex;
+  const port = testPort(5790, info.workerIndex);
   base = `http://127.0.0.1:${port}`;
   server = spawn(process.execPath, [join(app, "server", "main.ts"), "--gen", "none", "--run", run, "--port", String(port), "--dist", dist], { stdio: ["ignore", "pipe", "pipe"] });
   await new Promise<void>((resolve, reject) => {

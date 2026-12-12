@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Page, expect, test } from "@playwright/test";
+import { testPort } from "./ports";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const app = join(here, "..");
@@ -44,7 +45,7 @@ test.beforeAll(async ({}, info) => {
     mkdirSync(join(run, "samples", u!), { recursive: true });
     for (const x of ["mjlog", "annot"]) copyFileSync(join(fixtures, `${src}.${x}.jsonl`), join(run, "samples", u!, `${name}.${x}.jsonl`));
   }
-  const port = 6490 + info.workerIndex;
+  const port = testPort(6490, info.workerIndex);
   base = `http://127.0.0.1:${port}`;
   server = spawn(process.execPath, [join(app, "server", "main.ts"), "--gen", "none", "--run", run, "--port", String(port), "--poll", "150", "--dist", dist], { stdio: ["ignore", "pipe", "pipe"] });
   await new Promise<void>((resolve, reject) => {

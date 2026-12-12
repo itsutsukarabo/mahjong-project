@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Page, expect, test } from "@playwright/test";
+import { testPort } from "./ports";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const app = join(here, "..");
@@ -56,7 +57,7 @@ test.beforeAll(async ({}, info) => {
     for (const x of ["mjlog", "annot"]) copyFileSync(join(fixtures, `${fx}.${x}.jsonl`), join(run, "samples", u, `${name}.${x}.jsonl`));
   }
   // 7390 番台（Chrome が通さない番号・配信の 5180・8790 を避ける）
-  const port = 7390 + info.workerIndex;
+  const port = testPort(7390, info.workerIndex);
   base = `http://127.0.0.1:${port}`;
   server = spawn(process.execPath, [join(app, "server", "main.ts"), "--gen", "none", "--run", run, "--port", String(port), "--poll", "150", "--dist", dist], { stdio: ["ignore", "pipe", "pipe"] });
   await new Promise<void>((resolve, reject) => {

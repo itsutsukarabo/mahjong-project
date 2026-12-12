@@ -12,6 +12,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Page, expect, test } from "@playwright/test";
 import { withMockVsChosen } from "./mock-pt";
+import { testPort } from "./ports";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const app = join(here, "..");
@@ -64,7 +65,7 @@ test.beforeAll(async ({}, info) => {
     writeFileSync(join(run, "samples", u, `${name}.annot.jsonl`), fx === "rl-s3-pt" ? withMockVsChosen(annot) : annot);
   }
   // 7490 番台（Chrome が通さない番号・配信の 5180・8790 を避ける）
-  const port = 7490 + info.workerIndex;
+  const port = testPort(7490, info.workerIndex);
   base = `http://127.0.0.1:${port}`;
   server = spawn(process.execPath, [join(app, "server", "main.ts"), "--gen", "none", "--run", run, "--port", String(port), "--poll", "150", "--dist", dist], { stdio: ["ignore", "pipe", "pipe"] });
   await new Promise<void>((resolve, reject) => {

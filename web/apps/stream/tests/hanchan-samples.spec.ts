@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
+import { testPort } from "./ports";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const app = join(here, "..");
@@ -37,7 +38,7 @@ test.beforeAll(async ({}, info) => {
       .split("\n")
       .map((l) => JSON.parse(l) as unknown);
   let next = 0;
-  const genPort = 6890 + info.workerIndex;
+  const genPort = testPort(6890, info.workerIndex);
   gen = createServer((req, res) => {
     res.writeHead(200, { "content-type": "application/json" });
     if (req.url === "/api/status") return res.end(JSON.stringify({ model: "s3@u0", model_update: 0, stage: "3", stage_label: "③", ready: 3, generated: next, last_generated_at: null, last_error: null }));
@@ -47,7 +48,7 @@ test.beforeAll(async ({}, info) => {
     res.end(JSON.stringify({ ...meta, mjlog: rows(`${g.game_id}.greedy.mjlog.jsonl`), annot: rows(`${g.game_id}.greedy.annot.jsonl`) }));
   });
   await new Promise<void>((r) => gen!.listen(genPort, "127.0.0.1", r));
-  const port = 6990 + info.workerIndex;
+  const port = testPort(6990, info.workerIndex);
   base = `http://127.0.0.1:${port}`;
   server = spawn(process.execPath, [join(app, "server", "main.ts"), "--gen", `http://127.0.0.1:${genPort}`, "--run", run, "--port", String(port), "--poll", "150", "--dist", dist], { stdio: ["ignore", "pipe", "pipe"] });
   await new Promise<void>((resolve, reject) => {

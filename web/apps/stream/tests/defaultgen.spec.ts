@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Page, expect, test } from "@playwright/test";
+import { testPort } from "./ports";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const app = join(here, "..");
@@ -92,7 +93,7 @@ test.beforeAll(async ({}, info) => {
       writeFileSync(join(d, `${name}.annot.jsonl`), ANNOT);
     }
   }
-  const port = 6090 + info.workerIndex;
+  const port = testPort(6090, info.workerIndex);
   base = `http://127.0.0.1:${port}`;
   // --gen は渡さない（既定でつなぐ）。既定の先だけを試験用のポートに替える
   server = spawn(process.execPath, [join(app, "server", "main.ts"), "--run", run, "--port", String(port), "--poll", "150", "--dist", dist, "--gen-timeout", "1500"], {

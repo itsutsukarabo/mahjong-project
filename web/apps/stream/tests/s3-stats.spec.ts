@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Page, expect, test } from "@playwright/test";
+import { testPort } from "./ports";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const app = join(here, "..");
@@ -79,8 +80,8 @@ test.beforeAll(async ({}, info) => {
   dist = join(app, `dist-test-s3stats-${info.workerIndex}`);
   execSync(`pnpm exec vite build --outDir ${dist} --emptyOutDir`, { cwd: app, stdio: "ignore" });
   // 7090 番台・7190 番台（Chrome が通さない番号・配信の 5180・8790 を避ける）
-  await start("with", 7090 + info.workerIndex);
-  await start("without", 7190 + info.workerIndex);
+  await start("with", testPort(7090, info.workerIndex));
+  await start("without", testPort(7190, info.workerIndex));
 });
 
 test.afterAll(() => {

@@ -1,5 +1,11 @@
 import { defineConfig, devices } from "@playwright/test";
 import { streamProjects } from "../stream/playwright.project";
+import { pwPort } from "../stream/tests/ports";
+
+// 牌譜再生・対戦の画面を出すサーバーの番号（GAME_UI §8.5 S1-0）。既定は 4173 番。2 つの作業フォルダから同時に回すときは
+// MJ_PW_PORT で変える（対戦のセッションは 4192 番）。配信のテストが起動するサーバーは MJ_PW_PORT_OFFSET でずらす（tests/ports.ts）
+const port = pwPort();
+const base = `http://localhost:${port}`;
 
 // 2つの画面の大きさで回す（docs/spec/REPLAY_UI.md §9）：PC の横画面 1440×900 と、スマホの縦画面 390×844（devicePixelRatio 2、タッチ）。
 // 画面のスナップショット（tests/__screenshots__/<名前>-<project>.png）は CI の ubuntu-24.04 で撮ったものを正とする
@@ -12,7 +18,7 @@ export default defineConfig({
   expect: { toHaveScreenshot: { maxDiffPixelRatio: 0.002, animations: "disabled" } },
   reporter: [["list"], ["html", { open: "never" }]],
   use: {
-    baseURL: "http://localhost:4173",
+    baseURL: base,
     launchOptions: { args: process.env.CI ? [] : ["--disable-gpu"] },
   },
   projects: [
@@ -25,9 +31,11 @@ export default defineConfig({
     // 重さのテスト（stream-perf）は pc・phone・配信画面のテストが全部終わってから一人で回す
     ...streamProjects("replay", ["pc", "phone"]),
   ],
+  // 出ているサーバーが、この作業フォルダの dist を出しているか（別の作業フォルダの画面を拾っていないか）を最初に確かめる
+  globalSetup: "./tests/global-setup.ts",
   webServer: {
-    command: "pnpm preview",
-    url: "http://localhost:4173",
+    command: port === 4173 ? "pnpm preview" : `pnpm exec vite preview --port ${port} --strictPort`,
+    url: base,
     reuseExistingServer: !process.env.CI,
     timeout: 60_000,
   },

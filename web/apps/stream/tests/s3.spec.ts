@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Page, expect, test } from "@playwright/test";
+import { testPort } from "./ports";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const app = join(here, "..");
@@ -58,7 +59,7 @@ test.beforeAll(async ({}, info) => {
     annot.map((a) => JSON.stringify({ ...a, predict: a.predict ? { ...a.predict, candidates: a.predict.candidates?.map((c) => ({ ...c, rank: { probs: MOCK, expected: MOCK_EXP } })) } : undefined })).join(String.fromCharCode(10)) + String.fromCharCode(10),
   );
   // 6697 番は Chrome が通さない（ERR_UNSAFE_PORT。CI の worker 7 で当たった）ので 6790 番台に
-  const port = 6790 + info.workerIndex;
+  const port = testPort(6790, info.workerIndex);
   base = `http://127.0.0.1:${port}`;
   server = spawn(process.execPath, [join(app, "server", "main.ts"), "--gen", "none", "--run", run, "--port", String(port), "--poll", "150", "--dist", dist], { stdio: ["ignore", "pipe", "pipe"] });
   await new Promise<void>((resolve, reject) => {

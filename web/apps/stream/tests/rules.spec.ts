@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
+import { testPort } from "./ports";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const app = join(here, "..");
@@ -40,7 +41,7 @@ test.beforeAll(async ({}, info) => {
   writeFileSync(join(root, "stats.jsonl"), `${stats.join("\n")}\n`);
   putSample(10, "mjpy-777-1", false);
   putSample(20, "mjpy-777-2", true); // 一番新しい牌譜が、新しい版のルール
-  const port = 5490 + info.workerIndex;
+  const port = testPort(5490, info.workerIndex);
   base = `http://127.0.0.1:${port}`;
   server = spawn(process.execPath, [join(app, "server", "main.ts"), "--gen", "none", "--run", root, "--port", String(port), "--poll", "150", "--dist", dist], { stdio: ["ignore", "pipe", "pipe"] });
   await new Promise<void>((resolve, reject) => {
