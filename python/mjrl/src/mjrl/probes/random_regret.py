@@ -133,7 +133,7 @@ def build(a) -> None:
     ranker = load_ranker(Path(a.ckpt), cfg, N)
     for bi, gs in enumerate(blocks(a.games, a.block)):
         p = out / f"scenes_{bi:04d}.json"
-        if p.exists():
+        if p.exists() or bi % a.shards != a.shard:
             continue
         t0, info = time.time(), {}
 
@@ -240,6 +240,9 @@ def main() -> None:
     b.add_argument("--frac", type=float, default=0.02)
     b.add_argument("--reps", type=int, default=32)
     b.add_argument("--block", type=int, default=16)
+    # 何本かに分けて並べて作るとき（区画の番号を shards で割った余りが shard のものだけ。結果は分け方によらない）
+    b.add_argument("--shards", type=int, default=1)
+    b.add_argument("--shard", type=int, default=0)
     c = sub.add_parser("choose")
     c.add_argument("--set", required=True)
     c.add_argument("--run", required=True)
