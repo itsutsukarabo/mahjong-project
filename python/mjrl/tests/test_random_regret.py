@@ -64,3 +64,46 @@ def test_summary_uses_extra_actions():
     assert d["regret"][0] == 1.0 and d["gain"][0] == 0.0
     c = rr.summarize(base, {"0-0-1-0": {"act": 11, "extra": {"acts": [11], "val": [[3.0] * 4]}}})["pon"]
     assert c["gain"][0] == 3.0 and c["regret"][0] == 0.0 and c["same_as_driver"] == 0.0
+
+
+def test_stratified_set_contains_the_uniform_one_and_counts_the_population():
+    """層別：種類ごとの割合で選ぶ。割合の小さい組の場面は必ず含まれ、分岐の値も同じ。もとの判断の数を種類ごとに数える"""
+    cfg = cfg_s3()
+    m = tiny_model(cfg)
+    kinds = {}
+
+    def want(sid, row, legal, act, p):
+        kinds[sid] = rr.kind_of(row["mask"][0])
+        return [int(legal[0])]
+
+    plain = run(m, cfg, want)
+    fr = {**{k: FRAC for k in rr.parse_fracs("", 0.0)}, "kita": 0.5}
+    count: dict[str, int] = {}
+    strat = rr.play(m, cfg, RuleRankPredictor(3), range(2), SEED, fr, REPS, 2, want, count=count)
+    assert set(plain) <= set(strat) and all(strat[k] == plain[k] for k in plain)
+    more = set(strat) - set(plain)
+    assert more and all(kinds[k] == "kita" for k in more), "割合を上げた種類だけが増える"
+    n = sum(kinds[k] == "kita" for k in strat)
+    assert 0.2 < n / count["kita"] < 0.8 and sum(count.values()) > 100
+
+
+def test_parse_fracs_rejects_unknown_kinds():
+    import pytest
+
+    assert rr.parse_fracs("riichi=0.1", 0.02) | {"riichi": 0.02} == rr.parse_fracs("", 0.02)
+    with pytest.raises(ValueError):
+        rr.parse_fracs("reach=0.1", 0.02)
+
+
+def test_weighted_value_goes_back_to_the_population_mean():
+    """立直を 10 倍多く選んだ組でも、全体の平均と誤差の大きさは、もとの割合に戻る"""
+    g = np.random.default_rng(1)
+    count = {"riichi": 500, "discard": 9500}
+    est = []
+    for _ in range(300):
+        x = {"riichi": g.normal(0.04, 0.2, 400), "discard": g.normal(0.0, 0.05, 400)}
+        est.append(rr.weighted(x, count))
+    est = np.array(est)
+    assert abs(est[:, 0].mean() - 0.002) < 3e-4, "0.05 × 0.04"
+    half = (est[:, 2] - est[:, 0]).mean()
+    assert 0.85 < 1.96 * est[:, 0].std() / half < 1.15

@@ -9,10 +9,15 @@
   3. まとめ（summary）：
      - gain：測るモデルの手の値 − driver の手の値（場面ごとの対の差。正なら driver より良い）。**モデルどうしを比べる主の値**
      - regret：一番良い候補の値 − その手の値。繰り返しを半分に分け、片方で一番良い候補を選び、もう片方で測る（同じ半分で選ぶとぶれの分だけ大きく出る）
+**層別の組**（オーナー 2026-12-13、D-172）：種類ごとに数がまったく違う（立直できる判断は全体の 5% ほど）ので、`--frac-kind` で種類（合法手だけで決まる
+`kind_of`）ごとに割合を変えて選ぶ。種類で分けるだけで、手・確率・値・症状では選ばない。選び方は同じハッシュなので、割合の小さい組は大きい組に
+必ず含まれる（`--base` の組の場面は分岐し直さずに写す）。全体の値は、対局に出た判断の数（count_*.json）で種類ごとの平均を重み付けして戻す（summary の weighted）
 区画（--block 半荘ごと）に 1 つの JSON に書き、あるものは飛ばす（再開）。CPU。
 注意：値は driver が続きを打ったときのもの。続きの打ち方が違うモデルの、その手を生かす力は入らない。
 
   python -m mjrl.probes.random_regret build --run runs/s3 --ckpt runs/s3/ckpt/u0000560.pt --games 320 --out runs/random_regret/v1
+  python -m mjrl.probes.random_regret build --run runs/s3 --ckpt runs/s3/ckpt/u0000560.pt --games 640 --out runs/random_regret/v2 --base runs/random_regret/v1
+    --frac-kind riichi=0.12,pon=0.06
   python -m mjrl.probes.random_regret choose --set runs/random_regret/v1 --run runs/s3c --ckpt runs/s3c/ckpt/u0000300.pt --name s3c_u300
   python -m mjrl.probes.random_regret summary --set runs/random_regret/v1 --names s3c_u300
 """
@@ -43,6 +48,17 @@ def kind_of(mask: np.ndarray) -> str:
     return next((k for k, m in ORDER if (mask & m).any()), "other")
 
 
+def parse_fracs(text: str, default: float) -> dict[str, float]:
+    """"riichi=0.1,pon=0.05" → 種類 → 割合（書いていない種類は default）"""
+    out = {k: default for k in (*(k for k, _ in ORDER), "other")}
+    for x in filter(None, text.split(",")):
+        k, v = x.split("=")
+        if k not in out:
+            raise ValueError(f"判断の種類 {k!r} はない（{list(out)}）")
+        out[k] = float(v)
+    return out
+
+
 def picked(seed: int, key: tuple[int, int, int, int], frac: float) -> bool:
     """場面に選ぶか：（対局, 局, 出来事, 席）と種のハッシュだけで決まる（手・確率・種類を見ない）"""
     return crn_uniform(seed, *key, 4242) < frac
@@ -60,9 +76,11 @@ def scene_id(key: tuple[int, int, int, int]) -> str:
     return "-".join(str(k) for k in key)
 
 
-def play(driver, cfg, ranker, games: range, seed: int, frac: float, reps: int, threads: int, want, tables: int = 64) -> dict[str, dict]:
+def play(driver, cfg, ranker, games: range, seed: int, frac: float | dict[str, float], reps: int, threads: int, want, tables: int = 64,
+         count: dict[str, int] | None = None) -> dict[str, dict]:
     """driver が games を打ち、選ばれた場面ごとに want(id, 行, 合法手, driver の手, 確率) が返した候補を分岐させる。
-    返り値：場面の ID → {"acts": 分岐した行動の番号, "val": 行動 × 繰り返し, "win", "deal_in"}（候補なしの場面は入らない）"""
+    返り値：場面の ID → {"acts": 分岐した行動の番号, "val": 行動 × 繰り返し, "win", "deal_in"}（候補なしの場面は入らない）。
+    frac が種類ごとなら、その判断の種類の割合で選ぶ。count を渡すと、選ぶもとの判断（合法手が 2 つ以上）の数を種類ごとに数える"""
     e = cfg.env
     env = mj_py.VecEnv(rules=e.rules, num_tables=min(tables, len(games)), seed=e.seed, threads=threads, reward=e.reward, max_events=e.max_events,
                        overrides=e.overrides(), schedule=[(g, mj_py.game_seed(seed, g), [False] * N) for g in games])
@@ -81,7 +99,13 @@ def play(driver, cfg, ranker, games: range, seed: int, frac: float, reps: int, t
                 continue
             legal = np.nonzero(b["mask"][i])[0]
             key = (int(b["game_id"][i]), int(b["kyoku_idx"][i]), int(b["event_idx"][i]), int(b["seat"][i]))
-            if len(legal) < 2 or not picked(seed, key, frac):
+            if len(legal) < 2:
+                continue
+            if count is not None or isinstance(frac, dict):
+                kd = kind_of(b["mask"][i])
+                if count is not None:
+                    count[kd] = count.get(kd, 0) + 1
+            if not picked(seed, key, frac[kd] if isinstance(frac, dict) else frac):
                 continue
             c = want(scene_id(key), {k: v[i : i + 1] for k, v in b.items() if isinstance(v, np.ndarray) and len(v) == len(acts)}, legal, int(acts[i]), probs[i])
             if not c:
@@ -125,6 +149,16 @@ def build(a) -> None:
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     meta = {"run": a.run, "ckpt": a.ckpt, "seed": a.seed, "games": a.games, "frac": a.frac, "reps": a.reps, "block": a.block}
+    base: dict[str, dict] = {}
+    if a.frac_kind or a.base:
+        meta["frac"] = parse_fracs(a.frac_kind, a.frac)
+        meta["base"] = a.base
+    if a.base:
+        bm = json.loads((Path(a.base) / "set.json").read_text(encoding="utf-8"))
+        assert all(bm[k] == meta[k] for k in ("run", "ckpt", "seed", "reps")), "写すもとの組と、driver・種・繰り返しが違う"
+        bf = bm["frac"] if isinstance(bm["frac"], dict) else {k: bm["frac"] for k in meta["frac"]}
+        assert all(bf[k] <= v for k, v in meta["frac"].items()), "写すもとの組の割合の方が大きい種類がある"
+        base = scenes(Path(a.base))
     mp = out / "set.json"
     if mp.exists():
         assert json.loads(mp.read_text(encoding="utf-8")) == meta, "同じフォルダに別の設定の場面がある"
@@ -135,17 +169,22 @@ def build(a) -> None:
         p = out / f"scenes_{bi:04d}.json"
         if p.exists() or bi % a.shards != a.shard:
             continue
-        t0, info = time.time(), {}
+        t0, info, kept, count = time.time(), {}, {}, {}
 
         def want(sid, row, legal, act, pr):
+            if sid in base:
+                assert base[sid]["driver"] == act and base[sid]["legal"] == [int(x) for x in legal], f"場面 {sid} が写すもとと違う"
+                kept[sid] = base[sid]
+                return []
             c = candidates(pr, legal, act, crn_uniform(a.seed, *(int(x) for x in sid.split("-")), 99))
             info[sid] = {"kind": kind_of(row["mask"][0]), "driver": act, "legal": [int(x) for x in legal], "p": [round(float(pr[x]), 8) for x in legal],
                          "start_scores": [int(x) for x in row["kyoku_start_scores"][0][:N]], "start_info": [int(x) for x in row["kyoku_start_info"][0]]}
             return c
 
-        r = play(model, cfg, ranker, gs, a.seed, a.frac, a.reps, a.env_threads, want)
-        write(p, {k: {**info[k], **r[k]} for k in r})
-        print(f"block {bi} scenes {len(r)} {time.time() - t0:.0f}s", flush=True)
+        r = play(model, cfg, ranker, gs, a.seed, meta["frac"], a.reps, a.env_threads, want, count=count)
+        write(out / f"count_{bi:04d}.json", count)
+        write(p, {**kept, **{k: {**info[k], **r[k]} for k in r}})
+        print(f"block {bi} scenes {len(r)} new + {len(kept)} kept {time.time() - t0:.0f}s", flush=True)
 
 
 def scenes(d: Path) -> dict[str, dict]:
@@ -194,8 +233,21 @@ def cross_regret(val: np.ndarray, i: int) -> float:
     return float(np.mean([h[1 - k][int(np.argmax(h[k]))] - h[1 - k][i] for k in (0, 1)]))
 
 
-def summarize(base: dict[str, dict], choice: dict[str, dict] | None) -> dict:
-    """choice がなければ driver 自身の後悔"""
+def weighted(by_kind: dict[str, np.ndarray], count: dict[str, int]) -> list[float]:
+    """種類ごとの場面の値 → 対局に出た判断全体の平均と 95% CI（層別の推定：重み ＝ その種類の判断の割合。場面が 2 つ未満の種類は 0 とみなす）"""
+    tot = sum(count.values())
+    m = v = 0.0
+    for k, x in by_kind.items():
+        if len(x) >= 2:
+            w = count.get(k, 0) / tot
+            m += w * float(np.mean(x))
+            v += w * w * float(np.var(x, ddof=1)) / len(x)
+    h = 1.96 * v**0.5
+    return [round(m, 5), round(m - h, 5), round(m + h, 5)]
+
+
+def summarize(base: dict[str, dict], choice: dict[str, dict] | None, count: dict[str, int] | None = None) -> dict:
+    """choice がなければ driver 自身の後悔。count（種類ごとの、もとの判断の数）があれば、全体に戻した値 weighted も出す（層別の組では all は使わない）"""
     rows = []
     for k, s in base.items():
         acts, val = list(s["acts"]), np.array(s["val"], float)
@@ -213,19 +265,28 @@ def summarize(base: dict[str, dict], choice: dict[str, dict] | None) -> dict:
         z = [r for r in rows if kd in ("all", r[0])]
         out[kd] = {"n": len(z), "regret": mean_ci([r[1] for r in z])[:3], "gain": mean_ci([r[2] for r in z])[:3],
                    "same_as_driver": round(float(np.mean([r[3] for r in z])), 4)}
+    if count:
+        ks = sorted({r[0] for r in rows})
+        out["weighted"] = {"n": len(rows), "share": {k: round(count.get(k, 0) / sum(count.values()), 4) for k in ks},
+                           **{nm: weighted({k: np.array([r[j] for r in rows if r[0] == k], float) for k in ks}, count)
+                              for j, nm in ((1, "regret"), (2, "gain"), (3, "same_as_driver"))}}
     return out
 
 
 def summary(a) -> None:
     d = Path(a.set)
     base = scenes(d)
-    print(json.dumps({"driver": summarize(base, None)}, ensure_ascii=False, indent=1))
+    count: dict[str, int] = {}
+    for p in sorted(d.glob("count_*.json")):
+        for k, v in json.loads(p.read_text(encoding="utf-8")).items():
+            count[k] = count.get(k, 0) + v
+    print(json.dumps({"driver": summarize(base, None, count)}, ensure_ascii=False, indent=1))
     for n in [x for x in a.names.split(",") if x]:
         ch: dict[str, dict] = {}
         for p in sorted(d.glob(f"choice_{n}_[0-9][0-9][0-9][0-9].json")):
             ch |= json.loads(p.read_text(encoding="utf-8"))
         assert ch.keys() == base.keys(), f"{n}：場面の組がそろっていない"
-        print(json.dumps({n: summarize(base, ch)}, ensure_ascii=False, indent=1))
+        print(json.dumps({n: summarize(base, ch, count)}, ensure_ascii=False, indent=1))
 
 
 def main() -> None:
@@ -238,6 +299,8 @@ def main() -> None:
     b.add_argument("--seed", type=int, default=20261301)
     b.add_argument("--games", type=int, default=320)
     b.add_argument("--frac", type=float, default=0.02)
+    b.add_argument("--frac-kind", default="", help="種類ごとの割合（例 riichi=0.12,pon=0.06。書いていない種類は --frac）。層別の組")
+    b.add_argument("--base", default=None, help="この組の場面は分岐し直さずに写す（同じ driver・種・繰り返しで、どの種類の割合もこちら以下のもの）")
     b.add_argument("--reps", type=int, default=32)
     b.add_argument("--block", type=int, default=16)
     # 何本かに分けて並べて作るとき（区画の番号を shards で割った余りが shard のものだけ。結果は分け方によらない）
