@@ -1,0 +1,214 @@
+"""手順 ⓪「データと計算の検証」（docs/spec/LEARNING_SYSTEM.md）のテスト。
+
+観測 → 報酬と収益 → recheck → 最適化 → 選び方 の順。`xfail(strict=True)` は、見つけた誤り・限界（直すかはオーナーが決める）。
+直すと XPASS で失敗するので、そのとき印を外す。"""
+
+from __future__ import annotations
+
+import mj_py
+import numpy as np
+import pytest
+import torch
+from test_mjrl import env_batch, tiny
+from test_recheck_always import IDX, NAMES, make
+from test_recheck_shift import pending
+
+from mjrl.model import MjModel, dims_of
+from mjrl.recheck_train import recheck_loss
+from mjrl.rollout import Rows, gae
+
+KINDS = [f"{n}{s}" for s in "mps" for n in range(1, 10)] + list("ESWNPFC")
+
+
+def kind_of(tile: str) -> int:
+    return KINDS.index(tile.rstrip("r").replace("0", "5"))
+
+
+def mask_of(*names: str) -> np.ndarray:
+    m = np.zeros(len(NAMES), bool)
+    m[[IDX[n] for n in names]] = True
+    return m
+
+
+# ---- (1) 観測
+
+
+def pon_rows(want: int = 400) -> dict:
+    """ポンできる判断の行（でたらめな打ち手の実際の対局）。鳴ける牌の種類と、手にある枚数を付ける"""
+    env = mj_py.VecEnv(num_tables=64, seed=11)
+    rng = np.random.default_rng(0)
+    pon = np.array([n.startswith("pon") for n in NAMES])
+    kind = np.array([kind_of(n.split(":")[1].split(",")[0]) if n.startswith("pon") else -1 for n in NAMES])
+    b = env.observe()
+    out: dict[str, list] = {"cand_x": [], "kind": [], "held": []}
+    for _ in range(4000):
+        for i in np.nonzero((b["mask"] & pon).any(1))[0]:
+            k = int(kind[np.nonzero(b["mask"][i] & pon)[0][0]])
+            out["cand_x"].append(b["cand_x"][i].copy())
+            out["kind"].append(k)
+            out["held"].append(int(round(float(b["policy"][i, k]) * 4)))
+        if len(out["kind"]) >= want:
+            break
+        b = env.step(b["decision_id"], (rng.random(b["mask"].shape) * b["mask"]).argmax(1).astype(np.int64))
+    return {k: np.array(v) for k, v in out.items()}
+
+
+def call_features(x: np.ndarray) -> np.ndarray:
+    """方策のポンの頭・見送りの頭が読む欄（model.py の cand_bias：CAND_CALL × 2）"""
+    from mjrl.model import CAND_CALL, CAND_PER_TILE
+
+    o = 37 * CAND_PER_TILE
+    return x[:, o : o + 2 * CAND_CALL]
+
+
+@pytest.mark.xfail(strict=True, reason="LEARNING_SYSTEM §1 の誤り 1：鳴ける牌の種類も、手にある枚数（2 枚か 3 枚か）も、ポン・見送りの頭の入力にない")
+def test_call_heads_can_tell_which_tile_and_how_many_are_held():
+    r = pon_rows()
+    assert {2, 3} <= set(r["held"].tolist())
+    groups: dict[bytes, set] = {}
+    for f, k, h in zip(call_features(r["cand_x"]), r["kind"], r["held"]):
+        groups.setdefault(f.tobytes(), set()).add((int(k), int(h)))
+    assert all(len(g) == 1 for g in groups.values()), "同じ入力なのに、鳴ける牌か手の枚数が違う場面がある"
+
+
+# ---- (2) 報酬と収益
+
+
+def test_shanten_potential_cancels_when_the_critic_knows_it():
+    """シャンテンの報酬（γΦ' − Φ）は、価値がちょうど Φ のぶん低ければアドバンテージを 1 つも変えない（＝ ずれは価値の誤差からだけ来る）"""
+    rng = np.random.default_rng(1)
+    n, g, lam = 60, 0.995, 0.95
+    done = np.zeros(n, bool)
+    done[[19, 39, 59]] = True
+    nxt = np.where(done, -1, np.arange(n) + 1)
+    phi, v, r = -0.1 * rng.integers(0, 6, n), rng.normal(size=n), rng.normal(size=n)
+    shaped = r + np.where(done, 0.0, g * phi[np.minimum(np.arange(n) + 1, n - 1)]) - phi
+    mk = lambda x: Rows(step=np.arange(n), next=nxt, done=done, reward=x, table=np.zeros(n, np.int64))  # noqa: E731
+    a0, _, t0 = gae(mk(r), v, g, lam)
+    a1, _, t1 = gae(mk(shaped), v - phi, g, lam)
+    assert t0.all() and t1.all()
+    np.testing.assert_allclose(a0, a1, atol=1e-12)
+
+
+# ---- (3) recheck
+
+
+def complete(p_old: dict[str, float], vals: list[float]):
+    rc, _ = make([])
+    c = [IDX[k] for k in p_old]
+    rc.pending[7] = pending("pon", c, {IDX[k]: v for k, v in p_old.items()}, vals)
+    rc._complete(7, rc.pending[7])
+    return rc.done[0]
+
+
+def test_recheck_target_is_on_the_right_actions_and_keeps_the_rest():
+    d = complete({"pon:C,C": 0.6, "pass": 0.3, "daiminkan": 0.1}, [0.0, 0.3, -0.3])
+    t = d.target
+    assert t[IDX["pass"]] > 0.3 and t[IDX["pon:C,C"]] < 0.6 and t[IDX["daiminkan"]] < 0.1
+    others = np.ones(len(t), bool)
+    others[[IDX["pon:C,C"], IDX["pass"], IDX["daiminkan"]]] = False
+    assert t[others].sum() == 0 and abs(t.sum() - 1) < 1e-6
+
+
+@pytest.mark.xfail(strict=True, reason="LEARNING_SYSTEM §3 の誤り 3：目標は π_old × exp(A/τ)。確信している判断では、はっきり負けている手でも目標がほとんど動かない")
+def test_recheck_target_moves_a_confident_losing_choice():
+    # 良い方の確率が 0.0005、差は τ（0.05）の 2 倍。16 回の繰り返しで誤差の何倍もはっきりした負け
+    rc, _ = make([])
+    rc.rc.tau_min = 0.05
+    a, b = IDX["reach:1p"], IDX["dahai:1p"]
+    rc.pending[7] = pending("riichi", [b, a], {b: 0.9995, a: 0.0005}, [0.0, 0.1])
+    rc._complete(7, rc.pending[7])
+    assert rc.done[0].target[a] > 0.05
+
+
+def test_recheck_loss_moves_the_logits_of_the_branched_actions_toward_the_target():
+    """損失の勾配が、目標の高い手の logit を上げ、低い手を下げる。候補でない手・合法でない手には掛からない"""
+    logits = torch.zeros(1, len(NAMES), requires_grad=True)
+    mask = torch.from_numpy(mask_of("pon:C,C", "pass", "daiminkan"))[None]
+
+    class M:
+        pass
+
+    import mjrl.rollout as ro
+
+    out = type("O", (), {"logits": logits.masked_fill(~mask, -1e9), "pred": None})()
+    old, ro.forward = ro.forward, lambda *a, **k: out
+    try:
+        tgt = torch.zeros(1, len(NAMES))
+        tgt[0, IDX["pass"]], tgt[0, IDX["pon:C,C"]], tgt[0, IDX["daiminkan"]] = 0.8, 0.1, 0.1
+        recheck_loss(M(), {"t": {}, "target": tgt, "weight": torch.ones(1)}, False).backward()
+    finally:
+        ro.forward = old
+    g = logits.grad[0]
+    assert g[IDX["pass"]] < 0 and g[IDX["pon:C,C"]] > 0 and g[IDX["daiminkan"]] > 0
+    assert (g[~mask[0]] == 0).all()
+
+
+def test_branch_plays_the_candidate_it_is_named_after():
+    """枝分かれの候補の番号と、その枝で実際に打たれた手が同じ：和了の候補の枝では、その席が必ず和了で終わる（見送りの枝は必ずではない）"""
+    env = mj_py.VecEnv(num_tables=64, seed=3)
+    rng = np.random.default_rng(0)
+    win = np.array([n in ("ron", "tsumo") for n in NAMES])
+    want: dict[int, tuple[int, list[int]]] = {}
+    seen = {True: 0, False: 0}
+    reps = 2
+    b = env.observe()
+    for step in range(6000):
+        a = (rng.random(b["mask"].shape) * b["mask"]).argmax(1).astype(np.int64)
+        if len(want) < 12:
+            for i in np.nonzero((b["mask"] & win).any(1) & (b["branch_of"] < 0))[0]:
+                c = [int(np.nonzero(b["mask"][i] & win)[0][0])]
+                c.append(int(np.nonzero(b["mask"][i] & ~win)[0][0]))
+                env.branch(int(b["decision_id"][i]), c, reps, 5)
+                want[int(b["decision_id"][i])] = (int(b["seat"][i]), c)
+        b = env.step(b["decision_id"], a)
+        for f in b["finished"]:
+            if f.get("branch") is None:
+                continue
+            parent, seat, cand, _ = f["branch"]
+            assert want[int(parent)][0] == seat
+            first = int(cand) == 0
+            seen[first] += 1
+            if first:
+                assert f["stats"]["hora"][seat] > 0, "和了の候補の枝なのに、その席が和了していない"
+        if len(want) >= 12 and seen[True] >= 12 * reps and seen[False] >= 12 * reps:
+            break
+    assert seen[True] >= 12 * reps and seen[False] > 0
+
+
+# ---- (4) 最適化
+
+
+def test_one_update_toward_a_target_moves_the_probability_that_way():
+    """recheck の目標を 1 つの判断に置いて実際に Adam で更新すると、その手の確率が目標の方へ動く（モデル全体を通して）"""
+    cfg = tiny()
+    torch.manual_seed(0)
+    m = MjModel(cfg.model, dims_of(mj_py.VecEnv(num_tables=1, seed=0, overrides="[table]\nlength = 'single'")))
+    b = env_batch(64)
+    i = int(torch.nonzero(b["mask"].sum(1) >= 2)[0])
+    t = {k: v[i : i + 1] for k, v in b.items()}
+    from mjrl.rollout import forward
+
+    act = int(torch.nonzero(t["mask"][0])[1])
+    p = lambda: float(torch.softmax(forward(m, t, False, critic=False).logits, -1)[0, act].detach())  # noqa: E731
+    before = p()
+    tgt = torch.zeros(1, len(NAMES))
+    tgt[0, act] = 1.0
+    opt = torch.optim.Adam(m.parameters(), lr=1e-4)
+    recheck_loss(m, {"t": t, "target": tgt, "weight": torch.ones(1)}, False).backward()
+    opt.step()
+    assert p() > before
+
+
+# ---- (5) 選び方
+
+
+def test_model_outputs_one_logit_per_action_name():
+    """行動の番号の表が 1 つ（mj_py.action_names）：重複がなく、モデルの出力の数・マスクの幅と同じ"""
+    from mjrl.rollout import forward
+
+    assert len(set(NAMES)) == len(NAMES)
+    b = env_batch(8)
+    cfg = tiny()
+    m = MjModel(cfg.model, dims_of(mj_py.VecEnv(num_tables=1, seed=0, overrides="[table]\nlength = 'single'")))
+    assert forward(m, b, False, critic=False).logits.shape[1] == len(NAMES) == b["mask"].shape[1]
