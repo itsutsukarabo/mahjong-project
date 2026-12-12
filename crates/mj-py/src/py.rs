@@ -843,6 +843,20 @@ fn hora_deltas<'py>(
     Ok(d)
 }
 
+/// 懸念 1 の Q1 の数え直し（オーナー 2026-12-12 の 4）：荒牌流局（`exhaustive`）の聴牌料の移動（mj-core の `score::noten_deltas`。
+/// ルールは Python に書かない）。`tenpai`：席ごとの聴牌（形式聴牌・ノーテン宣言の扱いは呼び出し側）。供託は動かない（場に残る）。
+/// 戻り値：席ごとの点数の移動（牌譜の `ryukyoku.deltas` と同じ）
+#[pyfunction]
+fn noten_deltas(rules: &str, overrides: &str, tenpai: Vec<bool>) -> PyResult<Vec<i32>> {
+    let r = cached_rules(rules, overrides)?;
+    if tenpai.len() != usize::from(r.table.num_players) {
+        return Err(PyValueError::new_err(
+            "noten_deltas: tenpai must have one entry per seat",
+        ));
+    }
+    Ok(mj_core::score::noten_deltas(&r, &tenpai))
+}
+
 /// 報酬のプリセットの表（REWARD_CONFIG §3、2026-12-11：注釈の V を段位の pt に戻すため）：
 /// [{"id", "rank_points"（正規化の前、1 位から）, "score_coef", "score_base", "scale"（人数 n での正規化の幅）}]
 #[pyfunction]
@@ -929,6 +943,7 @@ fn mj_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(reward_presets, m)?)?;
     m.add_function(wrap_pyfunction!(after_kyoku_batch, m)?)?;
     m.add_function(wrap_pyfunction!(hora_deltas, m)?)?;
+    m.add_function(wrap_pyfunction!(noten_deltas, m)?)?;
     m.add_function(wrap_pyfunction!(log_game_id, m)?)?;
     m.add_function(wrap_pyfunction!(aux_sections, m)?)?;
     m.add_function(wrap_pyfunction!(game_seed, m)?)?;

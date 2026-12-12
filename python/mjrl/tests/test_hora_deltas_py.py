@@ -85,3 +85,30 @@ def test_hora_deltas_grid_is_consistent():
     assert y["limit"] == "yakuman" and y["points"] == 32000
     with pytest.raises(ValueError):
         mj_py.hora_deltas("tenhou-sanma", OV, start, 1, 1, 1, 30)
+
+
+def test_noten_deltas_matches_engine_exhaustive_draws():
+    """mj_py.noten_deltas（Q1 の数え直し、オーナー 2026-12-12 の 4）が、自己対戦の荒牌流局の ryukyoku.deltas と一致する（聴牌の人数 0〜3 のうち出たもの）"""
+    seed, games = 5, 40
+    env = mj_py.VecEnv(rules="tenhou-sanma", num_tables=16, seed=seed, overrides=OV, record_logs=True,
+                       schedule=[(g, mj_py.game_seed(seed, g), [s != 0 for s in range(3)]) for g in range(games)])
+    rng = np.random.default_rng(seed)
+    seen = set()
+    b = env.observe()
+    while not env.is_done:
+        for f in b["finished"]:
+            if f.get("branch") is not None or not f.get("log_jsonl"):
+                continue
+            for line in f["log_jsonl"].splitlines():
+                e = json.loads(line)
+                if e["type"] == "ryukyoku" and e["reason"] == "exhaustive":
+                    assert mj_py.noten_deltas("tenhou-sanma", OV, e["tenpai"]) == e["deltas"], e
+                    seen.add(sum(e["tenpai"]))
+        n = len(b["decision_id"])
+        acts = np.array([int(rng.choice(np.nonzero(b["mask"][i])[0])) for i in range(n)], np.int64)
+        b = env.step(b["decision_id"], acts)
+    assert {1, 2} <= seen, seen
+    assert mj_py.noten_deltas("tenhou-sanma", OV, [True, False, False]) == [2000, -1000, -1000]
+    assert mj_py.noten_deltas("tenhou-sanma", OV, [False, False, False]) == [0, 0, 0]
+    with pytest.raises(ValueError):
+        mj_py.noten_deltas("tenhou-sanma", OV, [True, False])

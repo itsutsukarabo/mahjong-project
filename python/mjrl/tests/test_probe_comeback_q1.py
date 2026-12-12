@@ -122,3 +122,35 @@ def test_run_on_a_tiny_model(tmp_path):
     d = json.loads((tmp_path / "q1" / "q1.json").read_text(encoding="utf-8"))
     assert d["games"] == 6 and d["update"] == 5
     assert all(s["tier"] in q.TIERS for s in d["scenes"])
+
+
+def test_can_drop_kinds():
+    """下がりうる場面（オーナー 2026-12-12 の 4）：自分が和了しない終わり方で局の後の順位が下がる種類"""
+    # 3 位はそれ以上下がらない
+    assert q.can_drop(RULES, OV, (60000, 25000, 20000), 0, 0, 0, 2) == []
+    # 2 位と 3 位が 5000 差：3 位のツモ・3 位から自分へのロンで抜かれうる。聴牌料（差の動きは最大 3000）では抜かれない。
+    # 3 位が 1 位からロンして自分を抜いても、1 位が自分の下に落ちれば順位は同じ
+    assert q.can_drop(RULES, OV, (40000, 35000, 30000), 0, 0, 0, 1) == ["ron_me", "tsumo"]
+    # 1 位が大きく上なら、3 位が 1 位から満貫をロンして自分を抜く
+    assert q.can_drop(RULES, OV, (60000, 35000, 30000), 0, 0, 0, 1) == ["ron_me", "ron_other", "tsumo"]
+    # 500 差なら聴牌料でも抜かれる（3 位だけ聴牌：自分 −1000・3 位 +2000）
+    assert "noten" in q.can_drop(RULES, OV, (40000, 31000, 30500), 0, 0, 0, 1)
+    # 3 位と大差の 2 位は下がらない（役満の直撃でも届かない）
+    assert q.can_drop(RULES, OV, (60000, 60000, -15000), 0, 0, 0, 1) == []
+
+
+def test_drop_split_and_compare():
+    recs = [{"game": g, **r} for g, log in enumerate(self_play_logs(40, 21)) for r in q.analyze_game(log, RULES, OV, {})]
+    for r in recs:
+        assert r["drop_by"] == q.can_drop(RULES, OV, tuple(r["scores"]), r["oya_seat"], r["honba"], r["kyotaku"], r["seat"])
+        if r["rank_start"] == 3:
+            assert r["drop_by"] == []
+    s = q.summarize_drop(recs)
+    for t, ss in q.tier_groups(recs).items():
+        assert s[t]["drop"]["n"] + s[t]["safe"]["n"] == len(ss)
+    assert s["all"]["drop"]["n"] > 0 and s["all"]["safe"]["n"] > 0
+    c = q.compare(recs, [dict(r) for r in recs])
+    assert c["differ"] == 0 and c["only_old"] == c["only_new"] == 0
+    changed = [dict(r) for r in recs]
+    changed[0]["won"] = not changed[0]["won"]
+    assert q.compare(recs, changed)["differ"] == 1
