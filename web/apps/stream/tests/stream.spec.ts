@@ -446,7 +446,7 @@ test("BGM: bgm=synth keeps the previous synth voice and loads no recordings", as
   await expect.poll(() => page.evaluate(() => (window as unknown as { __bgm: { info: { bar: number } } }).__bgm.info.bar), { timeout: 15_000 }).toBeGreaterThan(1);
   expect(await page.evaluate(() => (window as unknown as { __bgm: { info: { voice: string } } }).__bgm.info.voice)).toBe("synth");
   // BGM の録音は読まない（効果音の録音は効果音の設定しだい：se.spec 相当は下の SE のテスト）
-  expect(requested.filter((u) => /\/bgm\/.+\.ogg$/.test(u))).toEqual([]);
+  expect(requested.filter((u) => /assets\/(piano_\w+|glock_\w+|kick|snare|hat)-[^/]+\.ogg$/.test(u))).toEqual([]);
   expect(errors).toEqual([]);
 });
 
@@ -461,7 +461,7 @@ test("BGM: off with bgm=0 (neither the library nor the recordings are loaded); o
   await expect(page.locator("#bgmBox")).toBeHidden();
   const withoutBgm = new Set(requested);
   // 楽器の録音も読まない（2026-12-11。効果音の録音は別：SE のテスト）
-  expect(requested.filter((u) => /\/bgm\/.+\.ogg$/.test(u))).toEqual([]);
+  expect(requested.filter((u) => /assets\/(piano_\w+|glock_\w+|kick|snare|hat)-[^/]+\.ogg$/.test(u))).toEqual([]);
 
   await open(page, "&bgmvol=20&bgmseed=3&bgmrebuild=4");
   await expect.poll(() => page.evaluate(() => (window as unknown as { __bgm?: { info: { state: string } } }).__bgm?.info.state)).toMatch(/blocked|playing/);
@@ -469,8 +469,8 @@ test("BGM: off with bgm=0 (neither the library nor the recordings are loaded); o
   expect(requested.filter((u) => u.endsWith(".js") && !withoutBgm.has(u)).length).toBeGreaterThan(0);
   // 既定の音色は楽器の録音（VCSL）：読み込んで sampled で鳴らす
   await expect.poll(() => page.evaluate(() => (window as unknown as { __bgm: { info: { voice: string } } }).__bgm.info.voice)).toBe("sampled");
-  expect(requested.filter((u) => /bgm\/vcsl\/piano_C4\.ogg$/.test(u)).length).toBe(1);
-  expect(requested.filter((u) => /bgm\/vcsl\/.+\.ogg$/.test(u)).length).toBe(13 + 6 + 3);
+  expect(requested.filter((u) => /assets\/piano_C4-[^/]+\.ogg$/.test(u)).length).toBe(1);
+  expect(requested.filter((u) => /assets\/(piano_\w+|glock_\w+|kick|snare|hat)-[^/]+\.ogg$/.test(u)).length).toBe(13 + 6 + 3);
   // 普通のブラウザは操作の後で鳴らし始める
   await page.mouse.click(5, 5);
   await expect.poll(() => page.evaluate(() => (window as unknown as { __bgm: { info: { state: string } } }).__bgm.info.state)).toBe("playing");
@@ -509,10 +509,10 @@ test("SE: by default loads the 9 recordings once (sampled); se=synth loads none;
   await expect.poll(() => page.evaluate(() => (window as unknown as SeWin).__se?.info.state)).toBe("ready");
   expect(await page.evaluate(() => (window as unknown as SeWin).__se!.info.voice)).toBe("sampled");
   expect(await page.evaluate(() => (window as unknown as SeWin).__se!.info.volume)).toBe(0.2);
-  const se = requested.filter((u) => /\/se\/vcsl\/.+\.ogg$/.test(u));
+  const se = requested.filter((u) => /assets\/(wood|logdrum_lo|chime_\w+)-[^/]+\.ogg$/.test(u));
   expect(se.length).toBe(9);
   expect(new Set(se).size).toBe(9);
-  expect(requested.filter((u) => /\/bgm\/.+\.ogg$/.test(u))).toEqual([]);
+  expect(requested.filter((u) => /assets\/(piano_\w+|glock_\w+|kick|snare|hat)-[^/]+\.ogg$/.test(u))).toEqual([]);
   requested.length = 0;
   await open(page, "&bgm=0&se=synth");
   await expect.poll(() => page.evaluate(() => (window as unknown as SeWin).__se?.info.state)).toBe("ready");
@@ -532,6 +532,88 @@ test("SE: plays on discards and on calls/riichi/kita/win/draw as the stream step
   console.log("se played", JSON.stringify(played));
   // 打牌が一番多い（ツモでは鳴らさない）
   expect(played.dahai).toBeGreaterThan(played.naki! + played.riichi! + played.kita! + played.hora! + played.ryukyoku!);
+  expect(errors).toEqual([]);
+});
+
+// ---- 音の設定の口（@mj/audio、GAME_UI §8.6-2）：配信のつまみも同じ口を使い、この PC に覚える ----
+type SoundWin = {
+  __sound: { settings: { set(c: "bgm" | "se", p: { on?: boolean; volume?: number }): void } };
+  __bgm: { info: { state: string; bar: number; volume: number }; connectRecorder(d: AudioNode): void; recordingStream(): MediaStream };
+  __se: { info: { played: Record<string, number> }; play(k: string): void; recordingStream(): MediaStream };
+};
+/** その音の出口の、ms のあいだの一番大きい振れ（0 なら無音） */
+const peak = (page: Page, which: "__bgm" | "__se", ms: number) =>
+  page.evaluate(
+    async ([w, d]) => {
+      const x = window as unknown as SoundWin;
+      const ctx = new AudioContext();
+      const an = ctx.createAnalyser();
+      an.fftSize = 8192;
+      ctx.createMediaStreamSource(x[w].recordingStream()).connect(an);
+      const buf = new Float32Array(an.fftSize);
+      let m = 0;
+      const t0 = performance.now();
+      let hit = 0;
+      while (performance.now() - t0 < d) {
+        if (w === "__se" && performance.now() - t0 > hit) {
+          x.__se.play("naki");
+          hit += 400;
+        }
+        await new Promise((r) => setTimeout(r, 50));
+        an.getFloatTimeDomainData(buf);
+        for (const v of buf) m = Math.max(m, Math.abs(v));
+      }
+      await ctx.close();
+      return m;
+    },
+    [which, ms] as const,
+  );
+
+test("sound settings: the slider is remembered on this PC, the URL wins over it; BGM and SE are muted separately and really go silent", async ({ page }) => {
+  test.setTimeout(120_000);
+  const errors = await open(page, "&speed=100000&bgmseed=3");
+  // 覚えた値がなければ今までと同じ 35
+  await expect(page.locator("#bgmBox input")).toHaveValue("35");
+  expect(await page.evaluate(() => (window as unknown as SoundWin).__bgm.info.volume)).toBe(0.35);
+  await page.mouse.move(300, 300);
+  await page.locator("#bgmBox input").fill("60");
+  await open(page, "&speed=100000&bgmseed=3");
+  await expect(page.locator("#bgmBox input")).toHaveValue("60");
+  expect(await page.evaluate(() => (window as unknown as SoundWin).__bgm.info.volume)).toBe(0.6);
+  await open(page, "&speed=100000&bgmseed=3&bgmvol=20");
+  await expect(page.locator("#bgmBox input")).toHaveValue("20");
+  await open(page, "&speed=100000&bgmseed=3");
+  await expect(page.locator("#bgmBox input")).toHaveValue("60");
+
+  const state = () => page.evaluate(() => (window as unknown as SoundWin).__bgm.info.state);
+  const bar = () => page.evaluate(() => (window as unknown as SoundWin).__bgm.info.bar);
+  const set = (c: "bgm" | "se", on: boolean) => page.evaluate(([x, o]) => (window as unknown as SoundWin).__sound.settings.set(x, { on: o }), [c, on] as const);
+  await expect.poll(state).toMatch(/blocked|playing/);
+  await page.mouse.click(5, 5);
+  await expect.poll(state).toBe("playing");
+  await expect.poll(bar, { timeout: 15_000 }).toBeGreaterThan(1);
+  expect(await peak(page, "__bgm", 2500)).toBeGreaterThan(0.001);
+  expect(await peak(page, "__se", 1200)).toBeGreaterThan(0.001);
+
+  // BGM だけ消す：無音になり、小節も作らない。効果音は鳴る。音量を変えても無音のまま
+  await set("bgm", false);
+  expect(await state()).toBe("off");
+  await page.waitForTimeout(600);
+  const at = await bar();
+  await page.evaluate(() => (window as unknown as SoundWin).__sound.settings.set("bgm", { volume: 70 }));
+  expect(await peak(page, "__bgm", 2500)).toBeLessThan(0.0001);
+  expect(await bar()).toBe(at);
+  expect(await peak(page, "__se", 1200)).toBeGreaterThan(0.001);
+
+  // 戻すと続きから、変えた音量で鳴る。効果音だけ消す
+  await set("bgm", true);
+  await set("se", false);
+  await expect.poll(state).toBe("playing");
+  await expect.poll(bar, { timeout: 15_000 }).toBeGreaterThan(at);
+  expect(await page.evaluate(() => (window as unknown as SoundWin).__bgm.info.volume)).toBe(0.7);
+  expect(await peak(page, "__bgm", 2500)).toBeGreaterThan(0.001);
+  await page.waitForTimeout(600);
+  expect(await peak(page, "__se", 1200)).toBeLessThan(0.0001);
   expect(errors).toEqual([]);
 });
 

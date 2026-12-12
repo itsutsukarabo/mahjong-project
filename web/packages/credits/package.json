@@ -1,0 +1,10 @@
+{
+  "name": "@mj/credits",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "画面に出す素材の出どころ（docs/spec/ASSETS.md と同じ内容。docs/spec/STREAM_UI.md §3.12）",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": { "typecheck": "tsc -p .", "test": "vitest run" },
+  "devDependencies": { "@types/node": "24.19.4", "typescript": "5.9.3", "vitest": "3.2.7" }
+}

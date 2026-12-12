@@ -100,7 +100,7 @@ const TYPES: Record<string, string> = {
   ".json": "application/json; charset=utf-8",
   ".svg": "image/svg+xml",
   ".png": "image/png",
-  // BGM の楽器の録音（public/bgm/、STREAM_UI §3.9）
+  // BGM の楽器の録音（@mj/audio の sounds/。Vite が dist/assets/ に写す。STREAM_UI §3.9）
   ".ogg": "audio/ogg",
   ".txt": "text/plain; charset=utf-8",
   ".md": "text/markdown; charset=utf-8",

@@ -1,0 +1,11 @@
+{
+  "name": "@mj/audio",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "BGM（その場で組み立てる）と効果音、音量の設定。配信の画面と対戦の画面で使う（docs/spec/STREAM_UI.md §3.9・§3.11）",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": { "typecheck": "tsc -p .", "test": "vitest run" },
+  "dependencies": { "@mj/log-types": "workspace:*", "@mj/table-model": "workspace:*", "tone": "15.1.22" },
+  "devDependencies": { "@types/node": "24.19.4", "typescript": "5.9.3", "vitest": "3.2.7" }
+}

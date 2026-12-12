@@ -8,16 +8,14 @@
 //   controls（0 で再生の操作の部品を出さない。既定は出す＝マウスを乗せたときだけ）
 import { Engine } from "@mj/engine";
 import { Flashes, captureRects, computeMetrics, css, ensureTileSprite, prepareTiles, playCues, render } from "@mj/render-2d";
+import { type Bgm, AudioSettings, DEFAULT_PREFS, type Se, Sound, bgmTone } from "@mj/audio";
+import { activeCredits, renderCredits } from "@mj/credits";
 import { ReplayModel, type SelectionMode, cuesBetween, detectSelectionMode, layoutAnnotation, parsePredictEntries } from "@mj/table-model";
 import {
   type BehaviorRow, type Stage3Row, type EvalVs, type GenGame, type LineageSnapshot, type CurriculumState, type EvalRow, type Mode, type PlayRates, type RatingSnapshot, type SampleEntry, type ServerMessage, type StatsRow,
   type TrainingEvent, stageLabel,
 } from "../shared/protocol";
 import type { TableView } from "@mj/log-types";
-import { type BgmState, Bgm } from "./bgm";
-import { bgmTone } from "./composer";
-import { activeCredits, renderCredits } from "./credits";
-import { Se } from "./se";
 import { PerfMonitor, countMove, perfLog, perfOverlay, timed } from "./perf";
 import { renderBehavior, renderStage3 } from "./behavior";
 import { StreamReads, displayName, renderSeatBand, setDealByLayout } from "./cards";
@@ -69,8 +67,6 @@ const IDLE = num("idle", 600);
 const BGM_ON = params.get("bgm") !== "0";
 /** 効果音（STREAM_UI §3.11）：se=0 で鳴らさない、se=synth は合成音（既定は楽器の録音）。sevol は音量（0〜100、既定 35。BGM と別） */
 const SE_ON = params.get("se") !== "0";
-const SE_VOL = Math.max(0, Math.min(100, num("sevol", 35))) / 100;
-const BGM_VOL = Math.max(0, Math.min(100, num("bgmvol", 35))) / 100;
 const TIP = num("tip", 12);
 const urlMode = params.get("mode");
 /** グラフの「直近」の期間（時間） */
@@ -1043,8 +1039,7 @@ async function tick(): Promise<void> {
     }
     const prevView = model.previous;
     draw(true);
-    bgmCue(prevView);
-    seCue(prevView);
+    if (prevView) sound?.event(prevView, model.view);
     const nk = resultKey();
     schedule(nk !== null && nk !== closedResult ? HOLD : speed);
   } catch (e) {
@@ -1553,35 +1548,14 @@ window.setInterval(() => {
   drawTip();
 }, TIP * 1000);
 
-// ---- BGM（STREAM_UI §3.9）：その場で組み立てて鳴らす。対局の出来事（立直・和了・流局）を伝える ----
-let bgm: Bgm | null = null;
-function bgmCue(prev: TableView | null): void {
-  if (!bgm || !model || !prev) return;
-  const shout = cuesBetween(prev, model.view).shout;
-  if (shout?.kind === "reach") bgm.cue("riichi");
-  else if (shout?.kind === "ron" || shout?.kind === "tsumo") bgm.cue("hora");
-  else if (model.view.result?.ryukyoku && !prev.result) bgm.cue("ryukyoku");
-}
-// ---- 効果音（STREAM_UI §3.11）：自動で 1 手進めたときだけ鳴らす（手で飛ばしたとき・止めた時点を出すときは鳴らさない） ----
-let se: Se | null = null;
-function seCue(prev: TableView | null): void {
-  if (!se || !model || !prev) return;
-  const v = model.view;
-  const shout = cuesBetween(prev, v).shout;
-  if (shout) {
-    const k = shout.kind;
-    se.play(k === "reach" ? "riichi" : k === "ron" || k === "tsumo" ? "hora" : k === "kita" ? "kita" : "naki");
-  } else if (v.kyoku_idx === prev.kyoku_idx && v.event_idx === prev.event_idx + 1 && v.event_type === "dahai") se.play("dahai");
-  else if (v.result?.ryukyoku && !prev.result) se.play("ryukyoku");
-}
-if (SE_ON) {
-  se = new Se(SE_VOL, params.get("se") === "synth" ? "synth" : "sampled");
-  // BGM と同じ音の土台を使う（BGM が操作待ちなら、操作の後に一緒に鳴り始める）
-  se.init().catch((e) => console.warn("se", e));
-  // BGM を消しているときは、最初の操作で音の土台を動かす（BGM があれば BGM の側が動かす）
-  if (!BGM_ON) for (const ev of ["pointerdown", "keydown"]) window.addEventListener(ev, () => void se?.resume(), { once: true });
-  (window as unknown as { __se: Se }).__se = se;
-}
+// ---- 音（STREAM_UI §3.9・§3.11）：BGM はその場で組み立てて鳴らし、対局の出来事（立直・和了・流局）を伝える。効果音は自動で 1 手
+// 進めたときだけ鳴らす（手で飛ばしたとき・止めた時点を出すときは鳴らさない）。部品と音量の設定は @mj/audio（対戦の画面と同じ） ----
+let sound: Sound | null = null;
+/** 音量：URL の引数 → つまみで変えてこの PC に覚えた値 → 既定の 35 */
+const audioSettings = new AudioSettings("stream", DEFAULT_PREFS, {
+  ...(params.has("bgmvol") ? { bgm: { volume: num("bgmvol", 35) } } : {}),
+  ...(params.has("sevol") ? { se: { volume: num("sevol", 35) } } : {}),
+});
 // ---- 素材の出どころ（STREAM_UI §3.12）：?credits=line（既定）|rotate|0 ----
 if (params.get("credits") !== "0") {
   const list = activeCredits({
@@ -1593,43 +1567,45 @@ if (params.get("credits") !== "0") {
   const mode = cm === "rotate" || cm === "line" ? cm : window.innerHeight <= 800 ? "rotate" : "line";
   renderCredits($("credits"), list, mode, Math.max(3, num("creditsec", 12)) * 1000);
 }
+const bgmBox = $("bgmBox");
+const bgmLabel = bgmBox.querySelector<HTMLElement>("span")!;
+if (BGM_ON || SE_ON)
+  sound = new Sound(audioSettings, {
+    // 音色：既定は楽器の録音、?bgm=synth で前の合成音。?bgmpad=organ は和音をパイプオルガンの録音に（聞き比べ用）。
+    // 明るさ：既定は案 b（2026-12-12 オーナーの決定）、?bgmtone=now で前の音、a・c は聞き比べた案（bgmTone）
+    bgm: BGM_ON && {
+      ...(params.has("bgmseed") ? { seed: num("bgmseed", 1) } : {}),
+      moodBars: num("bgmmood", 180),
+      rebuildBars: Math.max(4, num("bgmrebuild", 180)),
+      voice: { voice: params.get("bgm") === "synth" ? "synth" : "sampled", pad: params.get("bgmpad") === "organ" ? "organ" : "synth" },
+      brightness: bgmTone(params.get("bgmtone")),
+    },
+    se: SE_ON && { voice: params.get("se") === "synth" ? "synth" : "sampled" },
+    onBgm: (b) => {
+      b.measure = timed;
+      b.onChange = (st) => {
+        bgmBox.dataset.state = st.state;
+        bgmLabel.textContent = st.state === "blocked" ? "♪ クリックで音楽を流す" : st.state === "loading" ? "♪ 準備中" : `♪ ${b.styleLabel}`;
+      };
+      b.onChange(b.info);
+      (window as unknown as { __bgm: Bgm }).__bgm = b;
+    },
+    onBgmError: () => (bgmLabel.textContent = "♪ 音楽を鳴らせない"),
+  });
+if (sound?.se) (window as unknown as { __se: Se }).__se = sound.se;
+if (sound) (window as unknown as { __sound: Sound }).__sound = sound;
 if (BGM_ON) {
-  const box = $("bgmBox");
-  const vol = box.querySelector<HTMLInputElement>("input")!;
-  const label = box.querySelector<HTMLElement>("span")!;
-  vol.value = String(Math.round(BGM_VOL * 100));
-  box.hidden = false;
-  // 音色：既定は楽器の録音、?bgm=synth で前の合成音。?bgmpad=organ は和音をパイプオルガンの録音に（聞き比べ用）。
-  // 明るさ：既定は案 b（2026-12-12 オーナーの決定）、?bgmtone=now で前の音、a・c は聞き比べた案（bgmTone）
-  bgm = new Bgm(BGM_VOL, params.has("bgmseed") ? num("bgmseed", 1) : undefined, num("bgmmood", 180), Math.max(4, num("bgmrebuild", 180)), {
-    voice: params.get("bgm") === "synth" ? "synth" : "sampled",
-    pad: params.get("bgmpad") === "organ" ? "organ" : "synth",
-  }, bgmTone(params.get("bgmtone")));
-  const show = (st: BgmState) => {
-    box.dataset.state = st.state;
-    label.textContent = st.state === "blocked" ? "♪ クリックで音楽を流す" : st.state === "loading" ? "♪ 準備中" : `♪ ${bgm!.styleLabel}`;
-  };
-  bgm.onChange = show;
-  show(bgm.info);
-  vol.oninput = () => bgm!.setVolume(Number(vol.value) / 100);
+  const vol = bgmBox.querySelector<HTMLInputElement>("input")!;
+  vol.value = String(audioSettings.get().bgm.volume);
+  bgmBox.hidden = false;
+  vol.oninput = () => audioSettings.set("bgm", { volume: Number(vol.value) });
   vol.onkeydown = (e) => e.stopPropagation();
-  // 普通のブラウザは操作の後でないと音を出せない：最初の操作で鳴らし始める
-  const kick = () => {
-    if (bgm?.info.state === "blocked") void bgm.resume();
-  };
-  window.addEventListener("pointerdown", kick);
-  window.addEventListener("keydown", kick);
   let hideBgm: number | null = null;
   window.addEventListener("mousemove", () => {
-    box.classList.add("on");
+    bgmBox.classList.add("on");
     if (hideBgm !== null) window.clearTimeout(hideBgm);
-    hideBgm = window.setTimeout(() => box.classList.remove("on"), 3000);
+    hideBgm = window.setTimeout(() => bgmBox.classList.remove("on"), 3000);
   });
-  bgm.init().catch((e) => {
-    label.textContent = "♪ 音楽を鳴らせない";
-    console.warn("bgm", e);
-  });
-  (window as unknown as { __bgm: Bgm }).__bgm = bgm;
 }
 
 // ---- 重さを測る（STREAM_UI §3.10）：?perf=1 で隅に出す、?perflog=1 でサーバーへ送る（perflabel で名前を付ける） ----
@@ -1644,7 +1620,7 @@ let goodRun = 0;
 const setLight = (on: boolean) => {
   lightMode = on;
   perf.degraded = on;
-  bgm?.setLight(on);
+  sound?.bgm?.setLight(on);
   document.body.dataset.light = on ? "1" : "";
 };
 if (AUTOLIGHT) {

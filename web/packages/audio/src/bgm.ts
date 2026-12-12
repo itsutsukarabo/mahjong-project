@@ -1,15 +1,15 @@
 // BGM（STREAM_UI §3.9）：composer.ts が1小節ずつ作る和音・旋律・リズムを、Tone.js（MIT）でその場で鳴らす。
-// 音色（2026-12-11 オーナー）：既定は楽器の録音（VCSL、CC0。public/bgm/vcsl/、出典は SOURCES.md）を Tone.Sampler で鳴らす。
+// 音色（2026-12-11 オーナー）：既定は楽器の録音（VCSL、CC0。sounds/bgm/vcsl/、出典は SOURCES.md）を Tone.Sampler で鳴らす。
 // ?bgm=synth で前の合成音。Tone.js と録音は BGM を使うときだけ読み込む（?bgm=0 なら読まない）。
 // 普通のブラウザは、クリックなどの操作の後でないと音を出せない。止められているときは最初の操作で鳴らし始める
 // （OBS のブラウザソースは操作なしで鳴る。設定は STREAM_UI §3.9）。
 import { type Bar, type Brightness, Composer, type Cue } from "./composer";
-import { type ToneNs, loadTone, toDb } from "./audio";
-import { timed } from "./perf";
+import { type ToneNs, loadTone, toDb } from "./tone";
+import { BGM_FILES } from "./files";
 
 
 export interface BgmState {
-  /** off：?bgm=0、loading：読み込み中、blocked：操作待ち、playing：鳴っている */
+  /** off：消している（setOn）、loading：読み込み中、blocked：操作待ち、playing：鳴っている */
   state: "off" | "loading" | "blocked" | "playing";
   volume: number;
   style: string;
@@ -27,12 +27,9 @@ export interface BgmVoice {
   pad: "synth" | "organ";
 }
 
-/** 録音の置き場（画面からの相対）と、音の名前 → ファイル */
-const VCSL = "bgm/vcsl/";
-const PIANO = ["C2", "E2", "G#2", "C3", "E3", "G#3", "C4", "E4", "G#4", "C5", "E5", "G#5", "C6"];
-const GLOCK = ["G4", "C5", "G5", "C6", "G6", "C7"];
+/** パイプオルガンの録音（同梱しない。聞き比べるときに、画面の public/bgm/organ/ に置く）の音の名前 → ファイル（画面からの相対） */
 const ORGAN = ["C3", "D#3", "F#3", "A3", "C4", "D#4", "F#4", "A4", "C5"];
-const file = (prefix: string, note: string) => `${prefix}_${note.replace("#", "s")}.ogg`;
+const organFile = (note: string) => `bgm/organ/organ_${note.replace("#", "s")}.ogg`;
 
 type Buffers = { piano: Map<string, AudioBuffer>; glock: Map<string, AudioBuffer>; kick: AudioBuffer; snare: AudioBuffer; hat: AudioBuffer; organ: Map<string, AudioBuffer> | null };
 
@@ -50,6 +47,10 @@ export class Bgm {
   private light = false;
   private reverbWet: ((v: number) => void) | null = null;
   onChange: (s: BgmState) => void = () => {};
+  /** 1 小節を組み立てる仕事を測る口（配信の画面は perf.ts の timed を渡す。既定は測らない） */
+  measure: <T>(name: string, f: () => T) => T = (_, f) => f();
+  /** 消しているあいだは小節も作らない（setOn） */
+  private on = true;
 
   /** 読み込んだ録音（組み直しのたびに読み直さない。楽器には AudioBuffer を渡すので、楽器を捨てても録音は残る） */
   private buffers: Buffers | null = null;
@@ -62,13 +63,13 @@ export class Bgm {
   /** 録音を読み込む（失敗したら null：合成音で鳴らす） */
   private async loadBuffers(Tone: ToneNs): Promise<Buffers | null> {
     const one = async (url: string) => (await new Tone.ToneAudioBuffer().load(url)).get()!;
-    const many = async (prefix: string, notes: string[], dir = VCSL) => new Map(await Promise.all(notes.map(async (n) => [n, await one(dir + file(prefix, n))] as const)));
+    const many = async (files: Record<string, string>) => new Map(await Promise.all(Object.entries(files).map(async ([n, url]) => [n, await one(url)] as const)));
     try {
-      const [piano, glock, kick, snare, hat] = await Promise.all([many("piano", PIANO), many("glock", GLOCK), one(`${VCSL}kick.ogg`), one(`${VCSL}snare.ogg`), one(`${VCSL}hat.ogg`)]);
+      const [piano, glock, kick, snare, hat] = await Promise.all([many(BGM_FILES.piano), many(BGM_FILES.glock), one(BGM_FILES.kick), one(BGM_FILES.snare), one(BGM_FILES.hat)]);
       let organ: Map<string, AudioBuffer> | null = null;
       if (this.voice.pad === "organ") {
         try {
-          organ = await many("organ", ORGAN, "bgm/organ/");
+          organ = await many(Object.fromEntries(ORGAN.map((n) => [n, organFile(n)])));
         } catch (e) {
           console.warn("bgm: organ samples not found, the pad stays synth", e);
         }
@@ -91,8 +92,33 @@ export class Bgm {
 
   setVolume(v: number): void {
     this.info.volume = Math.max(0, Math.min(1, v));
-    if (this.master) this.master.volume.rampTo(toDb(this.info.volume), 0.2);
+    this.level();
     this.onChange(this.info);
+  }
+
+  private level(): void {
+    this.master?.volume.rampTo(this.db, 0.2);
+  }
+
+  /** 出口の音量（dB）：消していれば無音 */
+  private get db(): number {
+    return this.on ? toDb(this.info.volume) : -Infinity;
+  }
+
+  /** 消す・戻す。消しているあいだは小節を組み立てない（音の計算もしない）。戻すと続きから鳴る */
+  setOn(on: boolean): void {
+    if (this.on === on) return;
+    this.on = on;
+    this.level();
+    const Tone = this.tone;
+    // まだ読み込み中なら、読み終えたとき（init の最後の resume）に従う
+    if (!Tone || !this.graph) return;
+    if (on) void this.resume();
+    else {
+      if (Tone.Transport.state === "started") Tone.Transport.pause();
+      this.info.state = "off";
+      this.onChange(this.info);
+    }
   }
 
   /** 軽い音色にする・戻す（次の小節から） */
@@ -260,9 +286,9 @@ export class Bgm {
   }
 
   async init(): Promise<void> {
-    // AudioContext は効果音（se.ts）と同じものを 1 回だけ作る（audio.ts）
+    // AudioContext は効果音（se.ts）と同じものを 1 回だけ作る（tone.ts）
     const Tone = (this.tone = await loadTone());
-    const master = (this.master = new Tone.Volume(toDb(this.info.volume)).toDestination());
+    const master = (this.master = new Tone.Volume(this.db).toDestination());
     if (this.voice.voice === "sampled") {
       this.buffers = await this.loadBuffers(Tone);
       if (!this.buffers) this.info.voice = "synth";
@@ -270,8 +296,8 @@ export class Bgm {
     this.graph = this.build(Tone, master);
     Tone.Transport.bpm.value = this.composer.tempo;
     Tone.Transport.scheduleRepeat((time) => {
-      // 1 小節を組み立てて音を予約する（画面の処理を止めていないかを timed で測る、STREAM_UI §3.10）
-      const b = timed("bgm-bar", () => {
+      // 1 小節を組み立てて音を予約する（画面の処理を止めていないかを measure で測る、STREAM_UI §3.10）
+      const b = this.measure("bgm-bar", () => {
         // rebuildBars 小節ごとに楽器を組み直す（古い方は 6 秒後、鳴り終わってから捨てる）
         if (this.barsPlayed > 0 && this.barsPlayed % this.rebuildBars === 0 && this.master) {
           const old = this.graph;
@@ -309,11 +335,18 @@ export class Bgm {
   async resume(): Promise<void> {
     const Tone = this.tone;
     if (!Tone) return;
+    if (!this.on) {
+      this.info.state = "off";
+      this.onChange(this.info);
+      return;
+    }
     if (Tone.getContext().state !== "running") {
       // 操作なしの start は、許されていない環境では止まったまま返る（待たない）
       void Tone.start();
       await new Promise((r) => setTimeout(r, 300));
     }
+    // 待っている間に消されたら鳴らさない
+    if (!this.on) return;
     if (Tone.getContext().state === "running") {
       if (Tone.Transport.state !== "started") Tone.Transport.start("+0.1");
       this.info.state = "playing";

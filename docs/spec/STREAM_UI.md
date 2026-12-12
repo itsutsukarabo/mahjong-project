@@ -67,7 +67,7 @@ pnpm --filter @mj/stream serve -- --run C:/Users/<you>/mahjong-project/runs/s2c
 | `perfsec` | 10 | 重さをまとめる間隔（秒） |
 | `autolight` | 1 | `0` で重いときの手当て（§3.10）を入れない |
 | `bgm` | 1 | `0` で BGM を鳴らさない（効果音も `se=0` なら音のライブラリも読まない。§3.9） |
-| `bgmvol` | 35 | BGM の音量（0〜100）。画面の音量の部品でも変えられる |
+| `bgmvol` | 35 | BGM の音量（0〜100）。画面の音量の部品でも変えられる（変えた値はこの PC に覚える。この引数があればそちらが先。§3.9） |
 | `bgmmood` | 180 | 雰囲気が替わるまでの小節の数（180 小節 ≈ 10 分） |
 | `bgmseed` | 時刻 | BGM の乱数の種（同じ種なら同じ曲。確かめる用） |
 | `bgmtone` | `b` | BGM の明るさ（§3.9）：既定は案 b（2026-12-12 オーナーの決定）、`now` で前の音、`a`・`c` は聞き比べた案 |
@@ -253,6 +253,8 @@ pnpm --filter @mj/stream serve -- --run C:/Users/<you>/mahjong-project/runs/s2c
 - 試験用の牌譜 6 つ（mjpy-selfplay・yonma・rl-s2b-reachpon・rulebot・rl-u157・rl-s2b-predict、合わせて 35 局・3,926 時点）の全部の時点で、牌が帯の外に出ない・判断カードと名前の行がはみ出さないことを確かめた（1280×720 と 1920×1080。局の途中で大きさが変わったのは牌譜ごとに 0〜2 回）
 
 ### 3.3 席ごとのモデルの名前（`displayName`）
+名前を実験・更新・抽選に分ける所は `@mj/table-model` の `parseModelName`（対戦と共通、GAME_UI §9.14-10。2026-12-13）。どう呼ぶかは画面ごとで、配信の呼び方は変えていない。
+
 学習のセッションが牌譜の `players` の `name` に席ごとのモデルを書く予定（例：`s1a@u2066`・`pool@u1700`・`rulebot`）。入っていればそれを見せ、入っていない古い牌譜（`seat0` など）はそのまま出す。
 
 | name | 長い形（席の帯） | 短い形（卓の札） |
@@ -366,7 +368,14 @@ event_idx: 8（dahai）
 - **牌譜再生画面で開く**：同じサーバーの `/replay/` に、`log`・`annot`（このサーバーの `/api/log`・`/api/annot`）・`kyoku`（局の一覧の番号）・`event`（event_idx）・`seat` を付けて開く
 - 名札の「段位 —」は、段位のない打ち手（AI・ボット：`<実験>@u…`・`pool@u…`・`rulebot`・`rulebot-0` など・名前のない自己対戦の `seat0` など）の席では出さない（`@mj/render-2d` の `rankless`）
 
-### 3.9 BGM（`src/composer.ts`・`src/bgm.ts`。2026-12-05）
+### 3.9 BGM（`@mj/audio` の `composer.ts`・`bgm.ts`。2026-12-05）
+**音の部品は共通（2026-12-13、GAME_UI §8.6-2）**：BGM・効果音・録音・音量の設定は `web/packages/audio`（`@mj/audio`）に置き、配信と対戦の画面で同じものを使う。**音は移す前と同じ**（既定の音量・音色・鳴らす時点）。
+- `AudioSettings(画面の名前, 既定, その回だけの値)`：BGM（`bgm`）と効果音（`se`）を別々に、消す（`on`）・音量（`volume`、0〜100）。`get()`・`set("bgm", { volume: 60 })`・`onChange(f)`。その PC の localStorage（キー `mj-audio:<画面の名前>`）に、変えた欄だけを覚える。使えない環境でも落ちず、開いている間だけ効く
+- `Sound(設定, { bgm, se, onBgm, onBgmError })`：設定に合わせて鳴らす・消す・音量を変える。消しているものは、初めて鳴らすことになるまで Tone.js も録音も読まない。`event(前の卓, 次の卓)` で効果音と BGM への合図（`soundsBetween`）。操作の後でないと鳴らせないブラウザの手当ても中でする
+- 配信の音量の効く順：URL の `bgmvol`・`sevol`（覚えない） → つまみで変えて覚えた値 → 35。OBS で前と違う音量になったときは、URL で指定すればその値になる
+- 録音は `web/packages/audio/sounds/` に 1 つだけ置き、使う画面の dist に Vite が写す（`assets/piano_C4-….ogg`）。画面の側の public の写しは要らない
+- `perf.ts`（重さの記録）は配信に残し、`Bgm.measure` に `timed` を渡す
+
 ブラウザの中で、その場で曲を組み立て続ける（音のファイル・外部の作曲 AI は使わない）。鳴らすのは Tone.js（15.1.22、MIT）の合成音。`?bgm=0` なら鳴らさず、Tone.js も読まない（BGM を使うときだけ別のファイルで読む。340 KB）。
 - **組み立て方**（`Composer`、音を出さない部分。種から作る乱数で、同じ種なら同じ曲）：1小節（4 拍）ずつ作る
   - 和音：雰囲気ごとの「度数 → 次の度数の重み」の表で次の和音を選ぶ（例：長調の落ち着いた型は I → vi・IV・ii、V → I・vi）。7 度・9 度の音を確率で足す
@@ -380,7 +389,7 @@ event_idx: 8（dahai）
     長い音の鐘 = グロッケンシュピール（6 音）、太鼓 = バスドラム・スネア・ハイハットの録音（1 つずつ）、和音 = 合成音のまま（既定）。持続音は合成音
   - 和音をパイプオルガンの静かな音の録音にする案（`?bgmpad=organ`、`bgm/organ/` に録音があるときだけ）は聞き比べ用。VCSL の Pipe Organ は Info.txt に「Organ sampled by Simon Dalzell of Ivy Audio… Bearer is granted right to redistribute this sample set by Versilian Studios LLC. Credit to both original author and Versilian Studios is encouraged.」とあり、VCSL の CC0 とは別の許諾なので、オーナーの判断までリポジトリに入れない
   - 響き：Tone.Reverb（計算で作る響き）のまま。Freesound の CC0 のインパルス応答（例：IR_Cathedral_5m_Stereo、https://freesound.org/people/Nox_Sound/sounds/648945/ 、CC0、2.6 秒）は、元のファイルを取るのに Freesound へのログインが要るので、まだ入れていない
-  - 録音の置き場：`web/apps/stream/public/bgm/vcsl/`（Ogg Vorbis、22 ファイル・1.08 MB。頭の無音を切り、ピアノ 4 秒・鐘 3 秒・太鼓 0.4〜1 秒に切って終わりを消した）。同じフォルダに `LICENSE.txt`（VCSL の LICENSE のまま、CC0 1.0）と `SOURCES.md`（配布元・取得日・元のファイルの対応）。CC0 なので画面の表記は要らない
+  - 録音の置き場：`web/packages/audio/sounds/bgm/vcsl/`（Ogg Vorbis、22 ファイル・1.08 MB。頭の無音を切り、ピアノ 4 秒・鐘 3 秒・太鼓 0.4〜1 秒に切って終わりを消した）。同じフォルダに `LICENSE.txt`（VCSL の LICENSE のまま、CC0 1.0）と `SOURCES.md`（配布元・取得日・元のファイルの対応）。CC0 なので画面の表記は要らない
   - 録音は 1 回だけ読み、楽器の組み直し（§3.10）のたびに同じ録音（AudioBuffer）を渡す（読み直さない・増えない）
   - 音の大きさ：録音の組は合成音より平均が 2〜3 dB 小さかったので、出口で 2.5 dB 上げた（30 秒の録音の RMS：合成音 −27.2〜−27.6 dBFS、録音 −27.1〜−27.8、オルガンの和音 −27.8〜−28.6）
 - **前の合成音**（`?bgm=synth`）：和音 = 三角波の PolySynth（同時 8 音まで、低域通過）、旋律 = 三角波＋付点 8 分のディレイ、長い音に FM の鐘、ベース = サイン波の MonoSynth、太鼓 = MembraneSynth・ノイズ。全体に残響（3 秒）とコンプレッサー
@@ -563,7 +572,7 @@ event_idx: 8（dahai）
 4. 比べるために、同じ時間ふつうのブラウザでも：`node scripts/measure-perf.mjs --url "http://127.0.0.1:5180/?perflog=1&perflabel=chrome" --minutes 10 --out chrome-train.json`
 5. 試してほしい OBS・Windows の設定（どれが効くかは未実測）：OBS の「設定 → 詳細設定 → ソース → ブラウザソースのハードウェアアクセラレーションを有効にする」を切る／Windows の「設定 → ディスプレイ → グラフィック → ハードウェア アクセラレータによる GPU スケジューリング」を入れる・切る／ブラウザソースの「カスタムフレームレートを使用」で 30 fps にする。上の切り分けでは、VRAM をあけるのが一番効く
 
-### 3.11 効果音（`src/se.ts`。2026-12-12 オーナー）
+### 3.11 効果音（`@mj/audio` の `se.ts`。2026-12-12 オーナー）
 - 鳴らす場面：打牌、和了（ツモ・ロン）、立直、鳴き（チー・ポン・槓〔暗槓・加槓も〕）、北抜き、流局。ツモでは鳴らさない。自動で 1 手進めたときだけ鳴らす（手で飛ばしたとき・止めた時点を出すときは鳴らさない）。場面は `cuesBetween` の掛け声（牌の動きと同じもの）とイベントの種類から決める（ルールの判断はしない）
 - 一日中流すので、打牌（0.5 秒ごと）は小さく短く（0.35 秒）、高さを 3 通りに順番に変える（同じ音の繰り返しを避ける。乱数は使わない）。和了は鐘の 4 音の分散和音で少し目立たせる
 - 音色は 2 つ（`?se=synth`）。どちらも他のゲームの効果音は使わず、真似もしない（木の音・鐘の一般的な音）：
@@ -575,8 +584,8 @@ event_idx: 8（dahai）
   | 北抜き | ハンドチャイム E6（小さく） | FM の鐘 E6（小さく） |
   | 和了 | ハンドチャイム C5・E5・G5・C6 の分散和音と C4 | FM の鐘で同じ |
   | 流局 | ハンドチャイム E4 → C4（ゆっくり） | 三角波 E4 → C4 |
-- 録音：`public/se/vcsl/`（9 ファイル、Ogg Vorbis モノラル、合わせて 102 KB）。`LICENSE.txt`（VCSL の CC0 1.0 のまま）と `SOURCES.md`（配布元・取得日・元のファイル・手の加え方）。録音は 1 回だけ読む。読めなければ合成音
-- 音量は BGM と別（`?sevol=`、既定 35。`?se=0` で消す）。音の土台（AudioContext）は BGM と同じ（`audio.ts`。OBS は BGM と効果音を同じ 1 本の音として取り込む）。効果音は先取り（lookAhead 0.2 秒）しないで、画面と同時に鳴らす（`Tone.immediate()`）
+- 録音：`web/packages/audio/sounds/se/vcsl/`（9 ファイル、Ogg Vorbis モノラル、合わせて 102 KB）。`LICENSE.txt`（VCSL の CC0 1.0 のまま）と `SOURCES.md`（配布元・取得日・元のファイル・手の加え方）。録音は 1 回だけ読む。読めなければ合成音
+- 音量は BGM と別（`?sevol=`、既定 35。`?se=0` で消す）。音の土台（AudioContext）は BGM と同じ（`tone.ts`。OBS は BGM と効果音を同じ 1 本の音として取り込む）。効果音は先取り（lookAhead 0.2 秒）しないで、画面と同時に鳴らす（`Tone.immediate()`）
 - 音の大きさ（2026-12-12、一時の録音の台本〔決まった並びを鳴らして MediaRecorder で録る。BGM の聞き比べの録音と同じ作り〕で測った。BGM 35・効果音 35、BGM なしの録音。各場面の窓の最大 dBFS）：
   | 場面 | 録音 | 合成音 |
   |---|---|---|
@@ -589,11 +598,11 @@ event_idx: 8（dahai）
   BGM（音量 35）の最大は約 −14 dBFS（§3.9 の音量 60 の値 −9〜−10 から −4.7 dB）なので、打牌は BGM の山より小さく、和了は少し上
 - テスト（`tests/stream.spec.ts`）：`se=0`（と `bgm=0`）で録音を 1 つも読まない、既定は 9 ファイルを 1 回ずつ読んで sampled、`se=synth` は読まない、`sevol` が BGM と別、自動で進めると打牌で鳴り、打牌が一番多い
 
-### 3.12 素材の出どころ（`src/credits.ts`。2026-12-12 オーナー：配信の規約違反を防ぐため）
+### 3.12 素材の出どころ（`@mj/credits`〔`web/packages/credits`〕。2026-12-12 オーナー：配信の規約違反を防ぐため）
 - 右の欄の一番下に小さく常に出す（`?credits=line`、既定）：「牌の絵：riichi-mahjong-tiles（FluffyStuff、CC0 1.0）」「BGM の楽器の録音・効果音：Versilian Community Sample Library（Versilian Studios、CC0 1.0）」「字体：Noto Sans JP（Google、SIL Open Font License 1.1）」。同じ素材は使い道をまとめる。使っていない素材は出さない（`bgm=0`・`bgm=synth` なら BGM の録音、`se=0`・`se=synth` なら効果音の録音を出さない）
 - `?credits=rotate` は 1 行で 1 つずつ `creditsec` 秒（既定 12）ごとに入れ替える。案の写しで比べ、1920×1080・2560×1440 は常に全部見える `line`、高さ 800px 以下の画面は `rotate` を既定にした（1280×720 で `line` にすると、学習の出来事が 1 件しか入らない実験があった。前に直した「2 件以上」を守る）
 - 右の欄の大きさは変えないので、1920×1080 の学習の出来事は 4 件 → 3 件（実験を 2 つつないだときは 2 件）になった（出来事の行の方を減らす。素材の表記は切らない）
-- 同じ内容を **`docs/spec/ASSETS.md`（素材の一覧）**にまとめる。素材を足したら、一覧と `CREDITS` を同じコミットで直す（`tests/credits.test.ts` が突き合わせる）
+- 同じ内容を **`docs/spec/ASSETS.md`（素材の一覧）**にまとめる。素材を足したら、一覧と `CREDITS` を同じコミットで直す（`web/packages/credits/tests/credits.test.ts` が突き合わせる）
 
 ## 4. テスト
 - 単体（`pnpm --filter @mj/stream test`、vitest）：
@@ -635,7 +644,10 @@ event_idx: 8（dahai）
   - `--run` を 2 回書いた起動（「runs 2」）
   - スナップショット `multirun` × 2 つの大きさ
 - 単体（`gen.test.ts`）：STREAM_GEN.md §4 の例の形の `/api/next` を JSONL の文字列と画面で使う欄にする（知らない欄は渡さない）、牌譜がない・空・牌山の種がない・知らない選び方は壊れた返事、注釈がなくても流せる、`/api/status` の `last_error` はオブジェクトの `message`
-- 単体（`composer.test.ts`）：同じ種なら同じ曲・違う種なら違う曲、3 時間（3300 小節）で同じ 8 小節が二度出ない、3 つの雰囲気を全部使い、替わるのは `bgmmood` の区切りだけ、旋律の音の高さ（MIDI 57〜84）と BPM（60〜90）の範囲、立直で 4 小節の緊張・和了で次の小節が区切り（太鼓なし）
+- 単体（`web/packages/audio/tests`）：音量の設定（覚える・画面ごとに別・URL の値は覚えない・壊れた値・使えない localStorage）、録音の表と置いてある録音が同じ
+- 単体（`sounds.test.ts`・`names.test.ts`）：試験用の牌譜の全部の時点で、鳴る音が共通の場所へ移す前の決まりと同じ。席の名前の見せ方も前と同じ
+- Playwright（`stream.spec.ts` の sound settings）：つまみの値を覚える・URL が先、BGM だけ・効果音だけ消すと出口の波形が無音になり、戻すと続きから鳴る
+- 単体（`web/packages/audio/tests/composer.test.ts`）：同じ種なら同じ曲・違う種なら違う曲、3 時間（3300 小節）で同じ 8 小節が二度出ない、3 つの雰囲気を全部使い、替わるのは `bgmmood` の区切りだけ、旋律の音の高さ（MIDI 57〜84）と BPM（60〜90）の範囲、立直で 4 小節の緊張・和了で次の小節が区切り（太鼓なし）
 - Playwright（`stream.spec.ts` の BGM）：`bgm=0` で鳴らさない・Tone.js を読まない・音量の部品がない、既定ではクリックで鳴らし始め、小節が進む、音量の部品がマウスで出て `bgmvol` の値、動かすと音量が変わる
 - Playwright（`tests/live.spec.ts`、同じ 2 つの大きさ）：試験用の「牌譜を作るサーバー」（同じプロセスの中の http サーバー。STREAM_GEN.md §4 の形で返す。ふつう・遅い（4 秒）・止まっている（接続を切る）・エラー（500）・作り置きがない（503、`retry_after` 1）・同じ牌山（`wall_seed` がいつも 0x…07）を切り替える）と、`.fresh.` 3 局・`.fixed.` 2 局の保存した牌譜で、
   - ふつう：今打った局を流し、隅に「最新のモデルで今打った局」とモデルの名前、次の局は先に頼んであって 3 秒以内に替わる、4 局とも違う局、`/api/log` で読める、画面にパスが出ない

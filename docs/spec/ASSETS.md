@@ -3,7 +3,7 @@
 画面で使っている、自分たちで作っていない素材（絵・録音・字体）の一覧。2026-12-11 オーナー：配信の規約違反を防ぐため、出どころを画面にも出す（STREAM_UI §3.12）。
 
 **決まり**
-- 素材を足す・替えるときは、**この一覧と画面の表記（`web/apps/stream/src/credits.ts` の `CREDITS`）を同じコミットで直す**。`web/apps/stream/tests/credits.test.ts` が両方を突き合わせる（見出しの id・何に使っているか・名前・作者・使用許諾・配布元・表記の文・取得日）
+- 素材を足す・替えるときは、**この一覧と画面の表記（`web/packages/credits/src/index.ts` の `CREDITS`）を同じコミットで直す**。`web/packages/credits/tests/credits.test.ts` が両方を突き合わせる（見出しの id・何に使っているか・名前・作者・使用許諾・配布元・表記の文・取得日）
 - 使用許諾は配布元の文書（LICENSE など）を直接読んで確かめる。確かめられない素材は入れない。同じ配布元でも別の作者の注記があるもの（VCSL の Pipe Organ の Info.txt など）は、それぞれ確かめる
 - 録音のフォルダには、配布元の LICENSE の写し（`LICENSE.txt`）と出典の表（`SOURCES.md`：元のファイルと手の加え方）を置く
 - 他のゲームの絵・音・見た目は使わない・真似しない
@@ -29,7 +29,7 @@
 - 使用許諾：CC0 1.0（README：「This collection is under a Creative Commons 0 license. … no royalties, no credit, no special terms.」、LICENSE は CC0 1.0 Universal の全文）
 - 配布元：https://github.com/sgossner/VCSL
 - 取得日：2026-12-11（master）
-- 置き場：`web/apps/stream/public/bgm/vcsl/`（`LICENSE.txt`・`SOURCES.md`）。STREAM_UI §3.9
+- 置き場：`web/packages/audio/sounds/bgm/vcsl/`（`LICENSE.txt`・`SOURCES.md`）。STREAM_UI §3.9
 - 表記の文：BGM の楽器の録音：Versilian Community Sample Library（Versilian Studios、CC0 1.0）
 - 入れていないもの：Pipe Organ（`Info.txt` に別の許諾「Organ sampled by Simon Dalzell of Ivy Audio … Credit to both original author and Versilian Studios is encouraged.」。オーナーが聞いてから決める。使うときは、この一覧に別の項目として足し、表記に作者を入れる）
 
@@ -40,7 +40,7 @@
 - 使用許諾：CC0 1.0（BGM と同じ配布元・同じ文書）
 - 配布元：https://github.com/sgossner/VCSL
 - 取得日：2026-12-11（master）
-- 置き場：`web/apps/stream/public/se/vcsl/`（`LICENSE.txt`・`SOURCES.md`）。STREAM_UI §3.11
+- 置き場：`web/packages/audio/sounds/se/vcsl/`（`LICENSE.txt`・`SOURCES.md`）。STREAM_UI §3.11
 - 表記の文：効果音：Versilian Community Sample Library（Versilian Studios、CC0 1.0）
 
 ### font-noto-sans-jp

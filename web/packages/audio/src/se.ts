@@ -1,17 +1,13 @@
 // 効果音（STREAM_UI §3.11。2026-12-11 オーナー）：打牌・和了（ツモ・ロン）と、立直・鳴き（チー・ポン・槓）・北抜き・流局。
 // 配信で一日中流すので、打牌（0.5 秒ごと）は控えめで短く、和了は少し目立たせる。音量は BGM と別（?sevol=、?se=0 で消す）。
-// 音色は 2 つ：既定は楽器の録音（VCSL、CC0。public/se/vcsl/、出典は SOURCES.md）、?se=synth はブラウザの中で作る合成音（自前の音）。
+// 音色は 2 つ：既定は楽器の録音（VCSL、CC0。sounds/se/vcsl/、出典は SOURCES.md）、?se=synth はブラウザの中で作る合成音（自前の音）。
 // 他のゲームの効果音は使わない・真似しない（木の音・鐘の音の一般的な音だけ）。
-// 音の土台（AudioContext）は BGM と同じ（audio.ts）。BGM が止められていても、操作の後に BGM と一緒に鳴り始める
-import { type ToneNs, loadTone, toDb } from "./audio";
+// 音の土台（AudioContext）は BGM と同じ（tone.ts）。BGM が止められていても、操作の後に BGM と一緒に鳴り始める
+import { type ToneNs, loadTone, toDb } from "./tone";
+import { SE_FILES } from "./files";
 
 export type SeKind = "dahai" | "naki" | "riichi" | "kita" | "hora" | "ryukyoku";
 export type SeVoice = "sampled" | "synth";
-
-/** 録音の置き場（画面からの相対） */
-const DIR = "se/vcsl/";
-/** 鐘（ハンドチャイム）の音 → ファイル（`#` は `s`） */
-const CHIMES = ["C3", "C4", "E4", "C5", "E5", "G#5", "C6"];
 
 /**
  * 場面ごとの音量（効果音の主の音量からの dB）。録音は最大を -3 dBFS にそろえてある。
@@ -38,6 +34,8 @@ export class Se {
   private master: import("tone").Volume | null = null;
   private voices: Voices | null = null;
   readonly info: SeState;
+  /** 消しているあいだは鳴らさない（setOn） */
+  private on = true;
 
   constructor(volume: number, voice: SeVoice) {
     this.info = { state: "loading", voice, volume, played: { dahai: 0, naki: 0, riichi: 0, kita: 0, hora: 0, ryukyoku: 0 } };
@@ -45,7 +43,7 @@ export class Se {
 
   async init(): Promise<void> {
     const Tone = (this.tone = await loadTone());
-    this.master = new Tone.Volume(toDb(this.info.volume)).toDestination();
+    this.master = new Tone.Volume(this.db).toDestination();
     // 鐘の余韻が重なっても割れないように、軽く抑える
     const out = new Tone.Compressor(-12, 3).connect(this.master);
     if (this.info.voice === "sampled") {
@@ -60,7 +58,7 @@ export class Se {
   /** 鳴らす（音の土台が止められているときは鳴らさない。鳴らしたら played を数える） */
   play(kind: SeKind): void {
     const Tone = this.tone;
-    if (!Tone || !this.voices || Tone.getContext().state !== "running") return;
+    if (!this.on || !Tone || !this.voices || Tone.getContext().state !== "running") return;
     try {
       // 画面と合わせるため、先取り（lookAhead）しないで今すぐ
       this.voices[kind](Tone.immediate() + 0.01);
@@ -76,9 +74,24 @@ export class Se {
     if (Tone.getContext().state !== "running") await Tone.start();
   }
 
+  /** 消す・戻す（消した時点で鳴っている余韻も止める） */
+  setOn(on: boolean): void {
+    this.on = on;
+    this.level();
+  }
+
   setVolume(v: number): void {
     this.info.volume = v;
-    if (this.master) this.master.volume.rampTo(toDb(v), 0.1);
+    this.level();
+  }
+
+  private level(): void {
+    this.master?.volume.rampTo(this.db, 0.1);
+  }
+
+  /** 出口の音量（dB）：消していれば無音 */
+  private get db(): number {
+    return this.on ? toDb(this.info.volume) : -Infinity;
   }
 
   /** 鳴っている音の MediaStream（録音して確かめる用）。BGM を渡すと BGM も混ぜる（OBS が取り込む音と同じ） */
@@ -93,12 +106,12 @@ export class Se {
 
   /** 楽器の録音（VCSL）：打牌は木の音（ウッドブロック）、鳴きは木の太鼓（スリットドラム）2 つ、立直・北抜き・和了・流局は鐘（ハンドチャイム） */
   private async sampled(Tone: ToneNs, out: import("tone").ToneAudioNode): Promise<Voices | null> {
-    const one = async (name: string) => (await new Tone.ToneAudioBuffer().load(DIR + name)).get()!;
+    const one = async (name: string) => (await new Tone.ToneAudioBuffer().load(name)).get()!;
     try {
       const [wood, log, chimes] = await Promise.all([
-        one("wood.ogg"),
-        one("logdrum_lo.ogg"),
-        Promise.all(CHIMES.map(async (n) => [n, await one(`chime_${n.replace("#", "s")}.ogg`)] as const)),
+        one(SE_FILES.wood),
+        one(SE_FILES.log),
+        Promise.all(Object.entries(SE_FILES.chimes).map(async ([n, url]) => [n, await one(url)] as const)),
       ]);
       const L = SE_LEVEL.sampled;
       const gain = (db: number) => new Tone.Volume(db).connect(out);

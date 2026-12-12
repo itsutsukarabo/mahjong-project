@@ -1,10 +1,10 @@
-// 素材の出どころ（STREAM_UI §3.12。2026-12-11 オーナー）：画面の表記（src/credits.ts）と docs の素材の一覧（docs/spec/ASSETS.md）が
+// 素材の出どころ（STREAM_UI §3.12。2026-12-11 オーナー）：画面の表記（src/index.ts）と docs の素材の一覧（docs/spec/ASSETS.md）が
 // そろっていること、録音のフォルダに使用許諾と出典の文書があること
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { CREDITS, activeCredits, creditText } from "../src/credits";
+import { CREDITS, activeCredits, creditText } from "../src/index";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, "..", "..", "..", "..");
@@ -25,7 +25,7 @@ describe("credits", () => {
   });
 
   it("each folder of recordings holds its licence and source list", () => {
-    const pub = join(here, "..", "public");
+    const pub = join(here, "..", "..", "audio", "sounds");
     for (const d of ["bgm/vcsl", "se/vcsl"]) {
       const files = readdirSync(join(pub, d));
       expect(files, d).toContain("LICENSE.txt");
