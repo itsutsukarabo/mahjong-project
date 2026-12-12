@@ -217,8 +217,9 @@ class Rechecker:
             self.pending[did] = Pending(
                 seat=int(b["seat"][i]), cands=cands, q=float(q[j]), p_old=r.astype(np.float64),
                 # D-151：predict_v2 のモデルが読む事実（今までのモデルは使わない）
+                # cand_waits は 2026-12-13 に足した（手順 ⓪ の誤り 9）：ないと候補ごとの待ちの残り枚数の項が 0 になり、方策が p_old とずれる
                 t={k: torch.from_numpy(np.ascontiguousarray(b[k][i : i + 1]))
-                   for k in ("policy", "events", "events_len", "mask", "critic", "aux", "cand_x", "opp_facts", "table_facts", "opp_facts_ext")
+                   for k in ("policy", "events", "events_len", "mask", "critic", "aux", "cand_x", "cand_waits", "opp_facts", "table_facts", "opp_facts_ext")
                    + (RANK_KEYS if getattr(self.cfg.model, "pred_policy3", False) else ())
                    if k in b and (k != "opp_facts_ext" or reads_fact_ext(self.cfg))},
                 models=models[j].copy(), update=update, kind=int(kind[j]),

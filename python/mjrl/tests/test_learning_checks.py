@@ -286,3 +286,43 @@ def test_training_with_spread_puts_recheck_in_many_minibatches(tmp_path):
         n[spread] = list(calls)
     assert len(n[False]) <= 4 * cfg.ppo.epochs, "既定は 1 エポックに 1 回"
     assert len(n[True]) > len(n[False]), "分けると、もっと多くのミニバッチに入る"
+
+
+@pytest.mark.parametrize("p3", [False, True])
+def test_recheck_rows_give_back_the_probabilities_they_were_taken_from(p3):
+    """手順 ⓪ の誤り 9：recheck がためる行をモデルに通すと、抜き取ったときの確率 p_old に戻る（cand_waits が抜けていて、候補ごとの待ちの残り枚数の項が 0 になっていた）"""
+    from types import SimpleNamespace
+
+    from mjrl.pool import Pool
+    from mjrl.rollout import Collector, forward
+    from mjrl.stats import Accum
+    from mjrl.timing import Timer
+    from test_policy3 import cfg_s3
+
+    cfg = cfg_s3(p3)
+    cfg.recheck.enabled, cfg.recheck.frac, cfg.recheck.reps, cfg.recheck.max_per_step = True, 0.2, 2, 4
+    col = Collector(cfg, Pool(cfg.pool, 0), torch.device("cpu"))
+    torch.manual_seed(0)
+    m = MjModel(cfg.model, dims_of(col.env))
+    with torch.no_grad():  # 0 で始まる項も効かせる
+        for q in m.parameters():
+            q.add_(0.02 * torch.randn_like(q))
+        for q in m.pred_policy2.parameters():
+            q.add_(0.5 * torch.randn_like(q))
+    seen = []
+    import mjrl.recheck_train as rt
+
+    orig = rt.Pending
+    try:
+        rt.Pending = lambda **k: seen.append(k) or orig(**k)
+        col.collect(m, {}, Timer(), SimpleNamespace(sample=lambda: None), Accum())
+    finally:
+        rt.Pending = orig
+    assert len(seen) >= 10 and "cand_waits" in seen[0]["t"]
+    t = {k: torch.cat([s["t"][k] for s in seen]) for k in seen[0]["t"]}
+    with torch.no_grad():
+        q = torch.softmax(forward(m, t, False, critic=False).logits.float(), -1).numpy()
+        z = torch.softmax(forward(m, {**t, "cand_waits": torch.ones_like(t["cand_waits"])}, False, critic=False).logits.float(), -1).numpy()
+    old = np.stack([s["p_old"] for s in seen])
+    assert abs(q - old).max() < 1e-4
+    assert abs(z - old).max() > 1e-4, "モデルは cand_waits を読んでいる（抜けると、待ちの付く候補のある場面でずれる）"
