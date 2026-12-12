@@ -1,11 +1,12 @@
 // 対戦モード（段 G1・G3、docs/spec/GAME_UI.md・GAME_PROTOCOL.md）：人が手前の席で、RuleBot か学習したモデル（ONNX）の 2 人と打つ。
 // 局を進めるのは Worker の中のエンジン（@mj/engine/game）。画面は受け取った卓の状態（人の席から見てよいものだけ）を
 // 牌譜再生画面と同じ部品（@mj/render-2d・@mj/table-model）で描き、受け取った選択肢から人に選ばせて送り返すだけ（原則1）。
-// URL の引数（テスト・確かめる用）：seed（牌山の種 0x…）、seat（人の席）、botdelay（相手の手番の間 ms、既定 600）、
+// URL の引数（テスト・確かめる用）：seed（牌山の種 0x…）、seat（人の席）、botdelay（0 で相手の待ちなし、数なら打牌の後も相手の手番もその ms。なければ決まった範囲の乱数：GAME_UI §9.7）、
 // anim（0 でアニメーションを切る）、hideseed（伏せた手牌のでたらめな位置の種）、
 // autostart（1 で相手を選ぶ窓を出さずに始める）、opp1・opp2（下家・上家の打ち手：rulebot かモデルの id）、sel1・sel2（greedy／sample）
 import buildInfo from "@mj/engine/build-info";
 import { GameClient, newGameConfig, randomHex } from "@mj/engine/game";
+import { DEFAULT_PACING, type Pacing } from "@mj/engine/pacing";
 import type { GameConfig, GameLength, GameMessage, GameUpdate, ModelCheck, OpponentSpec } from "@mj/engine/game-protocol";
 import type { GameEnd, ReplayMeta, TableView } from "@mj/log-types";
 import { Flashes, type FlashUse, WIND_JA, captureRects, chooseLayout, computeMetrics, css, ensureTileSprite, playCues, prepareTiles, render } from "@mj/render-2d";
@@ -20,7 +21,8 @@ const NAMES = { human: "あなた", opponent: "RuleBot" };
 const MODEL_BASE = new URL("models/", location.href).href;
 /** 1 つの出来事を描いてから次を描くまで（牌が動く時間） */
 const MOVE_MS = 240;
-const botDelay = Number(params.get("botdelay") ?? 600);
+const botDelay = params.get("botdelay");
+const pacing: Pacing = botDelay === null ? DEFAULT_PACING : { afterDiscard: [Number(botDelay), Number(botDelay)], turn: [Number(botDelay), Number(botDelay)] };
 const animOn = params.get("anim") !== "0";
 
 const $ = <T extends HTMLElement>(id: string): T => {
@@ -422,7 +424,7 @@ function startGame(): void {
   flashes.clear();
   $("end").hidden = true;
   showError(null);
-  client.start(config, opponents, botDelay, MODEL_BASE);
+  client.start(config, opponents, pacing, MODEL_BASE);
 }
 
 async function fullLog(): Promise<string> {

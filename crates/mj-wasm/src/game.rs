@@ -18,6 +18,7 @@ use mj_log::view::Replay;
 use mj_log::write::{GameMeta, game_log};
 use mj_log::{Viewer, redact};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use crate::drawn;
 
@@ -121,6 +122,10 @@ impl Config {
 /// 局を進める側（Worker の中）。人の席の判断は `human`、相手の席の判断は `bots` に出る
 pub struct Session {
     game: Game,
+    /// 対局の種（抽選の相手の乱数を作るため。[`Session::sample_unit`]）
+    seed: u64,
+    /// 進めた判断ポイントの数（抽選の乱数の「判断の番号」）
+    steps: u64,
     human: u8,
     salt: String,
     meta: GameMeta,
@@ -138,6 +143,34 @@ pub struct Pending {
     /// 相手の席と、その選択肢（AI・ボットの表記）
     pub bots: Vec<(u8, Vec<String>)>,
 }
+
+/// 送った後に入れる待ちの種類（長さを決めるのは Worker。GAME_PROTOCOL §5.1）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wait {
+    /// 打牌の後（次のツモ・ポン・ロンなどを見せるまで）
+    Discard,
+    /// 相手の手番（ツモ・ポンの後、行動を見せるまで）
+    Turn,
+}
+
+impl Wait {
+    pub fn name(self) -> &'static str {
+        match self {
+            Wait::Discard => "discard",
+            Wait::Turn => "turn",
+        }
+    }
+}
+
+/// 1 回の `update` で送る所（席視点版の牌譜の `to` 行目の手前まで）と、送った後の待ち
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SendStep {
+    pub to: usize,
+    pub wait: Option<Wait>,
+}
+
+/// 抽選の乱数の用途の名前（牌山の種の使い方と混ざらないように）
+const SAMPLE_DOMAIN: &[u8] = b"mj-game/opponent-sample/v1";
 
 impl Session {
     pub fn new(cfg: Config) -> Result<Session, String> {
@@ -167,6 +200,8 @@ impl Session {
         let reward = crate::model::reward_input(&reward_preset, &rules)?;
         Ok(Session {
             game: Game::new(rules, WallSource::Seed(cfg.seed)),
+            seed: cfg.seed,
+            steps: 0,
             human: cfg.human_seat,
             salt: cfg.salt.to_lowercase(),
             // mj-log の組み立て（GameMeta::new、80592a8）を使う。欄が増えても直すのは mj-log の 1 か所
@@ -310,13 +345,64 @@ impl Session {
             };
             out.push((*seat, a));
         }
-        self.game.step(&out).map_err(|e| e.0)
+        self.game.step(&out).map_err(|e| e.0)?;
+        self.steps += 1;
+        Ok(())
     }
 
-    /// 画面へ渡す差分（GAME_PROTOCOL §5 の `update`）：席視点版の牌譜の `from` 行目から後ろ、その行の卓の状態、
-    /// 北抜き・暗槓・加槓の「ツモった牌を使ったか」、今の人の選択肢、対局が終わったか
-    pub fn update(&self, from: usize) -> Result<Value, String> {
+    /// 抽選で選ぶ相手のための乱数（0 以上 1 未満）：対局の種・席・判断の番号から作る（牌山とは用途の名前で分ける）。
+    /// 同じ種・同じ人の行動なら同じ値。待ちの長さには使わない（待ちは種と無関係：GAME_PROTOCOL §5.1・§6）
+    pub fn sample_unit(&self, seat: u8) -> f64 {
+        let mut h = Sha256::new();
+        h.update(SAMPLE_DOMAIN);
+        h.update(self.seed.to_le_bytes());
+        h.update([seat]);
+        h.update(self.steps.to_le_bytes());
+        let d = h.finalize();
+        let x = u64::from_le_bytes(d[..8].try_into().expect("8 bytes"));
+        (x >> 11) as f64 / (1u64 << 53) as f64
+    }
+
+    /// まだ送っていない行（`from` から後ろ）の送り方（GAME_PROTOCOL §5.1）。相手に選択肢があったかが、分かれ方から分からないようにする：
+    /// - 打牌で必ず切る（反応できる席がなくて、次のツモまで続けて進んでいても）。相手のツモ・ポンの後も必ず切る
+    ///   （立直中のツモ切りのように、選ぶことなく進んでいても）
+    /// - 残りの行があって、今の判断が相手だけのとき（抜き・槓へのロンを相手が選んでいる）は送らない。
+    ///   相手の返事が決まってから、嶺上のツモ（またはロン）と一緒に送る
+    pub fn send_plan(&self, from: usize) -> Result<Vec<SendStep>, String> {
         let lines = self.seat_events()?;
+        let mut out = Vec::new();
+        for (i, e) in lines.iter().enumerate().skip(from) {
+            let wait = match e["type"].as_str() {
+                Some("dahai") => Some(Wait::Discard),
+                Some("tsumo" | "pon" | "chi") if e["actor"] != self.human => Some(Wait::Turn),
+                _ => None,
+            };
+            if wait.is_some() {
+                out.push(SendStep { to: i + 1, wait });
+            }
+        }
+        let done = out.last().map_or(from, |s| s.to);
+        let p = self.pending();
+        if done < lines.len() && (p.human.is_some() || p.bots.is_empty()) {
+            out.push(SendStep {
+                to: lines.len(),
+                wait: None,
+            });
+        }
+        Ok(out)
+    }
+
+    /// 画面へ渡す差分（GAME_PROTOCOL §5 の `update`）：席視点版の牌譜の `from` 行目から `to` 行目の手前まで（None なら全部）、
+    /// その行の卓の状態、北抜き・暗槓・加槓の「ツモった牌を使ったか」、人の選択肢、対局が終わったか。
+    /// 途中までのときは、後ろの行があることも、その中身も入れない（選択肢は null、`over` は false）
+    pub fn update(&self, from: usize, to: Option<usize>) -> Result<Value, String> {
+        let mut lines = self.seat_events()?;
+        let to = to.unwrap_or(lines.len());
+        if to > lines.len() || from > to {
+            return Err(format!("update {from}..{to} of {} lines", lines.len()));
+        }
+        let last = to == lines.len();
+        lines.truncate(to);
         let text = mj_log::to_jsonl(&lines);
         let replay = Replay::from_jsonl(&text)?;
         let fields = drawn::Fields::from_jsonl(&text)?;
@@ -342,15 +428,13 @@ impl Session {
                     .filter(|u| u["event_idx"].as_u64().is_some_and(|x| x >= e0)),
             );
         }
-        let p = self.pending();
         Ok(json!({
             "from": from,
             "events": new_lines,
             "states": new_states,
             "uses": new_uses,
-            "choices": p.human,
-            "waiting": p.bots.iter().map(|(s, _)| *s).collect::<Vec<_>>(),
-            "over": self.game.is_over(),
+            "choices": if last { self.pending().human } else { None },
+            "over": last && self.game.is_over(),
         }))
     }
 
@@ -535,7 +619,7 @@ mod tests {
                 .collect();
             s.act(&acts).unwrap();
         }
-        let before = s.update(0).unwrap();
+        let before = s.update(0, None).unwrap();
         let p = s.pending();
         let bots: Vec<(u8, String)> = p
             .bots
@@ -569,7 +653,7 @@ mod tests {
         assert!(s.act(&twice).is_err());
         // AI の表記の kita（Action::Kita）は人の席では「手牌の北」と読む。人の席に AI の表記を送っても選択肢になければ拒む
         assert_eq!(
-            s.update(0).unwrap(),
+            s.update(0, None).unwrap(),
             before,
             "a rejected action changes nothing"
         );
@@ -609,7 +693,7 @@ mod tests {
             let mut pick = chooser(seed + 7);
             let mut from = 0usize;
             loop {
-                let u = s.update(from).unwrap();
+                let u = s.update(from, None).unwrap();
                 check_visible(&u, human, seed);
                 from += u["events"].as_array().unwrap().len();
                 if s.is_over() {
@@ -679,6 +763,304 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// [`Session::send_plan`] のとおりに全部送ったときの `update` の列（1 局戦 1 つ）。相手は `bot(局, 席, 選択肢)`、人は `pick`。
+    /// 各 `update` に、その最後の行が打牌なら「相手に反応の選択肢があったか」をエンジンから付ける（画面には渡らない値）
+    struct Sent {
+        u: Value,
+        wait: Option<Wait>,
+        others_could_react: Option<bool>,
+    }
+
+    fn send_all(
+        s: &mut Session,
+        pick: &mut dyn FnMut(&Session, &[String]) -> String,
+        bot: &dyn Fn(&Session, u8, &[String]) -> String,
+    ) -> Vec<Sent> {
+        let human = s.human_seat();
+        let mut out: Vec<Sent> = Vec::new();
+        let mut from = 0;
+        loop {
+            for st in s.send_plan(from).unwrap() {
+                let u = s.update(from, Some(st.to)).unwrap();
+                let total = s.seat_events().unwrap().len();
+                // 打牌の直後で止まっていて、相手の判断があれば、相手が反応できた
+                let react = (st.wait == Some(Wait::Discard))
+                    .then(|| st.to == total && !s.pending().bots.is_empty());
+                out.push(Sent {
+                    u,
+                    wait: st.wait,
+                    others_could_react: react,
+                });
+                from = st.to;
+            }
+            if s.is_over() {
+                assert_eq!(from, s.seat_events().unwrap().len());
+                return out;
+            }
+            let p = s.pending();
+            let mut acts: Vec<(u8, String)> =
+                p.bots.iter().map(|(x, ch)| (*x, bot(s, *x, ch))).collect();
+            if let Some(h) = &p.human {
+                acts.push((human, pick(s, h)));
+            }
+            s.act(&acts).unwrap();
+        }
+    }
+
+    fn rulebots(s: &Session, seat: u8, _: &[String]) -> String {
+        s.rulebot(seat).unwrap()
+    }
+
+    /// 抽選の相手の代わり：選択肢の中から `sample_unit` で選ぶ（抜きもポンも和了の見送りも起きる）
+    fn samplers(s: &Session, seat: u8, ch: &[String]) -> String {
+        ch[(s.sample_unit(seat) * ch.len() as f64) as usize].clone()
+    }
+
+    fn types(u: &Value) -> Vec<&str> {
+        u["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["type"].as_str().unwrap())
+            .collect()
+    }
+
+    /// 画面が受け取るものから、相手に選択肢があったかが分からないこと（GAME_PROTOCOL §5.1）
+    #[test]
+    fn every_discard_is_sent_the_same_way_whether_or_not_others_could_react() {
+        let (mut with, mut without, mut turns) = (0, 0, 0);
+        for seed in 0..60u64 {
+            let human = (seed % 3) as u8;
+            let mut s = Session::new(cfg(seed, human)).unwrap();
+            let bot = if seed % 2 == 0 { rulebots } else { samplers };
+            let mut pick = chooser(seed + 7);
+            let sent = send_all(&mut s, &mut |_, ch| pick(ch), &bot);
+            let mut joined = Vec::new();
+            for (i, x) in sent.iter().enumerate() {
+                check_visible(&x.u, human, seed);
+                // 欄はこれだけ（`waiting` など、相手の判断についての欄がない）
+                let keys: Vec<&str> =
+                    x.u.as_object()
+                        .unwrap()
+                        .keys()
+                        .map(String::as_str)
+                        .collect();
+                let mut keys = keys;
+                keys.sort_unstable();
+                assert_eq!(
+                    keys,
+                    ["choices", "events", "from", "over", "states", "uses"]
+                );
+                let ty = types(&x.u);
+                assert!(!ty.is_empty(), "seed {seed}: an empty update");
+                joined.extend(x.u["events"].as_array().unwrap().clone());
+                // 打牌は `update` の最後の行で、1 つだけ
+                let d = ty.iter().filter(|t| **t == "dahai").count();
+                assert!(d == 0 || (d == 1 && ty.last() == Some(&"dahai")), "{ty:?}");
+                assert_eq!(x.wait == Some(Wait::Discard), d == 1);
+                if d == 0 {
+                    continue;
+                }
+                assert_eq!(x.u["over"], false);
+                // 打牌の `update` は、後ろに行があるかを何も言わない（人の選択肢は、人が反応できるときだけ）
+                let could = x.others_could_react.unwrap();
+                if could {
+                    with += 1;
+                } else {
+                    without += 1;
+                }
+                // 次の `update` も、誰も鳴かず和了らなければ、相手に選択肢があってもなくても同じ形：
+                // （reach_accepted・dora）＋次のツモで終わる（人のツモなら、選ぶことなく切る立直中の打牌まで）
+                let next = &sent[i + 1];
+                let ty = types(&next.u);
+                let head = ty
+                    .iter()
+                    .position(|t| !matches!(*t, "reach_accepted" | "dora"))
+                    .unwrap();
+                match ty[head] {
+                    "tsumo" => {
+                        let e = &next.u["events"][head];
+                        if e["actor"] != human {
+                            assert_eq!(ty.len(), head + 1, "seed {seed}: {ty:?}");
+                            assert_eq!(next.wait, Some(Wait::Turn));
+                        } else {
+                            assert!(ty.len() == head + 1 || ty.last() == Some(&"dahai"));
+                        }
+                    }
+                    "pon" | "daiminkan" | "hora" | "ryukyoku" => {}
+                    t => panic!("seed {seed}: {t} after a discard"),
+                }
+            }
+            for x in &sent {
+                // 相手のツモは必ず `update` の最後で、その後に手番の間がある（立直中のツモ切りだけのときも）
+                let ev = x.u["events"].as_array().unwrap();
+                for (i, e) in ev.iter().enumerate() {
+                    if (e["type"] == "tsumo" || e["type"] == "pon") && e["actor"] != human {
+                        assert_eq!(i, ev.len() - 1);
+                        assert_eq!(x.wait, Some(Wait::Turn));
+                        turns += 1;
+                    }
+                }
+            }
+            assert_eq!(joined, s.seat_events().unwrap(), "seed {seed}");
+        }
+        eprintln!(
+            "discards: {with} with and {without} without a reaction by the opponents, {turns} opponents' turns"
+        );
+        assert!(with > 100 && without > 1500);
+    }
+
+    /// 抜き（と槓）は、相手の返事が決まってから、嶺上のツモかロンと同じ `update` で、待ちなしで送る。
+    /// 人がロンできるときだけ、先に送って聞く
+    #[test]
+    fn a_nuki_is_sent_with_its_replacement_draw_after_the_others_replied() {
+        // 人も相手も、抜けるなら抜く。ほかは RuleBot（抜きへのロンはする。`PASS` なら抜きへのロンを見送る）
+        fn after_kita(s: &Session) -> bool {
+            let last = s.game.current_kyoku().events().last();
+            matches!(last, Some(mj_core::event::Event::Kita { .. }))
+        }
+        fn bot<const PASS: bool>(s: &Session, seat: u8, ch: &[String]) -> String {
+            if PASS && after_kita(s) {
+                return "pass".into();
+            }
+            let k = ch.iter().find(|c| c.starts_with("kita")).cloned();
+            k.unwrap_or_else(|| as_human(s.rulebot(seat).unwrap(), ch))
+        }
+        // 抜きに反応できるのはまれ（1500 局に 1 回ほど）なので、種を決めておく。エンジンが変わって外れたら、
+        // MJ_SCAN_NUKI=1 cargo test --release -p mj-wasm a_nuki -- --nocapture で探し直す
+        const ONLY_OPPONENTS: [u64; 3] = [1124, 6071, 7510];
+        const HUMAN: [u64; 2] = [4002, 6676];
+        if std::env::var("MJ_SCAN_NUKI").is_ok() {
+            for seed in 0..12_000u64 {
+                let mut s = Session::new(cfg(seed, (seed % 3) as u8)).unwrap();
+                while !s.is_over() {
+                    let p = s.pending();
+                    if after_kita(&s) {
+                        eprintln!("seed {seed}: the human is asked: {}", p.human.is_some());
+                    }
+                    let mut acts: Vec<(u8, String)> = p
+                        .bots
+                        .iter()
+                        .map(|(x, c)| (*x, bot::<false>(&s, *x, c)))
+                        .collect();
+                    if let Some(h) = &p.human {
+                        acts.push((s.human_seat(), bot::<false>(&s, s.human_seat(), h)));
+                    }
+                    s.act(&acts).unwrap();
+                }
+            }
+        }
+        let (mut together, mut asked, mut won) = (0, 0, 0);
+        let runs = (0..10)
+            .chain(ONLY_OPPONENTS)
+            .chain(HUMAN)
+            .flat_map(|seed| [(seed, false), (seed, true)]);
+        for (seed, pass) in runs {
+            let mut s = Session::new(cfg(seed, (seed % 3) as u8)).unwrap();
+            let f = if pass { bot::<true> } else { bot::<false> };
+            // 相手だけが抜きに反応できた回数（そのたびに、抜きは送らずに返事を待つ）
+            let held = std::cell::Cell::new(0);
+            let opp = |s: &Session, seat: u8, ch: &[String]| {
+                if after_kita(s) && s.pending().human.is_none() {
+                    let sent = s.send_plan(0).unwrap().last().unwrap().to;
+                    assert!(sent < s.seat_events().unwrap().len(), "kita must wait");
+                    held.set(held.get() + 1);
+                }
+                f(s, seat, ch)
+            };
+            let sent = send_all(&mut s, &mut |s, ch| f(s, s.human_seat(), ch), &opp);
+            if ONLY_OPPONENTS.contains(&seed) {
+                assert!(held.get() > 0, "seed {seed}: rerun with MJ_SCAN_NUKI=1");
+            }
+            let asked0 = asked;
+            for x in &sent {
+                let ty = types(&x.u);
+                for (i, t) in ty.iter().enumerate() {
+                    if *t != "kita" {
+                        continue;
+                    }
+                    // 先にした槓のカンドラ（後めくり）は、次の抜きの後に出る
+                    match ty[i + 1..].iter().find(|t| **t != "dora") {
+                        // 抜きで終わるのは、人がロンできて聞くときだけ。待ちはない
+                        None => {
+                            assert_eq!(x.wait, None);
+                            let ch = x.u["choices"].as_array().unwrap();
+                            assert!(ch.iter().any(|c| c == "ron"));
+                            asked += 1;
+                        }
+                        Some(&"tsumo") => together += 1,
+                        Some(&"hora") => won += 1,
+                        Some(n) => panic!("seed {seed}: {n} after kita"),
+                    }
+                }
+            }
+            if HUMAN.contains(&seed) {
+                assert!(asked > asked0, "seed {seed}: rerun with MJ_SCAN_NUKI=1");
+            }
+        }
+        eprintln!("kita: {together} with the draw, {won} with a ron, {asked} asked the human");
+        assert!(together > 20 && won >= 3);
+    }
+
+    /// 抽選の相手：同じ種・同じ人の行動なら同じ牌譜。乱数は席・判断の番号・種で変わり、0 以上 1 未満で偏らない
+    #[test]
+    fn sampling_opponents_are_decided_by_the_seed() {
+        let mut logs = BTreeSet::new();
+        let mut units = Vec::new();
+        for seed in 0..100u64 {
+            let run = |units: &mut Vec<f64>| {
+                let mut s = Session::new(cfg(seed, (seed % 3) as u8)).unwrap();
+                let mut pick = chooser(seed);
+                while !s.is_over() {
+                    let p = s.pending();
+                    let mut acts = Vec::new();
+                    for (x, ch) in &p.bots {
+                        units.push(s.sample_unit(*x));
+                        acts.push((*x, samplers(&s, *x, ch)));
+                    }
+                    if let Some(h) = &p.human {
+                        acts.push((s.human_seat(), pick(h)));
+                    }
+                    s.act(&acts).unwrap();
+                }
+                s.finished_log().unwrap()
+            };
+            let a = run(&mut units);
+            assert_eq!(a, run(&mut Vec::new()), "seed {seed}");
+            logs.insert(a);
+        }
+        assert_eq!(logs.len(), 100);
+        assert!(units.iter().all(|u| (0.0..1.0).contains(u)));
+        let distinct: BTreeSet<u64> = units.iter().map(|u| u.to_bits()).collect();
+        assert_eq!(distinct.len(), units.len());
+        let mean = units.iter().sum::<f64>() / units.len() as f64;
+        assert!((mean - 0.5).abs() < 0.03, "{mean} over {}", units.len());
+        // 拒まれた行動では番号が進まない（同じ値のまま）
+        let mut s = Session::new(cfg(7, 0)).unwrap();
+        let before = [0, 1, 2].map(|x| s.sample_unit(x));
+        assert!(before[0] != before[1] && before[1] != before[2]);
+        assert!(s.act(&[]).is_err());
+        assert_eq!(before, [0, 1, 2].map(|x| s.sample_unit(x)));
+    }
+
+    /// 途中までの `update` は、後ろの行の中身も、後ろに行があることも入れない
+    #[test]
+    fn a_partial_update_says_nothing_about_the_rest() {
+        let mut s = Session::new(cfg(5, 1)).unwrap();
+        play(&mut s, &mut chooser(5));
+        let n = s.seat_events().unwrap().len();
+        let mut from = 0;
+        for to in 1..=n {
+            let u = s.update(from, Some(to)).unwrap();
+            assert_eq!(u["events"].as_array().unwrap().len(), to - from);
+            assert_eq!(u["over"], json!(to == n));
+            assert!(u["choices"].is_null());
+            from = to;
+        }
+        assert!(s.update(0, Some(n + 1)).is_err());
+        assert!(s.update(3, Some(2)).is_err());
     }
 
     #[test]
@@ -953,7 +1335,7 @@ mod tests {
             let mut last: Option<(i64, i64)> = None;
             let mut acts_log = Vec::new();
             loop {
-                let u = a.update(from).unwrap();
+                let u = a.update(from, None).unwrap();
                 check_visible(&u, human, seed);
                 // 卓の状態は (局, イベント) が 1 つずつ続く。局が替わったら次の局の 0 から
                 for st in u["states"].as_array().unwrap() {

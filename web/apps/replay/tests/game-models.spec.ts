@@ -179,6 +179,37 @@ test("choose the opponents, start, see the model names; the screen does not free
   expect(errors).toEqual([]);
 });
 
+test("sampling opponents (real models): the same seed and the same human actions give the same log, with and without the waits", async ({ page }) => {
+  const a = has("s2d@");
+  const b = has("s2c@");
+  test.skip(!a || !b, "モデルの写しがない（pnpm models）");
+  test.setTimeout(300_000);
+  await page.addInitScript(() => {
+    for (const k of ["autoWin", "noCalls", "autoDiscard"]) localStorage.setItem(`game.${k}`, "1");
+  });
+  const logs: string[] = [];
+  for (const wait of ["&botdelay=0", "&botdelay=0", ""]) {
+    await open(page, `seed=0x5&seat=0&anim=0&hideseed=1&opp1=${a!.id}&opp2=${b!.id}&sel1=sample&sel2=sample&autostart=1${wait}`);
+    // 自動の切り替えで決まらない判断は、選択肢の先頭のツモ切り・打牌・見送り
+    for (let i = 0; i < 2000 && !(await page.evaluate(() => window.__game.over())); i++) {
+      const ch = await page.evaluate(() => window.__game.choices());
+      if (ch) await page.evaluate((x) => window.__game.rawAct(x), ch.find((c) => c.endsWith(":tsumogiri")) ?? ch.find((c) => c.startsWith("dahai:")) ?? ch.find((c) => c === "pass") ?? ch[0]!);
+      await page.waitForTimeout(100);
+    }
+    const text = await page.evaluate(() => window.__game.fullLog());
+    // 塩・対局の番号は対局ごとに変わる
+    logs.push(text.replace(/"(wall_salt|wall_commit|game_id)":"[^"]*"/g, '"$1":""'));
+    const t = await page.evaluate(() => window.__game.timing());
+    console.log(`sampling${wait || " with the waits"}: ${text.split("\n").length} lines, ${JSON.stringify(t)}`);
+    if (wait === "") {
+      expect(t.pacing.waits).toBeGreaterThan(20);
+      expect(t.pacing.late).toBe(0);
+    }
+  }
+  expect(logs[1]).toBe(logs[0]);
+  expect(logs[2]).toBe(logs[0]);
+});
+
 test("a model whose rules or action table do not fit the game cannot be chosen", async ({ page }) => {
   // 写しがなくても回る：一覧と manifest を作る（ルールが半荘・行動の番号表が違う・ちょうど合う の 3 つ）
   const ok = JSON.parse(readFileSync(join(here, "model-manifest-ok.json"), "utf8")) as Record<string, unknown> & { rules: Record<string, string>; actions: Record<string, unknown> };

@@ -1,5 +1,6 @@
 // 対戦モードのやり取り（docs/spec/GAME_PROTOCOL.md）。画面はこの中身だけを使う（Phase 3 で対戦サーバーに置き換えても同じ）。
 import type { TableView } from "@mj/log-types";
+import type { Pacing, PacingStats } from "./pacing";
 
 /** 対局の設定（GAME_PROTOCOL §3 の start.config）。種・塩・人の席は画面が crypto.getRandomValues で作る */
 export interface GameConfig {
@@ -30,7 +31,7 @@ export interface ModelCheck {
 
 export type GameRequest =
   /** opponents：相手の席（絶対席番号の文字列）→ 打ち手。modelBase：モデルのフォルダの親の URL（…/models/） */
-  | { op: "start"; config: GameConfig; opponents: Record<string, OpponentSpec>; botDelayMs: number; modelBase: string }
+  | { op: "start"; config: GameConfig; opponents: Record<string, OpponentSpec>; pacing: Pacing; modelBase: string }
   | { op: "act"; action: string }
   | { op: "log" }
   /** manifest.json（本文）が対局に合うか */
@@ -41,7 +42,7 @@ export type GameRequest =
   | { op: "selfplay"; games: number; seed: number; seats?: OpponentSpec[]; modelBase?: string; length?: GameLength }
   /** テスト用：モデルの fixture で、観測（WASM）と推論（onnxruntime-web）が書き出しのときと同じか */
   | { op: "verify_model"; id: string; modelBase: string }
-  /** 1 回の判断にかかった時間（この Worker で今までにモデルが打った判断） */
+  /** テスト用：1 回の判断にかかった時間（この Worker で今までにモデルが打った判断）と、今の対局の待ちの記録。対局の途中では断る（相手が判断したことが分かるため） */
   | { op: "timing" };
 
 /** 北抜き・暗槓・加槓で「ツモった牌を使ったか」（@mj/table-model の DrawnUse と同じ形） */
@@ -56,7 +57,6 @@ export interface GameUpdate {
   uses: DrawnUseJson[];
   /** 人の選択肢（人の表記）。なければ null */
   choices: string[] | null;
-  waiting: number[];
   over: boolean;
 }
 
@@ -94,6 +94,6 @@ export type GameMessage =
   | { type: "selfplay"; result: SelfplayResult }
   | { type: "models"; results: Record<string, ModelCheck> }
   | { type: "verify"; report: VerifyReport }
-  | { type: "timing"; summary: TimingSummary }
+  | { type: "timing"; summary: TimingSummary; pacing: PacingStats }
   /** 相手のモデルを読み込んでいる・読み込んだ（見せ方用） */
   | { type: "loading"; done: boolean };

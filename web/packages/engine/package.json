@@ -9,16 +9,20 @@
     "./game": "./src/game.ts",
     "./game-protocol": "./src/game-protocol.ts",
     "./opponent": "./src/opponent.ts",
+    "./pacing": "./src/pacing.ts",
     "./build-info": "./pkg/build-info.json"
   },
   "scripts": {
-    "typecheck": "tsc -p ."
+    "typecheck": "tsc -p .",
+    "test": "vitest run"
   },
   "dependencies": {
     "@mj/log-types": "workspace:*",
     "onnxruntime-web": "1.31.1"
   },
   "devDependencies": {
-    "typescript": "5.9.3"
+    "@types/node": "24.19.4",
+    "typescript": "5.9.3",
+    "vitest": "3.2.7"
   }
 }

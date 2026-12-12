@@ -29,6 +29,8 @@ export interface OpponentInput {
   choices: string[];
   /** 観測（使う打ち手だけが呼ぶ） */
   observation(): Observation;
+  /** 抽選に使う乱数（0 以上 1 未満）。対局の種・席・判断の番号から決まる（GameSession.sample_unit。GAME_PROTOCOL §6） */
+  random(): number;
 }
 
 export interface Opponent {
@@ -99,8 +101,14 @@ export function toFeeds(manifest: ModelManifest, row: Row): Record<string, ort.T
   return feeds;
 }
 
+/** 打ち手が使うモデルの口（OnnxModel。テストでは差し替える） */
+export interface PolicyModel {
+  readonly manifest: ModelManifest;
+  logits(row: Row): Promise<Float32Array>;
+}
+
 /** 読み込んだモデル（同じモデルは 1 つの InferenceSession を席どうしで使い回す） */
-export class OnnxModel {
+export class OnnxModel implements PolicyModel {
   private constructor(
     readonly id: string,
     readonly manifest: ModelManifest,
@@ -166,11 +174,10 @@ export class Timing {
 export class OnnxOpponent implements Opponent {
   readonly name: string;
   constructor(
-    private readonly model: OnnxModel,
+    private readonly model: PolicyModel,
     private readonly selection: Selection,
     private readonly actionName: (id: number) => string,
     private readonly timing: Timing,
-    private readonly random: () => number = Math.random,
   ) {
     this.name = `${model.manifest.experiment}@u${model.manifest.update}`;
   }
@@ -189,7 +196,7 @@ export class OnnxOpponent implements Opponent {
     } else {
       const mx = Math.max(...legal.map((i) => lg[i]!));
       const w = legal.map((i) => Math.exp(lg[i]! - mx));
-      let r = this.random() * w.reduce((a, b) => a + b, 0);
+      let r = input.random() * w.reduce((a, b) => a + b, 0);
       for (let j = 0; j < legal.length; j++) {
         r -= w[j]!;
         if (r <= 0) {

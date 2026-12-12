@@ -1,5 +1,6 @@
 // 対戦モードの画面の側の受け口（GAME_PROTOCOL）。局を進める側（game-worker.ts）に start・act・log を送り、update などを受け取る。
 // Phase 3 で対戦サーバーに置き換えるときは、同じ形のメッセージを WebSocket でやり取りする別の実装に替える。
+import { DEFAULT_PACING, type Pacing, type PacingStats } from "./pacing";
 import type { GameConfig, GameLength, GameMessage, GameRequest, ModelCheck, OpponentSpec, SelfplayResult, TimingSummary, VerifyReport } from "./game-protocol";
 
 export class GameClient {
@@ -35,9 +36,9 @@ export class GameClient {
     });
   }
 
-  /** opponents：相手の席（絶対席番号）→ 打ち手。modelBase：モデルのフォルダの親の URL（…/models/） */
-  start(config: GameConfig, opponents: Record<number, OpponentSpec>, botDelayMs = 600, modelBase = ""): void {
-    this.send({ op: "start", config, opponents: Object.fromEntries(Object.entries(opponents)), botDelayMs, modelBase });
+  /** opponents：相手の席（絶対席番号）→ 打ち手。pacing：待ちの長さ。modelBase：モデルのフォルダの親の URL（…/models/） */
+  start(config: GameConfig, opponents: Record<number, OpponentSpec>, pacing: Pacing = DEFAULT_PACING, modelBase = ""): void {
+    this.send({ op: "start", config, opponents: Object.fromEntries(Object.entries(opponents)), pacing, modelBase });
   }
 
   /** manifest.json（本文）ごとに、この対局で使えるか（エンジンが確かめる） */
@@ -54,11 +55,12 @@ export class GameClient {
     return (await p).report;
   }
 
-  /** モデルが打った判断の時間 */
-  async timing(): Promise<TimingSummary> {
+  /** モデルが打った判断の時間と、今の対局の待ちの記録（対局の途中では断られる） */
+  async timing(): Promise<TimingSummary & { pacing: PacingStats }> {
     const p = this.once("timing");
     this.send({ op: "timing" });
-    return (await p).summary;
+    const r = await p;
+    return { ...r.summary, pacing: r.pacing };
   }
 
   /** 半荘：局の結果を見終えて次の局へ */

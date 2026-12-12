@@ -1,6 +1,6 @@
 # 対戦モードのやり取り（GAME_PROTOCOL）
 
-状態：第4版（2026-12-10：③ のモデルの入力 opp_facts_ext〔§6〕。第3版：半荘〔§2・§3・§5〕、rows.json のない書き出しは使わない〔§6.2・§7〕）。第2版（2026-12-07、段 G3：相手に学習したモデル〔ONNX〕を選べる。§3・§6）。第1版（2026-12-06、段 G1）。人が AI と打つ対戦モードで、**局を進める側**と**画面**の間でやり取りする中身を決める。
+状態：第5版（2026-12-13、S1-1a：打牌ごとに `update` を切る・`waiting` をなくす・ランダムな待ち `pacing`・抽選の相手の乱数を対局の種から。§1・§2・§3・§5・§5.1・§6・§7）。第4版（2026-12-10：③ のモデルの入力 opp_facts_ext〔§6〕。第3版：半荘〔§2・§3・§5〕、rows.json のない書き出しは使わない〔§6.2・§7〕）。第2版（2026-12-07、段 G3：相手に学習したモデル〔ONNX〕を選べる。§3・§6）。第1版（2026-12-06、段 G1）。人が AI と打つ対戦モードで、**局を進める側**と**画面**の間でやり取りする中身を決める。
 
 - G1 では局を進める側は**ブラウザの Worker**（`web/packages/engine/src/game-worker.ts`、エンジンは WASM の `GameSession`、`crates/mj-wasm/src/game.rs`）。画面はメインのスレッド（`web/apps/replay/game.html`）
 - Phase 3 で対戦サーバーに置き換えるときは、同じ中身を WebSocket で送る。**画面はこの文書の中身だけを使う**ので、そのまま使える
@@ -10,7 +10,9 @@
 - **局を進める側が権威**（CLAUDE.md の原則 4）。牌山・他家の手牌・他家のツモは局を進める側から出さない。画面に渡すのは、人の席から見てよいもの（席視点版の牌譜 LOG_FORMAT §5 と、それだけから作った卓の状態）と、人の選択肢だけ
 - **ルールは画面で書かない**（原則 1）。合法手・和了・点数・シャンテン数・待ちは局を進める側（mj-core）が決め、画面は受け取った選択肢から人に選ばせて送り返すだけ
 - 全情報版の牌譜は**対局が終わってから**だけ渡す（保存と、牌譜再生画面で開くため）
-- 同じ種（`seed`）・同じ塩（`salt`）・同じ人の行動の列からは同じ牌譜になる（決定論）。牌譜の `seed.game_seed` に種が残る
+- **相手の判断について、画面に何も渡さない**：相手に選択肢があったか・何を選べたか・何を考えたかは、欄にも、`update` の分かれ方にも、届く時刻にも出さない（§5.1）。例外は全抜きが途中で止まったことだけ（`nuki_stopped`、§5）
+- 同じ種（`seed`）・同じ塩（`salt`）・同じ人の行動の列・同じ相手からは同じ牌譜になる（決定論）。確率で選ぶ相手（`sample`）も、乱数を対局の種から作るので同じ（§6）。牌譜の `seed.game_seed` に種が残る
+- 待ちの長さ（§5.1）は種と無関係の乱数で、送る時刻だけを変える。牌譜には待ちも時刻も書かない
 
 ## 2. 対局の形（G1）
 - ルールは天鳳三麻のプリセット。対局の形は `start.config.length` で選ぶ（`crates/mj-wasm/src/game.rs` の `game_rules_for`）：
@@ -18,12 +20,12 @@
   - `hanchan`：**半荘（東南戦）**。プリセットのまま（`table.length = "hanchan"`、西入あり〔延長戦〕・飛びあり）。2026-12-10、③ のモデルへの準備。局の進み（連荘・流局・延長戦・終局）と点数・順位・精算はエンジン（mj-core の `Game`）が決め、画面は牌譜の値を出すだけ
 - 半荘の局の間：局が終わった `update`（`kyoku_end` を含む）を送った後、局を進める側は画面から `next_kyoku` が来るまで次の局の相手を打たせない（画面はその局の結果の窓を見せ、「次の局へ」で送る）。人の最初の判断がその `update` に入っていても、画面は「次の局へ」までは選ばせない
 - 人は 1 人。席は対局ごとにでたらめ（画面では人の席を手前に置く）。相手 2 席は「相手の打ち手」（§6）
-- 時間制限なし。相手の手番は最短 `botDelayMs`（既定 600 ms、画面の設定）の間を置いて進める。相手が全員見送るだけのとき（人の打牌への応答）は間を置かない
+- 時間制限なし。相手の行動は、打牌の後と相手の手番に待ちを入れて送る（§5.1）
 
 ## 3. 画面 → 局を進める側
 | 種類 | 中身 | 意味 |
 |---|---|---|
-| `start` | `config`：`{ seed: "0x…"（u64 の 16 進）, human_seat: 席, salt: 16 バイトの 16 進 32 文字, game_id, players: [名前 × 3], engine_git, reward_preset?（§6.1） }`、`opponents`：相手の席 → 打ち手（`{kind: "rulebot"}`／`{kind: "onnx", model: <モデルの id>, selection: "greedy" \| "sample"}`）、`botDelayMs`、`modelBase`（モデルの写しの置き場所の URL） | 対局を始める。種・塩・人の席は画面が `crypto.getRandomValues` で作る（塩は LOG_FORMAT §4.6 のとおり種から作らない）。サーバーに置き換えたときは、サーバーが作る |
+| `start` | `config`：`{ seed: "0x…"（u64 の 16 進）, human_seat: 席, salt: 16 バイトの 16 進 32 文字, game_id, players: [名前 × 3], engine_git, reward_preset?（§6.1） }`、`opponents`：相手の席 → 打ち手（`{kind: "rulebot"}`／`{kind: "onnx", model: <モデルの id>, selection: "greedy" \| "sample"}`）、`pacing`：`{ afterDiscard: [最短, 最長], turn: [最短, 最長] }`（待ちの範囲、ms。既定 [400, 1000]・[300, 700]、0 なら待ちなし。§5.1）、`modelBase`（モデルの写しの置き場所の URL） | 対局を始める。種・塩・人の席は画面が `crypto.getRandomValues` で作る（塩は LOG_FORMAT §4.6 のとおり種から作らない）。サーバーに置き換えたときは、サーバーが作る |
 | `act` | `action`：人の表記の 1 つ（今の `choices` のどれか） | 人の行動。選択肢にない・人の判断がないときは `rejected` が返り、何も変わらない |
 | `log` | なし | 全情報版の牌譜をもらう（終わってからだけ。途中なら `error`） |
 | `check_models` | `manifests`：モデルの id → manifest.json の本文、`length`（対局の形） | モデルがその形の対局で使えるか（§6.2）。`models` が返る |
@@ -44,7 +46,7 @@
 | `log` | `text`：全情報版の牌譜（JSONL） | `log` を頼まれ、対局が終わっているとき |
 | `error` | `message` | 局を進められないとき（エンジンの例外など） |
 
-`update` の中身（`GameSession.update(from)`、`crates/mj-wasm/src/game.rs`）：
+`update` の中身（`GameSession.update(from, to)`、`crates/mj-wasm/src/game.rs`）：
 | 欄 | 内容 |
 |---|---|
 | `from` | `events` の先頭が、席視点版の牌譜の何行目か（0 始まり。前の `update` の続き） |
@@ -52,23 +54,45 @@
 | `states` | `events` のうち局のイベントの、それぞれを当てた直後の卓（半荘は局をまたぐ。(局, イベント) が 1 つずつ続き、局が替わったら次の局の 0 から。画面は ID で確かめる）（`TableView`、mj_log::view。席視点版の牌譜だけから作るので、他家の手牌は `?`） |
 | `uses` | `events` の中の北抜き・暗槓・加槓で、ツモった牌を使ったか（`DrawnUse`、REPLAY_UI §5.4・GAME_UI §3。暗槓はツモった牌そのもの〔赤 5 か〕も。槓で表に出る牌なので、他家の手牌は分からない） |
 | `choices` | 人の選択肢（§4）。なければ `null` |
-| `waiting` | 判断を待っている相手の席（見せ方用。中身は送らない） |
 | `over` | 対局が終わったか（`game_end` が `events` に入った） |
 
 - 対局の結果（和了・流局・点数・順位）は、`events` の `hora`・`ryukyoku`・`kyoku_end`・`game_end` と `states` の `result` にある（牌譜と同じ）
 - 打牌のツモ切りは `events` の `dahai.tsumogiri`（と `states` の河の `tsumogiri`）。見せ方は GAME_UI §4（対戦モードは 2 秒・0.2 秒）
 
+- 欄はこれだけ（`waiting`〔判断を待っている相手の席〕は第5版でなくした：打牌の直後なら「この席がロン・ポンできる」という意味になるため）
+- **全抜き（S1-1d、まだない）で足す欄**：`nuki_stopped`。抜く予定の牌が残ったまま止まった `update` だけ `true`。理由・席・何ができたかは入れない。相手の判断に関わる欄はこれ 1 つだけにする
+
+### 5.1 送り方と待ち（第5版、2026-12-13。GAME_UI §9.1 D・§9.6・§9.7）
+エンジンは選択肢が 1 つの場面を自動で進めるので、進んだ分をそのまま送ると、誰も反応できない打牌だけが次のツモと一緒に届き、相手に選択肢があったかが分かってしまう。そこで：
+- **切る所**（`GameSession.send_plan(from)` が決める。Worker の中だけで使い、画面には送らない）
+  - **打牌で必ず切る**：打牌は `update` の最後の行になる。反応できる席があってもなくても同じ
+  - **相手のツモ・ポンの後も必ず切る**：立直中のツモ切りのように、選ぶことなく進んだときも同じ
+  - 途中までの `update` は `choices` が `null`、`over` が `false`。後ろに行があることは分からない
+  - **抜き・暗槓・加槓**は、ほかの席の返事が決まってから、嶺上のツモ（またはロン）と同じ `update` で送る。間の待ちはない。人がロンできるときだけ、先に送って聞く
+- **待ち**（送った時刻から測る。Worker の `Pacer`、`web/packages/engine/src/pacing.ts`）
+
+  | 待ち | いつ | 長さ（一様） |
+  |---|---|---|
+  | `afterDiscard` | 打牌を送った後、次（ツモ・ポン・槓・ロン・流局）を送るまで | 0.4〜1.0 秒 |
+  | `turn` | 相手のツモ・ポンを送った後、その相手の行動を送るまで | 0.3〜0.7 秒 |
+
+  - 相手の判断（推論）は待ちの間に済ませ、待ちに足さない。人が選ぶのが待ちより遅ければ、すぐ進む
+  - 乱数は `crypto.getRandomValues`（テストでは外から渡す）。牌山の種とも §6 の抽選の乱数とも別
+- **残る差**：(1) 推論が待ちの最短より長い PC では、待ちが延びて分かりうる。起きた回数を `late` に記録する。(2) 人が抜き・槓をした後は待ちがないので、相手が返事を考えた時間（1 回 50 ms ほど）だけ遅れる
+- `timing`（テスト用：判断の時間と `late` の記録）は、対局の途中では `error` を返す（数が増えると、相手が判断したことが分かるため）
+
 ## 6. 相手の打ち手
 - 受け口は**「席の観測を受け取り、行動を返す」**（`web/packages/engine/src/opponent.ts` の `Opponent`）：
   ```ts
-  interface OpponentInput { seat: number; choices: string[]; observation(): Observation }
+  interface OpponentInput { seat: number; choices: string[]; observation(): Observation; random(): number }
   interface Opponent { readonly name: string; choose(input: OpponentInput): Promise<string> }
   ```
   - `choices` は AI・ボットの表記（DECISION_POINTS §5。北抜きは `kita` 1 つ、D-147）。返すのはそのどれか
+  - `random()` は `GameSession.sample_unit(seat)`：抽選に使う 0 以上 1 未満の乱数。**対局の種・席・判断の番号**（受け付けた `act` の数）と用途の名前の sha256 から作る（牌山の乱数とは別）。打ち手は `Math.random` を使わない。推論の小数の差で、PC が違えば抽選の結果が変わりうる［推測。違う PC での確かめは未実測］
   - `observation()` は `GameSession.observation(seat)`：選択肢と、モデルの入力の全部（ONNX_EXPORT §2.1 の `policy`・`events`・`events_len`・`mask`・`cand_x`・`cand_waits`・`opp_facts`・`table_facts`、2026-12-10 から `opp_facts_ext`〔相手ごとの足した事実 3 × 40、③ のモデルが読む。D-161〕）。モデルには manifest の `inputs` にある入力だけを渡す（今までのモデルには `opp_facts_ext` を渡さない）。作るのは mj-features の `Observer::observe` だけ（D-043）。mj-wasm がするのは学習の側（mj-py の `pack`）と同じ並べ方だけ（`events` を 192 行にして足りない行を −1、`events_len`、`cand_waits` を i64 に。`crates/mj-wasm/src/model.rs`）
 - **RuleBot**（`RuleBotOpponent`）：観測を使わず、Worker の中のエンジンの `GameSession.rulebot(seat)`
-- **学習したモデル**（`OnnxOpponent`、段 G3）：Worker の中で onnxruntime-web（1.31.1 に固定、WASM・1 スレッド）。manifest の `inputs` の順・型・形でテンソルを作り（batch 1）、出力の logits の、使える行動の中から選ぶ。`selection`：`greedy`（logits の一番大きい行動、既定）／`sample`（softmax の確率で抽選）。番号 → 表記はエンジン（mj-wasm の `action_name`、ACTION_SPACE）。選んだ表記が選択肢になければ例外。同じモデルは席どうしで 1 つの InferenceSession を使い回す
-- 時間（`botDelayMs`）は打ち手ではなく局を進める側が決める（打ち手が速くても遅くても、見え方は同じ）
+- **学習したモデル**（`OnnxOpponent`、段 G3）：Worker の中で onnxruntime-web（1.31.1 に固定、WASM・1 スレッド）。manifest の `inputs` の順・型・形でテンソルを作り（batch 1）、出力の logits の、使える行動の中から選ぶ。`selection`：`greedy`（logits の一番大きい行動、既定）／`sample`（softmax の確率で、`random()` を使って抽選）。番号 → 表記はエンジン（mj-wasm の `action_name`、ACTION_SPACE）。選んだ表記が選択肢になければ例外。同じモデルは席どうしで 1 つの InferenceSession を使い回す
+- 待ち（§5.1）は打ち手ではなく局を進める側が決める（打ち手が速くても遅くても、見え方は同じ）
 
 ### 6.1 観測の報酬の区画（policy の 435〜440）
 - 学習では席ごとに報酬のプリセットを抽選して入れていた（`tenhou-sanma-7dan+`：7 段 1098・8 段 287・9 段 55・10 段 18 の重み）。全部 0（`RewardInput::default()`）は学習で見ていない値なので使わない
@@ -89,6 +113,8 @@
 
 ## 7. テスト
 - Rust（`crates/mj-wasm/src/game.rs`）：同じ種と同じ人の行動の列から同じ牌譜、牌譜の検査（`mj_log::validate_full`・`replay_strict`）、人の選択肢がエンジンの `human_choices` と同じ、北の選び分け（`kita`・`kita:tsumogiri` で牌譜の `tsumogiri` が変わる）、間違った行動を拒んで何も変えない、全情報版の牌譜は終わってからだけ、**画面へ渡す中身に牌山・他家の手牌・他家のツモが入らない**（200 対局の全部の `update`）、相手の観測のマスクの数が選択肢の数と同じ
+- Rust（同じファイル、§5.1・§6）：打牌を含む `update` は、相手が反応できてもできなくても打牌で終わり、次の `update` の形も同じ（60 局）／欄が §5 の表と同じ／抜きは嶺上のツモかロンと同じ `update`（相手がロンする・見送るの両方。人がロンできるときだけ先に送る）／途中までの `update` は後ろの行について何も言わない／抽選の相手でも同じ種・同じ人の行動から同じ牌譜
+- vitest（`web/packages/engine/tests/game-loop.test.ts`。本物の WASM を偽の時計で進める）：打牌の後の待ちが、相手に判断があったかどうかで同じ分布（90 局・打牌 3293 回、コルモゴロフ・スミルノフ検定）・範囲と平均／推論が待ちより長ければ `late` に出て、上の検定でも差が見つかる／人が遅ければ待ちを足さない／抜きの後は待ちがない／待ちの乱数を変えても牌譜と受け取る中身が同じ（抽選の相手、1 局戦と半荘）
 - Rust（`crates/mj-wasm/src/model.rs`）：既定の報酬のプリセット（7 段、`[1, 0, −1, 0]`）、入力の形（ONNX_EXPORT §2.1）、合わない manifest を拒む（ルール・番号表・入力の名前・読めない）。**観測が同じ**：exports の全部のモデルの fixture の 500 判断を、`fixture/rows.json`（行ごとの対局の番号と牌山の種・席・局・イベント、ONNX_EXPORT §2）の種で対局を作り、行を (対局・席・局・イベント) で引いて作り直す（各判断で行の PyTorch の logits の最大の行動で進める）。引いた行と作った局面の中身が同じことも確かめる。局面は manifest のルールの形（1 局戦・半荘）で作る。exports の全部のモデルが「使える」か「理由つきで選べない」かのどちらかであること。8 つの入力が全部同じ（整数ぴったり・小数 1e-6 以下）、報酬の区画がどれも学習のプリセット、既定の値が manifest の observed のどれか。rows.json のない書き出しは使えないことを確かめる（2026-12-10 に中身での突き合わせと、mj-py の game_seed と同じ式は消した）。書き出し（exports）がある PC でだけ回る。試験用の fixture（Rust の中で作る）で、種・席で作り直せること・rows.json がなければ作り直さないことと、rows.json の誤り（席の入れ替え・行の数・重なり・1 局に 2 つの種）が見つかることは CI でも回る
 - 画面（Playwright、`web/apps/replay/tests/game.spec.ts`）：GAME_UI の §7
 - 画面（Playwright、`web/apps/replay/tests/game-models.spec.ts`）：GAME_UI §7.1

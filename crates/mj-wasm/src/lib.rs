@@ -84,10 +84,28 @@ impl GameSession {
         Ok(GameSession { inner })
     }
 
-    /// 席視点版の牌譜の `from` 行目からの差分（GAME_PROTOCOL §5 の update）の JSON
-    pub fn update(&self, from: usize) -> Result<String, JsError> {
-        let v = self.inner.update(from).map_err(|e| JsError::new(&e))?;
+    /// 席視点版の牌譜の `from` 行目から `to` 行目の手前まで（省略すると全部）の差分（GAME_PROTOCOL §5 の update）の JSON
+    pub fn update(&self, from: usize, to: Option<usize>) -> Result<String, JsError> {
+        let v = self.inner.update(from, to).map_err(|e| JsError::new(&e))?;
         Ok(v.to_string())
+    }
+
+    /// まだ送っていない行の送り方（GAME_PROTOCOL §5.1）：`[{to, wait: "discard" | "turn" | null}, …]` の JSON。
+    /// Worker が使うだけで、画面には送らない
+    pub fn send_plan(&self, from: usize) -> Result<String, JsError> {
+        let v: Vec<serde_json::Value> = self
+            .inner
+            .send_plan(from)
+            .map_err(|e| JsError::new(&e))?
+            .iter()
+            .map(|s| serde_json::json!({"to": s.to, "wait": s.wait.map(game::Wait::name)}))
+            .collect();
+        Ok(serde_json::Value::Array(v).to_string())
+    }
+
+    /// 抽選で選ぶ相手のための乱数（0 以上 1 未満。対局の種・席・判断の番号から。GAME_PROTOCOL §6）
+    pub fn sample_unit(&self, seat: u8) -> f64 {
+        self.inner.sample_unit(seat)
     }
 
     /// 相手の席の選択肢 `[[席, [表記…]], …]` の JSON（人の席は入らない）

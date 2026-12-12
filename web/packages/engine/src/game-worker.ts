@@ -4,11 +4,12 @@
 // 相手の打ち手は RuleBot（mj-bots）か、学習したモデル（ONNX、onnxruntime-web。G3）。推論もこの Worker の中で行う。
 import init, { FixtureCheck, GameSession, action_name, model_check } from "../pkg/mj_wasm.js";
 import type { GameConfig, GameMessage, GameRequest, GameUpdate, ModelCheck, OpponentSpec, SelfplayResult, VerifyReport } from "./game-protocol";
-import { type Observation, OnnxModel, OnnxOpponent, type Opponent, RuleBotOpponent, type Row, Timing } from "./opponent";
+import { chooseAll, runGame } from "./game-loop";
+import { OnnxModel, OnnxOpponent, type Opponent, RuleBotOpponent, type Row, Timing } from "./opponent";
+import { NO_PACING, Pacer, type Pacing } from "./pacing";
 
 let ready: Promise<unknown> | null = null;
 const post = (m: GameMessage) => (self as unknown as Worker).postMessage(m);
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** 今の対局（start のたびに作り直す。古い対局の続きは gen で止める） */
 let session: GameSession | null = null;
@@ -22,7 +23,8 @@ const models = new Map<string, Promise<OnnxModel>>();
 /** モデルが打った判断の時間 */
 const timing = new Timing();
 
-type Pair = [number, string];
+/** 今の対局の待ち */
+let pacer = new Pacer(NO_PACING);
 
 function loadModel(id: string, base: string): Promise<OnnxModel> {
   let m = models.get(id);
@@ -47,10 +49,11 @@ function asHuman(action: string, choices: string[]): string {
   return action;
 }
 
-async function run(config: GameConfig, opponents: Record<string, OpponentSpec>, botDelayMs: number, modelBase: string, my: number): Promise<void> {
+async function run(config: GameConfig, opponents: Record<string, OpponentSpec>, pacing: Pacing, modelBase: string, my: number): Promise<void> {
   session?.free();
   session = new GameSession(JSON.stringify(config));
   const s = session;
+  pacer = new Pacer(pacing);
   const rulebot = (seat: number) => s.rulebot(seat);
   // 相手の打ち手を用意する（モデルは初めての時だけ読み込む）
   const needsLoad = Object.values(opponents).some((o) => o.kind === "onnx");
@@ -59,57 +62,18 @@ async function run(config: GameConfig, opponents: Record<string, OpponentSpec>, 
   for (const [seat, spec] of Object.entries(opponents)) opp.set(Number(seat), await makeOpponent(spec, modelBase, rulebot));
   if (needsLoad) post({ type: "loading", done: true });
   if (my !== gen) return;
-  let sent = 0;
-  let lastBotStep = 0;
-  for (;;) {
-    if (my !== gen) return;
-    const u = JSON.parse(s.update(sent)) as GameUpdate;
-    sent += u.events.length;
-    post({ type: "update", ...u });
-    if (u.over) return;
-    // 局が終わった（半荘の局の間）：画面がその局の結果を見せ終えて「次の局へ」を送るまで、次の局の相手を打たせない
-    if (u.events.some((e) => e.type === "kyoku_end")) {
-      await new Promise<void>((resolve) => {
+  await runGame(s, (seat) => opp.get(seat) ?? new RuleBotOpponent(rulebot), config.human_seat, pacer, {
+    post,
+    human: () =>
+      new Promise((resolve) => {
+        humanWait = resolve;
+      }),
+    nextKyoku: () =>
+      new Promise((resolve) => {
         nextWait = resolve;
-      });
-      nextWait = null;
-      if (my !== gen) return;
-      lastBotStep = performance.now();
-    }
-    const pending = JSON.parse(s.opponents()) as [number, string[]][];
-    const bots: Pair[] = [];
-    for (const [seat, choices] of pending) {
-      const o = opp.get(seat) ?? new RuleBotOpponent(rulebot);
-      bots.push([seat, await o.choose({ seat, choices, observation: () => JSON.parse(s.observation(seat)) as Observation })]);
-      if (my !== gen) return;
-    }
-    // 相手の手番は最短 botDelayMs の間を置く（相手が全員見送るだけのときは置かない）
-    if (u.choices === null && bots.some(([, a]) => a !== "pass")) {
-      const wait = botDelayMs - (performance.now() - lastBotStep);
-      if (wait > 0) await sleep(wait);
-      if (my !== gen) return;
-    }
-    let actions: Pair[] = bots;
-    for (;;) {
-      if (u.choices !== null) {
-        const human = await new Promise<string>((resolve) => {
-          humanWait = resolve;
-        });
-        humanWait = null;
-        if (my !== gen) return;
-        actions = [...bots, [config.human_seat, human]];
-      }
-      try {
-        s.act(JSON.stringify(actions));
-        break;
-      } catch (e) {
-        if (u.choices === null) throw e;
-        // 人の行動を拒んだ：何も変わっていないので、同じ選択肢のまま待ち直す
-        post({ type: "rejected", action: actions.at(-1)![1], message: String(e) });
-      }
-    }
-    lastBotStep = performance.now();
-  }
+      }),
+    alive: () => my === gen,
+  });
 }
 
 /** テスト用：3 席とも打ち手が打つ（人の席も）。止まらない・例外が出ないことを確かめる */
@@ -146,10 +110,7 @@ async function selfplay(games: number, seed0: number, seats: OpponentSpec[], bas
           }
           break;
         }
-        const acts: Pair[] = [];
-        for (const [seat, choices] of JSON.parse(s.opponents()) as [number, string[]][]) {
-          acts.push([seat, await opp[seat]!.choose({ seat, choices, observation: () => JSON.parse(s.observation(seat)) as Observation })]);
-        }
+        const acts = await chooseAll(s, (seat) => opp[seat]!);
         if (u.choices !== null) {
           // 人の席：観測は相手の席にしか作らないので、人の席は RuleBot が打つ（打ち手が RuleBot でなくても）
           acts.push([human, asHuman(s.rulebot(human), u.choices)]);
@@ -253,15 +214,19 @@ self.onmessage = async (ev: MessageEvent<GameRequest>) => {
         const my = ++gen;
         humanWait = null;
         nextWait = null;
-        run(req.config, req.opponents, req.botDelayMs, req.modelBase, my).catch((e: unknown) => post({ type: "error", message: String(e) }));
+        run(req.config, req.opponents, req.pacing, req.modelBase, my).catch((e: unknown) => post({ type: "error", message: String(e) }));
         break;
       }
       case "next_kyoku":
         nextWait?.();
+        nextWait = null;
         break;
       case "act":
-        if (humanWait) humanWait(req.action);
-        else post({ type: "rejected", action: req.action, message: "no decision is waiting for you" });
+        if (humanWait) {
+          const f = humanWait;
+          humanWait = null;
+          f(req.action);
+        } else post({ type: "rejected", action: req.action, message: "no decision is waiting for you" });
         break;
       case "log":
         if (!session) throw new Error("no game");
@@ -280,7 +245,8 @@ self.onmessage = async (ev: MessageEvent<GameRequest>) => {
         post({ type: "verify", report: await verifyModel(req.id, req.modelBase) });
         break;
       case "timing":
-        post({ type: "timing", summary: timing.summary() });
+        if (session && !session.is_over()) throw new Error("timing is given only after the game ends");
+        post({ type: "timing", summary: timing.summary(), pacing: pacer.stats });
         break;
     }
   } catch (e) {

@@ -1,0 +1,232 @@
+// 待ちと送り方（GAME_PROTOCOL §5.1、GAME_UI §9.7・§9.11）：本物のエンジン（WASM）を偽の時計で進め、画面が受け取るものの時刻と形を見る。
+// 乱数の種はどれも固定（ふらつかない）。
+import { readFileSync } from "node:fs";
+import { beforeAll, describe, expect, it } from "vitest";
+import init, { GameSession, action_name } from "../pkg/mj_wasm.js";
+import { type Engine, runGame } from "../src/game-loop";
+import type { GameMessage, GameUpdate } from "../src/game-protocol";
+import { OnnxOpponent, type Opponent, type PolicyModel, RuleBotOpponent, Timing } from "../src/opponent";
+import { type Clock, DEFAULT_PACING, NO_PACING, Pacer, type Pacing, cryptoRandom } from "../src/pacing";
+
+beforeAll(async () => {
+  await init({ module_or_path: readFileSync(new URL("../pkg/mj_wasm_bg.wasm", import.meta.url)) });
+});
+
+class FakeClock implements Clock {
+  t = 0;
+  now = () => this.t;
+  sleep = (ms: number) => {
+    this.t += ms;
+    return Promise.resolve();
+  };
+}
+
+/** 種から決まる乱数（mulberry32） */
+function rng(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32;
+  };
+}
+
+interface Post {
+  t: number;
+  u: GameUpdate;
+  /** 送った後に相手の判断があったか（エンジンから。画面には渡らない値） */
+  opponentsAsked: boolean;
+}
+interface Opts {
+  seed: number;
+  length?: "single" | "hanchan";
+  pacing?: Pacing;
+  waitSeed?: number;
+  /** 相手 1 人の判断にかかる時間（ms） */
+  think?: () => number;
+  /** 人が返すまでの時間（ms） */
+  humanThink?: number;
+  opponent?: (s: GameSession) => Opponent;
+}
+
+async function play(o: Opts): Promise<{ posts: Post[]; log: string; human: number; pacer: Pacer; actions: string[] }> {
+  const human = o.seed % 3;
+  const s = new GameSession(
+    JSON.stringify({ seed: `0x${o.seed.toString(16)}`, human_seat: human, salt: "00112233445566778899aabbccddeeff", game_id: `t${o.seed}`, players: ["a", "b", "c"], engine_git: "test", length: o.length ?? "single" }),
+  );
+  const clock = new FakeClock();
+  const pacer = new Pacer(o.pacing ?? DEFAULT_PACING, clock, rng(o.waitSeed ?? o.seed));
+  const inner = o.opponent?.(s) ?? new RuleBotOpponent((seat) => s.rulebot(seat));
+  const opponent: Opponent = {
+    name: "test",
+    choose: async (i) => {
+      clock.t += o.think?.() ?? 0;
+      return inner.choose(i);
+    },
+  };
+  const posts: Post[] = [];
+  const actions: string[] = [];
+  let choices: string[] = [];
+  let total = 0;
+  const pick = rng(o.seed + 1);
+  await runGame(s as Engine, () => opponent, human, pacer, {
+    post: (m: GameMessage) => {
+      if (m.type !== "update") throw new Error(`unexpected ${m.type}`);
+      const { type: _, ...u } = m;
+      expect(u.from).toBe(total);
+      total += u.events.length;
+      choices = u.choices ?? [];
+      // 打牌で止まっている（後ろの行がまだない）ときだけ、その打牌への判断
+      const stopped = last(u).type === "dahai" && s.send_plan(total) === "[]";
+      posts.push({ t: clock.t, u, opponentsAsked: stopped && (JSON.parse(s.opponents()) as unknown[]).length > 0 });
+    },
+    human: async () => {
+      // 選択肢は post の後に見える（Worker と同じ順）
+      await Promise.resolve();
+      clock.t += o.humanThink ?? 0;
+      const a = choices[Math.floor(pick() * choices.length)]!;
+      actions.push(a);
+      return a;
+    },
+    nextKyoku: async () => {},
+    alive: () => true,
+  });
+  const log = s.finished_log();
+  s.free();
+  return { posts, log, human, pacer, actions };
+}
+
+const last = (u: GameUpdate) => u.events.at(-1) as { type: string; actor?: number };
+
+/** 2 つの標本の分布の差（コルモゴロフ・スミルノフ）と、有意水準 1% の境 */
+function ks(a: number[], b: number[]): { d: number; limit: number } {
+  const x = [...a].sort((p, q) => p - q);
+  const y = [...b].sort((p, q) => p - q);
+  let [i, j, d] = [0, 0, 0];
+  while (i < x.length && j < y.length) {
+    const v = Math.min(x[i]!, y[j]!);
+    while (i < x.length && x[i]! <= v) i++;
+    while (j < y.length && y[j]! <= v) j++;
+    d = Math.max(d, Math.abs(i / x.length - j / y.length));
+  }
+  return { d, limit: 1.63 * Math.sqrt((x.length + y.length) / (x.length * y.length)) };
+}
+
+/** 打牌を送ってから次の `update` までの時間を、その打牌に相手の判断があったかで分ける（人も聞かれた打牌は別） */
+async function gaps(games: number, opts: Omit<Opts, "seed">) {
+  const out = { asked: [] as number[], not: [] as number[], turn: [] as number[], late: 0, waits: 0 };
+  for (let seed = 1; seed <= games; seed++) {
+    const r = await play({ ...opts, seed });
+    out.late += r.pacer.stats.late;
+    out.waits += r.pacer.stats.waits;
+    r.posts.forEach((p, i) => {
+      const next = r.posts[i + 1];
+      if (!next) return;
+      const e = last(p.u);
+      if (e.type === "dahai") (p.opponentsAsked ? out.asked : out.not).push(next.t - p.t);
+      else if ((e.type === "tsumo" || e.type === "pon") && e.actor !== r.human) out.turn.push(next.t - p.t);
+    });
+  }
+  return out;
+}
+
+describe("the waits (GAME_UI 9.7)", () => {
+  it("after a discard: 0.4-1.0 s, the same distribution whether or not an opponent had a choice", async () => {
+    const think = rng(99);
+    const g = await gaps(90, { think: () => 20 + 60 * think() });
+    console.log(`discards: ${g.asked.length} with and ${g.not.length} without a decision of the opponents, turns ${g.turn.length}`);
+    expect(g.asked.length + g.not.length).toBeGreaterThan(2000);
+    expect(g.asked.length).toBeGreaterThan(150);
+    for (const v of [...g.asked, ...g.not]) {
+      expect(v).toBeGreaterThanOrEqual(400 - 1e-6);
+      expect(v).toBeLessThanOrEqual(1000 + 1e-6);
+    }
+    const r = ks(g.asked, g.not);
+    console.log(`KS ${JSON.stringify(r)}`);
+    expect(r.d).toBeLessThan(r.limit);
+    // 一様：平均 0.7 秒・0.5 秒
+    const mean = (a: number[]) => a.reduce((x, y) => x + y, 0) / a.length;
+    expect(Math.abs(mean([...g.asked, ...g.not]) - 700)).toBeLessThan(15);
+    expect(Math.abs(mean(g.turn) - 500)).toBeLessThan(15);
+    for (const v of g.turn) {
+      expect(v).toBeGreaterThanOrEqual(300 - 1e-6);
+      expect(v).toBeLessThanOrEqual(700 + 1e-6);
+    }
+    expect(g.late).toBe(0);
+  }, 120_000);
+
+  it("records when the opponents took longer than the wait (then the wait could tell)", async () => {
+    const g = await gaps(12, { think: () => 1200 });
+    expect(g.late).toBeGreaterThan(0);
+    // この測り方で、漏れがあれば見つかること
+    const r = ks(g.asked, g.not);
+    expect(r.d).toBeGreaterThan(r.limit);
+  }, 60_000);
+
+  it("is measured from the discard: nothing is added when the human was slower", async () => {
+    let checked = 0;
+    for (let seed = 1; seed <= 40; seed++) {
+      const r = await play({ seed, humanThink: 5000 });
+      r.posts.forEach((p, i) => {
+        if (last(p.u).type !== "dahai" || p.u.choices === null) return;
+        expect(r.posts[i + 1]!.t - p.t).toBe(5000);
+        checked++;
+      });
+      expect(r.pacer.stats.late).toBe(0);
+    }
+    expect(checked).toBeGreaterThan(5);
+  }, 60_000);
+
+  it("does not wait after a nuki: it comes together with the replacement draw", async () => {
+    let nuki = 0;
+    for (let seed = 1; seed <= 60; seed++) {
+      const r = await play({ seed });
+      for (const p of r.posts) {
+        const ty = p.u.events.map((e) => e.type);
+        ty.forEach((t, i) => {
+          if (t !== "kita" || (i === ty.length - 1 && p.u.choices?.includes("ron"))) return;
+          nuki++;
+          expect(["tsumo", "dora", "hora"]).toContain(ty[i + 1]);
+        });
+      }
+    }
+    expect(nuki).toBeGreaterThan(30);
+  }, 60_000);
+
+  it("the default randomness of the waits is in [0, 1)", () => {
+    const v = Array.from({ length: 2000 }, cryptoRandom);
+    expect(v.every((x) => x >= 0 && x < 1)).toBe(true);
+    expect(Math.abs(v.reduce((a, b) => a + b, 0) / v.length - 0.5)).toBeLessThan(0.05);
+  });
+});
+
+/** 抽選の相手：どの行動も同じ logits のモデル（softmax が一様になり、乱数だけで選ぶ） */
+const flat: PolicyModel = {
+  manifest: { experiment: "flat", update: 0, inputs: [], outputs: [{ name: "logits" }], observation: { max_events: 192 } },
+  logits: () => Promise.resolve(new Float32Array(325)),
+};
+const sampler = () => new OnnxOpponent(flat, "sample", action_name, new Timing());
+
+describe("the log (determinism)", () => {
+  it("does not depend on the waits, and sampling opponents follow the game seed", async () => {
+    const logs = new Set<string>();
+    for (let seed = 1; seed <= 6; seed++) {
+      for (const length of ["single", "hanchan"] as const) {
+        if (length === "hanchan" && seed > 1) continue;
+        const a = await play({ seed, length, opponent: sampler, waitSeed: 1 });
+        const b = await play({ seed, length, opponent: sampler, waitSeed: 2, think: () => 100 });
+        const c = await play({ seed, length, opponent: sampler, pacing: NO_PACING });
+        expect(a.log.length).toBeGreaterThan(1000);
+        expect(b.log).toBe(a.log);
+        expect(c.log).toBe(a.log);
+        // 待ちは変わっている（同じ乱数を比べただけではない）。受け取る中身は同じ
+        expect(b.posts.map((p) => p.t)).not.toEqual(a.posts.map((p) => p.t));
+        expect(b.posts.map((p) => p.u)).toEqual(a.posts.map((p) => p.u));
+        expect(c.posts.at(-1)!.t).toBe(0);
+        logs.add(a.log);
+      }
+    }
+    expect(logs.size).toBe(7);
+  }, 120_000);
+});

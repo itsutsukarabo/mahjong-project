@@ -35,11 +35,16 @@ async function open(page: Page, query: string): Promise<string[]> {
   await page.addInitScript(() => {
     const seen: unknown[] = [];
     (window as unknown as { __workerMessages: unknown[] }).__workerMessages = seen;
+    const times: number[] = [];
+    (window as unknown as { __workerTimes: number[] }).__workerTimes = times;
     const W = window.Worker;
     window.Worker = class extends W {
       constructor(url: string | URL, opts?: WorkerOptions) {
         super(url, opts);
-        this.addEventListener("message", (ev) => seen.push(ev.data));
+        this.addEventListener("message", (ev) => {
+          seen.push(ev.data);
+          times.push(performance.now());
+        });
       }
     };
   });
@@ -277,6 +282,10 @@ test("the screen only receives what the human seat may see (no wall, no other ha
     expect(msgs.length).toBeGreaterThan(5);
     for (const m of msgs) {
       const text = JSON.stringify(m);
+      // 相手の判断についての欄（前の waiting など）がなく、打牌は必ず最後の行（GAME_PROTOCOL §5.1）
+      expect(Object.keys(m).sort()).toEqual(["choices", "events", "from", "over", "states", "type", "uses"]);
+      const types = (m.events as Line[]).map((e) => e.type);
+      if (types.includes("dahai")) expect(types.indexOf("dahai")).toBe(types.length - 1);
       for (const bad of ['"pile"', "wall_salt", "game_seed"]) expect(text, `${name}: ${bad}`).not.toContain(bad);
       for (const e of m.events as Line[]) {
         if (e.type === "kyoku_start") {
@@ -309,27 +318,31 @@ test("RuleBot against RuleBot for 200 games inside the worker: never stuck, no e
   console.log(`selfplay: ${JSON.stringify(r)}`);
 });
 
-test("opponents wait about 0.6 seconds before acting by default", async ({ page }) => {
+test("by default the next move comes 0.4-1.0 s after a discard and 0.3-0.7 s after an opponent's draw (GAME_UI 9.7)", async ({ page }) => {
   const s = scenario("exhaustive_draw");
   await open(page, `seed=${s.seed}&seat=${s.seat}&anim=0&hideseed=1`);
-  await page.evaluate(() => {
-    const w = window as unknown as { __updateTimes: number[]; __workerMessages: { type: string }[] };
-    w.__updateTimes = [];
-    const n0 = w.__workerMessages.length;
-    const tick = () => {
-      while (w.__workerMessages.length > n0 + w.__updateTimes.length) w.__updateTimes.push(performance.now());
-      requestAnimationFrame(tick);
-    };
-    tick();
-  });
-  // 人は 2 回打牌する（その間に相手が 2 人とも打つ）
-  for (const a of s.actions.slice(0, 2)) {
+  for (const a of s.actions.slice(0, 5)) {
     await expect.poll(() => choices(page), { timeout: 20_000 }).not.toBeNull();
     await perform(page, a);
   }
   await expect.poll(() => choices(page), { timeout: 20_000 }).not.toBeNull();
-  const times = await page.evaluate(() => (window as unknown as { __updateTimes: number[] }).__updateTimes);
-  const gaps = times.slice(1).map((t, i) => t - times[i]!);
-  // 相手が打つ update の間は 0.6 秒ほど（人の応答の後の見送りだけの update は除くため、0.5 秒以上の間が 2 つ以上ある）
-  expect(gaps.filter((g) => g >= 500).length).toBeGreaterThanOrEqual(2);
+  // 対局の途中では、判断の時間の記録を渡さない（相手が判断したことが分かるため）
+  expect(await page.evaluate(() => window.__game.timing().then(() => "given", (e: unknown) => String(e)))).toContain("only after the game ends");
+  const got = await page.evaluate(() => {
+    const w = window as unknown as { __workerTimes: number[]; __workerMessages: { type: string; events: { type: string; actor?: number }[]; choices: string[] | null }[] };
+    return w.__workerMessages.map((m, i) => ({ t: w.__workerTimes[i]!, type: m.type, last: m.events?.at(-1), asked: !!m.choices })).filter((m) => m.type === "update");
+  });
+  const gaps = { discard: [] as number[], turn: [] as number[] };
+  got.slice(0, -1).forEach((m, i) => {
+    if (m.asked) return;
+    const kind = m.last!.type === "dahai" ? "discard" : m.last!.type === "tsumo" || m.last!.type === "pon" ? "turn" : null;
+    if (kind) gaps[kind].push(got[i + 1]!.t - m.t);
+  });
+  console.log(`gaps: ${JSON.stringify(gaps)}`);
+  expect(gaps.discard.length).toBeGreaterThanOrEqual(8);
+  expect(gaps.turn.length).toBeGreaterThanOrEqual(5);
+  // 下は待ちの最短（メッセージの受け取りのずれ 30 ms）。上は遅い機械でも落ちないようにゆるくする（分布は engine の vitest で確かめる）
+  for (const g of gaps.discard) expect(g).toBeGreaterThanOrEqual(370);
+  for (const g of gaps.turn) expect(g).toBeGreaterThanOrEqual(270);
+  for (const g of [...gaps.discard, ...gaps.turn]) expect(g).toBeLessThan(2500);
 });
