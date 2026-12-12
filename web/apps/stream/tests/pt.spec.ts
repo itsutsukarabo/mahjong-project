@@ -1,8 +1,8 @@
-// ③ の判断カードを想定ポイントで（2026-12-11 オーナー。STREAM_UI §3.2.1）。本物の配信の牌譜（rl-s3-pt：s3@u560 の半荘 8 局、
+// ③ の判断カードを想定ポイントで（2026-12-11 オーナー。STREAM_UI §3.2.1）。本物の配信の牌譜（rl-s3-pt：s3@u560 の半荘 9 局、
 // 七段と八段の席がある。注釈の value_outlook に preset・expected_pt・change_pt〔LOG_FORMAT §6.1〕）で確かめる。
 // 第23版（2026-12-12 オーナー：カードを単純に）：
 // ・候補の行の最後の欄は想定pt差（value_outlook.vs_chosen_pt：選んだ手との差、選んだ行は 0.0。正は緑・負は赤）。
-//   指を合わせると局の始まりとの差（change_pt）と期待の着順。学習のセッションが欄を足すまでは仮の値を入れた写しで（mock-pt.ts）
+//   指を合わせると局の始まりとの差（change_pt）と期待の着順。値は本物の欄（2026-12-13。前は仮の値の写し）
 // ・カードの見出しに、その席の段位（preset から言い換え）と想定ポイント（expected_pt）を 1 つ
 // ・pt の欄がない注釈（rl-s3-u560）は想定pt差も段位も空欄（指を合わせると期待の着順）
 import { type ChildProcess, execSync, spawn } from "node:child_process";
@@ -11,7 +11,6 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Page, expect, test } from "@playwright/test";
-import { withMockVsChosen } from "./mock-pt";
 import { testPort } from "./ports";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -19,7 +18,7 @@ const app = join(here, "..");
 const fixtures = join(app, "..", "replay", "public", "fixtures");
 const T0 = 1795860000;
 const NL = String.fromCharCode(10);
-const PT = "u0000560/mjpy-9090-5332.fresh.greedy";
+const PT = "u0000560/mjpy-9090-5409.fresh.greedy";
 const NOPT = "u0000560/mjpy-9090-5268.fresh.greedy";
 
 interface VO {
@@ -43,7 +42,7 @@ interface Row {
   policy?: [string, number][];
   predict?: { candidates?: Cand[] };
 }
-const rows: Row[] = withMockVsChosen(readFileSync(join(fixtures, "rl-s3-pt.annot.jsonl"), "utf8")).trim().split(NL).map((l) => JSON.parse(l) as Row);
+const rows: Row[] = readFileSync(join(fixtures, "rl-s3-pt.annot.jsonl"), "utf8").trim().split(NL).map((l) => JSON.parse(l) as Row);
 const LAST_KYOKU = Math.max(...rows.map((r) => r.kyoku_idx));
 
 let run = "";
@@ -61,8 +60,7 @@ test.beforeAll(async ({}, info) => {
     const [u, name] = id.split("/") as [string, string];
     mkdirSync(join(run, "samples", u), { recursive: true });
     copyFileSync(join(fixtures, `${fx}.mjlog.jsonl`), join(run, "samples", u, `${name}.mjlog.jsonl`));
-    const annot = readFileSync(join(fixtures, `${fx}.annot.jsonl`), "utf8");
-    writeFileSync(join(run, "samples", u, `${name}.annot.jsonl`), fx === "rl-s3-pt" ? withMockVsChosen(annot) : annot);
+    copyFileSync(join(fixtures, `${fx}.annot.jsonl`), join(run, "samples", u, `${name}.annot.jsonl`));
   }
   // 7490 番台（Chrome が通さない番号・配信の 5180・8790 を避ける）
   const port = testPort(7490, info.workerIndex);
@@ -207,7 +205,7 @@ test("the longest gaps (overtaking both ways, 5 digits) and the head's rank and 
     return d < 0 ? -d + 15000 : -(d + 15000);
   });
   const u = "u0000570";
-  const name = "mjpy-9090-5332-long.fresh.greedy";
+  const name = "mjpy-9090-5409-long.fresh.greedy";
   mkdirSync(join(run, "samples", u), { recursive: true });
   copyFileSync(join(fixtures, "rl-s3-pt.mjlog.jsonl"), join(run, "samples", u, `${name}.mjlog.jsonl`));
   const changed = rows.map((r) => (r === m.last ? { ...r, predict: { ...r.predict, candidates: r.predict!.candidates!.map((c) => (c.action === r.decision ? { ...c, gap } : c)) } } : r));

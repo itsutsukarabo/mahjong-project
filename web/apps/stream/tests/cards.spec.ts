@@ -1,13 +1,12 @@
 // 判断カードの表（STREAM_UI §3.2.3。2026-12-12 オーナー：どのカードも同じ列・空欄・次の判断まで同じ中身）。本物の配信の牌譜 rl-s3-pt・rl-s3-u560 で確かめる。
 // 第23版（2026-12-12 オーナー：カードを単純に）：読みの表に「見立て」の列がない、見出しに段位と想定ポイント、候補の表の最後の欄は想定pt差
-// （value_outlook.vs_chosen_pt。学習のセッションが足すまでは rl-s3-pt に仮の値を入れた写しで：mock-pt.ts）
+// （value_outlook.vs_chosen_pt。rl-s3-pt は本物の欄のある配信の牌譜：2026-12-13）
 import { type ChildProcess, execSync, spawn } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Page, expect, test } from "@playwright/test";
-import { withMockVsChosen } from "./mock-pt";
 import { testPort } from "./ports";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -15,7 +14,7 @@ const app = join(here, "..");
 const fixtures = join(app, "..", "replay", "public", "fixtures");
 const T0 = 1795860000;
 const NL = String.fromCharCode(10);
-const PT = "u0000560/mjpy-9090-5332.fresh.greedy";
+const PT = "u0000560/mjpy-9090-5409.fresh.greedy";
 const NOPT = "u0000560/mjpy-9090-5268.fresh.greedy";
 
 interface VO {
@@ -39,7 +38,7 @@ interface Row {
   policy?: [string, number][];
   predict?: { candidates?: Cand[] };
 }
-const rows: Row[] = withMockVsChosen(readFileSync(join(fixtures, "rl-s3-pt.annot.jsonl"), "utf8")).trim().split(NL).map((l) => JSON.parse(l) as Row);
+const rows: Row[] = readFileSync(join(fixtures, "rl-s3-pt.annot.jsonl"), "utf8").trim().split(NL).map((l) => JSON.parse(l) as Row);
 const LAST_KYOKU = Math.max(...rows.map((r) => r.kyoku_idx));
 
 let run = "";
@@ -57,8 +56,7 @@ test.beforeAll(async ({}, info) => {
     const [u, name] = id.split("/") as [string, string];
     mkdirSync(join(run, "samples", u), { recursive: true });
     copyFileSync(join(fixtures, `${fx}.mjlog.jsonl`), join(run, "samples", u, `${name}.mjlog.jsonl`));
-    const annot = readFileSync(join(fixtures, `${fx}.annot.jsonl`), "utf8");
-    writeFileSync(join(run, "samples", u, `${name}.annot.jsonl`), fx === "rl-s3-pt" ? withMockVsChosen(annot) : annot);
+    copyFileSync(join(fixtures, `${fx}.annot.jsonl`), join(run, "samples", u, `${name}.annot.jsonl`));
   }
   // 7490 番台（Chrome が通さない番号・配信の 5180・8790 を避ける）
   const port = testPort(7470, info.workerIndex);
