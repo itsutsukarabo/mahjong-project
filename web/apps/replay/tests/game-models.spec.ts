@@ -17,6 +17,19 @@ const MODELS = existsSync(indexFile) ? (JSON.parse(readFileSync(indexFile, "utf8
 /** その実験の一番新しい更新のモデル（pnpm models -- --all で古い更新も写しているとき） */
 const has = (prefix: string) => MODELS.filter((m) => m.id.startsWith(prefix)).sort((a, b) => b.update - a.update)[0];
 
+/** 写したモデルの manifest（対局の形・書き出した時刻） */
+const manifestOf = (id: string) => JSON.parse(readFileSync(join(here, "..", "public", "models", id, "manifest.json"), "utf8")) as { rules: { length?: string }; exported_at: string };
+/** 写したモデルの manifest のルールの対局の形（③ から後のモデルは hanchan） */
+const lengthOf = (id: string): "single" | "hanchan" => (manifestOf(id).rules.length === "hanchan" ? "hanchan" : "single");
+/**
+ * 半荘で使えるモデルを、新しく書き出した順に（GAME_UI §7.3「使える一番新しいモデル」）。実験の名前では選ばない。更新の番号は実験ごとに
+ * 数え直すので、実験をまたいだ新しさは書き出した時刻（exported_at）で比べる。rows.json のない古い書き出しは選べないので除く
+ */
+const hanchanModels = () =>
+  MODELS.filter((m) => lengthOf(m.id) === "hanchan" && existsSync(join(here, "..", "public", "models", m.id, "fixture", "rows.json"))).sort((a, b) =>
+    manifestOf(b.id).exported_at.localeCompare(manifestOf(a.id).exported_at),
+  );
+
 test.beforeEach(({}, info) => {
   test.skip(info.project.name !== "pc", "PC の横画面で確かめる");
 });
@@ -32,20 +45,31 @@ async function open(page: Page, query: string): Promise<string[]> {
   return errors;
 }
 
-test("the hanchan opponents default to the newest usable ③ model (u560 once it is copied)", async ({ page }) => {
-  const s3 = MODELS.filter((x) => x.id.startsWith("s3@")).sort((a, b) => b.update - a.update);
-  test.skip(s3.length === 0, "③ のモデルの写しがない（pnpm models）");
+test("the hanchan opponents default to the newest usable model among the copied ones", async ({ page }) => {
+  const usable = hanchanModels();
+  test.skip(usable.length === 0, "半荘のモデルの写しがない（pnpm models）");
   await open(page, "botdelay=0&length=hanchan");
   // 新しいページ（前回選んだものがない）では「使える一番新しいモデル」
-  for (const sel of ["#opp1", "#opp2"]) await expect(page.locator(sel)).toHaveValue(s3[0]!.id);
-  console.log(`hanchan default opponent: ${s3[0]!.id}`);
+  for (const sel of ["#opp1", "#opp2"]) await expect(page.locator(sel)).toHaveValue(usable[0]!.id);
+  console.log(`hanchan default opponent: ${usable[0]!.id}`);
 });
 
-/** 写したモデルの manifest のルールの対局の形（③ のモデルは hanchan） */
-const lengthOf = (id: string): "single" | "hanchan" => {
-  const m = JSON.parse(readFileSync(join(here, "..", "public", "models", id, "manifest.json"), "utf8")) as { rules: { length?: string } };
-  return m.rules.length === "hanchan" ? "hanchan" : "single";
-};
+test("the default opponent is the newest model that fits the game length, whatever the experiment is called", async ({ page }) => {
+  // 写しがなくても回る（CI）：1 局戦のモデル 1 つと、名前の違う実験の半荘のモデル 2 つ。更新の番号は新しい実験の方が小さい
+  const single = JSON.parse(readFileSync(join(here, "model-manifest-ok.json"), "utf8")) as Record<string, unknown> & { rules: Record<string, string> };
+  const hanchan = { ...single, rules: { ...single.rules, overrides: "[table]\nlength = 'hanchan'", length: "hanchan" } };
+  const list = [
+    { id: "old@u560", name: "old@u560", role: "前の実験（半荘）", manifest: { ...hanchan, exported_at: "2026-12-11 00:00:00" } },
+    { id: "one@u9", name: "one@u9", role: "1 局戦", manifest: { ...single, exported_at: "2026-12-10 00:00:00" } },
+    { id: "zed@u150", name: "zed@u150", role: "新しい実験（半荘）", manifest: { ...hanchan, exported_at: "2026-12-12 00:00:00" } },
+  ];
+  await page.route("**/models/index.json", (r) => r.fulfill({ json: { models: list.map(({ id, name, role }) => ({ id, name, role })) } }));
+  for (const m of list) await page.route(`**/models/${m.id}/manifest.json`, (r) => r.fulfill({ json: m.manifest }));
+  await open(page, "botdelay=0&length=hanchan");
+  for (const sel of ["#opp1", "#opp2"]) await expect(page.locator(sel)).toHaveValue("zed@u150");
+  await open(page, "botdelay=0&length=single");
+  for (const sel of ["#opp1", "#opp2"]) await expect(page.locator(sel)).toHaveValue("one@u9");
+});
 
 for (const m of MODELS.filter((x) => x.fixture)) {
   test(`${m.name}: the observation (WASM) and the inference (onnxruntime-web) match the export's fixture`, async ({ page }) => {
@@ -193,8 +217,8 @@ test("a model whose rules or action table do not fit the game cannot be chosen",
 });
 
 test("③ models (hanchan) can be chosen only for a hanchan, and play whole hanchan games inside the worker", async ({ page }) => {
-  const s3 = MODELS.filter((x) => x.id.startsWith("s3@")).sort((a, b) => b.update - a.update);
-  test.skip(s3.length < 2, "③ のモデルの写しがない（pnpm models）");
+  const s3 = hanchanModels();
+  test.skip(s3.length < 2, "半荘のモデルの写しが 2 つない（pnpm models）");
   test.setTimeout(900_000);
   await open(page, "botdelay=0&length=hanchan");
   const list = await page.evaluate(() => window.__game.models());
@@ -212,8 +236,8 @@ test("③ models (hanchan) can be chosen only for a hanchan, and play whole hanc
 });
 
 test("a whole hanchan against two ③ models on the game screen", async ({ page }) => {
-  const s3 = MODELS.filter((x) => x.id.startsWith("s3@")).sort((a, b) => b.update - a.update);
-  test.skip(s3.length < 2, "③ のモデルの写しがない（pnpm models）");
+  const s3 = hanchanModels();
+  test.skip(s3.length < 2, "半荘のモデルの写しが 2 つない（pnpm models）");
   test.setTimeout(900_000);
   // 人の手は自動の切り替え（自動和了・鳴きなし・ツモ切り）で打ち、局の間は「次の局へ」を押す
   await page.addInitScript(() => {
