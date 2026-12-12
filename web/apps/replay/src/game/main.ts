@@ -12,8 +12,9 @@ import { Flashes, type FlashUse, WIND_JA, captureRects, chooseLayout, computeMet
 import { type AutoSettings, type BandMode, type DrawnUse, autoAction, cuesBetween, gameButtons, slotAction } from "@mj/table-model";
 
 const params = new URLSearchParams(location.search);
-/** 手牌と晒した牌の置き方（REPLAY_UI §3.1、2026-12-12）：?handblock=ends で前の形、?meldfit=pon で案 B（既定は 1 つのかたまり・案 A） */
-const BLOCK = { handBlock: params.get("handblock") === "ends" ? "ends" : "center", meldFit: params.get("meldfit") === "pon" ? "pon" : "kan" } as const;
+/** 手牌と晒した牌の置き方（REPLAY_UI §3.1、2026-12-12）：?handblock=ends で前の形、?meldfit=kan で案 A（既定は 1 つのかたまり・案 B：
+ * 2026-12-12 オーナーの決定。配信・牌譜再生と同じ。GAME_UI §2.1） */
+const BLOCK = { handBlock: params.get("handblock") === "ends" ? "ends" : "center", meldFit: params.get("meldfit") === "kan" ? "kan" : "pon" } as const;
 const NAMES = { human: "あなた", opponent: "RuleBot" };
 /** 学習したモデルの写しの置き場所（web/scripts/copy-models.mjs が写す。git には入れない） */
 const MODEL_BASE = new URL("models/", location.href).href;
@@ -148,6 +149,7 @@ function draw(animate: boolean): void {
   document.body.dataset.event = String(v.event_idx);
   document.body.dataset.kyoku = String(v.kyoku_idx);
   $("round").textContent = roundName(v);
+  window.__game?.onDraw?.(v);
 }
 
 /** 新しく描いた時点の色の変化（GAME_UI §4：河のツモ切り・ツモった牌を使った北抜き・暗槓・加槓。2 秒・0.2 秒） */
@@ -504,6 +506,8 @@ declare global {
       modelBase: string;
       flashes: Flashes;
       hideSeed(): number;
+      /** テストが置く：1 つの時点を描き終えるたびに呼ばれる（anim=0 では続けて描くので、時点ごとの位置はここで測る） */
+      onDraw?: (v: TableView) => void;
     };
   }
 }
