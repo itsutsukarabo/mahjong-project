@@ -18,7 +18,7 @@
 - 作者：FluffyStuff
 - 使用許諾：CC0 1.0（リポジトリの LICENSE.md：「This work is in the public domain. For more information, visit https://creativecommons.org/publicdomain/zero/1.0/.」）
 - 配布元：https://github.com/FluffyStuff/riichi-mahjong-tiles
-- 取得日：2026-12-05（コミット 26e127ba2117f45cdce5ea0225748cc0cfad3169。`Regular/` の SVG 39 ファイル）
+- 取得日：2026-12-05（コミット 26e127ba2117f45cdce5ea0225748cc0cfad3169。`Regular/` の SVG 38 ファイル。裏の絵 `Back.svg` は 2026-12-13 に外した）
 - 置き場：`web/packages/render-2d/assets/tiles/fluffy/`（`LICENSE.md`・`SOURCE.md`）。REPLAY_UI §7
 - 表記の文：牌の絵：riichi-mahjong-tiles（FluffyStuff、CC0 1.0）
 
@@ -59,5 +59,6 @@
 | Noto Serif JP Bold（© 2017-2024 Adobe）の字の形（使う字だけをパスにしたもの） | 自前の牌の絵（`?tiles=own`・`?tiles=svg` のときだけ） | SIL Open Font License 1.1 | `web/packages/render-2d/assets/fonts/OFL-NotoSerifJP.txt`、REPLAY_UI §7.1 |
 
 ## 素材ではないもの（参考）
+- 伏せた牌の裏の絵：自作（光沢のある無地の黒。コードで描く SVG：`web/packages/render-2d/src/tile-art.ts` の `?`、色と光沢の強さは `TILE_STYLE` の `back`・`backGloss`・`backSide`・`backEdge`）。配信画面・牌譜再生画面・対戦の画面で同じ。素材を使わないので、ほかの人の権利はない
 - 自前の音：BGM の合成音（`?bgm=synth`）・効果音の合成音（`?se=synth`）はブラウザの中で作る音で、録音を使わない
 - ライブラリ：Tone.js（MIT。BGM と効果音を鳴らす）。ライブラリの使用許諾は `pnpm-lock.yaml` の依存と同じ扱い（画面の表記には出さない）

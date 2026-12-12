@@ -40,10 +40,14 @@ export const TILE_STYLE = {
   manSuitSize: 21,
   honor: 40,
   index: 15,
-  /** 裏 */
-  back: "#2f7480",
-  backDark: "#1d4a52",
-  backLine: "#9fd0d6",
+  /**
+   * 裏（2026-12-13 オーナー：光沢のある無地の黒）：地・光沢（上の端で白を重ねる強さ 0〜1。下へ行くほど弱く、下の端で 0）・厚み・ふち。
+   * ふちは、暗い卓・透過の配信の背景の上でも牌の形が分かる明るさ
+   */
+  back: "#131417",
+  backGloss: 0.3,
+  backSide: "#34373d",
+  backEdge: "#6b7079",
   /**
    * ツモ切りの牌の暗さ（CSS の brightness）。河のツモ切りと、北抜き・暗槓・加槓でツモった牌を使ったときの一時的な色の両方
    * （style.ts の .river-tsumogiri・anim.ts の FLASH_DIM）。牌の絵は変わらないので、変えても作り直しは要らない
@@ -125,16 +129,14 @@ function souArt(st: TileStyle, n: number, red: boolean): string {
 /** 牌の表記（`5pr`・`E`・`?`）→ SVG の中身（幅 60 × 高さ 80） */
 export function tileArt(tile: string, st: TileStyle = TILE_STYLE): string {
   if (tile === "?") {
-    // 裏：濃い青緑に、細い格子とふち（独自の意匠）
-    const lattice =
-      [15, 25, 35, 45].map((x) => `<line x1="${x}" y1="8" x2="${x}" y2="67" stroke="${st.backLine}" stroke-width="0.8" opacity="0.35"/>`).join("") +
-      [18, 31, 44, 57].map((y) => `<line x1="8" y1="${y}" x2="52" y2="${y}" stroke="${st.backLine}" stroke-width="0.8" opacity="0.35"/>`).join("");
+    // 裏：無地の黒に、上から下へ弱くなる光沢と、ふち・厚みだけ（模様・文字は入れない）
+    const g = st.backGloss;
+    const stop = (at: number, k: number) => `<stop offset="${at}" stop-color="#fff" stop-opacity="${Math.round(g * k * 1000) / 1000}"/>`;
     return (
-      `<rect x="1" y="1" width="58" height="78" rx="8" fill="${st.backDark}"/>` +
-      `<rect x="1" y="1" width="58" height="73" rx="8" fill="${st.back}" stroke="${st.backDark}" stroke-width="${st.edgeWidth}"/>` +
-      `<rect x="7" y="7" width="46" height="61" rx="5" fill="none" stroke="${st.backLine}" stroke-width="1.5" opacity="0.7"/>` +
-      lattice +
-      `<path d="M30 26 L38 37.5 L30 49 L22 37.5 Z" fill="${st.backLine}" opacity="0.6"/>`
+      `<defs><linearGradient id="mjt-back-gloss" x1="0" y1="0" x2="0" y2="1">${stop(0, 1)}${stop(0.4, 0.35)}${stop(1, 0)}</linearGradient></defs>` +
+      `<rect x="1" y="1" width="58" height="78" rx="8" fill="${st.backSide}"/>` +
+      `<rect x="1" y="1" width="58" height="73" rx="8" fill="${st.back}"/>` +
+      `<rect x="1" y="1" width="58" height="73" rx="8" fill="url(#mjt-back-gloss)" stroke="${st.backEdge}" stroke-width="${st.edgeWidth}"/>`
     );
   }
   if (tile === "P") {

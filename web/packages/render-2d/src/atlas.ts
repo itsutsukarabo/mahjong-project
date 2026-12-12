@@ -7,7 +7,7 @@ import { ALL_TILES, ART_H, ART_W, TILE_STYLE, type TileStyle, tileArt } from "./
 import { FLUFFY_URLS, fluffyName } from "./tiles-fluffy";
 import { type TileOptions, type TileRenderer, ensureTileSprite, svgTiles, tileKind, useTiles } from "./tiles";
 
-/** 牌の絵の一式。fluffy：FluffyStuff の riichi-mahjong-tiles（CC0）、own：自前の SVG（tile-art.ts） */
+/** 牌の絵の一式。fluffy：FluffyStuff の riichi-mahjong-tiles（CC0。裏だけは自前の絵）、own：自前の SVG（tile-art.ts） */
 export type TileSetId = "fluffy" | "own";
 
 /** 牌の絵を、canvas のマスに描けるもの（画像を読み終えた後は同期で描ける） */
@@ -31,18 +31,27 @@ export function tileSvg(tile: string, st: TileStyle = TILE_STYLE): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${ART_W}" height="${ART_H}" viewBox="0 0 ${ART_W} ${ART_H}">${tileArt(tile, st)}</svg>`;
 }
 
+const svgUrl = (tile: string, st: TileStyle): string => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(tileSvg(tile, st))}`;
+
 /** 牌の絵の一式を読む */
 export async function loadTileSet(id: TileSetId, st: TileStyle = TILE_STYLE): Promise<TileImages> {
   if (id === "own") {
     const imgs = new Map<string, HTMLImageElement>();
-    await Promise.all(ALL_TILES.map(async (t) => imgs.set(t, await loadImage(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(tileSvg(t, st))}`))));
+    await Promise.all(ALL_TILES.map(async (t) => imgs.set(t, await loadImage(svgUrl(t, st)))));
     return { id, draw: (ctx, tile, x, y, w, h) => ctx.drawImage(imgs.get(tile) ?? imgs.get("?")!, x, y, w, h) };
   }
   const imgs = new Map<string, HTMLImageElement>();
   await Promise.all(Object.entries(FLUFFY_URLS).map(async ([k, u]) => imgs.set(k, await loadImage(u))));
+  // 裏は自前の絵（2026-12-13 オーナー：光沢のある無地の黒。tile-art.ts）
+  const back = await loadImage(svgUrl("?", st));
   return {
     id,
     draw(ctx, tile, x, y, w, h) {
+      const name = fluffyName(tile);
+      if (name === null) {
+        ctx.drawImage(back, x, y, w, h);
+        return;
+      }
       // 自前の絵と同じ座標系（幅 60 × 高さ 80）：下に厚み（y 74〜79）、面は (1, 1)〜(59, 74)
       const sx = w / ART_W;
       const sy = h / ART_H;
@@ -59,16 +68,12 @@ export async function loadTileSet(id: TileSetId, st: TileStyle = TILE_STYLE): Pr
       ctx.beginPath();
       ctx.roundRect(fx, fy, fw, fh, r);
       ctx.clip();
-      const name = fluffyName(tile) ?? "Back";
-      if (name === "Back") ctx.drawImage(imgs.get("Back")!, fx, fy, fw, fh);
-      else {
-        ctx.drawImage(imgs.get("Front")!, fx, fy, fw, fh);
-        // 模様は面いっぱいに描かれているので、少し内側に（ふちと重ならないように）
-        const ix = fw * 0.06;
-        const iy = fh * 0.05;
-        const sym = imgs.get(name);
-        if (sym) ctx.drawImage(sym, fx + ix, fy + iy, fw - 2 * ix, fh - 2 * iy);
-      }
+      ctx.drawImage(imgs.get("Front")!, fx, fy, fw, fh);
+      // 模様は面いっぱいに描かれているので、少し内側に（ふちと重ならないように）
+      const ix = fw * 0.06;
+      const iy = fh * 0.05;
+      const sym = imgs.get(name);
+      if (sym) ctx.drawImage(sym, fx + ix, fy + iy, fw - 2 * ix, fh - 2 * iy);
       ctx.restore();
       ctx.strokeStyle = TILE_STYLE.edge;
       ctx.lineWidth = Math.max(1, 1.2 * sx);

@@ -35,6 +35,22 @@ describe("tile art (REPLAY_UI 7)", () => {
   });
 });
 
+describe("the back of a tile (2026-12-13: plain glossy black)", () => {
+  it("is drawn by code: no line, path, text or image on it, only the face, its gloss, its edge and its thickness", () => {
+    const back = tileArt("?");
+    expect(back).not.toMatch(/<(line|path|text|image|circle|use)\b/);
+    expect(back.match(/<rect/g)?.length).toBe(3);
+  });
+
+  it("takes its colors and the strength of the gloss from TILE_STYLE, the gloss fading from top to bottom", () => {
+    const st = { ...TILE_STYLE, back: "#010203", backGloss: 0.5, backSide: "#040506", backEdge: "#070809" };
+    for (const c of ["#010203", "#040506", "#070809"]) expect(tileArt("?", st)).toContain(c);
+    const gloss = [...tileArt("?", st).matchAll(/stop-opacity="([\d.]+)"/g)].map((m) => Number(m[1]));
+    expect(gloss).toEqual([0.5, 0.175, 0]);
+    expect([...tileArt("?", { ...st, backGloss: 0 }).matchAll(/stop-opacity="([\d.]+)"/g)].map((m) => Number(m[1]))).toEqual([0, 0, 0]);
+  });
+});
+
 describe("tsumogiri dim (TILE_STYLE.tsumogiriDim)", () => {
   it("is set in one place and used by the river and the flash", () => {
     expect(TILE_STYLE.tsumogiriDim).toBe(0.86);

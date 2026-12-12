@@ -248,9 +248,10 @@ playCues(screen, before, cuesBetween(prev, view, …), { duration, scale });
 - **既定の絵**：FluffyStuff の **riichi-mahjong-tiles**（https://github.com/FluffyStuff/riichi-mahjong-tiles）の `Regular/` の SVG。
   - ライセンスは、リポジトリの `LICENSE.md` を直接読んで確かめた（2026-12-05）：「This work is in the public domain. For more information, visit https://creativecommons.org/publicdomain/zero/1.0/.」。README の License にも「All assets are in the public domain」。**CC0 1.0、条件なし**（GitHub の判定は「Other」だが、本文は CC0）
   - 作者：FluffyStuff。取り込んだコミット：26e127ba2117f45cdce5ea0225748cc0cfad3169。CC0 なので出典を書く義務はないが、ここと同梱の `web/packages/render-2d/assets/tiles/fluffy/SOURCE.md`・`LICENSE.md`（写し）に書く
-  - そろっているか：数牌 27（Man・Pin・Sou の 1〜9）、字牌 7（Ton・Nan・Shaa・Pei・Haku・Hatsu・Chun）、赤 5（Man5-Dora・Pin5-Dora・Sou5-Dora）、裏（Back）、表の地（Front）。足りないものはない（`Blank.svg` は「?」の絵なので入れていない）。SVG に script・外部の参照・埋め込みの画像がないことも確かめた
-  - ファイルは手を加えずに置く（39 ファイル、約 860 KB。画面は使う大きさの一枚絵にしてから使うので、実行時に描くのは最初の 1 回だけ）
-- 形の組み立て（`atlas.ts` の `loadTileSet("fluffy")`）：自前の絵と同じ座標系（幅 60 × 高さ 80）で、下に厚み（`TILE_STYLE.side`）、面に `Front.svg`、その上に各牌の模様（透明の地。面の 6%・5% 内側）、ふちの線。裏は `Back.svg`（赤）。白は模様なし（素材のまま）
+  - そろっているか：数牌 27（Man・Pin・Sou の 1〜9）、字牌 7（Ton・Nan・Shaa・Pei・Haku・Hatsu・Chun）、赤 5（Man5-Dora・Pin5-Dora・Sou5-Dora）、表の地（Front）。裏（Back）もあるが使わない（2026-12-13、下）。足りないものはない（`Blank.svg` は「?」の絵なので入れていない）。SVG に script・外部の参照・埋め込みの画像がないことも確かめた
+  - ファイルは手を加えずに置く（38 ファイル。画面は使う大きさの一枚絵にしてから使うので、実行時に描くのは最初の 1 回だけ）
+- 形の組み立て（`atlas.ts` の `loadTileSet("fluffy")`）：自前の絵と同じ座標系（幅 60 × 高さ 80）で、下に厚み（`TILE_STYLE.side`）、面に `Front.svg`、その上に各牌の模様（透明の地。面の 6%・5% 内側）、ふちの線。裏は自前の絵（下）。白は模様なし（素材のまま）
+- **裏の絵（2026-12-13 オーナーの決定。GAME_UI §8.6-1）**：光沢のある無地の黒。素材は使わず `tile-art.ts` の `?` がコードで描き、どの牌の絵の一式（`fluffy`・`own`・`svg`）でも同じ。地の黒に、上から下へ弱くなる光沢（上の端で白を 30% 重ね、下の端で 0）、ふち、下の厚みだけで、模様・文字は入れない。色と光沢の強さは `TILE_STYLE` の `back`・`backGloss`・`backSide`・`backEdge` の 1 か所で変える。前は FluffyStuff の `Back.svg`（赤一色）
 - **自前の SVG の絵**（第1版、`tile-art.ts`・`tile-glyphs.ts`、字は Noto Serif JP Bold、SIL OFL 1.1）は消さずに残す。URL の `?tiles=own` で使う。`?tiles=svg` は前の描き方（自前の絵を牌ごとに SVG の `<use>` で描く）
 
 ### 7.2 描き方（一枚絵、テクスチャアトラス）
