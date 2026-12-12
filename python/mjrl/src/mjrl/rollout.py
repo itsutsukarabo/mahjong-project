@@ -34,6 +34,9 @@ TENSOR_KEYS = ("policy", "events", "events_len", "mask", "critic", "aux", "cand_
                "seat", "kyoku_start_scores", "kyoku_start_info", "kyotaku_now", "reward_rank_points", "reward_coef", "reward_base")
 RANK_KEYS = ("seat", "kyoku_start_scores", "kyoku_start_info", "kyotaku_now", "reward_rank_points", "reward_coef", "reward_base")
 
+# 答えだけの欄（モデルの入力でない。予測の頭の損失が読む）。recheck の行には持たない
+ANSWER_KEYS = ("label_deal_in", "label_ron_by", "label_tenpai_rule")
+
 
 @dataclass
 class Rows:
@@ -67,6 +70,12 @@ def row_keys(cfg) -> tuple[str, ...]:
     if not getattr(cfg.model, "pred_policy3", False):
         keys = tuple(k for k in keys if k not in RANK_KEYS)
     return keys
+
+
+def recheck_keys(cfg) -> tuple[str, ...]:
+    """recheck がためる行の観測のキー：学習の行のキー（row_keys）から答えだけの欄を除いたもの。別の一覧を持たない
+    （手順 ⓪ の誤り 9：別の一覧に cand_waits が抜けていた。新しい欄を row_keys に足せば、recheck の行にも入る）"""
+    return tuple(k for k in row_keys(cfg) if k not in ANSWER_KEYS)
 
 
 def to_device(b: dict, keys, dev: torch.device) -> dict[str, torch.Tensor]:

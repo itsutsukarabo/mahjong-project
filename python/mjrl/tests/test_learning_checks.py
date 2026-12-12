@@ -110,15 +110,32 @@ def test_recheck_target_is_on_the_right_actions_and_keeps_the_rest():
     assert t[others].sum() == 0 and abs(t.sum() - 1) < 1e-6
 
 
-@pytest.mark.xfail(strict=True, reason="LEARNING_SYSTEM §3 の誤り 3：目標は π_old × exp(A/τ)。確信している判断では、はっきり負けている手でも目標がほとんど動かない")
-def test_recheck_target_moves_a_confident_losing_choice():
-    # 良い方の確率が 0.0005、差は τ（0.05）の 2 倍。16 回の繰り返しで誤差の何倍もはっきりした負け
+def floor_target(floor: float, vals: np.ndarray, p: tuple[float, float] = (0.9995, 0.0005)) -> tuple[float, float]:
+    """立直しない手（確率 p[0]）と立直（p[1]）の 2 つの候補の目標"""
     rc, _ = make([])
-    rc.rc.tau_min = 0.05
+    rc.rc.tau_min, rc.rc.target_floor = 0.05, floor
     a, b = IDX["reach:1p"], IDX["dahai:1p"]
-    rc.pending[7] = pending("riichi", [b, a], {b: 0.9995, a: 0.0005}, [0.0, 0.1])
+    rc.pending[7] = pending("riichi", [b, a], {b: p[0], a: p[1]}, [0.0, 0.1])
+    rc.pending[7].vals = vals
     rc._complete(7, rc.pending[7])
-    assert rc.done[0].target[a] > 0.05
+    return float(rc.done[0].target[b]), float(rc.done[0].target[a])
+
+
+def test_recheck_target_floor_moves_a_confident_losing_choice_only_with_evidence():
+    """手順 ⓪ の誤り 3 の直し（案 (a′)、recheck.target_floor。既定は使わない）"""
+    rng = np.random.default_rng(0)
+    same = rng.normal(0, 0.3, 16)  # 同じ繰り返しは全部の候補で同じ山：共通のぶれは差に出ない
+    z = np.tile([1.0, -1.0], 8)  # 平均 0 のぶれ
+    clear = np.stack([same, same + 0.1 + 0.05 * z])  # 差 0.1、標準誤差 約 0.013
+    noisy = np.stack([same, same + 0.1 + 0.6 * z])  # 差は同じ 0.1、標準誤差 約 0.15
+    d = noisy[1] - noisy[0]
+    assert 0 < d.mean() < 2 * d.std(ddof=1) / 4, "この確かめの前提：良く見えるが、誤差の 2 倍に届かない"
+    assert floor_target(0.0, clear)[1] < 0.01, "今までの式では、はっきり負けていても動かない（誤り 3）"
+    assert floor_target(0.05, clear)[1] > 0.05
+    assert floor_target(0.05, noisy) == floor_target(0.0, noisy), "証拠のない候補は今までの式のまま"
+    assert floor_target(0.05, clear, (0.7, 0.3)) == floor_target(0.0, clear, (0.7, 0.3)), "下限より高い確率は変えない"
+    assert floor_target(0.05, clear[::-1]) == floor_target(0.0, clear[::-1]), "今の一番の手が良いなら変えない"
+    assert abs(sum(floor_target(0.05, clear)) - 1) < 1e-6
 
 
 def test_recheck_loss_moves_the_logits_of_the_branched_actions_toward_the_target():
@@ -326,3 +343,64 @@ def test_recheck_rows_give_back_the_probabilities_they_were_taken_from(p3):
     old = np.stack([s["p_old"] for s in seen])
     assert abs(q - old).max() < 1e-4
     assert abs(z - old).max() > 1e-4, "モデルは cand_waits を読んでいる（抜けると、待ちの付く候補のある場面でずれる）"
+
+
+def _same_inputs(rollout_t: dict, recheck_t: dict) -> None:
+    """ふつうの行と recheck の行で、モデルに渡る欄の名前・1 行の形・型が同じ。違えば AssertionError"""
+    from mjrl.rollout import ANSWER_KEYS, LABEL_KEYS
+
+    made = {"action", "logp", "value", *LABEL_KEYS}  # 集めるときに付ける、その行動と結果の記録（観測ではない）
+    a = {k: (tuple(v.shape[1:]), v.dtype) for k, v in rollout_t.items() if k not in made and k not in ANSWER_KEYS}
+    b = {k: (tuple(v.shape[1:]), v.dtype) for k, v in recheck_t.items()}
+    assert a == b, f"ふつうの行だけ：{sorted(a.keys() - b.keys())}、recheck の行だけ：{sorted(b.keys() - a.keys())}、違い：{[k for k in a.keys() & b.keys() if a[k] != b[k]]}"
+
+
+@pytest.mark.parametrize("p3", [False, True])
+def test_recheck_rows_have_exactly_the_model_inputs_of_the_rollout_rows(p3):
+    """手順 ⓪ の誤り 9 の再発防止：名前・形・型が全部同じ。モデルに実際に渡る引数も、ふつうの行・recheck の行（貯めたもの・分けたもの）で同じ"""
+    from types import SimpleNamespace
+
+    from mjrl import rollout
+    from mjrl.pool import Pool
+    from mjrl.recheck_train import recheck_loss, split_batch
+    from mjrl.stats import Accum
+    from mjrl.timing import Timer
+    from test_policy3 import cfg_s3
+
+    cfg = cfg_s3(p3)
+    # 今のカリキュラムの ③ の設定で入っている欄を全部使う（足した事実 opp_facts_ext も）
+    cfg.model.opp_fact_width, cfg.model.yakuhai_fixed = 76, True
+    cfg.recheck.enabled, cfg.recheck.frac, cfg.recheck.reps, cfg.recheck.max_per_step = True, 0.2, 2, 4
+    col = rollout.Collector(cfg, Pool(cfg.pool, 0), torch.device("cpu"))
+    torch.manual_seed(0)
+    m = MjModel(cfg.model, dims_of(col.env))
+    seen: list[list] = []
+    orig = m.forward
+    m.forward = lambda *a, **k: seen.append([None if x is None else (tuple(x.shape[1:]), x.dtype) for x in a]) or orig(*a, **k)
+    rows = col.collect(m, {}, Timer(), SimpleNamespace(sample=lambda: None), Accum())
+    rt = None
+    for _ in range(6):
+        rt = col.recheck.batch(0, torch.device("cpu"))
+        if rt is not None and len(rt["weight"]) >= 4:
+            break
+        rows = col.collect(m, {}, Timer(), SimpleNamespace(sample=lambda: None), Accum())
+    assert rt is not None and len(rt["weight"]) >= 4 and "opp_facts_ext" in rt["t"]
+    _same_inputs(rows.t, rt["t"])
+    for part in split_batch(rt, 2, torch.Generator().manual_seed(0)):
+        _same_inputs(rows.t, part["t"])
+    seen.clear()
+    rollout.forward(m, rows.t, False, critic=False)
+    recheck_loss(m, rt, False)
+    a, b = seen
+    a[1] = b[1] = None  # 出来事の列の長さだけは、まとまりの中の一番長い行で決まる
+    assert a == b and sum(x is None for x in a) == 2, "モデルの引数（出来事の列・価値の入力のほか）が、片方だけ None・違う形・違う型"
+    # この確かめが効くこと：どの欄を 1 つ抜いても、形や型を変えても落ちる
+    for k in rt["t"]:
+        with pytest.raises(AssertionError):
+            _same_inputs(rows.t, {q: v for q, v in rt["t"].items() if q != k})
+        with pytest.raises(AssertionError):
+            _same_inputs({q: v for q, v in rows.t.items() if q != k}, rt["t"])
+    with pytest.raises(AssertionError):
+        _same_inputs(rows.t, {**rt["t"], "cand_x": rt["t"]["cand_x"][:, :-1]})
+    with pytest.raises(AssertionError):
+        _same_inputs(rows.t, {**rt["t"], "cand_waits": rt["t"]["cand_waits"].int()})

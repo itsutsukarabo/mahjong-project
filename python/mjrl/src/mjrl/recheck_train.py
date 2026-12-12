@@ -10,6 +10,7 @@
 3. 結果：判断した席の局の終わりの報酬（その段の報酬：①-a は和了、①-b は局の点数の移動の log 圧縮。`rollout.terminal_reward`）。
    候補 c の良さ A_c ＝ 平均_c − 候補の平均の平均、τ ＝ max(tau_min, tau_mult × 候補の平均の SE の中央値)
 4. 目標：π_target(c) ∝ π_old(c) × exp(A_c／τ)（候補の中で、候補の確率の和は π_old のまま。候補でない行動は π_old のまま）。
+   `recheck.target_floor`（D-172、既定 0 ＝ 使わない）なら、今の一番の手よりはっきり良い候補だけ、式の π_old を下限まで上げる（`raise_proven`）。
    損失 coef × Σ w_i KL(π_target_i ‖ π_θ) ／ Σ w_i、w_i ＝ min(1／q_i, weight_cap)
 5. D-100 のデータ：枝ごとの全員の点数の移動と和了した席は、完了した判断（`Done.winner`・`Done.deltas`、直近 keep_updates 回）に入る。
    前は全部の枝を `outcomes` にも貯めていた（読む所がなく、1 更新 約 9,000 件・2.1 MB ずつ増え続けた。手順 ⓪ の誤り 8）。今は件数だけ数える
@@ -23,7 +24,7 @@ import numpy as np
 import torch
 
 from .config import Config
-from .rollout import RANK_KEYS, reads_fact_ext
+from .rollout import recheck_keys
 
 # D-163：必ず抜き取る判断の間隔の余裕（1 更新の数が移動平均より多いときに上限で後の場面が落ちないように）
 ALWAYS_SLACK = 1.15
@@ -65,6 +66,17 @@ def mj_py_action_index(name: str) -> int:
     import mj_py
 
     return mj_py.action_names().index(name)
+
+
+def raise_proven(p: np.ndarray, vals: np.ndarray, floor: float, k: float) -> np.ndarray:
+    """D-172：候補の確率 p（和 1）のうち、一番高い候補より「差の平均 > k × 差の標準誤差」で良いと分かったものだけ floor まで上げ、和を 1 に戻す"""
+    d = vals - vals[int(np.argmax(p))]
+    m = d.mean(1)
+    up = (m > 0) & (m > k * d.std(1, ddof=1) / np.sqrt(d.shape[1]))
+    if not up.any():
+        return p
+    q = np.where(up, np.maximum(p, floor), p)
+    return q / q.sum()
 
 
 def sample_with(probs: np.ndarray, u: np.ndarray) -> np.ndarray:
@@ -216,12 +228,8 @@ class Rechecker:
             self.kind_branched[kind[j]] += 1
             self.pending[did] = Pending(
                 seat=int(b["seat"][i]), cands=cands, q=float(q[j]), p_old=r.astype(np.float64),
-                # D-151：predict_v2 のモデルが読む事実（今までのモデルは使わない）
-                # cand_waits は 2026-12-13 に足した（手順 ⓪ の誤り 9）：ないと候補ごとの待ちの残り枚数の項が 0 になり、方策が p_old とずれる
-                t={k: torch.from_numpy(np.ascontiguousarray(b[k][i : i + 1]))
-                   for k in ("policy", "events", "events_len", "mask", "critic", "aux", "cand_x", "cand_waits", "opp_facts", "table_facts", "opp_facts_ext")
-                   + (RANK_KEYS if getattr(self.cfg.model, "pred_policy3", False) else ())
-                   if k in b and (k != "opp_facts_ext" or reads_fact_ext(self.cfg))},
+                # 学習の行と同じ欄（rollout.recheck_keys）。2026-12-13 まで別の一覧で、cand_waits が抜けていた（手順 ⓪ の誤り 9）
+                t={k: torch.from_numpy(np.ascontiguousarray(b[k][i : i + 1])) for k in recheck_keys(self.cfg) if k in b},
                 models=models[j].copy(), update=update, kind=int(kind[j]),
                 vals=np.zeros((len(cands), rc.reps)), got=np.zeros((len(cands), rc.reps), bool),
                 winner=np.zeros((len(cands), rc.reps), np.int64), deltas=np.zeros((len(cands), rc.reps, self.n), np.float32),
@@ -266,7 +274,10 @@ class Rechecker:
         c = np.array(p.cands)
         po = p.p_old.copy()
         mass = po[c].sum()
-        z = po[c] * np.exp((a - a.max()) / tau)
+        base = po[c]
+        if rc.target_floor > 0 and mass > 0:
+            base = raise_proven(base / mass, p.vals, rc.target_floor, rc.target_floor_se) * mass
+        z = base * np.exp((a - a.max()) / tau)
         target = po.copy()
         target[c] = mass * z / max(z.sum(), 1e-12) if mass > 0 else 0.0
         target = target / target.sum()

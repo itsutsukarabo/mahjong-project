@@ -319,6 +319,10 @@ class RecheckCfg:
     # 方策の追加の目標 π_target ∝ π_old × exp(A/τ) の τ ＝ この倍数 × 候補の平均のぶれ（SE）の中央値（下限 tau_min）
     tau_mult: float = 2.0
     tau_min: float = 0.02
+    # D-172（手順 ⓪ の誤り 3、案 (a′)）：候補の中で今の確率の一番高い手より、同じ繰り返しどうしの差の平均が「標準誤差 × target_floor_se」を超えて良い候補だけ、
+    # 式の π_old をこの値（候補の中の割合）まで上げる。証拠のない候補はそのまま。0 なら今までの式
+    target_floor: float = 0.0
+    target_floor_se: float = 2.0
     # 抜き取りの偏りの補正の重み 1/q の上限（平均 1 に割り直す前）
     weight_cap: float = 20.0
     # 損失の係数（KL(π_target ‖ π_θ)）
