@@ -220,13 +220,15 @@ def say(msg: str) -> None:
 
 
 class Watch:
-    def __init__(self, run: Path, export_root: Path | None, calls_games: int, card_games: int, threads: int, yardstick_games: int = 0):
+    def __init__(self, run: Path, export_root: Path | None, calls_games: int, card_games: int, threads: int, yardstick_games: int = 0,
+                 branch_ref: Path | None = None):
         torch.set_num_threads(max(1, threads))
         self.run = run
         self.export_root = export_root
         self.calls_games = calls_games
         self.card_games = card_games
         self.yardstick_games = yardstick_games
+        self.branch_ref = torch.load(branch_ref, weights_only=False) if branch_ref else None
         self.cfg: Config = from_dict(json.loads((run / "config.json").read_text(encoding="utf-8")))
         self.log = JsonlLog(run / "stage3_watch.jsonl")
 
@@ -269,7 +271,7 @@ class Watch:
 
             # 牌山の種は更新によらず同じ（更新どうしを同じ牌山の始まりで比べる）
             say(f"u{upd} yardsticks")
-            out["yardsticks"] = yardsticks(model, self.cfg, self.yardstick_games, YARDSTICK_SEED)
+            out["yardsticks"] = yardsticks(model, self.cfg, self.yardstick_games, YARDSTICK_SEED, ref=self.branch_ref)
         say(f"u{upd} done in {time.time() - t0:.0f}s")
         out["rank"] = rank_report(self.run, upd)
         out["seconds"] = round(time.time() - t0, 1)
@@ -307,6 +309,7 @@ def main() -> None:
     ap.add_argument("--calls-games", type=int, default=100, help="大明槓・タンヤオのポンを測る自己対戦の対局の数（その実験の長さ、③ は半荘）")
     ap.add_argument("--card-games", type=int, default=3000, help="頭の較正を測る通信簿の局の数（1 局戦）")
     ap.add_argument("--yardstick-games", type=int, default=300, help="物差し（mjrl.yardsticks）を測る自己対戦の半荘の数（0 なら測らない）")
+    ap.add_argument("--branch-ref", default=None, help="物差しの確率の帯ごとに並べる枝の答え（mjrl.branch_ref のファイル。なしなら並べない）")
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--poll", type=float, default=60.0)
     ap.add_argument("--once", action="store_true", help="いま書かれている評価の行だけ測って終わる")
@@ -315,7 +318,8 @@ def main() -> None:
     # 学習と同時に起動したとき、学習が config.json を書くまで待つ
     while not (Path(a.run) / "config.json").exists():
         time.sleep(a.poll)
-    w = Watch(Path(a.run), Path(a.export_root) if a.export_root else None, a.calls_games, a.card_games, a.threads, a.yardstick_games)
+    w = Watch(Path(a.run), Path(a.export_root) if a.export_root else None, a.calls_games, a.card_games, a.threads, a.yardstick_games,
+              Path(a.branch_ref) if a.branch_ref else None)
     idle_since = None  # 全部終わっていると初めて分かった時刻
     while True:
         n = w.once()

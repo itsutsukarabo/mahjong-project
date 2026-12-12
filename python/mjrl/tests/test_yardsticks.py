@@ -30,6 +30,8 @@ def test_pon_scenes():
     base = {"kind": 33, "from_triplet": True, "post_shanten": 1, "post_tenpai_yaku_any": None, "meaningless_no_shape": False}
     assert ys.pon_keys(base, True) == ["honor_triplet_pon"]
     assert ys.pon_keys({**base, "from_triplet": False}, False) == [], "対子のポンは暗刻の物差しに入らない"
+    assert ys.pon_keys({**base, "from_triplet": False}, False, yakuhai=True) == ["yakuhai_pair_pon"]
+    assert ys.pon_keys(base, True, yakuhai=True) == ["honor_triplet_pon"], "暗刻は対子の物差しに入らない"
     assert ys.pon_keys({**base, "kind": 12}, True) == [], "数牌の暗刻は入らない"
     t = {**base, "kind": 12, "from_triplet": False, "post_shanten": 0}
     assert ys.pon_keys({**t, "post_tenpai_yaku_any": "kuitan"}, False) == ["kuitan_tenpai_pon"]
@@ -46,7 +48,7 @@ def test_measure_gives_every_item_in_the_screen_shape():
         assert 0 <= x["chosen"] <= x["n"]
         assert (x["share"] is None) == (x["n"] == 0)
         assert x["better"] in ("low", "high") and x["label"]
-        if x["key"] == "comeback_cheap_win":
+        if x["key"] in ys.NO_P:
             assert x["bands"] == []
         else:
             assert sum(q["n"] for q in x["bands"]) == x["n"] and sum(q["chosen"] for q in x["bands"]) == x["chosen"]
@@ -59,11 +61,58 @@ def test_bands_cover_every_probability():
 
 def test_cheap_wins_need_mangan_and_the_end_of_the_game(monkeypatch):
     rec = {"won": True, "kyoku_idx": 7, "tier": "haneman", "scores": [50000, 30000, 25000], "oya_seat": 2, "honba": 0, "kyotaku": 0, "seat": 1,
-           "final_same": True}
+           "final_same": True, "dealt_in": False}
     log = "\n".join(json.dumps({"type": "kyoku_start", "kyoku_idx": k}, separators=(",", ":")) for k in (6, 7))
     rows = [rec, {**rec, "tier": "below_mangan"}, {**rec, "kyoku_idx": 6}, {**rec, "won": False}, {**rec, "final_same": False}]
     monkeypatch.setattr(ys, "analyze_game", lambda *a: rows)
     monkeypatch.setattr(ys, "drop_tier", lambda *a: "none")
-    assert ys.cheap_wins(log, "r", "") == (2, 1)
+    assert ys.cheap_wins(log, "r", "") == (2, 1, 0, 0)
     monkeypatch.setattr(ys, "drop_tier", lambda *a: "noten")
-    assert ys.cheap_wins(log, "r", "") == (0, 0), "着順を守る意味のある場面は数えない"
+    assert ys.cheap_wins(log, "r", "") == (0, 0, 0, 0), "着順を守る意味のある場面は数えない"
+
+
+def test_deal_ins_from_a_tenpai_that_cannot_raise_the_rank(monkeypatch):
+    rec = {"won": False, "dealt_in": True, "kyoku_idx": 6, "tier": "below_mangan", "scores": [50000, 30000, 25000], "oya_seat": 2, "honba": 0,
+           "kyotaku": 0, "seat": 1, "deal_in_tenpai": True, "deal_in_would_raise": False}
+    log = json.dumps({"type": "kyoku_start", "kyoku_idx": 7}, separators=(",", ":"))
+    monkeypatch.setattr(ys, "analyze_game", lambda *a: [rec, {**rec, "deal_in_would_raise": True}, {**rec, "deal_in_tenpai": False}])
+    monkeypatch.setattr(ys, "drop_tier", lambda *a: "none")
+    assert ys.cheap_wins(log, "r", "") == (0, 0, 2, 1), "ノーテンからの放銃は数えない"
+
+
+def test_branch_answers_are_split_by_the_measured_models_own_probability():
+    """枝の答え：値は固定、帯はモデルの確率で決まる。物差しの帯の横に付く"""
+    import torch
+
+    from mjrl import branch_ref
+
+    a, b = IDX["reach:1p"], IDX["dahai:1p"]
+    logit = torch.full((4, len(NAMES)), -20.0)
+    logit[:, b] = 0.0
+    logit[:, a] = torch.tensor([-10.0, -10.0, 10.0, 10.0])  # 立直の確率 ほぼ 0 が 2 つ、ほぼ 1 が 2 つ
+
+    class Fake:
+        pred_policy3 = None
+
+        def __call__(self, policy, *x, **k):
+            return type("O", (), {"logits": logit[policy[:, 0].long()]})()
+
+    m = torch.zeros(4, len(NAMES), dtype=torch.bool)
+    m[:, [a, b]] = True
+    ref = {"items": ["oorasu_third_riichi"] * 4, "diff": [0.1, 0.3, -0.1, -0.3],
+           "t": {"policy": torch.arange(4.0)[:, None], "events": torch.zeros(4, 192, 6), "events_len": torch.ones(4, dtype=torch.long), "mask": m,
+                 "cand_x": torch.zeros(4, 1), "cand_waits": torch.zeros(4, 1)}}
+    r = branch_ref.bands(Fake(), ref)["oorasu_third_riichi"]
+    assert [(x["n"], x["diff"]) for x in r] == [(2, 0.2), (0, None), (0, None), (2, -0.2)]
+
+
+def test_branch_ref_item_and_value():
+    from mjrl.branch_ref import item_and_diff
+
+    s = {"cands": ["reach:1p", "dahai:1p"], "group": "oorasu", "rank_now": 3, "val": [[1.0, 0.0], [0.0, 0.0]]}
+    assert item_and_diff(s) == ("oorasu_third_riichi", 0.5)
+    assert item_and_diff({**s, "rank_now": 2}) is None and item_and_diff({**s, "group": "other"}) is None
+    p = {"kind": "yakuhai_pair", "x_names": ["dahai:1m", "dahai:9p"], "invalid": [False, False], "model_x": "dahai:9p",
+         "labels": ["pon+x0", "pon+x1", "pass"], "val": [[9.0], [1.0], [0.25]]}
+    assert item_and_diff(p) == ("yakuhai_pair_pon", 0.75)
+    assert item_and_diff({**p, "kind": "tanyao"}) is None
