@@ -263,3 +263,9 @@ export function relPos(seat: number, viewSeat: number, n: number, seating: Seati
 export const ROT: Record<0 | 1 | 2 | 3, number> = { 0: 0, 1: -90, 2: 180, 3: 90 };
 /** 位置ごとの、十字の中心から見た向き */
 export const DIR: Record<0 | 1 | 2 | 3, [number, number]> = { 0: [0, 1], 1: [1, 0], 2: [0, -1], 3: [-1, 0] };
+
+/**
+ * 卓の席の場所の数。鳴いた牌の横向き（meldLayout の n）は、鳴いた人から見て牌を出した人がどこに座っているかで決める（2026-12-13 オーナー）：
+ * 固定レイアウト（four）は三麻でも 4 人の卓の場所に座るので、東と西は向かい（真ん中の牌が横）。今までの配置は上がいつも空くので左右の 2 通り
+ */
+export const seatPlaces = (n: number, seating: Seating): number => (seating === "four" ? 4 : n);

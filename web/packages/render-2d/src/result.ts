@@ -42,7 +42,7 @@ function deltasEl(view: TableView, deltas: number[], scores: number[]): HTMLElem
   return box;
 }
 
-function horaEl(view: TableView, h: Hora, tiles: TileRenderer): HTMLElement {
+function horaEl(view: TableView, h: Hora, tiles: TileRenderer, places: number): HTMLElement {
   const box = el("section", "result-hora");
   box.dataset.actor = String(h.actor);
   const how = h.actor === h.target ? "ツモ" : `ロン ← ${seatName(view, h.target)}`;
@@ -69,7 +69,7 @@ function horaEl(view: TableView, h: Hora, tiles: TileRenderer): HTMLElement {
   const hand = el("div", "result-hand");
   hand.append(tilesRow(h.hand.tehai, tiles), tilesRow([h.pai], tiles, "result-win"));
   const melds = el("span", "melds");
-  for (const m of h.hand.melds) melds.append(meldEl(m, h.actor, view.seats.length, tiles));
+  for (const m of h.hand.melds) melds.append(meldEl(m, h.actor, places, tiles));
   hand.append(melds);
   box.append(hand);
   // 役と翻数（ドラの類は分けて出す）
@@ -99,8 +99,8 @@ function horaEl(view: TableView, h: Hora, tiles: TileRenderer): HTMLElement {
   return box;
 }
 
-/** 局の結果の窓 */
-export function resultEl(view: TableView, tiles: TileRenderer, onClose?: () => void, hidden: (seat: number) => boolean = () => false): HTMLElement {
+/** 局の結果の窓。places は席の場所の数（layout.ts の seatPlaces：和了形の副露も、卓の上と同じ横向きにする） */
+export function resultEl(view: TableView, tiles: TileRenderer, onClose?: () => void, hidden: (seat: number) => boolean = () => false, places = view.seats.length): HTMLElement {
   const r = view.result;
   const box = el("div", "result");
   box.dataset.part = "result";
@@ -108,7 +108,7 @@ export function resultEl(view: TableView, tiles: TileRenderer, onClose?: () => v
   const n = view.seats.length;
   if (r.horas.length > 0) {
     box.dataset.kind = "hora";
-    for (const h of r.horas) box.append(horaEl(view, h, tiles));
+    for (const h of r.horas) box.append(horaEl(view, h, tiles, places));
     const total = new Array<number>(n).fill(0);
     for (const h of r.horas) h.deltas.forEach((d, i) => (total[i] = (total[i] ?? 0) + d));
     const last = r.horas[r.horas.length - 1]!;

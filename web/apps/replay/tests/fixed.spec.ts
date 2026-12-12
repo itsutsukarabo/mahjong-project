@@ -310,3 +310,57 @@ test("in the classic layouts the new options change nothing unless given: rank t
   }
   expect(errors).toEqual([]);
 });
+
+// 2026-12-13 オーナー：鳴いた牌の横向きは、出した人が座っている場所（鳴いた人から見て左・上・右）で決める。GAME_UI §8.4 の 8、REPLAY_UI §3.6
+test("a called tile points at the place of the player it came from: left, middle or right (pon, daiminkan, kakan), on the table and in the result window", async ({ page }) => {
+  /** 鳴いた人から見た、相手の座っている場所（画面の場所は 自分 → 右 → 上 → 左 の順に回る） */
+  const placeOf = (caller: string, from: string): "left" | "top" | "right" => {
+    const order = ["self", "right", "top", "left"];
+    return (["right", "top", "left"] as const)[(order.indexOf(from) - order.indexOf(caller) + 3) % 4]!;
+  };
+  const seen = new Set<string>();
+  for (const view of [0, 1, 2]) {
+    const errors = await open(page, `view=${view}&scene=start&show=1`);
+    for (const type of ["pon", "daiminkan", "kakan"] as const) {
+      for (const caller of [0, 1, 2]) {
+        for (const from of [0, 1, 2].filter((x) => x !== caller)) {
+          const got = await page.evaluate(
+            ([t, c, f]) => {
+              const v = structuredClone(window.__fixed.view());
+              const m = { type: t, pai: "P", consumed: t === "pon" ? ["P", "P"] : ["P", "P", "P"], target: f } as (typeof v.seats)[0]["melds"][0];
+              for (const s of v.seats) s.melds = s.seat === c ? [m] : [];
+              v.result = { horas: [{ actor: c, target: f, pai: "1m", points: 1000, han: 1, fu: 30, yakuman: 0, yaku: [], deltas: [0, 0, 0], scores: [35000, 35000, 35000], dora_indicators: [], ura_indicators: [], hand: { tehai: ["1m"], melds: [m], kita: 0 } }], ryukyoku: null } as unknown as typeof v.result;
+              window.__fixed.set(v);
+              const shape = (e: Element) => [...e.children].map((x) => (x.classList.contains("kakan-stack") ? [...x.children].map((y) => (y as HTMLElement).dataset.meldTile).join("/") : (x as HTMLElement).dataset.meldTile)).join(" ");
+              return { table: [...document.querySelectorAll(".fx-host:not(.fx-host-over) .meld")].map(shape), result: [...document.querySelectorAll(".result .meld")].map(shape) };
+            },
+            [type, caller, from] as const,
+          );
+          const at = placeOf(PLACES[view]![caller]!, PLACES[view]![from]!);
+          seen.add(`${PLACES[view]![caller]} ${at}`);
+          const own = type === "daiminkan" ? 3 : 2;
+          const want = Array.from({ length: own }, () => "up");
+          want.splice({ left: 0, top: 1, right: own }[at], 0, type === "kakan" ? "side/side" : "side");
+          expect(got.table, `view ${view}: ${type} by ${caller} from ${from} (${at})`).toEqual([want.join(" ")]);
+          expect(got.result, `result window, view ${view}: ${type} by ${caller} from ${from}`).toEqual([want.join(" ")]);
+        }
+      }
+    }
+    expect(errors).toEqual([]);
+  }
+  // 自分が鳴く形は、相手が左・上・右の 3 通りとも出る
+  expect([...seen].filter((x) => x.startsWith("self")).sort()).toEqual(["self left", "self right", "self top"]);
+  // 今までの配置は、三麻では上がいつも空くので左右の 2 通りのまま
+  const classic = await page.evaluate(() => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const v = structuredClone(window.__fixed.view());
+    for (const s of v.seats) s.melds = [0, 1, 2].filter((f) => f !== s.seat).map((f) => ({ type: "pon", pai: "P", consumed: ["P", "P"], target: f }) as (typeof s.melds)[0]);
+    v.result = null;
+    window.__fixed.set(v);
+    window.__fixed.classic(host, 1440, 860);
+    return [...host.querySelectorAll(".meld")].map((e) => [...e.children].findIndex((x) => (x as HTMLElement).dataset.meldTile === "side"));
+  });
+  expect(classic.length).toBe(6);
+  expect(classic.filter((i) => i === 1)).toEqual([]);
+});

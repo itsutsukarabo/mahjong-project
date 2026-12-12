@@ -8,7 +8,7 @@ import type { SeatView, TableView } from "@mj/log-types";
 import { bandSlots, placeKey } from "@mj/table-model";
 import { type Anchors, type Placed, type PlaceRow, type Quad, type Rect, SCREEN, SEAT_POSITIONS, SHARED_ROWS_2D, type SeatPos, placeOverlays, plateId, quadOf, shoutId } from "@mj/table-overlay";
 import { el, meldEl } from "./dom";
-import { ROT, relPos, slotMeldGap, slotMeldW, tileH } from "./layout";
+import { ROT, relPos, seatPlaces, slotMeldGap, slotMeldW, tileH } from "./layout";
 import { gameEndEl, resultEl } from "./result";
 import { applyStates } from "./states";
 import { type RenderOptions, beginPaint, centerEl, doraEl, drawnOf, fitStrip, handGroup, kitaSlot, meldBlock, place, plateEl, riverEl, sized, sticksEl, stripLength, turnSeat } from "./table";
@@ -150,7 +150,7 @@ function selfHandEl(view: TableView, opts: FixedOptions, tiles: TileRenderer): H
   exposed.style.setProperty("--meld-gap", `${b.gap}px`);
   exposed.style.marginBottom = `${LINE_H}px`;
   const melds = el("span", "melds");
-  s.melds.forEach((m, i) => melds.append(meldEl(m, s.seat, n, tiles, placeKey({ kind: "meld", seat: s.seat, index: i }), placeKey({ kind: "kakan", seat: s.seat, index: i }), drawnOf(s.seat, i))));
+  s.melds.forEach((m, i) => melds.append(meldEl(m, s.seat, seatPlaces(n, "four"), tiles, placeKey({ kind: "meld", seat: s.seat, index: i }), placeKey({ kind: "kakan", seat: s.seat, index: i }), drawnOf(s.seat, i))));
   exposed.append(melds);
   const k = kitaSlot(s, n, tiles);
   if (k) exposed.append(k);
@@ -198,7 +198,7 @@ export function paintTable(host: HTMLElement, view: TableView, opts: FixedOption
     if (p === 0) continue;
     const strip = sized(placeAt(el("div", "strip seat"), FIXED_2D.hand[pos], p), stripW);
     strip.dataset.seat = String(s.seat);
-    strip.append(handGroup(s, n, opts.devMode, tiles, { w: stripW, fit: FIT, exact: true }));
+    strip.append(handGroup(s, n, opts.devMode, tiles, { w: stripW, fit: FIT, exact: true }, seatPlaces(n, "four")));
     table.append(strip);
   }
   const self = selfHandEl(view, opts, tiles);
@@ -256,7 +256,7 @@ export function paintOverlay(host: HTMLElement, view: TableView, rects: Record<s
       opts.showGameEnd && opts.meta.game_end
         ? gameEndEl(opts.meta, opts.onCloseResult)
         : opts.showResult && view.result
-          ? resultEl(view, tiles, opts.onCloseResult, (x) => !opts.devMode && x !== opts.viewSeat)
+          ? resultEl(view, tiles, opts.onCloseResult, (x) => !opts.devMode && x !== opts.viewSeat, seatPlaces(n, "four"))
           : null;
     if (w) {
       const { x, y } = rects.result;

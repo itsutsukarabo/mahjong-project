@@ -4,7 +4,7 @@ export { type AiOptions, type RenderOptions, type SticksPlace, fitStrip, render,
 export { FIXED_2D, type FixedOptions, type FixedScreen, fixedAnchors, paintOverlay, paintSelfHand, paintTable, renderFixed, seatPosOf } from "./fixed";
 export { type TileState, type TileStates, applyStates } from "./states";
 export { FLASH_DIM, FLASH_FADE_MS, FLASH_HOLD_MS, type FlashUse, Flashes, captureRects, flashElement, playCues, type PlayOptions, type Rects } from "./anim";
-export { type HandBlock, type LayoutKind, type LayoutOptions, type MeldFit, type Metrics, ROT, type Seating, chooseLayout, computeMetrics, meldGapMin, relPos, slotMeldGap, slotMeldW, tileH } from "./layout";
+export { type HandBlock, type LayoutKind, type LayoutOptions, type MeldFit, type Metrics, ROT, type Seating, chooseLayout, computeMetrics, meldGapMin, relPos, seatPlaces, slotMeldGap, slotMeldW, tileH } from "./layout";
 export { type TileOptions, type TileRenderer, ensureTileSprite, rebuildTileSprite, svgTiles, tileKind, tilesNow, useTiles } from "./tiles";
 export { type AtlasRenderer, type TileAtlas, type TileImages, type TileSetId, atlasJson, buildTileAtlas, createAtlasTiles, loadTileSet, prepareTiles, tileSvg } from "./atlas";
 export { FLUFFY_URLS, fluffyName } from "./tiles-fluffy";

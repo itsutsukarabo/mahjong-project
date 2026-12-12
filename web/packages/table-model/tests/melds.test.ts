@@ -82,3 +82,21 @@ describe("meld layout (REPLAY_UI 2.4)", () => {
     }
   });
 });
+
+describe("three players at the four places of a 4-player table (the fixed layout, REPLAY_UI 3.6)", () => {
+  // [鳴いた人, 鳴いた相手] → 鳴いた人から見た場所。東（0）の右に南（1）、向かいに西（2）。南の左に東、右に西。西の左に南、向かいに東
+  const PLACE = { "0,1": "right", "0,2": "across", "1,0": "left", "1,2": "right", "2,0": "across", "2,1": "left" } as const;
+  const WANT = {
+    left: { pon: "_P P P", daiminkan: "_P P P P", kakan: "[_P/_P] P P" },
+    across: { pon: "P _P P", daiminkan: "P _P P P", kakan: "P [_P/_P] P" },
+    right: { pon: "P P _P", daiminkan: "P P P _P", kakan: "P P [_P/_P]" },
+  };
+  for (const [k, place] of Object.entries(PLACE)) {
+    it(`seat ${k.replace(",", " calling from seat ")}: ${place}`, () => {
+      const [seat, target] = k.split(",").map(Number) as [number, number];
+      expect(show({ type: "pon", pai: "P", consumed: ["P", "P"], target }, seat, 4)).toBe(WANT[place].pon);
+      expect(show({ type: "daiminkan", pai: "P", consumed: ["P", "P", "P"], target }, seat, 4)).toBe(WANT[place].daiminkan);
+      expect(show({ type: "kakan", pai: "P", consumed: ["P", "P", "P"], target }, seat, 4)).toBe(WANT[place].kakan);
+    });
+  }
+});

@@ -24,7 +24,10 @@ export interface MeldTile {
 /** 晒した牌の1か所（ふつうは1枚。加槓の横の牌だけ2枚を縦に重ねる：[上に重ねた牌（加えた牌）, 下の牌（鳴いた牌）]） */
 export type MeldSlot = MeldTile[];
 
-/** 鳴いた相手の、鳴いた人から見た位置（1 = 下家、n−1 = 上家、四麻の 2 = 対面） */
+/**
+ * 鳴いた相手の、鳴いた人から見た位置（1 = 下家、n−1 = 上家、四麻の 2 = 対面）。n は席の場所の数：ふつうは人数。固定レイアウトは三麻でも 4
+ * （4 人の卓の場所に座り、東と西が向かい合う。2026-12-13 オーナー：順番でなく、座っている場所で横向きを決める。REPLAY_UI §3.6）
+ */
 export function calledFrom(seat: number, target: number, n: number): "kamicha" | "toimen" | "shimocha" {
   const rel = (target - seat + n) % n;
   if (rel === n - 1) return "kamicha";
@@ -47,7 +50,7 @@ function calledIndex(from: ReturnType<typeof calledFrom>, own: number): number {
 }
 
 /**
- * 副露1つの晒し方（左から右へ）。seat は鳴いた人、n は人数。
+ * 副露1つの晒し方（左から右へ）。seat は鳴いた人、n は席の場所の数（calledFrom）。
  * 卓の状態（mj_log::view）の Meld：pon・chi・daiminkan は pai（鳴いた牌）・consumed（手から出した牌）・target（鳴いた相手）、
  * kakan は pai（もとのポンで鳴いた牌）・consumed（もとの手の2枚 ＋ 加えた牌）・target、ankan は consumed の4枚。
  * drawn は暗槓をツモった牌でしたときのツモった牌（エンジンの drawn_uses の tile。ツモった牌が見えない公開版では "?"）。

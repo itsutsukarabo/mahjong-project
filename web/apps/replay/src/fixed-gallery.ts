@@ -1,6 +1,6 @@
 // 固定レイアウト（GAME_UI §9.10・§9.19）の見本（テスト用のページ。tests/fixed.spec.ts）。手で作った卓の状態を @mj/render-2d の renderFixed で描き、
 // 対戦だけの行（ボタン・持ち時間など）の矩形は点線の枠で見せる。倍率は screenFit で決め、CSS の zoom で全体にかける。
-// ?view= 自分の席 0〜2（空く場所が 左・上・右 と変わる） ?scene= start・melds・ankan・daiminkan・full（SCENES） ?river= 河の枚数 ?own=0 で枠を出さない
+// ?view= 自分の席 0〜2（空く場所が 左・上・右 と変わる） ?scene= start・melds・kakan・ankan・daiminkan（SCENES） ?river= 河の枚数 ?own=0 で枠を出さない
 import type { Meld, ReplayMeta, SeatView, TableView } from "@mj/log-types";
 import { type FixedOptions, type FixedScreen, type TileStates, type RenderOptions, applyStates, captureRects, computeMetrics, css, ensureTileSprite, paintOverlay, paintSelfHand, playCues, prepareTiles, render, renderFixed } from "@mj/render-2d";
 import { type CueOptions, cuesBetween } from "@mj/table-model";

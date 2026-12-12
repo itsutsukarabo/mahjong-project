@@ -185,9 +185,10 @@ export function kitaSlot(s: SeatView, n: number, tiles: TileRenderer): HTMLEleme
 /**
  * 他家の手牌の帯（手牌・ツモ牌・副露・抜いた北）。手牌は帯の始まりの端にそろえ、ツモ牌はその後ろに少し離して置く。
  * 副露と抜いた北は反対の端にそろえ（exposed、margin-left: auto）、増えるときは手牌の側へ伸びる。牌の数が変わっても、
- * 残っている手牌と今ある晒した牌は動かない（2026-12-10 オーナー。手出しで抜けた所を詰めるのは GAME_UI §2.1 のとおり）
+ * 残っている手牌と今ある晒した牌は動かない（2026-12-10 オーナー。手出しで抜けた所を詰めるのは GAME_UI §2.1 のとおり）。
+ * places は席の場所の数（seatPlaces。鳴いた牌の横向きを決める）
  */
-export function handGroup(s: SeatView, n: number, show: boolean, tiles: TileRenderer, block?: { w: number; fit: MeldFit; exact?: boolean }): HTMLElement {
+export function handGroup(s: SeatView, n: number, show: boolean, tiles: TileRenderer, block?: { w: number; fit: MeldFit; exact?: boolean }, places = n): HTMLElement {
   const row = el("div", block ? "hand-group hand-group-center" : "hand-group");
   const hand = el("span", "hand");
   hand.dataset.part = "hand";
@@ -199,7 +200,7 @@ export function handGroup(s: SeatView, n: number, show: boolean, tiles: TileRend
   const exposed = el("span", "exposed");
   const melds = el("span", "melds");
   melds.dataset.part = "melds";
-  s.melds.forEach((m, i) => melds.append(meldEl(m, s.seat, n, tiles, placeKey({ kind: "meld", seat: s.seat, index: i }), placeKey({ kind: "kakan", seat: s.seat, index: i }), drawnOf(s.seat, i))));
+  s.melds.forEach((m, i) => melds.append(meldEl(m, s.seat, places, tiles, placeKey({ kind: "meld", seat: s.seat, index: i }), placeKey({ kind: "kakan", seat: s.seat, index: i }), drawnOf(s.seat, i))));
   exposed.append(melds);
   const k = kitaSlot(s, n, tiles);
   if (k) exposed.append(k);
