@@ -20,6 +20,7 @@
   オーラス 1 位の立直は、確率 0.9 以上の帯では立直とダマに差がなく（+0.005 ±0.006、878 場面、u560）、0.1 未満の帯ではダマが良い（−0.032 ±0.011、478 場面）。3 位は 0.1 未満の帯で
   立直が良い（+0.034 ±0.012、485 場面）。確率のない comeback_cheap_win は空
   bands の "branch" ＝ 枝の答え（branch_ref。固定の場面をこのモデルの確率の帯で分けた、その手の値 − 別の手の値の平均と 95% CI）。ref を渡したときだけ
+riichi_regret（ref に "regret" があるとき）＝ 固定のランダムな立直できる場面での後悔（主の物差しで後悔の出た所）と、帯ごとの 立直 − ダマ（mjrl.branch_ref）
   share ＝ その手を選んだ割合（chosen / n、n = 0 なら null）、p_mean ＝ その手の確率の平均、better ＝ 割合が "low"（低い方が良い）か "high"
 """
 
@@ -30,7 +31,7 @@ from collections import defaultdict
 import mj_py
 import numpy as np
 
-from .branch_ref import BANDS, band_of, bands
+from .branch_ref import BANDS, band_of, bands, riichi_regret
 from .config import Config
 from .probes.comeback_q1 import CAND_PER_TILE, DROP_CLASS, analyze_game, drop_tier, group_of
 from .probes.common import NAMES, policy, tile_index_of_action
@@ -155,4 +156,7 @@ def measure(model, cfg: Config, games: int, seed: int, tables: int = 64, threads
                           {"lo": lo, "hi": hi, "n": m, "chosen": q, "p_mean": round(x / m, 4) if m else None,
                            **({"branch": {k: branch[key][j][k] for k in ("n", "diff", "ci")}} if key in branch else {})}
                           for j, ((lo, hi), (m, q, x)) in enumerate(zip(BANDS, band[key]))]})
-    return {"games": games, "kyokus": len(kyokus), "mode": "greedy", "items": items}
+    out = {"games": games, "kyokus": len(kyokus), "mode": "greedy", "items": items}
+    if ref is not None and "regret" in ref:
+        out["riichi_regret"] = {"label": "立直できる場面の後悔", "better": "low", **riichi_regret(model, ref["regret"])}
+    return out

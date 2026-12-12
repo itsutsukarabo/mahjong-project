@@ -116,3 +116,64 @@ def test_branch_ref_item_and_value():
          "labels": ["pon+x0", "pon+x1", "pass"], "val": [[9.0], [1.0], [0.25]]}
     assert item_and_diff(p) == ("yakuhai_pair_pon", 0.75)
     assert item_and_diff({**p, "kind": "tanyao"}) is None
+
+
+def test_riichi_regret_on_fixed_scenes():
+    """後悔・今のモデルとの差・帯ごとの 立直 − ダマ。値のない手を選んだ場面は missing"""
+    import torch
+
+    from mjrl import branch_ref
+
+    a, b, c = IDX["reach:1p"], IDX["dahai:1p"], IDX["dahai:2p"]
+    pick = [a, b, c]
+
+    class Fake:
+        pred_policy3 = None
+
+        def __call__(self, policy, *x, **k):
+            z = torch.full((len(policy), len(NAMES)), -20.0)
+            z[range(len(policy)), [pick[int(i)] for i in policy[:, 0]]] = 0.0
+            return type("O", (), {"logits": z})()
+
+    m = torch.zeros(3, len(NAMES), dtype=torch.bool)
+    m[:, pick] = True
+    val = np.array([[0.0] * 4, [1.0] * 4])  # ダマ（driver の手）0、立直 1
+    rg = {"sid": ["x", "y", "z"], "acts": [[b, a]] * 3, "val": [val] * 3,
+          "t": {"policy": torch.arange(3.0)[:, None], "events": torch.zeros(3, 192, 6), "events_len": torch.ones(3, dtype=torch.long), "mask": m,
+                "cand_x": torch.zeros(3, 1), "cand_waits": torch.zeros(3, 1)}}
+    r = branch_ref.riichi_regret(Fake(), rg)
+    assert (r["n"], r["missing"]) == (2, 1)
+    assert r["regret"]["mean"] == 0.5 and r["driver_regret"]["mean"] == 1.0 and r["gain"]["mean"] == 0.5
+    assert [(x["n"], x["diff"]) for x in r["bands"]] == [(2, 1.0), (0, None), (0, None), (1, None)]
+
+
+def test_random_rows_match_their_scenes_by_id(tmp_path, monkeypatch):
+    """場面の組を作り、打ち直した行が同じ場面になる（手が違えば止まる）"""
+    import pytest
+
+    from mjrl import branch_ref
+    from mjrl.probes import random_regret as rr
+
+    cfg = cfg_s3()
+    model = tiny_model(cfg).eval()
+    layout = {n: (o, d) for n, o, d in __import__("mj_py").VecEnv(rules=cfg.env.rules, num_tables=1, seed=0, overrides=cfg.env.overrides()).policy_layout}
+    monkeypatch.setattr("mjrl.probes.common.load", lambda *a: (cfg, model, 0, layout))
+    base = {}
+
+    def want(sid, row, legal, act, pr):
+        c = rr.candidates(pr, legal, act, 0.5)
+        base[sid] = {"kind": rr.kind_of(row["mask"][0]), "driver": act, "legal": [int(x) for x in legal], "acts": c, "val": [[float(j)] * 2 for j in range(len(c))]}
+        return []
+
+    rr.play(model, cfg, None, range(4), 5, 0.3, 2, 2, want)
+    (tmp_path / "set.json").write_text(json.dumps({"run": "r", "ckpt": "c", "seed": 5, "games": 4, "block": 4, "frac": 0.3, "reps": 2}), encoding="utf-8")
+    (tmp_path / "scenes_0000.json").write_text(json.dumps(base), encoding="utf-8")
+    _, ri = branch_ref.random_rows(tmp_path, 2)
+    assert ri["sid"] == [k for k, s in base.items() if s["kind"] == "riichi"]
+    if ri["sid"]:
+        assert branch_ref.riichi_regret(model, ri)["n"] == len(ri["sid"]), "同じモデルなら、手は必ず候補にある"
+    k = next(iter(base))
+    base[k]["driver"] = next(x for x in base[k]["legal"] if x != base[k]["driver"])
+    (tmp_path / "scenes_0000.json").write_text(json.dumps(base), encoding="utf-8")
+    with pytest.raises(ValueError, match="does not match"):
+        branch_ref.random_rows(tmp_path, 2)

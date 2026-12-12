@@ -77,13 +77,13 @@ def scene_id(key: tuple[int, int, int, int]) -> str:
 
 
 def play(driver, cfg, ranker, games: range, seed: int, frac: float | dict[str, float], reps: int, threads: int, want, tables: int = 64,
-         count: dict[str, int] | None = None) -> dict[str, dict]:
+         count: dict[str, int] | None = None, debug: bool = False) -> dict[str, dict]:
     """driver が games を打ち、選ばれた場面ごとに want(id, 行, 合法手, driver の手, 確率) が返した候補を分岐させる。
     返り値：場面の ID → {"acts": 分岐した行動の番号, "val": 行動 × 繰り返し, "win", "deal_in"}（候補なしの場面は入らない）。
     frac が種類ごとなら、その判断の種類の割合で選ぶ。count を渡すと、選ぶもとの判断（合法手が 2 つ以上）の数を種類ごとに数える"""
     e = cfg.env
     env = mj_py.VecEnv(rules=e.rules, num_tables=min(tables, len(games)), seed=e.seed, threads=threads, reward=e.reward, max_events=e.max_events,
-                       overrides=e.overrides(), schedule=[(g, mj_py.game_seed(seed, g), [False] * N) for g in games])
+                       overrides=e.overrides(), schedule=[(g, mj_py.game_seed(seed, g), [False] * N) for g in games], debug_obs=debug)
     out: dict[str, dict] = {}
     sid: dict[int, tuple] = {}
     b = env.observe()
