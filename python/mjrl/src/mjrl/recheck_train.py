@@ -60,6 +60,12 @@ def crn_u(parent: np.ndarray, rep: np.ndarray, kyoku: np.ndarray, event: np.ndar
     return (x >> np.uint64(11)).astype(np.float64) / float(1 << 53)
 
 
+def mj_py_action_index(name: str) -> int:
+    import mj_py
+
+    return mj_py.action_names().index(name)
+
+
 def sample_with(probs: np.ndarray, u: np.ndarray) -> np.ndarray:
     c = np.cumsum(probs, axis=1)
     k = (c < (u * c[:, -1])[:, None]).sum(1)
@@ -107,8 +113,10 @@ class Rechecker:
         # D-100 のデータ：（もとの判断, 候補, 繰り返し, 判断した席, 候補の行動, 全員の点数の移動, 和了した席（なければ -1））
         self.outcomes: list[tuple] = []
         self.stats = {"branched": 0, "branch_tables": 0, "completed": 0, "confident": 0, "branch_rows": 0}
-        # D-123：完了した判断の τ と、目標が π_old から動いた大きさ（全変動距離）。種類ごと（この更新の分）
-        self.tau_log: list[tuple[int, float, float]] = []
+        # D-123：完了した判断の τ と、目標が π_old から動いた大きさ（全変動距離）。種類ごと（この更新の分）。
+        # 2026-12-12（オーナーの決定 5 (c)）：動いた向きも（見送りの確率の 目標 − π_old〔見送りが候補のときだけ、ほかは nan〕と、π_old の一番高い行動の 目標 − π_old）
+        self.tau_log: list[tuple[int, float, float, float, float]] = []
+        self.pass_id = mj_py_action_index("pass")
         # D-106：種類ごとの判断の数（1 回の更新あたりの移動平均）と、この更新の数・抜き取った数
         self.strata = strata_tables()
         self.kind_rows_ema = np.zeros(len(STRATA))
@@ -260,7 +268,9 @@ class Rechecker:
         target = po.copy()
         target[c] = mass * z / max(z.sum(), 1e-12) if mass > 0 else 0.0
         target = target / target.sum()
-        self.tau_log.append((p.kind, tau, float(0.5 * np.abs(target - po).sum())))
+        top = int(np.argmax(po))
+        pass_shift = float(target[self.pass_id] - po[self.pass_id]) if self.pass_id in p.cands else float("nan")
+        self.tau_log.append((p.kind, tau, float(0.5 * np.abs(target - po).sum()), pass_shift, float(target[top] - po[top])))
         self.done.append(Done(t=p.t, target=target.astype(np.float32), weight=min(1.0 / max(p.q, 1e-12), rc.weight_cap), update=p.update,
                               cands=list(p.cands), winner=p.winner, deltas=p.deltas))
         self.stats["completed"] += 1
@@ -292,8 +302,13 @@ class Rechecker:
                                   "always_rows_ema": round(self.always_rows_ema, 1), "always_taken": int(self.always_taken_cur),
                                   "decisions_by_kind_ema": {k: float(v) for k, v in zip(STRATA, self.kind_rows_ema)}}
         tl = self.tau_log
-        out["tau_by_kind"] = {STRATA[k]: float(np.median([t for kk, t, _ in tl if kk == k])) for k in sorted({x[0] for x in tl}) if k >= 0}
-        out["target_tv_by_kind"] = {STRATA[k]: float(np.mean([v for kk, _, v in tl if kk == k])) for k in sorted({x[0] for x in tl}) if k >= 0}
+        kinds = [k for k in sorted({x[0] for x in tl}) if k >= 0]
+        out["tau_by_kind"] = {STRATA[k]: float(np.median([x[1] for x in tl if x[0] == k])) for k in kinds}
+        out["target_tv_by_kind"] = {STRATA[k]: float(np.mean([x[2] for x in tl if x[0] == k])) for k in kinds}
+        # 符号付き：正なら見送り（一番高い行動）の確率を上げる向き。見送りが候補にない種類は書かない
+        out["target_pass_shift_by_kind"] = {STRATA[k]: float(np.mean(v)) for k in kinds
+                                            if (v := [x[3] for x in tl if x[0] == k and not np.isnan(x[3])])}
+        out["target_top_shift_by_kind"] = {STRATA[k]: float(np.mean([x[4] for x in tl if x[0] == k])) for k in kinds}
         self.tau_log = []
         for k in self.stats:
             self.stats[k] = 0
