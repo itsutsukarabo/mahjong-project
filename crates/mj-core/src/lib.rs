@@ -11,6 +11,7 @@ pub mod game;
 pub mod kyoku;
 pub mod policy;
 pub mod rules;
+pub mod rules_diff;
 pub mod scenario;
 pub mod score;
 pub mod shanten;

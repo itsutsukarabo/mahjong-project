@@ -1,6 +1,7 @@
 # 対戦の画面がモデルを選べるかの判定を「打ち方に効く項目だけ」にする案（D-168 の 8、2026-12-12）
 
-状態：**案だけ。作っていない**（作るのはオーナーが決めてから。mj-core の口は学習のセッション、mj-wasm の直しは対戦のセッション）
+状態：**§2 に決まった（オーナー 2026-12-13、D-170）。mj-core の口は作った**：`mj_core::rules_diff`（`diff`・`same_play`・`RuleDiff { key, play }`、
+`crates/mj-core/src/rules_diff.rs`）。**mj-wasm の直しは対戦のセッションの仕事で、まだ**（§6）
 
 ## 1. 今の作りと問題
 - `crates/mj-wasm/src/model.rs` の `check_manifest_for` は、manifest のプリセットと上書きから作った `Rules` と対局の `Rules` を `r == game` で比べる（全部のキーの完全一致）
@@ -38,5 +39,17 @@ pub fn same_play(a: &Rules, b: &Rules) -> bool
 3. 変えられる値が 1 つもない項目があれば落ちる（新しい種類 `Kind` を足したときの付け忘れを止める）
 4. mj-wasm：持ち時間を 3.0 ＋ 20.0 にした対局で、天鳳三麻の manifest が選べる。`points`・`table.length` など効く項目が違えば今までどおり選べず、理由にキーの名前が出る
 
-## 5. オーナーに決めてほしいこと
-- §2（効く項目だけを比べる。おすすめ）か、§3 の (b)（持ち時間だけ外す）か
+## 5. 決定
+§2（効く項目だけを比べる）。テストは §4 の 1〜3 が `rules_diff.rs`（カタログの全項目を 1 つずつ）、2 の観測との一致が `crates/mj-features/tests/rules_diff_matches_features.rs`
+
+## 6. 対戦のセッションへ：mj-wasm の直し方
+`crates/mj-wasm/src/model.rs` の `check_manifest_for`（今は `Ok(r) if r == game`）を、次の形にする：
+```rust
+Ok(r) => {
+    let keys: Vec<&str> = mj_core::rules_diff::diff(&r, &game).iter().filter(|d| d.play).map(|d| d.key).collect();
+    if !keys.is_empty() { problems.push(format!("rules differ from the game: {}", keys.join(", "))); }
+}
+```
+- 可否だけなら `mj_core::rules_diff::same_play(&r, &game)`
+- `play` が偽の違い（持ち時間など）は可。出すなら記録にだけ
+- テスト（§4 の 4）：持ち時間 3.0 ＋ 20.0 の対局で天鳳三麻の manifest が選べる。`points`・`table.length` などが違えば選べず、理由にキーの名前が出る
