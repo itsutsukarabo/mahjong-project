@@ -154,3 +154,46 @@ def test_drop_split_and_compare():
     changed = [dict(r) for r in recs]
     changed[0]["won"] = not changed[0]["won"]
     assert q.compare(recs, changed)["differ"] == 1
+
+
+def scene(scores, seat, oya, group="oorasu", honba=0, kyotaku=0, **kw):
+    return {"scores": list(scores), "seat": seat, "oya_seat": oya, "group": group, "honba": honba, "kyotaku": kyotaku, **kw}
+
+
+def test_drop_tier_plan2():
+    """案 2（オーナー 2026-12-12）：抜かれる一番安い手"""
+    assert q.drop_tier(RULES, OV, (40000, 35000, 30000), 0, 0, 0, 1) == "below_mangan"
+    assert q.drop_tier(RULES, OV, (40000, 31000, 30500), 0, 0, 0, 1) == "noten"
+    assert q.drop_tier(RULES, OV, (60000, 25000, 20000), 0, 0, 0, 2) == "none"
+    # 3 位と 2 万差：満貫未満では抜かれない
+    t = q.drop_tier(RULES, OV, (45000, 40000, 20000), 0, 0, 0, 1)
+    assert t in q.TIERS[1:-1] and q.DROP_CLASS.get(t, "mangan_only") == "mangan_only"
+
+
+def test_win_ends_game_follows_the_engine():
+    """和了で半荘が終わるか（after_kyoku：天鳳三麻は 4 万点以上がいれば終わり、いなければ西入、ラス親トップは和了止め）"""
+    ron1 = (1, 30, 0)
+    # オーラス・子の 2 位が 1 位から 1 翻をロン：4 万点以上がいない → 西入で続く
+    assert not q.win_ends_game(RULES, "", scene((38000, 36000, 31000), 1, 2), 0, ron1)
+    # 4 万点以上がいる → 終わる
+    assert q.win_ends_game(RULES, "", scene((45000, 33000, 27000), 1, 2), 0, ron1)
+    # 親（席 2）の和了：トップにならなければ連荘で続く
+    assert not q.win_ends_game(RULES, "", scene((45000, 33000, 27000), 2, 2), 0, ron1)
+    # 親がトップになれば和了止めで終わる
+    assert q.win_ends_game(RULES, "", scene((42000, 20000, 43000), 2, 2), 1, ron1)
+    st = q.start_state(scene((1, 2, 3), 0, 1, group="west"))
+    assert st["bakaze"] == 2 and st["kyoku"] == 2 and st["oya"] == 1
+
+
+def test_summarize_ends_partitions_the_scenes():
+    recs = [{"game": g, **r} for g, log in enumerate(self_play_logs(40, 21)) for r in q.analyze_game(log, RULES, OV, {})]
+    cont = q.continued_after(recs)
+    games_last = {}
+    for r in recs:
+        games_last[r["game"]] = max(games_last.get(r["game"], -1), r["kyoku_idx"])
+    assert all((r["game"], r["kyoku_idx"]) not in cont for r in recs if r["kyoku_idx"] == games_last[r["game"]])
+    out = q.summarize_ends(RULES, OV, recs, small=10**9)
+    wins = sum(v["wins"] for k, v in out.items() if k.startswith("all|") and isinstance(v, dict))
+    assert wins == sum(r["won"] for r in recs)
+    scenes = sum(v["scenes"] for k, v in out.items() if k.startswith("all|") and k.endswith("|ends|oya") or k.startswith("all|") and k.endswith("|ends|ko"))
+    assert scenes == len(recs)

@@ -8,6 +8,8 @@
 数え直し（オーナー 2026-12-12 の 4）：場面を「下がりうる」（自分が和了しない終わり方〔他家のツモ・他家どうしのロン・自分の放銃・荒牌流局の聴牌料〕の
 どれかで、局の後の順位が局の始まりより下がる）と「下がらない」に分けて、上の 2 つ（着順が変わらない和了・押して放銃）を数える。
 下がりうる場面の安い和了は、下の人に抜かれるのを防ぐ正しい手でありうる。点数の移動はエンジン（hora_deltas・noten_deltas）。
+案 2（オーナー 2026-12-12、STAGE3_PLAN §11.1）：「下がりうる」を役満まで見ると 2 位・3 位の分け方と同じになったので、抜かれる一番安い手で分ける
+（drop_tier：聴牌料か満貫未満で抜かれる／満貫以上でないと抜かれない／抜かれない）。さらに和了で半荘が終わるか（エンジンの after_kyoku）と親・子で分ける。
 
 使い方（優先度を下げて、CPU）：python -m mjrl.probes.comeback_q1 run --run runs/s3 --ckpt runs/s3/ckpt/u0000560.pt --games 1500 --out <dir>
 まとめ：python -m mjrl.probes.comeback_q1 summary <dir>/q1.json [...]（Q3 の見込みは --branch runs/s3_probe/comeback_u560/scenes.json）
@@ -130,6 +132,101 @@ def can_drop(rules: str, ov: str, scores: tuple, oya: int, honba: int, kyotaku: 
 @lru_cache(maxsize=None)
 def _noten(rules: str, ov: str, tenpai: tuple) -> tuple:
     return tuple(mj_py.noten_deltas(rules, ov, list(tenpai)))
+
+
+def drop_tier(rules: str, ov: str, scores: tuple, oya: int, honba: int, kyotaku: int, seat: int) -> str:
+    """案 2：自分が和了しない終わり方で局の後の順位が下がる、いちばん安いもの。"noten"（荒牌流局の聴牌料で下がる）、TIERS の区分
+    （他家の和了の手の区分。can_drop と同じ道・手の並び）、"none"（下がらない）"""
+    n = len(scores)
+    r0 = rule_ranks(tuple(scores))[seat]
+
+    def drops(d) -> bool:
+        return rule_ranks(tuple(int(scores[s]) + d[s] for s in range(n)))[seat] > r0
+
+    if any(drops(_noten(rules, ov, tuple(bool(m >> s & 1) for s in range(n)))) for m in range(1 << n)):
+        return "noten"
+    best = None
+    for w in range(n):
+        if w == seat:
+            continue
+        for loser in paths(w, n):
+            for han, fu, ym in LADDER:
+                if (loser is None and fu == 25 and han < 2) or (loser is not None and fu == 20):
+                    continue
+                d, limit, _ = _deltas(rules, ov, oya, honba, kyotaku, w, loser, han, fu, ym)
+                if drops(d):
+                    t = TIERS.index(LIMIT_TIER[limit])
+                    best = t if best is None else min(best, t)
+                    break
+    return "none" if best is None else TIERS[best]
+
+
+DROP_CLASS = {"noten": "easy", "below_mangan": "easy", "none": "never"}  # ほかの区分は "mangan_only"
+
+
+def start_state(s: dict) -> dict:
+    """場面の記録から mj_py.after_kyoku の局の始まり（オーラス ＝ 南 3 局、延長戦 ＝ 西場。局の番号は 親の席 + 1：最初の親は席 0）"""
+    return {"scores": list(s["scores"]), "bakaze": 1 if s["group"] == "oorasu" else 2, "kyoku": s["oya_seat"] + 1,
+            "honba": s["honba"], "kyotaku": s["kyotaku"], "oya": s["oya_seat"]}
+
+
+def win_ends_game(rules: str, ov: str, s: dict, loser: int | None, entry) -> bool:
+    """その席がその手で和了して局が終わったら半荘が終わるか（エンジンの after_kyoku：親の連荘・延長戦・ラス親の和了止め。局の後の供託は 0）"""
+    seat, n = s["seat"], len(s["scores"])
+    d, _, _ = _deltas(rules, ov, s["oya_seat"], s["honba"], s["kyotaku"], seat, loser, *entry)
+    after = [int(s["scores"][i]) + d[i] for i in range(n)]
+    return bool(mj_py.after_kyoku(rules, ov, start_state(s), after, 0, True, seat == s["oya_seat"])["game_over"])
+
+
+def deal_in_ends(rules: str, ov: str, s: dict) -> str | None:
+    """押して放銃した聴牌の手（hand_entry）で和了していたら半荘が終わったか：道（ツモ・各相手からのロン）の全部で終わる "ends"、
+    全部で続く "continues"、道で違う "mixed"。聴牌の放銃でなければ None"""
+    if not (s["dealt_in"] and s.get("deal_in_tenpai")):
+        return None
+    ent = hand_entry(rules, ov, s["deal_in_points"], s["seat"], s["oya_seat"])
+    if ent is None:
+        return None
+    ends = {win_ends_game(rules, ov, s, loser, ent) for loser in paths(s["seat"], len(s["scores"]))}
+    return "ends" if ends == {True} else ("continues" if ends == {False} else "mixed")
+
+
+def continued_after(scenes: list[dict]) -> set[tuple]:
+    """実際に局の後も半荘が続いた (対局, 局)：同じ対局のもっと後の局に場面がある（オーラス・延長戦の局は 1 位でない 2 席が必ず場面になる）"""
+    last = defaultdict(int)
+    for s in scenes:
+        last[s["game"]] = max(last[s["game"]], s["kyoku_idx"])
+    return {(s["game"], s["kyoku_idx"]) for s in scenes if s["kyoku_idx"] < last[s["game"]]}
+
+
+def summarize_ends(rules: str, ov: str, scenes: list[dict], small: int = 30) -> dict:
+    """オーナー 2026-12-12 の表：区分（必要な打点）× 案 2 の場面 × 和了で終わる・続く × 親・子。
+    着順の同じ和了：和了のうち半荘の最終の着順が局の始まりの順位と同じ割合（終わる・続くは実際に半荘が続いたか）。
+    押して放銃：聴牌で放銃したうち、その聴牌の手でどの道でも順位が上がらない割合（終わる・続くは deal_in_ends）。
+    数が small 未満の欄は割合の代わりに「件数/数」"""
+    cont = continued_after(scenes)
+    for s in scenes:
+        if "drop_tier" not in s:
+            s["drop_tier"] = drop_tier(rules, ov, tuple(s["scores"]), s["oya_seat"], s["honba"], s["kyotaku"], s["seat"])
+        s["drop_class"] = DROP_CLASS.get(s["drop_tier"], "mangan_only")
+
+    def share(k: int, n: int):
+        return None if n == 0 else (f"{k}/{n}" if n < small else round(k / n, 3))
+
+    out = {}
+    for t, ss in tier_groups(scenes).items():
+        if t not in ("below_mangan", "mangan+", "all"):
+            continue
+        for dc in ("easy", "mangan_only", "never"):
+            for end in ("ends", "continues"):
+                for who in ("oya", "ko"):
+                    sub = [s for s in ss if s["drop_class"] == dc and (s["seat"] == s["oya_seat"]) == (who == "oya")]
+                    wins = [s for s in sub if s["won"] and (((s["game"], s["kyoku_idx"]) in cont) == (end == "continues"))]
+                    di = [s for s in sub if deal_in_ends(rules, ov, s) == end]
+                    out[f"{t}|{dc}|{end}|{who}"] = {"scenes": len(sub), "wins": len(wins), "final_same": share(sum(s["final_same"] for s in wins), len(wins)),
+                                                    "deal_in_tenpai": len(di), "no_raise": share(sum(not s["deal_in_would_raise"] for s in di), len(di))}
+            mixed = [s for s in ss if s["drop_class"] == dc and deal_in_ends(rules, ov, s) == "mixed"]
+            out[f"{t}|{dc}|mixed_deal_in"] = len(mixed)
+    return out
 
 
 def scene_tier(req: dict) -> str:
@@ -343,6 +440,8 @@ def main() -> None:
     s = sub.add_parser("summary")
     s.add_argument("files", nargs="+")
     s.add_argument("--branch", help="分岐の場面（comeback_probe の scenes.json）から Q3 の見込み")
+    s.add_argument("--rules", default="tenhou-sanma", help="by_ends（after_kyoku）に使うルール（打ったときと同じ）")
+    s.add_argument("--overrides", default="", help="同じく上書き（半荘は空）")
     c = sub.add_parser("compare", help="打ち直した q1.json（新）が前の q1.json（旧）と同じ場面・同じ結果か")
     c.add_argument("old")
     c.add_argument("new")
@@ -360,6 +459,7 @@ def main() -> None:
         res = summarize(d["scenes"])
         if all("drop_by" in s for s in d["scenes"]):
             res["by_drop"] = summarize_drop(d["scenes"])
+            res["by_ends"] = summarize_ends(a.rules, a.overrides, d["scenes"])
         if a.branch:
             bs = json.loads(Path(a.branch).read_text(encoding="utf-8"))["scenes"]
             res["q3_detectable"] = {t: detectable(bs, res[t]["n"]) for t in ("mangan+", "all") if t in res}
