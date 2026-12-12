@@ -15,7 +15,8 @@
     "@mj/engine": "workspace:*",
     "@mj/log-types": "workspace:*",
     "@mj/render-2d": "workspace:*",
-    "@mj/table-model": "workspace:*"
+    "@mj/table-model": "workspace:*",
+    "@mj/table-overlay": "workspace:*"
   },
   "devDependencies": {
     "@playwright/test": "1.65.1",

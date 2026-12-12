@@ -241,4 +241,45 @@ export const css = `
   align-self: center; font-size: 14px; padding: 6px 26px; border-radius: 6px; cursor: pointer;
   border: 1px solid #9aa3ad; background: #fff; color: #1c2430;
 }
+
+/* 牌ごとの状態（states.ts）。場所は変えない（浮かせるのは transform だけ） */
+[data-state="dimmed"].tile { filter: brightness(0.5); }
+[data-state="selected"].tile { transform: translateY(-8px); outline: 3px solid #ffd666; outline-offset: -1px; border-radius: 6px; z-index: 4; }
+[data-state="callable"].tile { outline: 4px solid #ffd666; outline-offset: -1px; border-radius: 5px; z-index: 4; animation: mj-callable 1.6s ease-in-out infinite; }
+[data-state="callable"].tile::after {
+  content: ""; position: absolute; left: 50%; top: calc(var(--tw) * -0.14); transform: translateX(-50%);
+  border: calc(var(--tw) * 0.2) solid transparent; border-top-color: #ffd666; border-bottom-width: 0;
+  filter: drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000);
+}
+@keyframes mj-callable { 50% { outline-color: #b98a2a; } }
+
+/* 固定レイアウト（fixed.ts、GAME_UI §9.10）。1920×1080 の層を重ねる。大きさ・位置は fixed.ts の寸法の表と @mj/table-overlay の置き場所の表 */
+.fx-host { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; }
+.fx-host-over, .fx-overlay, .fx-front { pointer-events: none; }
+.fx {
+  position: absolute; left: 0; top: 0; overflow: hidden;
+  font-family: "Noto Sans CJK JP", "Noto Sans JP", "Yu Gothic UI", "Meiryo", sans-serif;
+  font-size: 13px; color: #e6ebf2; user-select: none; -webkit-user-select: none;
+  --accent: #f0b429; --plus: #3ec27a; --minus: #e5534b; --band-bg: #172230; --line: #3a4a5e;
+}
+.fx-table { background: radial-gradient(ellipse at center, #1c2938 0%, #141e2a 70%, #111923 100%); }
+.fx-table > * { position: absolute; box-sizing: border-box; }
+.fx-overlay > * { pointer-events: auto; }
+.fx-overlay > .shout-anchor { pointer-events: none; }
+.fx .river { width: max-content; }
+.fx-self { position: absolute; left: 0; width: 1920px; display: flex; justify-content: center; align-items: flex-end; box-sizing: border-box; pointer-events: none; }
+.fx-self > * { pointer-events: auto; flex: none; }
+.fx-hand { display: flex; align-items: flex-end; gap: 1px; box-sizing: border-box; }
+.fx-line { background: var(--band-bg); border-radius: 0 0 3px 3px; }
+.slot[data-state="selectable"] > .fx-line, .slot[data-state="selected"] > .fx-line { background: var(--accent); }
+.fx-melds { display: flex; align-items: flex-end; gap: 0; margin-left: var(--meld-gap); }
+.fx-melds > .melds { gap: 0; }
+.fx-melds .meld { margin-right: var(--meld-gap); }
+.fx-box { position: absolute; box-sizing: border-box; }
+.fx-overlay > .plate { font-size: 16px; justify-content: center; overflow: hidden; }
+.fx-overlay .plate-rank, .fx-overlay .plate-riichi { font-size: 13px; }
+.fx-overlay .plate-oya::after { font-size: 12px; }
+.fx-overlay > .dora { font-size: 13px; line-height: 1.3; justify-content: flex-end; }
+.fx-sticks { display: flex; align-items: center; --c: 266px; }
+.fx-sticks > .center-sticks { gap: 8px; }
 `;

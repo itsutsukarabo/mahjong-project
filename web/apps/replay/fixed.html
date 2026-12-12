@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>固定レイアウトの見本（テスト用）</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #05080c; overflow: hidden; }
+      #screen { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; overflow: hidden; }
+      #own { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; pointer-events: none; }
+      .own-box { position: absolute; box-sizing: border-box; border: 1px dashed #6f8399; color: #9fb3c8; font: 14px system-ui, sans-serif; padding: 2px 6px; }
+    </style>
+  </head>
+  <body>
+    <div id="screen"></div>
+    <div id="own"></div>
+    <script type="module" src="./src/fixed-gallery.ts"></script>
+  </body>
+</html>

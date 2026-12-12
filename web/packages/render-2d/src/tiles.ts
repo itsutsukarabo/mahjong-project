@@ -15,8 +15,8 @@ export interface TileOptions {
 
 export interface TileRenderer {
   render(tile: string, opts?: TileOptions): HTMLElement;
-  /** 牌を幅 w（CSS px）で見せる所に付ける CSS の変数（一枚絵の大きさの段。atlas.ts）。なければ何も付けない */
-  vars?(w: number): Record<string, string>;
+  /** 牌を幅 w（CSS px）で見せる所に付ける CSS の変数（一枚絵の大きさの段。atlas.ts）。なければ何も付けない。scale は画面全体にかけた倍率（既定 1） */
+  vars?(w: number, scale?: number): Record<string, string>;
 }
 
 const SVG = "http://www.w3.org/2000/svg";

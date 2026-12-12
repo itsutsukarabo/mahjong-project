@@ -132,15 +132,16 @@ export function buildTileAtlas(set: TileImages, cellW: number, tiles: string[] =
 
 /**
  * 牌の描き方を決めて、以後の描画（render・判断カードなど）で使う。kind は URL の tiles の値：
- * fluffy（既定。FluffyStuff の CC0 の素材の一枚絵）・own（自前の SVG の一枚絵）・svg（自前の SVG を <use> で。前の描き方）
+ * fluffy（既定。FluffyStuff の CC0 の素材の一枚絵）・own（自前の SVG の一枚絵）・svg（自前の SVG を <use> で。前の描き方）。
+ * levels は一枚絵の牌の幅（画素）の段（既定は createAtlasTiles の 32・64・128。牌をもっと大きく見せる画面で足す）
  */
-export async function prepareTiles(kind: string | null = null): Promise<TileRenderer> {
+export async function prepareTiles(kind: string | null = null, levels?: number[]): Promise<TileRenderer> {
   ensureTileSprite();
   if (kind === "svg") {
     useTiles(svgTiles);
     return svgTiles;
   }
-  const r = await createAtlasTiles({ set: kind === "own" ? "own" : "fluffy" });
+  const r = await createAtlasTiles({ set: kind === "own" ? "own" : "fluffy", ...(levels ? { levels } : {}) });
   useTiles(r);
   return r;
 }
@@ -183,8 +184,8 @@ export async function createAtlasTiles(opts: { set?: TileSetId; levels?: number[
   return {
     set: id,
     levels,
-    vars(w: number) {
-      const need = w * dpr;
+    vars(w: number, scale = 1) {
+      const need = w * dpr * scale;
       return varsOf(levels.find((l) => l.cellW >= need) ?? top);
     },
     render(tile: string, o: TileOptions = {}) {

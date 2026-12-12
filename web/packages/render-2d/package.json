@@ -13,7 +13,8 @@
   },
   "dependencies": {
     "@mj/log-types": "workspace:*",
-    "@mj/table-model": "workspace:*"
+    "@mj/table-model": "workspace:*",
+    "@mj/table-overlay": "workspace:*"
   },
   "devDependencies": {
     "opentype.js": "1.3.4",

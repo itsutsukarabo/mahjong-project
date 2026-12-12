@@ -4,7 +4,7 @@
 見た目（牌の絵柄・背景の質感・書体・配色）は真似せずに取り入れた。参考の動画は見ていないので、あいまいな点は
 下の「決めたこと」（§11）で決めた。オーナーの確認待ち。
 
-- 実装：`web/apps/replay`（画面・操作）、`web/packages/render-2d`（描画）、`web/packages/table-model`（再生の位置・帯の区画・注釈の振り分け・アニメーションの手がかり）
+- 実装：`web/apps/replay`（画面・操作）、`web/packages/render-2d`（描画）、`web/packages/table-overlay`（固定レイアウトの置き場所。§3.6）、`web/packages/table-model`（再生の位置・帯の区画・注釈の振り分け・アニメーションの手がかり）
 - 卓の状態は Rust（`mj_log::view`）が作り、WASM（`crates/mj-wasm`）から受け取る。画面側に和了判定・点数計算・合法手の判定は書かない（CLAUDE.md 原則1）
 - 描画は DOM（D-059）
 
@@ -103,6 +103,39 @@ URL の引数：`log`・`annot`（URL）、`kyoku`（局の番号 0〜）、`eve
 
 - 赤5は、ポン・チー・槓（横・重ね・表）のどの形でも赤で描く。暗槓で伏せる牌には赤5を置かない
 - 見本のページ：`web/apps/replay/melds.html?set=sanma-a|sanma-b|yonma-a|yonma-b`（テスト用。手で作った卓の状態をどの席にも同じ副露で描く。`&layout=portrait` で縦画面）
+
+### 3.6 固定レイアウトの口（2026-12-13。GAME_UI §8.4 の 8〜11・§9.10・§9.19 の「移-1」）
+1920×1080 の決まった画面を 1 枚描き、全体を同じ倍率で拡大・縮小する配置の部品。**使うのは対戦の画面（これから）と、その後に移る配信の画面。牌譜再生画面と今の配信・対戦の画面は §3.1〜3.4 の配置（`render`・`computeMetrics`）のままで、見た目は変わらない。**
+矩形・牌の大きさの決まりは GAME_UI §9.10 が正。ここは部品の使い方だけ。
+
+| 部品 | 場所 | 役目 |
+|---|---|---|
+| `paintTable(host, view, opts)` | render-2d `fixed.ts` | 卓だけ（中央の板・河・他家の帯・自分の手牌）を描き、**手がかりの点**（`Anchors`）を返す |
+| `placeOverlays(anchors, rows)` | table-overlay `place.ts` | 手がかりの点と**置き場所の表**から矩形を出す。画面の外に出たら中へ押し戻し、`pushed` に id を返す |
+| `paintOverlay(host, view, rects, opts)` | render-2d `fixed.ts` | 重ねる表示のうち対戦と配信の両方で使うもの（札・ドラ表示・本場と供託・大きな文字の置き場所・結果の窓）を、渡された矩形に描く。卓の DOM は読まない |
+| `renderFixed(container, view, opts, rows)` | 同じ | 上の 3 つを続けて呼ぶ。`{ rects, pushed, anchors }` を返す |
+| `screenFit(幅, 高さ)` | table-overlay | 全体の倍率と、余りの帯の幅 |
+| `paintSelfHand(host, view, opts)` | render-2d | 手前の層の自分の手牌だけ（3D の卓の上に重ねるため） |
+
+```ts
+const rows = [...SHARED_ROWS_2D, ...GAME_ROWS_2D, ...actionRows2D(buttons.length)];   // 配信は SHARED_ROWS_2D ＋ 配信だけの行
+const { scale, left, top } = screenFit(innerWidth, innerHeight);
+screen.style.zoom = String(scale);            // screen は position: absolute の 1920×1080 の要素。left・top は zoom の中の px（left / scale）で
+const before = captureRects(screen);
+const { rects, anchors } = renderFixed(screen, view, { devMode: false, viewSeat, meta, showResult, showGameEnd, scale, ranks, states }, rows);
+playCues(screen, before, cuesBetween(prev, view, …), { duration, scale });
+// rects["clock"]・rects["action-0"]…・rects["auto-0"]… に、画面の側の部品（ボタンなど）を置く
+```
+- **置き場所の表**（table-overlay `rows.ts`）：`SHARED_ROWS_2D`（両方の画面で使う行：`dora`・`sticks`・`plate-<場所>`・`shout-<場所>`・`result`）と `GAME_ROWS_2D`（人が操作するもの：`auto-0〜3`・`settings`・`exit`・`clock`）を分けて持つ。`actionRows2D(数)` がボタンの行（`action-0` が一番右）、`overTileRow2D(id, 牌のキー, 右に来る箱)` が選んだ牌の真上の行（「抜き」）。数字があるのは、この表と 2D の卓の寸法の表（`fixed.ts` の `FIXED_2D`）の 2 つだけ
+- **手がかりの点**：`hand`・`river`・`melds`・`drawn`・`center` は取っておく枠の角で、寸法の表だけで決まる（牌・局面で変わらない。空席も返す）。`melds` は副露が 1 つもないときの北の置き場の枠。`tile(キー)` だけが今描いている牌
+- **席**：三麻も 4 人の卓の 4 つの場所に座る（`relPos` の `seating: "four"`。既定は今までの「いつも上を空ける」）。席と場所の対応は `seatPosOf`。鳴いた牌の横向きは今までの決まり（§3.5：三麻は上家・下家の 2 通り）のまま
+- **河**：3 段、3 段目は 10 枚まで伸ばす。横向きの 1 枚を入れて 10 枚より長くなったら、3 段目の牌を同じ幅ずつ重ねる（`riverEl` の `rows`）
+- **自分の手牌の層**：`selfHand: "screen"`（既定、手前の層）か `"table"`。2D の見た目は同じ
+- **倍率**：CSS の `zoom` は画面の側がかけ、同じ値を `scale` で渡す。牌の動き（`playCues`）の移動量を zoom の中の px に直し、一枚絵の段を見える大きさ（幅 × dpr × 倍率）で選ぶ。牌の幅が画面の点で 128 を超える画面（例：3840×2160 で 192）では一枚絵を引き伸ばすので、`prepareTiles(kind, [32, 64, 128, 256])` と段を足す（未実測）
+- 四麻は対象外（GAME_UI §9.20）
+
+**今の配置（`render`）でも使える口**（どれも渡さなければ今のまま）：`ranks`（席 → 段位の文字。「段位 —」の代わり、`rankless` より先）、`sticks: "dora"`（本場・供託をドラ表示のかたまりに入れ、中央の板から消す）、`states`（牌のキー → `selectable`・`dimmed`・`selected`・`callable`）、`scale`。
+状態の見せ方は render-2d が決める（`states.ts`・`style.ts`）：選べない＝暗い、選んでいる＝8px 浮いて輪郭、鳴かれる＝太い輪郭と三角（弱い明滅）、選べる＝そのまま（固定レイアウトでは下の 6px の線が光る）。まわりの牌は動かない。描き直さずに付け替えるときは `applyStates(root, states)`
 
 ## 4. 手牌の下の帯
 ### 4.1 形
@@ -246,6 +279,12 @@ URL の引数：`log`・`annot`（URL）、`kyoku`（局の番号 0〜）、`eve
 - アニメーション：入れると動き、大きな文字が出る。切るとアニメーションが1つもない（`document.getAnimations()` が 0）
 - 結果の窓：閉じる、自動再生で止まってから閉じて対局の終わりまで進む
 - 画面のスナップショット（アニメーションを切って撮る。ubuntu の CI でだけ比べる）：開始・ポンの判断・ポン・立直・和了・公開情報版・北抜き・注釈（RuleBot・学習）・流局・四麻の鳴き・対局の終わり × 2 project
+- 固定レイアウトの口（§3.6）：GAME_UI §9.19 のテストの案 (1)〜(5)
+  - (1) 2D の手がかりの点と対戦の表から §9.10 の矩形がそのまま出る・どの組も重ならない・牌の大きさ（`render-2d/tests/fixed.test.ts`）。描いた牌も枠の中（`tests/fixed.spec.ts`、見本のページ `fixed.html`。空席の 3 つの形 × 副露なし・ポンと加槓・加槓 4・暗槓 4・大明槓 4 の 5 場面で、牌・札・操作の矩形に重なり 0・はみ出し 0）
+  - (2) 奥へ傾けた偽の描き手（斜めの四角形を返す）でも、重ねる表示が重ならず画面の中（`table-overlay/tests/place.test.ts`）
+  - (3) 半荘 1 つ（rl-s3-hanchan）の全部のイベントで、重ねる表示の矩形と手がかりの点が 1 通り・手牌の始まりは暗槓・大明槓のほかで動かない（`fixed.spec.ts`）
+  - (4) 対戦だけの行を消しても残りの矩形が同じ（`place.test.ts`）。(5) 卓を描かずに描いた重ねる表示が、卓と一緒に描いたものと同じ（`fixed.spec.ts`）
+  - 倍率（1280×720・2560×1440・1920×1200、dpr 1.25・1.5）：矩形 ＝ 1920 の矩形 × 倍率（±1px）、一枚絵の段が見える大きさ以上、打牌の動き始めが元の牌の位置。河 23 枚以上、牌ごとの状態、今の配置で新しい口を渡さないと何も変わらないこと
 - 単体テスト（vitest、`web/packages/table-model/tests`）：帯の区画と行動の対応、注釈の振り分け、選び方の推定、アニメーションの手がかり、予測の確認（§12：predict のない行を飛ばす、印の付け方、山の残りの予測の数え方、外れを順に見る、局面を写す文）
 - 予測の確認（§12）：予測のない注釈ではボタンが出ない／開くまで本当の値を頼まない／「外れ ▶」で最初の大きな外れ（s2b-A u150 の event 49：聴牌の上家を聴牌 2% と読んだ）へ移り、位置が先へ進む／本当の待ちがエンジンの値（F）／局面を写した文にキーと外れが入る／ロンに負けたポンの判断を「優先された」と示す
 - ツモった牌を使ったか（§5.4、`tests/drawn.spec.ts`）：試験用の牌譜の 11 の場面（ツモった北・手牌の北・分からない北、ツモった牌・手の 4 枚の暗槓、ツモった牌・手に持っていた牌の加槓、赤 5 の暗槓・加槓、立直中の暗槓・北抜き）で、ツモった牌を使ったときだけその牌の色が変わる。色のアニメーションが filter だけ・2.2 秒・2 秒の所まで brightness(0.86) で、時間を進めて 0〜1999ms は 0.86、2100ms は 0.93、2199ms はほぼ 1。1 手進めて描き直しても経った時間の所から続き、2.2 秒で消える。アニメーションを切ると色も変えない。ツモ切りの牌（一枚絵）も brightness(0.86)

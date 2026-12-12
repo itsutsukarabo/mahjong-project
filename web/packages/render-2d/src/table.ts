@@ -3,9 +3,10 @@
 import type { ReplayMeta, SeatView, TableView } from "@mj/log-types";
 import { type AnnotationLayout, type ChoiceView, type SelectionMode, bandSlots, meldLayout, placeKey } from "@mj/table-model";
 import { WIND_JA, actionLabel, pct } from "./labels";
-import { DIR, type HandBlock, type MeldFit, type Metrics, ROT, relPos, slotMeldGap, slotMeldW, tileH } from "./layout";
+import { DIR, type HandBlock, type MeldFit, type Metrics, ROT, type Seating, relPos, slotMeldGap, slotMeldW, tileH } from "./layout";
 import { el, meldEl } from "./dom";
 import { gameEndEl, resultEl } from "./result";
+import { type TileStates, applyStates } from "./states";
 import { type TileRenderer, tilesNow } from "./tiles";
 
 export interface AiOptions {
@@ -45,10 +46,20 @@ export interface RenderOptions {
    * 置いたときに Flashes で 2 秒・0.2 秒だけ色を変える。class は river-tsumogiri-flash）
    */
   tsumogiriDim?: "stay" | "flash";
+  /** 席 → 名札に出す段位の文字（GAME_UI §9.14-1）。渡した席は「段位 —」の代わりにこの文字を出す（rankless より先）。渡さなければ今までのまま */
+  ranks?: Record<number, string>;
+  /** 本場・供託をどこに出すか（GAME_UI §9.14-2）：中央の板（既定）か、ドラ表示のかたまり（中央の板からは消す） */
+  sticks?: SticksPlace;
+  /** 牌ごとの状態（GAME_UI §9.19-5）：牌のキー（placeKey）→ 選べる・選べない・選んでいる・鳴かれる。既定はなし */
+  states?: TileStates;
+  /** 画面全体に CSS の zoom でかけた倍率（既定 1）。一枚絵の牌の大きさの段を、見える大きさで選ぶ */
+  scale?: number;
 }
 
+export type SticksPlace = "center" | "dora";
+
 /** 要素の大きさと位置を、盤の座標の中心 (x, y) と回転で決める（回転は要素の中心のまわり） */
-function place(e: HTMLElement, x: number, y: number, w: number, h: number, rot = 0): HTMLElement {
+export function place(e: HTMLElement, x: number, y: number, w: number, h: number, rot = 0): HTMLElement {
   e.style.left = `${Math.round(x - w / 2)}px`;
   e.style.top = `${Math.round(y - h / 2)}px`;
   e.style.width = `${w}px`;
@@ -64,15 +75,27 @@ function place(e: HTMLElement, x: number, y: number, w: number, h: number, rot =
 let activeTiles: TileRenderer | null = null;
 /** 今描いている卓の、ツモった牌でした暗槓（RenderOptions.ankanDrawn） */
 let activeAnkanDrawn: Record<string, string> = {};
-const drawnOf = (seat: number, i: number): string | undefined => activeAnkanDrawn[`${seat}:${i}`];
+export const drawnOf = (seat: number, i: number): string | undefined => activeAnkanDrawn[`${seat}:${i}`];
 /** 今描いている卓の、河のツモ切りの色（RenderOptions.tsumogiriDim） */
 let activeTsumogiriDim: "stay" | "flash" = "stay";
+/** 今描いている画面の倍率（RenderOptions.scale） */
+let activeScale = 1;
+
+/** 描き始めに、その回の描き方を決める（render と固定レイアウトの paintTable・paintOverlay が最初に呼ぶ） */
+export function beginPaint(opts: Pick<RenderOptions, "tiles" | "ankanDrawn" | "tsumogiriDim" | "scale">): TileRenderer {
+  const tiles = opts.tiles ?? tilesNow();
+  activeTiles = tiles;
+  activeAnkanDrawn = opts.ankanDrawn ?? {};
+  activeTsumogiriDim = opts.tsumogiriDim ?? "stay";
+  activeScale = opts.scale ?? 1;
+  return tiles;
+}
 
 /** 牌の大きさを CSS の変数にする（その中の .tile がこの大きさになる）。一枚絵で描くなら、その大きさに合う段も */
-function sized(e: HTMLElement, w: number): HTMLElement {
+export function sized(e: HTMLElement, w: number): HTMLElement {
   e.style.setProperty("--tw", `${w}px`);
   e.style.setProperty("--th", `${tileH(w)}px`);
-  for (const [k, v] of Object.entries(activeTiles?.vars?.(w) ?? {})) e.style.setProperty(k, v);
+  for (const [k, v] of Object.entries(activeTiles?.vars?.(w, activeScale) ?? {})) e.style.setProperty(k, v);
   return e;
 }
 
@@ -120,7 +143,7 @@ function meldWidth(m: SeatView["melds"][number], seat: number, n: number, mw: nu
  * 手牌の置き場＋面子と隙間の幅は副露の数によらず「手牌 13 枚＋ツモ牌の置き場」なので、ツモ・打牌・北抜き・鳴きで牌が動かない
  * （枠からはみ出す副露〔案 B の暗槓・大明槓〕だけはかたまりが広がる）
  */
-function meldBlock(s: SeatView, n: number, slot: number, fit: MeldFit): { mw: number; gap: number; spare: number } {
+export function meldBlock(s: SeatView, n: number, slot: number, fit: MeldFit): { mw: number; gap: number; spare: number } {
   const mw = slotMeldW(slot, fit);
   const gap = slotMeldGap(slot, fit);
   let spare = 0;
@@ -151,7 +174,7 @@ function kitaEl(s: SeatView, tiles: TileRenderer): HTMLElement | null {
  * 抜いた北の置き場：北があれば kitaEl、三麻で北がまだなければ同じ幅の空きを取っておく（2026-12-10 オーナー：北を抜いても、
  * 今ある副露・晒した牌が動かないように）。四麻は北を抜かないので置かない
  */
-function kitaSlot(s: SeatView, n: number, tiles: TileRenderer): HTMLElement | null {
+export function kitaSlot(s: SeatView, n: number, tiles: TileRenderer): HTMLElement | null {
   const k = kitaEl(s, tiles);
   if (k || n !== 3) return k;
   const empty = el("span", "kita kita-empty");
@@ -164,7 +187,7 @@ function kitaSlot(s: SeatView, n: number, tiles: TileRenderer): HTMLElement | nu
  * 副露と抜いた北は反対の端にそろえ（exposed、margin-left: auto）、増えるときは手牌の側へ伸びる。牌の数が変わっても、
  * 残っている手牌と今ある晒した牌は動かない（2026-12-10 オーナー。手出しで抜けた所を詰めるのは GAME_UI §2.1 のとおり）
  */
-function handGroup(s: SeatView, n: number, show: boolean, tiles: TileRenderer, block?: { w: number; fit: MeldFit }): HTMLElement {
+export function handGroup(s: SeatView, n: number, show: boolean, tiles: TileRenderer, block?: { w: number; fit: MeldFit; exact?: boolean }): HTMLElement {
   const row = el("div", block ? "hand-group hand-group-center" : "hand-group");
   const hand = el("span", "hand");
   hand.dataset.part = "hand";
@@ -187,20 +210,29 @@ function handGroup(s: SeatView, n: number, show: boolean, tiles: TileRenderer, b
     const slot = 3 * (block.w + 1);
     const b = meldBlock(s, n, slot, block.fit);
     const left = Math.max(0, 13 - 3 * s.melds.length);
-    hand.style.minWidth = `${left * (block.w + 1) - 1 + Math.round(block.w * 1.35) + b.spare}px`;
+    // ツモ牌の置き場：exact（固定レイアウト）はツモ牌の前の 1px も数えて切り上げる（今までの数え方では 1px ほど足りず、ツモで帯が 1px 未満動く）
+    const drawn = block.exact ? Math.ceil(block.w * 1.35 + 1) : Math.round(block.w * 1.35);
+    hand.style.minWidth = `${left * (block.w + 1) - 1 + drawn + b.spare}px`;
     sized(exposed, b.mw);
     exposed.style.setProperty("--meld-gap", `${b.gap}px`);
   }
   return row;
 }
 
-function riverEl(s: SeatView, tiles: TileRenderer, perRow = 6): HTMLElement {
+/** 河の段の決まり（固定レイアウト、GAME_UI §9.10）：maxRows 段目は折り返さずに伸ばす。この段が lastRowPx より長くなれば牌を重ねて詰める */
+export interface RiverRows {
+  maxRows: number;
+  lastRowPx: number;
+  tileW: number;
+}
+
+export function riverEl(s: SeatView, tiles: TileRenderer, perRow = 6, rows?: RiverRows): HTMLElement {
   const river = el("div", "river");
   river.dataset.part = "river";
   river.dataset.seat = String(s.seat);
   let row = el("div", "river-row");
   s.river.forEach((r, i) => {
-    if (i > 0 && i % perRow === 0) {
+    if (i > 0 && i % perRow === 0 && (!rows || i < perRow * rows.maxRows)) {
       river.append(row);
       row = el("div", "river-row");
     }
@@ -211,11 +243,20 @@ function riverEl(s: SeatView, tiles: TileRenderer, perRow = 6): HTMLElement {
     row.append(tiles.render(r.pai, { sideways: r.riichi, dim: r.called, classes, key: placeKey({ kind: "river", seat: s.seat, index: i }) }));
   });
   river.append(row);
+  if (rows) {
+    const last = s.river.slice(perRow * (rows.maxRows - 1));
+    const len = last.reduce((a, r) => a + (r.riichi ? tileH(rows.tileW) : rows.tileW), 0) + last.length - 1;
+    if (len > rows.lastRowPx) {
+      // 22 枚を超えた（GAME_UI §9.10）：この段の牌を同じ幅ずつ重ねて枠に収める
+      const back = (len - rows.lastRowPx) / (last.length - 1);
+      for (const t of [...row.children].slice(1)) (t as HTMLElement).style.marginLeft = `${-back}px`;
+    }
+  }
   return river;
 }
 
-/** 名前などのプレイヤー情報（控えめに。段位は牌譜にまだないので枠だけ） */
-function plateEl(view: TableView, s: SeatView, turn: number | null, arrow = "", showRank = true): HTMLElement {
+/** 名前などのプレイヤー情報（控えめに。段位は牌譜にまだないので、文字を渡さなければ枠だけ） */
+export function plateEl(view: TableView, s: SeatView, turn: number | null, arrow = "", opts: Pick<RenderOptions, "ranks" | "rankless"> = {}): HTMLElement {
   const p = el("div", "plate");
   p.dataset.seat = String(s.seat);
   if (turn === s.seat) p.classList.add("plate-turn");
@@ -223,19 +264,35 @@ function plateEl(view: TableView, s: SeatView, turn: number | null, arrow = "", 
   const l1 = el("span", "plate-line");
   l1.append(...(arrow ? [el("span", "plate-arrow", arrow)] : []), wind, el("span", "plate-name", s.name || `席${s.seat}`));
   const l2 = el("span", "plate-line");
-  if (showRank) l2.append(el("span", "plate-rank", "段位 —"));
+  const rank = opts.ranks?.[s.seat] ?? (opts.rankless?.includes(s.seat) ? null : "段位 —");
+  if (rank !== null) l2.append(el("span", "plate-rank", rank));
   if (s.riichi) l2.append(el("span", "plate-riichi", "立直"));
   p.append(l1, l2);
   return p;
 }
 
 /** 手番の席：この時点で行動した席、なければツモ牌を持つ席 */
-function turnSeat(view: TableView): number | null {
+export function turnSeat(view: TableView): number | null {
   if (view.actor !== null) return view.actor;
   return view.seats.find((s) => s.drawn !== null)?.seat ?? null;
 }
 
-function centerEl(view: TableView, m: Metrics, viewSeat: number, turn: number | null): HTMLElement {
+/** 本場・供託（棒と数） */
+export function sticksEl(view: TableView): HTMLElement {
+  const sticks = el("div", "center-sticks");
+  sticks.append(el("span", "stick stick-honba"), el("span", "", `${view.honba}`), el("span", "stick stick-riichi"), el("span", "", `${view.kyotaku}`));
+  sticks.title = `${view.honba}本場・供託 ${view.kyotaku}`;
+  return sticks;
+}
+
+export function centerEl(
+  view: TableView,
+  m: Pick<Metrics, "cx" | "cy" | "centerW" | "centerH">,
+  viewSeat: number,
+  turn: number | null,
+  sticks: SticksPlace = "center",
+  seating: Seating = "skip-top",
+): HTMLElement {
   const c = place(el("div", "center"), m.cx, m.cy, m.centerW, m.centerH);
   c.dataset.part = "center";
   c.style.setProperty("--c", `${Math.min(m.centerW, m.centerH)}px`);
@@ -244,14 +301,11 @@ function centerEl(view: TableView, m: Metrics, viewSeat: number, turn: number | 
     el("div", "center-kyoku", `${WIND_JA[view.bakaze] ?? view.bakaze}${view.kyoku}局`),
     el("div", "center-remain", `残り ${view.live_remaining}`),
   );
-  const sticks = el("div", "center-sticks");
-  sticks.append(el("span", "stick stick-honba"), el("span", "", `${view.honba}`), el("span", "stick stick-riichi"), el("span", "", `${view.kyotaku}`));
-  sticks.title = `${view.honba}本場・供託 ${view.kyotaku}`;
-  mid.append(sticks);
+  if (sticks === "center") mid.append(sticksEl(view));
   c.append(mid);
   const eh = Math.max(16, Math.round(Math.min(m.centerW, m.centerH) * 0.17));
   for (const s of view.seats) {
-    const p = relPos(s.seat, viewSeat, view.seats.length);
+    const p = relPos(s.seat, viewSeat, view.seats.length, seating);
     const [dx, dy] = DIR[p];
     // 上下の辺は幅 centerW、左右の辺は高さ centerH。角で隣の辺と重ならない長さにする
     const side = dx === 0 ? m.centerW : m.centerH;
@@ -270,13 +324,18 @@ function centerEl(view: TableView, m: Metrics, viewSeat: number, turn: number | 
   return c;
 }
 
-function doraEl(view: TableView, w: number, tiles: TileRenderer): HTMLElement {
+export function doraEl(view: TableView, w: number, tiles: TileRenderer, sticks: SticksPlace = "center"): HTMLElement {
   const d = sized(el("div", "dora"), w);
   d.dataset.part = "dora";
   d.append(el("span", "dora-label", "ドラ表示"));
   const row = el("span", "dora-tiles");
   view.dora_indicators.forEach((t, i) => row.append(tiles.render(t, { key: placeKey({ kind: "dora", index: i }) })));
   d.append(row);
+  if (sticks === "dora") {
+    const st = sticksEl(view);
+    st.style.setProperty("--c", `${Math.max(150, w * 4)}px`);
+    d.append(st);
+  }
   return d;
 }
 
@@ -288,7 +347,7 @@ function boardEl(view: TableView, opts: RenderOptions, tiles: TileRenderer, turn
   board.dataset.part = "board";
   board.style.width = `${m.boardW}px`;
   board.style.height = `${m.boardH}px`;
-  board.append(centerEl(view, m, opts.viewSeat, turn));
+  board.append(centerEl(view, m, opts.viewSeat, turn, opts.sticks));
   const cornerSize = m.gap + m.riverH;
   // 十字の四隅（名前を置く）：x は左右の腕の外側、y は上の腕（三麻は詰めた長さ）と下の腕
   const cornerX = (qx: number) => m.cx + qx * (m.cross / 2 - cornerSize / 2);
@@ -325,7 +384,7 @@ function boardEl(view: TableView, opts: RenderOptions, tiles: TileRenderer, turn
       // 名前：その席の手牌の始まる側の角（下＝左下、右＝右下、上＝右上、左＝左上）
       const corner: Record<number, [number, number]> = { 0: [-1, 1], 1: [1, 1], 2: [1, -1], 3: [-1, -1] };
       const [qx, qy] = corner[p] ?? [0, 0];
-      const plate = place(plateEl(view, s, turn, "", !opts.rankless?.includes(s.seat)), cornerX(qx), cornerY(qy), cornerSize - 8, cornerH(qy));
+      const plate = place(plateEl(view, s, turn, "", opts), cornerX(qx), cornerY(qy), cornerSize - 8, cornerH(qy));
       plate.classList.add(`plate-corner-${qy < 0 ? "t" : "b"}`);
       board.append(plate);
     }
@@ -333,7 +392,7 @@ function boardEl(view: TableView, opts: RenderOptions, tiles: TileRenderer, turn
   if (m.layout === "landscape" && m.doraTop) {
     // ドラ表示牌：三麻の空いた上の腕の、中央パネルの真上（配信画面）
     const w = Math.min(m.rw, Math.floor((m.topArm - 8) / 1.36));
-    const d = doraEl(view, w, tiles);
+    const d = doraEl(view, w, tiles, opts.sticks);
     d.classList.add("dora-top");
     d.style.left = `${m.cx}px`;
     d.style.top = `${Math.max(0, Math.round((m.topArm - tileH(w)) / 2) - 2)}px`;
@@ -341,7 +400,7 @@ function boardEl(view: TableView, opts: RenderOptions, tiles: TileRenderer, turn
   }
   if (m.layout === "portrait") {
     // ドラ表示牌：盤の左上（四麻は左上の隅、三麻は詰めた上の腕）
-    const d = doraEl(view, m.doraW, tiles);
+    const d = doraEl(view, m.doraW, tiles, opts.sticks);
     d.style.left = "2px";
     d.style.top = "2px";
     board.append(d);
@@ -364,7 +423,7 @@ function oppRowsEl(view: TableView, opts: RenderOptions, tiles: TileRenderer, tu
     row.dataset.seat = String(s.seat);
     row.style.height = `${m.oppRowH}px`;
     if (turn === s.seat) row.classList.add("opp-turn");
-    row.append(plateEl(view, s, turn, ARROW[p], !opts.rankless?.includes(s.seat)), handGroup(s, n, opts.devMode, tiles, m.handBlock === "center" ? { w: m.ow, fit: m.meldFit } : undefined));
+    row.append(plateEl(view, s, turn, ARROW[p], opts), handGroup(s, n, opts.devMode, tiles, m.handBlock === "center" ? { w: m.ow, fit: m.meldFit } : undefined));
     box.append(row);
   }
   return box;
@@ -497,7 +556,7 @@ function selfEl(view: TableView, opts: RenderOptions, tiles: TileRenderer, turn:
   if (m.layout === "portrait") {
     const top = el("div", "self-top");
     top.style.height = `${2 * m.mw + 4}px`;
-    top.append(plateEl(view, s, turn, "", !opts.rankless?.includes(s.seat)), meldBox);
+    top.append(plateEl(view, s, turn, "", opts), meldBox);
     box.append(top);
   }
   const row = el("div", "self-row");
@@ -506,7 +565,7 @@ function selfEl(view: TableView, opts: RenderOptions, tiles: TileRenderer, turn:
   if (m.layout === "landscape" && mode !== "center") row.style.width = `${Math.round(selfRowWidth(m))}px`;
   row.style.setProperty("--tw", `${m.hw}px`);
   row.style.setProperty("--th", `${m.hh}px`);
-  for (const [k, v] of Object.entries(activeTiles?.vars?.(m.hw) ?? {})) row.style.setProperty(k, v);
+  for (const [k, v] of Object.entries(activeTiles?.vars?.(m.hw, activeScale) ?? {})) row.style.setProperty(k, v);
   row.style.setProperty("--band", `${m.bandH}px`);
   const hand = el("div", "band");
   hand.dataset.part = "hand";
@@ -549,10 +608,7 @@ function selfEl(view: TableView, opts: RenderOptions, tiles: TileRenderer, turn:
 
 /** 卓を描く（container の中身を置き換える） */
 export function render(container: HTMLElement, view: TableView, opts: RenderOptions): void {
-  const tiles = opts.tiles ?? tilesNow();
-  activeTiles = tiles;
-  activeAnkanDrawn = opts.ankanDrawn ?? {};
-  activeTsumogiriDim = opts.tsumogiriDim ?? "stay";
+  const tiles = beginPaint(opts);
   const m = opts.metrics;
   const turn = turnSeat(view);
   const stage = el("div", `stage stage-${m.layout}`);
@@ -563,7 +619,7 @@ export function render(container: HTMLElement, view: TableView, opts: RenderOpti
   if (m.layout === "landscape") {
     // ドラ表示牌：左上の隅（doraTop なら盤の中、中央パネルの上：boardEl）
     if (!m.doraTop) {
-      const d = doraEl(view, m.rw, tiles);
+      const d = doraEl(view, m.rw, tiles, opts.sticks);
       d.classList.add("dora-corner");
       stage.append(d);
     }
@@ -577,5 +633,6 @@ export function render(container: HTMLElement, view: TableView, opts: RenderOpti
   } else if (opts.showResult && view.result) {
     stage.append(resultEl(view, tiles, opts.onCloseResult, (x) => !opts.devMode && x !== opts.viewSeat));
   }
+  if (opts.states) applyStates(stage, opts.states);
   container.replaceChildren(stage);
 }

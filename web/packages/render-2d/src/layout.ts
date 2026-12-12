@@ -245,8 +245,15 @@ export function computeMetrics(width: number, height: number, n: number, layout:
   return layout === "landscape" ? landscape(width, height, n, opts) : portrait(width, height, n, opts);
 }
 
-/** 席の位置（視点の席からの相対。0 = 下、1 = 右（下家）、2 = 上（対面）、3 = 左（上家））。三麻は 0・1・3 を使う（上を空ける） */
-export function relPos(seat: number, viewSeat: number, n: number): 0 | 1 | 2 | 3 {
+/**
+ * 席を画面のどこに置くか。"skip-top"：三麻はいつも上を空ける（今までの形、既定）／"four"：三麻も 4 人の卓の 4 つの場所に座り、
+ * 北の席が空く（固定レイアウト、GAME_UI §9.10「空席の 3 つの形」。自分が席 0 なら左、1 なら上、2 なら右が空く）。四麻はどちらも同じ
+ */
+export type Seating = "skip-top" | "four";
+
+/** 席の位置（視点の席からの相対。0 = 下、1 = 右（下家）、2 = 上（対面）、3 = 左（上家））。三麻は 0・1・3 を使う（上を空ける。seating "four" を除く） */
+export function relPos(seat: number, viewSeat: number, n: number, seating: Seating = "skip-top"): 0 | 1 | 2 | 3 {
+  if (seating === "four") return ((seat - viewSeat + 4) % 4) as 0 | 1 | 2 | 3;
   const r = (seat - viewSeat + n) % n;
   if (n === 3) return r === 0 ? 0 : r === 1 ? 1 : 3;
   return r as 0 | 1 | 2 | 3;

@@ -1,0 +1,10 @@
+{
+  "name": "@mj/table-overlay",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "固定レイアウト（1920×1080）の重ねる表示の置き場所：手がかりの点の型・置き場所の表・表から矩形を出す関数・全体の倍率。DOM も描き方（2D・3D）も知らない（docs/spec/GAME_UI.md §9.19）",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": { "typecheck": "tsc -p .", "test": "vitest run" },
+  "devDependencies": { "typescript": "5.9.3", "vitest": "3.2.7" }
+}

@@ -1,0 +1,142 @@
+// 固定レイアウト（GAME_UI §9.10・§9.19）の見本（テスト用のページ。tests/fixed.spec.ts）。手で作った卓の状態を @mj/render-2d の renderFixed で描き、
+// 対戦だけの行（ボタン・持ち時間など）の矩形は点線の枠で見せる。倍率は screenFit で決め、CSS の zoom で全体にかける。
+// ?view= 自分の席 0〜2（空く場所が 左・上・右 と変わる） ?scene= start・melds・ankan・daiminkan・full（SCENES） ?river= 河の枚数 ?own=0 で枠を出さない
+import type { Meld, ReplayMeta, SeatView, TableView } from "@mj/log-types";
+import { type FixedOptions, type FixedScreen, type TileStates, type RenderOptions, applyStates, captureRects, computeMetrics, css, ensureTileSprite, paintOverlay, paintSelfHand, playCues, prepareTiles, render, renderFixed } from "@mj/render-2d";
+import { type CueOptions, cuesBetween } from "@mj/table-model";
+import { GAME_ROWS_2D, SHARED_ROWS_2D, actionRows2D, screenFit } from "@mj/table-overlay";
+
+const params = new URLSearchParams(location.search);
+const viewSeat = Number(params.get("view") ?? 0);
+const N = 3;
+const WINDS = ["E", "S", "W"];
+const KINDS = ["1m", "9m", "1p", "2p", "3p", "4p", "5p", "6p", "7p", "8p", "9p", "1s", "2s", "3s", "4s", "5s", "6s", "7s", "8s", "9s", "E", "S", "W", "P", "F", "C"];
+
+const kami = (s: number) => (s + N - 1) % N;
+const shimo = (s: number) => (s + 1) % N;
+const HONORS = ["E", "S", "W", "P"];
+const pon = (s: number, i: number): Meld => ({ type: "pon", pai: HONORS[i]!, consumed: [HONORS[i]!, HONORS[i]!], target: i % 2 ? shimo(s) : kami(s) });
+const kakan = (s: number, i: number): Meld => ({ ...pon(s, i), type: "kakan", consumed: [HONORS[i]!, HONORS[i]!, HONORS[i]!] }) as Meld;
+const ankan = (_s: number, i: number): Meld => ({ type: "ankan", consumed: Array.from({ length: 4 }, () => HONORS[i]!) });
+const daiminkan = (s: number, i: number): Meld => ({ type: "daiminkan", pai: HONORS[i]!, consumed: [HONORS[i]!, HONORS[i]!, HONORS[i]!], target: i % 2 ? shimo(s) : kami(s) });
+
+/** 副露の作り方・河の枚数・北の数・ドラ表示の枚数 */
+interface Scene {
+  melds: ((s: number, i: number) => Meld)[];
+  river: number;
+  kita: number;
+  dora: number;
+}
+const SCENES: Record<string, Scene> = {
+  start: { melds: [], river: 0, kita: 0, dora: 1 },
+  melds: { melds: [pon, kakan], river: 11, kita: 2, dora: 2 },
+  kakan: { melds: [kakan, kakan, kakan, kakan], river: 22, kita: 4, dora: 5 },
+  ankan: { melds: [ankan, ankan, ankan, ankan], river: 22, kita: 4, dora: 5 },
+  daiminkan: { melds: [daiminkan, daiminkan, daiminkan, daiminkan], river: 22, kita: 4, dora: 5 },
+};
+
+function makeView(sc: Scene): TableView {
+  const seats: SeatView[] = Array.from({ length: N }, (_, s) => ({
+    seat: s,
+    name: s === viewSeat ? "あなた" : `AI（s3c u${300 + s}）`,
+    wind: WINDS[s]!,
+    score: 35000,
+    hand: Array.from({ length: 13 - 3 * sc.melds.length }, (_, i) => KINDS[(i * 2 + s) % KINDS.length]!),
+    drawn: s === viewSeat ? "5pr" : null,
+    river: Array.from({ length: sc.river }, (_, i) => ({ pai: KINDS[(i * 5 + s) % KINDS.length]!, tsumogiri: i % 3 === 0, riichi: i === 13, called: i === 4, ron: false })),
+    melds: sc.melds.map((f, i) => f(s, i)),
+    kita: Array.from({ length: sc.kita }, () => "N"),
+    riichi: sc.river > 13,
+  }));
+  return {
+    kyoku_idx: 0, event_idx: 0, event_type: "tsumo", actor: viewSeat, bakaze: "E", kyoku: 1, honba: 2, kyotaku: 1, oya: 0,
+    dora_indicators: Array.from({ length: sc.dora }, (_, i) => KINDS[i + 3]!), live_remaining: 20, junme: 10, seats, result: null,
+  };
+}
+
+const scene = { ...(SCENES[params.get("scene") ?? "start"] ?? SCENES.start!) };
+if (params.has("river")) scene.river = Number(params.get("river"));
+let view = makeView(scene);
+const meta: ReplayMeta = { game_id: "fixed", visibility: "full", num_players: N, players: view.seats.map((s) => s.name), kyokus: [], game_end: null };
+const rows = [...SHARED_ROWS_2D, ...GAME_ROWS_2D, ...actionRows2D(6)];
+
+const style = document.createElement("style");
+style.textContent = css;
+document.head.append(style);
+ensureTileSprite();
+await prepareTiles(params.get("tiles"));
+
+const screen = document.getElementById("screen")!;
+const own = document.getElementById("own")!;
+let scale = 1;
+let last: FixedScreen;
+
+const options = (more: Partial<FixedOptions> = {}): FixedOptions => ({
+  devMode: params.get("show") === "1", viewSeat, meta, showResult: !!view.result, showGameEnd: false, scale, ranks: { 0: "七段", 1: "八段", 2: "七段" }, ...more,
+});
+
+function draw(more: Partial<FixedOptions> = {}): FixedScreen {
+  const fit = screenFit(window.innerWidth, window.innerHeight);
+  scale = fit.scale;
+  for (const e of [screen, own]) {
+    e.style.setProperty("zoom", String(scale));
+    e.style.left = `${fit.left / scale}px`;
+    e.style.top = `${fit.top / scale}px`;
+  }
+  last = renderFixed(screen, view, options(more), rows);
+  own.replaceChildren(
+    ...(params.get("own") === "0" ? [] : rows.slice(SHARED_ROWS_2D.length)).map((r) => {
+      const e = document.createElement("div");
+      const b = last.rects[r.id]!;
+      e.className = "own-box";
+      e.dataset.id = r.id;
+      e.textContent = r.id;
+      e.style.cssText = `left:${b.x}px;top:${b.y}px;width:${b.w}px;height:${b.h}px`;
+      return e;
+    }),
+  );
+  return last;
+}
+
+declare global {
+  interface Window {
+    __fixed: {
+      draw(more?: Partial<FixedOptions>): FixedScreen;
+      view(): TableView;
+      /** 卓の状態を替えて描く（animate なら前の状態からの差で牌を動かし、動かしたアニメーションの数を返す） */
+      set(v: TableView, animate?: boolean, cue?: CueOptions): number;
+      scale(): number;
+      tile(key: string): ReturnType<FixedScreen["anchors"]["tile"]>;
+      states(s: TileStates): number;
+      /** 卓を描かずに、重ねる表示だけ・手前の手牌だけを host に描く */
+      overlayOnly(host: HTMLElement, rects: FixedScreen["rects"]): void;
+      selfOnly(host: HTMLElement): void;
+      /** 今までの配置（render・computeMetrics）で描く：新しい口を渡したとき・渡さないときの比べ */
+      classic(host: HTMLElement, w: number, h: number, more?: Partial<RenderOptions>): void;
+    };
+  }
+}
+window.__fixed = {
+  draw,
+  view: () => view,
+  set(v, animate = false, cue = {}) {
+    const before = animate ? captureRects(screen) : null;
+    const prev = view;
+    view = v;
+    draw();
+    return before ? playCues(screen, before, cuesBetween(prev, v, cue), { duration: 2000, scale }) : 0;
+  },
+  scale: () => scale,
+  tile: (key) => last.anchors.tile(key),
+  states: (s) => applyStates(screen, s),
+  overlayOnly: (host, rects) => paintOverlay(host, view, rects, options()),
+  selfOnly: (host) => paintSelfHand(host, view, options()),
+  classic: (host, w, h, more = {}) =>
+    render(host, view, {
+      devMode: true, viewSeat, metrics: computeMetrics(w, h, N), meta, showResult: false, showGameEnd: false,
+      ai: { show: false, loaded: false, annotation: null, mode: null, otherSeats: [] }, ...more,
+    }),
+};
+draw();
+window.addEventListener("resize", () => draw());
+document.body.dataset.ready = "1";

@@ -23,20 +23,23 @@ function rotationOf(e: HTMLElement): number {
 export interface PlayOptions {
   /** 牌が動く時間（ms） */
   duration: number;
+  /** 画面全体に CSS の zoom でかけた倍率（既定 1）。画面上の矩形の差を、zoom の中の px に直す（固定レイアウト、GAME_UI §9.10） */
+  scale?: number;
 }
 
 /** 手がかりどおりに動かす。動かしたアニメーションの数を返す（テスト・計測用） */
 export function playCues(root: HTMLElement, before: Rects, cues: Cues, opts: PlayOptions): number {
   let count = 0;
   const d = Math.max(40, opts.duration);
+  const scale = opts.scale ?? 1;
   for (const mv of cues.moves) {
     const from = before.get(placeKey(mv.from));
     const target = root.querySelector<HTMLElement>(`[data-key="${placeKey(mv.to)}"]`);
     if (!from || !target) continue;
     const to = target.getBoundingClientRect();
     if (to.width === 0 || to.height === 0) continue;
-    const dx = from.left + from.width / 2 - (to.left + to.width / 2);
-    const dy = from.top + from.height / 2 - (to.top + to.height / 2);
+    const dx = (from.left + from.width / 2 - (to.left + to.width / 2)) / scale;
+    const dy = (from.top + from.height / 2 - (to.top + to.height / 2)) / scale;
     // 画面の向きの差を、要素の局所座標（回転した帯・河の中）に直す
     const t = (-rotationOf(target) * Math.PI) / 180;
     const lx = dx * Math.cos(t) - dy * Math.sin(t);

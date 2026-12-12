@@ -18,7 +18,7 @@
 | `tools/rules-catalog/` | `docs/spec/RULES_CATALOG.md` の生成と、テスト対応表（`fixtures/rules/coverage.toml`）の検査、質問票の下書き |
 | `rules/` | プリセット（`tenhou-sanma.toml`, `mjsoul-sanma.toml`）。出典は `docs/spec/RULES_PRESETS.md` |
 | `fixtures/` | `rules/`（テスト専用の四麻ルール `test-yonma.toml`、差分テスト用の上書き `majiang-yonma-game.toml`・`riichienv-sanma.toml`、テスト対応表 `coverage.toml`）、`difftest-riichienv/`（変換表に当たった手の例・回帰用の局）、`features/action_ids.txt`（行動の番号表の初版。背番号として固定、D-038）、`golden/walls.json`（固定シードの牌山のハッシュ）、`golden/games.json` と `golden/games/*.actions.json`（固定の行動列から作った牌譜のハッシュ） |
-| `web/` | pnpm workspace（`pnpm-workspace.yaml`・`package.json` はリポジトリの直下）：`packages/log-types`（mj-log から生成した TS の型）、`packages/engine`（mj-wasm を Worker で動かす）、`packages/table-model`（再生の位置・注釈の突き合わせ）、`packages/render-2d`（DOM の 2D レンダラー。牌は文字と図形、`TileRenderer` で差し替え）、`apps/replay`（牌譜再生画面、Vite、Playwright のテスト・スナップショット、`public/fixtures` に試験用の牌譜）、`apps/stream`（配信画面と、学習のフォルダを見張る Node のサーバー）。画面の仕様は `docs/spec/REPLAY_UI.md`・`docs/spec/STREAM_UI.md`、将来の対戦モードの見せ方は `docs/spec/GAME_UI.md` |
+| `web/` | pnpm workspace（`pnpm-workspace.yaml`・`package.json` はリポジトリの直下）：`packages/log-types`（mj-log から生成した TS の型）、`packages/engine`（mj-wasm を Worker で動かす）、`packages/table-model`（再生の位置・注釈の突き合わせ）、`packages/render-2d`（DOM の 2D レンダラー。牌は文字と図形、`TileRenderer` で差し替え）、`packages/table-overlay`（固定レイアウトの重ねる表示の置き場所：手がかりの点の型・置き場所の表・表から矩形を出す関数・全体の倍率。DOM も描き方も知らず、ほかのパッケージに依存しない。2D・3D のどちらの描き方からも使う：GAME_UI §9.19、2026-12-13）、`apps/replay`（牌譜再生画面、Vite、Playwright のテスト・スナップショット、`public/fixtures` に試験用の牌譜）、`apps/stream`（配信画面と、学習のフォルダを見張る Node のサーバー）。画面の仕様は `docs/spec/REPLAY_UI.md`・`docs/spec/STREAM_UI.md`、将来の対戦モードの見せ方は `docs/spec/GAME_UI.md` |
 | `pyproject.toml`, `uv.lock` | uv workspace（`python/*`）。PyTorch の入手先（Windows は CUDA 13.0、Linux は CPU）と `mj-py`（maturin）の場所 |
 | `python/mjrl/` | RL の学習（D-057）：`model.py`（D-048〜D-050）・`rollout.py`（自己対戦のデータ集め・GAE）・`ppo.py`・`pool.py`（D-052・D-053）・`checkpoint.py`（D-058）・`train.py`・`evaluate.py`（デュプリケート・レーティング・カリキュラムの目安）・`rating.py`（D-054）・`samples.py`（牌譜と注釈）・`plot.py`・`timing.py`・`bench.py`・`gpu_check.py`。`configs/`（1実験1ファイル）、`tests/` |
 | `.github/workflows/` | `ci.yml`（main への push、Ubuntu/Windows の check と、ubuntu の web・mjrl）、`nightly.yml`（差分テスト大規模版）、`web-snapshots.yml`（牌譜再生画面のスナップショットを撮り直す、手で起動） |
@@ -58,6 +58,7 @@ mahjong-project/
 │  │  ├─ engine/              # mj-wasm のビルド成果物を包む薄い TS ラッパー（Worker で動かす）
 │  │  ├─ log-types/           # 牌譜の TS 型（mj-log から自動生成。手書きしない）
 │  │  ├─ table-model/         # 牌譜 → WASM → 卓の状態（view model）
+│  │  ├─ table-overlay/       # 固定レイアウトの重ねる表示の置き場所（データと計算だけ。render-2d・render-3d の両方から使う）
 │  │  ├─ render-2d/           # 2D レンダラー（開発者向け：全員の手牌表示）
 │  │  └─ render-3d/           # 3D レンダラー（Three.js）
 │  └─ apps/

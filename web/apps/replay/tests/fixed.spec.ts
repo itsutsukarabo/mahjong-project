@@ -1,0 +1,312 @@
+// 固定レイアウトの口（@mj/render-2d の renderFixed・@mj/table-overlay。GAME_UI §9.10・§9.19 のテストの案）を、見本のページ fixed.html で確かめる。
+// 矩形の数字は §9.10 の表（重ねる表示の分は render-2d の fixed.test.ts と同じ）。画面の大きさはこのテストの中で決めるので pc でだけ回す
+import { type Page, expect, test } from "@playwright/test";
+import type { TableView } from "@mj/log-types";
+
+test.beforeEach(({}, info) => {
+  test.skip(info.project.name !== "pc", "画面の大きさはテストの中で変える");
+});
+
+type R = { x: number; y: number; w: number; h: number };
+
+async function open(page: Page, query: string, w = 1920, h = 1080): Promise<string[]> {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await page.setViewportSize({ width: w, height: h });
+  await page.goto(`/fixed.html?${query}`);
+  await page.waitForSelector("body[data-ready]");
+  return errors;
+}
+
+/** 画面の要素の矩形を 1920×1080 の座標で（倍率と余りの帯を戻す） */
+const rectsOf = (page: Page, sel: string): Promise<R[]> =>
+  page.evaluate((s) => {
+    const o = document.querySelector("#screen > .fx-host")!.getBoundingClientRect();
+    const k = window.__fixed.scale();
+    return [...document.querySelectorAll(s)].map((e) => {
+      const b = e.getBoundingClientRect();
+      return { x: (b.left - o.left) / k, y: (b.top - o.top) / k, w: b.width / k, h: b.height / k };
+    });
+  }, sel);
+
+const inside = (r: R, f: R, tol = 0.6) => r.x >= f.x - tol && r.y >= f.y - tol && r.x + r.w <= f.x + f.w + tol && r.y + r.h <= f.y + f.h + tol;
+const hit = (a: R, b: R, tol = 0.6) => Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) > tol && Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > tol;
+
+// §9.10 の表
+const STRIP: Record<string, R> = { left: { x: 327, y: 74, w: 66, h: 722 }, top: { x: 599, y: 10, w: 722, h: 66 }, right: { x: 1527, y: 10, w: 66, h: 722 } };
+const RIVER: Record<string, [R, R]> = {
+  self: [{ x: 801, y: 623, w: 318, h: 205 }, { x: 1119, y: 761, w: 214, h: 67 }],
+  right: [{ x: 1127, y: 297, w: 205, h: 318 }, { x: 1265, y: 83, w: 67, h: 214 }],
+  top: [{ x: 801, y: 84, w: 318, h: 205 }, { x: 587, y: 84, w: 214, h: 67 }],
+  left: [{ x: 588, y: 297, w: 205, h: 318 }, { x: 588, y: 615, w: 67, h: 214 }],
+};
+/** 自分の席 → 席 0〜2 の場所（空くのは北の席） */
+const PLACES = [["self", "right", "top"], ["left", "self", "right"], ["top", "left", "self"]] as const;
+
+for (const view of [0, 1, 2]) {
+  test(`the drawn table keeps to the rectangles of GAME_UI §9.10 (view seat ${view}, empty place ${["left", "top", "right"][view]})`, async ({ page }) => {
+    for (const scene of ["start", "melds", "kakan", "ankan", "daiminkan"]) {
+      const errors = await open(page, `view=${view}&scene=${scene}`);
+      expect(await page.evaluate(() => window.__fixed.draw().pushed)).toEqual([]);
+      const tiles: [string, R][] = [];
+      for (const seat of [0, 1, 2]) {
+        const pos = PLACES[view]![seat]!;
+        const [main, ext] = RIVER[pos]!;
+        for (const r of await rectsOf(page, `#screen [data-part=river][data-seat="${seat}"] .tile`)) {
+          const union = pos === "self" || pos === "top" ? { x: Math.min(main.x, ext.x), y: ext.y, w: main.w + ext.w, h: ext.h } : { x: ext.x, y: Math.min(main.y, ext.y), w: ext.w, h: main.h + ext.h };
+          expect(inside(r, main) || inside(r, union), `${scene} river ${pos} ${JSON.stringify(r)}`).toBe(true);
+          tiles.push([`river-${pos}`, r]);
+        }
+        if (pos === "self") continue;
+        const st = await rectsOf(page, `#screen .strip[data-seat="${seat}"] .tile`);
+        expect(st.length).toBeGreaterThan(0);
+        for (const r of st) {
+          expect(inside(r, STRIP[pos]!), `${scene} strip ${pos} ${JSON.stringify(r)}`).toBe(true);
+          tiles.push([`strip-${pos}`, r]);
+        }
+      }
+      // 自分の手牌：左端 202・ツモ牌・右端・上下
+      const self = await rectsOf(page, "#screen [data-part=self] .tile");
+      const block = { l: Math.min(...self.map((r) => r.x)), b: Math.max(...self.map((r) => r.y + r.h)), t: Math.min(...self.map((r) => r.y)) };
+      expect(block.b).toBeCloseTo(1064, 0);
+      expect(block.t).toBeGreaterThanOrEqual(892);
+      if (scene === "start" || scene === "melds" || scene === "kakan") expect(block.l, scene).toBeCloseTo(202, 0);
+      if (scene === "start") {
+        const [d] = await rectsOf(page, "#screen [data-part=self] .tile-drawn");
+        expect([d!.x, d!.y, d!.w, d!.h].map(Math.round)).toEqual([1500, 933, 96, 131]);
+      }
+      tiles.push(...self.map((r): [string, R] => ["self", r]));
+      // 牌は画面の中にあり、重ねる表示（札・ドラ表示・本場と供託）とも、対戦の操作の矩形とも重ならない
+      const over = [...(await rectsOf(page, ".fx-overlay > .fx-box:not(.shout-anchor)")), ...(await rectsOf(page, ".own-box"))];
+      expect(over.length).toBe(1 + 1 + 3 + 4 + 2 + 1 + 6);
+      for (const [name, r] of tiles) {
+        expect(inside(r, { x: 0, y: 0, w: 1920, h: 1080 }), `${scene} ${name} off the screen`).toBe(true);
+        for (const o of over) expect(hit(r, o), `${scene} ${name} ${JSON.stringify(r)} × ${JSON.stringify(o)}`).toBe(false);
+      }
+      // 重ねる表示の中身（牌・字）は、自分の箱からはみ出さない
+      const spill = await page.evaluate(() =>
+        [...document.querySelectorAll<HTMLElement>(".fx-overlay > .fx-box:not(.shout-anchor)")].filter((e) => e.scrollWidth > e.clientWidth || e.scrollHeight > e.clientHeight).map((e) => `${e.className} ${e.scrollWidth}/${e.clientWidth} ${e.scrollHeight}/${e.clientHeight}`),
+      );
+      expect(spill).toEqual([]);
+      expect(errors).toEqual([]);
+    }
+  });
+}
+
+test("the dora cluster has the honba and deposits (the centre does not), and the plates show the given rank text", async ({ page }) => {
+  const errors = await open(page, "view=0&scene=melds");
+  await expect(page.locator("#screen [data-part=center] .center-sticks")).toHaveCount(0);
+  await expect(page.locator("#screen [data-part=sticks] .center-sticks")).toHaveAttribute("title", "2本場・供託 1");
+  await expect(page.locator("#screen .plate-rank")).toHaveText(["七段", "八段", "七段"]);
+  expect(errors).toEqual([]);
+});
+
+test("more than 22 river tiles: the third row is packed by overlapping and stays in its frame", async ({ page }) => {
+  for (const n of [22, 23, 27]) {
+    await open(page, `view=0&scene=start&river=${n}`);
+    const rs = await rectsOf(page, '#screen [data-part=river][data-seat="0"] .tile');
+    expect(rs.length).toBe(n);
+    const [main, ext] = RIVER.self!;
+    const row = rs.slice(12);
+    for (const r of row) expect(inside(r, { x: main.x, y: ext.y, w: main.w + ext.w, h: ext.h })).toBe(true);
+    const overlaps = row.slice(1).filter((r, i) => r.x < row[i]!.x + row[i]!.w - 0.5).length;
+    expect(overlaps, String(n)).toBe(n === 22 ? 0 : row.length - 1);
+  }
+});
+
+for (const [w, h, dpr] of [[1280, 720, 1], [2560, 1440, 1], [1920, 1200, 1], [1536, 864, 1.25], [1280, 720, 1.5]] as const) {
+  test(`scaled to ${w}×${h} (dpr ${dpr}): rectangles × scale, sharp tiles, and moves start where the tile was`, async ({ browser }, info) => {
+    const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: dpr, baseURL: info.project.use.baseURL });
+    const page = await ctx.newPage();
+    const errors = await open(page, "view=0&scene=melds", w, h);
+    const k = Math.min(w / 1920, h / 1080);
+    expect(await page.evaluate(() => window.__fixed.scale())).toBeCloseTo(k, 9);
+    const got = await page.evaluate(() => {
+      const s = window.__fixed.draw();
+      return [...document.querySelectorAll<HTMLElement>(".own-box, .fx-overlay > .plate")].map((e) => {
+        const b = e.getBoundingClientRect();
+        const r = s.rects[e.dataset.id ?? ({ 0: "plate-self", 1: "plate-right", 2: "plate-top" } as Record<string, string>)[e.dataset.seat!]!]!;
+        return { id: e.dataset.id ?? `plate ${e.dataset.seat}`, b: [b.left, b.top, b.width, b.height], r: [r.x, r.y, r.w, r.h] };
+      });
+    });
+    expect(got.length).toBeGreaterThan(10);
+    const off = [(w - 1920 * k) / 2, (h - 1080 * k) / 2, 0, 0];
+    for (const g of got) g.b.forEach((v, i) => expect(Math.abs(v - (g.r[i]! * k + off[i]!)), `${g.id} ${i}`).toBeLessThanOrEqual(1));
+    // 手がかりの点の tile も 1920×1080 の座標
+    const t = await page.evaluate(() => window.__fixed.tile("h:0:0")!);
+    expect(Math.abs(t.si[0] - 202)).toBeLessThanOrEqual(1);
+    expect(Math.abs(t.so[1] - 1064)).toBeLessThanOrEqual(1);
+    // 一枚絵の段は、見える大きさ（CSS px × 倍率 × dpr）以上（ぼやけない）
+    const blurry = await page.evaluate(async (d) => {
+      const size = new Map<string, number>();
+      const out: string[] = [];
+      for (const e of document.querySelectorAll<HTMLElement>("#screen .tile-a")) {
+        const url = /url\("(.*?)"\)/.exec(getComputedStyle(e).backgroundImage)![1]!;
+        if (!size.has(url)) {
+          const im = new Image();
+          im.src = url;
+          await im.decode();
+          size.set(url, im.naturalWidth / 10);
+        }
+        const b = e.getBoundingClientRect();
+        // 縦向きの一枚絵のマスは牌の幅、横向きは牌の高さ
+        const need = (e.classList.contains("tile-sideways") ? Math.max(b.width, b.height) : Math.min(b.width, b.height)) * d;
+        if (size.get(url)! < Math.floor(need)) out.push(`${e.dataset.tile} ${size.get(url)} < ${need}`);
+      }
+      return out;
+    }, dpr);
+    expect(blurry).toEqual([]);
+    // 打牌：手牌から河へ動く牌は、動き始めに元の位置にいる（どちらも画面の px）
+    const drift = await page.evaluate(() => {
+      const c = (e: Element) => {
+        const b = e.getBoundingClientRect();
+        return [b.left + b.width / 2, b.top + b.height / 2];
+      };
+      const v = structuredClone(window.__fixed.view());
+      const from = c(document.querySelector('[data-key="d:0"]')!);
+      const s = v.seats[0]!;
+      s.river.push({ pai: s.drawn!, tsumogiri: true, riichi: false, called: false, ron: false });
+      s.drawn = null;
+      v.event_idx++;
+      v.event_type = "dahai";
+      v.actor = 0;
+      const n = window.__fixed.set(v, true);
+      const e = document.querySelector(`[data-key="r:0:${s.river.length - 1}"]`)!;
+      for (const a of e.getAnimations()) {
+        a.pause();
+        a.currentTime = 0;
+      }
+      const at = c(e);
+      return { n, d: Math.hypot(at[0]! - from[0]!, at[1]! - from[1]!) };
+    });
+    expect(drift.n).toBeGreaterThan(0);
+    expect(drift.d).toBeLessThanOrEqual(1.5);
+    expect(errors).toEqual([]);
+    await ctx.close();
+  });
+}
+
+test("through a whole hanchan no overlay moves by a pixel, and hands move only for a kan wider than its slot", async ({ page }) => {
+  test.setTimeout(240_000);
+  await page.goto("/?log=fixtures/rl-s3-hanchan.mjlog.jsonl&anim=0&seat=0");
+  await page.evaluate(() => window.__replay.ready);
+  const views = (await page.evaluate(async () => {
+    const out: unknown[] = [];
+    await window.__replay.goto(0, 0);
+    do out.push(structuredClone(window.__replay.view()));
+    while (await window.__replay.next());
+    return out;
+  })) as TableView[];
+  expect(views.length).toBeGreaterThan(300);
+  const errors = await open(page, "view=0&scene=start&show=1");
+  const r = await page.evaluate((vs) => {
+    const overlays = new Set<string>();
+    const moved: string[] = [];
+    const types = new Set<string>();
+    let prev: { kyoku: number; first: Record<string, string>; kan: Record<string, number> } | null = null;
+    for (const v of vs) {
+      types.add(v.event_type);
+      window.__fixed.set(v);
+      const s = window.__fixed.draw();
+      const { result: _r, ...rest } = s.rects;
+      overlays.add(
+        JSON.stringify([rest, [...document.querySelectorAll(".fx-overlay > .fx-box")].map((e) => { const b = e.getBoundingClientRect(); return [b.x, b.y, b.width, b.height]; }), { ...s.anchors, tile: null }]),
+      );
+      const first: Record<string, string> = {};
+      const kan: Record<string, number> = {};
+      for (const x of v.seats) {
+        const b = document.querySelector(`[data-key="h:${x.seat}:0"]`)?.getBoundingClientRect();
+        if (b) first[x.seat] = `${Math.round(b.x)},${Math.round(b.y)}`;
+        kan[x.seat] = x.melds.filter((m) => m.type === "ankan" || m.type === "daiminkan").length;
+      }
+      if (prev && prev.kyoku === v.kyoku_idx) for (const k of Object.keys(first)) if (prev.first[k] && prev.first[k] !== first[k] && prev.kan[k] === kan[k]) moved.push(`${v.kyoku_idx}:${v.event_idx} ${v.event_type} seat ${k} ${prev.first[k]} → ${first[k]}`);
+      prev = { kyoku: v.kyoku_idx, first, kan };
+    }
+    return { overlays: overlays.size, moved, types: [...types] };
+  }, views);
+  for (const t of ["tsumo", "dahai", "kita", "pon", "ankan", "kakan"]) expect(r.types).toContain(t);
+  expect(r.overlays).toBe(1);
+  expect(r.moved).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("tile states change how a tile looks, never where the others are; they can be changed without redrawing", async ({ page }) => {
+  const errors = await open(page, "view=0&scene=melds");
+  const others = () => rectsOf(page, '#screen .tile:not([data-key="h:0:2"])');
+  const before = await others();
+  const [sel0] = await rectsOf(page, '#screen [data-key="h:0:2"]');
+  const n = await page.evaluate(() => window.__fixed.states({ "h:0:0": "selectable", "h:0:1": "dimmed", "h:0:2": "selected", "r:1:10": "callable", "ka:1:1": "callable", "nothing:0": "dimmed" }));
+  expect(n).toBe(5);
+  expect(await others()).toEqual(before);
+  const [sel1] = await rectsOf(page, '#screen [data-key="h:0:2"]');
+  expect(sel1!.y - sel0!.y).toBeCloseTo(-8, 1);
+  const look = (key: string) =>
+    page.locator(`#screen [data-key="${key}"]`).evaluate((e) => {
+      const c = getComputedStyle(e);
+      return { filter: c.filter, outline: c.outlineWidth, mark: getComputedStyle(e, "::after").content };
+    });
+  expect((await look("h:0:1")).filter).toBe("brightness(0.5)");
+  expect((await look("r:1:10")).outline).toBe("4px");
+  expect((await look("r:1:10")).mark).toBe('""');
+  expect((await look("h:0:0")).filter).toBe("none");
+  // 選べる牌は下の線が光る（色だけでなく、線の有無で分かるように暗い牌の線と差がある）
+  const line = (i: number) => page.locator(`#screen .slot[data-slot="${i}"] .fx-line`).evaluate((e) => getComputedStyle(e).backgroundColor);
+  expect(await line(0)).not.toBe(await line(1));
+  expect(await page.evaluate(() => window.__fixed.states({}))).toBe(0);
+  await expect(page.locator("#screen [data-state]")).toHaveCount(0);
+  expect(await rectsOf(page, '#screen [data-key="h:0:2"]')).toEqual([sel0]);
+  expect(errors).toEqual([]);
+});
+
+test("the overlay parts need nothing of the table: painted alone they are the same; the own hand can be painted alone or on the table", async ({ page }) => {
+  const errors = await open(page, "view=1&scene=melds");
+  const r = await page.evaluate(() => {
+    const over = document.querySelector(".fx-host-over")!;
+    const rects = window.__fixed.draw().rects;
+    const host = document.createElement("div");
+    window.__fixed.overlayOnly(host, rects);
+    const selfGeo = () => [...document.querySelectorAll("#screen [data-part=self] .tile")].map((e) => { const b = e.getBoundingClientRect(); return [b.x, b.y, b.width, b.height]; });
+    const same = host.innerHTML === over.innerHTML;
+    const front = document.querySelector("#screen .fx-front")!.innerHTML;
+    const a = selfGeo();
+    window.__fixed.draw({ selfHand: "table" });
+    const b = selfGeo();
+    const noFront = document.querySelector("#screen .fx-front") === null;
+    const alone = document.createElement("div");
+    window.__fixed.selfOnly(alone);
+    return { same, tiles: a.length, geo: JSON.stringify(a) === JSON.stringify(b), noFront, alone: alone.firstElementChild!.innerHTML === front };
+  });
+  expect(r).toEqual({ same: true, tiles: r.tiles, geo: true, noFront: true, alone: true });
+  expect(r.tiles).toBeGreaterThan(10);
+  expect(errors).toEqual([]);
+});
+
+test("in the classic layouts the new options change nothing unless given: rank text, sticks with the dora, tile states", async ({ page }) => {
+  const errors = await open(page, "view=0&scene=melds");
+  const r = await page.evaluate(() => {
+    const out: Record<string, unknown>[] = [];
+    for (const [w, h] of [[1440, 860], [390, 800]] as const) {
+      const host = document.createElement("div");
+      document.body.append(host);
+      const geo = () => [...host.querySelectorAll(".tile")].map((e) => { const b = e.getBoundingClientRect(); return `${b.x},${b.y},${b.width},${b.height}`; }).join(";");
+      const info = () => ({ ranks: [...host.querySelectorAll(".plate-rank")].map((e) => e.textContent).join(" "), center: host.querySelectorAll(".center .center-sticks").length, dora: host.querySelectorAll("[data-part=dora] .center-sticks").length, states: host.querySelectorAll("[data-state]").length });
+      window.__fixed.classic(host, w, h);
+      const base = { ...info(), html: host.innerHTML, geo: geo() };
+      window.__fixed.classic(host, w, h, { ranks: { 1: "八段" }, rankless: [0, 1], sticks: "dora", states: { "r:0:0": "callable" } });
+      const given = { ...info(), geo: geo() };
+      window.__fixed.classic(host, w, h, { sticks: "center", states: {}, scale: 1 });
+      out.push({ base: { ranks: base.ranks, center: base.center, dora: base.dora, states: base.states }, given: { ranks: given.ranks, center: given.center, dora: given.dora, states: given.states }, sameTiles: base.geo === given.geo, defaults: host.innerHTML === base.html });
+      host.remove();
+    }
+    return out;
+  });
+  for (const x of r) {
+    expect(x.base).toEqual({ ranks: "段位 — 段位 — 段位 —", center: 1, dora: 0, states: 0 });
+    expect(x.defaults).toBe(true);
+    expect(x.sameTiles).toBe(true);
+    expect(x.given).toMatchObject({ center: 0, dora: 1, states: 1 });
+    // 席 0 は出さない（rankless）、席 1 は渡した文字（rankless より先）、席 2 は今までの枠。並びは描く順（配置で違う）
+    expect(["八段 段位 —", "段位 — 八段"]).toContain((x.given as { ranks: string }).ranks);
+  }
+  expect(errors).toEqual([]);
+});

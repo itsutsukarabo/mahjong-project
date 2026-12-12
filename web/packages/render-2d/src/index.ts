@@ -1,8 +1,10 @@
 // 2D レンダラー（DOM）：卓の状態（mj_log::view の TableView）を描く。描くだけで、和了判定・点数計算・合法手の判定は
 // しない（原則1）。配置・帯・アニメーションの決めごとは docs/spec/REPLAY_UI.md。牌の絵は tile-art.ts（1か所）。
-export { type AiOptions, type RenderOptions, fitStrip, render, stripLength } from "./table";
+export { type AiOptions, type RenderOptions, type SticksPlace, fitStrip, render, stripLength } from "./table";
+export { FIXED_2D, type FixedOptions, type FixedScreen, fixedAnchors, paintOverlay, paintSelfHand, paintTable, renderFixed, seatPosOf } from "./fixed";
+export { type TileState, type TileStates, applyStates } from "./states";
 export { FLASH_DIM, FLASH_FADE_MS, FLASH_HOLD_MS, type FlashUse, Flashes, captureRects, flashElement, playCues, type PlayOptions, type Rects } from "./anim";
-export { type HandBlock, type LayoutKind, type LayoutOptions, type MeldFit, type Metrics, ROT, chooseLayout, computeMetrics, meldGapMin, relPos, slotMeldGap, slotMeldW, tileH } from "./layout";
+export { type HandBlock, type LayoutKind, type LayoutOptions, type MeldFit, type Metrics, ROT, type Seating, chooseLayout, computeMetrics, meldGapMin, relPos, slotMeldGap, slotMeldW, tileH } from "./layout";
 export { type TileOptions, type TileRenderer, ensureTileSprite, rebuildTileSprite, svgTiles, tileKind, tilesNow, useTiles } from "./tiles";
 export { type AtlasRenderer, type TileAtlas, type TileImages, type TileSetId, atlasJson, buildTileAtlas, createAtlasTiles, loadTileSet, prepareTiles, tileSvg } from "./atlas";
 export { FLUFFY_URLS, fluffyName } from "./tiles-fluffy";
