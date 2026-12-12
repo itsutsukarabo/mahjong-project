@@ -392,7 +392,7 @@ mj-wasm の `setup_of` は mj-log の `replay` の中の組み立てとほぼ同
 D-171 のとおり。考え方：抜き牌はなかった牌とみなし、補充のツモは**元の引き**の続きとして扱う。
 天鳳三麻・雀魂三麻は、北抜きで一発と第 1 巡が終わり、補充の嶺上牌で嶺上開花が付く（今のプリセットの値と動作）。
 
-### 11.2 キーの案（**確認待ち**。確認の後に、中身・テストと一緒にカタログへ入れる〔K1〕）
+### 11.2 足すキー（案のとおりに決定、オーナー 2026-12-13。中身・テストと一緒にカタログへ入れる〔K1〕）
 足すキーは 3 つ。どれも既定は足す前の動作で、ADDED_KEYS に入れる（今の牌譜は 1 バイトも変わらない）。
 
 | キー | 値 | 既定（天鳳・雀魂） | フィーバー | 意味 |
@@ -423,22 +423,22 @@ D-171 のとおり。考え方：抜き牌はなかった牌とみなし、補�
 
 **「全部すぐめくる」は足さなくてよい**：`dora.kan_dora_timing = "all_immediate"`（どの槓もその場でめくる）が既にあり、テスト対応表にも行がある。
 
-### 11.3 フィーバーの `kita.*`・`dora.*` の予定の値（プリセットは F1-4 の終わり、D-162）
+### 11.3 フィーバーの `kita.*`・`dora.*`・途中流局の予定の値（プリセットは F1-4 の終わり、D-162）
 | キー | 天鳳三麻 | フィーバー | 出典 |
 |---|---|---|---|
 | `kita.mode` | `nukidora` | 同じ | FS §2 |
-| `kita.tiles`（案） | `["N"]` | `["1m","3m","5m"]` | FS §2 |
+| `kita.tiles` | `["N"]` | `["1m","3m","5m"]` | FS §2 |
 | `kita.mandatory` | `false` | 同じ | FA |
 | `kita.after_pon` | `false` | 同じ | Q-B11 |
 | `kita.after_riichi` | `drawn_only` | 同じ | Q-B11 |
 | `kita.ron_on_kita` | `true` | 同じ | FS §2 |
-| `kita.ron_on_kita_hands`（案） | `any` | `kokushi_only` | D-171 |
+| `kita.ron_on_kita_hands` | `any` | `kokushi_only` | D-171 |
 | `kita.ron_on_discard` | `true` | 同じ | FA（フィーバー中の他家の強制のツモ切り） |
 | `kita.ron_counts_as_chankan` | `false` | `false`（仮。値で結果は変わらない、§11.5） | — |
 | `kita.breaks_ippatsu` | `true` | **`false`** | D-171 |
 | `kita.ippatsu_on_kita_ron` | `true` | 同じ（`breaks_ippatsu = false` なら効かない） | — |
 | `kita.breaks_first_turn` | `true` | **`false`** | D-171 |
-| `kita.replacement_draw`（案） | `rinshan` | **`inherit`** | D-171 |
+| `kita.replacement_draw` | `rinshan` | **`inherit`** | D-171 |
 | `kita.north_as_meld` | `otakaze` | `yakuhai` | FS §2 |
 | `kita.dora_per_kita` | `1` | 同じ | FA |
 | `kita.furiten` | `false` | 同じ | Q-B14（天鳳三麻と同じ） |
@@ -448,6 +448,11 @@ D-171 のとおり。考え方：抜き牌はなかった牌とみなし、補�
 | `kita.discardable` | `true` | `false` | Q-B10 |
 | `dora.kan_dora_timing` | `ankan_immediate_after_pass` | **`all_immediate`** | D-171 |
 | `dora.kan_dora_on_kita` | `true` | 同じ（後めくりがないので効かない） | — |
+| `draws.kyushu_kyuhai`・`draws.suukaikan` | `true` | **`false`** | オーナー確認 2026-12-13（途中流局は一切ない） |
+| `draws.all_riichi`・`draws.same_wind_discards`・`draws.all_ron` | `false` | 同じ | 同じ |
+
+途中流局はこの 5 つのキーで全部（エンジンで途中流局になる所は、どれもこのキーを見る。`kyoku.rs` の `abortive` の呼び出し）なので、足すキーはない。4 つ目の槓の後も局は続き、5 つ目の槓は
+`kan_total() < 4` でできない
 
 ### 11.4 順番（D-171）
 1. F1-1c のエンジンだけ：手牌が赤 7・虹 7・白ポッチの印を保つ（今の `Player` は種類の枚数と赤 5 だけで、手に入ると印が消える）、ポンの組・加槓・暗槓も。`kita.tiles`・牌ごとの抜きドラ・人の表記、
@@ -457,12 +462,13 @@ D-171 のとおり。考え方：抜き牌はなかった牌とみなし、補�
    新しい役は `Yaku::Kita` の後ろに足す（`Yaku::Dora` の位置 46 が、学習の役の答えの幅 `YAKU_LABELS`。`mj-py/src/env.rs`・`predict.py`）。mj-log の変更はその段で先に報告する
 4. 観測・行動の番号・mj-py・RuleBot（§9.4 の残りも）→ F1-5。学習のセッションの新しい観測の版の後
 
-**`kyoku/analysis.rs` で要る変更（確認待ち）**：(1) `kind_exists` を `wall::kind_in_use` に（フィーバーで 7m が抜ける。`all`・`terminals_only` では全 34 種で同じ答え）、
+**`kyoku/analysis.rs` の変更（オーナーの許可 2026-12-13。F1-1c のほかの部分より先に push）**：(1) `kind_exists` を `wall::kind_in_use` に（フィーバーで 7m が抜ける。`all`・`terminals_only` では全 34 種で同じ答え）、
 (2) `seat_view` の `seen[NORTH] += q.kita` を抜いた牌の種類ごとに、(3) `ron_kinds_by` の `k == NORTH` を `kita.tiles` の牌に。3 つとも `kita.tiles = ["N"]` の卓では同じ値
 
-### 11.5 決まっていない所（仮の値で進める）
+### 11.5 質問と答え（オーナー 2026-12-13）
 1. 国士無双で抜いた牌にロンしたときの槍槓・一発：**どちらの値でも、点数も牌譜も変わらない**。役満の和了は、役の一覧に役満だけを入れて返し（`yaku.rs` の `evaluate` の役満の枝）、槍槓・一発は載らない。
    抜いた牌へのロンは国士無双だけなので、いつもこの枝を通る。仮の値：槍槓 `false`、一発は付く扱い（`breaks_ippatsu = false` なら一発の印が残る）。**答えは要らない**
-2. 加槓への槍槓で、その加槓のカンドラが乗るか：`all_immediate` は加槓の宣言のすぐ後、ロンを聞く前にめくる（`kyoku.rs` の `kakan`）ので、今の動作では**乗る**。仮の値：乗る
-3. 九種九牌で 7m を 9m として数えるか：今の判定は 1・9・字牌だけなので、数えない（F1-2 で要る）
-4. 流し役満で 7m の捨て牌を 9m とみなすか：同じく、今の判定ではみなさない（F1-2 で要る）
+2. 加槓への槍槓で、その加槓のカンドラが乗るか：`all_immediate` は加槓の宣言のすぐ後、ロンを聞く前にめくる（`kyoku.rs` の `kakan`）。**答え：乗る**（今の動作のまま）
+3. 九種九牌で 7m を 9m として数えるか：**答え：数える。ただしフィーバーには途中流局がないので出てこない**。将来、九種九牌があるルールで 7m の読み替え（`tiles.seven_as_nine`）を使うときの決まりとして残す。
+   今の判定は 1・9・字牌だけ（今は作らない）
+4. 流し役満で 7m の捨て牌を 9m とみなすか：**答え：みなす**（F1-2 で作る）
