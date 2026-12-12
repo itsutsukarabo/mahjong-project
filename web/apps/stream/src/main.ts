@@ -18,7 +18,7 @@ import { type BgmState, Bgm } from "./bgm";
 import { bgmTone } from "./composer";
 import { activeCredits, renderCredits } from "./credits";
 import { Se } from "./se";
-import { PerfMonitor, perfLog, perfOverlay, timed } from "./perf";
+import { PerfMonitor, countMove, perfLog, perfOverlay, timed } from "./perf";
 import { renderBehavior, renderStage3 } from "./behavior";
 import { StreamReads, displayName, renderSeatBand, setDealByLayout } from "./cards";
 import { type Area, type ControlState, type Controls, createControls, kyokuName } from "./controls";
@@ -844,8 +844,13 @@ function learnerSeat(v: { seats: { seat: number; name: string }[] }): number {
 
 const resultKey = () => (model?.view.result ? `${model.view.kyoku_idx}:${model.view.result.horas.length}:${model.view.result.ryukyoku ? 1 : 0}` : null);
 
+/** 直前の描き直しで替えた席の札とカードの数（テストから読む） */
+let bandRedrawn = 0;
+
 function draw(animate = false): void {
+  const t = performance.now();
   timed("table", () => drawNow(animate));
+  if (animate) countMove(performance.now() - t);
 }
 
 function drawNow(animate = false): void {
@@ -884,7 +889,7 @@ function drawNow(animate = false): void {
     if (use?.used === "drawn") flashes.add(use);
   }
   flashes.apply(host, raw);
-  renderSeatBand($("seatband"), raw, model.allAnnotations, seat, cur().name, reads);
+  bandRedrawn = renderSeatBand($("seatband"), raw, model.allAnnotations, seat, cur().name, reads);
   const c = current;
   $("now").innerHTML = !c
     ? ""
@@ -1421,6 +1426,10 @@ declare global {
       hold(eventIdx: number, kyoku?: number): Promise<void>;
       /** 1 つ前のイベントで止め、そこから 1 手進めて（アニメーションつきで）止める */
       stepTo(eventIdx: number, kyoku?: number): Promise<void>;
+      /** 直前の描き直しで替えた席の札とカードの数（中身の同じ席は要素を残す。STREAM_UI §3.10） */
+      bandRedrawn(): number;
+      /** 席の帯を空にしてから全部描き直す（残した要素と同じになることを確かめる用） */
+      redrawBand(): void;
       /** 色を変えている北抜き・暗槓・加槓の数 */
       flashes(): number;
       /** その局の北抜き・暗槓・加槓のうち、ツモった牌を使ったもの */
@@ -1495,6 +1504,11 @@ window.__stream = {
     draw(true);
   },
   flashes: () => flashes.size,
+  bandRedrawn: () => bandRedrawn,
+  redrawBand() {
+    $("seatband").replaceChildren();
+    draw();
+  },
   async drawnUses(kyoku = 0) {
     if (!model) return [];
     const k = model.meta.kyokus[kyoku];

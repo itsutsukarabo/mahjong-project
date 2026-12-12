@@ -306,3 +306,91 @@ test("screenshots of the cards (1920×1080 and 2560×1440; the deciding seat and
     }
   }
 });
+
+// 重さ（STREAM_UI §3.10、2026-12-13 オーナー：案 A）：中身の変わらない席のカードは描き直さない。描き直し漏れがないこと
+interface BandStep {
+  /** 札とカードの要素をそのまま残した席 */
+  kept: number[];
+  /** 残したまま・替えたままの帯と、全部を描き直した帯が違う所 */
+  stale: string | null;
+  redrawn: number;
+}
+/** 今の帯の席に印を付けてから move をし、印の残った席と、全部を描き直した帯との違い（中身・位置・大きさ）を返す */
+const bandStep = (page: Page, move: { event: number; kyoku: number } | null): Promise<BandStep> =>
+  page.evaluate(async (m) => {
+    const band = document.getElementById("seatband")!;
+    const look = () => [band.innerHTML, [...band.querySelectorAll("*")].map((e) => { const b = e.getBoundingClientRect(); return `${e.className} ${b.x},${b.y},${b.width},${b.height}`; })] as const;
+    if (m) {
+      for (const e of band.children) (e as HTMLElement & { mark?: boolean }).mark = true;
+      await window.__stream.hold(m.event, m.kyoku);
+    }
+    const kept = [...band.children].filter((e) => (e as HTMLElement & { mark?: boolean }).mark).map((e) => Number((e as HTMLElement).dataset.seat));
+    const redrawn = window.__stream.bandRedrawn();
+    const [html, rects] = look();
+    window.__stream.redrawBand();
+    const [html2, rects2] = look();
+    const i = rects.findIndex((r, k) => r !== rects2[k]);
+    const stale = html !== html2 ? "the content differs" : rects.length !== rects2.length || i >= 0 ? `${rects[i]} / ${rects2[i]}` : null;
+    return { kept, stale, redrawn };
+  }, move);
+
+test("cards are reused while nothing in them changed and redrawn when it did: at every moment the band equals a full redraw", async ({ page }) => {
+  test.setTimeout(240_000);
+  const errors = await open(page, PT);
+  const problems: string[] = [];
+  let keptAll = 0;
+  let moments = 0;
+  let decisions = 0;
+  for (const kyoku of [0, LAST_KYOKU]) {
+    await page.evaluate((k) => window.__stream.hold(0, k), kyoku);
+    for (let e = 1; ; e++) {
+      const s = await bandStep(page, { event: e, kyoku });
+      const v = await page.evaluate(() => window.__stream.view()!);
+      if (v.event_idx < e || v.kyoku_idx !== kyoku) break;
+      moments++;
+      if (s.stale) problems.push(`${kyoku}:${e} stale: ${s.stale}`);
+      if (s.kept.length + s.redrawn !== 3) problems.push(`${kyoku}:${e} kept ${s.kept} but redrew ${s.redrawn}`);
+      keptAll += s.kept.length;
+      for (const seat of [0, 1, 2]) {
+        // 変わったら変わる：今の判断の席は必ず替わり、その判断を出す。前の手で「いまの判断」だった席も替わる（「前の判断」に）
+        const now = rows.some((r) => r.kyoku_idx === kyoku && r.event_idx === e && r.seat === seat);
+        const was = rows.some((r) => r.kyoku_idx === kyoku && r.event_idx === e - 1 && r.seat === seat);
+        if (now) {
+          decisions++;
+          const shown = await page.locator(`.seatp[data-seat="${seat}"] .dcard`).getAttribute("data-event");
+          if (shown !== String(e)) problems.push(`${kyoku}:${e} seat ${seat} shows ${shown}`);
+        }
+        if ((now || was) && s.kept.includes(seat)) problems.push(`${kyoku}:${e} seat ${seat} was kept though its decision changed`);
+        // 次の判断まで同じ：持ち点・立直が変わりうるイベントのほかは、ほかの席の手では替わらない
+        if (!now && !was && !s.kept.includes(seat) && !["reach", "reach_accepted", "hora", "ryukyoku"].includes(v.event_type)) problems.push(`${kyoku}:${e} ${v.event_type} seat ${seat} was redrawn for nothing`);
+      }
+    }
+  }
+  console.log(`reuse: ${moments} moments, ${decisions} decisions, kept ${keptAll} of ${moments * 3} seats`);
+  expect(problems.slice(0, 10)).toEqual([]);
+  expect(decisions).toBeGreaterThan(30);
+  expect(keptAll / (moments * 3)).toBeGreaterThan(0.4);
+  expect(errors).toEqual([]);
+});
+
+test("a kept card is never stale after a jump, another log, or another window size", async ({ page }, info) => {
+  const errors = await open(page, PT);
+  for (const [event, kyoku] of [[30, 0], [10, 0], [10, LAST_KYOKU], [40, LAST_KYOKU], [0, 1], [30, 0]] as const) expect((await bandStep(page, { event, kyoku })).stale, `${kyoku}:${event}`).toBeNull();
+  await page.evaluate((id) => window.__stream.pick(id), NOPT);
+  await expect.poll(() => page.evaluate(() => window.__stream.current())).toBe(NOPT);
+  expect((await bandStep(page, { event: 30, kyoku: 0 })).stale).toBeNull();
+  await page.evaluate((id) => window.__stream.pick(id), PT);
+  await expect.poll(() => page.evaluate(() => window.__stream.current())).toBe(PT);
+  expect((await bandStep(page, { event: 30, kyoku: 0 })).stale).toBeNull();
+  // 大きさが変わると、中身が同じでも字の大きさを測り直す（画面は resize で描き直す）
+  const own = info.project.use.viewport!;
+  const fits = new Set<string>();
+  for (const [width, height] of [[900, 900], [1280, 720], [1100, 900], [1920, 1080], [own.width, own.height]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    expect((await bandStep(page, null)).stale, `${width}×${height}`).toBeNull();
+    fits.add(await page.evaluate(() => [...document.querySelectorAll<HTMLElement>("#seatband .dcard-head, #seatband .dcard")].map((e) => `${e.dataset.tight ?? ""}${e.dataset.squeeze ?? ""}`).join(",")));
+  }
+  expect(fits.size, "the window sizes of this test need different font steps").toBeGreaterThan(1);
+  expect(errors).toEqual([]);
+});

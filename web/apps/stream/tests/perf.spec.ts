@@ -112,6 +112,8 @@ interface Measured {
   /** 測っている間に、この browser context で開いていたページの数の最大（測り直しで前のページが残っていないこと） */
   pages: number;
   bench: number;
+  /** 1 手あたりの処理時間（ms、記録だけ）：main はメインスレッドの仕事の全部（CDP の TaskDuration）、draw は卓と席の帯を描き直す関数 */
+  perMove: { moves: number; main: number; draw: number };
 }
 
 /** 画面を流して seconds 秒測る（最初の warmup 秒は除く）。10 秒ごとのまとめを返す */
@@ -140,8 +142,10 @@ async function measure(page: Page, seconds: number, throttle = 1, slow: Slow = {
       if (stop > 0) setInterval(() => spin(stop), every);
     }, [slow.burn ?? 0, slow.stop ?? 0, slow.every ?? 2000] as const);
   }
+  const cdp = await ctx.newCDPSession(page);
+  await cdp.send("Performance.enable");
+  const taskMs = async () => (await cdp.send("Performance.getMetrics")).metrics.find((m) => m.name === "TaskDuration")!.value * 1000;
   if (throttle > 1) {
-    const cdp = await ctx.newCDPSession(page);
     await cdp.send("Emulation.setCPUThrottlingRate", { rate: throttle });
   }
   // 牌の動きは入れたまま、速めに流す（1 手 150ms）。BGM は CI では切る（音の装置がない）
@@ -149,6 +153,7 @@ async function measure(page: Page, seconds: number, throttle = 1, slow: Slow = {
   await expect.poll(() => page.evaluate(() => window.__stream?.current() ?? null), { timeout: 30_000 }).not.toBeNull();
   await page.waitForTimeout(5000);
   await page.evaluate(() => (window as unknown as { __perf: { flush(): void } }).__perf.flush());
+  const task0 = await taskMs();
   const pos = () => page.evaluate(() => `${window.__stream.current()}#${window.__stream.event()}`);
   // 10 秒ごとの位置が、毎回その前と違う（止まった画面を測っていない）。牌譜は 2 つしかなく繰り返すので、
   // 「全部が違う」ではなく「続けて同じでない」で確かめる（同じ位置に 10 秒いたら止まっている）
@@ -167,13 +172,20 @@ async function measure(page: Page, seconds: number, throttle = 1, slow: Slow = {
   }
   expect(same, "playback advanced during every 10 seconds of the measurement").toBe(0);
   if (checkReads) expect(readsSeen, "a log with the AI's reads was played during the measurement").toBeGreaterThan(0);
+  const task1 = await taskMs();
   const windows = await page.evaluate(() => {
     const p = (window as unknown as { __perf: { flush(): PerfSummary; history: PerfSummary[] } }).__perf;
     p.flush();
     return p.history.slice(1);
   });
   expect(errors).toEqual([]);
-  return { windows: windows.filter((w) => !w.hidden && w.frames > 0), minutes: seconds / 60, pages, bench };
+  const moves = windows.reduce((a, w) => a + w.moves, 0);
+  expect(moves, "moves were counted").toBeGreaterThan(0);
+  const per = (ms: number) => Math.round((ms / moves) * 10) / 10;
+  const perMove = { moves, main: per(task1 - task0), draw: per(windows.reduce((a, w) => a + w.drawTotal, 0)) };
+  expect(perMove.draw, "the time to draw one move was measured").toBeGreaterThan(0);
+  expect(perMove.main, "the main thread did at least the drawing").toBeGreaterThan(perMove.draw);
+  return { windows: windows.filter((w) => !w.hidden && w.frames > 0), minutes: seconds / 60, pages, bench, perMove };
 }
 
 /** 上限を超えたものの一覧（空なら合格） */
@@ -183,7 +195,7 @@ function problems(name: string, r: Measured, b: (typeof BUDGET)["normal"]): stri
   const over50 = w.reduce((a, x) => a + x.over50, 0);
   const longs = w.reduce((a, x) => a + x.longTasks, 0);
   const longMax = Math.max(0, ...w.map((x) => x.longMax));
-  console.log(`${name}: windows ${w.length}, worst p95 ${p95}ms, over50 ${over50}, long tasks ${longs} (max ${longMax}ms), heap ${w[0]?.heapMB}→${w.at(-1)?.heapMB}MB, dom ${w[0]?.nodes}→${w.at(-1)?.nodes}, machine bench ${benchText(r.bench)}`);
+  console.log(`${name}: windows ${w.length}, worst p95 ${p95}ms, over50 ${over50}, long tasks ${longs} (max ${longMax}ms), heap ${w[0]?.heapMB}→${w.at(-1)?.heapMB}MB, dom ${w[0]?.nodes}→${w.at(-1)?.nodes}, per move: main thread ${r.perMove.main}ms, draw ${r.perMove.draw}ms (${r.perMove.moves} moves), machine bench ${benchText(r.bench)}`);
   const out: string[] = [];
   if (w.length === 0) out.push("no windows");
   if (p95 > b.p95) out.push(`worst 10s-window p95 frame time ${p95} > ${b.p95}`);

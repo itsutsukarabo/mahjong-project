@@ -29,12 +29,23 @@ export interface PerfSummary {
   hidden: boolean;
   /** 軽くする手当てが入っているか（STREAM_UI §3.10） */
   degraded: boolean;
+  /** 進めた手の数と、その卓・席の帯を描き直す処理（draw）の合計の時間（ms）。1 手あたりの重さを知るため（§3.10、判定には使わない） */
+  moves: number;
+  drawTotal: number;
   /** 30ms 以上かかった画面の仕事（timed で測ったもの） */
   slow: Record<string, { n: number; max: number }>;
 }
 
 /** 30ms 以上かかった画面の仕事（名前 → 回数・一番長い ms）。long task がどの仕事かを知るため */
 let slowNow: Record<string, { n: number; max: number }> = {};
+
+let moves = 0;
+let drawTotal = 0;
+/** 1 手進めた描き直し（ms）を数える */
+export function countMove(ms: number): void {
+  moves++;
+  drawTotal += ms;
+}
 
 /** 画面の仕事を測って実行する。30ms 以上かかったら記録する */
 export function timed<T>(name: string, fn: () => T): T {
@@ -113,9 +124,13 @@ export class PerfMonitor {
       nodes: document.getElementsByTagName("*").length,
       hidden: this.hiddenSeen || document.hidden,
       degraded: this.degraded,
+      moves,
+      drawTotal: r1(drawTotal),
       slow: slowNow,
     };
     slowNow = {};
+    moves = 0;
+    drawTotal = 0;
     this.hiddenSeen = false;
     this.history.push(s);
     if (this.history.length > 360) this.history.shift();

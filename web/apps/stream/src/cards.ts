@@ -436,14 +436,45 @@ function outlookEl(a: Annotation, pred: PredictEntry | undefined, view: TableVie
   return box;
 }
 
-/** 席の帯を描く。reads を渡すと AI の読み（予測）も出す（?reads=0 で渡さない） */
-export function renderSeatBand(host: HTMLElement, view: TableView, all: Annotation[], viewSeat: number, runName: string | null, reads: StreamReads | null = null): void {
+/** 帯の席の札とカードの、作った時点の中身（HTML の文字列。字の大きさの調整〔fitCards の data-tight・data-squeeze〕の前） */
+const built = new WeakMap<Element, string>();
+/** 字の大きさの調整をしたときの、帯の大きさ */
+const fittedAt = new WeakMap<HTMLElement, string>();
+
+/**
+ * 帯の中身を next に替える。**作った中身が今と 1 文字も違わない席は、今の要素をそのまま残す**（STREAM_UI §3.10）：
+ * 席の帯は 1 手ごとに作り直していて、中身が同じ席のカードも毎回レイアウト・描画・字の大きさの測り直しをしていた。
+ * 「何が変わったら描き直すか」の条件を書き並べず、できた中身そのものを比べるので、条件の書き漏れによる描き直し漏れがない。
+ * 帯の大きさが変わったときは、残した席も測り直す。替えた席の数を返す
+ */
+function replacePanels(host: HTMLElement, next: HTMLElement[]): number {
+  const now = [...host.children];
+  const same = now.length === next.length && next.every((e, i) => (e.dataset.seat ?? "") === ((now[i] as HTMLElement).dataset.seat ?? ""));
+  const fresh: HTMLElement[] = [];
+  next.forEach((e, i) => {
+    const html = e.outerHTML;
+    if (same && built.get(now[i]!) === html) return;
+    built.set(e, html);
+    fresh.push(e);
+    if (same) now[i]!.replaceWith(e);
+  });
+  if (!same) host.replaceChildren(...next);
+  host.style.setProperty("--cols", String(next.length));
+  const size = `${host.clientWidth}x${host.clientHeight}`;
+  const resized = fittedAt.get(host) !== size;
+  fittedAt.set(host, size);
+  for (const e of resized ? [host] : fresh) fitCards(e);
+  return fresh.length;
+}
+
+/** 席の帯を描く（中身の変わった席だけ描き直し、その数を返す）。reads を渡すと AI の読み（予測）も出す（?reads=0 で渡さない） */
+export function renderSeatBand(host: HTMLElement, view: TableView, all: Annotation[], viewSeat: number, runName: string | null, reads: StreamReads | null = null): number {
   const n = view.seats.length;
   const last = lastDecisions(all, view);
   const panels = view.seats
     .map((s) => ({ s, p: relPos(s.seat, viewSeat, n) }))
     .sort((a, b) => ORDER.indexOf(a.p) - ORDER.indexOf(b.p));
-  const frag = document.createDocumentFragment();
+  const next: HTMLElement[] = [];
   for (const { s, p } of panels) {
     const panel = document.createElement("section");
     panel.className = `seatp seatp-${p}`;
@@ -468,13 +499,12 @@ export function renderSeatBand(host: HTMLElement, view: TableView, all: Annotati
       card.textContent = "まだ判断なし";
     }
     panel.append(card);
-    frag.append(panel);
+    next.push(panel);
   }
-  host.replaceChildren(frag);
-  host.style.setProperty("--cols", String(n));
-  fitCards(host);
+  const count = replacePanels(host, next);
   // 字体の読み込みの前に測ると幅が違う（読み込んだら測り直す。読み込んだ後は毎回ここを通らない）
   if (document.fonts.status !== "loaded") void document.fonts.ready.then(() => host.isConnected && fitCards(host));
+  return count;
 }
 
 /**
