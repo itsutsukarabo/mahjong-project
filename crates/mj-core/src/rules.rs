@@ -359,6 +359,13 @@ fn yes() -> bool {
     true
 }
 
+impl KitaRules {
+    /// 抜きドラの牌か（`kita.*` のキーが効く牌）。今は北だけ。抜きドラの牌の集合 `kita.tiles`（段 F1-1c、D-171）を足したら、ここが集合を読む
+    pub fn is_nuki_tile(&self, k: crate::tile::TileKind) -> bool {
+        k.index() == 30
+    }
+}
+
 /// 牌譜の形式 0.6 の後に足したキーと、足す前の動作の値（TOML の表記）。
 /// - 牌譜を書くとき（`game_start.rules`）は、値がこの値と同じならキーを書かない（足す前の牌譜と 1 バイトも同じ。LOG_FORMAT §4.3）
 /// - 牌譜を読むとき、ないキーはこの値で読む（`Rules` の serde の既定値。テスト `added_keys_default_to_legacy_values` で同じことを確かめる）

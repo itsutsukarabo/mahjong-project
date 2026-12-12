@@ -205,6 +205,8 @@ struct Player {
     red: [u8; 3],
     melds: Vec<Meld>,
     kita: u8,
+    /// 抜いた牌の種類ごとの枚数（合計は `kita`。D-171）
+    nuki: KindCounts,
     discards: Vec<Tile>,
     discard_mask: u64,
     /// 河が么九牌だけで、鳴かれていない（流し満貫の条件）
@@ -230,6 +232,7 @@ impl Player {
             red: [0; 3],
             melds: Vec::new(),
             kita: 0,
+            nuki: [0; NUM_KINDS],
             discards: Vec::new(),
             discard_mask: 0,
             nagashi: true,
@@ -1613,6 +1616,7 @@ impl Kyoku {
             let p = &mut self.players[usize::from(actor)];
             p.remove(north);
             p.kita += 1;
+            p.nuki[NORTH] += 1;
             // 抜いた北を捨て牌とみなすルールなら、北待ちはフリテン（`kita.furiten`）
             if self.rules.kita.furiten {
                 p.discard_mask |= 1 << NORTH;

@@ -6,7 +6,7 @@
 //! 他家の手牌と山の区別はしない。
 
 use super::*;
-use crate::rules::{Manzu, Rules};
+use crate::rules::Rules;
 use crate::shanten::ShantenCalc;
 
 /// 1シャンテンのとき「良い形の聴牌」とみなす待ちの残り枚数（以上。両面で 3 枚まで見えている形）
@@ -117,12 +117,9 @@ pub struct SeatView {
     pub riichi_genbutsu: Vec<u64>,
 }
 
-/// ルールで使う牌か（三麻の萬子は 1・9 だけ）
+/// ルールで使う牌か（牌山の牌の集合と同じ判定：[`crate::wall::kind_in_use`]。D-171）
 fn kind_exists(rules: &Rules, k: usize) -> bool {
-    if k < 9 && rules.tiles.manzu != Manzu::All {
-        return k == 0 || k == 8;
-    }
-    true
+    crate::wall::kind_in_use(rules.tiles.manzu, TileKind::new(k as u8).expect("kind"))
 }
 
 impl SeatView {
@@ -548,7 +545,10 @@ impl Kyoku {
                     seen[t.kind().index()] += 1;
                 }
             }
-            seen[NORTH] += q.kita;
+            // 抜いた牌（種類ごと。D-171）
+            for (s, n) in seen.iter_mut().zip(&q.nuki) {
+                *s += n;
+            }
         }
         for t in &self.dora_indicators[..self.revealed] {
             seen[t.kind().index()] += 1;
@@ -675,10 +675,11 @@ impl Kyoku {
             if waits & (1 << k) == 0 {
                 continue;
             }
-            if k == NORTH && !self.rules.kita.ron_on_discard {
+            let t = Tile::plain(TileKind::new(k as u8).expect("kind"));
+            // 切られた抜きドラの牌（今は北）へのロンを認めないルール
+            if self.rules.kita.is_nuki_tile(t.kind()) && !self.rules.kita.ron_on_discard {
                 continue;
             }
-            let t = Tile::plain(TileKind::new(k as u8).expect("kind"));
             if self.ron_result(o, t, false, houtei).is_some() {
                 out |= 1 << k;
             }
@@ -788,6 +789,110 @@ mod tests {
                     "kind {x} after {n}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn kind_exists_is_the_wall_set_and_unchanged_for_current_rules() {
+        // D-171：前の式（三麻の萬子は 1・9 だけ、四麻は全部）と、今の卓では全 34 種で同じ
+        for rules in [
+            presets::tenhou_sanma(),
+            presets::mjsoul_sanma(),
+            presets::test_yonma(),
+        ] {
+            let all = rules.tiles.manzu == crate::rules::Manzu::All;
+            for x in 0..NUM_KINDS {
+                assert_eq!(
+                    super::kind_exists(&rules, x),
+                    x >= 9 || all || x == 0 || x == 8,
+                    "{x}"
+                );
+            }
+        }
+        // フィーバーの萬子：1m・フィ萬（3m の枠）・バ萬（5m の枠）・7m
+        let fever = presets::with(
+            &presets::tenhou_sanma(),
+            "[tiles]\nmanzu = 'ones_sevens_fi_ba'",
+        );
+        let man: Vec<usize> = (0..9).filter(|&x| super::kind_exists(&fever, x)).collect();
+        assert_eq!(man, [0, 2, 4, 6]);
+        assert!((9..NUM_KINDS).all(|x| super::kind_exists(&fever, x)));
+    }
+
+    #[test]
+    fn seat_view_counts_pulled_tiles_by_kind() {
+        // D-171：今の卓では、抜いた牌は北だけで、前の数え方（北に合計を足す）と同じ
+        use crate::game::{Game, WallSource};
+        for rules in [presets::tenhou_sanma(), presets::mjsoul_sanma()] {
+            let mut pulled = 0;
+            for seed in 0..20 {
+                let mut g = Game::new(rules.clone(), WallSource::Seed(seed));
+                for _ in 0..60 {
+                    if g.is_over() {
+                        break;
+                    }
+                    for p in &g.current_kyoku().players {
+                        let mut want = [0u8; NUM_KINDS];
+                        want[super::NORTH] = p.kita;
+                        assert_eq!(p.nuki, want);
+                        pulled += u32::from(p.kita);
+                    }
+                    let acts: Vec<_> = g
+                        .decisions()
+                        .iter()
+                        .map(|d| {
+                            let kita = d
+                                .choices
+                                .iter()
+                                .find(|a| **a == crate::action::Action::Kita);
+                            (d.seat, *kita.unwrap_or(d.choices.last().unwrap()))
+                        })
+                        .collect();
+                    g.step(&acts).unwrap();
+                }
+            }
+            assert!(pulled > 0);
+        }
+        // 北でない牌を抜いていれば、その種類に数える
+        let mut kk = Scenario::new(
+            presets::tenhou_sanma(),
+            &[
+                "1p 2p 3p 4p 5p 6p 7p 8p 9p 2s 3s 5s 5s",
+                "1m 1m 9m 2p 6p 9p 3s 7s S W F F C",
+                "9m 9m 1p 4p 8p 2s 6s 9s S W P P C",
+            ],
+        )
+        .kyoku();
+        let before = kk.seat_view(0).seen;
+        kk.players[2].nuki[1] = 2;
+        kk.players[2].nuki[super::NORTH] = 1;
+        let after = kk.seat_view(0).seen;
+        for x in 0..NUM_KINDS {
+            let add = [(1, 2), (super::NORTH, 1)]
+                .iter()
+                .find(|(i, _)| *i == x)
+                .map_or(0, |(_, n)| *n);
+            assert_eq!(after[x], before[x] + add, "{x}");
+        }
+    }
+
+    #[test]
+    fn ron_kinds_by_skips_only_the_pulled_kind() {
+        // 席1 は役牌の F（發）と北のシャンポン待ち。切られた北へのロンは `kita.ron_on_discard` で決まり、發は関係ない
+        let hands = [
+            "1m 1m 9m 2p 6p 9p 3s 7s S W E W C",
+            "2p 3p 4p 6p 7p 8p 3s 4s 5s F F N N",
+            "9m 9m 1p 4p 8p 2s 6s 9s S W P P C",
+        ];
+        for (on, want) in [(true, vec!["N", "F"]), (false, vec!["F"])] {
+            let rules = presets::with(
+                &presets::tenhou_sanma(),
+                &format!("[kita]\nron_on_discard = {on}\nnorth_as_meld = 'yakuhai'"),
+            );
+            let kk = Scenario::new(rules, &hands).kyoku();
+            let m = kk.ron_kinds_by(0, 1);
+            let got: Vec<String> = crate::agari::mask_kinds(m).map(|t| t.to_string()).collect();
+            assert_eq!(got, want);
         }
     }
 
