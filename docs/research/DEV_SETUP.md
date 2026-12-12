@@ -216,3 +216,22 @@ bash tools/check.sh
 - CI にだけあるもの：Windows と Ubuntu の両方で回すこと、majiang-core・RiichiEnv との差分テスト（Node・Python の環境が要るため。手元で回す手順は §4）
 - 時間の目安：変更がなければ数十秒、全体の再ビルドが要るときは数分［実測：2026-11-28、Windows ネイティブ］
 - フックを飛ばす `git push --no-verify` は使わない（CLAUDE.md「運用のルール」）
+
+---
+
+## 7. 長い処理の起動（学習・調べ・配信。Windows）
+オーナーの決定（2026-12-12）：長い処理は、端末のタブに残らない形で起動する。`tools/launch_hidden.py` を使う。
+
+```bash
+# mahjong-project で。例：配信のサーバー（環境の作り直しは STREAM_GEN §2.1）
+python tools/launch_hidden.py --name stream8790 --log runs/stream_logs/8790 --pids runs/launch_pids.jsonl --cwd C:/Users/tetsu/mahjong-project --cpu -- \
+  C:/Users/tetsu/mahjong-project/.venv-stream/Scripts/python.exe -m mjrl.stream_gen serve --run runs/s3 --out stream --port 8790 --threads 2 --prefill 3
+```
+- **理由**：2026-12-12 14:25 に Windows Update の自動の再起動で PC が落ち、18:31 のログオンで Windows Terminal がタブを復元し（`firstWindowPreference: persistedLayoutAndContent`）、
+  調べの `s3bc_chain2.py` が勝手に起き直した。配信のサーバー 3 本もタブとして保存されていた（venv でない python.exe のコマンドなので動かなかった［推測］）
+- **フラグは `CREATE_NO_WINDOW` だけ**。`DETACHED_PROCESS` と一緒に渡すと `CREATE_NO_WINDOW` は無視され、コンソールのない venv の `python.exe` が起こす子が新しいコンソールを開く。
+  それが既定の端末（Windows Terminal）のタブになる［原因は推測。`CREATE_NO_WINDOW` だけで起動した 3 本ではタブが増えないことを確かめた、2026-12-12 18:44］。
+  `--cpu` は GPU を見せない（`CUDA_VISIBLE_DEVICES` を空にする）
+- PID・プロセスの作られた時刻・コマンドは `runs/launch_pids.jsonl` に残る。**PC の再起動の後は、古い PID で止めない**：止める前に `launch_hidden.same_process(記録)` で、
+  PID と作られた時刻の両方が同じことを確かめる（配信の `stream_gen stop` も `pids.json` の PID を使うので、再起動の後は使わない）
+- 再起動の後に続きを回すときは、済んだ段の記録を見て手で起動する（自動では起こさない）
