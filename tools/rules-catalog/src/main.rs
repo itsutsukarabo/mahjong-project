@@ -225,6 +225,12 @@ fn render_questions(preset_path: &str) -> Result<(String, usize), String> {
                         "- 回答：（　　　）{unit}　（今の仮の値：{c}{unit}）\n"
                     ));
                 }
+                Kind::Seconds { .. } => {
+                    let c = cur.as_ref().map(|v| v.to_string()).unwrap_or_default();
+                    out.push_str(&format!(
+                        "- 回答：（　　　）秒（0.1 刻み）　（今の仮の値：{c} 秒）\n"
+                    ));
+                }
                 Kind::IntPerRank { unit, .. } => {
                     let c = cur.as_ref().map(|v| v.to_string()).unwrap_or_default();
                     out.push_str(&format!(

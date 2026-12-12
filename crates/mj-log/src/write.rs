@@ -280,6 +280,10 @@ pub fn rules_json(rules: &mj_core::rules::Rules) -> serde_json::Value {
         {
             // 順番を保って消す（`remove` は末尾と入れ替えるので、足す前の牌譜とキーの順番が変わる）
             obj.shift_remove(name);
+            // 区画ごと足したもの（`time`）は、中身がなくなったら区画も書かない（足す前からある区画は空にならない）
+            if obj.is_empty() {
+                v.as_object_mut().expect("rules object").shift_remove(sec);
+            }
         }
     }
     v

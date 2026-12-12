@@ -28,6 +28,7 @@ export type { Ryukyoku } from "./Ryukyoku";
 export type { SeatView } from "./SeatView";
 export type { Seed } from "./Seed";
 export type { TableView } from "./TableView";
+export type { TimeRules } from "./TimeRules";
 export type { Tsumo } from "./Tsumo";
 export type { Wall } from "./Wall";
 export type { YakuEntry } from "./YakuEntry";

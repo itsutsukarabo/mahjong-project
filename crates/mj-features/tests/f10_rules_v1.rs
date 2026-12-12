@@ -2,8 +2,14 @@
 //! 天鳳三麻・雀魂三麻の観測（今までのモデルの入力）が 1 ビットも変わらないことを、作りで守る
 
 use mj_core::catalog::CATALOG;
+use mj_core::game::{Game, WallSource};
+use mj_core::policy::biased_choice;
 use mj_core::rules::{ADDED_KEYS, presets};
-use mj_features::obs::{Observer, RULES_V1, rule_ext_keys, rule_feature_keys, rule_features};
+use mj_features::obs::{
+    Observer, RULES_V1, RewardInput, rule_ext_keys, rule_feature_keys, rule_features,
+};
+use rand_chacha::ChaCha8Rng;
+use rand_core::SeedableRng;
 use sha2::{Digest, Sha256};
 
 fn hex(b: &[u8]) -> String {
@@ -123,5 +129,45 @@ fn presets_rules_section_is_unchanged_and_rules_ext_holds_the_added_keys() {
             })
             .collect();
         assert_eq!(o.rule_ext(), want);
+    }
+}
+
+/// 持ち時間（D-168）は観測・`rules_ext`・局の進行のどれにも入らない：持ち時間ありとなしで同じ種の対局を打ち、
+/// イベント列と、全部の判断の観測（方策の入力・イベント列・合法手の印・価値関数の入力・補助ラベル・候補の特徴）が同じ
+#[test]
+fn time_rules_change_neither_play_nor_observation() {
+    for base in [presets::tenhou_sanma(), presets::mjsoul_sanma()] {
+        let timed = presets::with(
+            &base,
+            "[time]\nenabled = true\nper_action = 3.0\nreserve = 20.0",
+        );
+        assert_ne!(base, timed);
+        let (oa, ob) = (Observer::new(&base), Observer::new(&timed));
+        assert_eq!(oa.rule_ext(), ob.rule_ext());
+        assert!(rule_ext_keys().iter().all(|k| !k.starts_with("time.")));
+        let reward = RewardInput::default();
+        let mut rng = ChaCha8Rng::seed_from_u64(0xd168);
+        let mut a = Game::new(base.clone(), WallSource::Seed(168));
+        let mut b = Game::new(timed, WallSource::Seed(168));
+        let mut n = 0;
+        while !a.is_over() {
+            assert_eq!(a.current_kyoku().events(), b.current_kyoku().events());
+            let (da, db) = (a.decisions(), b.decisions());
+            assert_eq!(da.len(), db.len());
+            let mut acts = Vec::new();
+            for (x, y) in da.iter().zip(db) {
+                assert_eq!((x.seat, &x.choices), (y.seat, &y.choices));
+                assert_eq!(
+                    oa.observe(a.current_kyoku().events(), x.seat, &x.choices, &reward),
+                    ob.observe(b.current_kyoku().events(), y.seat, &y.choices, &reward)
+                );
+                acts.push((x.seat, biased_choice(&mut rng, &x.choices)));
+                n += 1;
+            }
+            a.step(&acts).unwrap();
+            b.step(&acts).unwrap();
+        }
+        assert!(b.is_over());
+        assert!(n > 100, "{n}");
     }
 }

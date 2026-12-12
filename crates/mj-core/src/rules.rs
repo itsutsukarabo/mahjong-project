@@ -51,6 +51,9 @@ pub struct Rules {
     pub yakuman: YakumanRules,
     pub chips: ChipRules,
     pub log_visibility: LogVisibility,
+    /// 2026-12-12 に足した（D-168）。区画ごと足したので、ない牌譜は持ち時間なしとして読む（[`ADDED_KEYS`]）
+    #[serde(default)]
+    pub time: TimeRules,
 }
 
 /// A. 対局の形
@@ -372,6 +375,10 @@ pub const ADDED_KEYS: &[(&str, &str)] = &[
     ("wall.layout", r#""dead_wall_constant""#),
     ("wall.rinshan_tiles", "0"),
     ("wall.kan_dora_column_drawn", r#""no_kan""#),
+    // 持ち時間（D-168、2026-12-12）。3 つとも足す前の値なら、牌譜には `time` の区画も書かない
+    ("time.enabled", "false"),
+    ("time.per_action", "0.0"),
+    ("time.reserve", "0.0"),
 ];
 
 rule_enum! {
@@ -537,6 +544,57 @@ rule_enum! {
     }
 }
 
+/// 対戦の持ち時間（D-168）。数えるのは対戦の画面の局を進める側で、エンジン（局の状態・合法手・状態遷移）と学習は読まない。
+/// 予備の持ち越し（対局の始めに満タン、局の始めに戻さない）と時間切れの動き（打牌はツモ切り、鳴き・ロン・ツモ和了を聞かれていれば見送り）は
+/// キーにせず固定の決まり（説明は [`catalog`]）
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct TimeRules {
+    pub enabled: bool,
+    pub per_action: DeciSeconds,
+    pub reserve: DeciSeconds,
+}
+
+/// 0.1 秒を 1 とする時間。TOML・牌譜では秒の小数（`3.0`・`2.5`。整数 `3` も読める）で書く。
+/// 0.1 の倍数でない値・負の値は作れない（小数の誤差を持ち込まない）
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DeciSeconds(pub u32);
+
+impl DeciSeconds {
+    /// 秒から。0.1 の倍数でない・負・大きすぎる値は None
+    pub fn from_secs(x: f64) -> Option<Self> {
+        let t = (x * 10.0).round();
+        // `x` が「0.1 の倍数を書いた小数」なら、その倍数を 10 で割った値と一致する（近さでなく一致で見る）
+        let ok = (0.0..=f64::from(u32::MAX)).contains(&t) && t / 10.0 == x;
+        ok.then_some(Self(t as u32))
+    }
+
+    pub fn as_secs(self) -> f64 {
+        f64::from(self.0) / 10.0
+    }
+}
+
+impl fmt::Display for DeciSeconds {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{}", self.0 / 10, self.0 % 10)
+    }
+}
+
+impl Serialize for DeciSeconds {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_f64(self.as_secs())
+    }
+}
+
+impl<'de> Deserialize<'de> for DeciSeconds {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let x = f64::deserialize(d)?;
+        Self::from_secs(x).ok_or_else(|| {
+            serde::de::Error::custom(format!("{x} is not a non-negative multiple of 0.1 seconds"))
+        })
+    }
+}
+
 impl Rules {
     /// 設定値どうしの整合を確かめる（型だけでは表せない制約）。
     /// 数値の範囲は [`catalog::CATALOG`] の `Int { min, max }` で一括して確かめる。
@@ -617,6 +675,12 @@ impl Rules {
         }
         if self.calls.max_ron >= n {
             errs.push("calls.max_ron must be < num_players".into());
+        }
+        if self.time.enabled
+            && self.time.per_action == DeciSeconds(0)
+            && self.time.reserve == DeciSeconds(0)
+        {
+            errs.push("time.per_action or time.reserve must be > 0 with time.enabled".into());
         }
         // 聴牌料は、聴牌者・ノーテン者が何人でも等分できること
         for k in 1..i32::from(n) {
@@ -771,6 +835,11 @@ pub fn rules_from_table(body: toml::Table) -> Result<Rules, RulesError> {
     let missing = missing_keys(&body);
     if !missing.is_empty() {
         return Err(RulesError::Missing(missing));
+    }
+    // 0.1 秒の倍数でない値は `Rules` の型では持てないので、変える前の木で確かめる
+    let errs = catalog::seconds_errors(&body);
+    if !errs.is_empty() {
+        return Err(RulesError::Invalid(errs));
     }
     let rules: Rules = toml::Value::Table(body)
         .try_into()
@@ -985,6 +1054,68 @@ mod tests {
         ] {
             assert!(matches!(bad(o), RulesError::Invalid(_)), "{o}");
         }
+    }
+
+    fn with_time(o: &str) -> Result<Rules, RulesError> {
+        let over: toml::Table = format!("[time]\n{o}").parse().unwrap();
+        PresetFile::parse(TENHOU_SANMA).unwrap().resolve(&[&over])
+    }
+
+    /// 持ち時間（D-168）：小数でも整数でも書け、中では 0.1 秒を 1 とする整数
+    #[test]
+    fn time_keys_parse_decimals_and_integers() {
+        let r = with_time("enabled = true\nper_action = 3.0\nreserve = 20").unwrap();
+        assert!(r.time.enabled);
+        assert_eq!(r.time.per_action, DeciSeconds(30));
+        assert_eq!(r.time.reserve, DeciSeconds(200));
+        assert_eq!(
+            with_time("enabled = true\nper_action = 3\nreserve = 20.0").unwrap(),
+            r
+        );
+        assert_eq!(
+            with_time("per_action = 2.5").unwrap().time.per_action,
+            DeciSeconds(25)
+        );
+        // 範囲の 0.1 刻みの値は全部、読んで書いて読み戻しても同じ
+        for t in 0..=6000 {
+            let text = DeciSeconds(t).to_string();
+            let x: f64 = text.parse().unwrap();
+            assert_eq!(DeciSeconds::from_secs(x), Some(DeciSeconds(t)), "{text}");
+            assert_eq!(DeciSeconds(t).as_secs(), x);
+        }
+        // TOML の木にして戻しても同じ
+        assert_eq!(rules_from_table(rules_to_table(&r)).unwrap(), r);
+        // プリセットは持ち時間なし
+        for r in [tenhou_sanma(), mjsoul_sanma(), test_yonma()] {
+            assert_eq!(r.time, TimeRules::default());
+            assert!(!r.time.enabled);
+        }
+    }
+
+    #[test]
+    fn time_validation_rejects_bad_values() {
+        for (o, key) in [
+            ("per_action = 3.05", "time.per_action"),
+            ("per_action = 0.01", "time.per_action"),
+            ("per_action = -1.0", "time.per_action"),
+            ("per_action = -1", "time.per_action"),
+            ("per_action = nan", "time.per_action"),
+            ("per_action = inf", "time.per_action"),
+            ("per_action = 600.1", "time.per_action"),
+            ("reserve = 20.25", "time.reserve"),
+            ("reserve = -0.1", "time.reserve"),
+            ("reserve = 3601", "time.reserve"),
+            // 持ち時間ありなのに、使える時間がない
+            ("enabled = true", "time.per_action"),
+        ] {
+            match with_time(o).unwrap_err() {
+                RulesError::Invalid(e) => assert!(e.join(";").contains(key), "{o}: {e:?}"),
+                e => panic!("{o}: {e:?}"),
+            }
+        }
+        // どちらか片方だけの持ち時間は書ける
+        with_time("enabled = true\nper_action = 5").unwrap();
+        with_time("enabled = true\nreserve = 300").unwrap();
     }
 
     /// 段 F1-1b：`wall.layout` と嶺上牌の別の列のキーの組み合わせ

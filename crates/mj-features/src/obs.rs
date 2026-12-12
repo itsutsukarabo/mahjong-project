@@ -1524,6 +1524,8 @@ fn full_kind(kind: Kind) -> (V1, Option<&'static [(&'static str, &'static str)]>
             },
             None,
         ),
+        // 秒の項目は対戦の画面だけが使い、打ち方に効く印を付けない（D-168。学習・観測に入れない）
+        Kind::Seconds { .. } => unreachable!("time items are not play items"),
         Kind::IntPerRank { .. } => (V1::IntPerRank, None),
         Kind::Enum(vals) => (V1::Enum(&[]), Some(vals)),
         Kind::EnumSet(vals) => (V1::EnumSet(&[]), Some(vals)),

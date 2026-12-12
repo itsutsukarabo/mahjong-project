@@ -146,3 +146,9 @@ point_value = 5000
 [log_visibility]
 ankan = "open"
 ryukyoku_reveal = "tenpai_only"
+
+[time]
+# 対戦の画面だけが使う（エンジン・学習は使わない）
+enabled = false                          # 本PJ（持ち時間なし。D-168）
+per_action = 0.0                         # 同上（1手ごとの持ち時間、秒。0.1 刻み）
+reserve = 0.0                            # 同上（予備の時間、秒。0.1 刻み）

@@ -49,6 +49,9 @@ def load_rules():
         sec, name = key.split(".")
         if rules[sec].get(name) == legacy:
             del rules[sec][name]
+            # 区画ごと足したもの（time、D-168）は、中身がなくなったら区画も書かない
+            if not rules[sec]:
+                del rules[sec]
     return rules
 
 
@@ -56,7 +59,9 @@ ADDED_KEYS = [("calls.kan_on_haitei", False), ("kita.on_haitei", False), ("kita.
               # 段 F1-1a（2026-12-11）
               ("tiles.red_sevens", {"m": 0, "p": 0, "s": 0}), ("tiles.rainbow_sevens", {"m": 0, "p": 0, "s": 0}), ("tiles.pocchi", 0),
               # 段 F1-1b（2026-12-12）
-              ("wall.layout", "dead_wall_constant"), ("wall.rinshan_tiles", 0), ("wall.kan_dora_column_drawn", "no_kan")]
+              ("wall.layout", "dead_wall_constant"), ("wall.rinshan_tiles", 0), ("wall.kan_dora_column_drawn", "no_kan"),
+              # 持ち時間（D-168、2026-12-12）
+              ("time.enabled", False), ("time.per_action", 0.0), ("time.reserve", 0.0)]
 
 
 def tile_multiset(rules):

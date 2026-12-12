@@ -2,7 +2,7 @@
 //! 作り直し：`MJ_UPDATE_TS=1 cargo test -p mj-log --features ts --test ts_types`（手書きしない。REPO_LAYOUT §2）
 #![cfg(feature = "ts")]
 
-use mj_log::schema::{Annotation, LogEvent};
+use mj_log::schema::{Annotation, LogEvent, TimeRules};
 use mj_log::view::{ReplayMeta, TableView};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -33,6 +33,8 @@ fn ts_types_are_up_to_date() {
     let cfg = Config::new().with_out_dir(&tmp);
     LogEvent::export_all(&cfg).unwrap();
     Annotation::export_all(&cfg).unwrap();
+    // `GameStart.rules` は細かい型を持たないので、対戦の画面が読む区画だけ型を別に出す（D-168）
+    TimeRules::export_all(&cfg).unwrap();
     TableView::export_all(&cfg).unwrap();
     ReplayMeta::export_all(&cfg).unwrap();
     let generated = read_dir(&tmp);

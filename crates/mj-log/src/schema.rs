@@ -98,6 +98,26 @@ pub struct GameStart {
     pub players: Vec<Player>,
 }
 
+/// 対戦の持ち時間：`GameStart.rules.time`（D-168、`rules/*.toml` の `[time]` と同じ）。時間は秒（0.1 刻み）。
+/// 牌譜には既定（`enabled: false`・`0.0`・`0.0`）と違うキーだけ書く。`time` がない・キーがないときは既定の値
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(TS))]
+#[serde(deny_unknown_fields)]
+pub struct TimeRules {
+    /// 持ち時間を使うか（ないときは false）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub enabled: Option<bool>,
+    /// 1 手ごとの持ち時間（秒。ないときは 0）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub per_action: Option<f64>,
+    /// 予備の時間（秒。対局を通しての合計で、局をまたいで持ち越す。ないときは 0）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub reserve: Option<f64>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(TS))]
 pub struct Wall {

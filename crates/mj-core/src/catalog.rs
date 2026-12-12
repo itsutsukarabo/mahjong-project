@@ -18,6 +18,8 @@ pub enum Kind {
         max: i64,
         unit: &'static str,
     },
+    /// 0.1 秒刻みの秒数（[`DeciSeconds`]）。`max` は 0.1 秒を 1 とする整数
+    Seconds { max: u32 },
     /// 整数の配列（長さは人数）
     IntPerRank {
         min: i64,
@@ -35,6 +37,7 @@ impl Kind {
         match self {
             Kind::Bool { .. } => "真偽値",
             Kind::Int { .. } => "整数",
+            Kind::Seconds { .. } => "小数（0.1 刻み）",
             Kind::IntPerRank { .. } => "整数の配列（人数分）",
             Kind::Enum(_) => "列挙",
             Kind::EnumSet(_) => "列挙の集合",
@@ -45,7 +48,7 @@ impl Kind {
     pub fn coverage_values(&self) -> Vec<&'static str> {
         match self {
             Kind::Bool { .. } => vec!["true", "false"],
-            Kind::Int { .. } | Kind::IntPerRank { .. } => vec!["*"],
+            Kind::Int { .. } | Kind::IntPerRank { .. } | Kind::Seconds { .. } => vec!["*"],
             Kind::Enum(v) | Kind::EnumSet(v) => v.iter().map(|(s, _)| *s).collect(),
         }
     }
@@ -119,6 +122,10 @@ pub const SECTIONS: &[Section] = &[
     Section {
         prefix: "log_visibility",
         title: "I. 牌譜の公開範囲（`log_visibility`）",
+    },
+    Section {
+        prefix: "time",
+        title: "J. 持ち時間（`time`、D-168）",
     },
 ];
 
@@ -1350,6 +1357,37 @@ pub const CATALOG: &[Item] = &[
         related: &[],
         play: false,
     },
+    // ---- J. time
+    Item {
+        key: "time.enabled",
+        title: "持ち時間",
+        kind: b(
+            "持ち時間あり。1手ごとに `time.per_action` を使い、使い切ったら予備 `time.reserve` を減らす。予備は対局の始めに満タンで、局をまたいで持ち越す（局の始めに戻さない）。予備もなくなったら時間切れ：打牌ならツモ切り、鳴き・ロン・ツモ和了を聞かれている場面なら見送り（持ち越しと時間切れの動きはキーにしない固定の決まり）",
+            "持ち時間なし（`time.per_action`・`time.reserve` は使わない）",
+        ),
+        desc: "対戦だけで使う。時間を数えるのは対戦の画面の局を進める側で、エンジンと学習は使わない（D-168）",
+        default: "false",
+        related: &["time.per_action", "time.reserve"],
+        play: false,
+    },
+    Item {
+        key: "time.per_action",
+        title: "1手ごとの持ち時間",
+        kind: Kind::Seconds { max: 6_000 },
+        desc: "1回の判断ごとに使える時間。余っても予備には足さない。`3.0`・`2.5`・`3` のように書く（中では 0.1 秒を 1 とする整数）。`0.0` なら初めから予備を使う",
+        default: "0.0",
+        related: &["time.enabled"],
+        play: false,
+    },
+    Item {
+        key: "time.reserve",
+        title: "予備の時間",
+        kind: Kind::Seconds { max: 36_000 },
+        desc: "1人ごとに、対局（半荘など）を通して使える予備の合計。`0.0` なら予備なし",
+        default: "0.0",
+        related: &["time.enabled"],
+        play: false,
+    },
 ];
 
 pub fn item(key: &str) -> Option<&'static Item> {
@@ -1371,6 +1409,12 @@ pub fn range_errors(rules: &Rules) -> Vec<String> {
             (Kind::Int { min, max, .. }, Some(toml::Value::Integer(x))) => {
                 check(*x, min, max, &mut errs)
             }
+            (Kind::Seconds { max }, Some(toml::Value::Float(x))) => {
+                if *x > DeciSeconds(max).as_secs() {
+                    let max = DeciSeconds(max);
+                    errs.push(format!("{} = {x} is out of range 0.0..={max}", it.key));
+                }
+            }
             (Kind::IntPerRank { min, max, .. }, Some(toml::Value::Array(a))) => {
                 for x in a.iter().filter_map(|x| x.as_integer()) {
                     check(x, min, max, &mut errs);
@@ -1380,6 +1424,27 @@ pub fn range_errors(rules: &Rules) -> Vec<String> {
         }
     }
     errs
+}
+
+/// 秒の項目が 0.1 の倍数で負でないか（`Rules` にする前の木で確かめる。数でない値はここでは見ず、読み込みのエラーになる）
+pub fn seconds_errors(t: &toml::Table) -> Vec<String> {
+    CATALOG
+        .iter()
+        .filter(|it| matches!(it.kind, Kind::Seconds { .. }))
+        .filter_map(|it| {
+            let x = match lookup(t, it.key)? {
+                toml::Value::Float(x) => *x,
+                toml::Value::Integer(x) => *x as f64,
+                _ => return None,
+            };
+            DeciSeconds::from_secs(x).is_none().then(|| {
+                format!(
+                    "{} = {x} must be a non-negative multiple of 0.1 (seconds)",
+                    it.key
+                )
+            })
+        })
+        .collect()
 }
 
 /// 既定値だけで作った `Rules`。
@@ -1422,6 +1487,7 @@ pub fn render_markdown() -> String {
             let values = match it.kind {
                 Kind::Bool { on, off } => format!("`true`：{on}<br>`false`：{off}"),
                 Kind::Int { min, max, unit } => format!("{min}〜{max}（{unit}）"),
+                Kind::Seconds { max } => format!("0.0〜{}（秒、0.1 刻み）", DeciSeconds(max)),
                 Kind::IntPerRank { min, max, unit } => {
                     format!("各要素 {min}〜{max}（{unit}）。1位から順に人数分")
                 }

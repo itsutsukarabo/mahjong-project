@@ -113,7 +113,8 @@
 
 ### 4.3 ルールとシード
 - `game_start.rules`：`mj-core::rules::Rules` をそのまま JSON にしたもの（**全項目必須**。プリセット名ではなく値そのものを書く）。キーは `rules/*.toml` と同じ
-- **形式 0.6 の後に足したキー**（`mj-core::rules::ADDED_KEYS`、2026-12-07 から：`calls.kan_on_haitei`・`kita.on_haitei`・`kita.discardable`。2026-12-11 から `tiles.red_sevens`・`rainbow_sevens`・`pocchi`、2026-12-12 から `wall.layout`・`wall.rinshan_tiles`・`wall.kan_dora_column_drawn`）は、足す前の動作の値（`ADDED_KEYS` の表）と同じなら**書かない**。読むときは、ないキーをその値で読む（`Rules` の serde の既定値）。これで、足す前の牌譜も読め、天鳳三麻・雀魂三麻の牌譜は足す前と 1 バイトも同じ（`mj_log::write::rules_json`、テスト `crates/mj-log/tests/f10_added_keys.rs`・`golden_games.rs`）。違う値のキーがある牌譜は、足す前の読み手（`deny_unknown_fields`）では読めない
+- **形式 0.6 の後に足したキー**（`mj-core::rules::ADDED_KEYS`、2026-12-07 から：`calls.kan_on_haitei`・`kita.on_haitei`・`kita.discardable`。2026-12-11 から `tiles.red_sevens`・`rainbow_sevens`・`pocchi`、2026-12-12 から `wall.layout`・`wall.rinshan_tiles`・`wall.kan_dora_column_drawn` と `time.enabled`・`time.per_action`・`time.reserve`）は、足す前の動作の値（`ADDED_KEYS` の表）と同じなら**書かない**。読むときは、ないキーをその値で読む（`Rules` の serde の既定値）。これで、足す前の牌譜も読め、天鳳三麻・雀魂三麻の牌譜は足す前と 1 バイトも同じ（`mj_log::write::rules_json`、テスト `crates/mj-log/tests/f10_added_keys.rs`・`golden_games.rs`）。違う値のキーがある牌譜は、足す前の読み手（`deny_unknown_fields`）では読めない
+- **`rules.time`（対戦の持ち時間、D-168）**：区画ごと足したので、3 つのキーが全部既定（`false`・`0.0`・`0.0`）なら `time` の区画も書かない。`per_action`・`reserve` は秒の小数（0.1 刻み。読むときは整数も可、0.1 の倍数でない値・負の値は読まない）。使った時間・残り時間は牌譜に書かない。TS の型は `TimeRules`（`rules.time` を読むときに使う）
 - `game_start.seed.rng`：牌山の作り方
   - `"chacha8-v1"`：`game_seed`（u64 を `"0x…"` の16進文字列）と `kyoku_idx` から `mj-core::wall::generate_wall` で生成（定義は `crates/mj-core/src/wall.rs` の冒頭）
   - `"manual"`：手で組んだ牌山（テスト・サンプル・状況再現）。`game_seed` は `null`

@@ -1081,3 +1081,23 @@ tests = ["mj-core::kita_discardable_true_and_false", "mj-core::riichi_draws_nort
 key = "kita.discardable"
 value = "false"
 tests = ["mj-core::kita_discardable_true_and_false", "mj-core::riichi_draws_north_at_haitei_and_cannot_kita_still_has_a_choice", "mj-core::no_decision_without_choices_for_every_haitei_and_discard_combination"]
+
+[[case]]
+key = "time.enabled"
+value = "true"
+tests = ["mj-core::rules::tests::time_keys_parse_decimals_and_integers", "mj-core::rules::tests::time_validation_rejects_bad_values", "mj-log::time_is_written_only_when_it_differs_from_the_default", "mj-features::time_rules_change_neither_play_nor_observation"]
+
+[[case]]
+key = "time.enabled"
+value = "false"
+tests = ["mj-core::rules::tests::time_keys_parse_decimals_and_integers", "mj-log::time_is_written_only_when_it_differs_from_the_default", "mj-features::time_rules_change_neither_play_nor_observation"]
+
+[[case]]
+key = "time.per_action"
+value = "*"
+tests = ["mj-core::rules::tests::time_keys_parse_decimals_and_integers", "mj-core::rules::tests::time_validation_rejects_bad_values", "mj-log::time_is_written_only_when_it_differs_from_the_default"]
+
+[[case]]
+key = "time.reserve"
+value = "*"
+tests = ["mj-core::rules::tests::time_keys_parse_decimals_and_integers", "mj-core::rules::tests::time_validation_rejects_bad_values", "mj-log::time_is_written_only_when_it_differs_from_the_default"]

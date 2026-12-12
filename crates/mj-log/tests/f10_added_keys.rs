@@ -34,8 +34,16 @@ fn log_rules_omit_added_keys_only_at_legacy_values() {
     let mut full = serde_json::to_value(&r).unwrap();
     for (key, _) in ADDED_KEYS {
         let (sec, name) = key.split_once('.').unwrap();
-        assert!(v[sec].get(name).is_none(), "{key} omitted");
-        full[sec].as_object_mut().unwrap().shift_remove(name);
+        assert!(
+            v.get(sec).is_none_or(|s| s.get(name).is_none()),
+            "{key} omitted"
+        );
+        let obj = full[sec].as_object_mut().unwrap();
+        obj.shift_remove(name);
+        // 区画ごと足したもの（time、D-168）は区画も書かない
+        if obj.is_empty() {
+            full.as_object_mut().unwrap().shift_remove(sec);
+        }
     }
     assert_eq!(
         serde_json::to_string(&v).unwrap(),
@@ -52,4 +60,39 @@ fn log_rules_omit_added_keys_only_at_legacy_values() {
     assert_eq!(v2["kita"]["discardable"], false);
     assert_eq!(v2["calls"]["kan_on_haitei"], true);
     assert_eq!(serde_json::from_value::<Rules>(v2).unwrap(), r2);
+}
+
+/// 持ち時間（D-168）：既定（持ち時間なし）なら区画ごと書かず、違えば違うキーだけ書き、読み戻せる。TS に出す型とも同じ形
+#[test]
+fn time_is_written_only_when_it_differs_from_the_default() {
+    let base = presets::tenhou_sanma();
+    assert!(rules_json(&base).get("time").is_none());
+    for (over, want) in [
+        (
+            "enabled = true\nper_action = 3.0\nreserve = 20",
+            r#"{"enabled":true,"per_action":3.0,"reserve":20.0}"#,
+        ),
+        (
+            "enabled = true\nper_action = 2.5",
+            r#"{"enabled":true,"per_action":2.5}"#,
+        ),
+        // 持ち時間なしでも、値を書いてあれば失わない
+        ("reserve = 0.3", r#"{"reserve":0.3}"#),
+    ] {
+        let r = presets::with(&base, &format!("[time]\n{over}"));
+        let v = rules_json(&r);
+        assert_eq!(serde_json::to_string(&v["time"]).unwrap(), want);
+        assert_eq!(serde_json::from_value::<Rules>(v.clone()).unwrap(), r);
+        let typed: mj_log::schema::TimeRules = serde_json::from_value(v["time"].clone()).unwrap();
+        assert_eq!(serde_json::to_value(&typed).unwrap(), v["time"]);
+    }
+    // 牌譜の側でも、整数（JS の 3）は読め、0.1 の倍数でない値・負の値は読まない
+    let read = |x: serde_json::Value| {
+        let mut v = serde_json::to_value(&base).unwrap();
+        v["time"]["per_action"] = x;
+        serde_json::from_value::<Rules>(v)
+    };
+    assert_eq!(read(3.into()).unwrap().time.per_action.0, 30);
+    assert!(read(3.05.into()).is_err());
+    assert!(read((-1).into()).is_err());
 }
