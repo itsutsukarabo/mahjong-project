@@ -150,6 +150,7 @@ class Trainer:
         self.opponents: dict[int, MjModel] = {}
         if self.state is not None:
             self._restore(self.state, ck)
+            self._extend(run_dir / "config.json")
         elif cfg.init_from:
             src = torch.load(cfg.init_from, map_location=self.dev, weights_only=False)
             self.model.load_state_dict(upgrade_state_dict(src["model"]))
@@ -183,6 +184,21 @@ class Trainer:
         if "stage3" in s and self.collector.s3 is not None:
             self.collector.s3_load(s["stage3"])
         self.events_log.append({"event": "resume", "update": self.update_idx, "from": str(path), "time": time.time()})
+
+    def _extend(self, path: Path) -> None:
+        """実験の長さを変えて再開したとき、config.json の stop_at_update だけを書き直す（見張り・評価は config.json を読んで、学習が終わったかを決める）。
+        学習率の下げ方が変わらないよう、total_updates を決めてある実験だけ"""
+        d = json.loads(path.read_text(encoding="utf-8"))
+        old, new = int(d.get("stop_at_update", 0)), int(self.cfg.stop_at_update)
+        if old == new:
+            return
+        if not self.cfg.ppo.total_updates:
+            raise ValueError(f"stop_at_update {old} -> {new}: the schedule follows stop_at_update (ppo.total_updates = 0)")
+        d["stop_at_update"] = new
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.replace(path)
+        self.events_log.append({"event": "stop_at_update_changed", "update": self.update_idx, "from": old, "to": new, "time": time.time()})
 
     def state_dict(self) -> dict:
         return {

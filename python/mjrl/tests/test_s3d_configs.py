@@ -1,0 +1,64 @@
+"""3 本の比べ（STAGE3_PLAN §11.2）の設定と、実験を途中から延ばす仕組み"""
+
+from __future__ import annotations
+
+import json
+import tomllib
+from pathlib import Path
+
+import pytest
+
+from mjrl.config import load
+from mjrl.ppo import schedule
+from mjrl.train import Trainer
+
+CONFIGS = Path(__file__).resolve().parents[1] / "configs"
+
+
+def flat(name: str) -> dict:
+    def go(d, p=""):
+        out = {}
+        for k, v in d.items():
+            out |= go(v, f"{p}{k}.") if isinstance(v, dict) else {f"{p}{k}": v}
+        return out
+
+    return go(tomllib.loads((CONFIGS / f"{name}.toml").read_text(encoding="utf-8")))
+
+
+def diff(a: str, b: str) -> dict:
+    x, y = flat(a), flat(b)
+    return {k: (x.get(k), y.get(k)) for k in set(x) | set(y) if x.get(k) != y.get(k)}
+
+
+def test_s3d1_is_s3c_with_another_schedule_only():
+    d = diff("s3c", "s3d1")
+    assert d.pop("name") == ("s3c", "s3d1")
+    d.pop("purpose")
+    d.pop("ckpt.model_snapshots")
+    assert d == {"ppo.schedule_offset": (560, 0), "ppo.lr": (1e-4, 3e-5), "ppo.ent_coef": (0.003, 0.0003), "ppo.total_updates": (600, 300)}
+    c = load(CONFIGS / "s3d1.toml")
+    assert schedule(c, 0) == pytest.approx((3e-5, 0.0003)) and schedule(c, 300) == pytest.approx((1e-5, 0.0003))
+    # 延ばしたときは下限のまま
+    assert schedule(c, 450) == pytest.approx((1e-5, 0.0003))
+
+
+def test_a_run_can_be_extended_by_a_larger_stop_at_update(tmp_path):
+    """stop_at_update だけを大きくして再開すると、続きを学び、見張りが読む config.json も同じ長さになる。ほかの欄は変わらない"""
+    def cfg(stop: int, total: int = 2):
+        c = load(CONFIGS / "tiny-test.toml")
+        c.samples.every, c.stop_at_update, c.ppo.total_updates = 0, stop, total
+        return c
+
+    run = tmp_path / "r"
+    Trainer(cfg(2), run).train(log_every=0)
+    old = json.loads((run / "config.json").read_text(encoding="utf-8"))
+    tr = Trainer(cfg(3), run)
+    assert tr.update_idx == 2
+    tr.train(log_every=0)
+    new = json.loads((run / "config.json").read_text(encoding="utf-8"))
+    assert tr.update_idx == 3 and new.pop("stop_at_update") == 3 and old.pop("stop_at_update") == 2 and new == old
+    ev = [json.loads(x) for x in (run / "events.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [(e["from"], e["to"]) for e in ev if e["event"] == "stop_at_update_changed"] == [(2, 3)]
+    # 学習率が stop_at_update で決まる実験は、延ばすと下げ方が変わるので止める
+    with pytest.raises(ValueError, match="schedule follows"):
+        Trainer(cfg(4, total=0), run)
