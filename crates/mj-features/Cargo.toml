@@ -14,6 +14,9 @@ rand_core.workspace = true
 
 [dev-dependencies]
 mj-bots.workspace = true
+# 網羅の確かめ（tests/rebuild_seat_log.rs）：席の視点の牌譜と突き合わせる
+mj-log.workspace = true
+serde_json.workspace = true
 sha2.workspace = true
 
 [lints]
