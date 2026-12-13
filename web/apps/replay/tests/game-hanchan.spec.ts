@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Page, expect, test } from "@playwright/test";
+import { perform } from "./game-actions";
 
 interface Scenario {
   name: string;
@@ -24,23 +25,6 @@ test.beforeEach(({}, info) => {
 });
 
 const signed = (v: number) => (v > 0 ? `+${v.toLocaleString("ja-JP")}` : v.toLocaleString("ja-JP"));
-
-async function perform(page: Page, action: string): Promise<void> {
-  const before = await page.evaluate(() => window.__game.sent().length);
-  const slot = (a: string) => page.locator(`#table .slot[data-action="${a}"][data-enabled="1"]`).first();
-  if (action.startsWith("dahai:")) await slot(action).click();
-  else if (action.startsWith("reach:")) {
-    await page.locator('#controls button[data-mode="reach"]').click();
-    await slot(`dahai:${action.slice("reach:".length)}`).click();
-  } else if (action === "kita" || action === "kita:tsumogiri") {
-    const both = page.locator('#controls button[data-mode="kita"]');
-    if ((await both.count()) > 0) {
-      await both.click();
-      await slot(action === "kita" ? "dahai:N" : "dahai:N:tsumogiri").click();
-    } else await page.locator(`#controls button[data-action="${action}"]`).click();
-  } else await page.locator(`#controls button[data-action="${action}"]`).click();
-  await expect.poll(() => page.evaluate(() => window.__game.sent().length)).toBe(before + 1);
-}
 
 /** 人の手番・局の間・終局のどれかになるまで待つ */
 async function next(page: Page): Promise<"choices" | "between" | "over"> {

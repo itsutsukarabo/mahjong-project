@@ -1,7 +1,6 @@
 // 対戦の画面の固定レイアウト（GAME_UI §9.3・§9.8・§9.10・§9.19）：全体の倍率と、対戦だけの部品（アクションのボタン・自動の設定・設定・退出）を、
 // 置き場所の表（@mj/table-overlay）から出た矩形に置く。矩形の数字はここに書かない。卓の DOM の class も読まない。
-import { type Anchors, GAME_ROWS_2D, type PlaceRow, type Rect, SCREEN, SHARED_ROWS_2D, actionRows2D, placeOverlays, plateId, screenFit } from "@mj/table-overlay";
-import type { BandMode, GameButton } from "@mj/table-model";
+import { type Anchors, GAME_ROWS_2D, type PlaceRow, type Quad, type Rect, SCREEN, SHARED_ROWS_2D, actionRows2D, overTileRow2D, placeOverlays, plateId, quadOf, screenFit } from "@mj/table-overlay";
 
 /** 対戦の表（ボタンの行を除く）：両方の画面で使う行 ＋ 対戦だけの行 */
 export const ROWS: readonly PlaceRow[] = [...SHARED_ROWS_2D, ...GAME_ROWS_2D];
@@ -34,21 +33,23 @@ export function actionRects(anchors: Anchors, count: number): { buttons: Rect[];
   return { buttons, rest: { x, y: plate.y, w: (buttons[0] ?? rects.clock!).x - gap - x, h: plate.h }, pushed };
 }
 
-/** ボタンの並び（左 → 右）：和了 → 立直 → 九種九牌 → カン → ポン → チー → 抜き → スキップは一番右（§9.3） */
-const ORDER = ["tsumo", "ron", "reach", "kyushu", "ankan", "kakan", "daiminkan", "pon", "chi", "kita", "pass"];
-const kindOf = (b: GameButton) => b.mode ?? b.action!.split(":")[0]!;
-
-/** @mj/table-model のボタンを、§9.3 の並びと言葉（抜き・スキップ）に直す */
-export function arrange(buttons: GameButton[]): GameButton[] {
-  return buttons
-    .map((b) => ({ ...b, label: kindOf(b) === "kita" ? "抜き" : kindOf(b) === "pass" ? "スキップ" : b.label }))
-    .sort((a, b) => ORDER.indexOf(kindOf(a)) - ORDER.indexOf(kindOf(b)));
+/**
+ * 選ぶモードの「抜き」の矩形：選んだ牌たちの中心の真上、高さはアクションの段。左は自分の札、右は count 個のボタンの左で止まる（§9.1 B）。
+ * 選んだ牌が描かれていなければ null
+ */
+export function overPickedRect(anchors: Anchors, keys: readonly string[], count: number): Rect | null {
+  const quads = keys.map((k) => anchors.tile(k)).filter((q): q is Quad => q !== null);
+  if (quads.length === 0) return null;
+  const ps = quads.flatMap((q) => [q.so, q.si, q.eo, q.ei]);
+  const xs = ps.map((p) => p[0]);
+  const ys = ps.map((p) => p[1]);
+  const x = Math.min(...xs);
+  const y = Math.min(...ys);
+  const all = quadOf({ x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y }, "self");
+  // 表の行は牌 1 枚に結び付く形なので、選んだ牌全部を囲む四角を 1 枚の牌として渡す
+  const rows = [...ROWS, ...actionRows2D(count), overTileRow2D("over", "picked", `action-${count - 1}`)];
+  return placeOverlays({ ...anchors, tile: (k) => (k === "picked" ? all : anchors.tile(k)) }, rows).rects.over ?? null;
 }
-
-export const HINT: Record<Exclude<BandMode, "dahai">, string> = {
-  reach: "立直して切る牌を選んでください",
-  kita: "抜く北を選んでください（ツモった北か、手牌の北か）",
-};
 
 /**
  * 席の名前の見せ方（§8.6-5）：学習したモデルは「AI（s3c u150）」、抽選なら「AI（s3c u150・抽選）」。ほか（あなた・RuleBot）はそのまま。

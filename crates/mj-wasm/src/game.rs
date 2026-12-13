@@ -1205,8 +1205,25 @@ mod tests {
             .any(|e| e["type"] == ty && e["actor"] == human)
     }
 
+    /// 人が、相手の ty（抜き・加槓）の牌でロンした
+    fn ron_on(events: &[Value], human: u8, ty: &str) -> bool {
+        events.windows(2).any(|w| {
+            w[0]["type"] == ty
+                && w[0]["actor"] != human
+                && w[1]["type"] == "hora"
+                && w[1]["actor"] == human
+        })
+    }
+
     fn find(w: &Want, length: Length) -> Value {
-        for seed in 1..20_000u64 {
+        // 珍しい局面は、1 から探すと debug の検査で数分かかるので、見つかった種の近くから探す
+        let first = match w.name {
+            "pon_choice" => 350,
+            "kan_choice" => 150,
+            "ron_on_kita" => 4000,
+            _ => 1,
+        };
+        for seed in first..20_000u64 {
             let human = (seed % 3) as u8;
             let mut s = Session::new(Config {
                 length,
@@ -1339,6 +1356,41 @@ mod tests {
                     e.iter()
                         .any(|x| x["type"] == "kita" && x["actor"] == h && x["tsumogiri"] == false)
                 },
+            },
+            // 鳴き方が 2 通り以上あるポン（赤の有無。GAME_UI §9.1 E）
+            Want {
+                name: "pon_choice",
+                target: |c| {
+                    if c.iter().filter(|a| a.starts_with("pon:")).count() > 1 {
+                        pick(c, |a| a.starts_with("pon:"))
+                    } else {
+                        None
+                    }
+                },
+                max: 1,
+                done: |e, h| by(e, h, "pon"),
+            },
+            // 槓の種類が 2 つ以上ある手番（暗槓・加槓。GAME_UI §9.4）。2 つになるまでは、ポンして溜める
+            Want {
+                name: "kan_choice",
+                target: |c| {
+                    let kan = |a: &str| a.starts_with("ankan:") || a.starts_with("kakan:");
+                    match c.iter().filter(|a| kan(a)).count() {
+                        0 => pick(c, |a| a.starts_with("pon:")),
+                        // 1 つのうちは槓しない（RuleBot の打牌に任せると槓することがあるので、打牌を選ぶ）
+                        1 => pick(c, |a| a.starts_with("dahai:") && a.ends_with(":tsumogiri")),
+                        _ => c.iter().rfind(|a| kan(a)).cloned(),
+                    }
+                },
+                max: 30,
+                done: |e, h| by(e, h, "ankan") || by(e, h, "kakan"),
+            },
+            // 相手が抜いた北へのロンを聞かれる（鳴かれる牌の印。GAME_UI §9.3）。加槓へのロンは 2 万局に 1 回もなかった
+            Want {
+                name: "ron_on_kita",
+                target: |_| None,
+                max: 0,
+                done: |e, h| ron_on(e, h, "kita"),
             },
             Want {
                 name: "kyushu",

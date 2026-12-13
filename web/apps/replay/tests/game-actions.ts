@@ -1,0 +1,40 @@
+// 対戦の画面のテストで使う操作：人の行動 1 つを、画面のボタンと牌で送る（GAME_UI §9.3・§9.4）
+import { type Page, expect } from "@playwright/test";
+
+const KIND: Record<string, string> = { ankan: "kan", kakan: "kan", daiminkan: "kan", kita: "nuki" };
+export const kindOf = (a: string) => KIND[a.split(":")[0]!] ?? a.split(":")[0]!;
+
+/** 選ぶモードで押す牌（順に。牌の表記とツモ牌か）。drawn が null ならどちらでもよい */
+function tilesFor(action: string): { tile: string; drawn: boolean | null }[] {
+  const [h, t, flag] = action.split(":");
+  if (h === "reach") return [{ tile: t!, drawn: flag === "tsumogiri" }];
+  if (h === "kita") return [{ tile: "N", drawn: t === "tsumogiri" }];
+  return t!.split(",").map((tile) => ({ tile, drawn: null }));
+}
+
+/** 選ぶモードに入っているとき、牌を 1 枚押す */
+export async function pickTile(page: Page, tile: string, drawn: boolean | null = null): Promise<void> {
+  const sel = (a: string) => `#table .slot[data-action="${a}"][data-enabled="1"]:not([data-state="selected"])`;
+  const hand = sel(`dahai:${tile}`);
+  const tsumo = sel(`dahai:${tile}:tsumogiri`);
+  await page.locator(drawn === null ? `${hand}, ${tsumo}` : drawn ? tsumo : hand).first().click();
+}
+
+/** 行動を 1 つ送る（道が 2 つ以上なら選ぶモードで牌を選ぶ）。送られた行動が同じことも確かめる */
+export async function perform(page: Page, action: string): Promise<void> {
+  const before = await page.evaluate(() => window.__game.sent().length);
+  if (action.startsWith("dahai:")) await page.locator(`#table .slot[data-action="${action}"][data-enabled="1"]`).first().click();
+  else {
+    const kind = kindOf(action);
+    const b = page.locator(`#controls button[data-kind="${kind}"]`);
+    const direct = (await b.getAttribute("data-action")) !== null;
+    await b.click();
+    if (!direct) {
+      expect(await page.evaluate(() => window.__game.mode())).toBe(kind);
+      for (const t of tilesFor(action)) await pickTile(page, t.tile, t.drawn);
+      if (kind === "nuki") await page.locator("#controls button[data-over]").click();
+    }
+  }
+  await expect.poll(() => page.evaluate(() => window.__game.sent().length)).toBe(before + 1);
+  expect(await page.evaluate(() => window.__game.sent().at(-1))).toBe(action);
+}

@@ -10,6 +10,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Page, expect, test } from "@playwright/test";
+import { perform } from "./game-actions";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const indexFile = join(here, "..", "public", "models", "index.json");
@@ -169,8 +170,7 @@ test("choose the opponents, start, see the model names; the screen does not free
     if (await page.evaluate(() => window.__game.over())) break;
     const ch = (await page.evaluate(() => window.__game.choices()))!;
     const pick = ch.find((c) => c === "tsumo" || c === "ron") ?? ch.find((c) => c === "pass") ?? ch.find((c) => c.endsWith(":tsumogiri")) ?? ch.find((c) => c.startsWith("dahai:")) ?? ch[0]!;
-    if (pick.startsWith("dahai:")) await page.locator(`#table .slot[data-action="${pick}"][data-enabled="1"]`).first().click();
-    else await page.locator(`#controls button[data-action="${pick}"]`).click();
+    await perform(page, pick);
   }
   await expect.poll(() => page.evaluate(() => window.__game.over()), { timeout: 30_000 }).toBe(true);
   const gaps = await page.evaluate(() => (window as unknown as { __gaps: number[] }).__gaps.slice(5));

@@ -11,9 +11,10 @@ import { DEFAULT_PACING, type Pacing } from "@mj/engine/pacing";
 import type { GameConfig, GameLength, GameMessage, GameUpdate, ModelCheck, OpponentSpec } from "@mj/engine/game-protocol";
 import type { GameEnd, ReplayMeta, TableView } from "@mj/log-types";
 import { Flashes, type FlashUse, WIND_JA, captureRects, applyStates, css, ensureTileSprite, fixedAnchors, playCues, prepareTiles, renderFixed, type FixedScreen, type TileStates } from "@mj/render-2d";
-import { type AutoSettings, type BandMode, type DrawnUse, autoAction, cuesBetween, gameButtons, slotAction } from "@mj/table-model";
+import { type AutoSettings, type DrawnUse, autoAction, cuesBetween } from "@mj/table-model";
 import { placeOverlays } from "@mj/table-overlay";
-import { HINT, ROWS, actionRects, arrange, fitScreen, placeAtRect, screenName } from "./layout";
+import { ROWS, actionRects, fitScreen, overPickedRect, placeAtRect, screenName } from "./layout";
+import { HINT, type HandTile, type PickMode, actionButtons, calledKey, matched, pickable, routesOf, sendsAtOnce, toggle } from "./pick";
 
 const params = new URLSearchParams(location.search);
 const NAMES = { human: "あなた", opponent: "RuleBot" };
@@ -53,7 +54,9 @@ let shown = -1;
 /** 今の人の選択肢（描き終わってから出す） */
 let choices: string[] | null = null;
 let over = false;
-let bandMode: BandMode = "dahai";
+/** 選ぶモード（なければ null）と、選んだ牌のキー（選んだ順。GAME_UI §9.4） */
+let mode: PickMode | null = null;
+let picked: string[] = [];
 let closedResult = false;
 let drawing = false;
 /** テスト用：最後に送った行動・拒まれた行動 */
@@ -220,27 +223,63 @@ function send(action: string): void {
   if (!choices || !choices.includes(action)) return;
   sent.push(action);
   choices = null;
-  bandMode = "dahai";
+  endPick();
   client.act(action);
   showControls();
   wireBand();
 }
 
-/** 帯の区画を押して打牌（立直・北抜きのときは、その牌を選ぶ） */
+function endPick(): void {
+  mode = null;
+  picked = [];
+}
+
+/** 描いてある自分の手牌（区画の順。最後がツモ牌） */
+const slots = () => [...$("table").querySelectorAll<HTMLElement>(".slot[data-action]")];
+function handTiles(): HandTile[] {
+  return slots().map((s) => {
+    const [, tile, flag] = s.dataset.action!.split(":");
+    return { key: s.querySelector<HTMLElement>("[data-key]")!.dataset.key!, tile: tile!, drawn: flag === "tsumogiri" };
+  });
+}
+
+/** 手牌を押せるようにする：ふだんは打牌、選ぶモードでは選べる牌だけ。牌の印（明るい・暗い・選んだ・鳴かれる牌）も付ける */
 function wireBand(): void {
   const marks: TileStates = {};
   // 局の間（「次の局へ」を待っている間）は、次の局の選択肢が来ていても押させない
   const turn = !!choices && !drawing && waitingNext === null;
   document.body.dataset.turn = turn ? "1" : "0";
-  for (const slot of $("table").querySelectorAll<HTMLElement>(".slot[data-action]")) {
-    const a = turn ? slotAction(choices!, slot.dataset.action!, bandMode) : null;
-    slot.dataset.enabled = a ? "1" : "0";
-    slot.onclick = a ? () => send(a) : null;
+  const hand = handTiles();
+  const routes = turn && mode ? routesOf(choices!, mode) : [];
+  const can = pickable(routes, hand, picked);
+  // 応答（鳴く・スキップ）を聞かれているだけのときは、手牌を暗くしない
+  const choosing = turn && (mode !== null || choices!.some((c) => c.startsWith("dahai:")));
+  slots().forEach((slot, i) => {
+    const key = hand[i]!.key;
+    const act = slot.dataset.action!;
+    const on = turn && (mode ? can.has(key) || picked.includes(key) : choices!.includes(act));
+    slot.dataset.enabled = on ? "1" : "0";
+    slot.onclick = !on ? null : mode ? () => pick(key) : () => send(act);
     // 押せる牌は下の線が光り、押せない牌は暗い（見せ方は render-2d の states）
-    const key = slot.querySelector<HTMLElement>("[data-key]")?.dataset.key;
-    if (turn && key) marks[key] = a ? "selectable" : "dimmed";
-  }
+    if (choosing) marks[key] = picked.includes(key) ? "selected" : on ? "selectable" : "dimmed";
+  });
+  const v = states[shown];
+  const pai = v && lines.find((l) => Number(l.kyoku_idx) === v.kyoku_idx && Number(l.event_idx) === v.event_idx)?.pai;
+  // 鳴かれる牌の印は、人に選択肢があるときだけ（§9.3）
+  const called = turn && v && choices!.includes("pass") ? calledKey(v, human(), String(pai)) : null;
+  if (called) marks[called] = "callable";
   applyStates($("table"), marks);
+}
+
+/** 選ぶモードで牌を押した：選ぶ・外す。組が選択肢と合ったら送る（抜きは「抜き」を押すまで待つ） */
+function pick(key: string): void {
+  if (!choices || !mode) return;
+  const routes = routesOf(choices, mode);
+  const hand = handTiles();
+  picked = toggle(routes, hand, picked, key);
+  const a = matched(routes, hand, picked);
+  if (a && sendsAtOnce(mode)) send(a);
+  else showControls();
 }
 
 /** アクションの段に、ボタンを右づめで置く（左から順に渡す）。案内の文は段の空いた所 */
@@ -254,7 +293,7 @@ function showActions(buttons: HTMLButtonElement[], hint = ""): void {
 }
 
 const button = (label: string, onclick: () => void, data: Record<string, string> = {}): HTMLButtonElement => {
-  const b = Object.assign(document.createElement("button"), { textContent: label, onclick, className: label.length > 5 ? "long" : "" });
+  const b = Object.assign(document.createElement("button"), { textContent: label, onclick });
   Object.assign(b.dataset, data);
   return b;
 };
@@ -289,33 +328,44 @@ function showControls(): void {
     return;
   }
   status("あなたの番");
-  if (bandMode !== "dahai") {
-    const cancel = button(
-      "キャンセル",
-      () => {
-        bandMode = "dahai";
-        showControls();
-      },
-      { cancel: "1" },
-    );
-    showActions([cancel], HINT[bandMode]);
-  } else {
+  if (mode) showPicking(mode);
+  else {
     showActions(
-      arrange(gameButtons(choices)).map((b) =>
-        b.action
-          ? button(b.label, () => send(b.action!), { action: b.action })
-          : button(
-              b.label,
-              () => {
-                bandMode = b.mode!;
-                showControls();
-              },
-              { mode: b.mode! },
-            ),
-      ),
+      actionButtons(choices).map((b) => {
+        const onclick = b.action
+          ? () => send(b.action!)
+          : () => {
+              mode = b.mode!;
+              picked = [];
+              showControls();
+            };
+        const e = button(b.label, onclick, { kind: b.kind, ...(b.action ? { action: b.action } : { mode: b.mode! }) });
+        e.title = b.title;
+        return e;
+      }),
     );
   }
   wireBand();
+}
+
+/** 選ぶモードのボタン：キャンセルと、抜きで牌を選んだときだけ、その真上に「抜き」（§9.1 B） */
+function showPicking(m: PickMode): void {
+  const cancel = button(
+    "キャンセル",
+    () => {
+      endPick();
+      showControls();
+    },
+    { cancel: "1" },
+  );
+  const a = sendsAtOnce(m) ? null : matched(routesOf(choices!, m), handTiles(), picked);
+  // 牌を選ぶと、案内の文の場所に「抜き」が来るので、文は消す
+  showActions([cancel], a ? "" : HINT[m]);
+  const r = a && painted ? overPickedRect(painted.anchors, picked, 1) : null;
+  if (!a || !r) return;
+  const b = button("抜き", () => send(a), { kind: "nuki", action: a, over: "1" });
+  placeAtRect(b, r);
+  $("controls").prepend(b);
 }
 
 /** 局の間で止まっているときの局の番号（なければ null）と、「次の局へ」を押した局 */
@@ -360,7 +410,7 @@ function onUpdate(u: GameUpdate): void {
   uses.push(...(u.uses as unknown as DrawnUse[]));
   choices = u.choices;
   over = u.over;
-  bandMode = "dahai";
+  endPick();
   void drain();
 }
 
@@ -482,7 +532,7 @@ function reset(): void {
   sent = [];
   rejected = [];
   flashes.clear();
-  bandMode = "dahai";
+  endPick();
   $("end").hidden = true;
   for (const id of ["menu", "leave"]) $(id).hidden = true;
   showError(null);
@@ -547,8 +597,8 @@ function setup(): void {
     t = window.setTimeout(() => {
       fit();
       draw(false);
-      // 描き直すと牌の印と押せる区画も作り直しになる
-      wireBand();
+      // 描き直すと、牌の印・押せる区画・選んだ牌の上のボタンも作り直しになる
+      if (!drawing) showControls();
     }, 60);
   });
   fit();
@@ -567,7 +617,9 @@ declare global {
       lines(): Record<string, unknown>[];
       sent(): string[];
       rejected(): string[];
-      bandMode(): BandMode;
+      /** 選ぶモード（なければ null）と、選んだ牌のキー */
+      mode(): PickMode | null;
+      picked(): string[];
       /** 局を進める側に、選択肢を通さずに行動を送る（拒むことの確かめ用） */
       rawAct(action: string): void;
       fullLog(): Promise<string>;
@@ -609,7 +661,8 @@ window.__game = {
   lines: () => lines,
   sent: () => sent,
   rejected: () => rejected,
-  bandMode: () => bandMode,
+  mode: () => mode,
+  picked: () => picked,
   rawAct: (a) => client.act(a),
   fullLog,
   selfplay: (g, s, seats, length) => client.selfplay(g, s, seats, MODEL_BASE, length),

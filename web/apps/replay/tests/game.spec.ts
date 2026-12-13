@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Page, expect, test } from "@playwright/test";
+import { perform } from "./game-actions";
 
 interface Scenario {
   name: string;
@@ -55,31 +56,6 @@ async function open(page: Page, query: string): Promise<string[]> {
 }
 
 const choices = (page: Page) => page.evaluate(() => window.__game.choices());
-
-/** 人の行動を 1 つ、画面の操作で送る（打牌は帯の区画、立直・北抜きはボタンの後に帯、ほかはボタン） */
-async function perform(page: Page, action: string): Promise<void> {
-  const before = await page.evaluate(() => window.__game.sent().length);
-  const slot = (a: string) => page.locator(`#table .slot[data-action="${a}"][data-enabled="1"]`).first();
-  if (action.startsWith("dahai:")) {
-    await slot(action).click();
-  } else if (action.startsWith("reach:")) {
-    await page.locator('#controls button[data-mode="reach"]').click();
-    expect(await page.evaluate(() => window.__game.bandMode())).toBe("reach");
-    await slot(`dahai:${action.slice("reach:".length)}`).click();
-  } else if (action === "kita" || action === "kita:tsumogiri") {
-    const both = page.locator('#controls button[data-mode="kita"]');
-    if ((await both.count()) > 0) {
-      await both.click();
-      await slot(action === "kita" ? "dahai:N" : "dahai:N:tsumogiri").click();
-    } else {
-      await page.locator(`#controls button[data-action="${action}"]`).click();
-    }
-  } else {
-    await page.locator(`#controls button[data-action="${action}"]`).click();
-  }
-  await expect.poll(() => page.evaluate(() => window.__game.sent().length)).toBe(before + 1);
-  expect(await page.evaluate(() => window.__game.sent().at(-1))).toBe(action);
-}
 
 /** 局面の人の行動の列を最後まで送る。each(行動, その時の選択肢) で途中を確かめる */
 async function play(page: Page, s: Scenario, each?: (action: string, ch: string[]) => Promise<void>): Promise<void> {
@@ -142,7 +118,7 @@ test("pass: a pon is offered with a pass button, and passing does not pon", asyn
   let checked = false;
   await play(page, s, async (a, ch) => {
     if (a === "pass" && ch.some((c) => c.startsWith("pon:")) && !checked) {
-      await expect(page.locator('#controls button[data-action^="pon:"]')).toBeVisible();
+      await expect(page.locator('#controls button[data-kind="pon"]')).toBeVisible();
       await expect(page.locator('#controls button[data-action="pass"]')).toHaveText("スキップ");
       checked = true;
     }
@@ -159,7 +135,7 @@ for (const [name, tsumogiri] of [["kita_drawn", true], ["kita_hand", false]] as 
     let both = false;
     await play(page, s, async (a, ch) => {
       if (!both && ch.includes("kita") && ch.includes("kita:tsumogiri")) {
-        await expect(page.locator('#controls button[data-mode="kita"]')).toHaveText("抜き");
+        await expect(page.locator('#controls button[data-mode="nuki"]')).toHaveText("抜き");
         both = true;
       }
     });

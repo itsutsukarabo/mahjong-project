@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Page, expect, test } from "@playwright/test";
+import { perform } from "./game-actions";
 import type { Meld, TableView } from "@mj/log-types";
 
 test.beforeEach(({}, info) => {
@@ -152,10 +153,7 @@ test("riichi: choosing the tile dims the others and lights the line under the on
   for (const a of s.actions) {
     await settle(page);
     if (a.startsWith("reach:")) break;
-    const n = await page.evaluate(() => window.__game.sent().length);
-    if (a.startsWith("dahai:")) await page.locator(`#table .slot[data-action="${a}"][data-enabled="1"]`).first().click();
-    else await page.locator(`#controls button[data-action="${a}"]`).click();
-    await page.waitForFunction((k) => window.__game.sent().length > k, n);
+    await perform(page, a);
   }
   await page.mouse.move(5, 1000); // 指を合わせた牌は浮くので、外してから測る
   const tiles = await measure(page);
@@ -230,11 +228,7 @@ test("the result window sits on the centre of the table, inside the screen, abov
       await settle(page);
       if (await page.evaluate(() => window.__game.over())) break;
       const i = await page.evaluate(() => window.__game.sent().length);
-      const a = s.actions[i]!;
-      if (a.startsWith("reach:")) await page.locator('#controls button[data-mode="reach"]').click();
-      const tile = a.replace(/^reach:/, "dahai:");
-      await (tile.startsWith("dahai:") ? page.locator(`#table .slot[data-action="${tile}"][data-enabled="1"]`).first() : page.locator(`#controls button[data-action="${a}"]`)).click();
-      await page.waitForFunction((k) => window.__game.sent().length > k, i);
+      await perform(page, s.actions[i]!);
     }
     const r = await page.evaluate(() => {
       const o = document.getElementById("screen")!.getBoundingClientRect();
