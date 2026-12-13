@@ -375,6 +375,17 @@ impl Observer {
         choices: &[Action],
         reward: &RewardInput,
     ) -> Observation {
+        self.observe_state(events, seat, choices, reward).0
+    }
+
+    /// `observe` と、なぞった局の状態（OBS_V2 の足した配列を同じ状態から作る）
+    fn observe_state(
+        &self,
+        events: &[Event],
+        seat: u8,
+        choices: &[Action],
+        reward: &RewardInput,
+    ) -> (Observation, State) {
         let view = seat_view(&self.rules, events, seat);
         let (critic, aux) = self.hidden(events, seat);
         let (st, tokens) = self.replay(&view, seat);
@@ -385,7 +396,7 @@ impl Observer {
             facts(&st, seat, self.rules.points.noten_penalty_total);
         // self 区画の先頭は (シャンテン数 + 1) / 8（小さな整数なので f32 で正確に戻せる）
         let shanten = (policy[N_HAND] * 8.0 - 1.0).round() as i8;
-        Observation {
+        let o = Observation {
             shanten,
             policy,
             events: tokens,
@@ -401,7 +412,8 @@ impl Observer {
             opp_facts,
             opp_facts_ext,
             table_facts,
-        }
+        };
+        (o, st)
     }
 
     /// D-105：候補ごとの後の形の待ち（[`CAND_WAIT_SLOTS`]）

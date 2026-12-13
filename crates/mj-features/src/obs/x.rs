@@ -90,12 +90,29 @@ impl Observer {
         let view = seat_view(&self.rules, events, seat);
         let (st, tokens) = self.replay(&view, seat);
         debug_assert_eq!(st.token_red.len(), tokens.len());
-        let v = self.view_of(&st, seat);
+        self.x_from_state(&st, seat, choices)
+    }
+
+    /// 今の観測と足した配列を、イベント列を 1 回なぞって両方作る（`observe` と `observe_x` を別に呼んだときと同じ値）
+    pub fn observe_with_x(
+        &self,
+        events: &[Event],
+        seat: u8,
+        choices: &[Action],
+        reward: &RewardInput,
+    ) -> (Observation, ObservationX) {
+        let (o, st) = self.observe_state(events, seat, choices, reward);
+        let x = self.x_from_state(&st, seat, choices);
+        (o, x)
+    }
+
+    fn x_from_state(&self, st: &State, seat: u8, choices: &[Action]) -> ObservationX {
+        let v = self.view_of(st, seat);
         ObservationX {
-            state_x: self.state_x(&st, &v, seat),
+            state_x: self.state_x(st, &v, seat),
             events_x: st.token_red.clone(),
-            tile_x: self.tile_x(&st, &v, seat, choices),
-            act_x: self.act_x(&st, &v, seat, choices),
+            tile_x: self.tile_x(st, &v, seat, choices),
+            act_x: self.act_x(st, &v, seat, choices),
         }
     }
 

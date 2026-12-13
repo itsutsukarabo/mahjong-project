@@ -6,6 +6,8 @@
 //! - 打ち手は mj-bots の RuleBot（同じ引数なら同じ結果）
 //! - 長さは席視点のイベント列のトークン数（局の終わりの時点。判断ポイントの観測はその途中までの長さ）
 //! - 時間は判断ポイントごとの `Observer::observe` だけを測る（1スレッド）
+//! - `--x`：観測の新しい版の足した配列（`Observer::observe_x`、OBS_V2_PLAN）の時間も別に測る（上の時間と指紋は変えない。
+//!   比べは同じ実行の中の比で見る：OBS_V2_PLAN §7 の 7）
 
 use mj_bots::RuleBot;
 use mj_core::event::Event;
@@ -32,6 +34,9 @@ fn main() {
     let rules_name = get("--rules", "tenhou-sanma");
     let games: u64 = get("--games", "1000").parse().unwrap();
     let seed: u64 = get("--seed", "1").parse().unwrap();
+    let with_x = args.iter().any(|a| a == "--x");
+    let mut x_time = Duration::ZERO;
+    let mut digest_x = 0xcbf2_9ce4_8422_2325u64;
     let rules = match rules_name.as_str() {
         "tenhou-sanma" => presets::tenhou_sanma(),
         "mjsoul-sanma" => presets::mjsoul_sanma(),
@@ -73,6 +78,16 @@ fn main() {
                 for x in &o.cand_x {
                     digest_cand = fnv(digest_cand, u64::from(x.to_bits()));
                 }
+                if with_x {
+                    // 1 回なぞって両方作る形（mj-py が使う形）の時間 − `observe` だけの時間 ＝ 足した配列の分
+                    let t1 = Instant::now();
+                    let (o2, ox) = obs.observe_with_x(k.events(), d.seat, &d.choices, &reward);
+                    x_time += t1.elapsed();
+                    assert_eq!(o2, o);
+                    for x in ox.state_x.iter().chain(&ox.tile_x).chain(&ox.act_x) {
+                        digest_x = fnv(digest_x, u64::from(x.to_bits()));
+                    }
+                }
                 acts.push((d.seat, bot.choose(k, d)));
             }
             g.step(&acts).expect("legal");
@@ -109,6 +124,13 @@ fn main() {
         "observe(): {n_obs} observations, {:.2} us each (1 thread), digest {digest:016x} cand_x digest {digest_cand:016x}",
         obs_time.as_secs_f64() * 1e6 / n_obs as f64
     );
+    if with_x {
+        println!(
+            "observe_with_x(): {:.2} us each (1 thread), added by the new arrays {:+.1}%, digest {digest_x:016x}",
+            x_time.as_secs_f64() * 1e6 / n_obs as f64,
+            (x_time.as_secs_f64() / obs_time.as_secs_f64() - 1.0) * 100.0
+        );
+    }
     let l = obs.layout();
     println!(
         "layout: {:?} policy={} critic={}",
