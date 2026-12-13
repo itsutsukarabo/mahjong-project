@@ -547,6 +547,25 @@ D-171 のとおり。考え方：抜き牌はなかった牌とみなし、補�
   `yaku.han` は整数なので、今の卓でも 0 でない（0.2・0.1・0.3・0.2・0.2・0.2）
 - まだ：役満の翻（40・30）・`han_linear` の点・数え役満の扱い（点数の区切り）。新しい役の id は牌譜の `hora.yaku[].id` に出る（フィーバーのルールだけ。§12.2）
 
+### 12.1c 3 つ目の区切り：点数とレーキ（済み。オーナー 2026-12-14：牌譜の形式は 0.6 のまま〔案 A〕）
+- キー（ADDED_KEYS、既定は今の動作）：`points.scoring`（`fu_han`／`han_linear`）、`points.ron_per_han`（2）・`points.tsumo_each_per_han`（1）・`points.one_han_promote_to`（0。フィーバー 10）、
+  `yakuman.han_value`（40）・`yakuman.suuankou_han`（30）、`yaku.riichi_only_ron_yakuman`（false。フィーバー true）、新しい区画 `rake`：`mode`（`none`／`income_tens`）・`min`（1）・`unit`（10）・`max`（4）。
+  §4.2 の案の `points.linear.*` は平らなキー（`points.ron_per_han` など）にした。`per_hit`（アリスのヒット）は段 F1-3 で足す
+- 点数（`yaku::linear_han`・`yakuman_base`、`score::hora_deltas`）：`han_linear` では「基本点」の代わりに翻を持ち、ロン ＝ 翻 × `ron_per_han`、ツモ ＝ 支払う人それぞれ 翻 × `tsumo_each_per_han`
+  （親の差・切り上げ・`points.tsumo_payment` なし）。翻の合計（ドラを含む）が 1 なら `one_han_promote_to`（リーチのみは昇格しない）。役満は `han_value`、四暗刻（単騎でない）だけなら `suuankou_han`、ドラは足さない（Q-A17）。
+  包：ロンは対象の額の半分（`pao_ron_split`）、ツモは包の人が全額（今の仕組みのまま）
+- リーチのみの出和了（ロンで、翻の合計が 1 で役が立直だけ）は役満 `riichi_only`。アリスで 1 ヒットしたら 1 翻に戻すのは段 F1-3
+- レーキ（`kyoku.rs` の局の終わり）：局の始めからの持ち点の増え（収入）が正の人が min(max(収入 ÷ `unit`, `min`), `max`) を払い、持ち点から引く（誰も受け取らない）。`KyokuEnd.rake`（牌譜 `kyoku_end.rake`、レーキのあるルールだけ）。
+  フィーバー中の人のレーキ（`rake.fever_*`、Q-B4）は段 F1-4
+- 牌譜（了解済みの範囲、LOG_FORMAT §4.1 の注）：`kyoku_end.rake`、`han_linear` の `hora.fu = 0`・`limit`、新しい役の id（`riichi_only` を足した）。`schema.rs` の `KyokuEnd.rake` と TS の型（`KyokuEnd.ts`）を同じコミットで作り直した
+- テスト：`crates/mj-core/tests/f12_score.rs`（6 本：手で数えた和了の表〔タンヤオのみ 20 点・タンヤオ＋ドラ 1・リーチ＋ドラ 1・リーチのみのロン 80 点・リーチのみのツモ・四暗刻 30・単騎 40・7m を 9m にしたチャンタ・国士無双・大三元＋ドラ 3〕、キーの値、包、レーキの区切り 19・20・29・39・40 点、局の中の和了のレーキと持ち点、天鳳三麻は今の点数）、
+  `selfplay.rs`（点数の合計の式をレーキ込みにし、レーキのないルールでは払ったレーキが 0 で今の式と同じ。フィーバーの予定の値の自己対戦で式が保たれる）、`crates/mj-log/tests/f12_score_log.rs`（2 本：`han_linear`・レーキの牌譜が検査・再生を通り局ごとに式が保たれる〔8 対局、和了 53・うち役満 3、レーキ計 289 点〕、天鳳三麻の牌譜に `rake` がない）
+- テストが効くこと：昇格を外す → 2 本、レーキを持ち点から引かない → 1 本落ちる
+- 今の卓が変わらないこと（実測）：各 1000 対局の判断・イベントの数は同じ。指紋はイベントの Debug 表示に `rake: None` が足されたので変わる（天鳳三麻 `7f3ab97c2c724b17`）が、その欄を除くと前と同じ
+  （天鳳三麻 `e4f48cf4f74e8055`、雀魂三麻 `3e1346bfbffd2df3`、四麻 `783ea64ab0cc186c`）。牌譜は golden テストで 1 バイトも同じ
+- `rules_ext`：43 → 56 次元（`points` の 5〔先頭〕、`yaku.riichi_only_ron_yakuman` 1、`yakuman` の 2、`rake` の 5）。今の卓でも 0 でない値がある（使わないキーの既定：1 翻あたりの点・役満の翻・レーキの数）
+- まだ：流し役満（`ryukyoku.reason = nagashi_yakuman`、7m を 9m として数える）は 4 つ目の区切り。終局の精算（`game_end.settlement`。レーキで合計が始めの合計より少なくなる）とフィーバーの返し点・順位点は段 F1-4・F1-5
+
 ### 12.2 2 つ目からの区切りで牌譜に触る所（先に報告。LOG_FORMAT・mj-log は重なりの所）
 - `kyoku_end.rake`（§4.2。レーキの欄、int[人数]）と、牌譜の検査の「点数の合計」の式。`mj-log/src/schema.rs` を変えるので、TS の型（`web/packages/log-types` の生成物、D-159）も作り直す
 - `ryukyoku.reason` の新しい値（流し役満。案：`nagashi_yakuman`）
