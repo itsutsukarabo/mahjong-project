@@ -1,0 +1,20 @@
+{
+  "name": "@mj/fonts",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "同梱の字体（Noto Sans JP、SIL OFL 1.1）。ネットにつながらない画面（Electron）でも同じ字で描く。読み込むのは useBundledFont を呼んだ画面だけ（docs/spec/ASSETS.md）",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.4",
+    "typescript": "5.9.3",
+    "vitest": "3.2.7",
+    "@mj/credits": "workspace:*"
+  }
+}

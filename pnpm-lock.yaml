@@ -34,6 +34,9 @@ importers:
       '@mj/engine':
         specifier: workspace:*
         version: link:../../packages/engine
+      '@mj/fonts':
+        specifier: workspace:*
+        version: link:../../packages/fonts
       '@mj/log-types':
         specifier: workspace:*
         version: link:../../packages/log-types
@@ -149,6 +152,21 @@ importers:
         specifier: 1.31.1
         version: 1.31.1
     devDependencies:
+      '@types/node':
+        specifier: 24.19.4
+        version: 24.19.4
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
+      vitest:
+        specifier: 3.2.7
+        version: 3.2.7(@types/node@24.19.4)
+
+  web/packages/fonts:
+    devDependencies:
+      '@mj/credits':
+        specifier: workspace:*
+        version: link:../credits
       '@types/node':
         specifier: 24.19.4
         version: 24.19.4

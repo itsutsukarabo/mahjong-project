@@ -44,12 +44,14 @@
 - 表記の文：効果音：Versilian Community Sample Library（Versilian Studios、CC0 1.0）
 
 ### font-noto-sans-jp
-- 何に使っているか：字体（配信画面の文字。画面には同梱せず、配信の PC の Windows に入っている字体 `NotoSansJP-VF.ttf` を使う。入っていない PC では Yu Gothic UI・メイリオになる）
+- 何に使っているか：字体（画面の文字）。配信・牌譜再生・対戦の画面は、今は PC に入っている字体を使う（配信の PC の Windows の `NotoSansJP-VF.ttf`。入っていない PC では Yu Gothic UI・メイリオ）。
+  ネットにつながらない画面（Electron のアプリ）のために、同梱の字体も置く（2026-12-14、GAME_UI §8.4-6）：`web/packages/fonts/files/NotoSansJP-wght400-900.woff2`（**4.37 MB**。google/fonts の `NotoSansJP[wght].ttf` の太さの軸を 400〜900 に絞った woff2。字は全部残す）、使用許諾の文 `OFL-NotoSansJP.txt`、出どころ `SOURCE.md`。
+  読み込むのは `@mj/fonts` の `useBundledFont()` を呼んだ画面だけ（字体の名前 "Noto Sans JP" で足し、`Noto Sans CJK JP` のない PC では同梱の字で描く）。呼ばない画面の見た目は変わらない。Google Fonts からは読み込んでいない（今も前も）
 - 名前：Noto Sans JP
 - 作者：Google
 - 使用許諾：SIL Open Font License 1.1（notofonts/noto-cjk の `Sans/LICENSE`、google/fonts の `ofl/notosansjp/METADATA.pb` の `license: "OFL"`）
 - 配布元：https://fonts.google.com/noto/specimen/Noto+Sans+JP
-- 取得日：2026-12-11（使用許諾を配布元の文書で確かめた日。ファイルは取得していない）
+- 取得日：2026-12-14（同梱のファイルを google/fonts の `ofl/notosansjp` から取得。最後のコミット `66a36c8`、2026-03-25。使用許諾は 2026-12-11 に確かめた）
 - 表記の文：字体：Noto Sans JP（Google、SIL Open Font License 1.1）
 
 ## 既定では使わない素材（画面の表記には出さない）

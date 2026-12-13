@@ -510,3 +510,32 @@ test("the line under the own hand: 6px by default, none with selfLine 0, and the
   expect(got.bad).toEqual(["refused", "refused", "refused"]);
   expect(errors).toEqual([]);
 });
+
+// 同梱の字体（@mj/fonts、GAME_UI §8.4-6）：?font=bundled のときだけ、ネットに出ずに同梱の woff2 を読み、"Noto Sans JP" として使える。
+// 呼ばない画面（既定）は字体のファイルを読まない（今の見た目のまま）
+test("the bundled font: loaded from the app's own files only when asked, with no network", async ({ page }) => {
+  const fonts: string[] = [];
+  const outside: string[] = [];
+  await page.route("**/*", (route) => {
+    const u = new URL(route.request().url());
+    if (u.hostname !== "localhost" && u.hostname !== "127.0.0.1") {
+      outside.push(u.href);
+      return route.abort();
+    }
+    if (u.pathname.endsWith(".woff2")) fonts.push(u.pathname);
+    return route.continue();
+  });
+  const errors = await open(page, "view=0&scene=start");
+  expect(fonts).toEqual([]);
+  await open(page, "view=0&scene=start&font=bundled");
+  expect(await page.evaluate(() => document.body.dataset.font)).toBe("true");
+  expect(fonts.length).toBe(1);
+  expect(fonts[0]).toMatch(/^\/assets\/NotoSansJP-wght400-900-[\w-]+\.woff2$/);
+  const faces = await page.evaluate(() =>
+    [...document.fonts].filter((f) => f.family.replace(/"/g, "") === "Noto Sans JP").map((f) => `${f.status} ${f.weight}`),
+  );
+  expect(faces).toEqual(["loaded 400 900"]);
+  expect(await page.evaluate(() => document.fonts.check('700 16px "Noto Sans JP"', "東南西北"))).toBe(true);
+  expect(outside).toEqual([]);
+  expect(errors).toEqual([]);
+});
