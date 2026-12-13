@@ -32,6 +32,15 @@ release() {
   TOKEN=""
 }
 
+# プロセスとその子孫の PID（深い方から）。pgrep がなければ自分だけ
+tree_of() {
+  local c
+  if command -v pgrep >/dev/null 2>&1; then
+    for c in $(pgrep -P "$1"); do tree_of "$c"; done
+  fi
+  echo "$1"
+}
+
 # 止められたとき：先に子（git push・検査）を止める。鍵を返した後に push が通らないように
 stop() {
   trap '' INT TERM HUP
@@ -41,7 +50,8 @@ stop() {
     if [ -n "$w" ] && command -v taskkill >/dev/null 2>&1; then
       MSYS_NO_PATHCONV=1 taskkill /T /F /PID "$w" >/dev/null 2>&1
     fi
-    kill -TERM "$CHILD" 2>/dev/null
+    # Linux など taskkill のない所：子の下の孫（git push・フック・検査）まで止める
+    kill -TERM $(tree_of "$CHILD") 2>/dev/null
     wait "$CHILD" 2>/dev/null
   fi
   say "途中で止められました"
