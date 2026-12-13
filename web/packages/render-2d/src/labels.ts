@@ -66,6 +66,14 @@ export const YAKU_JA: Record<string, string> = {
   aka: "赤ドラ",
   ura: "裏ドラ",
   kita: "抜きドラ",
+  // フィーバーのルールの役（2026-12-14、フィーバーのセッションの依頼。フィーバーのルールの牌譜の hora.yaku[].id にだけ出る）
+  chiitoi_quads: "七対子 4 枚使い",
+  red_seven: "赤 7",
+  rainbow_seven: "虹 7",
+  chiitoi_three_quads: "4 枚使い 3 種の七対子",
+  sevens_doukou: "7 の三色同刻",
+  daisharin: "大車輪",
+  manzu_honitsu: "萬子のホンイツ",
 };
 
 /** ドラの類（結果の窓で、役と分けて翻数を出す） */

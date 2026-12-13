@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Hora } from "@mj/log-types";
-import { limitName } from "../src/labels";
+import { YAKU_JA, limitName } from "../src/labels";
 
 const hora = (han: number, fu: number, yakuman = 0, limit?: string, yaku: Hora["yaku"] = []): Hora => ({
   actor: 0, target: 1, pai: "1m", hand: { tehai: [], melds: [] }, yaku, han, fu, yakuman,
@@ -25,5 +25,19 @@ describe("limitName", () => {
     expect(limitName(hora(7, 30))).toBe("跳満");
     expect(limitName(hora(13, 30, 1))).toBe("数え役満");
     expect(limitName(hora(0, 0, 1, undefined, [{ id: "daisangen", yakuman: 1 }]))).toBe("役満");
+  });
+});
+
+describe("YAKU_JA", () => {
+  it("has the display names of the fever yaku (2026-12-14), and the old names stay", () => {
+    expect({
+      chiitoi_quads: YAKU_JA.chiitoi_quads, red_seven: YAKU_JA.red_seven, rainbow_seven: YAKU_JA.rainbow_seven, chiitoi_three_quads: YAKU_JA.chiitoi_three_quads,
+      sevens_doukou: YAKU_JA.sevens_doukou, daisharin: YAKU_JA.daisharin, manzu_honitsu: YAKU_JA.manzu_honitsu,
+    }).toEqual({
+      chiitoi_quads: "七対子 4 枚使い", red_seven: "赤 7", rainbow_seven: "虹 7", chiitoi_three_quads: "4 枚使い 3 種の七対子",
+      sevens_doukou: "7 の三色同刻", daisharin: "大車輪", manzu_honitsu: "萬子のホンイツ",
+    });
+    expect([YAKU_JA.riichi, YAKU_JA.chiitoitsu, YAKU_JA.honitsu, YAKU_JA.kita, YAKU_JA.daisangen]).toEqual(["立直", "七対子", "混一色", "抜きドラ", "大三元"]);
+    expect(Object.keys(YAKU_JA).length).toBe(new Set(Object.values(YAKU_JA)).size);
   });
 });
