@@ -28,6 +28,9 @@ importers:
 
   web/apps/replay:
     dependencies:
+      '@mj/audio':
+        specifier: workspace:*
+        version: link:../../packages/audio
       '@mj/engine':
         specifier: workspace:*
         version: link:../../packages/engine

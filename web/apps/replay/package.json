@@ -13,6 +13,7 @@
     "e2e": "playwright test"
   },
   "dependencies": {
+    "@mj/audio": "workspace:*",
     "@mj/engine": "workspace:*",
     "@mj/log-types": "workspace:*",
     "@mj/render-2d": "workspace:*",
