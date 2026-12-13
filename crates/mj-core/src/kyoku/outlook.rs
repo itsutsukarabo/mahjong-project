@@ -1,0 +1,866 @@
+//! 観測の新しい版（OBS_V2_PLAN、D-170・D-171）のための、席から見た計算。[`analysis`](super::analysis) の横に足した
+//! （今の関数は変えない。今の観測は 1 ビットも変わらない）。
+//!
+//! - 役ごとの「あと何枚」（[`SeatView::yaku_distance`]、OBS_V2_PLAN §3）
+//! - 和了したときの順位の条件（[`SeatView::win_outlook`]・[`SeatView::win_now`]、§2.4）
+//! - 役を見たポンの先読み（[`SeatView::pon_yaku_lookahead`]、§2.3）
+//!
+//! どれも見えている情報（[`SeatView`]）と卓の状態（[`TableView`]）だけから計算する。和了の判定・役・点数・支払い・局の後の進み方は
+//! エンジンと同じ関数（`yaku::evaluate`・`score::hora_deltas`・`game::after_kyoku`）を呼ぶ。
+
+#![allow(clippy::needless_range_loop)] // 牌の種類・道の番号で複数の配列を同時に引く
+
+use super::*;
+use crate::game::{AfterKyoku, KyokuResult, TableState, after_kyoku, ranks};
+use crate::shanten::{ShantenCalc, shanten_chiitoi, shanten_kokushi};
+
+/// 役ごとの「あと何枚」の並び（OBS_V2_PLAN §3、◆ の決定 2026-12-13：一気通貫・三暗刻・小三元を足す）
+pub const YAKU_DIST_NAMES: [&str; 13] = [
+    "tanyao",
+    "yakuhai",
+    "yakuhai_pairs",
+    "toitoi",
+    "honitsu",
+    "chinitsu",
+    "chiitoi",
+    "kokushi",
+    "daisangen",
+    "suuankou",
+    "ittsu",
+    "sanankou",
+    "shousangen",
+];
+/// [`YAKU_DIST_NAMES`] の数
+pub const YAKU_DIST: usize = YAKU_DIST_NAMES.len();
+/// その役にもう届かない（副露・ルールで形が作れない）ときの値
+pub const YAKU_IMPOSSIBLE: i8 = 9;
+
+/// 和了の道の数（ツモ ＋ 相手ごとのロン。相対の席 1〜3、三麻の 4 つ目は空き）
+pub const WIN_WAYS: usize = 4;
+/// 道ごとの順位の条件の数（[`RankStats`]）
+pub const RANK_STATS: usize = 5;
+
+/// 局の始めの卓の状態と、今の持ち点・供託（判断の時点）。席から見える
+#[derive(Debug, Clone, PartialEq)]
+pub struct TableView {
+    /// 局の始めの状態（`after_kyoku` に渡す）
+    pub start: TableState,
+    /// 今の持ち点（成立した立直の棒を引いた後）
+    pub scores: Vec<i32>,
+    /// 今の供託の本数
+    pub kyotaku: u32,
+    /// 自分の席
+    pub seat: u8,
+}
+
+/// 1 つの道（ツモか、ある相手からのロン）の順位の条件（待ちの牌の見えない枚数で重み付けした平均。役がなく和了できない牌は
+/// 「和了しない」として、順位は今のまま・半荘は終わらないとして数える）
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct RankStats {
+    /// 局の後（終わるなら最終）の順位が今より上がる割合
+    pub up: f32,
+    /// 下がる割合
+    pub down: f32,
+    /// その和了で半荘が終わる割合
+    pub ends: f32,
+    /// 和了した後の順位の期待値（1 始まり）
+    pub rank: f32,
+    /// すぐ上の人との点差の残り / 10000（1 位なら 0）
+    pub gap_above: f32,
+}
+
+impl RankStats {
+    pub fn to_vec(self) -> [f32; RANK_STATS] {
+        [self.up, self.down, self.ends, self.rank, self.gap_above]
+    }
+}
+
+/// 1 つの和了の結果（本物の点数・本物の道。ロン・ツモの判断の `act_x`）
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WinNow {
+    /// 和了者が受け取る点（本場・供託を含む）
+    pub gain: i32,
+    pub yakuman: bool,
+    /// 点数の区分（`yaku::Limit` の順の番号 0〜5：満貫未満・満貫・跳満・倍満・三倍満・役満）
+    pub limit_class: u8,
+    /// その和了で半荘が終わるか
+    pub ends: bool,
+    /// 局の後（終わるなら最終）の順位
+    pub rank_after: u8,
+    /// 今の順位からの変化（正なら上がる）
+    pub rank_change: i8,
+    /// 局の後のすぐ上の人との点差（1 位なら 0）
+    pub gap_above: i32,
+    /// 局の後のすぐ下の人との点差（最下位なら 0）
+    pub gap_below: i32,
+}
+
+/// 役を見たポンの先読み（OBS_V2_PLAN §2.3）
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct PonYakuLook {
+    /// 鳴いた後に役があるか（役牌の刻子、喰いタンの形、手の中の役牌の暗刻）
+    pub yaku: bool,
+    /// 役がある打牌の中で一番良いもの（なければ全部の中で一番良いもの）の後のシャンテン数
+    pub shanten: i8,
+    pub ukeire: u8,
+    /// その打牌の後が聴牌なら、役の付く待ちの見えない枚数
+    pub dama_remaining: u8,
+    /// その打牌の後が聴牌なら、ダマの点数（待ちの見えない枚数で重み付けした平均）
+    pub dama_points: f32,
+    /// 鳴いた後に、立直者全員に現物の牌の手の中の枚数（立直者がいなければ 0）
+    pub safe_tiles: u8,
+}
+
+/// `yaku::Limit` → 0〜5（満貫未満・満貫・跳満・倍満・三倍満・役満）
+pub fn limit_class(l: crate::yaku::Limit) -> u8 {
+    use crate::yaku::Limit;
+    match l {
+        Limit::None => 0,
+        Limit::Mangan => 1,
+        Limit::Haneman => 2,
+        Limit::Baiman => 3,
+        Limit::Sanbaiman => 4,
+        _ => 5,
+    }
+}
+
+fn simple(i: usize) -> bool {
+    i < 27 && (1..=7).contains(&(i % 9))
+}
+
+fn dragon(i: usize) -> bool {
+    (31..=33).contains(&i)
+}
+
+/// 手の牌の数を合わせた（不足を引く牌として数える）、決まった形を先に取った後のシャンテン数。
+/// `need`：先に取る牌の枚数（種類ごと）、`sets`：それで作る面子の数。足りない牌は引く枚数として足す
+fn forced(calc: &ShantenCalc, hand: &KindCounts, melds: u8, need: &KindCounts, sets: u8) -> i8 {
+    if melds + sets > 4 {
+        return YAKU_IMPOSSIBLE;
+    }
+    let mut rest = *hand;
+    let mut missing = 0i32;
+    for k in 0..NUM_KINDS {
+        let take = rest[k].min(need[k]);
+        missing += i32::from(need[k] - take);
+        rest[k] -= take;
+    }
+    (i32::from(calc.shanten_standard(&rest, melds + sets)) + missing)
+        .min(i32::from(YAKU_IMPOSSIBLE)) as i8
+}
+
+/// 面子だけ（雀頭を除く）を作る形のシャンテン数：雀頭の分の牌を、ほかと面子にならない字牌の対子として足して数える
+fn sets_only(calc: &ShantenCalc, hand: &KindCounts, melds: u8) -> i8 {
+    let mut h = *hand;
+    let x = (27..NUM_KINDS).find(|&k| h[k] == 0);
+    match x {
+        Some(x) => {
+            h[x] = 2;
+            calc.shanten_standard(&h, melds)
+        }
+        None => YAKU_IMPOSSIBLE,
+    }
+}
+
+/// 対々和の形（`m` 個の刻子・槓子がすでにある）のシャンテン数。手の中で (4 − m) 個の刻子と雀頭を作る
+fn toitoi_shanten(hand: &KindCounts, m: u8) -> i8 {
+    if m > 4 {
+        return YAKU_IMPOSSIBLE;
+    }
+    let t = usize::from(4 - m);
+    let mut c: Vec<u8> = hand.iter().map(|&x| x.min(3)).collect();
+    c.sort_unstable_by(|a, b| b.cmp(a));
+    // 雀頭に使う種類を上から t+1 個のどれか（か、まだ持っていない種類）として、残りの上から t 個を刻子にする
+    let mut best = i32::MAX;
+    for h in 0..=(t + 1).min(c.len()) {
+        let head = c.get(h).copied().unwrap_or(0);
+        let mut cost = i32::from(2 - head.min(2));
+        let mut used = 0;
+        for (i, &x) in c.iter().enumerate() {
+            if used == t {
+                break;
+            }
+            if i == h {
+                continue;
+            }
+            cost += i32::from(3 - x);
+            used += 1;
+        }
+        cost += 3 * (t - used) as i32;
+        best = best.min(cost);
+    }
+    (best - 1).min(i32::from(YAKU_IMPOSSIBLE)) as i8
+}
+
+impl SeatView {
+    fn yakuhai_kind(&self, k: usize) -> bool {
+        k >= 31 || k == self.bakaze.index() || k == self.jikaze.index()
+    }
+
+    /// 役ごとの「あと何枚」（OBS_V2_PLAN §3）：その役の形だけを目指したときの、聴牌までの枚数（シャンテン数）。並びは [`YAKU_DIST_NAMES`]。
+    /// `hand` は手の中の牌（3n+1 枚か 3n+2 枚。打牌の候補ごとには切った後の 3n+1 枚）、副露は `self.sets`。
+    /// 届かない役は [`YAKU_IMPOSSIBLE`]。`yakuhai_pairs` だけは数（役牌の対子以上の種類の数）
+    pub fn yaku_distance(
+        &self,
+        rules: &Rules,
+        calc: &ShantenCalc,
+        hand: &KindCounts,
+    ) -> [i8; YAKU_DIST] {
+        let mut out = [YAKU_IMPOSSIBLE; YAKU_DIST];
+        let melds = self.sets.len() as u8;
+        let exists = |k: usize| {
+            crate::wall::kind_in_use(rules.tiles.manzu, TileKind::new(k as u8).expect("kind"))
+        };
+        let filtered = |keep: &dyn Fn(usize) -> bool| -> i8 {
+            let mut h = *hand;
+            for (k, x) in h.iter_mut().enumerate() {
+                if !keep(k) {
+                    *x = 0;
+                }
+            }
+            calc.shanten_standard(&h, melds)
+        };
+        let set_kinds: Vec<(OpenKind, usize)> =
+            self.sets.iter().map(|s| (s.kind, s.tile.index())).collect();
+        let open = !self.closed;
+        // タンヤオ（副露があれば喰いタンのルールのときだけ）
+        let sets_simple = set_kinds.iter().all(|&(kd, k)| {
+            if kd == OpenKind::Chi {
+                simple(k) && simple(k + 2)
+            } else {
+                simple(k)
+            }
+        });
+        if (self.closed || rules.calls.kuitan) && sets_simple {
+            out[0] = filtered(&simple);
+        }
+        // 役牌：一番近い 1 つ（副露にあれば今のシャンテン数）と、対子以上の種類の数
+        let yk: Vec<usize> = (27..NUM_KINDS)
+            .filter(|&k| exists(k) && self.yakuhai_kind(k))
+            .collect();
+        if set_kinds
+            .iter()
+            .any(|&(kd, k)| kd != OpenKind::Chi && self.yakuhai_kind(k))
+        {
+            out[1] = calc.shanten_standard(hand, melds);
+        } else {
+            for &k in &yk {
+                let mut need = [0u8; NUM_KINDS];
+                need[k] = 3;
+                out[1] = out[1].min(forced(calc, hand, melds, &need, 1));
+            }
+        }
+        out[2] = yk.iter().filter(|&&k| hand[k] >= 2).count() as i8;
+        // 対々和
+        if set_kinds.iter().all(|&(kd, _)| kd != OpenKind::Chi) {
+            out[3] = toitoi_shanten(hand, melds);
+        }
+        // 混一色・清一色（色ごとの一番近いもの）
+        for s in 0..3usize {
+            let in_suit = |k: usize| k / 9 == s && k < 27;
+            if !(s * 9..s * 9 + 9).any(|k| exists(k) && k % 9 != 0 && k % 9 != 8) {
+                continue; // 三麻の萬子（1・9 だけ）では染め手は作らない
+            }
+            let sets_ok = |honors: bool| {
+                set_kinds
+                    .iter()
+                    .all(|&(_, k)| in_suit(k) || (honors && k >= 27))
+            };
+            if sets_ok(true) {
+                out[4] = out[4].min(filtered(&|k| in_suit(k) || k >= 27));
+            }
+            if sets_ok(false) {
+                out[5] = out[5].min(filtered(&in_suit));
+            }
+        }
+        // 七対子・国士無双（門前だけ）
+        if melds == 0 {
+            out[6] = shanten_chiitoi(hand);
+            out[7] = shanten_kokushi(hand);
+        }
+        // 大三元
+        let dragons_in_sets = set_kinds
+            .iter()
+            .filter(|&&(kd, k)| kd != OpenKind::Chi && dragon(k))
+            .count() as u8;
+        if set_kinds
+            .iter()
+            .all(|&(kd, k)| !dragon(k) || kd != OpenKind::Chi)
+        {
+            let mut need = [0u8; NUM_KINDS];
+            for k in 31..=33 {
+                if !set_kinds.iter().any(|&(_, x)| x == k) {
+                    need[k] = 3;
+                }
+            }
+            out[8] = forced(calc, hand, melds, &need, 3 - dragons_in_sets);
+        }
+        // 四暗刻（門前。暗槓は刻子として数える）
+        if !open {
+            out[9] = toitoi_shanten(hand, melds);
+        }
+        // 一気通貫（色ごとの一番近いもの。チーした 123・456・789 は済み）
+        for s in 0..3usize {
+            if !(s * 9..s * 9 + 9).all(exists) {
+                continue;
+            }
+            let mut need = [0u8; NUM_KINDS];
+            let mut n_sets = 0u8;
+            for start in [0usize, 3, 6] {
+                let k = s * 9 + start;
+                if set_kinds
+                    .iter()
+                    .any(|&(kd, x)| kd == OpenKind::Chi && x == k)
+                {
+                    continue;
+                }
+                n_sets += 1;
+                for d in 0..3 {
+                    need[k + d] = 1;
+                }
+            }
+            out[10] = out[10].min(forced(calc, hand, melds, &need, n_sets));
+        }
+        // 三暗刻：暗槓のほかに、手の中の枚数の多い種類から刻子を取る（上から 5 種類の組み合わせの一番近いもの）
+        let ankans = set_kinds
+            .iter()
+            .filter(|&&(kd, _)| kd == OpenKind::Ankan)
+            .count() as u8;
+        if ankans >= 3 {
+            out[11] = calc.shanten_standard(hand, melds);
+        } else {
+            let want = usize::from(3 - ankans);
+            let mut order: Vec<usize> = (0..NUM_KINDS).filter(|&k| exists(k)).collect();
+            order.sort_by(|&a, &b| hand[b].cmp(&hand[a]).then(a.cmp(&b)));
+            let top: Vec<usize> = order.into_iter().take(5).collect();
+            let mut pick = vec![0usize; want];
+            fn combos(
+                top: &[usize],
+                want: usize,
+                from: usize,
+                pick: &mut Vec<usize>,
+                depth: usize,
+                f: &mut dyn FnMut(&[usize]),
+            ) {
+                if depth == want {
+                    f(pick);
+                    return;
+                }
+                for i in from..top.len() {
+                    pick[depth] = top[i];
+                    combos(top, want, i + 1, pick, depth + 1, f);
+                }
+            }
+            let mut best = YAKU_IMPOSSIBLE;
+            combos(&top, want, 0, &mut pick, 0, &mut |p: &[usize]| {
+                let mut need = [0u8; NUM_KINDS];
+                for &k in p {
+                    need[k] = 3;
+                }
+                best = best.min(forced(calc, hand, melds, &need, want as u8));
+            });
+            out[11] = best;
+        }
+        // 小三元：三元牌の 1 つを雀頭、残り 2 つを刻子（副露にあれば済み）
+        if set_kinds
+            .iter()
+            .filter(|&&(kd, k)| kd != OpenKind::Chi && dragon(k))
+            .count()
+            <= 2
+        {
+            let mut best = YAKU_IMPOSSIBLE;
+            for head in 31..=33usize {
+                if set_kinds.iter().any(|&(_, x)| x == head) {
+                    continue;
+                }
+                let mut rest = *hand;
+                let mut missing = i32::from(2 - rest[head].min(2));
+                rest[head] -= rest[head].min(2);
+                let mut n_sets = 0u8;
+                for k in 31..=33usize {
+                    if k == head || set_kinds.iter().any(|&(_, x)| x == k) {
+                        continue;
+                    }
+                    let take = rest[k].min(3);
+                    missing += i32::from(3 - take);
+                    rest[k] -= take;
+                    n_sets += 1;
+                }
+                if melds + n_sets > 4 {
+                    continue;
+                }
+                let s = i32::from(sets_only(calc, &rest, melds + n_sets)) + missing;
+                best = best.min(s.min(i32::from(YAKU_IMPOSSIBLE)) as i8);
+            }
+            out[12] = best;
+        }
+        out
+    }
+
+    /// 13 枚形の手 `hand` の和了の評価（`tsumo`・`riichi`。一発・裏ドラ・海底などなし）。役がなければ None
+    fn win_eval(
+        &self,
+        rules: &Rules,
+        hand: &KindCounts,
+        w: TileKind,
+        tsumo: bool,
+        riichi: bool,
+        extra_aka: u8,
+    ) -> Option<WinResult> {
+        let mut h = *hand;
+        h[w.index()] += 1;
+        let input = WinInput {
+            rules,
+            hand: h,
+            win_tile: w,
+            sets: &self.sets,
+            tsumo,
+            riichi: if riichi {
+                RiichiKind::Single
+            } else {
+                RiichiKind::None
+            },
+            ippatsu: false,
+            haitei: false,
+            houtei: false,
+            rinshan: false,
+            chankan: false,
+            first_draw: false,
+            oya: self.oya,
+            bakaze: self.bakaze,
+            jikaze: self.jikaze,
+            dora_indicators: &self.dora_indicators,
+            ura_indicators: &[],
+            aka: self.aka + extra_aka,
+            kita: self.kita,
+        };
+        yaku::evaluate(&input).filter(|r| r.yakuman > 0 || r.yaku_han() > 0)
+    }
+
+    /// 和了したときの局の後：(局の後の持ち点、終わるか、局の後か最終の順位)
+    fn settle_win(
+        rules: &Rules,
+        t: &TableView,
+        loser: Option<u8>,
+        base: i64,
+        riichi: bool,
+    ) -> (Vec<i32>, bool, Vec<u8>) {
+        let n = t.scores.len();
+        let me = usize::from(t.seat);
+        let mut scores = t.scores.clone();
+        let mut sticks = t.kyotaku;
+        if riichi {
+            scores[me] -= rules.points.riichi_deposit;
+            sticks += 1;
+        }
+        let ctx = PayCtx {
+            n: n as u8,
+            oya: t.start.oya,
+            honba: t.start.honba,
+        };
+        let (d, _) = score::hora_deltas(rules, ctx, t.seat, loser, base, None, true);
+        for (s, x) in scores.iter_mut().zip(&d) {
+            *s += x;
+        }
+        scores[me] += sticks as i32 * rules.points.riichi_deposit;
+        let oya_won = t.seat == t.start.oya;
+        match after_kyoku(rules, &t.start, &scores, 0, KyokuResult::Hora { oya_won }) {
+            AfterKyoku::End(e) => (e.scores, true, e.ranks),
+            AfterKyoku::Next(_) => {
+                let r = ranks(&scores);
+                (scores, false, r)
+            }
+        }
+    }
+
+    /// 13 枚形の手 `hand` が聴牌のとき、道（ツモ、相対の席 1〜3 のロン）× （ダマ・立直）ごとの順位の条件（OBS_V2_PLAN §2.4）。
+    /// 並びは [道][立直か]。いない席の道と、門前でないときの立直は 0。聴牌でなければ None
+    pub fn win_outlook(
+        &self,
+        rules: &Rules,
+        t: &TableView,
+        hand: &KindCounts,
+    ) -> Option<[[RankStats; 2]; WIN_WAYS]> {
+        let waits = agari::waits(hand, self.closed);
+        if waits == 0 {
+            return None;
+        }
+        let n = t.scores.len() as u8;
+        let unseen = self.unseen();
+        let now = ranks(&t.scores);
+        let me = usize::from(t.seat);
+        let gap = |scores: &[i32], r: &[u8]| -> i32 {
+            let mine = r[me];
+            if mine == 1 {
+                return 0;
+            }
+            let above = (0..scores.len())
+                .find(|&p| r[p] == mine - 1)
+                .expect("rank above");
+            scores[above] - scores[me]
+        };
+        let mut out = [[RankStats::default(); 2]; WIN_WAYS];
+        for way in 0..WIN_WAYS {
+            let loser = match way {
+                0 => None,
+                r if (r as u8) < n => Some((t.seat + r as u8) % n),
+                _ => continue,
+            };
+            for riichi in [false, true] {
+                if riichi && !self.closed {
+                    continue;
+                }
+                let (mut wsum, mut acc) = (0f32, RankStats::default());
+                for w in agari::mask_kinds(waits) {
+                    let c = f32::from(unseen[w.index()]);
+                    if c == 0.0 {
+                        continue;
+                    }
+                    wsum += c;
+                    match self.win_eval(rules, hand, w, loser.is_none(), riichi, 0) {
+                        Some(r) => {
+                            let (scores, ends, rk) =
+                                Self::settle_win(rules, t, loser, r.base, riichi);
+                            acc.up += c * f32::from(u8::from(rk[me] < now[me]));
+                            acc.down += c * f32::from(u8::from(rk[me] > now[me]));
+                            acc.ends += c * f32::from(u8::from(ends));
+                            acc.rank += c * f32::from(rk[me]);
+                            acc.gap_above += c * gap(&scores, &rk) as f32 / 10000.0;
+                        }
+                        None => {
+                            acc.rank += c * f32::from(now[me]);
+                            acc.gap_above += c * gap(&t.scores, &now) as f32 / 10000.0;
+                        }
+                    }
+                }
+                if wsum > 0.0 {
+                    out[way][usize::from(riichi)] = RankStats {
+                        up: acc.up / wsum,
+                        down: acc.down / wsum,
+                        ends: acc.ends / wsum,
+                        rank: acc.rank / wsum,
+                        gap_above: acc.gap_above / wsum,
+                    };
+                }
+            }
+        }
+        Some(out)
+    }
+
+    /// 今の和了の判断（ロン・ツモ）の本物の結果。`hand` は和了牌を含まない手の中の牌、`w` は和了牌、`loser` はロンなら放銃者の席、
+    /// `riichi` は自分が立直しているか、`red_ron` はロンの牌が赤か（ツモの牌は `self.aka` にもう入っている）。一発・海底・嶺上・槍槓・裏ドラは見ない［近似］。役がなければ None
+    #[allow(clippy::too_many_arguments)]
+    pub fn win_now(
+        &self,
+        rules: &Rules,
+        t: &TableView,
+        hand: &KindCounts,
+        w: TileKind,
+        loser: Option<u8>,
+        riichi: bool,
+        red_ron: bool,
+    ) -> Option<WinNow> {
+        let r = self.win_eval(
+            rules,
+            hand,
+            w,
+            loser.is_none(),
+            riichi,
+            u8::from(red_ron && loser.is_some()),
+        )?;
+        let me = usize::from(t.seat);
+        let before = t.scores[me];
+        // 立直の棒はもう `t.scores` から引いてある（成立した立直）
+        let (scores, ends, rk) = Self::settle_win(rules, t, loser, r.base, false);
+        let now = ranks(&t.scores);
+        let mine = rk[me];
+        let by_rank = |x: u8| (0..scores.len()).find(|&p| rk[p] == x);
+        Some(WinNow {
+            gain: scores[me] - before,
+            yakuman: r.yakuman > 0,
+            limit_class: limit_class(r.limit),
+            ends,
+            rank_after: mine,
+            rank_change: now[me] as i8 - mine as i8,
+            gap_above: if mine == 1 {
+                0
+            } else {
+                by_rank(mine - 1).map_or(0, |p| scores[p] - scores[me])
+            },
+            gap_below: by_rank(mine + 1).map_or(0, |p| scores[me] - scores[p]),
+        })
+    }
+
+    /// 今の手（13 枚形）に役があるか（手の中の役牌の暗刻・副露の役牌・喰いタンの形・門前のツモ）：
+    /// 待ちのどれかで、ダマのロンで役が付くか、副露の役牌・手の中の役牌の暗刻があれば true
+    pub fn has_yaku_now(&self, rules: &Rules, hand: &KindCounts) -> bool {
+        if self.open_yakuhai() || (27..NUM_KINDS).any(|k| hand[k] >= 3 && self.yakuhai_kind(k)) {
+            return true;
+        }
+        agari::mask_kinds(agari::waits(hand, self.closed))
+            .any(|w| self.win_eval(rules, hand, w, false, false, 0).is_some())
+    }
+
+    /// 役を見たポンの先読み（`kind` をポン。喰い替えになる同じ種類の打牌は除く）。対子がなければ None
+    pub fn pon_yaku_lookahead(
+        &self,
+        rules: &Rules,
+        calc: &ShantenCalc,
+        kind: TileKind,
+    ) -> Option<PonYakuLook> {
+        let k = kind.index();
+        if self.hand[k] < 2 {
+            return None;
+        }
+        let mut after = self.clone();
+        after.hand[k] -= 2;
+        after.sets.push(OpenSet {
+            kind: OpenKind::Pon,
+            tile: kind,
+        });
+        after.closed = false;
+        let unseen = self.unseen();
+        let melds = after.sets.len() as u8;
+        let yakuhai_set = after.open_yakuhai();
+        let sets_simple = after.sets.iter().all(|s| simple(s.tile.index()));
+        let mut best: Option<(bool, PonYakuLook)> = None;
+        for d in 0..NUM_KINDS {
+            if after.hand[d] == 0 || d == k {
+                continue;
+            }
+            let mut h = after.hand;
+            h[d] -= 1;
+            let tanyao =
+                rules.calls.kuitan && sets_simple && (0..NUM_KINDS).all(|i| h[i] == 0 || simple(i));
+            let anko = (27..NUM_KINDS).any(|i| h[i] >= 3 && after.yakuhai_kind(i));
+            let s = Self::shape_of(calc, &h, melds, &unseen);
+            let info = if s.shanten == 0 {
+                after.wait_info_sets(rules, &h, &after.sets, false, &unseen)
+            } else {
+                None
+            };
+            let dama = info.map_or(0, |w| w.dama_remaining);
+            let yaku = yakuhai_set || tanyao || anko || dama > 0;
+            let cand = PonYakuLook {
+                yaku,
+                shanten: s.shanten,
+                ukeire: s.ukeire,
+                dama_remaining: dama,
+                dama_points: info.map_or(0.0, |w| w.dama_points),
+                safe_tiles: 0,
+            };
+            let key = |y: bool, x: &PonYakuLook| {
+                (
+                    !y,
+                    x.shanten,
+                    std::cmp::Reverse(x.ukeire),
+                    std::cmp::Reverse(x.dama_remaining),
+                )
+            };
+            if best
+                .as_ref()
+                .is_none_or(|(by, b)| key(yaku, &cand) < key(*by, b))
+            {
+                best = Some((yaku, cand));
+            }
+        }
+        let (_, mut look) = best?;
+        if !self.riichi_genbutsu.is_empty() {
+            let all = self.riichi_genbutsu.iter().fold(u64::MAX, |a, m| a & m);
+            look.safe_tiles = (0..NUM_KINDS)
+                .filter(|&i| all >> i & 1 == 1)
+                .map(|i| after.hand[i])
+                .sum();
+        }
+        Some(look)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rules::presets;
+
+    fn k(s: &str) -> usize {
+        s.parse::<crate::tile::Tile>().unwrap().kind().index()
+    }
+
+    fn view(tiles: &[(&str, u8)]) -> SeatView {
+        let mut h = [0u8; NUM_KINDS];
+        for &(t, c) in tiles {
+            h[k(t)] += c;
+        }
+        SeatView {
+            hand: h,
+            sets: Vec::new(),
+            closed: true,
+            seen: h,
+            dora_indicators: vec![TileKind::new(0).expect("1m")],
+            bakaze: TileKind::new(27).expect("east"),
+            jikaze: TileKind::new(28).expect("south"),
+            oya: false,
+            aka: 0,
+            kita: 0,
+            riichi_genbutsu: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn toitoi_counts() {
+        let mut h = [0u8; NUM_KINDS];
+        // 111 222 333 44 55（筒子）：対々和の形で聴牌
+        for (x, c) in [(9, 3), (10, 3), (11, 3), (12, 2), (13, 2)] {
+            h[x] = c;
+        }
+        assert_eq!(toitoi_shanten(&h, 0), 0);
+        // 全部ばらばらの 13 枚：5 組 × 2 + 雀頭 1 … 4 刻子（2 枚ずつ不足）＋雀頭（1 枚不足）− 1 = 8
+        let mut s = [0u8; NUM_KINDS];
+        for k in [9, 11, 13, 15, 17, 18, 20, 22, 24, 26, 27, 28, 29] {
+            s[k] = 1;
+        }
+        assert_eq!(toitoi_shanten(&s, 0), 8);
+    }
+
+    #[test]
+    fn distances_on_simple_hands() {
+        let rules = presets::tenhou_sanma();
+        let calc = ShantenCalc::new(rules.tiles.manzu);
+        // 234p 456p 678s 2s 中中中（13 枚、2s の単騎で聴牌）
+        let v = view(&[
+            ("2p", 1),
+            ("3p", 1),
+            ("4p", 1),
+            ("4p", 1),
+            ("5p", 1),
+            ("6p", 1),
+            ("6s", 1),
+            ("7s", 1),
+            ("8s", 1),
+            ("2s", 1),
+            ("C", 3),
+        ]);
+        assert_eq!(calc.shanten_standard(&v.hand, 0), 0);
+        let d = v.yaku_distance(&rules, &calc, &v.hand);
+        assert_eq!(d[1], 0, "中の暗刻：役牌は今のシャンテン数");
+        assert_eq!(d[2], 1, "役牌の対子以上は中の 1 種類");
+        let mut no_c = v.hand;
+        no_c[k("C")] = 0;
+        assert_eq!(
+            d[0],
+            calc.shanten_standard(&no_c, 0),
+            "タンヤオは中を除いた手"
+        );
+        assert_eq!(d[6], shanten_chiitoi(&v.hand));
+        assert_eq!(d[7], shanten_kokushi(&v.hand));
+        assert!(
+            d[10] > 0 && d[10] < YAKU_IMPOSSIBLE,
+            "一気通貫（筒子・索子）はまだ遠い"
+        );
+        assert!(d[12] >= 2, "小三元は白か發の対子と刻子が要る");
+        assert_eq!(
+            d[8], 5,
+            "大三元：白・發を 3 枚ずつ引く 6 枚（残りの手はもう面子と雀頭）で、聴牌まで 5"
+        );
+    }
+
+    #[test]
+    fn honitsu_counts_off_suit_tiles() {
+        let rules = presets::tenhou_sanma();
+        let calc = ShantenCalc::new(rules.tiles.manzu);
+        // 123p 456s 789s 1s 東東東（13 枚、1s の単騎で聴牌）
+        let v = view(&[
+            ("1p", 1),
+            ("2p", 1),
+            ("3p", 1),
+            ("4s", 1),
+            ("5s", 1),
+            ("6s", 1),
+            ("7s", 1),
+            ("8s", 1),
+            ("9s", 1),
+            ("1s", 1),
+            ("E", 3),
+        ]);
+        assert_eq!(calc.shanten_standard(&v.hand, 0), 0);
+        let d = v.yaku_distance(&rules, &calc, &v.hand);
+        assert_eq!(
+            d[4], 3,
+            "混一色（索子）：123p の代わりに面子 1 つ（3 枚）と 1s の対子（1 枚）を引く 4 枚"
+        );
+        assert_eq!(
+            d[5], 6,
+            "清一色（索子）：東も除き、面子 2 つと 1s の対子で 7 枚"
+        );
+        assert_eq!(
+            d[10], 1,
+            "一気通貫（索子）：123s のうち 2s・3s が要る（1s はある）"
+        );
+    }
+
+    #[test]
+    fn pon_lookahead_sees_kuitan_and_yakuhai() {
+        let mut rules = presets::tenhou_sanma();
+        let calc = ShantenCalc::new(rules.tiles.manzu);
+        // 234p 3p 456s 66s 77s 9s 中：6s をポンして 9s か中を切るとタンヤオの形は 中 を残すと崩れる
+        let v = view(&[
+            ("2p", 1),
+            ("3p", 2),
+            ("4p", 1),
+            ("4s", 1),
+            ("5s", 1),
+            ("6s", 3),
+            ("7s", 2),
+            ("9s", 1),
+            ("C", 1),
+        ]);
+        let six = TileKind::new(k("6s") as u8).unwrap();
+        let p = v.pon_yaku_lookahead(&rules, &calc, six).expect("pair");
+        assert!(
+            !p.yaku,
+            "9s と中の両方は切れないので、ポンした直後の一番良い打牌の後はまだタンヤオの形でない"
+        );
+        let v2 = view(&[
+            ("2p", 1),
+            ("3p", 2),
+            ("4p", 1),
+            ("4s", 1),
+            ("5s", 1),
+            ("6s", 2),
+            ("7s", 2),
+            ("8s", 1),
+            ("9s", 1),
+            ("5p", 1),
+        ]);
+        let p2 = v2.pon_yaku_lookahead(&rules, &calc, six).expect("pair");
+        assert!(p2.yaku, "9s を切ればタンヤオの形（喰いタンあり）");
+        rules.calls.kuitan = false;
+        let p3 = v2.pon_yaku_lookahead(&rules, &calc, six).expect("pair");
+        assert!(
+            !p3.yaku || p3.dama_remaining > 0,
+            "喰いタンなしでは役の付く待ちがあるときだけ"
+        );
+        let v4 = view(&[
+            ("2p", 1),
+            ("3p", 1),
+            ("4p", 1),
+            ("4s", 1),
+            ("5s", 1),
+            ("6s", 1),
+            ("7s", 1),
+            ("8s", 1),
+            ("9s", 1),
+            ("1p", 1),
+            ("1p", 1),
+            ("C", 2),
+        ]);
+        let c = TileKind::new(k("C") as u8).unwrap();
+        assert!(
+            v4.pon_yaku_lookahead(&rules, &calc, c).expect("pair").yaku,
+            "中のポンは役"
+        );
+        assert!(
+            v4.pon_yaku_lookahead(&rules, &calc, TileKind::new(k("1p") as u8).unwrap())
+                .is_some_and(|p| !p.yaku || p.dama_remaining > 0)
+        );
+    }
+}

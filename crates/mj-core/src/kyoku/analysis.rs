@@ -147,7 +147,7 @@ impl SeatView {
     }
 
     /// 13枚形の手 `hand`（副露は `sets`）が聴牌なら待ちの情報
-    fn wait_info_sets(
+    pub(super) fn wait_info_sets(
         &self,
         rules: &Rules,
         hand: &KindCounts,
@@ -330,7 +330,12 @@ impl SeatView {
         self.wait_info_sets(rules, &h, &self.sets, self.closed, &self.unseen())
     }
 
-    fn shape_of(calc: &ShantenCalc, hand: &KindCounts, melds: u8, unseen: &KindCounts) -> Shape {
+    pub(super) fn shape_of(
+        calc: &ShantenCalc,
+        hand: &KindCounts,
+        melds: u8,
+        unseen: &KindCounts,
+    ) -> Shape {
         let sh = calc.shanten(hand, melds);
         let mut uk = 0u8;
         for k in 0..NUM_KINDS {

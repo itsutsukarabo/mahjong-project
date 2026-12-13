@@ -22,6 +22,12 @@ mod analysis;
 pub use analysis::{
     GOOD_WAIT_REMAINING, KanAct, KanLook, PonDetail, PonLook, Safety, SeatView, Shape, WaitInfo,
 };
+// 観測の新しい版（OBS_V2_PLAN）のための計算。analysis の横に足した（今の関数は変えない）
+mod outlook;
+pub use outlook::{
+    PonYakuLook, RANK_STATS, RankStats, TableView, WIN_WAYS, WinNow, YAKU_DIST, YAKU_DIST_NAMES,
+    YAKU_IMPOSSIBLE, limit_class,
+};
 
 const NORTH: usize = 30;
 
