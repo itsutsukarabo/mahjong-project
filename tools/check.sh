@@ -5,6 +5,20 @@ set -euo pipefail
 export PATH="$HOME/.cargo/bin:$PATH"
 cd "$(dirname "$0")/.."
 step() { echo "== $*"; }
+step "mj_py from this tree (target/check-mj-py)"
+# Python のテストが古いエンジンで通らないように、手元のコードから mj_py を作り、下の pytest にだけ使わせる（PYTHONPATH）。
+# uv は mj-core などの変更では .venv の mj_py を作り直さない。.venv は学習が使っていることがあるので入れ替えない。
+# 変更がなければ cargo が飛ばす。使われたことは python/mjrl/tests/test_check_mj_py.py が確かめる
+cargo build -q --release --locked -p mj-py --features python,pyo3/extension-module --target-dir target
+CHECK_MJ_PY="$PWD/target/check-mj-py"
+rm -rf "$CHECK_MJ_PY"
+mkdir -p "$CHECK_MJ_PY/mj_py"
+echo "from .mj_py import *" >"$CHECK_MJ_PY/mj_py/__init__.py"
+if [ -f target/release/mj_py.dll ]; then
+  cp target/release/mj_py.dll "$CHECK_MJ_PY/mj_py/mj_py.pyd"
+else
+  cp target/release/libmj_py.so "$CHECK_MJ_PY/mj_py/mj_py.abi3.so"
+fi
 step "cargo fmt --check"
 cargo fmt --all -- --check
 step "cargo clippy"
@@ -35,5 +49,5 @@ done
 [ -n "$PY" ] || { echo "python not found"; exit 1; }
 "$PY" -I -X utf8 docs/spec/samples/make_sample_log.py --check
 step "mjrl (python/mjrl/tests, uv)"
-"$PY" -m uv run --frozen pytest python/mjrl/tests -q -p no:cacheprovider
+MJ_CHECK_MJ_PY="$CHECK_MJ_PY" PYTHONPATH="$CHECK_MJ_PY" "$PY" -m uv run --frozen pytest python/mjrl/tests -q -p no:cacheprovider
 echo "ALL CHECKS OK"

@@ -212,7 +212,8 @@ git config core.hooksPath .githooks
 # 手で回すとき
 bash tools/check.sh
 ```
-- `tools/check.sh`：fmt → clippy（`-D warnings`）→ `cargo test --workspace` → ルールカタログが最新か → テスト対応表（`--strict`）→ 質問票の生成部分が最新か（`questions-check`）→ 牌譜サンプルが最新か。1つでも失敗したら止まり、push もされない
+- `tools/check.sh`：`mj_py` を手元のコードから作る（下）→ fmt → clippy（`-D warnings`）→ `cargo test --workspace` → ルールカタログが最新か → テスト対応表（`--strict`）→ 質問票の生成部分が最新か（`questions-check`）→ 牌譜サンプルが最新か → Python のテスト（`python/mjrl/tests`）。1つでも失敗したら止まり、push もされない
+- **`mj_py` は検査のたびに手元のコードから作る**（2026-12-13）：`target/check-mj-py/` に置き、Python のテストにだけ `PYTHONPATH` で使わせる。uv は `mj-core` などの変更では `.venv` の `mj_py` を作り直さないので、古いエンジンのまま D-147 の A テストが通ることがあった。`.venv` は入れ替えない（動いている学習が読み込んでいることがある）ので、手で `uv run` するときは今までどおり `uv sync --reinstall-package mj-py` が要る。変更がなければ 0.2 秒、`mj-core` を変えた後で 9 秒［実測：2026-12-13、CPU はほかの作業で混んだ状態］
 - CI にだけあるもの：Windows と Ubuntu の両方で回すこと、majiang-core・RiichiEnv との差分テスト（Node・Python の環境が要るため。手元で回す手順は §4）
 - 時間の目安：変更がなければ数十秒、全体の再ビルドが要るときは数分［実測：2026-11-28、Windows ネイティブ］
 - フックを飛ばす `git push --no-verify` は使わない（CLAUDE.md「運用のルール」）
