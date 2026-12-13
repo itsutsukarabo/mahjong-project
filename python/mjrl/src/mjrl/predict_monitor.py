@@ -8,7 +8,9 @@ runs/<実験>/predict_monitor.jsonl に書く。学習・評価の外側の別�
 測るもの（場面：局〔東場・南 1〜2 局・オーラス・西場〕・今の着順・点差の大きさ・他家の立直の有無ごとに）：
   聴牌（AUC・Brier・ECE、立直あり・なし）、待ち（AUC・上位 3 に待ち）、シャンテン数の正解率、所持牌の誤差、放銃（AUC・Brier・ECE）、
   相手ごとの放銃 deal_in_by の ECE、和了する人の交差エントロピー・ECE、点差（gap）の偏り、着順の確率の Brier・ECE、
-  想定ポイントへの寄与（予測した V の変化と本当の局の後の V の変化）の偏り・相関
+  想定ポイントへの寄与（予測した V の変化と本当の局の後の V の変化）の偏り・相関、
+  OBS_V2 §4：打点の区分の頭（model.obs_v2 のモデルだけ）の区分ごとの ECE・対数損失と、「全体の割合を言うだけの予測」の対数損失（D-117 と同じ決まり）。
+  役満・三倍満は数が少ないので、倍満以上をまとめた値も出す
 V と着順の答えには、決まった着順の予測の仕組み（u560 の版）を使う（予測の頭だけを比べるため）。L1〜L6 は検品（mjrl.predict_audit）で別に測る。
 知らせ：出発点（baseline）より、主な指標が有意に悪い（ブートストラップの 95% 区間が出発点の値を超える）・3 回続けて伸びない・オーラスの点差の偏りが大きくなった。
 
@@ -75,9 +77,14 @@ def collect(model, behavior, cfg, games: int, seed: int, mode: str, dev, ranker_
     from .stage3 import KState, Preset, rule_ranks
     from .rank_contrib import batch_value
 
+    from .model import obs_x_of
+
     e = cfg.env
+    # OBS_V2：足した配列を読むモデル（予測するモデルか打つモデル）があれば、足した配列も作る（今のモデルは読まない）
+    want_x = any(bool(getattr(m_, "obs_v2", False)) for m_ in (model, behavior)) or obs_x_of(cfg)
     env = mj_py.VecEnv(rules=e.rules, num_tables=min(64, games), seed=e.seed, threads=2, reward=e.reward, max_events=e.max_events,
-                       overrides=e.overrides(), schedule=[(g, mj_py.game_seed(seed, g), [False] * N) for g in range(games)])
+                       overrides=e.overrides(), schedule=[(g, mj_py.game_seed(seed, g), [False] * N) for g in range(games)],
+                       **({"obs_x": True} if want_x else {}))
     rng = np.random.default_rng(seed)
     # 抽選は種を決める（同じモデルなら同じ対局。出発点と比べるときの揺れを減らす）
     gen = torch.Generator(device=dev).manual_seed(int(seed))
@@ -150,12 +157,15 @@ def collect(model, behavior, cfg, games: int, seed: int, mode: str, dev, ranker_
                               bb["draw_delta"].float().cpu().numpy()[jj], pd["a"]["draw_tenpai"][torch.as_tensor(ii, device=dev)].float().cpu().numpy(),
                               bnp, e.rules, e.overrides(), ranker_net, N, cfg.stage3.start_points, dev)
             wp = bb["winner_prob"].float().cpu().numpy()[jj]
+            wcp = torch.softmax(bb["win_class"].float(), -1).cpu().numpy()[jj] if "win_class" in bb else None
             dl = bb["delta"].float().cpu().numpy()[jj] * 10000.0
             for q, (i, j, scene) in enumerate(chosen_j):
                 seat = int(b["seat"][i])
                 rec = {**scene, "seat": seat, "winner": wp[q], "delta": dl[q], "v_change": float(c["change"][q]), "v_start": float(c["value"][q] - c["change"][q]),
                        "rank_probs": c["rank_probs"][q], "info": b["kyoku_start_info"][i].copy(), "preset": (b["reward_rank_points"][i][:N].copy(),
                                                                                                          float(b["reward_coef"][i]), float(b["reward_base"][i]))}
+                if wcp is not None:
+                    rec["win_class_p"] = wcp[q]
                 pend_k[(int(b["game_id"][i]), int(b["kyoku_idx"][i]))].append(rec)
                 pend_g[int(b["game_id"][i])].append(rec)
         b = env.step(b["decision_id"], acts.astype(np.int64))
@@ -174,6 +184,13 @@ def collect(model, behavior, cfg, games: int, seed: int, mode: str, dev, ranker_
             w = r["winners"]
             x["winner_y"] = (w[0] - s) % N if w else N
             x["gap_pred"] = [x["delta"][0] - x["delta"][o] for o in (1, 2)]
+            if "win_class_p" in x and "win_class" in r:
+                # OBS_V2 §4：和了した人（相対の席）ごとの区分の答え（ダブロンは両方）。選んだ行動の行だけ（学習の答えと同じ）
+                for o in range(N):
+                    y = int(r["win_class"][(s + o) % N])
+                    if y >= 0:
+                        R["win_class"].append({**{k_: x[k_] for k_ in ("round", "rank", "gap", "riichi_any")}, "rel": o,
+                                               "p": x["win_class_p"][o].copy(), "y": y})
             x["gap_true"] = [r["deltas"][s] - r["deltas"][(s + o) % N] for o in (1, 2)]
             if r["game_over"]:
                 x["v_after"] = final.get(g, (None, [None] * N))[1][s]
@@ -244,6 +261,34 @@ def summarize(R: dict, rows_filter=lambda x: True) -> dict:
         out["v_change_bias"] = float((vp - vt).mean())
         out["v_change_corr"] = float(np.corrcoef(vp, vt)[0, 1]) if len(C) > 2 else None
         out["n_chosen"] = len(C)
+    WC = [x for x in R.get("win_class", []) if rows_filter(x)]
+    if WC:
+        out |= win_class_metrics(np.stack([x["p"] for x in WC]), np.array([x["y"] for x in WC]))
+    return out
+
+
+WIN_CLASS_NAMES = ("under_mangan", "mangan", "haneman", "baiman", "sanbaiman", "yakuman")
+
+
+def win_class_metrics(p: np.ndarray, y: np.ndarray) -> dict:
+    """OBS_V2 §4：打点の区分の頭の較正。p は (行, 6) の確率、y は答えの区分。比べる相手は「全体の割合を言うだけの予測」
+    （同じ行の区分の割合。答えから作るので、相手に少し有利［推測：外の割合を使うより厳しい比べ］）"""
+    k = p.shape[1]
+    freq = np.bincount(y, minlength=k) / len(y)
+    ll = float(-np.log(np.clip(p[np.arange(len(y)), y], 1e-9, 1)).mean())
+    ll_base = float(-np.log(np.clip(freq[y], 1e-9, 1)).mean())
+    out = {"win_class_rows": int(len(y)), "win_class_logloss": ll, "win_class_logloss_base": ll_base,
+           "win_class_logloss_gain": ll_base - ll}
+    for c in range(k):
+        out[f"win_class_ece_{WIN_CLASS_NAMES[c]}"] = ece(p[:, c], (y == c).astype(float))
+        out[f"win_class_rate_{WIN_CLASS_NAMES[c]}"] = float(freq[c])
+    # 倍満以上（3〜5）をまとめた 2 値
+    pb = p[:, 3:].sum(1)
+    yb = (y >= 3).astype(float)
+    fb = float(yb.mean())
+    bin_ll = lambda q: float(-(yb * np.log(np.clip(q, 1e-9, 1)) + (1 - yb) * np.log(np.clip(1 - q, 1e-9, 1))).mean())  # noqa: E731
+    out |= {"win_class_baiman_plus_ece": ece(pb, yb), "win_class_baiman_plus_logloss": bin_ll(pb),
+            "win_class_baiman_plus_logloss_base": bin_ll(np.full_like(pb, fb)), "win_class_baiman_plus_rate": fb}
     return out
 
 

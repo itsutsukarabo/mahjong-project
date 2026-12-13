@@ -229,7 +229,7 @@ def update(
                 if oe.pred.get("v2"):
                     from .predict_v2 import predict_losses_v2
 
-                    po = predict_losses_v2(oe.pred, sub, num_players, keys=("winner", "delta", "draw_tenpai"))
+                    po = predict_losses_v2(oe.pred, sub, num_players, keys=("winner", "delta", "draw_tenpai", "win_class"))
                 else:
                     po = predict_losses(oe.pred, sub, num_players, keys=("winner", "delta"))
                 pl.update(po)

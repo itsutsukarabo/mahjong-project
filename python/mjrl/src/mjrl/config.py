@@ -64,6 +64,9 @@ class ModelCfg:
     pred_policy3: bool = False
     # 2026-12-11（オーナーの判断、聴牌のずれの直し ①）：相手の聴牌を、シャンテン数の分類から切り離した専用の出力（BCE）で学ぶ。立直した相手は 1
     tenpai_bce: bool = False
+    # OBS_V2（OBS_V2_PLAN、D-170・2026-12-13 のオーナーの決定）：観測の新しい版の足した配列（mj-py の obs_x）を読む。足した層の最後は 0 で始める
+    # （始めた直後の方策は同じ）。cand_v2 が要る。学習・評価・見張り・配信の VecEnv は obs_x=True で作る（mjrl.model.obs_x_of）
+    obs_v2: bool = False
     # pred_policy3 の局の後の計算に使うルール（Config を読むときに env から入れる）と、着順の予測の仕組みの大きさ・配給原点
     rank_rules: str = ""
     rank_overrides: str = ""
@@ -132,6 +135,8 @@ class PredictLossCfg:
     ron_by: float = 0.1
     # D-151（predict_v2）：流局したときの聴牌（局の結果の答え。幹と段 A には流さない）
     draw_tenpai: float = 0.05
+    # OBS_V2 §4（B6 の 2）：打点の区分の頭（model.obs_v2 のモデルだけが持つ。幹と段 A には流さない）
+    win_class: float = 0.05
 
 
 @dataclass

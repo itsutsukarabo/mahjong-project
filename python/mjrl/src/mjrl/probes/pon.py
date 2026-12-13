@@ -36,6 +36,7 @@ from ..stage3 import KState, Preset
 from ..stream_gen import load_ranker
 from .common import NAMES, branch_value, load, mean_ci, policy
 from .seeds import own_melds
+from ..model import x_env_kw
 
 N = 3
 CAND_PER_TILE = 11
@@ -140,7 +141,7 @@ def run(a) -> dict:
     ranker = load_ranker(Path(a.ckpt), cfg, N)
     sched = [(g, mj_py.game_seed(a.seed, g), [False] * N) for g in range(a.games)]
     env = mj_py.VecEnv(rules=e.rules, num_tables=a.tables, seed=e.seed, threads=a.threads, reward=e.reward, max_events=e.max_events,
-                       overrides=e.overrides(), schedule=sched, debug_obs=True)
+                       overrides=e.overrides(), schedule=sched, debug_obs=True, **x_env_kw(cfg, model))
     rng = np.random.default_rng(a.seed)
     rows: list[dict] = []  # ポンできる判断の全部（分け方・モデルの選び方・P(ポン)）
     scenes: dict[int, dict] = {}

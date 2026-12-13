@@ -16,6 +16,7 @@ import numpy as np
 
 from ..predict import YAKU_NAMES
 from .common import load, policy
+from ..model import x_env_kw
 
 N = 3
 YAKUMAN = [i for i, n in enumerate(YAKU_NAMES) if i >= YAKU_NAMES.index("tenhou")]
@@ -42,7 +43,7 @@ def run(a) -> dict:
     e = cfg.env
     sched = [(g, mj_py.game_seed(a.seed, g), [False] * N) for g in range(a.games)]
     env = mj_py.VecEnv(rules=e.rules, num_tables=a.tables, seed=e.seed, threads=a.threads, reward=e.reward, max_events=e.max_events,
-                       overrides=e.overrides(), schedule=sched)
+                       overrides=e.overrides(), schedule=sched, **x_env_kw(cfg, model))
     won, tenpai_only, kyoku = Counter(), Counter(), 0
     t0 = time.time()
     b = env.observe()

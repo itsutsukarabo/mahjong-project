@@ -37,6 +37,7 @@ from .probes.comeback_q1 import CAND_PER_TILE, DROP_CLASS, analyze_game, drop_ti
 from .probes.common import NAMES, policy, tile_index_of_action
 from .probes.pon import DAIMINKAN, HEAD, N, PASS, scene_of, yakuhai_kinds
 from .stage3 import KState, rule_ranks
+from .model import x_env_kw
 
 WIN = [i for i, h in enumerate(HEAD) if h in ("ron", "tsumo")]
 REACH = HEAD == "reach"
@@ -105,7 +106,7 @@ def measure(model, cfg: Config, games: int, seed: int, tables: int = 64, threads
     ov = e.overrides()
     sched = [(g, mj_py.game_seed(seed, g), [False] * N) for g in range(games)]
     env = mj_py.VecEnv(rules=e.rules, num_tables=min(tables, games), seed=e.seed, threads=threads, reward=e.reward, max_events=e.max_events,
-                       overrides=ov, schedule=sched, debug_obs=True, record_logs=True)
+                       overrides=ov, schedule=sched, debug_obs=True, record_logs=True, **x_env_kw(cfg, model))
     layout = {n: (o, d) for n, o, d in env.policy_layout}
     acc = {k: [0, 0, 0.0] for k, _, _ in ITEMS}  # 数・選んだ数・確率の和
     band = {k: [[0, 0, 0.0] for _ in BANDS] for k, _, _ in ITEMS}

@@ -35,6 +35,7 @@ import numpy as np
 from ..riichi_branch import crn_uniform, sample_crn
 from ..stage3 import Preset
 from .common import NAMES, branch_value, load, mean_ci, policy
+from ..model import x_env_kw
 
 N = 3
 HEAD = np.array([n.split(":")[0] for n in NAMES])
@@ -77,13 +78,14 @@ def scene_id(key: tuple[int, int, int, int]) -> str:
 
 
 def play(driver, cfg, ranker, games: range, seed: int, frac: float | dict[str, float], reps: int, threads: int, want, tables: int = 64,
-         count: dict[str, int] | None = None, debug: bool = False) -> dict[str, dict]:
+         count: dict[str, int] | None = None, debug: bool = False, also=None) -> dict[str, dict]:
     """driver が games を打ち、選ばれた場面ごとに want(id, 行, 合法手, driver の手, 確率) が返した候補を分岐させる。
     返り値：場面の ID → {"acts": 分岐した行動の番号, "val": 行動 × 繰り返し, "win", "deal_in"}（候補なしの場面は入らない）。
     frac が種類ごとなら、その判断の種類の割合で選ぶ。count を渡すと、選ぶもとの判断（合法手が 2 つ以上）の数を種類ごとに数える"""
     e = cfg.env
     env = mj_py.VecEnv(rules=e.rules, num_tables=min(tables, len(games)), seed=e.seed, threads=threads, reward=e.reward, max_events=e.max_events,
-                       overrides=e.overrides(), schedule=[(g, mj_py.game_seed(seed, g), [False] * N) for g in games], debug_obs=debug)
+                       overrides=e.overrides(), schedule=[(g, mj_py.game_seed(seed, g), [False] * N) for g in games], debug_obs=debug,
+                       **x_env_kw(cfg, driver, also))
     out: dict[str, dict] = {}
     sid: dict[int, tuple] = {}
     b = env.observe()
@@ -223,7 +225,8 @@ def choose(a) -> None:
             got[sid] = {"act": m, "p": [round(float(q[x]), 8) for x in legal]}
             return [] if m in s["acts"] else [m]
 
-        ext = play(driver, cfg, ranker, gs, meta["seed"], meta["frac"], meta["reps"], a.env_threads, want)
+        # OBS_V2：比べるモデルが足した配列を読むなら、場面の行にも足した配列を入れる（打つ driver と牌山・分かれ方は同じ）
+        ext = play(driver, cfg, ranker, gs, meta["seed"], meta["frac"], meta["reps"], a.env_threads, want, also=model)
         assert got.keys() == base.keys(), "場面の組が作ったときと違う"
         write(p, {k: {**v, **({"extra": ext[k]} if k in ext else {})} for k, v in got.items()})
         print(f"{a.name} u{upd} block {bi} scenes {len(got)} extra {len(ext)}", flush=True)

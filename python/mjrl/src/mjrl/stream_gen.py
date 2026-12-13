@@ -36,7 +36,7 @@ import torch
 from . import checkpoint
 from .config import Config, from_dict
 from .diagnose import load_any
-from .model import dims_of
+from .model import dims_of, x_env_kw
 from .rollout import TENSOR_KEYS, forward, to_device
 
 # 牌山の種の名前空間（学習 game_seed(env.seed, i)・samples game_seed(777, i)／game_seed(777 ^ FRESH_NS, i)・評価 eval_seed(…) と別）
@@ -368,7 +368,7 @@ def play_game(cfg: Config, players: list[Seat], mode: str, counter: int, seed: i
     bots = [p.spec == "rulebot" for p in players]
     env = mj_py.VecEnv(rules=e.rules, num_tables=1, seed=STREAM_LABEL, threads=1, reward=e.reward, record_logs=True,
                        max_events=e.max_events, overrides=e.overrides(), schedule=[(int(counter), int(seed), bots)],
-                       player_names=[[p.label for p in players]])
+                       player_names=[[p.label for p in players]], **x_env_kw(cfg))
     an = np.array(mj_py.action_names(), dtype=object)
     gen = torch.Generator().manual_seed(int(seed) & 0x7FFF_FFFF_FFFF_FFFF)
     annots: list[dict] = []

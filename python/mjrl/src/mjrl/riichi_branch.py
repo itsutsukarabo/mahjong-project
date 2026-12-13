@@ -38,7 +38,7 @@ import torch
 from .config import from_dict
 from .diagnose import load_any
 from .measure import W, Acts, wait_bucket
-from .model import dims_of
+from .model import dims_of, x_env_kw
 from .rollout import TENSOR_KEYS, forward, to_device
 
 VARIANTS = ("R", "D1", "D2")
@@ -77,7 +77,7 @@ def make_env(cfg, sched, debug: bool = False, reshuffles=None, logs: bool = Fals
     e = cfg.env
     return mj_py.VecEnv(rules=e.rules, num_tables=min(256, len(sched)), seed=cfg.env.seed, threads=THREADS, reward=e.reward,
                         max_events=e.max_events, overrides=e.overrides(), schedule=sched, debug_obs=debug,
-                        reshuffles=reshuffles, record_logs=logs)
+                        reshuffles=reshuffles, record_logs=logs, **x_env_kw(cfg))
 
 
 def bots_for(game: int, opponents: str) -> list[bool]:

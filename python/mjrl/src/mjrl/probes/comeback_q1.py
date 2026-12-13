@@ -29,6 +29,7 @@ import numpy as np
 
 from ..stage3 import rule_ranks
 from .common import REACH, load, mean_ci, policy, tile_index_of_action
+from ..model import x_env_kw
 
 N = 3
 CAND_PER_TILE = 11  # mj_features::obs::CAND_PER_TILE（聴牌の印 0、ダマの点数 4、立直の点数 5。点数は 1 万で割った値）
@@ -325,7 +326,7 @@ def run(a) -> None:
     e = cfg.env
     sched = [(g, mj_py.game_seed(a.seed, g), [False] * N) for g in range(a.games)]
     env = mj_py.VecEnv(rules=e.rules, num_tables=a.tables, seed=e.seed, threads=a.threads, reward=e.reward, max_events=e.max_events,
-                       overrides=e.overrides(), schedule=sched, record_logs=True)
+                       overrides=e.overrides(), schedule=sched, record_logs=True, **x_env_kw(cfg, model))
     last: dict[int, dict] = defaultdict(dict)  # 対局 → (局, 席) → 最後の打牌の判断
     scenes: list[dict] = []
     t0 = time.time()

@@ -3,6 +3,8 @@
 
 使い方（mahjong-project で）：python -m mjrl.s3b_init --config python/mjrl/configs/s3b.toml --ckpt runs/s3/ckpt/u0000560.pt --out runs/s3b_init/u560_p3.pt
 s3c の基準（u560 そのもの、評価・プール用のモデルのファイルの形）：--config python/mjrl/configs/s3c.toml --out runs/s3_ref/u560.pt
+OBS_V2（model.obs_v2 の設定）：足した配列を読む層（x_*、最後の層は 0）と打点の区分の頭（predict2.win_class）も、無いものとして足す
+（始めた直後の方策は元と同じ。打点の区分の頭は方策に渡らない）
 """
 
 from __future__ import annotations
@@ -13,6 +15,9 @@ from pathlib import Path
 
 import torch
 
+# OBS_V2 で足した重み（u560 にはない）
+OBS_V2_PREFIXES = ("x_state.", "x_event.", "x_tile.", "x_tile_riichi.", "x_act.", "predict2.win_class.")
+
 
 def build(cfg, ckpt: Path, dims, ranker_from: Path | None = None) -> tuple[torch.nn.Module, dict]:
     from .model import MjModel, upgrade_state_dict
@@ -20,7 +25,8 @@ def build(cfg, ckpt: Path, dims, ranker_from: Path | None = None) -> tuple[torch
     src = torch.load(ckpt, map_location="cpu", weights_only=False)
     model = MjModel(cfg.model, dims)
     missing, unexpected = model.load_state_dict(upgrade_state_dict(src["model"]), strict=False)
-    new = sorted(k for k in missing if not (k.startswith("pred_policy3.") or k.startswith("p3_h.") or k.startswith("rank_net")))
+    added = ("pred_policy3.", "p3_h.", "rank_net") + (OBS_V2_PREFIXES if getattr(cfg.model, "obs_v2", False) else ())
+    new = sorted(k for k in missing if not k.startswith(added))
     if new or unexpected:
         raise ValueError(f"unexpected keys: missing {new} unexpected {unexpected}")
     # 着順の予測の仕組みは ranker_from（なければ ckpt）の stage3 の版（頭を学ばせ直したファイルには stage3 がないため、2026-12-11）
@@ -49,7 +55,7 @@ def main() -> None:
     import mj_py
 
     from .config import load
-    from .model import dims_of
+    from .model import dims_of, x_env_kw
 
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", required=True)
@@ -59,7 +65,7 @@ def main() -> None:
     a = ap.parse_args()
     cfg = load(a.config)
     e = cfg.env
-    probe = mj_py.VecEnv(rules=e.rules, num_tables=1, seed=0, reward=e.reward, overrides=e.overrides())
+    probe = mj_py.VecEnv(rules=e.rules, num_tables=1, seed=0, reward=e.reward, overrides=e.overrides(), **x_env_kw(cfg))
     info = write(cfg, Path(a.ckpt), Path(a.out), dims_of(probe), Path(a.ranker_from) if a.ranker_from else None)
     print(json.dumps(info))
 

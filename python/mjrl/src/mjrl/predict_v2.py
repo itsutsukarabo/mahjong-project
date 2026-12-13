@@ -66,9 +66,13 @@ def noten_expectation(t: torch.Tensor, total: torch.Tensor, n: int) -> torch.Ten
     return out
 
 
+# OBS_V2 §4：打点の区分（mj-core の limit_class：満貫未満・満貫・跳満・倍満・三倍満・役満）
+WIN_CLASSES = 6
+
+
 class PredictV2(nn.Module):
     def __init__(self, d: int, num_players: int, hidden: int = 128, u_dim: int = 128, act_emb: int = 32, heads: int = 4,
-                 fact_width: int = OPP_FACT_WIDTH, yakuhai_fixed: bool = False, tenpai_bce: bool = False):
+                 fact_width: int = OPP_FACT_WIDTH, yakuhai_fixed: bool = False, tenpai_bce: bool = False, win_class: bool = False):
         super().__init__()
         if fact_width not in (OPP_FACT_WIDTH, OPP_FACT_FULL):
             raise ValueError(f"opp_fact_width must be {OPP_FACT_WIDTH} or {OPP_FACT_FULL}")
@@ -105,6 +109,9 @@ class PredictV2(nn.Module):
         self.later = nn.Linear(hidden, n1)
         self.gain = nn.Linear(hidden, num_players)
         self.payer = nn.Linear(hidden, num_players * num_players)
+        # OBS_V2 §4（B6 の 2）：打点の区分の頭。候補ごと × 和了する人（相対の席）× 区分 6 の「その人が和了したとき」の条件つきの確率（ロジット）。
+        # 入力は段 B と同じものを全部止めて、別の小さなネットワークを通す（幹・段 A・b_out・行動の埋め込みに流さない。§5 ①：方策には渡さない）
+        self.win_class = mlp(b_in, hidden, num_players * WIN_CLASSES) if win_class else None
 
     # ---- 段 A
     def stage_a(self, h: torch.Tensor, y: torch.Tensor, pad: torch.Tensor, opp_facts: torch.Tensor, unseen: torch.Tensor) -> dict:
@@ -165,6 +172,7 @@ class PredictV2(nn.Module):
         x = torch.cat([h[rows].float().detach(), self.act(acts), f, a["tenpai"][rows].detach(), p_now.detach(), deal_in.detach().unsqueeze(-1),
                        tf], -1)
         z = self.b_out(x)
+        wc = self.win_class(x.detach()).view(-1, n, WIN_CLASSES) if self.win_class is not None else None
         # 和了する人（相対の席：自分 0・相手 1〜n−1・流局 n）
         later = torch.softmax(self.later(z), -1)
         now = torch.zeros(len(rows), n + 1, device=z.device)
@@ -198,6 +206,7 @@ class PredictV2(nn.Module):
             "delta_log": torch.sign(delta) * torch.log1p(delta.abs()),
             "draw_delta": draw_delta,
             "later": later,
+            **({"win_class": wc} if wc is not None else {}),
         }
 
 
@@ -269,6 +278,14 @@ def predict_losses_v2(pred: dict, t: dict, n: int, keys: tuple[str, ...]) -> dic
                 if won.any():
                     d = d + F.mse_loss(b["delta_given_winner"][m][won, w[won]], dl[won] / 10000.0)
                 out["delta"] = d
+    if "win_class" in keys and "win_class" in b and "win_class_rel" in t and "outcome_ok" in t and "action" in t:
+        # OBS_V2 §4：和了した人ごとの区分（ダブロンは両方）。答えのない行・和了のない人は入れない
+        m = (acts == t["action"][rows]) & t["outcome_ok"][rows]
+        if m.any():
+            y = t["win_class_rel"][rows[m]]  # (M, n)、−1 は和了なし
+            won = y >= 0
+            if won.any():
+                out["win_class"] = F.cross_entropy(b["win_class"][m][won].float(), y[won])
     if "draw_tenpai" in keys and "draw_ok" in t:
         ok = t["draw_ok"].bool()
         if ok.any():

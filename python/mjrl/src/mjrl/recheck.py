@@ -42,7 +42,7 @@ import numpy as np
 
 from .config import from_dict
 from .diagnose import load_any
-from .model import dims_of
+from .model import dims_of, x_env_kw
 from .riichi_branch import crn_uniform, obs_digest, policy_probs, sample_crn
 
 KINDS = ("discard", "riichi", "pon", "pass", "kita", "kan", "other")
@@ -64,7 +64,8 @@ def action_kinds() -> np.ndarray:
 def make_env(cfg, sched, reshuffles=None, logs: bool = False):
     e = cfg.env
     return mj_py.VecEnv(rules=e.rules, num_tables=min(256, len(sched)), seed=cfg.env.seed, threads=THREADS, reward=e.reward,
-                        max_events=e.max_events, overrides=e.overrides(), schedule=sched, reshuffles=reshuffles, record_logs=logs)
+                        max_events=e.max_events, overrides=e.overrides(), schedule=sched, reshuffles=reshuffles, record_logs=logs,
+                        **x_env_kw(cfg))
 
 
 def load(run: str, model: str):

@@ -34,6 +34,7 @@ import torch
 from .config import Config, from_dict
 from .riichi_branch import crn_uniform, policy_probs, sample_crn
 from .stats import JsonlLog, read_jsonl
+from .model import x_env_kw
 
 NAMES = mj_py.action_names()
 HEAD = np.array([n.split(":")[0] for n in NAMES])
@@ -81,7 +82,7 @@ def single_cfg(cfg: Config) -> Config:
 def make_env(cfg: Config, sched: list, tables: int = 256):
     e = cfg.env
     return mj_py.VecEnv(rules=e.rules, num_tables=min(tables, len(sched)), seed=e.seed, threads=2, reward=e.reward, max_events=e.max_events,
-                        overrides=e.overrides(), schedule=sched)
+                        overrides=e.overrides(), schedule=sched, **x_env_kw(cfg))
 
 
 def kita_first(model, cfg: Config, games: int = KITA_GAMES, seed: int = KITA_SEED) -> dict:

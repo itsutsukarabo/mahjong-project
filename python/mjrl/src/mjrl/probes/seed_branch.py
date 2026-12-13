@@ -30,6 +30,7 @@ from ..stage3 import KState, Preset, value
 from ..stream_gen import load_ranker
 from .common import DAHAI, NAMES, branch_value, load, mean_ci, policy
 from .seeds import dora_scene, kind_of_action, seeds_of
+from ..model import x_env_kw
 
 N = 3
 YAKUMAN_LABELS = {"daisangen": ("daisangen",), "kokushi": ("kokushi", "kokushi13"), "suuankou": ("suuankou", "suuankou_tanki")}
@@ -47,7 +48,7 @@ def run(a) -> dict:
     ranker = load_ranker(Path(a.ckpt), cfg, N)
     sched = [(g, mj_py.game_seed(a.seed, g), [False] * N) for g in range(a.games)]
     env = mj_py.VecEnv(rules=e.rules, num_tables=a.tables, seed=e.seed, threads=a.threads, reward=e.reward, max_events=e.max_events,
-                       overrides=e.overrides(), schedule=sched)
+                       overrides=e.overrides(), schedule=sched, **x_env_kw(cfg, model))
     rng = np.random.default_rng(a.seed)
     scenes: dict[int, dict] = {}
     per_kind = defaultdict(int)

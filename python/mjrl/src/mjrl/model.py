@@ -7,6 +7,9 @@
 - D-071（`cand_head`）：打牌（手出し・ツモ切り・立直の打牌）の行動の logit に、その候補の牌自身の特徴
   （候補か・切った後のシャンテン数・受け入れ枚数・最善の候補とのシャンテン数の差・手の中の同じ種類の枚数・ツモった牌か）から、
   37 種の牌で共有する小さな MLP で計算した項を足す。最後の層は 0 で始めるので、入れた直後の方策は入れないときと同じ
+- OBS_V2（`obs_v2`、OBS_V2_PLAN・D-170）：mj-py の足した配列（`obs_x=True`）を読む。`state_x` は小さな MLP で状態トークンに足し、`events_x`
+  （手から出した赤の枚数）は埋め込みを出来事のトークンに足し、`tile_x` は打牌・立直の打牌の候補ごとの項、`act_x` は枠（ロン・ツモ・見送り・ポン・槓・
+  北抜き・九種九牌）ごとの項にする。**どれも最後の層（埋め込み）を 0 で始める**（D-084）ので、u560 から始めた直後の出力は今と同じ
 - D-083・D-084・D-087（`cand_v2`）：候補ごとの特徴に mj-features の `cand_x`（牌ごと 11：聴牌・待ちの種類と残り・ダマの役と点数・
   立直の点数・良い形・立直者の数・現物・筋・見えている枚数）を足す。立直の打牌の行動にだけ足す項（`riichi_head`）、ポンの行動の項
   （`pon_head`、ポンの先読み 5）、見送りの項（`pass_head`、今の手のまま 5。ポンできる判断のときだけ）を持つ。最後の層はすべて 0 で始める
@@ -47,6 +50,12 @@ class Dims:
     hand_offset: int = -1
     # mj-features の cand_x の次元（D-083・D-084・D-087。0 は使わない）
     cand_x: int = 0
+    # OBS_V2：mj-py の obs_x_dims（state_x、tile_x の牌の番号の数・牌ごとの欄、act_x の枠・枠ごとの欄）。0 は使わない
+    state_x: int = 0
+    tile_x_tiles: int = 0
+    tile_x_per: int = 0
+    act_x_slots: int = 0
+    act_x_per: int = 0
 
 
 @dataclass
@@ -154,7 +163,8 @@ class MjModel(nn.Module):
             self.predict = None
             del self.pred_policy
             self.predict2 = PredictV2(d, n, hidden=cfg.predict_hidden, fact_width=int(getattr(cfg, "opp_fact_width", 36)),
-                                      yakuhai_fixed=bool(getattr(cfg, "yakuhai_fixed", False)), tenpai_bce=bool(getattr(cfg, "tenpai_bce", False)))
+                                      yakuhai_fixed=bool(getattr(cfg, "yakuhai_fixed", False)), tenpai_bce=bool(getattr(cfg, "tenpai_bce", False)),
+                                      win_class=bool(getattr(cfg, "obs_v2", False)))
             self.pred_policy2 = mlp(1 + (n + 1) + n + 2, 32, 1)
             nn.init.zeros_(self.pred_policy2[-1].weight)
             nn.init.zeros_(self.pred_policy2[-1].bias)
@@ -180,6 +190,24 @@ class MjModel(nn.Module):
                 p_.requires_grad_(False)
             self.register_buffer("rank_net_ready", torch.zeros((), dtype=torch.bool))
             self.rank_env = (str(getattr(cfg, "rank_rules", "")), str(getattr(cfg, "rank_overrides", "")), int(getattr(cfg, "rank_start_points", 35000)))
+        self.obs_v2 = bool(getattr(cfg, "obs_v2", False))
+        if self.obs_v2:
+            if not self.cand_v2 or dims.state_x <= 0 or dims.tile_x_tiles != 37:
+                raise ValueError(f"obs_v2 needs cand_v2 and Dims from mj_py obs_x_dims (got state_x={dims.state_x}, tiles={dims.tile_x_tiles})")
+            h = cfg.cand_hidden
+            self.x_state = mlp(dims.state_x, d, d)
+            self.x_event = nn.Embedding(X_EVENT_VALUES, d)
+            self.x_tile = mlp(dims.tile_x_per, h, 1)
+            self.x_tile_riichi = mlp(dims.tile_x_per, h, 1)
+            self.x_act = mlp(dims.act_x_per + dims.act_x_slots, h, 1)
+            nn.init.zeros_(self.x_event.weight)
+            for m in (self.x_state, self.x_tile, self.x_tile_riichi, self.x_act):
+                nn.init.zeros_(m[-1].weight)
+                nn.init.zeros_(m[-1].bias)
+            act_slot, pass_act = act_x_tables()
+            self.register_buffer("x_act_slot", torch.from_numpy(act_slot), persistent=False)
+            self.register_buffer("x_is_pass", torch.from_numpy(pass_act), persistent=False)
+            self.register_buffer("x_slot_eye", torch.eye(dims.act_x_slots), persistent=False)
         self.cand_kan = bool(getattr(cfg, "cand_kan", False))
         if self.cand_kan:
             if not self.cand_v2 or dims.cand_x < CAND_X_KAN:
@@ -232,6 +260,26 @@ class MjModel(nn.Module):
             out = out + torch.where(ks >= 0, kt[:, ks.clamp(min=0)], zero)
         return out
 
+    def x_logits(self, x: dict[str, torch.Tensor]) -> torch.Tensor:
+        """OBS_V2：tile_x（打牌・立直の打牌の候補ごと）と act_x（枠ごと）の項（B, 325）。できない枠・候補でない牌は 0"""
+        tx = x["tile_x"].float()  # (B, 37, P)
+        s = self.cand_slot
+        zero = torch.zeros((), device=tx.device)
+        present = (tx.abs().sum(-1) > 0).float()
+        g = self.x_tile(tx).squeeze(-1).float() * present
+        r = self.x_tile_riichi(tx).squeeze(-1).float() * present
+        out = torch.where(s >= 0, g[:, s.clamp(min=0)], zero)
+        out = out + torch.where(self.is_reach & (s >= 0), r[:, s.clamp(min=0)], zero)
+        ax = x["act_x"].float()  # (B, 12, Q)。各枠の先頭は「その枠がある」
+        b = ax.shape[0]
+        a_in = torch.cat([ax, self.x_slot_eye.unsqueeze(0).expand(b, -1, -1)], -1)
+        z = self.x_act(a_in).squeeze(-1).float() * ax[..., 0]  # (B, 12)
+        sl = self.x_act_slot
+        out = out + torch.where(sl >= 0, z[:, sl.clamp(min=0)], zero)
+        # 見送りは、和了できるときの枠と鳴けるときの枠の両方を足す（ない枠は 0）
+        pass_t = (z[:, X_SLOT_PASS_WIN] + z[:, X_SLOT_PASS_CALL]).unsqueeze(-1)
+        return out + torch.where(self.x_is_pass, pass_t, zero)
+
     def set_grad_checkpoint(self, on: bool) -> None:
         """D-138（`gpu.grad_checkpoint`）"""
         for layer in self.encoder.layers:
@@ -242,24 +290,30 @@ class MjModel(nn.Module):
         mods = [*self.field_emb, self.pos_emb, self.state, self.encoder, self.norm]
         return [self.state_type, *(p for m in mods for p in m.parameters())]
 
-    def trunk(self, policy: torch.Tensor, events: torch.Tensor, events_len: torch.Tensor) -> torch.Tensor:
-        """先頭トークンの出力 h（B, d）。events は (B, L, 6) の整数（-1 はパディング）"""
-        y, _ = self._encode(policy, events, events_len)
+    def trunk(self, policy: torch.Tensor, events: torch.Tensor, events_len: torch.Tensor, x: dict | None = None) -> torch.Tensor:
+        """先頭トークンの出力 h（B, d）。events は (B, L, 6) の整数（-1 はパディング）。x は OBS_V2 の足した配列（obs_v2 のモデルだけ）"""
+        y, _ = self._encode(policy, events, events_len, x)
         return self.norm(y[:, 0])
 
-    def trunk_tokens(self, policy: torch.Tensor, events: torch.Tensor, events_len: torch.Tensor):
+    def trunk_tokens(self, policy: torch.Tensor, events: torch.Tensor, events_len: torch.Tensor, x: dict | None = None):
         """幹の出力：先頭トークン h（B, d。trunk と同じ計算）、全部のトークン（最後の LayerNorm の後、B, L+1, d）、パディングの印（B, L+1）。
         D-151 の相手ごとの注意が使う"""
-        y, pad = self._encode(policy, events, events_len)
+        y, pad = self._encode(policy, events, events_len, x)
         return self.norm(y[:, 0]), self.norm(y), pad
 
-    def _encode(self, policy: torch.Tensor, events: torch.Tensor, events_len: torch.Tensor):
+    def _encode(self, policy: torch.Tensor, events: torch.Tensor, events_len: torch.Tensor, xs: dict | None = None):
         b, length, _ = events.shape
         ev = events.long() + 1
         x = self.pos_emb(ev[..., 5].clamp(0, self.dims.max_events))
         for i, emb in enumerate(self.field_emb):
             x = x + emb(ev[..., i].clamp(0, emb.num_embeddings - 1))
-        s = (self.state(policy) + self.state_type).unsqueeze(1)
+        st = self.state(policy) + self.state_type
+        if self.obs_v2:
+            if xs is None:
+                raise ValueError("obs_v2 needs the obs_x arrays (mj_py VecEnv(obs_x=True))")
+            st = st + self.x_state(xs["state_x"].float())
+            x = x + self.x_event(xs["events_x"][:, :length].long().clamp(0, X_EVENT_VALUES - 1))
+        s = st.unsqueeze(1)
         x = torch.cat([s, x], dim=1)
         ar = torch.arange(length + 1, device=events.device)
         pad = ar.unsqueeze(0) > events_len.unsqueeze(1)  # 先頭（状態トークン）は常に有効
@@ -277,18 +331,21 @@ class MjModel(nn.Module):
         opp_facts: torch.Tensor | None = None,
         table_facts: torch.Tensor | None = None,
         opp_facts_ext: torch.Tensor | None = None,
+        obs_x: dict | None = None,
     ) -> Output:
         if self.policy_keep is not None:
             # 項目を足す前に学習したモデル：足した項目の次元を外す（adapt_policy）
             policy = policy[:, self.policy_keep]
         if self.predict2 is not None:
-            h, y, pad = self.trunk_tokens(policy, events, events_len)
+            h, y, pad = self.trunk_tokens(policy, events, events_len, obs_x)
         else:
-            h, y, pad = self.trunk(policy, events, events_len), None, None
+            h, y, pad = self.trunk(policy, events, events_len, obs_x), None, None
         h = h.float()
         logits = self.policy_head(h).float()
         if self.cand_head is not None:
             logits = logits + self.cand_logits(policy, cand_x)
+        if self.obs_v2:
+            logits = logits + self.x_logits(obs_x)
         pred = None
         if self.predict is not None:
             pred = self.predict_terms(h, policy, mask, cand_x, cand_waits)
@@ -388,6 +445,45 @@ CAND_X = 37 * CAND_PER_TILE + 2 * CAND_CALL
 CAND_KAN = 6
 CAND_KAN_SLOTS = 2 + 34 + 34
 CAND_X_KAN = CAND_X + CAND_KAN_SLOTS * CAND_KAN
+# OBS_V2（mj-features の obs::x と同じ値。mj_py の obs_x_dims で確かめる）
+X_KEYS = ("state_x", "events_x", "tile_x", "act_x")
+X_EVENT_VALUES = 4  # 手から出した赤の枚数 0〜3
+X_SLOT_PASS_WIN = 2
+X_SLOT_PASS_CALL = 3
+
+
+def obs_x_of(cfg) -> bool:
+    """この設定のモデルが OBS_V2 の足した配列を読むか（VecEnv を obs_x=True で作る）"""
+    return bool(getattr(cfg.model, "obs_v2", False))
+
+
+def x_env_kw(*objs) -> dict:
+    """VecEnv に渡す引数：設定（Config）かモデル（MjModel）のどれかが OBS_V2 の足した配列を読むなら {"obs_x": True}、ほかは {}
+    （今のモデルだけのときは今までと同じ呼び方。足した配列は今のモデルには渡らない）"""
+    for o in objs:
+        if o is None:
+            continue
+        if bool(getattr(o, "obs_v2", False)) or bool(getattr(getattr(o, "model", None), "obs_v2", False)):
+            return {"obs_x": True}
+    return {}
+
+
+def act_x_tables():
+    """行動の番号 → act_x の枠（ロン 0・ツモ 1・ポン 4〜6〔手から出す赤の数〕・大明槓 7・暗槓 8・加槓 9・北抜き 10・九種九牌 11。ほかは -1）と、
+    見送り（pass）か（見送りは和了できるときの枠 2 と鳴けるときの枠 3 の両方を足す）"""
+    import mj_py
+    import numpy as np
+
+    names = mj_py.action_names()
+    slot = np.full(len(names), -1, np.int64)
+    fixed = {"ron": 0, "tsumo": 1, "daiminkan": 7, "ankan": 8, "kakan": 9, "kita": 10, "kyushu": 11}
+    for a, n in enumerate(names):
+        p = n.split(":")
+        if p[0] in fixed:
+            slot[a] = fixed[p[0]]
+        elif p[0] == "pon":
+            slot[a] = 4 + sum(t.endswith("r") for t in p[1].split(","))
+    return slot, np.array([n == "pass" for n in names])
 
 
 def kan_tables():
@@ -497,9 +593,12 @@ def adapt_policy(model: "MjModel", env) -> None:
 def dims_of(env) -> Dims:
     """mj-py の VecEnv から Dims（方策の入力の区画の位置を含む）"""
     off = {n: o for n, o, _ in env.policy_layout}
+    # OBS_V2 の大きさは定数（obs_x でない環境でも同じ値）。obs_v2 でないモデルは使わない。古い mj-py にはない（0 のまま）
+    xd = getattr(env, "obs_x_dims", None)
     return Dims(
         policy=env.policy_dim, critic=env.critic_dim, max_events=env.max_events,
         cand_offset=off["discard_candidates"], hand_offset=off["hand"], cand_x=env.cand_x_dim,
+        **({"state_x": xd[0], "tile_x_tiles": xd[1], "tile_x_per": xd[2], "act_x_slots": xd[3], "act_x_per": xd[4]} if xd else {}),
     )
 
 

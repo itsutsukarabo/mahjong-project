@@ -25,7 +25,7 @@ import numpy as np
 import torch
 
 from .config import Config, from_dict
-from .model import MjModel
+from .model import MjModel, x_env_kw
 from .pool import _mix
 from .rating import fit
 from .rollout import TENSOR_KEYS, forward, take, to_device
@@ -97,6 +97,7 @@ def play_duplicate(
         max_events=e.max_events,
         overrides=e.overrides(),
         schedule=sched,
+        **x_env_kw(cfg, *(p_.model for p_ in (a, *opps))),
     )
     gen = torch.Generator(device=dev).manual_seed(seed)
     fins: list[dict] = []

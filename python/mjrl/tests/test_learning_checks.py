@@ -358,7 +358,7 @@ def _same_inputs(rollout_t: dict, recheck_t: dict) -> None:
     assert a == b, f"ふつうの行だけ：{sorted(a.keys() - b.keys())}、recheck の行だけ：{sorted(b.keys() - a.keys())}、違い：{[k for k in a.keys() & b.keys() if a[k] != b[k]]}"
 
 
-@pytest.mark.parametrize("p3", [False, True])
+@pytest.mark.parametrize("p3", [False, True, "obs_v2"])
 def test_recheck_rows_have_exactly_the_model_inputs_of_the_rollout_rows(p3):
     """手順 ⓪ の誤り 9 の再発防止：名前・形・型が全部同じ。モデルに実際に渡る引数も、ふつうの行・recheck の行（貯めたもの・分けたもの）で同じ"""
     from types import SimpleNamespace
@@ -370,7 +370,9 @@ def test_recheck_rows_have_exactly_the_model_inputs_of_the_rollout_rows(p3):
     from mjrl.timing import Timer
     from test_policy3 import cfg_s3
 
-    cfg = cfg_s3(p3)
+    cfg = cfg_s3(p3 is True)
+    # OBS_V2：足した配列（state_x・events_x・tile_x・act_x）も、ふつうの行と recheck の行で同じ
+    cfg.model.obs_v2 = p3 == "obs_v2"
     # 今のカリキュラムの ③ の設定で入っている欄を全部使う（足した事実 opp_facts_ext も）
     cfg.model.opp_fact_width, cfg.model.yakuhai_fixed = 76, True
     cfg.recheck.enabled, cfg.recheck.frac, cfg.recheck.reps, cfg.recheck.max_per_step = True, 0.2, 2, 4
@@ -379,7 +381,10 @@ def test_recheck_rows_have_exactly_the_model_inputs_of_the_rollout_rows(p3):
     m = MjModel(cfg.model, dims_of(col.env))
     seen: list[list] = []
     orig = m.forward
-    m.forward = lambda *a, **k: seen.append([None if x is None else (tuple(x.shape[1:]), x.dtype) for x in a]) or orig(*a, **k)
+    # 足した配列はキーワード引数 obs_x（events_x の長さは出来事の列と同じく、まとまりで決まるので型だけ）
+    m.forward = lambda *a, **k: seen.append([None if x is None else (tuple(x.shape[1:]), x.dtype) for x in a]
+                                            + [(q, x.dtype if q == "events_x" else (tuple(x.shape[1:]), x.dtype)) for q, x in sorted((k.get("obs_x") or {}).items())]
+                                            ) or orig(*a, **k)
     rows = col.collect(m, {}, Timer(), SimpleNamespace(sample=lambda: None), Accum())
     rt = None
     for _ in range(6):
@@ -388,6 +393,9 @@ def test_recheck_rows_have_exactly_the_model_inputs_of_the_rollout_rows(p3):
             break
         rows = col.collect(m, {}, Timer(), SimpleNamespace(sample=lambda: None), Accum())
     assert rt is not None and len(rt["weight"]) >= 4 and "opp_facts_ext" in rt["t"]
+    from mjrl.model import X_KEYS
+
+    assert (set(X_KEYS) <= set(rt["t"])) == (p3 == "obs_v2") and (set(X_KEYS) <= set(rows.t)) == (p3 == "obs_v2")
     _same_inputs(rows.t, rt["t"])
     for part in split_batch(rt, 2, torch.Generator().manual_seed(0)):
         _same_inputs(rows.t, part["t"])

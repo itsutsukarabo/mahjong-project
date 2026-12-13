@@ -18,20 +18,22 @@ import numpy as np
 import torch
 
 from .config import Config
-from .model import MjModel
+from .model import X_KEYS, MjModel, obs_x_of
 from .pool import LATEST, Pool
 from .stats import Accum, DiscardStats, finished_arrays
 from .timing import GpuSampler, Timer
 
 # D-100：collect の最後に game_id で付ける答え（持ち越さない）
-LABEL_KEYS = ("outcome_ok", "winner_rel", "delta_rel", "yaku", "yaku_has", "draw_ok", "draw_tenpai_rel")
+LABEL_KEYS = ("outcome_ok", "winner_rel", "delta_rel", "yaku", "yaku_has", "draw_ok", "draw_tenpai_rel", "win_class_rel")
 TENSOR_KEYS = ("policy", "events", "events_len", "mask", "critic", "aux", "cand_x", "cand_waits", "label_deal_in",
                # D-151・D-152：予測の頭（predict_v2）の入力と答え。mj-py の古い版にはない（to_device が飛ばす）
                "opp_facts", "table_facts", "label_ron_by", "label_tenpai_rule",
                # 2026-12-10：相手ごとの足した事実（通った牌・役牌の副露）。model.opp_fact_width = 76 のモデルだけが読む
                "opp_facts_ext",
                # 2026-12-11（s3b）：局の始まりの状態・判断のときの供託・席・報酬の設定。model.pred_policy3 のモデルだけが読む（局の後の計算）
-               "seat", "kyoku_start_scores", "kyoku_start_info", "kyotaku_now", "reward_rank_points", "reward_coef", "reward_base")
+               "seat", "kyoku_start_scores", "kyoku_start_info", "kyotaku_now", "reward_rank_points", "reward_coef", "reward_base",
+               # OBS_V2（観測の新しい版の足した配列）。model.obs_v2 のモデルだけが読む（mj-py は obs_x=True のときだけ返す）
+               "state_x", "events_x", "tile_x", "act_x")
 RANK_KEYS = ("seat", "kyoku_start_scores", "kyoku_start_info", "kyotaku_now", "reward_rank_points", "reward_coef", "reward_base")
 
 # 答えだけの欄（モデルの入力でない。予測の頭の損失が読む）。recheck の行には持たない
@@ -69,6 +71,8 @@ def row_keys(cfg) -> tuple[str, ...]:
     keys = TENSOR_KEYS if reads_fact_ext(cfg) else tuple(k for k in TENSOR_KEYS if k != "opp_facts_ext")
     if not getattr(cfg.model, "pred_policy3", False):
         keys = tuple(k for k in keys if k not in RANK_KEYS)
+    if not getattr(cfg.model, "obs_v2", False):
+        keys = tuple(k for k in keys if k not in X_KEYS)
     return keys
 
 
@@ -106,10 +110,14 @@ def forward(model: MjModel, t: dict[str, torch.Tensor], bf16: bool, critic: bool
     ml = min(-(-ml // LEN_BUCKET) * LEN_BUCKET, t["events"].shape[1])
     # D-151：相手ごとの事実・卓の事実は predict_v2 のモデルにだけ渡す（今までのモデル・テストの代わりの物の呼び方は変えない）
     extra = (t.get("opp_facts"), t.get("table_facts"), t.get("opp_facts_ext")) if getattr(model, "predict2", None) is not None else ()
+    # OBS_V2：足した配列は obs_v2 のモデルにだけ渡す（events_x は events と同じ長さに切る）
+    kw = {}
+    if getattr(model, "obs_v2", False):
+        kw["obs_x"] = {"state_x": t["state_x"], "events_x": t["events_x"][:, :ml], "tile_x": t["tile_x"], "act_x": t["act_x"]}
     with torch.autocast(t["policy"].device.type, dtype=torch.bfloat16, enabled=bf16):
         out = model(
             t["policy"], t["events"][:, :ml], t["events_len"], t["mask"], t["critic"] if critic else None,
-            t.get("cand_x"), t.get("cand_waits"), *extra,
+            t.get("cand_x"), t.get("cand_waits"), *extra, **kw,
         )
     if getattr(model, "pred_policy3", None) is not None:
         # 2026-12-11（s3b）：局の後の計算（エンジン・着順の予測）を挟んで、候補ごとの項を足す
@@ -136,6 +144,7 @@ class Collector:
             max_events=e.max_events,
             overrides=e.overrides(),
             first_game_index=first_game_index,
+            **({"obs_x": True} if obs_x_of(cfg) else {}),
         )
         self.seats = 4
         self.num_players = 3 if "sanma" in e.rules else 4
@@ -424,8 +433,10 @@ class Collector:
             if self.cfg.model.predict:
                 ws = list(r["winners"])
                 draw = [bool(x) for x in r["tenpai"][: self.num_players]] if r["exhaustive"] else None
+                # OBS_V2 §4：席ごとの打点の区分（−1 は和了なし。古い mj-py にはない）
+                wc = [int(x) for x in r["win_class"][: self.num_players]] if "win_class" in r else None
                 self.game_outcome[g * 64 + int(r["kyoku_idx"])] = (ws[0] if ws else -1, [int(x) for x in r["deltas"][: self.num_players]],
-                                                                   r["yaku_label"], draw)
+                                                                   r["yaku_label"], draw, wc)
 
     def _s3_terminal(self, fin: list[dict]) -> np.ndarray:
         """対局の終わり：席の最後の行に 本当の最終の報酬（② と同じ rewards_normalized）− V(最後の行の局の始まり)"""
@@ -515,6 +526,7 @@ class Collector:
         yh = np.zeros((m, 3), bool)
         dok = np.zeros(m, bool)
         dt = np.zeros((m, n), np.float32)
+        wcl = np.full((m, n), -1, np.int64)
         for i in range(m):
             o = self.game_outcome.get(int(gid[i]))
             if o is None:
@@ -532,7 +544,10 @@ class Collector:
             if len(o) > 3 and o[3] is not None:
                 dok[i] = True
                 dt[i] = [float(o[3][(s + j) % n]) for j in range(n)]
-        return {"outcome_ok": ok, "winner_rel": win, "delta_rel": dl, "yaku": yk, "yaku_has": yh, "draw_ok": dok, "draw_tenpai_rel": dt}
+            if len(o) > 4 and o[4] is not None:
+                wcl[i] = [o[4][(s + j) % n] for j in range(n)]
+        return {"outcome_ok": ok, "winner_rel": win, "delta_rel": dl, "yaku": yk, "yaku_has": yh, "draw_ok": dok, "draw_tenpai_rel": dt,
+                "win_class_rel": wcl}
 
     def _attach_outcomes(self, parts: list[dict], gid: np.ndarray, seat: np.ndarray) -> None:
         """D-100：この回の行の答え（Rows.t に足す）"""
