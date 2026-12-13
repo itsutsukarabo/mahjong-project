@@ -1,7 +1,10 @@
 // 対戦モードの画面の側の受け口（GAME_PROTOCOL）。局を進める側（game-worker.ts）に start・act・log を送り、update などを受け取る。
 // Phase 3 で対戦サーバーに置き換えるときは、同じ形のメッセージを WebSocket でやり取りする別の実装に替える。
 import { DEFAULT_PACING, type Pacing, type PacingStats } from "./pacing";
-import type { GameConfig, GameLength, GameMessage, GameRequest, ModelCheck, OpponentSpec, SelfplayResult, TimingSummary, VerifyReport } from "./game-protocol";
+import type { GameConfig, GameLength, GameMessage, GameRequest, HumanReply, ModelCheck, OpponentSpec, SelfplayResult, TimingSummary, VerifyReport } from "./game-protocol";
+
+/** 行動に付けて送る、判断の番号と画面の側の時間（GAME_UI §9.16-6・§9.18） */
+export type ReplyMeta = Omit<HumanReply, "action" | "at">;
 
 export class GameClient {
   private worker: Worker;
@@ -69,13 +72,25 @@ export class GameClient {
   }
 
   /** 人の行動（人の表記） */
-  act(action: string): void {
-    this.send({ op: "act", action });
+  act(action: string, meta: ReplyMeta = {}): void {
+    this.send({ op: "act", action, ...meta });
   }
 
   /** 全抜き（"all"）か、選んだ牌をまとめて抜く。拒まれたら rejected（action は "nuki"） */
-  nuki(tiles: "all" | string[]): void {
-    this.send({ op: "nuki", tiles });
+  nuki(tiles: "all" | string[], meta: ReplyMeta = {}): void {
+    this.send({ op: "nuki", tiles, ...meta });
+  }
+
+  /** 選択肢を描いた（持ち時間はこの時から数える） */
+  shown(decision: number): void {
+    this.send({ op: "shown", decision });
+  }
+
+  /** 考えた時間の記録（JSONL。終わってからだけ） */
+  async timingLog(): Promise<string> {
+    const p = this.once("timing_log");
+    this.send({ op: "timing_log" });
+    return (await p).text;
   }
 
   /** 全情報版の牌譜（終わってからだけ） */

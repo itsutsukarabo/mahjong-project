@@ -15,7 +15,46 @@ export interface GameConfig {
   engine_git: string;
   /** 対局の形：1 局戦（既定）か半荘（東南戦）。ルールは天鳳三麻のプリセット（GAME_PROTOCOL §2） */
   length?: GameLength;
+  /** 持ち時間（秒、0.1 刻み）。省くとルールのまま（天鳳三麻はなし）。GAME_UI §9.16 */
+  time?: TimeSetting | null;
 }
+export interface TimeSetting {
+  enabled: boolean;
+  per_action: number;
+  reserve: number;
+}
+
+/** 人の行動と、画面の側で測った時間（GAME_UI §9.18）。at は局を進める側が受け取った時刻（Worker の時計） */
+export interface HumanReply {
+  action: string;
+  /** 答えた判断の番号（update の decision）。違えば拒む */
+  decision?: number;
+  screen_ms?: number;
+  mode_ms?: number;
+  /** 自動の設定が決めた手は "auto" */
+  by?: "human" | "auto";
+  at?: number;
+}
+
+/** 考えた時間の記録の 1 行（GAME_UI §9.18、`<game_id>.timing.jsonl`）。時間は ms、持ち時間は秒（0.1 単位） */
+export type TimingLine =
+  | { type: "timing_start"; format: "mj-timing/1"; game_id: string; started_at: string; human_seat: number; time: TimeSetting }
+  | {
+      type: "decision";
+      decision: number;
+      kyoku_idx: number | null;
+      event_idx: number | null;
+      seat: number;
+      by: "human" | "auto" | "nuki" | "ai";
+      action: string;
+      screen_ms?: number | null;
+      side_ms?: number;
+      used?: number | null;
+      reserve_after?: number | null;
+      timed_out?: boolean;
+      mode_ms?: number | null;
+      infer_ms?: number;
+    };
 
 export type GameLength = "single" | "hanchan";
 
@@ -34,9 +73,13 @@ export interface ModelCheck {
 export type GameRequest =
   /** opponents：相手の席（絶対席番号の文字列）→ 打ち手。modelBase：モデルのフォルダの親の URL（…/models/） */
   | { op: "start"; config: GameConfig; opponents: Record<string, OpponentSpec>; pacing: Pacing; modelBase: string }
-  | { op: "act"; action: string }
+  | ({ op: "act" } & Omit<HumanReply, "at">)
   /** 全抜き（"all"）か、選んだ牌（人の表記の並び）をまとめて抜く（GAME_PROTOCOL §3）。局を進める側が 1 枚ずつ送り、止まるかを決める */
-  | { op: "nuki"; tiles: "all" | string[] }
+  | ({ op: "nuki"; tiles: "all" | string[] } & Omit<HumanReply, "at" | "action">)
+  /** 画面がその判断の選択肢を描いた（持ち時間はこの時から数える。GAME_UI §9.16-3） */
+  | { op: "shown"; decision: number }
+  /** 考えた時間の記録（対局が終わってからだけ。途中なら error） */
+  | { op: "timing_log" }
   | { op: "log" }
   /** manifest.json（本文）が対局に合うか */
   | { op: "check_models"; manifests: Record<string, string>; length: GameLength }
@@ -65,6 +108,8 @@ export interface GameUpdate {
   nuki_all: number;
   /** 全抜きが、抜く予定の牌を残して止まった（理由は渡さない） */
   nuki_stopped: boolean;
+  /** 人の判断の番号（選択肢があるときだけ。act に付けて返す） */
+  decision: number | null;
   over: boolean;
 }
 
@@ -98,6 +143,10 @@ export type GameMessage =
   | ({ type: "update" } & GameUpdate)
   | { type: "rejected"; action: string; message: string }
   | { type: "log"; text: string }
+  /** 持ち時間の残り（0.1 秒の整数）。decision が null なら人の判断の外（予備だけを出す）。持ち時間なしなら来ない */
+  | { type: "clock"; decision: number | null; move: number | null; reserve: number; timed_out: boolean }
+  /** 考えた時間の記録（JSONL） */
+  | { type: "timing_log"; text: string }
   | { type: "error"; message: string }
   | { type: "selfplay"; result: SelfplayResult }
   | { type: "models"; results: Record<string, ModelCheck> }

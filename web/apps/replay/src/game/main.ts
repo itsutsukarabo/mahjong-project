@@ -8,7 +8,7 @@
 import buildInfo from "@mj/engine/build-info";
 import { GameClient, newGameConfig, randomHex } from "@mj/engine/game";
 import { DEFAULT_PACING, type Pacing } from "@mj/engine/pacing";
-import type { GameConfig, GameLength, GameMessage, GameUpdate, ModelCheck, OpponentSpec } from "@mj/engine/game-protocol";
+import type { GameConfig, GameLength, GameMessage, GameUpdate, ModelCheck, OpponentSpec, TimeSetting } from "@mj/engine/game-protocol";
 import type { GameEnd, ReplayMeta, TableView } from "@mj/log-types";
 import { Flashes, type FlashUse, WIND_JA, captureRects, applyStates, css, ensureTileSprite, fixedAnchors, playCues, prepareTiles, renderFixed, type FixedScreen, type TileStates } from "@mj/render-2d";
 import { type DrawnUse, cuesBetween } from "@mj/table-model";
@@ -73,6 +73,14 @@ let autos: { choices: string[]; action: string }[] = [];
 const AUTO = ["autoWin", "noCalls", "autoDiscard", "autoNuki"] as const;
 const isOn = (id: (typeof AUTO)[number]) => $(id).getAttribute("aria-checked") === "true";
 const settings = (): GameAuto => ({ autoWin: isOn("autoWin"), noCalls: isOn("noCalls"), autoDiscard: isOn("autoDiscard"), autoNuki: isOn("autoNuki") });
+/** 今の人の判断の番号（update の decision）。描いた判断・描いた時刻・選ぶモードにいた時間（§9.16・§9.18） */
+let decision: number | null = null;
+let shownFor = -1;
+let shownT = 0;
+let modeMs = 0;
+let modeSince: number | null = null;
+/** 持ち時間の満タンの予備（0.1 秒の整数。始めの clock から） */
+let reserveFull = 0;
 /** この番に全抜きが止まった（人が打牌するまで、自動北抜きは抜かずに聞く。§9.8） */
 let heldNuki = false;
 /** キーで動かす手牌の印（区画のキー。←／→ で押せる牌の間を動く。§9.9） */
@@ -139,6 +147,7 @@ function fit(): void {
   AUTO.forEach((id, i) => placeAtRect($(id), rects[`auto-${i}`]!));
   placeAtRect($("settings"), rects.settings!);
   placeAtRect($("exit"), rects.exit!);
+  placeAtRect($("clock"), rects.clock!);
   placeAtRect($("end"), actionRects(anchors, 0).rest);
 }
 
@@ -228,13 +237,20 @@ function status(text: string): void {
   $("status").textContent = text;
 }
 
+/** 行動に付ける、判断の番号と画面の側の時間（描いてから押すまで・選ぶモードの時間。§9.18） */
+function replyMeta(by: "human" | "auto") {
+  const now = performance.now();
+  const drawn = shownFor === decision;
+  return { decision: decision ?? undefined, screen_ms: drawn ? Math.round((now - shownT) * 10) / 10 : 0, mode_ms: Math.round(modeMs * 10) / 10, by };
+}
+
 /** 行動を送る（送った後は、次の update まで操作を消す） */
-function send(action: string): void {
+function send(action: string, by: "human" | "auto" = "human"): void {
   if (!choices || !choices.includes(action)) return;
   sent.push(action);
   choices = null;
   endPick();
-  client.act(action);
+  client.act(action, replyMeta(by));
   showControls();
   wireBand();
 }
@@ -246,7 +262,7 @@ function sendNuki(tiles: "all" | string[]): void {
   sent.push(tiles === "all" ? "nuki:all" : `nuki:${tiles.join("+")}`);
   choices = null;
   endPick();
-  client.nuki(tiles);
+  client.nuki(tiles, replyMeta("human"));
   showControls();
   wireBand();
 }
@@ -260,8 +276,29 @@ const nukiAllButton = (): HTMLButtonElement[] => {
 };
 
 function endPick(): void {
+  if (modeSince !== null) modeMs += performance.now() - modeSince;
+  modeSince = null;
   mode = null;
   picked = [];
+}
+
+/** 選ぶモードに入る（いた時間を数える） */
+function enterMode(m: PickMode): void {
+  mode = m;
+  picked = [];
+  modeSince = performance.now();
+}
+
+/** 持ち時間の表示（§9.16）：字だけを書き換える（卓は描き直さない） */
+function onClock(m: Extract<GameMessage, { type: "clock" }>): void {
+  reserveFull = Math.max(reserveFull, m.reserve);
+  const f = (x: number) => `${Math.floor(x / 10)}.${x % 10}`;
+  const own = m.decision !== null && m.move !== null;
+  const e = $("clock");
+  e.hidden = false;
+  e.querySelector(".t")!.textContent = own ? `${f(m.move!)} +${f(m.reserve)}` : `+${f(m.reserve)}`;
+  e.dataset.state = !own ? "others" : m.move === 0 ? "reserve" : "own";
+  e.querySelector<HTMLElement>(".bar")!.style.width = `${reserveFull > 0 ? (100 * m.reserve) / reserveFull : 0}%`;
 }
 
 /** 描いてある自分の手牌（区画の順。最後がツモ牌） */
@@ -424,8 +461,14 @@ function showControls(): void {
   const auto = gameAuto(choices, settings(), { stopped: nukiStopped, heldNuki });
   if (auto) {
     autos.push({ choices: [...choices], action: auto });
-    send(auto);
+    send(auto, "auto");
     return;
+  }
+  // 選択肢を描いた：持ち時間はこの時から（1 つの判断に 1 回だけ）
+  if (decision !== null && shownFor !== decision) {
+    shownFor = decision;
+    shownT = performance.now();
+    client.shown(decision);
   }
   status(nukiStopped ? "全抜きを止めました" : "あなたの番");
   if (mode) showPicking(mode);
@@ -434,8 +477,7 @@ function showControls(): void {
         const onclick = b.action
           ? () => send(b.action!)
           : () => {
-              mode = b.mode!;
-              picked = [];
+              enterMode(b.mode!);
               showControls();
             };
         const e = button(b.label, onclick, { kind: b.kind, ...(b.action ? { action: b.action } : { mode: b.mode! }) });
@@ -516,6 +558,8 @@ function onUpdate(u: GameUpdate): void {
   // 全抜きが止まったら、人が打牌するか局が終わるまで、自動北抜きは止める
   if (u.events.some((e) => (e.type === "dahai" && e.actor === human()) || e.type === "kyoku_end")) heldNuki = false;
   if (u.nuki_stopped) heldNuki = true;
+  if (u.decision !== null && u.decision !== decision) modeMs = 0;
+  decision = u.decision;
   choices = u.choices;
   nukiAll = u.nuki_all;
   nukiStopped = u.nuki_stopped;
@@ -528,6 +572,7 @@ function connect(): GameClient {
   const c = new GameClient();
   c.onMessage((m: GameMessage) => {
     if (m.type === "update") onUpdate(m);
+    else if (m.type === "clock") onClock(m);
     else if (m.type === "rejected") {
       rejected.push(m.action);
       showError(`送れませんでした：${m.message}`);
@@ -610,6 +655,12 @@ function startGame(): void {
   for (const k of ["opp1", "opp2", "sel1", "sel2", "length"]) localStorage.setItem(`game.${k}`, $<HTMLSelectElement>(k).value);
   config = newGameConfig({ seed: params.get("seed"), humanSeat: params.has("seat") ? Number(params.get("seat")) : null, names: NAMES, engineGit: buildInfo.sources_commit ?? "unknown" });
   config.length = gameLength();
+  const time = timeSetting();
+  if (time === "invalid") {
+    $("setup").hidden = false;
+    return;
+  }
+  if (time) config.time = time;
   // 相手の席：下家 = 人の次の席、上家 = その次（三麻）。席の名前にモデルの名前（例 s2d@u410）を出す
   const h = config.human_seat;
   const opponents: Record<number, OpponentSpec> = {};
@@ -622,10 +673,31 @@ function startGame(): void {
     names.push(`${i === 1 ? "下家" : "上家"} ${screenName(c.name)}`);
   }
   $("opponents").textContent = names.join("・");
-  $("form").textContent = config.length === "hanchan" ? "天鳳三麻・半荘（東南戦）" : "天鳳三麻・1 局戦";
+  $("form").textContent = `${config.length === "hanchan" ? "天鳳三麻・半荘（東南戦）" : "天鳳三麻・1 局戦"}${time === undefined ? "" : time.enabled ? `・持ち時間 1 手 ${time.per_action.toFixed(1)} 秒 ＋ 予備 ${time.reserve.toFixed(1)} 秒` : "・持ち時間なし"}`;
   hideSeed = params.has("hideseed") ? Number(params.get("hideseed")) : parseInt(randomHex(4), 16);
   reset();
   client.start(config, opponents, pacing, MODEL_BASE);
+}
+
+/**
+ * 対局の前の持ち時間の設定（§9.16）：ルールのまま（undefined）・なし・自分で決める（0.1 刻み、両方 0 は選べない）。この PC に覚える。
+ * URL の time=none・time=3.0,20.0 が先（テスト用）。範囲の外・0.1 刻みでない値は "invalid"（理由を窓に出す。エンジンも確かめる）
+ */
+function timeSetting(): TimeSetting | undefined | "invalid" {
+  const q = params.get("time");
+  const kind = q === null ? $<HTMLSelectElement>("time").value : q === "none" ? "none" : "custom";
+  const [per, reserve] = q !== null && q !== "none" ? q.split(",").map(Number) : [Number($<HTMLInputElement>("timePer").value), Number($<HTMLInputElement>("timeReserve").value)];
+  for (const k of ["time", "timePer", "timeReserve"]) localStorage.setItem(`game.${k}`, $<HTMLInputElement>(k).value);
+  $("timeNote").textContent = "";
+  if (kind === "rules") return undefined;
+  if (kind === "none") return { enabled: false, per_action: 0, reserve: 0 };
+  const tenth = (x: number) => Number.isFinite(x) && Math.abs(x * 10 - Math.round(x * 10)) < 1e-9;
+  const bad = !tenth(per!) || !tenth(reserve!) ? "0.1 秒刻みで入れてください" : per! < 0 || per! > 600 || reserve! < 0 || reserve! > 3600 ? "1 手は 0.0〜600.0 秒、予備は 0.0〜3600.0 秒です" : per === 0 && reserve === 0 ? "1 手と予備の両方を 0 にはできません" : "";
+  if (bad) {
+    $("timeNote").textContent = bad;
+    return "invalid";
+  }
+  return { enabled: true, per_action: Math.round(per! * 10) / 10, reserve: Math.round(reserve! * 10) / 10 };
 }
 
 /** 前の対局の中身を消す */
@@ -641,6 +713,12 @@ function reset(): void {
   nextPressed.clear();
   sent = [];
   autos = [];
+  decision = null;
+  shownFor = -1;
+  modeMs = 0;
+  modeSince = null;
+  reserveFull = 0;
+  $("clock").hidden = true;
   heldNuki = false;
   cursor = null;
   rejected = [];
@@ -678,6 +756,13 @@ function setup(): void {
   // 対局の形を替えたら、使えるモデルを確かめ直す（今のモデルは 1 局戦で学んだので、半荘では選べない）
   $<HTMLSelectElement>("length").value = params.get("length") ?? (params.get("autostart") === "1" ? "single" : (localStorage.getItem("game.length") ?? "single"));
   $("length").onchange = () => void loadModels();
+  for (const k of ["time", "timePer", "timeReserve"]) {
+    const v = localStorage.getItem(`game.${k}`);
+    if (v !== null) $<HTMLInputElement>(k).value = v;
+  }
+  const showTime = () => ($("setup").dataset.time = $<HTMLSelectElement>("time").value);
+  $("time").onchange = showTime;
+  showTime();
   // 相手を選び直す：終わりの帯から、相手を選ぶ窓へ
   $("rechoose").onclick = () => {
     $("end").hidden = true;
@@ -686,12 +771,15 @@ function setup(): void {
   // 牌譜を保存：全情報版（同じ種と同じ行動の列から同じ局を再現できる）
   $("save").onclick = async () => {
     try {
-      const text = await fullLog();
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(new Blob([text], { type: "application/x-ndjson" }));
-      a.download = `${config?.game_id ?? "game"}.mjlog.jsonl`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+      // 牌譜と、考えた時間の記録（§9.18。同じ game_id の別のファイル。牌譜には時間を入れない）
+      const id = config?.game_id ?? "game";
+      for (const [text, name] of [[await fullLog(), `${id}.mjlog.jsonl`], [await client.timingLog(), `${id}.timing.jsonl`]] as const) {
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(new Blob([text], { type: "application/x-ndjson" }));
+        a.download = name;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+      }
     } catch (e) {
       showError(e);
     }
@@ -740,9 +828,11 @@ declare global {
       picked(): string[];
       /** キーの印の牌（区画のキー。なければ null） */
       cursor(): string | null;
-      /** 局を進める側に、選択肢を通さずに行動を送る（拒むことの確かめ用） */
-      rawAct(action: string): void;
+      /** 局を進める側に、選択肢を通さずに行動を送る（拒むことの確かめ用。decision は付ける判断の番号） */
+      rawAct(action: string, decision?: number): void;
       fullLog(): Promise<string>;
+      /** 考えた時間の記録（終わってからだけ） */
+      timingLog(): Promise<string>;
       selfplay(games: number, seed: number, seats?: OpponentSpec[], length?: GameLength): ReturnType<GameClient["selfplay"]>;
       /** 写したモデルの一覧と、使えるか */
       models(): ModelInfo[];
@@ -787,8 +877,9 @@ window.__game = {
   mode: () => mode,
   picked: () => picked,
   cursor: () => cursor,
-  rawAct: (a) => client.act(a),
+  rawAct: (a, d) => client.act(a, d === undefined ? {} : { decision: d }),
   fullLog,
+  timingLog: () => client.timingLog(),
   selfplay: (g, s, seats, length) => client.selfplay(g, s, seats, MODEL_BASE, length),
   models: () => models,
   verifyModel: (id) => client.verifyModel(id, MODEL_BASE),

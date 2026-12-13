@@ -154,6 +154,44 @@ impl GameSession {
         self.inner.nuki_next()
     }
 
+    /// 判断の番号（受け付けた判断ポイントの数。相手だけの判断も数える。考えた時間の記録だけに使い、対局の途中で画面に渡さない）
+    pub fn decision_number(&self) -> f64 {
+        self.inner.decision_number() as f64
+    }
+
+    /// 人の判断の番号（人が答えた判断の数。`update` の `decision`）
+    pub fn human_decision(&self) -> f64 {
+        self.inner.human_decision() as f64
+    }
+
+    /// 持ち時間 `{enabled, per_action, reserve}`（秒）の JSON。無効なら undefined
+    pub fn time(&self) -> Option<String> {
+        self.inner
+            .time()
+            .map(|t| serde_json::to_string(&t).expect("serialize"))
+    }
+
+    /// 人の判断で `elapsed_ms` 考えたときの残り `{decision, move, reserve, timed_out}`（0.1 秒の整数）の JSON。何も変えない
+    pub fn clock(&self, elapsed_ms: f64) -> Option<String> {
+        self.inner.clock(elapsed_ms).map(clock_json)
+    }
+
+    /// 人の判断が終わった：使った時間を予備から引く（行動を送る前に呼ぶ）。戻り値は `clock` と同じ形
+    pub fn spend(&mut self, elapsed_ms: f64) -> Option<String> {
+        self.inner.spend(elapsed_ms).map(clock_json)
+    }
+
+    /// 時間切れの行動（人の表記）。人の判断がなければ undefined
+    pub fn timeout_action(&self) -> Option<String> {
+        self.inner.timeout_action()
+    }
+
+    /// 最後のイベントの `[kyoku_idx, event_idx]`（局の前なら undefined）の JSON
+    pub fn position(&self) -> Result<String, JsError> {
+        let p = self.inner.position().map_err(|e| JsError::new(&e))?;
+        Ok(serde_json::to_string(&p).expect("serialize"))
+    }
+
     pub fn is_over(&self) -> bool {
         self.inner.is_over()
     }
@@ -162,6 +200,10 @@ impl GameSession {
     pub fn finished_log(&self) -> Result<String, JsError> {
         self.inner.finished_log().map_err(|e| JsError::new(&e))
     }
+}
+
+fn clock_json(c: game::ClockView) -> String {
+    serde_json::json!({"decision": c.decision, "move": c.mv, "reserve": c.reserve, "timed_out": c.timed_out}).to_string()
 }
 
 /// 学習したモデル（ONNX）の manifest.json がこの対局で使えるか（`model.rs`）。`{ok, problems, inputs, engine}` の JSON

@@ -262,7 +262,7 @@ test("the screen only receives what the human seat may see (no wall, no other ha
       const text = JSON.stringify(m);
       // 相手の判断についての欄（前の waiting など）がなく、打牌は必ず最後の行（GAME_PROTOCOL §5.1）
       // 全抜きの欄（GAME_PROTOCOL §5.2）は、止まったかだけ。理由・席はない
-      expect(Object.keys(m).sort()).toEqual(["choices", "events", "from", "nuki_all", "nuki_stopped", "over", "states", "type", "uses"]);
+      expect(Object.keys(m).sort()).toEqual(["choices", "decision", "events", "from", "nuki_all", "nuki_stopped", "over", "states", "type", "uses"]);
       if (m.nuki_stopped) expect(name).toBe("nuki_all_stopped");
       const types = (m.events as Line[]).map((e) => e.type);
       if (types.includes("dahai")) expect(types.indexOf("dahai")).toBe(types.length - 1);

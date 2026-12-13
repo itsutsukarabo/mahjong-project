@@ -14,7 +14,7 @@ use std::collections::VecDeque;
 use mj_core::action::Action;
 use mj_core::event::Event;
 use mj_core::game::{Game, WallSource};
-use mj_core::rules::{Rules, presets};
+use mj_core::rules::{Rules, TimeRules, presets};
 use mj_core::tile::{Tile, TileKind};
 use mj_features::obs::{Observer, RewardInput};
 
@@ -76,6 +76,8 @@ pub struct Config {
     pub reward_preset: Option<String>,
     /// 対局の形（既定は 1 局戦）
     pub length: Length,
+    /// 持ち時間（`start.config.time`。None ならルールのまま。GAME_UI §9.16）
+    pub time: Option<TimeRules>,
 }
 
 impl Config {
@@ -110,9 +112,17 @@ impl Config {
         let engine_git = v["engine_git"].as_str().unwrap_or("unknown").to_string();
         let reward_preset = v["reward_preset"].as_str().map(str::to_string);
         let length = Length::parse(v["length"].as_str().unwrap_or("single"))?;
+        let time = match v.get("time") {
+            None | Some(Value::Null) => None,
+            Some(t) => Some(
+                serde_json::from_value::<TimeRules>(t.clone())
+                    .map_err(|e| format!("start.time: {e}"))?,
+            ),
+        };
         Ok(Config {
             reward_preset,
             length,
+            time,
             seed,
             human_seat,
             salt,
@@ -141,6 +151,21 @@ pub struct Session {
     nuki: Option<NukiPlan>,
     /// 今の人の判断が、全抜きが途中で止まった所か（`update` の `nuki_stopped`）
     nuki_stopped: bool,
+    /// 人の残りの予備の時間（0.1 秒の整数）。対局の始めに満タン、局をまたいで持ち越す（GAME_UI §9.16）
+    reserve: u32,
+    /// 人が答えた判断の数（`update` の `decision`）。相手だけの判断は数えない（番号の飛びから相手の判断が分からないように）
+    human_steps: u64,
+}
+
+/// 持ち時間の今の残り（0.1 秒の整数）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClockView {
+    /// 人の判断の番号（[`Session::human_decision`]）
+    pub decision: u64,
+    /// 今の 1 手の残り
+    pub mv: u32,
+    pub reserve: u32,
+    pub timed_out: bool,
 }
 
 /// 全抜きの予定。エンジンと牌譜には 1 枚ずつの抜きとして渡す
@@ -194,7 +219,16 @@ const SAMPLE_DOMAIN: &[u8] = b"mj-game/opponent-sample/v1";
 
 impl Session {
     pub fn new(cfg: Config) -> Result<Session, String> {
-        let rules = game_rules_for(cfg.length);
+        let mut rules = game_rules_for(cfg.length);
+        if let Some(t) = cfg.time {
+            // 対局の前の設定で上書きする（牌譜の game_start.rules に実際の値が残る）。範囲はエンジンの確かめのまま（D-168）
+            if t.enabled && t.per_action.0 == 0 && t.reserve.0 == 0 {
+                return Err("time: per_action and reserve cannot both be 0".into());
+            }
+            rules.time = t;
+            rules.validate().map_err(|e| format!("time: {e}"))?;
+        }
+        let reserve = rules.time.reserve.0;
         let n = rules.table.num_players;
         if cfg.human_seat >= n {
             return Err(format!(
@@ -237,6 +271,8 @@ impl Session {
             reward_preset,
             nuki: None,
             nuki_stopped: false,
+            reserve,
+            human_steps: 0,
         })
     }
 
@@ -369,6 +405,9 @@ impl Session {
         }
         self.game.step(&out).map_err(|e| e.0)?;
         self.steps += 1;
+        if out.iter().any(|(seat, _)| *seat == self.human) {
+            self.human_steps += 1;
+        }
         self.nuki_stopped = false;
         self.check_nuki();
         Ok(())
@@ -450,6 +489,82 @@ impl Session {
             .iter()
             .find(|d| d.seat == self.human)?;
         self.nuki.as_mut()?.left.pop_front()
+    }
+
+    /// 判断の番号：受け付けた判断ポイントの数（対局を通して 1 ずつ増える。席によらない）。考えた時間の記録（GAME_UI §9.18）だけに使い、
+    /// 対局の途中で画面に渡さない（相手だけの判断も数えるので、飛びから相手に判断があったことが分かる）
+    pub fn decision_number(&self) -> u64 {
+        self.steps
+    }
+
+    /// 人の判断の番号：人が答えた判断の数（GAME_UI §9.16-6。`update` の `decision` と `clock` の `decision`）
+    pub fn human_decision(&self) -> u64 {
+        self.human_steps
+    }
+
+    /// 今の局の位置：最後のイベントの (kyoku_idx, event_idx)（考えた時間の記録の、牌譜との対応。GAME_UI §9.18）
+    pub fn position(&self) -> Result<Option<(u64, u64)>, String> {
+        Ok(self
+            .seat_events()?
+            .iter()
+            .rev()
+            .find_map(|e| Some((e.get("kyoku_idx")?.as_u64()?, e.get("event_idx")?.as_u64()?))))
+    }
+
+    /// 持ち時間（無効なら None）
+    pub fn time(&self) -> Option<TimeRules> {
+        let t = self.game.rules().time;
+        t.enabled.then_some(t)
+    }
+
+    /// 今の人の判断で `elapsed_ms` 考えたときの残り（何も変えない）。使った時間は 0.1 秒に切り捨てる（99 ms は 0、100 ms は 0.1 秒）。
+    /// 1 手の時間を先に使い、超えた分を予備から引く。両方 0 になったら時間切れ。持ち時間がない・人の判断がないなら None
+    pub fn clock(&self, elapsed_ms: f64) -> Option<ClockView> {
+        let t = self.time()?;
+        self.game
+            .decisions()
+            .iter()
+            .find(|d| d.seat == self.human)?;
+        let used = (elapsed_ms.max(0.0) / 100.0)
+            .floor()
+            .min(f64::from(u32::MAX)) as u32;
+        let over = used.saturating_sub(t.per_action.0);
+        Some(ClockView {
+            decision: self.human_steps,
+            mv: t.per_action.0.saturating_sub(used),
+            reserve: self.reserve.saturating_sub(over),
+            timed_out: over >= self.reserve && used >= t.per_action.0,
+        })
+    }
+
+    /// 人の判断が終わった（行動を送る前に呼ぶ）：使った時間を予備から引いて残す。戻り値はその後の残り
+    pub fn spend(&mut self, elapsed_ms: f64) -> Option<ClockView> {
+        let c = self.clock(elapsed_ms)?;
+        self.reserve = c.reserve;
+        Some(c)
+    }
+
+    /// 時間切れの行動（人の表記。GAME_UI §9.16「時間切れの行動」）：選択肢の中から
+    /// - 鳴き・ロンの応答なら見送り
+    /// - ツモの後はツモ切り（ツモ和了・立直・槓・抜き・九種九牌が選べても）
+    /// - ツモ切りがなく、ツモった牌を抜けるなら抜く（切れない抜きドラ。`kita.discardable = false`）
+    /// - ポン・チーの直後は、手牌の一番右の切れる牌（選択肢の打牌は牌の順に並んでいる）
+    pub fn timeout_action(&self) -> Option<String> {
+        let ch = self.pending().human?;
+        if ch.iter().any(|c| c == "pass") {
+            return Some("pass".into());
+        }
+        let tsumogiri = |c: &&String| c.starts_with("dahai:") && c.ends_with(":tsumogiri");
+        if let Some(a) = ch.iter().find(tsumogiri) {
+            return Some(a.clone());
+        }
+        if let Some(a) = ch
+            .iter()
+            .find(|c| c.starts_with("kita") && c.ends_with(":tsumogiri"))
+        {
+            return Some(a.clone());
+        }
+        ch.iter().rfind(|c| c.starts_with("dahai:")).cloned()
     }
 
     /// 1 手進んだ後に、全抜きを続けるか・止めるか・終わりかを決める（GAME_UI §9.6「全抜きの進め方」）
@@ -582,6 +697,8 @@ impl Session {
             "states": new_states,
             "uses": new_uses,
             "nuki_stopped": human.is_some() && self.nuki_stopped,
+            // 人の判断の番号（選択肢があるときだけ。`act` に付けて返すと、遅れて届いた行動が次の判断に当たらない）
+            "decision": human.as_ref().map(|_| self.human_steps),
             "nuki_all": nuki_all,
             "choices": human,
             "over": last && self.game.is_over(),
@@ -612,6 +729,7 @@ mod tests {
             engine_git: "test".into(),
             reward_preset: None,
             length: Length::Single,
+            time: None,
         }
     }
 
@@ -1003,6 +1121,7 @@ mod tests {
                     keys,
                     [
                         "choices",
+                        "decision",
                         "events",
                         "from",
                         "nuki_all",
@@ -1434,6 +1553,339 @@ mod tests {
                     sum.presses, sum.finished, sum.drew_north
                 );
             }
+        }
+    }
+
+    fn cfg_json(seed: u64, human: u8) -> String {
+        json!({"seed": format!("{seed:#x}"), "human_seat": human, "salt": "00112233445566778899aabbccddeeff", "game_id": "t", "players": ["a", "b", "c"]}).to_string()
+    }
+
+    fn timed(seed: u64, human: u8, per: f64, reserve: f64) -> Session {
+        let mut c = cfg(seed, human);
+        c.time = Some(TimeRules {
+            enabled: true,
+            per_action: mj_core::rules::DeciSeconds::from_secs(per).unwrap(),
+            reserve: mj_core::rules::DeciSeconds::from_secs(reserve).unwrap(),
+        });
+        Session::new(c).unwrap()
+    }
+
+    /// 人の判断まで、相手は RuleBot で進める
+    fn to_human(s: &mut Session) {
+        while s.pending().human.is_none() && !s.is_over() {
+            let acts: Vec<(u8, String)> = s
+                .pending()
+                .bots
+                .iter()
+                .map(|(x, _)| (*x, s.rulebot(*x).unwrap()))
+                .collect();
+            s.act(&acts).unwrap();
+        }
+    }
+
+    /// GAME_UI §9.16：0.1 秒の数え、1 手の中なら予備は減らない、超えた分だけ予備から、出すたびに 1 手が戻る、予備は局をまたいで持ち越す
+    #[test]
+    fn the_clock_counts_tenths_and_carries_the_reserve() {
+        let mut s = timed(3, 0, 3.0, 20.0);
+        to_human(&mut s);
+        let d = s.human_decision();
+        let v = |s: &Session, ms: f64| {
+            let c = s.clock(ms).unwrap();
+            (c.mv, c.reserve, c.timed_out)
+        };
+        assert_eq!(v(&s, 0.0), (30, 200, false));
+        assert_eq!(v(&s, 99.0), (30, 200, false));
+        assert_eq!(v(&s, 100.0), (29, 200, false));
+        assert_eq!(v(&s, 2999.9), (1, 200, false));
+        assert_eq!(v(&s, 3000.0), (0, 200, false));
+        assert_eq!(v(&s, 5670.0), (0, 174, false));
+        assert_eq!(v(&s, 22_999.0), (0, 1, false));
+        assert_eq!(v(&s, 23_000.0), (0, 0, true));
+        assert_eq!(v(&s, 1e12), (0, 0, true));
+        assert_eq!(s.clock(0.0).unwrap().decision, d);
+        // 見るだけでは減らない。使ったら残る（例：5.67 秒 → 予備 17.4）
+        assert_eq!(s.spend(5670.0).unwrap().reserve, 174);
+        let a = s.pending().human.unwrap()[0].clone();
+        s.act(&[(0, a)]).unwrap();
+        to_human(&mut s);
+        assert_eq!(s.human_decision(), d + 1);
+        // 次の判断：1 手は満タン、予備は続き
+        assert_eq!(v(&s, 0.0), (30, 174, false));
+        assert_eq!(v(&s, 1000.0), (20, 174, false));
+        // 局をまたいでも戻らない（半荘）。人の判断の全部で予備は増えない
+        let mut h = {
+            let mut c = cfg(5, 1);
+            c.length = Length::Hanchan;
+            c.time = Some(TimeRules {
+                enabled: true,
+                per_action: mj_core::rules::DeciSeconds(10),
+                reserve: mj_core::rules::DeciSeconds(50),
+            });
+            Session::new(c).unwrap()
+        };
+        let mut last = 50;
+        let mut kyokus = BTreeSet::new();
+        while !h.is_over() {
+            to_human(&mut h);
+            if h.is_over() {
+                break;
+            }
+            kyokus.insert(h.position().unwrap().unwrap().0);
+            assert_eq!(h.clock(0.0).unwrap().reserve, last);
+            // 1.2 秒ずつ考える：0.2 秒ずつ予備が減る（0 で止まる）
+            last = h.spend(1200.0).unwrap().reserve;
+            let a = as_human(h.rulebot(1).unwrap(), &h.pending().human.unwrap());
+            let mut acts: Vec<(u8, String)> = h
+                .pending()
+                .bots
+                .iter()
+                .map(|(x, _)| (*x, h.rulebot(*x).unwrap()))
+                .collect();
+            acts.push((1, a));
+            h.act(&acts).unwrap();
+        }
+        assert!(kyokus.len() > 2 && last == 0, "{kyokus:?} {last}");
+    }
+
+    /// `update` の `decision` は人の判断だけを数える：0 から 1 ずつ増え、飛ばない（相手だけの判断があったかが分からない）
+    #[test]
+    fn the_decision_number_counts_only_the_human() {
+        let mut hidden = 0;
+        for seed in 0..30u64 {
+            let human = (seed % 3) as u8;
+            let mut s = Session::new(cfg(seed, human)).unwrap();
+            let mut seen = Vec::new();
+            let mut from = 0;
+            while !s.is_over() {
+                let u = s.update(from, None).unwrap();
+                from += u["events"].as_array().unwrap().len();
+                let p = s.pending();
+                assert_eq!(u["decision"].is_null(), p.human.is_none());
+                if p.human.is_some() {
+                    seen.push(u["decision"].as_u64().unwrap());
+                } else {
+                    hidden += 1;
+                }
+                let mut acts: Vec<(u8, String)> = p
+                    .bots
+                    .iter()
+                    .map(|(x, _)| (*x, s.rulebot(*x).unwrap()))
+                    .collect();
+                if let Some(h) = &p.human {
+                    acts.push((human, as_human(s.rulebot(human).unwrap(), h)));
+                }
+                s.act(&acts).unwrap();
+            }
+            let want: Vec<u64> = (0..seen.len() as u64).collect();
+            assert_eq!(seen, want, "seed {seed}");
+        }
+        // 相手だけの判断ポイントがあった（数えていれば飛んでいた）
+        assert!(hidden > 100, "{hidden}");
+    }
+
+    /// game-loop.test.ts の時計のテストの種を探す：人（ツモ切り・見送り・最初の選択肢）と相手が同じ判断ポイントで考える種
+    #[test]
+    #[ignore]
+    fn scan_together() {
+        for seed in 1..3000u64 {
+            let human = (seed % 3) as u8;
+            let mut s = Session::new(cfg(seed, human)).unwrap();
+            let mut n = 0;
+            while !s.is_over() {
+                let p = s.pending();
+                let mut acts: Vec<(u8, String)> = p
+                    .bots
+                    .iter()
+                    .map(|(x, _)| (*x, s.rulebot(*x).unwrap()))
+                    .collect();
+                if let Some(ch) = &p.human {
+                    n += usize::from(!p.bots.is_empty());
+                    let a = ch
+                        .iter()
+                        .find(|c| c.starts_with("dahai:") && c.ends_with(":tsumogiri"))
+                        .cloned()
+                        .or_else(|| ch.iter().find(|c| *c == "pass").cloned())
+                        .unwrap_or_else(|| ch[0].clone());
+                    acts.push((human, a));
+                }
+                s.act(&acts).unwrap();
+            }
+            if n > 0 {
+                eprintln!("seed {seed}: {n}");
+            }
+        }
+    }
+
+    /// 持ち時間なし（天鳳三麻の既定）：時計はない。`update` の欄は判断の番号だけ増える
+    #[test]
+    fn no_clock_without_time() {
+        let mut s = Session::new(cfg(3, 0)).unwrap();
+        to_human(&mut s);
+        assert_eq!(s.time(), None);
+        assert_eq!(s.clock(1e9), None);
+        assert_eq!(s.spend(1e9), None);
+        // 両方 0・範囲の外・0.1 の倍数でない値は始められない
+        for t in [
+            json!({"enabled": true, "per_action": 0.0, "reserve": 0.0}),
+            json!({"enabled": true, "per_action": 600.1, "reserve": 0.0}),
+            json!({"enabled": true, "per_action": 0.25, "reserve": 1.0}),
+        ] {
+            let mut v: Value = serde_json::from_str(&cfg_json(3, 0)).unwrap();
+            v["time"] = t.clone();
+            let r = Config::from_json(&v.to_string()).and_then(Session::new);
+            assert!(r.is_err(), "{t}");
+        }
+        let mut v: Value = serde_json::from_str(&cfg_json(3, 0)).unwrap();
+        v["time"] = json!({"enabled": true, "per_action": 3.0, "reserve": 20.0});
+        let s = Session::new(Config::from_json(&v.to_string()).unwrap()).unwrap();
+        assert_eq!(s.time().unwrap().reserve.0, 200);
+    }
+
+    /// 時間切れの行動（GAME_UI §9.16）：どれも人の選択肢の中から
+    #[test]
+    fn timeout_actions_follow_the_table() {
+        let mut seen = BTreeSet::new();
+        for seed in 0..200u64 {
+            let human = (seed % 3) as u8;
+            let mut s = timed(seed, human, 1.0, 0.0);
+            while !s.is_over() {
+                to_human(&mut s);
+                if s.is_over() {
+                    break;
+                }
+                let ch = s.pending().human.unwrap();
+                let a = s.timeout_action().unwrap();
+                assert!(ch.contains(&a), "seed {seed}: {a} not in {ch:?}");
+                let last = s.seat_events().unwrap().last().unwrap().clone();
+                let t = last["type"].as_str().unwrap();
+                let mine = last["actor"] == human;
+                if ch.iter().any(|c| c == "pass") {
+                    assert_eq!(a, "pass");
+                    seen.insert(if ch.iter().any(|c| c == "ron") {
+                        "ron -> pass"
+                    } else {
+                        "call -> pass"
+                    });
+                } else if t == "tsumo" && mine {
+                    assert!(a.starts_with("dahai:") && a.ends_with(":tsumogiri"), "{a}");
+                    if ch.iter().any(|c| c == "tsumo") {
+                        seen.insert("tsumo -> tsumogiri");
+                    }
+                    if ch.iter().any(|c| c.starts_with("reach:")) {
+                        seen.insert("reach -> tsumogiri");
+                    }
+                    if ch.iter().any(|c| c == "kyushu") {
+                        seen.insert("kyushu -> tsumogiri");
+                    }
+                    if ch.iter().any(|c| c.starts_with("kita")) {
+                        seen.insert("kita -> tsumogiri");
+                    }
+                    if !ch
+                        .iter()
+                        .any(|c| c.starts_with("dahai:") && !c.ends_with(":tsumogiri"))
+                    {
+                        seen.insert("riichi -> tsumogiri");
+                    }
+                } else if (t == "pon" || t == "chi") && mine {
+                    // 手牌の一番右の、切れる牌
+                    assert_eq!(Some(&a), ch.iter().rfind(|c| c.starts_with("dahai:")));
+                    seen.insert("after pon -> rightmost");
+                }
+                // 進めるのは RuleBot の打ち方（立直・ポン・和了の場面も通るように）。時間切れの行動で進めるのは決定論のテスト
+                assert!(s.clock(1000.0).unwrap().timed_out);
+                let mut acts: Vec<(u8, String)> = s
+                    .pending()
+                    .bots
+                    .iter()
+                    .map(|(x, _)| (*x, s.rulebot(*x).unwrap()))
+                    .collect();
+                acts.push((human, as_human(s.rulebot(human).unwrap(), &ch)));
+                s.act(&acts).unwrap();
+            }
+        }
+        eprintln!("{seen:?}");
+        for k in [
+            "ron -> pass",
+            "call -> pass",
+            "tsumo -> tsumogiri",
+            "reach -> tsumogiri",
+            "kita -> tsumogiri",
+            "riichi -> tsumogiri",
+            "after pon -> rightmost",
+        ] {
+            assert!(seen.contains(k), "{k}: {seen:?}");
+        }
+    }
+
+    /// 切れない抜きドラ（フィーバー、`kita.discardable = false`）を引いたら、時間切れでは抜く
+    #[test]
+    fn timeout_takes_out_an_undiscardable_nuki_tile() {
+        let mut s = manual([TWO_NORTHS, J1, J2], "N", "E");
+        let mut rules = s.game.rules().clone();
+        rules.kita.discardable = false;
+        let sc = mj_core::scenario::Scenario::new(rules.clone(), &[TWO_NORTHS, J1, J2])
+            .draws("N")
+            .rinshan("E");
+        s.game = Game::new(rules, WallSource::Manual(vec![sc.wall()]));
+        let ch = s.pending().human.unwrap();
+        assert!(!ch.iter().any(|c| c == "dahai:N:tsumogiri"), "{ch:?}");
+        assert_eq!(s.timeout_action().unwrap(), "kita:tsumogiri");
+    }
+
+    /// 決定論：時間切れで決まった対局と、同じ行動を人が送った対局で、牌譜の出来事が同じ（違うのは rules.time だけ）
+    #[test]
+    fn a_timed_out_game_has_the_same_events_as_the_same_actions_sent() {
+        for seed in 0..6u64 {
+            let human = (seed % 3) as u8;
+            let mut a = timed(seed, human, 1.0, 2.0);
+            let mut acts_log = Vec::new();
+            while !a.is_over() {
+                to_human(&mut a);
+                if a.is_over() {
+                    break;
+                }
+                let x = a.timeout_action().unwrap();
+                a.spend(1e9);
+                acts_log.push(x.clone());
+                let mut acts: Vec<(u8, String)> = a
+                    .pending()
+                    .bots
+                    .iter()
+                    .map(|(x, _)| (*x, a.rulebot(*x).unwrap()))
+                    .collect();
+                acts.push((human, x));
+                a.act(&acts).unwrap();
+            }
+            let mut b = Session::new(cfg(seed, human)).unwrap();
+            let mut it = acts_log.iter();
+            while !b.is_over() {
+                to_human(&mut b);
+                if b.is_over() {
+                    break;
+                }
+                let mut acts: Vec<(u8, String)> = b
+                    .pending()
+                    .bots
+                    .iter()
+                    .map(|(x, _)| (*x, b.rulebot(*x).unwrap()))
+                    .collect();
+                acts.push((human, it.next().unwrap().clone()));
+                b.act(&acts).unwrap();
+            }
+            let strip = |log: String| -> Vec<Value> {
+                log.lines()
+                    .map(|l| {
+                        let mut v: Value = serde_json::from_str(l).unwrap();
+                        if v["type"] == "game_start" {
+                            v["rules"]["time"] = Value::Null;
+                        }
+                        v
+                    })
+                    .collect()
+            };
+            let (la, lb) = (a.finished_log().unwrap(), b.finished_log().unwrap());
+            assert!(la.contains("\"per_action\":1.0") && !lb.contains("per_action"));
+            assert_eq!(strip(la), strip(lb), "seed {seed}");
         }
     }
 

@@ -1,8 +1,9 @@
 // 対局を進める輪（GAME_PROTOCOL §5.1）。Worker（game-worker.ts）が動かす。時計・乱数・画面とのやり取りを外から渡すので、
 // 偽の時計で試せる（tests/game-loop.test.ts）。ルールは書かない（原則1）：どこで切って送るかもエンジンの send_plan が決める。
-import type { GameMessage, GameUpdate } from "./game-protocol";
+// 持ち時間（GAME_UI §9.16）：時計を読むのはここ（Worker）、残りと時間切れの行動を決めるのはエンジン（GameSession.clock・spend・timeout_action）。
+import type { GameMessage, GameUpdate, HumanReply, TimingLine } from "./game-protocol";
 import type { Observation, Opponent } from "./opponent";
-import type { Pacer, WaitKind } from "./pacing";
+import { type Clock, type Pacer, type WaitKind, realClock } from "./pacing";
 
 /** 使うエンジンの口（mj-wasm の GameSession） */
 export interface Engine {
@@ -14,41 +15,93 @@ export interface Engine {
   act(actions: string): void;
   /** 全抜きの途中なら、次に抜く人の行動（GAME_PROTOCOL §3 の nuki） */
   nuki_next(): string | undefined;
+  /** 持ち時間（無効なら undefined）・残り・使った時間を引く・時間切れの行動・判断の番号・最後のイベントの位置 */
+  time(): string | undefined;
+  clock(elapsed_ms: number): string | undefined;
+  spend(elapsed_ms: number): string | undefined;
+  timeout_action(): string | undefined;
+  decision_number(): number;
+  position(): string;
 }
 
 export interface LoopIo {
   post(m: GameMessage): void;
   /** 人の行動を 1 つ待つ（選択肢を送る前に呼ぶ：返事が相手の推論より早く来ても落とさない） */
-  human(): Promise<string>;
+  human(): Promise<string | HumanReply>;
+  /** 持ち時間：時間切れで、待っていた人の行動を捨てる（この後に届いた行動は拒む） */
+  cancelHuman?(): void;
+  /** 持ち時間：画面がその判断の選択肢を描いた時刻（clock の時刻）。この時から数える */
+  shown?(decision: number): Promise<number>;
   /** 半荘の局の間：画面の「次の局へ」を待つ（結果を送る前に呼ぶ） */
   nextKyoku(): Promise<void>;
   /** この対局がまだ今の対局か（新しい対局が始まったら false） */
   alive(): boolean;
+  /** 考えた時間の記録の 1 行（GAME_UI §9.18。画面には対局が終わってから渡す） */
+  record?(line: TimingLine): void;
 }
 
 type Pair = [number, string];
 
-/** 相手の判断を全部もらう */
-export async function chooseAll(s: Engine, opponent: (seat: number) => Opponent): Promise<Pair[]> {
+/** 相手の判断を全部もらう。onChoice：1 人ずつ、行動と推論の時間（ms） */
+export async function chooseAll(s: Engine, opponent: (seat: number) => Opponent, clock: Clock = realClock, onChoice?: (seat: number, action: string, ms: number) => void): Promise<Pair[]> {
   const out: Pair[] = [];
   for (const [seat, choices] of JSON.parse(s.opponents()) as [number, string[]][]) {
-    out.push([seat, await opponent(seat).choose({ seat, choices, observation: () => JSON.parse(s.observation(seat)) as Observation, random: () => s.sample_unit(seat) })]);
+    const t = clock.now();
+    const a = await opponent(seat).choose({ seat, choices, observation: () => JSON.parse(s.observation(seat)) as Observation, random: () => s.sample_unit(seat) });
+    onChoice?.(seat, a, clock.now() - t);
+    out.push([seat, a]);
   }
   return out;
 }
 
-export async function runGame(s: Engine, opponent: (seat: number) => Opponent, humanSeat: number, pacer: Pacer, io: LoopIo): Promise<void> {
+interface ClockJson {
+  decision: number;
+  move: number;
+  reserve: number;
+  timed_out: boolean;
+}
+
+/** 新しい手の牌の動き 1 つ（画面の MOVE_MS）と、画面が `shown` を送らないときの上限の足し（GAME_UI §9.16-3） */
+export const MOVE_MS = 240;
+export const SHOWN_SLACK_MS = 500;
+const TICK_MS = 100;
+
+const asReply = (r: string | HumanReply): HumanReply => (typeof r === "string" ? { action: r } : r);
+const position = (s: Engine): { kyoku_idx: number | null; event_idx: number | null } => {
+  const p = JSON.parse(s.position()) as [number, number] | null;
+  return { kyoku_idx: p?.[0] ?? null, event_idx: p?.[1] ?? null };
+};
+
+export async function runGame(s: Engine, opponent: (seat: number) => Opponent, humanSeat: number, pacer: Pacer, io: LoopIo, clock: Clock = realClock): Promise<void> {
+  const timed = s.time() !== undefined;
   let sent = 0;
   let byHuman = false;
+  // 人の判断：人の判断の番号（update の decision）・選択肢を送った時刻・数え始めの上限
+  let decision = -1;
+  let choices: string[] = [];
+  let postedAt = 0;
+  let capAt = 0;
+  const reserveNow = () => (JSON.parse(s.clock(0) ?? "null") as ClockJson | null)?.reserve;
+  if (timed) {
+    // 初めの予備（相手の番の間は予備だけを薄く出す）
+    const t = JSON.parse(s.time()!) as { reserve: number };
+    io.post({ type: "clock", decision: null, move: null, reserve: Math.round(t.reserve * 10), timed_out: false });
+  }
   for (;;) {
-    let human: Promise<string> | null = null;
+    let human: Promise<string | HumanReply> | null = null;
     for (const step of JSON.parse(s.send_plan(sent)) as { to: number; wait: WaitKind | null }[]) {
       await pacer.wait(byHuman);
       byHuman = false;
       if (!io.alive()) return;
       const u = JSON.parse(s.update(sent, step.to)) as GameUpdate;
       sent = step.to;
-      if (u.choices !== null) human = io.human();
+      if (u.choices !== null) {
+        human = io.human();
+        decision = u.decision!;
+        choices = u.choices;
+        postedAt = clock.now();
+        capAt = postedAt + u.states.length * MOVE_MS + SHOWN_SLACK_MS;
+      }
       // 局が終わった（半荘の局の間）：画面がその局の結果を見せ終えて「次の局へ」を送るまで、次の局の相手を打たせない
       const next = !u.over && u.events.some((e) => e.type === "kyoku_end") ? io.nextKyoku() : null;
       io.post({ type: "update", ...u });
@@ -56,29 +109,108 @@ export async function runGame(s: Engine, opponent: (seat: number) => Opponent, h
       if (next) {
         await next;
         if (!io.alive()) return;
+        // 局の間は数えない：次の局の選択肢は「次の局へ」の後から
+        if (u.choices !== null) capAt = clock.now() + SHOWN_SLACK_MS;
       }
       pacer.sent(step.wait);
     }
-    const bots = await chooseAll(s, opponent);
+    const at = s.decision_number();
+    const where = position(s);
+    // 持ち時間の時計は、相手の推論と並べて動かす（推論の後から数え始めると、時計の出だしの遅れで相手に判断があったことが分かる）
+    let start: number | null = null;
+    const r0 = reserveNow();
+    let clocked = human !== null && timed ? withClock(human, () => start, (t) => (start = t)) : null;
+    const bots = await chooseAll(s, opponent, clock, (seat, action, ms) => io.record?.({ type: "decision", decision: at, ...where, seat, by: "ai", action, infer_ms: round1(ms) }));
     if (!io.alive()) return;
     if (human === null) {
       // 全抜きの途中：人の選択肢は送らず、エンジンの予定の次の 1 枚を人の行動として渡す
       const next = s.nuki_next();
+      if (next !== undefined) io.record?.({ type: "decision", decision: at, ...where, seat: humanSeat, by: "nuki", action: next });
       s.act(JSON.stringify(next === undefined ? bots : [...bots, [humanSeat, next]]));
       continue;
     }
+    // 人の答え（持ち時間があれば、時計を進めながら待つ。拒んだ後も、時間は戻さずに続ける）
     for (;;) {
-      const a: string = await human;
+      const h = human;
+      const got = timed ? await (clocked ?? withClock(h, () => start, (t) => (start = t))) : { reply: asReply(await h), timedOut: false };
+      clocked = null;
       if (!io.alive()) return;
+      const now = clock.now();
+      const elapsed = start === null ? 0 : Math.max(0, (got.reply?.at ?? now) - start);
+      const action = got.timedOut ? s.timeout_action()! : got.reply!.action;
+      // 遅れて届いた行動（前の判断の番号）は拒む：次の判断に当たらない（GAME_UI §9.16-6）
+      if (!got.timedOut && got.reply!.decision !== undefined && got.reply!.decision !== decision) {
+        human = io.human();
+        io.post({ type: "rejected", action, message: `decision ${got.reply!.decision} is over (now ${decision})` });
+        continue;
+      }
       try {
-        s.act(JSON.stringify([...bots, [humanSeat, a]]));
+        // 選択肢にない行動は、時間を引かずに拒む（エンジンも拒むが、引いた後では戻せない）
+        if (!choices.includes(action)) throw new Error(`${action} is not a choice now`);
+        const spent = timed ? (JSON.parse(s.spend(elapsed)!) as ClockJson) : null;
+        s.act(JSON.stringify([...bots, [humanSeat, action]]));
+        record(got, action, spent, r0, now, where, at);
+        if (spent) io.post({ type: "clock", decision: null, move: null, reserve: spent.reserve, timed_out: false });
         break;
       } catch (e) {
-        // 人の行動を拒んだ：何も変わっていないので、同じ選択肢のまま待ち直す
+        // 人の行動を拒んだ：何も変わっていないので、同じ選択肢のまま待ち直す（時間は戻さない）
         human = io.human();
-        io.post({ type: "rejected", action: a, message: String(e) });
+        io.post({ type: "rejected", action, message: String(e) });
       }
     }
     byHuman = true;
+  }
+
+  function round1(x: number): number {
+    return Math.round(x * 10) / 10;
+  }
+
+  function record(got: { reply: HumanReply | null; timedOut: boolean }, action: string, c: ClockJson | null, r0: number | undefined, now: number, where: { kyoku_idx: number | null; event_idx: number | null }, at: number): void {
+    if (!io.record) return;
+    const per = timed ? Math.round((JSON.parse(s.time()!) as { per_action: number }).per_action * 10) : 0;
+    io.record({
+      type: "decision",
+      // 記録の判断の番号は全部の席を通した番号（画面に渡す decision は人の分だけ）
+      decision: at,
+      ...where,
+      seat: humanSeat,
+      by: got.timedOut ? "human" : (got.reply!.by ?? "human"),
+      action,
+      screen_ms: got.timedOut ? null : (got.reply!.screen_ms ?? null),
+      side_ms: round1((got.reply?.at ?? now) - postedAt),
+      used: c ? (per - c.move + (r0! - c.reserve)) / 10 : null,
+      reserve_after: c ? c.reserve / 10 : null,
+      timed_out: got.timedOut,
+      mode_ms: got.timedOut ? null : (got.reply!.mode_ms ?? 0),
+    });
+  }
+
+  /** 持ち時間：画面が描いた時（なければ上限）から数え、0.1 秒ごとに残りを送る。時間切れなら reply は null */
+  async function withClock(human: Promise<string | HumanReply>, getStart: () => number | null, setStart: (t: number) => void): Promise<{ reply: HumanReply | null; timedOut: boolean }> {
+    const answered = human.then(asReply);
+    if (getStart() === null) {
+      const shown = io.shown ? io.shown(decision) : new Promise<number>(() => {});
+      const first = await Promise.race([answered.then((r) => ({ r })), shown.then((t) => ({ t })), clock.sleep(Math.max(0, capAt - clock.now())).then(() => ({ t: capAt }))]);
+      if ("r" in first) {
+        // 描く前に答えた（自動の設定など）：使った時間は 0
+        setStart(first.r.at ?? clock.now());
+        return { reply: first.r, timedOut: false };
+      }
+      setStart(Math.min(first.t, capAt));
+    }
+    const start = getStart()!;
+    for (;;) {
+      const c = JSON.parse(s.clock(clock.now() - start)!) as ClockJson;
+      io.post({ type: "clock", decision: c.decision, move: c.move, reserve: c.reserve, timed_out: c.timed_out });
+      if (c.timed_out) {
+        io.cancelHuman?.();
+        return { reply: null, timedOut: true };
+      }
+      // 次の 0.1 秒の区切りまで（数えは 0.1 秒の切り捨てなので、区切りで見れば時間切れを逃さない）
+      const into = (clock.now() - start) % TICK_MS;
+      const tick = Symbol();
+      const r = await Promise.race([answered, clock.sleep(TICK_MS - into).then(() => tick)]);
+      if (r !== tick) return { reply: r as HumanReply, timedOut: false };
+    }
   }
 }

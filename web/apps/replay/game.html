@@ -29,6 +29,13 @@
       #controls > button[data-cancel] { font-size: 22px; }
       /* ボタンの隅のキー（§9.9）。字の中身は変えない（読み上げとテストはボタンの名前を読む） */
       #controls > button[data-key]::after { content: attr(data-key); position: absolute; right: 6px; bottom: 2px; font-size: 13px; font-weight: 400; color: #c9d4e2; opacity: .8; }
+      /* 持ち時間（§9.16）：自分の番は「1 手 +予備」、相手の番は予備だけを薄く。予備に入ったら太字と、減っていく線（色だけに頼らない） */
+      #clock { display: flex; flex-direction: column; justify-content: center; align-items: flex-end; gap: 3px; padding: 0 12px; border: 1px solid #3a4a5e; border-radius: 8px; background: #121b26; font-size: 26px; font-variant-numeric: tabular-nums; white-space: pre; pointer-events: none; }
+      #clock[hidden] { display: none; }
+      #clock[data-state="others"] { opacity: .5; }
+      #clock[data-state="reserve"] { font-weight: 800; border: 3px solid #ffd166; }
+      #clock .bar { display: none; height: 4px; align-self: flex-end; background: #ffd166; border-radius: 2px; }
+      #clock[data-state="reserve"] .bar { display: block; }
       /* キーで動かす手牌の印（←／→） */
       #table .slot[data-cursor] { outline: 3px solid #ffd166; outline-offset: 2px; border-radius: 6px; }
       #own > #hint { display: flex; align-items: center; justify-content: flex-end; color: #c9d4e2; pointer-events: none; }
@@ -52,6 +59,9 @@
       .window .row > span:first-child { width: 4em; flex: none; color: #8d9bad; }
       .window select { height: 46px; background: #1d2938; border: 1px solid #3a4a5e; border-radius: 8px; }
       .window select:first-of-type { flex: 1; }
+      .window input[type="number"] { width: 5.5em; height: 42px; font: inherit; background: #1d2938; color: inherit; border: 1px solid #3a4a5e; border-radius: 8px; padding: 0 8px; }
+      .window label.custom { white-space: nowrap; }
+      #setup[data-time="rules"] label.custom, #setup[data-time="none"] label.custom { display: none; }
       .window .note { color: #8d9bad; font-size: 17px; margin: 8px 0; max-width: 760px; }
       .window button { height: 56px; padding: 0 32px; font-size: 22px; font-weight: 700; margin: 8px 8px 0 0; }
       #loading { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 70; background: #162130; border: 2px solid #3a4a5e; border-radius: 10px; padding: 16px 28px; }
@@ -72,6 +82,7 @@
         <button id="settings">設定</button>
         <button id="exit">退出</button>
         <div id="hint"></div>
+        <div id="clock" role="timer" aria-label="持ち時間" hidden><span class="t"></span><span class="bar"></span></div>
         <div id="controls" role="group" aria-label="行動"></div>
         <div id="end" hidden>
           <span class="scores" id="endScores"></span>
@@ -85,6 +96,8 @@
       <div id="setup" class="window" hidden>
         <h2>相手を選ぶ</h2>
         <div class="row"><span>対局</span><select id="length" aria-label="対局の形"><option value="single">1 局戦</option><option value="hanchan">半荘（東南戦）</option></select></div>
+        <div class="row"><span>持ち時間</span><select id="time" aria-label="持ち時間"><option value="rules">ルールのまま</option><option value="none">なし</option><option value="custom">自分で決める</option></select><label class="custom">1 手 <input id="timePer" type="number" min="0" max="600" step="0.1" value="3.0" aria-label="1 手の秒" /></label><label class="custom">予備 <input id="timeReserve" type="number" min="0" max="3600" step="0.1" value="20.0" aria-label="予備の秒" /></label></div>
+        <p class="note" id="timeNote"></p>
         <div class="row"><span>下家</span><select id="opp1" aria-label="下家の打ち手"></select><select id="sel1" aria-label="下家の行動の選び方"><option value="greedy">最大確率</option><option value="sample">抽選</option></select></div>
         <div class="row"><span>上家</span><select id="opp2" aria-label="上家の打ち手"></select><select id="sel2" aria-label="上家の行動の選び方"><option value="greedy">最大確率</option><option value="sample">抽選</option></select></div>
         <p class="note">最大確率：モデルが一番よいとした行動を選ぶ（既定）。抽選：モデルの確率どおりに選ぶ。RuleBot はどちらでも同じ。<br />ルール・行動の番号表が対局と合わないモデルは選べません。</p>

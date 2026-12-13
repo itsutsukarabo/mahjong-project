@@ -3,7 +3,7 @@
 // ルールは書かない（原則1）：選択肢も行動の確かめも、エンジン（mj-core）が行う。
 // 相手の打ち手は RuleBot（mj-bots）か、学習したモデル（ONNX、onnxruntime-web。G3）。推論もこの Worker の中で行う。
 import init, { FixtureCheck, GameSession, action_name, model_check } from "../pkg/mj_wasm.js";
-import type { GameConfig, GameMessage, GameRequest, GameUpdate, ModelCheck, OpponentSpec, SelfplayResult, VerifyReport } from "./game-protocol";
+import type { GameConfig, GameMessage, GameRequest, GameUpdate, HumanReply, ModelCheck, OpponentSpec, SelfplayResult, TimingLine, VerifyReport } from "./game-protocol";
 import { chooseAll, runGame } from "./game-loop";
 import { OnnxModel, OnnxOpponent, type Opponent, RuleBotOpponent, type Row, Timing } from "./opponent";
 import { NO_PACING, Pacer, type Pacing } from "./pacing";
@@ -15,7 +15,12 @@ const post = (m: GameMessage) => (self as unknown as Worker).postMessage(m);
 let session: GameSession | null = null;
 let gen = 0;
 /** 人の行動を待っている間の受け口 */
-let humanWait: ((action: string) => void) | null = null;
+let humanWait: ((reply: HumanReply) => void) | null = null;
+/** 画面が選択肢を描いた時刻（判断の番号 → performance.now()）と、それを待っている輪 */
+const shownAt = new Map<number, number>();
+const shownWait = new Map<number, (t: number) => void>();
+/** 考えた時間の記録（GAME_UI §9.18。対局が終わってから timing_log で渡す） */
+let timingLines: TimingLine[] = [];
 /** 局が終わった後、画面が「次の局へ」を押すのを待っている間の受け口（半荘） */
 let nextWait: (() => void) | null = null;
 /** 読み込んだモデル（id → モデル。対局をまたいで使い回す） */
@@ -43,6 +48,14 @@ async function makeOpponent(spec: OpponentSpec, base: string, rulebot: (seat: nu
   return new OnnxOpponent(m, spec.selection, action_name, timing);
 }
 
+/** 壁時計の時刻（ファイルの始めに 1 回だけ。時差つき） */
+function localIso(d: Date): string {
+  const off = -d.getTimezoneOffset();
+  const p = (n: number) => String(Math.floor(Math.abs(n))).padStart(2, "0");
+  const local = new Date(d.getTime() + off * 60_000).toISOString().slice(0, 19);
+  return `${local}${off >= 0 ? "+" : "-"}${p(off / 60)}:${p(off % 60)}`;
+}
+
 /** AI の表記の北抜き（ツモった北、D-148）を、人の表記に直す（selfplay で人の席を打ち手が打つため） */
 function asHuman(action: string, choices: string[]): string {
   if (action === "kita") return choices.includes("kita:tsumogiri") ? "kita:tsumogiri" : "kita";
@@ -62,12 +75,28 @@ async function run(config: GameConfig, opponents: Record<string, OpponentSpec>, 
   for (const [seat, spec] of Object.entries(opponents)) opp.set(Number(seat), await makeOpponent(spec, modelBase, rulebot));
   if (needsLoad) post({ type: "loading", done: true });
   if (my !== gen) return;
+  shownAt.clear();
+  shownWait.clear();
+  const time = s.time();
+  timingLines = [{ type: "timing_start", format: "mj-timing/1", game_id: config.game_id, started_at: localIso(new Date()), human_seat: config.human_seat, time: time ? JSON.parse(time) : { enabled: false, per_action: 0, reserve: 0 } }];
   await runGame(s, (seat) => opp.get(seat) ?? new RuleBotOpponent(rulebot), config.human_seat, pacer, {
     post,
     human: () =>
       new Promise((resolve) => {
         humanWait = resolve;
       }),
+    cancelHuman: () => {
+      humanWait = null;
+    },
+    shown: (d) =>
+      new Promise((resolve) => {
+        const t = shownAt.get(d);
+        if (t !== undefined) resolve(t);
+        else shownWait.set(d, resolve);
+      }),
+    record: (line) => {
+      if (my === gen) timingLines.push(line);
+    },
     nextKyoku: () =>
       new Promise((resolve) => {
         nextWait = resolve;
@@ -221,12 +250,25 @@ self.onmessage = async (ev: MessageEvent<GameRequest>) => {
         nextWait?.();
         nextWait = null;
         break;
-      case "act":
+      case "act": {
+        const { op: _, ...reply } = req;
         if (humanWait) {
           const f = humanWait;
           humanWait = null;
-          f(req.action);
+          f({ ...reply, at: performance.now() });
         } else post({ type: "rejected", action: req.action, message: "no decision is waiting for you" });
+        break;
+      }
+      case "shown": {
+        const t = performance.now();
+        if (!shownAt.has(req.decision)) shownAt.set(req.decision, t);
+        shownWait.get(req.decision)?.(t);
+        shownWait.delete(req.decision);
+        break;
+      }
+      case "timing_log":
+        if (!session?.is_over()) throw new Error("the timing log is given only after the game");
+        post({ type: "timing_log", text: `${timingLines.map((l) => JSON.stringify(l)).join("\n")}\n` });
         break;
       case "nuki": {
         // 予定を立てて、最初の 1 枚を人の行動として渡す。続きは runGame がエンジンの nuki_next でもらう
@@ -243,7 +285,8 @@ self.onmessage = async (ev: MessageEvent<GameRequest>) => {
         }
         const f = humanWait;
         humanWait = null;
-        f(first);
+        const { op: _, tiles: __, ...meta } = req;
+        f({ ...meta, action: first, at: performance.now() });
         break;
       }
       case "log":
