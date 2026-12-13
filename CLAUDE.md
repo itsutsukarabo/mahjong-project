@@ -49,6 +49,22 @@
 - **RiichiLab** の登録・対局はまだ行わない（D-164）
 - **素材**：ほかのゲームの絵・音・見た目を使わない・真似しない。使用許諾が確かめられない素材は入れない（`docs/spec/ASSETS.md`）
 
+### セッションの持ち物（2026-12-13 の形。変わったらオーナーが直す）
+
+自分の持ち物でないファイルを直す必要が出たら、直さずにオーナーに報告する。
+
+| セッション | 持ち物 |
+|---|---|
+| 学習 | `python/mjrl`（学習の道具・設定）、観測の新しい版（`crates/mj-features` の観測）、`crates/mj-py` の観測・行動の口、学習の文書（LEARNING_SYSTEM・STAGE3_PLAN・RL_TRAINING など） |
+| フィーバー | フィーバーのためのエンジン（`crates/mj-core` の牌・山・行動・役と点数・ルールのキー）、フィーバーの文書、`tools/check.sh`・`tools/push.sh` |
+| 対戦 | `web/apps/replay` の `game.html`・`src/game/`・対戦のテスト、`crates/mj-wasm`、`web/packages/engine`、GAME_UI・GAME_PROTOCOL |
+| 配信 | `web/apps/stream`、牌譜再生の画面（`web/apps/replay` の対戦以外）、共通の部品（`@mj/render-2d`・`@mj/table-model`・`@mj/table-overlay`・`web/packages/audio` など）、STREAM_UI・REPLAY_UI・ASSETS |
+
+- **重なる所は、直す前にオーナーに報告する**：`crates/mj-core/src/kyoku/analysis.rs`、観測・行動の番号、カタログ（`crates/mj-core/src/catalog.rs`）、`crates/mj-log` と LOG_FORMAT、CLAUDE.md・DEV_SETUP
+- `crates/mj-wasm` の牌譜再生・配信のための部分（`truth.rs` など）を配信のセッションが直すときも、先にオーナーに報告する
+- `web/packages/log-types/src/generated` は、`crates/mj-log/src/schema.rs` を変えたセッションが同じコミットで作り直す（D-159）
+- 学習のフォルダの `runs/`・`exports`・`stream*/` は、学習のセッション以外は読むだけ
+
 ## 報告のルール
 
 - 作業の終わりに、やったこと・結果（数値）・未解決の問題・次の提案を簡潔にまとめる
