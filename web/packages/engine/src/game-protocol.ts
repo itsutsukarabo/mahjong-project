@@ -53,6 +53,8 @@ export type TimingLine =
       reserve_after?: number | null;
       timed_out?: boolean;
       mode_ms?: number | null;
+      /** 選択肢を送ってから答えが届くまでに、一時停止していた長さ（screen_ms・side_ms からは引いてある。§9.21） */
+      pause_ms?: number;
       infer_ms?: number;
     };
 
@@ -78,6 +80,9 @@ export type GameRequest =
   | ({ op: "nuki"; tiles: "all" | string[] } & Omit<HumanReply, "at" | "action">)
   /** 画面がその判断の選択肢を描いた（持ち時間はこの時から数える。GAME_UI §9.16-3） */
   | { op: "shown"; decision: number }
+  /** 一時停止・続ける（GAME_PROTOCOL §5.4）：止めている間は時計・待ち・相手の手番を進めず、update・clock を送らない */
+  | { op: "pause" }
+  | { op: "resume" }
   /** 考えた時間の記録（対局が終わってからだけ。途中なら error） */
   | { op: "timing_log" }
   | { op: "log" }

@@ -23,6 +23,56 @@ export const NO_PACING: Pacing = { afterDiscard: [0, 0], turn: [0, 0], replaceme
 export interface Clock {
   now(): number;
   sleep(ms: number): Promise<void>;
+  /** 一時停止のある時計だけ：止めていれば戻した時に解ける Promise、動いていれば null（待たずに続ける。順を変えない） */
+  running?(): Promise<void> | null;
+  /** 一時停止のある時計だけ：今までに止めていた長さ（下の時計の ms） */
+  pausedMs?(): number;
+}
+
+/**
+ * 一時停止できる時計（GAME_UI §9.16-8・§9.21）。止めている間は now() が進まず、sleep も止まる（戻すと残りから続く）。
+ * 局を進める輪は時刻をこれで測るので、止めると打牌の後の待ち・相手の手番・持ち時間・数え始めの上限が全部止まる
+ */
+export class PausableClock implements Clock {
+  private pausedAt: number | null = null;
+  private total = 0;
+  private waiters: (() => void)[] = [];
+  constructor(private readonly base: Clock = realClock) {}
+  get paused(): boolean {
+    return this.pausedAt !== null;
+  }
+  now(): number {
+    const b = this.base.now();
+    return b - this.total - (this.pausedAt === null ? 0 : b - this.pausedAt);
+  }
+  pausedMs(): number {
+    return this.total + (this.pausedAt === null ? 0 : this.base.now() - this.pausedAt);
+  }
+  pause(): void {
+    if (this.pausedAt === null) this.pausedAt = this.base.now();
+  }
+  resume(): void {
+    if (this.pausedAt === null) return;
+    this.total += this.base.now() - this.pausedAt;
+    this.pausedAt = null;
+    for (const f of this.waiters.splice(0)) f();
+  }
+  running(): Promise<void> | null {
+    return this.pausedAt === null ? null : new Promise((r) => this.waiters.push(r));
+  }
+  async sleep(ms: number): Promise<void> {
+    const target = this.now() + Math.max(0, ms);
+    for (;;) {
+      const g = this.running();
+      if (g) await g;
+      const rest = target - this.now();
+      if (rest <= 0) return;
+      const before = this.pausedMs();
+      await this.base.sleep(rest);
+      // 眠っている間に止めなかったら、下の時計のとおりに起きる（早く起きた分を眠り直さない。数えは 0.1 秒の切り捨てで吸う）
+      if (this.pausedAt === null && this.pausedMs() === before) return;
+    }
+  }
 }
 
 export const realClock: Clock = {

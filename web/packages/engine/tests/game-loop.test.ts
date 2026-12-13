@@ -6,7 +6,7 @@ import init, { GameSession, action_name } from "../pkg/mj_wasm.js";
 import { type Engine, type LoopIo, MOVE_MS, SHOWN_SLACK_MS, runGame } from "../src/game-loop";
 import type { GameMessage, GameUpdate, HumanReply, TimingLine } from "../src/game-protocol";
 import { OnnxOpponent, type Opponent, type PolicyModel, RuleBotOpponent, Timing } from "../src/opponent";
-import { type Clock, DEFAULT_PACING, NO_PACING, Pacer, type Pacing, REPLACEMENT_MS, cryptoRandom } from "../src/pacing";
+import { type Clock, DEFAULT_PACING, NO_PACING, Pacer, type Pacing, PausableClock, REPLACEMENT_MS, cryptoRandom } from "../src/pacing";
 
 beforeAll(async () => {
   await init({ module_or_path: readFileSync(new URL("../pkg/mj_wasm_bg.wasm", import.meta.url)) });
@@ -362,6 +362,8 @@ interface Timed {
   oppThink?: number;
   /** タイマーが早く起きる ms（SimClock の early） */
   early?: number;
+  /** 一時停止（下の時計の時刻 at から ms の間。§9.21） */
+  pauses?: { at: number; ms: number }[];
 }
 
 async function playTimed(o: Timed) {
@@ -369,7 +371,13 @@ async function playTimed(o: Timed) {
   const config: Record<string, unknown> = { seed: `0x${o.seed.toString(16)}`, human_seat: human, salt: "00112233445566778899aabbccddeeff", game_id: `t${o.seed}`, players: ["a", "b", "c"], engine_git: "test", length: "single" };
   if (o.time) config.time = { enabled: true, ...o.time };
   const s = new GameSession(JSON.stringify(config));
-  const clock = new SimClock(o.early ?? 0);
+  const sim = new SimClock(o.early ?? 0);
+  // 輪・相手・人の時間は一時停止できる時計で測る（画面の時間も止めている間は数えない）。止める・戻すは下の時計で決める
+  const clock = new PausableClock(sim);
+  for (const p of o.pauses ?? []) {
+    void sim.sleep(p.at).then(() => clock.pause());
+    void sim.sleep(p.at + p.ms).then(() => clock.resume());
+  }
   const pacer = new Pacer(DEFAULT_PACING, clock, rng(o.seed));
   const posts: { t: number; m: GameMessage }[] = [];
   const records: TimingLine[] = [];
@@ -382,10 +390,10 @@ async function playTimed(o: Timed) {
   const shownAt = (d: number) => (latest?.decision === d ? postedAt + (o.draw ?? 0) : clock.now());
   const io: LoopIo = {
     post: (m) => {
-      posts.push({ t: clock.t, m });
+      posts.push({ t: sim.t, m });
       if (m.type === "update" && m.choices !== null) {
         latest = m;
-        postedAt = clock.t;
+        postedAt = clock.now();
       }
     },
     human: async () => {
@@ -422,7 +430,7 @@ async function playTimed(o: Timed) {
     },
   };
   const game = runGame(s as Engine, () => opp, human, pacer, io, clock).finally(() => (done = true));
-  await clock.run(() => done);
+  await sim.run(() => done);
   await game;
   const log = s.finished_log();
   s.free();
@@ -539,5 +547,60 @@ describe("the clock (GAME_UI 9.16)", () => {
     // 判断の番号は増えていく（同じ判断ポイントの席どうしは同じ番号）・席と牌譜の位置がある
     for (let i = 1; i < lines.length; i++) expect(lines[i]!.decision).toBeGreaterThanOrEqual(lines[i - 1]!.decision);
     for (const l of lines) expect(l.kyoku_idx).toBe(0);
+  });
+});
+
+describe("pause (GAME_UI 9.16-8, 9.21)", () => {
+  const base = { seed: 4, time: { per_action: 3, reserve: 20 }, think: () => 1234, draw: 300 } as const;
+  /** 判断ごとの clock（下の時計の時刻つき） */
+  const byDecision = (posts: { t: number; m: GameMessage }[]) => {
+    const out = new Map<number, { t: number; move: number }[]>();
+    for (const x of clocks(posts)) if (x.m.decision !== null) out.set(x.m.decision, [...(out.get(x.m.decision) ?? []), { t: x.t, move: x.m.move! }]);
+    return out;
+  };
+
+  it("while thinking: nothing is sent, the clock stands still and goes on from where it was; pause_ms is taken out of side_ms", async () => {
+    const a = await playTimed(base);
+    // 2 つ目の判断の 0.55 秒目に、5 秒止める
+    const d1 = byDecision(a.posts).get(1)!;
+    const at = d1[0]!.t + 550;
+    const b = await playTimed({ ...base, pauses: [{ at, ms: 5000 }] });
+    // 止めている間は何も送らない
+    expect(b.posts.filter((p) => p.t > at && p.t < at + 5000)).toEqual([]);
+    // 残りは止めた所から続く：判断ごとの値の列は止めないときと同じ（30〜18 を 1 回ずつ）
+    const db = byDecision(b.posts);
+    expect([...db.values()].map((xs) => xs.map((x) => x.move))).toEqual([...byDecision(a.posts).values()].map((xs) => xs.map((x) => x.move)));
+    // 止めた所の前後の刻み：0.5 秒目の後、次の 0.6 秒目は 5 秒後
+    const x1 = db.get(1)!;
+    expect(x1.map((x) => x.t - x1[0]!.t)).toEqual(Array.from({ length: 13 }, (_, i) => (i <= 5 ? i * 100 : i * 100 + 5000)));
+    // 記録：その判断だけ pause_ms 5000、局を進める側の時間は止めないときと同じ（止めた分を引く）
+    const mine = (r: typeof a) => r.records.filter((l) => l.type === "decision" && l.by === "human") as Extract<TimingLine, { type: "decision" }>[];
+    expect(mine(b).map((l) => l.pause_ms)).toEqual(mine(a).map((_, i) => (i === 1 ? 5000 : 0)));
+    expect(mine(b).map((l) => [l.side_ms, l.used, l.reserve_after])).toEqual(mine(a).map((l) => [l.side_ms, l.used, l.reserve_after]));
+    // 対局は同じ
+    expect(b.log).toBe(a.log);
+  });
+
+  it("while an opponent's turn or the wait after a discard runs: the game does not go on; the rest of the wait comes after", async () => {
+    const a = await playTimed(base);
+    const ups = (r: typeof a) => r.posts.filter((p) => p.m.type === "update");
+    // 人が打った後、次の update までの間で止める
+    const u = ups(a);
+    const i = u.findIndex((p, k) => k > 0 && p.t - u[k - 1]!.t > 400);
+    const at = u[i - 1]!.t + 200;
+    const b = await playTimed({ ...base, pauses: [{ at, ms: 3000 }] });
+    expect(b.posts.filter((p) => p.t > at && p.t < at + 3000)).toEqual([]);
+    // その後の update は、ちょうど止めた長さだけ遅れる
+    expect(ups(b).map((p) => p.t)).toEqual(u.map((p) => (p.t > at ? p.t + 3000 : p.t)));
+    expect(b.log).toBe(a.log);
+  });
+
+  it("does not time out while paused, even past the whole time", async () => {
+    const t = { seed: 4, time: { per_action: 1, reserve: 0 }, think: () => 900, draw: 0 } as const;
+    const a = await playTimed(t);
+    const d0 = byDecision(a.posts).get(0)!;
+    const b = await playTimed({ ...t, pauses: [{ at: d0[0]!.t + 500, ms: 10_000 }] });
+    expect(clocks(b.posts).some((x) => x.m.timed_out)).toBe(false);
+    expect(b.log).toBe(a.log);
   });
 });

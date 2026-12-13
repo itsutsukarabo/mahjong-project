@@ -86,6 +86,14 @@ export class GameClient {
     this.send({ op: "shown", decision });
   }
 
+  /** 一時停止（局を進める側も止める）と、続ける */
+  pause(): void {
+    this.send({ op: "pause" });
+  }
+  resume(): void {
+    this.send({ op: "resume" });
+  }
+
   /** 考えた時間の記録（JSONL。終わってからだけ） */
   async timingLog(): Promise<string> {
     const p = this.once("timing_log");

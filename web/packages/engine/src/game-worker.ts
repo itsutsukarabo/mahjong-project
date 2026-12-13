@@ -6,7 +6,7 @@ import init, { FixtureCheck, GameSession, action_name, model_check } from "../pk
 import type { GameConfig, GameMessage, GameRequest, GameUpdate, HumanReply, ModelCheck, OpponentSpec, SelfplayResult, TimingLine, VerifyReport } from "./game-protocol";
 import { chooseAll, runGame } from "./game-loop";
 import { OnnxModel, OnnxOpponent, type Opponent, RuleBotOpponent, type Row, Timing } from "./opponent";
-import { NO_PACING, Pacer, type Pacing } from "./pacing";
+import { NO_PACING, Pacer, PausableClock, type Pacing } from "./pacing";
 
 let ready: Promise<unknown> | null = null;
 const post = (m: GameMessage) => (self as unknown as Worker).postMessage(m);
@@ -30,6 +30,8 @@ const timing = new Timing();
 
 /** 今の対局の待ち */
 let pacer = new Pacer(NO_PACING);
+/** 対局の時計（一時停止できる。§9.21）。対局ごとに作り直す */
+let clock = new PausableClock();
 
 function loadModel(id: string, base: string): Promise<OnnxModel> {
   let m = models.get(id);
@@ -66,7 +68,8 @@ async function run(config: GameConfig, opponents: Record<string, OpponentSpec>, 
   session?.free();
   session = new GameSession(JSON.stringify(config));
   const s = session;
-  pacer = new Pacer(pacing);
+  clock = new PausableClock();
+  pacer = new Pacer(pacing, clock);
   const rulebot = (seat: number) => s.rulebot(seat);
   // 相手の打ち手を用意する（モデルは初めての時だけ読み込む）
   const needsLoad = Object.values(opponents).some((o) => o.kind === "onnx");
@@ -102,7 +105,7 @@ async function run(config: GameConfig, opponents: Record<string, OpponentSpec>, 
         nextWait = resolve;
       }),
     alive: () => my === gen,
-  });
+  }, clock);
 }
 
 /** テスト用：3 席とも打ち手が打つ（人の席も）。止まらない・例外が出ないことを確かめる */
@@ -255,12 +258,18 @@ self.onmessage = async (ev: MessageEvent<GameRequest>) => {
         if (humanWait) {
           const f = humanWait;
           humanWait = null;
-          f({ ...reply, at: performance.now() });
+          f({ ...reply, at: clock.now() });
         } else post({ type: "rejected", action: req.action, message: "no decision is waiting for you" });
         break;
       }
+      case "pause":
+        clock.pause();
+        break;
+      case "resume":
+        clock.resume();
+        break;
       case "shown": {
-        const t = performance.now();
+        const t = clock.now();
         if (!shownAt.has(req.decision)) shownAt.set(req.decision, t);
         shownWait.get(req.decision)?.(t);
         shownWait.delete(req.decision);
@@ -286,7 +295,7 @@ self.onmessage = async (ev: MessageEvent<GameRequest>) => {
         const f = humanWait;
         humanWait = null;
         const { op: _, tiles: __, ...meta } = req;
-        f({ ...meta, action: first, at: performance.now() });
+        f({ ...meta, action: first, at: clock.now() });
         break;
       }
       case "log":

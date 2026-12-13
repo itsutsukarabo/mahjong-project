@@ -80,7 +80,11 @@ export async function runGame(s: Engine, opponent: (seat: number) => Opponent, h
   let decision = -1;
   let choices: string[] = [];
   let postedAt = 0;
+  let pausedAtPost = 0;
   let capAt = 0;
+  const pausedMs = () => clock.pausedMs?.() ?? 0;
+  /** 一時停止の間だけ待つ Promise（動いていれば null。null で await しないこと：人の行動を待ち始める順が変わる） */
+  const gate = () => clock.running?.() ?? null;
   const reserveNow = () => (JSON.parse(s.clock(0) ?? "null") as ClockJson | null)?.reserve;
   if (timed) {
     // 初めの予備（相手の番の間は予備だけを薄く出す）
@@ -93,17 +97,26 @@ export async function runGame(s: Engine, opponent: (seat: number) => Opponent, h
       await pacer.wait(byHuman);
       byHuman = false;
       if (!io.alive()) return;
+      // 一時停止の間は送らない（推論が止める前に始まっていても、戻すまで次へ進まない）
+      const g = gate();
+      if (g) {
+        await g;
+        if (!io.alive()) return;
+      }
       const u = JSON.parse(s.update(sent, step.to)) as GameUpdate;
       sent = step.to;
       if (u.choices !== null) {
         human = io.human();
         decision = u.decision!;
         choices = u.choices;
-        postedAt = clock.now();
-        capAt = postedAt + u.states.length * MOVE_MS + SHOWN_SLACK_MS;
       }
       // 局が終わった（半荘の局の間）：画面がその局の結果を見せ終えて「次の局へ」を送るまで、次の局の相手を打たせない
       const next = !u.over && u.events.some((e) => e.type === "kyoku_end") ? io.nextKyoku() : null;
+      if (u.choices !== null) {
+        postedAt = clock.now();
+        pausedAtPost = pausedMs();
+        capAt = postedAt + u.states.length * MOVE_MS + SHOWN_SLACK_MS;
+      }
       io.post({ type: "update", ...u });
       if (u.over) return;
       if (next) {
@@ -150,7 +163,11 @@ export async function runGame(s: Engine, opponent: (seat: number) => Opponent, h
         const spent = timed ? (JSON.parse(s.spend(elapsed)!) as ClockJson) : null;
         s.act(JSON.stringify([...bots, [humanSeat, action]]));
         record(got, action, spent, r0, now, where, at);
-        if (spent) io.post({ type: "clock", decision: null, move: null, reserve: spent.reserve, timed_out: false });
+        if (spent) {
+          const g = gate();
+          if (g) await g;
+          io.post({ type: "clock", decision: null, move: null, reserve: spent.reserve, timed_out: false });
+        }
         break;
       } catch (e) {
         // 人の行動を拒んだ：何も変わっていないので、同じ選択肢のまま待ち直す（時間は戻さない）
@@ -182,6 +199,7 @@ export async function runGame(s: Engine, opponent: (seat: number) => Opponent, h
       reserve_after: c ? c.reserve / 10 : null,
       timed_out: got.timedOut,
       mode_ms: got.timedOut ? null : (got.reply!.mode_ms ?? 0),
+      pause_ms: round1(pausedMs() - pausedAtPost),
     });
   }
 
@@ -204,6 +222,8 @@ export async function runGame(s: Engine, opponent: (seat: number) => Opponent, h
       const used = clock.now() - start;
       const tenths = Math.floor(used / TICK_MS);
       const c = JSON.parse(s.clock(used)!) as ClockJson;
+      const g = gate();
+      if (g) await g;
       // タイマーが区切りより少し早く起きたときは、同じ残りを 2 回送らない（実時間の setTimeout は ms に丸める）
       if (tenths !== last || c.timed_out) io.post({ type: "clock", decision: c.decision, move: c.move, reserve: c.reserve, timed_out: c.timed_out });
       last = tenths;
