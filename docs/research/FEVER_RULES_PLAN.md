@@ -528,6 +528,25 @@ D-171 のとおり。考え方：抜き牌はなかった牌とみなし、補�
 - `rules_ext`：25 → 31 次元（`tiles.dead` 3・`tiles.kokushi_only` 1・`tiles.seven_as_nine` 1 が `tiles.pocchi` の後、`yaku.chiitoi_quads` 1 が `kita.ron_on_kita_hands` の後〔末尾〕）
 - まだ：シャンテン数（`shanten.rs`。RuleBot・観測が使う）と、席の見え方（`kyoku/analysis.rs` の `agari::waits`。重なりの所）は使えない牌・7m の読み替えを知らない。観測・RuleBot の段（§11.4 の 4）で直す
 
+### 12.1b 2 つ目の区切り：役の判定（済み。点数はまだ）
+- Q-A16〜Q-A19 の答え（オーナー 2026-12-14、D-171 の 9）を入れた
+- 役の数え：`yaku::evaluate_ext(&WinInput, &WinExtra)`（`WinInput` は今の形のまま、`WinExtra` に抜いた牌・赤 7・虹 7 の枚数）。`evaluate_nuki`・`evaluate` はこれを呼ぶ。
+  `Forms` が今の関数のルールでは今の計算をそのまま 1 回。使うルールでは、手（7m を 1 枚ごとに 7m・9m）× 副露の 7 の刻子・槓子（7・9）× 和了牌（7・9）の読み方を全部試し、
+  （基本点、翻、符）の最も高いものを選ぶ（FS §2・Q-A7）。**点数の区切りで `han_linear` の点に替える**。ドラは読み替える前の牌で数える（Q-A16）
+- 4 枚使いの七対子：七対子 2 翻 ＋ 新しい役 `chiitoi_quads`（4 枚使いの種類ごとに `yaku.chiitoi_quads` 翻）。7m×4 は「4 枚使い」と「7m・9m の 2 対子」の高い方
+- キー（ADDED_KEYS、既定は今の動作）：`yaku.han`（混全帯么九・純全帯么九・混老頭の門前・副露の翻、6 つの整数。既定 2・1・3・2・2・2、フィーバーの値の案 4・2・6・4・4・4〔Q-B1 の読み 1〕）、
+  `yaku.extra_yakuman`（集合：`chiitoi_three_quads`・`sevens_doukou`・`daisharin`・`manzu_honitsu`。既定は空）、`dora.red_seven_han`・`dora.rainbow_seven_han`（既定 0、フィーバー 1）
+- 新しい役（`Yaku::Kita` の後）：`chiitoi_quads`・`red_seven`・`rainbow_seven`（この 2 つはドラ）・`chiitoi_three_quads`・`sevens_doukou`・`daisharin`・`manzu_honitsu`（役満）。
+  局の進行は、手・副露の赤 7・虹 7（`Player.marked` と副露の牌）とロンの和了牌を数えて渡す
+- テスト `crates/mj-core/tests/f12_yaku.rs`（8 本）：7m のまま使う手と 9m と読む手でドラが同じ、赤 7・虹 7 の翻のキー（0・1・2/3）、局の中の和了で赤 7・虹 7 が付く、
+  7m を 9m と読む国士無双（エンジンを通して 13 面待ちをツモ）と 1m・フィ萬・バ萬の手は和了でない、4 枚使いの七対子の翻、足した役満 4 つ（キーの有無、萬子のホンイツは鳴いた手と 7m 4 枚の七対子、字一色・1m・筒子はならない、大車輪は鳴いた手でならない）、混全帯么九・純全帯么九・混老頭の翻
+- テストが効くこと：ドラを読み替えた後の牌で数えるようにわざと壊すと `seven_read_as_nine_counts_the_same_dora` が落ちる
+- 今の卓が変わらないこと（実測）：各 1000 対局の指紋が前と同じ（天鳳三麻 `e4f48cf4f74e8055`・判断 531,661・イベント 1,015,035、雀魂三麻 `3e1346bfbffd2df3`、四麻 `783ea64ab0cc186c`）。
+  D-147 の A のテスト・`test_f10_rules_ext.py` は、この作業の木から作った mj_py で通る（14 件、check.sh の時だけの 1 件は飛ばす）
+- `rules_ext`：31 → 43 次元（`dora.red_seven_han`・`dora.rainbow_seven_han` の 2 が `calls.kan_on_haitei` の後、`yaku.han` の 6・`yaku.extra_yakuman` の 4 が末尾）。
+  `yaku.han` は整数なので、今の卓でも 0 でない（0.2・0.1・0.3・0.2・0.2・0.2）
+- まだ：役満の翻（40・30）・`han_linear` の点・数え役満の扱い（点数の区切り）。新しい役の id は牌譜の `hora.yaku[].id` に出る（フィーバーのルールだけ。§12.2）
+
 ### 12.2 2 つ目からの区切りで牌譜に触る所（先に報告。LOG_FORMAT・mj-log は重なりの所）
 - `kyoku_end.rake`（§4.2。レーキの欄、int[人数]）と、牌譜の検査の「点数の合計」の式。`mj-log/src/schema.rs` を変えるので、TS の型（`web/packages/log-types` の生成物、D-159）も作り直す
 - `ryukyoku.reason` の新しい値（流し役満。案：`nagashi_yakuman`）
