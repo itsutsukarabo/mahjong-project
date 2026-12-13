@@ -1,4 +1,5 @@
 //! 段 F1-1d（2026-12-13、Q-A14・D-171）：海底で抜いた後の打牌は河底（河底撈魚の 1 翻）、海底で抜いた後の補充のツモ和了は海底摸月だけ。
+//! 槓で山がなくなり嶺上牌が最後のツモになったら、嶺上開花と海底摸月の両方（`wall.haitei_on_last_rinshan`、D-171 の 8）。
 //! 抜き牌は空牌なので、抜いても「最後のツモ」「最後の打牌」は変わらない。`fixed_rinshan` では抜いても海底の位置は動かず、槓 1 回で 2 枚手前になる。
 
 #[path = "common/fever.rs"]
@@ -150,36 +151,80 @@ fn haitei_after_a_kan_is_two_tiles_earlier() {
     assert!(y.contains(&Yaku::Haitei) && !y.contains(&Yaku::Rinshan));
 }
 
-#[test]
-fn kan_that_uses_up_the_wall_keeps_rinshan_and_its_discard_is_houtei() {
-    // 残り 2 で暗槓：カンドラの列で山が 0 になる。嶺上牌が抜き牌 → 抜く → 補充で和了なら嶺上開花だけ（元の引きは槓の嶺上牌で、海底ではない）。
-    // 切れば最後の打牌なので河底
-    const KAN_WIN: &str = "2p 3p 4p 2s 3s 4s 6s 6s 6s 8s 8s 8s W";
-    const KAN: &str = "9p 9p 9p 2p 5p 1p 2s 5s 9s S W F C";
-    const REST: &str = "1p 4p 7pr 1s 5s 9s S W P F C 6p 3s";
-    let r = fever();
-    let at = pile_len(&r) - 3;
-    let start = |hands: [&str; 3], drawn: &str, kan: &str| {
-        let mut k = Setup::new(r.clone(), hands)
-            .at(at, drawn)
-            .rinshan("1m W")
-            .kyoku();
-        advance(&mut k, 2, 2, kan);
-        act(&mut k, 2, kan);
-        assert_eq!(k.live_remaining(), 0);
-        act(&mut k, 2, "kita:1m");
-        k
-    };
-    let mut k = start([KAN, REST, KAN_WIN], "8s", "ankan:8s");
-    act(&mut k, 2, "tsumo");
-    let y = yaku_of(&k);
-    assert!(y.contains(&Yaku::Rinshan) && !y.contains(&Yaku::Haitei));
+/// 残り 2 で席 2 が暗槓し、カンドラの列で山が 0 になった場面（嶺上牌の列は `rinshan`）
+fn kan_with_two_left(r: &Rules, hands: [&str; 3], drawn: &str, rinshan: &str) -> Kyoku {
+    let kan = format!("ankan:{drawn}");
+    let mut k = Setup::new(r.clone(), hands)
+        .at(pile_len(r) - 3, drawn)
+        .rinshan(rinshan)
+        .kyoku();
+    advance(&mut k, 2, 2, &kan);
+    act(&mut k, 2, &kan);
+    assert_eq!(k.live_remaining(), 0);
+    k
+}
 
-    let mut k = start([REST, KAN_WIN, KAN], "9p", "ankan:9p");
-    act(&mut k, 2, "dahai:W:tsumogiri");
-    act(&mut k, 1, "ron");
-    let y = yaku_of(&k);
-    assert!(y.contains(&Yaku::Houtei) && !y.contains(&Yaku::Rinshan));
+const KAN_9P: &str = "9p 9p 9p 2p 5p 1p 2s 5s 9s S W F C";
+const REST: &str = "1p 4p 7pr 1s 5s 9s S W P F C 6p 3s";
+
+#[test]
+fn win_on_the_last_rinshan_tile_follows_the_key() {
+    // D-171 の 8：最後のツモになった嶺上牌での和了は、フィーバーでは嶺上開花と海底摸月の両方、既定では嶺上開花だけ。切れば、どちらも河底
+    for both in [true, false] {
+        let r = fever_with(&format!("[wall]\nhaitei_on_last_rinshan = {both}"));
+        // 嶺上牌でそのまま和了、嶺上牌が抜き牌で補充で和了（元の引きの続き）、2 回続けて抜いて和了
+        for (rinshan, pulls) in [
+            ("W", &[][..]),
+            ("1m W", &["kita:1m"][..]),
+            ("1m 3m W", &["kita:1m", "kita:3m"][..]),
+        ] {
+            let mut k = kan_with_two_left(&r, [KAN_9P, REST, WAIT_W], "8s", rinshan);
+            for a in pulls {
+                act(&mut k, 2, a);
+            }
+            act(&mut k, 2, "tsumo");
+            assert_eq!(han_of(&k, Yaku::Rinshan), 1, "{both} {rinshan}");
+            assert_eq!(han_of(&k, Yaku::Haitei), u8::from(both), "{both} {rinshan}");
+
+            let mut k = kan_with_two_left(&r, [REST, WAIT_W, KAN_9P], "9p", rinshan);
+            for a in pulls {
+                act(&mut k, 2, a);
+            }
+            act(&mut k, 2, "dahai:W:tsumogiri");
+            act(&mut k, 1, "ron");
+            assert_eq!(han_of(&k, Yaku::Houtei), 1, "{both} {rinshan}");
+            assert!(!yaku_of(&k).contains(&Yaku::Haitei));
+        }
+    }
+    // フィーバーの予定の値は「両方」
+    assert!(fever().wall.haitei_on_last_rinshan);
+}
+
+#[test]
+fn the_key_does_not_change_other_last_tiles() {
+    // 山が残っている嶺上牌での和了は嶺上開花だけ、海底で抜いた補充での和了は海底摸月だけ（元の引きが通常のツモ）。どちらの値でも同じ
+    for both in [true, false] {
+        let r = fever_with(&format!("[wall]\nhaitei_on_last_rinshan = {both}"));
+        let mut k = Setup::new(r.clone(), [WAIT_W, J1, J2])
+            .draws("E 9p 9p 8s")
+            .rinshan("W")
+            .kyoku();
+        advance(&mut k, 0, pile_len(&r) - 4, "ankan:8s");
+        act(&mut k, 0, "ankan:8s");
+        act(&mut k, 0, "tsumo");
+        assert_eq!(
+            (han_of(&k, Yaku::Rinshan), han_of(&k, Yaku::Haitei)),
+            (1, 0)
+        );
+
+        let last = pile_len(&r) - 1;
+        let (mut k, seat) = pulled_at(r, [J1, WAIT_W, J2], last, "W");
+        act(&mut k, seat, "tsumo");
+        assert_eq!(
+            (han_of(&k, Yaku::Rinshan), han_of(&k, Yaku::Haitei)),
+            (0, 1)
+        );
+    }
 }
 
 #[test]

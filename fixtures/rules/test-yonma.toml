@@ -53,6 +53,7 @@ rinshan_max = 4
 layout = "dead_wall_constant"
 rinshan_tiles = 0
 kan_dora_column_drawn = "no_kan"
+haitei_on_last_rinshan = false
 
 [calls]
 chi = true

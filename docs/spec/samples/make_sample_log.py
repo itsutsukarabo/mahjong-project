@@ -62,6 +62,7 @@ ADDED_KEYS = [("calls.kan_on_haitei", False), ("kita.on_haitei", False), ("kita.
               ("wall.layout", "dead_wall_constant"), ("wall.rinshan_tiles", 0), ("wall.kan_dora_column_drawn", "no_kan"),
               # 段 F1-1c（2026-12-13、D-171）
               ("kita.tiles", ["N"]), ("kita.replacement_draw", "rinshan"), ("kita.ron_on_kita_hands", "any"),
+              ("wall.haitei_on_last_rinshan", False),
               # 持ち時間（D-168、2026-12-12）
               ("time.enabled", False), ("time.per_action", 0.0), ("time.reserve", 0.0)]
 

@@ -18,6 +18,7 @@ const FEVER_VALUES: &str = "
 layout = 'fixed_rinshan'
 rinshan_tiles = 12
 rinshan_max = 12
+haitei_on_last_rinshan = true
 [dora]
 kan_dora_timing = 'all_immediate'
 [kita]

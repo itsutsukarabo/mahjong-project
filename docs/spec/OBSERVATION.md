@@ -113,7 +113,7 @@
 ### 5.5 ルールの足した項目 `rules_ext`（2026-12-07、段 F1-0）
 - `policy` の `rules` 区画は固定の表 `RULES_V1`（`crates/mj-features/src/obs.rs`）だけから作る。カタログに項目を足しても、表の列挙・集合に値を足しても、`rules` 区画（129）と今の観測（天鳳三麻・雀魂三麻）は 1 ビットも変わらない
 - 表にない「打ち方に効く」項目（全部の次元）と、表の列挙・集合に後から足された値（`キー=値` で 1 次元ずつ）は、**自動で** `rules_ext` に入る（新しい項目に印を付ける手作業はない）。並びはカタログの順。`mj_features::obs::rule_ext_keys`・`Observer::rule_ext`、mj-py の `VecEnv.rules_ext`・`mj_py.rule_ext_keys()`
-- 今の `rules_ext` の並びは `mj_py.rule_ext_keys()`（固定はテスト `python/mjrl/tests/test_f10_rules_ext.py`。段 F1-1c で `kita.tiles`・`kita.replacement_draw`・`kita.ron_on_kita_hands` の 8 次元が末尾に増えた）。最初の 3 つ：`calls.kan_on_haitei`・`kita.on_haitei`・`kita.discardable`（天鳳三麻・雀魂三麻は `[0, 0, 1]`）。今のモデルは読まない（フィーバーのモデルが読む予定）
+- 今の `rules_ext` の並びは `mj_py.rule_ext_keys()`（固定はテスト `python/mjrl/tests/test_f10_rules_ext.py`。段 F1-1c で `kita.tiles`・`kita.replacement_draw`・`kita.ron_on_kita_hands` の 8 次元が末尾に、F1-1d で `wall.haitei_on_last_rinshan` の 1 次元が `wall` の位置に増え、25 次元）。最初の 3 つ：`calls.kan_on_haitei`・`kita.on_haitei`・`kita.discardable`（天鳳三麻・雀魂三麻は `[0, 0, 1]`）。今のモデルは読まない（フィーバーのモデルが読む予定）
 - テスト：`crates/mj-features/tests/f10_rules_v1.rs`（表の指紋 ＝ 表を作る前の `rule_feature_keys` の指紋 `093a26cc…`、どの項目も `rules` か `rules_ext` のどちらか一方、プリセットの `rules` 区画が 129 のまま）、`obs.rs` の `adding_items_or_enum_values_only_grows_rules_ext`（試しのカタログに項目と列挙の値を足しても `rules` 区画は同じ）、`python/mjrl/tests/test_f10_rules_ext.py`
 
 ## 6. 検査（`crates/mj-features/tests/observation.rs`）

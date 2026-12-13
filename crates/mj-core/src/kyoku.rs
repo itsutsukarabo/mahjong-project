@@ -884,7 +884,9 @@ impl Kyoku {
     ) -> Option<WinResult> {
         let p = &self.players[usize::from(seat)];
         let sets = p.sets();
-        let haitei = tsumo && !rinshan && self.live() == 0;
+        // 嶺上牌が最後のツモのときは `wall.haitei_on_last_rinshan`（D-171 の 8）
+        let haitei =
+            tsumo && self.live() == 0 && (!rinshan || self.rules.wall.haitei_on_last_rinshan);
         let first_draw = tsumo && !rinshan && self.uninterrupted && !p.first_discard_done;
         let ura: Vec<TileKind> = if p.riichi.is_some() {
             self.ura_tiles().iter().map(|t| t.kind()).collect()

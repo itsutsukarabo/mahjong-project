@@ -87,6 +87,8 @@ fn every_play_item_is_in_rules_or_rules_ext_but_not_both() {
         "kita.replacement_draw",
         "kita.ron_on_kita_hands",
         "kita.ron_on_kita_hands",
+        // 2026-12-13（段 F1-1d、D-171 の 8）
+        "wall.haitei_on_last_rinshan",
     ]
     .iter()
     .map(|s| s.to_string())

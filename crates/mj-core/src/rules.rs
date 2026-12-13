@@ -209,6 +209,9 @@ pub struct WallRules {
     pub rinshan_tiles: u8,
     #[serde(default)]
     pub kan_dora_column_drawn: KanDoraColumnDrawn,
+    /// 2026-12-13 に足した（段 F1-1d、D-171 の 8）。ないときは足す前の動作の値で読む（[`ADDED_KEYS`]）
+    #[serde(default)]
+    pub haitei_on_last_rinshan: bool,
 }
 
 rule_enum! {
@@ -442,6 +445,8 @@ pub const ADDED_KEYS: &[(&str, &str)] = &[
     ("kita.tiles", r#"["N"]"#),
     ("kita.replacement_draw", r#""rinshan""#),
     ("kita.ron_on_kita_hands", r#""any""#),
+    // 段 F1-1d（2026-12-13、D-171 の 8）
+    ("wall.haitei_on_last_rinshan", "false"),
     // 持ち時間（D-168、2026-12-12）。3 つとも足す前の値なら、牌譜には `time` の区画も書かない
     ("time.enabled", "false"),
     ("time.per_action", "0.0"),

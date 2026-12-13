@@ -560,6 +560,18 @@ pub const CATALOG: &[Item] = &[
         related: &["wall.layout", "dora.kan_dora"],
         play: true,
     },
+    Item {
+        key: "wall.haitei_on_last_rinshan",
+        title: "嶺上牌が最後のツモになったときの海底摸月",
+        kind: b(
+            "槓の嶺上牌を引いた後に通常のツモが残っていなければ、その牌でのツモ和了に嶺上開花と海底摸月の両方が付く",
+            "嶺上開花だけ（嶺上牌のツモに海底摸月は付かない）",
+        ),
+        desc: "2026-12-13 に足した（段 F1-1d、D-171 の 8）。足す前の動作は `false`（天鳳三麻・雀魂三麻）。嶺上牌として扱うツモだけに効く：抜きドラの補充は `kita.replacement_draw` で決まり、`inherit` なら元の引きが槓の嶺上牌のときだけ（元の引きが海底なら海底摸月だけ）。切った牌はどちらの値でも河底",
+        default: "false",
+        related: &["kita.replacement_draw", "calls.kan_on_haitei"],
+        play: true,
+    },
     // ---- E. calls
     Item {
         key: "calls.chi",

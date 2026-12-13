@@ -328,6 +328,16 @@ value = "kan_without_dora"
 tests = ["mj-core::kan_without_dora_when_the_column_is_drawn"]
 
 [[case]]
+key = "wall.haitei_on_last_rinshan"
+value = "true"
+tests = ["mj-core::win_on_the_last_rinshan_tile_follows_the_key", "mj-core::the_key_does_not_change_other_last_tiles"]
+
+[[case]]
+key = "wall.haitei_on_last_rinshan"
+value = "false"
+tests = ["mj-core::win_on_the_last_rinshan_tile_follows_the_key", "mj-core::the_key_does_not_change_other_last_tiles"]
+
+[[case]]
 key = "calls.chi"
 value = "true"
 tests = ["mj-core::chi_true_and_false"]
