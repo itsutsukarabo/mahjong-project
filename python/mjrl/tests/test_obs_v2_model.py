@@ -203,3 +203,28 @@ def test_training_updates_with_obs_v2_and_recheck(tmp_path):
     # ためた終わった局の行に、打点の区分の答えが付いていること
     pr = tr.collector.pred_ready
     assert pr is not None and pr["win_class_rel"].shape == (len(pr["outcome_ok"]), 3)
+
+
+def test_f16_inputs_keep_the_zero_start_and_stay_close_once_layers_move():
+    """オーナー 2026-12-14 の (a)：tile_x・act_x を f16 で持っても、足した層を 0 で始めたときの出力は今のモデルと 1 ビットも同じ（§7.2）。
+    足した層の重みが 0 でなくなっても、f16 と f32 の入力での logits の差は小さい（値の丸めは相対 2^-11 以内、test_obs_x）"""
+    env, t = batch()
+    assert t["tile_x"].dtype == torch.float16 and t["act_x"].dtype == torch.float16
+    t32 = {**t, "tile_x": t["tile_x"].float(), "act_x": t["act_x"].float()}
+    old, new = models(env)
+    legal = t["mask"]
+    with torch.no_grad():
+        a = forward(old, t, False)
+        b = forward(new, t, False)
+        c = forward(new, t32, False)
+    assert torch.equal(a.logits[legal], b.logits[legal]) and torch.equal(b.logits[legal], c.logits[legal])
+    assert torch.equal(a.value, b.value)
+    with torch.no_grad():
+        for n, p in new.named_parameters():
+            if n.startswith(("x_tile.", "x_tile_riichi.", "x_act.")):
+                p.add_(torch.randn_like(p) * 0.05)
+        b = forward(new, t, False)
+        c = forward(new, t32, False)
+    moved = (b.logits[legal] - a.logits[legal]).abs().max()
+    diff = (b.logits[legal] - c.logits[legal]).abs().max()
+    assert moved > 1e-3 and diff < 1e-3 * max(1.0, float(moved)), (float(moved), float(diff))

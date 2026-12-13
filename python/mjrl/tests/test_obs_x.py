@@ -69,3 +69,39 @@ def test_win_class_matches_winners():
         acts = np.array([int(rng.choice(np.nonzero(x)[0])) for x in b["mask"]])
         b = env.step(b["decision_id"], acts)
     assert seen > 0
+
+
+def test_tile_x_and_act_x_are_f16_and_close_to_f32():
+    """オーナー 2026-12-14 の (a)：tile_x・act_x は f16 で返す（obs_x_f32=True は確かめ用の f32）。ほかの配列は 1 ビットも変わらない。
+    整数の値はそのまま、0 は 0 のまま、0 でない値の相対の誤差は f16 の丸め（2^-11）以内。値は f16 の正規数の範囲（6.1e-5〜65504）に入る"""
+    def run(f32: bool):
+        env = mj_py.VecEnv(rules="tenhou-sanma", num_tables=8, seed=5, overrides=OV, obs_x=True, obs_x_f32=f32)
+        rng = np.random.default_rng(5)
+        out, b = [], env.observe()
+        for _ in range(120):
+            out.append(b)
+            b = env.step(b["decision_id"], np.array([int(rng.choice(np.nonzero(x)[0])) for x in b["mask"]]))
+        return out
+
+    full, half = run(True), run(False)
+    nz_seen = 0
+    for x, y in zip(full, half):
+        assert set(x) == set(y)
+        for k, v in x.items():
+            if not isinstance(v, np.ndarray):
+                continue
+            if k in ("tile_x", "act_x"):
+                assert v.dtype == np.float32 and y[k].dtype == np.float16, k
+                h = y[k].astype(np.float32)
+                assert np.isfinite(h).all()
+                nz = v != 0
+                assert ((h != 0) == nz).all(), k
+                if nz.any():
+                    assert np.abs(v[nz]).min() >= 6.11e-5 and np.abs(v).max() < 65504, k
+                    assert (np.abs(h - v)[nz] <= np.abs(v[nz]) * 2.0**-11).all(), k
+                    nz_seen += int(nz.sum())
+                whole = v == np.round(v)
+                assert (h[whole] == v[whole]).all(), k
+            else:
+                assert v.dtype == y[k].dtype and np.array_equal(v, y[k]), k
+    assert nz_seen > 1000

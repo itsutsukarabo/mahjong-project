@@ -28,6 +28,8 @@ use pyo3::types::{PyDict, PyList};
 #[pyclass(unsendable)]
 struct VecEnv {
     inner: Inner,
+    /// OBS_V2：tile_x・act_x を f32 のまま返す（確かめ用。既定は f16、オーナー 2026-12-14 の (a)）
+    obs_x_f32: bool,
 }
 
 fn stats_dict<'py>(py: Python<'py>, stats: &[SeatStats]) -> PyResult<Bound<'py, PyDict>> {
@@ -50,7 +52,12 @@ fn stats_dict<'py>(py: Python<'py>, stats: &[SeatStats]) -> PyResult<Bound<'py, 
 /// 見ていない牌の混ぜ直し（D-093）：(ツモ山の先頭から引いた枚数, 末尾から引いた嶺上の枚数, めくれた表示牌の枚数, 混ぜる種)
 type Reshuffle = (u64, u64, u64, u64);
 
-fn to_py<'py>(py: Python<'py>, inner: &Inner, b: Batch) -> PyResult<Bound<'py, PyDict>> {
+fn to_py<'py>(
+    py: Python<'py>,
+    inner: &Inner,
+    x_f32: bool,
+    b: Batch,
+) -> PyResult<Bound<'py, PyDict>> {
     let n = b.decision_id.len();
     let d = PyDict::new(py);
     let err = |e: numpy::ndarray::ShapeError| PyValueError::new_err(e.to_string());
@@ -169,17 +176,32 @@ fn to_py<'py>(py: Python<'py>, inner: &Inner, b: Batch) -> PyResult<Bound<'py, P
                 .map_err(err)?
                 .into_pyarray(py),
         )?;
+        // tile_x・act_x は行の大きさの大部分なので f16 で返す（オーナー 2026-12-14 の (a)。モデルは足した層の前で f32 に戻す）。
+        // 値の誤差は python/mjrl/tests/test_obs_x.py が obs_x_f32 と比べて見る
+        let half = |a: Bound<'py, PyAny>| -> PyResult<Bound<'py, PyAny>> {
+            if x_f32 {
+                Ok(a)
+            } else {
+                a.call_method1("astype", ("float16",))
+            }
+        };
         d.set_item(
             "tile_x",
-            Array3::from_shape_vec((n, mj_features::NUM_TILES, TILE_X_PER), b.tile_x)
-                .map_err(err)?
-                .into_pyarray(py),
+            half(
+                Array3::from_shape_vec((n, mj_features::NUM_TILES, TILE_X_PER), b.tile_x)
+                    .map_err(err)?
+                    .into_pyarray(py)
+                    .into_any(),
+            )?,
         )?;
         d.set_item(
             "act_x",
-            Array3::from_shape_vec((n, ACT_X_SLOTS, ACT_X_PER), b.act_x)
-                .map_err(err)?
-                .into_pyarray(py),
+            half(
+                Array3::from_shape_vec((n, ACT_X_SLOTS, ACT_X_PER), b.act_x)
+                    .map_err(err)?
+                    .into_pyarray(py)
+                    .into_any(),
+            )?,
         )?;
     }
     if !b.debug_melds.is_empty() {
@@ -369,7 +391,7 @@ fn kyoku_end_dict<'py>(
 #[pymethods]
 impl VecEnv {
     #[new]
-    #[pyo3(signature = (rules="tenhou-sanma", num_tables=64, seed=0, threads=0, reward="tenhou-sanma-7dan+", record_logs=false, max_events=192, overrides="", first_game_index=0, schedule=None, debug_obs=false, player_names=None, reshuffles=None, obs_x=false))]
+    #[pyo3(signature = (rules="tenhou-sanma", num_tables=64, seed=0, threads=0, reward="tenhou-sanma-7dan+", record_logs=false, max_events=192, overrides="", first_game_index=0, schedule=None, debug_obs=false, player_names=None, reshuffles=None, obs_x=false, obs_x_f32=false))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         rules: &str,
@@ -386,6 +408,7 @@ impl VecEnv {
         player_names: Option<Vec<Vec<String>>>,
         reshuffles: Option<Vec<Option<Reshuffle>>>,
         obs_x: bool,
+        obs_x_f32: bool,
     ) -> PyResult<Self> {
         let rules = build_rules(rules, overrides)?;
         let reward = RewardSpec::parse(reward)
@@ -462,6 +485,7 @@ impl VecEnv {
                 obs_x,
                 ..EnvConfig::new(rules, num_tables, seed, reward)
             }),
+            obs_x_f32,
         })
     }
 
@@ -564,7 +588,7 @@ impl VecEnv {
     fn observe<'py>(&mut self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         let inner = &mut self.inner;
         let b = py.detach(|| inner.observe());
-        to_py(py, &self.inner, b)
+        to_py(py, &self.inner, self.obs_x_f32, b)
     }
 
     /// 待っている判断ポイントの卓の牌山の進み：(ツモ山の先頭から引いた枚数, 末尾から引いた嶺上の枚数, めくれた表示牌の枚数)
@@ -627,7 +651,7 @@ impl VecEnv {
         let b = py
             .detach(|| inner.step(&ids, &acts))
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
-        to_py(py, &self.inner, b)
+        to_py(py, &self.inner, self.obs_x_f32, b)
     }
 }
 
