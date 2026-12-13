@@ -109,6 +109,9 @@ pub struct EnvConfig {
     pub schedule: Option<Vec<GameSpec>>,
     /// 観測の確かめ用に、行ごとにエンジンの値を返す（`debug_hand`・`debug_melds`・`debug_cand_shanten`）。学習では使わない
     pub debug_obs: bool,
+    /// OBS_V2：観測の新しい版の足した配列（`state_x`・`events_x`・`tile_x`・`act_x`）も作る（`Observer::observe_with_x`）。
+    /// false なら今までと同じ（足した配列は空）
+    pub obs_x: bool,
 }
 
 impl EnvConfig {
@@ -124,6 +127,7 @@ impl EnvConfig {
             first_game_index: 0,
             schedule: None,
             debug_obs: false,
+            obs_x: false,
         }
     }
 }
@@ -173,6 +177,11 @@ pub struct Batch {
     pub opp_facts_ext: Vec<f32>,
     /// D-151：行 × `TABLE_FACTS`（卓の見えている事実）
     pub table_facts: Vec<f32>,
+    /// OBS_V2（`obs_x` のときだけ）：行 × `STATE_X`・行 × max_events（`events` と同じ位置、足りない分は 0）・行 × `TILE_X`・行 × `ACT_X`
+    pub state_x: Vec<f32>,
+    pub events_x: Vec<i16>,
+    pub tile_x: Vec<f32>,
+    pub act_x: Vec<f32>,
     /// D-151 の答えのデータ（隠れた情報）：行 × 3（相対の席 1〜3）× 34、その種類の牌を今切ったらその相手がロンできるか（`Kyoku::ron_kinds_by`）
     pub ron_by: Vec<f32>,
     /// D-152 の答えのデータ（隠れた情報）：行 × 3（相対の席 1〜3）、ルールの聴牌か（`Kyoku::tenpai_by_rule`。いない席は 0）
@@ -252,6 +261,9 @@ pub struct KyokuEndRec {
     pub dealt_in: Vec<bool>,
     /// 席ごと：和了したときのドラ・赤・裏・抜きドラの翻の合計（和了していなければ 0）
     pub dora_han: Vec<i32>,
+    /// OBS_V2（B6 の 2、打点の区分の頭の答え）：席ごとの和了の区分（`hora.limit` から。0 満貫未満・1 満貫・2 跳満・3 倍満・4 三倍満・5 役満）。
+    /// 和了していなければ −1。ダブロンは席ごとに別々に入る
+    pub win_class: Vec<i8>,
 }
 
 fn kyoku_end_rec(
@@ -277,10 +289,12 @@ fn kyoku_end_rec(
     let mut tenpai = vec![false; usize::from(n)];
     let mut dealt_in = vec![false; usize::from(n)];
     let mut dora_han = vec![0i32; usize::from(n)];
+    let mut win_class = vec![-1i8; usize::from(n)];
     for e in ev {
         match e {
             Event::Hora(h) => {
                 winners.push(h.actor);
+                win_class[usize::from(h.actor)] = mj_core::kyoku::limit_class(h.limit) as i8;
                 if h.target != h.actor {
                     dealt_in[usize::from(h.target)] = true;
                 }
@@ -318,6 +332,7 @@ fn kyoku_end_rec(
         tenpai,
         dealt_in,
         dora_han,
+        win_class,
     }
 }
 
@@ -563,6 +578,8 @@ struct Row {
     opp_facts: Vec<f32>,
     opp_facts_ext: Vec<f32>,
     table_facts: Vec<f32>,
+    /// OBS_V2（`obs_x` のときだけ。ほかは None）
+    x: Option<mj_features::obs::ObservationX>,
     ron_by: [u64; 3],
     tenpai_rule: [bool; 3],
     /// その局の始まりの状態（③、2026-12-10）
@@ -773,6 +790,11 @@ impl VecEnv {
 
     pub fn max_events(&self) -> usize {
         self.cfg.max_events
+    }
+
+    /// OBS_V2 の足した配列を作るか
+    pub fn obs_x(&self) -> bool {
+        self.cfg.obs_x
     }
 
     /// これまでの時間の内訳（秒の累計。壁時計）
@@ -1273,6 +1295,18 @@ impl VecEnv {
             b.opp_facts.extend(&r.opp_facts);
             b.opp_facts_ext.extend(&r.opp_facts_ext);
             b.table_facts.extend(&r.table_facts);
+            if let Some(x) = &r.x {
+                b.state_x.extend(&x.state_x);
+                b.tile_x.extend(&x.tile_x);
+                b.act_x.extend(&x.act_x);
+                // events と同じ位置・同じ長さで切る（上限を超えた行は先頭から max_events 個、D-045）
+                let m = l;
+                b.events_x.extend(x.events_x.iter().take(m));
+                b.events_x.extend(std::iter::repeat_n(
+                    0i16,
+                    m.saturating_sub(x.events_x.len()),
+                ));
+            }
             for m in r.ron_by {
                 b.ron_by
                     .extend((0..34).map(|x| f32::from(u8::from(m & (1 << x) != 0))));
@@ -1488,7 +1522,12 @@ fn rows_of(cfg: &EnvConfig, key: &str, t: &Table, pos: usize) -> Vec<Row> {
             .iter()
             .map(|p| {
                 let reward = t.presets[usize::from(p.seat)].input(n);
-                let o = obs.observe(k.events(), p.seat, &p.choices, &reward);
+                let (o, x) = if cfg.obs_x {
+                    let (o, x) = obs.observe_with_x(k.events(), p.seat, &p.choices, &reward);
+                    (o, Some(x))
+                } else {
+                    (obs.observe(k.events(), p.seat, &p.choices, &reward), None)
+                };
                 let debug = cfg
                     .debug_obs
                     .then(|| debug_row(&cfg.rules, k, p.seat, &p.choices));
@@ -1517,6 +1556,7 @@ fn rows_of(cfg: &EnvConfig, key: &str, t: &Table, pos: usize) -> Vec<Row> {
                     opp_facts: o.opp_facts,
                     opp_facts_ext: o.opp_facts_ext,
                     table_facts: o.table_facts,
+                    x,
                     ron_by: std::array::from_fn(|i| {
                         let o = i as u8 + 1;
                         if o < n {

@@ -154,6 +154,34 @@ fn to_py<'py>(py: Python<'py>, inner: &Inner, b: Batch) -> PyResult<Bound<'py, P
             .map_err(err)?
             .into_pyarray(py),
     )?;
+    // OBS_V2（`obs_x` のときだけ。ほかはキーを出さない：今までの行の欄の一覧を変えない）
+    if inner.obs_x() {
+        use mj_features::obs::{ACT_X_PER, ACT_X_SLOTS, STATE_X, TILE_X_PER};
+        d.set_item(
+            "state_x",
+            Array2::from_shape_vec((n, STATE_X), b.state_x)
+                .map_err(err)?
+                .into_pyarray(py),
+        )?;
+        d.set_item(
+            "events_x",
+            Array2::from_shape_vec((n, inner.max_events()), b.events_x)
+                .map_err(err)?
+                .into_pyarray(py),
+        )?;
+        d.set_item(
+            "tile_x",
+            Array3::from_shape_vec((n, mj_features::NUM_TILES, TILE_X_PER), b.tile_x)
+                .map_err(err)?
+                .into_pyarray(py),
+        )?;
+        d.set_item(
+            "act_x",
+            Array3::from_shape_vec((n, ACT_X_SLOTS, ACT_X_PER), b.act_x)
+                .map_err(err)?
+                .into_pyarray(py),
+        )?;
+    }
     if !b.debug_melds.is_empty() {
         d.set_item(
             "debug_hand",
@@ -334,13 +362,14 @@ fn kyoku_end_dict<'py>(
     d.set_item("tenpai", r.tenpai.clone())?;
     d.set_item("dealt_in", r.dealt_in.clone())?;
     d.set_item("dora_han", r.dora_han.clone())?;
+    d.set_item("win_class", r.win_class.clone())?;
     Ok(d)
 }
 
 #[pymethods]
 impl VecEnv {
     #[new]
-    #[pyo3(signature = (rules="tenhou-sanma", num_tables=64, seed=0, threads=0, reward="tenhou-sanma-7dan+", record_logs=false, max_events=192, overrides="", first_game_index=0, schedule=None, debug_obs=false, player_names=None, reshuffles=None))]
+    #[pyo3(signature = (rules="tenhou-sanma", num_tables=64, seed=0, threads=0, reward="tenhou-sanma-7dan+", record_logs=false, max_events=192, overrides="", first_game_index=0, schedule=None, debug_obs=false, player_names=None, reshuffles=None, obs_x=false))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         rules: &str,
@@ -356,6 +385,7 @@ impl VecEnv {
         debug_obs: bool,
         player_names: Option<Vec<Vec<String>>>,
         reshuffles: Option<Vec<Option<Reshuffle>>>,
+        obs_x: bool,
     ) -> PyResult<Self> {
         let rules = build_rules(rules, overrides)?;
         let reward = RewardSpec::parse(reward)
@@ -429,6 +459,7 @@ impl VecEnv {
                 first_game_index,
                 schedule,
                 debug_obs,
+                obs_x,
                 ..EnvConfig::new(rules, num_tables, seed, reward)
             }),
         })
@@ -469,6 +500,25 @@ impl VecEnv {
     #[getter]
     fn cand_x_dim(&self) -> usize {
         mj_features::obs::CAND_X
+    }
+
+    /// OBS_V2：足した配列の形（`obs_x` のとき `observe`・`step` が返す）：(state_x, tile_x の牌の番号の数, 牌ごとの欄, act_x の枠, 枠ごとの欄)
+    #[getter]
+    fn obs_x_dims(&self) -> (usize, usize, usize, usize, usize) {
+        use mj_features::obs::{ACT_X_PER, ACT_X_SLOTS, STATE_X, TILE_X_PER};
+        (
+            STATE_X,
+            mj_features::NUM_TILES,
+            TILE_X_PER,
+            ACT_X_SLOTS,
+            ACT_X_PER,
+        )
+    }
+
+    /// 足した配列を作るか（`obs_x`）
+    #[getter]
+    fn obs_x(&self) -> bool {
+        self.inner.obs_x()
     }
 
     #[getter]
