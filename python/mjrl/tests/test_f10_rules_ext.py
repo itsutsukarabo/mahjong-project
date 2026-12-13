@@ -12,14 +12,15 @@ def test_rules_ext_is_separate_from_policy():
         keys = mj_py.rule_ext_keys()
         # カタログの順（2026-12-11：段 F1-1a の牌の項目は tiles の位置に入る。rules_ext を読むモデルはまだない。並びは F1-6 の前に固める）
         # 2026-12-12（段 F1-1b）：山の形・嶺上牌の別の列・カンドラの列のキー（列挙は値ごとの one-hot）が wall の位置に入る。段 F1-1d で wall.haitei_on_last_rinshan も
+        # 2026-12-14（段 F1-2）：形に使えない牌（1m・3m・5m）・国士無双だけの牌（1m）・7 を 9 と読む色（m）が tiles の位置に、4 枚使いの七対子が yaku の位置（draws の後）に入る
         assert keys == ["tiles.manzu=ones_sevens_fi_ba", "tiles.red_sevens.m", "tiles.red_sevens.p", "tiles.red_sevens.s", "tiles.rainbow_sevens.m",
-                        "tiles.rainbow_sevens.p", "tiles.rainbow_sevens.s", "tiles.pocchi", "wall.layout", "wall.layout", "wall.rinshan_tiles",
+                        "tiles.rainbow_sevens.p", "tiles.rainbow_sevens.s", "tiles.pocchi", *["tiles.dead"] * 3, "tiles.kokushi_only", "tiles.seven_as_nine", "wall.layout", "wall.layout", "wall.rinshan_tiles",
                         "wall.kan_dora_column_drawn", "wall.kan_dora_column_drawn", "wall.haitei_on_last_rinshan", "calls.kan_on_haitei", "kita.on_haitei", "kita.discardable",
                         # 2026-12-13（段 F1-1c、D-171）：抜きドラの牌（N・1m・3m・5m）、補充のツモの扱い、抜いた牌へのロンができる手
-                        *["kita.tiles"] * 4, *["kita.replacement_draw"] * 2, *["kita.ron_on_kita_hands"] * 2]
-        assert list(env.rules_ext) == [0.0] * 8 + [1.0, 0.0, 0.0, 1.0, 0.0, 0.0] + [0.0, 0.0, 1.0] + [1.0, 0.0, 0.0, 0.0] + [1.0, 0.0] + [1.0, 0.0]
+                        *["kita.tiles"] * 4, *["kita.replacement_draw"] * 2, *["kita.ron_on_kita_hands"] * 2, "yaku.chiitoi_quads"]
+        assert list(env.rules_ext) == [0.0] * 8 + [0.0] * 5 + [1.0, 0.0, 0.0, 1.0, 0.0, 0.0] + [0.0, 0.0, 1.0] + [1.0, 0.0, 0.0, 0.0] + [1.0, 0.0] + [1.0, 0.0] + [0.0]
     env = mj_py.VecEnv(rules="tenhou-sanma", num_tables=1, seed=0, overrides="[kita]\non_haitei = true\ndiscardable = false")
-    assert list(env.rules_ext)[14:17] == [0.0, 1.0, 0.0]
+    assert list(env.rules_ext)[19:22] == [0.0, 1.0, 0.0]
     assert env.policy_dim == 441
 
 

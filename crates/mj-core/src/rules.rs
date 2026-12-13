@@ -49,6 +49,9 @@ pub struct Rules {
     pub dora: DoraRules,
     pub kita: KitaRules,
     pub draws: DrawRules,
+    /// 2026-12-14 に足した（段 F1-2）。区画ごと足したので、ない牌譜は足す前の動作として読む（[`ADDED_KEYS`]）
+    #[serde(default)]
+    pub yaku: YakuRules,
     pub yakuman: YakumanRules,
     pub chips: ChipRules,
     pub log_visibility: LogVisibility,
@@ -177,6 +180,70 @@ pub struct TileRules {
     /// 2026-12-11（段 F1-1a）：白のうち白ポッチの枚数（フィーバーの三麻は 1）。足す前の動作は 0
     #[serde(default)]
     pub pocchi: u8,
+    /// 2026-12-14（段 F1-2。下の 2 つも）：和了の形（一般形・七対子・国士無双）に使えない牌（フィーバーの三麻はフィ萬・バ萬）。足す前の動作は空
+    #[serde(default)]
+    pub dead: Vec<DeadTile>,
+    /// 国士無双の構成牌としてだけ使える牌（フィーバーの三麻は 1m）。足す前の動作は空
+    #[serde(default)]
+    pub kokushi_only: Vec<KokushiOnlyTile>,
+    /// 7 を 9 としても読める色（和了の判定で 1 枚ごとに、点数の高い方。フィーバーの三麻は萬子）。足す前の動作は空
+    #[serde(default)]
+    pub seven_as_nine: Vec<SevenSuit>,
+}
+
+rule_enum! {
+    /// 和了の形に使えない牌にできる牌（段 F1-2。`kita.tiles` と同じく、フィ萬・バ萬は 3m・5m の枠の名前）
+    DeadTile {
+        M1 = "1m" => "1m",
+        M3 = "3m" => "フィ萬（`tiles.manzu = \"ones_sevens_fi_ba\"` の 3m の枠）",
+        M5 = "5m" => "バ萬（`tiles.manzu = \"ones_sevens_fi_ba\"` の 5m の枠）",
+    }
+}
+
+impl DeadTile {
+    pub fn kind(self) -> TileKind {
+        let i = match self {
+            DeadTile::M1 => 0,
+            DeadTile::M3 => 2,
+            DeadTile::M5 => 4,
+        };
+        TileKind::new(i).expect("kind")
+    }
+}
+
+rule_enum! {
+    /// 国士無双にだけ使える牌にできる牌（段 F1-2）
+    KokushiOnlyTile {
+        M1 = "1m" => "1m",
+    }
+}
+
+impl KokushiOnlyTile {
+    pub fn kind(self) -> TileKind {
+        TileKind::new(0).expect("1m")
+    }
+}
+
+rule_enum! {
+    /// 7 を 9 として読める色（段 F1-2。8 も 9 もない萬子だけ）
+    SevenSuit {
+        M = "m" => "萬子（7m を 9m としても読む）",
+    }
+}
+
+impl SevenSuit {
+    /// その色の 7 の種類
+    pub fn seven(self) -> TileKind {
+        TileKind::new(6).expect("7m")
+    }
+}
+
+/// G'. 役（段 F1-2 で足した区画。ないときは足す前の動作の値で読む。[`ADDED_KEYS`]）
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct YakuRules {
+    /// 4 枚使いの七対子：同じ種類 4 枚を 2 組に数え、その種類 1 つごとに足す翻。0 なら 4 枚使いは七対子にならない（足す前の動作）
+    pub chiitoi_quads: u8,
 }
 
 rule_enum! {
@@ -447,6 +514,11 @@ pub const ADDED_KEYS: &[(&str, &str)] = &[
     ("kita.ron_on_kita_hands", r#""any""#),
     // 段 F1-1d（2026-12-13、D-171 の 8）
     ("wall.haitei_on_last_rinshan", "false"),
+    // 段 F1-2（2026-12-14）
+    ("tiles.dead", "[]"),
+    ("tiles.kokushi_only", "[]"),
+    ("tiles.seven_as_nine", "[]"),
+    ("yaku.chiitoi_quads", "0"),
     // 持ち時間（D-168、2026-12-12）。3 つとも足す前の値なら、牌譜には `time` の区画も書かない
     ("time.enabled", "false"),
     ("time.per_action", "0.0"),
@@ -718,6 +790,53 @@ impl Rules {
         }
         if t.manzu == Manzu::OnesSevensFiBa && t.red_fives.m != 0 {
             errs.push("tiles.red_fives.m must be 0 with ones_sevens_fi_ba (no 5m)".into());
+        }
+        // 段 F1-2：形に使えない牌・国士無双だけの牌・7 の読み替え
+        for x in &t.dead {
+            if matches!(x, DeadTile::M3 | DeadTile::M5) && t.manzu != Manzu::OnesSevensFiBa {
+                errs.push(format!(
+                    "tiles.dead {} needs tiles.manzu = ones_sevens_fi_ba",
+                    x.as_str()
+                ));
+            }
+        }
+        for (name, dup) in [
+            (
+                "tiles.dead",
+                t.dead
+                    .iter()
+                    .enumerate()
+                    .any(|(i, x)| t.dead[..i].contains(x)),
+            ),
+            (
+                "tiles.kokushi_only",
+                t.kokushi_only
+                    .iter()
+                    .enumerate()
+                    .any(|(i, x)| t.kokushi_only[..i].contains(x)),
+            ),
+            (
+                "tiles.seven_as_nine",
+                t.seven_as_nine
+                    .iter()
+                    .enumerate()
+                    .any(|(i, x)| t.seven_as_nine[..i].contains(x)),
+            ),
+        ] {
+            if dup {
+                errs.push(format!("{name} has a value twice"));
+            }
+        }
+        if t.kokushi_only
+            .iter()
+            .any(|x| t.dead.iter().any(|d| d.kind() == x.kind()))
+        {
+            errs.push("tiles.dead and tiles.kokushi_only must not share a tile".into());
+        }
+        if !t.seven_as_nine.is_empty() && t.manzu != Manzu::OnesSevensFiBa {
+            errs.push(
+                "tiles.seven_as_nine needs tiles.manzu = ones_sevens_fi_ba (no 8m, 9m)".into(),
+            );
         }
         if n == 4 && self.kita.mode != KitaMode::None {
             errs.push("kita.mode must be none for 4 players".into());

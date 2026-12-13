@@ -288,6 +288,31 @@ value = "*"
 tests = ["mj-core::wall::tests::seven_and_pocchi_counts_follow_rules", "mj-core::wall::tests::fever_multiset_has_112_tiles_and_no_plain_seven"]
 
 [[case]]
+key = "tiles.dead"
+value = "1m"
+tests = ["mj-core::fi_ba_and_1m_are_not_in_winning_shapes", "mj-core::the_rule_path_gives_the_old_answers_on_hands_without_the_new_tiles"]
+
+[[case]]
+key = "tiles.dead"
+value = "3m"
+tests = ["mj-core::fi_ba_and_1m_are_not_in_winning_shapes", "mj-core::waits_have_only_tiles_in_use", "mj-core::the_rule_path_gives_the_old_answers_on_hands_without_the_new_tiles", "mj-core::the_engine_uses_the_forms_for_riichi"]
+
+[[case]]
+key = "tiles.dead"
+value = "5m"
+tests = ["mj-core::fi_ba_and_1m_are_not_in_winning_shapes", "mj-core::waits_have_only_tiles_in_use", "mj-core::the_engine_uses_the_forms_for_riichi"]
+
+[[case]]
+key = "tiles.kokushi_only"
+value = "1m"
+tests = ["mj-core::fi_ba_and_1m_are_not_in_winning_shapes", "mj-core::kokushi_reads_7m_as_9m_and_uses_1m", "mj-core::waits_have_only_tiles_in_use"]
+
+[[case]]
+key = "tiles.seven_as_nine"
+value = "m"
+tests = ["mj-core::kokushi_reads_7m_as_9m_and_uses_1m", "mj-core::four_7m_make_two_pairs_of_chiitoi", "mj-core::koutsu_of_7m_read_as_9m_counts_for_riichi_ankan", "mj-core::nagashi_counts_7m_as_a_terminal_only_with_the_key", "mj-core::the_engine_uses_the_forms_for_riichi"]
+
+[[case]]
 key = "wall.dora_indicator_slots"
 value = "*"
 tests = ["mj-core::wall::tests::dora_indicator_slots_set_wall_layout"]
@@ -721,6 +746,11 @@ tests = ["mj-core::noten_declaration_true_and_false"]
 key = "draws.noten_declaration"
 value = "false"
 tests = ["mj-core::noten_declaration_true_and_false"]
+
+[[case]]
+key = "yaku.chiitoi_quads"
+value = "*"
+tests = ["mj-core::chiitoi_with_quads_follows_the_key", "mj-core::four_7m_make_two_pairs_of_chiitoi"]
 
 [[case]]
 key = "yakuman.composite"

@@ -112,6 +112,10 @@ pub const SECTIONS: &[Section] = &[
         title: "F. 流局（`draws`）",
     },
     Section {
+        prefix: "yaku",
+        title: "G'. 役（`yaku`、段 F1-2）",
+    },
+    Section {
         prefix: "yakuman",
         title: "G. 役満（`yakuman`）",
     },
@@ -498,6 +502,33 @@ pub const CATALOG: &[Item] = &[
         desc: "2026-12-11 に足した（段 F1-1a）。足す前の動作は 0。白のうち白ポッチの枚数。白ポッチの働き（立直後の自動のツモ和了など）は段 F1-4",
         default: "0",
         related: &["tiles.manzu"],
+        play: true,
+    },
+    Item {
+        key: "tiles.dead",
+        title: "和了の形に使えない牌",
+        kind: Kind::EnumSet(DeadTile::VALUES),
+        desc: "この牌を手に持っていると、一般形・七対子・国士無双のどれにもならない（聴牌・待ち・和了の判定から除く）。`3m`・`5m` は `tiles.manzu = \"ones_sevens_fi_ba\"` のときだけ（フィ萬・バ萬の枠）。2026-12-14 に足した（段 F1-2）。足す前の動作は空",
+        default: "[]",
+        related: &["tiles.kokushi_only", "tiles.manzu", "kita.tiles"],
+        play: true,
+    },
+    Item {
+        key: "tiles.kokushi_only",
+        title: "国士無双にだけ使える牌",
+        kind: Kind::EnumSet(KokushiOnlyTile::VALUES),
+        desc: "この牌を手に持っていると、国士無双のほかの形（一般形・七対子）にならない。`tiles.dead` と同じ牌は書けない。2026-12-14 に足した（段 F1-2）。足す前の動作は空",
+        default: "[]",
+        related: &["tiles.dead", "kita.ron_on_kita_hands"],
+        play: true,
+    },
+    Item {
+        key: "tiles.seven_as_nine",
+        title: "7 を 9 としても読む色",
+        kind: Kind::EnumSet(SevenSuit::VALUES),
+        desc: "和了の判定で、その色の 7 を 1 枚ごとに 7 か 9 として読み、点数の最も高い読み方を使う（国士無双の 9、流し満貫の么九牌にも）。`m` は `tiles.manzu = \"ones_sevens_fi_ba\"`（8m も 9m もない萬子）のときだけ。2026-12-14 に足した（段 F1-2）。足す前の動作は空",
+        default: "[]",
+        related: &["tiles.manzu", "draws.nagashi_mangan"],
         play: true,
     },
     // ---- wall
@@ -1197,6 +1228,16 @@ pub const CATALOG: &[Item] = &[
         related: &["points.noten_penalty_total"],
         play: true,
     },
+    // ---- G'. yaku
+    Item {
+        key: "yaku.chiitoi_quads",
+        title: "4 枚使いの七対子",
+        kind: int(0, 13, "翻"),
+        desc: "同じ種類の 4 枚を七対子の 2 組に数え、その種類 1 つごとにこの翻を七対子の 2 翻に足す。0 なら 4 枚使いは七対子にならない。2026-12-14 に足した（段 F1-2）。足す前の動作は 0",
+        default: "0",
+        related: &["tiles.seven_as_nine"],
+        play: true,
+    },
     // ---- G. yakuman
     Item {
         key: "yakuman.composite",
@@ -1618,6 +1659,13 @@ mod tests {
         );
         check(Kuikae::ALL, Kuikae::VALUES, Kuikae::as_str);
         check(WallLayout::ALL, WallLayout::VALUES, WallLayout::as_str);
+        check(DeadTile::ALL, DeadTile::VALUES, DeadTile::as_str);
+        check(
+            KokushiOnlyTile::ALL,
+            KokushiOnlyTile::VALUES,
+            KokushiOnlyTile::as_str,
+        );
+        check(SevenSuit::ALL, SevenSuit::VALUES, SevenSuit::as_str);
         check(
             KanDoraColumnDrawn::ALL,
             KanDoraColumnDrawn::VALUES,

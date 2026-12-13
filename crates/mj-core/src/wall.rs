@@ -253,6 +253,9 @@ mod tests {
                 red_sevens: RedFives::default(),
                 rainbow_sevens: RedFives::default(),
                 pocchi: 0,
+                dead: Vec::new(),
+                kokushi_only: Vec::new(),
+                seven_as_nine: Vec::new(),
             },
             dora_indicator_slots: 5,
             layout: WallLayout::DeadWallConstant,
@@ -269,6 +272,9 @@ mod tests {
                 red_sevens: RedFives::default(),
                 rainbow_sevens: RedFives::default(),
                 pocchi: 0,
+                dead: Vec::new(),
+                kokushi_only: Vec::new(),
+                seven_as_nine: Vec::new(),
             },
             dora_indicator_slots: 5,
             layout: WallLayout::DeadWallConstant,
@@ -284,6 +290,9 @@ mod tests {
             red_sevens: RedFives { m: 3, p: 3, s: 3 },
             rainbow_sevens: RedFives { m: 1, p: 1, s: 1 },
             pocchi: 1,
+            dead: Vec::new(),
+            kokushi_only: Vec::new(),
+            seven_as_nine: Vec::new(),
         }
     }
 
@@ -341,6 +350,9 @@ mod tests {
                     s: rb,
                 },
                 pocchi: po,
+                dead: Vec::new(),
+                kokushi_only: Vec::new(),
+                seven_as_nine: Vec::new(),
             };
             let set = tile_multiset(&tiles);
             assert_eq!(set.len(), 136);
@@ -475,6 +487,9 @@ mod tests {
                 red_sevens: RedFives::default(),
                 rainbow_sevens: RedFives::default(),
                 pocchi: 0,
+                dead: Vec::new(),
+                kokushi_only: Vec::new(),
+                seven_as_nine: Vec::new(),
             };
             let set = tile_multiset(&tiles);
             let reds = |suit: &str| {

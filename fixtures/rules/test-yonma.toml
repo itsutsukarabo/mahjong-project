@@ -45,6 +45,9 @@ red_fives = { m = 1, p = 1, s = 1 }
 red_sevens = { m = 0, p = 0, s = 0 }     # 今の動作のまま
 rainbow_sevens = { m = 0, p = 0, s = 0 } # 今の動作のまま
 pocchi = 0                               # 今の動作のまま
+dead = []                                # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
+kokushi_only = []                        # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
+seven_as_nine = []                       # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
 
 [wall]
 dora_indicator_slots = 5
@@ -122,6 +125,9 @@ nagashi_with_own_calls = true
 renchan = "tenpai"
 keishiki_tenpai = "any"
 noten_declaration = false
+
+[yaku]
+chiitoi_quads = 0                        # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
 
 [yakuman]
 composite = true

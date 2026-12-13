@@ -375,6 +375,188 @@ pub fn decompose(c: &KindCounts) -> Vec<Decomp> {
     out
 }
 
+/// 和了の形のルール（段 F1-2）：形に使えない牌、国士無双にだけ使える牌、7 を 9 として読む色、4 枚使いの七対子。
+///
+/// どれも使わないルール（天鳳三麻・雀魂三麻など）では、どの関数も上の [`is_agari`]・[`waits`]・[`is_tenpai`]・
+/// [`standard_waits`] をそのまま呼ぶ（答えも速さも今と同じ）。使うルールでは、7 の読み替えを 1 枚ごとに全部試し
+/// （RULES_QUESTIONS_FEVER Q-A7）、どれかの読み方で和了形なら和了形とする。待ちは「使う牌の種類のうち、1 枚足すと
+/// 和了形になるもの」（手の中に 4 枚ある種類は含めない、D-018）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Forms {
+    /// 形に使えない牌（34 種のビット。`tiles.dead`）
+    dead: u64,
+    /// 国士無双にだけ使える牌（`tiles.kokushi_only`）
+    kokushi_only: u64,
+    /// 9 として読める 7 の種類（`tiles.seven_as_nine`）
+    sevens: u64,
+    /// 同じ種類 4 枚を七対子の 2 組に数える（`yaku.chiitoi_quads > 0`）
+    chiitoi_quads: bool,
+    /// 使う牌の種類（待ちの候補）
+    in_use: u64,
+}
+
+impl Forms {
+    pub fn of(rules: &crate::rules::Rules) -> Self {
+        let t = &rules.tiles;
+        let bits =
+            |ks: &mut dyn Iterator<Item = TileKind>| ks.fold(0u64, |m, k| m | 1 << k.index());
+        Forms {
+            dead: bits(&mut t.dead.iter().map(|x| x.kind())),
+            kokushi_only: bits(&mut t.kokushi_only.iter().map(|x| x.kind())),
+            sevens: bits(&mut t.seven_as_nine.iter().map(|x| x.seven())),
+            chiitoi_quads: rules.yaku.chiitoi_quads > 0,
+            in_use: bits(&mut TileKind::all().filter(|&k| crate::wall::kind_in_use(t.manzu, k))),
+        }
+    }
+
+    /// 今の関数と同じ答えになるルールか
+    pub fn is_plain(&self) -> bool {
+        self.dead == 0 && self.kokushi_only == 0 && self.sevens == 0 && !self.chiitoi_quads
+    }
+
+    /// 7 の読み替えを全部試した手（7 の枚数を 7 と 9 に分ける。読み替えがなければ `c` だけ）
+    pub fn readings(&self, c: &KindCounts) -> Vec<KindCounts> {
+        let mut out = vec![*c];
+        for k in mask_kinds(self.sevens) {
+            let (s, n) = (k.index(), k.index() + 2);
+            out = out
+                .into_iter()
+                .flat_map(|d| {
+                    (0..=d[s]).map(move |a| {
+                        let mut e = d;
+                        e[n] += e[s] - a;
+                        e[s] = a;
+                        e
+                    })
+                })
+                .collect();
+        }
+        out
+    }
+
+    fn has(c: &KindCounts, mask: u64) -> bool {
+        mask_kinds(mask).any(|k| c[k.index()] > 0)
+    }
+
+    fn chiitoi(&self, c: &KindCounts) -> bool {
+        if !self.chiitoi_quads {
+            return is_chiitoi(c);
+        }
+        c.iter().all(|&n| n % 2 == 0) && c.iter().map(|&n| u32::from(n / 2)).sum::<u32>() == 7
+    }
+
+    /// 一般形の和了形か（形に使えない牌・国士無双だけの牌があれば和了形でない）
+    pub fn is_standard_agari(&self, c: &KindCounts) -> bool {
+        if self.is_plain() {
+            return is_standard_agari(c);
+        }
+        if Self::has(c, self.dead | self.kokushi_only) {
+            return false;
+        }
+        self.readings(c).iter().any(is_standard_agari)
+    }
+
+    /// 七対子形か（4 枚使いは `yaku.chiitoi_quads` のときだけ）
+    pub fn is_chiitoi(&self, c: &KindCounts) -> bool {
+        if self.is_plain() {
+            return is_chiitoi(c);
+        }
+        if Self::has(c, self.dead | self.kokushi_only) {
+            return false;
+        }
+        self.readings(c).iter().any(|d| self.chiitoi(d))
+    }
+
+    /// 国士無双形か（7 を 9 として読める。国士無双にだけ使える牌も使える）
+    pub fn is_kokushi(&self, c: &KindCounts) -> bool {
+        if self.is_plain() {
+            return is_kokushi(c);
+        }
+        if Self::has(c, self.dead) {
+            return false;
+        }
+        self.readings(c).iter().any(is_kokushi)
+    }
+
+    /// 和了形か（[`is_agari`] のルール版）。`c` は 3n+2 枚
+    pub fn is_agari(&self, c: &KindCounts, closed: bool) -> bool {
+        if self.is_plain() {
+            return is_agari(c, closed);
+        }
+        self.is_standard_agari(c) || (closed && (self.is_chiitoi(c) || self.is_kokushi(c)))
+    }
+
+    /// 待ち（[`waits`] のルール版）。`c` は 3n+1 枚
+    pub fn waits(&self, c: &KindCounts, closed: bool) -> u64 {
+        if self.is_plain() {
+            return waits(c, closed);
+        }
+        self.waits_by(c, |d| self.is_agari(d, closed))
+    }
+
+    /// 一般形の待ち（[`standard_waits`] のルール版）
+    pub fn standard_waits(&self, c: &KindCounts) -> u64 {
+        if self.is_plain() {
+            return standard_waits(c);
+        }
+        self.waits_by(c, |d| self.is_standard_agari(d))
+    }
+
+    fn waits_by(&self, c: &KindCounts, agari: impl Fn(&KindCounts) -> bool) -> u64 {
+        let mut w = 0u64;
+        for k in mask_kinds(self.in_use) {
+            let i = k.index();
+            if c[i] < 4 {
+                let mut d = *c;
+                d[i] += 1;
+                if agari(&d) {
+                    w |= 1 << i;
+                }
+            }
+        }
+        w
+    }
+
+    /// 聴牌か（[`is_tenpai`] のルール版。手の中に 4 枚ある種類の 5 枚目を待つ形も聴牌）
+    pub fn is_tenpai(&self, c: &KindCounts, closed: bool) -> bool {
+        if self.is_plain() {
+            return is_tenpai(c, closed);
+        }
+        if self.waits(c, closed) != 0 {
+            return true;
+        }
+        (0..NUM_KINDS).filter(|&k| c[k] == 4).any(|k| {
+            let mut d = *c;
+            d[k] = 2;
+            self.is_standard_agari(&d)
+        })
+    }
+
+    /// 一般形のどの分解でも、種類 `k` が刻子か（立直後の暗槓の `form_unchanged`。7 を 9 と読んだ刻子も `k` の刻子）
+    pub fn koutsu_in_every_decomp(&self, c: &KindCounts, k: TileKind) -> bool {
+        let nine = (self.sevens & (1 << k.index()) != 0)
+            .then(|| TileKind::new(k.index() as u8 + 2).expect("9"));
+        let readings = if self.is_plain() {
+            vec![*c]
+        } else {
+            self.readings(c)
+        };
+        readings
+            .iter()
+            .filter(|d| is_standard_agari(d))
+            .flat_map(decompose)
+            .all(|d| {
+                d.sets.contains(&Set::Koutsu(k))
+                    || nine.is_some_and(|n| d.sets.contains(&Set::Koutsu(n)))
+            })
+    }
+
+    /// 7 を 9 として読める種類か（流し満貫・流し役満の么九牌の数え方にも使う。D-171）
+    pub fn is_yaochu_tile(&self, k: TileKind) -> bool {
+        k.is_terminal_or_honor() || self.sevens & (1 << k.index()) != 0
+    }
+}
+
 pub fn mask_kinds(mask: u64) -> impl Iterator<Item = TileKind> {
     (0..NUM_KINDS as u8)
         .filter(move |&k| mask & (1 << k) != 0)

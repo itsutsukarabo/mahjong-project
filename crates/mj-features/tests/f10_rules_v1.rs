@@ -89,6 +89,13 @@ fn every_play_item_is_in_rules_or_rules_ext_but_not_both() {
         "kita.ron_on_kita_hands",
         // 2026-12-13（段 F1-1d、D-171 の 8）
         "wall.haitei_on_last_rinshan",
+        // 2026-12-14（段 F1-2）：形に使えない牌（1m・3m・5m）、国士無双だけの牌（1m）、7 を 9 と読む色（m）、4 枚使いの七対子
+        "tiles.dead",
+        "tiles.dead",
+        "tiles.dead",
+        "tiles.kokushi_only",
+        "tiles.seven_as_nine",
+        "yaku.chiitoi_quads",
     ]
     .iter()
     .map(|s| s.to_string())

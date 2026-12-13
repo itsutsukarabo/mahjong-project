@@ -980,10 +980,13 @@ pub fn evaluate(w: &WinInput) -> Option<WinResult> {
 /// [`evaluate`] と同じで、抜いた牌の種類ごとの枚数を渡す（段 F1-1c、`kita.tiles`。合計は `w.kita`）。
 /// [`evaluate`] は抜いた牌を全部北とみなす
 pub fn evaluate_nuki(w: &WinInput, nuki: &KindCounts) -> Option<WinResult> {
-    if !agari::is_agari(
-        &w.hand,
-        w.sets.iter().all(|s| !s.is_open()) && w.sets.is_empty(),
-    ) {
+    let closed = w.sets.iter().all(|s| !s.is_open()) && w.sets.is_empty();
+    if !agari::is_agari(&w.hand, closed) {
+        return None;
+    }
+    // 段 F1-2：形に使えない牌・国士無双だけの牌を含む手は和了にしない（`tiles.dead`・`kokushi_only`）。
+    // 7 の読み替え・4 枚使いの七対子でだけ和了形になる手の役は、次の区切りで数える（今は上の判定で和了にならない）
+    if !agari::Forms::of(w.rules).is_agari(&w.hand, closed) {
         return None;
     }
     Ctx::new(w, nuki).evaluate()

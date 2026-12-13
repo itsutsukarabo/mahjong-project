@@ -51,6 +51,9 @@ red_fives = { m = 0, p = 1, s = 1 }      # M4「赤ドラ：2枚」（m = 0 は�
 red_sevens = { m = 0, p = 0, s = 0 }     # 本PJ（今の動作のまま。2026-12-11 に足したキー、段 F1-1a）
 rainbow_sevens = { m = 0, p = 0, s = 0 } # 本PJ（今の動作のまま。2026-12-11 に足したキー、段 F1-1a）
 pocchi = 0                               # 本PJ（今の動作のまま。2026-12-11 に足したキー、段 F1-1a）
+dead = []                                # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
+kokushi_only = []                        # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
+seven_as_nine = []                       # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
 
 [wall]
 dora_indicator_slots = 5                 # オーナー確認（2026-11-28）質問票 Q10
@@ -128,6 +131,9 @@ nagashi_with_own_calls = true            # オーナー確認（2026-11-28）D-0
 renchan = "tenpai"                       # M4「ノーテン親流れ、聴牌連荘」
 keishiki_tenpai = "no_pure_karaten"      # M4「形式聴牌あり。カラテンの形式は手持ち4枚での単騎待ちのみ不可」＋オーナー確認（2026-11-28）I-1
 noten_declaration = false                # オーナー確認（2026-11-28）質問票 Q21
+
+[yaku]
+chiitoi_quads = 0                        # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
 
 [yakuman]
 composite = true                         # M4「役満の複合あり」

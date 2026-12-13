@@ -53,6 +53,11 @@ red_fives = { m = 0, p = 0, s = 0 }
 red_sevens = { m = 3, p = 3, s = 3 }
 rainbow_sevens = { m = 1, p = 1, s = 1 }
 pocchi = 1
+dead = ['3m', '5m']
+kokushi_only = ['1m']
+seven_as_nine = ['m']
+[yaku]
+chiitoi_quads = 4
 [kita]
 tiles = ['1m', '3m', '5m']
 ";

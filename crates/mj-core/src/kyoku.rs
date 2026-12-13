@@ -352,8 +352,8 @@ impl Player {
         self.melds.iter().map(Meld::open_set).collect()
     }
 
-    fn update_waits(&mut self) {
-        self.waits = agari::waits(&self.c, self.melds.is_empty());
+    fn update_waits(&mut self, forms: &agari::Forms) {
+        self.waits = forms.waits(&self.c, self.melds.is_empty());
     }
 
     fn furiten(&self) -> bool {
@@ -416,6 +416,8 @@ enum Phase {
 #[derive(Debug, Clone)]
 pub struct Kyoku {
     rules: Arc<Rules>,
+    /// 和了の形のルール（`tiles.dead`・`kokushi_only`・`seven_as_nine`・`yaku.chiitoi_quads`。段 F1-2）
+    forms: agari::Forms,
     n: u8,
     bakaze: u8,
     honba: u32,
@@ -459,19 +461,21 @@ impl Kyoku {
         assert_eq!(setup.wall.haipai.len(), usize::from(n));
         assert_eq!(setup.scores.len(), usize::from(n));
         let reserve = rules.wall.reserve();
+        let forms = agari::Forms::of(&rules);
         let players: Vec<Player> = setup
             .wall
             .haipai
             .iter()
             .map(|h| {
                 let mut p = Player::new(h);
-                p.update_waits();
+                p.update_waits(&forms);
                 p
             })
             .collect();
         let pile = setup.wall.pile.clone();
         let back = pile.len();
         let mut k = Kyoku {
+            forms,
             n,
             bakaze: setup.bakaze,
             honba: setup.honba,
@@ -962,7 +966,7 @@ impl Kyoku {
         let p = &self.players[usize::from(seat)];
         let mut before = *hand;
         before[win.kind().index()] -= 1;
-        let waits = agari::waits(&before, false);
+        let waits = self.forms.waits(&before, false);
         let sets = p.sets();
         agari::mask_kinds(waits).all(|w| {
             let mut h = before;
@@ -1018,7 +1022,7 @@ impl Kyoku {
                 yaku_wait: false,
             });
         }
-        let waits = agari::waits(&p.c, false);
+        let waits = self.forms.waits(&p.c, false);
         let yaku_wait = agari::mask_kinds(waits).any(|w| {
             let mut h = p.c;
             h[w.index()] += 1;
@@ -1227,11 +1231,11 @@ impl Kyoku {
             if can_riichi {
                 let mut c = p.c;
                 c[t.kind().index()] -= 1;
-                let tenpai = agari::is_tenpai(&c, p.melds.is_empty())
+                let tenpai = self.forms.is_tenpai(&c, p.melds.is_empty())
                     && (rules.riichi.pure_karaten_riichi
-                        || agari::waits(&c, p.melds.is_empty()) != 0);
+                        || self.forms.waits(&c, p.melds.is_empty()) != 0);
                 let furiten_ok = rules.riichi.furiten_riichi
-                    || agari::waits(&c, p.melds.is_empty())
+                    || self.forms.waits(&c, p.melds.is_empty())
                         & (p.discard_mask | (1 << t.kind().index()))
                         == 0;
                 if tenpai && furiten_ok {
@@ -1254,10 +1258,10 @@ impl Kyoku {
         let p = &self.players[usize::from(actor)];
         let mut before = p.c;
         before[k.index()] -= 1;
-        let w_before = agari::waits(&before, p.melds.is_empty());
+        let w_before = self.forms.waits(&before, p.melds.is_empty());
         let mut after = before;
         after[k.index()] -= 3;
-        let w_after = agari::standard_waits(&after);
+        let w_after = self.forms.standard_waits(&after);
         if w_before != w_after || w_before == 0 {
             return false;
         }
@@ -1265,13 +1269,10 @@ impl Kyoku {
             for w in agari::mask_kinds(w_before) {
                 let mut h = before;
                 h[w.index()] += 1;
-                if !agari::is_standard_agari(&h) {
+                if !self.forms.is_standard_agari(&h) {
                     return false; // 七対子などの形
                 }
-                let all_koutsu = agari::decompose(&h)
-                    .iter()
-                    .all(|d| d.sets.contains(&agari::Set::Koutsu(k)));
-                if !all_koutsu {
+                if !self.forms.koutsu_in_every_decomp(&h, k) {
                     return false;
                 }
             }
@@ -1375,7 +1376,7 @@ impl Kyoku {
             let decl = kind == RespondKind::Discard
                 && houtei
                 && rules.draws.noten_declaration
-                && agari::is_tenpai(&p.c, p.melds.is_empty());
+                && self.forms.is_tenpai(&p.c, p.melds.is_empty());
             if !opts.is_empty() || decl {
                 opts.push(Action::Pass);
                 if decl {
@@ -1388,7 +1389,7 @@ impl Kyoku {
         // 河底の打牌者のノーテン宣言
         if kind == RespondKind::Discard && houtei && rules.draws.noten_declaration {
             let p = &self.players[usize::from(actor)];
-            if agari::is_tenpai(&p.c, p.melds.is_empty()) {
+            if self.forms.is_tenpai(&p.c, p.melds.is_empty()) {
                 out.push((actor, vec![Action::DeclareTenpai, Action::DeclareNoten]));
             }
         }
@@ -1525,12 +1526,13 @@ impl Kyoku {
             p.remove(tile);
             p.discards.push(tile);
             p.discard_mask |= 1 << tile.kind().index();
-            if !tile.kind().is_terminal_or_honor() {
+            // 么九牌の数え方：`tiles.seven_as_nine` の 7 は 9 とみなす（流し役満、D-171）
+            if !self.forms.is_yaochu_tile(tile.kind()) {
                 p.nagashi = false;
             }
             p.furiten_temp = false;
             p.first_discard_done = true;
-            p.update_waits();
+            p.update_waits(&self.forms);
         }
         // 立直している他家には、この牌は現物になる（ロンしなければ。現物の計算、D-087）
         let bit = 1u64 << tile.kind().index();
@@ -2099,7 +2101,7 @@ impl Kyoku {
     pub fn tenpai_by_rule(&self, s: u8) -> bool {
         let p = &self.players[usize::from(s)];
         let closed = p.melds.is_empty();
-        if !agari::is_tenpai(&p.c, closed) {
+        if !self.forms.is_tenpai(&p.c, closed) {
             return false;
         }
         match self.rules.draws.keishiki_tenpai {
@@ -2224,7 +2226,7 @@ impl Kyoku {
         let tenpai: Vec<bool> = (0..self.n)
             .map(|s| {
                 let p = &self.players[usize::from(s)];
-                agari::is_tenpai(&p.c, p.melds.is_empty())
+                self.forms.is_tenpai(&p.c, p.melds.is_empty())
             })
             .collect();
         self.emit(Event::Ryukyoku(Box::new(Ryukyoku {
