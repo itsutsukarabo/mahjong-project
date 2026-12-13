@@ -62,7 +62,9 @@ async function play(page: Page, s: Scenario, each?: (action: string, ch: string[
   for (const a of s.actions) {
     await expect.poll(() => choices(page), { timeout: 20_000 }).not.toBeNull();
     const ch = (await choices(page))!;
-    expect(ch, `${s.name}: ${a} is offered`).toContain(a);
+    // nuki:all は「全抜き」（選択肢の表記にはない。抜ける牌が 2 枚以上のときだけ押せる）
+    if (a === "nuki:all") expect(await page.evaluate(() => window.__game.nukiAll())).toBeGreaterThanOrEqual(2);
+    else expect(ch, `${s.name}: ${a} is offered`).toContain(a);
     if (each) await each(a, ch);
     await perform(page, a);
   }
@@ -250,7 +252,7 @@ test("tsumogiri discards flash for 2 seconds and then return (GAME_UI 4)", async
 });
 
 test("the screen only receives what the human seat may see (no wall, no other hands, no other draws)", async ({ page }) => {
-  for (const name of ["kakan", "kita_drawn", "exhaustive_draw"]) {
+  for (const name of ["kakan", "kita_drawn", "exhaustive_draw", "nuki_all_stopped"]) {
     const s = scenario(name);
     await open(page, q(s));
     await play(page, s);
@@ -259,7 +261,9 @@ test("the screen only receives what the human seat may see (no wall, no other ha
     for (const m of msgs) {
       const text = JSON.stringify(m);
       // 相手の判断についての欄（前の waiting など）がなく、打牌は必ず最後の行（GAME_PROTOCOL §5.1）
-      expect(Object.keys(m).sort()).toEqual(["choices", "events", "from", "over", "states", "type", "uses"]);
+      // 全抜きの欄（GAME_PROTOCOL §5.2）は、止まったかだけ。理由・席はない
+      expect(Object.keys(m).sort()).toEqual(["choices", "events", "from", "nuki_all", "nuki_stopped", "over", "states", "type", "uses"]);
+      if (m.nuki_stopped) expect(name).toBe("nuki_all_stopped");
       const types = (m.events as Line[]).map((e) => e.type);
       if (types.includes("dahai")) expect(types.indexOf("dahai")).toBe(types.length - 1);
       for (const bad of ['"pile"', "wall_salt", "game_seed"]) expect(text, `${name}: ${bad}`).not.toContain(bad);

@@ -35,6 +35,8 @@ export type GameRequest =
   /** opponents：相手の席（絶対席番号の文字列）→ 打ち手。modelBase：モデルのフォルダの親の URL（…/models/） */
   | { op: "start"; config: GameConfig; opponents: Record<string, OpponentSpec>; pacing: Pacing; modelBase: string }
   | { op: "act"; action: string }
+  /** 全抜き（"all"）か、選んだ牌（人の表記の並び）をまとめて抜く（GAME_PROTOCOL §3）。局を進める側が 1 枚ずつ送り、止まるかを決める */
+  | { op: "nuki"; tiles: "all" | string[] }
   | { op: "log" }
   /** manifest.json（本文）が対局に合うか */
   | { op: "check_models"; manifests: Record<string, string>; length: GameLength }
@@ -57,8 +59,12 @@ export interface GameUpdate {
   /** events のうち局のイベントの、当てた直後の卓 */
   states: TableView[];
   uses: DrawnUseJson[];
-  /** 人の選択肢（人の表記）。なければ null */
+  /** 人の選択肢（人の表記）。なければ null（全抜きを続けている途中も null） */
   choices: string[] | null;
+  /** 今「全抜き」で抜ける枚数（2 以上のときだけ。ほかは 0。画面は手牌の北を数えない） */
+  nuki_all: number;
+  /** 全抜きが、抜く予定の牌を残して止まった（理由は渡さない） */
+  nuki_stopped: boolean;
   over: boolean;
 }
 

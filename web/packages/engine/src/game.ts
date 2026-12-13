@@ -73,6 +73,11 @@ export class GameClient {
     this.send({ op: "act", action });
   }
 
+  /** 全抜き（"all"）か、選んだ牌をまとめて抜く。拒まれたら rejected（action は "nuki"） */
+  nuki(tiles: "all" | string[]): void {
+    this.send({ op: "nuki", tiles });
+  }
+
   /** 全情報版の牌譜（終わってからだけ） */
   async finishedLog(): Promise<string> {
     const p = this.once("log");

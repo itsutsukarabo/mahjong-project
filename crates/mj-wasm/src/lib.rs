@@ -137,6 +137,23 @@ impl GameSession {
         self.inner.act(&a).map_err(|e| JsError::new(&e))
     }
 
+    /// 人の「全抜き」（GAME_PROTOCOL §3 の nuki）：予定を立て、最初に送る行動を返す（抜ける牌が 2 枚以上ないときは例外）
+    pub fn nuki_all(&mut self) -> Result<String, JsError> {
+        self.inner.nuki(None).map_err(|e| JsError::new(&e))
+    }
+
+    /// 選んだ牌（人の表記の並びの JSON）をまとめて抜く（GAME_UI §9.1 B）。全抜きと同じ進め方・止まり方
+    pub fn nuki_tiles(&mut self, tiles_json: &str) -> Result<String, JsError> {
+        let t: Vec<String> =
+            serde_json::from_str(tiles_json).map_err(|e| JsError::new(&format!("nuki: {e}")))?;
+        self.inner.nuki(Some(&t)).map_err(|e| JsError::new(&e))
+    }
+
+    /// 全抜きの途中で、次に送る人の行動（途中でなければ undefined）
+    pub fn nuki_next(&mut self) -> Option<String> {
+        self.inner.nuki_next()
+    }
+
     pub fn is_over(&self) -> bool {
         self.inner.is_over()
     }

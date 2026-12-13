@@ -253,6 +253,40 @@ describe("the waits (GAME_UI 9.7)", () => {
     expect(nuki).toBeGreaterThan(30);
   }, 60_000);
 
+  it("nuki all (GAME_PROTOCOL 5.2): one north at a time, each shown at once with the same pause before its replacement draw", async () => {
+    // 人：北が 2 枚以上抜けるなら全抜き（Worker の nuki と同じく、エンジンが最初の 1 枚を返す）。ほかは RuleBot
+    const all: Policy = (s, seat, ch) => (JSON.parse(s.update(0)).nuki_all >= 2 ? s.nuki_all() : prefer()(s, seat, ch));
+    let [presses, runs, longest] = [0, 0, 0];
+    for (let seed = 1; seed <= 150; seed++) {
+      const r = await play({ seed, human: all, humanThink: 300 });
+      presses += r.actions.filter((a) => a.startsWith("kita")).length;
+      r.posts.forEach((p, i) => {
+        expect(typeof p.u.nuki_all).toBe("number");
+        expect(typeof p.u.nuki_stopped).toBe("boolean");
+        const e = last(p.u);
+        if (e.type !== "kita" || e.actor !== r.human) return;
+        // 抜きはいつも update の最後で、次（嶺上のツモ）までは決まった間
+        expect(r.posts[i + 1]!.t - p.t).toBeCloseTo(REPLACEMENT_MS, 6);
+        // 続けて抜く途中は、選択肢を出さずに次の抜きがすぐ来る
+        const next = r.posts[i + 1]!;
+        const after = r.posts[i + 2];
+        if (next.u.choices === null && last(next.u).type === "tsumo" && after && last(after.u).type === "kita") {
+          expect(after.t - next.t).toBe(0);
+          runs++;
+        }
+      });
+      let run = 0;
+      for (const a of r.posts.flatMap((p) => p.u.events)) {
+        if (a.type === "kita" && a.actor === r.human) longest = Math.max(longest, ++run);
+        else if (a.type === "dahai") run = 0;
+      }
+    }
+    console.log(`nuki all: ${presses} first nukis by the human, ${runs} norths taken without asking, ${longest} in one turn at most`);
+    expect(presses).toBeGreaterThan(5);
+    expect(runs).toBeGreaterThanOrEqual(3);
+    expect(longest).toBeGreaterThanOrEqual(2);
+  }, 120_000);
+
   it("the default randomness of the waits is in [0, 1)", () => {
     const v = Array.from({ length: 2000 }, cryptoRandom);
     expect(v.every((x) => x >= 0 && x < 1)).toBe(true);

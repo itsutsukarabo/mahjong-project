@@ -281,6 +281,32 @@
     ]
   },
   {
+    "name": "nuki_all_stopped",
+    "seed": "0x129",
+    "seat": 0,
+    "actions": [
+      "dahai:E",
+      "dahai:W",
+      "dahai:C",
+      "dahai:F",
+      "dahai:9s",
+      "dahai:7s",
+      "dahai:6s",
+      "dahai:5s",
+      "dahai:5sr",
+      "dahai:4s",
+      "dahai:4s",
+      "dahai:3s",
+      "dahai:3s",
+      "dahai:8s:tsumogiri",
+      "dahai:F:tsumogiri",
+      "dahai:1s",
+      "dahai:8p",
+      "nuki:all",
+      "dahai:4p"
+    ]
+  },
+  {
     "name": "hanchan_west",
     "seed": "0x1f",
     "seat": 1,

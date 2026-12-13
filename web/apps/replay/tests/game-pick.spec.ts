@@ -73,7 +73,11 @@ test("at every decision: one button per kind in the fixed order, a mode lights e
       const before = await look(page);
       const ch = before.choices!;
       const kinds = ORDER.filter((k) => ch.some((c) => kindOf(c) === k));
+      // 「全抜き」は抜ける牌が 2 枚以上のときだけ、「抜き」の右（エンジンの数えた nuki_all）
+      const all = await page.evaluate(() => window.__game.nukiAll());
+      if (all >= 2) kinds.splice(kinds.indexOf("nuki") + 1, 0, "nukiAll");
       expect(before.buttons.map((b) => b.kind), `${s.name} ${ch}`).toEqual(kinds);
+      if (all >= 2) count("nuki all");
       // 鳴かれる牌の印は、応答を聞かれているときだけ 1 枚
       expect(before.called.length, `${s.name} ${ch}`).toBe(ch.includes("pass") ? 1 : 0);
       if (ch.includes("pass")) {
@@ -81,6 +85,7 @@ test("at every decision: one button per kind in the fixed order, a mode lights e
         count(`called ${before.called[0]!.split(":")[0]}`);
       }
       for (const b of before.buttons) {
+        if (b.kind === "nukiAll") continue;
         const ways = ch.filter((c) => kindOf(c) === b.kind);
         // 道が 1 つなら、押すとその行動。2 つ以上なら選ぶモード
         expect(b.action).toBe(ways.length === 1 ? ways[0] : null);
@@ -88,7 +93,7 @@ test("at every decision: one button per kind in the fixed order, a mode lights e
         if (ways.length === 1) continue;
         await page.locator(`#controls button[data-kind="${b.kind}"]`).click();
         const m = await look(page);
-        expect(m.buttons.map((x) => x.label)).toEqual(["キャンセル"]);
+        expect(m.buttons.map((x) => x.label)).toEqual(b.kind === "nuki" && all >= 2 ? ["全抜き", "キャンセル"] : ["キャンセル"]);
         for (const t of m.hand) {
           expect(t.on, `${s.name} ${b.kind} ${t.action}`).toBe(expected(ch, b.kind, t.action));
           expect(t.state).toBe(t.on ? "selectable" : "dimmed");
@@ -103,7 +108,7 @@ test("at every decision: one button per kind in the fixed order, a mode lights e
     expect(errors).toEqual([]);
   }
   console.log(`decisions seen: ${JSON.stringify(seen)}`);
-  for (const k of ["reach mode", "kan mode", "kan at once", "pon mode", "pon at once", "nuki mode", "nuki at once", "called r", "called k"]) expect(seen[k] ?? 0, k).toBeGreaterThan(0);
+  for (const k of ["reach mode", "kan mode", "kan at once", "pon mode", "pon at once", "nuki mode", "nuki at once", "nuki all", "called r", "called k"]) expect(seen[k] ?? 0, k).toBeGreaterThan(0);
 });
 
 /** 局面の列を、その行動の直前まで送る */
@@ -137,30 +142,87 @@ test("calling: one tile is not enough, a picked tile can be put back, and the se
   await expect.poll(() => page.evaluate(() => window.__game.sent().at(-1))).toBe(a);
 });
 
-test("nuki: the button appears only over the picked north, in the row of the buttons, clear of the others", async ({ page }) => {
+test("nuki: the button appears only over the picked norths, in the row of the buttons, clear of the others; picking both takes both", async ({ page }) => {
   const s = scenario("kita_drawn");
   await open(page, s);
   await until(page, s, (_, ch) => ch.includes("kita") && ch.includes("kita:tsumogiri"));
+  // 手牌の北とツモった北：「全抜き」で 2 枚
+  expect(await page.evaluate(() => window.__game.nukiAll())).toBe(2);
   await page.locator('#controls button[data-kind="nuki"]').click();
   await expect(page.locator("#hint")).toContainText("抜く北を選んで");
+  const over = async (m: Awaited<ReturnType<typeof look>>) => {
+    const picked = m.hand.filter((t) => t.state === "selected");
+    const [x, y, w, h] = m.buttons[0]!.r as [number, number, number, number];
+    const next = m.buttons[1]!.r as [number, number, number, number];
+    expect([y, w, h]).toEqual([840, 132, 52]);
+    // 選んだ牌たちの中心の真上。右に寄っていれば、「全抜き」の左（間 8px）で止まる
+    const left = Math.min(...picked.map((t) => t.r[0]!));
+    const right = Math.max(...picked.map((t) => t.r[0]! + t.r[2]!));
+    expect(Math.abs(x - Math.min((left + right) / 2 - 66, next[0] - 8 - 132))).toBeLessThanOrEqual(1);
+    return picked.length;
+  };
   for (const [drawn, action] of [[true, "kita:tsumogiri"], [false, "kita"]] as const) {
     await pickTile(page, "N", drawn);
     await expect(page.locator("#hint")).toHaveText("");
     const m = await look(page);
-    expect(m.buttons.map((b) => [b.label, b.action])).toEqual([["抜き", action], ["キャンセル", null]]);
-    const picked = m.hand.filter((t) => t.state === "selected");
-    expect(picked.length).toBe(1);
-    const [x, y, w, h] = m.buttons[0]!.r as [number, number, number, number];
-    const cancel = m.buttons[1]!.r as [number, number, number, number];
-    expect([y, w, h]).toEqual([840, 132, 52]);
-    // 選んだ牌の真上。右に寄っていれば、キャンセルの左（間 8px）で止まる
-    const mid = picked[0]!.r[0]! + picked[0]!.r[2]! / 2;
-    expect(Math.abs(x - Math.min(mid - 66, cancel[0] - 8 - 132))).toBeLessThanOrEqual(1);
+    const both = action === "kita";
+    expect(m.buttons.map((b) => [b.label, b.action])).toEqual([["抜き", both ? "kita:tsumogiri+kita" : action], ["全抜き", null], ["キャンセル", null]]);
+    expect(await over(m)).toBe(both ? 2 : 1);
   }
+  // 1 枚外すと、残りの 1 枚
+  await page.locator('#table .slot[data-action="dahai:N:tsumogiri"]').click();
+  expect((await look(page)).buttons[0]!.action).toBe("kita");
+  await pickTile(page, "N", true);
   // 窓の大きさを変えても、選んだ牌とボタンは残る
   await page.setViewportSize({ width: 1280, height: 720 });
   await expect.poll(() => page.evaluate(() => window.__game.scale())).toBeCloseTo(2 / 3, 9);
-  await expect(page.locator('#table .slot[data-state="selected"]')).toHaveCount(1);
+  await expect(page.locator('#table .slot[data-state="selected"]')).toHaveCount(2);
   await page.locator("#controls button[data-over]").click();
-  await expect.poll(() => page.evaluate(() => window.__game.sent().at(-1))).toBe("kita");
+  await expect.poll(() => page.evaluate(() => window.__game.sent().at(-1))).toBe("nuki:kita+kita:tsumogiri");
+  // 局を進める側が 1 枚ずつ抜く（ツモった北が先）。続けて抜く間は選択肢を出さない
+  await page.waitForFunction(() => window.__game.choices() !== null || window.__game.over());
+  const mine = (await page.evaluate(() => window.__game.lines())).filter((l) => l.type === "kita" && l.actor === s.seat);
+  expect(mine.map((l) => l.tsumogiri)).toEqual([true, false]);
 });
+
+test("nuki all: one press takes every north held, one by one, then asks again", async ({ page }) => {
+  const s = scenario("kita_drawn");
+  await open(page, s);
+  await until(page, s, (_, ch) => ch.includes("kita") && ch.includes("kita:tsumogiri"));
+  const seat = s.seat;
+  const n = (await page.evaluate(() => window.__game.lines())).length;
+  const b = page.locator('#controls button[data-kind="nukiAll"]');
+  await expect(b).toHaveText("全抜き");
+  // 並びは「抜き」の右、大きさはほかのボタンと同じ
+  const r = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>("#controls button")].map((e) => [e.dataset.kind, e.getBoundingClientRect().width, e.getBoundingClientRect().height]));
+  expect(r.map((x) => x[0])).toEqual(["nuki", "nukiAll"]);
+  expect(r[1]!.slice(1)).toEqual([132, 52]);
+  await b.click();
+  await expect.poll(() => page.evaluate(() => window.__game.sent().at(-1))).toBe("nuki:all");
+  await page.waitForFunction(() => window.__game.choices() !== null || window.__game.over());
+  const after = (await page.evaluate(() => window.__game.lines())).slice(n) as { type: string; actor?: number; tsumogiri?: boolean; rinshan?: boolean }[];
+  // 抜き → 嶺上のツモ → 抜き → 嶺上のツモ（カンドラがあれば間に入る）
+  const own = after.filter((l) => l.actor === seat && (l.type === "kita" || l.type === "tsumo")).slice(0, 4);
+  expect(own.map((l) => `${l.type}${l.type === "kita" ? (l.tsumogiri ? ":d" : ":h") : l.rinshan ? ":r" : ""}`)).toEqual(["kita:d", "tsumo:r", "kita:h", "tsumo:r"]);
+  expect(await page.evaluate(() => window.__game.nukiStopped())).toBe(false);
+  expect(await page.evaluate(() => window.__game.rejected())).toEqual([]);
+});
+
+test("nuki all that stops: the engine says only that it stopped, and the screen asks", async ({ page }) => {
+  const s = scenario("nuki_all_stopped");
+  await open(page, s);
+  const i = s.actions.indexOf("nuki:all");
+  await until(page, s, (a) => a === "nuki:all");
+  expect(await page.evaluate(() => window.__game.nukiAll())).toBeGreaterThanOrEqual(2);
+  await perform(page, "nuki:all");
+  await page.waitForFunction(() => window.__game.choices() !== null || window.__game.over());
+  expect(await page.evaluate(() => window.__game.nukiStopped())).toBe(true);
+  await expect(page.locator("#status")).toHaveText("全抜きを止めました");
+  // 止まった番の続き（局面の残りの行動）
+  for (const a of s.actions.slice(i + 1)) {
+    await ready(page);
+    await perform(page, a);
+  }
+  await page.waitForFunction(() => window.__game.over());
+});
+

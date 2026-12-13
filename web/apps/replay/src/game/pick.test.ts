@@ -1,7 +1,7 @@
 // アクションの選び方（GAME_UI §9.4・§9.5）の、DOM を使わない確かめ
 import { describe, expect, test } from "vitest";
 import type { TableView } from "@mj/log-types";
-import { type HandTile, actionButtons, calledKey, matched, pickable, routesOf, toggle } from "./pick";
+import { type HandTile, actionButtons, calledKey, matched, multiPick, pickable, pickedActions, routesOf, toggle } from "./pick";
 
 /** 手牌（最後の 1 枚は、drawn があればツモ牌） */
 const hand = (tiles: string[], drawn?: string): HandTile[] => [
@@ -62,6 +62,23 @@ describe("picking", () => {
     expect(toggle(r, h, p, "d:0")).toEqual(["d:0"]);
     expect(matched(r, h, ["d:0"])).toBe("kita:tsumogiri");
     expect(matched(r, h, [])).toBeNull();
+  });
+  test("nuki with several tiles (GAME_UI 9.1 B): any north can be added, each picked north is one action", () => {
+    const h = hand(["N", "N", "1p"], "N");
+    const r = routesOf(["kita", "kita:tsumogiri", "dahai:1p"], "nuki");
+    let p = toggle(r, h, [], "d:0", true);
+    p = toggle(r, h, p, "h:0:1", true);
+    expect(p).toEqual(["d:0", "h:0:1"]);
+    expect([...pickable(r, h, p, true)]).toEqual(["h:0:0"]);
+    expect(pickedActions(r, h, p)).toEqual(["kita:tsumogiri", "kita"]);
+    p = toggle(r, h, p, "h:0:0", true);
+    expect(pickedActions(r, h, p)).toEqual(["kita:tsumogiri", "kita", "kita"]);
+    // 外す・抜けない牌は足せない
+    p = toggle(r, h, p, "d:0", true);
+    expect(toggle(r, h, p, "h:0:2", true)).toEqual(p);
+    expect(pickedActions(r, h, p)).toEqual(["kita", "kita"]);
+    expect(pickedActions(r, h, [])).toEqual([]);
+    expect(multiPick("nuki") && !multiPick("pon") && !multiPick("reach")).toBe(true);
   });
 });
 

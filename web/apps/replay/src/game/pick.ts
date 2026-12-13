@@ -114,9 +114,13 @@ function rest(r: Route, picked: readonly HandTile[]): Route["need"] | null {
 
 const tilesOf = (hand: readonly HandTile[], keys: readonly string[]): HandTile[] => keys.map((k) => hand.find((t) => t.key === k)).filter((t): t is HandTile => !!t);
 
-/** 選ぶモードで、今選べる牌（まだ選んでいない牌のうち、足しても残る道があるもの）。1 枚で決まるモードは、選び直せる */
-export function pickable(routes: readonly Route[], hand: readonly HandTile[], picked: readonly string[]): Set<string> {
-  const done = routes.every((r) => r.need.length === 1) ? [] : tilesOf(hand, picked);
+/** 何枚でも選べるモード（抜き：選んだ牌をまとめて抜く。GAME_UI §9.1 B）。1 枚ずつがそれぞれ 1 つの道になる */
+export const multiPick = (mode: PickMode): boolean => mode === "nuki";
+
+/** 選ぶモードで、今選べる牌（まだ選んでいない牌のうち、足しても残る道があるもの）。1 枚で決まるモードは、選び直せる。
+ * multi（何枚でも選べるモード）は、どれかの道に当たる牌ならいつでも足せる */
+export function pickable(routes: readonly Route[], hand: readonly HandTile[], picked: readonly string[], multi = false): Set<string> {
+  const done = multi || routes.every((r) => r.need.length === 1) ? [] : tilesOf(hand, picked);
   const out = new Set<string>();
   for (const t of hand) {
     if (!picked.includes(t.key) && routes.some((r) => rest(r, [...done, t]) !== null)) out.add(t.key);
@@ -125,10 +129,21 @@ export function pickable(routes: readonly Route[], hand: readonly HandTile[], pi
 }
 
 /** 牌を押した後の選んだ牌：選んであれば外す、選べるなら足す（1 枚で決まるモードは入れ替える）、ほかは変えない */
-export function toggle(routes: readonly Route[], hand: readonly HandTile[], picked: readonly string[], key: string): string[] {
+export function toggle(routes: readonly Route[], hand: readonly HandTile[], picked: readonly string[], key: string, multi = false): string[] {
   if (picked.includes(key)) return picked.filter((k) => k !== key);
-  if (!pickable(routes, hand, picked).has(key)) return [...picked];
-  return routes.every((r) => r.need.length === 1) ? [key] : [...picked, key];
+  if (!pickable(routes, hand, picked, multi).has(key)) return [...picked];
+  return !multi && routes.every((r) => r.need.length === 1) ? [key] : [...picked, key];
+}
+
+/** 何枚でも選べるモードで、選んだ牌のそれぞれの行動（選んだ順。当たらない牌があれば null、1 枚も選んでいなければ空） */
+export function pickedActions(routes: readonly Route[], hand: readonly HandTile[], picked: readonly string[]): string[] | null {
+  const out: string[] = [];
+  for (const t of tilesOf(hand, picked)) {
+    const r = routes.find((x) => rest(x, [t])?.length === 0);
+    if (!r) return null;
+    out.push(r.action);
+  }
+  return out;
 }
 
 /** 選んだ牌の組とちょうど同じ選択肢（なければ null） */
@@ -146,7 +161,7 @@ export const HINT: Record<PickMode, string> = {
   kan: "カンする牌を選んでください",
   pon: "ポンに使う 2 枚を選んでください",
   chi: "チーに使う 2 枚を選んでください",
-  nuki: "抜く北を選んでください（ツモった北か、手牌の北か）",
+  nuki: "抜く北を選んでください（何枚でも。ツモった北も、手牌の北も）",
 };
 
 /**

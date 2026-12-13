@@ -9,9 +9,13 @@
 //! - 同じ種・同じ塩・同じ行動の列からは同じ牌譜になる（決定論。原則：牌譜が全工程の契約）
 
 use mj_bots::RuleBot;
+use std::collections::VecDeque;
+
 use mj_core::action::Action;
+use mj_core::event::Event;
 use mj_core::game::{Game, WallSource};
 use mj_core::rules::{Rules, presets};
+use mj_core::tile::{Tile, TileKind};
 use mj_features::obs::{Observer, RewardInput};
 
 use mj_log::view::Replay;
@@ -133,6 +137,19 @@ pub struct Session {
     observer: Observer,
     reward: RewardInput,
     reward_preset: String,
+    /// 人の全抜き（GAME_UI §9.1 C）の途中なら、その予定
+    nuki: Option<NukiPlan>,
+    /// 今の人の判断が、全抜きが途中で止まった所か（`update` の `nuki_stopped`）
+    nuki_stopped: bool,
+}
+
+/// 全抜きの予定。エンジンと牌譜には 1 枚ずつの抜きとして渡す
+#[derive(Debug, Clone)]
+struct NukiPlan {
+    /// これから抜く牌（人の表記。前から順）。押した時点の枚数で決め、嶺上で引いた牌は足さない
+    left: VecDeque<String>,
+    /// 今の抜きに、他の席が行動できたか
+    asked: bool,
 }
 
 /// 今の判断ポイント（GAME_PROTOCOL §4）
@@ -218,6 +235,8 @@ impl Session {
             observer,
             reward,
             reward_preset,
+            nuki: None,
+            nuki_stopped: false,
         })
     }
 
@@ -350,7 +369,116 @@ impl Session {
         }
         self.game.step(&out).map_err(|e| e.0)?;
         self.steps += 1;
+        self.nuki_stopped = false;
+        self.check_nuki();
         Ok(())
+    }
+
+    /// 今「全抜き」で抜ける牌（人の表記、抜く順）：ツモった牌が先、残りは手牌から。人の選択肢にある抜きだけを数える
+    /// （立直中はツモった牌だけ、などはエンジンの選択肢のとおり）
+    fn nuki_tiles(&self) -> VecDeque<String> {
+        let k = self.game.current_kyoku();
+        let counts = k.concealed_counts(self.human);
+        let choices = k.human_choices(self.human);
+        let north: TileKind = "N".parse::<Tile>().expect("north").kind();
+        let kinds = choices.iter().filter_map(|a| match *a {
+            Action::KitaFrom { tsumogiri } => Some((north, tsumogiri)),
+            Action::KitaTileFrom { kind, tsumogiri } => Some((kind, tsumogiri)),
+            _ => None,
+        });
+        let (drawn, hand): (Vec<_>, Vec<_>) = kinds.partition(|(_, tsumogiri)| *tsumogiri);
+        let mut out = VecDeque::new();
+        for (kind, _) in &drawn {
+            out.push_back(Action::nuki_from(*kind, true).to_string());
+        }
+        for (kind, _) in &hand {
+            let n = usize::from(counts[kind.index()])
+                - usize::from(drawn.iter().any(|(d, _)| d == kind));
+            for _ in 0..n {
+                out.push_back(Action::nuki_from(*kind, false).to_string());
+            }
+        }
+        out
+    }
+
+    /// 人が「全抜き」を押した（GAME_PROTOCOL §3 の `nuki`）：予定を立て、最初に送る行動（人の表記）を返す。
+    /// 抜ける牌が 2 枚以上ないときは拒む（何も変えない）
+    pub fn nuki_all(&mut self) -> Result<String, String> {
+        self.nuki(None)
+    }
+
+    /// 人の「全抜き」（`tiles` が None）か、選んだ牌（人の表記の並び。GAME_UI §9.1 B）をまとめて抜く予定を立て、
+    /// 最初に送る行動（人の表記）を返す。どれも今抜ける牌で、2 枚以上でなければ拒む（何も変えない）。
+    /// 選んだ牌も、ツモった牌を先に抜く
+    pub fn nuki(&mut self, tiles: Option<&[String]>) -> Result<String, String> {
+        let all = self.nuki_tiles();
+        let mut left = match tiles {
+            None => all,
+            Some(t) => {
+                let mut chosen = t.to_vec();
+                let picked: VecDeque<String> = all
+                    .into_iter()
+                    .filter(|a| match chosen.iter().position(|b| b == a) {
+                        Some(i) => {
+                            chosen.remove(i);
+                            true
+                        }
+                        None => false,
+                    })
+                    .collect();
+                if let Some(x) = chosen.first() {
+                    return Err(format!("nuki: {x} is not a tile to take out now"));
+                }
+                picked
+            }
+        };
+        if left.len() < 2 {
+            return Err(format!(
+                "nuki: {} tiles to take out, not 2 or more",
+                left.len()
+            ));
+        }
+        let first = left.pop_front().expect("two or more");
+        self.nuki = Some(NukiPlan { left, asked: false });
+        Ok(first)
+    }
+
+    /// 全抜きの途中で、次に送る人の行動（人の表記）。途中でない・人の判断でないなら None
+    pub fn nuki_next(&mut self) -> Option<String> {
+        self.game
+            .decisions()
+            .iter()
+            .find(|d| d.seat == self.human)?;
+        self.nuki.as_mut()?.left.pop_front()
+    }
+
+    /// 1 手進んだ後に、全抜きを続けるか・止めるか・終わりかを決める（GAME_UI §9.6「全抜きの進め方」）
+    fn check_nuki(&mut self) {
+        let Some(plan) = &self.nuki else { return };
+        let events = self.game.current_kyoku().events();
+        let human = self.human;
+        let own_nuki =
+            |e: Option<&Event>| matches!(e, Some(Event::Kita { actor, .. }) if *actor == human);
+        let p = self.pending();
+        if let Some(ch) = &p.human {
+            let mut back = events.iter().rev();
+            let drew = matches!(back.next(), Some(Event::Tsumo { actor, .. }) if *actor == human);
+            // 先にした槓のカンドラ（後めくり）は、抜きと嶺上のツモの間に入る
+            let after = own_nuki(back.find(|e| !matches!(e, Event::Dora { .. })));
+            if drew && after && !plan.left.is_empty() {
+                // 止める：他の席が行動できた・ツモ和了できる・次の抜きが選択肢にない（嶺上牌が尽きたなど）
+                let next = &plan.left[0];
+                if !plan.asked && !ch.iter().any(|c| c == "tsumo") && ch.contains(next) {
+                    return;
+                }
+                self.nuki_stopped = true;
+            }
+            self.nuki = None;
+        } else if !p.bots.is_empty() && !self.game.is_over() && own_nuki(events.last()) {
+            self.nuki.as_mut().expect("a plan").asked = true;
+        } else {
+            self.nuki = None;
+        }
     }
 
     /// 抽選で選ぶ相手のための乱数（0 以上 1 未満）：対局の種・席・判断の番号から作る（牌山とは用途の名前で分ける）。
@@ -401,7 +529,9 @@ impl Session {
 
     /// 画面へ渡す差分（GAME_PROTOCOL §5 の `update`）：席視点版の牌譜の `from` 行目から `to` 行目の手前まで（None なら全部）、
     /// その行の卓の状態、北抜き・暗槓・加槓の「ツモった牌を使ったか」、人の選択肢、対局が終わったか。
-    /// 途中までのときは、後ろの行があることも、その中身も入れない（選択肢は null、`over` は false）
+    /// 途中までのときは、後ろの行があることも、その中身も入れない（選択肢は null、`over` は false）。
+    /// 全抜きを続ける途中も選択肢は null。`nuki_all` は今「全抜き」で抜ける枚数（2 枚以上のときだけ。ほかは 0）、
+    /// `nuki_stopped` は全抜きが予定を残して止まったか（理由は渡さない）
     pub fn update(&self, from: usize, to: Option<usize>) -> Result<Value, String> {
         let mut lines = self.seat_events()?;
         let to = to.unwrap_or(lines.len());
@@ -435,12 +565,25 @@ impl Session {
                     .filter(|u| u["event_idx"].as_u64().is_some_and(|x| x >= e0)),
             );
         }
+        let human = if last && self.nuki.is_none() {
+            self.pending().human
+        } else {
+            None
+        };
+        let nuki_all = match &human {
+            Some(_) => Some(self.nuki_tiles().len())
+                .filter(|n| *n >= 2)
+                .unwrap_or(0),
+            None => 0,
+        };
         Ok(json!({
             "from": from,
             "events": new_lines,
             "states": new_states,
             "uses": new_uses,
-            "choices": if last { self.pending().human } else { None },
+            "nuki_stopped": human.is_some() && self.nuki_stopped,
+            "nuki_all": nuki_all,
+            "choices": human,
             "over": last && self.game.is_over(),
         }))
     }
@@ -858,7 +1001,16 @@ mod tests {
                 keys.sort_unstable();
                 assert_eq!(
                     keys,
-                    ["choices", "events", "from", "over", "states", "uses"]
+                    [
+                        "choices",
+                        "events",
+                        "from",
+                        "nuki_all",
+                        "nuki_stopped",
+                        "over",
+                        "states",
+                        "uses"
+                    ]
                 );
                 let ty = types(&x.u);
                 assert!(!ty.is_empty(), "seed {seed}: an empty update");
@@ -1083,6 +1235,420 @@ mod tests {
         eprintln!("the human's: {own_cuts} cuts ({own_kans} kans), {own_won} with a ron");
         assert!(together > 20 && won >= 1);
         assert!(own_cuts > 20 && own_kans > 0 && own_won > 0);
+    }
+
+    /// 全抜きの打ち方で 1 局：人は北をためて、`nuki_all` が `min` 以上で、残りが 24 枚より少ないか立直できるときに全抜き。ほかは RuleBot
+    /// （北を切るときも、たまるまではほかの牌を切る）。相手は RuleBot（抜きへのロンは `ron` でするか見送るか）。
+    /// 途中の全部の `update` を見て、起きたことを数える
+    #[derive(Debug, Default, Clone, PartialEq)]
+    struct NukiSeen {
+        presses: usize,
+        /// 予定どおり全部抜けた・途中で止まった（他の席が行動できた／ツモ和了できた）・相手のロンで局が終わった
+        finished: usize,
+        stopped_asked: usize,
+        stopped_tsumo: usize,
+        /// 次の抜きが選択肢になくて止まった（海底など）
+        stopped_none: usize,
+        ron: usize,
+        /// 途中の嶺上で引いた北が、抜かれずに残った
+        drew_north: usize,
+        /// 最後の 1 枚に他の席が行動できた（止まったことは渡さない）
+        last_asked: usize,
+        actions: Vec<String>,
+        /// 画面が送るもの（全抜きは `nuki:all` の 1 つ。続きはエンジンが送る）
+        screen: Vec<String>,
+        log: String,
+    }
+
+    /// `look` なら途中の `update` を全部確かめる（探すときは省いて速くする）
+    fn nuki_game(seed: u64, min: usize, ron: bool, look: bool) -> NukiSeen {
+        let human = (seed % 3) as u8;
+        let mut s = Session::new(cfg(seed, human)).unwrap();
+        let mut seen = NukiSeen::default();
+        // 今の全抜きの残り（押した枚数 − 抜いた枚数）と、他の席が行動できたか
+        let mut plan: Option<(usize, bool)> = None;
+        let mut from = 0;
+        while !s.is_over() {
+            let p = s.pending();
+            let lines = s.seat_events().unwrap();
+            let news = &lines[from..];
+            from = lines.len();
+            let u = look.then(|| s.update(lines.len() - news.len(), None).unwrap());
+            if let Some(u) = &u {
+                check_visible(u, human, seed);
+            }
+            let mut acts: Vec<(u8, String)> = p
+                .bots
+                .iter()
+                .map(|(x, ch)| {
+                    // AI の打ち手の選択肢は 1 枚ずつのまま（全抜きはない）
+                    assert!(ch.iter().all(|c| !c.contains("all")));
+                    let a = s.rulebot(*x).unwrap();
+                    let kita = lines.last().unwrap()["type"] == "kita";
+                    let a = if kita && !ron && ch.iter().any(|c| c == "pass") {
+                        "pass".into()
+                    } else {
+                        a
+                    };
+                    (*x, a)
+                })
+                .collect();
+            if let Some((_, asked)) = &mut plan
+                && !p.bots.is_empty()
+                && p.human.is_none()
+            {
+                *asked = true;
+                if let Some(u) = &u {
+                    assert!(u["choices"].is_null() && u["nuki_stopped"] == false);
+                }
+            }
+            if let Some(ch) = &p.human {
+                let norths = ch.iter().filter(|c| c.starts_with("kita")).count() as u64;
+                if let Some((left, asked)) = plan {
+                    let drew = news
+                        .iter()
+                        .any(|e| e["type"] == "tsumo" && e["actor"] == human && e["pai"] == "N");
+                    seen.drew_north += usize::from(drew);
+                    if drew && left == 0 {
+                        assert!(
+                            norths > 0,
+                            "seed {seed}: the north drawn on the way is left"
+                        );
+                    }
+                    let can_win = ch.iter().any(|c| c == "tsumo");
+                    let none = !ch.iter().any(|c| c.starts_with("kita"));
+                    let stop = left > 0 && (asked || can_win || none);
+                    if let Some(u) = &u {
+                        assert_eq!(u["nuki_stopped"], stop, "seed {seed}");
+                        assert_eq!(u["choices"].is_null(), left > 0 && !stop, "seed {seed}");
+                    }
+                    if left == 0 {
+                        seen.finished += 1;
+                        seen.last_asked += usize::from(asked);
+                    } else if asked {
+                        seen.stopped_asked += 1;
+                    } else if can_win {
+                        seen.stopped_tsumo += 1;
+                    } else if none {
+                        seen.stopped_none += 1;
+                    }
+                    if left == 0 || stop {
+                        plan = None;
+                    }
+                } else if let Some(u) = &u {
+                    assert_eq!(u["nuki_stopped"], false);
+                    assert_eq!(u["choices"].as_array().unwrap().len(), ch.len());
+                    // 抜ける枚数は、人の手にある北の数（立直中はツモった北だけ）。2 枚より少なければ 0
+                    let me = &u["states"].as_array().unwrap().last().unwrap()["seats"]
+                        [usize::from(human)];
+                    let hand = me["hand"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .filter(|t| *t == "N")
+                        .count();
+                    let n = match (
+                        ch.contains(&"kita".into()),
+                        ch.contains(&"kita:tsumogiri".into()),
+                    ) {
+                        (true, d) => hand + usize::from(d),
+                        (false, d) => usize::from(d),
+                    };
+                    assert_eq!(u["nuki_all"], if n >= 2 { n } else { 0 }, "seed {seed}");
+                }
+                let a = if let Some((left, asked)) = &mut plan {
+                    *left -= 1;
+                    *asked = false;
+                    let a = s.nuki_next().expect("the next one");
+                    seen.actions.push(a.clone());
+                    acts.push((human, a));
+                    s.act(&acts).unwrap();
+                    continue;
+                } else {
+                    assert_eq!(s.nuki_next(), None);
+                    let n = s.nuki_tiles().len();
+                    if ch.iter().any(|c| c == "tsumo" || c == "ron") {
+                        as_human(s.rulebot(human).unwrap(), ch)
+                    } else if n >= min
+                        && (s.game.current_kyoku().live_remaining() < 24
+                            || ch.iter().any(|c| c.starts_with("reach:")))
+                    {
+                        seen.presses += 1;
+                        plan = Some((n - 1, false));
+                        seen.screen.push("nuki:all".into());
+                        seen.actions.push(s.nuki_all().unwrap());
+                        acts.push((human, seen.actions.last().unwrap().clone()));
+                        s.act(&acts).unwrap();
+                        continue;
+                    } else {
+                        assert!(n >= 2 || s.nuki_all().is_err());
+                        // まだ抜かない：北でない牌を切る
+                        let bot = as_human(s.rulebot(human).unwrap(), ch);
+                        if bot.starts_with("kita") || bot.starts_with("dahai:N") {
+                            ch.iter()
+                                .rfind(|c| c.starts_with("dahai:") && !c.starts_with("dahai:N"))
+                                .cloned()
+                                .unwrap_or(bot)
+                        } else {
+                            bot
+                        }
+                    }
+                };
+                seen.actions.push(a.clone());
+                seen.screen.push(a.clone());
+                acts.push((human, a));
+            }
+            s.act(&acts).unwrap();
+        }
+        seen.ron += usize::from(plan.is_some());
+        seen.log = s.finished_log().unwrap();
+        seen
+    }
+
+    #[test]
+    #[ignore]
+    fn scan_nuki_all() {
+        let n: u64 = std::env::var("N").map_or(1000, |n| n.parse().unwrap());
+        let lo: u64 = std::env::var("FROM").map_or(0, |n| n.parse().unwrap());
+        for min in [2, 3] {
+            for ron in [false, true] {
+                if std::env::var("ONE").is_ok() && (min, ron) != (2, false) {
+                    continue;
+                }
+                let mut sum = NukiSeen::default();
+                for seed in lo..n {
+                    let x = nuki_game(seed, min, ron, false);
+                    if x.stopped_asked + x.stopped_tsumo + x.stopped_none + x.last_asked + x.ron > 0
+                    {
+                        eprintln!(
+                            "min {min} ron {ron} seed {seed}: asked {} tsumo {} none {} last {} ron {}",
+                            x.stopped_asked, x.stopped_tsumo, x.stopped_none, x.last_asked, x.ron
+                        );
+                    }
+                    sum.presses += x.presses;
+                    sum.finished += x.finished;
+                    sum.drew_north += x.drew_north;
+                }
+                eprintln!(
+                    "min {min} ron {ron}: {} presses, {} finished, {} norths drawn on the way",
+                    sum.presses, sum.finished, sum.drew_north
+                );
+            }
+        }
+    }
+
+    /// 手で組んだ牌山の 1 局（席 0 が親で、人）
+    fn manual(hands: [&str; 3], draws: &str, rinshan: &str) -> Session {
+        let mut s = Session::new(cfg(1, 0)).unwrap();
+        let rules = s.game.rules().clone();
+        let sc = mj_core::scenario::Scenario::new(rules.clone(), &hands)
+            .draws(draws)
+            .rinshan(rinshan);
+        s.game = Game::new(rules, WallSource::Manual(vec![sc.wall()]));
+        s
+    }
+
+    /// 前の `update` の続き全部
+    fn rest(s: &Session, from: &mut usize) -> Value {
+        let u = s.update(*from, None).unwrap();
+        *from += u["events"].as_array().unwrap().len();
+        u
+    }
+
+    /// 聴牌でも九種九牌でもない相手
+    const J1: &str = "1m 9m E S W 2p 5p 8p 3s 6s 2p 5p 8p";
+    const J2: &str = "1m 9m S W P 3p 6p 9s 4s 7s 3p 6p 9s";
+    /// 北 2 枚と 1s・4s 待ちの形（北をツモると 3 枚。1 枚抜いても、北の対子で聴牌のまま）
+    const TWO_NORTHS: &str = "1p 2p 3p 4p 5p 6p 7p 8p 9p 2s 3s N N";
+    /// 北の単騎で待つ相手（抜いた北にロンできる）
+    const NORTH_WAIT: &str = "1s 1s 1s 5s 5s 5s 6s 6s 6s 7s 7s 7s N";
+
+    /// GAME_UI §9.1 C・GAME_PROTOCOL §5.2：嶺上牌でツモ和了できる形になったら、予定を残して止まって聞く
+    #[test]
+    fn nuki_all_stops_when_the_replacement_tile_wins() {
+        let mut s = manual([TWO_NORTHS, J1, J2], "N", "4s");
+        let mut from = 0;
+        let u = rest(&s, &mut from);
+        assert_eq!(
+            (u["nuki_all"].clone(), u["nuki_stopped"].clone()),
+            (json!(3), json!(false))
+        );
+        let a = s.nuki_all().unwrap();
+        assert_eq!(a, "kita:tsumogiri");
+        s.act(&[(0, a)]).unwrap();
+        let u = rest(&s, &mut from);
+        assert_eq!(types(&u), ["kita", "tsumo"]);
+        assert_eq!(u["nuki_stopped"], true);
+        let ch = u["choices"].as_array().unwrap();
+        assert!(ch.iter().any(|c| c == "tsumo") && ch.iter().any(|c| c == "kita"));
+        assert_eq!(s.nuki_next(), None);
+        // 止まった後は、ふつうの 1 手（ツモ和了）
+        s.act(&[(0, "tsumo".into())]).unwrap();
+        let u = rest(&s, &mut from);
+        assert_eq!(u["nuki_stopped"], false);
+        assert!(types(&u).contains(&"hora"));
+    }
+
+    /// 他の席がその抜きに行動できたら、返事を解決してから止まる（見送れば聞く・ロンなら局が終わる）
+    #[test]
+    fn nuki_all_stops_when_an_opponent_could_win_on_it() {
+        for ron in [false, true] {
+            let mut s = manual([TWO_NORTHS, NORTH_WAIT, J2], "N", "E");
+            let mut from = 0;
+            rest(&s, &mut from);
+            let a = s.nuki_all().unwrap();
+            s.act(&[(0, a)]).unwrap();
+            // 相手の返事を待つ間は、抜きだけ（選択肢なし。止まったとも言わない）
+            let u = rest(&s, &mut from);
+            assert_eq!(types(&u), ["kita"]);
+            assert!(u["choices"].is_null() && u["nuki_stopped"] == false);
+            assert!(s.pending().bots[0].1.contains(&"ron".to_string()));
+            s.act(&[(1, if ron { "ron" } else { "pass" }.into())])
+                .unwrap();
+            let u = rest(&s, &mut from);
+            if ron {
+                assert!(types(&u).contains(&"hora") && s.is_over());
+                assert_eq!(u["nuki_stopped"], false);
+                assert!(s.nuki.is_none());
+            } else {
+                assert_eq!(types(&u), ["tsumo"]);
+                assert_eq!(u["nuki_stopped"], true);
+                assert!(u["choices"].as_array().unwrap().iter().any(|c| c == "kita"));
+                assert_eq!(s.nuki_next(), None);
+            }
+        }
+    }
+
+    /// 予定を全部抜いたら、最後の 1 枚に相手が行動できても `nuki_stopped` は付けない。
+    /// 今のルール（北だけ）では、同じ牌を抜くので最初の 1 枚で止まり、この形は起きない。予定の残りを空にして確かめる
+    #[test]
+    fn nuki_all_does_not_tell_about_the_last_tile() {
+        let mut s = manual([TWO_NORTHS, NORTH_WAIT, J2], "N", "E");
+        let mut from = 0;
+        rest(&s, &mut from);
+        let a = s.nuki_all().unwrap();
+        s.nuki.as_mut().unwrap().left.clear();
+        s.act(&[(0, a)]).unwrap();
+        rest(&s, &mut from);
+        s.act(&[(1, "pass".into())]).unwrap();
+        let u = rest(&s, &mut from);
+        assert_eq!(types(&u), ["tsumo"]);
+        assert_eq!(u["nuki_stopped"], false);
+        assert!(!u["choices"].is_null());
+    }
+
+    /// 途中の嶺上牌で引いた北は予定に入らず、残して聞く。選んだ牌（`nuki_tiles`）も同じ進め方
+    #[test]
+    fn nuki_all_leaves_a_north_drawn_on_the_way() {
+        const ONE: &str = "1p 2p 3p 4p 5p 6p 7p 8p 9p 2s 5s 8s N";
+        for tiles in [
+            None,
+            Some(vec!["kita".to_string(), "kita:tsumogiri".to_string()]),
+        ] {
+            let mut s = manual([ONE, J1, J2], "N", "1s N");
+            let mut from = 0;
+            assert_eq!(rest(&s, &mut from)["nuki_all"], 2);
+            let a = s.nuki(tiles.as_deref()).unwrap();
+            assert_eq!(a, "kita:tsumogiri");
+            s.act(&[(0, a)]).unwrap();
+            let u = rest(&s, &mut from);
+            assert_eq!(types(&u), ["kita", "tsumo"]);
+            assert!(u["choices"].is_null() && u["nuki_stopped"] == false && u["nuki_all"] == 0);
+            let b = s.nuki_next().unwrap();
+            assert_eq!(b, "kita");
+            s.act(&[(0, b)]).unwrap();
+            let u = rest(&s, &mut from);
+            assert_eq!(types(&u), ["kita", "tsumo"]);
+            assert_eq!(u["events"][1]["pai"], "N");
+            assert_eq!(u["nuki_stopped"], false);
+            assert_eq!(u["nuki_all"], 0);
+            assert!(
+                u["choices"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|c| c == "kita:tsumogiri")
+            );
+            assert_eq!(s.nuki_next(), None);
+        }
+        // 抜けない牌・1 枚だけは拒んで、何も変えない
+        let mut s = manual([ONE, J1, J2], "N", "1s N");
+        for bad in [vec!["kita"], vec!["kita", "kita"], vec!["kita", "dahai:1p"]] {
+            let t: Vec<String> = bad.iter().map(ToString::to_string).collect();
+            assert!(s.nuki(Some(&t)).is_err(), "{bad:?}");
+            assert!(s.nuki.is_none());
+        }
+    }
+
+    /// 立直中はツモった北だけが抜けるので、手牌に北が何枚あっても `nuki_all` は 0
+    #[test]
+    fn nuki_all_is_zero_in_riichi() {
+        let mut s = manual([TWO_NORTHS, J1, J2], "E 1m 9m N", "");
+        let mut from = 0;
+        // 立直の前は手牌の 2 枚が抜ける
+        let u = rest(&s, &mut from);
+        assert_eq!(u["nuki_all"], 2);
+        s.act(&[(0, "reach:E:tsumogiri".into())]).unwrap();
+        while s.pending().human.is_none() {
+            let acts: Vec<(u8, String)> = s
+                .pending()
+                .bots
+                .iter()
+                .map(|(x, _)| (*x, s.rulebot(*x).unwrap()))
+                .collect();
+            s.act(&acts).unwrap();
+        }
+        let u = rest(&s, &mut from);
+        let ch = u["choices"].as_array().unwrap();
+        assert!(ch.iter().any(|c| c == "kita:tsumogiri") && !ch.iter().any(|c| c == "kita"));
+        assert_eq!(u["nuki_all"], 0);
+        assert!(s.nuki_all().is_err());
+    }
+
+    /// 自然な対局で：途中の全部の `update` を確かめ（欄・見えるもの・止まり方）、牌譜が 1 枚ずつ送ったときと同じ。
+    /// 297 は海底の前で次の抜きが選択肢になくて止まる種（`scan_nuki_all` で見つけた）
+    #[test]
+    fn nuki_all_gives_the_same_log_as_one_by_one() {
+        let mut presses = 0;
+        let mut drew = 0;
+        for seed in (0..80).chain([297]) {
+            let x = nuki_game(seed, 2, false, true);
+            if seed == 297 {
+                assert_eq!(x.stopped_none, 1, "rerun scan_nuki_all");
+            }
+            presses += x.presses;
+            drew += x.drew_north;
+            // 同じ行動を 1 つずつ送る
+            let mut s = Session::new(cfg(seed, (seed % 3) as u8)).unwrap();
+            let mut it = x.actions.iter();
+            while !s.is_over() {
+                let p = s.pending();
+                let mut acts: Vec<(u8, String)> = p
+                    .bots
+                    .iter()
+                    .map(|(x, ch)| {
+                        let kita = s.seat_events().unwrap().last().unwrap()["type"] == "kita";
+                        let a = s.rulebot(*x).unwrap();
+                        (
+                            *x,
+                            if kita && ch.iter().any(|c| c == "pass") {
+                                "pass".into()
+                            } else {
+                                a
+                            },
+                        )
+                    })
+                    .collect();
+                if p.human.is_some() {
+                    acts.push((s.human_seat(), it.next().unwrap().clone()));
+                }
+                s.act(&acts).unwrap();
+            }
+            assert_eq!(it.next(), None);
+            assert_eq!(s.finished_log().unwrap(), x.log, "seed {seed}");
+        }
+        eprintln!("{presses} presses, {drew} norths drawn on the way");
+        assert!(presses >= 5);
     }
 
     /// 抽選の相手：同じ種・同じ人の行動なら同じ牌譜。乱数は席・判断の番号・種で変わり、0 以上 1 未満で偏らない
@@ -1412,6 +1978,12 @@ mod tests {
             },
         ];
         let mut out: Vec<Value> = wants.iter().map(|w| find(w, Length::Single)).collect();
+        // 全抜きが止まる（海底の前で、次の抜きが選択肢にない。GAME_PROTOCOL §5.2）。`nuki:all` は画面の「全抜き」
+        let x = nuki_game(297, 2, false, false);
+        assert_eq!(x.stopped_none, 1);
+        out.push(
+            json!({"name": "nuki_all_stopped", "seed": "0x129", "seat": 0, "actions": x.screen}),
+        );
         // 半荘（東南戦）：人は RuleBot と同じに打つ。西入（延長戦）・連荘（本場が 1 以上の局）・荒牌流局がそろう対局
         let hanchan = [Want {
             name: "hanchan_west",

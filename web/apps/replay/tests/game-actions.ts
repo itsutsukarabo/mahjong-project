@@ -23,7 +23,13 @@ export async function pickTile(page: Page, tile: string, drawn: boolean | null =
 /** 行動を 1 つ送る（道が 2 つ以上なら選ぶモードで牌を選ぶ）。送られた行動が同じことも確かめる */
 export async function perform(page: Page, action: string): Promise<void> {
   const before = await page.evaluate(() => window.__game.sent().length);
-  if (action.startsWith("dahai:")) await page.locator(`#table .slot[data-action="${action}"][data-enabled="1"]`).first().click();
+  // まとめて抜く（GAME_PROTOCOL §5.2）：nuki:all は「全抜き」、nuki:<行動>+<行動> は抜きのモードで牌を選んで「抜き」
+  if (action === "nuki:all") await page.locator('#controls button[data-kind="nukiAll"]').click();
+  else if (action.startsWith("nuki:")) {
+    await page.locator('#controls button[data-kind="nuki"]').click();
+    for (const a of action.slice(5).split("+")) for (const t of tilesFor(a)) await pickTile(page, t.tile, t.drawn);
+    await page.locator("#controls button[data-over]").click();
+  } else if (action.startsWith("dahai:")) await page.locator(`#table .slot[data-action="${action}"][data-enabled="1"]`).first().click();
   else {
     const kind = kindOf(action);
     const b = page.locator(`#controls button[data-kind="${kind}"]`);

@@ -14,7 +14,7 @@ import { Flashes, type FlashUse, WIND_JA, captureRects, applyStates, css, ensure
 import { type AutoSettings, type DrawnUse, autoAction, cuesBetween } from "@mj/table-model";
 import { placeOverlays } from "@mj/table-overlay";
 import { ROWS, actionRects, fitScreen, overPickedRect, placeAtRect, screenName } from "./layout";
-import { HINT, type HandTile, type PickMode, actionButtons, calledKey, matched, pickable, routesOf, sendsAtOnce, toggle } from "./pick";
+import { HINT, type HandTile, type PickMode, actionButtons, calledKey, matched, multiPick, pickable, pickedActions, routesOf, sendsAtOnce, toggle } from "./pick";
 
 const params = new URLSearchParams(location.search);
 const NAMES = { human: "あなた", opponent: "RuleBot" };
@@ -53,6 +53,9 @@ let uses: DrawnUse[] = [];
 let shown = -1;
 /** 今の人の選択肢（描き終わってから出す） */
 let choices: string[] | null = null;
+/** 今「全抜き」で抜ける枚数（エンジンが数える。2 以上のときだけボタンを出す）と、全抜きが途中で止まったか（GAME_PROTOCOL §5.2） */
+let nukiAll = 0;
+let nukiStopped = false;
 let over = false;
 /** 選ぶモード（なければ null）と、選んだ牌のキー（選んだ順。GAME_UI §9.4） */
 let mode: PickMode | null = null;
@@ -229,6 +232,26 @@ function send(action: string): void {
   wireBand();
 }
 
+/** まとめて抜く（全抜きか、選んだ牌）。1 枚なら普通の行動として送る。続けて抜くか・止めるかは局を進める側が決める */
+function sendNuki(tiles: "all" | string[]): void {
+  if (!choices) return;
+  if (tiles !== "all" && tiles.length === 1) return send(tiles[0]!);
+  sent.push(tiles === "all" ? "nuki:all" : `nuki:${tiles.join("+")}`);
+  choices = null;
+  endPick();
+  client.nuki(tiles);
+  showControls();
+  wireBand();
+}
+
+/** 「全抜き」のボタン（抜ける牌が 2 枚以上のときだけ） */
+const nukiAllButton = (): HTMLButtonElement[] => {
+  if (nukiAll < 2) return [];
+  const b = button("全抜き", () => sendNuki("all"), { kind: "nukiAll", nuki: "all" });
+  b.title = `抜ける北を全部（${nukiAll} 枚）続けて抜く。途中で引いた北は抜かない`;
+  return [b];
+};
+
 function endPick(): void {
   mode = null;
   picked = [];
@@ -251,7 +274,7 @@ function wireBand(): void {
   document.body.dataset.turn = turn ? "1" : "0";
   const hand = handTiles();
   const routes = turn && mode ? routesOf(choices!, mode) : [];
-  const can = pickable(routes, hand, picked);
+  const can = pickable(routes, hand, picked, !!mode && multiPick(mode));
   // 応答（鳴く・スキップ）を聞かれているだけのときは、手牌を暗くしない
   const choosing = turn && (mode !== null || choices!.some((c) => c.startsWith("dahai:")));
   slots().forEach((slot, i) => {
@@ -276,7 +299,7 @@ function pick(key: string): void {
   if (!choices || !mode) return;
   const routes = routesOf(choices, mode);
   const hand = handTiles();
-  picked = toggle(routes, hand, picked, key);
+  picked = toggle(routes, hand, picked, key, multiPick(mode));
   const a = matched(routes, hand, picked);
   if (a && sendsAtOnce(mode)) send(a);
   else showControls();
@@ -321,17 +344,16 @@ function showControls(): void {
     wireBand();
     return;
   }
-  // 自動の切り替え（自動和了・鳴きなし・ツモ切り）
+  // 自動の切り替え（自動和了・鳴きなし・ツモ切り）。全抜きが止まった番は、和了のほかは自動で進めず人に聞く（§9.8）
   const auto = autoAction(choices, settings());
-  if (auto) {
+  if (auto && (!nukiStopped || auto === "tsumo")) {
     send(auto);
     return;
   }
-  status("あなたの番");
+  status(nukiStopped ? "全抜きを止めました" : "あなたの番");
   if (mode) showPicking(mode);
   else {
-    showActions(
-      actionButtons(choices).map((b) => {
+    const buttons = actionButtons(choices).map((b) => {
         const onclick = b.action
           ? () => send(b.action!)
           : () => {
@@ -342,13 +364,16 @@ function showControls(): void {
         const e = button(b.label, onclick, { kind: b.kind, ...(b.action ? { action: b.action } : { mode: b.mode! }) });
         e.title = b.title;
         return e;
-      }),
-    );
+      });
+    // 「全抜き」は「抜き」の右（§9.3 の並び）
+    const at = buttons.findIndex((b) => b.dataset.kind === "nuki");
+    if (at >= 0) buttons.splice(at + 1, 0, ...nukiAllButton());
+    showActions(buttons);
   }
   wireBand();
 }
 
-/** 選ぶモードのボタン：キャンセルと、抜きで牌を選んだときだけ、その真上に「抜き」（§9.1 B） */
+/** 選ぶモードのボタン：キャンセルと、抜きで牌を選んだときだけ、その真上に「抜き」（§9.1 B）。抜きのモードは「全抜き」も */
 function showPicking(m: PickMode): void {
   const cancel = button(
     "キャンセル",
@@ -358,12 +383,14 @@ function showPicking(m: PickMode): void {
     },
     { cancel: "1" },
   );
-  const a = sendsAtOnce(m) ? null : matched(routesOf(choices!, m), handTiles(), picked);
+  const a = sendsAtOnce(m) ? null : multiPick(m) ? pickedActions(routesOf(choices!, m), handTiles(), picked) : [matched(routesOf(choices!, m), handTiles(), picked)].filter((x): x is string => !!x);
+  const extra = m === "nuki" ? nukiAllButton() : [];
   // 牌を選ぶと、案内の文の場所に「抜き」が来るので、文は消す
-  showActions([cancel], a ? "" : HINT[m]);
-  const r = a && painted ? overPickedRect(painted.anchors, picked, 1) : null;
-  if (!a || !r) return;
-  const b = button("抜き", () => send(a), { kind: "nuki", action: a, over: "1" });
+  const on = !!a && a.length > 0;
+  showActions([...extra, cancel], on ? "" : HINT[m]);
+  const r = on && painted ? overPickedRect(painted.anchors, picked, extra.length + 1) : null;
+  if (!on || !r) return;
+  const b = button("抜き", () => sendNuki(a), { kind: "nuki", action: a.join("+"), over: "1" });
   placeAtRect(b, r);
   $("controls").prepend(b);
 }
@@ -409,6 +436,8 @@ function onUpdate(u: GameUpdate): void {
   }
   uses.push(...(u.uses as unknown as DrawnUse[]));
   choices = u.choices;
+  nukiAll = u.nuki_all;
+  nukiStopped = u.nuki_stopped;
   over = u.over;
   endPick();
   void drain();
@@ -617,6 +646,9 @@ declare global {
       lines(): Record<string, unknown>[];
       sent(): string[];
       rejected(): string[];
+      /** 今「全抜き」で抜ける枚数と、全抜きが止まったか（選択肢を出しているときだけ。ほかは 0・false） */
+      nukiAll(): number;
+      nukiStopped(): boolean;
       /** 選ぶモード（なければ null）と、選んだ牌のキー */
       mode(): PickMode | null;
       picked(): string[];
@@ -661,6 +693,8 @@ window.__game = {
   lines: () => lines,
   sent: () => sent,
   rejected: () => rejected,
+  nukiAll: () => (choices && !drawing && waitingNext === null ? nukiAll : 0),
+  nukiStopped: () => !!choices && !drawing && waitingNext === null && nukiStopped,
   mode: () => mode,
   picked: () => picked,
   rawAct: (a) => client.act(a),

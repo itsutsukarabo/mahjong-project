@@ -12,6 +12,8 @@ export interface Engine {
   observation(seat: number): string;
   sample_unit(seat: number): number;
   act(actions: string): void;
+  /** 全抜きの途中なら、次に抜く人の行動（GAME_PROTOCOL §3 の nuki） */
+  nuki_next(): string | undefined;
 }
 
 export interface LoopIo {
@@ -60,7 +62,9 @@ export async function runGame(s: Engine, opponent: (seat: number) => Opponent, h
     const bots = await chooseAll(s, opponent);
     if (!io.alive()) return;
     if (human === null) {
-      s.act(JSON.stringify(bots));
+      // 全抜きの途中：人の選択肢は送らず、エンジンの予定の次の 1 枚を人の行動として渡す
+      const next = s.nuki_next();
+      s.act(JSON.stringify(next === undefined ? bots : [...bots, [humanSeat, next]]));
       continue;
     }
     for (;;) {

@@ -228,6 +228,24 @@ self.onmessage = async (ev: MessageEvent<GameRequest>) => {
           f(req.action);
         } else post({ type: "rejected", action: req.action, message: "no decision is waiting for you" });
         break;
+      case "nuki": {
+        // 予定を立てて、最初の 1 枚を人の行動として渡す。続きは runGame がエンジンの nuki_next でもらう
+        if (!humanWait || !session) {
+          post({ type: "rejected", action: "nuki", message: "no decision is waiting for you" });
+          break;
+        }
+        let first: string;
+        try {
+          first = req.tiles === "all" ? session.nuki_all() : session.nuki_tiles(JSON.stringify(req.tiles));
+        } catch (e) {
+          post({ type: "rejected", action: "nuki", message: String(e) });
+          break;
+        }
+        const f = humanWait;
+        humanWait = null;
+        f(first);
+        break;
+      }
       case "log":
         if (!session) throw new Error("no game");
         post({ type: "log", text: session.finished_log() });
