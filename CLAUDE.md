@@ -29,7 +29,8 @@
 ## 運用のルール（git・CI）
 
 - PR は使わず、**main に直接 push する**（個人プロジェクトでレビュワーがいないため）
-- **コミットは作業の区切りごとに小さく分ける**
+- **main への push は必ず `tools/push.sh` で行う**（`git push` を直に使わない）。複数のセッションが同じ main に push するので、鍵で順番待ちをし、取り込み・差分の確かめ・検査・push をまとめて行う（使い方は `docs/research/DEV_SETUP.md` §6.1）
+- **コミットは作業の区切りごとに小さく分ける**。push は作業のひとまとまりで 1 回にする
 - CI（GitHub Actions）は main への push ごとに動く。**CI が失敗したら、次の作業に進む前に直す**
 - push の前に `tools/check.sh`（CI と同じ検査）を通す。`git config core.hooksPath .githooks` で pre-push フックとして自動で回る（`docs/research/DEV_SETUP.md` §6）。**失敗する状態を main に push しない**。`--no-verify` は使わない
 
