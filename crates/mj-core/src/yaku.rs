@@ -7,8 +7,8 @@
 //! `double_wind_pair_fu`・`rinshan_tsumo_fu`、`calls.kuitan`、`kita.north_as_meld`・`dora_per_kita`、
 //! `yakuman.composite`・`double_special`、`dora.*`。
 
-use crate::agari::{self, Decomp, Set};
-use crate::rules::{NorthAsMeld, Rules};
+use crate::agari::{self, Decomp, Forms, Set};
+use crate::rules::{ExtraYakuman, NorthAsMeld, Rules};
 use crate::tile::{KindCounts, NUM_KINDS, TileKind};
 use crate::wall::dora_kinds_from_indicator;
 
@@ -132,6 +132,18 @@ pub enum Yaku {
     Aka,
     Ura,
     Kita,
+    // 段 F1-2（2026-12-14）。`Dora` の位置（学習の役の答えの幅）を変えないよう、ここに足す
+    /// 4 枚使いの七対子の足す翻（`yaku.chiitoi_quads`）
+    ChiitoiQuads,
+    /// 赤 7（ドラ、`dora.red_seven_han`）
+    RedSeven,
+    /// 虹 7（ドラ、`dora.rainbow_seven_han`）
+    RainbowSeven,
+    // 足した役満（`yaku.extra_yakuman`）
+    ChiitoiThreeQuads,
+    SevensDoukou,
+    Daisharin,
+    ManzuHonitsu,
 }
 
 impl Yaku {
@@ -189,11 +201,21 @@ impl Yaku {
             Aka => "aka",
             Ura => "ura",
             Kita => "kita",
+            ChiitoiQuads => "chiitoi_quads",
+            RedSeven => "red_seven",
+            RainbowSeven => "rainbow_seven",
+            ChiitoiThreeQuads => "chiitoi_three_quads",
+            SevensDoukou => "sevens_doukou",
+            Daisharin => "daisharin",
+            ManzuHonitsu => "manzu_honitsu",
         }
     }
 
     pub fn is_dora(self) -> bool {
-        matches!(self, Yaku::Dora | Yaku::Aka | Yaku::Ura | Yaku::Kita)
+        matches!(
+            self,
+            Yaku::Dora | Yaku::Aka | Yaku::Ura | Yaku::Kita | Yaku::RedSeven | Yaku::RainbowSeven
+        )
     }
 }
 
@@ -343,12 +365,38 @@ struct Ctx<'a, 'b> {
     w: &'b WinInput<'a>,
     /// 抜いた牌の種類ごとの枚数（表示牌でドラになった分を数える）
     nuki: &'b KindCounts,
+    /// 赤 7・虹 7 の枚数（段 F1-2）
+    extra: &'b WinExtra,
+    forms: Forms,
+    /// ドラを数える牌の種類ごとの枚数（手牌・副露。7m を 9m と読んでも読む前の牌で数える、Q-A16）
+    dora_counts: KindCounts,
     closed: bool,
     yakuhai_pair_fu: [u8; NUM_KINDS],
 }
 
+/// 手牌と副露の牌の種類ごとの枚数
+fn counts_with_sets(hand: &KindCounts, sets: &[OpenSet]) -> KindCounts {
+    let mut c = *hand;
+    for s in sets {
+        if matches!(s.kind, OpenKind::Chi) {
+            for d in 0..3 {
+                c[s.tile.index() + d] += 1;
+            }
+        } else {
+            c[s.tile.index()] += if s.is_kan() { 4 } else { 3 };
+        }
+    }
+    c
+}
+
 impl<'a, 'b> Ctx<'a, 'b> {
-    fn new(w: &'b WinInput<'a>, nuki: &'b KindCounts) -> Self {
+    fn new(
+        w: &'b WinInput<'a>,
+        nuki: &'b KindCounts,
+        extra: &'b WinExtra,
+        forms: Forms,
+        dora_counts: KindCounts,
+    ) -> Self {
         let closed = w.sets.iter().all(|s| !s.is_open());
         let mut yakuhai_pair_fu = [0u8; NUM_KINDS];
         for k in [HAKU, HATSU, CHUN] {
@@ -368,31 +416,32 @@ impl<'a, 'b> Ctx<'a, 'b> {
         Self {
             w,
             nuki,
+            extra,
+            forms,
+            dora_counts,
             closed,
             yakuhai_pair_fu,
         }
     }
 
-    /// 手牌・副露・抜き北のすべての牌の種類ごとの枚数（ドラを数える用）
+    /// 手牌・副露のすべての牌の種類ごとの枚数（7m を 9m と読んだ後の牌。役満の判定に使う）
     fn all_counts(&self) -> KindCounts {
-        let mut c = self.w.hand;
-        for s in self.w.sets {
-            let n = if s.is_kan() { 4 } else { 3 };
-            if matches!(s.kind, OpenKind::Chi) {
-                for d in 0..3 {
-                    c[s.tile.index() + d] += 1;
-                }
-            } else {
-                c[s.tile.index()] += n;
-            }
+        counts_with_sets(&self.w.hand, self.w.sets)
+    }
+
+    /// 七対子形か（4 枚使いは `yaku.chiitoi_quads` のとき。`w.hand` は読み替えた後の手）
+    fn is_chiitoi(&self) -> bool {
+        if self.forms.is_plain() {
+            agari::is_chiitoi(&self.w.hand)
+        } else {
+            self.forms.is_chiitoi_reading(&self.w.hand)
         }
-        c
     }
 
     fn dora_items(&self) -> Vec<YakuItem> {
         let rules = self.w.rules;
         let manzu = rules.tiles.manzu;
-        let c = self.all_counts();
+        let c = self.dora_counts;
         let count_for = |inds: &[TileKind]| -> (u8, u8) {
             let mut n = 0u8;
             let mut pulled = 0u8;
@@ -428,6 +477,26 @@ impl<'a, 'b> Ctx<'a, 'b> {
                 han: kita,
                 yakuman: 0,
             });
+        }
+        for (y, n, per) in [
+            (
+                Yaku::RedSeven,
+                self.extra.red_sevens,
+                rules.dora.red_seven_han,
+            ),
+            (
+                Yaku::RainbowSeven,
+                self.extra.rainbow_sevens,
+                rules.dora.rainbow_seven_han,
+            ),
+        ] {
+            if n * per > 0 {
+                out.push(YakuItem {
+                    yaku: y,
+                    han: n * per,
+                    yakuman: 0,
+                });
+            }
         }
         if self.w.riichi != RiichiKind::None && rules.dora.ura {
             let (ura, un) = count_for(self.w.ura_indicators);
@@ -530,12 +599,21 @@ impl<'a, 'b> Ctx<'a, 'b> {
             }
         }
         // 七対子
-        if self.closed && w.sets.is_empty() && agari::is_chiitoi(&w.hand) {
+        if self.closed && w.sets.is_empty() && self.is_chiitoi() {
             let mut items = vec![YakuItem {
                 yaku: Yaku::Chiitoitsu,
                 han: 2,
                 yakuman: 0,
             }];
+            // 4 枚使いの種類ごとに `yaku.chiitoi_quads`（Q-B3）
+            let quads = w.hand.iter().filter(|&&n| n == 4).count() as u8;
+            if quads > 0 {
+                items.push(YakuItem {
+                    yaku: Yaku::ChiitoiQuads,
+                    han: quads * w.rules.yaku.chiitoi_quads,
+                    yakuman: 0,
+                });
+            }
             items.extend(self.flush_terminal_yaku_chiitoi());
             items.extend(situ.iter().copied());
             consider(self.finish(items, &dora, 25));
@@ -734,11 +812,12 @@ impl<'a, 'b> Ctx<'a, 'b> {
         let has_honor = all_tiles.iter().any(|&k| k >= 27);
         let all_have_yaochu = blocks.iter().all(block_has_yaochu) && is_yaochu(pair);
         let any_seq = blocks.iter().any(|b| b.shuntsu);
+        let yh = w.rules.yaku.han;
         if all_have_yaochu && any_seq {
             if has_honor {
-                add(Yaku::Chanta, 2, 1);
+                add(Yaku::Chanta, yh.chanta_closed, yh.chanta_open);
             } else {
-                add(Yaku::Junchan, 3, 2);
+                add(Yaku::Junchan, yh.junchan_closed, yh.junchan_open);
             }
         }
         // 一気通貫
@@ -778,7 +857,7 @@ impl<'a, 'b> Ctx<'a, 'b> {
         }
         // 混老頭
         if all_tiles.iter().all(|&k| is_yaochu(k)) && has_honor && !any_seq {
-            add(Yaku::Honroutou, 2, 2);
+            add(Yaku::Honroutou, yh.honroutou_closed, yh.honroutou_open);
         }
         // 混一色・清一色
         if single_suit(&all_tiles).is_some() {
@@ -807,7 +886,7 @@ impl<'a, 'b> Ctx<'a, 'b> {
         }
         let has_honor = tiles.iter().any(|&k| k >= 27);
         if tiles.iter().all(|&k| is_yaochu(k)) && has_honor {
-            add(Yaku::Honroutou, 2);
+            add(Yaku::Honroutou, self.w.rules.yaku.han.honroutou_closed);
         }
         if single_suit(&tiles).is_some() {
             if has_honor {
@@ -876,12 +955,53 @@ impl<'a, 'b> Ctx<'a, 'b> {
             });
             return found;
         }
+        // 足した役満（`yaku.extra_yakuman`、段 F1-2）
+        let extra = &w.rules.yaku.extra_yakuman;
+        if self.closed && w.sets.is_empty() && self.is_chiitoi() {
+            if extra.contains(&ExtraYakuman::ChiitoiThreeQuads)
+                && w.hand.iter().filter(|&&n| n == 4).count() == 3
+            {
+                found.push(ym(Yaku::ChiitoiThreeQuads, 1));
+            }
+            if extra.contains(&ExtraYakuman::Daisharin)
+                && kinds.iter().all(|&k| k < 27)
+                && single_suit(&kinds).is_some()
+            {
+                found.push(ym(Yaku::Daisharin, 1));
+            }
+        }
+        if extra.contains(&ExtraYakuman::ManzuHonitsu)
+            && kinds.iter().any(|&k| k < 9)
+            && kinds.iter().any(|&k| k >= 27)
+            && kinds.iter().all(|&k| !(9..27).contains(&k))
+        {
+            found.push(ym(Yaku::ManzuHonitsu, 1));
+        }
         if !agari::is_standard_agari(&w.hand) {
             // 七対子形（字一色だけがありうる）
             if kinds.iter().all(|&k| k >= 27) {
                 found.push(ym(Yaku::Tsuuiisou, 1));
             }
             return found;
+        }
+        // 7 の三色同刻（分解ごと。副露の刻子・槓子も、Q-B8）
+        if extra.contains(&ExtraYakuman::SevensDoukou) {
+            let open_trip = |k: usize| {
+                w.sets
+                    .iter()
+                    .any(|s| s.kind != OpenKind::Chi && s.tile.index() == k)
+            };
+            let sevens = [6usize, 15, 24];
+            let any = agari::decompose(&w.hand).iter().any(|d| {
+                sevens.iter().all(|&k| {
+                    open_trip(k)
+                        || d.sets
+                            .contains(&Set::Koutsu(TileKind::new(k as u8).expect("7")))
+                })
+            });
+            if any {
+                found.push(ym(Yaku::SevensDoukou, 1));
+            }
         }
         // 形によらない役満
         if kinds.iter().all(|&k| k >= 27) {
@@ -980,16 +1100,72 @@ pub fn evaluate(w: &WinInput) -> Option<WinResult> {
 /// [`evaluate`] と同じで、抜いた牌の種類ごとの枚数を渡す（段 F1-1c、`kita.tiles`。合計は `w.kita`）。
 /// [`evaluate`] は抜いた牌を全部北とみなす
 pub fn evaluate_nuki(w: &WinInput, nuki: &KindCounts) -> Option<WinResult> {
+    evaluate_ext(
+        w,
+        &WinExtra {
+            nuki: *nuki,
+            ..WinExtra::default()
+        },
+    )
+}
+
+/// [`WinInput`] に足す和了の情報（段 F1-2）。`WinInput` は今の形のまま残す
+#[derive(Debug, Clone, Copy)]
+pub struct WinExtra {
+    /// 抜いた牌の種類ごとの枚数（合計は `WinInput::kita`）
+    pub nuki: KindCounts,
+    /// 手・副露の赤 7・虹 7 の枚数（ロンの和了牌も含む）
+    pub red_sevens: u8,
+    pub rainbow_sevens: u8,
+}
+
+impl Default for WinExtra {
+    fn default() -> Self {
+        WinExtra {
+            nuki: [0; NUM_KINDS],
+            red_sevens: 0,
+            rainbow_sevens: 0,
+        }
+    }
+}
+
+/// [`evaluate_nuki`] に赤 7・虹 7 を足したもの。和了の形のルール（[`Forms`]）に従い、
+/// 7 を 9 と読む読み方（手牌・副露・和了牌）を全部試して、点数の最も高いものを返す（FS §2、Q-A7）。
+/// ドラは読み替える前の牌で数える（Q-A16）
+pub fn evaluate_ext(w: &WinInput, x: &WinExtra) -> Option<WinResult> {
     let closed = w.sets.iter().all(|s| !s.is_open()) && w.sets.is_empty();
-    if !agari::is_agari(&w.hand, closed) {
+    let forms = Forms::of(w.rules);
+    if !forms.is_agari(&w.hand, closed) {
         return None;
     }
-    // 段 F1-2：形に使えない牌・国士無双だけの牌を含む手は和了にしない（`tiles.dead`・`kokushi_only`）。
-    // 7 の読み替え・4 枚使いの七対子でだけ和了形になる手の役は、次の区切りで数える（今は上の判定で和了にならない）
-    if !agari::Forms::of(w.rules).is_agari(&w.hand, closed) {
-        return None;
+    let dora_counts = counts_with_sets(&w.hand, w.sets);
+    if forms.is_plain() {
+        return Ctx::new(w, &x.nuki, x, forms, dora_counts).evaluate();
     }
-    Ctx::new(w, nuki).evaluate()
+    let mut best: Option<WinResult> = None;
+    for hand in forms.readings(&w.hand) {
+        if !forms.is_agari_reading(&hand, closed) {
+            continue;
+        }
+        for sets in forms.set_readings(w.sets) {
+            for win in forms.win_readings(w.win_tile, &hand) {
+                let w2 = WinInput {
+                    hand,
+                    win_tile: win,
+                    sets: &sets,
+                    ..w.clone()
+                };
+                if let Some(r) = Ctx::new(&w2, &x.nuki, x, forms, dora_counts).evaluate()
+                    && best
+                        .as_ref()
+                        .is_none_or(|b| (r.base, r.han, r.fu) > (b.base, b.han, b.fu))
+                {
+                    best = Some(r);
+                }
+            }
+        }
+    }
+    best
 }
 
 #[cfg(test)]

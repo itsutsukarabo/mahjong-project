@@ -1181,3 +1181,65 @@ tests = ["mj-core::only_kokushi_can_ron_a_pulled_tile", "mj-core::a_hand_that_ca
 key = "kita.ron_on_kita_hands"
 value = "kokushi_only"
 tests = ["mj-core::only_kokushi_can_ron_a_pulled_tile", "mj-core::a_hand_that_cannot_ron_the_pulled_tile_does_not_become_furiten"]
+
+# 段 F1-2 の 2 つ目の区切り（2026-12-14）：役（crates/mj-core/tests/f12_yaku.rs）
+
+[[case]]
+key = "yaku.han.chanta_closed"
+value = "*"
+tests = ["mj-core::chanta_junchan_honroutou_han_follow_the_keys"]
+
+[[case]]
+key = "yaku.han.chanta_open"
+value = "*"
+tests = ["mj-core::chanta_junchan_honroutou_han_follow_the_keys"]
+
+[[case]]
+key = "yaku.han.junchan_closed"
+value = "*"
+tests = ["mj-core::chanta_junchan_honroutou_han_follow_the_keys"]
+
+[[case]]
+key = "yaku.han.junchan_open"
+value = "*"
+tests = ["mj-core::chanta_junchan_honroutou_han_follow_the_keys"]
+
+[[case]]
+key = "yaku.han.honroutou_closed"
+value = "*"
+tests = ["mj-core::chanta_junchan_honroutou_han_follow_the_keys"]
+
+[[case]]
+key = "yaku.han.honroutou_open"
+value = "*"
+tests = ["mj-core::chanta_junchan_honroutou_han_follow_the_keys"]
+
+[[case]]
+key = "yaku.extra_yakuman"
+value = "chiitoi_three_quads"
+tests = ["mj-core::extra_yakuman_follow_the_key"]
+
+[[case]]
+key = "yaku.extra_yakuman"
+value = "sevens_doukou"
+tests = ["mj-core::extra_yakuman_follow_the_key"]
+
+[[case]]
+key = "yaku.extra_yakuman"
+value = "daisharin"
+tests = ["mj-core::extra_yakuman_follow_the_key"]
+
+[[case]]
+key = "yaku.extra_yakuman"
+value = "manzu_honitsu"
+tests = ["mj-core::extra_yakuman_follow_the_key"]
+
+[[case]]
+key = "dora.red_seven_han"
+value = "*"
+tests = ["mj-core::red_and_rainbow_seven_han_follow_the_keys", "mj-core::red_and_rainbow_sevens_reach_the_win_from_the_engine", "mj-core::seven_read_as_nine_counts_the_same_dora"]
+
+[[case]]
+key = "dora.rainbow_seven_han"
+value = "*"
+tests = ["mj-core::red_and_rainbow_seven_han_follow_the_keys", "mj-core::red_and_rainbow_sevens_reach_the_win_from_the_engine", "mj-core::seven_read_as_nine_counts_the_same_dora"]

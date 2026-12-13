@@ -371,6 +371,21 @@ impl Player {
         self.marked[..3].iter().sum::<u8>() + in_melds
     }
 
+    /// 手牌・副露の赤 7・虹 7 の枚数（段 F1-2）
+    fn seven_marks(&self) -> (u8, u8) {
+        let melds = |v: Variant| {
+            self.melds
+                .iter()
+                .flat_map(|m| m.tiles.iter())
+                .filter(|t| t.variant() == v && t.kind().num() == Some(7))
+                .count() as u8
+        };
+        (
+            self.marked[3..6].iter().sum::<u8>() + melds(Variant::Red),
+            self.marked[6..9].iter().sum::<u8>() + melds(Variant::Rainbow),
+        )
+    }
+
     /// 手牌・副露にある種類 k の枚数
     fn held(&self, k: usize) -> u8 {
         self.c[k]
@@ -926,7 +941,15 @@ impl Kyoku {
             aka,
             kita: p.kita,
         };
-        let r = yaku::evaluate_nuki(&w, &p.nuki)?;
+        // 赤 7・虹 7（ロンの和了牌は手に入っていないので足す）
+        let (red, rainbow) = p.seven_marks();
+        let is7 = |v: Variant| !tsumo && win.variant() == v && win.kind().num() == Some(7);
+        let extra = yaku::WinExtra {
+            nuki: p.nuki,
+            red_sevens: red + u8::from(is7(Variant::Red)),
+            rainbow_sevens: rainbow + u8::from(is7(Variant::Rainbow)),
+        };
+        let r = yaku::evaluate_ext(&w, &extra)?;
         if !self.rules.calls.atozuke && !p.closed() && !self.all_waits_have_yaku(seat, hand, win) {
             return None;
         }

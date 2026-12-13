@@ -15,12 +15,25 @@ def test_rules_ext_is_separate_from_policy():
         # 2026-12-14（段 F1-2）：形に使えない牌（1m・3m・5m）・国士無双だけの牌（1m）・7 を 9 と読む色（m）が tiles の位置に、4 枚使いの七対子が yaku の位置（draws の後）に入る
         assert keys == ["tiles.manzu=ones_sevens_fi_ba", "tiles.red_sevens.m", "tiles.red_sevens.p", "tiles.red_sevens.s", "tiles.rainbow_sevens.m",
                         "tiles.rainbow_sevens.p", "tiles.rainbow_sevens.s", "tiles.pocchi", *["tiles.dead"] * 3, "tiles.kokushi_only", "tiles.seven_as_nine", "wall.layout", "wall.layout", "wall.rinshan_tiles",
-                        "wall.kan_dora_column_drawn", "wall.kan_dora_column_drawn", "wall.haitei_on_last_rinshan", "calls.kan_on_haitei", "kita.on_haitei", "kita.discardable",
+                        "wall.kan_dora_column_drawn", "wall.kan_dora_column_drawn", "wall.haitei_on_last_rinshan", "calls.kan_on_haitei",
+                        # 2026-12-14（段 F1-2 の 2 つ目）：赤 7・虹 7 の翻が dora の位置に
+                        "dora.red_seven_han", "dora.rainbow_seven_han", "kita.on_haitei", "kita.discardable",
                         # 2026-12-13（段 F1-1c、D-171）：抜きドラの牌（N・1m・3m・5m）、補充のツモの扱い、抜いた牌へのロンができる手
-                        *["kita.tiles"] * 4, *["kita.replacement_draw"] * 2, *["kita.ron_on_kita_hands"] * 2, "yaku.chiitoi_quads"]
-        assert list(env.rules_ext) == [0.0] * 8 + [0.0] * 5 + [1.0, 0.0, 0.0, 1.0, 0.0, 0.0] + [0.0, 0.0, 1.0] + [1.0, 0.0, 0.0, 0.0] + [1.0, 0.0] + [1.0, 0.0] + [0.0]
+                        *["kita.tiles"] * 4, *["kita.replacement_draw"] * 2, *["kita.ron_on_kita_hands"] * 2, "yaku.chiitoi_quads",
+                        # 同じく、混全帯么九・純全帯么九・混老頭の翻（門前・副露）と足した役満 4 つが yaku の位置に
+                        "yaku.han.chanta_closed", "yaku.han.chanta_open", "yaku.han.junchan_closed", "yaku.han.junchan_open",
+                        "yaku.han.honroutou_closed", "yaku.han.honroutou_open", *["yaku.extra_yakuman"] * 4]
+        ext = list(env.rules_ext)
+        assert len(ext) == len(keys) == 43
+        assert ext[:33] == [0.0] * 8 + [0.0] * 5 + [1.0, 0.0, 0.0, 1.0, 0.0, 0.0] + [0.0] * 3 + [0.0, 1.0] + [1.0, 0.0, 0.0, 0.0] + [1.0, 0.0] + [1.0, 0.0] + [0.0]
+        # 翻の上書きの既定（今の翻）：混全帯么九 2・1、純全帯么九 3・2、混老頭 2・2。同じ翻は同じ値、足した役満はどれも 0
+        han = dict(zip(keys[33:39], ext[33:39]))
+        assert han["yaku.han.chanta_closed"] == han["yaku.han.junchan_open"] == han["yaku.han.honroutou_closed"] == han["yaku.han.honroutou_open"]
+        assert 0 < han["yaku.han.chanta_open"] < han["yaku.han.chanta_closed"] < han["yaku.han.junchan_closed"]
+        assert ext[39:] == [0.0] * 4
     env = mj_py.VecEnv(rules="tenhou-sanma", num_tables=1, seed=0, overrides="[kita]\non_haitei = true\ndiscardable = false")
-    assert list(env.rules_ext)[19:22] == [0.0, 1.0, 0.0]
+    ext = list(env.rules_ext)
+    assert [ext[19], ext[22], ext[23]] == [0.0, 1.0, 0.0]
     assert env.policy_dim == 441
 
 

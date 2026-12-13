@@ -190,7 +190,7 @@ fn fever_forms() -> Forms {
 }
 
 fn no_quads() -> Rules {
-    fever_with("[yaku]\nchiitoi_quads = 0")
+    fever_with("[yaku]\nchiitoi_quads = 0\nextra_yakuman = []")
 }
 
 #[test]

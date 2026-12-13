@@ -239,11 +239,51 @@ impl SevenSuit {
 }
 
 /// G'. 役（段 F1-2 で足した区画。ないときは足す前の動作の値で読む。[`ADDED_KEYS`]）
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct YakuRules {
     /// 4 枚使いの七対子：同じ種類 4 枚を 2 組に数え、その種類 1 つごとに足す翻。0 なら 4 枚使いは七対子にならない（足す前の動作）
     pub chiitoi_quads: u8,
+    /// 役ごとの翻の上書き（門前・副露。Q-B1）。既定は今の翻
+    pub han: YakuHan,
+    /// 足した役満（FS §3 の特殊役）。足す前の動作は空
+    pub extra_yakuman: Vec<ExtraYakuman>,
+}
+
+/// 混全帯么九・純全帯么九・混老頭の翻（門前・副露。Q-B1「必ずカスタマイズできるように」）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct YakuHan {
+    pub chanta_closed: u8,
+    pub chanta_open: u8,
+    pub junchan_closed: u8,
+    pub junchan_open: u8,
+    pub honroutou_closed: u8,
+    pub honroutou_open: u8,
+}
+
+impl Default for YakuHan {
+    /// 今の翻（天鳳三麻・雀魂三麻）
+    fn default() -> Self {
+        YakuHan {
+            chanta_closed: 2,
+            chanta_open: 1,
+            junchan_closed: 3,
+            junchan_open: 2,
+            honroutou_closed: 2,
+            honroutou_open: 2,
+        }
+    }
+}
+
+rule_enum! {
+    /// 足せる役満（段 F1-2。FS §3 の特殊役）
+    ExtraYakuman {
+        ChiitoiThreeQuads = "chiitoi_three_quads" => "4 枚使いが 3 種類の七対子（`yaku.chiitoi_quads` が 1 以上のときだけ）",
+        SevensDoukou = "sevens_doukou" => "7 の三色同刻（7m・7p・7s の刻子・槓子。ポン・明槓でもよい、Q-B8）",
+        Daisharin = "daisharin" => "大車輪：門前の清一色の七対子（数牌 1 色。4 枚使いも）",
+        ManzuHonitsu = "manzu_honitsu" => "萬子の混一色：萬子と字牌だけで、萬子と字牌を 1 枚以上ずつ（字一色は含まない、Q-B7）。鳴いてもよい（Q-A19）",
+    }
 }
 
 rule_enum! {
@@ -388,6 +428,12 @@ pub struct DoraRules {
     /// この項目のない牌譜（2026-12-03 より前）は false として読む（そのときのエンジンは加槓の時点で一発を消していた）
     #[serde(default)]
     pub ippatsu_on_chankan: bool,
+    /// 2026-12-14（段 F1-2）：赤 7 の 1 枚あたりの翻（フィーバーは 1、FA）。足す前の動作は 0
+    #[serde(default)]
+    pub red_seven_han: u8,
+    /// 2026-12-14（段 F1-2）：虹 7 の 1 枚あたりの翻（フィーバーは 1、FA）。足す前の動作は 0
+    #[serde(default)]
+    pub rainbow_seven_han: u8,
 }
 
 rule_enum! {
@@ -519,6 +565,13 @@ pub const ADDED_KEYS: &[(&str, &str)] = &[
     ("tiles.kokushi_only", "[]"),
     ("tiles.seven_as_nine", "[]"),
     ("yaku.chiitoi_quads", "0"),
+    (
+        "yaku.han",
+        r#"{"chanta_closed":2,"chanta_open":1,"junchan_closed":3,"junchan_open":2,"honroutou_closed":2,"honroutou_open":2}"#,
+    ),
+    ("yaku.extra_yakuman", "[]"),
+    ("dora.red_seven_han", "0"),
+    ("dora.rainbow_seven_han", "0"),
     // 持ち時間（D-168、2026-12-12）。3 つとも足す前の値なら、牌譜には `time` の区画も書かない
     ("time.enabled", "false"),
     ("time.per_action", "0.0"),
@@ -832,6 +885,15 @@ impl Rules {
             .any(|x| t.dead.iter().any(|d| d.kind() == x.kind()))
         {
             errs.push("tiles.dead and tiles.kokushi_only must not share a tile".into());
+        }
+        let ex = &self.yaku.extra_yakuman;
+        if ex.iter().enumerate().any(|(i, x)| ex[..i].contains(x)) {
+            errs.push("yaku.extra_yakuman has a value twice".into());
+        }
+        if ex.contains(&ExtraYakuman::ChiitoiThreeQuads) && self.yaku.chiitoi_quads == 0 {
+            errs.push(
+                "yaku.extra_yakuman chiitoi_three_quads needs yaku.chiitoi_quads >= 1".into(),
+            );
         }
         if !t.seven_as_nine.is_empty() && t.manzu != Manzu::OnesSevensFiBa {
             errs.push(

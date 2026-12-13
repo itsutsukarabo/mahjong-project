@@ -551,6 +551,53 @@ impl Forms {
             })
     }
 
+    /// 読み替えた後の手（[`Self::readings`] の 1 つ）が和了形か。国士無双だけの牌があれば国士無双だけ
+    pub fn is_agari_reading(&self, c: &KindCounts, closed: bool) -> bool {
+        if Self::has(c, self.dead) {
+            return false;
+        }
+        if Self::has(c, self.kokushi_only) {
+            return closed && is_kokushi(c);
+        }
+        is_standard_agari(c) || (closed && (self.chiitoi(c) || is_kokushi(c)))
+    }
+
+    /// 読み替えた後の手の七対子形（4 枚使いは `yaku.chiitoi_quads` のとき）
+    pub fn is_chiitoi_reading(&self, c: &KindCounts) -> bool {
+        self.chiitoi(c)
+    }
+
+    /// 副露の読み方：7 の刻子・槓子を 9 の刻子・槓子と読むか（副露の 3・4 枚は同じ読み方）
+    pub fn set_readings(&self, sets: &[crate::yaku::OpenSet]) -> Vec<Vec<crate::yaku::OpenSet>> {
+        let mut out = vec![sets.to_vec()];
+        for (i, s) in sets.iter().enumerate() {
+            if s.kind != crate::yaku::OpenKind::Chi && self.sevens & (1 << s.tile.index()) != 0 {
+                let nine = TileKind::new(s.tile.index() as u8 + 2).expect("9");
+                out = out
+                    .into_iter()
+                    .flat_map(|v| {
+                        let mut w = v.clone();
+                        w[i].tile = nine;
+                        [v, w]
+                    })
+                    .collect();
+            }
+        }
+        out
+    }
+
+    /// 和了牌の読み方：7 なら、読み替えた手に 7 が残っていれば 7、9 があれば 9
+    pub fn win_readings(&self, win: TileKind, hand: &KindCounts) -> Vec<TileKind> {
+        if self.sevens & (1 << win.index()) == 0 {
+            return vec![win];
+        }
+        let nine = TileKind::new(win.index() as u8 + 2).expect("9");
+        [win, nine]
+            .into_iter()
+            .filter(|k| hand[k.index()] > 0)
+            .collect()
+    }
+
     /// 7 を 9 として読める種類か（流し満貫・流し役満の么九牌の数え方にも使う。D-171）
     pub fn is_yaochu_tile(&self, k: TileKind) -> bool {
         k.is_terminal_or_honor() || self.sevens & (1 << k.index()) != 0

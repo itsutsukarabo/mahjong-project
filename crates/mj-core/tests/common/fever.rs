@@ -58,6 +58,11 @@ kokushi_only = ['1m']
 seven_as_nine = ['m']
 [yaku]
 chiitoi_quads = 4
+han = { chanta_closed = 4, chanta_open = 2, junchan_closed = 6, junchan_open = 4, honroutou_closed = 4, honroutou_open = 4 }
+extra_yakuman = ['chiitoi_three_quads', 'sevens_doukou', 'daisharin', 'manzu_honitsu']
+[dora]
+red_seven_han = 1
+rainbow_seven_han = 1
 [kita]
 tiles = ['1m', '3m', '5m']
 ";

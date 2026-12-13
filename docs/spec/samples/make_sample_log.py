@@ -65,6 +65,8 @@ ADDED_KEYS = [("calls.kan_on_haitei", False), ("kita.on_haitei", False), ("kita.
               ("wall.haitei_on_last_rinshan", False),
               # 段 F1-2（2026-12-14）
               ("tiles.dead", []), ("tiles.kokushi_only", []), ("tiles.seven_as_nine", []), ("yaku.chiitoi_quads", 0),
+              ("yaku.han", {"chanta_closed": 2, "chanta_open": 1, "junchan_closed": 3, "junchan_open": 2, "honroutou_closed": 2, "honroutou_open": 2}),
+              ("yaku.extra_yakuman", []), ("dora.red_seven_han", 0), ("dora.rainbow_seven_han", 0),
               # 持ち時間（D-168、2026-12-12）
               ("time.enabled", False), ("time.per_action", 0.0), ("time.reserve", 0.0)]
 

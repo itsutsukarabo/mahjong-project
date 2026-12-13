@@ -91,6 +91,8 @@ kan_ura = true                           # M4「槓ドラ/槓裏あり」
 kan_dora_timing = "ankan_immediate_after_pass" # M4「暗槓は即乗り、明槓/加槓は後めくり（打牌後または続く槓の直前）」＋オーナー確認（2026-11-28）回答C（ロンされたら乗らない）
 kan_dora_on_kita = true                  # オーナー確認（2026-11-28）（天鳳三麻と同じ）
 ippatsu_on_chankan = true                # オーナー確認（2026-12-03）D-090（天鳳三麻と同じ）
+red_seven_han = 0                        # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
+rainbow_seven_han = 0                    # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
 
 [kita]
 mode = "nukidora"                        # M2（抜き北を前提とした説明）
@@ -134,6 +136,8 @@ noten_declaration = false                # オーナー確認（2026-11-28）質
 
 [yaku]
 chiitoi_quads = 0                        # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
+han = { chanta_closed = 2, chanta_open = 1, junchan_closed = 3, junchan_open = 2, honroutou_closed = 2, honroutou_open = 2 }  # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
+extra_yakuman = []                       # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
 
 [yakuman]
 composite = true                         # M4「役満の複合あり」

@@ -96,6 +96,19 @@ fn every_play_item_is_in_rules_or_rules_ext_but_not_both() {
         "tiles.kokushi_only",
         "tiles.seven_as_nine",
         "yaku.chiitoi_quads",
+        // 2026-12-14（段 F1-2 の 2 つ目）：赤 7・虹 7 の翻、混全帯么九・純全帯么九・混老頭の翻（門前・副露）、足した役満（4 つ）
+        "dora.red_seven_han",
+        "dora.rainbow_seven_han",
+        "yaku.han.chanta_closed",
+        "yaku.han.chanta_open",
+        "yaku.han.junchan_closed",
+        "yaku.han.junchan_open",
+        "yaku.han.honroutou_closed",
+        "yaku.han.honroutou_open",
+        "yaku.extra_yakuman",
+        "yaku.extra_yakuman",
+        "yaku.extra_yakuman",
+        "yaku.extra_yakuman",
     ]
     .iter()
     .map(|s| s.to_string())
@@ -146,6 +159,13 @@ fn presets_rules_section_is_unchanged_and_rules_ext_holds_the_added_keys() {
                     "kita.tiles" | "kita.replacement_draw" | "kita.ron_on_kita_hands" if first => {
                         1.0
                     }
+                    // 段 F1-2：混全帯么九・純全帯么九・混老頭の今の翻（整数は 10 で割る）
+                    "yaku.han.chanta_open" => 0.1,
+                    "yaku.han.chanta_closed"
+                    | "yaku.han.junchan_open"
+                    | "yaku.han.honroutou_closed"
+                    | "yaku.han.honroutou_open" => 0.2,
+                    "yaku.han.junchan_closed" => 0.3,
                     _ => 0.0,
                 }
             })

@@ -9,7 +9,7 @@
 - テスト対応表：`fixtures/rules/coverage.toml`。下の「値」の行ごとに、その分岐を確かめるテストを対応付ける（数値の項目は1つ以上）
 - 「打ち方」：打ち方に効く項目（RL の観測のルール設定に入れる。D-042）。全項目に必須の印（`Item::play`）で、付け忘れはコンパイルエラーになる
 
-項目数：**128**、テスト対応表の行数（項目 × 値）：**235**
+項目数：**137**、テスト対応表の行数（項目 × 値）：**247**
 
 ## A. 対局の形（`table`）
 
@@ -113,6 +113,8 @@
 | `dora.kan_dora_timing` | カンドラをめくる時機 | 列挙 | `ankan_immediate`：暗槓はその場でめくる（即乗り）。大明槓・加槓は嶺上ツモの後の打牌（または次の槓）でめくる（後めくり）<br>`all_immediate`：どの槓もその場でめくる<br>`all_delayed`：どの槓も嶺上ツモの後の打牌（または次の槓）でめくる<br>`ankan_immediate_after_pass`：暗槓はその場でめくる（即乗り）。大明槓・加槓は嶺上ツモの後の打牌が通った後（ロンがなかった場合。ロンされたらめくらない）、または次の槓の前にめくる | `"ankan_immediate_after_pass"` | 効く | `dora.kan_dora`<br>`dora.kan_dora_on_kita` |
 | `dora.kan_dora_on_kita` | 北抜きと後めくりのカンドラ<br>北抜きへのロンの判定の後（ロンされたらめくらない）。嶺上開花（槓の直後の嶺上ツモで和了）では、どちらの値でもその槓のカンドラはめくらない | 真偽値 | `true`：大明槓・加槓の後、打牌の前に北抜きをしたら、北抜きの補充の嶺上牌をツモる直前に、残っている後めくりのカンドラをめくる<br>`false`：北抜きではめくらない（打牌が通った後か、次の槓の前まで待つ） | `true` | 効く | `dora.kan_dora_timing`<br>`kita.mode` |
 | `dora.ippatsu_on_chankan` | 加槓への槍槓の一発<br>暗槓（国士無双の槍槓）と北抜き（`kita.ippatsu_on_kita_ron`）は別の項目 | 真偽値 | `true`：立直者が一発の巡目のうちに、他家の加槓を槍槓したら一発が付く（加槓が一発を消すのは、加槓が通った後）<br>`false`：加槓の時点で一発が消えるので、加槓への槍槓に一発は付かない | `true` | 効く | `dora.ippatsu`<br>`kita.ippatsu_on_kita_ron` |
+| `dora.red_seven_han` | 赤 7 の翻<br>赤 7（`tiles.red_sevens`）1 枚あたりの翻（ドラ）。表示牌のドラと重なれば足す（Q-B13）。7m を 9m と読んでも同じ（Q-A16）。2026-12-14 に足した（段 F1-2）。足す前の動作は 0 | 整数 | 0〜13（翻） | `0` | 効く | `tiles.red_sevens.m`<br>`dora.rainbow_seven_han` |
+| `dora.rainbow_seven_han` | 虹 7 の翻<br>虹 7（`tiles.rainbow_sevens`）1 枚あたりの翻（ドラ）。表示牌のドラと重なれば足す（Q-B13）。7m を 9m と読んでも同じ（Q-A16）。2026-12-14 に足した（段 F1-2）。足す前の動作は 0 | 整数 | 0〜13（翻） | `0` | 効く | `tiles.rainbow_sevens.m`<br>`dora.red_seven_han` |
 
 ## D. 北（`kita`）
 
@@ -165,6 +167,13 @@
 | キー | 名前 | 型 | 取りうる値と意味 | 既定値 | 打ち方 | 関連項目 |
 |---|---|---|---|---|---|---|
 | `yaku.chiitoi_quads` | 4 枚使いの七対子<br>同じ種類の 4 枚を七対子の 2 組に数え、その種類 1 つごとにこの翻を七対子の 2 翻に足す。0 なら 4 枚使いは七対子にならない。2026-12-14 に足した（段 F1-2）。足す前の動作は 0 | 整数 | 0〜13（翻） | `0` | 効く | `tiles.seven_as_nine` |
+| `yaku.han.chanta_closed` | 混全帯么九の翻（門前）<br>混全帯么九の門前の翻（Q-B1「必ずカスタマイズできるように」）。2026-12-14 に足した（段 F1-2）。足す前の動作は 2 | 整数 | 0〜13（翻） | `2` | 効く | `yaku.han.chanta_open` |
+| `yaku.han.chanta_open` | 混全帯么九の翻（副露）<br>混全帯么九の副露の翻（Q-B1「必ずカスタマイズできるように」）。2026-12-14 に足した（段 F1-2）。足す前の動作は 1 | 整数 | 0〜13（翻） | `1` | 効く | `yaku.han.chanta_closed` |
+| `yaku.han.junchan_closed` | 純全帯么九の翻（門前）<br>純全帯么九の門前の翻（Q-B1「必ずカスタマイズできるように」）。2026-12-14 に足した（段 F1-2）。足す前の動作は 3 | 整数 | 0〜13（翻） | `3` | 効く | `yaku.han.junchan_open` |
+| `yaku.han.junchan_open` | 純全帯么九の翻（副露）<br>純全帯么九の副露の翻（Q-B1「必ずカスタマイズできるように」）。2026-12-14 に足した（段 F1-2）。足す前の動作は 2 | 整数 | 0〜13（翻） | `2` | 効く | `yaku.han.junchan_closed` |
+| `yaku.han.honroutou_closed` | 混老頭の翻（門前）<br>混老頭の門前の翻（Q-B1「必ずカスタマイズできるように」）。2026-12-14 に足した（段 F1-2）。足す前の動作は 2 | 整数 | 0〜13（翻） | `2` | 効く | `yaku.han.honroutou_open` |
+| `yaku.han.honroutou_open` | 混老頭の翻（副露）<br>混老頭の副露の翻（Q-B1「必ずカスタマイズできるように」）。2026-12-14 に足した（段 F1-2）。足す前の動作は 2 | 整数 | 0〜13（翻） | `2` | 効く | `yaku.han.honroutou_closed` |
+| `yaku.extra_yakuman` | 足した役満<br>FS §3 の特殊役（どれも役満）。`chiitoi_three_quads` は `yaku.chiitoi_quads` が 1 以上のときだけ。2026-12-14 に足した（段 F1-2）。足す前の動作は空 | 列挙の集合 | `chiitoi_three_quads`：4 枚使いが 3 種類の七対子（`yaku.chiitoi_quads` が 1 以上のときだけ）<br>`sevens_doukou`：7 の三色同刻（7m・7p・7s の刻子・槓子。ポン・明槓でもよい、Q-B8）<br>`daisharin`：大車輪：門前の清一色の七対子（数牌 1 色。4 枚使いも）<br>`manzu_honitsu`：萬子の混一色：萬子と字牌だけで、萬子と字牌を 1 枚以上ずつ（字一色は含まない、Q-B7）。鳴いてもよい（Q-A19） | `[]` | 効く | `yaku.chiitoi_quads`<br>`tiles.seven_as_nine` |
 
 ## G. 役満（`yakuman`）
 
