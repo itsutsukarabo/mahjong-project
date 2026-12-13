@@ -344,8 +344,16 @@ fn replacement_draw_inherits_the_original_draw() {
 #[test]
 fn pulling_at_haitei_then_winning_on_the_replacement_is_haitei() {
     // ツモ山 59 枚の最後（58）は席 1（58 を 3 で割った余り 1）
-    for (value, haitei, rinshan) in [("inherit", true, false), ("rinshan", false, true)] {
-        let r = fever_with(&format!("[kita]\nreplacement_draw = '{value}'"));
+    // (補充の扱い, `wall.haitei_on_last_rinshan`, 海底摸月, 嶺上開花)。キーは嶺上牌として扱うツモだけに効く（D-171 の 8）
+    for (value, key, haitei, rinshan) in [
+        ("inherit", true, true, false),
+        ("inherit", false, true, false),
+        ("rinshan", false, false, true),
+        ("rinshan", true, true, true),
+    ] {
+        let r = fever_with(&format!(
+            "[kita]\nreplacement_draw = '{value}'\n[wall]\nhaitei_on_last_rinshan = {key}"
+        ));
         let last = pile_len(&r) - 1;
         assert_eq!((pile_len(&r), last % 3), (59, 1));
         let mut k = Setup::new(r, [J1, TENPAI, J2])
@@ -360,8 +368,8 @@ fn pulling_at_haitei_then_winning_on_the_replacement_is_haitei() {
         act(&mut k, 1, "kita:5m");
         act(&mut k, 1, "tsumo");
         let y = yaku_of(&k);
-        assert_eq!(y.contains(&Yaku::Haitei), haitei, "{value}");
-        assert_eq!(y.contains(&Yaku::Rinshan), rinshan, "{value}");
+        assert_eq!(y.contains(&Yaku::Haitei), haitei, "{value} {key}");
+        assert_eq!(y.contains(&Yaku::Rinshan), rinshan, "{value} {key}");
     }
 }
 
