@@ -73,7 +73,7 @@ fn check(rules: Rules, games: u64) -> Seen {
                             // 聴牌の候補の欄（win_outlook）のダマの列は、待ちごとの win_now を見えない枚数で重み付けした平均と同じ
                             if !riichi {
                                 let way = loser.map_or(0, |l| usize::from((l + n - d.seat) % n));
-                                let o = v.win_outlook(&rules, &t, &h).expect("tenpai");
+                                let o = v.win_outlook(&rules, &t, &h, false).expect("tenpai");
                                 let unseen = v.unseen();
                                 let now = ranks(&t.scores)[usize::from(d.seat)];
                                 let (mut ws, mut up, mut ends, mut rank) = (0f32, 0f32, 0f32, 0f32);

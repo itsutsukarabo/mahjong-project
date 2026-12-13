@@ -19,6 +19,9 @@ use mj_core::tile::{KindCounts, NUM_KINDS, Tile, TileKind};
 use mj_core::wall::{dora_kinds_from_indicator, tile_multiset};
 use mj_core::yaku::{OpenKind, OpenSet};
 
+mod x;
+pub use x::{ACT_X, ACT_X_PER, ACT_X_SLOTS, ObservationX, STATE_X, TILE_X, TILE_X_PER};
+
 const NORTH: usize = 30;
 const UNKNOWN_TILE: i16 = 37;
 const NO_TILE: i16 = 38;
@@ -593,6 +596,8 @@ impl Observer {
         };
         let ti = |t: Tile| tile_index(t) as i16;
         for v in view {
+            st.token_red.push(token_red(v));
+            st.track_x(v);
             match v {
                 ViewEvent::Start {
                     bakaze,
@@ -833,6 +838,12 @@ impl Observer {
                     st.visible[indicator.kind().index()] += 1;
                     push([ev::DORA, 0, ti(*indicator), 0, 0], &mut tokens);
                 }
+            }
+            // OBS_V2：自分の打牌の後と配牌の 13 枚形の待ち（エンジンと同じ時に作る）
+            match v {
+                ViewEvent::Start { .. } => st.own_waits = st.waits13(),
+                ViewEvent::Discard { actor, .. } if *actor == seat => st.own_waits = st.waits13(),
+                _ => {}
             }
         }
         (st, tokens)
@@ -1166,6 +1177,97 @@ struct State {
     yakuhai: Vec<u8>,
     /// 最後に切られた牌の種類（大明槓の候補の牌。D-101）
     last_discard: Option<TileKind>,
+    /// OBS_V2：最後に牌を切った（北を抜いた・加槓した）席と、その牌（ロンの候補の牌）
+    last_actor: Option<u8>,
+    last_tile: Option<Tile>,
+    /// OBS_V2：局の始めの持ち点・供託（`game::after_kyoku` に渡す局の始めの状態）
+    start_scores: Vec<i32>,
+    start_kyotaku: u32,
+    /// OBS_V2：席ごとの副露（暗槓・加槓を含む）と抜いた北の牌の種類ごとの枚数、その赤の枚数
+    meld_tiles: Vec<KindCounts>,
+    meld_red: Vec<u8>,
+    /// OBS_V2：最後のイベントを当てる前の `doujun`・`passed`（その牌への判断の時点のフリテンは、その牌を数えない）
+    doujun_prev: Vec<u64>,
+    passed_prev: Vec<u64>,
+    /// OBS_V2：自分の最後の打牌の後（と配牌）の 13 枚形の待ち（エンジンの `waits` と同じ時に作る。フリテンの欄に使う）
+    own_waits: u64,
+    /// OBS_V2：トークンごとの「手から出した赤の枚数」（ポン・チー・大明槓・暗槓・加槓。ほかは 0。`events` と同じ位置）
+    token_red: Vec<i16>,
+}
+
+/// OBS_V2：トークンの「手から出した赤の枚数」
+fn token_red(v: &ViewEvent) -> i16 {
+    let red = |ts: &[Tile]| ts.iter().filter(|t| t.is_red()).count() as i16;
+    match v {
+        ViewEvent::Call { consumed, .. } => red(consumed),
+        ViewEvent::Ankan {
+            consumed: Some(c), ..
+        } => red(c),
+        ViewEvent::Kakan { tile, .. } => i16::from(tile.is_red()),
+        _ => 0,
+    }
+}
+
+impl State {
+    /// 自分の手の待ち（13 枚形のとき。ほかは 0）
+    fn waits13(&self) -> u64 {
+        let total: u32 = self.own.iter().map(|&x| u32::from(x)).sum();
+        if total % 3 != 1 {
+            return 0;
+        }
+        agari::waits(
+            &self.own,
+            self.own_sets.iter().all(|x| x.kind == OpenKind::Ankan),
+        )
+    }
+
+    /// OBS_V2 の欄のための記録（今の観測の欄には使わない）
+    fn track_x(&mut self, v: &ViewEvent) {
+        self.doujun_prev.clone_from(&self.doujun);
+        self.passed_prev.clone_from(&self.passed);
+        match v {
+            ViewEvent::Start {
+                scores, kyotaku, ..
+            } => {
+                self.start_scores = scores.clone();
+                self.start_kyotaku = *kyotaku;
+            }
+            ViewEvent::Discard { actor, tile, .. } => {
+                self.last_actor = Some(*actor);
+                self.last_tile = Some(*tile);
+            }
+            ViewEvent::Call {
+                actor,
+                tile,
+                consumed,
+                ..
+            } => {
+                let a = usize::from(*actor);
+                for t in consumed.iter().chain(std::iter::once(tile)) {
+                    self.meld_tiles[a][t.kind().index()] += 1;
+                    self.meld_red[a] += u8::from(t.is_red());
+                }
+            }
+            ViewEvent::Ankan {
+                actor,
+                consumed: Some(c),
+            } => {
+                let a = usize::from(*actor);
+                for t in c {
+                    self.meld_tiles[a][t.kind().index()] += 1;
+                    self.meld_red[a] += u8::from(t.is_red());
+                }
+            }
+            ViewEvent::Kakan { actor, tile } | ViewEvent::Kita { actor, tile } => {
+                let a = usize::from(*actor);
+                self.meld_tiles[a][tile.kind().index()] += 1;
+                self.meld_red[a] += u8::from(tile.is_red());
+                self.last_actor = Some(*actor);
+                self.last_tile = Some(*tile);
+            }
+            _ => {}
+        }
+    }
 }
 
 /// 役牌の副露の事実のビット（[`YAKUHAI_FACTS`]）：牌の種類 k をポン・槓した席 actor に付く役牌。自風は親から数えた席の風
@@ -1250,6 +1352,16 @@ impl State {
             riichi_accepted: 0,
             tsumo_only: vec![0; n],
             yakuhai: vec![0; n],
+            last_actor: None,
+            last_tile: None,
+            start_scores: vec![0; n],
+            start_kyotaku: 0,
+            meld_tiles: vec![[0; NUM_KINDS]; n],
+            meld_red: vec![0; n],
+            token_red: Vec::new(),
+            doujun_prev: vec![0; n],
+            passed_prev: vec![0; n],
+            own_waits: 0,
         }
     }
 

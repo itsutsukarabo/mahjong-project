@@ -474,12 +474,14 @@ impl SeatView {
     }
 
     /// 13 枚形の手 `hand` が聴牌のとき、道（ツモ、相対の席 1〜3 のロン）× （ダマ・立直）ごとの順位の条件（OBS_V2_PLAN §2.4）。
-    /// 並びは [道][立直か]。いない席の道と、門前でないときの立直は 0。聴牌でなければ None
+    /// 並びは [道][立直か]。いない席の道と、門前でないとき・もう立直しているときの立直の列は 0。
+    /// `riichi_now`：もう立直している（ダマの列を、立直の役あり・新しい供託なしで数える）。聴牌でなければ None
     pub fn win_outlook(
         &self,
         rules: &Rules,
         t: &TableView,
         hand: &KindCounts,
+        riichi_now: bool,
     ) -> Option<[[RankStats; 2]; WIN_WAYS]> {
         let waits = agari::waits(hand, self.closed);
         if waits == 0 {
@@ -507,7 +509,7 @@ impl SeatView {
                 _ => continue,
             };
             for riichi in [false, true] {
-                if riichi && !self.closed {
+                if riichi && (!self.closed || riichi_now) {
                     continue;
                 }
                 let (mut wsum, mut acc) = (0f32, RankStats::default());
@@ -517,7 +519,7 @@ impl SeatView {
                         continue;
                     }
                     wsum += c;
-                    match self.win_eval(rules, hand, w, loser.is_none(), riichi, 0) {
+                    match self.win_eval(rules, hand, w, loser.is_none(), riichi || riichi_now, 0) {
                         Some(r) => {
                             let (scores, ends, rk) =
                                 Self::settle_win(rules, t, loser, r.base, riichi);
@@ -673,6 +675,18 @@ impl SeatView {
                 .sum();
         }
         Some(look)
+    }
+}
+
+impl Kyoku {
+    /// 席 `seat` のフリテン（OBS_V2 の観測の欄の答え。テストだけが使う）：[河、同巡の見逃し、立直後の見逃し]
+    pub fn furiten_flags(&self, seat: u8) -> [bool; 3] {
+        let p = &self.players[usize::from(seat)];
+        [
+            p.waits & p.discard_mask != 0,
+            p.furiten_temp,
+            p.furiten_riichi,
+        ]
     }
 }
 
