@@ -4,10 +4,14 @@
 // - MJ_PW_PORT_OFFSET：配信のテスト（web/apps/stream/tests/*.spec.ts）が自分で起動するサーバーの番号に足す数（既定 0）。
 //   配信のテストの番号は 5190〜7499（始まりの番号＋worker の番号）。対戦のセッションは 10000（15190〜17499：Chrome が通さない番号も、
 //   Windows が取っておく番号〔netsh int ipv4 show excludedportrange〕もない）
-// 使わない番号：4173（配信のセッションの Playwright）・4190（オーナーの確かめ）・4191（対戦のセッションの確かめ）・5180・8790・8791（配信）
+// 使わない番号（CLAUDE.md「全部のセッションに共通の決まり」のポート）：4173（配信のセッションの Playwright）・4190〜4193（対戦の確かめ）・5180・8790〜8793（配信）。
+// 例外：MJ_PW_PORT=4192 は対戦のセッションの Playwright の番号なので通す（GAME_UI §8.5）
 
 /** 手で使う番号（ここに当たる値は断る） */
-const RESERVED = [4173, 4190, 4191, 5180, 8790, 8791];
+const RESERVED = [4173, 4190, 4191, 4192, 4193, 5180, 8790, 8791, 8792, 8793];
+
+/** MJ_PW_PORT に限って通す番号：既定の 4173 と、対戦のセッションの 4192 */
+const PW_ALLOWED = [4173, 4192];
 
 const int = (name: string, fallback: number): number => {
   const raw = process.env[name];
@@ -20,7 +24,7 @@ const int = (name: string, fallback: number): number => {
 /** 牌譜再生・対戦の画面を出すサーバーの番号（MJ_PW_PORT、既定 4173） */
 export function pwPort(): number {
   const p = int("MJ_PW_PORT", 4173);
-  if (p !== 4173 && (p < 1024 || p > 65535 || RESERVED.includes(p))) throw new Error(`MJ_PW_PORT=${p} is out of range or reserved (${RESERVED.join(", ")})`);
+  if (!PW_ALLOWED.includes(p) && (p < 1024 || p > 65535 || RESERVED.includes(p))) throw new Error(`MJ_PW_PORT=${p} is out of range or reserved (${RESERVED.join(", ")})`);
   return p;
 }
 

@@ -34,7 +34,7 @@ describe("ports", () => {
   });
 
   it("refuses numbers used by hand, out of range, or not integers", () => {
-    for (const p of ["4190", "4191", "5180", "8790", "8791", "80", "70000", "41.5", "x"]) {
+    for (const p of ["4173.5", "4190", "4191", "4193", "5180", "8790", "8791", "8792", "8793", "80", "70000", "41.5", "x"]) {
       process.env.MJ_PW_PORT = p;
       expect(() => pwPort(), p).toThrow();
     }
@@ -43,9 +43,11 @@ describe("ports", () => {
       process.env.MJ_PW_PORT_OFFSET = o;
       expect(() => portOffset(), o).toThrow();
     }
-    // ずらした先が手で使う番号に当たるときも断る（5190 + 3600 = 8790）
-    process.env.MJ_PW_PORT_OFFSET = "3600";
-    expect(() => testPort(5190, 0)).toThrow();
+    // ずらした先が手で使う番号に当たるときも断る（5190 + 3600 = 8790、5190 + 3603 = 8793）
+    for (const [base, worker, off] of [[5190, 0, "3600"], [5190, 2, "3600"], [5190, 3, "3600"], [5190, 0, "3603"]] as const) {
+      process.env.MJ_PW_PORT_OFFSET = off;
+      expect(() => testPort(base, worker), `${base}+${worker}+${off}`).toThrow();
+    }
     process.env.MJ_PW_PORT_OFFSET = "60000";
     expect(() => testPort(7490, 0)).toThrow();
   });
