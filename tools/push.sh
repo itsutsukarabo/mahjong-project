@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # main への push の順番待ち（オーナー 2026-12-13）。使い方は docs/research/DEV_SETUP.md §6。
 #   bash tools/push.sh [--name セッションの名前] [--dry-run] [触ったファイル・フォルダ...]
-# 鍵を取る → 最新を取り込む（rebase）→ 差分の確かめ → 検査（tools/check.sh）→ push → 鍵を返す。
+# 番号札を取って並ぶ → 鍵を取る → 最新を取り込む（rebase）→ 差分の確かめ → 検査（tools/check.sh）→ push → 鍵を返す。
+# 鍵は着いた順（オーナー 2026-12-14）：$LOCK.queue/ に着いた時刻の札を置き、生きている札のうち一番前の人だけが鍵を取りに行く。
 set -uo pipefail
 
 LOCK="${MJ_PUSH_LOCK:-$HOME/.mj-push-lock}" # リポジトリの外。同じ PC の全部のセッションで共通
 POLL="${MJ_PUSH_POLL:-15}"                  # 待つ間隔（秒）
 STALE="${MJ_PUSH_STALE:-2400}"              # これを過ぎて残っている鍵は、持ち主が生きていなければ外す（秒）
 TRIES=3                                     # 鍵を使わない push に先を越されたときの、やり直しの上限
-TOKEN="" CHILD="" RC=0
+QUEUE="$LOCK.queue"                          # 番号札の置き場（札の名前は着いた時刻〔ナノ秒、19 桁〕-PID）
+TOKEN="" CHILD="" RC=0 TICKET=""
 
 say() { echo "[push $(date +%T)] $*"; }
 die() { say "止まります：$*"; exit 1; }
@@ -28,8 +30,59 @@ alive() {
 }
 
 release() {
+  drop_ticket
   [ -n "$TOKEN" ] && [ "$(field token)" = "$TOKEN" ] && rm -rf "$LOCK" && say "鍵を返しました"
   TOKEN=""
+}
+
+# 番号札を置く（書いてから名前を付けるので、ほかの人が書きかけの札を読むことはない）
+take_ticket() {
+  local id
+  [ -d "$(dirname "$LOCK")" ] || die "鍵の場所がありません：$LOCK"
+  mkdir "$QUEUE" 2>/dev/null || [ -d "$QUEUE" ] || die "番号札の場所を作れません：$QUEUE"
+  id="$(date +%s%N)-$(my_pid)"
+  printf 'pid=%s\nname=%s\ndir=%s\ntime=%s\n' "$(my_pid)" "$NAME" "$PWD" "$(date '+%F %T')" >"$QUEUE/.$id" &&
+    mv "$QUEUE/.$id" "$QUEUE/$id" || die "番号札を置けません：$QUEUE"
+  TICKET="$QUEUE/$id"
+}
+
+drop_ticket() {
+  [ -n "$TICKET" ] && rm -f "$TICKET"
+  TICKET=""
+}
+
+# 札を着いた順に（名前の時刻は桁が同じなので、文字の順＝時刻の順）
+tickets() { ls "$QUEUE" 2>/dev/null | LC_ALL=C sort; }
+
+# 自分より前の、一番前の生きている札（なければ空）。持ち主が死んでいる札は消す（誰が消してもよい）
+ahead() {
+  local f pid
+  for f in $(tickets); do
+    [ "$QUEUE/$f" = "$TICKET" ] && return 0
+    pid="$(sed -n 's/^pid=//p' "$QUEUE/$f" 2>/dev/null)"
+    if [ -n "$pid" ] && ! alive "$pid"; then
+      rm -f "$QUEUE/$f" && say "持ち主のいない番号札を消しました（$f）" >&2 # 標準出力は札の名前だけ
+      continue
+    fi
+    [ -e "$QUEUE/$f" ] || continue # 待つ間にほかが消した
+    echo "$f"
+    return 0
+  done
+}
+
+# 前の人がいなくなるまで待つ（同じ前の人を待つ間は、1 分に 1 回だけ知らせる）
+wait_turn() {
+  local t0 last="" f n mins me="${TICKET##*/}"
+  t0=$(date +%s)
+  while f="$(ahead)" && [ -n "$f" ]; do
+    mins=$((($(date +%s) - t0) / 60))
+    if [ "$last" != "$f $mins" ]; then
+      last="$f $mins"
+      n=$(tickets | awk -v me="$me" '$0 == me { exit } { c++ } END { print c + 0 }')
+      say "順番を待っています（$mins 分）。前に $n 人、先頭：$(sed -n 's/^name=//p' "$QUEUE/$f" 2>/dev/null)（PID ${f##*-}）"
+    fi
+    run sleep "$POLL"
+  done
 }
 
 # プロセスとその子孫の PID（深い方から）。pgrep がなければ自分だけ
@@ -80,6 +133,8 @@ break_stale() {
 
 acquire() {
   local t0 last="" token pid since age who state
+  take_ticket
+  wait_turn
   t0=$(date +%s)
   while ! mkdir "$LOCK" 2>/dev/null; do
     [ -d "$(dirname "$LOCK")" ] || die "鍵の場所がありません：$LOCK"
@@ -109,6 +164,7 @@ acquire() {
   TOKEN="$$-$RANDOM$RANDOM-$(date +%s)"
   printf 'token=%s\nname=%s\ndir=%s\npid=%s\nsince=%s\ntime=%s\n' \
     "$TOKEN" "$NAME" "$PWD" "$(my_pid)" "$(date +%s)" "$(date '+%F %T')" >"$LOCK/owner"
+  drop_ticket # 鍵を取ったら札は要らない（次の人が鍵の前で待つ）
   say "鍵を取りました（$NAME）"
 }
 

@@ -34,6 +34,7 @@ BASH = find_bash()
 class Repos:
     def __init__(self, tmp):
         self.tmp, self.lock, self.check_log = tmp, tmp / "lock", tmp / "check.log"
+        self.queue = tmp / "lock.queue"
         # pre-push フックの中から回ると GIT_DIR などが渡ってくる。残すと本物のリポジトリに触るので、必ず外す
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "MJ_PUSH_"))}
         if sys.platform == "win32":
@@ -125,7 +126,7 @@ def test_two_at_once_one_waits_and_both_get_pushed(repos):
     first, second = log[0][1], log[2][1]
     waited = dict(zip("ab", (o for _, o in outs)))[second]
     assert "待っています" in waited and f"session-{first}" in waited
-    assert not repos.lock.exists()
+    assert not repos.lock.exists() and tickets(repos) == []
 
 
 def test_failed_check_returns_the_lock_and_does_not_push(repos):
@@ -213,3 +214,79 @@ def test_conflict_with_main_stops_and_restores_the_branch(repos):
     assert rc != 0 and "ぶつかりました" in out, out
     assert repos.git(a, "rev-parse", "HEAD") == head and repos.git(a, "status", "--porcelain") == ""
     assert not repos.lock.exists()
+
+
+def tickets(repos):
+    return sorted(p.name for p in repos.queue.iterdir()) if repos.queue.exists() else []
+
+
+def stop_all(ps):
+    # 落ちたテストが、鍵を待ち続ける push.sh を残さない（Windows はツリーごと）
+    for p in ps:
+        if p.poll() is None:
+            if sys.platform == "win32":
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True)
+            else:
+                p.kill()
+            p.wait()
+
+
+def live_owner():
+    return subprocess.Popen([BASH, "-c", "read x"], stdin=subprocess.PIPE)
+
+
+def test_three_staggered_push_in_arrival_order(repos):
+    # 鍵を持つ人がいる間に c・a・b の順に着く。鍵が空いたら、着いた順に 1 人ずつ検査して push する（名前の順や先着の競争ではない）
+    owner, ps = live_owner(), []
+    try:
+        repos.put_lock(owner.pid, age=60)
+        for name in "cab":
+            r = repos.clone(name)
+            repos.commit(r, f"f{name}")
+            ps.append(repos.start(r, "--name", f"session-{name}"))
+            until(lambda: len(tickets(repos)) == len(ps), f"ticket of {name}")
+            time.sleep(1.5)  # 前の人の札と時刻がはっきり違う
+        until(lambda: "順番を待っています" in ps[2].out.read_text(encoding="utf-8"), "b waits its turn")
+        out_b = ps[2].out.read_text(encoding="utf-8")
+        assert "前に 2 人" in out_b and "先頭：session-c" in out_b, out_b
+        shutil.rmtree(repos.lock)  # 持ち主が返した
+        outs = [repos.finish(p) for p in ps]
+    finally:
+        owner.communicate(b"\n")
+        stop_all(ps)
+    assert [rc for rc, _ in outs] == [0, 0, 0], outs
+    log = [line.split()[:2] for line in repos.check_log.read_text().splitlines()]
+    assert [x[0] for x in log] == ["start", "end"] * 3
+    assert [x[1] for x in log[::2]] == list("cab")
+    assert {"fc", "fa", "fb"} <= repos.files()
+    assert tickets(repos) == [] and not repos.lock.exists()
+
+
+def test_stopped_while_waiting_leaves_no_ticket(repos):
+    a = repos.clone("a")
+    repos.commit(a, "fa")
+    owner = live_owner()
+    try:
+        repos.put_lock(owner.pid, age=60)
+        q = repos.queue.as_posix()
+        code = f'bash tools/push.sh & p=$!; until [ -n "$(ls {q} 2>/dev/null)" ]; do sleep 0.2; done; sleep 1; kill -TERM $p; wait $p; echo "rc=$?"'
+        r = subprocess.run([BASH, "-c", code], cwd=a, env=repos.env, capture_output=True, text=True, encoding="utf-8", timeout=120)
+        assert "rc=143" in r.stdout, r.stdout + r.stderr
+        assert tickets(repos) == []
+        # 人の鍵には触らない
+        assert (repos.lock / "owner").read_text(encoding="utf-8").startswith("token=old")
+    finally:
+        owner.communicate(b"\n")
+    assert "fa" not in repos.files()
+
+
+def test_ticket_of_a_dead_process_is_removed(repos):
+    # 強制終了などで残った札（持ち主の PID が死んでいる）は、後の人が消して進む。生きている人の札の後ろには並ぶ
+    a = repos.clone("a")
+    repos.commit(a, "fa")
+    repos.queue.mkdir()
+    dead = dead_pid()
+    (repos.queue / f"0000000000000000001-{dead}").write_text(f"pid={dead}\nname=gone\n", encoding="utf-8", newline="\n")
+    rc, out = repos.finish(repos.start(a))
+    assert rc == 0 and "持ち主のいない番号札を消しました" in out, out
+    assert "fa" in repos.files() and tickets(repos) == []
