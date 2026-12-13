@@ -1,6 +1,7 @@
 // 対戦モード（段 G1・G3、docs/spec/GAME_UI.md・GAME_PROTOCOL.md）：人が手前の席で、RuleBot か学習したモデル（ONNX）の 2 人と打つ。
 // 局を進めるのは Worker の中のエンジン（@mj/engine/game）。画面は受け取った卓の状態（人の席から見てよいものだけ）を
-// 牌譜再生画面と同じ部品（@mj/render-2d・@mj/table-model）で描き、受け取った選択肢から人に選ばせて送り返すだけ（原則1）。
+// 固定レイアウトの部品（@mj/render-2d の renderFixed・@mj/table-overlay。GAME_UI §9.10）で描き、受け取った選択肢から人に選ばせて送り返すだけ（原則1）。
+// 画面は 1920×1080 の 1 枚で、窓に合わせて全体を同じ倍率にする（./layout.ts）。
 // URL の引数（テスト・確かめる用）：seed（牌山の種 0x…）、seat（人の席）、botdelay（0 で相手の待ちなし、数なら打牌の後も相手の手番もその ms。なければ決まった範囲の乱数：GAME_UI §9.7）、
 // anim（0 でアニメーションを切る）、hideseed（伏せた手牌のでたらめな位置の種）、
 // autostart（1 で相手を選ぶ窓を出さずに始める）、opp1・opp2（下家・上家の打ち手：rulebot かモデルの id）、sel1・sel2（greedy／sample）
@@ -9,13 +10,12 @@ import { GameClient, newGameConfig, randomHex } from "@mj/engine/game";
 import { DEFAULT_PACING, type Pacing } from "@mj/engine/pacing";
 import type { GameConfig, GameLength, GameMessage, GameUpdate, ModelCheck, OpponentSpec } from "@mj/engine/game-protocol";
 import type { GameEnd, ReplayMeta, TableView } from "@mj/log-types";
-import { Flashes, type FlashUse, WIND_JA, captureRects, chooseLayout, computeMetrics, css, ensureTileSprite, playCues, prepareTiles, render } from "@mj/render-2d";
+import { Flashes, type FlashUse, WIND_JA, captureRects, applyStates, css, ensureTileSprite, fixedAnchors, playCues, prepareTiles, renderFixed, type FixedScreen, type TileStates } from "@mj/render-2d";
 import { type AutoSettings, type BandMode, type DrawnUse, autoAction, cuesBetween, gameButtons, slotAction } from "@mj/table-model";
+import { placeOverlays } from "@mj/table-overlay";
+import { HINT, ROWS, actionRects, arrange, fitScreen, placeAtRect, screenName } from "./layout";
 
 const params = new URLSearchParams(location.search);
-/** 手牌と晒した牌の置き方（REPLAY_UI §3.1、2026-12-12）：?handblock=ends で前の形、?meldfit=kan で案 A（既定は 1 つのかたまり・案 B：
- * 2026-12-12 オーナーの決定。配信・牌譜再生と同じ。GAME_UI §2.1） */
-const BLOCK = { handBlock: params.get("handblock") === "ends" ? "ends" : "center", meldFit: params.get("meldfit") === "kan" ? "kan" : "pon" } as const;
 const NAMES = { human: "あなた", opponent: "RuleBot" };
 /** 学習したモデルの写しの置き場所（web/scripts/copy-models.mjs が写す。git には入れない） */
 const MODEL_BASE = new URL("models/", location.href).href;
@@ -38,7 +38,7 @@ document.head.append(style);
 ensureTileSprite();
 const tilesReady = prepareTiles(params.get("tiles")).catch((e: unknown) => console.warn("tiles", e));
 
-const client = new GameClient();
+let client = connect();
 const flashes = new Flashes();
 
 /** 今の対局 */
@@ -60,11 +60,10 @@ let drawing = false;
 let sent: string[] = [];
 let rejected: string[] = [];
 
-const settings = (): AutoSettings => ({
-  autoWin: $<HTMLInputElement>("autoWin").checked,
-  noCalls: $<HTMLInputElement>("noCalls").checked,
-  autoDiscard: $<HTMLInputElement>("autoDiscard").checked,
-});
+/** 自動の設定（上から順に auto-0〜3 の場所。§9.8）。自動北抜きは動きを作る段（S1-1e）まで押せない */
+const AUTO = ["autoWin", "noCalls", "autoDiscard", "autoNuki"] as const;
+const isOn = (id: (typeof AUTO)[number]) => $(id).getAttribute("aria-checked") === "true";
+const settings = (): AutoSettings => ({ autoWin: isOn("autoWin"), noCalls: isOn("noCalls"), autoDiscard: isOn("autoDiscard") });
 
 function showError(e: unknown): void {
   $("error").textContent = e ? String(e instanceof Error ? e.message : e) : "";
@@ -92,7 +91,7 @@ function meta(): ReplayMeta {
     game_id: gs?.game_id ?? config?.game_id ?? "",
     visibility: gs?.visibility ?? "",
     num_players: 3,
-    players: (gs?.players ?? []).map((p) => p.name),
+    players: (gs?.players ?? []).map((p) => screenName(p.name)),
     kyokus,
     game_end: ge ?? null,
   } as ReplayMeta;
@@ -115,37 +114,55 @@ const roundName = (v: TableView) => `${WIND_JA[v.bakaze] ?? v.bakaze}${v.kyoku}�
 
 const human = () => config?.human_seat ?? 0;
 
+/** 描いた画面（手がかりの点・重ねる表示の矩形）と、全体の倍率 */
+let painted: FixedScreen | null = null;
+let scale = 1;
+
+/** 窓の大きさに合わせ、枠だけで場所が決まる部品（自動の設定・設定・退出・終わりの帯）を置く */
+function fit(): void {
+  scale = fitScreen($("screen"));
+  const anchors = fixedAnchors();
+  const { rects } = placeOverlays(anchors, ROWS);
+  AUTO.forEach((id, i) => placeAtRect($(id), rects[`auto-${i}`]!));
+  placeAtRect($("settings"), rects.settings!);
+  placeAtRect($("exit"), rects.exit!);
+  placeAtRect($("end"), actionRects(anchors, 0).rest);
+}
+
 /** 卓を描く。animate なら前の時点からの差で牌を動かす */
 function draw(animate: boolean): void {
-  const v = states[shown];
-  if (!v || !config) return;
+  const raw = states[shown];
+  if (!raw || !config) return;
+  const v: TableView = { ...raw, seats: raw.seats.map((s) => ({ ...s, name: screenName(s.name) })) };
   const host = $("table");
-  const kind = chooseLayout(window.innerWidth, window.innerHeight);
-  const metrics = computeMetrics(host.clientWidth, host.clientHeight, 3, kind, BLOCK);
   const before = animate && animOn ? captureRects(host) : null;
   const m = meta();
-  render(host, v, {
-    devMode: false,
-    viewSeat: human(),
-    metrics,
-    meta: m,
-    ai: { show: false, annotation: null, mode: null, otherSeats: [], loaded: false },
-    showResult: !!v.result && !closedResult,
-    // 対局の終わり（局の結果の窓を閉じた後）：順位・点数・精算（ウマ・オカを含む。牌譜の game_end のまま）
-    showGameEnd: over && shown === states.length - 1 && (closedResult || !v.result),
-    // 段位はまだないので、どの席にも「段位 —」を出さない
-    rankless: [0, 1, 2],
-    ankanDrawn: ankanDrawn(v),
-    tsumogiriDim: "flash",
-    onCloseResult: () => {
-      closedResult = true;
-      draw(false);
+  painted = renderFixed(
+    host,
+    v,
+    {
+      devMode: false,
+      viewSeat: human(),
+      meta: m,
+      showResult: !!v.result && !closedResult,
+      // 対局の終わり（局の結果の窓を閉じた後）：順位・点数・精算（ウマ・オカを含む。牌譜の game_end のまま）
+      showGameEnd: over && shown === states.length - 1 && (closedResult || !v.result),
+      // 段位はまだないので、どの席にも「段位 —」を出さない
+      rankless: [0, 1, 2],
+      ankanDrawn: ankanDrawn(v),
+      tsumogiriDim: "flash",
+      scale,
+      onCloseResult: () => {
+        closedResult = true;
+        draw(false);
+      },
     },
-  });
+    ROWS,
+  );
   if (before) {
     const prev = states[shown - 1];
     // 局が替わったら前の局との差では動かさない
-    playCues(host, before, cuesBetween(prev && prev.kyoku_idx === v.kyoku_idx ? prev : null, v, { hidden: (x) => x !== human(), seed: hideSeed, use: useAt(v) }), { duration: MOVE_MS });
+    playCues(host, before, cuesBetween(prev && prev.kyoku_idx === v.kyoku_idx ? prev : null, v, { hidden: (x) => x !== human(), seed: hideSeed, use: useAt(v) }), { duration: MOVE_MS, scale });
   }
   flashes.apply(host, v);
   wireBand();
@@ -211,6 +228,7 @@ function send(action: string): void {
 
 /** 帯の区画を押して打牌（立直・北抜きのときは、その牌を選ぶ） */
 function wireBand(): void {
+  const marks: TileStates = {};
   // 局の間（「次の局へ」を待っている間）は、次の局の選択肢が来ていても押させない
   const turn = !!choices && !drawing && waitingNext === null;
   document.body.dataset.turn = turn ? "1" : "0";
@@ -218,28 +236,49 @@ function wireBand(): void {
     const a = turn ? slotAction(choices!, slot.dataset.action!, bandMode) : null;
     slot.dataset.enabled = a ? "1" : "0";
     slot.onclick = a ? () => send(a) : null;
+    // 押せる牌は下の線が光り、押せない牌は暗い（見せ方は render-2d の states）
+    const key = slot.querySelector<HTMLElement>("[data-key]")?.dataset.key;
+    if (turn && key) marks[key] = a ? "selectable" : "dimmed";
   }
+  applyStates($("table"), marks);
 }
 
-function showControls(): void {
+/** アクションの段に、ボタンを右づめで置く（左から順に渡す）。案内の文は段の空いた所 */
+function showActions(buttons: HTMLButtonElement[], hint = ""): void {
   const bar = $("controls");
-  bar.replaceChildren();
+  bar.replaceChildren(...buttons);
+  $("hint").textContent = hint;
+  const { buttons: rects, rest } = actionRects(painted?.anchors ?? fixedAnchors(), buttons.length);
+  buttons.forEach((b, i) => placeAtRect(b, rects[i]!));
+  placeAtRect($("hint"), rest);
+}
+
+const button = (label: string, onclick: () => void, data: Record<string, string> = {}): HTMLButtonElement => {
+  const b = Object.assign(document.createElement("button"), { textContent: label, onclick, className: label.length > 5 ? "long" : "" });
+  Object.assign(b.dataset, data);
+  return b;
+};
+
+function showControls(): void {
   if (waitingNext !== null) {
     // 局の間：結果の窓（点数の移動・今の点数）を見せ、「次の局へ」で進む
     status("局の終わり");
-    const b = Object.assign(document.createElement("button"), { id: "nextKyoku", textContent: "次の局へ" });
-    b.onclick = () => nextKyoku();
-    bar.append(b);
+    const b = button("次の局へ", nextKyoku);
+    b.id = "nextKyoku";
+    showActions([b]);
     wireBand();
     return;
   }
   if (over) {
     status("終局");
+    showActions([]);
+    wireBand();
     showEnd();
     return;
   }
   if (!choices || drawing) {
     status(choices ? "" : "相手の番");
+    showActions([]);
     wireBand();
     return;
   }
@@ -250,32 +289,31 @@ function showControls(): void {
     return;
   }
   status("あなたの番");
-  const buttons = gameButtons(choices);
   if (bandMode !== "dahai") {
-    bar.append(Object.assign(document.createElement("span"), { className: "hint", textContent: bandMode === "reach" ? "立直して切る牌を選んでください" : "抜く北を選んでください（ツモった北か、手牌の北か）" }));
-    const cancel = Object.assign(document.createElement("button"), { textContent: "戻る" });
-    cancel.dataset.cancel = "1";
-    cancel.onclick = () => {
-      bandMode = "dahai";
-      showControls();
-    };
-    bar.append(cancel);
+    const cancel = button(
+      "キャンセル",
+      () => {
+        bandMode = "dahai";
+        showControls();
+      },
+      { cancel: "1" },
+    );
+    showActions([cancel], HINT[bandMode]);
   } else {
-    for (const b of buttons) {
-      const e = Object.assign(document.createElement("button"), { textContent: b.label });
-      if (b.action) {
-        e.dataset.action = b.action;
-        e.onclick = () => send(b.action!);
-      } else if (b.mode) {
-        e.dataset.mode = b.mode;
-        e.onclick = () => {
-          bandMode = b.mode!;
-          showControls();
-        };
-      }
-      bar.append(e);
-    }
-    if (buttons.length === 0) bar.append(Object.assign(document.createElement("span"), { className: "hint", textContent: "切る牌を選んでください" }));
+    showActions(
+      arrange(gameButtons(choices)).map((b) =>
+        b.action
+          ? button(b.label, () => send(b.action!), { action: b.action })
+          : button(
+              b.label,
+              () => {
+                bandMode = b.mode!;
+                showControls();
+              },
+              { mode: b.mode! },
+            ),
+      ),
+    );
   }
   wireBand();
 }
@@ -296,14 +334,10 @@ function nextKyoku(): void {
 function showEnd(): void {
   const ge = lines.find((l) => l.type === "game_end") as GameEnd | undefined;
   const names = meta().players;
-  // 順位の順に（値は牌譜の game_end のまま）
-  $("endScores").textContent = ge
-    ? ge.scores
-        .map((s, i) => ({ s, i, r: ge.ranks[i]! }))
-        .sort((a, b) => a.r - b.r)
-        .map(({ s, i, r }) => `${r}位 ${names[i]} ${s.toLocaleString("ja-JP")}`)
-        .join("　")
-    : "";
+  // 自分の順位と点数（値は牌譜の game_end のまま。全員の分は対局の終わりの窓に出る。指を合わせても出る）
+  const row = (i: number) => `${ge!.ranks[i]}位 ${names[i]} ${ge!.scores[i]!.toLocaleString("ja-JP")}`;
+  $("endScores").textContent = ge ? row(human()) : "";
+  $("endScores").title = ge ? [0, 1, 2].sort((a, b) => ge.ranks[a]! - ge.ranks[b]!).map(row).join("　") : "";
   $("end").hidden = false;
 }
 
@@ -330,14 +364,32 @@ function onUpdate(u: GameUpdate): void {
   void drain();
 }
 
-client.onMessage((m: GameMessage) => {
-  if (m.type === "update") onUpdate(m);
-  else if (m.type === "rejected") {
-    rejected.push(m.action);
-    showError(`送れませんでした：${m.message}`);
-  } else if (m.type === "error") showError(m.message);
-  else if (m.type === "loading") status(m.done ? "" : "相手のモデルを読み込み中…");
-});
+function connect(): GameClient {
+  const c = new GameClient();
+  c.onMessage((m: GameMessage) => {
+    if (m.type === "update") onUpdate(m);
+    else if (m.type === "rejected") {
+      rejected.push(m.action);
+      showError(`送れませんでした：${m.message}`);
+    } else if (m.type === "error") showError(m.message);
+    else if (m.type === "loading") $("loading").hidden = m.done;
+  });
+  return c;
+}
+
+/** 対局の途中でやめる：局を進める側（Worker）を作り直し、相手を選ぶ窓に戻る（前の対局の続きは届かない） */
+async function leave(): Promise<void> {
+  client.terminate();
+  client = connect();
+  reset();
+  config = null;
+  painted = null;
+  $("table").replaceChildren();
+  $("loading").hidden = true;
+  showActions([]);
+  await loadModels();
+  $("setup").hidden = false;
+}
 
 /** 写したモデルの一覧（public/models/index.json）と、この対局で使えるか（エンジンが manifest を確かめる） */
 interface ModelInfo {
@@ -407,10 +459,17 @@ function startGame(): void {
     const c = chosen(i);
     opponents[seat] = c.spec;
     config.players[seat] = c.name;
-    names.push(`${i === 1 ? "下家" : "上家"} ${c.name}`);
+    names.push(`${i === 1 ? "下家" : "上家"} ${screenName(c.name)}`);
   }
-  $("opponents").textContent = `相手：${names.join("・")}`;
+  $("opponents").textContent = names.join("・");
+  $("form").textContent = config.length === "hanchan" ? "天鳳三麻・半荘（東南戦）" : "天鳳三麻・1 局戦";
   hideSeed = params.has("hideseed") ? Number(params.get("hideseed")) : parseInt(randomHex(4), 16);
+  reset();
+  client.start(config, opponents, pacing, MODEL_BASE);
+}
+
+/** 前の対局の中身を消す */
+function reset(): void {
   lines = [];
   states = [];
   uses = [];
@@ -423,9 +482,10 @@ function startGame(): void {
   sent = [];
   rejected = [];
   flashes.clear();
+  bandMode = "dahai";
   $("end").hidden = true;
+  for (const id of ["menu", "leave"]) $(id).hidden = true;
   showError(null);
-  client.start(config, opponents, pacing, MODEL_BASE);
 }
 
 async function fullLog(): Promise<string> {
@@ -433,14 +493,22 @@ async function fullLog(): Promise<string> {
 }
 
 function setup(): void {
-  for (const id of ["autoWin", "noCalls", "autoDiscard"]) {
-    const e = $<HTMLInputElement>(id);
-    e.checked = localStorage.getItem(`game.${id}`) === "1";
-    e.onchange = () => {
-      localStorage.setItem(`game.${id}`, e.checked ? "1" : "0");
+  for (const id of ["autoWin", "noCalls", "autoDiscard"] as const) {
+    const e = $(id);
+    const set = (on: boolean) => e.setAttribute("aria-checked", String(on));
+    set(localStorage.getItem(`game.${id}`) === "1");
+    e.onclick = () => {
+      set(!isOn(id));
+      localStorage.setItem(`game.${id}`, isOn(id) ? "1" : "0");
       if (choices && !drawing) showControls();
     };
   }
+  // 設定（今は対局の形と相手だけ。音・持ち時間などは S1-5・S1-1f）と退出
+  $("settings").onclick = () => ($("menu").hidden = !$("menu").hidden);
+  $("menuClose").onclick = () => ($("menu").hidden = true);
+  $("exit").onclick = () => ($("leave").hidden = false);
+  $("stay").onclick = () => ($("leave").hidden = true);
+  $("leaveOk").onclick = () => void leave();
   $("again").onclick = () => startGame();
   $("startBtn").onclick = () => startGame();
   // 対局の形を替えたら、使えるモデルを確かめ直す（今のモデルは 1 局戦で学んだので、半荘では選べない）
@@ -476,8 +544,14 @@ function setup(): void {
   let t: number | null = null;
   window.addEventListener("resize", () => {
     if (t !== null) clearTimeout(t);
-    t = window.setTimeout(() => draw(false), 60);
+    t = window.setTimeout(() => {
+      fit();
+      draw(false);
+      // 描き直すと牌の印と押せる区画も作り直しになる
+      wireBand();
+    }, 60);
   });
+  fit();
 }
 
 /** テスト（Playwright）用の入口 */
@@ -509,6 +583,9 @@ declare global {
       modelBase: string;
       flashes: Flashes;
       hideSeed(): number;
+      /** 全体の倍率と、今描いている画面（1920×1080 の座標の矩形・手がかりの点） */
+      scale(): number;
+      screen(): FixedScreen | null;
       /** テストが置く：1 つの時点を描き終えるたびに呼ばれる（anim=0 では続けて描くので、時点ごとの位置はここで測る） */
       onDraw?: (v: TableView) => void;
     };
@@ -545,4 +622,6 @@ window.__game = {
   modelBase: MODEL_BASE,
   flashes,
   hideSeed: () => hideSeed,
+  scale: () => scale,
+  screen: () => painted,
 };

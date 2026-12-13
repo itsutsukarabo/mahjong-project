@@ -45,6 +45,9 @@ async function open(page: Page, query: string): Promise<string[]> {
   return errors;
 }
 
+/** 画面に出る名前（GAME_UI §9.14：「AI（s3c u150）」の形）。学習の名前は s3c@u150 の形 */
+const shown = (name: string, tail = "") => `AI（${name.replace("@", " ")}${tail}）`;
+
 test("the hanchan opponents default to the newest usable model among the copied ones", async ({ page }) => {
   const usable = hanchanModels();
   test.skip(usable.length === 0, "半荘のモデルの写しがない（pnpm models）");
@@ -158,8 +161,8 @@ test("choose the opponents, start, see the model names; the screen does not free
   await page.locator("#startBtn").click();
   await expect(page.locator("#setup")).toBeHidden();
   // 席の名前にモデルの名前（席 1 = 下家、席 2 = 上家）
-  await expect(page.locator("#opponents")).toHaveText(`相手：下家 ${a!.name}・上家 ${b!.name}（抽選）`);
-  await expect(page.locator("#table")).toContainText(a!.name);
+  await expect(page.locator("#opponents")).toHaveText(`下家 ${shown(a!.name)}・上家 ${shown(b!.name, "・抽選")}`);
+  await expect(page.locator("#table")).toContainText(shown(a!.name));
   // 人はツモ切りで打ち続け、終わるまで（相手の判断はモデル）
   for (let i = 0; i < 40; i++) {
     await expect.poll(async () => (await page.evaluate(() => window.__game.over())) || (await page.evaluate(() => window.__game.choices())) !== null, { timeout: 30_000 }).toBe(true);
@@ -244,7 +247,7 @@ test("a model whose rules or action table do not fit the game cannot be chosen",
   // 選べないモデルは、URL で指定しても RuleBot になる
   await page.goto("/game.html?opp1=hanchan@u1&autostart=1&botdelay=0");
   await page.evaluate(() => window.__game.ready);
-  await expect(page.locator("#opponents")).toHaveText("相手：下家 RuleBot・上家 RuleBot");
+  await expect(page.locator("#opponents")).toHaveText("下家 RuleBot・上家 RuleBot");
 });
 
 test("③ models (hanchan) can be chosen only for a hanchan, and play whole hanchan games inside the worker", async ({ page }) => {
@@ -275,7 +278,7 @@ test("a whole hanchan against two ③ models on the game screen", async ({ page 
     for (const k of ["autoWin", "noCalls", "autoDiscard"]) localStorage.setItem(`game.${k}`, "1");
   });
   const errors = await open(page, `seed=0x33&seat=0&botdelay=0&anim=0&length=hanchan&opp1=${s3[0]!.id}&opp2=${s3[1]!.id}&autostart=1`);
-  await expect(page.locator("#opponents")).toHaveText(`相手：下家 ${s3[0]!.name}・上家 ${s3[1]!.name}`);
+  await expect(page.locator("#opponents")).toHaveText(`下家 ${shown(s3[0]!.name)}・上家 ${shown(s3[1]!.name)}`);
   let betweens = 0;
   for (let i = 0; i < 2000; i++) {
     const st = await page.evaluate(() => (window.__game.over() ? "over" : window.__game.waitingNext() !== null ? "between" : window.__game.choices() ? "choices" : "wait"));

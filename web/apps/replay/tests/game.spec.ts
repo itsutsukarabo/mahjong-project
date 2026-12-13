@@ -143,7 +143,7 @@ test("pass: a pon is offered with a pass button, and passing does not pon", asyn
   await play(page, s, async (a, ch) => {
     if (a === "pass" && ch.some((c) => c.startsWith("pon:")) && !checked) {
       await expect(page.locator('#controls button[data-action^="pon:"]')).toBeVisible();
-      await expect(page.locator('#controls button[data-action="pass"]')).toHaveText("見送り");
+      await expect(page.locator('#controls button[data-action="pass"]')).toHaveText("スキップ");
       checked = true;
     }
   });
@@ -159,7 +159,7 @@ for (const [name, tsumogiri] of [["kita_drawn", true], ["kita_hand", false]] as 
     let both = false;
     await play(page, s, async (a, ch) => {
       if (!both && ch.includes("kita") && ch.includes("kita:tsumogiri")) {
-        await expect(page.locator('#controls button[data-mode="kita"]')).toHaveText("北抜き");
+        await expect(page.locator('#controls button[data-mode="kita"]')).toHaveText("抜き");
         both = true;
       }
     });

@@ -7,79 +7,103 @@
     <style>
       :root { color-scheme: dark; }
       html, body { height: 100%; }
+      /* 固定レイアウト（GAME_UI §9.10）：1920×1080 の #screen を、窓の真ん中に同じ倍率（zoom、src/game/layout.ts）で置く。余りは卓の外の色 */
       body {
-        margin: 0; background: #0d141c; color: #e6ebf2; overflow: hidden;
-        font-family: "Noto Sans CJK JP", "Noto Sans JP", "Yu Gothic UI", "Meiryo", sans-serif; font-size: 13px;
-        display: grid; grid-template-rows: auto minmax(0, 1fr) auto;
+        margin: 0; background: #070b10; color: #e6ebf2; overflow: hidden;
+        font-family: "Noto Sans CJK JP", "Noto Sans JP", "Yu Gothic UI", "Meiryo", sans-serif; font-size: 20px;
       }
+      #screen { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; overflow: hidden; background: #111923; }
+      #table { position: absolute; inset: 0; }
+      [hidden] { display: none !important; }
       button, select, input { font: inherit; color: inherit; }
-      button { background: #1d2938; border: 1px solid #3a4a5e; border-radius: 6px; cursor: pointer; }
-      button:disabled { opacity: .4; cursor: default; }
-      #topbar { display: flex; gap: 14px; align-items: center; padding: 4px 10px; height: 36px; box-sizing: border-box; background: #121b26; border-bottom: 1px solid #243244; }
-      #topbar label { display: flex; gap: 4px; align-items: center; white-space: nowrap; }
-      #topbar .title { font-weight: 700; }
-      #status { margin-left: auto; color: #8d9bad; white-space: nowrap; }
-      #table { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
-      #controls { display: flex; gap: 8px; align-items: center; justify-content: center; min-height: 64px; padding: 6px 10px; background: #121b26; border-top: 1px solid #243244; box-sizing: border-box; }
-      #controls button { min-width: 84px; height: 48px; font-size: 17px; font-weight: 700; padding: 0 14px; }
-      #controls button[data-action="pass"], #controls button[data-cancel] { font-weight: 400; }
-      #controls .hint { color: #8d9bad; }
-      /* 押せる区画・押せない区画（帯の区画を押して打牌する。GAME_UI §7） */
+      button { background: #1d2938; border: 2px solid #3a4a5e; border-radius: 8px; cursor: pointer; box-sizing: border-box; padding: 0 6px; white-space: nowrap; }
+      button:hover:not(:disabled) { border-color: #7f93ab; }
+      button:focus-visible { outline: 3px solid #ffd166; outline-offset: 1px; }
+      button:disabled { opacity: .45; cursor: default; }
+      /* 対戦だけの部品。場所・大きさは置き場所の表（@mj/table-overlay）から */
+      #own { position: absolute; inset: 0; pointer-events: none; }
+      #own > *, #controls > button { position: absolute; box-sizing: border-box; pointer-events: auto; }
+      #own > #controls { position: static; }
+      #controls > button { font-size: 24px; font-weight: 700; background: #24405f; border-color: #5f86b3; }
+      #controls > button[data-action="pass"], #controls > button[data-cancel] { font-weight: 400; background: #1d2938; border-color: #3a4a5e; }
+      /* 長い名前のボタン（「暗槓 赤5筒」など）は字を詰める */
+      #controls > button.long { font-size: 19px; }
+      #own > #hint { display: flex; align-items: center; justify-content: flex-end; color: #c9d4e2; pointer-events: none; }
+      /* 自動の設定：オン・オフは色だけでなく、丸の中の塗り・枠の太さ・字の太さで分ける（§9.8） */
+      .auto { display: flex; align-items: center; gap: 14px; padding: 0 14px; font-size: 24px; text-align: left; border-width: 1px; background: #16202c; }
+      .auto .dot { flex: none; width: 26px; height: 26px; box-sizing: border-box; border: 2px solid #8d9bad; border-radius: 50%; position: relative; }
+      .auto[aria-checked="true"] { border: 3px solid #ffd166; padding: 0 12px; font-weight: 700; background: #2a2a1c; }
+      .auto[aria-checked="true"] .dot { border-color: #ffd166; }
+      .auto[aria-checked="true"] .dot::after { content: ""; position: absolute; inset: 4px; border-radius: 50%; background: #ffd166; }
+      /* 押せる牌・押せない牌（見せ方は render-2d の data-state） */
       body[data-turn="1"] #table .slot[data-enabled="1"] { cursor: pointer; }
-      body[data-turn="1"] #table .slot[data-enabled="1"]:hover .tile { transform: translateY(-6px); }
-      body[data-turn="1"] #table .slot[data-enabled="0"] .tile { opacity: .55; }
-      /* 対局中に AI の読み・予測は出さない（オーナーの要件 7）。帯の下の「注釈なし」も出さない */
-      #table .ai-none { display: none; }
-      #end { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 60; display: flex; gap: 10px; align-items: center; background: rgba(18,27,38,.95); border: 1px solid #3a4a5e; border-radius: 10px; padding: 10px 14px; }
-      #end[hidden] { display: none; }
-      #end button { height: 40px; padding: 0 14px; font-size: 15px; white-space: nowrap; }
-      #end .scores { white-space: nowrap; }
-      #end .scores { font-variant-numeric: tabular-nums; margin-right: 6px; }
-      #setup { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 80; background: #162130; border: 1px solid #3a4a5e; border-radius: 10px; padding: 16px 20px; min-width: 420px; box-shadow: 0 8px 24px rgba(0,0,0,.5); }
-      #setup[hidden] { display: none; }
-      #setup h2 { margin: 0 0 10px; font-size: 16px; }
-      #setup .row { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
-      #setup .row span { width: 3em; }
-      #setup select { height: 32px; background: #1d2938; border: 1px solid #3a4a5e; border-radius: 6px; }
-      #setup select:first-of-type { flex: 1; }
-      #setup .note { color: #8d9bad; font-size: 12px; margin: 6px 0; }
-      #setup button { height: 40px; padding: 0 24px; font-size: 16px; font-weight: 700; margin-top: 6px; }
-      #opponents { color: #c9d4e2; }
-      #round { font-weight: 700; }
-      #controls #nextKyoku { min-width: 160px; }
-      #error { position: fixed; left: 8px; bottom: 80px; right: 8px; color: #ffb4a9; white-space: pre-wrap; pointer-events: none; z-index: 200; }
+      body[data-turn="1"] #table .slot[data-enabled="1"]:hover .tile { transform: translateY(-8px); }
+      /* 結果の窓は共通の部品（字 13px ほど）のまま 1.4 倍。中央の板の真ん中に、左上を基準に拡大して置く。高さは画面の上下の空き（896px）÷ 1.4 まで */
+      #table .result { transform-origin: 0 0; scale: 1.4; max-height: 640px !important; }
+      #end { display: flex; gap: 10px; align-items: center; justify-content: flex-end; background: rgba(18,27,38,.95); border: 1px solid #3a4a5e; border-radius: 10px; padding: 0 8px; font-size: 18px; }
+      #end button { height: 40px; padding: 0 12px; }
+      #end .scores { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; margin-right: auto; }
+      .window { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 80; background: #162130; border: 2px solid #3a4a5e; border-radius: 14px; padding: 24px 32px; min-width: 640px; box-sizing: border-box; box-shadow: 0 12px 36px rgba(0,0,0,.5); }
+      .window h2 { margin: 0 0 14px; font-size: 26px; }
+      .window .row { display: flex; gap: 12px; align-items: center; margin: 12px 0; }
+      .window .row > span:first-child { width: 4em; flex: none; color: #8d9bad; }
+      .window select { height: 46px; background: #1d2938; border: 1px solid #3a4a5e; border-radius: 8px; }
+      .window select:first-of-type { flex: 1; }
+      .window .note { color: #8d9bad; font-size: 17px; margin: 8px 0; max-width: 760px; }
+      .window button { height: 56px; padding: 0 32px; font-size: 22px; font-weight: 700; margin: 8px 8px 0 0; }
+      #loading { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 70; background: #162130; border: 2px solid #3a4a5e; border-radius: 10px; padding: 16px 28px; }
+      #error { position: absolute; left: 400px; top: 780px; width: 1120px; color: #ffb4a9; white-space: pre-wrap; pointer-events: none; z-index: 200; }
       #error:empty { display: none; }
+      /* 画面には出さず、読み上げとテストが読む文（局の名前は中央の板に出ている） */
+      .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     </style>
   </head>
   <body>
-    <header id="topbar">
-      <span class="title">対戦（天鳳三麻）</span>
-      <span id="round"></span>
-      <span id="opponents"></span>
-      <label title="ツモ和了・ロンができたら聞かずに和了る"><input id="autoWin" type="checkbox" /> 自動和了</label>
-      <label title="ポン・カンができても聞かずに見送る（ロンは聞く）"><input id="noCalls" type="checkbox" /> 鳴きなし</label>
-      <label title="ツモった牌をそのまま切る（ツモ和了・ロンができるときは聞く）"><input id="autoDiscard" type="checkbox" /> ツモ切り</label>
-      <span id="status"></span>
-    </header>
-    <main id="table"></main>
-    <footer id="controls"></footer>
-    <div id="end" hidden>
-      <span class="scores" id="endScores"></span>
-      <button id="again">もう 1 局</button>
-      <button id="save">牌譜を保存</button>
-      <button id="openReplay">牌譜再生で開く</button>
-      <button id="rechoose">相手を選び直す</button>
+    <div id="screen">
+      <main id="table"></main>
+      <div id="own">
+        <button id="autoWin" class="auto" role="switch" aria-checked="false" title="ツモ和了・ロンができたら聞かずに和了る"><span class="dot"></span>自動和了</button>
+        <button id="noCalls" class="auto" role="switch" aria-checked="false" title="ポン・カンができても聞かずに見送る（ロンは聞く）"><span class="dot"></span>鳴きなし</button>
+        <button id="autoDiscard" class="auto" role="switch" aria-checked="false" title="ツモった牌をそのまま切る（ツモ和了・ロンができるときは聞く）"><span class="dot"></span>ツモ切り</button>
+        <button id="autoNuki" class="auto" role="switch" aria-checked="false" title="まだ使えません（準備中）" disabled><span class="dot"></span>自動北抜き</button>
+        <button id="settings">設定</button>
+        <button id="exit">退出</button>
+        <div id="hint"></div>
+        <div id="controls" role="group" aria-label="行動"></div>
+        <div id="end" hidden>
+          <span class="scores" id="endScores"></span>
+          <button id="again">もう 1 局</button>
+          <button id="save">牌譜を保存</button>
+          <button id="openReplay">牌譜再生で開く</button>
+          <button id="rechoose">相手を選び直す</button>
+        </div>
+      </div>
+      <div id="loading" hidden>相手のモデルを読み込み中…</div>
+      <div id="setup" class="window" hidden>
+        <h2>相手を選ぶ</h2>
+        <div class="row"><span>対局</span><select id="length" aria-label="対局の形"><option value="single">1 局戦</option><option value="hanchan">半荘（東南戦）</option></select></div>
+        <div class="row"><span>下家</span><select id="opp1" aria-label="下家の打ち手"></select><select id="sel1" aria-label="下家の行動の選び方"><option value="greedy">最大確率</option><option value="sample">抽選</option></select></div>
+        <div class="row"><span>上家</span><select id="opp2" aria-label="上家の打ち手"></select><select id="sel2" aria-label="上家の行動の選び方"><option value="greedy">最大確率</option><option value="sample">抽選</option></select></div>
+        <p class="note">最大確率：モデルが一番よいとした行動を選ぶ（既定）。抽選：モデルの確率どおりに選ぶ。RuleBot はどちらでも同じ。<br />ルール・行動の番号表が対局と合わないモデルは選べません。</p>
+        <p class="note" id="modelsNote"></p>
+        <button id="startBtn">始める</button>
+      </div>
+      <div id="menu" class="window" role="dialog" aria-label="設定" hidden>
+        <h2>設定</h2>
+        <div class="row"><span>対局</span><span id="form"></span></div>
+        <div class="row"><span>相手</span><span id="opponents"></span></div>
+        <button id="menuClose">閉じる</button>
+      </div>
+      <div id="leave" class="window" role="dialog" aria-label="退出" hidden>
+        <h2>対局をやめますか？</h2>
+        <p class="note">この対局の続きはできません。牌譜も残りません。</p>
+        <button id="stay">続ける</button>
+        <button id="leaveOk">やめて相手を選ぶ</button>
+      </div>
+      <div id="error"></div>
+      <span id="round" class="sr"></span>
+      <span id="status" class="sr" aria-live="polite"></span>
     </div>
-    <div id="setup" hidden>
-      <h2>相手を選ぶ</h2>
-      <div class="row"><span>対局</span><select id="length" aria-label="対局の形"><option value="single">1 局戦</option><option value="hanchan">半荘（東南戦）</option></select></div>
-      <div class="row"><span>下家</span><select id="opp1" aria-label="下家の打ち手"></select><select id="sel1" aria-label="下家の行動の選び方"><option value="greedy">最大確率</option><option value="sample">抽選</option></select></div>
-      <div class="row"><span>上家</span><select id="opp2" aria-label="上家の打ち手"></select><select id="sel2" aria-label="上家の行動の選び方"><option value="greedy">最大確率</option><option value="sample">抽選</option></select></div>
-      <p class="note">最大確率：モデルが一番よいとした行動を選ぶ（既定）。抽選：モデルの確率どおりに選ぶ。RuleBot はどちらでも同じ。<br />ルール・行動の番号表が対局と合わないモデルは選べません。</p>
-      <p class="note" id="modelsNote"></p>
-      <button id="startBtn">始める</button>
-    </div>
-    <div id="error"></div>
     <script type="module" src="./src/game/main.ts"></script>
   </body>
 </html>
