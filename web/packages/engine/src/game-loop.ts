@@ -199,9 +199,14 @@ export async function runGame(s: Engine, opponent: (seat: number) => Opponent, h
       setStart(Math.min(first.t, capAt));
     }
     const start = getStart()!;
+    let last = -1;
     for (;;) {
-      const c = JSON.parse(s.clock(clock.now() - start)!) as ClockJson;
-      io.post({ type: "clock", decision: c.decision, move: c.move, reserve: c.reserve, timed_out: c.timed_out });
+      const used = clock.now() - start;
+      const tenths = Math.floor(used / TICK_MS);
+      const c = JSON.parse(s.clock(used)!) as ClockJson;
+      // タイマーが区切りより少し早く起きたときは、同じ残りを 2 回送らない（実時間の setTimeout は ms に丸める）
+      if (tenths !== last || c.timed_out) io.post({ type: "clock", decision: c.decision, move: c.move, reserve: c.reserve, timed_out: c.timed_out });
+      last = tenths;
       if (c.timed_out) {
         io.cancelHuman?.();
         return { reply: null, timedOut: true };
@@ -209,7 +214,7 @@ export async function runGame(s: Engine, opponent: (seat: number) => Opponent, h
       // 次の 0.1 秒の区切りまで（数えは 0.1 秒の切り捨てなので、区切りで見れば時間切れを逃さない）
       const into = (clock.now() - start) % TICK_MS;
       const tick = Symbol();
-      const r = await Promise.race([answered, clock.sleep(TICK_MS - into).then(() => tick)]);
+      const r = await Promise.race([answered, clock.sleep(Math.max(1, TICK_MS - into)).then(() => tick)]);
       if (r !== tick) return { reply: r as HumanReply, timedOut: false };
     }
   }

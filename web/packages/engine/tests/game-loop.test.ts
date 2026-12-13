@@ -328,8 +328,10 @@ describe("the log (determinism)", () => {
 class SimClock implements Clock {
   t = 0;
   private timers: { at: number; f: () => void }[] = [];
+  /** タイマーがこの ms だけ早く起きる（実時間の setTimeout が ms に丸めるのをまねる。CI で起きた） */
+  constructor(private readonly early = 0) {}
   now = () => this.t;
-  sleep = (ms: number) => new Promise<void>((f) => this.timers.push({ at: this.t + Math.max(0, ms), f }));
+  sleep = (ms: number) => new Promise<void>((f) => this.timers.push({ at: this.t + Math.max(0, ms > this.early ? ms - this.early : ms), f }));
   async run(done: () => boolean): Promise<void> {
     for (let idle = 0; !done(); ) {
       await new Promise((r) => setImmediate(r));
@@ -358,6 +360,8 @@ interface Timed {
   stale?: boolean;
   /** 相手 1 人の判断にかかる時間（ms） */
   oppThink?: number;
+  /** タイマーが早く起きる ms（SimClock の early） */
+  early?: number;
 }
 
 async function playTimed(o: Timed) {
@@ -365,7 +369,7 @@ async function playTimed(o: Timed) {
   const config: Record<string, unknown> = { seed: `0x${o.seed.toString(16)}`, human_seat: human, salt: "00112233445566778899aabbccddeeff", game_id: `t${o.seed}`, players: ["a", "b", "c"], engine_git: "test", length: "single" };
   if (o.time) config.time = { enabled: true, ...o.time };
   const s = new GameSession(JSON.stringify(config));
-  const clock = new SimClock();
+  const clock = new SimClock(o.early ?? 0);
   const pacer = new Pacer(DEFAULT_PACING, clock, rng(o.seed));
   const posts: { t: number; m: GameMessage }[] = [];
   const records: TimingLine[] = [];
@@ -449,6 +453,14 @@ describe("the clock (GAME_UI 9.16)", () => {
     for (const l of mine) expect([l.used, l.reserve_after, l.timed_out, l.screen_ms]).toEqual([1.2, 20, false, 1234]);
     // 局を進める側の時間 ≧ 画面の時間（描くまでの 0.3 秒の分だけ長い）
     for (const l of mine) expect(l.side_ms!).toBeCloseTo(1534, 6);
+  });
+
+  it("sends each tenth once even when the timer wakes a little early (setTimeout rounds to ms; seen on CI)", async () => {
+    const r = await playTimed({ seed: 4, time: { per_action: 3, reserve: 20 }, think: () => 1234, draw: 300, early: 0.4 });
+    const byDecision = new Map<number, number[]>();
+    for (const x of clocks(r.posts)) if (x.m.decision !== null) byDecision.set(x.m.decision, [...(byDecision.get(x.m.decision) ?? []), x.m.move!]);
+    expect(byDecision.size).toBeGreaterThan(5);
+    for (const moves of byDecision.values()) expect(moves).toEqual(Array.from({ length: 13 }, (_, i) => 30 - i));
   });
 
   it("the clock starts when the choices are drawn, even while an opponent is still thinking on the same discard", async () => {

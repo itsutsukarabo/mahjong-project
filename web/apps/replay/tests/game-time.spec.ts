@@ -62,11 +62,13 @@ test("the clock: 'move +reserve' at the right of the action row, counting down i
   // 場所：段の一番右（1426, 840, 170×52）。ボタン・手牌と重ならない
   const r = await page.locator("#clock").boundingBox();
   expect([r!.x, r!.y, r!.width, r!.height].map(Math.round)).toEqual([1426, 840, 170, 52]);
-  // 0.1 秒ごとに 1 ずつ減る
+  // 0.1 秒ごとに減る。同じ値は 2 度来ない（きっちり 1 ずつは engine の vitest の偽の時計で見る。実時間ではタイマーが遅れて飛ぶことがある）
   await page.waitForTimeout(700);
   const c = (await clocks(page)).filter((x) => x.decision !== null);
-  expect(c.length).toBeGreaterThanOrEqual(6);
-  for (let i = 1; i < c.length; i++) expect(c[i - 1]!.move! - c[i]!.move!).toBe(1);
+  expect(c.length).toBeGreaterThanOrEqual(5);
+  for (let i = 1; i < c.length; i++) expect(c[i - 1]!.move! - c[i]!.move!).toBeGreaterThanOrEqual(1);
+  // 減った分は、届いた時刻の差と 0.2 秒より違わない
+  expect(Math.abs((c[0]!.move! - c.at(-1)!.move!) * 100 - (c.at(-1)!.t - c[0]!.t))).toBeLessThan(200);
   // 答えると、相手の番は予備だけを薄く
   await perform(page, s.actions[0]!);
   await expect(page.locator("#clock")).toHaveAttribute("data-state", "others");
