@@ -72,7 +72,20 @@ export interface FixedOptions extends Pick<RenderOptions, "devMode" | "viewSeat"
    * 2D では見た目は同じ。3D の卓を描く側は screen で、この 2D の手牌（paintSelfHand）を重ねる
    */
   selfHand?: "screen" | "table";
+  /**
+   * 自分の手牌の下の線の太さ（px、GAME_UI §8.4-3）。既定 6（対戦：押せる牌の印）。0 で線を出さない（配信の固定レイアウト。
+   * 手牌ごとの確率は手牌の上に出す：§9.20）。手牌の下から画面の下端までの 16px より太くはできない
+   */
+  selfLine?: number;
 }
+
+/** 手牌の下の線の太さ（FixedOptions.selfLine）。0〜SELF_LINE_MAX の整数 */
+export const SELF_LINE_MAX = 16;
+const lineOf = (opts: Pick<FixedOptions, "selfLine">): number => {
+  const h = opts.selfLine ?? LINE_H;
+  if (!Number.isInteger(h) || h < 0 || h > SELF_LINE_MAX) throw new Error(`selfLine ${h} must be an integer from 0 to ${SELF_LINE_MAX}`);
+  return h;
+};
 
 /** 空の席（晒した牌のない帯の長さを数えるため） */
 const NO_MELDS = { seat: 0, hand: [], drawn: null, melds: [], kita: [] } as unknown as SeatView;
@@ -129,7 +142,8 @@ function selfHandEl(view: TableView, opts: FixedOptions, tiles: TileRenderer): H
   const n = view.seats.length;
   const { hand: r } = FIXED_2D;
   box.style.top = `${r.self.y}px`;
-  box.style.height = `${r.self.h + LINE_H}px`;
+  const lineH = lineOf(opts);
+  box.style.height = `${r.self.h + lineH}px`;
   const b = meldBlock(s, n, SELF_SLOT, FIT);
   const hand = sized(el("div", "fx-hand"), HAND_W);
   hand.dataset.part = "hand";
@@ -141,15 +155,18 @@ function selfHandEl(view: TableView, opts: FixedOptions, tiles: TileRenderer): H
     col.dataset.slot = String(slot.index);
     col.dataset.action = slot.action;
     const key = slot.drawn ? placeKey({ kind: "drawn", seat: s.seat }) : placeKey({ kind: "hand", seat: s.seat, index: slot.index });
-    const line = el("div", "fx-line");
-    line.style.height = `${LINE_H}px`;
-    col.append(tiles.render(slot.tile, { key, classes: slot.drawn ? ["tile-drawn"] : [] }), line);
+    col.append(tiles.render(slot.tile, { key, classes: slot.drawn ? ["tile-drawn"] : [] }));
+    if (lineH > 0) {
+      const line = el("div", "fx-line");
+      line.style.height = `${lineH}px`;
+      col.append(line);
+    }
     hand.append(col);
   }
   const exposed = sized(el("div", "fx-melds"), b.mw);
   exposed.dataset.part = "melds";
   exposed.style.setProperty("--meld-gap", `${b.gap}px`);
-  exposed.style.marginBottom = `${LINE_H}px`;
+  exposed.style.marginBottom = `${lineH}px`;
   const melds = el("span", "melds");
   s.melds.forEach((m, i) => melds.append(meldEl(m, s.seat, seatPlaces(n, "four"), tiles, placeKey({ kind: "meld", seat: s.seat, index: i }), placeKey({ kind: "kakan", seat: s.seat, index: i }), drawnOf(s.seat, i))));
   exposed.append(melds);

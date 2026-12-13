@@ -469,3 +469,44 @@ test("the result windows: the default close button, or the buttons the screen gi
   expect(got.tobi).toMatchObject({ col: "76px", text: ["1位", "2位", "3位 飛び"], lines: [1, 1, 1] });
   expect(errors).toEqual([]);
 });
+
+// 手牌の下の線の太さ（FixedOptions.selfLine、GAME_UI §8.4-3）：既定 6px（対戦）、0 で線なし（配信の固定レイアウト）。牌の位置は変わらない
+test("the line under the own hand: 6px by default, none with selfLine 0, and the tiles do not move", async ({ page }) => {
+  const errors = await open(page, "view=0&scene=melds");
+  const got = await page.evaluate(() => {
+    const look = () => ({
+      lines: [...document.querySelectorAll<HTMLElement>("#screen .fx-line")].map((e) => e.getBoundingClientRect().height / window.__fixed.scale()),
+      tiles: [...document.querySelectorAll<HTMLElement>("#screen [data-part=self] .tile")].map((e) => {
+        const b = e.getBoundingClientRect();
+        return [Math.round(b.left), Math.round(b.top), Math.round(b.width), Math.round(b.height)].join(",");
+      }),
+    });
+    const out: Record<string, unknown> = {};
+    window.__fixed.draw();
+    out.def = look();
+    window.__fixed.draw({ selfLine: 0 });
+    out.none = look();
+    window.__fixed.draw({ selfLine: 16 });
+    out.thick = look();
+    const bad = [17, -1, 2.5].map((h) => {
+      try {
+        window.__fixed.draw({ selfLine: h });
+        return "drawn";
+      } catch {
+        return "refused";
+      }
+    });
+    window.__fixed.draw();
+    out.bad = bad;
+    return out;
+  });
+  const { def, none, thick } = got as Record<string, { lines: number[]; tiles: string[] }>;
+  expect(def!.lines.length).toBe(8); // 手牌 7 枚（副露 2 つ）＋ツモ牌
+  expect(new Set(def!.lines.map(Math.round))).toEqual(new Set([6]));
+  expect(none!.lines).toEqual([]);
+  expect(new Set(thick!.lines.map(Math.round))).toEqual(new Set([16]));
+  expect(none!.tiles).toEqual(def!.tiles);
+  expect(thick!.tiles).toEqual(def!.tiles);
+  expect(got.bad).toEqual(["refused", "refused", "refused"]);
+  expect(errors).toEqual([]);
+});
