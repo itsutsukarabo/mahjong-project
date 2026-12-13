@@ -4,7 +4,10 @@
 // 画面は 1920×1080 の 1 枚で、窓に合わせて全体を同じ倍率にする（./layout.ts）。
 // URL の引数（テスト・確かめる用）：seed（牌山の種 0x…）、seat（人の席）、botdelay（0 で相手の待ちなし、数なら打牌の後も相手の手番もその ms。なければ決まった範囲の乱数：GAME_UI §9.7）、
 // anim（0 でアニメーションを切る）、hideseed（伏せた手牌のでたらめな位置の種）、
-// autostart（1 で相手を選ぶ窓を出さずに始める）、opp1・opp2（下家・上家の打ち手：rulebot かモデルの id）、sel1・sel2（greedy／sample）
+// autostart（1 で相手を選ぶ窓を出さずに始める）、opp1・opp2（下家・上家の打ち手：rulebot かモデルの id）、sel1・sel2（greedy／sample）、
+// se・bgm（0 で消す・1 で鳴らす。その回だけ、覚えない）、sound=1（設定どおり。自動の操作〔navigator.webdriver〕の下では、どれもなければ音を消す：テストで録音を読まない）
+// 画面のつながり（§9.21）：タイトル →「対局を始める」→ 相手を選ぶ窓 → 対局 → 終局の窓の「タイトルへ」。対局中は Esc・「設定」で一時停止
+import { AudioSettings, type ChannelSettings, Sound } from "@mj/audio";
 import buildInfo from "@mj/engine/build-info";
 import { GameClient, newGameConfig, randomHex } from "@mj/engine/game";
 import { DEFAULT_PACING, type Pacing } from "@mj/engine/pacing";
@@ -15,6 +18,7 @@ import { type DrawnUse, cuesBetween } from "@mj/table-model";
 import { type GameAuto, gameAuto } from "./auto";
 import { placeOverlays } from "@mj/table-overlay";
 import { ROWS, actionRects, fitScreen, overPickedRect, placeAtRect, screenName } from "./layout";
+import { type Bindings, DEFAULT_KEYS, FIXED_KEYS, KEY_ACTIONS, type KeyAction, actionOf, assign, keyFromEvent, keyLabel, loadKeys, saveKeys } from "./keys";
 import { HINT, type HandTile, type PickMode, actionButtons, calledKey, matched, multiPick, pickable, pickedActions, routesOf, sendsAtOnce, toggle } from "./pick";
 
 const params = new URLSearchParams(location.search);
@@ -26,7 +30,27 @@ const MOVE_MS = 240;
 const botDelay = params.get("botdelay");
 const fixedWait: [number, number] = [Number(botDelay), Number(botDelay)];
 const pacing: Pacing = botDelay === null ? DEFAULT_PACING : { afterDiscard: fixedWait, turn: fixedWait, replacement: fixedWait };
-const animOn = params.get("anim") !== "0";
+/** この PC に覚える設定の読み書き（使えない環境でも落ちない：その場だけの設定になる） */
+const store = {
+  get(k: string): string | null {
+    try {
+      return localStorage.getItem(k);
+    } catch {
+      return null;
+    }
+  },
+  set(k: string, v: string): void {
+    try {
+      localStorage.setItem(k, v);
+    } catch {
+      // 覚えられなくても、この画面を開いている間は効く
+    }
+  },
+};
+/** 牌の動き（設定の窓。URL の anim が先） */
+let animOn = params.has("anim") ? params.get("anim") !== "0" : store.get("game.anim") !== "0";
+/** アプリ（Electron の app://）の中か。「終わる」「アプリを閉じる」はアプリだけ */
+const isApp = location.protocol === "app:";
 
 const $ = <T extends HTMLElement>(id: string): T => {
   const e = document.getElementById(id);
@@ -85,6 +109,34 @@ let reserveFull = 0;
 let heldNuki = false;
 /** キーで動かす手牌の印（区画のキー。←／→ で押せる牌の間を動く。§9.9） */
 let cursor: string | null = null;
+
+/** 一時停止（§9.16-8・§9.21）：止めた時刻（画面の performance.now()）。止めている間は卓を幕で隠し、局を進める側も止める */
+let paused = false;
+let pausedAt = 0;
+/** 退出のボタンから「対局をやめますか」を開いた（「続ける」で一時停止も解く） */
+let leaveFromExit = false;
+
+/** キーの割り当て（§9.9・§9.21 K-1）と、キーボードの配列（字の見せ方だけに使う） */
+let keys: Bindings = loadKeys(store.get("game.keys"));
+let layoutMap: ReadonlyMap<string, string> | undefined;
+void (navigator as unknown as { keyboard?: { getLayoutMap(): Promise<ReadonlyMap<string, string>> } }).keyboard
+  ?.getLayoutMap()
+  .then((m) => {
+    layoutMap = m;
+  })
+  .catch(() => {});
+/** 設定の窓で、次に押したキーを割り当てる行動（なければ null） */
+let listening: KeyAction | null = null;
+
+/** 音（S1-4、@mj/audio）：BGM と効果音を別々に。既定は効果音 80・BGM 30（§9.21）。この PC に「game」として覚える */
+const fixedSound = (): Partial<Record<"bgm" | "se", Partial<ChannelSettings>>> => {
+  const out: Partial<Record<"bgm" | "se", Partial<ChannelSettings>>> = {};
+  for (const c of ["bgm", "se"] as const) if (params.has(c)) out[c] = { on: params.get(c) !== "0" };
+  const quiet = navigator.webdriver && !params.has("bgm") && !params.has("se") && params.get("sound") !== "1";
+  return quiet ? { bgm: { on: false }, se: { on: false } } : out;
+};
+const audio = new AudioSettings("game", { bgm: { on: true, volume: 30 }, se: { on: true, volume: 80 } }, fixedSound());
+const sound = new Sound(audio, { onBgmError: (e) => console.warn("bgm", e) });
 
 function showError(e: unknown): void {
   $("error").textContent = e ? String(e instanceof Error ? e.message : e) : "";
@@ -178,6 +230,9 @@ function draw(animate: boolean): void {
         closedResult = true;
         draw(false);
       },
+      // 結果の窓のボタン（render-2d の口、配信のセッションの 3e44c07。REPLAY_UI §3.6・§5.3）：半荘の局の間は「次の局へ」、対局の終わりは「タイトルへ」
+      resultButtons: waitingNext !== null && v.kyoku_idx === waitingNext ? [{ label: "次の局へ", id: "nextKyoku", onClick: nextKyoku }] : undefined,
+      gameEndButtons: [{ label: "タイトルへ", id: "endTitle", onClick: () => void leave() }],
     },
     ROWS,
   );
@@ -224,6 +279,8 @@ async function drain(): Promise<void> {
       if (cur && next.kyoku_idx !== cur.kyoku_idx) closedResult = false;
       shown++;
       flashFor(states[shown]!);
+      // 効果音と BGM の合図（配信と同じ受け口 soundsBetween：打牌・鳴き・立直・抜き・和了・流局）
+      if (shown > 0) sound.event(states[shown - 1]!, states[shown]!);
       draw(shown > 0);
       if (shown < states.length - 1 && animOn) await new Promise((r) => setTimeout(r, MOVE_MS));
     }
@@ -344,58 +401,96 @@ function wireBand(): void {
 
 const keyOf = (slot: HTMLElement) => slot.querySelector<HTMLElement>("[data-key]")!.dataset.key!;
 
-/** ボタンの隅に出すキー（§9.9） */
-const KEY_LABEL: Record<string, string> = { tsumo: "A", ron: "A", reach: "R", kyushu: "Q", kan: "K", pon: "P", chi: "C", nuki: "N", nukiAll: "⇧N", pass: "S" };
-/** 行動のキー（KeyboardEvent.code → ボタンの種類。前にあるものから押す） */
-const KEY_KIND: Record<string, string[]> = { KeyA: ["tsumo", "ron"], KeyR: ["reach"], KeyP: ["pon"], KeyK: ["kan"], KeyC: ["chi"], KeyN: ["nuki"], KeyQ: ["kyushu"], KeyS: ["pass"] };
+/** ボタンの種類 → キーの行動（ボタンの隅に出すキーと、押したキーからボタンを探すのに使う。§9.9） */
+const KIND_ACTION: Record<string, KeyAction> = { tsumo: "win", ron: "win", reach: "reach", kyushu: "kyushu", kan: "kan", pon: "pon", chi: "chi", nuki: "nuki", nukiAll: "nukiAll", pass: "pass" };
+/** キーの行動 → ボタンの種類（前にあるものから押す） */
+const ACTION_KINDS: Partial<Record<KeyAction, string[]>> = { win: ["tsumo", "ron"], reach: ["reach"], pon: ["pon"], kan: ["kan"], chi: ["chi"], nuki: ["nuki"], nukiAll: ["nukiAll"], kyushu: ["kyushu"], pass: ["pass"] };
+const label = (a: KeyAction, short = true) => keyLabel(keys[a], short, layoutMap);
+
+/** 開いている窓（上にあるものから） */
+const WINDOWS = ["closeAsk", "leave", "prefs", "setup", "menu"] as const;
+const openWindow = () => WINDOWS.find((id) => !$(id).hidden) ?? null;
+
+/** ↑↓ で、窓・タイトルの中のボタンの間を動く（Enter は押しているボタンがそのまま受ける） */
+function moveFocus(box: HTMLElement, by: 1 | -1): void {
+  const bs = [...box.querySelectorAll<HTMLButtonElement>("button")].filter((b) => !b.hidden && !b.disabled && b.offsetParent !== null);
+  if (bs.length === 0) return;
+  const i = bs.indexOf(document.activeElement as HTMLButtonElement);
+  bs[i < 0 ? (by > 0 ? 0 : bs.length - 1) : (i + by + bs.length) % bs.length]!.focus();
+}
+
+/** Esc：上から順に 1 つだけ閉じる（設定の窓 → 確かめの窓 → 一時停止を解く → 選ぶモードのキャンセル → 一時停止） */
+function escape(): void {
+  const w = openWindow();
+  if (w === "prefs") return closePrefs();
+  if (w === "closeAsk") return void ($("closeAsk").hidden = true);
+  if (w === "leave") return $("stay").click();
+  if (w === "setup") return;
+  if (paused) return resume();
+  if (mode) return void $("controls").querySelector<HTMLButtonElement>("button[data-cancel]")?.click();
+  if (config && $("title").hidden) pause();
+}
 
 /**
- * キーボード（§9.9）：行動ごとに決めたキー。位置（code）で見るので、日本語入力がオンでも効く。押しっぱなしの繰り返しは受けない。
- * 人の番でないときに押したキーは捨てる（ためない）。自動の設定（Shift+1〜4）と Esc はいつでも
+ * キーボード（§9.9・§9.21）：行動ごとのキー（設定の窓で変えられる。既定は §9.9 の表）。位置（code）で見るので、日本語入力がオンでも効く。
+ * 変換の途中（isComposing）・文字の入力欄にいる間は受けない（Esc だけは受ける）。押しっぱなしの繰り返しは受けない。
+ * 人の番でないときに押したキーは捨てる（ためない）。自動の設定と Esc はいつでも。一時停止の間は Esc と窓の中の移動だけ
  */
 function onKey(e: KeyboardEvent): void {
-  if (e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
+  if (e.isComposing || listening) return;
   const handled = () => e.preventDefault();
-  const digit = /^Digit([1-4])$/.exec(e.code);
-  if (e.shiftKey && digit) {
-    $(AUTO[Number(digit[1]) - 1]!).click();
+  if (e.code === "Escape" && !e.repeat) {
+    escape();
     return handled();
   }
-  if (!$("setup").hidden || !$("leave").hidden) return;
-  if (e.code === "Escape") {
-    if (mode) $("controls").querySelector<HTMLButtonElement>("button[data-cancel]")?.click();
-    else $("settings").click();
+  const t = e.target as HTMLElement | null;
+  const typing = !!t && (t.tagName === "SELECT" || t.tagName === "TEXTAREA" || (t.tagName === "INPUT" && (t as HTMLInputElement).type !== "range"));
+  if (typing || e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
+  const w = openWindow();
+  const box = w ? $(w) : !$("title").hidden ? $("title") : null;
+  if (box) {
+    if (e.code === "ArrowDown" || e.code === "ArrowUp") {
+      moveFocus(box, e.code === "ArrowDown" ? 1 : -1);
+      return handled();
+    }
+    return;
+  }
+  if (paused) return;
+  const a = actionOf(keys, e);
+  if (a === null) return;
+  if (a.startsWith("auto")) {
+    $(AUTO[Number(a.slice(4)) - 1]!).click();
     return handled();
   }
-  if (!$("menu").hidden) return;
+  // 局の間：決定のキーで「次の局へ」
+  if (a === "decide" && waitingNext !== null && !drawing) {
+    $("table").querySelector<HTMLButtonElement>("#nextKyoku")?.click();
+    return handled();
+  }
   const turn = !!choices && !drawing && waitingNext === null;
   if (!turn) return;
   const btn = (kind: string) => $("controls").querySelector<HTMLButtonElement>(`button[data-kind="${kind}"]:not([data-over])`);
-  if (e.code === "KeyN" && e.shiftKey) {
-    btn("nukiAll")?.click();
-    return handled();
-  }
-  const kinds = !e.shiftKey ? KEY_KIND[e.code] : undefined;
+  const kinds = ACTION_KINDS[a];
   if (kinds) {
     kinds.map(btn).find((b) => b)?.click();
     return handled();
   }
   const live = slots().filter((s) => s.dataset.enabled === "1");
   const at = live.findIndex((s) => keyOf(s) === cursor);
-  if (e.code === "ArrowLeft" || e.code === "ArrowRight") {
+  if (a === "left" || a === "right") {
     if (live.length === 0) return handled();
     // 初めはツモ牌（右端）から
-    const i = at < 0 ? live.length - 1 : Math.min(live.length - 1, Math.max(0, at + (e.code === "ArrowLeft" ? -1 : 1)));
+    const i = at < 0 ? live.length - 1 : Math.min(live.length - 1, Math.max(0, at + (a === "left" ? -1 : 1)));
     cursor = keyOf(live[i]!);
     wireBand();
     return handled();
   }
   const here = at < 0 ? null : live[at]!;
-  if (e.code === "Space" && mode === "nuki") {
+  if (a === "pick" && mode === "nuki") {
     here?.click();
     return handled();
   }
-  if (e.code === "Enter" || e.code === "NumpadEnter") {
+  if (a === "decide") {
     // 抜きのモード：選んだ牌を抜く（選んでいなければ、印の牌を選ぶ）。ほかは印の牌を切る・選ぶ
     const over = mode === "nuki" ? $("controls").querySelector<HTMLButtonElement>("button[data-over]") : null;
     (over ?? here)?.click();
@@ -417,7 +512,8 @@ function pick(key: string): void {
 /** アクションの段に、ボタンを右づめで置く（左から順に渡す）。案内の文は段の空いた所 */
 function showActions(buttons: HTMLButtonElement[], hint = ""): void {
   for (const b of buttons) {
-    const k = b.dataset.cancel ? "Esc" : b.dataset.over ? "Enter" : KEY_LABEL[b.dataset.kind ?? ""];
+    const act = KIND_ACTION[b.dataset.kind ?? ""];
+    const k = b.dataset.cancel ? "Esc" : b.dataset.over ? label("decide") : act ? label(act) : undefined;
     if (k) b.dataset.key = k;
   }
   const bar = $("controls");
@@ -436,11 +532,10 @@ const button = (label: string, onclick: () => void, data: Record<string, string>
 
 function showControls(): void {
   if (waitingNext !== null) {
-    // 局の間：結果の窓（点数の移動・今の点数）を見せ、「次の局へ」で進む
+    // 局の間：結果の窓（点数の移動・今の点数）を見せ、窓の「次の局へ」で進む（決定キーでも）
     status("局の終わり");
-    const b = button("次の局へ", nextKyoku);
-    b.id = "nextKyoku";
-    showActions([b]);
+    if (!$("table").querySelector("#nextKyoku")) draw(false);
+    showActions([]);
     wireBand();
     return;
   }
@@ -510,7 +605,7 @@ function showPicking(m: PickMode): void {
   const r = on && painted ? overPickedRect(painted.anchors, picked, extra.length + 1) : null;
   if (!on || !r) return;
   const b = button("抜き", () => sendNuki(a), { kind: "nuki", action: a.join("+"), over: "1" });
-  b.dataset.key = "Enter";
+  b.dataset.key = label("decide");
   placeAtRect(b, r);
   $("controls").prepend(b);
 }
@@ -582,7 +677,7 @@ function connect(): GameClient {
   return c;
 }
 
-/** 対局の途中でやめる：局を進める側（Worker）を作り直し、相手を選ぶ窓に戻る（前の対局の続きは届かない） */
+/** 対局をやめて（終わった対局も）タイトルへ：局を進める側（Worker）を作り直す（前の対局の続きは届かない） */
 async function leave(): Promise<void> {
   client.terminate();
   client = connect();
@@ -592,8 +687,179 @@ async function leave(): Promise<void> {
   $("table").replaceChildren();
   $("loading").hidden = true;
   showActions([]);
+  showTitle();
   await loadModels();
+}
+
+/** タイトル（§9.21、下図 1）：最初は「対局を始める」に枠 */
+function showTitle(): void {
+  for (const id of WINDOWS) $(id).hidden = true;
+  $("title").hidden = false;
+  $("titleStart").focus();
+}
+
+/** 相手を選ぶ窓（タイトルの上に開く）。持ち時間は設定の窓で変え、ここには今の値を 1 行で出す */
+function showSetup(): void {
+  $("timeNow").textContent = timeText(timeSetting(false));
+  $("setupNote").textContent = "";
   $("setup").hidden = false;
+  $("startBtn").focus();
+}
+
+/** 持ち時間の 1 行の文 */
+function timeText(t: TimeSetting | undefined | "invalid"): string {
+  if (t === "invalid") return "（設定の値が正しくありません）";
+  if (t === undefined) return "ルールのまま（天鳳三麻はなし）";
+  return t.enabled ? `1 手 ${t.per_action.toFixed(1)} 秒 ＋ 予備 ${t.reserve.toFixed(1)} 秒` : "なし";
+}
+
+// ---- 一時停止（§9.16-8・§9.21 P-1）：卓を不透明の幕で全部隠し、局を進める側（Worker）も止める ----
+function pause(): void {
+  if (paused || !config) return;
+  paused = true;
+  pausedAt = performance.now();
+  client.pause();
+  document.body.dataset.paused = "1";
+  const v = states[shown];
+  $("pauseRound").textContent = v ? `${roundName(v)}${$("clock").hidden ? "" : "　・　持ち時間は止まっています"}` : "";
+  // 持ち時間がある対局だけ、止めた残りを出す
+  const c = $("clock");
+  const t = c.querySelector(".t")!.textContent ?? "";
+  const m = /^(\d+\.\d) \+(\d+\.\d)$/.exec(t);
+  $("pauseClock").textContent = c.hidden ? "" : m ? `1 手 ${m[1]} ＋ 予備 ${m[2]}` : `予備 ${t.replace("+", "")}`;
+  $("pauseClock").hidden = c.hidden;
+  $("pauseCover").hidden = false;
+  $("menu").hidden = false;
+  $("menuClose").focus();
+}
+
+/** 続ける：止めていた分を、画面の側の時間（描いてから押すまで・選ぶモード）からも引く。選ぶモードは止める前のまま */
+function resume(): void {
+  if (!paused) return;
+  const d = performance.now() - pausedAt;
+  paused = false;
+  shownT += d;
+  if (modeSince !== null) modeSince += d;
+  for (const id of ["menu", "leave", "closeAsk", "prefs"] as const) $(id).hidden = true;
+  $("pauseCover").hidden = true;
+  delete document.body.dataset.paused;
+  client.resume();
+}
+
+// ---- 設定の窓（§9.21、下図 2）：変えたらすぐ効いて、この PC に覚える ----
+/** 設定の窓に、今の値を出す */
+function syncPrefs(): void {
+  const p = audio.get();
+  for (const c of ["bgm", "se"] as const) {
+    $(`${c}On`).setAttribute("aria-checked", String(p[c].on));
+    $(`${c}On`).textContent = p[c].on ? "鳴らす" : "消している";
+    $<HTMLInputElement>(`${c}Vol`).value = String(p[c].volume);
+    $(`${c}Val`).textContent = String(p[c].volume);
+  }
+  const full = !!document.fullscreenElement || (window.innerWidth === screen.width && window.innerHeight === screen.height);
+  $("winMode").setAttribute("aria-pressed", String(!full));
+  $("fullMode").setAttribute("aria-pressed", String(full));
+  $("animYes").setAttribute("aria-pressed", String(animOn));
+  $("animNo").setAttribute("aria-pressed", String(!animOn));
+  for (const b of $("prefsAutos").querySelectorAll<HTMLElement>("button")) b.setAttribute("aria-checked", String(isOn(b.dataset.auto as (typeof AUTO)[number])));
+  // 持ち時間は次の対局から：対局中は薄くして、この対局の値を出す
+  const playing = !!config && !over && $("title").hidden;
+  $<HTMLFieldSetElement>("timeBox").disabled = playing;
+  $("prefs").dataset.time = $<HTMLSelectElement>("time").value;
+  if (playing) $("timeNote").textContent = `この対局：${config?.time ? timeText(config.time) : "ルールのまま"}。変えると次の対局から`;
+  renderKeys();
+}
+
+/** キーの一覧（行動・今のキー。押すと次に押したキーを割り当てる）。チーはルールにチーがあるときだけ（三麻では出さない） */
+function renderKeys(): void {
+  const players = (lines.find((l) => l.type === "game_start") as { players?: unknown[] } | undefined)?.players?.length ?? 3;
+  const rows: HTMLElement[] = [];
+  const row = (cls: string, ...kids: (HTMLElement | string)[]) => {
+    const r = Object.assign(document.createElement("div"), { className: cls });
+    r.setAttribute("role", "listitem");
+    r.append(...kids.map((k) => (typeof k === "string" ? Object.assign(document.createElement("span"), { textContent: k }) : k)));
+    return r;
+  };
+  for (const { action, label: name } of KEY_ACTIONS) {
+    if (action === "chi" && players !== 4) continue;
+    const b = button(listening === action ? "キーを押してください" : keyLabel(keys[action], false, layoutMap), () => listen(action), { keyAction: action });
+    if (listening === action) b.dataset.listening = "1";
+    b.setAttribute("aria-label", `${name}のキー：${keyLabel(keys[action], false, layoutMap)}。押すと変えられます`);
+    rows.push(row("krow", name, b));
+  }
+  for (const f of FIXED_KEYS) rows.push(row("krow fixed", f.label, `${f.keys}（変えられません）`));
+  $("keyList").replaceChildren(...rows);
+}
+
+/** 行動を選んだ：次に押したキーを割り当てる（Esc でやめる）。ぶつかったら入れ替えて、窓に出す */
+function listen(action: KeyAction): void {
+  listening = action;
+  $("keyNote").textContent = `「${KEY_ACTIONS.find((x) => x.action === action)!.label}」に割り当てるキーを押してください（Esc でやめる）`;
+  renderKeys();
+  $("keyList").querySelector<HTMLButtonElement>(`button[data-key-action="${action}"]`)?.focus();
+}
+
+/** 割り当てを待っている間のキー（ほかの keydown より先に受ける） */
+function onListenKey(e: KeyboardEvent): void {
+  if (!listening) return;
+  // 日本語入力の変換の途中は受けない（code は位置なので、日本語入力がオンでも、変換していなければ同じキーになる）
+  if (e.isComposing) return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (e.repeat) return;
+  const action = listening;
+  const name = KEY_ACTIONS.find((x) => x.action === action)!.label;
+  if (e.code === "Escape") {
+    listening = null;
+    $("keyNote").textContent = "やめました";
+  } else {
+    const k = keyFromEvent(e);
+    if ("refused" in k) {
+      // 断ったら、そのまま次のキーを待つ
+      $("keyNote").textContent = `${k.refused}。ほかのキーを押してください（Esc でやめる）`;
+      return;
+    }
+    const r = assign(keys, action, k.key);
+    keys = r.bindings;
+    store.set("game.keys", saveKeys(keys));
+    listening = null;
+    const other = r.swapped ? KEY_ACTIONS.find((x) => x.action === r.swapped)!.label : null;
+    $("keyNote").textContent = other
+      ? `「${name}」を ${keyLabel(k.key, false, layoutMap)} にしました。「${other}」は ${keyLabel(keys[r.swapped!], false, layoutMap)} と入れ替えました`
+      : `「${name}」を ${keyLabel(k.key, false, layoutMap)} にしました`;
+  }
+  renderKeys();
+  $("keyList").querySelector<HTMLButtonElement>(`button[data-key-action="${action}"]`)?.focus();
+  keysChanged();
+}
+
+/** キーが変わった：ボタンの隅のキーと、自動の設定の説明を作り直す */
+function keysChanged(): void {
+  AUTO.forEach((id, i) => {
+    const e = $(id);
+    e.title = e.title.replace(/（[^（）]*）$/, `（${label(`auto${i + 1}` as KeyAction, false)}）`);
+  });
+  if (config && !drawing) showControls();
+}
+
+function openPrefs(): void {
+  listening = null;
+  $("keyNote").textContent = "変えるには、行動のキーを押してから、割り当てるキーを押します。ほかの行動のキーなら入れ替わります。";
+  syncPrefs();
+  $("prefs").hidden = false;
+  $("prefsClose").focus();
+}
+
+function closePrefs(): void {
+  if (listening) {
+    listening = null;
+    renderKeys();
+    return;
+  }
+  $("prefs").hidden = true;
+  // 開いた所へ戻る：一時停止のメニュー・相手を選ぶ窓・タイトル
+  if (!$("setup").hidden) showSetup();
+  else (paused ? $("openPrefs") : $("titlePrefs")).focus();
 }
 
 /** 写したモデルの一覧（public/models/index.json）と、この対局で使えるか（エンジンが manifest を確かめる） */
@@ -651,15 +917,20 @@ function chosen(i: 1 | 2): { spec: OpponentSpec; name: string } {
 }
 
 function startGame(): void {
+  const time = timeSetting();
+  if (time === "invalid") {
+    // 持ち時間の値が正しくない：設定の窓を開いて理由を見せる（始めない）
+    showTitle();
+    showSetup();
+    $("setupNote").textContent = "持ち時間の値が正しくありません。設定で直してください";
+    openPrefs();
+    return;
+  }
   $("setup").hidden = true;
+  $("title").hidden = true;
   for (const k of ["opp1", "opp2", "sel1", "sel2", "length"]) localStorage.setItem(`game.${k}`, $<HTMLSelectElement>(k).value);
   config = newGameConfig({ seed: params.get("seed"), humanSeat: params.has("seat") ? Number(params.get("seat")) : null, names: NAMES, engineGit: buildInfo.sources_commit ?? "unknown" });
   config.length = gameLength();
-  const time = timeSetting();
-  if (time === "invalid") {
-    $("setup").hidden = false;
-    return;
-  }
   if (time) config.time = time;
   // 相手の席：下家 = 人の次の席、上家 = その次（三麻）。席の名前にモデルの名前（例 s2d@u410）を出す
   const h = config.human_seat;
@@ -683,11 +954,11 @@ function startGame(): void {
  * 対局の前の持ち時間の設定（§9.16）：ルールのまま（undefined）・なし・自分で決める（0.1 刻み、両方 0 は選べない）。この PC に覚える。
  * URL の time=none・time=3.0,20.0 が先（テスト用）。範囲の外・0.1 刻みでない値は "invalid"（理由を窓に出す。エンジンも確かめる）
  */
-function timeSetting(): TimeSetting | undefined | "invalid" {
+function timeSetting(remember = true): TimeSetting | undefined | "invalid" {
   const q = params.get("time");
   const kind = q === null ? $<HTMLSelectElement>("time").value : q === "none" ? "none" : "custom";
   const [per, reserve] = q !== null && q !== "none" ? q.split(",").map(Number) : [Number($<HTMLInputElement>("timePer").value), Number($<HTMLInputElement>("timeReserve").value)];
-  for (const k of ["time", "timePer", "timeReserve"]) localStorage.setItem(`game.${k}`, $<HTMLInputElement>(k).value);
+  if (remember) for (const k of ["time", "timePer", "timeReserve"]) store.set(`game.${k}`, $<HTMLInputElement>(k).value);
   $("timeNote").textContent = "";
   if (kind === "rules") return undefined;
   if (kind === "none") return { enabled: false, per_action: 0, reserve: 0 };
@@ -725,7 +996,10 @@ function reset(): void {
   flashes.clear();
   endPick();
   $("end").hidden = true;
-  for (const id of ["menu", "leave"]) $(id).hidden = true;
+  for (const id of ["menu", "leave", "closeAsk", "prefs"] as const) $(id).hidden = true;
+  $("pauseCover").hidden = true;
+  paused = false;
+  delete document.body.dataset.paused;
   showError(null);
 }
 
@@ -737,36 +1011,114 @@ function setup(): void {
   for (const id of AUTO) {
     const e = $(id);
     const set = (on: boolean) => e.setAttribute("aria-checked", String(on));
-    set(localStorage.getItem(`game.${id}`) === "1");
+    set(store.get(`game.${id}`) === "1");
     e.onclick = () => {
       set(!isOn(id));
-      localStorage.setItem(`game.${id}`, isOn(id) ? "1" : "0");
+      store.set(`game.${id}`, isOn(id) ? "1" : "0");
+      if (!$("prefs").hidden) syncPrefs();
       if (choices && !drawing) showControls();
     };
+    // 設定の窓にも同じ 4 つ（押すと卓の左のボタンを押したのと同じ）
+    const p = button("", () => e.click(), { auto: id });
+    p.className = "auto";
+    p.setAttribute("role", "switch");
+    p.append(Object.assign(document.createElement("span"), { className: "dot" }), e.textContent ?? "");
+    $("prefsAutos").append(p);
   }
+  keysChanged();
+  // 割り当てを待っている間のキーは、ほかより先に受ける
+  document.addEventListener("keydown", onListenKey, true);
   document.addEventListener("keydown", onKey);
-  // 設定（今は対局の形と相手だけ。音・持ち時間などは S1-5・S1-1f）と退出
-  $("settings").onclick = () => ($("menu").hidden = !$("menu").hidden);
-  $("menuClose").onclick = () => ($("menu").hidden = true);
-  $("exit").onclick = () => ($("leave").hidden = false);
-  $("stay").onclick = () => ($("leave").hidden = true);
+  // 右上の「設定」は一時停止（メニューから設定の窓へ）、「退出」は対局をやめるかを聞く（その間も止める）
+  $("settings").onclick = () => pause();
+  $("menuClose").onclick = () => resume();
+  $("openPrefs").onclick = () => openPrefs();
+  $("quit").onclick = () => {
+    leaveFromExit = false;
+    $("leave").hidden = false;
+    $("stay").focus();
+  };
+  $("exit").onclick = () => {
+    pause();
+    leaveFromExit = true;
+    $("leave").hidden = false;
+    $("stay").focus();
+  };
+  $("stay").onclick = () => {
+    $("leave").hidden = true;
+    if (leaveFromExit) resume();
+    else $("quit").focus();
+  };
   $("leaveOk").onclick = () => void leave();
+  $("closeApp").hidden = !isApp;
+  $("titleQuit").hidden = !isApp;
+  $("closeApp").onclick = () => {
+    $("closeAsk").hidden = false;
+    $("closeStay").focus();
+  };
+  $("titleQuit").onclick = () => window.close();
+  $("closeStay").onclick = () => ($("closeAsk").hidden = true);
+  $("closeOk").onclick = () => window.close();
   $("again").onclick = () => startGame();
   $("startBtn").onclick = () => startGame();
+  $("setupBack").onclick = () => showTitle();
+  $("titleStart").onclick = () => showSetup();
+  $("titlePrefs").onclick = () => openPrefs();
+  $("timeChange").onclick = () => openPrefs();
+  $("prefsClose").onclick = () => closePrefs();
+  $("version").textContent = `版 ${(buildInfo.sources_commit ?? "—").slice(0, 7)}`;
+  // 音：消す・戻す、音量（動かすとその場で効く。効果音は離したときに 1 回鳴らして聞かせる）
+  for (const c of ["bgm", "se"] as const) {
+    $(`${c}On`).onclick = () => {
+      audio.set(c, { on: !audio.get()[c].on });
+      syncPrefs();
+    };
+    const vol = $<HTMLInputElement>(`${c}Vol`);
+    vol.oninput = () => {
+      audio.set(c, { volume: Number(vol.value) });
+      $(`${c}Val`).textContent = vol.value;
+    };
+    if (c === "se") vol.onchange = () => sound.se?.play("dahai");
+  }
+  // 表示：窓・フルスクリーン（アプリの F11・Alt+Enter と同じ見た目になる）、牌の動き
+  $("fullMode").onclick = () => void document.documentElement.requestFullscreen?.().catch(() => {}).finally(syncPrefs);
+  $("winMode").onclick = () => void (document.fullscreenElement ? document.exitFullscreen() : Promise.resolve()).catch(() => {}).finally(syncPrefs);
+  document.addEventListener("fullscreenchange", () => !$("prefs").hidden && syncPrefs());
+  for (const [id, on] of [["animYes", true], ["animNo", false]] as const) {
+    $(id).onclick = () => {
+      animOn = on;
+      store.set("game.anim", on ? "1" : "0");
+      syncPrefs();
+    };
+  }
+  $("keyReset").onclick = () => {
+    keys = { ...DEFAULT_KEYS };
+    store.set("game.keys", saveKeys(keys));
+    listening = null;
+    $("keyNote").textContent = "キーを既定に戻しました";
+    renderKeys();
+    keysChanged();
+  };
   // 対局の形を替えたら、使えるモデルを確かめ直す（今のモデルは 1 局戦で学んだので、半荘では選べない）
   $<HTMLSelectElement>("length").value = params.get("length") ?? (params.get("autostart") === "1" ? "single" : (localStorage.getItem("game.length") ?? "single"));
   $("length").onchange = () => void loadModels();
   for (const k of ["time", "timePer", "timeReserve"]) {
-    const v = localStorage.getItem(`game.${k}`);
+    const v = store.get(`game.${k}`);
     if (v !== null) $<HTMLInputElement>(k).value = v;
   }
-  const showTime = () => ($("setup").dataset.time = $<HTMLSelectElement>("time").value);
-  $("time").onchange = showTime;
-  showTime();
+  // 持ち時間：変えたら確かめて覚える（正しくなければ理由を出し、覚えない）。相手を選ぶ窓の 1 行も直す
+  const onTime = () => {
+    $("prefs").dataset.time = $<HTMLSelectElement>("time").value;
+    const t = timeSetting(false);
+    if (t !== "invalid") timeSetting(true);
+    $("timeNow").textContent = timeText(t);
+  };
+  for (const k of ["time", "timePer", "timeReserve"]) $(k).onchange = onTime;
+  $("prefs").dataset.time = $<HTMLSelectElement>("time").value;
   // 相手を選び直す：終わりの帯から、相手を選ぶ窓へ
   $("rechoose").onclick = () => {
     $("end").hidden = true;
-    $("setup").hidden = false;
+    showSetup();
   };
   // 牌譜を保存：全情報版（同じ種と同じ行動の列から同じ局を再現できる）
   $("save").onclick = async () => {
@@ -841,6 +1193,10 @@ declare global {
       start(): void;
       /** 局の間で止まっている局（なければ null） */
       waitingNext(): number | null;
+      /** 一時停止しているか・今のキーの割り当て・音の設定と鳴らした数（§9.21） */
+      paused(): boolean;
+      keys(): Bindings;
+      sound(): { prefs: ReturnType<AudioSettings["get"]>; se: { state: string; volume: number; played: Record<string, number> } | null; bgm: { state: string; volume: number } | null };
       nextKyoku(): void;
       modelBase: string;
       flashes: Flashes;
@@ -860,7 +1216,7 @@ const ready = (async () => {
   await loadModels();
   // 既定は相手を選ぶ窓を出す。autostart=1 なら選んだもの（URL・前回）で始める
   if (params.get("autostart") === "1") startGame();
-  else $("setup").hidden = false;
+  else showTitle();
 })();
 window.__game = {
   ready,
@@ -886,6 +1242,9 @@ window.__game = {
   timing: () => client.timing(),
   start: startGame,
   waitingNext: () => (drawing ? null : waitingNext),
+  paused: () => paused,
+  keys: () => keys,
+  sound: () => ({ prefs: audio.get(), se: sound.se ? { ...sound.se.info } : null, bgm: sound.bgm ? { state: sound.bgm.info.state, volume: sound.bgm.info.volume } : null }),
   nextKyoku,
   modelBase: MODEL_BASE,
   flashes,

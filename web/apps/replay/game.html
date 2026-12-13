@@ -61,12 +61,57 @@
       .window select:first-of-type { flex: 1; }
       .window input[type="number"] { width: 5.5em; height: 42px; font: inherit; background: #1d2938; color: inherit; border: 1px solid #3a4a5e; border-radius: 8px; padding: 0 8px; }
       .window label.custom { white-space: nowrap; }
-      #setup[data-time="rules"] label.custom, #setup[data-time="none"] label.custom { display: none; }
+      #prefs[data-time="rules"] label.custom, #prefs[data-time="none"] label.custom { display: none; }
       .window .note { color: #8d9bad; font-size: 17px; margin: 8px 0; max-width: 760px; }
       .window button { height: 56px; padding: 0 32px; font-size: 22px; font-weight: 700; margin: 8px 8px 0 0; }
       #loading { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 70; background: #162130; border: 2px solid #3a4a5e; border-radius: 10px; padding: 16px 28px; }
       #error { position: absolute; left: 400px; top: 780px; width: 1120px; color: #ffb4a9; white-space: pre-wrap; pointer-events: none; z-index: 200; }
       #error:empty { display: none; }
+      /* タイトル（GAME_UI §9.21、下図 1）：画面いっぱいの無地。相手を選ぶ窓・設定の窓はこの上に開く */
+      #title { position: absolute; inset: 0; z-index: 60; background: #0d141d; }
+      #title .name { position: absolute; left: 560px; top: 200px; width: 800px; height: 160px; display: flex; align-items: center; justify-content: center; border: 2px dashed #3a4a5e; border-radius: 12px; color: #8d9bad; font-size: 40px; }
+      #title .menu { position: absolute; left: 760px; top: 470px; width: 400px; display: flex; flex-direction: column; gap: 24px; }
+      #title .menu button { height: 72px; font-size: 26px; }
+      #title .menu button:first-child { height: 88px; font-size: 30px; font-weight: 700; border-width: 3px; border-color: #5f86b3; background: #24405f; }
+      #title .ver { position: absolute; left: 20px; bottom: 16px; color: #8d9bad; font-size: 16px; }
+      /* キーの名前（ボタンの隅と同じ形の小さな枠） */
+      .kbd { display: inline-block; font-size: 14px; font-weight: 400; border: 1px solid #8d9bad; border-radius: 4px; padding: 0 5px; margin-left: 10px; color: #c9d4e2; vertical-align: middle; }
+      /* 一時停止（§9.16-8・§9.21、下図 3）：卓を不透明の幕で全部覆う（ぼかさない）。窓はその上 */
+      #pauseCover { position: absolute; inset: 0; z-index: 75; background: #0b121a; }
+      #menu { width: 720px; text-align: center; }
+      #menu h2 { font-size: 40px; margin: 8px 0 12px; }
+      #menu .info { color: #c9d4e2; margin: 6px 0; }
+      #menu #pauseClock { font-size: 26px; font-variant-numeric: tabular-nums; }
+      #menu .row { justify-content: center; font-size: 18px; color: #8d9bad; margin: 4px 0; }
+      #menu .col { display: flex; flex-direction: column; align-items: center; gap: 14px; margin-top: 20px; }
+      #menu .col button { width: 400px; height: 68px; margin: 0; font-weight: 400; }
+      #menu .col button#menuClose { height: 80px; font-size: 28px; font-weight: 700; border-width: 3px; border-color: #5f86b3; background: #24405f; }
+      /* 設定の窓（§9.21、下図 2）：左は音・表示・自動、右は持ち時間・キーボード。変えたらすぐ効いて、この PC に覚える */
+      #prefs { width: 1300px; height: 880px; z-index: 90; padding: 20px 40px; }
+      #prefs h2 { font-size: 32px; }
+      #prefs .cols { display: grid; grid-template-columns: 600px 1fr; gap: 40px; }
+      #prefs h3 { font-size: 22px; margin: 14px 0 6px; }
+      #prefs .row > span:first-child { width: 5em; }
+      #prefs .row button, #prefs .seg button { height: 42px; padding: 0 16px; font-size: 20px; font-weight: 400; margin: 0; }
+      #prefs button[aria-pressed="true"], #prefs button[role="switch"][aria-checked="true"] { border: 3px solid #ffd166; font-weight: 700; background: #2a2a1c; }
+      #prefs input[type="range"] { width: 260px; accent-color: #ffd166; }
+      #bgmOn, #seOn { width: 150px; }
+      #prefs .val { width: 2.5em; text-align: right; font-variant-numeric: tabular-nums; }
+      #prefs .autos { display: grid; grid-template-columns: 264px 264px; gap: 8px; }
+      #prefs .autos .auto { height: 52px; margin: 0; font-weight: 400; }
+      #prefs .autos .auto[aria-checked="true"] { font-weight: 700; }
+      #prefs fieldset { border: 0; padding: 0; margin: 0; }
+      #prefs fieldset:disabled { opacity: .45; }
+      /* キーの一覧は 2 列（行動の名前・キーのボタン）。変えられないキーは下に 1 行ずつ */
+      #keyList { display: grid; grid-template-columns: 1fr 1fr; column-gap: 16px; row-gap: 4px; font-size: 17px; }
+      #keyList .krow { display: flex; align-items: center; justify-content: space-between; gap: 6px; height: 32px; }
+      #keyList .krow > span { color: #c9d4e2; white-space: nowrap; }
+      #keyList .krow.fixed { grid-column: 1 / -1; }
+      #keyList .krow.fixed > span:last-child { color: #8d9bad; }
+      #keyList button { height: 32px; min-width: 104px; font-size: 16px; font-weight: 400; margin: 0; padding: 0 8px; }
+      #keyList button[data-listening] { border: 3px solid #ffd166; background: #2a2a1c; min-width: 200px; }
+      #prefs .foot { position: absolute; left: 0; right: 0; bottom: 24px; display: flex; justify-content: center; }
+      #prefs .foot button { width: 300px; height: 64px; }
       /* 画面には出さず、読み上げとテストが読む文（局の名前は中央の板に出ている） */
       .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     </style>
@@ -96,25 +141,76 @@
       <div id="setup" class="window" hidden>
         <h2>相手を選ぶ</h2>
         <div class="row"><span>対局</span><select id="length" aria-label="対局の形"><option value="single">1 局戦</option><option value="hanchan">半荘（東南戦）</option></select></div>
-        <div class="row"><span>持ち時間</span><select id="time" aria-label="持ち時間"><option value="rules">ルールのまま</option><option value="none">なし</option><option value="custom">自分で決める</option></select><label class="custom">1 手 <input id="timePer" type="number" min="0" max="600" step="0.1" value="3.0" aria-label="1 手の秒" /></label><label class="custom">予備 <input id="timeReserve" type="number" min="0" max="3600" step="0.1" value="20.0" aria-label="予備の秒" /></label></div>
-        <p class="note" id="timeNote"></p>
+        <div class="row"><span>持ち時間</span><span id="timeNow"></span><button id="timeChange" style="height:42px;margin:0;font-size:18px;font-weight:400;padding:0 14px">設定で変える</button></div>
+        <p class="note" id="setupNote"></p>
         <div class="row"><span>下家</span><select id="opp1" aria-label="下家の打ち手"></select><select id="sel1" aria-label="下家の行動の選び方"><option value="greedy">最大確率</option><option value="sample">抽選</option></select></div>
         <div class="row"><span>上家</span><select id="opp2" aria-label="上家の打ち手"></select><select id="sel2" aria-label="上家の行動の選び方"><option value="greedy">最大確率</option><option value="sample">抽選</option></select></div>
         <p class="note">最大確率：モデルが一番よいとした行動を選ぶ（既定）。抽選：モデルの確率どおりに選ぶ。RuleBot はどちらでも同じ。<br />ルール・行動の番号表が対局と合わないモデルは選べません。</p>
         <p class="note" id="modelsNote"></p>
         <button id="startBtn">始める</button>
+        <button id="setupBack" style="font-weight:400">タイトルへ</button>
       </div>
-      <div id="menu" class="window" role="dialog" aria-label="設定" hidden>
-        <h2>設定</h2>
+      <div id="title" hidden>
+        <div class="name">（ゲームの名前は未定）</div>
+        <div class="menu" role="menu">
+          <button id="titleStart" role="menuitem">対局を始める</button>
+          <button id="titlePrefs" role="menuitem">設定</button>
+          <button id="titleQuit" role="menuitem" hidden>終わる</button>
+        </div>
+        <div class="ver" id="version"></div>
+      </div>
+      <div id="pauseCover" hidden></div>
+      <div id="menu" class="window" role="dialog" aria-label="一時停止" hidden>
+        <h2>一時停止中</h2>
+        <p class="info" id="pauseRound"></p>
+        <p class="info" id="pauseClock" hidden></p>
         <div class="row"><span>対局</span><span id="form"></span></div>
         <div class="row"><span>相手</span><span id="opponents"></span></div>
-        <button id="menuClose">閉じる</button>
+        <div class="col">
+          <button id="menuClose">続ける<span class="kbd">Esc</span></button>
+          <button id="openPrefs">設定</button>
+          <button id="quit">対局をやめる</button>
+          <button id="closeApp" hidden>アプリを閉じる</button>
+        </div>
       </div>
       <div id="leave" class="window" role="dialog" aria-label="退出" hidden>
         <h2>対局をやめますか？</h2>
         <p class="note">この対局の続きはできません。牌譜も残りません。</p>
         <button id="stay">続ける</button>
-        <button id="leaveOk">やめて相手を選ぶ</button>
+        <button id="leaveOk">やめてタイトルへ</button>
+      </div>
+      <div id="closeAsk" class="window" role="dialog" aria-label="アプリを閉じる" hidden>
+        <h2>アプリを閉じますか？</h2>
+        <p class="note">対局の途中なら、この対局の続きはできません。牌譜も残りません。</p>
+        <button id="closeStay">続ける</button>
+        <button id="closeOk">閉じる</button>
+      </div>
+      <div id="prefs" class="window" role="dialog" aria-label="設定" hidden>
+        <h2>設定</h2>
+        <div class="cols">
+          <div>
+            <h3>音</h3>
+            <div class="row"><span>BGM</span><button id="bgmOn" role="switch" aria-checked="true">鳴らす</button><input id="bgmVol" type="range" min="0" max="100" step="1" aria-label="BGM の音量" /><span class="val" id="bgmVal"></span></div>
+            <div class="row"><span>効果音</span><button id="seOn" role="switch" aria-checked="true">鳴らす</button><input id="seVol" type="range" min="0" max="100" step="1" aria-label="効果音の音量" /><span class="val" id="seVal"></span></div>
+            <h3>表示</h3>
+            <div class="row seg" role="group" aria-label="画面"><span>画面</span><button id="winMode" aria-pressed="true">窓</button><button id="fullMode" aria-pressed="false">フルスクリーン</button></div>
+            <div class="row seg" role="group" aria-label="牌の動き"><span>牌の動き</span><button id="animYes" aria-pressed="true">あり</button><button id="animNo" aria-pressed="false">なし</button></div>
+            <h3>自動の設定</h3>
+            <div class="autos" id="prefsAutos"></div>
+          </div>
+          <div>
+            <h3>持ち時間</h3>
+            <fieldset id="timeBox">
+              <div class="row"><select id="time" aria-label="持ち時間"><option value="rules">ルールのまま</option><option value="none">なし</option><option value="custom">自分で決める</option></select><label class="custom">1 手 <input id="timePer" type="number" min="0" max="600" step="0.1" value="3.0" aria-label="1 手の秒" /></label><label class="custom">予備 <input id="timeReserve" type="number" min="0" max="3600" step="0.1" value="20.0" aria-label="予備の秒" /></label></div>
+            </fieldset>
+            <p class="note" id="timeNote"></p>
+            <h3>キーボード</h3>
+            <div id="keyList" role="list"></div>
+            <p class="note" id="keyNote">変えるには、行動のキーを押してから、割り当てるキーを押します。ほかの行動のキーなら入れ替わります。</p>
+            <button id="keyReset" style="height:42px;font-size:18px;font-weight:400;padding:0 16px">キーを既定に戻す</button>
+          </div>
+        </div>
+        <div class="foot"><button id="prefsClose">閉じる<span class="kbd">Esc</span></button></div>
       </div>
       <div id="error"></div>
       <span id="round" class="sr"></span>

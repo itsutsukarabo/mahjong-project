@@ -180,12 +180,17 @@ test("without time (the Tenhou rules), no clock comes and nothing is shown; the 
   expect(errors).toEqual([]);
 });
 
-test("the setting before the game: as the rules, none, or own values in tenths; both zero and out of range are refused; kept on this PC", async ({ page }) => {
+test("the setting before the game (in the settings window since S1-5): as the rules, none, or own values in tenths; both zero and out of range are refused; kept on this PC", async ({ page }) => {
   await spy(page);
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto("/game.html");
   await page.evaluate(() => window.__game.ready);
+  await page.locator("#titleStart").click();
   await expect(page.locator("#setup")).toBeVisible();
+  await expect(page.locator("#timeNow")).toHaveText("ルールのまま（天鳳三麻はなし）");
+  // 相手を選ぶ窓の「設定で変える」から、設定の窓の持ち時間の欄
+  await page.locator("#timeChange").click();
+  await expect(page.locator("#prefs")).toBeVisible();
   await expect(page.locator("#time")).toHaveValue("rules");
   await expect(page.locator("#timePer")).toBeHidden();
   await page.locator("#time").selectOption("custom");
@@ -197,12 +202,23 @@ test("the setting before the game: as the rules, none, or own values in tenths; 
   ]) {
     await page.locator("#timePer").fill(per!);
     await page.locator("#timeReserve").fill(reserve!);
-    await page.locator("#startBtn").click();
+    await page.locator("#timeReserve").dispatchEvent("change");
     await expect(page.locator("#timeNote")).toContainText(why!);
-    await expect(page.locator("#setup")).toBeVisible();
   }
+  // 正しくない値のまま始めると、始めずに設定の窓へ戻る
+  await page.locator("#prefsClose").click();
+  await expect(page.locator("#timeNow")).toHaveText("（設定の値が正しくありません）");
+  await page.locator("#startBtn").click();
+  await expect(page.locator("#prefs")).toBeVisible();
+  await expect(page.locator("#timeNote")).toContainText("600.0");
+  expect(await page.evaluate(() => window.__game.config())).toBeNull();
   await page.locator("#timePer").fill("2.5");
   await page.locator("#timeReserve").fill("12.3");
+  await page.locator("#timeReserve").dispatchEvent("change");
+  await expect(page.locator("#timeNote")).toHaveText("");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#prefs")).toBeHidden();
+  await expect(page.locator("#timeNow")).toHaveText("1 手 2.5 秒 ＋ 予備 12.3 秒");
   await page.locator("#startBtn").click();
   await expect(page.locator("#setup")).toBeHidden();
   await ready(page);
@@ -214,4 +230,10 @@ test("the setting before the game: as the rules, none, or own values in tenths; 
   // 牌譜の game_start.rules に実際の値が残る
   const start = (await page.evaluate(() => window.__game.lines()))[0] as { rules: { time?: Record<string, unknown> } };
   expect(start.rules.time).toEqual({ enabled: true, per_action: 2.5, reserve: 12.3 });
+  // 対局中は、持ち時間の欄は薄くて変えられず、この対局の値を出す
+  await page.keyboard.press("Escape");
+  await page.locator("#openPrefs").click();
+  await expect(page.locator("#timeBox")).toHaveJSProperty("disabled", true);
+  await expect(page.locator("#time")).toBeDisabled();
+  await expect(page.locator("#timeNote")).toHaveText("この対局：1 手 2.5 秒 ＋ 予備 12.3 秒。変えると次の対局から");
 });

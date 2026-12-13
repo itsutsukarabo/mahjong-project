@@ -143,7 +143,7 @@ test("keys: labels on the buttons, Esc cancels a mode or opens the menu, held ke
   await page.keyboard.press("Escape");
   expect(await page.evaluate(() => [window.__game.mode(), window.__game.picked()])).toEqual([null, []]);
   expect(await sentCount(page)).toBe(n);
-  // モードの外の Esc はメニュー（もう一度で閉じる）
+  // モードの外の Esc は一時停止のメニュー（もう一度で続ける）
   await page.keyboard.press("Escape");
   await expect(page.locator("#menu")).toBeVisible();
   await page.keyboard.press("KeyN");

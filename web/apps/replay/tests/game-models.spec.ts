@@ -143,6 +143,9 @@ test("choose the opponents, start, see the model names; the screen does not free
   test.skip(!a || !b, "モデルの写しがない（pnpm models）");
   test.setTimeout(180_000);
   const errors = await open(page, "seed=0x5&seat=0&botdelay=0&anim=0&hideseed=1");
+  // タイトル（§9.21）から「対局を始める」で相手を選ぶ窓
+  await expect(page.locator("#title")).toBeVisible();
+  await page.locator("#titleStart").click();
   await expect(page.locator("#setup")).toBeVisible();
   await page.locator("#opp1").selectOption(a!.id);
   await page.locator("#opp2").selectOption(b!.id);
@@ -228,6 +231,9 @@ test("a model whose rules or action table do not fit the game cannot be chosen",
   await page.route("**/models/hanchan@u1/manifest.json", (r) => r.fulfill({ json: hanchan }));
   await page.route("**/models/actions@u1/manifest.json", (r) => r.fulfill({ json: actions }));
   await open(page, "botdelay=0");
+  // タイトル（§9.21）から「対局を始める」で相手を選ぶ窓
+  await expect(page.locator("#title")).toBeVisible();
+  await page.locator("#titleStart").click();
   await expect(page.locator("#setup")).toBeVisible();
   const options = await page.locator("#opp1 option").evaluateAll((os) => os.map((o) => ({ value: (o as HTMLOptionElement).value, disabled: (o as HTMLOptionElement).disabled, title: (o as HTMLOptionElement).title })));
   expect(options.map((o) => [o.value, o.disabled])).toEqual([
@@ -257,6 +263,7 @@ test("③ models (hanchan) can be chosen only for a hanchan, and play whole hanc
   await open(page, "botdelay=0&length=hanchan");
   const list = await page.evaluate(() => window.__game.models());
   for (const m of list) expect(m.ok, `${m.id}: ${m.problems.join(" ")}`).toBe(lengthOf(m.id) === "hanchan");
+  await page.locator("#titleStart").click();
   await page.locator("#length").selectOption("single");
   await expect.poll(async () => (await page.evaluate(() => window.__game.models().filter((x) => x.ok).map((x) => x.id))).map(lengthOf)).not.toContain("hanchan");
   // 半荘を Worker の中で 3 局：③ の最新・その前・RuleBot（人の席は RuleBot）

@@ -176,9 +176,9 @@ test("riichi: choosing the tile dims the others and lights the line under the on
 test("the automatic settings: four named switches whose on and off differ by more than colour, kept on this PC", async ({ page }) => {
   const errors = await open(page, "autostart=1&seed=0x5&seat=0");
   await settle(page);
-  await expect(page.locator(".auto")).toHaveText(["自動和了", "鳴きなし", "ツモ切り", "自動北抜き"]);
+  await expect(page.locator("#own > .auto")).toHaveText(["自動和了", "鳴きなし", "ツモ切り", "自動北抜き"]);
   // 自動北抜きも押せる（S1-1e）。指を合わせるとキー（Shift+1〜4）が出る
-  await expect(page.locator(".auto")).toHaveCount(4);
+  await expect(page.locator("#own > .auto")).toHaveCount(4);
   for (const [i, id] of ["autoWin", "noCalls", "autoDiscard", "autoNuki"].entries()) {
     await expect(page.locator(`#${id}`)).toBeEnabled();
     expect(await page.locator(`#${id}`).getAttribute("title")).toContain(`Shift+${i + 1}`);
@@ -200,23 +200,31 @@ test("the automatic settings: four named switches whose on and off differ by mor
   expect(errors).toEqual([]);
 });
 
-test("settings shows the game and the opponents; leave asks first, then goes back to choosing, and a new game starts clean", async ({ page }) => {
+test("settings pauses and shows the game and the opponents; leave asks first, then goes back to the title, and a new game starts clean", async ({ page }) => {
   const errors = await open(page, "autostart=1&seed=0x5&seat=1");
   await settle(page);
   await step(page);
   await page.locator("#settings").click();
+  await expect(page.locator("#menu")).toBeVisible();
+  expect(await page.evaluate(() => window.__game.paused())).toBe(true);
   await expect(page.locator("#form")).toHaveText("天鳳三麻・1 局戦");
   await expect(page.locator("#opponents")).toHaveText("下家 RuleBot・上家 RuleBot");
   await page.locator("#menuClose").click();
   await expect(page.locator("#menu")).toBeHidden();
+  expect(await page.evaluate(() => window.__game.paused())).toBe(false);
   const lines = await page.evaluate(() => window.__game.lines().length);
+  // 退出：聞いている間も止まり、「続ける」で戻る
   await page.locator("#exit").click();
+  expect(await page.evaluate(() => window.__game.paused())).toBe(true);
   await page.locator("#stay").click();
+  expect(await page.evaluate(() => window.__game.paused())).toBe(false);
+  await expect(page.locator("#pauseCover")).toBeHidden();
   expect(await page.evaluate(() => window.__game.lines().length)).toBe(lines);
   await page.locator("#exit").click();
   await page.locator("#leaveOk").click();
-  await expect(page.locator("#setup")).toBeVisible();
-  expect(await page.evaluate(() => [window.__game.lines().length, window.__game.choices(), document.querySelectorAll("#table .tile").length])).toEqual([0, null, 0]);
+  await expect(page.locator("#title")).toBeVisible();
+  expect(await page.evaluate(() => [window.__game.lines().length, window.__game.choices(), document.querySelectorAll("#table .tile").length, window.__game.paused()])).toEqual([0, null, 0, false]);
+  await page.locator("#titleStart").click();
   await page.locator("#startBtn").click();
   await settle(page);
   await step(page);
