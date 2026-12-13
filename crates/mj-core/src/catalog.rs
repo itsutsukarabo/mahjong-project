@@ -124,6 +124,10 @@ pub const SECTIONS: &[Section] = &[
         title: "H. 祝儀（`chips`、D-013）",
     },
     Section {
+        prefix: "rake",
+        title: "H'. レーキ（`rake`、段 F1-2）",
+    },
+    Section {
         prefix: "log_visibility",
         title: "I. 牌譜の公開範囲（`log_visibility`）",
     },
@@ -402,6 +406,47 @@ pub const CATALOG: &[Item] = &[
         desc: "",
         default: "true",
         related: &[],
+        play: true,
+    },
+    Item {
+        key: "points.scoring",
+        title: "点数の方式",
+        kind: Kind::Enum(Scoring::VALUES),
+        desc: "フィーバーは `han_linear`（FS §3：ロン 翻 × 2、ツモ 翻 × 1 を 2 人から。親の差なし、FA）。`han_linear` の牌譜の `hora.fu` は 0、`hora.limit` は `none` か `yakuman`。2026-12-14 に足した（段 F1-2）。足す前の動作は `fu_han`",
+        default: "\"fu_han\"",
+        related: &[
+            "points.ron_per_han",
+            "points.tsumo_each_per_han",
+            "points.one_han_promote_to",
+            "yakuman.han_value",
+        ],
+        play: true,
+    },
+    Item {
+        key: "points.ron_per_han",
+        title: "ロンの 1 翻あたりの点（han_linear）",
+        kind: int(0, 1000, "点"),
+        desc: "`points.scoring = han_linear` のときだけ使う。フィーバーは 2。2026-12-14 に足した（段 F1-2）",
+        default: "2",
+        related: &["points.scoring"],
+        play: true,
+    },
+    Item {
+        key: "points.tsumo_each_per_han",
+        title: "ツモの 1 翻あたりの点（han_linear、1 人分）",
+        kind: int(0, 1000, "点"),
+        desc: "`points.scoring = han_linear` のときだけ使う。支払う人それぞれが払う（三麻は 2 人、`points.tsumo_payment` は使わない）。フィーバーは 1。2026-12-14 に足した（段 F1-2）",
+        default: "1",
+        related: &["points.scoring"],
+        play: true,
+    },
+    Item {
+        key: "points.one_han_promote_to",
+        title: "1 翻の昇格（han_linear）",
+        kind: int(0, 40, "翻"),
+        desc: "`han_linear` で翻の合計（ドラを含む）が 1 の和了を、この翻として数える（0 なら昇格しない）。リーチのみ（役が立直だけ）は昇格しない（FS §3）。フィーバーは 10。2026-12-14 に足した（段 F1-2）。足す前の動作は 0",
+        default: "0",
+        related: &["points.scoring", "yaku.riichi_only_ron_yakuman"],
         play: true,
     },
     // ---- C. tiles
@@ -1319,6 +1364,18 @@ pub const CATALOG: &[Item] = &[
         related: &["yaku.chiitoi_quads", "tiles.seven_as_nine"],
         play: true,
     },
+    Item {
+        key: "yaku.riichi_only_ron_yakuman",
+        title: "リーチのみの出和了は役満",
+        kind: b(
+            "ロンで、翻の合計（ドラ・裏ドラ・一発を含む）が 1 で役が立直だけの和了を役満（役 `riichi_only`）にする",
+            "リーチのみの出和了も 1 翻",
+        ),
+        desc: "FS §3。アリスで 1 ヒットでもしたら 1 翻に戻す（段 F1-3）。フィーバーは true。2026-12-14 に足した（段 F1-2）。足す前の動作は false",
+        default: "false",
+        related: &["points.one_han_promote_to"],
+        play: true,
+    },
     // ---- G. yakuman
     Item {
         key: "yakuman.composite",
@@ -1415,6 +1472,24 @@ pub const CATALOG: &[Item] = &[
         related: &["yakuman.double_special"],
         play: false,
     },
+    Item {
+        key: "yakuman.han_value",
+        title: "役満の翻（han_linear）",
+        kind: int(1, 100, "翻"),
+        desc: "`points.scoring = han_linear` での役満の翻（ダブル役満なし。ほかの役満と重なっても、この翻）。ドラは足さない（Q-A17）。フィーバーは 40。2026-12-14 に足した（段 F1-2）",
+        default: "40",
+        related: &["points.scoring", "yakuman.suuankou_han"],
+        play: true,
+    },
+    Item {
+        key: "yakuman.suuankou_han",
+        title: "四暗刻の翻（han_linear）",
+        kind: int(1, 100, "翻"),
+        desc: "`han_linear` で、役満が四暗刻（単騎でない）だけのときの翻（FS §3。単騎は `yakuman.han_value`）。フィーバーは 30。2026-12-14 に足した（段 F1-2）",
+        default: "30",
+        related: &["yakuman.han_value"],
+        play: true,
+    },
     // ---- H. chips
     Item {
         key: "chips.enabled",
@@ -1502,6 +1577,43 @@ pub const CATALOG: &[Item] = &[
         default: "5000",
         related: &["chips.enabled"],
         play: false,
+    },
+    // ---- H'. rake
+    Item {
+        key: "rake.mode",
+        title: "レーキ",
+        kind: Kind::Enum(RakeMode::VALUES),
+        desc: "局の終わりに、収入のあった人が場に払う点（FS §5）。払った点は持ち点から引き、誰も受け取らない（点数の合計が減る）。牌譜の `kyoku_end.rake`（レーキのあるルールの牌譜にだけ書く）。フィーバーは `income_tens`。2026-12-14 に足した（段 F1-2）。足す前の動作は `none`",
+        default: "\"none\"",
+        related: &["rake.min", "rake.unit", "rake.max"],
+        play: true,
+    },
+    Item {
+        key: "rake.min",
+        title: "レーキの最低",
+        kind: int(0, 1000, "点"),
+        desc: "収入があれば最低これだけ払う。フィーバーは 1。2026-12-14 に足した（段 F1-2）",
+        default: "1",
+        related: &["rake.mode"],
+        play: true,
+    },
+    Item {
+        key: "rake.unit",
+        title: "レーキの単位",
+        kind: int(0, 1000, "点"),
+        desc: "収入をこの点で割った商（切り捨て）を払う（例：10 なら 20〜29 点で 2 点）。0 なら `rake.min` だけ。フィーバーは 10。2026-12-14 に足した（段 F1-2）",
+        default: "10",
+        related: &["rake.mode"],
+        play: true,
+    },
+    Item {
+        key: "rake.max",
+        title: "レーキの上限",
+        kind: int(0, 1000, "点"),
+        desc: "払う点の上限。フィーバーは 4。2026-12-14 に足した（段 F1-2）",
+        default: "4",
+        related: &["rake.mode"],
+        play: true,
     },
     // ---- I. log_visibility
     Item {
@@ -1758,6 +1870,8 @@ mod tests {
             KanDoraColumnDrawn::as_str,
         );
         check(PaoYaku::ALL, PaoYaku::VALUES, PaoYaku::as_str);
+        check(Scoring::ALL, Scoring::VALUES, Scoring::as_str);
+        check(RakeMode::ALL, RakeMode::VALUES, RakeMode::as_str);
         check(Renchan::ALL, Renchan::VALUES, Renchan::as_str);
         check(
             RyukyokuReveal::ALL,

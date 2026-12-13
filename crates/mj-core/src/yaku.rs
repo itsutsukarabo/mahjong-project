@@ -8,7 +8,7 @@
 //! `yakuman.composite`・`double_special`、`dora.*`。
 
 use crate::agari::{self, Decomp, Forms, Set};
-use crate::rules::{ExtraYakuman, NorthAsMeld, Rules};
+use crate::rules::{ExtraYakuman, NorthAsMeld, Rules, Scoring};
 use crate::tile::{KindCounts, NUM_KINDS, TileKind};
 use crate::wall::dora_kinds_from_indicator;
 
@@ -144,6 +144,8 @@ pub enum Yaku {
     SevensDoukou,
     Daisharin,
     ManzuHonitsu,
+    /// リーチのみの出和了（役満、`yaku.riichi_only_ron_yakuman`。FS §3）
+    RiichiOnly,
 }
 
 impl Yaku {
@@ -208,6 +210,7 @@ impl Yaku {
             SevensDoukou => "sevens_doukou",
             Daisharin => "daisharin",
             ManzuHonitsu => "manzu_honitsu",
+            RiichiOnly => "riichi_only",
         }
     }
 
@@ -301,6 +304,53 @@ pub fn round_up_100(x: i64) -> i64 {
 /// 翻・符から基本点。
 pub fn base_points(rules: &Rules, han: u8, fu: u8, yakuman: u8) -> i64 {
     base_and_limit(rules, han, fu, yakuman).0
+}
+
+/// 役満の基本点（`fu_han` は 8000 × 倍数。`han_linear` は `yakuman.han_value` 翻、四暗刻だけのときは `suuankou_han`）
+pub fn yakuman_base(rules: &Rules, items: &[YakuItem]) -> i64 {
+    match rules.points.scoring {
+        Scoring::FuHan => 8000 * items.iter().map(|i| i64::from(i.yakuman)).sum::<i64>(),
+        Scoring::HanLinear => {
+            if !items.is_empty() && items.iter().all(|i| i.yaku == Yaku::Suuankou) {
+                i64::from(rules.yakuman.suuankou_han)
+            } else {
+                i64::from(rules.yakuman.han_value)
+            }
+        }
+    }
+}
+
+/// `han_linear` の点数の元になる翻（「基本点」の代わり）：翻の合計が 1 なら `points.one_han_promote_to`（0 なら昇格なし）。
+/// リーチのみ（役が立直だけ）は昇格しない（FS §3）
+pub fn linear_han(rules: &Rules, items: &[YakuItem], han: u8) -> i64 {
+    let riichi_only = items.len() == 1 && items[0].yaku == Yaku::Riichi;
+    if han == 1 && rules.points.one_han_promote_to > 0 && !riichi_only {
+        i64::from(rules.points.one_han_promote_to)
+    } else {
+        i64::from(han)
+    }
+}
+
+/// リーチのみの出和了を役満にする（`yaku.riichi_only_ron_yakuman`）。ほかの和了はそのまま
+fn riichi_only_ron(w: &WinInput, r: WinResult) -> WinResult {
+    let only = r.yakuman == 0 && r.han == 1 && r.yaku.len() == 1 && r.yaku[0].yaku == Yaku::Riichi;
+    if !(w.rules.yaku.riichi_only_ron_yakuman && !w.tsumo && only) {
+        return r;
+    }
+    let items = vec![YakuItem {
+        yaku: Yaku::RiichiOnly,
+        han: 0,
+        yakuman: 1,
+    }];
+    WinResult {
+        base: yakuman_base(w.rules, &items),
+        limit: Limit::Yakuman,
+        yaku: items,
+        han: 0,
+        fu: 0,
+        yakuman: 1,
+        kazoe: false,
+    }
 }
 
 /// 翻・符から基本点と点数の区分（同じ判定で決める）
@@ -574,7 +624,7 @@ impl<'a, 'b> Ctx<'a, 'b> {
                 vec![top]
             };
             let total: u8 = items.iter().map(|y| y.yakuman).sum();
-            let (base, limit) = base_and_limit(w.rules, 0, 0, total);
+            let (base, limit) = (yakuman_base(w.rules, &items), Limit::Yakuman);
             return Some(WinResult {
                 base,
                 limit,
@@ -628,11 +678,29 @@ impl<'a, 'b> Ctx<'a, 'b> {
         }
         items.sort_by_key(|y| y.yaku);
         let han: u8 = items.iter().map(|y| y.han).sum();
-        let kazoe = han >= 13 && self.w.rules.points.kazoe_yakuman;
+        let rules = self.w.rules;
+        if rules.points.scoring == Scoring::HanLinear {
+            // 符・区切り・数え役満なし（牌譜の `fu` は 0、`limit` は `none`）
+            let base = if yaku_han == 0 {
+                0
+            } else {
+                linear_han(rules, &items, han)
+            };
+            return WinResult {
+                base,
+                limit: Limit::None,
+                yaku: items,
+                han,
+                fu: 0,
+                yakuman: 0,
+                kazoe: false,
+            };
+        }
+        let kazoe = han >= 13 && rules.points.kazoe_yakuman;
         let (base, limit) = if yaku_han == 0 {
             (0, Limit::None)
         } else {
-            base_and_limit(self.w.rules, han, fu, 0)
+            base_and_limit(rules, han, fu, 0)
         };
         WinResult {
             base,
@@ -1140,7 +1208,9 @@ pub fn evaluate_ext(w: &WinInput, x: &WinExtra) -> Option<WinResult> {
     }
     let dora_counts = counts_with_sets(&w.hand, w.sets);
     if forms.is_plain() {
-        return Ctx::new(w, &x.nuki, x, forms, dora_counts).evaluate();
+        return Ctx::new(w, &x.nuki, x, forms, dora_counts)
+            .evaluate()
+            .map(|r| riichi_only_ron(w, r));
     }
     let mut best: Option<WinResult> = None;
     for hand in forms.readings(&w.hand) {
@@ -1155,7 +1225,9 @@ pub fn evaluate_ext(w: &WinInput, x: &WinExtra) -> Option<WinResult> {
                     sets: &sets,
                     ..w.clone()
                 };
-                if let Some(r) = Ctx::new(&w2, &x.nuki, x, forms, dora_counts).evaluate()
+                if let Some(r) = Ctx::new(&w2, &x.nuki, x, forms, dora_counts)
+                    .evaluate()
+                    .map(|r| riichi_only_ron(w, r))
                     && best
                         .as_ref()
                         .is_none_or(|b| (r.base, r.han, r.fu) > (b.base, b.han, b.fu))

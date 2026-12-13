@@ -109,6 +109,20 @@ fn every_play_item_is_in_rules_or_rules_ext_but_not_both() {
         "yaku.extra_yakuman",
         "yaku.extra_yakuman",
         "yaku.extra_yakuman",
+        // 2026-12-14（段 F1-2 の 3 つ目）：点数の方式（2 値）・1 翻あたりの点・1 翻の昇格、リーチのみの出和了、役満の翻、レーキ（2 値と 3 つの数）
+        "points.scoring",
+        "points.scoring",
+        "points.ron_per_han",
+        "points.tsumo_each_per_han",
+        "points.one_han_promote_to",
+        "yaku.riichi_only_ron_yakuman",
+        "yakuman.han_value",
+        "yakuman.suuankou_han",
+        "rake.mode",
+        "rake.mode",
+        "rake.min",
+        "rake.unit",
+        "rake.max",
     ]
     .iter()
     .map(|s| s.to_string())
@@ -166,6 +180,14 @@ fn presets_rules_section_is_unchanged_and_rules_ext_holds_the_added_keys() {
                     | "yaku.han.honroutou_closed"
                     | "yaku.han.honroutou_open" => 0.2,
                     "yaku.han.junchan_closed" => 0.3,
+                    // 段 F1-2 の 3 つ目：点数の方式 fu_han・レーキ none（one-hot の 1 つ目）、点の数は 10000 で割る、翻は 10 で割る
+                    "points.scoring" | "rake.mode" if first => 1.0,
+                    "points.ron_per_han" => 0.0002,
+                    "points.tsumo_each_per_han" | "rake.min" => 0.0001,
+                    "rake.unit" => 0.001,
+                    "rake.max" => 0.0004,
+                    "yakuman.han_value" => 4.0,
+                    "yakuman.suuankou_han" => 3.0,
                     _ => 0.0,
                 }
             })

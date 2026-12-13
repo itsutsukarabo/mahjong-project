@@ -4,7 +4,7 @@
 //! `yakuman.pao_ron_split`・`pao_honba`・`pao_tsumo_honba`、`chips.*`。
 
 use crate::event::ChipItem;
-use crate::rules::{PaoHonba, PaoTsumoHonba, Rules, TsumoPayment};
+use crate::rules::{PaoHonba, PaoTsumoHonba, Rules, Scoring, TsumoPayment};
 use crate::yaku::{WinResult, Yaku, round_up_100};
 
 /// 支払いの場面
@@ -40,6 +40,15 @@ pub fn hora_deltas(
     let wi = usize::from(w);
     let honba = if honba_on { i64::from(ctx.honba) } else { 0 };
     let mul = if w == ctx.oya { 6 } else { 4 };
+    let linear = rules.points.scoring == Scoring::HanLinear;
+    // ロンの額（`han_linear` は `base` が翻：翻 × ron_per_han。親の差・切り上げなし）
+    let ron_amount = |b: i64| {
+        if linear {
+            b * i64::from(rules.points.ron_per_han)
+        } else {
+            round_up_100(b * mul)
+        }
+    };
     let mut points = 0i64;
     let pay = |d: &mut Vec<i64>, from: usize, amt: i64| {
         d[from] -= amt;
@@ -48,10 +57,10 @@ pub fn hora_deltas(
     let payers = n - 1;
     match loser {
         Some(l) => {
-            let total = round_up_100(base * mul);
+            let total = ron_amount(base);
             let pao_amt = match pao {
                 Some((ps, pb)) if rules.yakuman.pao_ron_split => {
-                    let a = round_up_100(pb * mul) / 2;
+                    let a = ron_amount(pb) / 2;
                     pay(&mut d, usize::from(ps), a);
                     a
                 }
@@ -109,6 +118,11 @@ pub fn hora_deltas(
 fn tsumo_shares(rules: &Rules, ctx: PayCtx, w: u8, base: i64) -> Vec<(usize, i64)> {
     let n = usize::from(ctx.n);
     let wi = usize::from(w);
+    if rules.points.scoring == Scoring::HanLinear {
+        // 支払う人それぞれが 翻 × tsumo_each_per_han（親の差なし。いない席の分はない：FS §3「他家 2 名からそれぞれ」）
+        let each = base * i64::from(rules.points.tsumo_each_per_han);
+        return (0..n).filter(|&s| s != wi).map(|s| (s, each)).collect();
+    }
     let oya_w = w == ctx.oya;
     let payers: Vec<usize> = (0..n).filter(|&s| s != wi).collect();
     let missing = 4 - n; // 三麻でいない北家の人数

@@ -44,6 +44,10 @@ kazoe_yakuman = true                     # オーナー確認（2026-11-28）質
 min_han = 1                              # M4「常に1飜縛り」
 double_wind_pair_fu = 4                  # M4「連風牌がアタマになった場合は4符」
 rinshan_tsumo_fu = true                  # M4「嶺上開花のツモ時は通常のツモと同じ2符」
+scoring = "fu_han"                       # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
+ron_per_han = 2                          # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
+tsumo_each_per_han = 1                   # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
+one_han_promote_to = 0                   # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
 
 [tiles]
 manzu = "terminals_only"                 # M4「二萬～八萬を使用しない」「一萬」→九萬→一萬
@@ -138,6 +142,7 @@ noten_declaration = false                # オーナー確認（2026-11-28）質
 chiitoi_quads = 0                        # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
 han = { chanta_closed = 2, chanta_open = 1, junchan_closed = 3, junchan_open = 2, honroutou_closed = 2, honroutou_open = 2 }  # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
 extra_yakuman = []                       # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
+riichi_only_ron_yakuman = false          # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
 
 [yakuman]
 composite = true                         # M4「役満の複合あり」
@@ -149,6 +154,8 @@ pao_honba = "pao"                        # M4「積み棒は包」＋オーナ�
 pao_tsumo_honba = "tsumo_total"          # オーナー確認（2026-11-28）D-032「200点（1人100点×2人分）」
 kokushi_ron_on_ankan = true              # M4「国士無双の暗槓の槍槓あり」
 tenhou_win_tile = "best"                 # M4「天和発生時は、最も高得点となる牌をツモ牌とする」＋オーナー確認（2026-11-28）I-4
+han_value = 40                           # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
+suuankou_han = 30                        # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
 
 [chips]
 enabled = false                          # オーナー確認（2026-11-26）「雀魂段位には祝儀の概念はない」
@@ -162,6 +169,12 @@ yakuman_ron = 10                         # 本PJ（祝儀なしなので使わ�
 yakuman_tsumo_each = 5                   # 本PJ（祝儀なしなので使わない）
 kazoe_yakuman_counts = false             # 本PJ（祝儀なしなので使わない）
 point_value = 5000                       # 本PJ（祝儀なしなので使わない）
+
+[rake]
+mode = "none"                            # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
+min = 1                                  # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
+unit = 10                                # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
+max = 4                                  # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
 
 [log_visibility]
 ankan = "open"                           # 本PJ の牌譜の既定値

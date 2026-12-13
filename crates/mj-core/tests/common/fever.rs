@@ -60,6 +60,22 @@ seven_as_nine = ['m']
 chiitoi_quads = 4
 han = { chanta_closed = 4, chanta_open = 2, junchan_closed = 6, junchan_open = 4, honroutou_closed = 4, honroutou_open = 4 }
 extra_yakuman = ['chiitoi_three_quads', 'sevens_doukou', 'daisharin', 'manzu_honitsu']
+riichi_only_ron_yakuman = true
+[points]
+riichi_deposit = 0
+noten_penalty_total = 10
+scoring = 'han_linear'
+ron_per_han = 2
+tsumo_each_per_han = 1
+one_han_promote_to = 10
+[yakuman]
+han_value = 40
+suuankou_han = 30
+[rake]
+mode = 'income_tens'
+min = 1
+unit = 10
+max = 4
 [dora]
 red_seven_han = 1
 rainbow_seven_han = 1

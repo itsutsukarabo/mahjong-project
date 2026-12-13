@@ -38,6 +38,10 @@ kazoe_yakuman = true
 min_han = 1
 double_wind_pair_fu = 4
 rinshan_tsumo_fu = true
+scoring = "fu_han"                       # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
+ron_per_han = 2                          # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
+tsumo_each_per_han = 1                   # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
+one_han_promote_to = 0                   # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
 
 [tiles]
 manzu = "all"
@@ -132,6 +136,7 @@ noten_declaration = false
 chiitoi_quads = 0                        # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
 han = { chanta_closed = 2, chanta_open = 1, junchan_closed = 3, junchan_open = 2, honroutou_closed = 2, honroutou_open = 2 }  # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
 extra_yakuman = []                       # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
+riichi_only_ron_yakuman = false          # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
 
 [yakuman]
 composite = true
@@ -143,6 +148,8 @@ pao_honba = "normal"                     # majiang-core（ロンは放銃者、�
 pao_tsumo_honba = "tsumo_total"          # 四麻はロン300＝ツモ100×3で同じ額
 kokushi_ron_on_ankan = false
 tenhou_win_tile = "drawn"                # majiang-core（和了牌はツモった牌）
+han_value = 40                           # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
+suuankou_han = 30                        # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
 
 [chips]
 enabled = false
@@ -156,6 +163,12 @@ yakuman_ron = 10
 yakuman_tsumo_each = 5
 kazoe_yakuman_counts = false
 point_value = 5000
+
+[rake]
+mode = "none"                            # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
+min = 1                                  # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
+unit = 10                                # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
+max = 4                                  # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
 
 [log_visibility]
 ankan = "open"

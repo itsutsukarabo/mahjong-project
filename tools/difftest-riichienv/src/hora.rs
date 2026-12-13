@@ -68,7 +68,7 @@ pub fn yaku_name(y: Yaku) -> &'static str {
         Kita => "Nuki Dora",
         // フィーバーのルールだけの役（段 F1-2）。差分テストは天鳳三麻・雀魂三麻だけなので出ない
         ChiitoiQuads | RedSeven | RainbowSeven | ChiitoiThreeQuads | SevensDoukou | Daisharin
-        | ManzuHonitsu => "(fever only)",
+        | ManzuHonitsu | RiichiOnly => "(fever only)",
     }
 }
 

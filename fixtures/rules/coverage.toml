@@ -1243,3 +1243,75 @@ tests = ["mj-core::red_and_rainbow_seven_han_follow_the_keys", "mj-core::red_and
 key = "dora.rainbow_seven_han"
 value = "*"
 tests = ["mj-core::red_and_rainbow_seven_han_follow_the_keys", "mj-core::red_and_rainbow_sevens_reach_the_win_from_the_engine", "mj-core::seven_read_as_nine_counts_the_same_dora"]
+
+# 段 F1-2 の 3 つ目の区切り（2026-12-14）：点数とレーキ（crates/mj-core/tests/f12_score.rs、crates/mj-log/tests/f12_score_log.rs）
+
+[[case]]
+key = "points.scoring"
+value = "fu_han"
+tests = ["mj-core::tenhou_has_no_rake_and_fu_han_points", "mj-log::tenhou_logs_have_no_rake"]
+
+[[case]]
+key = "points.scoring"
+value = "han_linear"
+tests = ["mj-core::hand_counted_points_of_han_linear", "mj-core::engine_win_pays_rake_and_writes_han_linear_fields", "mj-log::han_linear_logs_have_rake_and_fu_zero"]
+
+[[case]]
+key = "points.ron_per_han"
+value = "*"
+tests = ["mj-core::hand_counted_points_of_han_linear", "mj-core::riichi_only_ron_and_promotion_follow_the_keys"]
+
+[[case]]
+key = "points.tsumo_each_per_han"
+value = "*"
+tests = ["mj-core::hand_counted_points_of_han_linear", "mj-core::riichi_only_ron_and_promotion_follow_the_keys"]
+
+[[case]]
+key = "points.one_han_promote_to"
+value = "*"
+tests = ["mj-core::hand_counted_points_of_han_linear", "mj-core::riichi_only_ron_and_promotion_follow_the_keys"]
+
+[[case]]
+key = "yaku.riichi_only_ron_yakuman"
+value = "true"
+tests = ["mj-core::hand_counted_points_of_han_linear", "mj-core::riichi_only_ron_and_promotion_follow_the_keys"]
+
+[[case]]
+key = "yaku.riichi_only_ron_yakuman"
+value = "false"
+tests = ["mj-core::riichi_only_ron_and_promotion_follow_the_keys"]
+
+[[case]]
+key = "yakuman.han_value"
+value = "*"
+tests = ["mj-core::hand_counted_points_of_han_linear", "mj-core::riichi_only_ron_and_promotion_follow_the_keys"]
+
+[[case]]
+key = "yakuman.suuankou_han"
+value = "*"
+tests = ["mj-core::hand_counted_points_of_han_linear", "mj-core::riichi_only_ron_and_promotion_follow_the_keys"]
+
+[[case]]
+key = "rake.mode"
+value = "none"
+tests = ["mj-core::rake_brackets", "mj-core::tenhou_has_no_rake_and_fu_han_points", "mj-log::tenhou_logs_have_no_rake"]
+
+[[case]]
+key = "rake.mode"
+value = "income_tens"
+tests = ["mj-core::rake_brackets", "mj-core::engine_win_pays_rake_and_writes_han_linear_fields", "mj-log::han_linear_logs_have_rake_and_fu_zero"]
+
+[[case]]
+key = "rake.min"
+value = "*"
+tests = ["mj-core::rake_brackets"]
+
+[[case]]
+key = "rake.unit"
+value = "*"
+tests = ["mj-core::rake_brackets"]
+
+[[case]]
+key = "rake.max"
+value = "*"
+tests = ["mj-core::rake_brackets"]

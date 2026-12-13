@@ -13,7 +13,9 @@ def test_rules_ext_is_separate_from_policy():
         # カタログの順（2026-12-11：段 F1-1a の牌の項目は tiles の位置に入る。rules_ext を読むモデルはまだない。並びは F1-6 の前に固める）
         # 2026-12-12（段 F1-1b）：山の形・嶺上牌の別の列・カンドラの列のキー（列挙は値ごとの one-hot）が wall の位置に入る。段 F1-1d で wall.haitei_on_last_rinshan も
         # 2026-12-14（段 F1-2）：形に使えない牌（1m・3m・5m）・国士無双だけの牌（1m）・7 を 9 と読む色（m）が tiles の位置に、4 枚使いの七対子が yaku の位置（draws の後）に入る
-        assert keys == ["tiles.manzu=ones_sevens_fi_ba", "tiles.red_sevens.m", "tiles.red_sevens.p", "tiles.red_sevens.s", "tiles.rainbow_sevens.m",
+        # 2026-12-14（段 F1-2 の 3 つ目）：点数の方式（2 値）・1 翻あたりの点・1 翻の昇格が points の位置（先頭）に。リーチのみの出和了・役満の翻・レーキは末尾の方
+        assert keys == [*["points.scoring"] * 2, "points.ron_per_han", "points.tsumo_each_per_han", "points.one_han_promote_to",
+                        "tiles.manzu=ones_sevens_fi_ba", "tiles.red_sevens.m", "tiles.red_sevens.p", "tiles.red_sevens.s", "tiles.rainbow_sevens.m",
                         "tiles.rainbow_sevens.p", "tiles.rainbow_sevens.s", "tiles.pocchi", *["tiles.dead"] * 3, "tiles.kokushi_only", "tiles.seven_as_nine", "wall.layout", "wall.layout", "wall.rinshan_tiles",
                         "wall.kan_dora_column_drawn", "wall.kan_dora_column_drawn", "wall.haitei_on_last_rinshan", "calls.kan_on_haitei",
                         # 2026-12-14（段 F1-2 の 2 つ目）：赤 7・虹 7 の翻が dora の位置に
@@ -22,18 +24,25 @@ def test_rules_ext_is_separate_from_policy():
                         *["kita.tiles"] * 4, *["kita.replacement_draw"] * 2, *["kita.ron_on_kita_hands"] * 2, "yaku.chiitoi_quads",
                         # 同じく、混全帯么九・純全帯么九・混老頭の翻（門前・副露）と足した役満 4 つが yaku の位置に
                         "yaku.han.chanta_closed", "yaku.han.chanta_open", "yaku.han.junchan_closed", "yaku.han.junchan_open",
-                        "yaku.han.honroutou_closed", "yaku.han.honroutou_open", *["yaku.extra_yakuman"] * 4]
+                        "yaku.han.honroutou_closed", "yaku.han.honroutou_open", *["yaku.extra_yakuman"] * 4,
+                        "yaku.riichi_only_ron_yakuman", "yakuman.han_value", "yakuman.suuankou_han", *["rake.mode"] * 2, "rake.min", "rake.unit", "rake.max"]
         ext = list(env.rules_ext)
-        assert len(ext) == len(keys) == 43
-        assert ext[:33] == [0.0] * 8 + [0.0] * 5 + [1.0, 0.0, 0.0, 1.0, 0.0, 0.0] + [0.0] * 3 + [0.0, 1.0] + [1.0, 0.0, 0.0, 0.0] + [1.0, 0.0] + [1.0, 0.0] + [0.0]
+        assert len(ext) == len(keys) == 56
+        # 点数の方式 fu_han・レーキ none は one-hot の 1 つ目
+        assert ext[0:2] == [1.0, 0.0] and ext[keys.index("rake.mode"):][:2] == [1.0, 0.0]
+        assert ext[5:38] == [0.0] * 8 + [0.0] * 5 + [1.0, 0.0, 0.0, 1.0, 0.0, 0.0] + [0.0] * 3 + [0.0, 1.0] + [1.0, 0.0, 0.0, 0.0] + [1.0, 0.0] + [1.0, 0.0] + [0.0]
         # 翻の上書きの既定（今の翻）：混全帯么九 2・1、純全帯么九 3・2、混老頭 2・2。同じ翻は同じ値、足した役満はどれも 0
-        han = dict(zip(keys[33:39], ext[33:39]))
+        han = dict(zip(keys[38:44], ext[38:44]))
         assert han["yaku.han.chanta_closed"] == han["yaku.han.junchan_open"] == han["yaku.han.honroutou_closed"] == han["yaku.han.honroutou_open"]
         assert 0 < han["yaku.han.chanta_open"] < han["yaku.han.chanta_closed"] < han["yaku.han.junchan_closed"]
-        assert ext[39:] == [0.0] * 4
+        assert ext[44:49] == [0.0] * 5
+        # 今の卓でも 0 でない数の値（使わないキーの既定）：1 翻あたりの点・役満の翻・レーキの数
+        named = dict(zip(keys, ext))
+        assert all(named[k] > 0 for k in ("points.ron_per_han", "points.tsumo_each_per_han", "yakuman.han_value", "yakuman.suuankou_han", "rake.min", "rake.unit", "rake.max"))
+        assert named["points.one_han_promote_to"] == 0
     env = mj_py.VecEnv(rules="tenhou-sanma", num_tables=1, seed=0, overrides="[kita]\non_haitei = true\ndiscardable = false")
-    ext = list(env.rules_ext)
-    assert [ext[19], ext[22], ext[23]] == [0.0, 1.0, 0.0]
+    named = dict(zip(mj_py.rule_ext_keys(), env.rules_ext))
+    assert [named["calls.kan_on_haitei"], named["kita.on_haitei"], named["kita.discardable"]] == [0.0, 1.0, 0.0]
     assert env.policy_dim == 441
 
 

@@ -1,9 +1,12 @@
 //! 無作為な合法手での自己対戦：止まらずに終局し、不変条件が保たれること。
 
+#[path = "common/fever.rs"]
+mod fever;
+
 use mj_core::event::Event;
 use mj_core::game::{Game, WallSource};
 use mj_core::policy::{greedy_choice, uniform_choice};
-use mj_core::rules::{Rules, presets};
+use mj_core::rules::{RakeMode, Rules, presets};
 use mj_core::shanten::ShantenCalc;
 use rand_chacha::ChaCha8Rng;
 use rand_core::SeedableRng;
@@ -47,19 +50,32 @@ fn play_with(rules: &Rules, seed: u64, biased: bool) -> (Game, usize) {
     (g, n)
 }
 
-fn check_invariants(rules: &Rules, g: &Game) {
+/// 局の終わりの点数の合計の式（段 F1-2）：持ち点の合計 ＋ 供託 ＋ それまでに払ったレーキの合計 ＝ 始めの持ち点 × 人数。
+/// `kyoku_end.rake` のある局ごとに、払ったレーキを足していく。レーキのないルールでは `rake_paid` が 0 で、前の式と同じ
+fn check_kyoku_points(rules: &Rules, g: &Game) -> i32 {
     let n = usize::from(rules.table.num_players);
     let total = rules.points.starting * n as i32;
+    let mut rake_paid = 0;
     for ev in g.kyokus() {
         for e in ev {
             if let Event::KyokuEnd(k) = e {
-                let sum: i32 =
+                let old =
                     k.scores.iter().sum::<i32>() + k.kyotaku as i32 * rules.points.riichi_deposit;
-                assert_eq!(sum, total, "points are conserved");
+                assert_eq!(k.rake.is_some(), rules.rake.mode != RakeMode::None);
+                rake_paid += k.rake.iter().flatten().sum::<i32>();
+                assert_eq!(old + rake_paid, total, "points are conserved (with rake)");
                 assert_eq!(k.chip_deltas.iter().sum::<i32>(), 0);
             }
         }
     }
+    rake_paid
+}
+
+fn check_invariants(rules: &Rules, g: &Game) {
+    let n = usize::from(rules.table.num_players);
+    let total = rules.points.starting * n as i32;
+    // レーキのないルール：新しい式は前の式（持ち点 ＋ 供託 ＝ 始めの合計）と同じ
+    assert_eq!(check_kyoku_points(rules, g), 0);
     let end = g.end().unwrap();
     // 残った供託はトップが受け取る（天鳳三麻・テスト用四麻）ので、精算の合計は 0
     assert_eq!(end.settlement.iter().sum::<i32>(), 0);
@@ -123,4 +139,23 @@ fn biased_selfplay_sanma_and_yonma() {
         horas as u64 > 600 / scale,
         "greedy play reaches hora often: {horas}"
     );
+}
+
+/// フィーバーの予定の値（`han_linear`・レーキ）でシャンテン数を下げる打ち手で打ち、局ごとの点数の合計の式（レーキ込み）が保たれる。
+/// 終局の精算（順位点・返し）はフィーバーでは別の段なので見ない
+#[test]
+fn random_selfplay_fever_keeps_points_with_rake() {
+    let rules = fever::fever();
+    let (mut rake, mut horas) = (0, 0);
+    let games = if cfg!(debug_assertions) { 10 } else { 30 };
+    for seed in 0..games {
+        let (g, _) = play_with(&rules, seed, true);
+        rake += check_kyoku_points(&rules, &g);
+        horas += g
+            .kyokus()
+            .flatten()
+            .filter(|e| matches!(e, Event::Hora(_)))
+            .count();
+    }
+    assert!(horas > 0 && rake > 0, "horas {horas} rake {rake}");
 }

@@ -54,6 +54,9 @@ pub struct Rules {
     pub yaku: YakuRules,
     pub yakuman: YakumanRules,
     pub chips: ChipRules,
+    /// 2026-12-14 に足した（段 F1-2）。区画ごと足したので、ない牌譜はレーキなしとして読む（[`ADDED_KEYS`]）
+    #[serde(default)]
+    pub rake: RakeRules,
     pub log_visibility: LogVisibility,
     /// 2026-12-12 に足した（D-168）。区画ごと足したので、ない牌譜は持ち時間なしとして読む（[`ADDED_KEYS`]）
     #[serde(default)]
@@ -155,6 +158,40 @@ pub struct PointRules {
     pub min_han: u8,
     pub double_wind_pair_fu: u8,
     pub rinshan_tsumo_fu: bool,
+    /// 2026-12-14（段 F1-2。下の 3 つも）：点数の方式（フィーバーは `han_linear`、FS §3）。足す前の動作は `fu_han`
+    #[serde(default)]
+    pub scoring: Scoring,
+    /// `han_linear` のロンの 1 翻あたりの点（放銃者が払う。親の差なし）。`fu_han` では使わない
+    #[serde(default = "default_ron_per_han")]
+    pub ron_per_han: u16,
+    /// `han_linear` のツモの 1 翻あたりの点（支払う人それぞれ。親の差なし）。`fu_han` では使わない
+    #[serde(default = "default_tsumo_each_per_han")]
+    pub tsumo_each_per_han: u16,
+    /// `han_linear` で翻の合計が 1 の和了を何翻として数えるか（0 なら昇格しない。フィーバーは 10、FS §3）。`fu_han` では使わない
+    #[serde(default)]
+    pub one_han_promote_to: u8,
+}
+
+fn default_ron_per_han() -> u16 {
+    2
+}
+
+fn default_tsumo_each_per_han() -> u16 {
+    1
+}
+
+rule_enum! {
+    Scoring {
+        FuHan = "fu_han" => "翻と符から基本点（満貫・跳満などの区切り）を出し、ロンは子 ×4・親 ×6、ツモは親 ×2・子 ×1 を 100 点単位に切り上げる",
+        HanLinear = "han_linear" => "点 ＝ 翻 × `points.ron_per_han`（ロン）／翻 × `points.tsumo_each_per_han`（ツモ、支払う人それぞれ）。符・親の差・切り上げ・区切りなし。役満は `yakuman.han_value` 翻（四暗刻は `yakuman.suuankou_han`）",
+    }
+}
+
+impl Default for Scoring {
+    /// 足す前の動作（[`ADDED_KEYS`]）
+    fn default() -> Self {
+        Scoring::FuHan
+    }
 }
 
 rule_enum! {
@@ -248,6 +285,8 @@ pub struct YakuRules {
     pub han: YakuHan,
     /// 足した役満（FS §3 の特殊役）。足す前の動作は空
     pub extra_yakuman: Vec<ExtraYakuman>,
+    /// リーチのみの出和了（ロンで、翻の合計が 1 で役が立直だけ）を役満にする（FS §3）。足す前の動作は false
+    pub riichi_only_ron_yakuman: bool,
 }
 
 /// 混全帯么九・純全帯么九・混老頭の翻（門前・副露。Q-B1「必ずカスタマイズできるように」）
@@ -572,6 +611,18 @@ pub const ADDED_KEYS: &[(&str, &str)] = &[
     ("yaku.extra_yakuman", "[]"),
     ("dora.red_seven_han", "0"),
     ("dora.rainbow_seven_han", "0"),
+    // 段 F1-2 の 3 つ目の区切り（2026-12-14）：点数とレーキ
+    ("points.scoring", "\"fu_han\""),
+    ("points.ron_per_han", "2"),
+    ("points.tsumo_each_per_han", "1"),
+    ("points.one_han_promote_to", "0"),
+    ("yakuman.han_value", "40"),
+    ("yakuman.suuankou_han", "30"),
+    ("yaku.riichi_only_ron_yakuman", "false"),
+    ("rake.mode", "\"none\""),
+    ("rake.min", "1"),
+    ("rake.unit", "10"),
+    ("rake.max", "4"),
     // 持ち時間（D-168、2026-12-12）。3 つとも足す前の値なら、牌譜には `time` の区画も書かない
     ("time.enabled", "false"),
     ("time.per_action", "0.0"),
@@ -658,6 +709,20 @@ pub struct YakumanRules {
     pub pao_tsumo_honba: PaoTsumoHonba,
     pub kokushi_ron_on_ankan: bool,
     pub tenhou_win_tile: TenhouWinTile,
+    /// 2026-12-14（段 F1-2。下も）：`han_linear` での役満の翻（フィーバーは 40、FS §3）。`fu_han` では使わない
+    #[serde(default = "default_yakuman_han")]
+    pub han_value: u8,
+    /// `han_linear` での四暗刻（単騎でない）の翻（フィーバーは 30）。ほかの役満と重なれば `han_value`。`fu_han` では使わない
+    #[serde(default = "default_suuankou_han")]
+    pub suuankou_han: u8,
+}
+
+fn default_yakuman_han() -> u8 {
+    40
+}
+
+fn default_suuankou_han() -> u8 {
+    30
 }
 
 rule_enum! {
@@ -742,6 +807,53 @@ rule_enum! {
 }
 
 /// 対戦の持ち時間（D-168）。数えるのは対戦の画面の局を進める側で、エンジン（局の状態・合法手・状態遷移）と学習は読まない。
+/// レーキ（局の終わりに、収入のあった人が場に払う点。FS §5）。段 F1-2 で足した区画
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct RakeRules {
+    pub mode: RakeMode,
+    /// 収入があれば最低これだけ払う
+    pub min: u16,
+    /// 収入をこの点で割った商（切り捨て）を払う（`min` より少なければ `min`）
+    pub unit: u16,
+    /// 払う点の上限
+    pub max: u16,
+}
+
+impl Default for RakeRules {
+    /// 今の動作（レーキなし）。数の値はフィーバーの値（`none` では使わない）
+    fn default() -> Self {
+        RakeRules {
+            mode: RakeMode::None,
+            min: 1,
+            unit: 10,
+            max: 4,
+        }
+    }
+}
+
+rule_enum! {
+    RakeMode {
+        None = "none" => "レーキなし",
+        IncomeTens = "income_tens" => "局の収入（局の始めから終わりまでの持ち点の増え）が正の人が、min(max(収入 ÷ `rake.unit`〔切り捨て〕, `rake.min`), `rake.max`) を払う。払った点は誰も受け取らない（点数の合計が減る）",
+    }
+}
+
+impl RakeRules {
+    /// 局の収入（増えた点）に対して払うレーキ
+    pub fn of_income(&self, income: i32) -> i32 {
+        if self.mode == RakeMode::None || income <= 0 {
+            return 0;
+        }
+        let by_unit = if self.unit == 0 {
+            0
+        } else {
+            income / i32::from(self.unit)
+        };
+        by_unit.max(i32::from(self.min)).min(i32::from(self.max))
+    }
+}
+
 /// 予備の持ち越し（対局の始めに満タン、局の始めに戻さない）と時間切れの動き（打牌はツモ切り、鳴き・ロン・ツモ和了を聞かれていれば見送り）は
 /// キーにせず固定の決まり（説明は [`catalog`]）
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

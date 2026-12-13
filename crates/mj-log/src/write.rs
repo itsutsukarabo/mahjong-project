@@ -198,12 +198,19 @@ pub fn event_body(e: &Event) -> Value {
             o["scores"] = json!(r.scores);
             o
         }
-        Event::KyokuEnd(k) => json!({
-            "type": "kyoku_end", "reason": k.reason, "scores": k.scores, "kyotaku": k.kyotaku,
-            "honba_next": k.honba_next, "renchan": k.renchan,
-            "chips": {"deltas": k.chip_deltas,
-                      "items": k.chip_items.iter().map(|c| json!({"seat": c.seat, "kind": c.kind, "count": c.count})).collect::<Vec<_>>()},
-        }),
+        Event::KyokuEnd(k) => {
+            let mut o = json!({
+                "type": "kyoku_end", "reason": k.reason, "scores": k.scores, "kyotaku": k.kyotaku,
+                "honba_next": k.honba_next, "renchan": k.renchan,
+                "chips": {"deltas": k.chip_deltas,
+                          "items": k.chip_items.iter().map(|c| json!({"seat": c.seat, "kind": c.kind, "count": c.count})).collect::<Vec<_>>()},
+            });
+            // レーキはレーキのあるルール（フィーバー）の牌譜にだけ書く（天鳳三麻・雀魂三麻の牌譜は変わらない）
+            if let Some(r) = &k.rake {
+                o["rake"] = json!(r);
+            }
+            o
+        }
     }
 }
 

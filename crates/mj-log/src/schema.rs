@@ -327,6 +327,11 @@ pub struct Chips {
 #[cfg_attr(feature = "ts", derive(TS))]
 pub struct KyokuEnd {
     pub reason: String,
+    /// レーキ（席ごとの払った点。`rules.rake.mode` が `none` でない牌譜〔フィーバー〕にだけある。段 F1-2、LOG_FORMAT §4）。
+    /// `scores` はレーキを引いた後
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub rake: Option<Vec<i32>>,
     pub scores: Vec<i32>,
     pub kyotaku: u32,
     pub honba_next: u32,

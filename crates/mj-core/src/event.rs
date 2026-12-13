@@ -149,6 +149,8 @@ pub struct ChipItem {
 pub struct KyokuEnd {
     /// `hora` / `ryukyoku`
     pub reason: &'static str,
+    /// レーキ（席ごとの払った点。`rake.mode` が `none` なら None。段 F1-2）。`scores` はレーキを引いた後
+    pub rake: Option<Vec<i32>>,
     pub scores: Vec<i32>,
     pub kyotaku: u32,
     pub honba_next: u32,

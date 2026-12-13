@@ -439,6 +439,8 @@ pub struct Kyoku {
     kyotaku: u32,
     oya: u8,
     scores: Vec<i32>,
+    /// 局の始めの持ち点（レーキの収入を数える。段 F1-2）
+    start_scores: Vec<i32>,
     pile: Vec<Tile>,
     front: usize,
     back: usize,
@@ -497,6 +499,7 @@ impl Kyoku {
             kyotaku: setup.kyotaku,
             oya: setup.oya,
             scores: setup.scores.clone(),
+            start_scores: setup.scores.clone(),
             pile,
             front: 0,
             back,
@@ -2080,7 +2083,13 @@ impl Kyoku {
             if let Some(item) = r.yaku.iter().find(|i| i.yaku == yk) {
                 let base = match self.rules.yakuman.pao_scope {
                     PaoScope::Full => r.base,
-                    PaoScope::PaoYakuOnly => 8000 * i64::from(item.yakuman.min(r.yakuman)),
+                    PaoScope::PaoYakuOnly => yaku::yakuman_base(
+                        &self.rules,
+                        &[yaku::YakuItem {
+                            yakuman: item.yakuman.min(r.yakuman),
+                            ..*item
+                        }],
+                    ),
                 };
                 return Some((seat, base));
             }
@@ -2273,8 +2282,22 @@ impl Kyoku {
         hora: bool,
         oya_tenpai: bool,
     ) {
+        // レーキ（`rake.mode`、FS §5）：局の収入が正の人が払い、持ち点から引く。払った点は誰も受け取らない
+        let rake = (self.rules.rake.mode != RakeMode::None).then(|| {
+            let r: Vec<i32> = self
+                .scores
+                .iter()
+                .zip(&self.start_scores)
+                .map(|(&end, &start)| self.rules.rake.of_income(end - start))
+                .collect();
+            for (s, x) in self.scores.iter_mut().zip(&r) {
+                *s -= x;
+            }
+            r
+        });
         self.emit(Event::KyokuEnd(Box::new(KyokuEnd {
             reason,
+            rake,
             scores: self.scores.clone(),
             kyotaku: self.kyotaku,
             honba_next,

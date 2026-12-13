@@ -101,6 +101,10 @@
 | `points.min_han` | `1` | T4「2飜縛りなし/常に1飜縛り」 | `1` | M4「常に1飜縛り」 |
 | `points.double_wind_pair_fu` | `4` | T4「連風牌は4符」 | `4` | M4「連風牌がアタマになった場合は4符」 |
 | `points.rinshan_tsumo_fu` | `true` | T4「嶺上ツモも2符加算」 | `true` | M4「嶺上開花のツモ時は通常のツモと同じ2符」 |
+| `points.scoring` | `"fu_han"` | 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2） | `"fu_han"` | 本PJ（同じ） |
+| `points.ron_per_han` | `2` | 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2） | `2` | 本PJ（同じ） |
+| `points.tsumo_each_per_han` | `1` | 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2） | `1` | 本PJ（同じ） |
+| `points.one_han_promote_to` | `0` | 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2） | `0` | 本PJ（同じ） |
 
 ### C. 牌（`tiles`）
 
@@ -230,6 +234,7 @@
 | `yaku.han.honroutou_closed` | `2` | 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2） | `2` | 本PJ（同じ） |
 | `yaku.han.honroutou_open` | `2` | 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2） | `2` | 本PJ（同じ） |
 | `yaku.extra_yakuman` | `[]` | 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2） | `[]` | 本PJ（同じ） |
+| `yaku.riichi_only_ron_yakuman` | `false` | 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2） | `false` | 本PJ（同じ） |
 
 ### G. 役満（`yakuman`）
 
@@ -244,6 +249,8 @@
 | `yakuman.pao_tsumo_honba` | `tsumo_total` | 本PJ（天鳳三麻は本場のロン1000＝ツモ500×2で、どちらの値でも同じ額） | `tsumo_total` | **オーナー確認（2026-11-28）**D-032「200点（1人100点×2人分）」 |
 | `yakuman.kokushi_ron_on_ankan` | `false` | TY「他家が暗槓した牌では国士無双はあがれない」 | `true` | M4「国士無双の暗槓の槍槓あり」 |
 | `yakuman.tenhou_win_tile` | `best` | **オーナー確認（2026-11-28）**I-4「手牌14枚のうち最も高得点になる牌を和了牌とみなす」 | `best` | M4「天和発生時は、最も高得点となる牌をツモ牌とする」＋**オーナー確認（2026-11-28）**I-4 |
+| `yakuman.han_value` | `40` | 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2） | `40` | 本PJ（同じ） |
+| `yakuman.suuankou_han` | `30` | 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2） | `30` | 本PJ（同じ） |
 
 ### H. 祝儀（`chips`）
 
@@ -258,6 +265,10 @@
 | `chips.values.yakuman_tsumo_each` | `5` | 本PJ（祝儀なしなので使わない。値は参考として TJ の雀荘戦） | `5` | 本PJ（祝儀なしなので使わない） |
 | `chips.values.kazoe_yakuman_counts` | `false` | 本PJ（祝儀なしなので使わない。値は参考として TJ の雀荘戦） | `false` | 本PJ（祝儀なしなので使わない） |
 | `chips.values.point_value` | `5000` | 本PJ（祝儀なしなので使わない。値は参考として TJ の雀荘戦） | `5000` | 本PJ（祝儀なしなので使わない） |
+| `rake.mode` | `"none"` | 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2） | `"none"` | 本PJ（同じ） |
+| `rake.min` | `1` | 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2） | `1` | 本PJ（同じ） |
+| `rake.unit` | `10` | 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2） | `10` | 本PJ（同じ） |
+| `rake.max` | `4` | 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2） | `4` | 本PJ（同じ） |
 
 ### I. 牌譜の公開範囲（`log_visibility`）
 

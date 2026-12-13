@@ -9,7 +9,7 @@
 - テスト対応表：`fixtures/rules/coverage.toml`。下の「値」の行ごとに、その分岐を確かめるテストを対応付ける（数値の項目は1つ以上）
 - 「打ち方」：打ち方に効く項目（RL の観測のルール設定に入れる。D-042）。全項目に必須の印（`Item::play`）で、付け忘れはコンパイルエラーになる
 
-項目数：**137**、テスト対応表の行数（項目 × 値）：**247**
+項目数：**148**、テスト対応表の行数（項目 × 値）：**261**
 
 ## A. 対局の形（`table`）
 
@@ -45,6 +45,10 @@
 | `points.min_han` | 飜縛り<br>和了に必要な翻数（ドラ・抜きドラは数えない） | 整数 | 1〜13（翻） | `1` | 効く |  |
 | `points.double_wind_pair_fu` | 連風牌の雀頭の符<br>場風と自風が同じ牌の雀頭の符 | 整数 | 2〜4（符） | `4` | 効く |  |
 | `points.rinshan_tsumo_fu` | 嶺上開花のツモ符 | 真偽値 | `true`：嶺上開花でもツモ符2符を付ける<br>`false`：嶺上開花にはツモ符を付けない | `true` | 効く |  |
+| `points.scoring` | 点数の方式<br>フィーバーは `han_linear`（FS §3：ロン 翻 × 2、ツモ 翻 × 1 を 2 人から。親の差なし、FA）。`han_linear` の牌譜の `hora.fu` は 0、`hora.limit` は `none` か `yakuman`。2026-12-14 に足した（段 F1-2）。足す前の動作は `fu_han` | 列挙 | `fu_han`：翻と符から基本点（満貫・跳満などの区切り）を出し、ロンは子 ×4・親 ×6、ツモは親 ×2・子 ×1 を 100 点単位に切り上げる<br>`han_linear`：点 ＝ 翻 × `points.ron_per_han`（ロン）／翻 × `points.tsumo_each_per_han`（ツモ、支払う人それぞれ）。符・親の差・切り上げ・区切りなし。役満は `yakuman.han_value` 翻（四暗刻は `yakuman.suuankou_han`） | `"fu_han"` | 効く | `points.ron_per_han`<br>`points.tsumo_each_per_han`<br>`points.one_han_promote_to`<br>`yakuman.han_value` |
+| `points.ron_per_han` | ロンの 1 翻あたりの点（han_linear）<br>`points.scoring = han_linear` のときだけ使う。フィーバーは 2。2026-12-14 に足した（段 F1-2） | 整数 | 0〜1000（点） | `2` | 効く | `points.scoring` |
+| `points.tsumo_each_per_han` | ツモの 1 翻あたりの点（han_linear、1 人分）<br>`points.scoring = han_linear` のときだけ使う。支払う人それぞれが払う（三麻は 2 人、`points.tsumo_payment` は使わない）。フィーバーは 1。2026-12-14 に足した（段 F1-2） | 整数 | 0〜1000（点） | `1` | 効く | `points.scoring` |
+| `points.one_han_promote_to` | 1 翻の昇格（han_linear）<br>`han_linear` で翻の合計（ドラを含む）が 1 の和了を、この翻として数える（0 なら昇格しない）。リーチのみ（役が立直だけ）は昇格しない（FS §3）。フィーバーは 10。2026-12-14 に足した（段 F1-2）。足す前の動作は 0 | 整数 | 0〜40（翻） | `0` | 効く | `points.scoring`<br>`yaku.riichi_only_ron_yakuman` |
 
 ## C. 牌（`tiles`）
 
@@ -174,6 +178,7 @@
 | `yaku.han.honroutou_closed` | 混老頭の翻（門前）<br>混老頭の門前の翻（Q-B1「必ずカスタマイズできるように」）。2026-12-14 に足した（段 F1-2）。足す前の動作は 2 | 整数 | 0〜13（翻） | `2` | 効く | `yaku.han.honroutou_open` |
 | `yaku.han.honroutou_open` | 混老頭の翻（副露）<br>混老頭の副露の翻（Q-B1「必ずカスタマイズできるように」）。2026-12-14 に足した（段 F1-2）。足す前の動作は 2 | 整数 | 0〜13（翻） | `2` | 効く | `yaku.han.honroutou_closed` |
 | `yaku.extra_yakuman` | 足した役満<br>FS §3 の特殊役（どれも役満）。`chiitoi_three_quads` は `yaku.chiitoi_quads` が 1 以上のときだけ。2026-12-14 に足した（段 F1-2）。足す前の動作は空 | 列挙の集合 | `chiitoi_three_quads`：4 枚使いが 3 種類の七対子（`yaku.chiitoi_quads` が 1 以上のときだけ）<br>`sevens_doukou`：7 の三色同刻（7m・7p・7s の刻子・槓子。ポン・明槓でもよい、Q-B8）<br>`daisharin`：大車輪：門前の清一色の七対子（数牌 1 色。4 枚使いも）<br>`manzu_honitsu`：萬子の混一色：萬子と字牌だけで、萬子と字牌を 1 枚以上ずつ（字一色は含まない、Q-B7）。鳴いてもよい（Q-A19） | `[]` | 効く | `yaku.chiitoi_quads`<br>`tiles.seven_as_nine` |
+| `yaku.riichi_only_ron_yakuman` | リーチのみの出和了は役満<br>FS §3。アリスで 1 ヒットでもしたら 1 翻に戻す（段 F1-3）。フィーバーは true。2026-12-14 に足した（段 F1-2）。足す前の動作は false | 真偽値 | `true`：ロンで、翻の合計（ドラ・裏ドラ・一発を含む）が 1 で役が立直だけの和了を役満（役 `riichi_only`）にする<br>`false`：リーチのみの出和了も 1 翻 | `false` | 効く | `points.one_han_promote_to` |
 
 ## G. 役満（`yakuman`）
 
@@ -188,6 +193,8 @@
 | `yakuman.pao_tsumo_honba` | 包の人が払うツモの積み棒の額<br>包の人がツモの積み棒を払うとき（`yakuman.pao_honba = "pao"`、または `normal` でツモの全額が包の対象のとき）の額。本場の額がロン（`points.honba_ron`）とツモの合計で違うルールでだけ差が出る | 列挙 | `tsumo_total`：包の人が払うツモの積み棒は、支払う人全員の分の合計（`points.honba_tsumo_each` × 本場 × 支払う人数）<br>`ron_amount`：包の人が払うツモの積み棒は、ロンと同じ額（`points.honba_ron` × 本場） | `"tsumo_total"` | 効く | `yakuman.pao_honba`<br>`points.honba_ron`<br>`points.honba_tsumo_each` |
 | `yakuman.kokushi_ron_on_ankan` | 暗槓への国士無双のロン | 真偽値 | `true`：他家の暗槓に国士無双でロンできる（槍槓）<br>`false`：暗槓にはロンできない | `false` | 効く |  |
 | `yakuman.tenhou_win_tile` | 天和の和了牌<br>天和の符・役（四暗刻単騎・国士無双十三面待ち・純正九蓮宝燈など）を数えるときの和了牌。同じ点数なら第1ツモの牌、次に牌の順で先の牌 | 列挙 | `drawn`：天和の和了牌は親の第1ツモの牌<br>`best`：天和は手牌14枚のうち、和了牌とみなしたときに最も高い点数になる牌を和了牌とする | `"best"` | — | `yakuman.double_special` |
+| `yakuman.han_value` | 役満の翻（han_linear）<br>`points.scoring = han_linear` での役満の翻（ダブル役満なし。ほかの役満と重なっても、この翻）。ドラは足さない（Q-A17）。フィーバーは 40。2026-12-14 に足した（段 F1-2） | 整数 | 1〜100（翻） | `40` | 効く | `points.scoring`<br>`yakuman.suuankou_han` |
+| `yakuman.suuankou_han` | 四暗刻の翻（han_linear）<br>`han_linear` で、役満が四暗刻（単騎でない）だけのときの翻（FS §3。単騎は `yakuman.han_value`）。フィーバーは 30。2026-12-14 に足した（段 F1-2） | 整数 | 1〜100（翻） | `30` | 効く | `yakuman.han_value` |
 
 ## H. 祝儀（`chips`、D-013）
 
@@ -202,6 +209,15 @@
 | `chips.values.yakuman_tsumo_each` | 役満のツモの祝儀<br>役満をツモしたとき、支払う人1人あたり | 整数 | 0〜100（枚） | `5` | — | `chips.values.kazoe_yakuman_counts` |
 | `chips.values.kazoe_yakuman_counts` | 数え役満の役満祝儀 | 真偽値 | `true`：数え役満にも役満の祝儀が付く<br>`false`：数え役満には役満の祝儀が付かない | `false` | — | `points.kazoe_yakuman` |
 | `chips.values.point_value` | 祝儀1枚の点数換算<br>表示用。牌譜の `scores` には混ぜない（LOG_FORMAT §4.5） | 整数 | 0〜1000000（点） | `5000` | — | `chips.enabled` |
+
+## H'. レーキ（`rake`、段 F1-2）
+
+| キー | 名前 | 型 | 取りうる値と意味 | 既定値 | 打ち方 | 関連項目 |
+|---|---|---|---|---|---|---|
+| `rake.mode` | レーキ<br>局の終わりに、収入のあった人が場に払う点（FS §5）。払った点は持ち点から引き、誰も受け取らない（点数の合計が減る）。牌譜の `kyoku_end.rake`（レーキのあるルールの牌譜にだけ書く）。フィーバーは `income_tens`。2026-12-14 に足した（段 F1-2）。足す前の動作は `none` | 列挙 | `none`：レーキなし<br>`income_tens`：局の収入（局の始めから終わりまでの持ち点の増え）が正の人が、min(max(収入 ÷ `rake.unit`〔切り捨て〕, `rake.min`), `rake.max`) を払う。払った点は誰も受け取らない（点数の合計が減る） | `"none"` | 効く | `rake.min`<br>`rake.unit`<br>`rake.max` |
+| `rake.min` | レーキの最低<br>収入があれば最低これだけ払う。フィーバーは 1。2026-12-14 に足した（段 F1-2） | 整数 | 0〜1000（点） | `1` | 効く | `rake.mode` |
+| `rake.unit` | レーキの単位<br>収入をこの点で割った商（切り捨て）を払う（例：10 なら 20〜29 点で 2 点）。0 なら `rake.min` だけ。フィーバーは 10。2026-12-14 に足した（段 F1-2） | 整数 | 0〜1000（点） | `10` | 効く | `rake.mode` |
+| `rake.max` | レーキの上限<br>払う点の上限。フィーバーは 4。2026-12-14 に足した（段 F1-2） | 整数 | 0〜1000（点） | `4` | 効く | `rake.mode` |
 
 ## I. 牌譜の公開範囲（`log_visibility`）
 
