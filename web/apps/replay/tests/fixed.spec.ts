@@ -364,3 +364,108 @@ test("a called tile points at the place of the player it came from: left, middle
   expect(classic.length).toBe(6);
   expect(classic.filter((i) => i === 1)).toEqual([]);
 });
+
+// 名前の札（GAME_UI §8.4、2026-12-14）：固定レイアウトでは地と枠のある札。名前は 15px、長いと 12px まで小さく、切れずに入る。
+// 切れたときのために title に全部の名前。今までの配置（配信・牌譜再生画面）の札は変わらない（地なし・12px）
+test("name plates: a plate with a background and a border, the names fit, and the title has the whole name", async ({ page }) => {
+  const errors = await open(page, "view=0&scene=start");
+  const names = ["あなた", "AI（s3 u560・抽選）", "AI（s3c u150）", "AI（s3c u1234・抽選）", "AI（s3d2 u12345・抽選）"];
+  for (const name of names) {
+    for (const oya of [0, 1, 2]) {
+      const got = await page.evaluate(
+        ([nm, o]) => {
+          const v = structuredClone(window.__fixed.view());
+          for (const s of v.seats) s.name = nm;
+          v.oya = o;
+          window.__fixed.set(v);
+          return [...document.querySelectorAll<HTMLElement>(".fx-overlay > .plate")].map((p) => {
+            const n = p.querySelector<HTMLElement>(".plate-name")!;
+            const cs = getComputedStyle(p);
+            return {
+              seat: Number(p.dataset.seat), title: n.title, fs: parseFloat(getComputedStyle(n).fontSize), cut: n.scrollWidth > n.clientWidth,
+              bg: cs.backgroundColor, border: parseFloat(cs.borderTopWidth), w: p.offsetWidth, h: p.offsetHeight,
+            };
+          });
+        },
+        [name, oya] as const,
+      );
+      expect(got.length).toBe(3);
+      for (const p of got) {
+        const at = `${name} seat ${p.seat} oya ${oya}`;
+        expect(p.title, at).toBe(name);
+        expect(p.bg, at).not.toBe("rgba(0, 0, 0, 0)");
+        expect(p.border, at).toBe(1);
+        expect([p.w, p.h], at).toEqual([190, p.seat === 0 ? 52 : 56]);
+        expect(p.fs, at).toBeGreaterThanOrEqual(12);
+        expect(p.fs, at).toBeLessThanOrEqual(15);
+        // 12px まで小さくしても入らない名前だけ「…」で切れてよい（ここでは「AI（s3d2 u12345・抽選）」の親だけ。title で全部が読める）
+        if (p.cut) expect([p.fs, name, p.seat === oya], at).toEqual([12, "AI（s3d2 u12345・抽選）", true]);
+      }
+      // 今の対戦の名前（「あなた」「AI（s3c u150）」）は、親でも 15px のまま
+      if (name === "あなた" || name === "AI（s3c u150）") expect(got.map((p) => p.fs), `${name} oya ${oya}`).toEqual([15, 15, 15]);
+    }
+  }
+  // 今までの配置の札は地も枠もなく、字は 12px のまま（title だけ足した）
+  const classic = await page.evaluate(() => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    window.__fixed.classic(host, 1440, 860);
+    return [...host.querySelectorAll<HTMLElement>(".plate")].map((p) => ({ bg: getComputedStyle(p).backgroundColor, border: getComputedStyle(p).borderTopWidth, fs: getComputedStyle(p).fontSize, title: p.querySelector<HTMLElement>(".plate-name")!.title }));
+  });
+  expect(classic.length).toBe(3);
+  for (const p of classic) expect([p.bg, p.border, p.fs, p.title.length > 0]).toEqual(["rgba(0, 0, 0, 0)", "0px", "12px", true]);
+  expect(errors).toEqual([]);
+});
+
+// 結果の窓の下のボタン（GAME_UI §8.4-12）：渡さなければ今までの「閉じる」、渡せば右下に画面ごとのボタン（対戦は「次の局へ」）。
+// 対局の終わりの窓も同じ。順位の列は、飛びの席があるときだけ「1位 飛び」が 1 行に入る幅に広げる（ないときは 40px のまま）
+test("the result windows: the default close button, or the buttons the screen gives; the rank column fits 'tobi' on one line", async ({ page }) => {
+  const errors = await open(page, "view=0&scene=start");
+  const got = await page.evaluate(() => {
+    const v = structuredClone(window.__fixed.view());
+    v.result = { horas: [], ryukyoku: { reason: "exhaustive", tenpai: [true, false, false], hands: [["1m", "2m", "3m"], null, null], deltas: [2000, -1000, -1000], scores: [37000, 34000, 34000] } } as unknown as typeof v.result;
+    window.__fixed.set(v);
+    const labels = (sel: string) => [...document.querySelectorAll<HTMLElement>(`${sel} button`)].map((b) => `${b.id}:${b.textContent}`);
+    const out: Record<string, unknown> = {};
+    window.__fixed.draw({ showResult: true });
+    out.defaultResult = labels(".result");
+    let pressed = 0;
+    window.__fixed.draw({ showResult: true, resultButtons: [{ label: "次の局へ", id: "nextKyoku", onClick: () => pressed++ }] });
+    out.gameResult = labels(".result");
+    document.querySelector<HTMLButtonElement>("#nextKyoku")!.click();
+    out.pressed = pressed;
+    const row = document.querySelector<HTMLElement>(".result-buttons")!.getBoundingClientRect();
+    const box = document.querySelector<HTMLElement>(".result")!.getBoundingClientRect();
+    const btn = document.querySelector<HTMLElement>("#nextKyoku")!.getBoundingClientRect();
+    out.right = box.right - btn.right < 30 && btn.left > box.left + box.width / 2 && row.bottom <= box.bottom;
+
+    const meta = (tobi: boolean[]) => ({ game_id: "fixed", visibility: "full", num_players: 3, players: ["あなた", "AI（s3c u301）", "AI（s3c u302）"], kyokus: [], game_end: { scores: [60000, 46000, -1000], ranks: [1, 2, 3], settlement: [40, 6, -46], tobi, chips_total: [0, 0, 0] } });
+    const rankCol = () => {
+      const rows = [...document.querySelectorAll<HTMLElement>(".result-final .final-row:not(.final-headrow)")];
+      return {
+        col: getComputedStyle(rows[0]!).gridTemplateColumns.split(" ")[0],
+        lines: rows.map((r) => {
+          const e = r.querySelector<HTMLElement>(".final-rank")!;
+          return Math.round(e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).lineHeight === "normal" ? "20" : getComputedStyle(e).lineHeight));
+        }),
+        text: rows.map((r) => r.querySelector<HTMLElement>(".final-rank")!.textContent),
+      };
+    };
+    window.__fixed.draw({ showGameEnd: true, meta: meta([false, false, false]) as never });
+    out.endDefault = labels(".result-final");
+    out.noTobi = rankCol();
+    window.__fixed.draw({ showGameEnd: true, meta: meta([false, false, true]) as never, gameEndButtons: [{ label: "牌譜を保存", onClick: () => {} }, { label: "もう一度", id: "again", onClick: () => {} }] });
+    out.endGame = labels(".result-final");
+    out.tobi = rankCol();
+    return out;
+  });
+  expect(got.defaultResult).toEqual([":閉じる"]);
+  expect(got.gameResult).toEqual(["nextKyoku:次の局へ"]);
+  expect(got.pressed).toBe(1);
+  expect(got.right).toBe(true);
+  expect(got.endDefault).toEqual([":閉じる"]);
+  expect(got.endGame).toEqual([":牌譜を保存", "again:もう一度"]);
+  expect(got.noTobi).toMatchObject({ col: "40px", text: ["1位", "2位", "3位"] });
+  expect(got.tobi).toMatchObject({ col: "76px", text: ["1位", "2位", "3位 飛び"], lines: [1, 1, 1] });
+  expect(errors).toEqual([]);
+});

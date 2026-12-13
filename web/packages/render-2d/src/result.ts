@@ -5,11 +5,31 @@ import { el, meldEl } from "./dom";
 import { horaPayments } from "./payments";
 import type { TileRenderer } from "./tiles";
 
-function closeButton(onClose?: () => void): HTMLElement {
-  const b = el("button", "result-close", "閉じる") as HTMLButtonElement;
-  b.type = "button";
-  b.onclick = () => onClose?.();
-  return b;
+/** 結果の窓・対局の終わりの窓の下に置く、画面ごとのボタン（GAME_UI §8.4-12・§9.14-8。対戦は「次の局へ」） */
+export interface ResultButton {
+  label: string;
+  onClick: () => void;
+  /** ボタンの id（テスト・キーボードで指すため。省ける） */
+  id?: string;
+}
+
+/** 窓の下のボタン：渡されなければ今までの「閉じる」1 つ（配信・牌譜再生画面）。渡されたら右下に並べる */
+function footer(onClose?: () => void, buttons?: ResultButton[]): HTMLElement {
+  if (!buttons) {
+    const b = el("button", "result-close", "閉じる") as HTMLButtonElement;
+    b.type = "button";
+    b.onclick = () => onClose?.();
+    return b;
+  }
+  const row = el("div", "result-buttons");
+  for (const x of buttons) {
+    const b = el("button", "result-close", x.label) as HTMLButtonElement;
+    b.type = "button";
+    if (x.id) b.id = x.id;
+    b.onclick = () => x.onClick();
+    row.append(b);
+  }
+  return row;
 }
 
 const seatName = (view: TableView, seat: number) => {
@@ -100,7 +120,7 @@ function horaEl(view: TableView, h: Hora, tiles: TileRenderer, places: number): 
 }
 
 /** 局の結果の窓。places は席の場所の数（layout.ts の seatPlaces：和了形の副露も、卓の上と同じ横向きにする） */
-export function resultEl(view: TableView, tiles: TileRenderer, onClose?: () => void, hidden: (seat: number) => boolean = () => false, places = view.seats.length): HTMLElement {
+export function resultEl(view: TableView, tiles: TileRenderer, onClose?: () => void, hidden: (seat: number) => boolean = () => false, places = view.seats.length, buttons?: ResultButton[]): HTMLElement {
   const r = view.result;
   const box = el("div", "result");
   box.dataset.part = "result";
@@ -135,18 +155,20 @@ export function resultEl(view: TableView, tiles: TileRenderer, onClose?: () => v
     });
     box.append(list, deltasEl(view, k.deltas, k.scores));
   }
-  box.append(closeButton(onClose));
+  box.append(footer(onClose, buttons));
   return box;
 }
 
 /** 対局の終わりの窓：順位・点数・精算 */
-export function gameEndEl(meta: ReplayMeta, onClose?: () => void): HTMLElement {
+export function gameEndEl(meta: ReplayMeta, onClose?: () => void, buttons?: ResultButton[]): HTMLElement {
   const g = meta.game_end;
   const box = el("div", "result result-final");
   box.dataset.part = "game-end";
   box.append(el("div", "result-head", "対局終了"));
   if (!g) return box;
   const table = el("div", g.chips_total.some((c) => c !== 0) ? "final-table final-chips-on" : "final-table");
+  // 飛びの席があるときだけ、順位の列を「1位 飛び」が 1 行に入る幅にする（ないときは今までの 40px のまま）
+  if (g.tobi.some(Boolean)) table.classList.add("final-tobi-on");
   const head = el("div", "final-row final-headrow");
   head.append(el("span", "", "順位"), el("span", "", "名前"), el("span", "", "点数"), el("span", "", "精算"));
   const chips = g.chips_total.some((c) => c !== 0);
@@ -168,6 +190,6 @@ export function gameEndEl(meta: ReplayMeta, onClose?: () => void): HTMLElement {
     table.append(row);
   }
   box.append(table);
-  box.append(closeButton(onClose));
+  box.append(footer(onClose, buttons));
   return box;
 }

@@ -10,6 +10,7 @@ import { type Anchors, type Placed, type PlaceRow, type Quad, type Rect, SCREEN,
 import { el, meldEl } from "./dom";
 import { ROT, relPos, seatPlaces, slotMeldGap, slotMeldW, tileH } from "./layout";
 import { gameEndEl, resultEl } from "./result";
+import { plateNameSize } from "./plate-fit";
 import { applyStates } from "./states";
 import { type RenderOptions, beginPaint, centerEl, doraEl, drawnOf, fitStrip, handGroup, kitaSlot, meldBlock, place, plateEl, riverEl, sized, sticksEl, stripLength, turnSeat } from "./table";
 import type { TileRenderer } from "./tiles";
@@ -65,7 +66,7 @@ const POS: readonly SeatPos[] = SEAT_POSITIONS;
 /** 席の画面の場所（4 人の卓の 4 つの場所。三麻は北の席が空く） */
 export const seatPosOf = (seat: number, viewSeat: number, n: number): SeatPos => POS[relPos(seat, viewSeat, n, "four")]!;
 
-export interface FixedOptions extends Pick<RenderOptions, "devMode" | "viewSeat" | "meta" | "showResult" | "showGameEnd" | "tiles" | "onCloseResult" | "rankless" | "ranks" | "ankanDrawn" | "tsumogiriDim" | "states" | "scale"> {
+export interface FixedOptions extends Pick<RenderOptions, "devMode" | "viewSeat" | "meta" | "showResult" | "showGameEnd" | "tiles" | "onCloseResult" | "resultButtons" | "gameEndButtons" | "rankless" | "ranks" | "ankanDrawn" | "tsumogiriDim" | "states" | "scale"> {
   /**
    * 自分の手牌（ツモ牌・副露・北も）をどの層に描くか（GAME_UI §9.19-4）：screen は卓の手前の層（既定）、table は卓の板の上。
    * 2D では見た目は同じ。3D の卓を描く側は screen で、この 2D の手牌（paintSelfHand）を重ねる
@@ -243,7 +244,11 @@ export function paintOverlay(host: HTMLElement, view: TableView, rects: Record<s
   for (const s of view.seats) {
     const pos = seatPosOf(s.seat, opts.viewSeat, n);
     const pr = rects[plateId(pos)];
-    if (pr) over.append(boxAt(plateEl(view, s, turn, "", opts), pr));
+    if (pr) {
+      const plate = boxAt(plateEl(view, s, turn, "", opts), pr);
+      plate.style.setProperty("--plate-fs", `${plateNameSize(s.name || `席${s.seat}`, s.seat === view.oya)}px`);
+      over.append(plate);
+    }
     const sr = rects[shoutId(pos)];
     if (sr) {
       const anchor = boxAt(el("div", "shout-anchor"), sr);
@@ -254,9 +259,9 @@ export function paintOverlay(host: HTMLElement, view: TableView, rects: Record<s
   if (rects.result) {
     const w =
       opts.showGameEnd && opts.meta.game_end
-        ? gameEndEl(opts.meta, opts.onCloseResult)
+        ? gameEndEl(opts.meta, opts.onCloseResult, opts.gameEndButtons)
         : opts.showResult && view.result
-          ? resultEl(view, tiles, opts.onCloseResult, (x) => !opts.devMode && x !== opts.viewSeat, seatPlaces(n, "four"))
+          ? resultEl(view, tiles, opts.onCloseResult, (x) => !opts.devMode && x !== opts.viewSeat, seatPlaces(n, "four"), opts.resultButtons)
           : null;
     if (w) {
       const { x, y } = rects.result;

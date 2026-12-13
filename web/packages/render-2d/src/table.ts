@@ -5,7 +5,7 @@ import { type AnnotationLayout, type ChoiceView, type SelectionMode, bandSlots, 
 import { WIND_JA, actionLabel, pct } from "./labels";
 import { DIR, type HandBlock, type MeldFit, type Metrics, ROT, type Seating, relPos, slotMeldGap, slotMeldW, tileH } from "./layout";
 import { el, meldEl } from "./dom";
-import { gameEndEl, resultEl } from "./result";
+import { type ResultButton, gameEndEl, resultEl } from "./result";
 import { type TileStates, applyStates } from "./states";
 import { type TileRenderer, tilesNow } from "./tiles";
 
@@ -36,6 +36,10 @@ export interface RenderOptions {
   showGameEnd: boolean;
   tiles?: TileRenderer;
   onCloseResult?: () => void;
+  /** 局の結果の窓の下のボタン（GAME_UI §8.4-12）。渡さなければ今までの「閉じる」（onCloseResult を呼ぶ） */
+  resultButtons?: ResultButton[];
+  /** 対局の終わりの窓の下のボタン。渡さなければ今までの「閉じる」 */
+  gameEndButtons?: ResultButton[];
   onSwitchSeat?: (seat: number) => void;
   /** 名札に「段位 —」を出さない席（段位のない打ち手：AI・ボット。配信画面） */
   rankless?: number[];
@@ -263,7 +267,9 @@ export function plateEl(view: TableView, s: SeatView, turn: number | null, arrow
   if (turn === s.seat) p.classList.add("plate-turn");
   const wind = el("span", s.seat === view.oya ? "plate-wind plate-oya" : "plate-wind", WIND_JA[s.wind] ?? s.wind);
   const l1 = el("span", "plate-line");
-  l1.append(...(arrow ? [el("span", "plate-arrow", arrow)] : []), wind, el("span", "plate-name", s.name || `席${s.seat}`));
+  const name = el("span", "plate-name", s.name || `席${s.seat}`);
+  name.title = name.textContent ?? ""; // 切れたときに全部の名前を出す（GAME_UI §8.4-2）
+  l1.append(...(arrow ? [el("span", "plate-arrow", arrow)] : []), wind, name);
   const l2 = el("span", "plate-line");
   const rank = opts.ranks?.[s.seat] ?? (opts.rankless?.includes(s.seat) ? null : "段位 —");
   if (rank !== null) l2.append(el("span", "plate-rank", rank));
@@ -630,9 +636,9 @@ export function render(container: HTMLElement, view: TableView, opts: RenderOpti
   }
   stage.append(selfEl(view, opts, tiles, turn));
   if (opts.showGameEnd && opts.meta.game_end) {
-    stage.append(gameEndEl(opts.meta, opts.onCloseResult));
+    stage.append(gameEndEl(opts.meta, opts.onCloseResult, opts.gameEndButtons));
   } else if (opts.showResult && view.result) {
-    stage.append(resultEl(view, tiles, opts.onCloseResult, (x) => !opts.devMode && x !== opts.viewSeat));
+    stage.append(resultEl(view, tiles, opts.onCloseResult, (x) => !opts.devMode && x !== opts.viewSeat, view.seats.length, opts.resultButtons));
   }
   if (opts.states) applyStates(stage, opts.states);
   container.replaceChildren(stage);

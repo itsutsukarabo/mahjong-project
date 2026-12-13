@@ -232,11 +232,15 @@ export const css = `
 .final-table { display: flex; flex-direction: column; gap: 4px; font-size: 14px; font-variant-numeric: tabular-nums; }
 .final-row { display: grid; grid-template-columns: 40px minmax(0, 1fr) 76px 84px; gap: 6px; align-items: center; }
 .final-chips-on .final-row { grid-template-columns: 40px minmax(0, 1fr) 76px 84px 56px; }
+.final-tobi-on .final-row { grid-template-columns: 76px minmax(0, 1fr) 76px 84px; }
+.final-tobi-on.final-chips-on .final-row { grid-template-columns: 76px minmax(0, 1fr) 76px 84px 56px; }
+.final-rank { white-space: nowrap; }
 .final-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .final-row > .delta, .final-score, .final-chips { text-align: right; }
 .final-headrow { font-size: 11px; color: #7a808a; }
 .final-rank { font-weight: 800; }
 .final-tobi { color: #c62f28; font-size: 11px; }
+.result-buttons { display: flex; justify-content: flex-end; gap: 10px; }
 .result-close {
   align-self: center; font-size: 14px; padding: 6px 26px; border-radius: 6px; cursor: pointer;
   border: 1px solid #9aa3ad; background: #fff; color: #1c2430;
@@ -276,7 +280,12 @@ export const css = `
 .fx-melds > .melds { gap: 0; }
 .fx-melds .meld { margin-right: var(--meld-gap); }
 .fx-box { position: absolute; box-sizing: border-box; }
-.fx-overlay > .plate { font-size: 16px; justify-content: center; overflow: hidden; }
+/* 名前の札（GAME_UI §8.4、2026-12-14）：地・枠のある札。名前の字の大きさは plate-fit.ts（--plate-fs、15〜12px） */
+.fx-overlay > .plate {
+  font-size: var(--plate-fs, 15px); justify-content: center; overflow: hidden; padding: 4px 8px;
+  background: rgba(16, 24, 34, 0.88); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+}
+.fx-overlay > .plate-turn { border-color: var(--accent); }
 .fx-overlay .plate-rank, .fx-overlay .plate-riichi { font-size: 13px; }
 .fx-overlay .plate-oya::after { font-size: 12px; }
 .fx-overlay > .dora { font-size: 13px; line-height: 1.3; justify-content: flex-end; }
