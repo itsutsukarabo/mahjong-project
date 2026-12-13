@@ -1,0 +1,22 @@
+{
+  "name": "@mj/desktop",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "対戦の画面（@mj/replay の game.html）を Electron で包む小さな試し（docs/spec/GAME_UI.md §8.5 の S1-7）",
+  "main": "src/main.mjs",
+  "scripts": {
+    "start": "electron .",
+    "pack": "node scripts/pack.mjs",
+    "e2e": "playwright test",
+    "test": "vitest run tests/files.test.ts",
+    "typecheck": "tsc -p ."
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "@types/node": "24.19.4",
+    "electron": "45.7.0",
+    "typescript": "5.9.3",
+    "vitest": "3.2.7"
+  }
+}

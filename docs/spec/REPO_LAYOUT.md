@@ -18,7 +18,7 @@
 | `tools/rules-catalog/` | `docs/spec/RULES_CATALOG.md` の生成と、テスト対応表（`fixtures/rules/coverage.toml`）の検査、質問票の下書き |
 | `rules/` | プリセット（`tenhou-sanma.toml`, `mjsoul-sanma.toml`）。出典は `docs/spec/RULES_PRESETS.md` |
 | `fixtures/` | `rules/`（テスト専用の四麻ルール `test-yonma.toml`、差分テスト用の上書き `majiang-yonma-game.toml`・`riichienv-sanma.toml`、テスト対応表 `coverage.toml`）、`difftest-riichienv/`（変換表に当たった手の例・回帰用の局）、`features/action_ids.txt`（行動の番号表の初版。背番号として固定、D-038）、`golden/walls.json`（固定シードの牌山のハッシュ）、`golden/games.json` と `golden/games/*.actions.json`（固定の行動列から作った牌譜のハッシュ） |
-| `web/` | pnpm workspace（`pnpm-workspace.yaml`・`package.json` はリポジトリの直下）：`packages/log-types`（mj-log から生成した TS の型）、`packages/engine`（mj-wasm を Worker で動かす）、`packages/table-model`（再生の位置・注釈の突き合わせ）、`packages/render-2d`（DOM の 2D レンダラー。牌は文字と図形、`TileRenderer` で差し替え）、`packages/table-overlay`（固定レイアウトの重ねる表示の置き場所：手がかりの点の型・置き場所の表・表から矩形を出す関数・全体の倍率。DOM も描き方も知らず、ほかのパッケージに依存しない。2D・3D のどちらの描き方からも使う：GAME_UI §9.19、2026-12-13）、`apps/replay`（牌譜再生画面、Vite、Playwright のテスト・スナップショット、`public/fixtures` に試験用の牌譜）、`apps/stream`（配信画面と、学習のフォルダを見張る Node のサーバー）。画面の仕様は `docs/spec/REPLAY_UI.md`・`docs/spec/STREAM_UI.md`、将来の対戦モードの見せ方は `docs/spec/GAME_UI.md` |
+| `web/` | pnpm workspace（`pnpm-workspace.yaml`・`package.json` はリポジトリの直下）：`packages/log-types`（mj-log から生成した TS の型）、`packages/engine`（mj-wasm を Worker で動かす）、`packages/table-model`（再生の位置・注釈の突き合わせ）、`packages/render-2d`（DOM の 2D レンダラー。牌は文字と図形、`TileRenderer` で差し替え）、`packages/table-overlay`（固定レイアウトの重ねる表示の置き場所：手がかりの点の型・置き場所の表・表から矩形を出す関数・全体の倍率。DOM も描き方も知らず、ほかのパッケージに依存しない。2D・3D のどちらの描き方からも使う：GAME_UI §9.19、2026-12-13）、`apps/replay`（牌譜再生画面、Vite、Playwright のテスト・スナップショット、`public/fixtures` に試験用の牌譜）、`apps/stream`（配信画面と、学習のフォルダを見張る Node のサーバー）、`apps/desktop`（対戦の画面を Electron で包む小さな試し。2026-12-13。依存は §2.1、結果は GAME_UI §8.5 の S1-7）。画面の仕様は `docs/spec/REPLAY_UI.md`・`docs/spec/STREAM_UI.md`、将来の対戦モードの見せ方は `docs/spec/GAME_UI.md` |
 | `pyproject.toml`, `uv.lock` | uv workspace（`python/*`）。PyTorch の入手先（Windows は CUDA 13.0、Linux は CPU）と `mj-py`（maturin）の場所 |
 | `python/mjrl/` | RL の学習（D-057）：`model.py`（D-048〜D-050）・`rollout.py`（自己対戦のデータ集め・GAE）・`ppo.py`・`pool.py`（D-052・D-053）・`checkpoint.py`（D-058）・`train.py`・`evaluate.py`（デュプリケート・レーティング・カリキュラムの目安）・`rating.py`（D-054）・`samples.py`（牌譜と注釈）・`plot.py`・`timing.py`・`bench.py`・`gpu_check.py`。`configs/`（1実験1ファイル）、`tests/` |
 | `.github/workflows/` | `ci.yml`（main への push、Ubuntu/Windows の check と、ubuntu の web・mjrl）、`nightly.yml`（差分テスト大規模版）、`web-snapshots.yml`（牌譜再生画面のスナップショットを撮り直す、手で起動） |
@@ -64,6 +64,7 @@ mahjong-project/
 │  └─ apps/
 │     ├─ replay/              # 牌譜再生画面（Vite）
 │     ├─ stream/              # 配信画面（OBS ブラウザソース）
+│     ├─ desktop/             # 対戦の画面を Electron で包む（試し。apps/replay の dist を読むだけで、画面のコードは持たない）
 │     └─ game/                # ゲームモード（Phase 3）
 │
 ├─ server/                    # 対戦サーバー（Q-004 で Node を選んだ場合。Rust なら crates/mj-server）
@@ -95,6 +96,20 @@ mj-core  ←  mj-log  ←  mj-features  ←  mj-sim  ←  mj-py
 - **牌譜の型の正は mj-log**。Python 側・TS 側の型は mj-log から生成する（TS は `ts-rs` 等、Python は JSON Schema 経由など。手段は実装時に決める）
 - **他家の手牌・牌山を外へ出せるのは mj-log の redact を通った後だけ**。mj-server からクライアントへ送る関数の入力型を「redact 済みイベント」に限定し、型で漏れを防ぐ（原則4）
 - mj-features は mj-core の状態を読むだけ。学習の都合でコアに変更が必要になったら、まずコアの公開 API で済むかを検討する
+
+### 2.1 `web/apps/desktop` の依存と使用許諾（2026-12-13、Electron の試し）
+`apps/replay` の `dist` を読むだけで、`web/packages` のどれも import しない。ほかのパッケージから `apps/desktop` に依存しない。使用許諾は入れた版の `package.json`・LICENSE で確かめた。
+
+| 入るもの | 版 | 使用許諾 | 包んだ物に入るか |
+|---|---|---|---|
+| electron（直接の依存） | 45.7.0 | MIT | 入る（本体）。中の Chromium・Node などの許諾は、配布物の `LICENSE`・`LICENSES.chromium.html` に付いてくるので消さない |
+| @electron/get・@electron-internal/extract-zip | 5.1.0・1.0.11 | MIT | 入らない（本体の zip を取って展開するだけ） |
+| @types/node・undici-types・undici・debug・ms・env-paths・progress | pnpm-lock.yaml | MIT | 入らない |
+| graceful-fs・semver・sumchecker | 同 | BlueOak-1.0.0・ISC・Apache-2.0 | 入らない |
+
+- 包むのは自前の小さな台本（`scripts/pack.mjs`：Electron の配布物の写し＋画面の dist＋モデル）。electron-builder などは入れていない
+- Electron の本体（約 375 MB）は `pnpm install` では取らず、初めて使うときに取る（この版の electron には install の台本がない）。CI は型の検査と vitest だけで、Electron は起動しない
+- `web/apps/desktop/out/`（包んだ物）は git に入れない。モデルも入れない
 
 ## 3. 各 crate の要点
 

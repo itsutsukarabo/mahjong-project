@@ -26,3 +26,7 @@ web/apps/replay/public/models/
 # Playwright
 web/apps/replay/test-results/
 web/apps/replay/playwright-report/
+
+# 包んだ対戦の画面（web/apps/desktop/scripts/pack.mjs）と、その Playwright の出力
+web/apps/desktop/out/
+web/apps/desktop/test-results/
