@@ -5,7 +5,7 @@ const KIND: Record<string, string> = { ankan: "kan", kakan: "kan", daiminkan: "k
 export const kindOf = (a: string) => KIND[a.split(":")[0]!] ?? a.split(":")[0]!;
 
 /** 選ぶモードで押す牌（順に。牌の表記とツモ牌か）。drawn が null ならどちらでもよい */
-function tilesFor(action: string): { tile: string; drawn: boolean | null }[] {
+export function tilesFor(action: string): { tile: string; drawn: boolean | null }[] {
   const [h, t, flag] = action.split(":");
   if (h === "reach") return [{ tile: t!, drawn: flag === "tsumogiri" }];
   if (h === "kita") return [{ tile: "N", drawn: t === "tsumogiri" }];

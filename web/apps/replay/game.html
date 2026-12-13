@@ -27,6 +27,10 @@
       #controls > button { font-size: 24px; font-weight: 700; background: #24405f; border-color: #5f86b3; }
       #controls > button[data-action="pass"], #controls > button[data-cancel] { font-weight: 400; background: #1d2938; border-color: #3a4a5e; }
       #controls > button[data-cancel] { font-size: 22px; }
+      /* ボタンの隅のキー（§9.9）。字の中身は変えない（読み上げとテストはボタンの名前を読む） */
+      #controls > button[data-key]::after { content: attr(data-key); position: absolute; right: 6px; bottom: 2px; font-size: 13px; font-weight: 400; color: #c9d4e2; opacity: .8; }
+      /* キーで動かす手牌の印（←／→） */
+      #table .slot[data-cursor] { outline: 3px solid #ffd166; outline-offset: 2px; border-radius: 6px; }
       #own > #hint { display: flex; align-items: center; justify-content: flex-end; color: #c9d4e2; pointer-events: none; }
       /* 自動の設定：オン・オフは色だけでなく、丸の中の塗り・枠の太さ・字の太さで分ける（§9.8） */
       .auto { display: flex; align-items: center; gap: 14px; padding: 0 14px; font-size: 24px; text-align: left; border-width: 1px; background: #16202c; }
@@ -61,10 +65,10 @@
     <div id="screen">
       <main id="table"></main>
       <div id="own">
-        <button id="autoWin" class="auto" role="switch" aria-checked="false" title="ツモ和了・ロンができたら聞かずに和了る"><span class="dot"></span>自動和了</button>
-        <button id="noCalls" class="auto" role="switch" aria-checked="false" title="ポン・カンができても聞かずに見送る（ロンは聞く）"><span class="dot"></span>鳴きなし</button>
-        <button id="autoDiscard" class="auto" role="switch" aria-checked="false" title="ツモった牌をそのまま切る（ツモ和了・ロンができるときは聞く）"><span class="dot"></span>ツモ切り</button>
-        <button id="autoNuki" class="auto" role="switch" aria-checked="false" title="まだ使えません（準備中）" disabled><span class="dot"></span>自動北抜き</button>
+        <button id="autoWin" class="auto" role="switch" aria-checked="false" title="ツモ和了・ロンができたら聞かずに和了る（Shift+1）"><span class="dot"></span>自動和了</button>
+        <button id="noCalls" class="auto" role="switch" aria-checked="false" title="ポン・カンができても聞かずに見送る（ロンは聞く）（Shift+2）"><span class="dot"></span>鳴きなし</button>
+        <button id="autoDiscard" class="auto" role="switch" aria-checked="false" title="ツモった牌をそのまま切る（ツモ和了・ロンができるときは聞く）（Shift+3）"><span class="dot"></span>ツモ切り</button>
+        <button id="autoNuki" class="auto" role="switch" aria-checked="false" title="北を抜けるたびに 1 枚ずつ抜く。嶺上牌で引いた北も抜く（和了・九種九牌もできるときは聞く）（Shift+4）"><span class="dot"></span>自動北抜き</button>
         <button id="settings">設定</button>
         <button id="exit">退出</button>
         <div id="hint"></div>

@@ -177,8 +177,12 @@ test("the automatic settings: four named switches whose on and off differ by mor
   const errors = await open(page, "autostart=1&seed=0x5&seat=0");
   await settle(page);
   await expect(page.locator(".auto")).toHaveText(["自動和了", "鳴きなし", "ツモ切り", "自動北抜き"]);
-  // 自動北抜きの動きは S1-1e で作るので、まだ押せない
-  await expect(page.locator("#autoNuki")).toBeDisabled();
+  // 自動北抜きも押せる（S1-1e）。指を合わせるとキー（Shift+1〜4）が出る
+  await expect(page.locator(".auto")).toHaveCount(4);
+  for (const [i, id] of ["autoWin", "noCalls", "autoDiscard", "autoNuki"].entries()) {
+    await expect(page.locator(`#${id}`)).toBeEnabled();
+    expect(await page.locator(`#${id}`).getAttribute("title")).toContain(`Shift+${i + 1}`);
+  }
   const sw = page.locator("#noCalls");
   const look = () => sw.evaluate((e) => [getComputedStyle(e).borderTopWidth, getComputedStyle(e).fontWeight, getComputedStyle(e.querySelector(".dot")!, "::after").content]);
   expect(await sw.getAttribute("aria-checked")).toBe("false");

@@ -11,7 +11,8 @@ import { DEFAULT_PACING, type Pacing } from "@mj/engine/pacing";
 import type { GameConfig, GameLength, GameMessage, GameUpdate, ModelCheck, OpponentSpec } from "@mj/engine/game-protocol";
 import type { GameEnd, ReplayMeta, TableView } from "@mj/log-types";
 import { Flashes, type FlashUse, WIND_JA, captureRects, applyStates, css, ensureTileSprite, fixedAnchors, playCues, prepareTiles, renderFixed, type FixedScreen, type TileStates } from "@mj/render-2d";
-import { type AutoSettings, type DrawnUse, autoAction, cuesBetween } from "@mj/table-model";
+import { type DrawnUse, cuesBetween } from "@mj/table-model";
+import { type GameAuto, gameAuto } from "./auto";
 import { placeOverlays } from "@mj/table-overlay";
 import { ROWS, actionRects, fitScreen, overPickedRect, placeAtRect, screenName } from "./layout";
 import { HINT, type HandTile, type PickMode, actionButtons, calledKey, matched, multiPick, pickable, pickedActions, routesOf, sendsAtOnce, toggle } from "./pick";
@@ -65,11 +66,17 @@ let drawing = false;
 /** テスト用：最後に送った行動・拒まれた行動 */
 let sent: string[] = [];
 let rejected: string[] = [];
+/** テスト用：自動の設定が送った行動と、そのときの選択肢 */
+let autos: { choices: string[]; action: string }[] = [];
 
-/** 自動の設定（上から順に auto-0〜3 の場所。§9.8）。自動北抜きは動きを作る段（S1-1e）まで押せない */
+/** 自動の設定（上から順に auto-0〜3 の場所、キーは Shift+1〜4。§9.8・§9.9） */
 const AUTO = ["autoWin", "noCalls", "autoDiscard", "autoNuki"] as const;
 const isOn = (id: (typeof AUTO)[number]) => $(id).getAttribute("aria-checked") === "true";
-const settings = (): AutoSettings => ({ autoWin: isOn("autoWin"), noCalls: isOn("noCalls"), autoDiscard: isOn("autoDiscard") });
+const settings = (): GameAuto => ({ autoWin: isOn("autoWin"), noCalls: isOn("noCalls"), autoDiscard: isOn("autoDiscard"), autoNuki: isOn("autoNuki") });
+/** この番に全抜きが止まった（人が打牌するまで、自動北抜きは抜かずに聞く。§9.8） */
+let heldNuki = false;
+/** キーで動かす手牌の印（区画のキー。←／→ で押せる牌の間を動く。§9.9） */
+let cursor: string | null = null;
 
 function showError(e: unknown): void {
   $("error").textContent = e ? String(e instanceof Error ? e.message : e) : "";
@@ -292,6 +299,71 @@ function wireBand(): void {
   const called = turn && v && choices!.includes("pass") ? calledKey(v, human(), String(pai)) : null;
   if (called) marks[called] = "callable";
   applyStates($("table"), marks);
+  // キーの印は押せる牌の上だけ
+  const live = turn ? slots().filter((s) => s.dataset.enabled === "1") : [];
+  if (!live.some((s) => keyOf(s) === cursor)) cursor = null;
+  for (const s of slots()) s.toggleAttribute("data-cursor", keyOf(s) === cursor);
+}
+
+const keyOf = (slot: HTMLElement) => slot.querySelector<HTMLElement>("[data-key]")!.dataset.key!;
+
+/** ボタンの隅に出すキー（§9.9） */
+const KEY_LABEL: Record<string, string> = { tsumo: "A", ron: "A", reach: "R", kyushu: "Q", kan: "K", pon: "P", chi: "C", nuki: "N", nukiAll: "⇧N", pass: "S" };
+/** 行動のキー（KeyboardEvent.code → ボタンの種類。前にあるものから押す） */
+const KEY_KIND: Record<string, string[]> = { KeyA: ["tsumo", "ron"], KeyR: ["reach"], KeyP: ["pon"], KeyK: ["kan"], KeyC: ["chi"], KeyN: ["nuki"], KeyQ: ["kyushu"], KeyS: ["pass"] };
+
+/**
+ * キーボード（§9.9）：行動ごとに決めたキー。位置（code）で見るので、日本語入力がオンでも効く。押しっぱなしの繰り返しは受けない。
+ * 人の番でないときに押したキーは捨てる（ためない）。自動の設定（Shift+1〜4）と Esc はいつでも
+ */
+function onKey(e: KeyboardEvent): void {
+  if (e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
+  const handled = () => e.preventDefault();
+  const digit = /^Digit([1-4])$/.exec(e.code);
+  if (e.shiftKey && digit) {
+    $(AUTO[Number(digit[1]) - 1]!).click();
+    return handled();
+  }
+  if (!$("setup").hidden || !$("leave").hidden) return;
+  if (e.code === "Escape") {
+    if (mode) $("controls").querySelector<HTMLButtonElement>("button[data-cancel]")?.click();
+    else $("settings").click();
+    return handled();
+  }
+  if (!$("menu").hidden) return;
+  const turn = !!choices && !drawing && waitingNext === null;
+  if (!turn) return;
+  const btn = (kind: string) => $("controls").querySelector<HTMLButtonElement>(`button[data-kind="${kind}"]:not([data-over])`);
+  if (e.code === "KeyN" && e.shiftKey) {
+    btn("nukiAll")?.click();
+    return handled();
+  }
+  const kinds = !e.shiftKey ? KEY_KIND[e.code] : undefined;
+  if (kinds) {
+    kinds.map(btn).find((b) => b)?.click();
+    return handled();
+  }
+  const live = slots().filter((s) => s.dataset.enabled === "1");
+  const at = live.findIndex((s) => keyOf(s) === cursor);
+  if (e.code === "ArrowLeft" || e.code === "ArrowRight") {
+    if (live.length === 0) return handled();
+    // 初めはツモ牌（右端）から
+    const i = at < 0 ? live.length - 1 : Math.min(live.length - 1, Math.max(0, at + (e.code === "ArrowLeft" ? -1 : 1)));
+    cursor = keyOf(live[i]!);
+    wireBand();
+    return handled();
+  }
+  const here = at < 0 ? null : live[at]!;
+  if (e.code === "Space" && mode === "nuki") {
+    here?.click();
+    return handled();
+  }
+  if (e.code === "Enter" || e.code === "NumpadEnter") {
+    // 抜きのモード：選んだ牌を抜く（選んでいなければ、印の牌を選ぶ）。ほかは印の牌を切る・選ぶ
+    const over = mode === "nuki" ? $("controls").querySelector<HTMLButtonElement>("button[data-over]") : null;
+    (over ?? here)?.click();
+    return handled();
+  }
 }
 
 /** 選ぶモードで牌を押した：選ぶ・外す。組が選択肢と合ったら送る（抜きは「抜き」を押すまで待つ） */
@@ -307,6 +379,10 @@ function pick(key: string): void {
 
 /** アクションの段に、ボタンを右づめで置く（左から順に渡す）。案内の文は段の空いた所 */
 function showActions(buttons: HTMLButtonElement[], hint = ""): void {
+  for (const b of buttons) {
+    const k = b.dataset.cancel ? "Esc" : b.dataset.over ? "Enter" : KEY_LABEL[b.dataset.kind ?? ""];
+    if (k) b.dataset.key = k;
+  }
   const bar = $("controls");
   bar.replaceChildren(...buttons);
   $("hint").textContent = hint;
@@ -344,9 +420,10 @@ function showControls(): void {
     wireBand();
     return;
   }
-  // 自動の切り替え（自動和了・鳴きなし・ツモ切り）。全抜きが止まった番は、和了のほかは自動で進めず人に聞く（§9.8）
-  const auto = autoAction(choices, settings());
-  if (auto && (!nukiStopped || auto === "tsumo")) {
+  // 自動の設定（自動和了 → 自動北抜き → 鳴きなし → ツモ切り）。全抜きが止まった番は、和了のほかは聞く（§9.8）
+  const auto = gameAuto(choices, settings(), { stopped: nukiStopped, heldNuki });
+  if (auto) {
+    autos.push({ choices: [...choices], action: auto });
     send(auto);
     return;
   }
@@ -391,6 +468,7 @@ function showPicking(m: PickMode): void {
   const r = on && painted ? overPickedRect(painted.anchors, picked, extra.length + 1) : null;
   if (!on || !r) return;
   const b = button("抜き", () => sendNuki(a), { kind: "nuki", action: a.join("+"), over: "1" });
+  b.dataset.key = "Enter";
   placeAtRect(b, r);
   $("controls").prepend(b);
 }
@@ -435,6 +513,9 @@ function onUpdate(u: GameUpdate): void {
     states.push(s);
   }
   uses.push(...(u.uses as unknown as DrawnUse[]));
+  // 全抜きが止まったら、人が打牌するか局が終わるまで、自動北抜きは止める
+  if (u.events.some((e) => (e.type === "dahai" && e.actor === human()) || e.type === "kyoku_end")) heldNuki = false;
+  if (u.nuki_stopped) heldNuki = true;
   choices = u.choices;
   nukiAll = u.nuki_all;
   nukiStopped = u.nuki_stopped;
@@ -559,6 +640,9 @@ function reset(): void {
   waitingNext = null;
   nextPressed.clear();
   sent = [];
+  autos = [];
+  heldNuki = false;
+  cursor = null;
   rejected = [];
   flashes.clear();
   endPick();
@@ -572,7 +656,7 @@ async function fullLog(): Promise<string> {
 }
 
 function setup(): void {
-  for (const id of ["autoWin", "noCalls", "autoDiscard"] as const) {
+  for (const id of AUTO) {
     const e = $(id);
     const set = (on: boolean) => e.setAttribute("aria-checked", String(on));
     set(localStorage.getItem(`game.${id}`) === "1");
@@ -582,6 +666,7 @@ function setup(): void {
       if (choices && !drawing) showControls();
     };
   }
+  document.addEventListener("keydown", onKey);
   // 設定（今は対局の形と相手だけ。音・持ち時間などは S1-5・S1-1f）と退出
   $("settings").onclick = () => ($("menu").hidden = !$("menu").hidden);
   $("menuClose").onclick = () => ($("menu").hidden = true);
@@ -646,12 +731,15 @@ declare global {
       lines(): Record<string, unknown>[];
       sent(): string[];
       rejected(): string[];
+      autos(): { choices: string[]; action: string }[];
       /** 今「全抜き」で抜ける枚数と、全抜きが止まったか（選択肢を出しているときだけ。ほかは 0・false） */
       nukiAll(): number;
       nukiStopped(): boolean;
       /** 選ぶモード（なければ null）と、選んだ牌のキー */
       mode(): PickMode | null;
       picked(): string[];
+      /** キーの印の牌（区画のキー。なければ null） */
+      cursor(): string | null;
       /** 局を進める側に、選択肢を通さずに行動を送る（拒むことの確かめ用） */
       rawAct(action: string): void;
       fullLog(): Promise<string>;
@@ -693,10 +781,12 @@ window.__game = {
   lines: () => lines,
   sent: () => sent,
   rejected: () => rejected,
+  autos: () => autos,
   nukiAll: () => (choices && !drawing && waitingNext === null ? nukiAll : 0),
   nukiStopped: () => !!choices && !drawing && waitingNext === null && nukiStopped,
   mode: () => mode,
   picked: () => picked,
+  cursor: () => cursor,
   rawAct: (a) => client.act(a),
   fullLog,
   selfplay: (g, s, seats, length) => client.selfplay(g, s, seats, MODEL_BASE, length),
