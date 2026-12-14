@@ -32,7 +32,7 @@
 - **main への push は必ず `tools/push.sh` で行う**（`git push` を直に使わない）。複数のセッションが同じ main に push するので、鍵で順番待ちをし、取り込み・差分の確かめ・検査・push をまとめて行う（使い方は `docs/research/DEV_SETUP.md` §6.1）
 - **コミットは作業の区切りごとに小さく分け、push は作業のひとまとまりができてから、たまったコミットをまとめて 1 回で行う**（1 回の push が検査の間ほかのセッションを待たせるため）
 - commit・push の前に最新の main を取り込み、自分が触っていないファイルが差分に入っていないか確かめる。**テストなしで push しない**（D-145）
-- CI（GitHub Actions）は main への push ごとに動く。**CI が失敗したら、次の作業に進む前に直す**
+- CI（GitHub Actions）は main への push ごとに動く。**push を始めたら待たずに報告して止まる**：`tools/push.sh` と、push の終わり・CI の結果の見張りを裏で回したまま報告する（push.sh の状態〔順番待ち・検査中・push 済み〕と CI の run の番号を書く）。**push.sh が動いている間は作業フォルダのファイルを書き替えない**（次の指示が来たときに動いていたら、終わるのを待ってから始める）。push.sh が失敗したら直して push し直す。**CI が赤なら**、自分の持ち物（下の表）の所なら次の作業より先に直し、持ち物の外・どちらの変更のせいか分からないときは直さずに、落ちたテストの名前と run の番号を報告する。緑なら次の報告で一言書く（オーナー 2026-12-15）
 - push の前に `tools/check.sh`（CI と同じ検査）を通す。`git config core.hooksPath .githooks` で pre-push フックとして自動で回る（`docs/research/DEV_SETUP.md` §6）。**失敗する状態を main に push しない**。`--no-verify` は使わない
 
 ## 全部のセッションに共通の決まり
