@@ -640,7 +640,7 @@ event_idx: 8（dahai）
 - 最初に描く前に `useBundledFont()` で読み終える（読み終える前に描くと、カードの詰め方が後から変わる）。読めたら `body[data-font="true"]`
 - 卓（`@mj/render-2d` の `.stage`・`.fx` は `"Noto Sans CJK JP"` が先）も、配信の中では配信の字体の並び（`"Noto Sans JP"` が先）を受け継ぐ。render-2d の並びは変えていない（牌譜再生・対戦の見た目は変わらない）
 - `?font=system` で PC の字体（比べる用）
-- 字の幅は OS によらず同じ：決まった文字列の幅と、固定の形のカードの見出し・候補の行の部品の幅を、Windows で記録した値と CI の Linux で比べる（`tests/font.spec.ts`）。Chrome が実際に描いた字体も確かめる（CDP の `CSS.getPlatformFontsForNode`：カード・札・中央の板・学習の欄・状況の行・手牌ごとの確率）
+- **字の幅は OS で少し違う（2026-12-14 の実測）**：同梱の字体でも、Linux（CI の ubuntu-24.04）は字の送りが整数の px に丸まり、太字は Windows より狭い。16px の決まった文字列で、細字は Linux が −0.2〜+1.6px 広く、太字は −3.7〜+0.2px（例「西 +2,584 東 +3,183」太字 147.7 → 144）。固定の形のカード（1920 の座標）では、見出しの想定pt の欄が Linux で +2.5〜+3px、確率の欄が −1.5px、候補の行の打牌の字が −0.5〜−2.5px。どちらの OS でも見出しの想定pt は席 0・1 で切れ、席 2 は切れない（同じ）。測りは CI の写しのワークフローの一時の枝 probe-font（run 49279687178）。幅の違いの理由（字の描き方・太さの変え方の違い）は［推測］。テストは OS ごとに記録した値と比べる（`tests/font.spec.ts`。同じ OS の中で字体や詰め方が変わったら落ちる）。Chrome が実際に描いた字体も確かめる（CDP の `CSS.getPlatformFontsForNode`：カード・札・中央の板・学習の欄・状況の行・手牌ごとの確率）
 
 ## 4. テスト
 - 単体（`pnpm --filter @mj/stream test`、vitest）：
@@ -719,7 +719,7 @@ event_idx: 8（dahai）
   - `?layout=fixed` がなければ今の形（`#fx` がない）
   - 写し `fixed-0`〜`fixed-2`（自分が東・南・西）。ubuntu の CI でだけ比べる
   - `MJ_FX_SHOTS=<フォルダ>` のときだけ、オーナーが見る写し（1920×1080、東・南・西 × 3 ページ）を git の外に書く
-- Playwright（`tests/font.spec.ts`、1920×1080）：今の形・固定の形の字が同梱の Noto Sans JP で描かれ、配信のサーバーから woff2 を 1 つだけ読む、`?font=system` では読まない、字の幅・カードの部品の幅が記録した値と同じ（OS によらない）
+- Playwright（`tests/font.spec.ts`、1920×1080）：今の形・固定の形の字が同梱の Noto Sans JP で描かれ、配信のサーバーから woff2 を 1 つだけ読む、`?font=system` では読まない、字の幅・カードの部品の幅が OS ごとに記録した値と同じ（win32・linux）
 - 単体（`tests/fixed-overlay.test.ts`）：`src/fixed.ts` と `drawNowFixed` が卓の DOM（querySelector・class・大きさ）を読まない
 
 ## 5. GPU のメモリ（2026-11-29 の実測）

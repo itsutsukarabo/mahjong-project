@@ -1,7 +1,7 @@
 // 同梱の字体（@mj/fonts の Noto Sans JP。STREAM_UI §3.14）：配信の字（今の形・固定の形の両方）は、PC の字体ではなく同梱の字で描く。
 // CI の Linux（Noto Sans CJK JP が入っている）と OBS の Windows（入っていない）とで字の幅が同じになるように。
 // Chrome が実際にその字を描いた字体（CDP の CSS.getPlatformFontsForNode）を、カード・卓・学習の欄・状況の行で確かめる。
-// 字の幅は、決まった文字列の幅を記録した値と比べる（同じ字体なら OS によらず同じ。記録は Windows で取り、CI の Linux で比べる）
+// 字の幅は、決まった文字列の幅を OS ごとに記録した値と比べる。同じ字体でも OS で幅が違う（Linux は字の送りが整数の px、太字は Windows より狭い。2026-12-14 の実測、STREAM_UI §3.14）
 import { type ChildProcess, execSync, spawn } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -114,10 +114,15 @@ test("?font=system keeps the PC's fonts (to compare)", async ({ page }) => {
   expect(fontRequests).toEqual([]);
 });
 
-/** 字の幅（px、16px の字。0.1 に丸める。0.5px までの差は許す）。2026-12-14 に Windows で記録した値。同じ字体なら Linux でも同じ */
-const WIDTHS: Record<string, number> = {"400 ツモ切り":64,"400 八段・想定 −11.4pt":139.2,"400 七段・想定 1.6pt":121.4,"400 最新の AI（u560）":134.4,"400 46:40:00":62.2,"400 896,000":57.7,"400 西 +2,584 東 +3,183":140.5,"400 麻雀 AI 学習中":101.6,"700 ツモ切り":64,"700 八段・想定 −11.4pt":143.1,"700 七段・想定 1.6pt":124.2,"700 最新の AI（u560）":137.7,"700 46:40:00":67,"700 896,000":61.8,"700 西 +2,584 東 +3,183":147.7,"700 麻雀 AI 学習中":102.8};
+/** 字の幅（px、16px の字。0.1 に丸める。0.5px までの差は許す）。OS ごと：win32 は 2026-12-14 に手元の Windows で記録 */
+const WIDTHS: Record<string, Record<string, number>> = {
+  win32: {"400 ツモ切り":64,"400 八段・想定 −11.4pt":139.2,"400 七段・想定 1.6pt":121.4,"400 最新の AI（u560）":134.4,"400 46:40:00":62.2,"400 896,000":57.7,"400 西 +2,584 東 +3,183":140.5,"400 麻雀 AI 学習中":101.6,"700 ツモ切り":64,"700 八段・想定 −11.4pt":143.1,"700 七段・想定 1.6pt":124.2,"700 最新の AI（u560）":137.7,"700 46:40:00":67,"700 896,000":61.8,"700 西 +2,584 東 +3,183":147.7,"700 麻雀 AI 学習中":102.8},
+  // 2026-12-14 に CI（ubuntu-24.04）で記録（写しのワークフローの一時の枝 probe-font、run 49279687178）
+  linux: {"400 ツモ切り":64,"400 八段・想定 −11.4pt":140,"400 七段・想定 1.6pt":122,"400 最新の AI（u560）":136,"400 46:40:00":62,"400 896,000":58,"400 西 +2,584 東 +3,183":142,"400 麻雀 AI 学習中":103,"700 ツモ切り":64,"700 八段・想定 −11.4pt":141,"700 七段・想定 1.6pt":123,"700 最新の AI（u560）":136,"700 46:40:00":64,"700 896,000":59,"700 西 +2,584 東 +3,183":144,"700 麻雀 AI 学習中":103},
+};
 
-test("text widths are the same on every OS (the recorded values)", async ({ page }) => {
+test("text widths match the values recorded for this OS", async ({ page }) => {
+  test.skip(!WIDTHS[process.platform] && !process.env.MJ_FONT_RECORD, "記録した OS（win32・linux）でだけ");
   await open(page, "&layout=fixed");
   const texts = ["ツモ切り", "八段・想定 −11.4pt", "七段・想定 1.6pt", "最新の AI（u560）", "46:40:00", "896,000", "西 +2,584 東 +3,183", "麻雀 AI 学習中"];
   const got = await page.evaluate((ts) => {
@@ -135,14 +140,18 @@ test("text widths are the same on every OS (the recorded values)", async ({ page
     return out;
   }, texts);
   if (process.env.MJ_FONT_RECORD) console.log(JSON.stringify(got));
-  else for (const [k, v] of Object.entries(WIDTHS)) expect(Math.abs(got[k]! - v), `${k}: ${got[k]} vs ${v}`).toBeLessThanOrEqual(0.5);
-  expect(Object.keys(WIDTHS).length || process.env.MJ_FONT_RECORD).toBeTruthy();
+  else for (const [k, v] of Object.entries(WIDTHS[process.platform]!)) expect(Math.abs(got[k]! - v), `${k}: ${got[k]} vs ${v}`).toBeLessThanOrEqual(0.5);
+  expect(Object.keys(WIDTHS[process.platform]!).length || process.env.MJ_FONT_RECORD).toBeTruthy();
 });
 
-/** カードの見出し・候補の行の部品の幅（固定の形、東 1 局の event 11、1920×1080 の座標の px。0.5 に丸める）。2026-12-14 に Windows で記録 */
-const CARD_WIDTHS: Record<string, number> = {"seat 2 head .dcard-label":47.5,"seat 2 head .act":38,"seat 2 head .dcard-pt":87.5,"seat 2 head .dcard-p":89,"seat 2 row .drow-rank":16.5,"seat 2 row .act":81,"seat 2 row .drow-bar":70.5,"seat 2 row .drow3-deal":0,"seat 2 row .drow3-gap":101,"seat 2 row .drow3-rank":61,"seat 2 head .dcard-pt cut":0,"seat 0 head .dcard-label":59.5,"seat 0 head .act":38,"seat 0 head .dcard-pt":87,"seat 0 head .dcard-p":89,"seat 0 row .drow-rank":16.5,"seat 0 row .act":83.5,"seat 0 row .drow-bar":70.5,"seat 0 row .drow3-deal":0,"seat 0 row .drow3-gap":98,"seat 0 row .drow3-rank":61,"seat 0 head .dcard-pt cut":1,"seat 1 head .dcard-label":47.5,"seat 1 head .act":38,"seat 1 head .dcard-pt":99,"seat 1 head .dcard-p":89,"seat 1 row .drow-rank":16.5,"seat 1 row .act":70.5,"seat 1 row .drow-bar":70.5,"seat 1 row .drow3-deal":0,"seat 1 row .drow3-gap":111.5,"seat 1 row .drow3-rank":61,"seat 1 head .dcard-pt cut":1};
+/** カードの見出し・候補の行の部品の幅（固定の形、東 1 局の event 11、1920×1080 の座標の px。0.5 に丸める）。OS ごと（WIDTHS と同じ） */
+const CARD_WIDTHS: Record<string, Record<string, number>> = {
+  win32: {"seat 2 head .dcard-label":47.5,"seat 2 head .act":38,"seat 2 head .dcard-pt":87.5,"seat 2 head .dcard-p":89,"seat 2 row .drow-rank":16.5,"seat 2 row .act":81,"seat 2 row .drow-bar":70.5,"seat 2 row .drow3-deal":0,"seat 2 row .drow3-gap":101,"seat 2 row .drow3-rank":61,"seat 2 head .dcard-pt cut":0,"seat 0 head .dcard-label":59.5,"seat 0 head .act":38,"seat 0 head .dcard-pt":87,"seat 0 head .dcard-p":89,"seat 0 row .drow-rank":16.5,"seat 0 row .act":83.5,"seat 0 row .drow-bar":70.5,"seat 0 row .drow3-deal":0,"seat 0 row .drow3-gap":98,"seat 0 row .drow3-rank":61,"seat 0 head .dcard-pt cut":1,"seat 1 head .dcard-label":47.5,"seat 1 head .act":38,"seat 1 head .dcard-pt":99,"seat 1 head .dcard-p":89,"seat 1 row .drow-rank":16.5,"seat 1 row .act":70.5,"seat 1 row .drow-bar":70.5,"seat 1 row .drow3-deal":0,"seat 1 row .drow3-gap":111.5,"seat 1 row .drow3-rank":61,"seat 1 head .dcard-pt cut":1},
+  linux: {"seat 2 head .dcard-label":47,"seat 2 head .act":37.5,"seat 2 head .dcard-pt":90.5,"seat 2 head .dcard-p":87.5,"seat 2 row .drow-rank":16.5,"seat 2 row .act":79,"seat 2 row .drow-bar":70.5,"seat 2 row .drow3-deal":0,"seat 2 row .drow3-gap":103,"seat 2 row .drow3-rank":61,"seat 2 head .dcard-pt cut":0,"seat 0 head .dcard-label":58.5,"seat 0 head .act":37.5,"seat 0 head .dcard-pt":90,"seat 0 head .dcard-p":87.5,"seat 0 row .drow-rank":16.5,"seat 0 row .act":83,"seat 0 row .drow-bar":70.5,"seat 0 row .drow3-deal":0,"seat 0 row .drow3-gap":99,"seat 0 row .drow3-rank":61,"seat 0 head .dcard-pt cut":1,"seat 1 head .dcard-label":47,"seat 1 head .act":37.5,"seat 1 head .dcard-pt":101.5,"seat 1 head .dcard-p":87.5,"seat 1 row .drow-rank":16.5,"seat 1 row .act":68,"seat 1 row .drow-bar":70.5,"seat 1 row .drow3-deal":0,"seat 1 row .drow3-gap":114,"seat 1 row .drow3-rank":61,"seat 1 head .dcard-pt cut":1},
+};
 
-test("the cards' headers and candidate rows have the same widths on every OS (the recorded values)", async ({ page }) => {
+test("the cards' headers and candidate rows match the widths recorded for this OS", async ({ page }) => {
+  test.skip(!CARD_WIDTHS[process.platform] && !process.env.MJ_FONT_RECORD, "記録した OS（win32・linux）でだけ");
   await open(page, "&layout=fixed&seat=0");
   const got = await page.evaluate(() => {
     const out: Record<string, number> = {};
@@ -163,9 +172,9 @@ test("the cards' headers and candidate rows have the same widths on every OS (th
   });
   if (process.env.MJ_FONT_RECORD) console.log(JSON.stringify(got));
   else {
-    // 字の描き方（ヒンティング）の差で 1px 未満はずれうる［推測］。1px を超えたら字体か詰め方が違う
-    expect(Object.keys(got).sort()).toEqual(Object.keys(CARD_WIDTHS).sort());
-    for (const [k, v] of Object.entries(CARD_WIDTHS)) expect(Math.abs(got[k]! - v), `${k}: ${got[k]} vs ${v}`).toBeLessThanOrEqual(1);
+    // 同じ OS の中で 1px を超えてずれたら、字体か詰め方が変わった
+    expect(Object.keys(got).sort()).toEqual(Object.keys(CARD_WIDTHS[process.platform]!).sort());
+    for (const [k, v] of Object.entries(CARD_WIDTHS[process.platform]!)) expect(Math.abs(got[k]! - v), `${k}: ${got[k]} vs ${v}`).toBeLessThanOrEqual(1);
   }
   expect(Object.keys(got).length).toBeGreaterThan(20);
 });
