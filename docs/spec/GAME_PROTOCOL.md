@@ -1,6 +1,6 @@
 # 対戦モードのやり取り（GAME_PROTOCOL）
 
-状態：第9版（2026-12-14、S1-5：一時停止の依頼 `pause`・`resume`、考えた時間の記録の `pause_ms`：§3・§5.3・§5.4・§7）。第8版（2026-12-13、S1-1f：持ち時間 `start.config.time`・`update` の `decision`・`act` に付ける番号と時間・`shown`・`clock`・考えた時間の記録 `timing_log`：§3・§5・§5.3・§7）。第7版（2026-12-13、S1-1d：全抜きの依頼 `nuki` と `update` の `nuki_all`・`nuki_stopped`：§1・§3・§5・§5.2・§7）。第6版（2026-12-13、人の抜き・暗槓・加槓の後に決まった間 `replacement` 0.25 秒：§3・§5.1・§7。`model_check` は打ち方に効く項目だけを比べる：§6.2）。第5版（2026-12-13、S1-1a：打牌ごとに `update` を切る・`waiting` をなくす・ランダムな待ち `pacing`・抽選の相手の乱数を対局の種から。§1・§2・§3・§5・§5.1・§6・§7）。第4版（2026-12-10：③ のモデルの入力 opp_facts_ext〔§6〕。第3版：半荘〔§2・§3・§5〕、rows.json のない書き出しは使わない〔§6.2・§7〕）。第2版（2026-12-07、段 G3：相手に学習したモデル〔ONNX〕を選べる。§3・§6）。第1版（2026-12-06、段 G1）。人が AI と打つ対戦モードで、**局を進める側**と**画面**の間でやり取りする中身を決める。
+状態：第10版（2026-12-14、S1-6：`error` に `fatal`・`cause`・`model`。§5・§7）。第9版（2026-12-14、S1-5：一時停止の依頼 `pause`・`resume`、考えた時間の記録の `pause_ms`：§3・§5.3・§5.4・§7）。第8版（2026-12-13、S1-1f：持ち時間 `start.config.time`・`update` の `decision`・`act` に付ける番号と時間・`shown`・`clock`・考えた時間の記録 `timing_log`：§3・§5・§5.3・§7）。第7版（2026-12-13、S1-1d：全抜きの依頼 `nuki` と `update` の `nuki_all`・`nuki_stopped`：§1・§3・§5・§5.2・§7）。第6版（2026-12-13、人の抜き・暗槓・加槓の後に決まった間 `replacement` 0.25 秒：§3・§5.1・§7。`model_check` は打ち方に効く項目だけを比べる：§6.2）。第5版（2026-12-13、S1-1a：打牌ごとに `update` を切る・`waiting` をなくす・ランダムな待ち `pacing`・抽選の相手の乱数を対局の種から。§1・§2・§3・§5・§5.1・§6・§7）。第4版（2026-12-10：③ のモデルの入力 opp_facts_ext〔§6〕。第3版：半荘〔§2・§3・§5〕、rows.json のない書き出しは使わない〔§6.2・§7〕）。第2版（2026-12-07、段 G3：相手に学習したモデル〔ONNX〕を選べる。§3・§6）。第1版（2026-12-06、段 G1）。人が AI と打つ対戦モードで、**局を進める側**と**画面**の間でやり取りする中身を決める。
 
 - G1 では局を進める側は**ブラウザの Worker**（`web/packages/engine/src/game-worker.ts`、エンジンは WASM の `GameSession`、`crates/mj-wasm/src/game.rs`）。画面はメインのスレッド（`web/apps/replay/game.html`）
 - Phase 3 で対戦サーバーに置き換えるときは、同じ中身を WebSocket で送る。**画面はこの文書の中身だけを使う**ので、そのまま使える
@@ -49,7 +49,8 @@
 | `update` | 下の表 | 対局の初めと、局が進むたび（人の行動・相手の行動の後） |
 | `rejected` | `action`, `message` | 人の行動を拒んだとき（選択肢は前の `update` のまま） |
 | `log` | `text`：全情報版の牌譜（JSONL） | `log` を頼まれ、対局が終わっているとき |
-| `error` | `message` | 局を進められないとき（エンジンの例外など） |
+| `error` | `message`。第10版から `fatal`（その対局はもう続けられない）・`cause`（`wasm`：エンジンの WASM を読めない／`model`：相手のモデルを読めない、`model` にその id／`game`：対局の途中の例外／`worker`：局を進める側そのものが止まった）・`model` | 局を進められないとき・頼まれたことができないとき。`fatal` のとき画面は何が起きたかと「タイトルへ」を出す（GAME_UI §9.23）。`worker` は局を進める側からは送れないので、画面の側の受け口（`GameClient`）が Worker の `error`・`messageerror` を同じ形にして渡し、その後の頼みはすぐ断る。`fatal` でないもの（終わる前の記録の頼みなど）は今までどおり |
+| `loading` | `done` | 初めてモデルと打つとき、読み込み始めと読み終え（見せ方用。読むモデルの id は画面が自分で出す） |
 | `clock` | `decision`・`move`・`reserve`（0.1 秒の整数）・`timed_out` | 持ち時間があるときだけ。人の判断の間は 0.1 秒ごと、答えた後と対局の始めは `decision: null`・`move: null`（予備だけ）（§5.3） |
 | `timing_log` | `text`：考えた時間の記録（JSONL） | `timing_log` を頼まれ、対局が終わっているとき |
 
@@ -161,3 +162,4 @@
 - Rust（`crates/mj-wasm/src/model.rs`）：既定の報酬のプリセット（7 段、`[1, 0, −1, 0]`）、入力の形（ONNX_EXPORT §2.1）、合わない manifest を拒む（ルール・番号表・入力の名前・読めない）。**観測が同じ**：exports の全部のモデルの fixture の 500 判断を、`fixture/rows.json`（行ごとの対局の番号と牌山の種・席・局・イベント、ONNX_EXPORT §2）の種で対局を作り、行を (対局・席・局・イベント) で引いて作り直す（各判断で行の PyTorch の logits の最大の行動で進める）。引いた行と作った局面の中身が同じことも確かめる。局面は manifest のルールの形（1 局戦・半荘）で作る。exports の全部のモデルが「使える」か「理由つきで選べない」かのどちらかであること。8 つの入力が全部同じ（整数ぴったり・小数 1e-6 以下）、報酬の区画がどれも学習のプリセット、既定の値が manifest の observed のどれか。rows.json のない書き出しは使えないことを確かめる（2026-12-10 に中身での突き合わせと、mj-py の game_seed と同じ式は消した）。書き出し（exports）がある PC でだけ回る。試験用の fixture（Rust の中で作る）で、種・席で作り直せること・rows.json がなければ作り直さないことと、rows.json の誤り（席の入れ替え・行の数・重なり・1 局に 2 つの種）が見つかることは CI でも回る
 - 画面（Playwright、`web/apps/replay/tests/game.spec.ts`）：GAME_UI の §7
 - 画面（Playwright、`web/apps/replay/tests/game-models.spec.ts`）：GAME_UI §7.1
+- 画面（Playwright、`web/apps/replay/tests/game-boot.spec.ts`、第10版）：WASM を断る → `cause` wasm、モデルの `model.onnx` を 404 → `cause` model と id、Worker の中身を例外にする → `cause` worker。どれも「タイトルへ」で Worker を作り直すと打てる（GAME_UI §9.23）

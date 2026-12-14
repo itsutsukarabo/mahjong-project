@@ -144,6 +144,9 @@ export interface VerifyReport {
   inference: { rows: number; max_abs_diff_legal: number; max_prob_diff_legal: number; prob_tolerance: number; argmax_agree: number; timing: TimingSummary };
 }
 
+/** 落ちた理由（§5、第10版） */
+export type ErrorCause = "wasm" | "model" | "game" | "worker";
+
 export type GameMessage =
   | ({ type: "update" } & GameUpdate)
   | { type: "rejected"; action: string; message: string }
@@ -152,7 +155,12 @@ export type GameMessage =
   | { type: "clock"; decision: number | null; move: number | null; reserve: number; timed_out: boolean }
   /** 考えた時間の記録（JSONL） */
   | { type: "timing_log"; text: string }
-  | { type: "error"; message: string }
+  /**
+   * 局を進められない・頼まれたことができない（§5、第10版）。fatal：その対局はもう続けられない（画面は何が起きたかと「タイトルへ」を出す）。
+   * cause：wasm（エンジンの WASM を読めない）・model（相手のモデルを読めない。model にその id）・game（対局の途中の例外）・
+   * worker（局を進める側そのものが止まった。Worker の error を画面の側の GameClient が同じ形にして渡す）
+   */
+  | { type: "error"; message: string; fatal?: boolean; cause?: ErrorCause; model?: string }
   | { type: "selfplay"; result: SelfplayResult }
   | { type: "models"; results: Record<string, ModelCheck> }
   | { type: "verify"; report: VerifyReport }

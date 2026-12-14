@@ -9,12 +9,23 @@ export type ReplyMeta = Omit<HumanReply, "action" | "at">;
 export class GameClient {
   private worker: Worker;
   private listeners: ((m: GameMessage) => void)[] = [];
+  /** 局を進める側が止まった理由（止まった後の頼みは答えが来ないので、すぐ断る） */
+  private stopped: string | null = null;
 
   constructor() {
     this.worker = new Worker(new URL("./game-worker.ts", import.meta.url), { type: "module" });
-    this.worker.onmessage = (ev: MessageEvent<GameMessage>) => {
-      for (const l of [...this.listeners]) l(ev.data);
+    this.worker.onmessage = (ev: MessageEvent<GameMessage>) => this.emit(ev.data);
+    // 局を進める側そのものが止まった（読み込めない・捕まえていない例外）：その対局は続けられない（GAME_PROTOCOL §5、第10版）
+    this.worker.onerror = (ev: ErrorEvent) => {
+      ev.preventDefault();
+      this.stopped = ev.message || "the game worker stopped";
+      this.emit({ type: "error", message: this.stopped, fatal: true, cause: "worker" });
     };
+    this.worker.onmessageerror = () => this.emit({ type: "error", message: "a message from the game worker could not be read", fatal: true, cause: "worker" });
+  }
+
+  private emit(m: GameMessage): void {
+    for (const l of [...this.listeners]) l(m);
   }
 
   private send(r: GameRequest): void {
@@ -28,6 +39,7 @@ export class GameClient {
 
   private once<T extends GameMessage["type"]>(type: T): Promise<Extract<GameMessage, { type: T }>> {
     return new Promise((resolve, reject) => {
+      if (this.stopped !== null) return reject(new Error(this.stopped));
       const f = (m: GameMessage) => {
         if (m.type === type || m.type === "error") {
           this.listeners = this.listeners.filter((x) => x !== f);

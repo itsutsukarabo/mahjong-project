@@ -43,10 +43,22 @@ function loadModel(id: string, base: string): Promise<OnnxModel> {
   return m;
 }
 
+/** 相手のモデルを読めなかった（§5 の error の cause: "model"） */
+class ModelLoadError extends Error {
+  constructor(readonly model: string, cause: unknown) {
+    super(`${model}: ${cause instanceof Error ? cause.message : String(cause)}`);
+  }
+}
+
 /** 打ち手を作る。RuleBot は今の session のエンジンを呼ぶ */
 async function makeOpponent(spec: OpponentSpec, base: string, rulebot: (seat: number) => string): Promise<Opponent> {
   if (spec.kind === "rulebot") return new RuleBotOpponent(rulebot);
-  const m = await loadModel(spec.model, base);
+  let m: OnnxModel;
+  try {
+    m = await loadModel(spec.model, base);
+  } catch (e) {
+    throw new ModelLoadError(spec.model, e);
+  }
   return new OnnxOpponent(m, spec.selection, action_name, timing);
 }
 
@@ -238,15 +250,27 @@ async function verifyModel(id: string, base: string): Promise<VerifyReport> {
 
 self.onmessage = async (ev: MessageEvent<GameRequest>) => {
   const req = ev.data;
+  // エンジンの WASM を読めない：どの依頼もできない（次の依頼でもう一度読みにいく）
   try {
     ready ??= init();
     await ready;
+  } catch (e) {
+    ready = null;
+    post({ type: "error", message: String(e), fatal: true, cause: "wasm" });
+    return;
+  }
+  try {
     switch (req.op) {
       case "start": {
         const my = ++gen;
         humanWait = null;
         nextWait = null;
-        run(req.config, req.opponents, req.pacing, req.modelBase, my).catch((e: unknown) => post({ type: "error", message: String(e) }));
+        // 対局の途中で落ちた（モデルを読めない・エンジンの例外）：その対局は続けられない
+        run(req.config, req.opponents, req.pacing, req.modelBase, my).catch((e: unknown) => {
+          if (my !== gen) return;
+          if (e instanceof ModelLoadError) post({ type: "error", message: e.message, fatal: true, cause: "model", model: e.model });
+          else post({ type: "error", message: String(e), fatal: true, cause: "game" });
+        });
         break;
       }
       case "next_kyoku":
