@@ -143,6 +143,15 @@ fn every_play_item_is_in_rules_or_rules_ext_but_not_both() {
         "alice.hits_on_yakuman",
         "points.ron_per_hit",
         "points.tsumo_each_per_hit",
+        // 2026-12-15（段 F1-4 の 1 つ目）：フィーバーの発動（7 の枚数、抜いた牌 N・1m・3m・5m）とダブルの 3 つ
+        "fever.trigger_sevens",
+        "fever.trigger_nuki",
+        "fever.trigger_nuki",
+        "fever.trigger_nuki",
+        "fever.trigger_nuki",
+        "fever.double_both",
+        "fever.double_two_sevens",
+        "fever.double_all_nuki",
     ]
     .iter()
     .map(|s| s.to_string())
