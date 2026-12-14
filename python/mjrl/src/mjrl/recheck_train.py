@@ -446,7 +446,10 @@ class Rechecker:
                 cd.append(d.deltas[c])
         extra = {}
         if self.rc.target_center == "now":
-            # §11.5 の (A)、案 (iv)：作った時点の動き（目標 − π_old）を渡し、recheck_loss が今の方策に足す
+            # §11.5 の (A)、案 (iv)：作った時点の動き（目標 − π_old）を渡し、recheck_loss が今の方策に足す。
+            # 押しは目標に着いても止まらないので、使い回しの分だけ押しすぎないよう weight_once と必ず一緒に（オーナー 2026-12-14）
+            if not self.rc.weight_once:
+                raise ValueError("recheck.target_center = 'now' needs recheck.weight_once = true")
             extra["shift"] = torch.from_numpy(np.stack([d.target - d.p_old for d in self.done])).float().to(dev)
         elif self.rc.target_center != "old":
             raise ValueError(f"recheck.target_center = {self.rc.target_center!r}")

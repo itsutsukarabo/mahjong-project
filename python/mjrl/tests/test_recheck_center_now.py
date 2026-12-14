@@ -68,6 +68,7 @@ def test_negative_entries_are_cut_and_renormalised():
 def _done(center):
     rc, _ = make([])
     rc.rc.target_center = center
+    rc.rc.weight_once = True
     d = [IDX["dahai:1p"], IDX["dahai:2p"], IDX["dahai:3p"]]
     p_old = {d[0]: 0.6, d[1]: 0.3, d[2]: 0.1}
     pe = pending("discard", d, p_old, [0.0, 0.0, 0.5])
@@ -113,3 +114,10 @@ def test_loss_gradient_with_center_now(monkeypatch):
     del rt["shift"]
     recheck_loss(None, rt, False).backward()
     assert torch.allclose(logits.grad, w[:, None] * (torch.softmax(logits, -1) - tgt) / w.sum(), atol=1e-6)
+
+
+def test_center_now_needs_weight_once():
+    rc, _ = _done("now")
+    rc.rc.weight_once = False
+    with pytest.raises(ValueError, match="weight_once"):
+        rc.batch(0, torch.device("cpu"))
