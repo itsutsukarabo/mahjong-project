@@ -57,7 +57,7 @@
 |---|---|
 | 学習 | `python/mjrl`（学習の道具・設定）、観測の新しい版（`crates/mj-features` の観測）、`crates/mj-py` の観測・行動の口、学習の文書（LEARNING_SYSTEM・STAGE3_PLAN・RL_TRAINING など） |
 | フィーバー | フィーバーのためのエンジン（`crates/mj-core` の牌・山・行動・役と点数・ルールのキー）、フィーバーの文書、`tools/check.sh`・`tools/push.sh` |
-| 対戦 | `web/apps/replay` の `game.html`・`src/game/`・対戦のテスト、`crates/mj-wasm`、`web/packages/engine`、GAME_UI・GAME_PROTOCOL |
+| 対戦 | `web/apps/replay` の `game.html`・`src/game/`・対戦のテスト、`crates/mj-wasm`、`web/packages/engine`、GAME_UI・GAME_PROTOCOL、オンライン対戦のサーバー（`web/apps/game-server`）、3D の卓を描く部品（`web/packages/render-3d`、`@mj/render-3d`）（オーナー 2026-12-15、GAME_UI §10.0 の B-5・C-2） |
 | 配信 | `web/apps/stream`、牌譜再生の画面（`web/apps/replay` の対戦以外）、共通の部品（`@mj/render-2d`・`@mj/table-model`・`@mj/table-overlay`・`web/packages/audio` など）、STREAM_UI・REPLAY_UI・ASSETS |
 
 - **重なる所は、直す前にオーナーに報告する**：`crates/mj-core/src/kyoku/analysis.rs`、観測・行動の番号、カタログ（`crates/mj-core/src/catalog.rs`）、`crates/mj-log` と LOG_FORMAT、CLAUDE.md・DEV_SETUP
