@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from functools import lru_cache
 
 import numpy as np
 import torch
@@ -73,6 +74,33 @@ def proven(p: np.ndarray, vals: np.ndarray, k: float) -> np.ndarray:
     d = vals - vals[int(np.argmax(p))]
     m = d.mean(1)
     return (m > 0) & (m > k * d.std(1, ddof=1) / np.sqrt(d.shape[1]))
+
+
+@lru_cache(maxsize=64)
+def t_point(k: float, nu: int) -> float:
+    """§11.5 の (B)：正規分布で k を超える片側の割合と同じ割合になる、t 分布（自由度 nu）の点。
+    proven の「差の平均 > k × SD/√n」は SD を n 回から見積もるので、本当の差が 0 のとき通る割合は t 分布（自由度 n − 1）の上側。
+    n ＝ 8、k ＝ 3 なら正規の見込み 0.135% に対して 1.0%。この点を閾値にすると見込みどおり"""
+    from math import erfc, exp, lgamma, log, pi, sqrt
+
+    a = 0.5 * erfc(k / sqrt(2))
+    c = exp(lgamma((nu + 1) / 2) - lgamma(nu / 2) - 0.5 * log(nu * pi))
+
+    def sf(t: float) -> float:
+        x = np.linspace(t, t + 400.0, 400001)
+        y = c * (1 + x * x / nu) ** (-(nu + 1) / 2)
+        return float(((y[1:] + y[:-1]) / 2).sum() * (x[1] - x[0]))
+
+    lo, hi = 0.0, 100.0
+    for _ in range(60):
+        m = (lo + hi) / 2
+        lo, hi = (m, hi) if sf(m) > a else (lo, m)
+    return (lo + hi) / 2
+
+
+def floor_k(rc, n: int) -> float:
+    """選びの閾値（target_floor_t なら t 分布の点、n は選びに使う繰り返しの数）"""
+    return t_point(float(rc.target_floor_se), n - 1) if rc.target_floor_t else rc.target_floor_se
 
 
 def raise_proven(p: np.ndarray, vals: np.ndarray, floor: float, k: float) -> np.ndarray:
@@ -145,7 +173,7 @@ def cand_target(p: np.ndarray, vals: np.ndarray, rc) -> tuple[np.ndarray, np.nda
             return p.copy(), lifted
         use_e = True
     if rc.target_floor > 0 and rc.target_floor_split:
-        sel = proven(p, s, rc.target_floor_se) & (p < rc.target_floor)
+        sel = proven(p, s, floor_k(rc, s.shape[1])) & (p < rc.target_floor)
         if sel.any():
             use_e = True
             de = e - e[top]
@@ -156,8 +184,9 @@ def cand_target(p: np.ndarray, vals: np.ndarray, rc) -> tuple[np.ndarray, np.nda
                 p = np.where(lifted, h, p)
                 p = p / p.sum()
     elif rc.target_floor > 0:
-        lifted = proven(p, vals, rc.target_floor_se) & (p < rc.target_floor)
-        p = raise_proven(p, vals, rc.target_floor, rc.target_floor_se)
+        k = floor_k(rc, vals.shape[1])
+        lifted = proven(p, vals, k) & (p < rc.target_floor)
+        p = raise_proven(p, vals, rc.target_floor, k)
     w = e if use_e else vals
     a, tau = adv_tau(w, rc)
     return form_tilt(p, w, a, tau, rc), lifted
@@ -197,6 +226,8 @@ class Done:
     deltas: np.ndarray = field(default_factory=lambda: np.zeros(0))
     # §11.5 の 3：初めて学習に使った更新（-1 はまだ）。持っておく更新の数 life ＝ keep_updates ＋ 1 − (first − update)
     first: int = -1
+    # §11.5 の (A)：作った時点の π_old（target_center = "now" の動き ＝ target − p_old）
+    p_old: np.ndarray | None = None
 
 
 class Rechecker:
@@ -389,7 +420,8 @@ class Rechecker:
         pass_shift = float(target[self.pass_id] - po[self.pass_id]) if self.pass_id in p.cands else float("nan")
         self.tau_log.append((p.kind, tau, float(0.5 * np.abs(target - po).sum()), pass_shift, float(target[top] - po[top])))
         self.done.append(Done(t=p.t, target=target.astype(np.float32), weight=min(1.0 / max(p.q, 1e-12), rc.weight_cap), update=p.update,
-                              cands=list(p.cands), winner=p.winner, deltas=p.deltas))
+                              cands=list(p.cands), winner=p.winner, deltas=p.deltas,
+                              p_old=(po / po.sum()).astype(np.float32) if rc.target_center == "now" else None))
         self.stats["completed"] += 1
         del self.pending[did]
 
@@ -412,7 +444,13 @@ class Rechecker:
                 ca.append(act)
                 cw.append(d.winner[c])
                 cd.append(d.deltas[c])
-        return {"t": t, "target": torch.from_numpy(np.stack([d.target for d in self.done])).to(dev),
+        extra = {}
+        if self.rc.target_center == "now":
+            # §11.5 の (A)、案 (iv)：作った時点の動き（目標 − π_old）を渡し、recheck_loss が今の方策に足す
+            extra["shift"] = torch.from_numpy(np.stack([d.target - d.p_old for d in self.done])).float().to(dev)
+        elif self.rc.target_center != "old":
+            raise ValueError(f"recheck.target_center = {self.rc.target_center!r}")
+        return extra | {"t": t, "target": torch.from_numpy(np.stack([d.target for d in self.done])).to(dev),
                 "weight": torch.from_numpy(w / w.mean()).float().to(dev), "life": torch.tensor(life, dtype=torch.float32, device=dev),
                 "cand_rows": torch.tensor(cr, device=dev), "cand_acts": torch.tensor(ca, device=dev),
                 "cand_winner": torch.from_numpy(np.stack(cw)).to(dev), "cand_deltas": torch.from_numpy(np.stack(cd)).to(dev)}
@@ -483,6 +521,8 @@ def take_batch(rt: dict, ix: torch.Tensor, scale: float) -> dict:
     n, dev = len(rt["weight"]), rt["weight"].device
     ix = ix.to(dev)
     sub = {"t": {k: v[ix] for k, v in rt["t"].items()}, "target": rt["target"][ix], "weight": rt["weight"][ix], "weight_sum": rt["weight"].sum() / scale, "ix": ix}
+    if "shift" in rt:
+        sub["shift"] = rt["shift"][ix]
     if "cand_rows" in rt:
         # 候補ごとの結果は、行の番号を部分の中の番号に付け替える
         new = torch.full((n,), -1, dtype=torch.long, device=dev)
@@ -493,14 +533,23 @@ def take_batch(rt: dict, ix: torch.Tensor, scale: float) -> dict:
     return sub
 
 
+def center_now(logp: torch.Tensor, shift: torch.Tensor) -> torch.Tensor:
+    """§11.5 の (A)、案 (iv)（recheck.target_center = "now"）：目標 ＝ 今の方策 π_θ（勾配を流さない）＋ 作った時点の動き shift（目標 − π_old、和 0）を、
+    0 未満を 0 にして和 1 に戻したもの。0 未満にならない限り KL(目標 ‖ π_θ) の logits についての勾配はちょうど −shift（π_θ によらない）。
+    中心が π_old のままなら勾配は (π_θ − π_old) − shift で、前の項が PPO の動きを π_old へ引き戻す（錨）"""
+    with torch.no_grad():
+        t = (logp.exp() + shift).clamp(min=0.0)
+        return t / t.sum(-1, keepdim=True)
+
+
 def recheck_loss(model, rt: dict, bf16: bool) -> torch.Tensor:
     """Σ w KL(π_target ‖ π_θ) ／ Σ w（split_batch の部分なら、分母は全部の重みの和 ／ 部分の数）"""
     from .rollout import forward
 
     out = forward(model, rt["t"], bf16, critic=False)
     logp = torch.log_softmax(out.logits.float(), -1)
-    tgt = rt["target"]
-    kl = (tgt * (torch.log(tgt.clamp(min=1e-12)) - logp)).masked_fill(tgt <= 0, 0.0).sum(-1)
+    tgt = center_now(logp, rt["shift"]) if "shift" in rt else rt["target"]
+    kl =(tgt * (torch.log(tgt.clamp(min=1e-12)) - logp)).masked_fill(tgt <= 0, 0.0).sum(-1)
     w = rt["weight"]
     loss = (w * kl).sum() / rt.get("weight_sum", w.sum())
     share = rt.get("cand_share", 1.0)

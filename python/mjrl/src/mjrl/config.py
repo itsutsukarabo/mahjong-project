@@ -340,9 +340,16 @@ class RecheckCfg:
     target_gate_se: float = 2.0
     # 案 B（§11.4）：(a′) の選びを S で、上げ幅を E で決める（下限 ＝ target_floor × max(0, 2Φ(z_E) − 1)）。選ばれた判断は E の値で傾ける
     target_floor_split: bool = False
+    # 2026-12-14（オーナー、§11.5 の (B)）：(a′)・案 B の選びの閾値 target_floor_se を「正規分布で k SE を超える片側の割合」と同じ割合の
+    # t 分布（自由度 ＝ 選びに使う繰り返しの数 − 1）の点に直す（SD を少ない回数から見積もる分。S の 8 回なら 3 → 4.53）。新しい形（cand_target）だけ。False なら今まで
+    target_floor_t: bool = False
     # 2026-12-14（オーナー、§11.5 の 3）：1 つの判断の重みの合計（使い回しと keep_updates の全部）を、1 回だけ学ぶときの重みに合わせる。
     # 使うたびの重みを「この更新で使う回数 × エポックの数 × 持っておく更新の数」で割る（recheck_train.once_scale）。False なら今まで
     weight_once: bool = False
+    # 2026-12-14（オーナー、§11.5 の (A)、案 (iv)）：目標の中心。"old" ＝ 今まで（作った時点の π_old を傾けた目標）。"now" ＝ 学ぶときの今の方策 π_θ
+    # （勾配を流さない写し）に、作った時点に決めた動き（目標 − π_old、和 0）を足し、0 未満を 0 にして和 1 に戻す（recheck_train.center_now）。
+    # 勾配は「− 重み × 動き」で π_θ によらず、π_old へ引き戻す分（錨）がない
+    target_center: str = "old"
     # 抜き取りの偏りの補正の重み 1/q の上限（平均 1 に割り直す前）
     weight_cap: float = 20.0
     # 損失の係数（KL(π_target ‖ π_θ)）
