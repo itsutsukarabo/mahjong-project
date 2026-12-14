@@ -86,6 +86,9 @@ importers:
       '@mj/table-model':
         specifier: workspace:*
         version: link:../../packages/table-model
+      '@mj/table-overlay':
+        specifier: workspace:*
+        version: link:../../packages/table-overlay
       ws:
         specifier: 8.18.3
         version: 8.18.3

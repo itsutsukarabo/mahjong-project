@@ -235,7 +235,7 @@
       #behavior { display: none; overflow: hidden; }
       body[data-page="behavior"] #charts, body[data-page="stage3"] #charts { display: none; }
       body[data-page="behavior"] #behavior, body[data-page="stage3"] #behavior { display: block; }
-      #pagetabs span[data-page="stage3"] { display: none; }
+      #pagetabs span[data-page="stage3"], #pagetabs span[data-page="charts2"], #pagetabs span[data-page="eval"] { display: none; }
       body[data-stage3] #pagetabs span[data-page="stage3"] { display: inline; }
       .bh-head { display: flex; justify-content: space-between; gap: 0.5rem; font-size: 0.64rem; color: #c3c2b7; white-space: nowrap; }
       .bh-head b { color: #f0efec; font-size: 0.74rem; }
@@ -285,6 +285,80 @@
       #credits[hidden] { display: none; }
       #credits::before { content: "素材"; font-size: 0.42rem; color: #6f7a88; }
       #credits .cr-item { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+      /* ---- 固定レイアウト（?layout=fixed、GAME_UI §9.20）。1920×1080 の 1 枚（#fx）を全体の倍率（zoom）で拡大・縮小する。
+         文字の大きさの元は 1080 ÷ 46 px に固定し（fixed.ts の ROOT_FONT_PX）、倍率は zoom だけでかける。今の形（既定）には効かない ---- */
+      body[data-layout="fixed"] #stage { display: none; }
+      #fx { position: absolute; width: 1920px; height: 1080px; overflow: hidden; background: #0f1419; }
+      body[data-bg="transparent"] #fx { background: transparent; }
+      #fxScreen { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; }
+      #fxProbs { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; pointer-events: none; }
+      .fxb { position: absolute; box-sizing: border-box; min-width: 0; min-height: 0; }
+      /* 判断カード（309×336）：札の行とカード。候補は 1 つを 2 行に（1 行目：順位・行動・確信度の棒・放銃の合計・想定pt差、2 行目：放銃の内訳・点差） */
+      .fxb[data-box^="card-"] { display: flex; }
+      .fxb[data-box^="card-"] > .seatp { flex: 1; min-height: 0; }
+      body[data-layout="fixed"] .dcard { padding: 0.25rem 0.4rem; }
+      body[data-layout="fixed"] .drow3 {
+        grid-template-columns: 0.7rem minmax(0, 1fr) 3rem max-content 2.6rem;
+        grid-template-areas: "rank act bar deal vs" ". by by gap gap"; row-gap: 0; column-gap: 0.25rem; line-height: 1.2;
+      }
+      body[data-layout="fixed"] .drow3 + .drow3 { margin-top: 0.08rem; }
+      body[data-layout="fixed"] .drow3 > .drow-rank { grid-area: rank; }
+      body[data-layout="fixed"] .drow3 > .act { grid-area: act; }
+      body[data-layout="fixed"] .drow3 > .drow-bar { grid-area: bar; }
+      body[data-layout="fixed"] .drow3 > .drow3-deal { display: contents; }
+      body[data-layout="fixed"] .drow3-deal > .drow3-deal-total { grid-area: deal; text-align: right; }
+      body[data-layout="fixed"] .drow3-deal > .drow-by { grid-area: by; text-align: left; font-size: 0.48rem; }
+      body[data-layout="fixed"] .drow3 > .drow3-gap { grid-area: gap; }
+      body[data-layout="fixed"] .drow3 > .drow3-rank { grid-area: vs; }
+      body[data-layout="fixed"] .drow3-cols > :nth-child(1) { grid-area: rank; }
+      body[data-layout="fixed"] .drow3-cols > :nth-child(2) { grid-area: act; }
+      body[data-layout="fixed"] .drow3-cols > :nth-child(3) { grid-area: bar; }
+      body[data-layout="fixed"] .drow3-cols > :nth-child(4) { grid-area: deal; text-align: right; }
+      body[data-layout="fixed"] .drow3-cols > :nth-child(5) { grid-area: gap; text-align: right; }
+      body[data-layout="fixed"] .drow3-cols > :nth-child(6) { grid-area: vs; text-align: right; }
+      /* 学習の欄（309×534）：見出し・段・数字 6 つ・学習の出来事・言葉の説明・素材は出したまま、真ん中だけをページで回す */
+      .fxb[data-box="learn"] > #panel { zoom: 0.8; width: 100%; height: 100%; border-left: none; border-radius: 0.45rem; padding: 0.4rem 0.6rem; gap: 0.25rem; }
+      body[data-layout="fixed"] #head h1 { font-size: 0.9rem; }
+      body[data-layout="fixed"] #stageBadge { font-size: 0.8rem; }
+      body[data-layout="fixed"] #legend, body[data-layout="fixed"] #now:not(#fxStatus #now) { display: none; }
+      body[data-layout="fixed"] #pagetabs span:not([aria-selected="true"]) { display: none; }
+      body[data-layout="fixed"] #pagetabs span[aria-selected="true"] { display: inline; }
+      body[data-layout="fixed"] #charts { grid-template-columns: minmax(0, 1fr); }
+      body[data-layout="fixed"] .chart .plot { overflow: hidden; }
+      body[data-layout="fixed"] .chart .plot { height: 80px; }
+      body[data-layout="fixed"] #ratingBox .plot { height: 70px; }
+      body[data-layout="fixed"] #ratingWrap, body[data-layout="fixed"] #eval { display: none; }
+      body[data-layout="fixed"][data-page="charts"] #chart-call_rate, body[data-layout="fixed"][data-page="charts"] #chart-avg_hora_points { display: none; }
+      body[data-layout="fixed"][data-page="charts2"] #chart-hora_rate, body[data-layout="fixed"][data-page="charts2"] #chart-deal_in_rate, body[data-layout="fixed"][data-page="charts2"] #chart-riichi_rate { display: none; }
+      body[data-layout="fixed"][data-page="charts2"] #ratingWrap { display: block; }
+      body[data-layout="fixed"][data-page="eval"] #charts { display: none; }
+      body[data-layout="fixed"][data-page="eval"] #eval { display: block; }
+      body[data-layout="fixed"] #behavior { height: auto !important; max-height: 19rem; }
+      /* 状況の行（1018×52）：選び方・価値・牌に結び付かない候補、今打った局か保存した牌譜か、再生中の牌譜 */
+      #fxStatus { display: flex; align-items: center; gap: 0.6rem; height: 100%; padding: 0 0.6rem; box-sizing: border-box; background: rgba(23, 34, 48, 0.88); border: 1px solid #3a4a5e; border-radius: 6px; font-size: 0.62rem; color: #c3c2b7; white-space: nowrap; overflow: hidden; --tw: 0.85rem; --th: 1.16rem; }
+      #fxStatusAi, .fxs-ai { display: flex; align-items: center; gap: 0.45rem; min-width: 0; flex: 0 1 auto; overflow: hidden; }
+      .fxs-mode { font-weight: 700; padding: 0.02rem 0.35rem; border-radius: 0.25rem; background: #2d4a6e; color: #f0efec; }
+      .fxs-value { font-variant-numeric: tabular-nums; color: #f0efec; }
+      .fxs-differs { color: #ffb4a8; font-weight: 700; }
+      .fxs-none { color: #8d9bad; }
+      .fxs-chip { display: inline-flex; align-items: center; gap: 0.2rem; padding: 0.04rem 0.35rem; border: 1px solid #45526a; border-radius: 0.3rem; }
+      .fxs-chip-chosen { border-color: #e6c229; color: #f0efec; font-weight: 700; }
+      .fxs-tiles { display: inline-flex; gap: 1px; }
+      .fxs-p { font-variant-numeric: tabular-nums; }
+      body[data-layout="fixed"] #liveBadge { position: static; flex: none; margin-left: auto; }
+      body[data-layout="fixed"] #fxStatus #now { display: block; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 0.5rem; color: #8d9bad; }
+      /* 隅の表示（170×52）：一時停止中・巻き戻し中 */
+      body[data-layout="fixed"] #modeBadge { position: static; display: flex; align-items: center; justify-content: center; height: 100%; box-sizing: border-box; font-size: 0.62rem; }
+      body[data-layout="fixed"] #modeBadge[hidden] { display: none; }
+      /* 手牌ごとの確率（牌の上、96×33） */
+      .fxp { position: absolute; box-sizing: border-box; display: flex; align-items: center; justify-content: center; border-radius: 4px; background: rgba(23, 34, 48, 0.85); border: 1px solid #2c3746; color: #c3c2b7; font: 700 15px/1 "Noto Sans JP", "Noto Sans CJK JP", "Yu Gothic UI", "Meiryo", sans-serif; font-variant-numeric: tabular-nums; overflow: hidden; }
+      .fxp i { position: absolute; left: 0; bottom: 0; height: 3px; background: #3987e5; }
+      .fxp span { position: relative; }
+      .fxp-chosen { border-color: #e6c229; color: #f0efec; }
+      .fxp-chosen i { background: #e6c229; }
+      body[data-layout="fixed"] #notice { top: 160px; left: 340px; right: 340px; }
+      body[data-layout="fixed"] #toast { top: 120px; }
+      .fxb[data-box="learn"] > #bgmBox { left: 0.4rem; bottom: 0.4rem; }
       /* 低い画面（1280×720 など）：席の帯を詰める（上の --band と合わせて。後ろに置いて上の指定より優先する） */
       @media (max-height: 800px) {
         :root { --band: 20.5vh; }
@@ -294,6 +368,11 @@
         .vw { font-size: 0.56rem; line-height: 1.25; }
         .vw[data-tight] { font-size: 0.52rem; }
         .vw[data-tight="2"] { font-size: 0.48rem; }
+        /* 固定レイアウトは画面の大きさによらず同じ（全体を zoom で縮めるだけ）：上の詰めを戻す */
+        body[data-layout="fixed"] .dcard { padding: 0.25rem 0.4rem; gap: 0.1rem; --tw: 0.78rem; --th: 1.06rem; }
+        body[data-layout="fixed"] .dcard-list { gap: 0.04rem; }
+        body[data-layout="fixed"] .seatp { gap: 0.2rem; }
+        body[data-layout="fixed"] .vw { font-size: 0.5rem; line-height: 1.3; }
       }
     </style>
   </head>
@@ -319,7 +398,7 @@
           <div class="stat"><span class="k">最新の評価</span><span class="v" id="sEvalTime">—</span></div>
           <div class="stat"><span class="k">次の段へ</span><span class="v" id="sCurriculum">—</span></div>
         </div>
-        <div id="ctrl"><div id="pagetabs" role="tablist"><span data-page="charts" role="tab">打ち方のグラフ</span><span data-page="behavior" role="tab">打ち方の指標</span><span data-page="stage3" role="tab">③ の見張り</span></div><span id="range"></span></div>
+        <div id="ctrl"><div id="pagetabs" role="tablist"><span data-page="charts" role="tab">打ち方のグラフ</span><span data-page="charts2" role="tab">グラフ 2</span><span data-page="eval" role="tab">最新の評価</span><span data-page="behavior" role="tab">打ち方の指標</span><span data-page="stage3" role="tab">③ の見張り</span></div><span id="range"></span></div>
         <div id="legend"><span><i></i>学習の対局</span><span><i class="dot"></i>評価での AI</span><span><i class="base"></i>ルールベースのボット（評価・レーティング 1000）</span></div>
         <div id="charts"></div>
         <div id="behavior"></div>

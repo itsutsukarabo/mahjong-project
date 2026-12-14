@@ -3,6 +3,7 @@
 // CI の機械（ヘッドレス・GPU なし）での上限で、実際の配信の PC の上限（§3.10 の表）より緩い。悪くなったことに気づくための見張り。
 // ほかのテストが全部終わってから、この file だけを一人で回す（project「stream-perf」、playwright.project.ts。2026-12-06 オーナーの判断：案 B）。
 // わざと遅くした確かめ（MJ_PERF_SELFCHECK=1 のときだけ。夜間）：本当に重くなったら今の判定で必ず落ちること
+// 固定レイアウト（?layout=fixed、STREAM_UI §3.13）は MJ_PERF_FIXED=1 のときだけ同じ上限で測る（CI の時間を増やさない。2026-12-14）
 import { type ChildProcess, execSync, spawn } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -117,7 +118,7 @@ interface Measured {
 }
 
 /** 画面を流して seconds 秒測る（最初の warmup 秒は除く）。10 秒ごとのまとめを返す */
-async function measure(page: Page, seconds: number, throttle = 1, slow: Slow = {}, checkReads = true): Promise<Measured> {
+async function measure(page: Page, seconds: number, throttle = 1, slow: Slow = {}, checkReads = true, query = ""): Promise<Measured> {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   const ctx = page.context();
@@ -149,7 +150,7 @@ async function measure(page: Page, seconds: number, throttle = 1, slow: Slow = {
     await cdp.send("Emulation.setCPUThrottlingRate", { rate: throttle });
   }
   // 牌の動きは入れたまま、速めに流す（1 手 150ms）。BGM は CI では切る（音の装置がない）
-  await page.goto(`${base}/?speed=150&hold=600&bgm=0&perfsec=10&autolight=0`);
+  await page.goto(`${base}/?speed=150&hold=600&bgm=0&perfsec=10&autolight=0${query}`);
   await expect.poll(() => page.evaluate(() => window.__stream?.current() ?? null), { timeout: 30_000 }).not.toBeNull();
   await page.waitForTimeout(5000);
   await page.evaluate(() => (window as unknown as { __perf: { flush(): void } }).__perf.flush());
@@ -218,8 +219,8 @@ interface Judged {
  * 1 回目のページを閉じるのは、閉じないと CPU を遅くしたまま配信画面を流し続け、2 回目が CPU を取り合って不利になるため
  * （2026-12-06 の調べ：run 47582353140 の 1 回目は 50ms 超のコマ 36、2 回目は 129。案 A）
  */
-async function judge(name: string, page: Page, seconds: number, throttle: number, b: (typeof BUDGET)["normal"], slow: Slow = {}, checkReads = true): Promise<Judged> {
-  const r1 = await measure(page, seconds, throttle, slow, checkReads);
+async function judge(name: string, page: Page, seconds: number, throttle: number, b: (typeof BUDGET)["normal"], slow: Slow = {}, checkReads = true, query = ""): Promise<Judged> {
+  const r1 = await measure(page, seconds, throttle, slow, checkReads, query);
   const first = { problems: problems(name, r1, b), pages: r1.pages, bench: r1.bench };
   if (first.problems.length === 0) return { first, firstPage: page };
   test.info().annotations.push({ type: "perf-retry", description: `${name}: ${first.problems.join("; ")} (machine bench ${benchText(first.bench)})` });
@@ -227,7 +228,7 @@ async function judge(name: string, page: Page, seconds: number, throttle: number
   const ctx = page.context();
   await page.close();
   const again = await ctx.newPage();
-  const r2 = await measure(again, seconds, throttle, slow, checkReads);
+  const r2 = await measure(again, seconds, throttle, slow, checkReads, query);
   return { first, second: { problems: problems(`${name} (again)`, r2, b), pages: r2.pages, bench: r2.bench }, firstPage: page };
 }
 
@@ -248,6 +249,15 @@ test("stays within the frame budget with the CPU 4x slower (1 minute)", async ({
   test.setTimeout(360_000);
   expectWithinBudget("slow4x", await judge("slow4x", page, 60, 4, BUDGET.slow4x));
 });
+
+// 固定レイアウト（1920×1080 の固定の卓・判断のカード 3 枚・学習の欄・手牌ごとの確率。STREAM_UI §3.13）：同じ上限
+for (const [name, seconds, throttle, b] of [["fixed normal", 120, 1, BUDGET.normal], ["fixed slow4x", 60, 4, BUDGET.slow4x]] as const) {
+  test(`?layout=fixed ${name}: stays within the same frame budget`, async ({ page }) => {
+    test.skip(process.env.MJ_PERF_FIXED !== "1", "MJ_PERF_FIXED=1 のときだけ");
+    test.setTimeout(480_000);
+    expectWithinBudget(name, await judge(name, page, seconds, throttle, b, {}, true, "&layout=fixed"));
+  });
+}
 
 test("measuring again closes the first page: only one page is open during the second measurement", async ({ page }) => {
   test.setTimeout(180_000);

@@ -5,7 +5,8 @@
 //   anim（0/1）、speed（ms/手、既定 500）、hold（結果の窓を出しておく ms、既定 5000）、seat（下の席、既定 0）、
 //   range（グラフの期間：時間の数か all、既定 3）、idle（統計が何秒来なければ「休止中」、既定 600）、tip（言葉の説明を切り替える秒、既定 12）、
 //   page（rotate：打ち方のグラフと打ち方の指標を交互に、charts・behavior：片方だけ。既定 rotate）、pagesec（交互に切り替える秒、既定 20）、
-//   controls（0 で再生の操作の部品を出さない。既定は出す＝マウスを乗せたときだけ）
+//   controls（0 で再生の操作の部品を出さない。既定は出す＝マウスを乗せたときだけ）、
+//   layout（fixed：固定レイアウト〔1920×1080 を 1 枚、卓は対戦と同じ。GAME_UI §9.20〕。既定は今の形）
 import { Engine } from "@mj/engine";
 import { Flashes, captureRects, computeMetrics, css, ensureTileSprite, prepareTiles, playCues, render } from "@mj/render-2d";
 import { type Bgm, AudioSettings, DEFAULT_PREFS, type Se, Sound, bgmTone } from "@mj/audio";
@@ -18,7 +19,8 @@ import {
 import type { TableView } from "@mj/log-types";
 import { PerfMonitor, countMove, perfLog, perfOverlay, timed } from "./perf";
 import { renderBehavior, renderStage3 } from "./behavior";
-import { StreamReads, displayName, renderSeatBand, setDealByLayout } from "./cards";
+import { StreamReads, displayName, renderSeatBand, renderSeatCards, setDealByLayout, setSeating } from "./cards";
+import { CARD_BOXES, type FixedStage, cardOrder, createFixedStage, drawFixed, drawProbs, fit, statusAiEl } from "./fixed";
 import { type Area, type ControlState, type Controls, createControls, kyokuName } from "./controls";
 import { type PlayingInfo, chooseFallback, playingInfo } from "./fallback";
 import { COLORS, downsample, lineChart, type Series } from "./charts";
@@ -45,7 +47,9 @@ const flashes = new Flashes();
 /** 下に置く席。URL で指定がなければ、牌譜ごとに学習している席（players の name が「<今の実験>@u…」の席）、なければ席 0 */
 setDealByLayout(params.get("dealby"));
 const SEAT: number | null = params.has("seat") ? num("seat", 0) : null;
-type Page = "charts" | "behavior" | "stage3";
+type Page = "charts" | "charts2" | "eval" | "behavior" | "stage3";
+/** 固定レイアウト（?layout=fixed、GAME_UI §9.20）。既定は今の形 */
+const FIXED = params.get("layout") === "fixed";
 const PAGE: Page | "rotate" = params.get("page") === "charts" || params.get("page") === "behavior" || params.get("page") === "stage3" ? (params.get("page") as Page) : "rotate";
 const PAGESEC = num("pagesec", 20);
 const CONTROLS = params.get("controls") !== "0";
@@ -82,6 +86,23 @@ const style = document.createElement("style");
 style.textContent = css;
 document.head.append(style);
 ensureTileSprite();
+let fx: FixedStage | null = null;
+if (FIXED) {
+  setSeating("four");
+  fx = createFixedStage();
+  // 学習の欄・隅の表示・状況の行（今打った局か保存した牌譜か・再生中の牌譜）・知らせを、固定レイアウトの箱へ移す（id はそのまま）
+  fx.boxes.learn!.append($("panel"));
+  fx.boxes.corner!.append($("modeBadge"));
+  const st = document.createElement("div");
+  st.id = "fxStatus";
+  st.dataset.part = "status";
+  const ai = document.createElement("div");
+  ai.id = "fxStatusAi";
+  st.append(ai, $("liveBadge"), $("now"));
+  fx.boxes.status!.append(st);
+  fx.root.append($("notice"), $("toast"));
+  fx.boxes.learn!.append($("bgmBox"));
+}
 // 牌の描き方（REPLAY_UI §7）：既定は FluffyStuff の CC0 の素材の一枚絵。?tiles=own で自前の SVG、?tiles=svg で前の描き方
 // 一枚絵を作り終えるまで（REPLAY_UI §7.2 の実測）は前の描き方で描き、できたら描き直す（画面の立ち上がりを止めない）
 const tilesReady = prepareTiles(params.get("tiles"))
@@ -632,6 +653,7 @@ function showPage(p: Page): void {
   document.body.dataset.page = p;
   for (const t of document.querySelectorAll<HTMLElement>("#pagetabs [data-page]")) t.setAttribute("aria-selected", String(t.dataset.page === p));
   if (p === "behavior" || p === "stage3") drawBehavior();
+  else if (p === "eval") return;
   else if (chartsDirty || [...document.querySelectorAll("#charts .plot svg")].some((s) => !(Number(s.getAttribute("width")) > 0))) drawCharts();
 }
 window.setInterval(() => {
@@ -639,7 +661,9 @@ window.setInterval(() => {
   // グラフ → 打ち方の指標 → ③ の見張り（あれば）→ グラフ
   const hasB = state.runs.some((r) => r.behavior.size > 0);
   const has3 = state.runs.some((r) => r.stage3.size > 0);
-  const order: Page[] = ["charts", ...(hasB ? (["behavior"] as Page[]) : []), ...(has3 ? (["stage3"] as Page[]) : [])];
+  // 固定レイアウト（GAME_UI §9.20）：学習の欄が小さいので、グラフ 1（和了率・放銃率・立直率）→ グラフ 2（副露率・平均打点・レーティング）→
+  // 最新の評価 → 打ち方の指標 → ③ の見張り を 1 つずつ
+  const order: Page[] = [...(fx ? (["charts", "charts2", "eval"] as Page[]) : (["charts"] as Page[])), ...(hasB ? (["behavior"] as Page[]) : []), ...(has3 ? (["stage3"] as Page[]) : [])];
   showPage(order[(order.indexOf(page) + 1) % order.length] ?? "charts");
 }, PAGESEC * 1000);
 
@@ -851,6 +875,10 @@ function draw(animate = false): void {
 
 function drawNow(animate = false): void {
   if (!model) return;
+  if (fx) {
+    drawNowFixed(fx, animate);
+    return;
+  }
   const host = $("table");
   const raw = model.view;
   // 席の札は見せる名前に（学習のセッションが players の name に席ごとのモデルを書く予定。古い牌譜は seat0 などのまま）
@@ -900,10 +928,52 @@ function drawNow(animate = false): void {
   placeLiveBadge();
 }
 
+/**
+ * 固定レイアウトで描く（GAME_UI §9.20）：卓は renderFixed（対戦と同じ。手牌の下の線なし・牌ごとの状態なし）、
+ * 判断カードは 3 つの枠、手牌ごとの確率は牌の上、選び方・価値・牌に結び付かない候補は状況の行。置き場所は矩形と手がかりの点だけで決める
+ */
+function drawNowFixed(stage: FixedStage, animate: boolean): void {
+  if (!model) return;
+  const raw = model.view;
+  const v = { ...raw, seats: raw.seats.map((x) => ({ ...x, name: displayName(x.name, cur().name).short })) };
+  const seat = Math.min(SEAT ?? learnerSeat(raw), model.meta.num_players - 1);
+  const mine = model.annotations.find((a) => a.seat === seat);
+  const before = animate && ANIM && !lightMode ? captureRects(stage.screen) : null;
+  const rk = resultKey();
+  drawFixed(stage, v, {
+    devMode: true,
+    viewSeat: seat,
+    meta: { ...model.meta, players: model.meta.players.map((p) => displayName(p, cur().name).short) },
+    showResult: rk !== null && rk !== closedResult,
+    showGameEnd: model.atEnd && !!model.meta.game_end && (gameEndShown || manual),
+    rankless: raw.seats.filter((x) => isAiName(x.name)).map((x) => x.seat),
+    ankanDrawn: model.ankanDrawn(),
+  });
+  if (before) {
+    const use = model.drawnUse;
+    playCues(stage.screen, before, cuesBetween(model.previous, raw, { use }), { duration: Math.min(240, Math.round(speed * 0.6)), scale: stage.scale });
+    if (use?.used === "drawn") flashes.add(use);
+  }
+  flashes.apply(stage.screen, raw);
+  const lay = drawProbs(stage, raw.seats[seat], mine);
+  $("fxStatusAi").replaceChildren(statusAiEl(lay, selection, model.annotations.length > 0 || model.allAnnotations.length > 0));
+  const order = cardOrder(seat, model.meta.num_players);
+  bandRedrawn = renderSeatCards(stage.boxes, order, raw, model.allAnnotations, seat, cur().name, reads);
+  for (const id of CARD_BOXES) stage.boxes[id]!.dataset.seat = order[id] === null ? "" : String(order[id]);
+  const c = current;
+  $("now").innerHTML = !c ? "" : `${c.live ? "今打った局" : `更新 ${c.update.toLocaleString("ja-JP")}`}　${model.meta.game_id}`;
+  document.body.dataset.sample = c?.id ?? "";
+  document.body.dataset.event = String(raw.event_idx);
+  document.body.dataset.kyoku = String(model.kyokuPos);
+  drawMode();
+  const learn = stage.last?.rects.learn;
+  controls?.place(learn ? { left: learn.x, top: learn.y, width: learn.w, height: learn.h } : null);
+}
+
 /** 「今打った局／保存した牌譜」の表示は、盤の左側の空き（左の席の手牌の帯より左）の上に置く（牌に重ねない） */
 function placeLiveBadge(): void {
   const box = $("liveBadge");
-  if (box.hidden) return;
+  if (box.hidden || fx) return;
   const left = $("left").getBoundingClientRect();
   const board = document.querySelector("#table .board")?.getBoundingClientRect();
   const self = document.querySelector("#table .self")?.getBoundingClientRect();
@@ -1233,7 +1303,7 @@ let lastCopied: string | null = null;
 let controls: Controls | null = null;
 let updateControls: ((s: ControlState) => void) | null = null;
 if (CONTROLS) {
-  controls = createControls($("left"), actions);
+  controls = createControls(fx ? fx.root : $("left"), actions);
   updateControls = (s) => controls?.update(s);
 }
 
@@ -1395,6 +1465,7 @@ function connect(): void {
 }
 
 window.addEventListener("resize", () => {
+  if (fx) fit(fx);
   draw();
   scheduleRedraw();
 });
@@ -1438,7 +1509,7 @@ declare global {
       /** 言葉の説明を n 番目に */
       tip(n: number): void;
       /** 打ち方のグラフ（charts）と打ち方の指標（behavior）を切り替える */
-      page(p: "charts" | "behavior" | "stage3"): void;
+      page(p: Page): void;
       /** 下に置いている席 */
       seat(): number | null;
       /** 今の牌譜の、予測（predict.candidates・reads）のある注釈の数（AI の読み。reads=0 なら 0） */
@@ -1502,6 +1573,7 @@ window.__stream = {
   bandRedrawn: () => bandRedrawn,
   redrawBand() {
     $("seatband").replaceChildren();
+    if (fx) for (const id of CARD_BOXES) fx.boxes[id]!.replaceChildren();
     draw();
   },
   async drawnUses(kyoku = 0) {
@@ -1529,12 +1601,24 @@ window.__stream = {
   seat: () => (model ? Math.min(SEAT ?? learnerSeat(model.view), model.meta.num_players - 1) : null),
 };
 
+// 固定レイアウト：学習の欄の幅が決まった後（字体の読み込み・ページ送り）に、グラフを今の幅で描き直す
+if (fx) {
+  let chartsW = 0;
+  new ResizeObserver(() => {
+    const w = $("charts").clientWidth;
+    if (w > 0 && w !== chartsW) {
+      chartsW = w;
+      drawCharts();
+    }
+  }).observe($("charts"));
+}
 drawStatus();
 drawCharts();
 drawBehavior();
 drawTicker();
 drawTip();
-for (const t of document.querySelectorAll<HTMLElement>("#pagetabs [data-page]")) t.onclick = () => showPage(t.dataset.page === "behavior" || t.dataset.page === "stage3" ? t.dataset.page : "charts");
+for (const t of document.querySelectorAll<HTMLElement>("#pagetabs [data-page]"))
+  t.onclick = () => showPage((["charts2", "eval", "behavior", "stage3"] as const).find((x) => x === t.dataset.page) ?? "charts");
 showPage(page);
 connect();
 schedule(300);
@@ -1564,7 +1648,8 @@ if (params.get("credits") !== "0") {
   });
   // 既定：高さ 800px より大きい画面は全部を常に、低い画面（1280×720 など）は 1 行で入れ替える（右の欄の学習の出来事を 2 件以上残す）
   const cm = params.get("credits");
-  const mode = cm === "rotate" || cm === "line" ? cm : window.innerHeight <= 800 ? "rotate" : "line";
+  // 固定レイアウトは学習の欄が小さいので 1 行で入れ替える（画面の大きさによらない）
+  const mode = cm === "rotate" || cm === "line" ? cm : fx || window.innerHeight <= 800 ? "rotate" : "line";
   renderCredits($("credits"), list, mode, Math.max(3, num("creditsec", 12)) * 1000);
 }
 const bgmBox = $("bgmBox");

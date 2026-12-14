@@ -19,6 +19,7 @@
     "@mj/log-types": "workspace:*",
     "@mj/render-2d": "workspace:*",
     "@mj/table-model": "workspace:*",
+    "@mj/table-overlay": "workspace:*",
     "ws": "8.18.3"
   },
   "devDependencies": {

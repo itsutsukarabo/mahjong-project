@@ -2,7 +2,7 @@
 // 判断カードは注釈（D-022）をそのまま並べるだけ：選んだ行動、確率の高い順に上位 4 件、価値、選んだ行動が最大確率でないか。
 // 視点は回さない。並びは画面の上の席の位置に合わせる（左の席 → 左、右の席 → 右、下の席 → 真ん中）
 import type { Annotation, TableView } from "@mj/log-types";
-import { WIND_JA, actionLabel, relPos, tilesNow } from "@mj/render-2d";
+import { type Seating, WIND_JA, actionLabel, relPos, tilesNow } from "@mj/render-2d";
 import { type PredictCandidate, type PredictEntry, parseModelName } from "@mj/table-model";
 
 /**
@@ -100,7 +100,7 @@ function dealByEl(by: number[], seat: number, view: TableView, viewSeat: number,
     const target = (seat + rel) % n;
     const s = view.seats[target];
     if (!s) return;
-    const pos = relPos(target, viewSeat, n);
+    const pos = posOf(target, viewSeat, n);
     const x = document.createElement("span");
     x.className = "drow-by-seat";
     x.dataset.seat = String(target);
@@ -121,6 +121,16 @@ function dealByEl(by: number[], seat: number, view: TableView, viewSeat: number,
  * stack は合計の下に 1 人 1 行で、1920×1080 では行が伸びてカードからはみ出す。2026-12-10 の写しの見比べ）
  */
 let dealByLayout: "stack" | "inline" = "inline";
+
+/**
+ * 席の場所の決め方（矢印・並び）：skip-top は今の配置（三麻はいつも上が空く）、four は固定レイアウト（4 人の卓の 4 つの場所、北の席が空く。
+ * ?layout=fixed。GAME_UI §9.20）。卓の上の場所とカードの矢印をそろえる
+ */
+let seating: Seating = "skip-top";
+export function setSeating(v: Seating): void {
+  seating = v;
+}
+const posOf = (seat: number, viewSeat: number, n: number): number => relPos(seat, viewSeat, n, seating);
 export function setDealByLayout(v: string | null): void {
   dealByLayout = v === "stack" ? "stack" : "inline";
 }
@@ -132,7 +142,7 @@ export function setDealByLayout(v: string | null): void {
 /** 相手の札（画面の席の札と同じ矢印と風） */
 function oppTag(target: number, view: TableView, viewSeat: number): string {
   const s = view.seats[target];
-  return `${ARROW[relPos(target, viewSeat, view.seats.length)]}${s ? (WIND_JA[s.wind] ?? s.wind) : "?"}`;
+  return `${ARROW[posOf(target, viewSeat, view.seats.length)]}${s ? (WIND_JA[s.wind] ?? s.wind) : "?"}`;
 }
 
 /** 席の風（「南」） */
@@ -357,7 +367,7 @@ function decisionCardEl(a: Annotation, fresh: boolean, pred: PredictEntry | unde
 const VS_CHOSEN_TITLE = "想定pt（選んだ手との差）：その候補を選んだときの想定ポイント − 選んだ手の想定ポイント（AI の予測）。＋ は AI の予測で選んだ手より良いと見ている手";
 
 /** 候補の表の行の数（全部のカードで同じ。画面の高さで決める：高さ 800px より大きい画面は 3、低い画面は 2） */
-const candidateRows = (): number => (window.innerHeight > 800 ? 3 : 2);
+const candidateRows = (): number => (seating === "four" || window.innerHeight > 800 ? 3 : 2); // 固定レイアウトは画面の大きさによらず 3（全体を zoom で縮めるだけ）
 
 /**
  * その席の AI の読みの表（2026-12-11・12 オーナー：ある席の AI が推測した情報は、すべてその席のカードの中に。
@@ -398,7 +408,7 @@ function outlookEl(a: Annotation, pred: PredictEntry | undefined, view: TableVie
   const others = view.seats
     .map((x) => x.seat)
     .filter((x) => x !== me)
-    .sort((x, y) => ORDER.indexOf(relPos(x, viewSeat, n)) - ORDER.indexOf(relPos(y, viewSeat, n)));
+    .sort((x, y) => ORDER.indexOf(posOf(x, viewSeat, n)) - ORDER.indexOf(posOf(y, viewSeat, n)));
   for (const target of [me, ...others]) {
     const rel = (target - me + n) % n;
     const row = document.createElement("div");
@@ -468,43 +478,63 @@ function replacePanels(host: HTMLElement, next: HTMLElement[]): number {
   return fresh.length;
 }
 
+/** 1 つの席の札（矢印・風・親・名前）と判断カード */
+function seatPanel(s: TableView["seats"][number], p: number, view: TableView, last: Map<number, Annotation>, viewSeat: number, runName: string | null, reads: StreamReads | null): HTMLElement {
+  const panel = document.createElement("section");
+  panel.className = `seatp seatp-${p}`;
+  panel.dataset.seat = String(s.seat);
+  const name = displayName(s.name, runName);
+  // 名前の行は見えている事実だけ（矢印・風・親・名前）。推測の値はカードの中に（2026-12-11 オーナー）
+  const head = document.createElement("div");
+  head.className = "seatp-head";
+  head.innerHTML = `<span class="seatp-arrow">${ARROW[p]}</span><span class="seatp-wind">${WIND_JA[s.wind] ?? s.wind}${s.seat === view.oya ? "<i>親</i>" : ""}</span>`;
+  const nm = document.createElement("span");
+  nm.className = "seatp-name";
+  nm.dataset.part = "seat-name";
+  nm.textContent = name.long;
+  head.append(nm);
+  panel.append(head);
+  const a = last.get(s.seat);
+  let card: HTMLElement;
+  if (a) card = decisionCardEl(a, a.event_idx === view.event_idx, reads?.at(a), view, viewSeat, runName, !!reads);
+  else {
+    card = document.createElement("div");
+    card.className = "dcard dcard-none";
+    card.textContent = "まだ判断なし";
+  }
+  panel.append(card);
+  return panel;
+}
+
 /** 席の帯を描く（中身の変わった席だけ描き直し、その数を返す）。reads を渡すと AI の読み（予測）も出す（?reads=0 で渡さない） */
 export function renderSeatBand(host: HTMLElement, view: TableView, all: Annotation[], viewSeat: number, runName: string | null, reads: StreamReads | null = null): number {
   const n = view.seats.length;
   const last = lastDecisions(all, view);
   const panels = view.seats
-    .map((s) => ({ s, p: relPos(s.seat, viewSeat, n) }))
+    .map((s) => ({ s, p: posOf(s.seat, viewSeat, n) }))
     .sort((a, b) => ORDER.indexOf(a.p) - ORDER.indexOf(b.p));
-  const next: HTMLElement[] = [];
-  for (const { s, p } of panels) {
-    const panel = document.createElement("section");
-    panel.className = `seatp seatp-${p}`;
-    panel.dataset.seat = String(s.seat);
-    const name = displayName(s.name, runName);
-    // 名前の行は見えている事実だけ（矢印・風・親・名前）。推測の値はカードの中に（2026-12-11 オーナー）
-    const head = document.createElement("div");
-    head.className = "seatp-head";
-    head.innerHTML = `<span class="seatp-arrow">${ARROW[p]}</span><span class="seatp-wind">${WIND_JA[s.wind] ?? s.wind}${s.seat === view.oya ? "<i>親</i>" : ""}</span>`;
-    const nm = document.createElement("span");
-    nm.className = "seatp-name";
-    nm.dataset.part = "seat-name";
-    nm.textContent = name.long;
-    head.append(nm);
-    panel.append(head);
-    const a = last.get(s.seat);
-    let card: HTMLElement;
-    if (a) card = decisionCardEl(a, a.event_idx === view.event_idx, reads?.at(a), view, viewSeat, runName, !!reads);
-    else {
-      card = document.createElement("div");
-      card.className = "dcard dcard-none";
-      card.textContent = "まだ判断なし";
-    }
-    panel.append(card);
-    next.push(panel);
-  }
+  const next = panels.map(({ s, p }) => seatPanel(s, p, view, last, viewSeat, runName, reads));
   const count = replacePanels(host, next);
   // 字体の読み込みの前に測ると幅が違う（読み込んだら測り直す。読み込んだ後は毎回ここを通らない）
   if (document.fonts.status !== "loaded") void document.fonts.ready.then(() => host.isConnected && fitCards(host));
+  return count;
+}
+
+/**
+ * 固定レイアウトの判断カード（?layout=fixed、GAME_UI §9.20）：枠 id → 席（cards の cardOrder）ごとに、その枠に 1 つの席の札とカード。
+ * 中身・決まりは席の帯と同じ（同じ列・空欄・次の判断まで同じ中身・想定pt差）。中身の変わった枠だけ描き直し、その数を返す
+ */
+export function renderSeatCards(hosts: Record<string, HTMLElement>, order: Record<string, number | null>, view: TableView, all: Annotation[], viewSeat: number, runName: string | null, reads: StreamReads | null = null): number {
+  const n = view.seats.length;
+  const last = lastDecisions(all, view);
+  let count = 0;
+  for (const [id, seat] of Object.entries(order)) {
+    const host = hosts[id];
+    if (!host) continue;
+    const s = seat === null ? undefined : view.seats[seat];
+    count += replacePanels(host, s ? [seatPanel(s, posOf(s.seat, viewSeat, n), view, last, viewSeat, runName, reads)] : []);
+  }
+  if (document.fonts.status !== "loaded") void document.fonts.ready.then(() => Object.values(hosts).forEach((h) => h.isConnected && fitCards(h)));
   return count;
 }
 

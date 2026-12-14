@@ -1,0 +1,326 @@
+// 配信の固定レイアウト（?layout=fixed、GAME_UI §9.20・§8.4 の段の 3。STREAM_UI §3.13）。既定の形は変えない（今の写しは stream.spec などのまま）。
+// 本物の配信の牌譜（rl-s3-pt：s3@u560 の半荘、注釈に predict・value_outlook）と、学習の統計・評価・レーティングを置いて確かめる：
+// 置き場所（§9.20 の矩形・重なりなし・倍率）、カードの順番と矢印、カードの決まり（同じ列・空欄・次の判断まで同じ中身・想定pt差）、
+// 手牌ごとの確率（牌の上）、状況の行、学習の欄のページ送り、写し（自分の場所 3 通り）
+import { type ChildProcess, execSync, spawn } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { type Page, expect, test } from "@playwright/test";
+import { testPort } from "./ports";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const app = join(here, "..");
+const fixtures = join(app, "..", "replay", "public", "fixtures");
+const shots = join(app, "..", "replay", "tests", "__screenshots__");
+const T0 = 1795860000;
+const NL = String.fromCharCode(10);
+const PT = "u0000560/mjpy-9090-5409.fresh.greedy";
+
+interface Row {
+  kyoku_idx: number;
+  event_idx: number;
+  seat: number;
+  decision: string;
+  policy?: [string, number][];
+  predict?: { candidates?: unknown[] };
+}
+const rows: Row[] = readFileSync(join(fixtures, "rl-s3-pt.annot.jsonl"), "utf8").trim().split(NL).map((l) => JSON.parse(l) as Row);
+
+const statsRow = (u: number) =>
+  JSON.stringify({
+    update: u, time: T0 + u * 10, elapsed: u * 300, stage: "3",
+    totals: { games: u * 1600, kyokus: u * 1600, decisions: u * 64000 },
+    throughput: { kyokus_per_s: 150 + (u % 7) },
+    play: { latest: { hora_rate: 0.1 + 0.18 * (1 - Math.exp(-u / 200)), deal_in_rate: 0.25 - 0.08 * (1 - Math.exp(-u / 240)), riichi_rate: 0.5 * (1 - Math.exp(-u / 150)), call_rate: 0.6 * Math.exp(-u / 120) + 0.01, avg_hora_points: 7000 + 2000 * (1 - Math.exp(-u / 300)) } },
+    train: { entropy: 1 },
+  });
+const vs = (a: number, b: number) => ({
+  metrics: {
+    hora_rate: { a, b, diff: a - b, ci95: [a - b - 0.01, a - b + 0.01] },
+    deal_in_rate: { a: 0.2, b: 0.1, diff: 0.1, ci95: [0.09, 0.11] },
+    riichi_rate: { a: 0.5, b: 0.44, diff: 0.06, ci95: [0.05, 0.07] },
+    call_rate: { a: 0.01, b: 0.22, diff: -0.21, ci95: [-0.22, -0.2] },
+    avg_rank: { a: 1.85, b: 2.1, diff: -0.25, ci95: [-0.3, -0.2] },
+  },
+  counts: { a: { hora: 100, hora_points: 900000 }, b: { hora: 100, hora_points: 780000 } },
+});
+const evalRow = (u: number) =>
+  JSON.stringify({ update: u, candidate: `u${String(u).padStart(7, "0")}`, time: T0 + u * 10 + 60, walls: 1000, mode: "sample", best_before: "u0000000", became_best: u % 200 === 0, results: { rulebot: vs(0.3, 0.2) } });
+const ratingRow = (u: number) => {
+  const r = Object.fromEntries([["rulebot", 1000], ...Array.from({ length: u / 80 + 1 }, (_, i) => [`u${String(i * 80).padStart(7, "0")}`, 900 + 300 * (1 - Math.exp(-i / 3))])]);
+  return JSON.stringify({ update: u, time: T0 + u * 10 + 61, mode: "sample", ratings: r, by_mode: { sample: r } });
+};
+
+let run = "";
+let dist = "";
+let server: ChildProcess | null = null;
+let base = "";
+
+test.beforeAll(async ({}, info) => {
+  dist = join(app, `dist-test-fx-${info.workerIndex}`);
+  execSync(`pnpm exec vite build --outDir ${dist} --emptyOutDir`, { cwd: app, stdio: "ignore" });
+  run = mkdtempSync(join(tmpdir(), "mj-stream-fx-"));
+  writeFileSync(join(run, "config.json"), JSON.stringify({ name: "s3" }));
+  writeFileSync(join(run, "stats.jsonl"), `${Array.from({ length: 112 }, (_, i) => statsRow((i + 1) * 5)).join(NL)}${NL}`);
+  writeFileSync(join(run, "eval.jsonl"), `${[160, 320, 480, 560].map(evalRow).join(NL)}${NL}`);
+  writeFileSync(join(run, "rating.jsonl"), `${ratingRow(560)}${NL}`);
+  writeFileSync(join(run, "events.jsonl"), `${[{ event: "start", update: 0, time: T0 }, { event: "memorial", update: 480, reason: "interval", time: T0 + 4801 }].map((e) => JSON.stringify(e)).join(NL)}${NL}`);
+  const [u, name] = PT.split("/") as [string, string];
+  mkdirSync(join(run, "samples", u), { recursive: true });
+  copyFileSync(join(fixtures, "rl-s3-pt.mjlog.jsonl"), join(run, "samples", u, `${name}.mjlog.jsonl`));
+  copyFileSync(join(fixtures, "rl-s3-pt.annot.jsonl"), join(run, "samples", u, `${name}.annot.jsonl`));
+  const port = testPort(7440, info.workerIndex);
+  base = `http://127.0.0.1:${port}`;
+  server = spawn(process.execPath, [join(app, "server", "main.ts"), "--gen", "none", "--run", run, "--port", String(port), "--poll", "150", "--dist", dist], { stdio: ["ignore", "pipe", "pipe"] });
+  await new Promise<void>((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error("server did not start")), 20_000);
+    server!.stdout!.on("data", (b: Buffer) => {
+      if (String(b).includes("stream: http")) {
+        clearTimeout(t);
+        resolve();
+      }
+    });
+    server!.on("exit", (c) => reject(new Error(`server exited ${c}`)));
+  });
+});
+
+test.afterAll(() => {
+  server?.kill();
+  if (run) rmSync(run, { recursive: true, force: true });
+  if (dist) rmSync(dist, { recursive: true, force: true });
+});
+
+test.beforeEach(({}, info) => {
+  test.skip(info.project.name !== "stream", "画面の大きさはテストの中で決める（1920×1080 と 1280×720）");
+});
+
+async function open(page: Page, query = "", w = 1920, h = 1080): Promise<string[]> {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  page.on("console", (m) => {
+    if (m.type() === "error") errors.push(m.text());
+  });
+  await page.setViewportSize({ width: w, height: h });
+  await page.clock.setFixedTime(new Date((T0 + 5700) * 1000));
+  await page.goto(`${base}/?layout=fixed&bgm=0&se=0&speed=100000&hold=100000&anim=0&page=charts${query}`);
+  await expect.poll(() => page.evaluate(() => window.__stream.current()), { timeout: 30_000 }).toBe(PT);
+  await expect(page.locator("body")).toHaveAttribute("data-stats", "112");
+  return errors;
+}
+
+/** その局で、3 席とも候補のある判断がそろい、一番新しい判断に候補が 3 つ以上ある時点 */
+function moment(kyoku: number): { kyoku: number; event: number; seat: number } {
+  for (const a of [...rows].reverse()) {
+    if (a.kyoku_idx !== kyoku || !a.predict?.candidates || (a.policy?.length ?? 0) < 3) continue;
+    const before = rows.filter((b) => b.kyoku_idx === kyoku && b.event_idx <= a.event_idx && b.predict?.candidates);
+    if (new Set(before.map((b) => b.seat)).size === 3) return { kyoku, event: a.event_idx, seat: a.seat };
+  }
+  throw new Error(`no moment in kyoku ${kyoku}`);
+}
+const hold = (page: Page, m: { kyoku: number; event: number }) => page.evaluate(([e, k]) => window.__stream.hold(e!, k), [m.event, m.kyoku]);
+
+/** その局で、seat が打牌を選び（候補 3 つ以上）、それまでに 3 席とも判断のある最初の時点（手牌ごとの確率と 3 枚のカードが出る） */
+function discardMoment(seat: number, kyoku = 0): { kyoku: number; event: number; seat: number } {
+  for (const a of rows) {
+    if (a.kyoku_idx !== kyoku || a.seat !== seat || !a.decision.startsWith("dahai:") || (a.policy?.length ?? 0) < 3) continue;
+    const before = rows.filter((b) => b.kyoku_idx === kyoku && b.event_idx <= a.event_idx);
+    if (new Set(before.map((b) => b.seat)).size === 3) return { kyoku, event: a.event_idx, seat };
+  }
+  throw new Error(`no discard by ${seat} in kyoku ${kyoku}`);
+}
+
+type R = { x: number; y: number; w: number; h: number };
+/** 1920×1080 の座標の矩形（倍率と余りの帯を戻す） */
+const rectsOf = (page: Page, sel: string): Promise<(R & { id: string })[]> =>
+  page.evaluate((s) => {
+    const fx = document.getElementById("fx")!;
+    const o = fx.getBoundingClientRect();
+    const k = o.width / 1920;
+    return [...document.querySelectorAll<HTMLElement>(s)].map((e) => {
+      const b = e.getBoundingClientRect();
+      return { id: e.dataset.box ?? e.dataset.key ?? e.className, x: (b.left - o.left) / k, y: (b.top - o.top) / k, w: b.width / k, h: b.height / k };
+    });
+  }, sel);
+const near = (a: R, b: [number, number, number, number], tol = 1) => Math.abs(a.x - b[0]) <= tol && Math.abs(a.y - b[1]) <= tol && Math.abs(a.w - b[2]) <= tol && Math.abs(a.h - b[3]) <= tol;
+const hit = (a: R, b: R) => Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) > 0.6 && Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > 0.6;
+
+/** §9.20 の矩形 */
+const BOXES: Record<string, [number, number, number, number]> = {
+  "card-a": [10, 151, 309, 336], "card-b": [10, 495, 309, 336], "card-c": [1601, 10, 309, 336], learn: [1601, 354, 309, 534], status: [400, 840, 1018, 52], corner: [1426, 840, 170, 52],
+};
+const ARROW: Record<string, string> = { self: "↓", right: "→", top: "↑", left: "←" };
+/** 自分の席 → 席 0〜2 の場所（4 人の卓の 4 つの場所。北の席が空く：render-2d の seatPosOf） */
+const PLACES = [["self", "right", "top"], ["left", "self", "right"], ["top", "left", "self"]] as const;
+
+for (const [w, h] of [[1920, 1080], [1280, 720]] as const) {
+  test(`the stream's boxes sit where GAME_UI §9.20 says at ${w}×${h}, overlap no tile, and the cards follow the order rule (left/top, self, right/top)`, async ({ page }) => {
+    const errors = await open(page, "", w, h);
+    for (const seat of [0, 1, 2]) {
+      await page.goto("about:blank");
+      await open(page, `&seat=${seat}`, w, h);
+      await hold(page, discardMoment(seat));
+      const boxes = await rectsOf(page, "#fx > .fxb");
+      expect(boxes.map((b) => b.id).sort()).toEqual(Object.keys(BOXES).sort());
+      for (const b of boxes) expect(near(b, BOXES[b.id]!, w === 1920 ? 0.6 : 1.6), `${b.id} ${JSON.stringify(b)}`).toBe(true);
+      // 卓の牌・名前の札・ドラ表示・本場と供託に重ならない
+      const table = await rectsOf(page, "#fxScreen .tile, #fxScreen .fx-overlay > .fx-box");
+      expect(table.length).toBeGreaterThan(40);
+      const bad = boxes.flatMap((b) => table.filter((t) => hit(b, t)).map((t) => `${b.id} × ${t.id}`));
+      expect(bad).toEqual([]);
+      // カードの順番：左の上 ＝ 左の人（空席なら上の人）、左の下 ＝ 自分、右 ＝ 右の人（空席なら上の人）。見出しの矢印は卓の上の場所
+      const pos = PLACES[seat]!;
+      const at = (p: string) => pos.indexOf(p as never);
+      const want = { "card-a": at("left") >= 0 ? at("left") : at("top"), "card-b": seat, "card-c": at("right") >= 0 ? at("right") : at("top") };
+      const got = await page.evaluate(() =>
+        Object.fromEntries([...document.querySelectorAll<HTMLElement>("#fx > .fxb[data-box^='card-']")].map((b) => [b.dataset.box, { seat: Number(b.querySelector<HTMLElement>(".seatp")?.dataset.seat), arrow: b.querySelector(".seatp-arrow")?.textContent }])),
+      );
+      for (const [id, s] of Object.entries(want)) expect(got[id], `seat ${seat}: ${id}`).toEqual({ seat: s, arrow: ARROW[pos[s]!] });
+      // カードの中身は枠からはみ出さない（字の幅の違う Linux でも：outlook3.spec と同じく字を広げて確かめる）
+      if (process.platform !== "linux") await page.addStyleTag({ content: ".dcard { letter-spacing: 0.06em; }" });
+      await page.evaluate(() => window.__stream.redrawBand());
+      const over = await page.evaluate(() =>
+        [...document.querySelectorAll<HTMLElement>("#fx .fxb .dcard, #fx .fxb .seatp, #fxStatus, #panel")]
+          .filter((e) => e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1)
+          .map((e) => `${e.className || e.id} ${e.scrollWidth}x${e.scrollHeight} > ${e.clientWidth}x${e.clientHeight}`),
+      );
+      expect(over, `seat ${seat}`).toEqual([]);
+    }
+    expect(errors).toEqual([]);
+  });
+}
+
+test("the cards keep the card rules: the same columns, blanks, unchanged until that seat's next decision, the points against the chosen action", async ({ page }) => {
+  const errors = await open(page, "&seat=1");
+  const m = discardMoment(1);
+  await hold(page, m);
+  const shape = await page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>("#fx .fxb [data-part=decision-card]")].map((c) => ({
+      seat: Number(c.dataset.seat),
+      cols: [...c.querySelectorAll(".drow3-cols > span")].map((x) => x.textContent),
+      rows: [...c.querySelectorAll<HTMLElement>(".drow3:not(.drow3-cols)")].filter((r) => !r.hidden).map((r) => r.children.length),
+      vs: c.querySelectorAll("[data-part=vs-chosen-pt]").length,
+    })),
+  );
+  expect(shape.length).toBe(3);
+  for (const c of shape) {
+    expect(c.cols).toEqual(["", "", "", "放銃", "点差", "想定pt差"]);
+    expect(c.rows).toEqual([6, 6, 6]);
+    expect(c.vs).toBe(3);
+  }
+  // 候補 1 つは 2 行：1 行目の行動・放銃の合計・想定pt差と、2 行目の点差は縦に並ぶ
+  const lines = await page.evaluate(() => {
+    const r = document.querySelector<HTMLElement>("#fx .fxb .drow3.drow-reads:not(.drow3-cols)")!;
+    const y = (sel: string) => r.querySelector<HTMLElement>(sel)?.getBoundingClientRect().top ?? null;
+    return { act: y(".act"), vs: y(".drow3-rank"), gap: y(".drow3-gap") };
+  });
+  expect(lines.act).not.toBeNull();
+  expect(Math.abs(lines.vs! - lines.act!)).toBeLessThan(6);
+  expect(lines.gap! - lines.act!).toBeGreaterThan(8);
+  // 次の判断まで同じ中身：ほかの席の判断では、その席のカードは変わらない
+  const html = (seat: number) => page.evaluate((s) => document.querySelector(`#fx .fxb [data-part=decision-card][data-seat="${s}"]`)?.outerHTML.replace(/ data-(tight|squeeze)="\d"/g, "").replace(/ dcard-fresh/, ""), seat);
+  const later = rows.filter((r) => r.kyoku_idx === m.kyoku && r.event_idx > m.event);
+  const next = later.find((r) => r.seat !== m.seat)!;
+  const own = later.find((r) => r.seat === m.seat)!;
+  expect(next.event_idx).toBeLessThan(own.event_idx);
+  const before = (await html(m.seat))!.replace(/いまの判断/, "前の判断");
+  await hold(page, { kyoku: m.kyoku, event: next.event_idx });
+  expect(await html(m.seat)).toBe(before);
+  expect(errors).toEqual([]);
+});
+
+test("each own hand tile has its probability right above it, the status row has the selection, value and the other choices, the corner says paused", async ({ page }) => {
+  const errors = await open(page, "&seat=0");
+  const m = discardMoment(0);
+  await hold(page, m);
+  const a = rows.find((r) => r.kyoku_idx === m.kyoku && r.event_idx === m.event && r.seat === 0)! as Row & { value?: number };
+  const probs = await rectsOf(page, "#fxProbs > .fxp");
+  const dahai = new Set(a.policy!.filter(([act]) => act.startsWith("dahai:")).map(([act]) => act));
+  expect(probs.length).toBeGreaterThan(0);
+  expect(probs.length).toBeLessThanOrEqual(dahai.size);
+  const hand = await rectsOf(page, "#fxScreen [data-part=self] .tile");
+  for (const p of probs) {
+    expect([Math.round(p.y), Math.round(p.h)]).toEqual([896, 33]);
+    expect(hand.some((t) => Math.abs(t.x - p.x) < 1 && Math.abs(t.w - p.w) < 1), JSON.stringify(p)).toBe(true);
+    for (const t of hand) expect(hit(p, t)).toBe(false);
+  }
+  // 選んだ打牌は印（金色）、一番確率の高い手は ★
+  await expect(page.locator(`#fxProbs > .fxp-chosen[data-action="${a.decision}"]`)).toHaveCount(1);
+  await expect(page.locator("#fxProbs > .fxp-best")).toHaveCount(1);
+  // 状況の行：選び方・価値・牌に結び付かない候補・保存した牌譜か
+  const status = page.locator("#fxb-status");
+  await expect(status.locator(".fxs-mode")).toHaveText("最大確率");
+  if (typeof a.value === "number") await expect(status.locator("[data-part=status-value]")).toHaveText(`価値 ${a.value >= 0 ? "+" : ""}${a.value.toFixed(2)}`);
+  for (const [act] of a.policy!.filter(([x]) => !x.startsWith("dahai:"))) await expect(status.locator(`.fxs-chip[data-action="${act}"]`)).toHaveCount(1);
+  await expect(status.locator("#liveBadge")).toContainText("保存した牌譜");
+  // 隅の表示：一時停止中（消した持ち時間の場所）
+  const badge = page.locator("#fxb-corner #modeBadge");
+  await page.keyboard.press(" ");
+  if (!(await badge.innerText()).includes("一時停止中")) await page.keyboard.press(" ");
+  await expect(badge).toContainText("一時停止中");
+  expect(errors).toEqual([]);
+});
+
+test("the learning panel turns its middle page: graphs 1, graphs 2 with the rating, the latest evaluation", async ({ page }) => {
+  const errors = await open(page, "&seat=0");
+  const shown = (ids: string[]) => page.evaluate((xs) => xs.filter((id) => (document.getElementById(id)?.offsetHeight ?? 0) > 0), ids);
+  const all = ["chart-hora_rate", "chart-deal_in_rate", "chart-riichi_rate", "chart-call_rate", "chart-avg_hora_points", "ratingBox", "eval", "head", "status", "ticker", "credits"];
+  await page.evaluate(() => window.__stream.page("charts"));
+  expect(await shown(all)).toEqual(["chart-hora_rate", "chart-deal_in_rate", "chart-riichi_rate", "head", "status", "ticker", "credits"]);
+  await page.evaluate(() => window.__stream.page("charts2"));
+  expect(await shown(all)).toEqual(["chart-call_rate", "chart-avg_hora_points", "ratingBox", "head", "status", "ticker", "credits"]);
+  await page.evaluate(() => window.__stream.page("eval"));
+  expect(await shown(all)).toEqual(["eval", "head", "status", "ticker", "credits"]);
+  // どのページも欄に収まり、一番下の素材の出どころが欄の中に全部見える
+  for (const p of ["charts", "charts2", "eval"] as const) {
+    await page.evaluate((x) => window.__stream.page(x), p);
+    const fit = await page.evaluate(() => {
+      const panel = document.getElementById("panel")!;
+      const a = panel.getBoundingClientRect();
+      const c = document.getElementById("credits")!.getBoundingClientRect();
+      return { over: panel.scrollHeight - panel.clientHeight, credits: c.height > 0 && c.top >= a.top && c.bottom <= a.bottom + 0.5 };
+    });
+    expect(fit, p).toEqual({ over: 0, credits: true });
+  }
+  // グラフを描いた（大きさ 0 の空のグラフでない）
+  await page.evaluate(() => window.__stream.page("charts2"));
+  expect(await page.evaluate(() => [...document.querySelectorAll<SVGElement>("#chart-call_rate svg, #ratingBox svg")].map((s) => Number(s.getAttribute("width")) > 100))).toEqual([true, true]);
+  expect(errors).toEqual([]);
+});
+
+test("without ?layout=fixed the stream keeps its current form", async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.goto(`${base}/?bgm=0&se=0&speed=100000&anim=0`);
+  await expect.poll(() => page.evaluate(() => window.__stream.current()), { timeout: 30_000 }).toBe(PT);
+  expect(await page.evaluate(() => ({ fx: !!document.getElementById("fx"), layout: document.body.dataset.layout ?? null, stage: document.getElementById("stage")!.offsetWidth, font: document.documentElement.style.fontSize }))).toEqual({ fx: false, layout: null, stage: 1920, font: "" });
+});
+
+// 写し（ubuntu の CI でだけ比べる）：自分の場所 3 通り（左・上・右が空く）× 判断カードと学習の欄が見える時点
+const compare = !!process.env.CI && process.platform === "linux";
+for (const seat of [0, 1, 2]) {
+  test(`screenshot fixed seat ${seat}`, async ({ page }) => {
+    test.skip(!compare && !process.env.UPDATE_SNAPSHOTS, "スナップショットは ubuntu の CI でだけ比べる");
+    test.skip(!process.env.UPDATE_SNAPSHOTS && !existsSync(join(shots, `stream-fixed-${seat}-stream.png`)), "まだスナップショットがない");
+    await open(page, `&seat=${seat}`);
+    await hold(page, discardMoment(seat));
+    await page.evaluate(() => window.__stream.tip(0));
+    await expect(page).toHaveScreenshot(`fixed-${seat}.png`);
+  });
+}
+
+// オーナーが見て確かめる写し（MJ_FX_SHOTS に git の外のフォルダを渡したときだけ）：1920×1080、自分が東・南・西（東 1 局）
+test("pictures for the owner", async ({ page }) => {
+  test.skip(!process.env.MJ_FX_SHOTS, "MJ_FX_SHOTS を渡したときだけ");
+  const dir = process.env.MJ_FX_SHOTS!;
+  mkdirSync(dir, { recursive: true });
+  const WIND = ["東", "南", "西"];
+  for (const seat of [0, 1, 2]) {
+    await open(page, `&seat=${seat}`);
+    await hold(page, discardMoment(seat));
+    for (const p of ["charts", "charts2", "eval"] as const) {
+      await page.evaluate((x) => window.__stream.page(x), p);
+      await page.screenshot({ path: join(dir, `stream-fixed-${WIND[seat]}-${p}.png`) });
+    }
+  }
+});
