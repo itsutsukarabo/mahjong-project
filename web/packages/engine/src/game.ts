@@ -1,7 +1,7 @@
 // 対戦モードの画面の側の受け口（GAME_PROTOCOL）。局を進める側（game-worker.ts）に start・act・log を送り、update などを受け取る。
 // Phase 3 で対戦サーバーに置き換えるときは、同じ形のメッセージを WebSocket でやり取りする別の実装に替える。
 import { DEFAULT_PACING, type Pacing, type PacingStats } from "./pacing";
-import type { GameConfig, GameLength, GameMessage, GameRequest, HumanReply, ModelCheck, OpponentSpec, SelfplayResult, TimingSummary, VerifyReport } from "./game-protocol";
+import type { CrashRecord, GameConfig, GameLength, GameMessage, GameRequest, HumanReply, ModelCheck, OpponentSpec, RebuildResult, SelfplayResult, TimingSummary, VerifyReport } from "./game-protocol";
 
 /** 行動に付けて送る、判断の番号と画面の側の時間（GAME_UI §9.16-6・§9.18） */
 export type ReplyMeta = Omit<HumanReply, "action" | "at">;
@@ -124,6 +124,13 @@ export class GameClient {
   async selfplay(games: number, seed: number, seats?: OpponentSpec[], modelBase?: string, length?: GameLength): Promise<SelfplayResult> {
     const p = this.once("selfplay");
     this.send({ op: "selfplay", games, seed, seats, modelBase, length });
+    return (await p).result;
+  }
+
+  /** 落ちたときの記録から全情報版の牌譜を作り直す（作り直す道具だけが使う。GAME_UI §9.23） */
+  async rebuild(record: CrashRecord, modelBase: string): Promise<RebuildResult> {
+    const p = this.once("rebuilt");
+    this.send({ op: "rebuild", record, modelBase });
     return (await p).result;
   }
 

@@ -206,6 +206,18 @@ fn clock_json(c: game::ClockView) -> String {
     serde_json::json!({"decision": c.decision, "move": c.mv, "reserve": c.reserve, "timed_out": c.timed_out}).to_string()
 }
 
+/// 全情報版の牌譜の検査（`mj_log::validate_full` と `replay::replay_strict`）。落ちたときの記録から作り直した牌譜を確かめる
+/// （GAME_UI §9.23・GAME_PROTOCOL §5 の rebuild）。`{events, kyoku, decisions}` の JSON。通らなければ例外（どの検査で落ちたかを先に書く）
+#[wasm_bindgen]
+pub fn check_full_log(jsonl: &str) -> Result<String, JsError> {
+    let events = mj_log::parse_jsonl(jsonl).map_err(|e| JsError::new(&format!("parse: {e}")))?;
+    let r =
+        mj_log::validate_full(&events).map_err(|e| JsError::new(&format!("validate_full: {e}")))?;
+    let d = mj_log::replay::replay_strict(&events)
+        .map_err(|e| JsError::new(&format!("replay_strict: {e}")))?;
+    Ok(serde_json::json!({"events": r.events, "kyoku": r.kyoku, "decisions": d.len()}).to_string())
+}
+
 /// 学習したモデル（ONNX）の manifest.json がこの対局で使えるか（`model.rs`）。`{ok, problems, inputs, engine}` の JSON
 #[wasm_bindgen]
 pub fn model_check(manifest_json: &str, length: &str) -> Result<String, JsError> {

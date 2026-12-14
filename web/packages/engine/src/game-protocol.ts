@@ -95,7 +95,12 @@ export type GameRequest =
   /** テスト用：モデルの fixture で、観測（WASM）と推論（onnxruntime-web）が書き出しのときと同じか */
   | { op: "verify_model"; id: string; modelBase: string }
   /** テスト用：1 回の判断にかかった時間（この Worker で今までにモデルが打った判断）と、今の対局の待ちの記録。対局の途中では断る（相手が判断したことが分かるため） */
-  | { op: "timing" };
+  | { op: "timing" }
+  /**
+   * 落ちたときの記録（CrashRecord）から全情報版の牌譜を作り直す（第11版、GAME_UI §9.23 の案 A）。作り直す道具（rebuild.html）だけが使い、
+   * 対戦の画面は送らない。今の対局には触らない（別の GameSession で進める）
+   */
+  | { op: "rebuild"; record: CrashRecord; modelBase: string };
 
 /** 北抜き・暗槓・加槓で「ツモった牌を使ったか」（@mj/table-model の DrawnUse と同じ形） */
 export type DrawnUseJson = Record<string, unknown>;
@@ -147,6 +152,51 @@ export interface VerifyReport {
 /** 落ちた理由（§5、第10版） */
 export type ErrorCause = "wasm" | "model" | "game" | "worker";
 
+/**
+ * 人の答え 1 つ（落ちたときの記録。d は update の decision）：送った行動・まとめて抜く・時間切れ。拒まれた行動も入る
+ * （作り直すときに、局を進める側と同じ確かめで飛ばす）
+ */
+export type CrashReply = { d: number; a: string } | { d: number; nuki: "all" | string[] } | { d: number; timeout: true };
+
+/**
+ * 落ちたときの記録（GAME_UI §9.23 の案 A、第11版）：画面が持っているものだけ。対局の設定（種・塩を含む）・相手・人の答えの列・
+ * 受け取った席視点版の行。書くのは落ちた後だけ（その対局はもう続かない）
+ */
+export interface CrashRecord {
+  format: "mj-crash/1";
+  /** 書いた時刻（時差つき） */
+  written_at: string;
+  /** 画面とエンジンの版（タイトルの版と同じ） */
+  screen: string | null;
+  engine: { sources_commit: string | null; dirty: boolean };
+  cause: ErrorCause;
+  message: string;
+  model?: string;
+  config: GameConfig;
+  opponents: Record<string, OpponentSpec>;
+  replies: CrashReply[];
+  /** 受け取った席視点版の牌譜の行（update の events をつないだもの） */
+  lines: Record<string, unknown>[];
+}
+
+/** rebuild の結果 */
+export interface RebuildResult {
+  /** 全情報版の牌譜（JSONL）。記録が対局の途中で終わっていれば、その後は代わりの打ち手（RuleBot）が人の席を打って最後まで進めたもの */
+  log: string;
+  /** 記録の答えで最後まで進んだか */
+  complete: boolean;
+  /** 代わりの打ち手が打ち始めた所（その直前の最後のイベントの [kyoku_idx, event_idx]。complete なら null） */
+  standin_from: [number, number] | null;
+  /** 使った答え・飛ばした答え（局を進める側も拒んだもの）の数 */
+  used: number;
+  skipped: number;
+  /** 作り直した席視点版の行の初めが、記録の lines と同じか（違えば、その行の番号） */
+  lines_match: boolean;
+  lines_mismatch_at: number | null;
+  /** mj_log の validate_full・replay_strict（mj-wasm の check_full_log） */
+  check: { ok: true; events: number; kyoku: number; decisions: number } | { ok: false; error: string };
+}
+
 export type GameMessage =
   | ({ type: "update" } & GameUpdate)
   | { type: "rejected"; action: string; message: string }
@@ -164,6 +214,7 @@ export type GameMessage =
   | { type: "selfplay"; result: SelfplayResult }
   | { type: "models"; results: Record<string, ModelCheck> }
   | { type: "verify"; report: VerifyReport }
+  | { type: "rebuilt"; result: RebuildResult }
   | { type: "timing"; summary: TimingSummary; pacing: PacingStats }
   /** 相手のモデルを読み込んでいる・読み込んだ（見せ方用） */
   | { type: "loading"; done: boolean };

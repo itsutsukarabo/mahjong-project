@@ -43,7 +43,7 @@ export interface LoopIo {
 type Pair = [number, string];
 
 /** 相手の判断を全部もらう。onChoice：1 人ずつ、行動と推論の時間（ms） */
-export async function chooseAll(s: Engine, opponent: (seat: number) => Opponent, clock: Clock = realClock, onChoice?: (seat: number, action: string, ms: number) => void): Promise<Pair[]> {
+export async function chooseAll(s: Pick<Engine, "opponents" | "observation" | "sample_unit">, opponent: (seat: number) => Opponent, clock: Clock = realClock, onChoice?: (seat: number, action: string, ms: number) => void): Promise<Pair[]> {
   const out: Pair[] = [];
   for (const [seat, choices] of JSON.parse(s.opponents()) as [number, string[]][]) {
     const t = clock.now();

@@ -2,11 +2,12 @@
 // 画面へ送るのは GameSession.update の中身（人の席から見てよいものだけ）と、終わった後の全情報版の牌譜だけ。
 // ルールは書かない（原則1）：選択肢も行動の確かめも、エンジン（mj-core）が行う。
 // 相手の打ち手は RuleBot（mj-bots）か、学習したモデル（ONNX、onnxruntime-web。G3）。推論もこの Worker の中で行う。
-import init, { FixtureCheck, GameSession, action_name, model_check } from "../pkg/mj_wasm.js";
+import init, { FixtureCheck, GameSession, action_name, check_full_log, model_check } from "../pkg/mj_wasm.js";
 import type { GameConfig, GameMessage, GameRequest, GameUpdate, HumanReply, ModelCheck, OpponentSpec, SelfplayResult, TimingLine, VerifyReport } from "./game-protocol";
 import { chooseAll, runGame } from "./game-loop";
 import { OnnxModel, OnnxOpponent, type Opponent, RuleBotOpponent, type Row, Timing } from "./opponent";
 import { NO_PACING, Pacer, PausableClock, type Pacing } from "./pacing";
+import { rebuild } from "./rebuild";
 
 let ready: Promise<unknown> | null = null;
 const post = (m: GameMessage) => (self as unknown as Worker).postMessage(m);
@@ -338,6 +339,19 @@ self.onmessage = async (ev: MessageEvent<GameRequest>) => {
       case "verify_model":
         post({ type: "verify", report: await verifyModel(req.id, req.modelBase) });
         break;
+      case "rebuild": {
+        // 今の対局（session）とは別の GameSession で進める
+        const s = new GameSession(JSON.stringify(req.record.config));
+        try {
+          const rulebot = (seat: number) => s.rulebot(seat);
+          const opp = new Map<number, Opponent>();
+          for (const [seat, spec] of Object.entries(req.record.opponents)) opp.set(Number(seat), await makeOpponent(spec, req.modelBase, rulebot));
+          post({ type: "rebuilt", result: await rebuild(req.record, s, (seat) => opp.get(seat) ?? new RuleBotOpponent(rulebot), check_full_log) });
+        } finally {
+          s.free();
+        }
+        break;
+      }
       case "timing":
         if (session && !session.is_over()) throw new Error("timing is given only after the game ends");
         post({ type: "timing", summary: timing.summary(), pacing: pacer.stats });

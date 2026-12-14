@@ -1,6 +1,6 @@
 # 対戦モードのやり取り（GAME_PROTOCOL）
 
-状態：第10版（2026-12-14、S1-6：`error` に `fatal`・`cause`・`model`。§5・§7）。第9版（2026-12-14、S1-5：一時停止の依頼 `pause`・`resume`、考えた時間の記録の `pause_ms`：§3・§5.3・§5.4・§7）。第8版（2026-12-13、S1-1f：持ち時間 `start.config.time`・`update` の `decision`・`act` に付ける番号と時間・`shown`・`clock`・考えた時間の記録 `timing_log`：§3・§5・§5.3・§7）。第7版（2026-12-13、S1-1d：全抜きの依頼 `nuki` と `update` の `nuki_all`・`nuki_stopped`：§1・§3・§5・§5.2・§7）。第6版（2026-12-13、人の抜き・暗槓・加槓の後に決まった間 `replacement` 0.25 秒：§3・§5.1・§7。`model_check` は打ち方に効く項目だけを比べる：§6.2）。第5版（2026-12-13、S1-1a：打牌ごとに `update` を切る・`waiting` をなくす・ランダムな待ち `pacing`・抽選の相手の乱数を対局の種から。§1・§2・§3・§5・§5.1・§6・§7）。第4版（2026-12-10：③ のモデルの入力 opp_facts_ext〔§6〕。第3版：半荘〔§2・§3・§5〕、rows.json のない書き出しは使わない〔§6.2・§7〕）。第2版（2026-12-07、段 G3：相手に学習したモデル〔ONNX〕を選べる。§3・§6）。第1版（2026-12-06、段 G1）。人が AI と打つ対戦モードで、**局を進める側**と**画面**の間でやり取りする中身を決める。
+状態：第11版（2026-12-14、S1-6 の続き：落ちたときの記録 `CrashRecord` と、そこから全情報版を作り直す `rebuild`・`rebuilt`。§3・§5・§5.5・§7）。第10版（2026-12-14、S1-6：`error` に `fatal`・`cause`・`model`。§5・§7）。第9版（2026-12-14、S1-5：一時停止の依頼 `pause`・`resume`、考えた時間の記録の `pause_ms`：§3・§5.3・§5.4・§7）。第8版（2026-12-13、S1-1f：持ち時間 `start.config.time`・`update` の `decision`・`act` に付ける番号と時間・`shown`・`clock`・考えた時間の記録 `timing_log`：§3・§5・§5.3・§7）。第7版（2026-12-13、S1-1d：全抜きの依頼 `nuki` と `update` の `nuki_all`・`nuki_stopped`：§1・§3・§5・§5.2・§7）。第6版（2026-12-13、人の抜き・暗槓・加槓の後に決まった間 `replacement` 0.25 秒：§3・§5.1・§7。`model_check` は打ち方に効く項目だけを比べる：§6.2）。第5版（2026-12-13、S1-1a：打牌ごとに `update` を切る・`waiting` をなくす・ランダムな待ち `pacing`・抽選の相手の乱数を対局の種から。§1・§2・§3・§5・§5.1・§6・§7）。第4版（2026-12-10：③ のモデルの入力 opp_facts_ext〔§6〕。第3版：半荘〔§2・§3・§5〕、rows.json のない書き出しは使わない〔§6.2・§7〕）。第2版（2026-12-07、段 G3：相手に学習したモデル〔ONNX〕を選べる。§3・§6）。第1版（2026-12-06、段 G1）。人が AI と打つ対戦モードで、**局を進める側**と**画面**の間でやり取りする中身を決める。
 
 - G1 では局を進める側は**ブラウザの Worker**（`web/packages/engine/src/game-worker.ts`、エンジンは WASM の `GameSession`、`crates/mj-wasm/src/game.rs`）。画面はメインのスレッド（`web/apps/replay/game.html`）
 - Phase 3 で対戦サーバーに置き換えるときは、同じ中身を WebSocket で送る。**画面はこの文書の中身だけを使う**ので、そのまま使える
@@ -35,6 +35,7 @@
 | `log` | なし | 全情報版の牌譜をもらう（終わってからだけ。途中なら `error`） |
 | `check_models` | `manifests`：モデルの id → manifest.json の本文、`length`（対局の形） | モデルがその形の対局で使えるか（§6.2）。`models` が返る |
 | `next_kyoku` | なし | 半荘で、局の結果を見終えて次の局へ（§2） |
+| `rebuild` | `record`：落ちたときの記録（§5.5 の `CrashRecord`）、`modelBase` | 第11版。記録から全情報版の牌譜を作り直す（§5.5）。**作り直す道具（`web/apps/replay/rebuild.html`）だけが送り、対戦の画面は送らない**。今の対局には触らない（別の `GameSession` で進める）。`rebuilt` が返る |
 
 ## 4. 人の選択肢（`update.choices`）
 - 人の席に判断ポイントがあるときだけ配列（2 つ以上。エンジンの `Kyoku::human_choices` そのまま、DECISION_POINTS §5 の並び）。ないときは `null`
@@ -53,6 +54,7 @@
 | `loading` | `done` | 初めてモデルと打つとき、読み込み始めと読み終え（見せ方用。読むモデルの id は画面が自分で出す） |
 | `clock` | `decision`・`move`・`reserve`（0.1 秒の整数）・`timed_out` | 持ち時間があるときだけ。人の判断の間は 0.1 秒ごと、答えた後と対局の始めは `decision: null`・`move: null`（予備だけ）（§5.3） |
 | `timing_log` | `text`：考えた時間の記録（JSONL） | `timing_log` を頼まれ、対局が終わっているとき |
+| `rebuilt` | `result`：`{ log, complete, standin_from, used, skipped, lines_match, lines_mismatch_at, check }`（§5.5） | 第11版。`rebuild` を頼まれたとき |
 
 `update` の中身（`GameSession.update(from, to)`、`crates/mj-wasm/src/game.rs`）：
 | 欄 | 内容 |
@@ -121,6 +123,17 @@
 - 考えた時間の記録の人の行に `pause_ms`（選択肢を送ってから答えが届くまでに止めていた長さ）。`side_ms`・持ち時間の `used` からは引いてある。画面が送る `screen_ms`・`mode_ms` も、画面の側で止めた分を引く
 - 窓から外れただけでは止めない（GAME_UI §9.16-7）。止めるのは画面の操作（Esc・「設定」・「退出」）だけ
 
+### 5.5 落ちたときの記録と作り直し（第11版、2026-12-14。GAME_UI §9.23 の案 A、オーナーの決定 2026-12-14）
+- **記録（`CrashRecord`、`format: "mj-crash/1"`、`web/packages/engine/src/game-protocol.ts`）**：画面が持っているものだけ。`written_at`・`screen`・`engine`（版）・`cause`・`message`・`model?`（§5 の `error`）・`config`（`start` の `config`。**種・塩が入る**）・`opponents`・`replies`（人の答えの列）・`lines`（受け取った席視点版の行。`update` の `events` をつないだもの）
+  - `replies` の 1 つ：`{d, a}`（`act` で送った行動）／`{d, nuki}`（`nuki` で送った `"all"` か牌の並び）／`{d, timeout: true}`（`clock` の `timed_out`）。`d` は `update` の `decision`。拒まれた答えも入れる（作り直すときに同じ確かめで飛ばす）
+  - 画面は、落ちたときの窓を出すときにだけ作る（その対局はもう続かない）。受け取った行がない（対局の前に落ちた）ときは作らない
+- **作り直し（`rebuild`、`web/packages/engine/src/rebuild.ts`）**：記録の `config` で新しい `GameSession` を作り、`runGame` と同じ順で進める（待ちと時計はなし）。相手は記録の `opponents`（RuleBot・同じモデル。抽選の乱数は種・席・判断の番号から決まる：§6）、人の席は `replies` のうち同じ判断の番号の答え：
+  - 時間切れの印があれば、エンジンの時間切れの行動（`timeout_action`）。その判断に送った答えは飛ばす（局を進める側が待つのをやめた後に届き、拒まれている）
+  - なければ順に試し、選択肢にない・エンジンが拒んだ答えは飛ばす（局を進める側と同じ確かめ）。`nuki` は `nuki_all`・`nuki_tiles` で予定を立てる
+  - 使った時間（`spend`）は牌譜に入らないので数えない
+  - 記録の答えが尽きたら（そこで落ちた）、その後は**代わりの打ち手（RuleBot）**が人の席を打って最後まで進める（全情報版は終わった対局からしか作れない：`finished_log`）。代わりに打ち始めた所の直前の `[kyoku_idx, event_idx]` を `standin_from` に返す。そこから後は実際には打っていない手
+- 結果：`log`（全情報版の JSONL）・`complete`（記録の答えで最後まで進んだ）・`used`・`skipped`・`lines_match`（作り直した席視点版の行の初めが記録の `lines` と同じか。違えば `lines_mismatch_at` に行の番号。版の違うエンジン・モデルで作り直すと違いうる）・`check`（`mj_log::validate_full`・`replay::replay_strict`。mj-wasm の `check_full_log`）
+
 ## 6. 相手の打ち手
 - 受け口は**「席の観測を受け取り、行動を返す」**（`web/packages/engine/src/opponent.ts` の `Opponent`）：
   ```ts
@@ -162,4 +175,6 @@
 - Rust（`crates/mj-wasm/src/model.rs`）：既定の報酬のプリセット（7 段、`[1, 0, −1, 0]`）、入力の形（ONNX_EXPORT §2.1）、合わない manifest を拒む（ルール・番号表・入力の名前・読めない）。**観測が同じ**：exports の全部のモデルの fixture の 500 判断を、`fixture/rows.json`（行ごとの対局の番号と牌山の種・席・局・イベント、ONNX_EXPORT §2）の種で対局を作り、行を (対局・席・局・イベント) で引いて作り直す（各判断で行の PyTorch の logits の最大の行動で進める）。引いた行と作った局面の中身が同じことも確かめる。局面は manifest のルールの形（1 局戦・半荘）で作る。exports の全部のモデルが「使える」か「理由つきで選べない」かのどちらかであること。8 つの入力が全部同じ（整数ぴったり・小数 1e-6 以下）、報酬の区画がどれも学習のプリセット、既定の値が manifest の observed のどれか。rows.json のない書き出しは使えないことを確かめる（2026-12-10 に中身での突き合わせと、mj-py の game_seed と同じ式は消した）。書き出し（exports）がある PC でだけ回る。試験用の fixture（Rust の中で作る）で、種・席で作り直せること・rows.json がなければ作り直さないことと、rows.json の誤り（席の入れ替え・行の数・重なり・1 局に 2 つの種）が見つかることは CI でも回る
 - 画面（Playwright、`web/apps/replay/tests/game.spec.ts`）：GAME_UI の §7
 - 画面（Playwright、`web/apps/replay/tests/game-models.spec.ts`）：GAME_UI §7.1
+- vitest（`web/packages/engine/tests/rebuild.test.ts`、第11版。本物の WASM と RuleBot、人の席は種から決まるでたらめ）：1 局戦 3・半荘 2 対局の答えの列から作り直した牌譜が同じで検査を通る／選択肢にない答えを混ぜても同じ（飛ばした数 ＝ 混ぜた数）／時間切れ（3 判断に 1 つ）と、その後に届いた答えも同じ／半荘を半分で切った記録：切れた所までの行が同じ、代わりの打ち手で最後まで、検査を通る／行が違う・検査が通らない・記録でないものを言う。1 行欠けた牌譜は `check_full_log` を通らない
+- 画面（Playwright、`web/apps/replay/tests/game-crash.spec.ts`、第11版）：GAME_UI §9.23 の「落ちたときの記録」
 - 画面（Playwright、`web/apps/replay/tests/game-boot.spec.ts`、第10版）：WASM を断る → `cause` wasm、モデルの `model.onnx` を 404 → `cause` model と id、Worker の中身を例外にする → `cause` worker。どれも「タイトルへ」で Worker を作り直すと打てる（GAME_UI §9.23）
