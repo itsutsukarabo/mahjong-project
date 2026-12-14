@@ -2185,16 +2185,39 @@ impl Kyoku {
             .collect();
         let reason;
         if !nagashi.is_empty() {
-            reason = "nagashi_mangan";
-            let r = WinResult {
-                yaku: Vec::new(),
-                han: 5,
-                fu: 0,
-                yakuman: 0,
-                kazoe: false,
-                base: 2000,
-                limit: crate::yaku::Limit::Mangan,
+            // 流し満貫（満貫の和了と同じ点）か流し役満（役満の和了と同じ点。`draws.nagashi_value`、段 F1-2）
+            let yakuman = rules.draws.nagashi_value == NagashiValue::Yakuman;
+            reason = if yakuman {
+                "nagashi_yakuman"
+            } else {
+                "nagashi_mangan"
             };
+            let r = if yakuman {
+                WinResult {
+                    yaku: Vec::new(),
+                    han: 0,
+                    fu: 0,
+                    yakuman: 1,
+                    kazoe: false,
+                    // 役満 1 倍（`fu_han` は基本点 8000、`han_linear` は `yakuman.han_value` 翻）
+                    base: match rules.points.scoring {
+                        Scoring::FuHan => 8000,
+                        Scoring::HanLinear => i64::from(rules.yakuman.han_value),
+                    },
+                    limit: crate::yaku::Limit::Yakuman,
+                }
+            } else {
+                WinResult {
+                    yaku: Vec::new(),
+                    han: 5,
+                    fu: 0,
+                    yakuman: 0,
+                    kazoe: false,
+                    base: 2000,
+                    limit: crate::yaku::Limit::Mangan,
+                }
+            };
+            let linear = rules.points.scoring == Scoring::HanLinear;
             // 本場・供託は、流し満貫の人のうち親から順で最初の人だけ（`draws.nagashi_pays_honba`・`nagashi_takes_kyotaku`）
             let first = (0..self.n)
                 .map(|i| (self.oya + i) % self.n)
@@ -2204,9 +2227,16 @@ impl Kyoku {
                 let d = match rules.draws.nagashi_payment {
                     NagashiPayment::AsTsumo => self.hora_payment(s, None, &r, None, honba_on).0,
                     NagashiPayment::SplitMangan => {
-                        let total = if s == self.oya { 12000 } else { 8000 };
+                        // ロンの点を支払う人の人数で等分する（`fu_han` は 100 点単位に切り上げ、`han_linear` は 1 点単位に切り上げ）
                         let payers = i32::from(self.n) - 1;
-                        let each = (total + 100 * payers - 1) / payers / 100 * 100;
+                        let each = if linear {
+                            let total = r.base as i32 * i32::from(rules.points.ron_per_han);
+                            (total + payers - 1) / payers
+                        } else {
+                            let mul = if s == self.oya { 6 } else { 4 };
+                            let total = (r.base as i32 * mul + 99) / 100 * 100;
+                            (total + 100 * payers - 1) / payers / 100 * 100
+                        };
                         let he = if honba_on {
                             rules.points.honba_tsumo_each * self.honba as i32
                         } else {

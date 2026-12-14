@@ -130,6 +130,7 @@ same_wind_discards = false               # M4（同上）
 all_ron = false                          # M4「ダブロンあり」（流局にしない）
 abortive_renchan = true                  # M4「すべて連荘」
 nagashi_mangan = true                    # M4「流し満貫あり。聴牌清算を満貫清算に代替。親の聴牌で連荘」
+nagashi_value = "mangan"                 # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
 nagashi_payment = "as_tsumo"             # オーナー確認（2026-11-28）D-033 B3（今の動作のまま）
 nagashi_pays_honba = false               # オーナー確認（2026-11-28）D-033 B2（今の動作のまま）
 nagashi_takes_kyotaku = false            # オーナー確認（2026-11-28）D-033 B2（今の動作のまま）

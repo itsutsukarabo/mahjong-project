@@ -9,7 +9,7 @@
 - テスト対応表：`fixtures/rules/coverage.toml`。下の「値」の行ごとに、その分岐を確かめるテストを対応付ける（数値の項目は1つ以上）
 - 「打ち方」：打ち方に効く項目（RL の観測のルール設定に入れる。D-042）。全項目に必須の印（`Item::play`）で、付け忘れはコンパイルエラーになる
 
-項目数：**148**、テスト対応表の行数（項目 × 値）：**261**
+項目数：**149**、テスト対応表の行数（項目 × 値）：**263**
 
 ## A. 対局の形（`table`）
 
@@ -158,6 +158,7 @@
 | `draws.all_ron` | 放銃者以外の全員のロン（三家和・三麻のダブロン） | 真偽値 | `true`：放銃者以外の全員がロンしたら和了にせず流局<br>`false`：流局にしない（`calls.max_ron` まで和了） | `false` | 効く | `calls.max_ron` |
 | `draws.abortive_renchan` | 途中流局の連荘<br>九種九牌・四槓散了・全員立直・四風連打・全員のロンの流局 | 真偽値 | `true`：途中流局は親の連荘（本場を1つ積む）<br>`false`：途中流局は親流れ（本場は積む） | `true` | 効く |  |
 | `draws.nagashi_mangan` | 流し満貫<br>本場・供託は動かない。成立したら聴牌料のやりとりはしない（majiang-core と同じ）。連荘の判定はふつうの荒牌流局と同じ | 真偽値 | `true`：荒牌流局のとき、河が么九牌だけで鳴かれていない人は満貫（ツモ和了と同じ払い方）を受け取る<br>`false`：流し満貫なし | `true` | 効く | `points.tsumo_payment` |
+| `draws.nagashi_value` | 流しの役の大きさ<br>`draws.nagashi_mangan = true` のときだけ効く。払い方（`draws.nagashi_payment`）・本場・供託・自分の鳴きの扱いは流し満貫と同じキー。成立したら聴牌料のやりとりはしない。フィーバーは `yakuman`（FS §3「流し役満」、Q-B6：役満のツモと同じく 40 点ずつ 2 人から、ノーテン罰符はしない）。2026-12-14 に足した（段 F1-2）。足す前の動作は `mangan` | 列挙 | `mangan`：流し満貫：満貫の和了と同じ点（`points.scoring = "fu_han"` だけ。`han_linear` には満貫がない）。流局の理由は `nagashi_mangan`<br>`yakuman`：流し役満：役満の和了と同じ点（`fu_han` なら役満 1 倍、`han_linear` なら `yakuman.han_value` 翻）。流局の理由は `nagashi_yakuman` | `"mangan"` | 効く | `draws.nagashi_mangan`<br>`points.scoring`<br>`yakuman.han_value` |
 | `draws.nagashi_payment` | 流し満貫の払い方 | 列挙 | `as_tsumo`：満貫のツモ和了と同じ払い方（子なら親が 4000・子が 2000、`points.tsumo_payment` に従う）<br>`split_mangan`：満貫のロンの点数（子 8000・親 12000）を、支払う人の人数で等分する（100点単位に切り上げ） | `"as_tsumo"` | 効く | `draws.nagashi_mangan`<br>`points.tsumo_payment` |
 | `draws.nagashi_pays_honba` | 流し満貫の本場 | 真偽値 | `true`：本場をツモ和了と同じく受け取る（流し満貫が2人以上なら親から順で最初の人だけ）<br>`false`：本場は払わない | `false` | 効く | `draws.nagashi_mangan` |
 | `draws.nagashi_takes_kyotaku` | 流し満貫の供託 | 真偽値 | `true`：場の供託を受け取る（2人以上なら親から順で最初の人だけ）<br>`false`：供託は場に残す（次の和了者が受け取る） | `false` | 効く | `draws.nagashi_mangan` |

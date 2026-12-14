@@ -1217,6 +1217,19 @@ pub const CATALOG: &[Item] = &[
         play: true,
     },
     Item {
+        key: "draws.nagashi_value",
+        title: "流しの役の大きさ",
+        kind: Kind::Enum(NagashiValue::VALUES),
+        desc: "`draws.nagashi_mangan = true` のときだけ効く。払い方（`draws.nagashi_payment`）・本場・供託・自分の鳴きの扱いは流し満貫と同じキー。成立したら聴牌料のやりとりはしない。フィーバーは `yakuman`（FS §3「流し役満」、Q-B6：役満のツモと同じく 40 点ずつ 2 人から、ノーテン罰符はしない）。2026-12-14 に足した（段 F1-2）。足す前の動作は `mangan`",
+        default: "\"mangan\"",
+        related: &[
+            "draws.nagashi_mangan",
+            "points.scoring",
+            "yakuman.han_value",
+        ],
+        play: true,
+    },
+    Item {
         key: "draws.nagashi_payment",
         title: "流し満貫の払い方",
         kind: Kind::Enum(NagashiPayment::VALUES),
@@ -1872,6 +1885,11 @@ mod tests {
         check(PaoYaku::ALL, PaoYaku::VALUES, PaoYaku::as_str);
         check(Scoring::ALL, Scoring::VALUES, Scoring::as_str);
         check(RakeMode::ALL, RakeMode::VALUES, RakeMode::as_str);
+        check(
+            NagashiValue::ALL,
+            NagashiValue::VALUES,
+            NagashiValue::as_str,
+        );
         check(Renchan::ALL, Renchan::VALUES, Renchan::as_str);
         check(
             RyukyokuReveal::ALL,

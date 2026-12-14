@@ -1003,6 +1003,16 @@ value = "false"
 tests = ["mj-core::kita_pon_north_and_daiminkan_north"]
 
 [[case]]
+key = "draws.nagashi_value"
+value = "mangan"
+tests = ["mj-core::tenhou_nagashi_is_mangan_and_yakuman_follows_the_key", "mj-core::han_linear_has_no_nagashi_mangan"]
+
+[[case]]
+key = "draws.nagashi_value"
+value = "yakuman"
+tests = ["mj-core::fever_nagashi_yakuman_pays_40_from_each_and_counts_7m_as_a_terminal", "mj-core::fever_nagashi_payment_values", "mj-core::tenhou_nagashi_is_mangan_and_yakuman_follows_the_key"]
+
+[[case]]
 key = "draws.nagashi_payment"
 value = "as_tsumo"
 tests = ["mj-core::nagashi_payment_each_value"]

@@ -126,7 +126,7 @@ pub struct Hora {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Ryukyoku {
-    /// `exhaustive` / `kyushu_kyuhai` / `suukaikan` / `all_riichi` / `same_wind_discards` / `all_ron` / `nagashi_mangan`
+    /// `exhaustive` / `kyushu_kyuhai` / `suukaikan` / `all_riichi` / `same_wind_discards` / `all_ron` / `nagashi_mangan` / `nagashi_yakuman`
     pub reason: &'static str,
     /// 九種九牌の宣言者（九種九牌のときだけ）
     pub actor: Option<u8>,

@@ -61,8 +61,12 @@ chiitoi_quads = 4
 han = { chanta_closed = 4, chanta_open = 2, junchan_closed = 6, junchan_open = 4, honroutou_closed = 4, honroutou_open = 4 }
 extra_yakuman = ['chiitoi_three_quads', 'sevens_doukou', 'daisharin', 'manzu_honitsu']
 riichi_only_ron_yakuman = true
+[draws]
+nagashi_value = 'yakuman'
 [points]
 riichi_deposit = 0
+honba_ron = 0
+honba_tsumo_each = 0
 noten_penalty_total = 10
 scoring = 'han_linear'
 ron_per_han = 2

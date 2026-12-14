@@ -623,6 +623,8 @@ pub const ADDED_KEYS: &[(&str, &str)] = &[
     ("rake.min", "1"),
     ("rake.unit", "10"),
     ("rake.max", "4"),
+    // 段 F1-2 の 4 つ目の区切り（2026-12-14）：流し役満
+    ("draws.nagashi_value", "\"mangan\""),
     // 持ち時間（D-168、2026-12-12）。3 つとも足す前の値なら、牌譜には `time` の区画も書かない
     ("time.enabled", "false"),
     ("time.per_action", "0.0"),
@@ -665,6 +667,9 @@ pub struct DrawRules {
     pub all_ron: bool,
     pub abortive_renchan: bool,
     pub nagashi_mangan: bool,
+    /// 2026-12-14（段 F1-2 の 4 つ目の区切り）：流しの役の大きさ（フィーバーは `yakuman`、FS §3「流し役満」）。足す前の動作は `mangan`
+    #[serde(default)]
+    pub nagashi_value: NagashiValue,
     pub nagashi_payment: NagashiPayment,
     pub nagashi_pays_honba: bool,
     pub nagashi_takes_kyotaku: bool,
@@ -678,6 +683,20 @@ rule_enum! {
     NagashiPayment {
         AsTsumo = "as_tsumo" => "満貫のツモ和了と同じ払い方（子なら親が 4000・子が 2000、`points.tsumo_payment` に従う）",
         SplitMangan = "split_mangan" => "満貫のロンの点数（子 8000・親 12000）を、支払う人の人数で等分する（100点単位に切り上げ）",
+    }
+}
+
+rule_enum! {
+    NagashiValue {
+        Mangan = "mangan" => "流し満貫：満貫の和了と同じ点（`points.scoring = \"fu_han\"` だけ。`han_linear` には満貫がない）。流局の理由は `nagashi_mangan`",
+        Yakuman = "yakuman" => "流し役満：役満の和了と同じ点（`fu_han` なら役満 1 倍、`han_linear` なら `yakuman.han_value` 翻）。流局の理由は `nagashi_yakuman`",
+    }
+}
+
+impl Default for NagashiValue {
+    /// 足す前の動作（[`ADDED_KEYS`]）
+    fn default() -> Self {
+        NagashiValue::Mangan
     }
 }
 
@@ -997,6 +1016,15 @@ impl Rules {
             .any(|x| t.dead.iter().any(|d| d.kind() == x.kind()))
         {
             errs.push("tiles.dead and tiles.kokushi_only must not share a tile".into());
+        }
+        if self.draws.nagashi_mangan
+            && self.draws.nagashi_value == NagashiValue::Mangan
+            && self.points.scoring == Scoring::HanLinear
+        {
+            errs.push(
+                "draws.nagashi_value mangan needs points.scoring fu_han (han_linear has no mangan)"
+                    .into(),
+            );
         }
         let ex = &self.yaku.extra_yakuman;
         if ex.iter().enumerate().any(|(i, x)| ex[..i].contains(x)) {

@@ -123,6 +123,9 @@ fn every_play_item_is_in_rules_or_rules_ext_but_not_both() {
         "rake.min",
         "rake.unit",
         "rake.max",
+        // 2026-12-14（段 F1-2 の 4 つ目）：流しの役の大きさ（2 値）
+        "draws.nagashi_value",
+        "draws.nagashi_value",
     ]
     .iter()
     .map(|s| s.to_string())
@@ -182,6 +185,8 @@ fn presets_rules_section_is_unchanged_and_rules_ext_holds_the_added_keys() {
                     "yaku.han.junchan_closed" => 0.3,
                     // 段 F1-2 の 3 つ目：点数の方式 fu_han・レーキ none（one-hot の 1 つ目）、点の数は 10000 で割る、翻は 10 で割る
                     "points.scoring" | "rake.mode" if first => 1.0,
+                    // 段 F1-2 の 4 つ目：流しは mangan（one-hot の 1 つ目）
+                    "draws.nagashi_value" if first => 1.0,
                     "points.ron_per_han" => 0.0002,
                     "points.tsumo_each_per_han" | "rake.min" => 0.0001,
                     "rake.unit" => 0.001,

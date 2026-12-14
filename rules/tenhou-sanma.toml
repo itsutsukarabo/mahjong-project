@@ -127,6 +127,7 @@ same_wind_discards = false               # オーナー（第1打が3人とも�
 all_ron = false                          # オーナー（放銃者以外の2人が同時にロンなら両方和了）
 abortive_renchan = true                  # 「すべて連荘」
 nagashi_mangan = true                    # 「流し満貫あり」＋オーナー確認（2026-11-28）回答D「聴牌料の清算を満貫の清算に代える。連荘は親の聴牌で決める」
+nagashi_value = "mangan"                 # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
 nagashi_payment = "as_tsumo"             # オーナー確認（2026-11-28）D-033 B3（今の動作のまま）
 nagashi_pays_honba = false               # オーナー確認（2026-11-28）D-033 B2（今の動作のまま）
 nagashi_takes_kyotaku = false            # オーナー確認（2026-11-28）D-033 B2（今の動作のまま）

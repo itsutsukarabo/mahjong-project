@@ -124,6 +124,7 @@ same_wind_discards = true
 all_ron = true
 abortive_renchan = true
 nagashi_mangan = true
+nagashi_value = "mangan"                 # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
 nagashi_payment = "as_tsumo"
 nagashi_pays_honba = false
 nagashi_takes_kyotaku = false

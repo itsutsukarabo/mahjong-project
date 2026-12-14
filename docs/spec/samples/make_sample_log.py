@@ -70,6 +70,7 @@ ADDED_KEYS = [("calls.kan_on_haitei", False), ("kita.on_haitei", False), ("kita.
               ("points.scoring", "fu_han"), ("points.ron_per_han", 2), ("points.tsumo_each_per_han", 1), ("points.one_han_promote_to", 0),
               ("yakuman.han_value", 40), ("yakuman.suuankou_han", 30), ("yaku.riichi_only_ron_yakuman", False),
               ("rake.mode", "none"), ("rake.min", 1), ("rake.unit", 10), ("rake.max", 4),
+              ("draws.nagashi_value", "mangan"),
               # 持ち時間（D-168、2026-12-12）
               ("time.enabled", False), ("time.per_action", 0.0), ("time.reserve", 0.0)]
 
