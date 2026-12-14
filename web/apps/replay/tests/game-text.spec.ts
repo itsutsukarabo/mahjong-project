@@ -7,6 +7,10 @@ const ALL = JSON.parse(readFileSync("tests/game-scenarios.json", "utf8")) as { n
 const kita = ALL.find((s) => s.name === "kita_drawn")!;
 const MIN = 12;
 
+test.beforeEach(({}, info) => {
+  test.skip(info.project.name !== "pc", "窓の大きさと devicePixelRatio はテストの中で決める（phone の isMobile・hasTouch を持ち込まない）");
+});
+
 type Text = { where: string; text: string; real: number; css: number; cut: boolean };
 /** 見えている対戦の持ち物の字（#table の外）と、ボタンの隅のキー（::after）の、描かれる大きさ */
 async function texts(page: Page): Promise<Text[]> {
