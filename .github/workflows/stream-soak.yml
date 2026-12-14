@@ -1,0 +1,60 @@
+# 配信の画面を長く流したときのメモリ（STREAM_UI §3.10「長く流したときのメモリ」）。手で起動する（オーナー 2026-12-15：毎日ではなく
+# workflow_dispatch。非公開のリポジトリの Actions の分数に月の上限があるため。push ごとの CI〔ci.yml〕には入れない）。
+# 今の形と固定レイアウトを 1 本ずつ（並べて回す）。1 手 20ms の 90 分 ＝ 1 手 500ms の配信の 37.5 時間ぶん。
+# 温まった後と最後を比べて増え続けていたら赤（web/apps/stream/scripts/soak-judge.ts）。値は成果物 stream-soak-<layout> の JSON
+name: stream-soak
+
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: "流す分（温まるまで約 40 分。判定には 60 分以上）"
+        default: "90"
+      speed:
+        description: "1 手の間隔（ms）"
+        default: "20"
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: "24.18.0"
+
+jobs:
+  soak:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        layout: [current, fixed]
+    steps:
+      - uses: actions/checkout@v5
+      - name: Rust toolchain with the wasm32 target
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@0.2.130
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+      - run: corepack enable pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build:wasm
+      - name: build the stream screen
+        working-directory: web/apps/stream
+        run: |
+          npx playwright install --with-deps chromium
+          pnpm exec vite build --outDir "$RUNNER_TEMP/stream-dist" --emptyOutDir
+      - name: soak
+        working-directory: web/apps/stream
+        run: node scripts/soak-mem.mjs --dist "$RUNNER_TEMP/stream-dist" --port 5795 --layout ${{ matrix.layout }} --minutes ${{ inputs.minutes }} --speed ${{ inputs.speed }} --every 60 --out "$RUNNER_TEMP/soak-${{ matrix.layout }}.json" --judge
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: stream-soak-${{ matrix.layout }}
+          path: ${{ runner.temp }}/soak-${{ matrix.layout }}.json

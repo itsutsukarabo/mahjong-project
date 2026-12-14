@@ -3,7 +3,7 @@
 // 画像や音の持ち物の数・Chrome の全部のプロセスの専用メモリ（Windows は Win32_Process、Linux は /proc）を取る。
 //   pnpm exec vite build --outDir <dist>   （配信の画面を作っておく）
 //   node scripts/soak-mem.mjs --dist <dist> --port 5795 --layout current|fixed --minutes 90 --speed 20 --every 60 --out <結果.json> [--judge]
-// --judge：温まった後（真ん中の 2 割）と最後の 2 割を比べ、増え続けていたら終わりのコード 1（夜間・手元の見張り。上限は §3.10 の実測から）
+// --judge：温まった後（真ん中の 2 割）と最後の 2 割を比べ、増え続けていたら終わりのコード 1（夜間・手元の見張り。判定は scripts/soak-judge.ts）
 // 1 手 20ms の 90 分で約 300 局（1 手 500ms の配信の 37.5 時間ぶん）。レンダラーは最初の約 40 分で温まって平らになる（§3.10）
 import { execFileSync, spawn } from "node:child_process";
 import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -12,6 +12,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { judgeSoak } from "./soak-judge.ts";
 
 const args = new Map();
 for (let i = 2; i < process.argv.length; i++) {
@@ -131,19 +132,31 @@ function procMem() {
       const j = JSON.parse(execFileSync("powershell.exe", ["-NoProfile", "-Command", ps], { encoding: "utf8" }) || "[]");
       arr = Array.isArray(j) ? j : [j];
     } else {
-      arr = [];
+      // Linux：この user-data-dir を持つプロセスと、その子孫の全部（zygote から作られた子はコマンド行に user-data-dir がないことがある）
+      const procs = [];
       for (const pid of readdirSync("/proc").filter((x) => /^\d+$/.test(x))) {
-        let cmd;
         try {
-          cmd = readFileSync(`/proc/${pid}/cmdline`, "utf8").replace(/\0/g, " ");
+          const cmd = readFileSync(`/proc/${pid}/cmdline`, "utf8").replace(/\0/g, " ");
+          const ppid = Number(/^\d+ \(.*\) \S (\d+)/.exec(readFileSync(`/proc/${pid}/stat`, "utf8"))?.[1] ?? 0);
+          procs.push({ pid: Number(pid), ppid, cmd });
         } catch {
-          continue;
+          // 終わったプロセス
         }
-        if (!cmd.includes(tag)) continue;
-        const st = readFileSync(`/proc/${pid}/status`, "utf8");
-        const kb = (k) => Number(new RegExp(`${k}:\\s+(\\d+)`).exec(st)?.[1] ?? 0);
-        const t = /--type=([a-z-]+)/.exec(cmd)?.[1] ?? "browser";
-        arr.push({ t, priv: (kb("RssAnon") + kb("VmSwap")) * 1024 });
+      }
+      const mine = new Set(procs.filter((x) => x.cmd.includes(tag)).map((x) => x.pid));
+      for (let grew = true; grew; ) {
+        grew = false;
+        for (const x of procs) if (!mine.has(x.pid) && mine.has(x.ppid)) (mine.add(x.pid), (grew = true));
+      }
+      arr = [];
+      for (const x of procs.filter((y) => mine.has(y.pid) && /chrom/i.test(y.cmd))) {
+        try {
+          const st = readFileSync(`/proc/${x.pid}/status`, "utf8");
+          const kb = (k) => Number(new RegExp(`${k}:\\s+(\\d+)`).exec(st)?.[1] ?? 0);
+          arr.push({ t: /--type=([a-z-]+)/.exec(x.cmd)?.[1] ?? "browser", priv: (kb("RssAnon") + kb("VmSwap")) * 1024 });
+        } catch {
+          // 終わったプロセス
+        }
       }
     }
     const by = {};
@@ -199,23 +212,9 @@ const med = (xs) => { const s = xs.filter((x) => x != null).sort((a, b) => a - b
 const k = Math.max(1, Math.floor(points.length / 5));
 const cmp = (f) => ({ first: med(points.slice(0, k).map(f)), last: med(points.slice(-k).map(f)), max: Math.max(...points.map((x) => f(x) ?? 0)) });
 const summary = { layout, minutes, speedMs: speed, games: gameCount, distinctGames: games.size, genServed, equivalentHoursAt500ms: Math.round(((minutes * 60_000 / speed) * 500) / 360_000) / 10, heapMB: cmp((x) => x.heapMB), nodes: cmp((x) => x.nodes), documents: cmp((x) => x.documents), listeners: cmp((x) => x.listeners), privMB: cmp((x) => x.privMB), rendererMB: cmp((x) => x.byType?.renderer), gpuMB: cmp((x) => x.byType?.["gpu-process"]), browserMB: cmp((x) => x.byType?.browser), p95: cmp((x) => x.p95), errors };
-// 増え続けていないか：温まった後（真ん中の 2 割）と最後の 2 割の中央値を比べる。上限は §3.10 の実測（レンダラー +3%・ヒープ +0.3 MB）に余裕を見たもの
-const mid = points.slice(Math.floor(points.length * 0.4), Math.floor(points.length * 0.6));
-const tail = points.slice(-k);
-const m = (xs, f) => med(xs.map(f));
-const judge = {
-  heap: { mid: m(mid, (x) => x.heapMB), last: m(tail, (x) => x.heapMB), limit: "最後 ≤ 真ん中 × 1.25 + 2 MB" },
-  renderer: { mid: m(mid, (x) => x.byType?.renderer), last: m(tail, (x) => x.byType?.renderer), limit: "最後 ≤ 真ん中 × 1.10" },
-  nodes: { max: summary.nodes.max, limit: "≤ 60,000" },
-  listeners: { max: summary.listeners.max, limit: "≤ 1,000" },
-};
-const bad = [];
-if (judge.heap.last > judge.heap.mid * 1.25 + 2) bad.push("heap");
-if (judge.renderer.mid && judge.renderer.last > judge.renderer.mid * 1.1) bad.push("renderer");
-if (judge.nodes.max > 60000) bad.push("nodes");
-if (judge.listeners.max > 1000) bad.push("listeners");
-if (errors.length > 0) bad.push("errors");
-summary.judge = { ...judge, bad };
+const judge = judgeSoak(points, errors.length);
+const bad = judge.bad;
+summary.judge = judge;
 writeFileSync(out, JSON.stringify({ summary, points }, null, 1));
 console.log(JSON.stringify(summary));
 rmSync(run, { recursive: true, force: true });
