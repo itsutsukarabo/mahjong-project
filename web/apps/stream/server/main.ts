@@ -102,6 +102,8 @@ const TYPES: Record<string, string> = {
   ".png": "image/png",
   // BGM の楽器の録音（@mj/audio の sounds/。Vite が dist/assets/ に写す。STREAM_UI §3.9）
   ".ogg": "audio/ogg",
+  // 同梱の字体（@mj/fonts。STREAM_UI §3.14）
+  ".woff2": "font/woff2",
   ".txt": "text/plain; charset=utf-8",
   ".md": "text/markdown; charset=utf-8",
 };

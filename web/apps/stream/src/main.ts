@@ -8,6 +8,7 @@
 //   controls（0 で再生の操作の部品を出さない。既定は出す＝マウスを乗せたときだけ）、
 //   layout（fixed：固定レイアウト〔1920×1080 を 1 枚、卓は対戦と同じ。GAME_UI §9.20〕。既定は今の形）
 import { Engine } from "@mj/engine";
+import { useBundledFont } from "@mj/fonts";
 import { Flashes, captureRects, computeMetrics, css, ensureTileSprite, prepareTiles, playCues, render } from "@mj/render-2d";
 import { type Bgm, AudioSettings, DEFAULT_PREFS, type Se, Sound, bgmTone } from "@mj/audio";
 import { activeCredits, renderCredits } from "@mj/credits";
@@ -86,6 +87,9 @@ const style = document.createElement("style");
 style.textContent = css;
 document.head.append(style);
 ensureTileSprite();
+// 同梱の字体（@mj/fonts の Noto Sans JP、SIL OFL 1.1。STREAM_UI §3.14）：PC の字体によらず、CI の Linux と OBS の Windows で
+// 字の幅を同じにする。読み終えてから描く（読み終える前に描くと、カードの詰め方が後から変わる）。?font=system で PC の字体（比べる用）
+if (params.get("font") !== "system") document.body.dataset.font = String(await useBundledFont());
 let fx: FixedStage | null = null;
 if (FIXED) {
   setSeating("four");

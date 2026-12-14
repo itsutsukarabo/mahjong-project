@@ -80,6 +80,9 @@ importers:
       '@mj/engine':
         specifier: workspace:*
         version: link:../../packages/engine
+      '@mj/fonts':
+        specifier: workspace:*
+        version: link:../../packages/fonts
       '@mj/log-types':
         specifier: workspace:*
         version: link:../../packages/log-types

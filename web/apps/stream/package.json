@@ -16,6 +16,7 @@
     "@mj/audio": "workspace:*",
     "@mj/credits": "workspace:*",
     "@mj/engine": "workspace:*",
+    "@mj/fonts": "workspace:*",
     "@mj/log-types": "workspace:*",
     "@mj/render-2d": "workspace:*",
     "@mj/table-model": "workspace:*",

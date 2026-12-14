@@ -10,6 +10,8 @@
       /* 席の帯（判断カード）の高さ。低い画面（1280×720 など）では詰めて、その分を卓（他家の手牌の帯）に回す（REPLAY_UI §7.3） */
       :root { --band: 23vh; }
       html, body { margin: 0; height: 100%; overflow: hidden; background: #0f1419; color: #f0efec; font-family: "Noto Sans JP", "Noto Sans CJK JP", "Yu Gothic UI", "Meiryo", system-ui, sans-serif; }
+      /* 卓（@mj/render-2d の .stage・.fx は "Noto Sans CJK JP" が先）も配信の字体の並び（同梱の Noto Sans JP が先）にそろえる。STREAM_UI §3.14 */
+      body .stage, body .fx { font-family: inherit; }
       #stage { display: grid; grid-template-columns: 1fr 31.25vw; width: 100vw; height: 100vh; }
       #left { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 
