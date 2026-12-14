@@ -829,3 +829,21 @@ D-171 のとおり。考え方：抜き牌はなかった牌とみなし、補�
 | `composite = true` | `yakuman_do_not_add_up_and_suuankou_with_another_is_40`、`fever_values_follow_the_plan` |
 | `pao` から四槓子を除く | `suukantsu_is_paid_by_the_feeder`、`fever_values_follow_the_plan` |
 | エンジンの直しを戻す（倍数だけで選ぶ） | `yakuman_do_not_add_up_and_suuankou_with_another_is_40` |
+
+### 14.10 段 F1-4 の 1 つ目の区切りの記録（2026-12-15）
+14.4 の 1：キー・発動・他家のツモ切りだけ・フィーバー中は流しなし。
+- キー（`rules.rs` の `FeverRules`、区画 `fever`、ADDED_KEYS）：`fever.trigger_sevens`（既定 0）・`fever.trigger_nuki`（既定 `[]`）・`fever.double_both`・`fever.double_two_sevens`・`fever.double_all_nuki`（既定 `false`）。
+  ほかの 5 つ（`tenpai_bonus_each`・`double_sangen_as_pocchi`・`pocchi.auto_tsumo_after_riichi`・`rake.fever_*`）は、それを使う区切り（2・3）で足す（テスト対応表の strict は、テストのない値を許さないため）。
+  `Rules::validate`：`trigger_nuki` は `kita.mode = nukidora` で `kita.tiles` の牌だけ、同じ牌は山の枚数まで。`double_*` は、使う発動の条件のキーが要る。
+  天鳳三麻・雀魂三麻・四麻の試しのプリセットには既定の値を書いた。テストのフィーバーの値は 3・`["1m","1m","3m","5m"]`・ダブル 3 つとも `true`
+- 動き（`kyoku.rs`）：
+  - 発動は、立直の宣言牌が通った時（`resolve_respond` の打牌が通った所、`accept_riichi` の後）。ロンされたら発動しない。局の状態 `Kyoku::fever()`（席・ダブルか）
+  - 数え方（`fever_trigger`）：A は手の中と暗槓の 7m・7p・7s の合計。B は抜いた牌（`Player::nuki`）で、同じ牌は書いた枚数。ダブルは「A と B」「`trigger_sevens` 枚以上の 7 が 2 種類」「`kita.tiles` を山の枚数ぶん全部抜いた」
+  - 宣言牌（Q-A27 の B）：フィーバーになる立直の宣言牌には、ほかの席にポン・大明槓・チーを出さない。ロンは出す
+  - フィーバーの後、フィーバーの人でない席の手番はツモ切り 1 つだけ（判断ポイントにならない）。応じる側（ロン・鳴き・河底のノーテン宣言）も出さない
+  - 荒牌の流し（流し満貫・流し役満）は、フィーバーの局では数えない
+- 手の中の 1m を数えないこと：フィーバーの牌では 1m は国士無双だけの牌（`tiles.kokushi_only`）なので、1m を持ったままの聴牌は国士無双だけ（実測：立直の選択肢が出ない）。テストは、1m を手で使える天鳳三麻の牌の試しのルール（`trigger_nuki = ["1m","1m"]`）と、北を抜くルール（`["N","N"]`）で、手の刻子を数えないことを確かめた
+- テスト `crates/mj-core/tests/f14_fever.rs`（7 本）：7 が 3 枚（種類をまたぐ・宣言牌に 7 を切って 3 枚・暗槓の 7）で発動、2 枚・`trigger_sevens = 0`・立直なしでは発動しない／抜いた牌（1m 2・フィ萬・バ萬、1m 2 だけ、北 2）で発動、1 枚では発動しない／ダブルの 3 つの条件と、それぞれのキーを `false` にするとダブルでない／宣言牌はロンできてポンできない、フィーバーにならない立直の宣言牌はポンできる／フィーバーの後、ほかの席は当たり牌・抜きドラの牌もツモ切り、ロンの判断ポイントも出ない／同じ山で、立直しなければ流し役満、フィーバーなら荒牌流局／キーの確かめと既定
+- 直したテスト：`riichi_only_needs_every_reading_to_be_riichi_only`（`f13_alice_win.rs`）の 7m を 3 枚持つ立直は、フィーバーになると席 1 が手から選んで切れないので、7 での発動を外したルールで回す
+- わざと壊すと落ちるテスト（実測）：暗槓の 7 を数えない → 発動のテスト。宣言牌のポンを出す → 宣言牌のテスト。他家の手番・応じる側の制限を外す → 宣言牌・ツモ切りのテスト。流しを数える → 流しのテスト。抜いた牌の枚数を見ない → 抜いた牌のテスト。全部抜いたかを見ない → 抜いた牌・ダブルのテスト。2 種類の 7 を 1 種類で数える → 発動・ダブル・流しのテスト
+- 観測：`rules_ext` が末尾に 8 次元増えて 81 次元（OBSERVATION §5.5）。`fever.trigger_nuki` の multi-hot は同じ牌の枚数を持たない
