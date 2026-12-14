@@ -1,5 +1,5 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": { "types": ["vite/client", "node"], "resolveJsonModule": true },
-  "include": ["src", "tests", "vite.config.ts", "screen-commit.ts", "playwright.config.ts"]
+  "include": ["src", "tests", "vite.config.ts", "screen-commit.ts", "source-print.ts", "playwright.config.ts"]
 }
