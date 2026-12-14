@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Page, expect, test } from "@playwright/test";
-import { perform } from "./game-actions";
+import { perform, toGameEnd } from "./game-actions";
 import type { Meld, TableView } from "@mj/log-types";
 
 test.beforeEach(({}, info) => {
@@ -232,7 +232,7 @@ test("settings pauses and shows the game and the opponents; leave asks first, th
   expect(errors).toEqual([]);
 });
 
-test("the result window sits on the centre of the table, inside the screen, above nothing that must be pressed; the end bar fits", async ({ page }) => {
+test("the result window sits on the centre of the table, inside the screen; the game-end window's buttons fit in it", async ({ page }) => {
   for (const [w, h] of [[1920, 1080], [1280, 720]] as const) {
     const s = scenario("reach_and_win");
     const errors = await open(page, `autostart=1&seed=${s.seed}&seat=${s.seat}`, w, h);
@@ -249,15 +249,22 @@ test("the result window sits on the centre of the table, inside the screen, abov
         const b = document.querySelector(s)!.getBoundingClientRect();
         return [(b.left - o.left) / k, (b.top - o.top) / k, b.width / k, b.height / k] as [number, number, number, number];
       };
-      const bar = document.getElementById("endScores")!;
-      return { result: q("#table .result"), end: q("#end"), cut: bar.scrollWidth > bar.clientWidth };
+      return { result: q("#table .result") };
     });
     expect(Math.abs(r.result[0] + r.result[2] / 2 - 960)).toBeLessThanOrEqual(2);
     expect(Math.abs(r.result[1] + r.result[3] / 2 - 456)).toBeLessThanOrEqual(2);
     expect(r.result[2]).toBeGreaterThan(700);
     expect(r.result[1]).toBeGreaterThanOrEqual(0);
-    expect(hit(r.result, r.end)).toBe(false);
-    expect(r.cut).toBe(false);
+    // 対局の終わりの窓：5 つのボタンが窓の中に 2 段までで入り、字が切れない
+    await toGameEnd(page);
+    const e = await page.evaluate(() => {
+      const win = document.querySelector("#table [data-part=game-end]")!.closest(".result")!.getBoundingClientRect();
+      const bs = [...document.querySelectorAll<HTMLElement>("#table [data-part=game-end] .result-buttons > button")];
+      return { inside: bs.every((b) => { const x = b.getBoundingClientRect(); return x.left >= win.left - 0.5 && x.right <= win.right + 0.5 && x.bottom <= win.bottom + 0.5; }), rows: new Set(bs.map((b) => Math.round(b.getBoundingClientRect().top))).size, cut: bs.some((b) => b.scrollWidth > b.clientWidth) };
+    });
+    expect(e.inside).toBe(true);
+    expect(e.cut).toBe(false);
+    expect(e.rows).toBeLessThanOrEqual(2);
     expect(errors).toEqual([]);
   }
 });

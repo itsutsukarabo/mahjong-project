@@ -44,3 +44,14 @@ export async function perform(page: Page, action: string): Promise<void> {
   await expect.poll(() => page.evaluate(() => window.__game.sent().length)).toBe(before + 1);
   expect(await page.evaluate(() => window.__game.sent().at(-1))).toBe(action);
 }
+
+/** 対局の終わりの窓のボタン（GAME_UI §9.22：前の手牌の上の段 #end をまとめた。並びもこのとおり） */
+export const END_BUTTONS = ["もう 1 局", "相手を選び直す", "牌譜を保存", "牌譜再生で開く", "タイトルへ"];
+
+/** 最後の局の結果の窓を閉じて、対局の終わりの窓（ボタンの並び）まで進める */
+export async function toGameEnd(page: Page): Promise<void> {
+  await expect(page.locator("#table .result").first()).toBeVisible();
+  if (await page.locator("#table [data-part=game-end]").count() === 0) await page.locator("#table .result .result-close").first().click();
+  await expect(page.locator("#table [data-part=game-end]")).toBeVisible();
+  await expect(page.locator("#table [data-part=game-end] .result-buttons > button")).toHaveText(END_BUTTONS);
+}

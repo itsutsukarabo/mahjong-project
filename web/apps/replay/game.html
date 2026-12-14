@@ -14,6 +14,9 @@
       }
       #screen { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; overflow: hidden; background: #111923; }
       #table { position: absolute; inset: 0; }
+      /* 字の下限（GAME_UI §9.22）：--mj-fit-px は src/game/layout.ts の fitScreen が置く。結果の窓は 1.4 倍にしているので、その分だけ小さい値を渡す */
+      #screen { --mj-min-font: var(--mj-fit-px, 0px); }
+      #table .result { --mj-min-font: calc(var(--mj-fit-px, 0px) / 1.4); }
       [hidden] { display: none !important; }
       button, select, input { font: inherit; color: inherit; }
       button { background: #1d2938; border: 2px solid #3a4a5e; border-radius: 8px; cursor: pointer; box-sizing: border-box; padding: 0 6px; white-space: nowrap; }
@@ -24,13 +27,18 @@
       #own { position: absolute; inset: 0; pointer-events: none; }
       #own > *, #controls > button { position: absolute; box-sizing: border-box; pointer-events: auto; }
       #own > #controls { position: static; }
-      #controls > button { font-size: 24px; font-weight: 700; background: #24405f; border-color: #5f86b3; }
+      #controls > button { font-size: max(24px, var(--mj-min-font, 0px)); font-weight: 700; background: #24405f; border-color: #5f86b3; }
       #controls > button[data-action="pass"], #controls > button[data-cancel] { font-weight: 400; background: #1d2938; border-color: #3a4a5e; }
-      #controls > button[data-cancel] { font-size: 22px; }
+      #controls > button[data-cancel] { font-size: max(22px, var(--mj-min-font, 0px)); }
+      /* 隅のキーが字の下限で大きくなった分だけ、名前を左へ寄せる（1920×1080・拡大なしでは 0） */
+      #controls > button[data-key] { padding-right: calc(max(0px, var(--mj-min-font, 0px) - 13px) * 4); }
+      /* 対局の終わりの窓のボタンは 5 つ：窓に入らなければ 2 段に（右づめ）。結果の窓の 1.4 倍の中 */
+      #table .result-buttons { flex-wrap: wrap; row-gap: 8px; }
+      #table .result-buttons > .result-close { padding: 6px 18px; }
       /* ボタンの隅のキー（§9.9）。字の中身は変えない（読み上げとテストはボタンの名前を読む） */
-      #controls > button[data-key]::after { content: attr(data-key); position: absolute; right: 6px; bottom: 2px; font-size: 13px; font-weight: 400; color: #c9d4e2; opacity: .8; }
+      #controls > button[data-key]::after { content: attr(data-key); position: absolute; right: 6px; bottom: 2px; font-size: max(13px, var(--mj-min-font, 0px)); font-weight: 400; color: #c9d4e2; opacity: .8; }
       /* 持ち時間（§9.16）：自分の番は「1 手 +予備」、相手の番は予備だけを薄く。予備に入ったら太字と、減っていく線（色だけに頼らない） */
-      #clock { display: flex; flex-direction: column; justify-content: center; align-items: flex-end; gap: 3px; padding: 0 12px; border: 1px solid #3a4a5e; border-radius: 8px; background: #121b26; font-size: 26px; font-variant-numeric: tabular-nums; white-space: pre; pointer-events: none; }
+      #clock { display: flex; flex-direction: column; justify-content: center; align-items: flex-end; gap: 3px; padding: 0 12px; border: 1px solid #3a4a5e; border-radius: 8px; background: #121b26; font-size: max(26px, var(--mj-min-font, 0px)); font-variant-numeric: tabular-nums; white-space: pre; pointer-events: none; }
       #clock[hidden] { display: none; }
       #clock[data-state="others"] { opacity: .5; }
       #clock[data-state="reserve"] { font-weight: 800; border: 3px solid #ffd166; }
@@ -40,7 +48,7 @@
       #table .slot[data-cursor] { outline: 3px solid #ffd166; outline-offset: 2px; border-radius: 6px; }
       #own > #hint { display: flex; align-items: center; justify-content: flex-end; color: #c9d4e2; pointer-events: none; }
       /* 自動の設定：オン・オフは色だけでなく、丸の中の塗り・枠の太さ・字の太さで分ける（§9.8） */
-      .auto { display: flex; align-items: center; gap: 14px; padding: 0 14px; font-size: 24px; text-align: left; border-width: 1px; background: #16202c; }
+      .auto { display: flex; align-items: center; gap: 14px; padding: 0 14px; font-size: max(24px, var(--mj-min-font, 0px)); text-align: left; border-width: 1px; background: #16202c; }
       .auto .dot { flex: none; width: 26px; height: 26px; box-sizing: border-box; border: 2px solid #8d9bad; border-radius: 50%; position: relative; }
       .auto[aria-checked="true"] { border: 3px solid #ffd166; padding: 0 12px; font-weight: 700; background: #2a2a1c; }
       .auto[aria-checked="true"] .dot { border-color: #ffd166; }
@@ -50,11 +58,8 @@
       body[data-turn="1"] #table .slot[data-enabled="1"]:hover .tile { transform: translateY(-8px); }
       /* 結果の窓は共通の部品（字 13px ほど）のまま 1.4 倍。中央の板の真ん中に、左上を基準に拡大して置く。高さは画面の上下の空き（896px）÷ 1.4 まで */
       #table .result { transform-origin: 0 0; scale: 1.4; max-height: 640px !important; }
-      #end { display: flex; gap: 10px; align-items: center; justify-content: flex-end; background: rgba(18,27,38,.95); border: 1px solid #3a4a5e; border-radius: 10px; padding: 0 8px; font-size: 18px; }
-      #end button { height: 40px; padding: 0 12px; }
-      #end .scores { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; margin-right: auto; }
       .window { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 80; background: #162130; border: 2px solid #3a4a5e; border-radius: 14px; padding: 24px 32px; min-width: 640px; box-sizing: border-box; box-shadow: 0 12px 36px rgba(0,0,0,.5); }
-      .window h2 { margin: 0 0 14px; font-size: 26px; }
+      .window h2 { margin: 0 0 14px; font-size: max(26px, var(--mj-min-font, 0px)); }
       .window .row { display: flex; gap: 12px; align-items: center; margin: 12px 0; }
       .window .row > span:first-child { width: 4em; flex: none; color: #8d9bad; }
       .window select { height: 46px; background: #1d2938; border: 1px solid #3a4a5e; border-radius: 8px; }
@@ -62,37 +67,37 @@
       .window input[type="number"] { width: 5.5em; height: 42px; font: inherit; background: #1d2938; color: inherit; border: 1px solid #3a4a5e; border-radius: 8px; padding: 0 8px; }
       .window label.custom { white-space: nowrap; }
       #prefs[data-time="rules"] label.custom, #prefs[data-time="none"] label.custom { display: none; }
-      .window .note { color: #8d9bad; font-size: 17px; margin: 8px 0; max-width: 760px; }
-      .window button { height: 56px; padding: 0 32px; font-size: 22px; font-weight: 700; margin: 8px 8px 0 0; }
+      .window .note { color: #8d9bad; font-size: max(17px, var(--mj-min-font, 0px)); margin: 8px 0; max-width: 760px; }
+      .window button { height: 56px; padding: 0 32px; font-size: max(22px, var(--mj-min-font, 0px)); font-weight: 700; margin: 8px 8px 0 0; }
       #loading { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 70; background: #162130; border: 2px solid #3a4a5e; border-radius: 10px; padding: 16px 28px; }
       #error { position: absolute; left: 400px; top: 780px; width: 1120px; color: #ffb4a9; white-space: pre-wrap; pointer-events: none; z-index: 200; }
       #error:empty { display: none; }
       /* タイトル（GAME_UI §9.21、下図 1）：画面いっぱいの無地。相手を選ぶ窓・設定の窓はこの上に開く */
       #title { position: absolute; inset: 0; z-index: 60; background: #0d141d; }
-      #title .name { position: absolute; left: 560px; top: 200px; width: 800px; height: 160px; display: flex; align-items: center; justify-content: center; border: 2px dashed #3a4a5e; border-radius: 12px; color: #8d9bad; font-size: 40px; }
+      #title .name { position: absolute; left: 560px; top: 200px; width: 800px; height: 160px; display: flex; align-items: center; justify-content: center; border: 2px dashed #3a4a5e; border-radius: 12px; color: #8d9bad; font-size: max(40px, var(--mj-min-font, 0px)); }
       #title .menu { position: absolute; left: 760px; top: 470px; width: 400px; display: flex; flex-direction: column; gap: 24px; }
-      #title .menu button { height: 72px; font-size: 26px; }
-      #title .menu button:first-child { height: 88px; font-size: 30px; font-weight: 700; border-width: 3px; border-color: #5f86b3; background: #24405f; }
-      #title .ver { position: absolute; left: 20px; bottom: 16px; color: #8d9bad; font-size: 16px; }
+      #title .menu button { height: 72px; font-size: max(26px, var(--mj-min-font, 0px)); }
+      #title .menu button:first-child { height: 88px; font-size: max(30px, var(--mj-min-font, 0px)); font-weight: 700; border-width: 3px; border-color: #5f86b3; background: #24405f; }
+      #title .ver { position: absolute; left: 20px; bottom: 16px; color: #8d9bad; font-size: max(16px, var(--mj-min-font, 0px)); }
       /* キーの名前（ボタンの隅と同じ形の小さな枠） */
-      .kbd { display: inline-block; font-size: 14px; font-weight: 400; border: 1px solid #8d9bad; border-radius: 4px; padding: 0 5px; margin-left: 10px; color: #c9d4e2; vertical-align: middle; }
+      .kbd { display: inline-block; font-size: max(14px, var(--mj-min-font, 0px)); font-weight: 400; border: 1px solid #8d9bad; border-radius: 4px; padding: 0 5px; margin-left: 10px; color: #c9d4e2; vertical-align: middle; }
       /* 一時停止（§9.16-8・§9.21、下図 3）：卓を不透明の幕で全部覆う（ぼかさない）。窓はその上 */
       #pauseCover { position: absolute; inset: 0; z-index: 75; background: #0b121a; }
       #menu { width: 720px; text-align: center; }
-      #menu h2 { font-size: 40px; margin: 8px 0 12px; }
+      #menu h2 { font-size: max(40px, var(--mj-min-font, 0px)); margin: 8px 0 12px; }
       #menu .info { color: #c9d4e2; margin: 6px 0; }
-      #menu #pauseClock { font-size: 26px; font-variant-numeric: tabular-nums; }
-      #menu .row { justify-content: center; font-size: 18px; color: #8d9bad; margin: 4px 0; }
+      #menu #pauseClock { font-size: max(26px, var(--mj-min-font, 0px)); font-variant-numeric: tabular-nums; }
+      #menu .row { justify-content: center; font-size: max(18px, var(--mj-min-font, 0px)); color: #8d9bad; margin: 4px 0; }
       #menu .col { display: flex; flex-direction: column; align-items: center; gap: 14px; margin-top: 20px; }
       #menu .col button { width: 400px; height: 68px; margin: 0; font-weight: 400; }
-      #menu .col button#menuClose { height: 80px; font-size: 28px; font-weight: 700; border-width: 3px; border-color: #5f86b3; background: #24405f; }
+      #menu .col button#menuClose { height: 80px; font-size: max(28px, var(--mj-min-font, 0px)); font-weight: 700; border-width: 3px; border-color: #5f86b3; background: #24405f; }
       /* 設定の窓（§9.21、下図 2）：左は音・表示・自動、右は持ち時間・キーボード。変えたらすぐ効いて、この PC に覚える */
       #prefs { width: 1300px; height: 880px; z-index: 90; padding: 20px 40px; }
-      #prefs h2 { font-size: 32px; }
+      #prefs h2 { font-size: max(32px, var(--mj-min-font, 0px)); }
       #prefs .cols { display: grid; grid-template-columns: 600px 1fr; gap: 40px; }
-      #prefs h3 { font-size: 22px; margin: 14px 0 6px; }
+      #prefs h3 { font-size: max(22px, var(--mj-min-font, 0px)); margin: 14px 0 6px; }
       #prefs .row > span:first-child { width: 5em; }
-      #prefs .row button, #prefs .seg button { height: 42px; padding: 0 16px; font-size: 20px; font-weight: 400; margin: 0; }
+      #prefs .row button, #prefs .seg button { height: 42px; padding: 0 16px; font-size: max(20px, var(--mj-min-font, 0px)); font-weight: 400; margin: 0; }
       #prefs button[aria-pressed="true"], #prefs button[role="switch"][aria-checked="true"] { border: 3px solid #ffd166; font-weight: 700; background: #2a2a1c; }
       #prefs input[type="range"] { width: 260px; accent-color: #ffd166; }
       #bgmOn, #seOn { width: 150px; }
@@ -103,12 +108,12 @@
       #prefs fieldset { border: 0; padding: 0; margin: 0; }
       #prefs fieldset:disabled { opacity: .45; }
       /* キーの一覧は 2 列（行動の名前・キーのボタン）。変えられないキーは下に 1 行ずつ */
-      #keyList { display: grid; grid-template-columns: 1fr 1fr; column-gap: 16px; row-gap: 4px; font-size: 17px; }
+      #keyList { display: grid; grid-template-columns: 1fr 1fr; column-gap: 16px; row-gap: 4px; font-size: max(17px, var(--mj-min-font, 0px)); }
       #keyList .krow { display: flex; align-items: center; justify-content: space-between; gap: 6px; height: 32px; }
       #keyList .krow > span { color: #c9d4e2; white-space: nowrap; }
       #keyList .krow.fixed { grid-column: 1 / -1; }
       #keyList .krow.fixed > span:last-child { color: #8d9bad; }
-      #keyList button { height: 32px; min-width: 104px; font-size: 16px; font-weight: 400; margin: 0; padding: 0 8px; }
+      #keyList button { height: 32px; min-width: 104px; font-size: max(16px, var(--mj-min-font, 0px)); font-weight: 400; margin: 0; padding: 0 8px; }
       #keyList button[data-listening] { border: 3px solid #ffd166; background: #2a2a1c; min-width: 200px; }
       #prefs .foot { position: absolute; left: 0; right: 0; bottom: 24px; display: flex; justify-content: center; }
       #prefs .foot button { width: 300px; height: 64px; }
@@ -129,19 +134,12 @@
         <div id="hint"></div>
         <div id="clock" role="timer" aria-label="持ち時間" hidden><span class="t"></span><span class="bar"></span></div>
         <div id="controls" role="group" aria-label="行動"></div>
-        <div id="end" hidden>
-          <span class="scores" id="endScores"></span>
-          <button id="again">もう 1 局</button>
-          <button id="save">牌譜を保存</button>
-          <button id="openReplay">牌譜再生で開く</button>
-          <button id="rechoose">相手を選び直す</button>
-        </div>
       </div>
       <div id="loading" hidden>相手のモデルを読み込み中…</div>
       <div id="setup" class="window" hidden>
         <h2>相手を選ぶ</h2>
         <div class="row"><span>対局</span><select id="length" aria-label="対局の形"><option value="single">1 局戦</option><option value="hanchan">半荘（東南戦）</option></select></div>
-        <div class="row"><span>持ち時間</span><span id="timeNow"></span><button id="timeChange" style="height:42px;margin:0;font-size:18px;font-weight:400;padding:0 14px">設定で変える</button></div>
+        <div class="row"><span>持ち時間</span><span id="timeNow"></span><button id="timeChange" style="height:42px;margin:0;font-size: max(18px, var(--mj-min-font, 0px));font-weight:400;padding:0 14px">設定で変える</button></div>
         <p class="note" id="setupNote"></p>
         <div class="row"><span>下家</span><select id="opp1" aria-label="下家の打ち手"></select><select id="sel1" aria-label="下家の行動の選び方"><option value="greedy">最大確率</option><option value="sample">抽選</option></select></div>
         <div class="row"><span>上家</span><select id="opp2" aria-label="上家の打ち手"></select><select id="sel2" aria-label="上家の行動の選び方"><option value="greedy">最大確率</option><option value="sample">抽選</option></select></div>
@@ -207,7 +205,7 @@
             <h3>キーボード</h3>
             <div id="keyList" role="list"></div>
             <p class="note" id="keyNote">変えるには、行動のキーを押してから、割り当てるキーを押します。ほかの行動のキーなら入れ替わります。</p>
-            <button id="keyReset" style="height:42px;font-size:18px;font-weight:400;padding:0 16px">キーを既定に戻す</button>
+            <button id="keyReset" style="height:42px;font-size: max(18px, var(--mj-min-font, 0px));font-weight:400;padding:0 16px">キーを既定に戻す</button>
           </div>
         </div>
         <div class="foot"><button id="prefsClose">閉じる<span class="kbd">Esc</span></button></div>

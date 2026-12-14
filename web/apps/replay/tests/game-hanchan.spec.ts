@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Page, expect, test } from "@playwright/test";
-import { perform } from "./game-actions";
+import { END_BUTTONS, perform } from "./game-actions";
 
 interface Scenario {
   name: string;
@@ -109,7 +109,7 @@ test("play a whole hanchan with RuleBots: results between kyoku, renchan, an exh
     await expect(row.locator(".final-score")).toHaveText(ge.scores[s]!.toLocaleString("ja-JP"));
     await expect(row.locator(".delta")).toHaveText(signed(ge.settlement[s]!));
   }
-  await expect(page.locator("#end")).toBeVisible();
+  await expect(page.locator("#table [data-part=game-end] .result-buttons > button")).toHaveText(END_BUTTONS);
   await page.screenshot({ path: info.outputPath("hanchan-final.png") });
   // 牌譜を保存：全情報版の半荘（局の数・終わり）
   const [download] = await Promise.all([page.waitForEvent("download"), page.locator("#save").click()]);

@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Page, expect, test } from "@playwright/test";
-import { perform } from "./game-actions";
+import { perform, toGameEnd } from "./game-actions";
 
 interface Scenario {
   name: string;
@@ -91,10 +91,10 @@ test("discard from the band, riichi, and win; the result window and the end bar"
   const ls = await lines(page);
   expect(ls.some((l) => l.type === "reach" && l.actor === s.seat)).toBe(true);
   expect(ls.some((l) => l.type === "hora" && l.actor === s.seat)).toBe(true);
-  // 結果の窓と、終わりの帯（もう 1 局・牌譜を保存・牌譜再生で開く）
+  // 結果の窓。閉じると対局の終わりの窓に、もう 1 局・相手を選び直す・牌譜を保存・牌譜再生で開く・タイトルへ（GAME_UI §9.22）
   await expect(page.locator('#table .result[data-kind="hora"]')).toBeVisible();
-  await expect(page.locator("#end")).toBeVisible();
-  await expect(page.locator("#endScores")).toContainText("位");
+  await expect(page.locator("#end")).toHaveCount(0);
+  await toGameEnd(page);
   expect(errors).toEqual([]);
 });
 
@@ -163,7 +163,7 @@ test("exhaustive draw ends the game with the result window", async ({ page }) =>
   await play(page, s);
   expect((await lines(page)).some((l) => l.type === "ryukyoku" && l.reason === "exhaustive")).toBe(true);
   await expect(page.locator('#table .result[data-kind="ryukyoku"]')).toBeVisible();
-  await expect(page.locator("#end")).toBeVisible();
+  await toGameEnd(page);
   expect(errors).toEqual([]);
 });
 
@@ -171,6 +171,7 @@ test("save the full log, open it in the replay screen, and play another game", a
   const s = scenario("tsumo");
   const errors = await open(page, q(s));
   await play(page, s);
+  await toGameEnd(page);
   // 牌譜を保存：全情報版で、種が残り、同じ種と同じ行動の列で作り直した牌譜と同じ
   const [download] = await Promise.all([page.waitForEvent("download"), page.locator("#save").click()]);
   const text = readFileSync((await download.path())!, "utf8");
@@ -201,10 +202,10 @@ test("save the full log, open it in the replay screen, and play another game", a
   await expect.poll(() => replay.evaluate(() => window.__replay.view()?.kyoku_idx ?? null)).toBe(0);
   expect(await replay.locator("#info").textContent()).toContain("full");
   await replay.close();
-  // もう 1 局：新しい対局が始まる（game_id が変わり、終わりの帯が消える）
+  // もう 1 局：新しい対局が始まる（game_id が変わり、対局の終わりの窓が消える）
   const id1 = await page.evaluate(() => window.__game.config()!.game_id);
   await page.locator("#again").click();
-  await expect(page.locator("#end")).toBeHidden();
+  await expect(page.locator("#table [data-part=game-end]")).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => window.__game.lines().length)).toBeGreaterThan(0);
   expect(await page.evaluate(() => window.__game.config()!.game_id)).not.toBe(id1);
   expect(errors).toEqual([]);

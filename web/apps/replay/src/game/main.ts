@@ -191,7 +191,7 @@ const human = () => config?.human_seat ?? 0;
 let painted: FixedScreen | null = null;
 let scale = 1;
 
-/** 窓の大きさに合わせ、枠だけで場所が決まる部品（自動の設定・設定・退出・終わりの帯）を置く */
+/** 窓の大きさに合わせ、枠だけで場所が決まる部品（自動の設定・設定・退出・持ち時間）を置く */
 function fit(): void {
   scale = fitScreen($("screen"));
   const anchors = fixedAnchors();
@@ -200,7 +200,6 @@ function fit(): void {
   placeAtRect($("settings"), rects.settings!);
   placeAtRect($("exit"), rects.exit!);
   placeAtRect($("clock"), rects.clock!);
-  placeAtRect($("end"), actionRects(anchors, 0).rest);
 }
 
 /** 卓を描く。animate なら前の時点からの差で牌を動かす */
@@ -232,7 +231,14 @@ function draw(animate: boolean): void {
       },
       // 結果の窓のボタン（render-2d の口、配信のセッションの 3e44c07。REPLAY_UI §3.6・§5.3）：半荘の局の間は「次の局へ」、対局の終わりは「タイトルへ」
       resultButtons: waitingNext !== null && v.kyoku_idx === waitingNext ? [{ label: "次の局へ", id: "nextKyoku", onClick: nextKyoku }] : undefined,
-      gameEndButtons: [{ label: "タイトルへ", id: "endTitle", onClick: () => void leave() }],
+      // 対局の終わりのボタンは全部この窓に（GAME_UI §9.22、オーナーの決定 2026-12-14：前の手牌の上の段 #end はなくした）
+      gameEndButtons: [
+        { label: "もう 1 局", id: "again", onClick: () => void startGame() },
+        { label: "相手を選び直す", id: "rechoose", onClick: () => showSetup() },
+        { label: "牌譜を保存", id: "save", onClick: () => void saveLog() },
+        { label: "牌譜再生で開く", id: "openReplay", onClick: () => void openReplay() },
+        { label: "タイトルへ", id: "endTitle", onClick: () => void leave() },
+      ],
     },
     ROWS,
   );
@@ -543,7 +549,6 @@ function showControls(): void {
     status("終局");
     showActions([]);
     wireBand();
-    showEnd();
     return;
   }
   if (!choices || drawing) {
@@ -623,14 +628,31 @@ function nextKyoku(): void {
   void drain();
 }
 
-function showEnd(): void {
-  const ge = lines.find((l) => l.type === "game_end") as GameEnd | undefined;
-  const names = meta().players;
-  // 自分の順位と点数（値は牌譜の game_end のまま。全員の分は対局の終わりの窓に出る。指を合わせても出る）
-  const row = (i: number) => `${ge!.ranks[i]}位 ${names[i]} ${ge!.scores[i]!.toLocaleString("ja-JP")}`;
-  $("endScores").textContent = ge ? row(human()) : "";
-  $("endScores").title = ge ? [0, 1, 2].sort((a, b) => ge.ranks[a]! - ge.ranks[b]!).map(row).join("　") : "";
-  $("end").hidden = false;
+/** 牌譜を保存：全情報版（同じ種と同じ行動の列から同じ局を再現できる） */
+async function saveLog(): Promise<void> {
+  try {
+    // 牌譜と、考えた時間の記録（§9.18。同じ game_id の別のファイル。牌譜には時間を入れない）
+    const id = config?.game_id ?? "game";
+    for (const [text, name] of [[await fullLog(), `${id}.mjlog.jsonl`], [await client.timingLog(), `${id}.timing.jsonl`]] as const) {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([text], { type: "application/x-ndjson" }));
+      a.download = name;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+    }
+  } catch (e) {
+    showError(e);
+  }
+}
+
+/** 牌譜再生で開く：全情報版を、この画面が持つ URL（blob:）で牌譜再生画面に渡す */
+async function openReplay(): Promise<void> {
+  try {
+    const url = URL.createObjectURL(new Blob([await fullLog()], { type: "application/x-ndjson" }));
+    window.open(`index.html?log=${encodeURIComponent(url)}&seat=${human()}`, "_blank");
+  } catch (e) {
+    showError(e);
+  }
 }
 
 function onUpdate(u: GameUpdate): void {
@@ -995,7 +1017,6 @@ function reset(): void {
   rejected = [];
   flashes.clear();
   endPick();
-  $("end").hidden = true;
   for (const id of ["menu", "leave", "closeAsk", "prefs"] as const) $(id).hidden = true;
   $("pauseCover").hidden = true;
   paused = false;
@@ -1059,7 +1080,6 @@ function setup(): void {
   $("titleQuit").onclick = () => window.close();
   $("closeStay").onclick = () => ($("closeAsk").hidden = true);
   $("closeOk").onclick = () => window.close();
-  $("again").onclick = () => startGame();
   $("startBtn").onclick = () => startGame();
   $("setupBack").onclick = () => showTitle();
   $("titleStart").onclick = () => showSetup();
@@ -1115,36 +1135,15 @@ function setup(): void {
   };
   for (const k of ["time", "timePer", "timeReserve"]) $(k).onchange = onTime;
   $("prefs").dataset.time = $<HTMLSelectElement>("time").value;
-  // 相手を選び直す：終わりの帯から、相手を選ぶ窓へ
-  $("rechoose").onclick = () => {
-    $("end").hidden = true;
-    showSetup();
+  // 窓をほかの画面へ動かすと devicePixelRatio だけが変わることがある（字の下限が変わる：GAME_UI §9.22）
+  const watchDpr = () => {
+    const mq = matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+    mq.addEventListener("change", () => {
+      fit();
+      watchDpr();
+    }, { once: true });
   };
-  // 牌譜を保存：全情報版（同じ種と同じ行動の列から同じ局を再現できる）
-  $("save").onclick = async () => {
-    try {
-      // 牌譜と、考えた時間の記録（§9.18。同じ game_id の別のファイル。牌譜には時間を入れない）
-      const id = config?.game_id ?? "game";
-      for (const [text, name] of [[await fullLog(), `${id}.mjlog.jsonl`], [await client.timingLog(), `${id}.timing.jsonl`]] as const) {
-        const a = document.createElement("a");
-        a.href = URL.createObjectURL(new Blob([text], { type: "application/x-ndjson" }));
-        a.download = name;
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
-      }
-    } catch (e) {
-      showError(e);
-    }
-  };
-  // 牌譜再生で開く：全情報版を、この画面が持つ URL（blob:）で牌譜再生画面に渡す
-  $("openReplay").onclick = async () => {
-    try {
-      const url = URL.createObjectURL(new Blob([await fullLog()], { type: "application/x-ndjson" }));
-      window.open(`index.html?log=${encodeURIComponent(url)}&seat=${human()}`, "_blank");
-    } catch (e) {
-      showError(e);
-    }
-  };
+  watchDpr();
   let t: number | null = null;
   window.addEventListener("resize", () => {
     if (t !== null) clearTimeout(t);

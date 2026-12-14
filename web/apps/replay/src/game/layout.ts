@@ -8,10 +8,25 @@ export const ROWS: readonly PlaceRow[] = [...SHARED_ROWS_2D, ...GAME_ROWS_2D];
 /** ボタンを出せる数の上限（自分の札に当たらない数） */
 export const MAX_ACTIONS = 7;
 
-/** 1920×1080 の画面（screen）を、窓の真ん中に同じ倍率で置く。倍率を返す */
+/**
+ * 字の下限（実際の画素。GAME_UI §9.22、オーナーの決定 2026-12-14）。描かれる字の大きさ＝ CSS の px × 全体の倍率 × devicePixelRatio が
+ * これより小さくならないようにする。オーナーが写しを見て変えることがあるので、この 1 か所だけに書く
+ */
+export const MIN_TEXT_PX = 12;
+
+/**
+ * 画面の座標（1920×1080 の CSS px）で、字の下限に当たる大きさ。`font-size: max(元の値, var(--mj-min-font, 0px))` に使う。
+ * 倍率 0.667・拡大なしで 18px、倍率 0.667・125% で 14.4px、1920×1080・拡大なしで 12px
+ */
+export function minFontPx(scale: number, dpr: number): number {
+  return MIN_TEXT_PX / (scale * (dpr > 0 ? dpr : 1));
+}
+
+/** 1920×1080 の画面（screen）を、窓の真ん中に同じ倍率で置く。字の下限を CSS の変数 `--mj-fit-px` に置く。倍率を返す */
 export function fitScreen(screen: HTMLElement): number {
   const { scale, left, top } = screenFit(window.innerWidth, window.innerHeight);
   screen.style.setProperty("zoom", String(scale));
+  screen.style.setProperty("--mj-fit-px", `${minFontPx(scale, window.devicePixelRatio).toFixed(3)}px`);
   screen.style.left = `${left / scale}px`;
   screen.style.top = `${top / scale}px`;
   return scale;
