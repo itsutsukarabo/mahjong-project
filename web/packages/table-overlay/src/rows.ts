@@ -29,6 +29,25 @@ export const GAME_ROWS_2D: readonly PlaceRow[] = [
   { id: "clock", ref: { of: "drawn", at: "ei" }, corner: "br", dx: 0, dy: -41, w: 170, h: 52 },
 ];
 
+/**
+ * 配信だけの行（GAME_UI §9.20、2026-12-14。配信の ?layout=fixed）。対戦だけの行（ボタン・自動の設定・設定と退出・持ち時間）は使わず、
+ * 消した場所を判断カード・学習の欄・状況の行・隅の表示に使う。カードの順番（どの席のカードをどの枠に置くか）は配信の側が決める
+ */
+export const STREAM_ROWS_2D: readonly PlaceRow[] = [
+  /** 左の上の判断カード（左の人。左が空席なら上の人）：消した自動の設定と、その下の空き */
+  { id: "card-a", ref: handStart("left"), corner: "tr", dx: -8, dy: 77, w: 309, h: 336 },
+  /** 左の下の判断カード（自分） */
+  { id: "card-b", ref: handStart("left"), corner: "tr", dx: -8, dy: 421, w: 309, h: 336 },
+  /** 右の判断カード（右の人。右が空席なら上の人）：消した設定・退出と、その下の空き */
+  { id: "card-c", ref: { of: "hand", pos: "right", at: "eo" }, corner: "tl", dx: 8, dy: 0, w: 309, h: 336 },
+  /** 学習の欄（ページ送り）：右の空き */
+  { id: "learn", ref: { of: "hand", pos: "right", at: "eo" }, corner: "tl", dx: 8, dy: 344, w: 309, h: 534 },
+  /** 状況の行（選び方・価値・牌に結び付かない候補・今打った局か保存した牌譜か）：消したボタンの段 */
+  { id: "status", ref: { of: "hand", pos: "self", at: "si" }, corner: "bl", dx: 198, dy: -41, w: 1018, h: 52 },
+  /** 隅の表示（一時停止中・巻き戻し中）：消した持ち時間 */
+  { id: "corner", ref: { of: "drawn", at: "ei" }, corner: "br", dx: 0, dy: -41, w: 170, h: 52 },
+];
+
 export const BUTTON = { w: 132, h: 52, gap: 8 } as const;
 
 /** アクションのボタンの行：持ち時間の左から左へ count 個。action-0 が一番右（スキップ・キャンセル。GAME_UI §9.3） */

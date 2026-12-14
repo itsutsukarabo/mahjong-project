@@ -1,7 +1,7 @@
 // 固定レイアウト（GAME_UI §9.10）：2D の手がかりの点と対戦の表から、§9.10 の矩形がそのまま出る（§9.19 のテストの案 (1)。1px も違わない）。
 // 期待の数字は §9.10 の表から写したもの（コードの定数から作らない）。描いた DOM との比べは apps/replay の tests/fixed.spec.ts
 import { describe, expect, it } from "vitest";
-import { GAME_ROWS_2D, type Rect, SHARED_ROWS_2D, actionRows2D, placeOverlays } from "@mj/table-overlay";
+import { GAME_ROWS_2D, type Rect, SHARED_ROWS_2D, STREAM_ROWS_2D, actionRows2D, placeOverlays } from "@mj/table-overlay";
 import { FIXED_2D, fixedAnchors, seatPosOf } from "../src/fixed";
 import { relPos, tileH } from "../src/layout";
 
@@ -37,6 +37,25 @@ describe("fixed layout (1920×1080)", () => {
 
   it("no overlay overlaps another overlay, a hand strip, a river (with its 10-tile third row) or the centre", () => {
     const { rects } = placeOverlays(fixedAnchors(), [...SHARED_ROWS_2D, ...GAME_ROWS_2D, ...actionRows2D(6)]);
+    const boxes: [string, Rect][] = Object.entries(rects).filter(([, r]) => r.w > 0);
+    for (const g of ["hand", "river", "riverExt"] as const) for (const [p, r] of Object.entries(FIXED_2D[g])) boxes.push([`${g}-${p}`, r]);
+    boxes.push(["drawn", FIXED_2D.drawn], ["center", FIXED_2D.center]);
+    const bad: string[] = [];
+    boxes.forEach(([a, r], i) => {
+      if (r.x < 0 || r.y < 0 || r.x + r.w > 1920 || r.y + r.h > 1080) bad.push(`${a} outside`);
+      for (const [b, q] of boxes.slice(i + 1)) if (Math.min(r.x + r.w, q.x + q.w) > Math.max(r.x, q.x) && Math.min(r.y + r.h, q.y + q.h) > Math.max(r.y, q.y)) bad.push(`${a} × ${b}`);
+    });
+    expect(bad).toEqual([]);
+  });
+
+  it("places the stream's own boxes where GAME_UI §9.20 says (cards, learning panel, status row, corner), overlapping nothing", () => {
+    const { rects, pushed } = placeOverlays(fixedAnchors(), [...SHARED_ROWS_2D, ...STREAM_ROWS_2D]);
+    const want: Record<string, [number, number, number, number]> = {
+      "card-a": [10, 151, 309, 336], "card-b": [10, 495, 309, 336], "card-c": [1601, 10, 309, 336], learn: [1601, 354, 309, 534],
+      status: [400, 840, 1018, 52], corner: [1426, 840, 170, 52],
+    };
+    for (const [id, w] of Object.entries(want)) expect(tuple(rects[id]!), id).toEqual(w);
+    expect(pushed).toEqual([]);
     const boxes: [string, Rect][] = Object.entries(rects).filter(([, r]) => r.w > 0);
     for (const g of ["hand", "river", "riverExt"] as const) for (const [p, r] of Object.entries(FIXED_2D[g])) boxes.push([`${g}-${p}`, r]);
     boxes.push(["drawn", FIXED_2D.drawn], ["center", FIXED_2D.center]);
