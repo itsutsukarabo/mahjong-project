@@ -113,6 +113,12 @@ rainbow_seven_han = 1
 [kita]
 tiles = ['1m', '3m', '5m']
 north_as_meld = 'yakuhai'
+[fever]
+trigger_sevens = 3
+trigger_nuki = ['1m', '1m', '3m', '5m']
+double_both = true
+double_two_sevens = true
+double_all_nuki = true
 ";
 
 pub fn fever_with(o: &str) -> Rules {

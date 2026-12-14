@@ -181,6 +181,13 @@ mode_other = "alice_alice"               # 本PJ（今の動作のまま。2026-
 fall_start = "rainbow_count"             # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-3）
 hits_on_yakuman = false                  # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-3）
 
+[fever]
+trigger_sevens = 0                       # 本PJ（今の動作のまま。2026-12-15 に足したキー、段 F1-4）
+trigger_nuki = []                        # 本PJ（今の動作のまま。2026-12-15 に足したキー、段 F1-4）
+double_both = false                      # 本PJ（今の動作のまま。2026-12-15 に足したキー、段 F1-4）
+double_two_sevens = false                # 本PJ（今の動作のまま。2026-12-15 に足したキー、段 F1-4）
+double_all_nuki = false                  # 本PJ（今の動作のまま。2026-12-15 に足したキー、段 F1-4）
+
 [log_visibility]
 ankan = "open"
 ryukyoku_reveal = "tenpai_only"

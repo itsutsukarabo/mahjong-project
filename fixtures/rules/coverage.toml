@@ -1410,3 +1410,58 @@ tests = ["mj-core::rake_brackets"]
 key = "rake.max"
 value = "*"
 tests = ["mj-core::rake_brackets"]
+
+[[case]]
+key = "fever.trigger_sevens"
+value = "*"
+tests = ["mj-core::three_sevens_start_fever_when_the_declaration_tile_passes", "mj-core::double_fever_follows_each_key"]
+
+[[case]]
+key = "fever.trigger_nuki"
+value = "N"
+tests = ["mj-core::pulled_nuki_tiles_start_fever"]
+
+[[case]]
+key = "fever.trigger_nuki"
+value = "1m"
+tests = ["mj-core::pulled_nuki_tiles_start_fever"]
+
+[[case]]
+key = "fever.trigger_nuki"
+value = "3m"
+tests = ["mj-core::pulled_nuki_tiles_start_fever", "mj-core::double_fever_follows_each_key"]
+
+[[case]]
+key = "fever.trigger_nuki"
+value = "5m"
+tests = ["mj-core::pulled_nuki_tiles_start_fever", "mj-core::double_fever_follows_each_key"]
+
+[[case]]
+key = "fever.double_both"
+value = "true"
+tests = ["mj-core::double_fever_follows_each_key"]
+
+[[case]]
+key = "fever.double_both"
+value = "false"
+tests = ["mj-core::double_fever_follows_each_key"]
+
+[[case]]
+key = "fever.double_two_sevens"
+value = "true"
+tests = ["mj-core::double_fever_follows_each_key"]
+
+[[case]]
+key = "fever.double_two_sevens"
+value = "false"
+tests = ["mj-core::double_fever_follows_each_key"]
+
+[[case]]
+key = "fever.double_all_nuki"
+value = "true"
+tests = ["mj-core::double_fever_follows_each_key"]
+
+[[case]]
+key = "fever.double_all_nuki"
+value = "false"
+tests = ["mj-core::double_fever_follows_each_key"]

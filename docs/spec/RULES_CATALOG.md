@@ -9,7 +9,7 @@
 - テスト対応表：`fixtures/rules/coverage.toml`。下の「値」の行ごとに、その分岐を確かめるテストを対応付ける（数値の項目は1つ以上）
 - 「打ち方」：打ち方に効く項目（RL の観測のルール設定に入れる。D-042）。全項目に必須の印（`Item::play`）で、付け忘れはコンパイルエラーになる
 
-項目数：**157**、テスト対応表の行数（項目 × 値）：**280**
+項目数：**162**、テスト対応表の行数（項目 × 値）：**291**
 
 ## A. 対局の形（`table`）
 
@@ -232,6 +232,16 @@
 | `alice.mode_other` | そのほかの立直の和了のアリスの判定<br>パターン C（ロン・一発でないツモ。FS §4）。値の意味は `alice.mode_pocchi_ippatsu_tsumo`。フィーバーは `alice_alice`。2026-12-14 に足した（段 F1-3） | 列挙 | `alice_alice`：ヒットはアリス（同じ牌）、アリスで外れたら転落カウント −1<br>`tulip_alice`：ヒットはチューリップ（同じ種類で ±1）、アリスで外れたら（チューリップでヒットしても）転落カウント −1<br>`tulip_tulip`：ヒットはチューリップ、チューリップで外れたときだけ転落カウント −1 | `"alice_alice"` | 効く | `alice.enabled` |
 | `alice.fall_start` | 転落カウントの初期値<br>FS §4「アガリ時の手牌（抜きドラ含む）にある虹ドラの枚数からスタート」。暗槓の虹 7 も数える（Q-A25 の A）。フィーバーは `rainbow_count`。2026-12-14 に足した（段 F1-3） | 列挙 | `rainbow_count`：転落カウントの初期値は、和了した手牌（暗槓・抜きドラ・和了牌を含む）の虹 7 の枚数<br>`zero`：転落カウントの初期値は 0（1 度外れたら終わり） | `"rainbow_count"` | 効く | `alice.enabled` |
 | `alice.hits_on_yakuman` | 役満の和了のアリスのヒット<br>Q-A18。リーチのみの出和了（`yaku.riichi_only_ron_yakuman`）は、ヒットが 1 以上なら役満でなくなり立直 1 翻（昇格なし）になる（FS §3）ので、このキーに関係しない。フィーバーは `true`。2026-12-14 に足した（段 F1-3）。足す前の動作は `false`（アリスがない） | 真偽値 | `true`：役満の和了にもヒットの点を足す（例：立直した四暗刻単騎のロン 40 翻 × 2 ＋ 2 ヒット × 2 ＝ 84 点）<br>`false`：役満の和了にはヒットの点を足さない（めくりはする） | `false` | 効く | `alice.enabled`<br>`yaku.riichi_only_ron_yakuman` |
+
+## H'''. フィーバー（`fever`、段 F1-4）
+
+| キー | 名前 | 型 | 取りうる値と意味 | 既定値 | 打ち方 | 関連項目 |
+|---|---|---|---|---|---|---|
+| `fever.trigger_sevens` | フィーバーの発動（7 の枚数）<br>FS §6 の A、Q-A9。立直が成り立った時（宣言牌が通った時）の手（宣言牌を切った後の 13 枚 ＋ 暗槓の牌）の 7 の枚数（7m・7p・7s をまたいで数え、赤・虹・ふつうを問わない）がこの枚数以上ならフィーバー。フィーバーになる立直の宣言牌はポン・大明槓できない（ロンはできる。Q-A27 の B）。フィーバーの後、ほかの席はツモ切りだけ（和了・鳴き・立直・槓・抜きなし。Q-A10）、その局は流しなし（Q-A24）。0 なら 7 では発動しない。フィーバーは 3。2026-12-15 に足した（段 F1-4）。足す前の動作は 0 | 整数 | 0〜14（枚） | `0` | 効く | `fever.trigger_nuki`<br>`fever.double_two_sevens`<br>`fever.double_both` |
+| `fever.trigger_nuki` | フィーバーの発動（抜いた牌）<br>FS §6 の B。立直が成り立った時に、その人が抜いた牌がこの牌をすべて含めばフィーバー（同じ牌を 2 つ書けば 2 枚。手の中の牌は数えない）。牌は `kita.tiles` の牌だけ（`Rules::validate`）。発動の後は `fever.trigger_sevens` と同じ。空なら抜いた牌では発動しない。フィーバーは `["1m", "1m", "3m", "5m"]`（1m 2 枚 ＋ フィ萬 ＋ バ萬）。2026-12-15 に足した（段 F1-4）。足す前の動作は `[]` | 列挙の集合 | `N`：北<br>`1m`：1m<br>`3m`：フィ萬（`tiles.manzu = "ones_sevens_fi_ba"` の 3m の枠）<br>`5m`：バ萬（`tiles.manzu = "ones_sevens_fi_ba"` の 5m の枠） | `[]` | 効く | `kita.tiles`<br>`fever.trigger_sevens`<br>`fever.double_all_nuki`<br>`fever.double_both` |
+| `fever.double_both` | ダブルフィーバー（7 と抜いた牌の両方）<br>FS §6。発動の条件の両方のキーが要る（`Rules::validate`）。フィーバーは `true`。2026-12-15 に足した（段 F1-4）。足す前の動作は `false` | 真偽値 | `true`：`fever.trigger_sevens` と `fever.trigger_nuki` の条件を両方満たしたらダブルフィーバー<br>`false`：両方満たしてもダブルにしない | `false` | 効く | `fever.trigger_sevens`<br>`fever.trigger_nuki` |
+| `fever.double_two_sevens` | ダブルフィーバー（2 種類の 7）<br>FS §6「異なる種類の 7 をそれぞれ 3 枚以上」、Q-B9。`fever.trigger_sevens` が要る（`Rules::validate`）。フィーバーは `true`。2026-12-15 に足した（段 F1-4）。足す前の動作は `false` | 真偽値 | `true`：7m・7p・7s のうち 2 種類以上が、それぞれ `fever.trigger_sevens` 枚以上ならダブルフィーバー（赤・虹は区別しない）<br>`false`：2 種類の 7 でもダブルにしない | `false` | 効く | `fever.trigger_sevens` |
+| `fever.double_all_nuki` | ダブルフィーバー（抜きドラを全部抜く）<br>FS §6「全 8 枚の抜きドラをすべて抜く」。`fever.trigger_nuki` が要る（`Rules::validate`）。フィーバーは `true`。2026-12-15 に足した（段 F1-4）。足す前の動作は `false` | 真偽値 | `true`：`kita.tiles` の牌を山にある枚数ぶん全部抜いていたらダブルフィーバー（フィーバーの牌では 1m 4・フィ萬 2・バ萬 2 の 8 枚）<br>`false`：全部抜いてもダブルにしない | `false` | 効く | `fever.trigger_nuki`<br>`kita.tiles` |
 
 ## I. 牌譜の公開範囲（`log_visibility`）
 

@@ -204,7 +204,10 @@ fn riichi_only_needs_every_reading_to_be_riichi_only() {
     assert_eq!(yaku(&h), vec![Yaku::Riichi, Yaku::Pinfu]);
     assert_eq!((h.han, h.points), (2, 4));
     // 7m を 7m と読むと立直だけ、9m と読むと純全帯么九（赤 7・虹 7 のドラを 0 翻にしたルール）→ 役満にならず、純全帯么九の読み方
-    let r = fever_with("[dora]\nred_seven_han = 0\nrainbow_seven_han = 0");
+    // 7 が 3 枚の立直はフィーバーになり、席 1 が手から選んで切れなくなる（段 F1-4）ので、7 での発動を外したルールで
+    let r = fever_with(
+        "[dora]\nred_seven_han = 0\nrainbow_seven_han = 0\n[fever]\ntrigger_sevens = 0\ndouble_both = false\ndouble_two_sevens = false",
+    );
     let h = second_turn_riichi_ron(r, "7mr 7mr 7mr 1p 2p 3p 1s 2s 3s 9p 9p 1s 1s", "1s");
     assert!(!yaku(&h).contains(&Yaku::RiichiOnly), "{:?}", yaku(&h));
     assert!(yaku(&h).contains(&Yaku::Junchan), "{:?}", yaku(&h));

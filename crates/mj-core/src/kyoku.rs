@@ -427,6 +427,15 @@ enum Phase {
     Done,
 }
 
+/// フィーバーの状態（段 F1-4、FS §6）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Fever {
+    /// フィーバーの人
+    pub seat: u8,
+    /// ダブルフィーバー（`fever.double_*`）
+    pub double: bool,
+}
+
 /// 局の状態。
 #[derive(Debug, Clone)]
 pub struct Kyoku {
@@ -468,6 +477,8 @@ pub struct Kyoku {
     options: Vec<(u8, Vec<Action>)>,
     decisions: Vec<Decision>,
     outcome: Option<KyokuOutcome>,
+    /// フィーバーの席（段 F1-4。`fever.*`）。立直の宣言牌が通った時に決まり、局の終わりまで続く
+    fever: Option<Fever>,
     chip_deltas: Vec<i32>,
     chip_items: Vec<ChipItem>,
 }
@@ -523,6 +534,7 @@ impl Kyoku {
             options: Vec::new(),
             decisions: Vec::new(),
             outcome: None,
+            fever: None,
             chip_deltas: vec![0; usize::from(n)],
             chip_items: Vec::new(),
             rules,
@@ -559,6 +571,11 @@ impl Kyoku {
 
     pub fn outcome(&self) -> Option<&KyokuOutcome> {
         self.outcome.as_ref()
+    }
+
+    /// フィーバーの状態（段 F1-4）。フィーバーでなければ `None`
+    pub fn fever(&self) -> Option<Fever> {
+        self.fever
     }
 
     pub fn is_done(&self) -> bool {
@@ -1123,9 +1140,9 @@ impl Kyoku {
                 kind,
                 actor,
                 tile,
+                riichi_pending,
                 houtei,
-                ..
-            } => self.respond_options(*kind, *actor, *tile, *houtei),
+            } => self.respond_options(*kind, *actor, *tile, *riichi_pending, *houtei),
             Phase::Done => Vec::new(),
         }
     }
@@ -1187,6 +1204,13 @@ impl Kyoku {
             return out;
         }
         let drawn = self.drawn.expect("drawn tile after tsumo");
+        // フィーバーの後、フィーバーの人でない席はツモ切りだけ（抜きドラの牌・白ポッチも。和了・立直・槓・抜きなし。Q-A10、FS §6）
+        if self.fever.is_some_and(|f| f.seat != actor) {
+            return vec![Action::Dahai {
+                tile: drawn,
+                tsumogiri: true,
+            }];
+        }
         let live = self.live();
         // ツモ和了
         if self
@@ -1336,14 +1360,21 @@ impl Kyoku {
         kind: RespondKind,
         actor: u8,
         tile: Tile,
+        riichi_pending: bool,
         houtei: bool,
     ) -> Vec<(u8, Vec<Action>)> {
         let rules = &self.rules;
         let mut out = Vec::new();
         let k = tile.kind();
         let ki = k.index();
+        // フィーバーになる立直の宣言牌は、ポン・大明槓・チーできない（ロンはできる。Q-A27 の B）
+        let fever_declaration = riichi_pending && self.fever_trigger(actor).is_some();
         for off in 1..self.n {
             let s = (actor + off) % self.n;
+            // フィーバーの後、フィーバーの人でない席は応じない（ロン・鳴きなし。Q-A10）
+            if self.fever.is_some_and(|f| f.seat != s) {
+                continue;
+            }
             let p = &self.players[usize::from(s)];
             let mut opts = Vec::new();
             // ロン
@@ -1375,6 +1406,7 @@ impl Kyoku {
                 self.suukaikan_pending && rules.draws.suukaikan && rules.draws.suukaikan_ron_only;
             if kind == RespondKind::Discard
                 && !suukaikan_discard
+                && !fever_declaration
                 && p.riichi.is_none()
                 && (!houtei || rules.calls.haitei_call)
                 && (self.live() > 0 || rules.calls.haitei_call)
@@ -1437,8 +1469,12 @@ impl Kyoku {
                 out.push((s, opts));
             }
         }
-        // 河底の打牌者のノーテン宣言
-        if kind == RespondKind::Discard && houtei && rules.draws.noten_declaration {
+        // 河底の打牌者のノーテン宣言（フィーバーの後はフィーバーの人だけ）
+        if kind == RespondKind::Discard
+            && houtei
+            && rules.draws.noten_declaration
+            && self.fever.is_none_or(|f| f.seat == actor)
+        {
             let p = &self.players[usize::from(actor)];
             if self.forms.is_tenpai(&p.c, p.melds.is_empty()) {
                 out.push((actor, vec![Action::DeclareTenpai, Action::DeclareNoten]));
@@ -1826,6 +1862,15 @@ impl Kyoku {
             RespondKind::Discard => {
                 if riichi_pending {
                     self.accept_riichi(actor);
+                    // 宣言牌が通ったら、その手でフィーバーの発動を数える（Q-A9。ロンされたら発動しない）
+                    if self.fever.is_none()
+                        && let Some(double) = self.fever_trigger(actor)
+                    {
+                        self.fever = Some(Fever {
+                            seat: actor,
+                            double,
+                        });
+                    }
                 }
                 // 打牌が通ったので、残っている後めくりのカンドラをめくる（ankan_immediate_after_pass）
                 self.flush_pending_dora();
@@ -1898,6 +1943,49 @@ impl Kyoku {
                 self.draw(actor, true, as_rinshan);
             }
         }
+    }
+
+    /// 立直した `seat` の今の手（宣言牌を切った後）でフィーバーが発動するか。発動するなら `Some(ダブルか)`（FS §6、Q-A9）。
+    /// A：手の中と暗槓の 7 の枚数（7m・7p・7s をまたぐ）。B：抜いた牌（手の中の牌は数えない）
+    fn fever_trigger(&self, seat: u8) -> Option<bool> {
+        let f = &self.rules.fever;
+        if !f.enabled() {
+            return None;
+        }
+        let p = &self.players[usize::from(seat)];
+        let sevens: Vec<u8> = [6usize, 15, 24]
+            .iter()
+            .map(|&i| {
+                let ankan = p
+                    .melds
+                    .iter()
+                    .filter(|m| m.kind == MeldKind::Ankan && m.tiles[0].kind().index() == i)
+                    .map(|m| m.tiles.len() as u8)
+                    .sum::<u8>();
+                p.c[i] + ankan
+            })
+            .collect();
+        let a = f.trigger_sevens > 0 && sevens.iter().sum::<u8>() >= f.trigger_sevens;
+        let b = !f.trigger_nuki.is_empty()
+            && f.trigger_nuki.iter().all(|x| {
+                let want = f.trigger_nuki.iter().filter(|y| *y == x).count();
+                usize::from(p.nuki[x.kind().index()]) >= want
+            });
+        if !(a || b) {
+            return None;
+        }
+        let two_sevens =
+            f.trigger_sevens > 0 && sevens.iter().filter(|&&n| n >= f.trigger_sevens).count() >= 2;
+        let set = crate::wall::tile_multiset(&self.rules.tiles);
+        let all_nuki = self.rules.kita.tiles.iter().all(|x| {
+            let k = x.kind();
+            usize::from(p.nuki[k.index()]) >= set.iter().filter(|t| t.kind() == k).count()
+        });
+        Some(
+            (f.double_both && a && b)
+                || (f.double_two_sevens && two_sevens)
+                || (f.double_all_nuki && b && all_nuki),
+        )
     }
 
     fn accept_riichi(&mut self, actor: u8) {
@@ -2270,7 +2358,12 @@ impl Kyoku {
         let tenpai: Vec<bool> = (0..self.n).map(|s| self.tenpai_for_draw(s)).collect();
         let mut deltas = vec![0i32; n];
         let nagashi: Vec<u8> = (0..self.n)
-            .filter(|&s| rules.draws.nagashi_mangan && self.players[usize::from(s)].nagashi)
+            // フィーバーの局は流しなし（Q-A24 (2) の B）
+            .filter(|&s| {
+                rules.draws.nagashi_mangan
+                    && self.fever.is_none()
+                    && self.players[usize::from(s)].nagashi
+            })
             .collect();
         let reason;
         if !nagashi.is_empty() {

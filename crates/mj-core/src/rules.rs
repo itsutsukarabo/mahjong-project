@@ -60,6 +60,9 @@ pub struct Rules {
     /// 2026-12-14 に足した（段 F1-3）。区画ごと足したので、ない牌譜はアリスなしとして読む（[`ADDED_KEYS`]）
     #[serde(default)]
     pub alice: AliceRules,
+    /// 2026-12-15 に足した（段 F1-4）。区画ごと足したので、ない牌譜はフィーバーなしとして読む（[`ADDED_KEYS`]）
+    #[serde(default)]
+    pub fever: FeverRules,
     pub log_visibility: LogVisibility,
     /// 2026-12-12 に足した（D-168）。区画ごと足したので、ない牌譜は持ち時間なしとして読む（[`ADDED_KEYS`]）
     #[serde(default)]
@@ -648,6 +651,12 @@ pub const ADDED_KEYS: &[(&str, &str)] = &[
     ("alice.hits_on_yakuman", "false"),
     ("points.ron_per_hit", "2"),
     ("points.tsumo_each_per_hit", "2"),
+    // 段 F1-4 の 1 つ目の区切り（2026-12-15）：フィーバーの発動
+    ("fever.trigger_sevens", "0"),
+    ("fever.trigger_nuki", "[]"),
+    ("fever.double_both", "false"),
+    ("fever.double_two_sevens", "false"),
+    ("fever.double_all_nuki", "false"),
     // 持ち時間（D-168、2026-12-12）。3 つとも足す前の値なら、牌譜には `time` の区画も書かない
     ("time.enabled", "false"),
     ("time.per_action", "0.0"),
@@ -927,6 +936,43 @@ impl Default for AliceRules {
     }
 }
 
+/// フィーバー（立直が成り立った時に手の 7 か抜いた牌で発動し、ほかの席はツモ切りだけになる。FS §6）。段 F1-4 で足した区画。
+/// `trigger_sevens = 0` で `trigger_nuki` が空なら発動しない（今の動作）
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct FeverRules {
+    /// A：立直が成り立った時の手（宣言牌を切った後の 13 枚 ＋ 暗槓）の 7 の枚数（種類・赤・虹を問わない）がこれ以上で発動。0 なら A はない
+    pub trigger_sevens: u8,
+    /// B：抜いた牌がこの牌をすべて含む（同じ牌は枚数ぶん）と発動。空なら B はない。手の中の牌は数えない
+    pub trigger_nuki: Vec<KitaTile>,
+    /// ダブルフィーバー：A と B の両方を満たす
+    pub double_both: bool,
+    /// ダブルフィーバー：違う種類の 7 をそれぞれ `trigger_sevens` 枚以上（2 種類以上）
+    pub double_two_sevens: bool,
+    /// ダブルフィーバー：`kita.tiles` の牌を山にある枚数ぶん全部抜いた
+    pub double_all_nuki: bool,
+}
+
+impl Default for FeverRules {
+    /// 今の動作（フィーバーなし）
+    fn default() -> Self {
+        FeverRules {
+            trigger_sevens: 0,
+            trigger_nuki: Vec::new(),
+            double_both: false,
+            double_two_sevens: false,
+            double_all_nuki: false,
+        }
+    }
+}
+
+impl FeverRules {
+    /// 発動の条件があるか
+    pub fn enabled(&self) -> bool {
+        self.trigger_sevens > 0 || !self.trigger_nuki.is_empty()
+    }
+}
+
 rule_enum! {
     /// アリスの判定の種類（ヒットの判定 _ 転落の判定）
     AliceMode {
@@ -1112,6 +1158,43 @@ impl Rules {
         }
         if self.alice.enabled && self.points.scoring != Scoring::HanLinear {
             errs.push("alice.enabled needs points.scoring han_linear".into());
+        }
+        // 段 F1-4：抜いた牌で発動するのは、抜きドラの牌（`kita.tiles`）を、山にある枚数までだけ
+        let fv = &self.fever;
+        if !fv.trigger_nuki.is_empty() {
+            if self.kita.mode != KitaMode::Nukidora {
+                errs.push("fever.trigger_nuki needs kita.mode nukidora".into());
+            }
+            let set = crate::wall::tile_multiset(t);
+            for x in &fv.trigger_nuki {
+                if !self.kita.tiles.contains(x) {
+                    errs.push(format!(
+                        "fever.trigger_nuki {} must be in kita.tiles",
+                        x.as_str()
+                    ));
+                }
+                let want = fv.trigger_nuki.iter().filter(|y| *y == x).count();
+                if want > set.iter().filter(|u| u.kind() == x.kind()).count() {
+                    errs.push(format!(
+                        "fever.trigger_nuki has more {} than the tile set",
+                        x.as_str()
+                    ));
+                }
+            }
+        }
+        if !fv.enabled() && (fv.double_both || fv.double_two_sevens || fv.double_all_nuki) {
+            errs.push("fever.double_* needs fever.trigger_sevens or fever.trigger_nuki".into());
+        }
+        if fv.double_both && (fv.trigger_sevens == 0 || fv.trigger_nuki.is_empty()) {
+            errs.push(
+                "fever.double_both needs both fever.trigger_sevens and fever.trigger_nuki".into(),
+            );
+        }
+        if fv.double_two_sevens && fv.trigger_sevens == 0 {
+            errs.push("fever.double_two_sevens needs fever.trigger_sevens".into());
+        }
+        if fv.double_all_nuki && fv.trigger_nuki.is_empty() {
+            errs.push("fever.double_all_nuki needs fever.trigger_nuki".into());
         }
         let ex = &self.yaku.extra_yakuman;
         if ex.iter().enumerate().any(|(i, x)| ex[..i].contains(x)) {

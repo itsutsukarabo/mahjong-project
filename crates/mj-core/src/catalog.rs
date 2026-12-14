@@ -132,6 +132,10 @@ pub const SECTIONS: &[Section] = &[
         title: "H''. アリス／チューリップ（`alice`、段 F1-3）",
     },
     Section {
+        prefix: "fever",
+        title: "H'''. フィーバー（`fever`、段 F1-4）",
+    },
+    Section {
         prefix: "log_visibility",
         title: "I. 牌譜の公開範囲（`log_visibility`）",
     },
@@ -1714,6 +1718,70 @@ pub const CATALOG: &[Item] = &[
         desc: "Q-A18。リーチのみの出和了（`yaku.riichi_only_ron_yakuman`）は、ヒットが 1 以上なら役満でなくなり立直 1 翻（昇格なし）になる（FS §3）ので、このキーに関係しない。フィーバーは `true`。2026-12-14 に足した（段 F1-3）。足す前の動作は `false`（アリスがない）",
         default: "false",
         related: &["alice.enabled", "yaku.riichi_only_ron_yakuman"],
+        play: true,
+    },
+    // ---- H'''. fever
+    Item {
+        key: "fever.trigger_sevens",
+        title: "フィーバーの発動（7 の枚数）",
+        kind: int(0, 14, "枚"),
+        desc: "FS §6 の A、Q-A9。立直が成り立った時（宣言牌が通った時）の手（宣言牌を切った後の 13 枚 ＋ 暗槓の牌）の 7 の枚数（7m・7p・7s をまたいで数え、赤・虹・ふつうを問わない）がこの枚数以上ならフィーバー。フィーバーになる立直の宣言牌はポン・大明槓できない（ロンはできる。Q-A27 の B）。フィーバーの後、ほかの席はツモ切りだけ（和了・鳴き・立直・槓・抜きなし。Q-A10）、その局は流しなし（Q-A24）。0 なら 7 では発動しない。フィーバーは 3。2026-12-15 に足した（段 F1-4）。足す前の動作は 0",
+        default: "0",
+        related: &[
+            "fever.trigger_nuki",
+            "fever.double_two_sevens",
+            "fever.double_both",
+        ],
+        play: true,
+    },
+    Item {
+        key: "fever.trigger_nuki",
+        title: "フィーバーの発動（抜いた牌）",
+        kind: Kind::EnumSet(KitaTile::VALUES),
+        desc: "FS §6 の B。立直が成り立った時に、その人が抜いた牌がこの牌をすべて含めばフィーバー（同じ牌を 2 つ書けば 2 枚。手の中の牌は数えない）。牌は `kita.tiles` の牌だけ（`Rules::validate`）。発動の後は `fever.trigger_sevens` と同じ。空なら抜いた牌では発動しない。フィーバーは `[\"1m\", \"1m\", \"3m\", \"5m\"]`（1m 2 枚 ＋ フィ萬 ＋ バ萬）。2026-12-15 に足した（段 F1-4）。足す前の動作は `[]`",
+        default: "[]",
+        related: &[
+            "kita.tiles",
+            "fever.trigger_sevens",
+            "fever.double_all_nuki",
+            "fever.double_both",
+        ],
+        play: true,
+    },
+    Item {
+        key: "fever.double_both",
+        title: "ダブルフィーバー（7 と抜いた牌の両方）",
+        kind: b(
+            "`fever.trigger_sevens` と `fever.trigger_nuki` の条件を両方満たしたらダブルフィーバー",
+            "両方満たしてもダブルにしない",
+        ),
+        desc: "FS §6。発動の条件の両方のキーが要る（`Rules::validate`）。フィーバーは `true`。2026-12-15 に足した（段 F1-4）。足す前の動作は `false`",
+        default: "false",
+        related: &["fever.trigger_sevens", "fever.trigger_nuki"],
+        play: true,
+    },
+    Item {
+        key: "fever.double_two_sevens",
+        title: "ダブルフィーバー（2 種類の 7）",
+        kind: b(
+            "7m・7p・7s のうち 2 種類以上が、それぞれ `fever.trigger_sevens` 枚以上ならダブルフィーバー（赤・虹は区別しない）",
+            "2 種類の 7 でもダブルにしない",
+        ),
+        desc: "FS §6「異なる種類の 7 をそれぞれ 3 枚以上」、Q-B9。`fever.trigger_sevens` が要る（`Rules::validate`）。フィーバーは `true`。2026-12-15 に足した（段 F1-4）。足す前の動作は `false`",
+        default: "false",
+        related: &["fever.trigger_sevens"],
+        play: true,
+    },
+    Item {
+        key: "fever.double_all_nuki",
+        title: "ダブルフィーバー（抜きドラを全部抜く）",
+        kind: b(
+            "`kita.tiles` の牌を山にある枚数ぶん全部抜いていたらダブルフィーバー（フィーバーの牌では 1m 4・フィ萬 2・バ萬 2 の 8 枚）",
+            "全部抜いてもダブルにしない",
+        ),
+        desc: "FS §6「全 8 枚の抜きドラをすべて抜く」。`fever.trigger_nuki` が要る（`Rules::validate`）。フィーバーは `true`。2026-12-15 に足した（段 F1-4）。足す前の動作は `false`",
+        default: "false",
+        related: &["fever.trigger_nuki", "kita.tiles"],
         play: true,
     },
     // ---- I. log_visibility

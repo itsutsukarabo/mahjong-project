@@ -34,11 +34,16 @@ def test_rules_ext_is_separate_from_policy():
                         "alice.enabled", *["alice.mode_pocchi_ippatsu_tsumo"] * 3, *["alice.mode_ippatsu_tsumo"] * 3,
                         *["alice.mode_other"] * 3, *["alice.fall_start"] * 2,
                         # 同じく 2 つ目：役満のヒット
-                        "alice.hits_on_yakuman"]
+                        "alice.hits_on_yakuman",
+                        # 2026-12-15（段 F1-4 の 1 つ目）：フィーバーの発動（7 の枚数、抜いた牌 N・1m・3m・5m の集合）とダブルの 3 つが末尾に
+                        "fever.trigger_sevens", *["fever.trigger_nuki"] * 4, "fever.double_both", "fever.double_two_sevens",
+                        "fever.double_all_nuki"]
         ext = list(env.rules_ext)
-        assert len(ext) == len(keys) == 73
+        assert len(ext) == len(keys) == 81
         # アリスなし。判定の種類の既定は tulip_tulip（3 つ目）・tulip_alice（2 つ目）・alice_alice（1 つ目）、転落は rainbow_count（1 つ目）
         assert ext[60:73] == [0.0] + [0.0, 0.0, 1.0] + [0.0, 1.0, 0.0] + [1.0, 0.0, 0.0] + [1.0, 0.0] + [0.0]
+        # フィーバーなし
+        assert ext[73:81] == [0.0] * 8
         # 点数の方式 fu_han・レーキ none は one-hot の 1 つ目
         assert ext[0:2] == [1.0, 0.0] and ext[keys.index("rake.mode"):][:2] == [1.0, 0.0]
         assert ext[7:42] == [0.0] * 8 + [0.0] * 5 + [1.0, 0.0, 0.0, 1.0, 0.0, 0.0] + [0.0] * 3 + [0.0, 1.0] + [1.0, 0.0, 0.0, 0.0] + [1.0, 0.0] + [1.0, 0.0] + [1.0, 0.0] + [0.0]
