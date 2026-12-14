@@ -209,16 +209,34 @@ test("pause: Esc cancels a mode first, then pauses; the table is covered and not
   expect(errors).toEqual([]);
 });
 
+// 測る値は PC の混み具合で変わるので、決まった上限（「1100 ms より短い」など）とは比べない。比べるのは、同じページの時計で測った値の差だけ：
+// 止めずに押すまでの時間（描いた時 → 押した後）から、止めていた長さ（必ず 1200 ms 以上：止めてから戻すまでにテストが 1200 ms 待つ）を引いたものより、記録の screen_ms が長くないこと。
+// 局を進める側の時間（side_ms・pause_ms）の引き算は、偽の時計で game-loop.test.ts の「pause」で確かめる（ここでは、止めた判断にだけ pause_ms が付くことを見る）
 test("pause in the opponents' turn: the game does not go on until going back; the time paused is taken out of the record (pause_ms)", async ({ page }) => {
   const s = scenario("kita_drawn");
+  // 描くたびの時刻（ページの時計）を覚える：選択肢を描いた時刻（記録の数え始め）は、最後に描いた時より後
+  await page.addInitScript(() => {
+    const w = window as unknown as { __g?: unknown; __drawAt?: number };
+    Object.defineProperty(window, "__game", {
+      configurable: true,
+      get: () => w.__g,
+      set: (v: { onDraw?: () => void }) => {
+        v.onDraw = () => (w.__drawAt = performance.now());
+        w.__g = v;
+      },
+    });
+  });
   const errors = await open(page, `autostart=1&seed=${s.seed}&seat=${s.seat}&botdelay=600&anim=0&hideseed=1`);
+  const PAUSE = 1200;
   // 判断を描いてから 0.3 秒で止め、1.2 秒止めて、戻ってから答える
   await ready(page);
+  const drawnAt = await page.evaluate(() => (window as unknown as { __drawAt: number }).__drawAt);
   await page.waitForTimeout(300);
   await page.locator("#settings").click();
-  await page.waitForTimeout(1200);
+  await page.waitForTimeout(PAUSE);
   await page.locator("#menuClose").click();
   await perform(page, s.actions[0]!);
+  const sentBy = await page.evaluate(() => performance.now());
   // 相手の番で止める：局は進まない
   await ready(page);
   await perform(page, s.actions[1]!);
@@ -235,11 +253,12 @@ test("pause in the opponents' turn: the game does not go on until going back; th
   await page.waitForFunction(() => window.__game.over());
   const rows = (await page.evaluate(() => window.__game.timingLog())).trim().split("\n").map((l) => JSON.parse(l) as Record<string, number | string | null>);
   const mine = rows.filter((r) => r.by === "human");
-  expect(mine[0]!.pause_ms as number).toBeGreaterThanOrEqual(1100);
-  // 画面の時間も局を進める側の時間も、止めた分を引いてある（止めた 1.2 秒より短い）
-  expect(mine[0]!.screen_ms as number).toBeLessThan(1100);
-  expect(mine[0]!.side_ms as number).toBeLessThan(1100);
-  for (const r of mine.slice(1)) expect(r.pause_ms as number).toBeLessThan(50);
+  // 画面の時間は止めた分を引いてある：押すまでの時間の上限から、止めた長さ（1200 ms 以上）を引いたものより長くない（引かなければ 1200 ms ほど長くなる）
+  expect(mine[0]!.screen_ms as number).toBeLessThanOrEqual(sentBy - drawnAt - PAUSE);
+  expect(mine[0]!.screen_ms as number).toBeGreaterThan(0);
+  // 局を進める側の記録：止めた判断にだけ止めた長さが付き、ほかの判断は 0（相手の番で止めた分は、人の判断に入らない）
+  expect(mine[0]!.pause_ms as number).toBeGreaterThan(0);
+  for (const r of mine.slice(1)) expect(r.pause_ms).toBe(0);
   expect(errors).toEqual([]);
 });
 
