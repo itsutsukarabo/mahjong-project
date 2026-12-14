@@ -796,3 +796,36 @@ D-171 のとおり。考え方：抜き牌はなかった牌とみなし、補�
 
 - 1〜9 は §2 の表どおりの予定の値で、テストの値に入れていなかったもの（F1-0〜F1-3 で、それぞれの段のキーだけを入れてきたため）。テストの値に入れると、天鳳三麻の値で数えた今のテストの期待値が変わるものがある（2・3・4・6・8）
 - 6 は値を入れる前に答えが要る：(a) 四暗刻とほかの役満が重なったら 40 翻（四暗刻を 30 にするのは、役満が四暗刻だけのとき）、(b) 倍数の一番大きいもの 1 つ（今のエンジン。同じ倍数のときの選び方を決める）
+- **決定（オーナー 2026-12-15）**：1〜9 は全部テストの値に入れる。2 は `riichi.min_points = 0` も一緒に。6 は (a)（Q-A30）。5 は 13 翻以上の点と牌譜の `limit` を測ってテストにする。入れた記録は 14.9
+- 5 の訂正（実測、14.9）：上の表の「13 翻以上の和了の牌譜の `limit` が `kazoe_yakuman` になる」は誤り。`han_linear` では `finish` が数え役満を見る前に返すので、`limit` は `none`・役満 0 のまま。点も `kazoe_yakuman` の値で変わらない
+
+### 14.9 洗い直しの 1〜9 を入れた記録（2026-12-15）
+テストのフィーバーの値（`crates/mj-core/tests/common/fever.rs`）に足した値：`table.length = "single"`、`points.starting = 0`・`returning = 0`・`uma = [0, 0, 0]`・`kazoe_yakuman = false`、`riichi.min_points = 0`・`furiten_riichi = false`・`requires_draw = false`、`kita.north_as_meld = "yakuhai"`、`yakuman.composite = false`・`pao = [daisangen, daisuushii, suukantsu]`、`time.enabled = true`・`per_action = 3.0`・`reserve = 20.0`。
+手で組む局（`Setup::kyoku`）の持ち点も、35000 からルールの `points.starting`（0）にした。
+
+エンジンの直し：`yakuman.composite = false` で役満を 1 つだけ残すとき、倍数が同じなら翻の大きい方を残す（`yaku.rs` の `Ctx::evaluate`。Q-A30 の A）。`fu_han` では点が倍数で決まるので、天鳳三麻・雀魂三麻（どちらも `composite = true`）は通る道も変わらない。
+
+期待値が変わったテスト（手で数え直し、数え方は注に書いた）：
+| テスト | 前 | 後 | 数え方 |
+|---|---|---|---|
+| `engine_win_pays_rake_and_writes_han_linear_fields`（`f12_score.rs`） | 持ち点 [35009, 34995, 34995]、合計 ＋ レーキ ＝ 105000 | [9, −5, −5]、合計 ＋ レーキ ＝ 0 | 持ち点 0 から：受け取り 2 × 5 − レーキ 1 ＝ 9、払い −5・−5 |
+| `fever_nagashi_yakuman_pays_40_from_each_and_counts_7m_as_a_terminal`（`f12_nagashi.rs`） | [34960, 34960, 35076] | [−40, −40, 76] | 持ち点 0 から：−40・−40・80 − レーキ 4 |
+| `fever_selfplay_keeps_the_tiles_and_has_no_abortive_draw`（`f11c_kan_draws.rs`） | 半荘 60 対局：抜き [1641, 867, 830]・カン 270・和了 28 | 1 局戦 300 対局：抜き [868, 441, 456]・カン 136・和了 12 | 1 対局が 1 局になり、60 対局では和了 3 で下限（10）を割ったので対局を増やした |
+
+表で期待値が変わると見込んだ 3・4・6・8 は、今までのテストでは変わらなかった（フリテンの立直・北の刻子・役満の重なり・海底の立直を通るテストがなかった）。それぞれ新しいテストで確かめる。
+新しいテスト：
+- `f14_values.rs`：`fever_values_follow_the_plan`（1〜9 の値）、`one_game_is_one_hand`（20 対局とも 1 局）、`zero_points_can_riichi_but_not_in_furiten`（持ち点 0 の立直、自分の捨て牌の待ちでは立直できない、`min_points = 1000` なら持ち点 0 で立直できない）、`riichi_on_the_last_draw`（海底のツモで立直できる）、`suukantsu_is_paid_by_the_feeder`（4 つ目の槓を大明槓させた席の包）、`tenhou_and_mjsoul_values_are_as_before`
+- `f12_score.rs`：`yakuman_do_not_add_up_and_suuankou_with_another_is_40`（四暗刻だけ 30、＋字一色 40、＋大三元 40、単騎 40、天鳳三麻は 2 つ重なって基本点 16000）、`thirteen_han_is_counted_as_han_with_or_without_kazoe`（14 翻のロン：翻 14・点 28・`limit` none・役満 0。`kazoe_yakuman` が true でも同じ）、`north_triplet_is_yakuhai_for_every_seat`（南家の北の暗刻：役牌 1 翻 → 10 翻に昇格 → 20 点）
+
+わざと元の値に戻したとき落ちるテスト（`cargo test -p mj-core`、1 つずつ戻して実測）：
+| 戻した値 | 落ちたテスト |
+|---|---|
+| `length = "hanchan"` | `fever_values_follow_the_plan`、`one_game_is_one_hand` |
+| `min_points = 1000` | 17 本（立直する局のテストすべて。`fever_selfplay_keeps_the_tiles_and_has_no_abortive_draw` も） |
+| `starting = 35000` | 4 本（上の表の 2 本、`fever_values_follow_the_plan`、`zero_points_can_riichi_but_not_in_furiten`） |
+| `furiten_riichi = true`・`requires_draw = true`・`time.enabled = false` | `fever_values_follow_the_plan`（動きのテストは両方の値をそれぞれ書いて回すので、値の確かめで落ちる） |
+| `north_as_meld = "otakaze"` | `north_triplet_is_yakuhai_for_every_seat`、`fever_values_follow_the_plan` |
+| `kazoe_yakuman = true` | `thirteen_han_is_counted_as_han_with_or_without_kazoe`（最後の値の確かめ）、`fever_values_follow_the_plan`。点・`limit` は変わらない |
+| `composite = true` | `yakuman_do_not_add_up_and_suuankou_with_another_is_40`、`fever_values_follow_the_plan` |
+| `pao` から四槓子を除く | `suukantsu_is_paid_by_the_feeder`、`fever_values_follow_the_plan` |
+| エンジンの直しを戻す（倍数だけで選ぶ） | `yakuman_do_not_add_up_and_suuankou_with_another_is_40` |
