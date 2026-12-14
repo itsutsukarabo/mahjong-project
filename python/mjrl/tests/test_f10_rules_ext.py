@@ -27,9 +27,14 @@ def test_rules_ext_is_separate_from_policy():
                         # 同じく、混全帯么九・純全帯么九・混老頭の翻（門前・副露）と足した役満 4 つが yaku の位置に
                         "yaku.han.chanta_closed", "yaku.han.chanta_open", "yaku.han.junchan_closed", "yaku.han.junchan_open",
                         "yaku.han.honroutou_closed", "yaku.han.honroutou_open", *["yaku.extra_yakuman"] * 4,
-                        "yaku.riichi_only_ron_yakuman", "yakuman.han_value", "yakuman.suuankou_han", *["rake.mode"] * 2, "rake.min", "rake.unit", "rake.max"]
+                        "yaku.riichi_only_ron_yakuman", "yakuman.han_value", "yakuman.suuankou_han", *["rake.mode"] * 2, "rake.min", "rake.unit", "rake.max",
+                        # 2026-12-14（段 F1-3 の 1 つ目）：アリス（真偽）、判定の種類 3 つ（各 3 値）、転落カウントの初期値（2 値）が末尾に
+                        "alice.enabled", *["alice.mode_pocchi_ippatsu_tsumo"] * 3, *["alice.mode_ippatsu_tsumo"] * 3,
+                        *["alice.mode_other"] * 3, *["alice.fall_start"] * 2]
         ext = list(env.rules_ext)
-        assert len(ext) == len(keys) == 58
+        assert len(ext) == len(keys) == 70
+        # アリスなし。判定の種類の既定は tulip_tulip（3 つ目）・tulip_alice（2 つ目）・alice_alice（1 つ目）、転落は rainbow_count（1 つ目）
+        assert ext[58:70] == [0.0] + [0.0, 0.0, 1.0] + [0.0, 1.0, 0.0] + [1.0, 0.0, 0.0] + [1.0, 0.0]
         # 点数の方式 fu_han・レーキ none は one-hot の 1 つ目
         assert ext[0:2] == [1.0, 0.0] and ext[keys.index("rake.mode"):][:2] == [1.0, 0.0]
         assert ext[5:40] == [0.0] * 8 + [0.0] * 5 + [1.0, 0.0, 0.0, 1.0, 0.0, 0.0] + [0.0] * 3 + [0.0, 1.0] + [1.0, 0.0, 0.0, 0.0] + [1.0, 0.0] + [1.0, 0.0] + [1.0, 0.0] + [0.0]

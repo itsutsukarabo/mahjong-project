@@ -39,7 +39,7 @@ impl FixedRinshan {
         (top >= drawn).then_some((top, top + 1))
     }
 
-    /// アリスで `m` 回目（0 始まり）にめくる牌の `pile` の位置（槓が `kans` 回のとき、列 c(kans + m) の上段。`alice.start = "after_kan_dora"`）
+    /// アリスで `m` 回目（0 始まり）にめくる牌の `pile` の位置（カンドラの列を `kans` 列外したとき、列 c(kans + m) の上段。めくり始めはいつもカンドラの表示牌の左。Q-A3、オーナー 2026-12-14）
     pub fn alice_index(&self, kans: usize, m: usize) -> Option<usize> {
         self.pile_len.checked_sub(2 + 2 * (kans + m))
     }

@@ -128,6 +128,10 @@ pub const SECTIONS: &[Section] = &[
         title: "H'. レーキ（`rake`、段 F1-2）",
     },
     Section {
+        prefix: "alice",
+        title: "H''. アリス／チューリップ（`alice`、段 F1-3）",
+    },
+    Section {
         prefix: "log_visibility",
         title: "I. 牌譜の公開範囲（`log_visibility`）",
     },
@@ -1628,6 +1632,60 @@ pub const CATALOG: &[Item] = &[
         related: &["rake.mode"],
         play: true,
     },
+    // ---- H''. alice
+    Item {
+        key: "alice.enabled",
+        title: "アリス／チューリップ",
+        kind: b(
+            "立直した人の和了（ロン・ツモ。ダブロンは 2 人とも同じ位置から）で、裏ドラの後に、カンドラの表示牌の左の列（槓がなければドラ表示牌の隣）の上段から順にツモ山をめくり、和了した手牌（手の中の牌・和了牌・暗槓・抜きドラ）と比べてヒットを数える。めくれるのはまだツモっていない列の上段だけ。めくった牌は動かさない",
+            "アリスなし",
+        ),
+        desc: "FS §4、FA、Q-A3〜A6・A25・B9。判定は `alice.mode_*`、終わり方は `alice.fall_start`。1 枚ごとにヒットを足し、転落の判定で外れたら転落カウントを 1 減らし、−1 になったら（またはめくれる牌が尽きたら）終わり。`wall.layout = \"fixed_rinshan\"` と `points.scoring = \"han_linear\"` のときだけ（`Rules::validate`）。フィーバーは `true`。2026-12-14 に足した（段 F1-3）。足す前の動作は `false`",
+        default: "false",
+        related: &[
+            "alice.mode_pocchi_ippatsu_tsumo",
+            "alice.mode_ippatsu_tsumo",
+            "alice.mode_other",
+            "alice.fall_start",
+        ],
+        play: true,
+    },
+    Item {
+        key: "alice.mode_pocchi_ippatsu_tsumo",
+        title: "白ポッチの一発ツモのアリスの判定",
+        kind: Kind::Enum(AliceMode::VALUES),
+        desc: "パターン A（FS §4）。アリス：めくった牌と同じ牌の枚数（赤・虹・白ポッチは区別しない。フィ萬かバ萬がめくれたら手のフィ萬とバ萬の両方）。チューリップ：同じ種類で ±1（めくった牌も含む。数牌は 1 と 9 がつながる、東南西北・白發中の輪。`tiles.manzu = \"ones_sevens_fi_ba\"` なら、どの萬子がめくれても手の萬子全部）。フィーバーは `tulip_tulip`。2026-12-14 に足した（段 F1-3）",
+        default: "\"tulip_tulip\"",
+        related: &["alice.enabled"],
+        play: true,
+    },
+    Item {
+        key: "alice.mode_ippatsu_tsumo",
+        title: "一発ツモのアリスの判定",
+        kind: Kind::Enum(AliceMode::VALUES),
+        desc: "パターン B（白ポッチ以外の一発ツモ。FS §4）。値の意味は `alice.mode_pocchi_ippatsu_tsumo`。フィーバーは `tulip_alice`。2026-12-14 に足した（段 F1-3）",
+        default: "\"tulip_alice\"",
+        related: &["alice.enabled"],
+        play: true,
+    },
+    Item {
+        key: "alice.mode_other",
+        title: "そのほかの立直の和了のアリスの判定",
+        kind: Kind::Enum(AliceMode::VALUES),
+        desc: "パターン C（ロン・一発でないツモ。FS §4）。値の意味は `alice.mode_pocchi_ippatsu_tsumo`。フィーバーは `alice_alice`。2026-12-14 に足した（段 F1-3）",
+        default: "\"alice_alice\"",
+        related: &["alice.enabled"],
+        play: true,
+    },
+    Item {
+        key: "alice.fall_start",
+        title: "転落カウントの初期値",
+        kind: Kind::Enum(AliceFallStart::VALUES),
+        desc: "FS §4「アガリ時の手牌（抜きドラ含む）にある虹ドラの枚数からスタート」。暗槓の虹 7 も数える（Q-A25 の A）。フィーバーは `rainbow_count`。2026-12-14 に足した（段 F1-3）",
+        default: "\"rainbow_count\"",
+        related: &["alice.enabled"],
+        play: true,
+    },
     // ---- I. log_visibility
     Item {
         key: "log_visibility.ankan",
@@ -1885,6 +1943,12 @@ mod tests {
         check(PaoYaku::ALL, PaoYaku::VALUES, PaoYaku::as_str);
         check(Scoring::ALL, Scoring::VALUES, Scoring::as_str);
         check(RakeMode::ALL, RakeMode::VALUES, RakeMode::as_str);
+        check(AliceMode::ALL, AliceMode::VALUES, AliceMode::as_str);
+        check(
+            AliceFallStart::ALL,
+            AliceFallStart::VALUES,
+            AliceFallStart::as_str,
+        );
         check(
             NagashiValue::ALL,
             NagashiValue::VALUES,

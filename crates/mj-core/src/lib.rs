@@ -5,6 +5,7 @@
 
 pub mod action;
 pub mod agari;
+pub mod alice;
 pub mod catalog;
 pub mod event;
 pub mod game;

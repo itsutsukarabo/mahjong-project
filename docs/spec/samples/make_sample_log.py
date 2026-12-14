@@ -71,6 +71,8 @@ ADDED_KEYS = [("calls.kan_on_haitei", False), ("kita.on_haitei", False), ("kita.
               ("yakuman.han_value", 40), ("yakuman.suuankou_han", 30), ("yaku.riichi_only_ron_yakuman", False),
               ("rake.mode", "none"), ("rake.min", 1), ("rake.unit", 10), ("rake.max", 4),
               ("draws.nagashi_value", "mangan"),
+              ("alice.enabled", False), ("alice.mode_pocchi_ippatsu_tsumo", "tulip_tulip"), ("alice.mode_ippatsu_tsumo", "tulip_alice"),
+              ("alice.mode_other", "alice_alice"), ("alice.fall_start", "rainbow_count"),
               # 持ち時間（D-168、2026-12-12）
               ("time.enabled", False), ("time.per_action", 0.0), ("time.reserve", 0.0)]
 

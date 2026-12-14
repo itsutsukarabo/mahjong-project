@@ -270,6 +270,11 @@
 | `rake.min` | `1` | 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2） | `1` | 本PJ（同じ） |
 | `rake.unit` | `10` | 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2） | `10` | 本PJ（同じ） |
 | `rake.max` | `4` | 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2） | `4` | 本PJ（同じ） |
+| `alice.enabled` | `false` | 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-3） | `false` | 本PJ（同じ） |
+| `alice.mode_pocchi_ippatsu_tsumo` | `"tulip_tulip"` | 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-3） | `"tulip_tulip"` | 本PJ（同じ） |
+| `alice.mode_ippatsu_tsumo` | `"tulip_alice"` | 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-3） | `"tulip_alice"` | 本PJ（同じ） |
+| `alice.mode_other` | `"alice_alice"` | 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-3） | `"alice_alice"` | 本PJ（同じ） |
+| `alice.fall_start` | `"rainbow_count"` | 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-3） | `"rainbow_count"` | 本PJ（同じ） |
 
 ### I. 牌譜の公開範囲（`log_visibility`）
 

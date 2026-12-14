@@ -42,8 +42,18 @@ all_ron = false
 /// フィーバーの牌（112 枚）と予定の値
 pub fn fever() -> Rules {
     let r = presets::with(&presets::tenhou_sanma(), FEVER_VALUES_TILES);
-    presets::with(&r, FEVER_VALUES)
+    presets::with(&presets::with(&r, FEVER_VALUES), FEVER_ALICE)
 }
+
+/// アリス（段 F1-3。`fixed_rinshan` と `han_linear` の後に入れる：`Rules::validate`）
+const FEVER_ALICE: &str = "
+[alice]
+enabled = true
+mode_pocchi_ippatsu_tsumo = 'tulip_tulip'
+mode_ippatsu_tsumo = 'tulip_alice'
+mode_other = 'alice_alice'
+fall_start = 'rainbow_count'
+";
 
 /// 牌（抜きドラの牌は、萬子の値と一緒に決める）
 const FEVER_VALUES_TILES: &str = "

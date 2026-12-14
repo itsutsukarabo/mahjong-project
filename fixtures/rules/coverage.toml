@@ -868,6 +868,71 @@ value = "*"
 tests = ["mj-core::chip_point_value"]
 
 [[case]]
+key = "alice.enabled"
+value = "false"
+tests = ["mj-core::tenhou_has_no_alice", "mj-core::alice_needs_fixed_rinshan_and_han_linear"]
+
+[[case]]
+key = "alice.enabled"
+value = "true"
+tests = ["mj-core::alice_needs_fixed_rinshan_and_han_linear", "mj-core::alice_runs_follow_the_mode_and_the_fall_count"]
+
+[[case]]
+key = "alice.mode_pocchi_ippatsu_tsumo"
+value = "alice_alice"
+tests = ["mj-core::alice_runs_follow_the_mode_and_the_fall_count", "mj-core::mode_follows_the_win"]
+
+[[case]]
+key = "alice.mode_pocchi_ippatsu_tsumo"
+value = "tulip_alice"
+tests = ["mj-core::alice_runs_follow_the_mode_and_the_fall_count", "mj-core::mode_follows_the_win"]
+
+[[case]]
+key = "alice.mode_pocchi_ippatsu_tsumo"
+value = "tulip_tulip"
+tests = ["mj-core::alice_runs_follow_the_mode_and_the_fall_count", "mj-core::mode_follows_the_win"]
+
+[[case]]
+key = "alice.mode_ippatsu_tsumo"
+value = "alice_alice"
+tests = ["mj-core::alice_runs_follow_the_mode_and_the_fall_count", "mj-core::mode_follows_the_win"]
+
+[[case]]
+key = "alice.mode_ippatsu_tsumo"
+value = "tulip_alice"
+tests = ["mj-core::alice_runs_follow_the_mode_and_the_fall_count", "mj-core::mode_follows_the_win"]
+
+[[case]]
+key = "alice.mode_ippatsu_tsumo"
+value = "tulip_tulip"
+tests = ["mj-core::alice_runs_follow_the_mode_and_the_fall_count", "mj-core::mode_follows_the_win"]
+
+[[case]]
+key = "alice.mode_other"
+value = "alice_alice"
+tests = ["mj-core::alice_runs_follow_the_mode_and_the_fall_count", "mj-core::mode_follows_the_win"]
+
+[[case]]
+key = "alice.mode_other"
+value = "tulip_alice"
+tests = ["mj-core::alice_runs_follow_the_mode_and_the_fall_count", "mj-core::mode_follows_the_win"]
+
+[[case]]
+key = "alice.mode_other"
+value = "tulip_tulip"
+tests = ["mj-core::alice_runs_follow_the_mode_and_the_fall_count", "mj-core::mode_follows_the_win"]
+
+[[case]]
+key = "alice.fall_start"
+value = "rainbow_count"
+tests = ["mj-core::alice_runs_follow_the_mode_and_the_fall_count", "mj-core::fall_start_counts_rainbows_in_ankan_and_the_win_tile"]
+
+[[case]]
+key = "alice.fall_start"
+value = "zero"
+tests = ["mj-core::alice_runs_follow_the_mode_and_the_fall_count", "mj-core::fall_start_counts_rainbows_in_ankan_and_the_win_tile"]
+
+[[case]]
 key = "log_visibility.ankan"
 value = "open"
 tests = ["mj-log::log_visibility_ankan_open_and_closed"]

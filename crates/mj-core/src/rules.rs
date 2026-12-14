@@ -57,6 +57,9 @@ pub struct Rules {
     /// 2026-12-14 に足した（段 F1-2）。区画ごと足したので、ない牌譜はレーキなしとして読む（[`ADDED_KEYS`]）
     #[serde(default)]
     pub rake: RakeRules,
+    /// 2026-12-14 に足した（段 F1-3）。区画ごと足したので、ない牌譜はアリスなしとして読む（[`ADDED_KEYS`]）
+    #[serde(default)]
+    pub alice: AliceRules,
     pub log_visibility: LogVisibility,
     /// 2026-12-12 に足した（D-168）。区画ごと足したので、ない牌譜は持ち時間なしとして読む（[`ADDED_KEYS`]）
     #[serde(default)]
@@ -625,6 +628,12 @@ pub const ADDED_KEYS: &[(&str, &str)] = &[
     ("rake.max", "4"),
     // 段 F1-2 の 4 つ目の区切り（2026-12-14）：流し役満
     ("draws.nagashi_value", "\"mangan\""),
+    // 段 F1-3 の 1 つ目の区切り（2026-12-14）：アリス／チューリップ
+    ("alice.enabled", "false"),
+    ("alice.mode_pocchi_ippatsu_tsumo", "\"tulip_tulip\""),
+    ("alice.mode_ippatsu_tsumo", "\"tulip_alice\""),
+    ("alice.mode_other", "\"alice_alice\""),
+    ("alice.fall_start", "\"rainbow_count\""),
     // 持ち時間（D-168、2026-12-12）。3 つとも足す前の値なら、牌譜には `time` の区画も書かない
     ("time.enabled", "false"),
     ("time.per_action", "0.0"),
@@ -873,6 +882,50 @@ impl RakeRules {
     }
 }
 
+/// アリス／チューリップ（立直した人の和了で、王牌の隣からツモ山の上段をめくり、手牌と比べてヒットを数える。FS §4）。段 F1-3 で足した区画。
+/// めくり始めはいつもカンドラの表示牌の左の列（槓がなければドラ表示牌の隣。Q-A3、オーナー 2026-12-14：ほかの始め方は作らない）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct AliceRules {
+    pub enabled: bool,
+    /// 白ポッチの一発ツモ（パターン A）
+    pub mode_pocchi_ippatsu_tsumo: AliceMode,
+    /// 白ポッチ以外の一発ツモ（パターン B）
+    pub mode_ippatsu_tsumo: AliceMode,
+    /// それ以外の立直の和了（ロン・一発でないツモ。パターン C）
+    pub mode_other: AliceMode,
+    pub fall_start: AliceFallStart,
+}
+
+impl Default for AliceRules {
+    /// 今の動作（アリスなし）。判定の種類はフィーバーの値（`enabled = false` では使わない）
+    fn default() -> Self {
+        AliceRules {
+            enabled: false,
+            mode_pocchi_ippatsu_tsumo: AliceMode::TulipTulip,
+            mode_ippatsu_tsumo: AliceMode::TulipAlice,
+            mode_other: AliceMode::AliceAlice,
+            fall_start: AliceFallStart::RainbowCount,
+        }
+    }
+}
+
+rule_enum! {
+    /// アリスの判定の種類（ヒットの判定 _ 転落の判定）
+    AliceMode {
+        AliceAlice = "alice_alice" => "ヒットはアリス（同じ牌）、アリスで外れたら転落カウント −1",
+        TulipAlice = "tulip_alice" => "ヒットはチューリップ（同じ種類で ±1）、アリスで外れたら（チューリップでヒットしても）転落カウント −1",
+        TulipTulip = "tulip_tulip" => "ヒットはチューリップ、チューリップで外れたときだけ転落カウント −1",
+    }
+}
+
+rule_enum! {
+    AliceFallStart {
+        RainbowCount = "rainbow_count" => "転落カウントの初期値は、和了した手牌（暗槓・抜きドラ・和了牌を含む）の虹 7 の枚数",
+        Zero = "zero" => "転落カウントの初期値は 0（1 度外れたら終わり）",
+    }
+}
+
 /// 予備の持ち越し（対局の始めに満タン、局の始めに戻さない）と時間切れの動き（打牌はツモ切り、鳴き・ロン・ツモ和了を聞かれていれば見送り）は
 /// キーにせず固定の決まり（説明は [`catalog`]）
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1025,6 +1078,13 @@ impl Rules {
                 "draws.nagashi_value mangan needs points.scoring fu_han (han_linear has no mangan)"
                     .into(),
             );
+        }
+        // 段 F1-3：アリスは、めくる位置の決まり（FEVER_RULES_PLAN §1.2）と点の式（FS §3）のあるルールだけ
+        if self.alice.enabled && self.wall.layout != WallLayout::FixedRinshan {
+            errs.push("alice.enabled needs wall.layout fixed_rinshan".into());
+        }
+        if self.alice.enabled && self.points.scoring != Scoring::HanLinear {
+            errs.push("alice.enabled needs points.scoring han_linear".into());
         }
         let ex = &self.yaku.extra_yakuman;
         if ex.iter().enumerate().any(|(i, x)| ex[..i].contains(x)) {

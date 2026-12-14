@@ -171,6 +171,13 @@ min = 1                                  # 本PJ（今の動作のまま。2026-
 unit = 10                                # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
 max = 4                                  # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
 
+[alice]
+enabled = false                          # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-3）
+mode_pocchi_ippatsu_tsumo = "tulip_tulip" # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-3）
+mode_ippatsu_tsumo = "tulip_alice"       # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-3）
+mode_other = "alice_alice"               # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-3）
+fall_start = "rainbow_count"             # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-3）
+
 [log_visibility]
 ankan = "open"
 ryukyoku_reveal = "tenpai_only"

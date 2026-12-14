@@ -126,6 +126,19 @@ fn every_play_item_is_in_rules_or_rules_ext_but_not_both() {
         // 2026-12-14（段 F1-2 の 4 つ目）：流しの役の大きさ（2 値）
         "draws.nagashi_value",
         "draws.nagashi_value",
+        // 2026-12-14（段 F1-3 の 1 つ目）：アリス（真偽）、判定の種類 3 つ（各 3 値）、転落カウントの初期値（2 値）
+        "alice.enabled",
+        "alice.mode_pocchi_ippatsu_tsumo",
+        "alice.mode_pocchi_ippatsu_tsumo",
+        "alice.mode_pocchi_ippatsu_tsumo",
+        "alice.mode_ippatsu_tsumo",
+        "alice.mode_ippatsu_tsumo",
+        "alice.mode_ippatsu_tsumo",
+        "alice.mode_other",
+        "alice.mode_other",
+        "alice.mode_other",
+        "alice.fall_start",
+        "alice.fall_start",
     ]
     .iter()
     .map(|s| s.to_string())
@@ -164,11 +177,13 @@ fn presets_rules_section_is_unchanged_and_rules_ext_holds_the_added_keys() {
         // 今の動作の値（カタログの順）：牌の項目 0、山の形 dead_wall_constant（one-hot の 1 つ目）・嶺上牌の別の列 0・
         // カンドラの列 no_kan（one-hot の 1 つ目）、海底の槓 false・海底の北抜き false・北の打牌 true
         let ext = rule_ext_keys();
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = std::collections::HashMap::<String, usize>::new();
         let want: Vec<f32> = ext
             .iter()
             .map(|k| {
-                let first = seen.insert(k.clone());
+                let n = seen.entry(k.clone()).or_insert(0);
+                let (first, nth) = (*n == 0, *n);
+                *n += 1;
                 match k.as_str() {
                     "kita.discardable" => 1.0,
                     "wall.layout" | "wall.kan_dora_column_drawn" if first => 1.0,
@@ -187,6 +202,10 @@ fn presets_rules_section_is_unchanged_and_rules_ext_holds_the_added_keys() {
                     "points.scoring" | "rake.mode" if first => 1.0,
                     // 段 F1-2 の 4 つ目：流しは mangan（one-hot の 1 つ目）
                     "draws.nagashi_value" if first => 1.0,
+                    // 段 F1-3 の 1 つ目：アリスなし、判定の種類の既定（tulip_tulip は 3 つ目、tulip_alice は 2 つ目、alice_alice は 1 つ目）、rainbow_count（1 つ目）
+                    "alice.mode_pocchi_ippatsu_tsumo" if nth == 2 => 1.0,
+                    "alice.mode_ippatsu_tsumo" if nth == 1 => 1.0,
+                    "alice.mode_other" | "alice.fall_start" if first => 1.0,
                     "points.ron_per_han" => 0.0002,
                     "points.tsumo_each_per_han" | "rake.min" => 0.0001,
                     "rake.unit" => 0.001,
