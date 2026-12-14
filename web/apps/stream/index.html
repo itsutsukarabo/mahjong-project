@@ -325,8 +325,13 @@
       body[data-layout="fixed"] #pagetabs span[aria-selected="true"] { display: inline; }
       body[data-layout="fixed"] #charts { grid-template-columns: minmax(0, 1fr); }
       body[data-layout="fixed"] .chart .plot { overflow: hidden; }
-      body[data-layout="fixed"] .chart .plot { height: 80px; }
+      body[data-layout="fixed"] .chart .plot { height: 76px; }
       body[data-layout="fixed"] #ratingBox .plot { height: 70px; }
+      /* 数字の 3 列：字の幅の広い環境（Linux の字体）でも欄からはみ出さない。列は縮められる */
+      body[data-layout="fixed"] #status { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      body[data-layout="fixed"] .stat { padding: 0.12rem 0.35rem; overflow: hidden; }
+      body[data-layout="fixed"] .stat .v { font-size: 0.86rem; }
+      body[data-layout="fixed"] .stat .v small { font-size: 0.52rem; margin-left: 0.15rem; }
       body[data-layout="fixed"] #ratingWrap, body[data-layout="fixed"] #eval { display: none; }
       body[data-layout="fixed"][data-page="charts"] #chart-call_rate, body[data-layout="fixed"][data-page="charts"] #chart-avg_hora_points { display: none; }
       body[data-layout="fixed"][data-page="charts2"] #chart-hora_rate, body[data-layout="fixed"][data-page="charts2"] #chart-deal_in_rate, body[data-layout="fixed"][data-page="charts2"] #chart-riichi_rate { display: none; }

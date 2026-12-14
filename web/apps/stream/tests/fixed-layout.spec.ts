@@ -178,7 +178,7 @@ for (const [w, h] of [[1920, 1080], [1280, 720]] as const) {
       );
       for (const [id, s] of Object.entries(want)) expect(got[id], `seat ${seat}: ${id}`).toEqual({ seat: s, arrow: ARROW[pos[s]!] });
       // カードの中身は枠からはみ出さない（字の幅の違う Linux でも：outlook3.spec と同じく字を広げて確かめる）
-      if (process.platform !== "linux") await page.addStyleTag({ content: ".dcard { letter-spacing: 0.06em; }" });
+      if (process.platform !== "linux") await page.addStyleTag({ content: ".dcard, #panel, #fxStatus { letter-spacing: 0.06em; }" });
       await page.evaluate(() => window.__stream.redrawBand());
       const over = await page.evaluate(() =>
         [...document.querySelectorAll<HTMLElement>("#fx .fxb .dcard, #fx .fxb .seatp, #fxStatus, #panel")]
