@@ -657,8 +657,10 @@ function showPage(p: Page): void {
   document.body.dataset.page = p;
   for (const t of document.querySelectorAll<HTMLElement>("#pagetabs [data-page]")) t.setAttribute("aria-selected", String(t.dataset.page === p));
   if (p === "behavior" || p === "stage3") drawBehavior();
-  else if (p === "eval") return;
-  else if (chartsDirty || [...document.querySelectorAll("#charts .plot svg")].some((s) => !(Number(s.getAttribute("width")) > 0))) drawCharts();
+  else if (p !== "eval" && (chartsDirty || [...document.querySelectorAll("#charts .plot svg")].some((s) => !(Number(s.getAttribute("width")) > 0)))) drawCharts();
+  // ページを替えると欄の中身の高さが変わるが、欄そのものの大きさは変わらないことがある（ResizeObserver が呼ばれない）。
+  // 替えたその場で出来事の行を削る（CI 49314400980：固定の形のグラフ 2 で欄から 12px はみ出した）
+  trimTicker();
 }
 window.setInterval(() => {
   if (PAGE !== "rotate") return;
