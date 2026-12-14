@@ -23,6 +23,7 @@ interface Game {
   fullLog(): Promise<string>;
   choices(): string[] | null;
   scale(): number;
+  sent(): string[];
 }
 declare global {
   interface Window {
@@ -30,10 +31,10 @@ declare global {
   }
 }
 
-async function launch(query: string): Promise<{ app: ElectronApplication; page: Page; errors: string[] }> {
+async function launch(query: string, extra: string[] = []): Promise<{ app: ElectronApplication; page: Page; errors: string[] }> {
   // 設定（localStorage）は毎回新しい所へ
   const profile = `--user-data-dir=${mkdtempSync(join(tmpdir(), "mj-desktop-"))}`;
-  const args = [profile, `--query=${query}`];
+  const args = [profile, ...extra, `--query=${query}`];
   const app = await _electron.launch(exe ? { executablePath: exe, args } : { executablePath: electron, args: [here, ...args] });
   const page = await app.firstWindow();
   const errors: string[] = [];
@@ -82,8 +83,11 @@ test("a game against the RuleBots, the waits, and the log", async () => {
   }
   const log = await page.evaluate(() => window.__game.fullLog());
   expect(JSON.parse(log.split("\n")[0]!)).toMatchObject({ type: "game_start", visibility: "full" });
-  // 牌譜再生で開く：同じアプリの別の窓（blob: の牌譜を読む）
-  const [replay] = await Promise.all([app.waitForEvent("window"), page.locator("#openReplay").click()]);
+  // 牌譜再生で開く：同じアプリの別の窓（blob: の牌譜を読む）。ボタンは対局の終わりの窓の中（GAME_UI §9.22、#end をまとめた）
+  await expect(page.locator("#table .result").first()).toBeVisible();
+  if ((await page.locator("#table [data-part=game-end]").count()) === 0) await page.locator("#table .result .result-close").first().click();
+  const open = page.locator("#table [data-part=game-end] .result-buttons > button", { hasText: "牌譜再生で開く" });
+  const [replay] = await Promise.all([app.waitForEvent("window"), open.click()]);
   await replay.waitForFunction(() => "__replay" in window);
   await replay.waitForFunction(() => (window as unknown as { __replay: { view(): { kyoku_idx: number } | null } }).__replay.view()?.kyoku_idx === 0);
   // 外のページへは行けない・開けない
@@ -147,3 +151,95 @@ test("the window size and full screen: the whole 1920x1080 screen is scaled to f
   console.log(`windows ${got.join(", ")}; full screen ${sw}x${sh} at ${dpr}`);
   await app.close();
 });
+
+/** アプリが終わるのを待つ（窓が全部閉じると main.mjs が app.quit） */
+const closed = (app: ElectronApplication) => new Promise<void>((resolve) => app.process().once("exit", () => resolve()));
+
+test("'quit' on the title closes the app (app:// only)", async () => {
+  const { app, page, errors } = await launch("");
+  await expect(page.locator("#title")).toBeVisible();
+  await expect(page.locator("#titleQuit")).toBeVisible();
+  await expect(page.locator("#title .menu button:visible")).toHaveText(["対局を始める", "設定", "終わる"]);
+  expect(errors).toEqual([]);
+  const done = closed(app);
+  await page.locator("#titleQuit").click();
+  await done;
+});
+
+test("'close the app' from the pause asks first: 'continue' keeps the game, 'close' closes the app", async () => {
+  const { app, page, errors } = await launch("autostart=1&seed=0x5&seat=0&botdelay=0&anim=0");
+  await page.waitForFunction(() => window.__game.choices() !== null);
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#menu")).toBeVisible();
+  await expect(page.locator("#closeApp")).toBeVisible();
+  await page.locator("#closeApp").click();
+  await expect(page.locator("#closeAsk")).toBeVisible();
+  await page.locator("#closeStay").click();
+  await expect(page.locator("#closeAsk")).toBeHidden();
+  expect(app.windows().length).toBe(1);
+  await page.locator("#closeApp").click();
+  expect(errors).toEqual([]);
+  const done = closed(app);
+  await page.locator("#closeOk").click();
+  await done;
+});
+
+// Windows の表示の拡大（125%・150%）のまね（GAME_UI §9.23）：--force-device-scale-factor。窓の大きさは DIP（CSS の px）で決まり、
+// 実際の画素は × 倍率。screenFit の矩形が計算と ±1px、牌を押せる、対戦の字が実際の画素で 12px 以上（§9.22）
+for (const factor of [1.25, 1.5]) {
+  test(`display scale ${factor * 100}%: the screen fits within 1px, a tile can be clicked, and the own text is at least 12 real px`, async () => {
+    const { app, page, errors } = await launch("autostart=1&seed=0x5&seat=0&botdelay=0&anim=0", [`--force-device-scale-factor=${factor}`]);
+    expect(await page.evaluate(() => devicePixelRatio)).toBe(factor);
+    expect(await page.evaluate(() => document.body.dataset.font)).toBe("true");
+    await page.waitForFunction(() => window.__game.choices() !== null);
+    const bw = await app.browserWindow(page);
+    // 置ける大きさは、画面の仕事の場所（タスクバーを除く。DIP）で決める。--force-device-scale-factor のとき、画面の側の
+    // screen.width・Electron の display.size は倍率で 2 回割った値になる（2560 → 1.25 で 1638、1.5 で 1138。2026-12-14 に測った）ので使わない
+    const work = await app.evaluate(({ screen }) => screen.getPrimaryDisplay().workAreaSize);
+    const sizes = ([[1280, 720], [1600, 900]] as const).filter(([w, h]) => w <= work.width && h + 40 <= work.height);
+    expect(sizes.length).toBeGreaterThan(0);
+    const report: string[] = [];
+    for (const [w0, h0] of sizes) {
+      await bw.evaluate((b, [x, y]) => b.setContentSize(x!, y!), [w0, h0]);
+      // DIP と実際の画素の丸めで 1〜2 px ずれることがある（1.25 で 1280×722）。実際の窓の大きさで計算と比べる
+      await page.waitForFunction(([x, y]) => Math.abs(innerWidth - x!) <= 2 && Math.abs(innerHeight - y!) <= 2, [w0, h0]);
+      await page.waitForTimeout(200);
+      const [w, h] = (await page.evaluate(() => [innerWidth, innerHeight])) as [number, number];
+      const k = Math.min(w / 1920, h / 1080);
+      await page.waitForFunction((s) => Math.abs(window.__game.scale() - s) < 1e-9, k);
+      const want = [(w - 1920 * k) / 2, (h - 1080 * k) / 2, 1920 * k, 1080 * k];
+      const off = () =>
+        page.locator("#screen").evaluate((e, want) => {
+          const b = e.getBoundingClientRect();
+          return Math.max(...[b.left, b.top, b.width, b.height].map((v, i) => Math.abs(v - want[i]!)));
+        }, want);
+      await expect.poll(off, { message: `${w}x${h} at ${factor}` }).toBeLessThanOrEqual(1);
+      // 字の下限：変数の値と、見えている対戦の字（卓の外。卓の字は §8.4-13 の依頼）
+      const fit = await page.evaluate(() => parseFloat(getComputedStyle(document.getElementById("screen")!).getPropertyValue("--mj-fit-px")));
+      expect(fit).toBeCloseTo(12 / (k * factor), 2);
+      const small = await page.evaluate(() => {
+        const s = window.__game.scale() * devicePixelRatio;
+        const out: string[] = [];
+        const walker = document.createTreeWalker(document.getElementById("screen")!, NodeFilter.SHOW_TEXT);
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+          const el = n.parentElement!;
+          if (!(n.textContent ?? "").trim() || el.closest("#table, option, .sr") || !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue;
+          const px = parseFloat(getComputedStyle(el).fontSize) * s;
+          if (px < 11.99) out.push(`${el.id || el.className} ${px.toFixed(2)}`);
+        }
+        return out;
+      });
+      expect(small, `${w}x${h}`).toEqual([]);
+      report.push(`${w}x${h} (scale ${k.toFixed(3)}, real ${Math.round(w * factor)}x${Math.round(h * factor)})`);
+    }
+    // 牌を押す：打牌が送られて、次の人の番が来る
+    const before = await page.evaluate(() => window.__game.sent().length);
+    await page.locator('#table .slot[data-enabled="1"]').last().click();
+    await page.waitForFunction((n) => window.__game.sent().length > n, before);
+    await page.waitForFunction(() => window.__game.over() || window.__game.choices() !== null);
+    await page.screenshot({ path: join(here, "test-results", `scale-${factor * 100}.png`) });
+    console.log(`scale ${factor}: ${report.join(", ")}; work area ${work.width}x${work.height}`);
+    expect(errors).toEqual([]);
+    await app.close();
+  });
+}
