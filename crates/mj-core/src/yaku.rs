@@ -331,7 +331,9 @@ pub fn linear_han(rules: &Rules, items: &[YakuItem], han: u8) -> i64 {
     }
 }
 
-/// リーチのみの出和了を役満にする（`yaku.riichi_only_ron_yakuman`）。ほかの和了はそのまま
+/// リーチのみの出和了を役満にする（`yaku.riichi_only_ron_yakuman`）。ほかの和了はそのまま。
+/// `r` は読み方・面子の分け方・待ちの取り方のうち一番高いもの（[`evaluate_ext`]・`Ctx::evaluate`）で、それが立直 1 翻だけ
+/// （ドラ・一発なども 0）のときだけ役満にする（Q-A26：役の付く読み方が 1 つでもあれば役満にならない）
 fn riichi_only_ron(w: &WinInput, r: WinResult) -> WinResult {
     let only = r.yakuman == 0 && r.han == 1 && r.yaku.len() == 1 && r.yaku[0].yaku == Yaku::Riichi;
     if !(w.rules.yaku.riichi_only_ron_yakuman && !w.tsumo && only) {
@@ -1225,9 +1227,7 @@ pub fn evaluate_ext(w: &WinInput, x: &WinExtra) -> Option<WinResult> {
                     sets: &sets,
                     ..w.clone()
                 };
-                if let Some(r) = Ctx::new(&w2, &x.nuki, x, forms, dora_counts)
-                    .evaluate()
-                    .map(|r| riichi_only_ron(w, r))
+                if let Some(r) = Ctx::new(&w2, &x.nuki, x, forms, dora_counts).evaluate()
                     && best
                         .as_ref()
                         .is_none_or(|b| (r.base, r.han, r.fu) > (b.base, b.han, b.fu))
@@ -1237,7 +1237,9 @@ pub fn evaluate_ext(w: &WinInput, x: &WinExtra) -> Option<WinResult> {
             }
         }
     }
-    best
+    // リーチのみの役満は、役満を数えない一番高い読み方が立直 1 翻だけのときだけ（オーナー 2026-12-14、Q-A26）。
+    // 読み方ごとに役満にしてから比べると、立直だけの読み方が、役の付く読み方（混全帯么九など）より高くなってしまう
+    best.map(|r| riichi_only_ron(w, r))
 }
 
 #[cfg(test)]

@@ -1369,7 +1369,7 @@ tests = ["mj-core::hand_counted_points_of_han_linear", "mj-core::riichi_only_ron
 [[case]]
 key = "yaku.riichi_only_ron_yakuman"
 value = "true"
-tests = ["mj-core::hand_counted_points_of_han_linear", "mj-core::riichi_only_ron_and_promotion_follow_the_keys"]
+tests = ["mj-core::hand_counted_points_of_han_linear", "mj-core::riichi_only_ron_and_promotion_follow_the_keys", "mj-core::riichi_only_needs_every_reading_to_be_riichi_only"]
 
 [[case]]
 key = "yaku.riichi_only_ron_yakuman"

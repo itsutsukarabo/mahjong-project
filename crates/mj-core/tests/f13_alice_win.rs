@@ -153,6 +153,45 @@ fn riichi_only_ron_falls_to_one_han_with_a_hit() {
     assert_eq!((yaku(&h), h.points), (vec![Yaku::RiichiOnly], 80));
 }
 
+/// Q-A26（オーナー 2026-12-14）：「リーチのみ」の役満は、どの読み方でも立直 1 翻だけの手に限る。役の付く読み方が 1 つでもあれば、
+/// その中で一番高い読み方（0 ヒットでも）。第 2 巡に立直し、一発の消えた後のロン（`riichi_only_ron_falls_to_one_han_with_a_hit` と同じ流れ）
+fn second_turn_riichi_ron(r: Rules, hand: &str, ron: &str) -> Hora {
+    let mut k = Setup::new(r, [hand, J1, J2])
+        .draws("N 8p 8p N 8p 8s N 8s")
+        .at(57, "E")
+        .at(55, "E")
+        .kyoku();
+    act(&mut k, 0, "dahai:N:tsumogiri");
+    auto(&mut k);
+    auto(&mut k);
+    act(&mut k, 0, "reach:N:tsumogiri");
+    auto(&mut k);
+    auto(&mut k);
+    act(&mut k, 1, &format!("dahai:{ron}"));
+    act(&mut k, 0, "ron");
+    horas(&k)[0].clone()
+}
+
+#[test]
+fn riichi_only_needs_every_reading_to_be_riichi_only() {
+    let yaku = |h: &Hora| h.yaku.iter().map(|y| y.yaku).collect::<Vec<_>>();
+    // 4p 4p 5p 6p に 4p のロン：平和の付く両面（5p 6p で 4p 待ち）と、付かない単騎（4p 5p 6p ＋ 4p）の両方に読める → 立直 ＋ 平和
+    let h = second_turn_riichi_ron(fever(), "1p 2p 3p 1s 2s 3s 4s 5s 6s 4p 4p 5p 6p", "4p");
+    assert_eq!(h.alice_flipped, Some(tiles("E")), "0 ヒット");
+    assert_eq!(yaku(&h), vec![Yaku::Riichi, Yaku::Pinfu]);
+    assert_eq!((h.han, h.points), (2, 4));
+    // 7m を 7m と読むと立直だけ、9m と読むと純全帯么九（赤 7・虹 7 のドラを 0 翻にしたルール）→ 役満にならず、純全帯么九の読み方
+    let r = fever_with("[dora]\nred_seven_han = 0\nrainbow_seven_han = 0");
+    let h = second_turn_riichi_ron(r, "7mr 7mr 7mr 1p 2p 3p 1s 2s 3s 9p 9p 1s 1s", "1s");
+    assert!(!yaku(&h).contains(&Yaku::RiichiOnly), "{:?}", yaku(&h));
+    assert!(yaku(&h).contains(&Yaku::Junchan), "{:?}", yaku(&h));
+    assert_eq!((h.yakuman, h.points), (0, 2 * i64::from(h.han)));
+    assert!(h.han > 1);
+    // どの読み方でも立直 1 翻だけ：今までどおり役満（0 ヒット）
+    let h = second_turn_riichi_ron(fever(), "1p 2p 3p 4p 5p 6p 1s 2s 3s 9s 9s S S", "S");
+    assert_eq!((yaku(&h), h.points), (vec![Yaku::RiichiOnly], 80));
+}
+
 /// 役満の和了のヒット（Q-A18）：`alice.hits_on_yakuman` に従う。立直した四暗刻単騎のロン 40 翻 × 2 ＋ ヒット × 2
 #[test]
 fn yakuman_hits_follow_the_key() {
