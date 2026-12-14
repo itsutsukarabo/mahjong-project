@@ -32,15 +32,17 @@ fn riichi_first(
     k
 }
 
-fn single(seat: u8) -> Option<Fever> {
-    Some(Fever {
-        seat,
-        double: false,
-    })
+/// フィーバーの席とダブルか（和了の回数は見ない。2 つ目の区切りから、フィーバーの人の和了は自動で進む）
+fn fv(f: Option<Fever>) -> Option<(u8, bool)> {
+    f.map(|f| (f.seat, f.double))
 }
 
-fn double(seat: u8) -> Option<Fever> {
-    Some(Fever { seat, double: true })
+fn single(seat: u8) -> Option<(u8, bool)> {
+    Some((seat, false))
+}
+
+fn double(seat: u8) -> Option<(u8, bool)> {
+    Some((seat, true))
 }
 
 /// 7p 7p ＋ 7s 8s 9s：種類をまたいで 7 が 3 枚（Q-A9 の例）。7p・W のシャンポン待ち
@@ -50,19 +52,19 @@ const CROSS: &str = "7pr 7pr 7sr 8s 9s 2s 3s 4s 6s 6s 6s W W";
 fn three_sevens_start_fever_when_the_declaration_tile_passes() {
     // 種類をまたいで 3 枚：宣言牌（E）が通った時に発動
     let k = riichi_first(fever(), CROSS, "E", "", &[], "reach:E:tsumogiri");
-    assert_eq!(k.fever(), single(0));
+    assert_eq!(fv(k.fever()), single(0));
     // 宣言牌に 7 を切って 3 枚になる：7p 7p 7p ＋ 7s の手から 7s を切る
     let h = "7pr 7pr 7pr 7sr 2s 3s 4s 6s 6s 6s 8s 8s W";
     let k = riichi_first(fever(), h, "W", "", &[], "reach:7sr");
-    assert_eq!(k.fever(), single(0));
+    assert_eq!(fv(k.fever()), single(0));
     // 2 枚では発動しない
     let h = "7pr 7pr 2s 3s 4s 6s 6s 6s 8s 8s 8s W 9p";
     let k = riichi_first(fever(), h, "W", "", &[], "reach:9p");
-    assert_eq!(k.fever(), None);
+    assert_eq!(fv(k.fever()), None);
     // 暗槓の 7 も数える（Q-A9 の A）：7p を暗槓して手の 7 は 0 枚
     let h = "7pr 7pr 7pr 7pR 2s 3s 4s 6s 6s 6s 8s 8s W";
     let k = riichi_first(fever(), h, "W", "9p", &["ankan:7p"], "reach:9p:tsumogiri");
-    assert_eq!(k.fever(), single(0));
+    assert_eq!(fv(k.fever()), single(0));
     // 7 の発動がないルール（`trigger_sevens = 0`）では発動しない
     let r =
         fever_with("[fever]\ntrigger_sevens = 0\ndouble_both = false\ndouble_two_sevens = false");
@@ -74,7 +76,7 @@ fn three_sevens_start_fever_when_the_declaration_tile_passes() {
     let mut k = Setup::new(fever(), [CROSS, J1, J2]).draws("E").kyoku();
     act(&mut k, 0, "dahai:E:tsumogiri");
     auto(&mut k);
-    assert_eq!(k.fever(), None);
+    assert_eq!(fv(k.fever()), None);
 }
 
 #[test]
@@ -83,24 +85,28 @@ fn pulled_nuki_tiles_start_fever() {
     let h = "1m 1m 3m 5m 2s 3s 4s 6s 6s 6s 8s 8s W";
     let pulls = ["kita:1m", "kita:1m", "kita:3m", "kita:5m"];
     let k = riichi_first(fever(), h, "9p", "2p 3p 4p W", &pulls, "reach:9p");
-    assert_eq!(k.fever(), single(0));
+    assert_eq!(fv(k.fever()), single(0));
     // 1m を 1 枚しか抜いていなければ発動しない（試しのルール：1m 2 枚だけで発動、1m を手で使える天鳳三麻の牌）。
     // 手に 1m の刻子があっても、手の中の牌は数えない（FS §6「抜いた状態でのリーチ」）
     let r = tenhou_tiles("[fever]\ntrigger_nuki = ['1m', '1m']");
     let h = "1m 1m 1m 1m 2s 3s 4s 6s 6s 6s 8s 8s W";
     let k = riichi_first(r.clone(), h, "9p", "W", &["kita:1m"], "reach:9p");
-    assert_eq!(k.fever(), None);
+    assert_eq!(fv(k.fever()), None);
     let h = "1m 1m 2s 3s 4s 6s 6s 6s 8s 8s W W 3p";
     let k = riichi_first(r, h, "E", "1p 2p", &["kita:1m", "kita:1m"], "reach:E");
-    assert_eq!(k.fever(), single(0));
+    assert_eq!(fv(k.fever()), single(0));
     // 北を抜きドラにしたルールで北 2 枚（`trigger_nuki = ["N", "N"]`）
     let r = tenhou_tiles("[kita]\ntiles = ['N']\n[fever]\ntrigger_nuki = ['N', 'N']");
     let h = "N N 2s 3s 4s 6s 6s 6s 8s 8s W W 3p";
     let k = riichi_first(r.clone(), h, "E", "1p 2p", &["kita", "kita"], "reach:E");
-    assert_eq!(k.fever(), single(0));
+    assert_eq!(fv(k.fever()), single(0));
     let h = "N N N N 2s 3s 4s 6s 6s 6s 8s 8s W";
     let k = riichi_first(r, h, "9p", "W", &["kita"], "reach:9p");
-    assert_eq!(k.fever(), None, "抜いた北 1 枚（手の北の刻子は数えない）");
+    assert_eq!(
+        fv(k.fever()),
+        None,
+        "抜いた北 1 枚（手の北の刻子は数えない）"
+    );
 }
 
 #[test]
@@ -109,12 +115,20 @@ fn double_fever_follows_each_key() {
     // 7 が 3 枚 ＋ 抜いた 1m 1m 3m 5m（`double_both`）
     let h = "1m 1m 3m 5m 7pr 7pr 7pr 6s 6s 6s 8s 8s W";
     let pulls = ["kita:1m", "kita:1m", "kita:3m", "kita:5m"];
-    let run = |r: Rules| riichi_first(r, h, "9p", "2s 3s 4s W", &pulls, "reach:9p").fever();
+    let run = |r: Rules| {
+        riichi_first(r, h, "9p", "2s 3s 4s W", &pulls, "reach:9p")
+            .fever()
+            .map(|f| (f.seat, f.double))
+    };
     assert_eq!(run(fever()), double(0));
     assert_eq!(run(off("double_both")), single(0));
     // 7p 3 枚 ＋ 7s 3 枚（`double_two_sevens`）
     let h = "7pr 7pr 7pr 7sr 7sr 7sr 2s 3s 4s 8s 8s W W";
-    let run = |r: Rules| riichi_first(r, h, "9p", "", &[], "reach:9p:tsumogiri").fever();
+    let run = |r: Rules| {
+        riichi_first(r, h, "9p", "", &[], "reach:9p:tsumogiri")
+            .fever()
+            .map(|f| (f.seat, f.double))
+    };
     assert_eq!(run(fever()), double(0));
     assert_eq!(run(off("double_two_sevens")), single(0));
     // 抜きドラ 8 枚を全部抜く（`double_all_nuki`）
@@ -122,8 +136,11 @@ fn double_fever_follows_each_key() {
     let pulls = [
         "kita:1m", "kita:1m", "kita:1m", "kita:1m", "kita:3m", "kita:3m", "kita:5m", "kita:5m",
     ];
-    let run =
-        |r: Rules| riichi_first(r, h, "9p", "2s 3s 4s W W 2p 3p 4p", &pulls, "reach:9p").fever();
+    let run = |r: Rules| {
+        riichi_first(r, h, "9p", "2s 3s 4s W W 2p 3p 4p", &pulls, "reach:9p")
+            .fever()
+            .map(|f| (f.seat, f.double))
+    };
     assert_eq!(run(fever()), double(0));
     assert_eq!(run(off("double_all_nuki")), single(0));
 }
@@ -141,7 +158,7 @@ fn the_fever_declaration_tile_can_be_ronned_but_not_called() {
         .kyoku();
     act(&mut k, 0, "reach:2p:tsumogiri");
     assert!(choices(&k, 1).is_empty(), "{:?}", choices(&k, 1));
-    assert_eq!(k.fever(), single(0));
+    assert_eq!(fv(k.fever()), single(0));
     let mut k = Setup::new(fever(), [fever_hand, RON_2P, J2])
         .draws("2p")
         .kyoku();
@@ -149,7 +166,7 @@ fn the_fever_declaration_tile_can_be_ronned_but_not_called() {
     assert_eq!(choices(&k, 1), ["ron", "pass"]);
     act(&mut k, 1, "ron");
     assert_eq!(hora(&k).actor, 1);
-    assert_eq!(k.fever(), None, "ロンされたらフィーバーは成り立たない");
+    assert_eq!(fv(k.fever()), None, "ロンされたらフィーバーは成り立たない");
     // フィーバーにならない立直（7 なし）の宣言牌は今までどおりポンできる
     let plain = "1p 2p 3p 2s 3s 4s 6s 6s 6s 8s 8s W W";
     let mut k = Setup::new(fever(), [plain, PON_2P, J2]).draws("2p").kyoku();
@@ -185,7 +202,7 @@ fn others_only_discard_what_they_draw() {
     // 宣言牌の後は、席 1・席 2 に判断ポイントがないので、次の席 0 の手番まで進む
     let n = dahai(&k).len() + 1;
     act(&mut k, 0, "reach:S:tsumogiri");
-    assert_eq!(k.fever(), single(0));
+    assert_eq!(fv(k.fever()), single(0));
     for _ in 0..30 {
         if k.is_done() {
             break;
@@ -208,11 +225,12 @@ fn others_only_discard_what_they_draw() {
         (2, t("1m"), true),
         "席 2 は抜きドラの牌をツモ切り"
     );
-    assert!(
-        !k.events()
-            .iter()
-            .any(|e| matches!(e, Event::Hora(_) | Event::Kita { .. } | Event::Pon { .. }))
-    );
+    // 和了はフィーバーの人だけ（自動。2 つ目の区切り）。抜き・ポンはない
+    assert!(k.events().iter().all(|e| match e {
+        Event::Hora(h) => h.actor == 0,
+        Event::Kita { .. } | Event::Pon { .. } => false,
+        _ => true,
+    }));
 }
 
 #[test]
@@ -241,7 +259,7 @@ fn no_nagashi_in_a_fever_hand() {
             },
         );
         auto_to_end(&mut k);
-        (k.fever(), reason(&k))
+        (fv(k.fever()), reason(&k))
     };
     assert_eq!(run(false), (None, Some("nagashi_yakuman".to_string())));
     assert_eq!(run(true), (single(0), Some("exhaustive".to_string())));
@@ -286,4 +304,178 @@ fn fever_keys_are_validated_and_off_by_default() {
     let nuki: Vec<&str> = f.trigger_nuki.iter().map(|t| t.as_str()).collect();
     assert_eq!(nuki, ["1m", "1m", "3m", "5m"]);
     assert!(f.double_both && f.double_two_sevens && f.double_all_nuki);
+}
+
+// ------------------------------------------------------------------ 2 つ目の区切り（局が続く・自動の和了・テンパイ賞・レーキ）
+
+fn horas(k: &Kyoku) -> Vec<mj_core::event::Hora> {
+    k.events()
+        .iter()
+        .filter_map(|e| match e {
+            Event::Hora(h) => Some((**h).clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn kyoku_end(k: &Kyoku) -> mj_core::event::KyokuEnd {
+    k.events()
+        .iter()
+        .find_map(|e| match e {
+            Event::KyokuEnd(e) => Some((**e).clone()),
+            _ => None,
+        })
+        .expect("kyoku_end")
+}
+
+fn ryukyoku(k: &Kyoku) -> mj_core::event::Ryukyoku {
+    k.events()
+        .iter()
+        .find_map(|e| match e {
+            Event::Ryukyoku(r) => Some((**r).clone()),
+            _ => None,
+        })
+        .expect("ryukyoku")
+}
+
+/// 7p 7p ＋ 7s 8s 9s ＋ N N：7p・N のシャンポン待ち（N は J1・J2 が持たない。フィーバーの抜きドラは 1m・3m・5m で、北はふつうの字牌）
+const WAIT_7P_N: &str = "7pr 7pr 7sr 8s 9s 2s 3s 4s 6s 6s 6s N N";
+
+#[test]
+fn the_hand_goes_on_after_each_fever_win() {
+    // 席 0 が 1 巡目にフィーバーの立直（E）。席 0 が 7pr をツモ（自動の和了 1 回目、和了牌をツモ切り）→ 席 1 が 7pR をツモ切り →
+    // 席 0 がロン（自動、2 回目。自分の河に 7p があってもフリテンにならない）→ 打った席 1 の下家の席 2 がツモ → … → 荒牌
+    let r = fever();
+    let mut k = Setup::new(r.clone(), [WAIT_7P_N, J1, J2])
+        .draws("E 9p 9s 7pr 7pR 2p")
+        .at(pile_len(&r) - 1, "3s")
+        .dora("1p")
+        // 残りの当たり牌（N 2 枚）はだれも引かない嶺上牌に
+        .rinshan("N N")
+        .kyoku();
+    act(&mut k, 0, "reach:E:tsumogiri");
+    // ほかに判断ポイントがない（フィーバーの人の和了も自動）ので、局の終わりまで進む
+    assert!(k.is_done(), "{:?}", k.decisions());
+    let h = horas(&k);
+    assert_eq!(h.len(), 2);
+    assert_eq!(
+        (h[0].actor, h[0].target, h[0].pai),
+        (0, 0, "7pr".parse().unwrap())
+    );
+    assert_eq!(
+        (h[1].actor, h[1].target, h[1].pai),
+        (0, 1, "7pR".parse().unwrap())
+    );
+    // ツモの和了の後は和了牌のツモ切り、ロンの和了の後は打った人の下家のツモ
+    let ev = k.events();
+    let at = |n: usize| {
+        ev.iter()
+            .enumerate()
+            .filter(|(_, e)| matches!(e, Event::Hora(_)))
+            .nth(n)
+            .unwrap()
+            .0
+    };
+    assert!(
+        matches!(ev[at(0) + 1], Event::Dahai { actor: 0, tsumogiri: true, pai } if pai == "7pr".parse().unwrap())
+    );
+    assert!(
+        matches!(ev[at(1) + 1], Event::Tsumo { actor: 2, .. }),
+        "{:?}",
+        ev[at(1) + 1]
+    );
+    // アリスは和了のたびに同じ位置（カンドラの表示牌の左の列）からめくる
+    let (a, b) = (
+        h[0].alice_flipped.clone().unwrap(),
+        h[1].alice_flipped.clone().unwrap(),
+    );
+    assert!(!a.is_empty() && !b.is_empty());
+    assert_eq!(a[0], b[0]);
+    // 荒牌：ノーテン罰符なし（席 1・席 2 はノーテン）、和了したのでテンパイ賞なし
+    let rk = ryukyoku(&k);
+    assert_eq!(
+        (rk.reason, rk.deltas.clone()),
+        ("exhaustive", vec![0, 0, 0])
+    );
+    assert_eq!(rk.tenpai, vec![true, false, false]);
+    // レーキ：和了 2 回 × 2 ＝ 4（上限 10）。持ち点 ＝ 和了ごとの点の合計 − レーキ（持ち点は 0 から）
+    let end = kyoku_end(&k);
+    assert_eq!(end.rake, Some(vec![4, 0, 0]));
+    let sum: Vec<i32> = (0..3)
+        .map(|s| h.iter().map(|x| x.deltas[s]).sum())
+        .collect();
+    assert_eq!(end.scores, vec![sum[0] - 4, sum[1], sum[2]]);
+    assert!(sum[0] > 0 && sum.iter().sum::<i32>() == 0);
+    assert_eq!(k.fever().map(|f| f.wins), Some(2));
+}
+
+#[test]
+fn a_fever_without_a_win_gets_the_tenpai_bonus() {
+    // 当たり牌（7p 2 枚・N 2 枚）をドラ表示牌と嶺上牌に置き、だれも和了しない。テンパイ賞を 7 点にしたルールで、
+    // ほかの 2 人から 7 点ずつ（ノーテン罰符〔合計 10〕ではない）。レーキは通常（収入 14 → 1）
+    let r = fever_with("[fever]\ntenpai_bonus_each = 7");
+    let mut k = Setup::new(r, [WAIT_7P_N, J1, J2])
+        .draws("E")
+        .dora("7pR")
+        .rinshan("7pr N N")
+        .kyoku();
+    act(&mut k, 0, "reach:E:tsumogiri");
+    auto_to_end(&mut k);
+    assert!(horas(&k).is_empty());
+    let rk = ryukyoku(&k);
+    assert_eq!(
+        (rk.reason, rk.deltas.clone()),
+        ("exhaustive", vec![14, -7, -7])
+    );
+    let end = kyoku_end(&k);
+    assert_eq!(
+        (end.rake, end.scores),
+        (Some(vec![1, 0, 0]), vec![13, -7, -7])
+    );
+}
+
+#[test]
+fn wins_keep_ippatsu() {
+    // Q-A28 の A：和了では一発は消えない。席 1 のツモ切りにロン（一発）、続く席 2 のツモ切りにもロン（一発）、
+    // 席 0 の立直後の最初のツモも一発ツモ
+    let mut k = Setup::new(fever(), [WAIT_7P_N, J1, J2])
+        .draws("E N 7pr N")
+        .dora("2p")
+        .kyoku();
+    act(&mut k, 0, "reach:E:tsumogiri");
+    auto_to_end(&mut k);
+    let h = horas(&k);
+    assert!(h.len() >= 3, "{}", h.len());
+    for (i, x) in h[..3].iter().enumerate() {
+        assert!(
+            x.yaku
+                .iter()
+                .any(|y| y.yaku == mj_core::yaku::Yaku::Ippatsu),
+            "和了 {i}: {:?}",
+            x.yaku
+        );
+    }
+    assert_eq!([h[0].target, h[1].target, h[2].target], [1, 2, 0]);
+}
+
+#[test]
+fn fever_rake_by_wins() {
+    let rk = fever().rake;
+    let got: Vec<i32> = [1, 2, 5, 6].iter().map(|&w| rk.of_fever_wins(w)).collect();
+    assert_eq!(got, [2, 4, 10, 10]);
+    assert_eq!(rk.of_fever_wins(0), 0);
+    assert_eq!(
+        presets::tenhou_sanma().rake.of_fever_wins(3),
+        0,
+        "レーキなし"
+    );
+    let f = fever();
+    assert_eq!(
+        (
+            f.fever.tenpai_bonus_each,
+            f.rake.fever_per_win,
+            f.rake.fever_max
+        ),
+        (5, 2, 10)
+    );
 }

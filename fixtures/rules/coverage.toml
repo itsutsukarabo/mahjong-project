@@ -1465,3 +1465,18 @@ tests = ["mj-core::double_fever_follows_each_key"]
 key = "fever.double_all_nuki"
 value = "false"
 tests = ["mj-core::double_fever_follows_each_key"]
+
+[[case]]
+key = "rake.fever_per_win"
+value = "*"
+tests = ["mj-core::fever_rake_by_wins", "mj-core::the_hand_goes_on_after_each_fever_win"]
+
+[[case]]
+key = "rake.fever_max"
+value = "*"
+tests = ["mj-core::fever_rake_by_wins"]
+
+[[case]]
+key = "fever.tenpai_bonus_each"
+value = "*"
+tests = ["mj-core::a_fever_without_a_win_gets_the_tenpai_bonus"]

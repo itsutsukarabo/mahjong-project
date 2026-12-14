@@ -657,6 +657,10 @@ pub const ADDED_KEYS: &[(&str, &str)] = &[
     ("fever.double_both", "false"),
     ("fever.double_two_sevens", "false"),
     ("fever.double_all_nuki", "false"),
+    // 段 F1-4 の 2 つ目の区切り（2026-12-15）：テンパイ賞・フィーバーのレーキ
+    ("fever.tenpai_bonus_each", "5"),
+    ("rake.fever_per_win", "2"),
+    ("rake.fever_max", "10"),
     // 持ち時間（D-168、2026-12-12）。3 つとも足す前の値なら、牌譜には `time` の区画も書かない
     ("time.enabled", "false"),
     ("time.per_action", "0.0"),
@@ -869,6 +873,10 @@ pub struct RakeRules {
     pub unit: u16,
     /// 払う点の上限
     pub max: u16,
+    /// フィーバーの人が 1 回以上和了した局：その人のレーキは min(和了の回数 × これ, `fever_max`)（通常のレーキの代わり。Q-B4）
+    pub fever_per_win: u16,
+    /// フィーバーのレーキの上限
+    pub fever_max: u16,
 }
 
 impl Default for RakeRules {
@@ -879,6 +887,8 @@ impl Default for RakeRules {
             min: 1,
             unit: 10,
             max: 4,
+            fever_per_win: 2,
+            fever_max: 10,
         }
     }
 }
@@ -902,6 +912,14 @@ impl RakeRules {
             income / i32::from(self.unit)
         };
         by_unit.max(i32::from(self.min)).min(i32::from(self.max))
+    }
+
+    /// フィーバーの人が `wins` 回（1 以上）和了した局の、その人のレーキ：min(`wins` × `fever_per_win`, `fever_max`)（Q-B4 の例 1 の A）
+    pub fn of_fever_wins(&self, wins: u8) -> i32 {
+        if self.mode == RakeMode::None || wins == 0 {
+            return 0;
+        }
+        (i32::from(wins) * i32::from(self.fever_per_win)).min(i32::from(self.fever_max))
     }
 }
 
@@ -951,6 +969,8 @@ pub struct FeverRules {
     pub double_two_sevens: bool,
     /// ダブルフィーバー：`kita.tiles` の牌を山にある枚数ぶん全部抜いた
     pub double_all_nuki: bool,
+    /// フィーバーの局の荒牌で、フィーバーの人が 1 回も和了していなければ、ほかの人それぞれから受け取る点（テンパイ賞。Q-A12）
+    pub tenpai_bonus_each: u16,
 }
 
 impl Default for FeverRules {
@@ -962,6 +982,7 @@ impl Default for FeverRules {
             double_both: false,
             double_two_sevens: false,
             double_all_nuki: false,
+            tenpai_bonus_each: 5,
         }
     }
 }

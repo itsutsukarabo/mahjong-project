@@ -172,6 +172,8 @@ mode = "none"                            # 本PJ（今の動作のまま。2026-
 min = 1                                  # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
 unit = 10                                # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
 max = 4                                  # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
+fever_per_win = 2                        # 本PJ（レーキなし・フィーバーなしの卓では使わない。2026-12-15 に足したキー、段 F1-4）
+fever_max = 10                           # 本PJ（同上）
 
 [alice]
 enabled = false                          # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-3）
@@ -187,6 +189,7 @@ trigger_nuki = []                        # 本PJ（今の動作のまま。2026-
 double_both = false                      # 本PJ（今の動作のまま。2026-12-15 に足したキー、段 F1-4）
 double_two_sevens = false                # 本PJ（今の動作のまま。2026-12-15 に足したキー、段 F1-4）
 double_all_nuki = false                  # 本PJ（今の動作のまま。2026-12-15 に足したキー、段 F1-4）
+tenpai_bonus_each = 5                    # 本PJ（フィーバーのない卓では使わない。2026-12-15 に足したキー、段 F1-4）
 
 [log_visibility]
 ankan = "open"

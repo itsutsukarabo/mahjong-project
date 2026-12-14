@@ -152,6 +152,10 @@ fn every_play_item_is_in_rules_or_rules_ext_but_not_both() {
         "fever.double_both",
         "fever.double_two_sevens",
         "fever.double_all_nuki",
+        // 2026-12-15（段 F1-4 の 2 つ目）：フィーバーのレーキ（rake の位置）とテンパイ賞（末尾）
+        "rake.fever_per_win",
+        "rake.fever_max",
+        "fever.tenpai_bonus_each",
     ]
     .iter()
     .map(|s| s.to_string())
@@ -225,6 +229,10 @@ fn presets_rules_section_is_unchanged_and_rules_ext_holds_the_added_keys() {
                     "points.ron_per_hit" | "points.tsumo_each_per_hit" => 0.0002,
                     "rake.unit" => 0.001,
                     "rake.max" => 0.0004,
+                    // 段 F1-4 の 2 つ目：フィーバーのレーキ（2・10）とテンパイ賞（5）の既定（点なので 10000 で割る）
+                    "rake.fever_per_win" => 0.0002,
+                    "rake.fever_max" => 0.001,
+                    "fever.tenpai_bonus_each" => 0.0005,
                     "yakuman.han_value" => 4.0,
                     "yakuman.suuankou_han" => 3.0,
                     _ => 0.0,

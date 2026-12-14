@@ -9,7 +9,7 @@
 - テスト対応表：`fixtures/rules/coverage.toml`。下の「値」の行ごとに、その分岐を確かめるテストを対応付ける（数値の項目は1つ以上）
 - 「打ち方」：打ち方に効く項目（RL の観測のルール設定に入れる。D-042）。全項目に必須の印（`Item::play`）で、付け忘れはコンパイルエラーになる
 
-項目数：**162**、テスト対応表の行数（項目 × 値）：**291**
+項目数：**165**、テスト対応表の行数（項目 × 値）：**294**
 
 ## A. 対局の形（`table`）
 
@@ -221,6 +221,8 @@
 | `rake.min` | レーキの最低<br>収入があれば最低これだけ払う。フィーバーは 1。2026-12-14 に足した（段 F1-2） | 整数 | 0〜1000（点） | `1` | 効く | `rake.mode` |
 | `rake.unit` | レーキの単位<br>収入をこの点で割った商（切り捨て）を払う（例：10 なら 20〜29 点で 2 点）。0 なら `rake.min` だけ。フィーバーは 10。2026-12-14 に足した（段 F1-2） | 整数 | 0〜1000（点） | `10` | 効く | `rake.mode` |
 | `rake.max` | レーキの上限<br>払う点の上限。フィーバーは 4。2026-12-14 に足した（段 F1-2） | 整数 | 0〜1000（点） | `4` | 効く | `rake.mode` |
+| `rake.fever_per_win` | フィーバーのレーキ（和了 1 回あたり）<br>FS §5、Q-B4。フィーバーの人が 1 回以上和了した局では、その人のレーキは min(和了の回数 × この点, `rake.fever_max`)（`rake.min`・`unit`・`max` の代わり）。1 回も和了せずテンパイ賞を受け取ったときは通常のレーキ。`rake.mode = "none"` では使わない。フィーバーは 2。2026-12-15 に足した（段 F1-4） | 整数 | 0〜1000（点） | `2` | 効く | `rake.mode`<br>`rake.fever_max`<br>`fever.trigger_sevens` |
+| `rake.fever_max` | フィーバーのレーキの上限<br>FS §5。`rake.fever_per_win` の上限。フィーバーは 10。2026-12-15 に足した（段 F1-4） | 整数 | 0〜1000（点） | `10` | 効く | `rake.fever_per_win` |
 
 ## H''. アリス／チューリップ（`alice`、段 F1-3）
 
@@ -242,6 +244,7 @@
 | `fever.double_both` | ダブルフィーバー（7 と抜いた牌の両方）<br>FS §6。発動の条件の両方のキーが要る（`Rules::validate`）。フィーバーは `true`。2026-12-15 に足した（段 F1-4）。足す前の動作は `false` | 真偽値 | `true`：`fever.trigger_sevens` と `fever.trigger_nuki` の条件を両方満たしたらダブルフィーバー<br>`false`：両方満たしてもダブルにしない | `false` | 効く | `fever.trigger_sevens`<br>`fever.trigger_nuki` |
 | `fever.double_two_sevens` | ダブルフィーバー（2 種類の 7）<br>FS §6「異なる種類の 7 をそれぞれ 3 枚以上」、Q-B9。`fever.trigger_sevens` が要る（`Rules::validate`）。フィーバーは `true`。2026-12-15 に足した（段 F1-4）。足す前の動作は `false` | 真偽値 | `true`：7m・7p・7s のうち 2 種類以上が、それぞれ `fever.trigger_sevens` 枚以上ならダブルフィーバー（赤・虹は区別しない）<br>`false`：2 種類の 7 でもダブルにしない | `false` | 効く | `fever.trigger_sevens` |
 | `fever.double_all_nuki` | ダブルフィーバー（抜きドラを全部抜く）<br>FS §6「全 8 枚の抜きドラをすべて抜く」。`fever.trigger_nuki` が要る（`Rules::validate`）。フィーバーは `true`。2026-12-15 に足した（段 F1-4）。足す前の動作は `false` | 真偽値 | `true`：`kita.tiles` の牌を山にある枚数ぶん全部抜いていたらダブルフィーバー（フィーバーの牌では 1m 4・フィ萬 2・バ萬 2 の 8 枚）<br>`false`：全部抜いてもダブルにしない | `false` | 効く | `fever.trigger_nuki`<br>`kita.tiles` |
+| `fever.tenpai_bonus_each` | フィーバーのテンパイ賞<br>FS §6、Q-A12。フィーバーの局が荒牌で終わり、フィーバーの人が 1 回も和了していなければ、ほかの人それぞれからこの点を受け取る。フィーバーの局はノーテン罰符なし（和了していてもいなくても）。フィーバーの人の和了は自動（ツモ・ロンとも選択肢 1 つ）で、和了しても局は続き（ツモ和了は和了牌をツモ切り、ロンは打った人の下家のツモへ）、フィーバーの人はフリテンにならない。フィーバーは 5。2026-12-15 に足した（段 F1-4） | 整数 | 0〜1000（点） | `5` | 効く | `fever.trigger_sevens`<br>`fever.trigger_nuki`<br>`rake.fever_per_win` |
 
 ## I. 牌譜の公開範囲（`log_visibility`）
 

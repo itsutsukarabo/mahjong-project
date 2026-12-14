@@ -434,6 +434,8 @@ pub struct Fever {
     pub seat: u8,
     /// ダブルフィーバー（`fever.double_*`）
     pub double: bool,
+    /// フィーバーの後の和了の回数
+    pub wins: u8,
 }
 
 /// 局の状態。
@@ -1107,7 +1109,9 @@ impl Kyoku {
     /// 他家の牌でロンできるか（`chankan`：槍槓・北抜きへのロンで槍槓が付く場合）
     fn ron_result(&self, seat: u8, tile: Tile, chankan: bool, houtei: bool) -> Option<WinResult> {
         let p = &self.players[usize::from(seat)];
-        if p.waits & (1 << tile.kind().index()) == 0 || p.furiten() {
+        // フィーバーの人はフリテンにならない（自分の河・見逃しのどちらでも。FS §6、FEVER_RULES_PLAN §14.2 の 4）
+        let fever_seat = self.fever.is_some_and(|f| f.seat == seat);
+        if p.waits & (1 << tile.kind().index()) == 0 || (p.furiten() && !fever_seat) {
             return None;
         }
         let mut h = p.c;
@@ -1217,6 +1221,10 @@ impl Kyoku {
             .evaluate_win(actor, &p.c, drawn, true, rinshan, false, false)
             .is_some()
         {
+            // フィーバーの人の和了は自動（選択肢を 1 つにする。Q-A11 の A）
+            if self.fever.is_some() {
+                return vec![Action::Tsumo];
+            }
             out.push(Action::Tsumo);
         }
         // 九種九牌
@@ -1399,6 +1407,11 @@ impl Kyoku {
                 }
             };
             if can_ron {
+                // フィーバーの人のロンは自動（ほかの席はフィーバーの後は応じないので、ここに来るのはフィーバーの人だけ）
+                if self.fever.is_some() {
+                    out.push((s, vec![Action::Ron]));
+                    continue;
+                }
                 opts.push(Action::Ron);
             }
             // 鳴き（打牌だけ。立直中・河底（ルールで許さない場合）・四槓散了になる打牌（`draws.suukaikan_ron_only`。D-095）は不可）
@@ -1869,6 +1882,7 @@ impl Kyoku {
                         self.fever = Some(Fever {
                             seat: actor,
                             double,
+                            wins: 0,
                         });
                     }
                 }
@@ -2207,6 +2221,29 @@ impl Kyoku {
             self.emit(Event::Hora(Box::new(ev)));
         }
         self.kyotaku = 0;
+        // フィーバーの人の和了は局を終えない（FS §6、FA）。ツモなら和了牌をツモ切りして次の席へ、ロンなら打牌が通ったのと同じに打った人の下家へ
+        if let Some(f) = self.fever.as_mut()
+            && winners == [f.seat]
+        {
+            f.wins = f.wins.saturating_add(1);
+            let seat = f.seat;
+            match loser {
+                None => {
+                    let t = self.drawn.unwrap_or(tile);
+                    self.discard(seat, t, true, false);
+                }
+                Some(l) => {
+                    self.flush_pending_dora();
+                    if self.live() == 0 {
+                        self.exhaustive();
+                    } else {
+                        let next = self.next_seat(l);
+                        self.draw(next, false, false);
+                    }
+                }
+            }
+            return;
+        }
         let (renchan, honba_next) = hora_continuation(winners.contains(&self.oya), self.honba);
         self.finish("hora", renchan, honba_next, true, false);
     }
@@ -2445,6 +2482,16 @@ impl Kyoku {
                 deltas[usize::from(s)] += self.kyotaku as i32 * rules.points.riichi_deposit;
                 self.kyotaku = 0;
             }
+        } else if let Some(f) = self.fever {
+            // フィーバーの局：ノーテン罰符なし。フィーバーの人が 1 回も和了していなければテンパイ賞（Q-A12）
+            reason = "exhaustive";
+            if f.wins == 0 {
+                let each = i32::from(rules.fever.tenpai_bonus_each);
+                for s in (0..self.n).filter(|&s| s != f.seat) {
+                    deltas[usize::from(s)] -= each;
+                    deltas[usize::from(f.seat)] += each;
+                }
+            }
         } else {
             reason = "exhaustive";
             deltas = score::noten_deltas(&rules, &tenpai);
@@ -2502,6 +2549,11 @@ impl Kyoku {
                 .zip(&self.start_scores)
                 .map(|(&end, &start)| self.rules.rake.of_income(end - start))
                 .collect();
+            // フィーバーの人が 1 回以上和了した局：その人のレーキは min(和了の回数 × `rake.fever_per_win`, `rake.fever_max`)（Q-B4）
+            let mut r = r;
+            if let Some(f) = self.fever.filter(|f| f.wins > 0) {
+                r[usize::from(f.seat)] = self.rules.rake.of_fever_wins(f.wins);
+            }
             for (s, x) in self.scores.iter_mut().zip(&r) {
                 *s -= x;
             }

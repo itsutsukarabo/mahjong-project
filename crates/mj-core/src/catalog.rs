@@ -1654,6 +1654,24 @@ pub const CATALOG: &[Item] = &[
         related: &["rake.mode"],
         play: true,
     },
+    Item {
+        key: "rake.fever_per_win",
+        title: "フィーバーのレーキ（和了 1 回あたり）",
+        kind: int(0, 1000, "点"),
+        desc: "FS §5、Q-B4。フィーバーの人が 1 回以上和了した局では、その人のレーキは min(和了の回数 × この点, `rake.fever_max`)（`rake.min`・`unit`・`max` の代わり）。1 回も和了せずテンパイ賞を受け取ったときは通常のレーキ。`rake.mode = \"none\"` では使わない。フィーバーは 2。2026-12-15 に足した（段 F1-4）",
+        default: "2",
+        related: &["rake.mode", "rake.fever_max", "fever.trigger_sevens"],
+        play: true,
+    },
+    Item {
+        key: "rake.fever_max",
+        title: "フィーバーのレーキの上限",
+        kind: int(0, 1000, "点"),
+        desc: "FS §5。`rake.fever_per_win` の上限。フィーバーは 10。2026-12-15 に足した（段 F1-4）",
+        default: "10",
+        related: &["rake.fever_per_win"],
+        play: true,
+    },
     // ---- H''. alice
     Item {
         key: "alice.enabled",
@@ -1782,6 +1800,19 @@ pub const CATALOG: &[Item] = &[
         desc: "FS §6「全 8 枚の抜きドラをすべて抜く」。`fever.trigger_nuki` が要る（`Rules::validate`）。フィーバーは `true`。2026-12-15 に足した（段 F1-4）。足す前の動作は `false`",
         default: "false",
         related: &["fever.trigger_nuki", "kita.tiles"],
+        play: true,
+    },
+    Item {
+        key: "fever.tenpai_bonus_each",
+        title: "フィーバーのテンパイ賞",
+        kind: int(0, 1000, "点"),
+        desc: "FS §6、Q-A12。フィーバーの局が荒牌で終わり、フィーバーの人が 1 回も和了していなければ、ほかの人それぞれからこの点を受け取る。フィーバーの局はノーテン罰符なし（和了していてもいなくても）。フィーバーの人の和了は自動（ツモ・ロンとも選択肢 1 つ）で、和了しても局は続き（ツモ和了は和了牌をツモ切り、ロンは打った人の下家のツモへ）、フィーバーの人はフリテンにならない。フィーバーは 5。2026-12-15 に足した（段 F1-4）",
+        default: "5",
+        related: &[
+            "fever.trigger_sevens",
+            "fever.trigger_nuki",
+            "rake.fever_per_win",
+        ],
         play: true,
     },
     // ---- I. log_visibility

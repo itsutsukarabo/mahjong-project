@@ -107,6 +107,8 @@ mode = 'income_tens'
 min = 1
 unit = 10
 max = 4
+fever_per_win = 2
+fever_max = 10
 [dora]
 red_seven_han = 1
 rainbow_seven_han = 1
@@ -119,6 +121,7 @@ trigger_nuki = ['1m', '1m', '3m', '5m']
 double_both = true
 double_two_sevens = true
 double_all_nuki = true
+tenpai_bonus_each = 5
 ";
 
 pub fn fever_with(o: &str) -> Rules {

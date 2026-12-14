@@ -30,6 +30,8 @@ def test_rules_ext_is_separate_from_policy():
                         "yaku.han.chanta_closed", "yaku.han.chanta_open", "yaku.han.junchan_closed", "yaku.han.junchan_open",
                         "yaku.han.honroutou_closed", "yaku.han.honroutou_open", *["yaku.extra_yakuman"] * 4,
                         "yaku.riichi_only_ron_yakuman", "yakuman.han_value", "yakuman.suuankou_han", *["rake.mode"] * 2, "rake.min", "rake.unit", "rake.max",
+                        # 2026-12-15（段 F1-4 の 2 つ目）：フィーバーのレーキ（和了 1 回あたり・上限）が rake の位置に
+                        "rake.fever_per_win", "rake.fever_max",
                         # 2026-12-14（段 F1-3 の 1 つ目）：アリス（真偽）、判定の種類 3 つ（各 3 値）、転落カウントの初期値（2 値）が末尾に
                         "alice.enabled", *["alice.mode_pocchi_ippatsu_tsumo"] * 3, *["alice.mode_ippatsu_tsumo"] * 3,
                         *["alice.mode_other"] * 3, *["alice.fall_start"] * 2,
@@ -37,13 +39,15 @@ def test_rules_ext_is_separate_from_policy():
                         "alice.hits_on_yakuman",
                         # 2026-12-15（段 F1-4 の 1 つ目）：フィーバーの発動（7 の枚数、抜いた牌 N・1m・3m・5m の集合）とダブルの 3 つが末尾に
                         "fever.trigger_sevens", *["fever.trigger_nuki"] * 4, "fever.double_both", "fever.double_two_sevens",
-                        "fever.double_all_nuki"]
+                        "fever.double_all_nuki",
+                        # 同じく 2 つ目：テンパイ賞
+                        "fever.tenpai_bonus_each"]
         ext = list(env.rules_ext)
-        assert len(ext) == len(keys) == 81
+        assert len(ext) == len(keys) == 84
         # アリスなし。判定の種類の既定は tulip_tulip（3 つ目）・tulip_alice（2 つ目）・alice_alice（1 つ目）、転落は rainbow_count（1 つ目）
-        assert ext[60:73] == [0.0] + [0.0, 0.0, 1.0] + [0.0, 1.0, 0.0] + [1.0, 0.0, 0.0] + [1.0, 0.0] + [0.0]
-        # フィーバーなし
-        assert ext[73:81] == [0.0] * 8
+        assert ext[62:75] == [0.0] + [0.0, 0.0, 1.0] + [0.0, 1.0, 0.0] + [1.0, 0.0, 0.0] + [1.0, 0.0] + [0.0]
+        # フィーバーなし（テンパイ賞は使わない数のキーの既定 5）
+        assert ext[75:83] == [0.0] * 8 and ext[83] > 0
         # 点数の方式 fu_han・レーキ none は one-hot の 1 つ目
         assert ext[0:2] == [1.0, 0.0] and ext[keys.index("rake.mode"):][:2] == [1.0, 0.0]
         assert ext[7:42] == [0.0] * 8 + [0.0] * 5 + [1.0, 0.0, 0.0, 1.0, 0.0, 0.0] + [0.0] * 3 + [0.0, 1.0] + [1.0, 0.0, 0.0, 0.0] + [1.0, 0.0] + [1.0, 0.0] + [1.0, 0.0] + [0.0]
@@ -54,7 +58,7 @@ def test_rules_ext_is_separate_from_policy():
         assert ext[48:53] == [0.0] * 5
         # 今の卓でも 0 でない数の値（使わないキーの既定）：1 翻あたりの点・役満の翻・レーキの数
         named = dict(zip(keys, ext))
-        assert all(named[k] > 0 for k in ("points.ron_per_han", "points.tsumo_each_per_han", "points.ron_per_hit", "points.tsumo_each_per_hit", "yakuman.han_value", "yakuman.suuankou_han", "rake.min", "rake.unit", "rake.max"))
+        assert all(named[k] > 0 for k in ("points.ron_per_han", "points.tsumo_each_per_han", "points.ron_per_hit", "points.tsumo_each_per_hit", "yakuman.han_value", "yakuman.suuankou_han", "rake.min", "rake.unit", "rake.max", "rake.fever_per_win", "rake.fever_max", "fever.tenpai_bonus_each"))
         assert named["points.one_han_promote_to"] == 0
     env = mj_py.VecEnv(rules="tenhou-sanma", num_tables=1, seed=0, overrides="[kita]\non_haitei = true\ndiscardable = false")
     named = dict(zip(mj_py.rule_ext_keys(), env.rules_ext))
