@@ -135,6 +135,10 @@ test("the window size and full screen: the whole 1920x1080 screen is scaled to f
     await fitted(w, h);
     got.push(`${w}x${h}`);
   }
+  // 最小の窓（1280×720、GAME_UI §9.22）：それより小さくしようとしても 1280×720 で止まる
+  await bw.evaluate((b) => b.setContentSize(1000, 560));
+  await fitted(1280, 720);
+  expect(await bw.evaluate((b) => b.getContentSize())).toEqual([1280, 720]);
   await bw.evaluate((b) => b.setFullScreen(true));
   const [sw, sh] = await page.evaluate(() => [screen.width, screen.height]);
   await fitted(sw!, sh!);

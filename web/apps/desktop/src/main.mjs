@@ -30,8 +30,9 @@ function createWindow() {
     width: 1280,
     height: 720,
     useContentSize: true,
-    minWidth: 960,
-    minHeight: 540,
+    // 最小の窓は 1280×720（倍率 0.667。GAME_UI §9.22、オーナーの決定 2026-12-14：これより小さいと字の下限で入らない字が多い）
+    minWidth: 1280,
+    minHeight: 720,
     backgroundColor: "#0d141c",
     webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false },
   });
