@@ -239,6 +239,60 @@ bash tools/push.sh --dry-run                                # 取り込みと差
 - 長くかかるので、セッションからは裏で動かす。**push を始めたら、push.sh と CI の見張りを裏で回したまま報告して止まる**。push.sh が動いている間は作業フォルダを書き替えない（push.sh はこの作業フォルダの中身で検査し、取り込みをする）。CI が赤のときは、自分の持ち物なら次の作業より先に直し、持ち物の外・どちらのせいか分からないときは落ちたテストの名前と run の番号を報告する（CLAUDE.md「運用のルール」、オーナー 2026-12-15）
 - テスト：`python/mjrl/tests/test_push_queue.py`（仮のリポジトリで、2 つ同時、検査の失敗、途中で止める、古い鍵、ぶつかり、先を越される、3 つが時間をずらして着いた順に push する、待っている間に止めた人の札が残らない、死んだ人の札を消す。Windows と Linux〔CI〕の両方で回る）
 
+### 6.2 CI の時間（測りと案、オーナーの依頼 2026-12-15。作るのはオーナーが案を決めてから）
+的：push ごとの CI（`.github/workflows/ci.yml`）が、始まってから全部終わるまで 10 分くらい。確かめる中身は減らさない（push ごとに回さなくするものは nightly か手で起動する形に移す）。
+
+#### 6.2.1 測り（gh で CI の記録を読んだだけ。2026-12-15）
+- 元：`gh run list --workflow ci.yml --branch main --event push --limit 40` の緑の 29 回（2026-12-14 04:00〜22:13 UTC）の、仕事（job）と手順（step）の始まり・終わりの時刻。手順の中の内訳は run 49401586761 の記録（`gh api .../actions/jobs/<id>/logs`）
+- **run 全体（push から最後の仕事の終わりまで）：中央値 20.4 分**（最短 18.1、最長 40.5）。仕事は 4 つが同時に始まる（待ちは中央値 0.1 分）
+
+| 仕事 | 中央値（分） | 最短〜最長 | 一番長い手順 |
+|---|---|---|---|
+| web (ubuntu-24.04) | **19.8** | 17.5〜22.8 | Playwright 17.5（そのうちブラウザの入れ 0.4、テスト 17.0） |
+| check (windows-2025) | 18.6 | 13.1〜23.7 | cargo test 14.8 |
+| check (ubuntu-24.04) | 15.5 | 11.5〜19.5 | cargo test 12.8 |
+| mjrl (ubuntu-24.04) | 11.8 | 9.3〜17.3 | pytest 11.0 |
+
+- **一番長い仕事が全体を決めている**：29 回のうち 21 回は web、8 回は check (windows) が最後に終わった
+- 手順の中央値（0.2 分以上のもの）：check ubuntu ＝ cargo test 12.8・RiichiEnv の差分テスト 0.9・majiang-core の差分テスト 0.3。check windows ＝ cargo test 14.8・RiichiEnv 1.0・majiang-core 0.5・テスト対応表 0.4・clippy 0.2。web ＝ Playwright 17.5・型検査と単体テスト 1.4・WASM の組み立て 0.2。mjrl ＝ pytest 11.0・uv sync 0.3
+- **cargo test の中**（run 49401586761）：テストの組み立てはキャッシュが効いて ubuntu 14 秒・windows 43 秒。残りはテストを回す時間で、テストの実行ファイル（52〜55 個）は **1 つずつ順に**回る（1 つの中だけが並ぶ）。合計 ubuntu 602 秒・windows 1110 秒。長いもの（ubuntu／windows、秒）：`mj-features` の `obs_x` 131／254、`mj-wasm` の単体テスト 109／200、`rebuild_seat_log` 99／172、`observation` 50／88、`d147_obs_ignores_tsumogiri` 31／52、`mj-py` の単体テスト 30／52、`mj-core` の単体テスト 28／49、`f11c_kan_draws` 20／40。windows は同じテストが ubuntu の約 1.8 倍
+- **Playwright の中**（同じ run）：621 本のうち 458 本が通り 163 本は飛ばす、**2 workers**（ランナーの 4 コアの半分。Playwright の既定）。テストの時間の合計 1433 秒（pc 708・phone 177・stream 279・stream-720 237・stream-perf 32）。長いファイル：`replay.spec.ts`（phone 131・pc 127）、`game-layout-stable` 89、`game-fixed` 85、`stream.spec`（stream 85・stream-720 77）、`drawn` 80、`game-hanchan` 80、`game` 75
+- pytest の中は `-q` の記録に時間がない（未実測。手元で `--durations` を取るのは作るときに）
+- **キャッシュ**：Rust（`Swatinem/rust-cache`）は効いている（依存は組み立て直さず、組み立てるのはワークスペースの 16 個だけ）。npm（majiang-core）も効いている。Playwright のブラウザは毎回落とす（23 秒）。uv はキャッシュなし（`enable-cache: false`）だが uv sync は 0.3 分。pnpm install は 3 秒。**キャッシュで縮むのは合わせて 1 分に届かない**
+- **赤の記録**（ci.yml の全 276 回、2026-11-21〜）：赤 42 回のうち web 30・mjrl 6・mjrl と web 3・check の両方の OS 2・check (ubuntu-latest) 1（2026-11-21 の setup-python。OS の版を固定して直った）。**check が Windows だけで赤になったことは 0 回**。最近の web の赤 10 回は、どれも続けて同じテストが落ちている（直すまでの赤で、たまたまの落ちではない）
+- Windows でしか出なかった不具合（git log・DECISIONS から）：D-147 の rollout の値は Linux で回すたびに揺れるので Windows だけで比べる（42ffecc、run 47557164784。pytest で、CI の mjrl は ubuntu だけなので手元の check.sh でだけ回る）。字の幅が OS で違う（c5d24bb・9f23bb8。Playwright で、CI は ubuntu だけ）。どちらも CI の check (windows) では捕まっていない
+- push の中身（ci.yml の push の run を続けて 120 回、隣どうしの差分）：119 回のうち docs（生成する md・サンプル以外）だけ 15 回、Rust（crates・rules・fixtures・Cargo）を変えた 43 回、web 53 回、Python 44 回。Rust も Python も変えず web だけ 39 回
+- 手元の check.sh：作業フォルダで約 19.5 分（cargo test 10.6・pytest 8.6〔2026-12-15、ほかの組み立てと同時〕）。順番は mj_py → fmt → clippy → cargo test → カタログ・対応表・質問票 → TS の型 → シナリオ → 牌譜サンプル → pytest。**速い確かめ（カタログ・サンプル）が cargo test の後にあるので、そこで落ちると約 11 分後に分かる**（F1-4 の 1 つ目の区切りの push で 2 回あった）
+
+#### 6.2.2 案（減る時間・見落としが増える危険）
+時間は 6.2.1 からの見積もり［推測］。GitHub のランナーは 4 コア（Playwright の 2 workers から）。
+
+| 案 | 中身 | 減る時間（見積もり） | 見落としが増える危険 |
+|---|---|---|---|
+| **A. Playwright を分けて並べる** | web を「組み立て（WASM・型検査・単体テスト・アプリ）」と、Playwright を `--shard=i/4` で 4 つの仕事に。`stream-perf`（一人で回す重さのテスト）は 5 つ目の仕事で `--project stream-perf --no-deps`（nightly の形）。組み立ての成果物（`dist`・WASM）を artifact で渡すか、各 shard で組み立て直す（3 分） | web 19.8 → **7〜8 分**（テスト 1433 秒 ÷ 4 shard ÷ 2 workers ≒ 3 分 ＋ 用意 3 分 ＋ 偏り） | なし（同じテストを全部回す）。shard の分け方はファイル単位なので偏りが出る［推測］。テストの設定（`playwright.config.ts`）は変えない（持ち物の外） |
+| **B. cargo test を並べる** | (B1) `cargo-nextest`（版を固定して入れる）で、実行ファイルをまたいでテストを並べる。doctest は nextest が回さないので `cargo test --doc` を別に。(B2) check を 2〜3 の仕事に分け、重い実行ファイル（`obs_x`・`mj-wasm`・`rebuild_seat_log`・`observation`）を別の仕事に | check ubuntu 15.5 → **6〜8 分**（B1。一番長いテスト 1 本の長さで決まる。1 本ごとの時間は未実測） | B1：テストが 1 本ずつ別のプロセスになる（共有の状態に頼るテストがあれば変わる。ないはず［推測］）。B2：分け方の書き漏れでテストが回らなくなる → 「どの仕事にも入らない実行ファイルがない」ことを確かめる手順を足す |
+| **C. Windows の check を nightly に** | push ごとは ubuntu の check だけ。Windows の check（cargo test・差分テストの全部）は nightly と手で起動する形へ。根拠：276 回で Windows だけの赤は 0 回、Windows のコードは push の前に必ず手元の check.sh（Windows）で cargo test・pytest が回っている。Windows でしか出なかった不具合（D-147 の rollout・字の幅）は CI の Windows の check では捕まっておらず、手元で捕まっている | 全体の時間を決める仕事の 1 つ（18.6 分）が消える | 手元の check.sh にない Windows の確かめ（差分テスト 2 つ）が push ごとに回らなくなる → nightly で翌朝に分かる。手元と CI の違い（まっさらな取り出し）による Windows の不具合は 1 日遅れる |
+| **C'. 差分テストを減らす（C をしないとき）** | push ごとは ubuntu で 20,000 件、Windows は 2,000 件にし、Windows の 20,000 件は nightly へ | 1.5 分くらい（差分テストは 2 つの OS とも 1.5 分に満たない） | 小さい。ただ縮むのは 1.5 分なので、10 分の的には効かない |
+| **D. 関係のない仕事を回さない** | 変わったファイルで仕事を選ぶ（`dorny/paths-filter` を版で固定）：docs（生成する md とサンプルを除く）だけなら check・mjrl・web を回さず fmt だけ。web は `crates/**`・`Cargo.*`・`rules/**`・`fixtures/**`（mj-wasm を通してエンジンに頼る）・`web/**`・`docs/spec/samples/**`・`pnpm-*` のどれかが変わったとき。mjrl は `crates/**`・`python/**`・`pyproject.toml`・`uv.lock`・`rules/**`・`fixtures/**`。check は `web/**` だけの変更では回さない。どれも ci.yml の変更では全部回す | 時間は縮まない（変えた所の仕事は今までどおり回る）。docs だけの 15/119 回と web だけの 39/119 回で、ランナーの空きが増え、次の push の CI が待たされにくい | 条件の書き漏れでテストが回らない。とくに web が読むもの（mj-wasm が include する fixtures・rules、`docs/spec/samples` を読むテスト）。→ nightly で全部を毎日回す（漏れがあっても 1 日で分かる）。最初は「回さない」を docs だけに限るのが安全 |
+| **E. 古い CI を止める（concurrency）** | `concurrency: {group: ci-${{ github.ref }}, cancel-in-progress: true}` | 時間は縮まない（ランナーの取り合いが減る） | 止めた push の赤が見えなくなる。赤が出たら、どの commit のせいかを探す手順が要る：`git bisect run bash tools/check.sh`（手元）か、その commit を一時の branch に push して `workflow_dispatch` で回す。CI が 10 分になれば push の間（今 20 分前後）より短く、止まることは少ない。**勧めない**（A〜C の後で要るなら） |
+| **F. キャッシュ** | Playwright のブラウザ（`~/.cache/ms-playwright` を Playwright の版で）、uv の `enable-cache: true` | 0.5 分くらい | なし |
+| **G. 手元の check.sh の順番** | fmt の後すぐに速い確かめ（牌譜サンプル〔Python だけ〕・カタログ・対応表・質問票・シナリオ・TS の型・キーの一覧のそろい〔H〕）、その後で clippy・cargo test・pytest | 全体は同じ（約 19 分）。**速い確かめで落ちるときは 11 分後 → 1〜2 分後** | なし（中身は同じ）。`tools/check.sh` はこのセッションの持ち物 |
+
+- **勧め**：A ＋ B1 ＋ C ＋ G（＋ F）。web 7〜8 分・check ubuntu 6〜8 分・mjrl 11.8 分になり、**今度は mjrl（pytest 11 分）が一番長くなる**。10 分にするには pytest も分ける（**A'**：`pytest-xdist` で `-n 4`、またはファイルで 2 つの仕事に。どちらも 1 本ごとの時間の測りが先〔未実測〕。`pytest-xdist` は依存を足すことになり、`pyproject.toml`・`uv.lock` は学習のセッションの持ち物と重なるので、足すならオーナーの判断）。D は A〜C の後で、ランナーが混むなら
+- 勧めの形の見積もり：全体 ≒ max(web 8、check 8、mjrl 11 → A' で 6〜7) ≒ **8〜10 分**［推測。作ったら測る］
+- 移したもの（C の Windows の check）は nightly の仕事として足し、`workflow_dispatch` でも起動できるようにする。nightly の赤は朝の報告で見る
+
+#### 6.2.3 キーの一覧の写し（F1-4 の 1 つ目の区切りで push が 2 回落ちた元）
+ルールのキーを足すと、mj-core（`rules.rs` の ADDED_KEYS・`catalog.rs`）のほかに、写しが 2 つある：`crates/mj-features/tests/f10_rules_v1.rs`（rules_ext に入るキーの一覧と既定の値）と `docs/spec/samples/make_sample_log.py`（ADDED_KEYS）。
+
+| 案 | 中身 | よい所 | 悪い所 |
+|---|---|---|---|
+| H1. 写しをなくす | `rules-catalog` が mj-core の一覧を書き出し（例：`fixtures/rules/added_keys.json`）、`make_sample_log.py` と f10_rules_v1 はそれを読む | 足し忘れがなくなる | f10_rules_v1 の「既定の値」は、エンジンの一覧を読むと何も確かめなくなる（今は手で書いた期待の値と比べている）。mj-features・サンプルの生成は学習・ログの持ち物と重なる |
+| H2. 写しのまま、早く落とす | mj-core のテスト（または check.sh の最初）で、3 つの一覧のキーがそろっているかを比べる | 期待の値を手で書く確かめは残る。1〜2 分で落ちる | 足すときに 3 か所を直す手間は残る |
+| H3. 当座 | キーを足す区切りでは、2 つの一覧を直し、牌譜サンプルの確かめ（`python -I docs/spec/samples/make_sample_log.py --check`）を手で回してから push（F1-4 の 2 つ目の区切りからそうしている） | すぐできる | 人の注意に頼る |
+
+- 勧め：H2 ＋ G（check.sh の始めで比べる）。H1 は f10_rules_v1 の確かめを弱めるので勧めない
+
 ---
 
 ## 7. 長い処理の起動（学習・調べ・配信。Windows）
