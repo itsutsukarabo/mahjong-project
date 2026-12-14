@@ -63,6 +63,7 @@
 - **重なる所は、直す前にオーナーに報告する**：`crates/mj-core/src/kyoku/analysis.rs`、観測・行動の番号、カタログ（`crates/mj-core/src/catalog.rs`）、`crates/mj-log` と LOG_FORMAT、CLAUDE.md・DEV_SETUP
 - `crates/mj-wasm` の牌譜再生・配信のための部分（`truth.rs` など）を配信のセッションが直すときも、先にオーナーに報告する
 - `web/packages/log-types/src/generated` は、`crates/mj-log/src/schema.rs` を変えたセッションが同じコミットで作り直す（D-159）
+- 新しいルールのキー・値・局の終わりの理由を足すセッションは、LOG_FORMAT のその一覧・表に行を足すのを同じコミットでしてよい（D-159 と同じ考え方。それ以外の行の書き替えは今までどおり先に報告する。オーナー 2026-12-14）
 - 学習のフォルダの `runs/`・`exports`・`stream*/` は、学習のセッション以外は読むだけ
 
 ## 報告のルール
