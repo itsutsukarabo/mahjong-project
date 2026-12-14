@@ -1,10 +1,11 @@
 // 対戦の画面の固定レイアウト（GAME_UI §9.3・§9.8・§9.10・§9.19）：全体の倍率と、対戦だけの部品（アクションのボタン・自動の設定・設定・退出）を、
 // 置き場所の表（@mj/table-overlay）から出た矩形に置く。矩形の数字はここに書かない。卓の DOM の class も読まない。
 import { modelLabel } from "@mj/table-model";
+import { GAME_LOCAL_ROWS_2D } from "./rows";
 import { type Anchors, GAME_ROWS_2D, type PlaceRow, type Quad, type Rect, SCREEN, SHARED_ROWS_2D, actionRows2D, overTileRow2D, placeOverlays, plateId, quadOf, screenFit } from "@mj/table-overlay";
 
-/** 対戦の表（ボタンの行を除く）：両方の画面で使う行 ＋ 対戦だけの行 */
-export const ROWS: readonly PlaceRow[] = [...SHARED_ROWS_2D, ...GAME_ROWS_2D];
+/** 対戦の表（ボタンの行を除く）：両方の画面で使う行 ＋ 対戦だけの行 ＋ 対戦の側に置いた行（rows.ts） */
+export const ROWS: readonly PlaceRow[] = [...SHARED_ROWS_2D, ...GAME_ROWS_2D, ...GAME_LOCAL_ROWS_2D];
 /** ボタンを出せる数の上限（自分の札に当たらない数） */
 export const MAX_ACTIONS = 7;
 

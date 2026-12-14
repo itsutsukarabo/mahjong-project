@@ -69,6 +69,8 @@ export const DEFAULT_KEYS: Bindings = {
 export const FIXED_KEYS: { label: string; keys: string }[] = [
   { label: "キャンセル・一時停止・窓を閉じる", keys: "Esc" },
   { label: "フルスクリーン", keys: "F11・Alt+Enter" },
+  // 窓（設定・一時停止・相手を選ぶ など）とタイトルの中：↑↓ でボタンを移り、Enter で押す（GAME_UI §9.21。S1 の残り 2、2026-12-15）
+  { label: "窓・タイトルの中で選ぶ・押す", keys: "↑↓・Enter" },
 ];
 
 /** 割り当てられないキーの code と理由 */

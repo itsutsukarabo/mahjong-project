@@ -330,6 +330,7 @@ function fit(): void {
   placeAtRect($("settings"), rects.settings!);
   placeAtRect($("exit"), rects.exit!);
   placeAtRect($("clock"), rects.clock!);
+  placeAtRect($("formTag"), rects["form-tag"]!);
 }
 
 /** 卓を描く。animate なら前の時点からの差で牌を動かす */
@@ -1115,6 +1116,8 @@ function startGame(): void {
   $("opponents").textContent = names.join("・");
   // 初めてモデルと打つとき、局を進める側が「読み込み中」を知らせる（GAME_PROTOCOL の loading）。読むモデルの名前はここで出す
   $("loadingWhat").textContent = [...new Set(Object.values(opponents).flatMap((o) => (o.kind === "onnx" ? [o.model] : [])))].join("・");
+  // 卓の左の列にも短い形で出す（GAME_UI §9.10「対局の形」、S1 の残り 3。持ち時間は持ち時間の箱にあるので入れない）
+  $("formTag").textContent = config.length === "hanchan" ? "天鳳三麻・半荘" : "天鳳三麻・1 局戦";
   $("form").textContent = `${config.length === "hanchan" ? "天鳳三麻・半荘（東南戦）" : "天鳳三麻・1 局戦"}${time === undefined ? "" : time.enabled ? `・持ち時間 1 手 ${time.per_action.toFixed(1)} 秒 ＋ 予備 ${time.reserve.toFixed(1)} 秒` : "・持ち時間なし"}`;
   hideSeed = params.has("hideseed") ? Number(params.get("hideseed")) : parseInt(randomHex(4), 16);
   reset();

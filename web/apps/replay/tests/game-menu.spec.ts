@@ -87,7 +87,7 @@ test("the settings window: sound, display and the automatic settings take effect
   const names = await page.locator("#keyList .krow > span:first-child").allTextContents();
   expect(names).not.toContain("チー");
   expect(names).toContain("立直");
-  await expect(page.locator("#keyList .krow.fixed")).toHaveText([/Esc（変えられません）/, /F11・Alt\+Enter（変えられません）/]);
+  await expect(page.locator("#keyList .krow.fixed")).toHaveText([/Esc（変えられません）/, /F11・Alt\+Enter（変えられません）/, /^窓・タイトルの中で選ぶ・押す↑↓・Enter（変えられません）$/]);
   // 窓の中に収まる（はみ出さない）
   const win = (await page.locator("#prefs").boundingBox())!;
   for (const id of ["#keyReset", "#prefsClose", "#keyList .krow.fixed >> nth=-1"]) {
@@ -302,4 +302,20 @@ test("sound (S1-4): with sound on, sound effects play at the set volume and the 
   expect(await page.evaluate(() => window.__game.sound().se!.volume)).toBe(0.2);
   expect(await page.evaluate(() => window.__game.sound().bgm)).toBeNull();
   expect(errors).toEqual([]);
+});
+
+test("the game form is shown on the table in the left column, under the automatic settings (S1 rest 3)", async ({ page }) => {
+  for (const [q, text] of [["", "天鳳三麻・1 局戦"], ["&length=hanchan", "天鳳三麻・半荘"]] as const) {
+    const errors = await open(page, `autostart=1&botdelay=0&seed=0x5${q}`);
+    await ready(page);
+    await expect(page.locator("#formTag")).toHaveText(text);
+    const tag = (await page.locator("#formTag").boundingBox())!;
+    const last = (await page.locator("#autoNuki").boundingBox())!;
+    // 自動の設定の 4 つ目の真下で、左の列の幅の中（左の手牌・河に当たらない）
+    expect(tag.y).toBeGreaterThanOrEqual(last.y + last.height);
+    expect(tag.x).toBeCloseTo(last.x, 0);
+    expect(tag.x + tag.width).toBeLessThanOrEqual(last.x + last.width + 0.5);
+    expect(await page.locator("#formTag").evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
+    expect(errors).toEqual([]);
+  }
 });
