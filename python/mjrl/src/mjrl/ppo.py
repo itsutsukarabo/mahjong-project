@@ -15,6 +15,32 @@ AUX_NAMES = ("opp_hand", "opp_shanten", "opp_tenpai", "opp_waits")
 _CALL_IDS: torch.Tensor | None = None
 
 
+# 2026-12-14（本 2 の確かめ）：エントロピーを判断の種類ごとに記録する。種類は合法手で決め、前の方が優先（probes.random_regret.kind_of と同じ。
+# テスト test_entropy_by_kind.py が同じことを確かめる）。合法手が 1 つの行は数えない。記録だけで、損失・勾配は変えない
+ENT_KINDS = ("win", "kyushu", "ankan", "kakan", "daiminkan", "kita", "riichi", "pon", "discard", "other")
+_KIND_HEADS = (("ron", "tsumo"), ("kyushu_kyuhai",), ("ankan",), ("kakan",), ("daiminkan",), ("kita",), ("reach",), ("pon",), ("dahai",))
+_KIND_MASKS: torch.Tensor | None = None
+
+
+def kind_masks() -> torch.Tensor:
+    """(種類の数 − 1, 行動の数) の bool：その種類を決める行動（other は残り）"""
+    global _KIND_MASKS
+    if _KIND_MASKS is None:
+        import mj_py
+
+        head = [n.split(":")[0] for n in mj_py.action_names()]
+        _KIND_MASKS = torch.tensor([[h in hs for h in head] for hs in _KIND_HEADS])
+    return _KIND_MASKS
+
+
+def row_kinds(mask: torch.Tensor) -> torch.Tensor:
+    """行ごとの種類の番号（ENT_KINDS の位置）。合法手が 2 つ未満の行は −1"""
+    km = kind_masks().to(mask.device)
+    hit = (mask.unsqueeze(1) & km.unsqueeze(0)).any(-1)
+    k = torch.where(hit.any(1), hit.float().argmax(1), torch.full_like(hit[:, 0], len(ENT_KINDS) - 1, dtype=torch.long))
+    return torch.where(mask.sum(1) >= 2, k, torch.full_like(k, -1))
+
+
 def call_ids() -> torch.Tensor:
     """ポン・大明槓の行動の番号（D-070：これが合法手にある判断が「鳴きの判断」）"""
     global _CALL_IDS
@@ -286,6 +312,11 @@ def update(
                     "call_entropy_sum": call_ent.sum(),
                     "call_below_floor": ((ent_rows < p.call_ent_floor) & is_call).float().sum(),
                 }
+                rk = row_kinds(t["mask"])
+                ok = rk >= 0
+                ek = torch.zeros(len(ENT_KINDS), device=ent_rows.device)
+                parts["entropy_kind_sum"] = ek.index_add(0, rk[ok], ent_rows[ok].float())
+                parts["entropy_kind_rows"] = ek.index_add(0, rk[ok], torch.ones_like(ent_rows[ok], dtype=torch.float))
                 if rl is not None:
                     parts["loss_recheck_sum"] = rl
                     parts["recheck_minibatches"] = torch.ones((), device=rl.device)
@@ -305,12 +336,18 @@ def update(
         if kls and float(torch.stack(kls).mean()) > p.target_kl:
             stopped_epoch = epoch + 1
             break
+    eks, ekn = acc.pop("entropy_kind_sum", None), acc.pop("entropy_kind_rows", None)
     sums = {k: float(v) for k, v in acc.items()}
     out = {k: v / max(count, 1) for k, v in sums.items()}
     # 鳴きの判断の行の平均（D-070）：行の数で割り直す
     ncall = sums.pop("call_rows", 0.0)
     out.pop("call_rows", None)
     out["call_rows"] = ncall / max(count, 1)
+    if eks is not None:
+        # 判断の種類ごとの方策のエントロピー（学んでいる間の、その種類の行の平均）と行の数
+        eks, ekn = eks.cpu().tolist(), ekn.cpu().tolist()
+        out["entropy_by_kind"] = {k: s / n for k, s, n in zip(ENT_KINDS, eks, ekn) if n}
+        out["entropy_rows_by_kind"] = {k: int(n) for k, n in zip(ENT_KINDS, ekn) if n}
     out["call_entropy"] = sums["call_entropy_sum"] / ncall if ncall else None
     out["call_below_floor_frac"] = sums["call_below_floor"] / ncall if ncall else None
     out.pop("call_entropy_sum", None)

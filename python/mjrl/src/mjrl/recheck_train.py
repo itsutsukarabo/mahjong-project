@@ -68,11 +68,16 @@ def mj_py_action_index(name: str) -> int:
     return mj_py.action_names().index(name)
 
 
-def raise_proven(p: np.ndarray, vals: np.ndarray, floor: float, k: float) -> np.ndarray:
-    """D-172：候補の確率 p（和 1）のうち、一番高い候補より「差の平均 > k × 差の標準誤差」で良いと分かったものだけ floor まで上げ、和を 1 に戻す"""
+def proven(p: np.ndarray, vals: np.ndarray, k: float) -> np.ndarray:
+    """D-172：候補のうち、一番高い候補（p の最大）より「同じ繰り返しどうしの差の平均 > k × 差の標準誤差」で良いと分かったもの"""
     d = vals - vals[int(np.argmax(p))]
     m = d.mean(1)
-    up = (m > 0) & (m > k * d.std(1, ddof=1) / np.sqrt(d.shape[1]))
+    return (m > 0) & (m > k * d.std(1, ddof=1) / np.sqrt(d.shape[1]))
+
+
+def raise_proven(p: np.ndarray, vals: np.ndarray, floor: float, k: float) -> np.ndarray:
+    """D-172：候補の確率 p（和 1）のうち、一番高い候補より「差の平均 > k × 差の標準誤差」で良いと分かったものだけ floor まで上げ、和を 1 に戻す"""
+    up = proven(p, vals, k)
     if not up.any():
         return p
     q = np.where(up, np.maximum(p, floor), p)
@@ -135,6 +140,10 @@ class Rechecker:
         self.kind_rows_ema = np.zeros(len(STRATA))
         self.kind_rows_cur = np.zeros(len(STRATA))
         self.kind_branched = np.zeros(len(STRATA), np.int64)
+        # 2026-12-14（本 2 の確かめ）：target_floor のとき、下限まで上げた判断の数・候補の数（種類ごと）。記録だけ
+        self.kind_floor_raised = np.zeros(len(STRATA), np.int64)
+        self.kind_floor_cands = np.zeros(len(STRATA), np.int64)
+        self.kind_completed = np.zeros(len(STRATA), np.int64)
         self.cur_update = -1
         # D-163：必ず抜き取る種類の判断の数（1 回の更新あたりの移動平均と、この更新の数・選んだ数）
         self.always_rows_ema = 0.0
@@ -276,6 +285,11 @@ class Rechecker:
         mass = po[c].sum()
         base = po[c]
         if rc.target_floor > 0 and mass > 0:
+            lifted = proven(base / mass, p.vals, rc.target_floor_se) & (base / mass < rc.target_floor)
+            if p.kind >= 0:
+                self.kind_completed[p.kind] += 1
+                self.kind_floor_raised[p.kind] += int(lifted.any())
+                self.kind_floor_cands[p.kind] += int(lifted.sum())
             base = raise_proven(base / mass, p.vals, rc.target_floor, rc.target_floor_se) * mass
         z = base * np.exp((a - a.max()) / tau)
         target = po.copy()
@@ -322,6 +336,14 @@ class Rechecker:
         out["target_pass_shift_by_kind"] = {STRATA[k]: float(np.mean(v)) for k in kinds
                                             if (v := [x[3] for x in tl if x[0] == k and not np.isnan(x[3])])}
         out["target_top_shift_by_kind"] = {STRATA[k]: float(np.mean([x[4] for x in tl if x[0] == k])) for k in kinds}
+        if self.rc.target_floor > 0:
+            # 下限まで上げた判断の割合と候補の数（種類ごと、この更新で完了した判断のうち）。target_floor = 0 では書かない
+            out["floor_raised_by_kind"] = {STRATA[k]: int(self.kind_floor_raised[k]) for k in range(len(STRATA)) if self.kind_completed[k]}
+            out["floor_raised_cands_by_kind"] = {STRATA[k]: int(self.kind_floor_cands[k]) for k in range(len(STRATA)) if self.kind_completed[k]}
+            out["floor_completed_by_kind"] = {STRATA[k]: int(self.kind_completed[k]) for k in range(len(STRATA)) if self.kind_completed[k]}
+        self.kind_floor_raised[:] = 0
+        self.kind_floor_cands[:] = 0
+        self.kind_completed[:] = 0
         self.tau_log = []
         for k in self.stats:
             self.stats[k] = 0
