@@ -2,7 +2,8 @@
 // fs.watch は Windows で追記を取りこぼすことがあるので、一定の間隔でファイルの大きさを見て、増えた分だけ読む。
 import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import type { BehaviorRow, Stage3Row, CurriculumState, EvalRow, LineageSnapshot, EvalVs, Mode, PlayRates, RatingSnapshot, SampleEntry, ServerMessage, StatsRow, TrainingEvent } from "../shared/protocol.ts";
+import type { BehaviorRow, Stage3Row, CurriculumState, EvalRow, LineageSnapshot, EvalVs, Mode, ModelOrigin, PlayRates, RatingSnapshot, SampleEntry, ServerMessage, StatsRow, TrainingEvent } from "../shared/protocol.ts";
+import { resolveOrigin } from "./origin.ts";
 
 type Json = Record<string, unknown>;
 
@@ -282,6 +283,8 @@ export class RunWatcher {
   private curriculumLatest: CurriculumState | null = null;
   private samples = new Map<string, SampleState>();
   name: string | null = null;
+  /** 始まりのモデルの元（undefined：まだたどっていない。init_from の行が来たら 1 回だけたどって覚える） */
+  private origin: ModelOrigin | null | undefined = undefined;
 
   /** index：実験の番号（指定の順）。withSamples：牌譜を見張るか（今の実験＝最後に指定したものだけ） */
   readonly index: number;
@@ -357,6 +360,10 @@ export class RunWatcher {
       });
       this.eventRows.push(...fresh);
       if (reset || fresh.length > 0) out.push({ type: "events", run: this.index, reset, rows: reset ? this.eventRows : fresh });
+      if (this.origin === undefined && fresh.some((e) => e.event === "init_from")) {
+        this.origin = resolveOrigin(this.dir);
+        out.push({ type: "origin", run: this.index, origin: this.origin });
+      }
     }
     {
       const { reset, rows } = this.behavior.poll();
@@ -406,6 +413,7 @@ export class RunWatcher {
       { type: "behavior", run: i, reset: true, rows: [...this.behaviorRows.values()] },
       { type: "stage3", run: i, reset: true, rows: [...this.stage3Rows.values()] },
       { type: "lineage", run: i, latest: this.lineageLatest },
+      { type: "origin", run: i, origin: this.origin ?? null },
       ...(this.withSamples ? [{ type: "samples", list: this.sampleList() } as ServerMessage] : []),
     ];
   }

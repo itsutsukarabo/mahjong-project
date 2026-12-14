@@ -14,7 +14,7 @@ import { type Bgm, AudioSettings, DEFAULT_PREFS, type Se, Sound, bgmTone } from 
 import { activeCredits, renderCredits } from "@mj/credits";
 import { ReplayModel, type SelectionMode, cuesBetween, detectSelectionMode, layoutAnnotation, parsePredictEntries } from "@mj/table-model";
 import {
-  type BehaviorRow, type Stage3Row, type EvalVs, type GenGame, type LineageSnapshot, type CurriculumState, type EvalRow, type Mode, type PlayRates, type RatingSnapshot, type SampleEntry, type ServerMessage, type StatsRow,
+  type BehaviorRow, type Stage3Row, type EvalVs, type GenGame, type LineageSnapshot, type ModelOrigin, type CurriculumState, type EvalRow, type Mode, type PlayRates, type RatingSnapshot, type SampleEntry, type ServerMessage, type StatsRow,
   type TrainingEvent, stageLabel,
 } from "../shared/protocol";
 import type { TableView } from "@mj/log-types";
@@ -127,8 +127,10 @@ interface RunState {
   /** ③ の見張り（stage3_watch.jsonl） */
   stage3: Map<number, Stage3Row>;
   lineage: LineageSnapshot | null;
+  /** 始まりのモデルの元（pool@u0 の名前に使う。server/origin.ts） */
+  origin: ModelOrigin | null;
 }
-const newRun = (name: string | null = null): RunState => ({ name, stats: new Map(), evals: new Map(), rating: null, curriculum: null, events: [], behavior: new Map(), stage3: new Map(), lineage: null });
+const newRun = (name: string | null = null): RunState => ({ name, stats: new Map(), evals: new Map(), rating: null, curriculum: null, events: [], behavior: new Map(), stage3: new Map(), lineage: null, origin: null });
 const state = {
   /** 配信用の牌譜を作るサーバーがあるか（配信のサーバーの --gen） */
   gen: false,
@@ -852,7 +854,7 @@ function drawLiveBadge(): void {
   const modeJa = MODE_SHORT[c.mode] ?? c.mode;
   if (c.live) {
     box.dataset.kind = "live";
-    box.textContent = `● 最新のモデルで今打った局・${c.model ? displayName(c.model, cur().name).long : "AI"}（${modeJa}）`;
+    box.textContent = `● 最新のモデルで今打った局・${c.model ? displayName(c.model, cur()).long : "AI"}（${modeJa}）`;
   } else {
     box.dataset.kind = "saved";
     const why = !state.gen ? "" : liveState === "down" ? "・牌譜を作るサーバーにつながらないため" : liveState === "busy" ? "・牌譜を作るサーバーの作り置きを待っているため" : "";
@@ -888,7 +890,7 @@ function drawNow(animate = false): void {
   const host = $("table");
   const raw = model.view;
   // 席の札は見せる名前に（学習のセッションが players の name に席ごとのモデルを書く予定。古い牌譜は seat0 などのまま）
-  const v = { ...raw, seats: raw.seats.map((x) => ({ ...x, name: displayName(x.name, cur().name).short })) };
+  const v = { ...raw, seats: raw.seats.map((x) => ({ ...x, name: displayName(x.name, cur()).short })) };
   // 卓の周りに少し余白（左右 12px・下 8px）
   // 低い画面（1280×720 など）では他家の手牌の帯を太くする（横向きの 7〜9 筒が読める大きさに。REPLAY_UI §7.3）。
   // 帯に入らない席（槓が多いなど）があれば render-2d が他家の牌をそろえて縮める
@@ -903,7 +905,7 @@ function drawNow(animate = false): void {
     viewSeat: seat,
     metrics,
     // 対局の終わりの窓（順位・精算）の名前も、席の札と同じ見せる名前に（半荘の牌譜。2026-12-10）
-    meta: { ...model.meta, players: model.meta.players.map((p) => displayName(p, cur().name).short) },
+    meta: { ...model.meta, players: model.meta.players.map((p) => displayName(p, cur()).short) },
     ai: { show: true, loaded: true, annotation: mine && s ? layoutAnnotation(mine, s) : null, mode: selection, otherSeats: [] },
     showResult: rk !== null && rk !== closedResult,
     // 手で操作しているときは、牌譜の最後にいれば対局の終わりの窓を出す
@@ -919,7 +921,7 @@ function drawNow(animate = false): void {
     if (use?.used === "drawn") flashes.add(use);
   }
   flashes.apply(host, raw);
-  bandRedrawn = renderSeatBand($("seatband"), raw, model.allAnnotations, seat, cur().name, reads);
+  bandRedrawn = renderSeatBand($("seatband"), raw, model.allAnnotations, seat, cur(), reads);
   const c = current;
   $("now").innerHTML = !c
     ? ""
@@ -941,7 +943,7 @@ function drawNow(animate = false): void {
 function drawNowFixed(stage: FixedStage, animate: boolean): void {
   if (!model) return;
   const raw = model.view;
-  const v = { ...raw, seats: raw.seats.map((x) => ({ ...x, name: displayName(x.name, cur().name).short })) };
+  const v = { ...raw, seats: raw.seats.map((x) => ({ ...x, name: displayName(x.name, cur()).short })) };
   const seat = Math.min(SEAT ?? learnerSeat(raw), model.meta.num_players - 1);
   const mine = model.annotations.find((a) => a.seat === seat);
   const before = animate && ANIM && !lightMode ? captureRects(stage.screen) : null;
@@ -949,7 +951,7 @@ function drawNowFixed(stage: FixedStage, animate: boolean): void {
   drawFixed(stage, v, {
     devMode: true,
     viewSeat: seat,
-    meta: { ...model.meta, players: model.meta.players.map((p) => displayName(p, cur().name).short) },
+    meta: { ...model.meta, players: model.meta.players.map((p) => displayName(p, cur()).short) },
     showResult: rk !== null && rk !== closedResult,
     showGameEnd: model.atEnd && !!model.meta.game_end && (gameEndShown || manual),
     rankless: raw.seats.filter((x) => isAiName(x.name)).map((x) => x.seat),
@@ -964,7 +966,7 @@ function drawNowFixed(stage: FixedStage, animate: boolean): void {
   const lay = drawProbs(stage, raw.seats[seat], mine);
   $("fxStatusAi").replaceChildren(statusAiEl(lay, selection, model.annotations.length > 0 || model.allAnnotations.length > 0));
   const order = cardOrder(seat, model.meta.num_players);
-  bandRedrawn = renderSeatCards(stage.boxes, order, raw, model.allAnnotations, seat, cur().name, reads);
+  bandRedrawn = renderSeatCards(stage.boxes, order, raw, model.allAnnotations, seat, cur(), reads);
   for (const id of CARD_BOXES) stage.boxes[id]!.dataset.seat = order[id] === null ? "" : String(order[id]);
   const c = current;
   $("now").innerHTML = !c ? "" : `${c.live ? "今打った局" : `更新 ${c.update.toLocaleString("ja-JP")}`}　${model.meta.game_id}`;
@@ -1428,6 +1430,9 @@ function handle(msg: ServerMessage): void {
     }
     case "lineage":
       runOf(msg.run).lineage = msg.latest;
+      break;
+    case "origin":
+      runOf(msg.run).origin = msg.origin;
       break;
   }
   messages++;

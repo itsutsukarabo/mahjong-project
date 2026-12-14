@@ -156,6 +156,12 @@ export interface GenStatus {
   lastError: string | null;
 }
 
+/** 実験の始まりのモデル（init_from）の元：どの実験のどの更新か（server/origin.ts。pool@u0 の見せ方、STREAM_UI §3.3） */
+export interface ModelOrigin {
+  run: string;
+  update: number;
+}
+
 export type ServerMessage =
   /** runs：指定した実験の名前（config.json の name）を指定の順に。最後が今の実験（牌譜はそこから） */
   | { type: "hello"; runs: (string | null)[]; defaultMode: Mode; gen: boolean }
@@ -168,7 +174,9 @@ export type ServerMessage =
   | { type: "events"; run: number; reset: boolean; rows: TrainingEvent[] }
   | { type: "behavior"; run: number; reset: boolean; rows: BehaviorRow[] }
   | { type: "stage3"; run: number; reset: boolean; rows: Stage3Row[] }
-  | { type: "lineage"; run: number; latest: LineageSnapshot | null };
+  | { type: "lineage"; run: number; latest: LineageSnapshot | null }
+  /** origin：始まりのモデルの元（たどれなければ null）。実験ごとに 1 回だけたどる */
+  | { type: "origin"; run: number; origin: ModelOrigin | null };
 
 /** 段の名前（"1a" → "①-a"） */
 export function stageLabel(stage: string | null | undefined): string {

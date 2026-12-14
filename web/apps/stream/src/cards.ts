@@ -4,6 +4,7 @@
 import type { Annotation, TableView } from "@mj/log-types";
 import { type Seating, WIND_JA, actionLabel, relPos, tilesNow } from "@mj/render-2d";
 import { type PredictCandidate, type PredictEntry, modelLabel, parseModelName } from "@mj/table-model";
+import type { ModelOrigin } from "../shared/protocol";
 
 /**
  * AI の読み（STREAM_UI §3.2.1、LOG_FORMAT §6.1 の predict）。注釈の predict は見えている情報だけから出した予測なので配信に出してよい
@@ -26,17 +27,26 @@ export class StreamReads {
 /** 確率の表記（整数の %。0.5% 未満は「<1%」） */
 const pc = (p: number): string => (p >= 0.995 ? "100%" : p < 0.005 ? "<1%" : `${Math.round(p * 100)}%`);
 
+/** 見せる名前を決めるのに使う、今の実験のこと：名前（config.json の name）と、始まりのモデルの元（server/origin.ts） */
+export interface RunNames {
+  name: string | null;
+  origin?: ModelOrigin | null;
+}
+
 /**
  * 牌譜の players の name（s3c@u150・pool@u1700・rulebot）を見せる名前に（STREAM_UI §3.3）。形は決めた形（GAME_UI §8.6-5）で、作るのは共通の modelLabel。
  * short（札・結果の窓）：今の実験と過去の相手（pool）は実験の名前を書かない「AI（u560）」、ほかの実験は「AI（s3c u150）」、抽選は「・抽選」。
- * long（カードの見出し・状況の行）：配信だけ「最新の」「過去の」を足す（「最新の AI（u560）」）
+ * long（カードの見出し・隅の表示）：配信だけ「最新の」「過去の」を足す（「最新の AI（u560）」）。
+ * pool@u0 は始まりのモデル：別の実験から始めた run（init_from）なら元の実験と更新で「AI（s3 u560）」（2026-12-15 オーナー）。たどれなければ「AI（u0）」
  */
-export function displayName(raw: string, runName: string | null): { short: string; long: string } {
+export function displayName(raw: string, run: RunNames | null): { short: string; long: string } {
   if (raw === "rulebot") return { short: "ボット", long: "ルールベースのボット" };
   const m = parseModelName(raw);
   if (!m) return { short: raw, long: raw };
-  const own = (run: string) => run === "pool" || (runName !== null && run === runName);
-  const short = modelLabel(raw, own)!;
+  const runName = run?.name ?? null;
+  const origin = m.run === "pool" && m.update === 0 ? (run?.origin ?? null) : null;
+  const own = (r: string) => r === "pool" || (runName !== null && r === runName);
+  const short = origin ? modelLabel(`${origin.run}@u${origin.update}${m.sample ? "（抽選）" : ""}`, (r) => runName !== null && r === runName)! : modelLabel(raw, own)!;
   const pre = m.run === "pool" ? "過去の " : own(m.run) ? "最新の " : "";
   return { short, long: `${pre}${short}` };
 }
@@ -87,7 +97,7 @@ export function lastDecisions(all: Annotation[], view: TableView): Map<number, A
  * 相対の席 r の相手は絶対席 (判断した席 + r) mod 人数（三麻の空いた位置は画面の配置だけで、席の番号にはない）。
  * 相手は、画面の席の札と同じ矢印（画面の上の位置）と風で示す。値は注釈のまま（計算しない）
  */
-function dealByEl(by: number[], seat: number, view: TableView, viewSeat: number, runName: string | null, arrow = true): HTMLElement | null {
+function dealByEl(by: number[], seat: number, view: TableView, viewSeat: number, run: RunNames | null, arrow = true): HTMLElement | null {
   const n = view.seats.length;
   if (by.length !== n - 1) return null;
   const box = document.createElement("span");
@@ -108,7 +118,7 @@ function dealByEl(by: number[], seat: number, view: TableView, viewSeat: number,
     x.dataset.rel = String(rel);
     x.dataset.pos = String(pos);
     x.dataset.level = p >= 0.1 ? "high" : p >= 0.03 ? "mid" : "low";
-    x.title = displayName(s.name, runName).long;
+    x.title = displayName(s.name, run).long;
     // inline は詰めて（「←南2%」）、stack は空けて（「←南 2%」）
     x.textContent = `${arrow ? ARROW[pos] : ""}${WIND_JA[s.wind] ?? s.wind}${dealByLayout === "inline" ? "" : " "}${pc(p)}`;
     box.append(x);
@@ -240,7 +250,7 @@ export const ptText = (v: number, sign = true): string =>
  * データがない所は行・列ごと省かずに空欄（北抜き・鳴き・見送りの放銃、③ より前の注釈の点差・想定pt差、ボットの棒など）。
  * 候補の数は全部のカードで同じ（candidateRows：画面の高さで決める）
  */
-function decisionCardEl(a: Annotation, fresh: boolean, pred: PredictEntry | undefined, view: TableView, viewSeat: number, runName: string | null, withReads: boolean): HTMLElement {
+function decisionCardEl(a: Annotation, fresh: boolean, pred: PredictEntry | undefined, view: TableView, viewSeat: number, run: RunNames | null, withReads: boolean): HTMLElement {
   const card = document.createElement("div");
   card.className = fresh ? "dcard dcard-fresh" : "dcard";
   card.dataset.part = "decision-card";
@@ -332,7 +342,7 @@ function decisionCardEl(a: Annotation, fresh: boolean, pred: PredictEntry | unde
         const prev = dealByLayout;
         dealByLayout = "inline";
         // カードの中は風だけ（点差の欄と同じ。矢印は相手の札と行の頭にある。2026-12-12：全部のカードに出すので幅を詰める）
-        const e = di >= 0.005 ? dealByEl(cand!.deal_in_by!, a.seat, view, viewSeat, runName, false) : null;
+        const e = di >= 0.005 ? dealByEl(cand!.deal_in_by!, a.seat, view, viewSeat, run, false) : null;
         dealByLayout = prev;
         if (e?.firstChild?.nodeType === Node.TEXT_NODE) e.firstChild.remove();
         if (e?.lastChild?.nodeType === Node.TEXT_NODE) e.lastChild.remove();
@@ -480,11 +490,11 @@ function replacePanels(host: HTMLElement, next: HTMLElement[]): number {
 }
 
 /** 1 つの席の札（矢印・風・親・名前）と判断カード */
-function seatPanel(s: TableView["seats"][number], p: number, view: TableView, last: Map<number, Annotation>, viewSeat: number, runName: string | null, reads: StreamReads | null): HTMLElement {
+function seatPanel(s: TableView["seats"][number], p: number, view: TableView, last: Map<number, Annotation>, viewSeat: number, run: RunNames | null, reads: StreamReads | null): HTMLElement {
   const panel = document.createElement("section");
   panel.className = `seatp seatp-${p}`;
   panel.dataset.seat = String(s.seat);
-  const name = displayName(s.name, runName);
+  const name = displayName(s.name, run);
   // 名前の行は見えている事実だけ（矢印・風・親・名前）。推測の値はカードの中に（2026-12-11 オーナー）
   const head = document.createElement("div");
   head.className = "seatp-head";
@@ -497,7 +507,7 @@ function seatPanel(s: TableView["seats"][number], p: number, view: TableView, la
   panel.append(head);
   const a = last.get(s.seat);
   let card: HTMLElement;
-  if (a) card = decisionCardEl(a, a.event_idx === view.event_idx, reads?.at(a), view, viewSeat, runName, !!reads);
+  if (a) card = decisionCardEl(a, a.event_idx === view.event_idx, reads?.at(a), view, viewSeat, run, !!reads);
   else {
     card = document.createElement("div");
     card.className = "dcard dcard-none";
@@ -508,13 +518,13 @@ function seatPanel(s: TableView["seats"][number], p: number, view: TableView, la
 }
 
 /** 席の帯を描く（中身の変わった席だけ描き直し、その数を返す）。reads を渡すと AI の読み（予測）も出す（?reads=0 で渡さない） */
-export function renderSeatBand(host: HTMLElement, view: TableView, all: Annotation[], viewSeat: number, runName: string | null, reads: StreamReads | null = null): number {
+export function renderSeatBand(host: HTMLElement, view: TableView, all: Annotation[], viewSeat: number, run: RunNames | null, reads: StreamReads | null = null): number {
   const n = view.seats.length;
   const last = lastDecisions(all, view);
   const panels = view.seats
     .map((s) => ({ s, p: posOf(s.seat, viewSeat, n) }))
     .sort((a, b) => ORDER.indexOf(a.p) - ORDER.indexOf(b.p));
-  const next = panels.map(({ s, p }) => seatPanel(s, p, view, last, viewSeat, runName, reads));
+  const next = panels.map(({ s, p }) => seatPanel(s, p, view, last, viewSeat, run, reads));
   const count = replacePanels(host, next);
   // 字体の読み込みの前に測ると幅が違う（読み込んだら測り直す。読み込んだ後は毎回ここを通らない）
   if (document.fonts.status !== "loaded") void document.fonts.ready.then(() => host.isConnected && fitCards(host));
@@ -525,7 +535,7 @@ export function renderSeatBand(host: HTMLElement, view: TableView, all: Annotati
  * 固定レイアウトの判断カード（?layout=fixed、GAME_UI §9.20）：枠 id → 席（cards の cardOrder）ごとに、その枠に 1 つの席の札とカード。
  * 中身・決まりは席の帯と同じ（同じ列・空欄・次の判断まで同じ中身・想定pt差）。中身の変わった枠だけ描き直し、その数を返す
  */
-export function renderSeatCards(hosts: Record<string, HTMLElement>, order: Record<string, number | null>, view: TableView, all: Annotation[], viewSeat: number, runName: string | null, reads: StreamReads | null = null): number {
+export function renderSeatCards(hosts: Record<string, HTMLElement>, order: Record<string, number | null>, view: TableView, all: Annotation[], viewSeat: number, run: RunNames | null, reads: StreamReads | null = null): number {
   const n = view.seats.length;
   const last = lastDecisions(all, view);
   let count = 0;
@@ -533,7 +543,7 @@ export function renderSeatCards(hosts: Record<string, HTMLElement>, order: Recor
     const host = hosts[id];
     if (!host) continue;
     const s = seat === null ? undefined : view.seats[seat];
-    count += replacePanels(host, s ? [seatPanel(s, posOf(s.seat, viewSeat, n), view, last, viewSeat, runName, reads)] : []);
+    count += replacePanels(host, s ? [seatPanel(s, posOf(s.seat, viewSeat, n), view, last, viewSeat, run, reads)] : []);
   }
   if (document.fonts.status !== "loaded") void document.fonts.ready.then(() => Object.values(hosts).forEach((h) => h.isConnected && fitCards(h)));
   return count;

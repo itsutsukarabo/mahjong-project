@@ -265,6 +265,18 @@ test("names on the plates and card headers use the decided form: with an experim
   }
 });
 
+test("pool@u0 of a run started from another run's model is named by that run and update (2026-12-15)", async ({ page }) => {
+  // 学習のセッションの events.jsonl の init_from（ここでは checkpoint を直に指す形。横の .json をたどる形は tests/origin.test.ts）
+  appendFileSync(join(run, "events.jsonl"), `${JSON.stringify({ event: "init_from", path: "runs/s3/ckpt/u0000560.pt", source_update: 0, time: 1 })}\n`);
+  putSample(run, 32, "mjpy-777-6", "sample", ["s1a@u2066", "pool@u0", "rulebot"]);
+  const errors = await open(page, "&mode=sample&speed=100000");
+  await expect.poll(() => page.evaluate(() => window.__stream.current())).toBe("u0000032/mjpy-777-6.sample");
+  await page.evaluate(() => window.__stream.hold(10));
+  await expect.poll(async () => (await page.locator("[data-part=seat-name]").allInnerTexts()).sort()).toEqual(["ルールベースのボット", "最新の AI（u2066）", "過去の AI（s3 u560）"].sort());
+  expect(await page.locator(".plate-name").allInnerTexts()).toContain("AI（s3 u560）");
+  expect(errors).toEqual([]);
+});
+
 test("charts have axes, switch between the recent hours and the whole run, and labels do not overlap", async ({ page }) => {
   fixedState();
   await page.clock.setFixedTime(new Date((T0 + 1300) * 1000));

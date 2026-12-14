@@ -21,6 +21,9 @@ describe("modelLabel (GAME_UI 8.6-5)", () => {
     expect(modelLabel("s3c@u150（抽選）")).toBe("AI（s3c u150・抽選）");
     expect(modelLabel("s3@u00560", (r) => r === "s3")).toBe("AI（u560）");
     expect(modelLabel("s3@u560（抽選）", (r) => r === "s3")).toBe("AI（u560・抽選）");
+    // 過去の相手（pool）：配信は実験の名前を書かない（hideRun で pool を隠す）
+    expect(modelLabel("pool@u1700", (r) => r === "pool")).toBe("AI（u1700）");
+    expect(modelLabel("pool@u0", (r) => r === "pool")).toBe("AI（u0）");
     // 書かないのは hideRun が真の実験だけ
     expect(modelLabel("s3c@u150", (r) => r === "s3")).toBe("AI（s3c u150）");
   });
