@@ -29,6 +29,17 @@ from .config import Config, from_dict, load
 from .model import Dims, MjModel, dims_of, num_params, upgrade_state_dict
 from .pool import Pool
 from .ppo import update as ppo_update
+
+
+def watch_stop(run, hits: list[dict]) -> None:
+    """recheck.push_watch（§11.5、オーナー 2026-12-15）：押しが見張りの値を超えた判断の中身を runs/<name>/recheck_watch.jsonl に書き、STOP を置く
+    （学習はこの更新を recheck なしで済ませ、チェックポイントを書いて終わる。例外で落とすと watchdog が起動し直すので使わない）"""
+    import json
+
+    with open(run / "recheck_watch.jsonl", "a", encoding="utf-8") as f:
+        for h in hits:
+            f.write(json.dumps(h, ensure_ascii=False, default=float) + "\n")
+    (run / "STOP").write_text("recheck.push_watch\n", encoding="utf-8")
 from .rollout import Collector, gae, take_terminal, take_terminal_by_cat
 from .samples import play_and_write
 from .stats import Accum, JsonlLog
@@ -284,7 +295,11 @@ class Trainer:
             value = rows.t["value"].float().cpu().numpy().astype(np.float64)
             adv, ret, train = gae(rows, value, c.ppo.gamma, c.ppo.lam)
         with self.timer("train"):
-            rb = col.recheck.batch(self.update_idx, self.dev) if col.recheck is not None else None
+            # recheck.strength = "info"：判断ごとの強さに、この更新の利得の標準偏差（ppo の adv_norm = "batch" と同じ数え方）を掛ける
+            sig = float(adv[train].std()) + 1e-8 if train.any() else None
+            rb = col.recheck.batch(self.update_idx, self.dev, sig_adv=sig) if col.recheck is not None else None
+            if col.recheck is not None and col.recheck.watch_hits:
+                watch_stop(self.run, col.recheck.watch_hits)
             losses = ppo_update(
                 c, self.model, self.opt, rows, adv, ret, train, self.update_idx, col.num_players, self.gen, recheck=rb,
                 pred_extra=getattr(col, "pred_ready", None),

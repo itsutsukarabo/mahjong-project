@@ -194,6 +194,117 @@ def cand_target(p: np.ndarray, vals: np.ndarray, rc) -> tuple[np.ndarray, np.nda
     return form_tilt(p, w, a, tau, rc), lifted
 
 
+def pool_var(s2, d, prior: tuple[float, float]):
+    """§11.5 の (オ)：分散の経験ベイズの寄せ s²_寄せ ＝ (d₀ s₀² ＋ d s²)／(d₀ ＋ d)（d₀ ＝ ∞ なら s₀²）。s² ＝ 0 でも s₀² > 0 なら正"""
+    d0, s0 = prior
+    if np.isinf(d0):
+        return np.full_like(np.asarray(s2, float), s0) if np.ndim(s2) else float(s0)
+    return (d0 * s0 + d * np.asarray(s2, float)) / (d0 + d)
+
+
+def smyth_prior(s2, d) -> tuple[float, float]:
+    """§11.5 の (オ)：分散の列 s²_i（自由度 d_i）から事前の値 (d₀, s₀²) を Smyth（2004）のモーメント法で。
+    e_i ＝ log s²_i − ψ(d_i/2) ＋ log(d_i/2)、ψ′(d₀/2) ＝ 平均[(e_i − ē)² n/(n−1) − ψ′(d_i/2)]（≤ 0 なら d₀ ＝ ∞）、log s₀² ＝ ē ＋ ψ(d₀/2) − log(d₀/2)。
+    s²_i ＝ 0 は log が出ないので見積もりに入れない（寄せは同じ式で）"""
+    s2 = np.asarray(s2, float)
+    d = np.broadcast_to(np.asarray(d, float), s2.shape)
+    m = s2 > 0
+    s2, d = s2[m], d[m]
+    n = len(s2)
+    if n < 3:
+        raise ValueError("smyth_prior needs at least 3 positive variances")
+    dg = lambda x: torch.special.digamma(torch.as_tensor(x, dtype=torch.float64)).numpy()
+    tg = lambda x: torch.special.polygamma(1, torch.as_tensor(x, dtype=torch.float64)).numpy()
+    e = np.log(s2) - dg(d / 2) + np.log(d / 2)
+    eb = float(e.mean())
+    rhs = float(np.mean((e - eb) ** 2 * n / (n - 1) - tg(d / 2)))
+    if rhs <= 0:
+        return float("inf"), float(np.exp(eb))
+    lo, hi = np.log(1e-8), np.log(1e8)  # ψ′ は単調に減るので log の上で二分
+    for _ in range(200):
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if float(tg(np.exp(mid))) > rhs else (lo, mid)
+    d0 = 2 * float(np.exp((lo + hi) / 2))
+    return d0, float(np.exp(eb + dg(d0 / 2) - np.log(d0 / 2)))
+
+
+def decision_ss(w: np.ndarray) -> tuple[float, int]:
+    """§11.5 の (オ-1)：判断の回 w（候補 C × 回 R）の、候補の中心からの差を候補ごとの平均から引いた 2 乗和と自由度 (C−1)(R−1)。
+    SS／d は 1 回の値のぶれ σ² の見積もりで、Var(A_c) ＝ σ²(C−1)／(C R)（寄せなしなら shrink と同じ）"""
+    d = w - w.mean(0, keepdims=True)
+    c, r = w.shape
+    return float(((d - d.mean(1, keepdims=True)) ** 2).sum()), (c - 1) * (r - 1)
+
+
+def proven_mod(p: np.ndarray, vals: np.ndarray, se_k: float, prior: tuple[float, float]) -> tuple[np.ndarray, np.ndarray]:
+    """§11.5 の (カ)：候補ごとの差 (v_c − v_top) の分散（自由度 n − 1）を (d₀, s₀²) の方へ寄せた moderated t で、一番の手より良いと分かった候補。
+    閾値は t_point(se_k, n − 1 ＋ d₀)（d₀ ＝ ∞ なら se_k）。8 回の差が全部同じ（SD 0）でも、寄せた分散は 0 にならないので小さい差は通らない。
+    戻り値は（通った候補、候補ごとの差の分散 s²。一番の手は nan）"""
+    top = int(np.argmax(p))
+    d = vals - vals[top]
+    n = vals.shape[1]
+    m = d.mean(1)
+    s2 = d.var(1, ddof=1)
+    k = se_k if np.isinf(prior[0]) else t_point(float(se_k), round(n - 1 + prior[0], 2))
+    ok = (m > 0) & (m > k * np.sqrt(pool_var(s2, n - 1, prior) / n))
+    ok[top] = False
+    s2 = s2.astype(float)
+    s2[top] = np.nan
+    return ok, s2
+
+
+def info_target(p: np.ndarray, vals: np.ndarray, rc, vpri: tuple[float, float], spri: tuple[float, float], n_mb: int,
+                switch: bool = False, lift: bool = True) -> dict:
+    """§11.5（オーナー 2026-12-15）、recheck.strength = "info" の目標と強さ。p は候補の π_old（和 1）、vals は（候補, 繰り返し）。
+    1. 選び（案 B）：S（偶数番）で proven_mod（カ）、かつ p < target_floor
+    2. 持ち上げ：選ばれた候補の下限 ＝ target_floor × max(0, 2Φ(z_E) − 1)（E は奇数番、z は候補ごとの E の差。今までと同じ）→ p_l
+    3. 傾け：いつも E の回（D (ii)。選ばれたかどうかで回を変えると、ぶれだけでも押しの平均が 0 にならない）。A を判断で 1 つの寄せた分散（オ-1）の
+       λ_JS で縮め（10⁻⁶ 未満は 0）、一次の傾け → q
+    4. 強さ（σ_adv を掛ける前の値）：持ち上げ unit_lift ＝ τ／(Var(A) N α λ)、傾け unit_tilt ＝ unit_lift／λ_JS（λ_JS ＝ 0 なら 0）。
+       σ_adv を掛けると、持ち上げは K·coef_a、傾けは K／λ_JS·coef_a（K ＝ σ_adv²／Var(A)、coef_a ＝ τ／(N α λ σ_adv)）。
+       傾けの押しは K × π ⊙ (A − π·A)／(N σ_adv)（PPO の行 K 本分）。持ち上げは λ_JS に比例しないので λ_JS で割らない
+    switch・lift は比べのテストのためだけ（学習では使わない）：switch ＝ 選ばれた判断だけ E、ほかは全部の回で傾ける（§11.5 の形 A・B）、
+    lift ＝ False なら選びはするが持ち上げない（持ち上げのない部分）"""
+    from math import erf, sqrt
+
+    s, e = vals[:, 0::2], vals[:, 1::2]
+    top = int(np.argmax(p))
+    lifted = np.zeros(len(p), bool)
+    pl = p.copy()
+    sel = np.zeros(len(p), bool)
+    sel_s2 = np.full(len(p), np.nan)
+    if rc.target_floor > 0:
+        sel, sel_s2 = proven_mod(p, s, rc.target_floor_se, spri)
+        sel &= p < rc.target_floor
+        if sel.any() and lift:
+            de = e - e[top]
+            z = de.mean(1) / np.maximum(de.std(1, ddof=1) / np.sqrt(e.shape[1]), 1e-12)
+            h = rc.target_floor * np.maximum(0.0, np.array([erf(x / sqrt(2)) for x in z]))
+            lifted = sel & (p < h)
+            if lifted.any():
+                pl = np.where(lifted, h, p)
+                pl = pl / pl.sum()
+    w = vals if switch and not sel.any() else e
+    c, r = w.shape
+    ss, dof = decision_ss(w)
+    s2 = ss / dof if dof > 0 else 0.0  # 1 回だけなら事前の値だけ（寄せの重み d ＝ 0）
+    s2p = float(pool_var(s2, dof, vpri))
+    var = s2p * (c - 1) / (c * r)
+    a_raw = (w - w.mean(0, keepdims=True)).mean(1)
+    tot = float((a_raw**2).sum())
+    ljs = max(0.0, 1.0 - c * var / tot) if tot > 0 else 0.0
+    ljs = ljs if ljs >= 1e-6 else 0.0
+    _, tau = adv_tau(w, rc)
+    a = ljs * a_raw
+    q = tilt(pl, a, tau, "linear", rc.target_alpha)
+    g = (a - pl @ a) / tau
+    mx = float(np.abs(g[pl > 0]).max()) if (pl > 0).any() else 0.0
+    lam = 1.0 if rc.target_alpha * mx <= 1.0 else 1.0 / (rc.target_alpha * mx)
+    unit_lift = tau / (var * n_mb * rc.target_alpha * lam)
+    return {"q": q, "pl": pl, "lifted": lifted, "unit_lift": unit_lift, "unit_tilt": unit_lift / ljs if ljs > 0 else 0.0,
+            "tau": tau, "ljs": ljs, "var_a": var, "s2": s2, "s2p": s2p, "dof": dof, "sel_s2": sel_s2, "sel_d": s.shape[1] - 1}
+
+
 def sample_with(probs: np.ndarray, u: np.ndarray) -> np.ndarray:
     c = np.cumsum(probs, axis=1)
     k = (c < (u * c[:, -1])[:, None]).sum(1)
@@ -230,6 +341,17 @@ class Done:
     first: int = -1
     # §11.5 の (A)：作った時点の π_old（target_center = "now" の動き ＝ target − p_old）
     p_old: np.ndarray | None = None
+    # recheck.strength = "info"（§11.5、2026-12-15）：持ち上げだけの目標、強さ（σ_adv を掛ける前）、候補の確率の和、種類、事前の値の見積もりに使う分散、見張りの記録
+    target_lift: np.ndarray | None = None
+    unit_lift: float = 0.0
+    unit_tilt: float = 0.0
+    mass: float = 1.0
+    kind: int = -1
+    tilt_s2: float = float("nan")
+    tilt_d: int = 0
+    sel_s2: np.ndarray = field(default_factory=lambda: np.zeros(0))
+    sel_d: int = 0
+    diag: dict | None = None
 
 
 class Rechecker:
@@ -259,6 +381,12 @@ class Rechecker:
         self.kind_floor_cands = np.zeros(len(STRATA), np.int64)
         self.kind_completed = np.zeros(len(STRATA), np.int64)
         self.cur_update = -1
+        # §11.5 の (オ-1)・(カ)：事前の値 (d₀, s₀²)。判断が prior_min_n に届くまでは設定の値（v2）、届いたら batch で更新ごとに見積もり直す
+        self.vpri = (self.rc.var_prior_d0, self.rc.var_prior_s0)
+        self.spri = (self.rc.sel_prior_d0, self.rc.sel_prior_s0)
+        self.prior_src = "config"
+        self.watch_hits: list[dict] = []
+        self.push_log: list[tuple[int, float, float, float]] = []
         # D-163：必ず抜き取る種類の判断の数（1 回の更新あたりの移動平均と、この更新の数・選んだ数）
         self.always_rows_ema = 0.0
         self.always_rows_cur = 0
@@ -398,9 +526,15 @@ class Rechecker:
         po = p.p_old.copy()
         mass = po[c].sum()
         base = po[c]
+        info = None
         if (rc.target_form != "exp" or rc.target_gate or rc.target_floor_split) and mass > 0:
             # §11.5：新しい形（既定の形はこの下の今までの計算のまま）
-            q, lifted = cand_target(base / mass, p.vals, rc)
+            if rc.strength == "info":
+                info = info_target(base / mass, p.vals, rc, self.vpri, self.spri, self.cfg.ppo.minibatch)
+                q, lifted = info["q"], info["lifted"]
+                tau = info["tau"]
+            else:
+                q, lifted = cand_target(base / mass, p.vals, rc)
             if rc.target_floor > 0 and p.kind >= 0:
                 self.kind_completed[p.kind] += 1
                 self.kind_floor_raised[p.kind] += int(lifted.any())
@@ -421,15 +555,66 @@ class Rechecker:
         top = int(np.argmax(po))
         pass_shift = float(target[self.pass_id] - po[self.pass_id]) if self.pass_id in p.cands else float("nan")
         self.tau_log.append((p.kind, tau, float(0.5 * np.abs(target - po).sum()), pass_shift, float(target[top] - po[top])))
+        extra = {}
+        if rc.strength == "info" and info is not None:
+            # 持ち上げだけの目標（候補の中は mass × p_l）。動きは 持ち上げ ＝ これ − π_old、傾け ＝ 目標 − これ（強さを分けて掛ける）
+            tl = po.copy()
+            tl[c] = mass * info["pl"]
+            tl = tl / tl.sum()
+            extra = {"target_lift": tl.astype(np.float32), "unit_lift": info["unit_lift"], "unit_tilt": info["unit_tilt"], "mass": float(mass),
+                     "kind": p.kind, "tilt_s2": info["s2"], "tilt_d": info["dof"], "sel_s2": info["sel_s2"][~np.isnan(info["sel_s2"])],
+                     "sel_d": info["sel_d"], "diag": {"cands": list(p.cands), "vals": p.vals.round(5).tolist(), "s2": info["s2"], "s2_pooled": info["s2p"],
+                                                    "var_a": info["var_a"], "lambda_js": info["ljs"], "tau": info["tau"], "lifted": info["lifted"].tolist(),
+                                                    "var_prior": list(self.vpri), "sel_prior": list(self.spri), "sel_s2": info["sel_s2"].tolist()}}
         self.done.append(Done(t=p.t, target=target.astype(np.float32), weight=min(1.0 / max(p.q, 1e-12), rc.weight_cap), update=p.update,
                               cands=list(p.cands), winner=p.winner, deltas=p.deltas,
-                              p_old=(po / po.sum()).astype(np.float32) if rc.target_center == "now" else None))
+                              p_old=(po / po.sum()).astype(np.float32) if rc.target_center == "now" else None, **extra))
         self.stats["completed"] += 1
         del self.pending[did]
 
-    def batch(self, update: int, dev: torch.device) -> dict | None:
-        """学習に使う完了した判断（古いものは捨てる）。weight は平均 1 に割り直す"""
+    def refit_priors(self) -> None:
+        """§11.5 の (オ-1)・(カ)：持っておく判断が prior_min_n 個以上なら、その分散から (d₀, s₀²) を見積もり直す（足りなければ設定の値のまま）。
+        ここで見積もった値は、次の rollout で完了する判断に使う"""
+        ds = [d for d in self.done if d.tilt_d > 0]
+        if len(ds) < self.rc.prior_min_n:
+            return
+        try:
+            vp = smyth_prior([d.tilt_s2 for d in ds], [d.tilt_d for d in ds])
+            sp = smyth_prior(np.concatenate([d.sel_s2 for d in ds]), np.concatenate([np.full(len(d.sel_s2), d.sel_d) for d in ds]))
+        except ValueError:
+            return
+        self.vpri, self.spri, self.prior_src = vp, sp, "buffer"
+
+    def info_parts(self, update: int, sig_adv: float) -> tuple[np.ndarray, ...]:
+        """strength = "info" の判断ごとの動き（持ち上げ・傾け）と強さ（σ_adv を掛けた値）。見張り（push_watch）と種類ごとの記録もここで"""
+        rc = self.rc
+        tl = np.stack([d.target_lift if d.target_lift is not None else d.target for d in self.done])
+        tg = np.stack([d.target for d in self.done])
+        po = np.stack([d.p_old for d in self.done])
+        sl = np.array([sig_adv * d.unit_lift for d in self.done])
+        st = np.array([sig_adv * d.unit_tilt for d in self.done])
+        mass = np.array([max(d.mass, 1e-12) for d in self.done])
+        rows = max(rc.rows_per_minibatch, 1)
+        lift_push = 0.5 * np.abs(sl[:, None] * (tl - po)).sum(1) / mass * rows
+        tilt_push = 0.5 * np.abs(st[:, None] * (tg - tl)).sum(1) / mass * rows
+        push = 0.5 * np.abs(sl[:, None] * (tl - po) + st[:, None] * (tg - tl)).sum(1) / mass * rows
+        for i, d in enumerate(self.done):
+            if d.first == update:
+                self.push_log.append((d.kind, float(lift_push[i]), float(tilt_push[i]), float(push[i])))
+            if rc.push_watch > 0 and push[i] > rc.push_watch:
+                self.watch_hits.append({"update": update, "made_update": d.update, "push": float(push[i]), "lift_push": float(lift_push[i]),
+                                        "tilt_push": float(tilt_push[i]), "sigma_adv": sig_adv, "strength_lift": float(sl[i]), "strength_tilt": float(st[i]),
+                                        "K": sig_adv**2 / d.diag["var_a"] if d.diag else None, "kind": STRATA[d.kind] if d.kind >= 0 else None} | (d.diag or {}))
+        return tl - po, tg - tl, sl, st
+
+    def batch(self, update: int, dev: torch.device, sig_adv: float | None = None) -> dict | None:
+        """学習に使う完了した判断（古いものは捨てる）。weight は平均 1 に割り直す。
+        strength = "info" では sig_adv（この更新の GAE の利得の標準偏差、ppo の adv_norm = "batch" と同じ）が要る。見張りに当たったら None"""
         self.done = [d for d in self.done if update - d.update <= self.rc.keep_updates]
+        if self.rc.strength == "info":
+            self.refit_priors()
+        elif self.rc.strength != "coef":
+            raise ValueError(f"recheck.strength = {self.rc.strength!r}")
         if not self.done:
             return None
         for d in self.done:
@@ -452,7 +637,20 @@ class Rechecker:
             # 押しは目標に着いても止まらないので、使い回しの分だけ押しすぎないよう weight_once と必ず一緒に（オーナー 2026-12-14）
             if not self.rc.weight_once:
                 raise ValueError("recheck.target_center = 'now' needs recheck.weight_once = true")
-            extra["shift"] = torch.from_numpy(np.stack([d.target - d.p_old for d in self.done])).float().to(dev)
+            if self.rc.strength == "info":
+                if sig_adv is None:
+                    raise ValueError("recheck.strength = 'info' needs sig_adv")
+                if self.rc.target_form != "shrink_linear" or not self.rc.target_floor_split:
+                    raise ValueError("recheck.strength = 'info' needs target_form = 'shrink_linear' and target_floor_split = true")
+                sh_l, sh_t, sl, st = self.info_parts(update, float(sig_adv))
+                if self.watch_hits:
+                    return None
+                extra |= {"shift_lift": torch.from_numpy(sh_l).float().to(dev), "shift_tilt": torch.from_numpy(sh_t).float().to(dev),
+                          "s_lift": torch.from_numpy(sl).float().to(dev), "s_tilt": torch.from_numpy(st).float().to(dev)}
+            else:
+                extra["shift"] = torch.from_numpy(np.stack([d.target - d.p_old for d in self.done])).float().to(dev)
+        elif self.rc.strength == "info":
+            raise ValueError("recheck.strength = 'info' needs recheck.target_center = 'now'")
         elif self.rc.target_center != "old":
             raise ValueError(f"recheck.target_center = {self.rc.target_center!r}")
         return extra | {"t": t, "target": torch.from_numpy(np.stack([d.target for d in self.done])).to(dev),
@@ -478,6 +676,18 @@ class Rechecker:
             out["floor_raised_by_kind"] = {STRATA[k]: int(self.kind_floor_raised[k]) for k in range(len(STRATA)) if self.kind_completed[k]}
             out["floor_raised_cands_by_kind"] = {STRATA[k]: int(self.kind_floor_cands[k]) for k in range(len(STRATA)) if self.kind_completed[k]}
             out["floor_completed_by_kind"] = {STRATA[k]: int(self.kind_completed[k]) for k in range(len(STRATA)) if self.kind_completed[k]}
+        if self.rc.strength == "info":
+            # §11.5（2026-12-15）：事前の値（どこから）と、この更新で初めて使った判断の押しの大きさ（s×TV、種類ごとの平均と最大）
+            out["var_prior"] = {"d0": self.vpri[0], "s0": self.vpri[1], "source": self.prior_src}
+            out["sel_prior"] = {"d0": self.spri[0], "s0": self.spri[1], "source": self.prior_src}
+            pl = self.push_log
+            ks = sorted({x[0] for x in pl if x[0] >= 0})
+            out["lift_push_by_kind"] = {STRATA[k]: float(np.mean([x[1] for x in pl if x[0] == k])) for k in ks}
+            out["tilt_push_by_kind"] = {STRATA[k]: float(np.mean([x[2] for x in pl if x[0] == k])) for k in ks}
+            out["push_max_by_kind"] = {STRATA[k]: float(np.max([x[3] for x in pl if x[0] == k])) for k in ks}
+            out["push_max"] = float(max((x[3] for x in pl), default=0.0))
+            out["watch_hits"] = len(self.watch_hits)
+            self.push_log = []
         self.kind_floor_raised[:] = 0
         self.kind_floor_cands[:] = 0
         self.kind_completed[:] = 0
@@ -526,8 +736,9 @@ def take_batch(rt: dict, ix: torch.Tensor, scale: float) -> dict:
     n, dev = len(rt["weight"]), rt["weight"].device
     ix = ix.to(dev)
     sub = {"t": {k: v[ix] for k, v in rt["t"].items()}, "target": rt["target"][ix], "weight": rt["weight"][ix], "weight_sum": rt["weight"].sum() / scale, "ix": ix}
-    if "shift" in rt:
-        sub["shift"] = rt["shift"][ix]
+    for k in ("shift", "shift_lift", "shift_tilt", "s_lift", "s_tilt"):
+        if k in rt:
+            sub[k] = rt[k][ix]
     if "cand_rows" in rt:
         # 候補ごとの結果は、行の番号を部分の中の番号に付け替える
         new = torch.full((n,), -1, dtype=torch.long, device=dev)
@@ -574,10 +785,17 @@ def recheck_loss(model, rt: dict, bf16: bool) -> torch.Tensor:
 
     out = forward(model, rt["t"], bf16, critic=False)
     logp = torch.log_softmax(out.logits.float(), -1)
-    tgt = center_now(logp, rt["shift"]) if "shift" in rt else rt["target"]
-    kl =(tgt * (torch.log(tgt.clamp(min=1e-12)) - logp)).masked_fill(tgt <= 0, 0.0).sum(-1)
+    kl_of = lambda tgt: (tgt * (torch.log(tgt.clamp(min=1e-12)) - logp)).masked_fill(tgt <= 0, 0.0).sum(-1)
     w = rt["weight"]
-    loss = (w * kl).sum() / rt.get("weight_sum", w.sum())
+    if "s_lift" in rt:
+        # recheck.strength = "info"（§11.5、2026-12-15）：持ち上げと傾けの動きを、それぞれの強さで（判断ごとに PPO の行 K 本分）。
+        # 勾配は −重み × (強さ_持ち上げ × 動き_持ち上げ ＋ 強さ_傾け × 動き_傾け)。weight_once の重みは一生で足して 1 回分なので、分母で割らない
+        kl_l = kl_of(center_now(logp, rt["shift_lift"]))
+        kl_t = kl_of(center_now(logp, rt["shift_tilt"]))
+        loss = (w * (rt["s_lift"] * kl_l + rt["s_tilt"] * kl_t)).sum()
+    else:
+        kl = kl_of(center_now(logp, rt["shift"]) if "shift" in rt else rt["target"])
+        loss = (w * kl).sum() / rt.get("weight_sum", w.sum())
     share = rt.get("cand_share", 1.0)
     if out.pred is not None and out.pred.get("v2") and len(rt.get("cand_rows", [])):
         # D-151：同じく、案 1 の組み立てた和了する人・点数の移動で（入力は止めてあるので幹と段 A には流れない）

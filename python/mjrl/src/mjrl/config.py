@@ -353,6 +353,22 @@ class RecheckCfg:
     # §11.5 の (A) の (c)（オーナー 2026-12-14）：更新ごとに、recheck の判断の行と PPO の行（4,096 行）の方策の動き（学ぶ前と後の KL）と、その比を
     # stats の train.recheck_move_kl・ppo_rows_move_kl・recheck_move_kl_ratio に記録する（見張りだけで、学習は変えない）。False なら測らない
     log_move_kl: bool = False
+    # 2026-12-15（オーナー、§11.5 の (b)・(オ-1)・(カ)・D (ii)）：判断ごとの強さ。"coef" ＝ 今まで（どの判断も coef）。
+    # "info" ＝ 判断ごとに「PPO の行 K 本分」（K ＝ σ_adv²／Var(A)）。持ち上げの分は K·coef_a、傾けの分は K／λ_JS·coef_a
+    # （coef_a ＝ τ／(N α λ σ_adv)、N は ppo.minibatch。coef は全体に掛ける倍数で、s3d2c は 1）。Var(A) と λ_JS は判断で 1 つの寄せた分散（オ-1）、
+    # 案 B の選びは候補ごとの差の寄せた分散と t_point(target_floor_se, 7 ＋ d₀)（カ）、傾けはいつも E の回（D (ii)、切り替えなし）。
+    # target_center = "now"・weight_once・target_form = "shrink_linear"・target_floor_split と一緒に使う（recheck_train.info_target）
+    strength: str = "coef"
+    # (オ-1)・(カ) の事前の値 (d₀, s₀²)：持っておく判断（直近 keep_updates 回）が prior_min_n 個に届くまでは v2 の値、届いたら更新ごとに
+    # Smyth のモーメント法で見積もり直す（recheck_train.smyth_prior）
+    prior_min_n: int = 512
+    var_prior_d0: float = 1.67
+    var_prior_s0: float = 0.0112
+    sel_prior_d0: float = 1.181
+    sel_prior_s0: float = 0.01203
+    # strength = "info" の見張り（オーナー 2026-12-15）：1 つの判断の押し（強さ × 動き の全変動距離 × rows_per_minibatch、§11.5 の s×TV）が
+    # この値を超えたら、その判断の中身を runs/<name>/recheck_watch.jsonl に書き、その更新は recheck を使わずに STOP を置く。0 なら見ない
+    push_watch: float = 0.0
     # 抜き取りの偏りの補正の重み 1/q の上限（平均 1 に割り直す前）
     weight_cap: float = 20.0
     # 損失の係数（KL(π_target ‖ π_θ)）
