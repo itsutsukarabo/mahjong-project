@@ -1,6 +1,6 @@
 // 対戦の画面の固定レイアウト（GAME_UI §9.3・§9.8・§9.10・§9.19）：全体の倍率と、対戦だけの部品（アクションのボタン・自動の設定・設定・退出）を、
 // 置き場所の表（@mj/table-overlay）から出た矩形に置く。矩形の数字はここに書かない。卓の DOM の class も読まない。
-import { parseModelName } from "@mj/table-model";
+import { modelLabel } from "@mj/table-model";
 import { type Anchors, GAME_ROWS_2D, type PlaceRow, type Quad, type Rect, SCREEN, SHARED_ROWS_2D, actionRows2D, overTileRow2D, placeOverlays, plateId, quadOf, screenFit } from "@mj/table-overlay";
 
 /** 対戦の表（ボタンの行を除く）：両方の画面で使う行 ＋ 対戦だけの行 */
@@ -69,12 +69,11 @@ export function overPickedRect(anchors: Anchors, keys: readonly string[], count:
 
 /**
  * 席の名前の見せ方（§8.6-5）：学習したモデルは「AI（s3c u150）」、抽選なら「AI（s3c u150・抽選）」。ほか（あなた・RuleBot）はそのまま。
- * 牌譜には今までどおりの名前（s3c@u150・「（抽選）」）を残す。共通の場所に displayName が出たら（§9.14-10、配信のセッション）、分ける所はそれに替える
+ * 牌譜には今までどおりの名前（s3c@u150・「（抽選）」）を残す。形は共通の modelLabel（@mj/table-model、配信のセッションの 1d2ad9b）。
+ * 対戦では実験の名前をいつも出す（modelLabel の hideRun は使わない）
  */
 export function screenName(name: string): string {
-  // 実験・更新・抽選に分けるのは共通の場所（@mj/table-model の parseModelName、配信のセッションの af89cdf）
-  const m = parseModelName(name);
-  return m ? `AI（${m.run} u${m.update}${m.sample ? "・抽選" : ""}）` : name;
+  return modelLabel(name) ?? name;
 }
 
 export { SCREEN };

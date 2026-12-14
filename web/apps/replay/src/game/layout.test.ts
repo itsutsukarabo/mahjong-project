@@ -1,6 +1,6 @@
 // 字の下限の式（GAME_UI §9.22）
 import { describe, expect, it } from "vitest";
-import { MIN_TEXT_PX, minFontPx } from "./layout";
+import { MIN_TEXT_PX, minFontPx, screenName } from "./layout";
 
 describe("minFontPx (GAME_UI 9.22)", () => {
   it("is the floor in real pixels divided by scale and devicePixelRatio", () => {
@@ -14,5 +14,24 @@ describe("minFontPx (GAME_UI 9.22)", () => {
   });
   it("treats a missing devicePixelRatio as 1", () => {
     expect(minFontPx(1, 0)).toBe(12);
+  });
+});
+
+// 席の名前（§8.6-5）：共通の modelLabel に替えても、出る名前は前の形（自分で組んでいた「AI（実験 u更新・抽選）」）と同じ
+describe("screenName (GAME_UI 8.6-5)", () => {
+  it("shows the same names as before the switch to modelLabel", () => {
+    const table: [string, string][] = [
+      ["s3c@u150", "AI（s3c u150）"],
+      ["s3c@u150（抽選）", "AI（s3c u150・抽選）"],
+      ["s3@u560", "AI（s3 u560）"],
+      ["pool@u00100", "AI（pool u100）"],
+      ["s3d2b@u0", "AI（s3d2b u0）"],
+      ["RuleBot", "RuleBot"],
+      ["あなた", "あなた"],
+      ["RuleBot（抽選）", "RuleBot（抽選）"],
+      ["s3c@150", "s3c@150"],
+      ["", ""],
+    ];
+    for (const [raw, want] of table) expect(screenName(raw), raw).toBe(want);
   });
 });
