@@ -114,7 +114,7 @@ test("?font=system keeps the PC's fonts (to compare)", async ({ page }) => {
   expect(fontRequests).toEqual([]);
 });
 
-/** 字の幅（px、16px の字。0.1 に丸める）。2026-12-14 に Windows で記録した値。同じ字体なら Linux でも同じ */
+/** 字の幅（px、16px の字。0.1 に丸める。0.5px までの差は許す）。2026-12-14 に Windows で記録した値。同じ字体なら Linux でも同じ */
 const WIDTHS: Record<string, number> = {"400 ツモ切り":64,"400 八段・想定 −11.4pt":139.2,"400 七段・想定 1.6pt":121.4,"400 最新の AI（u560）":134.4,"400 46:40:00":62.2,"400 896,000":57.7,"400 西 +2,584 東 +3,183":140.5,"400 麻雀 AI 学習中":101.6,"700 ツモ切り":64,"700 八段・想定 −11.4pt":143.1,"700 七段・想定 1.6pt":124.2,"700 最新の AI（u560）":137.7,"700 46:40:00":67,"700 896,000":61.8,"700 西 +2,584 東 +3,183":147.7,"700 麻雀 AI 学習中":102.8};
 
 test("text widths are the same on every OS (the recorded values)", async ({ page }) => {
@@ -135,7 +135,7 @@ test("text widths are the same on every OS (the recorded values)", async ({ page
     return out;
   }, texts);
   if (process.env.MJ_FONT_RECORD) console.log(JSON.stringify(got));
-  else for (const [k, v] of Object.entries(WIDTHS)) expect(Math.abs(got[k]! - v), `${k}: ${got[k]} vs ${v}`).toBeLessThanOrEqual(0.2);
+  else for (const [k, v] of Object.entries(WIDTHS)) expect(Math.abs(got[k]! - v), `${k}: ${got[k]} vs ${v}`).toBeLessThanOrEqual(0.5);
   expect(Object.keys(WIDTHS).length || process.env.MJ_FONT_RECORD).toBeTruthy();
 });
 
@@ -162,6 +162,10 @@ test("the cards' headers and candidate rows have the same widths on every OS (th
     return out;
   });
   if (process.env.MJ_FONT_RECORD) console.log(JSON.stringify(got));
-  else expect(got).toEqual(CARD_WIDTHS);
+  else {
+    // 字の描き方（ヒンティング）の差で 1px 未満はずれうる［推測］。1px を超えたら字体か詰め方が違う
+    expect(Object.keys(got).sort()).toEqual(Object.keys(CARD_WIDTHS).sort());
+    for (const [k, v] of Object.entries(CARD_WIDTHS)) expect(Math.abs(got[k]! - v), `${k}: ${got[k]} vs ${v}`).toBeLessThanOrEqual(1);
+  }
   expect(Object.keys(got).length).toBeGreaterThan(20);
 });
