@@ -132,6 +132,7 @@
   - なければ順に試し、選択肢にない・エンジンが拒んだ答えは飛ばす（局を進める側と同じ確かめ）。`nuki` は `nuki_all`・`nuki_tiles` で予定を立てる
   - 使った時間（`spend`）は牌譜に入らないので数えない
   - 記録の答えが尽きたら（そこで落ちた）、その後は**代わりの打ち手（RuleBot）**が人の席を打って最後まで進める（全情報版は終わった対局からしか作れない：`finished_log`）。代わりに打ち始めた所の直前の `[kyoku_idx, event_idx]` を `standin_from` に返す。そこから後は実際には打っていない手
+  - **牌譜の中の印**（2026-12-15、オーナーの指示）：代わりの打ち手が打った牌譜は、`game_start` に任意の欄 `standin`（`{seat, from_decision, after, by}`。LOG_FORMAT §4.1 の注）が入る（mj-wasm の `finished_log_with_standin`）。最後まで記録の答えで作れた牌譜には入らない（元の対局の牌譜と 1 バイトも同じ）。学習・分析で本物の対局として混ざらないため。前からある `game_start` の欄には任意に書ける所（meta など）がないので、欄を足した。`game_start` は知らない欄を拒まない（`validate_full`・`replay_strict`・牌譜再生とも通る。2026-12-15 に確かめた）
 - 結果：`log`（全情報版の JSONL）・`complete`（記録の答えで最後まで進んだ）・`used`・`skipped`・`lines_match`（作り直した席視点版の行の初めが記録の `lines` と同じか。違えば `lines_mismatch_at` に行の番号。版の違うエンジン・モデルで作り直すと違いうる）・`check`（`mj_log::validate_full`・`replay::replay_strict`。mj-wasm の `check_full_log`）
 
 ## 6. 相手の打ち手

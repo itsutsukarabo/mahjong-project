@@ -13,7 +13,12 @@ export interface RebuildEngine extends Pick<Engine, "update" | "opponents" | "ob
   nuki_tiles(tiles: string): string;
   is_over(): boolean;
   finished_log(): string;
+  /** game_start に代わりの打ち手の印 standin を足した牌譜（mj-wasm の finished_log_with_standin） */
+  finished_log_with_standin(standin: string): string;
 }
+
+/** 代わりの打ち手の名前（牌譜の game_start.standin.by） */
+export const STANDIN = "RuleBot";
 
 /** AI の表記の北抜き（ツモった北）を人の表記に直す（代わりの打ち手が人の席を打つため。game-worker の asHuman と同じ） */
 function asHuman(action: string, choices: string[]): string {
@@ -39,6 +44,7 @@ export async function rebuild(record: CrashRecord, s: RebuildEngine, opponent: (
   let used = 0;
   let skipped = 0;
   let standin: [number, number] | null = null;
+  let standinDecision: number | null = null;
   const seat: Record<string, unknown>[] = [];
   for (let steps = 0; ; steps++) {
     if (steps > STEP_LIMIT) throw new Error(`the game did not end in ${STEP_LIMIT} steps`);
@@ -84,10 +90,14 @@ export async function rebuild(record: CrashRecord, s: RebuildEngine, opponent: (
     }
     if (done) continue;
     // 記録の答えが尽きた（ここで落ちた）：この後は代わりの打ち手が人の席を打つ
-    standin ??= (JSON.parse(s.position()) as [number, number] | null) ?? [0, 0];
+    if (!standin) {
+      standin = (JSON.parse(s.position()) as [number, number] | null) ?? [0, 0];
+      standinDecision = u.decision;
+    }
     s.act(JSON.stringify([...bots, [human, asHuman(s.rulebot(human), choices)]]));
   }
-  const log = s.finished_log();
+  // 代わりの打ち手が打った牌譜には、game_start に印を入れる（学習・分析で本物の対局と混ざらないため。LOG_FORMAT §4.1 の注）
+  const log = standin ? s.finished_log_with_standin(JSON.stringify({ seat: human, from_decision: standinDecision, after: standin, by: STANDIN })) : s.finished_log();
   let mismatch: number | null = null;
   for (let i = 0; i < record.lines.length; i++) {
     if (i >= seat.length || JSON.stringify(seat[i]) !== JSON.stringify(record.lines[i])) {

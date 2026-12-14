@@ -181,7 +181,10 @@ export interface CrashRecord {
 
 /** rebuild の結果 */
 export interface RebuildResult {
-  /** 全情報版の牌譜（JSONL）。記録が対局の途中で終わっていれば、その後は代わりの打ち手（RuleBot）が人の席を打って最後まで進めたもの */
+  /**
+   * 全情報版の牌譜（JSONL）。記録が対局の途中で終わっていれば、その後は代わりの打ち手（RuleBot）が人の席を打って最後まで進めたもので、
+   * game_start に印 `standin`（`{seat, from_decision, after: [kyoku_idx, event_idx], by}`）が入る。最後まで記録の答えなら印はない
+   */
   log: string;
   /** 記録の答えで最後まで進んだか */
   complete: boolean;

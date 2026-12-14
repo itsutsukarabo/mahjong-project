@@ -113,6 +113,7 @@ describe("rebuilding the full log from a crash record (GAME_UI §9.23, plan A)",
       expect(r.log, `seed ${seed}`).toBe(p.log);
       expect([r.complete, r.standin_from, r.skipped, r.lines_match, r.used]).toEqual([true, null, 0, true, p.record.replies.length]);
       expect(r.check).toMatchObject({ ok: true, events: p.log.trim().split("\n").length });
+      expect(JSON.parse(r.log.split("\n")[0]!)).not.toHaveProperty("standin");
     }
   });
 
@@ -140,6 +141,9 @@ describe("rebuilding the full log from a crash record (GAME_UI §9.23, plan A)",
     expect([r.complete, r.used, r.lines_match]).toEqual([false, cut, true]);
     expect(r.standin_from).not.toBeNull();
     expect(r.check).toMatchObject({ ok: true });
+    // 牌譜の中の印：代わりに打ち始めた人の判断の番号と所、代わりの打ち手。ほかの行の形は印のない牌譜と同じ
+    const gs = JSON.parse(r.log.split("\n")[0]!) as { standin?: unknown };
+    expect(gs.standin).toEqual({ seat: 0, from_decision: (p.record.replies[cut] as { d: number }).d, after: r.standin_from, by: "RuleBot" });
     // 切れた所までの行は、最後まで打った対局と同じ
     const key = (l: string) => JSON.parse(l) as { type: string; kyoku_idx: number; event_idx: number };
     const before = (text: string) =>
@@ -152,7 +156,9 @@ describe("rebuilding the full log from a crash record (GAME_UI §9.23, plan A)",
           return e.type !== "game_end" && (e.kyoku_idx < k || (e.kyoku_idx === k && e.event_idx <= i));
         });
     expect(before(r.log).length).toBeGreaterThan(20);
-    expect(before(r.log)).toEqual(before(p.log));
+    expect(before(r.log).slice(1)).toEqual(before(p.log).slice(1));
+    const { standin: _, ...rest } = JSON.parse(before(r.log)[0]!) as Record<string, unknown>;
+    expect(rest).toEqual(JSON.parse(before(p.log)[0]!));
   });
 
   it("says when the lines differ, when the check fails, and refuses what is not a crash record", async () => {

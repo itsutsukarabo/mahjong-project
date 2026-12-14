@@ -200,6 +200,13 @@ impl GameSession {
     pub fn finished_log(&self) -> Result<String, JsError> {
         self.inner.finished_log().map_err(|e| JsError::new(&e))
     }
+
+    /// 作り直した牌譜で、途中から代わりの打ち手が打ったもの：`game_start` に `standin`（JSON の物）を足す（GAME_PROTOCOL §5.5）
+    pub fn finished_log_with_standin(&self, standin: &str) -> Result<String, JsError> {
+        self.inner
+            .finished_log_with_standin(standin)
+            .map_err(|e| JsError::new(&e))
+    }
 }
 
 fn clock_json(c: game::ClockView) -> String {

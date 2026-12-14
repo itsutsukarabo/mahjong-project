@@ -712,6 +712,25 @@ impl Session {
         }
         Ok(mj_log::to_jsonl(&self.full_events()))
     }
+
+    /// 落ちたときの記録から作り直した全情報版の牌譜で、途中から代わりの打ち手が人の席を打ったもの（GAME_UI §9.23・GAME_PROTOCOL §5.5）。
+    /// `game_start` の最後に任意の欄 `standin`（LOG_FORMAT §4.1 の注）を足す：学習・分析で本物の対局と混ざらないための印。
+    /// `standin` は JSON の物（`seat`・`from_decision`・`after`・`by`）。ほかの行は `finished_log` と同じ
+    pub fn finished_log_with_standin(&self, standin: &str) -> Result<String, String> {
+        if !self.game.is_over() {
+            return Err("the full log is given only after the game ends".into());
+        }
+        let mark: Value = serde_json::from_str(standin).map_err(|e| format!("standin: {e}"))?;
+        if !mark.is_object() {
+            return Err("standin: not an object".into());
+        }
+        let mut events = self.full_events();
+        events[0]
+            .as_object_mut()
+            .ok_or("game_start is not an object")?
+            .insert("standin".into(), mark);
+        Ok(mj_log::to_jsonl(&events))
+    }
 }
 
 #[cfg(test)]
@@ -764,6 +783,27 @@ mod tests {
             x ^= x << 17;
             ch[(x % ch.len() as u64) as usize].clone()
         }
+    }
+
+    #[test]
+    fn the_standin_mark_goes_only_into_game_start() {
+        let mut s = Session::new(cfg(5, 0)).unwrap();
+        assert!(s.finished_log_with_standin("{}").is_err());
+        play(&mut s, &mut chooser(5));
+        let plain = s.finished_log().unwrap();
+        let mark = r#"{"seat":0,"from_decision":3,"after":[0,12],"by":"RuleBot"}"#;
+        let marked = s.finished_log_with_standin(mark).unwrap();
+        let (p, m): (Vec<&str>, Vec<&str>) = (plain.lines().collect(), marked.lines().collect());
+        assert_eq!(p.len(), m.len());
+        assert_eq!(p[1..], m[1..]);
+        let gs: Value = serde_json::from_str(m[0]).unwrap();
+        assert_eq!(gs["standin"], serde_json::from_str::<Value>(mark).unwrap());
+        assert!(!p[0].contains("standin"));
+        // 印があっても牌譜の検査を通る（game_start の欄は知らないものを拒まない）
+        let events = mj_log::parse_jsonl(&marked).unwrap();
+        mj_log::validate_full(&events).unwrap();
+        mj_log::replay::replay_strict(&events).unwrap();
+        assert!(s.finished_log_with_standin("[1]").is_err());
     }
 
     #[test]

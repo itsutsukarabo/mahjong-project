@@ -44,7 +44,7 @@
 ### 4.1 一覧
 | type | 主なフィールド |
 |---|---|
-| `game_start` | `format_version`("0.6"), `visibility`, `engine{name,version,git}`, `rules`（§4.3）, `seed{game_seed, rng}`, `players[{seat,name}]` |
+| `game_start` | `format_version`("0.6"), `visibility`, `engine{name,version,git}`, `rules`（§4.3）, `seed{game_seed, rng}`, `players[{seat,name}]`, `standin`（任意。作り直した牌譜で代わりの打ち手が打ったときだけ、下の注） |
 | `kyoku_start` | `bakaze`, `kyoku`(1〜), `honba`, `kyotaku`, `oya`, `scores`, `dora_indicator`, `tehais`（席ごと13枚・整列済み）, `wall`（§4.2）, `wall_salt`, `wall_commit` |
 | `tsumo` | `actor`, `pai`, `rinshan`（省略時 false。槓・北抜きの補充） |
 | `dahai` | `actor`, `pai`, `tsumogiri` |
@@ -59,6 +59,7 @@
 | `kyoku_end` | `reason`, `rake`（任意。レーキのあるルールの牌譜にだけ、下の注）, `scores`, `kyotaku`, `honba_next`, `renchan`, `chips`（§4.5） |
 | `game_end` | `scores`（残った供託の精算後）, `ranks`（1始まり）, `settlement`（持ち点 − 返し点 ＋ ウマ ＋ オカ、点）, `tobi`（飛んだ席、bool[人数]。1局戦は `rules.table.tobi_single_kyoku` で記録だけ）, `chips_total`（§4.5） |
 
+- **`game_start.standin`**（任意、2026-12-15 に追加。既存の欄の意味と並びは変えていない。古い牌譜もそのまま読める）：対戦の画面が落ちたときの記録から作り直した全情報版の牌譜（GAME_PROTOCOL §5.5、GAME_UI §9.23）で、記録が途中で終わり、その後を代わりの打ち手が人の席を打ったときだけ書く（最後まで記録の答えで作れたときは書かない）。`{seat: 人の席, from_decision: 代わりに打ち始めた人の判断の番号（GAME_PROTOCOL の update.decision）, after: [kyoku_idx, event_idx]（代わりに打ち始める直前の最後のイベント）, by: 代わりの打ち手（"RuleBot"）}`。この印のある牌譜は、`after` より後が実際には打っていない手なので、学習・分析で本物の対局として使わない。書くのは mj-wasm の `finished_log_with_standin`、検査（`validate_full`・`replay_strict`）は印があっても通る（mj-wasm のテスト `the_standin_mark_goes_only_into_game_start`）
 - **`hora.limit`**（任意、2026-11-29 に追加。既存の欄の意味と並びは変えていない。古い牌譜もそのまま読める）：エンジンが点数を決めたときの区分をそのまま書く（mj-core の `yaku::base_and_limit`。表示用）
 
   | 値 | 区分 |
