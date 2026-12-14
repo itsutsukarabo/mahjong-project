@@ -1,0 +1,235 @@
+{
+ "note": "scripts/licenses.mjs が作る。ship は WASM に入る crate（LICENSES-rust-crates.txt に全文）、notShipped は Cargo.lock でたどると出てくるが入らない crate",
+ "ship": [
+  {
+   "crate": "block-buffer 0.10.4",
+   "license": "MIT OR Apache-2.0"
+  },
+  {
+   "crate": "cfg-if 1.0.5",
+   "license": "MIT OR Apache-2.0"
+  },
+  {
+   "crate": "crypto-common 0.1.7",
+   "license": "MIT OR Apache-2.0"
+  },
+  {
+   "crate": "digest 0.10.7",
+   "license": "MIT OR Apache-2.0"
+  },
+  {
+   "crate": "equivalent 1.0.3",
+   "license": "Apache-2.0 OR MIT"
+  },
+  {
+   "crate": "foldhash 0.2.0",
+   "license": "Zlib"
+  },
+  {
+   "crate": "generic-array 0.14.7",
+   "license": "MIT"
+  },
+  {
+   "crate": "getrandom 0.3.4",
+   "license": "MIT OR Apache-2.0"
+  },
+  {
+   "crate": "hashbrown 0.17.1",
+   "license": "MIT OR Apache-2.0"
+  },
+  {
+   "crate": "hex 0.4.3",
+   "license": "MIT OR Apache-2.0"
+  },
+  {
+   "crate": "indexmap 2.14.2",
+   "license": "Apache-2.0 OR MIT"
+  },
+  {
+   "crate": "itoa 1.0.19",
+   "license": "MIT OR Apache-2.0"
+  },
+  {
+   "crate": "memchr 2.8.3",
+   "license": "Unlicense OR MIT"
+  },
+  {
+   "crate": "ppv-lite86 0.2.21",
+   "license": "MIT OR Apache-2.0"
+  },
+  {
+   "crate": "rand_chacha 0.9.0",
+   "license": "MIT OR Apache-2.0"
+  },
+  {
+   "crate": "rand_core 0.9.3",
+   "license": "MIT OR Apache-2.0"
+  },
+  {
+   "crate": "serde 1.0.229",
+   "license": "MIT OR Apache-2.0"
+  },
+  {
+   "crate": "serde_core 1.0.229",
+   "license": "MIT OR Apache-2.0"
+  },
+  {
+   "crate": "serde_json 1.0.154",
+   "license": "MIT OR Apache-2.0"
+  },
+  {
+   "crate": "serde_spanned 1.1.3",
+   "license": "MIT OR Apache-2.0"
+  },
+  {
+   "crate": "sha2 0.10.9",
+   "license": "MIT OR Apache-2.0"
+  },
+  {
+   "crate": "toml 0.9.12+spec-1.1.0",
+   "license": "MIT OR Apache-2.0"
+  },
+  {
+   "crate": "toml_datetime 0.7.5+spec-1.1.0",
+   "license": "MIT OR Apache-2.0"
+  },
+  {
+   "crate": "toml_parser 1.1.6+spec-1.1.0",
+   "license": "MIT OR Apache-2.0"
+  },
+  {
+   "crate": "toml_writer 1.2.0+spec-1.1.0",
+   "license": "MIT OR Apache-2.0"
+  },
+  {
+   "crate": "typenum 1.20.1",
+   "license": "MIT OR Apache-2.0"
+  },
+  {
+   "crate": "unicode-ident 1.0.27",
+   "license": "(MIT OR Apache-2.0) AND Unicode-3.0"
+  },
+  {
+   "crate": "wasm-bindgen 0.2.130",
+   "license": "MIT OR Apache-2.0"
+  },
+  {
+   "crate": "wasm-bindgen-shared 0.2.130",
+   "license": "MIT OR Apache-2.0"
+  },
+  {
+   "crate": "winnow 0.7.15",
+   "license": "MIT"
+  },
+  {
+   "crate": "winnow 1.0.5",
+   "license": "MIT"
+  },
+  {
+   "crate": "zerocopy 0.8.64",
+   "license": "BSD-2-Clause OR Apache-2.0 OR MIT"
+  },
+  {
+   "crate": "zmij 1.0.23",
+   "license": "MIT"
+  }
+ ],
+ "notShipped": [
+  {
+   "crate": "bumpalo 3.20.4",
+   "why": "作るときだけ（proc-macro・build-dependencies）"
+  },
+  {
+   "crate": "cpufeatures 0.2.17",
+   "why": "wasm32 の作りでは入らない（ほかの OS・切っている機能・試験用）"
+  },
+  {
+   "crate": "libc 0.2.191",
+   "why": "wasm32 の作りでは入らない（ほかの OS・切っている機能・試験用）"
+  },
+  {
+   "crate": "proc-macro2 1.0.107",
+   "why": "作るときだけ（proc-macro・build-dependencies）"
+  },
+  {
+   "crate": "quote 1.0.47",
+   "why": "作るときだけ（proc-macro・build-dependencies）"
+  },
+  {
+   "crate": "r-efi 5.3.0",
+   "why": "wasm32 の作りでは入らない（ほかの OS・切っている機能・試験用）"
+  },
+  {
+   "crate": "rustversion 1.0.23",
+   "why": "作るときだけ（proc-macro・build-dependencies）"
+  },
+  {
+   "crate": "serde_derive 1.0.229",
+   "why": "作るときだけ（proc-macro・build-dependencies）"
+  },
+  {
+   "crate": "syn 2.0.119",
+   "why": "wasm32 の作りでは入らない（ほかの OS・切っている機能・試験用）"
+  },
+  {
+   "crate": "syn 3.0.10",
+   "why": "作るときだけ（proc-macro・build-dependencies）"
+  },
+  {
+   "crate": "termcolor 1.4.1",
+   "why": "wasm32 の作りでは入らない（ほかの OS・切っている機能・試験用）"
+  },
+  {
+   "crate": "thiserror 2.0.21",
+   "why": "wasm32 の作りでは入らない（ほかの OS・切っている機能・試験用）"
+  },
+  {
+   "crate": "thiserror-impl 2.0.21",
+   "why": "wasm32 の作りでは入らない（ほかの OS・切っている機能・試験用）"
+  },
+  {
+   "crate": "ts-rs 12.0.1",
+   "why": "wasm32 の作りでは入らない（ほかの OS・切っている機能・試験用）"
+  },
+  {
+   "crate": "ts-rs-macros 12.0.1",
+   "why": "wasm32 の作りでは入らない（ほかの OS・切っている機能・試験用）"
+  },
+  {
+   "crate": "version_check 0.9.5",
+   "why": "作るときだけ（proc-macro・build-dependencies）"
+  },
+  {
+   "crate": "wasip2 1.0.4+wasi-0.2.12",
+   "why": "wasm32 の作りでは入らない（ほかの OS・切っている機能・試験用）"
+  },
+  {
+   "crate": "wasm-bindgen-macro 0.2.130",
+   "why": "作るときだけ（proc-macro・build-dependencies）"
+  },
+  {
+   "crate": "wasm-bindgen-macro-support 0.2.130",
+   "why": "作るときだけ（proc-macro・build-dependencies）"
+  },
+  {
+   "crate": "winapi-util 0.1.11",
+   "why": "wasm32 の作りでは入らない（ほかの OS・切っている機能・試験用）"
+  },
+  {
+   "crate": "windows-link 0.2.1",
+   "why": "wasm32 の作りでは入らない（ほかの OS・切っている機能・試験用）"
+  },
+  {
+   "crate": "windows-sys 0.61.2",
+   "why": "wasm32 の作りでは入らない（ほかの OS・切っている機能・試験用）"
+  },
+  {
+   "crate": "wit-bindgen 0.57.1",
+   "why": "wasm32 の作りでは入らない（ほかの OS・切っている機能・試験用）"
+  },
+  {
+   "crate": "zerocopy-derive 0.8.64",
+   "why": "wasm32 の作りでは入らない（ほかの OS・切っている機能・試験用）"
+  }
+ ]
+}

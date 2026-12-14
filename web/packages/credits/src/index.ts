@@ -1,5 +1,11 @@
+/// <reference path="./assets.d.ts" />
 // 画面に出す素材の出どころ（STREAM_UI §3.12。2026-12-11 オーナー：配信の規約違反を防ぐため）。
 // 同じ内容を docs/spec/ASSETS.md（素材の一覧）にまとめる。素材を足したら、ここと docs の一覧を一緒に直す（tests/credits.test.ts が突き合わせる）
+import licTiles from "../../render-2d/assets/tiles/fluffy/LICENSE.md?url&no-inline";
+import licBgm from "../../audio/sounds/bgm/vcsl/LICENSE.txt?url&no-inline";
+import licSe from "../../audio/sounds/se/vcsl/LICENSE.txt?url&no-inline";
+import licFont from "../../fonts/files/OFL-NotoSansJP.txt?url&no-inline";
+
 export interface Credit {
   /** 一覧の id（docs の一覧の見出しと同じ。突き合わせに使う） */
   id: string;
@@ -9,13 +15,17 @@ export interface Credit {
   author: string;
   license: string;
   url: string;
+  /** 使用許諾の全文（リポジトリに置いた写し。Vite が dist/assets に写す） */
+  licenseUrl: string;
 }
 
+export { CHROMIUM_LICENSES_FILE, SOFTWARE, type Software, type Where, softwareFor, softwareText } from "./software";
+
 export const CREDITS: Credit[] = [
-  { id: "tiles-fluffy", use: "牌の絵", name: "riichi-mahjong-tiles", author: "FluffyStuff", license: "CC0 1.0", url: "https://github.com/FluffyStuff/riichi-mahjong-tiles" },
-  { id: "bgm-vcsl", use: "BGM の楽器の録音", name: "Versilian Community Sample Library", author: "Versilian Studios", license: "CC0 1.0", url: "https://github.com/sgossner/VCSL" },
-  { id: "se-vcsl", use: "効果音", name: "Versilian Community Sample Library", author: "Versilian Studios", license: "CC0 1.0", url: "https://github.com/sgossner/VCSL" },
-  { id: "font-noto-sans-jp", use: "字体", name: "Noto Sans JP", author: "Google", license: "SIL Open Font License 1.1", url: "https://fonts.google.com/noto/specimen/Noto+Sans+JP" },
+  { id: "tiles-fluffy", use: "牌の絵", name: "riichi-mahjong-tiles", author: "FluffyStuff", license: "CC0 1.0", url: "https://github.com/FluffyStuff/riichi-mahjong-tiles", licenseUrl: licTiles },
+  { id: "bgm-vcsl", use: "BGM の楽器の録音", name: "Versilian Community Sample Library", author: "Versilian Studios", license: "CC0 1.0", url: "https://github.com/sgossner/VCSL", licenseUrl: licBgm },
+  { id: "se-vcsl", use: "効果音", name: "Versilian Community Sample Library", author: "Versilian Studios", license: "CC0 1.0", url: "https://github.com/sgossner/VCSL", licenseUrl: licSe },
+  { id: "font-noto-sans-jp", use: "字体", name: "Noto Sans JP", author: "Google", license: "SIL Open Font License 1.1", url: "https://fonts.google.com/noto/specimen/Noto+Sans+JP", licenseUrl: licFont },
 ];
 
 /** 1 つの素材の表記の文（「牌の絵：riichi-mahjong-tiles（FluffyStuff、CC0 1.0）」） */

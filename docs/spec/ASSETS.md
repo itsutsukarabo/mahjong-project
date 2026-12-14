@@ -1,6 +1,6 @@
-# ASSETS — 素材の一覧（配信画面・牌譜再生画面）
+# ASSETS — 素材とプログラムの一覧（配信画面・牌譜再生画面・対戦の画面）
 
-画面で使っている、自分たちで作っていない素材（絵・録音・字体）の一覧。2026-12-11 オーナー：配信の規約違反を防ぐため、出どころを画面にも出す（STREAM_UI §3.12）。
+画面で使っている、自分たちで作っていない素材（絵・録音・字体）と、配る画面に入るプログラムの一覧。2026-12-11 オーナー：配信の規約違反を防ぐため、出どころを画面にも出す（STREAM_UI §3.12）。2026-12-15 オーナー：プログラムの使用許諾の一覧と全文、対戦の画面での使い道を足す（下の「プログラム」）。
 
 **決まり**
 - 素材を足す・替えるときは、**この一覧と画面の表記（`web/packages/credits/src/index.ts` の `CREDITS`）を同じコミットで直す**。`web/packages/credits/tests/credits.test.ts` が両方を突き合わせる（見出しの id・何に使っているか・名前・作者・使用許諾・配布元・表記の文・取得日）
@@ -13,7 +13,7 @@
 ## 使っている素材（画面の右下に出す）
 
 ### tiles-fluffy
-- 何に使っているか：牌の絵（配信画面・牌譜再生画面の既定の絵）
+- 何に使っているか：牌の絵（配信画面・牌譜再生画面・対戦の画面〔ブラウザと PC のアプリ〕の既定の絵）
 - 名前：riichi-mahjong-tiles
 - 作者：FluffyStuff
 - 使用許諾：CC0 1.0（リポジトリの LICENSE.md：「This work is in the public domain. For more information, visit https://creativecommons.org/publicdomain/zero/1.0/.」）
@@ -23,7 +23,7 @@
 - 表記の文：牌の絵：riichi-mahjong-tiles（FluffyStuff、CC0 1.0）
 
 ### bgm-vcsl
-- 何に使っているか：BGM の楽器の録音（ピアノ・グロッケンシュピール・バスドラム・スネア・ハイハット。`?bgm=synth` の合成音では使わない）
+- 何に使っているか：BGM の楽器の録音（ピアノ・グロッケンシュピール・バスドラム・スネア・ハイハット。`?bgm=synth` の合成音では使わない）。鳴らす画面：配信、対戦の画面（S1-4、GAME_UI §9.21。読み込めなかったときは合成の音）
 - 名前：Versilian Community Sample Library
 - 作者：Versilian Studios
 - 使用許諾：CC0 1.0（README：「This collection is under a Creative Commons 0 license. … no royalties, no credit, no special terms.」、LICENSE は CC0 1.0 Universal の全文）
@@ -34,7 +34,7 @@
 - 入れていないもの：Pipe Organ（`Info.txt` に別の許諾「Organ sampled by Simon Dalzell of Ivy Audio … Credit to both original author and Versilian Studios is encouraged.」。オーナーが聞いてから決める。使うときは、この一覧に別の項目として足し、表記に作者を入れる）
 
 ### se-vcsl
-- 何に使っているか：効果音（打牌：ウッドブロック、鳴き：スリットドラム、立直・北抜き・和了・流局：ハンドチャイム。`?se=synth` の合成音では使わない）
+- 何に使っているか：効果音（打牌：ウッドブロック、鳴き：スリットドラム、立直・北抜き・和了・流局：ハンドチャイム。`?se=synth` の合成音では使わない）。鳴らす画面：配信、対戦の画面（S1-4、GAME_UI §9.21。読み込めなかったときは合成の音）
 - 名前：Versilian Community Sample Library
 - 作者：Versilian Studios
 - 使用許諾：CC0 1.0（BGM と同じ配布元・同じ文書）
@@ -46,13 +46,15 @@
 ### font-noto-sans-jp
 - 何に使っているか：字体（画面の文字）。配信・牌譜再生・対戦の画面は、今は PC に入っている字体を使う（配信の PC の Windows の `NotoSansJP-VF.ttf`。入っていない PC では Yu Gothic UI・メイリオ）。
   ネットにつながらない画面（Electron のアプリ）のために、同梱の字体も置く（2026-12-14、GAME_UI §8.4-6）：`web/packages/fonts/files/NotoSansJP-wght400-900.woff2`（**4.37 MB**。google/fonts の `NotoSansJP[wght].ttf` の太さの軸を 400〜900 に絞った woff2。字は全部残す）、使用許諾の文 `OFL-NotoSansJP.txt`、出どころ `SOURCE.md`。
-  読み込むのは `@mj/fonts` の `useBundledFont()` を呼んだ画面だけ（字体の名前 "Noto Sans JP" で足し、`Noto Sans CJK JP` のない PC では同梱の字で描く）。呼ばない画面の見た目は変わらない。Google Fonts からは読み込んでいない（今も前も）。**使っている画面**：配信（今の形・固定の形とも。2026-12-14、STREAM_UI §3.14。卓の字も配信の字体の並びにそろえ、どの PC でも同梱の字で描く）
+  読み込むのは `@mj/fonts` の `useBundledFont()` を呼んだ画面だけ（字体の名前 "Noto Sans JP" で足し、`Noto Sans CJK JP` のない PC では同梱の字で描く）。呼ばない画面の見た目は変わらない。Google Fonts からは読み込んでいない（今も前も）。**使っている画面**：配信（今の形・固定の形とも。2026-12-14、STREAM_UI §3.14。卓の字も配信の字体の並びにそろえ、どの PC でも同梱の字で描く）、対戦の画面（ブラウザと PC のアプリ。S1-6、GAME_UI §9.23）
 - 名前：Noto Sans JP
 - 作者：Google
 - 使用許諾：SIL Open Font License 1.1（notofonts/noto-cjk の `Sans/LICENSE`、google/fonts の `ofl/notosansjp/METADATA.pb` の `license: "OFL"`）
 - 配布元：https://fonts.google.com/noto/specimen/Noto+Sans+JP
 - 取得日：2026-12-14（同梱のファイルを google/fonts の `ofl/notosansjp` から取得。最後のコミット `66a36c8`、2026-03-25。使用許諾は 2026-12-11 に確かめた）
 - 表記の文：字体：Noto Sans JP（Google、SIL Open Font License 1.1）
+
+どの素材も、使用許諾の全文の写し（置き場の `LICENSE.md`・`LICENSE.txt`・`OFL-NotoSansJP.txt`）を `CREDITS` の `licenseUrl` で画面から開ける（Vite が dist に写す。ネットにつながらない PC のアプリでも開ける）
 
 ## 既定では使わない素材（画面の表記には出さない）
 
@@ -63,4 +65,26 @@
 ## 素材ではないもの（参考）
 - 伏せた牌の裏の絵：自作（光沢のある無地の黒。コードで描く SVG：`web/packages/render-2d/src/tile-art.ts` の `?`、色と光沢の強さは `TILE_STYLE` の `back`・`backGloss`・`backSide`・`backEdge`）。配信画面・牌譜再生画面・対戦の画面で同じ。素材を使わないので、ほかの人の権利はない
 - 自前の音：BGM の合成音（`?bgm=synth`）・効果音の合成音（`?se=synth`）はブラウザの中で作る音で、録音を使わない
-- ライブラリ：Tone.js（MIT。BGM と効果音を鳴らす）。ライブラリの使用許諾は `pnpm-lock.yaml` の依存と同じ扱い（画面の表記には出さない）
+- ライブラリ：下の「プログラム」
+
+## プログラム（配る画面に入るものの使用許諾。2026-12-15 オーナー）
+
+一覧は `web/packages/credits/src/software.ts` の `SOFTWARE`（`softwareFor("stream"|"replay"|"game"|"desktop")` で画面ごと、`softwareText` で 1 行）。全文の写しは `web/packages/credits/licenses/`（字体の `OFL-NotoSansJP.txt` と同じ形。各項目の `files[].url` で画面から開ける）。写しは `node web/packages/credits/scripts/licenses.mjs` が作る（依存の版を上げたら回し直す）。
+`web/packages/credits/tests/software.test.ts` が確かめる：一覧の版が入っている版（`package.json`・`rust-toolchain.toml`）と写しの版と同じ、全文の写しがある、画面の依存（`@mj/replay`・`@mj/stream` から本番の依存をたどったもの）が一覧か「入らない」の表のどちらかにある、WASM の Rust の crate の表が `Cargo.lock` と同じ。
+
+**画面に何が入るかの数え方**（2026-12-15）：`vite build` に、束ねたモジュール（`getModuleIds`）の `node_modules` のパッケージを数える一時のプラグインを足して作った。牌譜再生・対戦（`@mj/replay`）：tone・standardized-audio-context・automation-events・tslib・onnxruntime-web。配信（`@mj/stream`）：onnxruntime-web を除いた 4 つ。依存をたどると出てくるがこの数えで出てこないもの（ws〔配信のサーバーだけ〕・@babel/runtime・型だけのもの・onnxruntime-web の npm の依存〔protobufjs・flatbuffers・long・guid-typescript・platform。onnxruntime-common は onnxruntime-web の dist に入る〕）は、テストの `NOT_BUNDLED` に理由と一緒に置く。
+Rust の crate は `cargo metadata --filter-platform wasm32-unknown-unknown` で mj-wasm の通常の依存だけをたどった 33 個（作るときだけ動く proc-macro・build-dependencies とその先、ほかの OS の crate、試験用・切っている機能の crate の 24 個は入らない：`licenses/rust-crates.json` の `notShipped`）。
+
+| id | 名前・版 | 作者 | 使用許諾 | 入る画面 | 全文 |
+|---|---|---|---|---|---|
+| tone | Tone.js 15.1.22 | Yotam Mann | MIT | 配信・牌譜再生・対戦・PC のアプリ | `LICENSE-tone.txt` |
+| standardized-audio-context | standardized-audio-context 25.3.77（Tone.js の中） | Christoph Guttandin | MIT | 同上 | `LICENSE-standardized-audio-context.txt` |
+| automation-events | automation-events 7.1.19（Tone.js の中） | Christoph Guttandin | MIT | 同上 | `LICENSE-automation-events.txt` |
+| tslib | tslib 2.9.1（Tone.js の中） | Microsoft Corporation | 0BSD | 同上 | `LICENSE-tslib.txt` |
+| onnxruntime-web | ONNX Runtime Web 1.31.1（対戦の相手の推論。WASM の中の C++ 版に protobuf・flatbuffers などが入る） | Microsoft Corporation | MIT ＋ ThirdPartyNotices | 牌譜再生・対戦・PC のアプリ | `LICENSE-onnxruntime.txt`・`ThirdPartyNotices-onnxruntime.txt`（npm のパッケージに入っていないので、同じ版のタグ v1.31.1 から取得、2026-12-15） |
+| rust-crates | Rust のライブラリ 33 個（serde・serde_json・toml・sha2・wasm-bindgen など。ルールのエンジンの WASM） | 各 crate の作者 | MIT・Apache-2.0・Zlib・Unlicense・BSD-2-Clause・Unicode-3.0（crate ごと） | 配信・牌譜再生・対戦・PC のアプリ | `LICENSES-rust-crates.txt`（crate ごとの配布物のファイルの写し） |
+| rust-std | Rust の標準ライブラリ 1.100.0 | The Rust Project Developers | MIT OR Apache-2.0（一部は COPYRIGHT のとおり） | 同上 | `COPYRIGHT-rust-library.html`（ツールチェーンの `share/doc/rust` の写し、1.5 MB） |
+| electron | Electron 45.7.0（Chromium・Node.js を含む） | Electron contributors・GitHub Inc. | MIT（Chromium などは LICENSES.chromium.html） | PC のアプリ | `LICENSE-electron.txt`。Chromium などの全文 `LICENSES.chromium.html`（5.7 MB）は、Electron の配布物に入っていて、`web/apps/desktop/scripts/pack.mjs` が Electron の一式を写すので実行ファイルの横に置かれる（リポジトリには写さない） |
+
+- 画面に出すのは対戦の画面の「出どころ・使用許諾」の窓（対戦のセッションの持ち物。今は素材の `CREDITS` だけ）。`SOFTWARE` と全文へのリンクをそこに足すのは対戦のセッションに頼む。配信の画面の右下の表記は素材だけのまま（配信の規約のための表記で、プログラムの使用許諾の表示の場所ではない）
+- 配信のサーバー（`web/apps/stream/server`、Node.js と ws〔MIT〕）は配信する PC の中だけで動き、配らない
