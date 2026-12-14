@@ -573,28 +573,40 @@ D-171 のとおり。考え方：抜き牌はなかった牌とみなし、補�
 |---|---|---|---|
 | 対局の長さ | `table.length`（`hanchan`） | `single`（1 局戦） | FS §1（21 行）「一局戦、常に東場」、§2 の #1 |
 | 本場の増え方 | キーなし。`single` なら 1 局で終わり（`game.rs` の `progress` の始め）、局の始めの本場は 0（`TableState::start`） | 本場は増えない（次の局がない）。新しいキーは要らない | Q-A20 の C |
-| 本場の点 | `points.honba_ron`（1000）・`honba_tsumo_each`（500） | 使われない。プリセットでは 0 にする案（どの値でも同じ。mj-py の局の始めの指定〔`KyokuSetup::new` の `honba`〕で本場を入れたときにも点が出ない） | Q-A20 の C |
+| 本場の点 | `points.honba_ron`（1000）・`honba_tsumo_each`（500） | 使われない。フィーバーの値は 0（オーナー 2026-12-14。テストの予定の値 `tests/common/fever.rs` に入れた）（どの値でも同じ。mj-py の局の始めの指定〔`KyokuSetup::new` の `honba`〕で本場を入れたときにも点が出ない） | Q-A20 の C |
 | 連荘 | `draws.renchan`（`tenpai`）・`abortive_renchan`（true） | 使われない（親が和了・聴牌しても次の局がない）。途中流局もない（D-171） | FS §1（21 行） |
 | 本場の絡む払い | `draws.nagashi_pays_honba`（false）・`yakuman.pao_honba`（`pao`）・`pao_tsumo_honba`（`tsumo_total`） | 使われない（本場 0） | Q-A20 の C |
 | 延長・終わりの条件 | `table.extension`・`extension_*`・`oorasu_stop`・`tobi` | 使われない（1 局戦では `progress` がその前に終える。RULES_CATALOG の `table.extension`「1局戦では使わない」） | FS §1（21 行） |
 | 飛び | `table.tobi_single_kyoku`（`none`） | `none`（記録だけ） | FS §1（22 行）「相対スコアのみ」、§2 の #2、D-012 |
 | 親の回り方 | キーなし。起家は席 0 | 親は席 0 のまま（1 局だけ）。点数の親の差はない（`han_linear`） | FS §1（21 行）、FA（136 行）「親の差：なし」 |
 | 場風 | キーなし。1 局戦は東場から | 東 | FS §1（21 行）「常に東場」 |
-| 自風・連風牌（ダブ東） | キーなし（自風あり。親の東は 2 翻） | **答えなし → Q-A21** | — |
+| 自風・連風牌（ダブ東） | キーなし（自風あり。親の東は 2 翻） | 今のまま（親の東は 2 翻、1 翻の昇格はない） | Q-A21 の A（オーナー 2026-12-14） |
 | 北 | `kita.north_as_meld`（`otakaze`） | 全員の役牌（`yakuhai`） | FS §2（34 行）、§2 の #5 |
 | 天和・地和・ダブル立直 | キーなし（あり。`han_linear` では役満 40 翻）、`yakuman.tenhou_win_tile`（`best`） | あり。抜きでは第 1 巡が終わらない | Q-B14 の回答「ほかは天鳳三麻と同じ」、D-171（質問票の「抜き牌とカンドラの決まり」） |
-| ダブル立直だけの出和了 | `yaku.riichi_only_ron_yakuman` は役が立直だけのとき | **答えなし → Q-A22**（今は 2 翻・ロン 4 点） | FS §3（65 行）は「リーチのみ」だけ |
+| ダブル立直だけの出和了 | `yaku.riichi_only_ron_yakuman` は役が立直だけのとき | 「リーチのみ」ではない。今のまま 2 翻 | Q-A22 の A（オーナー 2026-12-14） |
 | 持ち点・返し点・順位点 | `points.starting`（35000）・`returning`（40000）・`uma`（[20000, 0, −20000]） | 0・0・[0, 0, 0] | FS §1（22 行）、§2 の #2 |
 | 同点・残った供託 | `table.tie_break`（`seat_order`）・`leftover_kyotaku`（`top`） | どちらの値でも同じ（順位点 0、供託 0 点〔`points.riichi_deposit = 0`〕）。供託の本数は立直で増える（`kyoku.rs` の立直の受け付け）ので、牌譜の `kyotaku` は 0 でないことがある（点は 0） | FA（136 行）「立直の供託：なし」 |
-| 祝儀 | `chips.enabled`（false） | **答えなし → Q-A23** | FS §1（30 行）は単位だけ |
+| 祝儀 | `chips.enabled`（false） | なし（`false`） | Q-A23 の A（オーナー 2026-12-14） |
 
 - 終局の精算（段 F1-4・F1-5）：上の値なら今の `game::settle` のままで、`game_end.settlement` ＝ 局の終わりの持ち点（レーキの後）、合計は −（レーキの合計）。新しい仕組みは要らない（Q-A23 が A のとき）。
   F1-4：フィーバーのプリセットの値で「`settlement` ＝ `kyoku_end.scores`」「合計 ＝ −レーキの合計」をテストで確かめる。F1-5：合計が 0 でない `game_end` を今の読み手がどう扱うかを、牌譜の 0.7 の調べ（LOG_FORMAT §4.1 の注）と一緒に調べる
 - 牌譜の本場の欄（案。LOG_FORMAT は重なりの所なので、決まってから直す）：
   - 今の 1 局戦の牌譜（天鳳三麻の値の 1 局戦も）は、`kyoku_start.honba` が 0、`kyoku_end.honba_next`・`renchan` は「続けるとしたら」の値（荒牌なら `honba_next = 1`、親の和了なら `renchan = true`。`kyoku.rs` の `hora_continuation`・`exhaustive_continuation`）を書いている
-  - **案 H1（推奨）**：今のまま書く。LOG_FORMAT に「1 局戦（`table.length = "single"`）では `kyoku_start.honba` は常に 0、`kyoku_end.honba_next`・`renchan` は次の局がないので使わない」と注を書く。フィーバーに限らない 1 局戦の注なので、「フィーバーの牌譜にだけ出る欄・値」の注とは別の行にする。天鳳三麻・雀魂三麻の牌譜は 1 バイトも変わらない
+  - **案 H1（推奨。オーナーの決定 2026-12-14、LOG_FORMAT §4.1 に 1 行書いた）**：今のまま書く。LOG_FORMAT に「1 局戦（`table.length = "single"`）では `kyoku_start.honba` は常に 0、`kyoku_end.honba_next`・`renchan` は次の局がないので使わない」と注を書く。フィーバーに限らない 1 局戦の注なので、「フィーバーの牌譜にだけ出る欄・値」の注とは別の行にする。天鳳三麻・雀魂三麻の牌譜は 1 バイトも変わらない
   - 案 H2：1 局戦では `honba_next = 0`・`renchan = false` を書く。今の天鳳三麻の値の 1 局戦の牌譜（学習・配信）が変わる
   - 案 H3：フィーバーの牌譜では欄を省く。必須の欄なので形式が変わる（0.7 の判断）
+
+### 12.1e 4 つ目の区切り：流し役満（済み、2026-12-14）
+- キー（ADDED_KEYS、既定は今の動作）：`draws.nagashi_value`（`mangan`／`yakuman`。フィーバー `yakuman`）。§2 の #26 の案「`draws.nagashi_mangan` を 3 択に」は、今のキーの型（真偽値）を変えると今の牌譜の `rules` が変わるので、別のキーにした。`nagashi_mangan = true` のときだけ効く
+- 点（`kyoku.rs` の荒牌流局）：役満の和了と同じ点（`fu_han` は基本点 8000、`han_linear` は `yakuman.han_value` 翻）。払い方は今の `draws.nagashi_payment`：`as_tsumo` は役満のツモ（フィーバー：40 点ずつ 2 人から、Q-B6）、`split_mangan` はロンの点を支払う人で等分（`fu_han` は 100 点単位、`han_linear` は 1 点単位に切り上げ）。ノーテン罰符はしない（確認 3）。本場・供託・自分の鳴きは流し満貫と同じキー
+- `Rules::validate`：`nagashi_mangan = true`・`nagashi_value = "mangan"`・`points.scoring = "han_linear"` の組は拒む（`han_linear` には満貫がない）
+- 么九牌：`tiles.seven_as_nine` の 7m は 9m とみなす（1 つ目の区切りで済み。D-171）
+- 牌譜（了解済みの範囲）：`ryukyoku.reason = "nagashi_yakuman"`（LOG_FORMAT §4.1 のフィーバーの注と §4.4 の表）。形は変えない（`reason` は文字列）
+- テスト：`crates/mj-core/tests/f12_nagashi.rs`（4 本：フィーバーの牌の局を山 59 枚まで決めて回し、7m を切った席の流し役満が −40・−40・＋80、レーキ 4、7m を 9m とみなさなければ荒牌流局、等分でも 40 ずつ、`han_value` に従う、`han_linear` と流し満貫の組を拒む、天鳳三麻の牌で流し満貫は今のまま・符と翻の流し役満〔子 −16000・−8000・＋24000、等分 32000 を 2 人で〕）
+- 今の卓が変わらないこと（実測）：各 1000 対局の指紋が区切り 3 と同じ（天鳳三麻 `7f3ab97c2c724b17`・判断 531,661・イベント 1,015,035、雀魂三麻 `4cb7a76fab2d5a5d`、四麻 `7ee73cce57e2f59d`）
+- `rules_ext`：56 → 58 次元（`draws.nagashi_value` の 2 が `kita.*` の後、`yaku.chiitoi_quads` の前）
+- F1-5 で直す所（今はフィーバーの卓を通さないので触らない）：流局の理由を `exhaustive`・`nagashi_mangan` で見分けている所が `nagashi_yakuman` を荒牌流局と数えない。`crates/mj-py/src/env.rs`（局の結果の荒牌流局・聴牌）、`crates/mj-bots/src/stats.rs`（珍しい局面・荒牌流局の数）
+- 質問（F1-4 で作る所）：Q-A24（フィーバー中の流し）
 
 ### 12.2 2 つ目からの区切りで牌譜に触る所（先に報告。LOG_FORMAT・mj-log は重なりの所）
 - `kyoku_end.rake`（§4.2。レーキの欄、int[人数]）と、牌譜の検査の「点数の合計」の式。`mj-log/src/schema.rs` を変えるので、TS の型（`web/packages/log-types` の生成物、D-159）も作り直す

@@ -83,7 +83,9 @@
     点数の合計の式は「`scores` の合計 ＋ 供託 × `points.riichi_deposit` ＋ それまでの局の `rake` の合計 ＝ `points.starting` × 人数」（レーキのない牌譜では今の式と同じ）。`hora.deltas`・`ryukyoku.deltas` の合計は今までどおり 0
   - `rules.points.scoring = "han_linear"` の和了：`hora.fu` は 0、`hora.limit` は `none`（役満でない）か `yakuman`。`hora.han` は役とドラの翻の合計（1 翻の昇格〔`points.one_han_promote_to`〕の前の値）、`hora.points` は昇格・役満の翻（`yakuman.han_value`・`suuankou_han`）を使った後の点
   - 新しい役の `id`：`chiitoi_quads`（4 枚使いの七対子の足す翻）、`red_seven`・`rainbow_seven`（ドラ）、`chiitoi_three_quads`・`sevens_doukou`・`daisharin`・`manzu_honitsu`・`riichi_only`（役満）
+  - `ryukyoku.reason` の値 `nagashi_yakuman`（`rules.draws.nagashi_value = "yakuman"` の流し。`deltas` は役満のツモと同じ払い。`nagashi_mangan` と同じく聴牌料のやりとりはない）
   - 今の読み手（この版の `mj-log` の検査・再生、配信・対戦の画面）がこれらを読んだときに止まるか黙って違う値を出すかは、段 F1-5（形式の版を決めるとき）までに調べて書く
+- **1 局戦（`rules.table.length = "single"`）の本場の欄**（2026-12-14、オーナーの決定 案 H1。フィーバーに限らない）：`kyoku_start.honba` は常に 0。`kyoku_end.honba_next`・`renchan` は次の局がないので使わない（エンジンが「続けるとしたら」の値を書く。形式・値は今までと同じ）
 - 「見送り（パス）」はイベントにしない（起きたことだけを記録する）。判断の記録は注釈（§6）に置く
 - 大明槓・加槓のカンドラを後めくりにするルールでの `dora` の位置（`rules.dora.kan_dora_timing`）：
   - `ankan_immediate`・`all_delayed`：槓の後の打牌の直後（応答の前）に `dora` を出す（majiang-core と同じ順）
@@ -119,7 +121,7 @@
 
 ### 4.3 ルールとシード
 - `game_start.rules`：`mj-core::rules::Rules` をそのまま JSON にしたもの（**全項目必須**。プリセット名ではなく値そのものを書く）。キーは `rules/*.toml` と同じ
-- **形式 0.6 の後に足したキー**（`mj-core::rules::ADDED_KEYS`、2026-12-07 から：`calls.kan_on_haitei`・`kita.on_haitei`・`kita.discardable`。2026-12-11 から `tiles.red_sevens`・`rainbow_sevens`・`pocchi`、2026-12-12 から `wall.layout`・`wall.rinshan_tiles`・`wall.kan_dora_column_drawn` と `time.enabled`・`time.per_action`・`time.reserve`、2026-12-13 から `kita.tiles`・`kita.replacement_draw`・`kita.ron_on_kita_hands`・`wall.haitei_on_last_rinshan`、2026-12-14 から `tiles.dead`・`tiles.kokushi_only`・`tiles.seven_as_nine`・`yaku.chiitoi_quads`・`yaku.han`・`yaku.extra_yakuman`・`dora.red_seven_han`・`dora.rainbow_seven_han`・`points.scoring`・`points.ron_per_han`・`points.tsumo_each_per_han`・`points.one_han_promote_to`・`yakuman.han_value`・`yakuman.suuankou_han`・`yaku.riichi_only_ron_yakuman`・`rake.mode`・`rake.min`・`rake.unit`・`rake.max`）は、足す前の動作の値（`ADDED_KEYS` の表）と同じなら**書かない**。読むときは、ないキーをその値で読む（`Rules` の serde の既定値）。これで、足す前の牌譜も読め、天鳳三麻・雀魂三麻の牌譜は足す前と 1 バイトも同じ（`mj_log::write::rules_json`、テスト `crates/mj-log/tests/f10_added_keys.rs`・`golden_games.rs`）。違う値のキーがある牌譜は、足す前の読み手（`deny_unknown_fields`）では読めない
+- **形式 0.6 の後に足したキー**（`mj-core::rules::ADDED_KEYS`、2026-12-07 から：`calls.kan_on_haitei`・`kita.on_haitei`・`kita.discardable`。2026-12-11 から `tiles.red_sevens`・`rainbow_sevens`・`pocchi`、2026-12-12 から `wall.layout`・`wall.rinshan_tiles`・`wall.kan_dora_column_drawn` と `time.enabled`・`time.per_action`・`time.reserve`、2026-12-13 から `kita.tiles`・`kita.replacement_draw`・`kita.ron_on_kita_hands`・`wall.haitei_on_last_rinshan`、2026-12-14 から `tiles.dead`・`tiles.kokushi_only`・`tiles.seven_as_nine`・`yaku.chiitoi_quads`・`yaku.han`・`yaku.extra_yakuman`・`dora.red_seven_han`・`dora.rainbow_seven_han`・`points.scoring`・`points.ron_per_han`・`points.tsumo_each_per_han`・`points.one_han_promote_to`・`yakuman.han_value`・`yakuman.suuankou_han`・`yaku.riichi_only_ron_yakuman`・`rake.mode`・`rake.min`・`rake.unit`・`rake.max`・`draws.nagashi_value`）は、足す前の動作の値（`ADDED_KEYS` の表）と同じなら**書かない**。読むときは、ないキーをその値で読む（`Rules` の serde の既定値）。これで、足す前の牌譜も読め、天鳳三麻・雀魂三麻の牌譜は足す前と 1 バイトも同じ（`mj_log::write::rules_json`、テスト `crates/mj-log/tests/f10_added_keys.rs`・`golden_games.rs`）。違う値のキーがある牌譜は、足す前の読み手（`deny_unknown_fields`）では読めない
 - **`rules.time`（対戦の持ち時間、D-168）**：区画ごと足したので、3 つのキーが全部既定（`false`・`0.0`・`0.0`）なら `time` の区画も書かない。`per_action`・`reserve` は秒の小数（0.1 刻み。読むときは整数も可、0.1 の倍数でない値・負の値は読まない）。使った時間・残り時間は牌譜に書かない。TS の型は `TimeRules`（`rules.time` を読むときに使う）
 - `game_start.seed.rng`：牌山の作り方
   - `"chacha8-v1"`：`game_seed`（u64 を `"0x…"` の16進文字列）と `kyoku_idx` から `mj-core::wall::generate_wall` で生成（定義は `crates/mj-core/src/wall.rs` の冒頭）
@@ -132,7 +134,7 @@
 
 | フィールド | 型 | 全情報版 | 席視点版（seat:N） | 公開情報版 |
 |---|---|---|---|---|
-| `reason` | string | `exhaustive` / `kyushu_kyuhai` / `suukaikan` / `all_riichi` / `same_wind_discards` / `all_ron` / `nagashi_mangan` | 同じ | 同じ |
+| `reason` | string | `exhaustive` / `kyushu_kyuhai` / `suukaikan` / `all_riichi` / `same_wind_discards` / `all_ron` / `nagashi_mangan` / `nagashi_yakuman`（フィーバーのルールだけ、§4.1 の注） | 同じ | 同じ |
 | `tenpai` | bool[人数] | 全員分 | 同じ | 同じ |
 | `hands` | (string[] \| null)[人数] | **全員の門前手牌** | 公開範囲の席＋自席。他は `null` | 公開範囲の席。他は `null` |
 | `deltas` | int[人数] | 聴牌料・流し満貫の点数移動 | 同じ | 同じ |
