@@ -616,8 +616,11 @@ function trimTicker(): void {
   const rows = [...$("ticker").querySelectorAll<HTMLElement>(".tk")];
   while (rows.length > 1 && panel.scrollHeight > panel.clientHeight + 1) rows.pop()!.remove();
 }
-new ResizeObserver(() => trimTicker()).observe(document.getElementById("panel")!);
-for (const id of ["eval", "status", "charts", "idle", "tip", "now", "error"]) new ResizeObserver(() => trimTicker()).observe(document.getElementById(id)!);
+// 欄そのものと、欄の子の全部（素材の表記・凡例・見出しなど、後から伸びる子も）。決まった子だけを見ていたときは、見ていない子が伸びると
+// 次に何かが動くまであふれたままだった（CI の stream-720 でたまに落ちた、2026-12-15）
+const panelObserver = new ResizeObserver(() => trimTicker());
+panelObserver.observe(document.getElementById("panel")!);
+for (const el of document.getElementById("panel")!.children) panelObserver.observe(el);
 void document.fonts.ready.then(() => drawTicker());
 
 // ---- 打ち方の指標（behavior.jsonl）と、グラフとの切り替え ----

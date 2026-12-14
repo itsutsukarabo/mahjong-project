@@ -383,7 +383,27 @@ test("lists training happenings and never shows the checkpoint path", async ({ p
     const p = document.querySelector<HTMLElement>("#panel")!;
     return p.scrollHeight <= p.clientHeight + 1;
   });
-  expect(await fits()).toBe(true);
+  // 欄の中身は ResizeObserver の後に詰める（描いた直後の 1 コマはあふれていてよい）ので、待って測る
+  await expect.poll(fits).toBe(true);
+  // 欄のどの子が後から大きくなっても詰める（前は決まった 7 つの子だけを見ていて、素材の表記・凡例などが後から伸びると
+  // 次に何かが動くまであふれたままだった：CI の stream-720 でたまに落ちた。run 49340946687・49376395341）
+  // （伸ばすのは出来事の最後の 1 行の高さだけ。その 1 行を消せば入る。行が 1 行しかなければ試さない）。
+  // 手が進むと見ている子（#now）も伸び縮みして、そのついでに詰まってしまうので、止めてから伸ばし、短い時間で確かめる
+  await page.keyboard.press(" ");
+  await expect(page.locator("#modeBadge")).toHaveText("⏸ 一時停止中");
+  await expect.poll(fits).toBe(true);
+  for (const id of ["credits", "legend", "head"]) {
+    const grew = await page.evaluate((id) => {
+      const rows = document.querySelectorAll<HTMLElement>("#ticker .tk");
+      if (rows.length < 2) return false;
+      const e = document.getElementById(id)!;
+      e.style.minHeight = `${e.offsetHeight + rows[rows.length - 1]!.offsetHeight}px`;
+      return true;
+    }, id);
+    if (!grew) continue;
+    await expect.poll(fits, { message: id, timeout: 1500 }).toBe(true);
+    await page.evaluate((id) => (document.getElementById(id)!.style.minHeight = ""), id);
+  }
   await page.clock.setFixedTime(new Date((T0 + 1200 + 7980) * 1000));
   await page.reload();
   await expect(page.locator("body")).toHaveAttribute("data-idle", "1");
