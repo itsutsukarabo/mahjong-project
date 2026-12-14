@@ -539,3 +539,55 @@ test("the bundled font: loaded from the app's own files only when asked, with no
   expect(outside).toEqual([]);
   expect(errors).toEqual([]);
 });
+
+// 字の下限の口（GAME_UI §8.4-13、@mj/render-2d の style.ts の MIN_FONT_VAR）：変数を置かなければ今の大きさ、置けば頼まれた字がその値まで上がる。箱の大きさは変えない
+test("the font-floor hook --mj-min-font: unset keeps every size; set raises the listed text to it, and the plates and windows keep their size", async ({ page }) => {
+  const errors = await open(page, "view=0&scene=kakan");
+  const got = await page.evaluate(() => {
+    const SEL = [".kita-count", ".plate", ".plate-name", ".plate-oya", ".plate-rank", ".plate-riichi", ".plate-arrow", ".dora", ".result-how", ".result-pao", ".pay-list", ".pay-extra", ".result-yaku", ".result-dora", ".result-indicators", ".ind-none", ".result-deltas", ".ryu-row", ".final-table", ".final-headrow", ".final-tobi", ".result-close"];
+    const host = document.createElement("div");
+    document.body.append(host);
+    const v0 = structuredClone(window.__fixed.view());
+    const hora = { horas: [{ actor: 0, target: 0, pai: "1m", points: 8000, han: 4, fu: 30, yakuman: 0, pao: 1, yaku: [{ id: "riichi", han: 1 }, { id: "dora", han: 3 }], deltas: [8300, -8300, 0], scores: [43300, 26700, 35000], dora_indicators: ["1m"], ura_indicators: [], hand: { tehai: ["1m", "2m", "3m"], melds: [], kita: 0 } }], ryukyoku: null };
+    const ryu = { horas: [], ryukyoku: { reason: "exhaustive", tenpai: [true, false, false], hands: [["1m", "2m", "3m"], null, null], deltas: [2000, -1000, -1000], scores: [37000, 34000, 34000] } };
+    const meta = { game_id: "fixed", visibility: "full", num_players: 3, players: ["あなた", "AI（s3c u301）", "AI（s3c u302）"], kyokus: [], game_end: { scores: [60000, 46000, -1000], ranks: [1, 2, 3], settlement: [40, 6, -46], tobi: [false, false, true], chips_total: [0, 0, 0] } };
+    const scenes: [string, () => void][] = [
+      ["hora", () => { window.__fixed.set({ ...v0, result: hora } as never); window.__fixed.draw({ showResult: true }); window.__fixed.classic(host, 1440, 860); }],
+      ["ryukyoku", () => { window.__fixed.set({ ...v0, result: ryu } as never); window.__fixed.draw({ showResult: true }); }],
+      ["end", () => { window.__fixed.set(v0); window.__fixed.draw({ showGameEnd: true, meta: meta as never }); }],
+    ];
+    const measure = () => {
+      const out: Record<string, number[]> = {};
+      for (const [name, go] of scenes) {
+        go();
+        for (const sel of SEL)
+          for (const e of document.querySelectorAll<HTMLElement>(sel)) (out[`${name} ${sel}`] ??= []).push(parseFloat(getComputedStyle(e, sel === ".plate-oya" ? "::after" : null).fontSize));
+        const boxes = [...document.querySelectorAll<HTMLElement>(".fx-overlay > .plate, .result")].map((e) => { const b = e.getBoundingClientRect(); return `${b.width.toFixed(1)}x${sel0(e)}`; });
+        out[`${name} boxes`] = boxes.map((_, i) => i);
+        (window as unknown as { __boxes: Record<string, string[]> }).__boxes ??= {};
+        (window as unknown as { __boxes: Record<string, string[]> }).__boxes[name + (document.documentElement.style.getPropertyValue("--mj-min-font") || "unset")] = boxes;
+      }
+      return out;
+    };
+    function sel0(e: HTMLElement) { return e.classList.contains("result") ? "w" : e.getBoundingClientRect().height.toFixed(1); }
+    const unset = measure();
+    document.documentElement.style.setProperty("--mj-min-font", "20px");
+    const set20 = measure();
+    document.documentElement.style.removeProperty("--mj-min-font");
+    const again = measure();
+    return { unset, set20, again, boxes: (window as unknown as { __boxes: Record<string, string[]> }).__boxes };
+  });
+  const found = new Set(Object.keys(got.unset).filter((k) => !k.endsWith("boxes")).map((k) => k.split(" ")[1]));
+  // 頼まれた字が、どれかの場面で描かれている（包のあるツモで .result-pao・.pay-list・本場の .pay-extra。.plate-arrow は今の配置にはない）
+  for (const sel of [".kita-count", ".plate", ".plate-name", ".plate-oya", ".plate-rank", ".plate-riichi", ".dora", ".result-how", ".result-pao", ".pay-list", ".pay-extra", ".result-yaku", ".result-dora", ".result-indicators", ".ind-none", ".result-deltas", ".ryu-row", ".final-table", ".final-headrow", ".final-tobi", ".result-close"]) expect(found, sel).toContain(sel);
+  for (const [k, sizes] of Object.entries(got.unset)) {
+    if (k.endsWith("boxes")) continue;
+    expect(got.set20[k], k).toEqual(sizes.map((x) => Math.max(x, 20)));
+    expect(got.again[k], k).toEqual(sizes);
+  }
+  // 変数を置かないときの大きさ（今の値。1920×1080 の fixed.html）
+  expect(Math.min(...Object.entries(got.unset).filter(([k]) => !k.endsWith("boxes")).flatMap(([, v]) => v))).toBeLessThan(20);
+  // 札・窓の幅と札の高さは変わらない（結果の窓は縦に伸びてよい）
+  for (const name of ["hora", "ryukyoku", "end"]) expect(got.boxes[`${name}20px`], name).toEqual(got.boxes[`${name}unset`]);
+  expect(errors).toEqual([]);
+});

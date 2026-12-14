@@ -20,9 +20,13 @@ export function textEm(s: string): number {
   return em;
 }
 
-/** 名前の字の大きさ（px、0.5 刻み）。風の字（1em）と同じ大きさにそろえる */
-export function plateNameSize(name: string, oya: boolean): number {
+/**
+ * 名前の字の大きさ（px、0.5 刻み）。風の字（1em）と同じ大きさにそろえる。
+ * minFont：字の下限の口（GAME_UI §8.4-13、--mj-min-font と同じ値）。下限は max(PLATE_FONT_MIN, minFont)。渡さなければ今の 12px。
+ * 下限が上がると入らない名前が増え、「…」で切れる（札は 190×56 のまま）
+ */
+export function plateNameSize(name: string, oya: boolean, minFont = 0): number {
   const room = PLATE_INNER - GAP - (oya ? OYA : 0);
   const fs = Math.floor((room / (textEm(name) + 1)) * 2) / 2;
-  return Math.max(PLATE_FONT_MIN, Math.min(PLATE_FONT_MAX, fs));
+  return Math.max(PLATE_FONT_MIN, minFont, Math.min(PLATE_FONT_MAX, fs));
 }

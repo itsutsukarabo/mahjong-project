@@ -1,5 +1,12 @@
 import { TILE_STYLE } from "./tile-art";
 
+/**
+ * 字の下限の口（GAME_UI §8.4-13、2026-12-14 オーナー）：CSS の変数 --mj-min-font（画面の座標の px）。
+ * 置かなければ 0px として読むので今の大きさのまま（配信・牌譜再生の見た目は変わらない）。置けば字はその値まで上がる。箱の大きさは変えない
+ */
+export const MIN_FONT_VAR = "--mj-min-font";
+const minFont = (v: string): string => `max(${v}, var(${MIN_FONT_VAR}, 0px))`;
+
 // 2D レンダラーの CSS（アプリが1回だけ <style> に入れる）。大きさは layout.ts が決めた px を CSS の変数で受け取る
 // （--tw・--th：その中の牌の幅・高さ、--band：帯の高さ、--c：中央パネルの一辺）。配色はこのプロジェクト独自のもの。
 export const css = `
@@ -52,7 +59,7 @@ export const css = `
 .kita { display: inline-flex; align-items: flex-end; position: relative; padding-right: 2px; width: calc(var(--tw) + 29px); flex: none; box-sizing: border-box; }
 .kita-empty { height: var(--th); visibility: hidden; }
 .kita-count {
-  align-self: flex-start; margin-left: 3px; font-size: 11px; font-weight: 700; line-height: 1.3;
+  align-self: flex-start; margin-left: 3px; font-size: ${minFont("11px")}; font-weight: 700; line-height: 1.3;
   background: rgba(0, 0, 0, 0.55); color: #fff; padding: 0 4px; border-radius: 3px;
 }
 
@@ -86,19 +93,19 @@ export const css = `
 }
 
 /* 名前などのプレイヤー情報（控えめに） */
-.plate { display: flex; flex-direction: column; gap: 2px; padding: 4px 6px; font-size: 12px; color: #aebccc; line-height: 1.25; }
+.plate { display: flex; flex-direction: column; gap: 2px; padding: 4px 6px; font-size: ${minFont("12px")}; color: #aebccc; line-height: 1.25; }
 .plate-corner-b { justify-content: flex-end; }
 .plate-line { display: flex; gap: 4px; align-items: center; min-width: 0; }
 .plate-wind { font-weight: 700; color: #dfe7f0; flex: none; }
-.plate-oya::after { content: "親"; margin-left: 4px; font-size: 10px; background: #c8463d; color: #fff; padding: 0 3px; border-radius: 3px; }
+.plate-oya::after { content: "親"; margin-left: 4px; font-size: ${minFont("10px")}; background: #c8463d; color: #fff; padding: 0 3px; border-radius: 3px; }
 .plate-name { color: #dfe7f0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
-.plate-rank { font-size: 10px; color: #7f8fa3; }
-.plate-riichi { font-size: 10px; font-weight: 700; color: #fff; background: #8a2b2b; padding: 0 4px; border-radius: 3px; }
+.plate-rank { font-size: ${minFont("10px")}; color: #7f8fa3; }
+.plate-riichi { font-size: ${minFont("10px")}; font-weight: 700; color: #fff; background: #8a2b2b; padding: 0 4px; border-radius: 3px; }
 .plate-turn .plate-name { color: var(--accent); }
-.plate-arrow { font-size: 10px; color: #7f8fa3; }
+.plate-arrow { font-size: ${minFont("10px")}; color: #7f8fa3; }
 
 /* ドラ表示牌 */
-.dora { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: #aebccc; }
+.dora { display: flex; flex-direction: column; gap: 3px; font-size: ${minFont("11px")}; color: #aebccc; }
 .dora-corner { position: absolute; left: 6px; top: 6px; z-index: 2; }
 .dora-top { position: absolute; transform: translateX(-50%); flex-direction: row; align-items: center; gap: 8px; z-index: 2; }
 .dora-top .dora-label { white-space: nowrap; }
@@ -194,15 +201,15 @@ export const css = `
 }
 .result-hora { display: flex; flex-direction: column; gap: 6px; padding-bottom: 8px; border-bottom: 1px solid #d8d2c2; }
 .result-head { display: flex; gap: 10px; align-items: baseline; font-weight: 700; font-size: 16px; }
-.result-how { font-size: 13px; color: #5a6270; }
+.result-how { font-size: ${minFont("13px")}; color: #5a6270; }
 .result-value { display: flex; gap: 12px; align-items: baseline; }
 .result-limit { font-size: 22px; font-weight: 800; color: #b3261e; }
 .result-points { font-size: 22px; font-weight: 800; font-variant-numeric: tabular-nums; }
-.result-pao { font-size: 12px; color: #8a2b2b; }
+.result-pao { font-size: ${minFont("12px")}; color: #8a2b2b; }
 .result-pay { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; margin-top: 2px; }
 .pay-text { font-size: 18px; font-weight: 800; font-variant-numeric: tabular-nums; }
-.pay-list { font-size: 13px; font-variant-numeric: tabular-nums; }
-.pay-extra { font-size: 13px; color: #555; font-variant-numeric: tabular-nums; }
+.pay-list { font-size: ${minFont("13px")}; font-variant-numeric: tabular-nums; }
+.pay-extra { font-size: ${minFont("13px")}; color: #555; font-variant-numeric: tabular-nums; }
 /* 和了形：14 枚＋副露が窓の幅に1段で入る大きさ（28px まで） */
 .result-hand {
   display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-end;
@@ -210,26 +217,26 @@ export const css = `
 }
 .result-tiles { display: inline-flex; gap: 1px; }
 .result-win { display: inline-flex; outline: 2px solid #d3192b; outline-offset: 1px; border-radius: 4px; }
-.result-yaku { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 18px; font-size: 13px; }
+.result-yaku { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 18px; font-size: ${minFont("13px")}; }
 .yaku-row { display: flex; justify-content: space-between; gap: 8px; }
 .yaku-han { font-variant-numeric: tabular-nums; }
-.result-dora { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; }
+.result-dora { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: ${minFont("12px")}; }
 .dora-zero { opacity: 0.45; }
 .result-sum { font-weight: 700; }
-.result-indicators { display: flex; gap: 6px; align-items: center; font-size: 11px; flex-wrap: wrap; color: #5a6270; }
-.ind-none { font-size: 11px; color: #8a8f98; }
-.result-deltas { display: grid; gap: 2px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.result-indicators { display: flex; gap: 6px; align-items: center; font-size: ${minFont("11px")}; flex-wrap: wrap; color: #5a6270; }
+.ind-none { font-size: ${minFont("11px")}; color: #8a8f98; }
+.result-deltas { display: grid; gap: 2px; font-size: ${minFont("13px")}; font-variant-numeric: tabular-nums; }
 .delta-row { display: grid; grid-template-columns: minmax(0, 1fr) 72px 72px 72px; text-align: right; gap: 4px; }
 .delta-name { text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .delta-before { color: #7a808a; }
 .delta-plus { color: #1d8f50; font-weight: 700; }
 .delta-minus { color: #c62f28; font-weight: 700; }
 .ryukyoku-hands { display: flex; flex-direction: column; gap: 6px; }
-.ryu-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 13px; }
+.ryu-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: ${minFont("13px")}; }
 .ryu-name { min-width: 90px; }
 .ryu-state { color: #7a808a; }
 .ryu-tenpai .ryu-state { color: #1d8f50; font-weight: 700; }
-.final-table { display: flex; flex-direction: column; gap: 4px; font-size: 14px; font-variant-numeric: tabular-nums; }
+.final-table { display: flex; flex-direction: column; gap: 4px; font-size: ${minFont("14px")}; font-variant-numeric: tabular-nums; }
 .final-row { display: grid; grid-template-columns: 40px minmax(0, 1fr) 76px 84px; gap: 6px; align-items: center; }
 .final-chips-on .final-row { grid-template-columns: 40px minmax(0, 1fr) 76px 84px 56px; }
 .final-tobi-on .final-row { grid-template-columns: 76px minmax(0, 1fr) 76px 84px; }
@@ -237,12 +244,12 @@ export const css = `
 .final-rank { white-space: nowrap; }
 .final-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .final-row > .delta, .final-score, .final-chips { text-align: right; }
-.final-headrow { font-size: 11px; color: #7a808a; }
+.final-headrow { font-size: ${minFont("11px")}; color: #7a808a; }
 .final-rank { font-weight: 800; }
-.final-tobi { color: #c62f28; font-size: 11px; }
+.final-tobi { color: #c62f28; font-size: ${minFont("11px")}; }
 .result-buttons { display: flex; justify-content: flex-end; gap: 10px; }
 .result-close {
-  align-self: center; font-size: 14px; padding: 6px 26px; border-radius: 6px; cursor: pointer;
+  align-self: center; font-size: ${minFont("14px")}; padding: 6px 26px; border-radius: 6px; cursor: pointer;
   border: 1px solid #9aa3ad; background: #fff; color: #1c2430;
 }
 
@@ -282,13 +289,13 @@ export const css = `
 .fx-box { position: absolute; box-sizing: border-box; }
 /* 名前の札（GAME_UI §8.4、2026-12-14）：地・枠のある札。名前の字の大きさは plate-fit.ts（--plate-fs、15〜12px） */
 .fx-overlay > .plate {
-  font-size: var(--plate-fs, 15px); justify-content: center; overflow: hidden; padding: 4px 8px;
+  font-size: ${minFont("var(--plate-fs, 15px)")}; justify-content: center; overflow: hidden; padding: 4px 8px;
   background: rgba(16, 24, 34, 0.88); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
 }
 .fx-overlay > .plate-turn { border-color: var(--accent); }
-.fx-overlay .plate-rank, .fx-overlay .plate-riichi { font-size: 13px; }
-.fx-overlay .plate-oya::after { font-size: 12px; }
-.fx-overlay > .dora { font-size: 13px; line-height: 1.3; justify-content: flex-end; }
+.fx-overlay .plate-rank, .fx-overlay .plate-riichi { font-size: ${minFont("13px")}; }
+.fx-overlay .plate-oya::after { font-size: ${minFont("12px")}; }
+.fx-overlay > .dora { font-size: ${minFont("13px")}; line-height: 1.3; justify-content: flex-end; }
 .fx-sticks { display: flex; align-items: center; --c: 266px; }
 .fx-sticks > .center-sticks { gap: 8px; }
 `;

@@ -19,6 +19,19 @@ describe("plateNameSize", () => {
     expect(plateNameSize("とても長い名前の打ち手とても長い名前の打ち手", true)).toBe(PLATE_FONT_MIN);
   });
 
+  it("takes a floor for the font-floor hook (GAME_UI 8.4-13): max(12, floor); no floor keeps 12px", () => {
+    const long = "とても長い名前の打ち手とても長い名前の打ち手";
+    expect(plateNameSize(long, true, 0)).toBe(PLATE_FONT_MIN);
+    expect(plateNameSize(long, true, 10)).toBe(PLATE_FONT_MIN);
+    expect(plateNameSize(long, true, 18)).toBe(18);
+    // 長さで決まる大きさが下限より大きければそのまま、小さければ下限（＝ CSS の max(--plate-fs, --mj-min-font) と同じ）
+    for (const name of ["あなた", "AI（s3c u150）", "AI（s3c u1234・抽選）", long])
+      for (const oya of [false, true])
+        for (const floor of [0, 12, 13.5, 16, 20]) expect(plateNameSize(name, oya, floor), `${name} ${oya} ${floor}`).toBe(Math.max(plateNameSize(name, oya), floor));
+    // 短い名前で下限が 15px を超えたら下限まで上がる
+    expect(plateNameSize("あなた", false, 18)).toBe(18);
+  });
+
   it("estimates the width no smaller than measured (16px, weight 600)", () => {
     const measured: [string, number][] = [
       ["あなた", 48.0],

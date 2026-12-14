@@ -10,7 +10,7 @@ export { type AtlasRenderer, type TileAtlas, type TileImages, type TileSetId, at
 export { FLUFFY_URLS, fluffyName } from "./tiles-fluffy";
 export { tileArt, ALL_TILES, TILE_STYLE, type TileStyle } from "./tile-art";
 export { YAKU_JA, REASON_JA, WIND_JA, actionLabel, limitName, pct } from "./labels";
-export { css } from "./style";
+export { MIN_FONT_VAR, css } from "./style";
 export type { ResultButton } from "./result";
 export { PLATE_FONT_MAX, PLATE_FONT_MIN, PLATE_INNER, plateNameSize, textEm } from "./plate-fit";
 export { type Payments, horaPayments } from "./payments";
