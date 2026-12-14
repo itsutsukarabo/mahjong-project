@@ -328,6 +328,21 @@ class RecheckCfg:
     # 式の π_old をこの値（候補の中の割合）まで上げる。証拠のない候補はそのまま。0 なら今までの式
     target_floor: float = 0.0
     target_floor_se: float = 2.0
+    # 2026-12-14（オーナー、STAGE3_PLAN §11.5）：目標の式の形（recheck_train.cand_target）。"exp" ＝ 今まで（π_old × exp(A/τ) を和 1 に戻す。
+    # 信号がないときの平均が π_old より平らになる）、"linear" ＝ 案 (ii) π_old ⊙ (1 ＋ α λ g)、g ＝ (A − Σπ_old A)／τ、λ ＝ min(1, 1／(α max|g|))
+    # （λ は A の符号を変えても同じなので、ぶれが 0 について対称なら平均がちょうど π_old）、"shrink" ＝ 案 (i) A を判断ごとの James–Stein の倍率
+    # max(0, 1 − Σ Var(A)／Σ A²) で 0 の方へ縮めてから exp、"shrink_linear" ＝ 縮めてから linear
+    target_form: str = "exp"
+    target_alpha: float = 1.0
+    # 案 (iii)：繰り返しを選ぶ回 S（偶数番）と動かす回 E（奇数番）に分け、S で一番の手との差が「標準誤差 × target_gate_se」を超える候補がある判断だけ、
+    # E の値で目標を作る（ほかは π_old のまま）
+    target_gate: bool = False
+    target_gate_se: float = 2.0
+    # 案 B（§11.4）：(a′) の選びを S で、上げ幅を E で決める（下限 ＝ target_floor × max(0, 2Φ(z_E) − 1)）。選ばれた判断は E の値で傾ける
+    target_floor_split: bool = False
+    # 2026-12-14（オーナー、§11.5 の 3）：1 つの判断の重みの合計（使い回しと keep_updates の全部）を、1 回だけ学ぶときの重みに合わせる。
+    # 使うたびの重みを「この更新で使う回数 × エポックの数 × 持っておく更新の数」で割る（recheck_train.once_scale）。False なら今まで
+    weight_once: bool = False
     # 抜き取りの偏りの補正の重み 1/q の上限（平均 1 に割り直す前）
     weight_cap: float = 20.0
     # 損失の係数（KL(π_target ‖ π_θ)）

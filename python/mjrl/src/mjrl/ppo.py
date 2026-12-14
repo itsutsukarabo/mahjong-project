@@ -174,6 +174,13 @@ def update(
 
             k = cfg.recheck.rows_per_minibatch
             rc_parts = repeat_batch(recheck, len(mbs), k, gen) if k else split_batch(recheck, len(mbs), gen)
+        if recheck is not None and cfg.recheck.weight_once:
+            # §11.5 の 3：使うたびの重みを使う回数で割る（spread でなければ、全部をエポックの最初のミニバッチに 1 回、今までと同じ大きさで）
+            from .recheck_train import once_scale, take_batch
+
+            if rc_parts is None:
+                rc_parts = [take_batch(recheck, torch.arange(len(recheck["weight"])), 1.0)] + [None] * (len(mbs) - 1)
+            rc_parts = once_scale(rc_parts, recheck, p.epochs)
         for mbi, mb in enumerate(mbs):
             t = {k: v[mb] for k, v in rows.t.items()}
             out = forward(model, t, p.bf16)

@@ -84,6 +84,85 @@ def raise_proven(p: np.ndarray, vals: np.ndarray, floor: float, k: float) -> np.
     return q / q.sum()
 
 
+def tilt(p: np.ndarray, a: np.ndarray, tau: float, form: str, alpha: float = 1.0) -> np.ndarray:
+    """候補の確率 p（和 1）を良さ a で傾ける。exp：p × exp(a／τ) を和 1 に戻す（今まで）。linear：p ⊙ (1 ＋ α λ g)、g ＝ (a − p·a)／τ、
+    λ ＝ min(1, 1／(α max|g|))（0 未満にならない。λ は a → −a で同じなので、a の分布が 0 について対称なら平均はちょうど p）"""
+    if form == "linear":
+        g = (a - p @ a) / tau
+        m = float(np.abs(g[p > 0]).max()) if (p > 0).any() else 0.0
+        lam = 1.0 if alpha * m <= 1.0 else 1.0 / (alpha * m)
+        q = p * (1.0 + alpha * lam * g)
+        q = np.maximum(q, 0.0)
+        return q / q.sum()
+    z = p * np.exp((a - a.max()) / tau)
+    return z / max(z.sum(), 1e-12)
+
+
+def shrink(vals: np.ndarray) -> np.ndarray:
+    """案 (i)：A（候補の平均 − 候補の平均の平均）を判断ごとの James–Stein の倍率 max(0, 1 − Σ_c Var(A_c)／Σ_c A_c²) で 0 の方へ縮める。
+    Var(A_c) は同じ繰り返しの候補の平均からの差（対の差）の分散 ÷ 繰り返しの数"""
+    d = vals - vals.mean(0, keepdims=True)
+    a = d.mean(1)
+    var = d.var(1, ddof=1) / vals.shape[1]
+    ss = float((a**2).sum())
+    lam = max(0.0, 1.0 - float(var.sum()) / ss) if ss > 0 else 0.0
+    return lam * a
+
+
+def adv_tau(vals: np.ndarray, rc) -> tuple[np.ndarray, float]:
+    mean = vals.mean(1)
+    se = vals.std(1, ddof=1) / np.sqrt(vals.shape[1])
+    return mean - mean.mean(), max(rc.tau_min, rc.tau_mult * float(np.median(se)))
+
+
+def form_tilt(p: np.ndarray, vals: np.ndarray, a: np.ndarray, tau: float, rc) -> np.ndarray:
+    """target_form：exp・linear はそのまま、shrink は縮めた A で exp、shrink_linear は縮めた A で linear"""
+    if rc.target_form in ("shrink", "shrink_linear"):
+        return tilt(p, shrink(vals), tau, "exp" if rc.target_form == "shrink" else "linear", rc.target_alpha)
+    if rc.target_form not in ("exp", "linear"):
+        raise ValueError(f"recheck.target_form = {rc.target_form!r}")
+    return tilt(p, a, tau, rc.target_form, rc.target_alpha)
+
+
+def cand_target(p: np.ndarray, vals: np.ndarray, rc) -> tuple[np.ndarray, np.ndarray]:
+    """§11.5：候補の中の目標（和 1）と、下限まで上げた候補。p は候補の π_old（和 1）、vals は（候補, 繰り返し）。
+    繰り返しを S（偶数番）と E（奇数番）に分けるのは次の 2 つ（S で決めたことを E の値で動かすので、選びの偏りが傾けに入らない）：
+    - target_gate（案 (iii)）：S で一番の手との差が「標準誤差 × target_gate_se」を超える候補がなければ π_old のまま。あれば E の値で傾ける
+    - target_floor_split（案 B）：S で一番の手より良いと分かった（proven）下限より低い候補の下限を target_floor × max(0, 2Φ(z_E) − 1) にし、
+      その判断は E の値で傾ける。選ばれない判断は全部の繰り返しで
+    どちらもなければ全部の繰り返しで、(a′)（target_floor）→ 形（target_form）。今までの形（exp・分けない）は _complete がこれを通さずに計算する"""
+    from math import erf, sqrt
+
+    lifted = np.zeros(len(p), bool)
+    s, e = vals[:, 0::2], vals[:, 1::2]
+    top = int(np.argmax(p))
+    use_e = False
+    if rc.target_gate:
+        ds = s - s[top]
+        clear = np.abs(ds.mean(1)) > rc.target_gate_se * ds.std(1, ddof=1) / np.sqrt(s.shape[1])
+        clear[top] = False
+        if not clear.any():
+            return p.copy(), lifted
+        use_e = True
+    if rc.target_floor > 0 and rc.target_floor_split:
+        sel = proven(p, s, rc.target_floor_se) & (p < rc.target_floor)
+        if sel.any():
+            use_e = True
+            de = e - e[top]
+            z = de.mean(1) / np.maximum(de.std(1, ddof=1) / np.sqrt(e.shape[1]), 1e-12)
+            h = rc.target_floor * np.maximum(0.0, np.array([erf(x / sqrt(2)) for x in z]))
+            lifted = sel & (p < h)
+            if lifted.any():
+                p = np.where(lifted, h, p)
+                p = p / p.sum()
+    elif rc.target_floor > 0:
+        lifted = proven(p, vals, rc.target_floor_se) & (p < rc.target_floor)
+        p = raise_proven(p, vals, rc.target_floor, rc.target_floor_se)
+    w = e if use_e else vals
+    a, tau = adv_tau(w, rc)
+    return form_tilt(p, w, a, tau, rc), lifted
+
+
 def sample_with(probs: np.ndarray, u: np.ndarray) -> np.ndarray:
     c = np.cumsum(probs, axis=1)
     k = (c < (u * c[:, -1])[:, None]).sum(1)
@@ -116,6 +195,8 @@ class Done:
     cands: list[int] = field(default_factory=list)
     winner: np.ndarray = field(default_factory=lambda: np.zeros(0))
     deltas: np.ndarray = field(default_factory=lambda: np.zeros(0))
+    # §11.5 の 3：初めて学習に使った更新（-1 はまだ）。持っておく更新の数 life ＝ keep_updates ＋ 1 − (first − update)
+    first: int = -1
 
 
 class Rechecker:
@@ -284,14 +365,23 @@ class Rechecker:
         po = p.p_old.copy()
         mass = po[c].sum()
         base = po[c]
-        if rc.target_floor > 0 and mass > 0:
-            lifted = proven(base / mass, p.vals, rc.target_floor_se) & (base / mass < rc.target_floor)
-            if p.kind >= 0:
+        if (rc.target_form != "exp" or rc.target_gate or rc.target_floor_split) and mass > 0:
+            # §11.5：新しい形（既定の形はこの下の今までの計算のまま）
+            q, lifted = cand_target(base / mass, p.vals, rc)
+            if rc.target_floor > 0 and p.kind >= 0:
                 self.kind_completed[p.kind] += 1
                 self.kind_floor_raised[p.kind] += int(lifted.any())
                 self.kind_floor_cands[p.kind] += int(lifted.sum())
-            base = raise_proven(base / mass, p.vals, rc.target_floor, rc.target_floor_se) * mass
-        z = base * np.exp((a - a.max()) / tau)
+            z = q
+        else:
+            if rc.target_floor > 0 and mass > 0:
+                lifted = proven(base / mass, p.vals, rc.target_floor_se) & (base / mass < rc.target_floor)
+                if p.kind >= 0:
+                    self.kind_completed[p.kind] += 1
+                    self.kind_floor_raised[p.kind] += int(lifted.any())
+                    self.kind_floor_cands[p.kind] += int(lifted.sum())
+                base = raise_proven(base / mass, p.vals, rc.target_floor, rc.target_floor_se) * mass
+            z = base * np.exp((a - a.max()) / tau)
         target = po.copy()
         target[c] = mass * z / max(z.sum(), 1e-12) if mass > 0 else 0.0
         target = target / target.sum()
@@ -308,6 +398,10 @@ class Rechecker:
         self.done = [d for d in self.done if update - d.update <= self.rc.keep_updates]
         if not self.done:
             return None
+        for d in self.done:
+            if d.first < 0:
+                d.first = update
+        life = [self.rc.keep_updates + 1 - (d.first - d.update) for d in self.done]
         t = {k: torch.cat([d.t[k] for d in self.done]).to(dev) for k in self.done[0].t}
         w = np.array([d.weight for d in self.done])
         # D-100：選ばなかった候補を含む候補ごとの結果（行, 行動, 和了した人の繰り返しごと, 点数の移動の繰り返しごと）
@@ -319,7 +413,7 @@ class Rechecker:
                 cw.append(d.winner[c])
                 cd.append(d.deltas[c])
         return {"t": t, "target": torch.from_numpy(np.stack([d.target for d in self.done])).to(dev),
-                "weight": torch.from_numpy(w / w.mean()).float().to(dev),
+                "weight": torch.from_numpy(w / w.mean()).float().to(dev), "life": torch.tensor(life, dtype=torch.float32, device=dev),
                 "cand_rows": torch.tensor(cr, device=dev), "cand_acts": torch.tensor(ca, device=dev),
                 "cand_winner": torch.from_numpy(np.stack(cw)).to(dev), "cand_deltas": torch.from_numpy(np.stack(cd)).to(dev)}
 
@@ -370,11 +464,25 @@ def repeat_batch(rt: dict, parts: int, rows: int, gen: torch.Generator) -> list[
     return out
 
 
+def once_scale(parts: list[dict | None], rt: dict, epochs: int) -> list[dict | None]:
+    """§11.5 の 3（recheck.weight_once）：1 つの判断の重みの合計を、1 回だけ学ぶときの重みに合わせる。1 エポックの部分 parts（take_batch の形）で
+    判断 i を使うたびの重みに 1 ／ (このエポックで使う回数 × epochs × life_i) を掛ける（life ＝ 持っておく更新の数、Rechecker.batch）。
+    分母 weight_sum はそのまま（1 回ごとの大きさの数え方は今まで）なので、全部のエポック・全部の更新を足すと、どの判断も 1 回分。
+    KL で早く止めたエポック・再開で消えた判断・あるエポックで 1 回も使われなかった判断（repeat_batch の 1 回りの残りに当たり続けたとき）の分は足りないまま（ふつうの rollout の行と同じ）。候補ごとの結果の損失（cand_share）は変えない"""
+    w = rt["weight"]
+    cnt = torch.zeros(len(w), device=w.device)
+    for q in parts:
+        if q is not None:
+            cnt.index_add_(0, q["ix"], torch.ones(len(q["ix"]), device=w.device))
+    life = rt.get("life", torch.ones(len(w), device=w.device))
+    return [None if q is None else q | {"weight": q["weight"] / (cnt[q["ix"]] * epochs * life[q["ix"]])} for q in parts]
+
+
 def take_batch(rt: dict, ix: torch.Tensor, scale: float) -> dict:
     """判断 ix（重なりなし）だけのまとまり。損失の分母は「全部の重みの和 ÷ scale」"""
     n, dev = len(rt["weight"]), rt["weight"].device
     ix = ix.to(dev)
-    sub = {"t": {k: v[ix] for k, v in rt["t"].items()}, "target": rt["target"][ix], "weight": rt["weight"][ix], "weight_sum": rt["weight"].sum() / scale}
+    sub = {"t": {k: v[ix] for k, v in rt["t"].items()}, "target": rt["target"][ix], "weight": rt["weight"][ix], "weight_sum": rt["weight"].sum() / scale, "ix": ix}
     if "cand_rows" in rt:
         # 候補ごとの結果は、行の番号を部分の中の番号に付け替える
         new = torch.full((n,), -1, dtype=torch.long, device=dev)
