@@ -10,7 +10,8 @@ use mj_core::event::Event;
 use mj_core::rules::{Rules, presets};
 use mj_core::scenario::{act, auto, choices};
 use mj_core::score::{PayCtx, hora_deltas};
-use mj_core::tile::{Tile, TileKind, kind_counts};
+use mj_core::tile::{Tile, TileKind, Variant, kind_counts};
+use mj_core::wall::tile_multiset;
 use mj_core::yaku::{
     Limit, OpenSet, RiichiKind, WinExtra, WinInput, WinResult, Yaku, evaluate_ext,
 };
@@ -54,12 +55,33 @@ impl<'a> Win<'a> {
         self.tsumo = true;
         self
     }
+    /// 手の牌は、印（赤 `r`・虹 `R`）まで書いたとおりの牌。そのルールの牌の集合にない牌（フィーバーのふつうの 5p・5s・7）を書いたら止まる。
+    /// 赤 5（ドラ）・赤 7・虹 7 は書いた印から数える（オーナー 2026-12-15：フィーバーの 5p・5s は 4 枚とも赤 5）
     fn result(&self) -> WinResult {
         let tiles: Vec<Tile> = self
             .hand
             .split_whitespace()
             .map(|t| t.parse().unwrap())
             .collect();
+        let mut pool = tile_multiset(&self.rules.tiles);
+        for t in &tiles {
+            let i = pool
+                .iter()
+                .position(|x| x == t)
+                .unwrap_or_else(|| panic!("{t} is not in the tile set ({})", self.hand));
+            pool.remove(i);
+        }
+        let sevens = |v: Variant| {
+            tiles
+                .iter()
+                .filter(|t| t.variant() == v && t.kind().num() == Some(7))
+                .count() as u8
+        };
+        let extra = WinExtra {
+            red_sevens: sevens(Variant::Red),
+            rainbow_sevens: sevens(Variant::Rainbow),
+            ..WinExtra::default()
+        };
         let inds: Vec<TileKind> = self.dora.split_whitespace().map(kind).collect();
         let w = WinInput {
             rules: self.rules,
@@ -83,10 +105,10 @@ impl<'a> Win<'a> {
             jikaze: kind("S"),
             dora_indicators: &inds,
             ura_indicators: &[],
-            aka: 0,
+            aka: tiles.iter().filter(|t| t.is_red()).count() as u8,
             kita: 0,
         };
-        evaluate_ext(&w, &WinExtra::default()).unwrap_or_else(|| panic!("{}", self.hand))
+        evaluate_ext(&w, &extra).unwrap_or_else(|| panic!("{}", self.hand))
     }
     /// 和了者（席 1）の受け取り：ロンは席 2 から、ツモは 2 人から
     fn points(&self) -> (WinResult, Vec<i32>) {
@@ -106,18 +128,34 @@ impl<'a> Win<'a> {
 fn hand_counted_points_of_han_linear() {
     let r = fever();
     // (説明, 和了, 和了者の受け取り, 支払い〔ロンは放銃者、ツモは 1 人分〕)
-    let shanpon = "2p 2p 2p 4p 5p 6p 2s 3s 4s 6s 6s 8s 8s 8s";
-    let no_yaku = "1p 2p 3p 7p 8p 9p 2s 3s 4s W W W 6s 6s";
+    // フィーバーの牌では 5p・5s は全部赤 5、7 は全部赤 7 か虹 7（どれも 1 翻のドラ）。5・7 を使わない手と、使う手を分けて数える
+    let tanyao = "2p 2p 2p 3p 3p 3p 2s 3s 4s 6s 6s 8s 8s 8s";
+    let shanpon = "2p 2p 2p 4p 5pr 6p 2s 3s 4s 6s 6s 8s 8s 8s";
+    let no_yaku = "1p 2p 3p 1s 2s 3s 2s 3s 4s W W W 6s 6s";
     let suuankou = "2p 2p 2p 4p 4p 4p 6s 6s 6s 8s 8s 8s W W";
     let cases: Vec<(&str, Win, i32)> = vec![
-        // 1 翻は 10 翻に昇格：ロン 10 × 2 ＝ 20 点（FS §3「タンヤオのみ」）
-        ("tanyao only ron", Win::new(&r, shanpon, "8s"), 20),
-        // ドラも翻に数える：タンヤオ ＋ ドラ 1 ＝ 2 翻（昇格しない）→ 4 点
-        ("tanyao + dora 1", Win::new(&r, shanpon, "8s").dora("5p"), 4),
-        // リーチ ＋ ドラ 1 は「リーチのみ」でない：2 翻 → 4 点
+        // 1 翻は 10 翻に昇格：ロン 10 × 2 ＝ 20 点（FS §3「タンヤオのみ」。8s のシャンポンのロンなので 888s は明刻、暗刻 2 つ）
+        ("tanyao only ron", Win::new(&r, tanyao, "8s"), 20),
+        // ドラも翻に数える：タンヤオ ＋ ドラ 1（表示 3s → 4s が 1 枚）＝ 2 翻（昇格しない）→ 4 点
+        ("tanyao + dora 1", Win::new(&r, tanyao, "8s").dora("3s"), 4),
+        // 赤 5 もドラ：タンヤオ ＋ 赤 5p 1 ＝ 2 翻（昇格しない）→ 4 点（赤 5 がなければ 20 点の手）
+        ("tanyao + red five", Win::new(&r, shanpon, "8s"), 4),
+        // タンヤオ ＋ 赤 5p 1 ＋ ドラ 1（表示 5p → 6p が 1 枚。表示牌は種類で見る）＝ 3 翻 → 6 点
+        (
+            "tanyao + red five + dora 1",
+            Win::new(&r, shanpon, "8s").dora("5p"),
+            6,
+        ),
+        // リーチ ＋ ドラ 1（表示 2p → 3p が 1 枚）は「リーチのみ」でない：2 翻 → 4 点
         (
             "riichi + dora 1",
-            Win::new(&r, no_yaku, "6s").riichi().dora("1s"),
+            Win::new(&r, no_yaku, "6s").riichi().dora("2p"),
+            4,
+        ),
+        // リーチ ＋ 赤 5 も「リーチのみ」でない：5s を 1 枚入れた手（2s 3s 4s → 3s 4s 5sr）は 2 翻 → 4 点
+        (
+            "riichi + red five",
+            Win::new(&r, "1p 2p 3p 1s 2s 3s 3s 4s 5sr W W W 6s 6s", "6s").riichi(),
             4,
         ),
         // リーチのみの出和了は役満：40 × 2 ＝ 80 点
@@ -132,16 +170,16 @@ fn hand_counted_points_of_han_linear() {
         ("suuankou tsumo", Win::new(&r, suuankou, "8s").tsumo(), 30),
         // 四暗刻単騎は 40 翻：ロン 80 点
         ("suuankou tanki ron", Win::new(&r, suuankou, "W"), 80),
-        // 7m を 9m と読んだ混全帯么九（門前 4 翻）：ロン 8 点
+        // 7m を 9m と読んだ混全帯么九（門前 4 翻）＋ 赤 7m 2・虹 7m 1・赤 7s 1 のドラ 4（読み替えても 7 のドラは数える、Q-A16）＝ 8 翻：ロン 16 点
         (
             "chanta with 7m as 9m",
-            Win::new(&r, "7m 7m 7m 1p 2p 3p 1s 2s 3s 7s 8s 9s E E", "E"),
-            8,
+            Win::new(&r, "7mr 7mr 7mR 1p 2p 3p 1s 2s 3s 7sr 8s 9s E E", "E"),
+            16,
         ),
-        // 7m を 9m と読んだ国士無双：ロン 80 点
+        // 7m を 9m と読んだ国士無双（役満にドラは足さない、Q-A17）：ロン 80 点
         (
             "kokushi with 7m as 9m",
-            Win::new(&r, "1m 7m 1p 9p 1s 9s E S W N P F C C", "C"),
+            Win::new(&r, "1m 7mr 1p 9p 1s 9s E S W N P F C C", "C"),
             80,
         ),
         // 役満にドラを足さない（Q-A17）：大三元 ＋ ドラ 3 も 40 翻
@@ -171,7 +209,7 @@ fn hand_counted_points_of_han_linear() {
 
 #[test]
 fn riichi_only_ron_and_promotion_follow_the_keys() {
-    let no_yaku = "1p 2p 3p 7p 8p 9p 2s 3s 4s W W W 6s 6s";
+    let no_yaku = "1p 2p 3p 1s 2s 3s 2s 3s 4s W W W 6s 6s";
     let on = fever();
     let (res, _) = Win::new(&on, no_yaku, "6s").riichi().points();
     assert_eq!(
@@ -182,11 +220,13 @@ fn riichi_only_ron_and_promotion_follow_the_keys() {
     let off = fever_with("[yaku]\nriichi_only_ron_yakuman = false");
     let (res, d) = Win::new(&off, no_yaku, "6s").riichi().points();
     assert_eq!((res.han, d[1]), (1, 2));
-    // 昇格なし（0）：タンヤオのみは 1 翻 → 2 点。昇格 13 → 26 点
-    let shanpon = "2p 2p 2p 4p 5p 6p 2s 3s 4s 6s 6s 8s 8s 8s";
+    // 昇格なし（0）：タンヤオのみは 1 翻 → 2 点。昇格 13 → 26 点。タンヤオ ＋ 赤 5 の 2 翻はどの値でも昇格しない（4 点）
+    let shanpon = "2p 2p 2p 3p 3p 3p 2s 3s 4s 6s 6s 8s 8s 8s";
+    let red = "2p 2p 2p 4p 5pr 6p 2s 3s 4s 6s 6s 8s 8s 8s";
     for (v, pay) in [(0, 2), (13, 26)] {
         let rr = fever_with(&format!("[points]\none_han_promote_to = {v}"));
         assert_eq!(Win::new(&rr, shanpon, "8s").points().1[1], pay, "{v}");
+        assert_eq!(Win::new(&rr, red, "8s").points().1[1], 4, "{v}");
     }
     // 1 翻あたりの点・役満の翻のキー：ロン 3 点・ツモ 2 点、役満 50・四暗刻 20
     let rr = fever_with(
@@ -194,8 +234,8 @@ fn riichi_only_ron_and_promotion_follow_the_keys() {
     );
     let suuankou = "2p 2p 2p 4p 4p 4p 6s 6s 6s 8s 8s 8s W W";
     assert_eq!(Win::new(&rr, shanpon, "8s").points().1[1], 30);
-    // ツモは タンヤオ ＋ 門前清自摸和 の 2 翻（昇格しない）：1 人 2 × 2 ＝ 4 点
-    assert_eq!(Win::new(&rr, shanpon, "8s").tsumo().points().1[0], -4);
+    // ツモは 888s も暗刻になり、タンヤオ 1 ＋ 門前清自摸和 1 ＋ 三暗刻 2（222p・333p・888s）＝ 4 翻（昇格しない）：1 人 4 × 2 ＝ 8 点
+    assert_eq!(Win::new(&rr, shanpon, "8s").tsumo().points().1[0], -8);
     assert_eq!(Win::new(&rr, suuankou, "8s").tsumo().points().1[0], -40);
     assert_eq!(Win::new(&rr, suuankou, "W").points().1[1], 150);
 }
@@ -246,7 +286,8 @@ fn rake_brackets() {
 
 #[test]
 fn engine_win_pays_rake_and_writes_han_linear_fields() {
-    // 局の中のツモ和了：赤 7m 2・虹 7m 1・門前清自摸和 ＝ 4 翻（7m の刻子、東の単騎）→ 2 人から 4 点ずつ、収入 8 点 → レーキ 1 点
+    // 局の中のツモ和了：赤 7m 2・虹 7m 1・赤 5p 1（フィーバーの 5p は全部赤）・門前清自摸和 ＝ 5 翻（7m の刻子、東の単騎）→ 2 人から 5 点ずつ、
+    // 収入 10 点 → レーキ 1 点
     let mut k = Setup::new(
         fever(),
         ["7mr 7mr 7mR 1p 2p 3p 4p 5p 6p 2s 3s 4s E", J1, J2],
@@ -261,6 +302,7 @@ fn engine_win_pays_rake_and_writes_han_linear_fields() {
     let h = hora(&k).clone();
     assert_eq!((h.fu, h.limit), (0, Limit::None));
     let each = i32::from(h.han);
+    assert_eq!(each, 5);
     assert_eq!(h.deltas, vec![2 * each, -each, -each]);
     let end = k
         .events()
@@ -288,4 +330,43 @@ fn tenhou_has_no_rake_and_fu_han_points() {
     assert_eq!((res.han, res.fu), (1, 40));
     assert_eq!(d, vec![0, 1300, -1300]);
     assert_eq!(t.rake.of_income(1300), 0);
+}
+
+/// フィーバーの 5p・5s は 4 枚とも赤 5（1 枚 1 翻のドラ。オーナー 2026-12-15、RULES_SOURCE_FEVER §2）。バ萬（5m の枠）は抜きドラで、赤 5 ではない
+#[test]
+fn fever_fives_are_all_red_and_red_fives_are_validated() {
+    let r = fever();
+    let set = tile_multiset(&r.tiles);
+    for k in ["5p", "5s"] {
+        let kind = kind(k);
+        let of: Vec<&Tile> = set.iter().filter(|t| t.kind() == kind).collect();
+        assert_eq!(of.len(), 4, "{k}");
+        assert!(of.iter().all(|t| t.is_red()), "{k}: {of:?}");
+    }
+    // バ萬：2 枚とも印なし（`is_red` でない）
+    let ba: Vec<&Tile> = set.iter().filter(|t| t.kind() == kind("5m")).collect();
+    assert_eq!(ba.len(), 2);
+    assert!(ba.iter().all(|t| t.variant() == Variant::Plain));
+    // 赤 5 の上限は 4 枚。5 枚は断る（前は牌の集合を作る所で黙って 4 枚に切っていた）
+    let try_ = |o: &str| {
+        let mut t = mj_core::rules::rules_to_table(&r);
+        mj_core::rules::merge(&mut t, &o.parse().unwrap());
+        mj_core::rules::rules_from_table(t)
+    };
+    assert!(try_("[tiles]\nred_fives = { m = 0, p = 4, s = 4 }").is_ok());
+    for o in [
+        "[tiles]\nred_fives = { m = 0, p = 5, s = 4 }",
+        "[tiles]\nred_fives = { m = 0, p = 4, s = 5 }",
+    ] {
+        let e = format!("{:?}", try_(o).unwrap_err());
+        assert!(e.contains("must be <= 4"), "{o}: {e}");
+    }
+    let e = format!(
+        "{:?}",
+        try_("[tiles]\nred_fives = { m = 1, p = 4, s = 4 }").unwrap_err()
+    );
+    assert!(
+        e.contains("tiles.red_fives.m must be 0 with ones_sevens_fi_ba"),
+        "{e}"
+    );
 }

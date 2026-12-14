@@ -240,12 +240,12 @@ tests = ["mj-core::wall::tests::red_five_counts_follow_rules"]
 [[case]]
 key = "tiles.red_fives.p"
 value = "*"
-tests = ["mj-core::wall::tests::red_five_counts_follow_rules"]
+tests = ["mj-core::wall::tests::red_five_counts_follow_rules", "mj-core::fever_fives_are_all_red_and_red_fives_are_validated"]
 
 [[case]]
 key = "tiles.red_fives.s"
 value = "*"
-tests = ["mj-core::wall::tests::red_five_counts_follow_rules"]
+tests = ["mj-core::wall::tests::red_five_counts_follow_rules", "mj-core::fever_fives_are_all_red_and_red_fives_are_validated"]
 
 [[case]]
 key = "tiles.manzu"
@@ -1369,7 +1369,7 @@ tests = ["mj-core::hand_counted_points_of_han_linear", "mj-core::riichi_only_ron
 [[case]]
 key = "yaku.riichi_only_ron_yakuman"
 value = "true"
-tests = ["mj-core::hand_counted_points_of_han_linear", "mj-core::riichi_only_ron_and_promotion_follow_the_keys", "mj-core::riichi_only_needs_every_reading_to_be_riichi_only"]
+tests = ["mj-core::hand_counted_points_of_han_linear", "mj-core::riichi_only_ron_and_promotion_follow_the_keys", "mj-core::riichi_only_needs_every_reading_to_be_riichi_only", "mj-core::a_red_five_makes_it_not_riichi_only"]
 
 [[case]]
 key = "yaku.riichi_only_ron_yakuman"

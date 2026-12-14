@@ -1017,6 +1017,16 @@ impl Rules {
         if self.tiles.manzu == Manzu::TerminalsOnly && self.tiles.red_fives.m != 0 {
             errs.push("tiles.red_fives.m must be 0 when 5m is not used".into());
         }
+        // 赤 5 の枚数は種類の枚数（4）まで（RULES_CATALOG「0〜4（枚）」。フィーバーの 5p・5s は 4、オーナー 2026-12-15）
+        for (suit, r) in [
+            ("m", self.tiles.red_fives.m),
+            ("p", self.tiles.red_fives.p),
+            ("s", self.tiles.red_fives.s),
+        ] {
+            if r > 4 {
+                errs.push(format!("tiles.red_fives.{suit} must be <= 4"));
+            }
+        }
         // 段 F1-1a：赤 7・虹 7・白ポッチ
         let t = &self.tiles;
         for (suit, r, rb) in [

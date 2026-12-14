@@ -89,8 +89,9 @@ fn ippatsu_tsumo_uses_pattern_b_and_each_pays_hits() {
     };
     let h = run(fever());
     let base = run(off(&fever()));
-    // 5s：チューリップで 4s・6s 6s の 3 ヒット、アリス（5s）で外れ → 初期値 0 から −1 で終わり
-    assert_eq!(h.alice_flipped, Some(tiles("5s")));
+    // 5s（フィーバーの 5s は赤 5）：チューリップで 4s・6s 6s の 3 ヒット、アリス（5s）で外れ → 初期値 0 から −1 で終わり。
+    // 転落カウントの初期値は虹 7 の枚数だけ（手の赤 5p は数えない）
+    assert_eq!(h.alice_flipped, Some(tiles("5sr")));
     assert_eq!(h.points, base.points + 2 * 6);
     assert_eq!(
         h.deltas,
@@ -105,35 +106,56 @@ fn ippatsu_tsumo_uses_pattern_b_and_each_pays_hits() {
     let h = run(fever_with("[alice]\nmode_ippatsu_tsumo = 'alice_alice'"));
     assert_eq!(
         (h.alice_flipped, h.points),
-        (Some(tiles("5s")), base.points)
+        (Some(tiles("5sr")), base.points)
     );
     // パターン B を tulip_tulip にすると 5s（3）→ 8s（4s 6s 6s は ±1 にない。7s・8s・9s → 8s 8s 8s の 3）→ 外れの牌まで続く
     let h = run(fever_with("[alice]\nmode_ippatsu_tsumo = 'tulip_tulip'"));
-    assert_eq!(h.alice_flipped.as_ref().unwrap()[..2], tiles("5s 8s")[..]);
+    assert_eq!(h.alice_flipped.as_ref().unwrap()[..2], tiles("5sr 8s")[..]);
     assert!(h.points >= base.points + 2 * 2 * 6);
 }
 
 /// リーチのみの出和了（役が立直だけ、一発なし）：0 ヒットなら役満（40 翻 × 2 ＝ 80 点）、1 ヒットでもしたら立直 1 翻（昇格なし）＋ヒット
+/// 第 2 巡に立直し（第 1 巡はダブル立直になる）、次のツモ切り（エンジンが進める）で一発が消えた後の S のロン
+fn second_turn_ron_on_s(r: Rules, hand: &str, top: [&str; 2]) -> Hora {
+    let mut k = Setup::new(r, [hand, J1, J2])
+        .draws("N 8p 8p N 8p 9p N 8s")
+        .at(57, top[0])
+        .at(55, top[1])
+        .kyoku();
+    act(&mut k, 0, "dahai:N:tsumogiri");
+    auto(&mut k);
+    auto(&mut k);
+    act(&mut k, 0, "reach:N:tsumogiri");
+    auto(&mut k);
+    auto(&mut k);
+    act(&mut k, 1, "dahai:S");
+    act(&mut k, 0, "ron");
+    horas(&k)[0].clone()
+}
+
+/// 赤 5 もドラなので、5p・5s のある手は「リーチのみ」にならない（RULES_SOURCE_FEVER §2 の 2026-12-15 の回答、FA「リーチ＋ドラ 1 は『リーチのみ』ではない」）。
+/// 手 1p 2p 3p 4p 5p 6p 1s 2s 3s 9s 9s S S（5p は赤 5）：立直 1 ＋ 赤 5p 1 ＝ 2 翻 → 4 点。1 ヒットで 4 ＋ 2 ＝ 6 点
+#[test]
+fn a_red_five_makes_it_not_riichi_only() {
+    let yaku = |h: &Hora| h.yaku.iter().map(|y| y.yaku).collect::<Vec<_>>();
+    const RED: &str = "1p 2p 3p 4p 5p 6p 1s 2s 3s 9s 9s S S";
+    let h = second_turn_ron_on_s(fever(), RED, ["9p", "1p"]);
+    assert_eq!(yaku(&h), vec![Yaku::Riichi, Yaku::Aka]);
+    assert_eq!((h.han, h.yakuman, h.points), (2, 0, 4));
+    let h = second_turn_ron_on_s(fever(), RED, ["1p", "9p"]);
+    assert_eq!((h.han, h.points), (2, 6));
+    // 赤 5 のないルール（5p がふつうの牌）では、同じ手が今までどおりリーチのみの役満
+    let plain = fever_with("[tiles]\nred_fives = { m = 0, p = 0, s = 0 }");
+    let h = second_turn_ron_on_s(plain, RED, ["9p", "1p"]);
+    assert_eq!((yaku(&h), h.points), (vec![Yaku::RiichiOnly], 80));
+}
+
 #[test]
 fn riichi_only_ron_falls_to_one_han_with_a_hit() {
-    const ONLY: &str = "1p 2p 3p 4p 5p 6p 1s 2s 3s 9s 9s S S";
-    let run = |r: Rules, top: [&str; 2]| {
-        // 第 1 巡は立直しない（ダブル立直になる）。第 2 巡に立直し、次のツモ切り（エンジンが進める）で一発が消える
-        let mut k = Setup::new(r, [ONLY, J1, J2])
-            .draws("N 8p 8p N 8p 9p N 8s")
-            .at(57, top[0])
-            .at(55, top[1])
-            .kyoku();
-        act(&mut k, 0, "dahai:N:tsumogiri");
-        auto(&mut k);
-        auto(&mut k);
-        act(&mut k, 0, "reach:N:tsumogiri");
-        auto(&mut k);
-        auto(&mut k);
-        act(&mut k, 1, "dahai:S");
-        act(&mut k, 0, "ron");
-        horas(&k)[0].clone()
-    };
+    // 5・7 を使わない手（フィーバーの 5p・5s・7 はどれもドラ）
+    const ONLY: &str = "1p 2p 3p 2p 3p 4p 1s 2s 3s 9s 9s S S";
+    // 第 1 巡は立直しない（ダブル立直になる）。第 2 巡に立直し、次のツモ切り（エンジンが進める）で一発が消える
+    let run = |r: Rules, top: [&str; 2]| second_turn_ron_on_s(r, ONLY, top);
     let yaku = |h: &Hora| h.yaku.iter().map(|y| y.yaku).collect::<Vec<_>>();
     // 0 ヒット：役満
     let h = run(fever(), ["9p", "1p"]);
@@ -175,8 +197,9 @@ fn second_turn_riichi_ron(r: Rules, hand: &str, ron: &str) -> Hora {
 #[test]
 fn riichi_only_needs_every_reading_to_be_riichi_only() {
     let yaku = |h: &Hora| h.yaku.iter().map(|y| y.yaku).collect::<Vec<_>>();
-    // 4p 4p 5p 6p に 4p のロン：平和の付く両面（5p 6p で 4p 待ち）と、付かない単騎（4p 5p 6p ＋ 4p）の両方に読める → 立直 ＋ 平和
-    let h = second_turn_riichi_ron(fever(), "1p 2p 3p 1s 2s 3s 4s 5s 6s 4p 4p 5p 6p", "4p");
+    // 1p 1p 2p 3p に 1p のロン：平和の付く両面（2p 3p で 1p 待ち）と、付かない単騎（1p 2p 3p ＋ 1p）の両方に読める → 立直 ＋ 平和
+    // （5・7 を使わない手。フィーバーの 5p・5s・7 はどれもドラ）
+    let h = second_turn_riichi_ron(fever(), "1p 1p 2p 3p 2p 3p 4p 1s 2s 3s 2s 3s 4s", "1p");
     assert_eq!(h.alice_flipped, Some(tiles("E")), "0 ヒット");
     assert_eq!(yaku(&h), vec![Yaku::Riichi, Yaku::Pinfu]);
     assert_eq!((h.han, h.points), (2, 4));
@@ -188,7 +211,7 @@ fn riichi_only_needs_every_reading_to_be_riichi_only() {
     assert_eq!((h.yakuman, h.points), (0, 2 * i64::from(h.han)));
     assert!(h.han > 1);
     // どの読み方でも立直 1 翻だけ：今までどおり役満（0 ヒット）
-    let h = second_turn_riichi_ron(fever(), "1p 2p 3p 4p 5p 6p 1s 2s 3s 9s 9s S S", "S");
+    let h = second_turn_riichi_ron(fever(), "1p 2p 3p 2p 3p 4p 1s 2s 3s 9s 9s S S", "S");
     assert_eq!((yaku(&h), h.points), (vec![Yaku::RiichiOnly], 80));
 }
 
@@ -239,9 +262,9 @@ fn double_ron_both_flip_the_same_tiles() {
     let mut hs = horas(&k);
     hs.sort_by_key(|h| h.actor);
     assert_eq!(hs.len(), 2);
-    // 5s：席 0 の手に 5s はない → 0 ヒットで終わり。席 2 の手は 5s 5s 5s → 3 ヒット → 9p で外れ
-    assert_eq!(hs[0].alice_flipped, Some(tiles("5s")));
-    assert_eq!(hs[1].alice_flipped, Some(tiles("5s 9p")));
+    // 5s（赤 5）：席 0 の手に 5s はない → 0 ヒットで終わり。席 2 の手は 5s 5s 5s（赤 5 3 枚。赤とふつうは区別しない、Q-B9）→ 3 ヒット → 9p で外れ
+    assert_eq!(hs[0].alice_flipped, Some(tiles("5sr")));
+    assert_eq!(hs[1].alice_flipped, Some(tiles("5sr 9p")));
     let base: Vec<Hora> = {
         let mut k = Setup::new(off(&fever()), [TENPAI, J1, SEAT2])
             .draws("N 9s N 9p 9s")

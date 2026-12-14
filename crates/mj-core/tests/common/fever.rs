@@ -8,7 +8,7 @@ use mj_core::event::{Event, Hora};
 use mj_core::kyoku::{Kyoku, KyokuSetup};
 use mj_core::rules::{Rules, presets};
 use mj_core::scenario::{choices, tiles};
-use mj_core::tile::Tile;
+use mj_core::tile::{Tile, Variant};
 use mj_core::wall::{Wall, tile_multiset};
 use mj_core::yaku::Yaku;
 
@@ -60,7 +60,7 @@ hits_on_yakuman = true
 const FEVER_VALUES_TILES: &str = "
 [tiles]
 manzu = 'ones_sevens_fi_ba'
-red_fives = { m = 0, p = 0, s = 0 }
+red_fives = { m = 0, p = 4, s = 4 }
 red_sevens = { m = 3, p = 3, s = 3 }
 rainbow_sevens = { m = 1, p = 1, s = 1 }
 pocchi = 1
@@ -166,7 +166,24 @@ impl<'a> Setup<'a> {
     pub fn kyoku(&self) -> Kyoku {
         let r = &self.rules;
         let mut pool = tile_multiset(&r.tiles);
+        // ふつうの牌が山に 1 枚もない種類（フィーバーの 5p・5s は 4 枚とも赤 5、オーナー 2026-12-15）は、
+        // 手の文字の「5p」を赤 5 として取る（ふつうの牌が少しでもある種類は、書いたとおりの牌だけ）
+        let no_plain: Vec<_> = {
+            let all = tile_multiset(&r.tiles);
+            all.iter()
+                .map(|t| t.kind())
+                .filter(|k| !all.contains(&Tile::with_variant(*k, Variant::Plain).unwrap()))
+                .collect()
+        };
         let mut take = |t: Tile| {
+            let t = if t.variant() == Variant::Plain
+                && t.kind().num() == Some(5)
+                && no_plain.contains(&t.kind())
+            {
+                Tile::with_variant(t.kind(), Variant::Red).unwrap()
+            } else {
+                t
+            };
             let i = pool
                 .iter()
                 .position(|x| *x == t)
