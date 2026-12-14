@@ -69,7 +69,24 @@
       #prefs[data-time="rules"] label.custom, #prefs[data-time="none"] label.custom { display: none; }
       .window .note { color: #8d9bad; font-size: max(17px, var(--mj-min-font, 0px)); margin: 8px 0; max-width: 760px; }
       .window button { height: 56px; padding: 0 32px; font-size: max(22px, var(--mj-min-font, 0px)); font-weight: 700; margin: 8px 8px 0 0; }
-      #loading { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 70; background: #162130; border: 2px solid #3a4a5e; border-radius: 10px; padding: 16px 28px; }
+      #loading { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 70; background: #162130; border: 2px solid #3a4a5e; border-radius: 10px; padding: 16px 28px; font-size: max(22px, var(--mj-min-font, 0px)); }
+      #loading .what { display: block; margin-top: 6px; color: #8d9bad; font-size: max(17px, var(--mj-min-font, 0px)); }
+      /* 読み込み中（S1-6、GAME_UI §9.23）：最初の画面を出す前に読むもの。1 行ずつ、読み終えたか・読めなかったか */
+      #boot { z-index: 95; width: 760px; }
+      #boot ul, #credits ul { list-style: none; margin: 0; padding: 0; }
+      #boot li { display: flex; justify-content: space-between; gap: 24px; padding: 6px 0; border-bottom: 1px solid #26354a; }
+      #boot li .state { color: #8d9bad; }
+      #boot li[data-state="ok"] .state { color: #9fd3a8; }
+      #boot li[data-state="ng"] .state { color: #ffb4a9; }
+      /* 落ちたとき（S1-6、§9.23）：何が起きたかと「タイトルへ」。ほかの窓より上 */
+      #crash { z-index: 100; width: 900px; }
+      #crash #crashWhat { font-size: max(22px, var(--mj-min-font, 0px)); margin: 8px 0 12px; }
+      #crash #crashDetail { white-space: pre-wrap; word-break: break-all; user-select: text; max-height: 240px; overflow: auto; font-family: Consolas, monospace; }
+      /* 出どころ・使用許諾（S1-6）：中身は @mj/credits（配信のセッションの持ち物）。対戦は受け口の窓だけ */
+      #credits { z-index: 90; width: 1100px; }
+      #credits li { padding: 8px 0; border-bottom: 1px solid #26354a; }
+      #credits li .url { display: block; color: #8d9bad; font-size: max(16px, var(--mj-min-font, 0px)); user-select: text; }
+      #title .credits-link { position: absolute; right: 20px; bottom: 12px; height: 40px; padding: 0 16px; font-size: max(16px, var(--mj-min-font, 0px)); color: #8d9bad; background: transparent; border-color: #2c3b4f; }
       #error { position: absolute; left: 400px; top: 780px; width: 1120px; color: #ffb4a9; white-space: pre-wrap; pointer-events: none; z-index: 200; }
       #error:empty { display: none; }
       /* タイトル（GAME_UI §9.21、下図 1）：画面いっぱいの無地。相手を選ぶ窓・設定の窓はこの上に開く */
@@ -135,7 +152,23 @@
         <div id="clock" role="timer" aria-label="持ち時間" hidden><span class="t"></span><span class="bar"></span></div>
         <div id="controls" role="group" aria-label="行動"></div>
       </div>
-      <div id="loading" hidden>相手のモデルを読み込み中…</div>
+      <div id="loading" role="status" hidden>相手のモデルを読み込み中…<span class="what" id="loadingWhat"></span></div>
+      <div id="boot" class="window" role="status" aria-label="読み込み中">
+        <h2>読み込み中…</h2>
+        <ul id="bootItems"></ul>
+      </div>
+      <div id="crash" class="window" role="alertdialog" aria-label="続けられません" hidden>
+        <h2 id="crashHead">対局を続けられません</h2>
+        <p id="crashWhat"></p>
+        <p class="note" id="crashDetail"></p>
+        <button id="crashTitle">タイトルへ</button>
+      </div>
+      <div id="credits" class="window" role="dialog" aria-label="出どころ・使用許諾" hidden>
+        <h2>出どころ・使用許諾</h2>
+        <p class="note">このゲームが使っている素材です。</p>
+        <ul id="creditList"></ul>
+        <button id="creditsClose">閉じる</button>
+      </div>
       <div id="setup" class="window" hidden>
         <h2>相手を選ぶ</h2>
         <div class="row"><span>対局</span><select id="length" aria-label="対局の形"><option value="single">1 局戦</option><option value="hanchan">半荘（東南戦）</option></select></div>
@@ -156,6 +189,7 @@
           <button id="titleQuit" role="menuitem" hidden>終わる</button>
         </div>
         <div class="ver" id="version"></div>
+        <button id="titleCredits" class="credits-link">出どころ・使用許諾</button>
       </div>
       <div id="pauseCover" hidden></div>
       <div id="menu" class="window" role="dialog" aria-label="一時停止" hidden>

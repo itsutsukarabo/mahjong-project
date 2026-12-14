@@ -55,6 +55,8 @@ for (const [w, h, dpr] of [[1280, 720, 1], [1280, 720, 1.25], [1920, 1080, 1]] a
     page.on("pageerror", (e) => errors.push(String(e)));
     await page.goto("/game.html?botdelay=0");
     await page.evaluate(() => window.__game.ready);
+    // 同梱の字体（@mj/fonts）で測る（§9.22：PC に Noto がなくても同じ字）
+    expect(await page.evaluate(() => document.body.dataset.font)).toBe("true");
     const scale = await page.evaluate(() => window.__game.scale());
     // 変数の値：下限 ÷（倍率 × dpr）
     const fit = await page.evaluate(() => getComputedStyle(document.getElementById("screen")!).getPropertyValue("--mj-fit-px"));

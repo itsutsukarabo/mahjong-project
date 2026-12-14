@@ -1,0 +1,37 @@
+// 読み込み中の表示と、落ちたときの文（GAME_UI §9.23、S1-6）。画面の部品を持たない、文と状態だけ（テストしやすいように）
+import type { ErrorCause } from "@mj/engine/game-protocol";
+
+export type BootItem = "font" | "tiles" | "wasm" | "models" | "se" | "bgm";
+export type BootState = "wait" | "ok" | "ng" | "off";
+
+/** 最初の画面を出す前に読むもの（並びは画面の上から） */
+export const BOOT_ITEMS: { item: BootItem; label: string }[] = [
+  { item: "font", label: "字体" },
+  { item: "tiles", label: "牌の絵" },
+  { item: "wasm", label: "対局の仕組み（エンジンの WASM）" },
+  { item: "models", label: "学習したモデルの一覧" },
+  { item: "se", label: "効果音の録音" },
+  { item: "bgm", label: "BGM の録音" },
+];
+
+/** 音の行：消している・読み込み中・読めた・読めなかった（合成の音に戻る。@mj/audio の voice が synth になる） */
+export function soundRow(s: { state: string; voice: string } | null, on: boolean): { text: string; state: BootState } {
+  if (!on || !s || s.state === "off") return { text: "消している", state: "off" };
+  if (s.state === "loading") return { text: "読み込み中…", state: "wait" };
+  if (s.voice === "sampled") return { text: "済み", state: "ok" };
+  return { text: "読めませんでした（合成の音で鳴らします）", state: "ng" };
+}
+
+/** 落ちたときの見出しと、何が起きたか（細かい理由は別に、そのまま出す） */
+export function crashText(cause: ErrorCause, model?: string): { head: string; what: string } {
+  switch (cause) {
+    case "wasm":
+      return { head: "読み込めませんでした", what: "対局の仕組み（エンジンの WASM）を読み込めませんでした。対局はできません。" };
+    case "model":
+      return { head: "対局を続けられません", what: `相手のモデル（${model ?? "?"}）を読み込めませんでした。ほかの相手を選んでください。` };
+    case "worker":
+      return { head: "対局を続けられません", what: "局を進める側が止まりました。この対局は続けられません。" };
+    case "game":
+      return { head: "対局を続けられません", what: "対局の途中で思わぬ誤りが起きました。この対局は続けられません。" };
+  }
+}

@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Page, expect, test } from "@playwright/test";
+import { screenCommit } from "../screen-commit";
+import { versionText } from "../src/game/version";
 import { perform } from "./game-actions";
 
 test.beforeEach(({}, info) => {
@@ -34,7 +36,10 @@ test("the title: start, settings (and quit only in the app); up and down move, E
   await expect(page.locator("#title")).toBeVisible();
   await expect(page.locator("#title .menu button:visible")).toHaveText(["対局を始める", "設定"]);
   await expect(page.locator("#titleQuit")).toBeHidden();
-  await expect(page.locator("#version")).toHaveText(/^版 \S+$/);
+  // 版（GAME_UI §9.23）：「画面 <画面のソースのコミット>・エンジン <WASM のソースのコミット>」。どちらも作ったときの値で、ここで同じやり方で出した値と同じ
+  const engine = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../../packages/engine/pkg/build-info.json"), "utf8"));
+  await expect(page.locator("#version")).toHaveText(/^画面 [0-9a-f]{7}\+?・エンジン [0-9a-f]{7}\+?$/);
+  await expect(page.locator("#version")).toHaveText(versionText(screenCommit(), engine));
   expect(await focused(page)).toBe("titleStart");
   await page.keyboard.press("ArrowDown");
   expect(await focused(page)).toBe("titlePrefs");

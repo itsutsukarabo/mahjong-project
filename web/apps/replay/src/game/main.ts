@@ -11,7 +11,7 @@ import { AudioSettings, type ChannelSettings, Sound } from "@mj/audio";
 import buildInfo from "@mj/engine/build-info";
 import { GameClient, newGameConfig, randomHex } from "@mj/engine/game";
 import { DEFAULT_PACING, type Pacing } from "@mj/engine/pacing";
-import type { GameConfig, GameLength, GameMessage, GameUpdate, ModelCheck, OpponentSpec, TimeSetting } from "@mj/engine/game-protocol";
+import type { ErrorCause, GameConfig, GameLength, GameMessage, GameUpdate, ModelCheck, OpponentSpec, TimeSetting } from "@mj/engine/game-protocol";
 import type { GameEnd, ReplayMeta, TableView } from "@mj/log-types";
 import { Flashes, type FlashUse, WIND_JA, captureRects, applyStates, css, ensureTileSprite, fixedAnchors, playCues, prepareTiles, renderFixed, type FixedScreen, type TileStates } from "@mj/render-2d";
 import { type DrawnUse, cuesBetween } from "@mj/table-model";
@@ -20,6 +20,13 @@ import { placeOverlays } from "@mj/table-overlay";
 import { ROWS, actionRects, fitScreen, overPickedRect, placeAtRect, screenName } from "./layout";
 import { type Bindings, DEFAULT_KEYS, FIXED_KEYS, KEY_ACTIONS, type KeyAction, actionOf, assign, keyFromEvent, keyLabel, loadKeys, saveKeys } from "./keys";
 import { HINT, type HandTile, type PickMode, actionButtons, calledKey, matched, multiPick, pickable, pickedActions, routesOf, sendsAtOnce, toggle } from "./pick";
+import { versionText } from "./version";
+import { useBundledFont } from "@mj/fonts";
+import { CREDITS, creditText } from "@mj/credits";
+import { type BootItem, type BootState, BOOT_ITEMS, crashText, soundRow } from "./boot";
+
+/** 作ったときの画面のソースのコミット（vite.config.ts の define、screen-commit.ts） */
+declare const __SCREEN_COMMIT__: string | null;
 
 const params = new URLSearchParams(location.search);
 const NAMES = { human: "あなた", opponent: "RuleBot" };
@@ -62,7 +69,13 @@ const style = document.createElement("style");
 style.textContent = css;
 document.head.append(style);
 ensureTileSprite();
-const tilesReady = prepareTiles(params.get("tiles")).catch((e: unknown) => console.warn("tiles", e));
+const tilesReady = prepareTiles(params.get("tiles")).then(
+  () => true,
+  (e: unknown) => {
+    console.warn("tiles", e);
+    return false;
+  },
+);
 
 let client = connect();
 const flashes = new Flashes();
@@ -140,6 +153,80 @@ const sound = new Sound(audio, { onBgmError: (e) => console.warn("bgm", e) });
 
 function showError(e: unknown): void {
   $("error").textContent = e ? String(e instanceof Error ? e.message : e) : "";
+}
+
+/**
+ * 落ちたとき（GAME_UI §9.23、S1-6）：何が起きたかと、細かい理由（そのまま）と「タイトルへ」。その対局は続けられない
+ * （「タイトルへ」で局を進める側を作り直す。WASM が読めなかったときも、作り直した側がもう一度読みにいく）
+ */
+function crash(cause: ErrorCause, message: string, model?: string): void {
+  const t = crashText(cause, model);
+  $("crashHead").textContent = t.head;
+  $("crashWhat").textContent = t.what;
+  $("crashDetail").textContent = message;
+  $("crash").dataset.cause = cause;
+  if (cause === "model" && model) unreadable.set(model, message);
+  $("loading").hidden = true;
+  showActions([]);
+  $("crash").hidden = false;
+  $("crashTitle").focus();
+  console.error(`game stopped (${cause}): ${message}`);
+}
+
+/** 出どころ・使用許諾（タイトルの隅から）：中身は @mj/credits（配信のセッションの持ち物、ASSETS.md と同じ） */
+function openCredits(): void {
+  $("creditList").replaceChildren(
+    ...CREDITS.map((c) => {
+      const li = document.createElement("li");
+      li.dataset.id = c.id;
+      const url = document.createElement("span");
+      url.className = "url";
+      url.textContent = c.url;
+      li.append(creditText(c), url);
+      return li;
+    }),
+  );
+  $("credits").hidden = false;
+  $("creditsClose").focus();
+}
+function closeCredits(): void {
+  $("credits").hidden = true;
+  $("titleCredits").focus();
+}
+
+/** 読み込み中（§9.23）：1 行ずつ、読み込み中・済み・読めなかった・消している */
+function bootRow(item: BootItem, text: string, state: BootState): void {
+  const li = $("bootItems").querySelector<HTMLElement>(`li[data-item="${item}"]`)!;
+  li.dataset.state = state;
+  li.querySelector(".state")!.textContent = text;
+}
+$("bootItems").replaceChildren(
+  ...BOOT_ITEMS.map(({ item, label }) => {
+    const li = document.createElement("li");
+    li.dataset.item = item;
+    li.dataset.state = "wait";
+    const a = document.createElement("span");
+    a.textContent = label;
+    const b = document.createElement("span");
+    b.className = "state";
+    b.textContent = "読み込み中…";
+    li.append(a, b);
+    return li;
+  }),
+);
+
+/** 録音（効果音・BGM）を読み終えるまで待つ（長くても limitMs。それより遅ければ、読み終えたときから鳴る） */
+async function waitSounds(limitMs = 10_000): Promise<void> {
+  const t0 = performance.now();
+  for (;;) {
+    const p = audio.get();
+    const se = soundRow(sound.se ? sound.se.info : null, p.se.on);
+    const bgm = soundRow(sound.bgm ? sound.bgm.info : null, p.bgm.on);
+    bootRow("se", se.text, se.state);
+    bootRow("bgm", bgm.text, bgm.state);
+    if ((se.state !== "wait" && bgm.state !== "wait") || performance.now() - t0 > limitMs) return;
+    await new Promise((r) => setTimeout(r, 100));
+  }
 }
 
 /** 受け取った牌譜の行から、描くのに要る対局の情報（名前・局の一覧と終わり方・対局の終わり）を作る（値は牌譜のまま） */
@@ -414,7 +501,7 @@ const ACTION_KINDS: Partial<Record<KeyAction, string[]>> = { win: ["tsumo", "ron
 const label = (a: KeyAction, short = true) => keyLabel(keys[a], short, layoutMap);
 
 /** 開いている窓（上にあるものから） */
-const WINDOWS = ["closeAsk", "leave", "prefs", "setup", "menu"] as const;
+const WINDOWS = ["crash", "closeAsk", "leave", "prefs", "credits", "setup", "menu"] as const;
 const openWindow = () => WINDOWS.find((id) => !$(id).hidden) ?? null;
 
 /** ↑↓ で、窓・タイトルの中のボタンの間を動く（Enter は押しているボタンがそのまま受ける） */
@@ -428,6 +515,9 @@ function moveFocus(box: HTMLElement, by: 1 | -1): void {
 /** Esc：上から順に 1 つだけ閉じる（設定の窓 → 確かめの窓 → 一時停止を解く → 選ぶモードのキャンセル → 一時停止） */
 function escape(): void {
   const w = openWindow();
+  // 落ちたときの窓は「タイトルへ」でだけ閉じる
+  if (w === "crash") return;
+  if (w === "credits") return closeCredits();
   if (w === "prefs") return closePrefs();
   if (w === "closeAsk") return void ($("closeAsk").hidden = true);
   if (w === "leave") return $("stay").click();
@@ -453,7 +543,8 @@ function onKey(e: KeyboardEvent): void {
   const typing = !!t && (t.tagName === "SELECT" || t.tagName === "TEXTAREA" || (t.tagName === "INPUT" && (t as HTMLInputElement).type !== "range"));
   if (typing || e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
   const w = openWindow();
-  const box = w ? $(w) : !$("title").hidden ? $("title") : null;
+  // タイトルの ↑↓ は真ん中の並びだけ（隅の「出どころ・使用許諾」はマウスか Tab で）
+  const box = w ? $(w) : !$("title").hidden ? $("title").querySelector<HTMLElement>(".menu") : null;
   if (box) {
     if (e.code === "ArrowDown" || e.code === "ArrowUp") {
       moveFocus(box, e.code === "ArrowDown" ? 1 : -1);
@@ -657,7 +748,7 @@ async function openReplay(): Promise<void> {
 
 function onUpdate(u: GameUpdate): void {
   if (u.from !== lines.length) {
-    showError(`update from ${u.from} does not continue ${lines.length}`);
+    crash("game", `update from ${u.from} does not continue ${lines.length}`);
     return;
   }
   lines.push(...u.events);
@@ -666,7 +757,7 @@ function onUpdate(u: GameUpdate): void {
     const last = states[states.length - 1];
     const ok = last ? (s.kyoku_idx === last.kyoku_idx && s.event_idx === last.event_idx + 1) || (s.kyoku_idx === last.kyoku_idx + 1 && s.event_idx === 0) : s.kyoku_idx === 0 && s.event_idx === 0;
     if (!ok) {
-      showError(`state ${s.kyoku_idx}:${s.event_idx} does not continue ${last ? `${last.kyoku_idx}:${last.event_idx}` : "the start"}`);
+      crash("game", `state ${s.kyoku_idx}:${s.event_idx} does not continue ${last ? `${last.kyoku_idx}:${last.event_idx}` : "the start"}`);
       return;
     }
     states.push(s);
@@ -693,14 +784,17 @@ function connect(): GameClient {
     else if (m.type === "rejected") {
       rejected.push(m.action);
       showError(`送れませんでした：${m.message}`);
-    } else if (m.type === "error") showError(m.message);
-    else if (m.type === "loading") $("loading").hidden = m.done;
+    } else if (m.type === "error") {
+      if (m.fatal) crash(m.cause ?? "game", m.message, m.model);
+      else showError(m.message);
+    } else if (m.type === "loading") $("loading").hidden = m.done || !$("crash").hidden;
   });
   return c;
 }
 
 /** 対局をやめて（終わった対局も）タイトルへ：局を進める側（Worker）を作り直す（前の対局の続きは届かない） */
 async function leave(): Promise<void> {
+  $("crash").hidden = true;
   client.terminate();
   client = connect();
   reset();
@@ -715,9 +809,10 @@ async function leave(): Promise<void> {
 
 /** タイトル（§9.21、下図 1）：最初は「対局を始める」に枠 */
 function showTitle(): void {
-  for (const id of WINDOWS) $(id).hidden = true;
+  // 落ちたときの窓は残す（「タイトルへ」でだけ閉じる。読み込みの間に落ちたときも、タイトルの上に出したまま）
+  for (const id of WINDOWS) if (id !== "crash") $(id).hidden = true;
   $("title").hidden = false;
-  $("titleStart").focus();
+  (!$("crash").hidden ? $("crashTitle") : $("titleStart")).focus();
 }
 
 /** 相手を選ぶ窓（タイトルの上に開く）。持ち時間は設定の窓で変え、ここには今の値を 1 行で出す */
@@ -893,6 +988,8 @@ interface ModelInfo {
   problems: string[];
 }
 let models: ModelInfo[] = [];
+/** 対局を始めようとして読めなかったモデル（この画面を開いている間は選べない。§9.23） */
+const unreadable = new Map<string, string>();
 
 async function loadModels(): Promise<void> {
   try {
@@ -902,7 +999,11 @@ async function loadModels(): Promise<void> {
     const manifests: Record<string, string> = {};
     for (const m of index.models) manifests[m.id] = await (await fetch(new URL(`${m.id}/manifest.json`, MODEL_BASE))).text();
     const checks: Record<string, ModelCheck> = await client.checkModels(manifests, gameLength());
-    models = index.models.map((m) => ({ id: m.id, name: m.name, role: m.role, ok: checks[m.id]?.ok === true, problems: checks[m.id]?.problems ?? ["not checked"] }));
+    models = index.models.map((m) => {
+      const bad = unreadable.get(m.id);
+      const problems = [...(checks[m.id]?.problems ?? ["not checked"]), ...(bad ? [`読み込めませんでした：${bad}`] : [])];
+      return { id: m.id, name: m.name, role: m.role, ok: checks[m.id]?.ok === true && !bad, problems };
+    });
   } catch {
     models = [];
   }
@@ -966,6 +1067,8 @@ function startGame(): void {
     names.push(`${i === 1 ? "下家" : "上家"} ${screenName(c.name)}`);
   }
   $("opponents").textContent = names.join("・");
+  // 初めてモデルと打つとき、局を進める側が「読み込み中」を知らせる（GAME_PROTOCOL の loading）。読むモデルの名前はここで出す
+  $("loadingWhat").textContent = [...new Set(Object.values(opponents).flatMap((o) => (o.kind === "onnx" ? [o.model] : [])))].join("・");
   $("form").textContent = `${config.length === "hanchan" ? "天鳳三麻・半荘（東南戦）" : "天鳳三麻・1 局戦"}${time === undefined ? "" : time.enabled ? `・持ち時間 1 手 ${time.per_action.toFixed(1)} 秒 ＋ 予備 ${time.reserve.toFixed(1)} 秒` : "・持ち時間なし"}`;
   hideSeed = params.has("hideseed") ? Number(params.get("hideseed")) : parseInt(randomHex(4), 16);
   reset();
@@ -1078,6 +1181,9 @@ function setup(): void {
     $("closeStay").focus();
   };
   $("titleQuit").onclick = () => window.close();
+  $("titleCredits").onclick = () => openCredits();
+  $("creditsClose").onclick = () => closeCredits();
+  $("crashTitle").onclick = () => void leave();
   $("closeStay").onclick = () => ($("closeAsk").hidden = true);
   $("closeOk").onclick = () => window.close();
   $("startBtn").onclick = () => startGame();
@@ -1086,7 +1192,7 @@ function setup(): void {
   $("titlePrefs").onclick = () => openPrefs();
   $("timeChange").onclick = () => openPrefs();
   $("prefsClose").onclick = () => closePrefs();
-  $("version").textContent = `版 ${(buildInfo.sources_commit ?? "—").slice(0, 7)}`;
+  $("version").textContent = versionText(__SCREEN_COMMIT__, buildInfo);
   // 音：消す・戻す、音量（動かすとその場で効く。効果音は離したときに 1 回鳴らして聞かせる）
   for (const c of ["bgm", "se"] as const) {
     $(`${c}On`).onclick = () => {
@@ -1209,10 +1315,28 @@ declare global {
   }
 }
 
+// 同梱の字体（@mj/fonts、GAME_UI §8.4-6・§9.22）：アプリ（ネットにつながらない）でも同じ字で描く。読み終えてから最初の画面を出す（字の幅が後から変わらない）。
+// 読めなかったときは PC の字体のまま（body の data-font が "false"）
+const fontReady = useBundledFont().then((ok) => {
+  document.body.dataset.font = String(ok);
+  return ok;
+});
 setup();
 const ready = (async () => {
-  await tilesReady;
+  // 読み込み中（§9.23）：字体・牌の絵・エンジンの WASM・モデルの一覧・録音。読めなかったものは行に出す（WASM は落ちたときの窓も）
+  const sounds = waitSounds();
+  const font = fontReady.then((ok) => bootRow("font", ok ? "済み" : "読めませんでした（PC の字体で描きます）", ok ? "ok" : "ng"));
+  const tiles = tilesReady.then((ok) => bootRow("tiles", ok ? "済み" : "読めませんでした", ok ? "ok" : "ng"));
+  const engine = client.checkModels({}).then(
+    () => (bootRow("wasm", "済み", "ok"), true),
+    () => (bootRow("wasm", "読めませんでした", "ng"), false),
+  );
+  await Promise.all([font, tiles, engine]);
   await loadModels();
+  if (await engine) bootRow("models", models.length === 0 ? "なし（RuleBot だけ）" : `${models.length} 個（使えるもの ${models.filter((m) => m.ok).length} 個）`, "ok");
+  else bootRow("models", "—", "off");
+  await sounds;
+  $("boot").hidden = true;
   // 既定は相手を選ぶ窓を出す。autostart=1 なら選んだもの（URL・前回）で始める
   if (params.get("autostart") === "1") startGame();
   else showTitle();

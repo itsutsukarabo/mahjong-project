@@ -31,6 +31,9 @@ importers:
       '@mj/audio':
         specifier: workspace:*
         version: link:../../packages/audio
+      '@mj/credits':
+        specifier: workspace:*
+        version: link:../../packages/credits
       '@mj/engine':
         specifier: workspace:*
         version: link:../../packages/engine

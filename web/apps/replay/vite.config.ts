@@ -1,4 +1,5 @@
 import { defineConfig } from "vite";
+import { screenCommit } from "./screen-commit";
 
 // WASM は @mj/engine の pkg/（pnpm build:wasm で作る）を Worker から読む
 export default defineConfig({
@@ -8,4 +9,6 @@ export default defineConfig({
   // fixed.html：固定レイアウトの見本（テスト用。GAME_UI §9.10・§9.19）
   build: { target: "es2022", rollupOptions: { input: { main: "index.html", melds: "melds.html", tiles: "tiles.html", game: "game.html", fixed: "fixed.html" } } },
   server: { fs: { allow: ["../.."] } },
+  // 対戦の画面の版（GAME_UI §9.23）：作ったときの画面のソースのコミット
+  define: { __SCREEN_COMMIT__: JSON.stringify(screenCommit()) },
 });
