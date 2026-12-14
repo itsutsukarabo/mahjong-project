@@ -90,3 +90,37 @@ def test_s3d2b_differs_from_s3d1_only_in_how_recheck_is_learned():
     assert (r.target_form, r.target_floor_split, r.weight_once, r.target_gate) == ("shrink_linear", True, True, False)
     r = load(CONFIGS / "s3d1.toml").recheck
     assert (r.target_form, r.target_gate, r.target_floor_split, r.weight_once) == ("exp", False, False, False), "本 1 は今までの形のまま"
+
+
+def test_s3d1r_differs_from_s3d1_only_in_seed_and_length():
+    """本 1 の種違いの 2 本目（§11.5、オーナー 2026-12-14）：行動の抜き取りの種と、30 更新で止めることだけが違う。下げ方は total_updates で決まるので u30 までは同じ"""
+    d = diff("s3d1", "s3d1r")
+    assert d.pop("name") == ("s3d1", "s3d1r")
+    d.pop("purpose")
+    assert d == {"seed": (3, 4), "stop_at_update": (300, 30)}
+    a, b = load(CONFIGS / "s3d1.toml"), load(CONFIGS / "s3d1r.toml")
+    assert a.env.seed == b.env.seed
+    assert all(schedule(a, u) == schedule(b, u) for u in range(0, 31))
+
+
+def test_s3d2c_differs_from_s3d2b_only_in_the_center_and_the_t_point():
+    """本 2 のやり直しの形（§11.5 の (A)(B)、オーナー 2026-12-14）。coef は仮（s3d2b と同じ値のまま）"""
+    d = diff("s3d2b", "s3d2c")
+    assert d.pop("name") == ("s3d2b", "s3d2c")
+    d.pop("purpose")
+    assert d == {"recheck.target_center": (None, "now"), "recheck.target_floor_t": (None, True)}
+    d = diff("s3d1", "s3d2c")
+    d.pop("name"), d.pop("purpose")
+    assert d == {"recheck.spread": (None, True), "recheck.rows_per_minibatch": (None, 32), "recheck.coef": (None, 0.2),
+                 "recheck.target_floor": (None, 0.05), "recheck.target_floor_se": (None, 3.0), "recheck.target_form": (None, "shrink_linear"),
+                 "recheck.target_floor_split": (None, True), "recheck.weight_once": (None, True), "recheck.target_center": (None, "now"),
+                 "recheck.target_floor_t": (None, True)}
+    d = diff("s3d2", "s3d2c")
+    d.pop("name"), d.pop("purpose")
+    assert d == {"recheck.target_form": (None, "shrink_linear"), "recheck.target_floor_split": (None, True), "recheck.weight_once": (None, True),
+                 "recheck.target_floor_se": (2.0, 3.0), "recheck.target_center": (None, "now"), "recheck.target_floor_t": (None, True)}
+    r = load(CONFIGS / "s3d2c.toml").recheck
+    assert (r.target_center, r.target_floor_t, r.weight_once) == ("now", True, True), "(iv) は weight_once と必ず一緒"
+    assert "仮" in (CONFIGS / "s3d2c.toml").read_text(encoding="utf-8"), "coef が仮であることをファイルに書く"
+    r = load(CONFIGS / "s3d1.toml").recheck
+    assert (r.target_center, r.target_floor_t) == ("old", False), "本 1 は今までの形のまま"
