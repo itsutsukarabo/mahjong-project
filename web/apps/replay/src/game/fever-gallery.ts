@@ -1,0 +1,112 @@
+// フィーバーの部品の見本（テスト用のページ、GAME_UI §10.1.8 の段 A1。tests/game-fever.spec.ts）。手で作った卓の状態に、案の名前（fever/fields.ts）で
+// フィーバーの欄を入れ、対戦の画面と同じ固定レイアウト（renderFixed ＋ 対戦の表 ＋ フィーバーの表）で描く。対局（GameSession）はまだフィーバーを打てない（A2）。
+// ?scene= band（フィーバー中・ツモ切りだけ・知らせ）・alice（めくりの並び）・summary（局のまとめ）・none（欄のない卓：何も出ない）
+// ?view= 自分の席 0〜2 ?step= アリスの 1 枚の間（ミリ秒、既定 0 で 1 度に見せる）
+import type { Hora, ReplayMeta, SeatView, TableView } from "@mj/log-types";
+import { FIXED_2D, type FixedScreen, css, ensureTileSprite, prepareTiles, renderFixed, seatPosOf } from "@mj/render-2d";
+import { screenFit } from "@mj/table-overlay";
+import { FEVER_FIELDS as F, readFever, readScoring } from "./fever/fields";
+import { FEVER_CSS, paintFever, playAlice } from "./fever/paint";
+import { FEVER_ROWS_2D } from "./fever/rows";
+import { ROWS } from "./layout";
+
+const params = new URLSearchParams(location.search);
+const viewSeat = Number(params.get("view") ?? 0);
+const N = 3;
+const NAMES = ["あなた", "AI（s3c u150）", "RuleBot"].map((_, i, a) => a[(i - viewSeat + N) % N]!);
+const START = [0, 0, 0];
+
+/** フィーバーのルール（テストの値 common/fever.rs と同じ点：ロン 2・ツモ各 1・ヒット 2） */
+const RULES = { points: { scoring: "han_linear", ron_per_han: 2, tsumo_each_per_han: 1, ron_per_hit: 2, tsumo_each_per_hit: 2 }, alice: { enabled: true } };
+
+const hora = (actor: number, target: number, han: number, points: number, deltas: number[], more: Record<string, unknown> = {}): Hora =>
+  ({ actor, target, pai: "7mr", hand: { tehai: [], melds: [] }, yaku: [{ id: "riichi", han: 1 }, { id: "red_seven", han: 2 }], han, fu: 0, yakuman: 0, points, ura_indicators: [], deltas, scores: [], ...more }) as Hora;
+
+/** 案の名前で書いた、フィーバーの欄の入った卓（名前は fields.ts の表から引くので、表を直せばここも追いかける） */
+function scene(name: string): TableView {
+  const seats: SeatView[] = Array.from({ length: N }, (_, s) => ({
+    seat: s, name: NAMES[s]!, wind: ["E", "S", "W"][s]!, score: [62, -20, -42][s]!,
+    hand: ["1m", "1m", "7mr", "1p", "2p", "3p", "7p", "7p", "Pp", "E", "E", "W", "W"], drawn: s === viewSeat ? "7mR" : null,
+    river: Array.from({ length: 8 }, (_, i) => ({ pai: ["1p", "9s", "E", "3m", "5m", "7s", "C", "F"][i]!, tsumogiri: s !== 1, riichi: s === 1 && i === 2, called: false, ron: false })),
+    melds: [], kita: s === 1 ? ["N", "3m"] : [], riichi: s === 1,
+  }));
+  const v: TableView = {
+    kyoku_idx: 0, event_idx: 40, event_type: "tsumo", actor: 1, bakaze: "E", kyoku: 1, honba: 0, kyotaku: 0, oya: 0,
+    dora_indicators: ["9p"], live_remaining: 20, junme: 9, seats, result: null,
+  };
+  if (name === "none") return v;
+  const horas = [
+    hora(1, 1, 3, 14, [-7, 14, -7], { [F.aliceFlipped]: ["1p", "7p", "Pp"], [F.aliceHits]: 2, [F.aliceMode]: "tulip_tulip", [F.aliceSteps]: [{ [F.stepHits]: 1, [F.stepFall]: false }, { [F.stepHits]: 1, [F.stepFall]: false }, { [F.stepHits]: 0, [F.stepFall]: true }] }),
+    hora(1, 0, 2, 4, [-4, 4, 0]),
+    hora(1, 2, 13, 34, [0, 34, -34], { [F.aliceFlipped]: ["3m", "7mR", "E", "S"], [F.aliceHits]: 4, [F.aliceMode]: "tulip_tulip" }),
+  ];
+  const ext = v as unknown as Record<string, unknown>;
+  (seats[1] as unknown as Record<string, unknown>)[F.seatFever] = { [F.double]: name !== "single", [F.wins]: 3, [F.points]: 52 };
+  for (const s of [0, 2]) (seats[s] as unknown as Record<string, unknown>)[F.tsumogiriOnly] = true;
+  ext[F.horasInKyoku] = horas;
+  if (name === "summary") {
+    ext[F.rake] = [0, 5, 0];
+    v.event_type = "kyoku_end";
+  }
+  return v;
+}
+
+const sceneName = params.get("scene") ?? "band";
+let view = scene(sceneName);
+const meta: ReplayMeta = { game_id: "fever", visibility: "full", num_players: N, players: NAMES, kyokus: [], game_end: null };
+const rows = [...ROWS, ...FEVER_ROWS_2D];
+
+const style = document.createElement("style");
+style.textContent = css + FEVER_CSS;
+document.head.append(style);
+ensureTileSprite();
+await prepareTiles(null);
+
+const screen = document.getElementById("screen")!;
+const alice = sceneName === "alice" ? { hora: 0, shown: 0 } : null;
+let painted: FixedScreen | null = null;
+
+function draw(): void {
+  const fit = screenFit(window.innerWidth, window.innerHeight);
+  screen.style.setProperty("zoom", String(fit.scale));
+  screen.style.left = `${fit.left / fit.scale}px`;
+  screen.style.top = `${fit.top / fit.scale}px`;
+  painted = renderFixed(screen, view, { devMode: false, viewSeat, meta, showResult: false, showGameEnd: false, scale: fit.scale, rankless: [0, 1, 2] }, rows);
+  const table = readFever(view);
+  screen.querySelector(":scope > .fv-layer")?.remove();
+  if (!table) return;
+  const scoring = readScoring(RULES);
+  const end = view.seats.map((s) => s.score);
+  paintFever(screen, painted.rects, {
+    table, names: NAMES, scoring, posOf: (s) => seatPosOf(s, viewSeat, N), notices: sceneName === "band" ? 3 : 0, scale: fit.scale,
+    alice: alice ? { hora: table.horas[alice.hora]!, shown: alice.shown } : null,
+    summary: sceneName === "summary" ? { start: START, end } : null,
+  });
+}
+
+declare global {
+  interface Window {
+    __fever: {
+      view(): TableView;
+      set(v: TableView): void;
+      aliceDone: boolean;
+      scale(): number;
+      /** 置き場所の矩形・押し戻した行・卓の寸法の表（重ならないことのテスト） */
+      layout(): { rects: FixedScreen["rects"]; pushed: string[]; fixed: typeof FIXED_2D };
+    };
+  }
+}
+window.__fever = {
+  view: () => view,
+  set: (v) => { view = v; draw(); },
+  aliceDone: false,
+  scale: () => screenFit(window.innerWidth, window.innerHeight).scale,
+  layout: () => ({ rects: painted!.rects, pushed: painted!.pushed, fixed: FIXED_2D }),
+};
+draw();
+if (alice) {
+  const count = readFever(view)!.horas[0]!.alice!.steps.length;
+  playAlice(count, Number(params.get("step") ?? 0), (n) => { alice.shown = n; draw(); }, () => { window.__fever.aliceDone = true; });
+}
+window.addEventListener("resize", () => draw());
+document.body.dataset.ready = "1";
