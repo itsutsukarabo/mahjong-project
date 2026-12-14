@@ -28,6 +28,8 @@ import { crashFileName, crashRecord } from "./crash-record";
 
 /** 作ったときの画面のソースのコミット（vite.config.ts の define、screen-commit.ts） */
 declare const __SCREEN_COMMIT__: string | null;
+/** テスト用の入口を組み込むか（vite.config.ts の define。MJ_TEST_HOOKS=0 で作ると false） */
+declare const __TEST_HOOKS__: boolean;
 
 const params = new URLSearchParams(location.search);
 const NAMES = { human: "あなた", opponent: "RuleBot" };
@@ -1396,7 +1398,13 @@ const ready = (async () => {
   if (params.get("autostart") === "1") startGame();
   else showTitle();
 })();
-window.__game = {
+/**
+ * テスト用の入口 window.__game（GAME_UI §9.24）は、作るときに外せる（MJ_TEST_HOOKS=0 で vite build すると、この中身ごと消える）うえ、
+ * 置くのは自動の操作（navigator.webdriver：Playwright・Electron の e2e）の下だけ。ふつうに開いた画面には置かない。
+ * ここから読めるのは画面が持っているものだけ（局を進める側が渡さない牌山・他家の手牌は、画面にもない）。ただし config() は種と塩を返す
+ * （1 人で遊ぶ今の形では、種は画面が作る：GAME_PROTOCOL §3）
+ */
+if (__TEST_HOOKS__ && navigator.webdriver) window.__game = {
   ready,
   config: () => config,
   choices: () => (choices && !drawing && waitingNext === null ? choices : null),

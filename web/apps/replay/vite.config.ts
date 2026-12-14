@@ -10,5 +10,6 @@ export default defineConfig({
   build: { target: "es2022", rollupOptions: { input: { main: "index.html", melds: "melds.html", tiles: "tiles.html", game: "game.html", fixed: "fixed.html", rebuild: "rebuild.html" } } },
   server: { fs: { allow: ["../.."] } },
   // 対戦の画面の版（GAME_UI §9.23）：作ったときの画面のソースのコミット
-  define: { __SCREEN_COMMIT__: JSON.stringify(screenCommit()) },
+  // テスト用の入口（対戦の画面の window.__game・道具の __rebuild、GAME_UI §9.24）：MJ_TEST_HOOKS=0 で作ると中身ごと外す。配る版はこれで作る
+  define: { __SCREEN_COMMIT__: JSON.stringify(screenCommit()), __TEST_HOOKS__: JSON.stringify(process.env.MJ_TEST_HOOKS !== "0") },
 });

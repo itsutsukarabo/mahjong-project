@@ -71,4 +71,6 @@ declare global {
     __rebuild: { run(text: string): Promise<RebuildResult>; show(text: string): Promise<void> };
   }
 }
-window.__rebuild = { run, show };
+declare const __TEST_HOOKS__: boolean;
+// テスト用の入口（対戦の画面の __game と同じ決まり：作るときに外せる・自動の操作の下だけ）
+if (__TEST_HOOKS__ && navigator.webdriver) window.__rebuild = { run, show };

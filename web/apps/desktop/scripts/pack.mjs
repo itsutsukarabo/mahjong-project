@@ -1,6 +1,8 @@
 // 包んだ形を out/mj-win/ に作る（試し。署名・インストーラ・アイコン・asar はまだ）。Electron の「手で包む」やり方のとおり、
 // Electron の実行ファイル一式に、アプリ（resources/app）と、組み立てた画面（resources/web）・モデルの写し（resources/models）を置く。
-//   pnpm --filter @mj/replay build && pnpm --filter @mj/desktop run pack [--models s3@u560,s3c@u150]
+//   MJ_TEST_HOOKS=0 pnpm --filter @mj/replay build && pnpm --filter @mj/desktop run pack [--models s3@u560,s3c@u150] [--test-hooks]
+// 配る版にはテスト用の入口（window.__game、GAME_UI §9.24）を入れない：画面を MJ_TEST_HOOKS=0 で作っていなければ止まる。
+// 包んだ exe で e2e を回すときだけ --test-hooks
 // モデルは web/apps/replay/public/models から（git に入れない）。fixture（確かめの資料）は入れない
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -15,6 +17,11 @@ const out = join(here, "out", "mj-win");
 const electron = join(dirname(createRequire(import.meta.url).resolve("electron/package.json")), "dist");
 if (!existsSync(join(electron, "electron.exe"))) throw new Error("Electron の実行ファイルがない：pnpm --filter @mj/desktop exec install-electron");
 if (!existsSync(join(dist, "game.html"))) throw new Error("先に pnpm --filter @mj/replay build");
+
+// テスト用の入口が組み込まれているか（入口の中の名前 crashNow は JS を縮めても残る。画面が描くたびに読む window.__game?.onDraw は外しても残る）
+const hooked = readdirSync(join(dist, "assets")).some((f) => f.endsWith(".js") && readFileSync(join(dist, "assets", f), "utf8").includes("crashNow"));
+if (hooked && !process.argv.includes("--test-hooks")) throw new Error("画面にテスト用の入口（window.__game）が入っている：MJ_TEST_HOOKS=0 pnpm --filter @mj/replay build で作り直す（e2e 用に包むなら --test-hooks）");
+console.log(hooked ? "テスト用の入口あり（--test-hooks）" : "テスト用の入口なし");
 
 const i = process.argv.indexOf("--models");
 const want = i >= 0 ? process.argv[i + 1].split(",").filter(Boolean) : null;
