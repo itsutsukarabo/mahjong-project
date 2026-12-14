@@ -243,12 +243,26 @@ test("shows the model names from players when the log has them, and the old name
   await page.evaluate(() => window.__stream.hold(10));
   expect((await page.locator("[data-part=seat-name]").allInnerTexts()).sort()).toEqual(["ルールベースのボット", "最新の AI（u2066）", "過去の AI（u1700）"].sort());
   const plates = (await page.locator(".board .plate").allInnerTexts()).join("|");
-  for (const short of ["AI u2066", "過去 u1700", "ボット"]) expect(plates).toContain(short);
+  for (const short of ["AI（u2066）", "AI（u1700）", "ボット"]) expect(plates).toContain(short);
   // 名前のない古い牌譜は今までどおり
   await page.goto(`${base}/?anim=0&speed=100000`);
   await expect.poll(() => page.evaluate(() => window.__stream.current())).toBe("u0000010/mjpy-777-3.greedy");
   await expect.poll(async () => (await page.locator("[data-part=seat-name]").allInnerTexts()).sort().join(",")).toBe("seat0,seat1,seat2");
   expect(errors).toEqual([]);
+});
+
+test("names on the plates and card headers use the decided form: with an experiment, without one, and sampled (GAME_UI 8.6-5)", async ({ page }) => {
+  // 今の実験は s1a（config.json）。s1a は実験の名前を書かず、ほかの実験は書く。抽選は「・抽選」
+  putSample(run, 31, "mjpy-777-8", "sample", ["s1a@u2066（抽選）", "s3c@u150", "s3c@u150（抽選）"]);
+  for (const layout of ["", "&layout=fixed"]) {
+    const errors = await open(page, `&mode=sample&speed=100000${layout}`);
+    await expect.poll(() => page.evaluate(() => window.__stream.current())).toBe("u0000031/mjpy-777-8.sample");
+    await page.evaluate(() => window.__stream.hold(10));
+    expect((await page.locator("[data-part=seat-name]:visible").allInnerTexts()).sort(), layout).toEqual(["最新の AI（u2066・抽選）", "AI（s3c u150）", "AI（s3c u150・抽選）"].sort());
+    const plates = await page.locator(".plate-name:visible").evaluateAll((es) => es.map((e) => e.getAttribute("title") ?? e.textContent));
+    expect(plates.sort(), layout).toEqual(["AI（u2066・抽選）", "AI（s3c u150）", "AI（s3c u150・抽選）"].sort());
+    expect(errors).toEqual([]);
+  }
 });
 
 test("charts have axes, switch between the recent hours and the whole run, and labels do not overlap", async ({ page }) => {

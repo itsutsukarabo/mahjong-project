@@ -116,7 +116,7 @@ test("plays a whole hanchan: a result window at every kyoku end, the final stand
   expect(seen.final).toContain("対局終了");
   for (let s = 0; s < 3; s++) expect(seen.final!).toContain(signed(gameEnd.settlement[s]!));
   // 名前は席の札と同じ見せる名前（牌譜の rulebot・s3@u100 のままにしない）
-  expect(seen.final).toContain("AI u100");
+  expect(seen.final).toContain("AI（u100）");
   expect(seen.final).toContain("ボット");
   expect(seen.final).not.toContain("rulebot");
   // 1 局戦の牌譜も流れる（予備の牌譜に半荘と 1 局戦が混ざっていても）

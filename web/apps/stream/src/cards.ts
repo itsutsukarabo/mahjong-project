@@ -3,7 +3,7 @@
 // 視点は回さない。並びは画面の上の席の位置に合わせる（左の席 → 左、右の席 → 右、下の席 → 真ん中）
 import type { Annotation, TableView } from "@mj/log-types";
 import { type Seating, WIND_JA, actionLabel, relPos, tilesNow } from "@mj/render-2d";
-import { type PredictCandidate, type PredictEntry, parseModelName } from "@mj/table-model";
+import { type PredictCandidate, type PredictEntry, modelLabel, parseModelName } from "@mj/table-model";
 
 /**
  * AI の読み（STREAM_UI §3.2.1、LOG_FORMAT §6.1 の predict）。注釈の predict は見えている情報だけから出した予測なので配信に出してよい
@@ -26,18 +26,19 @@ export class StreamReads {
 /** 確率の表記（整数の %。0.5% 未満は「<1%」） */
 const pc = (p: number): string => (p >= 0.995 ? "100%" : p < 0.005 ? "<1%" : `${Math.round(p * 100)}%`);
 
-/** 牌譜の players の name（学習のセッションが席ごとのモデルを書く予定：s1a@u2066・pool@u1700・rulebot）を見せる名前に */
+/**
+ * 牌譜の players の name（s3c@u150・pool@u1700・rulebot）を見せる名前に（STREAM_UI §3.3）。形は決めた形（GAME_UI §8.6-5）で、作るのは共通の modelLabel。
+ * short（札・結果の窓）：今の実験と過去の相手（pool）は実験の名前を書かない「AI（u560）」、ほかの実験は「AI（s3c u150）」、抽選は「・抽選」。
+ * long（カードの見出し・状況の行）：配信だけ「最新の」「過去の」を足す（「最新の AI（u560）」）
+ */
 export function displayName(raw: string, runName: string | null): { short: string; long: string } {
   if (raw === "rulebot") return { short: "ボット", long: "ルールベースのボット" };
   const m = parseModelName(raw);
-  // 抽選の印のある名前は配信の牌譜には出ない。出たら印を落とさず、元の文字のまま見せる
-  if (m && !m.sample) {
-    const u = `u${m.update}`;
-    if (m.run === "pool") return { short: `過去 ${u}`, long: `過去の AI（${u}）` };
-    if (runName && m.run === runName) return { short: `AI ${u}`, long: `最新の AI（${u}）` };
-    return { short: `${m.run} ${u}`, long: `AI（${m.run} ${u}）` };
-  }
-  return { short: raw, long: raw };
+  if (!m) return { short: raw, long: raw };
+  const own = (run: string) => run === "pool" || (runName !== null && run === runName);
+  const short = modelLabel(raw, own)!;
+  const pre = m.run === "pool" ? "過去の " : own(m.run) ? "最新の " : "";
+  return { short, long: `${pre}${short}` };
 }
 
 const ARROW: Record<number, string> = { 0: "↓", 1: "→", 2: "↑", 3: "←" };

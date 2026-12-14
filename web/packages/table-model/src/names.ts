@@ -17,3 +17,14 @@ export function parseModelName(raw: string): ModelName | null {
   const m = /^(.+)@u(\d+)$/.exec(sample ? raw.slice(0, -SAMPLE.length) : raw);
   return m ? { run: m[1]!, update: Number(m[2]), sample } : null;
 }
+
+/**
+ * 決めた見せ方（GAME_UI §8.6-5、2026-12-13 オーナー）：「AI（s3c u150）」、抽選なら「AI（s3c u150・抽選）」。
+ * `hideRun` が真を返す実験の名前は書かない（配信の今の実験・過去の相手：「AI（u560）」）。分けられない名前（RuleBot・人）は null。
+ * 「最新の」「過去の」などの言い足しは画面ごと（配信のカードの見出しだけ、§8.6-5）
+ */
+export function modelLabel(raw: string, hideRun: (run: string) => boolean = () => false): string | null {
+  const m = parseModelName(raw);
+  if (!m) return null;
+  return `AI（${hideRun(m.run) ? "" : `${m.run} `}u${m.update}${m.sample ? "・抽選" : ""}）`;
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseModelName } from "../src/index";
+import { modelLabel, parseModelName } from "../src/index";
 
 describe("parseModelName (GAME_UI 9.14-10)", () => {
   it("splits the experiment, the update and the sampling mark", () => {
@@ -12,5 +12,19 @@ describe("parseModelName (GAME_UI 9.14-10)", () => {
   });
   it("returns null for anything else", () => {
     for (const x of ["RuleBot", "rulebot", "", "あなた", "@u150", "s3c@u", "s3c@150", "s3c@u150 x", "（抽選）"]) expect(parseModelName(x), x).toBeNull();
+  });
+});
+
+describe("modelLabel (GAME_UI 8.6-5)", () => {
+  it("writes the decided form: with the experiment, without it, and sampled", () => {
+    expect(modelLabel("s3c@u150")).toBe("AI（s3c u150）");
+    expect(modelLabel("s3c@u150（抽選）")).toBe("AI（s3c u150・抽選）");
+    expect(modelLabel("s3@u00560", (r) => r === "s3")).toBe("AI（u560）");
+    expect(modelLabel("s3@u560（抽選）", (r) => r === "s3")).toBe("AI（u560・抽選）");
+    // 書かないのは hideRun が真の実験だけ
+    expect(modelLabel("s3c@u150", (r) => r === "s3")).toBe("AI（s3c u150）");
+  });
+  it("returns null for names that are not models", () => {
+    for (const x of ["rulebot", "RuleBot", "あなた", "", "@u1"]) expect(modelLabel(x), x).toBeNull();
   });
 });

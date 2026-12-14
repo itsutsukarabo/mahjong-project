@@ -1,24 +1,23 @@
-// 席の名前の見せ方：分けるところを @mj/table-model の parseModelName に移しても（GAME_UI §9.14-10）、配信の表示は変わらない
+// 席の名前の見せ方（STREAM_UI §3.3）：決めた形（GAME_UI §8.6-5）を共通の modelLabel で作り、カードの見出しだけ「最新の」「過去の」を足す
 import { describe, expect, it } from "vitest";
 import { displayName } from "../src/cards";
 
-/** 移す前の displayName（2026-12-13 まで） */
-function before(raw: string, runName: string | null): { short: string; long: string } {
-  if (raw === "rulebot") return { short: "ボット", long: "ルールベースのボット" };
-  const m = /^(.+)@u0*(\d+)$/.exec(raw);
-  if (m) {
-    const u = `u${m[2]}`;
-    if (m[1] === "pool") return { short: `過去 ${u}`, long: `過去の AI（${u}）` };
-    if (runName && m[1] === runName) return { short: `AI ${u}`, long: `最新の AI（${u}）` };
-    return { short: `${m[1]} ${u}`, long: `AI（${m[1]} ${u}）` };
-  }
-  return { short: raw, long: raw };
-}
-
 describe("displayName", () => {
-  it("shows the same names as before the split moved to the shared package", () => {
-    for (const raw of ["s3c@u150", "s3c@u00150", "pool@u100", "pool@u0", "s1a@u2066", "rulebot", "rulebot-0", "seat1", "", "a@u1@u2", "s3c@u150（抽選）", "@u3"])
-      for (const run of [null, "s3c", "a@u1"]) expect(displayName(raw, run), `${raw} ${run}`).toEqual(before(raw, run));
-    expect(displayName("s3c@u150", "s3c")).toEqual({ short: "AI u150", long: "最新の AI（u150）" });
+  it("plates (short) and card headers (long) use the decided form", () => {
+    // 実験の名前なし（今の実験・過去の相手）
+    expect(displayName("s3@u560", "s3")).toEqual({ short: "AI（u560）", long: "最新の AI（u560）" });
+    expect(displayName("s3@u00560", "s3")).toEqual({ short: "AI（u560）", long: "最新の AI（u560）" });
+    expect(displayName("pool@u1700", "s3")).toEqual({ short: "AI（u1700）", long: "過去の AI（u1700）" });
+    expect(displayName("pool@u1700", null)).toEqual({ short: "AI（u1700）", long: "過去の AI（u1700）" });
+    // 実験の名前あり（今の実験でない）
+    expect(displayName("s3c@u150", "s3")).toEqual({ short: "AI（s3c u150）", long: "AI（s3c u150）" });
+    expect(displayName("s3c@u150", null)).toEqual({ short: "AI（s3c u150）", long: "AI（s3c u150）" });
+    // 抽選
+    expect(displayName("s3c@u150（抽選）", "s3")).toEqual({ short: "AI（s3c u150・抽選）", long: "AI（s3c u150・抽選）" });
+    expect(displayName("s3@u560（抽選）", "s3")).toEqual({ short: "AI（u560・抽選）", long: "最新の AI（u560・抽選）" });
+  });
+  it("keeps the bot and unknown names", () => {
+    expect(displayName("rulebot", "s3")).toEqual({ short: "ボット", long: "ルールベースのボット" });
+    for (const raw of ["seat1", "", "rulebot-0", "@u3", "あなた"]) expect(displayName(raw, "s3"), raw).toEqual({ short: raw, long: raw });
   });
 });
