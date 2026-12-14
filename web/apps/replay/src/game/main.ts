@@ -11,7 +11,7 @@ import { AudioSettings, type ChannelSettings, Sound } from "@mj/audio";
 import buildInfo from "@mj/engine/build-info";
 import { GameClient, newGameConfig, randomHex } from "@mj/engine/game";
 import { DEFAULT_PACING, type Pacing } from "@mj/engine/pacing";
-import type { ErrorCause, GameConfig, GameLength, GameMessage, GameUpdate, ModelCheck, OpponentSpec, TimeSetting } from "@mj/engine/game-protocol";
+import type { CrashRecord, CrashReply, ErrorCause, GameConfig, GameLength, GameMessage, GameUpdate, ModelCheck, OpponentSpec, TimeSetting } from "@mj/engine/game-protocol";
 import type { GameEnd, ReplayMeta, TableView } from "@mj/log-types";
 import { Flashes, type FlashUse, WIND_JA, captureRects, applyStates, css, ensureTileSprite, fixedAnchors, playCues, prepareTiles, renderFixed, type FixedScreen, type TileStates } from "@mj/render-2d";
 import { type DrawnUse, cuesBetween } from "@mj/table-model";
@@ -24,6 +24,7 @@ import { versionText } from "./version";
 import { useBundledFont } from "@mj/fonts";
 import { CREDITS, creditText } from "@mj/credits";
 import { type BootItem, type BootState, BOOT_ITEMS, crashText, soundRow } from "./boot";
+import { crashFileName, crashRecord } from "./crash-record";
 
 /** 作ったときの画面のソースのコミット（vite.config.ts の define、screen-commit.ts） */
 declare const __SCREEN_COMMIT__: string | null;
@@ -102,6 +103,14 @@ let closedResult = false;
 let drawing = false;
 /** テスト用：最後に送った行動・拒まれた行動 */
 let sent: string[] = [];
+/** 人の答えの列（判断の番号つき。落ちたときの記録だけに使う：§9.23 の案 A） */
+let replies: CrashReply[] = [];
+/** 今の対局の相手（落ちたときの記録用） */
+let opponentsNow: Record<string, OpponentSpec> | null = null;
+/** 最後に落ちたときの記録（なければ null） */
+let lastCrash: CrashRecord | null = null;
+/** アプリ（Electron の app://）の中か。アプリは記録を自分で残す（main.mjs がアプリのデータのフォルダの crash/ へ） */
+const inApp = location.protocol === "app:";
 let rejected: string[] = [];
 /** テスト用：自動の設定が送った行動と、そのときの選択肢 */
 let autos: { choices: string[]; action: string }[] = [];
@@ -168,9 +177,41 @@ function crash(cause: ErrorCause, message: string, model?: string): void {
   if (cause === "model" && model) unreadable.set(model, message);
   $("loading").hidden = true;
   showActions([]);
+  keepCrash(cause, message, model);
   $("crash").hidden = false;
   $("crashTitle").focus();
   console.error(`game stopped (${cause}): ${message}`);
+}
+
+/**
+ * 落ちたときの記録（§9.23 の案 A）：画面が持っているものから作る（種・塩が入るが、その対局はもう続かない）。この PC に 1 つだけ覚え
+ * （localStorage の game.crash、次に落ちたら上書き）、アプリなら記録のフォルダへ書く。ブラウザは「記録を保存」で落とす
+ */
+function keepCrash(cause: ErrorCause, message: string, model?: string): void {
+  lastCrash = crashRecord({ cause, message, model, config, opponents: opponentsNow, replies, lines, screen: __SCREEN_COMMIT__, engine: buildInfo, now: new Date() });
+  $("crashSave").hidden = !lastCrash || inApp;
+  $("crashSaved").hidden = !lastCrash;
+  $("crashRebuild").hidden = !lastCrash;
+  if (!lastCrash) return;
+  const text = JSON.stringify(lastCrash);
+  try {
+    localStorage.setItem("game.crash", text);
+  } catch {
+    // 入らない（容量）：覚えないだけ
+  }
+  if (inApp) {
+    downloadCrash();
+    $("crashSaved").textContent = `落ちたときの記録を残しました（アプリのデータのフォルダの crash の中の ${crashFileName(lastCrash)}）。「作り直す道具を開く」から、全部が見える牌譜にできます。`;
+  } else $("crashSaved").textContent = "落ちたときの記録を「記録を保存」で残せます（この PC にも最後の 1 つを覚えています）。「作り直す道具を開く」から、全部が見える牌譜にできます。";
+}
+
+function downloadCrash(): void {
+  if (!lastCrash) return;
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([`${JSON.stringify(lastCrash, null, 1)}\n`], { type: "application/json" }));
+  a.download = crashFileName(lastCrash);
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
 }
 
 /** 出どころ・使用許諾（タイトルの隅から）：中身は @mj/credits（配信のセッションの持ち物、ASSETS.md と同じ） */
@@ -398,6 +439,7 @@ function replyMeta(by: "human" | "auto") {
 function send(action: string, by: "human" | "auto" = "human"): void {
   if (!choices || !choices.includes(action)) return;
   sent.push(action);
+  if (decision !== null) replies.push({ d: decision, a: action });
   choices = null;
   endPick();
   client.act(action, replyMeta(by));
@@ -410,6 +452,7 @@ function sendNuki(tiles: "all" | string[]): void {
   if (!choices) return;
   if (tiles !== "all" && tiles.length === 1) return send(tiles[0]!);
   sent.push(tiles === "all" ? "nuki:all" : `nuki:${tiles.join("+")}`);
+  if (decision !== null) replies.push({ d: decision, nuki: tiles === "all" ? "all" : [...tiles] });
   choices = null;
   endPick();
   client.nuki(tiles, replyMeta("human"));
@@ -441,6 +484,7 @@ function enterMode(m: PickMode): void {
 
 /** 持ち時間の表示（§9.16）：字だけを書き換える（卓は描き直さない） */
 function onClock(m: Extract<GameMessage, { type: "clock" }>): void {
+  if (m.timed_out && m.decision !== null && !replies.some((r) => r.d === m.decision && "timeout" in r)) replies.push({ d: m.decision, timeout: true });
   reserveFull = Math.max(reserveFull, m.reserve);
   const f = (x: number) => `${Math.floor(x / 10)}.${x % 10}`;
   const own = m.decision !== null && m.move !== null;
@@ -1072,6 +1116,7 @@ function startGame(): void {
   $("form").textContent = `${config.length === "hanchan" ? "天鳳三麻・半荘（東南戦）" : "天鳳三麻・1 局戦"}${time === undefined ? "" : time.enabled ? `・持ち時間 1 手 ${time.per_action.toFixed(1)} 秒 ＋ 予備 ${time.reserve.toFixed(1)} 秒` : "・持ち時間なし"}`;
   hideSeed = params.has("hideseed") ? Number(params.get("hideseed")) : parseInt(randomHex(4), 16);
   reset();
+  opponentsNow = { ...opponents };
   client.start(config, opponents, pacing, MODEL_BASE);
 }
 
@@ -1108,6 +1153,7 @@ function reset(): void {
   waitingNext = null;
   nextPressed.clear();
   sent = [];
+  replies = [];
   autos = [];
   decision = null;
   shownFor = -1;
@@ -1184,6 +1230,8 @@ function setup(): void {
   $("titleCredits").onclick = () => openCredits();
   $("creditsClose").onclick = () => closeCredits();
   $("crashTitle").onclick = () => void leave();
+  $("crashSave").onclick = downloadCrash;
+  $("crashRebuild").onclick = () => void window.open("rebuild.html", "_blank");
   $("closeStay").onclick = () => ($("closeAsk").hidden = true);
   $("closeOk").onclick = () => window.close();
   $("startBtn").onclick = () => startGame();
@@ -1287,6 +1335,13 @@ declare global {
       cursor(): string | null;
       /** 局を進める側に、選択肢を通さずに行動を送る（拒むことの確かめ用。decision は付ける判断の番号） */
       rawAct(action: string, decision?: number): void;
+      /** テスト用：画面の送り方（send）で行動を送る（押したときと同じに、人の答えの列に入る）。選択肢にない・出していないときは送らずに false */
+      act(action: string): boolean;
+      /** テスト用：今の対局で落ちたことにする（落ちたときの窓と記録。§9.23） */
+      crashNow(message: string): void;
+      /** 最後に落ちたときの記録と、人の答えの列 */
+      crashRecord(): CrashRecord | null;
+      replies(): CrashReply[];
       fullLog(): Promise<string>;
       /** 考えた時間の記録（終わってからだけ） */
       timingLog(): Promise<string>;
@@ -1357,6 +1412,14 @@ window.__game = {
   picked: () => picked,
   cursor: () => cursor,
   rawAct: (a, d) => client.act(a, d === undefined ? {} : { decision: d }),
+  act: (a) => {
+    if (!choices || drawing || waitingNext !== null || !choices.includes(a)) return false;
+    send(a);
+    return true;
+  },
+  crashNow: (m) => crash("game", m),
+  crashRecord: () => lastCrash,
+  replies: () => replies,
   fullLog,
   timingLog: () => client.timingLog(),
   selfplay: (g, s, seats, length) => client.selfplay(g, s, seats, MODEL_BASE, length),

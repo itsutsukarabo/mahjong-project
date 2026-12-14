@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>落ちたときの記録から牌譜を作り直す</title>
+    <style>
+      :root { color-scheme: dark; }
+      body { margin: 0 auto; max-width: 960px; padding: 24px; background: #111923; color: #e6ebf2; font-family: "Noto Sans JP", "Yu Gothic UI", "Meiryo", sans-serif; font-size: 18px; line-height: 1.6; }
+      h1 { font-size: 26px; }
+      .note { color: #8d9bad; }
+      button, input { font: inherit; color: inherit; }
+      button { background: #1d2938; border: 2px solid #3a4a5e; border-radius: 8px; cursor: pointer; padding: 6px 16px; margin-right: 8px; }
+      button:focus-visible { outline: 3px solid #ffd166; outline-offset: 1px; }
+      [hidden] { display: none !important; }
+      #result dt { color: #8d9bad; float: left; width: 12em; clear: left; }
+      #result dd { margin-left: 12em; }
+      #result[data-ok="false"] #summary { color: #ff9b8a; }
+      #error { color: #ff9b8a; white-space: pre-wrap; }
+    </style>
+  </head>
+  <body>
+    <h1>落ちたときの記録から牌譜を作り直す</h1>
+    <p>対戦の画面が落ちたときに残した記録（mj-crash-…json）から、局を進める側をもう一度動かして、全部が見える牌譜（全情報版）を作ります。相手は同じ打ち手（RuleBot・同じモデル）、あなたの席は記録の答えです。</p>
+    <p class="note">記録が対局の途中で終わっているときは、その後をあなたの席の代わりに RuleBot が打って、最後まで進めます（牌譜の検査を通すため）。代わりに打ち始めた所を下に出します。そこから後は、実際には打っていない手です。</p>
+    <p><input type="file" id="file" accept=".json,application/json" /> <button id="stored">この PC に覚えている記録を使う</button></p>
+    <p id="error" hidden></p>
+    <section id="result" hidden>
+      <p id="summary"></p>
+      <dl>
+        <dt>対局</dt><dd id="game"></dd>
+        <dt>使った答え</dt><dd id="used"></dd>
+        <dt>代わりに打ち始めた所</dt><dd id="standin"></dd>
+        <dt>受け取っていた行</dt><dd id="lines"></dd>
+        <dt>牌譜の検査</dt><dd id="check"></dd>
+      </dl>
+      <p><button id="save">牌譜を保存</button><button id="open">牌譜再生で開く</button></p>
+    </section>
+    <script type="module" src="/src/game/rebuild-page.ts"></script>
+  </body>
+</html>
