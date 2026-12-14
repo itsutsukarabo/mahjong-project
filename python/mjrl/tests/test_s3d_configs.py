@@ -72,3 +72,21 @@ def test_a_run_can_be_extended_by_a_larger_stop_at_update(tmp_path):
     # 学習率が stop_at_update で決まる実験は、延ばすと下げ方が変わるので止める
     with pytest.raises(ValueError, match="schedule follows"):
         Trainer(cfg(4, total=0), run)
+
+
+def test_s3d2b_differs_from_s3d1_only_in_how_recheck_is_learned():
+    """本 2 のやり直しの案（STAGE3_PLAN §11.5）：s3d1 との差は recheck の学び方だけ。s3d2 との差は目標の式の形・案 B（選びの厳しさ 3 SE）・weight_once だけ"""
+    d = diff("s3d1", "s3d2b")
+    assert d.pop("name") == ("s3d1", "s3d2b")
+    d.pop("purpose")
+    assert d == {"recheck.spread": (None, True), "recheck.rows_per_minibatch": (None, 32), "recheck.coef": (None, 0.2),
+                 "recheck.target_floor": (None, 0.05), "recheck.target_floor_se": (None, 3.0),
+                 "recheck.target_form": (None, "shrink_linear"), "recheck.target_floor_split": (None, True), "recheck.weight_once": (None, True)}
+    d = diff("s3d2", "s3d2b")
+    d.pop("name"), d.pop("purpose")
+    assert d == {"recheck.target_form": (None, "shrink_linear"), "recheck.target_floor_split": (None, True), "recheck.weight_once": (None, True),
+                 "recheck.target_floor_se": (2.0, 3.0)}
+    r = load(CONFIGS / "s3d2b.toml").recheck
+    assert (r.target_form, r.target_floor_split, r.weight_once, r.target_gate) == ("shrink_linear", True, True, False)
+    r = load(CONFIGS / "s3d1.toml").recheck
+    assert (r.target_form, r.target_gate, r.target_floor_split, r.weight_once) == ("exp", False, False, False), "本 1 は今までの形のまま"
