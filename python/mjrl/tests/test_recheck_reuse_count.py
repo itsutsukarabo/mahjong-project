@@ -59,3 +59,49 @@ def test_a_prime_multiple_comparisons():
     # 3 つの比べは一番の手を共有するので独立ではない（1 − (1 − 0.032)^3 ＝ 0.093 より少し小さい）
     assert 0.065 < three < 0.095
     assert three > 2.2 * one
+
+
+def test_forward_kl_to_many_targets_is_minimized_by_their_mean():
+    """recheck の損失 Σ KL(π_target ‖ π_θ)（recheck_train.recheck_loss）を、見分けられない行の目標がいくつもあるときに小さくすると、π_θ は目標の平均になる"""
+    torch.manual_seed(0)
+    tg = torch.softmax(torch.randn(6, 5) * 2, -1)
+    lg = torch.zeros(5, requires_grad=True)
+    opt = torch.optim.Adam([lg], lr=0.05)
+    for _ in range(3000):
+        opt.zero_grad()
+        logp = torch.log_softmax(lg, -1)
+        (tg * (torch.log(tg) - logp)).sum(-1).mean().backward()
+        opt.step()
+    assert torch.allclose(torch.softmax(lg, -1), tg.mean(0), atol=1e-3)
+
+
+def test_noise_only_targets_average_to_a_flatter_policy():
+    """信号のない（ぶれだけの）候補の値で recheck の目標（Rechecker._complete の式）を何度も作ると、1 つずつの目標のエントロピーは π_old と同じくらいでも、
+    その平均（上のテストのとおり、学ぶと方策が近づく先）は π_old より平らになる。(a′) を入れるとさらに平らになる（本 2 の確かめ、STAGE3_PLAN §11.4）"""
+    from test_recheck_always import IDX
+    from test_recheck_shift import pending
+
+    d = [IDX["dahai:1p"], IDX["dahai:2p"], IDX["dahai:3p"], IDX["dahai:4p"]]
+    p_old = {d[0]: 0.9, d[1]: 0.06, d[2]: 0.03, d[3]: 0.01}
+
+    def h(q):
+        q = q[q > 0]
+        return float(-(q * np.log(q)).sum())
+
+    po = np.array(list(p_old.values()))
+    got = {}
+    for floor in (0.0, 0.05):
+        rc, _ = make([])
+        rc.rc.target_floor = floor
+        rng = np.random.default_rng(1)
+        ts = []
+        for i in range(400):
+            pe = pending("discard", d, p_old, [0.0] * 4)
+            pe.vals = rng.normal(0, 1, (4, 16)) + rng.normal(0, 1, (1, 16))  # 候補どうしで同じ繰り返しの共通の部分 ＋ 候補ごとのぶれ。本当の差は 0
+            rc.pending[i] = pe
+            rc._complete(i, pe)
+            ts.append(rc.done[-1].target[d])
+        ts = np.array(ts)
+        got[floor] = (float(np.mean([h(t) for t in ts])), h(ts.mean(0)))
+    assert got[0.0][1] > h(po) + 0.02
+    assert got[0.05][1] > got[0.0][1], got
