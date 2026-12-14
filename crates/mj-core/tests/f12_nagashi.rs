@@ -70,7 +70,8 @@ fn fever_nagashi_yakuman_pays_40_from_each_and_counts_7m_as_a_terminal() {
     // レーキ：収入 80 点 → 上限 4 点
     let e = kyoku_end(&k);
     assert_eq!(e.rake, Some(vec![0, 0, 4]));
-    assert_eq!(e.scores, vec![35000 - 40, 35000 - 40, 35000 + 76]);
+    // 持ち点は 0 から（`points.starting = 0`、§14.8 の 2）：−40・−40・80 − レーキ 4 ＝ 76
+    assert_eq!(e.scores, vec![-40, -40, 76]);
     // 7m を 9m とみなさなければ、7m を切った席2 の流しは成立しない（ただの荒牌流局。ノーテン罰符）
     let k = fever_nagashi(fever_with("[tiles]\nseven_as_nine = []"));
     assert_eq!(ryukyoku(&k).reason, "exhaustive");

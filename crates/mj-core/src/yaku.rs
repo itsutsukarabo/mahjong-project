@@ -622,7 +622,12 @@ impl<'a, 'b> Ctx<'a, 'b> {
             let items = if w.rules.yakuman.composite {
                 yakuman
             } else {
-                let top = *yakuman.iter().max_by_key(|y| y.yakuman).expect("non-empty");
+                // 倍数の一番大きいもの。倍数が同じなら点の大きいもの（`han_linear` の四暗刻 30 翻とほかの役満 40 翻なら 40、
+                // FS §3「本役満は一律 40」「通常の四暗刻のみ例外として 30」、オーナー 2026-12-15）。`fu_han` では点が倍数で決まるので今までどおり
+                let top = *yakuman
+                    .iter()
+                    .max_by_key(|y| (y.yakuman, yakuman_base(w.rules, std::slice::from_ref(*y))))
+                    .expect("non-empty");
                 vec![top]
             };
             let total: u8 = items.iter().map(|y| y.yakuman).sum();

@@ -15,7 +15,7 @@ tests = ["mj-core::wall::tests::wall_is_a_permutation_of_the_multiset"]
 [[case]]
 key = "table.length"
 value = "single"
-tests = ["mj-core::length_each_value"]
+tests = ["mj-core::length_each_value", "mj-core::one_game_is_one_hand"]
 
 [[case]]
 key = "table.length"
@@ -195,12 +195,12 @@ tests = ["mj-core::yaku::tests::kiriage_mangan_true_and_false"]
 [[case]]
 key = "points.kazoe_yakuman"
 value = "true"
-tests = ["mj-core::yaku::tests::kazoe_yakuman_true_and_false"]
+tests = ["mj-core::yaku::tests::kazoe_yakuman_true_and_false", "mj-core::thirteen_han_is_counted_as_han_with_or_without_kazoe"]
 
 [[case]]
 key = "points.kazoe_yakuman"
 value = "false"
-tests = ["mj-core::yaku::tests::kazoe_yakuman_true_and_false"]
+tests = ["mj-core::yaku::tests::kazoe_yakuman_true_and_false", "mj-core::thirteen_han_is_counted_as_han_with_or_without_kazoe"]
 
 [[case]]
 key = "points.min_han"
@@ -435,27 +435,27 @@ tests = ["mj-core::multi_ron_deposit_upstream_and_split"]
 [[case]]
 key = "riichi.min_points"
 value = "*"
-tests = ["mj-core::riichi_min_points"]
+tests = ["mj-core::riichi_min_points", "mj-core::zero_points_can_riichi_but_not_in_furiten"]
 
 [[case]]
 key = "riichi.requires_draw"
 value = "true"
-tests = ["mj-core::riichi_requires_draw_true_and_false"]
+tests = ["mj-core::riichi_requires_draw_true_and_false", "mj-core::riichi_on_the_last_draw"]
 
 [[case]]
 key = "riichi.requires_draw"
 value = "false"
-tests = ["mj-core::riichi_requires_draw_true_and_false"]
+tests = ["mj-core::riichi_requires_draw_true_and_false", "mj-core::riichi_on_the_last_draw"]
 
 [[case]]
 key = "riichi.furiten_riichi"
 value = "true"
-tests = ["mj-core::riichi_furiten_riichi_true_and_false"]
+tests = ["mj-core::riichi_furiten_riichi_true_and_false", "mj-core::zero_points_can_riichi_but_not_in_furiten"]
 
 [[case]]
 key = "riichi.furiten_riichi"
 value = "false"
-tests = ["mj-core::riichi_furiten_riichi_true_and_false"]
+tests = ["mj-core::riichi_furiten_riichi_true_and_false", "mj-core::zero_points_can_riichi_but_not_in_furiten"]
 
 [[case]]
 key = "riichi.ankan_after_riichi"
@@ -635,7 +635,7 @@ tests = ["mj-core::yaku::tests::north_as_meld_otakaze_and_yakuhai"]
 [[case]]
 key = "kita.north_as_meld"
 value = "yakuhai"
-tests = ["mj-core::yaku::tests::north_as_meld_otakaze_and_yakuhai"]
+tests = ["mj-core::yaku::tests::north_as_meld_otakaze_and_yakuhai", "mj-core::north_triplet_is_yakuhai_for_every_seat"]
 
 [[case]]
 key = "kita.dora_per_kita"
@@ -755,12 +755,12 @@ tests = ["mj-core::chiitoi_with_quads_follows_the_key", "mj-core::four_7m_make_t
 [[case]]
 key = "yakuman.composite"
 value = "true"
-tests = ["mj-core::yaku::tests::yakuman_composite_and_double_special"]
+tests = ["mj-core::yaku::tests::yakuman_composite_and_double_special", "mj-core::yakuman_do_not_add_up_and_suuankou_with_another_is_40"]
 
 [[case]]
 key = "yakuman.composite"
 value = "false"
-tests = ["mj-core::yaku::tests::yakuman_composite_and_double_special"]
+tests = ["mj-core::yaku::tests::yakuman_composite_and_double_special", "mj-core::yakuman_do_not_add_up_and_suuankou_with_another_is_40"]
 
 [[case]]
 key = "yakuman.double_special"
@@ -785,7 +785,7 @@ tests = ["mj-core::pao_daisuushii"]
 [[case]]
 key = "yakuman.pao"
 value = "suukantsu"
-tests = ["mj-core::pao_suukantsu"]
+tests = ["mj-core::pao_suukantsu", "mj-core::suukantsu_is_paid_by_the_feeder"]
 
 [[case]]
 key = "yakuman.pao_ron_split"

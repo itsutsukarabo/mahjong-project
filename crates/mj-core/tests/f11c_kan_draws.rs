@@ -281,7 +281,9 @@ fn fever_selfplay_keeps_the_tiles_and_has_no_abortive_draw() {
     let nuki: Vec<TileKind> = rules.kita.tiles.iter().map(|t| t.kind()).collect();
     let marked = |v: &[Tile]| usize::from(v.iter().any(|t| t.variant() != Variant::Plain));
     let (mut pulls, mut kans, mut horas, mut marked_calls) = ([0usize; 3], 0, 0, 0);
-    for seed in 0..60u64 {
+    // フィーバーは 1 局戦（`table.length = "single"`、FEVER_RULES_PLAN §14.8 の 1）なので、1 対局が 1 局。
+    // 半荘で 60 対局だったときと数が揃うよう 300 対局回す（半荘 60 対局は和了 28・カン 270）
+    for seed in 0..300u64 {
         let mut g = Game::new(rules.clone(), WallSource::Seed(seed));
         let mut rng = ChaCha8Rng::seed_from_u64(seed ^ 0xf11c);
         let mut steps = 0;

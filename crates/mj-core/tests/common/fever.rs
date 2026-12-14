@@ -80,12 +80,28 @@ honba_ron = 0
 honba_tsumo_each = 0
 noten_penalty_total = 10
 scoring = 'han_linear'
+starting = 0
+returning = 0
+uma = [0, 0, 0]
+kazoe_yakuman = false
 ron_per_han = 2
 tsumo_each_per_han = 1
 one_han_promote_to = 10
 [yakuman]
 han_value = 40
 suuankou_han = 30
+composite = false
+pao = ['daisangen', 'daisuushii', 'suukantsu']
+[table]
+length = 'single'
+[riichi]
+min_points = 0
+furiten_riichi = false
+requires_draw = false
+[time]
+enabled = true
+per_action = 3.0
+reserve = 20.0
 [rake]
 mode = 'income_tens'
 min = 1
@@ -96,6 +112,7 @@ red_seven_han = 1
 rainbow_seven_han = 1
 [kita]
 tiles = ['1m', '3m', '5m']
+north_as_meld = 'yakuhai'
 ";
 
 pub fn fever_with(o: &str) -> Rules {
@@ -163,6 +180,7 @@ impl<'a> Setup<'a> {
         self.dora = t;
         self
     }
+    /// 持ち点はルールの `points.starting`（フィーバーは 0。立直は `riichi.min_points = 0` でできる、§14.8 の 2）
     pub fn kyoku(&self) -> Kyoku {
         let r = &self.rules;
         let mut pool = tile_multiset(&r.tiles);
@@ -227,7 +245,7 @@ impl<'a> Setup<'a> {
         let w = Wall::new(haipai, pile, dora, ura).with_rinshan(rinshan);
         Kyoku::new(
             Arc::new(r.clone()),
-            KyokuSetup::new(0, 0, 0, 0, 0, vec![35000; 3], w),
+            KyokuSetup::new(0, 0, 0, 0, 0, vec![r.points.starting; 3], w),
         )
     }
 }

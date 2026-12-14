@@ -314,12 +314,10 @@ fn engine_win_pays_rake_and_writes_han_linear_fields() {
         .unwrap();
     let rake = fever().rake.of_income(2 * each);
     assert_eq!(end.rake, Some(vec![rake, 0, 0]));
-    // 持ち点はレーキの後。合計の式：持ち点 ＋ 供託 ＋ レーキ ＝ 始めの合計
-    assert_eq!(
-        end.scores,
-        vec![35000 + 2 * each - rake, 35000 - each, 35000 - each]
-    );
-    assert_eq!(end.scores.iter().sum::<i32>() + rake, 3 * 35000);
+    // 持ち点はレーキの後。合計の式：持ち点 ＋ 供託 ＋ レーキ ＝ 始めの合計。
+    // フィーバーの持ち点は 0 から（`points.starting = 0`、§14.8 の 2）：受け取り 2 × 5 − レーキ 1 ＝ 9、払い −5・−5
+    assert_eq!(end.scores, vec![2 * each - rake, -each, -each]);
+    assert_eq!(end.scores.iter().sum::<i32>() + rake, 0);
 }
 
 #[test]
@@ -369,4 +367,74 @@ fn fever_fives_are_all_red_and_red_fives_are_validated() {
         e.contains("tiles.red_fives.m must be 0 with ones_sevens_fi_ba"),
         "{e}"
     );
+}
+
+/// 役満は複合しない（`yakuman.composite = false`、FS §3「ダブル役満以上は採用しない（上限 40）」、FEVER_RULES_PLAN §14.8 の 6）。
+/// 四暗刻だけで役満の手は 30 翻、四暗刻とほかの役満が重なれば 40 翻（「通常の四暗刻のみ例外として 30」、オーナー 2026-12-15 の (a)）。
+/// 役満を 1 つだけ残すとき、倍数が同じなら翻の大きい方（40）を残す
+#[test]
+fn yakuman_do_not_add_up_and_suuankou_with_another_is_40() {
+    let r = fever();
+    assert!(!r.yakuman.composite);
+    let one = |hand: &str, win: &str| {
+        let w = Win::new(&r, hand, win).tsumo().result();
+        (w.yaku.iter().map(|y| y.yaku).collect::<Vec<_>>(), w.base)
+    };
+    // 四暗刻だけ（8s・W のシャンポンの 8s をツモ）：30 翻
+    let suuankou = "2p 2p 2p 4p 4p 4p 6s 6s 6s 8s 8s 8s W W";
+    assert_eq!(one(suuankou, "8s"), (vec![Yaku::Suuankou], 30));
+    // 四暗刻単騎（W の単騎をツモ）：四暗刻（30）でない役満なので 40 翻
+    assert_eq!(one(suuankou, "W"), (vec![Yaku::SuuankouTanki], 40));
+    // 四暗刻 ＋ 字一色（F・C のシャンポンの F をツモ。小三元は役満でない）：字一色だけを残して 40 翻
+    let honors = "E E E S S S P P P F F F C C";
+    assert_eq!(one(honors, "F"), (vec![Yaku::Tsuuiisou], 40));
+    // 四暗刻 ＋ 大三元（4p・2p のシャンポンの 2p をツモ）：大三元だけを残して 40 翻
+    let sangen = "P P P F F F C C C 2p 2p 2p 4p 4p";
+    assert_eq!(one(sangen, "2p"), (vec![Yaku::Daisangen], 40));
+    // ほかのルール（天鳳三麻、`composite = true`）は今までどおり重なる：役満 2 つ ＝ 基本点 16000
+    let t = presets::tenhou_sanma();
+    for (hand, win, other) in [
+        (honors, "F", Yaku::Tsuuiisou),
+        (sangen, "2p", Yaku::Daisangen),
+    ] {
+        let w = Win::new(&t, hand, win).tsumo().result();
+        let mut y: Vec<_> = w.yaku.iter().map(|y| y.yaku).collect();
+        y.sort();
+        let mut want = vec![Yaku::Suuankou, other];
+        want.sort();
+        assert_eq!((y, w.yakuman, w.base), (want, 2, 16000), "{hand}");
+    }
+}
+
+/// 数え役満なし（`points.kazoe_yakuman = false`、§14.8 の 5）。`han_linear` は 13 翻以上でも翻の数のまま数え、
+/// 牌譜の `limit` は `none`（`yaku.rs` の `finish` は `han_linear` で数え役満を見る前に返す）。`kazoe_yakuman = true` でも同じ（実測）
+#[test]
+fn thirteen_han_is_counted_as_han_with_or_without_kazoe() {
+    // 1p〜9p の一気通貫 ＋ 2p 3p 4p ＋ 9p の雀頭、2p 3p に 4p のロン（両面）、立直、ドラ表示 3p（4p 2 枚）：
+    // 清一色 6 ＋ 一気通貫 2 ＋ 平和 1 ＋ 立直 1 ＋ ドラ 2 ＋ 赤 5（5pr）1 ＋ 赤 7（7pr）1 ＝ 14 翻 → ロン 14 × 2 ＝ 28 点
+    let hand = "1p 2p 3p 4p 5pr 6p 7pr 8p 9p 2p 3p 4p 9p 9p";
+    for kazoe in [false, true] {
+        let r = fever_with(&format!("[points]\nkazoe_yakuman = {kazoe}"));
+        let (w, d) = Win::new(&r, hand, "4p").riichi().dora("3p").points();
+        assert_eq!(
+            (w.han, w.base, w.limit, w.yakuman, w.kazoe),
+            (14, 14, Limit::None, 0, false),
+            "kazoe_yakuman = {kazoe}"
+        );
+        assert_eq!(d[1], 28, "kazoe_yakuman = {kazoe}");
+    }
+    assert!(!fever().points.kazoe_yakuman);
+}
+
+/// 北は共通の役牌（`kita.north_as_meld = "yakuhai"`、FS §2、§14.8 の 4）。フィーバーの抜きドラは 1m・3m・5m で、北は抜かない字牌。
+/// 南家の北の暗刻 ＋ 8s のシャンポンのロン：役牌（北）1 翻だけ → 10 翻に昇格 → 20 点。オタ風（天鳳三麻の値）なら役がない
+#[test]
+fn north_triplet_is_yakuhai_for_every_seat() {
+    let hand = "N N N 2p 3p 4p 2s 3s 4s 6s 6s 8s 8s 8s";
+    let (w, d) = Win::new(&fever(), hand, "8s").points();
+    assert_eq!(
+        w.yaku.iter().map(|y| y.yaku).collect::<Vec<_>>(),
+        vec![Yaku::YakuhaiNorth]
+    );
+    assert_eq!((w.han, d[1]), (1, 20));
 }
