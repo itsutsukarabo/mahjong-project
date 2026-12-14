@@ -7,6 +7,7 @@ import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { wasmSourcesPrint } from "./wasm-sources.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const run = (cmd, args) => execFileSync(cmd, args, { cwd: root, stdio: "inherit" });
@@ -30,6 +31,9 @@ const info = {
   // 作ったときにソースに未コミットの変更があったか
   dirty: (git(["status", "--porcelain", "--", ...WASM_SOURCES]) ?? "") !== "",
   built_at: new Date().toISOString(),
+  // 中身の指紋（wasm-sources.mjs：mj-wasm が使うクレートを全部たどる。上の WASM_SOURCES より広い：mj-bots・mj-features・rules/*.toml も）。
+  // replay の Playwright の前に今のソースと比べる（GAME_UI §8.5 S1-0c）
+  sources_print: wasmSourcesPrint(root),
 };
 writeFileSync(join(root, out, "build-info.json"), `${JSON.stringify(info, null, 2)}\n`);
 console.log(`build-info: sources ${info.sources_commit?.slice(0, 7) ?? "?"}${info.dirty ? " (dirty)" : ""}`);
