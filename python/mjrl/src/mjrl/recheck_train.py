@@ -83,6 +83,8 @@ def t_point(k: float, nu: int) -> float:
     n ＝ 8、k ＝ 3 なら正規の見込み 0.135% に対して 1.0%。この点を閾値にすると見込みどおり"""
     from math import erfc, exp, lgamma, log, pi, sqrt
 
+    if nu < 1:
+        return float("inf")  # 選びの回数が 1 回以下では SD が出ない（proven も通さない）
     a = 0.5 * erfc(k / sqrt(2))
     c = exp(lgamma((nu + 1) / 2) - lgamma(nu / 2) - 0.5 * log(nu * pi))
 
@@ -543,6 +545,27 @@ def center_now(logp: torch.Tensor, shift: torch.Tensor) -> torch.Tensor:
     with torch.no_grad():
         t = (logp.exp() + shift).clamp(min=0.0)
         return t / t.sum(-1, keepdim=True)
+
+
+def move_rows(rows, rt: dict, idx_all: torch.Tensor, update_idx: int, n_ppo: int = 4096) -> list[dict]:
+    """§11.5 の (A) の (c)：動きを測る行。recheck の判断の行（全部）と、この更新の PPO の行からでたらめに n_ppo 行（種は更新の番号）"""
+    g = torch.Generator().manual_seed(1_000_003 + int(update_idx))
+    pick = idx_all[torch.randperm(len(idx_all), generator=g)[:n_ppo].to(idx_all.device)]
+    return [rt["t"], {k: v[pick] for k, v in rows.t.items()}]
+
+
+def policy_logp(model, t: dict, bf16: bool, chunk: int = 512) -> torch.Tensor:
+    from .rollout import forward
+
+    n = len(next(iter(t.values())))
+    with torch.no_grad():
+        return torch.cat([torch.log_softmax(forward(model, {k: v[s : s + chunk] for k, v in t.items()}, bf16, critic=False).logits.float(), -1)
+                          for s in range(0, n, chunk)])
+
+
+def move_kl(lp0: torch.Tensor, lp1: torch.Tensor) -> float:
+    """行の平均の KL(π_前 ‖ π_後)（合法でない行動は 0）"""
+    return float((lp0.exp() * (lp0 - lp1)).nan_to_num(0.0, 0.0, 0.0).sum(-1).mean())
 
 
 def recheck_loss(model, rt: dict, bf16: bool) -> torch.Tensor:

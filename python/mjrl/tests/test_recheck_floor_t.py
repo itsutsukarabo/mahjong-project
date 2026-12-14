@@ -22,6 +22,7 @@ def test_t_points():
     assert t_point(3.0, 7) == pytest.approx(4.530, abs=2e-3)
     assert t_point(2.0, 7) == pytest.approx(2.429, abs=2e-3)
     assert t_point(3.0, 1000) == pytest.approx(3.0, abs=0.01)
+    assert t_point(3.0, 0) == float("inf"), "選びが 1 回では SD が出ないので通さない"
     rc = RecheckCfg(target_floor_se=3.0)
     assert floor_k(rc, 8) == 3.0
     assert floor_k(replace(rc, target_floor_t=True), 8) == pytest.approx(4.53, abs=2e-3)
