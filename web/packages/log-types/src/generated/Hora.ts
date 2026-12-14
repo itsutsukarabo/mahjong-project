@@ -7,4 +7,9 @@ export type Hora = { actor: number, target: number, pai: string, hand: HoraHand,
  * 点数の区分：`"none"`・`"mangan"`・`"haneman"`・`"baiman"`・`"sanbaiman"`・`"yakuman"`・`"kazoe_yakuman"`。
  * エンジンが点数を決めたときの区分（切り上げ満貫・数え役満のルールを反映）。省略は記録なし（LOG_FORMAT §4）
  */
-limit?: string, points: number, ura_indicators: Array<string>, pao?: number, deltas: Array<number>, scores: Array<number>, };
+limit?: string, points: number, ura_indicators: Array<string>, 
+/**
+ * アリスでめくった牌（めくった順）。アリスのあるルール（`rules.alice.enabled`）の立直の和了にだけ書く（めくれる牌がなければ空の列）。
+ * 段 F1-3 で足した（形式は 0.6 のまま。LOG_FORMAT §4 のフィーバーの注）
+ */
+alice_flipped?: Array<string>, pao?: number, deltas: Array<number>, scores: Array<number>, };

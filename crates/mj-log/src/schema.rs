@@ -287,6 +287,11 @@ pub struct Hora {
     pub limit: Option<String>,
     pub points: i32,
     pub ura_indicators: Vec<String>,
+    /// アリスでめくった牌（めくった順）。アリスのあるルール（`rules.alice.enabled`）の立直の和了にだけ書く（めくれる牌がなければ空の列）。
+    /// 段 F1-3 で足した（形式は 0.6 のまま。LOG_FORMAT §4 のフィーバーの注）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub alice_flipped: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub pao: Option<u8>,

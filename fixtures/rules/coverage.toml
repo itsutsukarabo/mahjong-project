@@ -870,12 +870,12 @@ tests = ["mj-core::chip_point_value"]
 [[case]]
 key = "alice.enabled"
 value = "false"
-tests = ["mj-core::tenhou_has_no_alice", "mj-core::alice_needs_fixed_rinshan_and_han_linear"]
+tests = ["mj-core::tenhou_has_no_alice", "mj-core::alice_needs_fixed_rinshan_and_han_linear", "mj-log::tenhou_logs_have_no_alice_field"]
 
 [[case]]
 key = "alice.enabled"
 value = "true"
-tests = ["mj-core::alice_needs_fixed_rinshan_and_han_linear", "mj-core::alice_runs_follow_the_mode_and_the_fall_count"]
+tests = ["mj-core::alice_needs_fixed_rinshan_and_han_linear", "mj-core::alice_runs_follow_the_mode_and_the_fall_count", "mj-core::alice_ron_adds_hits_and_writes_the_flipped_tiles", "mj-log::alice_logs_write_the_flipped_row_and_replay"]
 
 [[case]]
 key = "alice.mode_pocchi_ippatsu_tsumo"
@@ -931,6 +931,26 @@ tests = ["mj-core::alice_runs_follow_the_mode_and_the_fall_count", "mj-core::fal
 key = "alice.fall_start"
 value = "zero"
 tests = ["mj-core::alice_runs_follow_the_mode_and_the_fall_count", "mj-core::fall_start_counts_rainbows_in_ankan_and_the_win_tile"]
+
+[[case]]
+key = "points.ron_per_hit"
+value = "*"
+tests = ["mj-core::alice_ron_adds_hits_and_writes_the_flipped_tiles"]
+
+[[case]]
+key = "points.tsumo_each_per_hit"
+value = "*"
+tests = ["mj-core::ippatsu_tsumo_uses_pattern_b_and_each_pays_hits"]
+
+[[case]]
+key = "alice.hits_on_yakuman"
+value = "true"
+tests = ["mj-core::yakuman_hits_follow_the_key"]
+
+[[case]]
+key = "alice.hits_on_yakuman"
+value = "false"
+tests = ["mj-core::yakuman_hits_follow_the_key", "mj-core::tenhou_hora_has_no_alice"]
 
 [[case]]
 key = "log_visibility.ankan"

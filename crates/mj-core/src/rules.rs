@@ -173,6 +173,16 @@ pub struct PointRules {
     /// `han_linear` で翻の合計が 1 の和了を何翻として数えるか（0 なら昇格しない。フィーバーは 10、FS §3）。`fu_han` では使わない
     #[serde(default)]
     pub one_han_promote_to: u8,
+    /// 2026-12-14（段 F1-3。下も）：アリスの 1 ヒットあたりの点（ロン、放銃者が払う。FS §3）。`alice.enabled = false` では使わない
+    #[serde(default = "default_per_hit")]
+    pub ron_per_hit: u16,
+    /// アリスの 1 ヒットあたりの点（ツモ、支払う人それぞれ。FS §3）
+    #[serde(default = "default_per_hit")]
+    pub tsumo_each_per_hit: u16,
+}
+
+fn default_per_hit() -> u16 {
+    2
 }
 
 fn default_ron_per_han() -> u16 {
@@ -634,6 +644,10 @@ pub const ADDED_KEYS: &[(&str, &str)] = &[
     ("alice.mode_ippatsu_tsumo", "\"tulip_alice\""),
     ("alice.mode_other", "\"alice_alice\""),
     ("alice.fall_start", "\"rainbow_count\""),
+    // 段 F1-3 の 2 つ目の区切り（2026-12-14）：アリスの点
+    ("alice.hits_on_yakuman", "false"),
+    ("points.ron_per_hit", "2"),
+    ("points.tsumo_each_per_hit", "2"),
     // 持ち時間（D-168、2026-12-12）。3 つとも足す前の値なら、牌譜には `time` の区画も書かない
     ("time.enabled", "false"),
     ("time.per_action", "0.0"),
@@ -895,6 +909,8 @@ pub struct AliceRules {
     /// それ以外の立直の和了（ロン・一発でないツモ。パターン C）
     pub mode_other: AliceMode,
     pub fall_start: AliceFallStart,
+    /// 役満の和了にもヒットの点を足す（Q-A18 の A）。リーチのみの出和了は、ヒットがあれば役満でなくなる（FS §3）ので別
+    pub hits_on_yakuman: bool,
 }
 
 impl Default for AliceRules {
@@ -906,6 +922,7 @@ impl Default for AliceRules {
             mode_ippatsu_tsumo: AliceMode::TulipAlice,
             mode_other: AliceMode::AliceAlice,
             fall_start: AliceFallStart::RainbowCount,
+            hits_on_yakuman: false,
         }
     }
 }

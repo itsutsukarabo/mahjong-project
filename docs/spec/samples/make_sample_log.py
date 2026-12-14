@@ -73,6 +73,7 @@ ADDED_KEYS = [("calls.kan_on_haitei", False), ("kita.on_haitei", False), ("kita.
               ("draws.nagashi_value", "mangan"),
               ("alice.enabled", False), ("alice.mode_pocchi_ippatsu_tsumo", "tulip_tulip"), ("alice.mode_ippatsu_tsumo", "tulip_alice"),
               ("alice.mode_other", "alice_alice"), ("alice.fall_start", "rainbow_count"),
+              ("alice.hits_on_yakuman", False), ("points.ron_per_hit", 2), ("points.tsumo_each_per_hit", 2),
               # 持ち時間（D-168、2026-12-12）
               ("time.enabled", False), ("time.per_action", 0.0), ("time.reserve", 0.0)]
 

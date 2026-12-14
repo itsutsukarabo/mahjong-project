@@ -118,6 +118,9 @@ pub struct Hora {
     /// 和了の点数（本場・供託を除いた、和了者が受け取る手の値）
     pub points: i64,
     pub ura_indicators: Vec<Tile>,
+    /// 段 F1-3：アリスでめくった牌（めくった順）。アリスのあるルール（`alice.enabled`）の立直の和了だけ `Some`（めくれる牌がなければ空）。
+    /// 牌譜の `hora.alice_flipped`
+    pub alice_flipped: Option<Vec<Tile>>,
     /// 包（責任払い）の人
     pub pao: Option<u8>,
     pub deltas: Vec<i32>,

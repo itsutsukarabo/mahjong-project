@@ -445,6 +445,24 @@ pub const CATALOG: &[Item] = &[
         play: true,
     },
     Item {
+        key: "points.ron_per_hit",
+        title: "ロンのアリスの 1 ヒットあたりの点",
+        kind: int(0, 1000, "点"),
+        desc: "`alice.enabled = true` のときだけ使う。ロンの点 ＝ 翻 × `points.ron_per_han` ＋ ヒット × この点（放銃者が払う。FS §3）。フィーバーは 2。2026-12-14 に足した（段 F1-3）",
+        default: "2",
+        related: &["alice.enabled", "points.ron_per_han"],
+        play: true,
+    },
+    Item {
+        key: "points.tsumo_each_per_hit",
+        title: "ツモのアリスの 1 ヒットあたりの点（1 人分）",
+        kind: int(0, 1000, "点"),
+        desc: "`alice.enabled = true` のときだけ使う。ツモの点（支払う人それぞれ）＝ 翻 × `points.tsumo_each_per_han` ＋ ヒット × この点（FS §3）。フィーバーは 2。2026-12-14 に足した（段 F1-3）",
+        default: "2",
+        related: &["alice.enabled", "points.tsumo_each_per_han"],
+        play: true,
+    },
+    Item {
         key: "points.one_han_promote_to",
         title: "1 翻の昇格（han_linear）",
         kind: int(0, 40, "翻"),
@@ -1684,6 +1702,18 @@ pub const CATALOG: &[Item] = &[
         desc: "FS §4「アガリ時の手牌（抜きドラ含む）にある虹ドラの枚数からスタート」。暗槓の虹 7 も数える（Q-A25 の A）。フィーバーは `rainbow_count`。2026-12-14 に足した（段 F1-3）",
         default: "\"rainbow_count\"",
         related: &["alice.enabled"],
+        play: true,
+    },
+    Item {
+        key: "alice.hits_on_yakuman",
+        title: "役満の和了のアリスのヒット",
+        kind: b(
+            "役満の和了にもヒットの点を足す（例：立直した四暗刻単騎のロン 40 翻 × 2 ＋ 2 ヒット × 2 ＝ 84 点）",
+            "役満の和了にはヒットの点を足さない（めくりはする）",
+        ),
+        desc: "Q-A18。リーチのみの出和了（`yaku.riichi_only_ron_yakuman`）は、ヒットが 1 以上なら役満でなくなり立直 1 翻（昇格なし）になる（FS §3）ので、このキーに関係しない。フィーバーは `true`。2026-12-14 に足した（段 F1-3）。足す前の動作は `false`（アリスがない）",
+        default: "false",
+        related: &["alice.enabled", "yaku.riichi_only_ron_yakuman"],
         play: true,
     },
     // ---- I. log_visibility

@@ -76,6 +76,10 @@ fn hora_json(h: &Hora) -> Value {
         "yaku": yaku, "han": h.han, "fu": h.fu, "yakuman": h.yakuman, "limit": h.limit.as_str(), "points": h.points,
         "ura_indicators": tiles(&h.ura_indicators),
     });
+    // 段 F1-3：アリスのある和了だけ（アリスのないルールの牌譜は 1 バイトも変わらない）
+    if let Some(f) = &h.alice_flipped {
+        o["alice_flipped"] = tiles(f);
+    }
     if let Some(p) = h.pao {
         o["pao"] = json!(p);
     }

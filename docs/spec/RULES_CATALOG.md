@@ -9,7 +9,7 @@
 - テスト対応表：`fixtures/rules/coverage.toml`。下の「値」の行ごとに、その分岐を確かめるテストを対応付ける（数値の項目は1つ以上）
 - 「打ち方」：打ち方に効く項目（RL の観測のルール設定に入れる。D-042）。全項目に必須の印（`Item::play`）で、付け忘れはコンパイルエラーになる
 
-項目数：**154**、テスト対応表の行数（項目 × 値）：**276**
+項目数：**157**、テスト対応表の行数（項目 × 値）：**280**
 
 ## A. 対局の形（`table`）
 
@@ -48,6 +48,8 @@
 | `points.scoring` | 点数の方式<br>フィーバーは `han_linear`（FS §3：ロン 翻 × 2、ツモ 翻 × 1 を 2 人から。親の差なし、FA）。`han_linear` の牌譜の `hora.fu` は 0、`hora.limit` は `none` か `yakuman`。2026-12-14 に足した（段 F1-2）。足す前の動作は `fu_han` | 列挙 | `fu_han`：翻と符から基本点（満貫・跳満などの区切り）を出し、ロンは子 ×4・親 ×6、ツモは親 ×2・子 ×1 を 100 点単位に切り上げる<br>`han_linear`：点 ＝ 翻 × `points.ron_per_han`（ロン）／翻 × `points.tsumo_each_per_han`（ツモ、支払う人それぞれ）。符・親の差・切り上げ・区切りなし。役満は `yakuman.han_value` 翻（四暗刻は `yakuman.suuankou_han`） | `"fu_han"` | 効く | `points.ron_per_han`<br>`points.tsumo_each_per_han`<br>`points.one_han_promote_to`<br>`yakuman.han_value` |
 | `points.ron_per_han` | ロンの 1 翻あたりの点（han_linear）<br>`points.scoring = han_linear` のときだけ使う。フィーバーは 2。2026-12-14 に足した（段 F1-2） | 整数 | 0〜1000（点） | `2` | 効く | `points.scoring` |
 | `points.tsumo_each_per_han` | ツモの 1 翻あたりの点（han_linear、1 人分）<br>`points.scoring = han_linear` のときだけ使う。支払う人それぞれが払う（三麻は 2 人、`points.tsumo_payment` は使わない）。フィーバーは 1。2026-12-14 に足した（段 F1-2） | 整数 | 0〜1000（点） | `1` | 効く | `points.scoring` |
+| `points.ron_per_hit` | ロンのアリスの 1 ヒットあたりの点<br>`alice.enabled = true` のときだけ使う。ロンの点 ＝ 翻 × `points.ron_per_han` ＋ ヒット × この点（放銃者が払う。FS §3）。フィーバーは 2。2026-12-14 に足した（段 F1-3） | 整数 | 0〜1000（点） | `2` | 効く | `alice.enabled`<br>`points.ron_per_han` |
+| `points.tsumo_each_per_hit` | ツモのアリスの 1 ヒットあたりの点（1 人分）<br>`alice.enabled = true` のときだけ使う。ツモの点（支払う人それぞれ）＝ 翻 × `points.tsumo_each_per_han` ＋ ヒット × この点（FS §3）。フィーバーは 2。2026-12-14 に足した（段 F1-3） | 整数 | 0〜1000（点） | `2` | 効く | `alice.enabled`<br>`points.tsumo_each_per_han` |
 | `points.one_han_promote_to` | 1 翻の昇格（han_linear）<br>`han_linear` で翻の合計（ドラを含む）が 1 の和了を、この翻として数える（0 なら昇格しない）。リーチのみ（役が立直だけ）は昇格しない（FS §3）。フィーバーは 10。2026-12-14 に足した（段 F1-2）。足す前の動作は 0 | 整数 | 0〜40（翻） | `0` | 効く | `points.scoring`<br>`yaku.riichi_only_ron_yakuman` |
 
 ## C. 牌（`tiles`）
@@ -229,6 +231,7 @@
 | `alice.mode_ippatsu_tsumo` | 一発ツモのアリスの判定<br>パターン B（白ポッチ以外の一発ツモ。FS §4）。値の意味は `alice.mode_pocchi_ippatsu_tsumo`。フィーバーは `tulip_alice`。2026-12-14 に足した（段 F1-3） | 列挙 | `alice_alice`：ヒットはアリス（同じ牌）、アリスで外れたら転落カウント −1<br>`tulip_alice`：ヒットはチューリップ（同じ種類で ±1）、アリスで外れたら（チューリップでヒットしても）転落カウント −1<br>`tulip_tulip`：ヒットはチューリップ、チューリップで外れたときだけ転落カウント −1 | `"tulip_alice"` | 効く | `alice.enabled` |
 | `alice.mode_other` | そのほかの立直の和了のアリスの判定<br>パターン C（ロン・一発でないツモ。FS §4）。値の意味は `alice.mode_pocchi_ippatsu_tsumo`。フィーバーは `alice_alice`。2026-12-14 に足した（段 F1-3） | 列挙 | `alice_alice`：ヒットはアリス（同じ牌）、アリスで外れたら転落カウント −1<br>`tulip_alice`：ヒットはチューリップ（同じ種類で ±1）、アリスで外れたら（チューリップでヒットしても）転落カウント −1<br>`tulip_tulip`：ヒットはチューリップ、チューリップで外れたときだけ転落カウント −1 | `"alice_alice"` | 効く | `alice.enabled` |
 | `alice.fall_start` | 転落カウントの初期値<br>FS §4「アガリ時の手牌（抜きドラ含む）にある虹ドラの枚数からスタート」。暗槓の虹 7 も数える（Q-A25 の A）。フィーバーは `rainbow_count`。2026-12-14 に足した（段 F1-3） | 列挙 | `rainbow_count`：転落カウントの初期値は、和了した手牌（暗槓・抜きドラ・和了牌を含む）の虹 7 の枚数<br>`zero`：転落カウントの初期値は 0（1 度外れたら終わり） | `"rainbow_count"` | 効く | `alice.enabled` |
+| `alice.hits_on_yakuman` | 役満の和了のアリスのヒット<br>Q-A18。リーチのみの出和了（`yaku.riichi_only_ron_yakuman`）は、ヒットが 1 以上なら役満でなくなり立直 1 翻（昇格なし）になる（FS §3）ので、このキーに関係しない。フィーバーは `true`。2026-12-14 に足した（段 F1-3）。足す前の動作は `false`（アリスがない） | 真偽値 | `true`：役満の和了にもヒットの点を足す（例：立直した四暗刻単騎のロン 40 翻 × 2 ＋ 2 ヒット × 2 ＝ 84 点）<br>`false`：役満の和了にはヒットの点を足さない（めくりはする） | `false` | 効く | `alice.enabled`<br>`yaku.riichi_only_ron_yakuman` |
 
 ## I. 牌譜の公開範囲（`log_visibility`）
 

@@ -53,6 +53,7 @@ mode_pocchi_ippatsu_tsumo = 'tulip_tulip'
 mode_ippatsu_tsumo = 'tulip_alice'
 mode_other = 'alice_alice'
 fall_start = 'rainbow_count'
+hits_on_yakuman = true
 ";
 
 /// 牌（抜きドラの牌は、萬子の値と一緒に決める）

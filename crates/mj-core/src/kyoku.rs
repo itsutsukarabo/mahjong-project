@@ -910,6 +910,31 @@ impl Kyoku {
         chankan: bool,
         houtei: bool,
     ) -> Option<WinResult> {
+        self.evaluate_win_with(
+            &self.rules,
+            seat,
+            hand,
+            win,
+            tsumo,
+            rinshan,
+            chankan,
+            houtei,
+        )
+    }
+
+    /// [`Self::evaluate_win`] をルール `rules` で（アリスでヒットしたリーチのみの出和了を役満にしないとき。段 F1-3）
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_win_with(
+        &self,
+        rules: &Rules,
+        seat: u8,
+        hand: &KindCounts,
+        win: Tile,
+        tsumo: bool,
+        rinshan: bool,
+        chankan: bool,
+        houtei: bool,
+    ) -> Option<WinResult> {
         let p = &self.players[usize::from(seat)];
         let sets = p.sets();
         // 嶺上牌が最後のツモのときは `wall.haitei_on_last_rinshan`（D-171 の 8）
@@ -924,7 +949,7 @@ impl Kyoku {
         let dora = self.dora_kinds();
         let aka = p.aka_total() + u8::from(!tsumo && win.is_red());
         let w = WinInput {
-            rules: &self.rules,
+            rules,
             hand: *hand,
             win_tile: win.kind(),
             sets: &sets,
@@ -2014,6 +2039,18 @@ impl Kyoku {
             let r = self
                 .evaluate_win(w, &hand, tile, tsumo, rinshan, chankan, houtei)
                 .expect("hora was a legal choice");
+            // 段 F1-3：アリス（立直した人の和了。裏ドラは `evaluate_win` で開いた後）
+            let alice = self.alice_for(w, tile, tsumo);
+            let hits = alice.as_ref().map_or(0, |a| a.hits);
+            // リーチのみの出和了は、1 ヒットでもしたら役満にしない（立直 1 翻、昇格なし。FS §3）
+            let r = if hits > 0 && r.yaku.iter().any(|y| y.yaku == Yaku::RiichiOnly) {
+                let mut plain = (*rules).clone();
+                plain.yaku.riichi_only_ron_yakuman = false;
+                self.evaluate_win_with(&plain, w, &hand, tile, tsumo, rinshan, chankan, houtei)
+                    .expect("the same hand without riichi_only")
+            } else {
+                r
+            };
             // 積み棒と供託
             let split = rules.calls.multi_ron_deposit == MultiRonDeposit::Split;
             let honba_on = i == 0 || split;
@@ -2026,7 +2063,24 @@ impl Kyoku {
             };
             // 包
             let pao = self.pao_for(w, &r);
-            let (mut deltas, points) = self.hora_payment(w, loser, &r, pao, honba_on);
+            let (mut deltas, mut points) = self.hora_payment(w, loser, &r, pao, honba_on);
+            // アリスのヒットの点（FS §3：ロンは放銃者、ツモは支払う人それぞれ）。立直の手に包はない（包は鳴きの役満だけ）
+            if hits > 0 && (r.yakuman == 0 || rules.alice.hits_on_yakuman) {
+                debug_assert!(pao.is_none());
+                let hits = i64::from(hits);
+                let payers: Vec<(usize, i64)> = match loser {
+                    Some(l) => vec![(usize::from(l), hits * i64::from(rules.points.ron_per_hit))],
+                    None => (0..usize::from(self.n))
+                        .filter(|&s| s != usize::from(w))
+                        .map(|s| (s, hits * i64::from(rules.points.tsumo_each_per_hit)))
+                        .collect(),
+                };
+                for (s, a) in payers {
+                    deltas[s] -= a as i32;
+                    deltas[usize::from(w)] += a as i32;
+                    points += a;
+                }
+            }
             deltas[usize::from(w)] += stick_share as i32 * rules.points.riichi_deposit;
             for (s, d) in self.scores.iter_mut().zip(&deltas) {
                 *s += d;
@@ -2057,6 +2111,7 @@ impl Kyoku {
                 limit: r.limit,
                 points,
                 ura_indicators: ura,
+                alice_flipped: alice.map(|a| a.flipped),
                 pao: pao.map(|(s, _)| s),
                 deltas,
                 scores: self.scores.clone(),
@@ -2066,6 +2121,40 @@ impl Kyoku {
         self.kyotaku = 0;
         let (renchan, honba_next) = hora_continuation(winners.contains(&self.oya), self.honba);
         self.finish("hora", renchan, honba_next, true, false);
+    }
+
+    /// 段 F1-3：和了した人のアリス（`alice.enabled` で立直しているときだけ。ほかは `None`）。
+    /// 手牌は手の中の牌・和了牌・暗槓（Q-A25）・抜きドラ。めくる列はカンドラの表示牌の左の列から、まだツモっていない上段だけ（Q-A3・A6）。
+    /// 毎回同じ位置から（ダブロンも。Q-A5）
+    fn alice_for(&self, w: u8, tile: Tile, tsumo: bool) -> Option<crate::alice::AliceRun> {
+        let p = &self.players[usize::from(w)];
+        if !self.rules.alice.enabled || !self.fixed_rinshan() || p.riichi.is_none() {
+            return None;
+        }
+        let mut hand = p.tiles();
+        if !tsumo {
+            hand.push(tile);
+        }
+        for m in &p.melds {
+            hand.extend(m.tiles.iter().copied());
+        }
+        for k in TileKind::all() {
+            hand.extend(std::iter::repeat_n(
+                Tile::plain(k),
+                usize::from(p.nuki[k.index()]),
+            ));
+        }
+        let layout = crate::wall_layout::FixedRinshan {
+            pile_len: self.pile.len(),
+            rinshan_tiles: self.rinshan.len(),
+        };
+        // カンドラのために外した列の数（`back` は外すたびに 2 減る）
+        let columns = (self.pile.len() - self.back) / 2;
+        let row = crate::alice::row(&layout, &self.pile, self.front, columns);
+        let ippatsu = tsumo && p.ippatsu && self.rules.dora.ippatsu;
+        let pocchi = tsumo && tile.variant() == Variant::Pocchi;
+        let mode = crate::alice::mode_for(&self.rules.alice, tsumo, ippatsu, pocchi);
+        Some(crate::alice::run_with(&self.rules, mode, &row, &hand))
     }
 
     /// 包の人と、包の対象の役満の基本点

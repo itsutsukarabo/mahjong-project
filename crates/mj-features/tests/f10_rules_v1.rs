@@ -139,6 +139,10 @@ fn every_play_item_is_in_rules_or_rules_ext_but_not_both() {
         "alice.mode_other",
         "alice.fall_start",
         "alice.fall_start",
+        // 2026-12-14（段 F1-3 の 2 つ目）：役満のヒット（真偽）、1 ヒットあたりの点（ロン・ツモの 1 人分）
+        "alice.hits_on_yakuman",
+        "points.ron_per_hit",
+        "points.tsumo_each_per_hit",
     ]
     .iter()
     .map(|s| s.to_string())
@@ -208,6 +212,8 @@ fn presets_rules_section_is_unchanged_and_rules_ext_holds_the_added_keys() {
                     "alice.mode_other" | "alice.fall_start" if first => 1.0,
                     "points.ron_per_han" => 0.0002,
                     "points.tsumo_each_per_han" | "rake.min" => 0.0001,
+                    // 段 F1-3 の 2 つ目：1 ヒットあたりの点の既定 2（10000 で割る）
+                    "points.ron_per_hit" | "points.tsumo_each_per_hit" => 0.0002,
                     "rake.unit" => 0.001,
                     "rake.max" => 0.0004,
                     "yakuman.han_value" => 4.0,
