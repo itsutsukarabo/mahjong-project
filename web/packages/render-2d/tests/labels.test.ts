@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import type { Hora } from "@mj/log-types";
 import { YAKU_JA, limitName } from "../src/labels";
@@ -32,12 +35,23 @@ describe("YAKU_JA", () => {
   it("has the display names of the fever yaku (2026-12-14), and the old names stay", () => {
     expect({
       chiitoi_quads: YAKU_JA.chiitoi_quads, red_seven: YAKU_JA.red_seven, rainbow_seven: YAKU_JA.rainbow_seven, chiitoi_three_quads: YAKU_JA.chiitoi_three_quads,
-      sevens_doukou: YAKU_JA.sevens_doukou, daisharin: YAKU_JA.daisharin, manzu_honitsu: YAKU_JA.manzu_honitsu,
+      sevens_doukou: YAKU_JA.sevens_doukou, daisharin: YAKU_JA.daisharin, manzu_honitsu: YAKU_JA.manzu_honitsu, riichi_only: YAKU_JA.riichi_only,
     }).toEqual({
       chiitoi_quads: "七対子 4 枚使い", red_seven: "赤 7", rainbow_seven: "虹 7", chiitoi_three_quads: "4 枚使い 3 種の七対子",
-      sevens_doukou: "7 の三色同刻", daisharin: "大車輪", manzu_honitsu: "萬子のホンイツ",
+      sevens_doukou: "7 の三色同刻", daisharin: "大車輪", manzu_honitsu: "萬子のホンイツ", riichi_only: "リーチのみ",
     });
     expect([YAKU_JA.riichi, YAKU_JA.chiitoitsu, YAKU_JA.honitsu, YAKU_JA.kita, YAKU_JA.daisangen]).toEqual(["立直", "七対子", "混一色", "抜きドラ", "大三元"]);
     expect(Object.keys(YAKU_JA).length).toBe(new Set(Object.values(YAKU_JA)).size);
+  });
+});
+
+describe("YAKU_JA covers the engine", () => {
+  it("every yaku id of mj-core (Yaku::id in crates/mj-core/src/yaku.rs) has a display name", () => {
+    const rs = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..", "crates", "mj-core", "src", "yaku.rs"), "utf8");
+    const i = rs.indexOf("pub fn id(self)");
+    const body = rs.slice(i, rs.indexOf("\n    }\n", i));
+    const ids = [...body.matchAll(/=> "([a-z0-9_]+)"/g)].map((m) => m[1]!);
+    expect(ids.length).toBeGreaterThan(50);
+    expect(ids.filter((id) => !(id in YAKU_JA))).toEqual([]);
   });
 });

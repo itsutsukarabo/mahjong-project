@@ -74,6 +74,7 @@ export const YAKU_JA: Record<string, string> = {
   sevens_doukou: "7 の三色同刻",
   daisharin: "大車輪",
   manzu_honitsu: "萬子のホンイツ",
+  riichi_only: "リーチのみ",
 };
 
 /** ドラの類（結果の窓で、役と分けて翻数を出す） */
