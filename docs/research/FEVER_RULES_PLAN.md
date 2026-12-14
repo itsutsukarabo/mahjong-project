@@ -677,3 +677,16 @@ D-171 のとおり。考え方：抜き牌はなかった牌とみなし、補�
 - カタログ 154 項目、テスト対応表 276 / 276 行
 - 2 つ目の区切りでつなぐ所：和了の手牌（手の中の牌・和了牌・暗槓・抜きドラ）を局から集める、裏ドラの後に `row` → `run_with`、`columns` は外したカンドラの列の数（`wall.kan_dora_column_drawn = "kan_without_dora"` の槓は列を外さないので数えない）、点、リーチのみの降格、`hora` のめくった牌の欄
 
+### 13.7 2 つ目の区切りの結果（2026-12-14）
+- キー（ADDED_KEYS）：`alice.hits_on_yakuman`（既定 `false`＝足す前の動作、フィーバー `true`。Q-A18）、`points.ron_per_hit`・`points.tsumo_each_per_hit`（既定 2・2。数の既定はフィーバーの値、`alice.enabled = false` では使わない。`points.ron_per_han` と同じ扱い）
+- 局（`kyoku.rs` の `hora`・`alice_for`）：立直した人の和了で、`evaluate_win`（裏ドラ）の後に `alice::row`（ツモの数 `front`、外したカンドラの列 ＝（`pile` の長さ − `back`）÷ 2）→ `alice::run_with`。手牌は手の中の牌・和了牌・副露（立直した人は暗槓だけ）・抜きドラ。一発ツモは `p.ippatsu` かつ `dora.ippatsu`、白ポッチはツモった牌が白ポッチそのもの。ダブロンは 2 人とも同じ列
+- リーチのみの出和了：1 ヒット以上なら、`yaku.riichi_only_ron_yakuman = false` のルールで同じ手を評価し直す（7m の読み替えなどで立直 1 翻より高い読み方があればそれ）。立直 1 翻は 1 翻の昇格をしない（今の `linear_han`）
+- 点：ロン ＝ 放銃者がヒット × `ron_per_hit` を足して払う、ツモ ＝ 支払う人それぞれヒット × `tsumo_each_per_hit`。役満は `hits_on_yakuman` のときだけ。`hora.points` に含む。包は鳴きの役満だけで立直の手にはない（`debug_assert`）
+- 牌譜：`hora.alice_flipped`（めくった順の牌の列。アリスのあるルールの立直の和了だけ。めくれる牌がなければ空の列）。mj-core の `Hora.alice_flipped: Option<Vec<Tile>>`、mj-log の schema・writer、TS の型 `Hora.ts` を同じ commit で作り直した（D-159）。LOG_FORMAT は決まりどおり `hora` の欄の一覧・フィーバーの注・ADDED_KEYS の一覧に行を足しただけ
+- テスト：`crates/mj-core/tests/f13_alice_win.rs`（7 本：立直ロンのヒットの点と欄、1 ヒットあたりの点のキー〔ロン 5・ツモ 3〕、一発ツモのパターン B と判定のキー、リーチのみ 0 ヒット 80 点／1 ヒット 4 点〔立直 1 翻 2 ＋ 2〕、四暗刻単騎 86 点／`hits_on_yakuman = false` で 80 点、ダブロンで同じ牌を 2 人がめくりヒットは別々、立直していない和了は欄なし・河底の立直の和了は空の列）、`crates/mj-log/tests/f13_alice_log.rs`（3 本：アリスのあるルールの自己対戦 40 局で `validate_full`・`replay_strict` が通り、立直の和了 270 回すべてに欄があり立直でない和了 74 回にはない、空の列 10 回、欄の列は牌譜の山と位置から数えためくる列の先頭と同じ。列を書き換えると `replay_strict` が止める。天鳳三麻の牌譜には欄も `rules.alice` もない）
+- テストが働くこと（改変して戻した）：ヒットの点を足さない → 5 本、ロンの点をツモのキーで → 1 本、ツモの点をロンのキーで → 1 本、リーチのみを降格しない → 1 本、役満にいつも足す → 1 本、めくった牌を空にする → 5 本が落ちる
+- 今の卓が変わらないこと（実測）：各 1000 対局のイベントの `Debug` の指紋は、`Hora` に欄が 1 つ増えた分（`alice_flipped: None`）だけ変わる（天鳳三麻 `ff14c95e4441d764`）。その文字列を除いた指紋は区切り 4 と同じ（天鳳三麻 `7f3ab97c2c724b17`・判断 531,661・イベント 1,015,035、雀魂三麻 `4cb7a76fab2d5a5d`、四麻 `7ee73cce57e2f59d`）。牌譜は golden（sha256）が同じ。D-147 の A テストを含む Python 14 本
+- `rules_ext`：70 → 73 次元（`points.ron_per_hit`・`points.tsumo_each_per_hit` が 4・5 番目〔`points.tsumo_each_per_han` の後〕、`alice.hits_on_yakuman` が末尾）。今の卓の値は 0.0002・0.0002・0
+- カタログ 157 項目、テスト対応表 280 / 280 行
+- 残り（F1-4・F1-5）：白ポッチの和了牌とアリスを合わせて最大にする探索（Q-A8 の C）は白ポッチの自動ツモと一緒に F1-4。フィーバー中の連続の和了でも毎回同じ位置からめくる（Q-A5）のは F1-4 の局の流れのテストで。ヒット数・判定の種類の牌譜の欄、観測（めくって見えた牌）は F1-5
+
