@@ -24,6 +24,9 @@ interface Game {
   choices(): string[] | null;
   scale(): number;
   sent(): string[];
+  config(): { game_id: string } | null;
+  crashNow(message: string): void;
+  crashRecord(): unknown;
 }
 declare global {
   interface Window {
@@ -139,7 +142,7 @@ test("the window size and full screen: the whole 1920x1080 screen is scaled to f
     await fitted(w, h);
     got.push(`${w}x${h}`);
   }
-  // 最小の窓（1280×720、GAME_UI §9.22）：それより小さくしようとしても 1280×720 で止まる
+  // 最小の窓（実際の画素で 1280×720、GAME_UI §9.22。拡大なしなので DIP も 1280×720）：それより小さくしようとしても 1280×720 で止まる
   await bw.evaluate((b) => b.setContentSize(1000, 560));
   await fitted(1280, 720);
   expect(await bw.evaluate((b) => b.getContentSize())).toEqual([1280, 720]);
@@ -149,6 +152,34 @@ test("the window size and full screen: the whole 1920x1080 screen is scaled to f
   await page.locator('#table .slot[data-enabled="1"]').last().click();
   const dpr = await page.evaluate(() => devicePixelRatio);
   console.log(`windows ${got.join(", ")}; full screen ${sw}x${sh} at ${dpr}`);
+  await app.close();
+});
+
+test("a crash keeps its record in the app's crash folder without asking, and the rebuild tool rebuilds it (GAME_UI §9.23, plan A)", async () => {
+  const { app, page, errors } = await launch("autostart=1&seed=0x5&seat=0&botdelay=0&anim=0");
+  await page.waitForFunction(() => window.__game.choices() !== null);
+  await page.locator('#table .slot[data-enabled="1"]').last().click();
+  await page.waitForFunction(() => window.__game.choices() !== null);
+  await page.evaluate(() => window.__game.crashNow("the test says it broke here"));
+  await expect(page.locator("#crash")).toBeVisible();
+  await expect(page.locator("#crashSave")).toBeHidden();
+  const id = (await page.evaluate(() => window.__game.config()!.game_id))!;
+  await expect(page.locator("#crashSaved")).toContainText(`crash の中の mj-crash-${id}.json`);
+  const dir = await app.evaluate(({ app: a }) => a.getPath("userData"));
+  const file = join(dir, "crash", `mj-crash-${id}.json`);
+  await expect.poll(() => existsSync(file)).toBe(true);
+  await expect.poll(() => readFileSync(file, "utf8").length).toBeGreaterThan(100);
+  expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(await page.evaluate(() => window.__game.crashRecord()));
+  const opened = app.waitForEvent("window");
+  await page.locator("#crashRebuild").click();
+  const tool = await opened;
+  await tool.waitForLoadState();
+  expect(tool.url()).toBe("app://mj/rebuild.html");
+  await tool.locator("#stored").click();
+  await expect(tool.locator("#result")).toHaveAttribute("data-ok", "true", { timeout: 60_000 });
+  await expect(tool.locator("#check")).toContainText("通った");
+  console.log(`crash record ${file}; ${await tool.locator("#summary").textContent()} ${await tool.locator("#check").textContent()}`);
+  expect(errors.filter((e) => !e.startsWith("game stopped"))).toEqual([]);
   await app.close();
 });
 
@@ -187,7 +218,7 @@ test("'close the app' from the pause asks first: 'continue' keeps the game, 'clo
 // Windows の表示の拡大（125%・150%）のまね（GAME_UI §9.23）：--force-device-scale-factor。窓の大きさは DIP（CSS の px）で決まり、
 // 実際の画素は × 倍率。screenFit の矩形が計算と ±1px、牌を押せる、対戦の字が実際の画素で 12px 以上（§9.22）
 for (const factor of [1.25, 1.5]) {
-  test(`display scale ${factor * 100}%: the screen fits within 1px, a tile can be clicked, and the own text is at least 12 real px`, async () => {
+  test(`display scale ${factor * 100}%: the screen fits within 1px, a tile can be clicked, the own text is at least 12 real px, and the minimum window is 1280x720 real px`, async () => {
     const { app, page, errors } = await launch("autostart=1&seed=0x5&seat=0&botdelay=0&anim=0", [`--force-device-scale-factor=${factor}`]);
     expect(await page.evaluate(() => devicePixelRatio)).toBe(factor);
     expect(await page.evaluate(() => document.body.dataset.font)).toBe("true");
@@ -199,10 +230,12 @@ for (const factor of [1.25, 1.5]) {
     const sizes = ([[1280, 720], [1600, 900]] as const).filter(([w, h]) => w <= work.width && h + 40 <= work.height);
     expect(sizes.length).toBeGreaterThan(0);
     const report: string[] = [];
-    for (const [w0, h0] of sizes) {
-      await bw.evaluate((b, [x, y]) => b.setContentSize(x!, y!), [w0, h0]);
+    const check = async (w0: number, h0: number) => {
       // DIP と実際の画素の丸めで 1〜2 px ずれることがある（1.25 で 1280×722）。実際の窓の大きさで計算と比べる
-      await page.waitForFunction(([x, y]) => Math.abs(innerWidth - x!) <= 2 && Math.abs(innerHeight - y!) <= 2, [w0, h0]);
+      const gap = () => page.evaluate(([x, y]) => `${innerWidth}x${innerHeight} (want ${x}x${y})`, [w0, h0]);
+      await expect.poll(() => page.evaluate(([x, y]) => Math.max(Math.abs(innerWidth - x!), Math.abs(innerHeight - y!)), [w0, h0]), { message: `inner size at ${factor}` }).toBeLessThanOrEqual(2).catch(async (e: unknown) => {
+        throw new Error(`${String(e)}; got ${await gap()}`);
+      });
       await page.waitForTimeout(200);
       const [w, h] = (await page.evaluate(() => [innerWidth, innerHeight])) as [number, number];
       const k = Math.min(w / 1920, h / 1080);
@@ -231,13 +264,28 @@ for (const factor of [1.25, 1.5]) {
       });
       expect(small, `${w}x${h}`).toEqual([]);
       report.push(`${w}x${h} (scale ${k.toFixed(3)}, real ${Math.round(w * factor)}x${Math.round(h * factor)})`);
+      return [w, h] as const;
+    };
+    for (const [w0, h0] of sizes) {
+      await bw.evaluate((b, [x, y]) => b.setContentSize(x!, y!), [w0, h0]);
+      await check(w0, h0);
     }
+    // 最小の窓（オーナーの決定 2026-12-14）：実際の画素で 1280×720（±2px）。拡大をかける前の大きさでは 1280/倍率 × 720/倍率。
+    // それより小さくしようとしても止まり、使える場所に枠ごと入る
+    await bw.evaluate((b) => b.setContentSize(300, 200));
+    const [mw, mh] = await check(Math.ceil(1280 / factor - 1e-9), Math.ceil(720 / factor - 1e-9));
+    expect(Math.abs(mw * factor - 1280), `real width ${mw * factor}`).toBeLessThanOrEqual(2);
+    expect(Math.abs(mh * factor - 720), `real height ${mh * factor}`).toBeLessThanOrEqual(2);
+    const outer = await bw.evaluate((b) => b.getSize());
+    expect(outer[0]!).toBeLessThanOrEqual(work.width);
+    expect(outer[1]!).toBeLessThanOrEqual(work.height);
+    report.push(`minimum window ${outer[0]}x${outer[1]} DIP`);
     // 牌を押す：打牌が送られて、次の人の番が来る
     const before = await page.evaluate(() => window.__game.sent().length);
     await page.locator('#table .slot[data-enabled="1"]').last().click();
     await page.waitForFunction((n) => window.__game.sent().length > n, before);
     await page.waitForFunction(() => window.__game.over() || window.__game.choices() !== null);
-    await page.screenshot({ path: join(here, "test-results", `scale-${factor * 100}.png`) });
+    await page.screenshot({ path: join(here, "test-results", `scale-${factor * 100}-min.png`) });
     console.log(`scale ${factor}: ${report.join(", ")}; work area ${work.width}x${work.height}`);
     expect(errors).toEqual([]);
     await app.close();

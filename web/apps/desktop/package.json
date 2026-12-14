@@ -9,7 +9,7 @@
     "start": "electron .",
     "pack": "node scripts/pack.mjs",
     "e2e": "playwright test",
-    "test": "vitest run tests/files.test.ts",
+    "test": "vitest run tests/files.test.ts tests/window-size.test.ts",
     "typecheck": "tsc -p ."
   },
   "devDependencies": {
