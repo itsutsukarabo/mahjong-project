@@ -104,21 +104,22 @@ def test_s3d1r_differs_from_s3d1_only_in_seed_and_length():
 
 
 def test_s3d2c_differs_from_s3d2b_only_in_the_center_and_the_t_point():
-    """本 2 のやり直しの形（§11.5 の (A)(B)、オーナー 2026-12-14）。coef は仮（s3d2b と同じ値のまま）"""
+    """本 2 のやり直しの形（§11.5 の (A)(B)、オーナー 2026-12-14）。coef は仮（s3d2b と同じ値のまま）。動きの見張り（log_move_kl）は学習を変えない"""
     d = diff("s3d2b", "s3d2c")
     assert d.pop("name") == ("s3d2b", "s3d2c")
     d.pop("purpose")
-    assert d == {"recheck.target_center": (None, "now"), "recheck.target_floor_t": (None, True)}
+    assert d == {"recheck.target_center": (None, "now"), "recheck.target_floor_t": (None, True), "recheck.log_move_kl": (None, True)}
     d = diff("s3d1", "s3d2c")
     d.pop("name"), d.pop("purpose")
     assert d == {"recheck.spread": (None, True), "recheck.rows_per_minibatch": (None, 32), "recheck.coef": (None, 0.2),
                  "recheck.target_floor": (None, 0.05), "recheck.target_floor_se": (None, 3.0), "recheck.target_form": (None, "shrink_linear"),
                  "recheck.target_floor_split": (None, True), "recheck.weight_once": (None, True), "recheck.target_center": (None, "now"),
-                 "recheck.target_floor_t": (None, True)}
+                 "recheck.target_floor_t": (None, True), "recheck.log_move_kl": (None, True)}
     d = diff("s3d2", "s3d2c")
     d.pop("name"), d.pop("purpose")
     assert d == {"recheck.target_form": (None, "shrink_linear"), "recheck.target_floor_split": (None, True), "recheck.weight_once": (None, True),
-                 "recheck.target_floor_se": (2.0, 3.0), "recheck.target_center": (None, "now"), "recheck.target_floor_t": (None, True)}
+                 "recheck.target_floor_se": (2.0, 3.0), "recheck.target_center": (None, "now"), "recheck.target_floor_t": (None, True),
+                 "recheck.log_move_kl": (None, True)}
     r = load(CONFIGS / "s3d2c.toml").recheck
     assert (r.target_center, r.target_floor_t, r.weight_once) == ("now", True, True), "(iv) は weight_once と必ず一緒"
     assert "仮" in (CONFIGS / "s3d2c.toml").read_text(encoding="utf-8"), "coef が仮であることをファイルに書く"

@@ -163,6 +163,13 @@ def update(
     stopped_epoch = p.epochs
     # D-117：学ぶ前の損失（この更新で初めて見る行）。結果の予測はこの回にためた行（pred_new）で
     heads_pre = _heads_check(model, rows, idx_all, ret_t, pred_new, num_players, p, update_idx) if p.heads_check_rows else {}
+    # §11.5 の (A) の (c)（recheck.log_move_kl）：この更新で、recheck の判断の行と PPO の行の方策がどれだけ動いたか（学ぶ前と後の KL）を記録する
+    move = None
+    if recheck is not None and cfg.recheck.log_move_kl:
+        from .recheck_train import move_rows, policy_logp
+
+        move = move_rows(rows, recheck, idx_all, update_idx)
+        move = (move, [policy_logp(model, t, p.bf16) for t in move])
     model.train()
     for epoch in range(p.epochs):
         kls = []
@@ -402,6 +409,13 @@ def update(
         heads_post = _heads_check(model, rows, idx_all, ret_t, pred_new, num_players, p, update_idx)
         out |= flat("fresh", heads_pre) | flat("post", heads_post)
     out |= {"nonfinite_skipped": skipped, "lr": lr, "ent_coef": ent_coef, "epochs_run": stopped_epoch, "minibatches": count, "train_rows": len(idx_all), "grad_share_minibatches": gcount}
+    if move is not None:
+        from .recheck_train import move_kl, policy_logp
+
+        k_rc, k_ppo = (move_kl(lp0, policy_logp(model, t, p.bf16)) for t, lp0 in zip(*move))
+        out["recheck_move_kl"] = k_rc
+        out["ppo_rows_move_kl"] = k_ppo
+        out["recheck_move_kl_ratio"] = k_rc / k_ppo if k_ppo > 0 else None
     return out
 
 

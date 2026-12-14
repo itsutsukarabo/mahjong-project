@@ -350,6 +350,9 @@ class RecheckCfg:
     # （勾配を流さない写し）に、作った時点に決めた動き（目標 − π_old、和 0）を足し、0 未満を 0 にして和 1 に戻す（recheck_train.center_now）。
     # 勾配は「− 重み × 動き」で π_θ によらず、π_old へ引き戻す分（錨）がない
     target_center: str = "old"
+    # §11.5 の (A) の (c)（オーナー 2026-12-14）：更新ごとに、recheck の判断の行と PPO の行（4,096 行）の方策の動き（学ぶ前と後の KL）と、その比を
+    # stats の train.recheck_move_kl・ppo_rows_move_kl・recheck_move_kl_ratio に記録する（見張りだけで、学習は変えない）。False なら測らない
+    log_move_kl: bool = False
     # 抜き取りの偏りの補正の重み 1/q の上限（平均 1 に割り直す前）
     weight_cap: float = 20.0
     # 損失の係数（KL(π_target ‖ π_θ)）

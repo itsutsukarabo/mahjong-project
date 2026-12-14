@@ -1,5 +1,5 @@
 # s3d2c（本 2 のやり直しの形、オーナーの決定 2026-12-14、STAGE3_PLAN §11.5 の (A)(B)）：s3d1 と recheck の学び方だけが違う（テスト test_s3d_configs）。
-# s3d2b との違いは、目標の中心を学ぶときの方策にすること（target_center = "now"、錨をなくす）と、案 B の選びの閾値を t 分布の点にすること（target_floor_t）だけ。
+# s3d2b との違いは、目標の中心を学ぶときの方策にすること（target_center = "now"、錨をなくす）と、案 B の選びの閾値を t 分布の点にすること（target_floor_t）と、動きの見張り（log_move_kl、学習は変えない）だけ。
 # ★ recheck.coef はまだ決まっていない仮の値（s3d2b と同じ 0.2）。オーナーが §11.5 の強さの決め方の数を見てから決める。それまで回さない
 name = "s3d2c"
 purpose = """
@@ -124,6 +124,8 @@ weight_once = true
 target_center = "now"
 # §11.5 の (B)：案 B の選びの閾値 3 SE を、同じ片側の割合の t 分布（自由度 7）の点 4.53 に（8 回から SD を見積もる分。どの判断にも同じ）
 target_floor_t = true
+# §11.5 の (A) の (c)：更新ごとに recheck の判断の行と PPO の行の方策の動き（KL）とその比を記録する（見張りだけ。止める値は s3d1・s3d1r の差を見てから決める）
+log_move_kl = true
 # D-099・D-106（s1a6 と同じ）。D-123：繰り返しは作業 22 の 1 の実測で決める
 enabled = true
 frac = 0.001
