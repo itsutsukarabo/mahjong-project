@@ -75,6 +75,15 @@ pub struct TableView {
     pub junme: u32,
     pub seats: Vec<SeatView>,
     pub result: Option<ResultView>,
+    /// この局のここまでの和了（起きた順）。フィーバーは和了の後も局が続き、流局で終わることもあるので、`result` とは別に積む。
+    /// フィーバーのあるルール（`rules.fever` に発動の条件がある）の卓にだけある（和了の前は空の列）。画面は欄の有無でフィーバーの卓かを見分ける（GAME_UI §10.1.6）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub horas_in_kyoku: Option<Vec<schema::Hora>>,
+    /// 局の終わりのレーキ（席ごとの引いた点、`kyoku_end.rake`）。`kyoku_end` の後の卓にだけある。`seats` の点は引いた後
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub rake: Option<Vec<i32>>,
 }
 
 /// 局の見出し（局の一覧）
@@ -269,6 +278,8 @@ impl Replay {
         let mut pending_riichi: Option<u8> = None;
         let mut last_discard: Option<(usize, usize)> = None;
         let mut result: Option<ResultView> = None;
+        let mut horas_in_kyoku = self.rules.fever.enabled().then(Vec::new);
+        let mut rake = None;
         let mut out = Vec::with_capacity(events.len());
         // ツモった牌を手に入れる（打牌・槓・北抜きの前）
         fn merge_drawn(s: &mut SeatView) {
@@ -413,6 +424,9 @@ impl Replay {
                         })
                         .horas
                         .push(h.clone());
+                    if let Some(v) = horas_in_kyoku.as_mut() {
+                        v.push(h.clone());
+                    }
                     actor = Some(h.actor);
                 }
                 Body::Ryukyoku(r) => {
@@ -438,6 +452,7 @@ impl Replay {
                     }
                     kyotaku = k.kyotaku;
                     honba = ks.honba;
+                    rake = k.rake.clone();
                 }
                 Body::GameStart(_) | Body::GameEnd(_) => {
                     return Err(ctx("game event inside a kyoku".into()));
@@ -458,6 +473,8 @@ impl Replay {
                 junme: normal_draws.saturating_sub(1) / n as u32 + 1,
                 seats: seats.clone(),
                 result: result.clone(),
+                horas_in_kyoku: horas_in_kyoku.clone(),
+                rake: rake.clone(),
             });
         }
         Ok(out)

@@ -1256,8 +1256,8 @@ interface Anchors {
 | `SeatFever` | `wins` | `u32` | このフィーバーでの和了の数（局が続く間の積み） | `hora`（`continues`） |
 | `SeatFever` | `points` | `i32` | このフィーバーでの和了の点の合計 | `hora.points` の積み |
 | `SeatView` | `tsumogiri_only` | `bool` | 今その席はツモ切りしかできない（ほかの人のフィーバー中） | 局の状態（F1-4 の決まり）。牌譜から決まらなければ、F1-4 の欄で持つ |
-| `TableView` | `horas_in_kyoku` | `Vec<schema::Hora>` | この局の中でここまでの和了（フィーバーで局が続くので、`result` の 1 つだけでは足りない） | `hora` の積み |
-| `TableView` | `rake` | `Option<Vec<i32>>` | 局の終わりのレーキ（席ごとの引いた点。局の終わり以外は None） | `kyoku_end.rake` |
+| `TableView` | `horas_in_kyoku`（**入った**、2026-12-16） | `Option<Vec<schema::Hora>>`（TS は省ける欄） | この局の中でここまでの和了、起きた順（フィーバーで局が続くので、`result` の 1 つだけでは足りない。和了の後に流局で終わっても残る）。フィーバーのあるルールの卓にだけある（和了の前は空の列）。天鳳三麻の卓には欄がない | `hora` の積み |
+| `TableView` | `rake`（**入った**、2026-12-16） | `Option<Vec<i32>>`（TS は省ける欄） | 局の終わりのレーキ（席ごとの引いた点。`kyoku_end` の後の卓にだけある） | `kyoku_end.rake` |
 | `schema::Hora`（牌譜の欄。F1-5 の予定：FEVER_RULES_PLAN §13.7 の「残り」） | `alice_hits`・`alice_mode` | `Option<u32>`・`Option<String>` | アリスのヒット数・判定の種類（パターン A・B・C）。結果の窓の「ヒット M × b 点」に使う | `hora` |
 | `schema::Hora`（今ある） | `alice_flipped` | `Option<Vec<Tile>>` | めくった順の牌（§13.7。今ある） | `hora` |
 | `schema::Hora`（2026-12-15 に足した依頼。A1 で要ると分かった） | `alice_steps` | `Option<Vec<AliceStep>>`（`AliceStep { hits: u32, fall: bool }`、`alice_flipped` と同じ順・同じ数） | めくった 1 枚ごとの、足したヒットと転落カウントが減ったか。アリスの並び（§10.1.8）で 1 枚ごとに「+1」「転落」を出すのに使う。画面でヒット・転落を判定しないため（原則 1：判定はパターン A・B・C と手牌で決まる。FEVER_RULES_PLAN §13.2 の 4・5）。ない間は牌だけ並べ、見出しにヒットの合計を出す | `hora` |
