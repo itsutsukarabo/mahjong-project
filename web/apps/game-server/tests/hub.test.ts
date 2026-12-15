@@ -1,13 +1,14 @@
 // 受け口（src/hub.ts）：版が合うまで何も受けない、席は鍵で決まり受け口に結び付く、ほかの席の鍵・でたらめな鍵は同じ言葉で拒む、
 // 席の一覧に鍵は出ない、合言葉、拒み続けたら切る
+import { ONLINE_PROTOCOL } from "@mj/engine/online";
 import { describe, expect, it } from "vitest";
 import { Hub, type ServerMessage } from "../src/hub.ts";
-import { Budget, ONLINE_PROTOCOL } from "../src/messages.ts";
+import { Budget } from "../src/messages.ts";
 import { Rooms } from "../src/rooms.ts";
 
 const SEATS = [{ kind: "human" }, { kind: "human" }, { kind: "ai", model: null }];
 function setup(opts: { hostPassword?: string; maxRejects?: number; budget?: () => Budget } = {}) {
-  const hub = new Hub(new Rooms(() => 0), { hostPassword: opts.hostPassword ?? "", screen: "test", ...opts });
+  const hub = new Hub(new Rooms(() => 0), { hostPassword: opts.hostPassword ?? "", screen: "test", match: { engineGit: "test" }, ...opts });
   const open = () => {
     const got: ServerMessage[] = [];
     const closed: string[] = [];
@@ -72,9 +73,9 @@ describe("hub", () => {
     host.say({ type: "act", seat_key: "x".repeat(43), action: "5p", decision: 0 });
     expect(other).toEqual({ type: "rejected", message: "not your seat" });
     expect(host.last()).toEqual(other);
-    // 自分の鍵なら、鍵の確かめは通る（局はまだつないでいない）
+    // 自分の鍵なら、鍵の確かめは通る（対局はまだ始まっていない）
     host.say({ type: "act", seat_key: created.seat_key, action: "5p", decision: 0 });
-    expect(host.last()).toEqual({ type: "rejected", message: "the game is not ready yet (O1)" });
+    expect(host.last()).toEqual({ type: "rejected", message: "the game has not started" });
   });
   it("refuses a second room or seat on the same connection, and a full room", () => {
     const { host, friend, created, open } = room();

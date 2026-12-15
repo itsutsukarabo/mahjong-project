@@ -30,8 +30,9 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   // 環境変数が先（サーバーの上で .env を置かずに渡せる）
   const get = (k: string) => env[k] ?? file[k] ?? "";
   const host = get("MJ_GS_HOST") || "127.0.0.1";
+  // 0 は空いている番号（テスト用。番号は起動の行に出る）
   const port = Number(get("MJ_GS_PORT") || 8800);
-  if (!Number.isInteger(port) || port <= 0 || port > 65535) throw new Error(`MJ_GS_PORT ${get("MJ_GS_PORT")} is not a port`);
+  if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error(`MJ_GS_PORT ${get("MJ_GS_PORT")} is not a port`);
   const hostPassword = get("MJ_GS_HOST_PASSWORD");
   if (!LOOPBACK.has(host) && hostPassword.length < 16) throw new Error(`MJ_GS_HOST is ${host} (not this PC only): set MJ_GS_HOST_PASSWORD (16 characters or more) so that only the host can create rooms`);
   const idle = Number(get("MJ_GS_ROOM_IDLE_MIN") || 30);

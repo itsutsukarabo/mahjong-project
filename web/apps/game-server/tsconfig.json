@@ -1,5 +1,5 @@
 {
   "extends": "../../tsconfig.base.json",
-  "compilerOptions": { "types": ["node"], "allowImportingTsExtensions": true, "erasableSyntaxOnly": true },
-  "include": ["src", "tests", "vitest.config.ts"]
+  "compilerOptions": { "types": ["node"], "allowImportingTsExtensions": true, "resolveJsonModule": true },
+  "include": ["../../packages/engine/src/assets.d.ts", "src", "tests", "vite.config.ts", "vitest.config.ts"]
 }

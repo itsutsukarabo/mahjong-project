@@ -1,35 +1,54 @@
 // 画面 → サーバーの中身を確かめる（GAME_UI §10.2.4・§10.2.8・§10.2.11）。画面から来るものは全部疑う：
 // 大きさ・形・欄の名前と型を決まりどおりに見て、知らない種類・知らない欄は拒む。どの席の人かは席の鍵で決め（rooms.ts）、
-// 行動は「今その席に判断があるか・判断の番号が今のものか・選択肢にあるか」を見る（checkAct）。
+// 行動は「今その席に判断があるか」（match.ts）・「判断の番号が今のものか・選択肢にあるか」（@mj/engine の runTable とエンジン）を見る。
 // サーバーでは受けない種類：selfplay・rebuild・verify_model（GAME_UI §9.24。手元の Worker だけのもの）
-import type { Length, SeatSpec } from "./rooms.ts";
+import type { Length, SeatSpec, TimeSetting } from "./rooms.ts";
 
 /** 1 つの中身の大きさの上限（バイト） */
 export const MESSAGE_MAX_BYTES = 4096;
-/** やり取りの版（GAME_PROTOCOL の版。オンラインの口を足す第 12 版で上げる。画面の版と違えば画面は始めずに止める：GAME_UI §10.2.6） */
-export const ONLINE_PROTOCOL = 12;
+
+/** 画面の側で測った時間（GAME_PROTOCOL §3。記録だけに使い、持ち時間には使わない） */
+interface Times {
+  screen_ms?: number;
+  mode_ms?: number;
+  by?: "human" | "auto";
+}
 
 export type ClientMessage =
   | { type: "hello"; protocol: number; screen: string }
-  | { type: "create"; length: Length; seats: SeatSpec[]; name: string; password?: string }
+  | { type: "create"; length: Length; seats: SeatSpec[]; name: string; password?: string; time?: TimeSetting | null }
   | { type: "join"; room: string; name: string }
   | { type: "resume"; room: string; seat_key: string }
-  | { type: "act"; seat_key: string; action: string; decision: number }
+  /** 主が始める（人の席が全部埋まってから） */
+  | { type: "start"; seat_key: string }
+  | ({ type: "act"; seat_key: string; action: string; decision: number } & Times)
+  | ({ type: "nuki"; seat_key: string; tiles: "all" | string[]; decision: number } & Times)
+  | { type: "shown"; seat_key: string; decision: number }
+  /** 全情報版の牌譜（終わってからだけ） */
+  | { type: "log"; seat_key: string }
   | { type: "next_kyoku"; seat_key: string };
 
 export type Parsed = { ok: true; msg: ClientMessage } | { ok: false; error: string };
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const str = (v: unknown, max: number) => typeof v === "string" && v.length >= 1 && v.length <= max;
+const ms = (v: unknown) => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 1e9;
 const int = (v: unknown) => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
 
-/** 種類ごとの欄（要る欄・省ける欄）。ここにない欄があれば拒む */
+/**
+ * 種類ごとの欄（要る欄・省ける欄）。ここにない欄があれば拒む。
+ * 待ちの範囲（pacing）はどの種類にもない：サーバーが決めて全員に同じものを使う（GAME_PROTOCOL §5.6）
+ */
 const FIELDS: Record<ClientMessage["type"], { need: string[]; may?: string[] }> = {
   hello: { need: ["protocol", "screen"] },
-  create: { need: ["length", "seats", "name"], may: ["password"] },
+  create: { need: ["length", "seats", "name"], may: ["password", "time"] },
   join: { need: ["room", "name"] },
   resume: { need: ["room", "seat_key"] },
-  act: { need: ["seat_key", "action", "decision"] },
+  start: { need: ["seat_key"] },
+  act: { need: ["seat_key", "action", "decision"], may: ["screen_ms", "mode_ms", "by"] },
+  nuki: { need: ["seat_key", "tiles", "decision"], may: ["screen_ms", "mode_ms", "by"] },
+  shown: { need: ["seat_key", "decision"] },
+  log: { need: ["seat_key"] },
   next_kyoku: { need: ["seat_key"] },
 };
 
@@ -64,6 +83,10 @@ export function parseClient(raw: string | Buffer): Parsed {
       }
       if (!str(v.name, 64)) return bad("name");
       if (v.password !== undefined && !str(v.password, 256)) return bad("password");
+      if (v.time !== undefined && v.time !== null) {
+        const t = v.time;
+        if (!isObj(t) || Object.keys(t).sort().join() !== "enabled,per_action,reserve" || typeof t.enabled !== "boolean" || !ms(t.per_action) || !ms(t.reserve)) return bad("time");
+      }
       break;
     case "join":
       if (!str(v.room, 32)) return bad("room");
@@ -74,30 +97,25 @@ export function parseClient(raw: string | Buffer): Parsed {
       if (!str(v.seat_key, 64)) return bad("seat_key");
       break;
     case "act":
+    case "nuki":
       if (!str(v.seat_key, 64)) return bad("seat_key");
-      if (!str(v.action, 64)) return bad("action");
+      if (v.type === "act" && !str(v.action, 64)) return bad("action");
+      if (v.type === "nuki" && v.tiles !== "all" && !(Array.isArray(v.tiles) && v.tiles.length >= 2 && v.tiles.length <= 14 && v.tiles.every((t) => str(t, 64)))) return bad("tiles");
+      if (!int(v.decision)) return bad("decision");
+      for (const k of ["screen_ms", "mode_ms"]) if (v[k] !== undefined && !ms(v[k])) return bad(k);
+      if (v.by !== undefined && v.by !== "human" && v.by !== "auto") return bad("by");
+      break;
+    case "shown":
+      if (!str(v.seat_key, 64)) return bad("seat_key");
       if (!int(v.decision)) return bad("decision");
       break;
+    case "start":
+    case "log":
     case "next_kyoku":
       if (!str(v.seat_key, 64)) return bad("seat_key");
       break;
   }
   return { ok: true, msg: v as unknown as ClientMessage };
-}
-
-/** その席が今答えるべき判断（ない席は undefined） */
-export interface Pending {
-  decision: number;
-  choices: string[];
-}
-
-/** 行動を受けてよいか。seat は席の鍵から決めた席（画面が言う席ではない）。null なら受けてよい */
-export function checkAct(pending: ReadonlyMap<number, Pending>, seat: number, msg: { action: string; decision: number }): string | null {
-  const p = pending.get(seat);
-  if (!p) return "no decision for this seat now";
-  if (msg.decision !== p.decision) return `decision ${msg.decision} is not the current one (${p.decision})`;
-  if (!p.choices.includes(msg.action)) return `${msg.action.slice(0, 40)} is not a choice now`;
-  return null;
 }
 
 /** 受け口ごとの数の上限（1 秒に rate 個まで、ためられるのは burst 個まで）。超えた分は拒み、続けば切る */

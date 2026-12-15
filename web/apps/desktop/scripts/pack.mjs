@@ -36,7 +36,7 @@ cpSync(join(here, "src"), join(res, "app", "src"), { recursive: true });
 const pkg = JSON.parse(readFileSync(join(here, "package.json"), "utf8"));
 writeFileSync(join(res, "app", "package.json"), JSON.stringify({ name: pkg.name, version: pkg.version, type: pkg.type, main: pkg.main }));
 // 画面：対戦と牌譜再生だけ（試験用の牌譜・見本のページ・モデルの写しは入れない）
-cpSync(dist, join(res, "web"), { recursive: true, filter: (p) => !/[\\/](models|fixtures)$|[\\/](fixed|melds|tiles|fever)\.html$/.test(p.slice(dist.length)) });
+cpSync(dist, join(res, "web"), { recursive: true, filter: (p) => !/[\\/](models|fixtures)$|[\\/](fixed|melds|tiles|fever|online)\.html$/.test(p.slice(dist.length)) });
 mkdirSync(join(res, "models"), { recursive: true });
 if (existsSync(join(models, "index.json"))) {
   const index = JSON.parse(readFileSync(join(models, "index.json"), "utf8"));

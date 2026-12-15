@@ -5,7 +5,8 @@
   "type": "module",
   "description": "オンライン対戦のサーバー（GAME_UI §10.2、段 O1〜）：Node ＋ mj-wasm。部屋・招待の符号・席の鍵、画面から来るものを全部確かめる。秘密は git に入れない（.env.example）",
   "scripts": {
-    "serve": "node src/main.ts",
+    "build": "vite build",
+    "serve": "vite build && node dist/main.js",
     "typecheck": "tsc -p .",
     "test": "vitest run",
     "bench": "node --expose-gc bench/bench.mjs"
@@ -18,6 +19,7 @@
     "@types/node": "24.19.4",
     "@types/ws": "8.18.1",
     "typescript": "5.9.3",
+    "vite": "7.3.8",
     "vitest": "3.2.7"
   }
 }

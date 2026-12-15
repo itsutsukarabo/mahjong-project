@@ -8,8 +8,8 @@ export default defineConfig({
   worker: { format: "es" },
   // melds.html：副露の晒し方の見本（テスト用。REPLAY_UI §2.4）。game.html：AI と打つ対戦モード（段 G1、GAME_UI・GAME_PROTOCOL）。
   // fixed.html：固定レイアウトの見本（テスト用。GAME_UI §9.10・§9.19）。rebuild.html：落ちたときの記録から牌譜を作り直す道具（GAME_UI §9.23）。
-  // fever.html：フィーバーの部品の見本（テスト用。GAME_UI §10.1.8）
-  build: { target: "es2022", rollupOptions: { input: { main: "index.html", melds: "melds.html", tiles: "tiles.html", game: "game.html", fixed: "fixed.html", rebuild: "rebuild.html", fever: "fever.html" } } },
+  // fever.html：フィーバーの部品の見本（テスト用。GAME_UI §10.1.8）。online.html：オンライン対戦の骨組み（テスト用。GAME_UI §10.2.12）
+  build: { target: "es2022", rollupOptions: { input: { main: "index.html", melds: "melds.html", tiles: "tiles.html", game: "game.html", fixed: "fixed.html", rebuild: "rebuild.html", fever: "fever.html", online: "online.html" } } },
   // dist が今のソースから作られたかの指紋（GAME_UI §8.5 S1-0b）。tests/global-setup.ts が Playwright の前に比べる
   plugins: [
     {

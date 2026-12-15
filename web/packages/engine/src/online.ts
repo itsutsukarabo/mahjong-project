@@ -1,0 +1,97 @@
+// オンライン対戦の、画面の側の受け口（GAME_PROTOCOL §5.6）。1 人の対局の GameClient（Worker）に当たるもので、サーバー（web/apps/game-server）と
+// WebSocket で話す。席の鍵はここが覚えて付けるので、画面は席の番号も鍵も送らない。待ちの範囲を送る口はない（サーバーが決める）
+import type { GameLength, GameMessage, TimeSetting } from "./game-protocol";
+import type { ReplyMeta } from "./game";
+
+/** やり取りの版（GAME_PROTOCOL の版）。サーバーと違えば始めない */
+export const ONLINE_PROTOCOL = 12;
+
+export type OnlineSeat = { kind: "human" } | { kind: "ai"; model?: string | null };
+/** 席の一覧（ほかの人に見せてよいものだけ） */
+export interface PublicSeat {
+  seat: number;
+  kind: "human" | "ai";
+  name: string | null;
+  connected: boolean;
+}
+
+/** サーバー → 画面 */
+export type OnlineMessage =
+  | { type: "hello"; protocol: number; screen: string }
+  | { type: "created"; room: string; seat: number; seat_key: string }
+  | { type: "joined"; room: string; seat: number; seat_key: string }
+  | { type: "seats"; seats: PublicSeat[] }
+  /** 対局が始まった。待ちの範囲・種・塩は入れない */
+  | { type: "started"; seat: number; length: GameLength }
+  | { type: "rejected"; message: string; action?: string }
+  | Extract<GameMessage, { type: "update" | "clock" | "log" | "error" }>;
+
+export class OnlineClient {
+  private readonly ws: WebSocket;
+  private key: string | null = null;
+  /** 自分の席（座るまで null） */
+  seat: number | null = null;
+  private readonly listeners: ((m: OnlineMessage) => void)[] = [];
+  /** サーバーの hello が届いたら解ける（切れたら断る） */
+  readonly ready: Promise<void>;
+
+  constructor(url: string, screen: string) {
+    this.ws = new WebSocket(url);
+    this.ready = new Promise((resolve, reject) => {
+      this.onMessage((m) => {
+        if (m.type === "hello") resolve();
+      });
+      this.ws.addEventListener("close", () => reject(new Error("the connection closed")));
+    });
+    this.ready.catch(() => {});
+    this.ws.addEventListener("open", () => this.send({ type: "hello", protocol: ONLINE_PROTOCOL, screen }));
+    this.ws.addEventListener("message", (ev) => {
+      const m = JSON.parse(String(ev.data)) as OnlineMessage;
+      if (m.type === "created" || m.type === "joined") [this.key, this.seat] = [m.seat_key, m.seat];
+      for (const l of [...this.listeners]) l(m);
+    });
+  }
+
+  onMessage(f: (m: OnlineMessage) => void): void {
+    this.listeners.push(f);
+  }
+  onClose(f: () => void): void {
+    this.ws.addEventListener("close", f);
+  }
+
+  private send(m: object): void {
+    this.ws.send(JSON.stringify(m));
+  }
+  /** 席の鍵を付けて送る（座る前は何もしない） */
+  private mine(m: object): void {
+    if (this.key !== null) this.send({ ...m, seat_key: this.key });
+  }
+
+  create(o: { length: GameLength; seats: OnlineSeat[]; name: string; password?: string; time?: TimeSetting | null }): void {
+    this.send({ type: "create", ...o });
+  }
+  join(room: string, name: string): void {
+    this.send({ type: "join", room, name });
+  }
+  start(): void {
+    this.mine({ type: "start" });
+  }
+  act(action: string, meta: ReplyMeta & { decision: number }): void {
+    this.mine({ type: "act", action, ...meta });
+  }
+  nuki(tiles: "all" | string[], meta: ReplyMeta & { decision: number }): void {
+    this.mine({ type: "nuki", tiles, ...meta });
+  }
+  shown(decision: number): void {
+    this.mine({ type: "shown", decision });
+  }
+  nextKyoku(): void {
+    this.mine({ type: "next_kyoku" });
+  }
+  log(): void {
+    this.mine({ type: "log" });
+  }
+  close(): void {
+    this.ws.close();
+  }
+}

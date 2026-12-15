@@ -4,19 +4,15 @@
 //   （ほかの席の鍵か、でたらめかは言い分けない）
 // - 画面が言う席の番号は受け取らない（欄がない：messages.ts）
 // - 送るのは、その席から見てよいものだけ。部屋の席の一覧は名前・人か AI か・つながっているかだけ（鍵は出さない）。
-//   局の行は、O1 の 1 段目で人の席が複数ある GameSession をつなぐときに、席視点版（redact の seat_view）だけを送る形で足す
+//   局の行は match.ts が、guard.ts の確かめを通ったものだけを、その席の受け口にだけ渡す
 import { createHash, timingSafeEqual } from "node:crypto";
-import { Budget, type ClientMessage, ONLINE_PROTOCOL, parseClient } from "./messages.ts";
+import { ONLINE_PROTOCOL, type OnlineMessage } from "@mj/engine/online";
+import { Match, type MatchOptions } from "./match.ts";
+import { Budget, type ClientMessage, parseClient } from "./messages.ts";
 import type { Room, Rooms } from "./rooms.ts";
 import { keyMatches } from "./secrets.ts";
 
-export type ServerMessage =
-  | { type: "hello"; protocol: number; screen: string }
-  | { type: "created"; room: string; seat: number; seat_key: string }
-  | { type: "joined"; room: string; seat: number; seat_key: string }
-  | { type: "seats"; seats: ReturnType<Rooms["publicSeats"]> }
-  | { type: "rejected"; message: string }
-  | { type: "error"; message: string; fatal?: boolean };
+export type ServerMessage = OnlineMessage;
 
 export interface HubOptions {
   /** 部屋を作れる合言葉（空なら誰でも） */
@@ -27,8 +23,10 @@ export interface HubOptions {
   budget?: () => Budget;
   /** 続けて拒んだら切る数 */
   maxRejects?: number;
+  match: MatchOptions;
 }
 
+const times = (m: { decision: number; screen_ms?: number; mode_ms?: number; by?: "human" | "auto" }) => ({ decision: m.decision, screen_ms: m.screen_ms, mode_ms: m.mode_ms, by: m.by });
 const sha = (s: string) => createHash("sha256").update(s, "utf8").digest();
 
 /** 受け口 1 本 */
@@ -78,7 +76,9 @@ export class Connection {
         if (this.room) return this.reject("already in a room");
         const pw = this.hub.opts.hostPassword;
         if (pw && !(typeof m.password === "string" && timingSafeEqual(sha(m.password), sha(pw)))) return this.reject("wrong password");
-        const r = rooms.create({ rules: "tenhou-sanma", length: m.length, seats: m.seats, name: m.name });
+        // 学習したモデルはまだサーバーで動かせない。黙って RuleBot にせず、断る
+        if (m.seats.some((s) => s.kind === "ai" && s.model != null)) return this.reject("models are not ready on the server yet");
+        const r = rooms.create({ rules: "tenhou-sanma", length: m.length, seats: m.seats, name: m.name, time: m.time ?? null });
         if (!r.ok) return this.reject(r.reason);
         this.bind(r.value.room, r.value.seat, r.value.seatKey);
         this.send({ type: "created", room: r.value.room.code, seat: r.value.seat, seat_key: r.value.seatKey });
@@ -97,11 +97,28 @@ export class Connection {
       case "resume":
         // 席の鍵で戻る（S2）は O2
         return this.reject("resume is not ready yet (O2)");
-      case "act":
-      case "next_kyoku": {
+      default: {
         if (!this.room || !this.seatKeyHash || !keyMatches(m.seat_key, this.seatKeyHash)) return this.reject("not your seat");
-        // 局を進めるのは O1 の 1 段目（人の席が複数ある GameSession）
-        return this.reject("the game is not ready yet (O1)");
+        if (m.type === "start") {
+          const why = this.hub.start(this);
+          return why ? this.reject(why) : undefined;
+        }
+        const match = this.hub.match(this.room);
+        if (!match) return this.reject("the game has not started");
+        switch (m.type) {
+          case "act":
+            return match.act(this.seat, m.action, times(m));
+          case "nuki":
+            return match.nuki(this.seat, m.tiles, times(m));
+          case "shown":
+            return match.shown(this.seat, m.decision);
+          case "next_kyoku":
+            return match.next(this.seat);
+          case "log": {
+            const text = match.log();
+            return text === null ? this.reject("the full log is given only after the game ends") : this.send({ type: "log", text });
+          }
+        }
       }
     }
   }
@@ -136,6 +153,7 @@ export class Connection {
 
 export class Hub {
   private bySeat = new Map<Room, Set<Connection>>();
+  private matches = new Map<Room, Match>();
   readonly rooms: Rooms;
   readonly opts: HubOptions;
   constructor(rooms: Rooms, opts: HubOptions) {
@@ -158,9 +176,49 @@ export class Hub {
     if (!c.room) return;
     const set = this.bySeat.get(c.room);
     set?.delete(c);
+    this.matches.get(c.room)?.leave(c.seat);
+    if (!set?.size) {
+      this.bySeat.delete(c.room);
+      this.matches.delete(c.room);
+      if (c.room.state !== "waiting") this.rooms.remove(c.room);
+    }
     const s = c.room.seats[c.seat];
     if (s?.kind === "human" && ![...(set ?? [])].some((o) => o.seat === c.seat)) s.connected = false;
     this.broadcastSeats(c.room);
+  }
+
+  match(room: Room): Match | undefined {
+    return this.matches.get(room);
+  }
+
+  /** 主が始める。始められなければ理由 */
+  start(c: Connection): string | null {
+    const room = c.room!;
+    if (c.seat !== room.host) return "only the host starts the game";
+    if (room.state !== "waiting") return "already started";
+    if (!this.rooms.full(room)) return "seats are still open";
+    let match: Match;
+    try {
+      match = new Match(
+        room,
+        (seat, m) => {
+          for (const x of this.bySeat.get(room) ?? []) if (x.seat === seat) x.send(m as ServerMessage);
+        },
+        this.opts.match,
+      );
+    } catch (e) {
+      // 持ち時間の範囲など、エンジンが断った設定
+      return e instanceof Error ? e.message : String(e);
+    }
+    room.state = "playing";
+    this.matches.set(room, match);
+    for (const x of this.bySeat.get(room) ?? []) x.send({ type: "started", seat: x.seat, length: room.length });
+    // 待つ間に切れていた席は、初めから代わりの打ち手
+    room.seats.forEach((s, seat) => {
+      if (s.kind === "human" && !s.connected) match.leave(seat);
+    });
+    void match.run();
+    return null;
   }
 
   /** 部屋の全員に席の一覧（名前・人か AI か・つながっているか） */
