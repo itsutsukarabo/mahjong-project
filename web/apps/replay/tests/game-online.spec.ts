@@ -361,8 +361,10 @@ test("the server gives the screen too: from its own address, 2 people play to th
   const bad: string[] = [];
   /** CSP に止められた読み込み・見つからないファイルは、コンソールのエラーに出る */
   const watch = (s: Screen) => {
-    s.page.on("console", (m) => m.type() === "error" && bad.push(m.text()));
-    s.page.on("response", (r) => r.status() >= 400 && bad.push(`${r.status()} ${r.url()}`));
+    // 学習したモデルの一覧だけは、なくてよい（git に入れないので CI にはなく、サーバーに置く形〔deploy/pack.mjs〕にも入れない。なければ RuleBot だけになる）
+    const noModels = (url: string) => url === `${site}/models/index.json`;
+    s.page.on("console", (m) => m.type() === "error" && !noModels(m.location().url) && bad.push(m.text()));
+    s.page.on("response", (r) => r.status() >= 400 && !noModels(r.url()) && bad.push(`${r.status()} ${r.url()}`));
   };
   const a = await openPage(browser, `${site}/`);
   watch(a);
