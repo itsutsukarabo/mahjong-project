@@ -165,6 +165,7 @@ pub fn preset(name: &str) -> Result<Rules, String> {
         "tenhou-sanma" => presets::tenhou_sanma(),
         "mjsoul-sanma" => presets::mjsoul_sanma(),
         "test-yonma" => presets::test_yonma(),
+        "fever-sanma" => presets::fever_sanma(),
         other => return Err(format!("unknown rules {other}")),
     })
 }
@@ -405,7 +406,7 @@ pub fn check(
         }
     }
     let ryu = events.iter().find_map(|e| match e {
-        Event::Ryukyoku(r) => Some(r.reason),
+        Event::Ryukyoku(r) => Some(r.reason.as_str()),
         _ => None,
     });
     match (&e.ryukyoku, ryu) {

@@ -127,10 +127,57 @@ pub struct Hora {
     pub scores: Vec<i32>,
 }
 
+/// 流局の理由（牌譜の `ryukyoku.reason`、LOG_FORMAT §4.4）。見分ける所は文字列で比べず、この型を `match` で全部書く
+/// （`_` で受けない）：理由を足したとき、数え方を決めていない所が組み立てで落ちる（オーナー 2026-12-16）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RyukyokuReason {
+    Exhaustive,
+    KyushuKyuhai,
+    Suukaikan,
+    AllRiichi,
+    SameWindDiscards,
+    AllRon,
+    NagashiMangan,
+    NagashiYakuman,
+}
+
+impl RyukyokuReason {
+    /// 牌譜の値
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Exhaustive => "exhaustive",
+            Self::KyushuKyuhai => "kyushu_kyuhai",
+            Self::Suukaikan => "suukaikan",
+            Self::AllRiichi => "all_riichi",
+            Self::SameWindDiscards => "same_wind_discards",
+            Self::AllRon => "all_ron",
+            Self::NagashiMangan => "nagashi_mangan",
+            Self::NagashiYakuman => "nagashi_yakuman",
+        }
+    }
+
+    /// 荒牌流局（山を使い切った局の終わり。流しを含む）か。途中流局は `false`。統計・学習の「荒牌流局」はどれもこれで数える
+    pub fn is_exhaustive(self) -> bool {
+        match self {
+            Self::Exhaustive | Self::NagashiMangan | Self::NagashiYakuman => true,
+            Self::KyushuKyuhai
+            | Self::Suukaikan
+            | Self::AllRiichi
+            | Self::SameWindDiscards
+            | Self::AllRon => false,
+        }
+    }
+}
+
+impl std::fmt::Display for RyukyokuReason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Ryukyoku {
-    /// `exhaustive` / `kyushu_kyuhai` / `suukaikan` / `all_riichi` / `same_wind_discards` / `all_ron` / `nagashi_mangan` / `nagashi_yakuman`
-    pub reason: &'static str,
+    pub reason: RyukyokuReason,
     /// 九種九牌の宣言者（九種九牌のときだけ）
     pub actor: Option<u8>,
     pub tenpai: Vec<bool>,

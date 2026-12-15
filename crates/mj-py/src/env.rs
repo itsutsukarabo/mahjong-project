@@ -306,7 +306,7 @@ fn kyoku_end_rec(
                     .map(|y| i32::from(y.han))
                     .sum::<i32>();
             }
-            Event::Ryukyoku(r) if r.reason == "exhaustive" || r.reason == "nagashi_mangan" => {
+            Event::Ryukyoku(r) if r.reason.is_exhaustive() => {
                 exhaustive = true;
                 tenpai = r.tenpai.clone();
             }

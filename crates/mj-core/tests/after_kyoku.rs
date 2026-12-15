@@ -61,7 +61,7 @@ fn after_kyoku_matches_the_engine_on_random_hanchan() {
             let k = done.last().unwrap_or_else(|| g.current_kyoku());
             let o = k.outcome().expect("finished kyoku has an outcome").clone();
             let abortive = k.events().iter().any(|e| {
-                matches!(e, Event::Ryukyoku(r) if r.reason != "exhaustive" && r.reason != "nagashi_mangan")
+                matches!(e, Event::Ryukyoku(r) if r.reason.as_str() != "exhaustive" && r.reason.as_str() != "nagashi_mangan")
             });
             if abortive {
                 continue;

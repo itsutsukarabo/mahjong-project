@@ -629,7 +629,7 @@ fn abortive_renchan_true_and_false() {
             .honba(1, 0)
             .kyoku();
         act(&mut k, 0, "kyushu");
-        assert_eq!(ryukyoku(&k).reason, "kyushu_kyuhai");
+        assert_eq!(ryukyoku(&k).reason.as_str(), "kyushu_kyuhai");
         let o = k.outcome().unwrap();
         (o.renchan, o.honba_next)
     };
@@ -657,7 +657,7 @@ fn suukaikan_true_and_false() {
     };
     let k = run(sanma());
     assert!(k.is_done());
-    assert_eq!(ryukyoku(&k).reason, "suukaikan");
+    assert_eq!(ryukyoku(&k).reason.as_str(), "suukaikan");
     let k = run(with("[draws]\nsuukaikan = false"));
     assert!(!k.is_done(), "流局しない");
 }
@@ -684,13 +684,13 @@ fn suukaikan_ron_only_true_and_false() {
     // D-095：ロンだけを聞くので、ポンを聞かずにその打牌で流局
     let k = run(sanma());
     assert!(k.is_done(), "ポンを聞かない");
-    assert_eq!(ryukyoku(&k).reason, "suukaikan");
+    assert_eq!(ryukyoku(&k).reason.as_str(), "suukaikan");
     // false：ポンを聞くが、ポンしても流局の判定が先（局の結果は同じ）
     let mut k = run(with("[draws]\nsuukaikan_ron_only = false"));
     assert!(!k.is_done(), "ポンを聞く");
     act(&mut k, 2, "pon:8s,8s");
     assert!(k.is_done());
-    assert_eq!(ryukyoku(&k).reason, "suukaikan");
+    assert_eq!(ryukyoku(&k).reason.as_str(), "suukaikan");
 }
 
 #[test]
@@ -707,7 +707,7 @@ fn all_riichi_true_and_false() {
     let k = run(sanma());
     assert!(!k.is_done(), "天鳳三麻：流局しない");
     let k = run(with("[draws]\nall_riichi = true"));
-    assert_eq!(ryukyoku(&k).reason, "all_riichi");
+    assert_eq!(ryukyoku(&k).reason.as_str(), "all_riichi");
     // 途中流局は親が聴牌でも聴牌止めの対象にしない（四麻の局単位の差分テストで見つけた。IMPLICIT_RULES_AUDIT B17）
     let o = k.outcome().unwrap();
     assert!(o.renchan && !o.hora && !o.oya_tenpai);
@@ -729,7 +729,7 @@ fn same_wind_discards_true_and_false() {
     };
     assert!(!run(sanma()).is_done());
     let k = run(with("[draws]\nsame_wind_discards = true"));
-    assert_eq!(ryukyoku(&k).reason, "same_wind_discards");
+    assert_eq!(ryukyoku(&k).reason.as_str(), "same_wind_discards");
 }
 
 // ------------------------------------------------------------------ 同時のロン
@@ -768,7 +768,7 @@ fn all_ron_true_and_false() {
     let k = double_ron(sanma());
     assert_eq!(hora_seats(&k), vec![1, 2], "ダブロン");
     let k = double_ron(with("[draws]\nall_ron = true"));
-    assert_eq!(ryukyoku(&k).reason, "all_ron");
+    assert_eq!(ryukyoku(&k).reason.as_str(), "all_ron");
 }
 
 #[test]
@@ -891,7 +891,7 @@ fn renchan_each_value() {
         let mut k = Scenario::new(rules, &[T0, J1, J2]).kyoku();
         auto_to_end(&mut k);
         let r = ryukyoku(&k);
-        assert_eq!(r.reason, "exhaustive");
+        assert_eq!(r.reason.as_str(), "exhaustive");
         assert!(r.tenpai[0]);
         k.outcome().unwrap().renchan
     };
@@ -981,7 +981,7 @@ fn nagashi_mangan_true_and_false() {
             .kyoku();
         auto_to_end(&mut k);
         let r = ryukyoku(&k);
-        (r.reason, r.deltas.clone())
+        (r.reason.as_str(), r.deltas.clone())
     };
     let (reason, d) = run(with(SHORT));
     assert_eq!(reason, "nagashi_mangan");
@@ -1019,7 +1019,7 @@ fn nagashi_run(rules: Rules, honba: u32, kyotaku: u32) -> (&'static str, Vec<i32
     auto_to_end(&mut k);
     let r = ryukyoku(&k);
     (
-        r.reason,
+        r.reason.as_str(),
         r.deltas.clone(),
         k.outcome().unwrap().kyotaku_next,
     )
@@ -1098,7 +1098,7 @@ fn nagashi_with_own_calls_true_and_false() {
         act(&mut k, 2, "pon:8s,8s");
         act(&mut k, 2, "dahai:1m");
         auto_to_end(&mut k);
-        ryukyoku(&k).reason
+        ryukyoku(&k).reason.as_str()
     };
     assert_eq!(run(with(SHORT)), "nagashi_mangan");
     assert_eq!(

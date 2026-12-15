@@ -411,6 +411,11 @@ impl VecEnv {
         obs_x_f32: bool,
     ) -> PyResult<Self> {
         let rules = build_rules(rules, overrides)?;
+        if rules.fever.enabled() {
+            return Err(PyValueError::new_err(
+                "fever rules are not supported by the environment yet (no observation and action ids; FEVER_RULES_PLAN §15.3)",
+            ));
+        }
         let reward = RewardSpec::parse(reward)
             .ok_or_else(|| PyValueError::new_err(format!("unknown reward {reward}")))?;
         let n = usize::from(rules.table.num_players);
@@ -662,6 +667,8 @@ fn build_rules(rules: &str, overrides: &str) -> PyResult<mj_core::rules::Rules> 
         "tenhou-sanma" => presets::tenhou_sanma(),
         "mjsoul-sanma" => presets::mjsoul_sanma(),
         "test-yonma" => presets::test_yonma(),
+        // 点数・局の進みの関数だけ。学習の環境（`Env`）は、観測・行動の番号が入る段 F1-5b まで断る
+        "fever-sanma" => presets::fever_sanma(),
         other => return Err(PyValueError::new_err(format!("unknown rules {other}"))),
     };
     Ok(if overrides.is_empty() {

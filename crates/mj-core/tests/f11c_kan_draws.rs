@@ -333,9 +333,10 @@ fn fever_selfplay_keeps_the_tiles_and_has_no_abortive_draw() {
                     }
                     Event::Pon { consumed, .. } => marked_calls += marked(consumed),
                     Event::Ryukyoku(r) => assert!(
-                        r.reason == "exhaustive" || r.reason.starts_with("nagashi"),
+                        r.reason.as_str() == "exhaustive"
+                            || r.reason.as_str().starts_with("nagashi"),
                         "{}",
-                        r.reason
+                        r.reason.as_str()
                     ),
                     Event::Hora(_) => horas += 1,
                     _ => {}

@@ -49,6 +49,8 @@ fn fever_tables_carry_every_win_of_the_kyoku_and_the_rake() {
     let rules = presets::fever_sanma();
     // 和了が 2 回以上の局、和了の後に流局で終わった局、レーキのある局
     let (mut many, mut win_then_draw, mut raked) = (0, 0, 0);
+    // 欄が 0・空でも省かない（オーナー 2026-12-16）：和了 0 回の局、レーキが全員 0 の局
+    let (mut no_win, mut no_rake) = (0, 0);
     for seed in 0..80 {
         let events = play(&rules, seed);
         let r = Replay::from_events(events.clone()).unwrap();
@@ -80,13 +82,21 @@ fn fever_tables_carry_every_win_of_the_kyoku_and_the_rake() {
                 let at = format!("seed {seed} event {}", e.event_idx);
                 assert_eq!(t.horas_in_kyoku.as_ref(), Some(&horas), "{at}");
                 assert_eq!(t.rake, rake, "{at}");
+                let v = serde_json::to_value(t).unwrap();
+                assert!(v["horas_in_kyoku"].is_array(), "{at}");
+                let end = matches!(e.body, Body::KyokuEnd(_));
+                assert_eq!(v["rake"].as_array().map(Vec::len), end.then_some(3), "{at}");
+                no_rake += usize::from(end && v["rake"] == serde_json::json!([0, 0, 0]));
             }
+            no_win += usize::from(horas.is_empty());
             many += usize::from(horas.len() >= 2);
             win_then_draw += usize::from(drawn && !horas.is_empty());
         }
     }
-    eprintln!("many {many}, win then draw {win_then_draw}, raked {raked}");
-    assert!(many > 0 && win_then_draw > 0 && raked > 0);
+    eprintln!(
+        "many {many}, win then draw {win_then_draw}, raked {raked}, no win {no_win}, no rake {no_rake}"
+    );
+    assert!(many > 0 && win_then_draw > 0 && raked > 0 && no_win > 0 && no_rake > 0);
 }
 
 #[test]
@@ -102,4 +112,14 @@ fn tenhou_tables_have_neither_field() {
             assert!(v.get("result").is_some());
         }
     }
+}
+
+#[test]
+fn a_fever_table_has_the_rake_even_when_the_rule_has_none() {
+    // レーキのないフィーバー（牌譜の kyoku_end に欄がない）でも、卓には 0 を書く
+    let rules = presets::with(&presets::fever_sanma(), "[rake]\nmode = 'none'");
+    let events = play(&rules, 0);
+    let r = Replay::from_events(events).unwrap();
+    let states = r.kyoku_states(0).unwrap();
+    assert_eq!(states.last().unwrap().rake, Some(vec![0, 0, 0]));
 }

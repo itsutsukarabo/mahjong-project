@@ -1659,7 +1659,7 @@ impl Kyoku {
                 let t = self.tsumo_win_tile(actor, rinshan);
                 self.hora(&[actor], None, t, rinshan, false, false);
             }
-            Action::Kyushu => self.abortive("kyushu_kyuhai", Some(actor)),
+            Action::Kyushu => self.abortive(RyukyokuReason::KyushuKyuhai, Some(actor)),
             Action::Dahai { tile, tsumogiri } => self.discard(actor, tile, tsumogiri, false),
             Action::Reach { tile, tsumogiri } => self.discard(actor, tile, tsumogiri, true),
             Action::Ankan(k) => self.ankan(actor, k),
@@ -1932,7 +1932,7 @@ impl Kyoku {
         }
         if !rons.is_empty() {
             if self.rules.draws.all_ron && rons.len() == usize::from(n - 1) {
-                self.abortive("all_ron", None);
+                self.abortive(RyukyokuReason::AllRon, None);
                 return;
             }
             rons.truncate(usize::from(self.rules.calls.max_ron));
@@ -1966,7 +1966,7 @@ impl Kyoku {
                 self.flush_pending_dora();
                 // 途中流局
                 if self.rules.draws.all_riichi && self.players.iter().all(|p| p.riichi_accepted) {
-                    self.abortive("all_riichi", None);
+                    self.abortive(RyukyokuReason::AllRiichi, None);
                     return;
                 }
                 if self.rules.draws.same_wind_discards
@@ -1976,11 +1976,11 @@ impl Kyoku {
                     && (27..31).contains(&self.first_winds[0].index())
                     && self.first_winds.iter().all(|k| *k == self.first_winds[0])
                 {
-                    self.abortive("same_wind_discards", None);
+                    self.abortive(RyukyokuReason::SameWindDiscards, None);
                     return;
                 }
                 if self.suukaikan_pending && self.rules.draws.suukaikan {
-                    self.abortive("suukaikan", None);
+                    self.abortive(RyukyokuReason::Suukaikan, None);
                     return;
                 }
                 // 鳴き：大明槓・ポン → チー
@@ -2511,9 +2511,9 @@ impl Kyoku {
             // 流し満貫（満貫の和了と同じ点）か流し役満（役満の和了と同じ点。`draws.nagashi_value`、段 F1-2）
             let yakuman = rules.draws.nagashi_value == NagashiValue::Yakuman;
             reason = if yakuman {
-                "nagashi_yakuman"
+                RyukyokuReason::NagashiYakuman
             } else {
-                "nagashi_mangan"
+                RyukyokuReason::NagashiMangan
             };
             let r = if yakuman {
                 WinResult {
@@ -2588,7 +2588,7 @@ impl Kyoku {
             }
         } else if let Some(f) = self.fever {
             // フィーバーの局：ノーテン罰符なし。フィーバーの人が 1 回も和了していなければテンパイ賞（Q-A12）
-            reason = "exhaustive";
+            reason = RyukyokuReason::Exhaustive;
             if f.wins == 0 {
                 let each = i32::from(rules.fever.tenpai_bonus_each);
                 for s in (0..self.n).filter(|&s| s != f.seat) {
@@ -2597,7 +2597,7 @@ impl Kyoku {
                 }
             }
         } else {
-            reason = "exhaustive";
+            reason = RyukyokuReason::Exhaustive;
             deltas = score::noten_deltas(&rules, &tenpai);
         }
         for (s, d) in self.scores.iter_mut().zip(&deltas) {
@@ -2616,7 +2616,7 @@ impl Kyoku {
         self.finish("ryukyoku", renchan, honba_next, false, oya_tenpai);
     }
 
-    fn abortive(&mut self, reason: &'static str, declarer: Option<u8>) {
+    fn abortive(&mut self, reason: RyukyokuReason, declarer: Option<u8>) {
         let n = usize::from(self.n);
         let tenpai: Vec<bool> = (0..self.n)
             .map(|s| {

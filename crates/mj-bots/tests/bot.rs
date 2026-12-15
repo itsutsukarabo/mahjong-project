@@ -133,7 +133,8 @@ fn seat_stats_match_the_events() {
                     }
                     Event::Reach { .. } => reaches += 1,
                     Event::Ryukyoku(r)
-                        if r.reason == "exhaustive" || r.reason == "nagashi_mangan" =>
+                        if r.reason.as_str() == "exhaustive"
+                            || r.reason.as_str() == "nagashi_mangan" =>
                     {
                         exhaustive += 1
                     }
@@ -155,4 +156,77 @@ fn seat_stats_match_the_events() {
         let g = game_seat_stats([play(&rules, 3).as_slice()], n);
         assert_eq!(g, kyoku_seat_stats(&play(&rules, 3), n));
     }
+}
+
+/// 流局の数え方（オーナー 2026-12-16）：荒牌流局と流し（満貫・役満）は荒牌流局に数え、途中流局は数えない
+#[test]
+fn every_draw_reason_is_counted_as_decided() {
+    use mj_bots::stats::{RARE, kyoku_seat_stats, rare_events};
+    use mj_core::event::{Ryukyoku, RyukyokuReason as R};
+    for (reason, exhaustive, rare) in [
+        (R::Exhaustive, 1, false),
+        (R::NagashiMangan, 1, true),
+        (R::NagashiYakuman, 1, true),
+        (R::KyushuKyuhai, 0, true),
+        (R::Suukaikan, 0, true),
+        (R::AllRiichi, 0, false),
+        (R::SameWindDiscards, 0, false),
+        (R::AllRon, 0, false),
+    ] {
+        let ev = [Event::Ryukyoku(Box::new(Ryukyoku {
+            reason,
+            actor: None,
+            tenpai: vec![true, false, false],
+            hands: vec![Vec::new(); 3],
+            deltas: vec![0; 3],
+            scores: vec![0; 3],
+        }))];
+        let s = kyoku_seat_stats(&ev, 3);
+        let got: Vec<_> = s
+            .iter()
+            .map(|x| (x.exhaustive, x.exhaustive_tenpai))
+            .collect();
+        assert_eq!(
+            got,
+            [(exhaustive, exhaustive), (exhaustive, 0), (exhaustive, 0)],
+            "{reason}"
+        );
+        let want: &[&str] = if rare { &[reason.as_str()] } else { &[] };
+        assert_eq!(rare_events(&ev), want);
+        assert!(want.iter().all(|w| RARE.contains(w)));
+    }
+}
+
+/// フィーバーの卓：RuleBot は合法手だけで最後まで打ち、抜ける 1m・フィ萬・バ萬を必ず抜く（北抜きと同じ決まり）
+#[test]
+fn bot_pulls_every_fever_nuki_tile() {
+    let rules = presets::fever_sanma();
+    let bot = RuleBot::new(&rules);
+    let (mut offered, mut pulled, mut hora) = (0, 0, 0);
+    for seed in 0..60 {
+        let mut g = Game::new(rules.clone(), WallSource::Seed(seed));
+        while !g.is_over() {
+            let k = g.current_kyoku();
+            let acts: Vec<_> = g
+                .decisions()
+                .iter()
+                .map(|d| {
+                    let a = bot.choose(k, d);
+                    assert!(d.choices.contains(&a), "{a} not in choices");
+                    let nuki = |a: &Action| matches!(a, Action::KitaTile(_));
+                    // 和了できるときだけは和了が先
+                    if d.choices.iter().any(nuki) && a != Action::Tsumo {
+                        offered += 1;
+                        pulled += u32::from(nuki(&a));
+                    }
+                    (d.seat, a)
+                })
+                .collect();
+            g.step(&acts).expect("legal");
+        }
+        hora += g.kyokus().flatten().any(|e| matches!(e, Event::Hora(_))) as u32;
+    }
+    eprintln!("nuki {pulled}/{offered}, kyoku with a win {hora}/60");
+    assert!(offered > 100 && pulled == offered, "{pulled}/{offered}");
+    assert!(hora >= 20, "{hora}");
 }

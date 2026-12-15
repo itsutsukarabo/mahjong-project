@@ -1,6 +1,6 @@
 //! 局のイベント列から「珍しい局面」を数える（差分テスト・ボット対局で、どの局面が実際に比べられたかの記録）。
 
-use mj_core::event::Event;
+use mj_core::event::{Event, RyukyokuReason};
 use mj_core::yaku::Yaku;
 
 /// 数える局面の名前（表の行の順）
@@ -18,6 +18,7 @@ pub const RARE: &[&str] = &[
     "rinshan_kaihou_after_kita",
     "kan_dora_on_kita",
     "nagashi_mangan",
+    "nagashi_yakuman",
     "double_riichi",
     "tenhou",
     "chiihou",
@@ -35,10 +36,14 @@ pub fn rare_events(events: &[Event]) -> Vec<&'static str> {
     for e in events {
         match e {
             Event::Ryukyoku(r) => match r.reason {
-                "suukaikan" => out.push("suukaikan"),
-                "kyushu_kyuhai" => out.push("kyushu_kyuhai"),
-                "nagashi_mangan" => out.push("nagashi_mangan"),
-                _ => {}
+                RyukyokuReason::Suukaikan
+                | RyukyokuReason::KyushuKyuhai
+                | RyukyokuReason::NagashiMangan
+                | RyukyokuReason::NagashiYakuman => out.push(r.reason.as_str()),
+                RyukyokuReason::Exhaustive
+                | RyukyokuReason::AllRiichi
+                | RyukyokuReason::SameWindDiscards
+                | RyukyokuReason::AllRon => {}
             },
             // 北抜きの後、補充のツモの前にカンドラがめくられた（D-040）
             Event::Dora { .. } if matches!(prev, Some(Event::Kita { .. })) => {
@@ -127,7 +132,7 @@ pub struct SeatStats {
     pub riichi: u32,
     /// 副露（チー・ポン・大明槓）した局。暗槓・北抜きは数えない
     pub call: u32,
-    /// 荒牌流局（`exhaustive` と `nagashi_mangan`）の局
+    /// 荒牌流局（[`RyukyokuReason::is_exhaustive`]：流しを含む）の局
     pub exhaustive: u32,
     /// 荒牌流局のうち聴牌だった局
     pub exhaustive_tenpai: u32,
@@ -195,7 +200,7 @@ pub fn kyoku_seat_stats(events: &[Event], n: u8) -> Vec<SeatStats> {
                     dealt_in[usize::from(h.target)] = true;
                 }
             }
-            Event::Ryukyoku(r) if matches!(r.reason, "exhaustive" | "nagashi_mangan") => {
+            Event::Ryukyoku(r) if r.reason.is_exhaustive() => {
                 for (p, st) in s.iter_mut().enumerate() {
                     st.exhaustive += 1;
                     if r.tenpai.get(p).copied().unwrap_or(false) {

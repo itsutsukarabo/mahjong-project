@@ -117,7 +117,7 @@ fn dora_events(k: &Kyoku) -> Vec<Tile> {
 fn exhaustive(k: &Kyoku) -> bool {
     k.events()
         .iter()
-        .any(|e| matches!(e, Event::Ryukyoku(r) if r.reason == "exhaustive"))
+        .any(|e| matches!(e, Event::Ryukyoku(r) if r.reason.as_str() == "exhaustive"))
 }
 
 const OYA_ANKAN: &str = "1p 1p 1p 1p 2s 3s 9m 9m S S W C C";

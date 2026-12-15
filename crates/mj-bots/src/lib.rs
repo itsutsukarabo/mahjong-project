@@ -12,7 +12,7 @@
 //!    次に孤立した字牌・么九牌を先に切る
 //! 4. 立直：聴牌で、待ちの牌が1枚以上見えずに残っていて、門前なら立直する
 //! 5. 鳴き：役牌（三元牌・場風・自風）の対子だけポンする。大明槓・チーはしない。
-//!    暗槓・加槓はシャンテン数が悪くならなければする（降りているときはしない）。北抜きは必ずする
+//!    暗槓・加槓はシャンテン数が悪くならなければする（降りているときはしない）。抜きドラ（北、フィーバーの 1m・フィ萬・バ萬）は必ず抜く
 //! 6. 九種九牌：シャンテン数が3以上なら流局にする
 //! 7. ノーテン宣言はしない（聴牌のまま）
 
@@ -210,8 +210,12 @@ impl RuleBot {
         if ch.contains(&Action::Kyushu) && cur >= 3 {
             return Action::Kyushu;
         }
-        if ch.contains(&Action::Kita) {
-            return Action::Kita;
+        // 抜きドラは必ず抜く（北、フィーバーの 1m・フィ萬・バ萬）
+        if let Some(a) = ch
+            .iter()
+            .find(|a| matches!(a, Action::Kita | Action::KitaTile(_)))
+        {
+            return *a;
         }
         if !folding {
             for a in ch {

@@ -76,11 +76,11 @@ pub struct TableView {
     pub seats: Vec<SeatView>,
     pub result: Option<ResultView>,
     /// この局のここまでの和了（起きた順）。フィーバーは和了の後も局が続き、流局で終わることもあるので、`result` とは別に積む。
-    /// フィーバーのあるルール（`rules.fever` に発動の条件がある）の卓にだけある（和了の前は空の列）。画面は欄の有無でフィーバーの卓かを見分ける（GAME_UI §10.1.6）
+    /// フィーバーのあるルール（`rules.fever` に発動の条件がある）の卓にだけ、必ずある（和了が 0 回でも空の列）。画面は欄の有無でフィーバーの卓かを見分ける（GAME_UI §10.1.6）
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub horas_in_kyoku: Option<Vec<schema::Hora>>,
-    /// 局の終わりのレーキ（席ごとの引いた点、`kyoku_end.rake`）。`kyoku_end` の後の卓にだけある。`seats` の点は引いた後
+    /// 局の終わりのレーキ（席ごとの引いた点、`kyoku_end.rake`）。`kyoku_end` の後の卓にだけある。フィーバーの卓では 0 でも必ずある。`seats` の点は引いた後
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub rake: Option<Vec<i32>>,
@@ -452,7 +452,11 @@ impl Replay {
                     }
                     kyotaku = k.kyotaku;
                     honba = ks.honba;
-                    rake = k.rake.clone();
+                    // フィーバーの卓では、レーキが 0 でも・牌譜に欄がなくても必ず書く（オーナー 2026-12-16）
+                    rake = k
+                        .rake
+                        .clone()
+                        .or_else(|| self.rules.fever.enabled().then(|| vec![0; n]));
                 }
                 Body::GameStart(_) | Body::GameEnd(_) => {
                     return Err(ctx("game event inside a kyoku".into()));

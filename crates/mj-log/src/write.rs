@@ -192,7 +192,7 @@ pub fn event_body(e: &Event) -> Value {
             o
         }
         Event::Ryukyoku(r) => {
-            let mut o = json!({"type": "ryukyoku", "reason": r.reason});
+            let mut o = json!({"type": "ryukyoku", "reason": r.reason.as_str()});
             if let Some(a) = r.actor {
                 o["actor"] = json!(a);
             }

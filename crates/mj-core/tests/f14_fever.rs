@@ -394,7 +394,7 @@ fn the_hand_goes_on_after_each_fever_win() {
     // 荒牌：ノーテン罰符なし（席 1・席 2 はノーテン）、和了したのでテンパイ賞なし
     let rk = ryukyoku(&k);
     assert_eq!(
-        (rk.reason, rk.deltas.clone()),
+        (rk.reason.as_str(), rk.deltas.clone()),
         ("exhaustive", vec![0, 0, 0])
     );
     assert_eq!(rk.tenpai, vec![true, false, false]);
@@ -424,7 +424,7 @@ fn a_fever_without_a_win_gets_the_tenpai_bonus() {
     assert!(horas(&k).is_empty());
     let rk = ryukyoku(&k);
     assert_eq!(
-        (rk.reason, rk.deltas.clone()),
+        (rk.reason.as_str(), rk.deltas.clone()),
         ("exhaustive", vec![14, -7, -7])
     );
     let end = kyoku_end(&k);

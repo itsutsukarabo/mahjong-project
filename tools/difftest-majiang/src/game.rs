@@ -14,7 +14,7 @@
 //! 延長戦の親の連荘は2通り（`end_if_reached` ↔ majiang-core 延長戦方式 1、`continue` ↔ 延長戦方式 2）を半分ずつ回す。
 
 use mj_bots::{Player, RuleBot};
-use mj_core::event::{Event, Ryukyoku};
+use mj_core::event::{Event, Ryukyoku, RyukyokuReason};
 use mj_core::game::{Game, WallSource};
 use mj_core::rules::{Rules, presets};
 use mj_core::tile::Tile;
@@ -221,16 +221,18 @@ pub fn kyoku_log(events: &[Event]) -> Vec<Value> {
     out
 }
 
-fn pingju_name(reason: &str) -> &'static str {
+fn pingju_name(reason: RyukyokuReason) -> &'static str {
     match reason {
-        "exhaustive" => "荒牌平局",
-        "nagashi_mangan" => "流し満貫",
-        "kyushu_kyuhai" => "九種九牌",
-        "all_riichi" => "四家立直",
-        "same_wind_discards" => "四風連打",
-        "suukaikan" => "四開槓",
-        "all_ron" => "三家和",
-        other => panic!("unknown ryukyoku reason {other}"),
+        RyukyokuReason::Exhaustive => "荒牌平局",
+        RyukyokuReason::NagashiMangan => "流し満貫",
+        RyukyokuReason::KyushuKyuhai => "九種九牌",
+        RyukyokuReason::AllRiichi => "四家立直",
+        RyukyokuReason::SameWindDiscards => "四風連打",
+        RyukyokuReason::Suukaikan => "四開槓",
+        RyukyokuReason::AllRon => "三家和",
+        RyukyokuReason::NagashiYakuman => {
+            panic!("majiang-core has no {reason} (fever rules only)")
+        }
     }
 }
 
@@ -242,9 +244,14 @@ fn pingju(r: &Ryukyoku, oya: usize, last_dahai_actor: u8) -> Value {
         .map(|i| {
             let s = by_l(i) as u8;
             let show = match r.reason {
-                "kyushu_kyuhai" => r.actor == Some(s),
-                "all_ron" => s != last_dahai_actor,
-                _ => false,
+                RyukyokuReason::KyushuKyuhai => r.actor == Some(s),
+                RyukyokuReason::AllRon => s != last_dahai_actor,
+                RyukyokuReason::Exhaustive
+                | RyukyokuReason::Suukaikan
+                | RyukyokuReason::AllRiichi
+                | RyukyokuReason::SameWindDiscards
+                | RyukyokuReason::NagashiMangan
+                | RyukyokuReason::NagashiYakuman => false,
             };
             if show {
                 hand_string(&r.hands[usize::from(s)])
@@ -255,10 +262,7 @@ fn pingju(r: &Ryukyoku, oya: usize, last_dahai_actor: u8) -> Value {
         .collect();
     let fenpei: Vec<i32> = (0..4).map(|i| r.deltas[by_l(i)]).collect();
     // 荒牌平局・流し満貫は majiang-core が自分で判定するので名前を空で渡す（返事は作らない）
-    let script_name = match r.reason {
-        "exhaustive" | "nagashi_mangan" => "",
-        _ => name,
-    };
+    let script_name = if r.reason.is_exhaustive() { "" } else { name };
     json!({"pingju": {"name": script_name, "shoupai": shoupai, "fenpei": fenpei, "_name": name}})
 }
 

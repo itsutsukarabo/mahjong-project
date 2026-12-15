@@ -64,7 +64,7 @@ fn fever_nagashi(rules: Rules) -> Kyoku {
 fn fever_nagashi_yakuman_pays_40_from_each_and_counts_7m_as_a_terminal() {
     let k = fever_nagashi(fever());
     let r = ryukyoku(&k);
-    assert_eq!(r.reason, "nagashi_yakuman");
+    assert_eq!(r.reason.as_str(), "nagashi_yakuman");
     // 役満のツモ（40 翻 × 1 点を 2 人から）。ノーテン罰符はしない（席2 はノーテンでも払わない）
     assert_eq!(r.deltas, vec![-40, -40, 80]);
     // レーキ：収入 80 点 → 上限 4 点
@@ -74,7 +74,7 @@ fn fever_nagashi_yakuman_pays_40_from_each_and_counts_7m_as_a_terminal() {
     assert_eq!(e.scores, vec![-40, -40, 76]);
     // 7m を 9m とみなさなければ、7m を切った席2 の流しは成立しない（ただの荒牌流局。ノーテン罰符）
     let k = fever_nagashi(fever_with("[tiles]\nseven_as_nine = []"));
-    assert_eq!(ryukyoku(&k).reason, "exhaustive");
+    assert_eq!(ryukyoku(&k).reason.as_str(), "exhaustive");
 }
 
 #[test]
@@ -87,7 +87,7 @@ fn fever_nagashi_payment_values() {
     assert_eq!(ryukyoku(&k).deltas, vec![-30, -30, 60]);
     // 流しなし
     let k = fever_nagashi(fever_with("[draws]\nnagashi_mangan = false"));
-    assert_eq!(ryukyoku(&k).reason, "exhaustive");
+    assert_eq!(ryukyoku(&k).reason.as_str(), "exhaustive");
 }
 
 #[test]
@@ -139,13 +139,13 @@ fn tenhou_nagashi_is_mangan_and_yakuman_follows_the_key() {
     // 今のまま：流し満貫（子の満貫ツモ、ツモ損）
     let r = tenhou_nagashi("");
     assert_eq!(
-        (r.reason, r.deltas),
+        (r.reason.as_str(), r.deltas),
         ("nagashi_mangan", vec![-4000, -2000, 6000])
     );
     // 符と翻の点数での流し役満：子の役満ツモ（親 16000・子 8000、ツモ損）
     let r = tenhou_nagashi("[draws]\nnagashi_value = 'yakuman'");
     assert_eq!(
-        (r.reason, r.deltas),
+        (r.reason.as_str(), r.deltas),
         ("nagashi_yakuman", vec![-16000, -8000, 24000])
     );
     // 等分：子の役満のロン 32000 を 2 人で
