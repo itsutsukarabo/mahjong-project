@@ -1,8 +1,14 @@
-// 家の LAN で試す台本（deploy/lan.mjs）の、動かしてよいかの決め方
-import { expect, it } from "vitest";
-import { problems } from "../deploy/lan.mjs";
+// 家の LAN で試す台本（deploy/lan.mjs）：動かしてよいかの決め方と、check・start・status・stop を本物のサーバーのプロセスで。
+// ネットワークとファイアウォールの答えだけをにせものにし、127.0.0.1 で動かす（設定には触らない）
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { lan, problems, windows } from "../deploy/lan.mjs";
 
-const net = (category: string) => ({ address: "192.168.0.5", alias: "Wi-Fi", category });
+const net = (category: string, address = "192.168.0.5") => ({ address, alias: "Wi-Fi", category });
 const rule = (action: string, ...profiles: string[]) => ({ name: "Node.js", action, profiles });
 const why = (n: Parameters<typeof problems>[0], rs: Parameters<typeof problems>[1]) => problems(n, rs, "C:\\node.exe");
 
@@ -14,4 +20,105 @@ it("runs only on a private network whose firewall takes node on private networks
   expect(why(net("Private"), []).join()).toContain("New-NetFirewallRule");
   expect(why(net("Private"), [rule("Allow", "Public")])).toHaveLength(2);
   expect(why(net("Private"), [rule("Allow", "Private"), rule("Block", "Private")]).join()).toContain("断る規則");
+});
+
+describe("check, start, status, stop with a real server", () => {
+  const server = join(dirname(fileURLToPath(import.meta.url)), "..");
+  let top: string;
+  let m: typeof windows;
+  let said: string[];
+  let n: ReturnType<typeof net>;
+  const text = () => said.join("\n");
+  const record = () => JSON.parse(readFileSync(join(m.dir, "running.json"), "utf8")) as { pid: number; started: string; url: string };
+  const answers = (url: string) => fetch(`${url}health`).then((r) => r.ok, () => false);
+
+  beforeAll(() => {
+    // まとめたサーバー（ws は、この下からたどって見つかる）。画面は小さな頁で代える
+    mkdirSync(join(server, "out"), { recursive: true });
+    top = mkdtempSync(join(server, "out", "lan-test-"));
+    execFileSync(process.execPath, [join(server, "node_modules", "vite", "bin", "vite.js"), "build", "--logLevel", "error", "--outDir", join(top, "app")], { cwd: server, stdio: "pipe" });
+    writeFileSync(join(top, "app", "release.json"), JSON.stringify({ id: "lan-test" }));
+    mkdirSync(join(top, "app", "pages"));
+    writeFileSync(join(top, "app", "pages", "game.html"), "<p>game</p>");
+  }, 60_000);
+  afterAll(() => rmSync(top, { recursive: true, force: true }));
+
+  beforeEach(async () => {
+    const port = await new Promise<number>((resolve) => {
+      const s = createServer().listen(0, "127.0.0.1", () => {
+        const p = (s.address() as { port: number }).port;
+        s.close(() => resolve(p));
+      });
+    });
+    [said, n] = [[], net("Private", "127.0.0.1")];
+    m = { ...windows, dir: join(top, "lan"), port, network: () => n, rules: () => [rule("Allow", "Private")], app: () => ({ to: join(top, "app"), id: "lan-test" }), say: (s) => void said.push(s) };
+    if (process.platform !== "win32") {
+      // CI（Linux）では、プロセスを見る・止める口だけ替える
+      m.proc = (pid) => {
+        try {
+          const started = execFileSync("ps", ["-o", "lstart=,stat=", "-p", String(pid)], { encoding: "utf8" }).trim();
+          return started && !/\sZ\S*$/.test(started) ? { started: started.replace(/\s\S+$/, ""), path: process.execPath } : null;
+        } catch {
+          return null;
+        }
+      };
+      m.kill = (pid) => void process.kill(pid, "SIGKILL");
+    }
+  });
+  afterEach(() => lan("stop", m));
+
+  it("start gives the URL and a new long password, status counts the screens, stop ends it and says so", async () => {
+    await lan("start", m);
+    const { url, pid } = record();
+    expect(await answers(url)).toBe(true);
+    expect(await (await fetch(`${url}game.html`)).text()).toBe("<p>game</p>");
+    const pass = text().match(/合言葉：(\S+)/)![1]!;
+    expect(pass.length).toBeGreaterThanOrEqual(16);
+    expect(text()).toContain(`この PC で開く：${url}`);
+    // 合言葉はどのファイルにも残さない
+    for (const f of ["running.json", "server.log"]) expect(readFileSync(join(m.dir, f), "utf8")).not.toContain(pass);
+    await expect(lan("start", m)).rejects.toThrow(/もう動いています/);
+    await lan("status", m);
+    expect(said.at(-1)).toContain(`PID ${pid}`);
+    expect(said.at(-1)).toContain("対局の途中 0 卓、つながっている画面 0");
+    await lan("stop", m);
+    expect(said.at(-1)).toBe(`止めました（${url} は、もう答えません）`);
+    expect([await answers(url), m.proc(pid), existsSync(join(m.dir, "running.json"))]).toEqual([false, null, false]);
+    await lan("status", m);
+    expect(said.at(-1)).toBe("動いていません");
+    await lan("start", m);
+    expect(text().match(/合言葉：(\S+)/g)![1]).not.toContain(pass);
+  }, 60_000);
+
+  it("check runs it for a moment and leaves nothing running; with something to fix, start does not run at all", async () => {
+    await lan("check", m);
+    expect(text()).toContain("✓ ネットワークは「プライベート」");
+    expect(said.at(-1)).toBe("start で始められます");
+    expect([await answers(`http://127.0.0.1:${m.port}/`), existsSync(join(m.dir, "running.json"))]).toEqual([false, false]);
+    n = net("Public", "127.0.0.1");
+    await expect(lan("check", m)).rejects.toThrow(/✗ を直して/);
+    await expect(lan("start", m)).rejects.toThrow(/まだ何も動かしていません/);
+    expect([await answers(`http://127.0.0.1:${m.port}/`), existsSync(join(m.dir, "running.json"))]).toEqual([false, false]);
+  }, 60_000);
+
+  it("stop does not touch another process that has the recorded number", async () => {
+    const other = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+    try {
+      mkdirSync(m.dir, { recursive: true });
+      writeFileSync(join(m.dir, "running.json"), JSON.stringify({ pid: other.pid, started: "2026-01-01T00:00:00.0000000Z", url: "http://127.0.0.1:1/", release: "x" }));
+      await lan("stop", m);
+      expect(said.at(-1)).toContain("止めるものはありません");
+      expect(m.proc(other.pid!)).not.toBeNull();
+    } finally {
+      other.kill();
+    }
+  }, 30_000);
+
+  it("a port in use: start says so and does not take the other server for its own", async () => {
+    const other = createServer((s) => s.destroy());
+    await new Promise<void>((r) => other.listen(m.port, "127.0.0.1", r));
+    await expect(lan("start", m)).rejects.toThrow(/EADDRINUSE/);
+    expect(existsSync(join(m.dir, "running.json"))).toBe(false);
+    await new Promise((r) => other.close(r));
+  }, 30_000);
 });

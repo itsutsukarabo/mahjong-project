@@ -1126,6 +1126,18 @@ function wireOnline(c: OnlineClient): void {
   });
 }
 
+/** つなぎ直しの待ちを、今すぐ終わらせる */
+let wake = () => {};
+/** 画面に戻った（スマホの画面を付けた・ほかのアプリから戻った）・回線が戻った：線が生きているかをすぐ確かめる */
+function checkLine(): void {
+  if (document.visibilityState === "hidden") return;
+  online?.check();
+  wake();
+}
+document.addEventListener("visibilitychange", checkLine);
+window.addEventListener("pageshow", checkLine);
+window.addEventListener("online", checkLine);
+
 /** 対局の途中で切れた：間を空けながらつなぎ直して、券で自分の席に戻る。サーバーは、判断の持ち時間の間は待ち、過ぎたら RuleBot が打つ */
 async function relink(): Promise<void> {
   const t = ticket.get();
@@ -1139,7 +1151,11 @@ async function relink(): Promise<void> {
   $("relinkLeave").focus();
   for (const ms of RELINK_MS) {
     $("relinkNote").textContent = "つなぎ直しています…（あなたの番の持ち時間が過ぎたら、戻るまで RuleBot が打ちます）";
-    await new Promise((r) => setTimeout(r, ms));
+    // 画面に戻った・回線が戻ったら、待ちの残りを飛ばす
+    await new Promise<void>((r) => {
+      wake = r;
+      setTimeout(r, ms);
+    });
     if (config !== of) return;
     if (await resumeWith(t)) return;
     if (config !== of) return;

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 家の中の 2 台で試す台本（GAME_UI §10.2.16。Windows の PC で動かす）。リポジトリの直下で：
+// 家の中の端末で試す台本（GAME_UI §10.2.16、手順書は docs/spec/GAME_LAN_TRIAL.md。Windows の PC で動かす）。リポジトリの直下で：
 //   node web/apps/game-server/deploy/lan.mjs check   ネットワークとファイアウォールを見て、この PC だけで試しに動かす（ほかの機械は受けない）
 //   node web/apps/game-server/deploy/lan.mjs start   家の LAN に向けて動かし、URL と合言葉を出す
 //   node web/apps/game-server/deploy/lan.mjs status
@@ -14,20 +14,20 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { build, commitNow, out } from "./pack.mjs";
 
-const PORT = 8800;
-const dir = join(out, "lan");
-const record = join(dir, "running.json");
-const logFile = join(dir, "server.log");
-
 /**
  * @typedef {{ address: string, alias: string, category: string }} Network
  * @typedef {{ name: string, action: string, profiles: string[] }} Rule
+ * @typedef {{ started: string, path: string }} Proc
+ * @typedef {{
+ *   dir: string, port: number, network: () => Network | null, rules: () => Rule[], proc: (pid: number) => Proc | null, kill: (pid: number) => void,
+ *   app: (dir: string, again: boolean, say: (s: string) => void) => { to: string, id: string }, say: (s: string) => void,
+ * }} Machine
  * @typedef {{ pid: number, started: string, url: string, release: string }} Running
  */
 
-/** PowerShell の答え（JSON） @param {string} script */
+/** PowerShell の答え（JSON）。「いない」は答えなので、最後に exit 0（付けないと、SilentlyContinue で見つからないだけでも終了コードが 1 になる） @param {string} script */
 function ps(script) {
-  const text = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; ${script}`], { encoding: "utf8", windowsHide: true }).trim();
+  const text = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; ${script}; exit 0`], { encoding: "utf8", windowsHide: true }).trim();
   return text ? JSON.parse(text) : null;
 }
 
@@ -68,126 +68,149 @@ export function problems(n, rs, exe) {
   }
   if (rs.some((r) => r.action === "Block" && on(r, "Private"))) bad.push("ファイアウォールに「プライベート」で node を断る規則があります（断る方が勝つので、もう 1 台からつながりません）。「Windows Defender ファイアウォール」の「受信の規則」で、その node の規則を無効にしてください");
   else if (!rs.some((r) => r.action === "Allow" && on(r, "Private")))
-    bad.push(`ファイアウォールに、家の中から受ける規則がありません。管理者の PowerShell で：\n    New-NetFirewallRule -DisplayName 'mj-game LAN' -Direction Inbound -Action Allow -Profile Private -RemoteAddress LocalSubnet -Protocol TCP -LocalPort ${PORT} -Program '${exe}'`);
+    bad.push(`ファイアウォールに、家の中から受ける規則がありません。管理者の PowerShell で：\n    New-NetFirewallRule -DisplayName 'mj-game LAN' -Direction Inbound -Action Allow -Profile Private -RemoteAddress LocalSubnet -Protocol TCP -LocalPort ${windows.port} -Program '${exe}'`);
   return bad;
 }
 
-/** 記録した PID が、記録した時刻に起動したそのプロセスか（PC を起動し直した後などに、番号だけ同じ別のものを止めない） @param {Running} r */
-function alive(r) {
-  const p = ps(`$p = Get-Process -Id ${Number(r.pid)} -ErrorAction SilentlyContinue; if ($p) { @{ started = $p.StartTime.ToUniversalTime().ToString('o'); path = $p.Path } | ConvertTo-Json -Compress }`);
-  return p !== null && p.started === r.started && p.path === process.execPath;
+/** プロセスの起動した時刻と実行ファイル。いなければ null @param {number} pid @returns {Proc | null} */
+function proc(pid) {
+  return ps(`$p = Get-Process -Id ${Number(pid)} -ErrorAction SilentlyContinue; if ($p) { @{ started = $p.StartTime.ToUniversalTime().ToString('o'); path = $p.Path } | ConvertTo-Json -Compress }`);
 }
 
-/** @returns {Running | null} 動いていれば、その記録 */
-function running() {
-  if (!existsSync(record)) return null;
-  const r = JSON.parse(readFileSync(record, "utf8"));
-  return alive(r) ? r : null;
-}
-
-/** 作ってある形（app/）。なければ作る @param {boolean} again */
-function app(again) {
+/** 作ってある形（app/）。なければ作る @param {string} dir @param {boolean} again @param {(s: string) => void} say */
+function app(dir, again, say) {
   const to = join(dir, "app");
   if (again || !existsSync(join(to, "release.json"))) {
-    console.log("画面とサーバーを作っています（1 分ほど）…");
-    mkdirSync(dir, { recursive: true });
+    say("画面とサーバーを作っています（1 分ほど）…");
     const work = join(dir, "work");
     rmSync(work, { recursive: true, force: true });
-    mkdirSync(work);
+    mkdirSync(work, { recursive: true });
     const { root } = build(work);
     rmSync(to, { recursive: true, force: true });
     renameSync(root, to);
     rmSync(work, { recursive: true, force: true });
   }
   const r = JSON.parse(readFileSync(join(to, "release.json"), "utf8"));
-  if (r.commit !== commitNow()) console.log(`注意：作ってあるのは ${r.id}（今のコミットとは違う）。新しくするなら build`);
+  if (r.commit !== commitNow()) say(`注意：作ってあるのは ${r.id}（今のコミットとは違う）。新しくするなら build`);
   return { to, id: r.id };
 }
 
-/** 起動して、答えるまで待つ @param {{ to: string, id: string }} a @param {string} host @param {string} password @param {boolean} selfOnly */
-async function launch(a, host, password, selfOnly) {
-  const log = openSync(logFile, "w");
-  const child = spawn(process.execPath, [join(a.to, "main.js")], {
-    cwd: a.to,
-    detached: true,
-    windowsHide: true,
-    stdio: ["ignore", log, log],
-    env: { ...process.env, MJ_GS_HOST: host, MJ_GS_PORT: String(PORT), MJ_GS_ORIGIN: "", MJ_GS_HOST_PASSWORD: password, MJ_GS_PAGES: join(a.to, "pages"), MJ_GS_SELF_ONLY: selfOnly ? "1" : "", MJ_GS_TEST_NO_WAIT: "" },
-  });
-  closeSync(log);
-  child.unref();
-  const url = `http://${host}:${PORT}/`;
-  const p = child.pid ? ps(`$p = Get-Process -Id ${child.pid} -ErrorAction SilentlyContinue; if ($p) { @{ started = $p.StartTime.ToUniversalTime().ToString('o') } | ConvertTo-Json -Compress }`) : null;
-  if (p) writeFileSync(record, JSON.stringify({ pid: child.pid, started: p.started, url, release: a.id }));
-  for (let i = 0; p && i < 40; i++) {
-    const s = await statusOf(url);
-    if (s?.release === a.id) return url;
-    await new Promise((r) => setTimeout(r, 250));
-  }
-  stop();
-  throw new Error(`サーバーが答えません。記録（${logFile}）：\n${readFileSync(logFile, "utf8")}`);
-}
+/** この PC（Windows）。テストでは一部を替える @type {Machine} */
+export const windows = {
+  dir: join(out, "lan"),
+  port: 8800,
+  network,
+  rules,
+  proc,
+  kill: (pid) => void execFileSync("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true }),
+  app,
+  say: (s) => console.log(s),
+};
 
-/** @param {string} url @returns {Promise<{ release: string, playing: number, sockets: number } | null>} */
-async function statusOf(url) {
-  try {
-    const r = await fetch(`${url}status`, { signal: AbortSignal.timeout(2000) });
-    return r.ok ? await r.json() : null;
-  } catch {
-    return null;
-  }
-}
+/** @param {string} cmd @param {Machine} m */
+export async function lan(cmd, m) {
+  const record = join(m.dir, "running.json");
+  const logFile = join(m.dir, "server.log");
 
-/** 止めたら true */
-function stop() {
-  const r = running();
-  if (r) execFileSync("taskkill", ["/PID", String(r.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
-  rmSync(record, { force: true });
-  return r !== null;
-}
+  /** 動いていれば、その記録。PID が、記録した時刻に起動したそのプロセスのときだけ（PC を起動し直した後などに、番号だけ同じ別のものを止めない） @returns {Running | null} */
+  const running = () => {
+    if (!existsSync(record)) return null;
+    const r = /** @type {Running} */ (JSON.parse(readFileSync(record, "utf8")));
+    const p = m.proc(r.pid);
+    return p !== null && p.started === r.started && p.path === process.execPath ? r : null;
+  };
 
-/** @param {string} cmd */
-async function main(cmd) {
-  if (process.platform !== "win32") throw new Error("Windows の PC 用の台本です");
+  /** @param {string} url @returns {Promise<{ release: string, playing: number, sockets: number } | null>} */
+  const statusOf = async (url) => {
+    try {
+      const r = await fetch(`${url}status`, { signal: AbortSignal.timeout(2000) });
+      return r.ok ? await r.json() : null;
+    } catch {
+      return null;
+    }
+  };
+
+  /** 止めて、もう答えないことまで見る。止めたものの URL（なければ null） */
+  const stop = async () => {
+    const r = running();
+    if (r) {
+      m.kill(r.pid);
+      for (let i = 0; running() || (await statusOf(r.url)); i++) {
+        if (i >= 20) throw new Error(`止まりません（PID ${r.pid}、${r.url}）`);
+        await new Promise((x) => setTimeout(x, 250));
+      }
+    }
+    rmSync(record, { force: true });
+    return r?.url ?? null;
+  };
+
+  /** 起動して、答えるまで待つ @param {{ to: string, id: string }} a @param {string} host @param {string} password @param {boolean} selfOnly */
+  const launch = async (a, host, password, selfOnly) => {
+    mkdirSync(m.dir, { recursive: true });
+    const log = openSync(logFile, "w");
+    const child = spawn(process.execPath, [join(a.to, "main.js")], {
+      cwd: a.to,
+      detached: true,
+      windowsHide: true,
+      stdio: ["ignore", log, log],
+      env: { ...process.env, MJ_GS_HOST: host, MJ_GS_PORT: String(m.port), MJ_GS_ORIGIN: "", MJ_GS_HOST_PASSWORD: password, MJ_GS_PAGES: join(a.to, "pages"), MJ_GS_SELF_ONLY: selfOnly ? "1" : "", MJ_GS_TEST_NO_WAIT: "" },
+    });
+    closeSync(log);
+    child.unref();
+    const url = `http://${host}:${m.port}/`;
+    const p = child.pid ? m.proc(child.pid) : null;
+    if (child.pid && p) writeFileSync(record, JSON.stringify({ pid: child.pid, started: p.started, url, release: a.id }));
+    // 同じ番号をほかのものが使っていれば、自分の子は起動できずに終わる。答えたのが自分の子かは、子が生きていることでも見る
+    for (let i = 0; i < 40 && running(); i++) {
+      if ((await statusOf(url))?.release === a.id && running()) return url;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    await stop();
+    throw new Error(`サーバーが答えません。記録（${logFile}）：\n${readFileSync(logFile, "utf8")}`);
+  };
+
   const now = running();
   if (cmd === "status") {
     const s = now && (await statusOf(now.url));
-    return console.log(now ? `動いています：${now.url}（PID ${now.pid}、版 ${now.release}、対局の途中 ${s?.playing ?? "?"} 卓、つながっている画面 ${s?.sockets ?? "?"}）` : "動いていません");
+    return m.say(now ? `動いています：${now.url}（PID ${now.pid}、版 ${now.release}、対局の途中 ${s?.playing ?? "?"} 卓、つながっている画面 ${s?.sockets ?? "?"}）` : "動いていません");
   }
-  if (cmd === "stop") return console.log(stop() ? "止めました" : "動いていません（止めるものはありません）");
+  if (cmd === "stop") {
+    const url = await stop();
+    return m.say(url ? `止めました（${url} は、もう答えません）` : "動いていません（止めるものはありません）");
+  }
   if (!["check", "start", "build"].includes(cmd)) throw new Error("使い方：lan.mjs check ／ start ／ status ／ stop ／ build");
   if (now) throw new Error(`もう動いています（${now.url}、PID ${now.pid}）。先に stop`);
-  if (cmd === "build") return void app(true);
+  if (cmd === "build") return void m.app(m.dir, true, m.say);
 
-  const n = network();
-  const bad = problems(n, rules(), process.execPath);
-  if (n) console.log(`この PC の住所 ${n.address}（${n.alias}、${n.category === "Private" ? "プライベート" : n.category === "Public" ? "パブリック" : n.category}）`);
-  for (const b of bad) console.log(`✗ ${b}`);
+  const n = m.network();
+  const bad = problems(n, m.rules(), process.execPath);
+  if (n) m.say(`この PC の住所 ${n.address}（${n.alias}、${n.category === "Private" ? "プライベート" : n.category === "Public" ? "パブリック" : n.category}）`);
+  for (const b of bad) m.say(`✗ ${b}`);
+  if (!bad.length) m.say("✓ ネットワークは「プライベート」、ファイアウォールは「プライベート」だけで受ける形です");
   if (cmd === "start" && bad.length) throw new Error("上を直してから、もう一度 start してください（まだ何も動かしていません）");
-  if (!n) process.exit(1);
-  const a = app(false);
+  if (!n) throw new Error("ネットワークにつないでから、もう一度");
+  const a = m.app(m.dir, false, m.say);
   const password = randomBytes(18).toString("base64url");
   if (cmd === "check") {
-    try {
-      for (const host of ["127.0.0.1", n.address]) {
-        const url = await launch(a, host, password, true);
+    for (const host of new Set(["127.0.0.1", n.address])) {
+      const url = await launch(a, host, password, true);
+      try {
         const page = await fetch(`${url}game.html`);
-        console.log(`✓ ${url} で動き、画面を配れました（この PC からだけ。${page.status}）`);
-        stop();
+        if (!page.ok) throw new Error(`${url} が画面を配れません（${page.status}）`);
+        m.say(`✓ ${url} で動き、画面を配れました（この PC からだけ）`);
+      } finally {
+        await stop();
       }
-    } finally {
-      stop();
     }
     if (bad.length) throw new Error("start の前に、✗ を直してください");
-    return console.log("start で始められます");
+    return m.say("start で始められます");
   }
   const url = await launch(a, n.address, password, false);
-  const r = /** @type {Running} */ (running());
-  console.log(`\n動いています（PID ${r.pid}、版 ${r.release}）\n  1 台目（この PC）で開く：${url}\n  部屋を作る合言葉：${password}\n  2 台目：1 台目で部屋を作って出てきた URL を開く\n終わったら必ず：node web/apps/game-server/deploy/lan.mjs stop`);
+  m.say(`\n動いています（PID ${running()?.pid}、版 ${a.id}）\n  この PC で開く：${url}\n  部屋を作る合言葉：${password}\n  ほかの端末：この PC で部屋を作って出てきた「招待」の URL を開く\n  手順：docs/spec/GAME_LAN_TRIAL.md\n終わったら必ず：node web/apps/game-server/deploy/lan.mjs stop`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
-  main(process.argv[2] ?? "").catch((e) => {
+  (process.platform === "win32" ? lan(process.argv[2] ?? "", windows) : Promise.reject(new Error("Windows の PC 用の台本です"))).catch((e) => {
     console.error(e instanceof Error ? e.message : e);
-    process.exit(1);
+    process.exitCode = 1;
   });

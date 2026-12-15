@@ -154,6 +154,7 @@
   | 分からない | 何を選べたか（ポンかロンか）、何を見送ったか。待ちの中で答えたときは、判断があったこと自体。中身（行・切る所・欄）は、考えた時も考えない時も 1 つも変わらない |
   | 今までどおり | AI の席の判断と選択肢の有無は渡さない（推論は待ちの間に済ませる。待ちより長くかかったときの残る差は §5.1 と同じ） |
 - **持ち時間**：席ごとに数える（1 手・予備とも。数え方は §5.3 と同じ）。`clock` はその席にだけ送る。`shown` は今の判断の 1 回目だけ
+- **線の確かめ**：サーバーは 15 秒ごとの ping に返事のない受け口を切る（気づくまで 15〜30 秒）。画面は 10 秒ごとと、画面・回線に戻った時に `hello` を送り直し、4 秒何も返らなければ切れたとみなしてつなぎ直す（サーバーは、いつ来た `hello` にも `hello` を返す）
 - **画面 → サーバー**（どれも、ここにない欄があれば拒む。席の番号を言う欄はない）：`hello {protocol, screen}`・`create {length, seats, name, password?, time}`・`join {room, name}`・`resume {room, seat_key}`・`back`・`start`（主だけ、人の席が埋まってから）・`act {action, decision}`・`nuki {tiles, decision}`・`shown {decision}`・`next_kyoku`・`log`。座った後のものには `seat_key`。`act`・`nuki` の `screen_ms`・`mode_ms`・`by` は §3 と同じで、記録にだけ使う
 - **サーバー → 画面**：`hello`・`created`・`joined`（自分の席と鍵）・`resumed`・`seats`（名前・人か AI か・つながっているか・代わりの打ち手か）・`started {seat, length, time}`・`update`・`clock`・`rejected`・`log`・`error`。型は `web/packages/engine/src/online.ts`
 - **席のくじ**：`start` を受けたとき、サーバーが乱数で席を並べ替える（席の鍵は人と一緒に動く）。対局の席は `started` の `seat` で、待つ部屋の席とは違うことがある。直後に、並べ替えた後の `seats` を送る

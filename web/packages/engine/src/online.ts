@@ -35,6 +35,11 @@ export interface Ticket {
   seat_key: string;
 }
 
+/** 線が生きているかを確かめる間と、返事・つながるのを待つ長さ（ミリ秒） */
+const CHECK_MS = 10_000;
+const ANSWER_MS = 4_000;
+const CONNECT_MS = 8_000;
+
 export class OnlineClient {
   private readonly ws: WebSocket;
   private key: string | null = null;
@@ -44,6 +49,12 @@ export class OnlineClient {
   private readonly listeners: ((m: OnlineMessage) => void)[] = [];
   /** サーバーの hello が届いたら解ける（切れたら断る） */
   readonly ready: Promise<void>;
+  private readonly closers: (() => void)[] = [];
+  private closed = false;
+  private readonly checking: ReturnType<typeof setInterval>;
+  /** 返事を待っている確かめ（つながるまでは、つながるのを待つ） */
+  private waiting: ReturnType<typeof setTimeout> | null;
+  private readonly hello: object;
 
   constructor(url: string, screen: string) {
     this.ws = new WebSocket(url);
@@ -51,11 +62,17 @@ export class OnlineClient {
       this.onMessage((m) => {
         if (m.type === "hello") resolve();
       });
-      this.ws.addEventListener("close", () => reject(new Error("the connection closed")));
+      this.onClose(() => reject(new Error("the connection closed")));
     });
     this.ready.catch(() => {});
-    this.ws.addEventListener("open", () => this.send({ type: "hello", protocol: ONLINE_PROTOCOL, screen }));
+    this.hello = { type: "hello", protocol: ONLINE_PROTOCOL, screen };
+    this.waiting = setTimeout(() => this.lost(), CONNECT_MS);
+    this.checking = setInterval(() => this.check(), CHECK_MS);
+    this.ws.addEventListener("open", () => this.send(this.hello));
+    this.ws.addEventListener("close", () => this.lost());
     this.ws.addEventListener("message", (ev) => {
+      if (this.closed) return;
+      this.answered();
       const m = JSON.parse(String(ev.data)) as OnlineMessage;
       if (m.type === "created" || m.type === "joined") [this.key, this.seat, this.room] = [m.seat_key, m.seat, m.room];
       if (m.type === "started" || m.type === "resumed") this.seat = m.seat;
@@ -67,11 +84,34 @@ export class OnlineClient {
     this.listeners.push(f);
   }
   onClose(f: () => void): void {
-    this.ws.addEventListener("close", f);
+    this.closers.push(f);
+  }
+
+  /**
+   * 線が生きているか確かめる。スマホの画面を消した・Wi-Fi が切れたときは、切れた知らせ（close）が来ないまま黙って止まることがある
+   * （ブラウザの WebSocket は、サーバーの ping を頁に見せない）。hello を送り、どの中身も返らなければ切れたとみなす。画面に戻った時にも呼ぶ
+   */
+  check(): void {
+    if (this.closed || this.waiting !== null || this.ws.readyState !== 1) return;
+    this.waiting = setTimeout(() => this.lost(), ANSWER_MS);
+    this.send(this.hello);
+  }
+  private answered(): void {
+    if (this.waiting !== null) clearTimeout(this.waiting);
+    this.waiting = null;
+  }
+  /** 切れた（知らせが来たか、返事がない）。1 度だけ知らせ、この後に届くものは見ない */
+  private lost(): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.answered();
+    clearInterval(this.checking);
+    this.ws.close();
+    for (const f of this.closers) f();
   }
 
   private send(m: object): void {
-    this.ws.send(JSON.stringify(m));
+    if (!this.closed) this.ws.send(JSON.stringify(m));
   }
   /** 席の鍵を付けて送る（座る前は何もしない） */
   private mine(m: object): void {

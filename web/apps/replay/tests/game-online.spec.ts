@@ -262,6 +262,43 @@ test("a lost line comes back by itself with the same lines; after a reload the t
   await Promise.all([a, b].map((s) => s.ctx.close()));
 });
 
+test("a line that dies without a word (a phone that slept, Wi-Fi off): the screen notices by itself, and comes back to the seat", async ({ browser }) => {
+  test.setTimeout(120_000);
+  // 半荘で：1 局戦だと、始まってすぐの九種九牌（RuleBot）で、戻る前に終わることがある
+  const a = await host(browser, "A", { length: "hanchan" });
+  const b = await openPage(browser, `/game.html?port=${port}&anim=0`);
+  // 初めの線だけを、途中から何も通さないようにする（どちらの側にも、切れた知らせは行かない）
+  let dead = false;
+  let n = 0;
+  await b.page.routeWebSocket(/\/ws$/, (ws) => {
+    const first = n++ === 0;
+    const server = ws.connectToServer();
+    ws.onMessage((m) => void ((first && dead) || server.send(m)));
+    server.onMessage((m) => void ((first && dead) || ws.send(m)));
+    ws.onClose(() => {});
+    server.onClose(() => {});
+  });
+  await b.page.goto(a.url.replace("#", "&anim=0#"));
+  await b.page.reload();
+  await b.page.evaluate(() => window.__game.ready);
+  await b.page.locator("#onName").fill("B");
+  await b.page.locator("#onJoin").click();
+  await expect(b.page.locator("#lobby")).toBeVisible();
+  await a.page.locator("#lobbyStart").click();
+  await Promise.all([a, b].map(started));
+  dead = true;
+  // 画面に戻った知らせ（なければ 10 秒ごとの確かめ）から、返事を 4 秒待って気づく
+  await b.page.evaluate(() => window.dispatchEvent(new Event("online")));
+  expect(n).toBe(1);
+  await expect.poll(() => n, { timeout: 8_000 }).toBe(2);
+  await expect.poll(() => parse(b).filter((m) => m.type === "resumed").length).toBe(1);
+  await expect(b.page.locator("#relink")).toBeHidden();
+  await Promise.all([a, b].map(playOn));
+  expect(await b.page.evaluate(() => window.__game.lines().length)).toBe(await a.page.evaluate(() => window.__game.lines().length));
+  expect([...a.errors, ...b.errors]).toEqual([]);
+  await Promise.all([a, b].map((s) => s.ctx.close()));
+});
+
 test("three timeouts in a row: the person sees that RuleBot plays and takes the seat back; the others are told in words", async ({ browser }) => {
   test.setTimeout(120_000);
   const a = await openPage(browser, `/game.html?port=${port}&anim=0&time=0.3,0`);
