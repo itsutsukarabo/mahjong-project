@@ -18,8 +18,9 @@ const TYPES: Record<string, string> = {
   ".woff2": "font/woff2",
 };
 
-/** 読み込めるのは自分の所のものだけ（アプリの CSP と同じ：desktop の main.mjs）。ほかの頁の枠の中にも出させない */
-export const CSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; media-src 'self'; connect-src 'self' blob: data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+/** 読み込めるのは自分の所のものだけ（アプリの CSP と同じ：desktop の main.mjs）。ほかの頁の枠の中にも出させない。
+ * worker の `blob:` は音（Tone.js）の刻みのため：断ると、エラーの窓は出ないまま BGM だけが鳴らない */
+export const CSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; media-src 'self'; connect-src 'self' blob: data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 interface Page {
   path: string;

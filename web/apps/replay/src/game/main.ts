@@ -30,7 +30,7 @@ import { FEVER_CSS, paintFever, playAlice } from "./fever/paint";
 import { FEVER_ROWS_2D } from "./fever/rows";
 import { type BootItem, type BootState, BOOT_ITEMS, crashText, soundRow } from "./boot";
 import { crashFileName, crashRecord } from "./crash-record";
-import { RELINK_MS, cleanName, inviteUrl, onlineNote, onlineTime, roomFromHash, serverUrl } from "./online";
+import { RELINK_MS, cleanName, inviteUrl, onlineNote, onlineTime, roomFromHash, seatNews, serverUrl } from "./online";
 
 /** 作ったときの画面のソースのコミット（vite.config.ts の define、screen-commit.ts） */
 declare const __SCREEN_COMMIT__: string | null;
@@ -1126,7 +1126,7 @@ function wireOnline(c: OnlineClient): void {
   });
 }
 
-/** 対局の途中で切れた：間を空けながらつなぎ直して、券で自分の席に戻る。その間は RuleBot が打つ */
+/** 対局の途中で切れた：間を空けながらつなぎ直して、券で自分の席に戻る。サーバーは、判断の持ち時間の間は待ち、過ぎたら RuleBot が打つ */
 async function relink(): Promise<void> {
   const t = ticket.get();
   const of = config;
@@ -1138,7 +1138,7 @@ async function relink(): Promise<void> {
   $("relink").hidden = false;
   $("relinkLeave").focus();
   for (const ms of RELINK_MS) {
-    $("relinkNote").textContent = "つなぎ直しています…（その間は RuleBot が打ちます）";
+    $("relinkNote").textContent = "つなぎ直しています…（あなたの番の持ち時間が過ぎたら、戻るまで RuleBot が打ちます）";
     await new Promise((r) => setTimeout(r, ms));
     if (config !== of) return;
     if (await resumeWith(t)) return;
@@ -1181,8 +1181,9 @@ async function resumeWith(t: Ticket): Promise<boolean> {
 function showSeats(seats: PublicSeat[]): void {
   if (config && !over)
     for (const s of seats)
-      if (s.kind === "human" && s.seat !== config.human_seat && seatsNow[s.seat] && s.standin !== seatsNow[s.seat]!.standin) {
-        const text = s.standin ? `${s.name} さんの${s.connected ? "" : "回線が切れました。"}代わりに RuleBot が打ちます` : `${s.name} さんが戻りました`;
+      if (s.kind === "human" && s.seat !== config.human_seat && seatsNow[s.seat]) {
+        const text = seatNews(s.name ?? "", seatsNow[s.seat]!, s);
+        if (text === null) continue;
         showError(text);
         setTimeout(() => $("error").textContent === text && showError(null), 8000);
       }
@@ -1621,7 +1622,7 @@ function setup(): void {
     // オンラインは止めない（持ち時間も進む）
     pause();
     leaveFromExit = true;
-    $("leaveNote").textContent = online && !over ? "対局は止まりません。やめると、あなたの席は RuleBot が打ちます。このタブを閉じるまでは、タイトルの「さっきの対局に戻る」で戻れます。" : "この対局の続きはできません。牌譜も残りません。";
+    $("leaveNote").textContent = online && !over ? "対局は止まりません。やめると、次のあなたの番の持ち時間が過ぎたところから RuleBot が打ちます。このタブを閉じるまでは、タイトルの「さっきの対局に戻る」で戻れます。" : "この対局の続きはできません。牌譜も残りません。";
     $("leave").hidden = false;
     $("stay").focus();
   };
@@ -1676,8 +1677,10 @@ function setup(): void {
   $("lobbyCopy").onclick = () => {
     const url = $<HTMLInputElement>("lobbyUrl");
     url.select();
-    // 写せない環境（http の頁など）では、選んだ状態のままにして手で写してもらう
-    navigator.clipboard?.writeText(url.value).then(() => ($("lobbyNote").textContent = "URL を写しました"), () => ($("lobbyNote").textContent = "写せませんでした。選んである URL を Ctrl+C で写してください"));
+    const note = (ok: boolean) => ($("lobbyNote").textContent = ok ? "URL を写しました" : "写せませんでした。選んである URL を手で写してください");
+    // 暗号なしの頁（家の LAN で試すとき：http://住所）には navigator.clipboard がない。選んだ所を写す昔の形を使う
+    if (navigator.clipboard) navigator.clipboard.writeText(url.value).then(() => note(true), () => note(document.execCommand("copy")));
+    else note(document.execCommand("copy"));
   };
   $("lobbyLeave").onclick = () => {
     dropOnline();

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanName, inviteUrl, onlineNote, onlineTime, roomFromHash, serverUrl } from "./online";
+import { cleanName, inviteUrl, onlineNote, onlineTime, roomFromHash, seatNews, serverUrl } from "./online";
 
 const at = (url: string) => new URL(url);
 
@@ -29,6 +29,16 @@ describe("the online entrance", () => {
     expect(onlineNote("protocol 11 is not 12: reload the page")).toContain("読み込み直して");
     expect(onlineNote("the server is stopping")).toContain("サーバーを止めます");
     expect(onlineNote("x")).toContain("x");
+  });
+});
+
+describe("what the others are told about a seat", () => {
+  it("a lost line, the stand-in after the time, and the return, each once", () => {
+    const [on, off, sub, late] = [{ connected: true, standin: false }, { connected: false, standin: false }, { connected: false, standin: true }, { connected: true, standin: true }];
+    expect(seatNews("B", on, off)).toBe("B さんの回線が切れました。持ち時間の間は戻るのを待ちます");
+    expect([seatNews("B", off, sub), seatNews("B", on, late)]).toEqual(Array(2).fill("B さんの代わりに RuleBot が打ちます"));
+    expect([seatNews("B", off, on), seatNews("B", sub, on), seatNews("B", late, on)]).toEqual(Array(3).fill("B さんが戻りました"));
+    expect([seatNews("B", on, on), seatNews("B", sub, sub), seatNews("B", late, sub)]).toEqual([null, null, null]);
   });
 });
 

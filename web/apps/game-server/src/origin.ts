@@ -3,7 +3,7 @@
 // ブラウザでない道具は Origin を好きに書けるので、守りの本体は合言葉・招待の符号・席の鍵のまま
 const LOCAL = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
-/** allowed：外に出すときの URL（https://名前）。null なら手元だけの形で、この PC の頁（番号は問わない）と、Origin のない道具を通す */
+/** allowed：外に出すときの URL（https://名前）か、家の LAN の URL。null なら手元だけの形で、この PC の頁（番号は問わない）と、Origin のない道具を通す */
 export function originOk(origin: string | undefined, allowed: string | null): boolean {
   if (allowed !== null) return origin === allowed;
   if (origin === undefined) return true;

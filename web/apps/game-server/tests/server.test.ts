@@ -14,8 +14,8 @@ const SITE = "https://mj.example";
 const top = mkdtempSync(join(tmpdir(), "mj-gs-"));
 const dir = join(top, "pages");
 let s: RunningServer;
-const boot = (o: { origin?: string | null; maxSockets?: number } = {}) =>
-  startServer({ host: "127.0.0.1", port: 0, hostPassword: "", roomIdleMs: 60_000, origin: o.origin === undefined ? SITE : o.origin, pages: dir }, { release: "r1", maxSockets: o.maxSockets, hub: { match: { pacing: NO_PACING, engineGit: "test", log: () => {} } } });
+const boot = (o: { origin?: string | null; maxSockets?: number; selfOnly?: boolean } = {}) =>
+  startServer({ host: "127.0.0.1", port: 0, hostPassword: "", roomIdleMs: 60_000, origin: o.origin === undefined ? SITE : o.origin, pages: dir, selfOnly: o.selfOnly ?? false }, { release: "r1", maxSockets: o.maxSockets, hub: { match: { pacing: NO_PACING, engineGit: "test", log: () => {} } } });
 
 beforeAll(async () => {
   mkdirSync(join(dir, "assets"), { recursive: true });
@@ -80,7 +80,24 @@ describe("pages", () => {
     expect((await get("/status", { headers: { "x-forwarded-for": "203.0.113.5" } })).status).toBe(404);
   });
   it("refuses a folder without the screen", async () => {
-    await expect(startServer({ host: "127.0.0.1", port: 0, hostPassword: "", roomIdleMs: 1, origin: null, pages: join(dir, "assets") }, { release: "r", hub: { match: { pacing: NO_PACING, engineGit: "t", log: () => {} } } })).rejects.toThrow(/game.html/);
+    await expect(startServer({ host: "127.0.0.1", port: 0, hostPassword: "", roomIdleMs: 1, origin: null, pages: join(dir, "assets"), selfOnly: false }, { release: "r", hub: { match: { pacing: NO_PACING, engineGit: "t", log: () => {} } } })).rejects.toThrow(/game.html/);
+  });
+});
+
+describe("from another machine", () => {
+  // 127.0.0.2 から 127.0.0.1 へ：同じ機械でも、出どころの住所が違うつなぎ
+  const from = (port: number, path: string) =>
+    new Promise<number | string>((resolve) => {
+      const r = request({ host: "127.0.0.1", port, path, localAddress: "127.0.0.2" }, (res) => (res.resume(), resolve(res.statusCode!)));
+      r.on("error", (e) => resolve((e as NodeJS.ErrnoException).code ?? "error"));
+      r.end();
+    });
+  it("gets the screen but not the number of games; with selfOnly, nothing at all", async () => {
+    expect([await from(s.port, "/game.html"), await from(s.port, "/status")]).toEqual([200, 404]);
+    const t = await boot({ selfOnly: true });
+    expect((await get("/game.html", {}, t.port)).status).toBe(200);
+    expect(await from(t.port, "/game.html")).toBe("ECONNRESET");
+    await t.stop();
   });
 });
 

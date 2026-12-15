@@ -1,6 +1,7 @@
 // HTTP と WebSocket の口（GAME_UI §10.2.11・§10.2.15）：画面を配る・/ws・/health・/status。
-// 待ち受けるのはこの PC の中（127.0.0.1）だけ。外からは、前に置いた Caddy が TLS を受けて渡す
+// 待ち受けるのはこの PC の中（127.0.0.1）だけ。外からは、前に置いた Caddy が TLS を受けて渡す（家の LAN で試すときだけ、その住所 1 つ：config.ts）
 import { createServer, type IncomingMessage } from "node:http";
+import type { Socket } from "node:net";
 import { WebSocketServer } from "ws";
 import type { ServerConfig } from "./config.ts";
 import { Hub, type HubOptions } from "./hub.ts";
@@ -32,8 +33,10 @@ export async function startServer(cfg: ServerConfig, o: ServerOptions): Promise<
   const rooms = new Rooms(Date.now, { maxRooms: 50, idleMs: cfg.roomIdleMs });
   const hub = new Hub(rooms, { ...o.hub, hostPassword: cfg.hostPassword, screen: o.release });
   const pages = cfg.pages ? listPages(cfg.pages) : null;
-  /** 前の Caddy を通って来た（外からの）頼みか。Caddy は必ずこの見出しを付ける */
-  const fromOutside = (req: IncomingMessage) => req.headers["x-forwarded-for"] !== undefined;
+  /** 同じ機械からのつなぎか（自分の住所へは、出どころの住所も同じになる） */
+  const same = (x: Socket) => x.remoteAddress === x.localAddress;
+  /** 外からの頼みか：ほかの機械から直に来たか、前の Caddy を通って来た（Caddy は必ずこの見出しを付ける） */
+  const fromOutside = (req: IncomingMessage) => !same(req.socket) || req.headers["x-forwarded-for"] !== undefined;
 
   const http = createServer((req, res) => {
     const text = (status: number, body: string, type = "text/plain; charset=utf-8") => {
@@ -47,6 +50,7 @@ export async function startServer(cfg: ServerConfig, o: ServerOptions): Promise<
     res.writeHead(404);
     res.end();
   });
+  if (cfg.selfOnly) http.on("connection", (x) => void (same(x) || x.destroy()));
   // 中身の大きさの上限は ws の受け口でも掛ける（大きい中身を読む前に切る）
   const wss = new WebSocketServer({
     server: http,

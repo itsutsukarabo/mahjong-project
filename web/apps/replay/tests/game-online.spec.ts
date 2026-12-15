@@ -210,8 +210,13 @@ test("3 people: one leaves in the middle; the others are told and play to the en
   await expect(quit.page.locator("#leaveNote")).toContainText("RuleBot が打ちます");
   await quit.page.locator("#leaveOk").click();
   await expect(quit.page.locator("#title")).toBeVisible();
-  for (const s of stay) await expect(s.page.locator("#error")).toContainText(`${name} さんの回線が切れました`);
+  for (const s of stay) await expect(s.page.locator("#error")).toContainText(`${name} さんの回線が切れました。持ち時間の間は戻るのを待ちます`);
+  // やめた人の番の持ち時間（1 手 3 秒 ＋ 予備 20 秒）を 1 回だけ待ってから、RuleBot が打つ
   await Promise.all(stay.map(playOn));
+  // 対局が始まってからの知らせだけ（待つ部屋の、まだ空いている席は数えない）
+  const all0 = parse(stay[0]!);
+  const told = all0.slice(all0.findIndex((m) => m.type === "started")).flatMap((m) => (m.type === "seats" ? [(m.seats as { connected: boolean; standin: boolean }[])[1]!] : []));
+  expect(told.filter((x) => !x.connected).map((x) => x.standin)).toEqual([false, true]);
   expect(lines(stay[0]!).length).toBe(lines(stay[1]!).length);
   checkFrames(all);
   await Promise.all(all.map((s) => s.ctx.close()));
@@ -223,7 +228,9 @@ test("a lost line comes back by itself with the same lines; after a reload the t
   const b = await guest(browser, a.url, "B");
   await a.page.locator("#lobbyStart").click();
   await Promise.all([a, b].map(started));
-  const go = playOn(a);
+  // 始めの判断で止まっている間（聞かれているのが B なら、戻ったときに同じ選択肢がまた来る）
+  await expect.poll(async () => (await Promise.all([a, b].map((s) => s.page.evaluate(() => window.__game.choices() !== null)))).some(Boolean)).toBe(true);
+  const asked = await b.page.evaluate(() => window.__game.choices());
   // B の受け口だけを切る（サーバーの側から見れば、線が切れたのと同じ）
   await b.page.evaluate(() => window.__game.dropLine());
   await expect(b.page.locator("#relink")).toBeVisible();
@@ -232,7 +239,8 @@ test("a lost line comes back by itself with the same lines; after a reload the t
   const back = kinds.indexOf("resumed");
   expect(back).toBeGreaterThan(0);
   const again = parse(b)[back + 1]!;
-  expect([again.type, again.from, again.choices]).toEqual(["update", 0, null]);
+  expect([again.type, again.from, again.choices]).toEqual(["update", 0, asked]);
+  const go = playOn(a);
   const before = parse(b).slice(0, back).flatMap((m) => (m.type === "update" ? (m.events as object[]) : []));
   expect((again.events as object[]).slice(0, before.length)).toEqual(before);
   await expect(a.page.locator("#crash")).toBeHidden();
@@ -244,8 +252,9 @@ test("a lost line comes back by itself with the same lines; after a reload the t
   await started(b);
   await Promise.all([go, playOn(b)]);
   const tell = parse(a).flatMap((m) => (m.type === "seats" ? [(m.seats as { seat: number; standin: boolean }[]).find((x) => x.seat === mine(b).seat)!.standin] : []));
-  expect(tell).toContain(true);
-  expect(tell.at(-1)).toBe(false);
+  // どちらも持ち時間の中で戻ったので、代わりは一度も打っていない
+  expect(tell.length).toBeGreaterThan(3);
+  expect(tell).not.toContain(true);
   expect(await b.page.evaluate(() => window.__game.lines().length)).toBe(await a.page.evaluate(() => window.__game.lines().length));
   // 終わったら券は消える
   expect(await b.page.evaluate(() => sessionStorage.getItem("game.ticket"))).toBeNull();
@@ -319,7 +328,9 @@ test("the server gives the screen too: from its own address, 2 people play to th
   const a = await openPage(browser, `${site}/`);
   watch(a);
   expect(a.page.url()).toBe(`${site}/game.html?online=1`);
-  await a.page.goto(`${site}/game.html?online=1&anim=0`);
+  // 音も出す（BGM の刻みは blob: の worker）。navigator.clipboard は、家の LAN の頁（http://住所）と同じく、ないものとする
+  await a.page.addInitScript(() => Object.defineProperty(navigator, "clipboard", { value: undefined }));
+  await a.page.goto(`${site}/game.html?online=1&anim=0&sound=1`);
   await a.page.evaluate(() => window.__game.ready);
   await a.page.locator("#titleOnline").click();
   await a.page.locator("#onName").fill("A");
@@ -327,6 +338,8 @@ test("the server gives the screen too: from its own address, 2 people play to th
   await expect(a.page.locator("#lobby")).toBeVisible();
   const url = await a.page.locator("#lobbyUrl").inputValue();
   expect(url).toBe(`${site}/game.html?online=1#room=${mine(a).room}`);
+  await a.page.locator("#lobbyCopy").click();
+  await expect(a.page.locator("#lobbyNote")).toHaveText("URL を写しました");
   const b = await guest(browser, url, "B");
   watch(b);
   await a.page.locator("#lobbyStart").click();
@@ -337,4 +350,19 @@ test("the server gives the screen too: from its own address, 2 people play to th
   await b.page.waitForFunction(() => window.__game?.choices() !== null, null, { timeout: 30_000 });
   expect(bad).toEqual([]);
   await Promise.all([a, b].map((s) => s.ctx.close()));
+});
+
+test("a phone held sideways: the whole screen fits in what is seen, and a tap hits the button under the finger", async ({ browser }) => {
+  // はみ出した中身のせいで window.innerWidth が見えている幅より広くなるのは、スマホの形（isMobile）のときだけ
+  const ctx = await browser.newContext({ viewport: { width: 863, height: 360 }, deviceScaleFactor: 2.625, isMobile: true, hasTouch: true });
+  const page = await ctx.newPage();
+  await page.goto(`/game.html?port=${port}&anim=0`);
+  await page.evaluate(() => window.__game.ready);
+  const r = (await page.locator("#screen").boundingBox())!;
+  expect(r.x).toBeGreaterThanOrEqual(0);
+  expect(r.x + r.width).toBeLessThanOrEqual(863.5);
+  expect(r.y + r.height).toBeLessThanOrEqual(360.5);
+  await page.locator("#titleOnline").tap();
+  await expect(page.locator("#online")).toBeVisible();
+  await ctx.close();
 });

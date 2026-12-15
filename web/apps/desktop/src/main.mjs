@@ -21,7 +21,7 @@ const roots = packed
 protocol.registerSchemesAsPrivileged([{ scheme: SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, codeCache: true } }]);
 
 /** 読み込めるのは自分の中のものだけ（外へは何も取りに行かない）。WASM を組み立てる分と、作った絵・牌譜の blob: だけ許す */
-const CSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; media-src 'self'; connect-src 'self' blob: data:";
+const CSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; media-src 'self'; connect-src 'self' blob: data:";
 
 /** テスト・確かめる用：画面の URL の引数（例 --query=autostart=1&seed=0x5） */
 const query = process.argv.find((a) => a.startsWith("--query="))?.slice("--query=".length) ?? "";

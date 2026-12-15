@@ -61,6 +61,8 @@ interface Opts {
   time?: { enabled: boolean; per_action: number; reserve: number };
   /** 席が答えるまでの時間（ms）と答え。なければ 0 ms で RuleBot の手 */
   think?: (seat: number, u: GameUpdate) => number;
+  /** 時間切れになった席を、その判断から代わりの打ち手にするか */
+  instead?: (seat: number) => boolean;
   reply?: (seat: number, u: GameUpdate, s: TableSession, tries: number) => TableReply;
 }
 interface Play {
@@ -118,7 +120,10 @@ async function play(o: Opts): Promise<Play> {
         const first = got.get(seat)!.filter((g) => g.m.type === "rejected").length;
         return o.reply?.(seat, u, s, first) ?? { action: bot(s, seat, u), decision: u.decision! };
       },
-      cancelHuman: (seat) => cancelled.add(`${seat}`),
+      cancelHuman: (seat) => {
+        cancelled.add(`${seat}`);
+        return o.instead?.(seat) ? { standin: true } : undefined;
+      },
       nextKyoku: async () => {
         kyokuWaits++;
       },
@@ -167,6 +172,23 @@ describe("each seat gets its own view", () => {
     // 上限：この 4 局は手元で 1.3〜1.4 秒。前の 12 局は手元で 2.5〜3.0 秒、CI で 4.1〜4.2 秒、遅い機械（run 49561168918）で既定の 5 秒を超えた。
     // 同じ割合なら 4 局は CI で 2 秒ほど、遅い機械で 2.5 秒ほど［推測］。その 4 倍
   }, 10_000);
+
+  it("a seat out of time with a stand-in: that very decision is the stand-in's, and the time is used up all the same", async () => {
+    const opts: Opts = { seed: 5, seats: [0, 1], time: { enabled: true, per_action: 1, reserve: 2 }, think: (seat) => (seat === 1 ? 60_000 : 0), pacing: NO_PACING };
+    const [auto, sub] = [await play(opts), await play({ ...opts, instead: () => true })];
+    const of = (r: Play, by: string) => r.records.filter((x) => x.seat === 1 && x.by === by);
+    expect(of(auto, "standin")).toEqual([]);
+    expect(of(sub, "human")).toEqual([]);
+    expect(of(sub, "standin").length).toBeGreaterThan(3);
+    // 初めの時間切れで予備が 0 になり、その後も 0 のまま
+    for (const r of [auto, sub]) {
+      const clocks = r.got.get(1)!.flatMap((g) => (g.m.type === "clock" ? [g.m] : []));
+      const i = clocks.findIndex((c) => c.timed_out);
+      expect(clocks.slice(i).every((c) => c.reserve === 0)).toBe(true);
+      // ほかの人には何も余分に届かない
+      expect(r.got.get(0)!.every((g) => g.m.type === "update" || g.m.type === "clock")).toBe(true);
+    }
+  });
 
   it("the same seed and answers give the same log whoever is a person, and the waits do not change it", async () => {
     const a = await play({ seed: 5, seats: [0, 1, 2] });

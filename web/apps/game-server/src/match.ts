@@ -2,7 +2,8 @@
 // - 待ち（Pacer）はサーバーが持ち、範囲もサーバーが決める（PACING）。画面から範囲は受けない
 // - 送る前に guard.ts で、その席の席視点版かを確かめる。違えば送らずに対局を止め、全員に「続けられない」とだけ伝える
 // - 種・塩はサーバーの乱数。だれにも送らない（終わった後の全情報版の牌譜にだけ入る）
-// - 切れた席・続けて 3 回時間切れの席は、代わりの打ち手（RuleBot）が打つ。人が戻ったら、次の判断から返す。打った所は牌譜の standins に書く
+// - 切れた席は、その判断の持ち時間（1 手と予備）の間は待ち、過ぎたらその判断から代わりの打ち手（RuleBot）が打つ。続けて 3 回時間切れの席も、次の判断から代わり。
+//   人が戻ったら、次の判断から返す。打った所は牌譜の standins に書く（オーナーの決定 2026-12-16）
 // - 人が全員切れたら、代わりの打ち手で少しだけ続け、だれも戻らなければ止める
 import { randomBytes } from "node:crypto";
 import type { GameMessage, GameUpdate, HumanReply } from "@mj/engine/game-protocol";
@@ -50,7 +51,7 @@ export class Match {
   private readonly gone = new Set<number>();
   /** 代わりの打ち手が打つ席と、そのわけ */
   private readonly away = new Map<number, StandinReason>();
-  /** 時間切れで代わりになったことを、まだほかの人に知らせていない席（その席の次のツモか局の終わりまで） */
+  /** 代わりになったことを、まだほかの人に知らせていない席（その席の次のツモか局の終わりまで） */
   private readonly untold = new Set<number>();
   /** 続けて時間切れになった数 */
   private readonly late = new Map<number, number>();
@@ -124,7 +125,15 @@ export class Match {
               this.waiting.set(seat, { resolve });
             }
           }),
-        cancelHuman: (seat) => void this.waiting.delete(seat),
+        cancelHuman: (seat) => {
+          this.waiting.delete(seat);
+          if (!this.gone.has(seat)) return;
+          // 切れたまま持ち時間が過ぎた：この判断から代わり。替わった時が判断の時なので、ほかの人に知らせるのは時間切れと同じく遅らせる
+          this.away.set(seat, "disconnected");
+          this.untold.add(seat);
+          this.standinPlays(seat, this.asked.get(seat)!);
+          return { standin: true };
+        },
         shown: (seat, d) =>
           new Promise((resolve) => {
             const t = this.shownAt.get(`${seat}:${d}`);
@@ -164,7 +173,8 @@ export class Match {
     if (!this.gone.has(seat)) this.post(seat, m);
     if (m.type !== "clock") return;
     this.reserve.set(seat, m.reserve);
-    if (!m.timed_out || this.away.has(seat)) return;
+    // 切れている席の時間切れは cancelHuman が受ける
+    if (!m.timed_out || this.away.has(seat) || this.gone.has(seat)) return;
     const n = (this.late.get(seat) ?? 0) + 1;
     this.late.set(seat, n);
     if (n < TIMEOUTS_TO_STANDIN) return;
@@ -240,18 +250,10 @@ export class Match {
     if (r) r.until = this.position();
   }
 
-  /** 席の受け口が切れた：今の判断から代わりの打ち手。人が全員切れたら、少し待って止める */
+  /** 席の受け口が切れた：待っている判断も、この後の判断も、持ち時間が過ぎるまでは本人の答えを待つ。人が全員切れたら、少し待って止める */
   leave(seat: number): void {
     if (this.over || this.stopped || this.gone.has(seat)) return;
     this.gone.add(seat);
-    if (!this.away.has(seat)) this.away.set(seat, "disconnected");
-    this.untold.delete(seat);
-    const w = this.waiting.get(seat);
-    if (w) {
-      this.waiting.delete(seat);
-      this.standinPlays(seat, this.asked.get(seat)!);
-      w.resolve({ standin: true });
-    }
     this.checkNext();
     if (this.gone.size < this.seats.length) return;
     const n = ++this.emptied;
@@ -259,6 +261,9 @@ export class Match {
       if (n !== this.emptied || this.over) return;
       this.stopped = true;
       this.nextDone?.();
+      // 待っている判断があれば、輪をすぐ終わらせる（止まった対局では、この答えは使われない）
+      for (const w of this.waiting.values()) w.resolve({ standin: true });
+      this.waiting.clear();
     });
   }
 
@@ -273,12 +278,13 @@ export class Match {
 
   /**
    * 新しい受け口で戻った：これまでにこの席に送った所までの行と、時計を送り直す。送る前の確かめは対局の途中と同じ。
-   * 選択肢は、この席の答えを待っているとき（まだ生きている受け口から替えたとき）だけ。代わりの打ち手が引き受けた判断は返さない
+   * 選択肢は、この席の答えをまだ待っているとき（持ち時間の中で戻った・生きている受け口から替えた）だけ。代わりの打ち手が引き受けた判断は返さない
    */
   resume(seat: number): void {
     this.emptied++;
     this.gone.delete(seat);
     this.away.delete(seat);
+    this.untold.delete(seat);
     this.late.set(seat, 0);
     const to = this.cursor.get(seat) ?? 0;
     if (to === 0) return;

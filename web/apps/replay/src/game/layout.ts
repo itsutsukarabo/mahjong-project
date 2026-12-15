@@ -23,9 +23,18 @@ export function minFontPx(scale: number, dpr: number): number {
   return MIN_TEXT_PX / (scale * (dpr > 0 ? dpr : 1));
 }
 
+/**
+ * 窓の大きさ。window.innerWidth は使わない：スマホでは、はみ出した中身まで入れた広さになり（見えている幅 863 に対して 1456）、画面が切れる。
+ * 根の要素の clientWidth・clientHeight は、はみ出しに関わらず見えている広さ（PC では innerWidth と同じ。巻き物の棒は出さない作り）
+ */
+export function windowSize(): [w: number, h: number] {
+  const e = document.documentElement;
+  return [e.clientWidth, e.clientHeight];
+}
+
 /** 1920×1080 の画面（screen）を、窓の真ん中に同じ倍率で置く。字の下限を CSS の変数 `--mj-fit-px` に置く。倍率を返す */
 export function fitScreen(screen: HTMLElement): number {
-  const { scale, left, top } = screenFit(window.innerWidth, window.innerHeight);
+  const { scale, left, top } = screenFit(...windowSize());
   screen.style.setProperty("zoom", String(scale));
   screen.style.setProperty("--mj-fit-px", `${minFontPx(scale, window.devicePixelRatio).toFixed(3)}px`);
   screen.style.left = `${left / scale}px`;

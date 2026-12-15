@@ -46,6 +46,14 @@ export function onlineTime<T extends { enabled: boolean; per_action: number; res
   return t?.enabled ? t : { enabled: true, per_action: 3, reserve: 20 };
 }
 
+/** ほかの人の席が変わった知らせ（変わっていなければ null）。切れただけの間は、持ち時間まで本人を待っている */
+export function seatNews(name: string, was: { connected: boolean; standin: boolean }, now: { connected: boolean; standin: boolean }): string | null {
+  if (now.standin && !was.standin) return `${name} さんの代わりに RuleBot が打ちます`;
+  if (!now.connected && was.connected && !now.standin) return `${name} さんの回線が切れました。持ち時間の間は戻るのを待ちます`;
+  if ((now.connected && !was.connected) || (!now.standin && was.standin)) return `${name} さんが戻りました`;
+  return null;
+}
+
 /** 断られた理由を、人が読む文に（知らない理由はそのまま出す） */
 export function onlineNote(message: string): string {
   if (message.startsWith("protocol ")) return "サーバーと画面の版が違います。ページを読み込み直してください";

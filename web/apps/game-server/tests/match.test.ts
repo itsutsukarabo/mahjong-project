@@ -280,8 +280,58 @@ function stopAt(p: Player, n: number): () => boolean {
 }
 
 describe("a connection that goes, and comes back (GAME_PROTOCOL 5.6)", () => {
-  it("a stand-in plays that seat to the end, the others are told, and the full log carries the row", async () => {
-    const { ps, start } = table([H, H, H]);
+  /** 切れた席を待つ長さを短く（1 手 0.3 秒、予備なし） */
+  const QUICK = { enabled: true, per_action: 0.3, reserve: 0 };
+
+  it("back within the time of the decision: the same choices come again, the person's own answer counts, and no stand-in appears anywhere", async () => {
+    const { hub, ps, room, start } = table([H, H, AI], { time: { enabled: true, per_action: 3, reserve: 10 } });
+    const [a, b] = ps as [Player, Player];
+    const stopped = stopAt(b, 3);
+    start();
+    await until(stopped, "the third decision");
+    const asked = (b.of("update") as Update[]).filter((u) => u.decision !== null).at(-1)!;
+    const seen = a.lines().length;
+    b.conn.gone();
+    // 1 手の分が過ぎて予備に入っても待つ。その間、ほかの人の画面は進まない
+    await new Promise((r) => setTimeout(r, 5500));
+    expect(a.lines().length).toBe(seen);
+    expect(a.of("seats").at(-1)!.seats[1]).toMatchObject({ connected: false, standin: false });
+    const b2 = new Player(hub);
+    [b2.key, b2.seat] = [b.key, 1];
+    b2.pick = () => null;
+    b2.say({ type: "resume", room, seat_key: b.key });
+    const again = b2.of("update")[0] as Update;
+    expect([again.from, again.choices, again.decision]).toEqual([0, asked.choices, asked.decision]);
+    // 切れている間も時計は進んでいた
+    expect(b2.of("clock")[0]!.reserve).toBeLessThanOrEqual(100);
+    await until(() => b2.of("clock").some((c) => c.decision === asked.decision), "the clock of the decision");
+    expect(b2.of("clock").find((c) => c.decision === asked.decision)!.reserve).toBeLessThan(100);
+    b2.pick = new Player(hub).pick;
+    b2.say({ type: "act", seat_key: b.key, action: b2.pick(again), decision: asked.decision });
+    await Promise.all([a.ended, b2.ended]);
+    expect(b2.of("rejected")).toEqual([]);
+    expect(told(a, 1)).toEqual([false]);
+    expect(standinsOfLog(a)).toBeUndefined();
+  }, 30_000);
+
+  it("the stand-in is told to the others like a timeout: only with that seat's next draw or the end of the kyoku", async () => {
+    const { ps, start } = table([H, H, AI], { length: "hanchan", time: QUICK });
+    const [a, b] = ps as [Player, Player];
+    const stopped = stopAt(b, 3);
+    start();
+    await until(stopped, "the third decision");
+    b.conn.gone();
+    const n = a.lines().length;
+    await until(() => told(a, 1).includes(true), "the others are told");
+    const at = a.got.findIndex((m) => m.type === "seats" && m.seats[1]!.standin);
+    const next = a.got.slice(at).find((m) => m.type === "update") as Update;
+    expect(next.from).toBeGreaterThan(n);
+    expect(next.events.some((e) => e.type === "kyoku_end" || (e.type === "tsumo" && e.actor === 1))).toBe(true);
+    a.conn.gone();
+  }, 30_000);
+
+  it("gone past the time: a stand-in plays that decision and the rest to the end, the others are told, and the full log carries the row", async () => {
+    const { ps, start } = table([H, H, H], { time: QUICK });
     const [a, b, c] = ps as [Player, Player, Player];
     const stopped = stopAt(b, 3);
     start();
@@ -294,10 +344,10 @@ describe("a connection that goes, and comes back (GAME_PROTOCOL 5.6)", () => {
     expect(a.of("seats").at(-1)!.seats[1]).toMatchObject({ connected: false, standin: true });
     const last = b.lines().at(-1)!;
     expect(standinsOfLog(a)).toEqual([{ seat: 1, from_decision: asked, after: [last.kyoku_idx, last.event_idx], until: null, by: "RuleBot", reason: "disconnected" }]);
-  });
+  }, 30_000);
 
-  it("comes back with the seat key: the same lines again from the first, no choices of a decision the stand-in took, and the next decisions are the person's", async () => {
-    const { hub, ps, room, start } = table([H, H, AI], { length: "hanchan" });
+  it("comes back after the time: the same lines again from the first, no choices of a decision the stand-in took, and the next decisions are the person's", async () => {
+    const { hub, ps, room, start } = table([H, H, AI], { length: "hanchan", time: QUICK });
     const [a, b] = ps as [Player, Player];
     const stopped = stopAt(b, 4);
     start();
@@ -308,7 +358,7 @@ describe("a connection that goes, and comes back (GAME_PROTOCOL 5.6)", () => {
     const b2 = new Player(hub);
     b2.key = b.key;
     b2.say({ type: "resume", room, seat_key: b.key });
-    expect(b2.of("resumed")).toEqual([{ type: "resumed", room, seat: 1, length: "hanchan", time: TIME, over: false }]);
+    expect(b2.of("resumed")).toEqual([{ type: "resumed", room, seat: 1, length: "hanchan", time: QUICK, over: false }]);
     b2.seat = 1;
     const first = b2.of("update")[0] as Update;
     expect([first.from, first.choices, first.decision]).toEqual([0, null, null]);
@@ -326,7 +376,7 @@ describe("a connection that goes, and comes back (GAME_PROTOCOL 5.6)", () => {
   }, 60_000);
 
   it("the same seat twice, and another seat in between: one row each time, in order", async () => {
-    const { hub, ps, room, start } = table([H, H, AI], { length: "hanchan" });
+    const { hub, ps, room, start } = table([H, H, AI], { length: "hanchan", time: QUICK });
     const [a, b] = ps as [Player, Player];
     const leaveAndReturn = async (p: Player, other: Player, at: number): Promise<Player> => {
       const stopped = stopAt(p, at);
@@ -389,7 +439,7 @@ describe("a connection that goes, and comes back (GAME_PROTOCOL 5.6)", () => {
 
   it("every person gone: a stand-in game for a while, then it stops and the room is forgotten; someone back in time keeps it", async () => {
     for (const back of [false, true]) {
-      const { hub, ps, room, start } = table([H, H, AI], { length: "hanchan", allGoneMs: 60, pacing: { ...NO_PACING, afterDiscard: [0.01, 0.01], turn: [0.01, 0.01] } });
+      const { hub, ps, room, start } = table([H, H, AI], { length: "hanchan", time: { enabled: true, per_action: 0.1, reserve: 0 }, allGoneMs: 60, pacing: { ...NO_PACING, afterDiscard: [0.01, 0.01], turn: [0.01, 0.01] } });
       const [a, b] = ps as [Player, Player];
       const stopped = stopAt(a, 2);
       start();
@@ -408,16 +458,18 @@ describe("a connection that goes, and comes back (GAME_PROTOCOL 5.6)", () => {
       }
       await until(() => hub.rooms.size === 0, "the room is forgotten");
     }
-  });
+  }, 30_000);
 });
 
 describe("a game that only stand-ins play", () => {
   it("lets the server look at the other connections between the moves, even without waits", async () => {
-    const { hub, ps, start } = table([H, H, AI], { length: "hanchan" });
-    const stopped = stopAt(ps[0]!, 1);
+    const { hub, ps, start, room } = table([H, H, AI], { length: "hanchan", time: { enabled: true, per_action: 0.1, reserve: 0 } });
+    ps.forEach((p) => (p.pick = () => null));
     start();
-    await until(stopped, "the first decision");
     ps.forEach((p) => p.conn.gone());
+    // どちらの席も 1 回ずつ持ち時間が過ぎて、代わりになるまで（席の鍵の外からは見えないので、部屋の帳面から対局を見る）
+    const r = hub.rooms.seatOf(room, ps[0]!.key)!.room;
+    await until(() => [0, 1].every((x) => hub.match(r)!.standingIn(x, x)), "both seats have stand-ins");
     let turns = 0;
     for (let done = false; !done && turns < 50; turns++) {
       await tick();
@@ -427,8 +479,8 @@ describe("a game that only stand-ins play", () => {
     }
     // 半荘が終わる前に、ほかの受け口を何十回も見ている（まとめて打ち切ると、1 回目の前に終わってしまう）
     expect(turns).toBe(50);
-    expect(ps[0]!.over()).toBe(false);
-  });
+    expect(r.state).toBe("playing");
+  }, 30_000);
 });
 
 describe("three timeouts in a row (GAME_PROTOCOL 5.6)", () => {

@@ -6,29 +6,31 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { staleWasmMessage } from "./stale.mjs";
 
 const server = join(dirname(fileURLToPath(import.meta.url)), "..");
 const replay = join(server, "..", "replay");
 const engine = join(server, "..", "..", "packages", "engine", "pkg");
-const out = join(server, "out");
+export const out = join(server, "out");
 
 /** @param {string[]} a */
 const git = (...a) => execFileSync("git", a, { cwd: server, encoding: "utf8" }).trim();
-const dirty = git("status", "--porcelain", "--untracked-files=no") !== "";
-if (dirty && !process.argv.includes("--dirty")) throw new Error("コミットしていない変更がある：コミットしてから包む（試しなら --dirty）");
-if (!existsSync(join(engine, "mj_wasm_bg.wasm"))) throw new Error("WASM がない：cd web && pnpm build:wasm");
-const { staleWasmMessage } = await import("./stale.mjs");
-const stale = staleWasmMessage();
-if (stale) throw new Error(stale);
+export const isDirty = () => git("status", "--porcelain", "--untracked-files=no") !== "";
+export const commitNow = () => git("rev-parse", "HEAD");
 
-const commit = git("rev-parse", "HEAD");
-const now = new Date().toISOString();
-const id = `${now.slice(0, 16).replace(/[-:]/g, "").replace("T", "-")}-${commit.slice(0, 7)}${dirty ? "-dirty" : ""}`;
-
-mkdirSync(out, { recursive: true });
-const work = mkdtempSync(join(out, "pack-"));
-try {
+/**
+ * work の中に、動かせる形のフォルダを作る（lan.mjs も使う）
+ * @param {string} work
+ * @returns {{ id: string, root: string }}
+ */
+export function build(work) {
+  if (!existsSync(join(engine, "mj_wasm_bg.wasm"))) throw new Error("WASM がない：cd web && pnpm build:wasm");
+  const stale = staleWasmMessage();
+  if (stale) throw new Error(stale);
+  const commit = commitNow();
+  const now = new Date().toISOString();
+  const id = `${now.slice(0, 16).replace(/[-:]/g, "").replace("T", "-")}-${commit.slice(0, 7)}${isDirty() ? "-dirty" : ""}`;
   const root = join(work, id);
   const built = join(work, "screen");
   /** @param {string} dir @param {string} to @param {Record<string, string>} env */
@@ -45,13 +47,23 @@ try {
   cpSync(realpathSync(join(server, "node_modules", "ws")), join(root, "node_modules", "ws"), { recursive: true });
   writeFileSync(join(root, "package.json"), JSON.stringify({ name: "mj-game", private: true, type: "module" }));
   writeFileSync(join(root, "release.json"), JSON.stringify({ id, commit, made_at: now }));
+  rmSync(built, { recursive: true, force: true });
+  return { id, root };
+}
 
-  const name = `mj-game-${id}.tar.gz`;
-  // 道に C: があると GNU tar が別の機械の名前と読むので、フォルダの中で相対の名前で作る
-  execFileSync("tar", ["-czf", name, id], { cwd: work, stdio: "inherit" });
-  cpSync(join(work, name), join(out, name));
-  const sha = createHash("sha256").update(readFileSync(join(out, name))).digest("hex");
-  console.log(`${join(out, name)}\n${(statSync(join(out, name)).size / 1e6).toFixed(1)} MB\nsha256 ${sha}`);
-} finally {
-  rmSync(work, { recursive: true, force: true });
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  if (isDirty() && !process.argv.includes("--dirty")) throw new Error("コミットしていない変更がある：コミットしてから包む（試しなら --dirty）");
+  mkdirSync(out, { recursive: true });
+  const work = mkdtempSync(join(out, "pack-"));
+  try {
+    const { id } = build(work);
+    const name = `mj-game-${id}.tar.gz`;
+    // 道に C: があると GNU tar が別の機械の名前と読むので、フォルダの中で相対の名前で作る
+    execFileSync("tar", ["-czf", name, id], { cwd: work, stdio: "inherit" });
+    cpSync(join(work, name), join(out, name));
+    const sha = createHash("sha256").update(readFileSync(join(out, name))).digest("hex");
+    console.log(`${join(out, name)}\n${(statSync(join(out, name)).size / 1e6).toFixed(1)} MB\nsha256 ${sha}`);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
 }

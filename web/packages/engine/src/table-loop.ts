@@ -39,8 +39,11 @@ export interface TableIo {
   post(seat: number, m: GameMessage): void;
   /** 席 seat の、判断 decision（`update.decision`）の答えを 1 つ待つ（選択肢を送る前に呼ぶ。拒んだ後も同じ番号で呼び直す） */
   human(seat: number, decision: number): Promise<TableReply>;
-  /** 時間切れ：待っていた答えを捨てる（この後に届いた行動は拒む） */
-  cancelHuman(seat: number): void;
+  /**
+   * 時間切れ：待っていた答えを捨てる（この後に届いた行動は拒む）。{ standin } を返せば、この判断から代わりの打ち手（切れたまま時間が過ぎた席）。
+   * 返さなければ、時間切れの行動（エンジンの timeout_action）
+   */
+  cancelHuman(seat: number): { standin: true } | void;
   /** 席 seat の画面がその判断の選択肢を描いた時刻（clock の時刻） */
   shown?(seat: number, decision: number): Promise<number>;
   /** 局の間：全員が「次の局へ」を押す（か、待つ長さの上限が来る）まで */
@@ -241,8 +244,12 @@ export async function runTable(s: TableEngine, seats: number[], opponent: (seat:
       if (tenths !== last || c.timed_out) io.post(a.seat, { type: "clock", decision: c.decision, move: c.move, reserve: c.reserve, timed_out: c.timed_out });
       last = tenths;
       if (c.timed_out) {
-        io.cancelHuman(a.seat);
-        return null;
+        const instead = io.cancelHuman(a.seat);
+        if (!instead) return null;
+        // 使った時間は、代わりが打っても戻さない
+        const spent = JSON.parse(s.spend(a.seat, used)!) as ClockJson;
+        io.post(a.seat, { type: "clock", decision: null, move: null, reserve: spent.reserve, timed_out: false });
+        return instead;
       }
       const into = (clock.now() - start) % TICK_MS;
       const tick = Symbol();
