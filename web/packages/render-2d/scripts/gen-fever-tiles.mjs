@@ -1,7 +1,7 @@
 // フィーバーの牌の絵（GAME_UI §10.1.7、オーナーの決定 2026-12-15：全部 案 A）を、FluffyStuff の riichi-mahjong-tiles（CC0）の SVG に
 // 手を加えて作り、assets/tiles/fever/ に書く。何をどう変えたかは assets/tiles/fever/SOURCE.md・docs/spec/ASSETS.md の tiles-fever。
 //   赤 7（7mr・7pr・7sr）：FluffyStuff の赤 5 と同じ色の置き換え（色の部分 #000000・#000037・#004900・#b93c3c → #d71e1e。defs の中は変えない）
-//   虹 7（7mR・7pR・7sR）：色の部分を型（mask）にして、牌全体を虹の流れ（左上 → 右下）で塗る
+//   虹 7（7mn・7pn・7sn）：色の部分を型（mask）にして、牌全体を虹の流れ（左上 → 右下）で塗る
 //   白ポッチ（Pp）：白（Haku）の真ん中に金の小さな丸
 //   フィ萬・バ萬：7 萬（Man7）の数字（黒い形）を「フィ」「バ」の字の形に替える（Noto Serif JP Bold、SIL OFL 1.1。字の形はパスにして SVG に入れる）
 // 実行（ブラウザで形の外枠を測るので Playwright の Chromium を使う。牌譜再生のパッケージの @playwright/test）：

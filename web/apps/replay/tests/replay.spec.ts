@@ -475,7 +475,7 @@ test("fever tiles: added to the atlas only when asked, each drawn from its own p
   expect(new Set(up.map((c) => c.pos)).size).toBe(9);
   expect(up.every((c) => c.size === "1000% 500%")).toBe(true);
   expect(up.filter((c) => c.cls.includes("tile-red")).map((c) => c.tile)).toEqual(["7mr", "7pr", "7sr"]);
-  expect(up.filter((c) => c.cls.includes("tile-rainbow")).map((c) => c.tile)).toEqual(["7mR", "7pR", "7sR"]);
+  expect(up.filter((c) => c.cls.includes("tile-rainbow")).map((c) => c.tile)).toEqual(["7mn", "7pn", "7sn"]);
   // 今の牌は、フィーバーの一枚絵でも同じマス（38 枚の後ろに足すだけ）
   expect(await page.locator("#big .tile-a").count()).toBe(38);
   expect(errors).toEqual([]);

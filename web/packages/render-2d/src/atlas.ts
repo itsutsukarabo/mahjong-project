@@ -222,8 +222,8 @@ export async function createAtlasTiles(opts: { set?: TileSetId; levels?: number[
       const known = index.has(tile) ? tile : "?";
       const e = document.createElement("span");
       e.className = ["tile", "tile-a", `tile-${tileKind(known)}`, ...(o.classes ?? [])].join(" ");
-      if (known.endsWith("r")) e.classList.add("tile-red");
-      if (known.endsWith("R")) e.classList.add("tile-rainbow");
+      const mark = tileFace(known)?.mark;
+      if (mark === "red" || mark === "rainbow") e.classList.add(`tile-${mark}`);
       if (o.sideways) e.classList.add("tile-sideways");
       if (o.dim) e.classList.add("tile-dim");
       e.dataset.tile = tile;

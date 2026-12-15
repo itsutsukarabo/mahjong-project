@@ -1,11 +1,11 @@
 // 牌の表記 → 面の絵の表（src/tile-faces.ts。GAME_UI §10.1.7）：今の牌は前と同じ絵のまま、フィーバーの 9 枚はそれぞれの絵、
-// 仮の名前（FEVER_NOTATION）は表の 1 か所から引く、天鳳三麻・雀魂三麻の一枚絵の牌の並びは変わらない
+// フィーバーの表記（FEVER_NOTATION、LOG_FORMAT §3 の v0.7）は表の 1 か所から引く、天鳳三麻・雀魂三麻の一枚絵の牌の並びは変わらない
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { ALL_TILES } from "../src/tile-art";
-import { FEVER_NOTATION, tileLabel } from "@mj/table-model";
+import { tileLabel } from "@mj/table-model";
 import { FEVER_TILES, atlasTiles, tileFace } from "../src/tile-faces";
 import { FLUFFY_URLS, fluffyName } from "../src/tiles-fluffy";
 import { FEVER_URLS } from "../src/tiles-fever";
@@ -28,7 +28,7 @@ describe("tile faces", () => {
   });
 
   it("the nine fever tiles each have their own art, with kind and mark", () => {
-    expect(FEVER_TILES).toEqual(["7mr", "7pr", "7sr", "7mR", "7pR", "7sR", "Pp", FEVER_NOTATION.fi, FEVER_NOTATION.ba]);
+    expect(FEVER_TILES).toEqual(["7mr", "7pr", "7sr", "7mn", "7pn", "7sn", "Pp", "Fm", "Bm"]);
     const faces = FEVER_TILES.map((t) => tileFace(t));
     expect(faces.map((f) => f && `${f.kind}/${f.mark}/${f.file}`)).toEqual([
       "7m/red/Man7-Red", "7p/red/Pin7-Red", "7s/red/Sou7-Red",
@@ -52,7 +52,7 @@ describe("tile faces", () => {
   });
 
   it("marks that do not exist are not given art (red 3, rainbow 5, pocchi on green, an unknown word)", () => {
-    for (const t of ["3mr", "5pR", "Fp", "7zr", "Xm", "?", "7mRr"]) expect(tileFace(t), t).toBeNull();
+    for (const t of ["3mr", "5pn", "Fp", "7zr", "Xm", "?", "7mnr", "7mR", "fm"]) expect(tileFace(t), t).toBeNull();
   });
 
   it("the atlas of today's games is the same list as before; fever tiles are only added when asked", () => {

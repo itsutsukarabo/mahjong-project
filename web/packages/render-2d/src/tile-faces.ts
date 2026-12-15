@@ -1,7 +1,7 @@
 // 牌の表記 → 面の絵（2D の一枚絵と 3D の面の張り物が同じ表から引く。GAME_UI §10.1.7、オーナー 2026-12-15）。
-// 表記は mj-core の tile.rs（9 行）：数字＋色（1m〜9s）、赤 `r`（5 は赤ドラ、7 はフィーバーの赤 7）、虹 `R`（7 だけ）、
+// 表記は mj-core の tile.rs（9 行）：数字＋色（1m〜9s）、赤 `r`（5 は赤ドラ、7 はフィーバーの赤 7）、虹 `n`（7 だけ）、
 // 字牌 E S W N P F C、白ポッチ `Pp`。フィ萬・バ萬・白ポッチ・虹の表記は table-model の tile-notation.ts の FEVER_NOTATION から引く
-// （牌の名前 tileLabel と同じ表。牌譜 v0.7 で変わったらそこだけを直す）。
+// （牌の名前 tileLabel と同じ表。変わったらそこだけを直す）。
 import { FEVER_NOTATION } from "@mj/table-model";
 import { ALL_TILES } from "./tile-art";
 
@@ -11,7 +11,7 @@ import { ALL_TILES } from "./tile-art";
 export type TileMark = "" | "red" | "rainbow" | "pocchi" | "fi" | "ba";
 
 export interface TileFace {
-  /** 印を除いた種類の表記（`7mR` → `7m`、`Pp` → `P`。フィ萬は 3m、バ萬は 5m の枠：tile.rs 9 行） */
+  /** 印を除いた種類の表記（`7mn` → `7m`、`Pp` → `P`。フィ萬は 3m、バ萬は 5m の枠：tile.rs 9 行） */
   kind: string;
   mark: TileMark;
   /** 面の絵のファイルの名前（FACE_URLS の鍵） */

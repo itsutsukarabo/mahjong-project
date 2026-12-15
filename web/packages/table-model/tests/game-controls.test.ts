@@ -29,7 +29,11 @@ describe("gameButtons", () => {
   it("names fever tiles on the buttons, and never turns an unknown word into another tile", () => {
     expect(gameButtons(["pon:P,P", "pon:Pp,P", "pass"]).map((x) => x.label)).toEqual(["ポン 白・白", "ポン 白ポッチ・白", "見送り"]);
     expect(gameButtons(["pon:7pr,7p", "pon:7p,7p", "pass"]).map((x) => x.label)).toEqual(["ポン 赤7筒・7筒", "ポン 7筒・7筒", "見送り"]);
-    expect(["3mr", "5mR", "Xm", "?", "7mRr"].map(tileLabel)).toEqual(["3mr", "5mR", "Xm", "?", "7mRr"]);
+    // 牌譜 v0.7 の表記（LOG_FORMAT §3）
+    expect(["7mr", "7mn", "7pn", "7sn", "Pp", "Fm", "Bm"].map(tileLabel)).toEqual(["赤7萬", "虹7萬", "虹7筒", "虹7索", "白ポッチ", "フィ萬", "バ萬"]);
+    // ない表記と、v0.7 より前の試しの表記（7mR）は、別の牌の名前にしない
+    const unknown = ["3mr", "5mn", "Xm", "?", "7mnr", "7mR"];
+    expect(unknown.map(tileLabel)).toEqual(unknown);
   });
 });
 

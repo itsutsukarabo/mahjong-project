@@ -23,14 +23,14 @@
 - 表記の文：牌の絵：riichi-mahjong-tiles（FluffyStuff、CC0 1.0）
 
 ### tiles-fever
-- 何に使っているか：フィーバーの牌の絵（赤 7〔`7mr`・`7pr`・`7sr`〕・虹 7〔`7mR`・`7pR`・`7sR`〕・白ポッチ〔`Pp`〕・フィ萬・バ萬。GAME_UI §10.1.7、オーナーの決定 2026-12-15：描き方は全部 案 A）。フィーバーの牌を描く画面だけ（`prepareTiles(…, { fever: true })`）で読み、画面の表記も `activeCredits({ …, fever: true })` のときだけ出す（`FEVER_TILES_CREDIT`。いつも出す `CREDITS` には入れない）。天鳳三麻・雀魂三麻の画面は、読むファイル・一枚絵・表記とも変わらない。対戦の画面へつなぐのは対戦のセッション（2026-12-15 オーナー）
+- 何に使っているか：フィーバーの牌の絵（赤 7〔`7mr`・`7pr`・`7sr`〕・虹 7〔`7mn`・`7pn`・`7sn`〕・白ポッチ〔`Pp`〕・フィ萬・バ萬。GAME_UI §10.1.7、オーナーの決定 2026-12-15：描き方は全部 案 A）。フィーバーの牌を描く画面だけ（`prepareTiles(…, { fever: true })`）で読み、画面の表記も `activeCredits({ …, fever: true })` のときだけ出す（`FEVER_TILES_CREDIT`。いつも出す `CREDITS` には入れない）。天鳳三麻・雀魂三麻の画面は、読むファイル・一枚絵・表記とも変わらない。対戦の画面へつなぐのは対戦のセッション（2026-12-15 オーナー）
 - 名前：riichi-mahjong-tiles に手を加えたもの（フィ・バの字：Noto Serif JP）
 - 作者：FluffyStuff・Adobe
 - 使用許諾：CC0 1.0・SIL Open Font License 1.1（絵は tiles-fluffy と同じ CC0。フィ萬・バ萬の字の形は Noto Serif JP Bold〔© 2017-2024 Adobe〕を SVG のパスにしたもので OFL 1.1。両方の全文を置き場の `LICENSE.md` に写した）
 - 配布元：https://github.com/FluffyStuff/riichi-mahjong-tiles（字の形：https://github.com/notofonts/noto-cjk の `Serif/SubsetOTF/JP/NotoSerifJP-Bold.otf`）
 - 取得日：2026-12-15（作った日。元の絵は tiles-fluffy の 2026-12-05 取得のもの、字体は 2026-12-15 取得）
 - 手の加え方：元の `Man7`・`Pin7`・`Sou7`・`Haku` の SVG から `web/packages/render-2d/scripts/gen-fever-tiles.mjs` が作る（手で直さない）。赤 7 は元の赤 5 と同じ色の置き換え（色の部分を `#d71e1e`）、虹 7 は色の部分を型にして虹の流れ（左上 → 右下）で塗る、白ポッチは白の真ん中に金の小さな丸、フィ萬・バ萬は 7 萬の数字「七」を字「フィ」「バ」（黒）に替える。ファイルごとの表は置き場の `SOURCE.md`
-- 牌の表記 → 絵：`web/packages/render-2d/src/tile-faces.ts` の `tileFace`（1 か所。2D の一枚絵と 3D の面が同じ表を引く）。フィーバーの牌の表記は `web/packages/table-model/src/tile-notation.ts` の `FEVER_NOTATION`（フィ萬・バ萬は `Fm`・`Bm`。LOG_FORMAT に入るまで仮）
+- 牌の表記 → 絵：`web/packages/render-2d/src/tile-faces.ts` の `tileFace`（1 か所。2D の一枚絵と 3D の面が同じ表を引く）。フィーバーの牌の表記は `web/packages/table-model/src/tile-notation.ts` の `FEVER_NOTATION`（LOG_FORMAT §3 の v0.7：フィ萬 `Fm`・バ萬 `Bm`・虹 7 `7mn`）
 - 置き場：`web/packages/render-2d/assets/tiles/fever/`（`LICENSE.md`・`SOURCE.md`）。REPLAY_UI §7
 - 表記の文：フィーバーの牌の絵：riichi-mahjong-tiles に手を加えたもの（フィ・バの字：Noto Serif JP）（FluffyStuff・Adobe、CC0 1.0・SIL Open Font License 1.1）
 

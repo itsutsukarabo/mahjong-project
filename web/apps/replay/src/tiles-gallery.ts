@@ -35,7 +35,7 @@ for (const t of ALL_TILES) {
 }
 
 if (fever) {
-  // 大・横向きと、牌の表記（フィ萬・バ萬は仮の表記）を並べる
+  // 大・横向きと、牌の表記（LOG_FORMAT §3）を並べる
   const main = document.querySelector("main")!;
   const at = document.getElementById("atlas")!.previousElementSibling!;
   const h = document.createElement("h2");
