@@ -23,8 +23,10 @@ export function soundRow(s: { state: string; voice: string } | null, on: boolean
 }
 
 /** 落ちたときの見出しと、何が起きたか（細かい理由は別に、そのまま出す） */
-export function crashText(cause: ErrorCause, model?: string): { head: string; what: string } {
+export function crashText(cause: ErrorCause | "connection", model?: string): { head: string; what: string } {
   switch (cause) {
+    case "connection":
+      return { head: "サーバーから切れました", what: "オンラインの対局に戻ることは、まだできません。あなたの席は RuleBot が最後まで打ちます。" };
     case "wasm":
       return { head: "読み込めませんでした", what: "対局の仕組み（エンジンの WASM）を読み込めませんでした。対局はできません。" };
     case "model":

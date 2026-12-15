@@ -141,6 +141,11 @@ export class Rooms {
     this.rooms.delete(room.code);
   }
 
+  /** 対局の前に出た人の席を空ける（鍵も忘れる） */
+  vacate(room: Room, seat: number): void {
+    if (room.seats[seat]?.kind === "human") room.seats[seat] = { kind: "human", name: null, key: null, connected: false };
+  }
+
   /** 席の名前と人か AI か（ほかの人に見せてよいものだけ。鍵は出さない） */
   publicSeats(room: Room): { seat: number; kind: "human" | "ai"; name: string | null; connected: boolean }[] {
     return room.seats.map((s, seat) => (s.kind === "human" ? { seat, kind: "human", name: s.name, connected: s.connected } : { seat, kind: "ai", name: null, connected: true }));

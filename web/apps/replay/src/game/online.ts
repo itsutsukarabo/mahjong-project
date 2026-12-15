@@ -1,0 +1,54 @@
+// オンラインの入口の、画面の部品を持たない部分（GAME_UI §10.2.13）：つなぎ先・招待の URL・名前・断られた理由の文
+
+interface Place {
+  protocol: string;
+  host: string;
+  origin: string;
+  pathname: string;
+  search: string;
+}
+
+/**
+ * つなぎ先の WebSocket の URL。オンラインの入口を出さないなら null。
+ * 選べるのは、この頁を配ったサーバー（online=1）か、この PC のサーバー（port=番号）だけ：
+ * ほかの所の番地を URL で渡せると、にせのサーバーへつながせて合言葉を取る頁が作れる
+ */
+export function serverUrl(l: Place): string | null {
+  const q = new URLSearchParams(l.search);
+  const port = q.get("port");
+  if (port !== null) return /^\d{1,5}$/.test(port) && Number(port) > 0 && Number(port) < 65536 ? `ws://127.0.0.1:${Number(port)}/ws` : null;
+  if (q.get("online") !== "1" || !/^https?:$/.test(l.protocol)) return null;
+  return `${l.protocol === "https:" ? "wss" : "ws"}://${l.host}/ws`;
+}
+
+/** 友人に送る URL。招待の符号は # の後に置く（# の後はブラウザがサーバーへ送らないので、配る側の記録や参照元に残らない） */
+export function inviteUrl(l: Place, room: string): string {
+  const q = new URLSearchParams(l.search);
+  const port = q.get("port");
+  return `${l.origin}${l.pathname}?${port !== null ? `port=${port}` : "online=1"}#room=${room}`;
+}
+
+export function roomFromHash(hash: string): string | null {
+  const room = new URLSearchParams(hash.replace(/^#/, "")).get("room")?.trim() ?? "";
+  return /^[0-9A-Za-z-]{1,24}$/.test(room) ? room : null;
+}
+
+/** 名前：前後の空白を取り、制御文字を外す。空なら "" */
+export function cleanName(text: string): string {
+  return text.replace(/\p{C}/gu, "").trim().slice(0, 12);
+}
+
+/** 断られた理由を、人が読む文に（知らない理由はそのまま出す） */
+export function onlineNote(message: string): string {
+  if (message.startsWith("protocol ")) return "サーバーと画面の版が違います。ページを読み込み直してください";
+  const known: Record<string, string> = {
+    "the host left the room": "部屋を作った人が出たので、部屋はなくなりました",
+    no_room: "その招待の部屋はありません（終わったか、符号の打ち間違いです）",
+    full: "その部屋はもう満席です",
+    started: "その部屋の対局はもう始まっています",
+    bad_name: "その名前は使えません",
+    "wrong password": "合言葉が違います",
+    "seats are still open": "まだ全員がそろっていません",
+  };
+  return known[message] ?? `サーバーに断られました：${message}`;
+}

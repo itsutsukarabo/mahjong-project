@@ -1,0 +1,32 @@
+import { describe, expect, it } from "vitest";
+import { cleanName, inviteUrl, onlineNote, roomFromHash, serverUrl } from "./online";
+
+const at = (url: string) => new URL(url);
+
+describe("the online entrance", () => {
+  it("connects only to the server of this page or to this PC: no address can be given in the URL", () => {
+    expect(serverUrl(at("https://mj.example/game.html?online=1"))).toBe("wss://mj.example/ws");
+    expect(serverUrl(at("http://127.0.0.1:4192/game.html?port=8800"))).toBe("ws://127.0.0.1:8800/ws");
+    for (const q of ["", "?online=0", "?port=evil.example", "?port=8800@evil.example", "?port=0", "?port=99999", "?server=wss://evil.example/ws", "?port="])
+      expect(serverUrl(at(`https://mj.example/game.html${q}`)), q).toBeNull();
+    // アプリ（app://）には、まだ入口を出さない
+    expect(serverUrl({ protocol: "app:", host: "web", origin: "app://web", pathname: "/game.html", search: "?online=1" })).toBeNull();
+  });
+  it("puts the invite after #, and reads it back; nothing else of the URL goes along", () => {
+    for (const u of ["https://mj.example/game.html?online=1&seed=0x5", "http://127.0.0.1:4192/game.html?port=8800&seat=1"]) {
+      const url = new URL(inviteUrl(at(u), "0123456789ABCDEF"));
+      expect(url.search).not.toContain("0123456789ABCDEF");
+      expect(url.search).not.toMatch(/seed|seat/);
+      expect(roomFromHash(url.hash)).toBe("0123456789ABCDEF");
+      expect(serverUrl(url)).toBe(serverUrl(at(u)));
+    }
+    for (const h of ["", "#", "#room=", "#room=<b>", `#room=${"A".repeat(25)}`]) expect(roomFromHash(h)).toBeNull();
+  });
+  it("names and reasons", () => {
+    expect(cleanName("  友人\u0000\u202e  ")).toBe("友人");
+    expect(cleanName(" \n ")).toBe("");
+    expect(onlineNote("no_room")).toContain("ありません");
+    expect(onlineNote("protocol 11 is not 12: reload the page")).toContain("読み込み直して");
+    expect(onlineNote("x")).toContain("x");
+  });
+});

@@ -87,10 +87,21 @@ describe("hub", () => {
     third.say({ type: "join", room: created.room, name: "三人目" });
     expect(third.last()).toEqual({ type: "rejected", message: "full" });
   });
-  it("marks a seat as not connected when its connection goes, and tells the others", () => {
-    const { host, friend } = room();
+  it("before the game: a friend who goes frees the seat (the old key opens nothing); when the host goes the room closes and the others are told", () => {
+    const { open, host, friend, created, joined } = room();
     friend.c.gone();
-    expect(host.last()).toMatchObject({ type: "seats", seats: [{ connected: true }, { name: "友人", connected: false }, {}] });
+    expect(host.last()).toMatchObject({ type: "seats", seats: [{ connected: true }, { name: null, connected: false }, {}] });
+    const again = open();
+    again.say({ type: "join", room: created.room, name: "友人" });
+    expect(again.last()).toMatchObject({ type: "seats", seats: [{}, { name: "友人", connected: true }, {}] });
+    again.say({ type: "next_kyoku", seat_key: joined.seat_key });
+    expect(again.last()).toEqual({ type: "rejected", message: "not your seat" });
+    host.c.gone();
+    expect(again.last()).toEqual({ type: "error", message: "the host left the room", fatal: true });
+    expect(again.closed).toEqual(["the host left the room"]);
+    const late = open();
+    late.say({ type: "join", room: created.room, name: "x" });
+    expect(late.last()).toEqual({ type: "rejected", message: "no_room" });
   });
   it("needs the host password to create a room when one is set (compared by sha256, same time)", () => {
     const s = setup({ hostPassword: "p".repeat(20) });

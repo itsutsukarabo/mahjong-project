@@ -21,8 +21,8 @@ export type OnlineMessage =
   | { type: "created"; room: string; seat: number; seat_key: string }
   | { type: "joined"; room: string; seat: number; seat_key: string }
   | { type: "seats"; seats: PublicSeat[] }
-  /** 対局が始まった。待ちの範囲・種・塩は入れない */
-  | { type: "started"; seat: number; length: GameLength }
+  /** 対局が始まった。席はサーバーのくじで決まる（待つ部屋の席から変わる）。time は持ち時間（null はルールのまま）。待ちの範囲・種・塩は入れない */
+  | { type: "started"; seat: number; length: GameLength; time: TimeSetting | null }
   | { type: "rejected"; message: string; action?: string }
   | Extract<GameMessage, { type: "update" | "clock" | "log" | "error" }>;
 
@@ -48,6 +48,7 @@ export class OnlineClient {
     this.ws.addEventListener("message", (ev) => {
       const m = JSON.parse(String(ev.data)) as OnlineMessage;
       if (m.type === "created" || m.type === "joined") [this.key, this.seat] = [m.seat_key, m.seat];
+      if (m.type === "started") this.seat = m.seat;
       for (const l of [...this.listeners]) l(m);
     });
   }
@@ -91,6 +92,7 @@ export class OnlineClient {
   log(): void {
     this.mine({ type: "log" });
   }
+  /** 閉じる（サーバーは、対局の途中なら代わりの打ち手にする） */
   close(): void {
     this.ws.close();
   }

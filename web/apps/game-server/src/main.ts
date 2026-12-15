@@ -6,14 +6,14 @@ import buildInfo from "@mj/engine/build-info";
 import { NO_PACING } from "@mj/engine/pacing";
 import { loadConfig } from "./config.ts";
 import { Hub } from "./hub.ts";
-import { MESSAGE_MAX_BYTES } from "./messages.ts";
+import { Budget, MESSAGE_MAX_BYTES } from "./messages.ts";
 import { Rooms } from "./rooms.ts";
 
 const cfg = loadConfig();
 const rooms = new Rooms(Date.now, { maxRooms: 50, idleMs: cfg.roomIdleMs });
-// 待ちなし（Playwright のテスト用）：この PC だけで待ち受けるときにだけ効く。画面からは変えられない
+// 待ちなし・受け口の数の上限なし（Playwright のテスト用。待ちなしの対局は人よりずっと速く、上限に当たる）：この PC だけで待ち受けるときにだけ効く。画面からは変えられない
 const noWait = process.env.MJ_GS_TEST_NO_WAIT === "1" && cfg.host === "127.0.0.1";
-const hub = new Hub(rooms, { hostPassword: cfg.hostPassword, screen: process.env.MJ_GS_SCREEN ?? "dev", match: { pacing: noWait ? NO_PACING : undefined, engineGit: buildInfo.sources_commit ?? "unknown", log: (l) => console.error(l) } });
+const hub = new Hub(rooms, { hostPassword: cfg.hostPassword, screen: process.env.MJ_GS_SCREEN ?? "dev", budget: noWait ? () => new Budget(1e6, 1e6) : undefined, match: { pacing: noWait ? NO_PACING : undefined, engineGit: buildInfo.sources_commit ?? "unknown", log: (l) => console.error(l) } });
 
 const http = createServer((req, res) => {
   if (req.url === "/health") {

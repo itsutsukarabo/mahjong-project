@@ -70,6 +70,16 @@
       #prefs[data-time="rules"] label.custom, #prefs[data-time="none"] label.custom { display: none; }
       .window .note { color: #8d9bad; font-size: max(17px, var(--mj-min-font, 0px)); margin: 8px 0; max-width: 760px; }
       .window button { height: 56px; padding: 0 32px; font-size: max(22px, var(--mj-min-font, 0px)); font-weight: 700; margin: 8px 8px 0 0; }
+      /* 友人と打つ・待つ部屋（オンライン、GAME_UI §10.2.13） */
+      #online, #lobby { width: 900px; }
+      #online h3 { font-size: max(22px, var(--mj-min-font, 0px)); margin: 18px 0 4px; }
+      .window input[type="text"], .window input[type="password"] { flex: 1; min-width: 0; height: 42px; font: inherit; background: #1d2938; color: inherit; border: 1px solid #3a4a5e; border-radius: 8px; padding: 0 10px; user-select: text; }
+      #online .row button, #lobby .row button { height: 46px; margin: 0; padding: 0 24px; }
+      #lobbyRoom { font-size: max(26px, var(--mj-min-font, 0px)); letter-spacing: .08em; user-select: text; }
+      #lobbySeats { list-style: none; margin: 14px 0; padding: 0; }
+      #lobbySeats li { display: flex; justify-content: space-between; gap: 24px; padding: 10px 0; border-bottom: 1px solid #26354a; }
+      #lobbySeats li .state { color: #8d9bad; }
+      #online .note:empty, #lobby .note:empty { display: none; }
       #loading { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 70; background: #162130; border: 2px solid #3a4a5e; border-radius: 10px; padding: 16px 28px; font-size: max(22px, var(--mj-min-font, 0px)); }
       #loading .what { display: block; margin-top: 6px; color: #8d9bad; font-size: max(17px, var(--mj-min-font, 0px)); }
       /* 読み込み中（S1-6、GAME_UI §9.23）：最初の画面を出す前に読むもの。1 行ずつ、読み終えたか・読めなかったか */
@@ -184,10 +194,38 @@
         <button id="startBtn">始める</button>
         <button id="setupBack" style="font-weight:400">タイトルへ</button>
       </div>
+      <div id="online" class="window" role="dialog" aria-label="友人と打つ" hidden>
+        <h2>友人と打つ</h2>
+        <div class="row"><span>名前</span><input id="onName" type="text" maxlength="12" aria-label="あなたの名前" autocomplete="off" /></div>
+        <div id="onJoinBox">
+          <h3>招待された部屋に入る</h3>
+          <div class="row"><span>招待</span><input id="onRoom" type="text" maxlength="24" aria-label="招待の符号" autocomplete="off" spellcheck="false" /><button id="onJoin">入る</button></div>
+        </div>
+        <div id="onCreateBox">
+          <h3>部屋を作る</h3>
+          <div class="row"><span>人数</span><select id="onPeople" aria-label="人数"><option value="2">人 2 人 ＋ RuleBot</option><option value="3">人 3 人</option></select></div>
+          <div class="row"><span>対局</span><select id="onLength" aria-label="オンラインの対局の形"><option value="single">1 局戦</option><option value="hanchan">半荘（東南戦）</option></select></div>
+          <div class="row"><span>持ち時間</span><span id="onTime"></span></div>
+          <div class="row"><span>合言葉</span><input id="onPass" type="password" maxlength="256" aria-label="部屋を作る合言葉" autocomplete="off" /><button id="onCreate">部屋を作る</button></div>
+        </div>
+        <p class="note" id="onNote" role="status"></p>
+        <button id="onBack" style="font-weight:400">タイトルへ</button>
+      </div>
+      <div id="lobby" class="window" role="dialog" aria-label="待つ部屋" hidden>
+        <h2>待つ部屋</h2>
+        <div class="row"><span>招待</span><code id="lobbyRoom"></code></div>
+        <div class="row" id="lobbyUrlRow"><span>URL</span><input id="lobbyUrl" type="text" readonly aria-label="友人に送る URL" /><button id="lobbyCopy">写す</button></div>
+        <ul id="lobbySeats"></ul>
+        <p class="note">席の順（東・南・西）は、始める時にくじで決まります。</p>
+        <p class="note" id="lobbyNote" role="status"></p>
+        <button id="lobbyStart" hidden>始める</button>
+        <button id="lobbyLeave" style="font-weight:400">部屋を出る</button>
+      </div>
       <div id="title" hidden>
         <div class="name">（ゲームの名前は未定）</div>
         <div class="menu" role="menu">
           <button id="titleStart" role="menuitem">対局を始める</button>
+          <button id="titleOnline" role="menuitem" hidden>友人と打つ</button>
           <button id="titlePrefs" role="menuitem">設定</button>
           <button id="titleQuit" role="menuitem" hidden>終わる</button>
         </div>
@@ -210,7 +248,7 @@
       </div>
       <div id="leave" class="window" role="dialog" aria-label="退出" hidden>
         <h2>対局をやめますか？</h2>
-        <p class="note">この対局の続きはできません。牌譜も残りません。</p>
+        <p class="note" id="leaveNote">この対局の続きはできません。牌譜も残りません。</p>
         <button id="stay">続ける</button>
         <button id="leaveOk">やめてタイトルへ</button>
       </div>

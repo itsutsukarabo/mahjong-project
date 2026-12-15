@@ -152,8 +152,10 @@
   | 今までどおり | AI の席の判断と選択肢の有無は渡さない（推論は待ちの間に済ませる。待ちより長くかかったときの残る差は §5.1 と同じ） |
 - **持ち時間**：席ごとに数える（1 手・予備とも。数え方は §5.3 と同じ）。`clock` はその席にだけ送る。`shown` は今の判断の 1 回目だけ
 - **画面 → サーバー**（どれも、ここにない欄があれば拒む。席の番号を言う欄はない）：`hello {protocol, screen}`・`create {length, seats, name, password?, time?}`・`join {room, name}`・`start`（主だけ、人の席が埋まってから）・`act {action, decision}`・`nuki {tiles, decision}`・`shown {decision}`・`next_kyoku`・`log`。座った後のものには `seat_key`。`act`・`nuki` の `screen_ms`・`mode_ms`・`by` は §3 と同じで、記録にだけ使う
-- **サーバー → 画面**：`hello`・`created`・`joined`（自分の席と鍵）・`seats`（名前・人か AI か・つながっているか）・`started {seat, length}`・`update`・`clock`・`rejected`・`log`・`error`。型は `web/packages/engine/src/online.ts`
-- **局の間**：人の席が全員 `next_kyoku` を送るか、30 秒たったら次の局
+- **サーバー → 画面**：`hello`・`created`・`joined`（自分の席と鍵）・`seats`（名前・人か AI か・つながっているか）・`started {seat, length, time}`・`update`・`clock`・`rejected`・`log`・`error`。型は `web/packages/engine/src/online.ts`
+- **席のくじ**：`start` を受けたとき、サーバーが乱数で席を並べ替える（席の鍵は人と一緒に動く）。対局の席は `started` の `seat` で、待つ部屋の席とは違うことがある。直後に、並べ替えた後の `seats` を送る
+- **対局の前に出た人**：その席は空き、鍵は使えなくなる（同じ招待で入り直す）。主が出たら部屋は消え、待っている人には `error`（`the host left the room`、`fatal`）を送って閉じる
+- **局の間**：人の席が全員 `next_kyoku` を送るか、30 秒たったら次の局（対戦の画面は 25 秒で自分から `next_kyoku` を送る：画面だけが結果の窓で止まって、ほかの人を待たせないため）
 - **切れた席**：RuleBot が代わりに最後まで打つ（戻るのは O2 の `resume`）。牌譜の `game_start.standin`（§5.5）には、**初めに切れた 1 席だけ**を書く（今の欄は 1 席分の形。2 席分を書くには LOG_FORMAT の変更が要る）。人が全員いなくなったら対局を止める
 
 ## 6. 相手の打ち手

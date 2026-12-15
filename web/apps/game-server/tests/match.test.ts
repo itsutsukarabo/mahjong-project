@@ -5,7 +5,7 @@ import type { TableEngine } from "@mj/engine/table-loop";
 import { ONLINE_PROTOCOL } from "@mj/engine/online";
 import { describe, expect, it } from "vitest";
 import { checkUpdate, LeakError } from "../src/guard.ts";
-import { Hub, type ServerMessage } from "../src/hub.ts";
+import { drawLots, Hub, type ServerMessage } from "../src/hub.ts";
 import type { MatchOptions } from "../src/match.ts";
 import { Budget } from "../src/messages.ts";
 import { Rooms, type SeatSpec } from "../src/rooms.ts";
@@ -33,6 +33,7 @@ class Player {
       (m) => {
         this.got.push(m);
         if (m.type === "created" || m.type === "joined") [this.key, this.seat] = [m.seat_key, m.seat];
+        if (m.type === "started") this.seat = m.seat;
         if (m.type === "error" || (m.type === "update" && m.over)) end();
         if (m.type !== "update") return;
         const u = m as Update;
@@ -57,10 +58,10 @@ class Player {
 }
 
 // 受け口の数の上限は外す：待ちなしの対局は人よりずっと速い（上限の動きは hub.test.ts）
-function table(seats: SeatSpec[], o: Partial<MatchOptions> & { length?: "single" | "hanchan"; time?: unknown } = {}) {
-  const { length = "single", time, ...match } = o;
+function table(seats: SeatSpec[], o: Partial<MatchOptions> & { length?: "single" | "hanchan"; time?: unknown; lots?: (n: number) => number[] } = {}) {
+  const { length = "single", time, lots = (n) => Array.from({ length: n }, (_, i) => i), ...match } = o;
   const logs: string[] = [];
-  const hub = new Hub(new Rooms(), { hostPassword: "", screen: "test", budget: () => new Budget(1e6, 1e6), match: { engineGit: "test", pacing: NO_PACING, seed: "0x5", log: (l) => logs.push(l), ...match } });
+  const hub = new Hub(new Rooms(), { hostPassword: "", screen: "test", lots, budget: () => new Budget(1e6, 1e6), match: { engineGit: "test", pacing: NO_PACING, seed: "0x5", log: (l) => logs.push(l), ...match } });
   const ps = seats.filter((s) => s.kind === "human").map(() => new Player(hub));
   ps[0]!.say({ type: "create", length, seats, name: "主", time });
   const room = ps[0]!.of("created")[0]!.room;
@@ -75,7 +76,7 @@ describe("a game over the connections", () => {
       start();
       await Promise.all(ps.map((p) => p.ended));
       for (const p of ps) {
-        expect(p.of("started")).toEqual([{ type: "started", seat: p.seat, length: "single" }]);
+        expect(p.of("started")).toEqual([{ type: "started", seat: p.seat, length: "single", time: null }]);
         const during = p.got.slice(0, p.got.findIndex((m) => m.type === "update" && m.over) + 1);
         const text = JSON.stringify(during);
         for (const bad of ['"pile"', "wall_salt", "game_seed", "pacing", "afterDiscard"]) expect(text).not.toContain(bad);
@@ -112,7 +113,6 @@ describe("a game over the connections", () => {
 
   it("only the host starts, once, with every seat taken; the full log is refused before the end", async () => {
     const { hub, ps, room, start } = table([H, H, H]);
-    ps[2]!.conn.gone();
     ps[1]!.say({ type: "start", seat_key: ps[1]!.key });
     expect(ps[1]!.of("rejected").at(-1)!.message).toBe("only the host starts the game");
     const open = table([H, H, AI]);
@@ -131,6 +131,31 @@ describe("a game over the connections", () => {
     expect(late.of("rejected").at(-1)!.message).toBe("started");
     ps[0]!.conn.gone();
     ps[1]!.conn.gone();
+  });
+});
+
+describe("the seats are drawn by the server at the start", () => {
+  it("every order: each person plays the seat told in started, with that seat's view, name and key; the host stays the host", async () => {
+    for (const order of [[0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]) {
+      const { ps, start, logs } = table([H, H, AI], { lots: () => order });
+      start();
+      await Promise.all(ps.map((p) => p.ended));
+      expect(logs).toEqual([]);
+      ps.forEach((p, was) => {
+        expect(p.seat).toBe(order.indexOf(was));
+        expect(p.lines()[0]!.visibility).toBe(`seat:${p.seat}`);
+        expect((p.lines()[0]!.players as { name: string }[])[p.seat]!.name).toBe(["主", "友人1"][was]);
+        expect(p.of("seats").at(-1)!.seats.map((s) => s.name)).toEqual(order.map((i) => ["主", "友人1", null][i]));
+      });
+    }
+  });
+  it("a refused start puts the seats back, and drawLots gives every order", () => {
+    const { ps, start } = table([H, H, AI], { lots: () => [1, 2, 0], time: { enabled: true, per_action: 0, reserve: 0 } });
+    start();
+    start();
+    // 2 回目も「主だけ」ではなく同じ理由で断られる＝主の席が戻っている
+    expect(ps[0]!.of("rejected").map((m) => m.message.includes("cannot both be 0"))).toEqual([true, true]);
+    expect(new Set(Array.from({ length: 500 }, () => drawLots(3).join(""))).size).toBe(6);
   });
 });
 

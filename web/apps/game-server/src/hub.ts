@@ -5,7 +5,7 @@
 // - 画面が言う席の番号は受け取らない（欄がない：messages.ts）
 // - 送るのは、その席から見てよいものだけ。部屋の席の一覧は名前・人か AI か・つながっているかだけ（鍵は出さない）。
 //   局の行は match.ts が、guard.ts の確かめを通ったものだけを、その席の受け口にだけ渡す
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash, randomInt, timingSafeEqual } from "node:crypto";
 import { ONLINE_PROTOCOL, type OnlineMessage } from "@mj/engine/online";
 import { Match, type MatchOptions } from "./match.ts";
 import { Budget, type ClientMessage, parseClient } from "./messages.ts";
@@ -23,11 +23,23 @@ export interface HubOptions {
   budget?: () => Budget;
   /** 続けて拒んだら切る数 */
   maxRejects?: number;
+  /** 始める時の席のくじ：新しい席 i に座る、待つ部屋の席の番号（既定はサーバーの乱数。テストだけが替える） */
+  lots?: (n: number) => number[];
   match: MatchOptions;
 }
 
 const times = (m: { decision: number; screen_ms?: number; mode_ms?: number; by?: "human" | "auto" }) => ({ decision: m.decision, screen_ms: m.screen_ms, mode_ms: m.mode_ms, by: m.by });
 const sha = (s: string) => createHash("sha256").update(s, "utf8").digest();
+
+/** 席のくじ（Fisher–Yates、node:crypto の乱数） */
+export function drawLots(n: number): number[] {
+  const a = Array.from({ length: n }, (_, i) => i);
+  for (let i = n - 1; i > 0; i--) {
+    const j = randomInt(i + 1);
+    [a[i], a[j]] = [a[j]!, a[i]!];
+  }
+  return a;
+}
 
 /** 受け口 1 本 */
 export class Connection {
@@ -145,6 +157,13 @@ export class Connection {
     this.hub.detach(this);
   }
 
+  /** サーバーの側の都合で終わらせる（部屋がなくなった） */
+  dismiss(why: string): void {
+    this.room = null;
+    this.send({ type: "error", message: why, fatal: true });
+    this.shut(why);
+  }
+
   private shut(why: string): void {
     this.gone();
     this.close(why);
@@ -182,6 +201,16 @@ export class Hub {
       this.matches.delete(c.room);
       if (c.room.state !== "waiting") this.rooms.remove(c.room);
     }
+    // 対局の前に出た：席を空ける（読み直した人が入り直せる）。主が出たら部屋を閉じる（始める人がいない）
+    if (c.room.state === "waiting") {
+      if (c.seat === c.room.host) {
+        this.rooms.remove(c.room);
+        this.bySeat.delete(c.room);
+        for (const o of set ?? []) o.dismiss("the host left the room");
+        return;
+      }
+      this.rooms.vacate(c.room, c.seat);
+    }
     const s = c.room.seats[c.seat];
     if (s?.kind === "human" && ![...(set ?? [])].some((o) => o.seat === c.seat)) s.connected = false;
     this.broadcastSeats(c.room);
@@ -197,6 +226,8 @@ export class Hub {
     if (c.seat !== room.host) return "only the host starts the game";
     if (room.state !== "waiting") return "already started";
     if (!this.rooms.full(room)) return "seats are still open";
+    const order = (this.opts.lots ?? drawLots)(room.seats.length);
+    this.reseat(room, order);
     let match: Match;
     try {
       match = new Match(
@@ -207,18 +238,23 @@ export class Hub {
         this.opts.match,
       );
     } catch (e) {
-      // 持ち時間の範囲など、エンジンが断った設定
+      // 持ち時間の範囲など、エンジンが断った設定。席は待つ部屋の並びに戻す
+      this.reseat(room, order.map((_, i) => order.indexOf(i)));
       return e instanceof Error ? e.message : String(e);
     }
     room.state = "playing";
     this.matches.set(room, match);
-    for (const x of this.bySeat.get(room) ?? []) x.send({ type: "started", seat: x.seat, length: room.length });
-    // 待つ間に切れていた席は、初めから代わりの打ち手
-    room.seats.forEach((s, seat) => {
-      if (s.kind === "human" && !s.connected) match.leave(seat);
-    });
+    for (const x of this.bySeat.get(room) ?? []) x.send({ type: "started", seat: x.seat, length: room.length, time: room.time });
+    this.broadcastSeats(room);
     void match.run();
     return null;
+  }
+
+  /** 席を並べ替える（席の鍵・名前は席の中身と一緒に動く。受け口の席の番号と主の席も直す） */
+  private reseat(room: Room, order: number[]): void {
+    room.seats = order.map((i) => room.seats[i]!);
+    room.host = order.indexOf(room.host);
+    for (const c of this.bySeat.get(room) ?? []) c.seat = order.indexOf(c.seat);
   }
 
   /** 部屋の全員に席の一覧（名前・人か AI か・つながっているか） */

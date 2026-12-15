@@ -6,10 +6,12 @@
 // anim（0 でアニメーションを切る）、hideseed（伏せた手牌のでたらめな位置の種）、
 // autostart（1 で相手を選ぶ窓を出さずに始める）、opp1・opp2（下家・上家の打ち手：rulebot かモデルの id）、sel1・sel2（greedy／sample）、
 // se・bgm（0 で消す・1 で鳴らす。その回だけ、覚えない）、sound=1（設定どおり。自動の操作〔navigator.webdriver〕の下では、どれもなければ音を消す：テストで録音を読まない）
+// online=1（「友人と打つ」を出す。サーバーはこの頁と同じ所の /ws）・port（この PC のサーバーの番号。ほかの PC のサーバーは URL で選べない）・#room=（招待の符号）
 // 画面のつながり（§9.21）：タイトル →「対局を始める」→ 相手を選ぶ窓 → 対局 → 終局の窓の「タイトルへ」。対局中は Esc・「設定」で一時停止
 import { AudioSettings, type ChannelSettings, Sound } from "@mj/audio";
 import buildInfo from "@mj/engine/build-info";
 import { GameClient, newGameConfig, randomHex } from "@mj/engine/game";
+import { OnlineClient, type PublicSeat } from "@mj/engine/online";
 import { DEFAULT_PACING, type Pacing } from "@mj/engine/pacing";
 import type { CrashRecord, CrashReply, ErrorCause, GameConfig, GameLength, GameMessage, GameUpdate, ModelCheck, OpponentSpec, TimeSetting } from "@mj/engine/game-protocol";
 import type { GameEnd, ReplayMeta, TableView } from "@mj/log-types";
@@ -25,6 +27,7 @@ import { useBundledFont } from "@mj/fonts";
 import { CREDITS, creditText } from "@mj/credits";
 import { type BootItem, type BootState, BOOT_ITEMS, crashText, soundRow } from "./boot";
 import { crashFileName, crashRecord } from "./crash-record";
+import { cleanName, inviteUrl, onlineNote, roomFromHash, serverUrl } from "./online";
 
 /** 作ったときの画面のソースのコミット（vite.config.ts の define、screen-commit.ts） */
 declare const __SCREEN_COMMIT__: string | null;
@@ -81,6 +84,15 @@ const tilesReady = prepareTiles(params.get("tiles")).then(
 );
 
 let client = connect();
+/** オンラインの対局の受け口（GAME_PROTOCOL §5.6）。あれば、行動・次の局・牌譜はこちらへ。1 人の対局は今までどおり client（Worker） */
+let online: OnlineClient | null = null;
+/** つなぎ先（「友人と打つ」を出すか）。待つ部屋の席の一覧と、終わった対局の全情報版 */
+const SERVER = serverUrl(location);
+let seatsNow: PublicSeat[] = [];
+let onlineLog: Promise<string> | null = null;
+const link = () => online ?? client;
+/** オンラインで、局の結果を見ている上限（サーバーは 30 秒で次の局へ進む：その前に画面も進める。画面だけ止まって、ほかの人を待たせない） */
+const NEXT_AUTO_MS = 25_000;
 const flashes = new Flashes();
 
 /** 今の対局 */
@@ -170,7 +182,7 @@ function showError(e: unknown): void {
  * 落ちたとき（GAME_UI §9.23、S1-6）：何が起きたかと、細かい理由（そのまま）と「タイトルへ」。その対局は続けられない
  * （「タイトルへ」で局を進める側を作り直す。WASM が読めなかったときも、作り直した側がもう一度読みにいく）
  */
-function crash(cause: ErrorCause, message: string, model?: string): void {
+function crash(cause: ErrorCause | "connection", message: string, model?: string): void {
   const t = crashText(cause, model);
   $("crashHead").textContent = t.head;
   $("crashWhat").textContent = t.what;
@@ -189,8 +201,9 @@ function crash(cause: ErrorCause, message: string, model?: string): void {
  * 落ちたときの記録（§9.23 の案 A）：画面が持っているものから作る（種・塩が入るが、その対局はもう続かない）。この PC に 1 つだけ覚え
  * （localStorage の game.crash、次に落ちたら上書き）、アプリなら記録のフォルダへ書く。ブラウザは「記録を保存」で落とす
  */
-function keepCrash(cause: ErrorCause, message: string, model?: string): void {
-  lastCrash = crashRecord({ cause, message, model, config, opponents: opponentsNow, replies, lines, screen: __SCREEN_COMMIT__, engine: buildInfo, now: new Date() });
+function keepCrash(cause: ErrorCause | "connection", message: string, model?: string): void {
+  // オンラインでは作らない（opponentsNow が null）：種も全情報版もサーバーの側にある
+  lastCrash = cause === "connection" ? null : crashRecord({ cause, message, model, config, opponents: opponentsNow, replies, lines, screen: __SCREEN_COMMIT__, engine: buildInfo, now: new Date() });
   $("crashSave").hidden = !lastCrash || inApp;
   $("crashSaved").hidden = !lastCrash;
   $("crashRebuild").hidden = !lastCrash;
@@ -364,8 +377,12 @@ function draw(animate: boolean): void {
       resultButtons: waitingNext !== null && v.kyoku_idx === waitingNext ? [{ label: "次の局へ", id: "nextKyoku", onClick: nextKyoku }] : undefined,
       // 対局の終わりのボタンは全部この窓に（GAME_UI §9.22、オーナーの決定 2026-12-14：前の手牌の上の段 #end はなくした）
       gameEndButtons: [
-        { label: "もう 1 局", id: "again", onClick: () => void startGame() },
-        { label: "相手を選び直す", id: "rechoose", onClick: () => showSetup() },
+        ...(online
+          ? []
+          : [
+              { label: "もう 1 局", id: "again", onClick: () => void startGame() },
+              { label: "相手を選び直す", id: "rechoose", onClick: () => showSetup() },
+            ]),
         { label: "牌譜を保存", id: "save", onClick: () => void saveLog() },
         { label: "牌譜再生で開く", id: "openReplay", onClick: () => void openReplay() },
         { label: "タイトルへ", id: "endTitle", onClick: () => void leave() },
@@ -411,6 +428,10 @@ async function drain(): Promise<void> {
       const next = states[shown + 1]!;
       if (cur && cur.result && next.kyoku_idx !== cur.kyoku_idx && !nextPressed.has(cur.kyoku_idx)) {
         waitingNext = cur.kyoku_idx;
+        if (online) {
+          const [at, o] = [waitingNext, online];
+          setTimeout(() => online === o && waitingNext === at && nextKyoku(), NEXT_AUTO_MS);
+        }
         break;
       }
       if (cur && next.kyoku_idx !== cur.kyoku_idx) closedResult = false;
@@ -435,7 +456,8 @@ function status(text: string): void {
 function replyMeta(by: "human" | "auto") {
   const now = performance.now();
   const drawn = shownFor === decision;
-  return { decision: decision ?? undefined, screen_ms: drawn ? Math.round((now - shownT) * 10) / 10 : 0, mode_ms: Math.round(modeMs * 10) / 10, by };
+  // 選択肢があるときだけ呼ぶので、判断の番号はある
+  return { decision: decision!, screen_ms: drawn ? Math.round((now - shownT) * 10) / 10 : 0, mode_ms: Math.round(modeMs * 10) / 10, by };
 }
 
 /** 行動を送る（送った後は、次の update まで操作を消す） */
@@ -445,7 +467,7 @@ function send(action: string, by: "human" | "auto" = "human"): void {
   if (decision !== null) replies.push({ d: decision, a: action });
   choices = null;
   endPick();
-  client.act(action, replyMeta(by));
+  link().act(action, replyMeta(by));
   showControls();
   wireBand();
 }
@@ -458,7 +480,7 @@ function sendNuki(tiles: "all" | string[]): void {
   if (decision !== null) replies.push({ d: decision, nuki: tiles === "all" ? "all" : [...tiles] });
   choices = null;
   endPick();
-  client.nuki(tiles, replyMeta("human"));
+  link().nuki(tiles, replyMeta("human"));
   showControls();
   wireBand();
 }
@@ -548,7 +570,7 @@ const ACTION_KINDS: Partial<Record<KeyAction, string[]>> = { win: ["tsumo", "ron
 const label = (a: KeyAction, short = true) => keyLabel(keys[a], short, layoutMap);
 
 /** 開いている窓（上にあるものから） */
-const WINDOWS = ["crash", "closeAsk", "leave", "prefs", "credits", "setup", "menu"] as const;
+const WINDOWS = ["crash", "closeAsk", "leave", "prefs", "credits", "setup", "online", "lobby", "menu"] as const;
 const openWindow = () => WINDOWS.find((id) => !$(id).hidden) ?? null;
 
 /** ↑↓ で、窓・タイトルの中のボタンの間を動く（Enter は押しているボタンがそのまま受ける） */
@@ -568,10 +590,11 @@ function escape(): void {
   if (w === "prefs") return closePrefs();
   if (w === "closeAsk") return void ($("closeAsk").hidden = true);
   if (w === "leave") return $("stay").click();
-  if (w === "setup") return;
+  if (w === "setup" || w === "online" || w === "lobby") return;
   if (paused) return resume();
   if (mode) return void $("controls").querySelector<HTMLButtonElement>("button[data-cancel]")?.click();
-  if (config && $("title").hidden) pause();
+  // オンラインの対局は止められない（ほかの人を待たせる）：設定の窓だけ開く
+  if (config && $("title").hidden) online ? openPrefs() : pause();
 }
 
 /**
@@ -706,7 +729,7 @@ function showControls(): void {
   if (decision !== null && shownFor !== decision) {
     shownFor = decision;
     shownT = performance.now();
-    client.shown(decision);
+    link().shown(decision);
   }
   status(nukiStopped ? "全抜きを止めました" : "あなたの番");
   if (mode) showPicking(mode);
@@ -762,7 +785,7 @@ function nextKyoku(): void {
   nextPressed.add(waitingNext);
   waitingNext = null;
   closedResult = false;
-  client.nextKyoku();
+  link().nextKyoku();
   void drain();
 }
 
@@ -770,8 +793,11 @@ function nextKyoku(): void {
 async function saveLog(): Promise<void> {
   try {
     // 牌譜と、考えた時間の記録（§9.18。同じ game_id の別のファイル。牌譜には時間を入れない）
-    const id = config?.game_id ?? "game";
-    for (const [text, name] of [[await fullLog(), `${id}.mjlog.jsonl`], [await client.timingLog(), `${id}.timing.jsonl`]] as const) {
+    const id = meta().game_id || "game";
+    const files: [string, string][] = [[await fullLog(), `${id}.mjlog.jsonl`]];
+    // オンラインの考えた時間の記録は、まだ渡さない（O3）
+    if (!online) files.push([await client.timingLog(), `${id}.timing.jsonl`]);
+    for (const [text, name] of files) {
       const a = document.createElement("a");
       a.href = URL.createObjectURL(new Blob([text], { type: "application/x-ndjson" }));
       a.download = name;
@@ -842,6 +868,7 @@ function connect(): GameClient {
 /** 対局をやめて（終わった対局も）タイトルへ：局を進める側（Worker）を作り直す（前の対局の続きは届かない） */
 async function leave(): Promise<void> {
   $("crash").hidden = true;
+  dropOnline();
   client.terminate();
   client = connect();
   reset();
@@ -852,6 +879,154 @@ async function leave(): Promise<void> {
   showActions([]);
   showTitle();
   await loadModels();
+}
+
+// ---- オンライン（GAME_UI §10.2.13、GAME_PROTOCOL §5.6） ----
+/** 「友人と打つ」の窓。招待の URL で開いたときは、入る所だけを出す */
+function showOnline(note = ""): void {
+  const room = roomFromHash(location.hash);
+  $<HTMLInputElement>("onName").value ||= store.get("game.onName") ?? "";
+  if (room) $<HTMLInputElement>("onRoom").value = room;
+  $("onCreateBox").hidden = room !== null;
+  $("onTime").textContent = `${timeText(timeSetting(false))}（タイトルの「設定」で変えられます）`;
+  $("onNote").textContent = note;
+  for (const id of ["onJoin", "onCreate"]) $<HTMLButtonElement>(id).disabled = false;
+  $("lobby").hidden = true;
+  $("online").hidden = false;
+  $($<HTMLInputElement>("onName").value ? (room ? "onJoin" : "onCreate") : "onName").focus();
+}
+
+/** 受け口を閉じて忘れる（この後に届くもの・切れた知らせは見ない） */
+function dropOnline(): void {
+  const o = online;
+  online = null;
+  onlineLog = null;
+  seatsNow = [];
+  o?.close();
+}
+
+/** つないで、部屋を作るか入る */
+async function goOnline(then: (c: OnlineClient, name: string) => void): Promise<void> {
+  const name = cleanName($<HTMLInputElement>("onName").value);
+  if (!name) {
+    $("onNote").textContent = "名前を入れてください";
+    $("onName").focus();
+    return;
+  }
+  store.set("game.onName", name);
+  for (const id of ["onJoin", "onCreate"]) $<HTMLButtonElement>(id).disabled = true;
+  $("onNote").textContent = "サーバーにつないでいます…";
+  dropOnline();
+  const c = new OnlineClient(SERVER!, __SCREEN_COMMIT__ ?? "dev");
+  online = c;
+  wireOnline(c);
+  try {
+    await c.ready;
+  } catch {
+    // 切れた知らせ（onClose）が窓に出す
+    return;
+  }
+  if (online === c) then(c, name);
+}
+
+function wireOnline(c: OnlineClient): void {
+  let reason = "";
+  /** 対局の前（窓が出ている間）に断られた・切れた：受け口を捨てて、理由を窓に出す */
+  const back = (note: string) => {
+    dropOnline();
+    showOnline(note);
+  };
+  c.onClose(() => {
+    if (online !== c) return;
+    if (!config) back(reason || "サーバーにつながりません（切れました）");
+    else if (!over) crash("connection", reason || "the connection closed");
+  });
+  c.onMessage((m) => {
+    if (online !== c) return;
+    switch (m.type) {
+      case "created":
+      case "joined": {
+        $("online").hidden = true;
+        $("lobby").hidden = false;
+        $("lobbyRoom").textContent = m.room;
+        $<HTMLInputElement>("lobbyUrl").value = inviteUrl(location, m.room);
+        $("lobbyStart").hidden = m.type !== "created";
+        $("lobbyNote").textContent = m.type === "created" ? "URL を友人に送ってください。全員がそろったら始められます。" : "主が始めるのを待っています。";
+        $(m.type === "created" ? "lobbyCopy" : "lobbyLeave").focus();
+        break;
+      }
+      case "seats":
+        showSeats(m.seats);
+        break;
+      case "started":
+        beginOnline(m.seat, m.length, m.time);
+        break;
+      case "update":
+        onUpdate(m);
+        // 全情報版は終わったらすぐ受け取っておく（後でサーバーから切れても保存できる）
+        if (m.over) {
+          onlineLog = new Promise((resolve, reject) => {
+            c.onMessage((x) => x.type === "log" && resolve(x.text));
+            c.onClose(() => reject(new Error("サーバーから切れたので、牌譜を受け取れませんでした")));
+          });
+          onlineLog.catch(() => {});
+          c.log();
+        }
+        break;
+      case "clock":
+        onClock(m);
+        break;
+      case "rejected":
+        if (config) {
+          rejected.push(m.action ?? "");
+          showError(`送れませんでした：${m.message}`);
+        } else if (!$("lobby").hidden) $("lobbyNote").textContent = onlineNote(m.message);
+        else back(onlineNote(m.message));
+        break;
+      case "error":
+        reason = m.message;
+        if (config) crash(m.cause ?? "game", m.message);
+        else back(onlineNote(m.message));
+        break;
+    }
+  });
+}
+
+/** 席の一覧（名前はほかの人が決めた字なので、いつも textContent で入れる）。対局の途中で切れた人は知らせる */
+function showSeats(seats: PublicSeat[]): void {
+  if (config && !over)
+    for (const s of seats)
+      if (s.kind === "human" && !s.connected && s.seat !== config.human_seat && seatsNow[s.seat]?.connected) {
+        const text = `${s.name} さんの回線が切れました。この後は RuleBot が打ちます`;
+        showError(text);
+        setTimeout(() => $("error").textContent === text && showError(null), 8000);
+      }
+  seatsNow = seats;
+  $("lobbySeats").replaceChildren(
+    ...seats.map((s) => {
+      const li = document.createElement("li");
+      const who = s.kind === "ai" ? "RuleBot" : (s.name ?? "（空き）");
+      li.append(
+        Object.assign(document.createElement("span"), { textContent: s.seat === online?.seat ? `${who}（あなた）` : who }),
+        Object.assign(document.createElement("span"), { className: "state", textContent: s.kind === "ai" ? "AI" : s.name === null ? "待っています" : s.connected ? "います" : "切断中" }),
+      );
+      return li;
+    }),
+  );
+  const full = seats.every((s) => s.kind === "ai" || s.name !== null);
+  $<HTMLButtonElement>("lobbyStart").disabled = !full;
+}
+
+/** 対局が始まった：1 人の対局と同じ画面に入る。種・塩は持たない（サーバーだけ）。相手も待ちも画面は決めない */
+function beginOnline(seat: number, length: GameLength, time: TimeSetting | null): void {
+  for (const id of WINDOWS) $(id).hidden = true;
+  $("title").hidden = true;
+  config = { seed: "", salt: "", engine_git: "", game_id: "", human_seat: seat, players: [], length, ...(time ? { time } : {}) };
+  hideSeed = parseInt(randomHex(4), 16);
+  reset();
+  opponentsNow = null;
+  onlineLog = null;
+  $("formTag").textContent = length === "hanchan" ? "天鳳三麻・半荘" : "天鳳三麻・1 局戦";
 }
 
 /** タイトル（§9.21、下図 1）：最初は「対局を始める」に枠 */
@@ -879,7 +1054,7 @@ function timeText(t: TimeSetting | undefined | "invalid"): string {
 
 // ---- 一時停止（§9.16-8・§9.21 P-1）：卓を不透明の幕で全部隠し、局を進める側（Worker）も止める ----
 function pause(): void {
-  if (paused || !config) return;
+  if (paused || !config || online) return;
   paused = true;
   pausedAt = performance.now();
   client.pause();
@@ -1122,6 +1297,7 @@ function startGame(): void {
   hideSeed = params.has("hideseed") ? Number(params.get("hideseed")) : parseInt(randomHex(4), 16);
   reset();
   opponentsNow = { ...opponents };
+  dropOnline();
   client.start(config, opponents, pacing, MODEL_BASE);
 }
 
@@ -1179,7 +1355,7 @@ function reset(): void {
 }
 
 async function fullLog(): Promise<string> {
-  return client.finishedLog();
+  return onlineLog ?? client.finishedLog();
 }
 
 function setup(): void {
@@ -1205,7 +1381,7 @@ function setup(): void {
   document.addEventListener("keydown", onListenKey, true);
   document.addEventListener("keydown", onKey);
   // 右上の「設定」は一時停止（メニューから設定の窓へ）、「退出」は対局をやめるかを聞く（その間も止める）
-  $("settings").onclick = () => pause();
+  $("settings").onclick = () => (online ? openPrefs() : pause());
   $("menuClose").onclick = () => resume();
   $("openPrefs").onclick = () => openPrefs();
   $("quit").onclick = () => {
@@ -1214,8 +1390,10 @@ function setup(): void {
     $("stay").focus();
   };
   $("exit").onclick = () => {
+    // オンラインは止めない（持ち時間も進む）
     pause();
     leaveFromExit = true;
+    $("leaveNote").textContent = online && !over ? "対局は止まりません。やめると、あなたの席は RuleBot が最後まで打ちます。戻ることはまだできません。" : "この対局の続きはできません。牌譜も残りません。";
     $("leave").hidden = false;
     $("stay").focus();
   };
@@ -1243,6 +1421,32 @@ function setup(): void {
   $("setupBack").onclick = () => showTitle();
   $("titleStart").onclick = () => showSetup();
   $("titlePrefs").onclick = () => openPrefs();
+  $("titleOnline").hidden = SERVER === null;
+  $("titleOnline").onclick = () => showOnline();
+  $("onBack").onclick = () => {
+    dropOnline();
+    showTitle();
+  };
+  $("onJoin").onclick = () => void goOnline((c, name) => c.join($<HTMLInputElement>("onRoom").value, name));
+  $("onCreate").onclick = () => {
+    const time = timeSetting(false);
+    if (time === "invalid") return void ($("onNote").textContent = "持ち時間の値が正しくありません。設定で直してください");
+    const ai = $<HTMLSelectElement>("onPeople").value === "2";
+    const length: GameLength = $<HTMLSelectElement>("onLength").value === "hanchan" ? "hanchan" : "single";
+    void goOnline((c, name) => c.create({ length, name, seats: [{ kind: "human" }, { kind: "human" }, { kind: ai ? "ai" : "human" }], password: $<HTMLInputElement>("onPass").value || undefined, time: time ?? null }));
+  };
+  for (const [id, go] of [["onRoom", "onJoin"], ["onPass", "onCreate"]] as const) $(id).onkeydown = (e) => e.key === "Enter" && !e.isComposing && $(go).click();
+  $("lobbyStart").onclick = () => online?.start();
+  $("lobbyCopy").onclick = () => {
+    const url = $<HTMLInputElement>("lobbyUrl");
+    url.select();
+    // 写せない環境（http の頁など）では、選んだ状態のままにして手で写してもらう
+    navigator.clipboard?.writeText(url.value).then(() => ($("lobbyNote").textContent = "URL を写しました"), () => ($("lobbyNote").textContent = "写せませんでした。選んである URL を Ctrl+C で写してください"));
+  };
+  $("lobbyLeave").onclick = () => {
+    dropOnline();
+    showOnline();
+  };
   $("timeChange").onclick = () => openPrefs();
   $("prefsClose").onclick = () => closePrefs();
   $("version").textContent = versionText(__SCREEN_COMMIT__, buildInfo);
@@ -1399,7 +1603,11 @@ const ready = (async () => {
   $("boot").hidden = true;
   // 既定は相手を選ぶ窓を出す。autostart=1 なら選んだもの（URL・前回）で始める
   if (params.get("autostart") === "1") startGame();
-  else showTitle();
+  else {
+    showTitle();
+    // 招待の URL で開いた：名前を入れて入る所から
+    if (SERVER !== null && roomFromHash(location.hash)) showOnline();
+  }
 })();
 /**
  * テスト用の入口 window.__game（GAME_UI §9.24）は、作るときに外せる（MJ_TEST_HOOKS=0 で vite build すると、この中身ごと消える）うえ、
@@ -1422,7 +1630,7 @@ if (__TEST_HOOKS__ && navigator.webdriver) window.__game = {
   mode: () => mode,
   picked: () => picked,
   cursor: () => cursor,
-  rawAct: (a, d) => client.act(a, d === undefined ? {} : { decision: d }),
+  rawAct: (a, d) => (online ? online.act(a, { decision: d ?? decision ?? 0 }) : client.act(a, d === undefined ? {} : { decision: d })),
   act: (a) => {
     if (!choices || drawing || waitingNext !== null || !choices.includes(a)) return false;
     send(a);

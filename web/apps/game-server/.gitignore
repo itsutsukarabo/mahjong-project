@@ -7,3 +7,5 @@
 *.crt
 secrets/
 data/
+# Playwright が自分用に作るまとめ
+dist-pw/
