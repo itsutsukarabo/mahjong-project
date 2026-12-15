@@ -1,4 +1,18 @@
 #!/usr/bin/env bash
 # main へ push する前に CI と同じ検査を回す（docs/research/DEV_SETUP.md §6）。
 # 有効化：git config core.hooksPath .githooks
+# tools/push.sh（案 B）が鍵の外で検査した中身と同じもの（同じ tree）を push するときは、検査を飛ばす（印は push.sh が、検査の前と後で
+# 作業フォルダに変更がなかったときだけ書く）。それ以外はいつも検査する。--no-verify とは違い、検査をしていない中身は通らない
+stamp="$(git rev-parse --absolute-git-dir)/mj-checked-tree"
+if [ -s "$stamp" ] && [ -z "$(git status --porcelain)" ]; then
+  want="$(cat "$stamp")" ok=1
+  while read -r _lref lsha _rref _rsha; do
+    [ "$lsha" = 0000000000000000000000000000000000000000 ] && continue
+    [ "$(git rev-parse "$lsha^{tree}" 2>/dev/null)" = "$want" ] || ok=""
+  done
+  if [ -n "$ok" ]; then
+    echo "[pre-push] 検査済みの中身と同じなので、検査を飛ばします（tree ${want:0:12}）"
+    exit 0
+  fi
+fi
 exec bash "$(git rev-parse --show-toplevel)/tools/check.sh"

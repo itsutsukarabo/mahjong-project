@@ -1,16 +1,25 @@
 #!/usr/bin/env bash
-# main への push の順番待ち（オーナー 2026-12-13）。使い方は docs/research/DEV_SETUP.md §6。
+# main への push の順番待ち（オーナー 2026-12-13）。使い方は docs/research/DEV_SETUP.md §6.1。
 #   bash tools/push.sh [--name セッションの名前] [--dry-run] [触ったファイル・フォルダ...]
-# 番号札を取って並ぶ → 鍵を取る → 最新を取り込む（rebase）→ 差分の確かめ → 検査（tools/check.sh）→ push → 鍵を返す。
+# 案 B（オーナー 2026-12-15）：検査は鍵の外で、セッションごとの push 用の作業フォルダ（$WT_ROOT/<作業フォルダの名前>-<道の印>、
+# git worktree）で回す。作業フォルダの HEAD をそこへ取り出し、最新の main に載せ（rebase）→ 差分の確かめ →
+# 検査の枠（同時に $MAX_CHECKS 人まで）と空きメモリ（$MEM_MIN_GB GB 以上）を待って検査（tools/check.sh）→
+# 番号札を取って並ぶ → 鍵を取る → main が検査の時から進んでいなければ push（pre-push フックは、検査した中身と同じなら検査を飛ばす）→ 鍵を返す。
+# main が進んでいたら、鍵を返して取り込み直し、検査し直す（$TRIES 回まで）。検査の間、作業フォルダは書き替えてよい（push するのは起動したときの HEAD）。
 # 鍵は着いた順（オーナー 2026-12-14）：$LOCK.queue/ に着いた時刻の札を置き、生きている札のうち一番前の人だけが鍵を取りに行く。
 set -uo pipefail
 
 LOCK="${MJ_PUSH_LOCK:-$HOME/.mj-push-lock}" # リポジトリの外。同じ PC の全部のセッションで共通
 POLL="${MJ_PUSH_POLL:-15}"                  # 待つ間隔（秒）
 STALE="${MJ_PUSH_STALE:-2400}"              # これを過ぎて残っている鍵は、持ち主が生きていなければ外す（秒）
-TRIES=3                                     # 鍵を使わない push に先を越されたときの、やり直しの上限
+TRIES=3                                     # main が進んだ・先を越されたときの、取り込み直しの上限
 QUEUE="$LOCK.queue"                          # 番号札の置き場（札の名前は着いた時刻〔ナノ秒、19 桁〕-PID）
-TOKEN="" CHILD="" RC=0 TICKET=""
+CHECKS="$LOCK.checks"                        # 検査の枠（1・2… のフォルダ。中身は持ち主の PID）
+MAX_CHECKS="${MJ_PUSH_MAX_CHECKS:-2}"        # 鍵の外で同時に回す検査の数
+MEM_MIN_GB="${MJ_PUSH_MEM_MIN_GB:-14}"       # 空きメモリがこれより少なければ、検査を始めずに待つ（検査は 6 GB 使う。D-167 の 8 GB を守る）
+DISK_MIN_GB="${MJ_PUSH_DISK_MIN_GB:-12}"     # push 用の作業フォルダのある所の空き。足りなければ止まる（target と .venv で 8 GB くらい）
+WT_ROOT="${MJ_PUSH_WT_ROOT:-$HOME/.mj-push-wt}" # push 用の作業フォルダの置き場（セッションの作業フォルダごとに 1 つ、使い回す）
+TOKEN="" CHILD="" RC=0 TICKET="" SLOT="" WT=""
 
 say() { echo "[push $(date +%T)] $*"; }
 die() { say "止まります：$*"; exit 1; }
@@ -31,6 +40,7 @@ alive() {
 
 release() {
   drop_ticket
+  drop_slot
   [ -n "$TOKEN" ] && [ "$(field token)" = "$TOKEN" ] && rm -rf "$LOCK" && say "鍵を返しました"
   TOKEN=""
 }
@@ -94,7 +104,9 @@ tree_of() {
   echo "$1"
 }
 
-# 止められたとき：先に子（git push・検査）を止める。鍵を返した後に push が通らないように
+# 止められたとき：先に子（git push・検査）を止める。鍵を返した後に push が通らないように。
+# 止めるのはプロセスの木ごと（Windows は taskkill /T、CLAUDE.md の PID の決まり）。$CHILD はこの push.sh が起動して、まだ wait で
+# 刈り取っていない子なので、PID がほかのプロセスに使い回されていることはない（起動した時刻で確かめる代わり）
 stop() {
   trap '' INT TERM HUP
   if [ -n "$CHILD" ]; then
@@ -120,6 +132,104 @@ run() {
   CHILD=""
   return "$RC"
 }
+
+# fetch。同じリポジトリの作業の木どうしで同時に動くと、origin/main の ref の鍵でぶつかることがあるので、3 回までやり直す
+fetch_main() {
+  local i
+  for i in 1 2 3; do
+    run git fetch -q origin main && return 0
+    [ "$i" = 3 ] || run sleep 2
+  done
+  return 1
+}
+
+# ---- 検査の枠（鍵の外で同時に $MAX_CHECKS 人まで）
+drop_slot() {
+  [ -n "$SLOT" ] && [ "$(cat "$SLOT/pid" 2>/dev/null)" = "$(my_pid)" ] && rm -rf "$SLOT"
+  SLOT=""
+}
+
+take_slot() {
+  local t0 last="" n pid who mins
+  mkdir -p "$CHECKS" 2>/dev/null || die "検査の枠の場所を作れません：$CHECKS"
+  t0=$(date +%s)
+  while :; do
+    who=""
+    for ((n = 1; n <= MAX_CHECKS; n++)); do
+      if mkdir "$CHECKS/$n" 2>/dev/null; then
+        printf '%s\n' "$(my_pid)" >"$CHECKS/$n/pid"
+        printf 'name=%s\ndir=%s\ntime=%s\n' "$NAME" "$PWD" "$(date '+%F %T')" >"$CHECKS/$n/owner"
+        SLOT="$CHECKS/$n"
+        return 0
+      fi
+      pid="$(cat "$CHECKS/$n/pid" 2>/dev/null)"
+      # 書きかけ（pid がまだない）は生きているとみなす。持ち主の死んだ枠は外す
+      if [ -n "$pid" ] && ! alive "$pid"; then
+        rm -rf "$CHECKS/$n" && say "持ち主のいない検査の枠を外しました（$n）"
+        continue 2
+      fi
+      who="$who $(sed -n 's/^name=//p' "$CHECKS/$n/owner" 2>/dev/null)（PID ${pid:-?}）"
+    done
+    mins=$((($(date +%s) - t0) / 60))
+    [ "$last" = "$mins" ] || say "検査の枠の空きを待っています（$mins 分）。検査中：$who"
+    last="$mins"
+    run sleep "$POLL"
+  done
+}
+
+# 空きメモリ（MB）。分からないときは空
+free_mb() {
+  if [ -n "${MJ_PUSH_FREE_MB_FILE:-}" ]; then # テスト用
+    cat "$MJ_PUSH_FREE_MB_FILE" 2>/dev/null
+  elif [ -r /proc/meminfo ] && grep -q MemAvailable /proc/meminfo && ! command -v powershell.exe >/dev/null 2>&1; then
+    awk '/^MemAvailable:/ { print int($2 / 1024) }' /proc/meminfo
+  elif command -v powershell.exe >/dev/null 2>&1; then
+    powershell.exe -NoProfile -NonInteractive -Command '[int]((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1024)' 2>/dev/null | tr -d '\r'
+  fi
+}
+
+wait_memory() {
+  local t0 last="" f mins
+  t0=$(date +%s)
+  while f="$(free_mb)" && [ -n "$f" ] && [ "$f" -lt $((MEM_MIN_GB * 1024)) ]; do
+    mins=$((($(date +%s) - t0) / 60))
+    [ "$last" = "$mins" ] || say "空きメモリが ${f} MB で ${MEM_MIN_GB} GB に足りません。空くのを待っています（$mins 分）"
+    last="$mins"
+    run sleep "$POLL"
+  done
+  [ -n "$f" ] || say "注意：空きメモリを測れませんでした（待たずに検査します）"
+}
+
+# ---- push 用の作業フォルダ（git worktree。セッションの作業フォルダごとに 1 つ、使い回す）
+wt_path() {
+  local h
+  h="$(printf '%s' "$1" | git hash-object --stdin | cut -c1-8)"
+  echo "$WT_ROOT/$(basename "$1")-$h"
+}
+
+wt_prepare() {
+  local common mine avail
+  WT="$(wt_path "$PWD")"
+  mkdir -p "$WT_ROOT" || die "push 用の作業フォルダの置き場を作れません：$WT_ROOT"
+  avail="$(df -Pk "$WT_ROOT" 2>/dev/null | awk 'NR == 2 { print int($4 / 1048576) }')"
+  if [ -n "$avail" ] && [ "$avail" -lt "$DISK_MIN_GB" ]; then
+    die "ディスクの空きが ${avail} GB で、push 用の作業フォルダに要る ${DISK_MIN_GB} GB に足りません（$WT_ROOT）"
+  fi
+  mine="$(cd "$(git rev-parse --git-common-dir)" && pwd -P)"
+  if [ -e "$WT" ]; then
+    common="$(cd "$WT" 2>/dev/null && cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P)"
+    # ほかのリポジトリのもの・壊れたものは消さない（自分が作ったと確かめられないので、止まって知らせる）
+    [ "$common" = "$mine" ] || die "push 用の作業フォルダの場所に、このリポジトリのものでないフォルダがあります：$WT（中を確かめて移してください）"
+    say "push 用の作業フォルダを使います：$WT"
+  else
+    git worktree prune
+    run git worktree add -q --detach "$WT" HEAD || die "push 用の作業フォルダを作れません：$WT"
+    say "push 用の作業フォルダを作りました：$WT（次からも使います）"
+  fi
+}
+
+# 検査した中身の印（pre-push フックが見る）。検査の前と後で push 用の作業フォルダに git に入っていない変更がないときだけ書く
+stamp_file() { echo "$(git -C "$WT" rev-parse --absolute-git-dir)/mj-checked-tree"; }
 
 # 古い鍵を外す。外す人は 1 人だけ（$LOCK.break）。見たときと同じ鍵のままかを、もう一度確かめてから外す
 break_stale() {
@@ -200,42 +310,69 @@ main() {
     shift
   done
   cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
+  SRC="$PWD"
   NAME="${NAME:-$(basename "$PWD")}"
-  git diff --quiet HEAD -- || die "コミットしていない変更があります（検査する中身と push する中身が変わる）"
+  local head i base mine both stamp log checked
+  head="$(git rev-parse HEAD)" || die "HEAD がありません"
+  # push するのは起動したときの HEAD のコミットだけ。作業フォルダの変更・この後のコミットは入らない（検査の間も作業を続けてよい）
+  git diff --quiet HEAD -- || say "注意：コミットしていない変更があります（push には入りません）"
   [ -z "$(git ls-files --others --exclude-standard)" ] || say "注意：git に入っていないファイルがあります（push には入りません）"
 
   trap release EXIT
   trap 'stop 130' INT
   trap 'stop 143' TERM
   trap 'stop 129' HUP
-  acquire
+  wt_prepare
+  log="$WT_ROOT/$(basename "$WT").push.log"
 
-  local i base mine log both
-  log="$LOCK/push.log"
   for ((i = 1; i <= TRIES; i++)); do
-    run git fetch -q origin main || die "fetch に失敗しました"
-    base="$(git merge-base HEAD origin/main)" || die "origin/main とつながっていません"
-    mine="$(git log --format= --name-only --no-renames "$base..HEAD" | sort -u)"
-    both="$(comm -12 <(echo "$mine") <(git diff --name-only --no-renames "$base" origin/main | sort -u))"
+    # ---- 鍵の外：取り込み・差分の確かめ・検査（push 用の作業フォルダで。セッションの作業フォルダには触らない）
+    fetch_main || die "fetch に失敗しました"
+    base="$(git rev-parse origin/main)"
+    git -C "$WT" reset -q --hard && git -C "$WT" clean -fdq && git -C "$WT" checkout -q --detach "$head" ||
+      die "push 用の作業フォルダに取り出せません：$WT"
+    mine="$(git log --format= --name-only --no-renames "$(git merge-base "$head" "$base")..$head" | sort -u)"
+    both="$(comm -12 <(echo "$mine") <(git diff --name-only --no-renames "$(git merge-base "$head" "$base")" "$base" | sort -u))"
     [ -z "$both" ] || say "注意：main でも変わったファイルです。取り込んだ後の中身を見てください：$(xargs <<<"$both")"
-    if ! run git rebase -q origin/main; then
-      git rebase --abort
-      die "最新の取り込みで、ぶつかりました（手元は元に戻しました）"
+    if ! run git -C "$WT" rebase -q "$base"; then
+      git -C "$WT" rebase --abort
+      die "最新の取り込みで、ぶつかりました（作業フォルダはそのままです。手元で取り込んでから push し直してください）"
     fi
-    [ -n "$(git rev-list origin/main..HEAD)" ] || { say "push するコミットはありません"; return 0; }
-    check_files "$mine"
+    [ -n "$(git -C "$WT" rev-list "$base..HEAD")" ] || { say "push するコミットはありません"; return 0; }
+    cd "$WT" && check_files "$mine" && cd "$SRC" || exit 1
     [ -z "$DRY" ] || { say "--dry-run なので、検査と push はしません"; return 0; }
-    # 検査は pre-push フックが回す。フックが効いていないリポジトリでは、ここで回す
-    if [ "$(git config core.hooksPath)" != ".githooks" ]; then
-      run bash tools/check.sh || die "検査が通りませんでした"
+    stamp="$(stamp_file)"
+    rm -f "$stamp"
+    take_slot
+    wait_memory
+    say "検査を始めます（$(git -C "$WT" rev-parse --short HEAD)、鍵の外。$WT）"
+    checked="$(git -C "$WT" rev-parse "HEAD^{tree}")"
+    [ -z "$(git -C "$WT" status --porcelain)" ] || checked=""
+    # 止められたときに子ごと止められるよう、run で直に動かす（サブシェルにしない）
+    run bash -c 'cd "$1" && exec bash tools/check.sh' _ "$WT" || die "検査が通りませんでした"
+    [ -n "$(git -C "$WT" status --porcelain)" ] && checked=""
+    drop_slot
+    [ -n "$checked" ] && echo "$checked" >"$stamp"
+
+    # ---- 鍵の中：main が検査の時のままなら push するだけ
+    acquire
+    fetch_main || die "fetch に失敗しました"
+    if [ "$(git rev-parse origin/main)" != "$base" ]; then
+      say "検査の間に main が進みました。鍵を返して、取り込み直して検査し直します（$i/$TRIES）"
+      release
+      continue
     fi
-    say "検査と push を始めます（$(git rev-parse --short HEAD)）"
-    run bash -c 'set -o pipefail; git push origin HEAD:main 2>&1 | tee "$1"' _ "$log" &&
-      { say "push しました（$(git rev-parse --short HEAD)）"; return 0; }
+    say "push します（$(git -C "$WT" rev-parse --short HEAD)）"
+    if run bash -c 'cd "$1" && set -o pipefail && git push origin HEAD:main 2>&1 | tee "$2"' _ "$WT" "$log"; then
+      say "push しました（$(git -C "$WT" rev-parse --short HEAD)）"
+      say "作業フォルダのコミットを main に合わせるには：bash tools/realign.sh（書きかけがあれば --wip。push したコミットは同じ中身なので消え、この後に足したコミットは残ります。git stash は使いません）"
+      return 0
+    fi
     grep -qE '^ ! \[(remote )?rejected\]' "$log" || die "検査か push が通りませんでした"
-    say "ほかの push に先を越されました。取り込み直します（$i/$TRIES）"
+    say "ほかの push に先を越されました。鍵を返して、取り込み直します（$i/$TRIES）"
+    release
   done
-  die "$TRIES 回とも先を越されました"
+  die "$TRIES 回とも main が進みました（または先を越されました）"
 }
 
 # 取り込みでこのファイル自身が変わっても動くように、全部読み込んでから動かす

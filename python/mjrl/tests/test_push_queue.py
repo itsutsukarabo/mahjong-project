@@ -1,4 +1,7 @@
-"""tools/push.sh（main への push の順番待ち）のテスト。仮の origin（bare）と写しを作り、検査は数秒眠るだけの check.sh に置き換える。"""
+"""tools/push.sh（main への push の順番待ち）のテスト。仮の origin（bare）と写しを作り、検査は数秒眠るだけの check.sh に置き換える。
+
+案 B（オーナー 2026-12-15）：検査は鍵の外で、写しごとの push 用の作業フォルダ（git worktree、`<写しの名前>-<道の印>`）で回る。
+pre-push フックは本物（.githooks/pre-push）を使い、検査した中身と同じものを push するときは検査を飛ばすことも確かめる。"""
 
 import os
 import shutil
@@ -12,12 +15,12 @@ import pytest
 ROOT = Path(__file__).resolve().parents[3]
 # 検査：始まりと終わりを記録する。CHECK_FAIL があれば落ちる
 CHECK = """#!/usr/bin/env bash
-echo "start $(basename "$PWD") $(date +%s%N)" >>"$CHECK_LOG"
+w="$(basename "$PWD")"
+echo "start ${w%-*} $(date +%s%N)" >>"$CHECK_LOG"
 sleep "${CHECK_SECONDS:-1}"
-echo "end $(basename "$PWD") $(date +%s%N)" >>"$CHECK_LOG"
+echo "end ${w%-*} $(date +%s%N)" >>"$CHECK_LOG"
 [ -z "${CHECK_FAIL:-}" ]
 """
-HOOK = '#!/usr/bin/env bash\nexec bash "$(git rev-parse --show-toplevel)/tools/check.sh"\n'
 
 
 def find_bash():
@@ -35,6 +38,8 @@ class Repos:
     def __init__(self, tmp):
         self.tmp, self.lock, self.check_log = tmp, tmp / "lock", tmp / "check.log"
         self.queue = tmp / "lock.queue"
+        self.wt_root, self.free = tmp / "wt", tmp / "free_mb"
+        self.free.write_text("100000", encoding="utf-8")
         # pre-push フックの中から回ると GIT_DIR などが渡ってくる。残すと本物のリポジトリに触るので、必ず外す
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "MJ_PUSH_"))}
         if sys.platform == "win32":
@@ -42,6 +47,9 @@ class Repos:
         self.env |= {
             "MJ_PUSH_LOCK": self.lock.as_posix(),
             "MJ_PUSH_POLL": "1",
+            "MJ_PUSH_WT_ROOT": self.wt_root.as_posix(),
+            "MJ_PUSH_DISK_MIN_GB": "0",
+            "MJ_PUSH_FREE_MB_FILE": self.free.as_posix(),
             "CHECK_LOG": self.check_log.as_posix(),
             "GIT_CONFIG_GLOBAL": os.devnull,
             "GIT_CONFIG_NOSYSTEM": "1",
@@ -52,7 +60,9 @@ class Repos:
         (seed / "tools").mkdir()
         (seed / ".githooks").mkdir()
         shutil.copy(ROOT / "tools" / "push.sh", seed / "tools" / "push.sh")
-        for path, text in (("tools/check.sh", CHECK), (".githooks/pre-push", HOOK)):
+        shutil.copy(ROOT / "tools" / "realign.sh", seed / "tools" / "realign.sh")
+        hook = (ROOT / ".githooks" / "pre-push").read_text(encoding="utf-8")
+        for path, text in (("tools/check.sh", CHECK), (".githooks/pre-push", hook)):
             (seed / path).write_text(text, encoding="utf-8", newline="\n")
             (seed / path).chmod(0o755)
         self.git(seed, "add", "-A")
@@ -67,6 +77,19 @@ class Repos:
         self.git(self.tmp / name, "checkout", "-q", "-B", "main")
         self.git(self.tmp / name, "config", "core.hooksPath", ".githooks")
         return self.tmp / name
+
+    def worktree(self, base, name):
+        # 本物の作業フォルダと同じく、1 つのリポジトリの作業の木（stash・ref を分け合う）
+        path = self.tmp / name
+        self.git(base, "worktree", "add", "-q", "-b", f"work-{name}", str(path), "origin/main")
+        return path
+
+    def stashes(self, repo):
+        return self.git(repo, "stash", "list")
+
+    def realign(self, repo, *args):
+        r = subprocess.run([BASH, "tools/realign.sh", *args], cwd=repo, env=self.env, capture_output=True, text=True, encoding="utf-8", timeout=120)
+        return r.returncode, r.stdout + r.stderr
 
     def commit(self, repo, name):
         (repo / name).write_text(name, encoding="utf-8")
@@ -85,6 +108,12 @@ class Repos:
 
     def files(self):
         return set(self.git(self.tmp / "origin.git", "ls-tree", "-r", "--name-only", "main").split())
+
+    def main_log(self):
+        return self.git(self.tmp / "origin.git", "log", "--format=%s", "main").split()
+
+    def checks(self):
+        return [line.split()[:2] for line in self.check_log.read_text().splitlines()] if self.check_log.exists() else []
 
     def put_lock(self, pid, age):
         self.lock.mkdir()
@@ -111,7 +140,16 @@ def dead_pid():
     return p.pid
 
 
-def test_two_at_once_one_waits_and_both_get_pushed(repos):
+def max_overlap(log):
+    n = m = 0
+    for kind, _ in log:
+        n += 1 if kind == "start" else -1
+        m = max(m, n)
+    return m
+
+
+def test_two_at_once_check_outside_the_lock_and_both_get_pushed(repos):
+    # 2 人の検査は鍵の外で同時に回る。先に push した人の後、もう 1 人は main が進んだので取り込み直して検査し直す
     a, b = repos.clone("a"), repos.clone("b")
     repos.commit(a, "fa")
     repos.commit(b, "fb")
@@ -119,14 +157,124 @@ def test_two_at_once_one_waits_and_both_get_pushed(repos):
     outs = [repos.finish(p) for p in ps]
     assert [rc for rc, _ in outs] == [0, 0], outs
     assert {"fa", "fb"} <= repos.files()
-    # 検査が重なっていない：start・end が交互で、同じ写しの組。後の方も 1 回で済む（先を越されない）
-    log = [line.split()[:2] for line in repos.check_log.read_text().splitlines()]
-    assert [x[0] for x in log] == ["start", "end"] * 2
-    assert log[0][1] == log[1][1] != log[2][1] == log[3][1]
-    first, second = log[0][1], log[2][1]
-    waited = dict(zip("ab", (o for _, o in outs)))[second]
-    assert "待っています" in waited and f"session-{first}" in waited
-    assert not repos.lock.exists() and tickets(repos) == []
+    log = repos.checks()
+    assert max_overlap(log) == 2, log
+    assert sorted(x[1] for x in log if x[0] == "start") in (list("aab"), list("abb"))
+    assert sum("main が進みました" in o for _, o in outs) == 1, outs
+    # フックは検査した中身と同じなので検査を飛ばす（検査は push.sh の鍵の外のものだけ）
+    assert all("検査を飛ばします" in o for _, o in outs), outs
+    assert not repos.lock.exists() and tickets(repos) == [] and slots(repos) == []
+
+
+def test_at_most_max_checks_at_once(repos):
+    rs = [repos.clone(n) for n in "abc"]
+    for r in rs:
+        repos.commit(r, f"f{r.name}")
+    ps = [repos.start(r, CHECK_SECONDS="3", MJ_PUSH_MAX_CHECKS="2") for r in rs]
+    try:
+        outs = [repos.finish(p) for p in ps]
+    finally:
+        stop_all(ps)
+    assert [rc for rc, _ in outs] == [0, 0, 0], outs
+    assert max_overlap(repos.checks()) == 2, repos.checks()
+    assert any("検査の枠の空きを待っています" in o for _, o in outs), outs
+    assert {"fa", "fb", "fc"} <= repos.files() and slots(repos) == []
+
+
+def test_waits_for_free_memory_before_checking(repos):
+    a = repos.clone("a")
+    repos.commit(a, "fa")
+    repos.free.write_text("1000", encoding="utf-8")
+    p = repos.start(a)
+    try:
+        until(lambda: "空きメモリが 1000 MB" in p.out.read_text(encoding="utf-8"), "waits for memory")
+        time.sleep(2)
+        assert repos.checks() == []
+        repos.free.write_text("20000", encoding="utf-8")
+        rc, out = repos.finish(p)
+    finally:
+        stop_all([p])
+    assert rc == 0 and "fa" in repos.files(), out
+    assert slots(repos) == []
+
+
+def test_worktree_is_reused_and_the_session_folder_is_left_alone(repos):
+    a = repos.clone("a")
+    repos.commit(a, "fa")
+    rc, out = repos.finish(repos.start(a))
+    assert rc == 0 and "作りました" in out, out
+    repos.commit(a, "fa2")
+    rc, out2 = repos.finish(repos.start(a))
+    assert rc == 0 and "使います" in out2, out2
+    wts = [p.name for p in repos.wt_root.iterdir() if p.is_dir()]
+    assert len(wts) == 1 and wts[0].startswith("a-"), wts
+    # 作業フォルダの枝は push.sh が動かさない（取り込みは push 用の作業フォルダで）
+    assert repos.git(a, "rev-parse", "--abbrev-ref", "HEAD").strip() == "main"
+
+
+def test_stops_when_the_disk_is_short_or_a_foreign_folder_is_in_the_way(repos):
+    a = repos.clone("a")
+    repos.commit(a, "fa")
+    rc, out = repos.finish(repos.start(a, MJ_PUSH_DISK_MIN_GB="1000000"))
+    assert rc != 0 and "ディスクの空き" in out, out
+    assert not repos.wt_root.exists() or not any(repos.wt_root.iterdir())
+    # 置き場に、このリポジトリのものでないフォルダがあれば、消さずに止まる
+    rc, out = repos.finish(repos.start(a, "--dry-run"))
+    wt = next(p for p in repos.wt_root.iterdir() if p.is_dir())
+    subprocess.run(["git", "worktree", "remove", "--force", str(wt)], cwd=a, env=repos.env, check=True)
+    wt.mkdir()
+    (wt / "keep.txt").write_text("someone else's", encoding="utf-8")
+    rc, out = repos.finish(repos.start(a))
+    assert rc != 0 and "このリポジトリのものでないフォルダ" in out, out
+    assert (wt / "keep.txt").read_text(encoding="utf-8") == "someone else's"
+    assert "fa" not in repos.files() and not repos.lock.exists()
+
+
+def test_session_keeps_working_during_the_check_and_realigns_after_push(repos):
+    # 検査の間に作業フォルダでコミット・書き替えをしても、push されるのは起動したときの HEAD だけ。
+    # push の後に fetch と rebase --autostash で、push したコミットは同じ中身として消え、後のコミットと書きかけは残る
+    a = repos.clone("a")
+    repos.commit(a, "fa")
+    p = repos.start(a, CHECK_SECONDS="3")
+    try:
+        until(lambda: repos.checks() != [], "check started")
+        repos.commit(a, "fa2")
+        (a / "wip").write_text("writing", encoding="utf-8")
+        repos.git(a, "add", "wip")
+        (a / "fa").write_text("edited while checking", encoding="utf-8")
+        rc, out = repos.finish(p)
+    finally:
+        stop_all([p])
+    assert rc == 0, out
+    assert "fa" in repos.files() and "fa2" not in repos.files() and "wip" not in repos.files()
+    assert repos.git(repos.tmp / "origin.git", "show", "main:fa") == "fa"
+    assert "tools/realign.sh" in out
+    # 書きかけがあると、--wip なしでは止まって何も変えない
+    head = repos.git(a, "rev-parse", "HEAD")
+    rc, o = repos.realign(a)
+    assert rc != 0 and "コミットしていない変更" in o, o
+    assert repos.git(a, "rev-parse", "HEAD") == head
+    # --wip：仮のコミットにして合わせ、仮のコミットを外す。stash は使わない
+    rc, o = repos.realign(a, "--wip")
+    assert rc == 0, o
+    assert repos.git(a, "log", "--format=%s", "origin/main..HEAD").split() == ["fa2"]
+    assert (a / "fa").read_text(encoding="utf-8") == "edited while checking"
+    assert (a / "wip").read_text(encoding="utf-8") == "writing"
+    assert set(repos.git(a, "status", "--porcelain").split()) >= {"fa", "wip"}
+    assert repos.stashes(a) == ""
+
+
+def test_hook_still_checks_a_tree_that_was_not_checked(repos):
+    # 印と違う中身（ここでは印を書き替える）を push するときは、フックが検査を回す
+    a = repos.clone("a")
+    repos.commit(a, "fa")
+    rc, out = repos.finish(repos.start(a, "--dry-run"))
+    wt = next(p for p in repos.wt_root.iterdir() if p.is_dir())
+    gitdir = Path(repos.git(wt, "rev-parse", "--absolute-git-dir").strip())
+    (gitdir / "mj-checked-tree").write_text("0" * 40 + "\n", encoding="utf-8")
+    r = subprocess.run(["git", "push", "origin", "HEAD:main"], cwd=wt, env=repos.env, capture_output=True, text=True, encoding="utf-8")
+    assert r.returncode == 0, r.stderr
+    assert [x[0] for x in repos.checks()] == ["start", "end"] and "検査を飛ばします" not in r.stdout + r.stderr
 
 
 def test_failed_check_returns_the_lock_and_does_not_push(repos):
@@ -134,7 +282,7 @@ def test_failed_check_returns_the_lock_and_does_not_push(repos):
     repos.commit(a, "fa")
     rc, out = repos.finish(repos.start(a, CHECK_FAIL="1"))
     assert rc != 0 and "fa" not in repos.files()
-    assert not repos.lock.exists(), out
+    assert not repos.lock.exists() and slots(repos) == [], out
 
 
 def test_stopped_midway_returns_the_lock_and_never_pushes(repos):
@@ -144,10 +292,11 @@ def test_stopped_midway_returns_the_lock_and_never_pushes(repos):
     code = 'bash tools/push.sh & p=$!; until [ -s "$CHECK_LOG" ]; do sleep 0.2; done; kill -TERM $p; wait $p; echo "rc=$?"'
     r = subprocess.run([BASH, "-c", code], cwd=a, env=repos.env | {"CHECK_SECONDS": "3"}, capture_output=True, text=True, encoding="utf-8", timeout=120)
     assert "rc=143" in r.stdout, r.stdout + r.stderr
-    assert not repos.lock.exists(), r.stdout
-    # 鍵を返した後に、残った git push が通らない
+    assert not repos.lock.exists() and slots(repos) == [], r.stdout
+    # 検査も止まっている（終わりの記録が出ない）。鍵を返した後に、残った git push が通らない
     time.sleep(4)
     assert "fa" not in repos.files()
+    assert [x[0] for x in repos.checks()] == ["start"]
 
 
 def test_old_lock_of_a_dead_process_is_removed(repos):
@@ -179,15 +328,17 @@ def test_lock_is_kept_when_the_owner_lives_or_the_lock_is_recent(repos, alive):
         owner.communicate(b"\n")
 
 
-def test_stops_on_uncommitted_changes_and_on_files_not_named(repos):
+def test_stops_on_files_not_named_and_does_not_push_uncommitted_changes(repos):
     a = repos.clone("a")
     repos.commit(a, "fa")
     rc, out = repos.finish(repos.start(a, "docs", "fb"))
     assert rc != 0 and "指定していないファイル" in out and "fa" in out
+    assert "fa" not in repos.files() and not repos.lock.exists() and repos.checks() == []
+    # コミットしていない変更は止めない（push には入らない。案 B では検査の間も作業を続けてよい）
     (a / "fa").write_text("edited", encoding="utf-8")
     rc, out = repos.finish(repos.start(a))
-    assert rc != 0 and "コミットしていない変更" in out
-    assert "fa" not in repos.files() and not repos.lock.exists() and not repos.check_log.exists()
+    assert rc == 0 and "コミットしていない変更があります（push には入りません）" in out, out
+    assert repos.git(repos.tmp / "origin.git", "show", "main:fa") == "fa"
 
 
 def test_overtaken_by_a_push_without_the_lock_takes_it_in_and_retries(repos):
@@ -198,8 +349,10 @@ def test_overtaken_by_a_push_without_the_lock_takes_it_in_and_retries(repos):
     until(repos.check_log.exists, "check started")
     repos.git(b, "push", "-q", "--no-verify", "origin", "HEAD:main")
     rc, out = repos.finish(p)
-    assert rc == 0 and "先を越されました" in out, out
+    # 鍵を取ったときに main が検査の時から進んでいるので、取り込み直して検査し直す
+    assert rc == 0 and "main が進みました" in out, out
     assert {"fa", "fb"} <= repos.files()
+    assert [x[0] for x in repos.checks()] == ["start", "end"] * 2
 
 
 def test_conflict_with_main_stops_and_restores_the_branch(repos):
@@ -214,6 +367,11 @@ def test_conflict_with_main_stops_and_restores_the_branch(repos):
     assert rc != 0 and "ぶつかりました" in out, out
     assert repos.git(a, "rev-parse", "HEAD") == head and repos.git(a, "status", "--porcelain") == ""
     assert not repos.lock.exists()
+
+
+def slots(repos):
+    d = repos.lock.parent / "lock.checks"
+    return sorted(p.name for p in d.iterdir()) if d.exists() else []
 
 
 def tickets(repos):
@@ -255,9 +413,8 @@ def test_three_staggered_push_in_arrival_order(repos):
         owner.communicate(b"\n")
         stop_all(ps)
     assert [rc for rc, _ in outs] == [0, 0, 0], outs
-    log = [line.split()[:2] for line in repos.check_log.read_text().splitlines()]
-    assert [x[0] for x in log] == ["start", "end"] * 3
-    assert [x[1] for x in log[::2]] == list("cab")
+    # 検査は鍵の外で済ませて札を取り、鍵が空いたら着いた順に push する（後の人は main が進んだので検査し直す）
+    assert repos.main_log()[:3] == ["fb", "fa", "fc"], repos.main_log()
     assert {"fc", "fa", "fb"} <= repos.files()
     assert tickets(repos) == [] and not repos.lock.exists()
 
@@ -290,3 +447,31 @@ def test_ticket_of_a_dead_process_is_removed(repos):
     rc, out = repos.finish(repos.start(a))
     assert rc == 0 and "持ち主のいない番号札を消しました" in out, out
     assert "fa" in repos.files() and tickets(repos) == []
+
+
+def test_two_worktrees_of_one_repo_push_and_realign_at_the_same_time(repos):
+    # 本物と同じ形：2 つのセッションの作業フォルダが、1 つのリポジトリの作業の木。同時に push.sh を動かし、
+    # 検査の間にどちらも書きかけを作り、push の後に同時に realign.sh --wip で合わせる。stash を使わないので、ぶつからない
+    base = repos.clone("base")
+    a, b = repos.worktree(base, "a"), repos.worktree(base, "b")
+    repos.commit(a, "fa")
+    repos.commit(b, "fb")
+    ps = [repos.start(r, "--name", f"session-{r.name}", CHECK_SECONDS="2") for r in (a, b)]
+    try:
+        until(lambda: len(repos.checks()) >= 2, "both checks started")
+        for r in (a, b):
+            (r / f"wip-{r.name}").write_text("writing", encoding="utf-8")
+        outs = [repos.finish(p) for p in ps]
+    finally:
+        stop_all(ps)
+    assert [rc for rc, _ in outs] == [0, 0], outs
+    assert {"fa", "fb"} <= repos.files()
+    # push 用の作業フォルダは 2 つ（セッションごと）
+    assert sorted(p.name.split("-")[0] for p in repos.wt_root.iterdir() if p.is_dir()) == ["a", "b"]
+    rs = [subprocess.Popen([BASH, "tools/realign.sh", "--wip"], cwd=r, env=repos.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) for r in (a, b)]
+    got = [(p.wait(timeout=120), p.stdout.read().decode("utf-8")) for p in rs]
+    assert [rc for rc, _ in got] == [0, 0], got
+    for r in (a, b):
+        assert repos.git(r, "rev-list", "--count", "origin/main..HEAD").strip() == "0"
+        assert (r / f"wip-{r.name}").read_text(encoding="utf-8") == "writing"
+    assert repos.stashes(base) == ""
