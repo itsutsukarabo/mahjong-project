@@ -3,7 +3,7 @@
 // 画像や音の持ち物の数・Chrome の全部のプロセスの専用メモリ（Windows は Win32_Process、Linux は /proc）を取る。
 //   pnpm exec vite build --outDir <dist>   （配信の画面を作っておく）
 //   node scripts/soak-mem.mjs --dist <dist> --port 5795 --layout current|fixed --minutes 90 --speed 20 --every 60 --out <結果.json> [--judge]
-// --judge：温まった後（真ん中の 2 割）と最後の 2 割を比べ、増え続けていたら終わりのコード 1（夜間・手元の見張り。判定は scripts/soak-judge.ts）
+// --judge：温まった後（40 分より後）の前と後ろを比べ、増え続けていたら終わりのコード 1。60 分より短い測りは「判定できない」（0 で終わる・注を出す）。判定は scripts/soak-judge.ts
 // 1 手 20ms の 90 分で約 300 局（1 手 500ms の配信の 37.5 時間ぶん）。レンダラーは最初の約 40 分で温まって平らになる（§3.10）
 import { execFileSync, spawn } from "node:child_process";
 import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -12,7 +12,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { judgeSoak } from "./soak-judge.ts";
+import { judgeSoak, soakReport } from "./soak-judge.ts";
 
 const args = new Map();
 for (let i = 2; i < process.argv.length; i++) {
@@ -213,10 +213,12 @@ const k = Math.max(1, Math.floor(points.length / 5));
 const cmp = (f) => ({ first: med(points.slice(0, k).map(f)), last: med(points.slice(-k).map(f)), max: Math.max(...points.map((x) => f(x) ?? 0)) });
 const summary = { layout, minutes, speedMs: speed, games: gameCount, distinctGames: games.size, genServed, equivalentHoursAt500ms: Math.round(((minutes * 60_000 / speed) * 500) / 360_000) / 10, heapMB: cmp((x) => x.heapMB), nodes: cmp((x) => x.nodes), documents: cmp((x) => x.documents), listeners: cmp((x) => x.listeners), privMB: cmp((x) => x.privMB), rendererMB: cmp((x) => x.byType?.renderer), gpuMB: cmp((x) => x.byType?.["gpu-process"]), browserMB: cmp((x) => x.byType?.browser), p95: cmp((x) => x.p95), errors };
 const judge = judgeSoak(points, errors.length);
-const bad = judge.bad;
 summary.judge = judge;
+const report = soakReport(layout, judge);
 writeFileSync(out, JSON.stringify({ summary, points }, null, 1));
 console.log(JSON.stringify(summary));
 rmSync(run, { recursive: true, force: true });
 rmSync(udd, { recursive: true, force: true });
-process.exit(args.get("judge") && bad.length > 0 ? 1 : 0);
+// 判定の 1 行（合格・失敗・判定できない〔短すぎる〕。GitHub では ::error:: / ::warning:: の注になる）
+console.log(report.line);
+process.exit(args.get("judge") ? report.exitCode : 0);
