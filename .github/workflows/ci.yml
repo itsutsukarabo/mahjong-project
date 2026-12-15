@@ -120,6 +120,8 @@ jobs:
       - name: Playwright browser
         working-directory: web/apps/replay
         run: |
+          # chromium に要らない Microsoft の apt の置き場を外す（403 を返すと apt-get update ごと落ちる。CI 49590439582）
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* /etc/apt/sources.list.d/azure-cli.*
           if [ "${{ steps.pw-cache.outputs.cache-hit }}" = "true" ]; then
             npx playwright install-deps chromium
           else

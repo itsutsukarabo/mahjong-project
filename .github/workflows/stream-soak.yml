@@ -48,6 +48,8 @@ jobs:
       - name: build the stream screen
         working-directory: web/apps/stream
         run: |
+          # chromium に要らない Microsoft の apt の置き場を外す（403 を返すと apt-get update ごと落ちる。CI 49590439582）
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* /etc/apt/sources.list.d/azure-cli.*
           npx playwright install --with-deps chromium
           pnpm exec vite build --outDir "$RUNNER_TEMP/stream-dist" --emptyOutDir
       - name: soak
