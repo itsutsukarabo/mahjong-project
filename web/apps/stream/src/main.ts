@@ -1064,6 +1064,8 @@ async function load(entry: SampleEntry): Promise<void> {
     }
     // 今の局を流しているあいだに、次の局を頼んでおく
     prefetch();
+    // 読み込みの記録（局ごとに 2 件）は使わないので貯めない
+    performance.clearResourceTimings();
     drawLiveBadge();
     closedResult = null;
     gameEndShown = false;

@@ -178,11 +178,19 @@ export function createControls(host: HTMLElement, a: Actions): Controls {
   // マウスを乗せた・クリックしたときだけ出す。3 秒動かさなければ隠す（部品の上にマウスがあるあいだは隠さない）
   let hideTimer: number | null = null;
   let over = false;
+  let shown = false;
   const show = () => {
-    bar.classList.add("ctl-on");
+    if (!shown) {
+      shown = true;
+      bar.classList.add("ctl-on");
+      syncSamples();
+    }
     if (hideTimer !== null) window.clearTimeout(hideTimer);
     hideTimer = window.setTimeout(() => {
-      if (!over) bar.classList.remove("ctl-on");
+      if (over) return;
+      shown = false;
+      bar.classList.remove("ctl-on");
+      syncSamples();
     }, 3000);
   };
   host.addEventListener("mousemove", show);
@@ -194,7 +202,9 @@ export function createControls(host: HTMLElement, a: Actions): Controls {
   });
   (window as unknown as { __showControls: () => void }).__showControls = show;
 
-  let sampleKey = "";
+  // 牌譜の選択肢は、部品が見えている間だけ持つ。保存した牌譜は学習が続くかぎり増えるので、隠れている間も持っていると
+  // 流し続ける配信の DOM が増え続ける（2026-12-15 の実測：6 時間で 970 → 1,754、STREAM_UI §3.10）
+  let filledKey: string | null = null;
   let kyokuKey = "";
   let samples: SampleEntry[] = [];
   let current: string | null = null;
@@ -210,6 +220,20 @@ export function createControls(host: HTMLElement, a: Actions): Controls {
     );
     if (current) sampleSel.value = current;
   };
+  /** 見えていれば一覧に合わせて作り直し、隠れたら全部外す。選んでいる最中（選択の窓が開いている間）は触らない */
+  const syncSamples = () => {
+    if (!shown) {
+      if (document.activeElement === sampleSel) return; // 外すのは選び終わったとき（blur）
+      sampleSel.replaceChildren();
+      filledKey = null;
+      return;
+    }
+    const key = samples.map((x) => `${x.id}:${x.wall}`).join("|");
+    if (key === filledKey) return;
+    filledKey = key;
+    fillSamples();
+  };
+  sampleSel.addEventListener("blur", syncSamples);
   modeSel.onchange = () => {
     fillSamples();
     modeSel.blur();
@@ -239,14 +263,13 @@ export function createControls(host: HTMLElement, a: Actions): Controls {
         if (document.activeElement !== evInput) evInput.value = String(s.view.event_idx);
         evMax.textContent = `/ ${Math.max(0, s.length - 1)}（${s.view.event_type}）`;
       }
-      samples = s.samples;
       current = s.current;
-      const skey = s.samples.map((x) => `${x.id}:${x.wall}`).join("|");
-      if (skey !== sampleKey) {
-        sampleKey = skey;
-        fillSamples();
+      // 一覧は届くたびに新しい配列に替わる（main.ts）。1 手ごとに全部の名前を並べて比べない
+      if (s.samples !== samples) {
+        samples = s.samples;
+        syncSamples();
       }
-      if (s.current) sampleSel.value = s.current;
+      if (shown && s.current) sampleSel.value = s.current;
       latestB.disabled = !s.manual;
       if (s.replayUrl) {
         link.href = s.replayUrl;

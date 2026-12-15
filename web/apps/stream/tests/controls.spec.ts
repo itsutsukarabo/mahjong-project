@@ -4,7 +4,7 @@
 // 表示（位置・手牌の下の帯の AI の判断・全席の判断カード・隅の表示）が正しく変わること、
 // ?controls=0 で部品が出ないこと、部品がマウスで出て隠れること、局面の写しと牌譜再生画面のリンクを確かめる
 import { type ChildProcess, execSync, spawn } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -181,6 +181,7 @@ test("pauses, steps, moves between kyoku, jumps, picks a past log and returns to
   expect(await page.evaluate(() => window.__stream.current())).toBe(NEW);
   await expect(page.locator("[data-part=game-end]")).toBeVisible();
   // 過去の牌譜を選ぶ：止まった状態で読み込み、隅に「過去の牌譜」
+  await showControls(page);
   await page.locator("[data-ctl=sample]").selectOption(OLD);
   await expect.poll(() => page.evaluate(() => window.__stream.current())).toBe(OLD);
   await expect(page.locator("#modeBadge")).toContainText("過去の牌譜");
@@ -296,4 +297,51 @@ test("screenshot controls", async ({ page }, info) => {
   await page.mouse.move(320, 620);
   await expect(page.locator("#controls")).toHaveClass(/ctl-on/);
   await expect(page).toHaveScreenshot("controls.png");
+});
+
+test("the DOM does not grow with the training: stats rows and saved logs add no elements while the controls are hidden", async ({ page }) => {
+  // 配信は何日も流し続ける（STREAM_UI §3.10）。前は保存した牌譜が増えるたびに、隠れている牌譜の選択肢が増え続けた
+  const errors = await open(page, "&autolight=0");
+  const options = page.locator("[data-ctl=sample] option");
+  await page.keyboard.press(" ");
+  await expect(page.locator("#modeBadge")).toHaveText("⏸ 一時停止中");
+  await expect(page.locator("#controls")).not.toHaveClass(/ctl-on/);
+  await expect(options).toHaveCount(0);
+  const count = () => page.evaluate(() => document.getElementsByTagName("*").length);
+  const samples = () => page.evaluate(() => window.__stream.samples().length);
+  const addStats = (from: number, n: number) =>
+    appendFileSync(join(root, "stats.jsonl"), Array.from({ length: n }, (_, i) => `${JSON.stringify({ update: from + i, time: 1795860000 + (from + i) * 10, elapsed: (from + i) * 300, stage: "1a", play: { latest: { hora_rate: 0.2 + (i % 5) / 100 } } })}\n`).join(""));
+  const shownUpdate = () => page.evaluate(() => document.querySelector("#sUpdate")!.textContent!.replace(/,/g, ""));
+  // グラフの目盛りの数が落ち着く長さまで流してから数え始める
+  addStats(6, 300);
+  await expect.poll(shownUpdate).toContain("305");
+  const before = await count();
+  const had = await samples();
+  const made: string[] = [];
+  try {
+    for (let k = 0; k < 4; k++) {
+      addStats(306 + k * 100, 100);
+      // 自動再生の一番新しい牌譜を替えないように、前の更新の番号で足す
+      for (let i = 0; i < 10; i++) {
+        const u = 11 + (i % 5);
+        put(u, `mjpy-777-9${k}${i}`, "rl-u157.mjlog.jsonl", "rl-u157.annot.jsonl");
+        made.push(join(root, "samples", `u${String(u).padStart(7, "0")}`));
+      }
+      await expect.poll(shownUpdate).toContain(String(405 + k * 100));
+      await expect.poll(samples).toBe(had + (k + 1) * 10);
+      // 目盛り・ラベルの数の揺れだけを許す（前の形は 40 局で 45 増えた）
+      expect(Math.abs((await count()) - before)).toBeLessThanOrEqual(12);
+    }
+    // 出したときは全部を選べ、隠れたら外れる
+    await showControls(page);
+    await expect(options).toHaveCount(had + 40);
+    await expect(page.locator("[data-ctl=sample]")).toHaveValue(NEW);
+    await page.mouse.move(5, 5); // 部品の上にマウスがある間は隠れない
+    await expect(page.locator("#controls")).not.toHaveClass(/ctl-on/, { timeout: 8000 });
+    await expect(options).toHaveCount(0);
+    expect(Math.abs((await count()) - before)).toBeLessThanOrEqual(12);
+  } finally {
+    for (const d of new Set(made)) rmSync(d, { recursive: true, force: true });
+  }
+  expect(errors).toEqual([]);
 });
