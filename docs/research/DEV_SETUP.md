@@ -325,7 +325,7 @@ bash tools/realign.sh [--wip]                               # push の後に、�
 - **(1) で作ったもの**：
   - G：`tools/check.sh` の順番（§6 の上）。CI の check も同じ順（fmt の後に速い確かめ、その後 clippy・cargo test）
   - H2：`tools/check_key_lists.py`（組み立てなしで、mj-core の `rules::ADDED_KEYS`、`make_sample_log.py` の `ADDED_KEYS`、`f10_rules_v1.rs` の rules_ext に足したキーの一覧、カタログの play のキーを比べる）。キーと値は同じ順で同じ、ADDED_KEYS のキー（とその下の項目）で play のものは f10 の一覧に全部あり、f10 の一覧のキーは ADDED_KEYS にある（キーは前からあって値だけ足した `tiles.manzu` は表 `NEW_VALUES` に）。わざと 1 行消す・値を変えると落ちることを確かめた（4 通り）
-  - C：組み立て・テスト・差分テストの中身を `.github/workflows/check.yml`（`workflow_call`、入力は OS）の 1 か所に書き、`ci.yml`（push ごと、ubuntu-24.04）と `nightly.yml`（毎日 03:00 JST と手で起動、windows-2025）から呼ぶ。中身は消していない。**C の根拠**：CI の記録 276 回（2026-11-21〜12-15）で、check が Windows だけで赤になったのは 0 回。各セッションは Windows で作業していて、push ごとに pre-push の `tools/check.sh` が Windows で回る（cargo test・pytest など。CI にしかない差分テストを除く）。Windows でしか出なかった不具合（D-147 の rollout の値・字の幅）も、手元で見つかっている。**穴のふさぎ方**：nightly の赤に気づけるよう、フィーバーのセッション（workflows の持ち主）が報告のたびに直近の nightly の結果を書き、赤ならどのセッションの持ち物かを調べて報告する
+  - C：組み立て・テスト・差分テストの中身を `.github/workflows/check.yml`（`workflow_call`、入力は OS）の 1 か所に書き、`ci.yml`（push ごと、ubuntu-24.04）と `nightly.yml`（毎日 02:43 JST の予定〔§6.2.7〕と手で起動、windows-2025）から呼ぶ。中身は消していない。**C の根拠**：CI の記録 276 回（2026-11-21〜12-15）で、check が Windows だけで赤になったのは 0 回。各セッションは Windows で作業していて、push ごとに pre-push の `tools/check.sh` が Windows で回る（cargo test・pytest など。CI にしかない差分テストを除く）。Windows でしか出なかった不具合（D-147 の rollout の値・字の幅）も、手元で見つかっている。**穴のふさぎ方**：nightly の赤に気づけるよう、フィーバーのセッション（workflows の持ち主）が報告のたびに直近の nightly の結果を書き、赤ならどのセッションの持ち物かを調べて報告する
   - F：Playwright のブラウザ（`~/.cache/ms-playwright`、鍵は `pnpm-lock.yaml`。当たったときは OS の部品だけ入れる）、uv のキャッシュ（`enable-cache: true`、鍵は `uv.lock`）
 - **(3) で作ったもの（A・B1・A''）**：
   - 組の決め方は `tools/ci_groups.py` の 1 か所。workflow の matrix は組の名前だけを持ち、名前が違えば `ci_groups.py check`（check.sh と CI の check の始めで回る）が落ちる
@@ -383,6 +383,12 @@ bash tools/realign.sh [--wip]                               # push の後に、�
 | 6. 組み分けのやり直し・仕事の数を減らす | ほぼ 0（一番長いのは `check`） | なし |
 
 勧め：1 を入れて数日の push.sh の記録を見てから、2、まだ CI が長ければ 3。4〜6 は勧めない。
+
+#### 6.2.7 nightly の始まりの遅れ（2026-12-16 に調べた）
+- 設定は正しい（main にあり、workflow は active）。GitHub の schedule が、予定（18:00 UTC ＝ 03:00 JST）から遅れて始まっている。予定と、`gh run list` の作られた時刻の差（2026-12-03〜12-15 の予定の 12 回ぶん、抜けは 0 回）：
+  1.3・6.6・5.8・5.9・12.0・9.2・13.3・14.9・15.2・13.3・13.4・19.7 時間
+- 直したこと：毎時 0 分は混むので（GitHub の文書も避けるように勧めている）、`43 17 * * *`（02:43 JST）にずらした。効くかは未確認（数日の記録で見る）
+- 効かないとき：急ぐ結果は `gh workflow run nightly.yml` で手で始められる（手で起動した回は、すぐ始まっている）
 
 ## 7. 長い処理の起動（学習・調べ・配信。Windows）
 オーナーの決定（2026-12-12）：長い処理は、端末のタブに残らない形で起動する。`tools/launch_hidden.py` を使う。
