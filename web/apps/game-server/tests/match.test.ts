@@ -331,6 +331,43 @@ describe("a connection that goes, and comes back (GAME_PROTOCOL 5.6)", () => {
     a.conn.gone();
   }, 30_000);
 
+  it("leaving by oneself: the stand-in takes the waiting decision at once, the others do not wait and are told at once; back gives the next decision", async () => {
+    // 1 手 30 秒：待っていたら、この時間の中では終わらない
+    const { hub, ps, room, start } = table([H, H, AI], { length: "hanchan", time: { enabled: true, per_action: 30, reserve: 0 } });
+    const [a, b] = ps as [Player, Player];
+    const stopped = stopAt(b, 3);
+    start();
+    await until(stopped, "the third decision");
+    const asked = (b.of("update") as Update[]).filter((u) => u.decision !== null).at(-1)!.decision!;
+    const stoppedA = stopAt(a, 5);
+    // ほかの席の鍵・でたらめな鍵では、どの受け口からもやめさせられない
+    for (const key of [b.key, "x".repeat(43)]) a.say({ type: "leave", seat_key: key });
+    expect(a.of("rejected").map((m) => m.message)).toEqual(["not your seat", "not your seat"]);
+    expect(told(a, 1)).toEqual([false]);
+    const from = Date.now();
+    b.say({ type: "leave", seat_key: b.key });
+    expect(b.closed).toEqual(["left"]);
+    expect(a.of("seats").at(-1)!.seats[1]).toMatchObject({ connected: false, standin: true });
+    await until(stoppedA, "the others go on");
+    expect(Date.now() - from).toBeLessThan(10_000);
+    const b2 = new Player(hub);
+    [b2.key, b2.seat] = [b.key, 1];
+    b2.say({ type: "resume", room, seat_key: b.key });
+    expect(b2.of("resumed")).toHaveLength(1);
+    // 代わりが引き受けた判断は戻らない
+    expect((b2.of("update")[0] as Update).choices).toBeNull();
+    expect(told(a, 1)).toEqual([false, true, false]);
+    a.pick = new Player(hub).pick;
+    const w = (a.of("update") as Update[]).filter((u) => u.decision !== null).at(-1)!;
+    a.say({ type: "act", seat_key: a.key, action: a.pick(w), decision: w.decision });
+    await Promise.all([a.ended, b2.ended]);
+    expect((b2.of("update") as Update[]).filter((u) => u.decision !== null).every((u) => u.decision! > asked)).toBe(true);
+    const rows = standinsOfLog(a) as { seat: number; from_decision: number; reason: string; until: unknown }[];
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ seat: 1, from_decision: asked, reason: "disconnected" });
+    expect(rows[0]!.until).not.toBeNull();
+  }, 60_000);
+
   it("gone past the time: a stand-in plays that decision and the rest to the end, the others are told, and the full log carries the row", async () => {
     const { ps, start } = table([H, H, H], { time: QUICK });
     const [a, b, c] = ps as [Player, Player, Player];

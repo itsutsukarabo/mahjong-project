@@ -4,7 +4,7 @@ import type { GameLength, GameMessage, TimeSetting } from "./game-protocol";
 import type { ReplyMeta } from "./game";
 
 /** やり取りの版（GAME_PROTOCOL の版）。サーバーと違えば始めない */
-export const ONLINE_PROTOCOL = 14;
+export const ONLINE_PROTOCOL = 15;
 
 export type OnlineSeat = { kind: "human" } | { kind: "ai"; model?: string | null };
 /** 席の一覧（ほかの人に見せてよいものだけ） */
@@ -154,6 +154,14 @@ export class OnlineClient {
   }
   log(): void {
     this.mine({ type: "log" });
+  }
+  /**
+   * 対局の途中で自分からやめる：席をすぐ代わりの打ち手に渡してもらい、閉じる（送った順に届くので、閉じる前に届く）。券で戻れる。
+   * 届かなければ（その前に線が切れていたなど）、サーバーからは切れたのと同じに見えて、持ち時間まで待つ
+   */
+  leave(): void {
+    this.mine({ type: "leave" });
+    this.close();
   }
   /** 閉じる（サーバーは、対局の途中なら代わりの打ち手にする） */
   close(): void {

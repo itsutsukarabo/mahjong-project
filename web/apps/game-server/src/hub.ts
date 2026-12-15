@@ -139,6 +139,9 @@ export class Connection {
             return match.next(this.seat);
           case "back":
             return match.back(this.seat) ? undefined : this.reject("you are already playing");
+          case "leave":
+            match.quit(this.seat);
+            return this.shut("left");
           case "log": {
             const text = match.log();
             return text === null ? this.reject("the full log is given only after the game ends") : this.send({ type: "log", text });

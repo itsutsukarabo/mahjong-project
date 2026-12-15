@@ -190,6 +190,18 @@ describe("each seat gets its own view", () => {
     }
   });
 
+  it("a person who leaves in the middle of a decision: the stand-in takes it at that moment, and the time used so far stays used", async () => {
+    let first = true;
+    const slow = (seat: number) => (seat === 1 && first ? ((first = false), 6_000) : 0);
+    const r = await play({ seed: 5, seats: [0, 1], time: { enabled: true, per_action: 1, reserve: 20 }, think: slow, reply: (seat, u, s) => (seat === 1 ? { standin: true } : { action: bot(s, seat, u), decision: u.decision! }), pacing: NO_PACING });
+    const clocks = r.got.get(1)!.flatMap((g) => (g.m.type === "clock" ? [g.m] : []));
+    expect(clocks.some((c) => c.timed_out)).toBe(false);
+    const after = clocks.filter((c) => c.decision === null).map((c) => c.reserve);
+    // 1 手の 1 秒を超えた 5 秒ほどが、予備 20 秒から減ったまま
+    expect(after.at(-1)).toBeGreaterThanOrEqual(140);
+    expect(after.at(-1)).toBeLessThan(160);
+  });
+
   it("the same seed and answers give the same log whoever is a person, and the waits do not change it", async () => {
     const a = await play({ seed: 5, seats: [0, 1, 2] });
     const b = await play({ seed: 5, seats: [1], pacing: NO_PACING });

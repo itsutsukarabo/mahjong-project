@@ -70,6 +70,9 @@ describe("check, start, status, stop with a real server", () => {
   it("start gives the URL and a new long password, status counts the screens, stop ends it and says so", async () => {
     await lan("start", m);
     const { url, pid } = record();
+    // テストで動かす本物のサーバーは、この PC の中（127.0.0.1）だけで待ち受ける
+    expect(url).toBe(`http://127.0.0.1:${m.port}/`);
+    expect(readFileSync(join(m.dir, "server.log"), "utf8")).toContain(`http://127.0.0.1:${m.port}/health`);
     expect(await answers(url)).toBe(true);
     expect(await (await fetch(`${url}game.html`)).text()).toBe("<p>game</p>");
     const pass = text().match(/合言葉：(\S+)/)![1]!;

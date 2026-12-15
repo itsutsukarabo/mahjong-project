@@ -2,7 +2,7 @@
 // - 待ち（Pacer）はサーバーが持ち、範囲もサーバーが決める（PACING）。画面から範囲は受けない
 // - 送る前に guard.ts で、その席の席視点版かを確かめる。違えば送らずに対局を止め、全員に「続けられない」とだけ伝える
 // - 種・塩はサーバーの乱数。だれにも送らない（終わった後の全情報版の牌譜にだけ入る）
-// - 切れた席は、その判断の持ち時間（1 手と予備）の間は待ち、過ぎたらその判断から代わりの打ち手（RuleBot）が打つ。続けて 3 回時間切れの席も、次の判断から代わり。
+// - 自分から「退出」した席は、すぐ代わりの打ち手（quit）。切れた席は、その判断の持ち時間（1 手と予備）の間は待ち、過ぎたらその判断から代わりの打ち手（RuleBot）が打つ。続けて 3 回時間切れの席も、次の判断から代わり。
 //   人が戻ったら、次の判断から返す。打った所は牌譜の standins に書く（オーナーの決定 2026-12-16）
 // - 人が全員切れたら、代わりの打ち手で少しだけ続け、だれも戻らなければ止める
 import { randomBytes } from "node:crypto";
@@ -265,6 +265,21 @@ export class Match {
       for (const w of this.waiting.values()) w.resolve({ standin: true });
       this.waiting.clear();
     });
+  }
+
+  /**
+   * 自分からやめた：待っている判断も、この後の判断も、すぐ代わりの打ち手（持ち時間を待たない）。受け口はこの後に閉じて leave に来る。
+   * 替わったのは本人がやめた時で、判断の時ではないので、ほかの人にもすぐ知らせてよい
+   */
+  quit(seat: number): void {
+    if (this.over || this.stopped) return;
+    if (!this.away.has(seat)) this.away.set(seat, "disconnected");
+    this.untold.delete(seat);
+    const w = this.waiting.get(seat);
+    if (!w) return;
+    this.waiting.delete(seat);
+    this.standinPlays(seat, this.asked.get(seat)!);
+    w.resolve({ standin: true });
   }
 
   /** つながったまま代わりになった人が戻る：次の判断から。代わりの打ち手が打っていなければ false */

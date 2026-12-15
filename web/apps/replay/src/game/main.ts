@@ -983,6 +983,8 @@ function connect(): GameClient {
 /** 対局をやめて（終わった対局も）タイトルへ：局を進める側（Worker）を作り直す（前の対局の続きは届かない） */
 async function leave(): Promise<void> {
   $("crash").hidden = true;
+  // 対局の途中なら、持ち時間を待たずに代わってもらう（ほかの人を待たせない）。券は残るので「さっきの対局に戻る」で戻れる
+  if (config && !over) online?.leave();
   dropOnline();
   client.terminate();
   client = connect();
@@ -1638,7 +1640,7 @@ function setup(): void {
     // オンラインは止めない（持ち時間も進む）
     pause();
     leaveFromExit = true;
-    $("leaveNote").textContent = online && !over ? "対局は止まりません。やめると、次のあなたの番の持ち時間が過ぎたところから RuleBot が打ちます。このタブを閉じるまでは、タイトルの「さっきの対局に戻る」で戻れます。" : "この対局の続きはできません。牌譜も残りません。";
+    $("leaveNote").textContent = online && !over ? "対局は止まりません。やめると、あなたの席はすぐ RuleBot が打ちます。このタブを閉じるまでは、タイトルの「さっきの対局に戻る」で戻れます。" : "この対局の続きはできません。牌譜も残りません。";
     $("leave").hidden = false;
     $("stay").focus();
   };

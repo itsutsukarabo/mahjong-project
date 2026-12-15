@@ -28,7 +28,9 @@ export type ClientMessage =
   | { type: "log"; seat_key: string }
   | { type: "next_kyoku"; seat_key: string }
   /** 続けて時間切れで代わりの打ち手になった席を、次の判断から自分に戻す */
-  | { type: "back"; seat_key: string };
+  | { type: "back"; seat_key: string }
+  /** 対局の途中で自分からやめる：持ち時間を待たずに、すぐ代わりの打ち手に渡す（この後に resume で戻れる） */
+  | { type: "leave"; seat_key: string };
 
 export type Parsed = { ok: true; msg: ClientMessage } | { ok: false; error: string };
 
@@ -53,6 +55,7 @@ const FIELDS: Record<ClientMessage["type"], { need: string[]; may?: string[] }> 
   log: { need: ["seat_key"] },
   next_kyoku: { need: ["seat_key"] },
   back: { need: ["seat_key"] },
+  leave: { need: ["seat_key"] },
 };
 
 export function parseClient(raw: string | Buffer): Parsed {
@@ -117,6 +120,7 @@ export function parseClient(raw: string | Buffer): Parsed {
     case "log":
     case "next_kyoku":
     case "back":
+    case "leave":
       if (!str(v.seat_key, 64)) return bad("seat_key");
       break;
   }

@@ -236,6 +236,12 @@ export async function runTable(s: TableEngine, seats: number[], opponent: (seat:
       setStart(Math.min(first.t, a.capAt));
     }
     const start = getStart()!;
+    /** 代わりの打ち手が引き受けた：そこまでに使った時間は、戻さない */
+    const handOver = (r: TableReply): TableReply => {
+      const spent = JSON.parse(s.spend(a.seat, clock.now() - start)!) as ClockJson;
+      io.post(a.seat, { type: "clock", decision: null, move: null, reserve: spent.reserve, timed_out: false });
+      return r;
+    };
     let last = -1;
     for (;;) {
       const used = clock.now() - start;
@@ -245,16 +251,12 @@ export async function runTable(s: TableEngine, seats: number[], opponent: (seat:
       last = tenths;
       if (c.timed_out) {
         const instead = io.cancelHuman(a.seat);
-        if (!instead) return null;
-        // 使った時間は、代わりが打っても戻さない
-        const spent = JSON.parse(s.spend(a.seat, used)!) as ClockJson;
-        io.post(a.seat, { type: "clock", decision: null, move: null, reserve: spent.reserve, timed_out: false });
-        return instead;
+        return instead ? handOver(instead) : null;
       }
       const into = (clock.now() - start) % TICK_MS;
       const tick = Symbol();
       const r = await Promise.race([answered, clock.sleep(Math.max(1, TICK_MS - into)).then(() => tick)]);
-      if (r !== tick) return r as TableReply;
+      if (r !== tick) return "standin" in (r as TableReply) ? handOver(r as TableReply) : (r as TableReply);
       if (!io.alive()) return null;
     }
   }

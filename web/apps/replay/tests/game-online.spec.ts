@@ -207,16 +207,18 @@ test("3 people: one leaves in the middle; the others are told and play to the en
   const stay = all.filter((s) => s !== quit);
   const name = ["A", "B", "C"][all.indexOf(quit)]!;
   await quit.page.locator("#exit").click();
-  await expect(quit.page.locator("#leaveNote")).toContainText("RuleBot が打ちます");
+  await expect(quit.page.locator("#leaveNote")).toContainText("すぐ RuleBot が打ちます");
   await quit.page.locator("#leaveOk").click();
   await expect(quit.page.locator("#title")).toBeVisible();
-  for (const s of stay) await expect(s.page.locator("#error")).toContainText(`${name} さんの回線が切れました。持ち時間の間は戻るのを待ちます`);
-  // やめた人の番の持ち時間（1 手 3 秒 ＋ 予備 20 秒）を 1 回だけ待ってから、RuleBot が打つ
+  for (const s of stay) await expect(s.page.locator("#error")).toContainText(`${name} さんの代わりに RuleBot が打ちます`);
+  // やめた人の番の持ち時間（1 手 3 秒 ＋ 予備 20 秒）は待たない
+  const from = Date.now();
   await Promise.all(stay.map(playOn));
+  expect(Date.now() - from).toBeLessThan(20_000);
   // 対局が始まってからの知らせだけ（待つ部屋の、まだ空いている席は数えない）
   const all0 = parse(stay[0]!);
   const told = all0.slice(all0.findIndex((m) => m.type === "started")).flatMap((m) => (m.type === "seats" ? [(m.seats as { connected: boolean; standin: boolean }[])[1]!] : []));
-  expect(told.filter((x) => !x.connected).map((x) => x.standin)).toEqual([false, true]);
+  expect(told.filter((x) => !x.connected).map((x) => x.standin)).toEqual([true]);
   expect(lines(stay[0]!).length).toBe(lines(stay[1]!).length);
   checkFrames(all);
   await Promise.all(all.map((s) => s.ctx.close()));

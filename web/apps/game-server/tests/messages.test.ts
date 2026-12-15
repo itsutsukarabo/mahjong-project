@@ -24,6 +24,7 @@ describe("parseClient", () => {
       { type: "log", seat_key: KEY },
       { type: "next_kyoku", seat_key: KEY },
       { type: "back", seat_key: KEY },
+      { type: "leave", seat_key: KEY },
       { type: "create", length: "single", seats: [{ kind: "human" }, { kind: "human" }, { kind: "ai" }], name: "主", time: { enabled: true, per_action: 5, reserve: 20 } },
     ])
       expect(ok(m)).toEqual({ ok: true, msg: m });
