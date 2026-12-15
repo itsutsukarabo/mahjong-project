@@ -16,7 +16,9 @@ TRIES=3                                     # main が進んだ・先を越さ�
 QUEUE="$LOCK.queue"                          # 番号札の置き場（札の名前は着いた時刻〔ナノ秒、19 桁〕-PID）
 CHECKS="$LOCK.checks"                        # 検査の枠（1・2… のフォルダ。中身は持ち主の PID）
 MAX_CHECKS="${MJ_PUSH_MAX_CHECKS:-2}"        # 鍵の外で同時に回す検査の数
-MEM_MIN_GB="${MJ_PUSH_MEM_MIN_GB:-14}"       # 空きメモリがこれより少なければ、検査を始めずに待つ（検査は 6 GB 使う。D-167 の 8 GB を守る）
+MEM_KEEP_GB=8                                # 検査の間も残す空きメモリ（D-167）
+CHECK_PEAK_GB=7                              # 検査 1 つの一番大きいときのメモリ（実測 6.27 GB の切り上げ。check.sh の回し方を変えたら測り直す。DEV_SETUP §6.1）
+MEM_MIN_GB="${MJ_PUSH_MEM_MIN_GB:-$((MEM_KEEP_GB + CHECK_PEAK_GB))}" # 空きメモリがこれより少なければ、検査を始めずに待つ
 DISK_MIN_GB="${MJ_PUSH_DISK_MIN_GB:-12}"     # push 用の作業フォルダのある所の空き。足りなければ止まる（target と .venv で 8 GB くらい）
 WT_ROOT="${MJ_PUSH_WT_ROOT:-$HOME/.mj-push-wt}" # push 用の作業フォルダの置き場（セッションの作業フォルダごとに 1 つ、使い回す）
 TOKEN="" CHILD="" RC=0 TICKET="" SLOT="" WT=""
