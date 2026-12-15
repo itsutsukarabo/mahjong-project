@@ -13,11 +13,17 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
-# 検査：始まりと終わりを記録する。CHECK_FAIL があれば落ちる
+# 検査：始まりと終わりを記録する。CHECK_FAIL があれば落ちる。CHECK_GATE があれば、決まった秒数ではなく、テストが門（Repos.open）を開けるまで
+# 終わらない（PC が混んでいると、秒数では「検査の間に」の順番が崩れる。2026-12-16 に 2 人の検査が重ならずに落ちた）
 CHECK = """#!/usr/bin/env bash
 w="$(basename "$PWD")"
 echo "start ${w%-*} $(date +%s%N)" >>"$CHECK_LOG"
-sleep "${CHECK_SECONDS:-1}"
+if [ -n "${CHECK_GATE:-}" ]; then
+  n="$(grep -c "^start ${w%-*} " "$CHECK_LOG")"
+  until [ -e "$CHECK_GATE.${w%-*}.$n" ]; do sleep 0.2; done
+else
+  sleep "${CHECK_SECONDS:-1}"
+fi
 echo "end ${w%-*} $(date +%s%N)" >>"$CHECK_LOG"
 [ -z "${CHECK_FAIL:-}" ]
 """
@@ -88,7 +94,7 @@ class Repos:
         return self.git(repo, "stash", "list")
 
     def realign(self, repo, *args):
-        r = subprocess.run([BASH, "tools/realign.sh", *args], cwd=repo, env=self.env, capture_output=True, text=True, encoding="utf-8", timeout=120)
+        r = subprocess.run([BASH, "tools/realign.sh", *args], cwd=repo, env=self.env, capture_output=True, text=True, encoding="utf-8", timeout=300)
         return r.returncode, r.stdout + r.stderr
 
     def commit(self, repo, name):
@@ -103,8 +109,19 @@ class Repos:
         return p
 
     def finish(self, p):
-        rc = p.wait(timeout=120)
+        rc = p.wait(timeout=300)
         return rc, p.out.read_text(encoding="utf-8")
+
+    def gated(self, repo, *args, **env):
+        return self.start(repo, *args, CHECK_GATE=(self.tmp / "gate").as_posix(), **env)
+
+    def open(self, name, *nth):
+        # name の nth 回目の検査を終わらせる（始まる前に開けておけば、待たずに終わる）
+        for n in nth:
+            (self.tmp / f"gate.{name}.{n}").touch()
+
+    def started(self, name):
+        return self.checks().count(["start", name])
 
     def files(self):
         return set(self.git(self.tmp / "origin.git", "ls-tree", "-r", "--name-only", "main").split())
@@ -127,7 +144,7 @@ def repos(tmp_path):
     return Repos(tmp_path)
 
 
-def until(cond, what, seconds=60):
+def until(cond, what, seconds=180):
     end = time.time() + seconds
     while not cond():
         assert time.time() < end, what
@@ -153,8 +170,15 @@ def test_two_at_once_check_outside_the_lock_and_both_get_pushed(repos):
     a, b = repos.clone("a"), repos.clone("b")
     repos.commit(a, "fa")
     repos.commit(b, "fb")
-    ps = [repos.start(r, "--name", f"session-{r.name}", CHECK_SECONDS="3") for r in (a, b)]
-    outs = [repos.finish(p) for p in ps]
+    ps = [repos.gated(r, "--name", f"session-{r.name}") for r in (a, b)]
+    try:
+        until(lambda: repos.started("a") == repos.started("b") == 1, "both checks run at once")
+        assert not repos.lock.exists()
+        for name in "ab":
+            repos.open(name, 1, 2)
+        outs = [repos.finish(p) for p in ps]
+    finally:
+        stop_all(ps)
     assert [rc for rc, _ in outs] == [0, 0], outs
     assert {"fa", "fb"} <= repos.files()
     log = repos.checks()
@@ -170,8 +194,11 @@ def test_at_most_max_checks_at_once(repos):
     rs = [repos.clone(n) for n in "abc"]
     for r in rs:
         repos.commit(r, f"f{r.name}")
-    ps = [repos.start(r, CHECK_SECONDS="3", MJ_PUSH_MAX_CHECKS="2") for r in rs]
+    ps = [repos.gated(r, MJ_PUSH_MAX_CHECKS="2") for r in rs]
     try:
+        until(lambda: len(repos.checks()) == 2 and any(has(p, "検査の枠の空きを待っています") for p in ps), "two check, the third waits")
+        for name in "abc":
+            repos.open(name, 1, 2, 3)
         outs = [repos.finish(p) for p in ps]
     finally:
         stop_all(ps)
@@ -235,13 +262,14 @@ def test_session_keeps_working_during_the_check_and_realigns_after_push(repos):
     # push の後に fetch と rebase --autostash で、push したコミットは同じ中身として消え、後のコミットと書きかけは残る
     a = repos.clone("a")
     repos.commit(a, "fa")
-    p = repos.start(a, CHECK_SECONDS="3")
+    p = repos.gated(a)
     try:
         until(lambda: repos.checks() != [], "check started")
         repos.commit(a, "fa2")
         (a / "wip").write_text("writing", encoding="utf-8")
         repos.git(a, "add", "wip")
         (a / "fa").write_text("edited while checking", encoding="utf-8")
+        repos.open("a", 1)
         rc, out = repos.finish(p)
     finally:
         stop_all([p])
@@ -290,11 +318,12 @@ def test_stopped_midway_returns_the_lock_and_never_pushes(repos):
     repos.commit(a, "fa")
     # 合図は bash から送る（Windows の Python は SIGTERM を送れず、trap が動かない強制終了になる）
     code = 'bash tools/push.sh & p=$!; until [ -s "$CHECK_LOG" ]; do sleep 0.2; done; kill -TERM $p; wait $p; echo "rc=$?"'
-    r = subprocess.run([BASH, "-c", code], cwd=a, env=repos.env | {"CHECK_SECONDS": "3"}, capture_output=True, text=True, encoding="utf-8", timeout=120)
+    r = subprocess.run([BASH, "-c", code], cwd=a, env=repos.env | {"CHECK_GATE": (repos.tmp / "gate").as_posix()}, capture_output=True, text=True, encoding="utf-8", timeout=300)
     assert "rc=143" in r.stdout, r.stdout + r.stderr
     assert not repos.lock.exists() and slots(repos) == [], r.stdout
     # 検査も止まっている（終わりの記録が出ない）。鍵を返した後に、残った git push が通らない
-    time.sleep(4)
+    repos.open("a", 1)
+    time.sleep(3)
     assert "fa" not in repos.files()
     assert [x[0] for x in repos.checks()] == ["start"]
 
@@ -345,10 +374,14 @@ def test_overtaken_by_a_push_without_the_lock_takes_it_in_and_retries(repos):
     a, b = repos.clone("a"), repos.clone("b")
     repos.commit(a, "fa")
     repos.commit(b, "fb")
-    p = repos.start(a, CHECK_SECONDS="2")
-    until(repos.check_log.exists, "check started")
-    repos.git(b, "push", "-q", "--no-verify", "origin", "HEAD:main")
-    rc, out = repos.finish(p)
+    p = repos.gated(a)
+    try:
+        until(lambda: repos.started("a") == 1, "check started")
+        repos.git(b, "push", "-q", "--no-verify", "origin", "HEAD:main")
+        repos.open("a", 1, 2)
+        rc, out = repos.finish(p)
+    finally:
+        stop_all([p])
     # 鍵を取ったときに main が検査の時から進んでいるので、取り込み直して検査し直す
     assert rc == 0 and "main が進みました" in out, out
     assert {"fa", "fb"} <= repos.files()
@@ -427,7 +460,7 @@ def test_stopped_while_waiting_leaves_no_ticket(repos):
         repos.put_lock(owner.pid, age=60)
         q = repos.queue.as_posix()
         code = f'bash tools/push.sh & p=$!; until [ -n "$(ls {q} 2>/dev/null)" ]; do sleep 0.2; done; sleep 1; kill -TERM $p; wait $p; echo "rc=$?"'
-        r = subprocess.run([BASH, "-c", code], cwd=a, env=repos.env, capture_output=True, text=True, encoding="utf-8", timeout=120)
+        r = subprocess.run([BASH, "-c", code], cwd=a, env=repos.env, capture_output=True, text=True, encoding="utf-8", timeout=300)
         assert "rc=143" in r.stdout, r.stdout + r.stderr
         assert tickets(repos) == []
         # 人の鍵には触らない
@@ -456,11 +489,12 @@ def test_two_worktrees_of_one_repo_push_and_realign_at_the_same_time(repos):
     a, b = repos.worktree(base, "a"), repos.worktree(base, "b")
     repos.commit(a, "fa")
     repos.commit(b, "fb")
-    ps = [repos.start(r, "--name", f"session-{r.name}", CHECK_SECONDS="2") for r in (a, b)]
+    ps = [repos.gated(r, "--name", f"session-{r.name}") for r in (a, b)]
     try:
-        until(lambda: len(repos.checks()) >= 2, "both checks started")
+        until(lambda: repos.started("a") == repos.started("b") == 1, "both checks started")
         for r in (a, b):
             (r / f"wip-{r.name}").write_text("writing", encoding="utf-8")
+            repos.open(r.name, 1, 2)
         outs = [repos.finish(p) for p in ps]
     finally:
         stop_all(ps)
@@ -469,7 +503,7 @@ def test_two_worktrees_of_one_repo_push_and_realign_at_the_same_time(repos):
     # push 用の作業フォルダは 2 つ（セッションごと）
     assert sorted(p.name.split("-")[0] for p in repos.wt_root.iterdir() if p.is_dir()) == ["a", "b"]
     rs = [subprocess.Popen([BASH, "tools/realign.sh", "--wip"], cwd=r, env=repos.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) for r in (a, b)]
-    got = [(p.wait(timeout=120), p.stdout.read().decode("utf-8")) for p in rs]
+    got = [(p.wait(timeout=300), p.stdout.read().decode("utf-8")) for p in rs]
     assert [rc for rc, _ in got] == [0, 0], got
     for r in (a, b):
         assert repos.git(r, "rev-list", "--count", "origin/main..HEAD").strip() == "0"
@@ -482,17 +516,20 @@ def test_third_try_checks_while_holding_the_lock_and_always_gets_in(repos):
     a, b, c = repos.clone("a"), repos.clone("b"), repos.clone("c")
     repos.commit(a, "fa")
     repos.commit(c, "fc")
-    started = lambda who: sum(x == ["start", who] for x in repos.checks())
-    ps = [repos.start(a, "--name", "session-a", CHECK_SECONDS="4")]
+    started = repos.started
+    ps = [repos.gated(a, "--name", "session-a")]
     try:
         for i in (1, 2):
             until(lambda: started("a") == i, f"check {i} of a")
             assert not repos.lock.exists()
             repos.commit(b, f"fb{i}")
             repos.git(b, "push", "-q", "--no-verify", "origin", "HEAD:main")
+            repos.open("a", i)
         until(lambda: started("a") == 3, "check 3 of a")
         assert "name=session-a" in (repos.lock / "owner").read_text(encoding="utf-8")
         ps.append(repos.start(c, CHECK_SECONDS="0"))  # 検査は先に終わるが、鍵の前で待つ
+        until(lambda: has(ps[1], "鍵の持ち主：session-a"), "c waits for the lock")
+        repos.open("a", 3)
         outs = [repos.finish(p) for p in ps]
     finally:
         stop_all(ps)
@@ -561,7 +598,7 @@ def test_stopped_while_waiting_for_a_slot_leaves_no_ticket(repos):
         q = f"{repos.lock.as_posix()}.checks.queue"
         code = f'bash tools/push.sh & p=$!; until [ -n "$(ls {q} 2>/dev/null)" ]; do sleep 0.2; done; sleep 1; kill -TERM $p; wait $p; echo "rc=$?"'
         env = repos.env | {"MJ_PUSH_MAX_CHECKS": "1"}
-        r = subprocess.run([BASH, "-c", code], cwd=a, env=env, capture_output=True, text=True, encoding="utf-8", timeout=120)
+        r = subprocess.run([BASH, "-c", code], cwd=a, env=env, capture_output=True, text=True, encoding="utf-8", timeout=300)
         assert "rc=143" in r.stdout, r.stdout + r.stderr
         # 自分の札は残さず、人の枠には触らない
         assert slot_tickets(repos) == [] and (slot / "pid").read_text().strip() == str(owner.pid)
@@ -577,13 +614,14 @@ def test_push_ends_normally_when_the_script_is_rewritten_while_it_runs(repos):
     a = repos.clone("a")
     repos.commit(a, "a1.txt")
     script = a / "tools" / "push.sh"
-    p = repos.start(a, "a1.txt", CHECK_SECONDS="4")
+    p = repos.gated(a, "a1.txt")
     until(lambda: repos.checks(), "the check to start")
     text = script.read_text(encoding="utf-8")
     # 同じファイルを書き替える（前に足して、元の `main "$@"` の直後の位置に壊れた行が来るようにする）
     head, tail = text.split('\nmain "$@"', 1)
     with open(script, "r+", encoding="utf-8", newline="\n") as f:
         f.write(head + "\n" + ")) broken\n" * 400 + 'main "$@"' + tail)
+    repos.open("a", 1)
     rc, out = repos.finish(p)
     assert "syntax error" not in out and "broken" not in out, out
     assert rc == 0, out
@@ -627,13 +665,14 @@ def test_check_stops_when_memory_runs_low_and_starts_again(repos):
     """検査の間に空きが 9.5 GB を割ったら、検査を止めて枠を返し、空いたらやり直して push する"""
     a = repos.clone("a")
     repos.commit(a, "fa")
-    p = repos.start(a, CHECK_SECONDS="8")
+    p = repos.gated(a)
     try:
         until(lambda: repos.checks() == [["start", "a"]], "the check starts")
         repos.free.write_text("9727", encoding="utf-8")
         until(lambda: has(p, "検査を止めました（1 回目）") and has(p, "検査 1 つ目に要る 19 GB"), "stops and waits")
         assert slots(repos) == [] and not repos.lock.exists()
-        time.sleep(8)  # 止めた検査は最後まで行かない
+        repos.open("a", 1, 2)
+        time.sleep(3)  # 門を開けても、止めた検査は最後まで行かない
         assert repos.checks() == [["start", "a"]]
         repos.free.write_text("20000", encoding="utf-8")
         rc, out = repos.finish(p)
@@ -649,14 +688,16 @@ def test_the_newer_of_two_checks_stops_first(repos):
     a, b = repos.clone("a"), repos.clone("b")
     repos.commit(a, "fa")
     repos.commit(b, "fb")
-    ps = [repos.start(a, CHECK_SECONDS="12", MJ_PUSH_MEM_GRACE="60")]
+    ps = [repos.gated(a, MJ_PUSH_MEM_GRACE="600")]
     try:
         until(lambda: ["start", "a"] in repos.checks(), "a starts")
-        ps.append(repos.start(b, CHECK_SECONDS="12", MJ_PUSH_MEM_GRACE="60"))
+        ps.append(repos.gated(b, MJ_PUSH_MEM_GRACE="600"))
         until(lambda: ["start", "b"] in repos.checks(), "b starts")
         repos.free.write_text("9000", encoding="utf-8")
         until(lambda: has(ps[1], "検査を止めました（1 回目）"), "b stops")
         repos.free.write_text("100000", encoding="utf-8")
+        repos.open("a", 1)
+        repos.open("b", 2, 3)
         outs = [repos.finish(p) for p in ps]
     finally:
         stop_all(ps)
@@ -669,17 +710,19 @@ def test_low_memory_while_holding_the_lock_returns_the_lock(repos):
     """鍵を持ったままの 3 回目でも、空きが 8 GB を割ったら鍵も返して待つ（ほかの push を止めない）"""
     a, b = repos.clone("a"), repos.clone("b")
     repos.commit(a, "fa")
-    started = lambda: repos.checks().count(["start", "a"])
-    p = repos.start(a, CHECK_SECONDS="6")
+    started = lambda: repos.started("a")
+    p = repos.gated(a)
     try:
         for i in (1, 2):
             until(lambda: started() == i, f"check {i}")
             repos.commit(b, f"fb{i}")
             repos.git(b, "push", "-q", "--no-verify", "origin", "HEAD:main")
+            repos.open("a", i)
         until(lambda: started() == 3 and repos.lock.exists(), "check 3 with the lock")
         repos.free.write_text("5000", encoding="utf-8")
         until(lambda: has(p, "検査を止めました（1 回目）"), "stops")
         repos.free.write_text("100000", encoding="utf-8")
+        repos.open("a", 4)
         rc, out = repos.finish(p)
     finally:
         stop_all([p])
