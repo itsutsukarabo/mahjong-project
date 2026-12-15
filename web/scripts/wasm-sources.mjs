@@ -4,6 +4,9 @@
 // 入れるもの：mj-wasm から Cargo.toml の依存（mj-* のパスの依存）を全部たどったクレートの src・Cargo.toml・build.rs、ワークスペースの
 // Cargo.toml・Cargo.lock、クレートが include_str!・include_bytes! で取り込むファイル（rules/*.toml など。ソースから読んで見つける）。
 // テスト（tests/・benches/）は入れない。指紋は中身の sha256（CRLF は LF にそろえる。更新時刻は使わない）
+// 対戦の build-wasm.mjs（sources_print・sources_commit・dirty）と、配信の web/apps/stream/server/wasm-check.ts も使う（wasmSourcePaths）。
+// 返すものの決まりは replay の src/game/wasm-sources.test.ts で固定している。変えるときは両方のセッションに知らせる（オーナー 2026-12-15）
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
@@ -71,4 +74,37 @@ export function wasmSourcesPrint(root) {
     h.update("\0");
   }
   return { print: h.digest("hex").slice(0, 16), crates: wasmCrates(root), files: files.length };
+}
+
+/**
+ * git に渡す道（リポジトリの根からの相対、/ 区切り）：たどったクレートの src（フォルダごと：消したファイルのコミットも拾う）・Cargo.toml・build.rs、
+ * 取り込むファイル、ワークスペースの Cargo.toml・Cargo.lock。sources_commit・dirty はこの道で決める（指紋と同じたどり方）
+ */
+export function wasmSourcePaths(root) {
+  const rel = (f) => relative(root, f).replaceAll("\\", "/");
+  const out = [];
+  const files = [];
+  for (const c of wasmCrates(root)) {
+    const dir = join(root, "crates", c);
+    out.push(rel(join(dir, "src")));
+    walkFiles(join(dir, "src"), files);
+    for (const f of ["Cargo.toml", "build.rs"]) if (existsSync(join(dir, f))) out.push(rel(join(dir, f)));
+  }
+  for (const f of includedFiles(root, files)) out.push(rel(f));
+  out.push("Cargo.toml", "Cargo.lock");
+  return [...new Set(out)].sort();
+}
+
+const git = (root, args) => {
+  try {
+    return execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  } catch {
+    return null;
+  }
+};
+
+/** そのソースを最後に変えたコミット（ほかの場所のコミットが進んでも同じ）と、未コミットの変更があるか。git が使えなければ null・false */
+export function wasmSourcesCommit(root) {
+  const paths = wasmSourcePaths(root);
+  return { commit: git(root, ["log", "-1", "--format=%H", "--", ...paths]) || null, dirty: (git(root, ["status", "--porcelain", "--", ...paths]) ?? "") !== "" };
 }
