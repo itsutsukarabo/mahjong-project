@@ -21,8 +21,8 @@ fn cfg(seed: u64, human: u8, length: Length) -> Config {
     }
 }
 
-/// 人の席の選び方：和了 → 抜き（ツモった牌から）→ 立直 → RuleBot。RuleBot は今のままでは抜きドラを抜かない
-/// （フィーバーへの対応は段 F1-5）ので、抜き・フィーバーの場面を通すためにテストの中で選ぶ
+/// 人の席の選び方：和了 → 抜き（ツモった牌から）→ 立直 → RuleBot。
+/// 抜き（人の表記ではツモった牌かを書き分ける）・フィーバーの場面を多く通すために、テストの中で選ぶ
 fn pick(s: &Session, seat: u8, ch: &[String], human: bool) -> String {
     let find = |p: &dyn Fn(&String) -> bool| ch.iter().find(|c| p(c)).cloned();
     let x = find(&|c| c == "tsumo" || c.starts_with("ron"))

@@ -1,11 +1,11 @@
 //! フィーバーのルールの対局で、画面へ渡す卓の状態に足す欄（GAME_PROTOCOL §5.7、GAME_UI §10.1.6）。
 //!
-//! - 卓の状態（`mj_log::view::TableView`）にはフィーバーの欄がまだない（段 F1-5）。それまでの間、対戦の対局の `update` の中だけで足す
+//! - 卓の状態（`mj_log::view::TableView`）には、席ごとのフィーバーの欄がまだない（段 F1-5a の区切り 3。`horas_in_kyoku`・`rake` は入った）。それまでの間、対戦の対局の `update` の中だけで足す
 //! - フィーバーの席・ダブルかはエンジンの値（`Kyoku::fever`）。いつからかは牌譜の行から：立直が成り立った時（`reach_accepted`）
 //!   （FEVER_RULES_PLAN §14.2 の 1）。**`reach_accepted` を送る前の状態には入れない**（宣言牌だけを先に送るとき、ロンの前に分からないように）
 //! - **`live_remaining` と `result` の直しは、`crates/mj-log/src/view.rs` の直しを待つ一時の形**（オーナー 2026-12-16）：今の `TableView` は
 //!   嶺上牌のツモも残りから引き、フィーバー中の和了の結果を次の時点にも残す。view.rs が直ったら、ここの直しを外す（同じ値を 2 か所で作らない）
-//! - 和了の数・点・レーキは、その席に送った行の値を数えて足すだけ。ルールの判断はここでしない（原則 1）
+//! - 和了の数・点は、その席に送った行の値を数えて足すだけ。ルールの判断はここでしない（原則 1）
 //! - フィーバーのないルール（天鳳三麻）では何もしない
 
 use mj_core::kyoku::Fever;
@@ -49,7 +49,6 @@ pub fn add_fields(rules: &Rules, fever: Option<Fever>, lines: &[Value], states: 
                 .any(|e| e["type"] == "reach_accepted" && e["actor"] == f.seat)
         });
         let last = upto.last().copied().unwrap_or(&Value::Null);
-        let rake = last.get("rake").cloned();
         let o = v.as_object_mut().expect("a table");
         // 【view.rs の直しを待つ一時の形】通常のツモの残り：嶺上牌は別の列（今の TableView は嶺上のツモも引いて数える）
         o.insert(
@@ -79,13 +78,6 @@ pub fn add_fields(rules: &Rules, fever: Option<Fever>, lines: &[Value], states: 
                 s.insert("fever".into(), json!(mark));
                 s.insert("tsumogiri_only".into(), json!(!own));
             }
-        }
-        o.insert(
-            "horas_in_kyoku".into(),
-            Value::Array(horas.iter().map(|h| body(h)).collect()),
-        );
-        if let Some(r) = rake {
-            o.insert("rake".into(), r);
         }
     }
 }
