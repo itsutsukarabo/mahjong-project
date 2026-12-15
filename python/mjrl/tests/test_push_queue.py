@@ -568,3 +568,23 @@ def test_stopped_while_waiting_for_a_slot_leaves_no_ticket(repos):
     finally:
         owner.communicate(b"\n")
     assert repos.checks() == [] and "fa" not in repos.files()
+
+
+def test_push_ends_normally_when_the_script_is_rewritten_while_it_runs(repos):
+    """検査の間に作業フォルダの push.sh を書き替えても（案 B で許している）、push した後の終わり方が変わらない。
+    bash は最後まで読まずに動き始めるので、`main "$@"` の後に行があると、書き替えた後のファイルのずれた位置を読む
+    （2026-12-16、push は済んだのに構文エラーで終了コード 2 になった）"""
+    a = repos.clone("a")
+    repos.commit(a, "a1.txt")
+    script = a / "tools" / "push.sh"
+    p = repos.start(a, "a1.txt", CHECK_SECONDS="4")
+    until(lambda: repos.checks(), "the check to start")
+    text = script.read_text(encoding="utf-8")
+    # 同じファイルを書き替える（前に足して、元の `main "$@"` の直後の位置に壊れた行が来るようにする）
+    head, tail = text.split('\nmain "$@"', 1)
+    with open(script, "r+", encoding="utf-8", newline="\n") as f:
+        f.write(head + "\n" + ")) broken\n" * 400 + 'main "$@"' + tail)
+    rc, out = repos.finish(p)
+    assert "syntax error" not in out and "broken" not in out, out
+    assert rc == 0, out
+    assert "a1.txt" in repos.files()
