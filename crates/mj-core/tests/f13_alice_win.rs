@@ -309,6 +309,8 @@ fn no_alice_without_riichi_and_an_empty_row_at_the_end() {
     const J2W: &str = "1p 4p 9p 2s 5s 9s W W P F C 6p 3s";
     let mut k = Setup::new(fever(), [ONLY, J1, J2W])
         .draws("N")
+        // 白ポッチを引くと自動で和了する（f14_pocchi.rs）ので、だれも引かない嶺上牌に
+        .rinshan("Pp")
         .at(58, "S")
         .kyoku();
     act(&mut k, 0, "reach:N:tsumogiri");
