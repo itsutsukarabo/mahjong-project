@@ -277,8 +277,13 @@ test("measuring again closes the first page: only one page is open during the se
 // 毎回落ちること。2026-12-06 の手元の実測では、どちらも 3 回とも上限を超えた（§3.10「CI の見張り」）。夜間だけ（MJ_PERF_SELFCHECK=1）。
 // 向き：判定が遅さを見つけた（2 回とも上限を超えた）らこのテストは合格、見逃したら失敗（夜間が赤になるのは見逃したときだけ）。
 // MJ_PERF_SELFCHECK_NOSLOW=1 では遅くする処理を差し込まない：このテストが失敗する（見逃しを検出できる）ことを確かめる用
+// コマごとの量（SELFCHECK_BURN_MS）：コマの時間は画面の書き替えの間隔 16.7ms の倍数に丸まり、CPU 4 倍遅くの上限 p95 34ms は
+// コマ 2 枚ぶん（33.3ms、30 コマ/秒）まで許す。差し込む量は「画面自身の仕事が 0 でもコマ 2 枚ぶんに収まらない」33.4ms より多くして、
+// どのコマも 3 枚ぶん（50ms）以上にする。前の +14ms は 2 枚ぶんにちょうど収まり、見つけるかが描き替えのコマのはみ出しの運で決まっていた
+// （夜間 9 回中 4 回、1 回目で見逃し：run 49234668262 ほか。STREAM_UI §3.10）
+export const SELFCHECK_BURN_MS = 35;
 for (const [label, slow] of [
-  ["+14ms on every frame", { burn: 14 }],
+  [`+${SELFCHECK_BURN_MS}ms on every frame`, { burn: SELFCHECK_BURN_MS }],
   ["an 80ms stop every 2 seconds", { stop: 80, every: 2000 }],
 ] as const) {
   test(`deliberately slow (${label}, CPU 4x slower): the judgment catches it (over the budget twice in a row)`, async ({ page }) => {
