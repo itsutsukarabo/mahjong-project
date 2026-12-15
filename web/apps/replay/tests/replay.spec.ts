@@ -483,6 +483,9 @@ test("fever tiles: added to the atlas only when asked, each drawn from its own p
 
 test("screenshot fever tiles", async ({ page }, info) => {
   test.skip(process.platform !== "linux", "snapshots are taken on the ubuntu CI");
+  // スマホの project（isMobile）はこのページを 708px 幅で組んで縮めるので、要素の写しが別の所を撮る（2026-12-15 の手元で確かめた）。
+  // 牌は同じ一枚絵なので PC だけで撮る
+  test.skip(info.project.name !== "pc", "the fever row is shot on pc only (phone zooms this page out and the element shot lands elsewhere)");
   const file = fileURLToPath(new URL(`./__screenshots__/tiles-fever-${info.project.name}.png`, import.meta.url));
   test.skip(!existsSync(file) && !process.env.UPDATE_SNAPSHOTS, `no committed snapshot tiles-fever-${info.project.name}.png yet`);
   await page.goto("/tiles.html?fever=1");

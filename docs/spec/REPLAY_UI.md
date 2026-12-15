@@ -283,7 +283,8 @@ playCues(screen, before, cuesBetween(prev, view, …), { duration, scale });
 - 絵：FluffyStuff の絵に手を加えたもの（`render-2d/assets/tiles/fever/`、作るのは `scripts/gen-fever-tiles.mjs`。手の加え方は同じフォルダの `SOURCE.md`、出典は ASSETS の tiles-fever）。赤 7 は赤 5 と同じ色の置き換え、虹 7 は色の部分を虹の流れ（左上 → 右下）で、白ポッチは白の真ん中に金の小さな丸、フィ萬・バ萬は 7 萬の数字を字「フィ」「バ」（黒、Noto Serif JP Bold の字の形）に
 - **今の画面は変えない**：フィーバーの牌は `prepareTiles(kind, levels, { fever: true })` のときだけ一枚絵の後ろに足す（47 マス・5 段。段の数が CSS の決め打ち〔`.tile-a` の 4 段〕と違うときだけ、牌ごとに `background-size` を書く）。既定（天鳳三麻・雀魂三麻）は一枚絵の牌の並び（`atlasTiles(false)` = `ALL_TILES`、38 マス・4 段）・読むファイルとも前と同じ。`?tiles=own` でもフィーバーの牌は FluffyStuff の形で描く。`?tiles=svg`（`<use>`）にはフィーバーの絵がなく裏になる
 - 見本：`tiles.html?fever=1`（下に 9 枚を大・横向きで、表記と印を添えて並べる）
-- テスト：`render-2d/tests/tile-faces.test.ts`（今の 38 枚の絵の名前が前の決まりと同じ・9 枚の種類と印とファイル・ない印は絵なし・既定の一枚絵の並びが変わらない・絵ごとの出典の注）、`replay.spec.ts` の「fever tiles: added to the atlas only when asked…」（既定のページはフィーバーの絵を読まない・`?fever=1` で 47 マス・9 枚が別々のマス）と写し `tiles-fever`（ubuntu の CI）。今の天鳳三麻・雀魂三麻の写しが 1 枚も変わらないことは、CI で写しの基準を全部撮り直して比べて確かめる予定（未確認）
+- テスト：`render-2d/tests/tile-faces.test.ts`（今の 38 枚の絵の名前が前の決まりと同じ・9 枚の種類と印とファイル・ない印は絵なし・既定の一枚絵の並びが変わらない・絵ごとの出典の注）、`replay.spec.ts` の「fever tiles: added to the atlas only when asked…」（既定のページはフィーバーの絵を読まない・`?fever=1` で 47 マス・9 枚が別々のマス）と写し `tiles-fever`（ubuntu の CI、PC だけ。スマホの project はこのページを 708px 幅で組んで縮めるので、要素の写しが別の所を撮る）。
+  - **今の写しが変わらないことの確かめ（2026-12-15）**：写しの基準 53 枚を外した一時の枝で web-snapshots を回し（run 49458626205、0906d2f）、撮れた写しを今の基準と画素で比べた。42 枚は 1 画素も違わない。2 枚（`rulebot-haneman-phone`・`stream-controls-stream-720`）は 14 画素・色の差 1（描画の揺れ。比べる閾値 0.2% のずっと下）。残りの 9 枚は前から古かった基準（12-12 の写し。§9 の撮り直しの残り）で、この変更の前の撮り直し（run 49375958925）とは 1 画素も違わない（この変更のせいではない）。新しい写しは `tiles-fever-pc` だけ
 
 ## 8. 牌譜・WASM に足りない情報（mj-core・mj-log の変更が要るもの。今回は直していない）
 | 足りないもの | 今の扱い | 提案 |
