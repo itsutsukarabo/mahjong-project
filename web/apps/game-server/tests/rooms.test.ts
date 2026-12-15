@@ -26,7 +26,8 @@ describe("rooms", () => {
     if (!j.ok) throw new Error();
     expect(rooms.seatOf(room.code, seatKey)?.seat).toBe(0);
     expect(rooms.seatOf(room.code, j.value.seatKey)?.seat).toBe(1);
-    expect(rooms.seatOf(room.code, `${seatKey.slice(0, -1)}A`)).toBeNull();
+    // 最後の 1 字を必ず別の字に（鍵は乱数なので、決まった字に替えると 1/16 で元と同じになる。CI の run 49518513939 の赤）
+    expect(rooms.seatOf(room.code, seatKey.slice(0, -1) + (seatKey.endsWith("A") ? "E" : "A"))).toBeNull();
     expect(rooms.seatOf(room.code, undefined)).toBeNull();
     expect(rooms.seatOf("0".repeat(16), seatKey)).toBeNull();
   });
