@@ -325,6 +325,25 @@ tenhou_win_tile = 'drawn'",
                     .or_default() += 1;
                 continue;
             }
+            // 既知の違い kazoe_over_suuankou_tanki（hora::kazoe_over_suuankou_tanki_candidate）：候補の形のときだけ、ドラを減らした同じ手を
+            // RiichiEnv に聞き直し、役満で答えがそろえば当てはめる（そろわなければ食い違いのまま）
+            if let (Some(t), Some(o)) = (&theirs, &ours)
+                && t != o
+                && hora::kazoe_over_suuankou_tanki_candidate(t, o)
+            {
+                let f = hora::fewer_dora(c);
+                let tf = hora::theirs(&f, &h.ask(f.request())).unwrap_or_else(|e| panic!("{e}"));
+                let of = f.ours(&hora_rules);
+                if tf.is_some()
+                    && tf == of
+                    && of.as_ref().is_some_and(|s| s.yakuman && s.yaku == o.yaku)
+                {
+                    *hora_converted
+                        .entry("kazoe_over_suuankou_tanki: RiichiEnv は点ではなく翻の数で読み方を選ぶので、通常の読み方の翻が役満の翻と並ぶか超えると四暗刻単騎でなく数え役満を選ぶ（ドラを減らすと同じ四暗刻単騎）")
+                        .or_default() += 1;
+                    continue;
+                }
+            }
             if theirs != ours {
                 hora_counts.mismatched += 1;
                 // 最小化：状況役・ドラなどを外しても食い違うものへ縮める

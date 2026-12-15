@@ -470,6 +470,46 @@ pub fn theirs(c: &HoraCase, a: &Value) -> Result<Option<Score>, String> {
     }))
 }
 
+/// RiichiEnv との既知の違い `kazoe_over_suuankou_tanki`（RiichiEnv 0.4.11。DEV_SETUP「RiichiEnv との既知の違い」、オーナー 2026-12-15 の (c)）：
+/// RiichiEnv は点ではなく翻の数で読み方を選ぶ（役満 1 つを 13 翻、ダブルを 26 翻と数える）ので、通常の読み方の翻が役満の翻と
+/// 並ぶか超えると、四暗刻単騎ではなく数え役満を選ぶ（点は低い）。こちらは点の高い方（四暗刻単騎）を取る。暗槓は関係ない。
+/// 例：4s 555s 666s 777s ＋ 8s の暗槓に 4s のロン、立直・ドラ 6 枚・裏 3 枚（nightly run 49234668262）。
+/// 候補は狭く：こちらの役が四暗刻単騎だけ（役満）、RiichiEnv が役満でない、RiichiEnv の翻が 13 以上（数え役満）、こちらの支払いの方が多い。
+/// 当てはめるのは、ドラを減らした同じ手（[`fewer_dora`]）で RiichiEnv の答えがこちらと同じになるとき（main.rs）。
+/// 純正九蓮・国士十三面などの同じ形は当てはめない（nightly で食い違いとして見え、そのとき足す）
+pub fn kazoe_over_suuankou_tanki_candidate(theirs: &Score, ours: &Score) -> bool {
+    ours.yakuman
+        && ours.yaku == ["Su Ankou Tanki"]
+        && !theirs.yakuman
+        && theirs.han >= 13
+        && ours.pay.0 + ours.pay.1 > theirs.pay.0 + theirs.pay.1
+}
+
+/// 同じ手から、ドラ表示牌を 1 枚だけ残し、裏ドラ・抜きドラ・赤（外せるもの）を外したもの
+pub fn fewer_dora(c: &HoraCase) -> HoraCase {
+    let mut x = c.clone();
+    x.dora.truncate(1);
+    x.ura.clear();
+    x.kita = 0;
+    clear_red(&mut x);
+    x
+}
+
+/// 赤を外す（4 枚使っている種類の赤は外せない）
+fn clear_red(x: &mut HoraCase) {
+    for k in [13usize, 22] {
+        let in_sets: u8 = x
+            .sets
+            .iter()
+            .filter(|s| s.tile.index() == k)
+            .map(|s| if s.kind == OpenKind::Pon { 3 } else { 4 })
+            .sum();
+        if x.hand[k] + in_sets < 4 {
+            x.red[k] = false;
+        }
+    }
+}
+
 /// 最小化の候補：状況役・ドラ・抜きドラ・本場・赤を1つずつ外したもの
 pub fn simpler(c: &HoraCase) -> Vec<HoraCase> {
     let mut out = Vec::new();
@@ -514,20 +554,7 @@ pub fn simpler(c: &HoraCase) -> Vec<HoraCase> {
         });
     }
     if c.red.iter().any(|&r| r) {
-        // 4枚使っている種類の赤は外せない
-        push(&|x| {
-            for k in [13usize, 22] {
-                let in_sets: u8 = x
-                    .sets
-                    .iter()
-                    .filter(|s| s.tile.index() == k)
-                    .map(|s| if s.kind == OpenKind::Pon { 3 } else { 4 })
-                    .sum();
-                if x.hand[k] + in_sets < 4 {
-                    x.red[k] = false;
-                }
-            }
-        });
+        push(&clear_red);
     }
     if c.round_wind != 0 || c.seat_wind != 0 {
         push(&|x| {
@@ -536,4 +563,62 @@ pub fn simpler(c: &HoraCase) -> Vec<HoraCase> {
         });
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn score(yaku: &[&str], han: u32, yakuman: bool, ron: i64) -> Score {
+        Score {
+            yaku: yaku.iter().map(|s| s.to_string()).collect(),
+            han,
+            fu: if yakuman { 0 } else { 50 },
+            yakuman,
+            pay: (ron, 0),
+        }
+    }
+
+    /// 既知の違い `kazoe_over_suuankou_tanki` の候補は、記録した形（nightly run 49234668262）だけを拾い、似た別の食い違いは拾わない
+    #[test]
+    fn kazoe_over_suuankou_tanki_is_narrow() {
+        let ours = score(&["Su Ankou Tanki"], 0, true, 64000);
+        let theirs = score(
+            &[
+                "Chinitsu", "Dora", "Iipeiko", "Riichi", "Tanyao", "Ura Dora",
+            ],
+            26,
+            false,
+            32000,
+        );
+        assert!(kazoe_over_suuankou_tanki_candidate(&theirs, &ours));
+        // RiichiEnv も役満／数え役満に届かない／支払いが同じか多い／こちらが役満でない、は拾わない
+        assert!(!kazoe_over_suuankou_tanki_candidate(
+            &score(&["Su Ankou"], 0, true, 32000),
+            &ours
+        ));
+        assert!(!kazoe_over_suuankou_tanki_candidate(
+            &score(&["Chinitsu"], 12, false, 24000),
+            &ours
+        ));
+        assert!(!kazoe_over_suuankou_tanki_candidate(
+            &score(&["Chinitsu"], 26, false, 64000),
+            &ours
+        ));
+        assert!(!kazoe_over_suuankou_tanki_candidate(
+            &theirs,
+            &score(&["Chinitsu"], 13, false, 64000)
+        ));
+        // 四暗刻単騎のほかの役満（純正九蓮・国士十三面）、四暗刻単騎に別の役満が付いたものは拾わない
+        for other in [
+            &["Junsei Chuuren Poutou"][..],
+            &["Kokushi Musou 13-men"],
+            &["Su Ankou Tanki", "Tsuu iisou"],
+        ] {
+            assert!(
+                !kazoe_over_suuankou_tanki_candidate(&theirs, &score(other, 0, true, 64000)),
+                "{other:?}"
+            );
+        }
+    }
 }
