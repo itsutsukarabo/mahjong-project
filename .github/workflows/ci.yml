@@ -26,9 +26,14 @@ jobs:
       os: ubuntu-24.04
 
   # RL の学習（python/mjrl、uv）：CPU の PyTorch でテスト（学習のループ・再開・評価・注釈・D-049 の漏れの検査）
+  # ファイルを 3 組に分けて並べる（DEV_SETUP §6.2 の A''。組は tools/ci_groups.py と .github/pytest-times.json の記録の時間）
   mjrl:
-    name: mjrl (ubuntu-24.04)
+    name: mjrl ${{ matrix.group }} (ubuntu-24.04)
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [1, 2, 3]
     steps:
       - uses: actions/checkout@v5
 
@@ -52,46 +57,54 @@ jobs:
         run: uv sync --frozen --python "$(which python)"
 
       - name: pytest (python/mjrl/tests)
-        run: uv run --frozen pytest python/mjrl/tests -q
+        shell: bash
+        run: |
+          python -I -X utf8 tools/ci_groups.py pytest ${{ matrix.group }} > group.txt
+          cat group.txt
+          mapfile -t files < group.txt
+          [ "${#files[@]}" -gt 0 ]
+          uv run --frozen pytest "${files[@]}" -q --durations=10 --junitxml=pytest-${{ matrix.group }}.xml
 
-  # 牌譜再生画面（web/）：WASM のビルド、型検査、単体テスト、Playwright（最後まで再生・画面のスナップショット）
+      # 組の時間の記録を直すとき：3 つの XML を落として tools/ci_groups.py pytest-times に渡す
+      - name: upload pytest times
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: pytest-times-${{ matrix.group }}
+          path: pytest-${{ matrix.group }}.xml
+          if-no-files-found: ignore
+
+  # 牌譜再生画面（web/）：WASM のビルド、型検査、単体テスト、Playwright の組の漏れの確かめ（どのテストもちょうど 1 つの組に入る）
   web:
     name: web (ubuntu-24.04)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
 
-      - name: Rust toolchain with the wasm32 target
-        run: |
-          rustup show active-toolchain || rustup toolchain install
-          rustup target add wasm32-unknown-unknown
-
-      - uses: Swatinem/rust-cache@v2
-
-      - name: wasm-bindgen-cli (same version as crates/mj-wasm)
-        uses: taiki-e/install-action@v2
-        with:
-          tool: wasm-bindgen@0.2.130
-
-      - uses: actions/setup-node@v5
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          # package.json の packageManager（pnpm）を見て自動でキャッシュしようとするが、pnpm はこの後で入れる
-          package-manager-cache: false
-
-      - name: pnpm (packageManager in package.json)
-        run: corepack enable pnpm
-
-      - name: install
-        run: pnpm install --frozen-lockfile
-
-      - name: build WASM (mj-wasm)
-        run: pnpm build:wasm
+      - name: set up (toolchains, pnpm install, WASM)
+        uses: ./.github/actions/web-setup
 
       - name: typecheck and unit tests
         run: |
           pnpm typecheck
           pnpm test
+
+      - name: every Playwright test is in exactly one group
+        run: python3 -I -X utf8 tools/ci_groups.py playwright-check
+
+  # Playwright（最後まで再生・対戦・配信・画面のスナップショット）を 5 組に分けて並べる（DEV_SETUP §6.2 の A。組は tools/ci_groups.py）
+  web-e2e:
+    name: web e2e ${{ matrix.group }} (ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [pc-1, pc-2, phone-stream-720, stream, perf]
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: set up (toolchains, pnpm install, WASM)
+        uses: ./.github/actions/web-setup
 
       - name: build the replay app
         run: pnpm build
@@ -104,7 +117,7 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
 
-      - name: Playwright (chromium)
+      - name: Playwright browser
         working-directory: web/apps/replay
         run: |
           if [ "${{ steps.pw-cache.outputs.cache-hit }}" = "true" ]; then
@@ -112,13 +125,21 @@ jobs:
           else
             npx playwright install --with-deps chromium
           fi
-          npx playwright test
+
+      - name: Playwright (chromium)
+        working-directory: web/apps/replay
+        shell: bash
+        run: |
+          args="$(python3 -I -X utf8 ../../../tools/ci_groups.py playwright ${{ matrix.group }})"
+          echo "playwright test $args"
+          # shellcheck disable=SC2086 # 引数は空白で分ける
+          npx playwright test $args
 
       - name: upload Playwright report
         if: always()
         uses: actions/upload-artifact@v5
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.group }}
           path: |
             web/apps/replay/playwright-report/
             web/apps/replay/test-results/

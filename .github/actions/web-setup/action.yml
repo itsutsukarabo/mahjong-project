@@ -1,0 +1,40 @@
+# ci.yml の web と web-e2e（Playwright の組）が使う用意：Rust（wasm32）・wasm-bindgen・node・pnpm install・WASM の組み立て
+name: web set up
+description: toolchains, pnpm install and the WASM build for web/
+runs:
+  using: composite
+  steps:
+    - name: Rust toolchain with the wasm32 target
+      shell: bash
+      run: |
+        rustup show active-toolchain || rustup toolchain install
+        rustup target add wasm32-unknown-unknown
+
+    # 鍵を 2 つの仕事で共有する（組ごとに同じキャッシュを持たない）。書くのは web だけ
+    - uses: Swatinem/rust-cache@v2
+      with:
+        shared-key: web-wasm
+        save-if: ${{ github.job == 'web' }}
+
+    - name: wasm-bindgen-cli (same version as crates/mj-wasm)
+      uses: taiki-e/install-action@v2
+      with:
+        tool: wasm-bindgen@0.2.130
+
+    - uses: actions/setup-node@v5
+      with:
+        node-version: ${{ env.NODE_VERSION }}
+        # package.json の packageManager（pnpm）を見て自動でキャッシュしようとするが、pnpm はこの後で入れる
+        package-manager-cache: false
+
+    - name: pnpm (packageManager in package.json)
+      shell: bash
+      run: corepack enable pnpm
+
+    - name: install
+      shell: bash
+      run: pnpm install --frozen-lockfile
+
+    - name: build WASM (mj-wasm)
+      shell: bash
+      run: pnpm build:wasm

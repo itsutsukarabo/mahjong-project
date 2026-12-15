@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # CI（.github/workflows/ci.yml）と同じ検査を手元で回す。1つでも失敗したら非ゼロで終わる。
 # pre-push フック（.githooks/pre-push）から呼ばれる。手で回すときは `bash tools/check.sh`。
-# 順番は速い確かめが先（DEV_SETUP §6.2 の G、オーナー 2026-12-15）：fmt → キーの一覧・牌譜サンプル・カタログ・TS の型・シナリオ（1〜2 分）
+# 順番は速い確かめが先（DEV_SETUP §6.2 の G、オーナー 2026-12-15）：fmt → キーの一覧・CI の組・牌譜サンプル・カタログ・TS の型・シナリオ（1〜2 分）
 # → clippy → cargo test → mj_py → pytest
 set -euo pipefail
 export PATH="$HOME/.cargo/bin:$PATH"
@@ -16,6 +16,8 @@ done
 [ -n "$PY" ] || { echo "python not found"; exit 1; }
 step "rule key lists (rules.rs / make_sample_log.py / f10_rules_v1.rs)"
 "$PY" -I -X utf8 tools/check_key_lists.py
+step "CI groups (pytest files / ci.yml matrix)"
+"$PY" -I -X utf8 tools/ci_groups.py check
 step "log samples"
 "$PY" -I -X utf8 docs/spec/samples/make_sample_log.py --check
 step "rules catalog / coverage / questions"
