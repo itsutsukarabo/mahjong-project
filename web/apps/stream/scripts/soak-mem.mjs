@@ -3,6 +3,7 @@
 // 画像や音の持ち物の数・Chrome の全部のプロセスの専用メモリ（Windows は Win32_Process、Linux は /proc）を取る。
 //   pnpm exec vite build --outDir <dist>   （配信の画面を作っておく）
 //   node scripts/soak-mem.mjs --dist <dist> --port 5795 --layout current|fixed --minutes 90 --speed 20 --every 60 --out <結果.json> [--judge]
+// Chrome は Playwright ではなく raw-chrome.mjs で開く（Playwright は届いた通信の中身をレンダラーに控え続けるので、測りがその分増える）
 // --judge：温まった後（40 分より後）の前と後ろを比べ、増え続けていたら終わりのコード 1。60 分より短い測りは「判定できない」（0 で終わる・注を出す）。判定は scripts/soak-judge.ts
 // 1 手 20ms の 90 分で約 300 局（1 手 500ms の配信の 37.5 時間ぶん）。レンダラーは最初の約 40 分で温まって平らになる（§3.10）
 import { execFileSync, spawn } from "node:child_process";
@@ -12,6 +13,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { openRawChrome } from "./raw-chrome.mjs";
 import { judgeSoak, soakReport } from "./soak-judge.ts";
 
 const args = new Map();
@@ -89,9 +91,7 @@ const feeder = setInterval(() => {
 
 // ---- ブラウザ（自分だけの user-data-dir で、そのプロセスを OS から見分ける）
 const udd = mkdtempSync(join(tmpdir(), "mj-memsoak-udd-"));
-const ctx = await chromium.launchPersistentContext(udd, { channel: args.get("channel") ?? "chromium", viewport: { width: 1920, height: 1080 }, args: ["--autoplay-policy=no-user-gesture-required", "--mute-audio", "--js-flags=--expose-gc"] });
-const p = ctx.pages()[0] ?? (await ctx.newPage());
-await p.addInitScript(() => {
+const initScript = () => {
   const c = { blobMade: 0, blobFreed: 0, audioCtx: 0, nodes: 0, buffers: 0, decode: 0, images: 0 };
   window.__mem = c;
   const mk = URL.createObjectURL;
@@ -112,15 +112,13 @@ await p.addInitScript(() => {
   }
   const I = window.Image;
   window.Image = class extends I { constructor(...a) { super(...a); c.images++; } };
-});
-const errors = [];
-p.on("pageerror", (e) => errors.push(String(e)));
-const cdp = await ctx.newCDPSession(p);
-await cdp.send("Performance.enable");
-const metrics = async () => Object.fromEntries((await cdp.send("Performance.getMetrics")).metrics.map((m) => [m.name, m.value]));
+};
+const p = await openRawChrome({ executablePath: chromium.executablePath(), udd, initScript });
+const errors = p.errors;
+const metrics = async () => Object.fromEntries((await p.send("Performance.getMetrics")).metrics.map((m) => [m.name, m.value]));
 const q = `speed=${speed}&hold=200&perfsec=10&autolight=0${layout === "fixed" ? "&layout=fixed" : ""}`;
 await p.goto(`http://127.0.0.1:${port}/?${q}`);
-await p.waitForFunction(() => window.__stream && window.__stream.current(), null, { timeout: 60_000 });
+await p.waitFor(() => Boolean(window.__stream && window.__stream.current()));
 
 function procMem() {
   // この user-data-dir の Chrome のプロセス（ブラウザ・レンダラー・GPU・ユーティリティ）の専用メモリ
@@ -180,13 +178,13 @@ while (Date.now() - t0 < minutes * 60_000) {
   // 30 秒の間も 2 秒ごとに今の牌譜を見て、流した局の数を数える
   const until = Date.now() + every * 1000;
   while (Date.now() < until) {
-    await p.waitForTimeout(2000);
+    await new Promise((r) => setTimeout(r, 2000));
     const cur = await p.evaluate(() => window.__stream.current());
     if (cur && cur !== lastGame) (lastGame = cur), gameCount++, games.add(cur);
   }
   await p.evaluate(() => window.gc?.());
   const cm = await metrics();
-  const dc = await cdp.send("Memory.getDOMCounters");
+  const dc = await p.send("Memory.getDOMCounters");
   const v = await p.evaluate(() => ({
     domNodes: document.getElementsByTagName("*").length,
     imgs: document.images.length,
@@ -201,11 +199,12 @@ while (Date.now() - t0 < minutes * 60_000) {
     p95: Math.max(0, ...window.__perf.history.slice(-3).map((x) => x.p95)),
   }));
   const pm = procMem();
-  points.push({ min: Math.round((Date.now() - t0) / 600) / 100, games: gameCount, heapMB: Math.round((cm.JSHeapUsedSize / 1048576) * 10) / 10, heapTotalMB: Math.round((cm.JSHeapTotalSize / 1048576) * 10) / 10, nodes: cm.Nodes, documents: dc.documents, listeners: cm.JSEventListeners, frames: cm.Frames, workersPage: p.workers().length, ...v, ...pm, u, genServed });
+  const parts = await p.breakdown().catch(() => null); // レンダラーの内訳（buffer が増え続けたら、文字列・通信の中身が残っている）
+  points.push({ min: Math.round((Date.now() - t0) / 600) / 100, games: gameCount, heapMB: Math.round((cm.JSHeapUsedSize / 1048576) * 10) / 10, heapTotalMB: Math.round((cm.JSHeapTotalSize / 1048576) * 10) / 10, nodes: cm.Nodes, documents: dc.documents, listeners: cm.JSEventListeners, frames: cm.Frames, ...v, ...pm, parts, u, genServed });
   console.log(JSON.stringify(points.at(-1)));
 }
 clearInterval(feeder);
-await ctx.close();
+await p.close();
 server.kill();
 gen.close();
 const med = (xs) => { const s = xs.filter((x) => x != null).sort((a, b) => a - b); return s.length ? s[Math.floor(s.length / 2)] : null; };
@@ -218,7 +217,7 @@ const report = soakReport(layout, judge);
 writeFileSync(out, JSON.stringify({ summary, points }, null, 1));
 console.log(JSON.stringify(summary));
 rmSync(run, { recursive: true, force: true });
-rmSync(udd, { recursive: true, force: true });
+rmSync(udd, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
 // 判定の 1 行（合格・失敗・判定できない〔短すぎる〕。GitHub では ::error:: / ::warning:: の注になる）
 console.log(report.line);
 process.exit(args.get("judge") ? report.exitCode : 0);
