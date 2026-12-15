@@ -51,6 +51,8 @@ fn fever_tables_carry_every_win_of_the_kyoku_and_the_rake() {
     let (mut many, mut win_then_draw, mut raked) = (0, 0, 0);
     // 欄が 0・空でも省かない（オーナー 2026-12-16）：和了 0 回の局、レーキが全員 0 の局
     let (mut no_win, mut no_rake) = (0, 0);
+    // 和了の後に局が続いている時点
+    let mut carried = 0;
     for seed in 0..80 {
         let events = play(&rules, seed);
         let r = Replay::from_events(events.clone()).unwrap();
@@ -63,6 +65,7 @@ fn fever_tables_carry_every_win_of_the_kyoku_and_the_rake() {
             assert_eq!(states.len(), kyoku.len());
             let mut horas: Vec<Hora> = Vec::new();
             let mut drawn = false;
+            let mut in_result = 0;
             for (e, t) in kyoku.iter().zip(&states) {
                 assert_eq!(e.event_idx, t.event_idx);
                 let mut rake = None;
@@ -81,6 +84,20 @@ fn fever_tables_carry_every_win_of_the_kyoku_and_the_rake() {
                 }
                 let at = format!("seed {seed} event {}", e.event_idx);
                 assert_eq!(t.horas_in_kyoku.as_ref(), Some(&horas), "{at}");
+                // 結果は、和了・流局とその後の局の終わりの卓にだけある。局が続いたら次の動きで消え、前の和了は混ざらない
+                match &e.body {
+                    Body::Hora(_) => in_result += 1,
+                    Body::Ryukyoku(_) | Body::KyokuEnd(_) => {}
+                    _ => in_result = 0,
+                }
+                if drawn {
+                    in_result = 0;
+                }
+                let shown = t.result.as_ref().map(|r| r.horas.clone());
+                let last = horas[horas.len() - in_result..].to_vec();
+                assert_eq!(shown.unwrap_or_default(), last, "{at}");
+                assert_eq!(t.result.is_some(), drawn || in_result > 0, "{at}");
+                carried += usize::from(in_result == 0 && !drawn && !horas.is_empty());
                 assert_eq!(t.rake, rake, "{at}");
                 let v = serde_json::to_value(t).unwrap();
                 assert!(v["horas_in_kyoku"].is_array(), "{at}");
@@ -96,6 +113,7 @@ fn fever_tables_carry_every_win_of_the_kyoku_and_the_rake() {
     eprintln!(
         "many {many}, win then draw {win_then_draw}, raked {raked}, no win {no_win}, no rake {no_rake}"
     );
+    assert!(carried > 0);
     assert!(many > 0 && win_then_draw > 0 && raked > 0 && no_win > 0 && no_rake > 0);
 }
 

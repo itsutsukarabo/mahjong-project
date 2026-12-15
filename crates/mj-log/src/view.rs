@@ -7,7 +7,7 @@
 //! - 局の区切りは `kyoku_idx` で行い、`event_idx` の連番を確かめる（行の並びに頼らない。CLAUDE.md）
 
 use crate::schema::{self, Body, LogEvent, Meld};
-use mj_core::rules::Rules;
+use mj_core::rules::{Rules, WallLayout};
 use mj_core::tile::Tile;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -242,10 +242,14 @@ impl Replay {
             unreachable!("checked")
         };
         let total = mj_core::wall::tile_multiset(&self.rules.tiles).len();
-        let slots = usize::from(self.rules.wall.dora_indicator_slots);
-        let pile = total - 13 * n - 2 * slots;
-        let reserve = usize::from(self.rules.wall.dead_wall) - 2 * slots;
-        let live0 = (pile - reserve) as u32;
+        // 通常のツモの残りの始まり。今の形は王牌を除いた枚数（嶺上を引くと海底が 1 枚手前に動くので、どのツモでも 1 減る）。
+        // `fixed_rinshan` は嶺上牌が別の列で、嶺上を引いても減らず、槓ごとにカンドラの列の 2 枚が減る（LOG_FORMAT §4.2.1）
+        let fixed = self.rules.wall.layout == WallLayout::FixedRinshan;
+        let mut live = if fixed {
+            total - 13 * n - 2 - usize::from(self.rules.wall.rinshan_tiles)
+        } else {
+            total - 13 * n - usize::from(self.rules.wall.dead_wall)
+        } as u32;
         let wind_of = |s: usize| WINDS[(s + n - usize::from(ks.oya)) % n].to_string();
         let mut seats: Vec<SeatView> = (0..n)
             .map(|s| {
@@ -273,7 +277,6 @@ impl Replay {
             .collect();
         let mut dora = vec![ks.dora_indicator.clone()];
         let (mut honba, mut kyotaku) = (ks.honba, ks.kyotaku);
-        let mut draws = 0u32;
         let mut normal_draws = 0u32;
         let mut pending_riichi: Option<u8> = None;
         let mut last_discard: Option<(usize, usize)> = None;
@@ -291,14 +294,32 @@ impl Replay {
         for e in events {
             let ctx = |m: String| format!("kyoku {kyoku_idx} event {}: {m}", e.event_idx);
             let mut actor = None;
+            // 和了の後も局が続いたら（フィーバー）、その和了の結果は次の動きで消える（積みは `horas_in_kyoku` に残る）。
+            // 局が終わる和了・流局の後は `kyoku_end` だけなので、結果は残る
+            if !matches!(
+                e.body,
+                Body::Hora(_) | Body::Ryukyoku(_) | Body::KyokuEnd(_)
+            ) {
+                result = None;
+            }
+            // 槓のカンドラの列の 2 枚は、残りが 2 枚未満なら外れない（`Kyoku::take_kan_dora_column` と同じ）
+            if fixed
+                && live >= 2
+                && matches!(e.body, Body::Ankan(_) | Body::Kakan(_) | Body::Daiminkan(_))
+            {
+                live -= 2;
+            }
             match &e.body {
                 Body::KyokuStart(_) => {}
                 Body::Tsumo(t) => {
                     let s = &mut seats[usize::from(t.actor)];
                     merge_drawn(s);
                     s.drawn = Some(t.pai.clone());
-                    draws += 1;
-                    if t.rinshan != Some(true) {
+                    let rinshan = t.rinshan == Some(true);
+                    if !(fixed && rinshan) {
+                        live = live.saturating_sub(1);
+                    }
+                    if !rinshan {
                         normal_draws += 1;
                     }
                     actor = Some(t.actor);
@@ -473,7 +494,7 @@ impl Replay {
                 kyotaku,
                 oya: ks.oya,
                 dora_indicators: dora.clone(),
-                live_remaining: live0.saturating_sub(draws),
+                live_remaining: live,
                 junme: normal_draws.saturating_sub(1) / n as u32 + 1,
                 seats: seats.clone(),
                 result: result.clone(),
