@@ -42,7 +42,8 @@ test("a page that is not driven by automation gets no hooks, and the game still 
   await page.addInitScript(() => Object.defineProperty(Navigator.prototype, "webdriver", { get: () => false }));
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(String(e)));
-  await page.goto("/game.html?botdelay=0&anim=0");
+  // 種と席を決める：でたらめな種だと、最初の判断がポンの応答で、押せる牌が出ないことがある（CI の run 49467110785）。親なら最初の判断は必ず打牌
+  await page.goto("/game.html?seed=0x5&seat=0&botdelay=0&anim=0");
   await expect(page.locator("#title")).toBeVisible({ timeout: 30_000 });
   expect(await page.evaluate(() => [navigator.webdriver, typeof window.__game])).toEqual([false, "undefined"]);
   await page.locator("#titleStart").click();
