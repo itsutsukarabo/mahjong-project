@@ -65,7 +65,7 @@ red_fives = { m = 0, p = 4, s = 4 }
 red_sevens = { m = 3, p = 3, s = 3 }
 rainbow_sevens = { m = 1, p = 1, s = 1 }
 pocchi = 1
-dead = ['3m', '5m']
+dead = ['Fm', 'Bm']
 kokushi_only = ['1m']
 seven_as_nine = ['m']
 [yaku]
@@ -115,11 +115,11 @@ fever_max = 10
 red_seven_han = 1
 rainbow_seven_han = 1
 [kita]
-tiles = ['1m', '3m', '5m']
+tiles = ['1m', 'Fm', 'Bm']
 north_as_meld = 'yakuhai'
 [fever]
 trigger_sevens = 3
-trigger_nuki = ['1m', '1m', '3m', '5m']
+trigger_nuki = ['1m', '1m', 'Fm', 'Bm']
 double_both = true
 double_two_sevens = true
 double_all_nuki = true
@@ -151,7 +151,7 @@ pub const J2: &str = "1p 4p 9p 2s 5s 9s S W P F C 6p 3s";
 pub const TENPAI: &str = "2p 3p 4p 2s 3s 4s 6s 6s 5p 6p 8s 8s 8s";
 /// 赤 7p を切る席と、赤・赤・虹の 7p を持つ席
 pub const SEVEN_0: &str = "7pr E E S 2p 3p 6s 8s 9s W F C P";
-pub const SEVEN_1: &str = "7pr 7pr 7pR 1p 4p 8p 2s 6s 9s S W F C";
+pub const SEVEN_1: &str = "7pr 7pr 7pn 1p 4p 8p 2s 6s 9s S W F C";
 
 /// 牌山を組む。決めていない所は、抜きドラの牌以外を先に、牌の順で詰める（抜きドラの牌は嶺上牌の列の後ろに回る）
 pub struct Setup<'a> {

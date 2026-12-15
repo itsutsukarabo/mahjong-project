@@ -62,7 +62,7 @@ fn three_sevens_start_fever_when_the_declaration_tile_passes() {
     let k = riichi_first(fever(), h, "W", "", &[], "reach:9p");
     assert_eq!(fv(k.fever()), None);
     // 暗槓の 7 も数える（Q-A9 の A）：7p を暗槓して手の 7 は 0 枚
-    let h = "7pr 7pr 7pr 7pR 2s 3s 4s 6s 6s 6s 8s 8s W";
+    let h = "7pr 7pr 7pr 7pn 2s 3s 4s 6s 6s 6s 8s 8s W";
     let k = riichi_first(fever(), h, "W", "9p", &["ankan:7p"], "reach:9p:tsumogiri");
     assert_eq!(fv(k.fever()), single(0));
     // 7 の発動がないルール（`trigger_sevens = 0`）では発動しない
@@ -82,8 +82,8 @@ fn three_sevens_start_fever_when_the_declaration_tile_passes() {
 #[test]
 fn pulled_nuki_tiles_start_fever() {
     // 1m 2 枚・フィ萬・バ萬を抜いてから立直（FS §6 の B）。7 はないのでダブルでない
-    let h = "1m 1m 3m 5m 2s 3s 4s 6s 6s 6s 8s 8s W";
-    let pulls = ["kita:1m", "kita:1m", "kita:3m", "kita:5m"];
+    let h = "1m 1m Fm Bm 2s 3s 4s 6s 6s 6s 8s 8s W";
+    let pulls = ["kita:1m", "kita:1m", "kita:Fm", "kita:Bm"];
     let k = riichi_first(fever(), h, "9p", "2p 3p 4p W", &pulls, "reach:9p");
     assert_eq!(fv(k.fever()), single(0));
     // 1m を 1 枚しか抜いていなければ発動しない（試しのルール：1m 2 枚だけで発動、1m を手で使える天鳳三麻の牌）。
@@ -112,9 +112,9 @@ fn pulled_nuki_tiles_start_fever() {
 #[test]
 fn double_fever_follows_each_key() {
     let off = |key: &str| fever_with(&format!("[fever]\n{key} = false"));
-    // 7 が 3 枚 ＋ 抜いた 1m 1m 3m 5m（`double_both`）
-    let h = "1m 1m 3m 5m 7pr 7pr 7pr 6s 6s 6s 8s 8s W";
-    let pulls = ["kita:1m", "kita:1m", "kita:3m", "kita:5m"];
+    // 7 が 3 枚 ＋ 抜いた 1m 1m Fm Bm（`double_both`）
+    let h = "1m 1m Fm Bm 7pr 7pr 7pr 6s 6s 6s 8s 8s W";
+    let pulls = ["kita:1m", "kita:1m", "kita:Fm", "kita:Bm"];
     let run = |r: Rules| {
         riichi_first(r, h, "9p", "2s 3s 4s W", &pulls, "reach:9p")
             .fever()
@@ -132,9 +132,9 @@ fn double_fever_follows_each_key() {
     assert_eq!(run(fever()), double(0));
     assert_eq!(run(off("double_two_sevens")), single(0));
     // 抜きドラ 8 枚を全部抜く（`double_all_nuki`）
-    let h = "1m 1m 1m 1m 3m 3m 5m 5m 6s 6s 6s 8s 8s";
+    let h = "1m 1m 1m 1m Fm Fm Bm Bm 6s 6s 6s 8s 8s";
     let pulls = [
-        "kita:1m", "kita:1m", "kita:1m", "kita:1m", "kita:3m", "kita:3m", "kita:5m", "kita:5m",
+        "kita:1m", "kita:1m", "kita:1m", "kita:1m", "kita:Fm", "kita:Fm", "kita:Bm", "kita:Bm",
     ];
     let run = |r: Rules| {
         riichi_first(r, h, "9p", "2s 3s 4s W W 2p 3p 4p", &pulls, "reach:9p")
@@ -276,7 +276,7 @@ fn fever_keys_are_validated_and_off_by_default() {
         bad(&|f| f.trigger_nuki = vec![KitaTile::N])
             .contains("fever.trigger_nuki N must be in kita.tiles")
     );
-    assert!(bad(&|f| f.trigger_nuki = vec![KitaTile::M3; 3]).contains("more 3m than the tile set"));
+    assert!(bad(&|f| f.trigger_nuki = vec![KitaTile::Fi; 3]).contains("more Fm than the tile set"));
     assert!(
         bad(&|f| f.trigger_sevens = 0).contains("double_two_sevens needs fever.trigger_sevens")
     );
@@ -302,7 +302,7 @@ fn fever_keys_are_validated_and_off_by_default() {
     let f = fever().fever;
     assert_eq!(f.trigger_sevens, 3);
     let nuki: Vec<&str> = f.trigger_nuki.iter().map(|t| t.as_str()).collect();
-    assert_eq!(nuki, ["1m", "1m", "3m", "5m"]);
+    assert_eq!(nuki, ["1m", "1m", "Fm", "Bm"]);
     assert!(f.double_both && f.double_two_sevens && f.double_all_nuki);
 }
 
@@ -338,16 +338,16 @@ fn ryukyoku(k: &Kyoku) -> mj_core::event::Ryukyoku {
         .expect("ryukyoku")
 }
 
-/// 7p 7p ＋ 7s 8s 9s ＋ N N：7p・N のシャンポン待ち（N は J1・J2 が持たない。フィーバーの抜きドラは 1m・3m・5m で、北はふつうの字牌）
+/// 7p 7p ＋ 7s 8s 9s ＋ N N：7p・N のシャンポン待ち（N は J1・J2 が持たない。フィーバーの抜きドラは 1m・Fm・Bm で、北はふつうの字牌）
 const WAIT_7P_N: &str = "7pr 7pr 7sr 8s 9s 2s 3s 4s 6s 6s 6s N N";
 
 #[test]
 fn the_hand_goes_on_after_each_fever_win() {
-    // 席 0 が 1 巡目にフィーバーの立直（E）。席 0 が 7pr をツモ（自動の和了 1 回目、和了牌をツモ切り）→ 席 1 が 7pR をツモ切り →
+    // 席 0 が 1 巡目にフィーバーの立直（E）。席 0 が 7pr をツモ（自動の和了 1 回目、和了牌をツモ切り）→ 席 1 が 7pn をツモ切り →
     // 席 0 がロン（自動、2 回目。自分の河に 7p があってもフリテンにならない）→ 打った席 1 の下家の席 2 がツモ → … → 荒牌
     let r = fever();
     let mut k = Setup::new(r.clone(), [WAIT_7P_N, J1, J2])
-        .draws("E 9p 9s 7pr 7pR 2p")
+        .draws("E 9p 9s 7pr 7pn 2p")
         .at(pile_len(&r) - 1, "3s")
         .dora("1p")
         // 残りの当たり牌（N 2 枚）と白ポッチ（引けば自動の和了、f14_pocchi.rs）はだれも引かない嶺上牌に
@@ -364,7 +364,7 @@ fn the_hand_goes_on_after_each_fever_win() {
     );
     assert_eq!(
         (h[1].actor, h[1].target, h[1].pai),
-        (0, 1, "7pR".parse().unwrap())
+        (0, 1, "7pn".parse().unwrap())
     );
     // ツモの和了の後は和了牌のツモ切り、ロンの和了の後は打った人の下家のツモ
     let ev = k.events();
@@ -416,7 +416,7 @@ fn a_fever_without_a_win_gets_the_tenpai_bonus() {
     let r = fever_with("[fever]\ntenpai_bonus_each = 7");
     let mut k = Setup::new(r, [WAIT_7P_N, J1, J2])
         .draws("E")
-        .dora("7pR")
+        .dora("7pn")
         .rinshan("7pr N N Pp")
         .kyoku();
     act(&mut k, 0, "reach:E:tsumogiri");

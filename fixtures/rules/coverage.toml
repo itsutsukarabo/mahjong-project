@@ -294,12 +294,12 @@ tests = ["mj-core::fi_ba_and_1m_are_not_in_winning_shapes", "mj-core::the_rule_p
 
 [[case]]
 key = "tiles.dead"
-value = "3m"
+value = "Fm"
 tests = ["mj-core::fi_ba_and_1m_are_not_in_winning_shapes", "mj-core::waits_have_only_tiles_in_use", "mj-core::the_rule_path_gives_the_old_answers_on_hands_without_the_new_tiles", "mj-core::the_engine_uses_the_forms_for_riichi"]
 
 [[case]]
 key = "tiles.dead"
-value = "5m"
+value = "Bm"
 tests = ["mj-core::fi_ba_and_1m_are_not_in_winning_shapes", "mj-core::waits_have_only_tiles_in_use", "mj-core::the_engine_uses_the_forms_for_riichi"]
 
 [[case]]
@@ -1249,12 +1249,12 @@ tests = ["mj-core::every_nuki_tile_can_be_pulled_and_counts_one_han", "mj-core::
 
 [[case]]
 key = "kita.tiles"
-value = "3m"
+value = "Fm"
 tests = ["mj-core::every_nuki_tile_can_be_pulled_and_counts_one_han", "mj-core::fever_selfplay_keeps_the_tiles_and_has_no_abortive_draw"]
 
 [[case]]
 key = "kita.tiles"
-value = "5m"
+value = "Bm"
 tests = ["mj-core::every_nuki_tile_can_be_pulled_and_counts_one_han", "mj-core::fever_selfplay_keeps_the_tiles_and_has_no_abortive_draw"]
 
 [[case]]
@@ -1428,12 +1428,12 @@ tests = ["mj-core::pulled_nuki_tiles_start_fever"]
 
 [[case]]
 key = "fever.trigger_nuki"
-value = "3m"
+value = "Fm"
 tests = ["mj-core::pulled_nuki_tiles_start_fever", "mj-core::double_fever_follows_each_key"]
 
 [[case]]
 key = "fever.trigger_nuki"
-value = "5m"
+value = "Bm"
 tests = ["mj-core::pulled_nuki_tiles_start_fever", "mj-core::double_fever_follows_each_key"]
 
 [[case]]

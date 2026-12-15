@@ -11,7 +11,6 @@ use crate::write::event_body;
 use crate::{LogError, event_key};
 use mj_core::action::Action;
 use mj_core::kyoku::{Decision, Kyoku, KyokuSetup};
-use mj_core::rules::Rules;
 use mj_core::tile::Tile;
 use mj_core::wall::Wall;
 use serde_json::Value;
@@ -111,8 +110,7 @@ pub fn replay_strict(events: &[Value]) -> Result<Vec<ReplayedDecision>, LogError
 
 fn replay_inner(events: &[Value], strict: bool) -> Result<Vec<ReplayedDecision>, LogError> {
     let gs = events.first().ok_or_else(|| LogError("empty log".into()))?;
-    let rules: Rules =
-        serde_json::from_value(gs["rules"].clone()).map_err(|e| LogError(format!("rules: {e}")))?;
+    let rules = crate::start_rules(gs["format_version"].as_str(), &gs["rules"])?;
     let rules = Arc::new(rules);
     // 局ごとに分ける（kyoku_idx で突き合わせる）
     let mut kyokus: BTreeMap<i64, Vec<&Value>> = BTreeMap::new();
@@ -179,6 +177,10 @@ fn replay_inner(events: &[Value], strict: bool) -> Result<Vec<ReplayedDecision>,
                 let play = match (a, log.get(at).and_then(|e| e[EXT_FIELD].as_bool())) {
                     (Action::Kita, Some(t)) if k.kita_choice_ok(d.seat, t) => {
                         Action::KitaFrom { tsumogiri: t }
+                    }
+                    // 牌ごとの抜きドラも同じ（フィーバー）
+                    (Action::KitaTile(kind), Some(t)) if k.nuki_choice_ok(d.seat, kind, t) => {
+                        Action::nuki_from(kind, t)
                     }
                     _ => a,
                 };
@@ -261,7 +263,14 @@ fn read_action(
             }
             "ankan" => Action::Ankan(tiles(&e["consumed"])?[0].kind()),
             "kakan" => Action::Kakan(tile(&e["pai"])?),
-            "kita" => Action::Kita,
+            "kita" => {
+                let t = tile(&e["pai"])?;
+                let a = Action::nuki(t.kind());
+                if t != Tile::nuki(t.kind()) {
+                    return err(format!("cannot read a nuki tile from {e}"));
+                }
+                a
+            }
             "hora" => Action::Tsumo,
             "ryukyoku" if e["reason"] == "kyushu_kyuhai" => Action::Kyushu,
             _ => return err(format!("cannot read a turn action from {e}")),

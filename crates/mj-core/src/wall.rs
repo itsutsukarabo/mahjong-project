@@ -85,7 +85,10 @@ pub fn tile_multiset(tiles: &TileRules) -> Vec<Tile> {
             _ => (0, 0, 0),
         };
         for i in 0..copies_of(tiles.manzu, k) {
-            let v = if i < red {
+            let v = if tiles.manzu == Manzu::OnesSevensFiBa && matches!(k.index(), 2 | 4) {
+                // フィ萬・バ萬（3m・5m の枠。表記 `Fm`・`Bm`）
+                Tile::nuki(k).variant()
+            } else if i < red {
                 Variant::Red
             } else if i < red + rainbow {
                 Variant::Rainbow
@@ -304,11 +307,12 @@ mod tests {
         for suit in ["m", "p", "s"] {
             assert_eq!(count(&format!("7{suit}")), 0, "ふつうの 7{suit} は出ない");
             assert_eq!(count(&format!("7{suit}r")), 3);
-            assert_eq!(count(&format!("7{suit}R")), 1);
+            assert_eq!(count(&format!("7{suit}n")), 1);
         }
         assert_eq!(count("1m"), 4);
-        assert_eq!(count("3m"), 2, "フィ萬（3m の枠）");
-        assert_eq!(count("5m"), 2, "バ萬（5m の枠）");
+        assert_eq!(count("Fm"), 2, "フィ萬");
+        assert_eq!(count("Bm"), 2, "バ萬");
+        assert_eq!(count("3m") + count("5m"), 0, "ふつうの 3m・5m はない");
         for n in [2, 4, 6, 8, 9] {
             assert_eq!(count(&format!("{n}m")), 0);
         }
@@ -359,7 +363,7 @@ mod tests {
             let count = |s: &str| set.iter().filter(|x| x.to_string() == s).count();
             for suit in ["m", "p", "s"] {
                 assert_eq!(count(&format!("7{suit}r")), usize::from(r));
-                assert_eq!(count(&format!("7{suit}R")), usize::from(rb));
+                assert_eq!(count(&format!("7{suit}n")), usize::from(rb));
                 assert_eq!(count(&format!("7{suit}")), usize::from(4 - r - rb));
                 assert_eq!(count(&format!("5{suit}r")), 1, "赤 5 は変わらない");
             }
@@ -401,13 +405,13 @@ mod tests {
         assert_eq!(dora_kinds_from_indicator(m, k("1m")), vec![k("7m")]);
         assert_eq!(dora_kinds_from_indicator(m, k("7m")), vec![k("1m")]);
         assert_eq!(
-            dora_kinds_from_indicator(m, k("3m")),
-            vec![k("3m"), k("5m")],
+            dora_kinds_from_indicator(m, k("Fm")),
+            vec![k("Fm"), k("Bm")],
             "フィ萬の表示はフィ萬・バ萬"
         );
         assert_eq!(
-            dora_kinds_from_indicator(m, k("5m")),
-            vec![k("3m"), k("5m")],
+            dora_kinds_from_indicator(m, k("Bm")),
+            vec![k("Fm"), k("Bm")],
             "バ萬の表示はフィ萬・バ萬"
         );
         assert_eq!(dora_kinds_from_indicator(m, k("9p")), vec![k("1p")]);

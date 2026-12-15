@@ -110,9 +110,9 @@ impl Action {
                 tsumogiri,
             ),
             // 北以外の抜きドラ（AI の行動と人の行動は、2 つ目の牌の有無で鍵を分ける）
-            Action::KitaTile(k) => (r, Some(Tile::plain(k)), Some(Tile::plain(k)), false),
+            Action::KitaTile(k) => (r, Some(Tile::nuki(k)), Some(Tile::nuki(k)), false),
             Action::KitaTileFrom { kind, tsumogiri } => {
-                (r, Some(Tile::plain(kind)), None, tsumogiri)
+                (r, Some(Tile::nuki(kind)), None, tsumogiri)
             }
             Action::Pon(a, b) | Action::Chi(a, b) => (r, Some(a), Some(b), false),
             Action::Reach { tile, tsumogiri } | Action::Dahai { tile, tsumogiri } => {
@@ -149,11 +149,11 @@ impl fmt::Display for Action {
             | Action::KitaTileFrom {
                 kind,
                 tsumogiri: false,
-            } => write!(f, "kita:{kind}"),
+            } => write!(f, "kita:{}", Tile::nuki(*kind)),
             Action::KitaTileFrom {
                 kind,
                 tsumogiri: true,
-            } => write!(f, "kita:{kind}:tsumogiri"),
+            } => write!(f, "kita:{}:tsumogiri", Tile::nuki(*kind)),
             Action::Daiminkan => write!(f, "daiminkan"),
             Action::Pon(a, b) => write!(f, "pon:{a},{b}"),
             Action::Chi(a, b) => write!(f, "chi:{a},{b}"),
@@ -212,10 +212,10 @@ impl FromStr for Action {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let bad = || ParseActionError(s.to_string());
         let tile = |t: &str| t.parse::<Tile>().map_err(|_| bad());
-        // 北以外の抜きドラの牌（北の表記は `kita` だけ。別の牌の印の付いた牌はない）
+        // 北以外の抜きドラの牌（北の表記は `kita` だけ。印の付いた牌はフィ萬 `Fm`・バ萬 `Bm` だけ）
         let nuki_kind = |t: &str| -> Result<TileKind, ParseActionError> {
             let x = tile(t)?;
-            if x != Tile::plain(x.kind()) || x.kind().index() == NORTH {
+            if x != Tile::nuki(x.kind()) || x.kind().index() == NORTH {
                 return Err(bad());
             }
             Ok(x.kind())
@@ -286,7 +286,7 @@ mod tests {
             "kakan:5pr",
             "kita",
             "kita:1m",
-            "kita:3m",
+            "kita:Fm",
             "daiminkan",
             "pon:5pr,5p",
             "pon:5p,5p",

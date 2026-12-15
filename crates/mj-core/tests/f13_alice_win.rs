@@ -293,7 +293,7 @@ fn no_alice_without_riichi_and_an_empty_row_at_the_end() {
     // 立直していないツモ和了（f12_score の engine_win と同じ局）
     let mut k = Setup::new(
         fever(),
-        ["7mr 7mr 7mR 1p 2p 3p 4p 5p 6p 2s 3s 4s E", J1, J2],
+        ["7mr 7mr 7mn 1p 2p 3p 4p 5p 6p 2s 3s 4s E", J1, J2],
     )
     .draws("N 9s 9s E")
     .kyoku();

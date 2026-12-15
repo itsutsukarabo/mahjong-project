@@ -173,7 +173,7 @@ fn hand_counted_points_of_han_linear() {
         // 7m を 9m と読んだ混全帯么九（門前 4 翻）＋ 赤 7m 2・虹 7m 1・赤 7s 1 のドラ 4（読み替えても 7 のドラは数える、Q-A16）＝ 8 翻：ロン 16 点
         (
             "chanta with 7m as 9m",
-            Win::new(&r, "7mr 7mr 7mR 1p 2p 3p 1s 2s 3s 7sr 8s 9s E E", "E"),
+            Win::new(&r, "7mr 7mr 7mn 1p 2p 3p 1s 2s 3s 7sr 8s 9s E E", "E"),
             16,
         ),
         // 7m を 9m と読んだ国士無双（役満にドラは足さない、Q-A17）：ロン 80 点
@@ -290,7 +290,7 @@ fn engine_win_pays_rake_and_writes_han_linear_fields() {
     // 収入 10 点 → レーキ 1 点
     let mut k = Setup::new(
         fever(),
-        ["7mr 7mr 7mR 1p 2p 3p 4p 5p 6p 2s 3s 4s E", J1, J2],
+        ["7mr 7mr 7mn 1p 2p 3p 4p 5p 6p 2s 3s 4s E", J1, J2],
     )
     .draws("N 9s 9s E")
     .kyoku();
@@ -330,7 +330,7 @@ fn tenhou_has_no_rake_and_fu_han_points() {
     assert_eq!(t.rake.of_income(1300), 0);
 }
 
-/// フィーバーの 5p・5s は 4 枚とも赤 5（1 枚 1 翻のドラ。オーナー 2026-12-15、RULES_SOURCE_FEVER §2）。バ萬（5m の枠）は抜きドラで、赤 5 ではない
+/// フィーバーの 5p・5s は 4 枚とも赤 5（1 枚 1 翻のドラ。オーナー 2026-12-15、RULES_SOURCE_FEVER §2）。バ萬（Bm の枠）は抜きドラで、赤 5 ではない
 #[test]
 fn fever_fives_are_all_red_and_red_fives_are_validated() {
     let r = fever();
@@ -341,10 +341,10 @@ fn fever_fives_are_all_red_and_red_fives_are_validated() {
         assert_eq!(of.len(), 4, "{k}");
         assert!(of.iter().all(|t| t.is_red()), "{k}: {of:?}");
     }
-    // バ萬：2 枚とも印なし（`is_red` でない）
-    let ba: Vec<&Tile> = set.iter().filter(|t| t.kind() == kind("5m")).collect();
+    // バ萬：2 枚とも赤 5 でない
+    let ba: Vec<&Tile> = set.iter().filter(|t| t.kind() == kind("Bm")).collect();
     assert_eq!(ba.len(), 2);
-    assert!(ba.iter().all(|t| t.variant() == Variant::Plain));
+    assert!(ba.iter().all(|t| t.to_string() == "Bm" && !t.is_red()));
     // 赤 5 の上限は 4 枚。5 枚は断る（前は牌の集合を作る所で黙って 4 枚に切っていた）
     let try_ = |o: &str| {
         let mut t = mj_core::rules::rules_to_table(&r);
@@ -426,7 +426,7 @@ fn thirteen_han_is_counted_as_han_with_or_without_kazoe() {
     assert!(!fever().points.kazoe_yakuman);
 }
 
-/// 北は共通の役牌（`kita.north_as_meld = "yakuhai"`、FS §2、§14.8 の 4）。フィーバーの抜きドラは 1m・3m・5m で、北は抜かない字牌。
+/// 北は共通の役牌（`kita.north_as_meld = "yakuhai"`、FS §2、§14.8 の 4）。フィーバーの抜きドラは 1m・Fm・Bm で、北は抜かない字牌。
 /// 南家の北の暗刻 ＋ 8s のシャンポンのロン：役牌（北）1 翻だけ → 10 翻に昇格 → 20 点。オタ風（天鳳三麻の値）なら役がない
 #[test]
 fn north_triplet_is_yakuhai_for_every_seat() {

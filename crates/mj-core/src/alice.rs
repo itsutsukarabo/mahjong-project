@@ -110,12 +110,25 @@ pub fn row(layout: &FixedRinshan, pile: &[Tile], drawn: usize, columns: usize) -
         .collect()
 }
 
+/// めくった 1 枚の結果
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AliceStep {
+    /// この 1 枚で足したヒット
+    pub hits: u32,
+    /// この 1 枚で転落カウントが減ったか
+    pub fall: bool,
+}
+
 /// 1 回のアリスの結果
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AliceRun {
     /// 実際にめくった牌（めくった順。めくれる牌がなければ空）
     pub flipped: Vec<Tile>,
     pub hits: u32,
+    /// 使った判定
+    pub mode: AliceMode,
+    /// 1 枚ごとの結果（`flipped` と同じ順・同じ数。`hits` の合計は上の `hits`）
+    pub steps: Vec<AliceStep>,
 }
 
 /// めくれる列 `row` を順にめくる。`fall` は転落カウントの初期値
@@ -124,11 +137,16 @@ pub fn run(mode: AliceMode, fall: u32, row: &[Tile], hand: &[Tile], fi_ba: bool)
     let mut out = AliceRun {
         flipped: Vec::new(),
         hits: 0,
+        mode,
+        steps: Vec::new(),
     };
     for &f in row {
         out.flipped.push(f);
-        out.hits += hits(mode.hit(), f, hand, fi_ba);
-        if hits(mode.fall(), f, hand, fi_ba) == 0 {
+        let n = hits(mode.hit(), f, hand, fi_ba);
+        let fall = hits(mode.fall(), f, hand, fi_ba) == 0;
+        out.hits += n;
+        out.steps.push(AliceStep { hits: n, fall });
+        if fall {
             count -= 1;
             if count < 0 {
                 break;

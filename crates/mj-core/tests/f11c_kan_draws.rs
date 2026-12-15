@@ -178,7 +178,7 @@ fn the_game_goes_on_after_the_fourth_kan_for_every_split_of_seats() {
 #[test]
 fn one_player_with_four_kans_and_all_eight_nuki_tiles_uses_exactly_twelve_rinshan() {
     // Q-B10：槓 4 回（1 人）と抜きドラ 8 枚で嶺上牌 12 枚をちょうど使い切る。その後は槓も抜きドラも出ず、局は荒牌まで続く
-    let s0 = "1m 1m 1m 1m 3m 3m 5m 5m E E E E N";
+    let s0 = "1m 1m 1m 1m Fm Fm Bm Bm E E E E N";
     let s1 = "1p 4p 8p 2s 6s 9s 2p P F C 3p 1s 5s";
     let s2 = "1p 4p 9p 2s 5s 8s 2p P F C 6p 3s 8p";
     let mut k = Setup::new(fever(), [s0, s1, s2])
@@ -186,7 +186,7 @@ fn one_player_with_four_kans_and_all_eight_nuki_tiles_uses_exactly_twelve_rinsha
         .rinshan("S S S S W W W W N N 9s 9p")
         .kyoku();
     for a in [
-        "kita:1m", "kita:3m", "kita:1m", "kita:5m", "kita:1m", "kita:3m", "kita:1m", "kita:5m",
+        "kita:1m", "kita:Fm", "kita:1m", "kita:Bm", "kita:1m", "kita:Fm", "kita:1m", "kita:Bm",
         "ankan:E", "ankan:S", "ankan:W", "ankan:N",
     ] {
         act(&mut k, 0, a);

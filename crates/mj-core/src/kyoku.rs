@@ -200,10 +200,10 @@ impl Meld {
     }
 }
 
-/// 別の牌の印（赤 5・赤 7・虹 7・白ポッチ。段 F1-1c）の付く牌の数
-const NUM_MARKED: usize = 10;
+/// 別の牌の印（赤 5・赤 7・虹 7・白ポッチ・フィ萬・バ萬。段 F1-1c・F1-5a）の付く牌の数
+const NUM_MARKED: usize = 12;
 
-/// 別の牌の印の付いた牌の番号（赤 5 の m・p・s が 0〜2、赤 7 が 3〜5、虹 7 が 6〜8、白ポッチが 9）。ふつうの牌は None
+/// 別の牌の印の付いた牌の番号（赤 5 の m・p・s が 0〜2、赤 7 が 3〜5、虹 7 が 6〜8、白ポッチが 9、フィ萬が 10、バ萬が 11）。ふつうの牌は None
 fn marked_slot(k: TileKind, v: Variant) -> Option<usize> {
     let suit = k.index() / 9;
     match (v, k.num()) {
@@ -211,12 +211,20 @@ fn marked_slot(k: TileKind, v: Variant) -> Option<usize> {
         (Variant::Red, Some(7)) => Some(3 + suit),
         (Variant::Rainbow, Some(7)) => Some(6 + suit),
         (Variant::Pocchi, None) if k.index() == 31 => Some(9),
+        (Variant::Fi, _) if k.index() == 2 => Some(10),
+        (Variant::Ba, _) if k.index() == 4 => Some(11),
         _ => None,
     }
 }
 
-/// 印の付いた牌の並び順（[`Tile::sort_key`]：赤 → 虹 → 白ポッチ。ふつうの牌はその後）
-const MARKS: [Variant; 3] = [Variant::Red, Variant::Rainbow, Variant::Pocchi];
+/// 印の付いた牌の並び順（[`Tile::sort_key`]：赤 → 虹 → 白ポッチ → フィ → バ。ふつうの牌はその後）
+const MARKS: [Variant; 5] = [
+    Variant::Red,
+    Variant::Rainbow,
+    Variant::Pocchi,
+    Variant::Fi,
+    Variant::Ba,
+];
 
 #[derive(Debug, Clone)]
 struct Player {
@@ -660,7 +668,7 @@ impl Kyoku {
             return false;
         }
         let p = &self.players[usize::from(seat)];
-        let drawn = self.drawn == Some(Tile::plain(kind));
+        let drawn = self.drawn == Some(Tile::nuki(kind));
         if tsumogiri {
             drawn
         } else {
@@ -1346,7 +1354,7 @@ impl Kyoku {
                 .filter(|&k| {
                     !riichi
                         || (rules.kita.after_riichi == KitaAfterRiichi::DrawnOnly
-                            && drawn == Tile::plain(k))
+                            && drawn == Tile::nuki(k))
                 })
                 .collect()
         } else {
@@ -1671,7 +1679,7 @@ impl Kyoku {
             }
             Action::KitaFrom { tsumogiri } => self.kita(actor, north(), tsumogiri, rinshan),
             Action::KitaTile(k) => {
-                let tsumogiri = self.drawn == Some(Tile::plain(k));
+                let tsumogiri = self.drawn == Some(Tile::nuki(k));
                 self.kita(actor, k, tsumogiri, rinshan)
             }
             Action::KitaTileFrom { kind, tsumogiri } => self.kita(actor, kind, tsumogiri, rinshan),
@@ -1848,7 +1856,7 @@ impl Kyoku {
 
     /// 抜きドラ `kind` を抜く。`rinshan` は、この手番の引きを（判定の上で）嶺上牌のツモとして扱っているか
     fn kita(&mut self, actor: u8, kind: TileKind, tsumogiri: bool, rinshan: bool) {
-        let tile = Tile::plain(kind);
+        let tile = Tile::nuki(kind);
         {
             let p = &mut self.players[usize::from(actor)];
             p.remove(tile);
@@ -1937,7 +1945,7 @@ impl Kyoku {
             }
             rons.truncate(usize::from(self.rules.calls.max_ron));
             if riichi_pending && !self.rules.riichi.no_deposit_on_deal_in {
-                self.accept_riichi(actor);
+                self.accept_riichi(actor, None);
             }
             let chankan = match kind {
                 RespondKind::Kakan | RespondKind::Ankan => true,
@@ -1950,11 +1958,14 @@ impl Kyoku {
         match kind {
             RespondKind::Discard => {
                 if riichi_pending {
-                    self.accept_riichi(actor);
                     // 宣言牌が通ったら、その手でフィーバーの発動を数える（Q-A9。ロンされたら発動しない）
-                    if self.fever.is_none()
-                        && let Some(double) = self.fever_trigger(actor)
-                    {
+                    let fever = if self.fever.is_none() {
+                        self.fever_trigger(actor)
+                    } else {
+                        None
+                    };
+                    self.accept_riichi(actor, fever);
+                    if let Some(double) = fever {
                         self.fever = Some(Fever {
                             seat: actor,
                             double,
@@ -2078,7 +2089,8 @@ impl Kyoku {
         )
     }
 
-    fn accept_riichi(&mut self, actor: u8) {
+    /// 立直の成立。`fever` は、この立直でフィーバーに入ったら `Some(ダブルか)`
+    fn accept_riichi(&mut self, actor: u8, fever: Option<bool>) {
         let dep = self.rules.points.riichi_deposit;
         self.scores[usize::from(actor)] -= dep;
         self.kyotaku += 1;
@@ -2087,6 +2099,7 @@ impl Kyoku {
             actor,
             scores: self.scores.clone(),
             kyotaku: self.kyotaku,
+            fever,
         });
     }
 
@@ -2268,6 +2281,16 @@ impl Kyoku {
             } else {
                 Vec::new()
             };
+            let continues = self
+                .rules
+                .fever
+                .enabled()
+                .then(|| self.fever.is_some_and(|f| winners == [f.seat]));
+            let (alice_mode, alice_hits) = (
+                alice.as_ref().map(|a| a.mode),
+                alice.as_ref().map(|a| a.hits),
+            );
+            let (alice_flipped, alice_steps) = alice.map(|a| (a.flipped, a.steps)).unzip();
             let ev = Hora {
                 actor: w,
                 target: loser.unwrap_or(w),
@@ -2281,7 +2304,12 @@ impl Kyoku {
                 limit: r.limit,
                 points,
                 ura_indicators: ura,
-                alice_flipped: alice.map(|a| a.flipped),
+                alice_flipped,
+                alice_mode,
+                alice_hits,
+                alice_steps,
+                drawn: as_pocchi.map(|(_, d)| d).filter(|d| *d != tile),
+                continues,
                 pao: pao.map(|(s, _)| s),
                 deltas,
                 scores: self.scores.clone(),
@@ -2336,7 +2364,7 @@ impl Kyoku {
         }
         for k in TileKind::all() {
             hand.extend(std::iter::repeat_n(
-                Tile::plain(k),
+                Tile::nuki(k),
                 usize::from(p.nuki[k.index()]),
             ));
         }
@@ -2498,6 +2526,8 @@ impl Kyoku {
         let n = usize::from(self.n);
         let tenpai: Vec<bool> = (0..self.n).map(|s| self.tenpai_for_draw(s)).collect();
         let mut deltas = vec![0i32; n];
+        // テンパイ賞の点の動き（`deltas` に含む。フィーバーに入った局だけ牌譜に書く）
+        let mut bonus = vec![0i32; n];
         let nagashi: Vec<u8> = (0..self.n)
             // フィーバーの局は流しなし（Q-A24 (2) の B）
             .filter(|&s| {
@@ -2596,6 +2626,7 @@ impl Kyoku {
                     deltas[usize::from(f.seat)] += each;
                 }
             }
+            bonus.clone_from(&deltas);
         } else {
             reason = RyukyokuReason::Exhaustive;
             deltas = score::noten_deltas(&rules, &tenpai);
@@ -2610,6 +2641,7 @@ impl Kyoku {
             tenpai: tenpai.clone(),
             hands: self.players.iter().map(Player::tiles).collect(),
             deltas,
+            tenpai_bonus: self.fever.map(|_| bonus),
             scores: self.scores.clone(),
         })));
         let (renchan, honba_next) = exhaustive_continuation(&rules, oya_tenpai, self.honba);
@@ -2630,6 +2662,7 @@ impl Kyoku {
             tenpai: tenpai.clone(),
             hands: self.players.iter().map(Player::tiles).collect(),
             deltas: vec![0; n],
+            tenpai_bonus: self.fever.map(|_| vec![0; n]),
             scores: self.scores.clone(),
         })));
         let renchan = self.rules.draws.abortive_renchan;

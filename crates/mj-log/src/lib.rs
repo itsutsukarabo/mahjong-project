@@ -1,9 +1,11 @@
-//! 牌譜（`docs/spec/LOG_FORMAT.md` v0.6）の読み書き・検証・情報の秘匿（redact）。
+//! 牌譜（`docs/spec/LOG_FORMAT.md` v0.7）の読み書き・検証・情報の秘匿（redact）。
 //!
 //! 検証と変換は `serde_json::Value` の上で行う。エンジン（`mj-core`）の型付きのイベントから
 //! 牌譜を作るのは [`write`]。
 
-use mj_core::rules::{AnkanVisibility, KanDoraColumnDrawn, Rules, RyukyokuReveal, WallLayout};
+use mj_core::rules::{
+    AnkanVisibility, KanDoraColumnDrawn, Manzu, Rules, RyukyokuReveal, WallLayout,
+};
 use mj_core::tile::Tile;
 use mj_core::wall::{Wall, tile_multiset};
 use serde_json::{Map, Value, json};
@@ -18,7 +20,12 @@ pub mod tsumogiri;
 pub mod view;
 pub mod write;
 
+/// フィーバーのルールでない牌譜の版（天鳳三麻・雀魂三麻。LOG_FORMAT §3.1）
 pub const FORMAT_VERSION: &str = "0.6";
+/// フィーバーのルールの牌譜の版
+pub const FORMAT_VERSION_FEVER: &str = "0.7";
+/// 読める版
+pub const KNOWN_VERSIONS: [&str; 7] = ["0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7"];
 pub const HIDDEN: &str = "?";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +41,59 @@ impl std::error::Error for LogError {}
 
 fn err<T>(msg: impl Into<String>) -> Result<T, LogError> {
     Err(LogError(msg.into()))
+}
+
+/// 牌譜に書く版（LOG_FORMAT §3.1、オーナー 2026-12-16）：0.7 の欄・表記が出るルール（フィーバーの発動の条件・フィ萬とバ萬・虹 7・アリス）だけ 0.7。
+/// ほかは 0.6 のまま（天鳳三麻・雀魂三麻の牌譜は 1 バイトも変わらない）
+pub fn format_version_for(rules: &Rules) -> &'static str {
+    let r = &rules.tiles.rainbow_sevens;
+    let fever = rules.fever.enabled()
+        || rules.tiles.manzu == Manzu::OnesSevensFiBa
+        || r.m > 0
+        || r.p > 0
+        || r.s > 0
+        || rules.alice.enabled;
+    if fever {
+        FORMAT_VERSION_FEVER
+    } else {
+        FORMAT_VERSION
+    }
+}
+
+/// 読める版か、版とルールが合うかを確かめる（LOG_FORMAT §3.1）。知らない版は黙って欄を捨てずに断る
+pub fn check_version(version: &str, rules: &Rules) -> Result<(), LogError> {
+    known_version(version)?;
+    let fever = format_version_for(rules) == FORMAT_VERSION_FEVER;
+    match (fever, version == FORMAT_VERSION_FEVER) {
+        (true, false) => err(format!(
+            "フィーバーのルールの牌譜なのに、版が {version} です。0.7 より前の試しのフィーバーの牌譜は読めません"
+        )),
+        (false, true) => err(format!(
+            "版 {version} はフィーバーのルールの牌譜だけの版です（このルールの牌譜は {FORMAT_VERSION}）"
+        )),
+        _ => Ok(()),
+    }
+}
+
+fn known_version(version: &str) -> Result<(), LogError> {
+    if KNOWN_VERSIONS.contains(&version) {
+        return Ok(());
+    }
+    err(format!(
+        "牌譜の版 {version} は、この版の読み手（{} まで）では読めません",
+        KNOWN_VERSIONS[KNOWN_VERSIONS.len() - 1]
+    ))
+}
+
+/// `game_start` の版とルール。版を先に見る（知らない版はルールのキーも知らないことがあるので、版の文で断る）
+pub(crate) fn start_rules(version: Option<&str>, rules: &Value) -> Result<Rules, LogError> {
+    // 欄のない入力（テストなどが組む途中の列）は、今までどおり 0.6 として読む。フィーバーのルールなら下で断る
+    let version = version.unwrap_or(FORMAT_VERSION);
+    known_version(version)?;
+    let rules: Rules = serde_json::from_value(rules.clone())
+        .map_err(|e| LogError(format!("game_start.rules: {e}")))?;
+    check_version(version, &rules)?;
+    Ok(rules)
 }
 
 /// 区切りに空白を入れない JSON（キー順は入力のまま、非 ASCII はエスケープしない）。
@@ -127,8 +187,7 @@ fn rules_of(events: &[Value]) -> Result<Rules, LogError> {
         .iter()
         .find(|e| e["type"] == "game_start")
         .ok_or_else(|| LogError("no game_start".into()))?;
-    let rules: Rules = serde_json::from_value(gs["rules"].clone())
-        .map_err(|e| LogError(format!("game_start.rules: {e}")))?;
+    let rules = start_rules(gs["format_version"].as_str(), &gs["rules"])?;
     rules
         .validate()
         .map_err(|e| LogError(format!("game_start.rules: {e}")))?;

@@ -84,7 +84,7 @@ fn an_ankan_of_7m_is_won_as_9m() {
             RYANMEN_1P,
         ],
     )
-    .draws("7mR")
+    .draws("7mn")
     .kyoku();
     act(&mut k, 0, "ankan:7m");
     act(&mut k, 1, "ron");

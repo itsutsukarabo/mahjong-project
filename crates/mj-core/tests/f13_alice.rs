@@ -19,7 +19,7 @@ fn ts(s: &str) -> Vec<Tile> {
 }
 
 /// 和了した手牌（手の中の牌・和了牌・暗槓・抜きドラをまとめた列）。虹 7 が 1 枚、抜きドラ 1m・フィ萬（3m）
-const HAND: &str = "5p 5p 6p 7pR 1s 9s E N P 1m 3m 7m";
+const HAND: &str = "5p 5p 6p 7pn 1s 9s E N P 1m Fm 7m";
 
 fn h(judge: Judge, flipped: &str, fi_ba: bool) -> u32 {
     alice::hits(judge, t(flipped), &ts(HAND), fi_ba)
@@ -34,7 +34,7 @@ fn alice_and_tulip_count_by_kind() {
         ("5p", 2, 3),  // 4p 5p 6p → 5p 5p 6p
         ("4p", 0, 2),  // 3p 4p 5p
         ("9p", 0, 0),  // 8p 9p 1p（1 と 9 がつながる）
-        ("8p", 0, 1),  // 7p 8p 9p → 7pR
+        ("8p", 0, 1),  // 7p 8p 9p → 7pn
         ("7pr", 1, 2), // 赤・虹を区別しない（Q-B9）。6p 7p 8p
         ("2s", 0, 1),  // 1s 2s 3s
         ("1s", 1, 2),  // 9s 1s 2s
@@ -44,10 +44,10 @@ fn alice_and_tulip_count_by_kind() {
         ("N", 1, 2),   // 西 北 東
         ("C", 0, 1),   // 發 中 白 → 白
         ("Pp", 1, 1),  // 白ポッチは白と同じ（Q-B9）
-        ("1m", 1, 3),  // 抜きドラも数える。萬子は手の萬子全部（1m・3m・7m）
-        ("5m", 1, 3),  // バ萬：アリスは手のフィ萬・バ萬の両方
-        ("3m", 1, 3),  // フィ萬
-        ("7mR", 1, 3),
+        ("1m", 1, 3),  // 抜きドラも数える。萬子は手の萬子全部（1m・Fm・7m）
+        ("Bm", 1, 3),  // バ萬：アリスは手のフィ萬・バ萬の両方
+        ("Fm", 1, 3),  // フィ萬
+        ("7mn", 1, 3),
     ];
     for (f, a, tu) in table {
         assert_eq!(h(Alice, f, true), a, "alice {f}");
@@ -111,8 +111,8 @@ fn alice_runs_follow_the_mode_and_the_fall_count() {
 #[test]
 fn fall_start_counts_rainbows_in_ankan_and_the_win_tile() {
     let rules = fever();
-    // 手の中の牌 ＋ 和了牌（2s）＋ 暗槓（7pr 7pr 7pr 7pR）
-    let hand = ts("5p 6p 1s 2s 3s 4s 4s E E E 7pr 7pr 7pr 7pR");
+    // 手の中の牌 ＋ 和了牌（2s）＋ 暗槓（7pr 7pr 7pr 7pn）
+    let hand = ts("5p 6p 1s 2s 3s 4s 4s E E E 7pr 7pr 7pr 7pn");
     assert_eq!(alice::fall_start(&rules.alice, &hand), 1);
     let r = alice::run_with(&rules, AliceMode::AliceAlice, &ts("7p 9p 9p"), &hand);
     assert_eq!(
@@ -121,7 +121,7 @@ fn fall_start_counts_rainbows_in_ankan_and_the_win_tile() {
         "7p で 4 ヒット → 外れ（0）→ 外れ（−1）"
     );
     // 和了牌の虹 7 も数える
-    let hand = ts("7sR 7s 7s 1p 2p 3p E E 7pR");
+    let hand = ts("7sn 7s 7s 1p 2p 3p E E 7pn");
     assert_eq!(alice::fall_start(&rules.alice, &hand), 2);
     let zero = fever_with("[alice]\nfall_start = 'zero'");
     assert_eq!(alice::fall_start(&zero.alice, &hand), 0);
@@ -188,7 +188,7 @@ fn alice_row_starts_left_of_the_kan_dora() {
     assert_eq!(layout.pile_len, 59);
     // 位置が分かるよう、上段（pile の奇数の位置）に数の牌を順に置いた山
     let kinds =
-        ts("1p 2p 3p 4p 5p 6p 7p 8p 9p 1s 2s 3s 4s 5s 6s 7s 8s 9s E S W N P F C 1m 3m 5m 7m");
+        ts("1p 2p 3p 4p 5p 6p 7p 8p 9p 1s 2s 3s 4s 5s 6s 7s 8s 9s E S W N P F C 1m Fm Bm 7m");
     let pile: Vec<Tile> = (0..59)
         .map(|i| {
             if i % 2 == 1 {

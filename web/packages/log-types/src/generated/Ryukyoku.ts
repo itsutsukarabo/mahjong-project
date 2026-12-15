@@ -4,4 +4,8 @@ export type Ryukyoku = { reason: string, actor?: number, tenpai: Array<boolean>,
 /**
  * 公開しない席は null
  */
-hands: Array<Array<string> | null>, deltas: Array<number>, scores: Array<number>, };
+hands: Array<Array<string> | null>, deltas: Array<number>, 
+/**
+ * テンパイ賞の点の動き（`deltas` に含まれている）。フィーバーに入った局の流局にだけ、必ずある（v0.7、LOG_FORMAT §4.7）
+ */
+tenpai_bonus?: Array<number>, scores: Array<number>, };

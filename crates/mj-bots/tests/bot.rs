@@ -179,6 +179,7 @@ fn every_draw_reason_is_counted_as_decided() {
             tenpai: vec![true, false, false],
             hands: vec![Vec::new(); 3],
             deltas: vec![0; 3],
+            tenpai_bonus: None,
             scores: vec![0; 3],
         }))];
         let s = kyoku_seat_stats(&ev, 3);

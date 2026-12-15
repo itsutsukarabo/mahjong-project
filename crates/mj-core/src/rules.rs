@@ -248,11 +248,11 @@ pub struct TileRules {
 }
 
 rule_enum! {
-    /// 和了の形に使えない牌にできる牌（段 F1-2。`kita.tiles` と同じく、フィ萬・バ萬は 3m・5m の枠の名前）
+    /// 和了の形に使えない牌にできる牌（段 F1-2。`kita.tiles` と同じく、フィ萬・バ萬は `Fm`・`Bm`）
     DeadTile {
         M1 = "1m" => "1m",
-        M3 = "3m" => "フィ萬（`tiles.manzu = \"ones_sevens_fi_ba\"` の 3m の枠）",
-        M5 = "5m" => "バ萬（`tiles.manzu = \"ones_sevens_fi_ba\"` の 5m の枠）",
+        Fi = "Fm" => "フィ萬（`tiles.manzu = \"ones_sevens_fi_ba\"` の牌）",
+        Ba = "Bm" => "バ萬（`tiles.manzu = \"ones_sevens_fi_ba\"` の牌）",
     }
 }
 
@@ -260,8 +260,8 @@ impl DeadTile {
     pub fn kind(self) -> TileKind {
         let i = match self {
             DeadTile::M1 => 0,
-            DeadTile::M3 => 2,
-            DeadTile::M5 => 4,
+            DeadTile::Fi => 2,
+            DeadTile::Ba => 4,
         };
         TileKind::new(i).expect("kind")
     }
@@ -554,8 +554,8 @@ rule_enum! {
     KitaTile {
         N = "N" => "北",
         M1 = "1m" => "1m",
-        M3 = "3m" => "フィ萬（`tiles.manzu = \"ones_sevens_fi_ba\"` の 3m の枠）",
-        M5 = "5m" => "バ萬（`tiles.manzu = \"ones_sevens_fi_ba\"` の 5m の枠）",
+        Fi = "Fm" => "フィ萬（`tiles.manzu = \"ones_sevens_fi_ba\"` の牌）",
+        Ba = "Bm" => "バ萬（`tiles.manzu = \"ones_sevens_fi_ba\"` の牌）",
     }
 }
 
@@ -563,8 +563,8 @@ impl KitaTile {
     pub fn kind(self) -> TileKind {
         let i = match self {
             KitaTile::M1 => 0,
-            KitaTile::M3 => 2,
-            KitaTile::M5 => 4,
+            KitaTile::Fi => 2,
+            KitaTile::Ba => 4,
             KitaTile::N => 30,
         };
         TileKind::new(i).expect("kind")
@@ -1142,7 +1142,7 @@ impl Rules {
         }
         // 段 F1-2：形に使えない牌・国士無双だけの牌・7 の読み替え
         for x in &t.dead {
-            if matches!(x, DeadTile::M3 | DeadTile::M5) && t.manzu != Manzu::OnesSevensFiBa {
+            if matches!(x, DeadTile::Fi | DeadTile::Ba) && t.manzu != Manzu::OnesSevensFiBa {
                 errs.push(format!(
                     "tiles.dead {} needs tiles.manzu = ones_sevens_fi_ba",
                     x.as_str()
@@ -1272,8 +1272,8 @@ impl Rules {
                 if self.kita.tiles[..i].contains(x) {
                     errs.push(format!("kita.tiles has {} twice", x.as_str()));
                 }
-                // 3m・5m はフィ萬・バ萬の枠だけ（ふつうの 3m・5m は抜きドラにできない）
-                let fi_ba = matches!(x, KitaTile::M3 | KitaTile::M5);
+                // フィ萬・バ萬は、その牌のある山だけ（ふつうの 3m・5m は抜きドラにできない）
+                let fi_ba = matches!(x, KitaTile::Fi | KitaTile::Ba);
                 if fi_ba && t.manzu != Manzu::OnesSevensFiBa {
                     errs.push(format!(
                         "kita.tiles {} needs tiles.manzu = ones_sevens_fi_ba",
@@ -1768,21 +1768,21 @@ mod tests {
             rules_from_table(t)
         };
         let fi_ba = "[tiles]\nmanzu = 'ones_sevens_fi_ba'\nred_fives = { m = 0, p = 1, s = 1 }\n";
-        let r = try_(&format!("{fi_ba}[kita]\ntiles = ['1m', '3m', '5m']")).unwrap();
+        let r = try_(&format!("{fi_ba}[kita]\ntiles = ['1m', 'Fm', 'Bm']")).unwrap();
         let on: Vec<String> = TileKind::all()
             .filter(|&k| r.kita.is_nuki_tile(k))
-            .map(|k| k.to_string())
+            .map(|k| crate::tile::Tile::nuki(k).to_string())
             .collect();
-        assert_eq!(on, ["1m", "3m", "5m"]);
+        assert_eq!(on, ["1m", "Fm", "Bm"]);
         assert!(try_("[kita]\ntiles = ['1m', 'N']").is_ok());
         // 北抜きなしなら使わないので、空でもよい
         assert!(try_("[kita]\nmode = 'none'\ntiles = []").is_ok());
         for o in [
             "[kita]\ntiles = []",
             "[kita]\ntiles = ['N', 'N']",
-            // ふつうの 3m・5m は抜きドラにできない（フィ萬・バ萬の枠だけ）
-            "[kita]\ntiles = ['3m']",
-            "[tiles]\nmanzu = 'all'\n[kita]\ntiles = ['5m']",
+            // フィ萬・バ萬のない山では、`Fm`・`Bm` は抜きドラにできない
+            "[kita]\ntiles = ['Fm']",
+            "[tiles]\nmanzu = 'all'\n[kita]\ntiles = ['Bm']",
         ] {
             assert!(
                 matches!(try_(o).unwrap_err(), RulesError::Invalid(_)),

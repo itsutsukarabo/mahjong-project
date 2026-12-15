@@ -3,7 +3,7 @@
 # 出典の記号（`docs/spec/RULES_SOURCE_FEVER.md`）：FS ＝ オーナー提供の仕様書（2026-12-06）、FA ＝ オーナーの回答（2026-12-06）。
 # Q-* は質問票 `docs/spec/RULES_QUESTIONS_FEVER.md` の答え。値の予定の表は `docs/research/FEVER_RULES_PLAN.md` §2・§11.3。
 # 仕様書に書いていない項目は天鳳三麻と同じ（オーナー確認（2026-12-06）Q-B14）。全項目に値を書く（D-025）。
-# 項目の意味は docs/spec/RULES_CATALOG.md。牌の表記は、フィ萬 ＝ 3m、バ萬 ＝ 5m の枠（FEVER_RULES_PLAN §9）。
+# 項目の意味は docs/spec/RULES_CATALOG.md。牌の表記は、フィ萬 ＝ Fm、バ萬 ＝ Bm の枠（FEVER_RULES_PLAN §9）。
 
 [meta]
 id = "fever-sanma"
@@ -46,12 +46,12 @@ ron_per_hit = 2                          # FS §3（アリスのヒット）
 tsumo_each_per_hit = 2                   # FS §3（アリスのヒット）
 
 [tiles]
-manzu = "ones_sevens_fi_ba"              # FS §1（1m・7m 各 4、フィ萬・バ萬 各 2。フィ萬は 3m、バ萬は 5m の枠）
+manzu = "ones_sevens_fi_ba"              # FS §1（1m・7m 各 4、フィ萬・バ萬 各 2。フィ萬は Fm、バ萬は Bm の枠）
 red_fives = { m = 0, p = 4, s = 4 }      # オーナー確認（2026-12-15）RULES_SOURCE_FEVER §2.1b（5p・5s は全部赤）
 red_sevens = { m = 3, p = 3, s = 3 }     # FS §1
 rainbow_sevens = { m = 1, p = 1, s = 1 } # FS §1
 pocchi = 1                               # FS §1（白のうち 1 枚）
-dead = ["3m", "5m"]                      # FA（フィ萬・バ萬は和了の形に使えない）
+dead = ["Fm", "Bm"]                      # FA（フィ萬・バ萬は和了の形に使えない）
 kokushi_only = ["1m"]                    # FA（1m は国士無双だけ）
 seven_as_nine = ["m"]                    # FS §2（7m は 9m とも読める）、Q-A7 の A
 
@@ -113,7 +113,7 @@ daiminkan_north = false                  # 同上
 ankan_north = false                      # オーナー確認（2026-12-13）D-171（1m 4 枚の暗槓はできない）
 on_haitei = true                         # オーナー確認（2026-12-07）
 discardable = false                      # オーナー確認（2026-12-06）Q-B10
-tiles = ["1m", "3m", "5m"]               # FS §2（1m・フィ萬・バ萬）
+tiles = ["1m", "Fm", "Bm"]               # FS §2（1m・フィ萬・バ萬）
 replacement_draw = "inherit"             # オーナー確認（2026-12-13）D-171
 ron_on_kita_hands = "kokushi_only"       # オーナー確認（2026-12-13）D-171
 
@@ -185,7 +185,7 @@ hits_on_yakuman = true                   # オーナー確認（2026-12-14）Q-A
 
 [fever]
 trigger_sevens = 3                       # FS §6
-trigger_nuki = ["1m", "1m", "3m", "5m"]  # FS §6（1m 2 枚・フィ萬・バ萬）
+trigger_nuki = ["1m", "1m", "Fm", "Bm"]  # FS §6（1m 2 枚・フィ萬・バ萬）
 double_both = true                       # FS §6
 double_two_sevens = true                 # FS §6
 double_all_nuki = true                   # FS §6

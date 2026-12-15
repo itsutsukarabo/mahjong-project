@@ -26,16 +26,16 @@ fn advance(k: &mut Kyoku, seat: u8, left: usize, a: &str) {
     }
 }
 
-/// ツモ山の `at` の牌を 5m にして、それを引いた席が抜いた場面。`hands` の WAIT_W の席が西を待つ
+/// ツモ山の `at` の牌を Bm にして、それを引いた席が抜いた場面。`hands` の WAIT_W の席が西を待つ
 fn pulled_at(rules: Rules, hands: [&str; 3], at: usize, rinshan: &str) -> (Kyoku, u8) {
     let left = pile_len(&rules) - 1 - at;
     let seat = (at % 3) as u8;
     let mut k = Setup::new(rules, hands)
-        .at(at, "5m")
+        .at(at, "Bm")
         .rinshan(rinshan)
         .kyoku();
-    advance(&mut k, seat, left, "kita:5m");
-    act(&mut k, seat, "kita:5m");
+    advance(&mut k, seat, left, "kita:Bm");
+    act(&mut k, seat, "kita:Bm");
     assert_eq!(k.live_remaining(), left, "抜いても海底は動かない");
     (k, seat)
 }
@@ -51,7 +51,7 @@ fn discard_after_pulling_at_haitei_is_houtei() {
             let cases: [(&str, &[&str], &str); 3] = [
                 ("W", &[], "dahai:W:tsumogiri"),
                 ("9p", &[], "dahai:W"),
-                ("3m W", &["kita:3m"], "dahai:W:tsumogiri"),
+                ("Fm W", &["kita:Fm"], "dahai:W:tsumogiri"),
             ];
             for (rinshan, more, discard) in cases {
                 let (mut k, seat) = pulled_at(r.clone(), hands, last, rinshan);
@@ -96,8 +96,8 @@ fn win_on_the_replacement_at_haitei_is_haitei_only() {
     let last = pile_len(&r) - 1;
     for (rinshan, more) in [
         ("W", &[][..]),
-        ("3m W", &["kita:3m"][..]),
-        ("3m 1m W", &["kita:3m", "kita:1m"][..]),
+        ("Fm W", &["kita:Fm"][..]),
+        ("Fm 1m W", &["kita:Fm", "kita:1m"][..]),
     ] {
         let (mut k, seat) = pulled_at(r.clone(), [J1, WAIT_W, J2], last, rinshan);
         for a in more {
@@ -131,12 +131,12 @@ fn haitei_after_a_kan_is_two_tiles_earlier() {
     let start = |hands: [&str; 3], rinshan: &str| {
         let mut k = Setup::new(r.clone(), hands)
             .draws("9p")
-            .at(at, "5m")
+            .at(at, "Bm")
             .rinshan(rinshan)
             .kyoku();
         act(&mut k, 0, "ankan:9p");
-        advance(&mut k, 2, 0, "kita:5m");
-        act(&mut k, 2, "kita:5m");
+        advance(&mut k, 2, 0, "kita:Bm");
+        act(&mut k, 2, "kita:Bm");
         k
     };
     // 嶺上牌の先頭は槓の補充
@@ -176,7 +176,7 @@ fn win_on_the_last_rinshan_tile_follows_the_key() {
         for (rinshan, pulls) in [
             ("W", &[][..]),
             ("1m W", &["kita:1m"][..]),
-            ("1m 3m W", &["kita:1m", "kita:3m"][..]),
+            ("1m Fm W", &["kita:1m", "kita:Fm"][..]),
         ] {
             let mut k = kan_with_two_left(&r, [KAN_9P, REST, WAIT_W], "8s", rinshan);
             for a in pulls {

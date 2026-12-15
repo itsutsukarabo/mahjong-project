@@ -44,6 +44,26 @@ pub struct SeatView {
     pub melds: Vec<Meld>,
     pub kita: Vec<String>,
     pub riichi: bool,
+    /// その席のフィーバー。フィーバーのあるルールの卓には必ずあり、入っていなければ `null`（GAME_UI §10.1.6）。ほかのルールの卓には欄がない
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub fever: Option<Option<SeatFever>>,
+    /// 今その席はツモ切りしかできない（ほかの人のフィーバー中）。フィーバーのあるルールの卓には必ずある
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub tsumogiri_only: Option<bool>,
+}
+
+/// 席のフィーバー（`SeatView.fever`）
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(TS))]
+pub struct SeatFever {
+    /// ダブルフィーバー
+    pub double: bool,
+    /// このフィーバーでの和了の数
+    pub wins: u32,
+    /// このフィーバーでの和了の点（`hora.points`）の合計
+    pub points: i32,
 }
 
 /// 局の結果（和了・流局）
@@ -152,8 +172,8 @@ impl Replay {
             return Err("the first event is not game_start".into());
         };
         let start = start.clone();
-        let rules: Rules =
-            serde_json::from_value(start.rules.clone()).map_err(|e| format!("rules: {e}"))?;
+        let rules = crate::start_rules(Some(&start.format_version), &start.rules)
+            .map_err(|e| e.to_string())?;
         let game_id = first.game_id.clone();
         let mut kyokus: BTreeMap<i32, Vec<LogEvent>> = BTreeMap::new();
         let mut end = None;
@@ -272,6 +292,8 @@ impl Replay {
                     melds: Vec::new(),
                     kita: Vec::new(),
                     riichi: false,
+                    fever: self.rules.fever.enabled().then_some(None),
+                    tsumogiri_only: self.rules.fever.enabled().then_some(false),
                 }
             })
             .collect();
@@ -357,6 +379,17 @@ impl Replay {
                         s.score = *v;
                     }
                     kyotaku = r.kyotaku;
+                    // フィーバーに入った：ほかの席は局の終わりまでツモ切りだけ（LOG_FORMAT §4.7）
+                    if let Some(f) = &r.fever {
+                        for s in seats.iter_mut() {
+                            s.tsumogiri_only = Some(s.seat != r.actor);
+                        }
+                        seats[usize::from(r.actor)].fever = Some(Some(SeatFever {
+                            double: f.double,
+                            wins: 0,
+                            points: 0,
+                        }));
+                    }
                     actor = Some(r.actor);
                 }
                 Body::Chi(c) | Body::Pon(c) | Body::Daiminkan(c) => {
@@ -435,6 +468,10 @@ impl Replay {
                     let s = &mut seats[usize::from(h.actor)];
                     s.hand = h.hand.tehai.clone();
                     sort_tiles(&mut s.hand);
+                    if let Some(Some(f)) = s.fever.as_mut() {
+                        f.wins += 1;
+                        f.points += h.points;
+                    }
                     for (s, v) in seats.iter_mut().zip(&h.scores) {
                         s.score = *v;
                     }

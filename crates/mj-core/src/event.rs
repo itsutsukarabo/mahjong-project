@@ -26,6 +26,8 @@ pub enum Event {
         actor: u8,
         scores: Vec<i32>,
         kyotaku: u32,
+        /// この立直でフィーバーに入ったとき `Some(ダブルか)`（F1-5a。牌譜の `reach_accepted.fever`、LOG_FORMAT §4.7）
+        fever: Option<bool>,
     },
     Chi {
         actor: u8,
@@ -121,6 +123,14 @@ pub struct Hora {
     /// 段 F1-3：アリスでめくった牌（めくった順）。アリスのあるルール（`alice.enabled`）の立直の和了だけ `Some`（めくれる牌がなければ空）。
     /// 牌譜の `hora.alice_flipped`
     pub alice_flipped: Option<Vec<Tile>>,
+    /// アリスの判定の種類・ヒットの合計・1 枚ごとの結果（`alice_flipped` と同じときに `Some`。F1-5a、LOG_FORMAT §4.7）
+    pub alice_mode: Option<crate::rules::AliceMode>,
+    pub alice_hits: Option<u32>,
+    pub alice_steps: Option<Vec<crate::alice::AliceStep>>,
+    /// 実際に引いた牌。白ポッチ・三元牌を `pai` の牌として和了したときだけ（F1-5a）
+    pub drawn: Option<Tile>,
+    /// この和了の後も局が続くか。フィーバーの発動の条件があるルールだけ `Some`（F1-5a）
+    pub continues: Option<bool>,
     /// 包（責任払い）の人
     pub pao: Option<u8>,
     pub deltas: Vec<i32>,
@@ -184,6 +194,8 @@ pub struct Ryukyoku {
     /// 全員の門前の手牌（公開範囲は mj-log の redact が決める）
     pub hands: Vec<Vec<Tile>>,
     pub deltas: Vec<i32>,
+    /// テンパイ賞の点の動き（`deltas` に含む）。フィーバーに入った局だけ `Some`（動きがなければ全員 0。F1-5a、LOG_FORMAT §4.7）
+    pub tenpai_bonus: Option<Vec<i32>>,
     pub scores: Vec<i32>,
 }
 

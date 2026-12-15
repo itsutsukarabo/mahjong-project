@@ -182,6 +182,18 @@ pub struct ReachAccepted {
     pub actor: u8,
     pub scores: Vec<i32>,
     pub kyotaku: u32,
+    /// この立直でフィーバーに入った（v0.7、LOG_FORMAT §4.7）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub fever: Option<FeverStart>,
+}
+
+/// `reach_accepted.fever`（v0.7）
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(TS))]
+pub struct FeverStart {
+    /// ダブルフィーバー
+    pub double: bool,
 }
 
 /// チー・ポン・大明槓
@@ -288,15 +300,45 @@ pub struct Hora {
     pub points: i32,
     pub ura_indicators: Vec<String>,
     /// アリスでめくった牌（めくった順）。アリスのあるルール（`rules.alice.enabled`）の立直の和了にだけ書く（めくれる牌がなければ空の列）。
-    /// 段 F1-3 で足した（形式は 0.6 のまま。LOG_FORMAT §4 のフィーバーの注）
+    /// 段 F1-3 で足した（LOG_FORMAT §4 のフィーバーの注）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub alice_flipped: Option<Vec<String>>,
+    /// アリスの判定：`alice_alice`・`tulip_alice`・`tulip_tulip`（v0.7、LOG_FORMAT §4.7。下の 2 つも `alice_flipped` と同じときにある）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub alice_mode: Option<String>,
+    /// ヒットの合計
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub alice_hits: Option<u32>,
+    /// めくった 1 枚ごとの結果（`alice_flipped` と同じ順・同じ数）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub alice_steps: Option<Vec<AliceStep>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub pao: Option<u8>,
+    /// 実際に引いた牌。白ポッチ・三元牌を `pai` の牌として和了したときだけ（v0.7）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub drawn: Option<String>,
+    /// この和了の後も局が続くか（フィーバー。v0.7、フィーバーのルールの和了には必ずある）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub continues: Option<bool>,
     pub deltas: Vec<i32>,
     pub scores: Vec<i32>,
+}
+
+/// `hora.alice_steps` の 1 枚（v0.7）
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(TS))]
+pub struct AliceStep {
+    /// この 1 枚で足したヒット
+    pub hits: u32,
+    /// この 1 枚で転落カウントが減ったか
+    pub fall: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -310,6 +352,10 @@ pub struct Ryukyoku {
     /// 公開しない席は null
     pub hands: Vec<Option<Vec<String>>>,
     pub deltas: Vec<i32>,
+    /// テンパイ賞の点の動き（`deltas` に含まれている）。フィーバーに入った局の流局にだけ、必ずある（v0.7、LOG_FORMAT §4.7）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub tenpai_bonus: Option<Vec<i32>>,
     pub scores: Vec<i32>,
 }
 

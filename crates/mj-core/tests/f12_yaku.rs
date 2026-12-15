@@ -163,7 +163,7 @@ fn red_and_rainbow_sevens_reach_the_win_from_the_engine() {
     // 局の中の和了：手の赤 7m 2 枚・虹 7m 1 枚がそのまま翻になる（7m の刻子、東の単騎をツモ）
     let mut k = Setup::new(
         fever(),
-        ["7mr 7mr 7mR 1p 2p 3p 4p 5p 6p 2s 3s 4s E", J1, J2],
+        ["7mr 7mr 7mn 1p 2p 3p 4p 5p 6p 2s 3s 4s E", J1, J2],
     )
     .draws("N 9s 9s E")
     .kyoku();
@@ -196,8 +196,8 @@ fn kokushi_wins_with_7m_as_9m_and_1m_only_there() {
     // 1m の刻子・フィ萬・バ萬を使った一般形は和了でない
     for (hand, win) in [
         ("1m 1m 1m 1p 2p 3p 4p 5p 6p 2s 3s 4s E E", "E"),
-        ("3m 3m 1p 2p 3p 4p 5p 6p 2s 3s 4s E E E", "E"),
-        ("5m 5m 5m 1p 2p 3p 4p 5p 6p 2s 3s 4s E E", "E"),
+        ("Fm Fm 1p 2p 3p 4p 5p 6p 2s 3s 4s E E E", "E"),
+        ("Bm Bm Bm 1p 2p 3p 4p 5p 6p 2s 3s 4s E E", "E"),
     ] {
         assert!(Win::new(&r, hand, win).eval().is_none(), "{hand}");
     }

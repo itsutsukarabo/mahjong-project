@@ -17,33 +17,33 @@ use mj_core::yaku::Yaku;
 
 #[test]
 fn hand_keeps_red_sevens_rainbow_and_pocchi() {
-    let h = "7mr 7mR 7pr 7pr 7pR 7sr Pp P E E 2p 3p 4p";
-    let mut k = Setup::new(fever(), [h, J1, J2]).draws("7sR").kyoku();
+    let h = "7mr 7mn 7pr 7pr 7pn 7sr Pp P E E 2p 3p 4p";
+    let mut k = Setup::new(fever(), [h, J1, J2]).draws("7sn").kyoku();
     let mut want = tiles(h);
-    want.push(tiles("7sR")[0]);
+    want.push(tiles("7sn")[0]);
     want.sort();
     assert_eq!(k.concealed(0), want);
     // 印の違う牌は別の打牌
     for a in [
         "dahai:7mr",
-        "dahai:7mR",
+        "dahai:7mn",
         "dahai:7pr",
-        "dahai:7pR",
+        "dahai:7pn",
         "dahai:Pp",
         "dahai:P",
         "dahai:7sr",
-        "dahai:7sR:tsumogiri",
+        "dahai:7sn:tsumogiri",
     ] {
         assert!(has(&k, 0, a), "{a}");
     }
     assert!(!has(&k, 0, "dahai:7m") && !has(&k, 0, "dahai:7p"));
-    act(&mut k, 0, "dahai:7pR");
-    want.retain(|t| *t != tiles("7pR")[0]);
+    act(&mut k, 0, "dahai:7pn");
+    want.retain(|t| *t != tiles("7pn")[0]);
     assert_eq!(k.concealed(0), want, "切った牌だけが減る");
     assert!(
         k.events()
             .iter()
-            .any(|e| matches!(e, Event::Dahai { actor: 0, pai, .. } if pai.to_string() == "7pR"))
+            .any(|e| matches!(e, Event::Dahai { actor: 0, pai, .. } if pai.to_string() == "7pn"))
     );
 }
 
@@ -58,9 +58,9 @@ fn pon_sets_and_kakan_keep_the_variants() {
         .into_iter()
         .filter(|c| c.starts_with("pon"))
         .collect();
-    assert_eq!(pons, ["pon:7pr,7pr", "pon:7pr,7pR"]);
-    act(&mut k, 1, "pon:7pr,7pR");
-    assert_eq!(k.melds(1)[0].tiles, tiles("7pr 7pr 7pR"));
+    assert_eq!(pons, ["pon:7pr,7pr", "pon:7pr,7pn"]);
+    act(&mut k, 1, "pon:7pr,7pn");
+    assert_eq!(k.melds(1)[0].tiles, tiles("7pr 7pr 7pn"));
     act(&mut k, 1, "dahai:1p");
     while !has(&k, 1, "kakan:7pr") {
         auto(&mut k);
@@ -70,7 +70,7 @@ fn pon_sets_and_kakan_keep_the_variants() {
         Event::Kakan { pai, consumed, .. } => Some((*pai, consumed.clone())),
         _ => None,
     });
-    assert_eq!(ev, Some((tiles("7pr")[0], tiles("7pr 7pr 7pR"))));
+    assert_eq!(ev, Some((tiles("7pr")[0], tiles("7pr 7pr 7pn"))));
 }
 
 #[test]
@@ -78,7 +78,7 @@ fn ankan_and_daiminkan_keep_the_variants() {
     // 暗槓：白 3 枚と白ポッチ、7s は 赤 3 と虹
     for (held, drawn, a, want) in [
         ("P P P", "Pp", "ankan:P", "Pp P P P"),
-        ("7sr 7sr 7sR", "7sr", "ankan:7s", "7sr 7sr 7sr 7sR"),
+        ("7sr 7sr 7sn", "7sr", "ankan:7s", "7sr 7sr 7sr 7sn"),
     ] {
         let s0 = format!("{held} E E S 2p 3p 6s 8s 9s W F");
         let j1 = "1p 4p 8p 2s 6s 9s S W 4s F C 3p 1s";
@@ -98,7 +98,7 @@ fn ankan_and_daiminkan_keep_the_variants() {
         .kyoku();
     act(&mut k, 0, "dahai:7pr");
     act(&mut k, 1, "daiminkan");
-    let want = tiles("7pr 7pr 7pR");
+    let want = tiles("7pr 7pr 7pn");
     assert!(
         k.events()
             .iter()
@@ -115,9 +115,9 @@ fn kita_choices(c: Vec<String>) -> Vec<String> {
 
 #[test]
 fn every_nuki_tile_can_be_pulled_and_counts_one_han() {
-    // 1m・フィ萬（3m）・バ萬（5m）を続けて抜き、補充でツモ和了。抜いた牌は 1 枚 1 翻
+    // 1m・フィ萬（Fm）・バ萬（Bm）を続けて抜き、補充でツモ和了。抜いた牌は 1 枚 1 翻
     // （第 1 巡だと天和になりドラが役の一覧に出ないので、2 巡目に抜く）
-    let s0 = "1m 3m 5m 2p 3p 4p 2s 3s 4s 6s 6s 5p 6p";
+    let s0 = "1m Fm Bm 2p 3p 4p 2s 3s 4s 6s 6s 5p 6p";
     let mut k = Setup::new(fever(), [s0, J1, J2])
         .draws("E 9p 9p 8s")
         .rinshan("8s 8s 7pr")
@@ -126,13 +126,13 @@ fn every_nuki_tile_can_be_pulled_and_counts_one_han() {
     assert!(auto_until_seat(&mut k, 0));
     assert_eq!(
         kita_choices(choices(&k, 0)),
-        ["kita:1m", "kita:3m", "kita:5m"],
+        ["kita:1m", "kita:Fm", "kita:Bm"],
         "種類の順。北（kita）は出ない"
     );
-    for t in ["1m", "3m", "5m"] {
+    for t in ["1m", "Fm", "Bm"] {
         assert!(!has(&k, 0, &format!("dahai:{t}")), "{t} は切れない");
     }
-    for a in ["kita:1m", "kita:3m", "kita:5m", "tsumo"] {
+    for a in ["kita:1m", "kita:Fm", "kita:Bm", "tsumo"] {
         act(&mut k, 0, a);
     }
     let pulled: Vec<String> = k
@@ -143,7 +143,7 @@ fn every_nuki_tile_can_be_pulled_and_counts_one_han() {
             _ => None,
         })
         .collect();
-    assert_eq!(pulled, ["1m", "3m", "5m"]);
+    assert_eq!(pulled, ["1m", "Fm", "Bm"]);
     assert_eq!(
         rinshan_draws(&k),
         3,
@@ -154,10 +154,10 @@ fn every_nuki_tile_can_be_pulled_and_counts_one_han() {
 
 #[test]
 fn pulled_tile_shown_by_an_indicator_counts_again_by_its_own_kind() {
-    // ドラ表示 7m → 1m がドラ。抜いた 1m は抜きドラ 1 ＋ ドラ 1。フィ萬の表示（3m）→ フィ萬・バ萬がドラで、抜いた 1m は抜きドラだけ。
+    // ドラ表示 7m → 1m がドラ。抜いた 1m は抜きドラ 1 ＋ ドラ 1。フィ萬の表示（Fm）→ フィ萬・バ萬がドラで、抜いた 1m は抜きドラだけ。
     // 西の表示（北がドラ）では、抜いた 1m を北のドラとして数えない
     let s0 = "1m 2p 3p 4p 2s 3s 4s 6s 6s 5p 6p 8s 8s";
-    for (ind, dora) in [("7mr", 1), ("3m", 0), ("W", 0)] {
+    for (ind, dora) in [("7mr", 1), ("Fm", 0), ("W", 0)] {
         let mut k = Setup::new(fever(), [s0, J1, J2])
             .draws("E 9p 9p 8s")
             .rinshan("7pr")
@@ -175,14 +175,14 @@ fn pulled_tile_shown_by_an_indicator_counts_again_by_its_own_kind() {
 #[test]
 fn human_chooses_the_drawn_tile_or_the_one_in_hand() {
     // 手に 1m、ツモも 1m：人は 2 通り、AI は 1 つ（ツモった牌を抜いたことになる）。D-148 と同じ形
-    let s0 = "1m 5m 3p 4p 2s 3s 4s 6s 6s 5p 6p 8s 8s";
+    let s0 = "1m Bm 3p 4p 2s 3s 4s 6s 6s 5p 6p 8s 8s";
     let start = || Setup::new(fever(), [s0, J1, J2]).draws("1m").kyoku();
     let k = start();
     assert_eq!(
         kita_choices(human_choices(&k, 0)),
-        ["kita:1m", "kita:1m:tsumogiri", "kita:5m"]
+        ["kita:1m", "kita:1m:tsumogiri", "kita:Bm"]
     );
-    assert_eq!(kita_choices(choices(&k, 0)), ["kita:1m", "kita:5m"]);
+    assert_eq!(kita_choices(choices(&k, 0)), ["kita:1m", "kita:Bm"]);
     let tsumogiri = |k: &Kyoku| {
         k.events().iter().find_map(|e| match e {
             Event::Kita { pai, tsumogiri, .. } => Some((pai.to_string(), *tsumogiri)),
@@ -192,7 +192,7 @@ fn human_chooses_the_drawn_tile_or_the_one_in_hand() {
     for (a, pai, want) in [
         ("kita:1m", "1m", false),
         ("kita:1m:tsumogiri", "1m", true),
-        ("kita:5m", "5m", false),
+        ("kita:Bm", "Bm", false),
     ] {
         let mut k = start();
         act_human(&mut k, 0, a);
@@ -223,28 +223,28 @@ fn four_1m_cannot_be_ankan_but_can_be_pulled() {
 fn a_nuki_tile_drawn_after_riichi_is_pulled() {
     // 立直後にバ萬をツモ：切れない（discardable = false）ので、選べる手は抜くだけ＝エンジンが自動で抜く
     let mut k = Setup::new(fever(), [TENPAI, J1, J2])
-        .draws("E 9p 9p 5m")
+        .draws("E 9p 9p Bm")
         .kyoku();
     act(&mut k, 0, "reach:E:tsumogiri");
     auto_until_seat(&mut k, 1);
     while !k
         .events()
         .iter()
-        .any(|e| matches!(e, Event::Tsumo { actor: 0, pai, .. } if pai.to_string() == "5m"))
+        .any(|e| matches!(e, Event::Tsumo { actor: 0, pai, .. } if pai.to_string() == "Bm"))
     {
         auto(&mut k);
     }
     assert!(k.events().iter().any(|e| matches!(
         e,
-        Event::Kita { actor: 0, pai, tsumogiri: true } if pai.to_string() == "5m"
+        Event::Kita { actor: 0, pai, tsumogiri: true } if pai.to_string() == "Bm"
     )));
     // 切れるルールなら選ぶ
     let mut k = Setup::new(fever_with("[kita]\ndiscardable = true"), [TENPAI, J1, J2])
-        .draws("E 9p 9p 5m")
+        .draws("E 9p 9p Bm")
         .kyoku();
     act(&mut k, 0, "reach:E:tsumogiri");
     assert!(auto_until_seat(&mut k, 0));
-    assert_eq!(choices(&k, 0), ["kita:5m", "dahai:5m:tsumogiri"]);
+    assert_eq!(choices(&k, 0), ["kita:Bm", "dahai:Bm:tsumogiri"]);
 }
 
 // ------------------------------------------------------------------ 抜き牌＝空牌
@@ -255,7 +255,7 @@ fn pulling_does_not_break_ippatsu() {
     for (draws, rinshan, pulls) in [
         ("E 1m 9p 7pr", "9s", 1),
         ("E 9p 9p 1m", "7pr", 1),
-        ("E 1m 3m 5m", "9s 9s 7pr", 3),
+        ("E 1m Fm Bm", "9s 9s 7pr", 3),
     ] {
         for (breaks, ippatsu) in [(false, true), (true, false)] {
             let r = fever_with(&format!("[kita]\nbreaks_ippatsu = {breaks}"));
@@ -313,14 +313,14 @@ fn replacement_draw_inherits_the_original_draw() {
         // 例 1：通常のツモで抜き牌 → 抜く → 補充で和了：嶺上開花は付かない
         ("E 9p 9p 1m", "7pr", &["kita:1m"], false),
         // 続けて 2 回抜いても、元の引き（通常のツモ）のまま
-        ("E 9p 9p 1m", "3m 7pr", &["kita:1m", "kita:3m"], false),
+        ("E 9p 9p 1m", "Fm 7pr", &["kita:1m", "kita:Fm"], false),
         // 例 2：槓 → 嶺上牌で抜き牌 → 抜く → 補充で和了：付く
         ("E 9p 9p 8s", "1m 7pr", &["ankan:8s", "kita:1m"], true),
         // 槓の嶺上牌から続けて 2 回抜いても付く
         (
             "E 9p 9p 8s",
-            "1m 5m 7pr",
-            &["ankan:8s", "kita:1m", "kita:5m"],
+            "1m Bm 7pr",
+            &["ankan:8s", "kita:1m", "kita:Bm"],
             true,
         ),
         // 通常のツモで抜く → 補充の牌で槓 → 嶺上牌で和了：槓の嶺上牌なので付く
@@ -357,15 +357,15 @@ fn pulling_at_haitei_then_winning_on_the_replacement_is_haitei() {
         let last = pile_len(&r) - 1;
         assert_eq!((pile_len(&r), last % 3), (59, 1));
         let mut k = Setup::new(r, [J1, TENPAI, J2])
-            .at(last, "5m")
+            .at(last, "Bm")
             .rinshan("7pr")
             .kyoku();
-        while !has(&k, 1, "kita:5m") {
+        while !has(&k, 1, "kita:Bm") {
             auto(&mut k);
             assert!(!k.is_done());
         }
         assert_eq!(k.live_remaining(), 0);
-        act(&mut k, 1, "kita:5m");
+        act(&mut k, 1, "kita:Bm");
         act(&mut k, 1, "tsumo");
         let y = yaku_of(&k);
         assert_eq!(y.contains(&Yaku::Haitei), haitei, "{value} {key}");
@@ -412,14 +412,14 @@ fn first_turn_survives_pulling_for_double_riichi() {
         let r = fever_with(&format!("[kita]\nbreaks_first_turn = {breaks}"));
         // 席 0 が抜いてから切り、席 1 も抜いてから立直
         let mut k = Setup::new(r, [J1, TENPAI, J2])
-            .draws("1m 3m 9p 9p 7pr")
+            .draws("1m Fm 9p 9p 7pr")
             .rinshan("9p E")
             .kyoku();
         act(&mut k, 0, "kita:1m");
-        while !has(&k, 1, "kita:3m") {
+        while !has(&k, 1, "kita:Fm") {
             auto(&mut k);
         }
-        act(&mut k, 1, "kita:3m");
+        act(&mut k, 1, "kita:Fm");
         act(&mut k, 1, "reach:E:tsumogiri");
         while !has(&k, 1, "tsumo") {
             auto(&mut k);

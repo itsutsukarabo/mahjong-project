@@ -1,5 +1,6 @@
 // 生成：cargo test -p mj-log --features ts --test ts_types（MJ_UPDATE_TS=1）。手で書き換えない
 export type { Actor } from "./Actor";
+export type { AliceStep } from "./AliceStep";
 export type { Ankan } from "./Ankan";
 export type { Annotation } from "./Annotation";
 export type { Call } from "./Call";
@@ -8,6 +9,7 @@ export type { Chips } from "./Chips";
 export type { Dahai } from "./Dahai";
 export type { Dora } from "./Dora";
 export type { Engine } from "./Engine";
+export type { FeverStart } from "./FeverStart";
 export type { GameEnd } from "./GameEnd";
 export type { GameStart } from "./GameStart";
 export type { Hora } from "./Hora";
@@ -25,6 +27,7 @@ export type { ReplayMeta } from "./ReplayMeta";
 export type { ResultView } from "./ResultView";
 export type { RiverTile } from "./RiverTile";
 export type { Ryukyoku } from "./Ryukyoku";
+export type { SeatFever } from "./SeatFever";
 export type { SeatView } from "./SeatView";
 export type { Seed } from "./Seed";
 export type { TableView } from "./TableView";

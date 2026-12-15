@@ -6,7 +6,8 @@
 //!
 //! 2026-12-11（段 F1-1a、FEVER_RULES_PLAN §3.1 の案 T1）：種類の中の別の牌の印 [`Variant`]（赤・虹・白ポッチ）。
 //! 赤は 5（赤ドラ）と 7（フィーバーの赤 7）、虹は 7、白ポッチは白だけ。今のルール（天鳳三麻・雀魂三麻）では赤 5 しか出ない。
-//! 表記：赤 7 `7mr`、虹 7 `7mR`、白ポッチ `Pp`。フィ萬・バ萬は萬子の 3m・5m の枠（種類 2・4）に置き、牌譜での表記は段 F1-5 で決める
+//! 表記：赤 7 `7mr`、虹 7 `7mn`、白ポッチ `Pp`。フィ萬 `Fm`・バ萬 `Bm` は萬子の 3m・5m の枠（種類 2・4）に印を付けて置く
+//! （オーナー 2026-12-16、FEVER_RULES_PLAN §16。形の判定は枠の種類のまま、表記だけが 3m・5m と別になる）
 
 use std::fmt;
 use std::str::FromStr;
@@ -91,7 +92,7 @@ impl fmt::Display for TileKind {
     }
 }
 
-/// 種類の中の別の牌の印（段 F1-1a）。並び順は 赤 → 虹 → 白ポッチ → ふつう（同じ種類の中）
+/// 種類の中の別の牌の印（段 F1-1a）。並び順は 赤 → 虹 → 白ポッチ → フィ → バ → ふつう（同じ種類の中）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Variant {
     /// 赤（5 は赤ドラ、7 はフィーバーの赤 7）
@@ -100,6 +101,10 @@ pub enum Variant {
     Rainbow,
     /// 白ポッチ
     Pocchi,
+    /// フィ萬（3m の枠）
+    Fi,
+    /// バ萬（5m の枠）
+    Ba,
     Plain,
 }
 
@@ -122,13 +127,15 @@ impl Tile {
         })
     }
 
-    /// 別の牌の印を付けた牌。赤は 5・7、虹は 7、白ポッチは白だけ
+    /// 別の牌の印を付けた牌。赤は 5・7、虹は 7、白ポッチは白、フィは 3m・バは 5m の枠だけ
     pub fn with_variant(kind: TileKind, variant: Variant) -> Option<Self> {
         let ok = match variant {
             Variant::Plain => true,
             Variant::Red => matches!(kind.num(), Some(5 | 7)),
             Variant::Rainbow => kind.num() == Some(7),
             Variant::Pocchi => kind.index() == 31,
+            Variant::Fi => kind.index() == 2,
+            Variant::Ba => kind.index() == 4,
         };
         ok.then_some(Self { kind, variant })
     }
@@ -138,6 +145,16 @@ impl Tile {
             kind,
             variant: Variant::Plain,
         }
+    }
+
+    /// 抜きドラの牌（`kita.tiles` の種類から）。3m・5m の枠はフィ萬・バ萬だけが抜きドラになれる（`Rules::validate`）
+    pub fn nuki(kind: TileKind) -> Self {
+        let variant = match kind.index() {
+            2 => Variant::Fi,
+            4 => Variant::Ba,
+            _ => Variant::Plain,
+        };
+        Self { kind, variant }
     }
 
     pub fn kind(self) -> TileKind {
@@ -153,7 +170,7 @@ impl Tile {
         self.variant == Variant::Red && self.kind.num() == Some(5)
     }
 
-    /// 正規化した並び順のキー：種類の昇順、同じ種類では 赤 → 虹 → 白ポッチ → ふつう（赤 5 とふつうの 5 の順は今までと同じ）
+    /// 正規化した並び順のキー：種類の昇順、同じ種類では 赤 → 虹 → 白ポッチ → フィ → バ → ふつう（赤 5 とふつうの 5 の順は今までと同じ）
     pub fn sort_key(self) -> (TileKind, Variant) {
         (self.kind, self.variant)
     }
@@ -173,11 +190,15 @@ impl Ord for Tile {
 
 impl fmt::Display for Tile {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.kind)?;
         match self.variant {
-            Variant::Plain => {}
+            Variant::Fi => return f.write_str("Fm"),
+            Variant::Ba => return f.write_str("Bm"),
+            _ => write!(f, "{}", self.kind)?,
+        }
+        match self.variant {
+            Variant::Plain | Variant::Fi | Variant::Ba => {}
             Variant::Red => f.write_str("r")?,
-            Variant::Rainbow => f.write_str("R")?,
+            Variant::Rainbow => f.write_str("n")?,
             Variant::Pocchi => f.write_str("p")?,
         }
         Ok(())
@@ -206,11 +227,16 @@ impl FromStr for Tile {
         if s == "Pp" {
             return Ok(Tile::with_variant(TileKind(31), Variant::Pocchi).expect("pocchi"));
         }
+        match s {
+            "Fm" => return Ok(Tile::nuki(TileKind(2))),
+            "Bm" => return Ok(Tile::nuki(TileKind(4))),
+            _ => {}
+        }
         let b = s.as_bytes();
         let (n, suit, variant) = match b {
             [n, su] => (*n, *su, Variant::Plain),
             [n, su, b'r'] => (*n, *su, Variant::Red),
-            [n, su, b'R'] => (*n, *su, Variant::Rainbow),
+            [n, su, b'n'] => (*n, *su, Variant::Rainbow),
             _ => return Err(err()),
         };
         let suit = match suit {
@@ -267,7 +293,9 @@ mod tests {
 
     #[test]
     fn variant_notation_round_trip() {
-        for s in ["7mr", "7mR", "7pr", "7pR", "7sr", "7sR", "Pp", "5pr"] {
+        for s in [
+            "7mr", "7mn", "7pr", "7pn", "7sr", "7sn", "Pp", "5pr", "Fm", "Bm",
+        ] {
             assert_eq!(s.parse::<Tile>().unwrap().to_string(), s);
         }
         let red7: Tile = "7mr".parse().unwrap();
@@ -280,22 +308,60 @@ mod tests {
     fn variants_only_on_allowed_kinds() {
         assert!(
             "6pr".parse::<Tile>().is_err()
-                && "5pR".parse::<Tile>().is_err()
+                && "5pn".parse::<Tile>().is_err()
                 && "Ep".parse::<Tile>().is_err()
         );
         assert!(Tile::with_variant(TileKind::new(31).unwrap(), Variant::Pocchi).is_some());
         assert!(Tile::with_variant(TileKind::new(32).unwrap(), Variant::Pocchi).is_none());
         // 並び：赤 → 虹 → ふつう（同じ種類の中）
         let r: Tile = "7sr".parse().unwrap();
-        let rb: Tile = "7sR".parse().unwrap();
+        let rb: Tile = "7sn".parse().unwrap();
         let p: Tile = "7s".parse().unwrap();
         assert!(r < rb && rb < p);
+    }
+
+    /// フィ萬・バ萬は 3m・5m の枠（種類は同じ）で、牌としては 3m・5m と別（オーナー 2026-12-16）
+    #[test]
+    fn fi_and_ba_are_marks_on_the_slots_of_3m_and_5m() {
+        for (s, slot) in [("Fm", "3m"), ("Bm", "5m")] {
+            let t: Tile = s.parse().unwrap();
+            let plain: Tile = slot.parse().unwrap();
+            assert_eq!(t.kind(), plain.kind());
+            assert_ne!(t, plain);
+            assert_eq!(Tile::nuki(plain.kind()), t);
+            assert!(!t.is_red());
+        }
+    }
+
+    /// 表記は、大文字・小文字を無視しても全部違う（Windows のファイル名・大文字と小文字を区別しない検索。オーナー 2026-12-16）
+    #[test]
+    fn notations_differ_even_when_case_is_ignored() {
+        use std::collections::HashSet;
+        let all: Vec<String> = TileKind::all()
+            .flat_map(|k| {
+                [
+                    Variant::Red,
+                    Variant::Rainbow,
+                    Variant::Pocchi,
+                    Variant::Fi,
+                    Variant::Ba,
+                    Variant::Plain,
+                ]
+                .into_iter()
+                .filter_map(move |v| Tile::with_variant(k, v))
+            })
+            .map(|t| t.to_string())
+            .collect();
+        assert_eq!(all.len(), 34 + 3 + 6 + 1 + 2);
+        let lower: HashSet<String> = all.iter().map(|s| s.to_lowercase()).collect();
+        assert_eq!(lower.len(), all.len());
     }
 
     #[test]
     fn rejects_invalid_notation() {
         for s in [
-            "0m", "5zr", "6pr", "Er", "x", "", "10m", "5m ", "5pR", "6sR", "Fp", "Pr",
+            "0m", "5zr", "6pr", "Er", "x", "", "10m", "5m ", "5pn", "6sn", "Fp", "Pr", "7mR", "fm",
+            "FM", "Fs", "Bp", "Fmr",
         ] {
             assert!(s.parse::<Tile>().is_err(), "{s}");
         }

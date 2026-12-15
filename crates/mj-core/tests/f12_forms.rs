@@ -166,7 +166,7 @@ fn the_rule_path_gives_the_old_answers_on_hands_without_the_new_tiles() {
     // 今の関数を呼ばない側（ルール版の計算）が、新しい決まりの効かない手で今と同じ答えになること。
     // 天鳳三麻の牌だけの手で、天鳳三麻に出てこない 3m を「形に使えない牌」にしたルールで比べる
     let mut r = presets::tenhou_sanma();
-    r.tiles.dead = vec![DeadTile::M3];
+    r.tiles.dead = vec![DeadTile::Fi];
     let f = Forms::of(&r);
     assert!(!f.is_plain());
     let kinds: Vec<usize> = (0..NUM_KINDS)
@@ -385,8 +385,8 @@ fn the_engine_uses_the_forms_for_riichi() {
         let k = Setup::new(fever(), [hand, J1, J2]).draws("S").kyoku();
         choices(&k, 0).iter().any(|a| a.starts_with("reach:S"))
     };
-    assert!(riichi_on("7mr 7mr 7mR 1p 2p 3p 4p 5p 6p 2s 3s 4s E"));
-    assert!(!riichi_on("5m 7mr 1p 2p 3p 4p 5p 6p 2s 3s 4s E E"));
+    assert!(riichi_on("7mr 7mr 7mn 1p 2p 3p 4p 5p 6p 2s 3s 4s E"));
+    assert!(!riichi_on("Bm 7mr 1p 2p 3p 4p 5p 6p 2s 3s 4s E E"));
     // 7m を 9m と読んだ 2 つの対子（七対子の 6 組 ＋ 東の単騎）
-    assert!(riichi_on("7mr 7mr 7mr 7mR 1p 1p 3p 3p 5s 5s W W E"));
+    assert!(riichi_on("7mr 7mr 7mr 7mn 1p 1p 3p 3p 5s 5s W W E"));
 }

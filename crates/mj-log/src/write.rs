@@ -2,7 +2,7 @@
 //!
 //! フィールドは `docs/spec/LOG_FORMAT.md` §4 のとおり。整形はここだけで行い、コアには置かない（CLAUDE.md 原則5）。
 
-use crate::{FORMAT_VERSION, wall_commit};
+use crate::{format_version_for, wall_commit};
 use mj_core::event::{Event, Hora, MeldView};
 use mj_core::game::{Game, WallSource};
 use mj_core::tile::Tile;
@@ -80,8 +80,27 @@ fn hora_json(h: &Hora) -> Value {
     if let Some(f) = &h.alice_flipped {
         o["alice_flipped"] = tiles(f);
     }
+    // F1-5a：フィーバーの欄（LOG_FORMAT §4.7）。どれもフィーバーのルールの牌譜にだけ出る
+    if let Some(m) = h.alice_mode {
+        o["alice_mode"] = json!(m.as_str());
+    }
+    if let Some(n) = h.alice_hits {
+        o["alice_hits"] = json!(n);
+    }
+    if let Some(s) = &h.alice_steps {
+        o["alice_steps"] = s
+            .iter()
+            .map(|s| json!({"hits": s.hits, "fall": s.fall}))
+            .collect();
+    }
     if let Some(p) = h.pao {
         o["pao"] = json!(p);
+    }
+    if let Some(t) = h.drawn {
+        o["drawn"] = json!(t.to_string());
+    }
+    if let Some(c) = h.continues {
+        o["continues"] = json!(c);
     }
     o["deltas"] = json!(h.deltas);
     o["scores"] = json!(h.scores);
@@ -131,8 +150,13 @@ pub fn event_body(e: &Event) -> Value {
             actor,
             scores,
             kyotaku,
+            fever,
         } => {
-            json!({"type": "reach_accepted", "actor": actor, "scores": scores, "kyotaku": kyotaku})
+            let mut o = json!({"type": "reach_accepted", "actor": actor, "scores": scores, "kyotaku": kyotaku});
+            if let Some(double) = fever {
+                o["fever"] = json!({"double": double});
+            }
+            o
         }
         Event::Chi {
             actor,
@@ -199,6 +223,9 @@ pub fn event_body(e: &Event) -> Value {
             o["tenpai"] = json!(r.tenpai);
             o["hands"] = Value::Array(r.hands.iter().map(|h| tiles(h)).collect());
             o["deltas"] = json!(r.deltas);
+            if let Some(b) = &r.tenpai_bonus {
+                o["tenpai_bonus"] = json!(b);
+            }
             o["scores"] = json!(r.scores);
             o
         }
@@ -248,7 +275,7 @@ pub fn game_log(
         -1,
         0,
         json!({
-            "type": "game_start", "format_version": FORMAT_VERSION, "visibility": "full",
+            "type": "game_start", "format_version": format_version_for(game.rules()), "visibility": "full",
             "engine": {"name": "mj-core", "version": meta.engine_version, "git": meta.engine_git},
             "rules": rules_json(game.rules()),
             "seed": seed, "players": players,

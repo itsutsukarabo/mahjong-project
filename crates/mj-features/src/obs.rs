@@ -162,6 +162,7 @@ pub fn seat_view(rules: &Rules, events: &[Event], seat: u8) -> Vec<ViewEvent> {
                 actor,
                 scores,
                 kyotaku,
+                ..
             } => ViewEvent::ReachAccepted {
                 actor: *actor,
                 scores: scores.clone(),

@@ -34,11 +34,11 @@ fn kyoku_end(k: &Kyoku) -> &KyokuEnd {
 /// フィーバーの牌の局：席2 は么九牌（7m を 1 枚含む）だけをツモ切りし、席0・席1 は中張牌をツモ切り。
 /// 山 59 枚を全部決める（抜きドラの牌は全部手牌に置き、ツモに出さない）。だれも鳴かず、和了らない（既定の行動）
 fn fever_nagashi(rules: Rules) -> Kyoku {
-    let s0 = "1m 1m 3m 5m 1p 9p 1s 9s E S W N F";
-    let s1 = "1m 1m 3m 5m 1p 9p 1s 9s E S W N C";
-    let s2 = "F F C C P P P 7mr 7mr 7mR 2p 3p 4p";
+    let s0 = "1m 1m Fm Bm 1p 9p 1s 9s E S W N F";
+    let s1 = "1m 1m Fm Bm 1p 9p 1s 9s E S W N C";
+    let s2 = "F F C C P P P 7mr 7mr 7mn 2p 3p 4p";
     let yao = "1p 9p 1s 9s E S W N F C 1p 9p 1s 9s E S W 7mr N";
-    let simple = "2p 2p 3p 3p 3p 4p 4p 4p 5p 5p 5p 5p 6p 6p 6p 6p 7pr 7pr 7pr 7pR 8p 8p 8p 8p \
+    let simple = "2p 2p 3p 3p 3p 4p 4p 4p 5p 5p 5p 5p 6p 6p 6p 6p 7pr 7pr 7pr 7pn 8p 8p 8p 8p \
                   2s 2s 2s 2s 3s 3s 3s 3s 4s 4s 4s 4s 5s 5s 5s 5s";
     let (mut y, mut s) = (yao.split(' '), simple.split_whitespace());
     let draws: Vec<&str> = (0..pile_len(&rules))
