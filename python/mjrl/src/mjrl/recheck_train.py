@@ -779,8 +779,9 @@ def move_kl(lp0: torch.Tensor, lp1: torch.Tensor) -> float:
     return float((lp0.exp() * (lp0 - lp1)).nan_to_num(0.0, 0.0, 0.0).sum(-1).mean())
 
 
-def recheck_loss(model, rt: dict, bf16: bool) -> torch.Tensor:
-    """Σ w KL(π_target ‖ π_θ) ／ Σ w（split_batch の部分なら、分母は全部の重みの和 ／ 部分の数）"""
+def recheck_loss(model, rt: dict, bf16: bool, branch: bool = True) -> torch.Tensor:
+    """Σ w KL(π_target ‖ π_θ) ／ Σ w（split_batch の部分なら、分母は全部の重みの和 ／ 部分の数）。
+    branch なら（今まで）枝分かれの結果で予測の頭を学ぶ項も足す。predict_loss.branch_per_update の形では False で呼び、その項は branch_update_loss で別に学ぶ"""
     from .rollout import forward
 
     out = forward(model, rt["t"], bf16, critic=False)
@@ -796,9 +797,26 @@ def recheck_loss(model, rt: dict, bf16: bool) -> torch.Tensor:
     else:
         kl = kl_of(center_now(logp, rt["shift"]) if "shift" in rt else rt["target"])
         loss = (w * kl).sum() / rt.get("weight_sum", w.sum())
-    share = rt.get("cand_share", 1.0)
-    if out.pred is not None and out.pred.get("v2") and len(rt.get("cand_rows", [])):
-        # D-151：同じく、案 1 の組み立てた和了する人・点数の移動で（入力は止めてあるので幹と段 A には流れない）
+    if branch and out.pred is not None and len(rt.get("cand_rows", [])):
+        loss = loss + model.predict_branch_coef * rt.get("cand_share", 1.0) * branch_loss(model, out, rt)
+    return loss
+
+
+def branch_update_loss(model, rt: dict, bf16: bool) -> torch.Tensor | None:
+    """predict_loss.branch_per_update（2026-12-15）：判断の全部 rt の、枝分かれの結果の損失（重みなしの平均）。予測の頭か候補がなければ None"""
+    from .rollout import forward
+
+    if not len(rt.get("cand_rows", [])):
+        return None
+    out = forward(model, rt["t"], bf16, critic=False)
+    return None if out.pred is None else branch_loss(model, out, rt)
+
+
+def branch_loss(model, out, rt: dict) -> torch.Tensor:
+    """D-100：枝分かれの候補ごとの結果（選ばなかった候補を含む）で、段 B の和了する人（繰り返しごと）と点数の移動（繰り返しの平均）を学ぶ損失。
+    候補の平均で、重みも係数も掛けない。入力は止めてあるので幹と段 A には流れない（D-116）"""
+    if out.pred.get("v2"):
+        # D-151：案 1 の組み立てた和了する人・点数の移動で
         import torch.nn.functional as F
 
         p2 = model.predict2
@@ -807,18 +825,14 @@ def recheck_loss(model, rt: dict, bf16: bool) -> torch.Tensor:
         reps = rt["cand_winner"].shape[1]
         lw = -torch.log(b["winner_prob"].repeat_interleave(reps, 0).gather(1, rt["cand_winner"].reshape(-1, 1)).clamp(min=1e-12)).mean()
         ld = F.mse_loss(b["delta"], rt["cand_deltas"].float().mean(1) / 10000.0)
-        return loss + model.predict_branch_coef * share * (lw + ld)
-    if out.pred is not None and len(rt.get("cand_rows", [])):
-        # D-100：枝分かれの候補ごとの結果で、段 B の和了する人と点数の移動を学ぶ（繰り返しの平均。選ばなかった候補を含む）
-        import torch.nn.functional as F
+        return lw + ld
+    import torch.nn.functional as F
 
-        p = model.predict
-        a = p.stage_a(model, out.pred["h"]) if "h" in out.pred else out.pred["a"]
-        b = p.stage_b(out.pred["h"], a, rt["t"]["cand_x"], rt["cand_rows"], rt["cand_acts"])
-        n = p.n
-        reps = rt["cand_winner"].shape[1]
-        lw = F.cross_entropy(b["winner"].repeat_interleave(reps, 0), rt["cand_winner"].reshape(-1))
-        dl = rt["cand_deltas"].float().mean(1)
-        ld = F.mse_loss(b["delta"], dl / 10000.0)
-        loss = loss + model.predict_branch_coef * share * (lw + ld)
-    return loss
+    p = model.predict
+    a = p.stage_a(model, out.pred["h"]) if "h" in out.pred else out.pred["a"]
+    b = p.stage_b(out.pred["h"], a, rt["t"]["cand_x"], rt["cand_rows"], rt["cand_acts"])
+    reps = rt["cand_winner"].shape[1]
+    lw = F.cross_entropy(b["winner"].repeat_interleave(reps, 0), rt["cand_winner"].reshape(-1))
+    dl = rt["cand_deltas"].float().mean(1)
+    ld = F.mse_loss(b["delta"], dl / 10000.0)
+    return lw + ld

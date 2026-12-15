@@ -129,3 +129,19 @@ def test_s3d2c_differs_from_s3d1_only_inside_recheck():
     assert "仮" not in (CONFIGS / "s3d2c.toml").read_text(encoding="utf-8"), "coef はもう仮ではない"
     r = load(CONFIGS / "s3d1.toml").recheck
     assert (r.target_center, r.target_floor_t) == ("old", False), "本 1 は今までの形のまま"
+
+
+def test_s3d2d_is_s3d2c_with_the_branch_term_fixed_and_differs_from_s3d1_only_inside_recheck_and_that_term():
+    """s3d2c を u0 からやり直す形（§11.5、オーナー 2026-12-15）：枝分かれの結果で予測の頭を学ぶ項の 1 更新の合計を、本 1 と同じ 0.05 に固定する"""
+    d = diff("s3d2c", "s3d2d")
+    assert d.pop("name") == ("s3d2c", "s3d2d")
+    d.pop("purpose")
+    assert d == {"predict_loss.branch_per_update": (None, 0.05)}
+    d = diff("s3d1", "s3d2d")
+    d.pop("name"), d.pop("purpose")
+    assert d.pop("predict_loss.branch_per_update") == (None, 0.05)
+    assert all(k.startswith("recheck.") for k in d), sorted(k for k in d if not k.startswith("recheck."))
+    a, b = load(CONFIGS / "s3d1.toml"), load(CONFIGS / "s3d2d.toml")
+    # 本 1 の 1 更新の合計：recheck の係数 × 枝分かれの重み × 1 回（spread でないので、最初のミニバッチだけ。エポックは 1）
+    assert not a.recheck.spread and a.ppo.epochs == 1 and a.predict_loss.branch_per_update == 0.0
+    assert a.recheck.coef * a.predict_loss.branch == pytest.approx(b.predict_loss.branch_per_update)

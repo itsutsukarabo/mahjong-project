@@ -126,6 +126,11 @@ class PredictLossCfg:
     delta: float = 0.1
     # 選ばなかった候補（D-099 の枝分かれの結果）の重み
     branch: float = 0.1
+    # 2026-12-15（オーナー、STAGE3_PLAN §11.5）：枝分かれの結果で学ぶ項（winner ＋ delta）の、1 更新の重みの合計。0 より大きければ、recheck の強さの設定
+    # （coef・spread・rows_per_minibatch・strength・weight_once・grad_cap）から切り離し、持っておく判断の全部の平均に この値 を掛けて、1 更新に 1 回だけ
+    # （最初のエポックの最初のミニバッチ）学ぶ。このとき branch は使わない。0 なら今まで（recheck の損失の中で branch を掛け、recheck.coef と
+    # 使い回しの回数もそのまま掛かる：1 更新の合計は s3d1 0.05・s3d2 4.2・s3d2c 21.0 になり、s3d2・s3d2c で delta の頭が壊れた）
+    branch_per_update: float = 0.0
     # D-116：結果の予測は、ためた終わった対局から何ミニバッチごとに学ぶか
     outcome_every: int = 8
     # D-116：ためる更新の数と、1回の更新でためる行の数の上限

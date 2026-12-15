@@ -161,6 +161,8 @@ def update(
     skipped = 0
     count = 0
     stopped_epoch = p.epochs
+    # 1 更新の重みの合計（係数 × 使った回数）の記録：枝分かれの結果の項と、頭の本来の delta の損失（ためた対局、D-116）。STAGE3_PLAN §11.5
+    branch_sum = outcome_sum = 0.0
     # D-117：学ぶ前の損失（この更新で初めて見る行）。結果の予測はこの回にためた行（pred_new）で
     heads_pre = _heads_check(model, rows, idx_all, ret_t, pred_new, num_players, p, update_idx) if p.heads_check_rows else {}
     # §11.5 の (A) の (c)（recheck.log_move_kl）：この更新で、recheck の判断の行と PPO の行の方策がどれだけ動いたか（学ぶ前と後の KL）を記録する
@@ -188,6 +190,8 @@ def update(
             if rc_parts is None:
                 rc_parts = [take_batch(recheck, torch.arange(len(recheck["weight"])), 1.0)] + [None] * (len(mbs) - 1)
             rc_parts = once_scale(rc_parts, recheck, p.epochs)
+        # predict_loss.branch_per_update（2026-12-15）：枝分かれの結果の項は recheck の損失から外し、1 更新に 1 回だけ決まった重みで学ぶ
+        branch_own = cfg.predict_loss.branch_per_update
         for mbi, mb in enumerate(mbs):
             t = {k: v[mb] for k, v in rows.t.items()}
             out = forward(model, t, p.bf16)
@@ -260,6 +264,7 @@ def update(
                 gshare = grad_norms(terms, trunk)
                 gshare_a = grad_norms(terms, shared_a) if shared_a else {}
             loss.backward()
+            out_has_pred = out.pred is not None
             del out, logp_all, probs
             extra = []
             if pick is not None:
@@ -273,6 +278,7 @@ def update(
                 else:
                     po = predict_losses(oe.pred, sub, num_players, keys=("winner", "delta"))
                 pl.update(po)
+                outcome_sum += cfg.predict_loss.delta if "delta" in po else 0.0
                 extra.append({f"predict_{k}": getattr(cfg.predict_loss, k) * v for k, v in po.items()})
             # D-099：抜き取り再検証の目標（エポックごとに最初のミニバッチで1回。完了した判断は1回の更新で数十）。D-170：spread なら分けたもの
             rl = rc_scale = None
@@ -280,8 +286,18 @@ def update(
             if rc_mb is not None:
                 from .recheck_train import recheck_loss
 
-                rl = recheck_loss(model, rc_mb, p.bf16)
+                # 設定がないときの呼び方は今までのまま
+                rl = recheck_loss(model, rc_mb, p.bf16, branch=False) if branch_own > 0 else recheck_loss(model, rc_mb, p.bf16)
                 extra.append({"recheck": cfg.recheck.coef * rl})
+                if branch_own <= 0 and out_has_pred and len(rc_mb.get("cand_rows", [])):
+                    branch_sum += cfg.recheck.coef * model.predict_branch_coef * rc_mb.get("cand_share", 1.0)
+            if branch_own > 0 and recheck is not None and epoch == 0 and mbi == 0:
+                from .recheck_train import branch_update_loss
+
+                bl = branch_update_loss(model, recheck, p.bf16)
+                if bl is not None:
+                    extra.append({"predict_branch": branch_own * bl})
+                    branch_sum += branch_own
             bad = False
             for ex in extra:
                 el = sum(ex.values())
@@ -408,7 +424,8 @@ def update(
 
         heads_post = _heads_check(model, rows, idx_all, ret_t, pred_new, num_players, p, update_idx)
         out |= flat("fresh", heads_pre) | flat("post", heads_post)
-    out |= {"nonfinite_skipped": skipped, "lr": lr, "ent_coef": ent_coef, "epochs_run": stopped_epoch, "minibatches": count, "train_rows": len(idx_all), "grad_share_minibatches": gcount}
+    out |= {"nonfinite_skipped": skipped, "lr": lr, "ent_coef": ent_coef, "epochs_run": stopped_epoch, "minibatches": count, "train_rows": len(idx_all), "grad_share_minibatches": gcount,
+            "branch_weight_sum": branch_sum, "outcome_delta_weight_sum": outcome_sum}
     if move is not None:
         from .recheck_train import move_kl, policy_logp
 
