@@ -1,0 +1,9 @@
+# サーバーの秘密と、サーバーの上でだけ作るもの（GAME_UI §10.2.2b の 6）。リポジトリは公開なので、本物はここに入れない
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+secrets/
+data/

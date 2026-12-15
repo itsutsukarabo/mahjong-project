@@ -1,0 +1,42 @@
+// サーバーの設定（GAME_UI §10.2.11）。値は環境変数か、このフォルダの .env（.gitignore に入っている。例は .env.example）から読む。
+// 秘密（部屋を作る合言葉・TLS の秘密鍵の道）はリポジトリに入れない。手元（127.0.0.1）の外で待ち受けるのに合言葉がなければ起動しない
+import { existsSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+export interface ServerConfig {
+  host: string;
+  port: number;
+  /** 部屋を作れる合言葉（空なら誰でも作れる：手元だけ） */
+  hostPassword: string;
+  roomIdleMs: number;
+  tls: { cert: string; key: string } | null;
+}
+
+/** .env の KEY=VALUE（# の行と空の行は飛ばす。値の前後の引用符は外す） */
+export function parseEnvFile(text: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const line of text.split(/\r?\n/)) {
+    const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/);
+    if (!m || line.trimStart().startsWith("#")) continue;
+    out[m[1]!] = m[2]!.replace(/^(["'])(.*)\1$/, "$2");
+  }
+  return out;
+}
+
+const LOOPBACK = new Set(["127.0.0.1", "::1", "localhost"]);
+
+export function loadConfig(env: Record<string, string | undefined> = process.env, envFile: string | null = fileURLToPath(new URL("../.env", import.meta.url))): ServerConfig {
+  const file = envFile && existsSync(envFile) ? parseEnvFile(readFileSync(envFile, "utf8")) : {};
+  // 環境変数が先（サーバーの上で .env を置かずに渡せる）
+  const get = (k: string) => env[k] ?? file[k] ?? "";
+  const host = get("MJ_GS_HOST") || "127.0.0.1";
+  const port = Number(get("MJ_GS_PORT") || 8800);
+  if (!Number.isInteger(port) || port <= 0 || port > 65535) throw new Error(`MJ_GS_PORT ${get("MJ_GS_PORT")} is not a port`);
+  const hostPassword = get("MJ_GS_HOST_PASSWORD");
+  if (!LOOPBACK.has(host) && hostPassword.length < 16) throw new Error(`MJ_GS_HOST is ${host} (not this PC only): set MJ_GS_HOST_PASSWORD (16 characters or more) so that only the host can create rooms`);
+  const idle = Number(get("MJ_GS_ROOM_IDLE_MIN") || 30);
+  const cert = get("MJ_GS_TLS_CERT");
+  const key = get("MJ_GS_TLS_KEY");
+  if (Boolean(cert) !== Boolean(key)) throw new Error("MJ_GS_TLS_CERT and MJ_GS_TLS_KEY go together");
+  return { host, port, hostPassword, roomIdleMs: idle * 60_000, tls: cert ? { cert, key } : null };
+}

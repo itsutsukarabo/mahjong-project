@@ -1325,7 +1325,7 @@ interface Anchors {
 - 学習の PC とは切り離す（B-2）：サーバーに学習のフォルダ・`runs/`・exports を写さない。モデルは配る写し（`public/models` と同じもの）だけ
 
 #### 10.2.2c サーバーで動かすものの見積もり（O1 の前、2026-12-15。貸しサーバーの大きさ 1 GB／2 GB を決めるため）
-**手元の PC で測った値**（Windows 11・AMD Ryzen 9 9900X・Node v24.18.0。台本は対戦のセッションの一時フォルダの `bench.mjs`〔O1 の準備で `web/apps/game-server` に入れる〕：1 つの Node の中で `GameSession`〔mj-wasm、`web/packages/engine/pkg`〕を卓の数だけ同時に回す。人の席も RuleBot〔rebuild.ts の `asHuman` と同じ〕、相手の席のうち 0〜2 個を学習したモデル〔onnxruntime-web 1.31.1 の WASM・1 スレッド、画面の Worker と同じ。同じモデルは 1 つの InferenceSession を卓・席どうしで使い回す〕。待ち時間〔考える間・牌の動き〕は入れず、CPU を使い切る形。メモリは `gc` の後の `process.memoryUsage()`。RSS は Windows の値）
+**手元の PC で測った値**（Windows 11・AMD Ryzen 9 9900X・Node v24.18.0。台本は `web/apps/game-server/bench/bench.mjs`〔2026-12-15 に一時フォルダから入れた。Linux での測り方は §10.2.11〕：1 つの Node の中で `GameSession`〔mj-wasm、`web/packages/engine/pkg`〕を卓の数だけ同時に回す。人の席も RuleBot〔rebuild.ts の `asHuman` と同じ〕、相手の席のうち 0〜2 個を学習したモデル〔onnxruntime-web 1.31.1 の WASM・1 スレッド、画面の Worker と同じ。同じモデルは 1 つの InferenceSession を卓・席どうしで使い回す〕。待ち時間〔考える間・牌の動き〕は入れず、CPU を使い切る形。メモリは `gc` の後の `process.memoryUsage()`。RSS は Windows の値）
 
 | 形 | Node だけ | mj-wasm を読んだ後 | モデルを読んだ後 | 全部の卓が対局の途中（10 判断目） | 終わり（一番高い所） | CPU |
 |---|---|---|---|---|---|---|
@@ -1394,6 +1394,39 @@ interface Anchors {
 | O2 | 再接続（S2）：席の鍵で戻る、行の送り直し、「切断中」の札、続けて時間切れなら代わり | 回線が切れても戻れる |
 | O3 | 不具合の集め方（同意を聞く）、サーバーの牌譜を主が落とせる、置く所の本番（TLS） | 変な手を知らせる |
 | O4 | (A) の後：フィーバーのルールをオンラインで | フィーバーを人どうしで |
+
+#### 10.2.11 O1 の準備（2026-12-15、オーナーの決定：(B) を先に）
+**作ったもの**（`web/apps/game-server`、`@mj/game-server`。起動は `node src/main.ts`、設定は環境変数か `.env`）
+| ファイル | 中身 |
+|---|---|
+| `src/secrets.ts` | 招待の符号：`randomBytes` から Crockford の base32（0・O・1・I・L・U を避ける 32 字）で 16 字 = 80 ビット。打ち間違い（小文字・ハイフン・空白・O と 0・I/L と 1）は直す。席の鍵：32 バイト = 256 ビット（base64url 43 字）。**サーバーは鍵の sha256 だけを持ち**、比べるのは `timingSafeEqual` |
+| `src/rooms.ts` | 部屋の帳面：主が席の形（人・AI、3 席、人は 1 つ以上）と対局の形を決めて作り、主は最初の人の席に座る。入る人は招待の符号と名前（1〜16 字、制御文字・書式の字〔向きを変える字など〕は拒む）。席の一覧（ほかの人に送るもの）は名前・人か AI か・つながっているかだけ。部屋の数の上限（50）、誰も触らない部屋は 30 分で消す |
+| `src/messages.ts` | 画面 → サーバーの中身の確かめ：4096 バイトまで、JSON、決めた 6 種類（`hello`・`create`・`join`・`resume`・`act`・`next_kyoku`）と、その欄だけ（**知らない欄があれば拒む。画面が言う席の番号の欄はない**）。`selfplay`・`rebuild`・`verify_model` などは受けない（§9.24）。`checkAct`：その席に今判断があるか（番の違い）・判断の番号が今のものか・選択肢にあるか。受け口ごとの数の上限（1 秒に 20、ためて 40） |
+| `src/hub.ts` | 受け口 1 本ごとの扱い（WebSocket から切り離してあり、テストは送り先を渡すだけ）：`hello` の版（`ONLINE_PROTOCOL` = 12）が合うまで何も受けず、違えば `error`（`fatal`）を送って切る。席は `create`・`join` で渡した鍵で決めて受け口に結び付け、後の `act` などの鍵が結び付けた席のものでなければ「not your seat」（**ほかの席の鍵か、でたらめかは言い分けない**）。部屋を作る合言葉（あれば sha256 で比べる）。続けて 20 回拒んだら切る |
+| `src/config.ts`・`.env.example`・`.gitignore` | 設定：`MJ_GS_HOST`（既定 127.0.0.1）・`MJ_GS_PORT`（既定 8800）・`MJ_GS_HOST_PASSWORD`・`MJ_GS_ROOM_IDLE_MIN`・`MJ_GS_TLS_CERT`・`MJ_GS_TLS_KEY`。**この PC の外で待ち受けるのに 16 字以上の合言葉がなければ起動しない**。`.gitignore`（このフォルダ）：`.env`・`.env.*`（`.env.example` は除く）・`*.pem`・`*.key`・`*.crt`・`secrets/`・`data/` |
+| `src/main.ts` | `node:http` ＋ `ws`（8.18.3、配信のサーバーと同じ版）：`/health` と `/ws`。ws の受け口でも 4096 バイトの上限を掛ける（超えると 1009 で切れる） |
+| `bench/bench.mjs` | §10.2.2c の見積もりの台本（一時フォルダから入れた。道はこのファイルの場所から求める） |
+
+**テスト**（`tests/*.test.ts`、vitest 32 本）：秘密（長さ・字・2000 個重ならない・字の偏りがない・打ち間違いを直す・鍵は sha256 で、形の違う鍵も合わない）、部屋（席の決まり方・満席・始まった後・名前・消える・上限・**部屋の中身に席の鍵がない**）、中身（6 種類の形・手元だけの種類と知らない種類〔`__proto__` なども〕を拒む・**席の番号の欄を拒む**・型・大きさ）、`checkAct`（番の違い・前と先の判断の番号・選択肢にない）、受け口（版・`hello` の前・**ほかの席の鍵とでたらめな鍵が同じ言葉で拒まれる**・**主と友人の受け口が受けたものに相手の鍵がない**・切れたら「つながっていない」がほかの人に届く・合言葉・拒み続けると切る・数の上限）、秘密を git に入れない作り（`.gitignore` の行・`.env.example` が `loadConfig` の読む名前を全部持ち、秘密の値は空・git がこのフォルダで `.env`・鍵・証明書を追っていない）。手元で確かめた：起動して 2 つの受け口でつなぎ、部屋を作る・小文字の符号で入る・相手の鍵の `act` が拒まれる・5000 バイトで 1009 で切れる・`/health` が 200（ポート 14193、起動した PID を記録して止めた）。
+
+**O1 の 1 段目の前提で分かったこと（作り替えが要る）**：今の `GameSession`（`crates/mj-wasm/src/game.rs` 67・143・221〜260 行）と `runGame`（`web/packages/engine/src/game-loop.ts` 75 行）は、**人の席が 1 つ**の作り。人の席は `human_seat` の 1 つで、席視点版（`seat_events`・`update`：294・650 行）・選択肢（`pending`：298 行）・時計（`clock`・`spend`：522〜552 行）・全抜き・判断の番号（`human_steps`）もその席の分だけ。§10.2.1 で「TS をそのまま使う」と書いたのは、そのままでは使えない。案（O1 の 1 段目でする。mj-wasm と engine は対戦の持ち物）：
+1. mj-wasm に、人の席を複数持てる形（`human_seats`）を足す。席視点版・選択肢・時計・判断の番号を席ごとに持ち、`update(seat, from)` のように席を引数にする。**今の 1 人の形（画面の Worker）は 1 ビットも変えない**（今の口はそのまま残し、テストで今の牌譜と同じことを確かめる：§10.1.5 と同じ守り方）
+2. 局を進める輪：`runGame` の決まり（待ち・持ち時間・遅れた行動を拒む）を、人の席が複数の形に広げた別の関数にする（今の `runGame` は変えない）。§10.2.5 の待ちの決まり（打牌の後の待ちは、だれかに鳴きの選択肢があってもなくても同じ長さ）をここで守る
+3. サーバーの送り口：席ごとに、その席の席視点版の行だけを送る。全情報版は対戦が終わってから（`log` に当たるものも終わってから）。**送る前に、送る行が `visibility: "seat:<その席>"` のものかを確かめ、違えば送らずに止める**（redact に頼るだけにしない）
+4. テスト：サーバーの送り口の単体テスト（各席が受けた中身に、他家の手牌・ツモ・牌山・塩・種がない。§9.24 のテスト (3) の作り）と、2〜3 人の画面を同時に動かす Playwright（1 つのブラウザに 2〜3 の文脈、手元のサーバーはテストのポート 4192＋10000 の範囲：§8.5）の骨組み
+
+**Linux での測り方**（O1 の中で、貸しサーバーを借りた後か、手元の Linux で。まだ測っていない）
+- 用意：Node は手元と同じ v24（`node -v`）。`pnpm install --frozen-lockfile`。WASM（`web/packages/engine/pkg`）は手元か CI で作ったものを送る（貸しサーバーに Rust は入れない［案］）。モデルは使う 1〜2 つだけを `web/apps/replay/public/models/<id>/` に置く
+- 測る：`cd web/apps/game-server && /usr/bin/time -v node --expose-gc bench/bench.mjs --tables 10 --ai 2 --games 10 --length hanchan`。台本の `memMid`・`peakRss`（RSS）・`cpuSPerGame` と、`time -v` の「Maximum resident set size」を比べる（Windows の値〔§10.2.2c〕との違いを見る）
+- 貸しサーバーの大きさを真似る：`systemd-run --user --scope -p MemoryMax=1G -p CPUQuota=100% node …`（1 GB・1 コア）。落ちない・遅すぎないことを見る
+- 長く動かす：`--length hanchan --games 100` で、`memEnd` と、途中の RSS が増え続けないこと（§10.2.2c では 100 半荘の終わりで 115 MB）
+- まだ測れないもの：WebSocket の受け口ごとのメモリ（O1 の 1 段目の後、受け口を 10〜100 本開いて測る）、onnxruntime-node（ネイティブ。O1 ではブラウザと同じ onnxruntime-web の WASM で動かす［案］）
+
+**この段の終わりに友人と試せること・試せないこと**
+| | 中身 |
+|---|---|
+| 試せること | なし（サーバーは手元で起動して部屋を作る・入る・席の一覧まで。画面はまだつないでいない） |
+| 試せないこと | 対局（O1 の 1 段目：人の席が複数の GameSession と局を進める輪）、画面からつなぐ（オンラインの入口・待つ部屋の画面）、再接続（O2）、不具合の集め方・TLS（O3）、フィーバー（O4） |
 
 ### 10.3 (C) 3D への道（§9.19 の続き）
 #### 10.3.1 render-3d に替えるとき、今の作りでそのまま使えるもの・足りない口
