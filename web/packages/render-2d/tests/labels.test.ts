@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import type { Hora } from "@mj/log-types";
-import { YAKU_JA, limitName } from "../src/labels";
+import { REASON_JA, YAKU_JA, limitName } from "../src/labels";
 
 const hora = (han: number, fu: number, yakuman = 0, limit?: string, yaku: Hora["yaku"] = []): Hora => ({
   actor: 0, target: 1, pai: "1m", hand: { tehai: [], melds: [] }, yaku, han, fu, yakuman,
@@ -53,5 +53,18 @@ describe("YAKU_JA covers the engine", () => {
     const ids = [...body.matchAll(/=> "([a-z0-9_]+)"/g)].map((m) => m[1]!);
     expect(ids.length).toBeGreaterThan(50);
     expect(ids.filter((id) => !(id in YAKU_JA))).toEqual([]);
+  });
+});
+
+describe("REASON_JA covers the engine", () => {
+  it("every ryukyoku reason of mj-core (RyukyokuReason::as_str in crates/mj-core/src/event.rs) has its own display name", () => {
+    const rs = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..", "crates", "mj-core", "src", "event.rs"), "utf8");
+    const i = rs.indexOf("impl RyukyokuReason");
+    const body = rs.slice(i, rs.indexOf("\n    }\n", i));
+    const ids = [...body.matchAll(/=> "([a-z0-9_]+)"/g)].map((m) => m[1]!);
+    expect(ids).toContain("nagashi_yakuman");
+    expect(ids.filter((id) => !(id in REASON_JA))).toEqual([]);
+    expect(REASON_JA.nagashi_yakuman).toBe("流し役満");
+    expect(new Set(Object.values(REASON_JA)).size).toBe(Object.keys(REASON_JA).length);
   });
 });

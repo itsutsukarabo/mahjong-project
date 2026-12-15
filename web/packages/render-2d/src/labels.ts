@@ -12,6 +12,8 @@ export const REASON_JA: Record<string, string> = {
   same_wind_discards: "四風連打",
   all_ron: "全員のロン",
   nagashi_mangan: "流し満貫",
+  // draws.nagashi_value = "yakuman"（フィーバー。RULES_CATALOG）
+  nagashi_yakuman: "流し役満",
 };
 
 /** 役の id（crates/mj-core/src/yaku.rs の Yaku::id）→ 名前 */

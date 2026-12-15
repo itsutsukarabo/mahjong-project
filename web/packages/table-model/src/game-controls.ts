@@ -1,6 +1,8 @@
 // 対戦モードの操作（GAME_UI §5・§7、GAME_PROTOCOL §4）：エンジンから受け取った人の選択肢（人の表記）を、
 // 帯の区画（打牌）とボタンに割り当てるだけ。どれが合法かはエンジンが決め、ここでは選択肢にあるかを見るだけ（原則1）。
 
+import { tileLabel } from "./tile-notation";
+
 /** ボタン 1 つ。`action` があれば押すとその行動、`mode` なら押すと帯で牌を選ぶ形に切り替わる */
 export interface GameButton {
   label: string;
@@ -15,16 +17,6 @@ export type BandMode = "dahai" | "reach" | "kita";
 
 const ORDER = ["tsumo", "ron", "reach", "ankan", "kakan", "kita", "daiminkan", "pon", "chi", "kyushu", "pass"];
 const kindOf = (a: string) => a.split(":")[0]!;
-
-/** 牌の表記を画面の言葉に（赤 5 は「赤」） */
-export const tileLabel = (t: string): string => {
-  const red = t.endsWith("r");
-  const base = red ? t.slice(0, -1) : t;
-  const honors: Record<string, string> = { E: "東", S: "南", W: "西", N: "北", P: "白", F: "發", C: "中" };
-  if (honors[base]) return honors[base]!;
-  const suit: Record<string, string> = { m: "萬", p: "筒", s: "索" };
-  return `${red ? "赤" : ""}${base[0]}${suit[base[1]!] ?? base[1]}`;
-};
 
 /** 選択肢 → ボタンの並び（打牌はボタンにしない：帯の区画を押す） */
 export function gameButtons(choices: string[]): GameButton[] {

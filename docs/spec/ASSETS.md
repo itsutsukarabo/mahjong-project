@@ -30,7 +30,7 @@
 - 配布元：https://github.com/FluffyStuff/riichi-mahjong-tiles（字の形：https://github.com/notofonts/noto-cjk の `Serif/SubsetOTF/JP/NotoSerifJP-Bold.otf`）
 - 取得日：2026-12-15（作った日。元の絵は tiles-fluffy の 2026-12-05 取得のもの、字体は 2026-12-15 取得）
 - 手の加え方：元の `Man7`・`Pin7`・`Sou7`・`Haku` の SVG から `web/packages/render-2d/scripts/gen-fever-tiles.mjs` が作る（手で直さない）。赤 7 は元の赤 5 と同じ色の置き換え（色の部分を `#d71e1e`）、虹 7 は色の部分を型にして虹の流れ（左上 → 右下）で塗る、白ポッチは白の真ん中に金の小さな丸、フィ萬・バ萬は 7 萬の数字「七」を字「フィ」「バ」（黒）に替える。ファイルごとの表は置き場の `SOURCE.md`
-- 牌の表記 → 絵：`web/packages/render-2d/src/tile-faces.ts` の `tileFace`（1 か所。2D の一枚絵と 3D の面が同じ表を引く）。フィ萬・バ萬の表記は段 F1-5 で決まるまで仮（同じファイルの `FEVER_NOTATION`：`Fm`・`Bm`）
+- 牌の表記 → 絵：`web/packages/render-2d/src/tile-faces.ts` の `tileFace`（1 か所。2D の一枚絵と 3D の面が同じ表を引く）。フィーバーの牌の表記は `web/packages/table-model/src/tile-notation.ts` の `FEVER_NOTATION`（フィ萬・バ萬は `Fm`・`Bm`。LOG_FORMAT に入るまで仮）
 - 置き場：`web/packages/render-2d/assets/tiles/fever/`（`LICENSE.md`・`SOURCE.md`）。REPLAY_UI §7
 - 表記の文：フィーバーの牌の絵：riichi-mahjong-tiles に手を加えたもの（フィ・バの字：Noto Serif JP）（FluffyStuff・Adobe、CC0 1.0・SIL Open Font License 1.1）
 

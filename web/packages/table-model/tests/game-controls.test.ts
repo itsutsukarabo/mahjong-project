@@ -1,6 +1,7 @@
 // 対戦モードの操作（GAME_UI §7）：選択肢 → ボタン・帯の区画、自動の切り替え
 import { describe, expect, it } from "vitest";
-import { autoAction, gameButtons, slotAction, tileLabel } from "../src/game-controls";
+import { autoAction, gameButtons, slotAction } from "../src/game-controls";
+import { tileLabel } from "../src/tile-notation";
 
 const off = { autoWin: false, noCalls: false, autoDiscard: false };
 
@@ -24,6 +25,11 @@ describe("gameButtons", () => {
   });
   it("names tiles", () => {
     expect(["1m", "9p", "5sr", "N", "P", "F", "C"].map(tileLabel)).toEqual(["1萬", "9筒", "赤5索", "北", "白", "發", "中"]);
+  });
+  it("names fever tiles on the buttons, and never turns an unknown word into another tile", () => {
+    expect(gameButtons(["pon:P,P", "pon:Pp,P", "pass"]).map((x) => x.label)).toEqual(["ポン 白・白", "ポン 白ポッチ・白", "見送り"]);
+    expect(gameButtons(["pon:7pr,7p", "pon:7p,7p", "pass"]).map((x) => x.label)).toEqual(["ポン 赤7筒・7筒", "ポン 7筒・7筒", "見送り"]);
+    expect(["3mr", "5mR", "Xm", "?", "7mRr"].map(tileLabel)).toEqual(["3mr", "5mR", "Xm", "?", "7mRr"]);
   });
 });
 

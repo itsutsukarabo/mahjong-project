@@ -10,6 +10,7 @@ export * from "./game-controls";
 export * from "./melds";
 export * from "./names";
 export * from "./predict";
+export * from "./tile-notation";
 
 /** 1局の卓の状態を返す（実際は Engine.kyokuStates） */
 export type StatesLoader = (kyokuIdx: number) => Promise<TableView[]>;

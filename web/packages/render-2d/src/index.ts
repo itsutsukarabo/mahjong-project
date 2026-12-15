@@ -9,7 +9,7 @@ export { type TileOptions, type TileRenderer, ensureTileSprite, rebuildTileSprit
 export { type AtlasRenderer, type TileAtlas, type TileImages, type TileSetId, ATLAS_COLS, ATLAS_ROWS, atlasJson, buildTileAtlas, createAtlasTiles, loadTileSet, prepareTiles, tileSvg } from "./atlas";
 export { FLUFFY_URLS, fluffyName } from "./tiles-fluffy";
 export { FEVER_URLS } from "./tiles-fever";
-export { FEVER_NOTATION, FEVER_TILES, type TileFace, type TileMark, atlasTiles, tileFace } from "./tile-faces";
+export { FEVER_TILES, type TileFace, type TileMark, atlasTiles, tileFace } from "./tile-faces";
 export { tileArt, ALL_TILES, TILE_STYLE, type TileStyle } from "./tile-art";
 export { YAKU_JA, REASON_JA, WIND_JA, actionLabel, limitName, pct } from "./labels";
 export { MIN_FONT_VAR, css } from "./style";

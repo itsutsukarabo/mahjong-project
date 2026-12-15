@@ -5,7 +5,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { ALL_TILES } from "../src/tile-art";
-import { FEVER_NOTATION, FEVER_TILES, atlasTiles, tileFace } from "../src/tile-faces";
+import { FEVER_NOTATION, tileLabel } from "@mj/table-model";
+import { FEVER_TILES, atlasTiles, tileFace } from "../src/tile-faces";
 import { FLUFFY_URLS, fluffyName } from "../src/tiles-fluffy";
 import { FEVER_URLS } from "../src/tiles-fever";
 
@@ -42,6 +43,12 @@ describe("tile faces", () => {
     // 今の牌の絵は fluffy から、フィーバーの絵は fever から（ファイルの数も合う）
     for (const t of ALL_TILES.filter((x) => x !== "?")) expect(Object.keys(FLUFFY_URLS), t).toContain(tileFace(t)!.file);
     expect(Object.keys(FEVER_URLS)).toHaveLength(9);
+  });
+
+  it("the art and the name come from the same notation: every fever tile has its own name", () => {
+    expect(FEVER_TILES.map(tileLabel)).toEqual(["赤7萬", "赤7筒", "赤7索", "虹7萬", "虹7筒", "虹7索", "白ポッチ", "フィ萬", "バ萬"]);
+    const all = [...ALL_TILES.filter((t) => t !== "?"), ...FEVER_TILES].map(tileLabel);
+    expect(new Set(all).size).toBe(all.length);
   });
 
   it("marks that do not exist are not given art (red 3, rainbow 5, pocchi on green, an unknown word)", () => {

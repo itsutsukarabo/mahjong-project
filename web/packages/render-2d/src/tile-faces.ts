@@ -1,13 +1,11 @@
 // 牌の表記 → 面の絵（2D の一枚絵と 3D の面の張り物が同じ表から引く。GAME_UI §10.1.7、オーナー 2026-12-15）。
 // 表記は mj-core の tile.rs（9 行）：数字＋色（1m〜9s）、赤 `r`（5 は赤ドラ、7 はフィーバーの赤 7）、虹 `R`（7 だけ）、
-// 字牌 E S W N P F C、白ポッチ `Pp`。フィ萬・バ萬の牌譜の表記は段 F1-5 で決まるので、決まるまで下の FEVER_NOTATION の仮の名前を使う
-// （決まったらそこだけを直す。テストもこの表を使う）。
+// 字牌 E S W N P F C、白ポッチ `Pp`。フィ萬・バ萬・白ポッチ・虹の表記は table-model の tile-notation.ts の FEVER_NOTATION から引く
+// （牌の名前 tileLabel と同じ表。牌譜 v0.7 で変わったらそこだけを直す）。
+import { FEVER_NOTATION } from "@mj/table-model";
 import { ALL_TILES } from "./tile-art";
 
 // 絵は FluffyStuff の riichi-mahjong-tiles（CC0）と、それに手を加えたフィーバーの絵（assets/tiles/fever。scripts/gen-fever-tiles.mjs が作る）
-
-/** フィ萬・バ萬の表記（仮。段 F1-5 で決まったらここだけを直す） */
-export const FEVER_NOTATION = { fi: "Fm", ba: "Bm" } as const;
 
 /** 牌の印：なし・赤・虹・白ポッチ・フィ・バ */
 export type TileMark = "" | "red" | "rainbow" | "pocchi" | "fi" | "ba";
@@ -21,7 +19,13 @@ export interface TileFace {
 }
 
 /** フィーバーで足す牌（GAME_UI §10.1.7 の 9 枚。並びは一枚絵のマスの並び） */
-export const FEVER_TILES: string[] = ["7mr", "7pr", "7sr", "7mR", "7pR", "7sR", "Pp", FEVER_NOTATION.fi, FEVER_NOTATION.ba];
+export const FEVER_TILES: string[] = [
+  ...["7m", "7p", "7s"].map((t) => `${t}r`),
+  ...["7m", "7p", "7s"].map((t) => `${t}${FEVER_NOTATION.rainbow}`),
+  FEVER_NOTATION.pocchi,
+  FEVER_NOTATION.fi,
+  FEVER_NOTATION.ba,
+];
 
 const HONOR: Record<string, string> = { E: "Ton", S: "Nan", W: "Shaa", N: "Pei", P: "Haku", F: "Hatsu", C: "Chun" };
 const SUIT: Record<string, string> = { m: "Man", p: "Pin", s: "Sou" };
@@ -30,16 +34,16 @@ const SUIT: Record<string, string> = { m: "Man", p: "Pin", s: "Sou" };
 export function tileFace(tile: string): TileFace | null {
   if (tile === FEVER_NOTATION.fi) return { kind: "3m", mark: "fi", file: "Man-Fi" };
   if (tile === FEVER_NOTATION.ba) return { kind: "5m", mark: "ba", file: "Man-Ba" };
-  if (tile === "Pp") return { kind: "P", mark: "pocchi", file: "Haku-Pocchi" };
+  if (tile === FEVER_NOTATION.pocchi) return { kind: "P", mark: "pocchi", file: "Haku-Pocchi" };
   if (HONOR[tile]) return { kind: tile, mark: "", file: HONOR[tile]! };
-  const m = /^([1-9])([mps])([rR]?)$/.exec(tile);
+  const m = /^([1-9])([mps])(.?)$/.exec(tile);
   if (!m) return null;
   const [, n, s, v] = m as unknown as [string, string, string, string];
   const base = `${SUIT[s]}${n}`;
   if (v === "") return { kind: `${n}${s}`, mark: "", file: base };
   if (v === "r" && n === "5") return { kind: `${n}${s}`, mark: "red", file: `${base}-Dora` };
   if (v === "r" && n === "7") return { kind: `${n}${s}`, mark: "red", file: `${base}-Red` };
-  if (v === "R" && n === "7") return { kind: `${n}${s}`, mark: "rainbow", file: `${base}-Rainbow` };
+  if (v === FEVER_NOTATION.rainbow && n === "7") return { kind: `${n}${s}`, mark: "rainbow", file: `${base}-Rainbow` };
   return null;
 }
 
