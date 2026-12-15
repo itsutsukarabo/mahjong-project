@@ -105,6 +105,12 @@ async function rebuilt(record: CrashRecord, check: (t: string) => string = check
   }
 }
 
+/**
+ * 半荘を打って作り直すテスト 2 本の上限。測った値：手元 2.9〜3.1 秒と 2.1 秒、CI は 3.7 秒と 2.2 秒（run 49546519244）、
+ * 遅い機械で 4.9 秒と 4.1 秒（run 49561168918。既定の 5 秒まで 0.1 秒だった）。いちばん遅い値の 4 倍
+ */
+const HANCHAN_LIMIT_MS = 20_000;
+
 describe("rebuilding the full log from a crash record (GAME_UI §9.23, plan A)", () => {
   it("a record of a whole game gives the same full log, which passes validate_full and replay_strict", async () => {
     for (const [seed, human, length] of [[1, 0, "single"], [2, 1, "single"], [3, 2, "single"], [4, 0, "hanchan"], [5, 1, "hanchan"]] as const) {
@@ -115,7 +121,7 @@ describe("rebuilding the full log from a crash record (GAME_UI §9.23, plan A)",
       expect(r.check).toMatchObject({ ok: true, events: p.log.trim().split("\n").length });
       expect(JSON.parse(r.log.split("\n")[0]!)).not.toHaveProperty("standin");
     }
-  });
+  }, HANCHAN_LIMIT_MS);
 
   it("answers the engine refused are skipped the same way", async () => {
     const p = await play(config(7, 1), { junk: true });
@@ -159,7 +165,7 @@ describe("rebuilding the full log from a crash record (GAME_UI §9.23, plan A)",
     expect(before(r.log).slice(1)).toEqual(before(p.log).slice(1));
     const { standin: _, ...rest } = JSON.parse(before(r.log)[0]!) as Record<string, unknown>;
     expect(rest).toEqual(JSON.parse(before(p.log)[0]!));
-  });
+  }, HANCHAN_LIMIT_MS);
 
   it("says when the lines differ, when the check fails, and refuses what is not a crash record", async () => {
     const p = await play(config(10, 1));

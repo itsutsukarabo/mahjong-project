@@ -135,11 +135,14 @@ const lastEvent = (u: GameUpdate) => u.events.at(-1) as { type: string; actor?: 
 const parse = (log: string) => log.trim().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>);
 
 describe("each seat gets its own view", () => {
+  /** 下の 4 局に必ず出る行の種類（前の種 1〜12 の 12 局に出たものの全部）。暗槓は種 12、加槓は種 3、流局は種 5 にだけある */
+  const KINDS = ["game_start", "kyoku_start", "tsumo", "dahai", "pon", "kita", "ankan", "kakan", "dora", "reach", "reach_accepted", "hora", "ryukyoku", "kyoku_end", "game_end"];
   it("whole games with 2 and 3 people: every line once and in order, only their own hand and draws", async () => {
-    for (let seed = 1; seed <= 12; seed++) {
-      const seats = seed % 2 ? [0, 1, 2] : [0, 2];
-      const r = await play({ seed, seats });
+    const kinds = new Set<unknown>();
+    for (const [seed, seats] of [[3, [0, 1, 2]], [5, [0, 1, 2]], [2, [0, 2]], [12, [0, 2]]] as const) {
+      const r = await play({ seed, seats: [...seats] });
       const full = parse(r.log);
+      for (const e of full) kinds.add(e.type);
       for (const me of seats) {
         const us = r.updates(me);
         let n = 0;
@@ -160,7 +163,10 @@ describe("each seat gets its own view", () => {
         expect(us.slice(0, -1).every((u) => !u.over)).toBe(true);
       }
     }
-  });
+    for (const k of KINDS) expect(kinds, k).toContain(k);
+    // 上限：この 4 局は手元で 1.3〜1.4 秒。前の 12 局は手元で 2.5〜3.0 秒、CI で 4.1〜4.2 秒、遅い機械（run 49561168918）で既定の 5 秒を超えた。
+    // 同じ割合なら 4 局は CI で 2 秒ほど、遅い機械で 2.5 秒ほど［推測］。その 4 倍
+  }, 10_000);
 
   it("the same seed and answers give the same log whoever is a person, and the waits do not change it", async () => {
     const a = await play({ seed: 5, seats: [0, 1, 2] });
