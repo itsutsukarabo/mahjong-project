@@ -282,6 +282,14 @@ playCues(screen, before, cuesBetween(prev, view, …), { duration, scale });
 - **牌の表記 → 面の絵は 1 か所**：`render-2d/src/tile-faces.ts` の `tileFace(表記)` が種類（`kind`）・印（`mark`：赤・虹・白ポッチ・フィ・バ）・絵のファイルの名前を返す。2D の一枚絵（`loadTileSet`・`fluffyName`）も 3D の面の張り物もこの表を引く。フィ萬・バ萬・白ポッチ・虹の表記は `table-model/src/tile-notation.ts` の `FEVER_NOTATION`（絵と牌の名前 `tileLabel` が同じ表を引く）。2026-12-16 に v0.7 の表記に合わせた。前の試しの `7mR` は知らない表記として裏で描く（読み替えない。LOG_FORMAT §3.1）。**牌の名前**（`tileLabel`。選ぶモード・ボタンの説明）は「赤7萬」「虹7萬」「白ポッチ」「フィ萬」「バ萬」で、知らない表記は別の牌の名前にせずそのまま出す（2026-12-16。前は白ポッチが「P筒」、虹 7 が「7萬」になっていた）
 - 絵：FluffyStuff の絵に手を加えたもの（`render-2d/assets/tiles/fever/`、作るのは `scripts/gen-fever-tiles.mjs`。手の加え方は同じフォルダの `SOURCE.md`、出典は ASSETS の tiles-fever）。赤 7 は赤 5 と同じ色の置き換え、虹 7 は色の部分を虹の流れ（左上 → 右下）で、白ポッチは白の真ん中に金の小さな丸、フィ萬・バ萬は 7 萬の数字を字「フィ」「バ」（黒、Noto Serif JP Bold の字の形）に
 - **今の画面は変えない**：フィーバーの牌は `prepareTiles(kind, levels, { fever: true })` のときだけ一枚絵の後ろに足す（47 マス・5 段。段の数が CSS の決め打ち〔`.tile-a` の 4 段〕と違うときだけ、牌ごとに `background-size` を書く）。既定（天鳳三麻・雀魂三麻）は一枚絵の牌の並び（`atlasTiles(false)` = `ALL_TILES`、38 マス・4 段）・読むファイルとも前と同じ。`?tiles=own` でもフィーバーの牌は FluffyStuff の形で描く。`?tiles=svg`（`<use>`）にはフィーバーの絵がなく裏になる
+- **卓の見せ方をルールから決める所は 1 か所**（2026-12-16、オーナー）：`table-model/src/table-rules.ts` の `tableKind(rules)`。`rules` は牌譜の 1 行目（`logRules(text)`）で、問いごとに見るキーを分ける。ないキー（古い牌譜）は今の三麻・四麻と同じと読む。描く側へは牌譜を開くたびに `await useTableRules(rules)`（`@mj/render-2d`）で渡す
+
+  | 問い | 見るキー | 従うもの | アリスだけ | 虹だけ | フィーバーの全部 | 天鳳三麻・古い牌譜 |
+  |---|---|---|---|---|---|---|
+  | `nukiMany`（北以外も抜くか） | `kita.tiles` に `N` 以外がある | 「キタ」「北抜き」→「抜き」（`labels.ts` の `NUKI_JA`）、抜いた牌の置き場 | いいえ | いいえ | はい | いいえ |
+  | `feverTiles`（フィーバーの牌が山に入るか） | `tiles.manzu = "ones_sevens_fi_ba"`、`tiles.red_sevens`・`tiles.rainbow_sevens`・`tiles.pocchi` が 1 枚以上 | 牌の一枚絵に 9 枚足す、絵の出どころの表記 | いいえ | はい | はい | いいえ |
+  | 牌譜が v0.7 か | 画面では決めない（`mj_log` の `format_version_for`、LOG_FORMAT §3.1） | — | はい | はい | はい | いいえ |
+
 - 見本：`tiles.html?fever=1`（下に 9 枚を大・横向きで、表記と印を添えて並べる）
 - テスト：`render-2d/tests/tile-faces.test.ts`（今の 38 枚の絵の名前が前の決まりと同じ・9 枚の種類と印とファイル・ない印は絵なし・既定の一枚絵の並びが変わらない・絵ごとの出典の注）、`replay.spec.ts` の「fever tiles: added to the atlas only when asked…」（既定のページはフィーバーの絵を読まない・`?fever=1` で 47 マス・9 枚が別々のマス）と写し `tiles-fever`（ubuntu の CI、PC だけ。スマホの project はこのページを 708px 幅で組んで縮めるので、要素の写しが別の所を撮る）。
   - **今の写しが変わらないことの確かめ（2026-12-15）**：写しの基準 53 枚を外した一時の枝で web-snapshots を回し（run 49458626205、0906d2f）、撮れた写しを今の基準と画素で比べた。42 枚は 1 画素も違わない。2 枚（`rulebot-haneman-phone`・`stream-controls-stream-720`）は 14 画素・色の差 1（描画の揺れ。比べる閾値 0.2% のずっと下）。残りの 9 枚は前から古かった基準（12-12 の写し。§9 の撮り直しの残り）で、この変更の前の撮り直し（run 49375958925）とは 1 画素も違わない（この変更のせいではない）。新しい写しは `tiles-fever-pc` だけ

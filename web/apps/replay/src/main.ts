@@ -6,9 +6,9 @@
 import { Engine } from "@mj/engine";
 import type { TableView } from "@mj/log-types";
 import {
-  Flashes, captureRects, chooseLayout, computeMetrics, css, ensureTileSprite, prepareTiles, type LayoutKind, playCues, render, renderSide, sideCss,
+  Flashes, captureRects, chooseLayout, computeMetrics, css, ensureTileSprite, prepareTiles, type LayoutKind, playCues, render, renderSide, sideCss, useTableRules,
 } from "@mj/render-2d";
-import { type Cues, type DrawnUse, ReplayModel, type SelectionMode, cuesBetween, detectSelectionMode, layoutAnnotation, parsePredictEntries } from "@mj/table-model";
+import { type Cues, type DrawnUse, ReplayModel, type SelectionMode, cuesBetween, detectSelectionMode, layoutAnnotation, logRules, parsePredictEntries } from "@mj/table-model";
 import { PredictPanel, predictCss } from "./predict-panel";
 
 const FIXTURES: [string, string, string | null][] = [
@@ -224,6 +224,8 @@ async function openLog(text: string, annot: string | null, annotName: string | n
     annotLoaded = true;
     mode = detectSelectionMode(m.allAnnotations, annotName);
   }
+  // 抜きの言葉と牌の絵は、牌譜の 1 行目のルールで決まる（table-model の tableKind）
+  await useTableRules(logRules(text));
   model = m;
   source = { log: logName, annot: annotName };
   // 予測の確認：predict.candidates・predict.reads のある注釈だけ（古い注釈ではボタンを出さない）

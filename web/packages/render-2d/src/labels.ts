@@ -1,6 +1,7 @@
 // 表示用の文字列の表（役の id → 日本語名など）。ルールの処理ではない（どの役が付くか・何点かは牌譜に書かれている）。
 import type { Hora } from "@mj/log-types";
 import type { ShoutKind } from "@mj/table-model";
+import { tableKindNow } from "./table-kind";
 
 export const WIND_JA: Record<string, string> = { E: "東", S: "南", W: "西", N: "北" };
 
@@ -82,15 +83,24 @@ export const YAKU_JA: Record<string, string> = {
 /** ドラの類（結果の窓で、役と分けて翻数を出す） */
 export const DORA_IDS = ["dora", "aka", "ura", "kita"] as const;
 
-export const SHOUT_JA: Record<ShoutKind, string> = {
+/**
+ * 牌を抜くことの言葉（発声・行動の名前）。北だけを抜く三麻は「キタ」「北抜き」、北以外も抜く卓（フィーバーは 1 萬・フィ萬・バ萬）は
+ * どちらも「抜き」（オーナー 2026-12-16）。言葉を変えるときはここだけを直す
+ */
+const NUKI_JA = { north: { shout: "キタ", act: "北抜き" }, many: { shout: "抜き", act: "抜き" } } as const;
+const nukiJa = () => NUKI_JA[tableKindNow().nukiMany ? "many" : "north"];
+
+const SHOUT_JA: Record<Exclude<ShoutKind, "kita">, string> = {
   chi: "チー",
   pon: "ポン",
   kan: "カン",
-  kita: "キタ",
   reach: "リーチ",
   ron: "ロン",
   tsumo: "ツモ",
 };
+
+/** 発声の吹き出しの言葉 */
+export const shoutLabel = (k: ShoutKind): string => (k === "kita" ? nukiJa().shout : SHOUT_JA[k]);
 
 const LIMIT_JA: Record<string, string> = {
   mangan: "満貫",
@@ -129,7 +139,6 @@ const ACT_JA: Record<string, string> = {
   kyushu: "九種九牌",
   ankan: "暗槓",
   kakan: "加槓",
-  kita: "北抜き",
   daiminkan: "大明槓",
   pon: "ポン",
   chi: "チー",
@@ -142,7 +151,7 @@ const ACT_JA: Record<string, string> = {
 /** 行動の表記（DECISION_POINTS §5）→ 短い日本語。牌の部分は牌の表記のまま返す */
 export function actionLabel(action: string): { verb: string; tiles: string[]; tsumogiri: boolean; extra: string } {
   const [kind = "", arg = "", flag = ""] = action.split(":");
-  const verb = ACT_JA[kind] ?? kind;
+  const verb = kind === "kita" ? nukiJa().act : (ACT_JA[kind] ?? kind);
   const tiles = arg && kind !== "declare" && kind !== "pass" ? arg.split(",") : [];
   let extra = "";
   if (kind === "declare") extra = arg === "tenpai" ? "聴牌" : "ノーテン";

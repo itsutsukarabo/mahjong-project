@@ -659,7 +659,7 @@ event_idx: 8（dahai）
 - テスト（`tests/stream.spec.ts`）：`se=0`（と `bgm=0`）で録音を 1 つも読まない、既定は 9 ファイルを 1 回ずつ読んで sampled、`se=synth` は読まない、`sevol` が BGM と別、自動で進めると打牌で鳴り、打牌が一番多い
 
 ### 3.12 素材の出どころ（`@mj/credits`〔`web/packages/credits`〕。2026-12-12 オーナー：配信の規約違反を防ぐため）
-- 右の欄の一番下に小さく常に出す（`?credits=line`、既定）：「牌の絵：riichi-mahjong-tiles（FluffyStuff、CC0 1.0）」「BGM の楽器の録音・効果音：Versilian Community Sample Library（Versilian Studios、CC0 1.0）」「字体：Noto Sans JP（Google、SIL Open Font License 1.1）」。同じ素材は使い道をまとめる。使っていない素材は出さない（`bgm=0`・`bgm=synth` なら BGM の録音、`se=0`・`se=synth` なら効果音の録音を出さない）
+- 右の欄の一番下に小さく常に出す（`?credits=line`、既定）：「牌の絵：riichi-mahjong-tiles（FluffyStuff、CC0 1.0）」「BGM の楽器の録音・効果音：Versilian Community Sample Library（Versilian Studios、CC0 1.0）」「字体：Noto Sans JP（Google、SIL Open Font License 1.1）」。同じ素材は使い道をまとめる。使っていない素材は出さない（`bgm=0`・`bgm=synth` なら BGM の録音、`se=0`・`se=synth` なら効果音の録音を出さない）。フィーバーの牌が山に入る牌譜（`tableKind` の `feverTiles`、REPLAY_UI §7.5）のときだけ、フィーバーの牌の絵の出どころを足す
 - `?credits=rotate` は 1 行で 1 つずつ `creditsec` 秒（既定 12）ごとに入れ替える。案の写しで比べ、1920×1080・2560×1440 は常に全部見える `line`、高さ 800px 以下の画面は `rotate` を既定にした（1280×720 で `line` にすると、学習の出来事が 1 件しか入らない実験があった。前に直した「2 件以上」を守る）
 - 右の欄の大きさは変えないので、1920×1080 の学習の出来事は 4 件 → 3 件（実験を 2 つつないだときは 2 件）になった（出来事の行の方を減らす。素材の表記は切らない）
 - 同じ内容を **`docs/spec/ASSETS.md`（素材の一覧）**にまとめる。素材を足したら、一覧と `CREDITS` を同じコミットで直す（`web/packages/credits/tests/credits.test.ts` が突き合わせる）

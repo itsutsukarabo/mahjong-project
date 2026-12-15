@@ -2,7 +2,7 @@
 // 描き直した後の同じ牌を、前の位置から今の位置へ動かす（FLIP）。どの牌が動いたかは table-model の cuesBetween
 // （前後の卓の状態の差）が決める。ルールの判断はしない。Web Animations API だけを使い、毎フレームの JS を書かない。
 import { type Cues, placeKey } from "@mj/table-model";
-import { SHOUT_JA } from "./labels";
+import { shoutLabel } from "./labels";
 import { TILE_STYLE } from "./tile-art";
 
 export type Rects = Map<string, DOMRect>;
@@ -74,7 +74,7 @@ export function playCues(root: HTMLElement, before: Rects, cues: Cues, opts: Pla
     if (anchor) {
       const sh = document.createElement("div");
       sh.className = `shout shout-${cues.shout.kind}`;
-      sh.textContent = SHOUT_JA[cues.shout.kind];
+      sh.textContent = shoutLabel(cues.shout.kind);
       anchor.append(sh);
       const a = sh.animate(
         [

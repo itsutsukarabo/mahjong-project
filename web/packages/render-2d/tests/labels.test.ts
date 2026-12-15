@@ -3,12 +3,25 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import type { Hora } from "@mj/log-types";
-import { REASON_JA, YAKU_JA, limitName } from "../src/labels";
+import { REASON_JA, YAKU_JA, actionLabel, limitName, shoutLabel } from "../src/labels";
+import { useTableRules } from "../src/atlas";
 
 const hora = (han: number, fu: number, yakuman = 0, limit?: string, yaku: Hora["yaku"] = []): Hora => ({
   actor: 0, target: 1, pai: "1m", hand: { tehai: [], melds: [] }, yaku, han, fu, yakuman,
   ...(limit === undefined ? {} : { limit }),
   points: 0, ura_indicators: [], deltas: [], scores: [],
+});
+
+describe("the words for pulling a tile (table-model の tableKind の nukiMany)", () => {
+  const words = async (rules: Parameters<typeof useTableRules>[0]) => {
+    await useTableRules(rules);
+    return [shoutLabel("kita"), actionLabel("kita").verb, shoutLabel("pon")];
+  };
+  it("north only: キタ・北抜き（アリスだけのルールも）、ほかの牌も抜く卓: 抜き。卓を替えれば戻る", async () => {
+    expect(await words(null)).toEqual(["キタ", "北抜き", "ポン"]);
+    expect(await words({ kita: { tiles: ["1m", "Fm", "Bm"] } })).toEqual(["抜き", "抜き", "ポン"]);
+    expect(await words({ kita: { tiles: ["N"] }, alice: { enabled: true } })).toEqual(["キタ", "北抜き", "ポン"]);
+  });
 });
 
 describe("limitName", () => {

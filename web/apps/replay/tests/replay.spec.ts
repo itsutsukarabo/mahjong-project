@@ -10,7 +10,7 @@
 //    まだコミットされていないスナップショットの比較は飛ばす（UPDATE_SNAPSHOTS=1 のときは撮る）
 // 6. アニメーションの性能（PERF=1 のときだけ。docs/spec/REPLAY_UI.md §10）
 // 7. 予測の確認（REPLAY_UI §12）：予測の付いた注釈でだけボタンが出る、本当の値がエンジンから来る、外れを順に見る、局面を写す
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { type Page, expect, test } from "@playwright/test";
 
@@ -480,6 +480,47 @@ test("fever tiles: added to the atlas only when asked, each drawn from its own p
   expect(await page.locator("#big .tile-a").count()).toBe(38);
   expect(errors).toEqual([]);
 });
+
+// 卓の見せ方（抜きの言葉・牌の絵）は牌譜の 1 行目のルールで決まる（table-model の tableKind）：天鳳三麻の牌譜は今のまま、
+// フィーバー三麻の見本の牌譜（LOG_FORMAT §7、v0.7 の表記）は最後まで例外なく再生でき、どの牌も裏でなく自分の絵で出る
+for (const [name, file, want] of [
+  ["tenhou sanma", null, { shout: "キタ", art: 0, marked: [] as string[] }],
+  ["fever sanma", "fever_full.jsonl", { shout: "抜き", art: 9, marked: ["7mn", "7mr", "Bm", "Fm", "Pp"] }],
+] as const) {
+  test(`the rules in the first line decide the words for pulled tiles and the tile art: ${name}`, async ({ page }) => {
+    const url = file ? "fixtures/fever.mjlog.jsonl" : "fixtures/rl-kita-riichi.mjlog.jsonl";
+    if (file) {
+      // 抜きの欄 tsumogiri は外して読む：エンジンの mj_log::tsumogiri::derive が抜いた牌をいつも北として数えるので、1 萬・フィ萬・バ萬の
+      // 抜きで欄と食い違い、今は牌譜が開けない（2026-12-16 に報告。mj-log が直ったら外すのをやめる）。色を変える牌の正しさはここでは見ない
+      const body = readFileSync(fileURLToPath(new URL(`../../../../docs/spec/samples/${file}`, import.meta.url)), "utf8")
+        .replace(/("type":"kita"[^\n]*?),"tsumogiri":(?:true|false)/g, "$1");
+      await page.route(`**/${url}`, (route) => route.fulfill({ body, contentType: "text/plain" }));
+    }
+    const art = new Set<string>();
+    page.on("request", (r) => {
+      const m = /(Man7-Red|Pin7-Red|Sou7-Red|Man7-Rainbow|Pin7-Rainbow|Sou7-Rainbow|Haku-Pocchi|Man-Fi|Man-Ba)[-.]/.exec(r.url());
+      if (m) art.add(m[1]!);
+    });
+    const errors = await open(page, `log=${url}&anim=1`);
+    const tiles = new Set<string>();
+    const back = new Set<string>();
+    const shouts = new Set<string>();
+    for (let moved = true; moved; ) {
+      moved = await page.evaluate(() => window.__replay.next());
+      const got = await page.evaluate(() => ({
+        tiles: [...document.querySelectorAll<HTMLElement>(".tile-a")].map((e) => [e.dataset.tile!, e.classList.contains("tile-back")] as const),
+        shouts: [...document.querySelectorAll(".shout-kita")].map((e) => e.textContent!),
+      }));
+      for (const [t, b] of got.tiles) if (t !== "?") (b ? back : tiles).add(t);
+      for (const x of got.shouts) shouts.add(x);
+    }
+    expect([...back], "no known tile is drawn face down").toEqual([]);
+    expect([...shouts]).toEqual([want.shout]);
+    expect(art.size).toBe(want.art);
+    expect([...tiles]).toEqual(expect.arrayContaining([...want.marked]));
+    expect(errors).toEqual([]);
+  });
+}
 
 test("screenshot fever tiles", async ({ page }, info) => {
   test.skip(process.platform !== "linux", "snapshots are taken on the ubuntu CI");

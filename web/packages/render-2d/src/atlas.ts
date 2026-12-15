@@ -7,6 +7,8 @@ import { ALL_TILES, ART_H, ART_W, TILE_STYLE, type TileStyle, tileArt } from "./
 import { atlasTiles, tileFace } from "./tile-faces";
 import { FEVER_URLS } from "./tiles-fever";
 import { FLUFFY_URLS, fluffyName } from "./tiles-fluffy";
+import { type LogRules, tableKind } from "@mj/table-model";
+import { setTableKind, tableKindNow } from "./table-kind";
 import { type TileOptions, type TileRenderer, ensureTileSprite, svgTiles, tileKind, useTiles } from "./tiles";
 
 /** 牌の絵の一式。fluffy：FluffyStuff の riichi-mahjong-tiles（CC0。裏だけは自前の絵）、own：自前の SVG（tile-art.ts） */
@@ -166,13 +168,31 @@ export function buildTileAtlas(set: TileImages, cellW: number, tiles: string[] =
  */
 export async function prepareTiles(kind: string | null = null, levels?: number[], opts: { fever?: boolean } = {}): Promise<TileRenderer> {
   ensureTileSprite();
+  const fever = opts.fever ?? tableKindNow().feverTiles;
+  const mine = { kind, levels, fever };
+  prepared = mine;
   if (kind === "svg") {
     useTiles(svgTiles);
     return svgTiles;
   }
-  const r = await createAtlasTiles({ set: kind === "own" ? "own" : "fluffy", ...(levels ? { levels } : {}), ...(opts.fever ? { fever: true } : {}) });
-  useTiles(r);
+  const r = await createAtlasTiles({ set: kind === "own" ? "own" : "fluffy", ...(levels ? { levels } : {}), ...(fever ? { fever: true } : {}) });
+  // 作っている間に別の一枚絵を頼まれていたら、後から頼まれた方を残す
+  if (prepared === mine) useTiles(r);
   return r;
+}
+
+/** 最後に頼まれた一枚絵（useTableRules が、フィーバーの牌を足して作り直すのに使う） */
+let prepared: { kind: string | null; levels: number[] | undefined; fever: boolean } | null = null;
+
+/**
+ * これから描く卓のルール（牌譜の 1 行目。table-model の logRules）を渡す。table-model の tableKind が決め、抜きの言葉（nukiMany）と牌の絵
+ * （feverTiles）がそれに従う。フィーバーの牌が山に入る卓で、一枚絵にその牌がなければ、足して作り直すのを待つ（天鳳三麻・雀魂三麻では何も
+ * 読まない）。一度足した一枚絵は、その牌のない卓に戻ってもそのまま使う（今の牌のマスは同じ）
+ */
+export async function useTableRules(rules: LogRules | null | undefined): Promise<void> {
+  const kind = tableKind(rules);
+  setTableKind(kind);
+  if (kind.feverTiles && prepared && !prepared.fever) await prepareTiles(prepared.kind, prepared.levels, { fever: true });
 }
 
 /** 保存用の json（一枚絵の大きさと位置） */

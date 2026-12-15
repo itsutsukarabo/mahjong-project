@@ -9,10 +9,10 @@
 //   layout（fixed：固定レイアウト〔1920×1080 を 1 枚、卓は対戦と同じ。GAME_UI §9.20〕。既定は今の形）
 import { Engine } from "@mj/engine";
 import { useBundledFont } from "@mj/fonts";
-import { Flashes, captureRects, computeMetrics, css, ensureTileSprite, prepareTiles, playCues, render } from "@mj/render-2d";
+import { Flashes, captureRects, computeMetrics, css, ensureTileSprite, prepareTiles, playCues, render, useTableRules } from "@mj/render-2d";
 import { type Bgm, AudioSettings, DEFAULT_PREFS, type Se, Sound, bgmTone } from "@mj/audio";
 import { activeCredits, renderCredits } from "@mj/credits";
-import { ReplayModel, type SelectionMode, cuesBetween, detectSelectionMode, layoutAnnotation, parsePredictEntries } from "@mj/table-model";
+import { ReplayModel, type SelectionMode, cuesBetween, detectSelectionMode, layoutAnnotation, logRules, parsePredictEntries, tableKind } from "@mj/table-model";
 import {
   type BehaviorRow, type Stage3Row, type EvalVs, type GenGame, type LineageSnapshot, type ModelOrigin, type CurriculumState, type EvalRow, type Mode, type PlayRates, type RatingSnapshot, type SampleEntry, type ServerMessage, type StatsRow,
   type TrainingEvent, stageLabel,
@@ -1050,6 +1050,10 @@ async function load(entry: SampleEntry): Promise<void> {
     const pe = READS ? parsePredictEntries(texts.annot).filter((e) => e.game_id === meta.game_id) : [];
     reads = pe.length > 0 ? new StreamReads(pe) : null;
     selection = detectSelectionMode(m.allAnnotations, entry.id);
+    // 抜きの言葉・牌の絵・出どころの表記は、牌譜の 1 行目のルールで決まる（table-model の tableKind）
+    const rules = logRules(texts.log);
+    await useTableRules(rules);
+    drawCredits(tableKind(rules).feverTiles);
     model = m;
     current = entry;
     played.add(entry.id);
@@ -1657,17 +1661,24 @@ const audioSettings = new AudioSettings("stream", DEFAULT_PREFS, {
   ...(params.has("sevol") ? { se: { volume: num("sevol", 35) } } : {}),
 });
 // ---- 素材の出どころ（STREAM_UI §3.12）：?credits=line（既定）|rotate|0 ----
-if (params.get("credits") !== "0") {
+let creditsFever: boolean | null = null;
+let stopCredits = (): void => undefined;
+function drawCredits(fever: boolean): void {
+  if (params.get("credits") === "0" || creditsFever === fever) return;
+  creditsFever = fever;
+  stopCredits();
   const list = activeCredits({
     bgm: !BGM_ON ? "off" : params.get("bgm") === "synth" ? "synth" : "sampled",
     se: !SE_ON ? "off" : params.get("se") === "synth" ? "synth" : "sampled",
+    fever,
   });
   // 既定：高さ 800px より大きい画面は全部を常に、低い画面（1280×720 など）は 1 行で入れ替える（右の欄の学習の出来事を 2 件以上残す）
   const cm = params.get("credits");
   // 固定レイアウトは学習の欄が小さいので 1 行で入れ替える（画面の大きさによらない）
   const mode = cm === "rotate" || cm === "line" ? cm : fx || window.innerHeight <= 800 ? "rotate" : "line";
-  renderCredits($("credits"), list, mode, Math.max(3, num("creditsec", 12)) * 1000);
+  stopCredits = renderCredits($("credits"), list, mode, Math.max(3, num("creditsec", 12)) * 1000);
 }
+drawCredits(false);
 const bgmBox = $("bgmBox");
 const bgmLabel = bgmBox.querySelector<HTMLElement>("span")!;
 if (BGM_ON || SE_ON)
