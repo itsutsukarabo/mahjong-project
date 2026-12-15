@@ -125,6 +125,14 @@ cargo run --release -p difftest-riichienv -- --cases 20000 --game-cases 200 --se
 ```
 - 結果は `difftest-riichienv-out/summary.json`（層ごとの比較・除外・不一致、変換表の件数）。不一致は `*_failures.jsonl`
 - 変換表に当たった手の例（`conversions.jsonl`）は `fixtures/difftest-riichienv/` に写して回帰テストにする
+- **RiichiEnv との既知の違い**（どちらかの誤り・定義の違いで、差分テストが落ちないように当てはめるもの。`summary.json` の `shanten_converted`・`hora_converted` に件数が出る）。足すときは、形を狭く決め、理由と出典（見つけた run・確かめ方）とテストを付けてここに足す：
+
+| 名前 | 層 | 形 | 理由・出典 | 確かめ |
+|---|---|---|---|---|
+| `count_aware_*` | 手牌 | RiichiEnv のシャンテン数が、手の中の 4 枚目を待ち・面子に数えない値 | 定義の違い（D-018） | `tests/conversions.rs`（`fixtures/difftest-riichienv/conversions.jsonl`） |
+| `same_points_other_reading` | 和了 | 片方が役満、もう片方が数え役満（13 翻以上）で、支払いが同じ | 同じ手の別の取り方で、点は同じ | `main.rs` |
+| `tenhou_win_tile` | 和了 | 親の天和で、RiichiEnv の答えがツモ牌を和了牌にした値と同じ | RiichiEnv は国士無双だけ十三面、ほかはツモ牌で数える。本PJ は best（I-4） | `main.rs` |
+| `kazoe_over_yakuman` | 和了 | こちらが役満、RiichiEnv が役満でない数え役満（13 翻以上）で、こちらの支払いの方が多い。**しかも、ドラ表示牌を 1 枚にし裏ドラ・抜きドラ・赤を外した同じ手で、RiichiEnv の答えがこちらと同じ役満になるときだけ** | RiichiEnv 0.4.11 は、通常の取り方の翻が役満の翻（1 つ 13、ダブル 26）に並ぶと、数え役満の方を選ぶ（点は低い）。nightly run 49234668262（2026-12-14）：4s 555s 666s 777s ＋ 8s の暗槓、4s のロン、立直・ドラ表示 5s 7s 5s・裏 6s 9s 7s でこちら四暗刻単騎 64000、RiichiEnv は清一色・一盃口・断么九・立直・ドラ・裏の 26 翻 32000。同じ手でドラを減らす・裏をなくす・暗槓を暗刻にする・字牌の形にすると、RiichiEnv も四暗刻単騎 64000（2026-12-15 に RiichiEnv 0.4.11 で実測）。暗槓は原因でない | `hora.rs` の `kazoe_over_yakuman_is_narrow`（似た別の形を拾わない）、mj-core の `suuankou_tanki_dora.rs`（こちらの値） |
 - 半荘の層（`--hanchan-cases N`、既定 0。D-142）：RiichiEnv の `3p-red-half` と局をまたいで並べて進め、局の始まりの状態（場・局・本場・供託・親・持ち点）、局の中（1局戦と同じ）、終局かどうか（西入・40,000 点・飛び・和了止め・聴牌止め）、終局の持ち点と順位を比べる。結果は `hanchan_failures.jsonl`。CI は 10 半荘、夜間は 300 半荘
 - `--hanchan-override "<toml>"`：半荘の層のこちらのルールだけを上書きする（検出の確かめ用。例 `"[table]
 extension_threshold = 30000"` なら西入の半荘で終局の判定が食い違う）
@@ -212,9 +220,9 @@ git config core.hooksPath .githooks
 # 手で回すとき
 bash tools/check.sh
 ```
-- `tools/check.sh`：`mj_py` を手元のコードから作る（下）→ fmt → clippy（`-D warnings`）→ `cargo test --workspace` → ルールカタログが最新か → テスト対応表（`--strict`）→ 質問票の生成部分が最新か（`questions-check`）→ 牌譜サンプルが最新か → Python のテスト（`python/mjrl/tests`）。1つでも失敗したら止まり、push もされない
+- `tools/check.sh`：fmt → **速い確かめ**（キーの一覧の写しがそろっているか〔`tools/check_key_lists.py`、§6.2.3 の H2〕→ 牌譜サンプルが最新か → ルールカタログが最新か → テスト対応表（`--strict`）→ 質問票の生成部分が最新か（`questions-check`）→ TS の型 → シナリオの一覧）→ clippy（`-D warnings`）→ `cargo test --workspace` → `mj_py` を手元のコードから作る（下）→ Python のテスト（`python/mjrl/tests`）。1つでも失敗したら止まり、push もされない。速い確かめを先にしたのは 2026-12-15（§6.2 の G）：そこで落ちるときに 1〜2 分で分かる（前は cargo test の後で約 11 分後）
 - **`mj_py` は検査のたびに手元のコードから作る**（2026-12-13）：`target/check-mj-py/` に置き、Python のテストにだけ `PYTHONPATH` で使わせる。uv は `mj-core` などの変更では `.venv` の `mj_py` を作り直さないので、古いエンジンのまま D-147 の A テストが通ることがあった。`.venv` は入れ替えない（動いている学習が読み込んでいることがある）ので、手で `uv run` するときは今までどおり `uv sync --reinstall-package mj-py` が要る。変更がなければ 0.2 秒、`mj-core` を変えた後で 9 秒［実測：2026-12-13、CPU はほかの作業で混んだ状態］
-- CI にだけあるもの：Windows と Ubuntu の両方で回すこと、majiang-core・RiichiEnv との差分テスト（Node・Python の環境が要るため。手元で回す手順は §4）
+- CI にだけあるもの：majiang-core・RiichiEnv との差分テスト（Node・Python の環境が要るため。手元で回す手順は §4）。push ごとの CI は ubuntu だけで、同じ中身の Windows の check は nightly（§6.2.4）
 - 時間の目安：変更がなければ数十秒、全体の再ビルドが要るときは数分［実測：2026-11-28、Windows ネイティブ］
 - フックを飛ばす `git push --no-verify` は使わない（CLAUDE.md「運用のルール」）
 
@@ -292,6 +300,17 @@ bash tools/push.sh --dry-run                                # 取り込みと差
 | H3. 当座 | キーを足す区切りでは、2 つの一覧を直し、牌譜サンプルの確かめ（`python -I docs/spec/samples/make_sample_log.py --check`）を手で回してから push（F1-4 の 2 つ目の区切りからそうしている） | すぐできる | 人の注意に頼る |
 
 - 勧め：H2 ＋ G（check.sh の始めで比べる）。H1 は f10_rules_v1 の確かめを弱めるので勧めない
+
+#### 6.2.4 決まったことと作ったもの（オーナー 2026-12-15）
+- 作る：A・B1・C・G・F・H2、mjrl は A''（新しい部品を足さず、`python/mjrl/tests` のファイルを 2〜3 組に分けて並べる。組は記録の時間で長さをそろえ、新しいファイルがどの組にも入る形に）。A'' で 10 分に届かなければ A'（pytest-xdist）を学習のセッションと相談する案を出す（`pyproject.toml`・`uv.lock` は学習の持ち物）
+- 順番：(1) G・C・F・H2 → (2) push.sh の案 B → (3) A・B1・A''。作ったら run 全体と仕事ごとの時間を前と後で表にする
+- **(1) で作ったもの**：
+  - G：`tools/check.sh` の順番（§6 の上）。CI の check も同じ順（fmt の後に速い確かめ、その後 clippy・cargo test）
+  - H2：`tools/check_key_lists.py`（組み立てなしで、mj-core の `rules::ADDED_KEYS`、`make_sample_log.py` の `ADDED_KEYS`、`f10_rules_v1.rs` の rules_ext に足したキーの一覧、カタログの play のキーを比べる）。キーと値は同じ順で同じ、ADDED_KEYS のキー（とその下の項目）で play のものは f10 の一覧に全部あり、f10 の一覧のキーは ADDED_KEYS にある（キーは前からあって値だけ足した `tiles.manzu` は表 `NEW_VALUES` に）。わざと 1 行消す・値を変えると落ちることを確かめた（4 通り）
+  - C：組み立て・テスト・差分テストの中身を `.github/workflows/check.yml`（`workflow_call`、入力は OS）の 1 か所に書き、`ci.yml`（push ごと、ubuntu-24.04）と `nightly.yml`（毎日 03:00 JST と手で起動、windows-2025）から呼ぶ。中身は消していない。**C の根拠**：CI の記録 276 回（2026-11-21〜12-15）で、check が Windows だけで赤になったのは 0 回。各セッションは Windows で作業していて、push ごとに pre-push の `tools/check.sh` が Windows で回る（cargo test・pytest など。CI にしかない差分テストを除く）。Windows でしか出なかった不具合（D-147 の rollout の値・字の幅）も、手元で見つかっている。**穴のふさぎ方**：nightly の赤に気づけるよう、フィーバーのセッション（workflows の持ち主）が報告のたびに直近の nightly の結果を書き、赤ならどのセッションの持ち物かを調べて報告する
+  - F：Playwright のブラウザ（`~/.cache/ms-playwright`、鍵は `pnpm-lock.yaml`。当たったときは OS の部品だけ入れる）、uv のキャッシュ（`enable-cache: true`、鍵は `uv.lock`）
+- workflows の一覧（2026-12-15）：`ci.yml`（push ごと）・`check.yml`（ci と nightly から呼ぶ）・`nightly.yml`（毎日）・`web-snapshots.yml`（手で、画面のスナップショットの撮り直し）・`stream-soak.yml`（手で、配信の長回し。配信のセッションが足した。上限 150 分）
+- A を作るときの注意（配信のセッションから）：`stream-perf` の project は配信の画面のテストと pc・phone を dependencies にしている（`web/apps/stream/playwright.project.ts`）。分けた仕事では `--project stream-perf --no-deps` にする（付けないと依存の project が先に全部回る）
 
 ---
 

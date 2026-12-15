@@ -42,6 +42,7 @@
 
 - **読んでから作る**：答える前・作る前に、関係する docs の md とコードを読み、根拠（ファイル・節・行）を書く。推測は［推測］と書く
 - **プロセス**：自分が起動したプロセスだけを、記録した PID で止める。記録にないプロセスは、ポートを使っていても止めない。PC の再起動の後は古い PID を使わない
+- **ファイル・フォルダ**：自分が作ったと確かめたものだけを消す。確かめられないときは消さずに別の場所へ移して報告する（オーナー 2026-12-15）
 - **ポート**：配信の 5180・8790〜8793 番、対戦の確かめの 4190〜4193 番をテストに使わない。例外は対戦のセッションのテストで、`MJ_PW_PORT=4192`・`MJ_PW_PORT_OFFSET=10000` を使う（GAME_UI §8.5）
 - **長い処理**：端末のタブに残らない形で起動する（`tools/launch_hidden.py`、`docs/research/DEV_SETUP.md` §7）
 - **メモリ**：GPU は配信・評価も含めた全体で 13 GB 以下（D-138）。PC 本体は空き 8 GB を守る（D-167）
@@ -57,7 +58,7 @@
 | セッション | 持ち物 |
 |---|---|
 | 学習 | `python/mjrl`（学習の道具・設定）、観測の新しい版（`crates/mj-features` の観測）、`crates/mj-py` の観測・行動の口、学習の文書（LEARNING_SYSTEM・STAGE3_PLAN・RL_TRAINING など） |
-| フィーバー | フィーバーのためのエンジン（`crates/mj-core` の牌・山・行動・役と点数・ルールのキー）、フィーバーの文書、`tools/check.sh`・`tools/push.sh` |
+| フィーバー | フィーバーのためのエンジン（`crates/mj-core` の牌・山・行動・役と点数・ルールのキー）、フィーバーの文書、`tools/check.sh`・`tools/push.sh`・`tools/check_key_lists.py`、CI（`.github/workflows/`。nightly の結果を報告のたびに見る）、差分テストの道具（`tools/difftest-riichienv`・`tools/difftest-majiang`）（オーナー 2026-12-15） |
 | 対戦 | `web/apps/replay` の `game.html`・`src/game/`・対戦のテスト、`crates/mj-wasm`、`web/packages/engine`、GAME_UI・GAME_PROTOCOL、オンライン対戦のサーバー（`web/apps/game-server`）、3D の卓を描く部品（`web/packages/render-3d`、`@mj/render-3d`）（オーナー 2026-12-15、GAME_UI §10.0 の B-5・C-2） |
 | 配信 | `web/apps/stream`、牌譜再生の画面（`web/apps/replay` の対戦以外）、共通の部品（`@mj/render-2d`・`@mj/table-model`・`@mj/table-overlay`・`web/packages/audio` など）、STREAM_UI・REPLAY_UI・ASSETS |
 

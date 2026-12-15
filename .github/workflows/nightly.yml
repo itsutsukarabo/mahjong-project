@@ -18,6 +18,13 @@ env:
   NODE_VERSION: "24.18.0"
 
 jobs:
+  # push ごとの CI から移した Windows の check（DEV_SETUP §6.2 の C、オーナー 2026-12-15）。中身は ci.yml の ubuntu の check と同じ
+  # （.github/workflows/check.yml）。手で起動するときは Actions の nightly の「Run workflow」。赤はフィーバーのセッションが報告のたびに見る
+  check-windows:
+    uses: ./.github/workflows/check.yml
+    with:
+      os: windows-2025
+
   difftest-large:
     runs-on: ubuntu-24.04
     timeout-minutes: 60

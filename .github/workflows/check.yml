@@ -1,0 +1,127 @@
+# 組み立て・テスト・差分テスト（D-016）。ci.yml（push ごと、ubuntu）と nightly.yml（毎日、windows）から呼ぶ（DEV_SETUP §6.2、オーナー 2026-12-15 の C）。
+# 中身は 1 か所にだけ書く（2 つの OS で同じものを回す）
+name: check
+
+on:
+  workflow_call:
+    inputs:
+      os:
+        description: "runner image (ubuntu-24.04 / windows-2025)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  NODE_VERSION: "24.18.0"
+  PYTHON_VERSION: "3.12.10"
+  DIFFTEST_SEED: "20261122"
+  DIFFTEST_CASES: "20000"
+
+jobs:
+  check:
+    name: check (${{ inputs.os }})
+    runs-on: ${{ inputs.os }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          # package.json の packageManager（pnpm）を見て自動でキャッシュしようとするが、pnpm はこの後で入れる
+          package-manager-cache: false
+          cache: npm
+          cache-dependency-path: tools/difftest-majiang/node/package-lock.json
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: fmt
+        run: cargo fmt --all -- --check
+
+      - name: rule key lists agree (rules.rs, make_sample_log.py, f10_rules_v1.rs; DEV_SETUP §6.2.3)
+        run: python -I -X utf8 tools/check_key_lists.py
+
+      - name: log samples (python generator is up to date)
+        run: python -I docs/spec/samples/make_sample_log.py --check
+
+      - name: rules catalog is up to date (docs/spec/RULES_CATALOG.md)
+        run: cargo run --locked -q -p rules-catalog -- check
+
+      - name: rules coverage table (fixtures/rules/coverage.toml)
+        shell: bash
+        run: |
+          cargo run --locked -q -p rules-catalog -- coverage --strict --summary rules-coverage.md
+          cat rules-coverage.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: rules questionnaire is up to date (docs/spec/RULES_QUESTIONS_MJSOUL.md)
+        run: cargo run --locked -q -p rules-catalog -- questions-check rules/mjsoul-sanma.toml docs/spec/RULES_QUESTIONS_MJSOUL.md
+
+      - name: log TS types are generated from mj-log (web/packages/log-types)
+        run: cargo test --locked -q -p mj-log --features ts --test ts_types
+
+      - name: scenarios list is up to date (docs/spec/SCENARIOS.md)
+        run: cargo run --locked -q -p mj-scenarios -- check
+
+      - name: clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: mj-py with the Python feature (PyO3) compiles
+        run: cargo check --locked -p mj-py --features python
+
+      - name: test (unit + golden + log samples)
+        run: cargo test --workspace --locked
+
+      - name: install majiang-core (pinned)
+        working-directory: tools/difftest-majiang/node
+        run: npm ci --no-audit --no-fund
+
+      - name: difftest vs majiang-core (small, fixed seed)
+        shell: bash
+        run: |
+          cargo run --release --locked -p difftest-majiang -- \
+            --cases "$DIFFTEST_CASES" --seed "$DIFFTEST_SEED" --out difftest-out
+          {
+            echo "### difftest (${{ inputs.os }})"
+            echo '```json'
+            cat difftest-out/summary.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: install RiichiEnv in an isolated venv (D-010, pinned)
+        shell: bash
+        run: |
+          python -m venv .venv-riichienv
+          if [ -x .venv-riichienv/bin/python ]; then RPY=.venv-riichienv/bin/python; else RPY=.venv-riichienv/Scripts/python.exe; fi
+          "$RPY" -m pip install --quiet -r tools/difftest-riichienv/harness/requirements.txt
+          echo "RIICHIENV_PYTHON=$RPY" >> "$GITHUB_ENV"
+
+      - name: difftest vs RiichiEnv (sanma, small, fixed seed)
+        shell: bash
+        run: |
+          cargo run --release --locked -p difftest-riichienv --             --cases "$DIFFTEST_CASES" --game-cases 200 --hanchan-cases 10 --seed "$DIFFTEST_SEED" --game-seeds-file fixtures/difftest-riichienv/regression_games.txt --python "$RIICHIENV_PYTHON" --out difftest-riichienv-out
+          {
+            echo "### difftest RiichiEnv (${{ inputs.os }})"
+            echo '```json'
+            cat difftest-riichienv-out/summary.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: upload difftest result
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: difftest-${{ inputs.os }}
+          path: |
+            difftest-out/
+            difftest-riichienv-out/
+          if-no-files-found: ignore
+
