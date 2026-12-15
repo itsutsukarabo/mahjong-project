@@ -79,6 +79,8 @@ ADDED_KEYS = [("calls.kan_on_haitei", False), ("kita.on_haitei", False), ("kita.
               ("fever.double_two_sevens", False), ("fever.double_all_nuki", False),
               # 段 F1-4 の 2 つ目の区切り（2026-12-15）
               ("fever.tenpai_bonus_each", 5), ("rake.fever_per_win", 2), ("rake.fever_max", 10),
+              # 段 F1-4 の 3 つ目（2026-12-15）：ダブルフィーバーの三元牌・白ポッチの自動のツモ和了
+              ("fever.double_sangen_as_pocchi", False), ("pocchi.auto_tsumo_after_riichi", False),
               # 持ち時間（D-168、2026-12-12）
               ("time.enabled", False), ("time.per_action", 0.0), ("time.reserve", 0.0)]
 

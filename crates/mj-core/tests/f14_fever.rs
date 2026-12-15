@@ -350,8 +350,8 @@ fn the_hand_goes_on_after_each_fever_win() {
         .draws("E 9p 9s 7pr 7pR 2p")
         .at(pile_len(&r) - 1, "3s")
         .dora("1p")
-        // 残りの当たり牌（N 2 枚）はだれも引かない嶺上牌に
-        .rinshan("N N")
+        // 残りの当たり牌（N 2 枚）と白ポッチ（引けば自動の和了、f14_pocchi.rs）はだれも引かない嶺上牌に
+        .rinshan("N N Pp")
         .kyoku();
     act(&mut k, 0, "reach:E:tsumogiri");
     // ほかに判断ポイントがない（フィーバーの人の和了も自動）ので、局の終わりまで進む
@@ -417,7 +417,7 @@ fn a_fever_without_a_win_gets_the_tenpai_bonus() {
     let mut k = Setup::new(r, [WAIT_7P_N, J1, J2])
         .draws("E")
         .dora("7pR")
-        .rinshan("7pr N N")
+        .rinshan("7pr N N Pp")
         .kyoku();
     act(&mut k, 0, "reach:E:tsumogiri");
     auto_to_end(&mut k);

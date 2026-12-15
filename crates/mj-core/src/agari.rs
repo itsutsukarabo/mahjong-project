@@ -197,7 +197,12 @@ fn parts(c: &KindCounts) -> [Part; 10] {
 }
 
 /// 一般形（4面子1雀頭。副露の分は面子が少なくてよい）の和了形か。
+///
+/// 同じ種類が 5 枚ある手（白ポッチを 5 枚目の牌として数えるとき、段 F1-4）は表の番号にできないので、分解して調べる。
 pub fn is_standard_agari(c: &KindCounts) -> bool {
+    if c.iter().any(|&n| n > 4) {
+        return !decompose(c).is_empty();
+    }
     let p = parts(c);
     let mut pair_used = false;
     for x in &p[..4] {
@@ -515,6 +520,18 @@ impl Forms {
             }
         }
         w
+    }
+
+    /// 1 枚足すと和了形になる種類のすべて（[`Self::waits`] に、手の中に 4 枚ある種類の「5 枚目」も足したもの）。
+    /// 白ポッチの和了牌の候補（RULES_QUESTIONS_FEVER Q-A8 の B）。`c` は 3n+1 枚
+    pub fn waits_with_fifth(&self, c: &KindCounts, closed: bool) -> u64 {
+        mask_kinds(self.in_use)
+            .filter(|k| {
+                let mut d = *c;
+                d[k.index()] += 1;
+                self.is_agari(&d, closed)
+            })
+            .fold(0, |m, k| m | 1 << k.index())
     }
 
     /// 聴牌か（[`is_tenpai`] のルール版。手の中に 4 枚ある種類の 5 枚目を待つ形も聴牌）

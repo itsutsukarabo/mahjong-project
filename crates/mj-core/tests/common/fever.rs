@@ -122,6 +122,9 @@ double_both = true
 double_two_sevens = true
 double_all_nuki = true
 tenpai_bonus_each = 5
+double_sangen_as_pocchi = true
+[pocchi]
+auto_tsumo_after_riichi = true
 ";
 
 pub fn fever_with(o: &str) -> Rules {
@@ -156,6 +159,7 @@ pub struct Setup<'a> {
     rinshan: &'a str,
     pile_at: Vec<(usize, &'a str)>,
     dora: &'a str,
+    ura: Option<&'a str>,
 }
 
 impl<'a> Setup<'a> {
@@ -167,6 +171,7 @@ impl<'a> Setup<'a> {
             rinshan: "",
             pile_at: Vec::new(),
             dora: "F",
+            ura: None,
         }
     }
     /// 通常のツモの先頭から
@@ -187,6 +192,11 @@ impl<'a> Setup<'a> {
     /// 最初のドラ表示牌
     pub fn dora(mut self, t: &'a str) -> Self {
         self.dora = t;
+        self
+    }
+    /// 最初の裏ドラ表示牌
+    pub fn ura(mut self, t: &'a str) -> Self {
+        self.ura = Some(t);
         self
     }
     /// 持ち点はルールの `points.starting`（フィーバーは 0。立直は `riichi.min_points = 0` でできる、§14.8 の 2）
@@ -240,6 +250,7 @@ impl<'a> Setup<'a> {
             rinshan[i] = Some(take(t));
         }
         let dora = vec![take(tiles(self.dora)[0])];
+        let ura = self.ura.map(|t| take(tiles(t)[0]));
         pool.sort_by_key(|t| (r.kita.is_nuki_tile(t.kind()), *t));
         let mut rest = pool.into_iter();
         let mut fill = |v: Vec<Option<Tile>>| -> Vec<Tile> {
@@ -247,7 +258,7 @@ impl<'a> Setup<'a> {
                 .map(|x| x.unwrap_or_else(|| rest.next().expect("enough tiles")))
                 .collect()
         };
-        let ura = fill(vec![None]);
+        let ura = fill(vec![ura]);
         let pile = fill(pile);
         let rinshan = fill(rinshan);
         assert!(rest.next().is_none());

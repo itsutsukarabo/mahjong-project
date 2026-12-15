@@ -196,6 +196,10 @@ double_both = false                      # 本PJ（今の動作のまま。2026-
 double_two_sevens = false                # 本PJ（今の動作のまま。2026-12-15 に足したキー、段 F1-4）
 double_all_nuki = false                  # 本PJ（今の動作のまま。2026-12-15 に足したキー、段 F1-4）
 tenpai_bonus_each = 5                    # 本PJ（フィーバーのない卓では使わない。2026-12-15 に足したキー、段 F1-4）
+double_sangen_as_pocchi = false          # 本PJ（今の動作のまま。2026-12-15 に足したキー、段 F1-4）
+
+[pocchi]
+auto_tsumo_after_riichi = false          # 本PJ（今の動作のまま。2026-12-15 に足したキー、段 F1-4）
 
 [log_visibility]
 ankan = "open"                           # 本PJ の牌譜の既定値

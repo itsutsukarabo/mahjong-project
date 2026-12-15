@@ -156,6 +156,9 @@ fn every_play_item_is_in_rules_or_rules_ext_but_not_both() {
         "rake.fever_per_win",
         "rake.fever_max",
         "fever.tenpai_bonus_each",
+        // 2026-12-15（段 F1-4 の 3 つ目）：ダブルフィーバーの三元牌、白ポッチの自動のツモ和了（末尾）
+        "fever.double_sangen_as_pocchi",
+        "pocchi.auto_tsumo_after_riichi",
     ]
     .iter()
     .map(|s| s.to_string())

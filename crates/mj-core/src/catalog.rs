@@ -136,6 +136,10 @@ pub const SECTIONS: &[Section] = &[
         title: "H'''. フィーバー（`fever`、段 F1-4）",
     },
     Section {
+        prefix: "pocchi",
+        title: "H''''. 白ポッチ（`pocchi`、段 F1-4）",
+    },
+    Section {
         prefix: "log_visibility",
         title: "I. 牌譜の公開範囲（`log_visibility`）",
     },
@@ -1812,6 +1816,40 @@ pub const CATALOG: &[Item] = &[
             "fever.trigger_sevens",
             "fever.trigger_nuki",
             "rake.fever_per_win",
+        ],
+        play: true,
+    },
+    Item {
+        key: "fever.double_sangen_as_pocchi",
+        title: "ダブルフィーバーの三元牌",
+        kind: b(
+            "ダブルフィーバーの人が三元牌（白・發・中）をツモったら、白ポッチをツモったのと同じに自動でツモ和了する（和了牌の選び方は `pocchi.auto_tsumo_after_riichi`）",
+            "三元牌はふつうの牌",
+        ),
+        desc: "FS §6、Q-A11 の A。一発ツモのアリスの判定は、ツモった牌が白ポッチそのものなら `alice.mode_pocchi_ippatsu_tsumo`、ほかの三元牌なら `alice.mode_ippatsu_tsumo`。和了した後、ツモった牌をツモ切りして局が続く。`fever.double_*` のどれかが要る（`Rules::validate`）。フィーバーは `true`。2026-12-15 に足した（段 F1-4）。足す前の動作は `false`",
+        default: "false",
+        related: &[
+            "pocchi.auto_tsumo_after_riichi",
+            "fever.double_both",
+            "fever.double_two_sevens",
+            "fever.double_all_nuki",
+        ],
+        play: true,
+    },
+    // ---- H''''. pocchi
+    Item {
+        key: "pocchi.auto_tsumo_after_riichi",
+        title: "白ポッチの自動のツモ和了",
+        kind: b(
+            "立直した人が白ポッチをツモったら、選択肢を出さずにツモ和了する。和了牌は、和了の形になる牌のすべて（手の中に 4 枚ある種類の 5 枚目も）のうち、裏ドラ・アリスまで数えた点が一番高い牌（同じなら牌の番号の小さい方）",
+            "白ポッチはふつうの白（立直の後も自動で和了しない）",
+        ),
+        desc: "FS §2、Q-A8 の B・C、Q-A29。選んだ和了牌は、その種類に赤があれば（`tiles.red_fives`・`tiles.red_sevens` が 1 以上）赤、なければふつうの牌（虹にはしない）。アリスも選んだ牌で数える。フィーバー中のほかの席はツモ切りだけなので和了しない（Q-A10）。`tiles.pocchi` が 1 以上要る（`Rules::validate`）。フィーバーは `true`。2026-12-15 に足した（段 F1-4）。足す前の動作は `false`",
+        default: "false",
+        related: &[
+            "tiles.pocchi",
+            "fever.double_sangen_as_pocchi",
+            "alice.mode_pocchi_ippatsu_tsumo",
         ],
         play: true,
     },

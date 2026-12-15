@@ -9,7 +9,7 @@
 - テスト対応表：`fixtures/rules/coverage.toml`。下の「値」の行ごとに、その分岐を確かめるテストを対応付ける（数値の項目は1つ以上）
 - 「打ち方」：打ち方に効く項目（RL の観測のルール設定に入れる。D-042）。全項目に必須の印（`Item::play`）で、付け忘れはコンパイルエラーになる
 
-項目数：**165**、テスト対応表の行数（項目 × 値）：**294**
+項目数：**167**、テスト対応表の行数（項目 × 値）：**298**
 
 ## A. 対局の形（`table`）
 
@@ -245,6 +245,13 @@
 | `fever.double_two_sevens` | ダブルフィーバー（2 種類の 7）<br>FS §6「異なる種類の 7 をそれぞれ 3 枚以上」、Q-B9。`fever.trigger_sevens` が要る（`Rules::validate`）。フィーバーは `true`。2026-12-15 に足した（段 F1-4）。足す前の動作は `false` | 真偽値 | `true`：7m・7p・7s のうち 2 種類以上が、それぞれ `fever.trigger_sevens` 枚以上ならダブルフィーバー（赤・虹は区別しない）<br>`false`：2 種類の 7 でもダブルにしない | `false` | 効く | `fever.trigger_sevens` |
 | `fever.double_all_nuki` | ダブルフィーバー（抜きドラを全部抜く）<br>FS §6「全 8 枚の抜きドラをすべて抜く」。`fever.trigger_nuki` が要る（`Rules::validate`）。フィーバーは `true`。2026-12-15 に足した（段 F1-4）。足す前の動作は `false` | 真偽値 | `true`：`kita.tiles` の牌を山にある枚数ぶん全部抜いていたらダブルフィーバー（フィーバーの牌では 1m 4・フィ萬 2・バ萬 2 の 8 枚）<br>`false`：全部抜いてもダブルにしない | `false` | 効く | `fever.trigger_nuki`<br>`kita.tiles` |
 | `fever.tenpai_bonus_each` | フィーバーのテンパイ賞<br>FS §6、Q-A12。フィーバーの局が荒牌で終わり、フィーバーの人が 1 回も和了していなければ、ほかの人それぞれからこの点を受け取る。フィーバーの局はノーテン罰符なし（和了していてもいなくても）。フィーバーの人の和了は自動（ツモ・ロンとも選択肢 1 つ）で、和了しても局は続き（ツモ和了は和了牌をツモ切り、ロンは打った人の下家のツモへ）、フィーバーの人はフリテンにならない。フィーバーは 5。2026-12-15 に足した（段 F1-4） | 整数 | 0〜1000（点） | `5` | 効く | `fever.trigger_sevens`<br>`fever.trigger_nuki`<br>`rake.fever_per_win` |
+| `fever.double_sangen_as_pocchi` | ダブルフィーバーの三元牌<br>FS §6、Q-A11 の A。一発ツモのアリスの判定は、ツモった牌が白ポッチそのものなら `alice.mode_pocchi_ippatsu_tsumo`、ほかの三元牌なら `alice.mode_ippatsu_tsumo`。和了した後、ツモった牌をツモ切りして局が続く。`fever.double_*` のどれかが要る（`Rules::validate`）。フィーバーは `true`。2026-12-15 に足した（段 F1-4）。足す前の動作は `false` | 真偽値 | `true`：ダブルフィーバーの人が三元牌（白・發・中）をツモったら、白ポッチをツモったのと同じに自動でツモ和了する（和了牌の選び方は `pocchi.auto_tsumo_after_riichi`）<br>`false`：三元牌はふつうの牌 | `false` | 効く | `pocchi.auto_tsumo_after_riichi`<br>`fever.double_both`<br>`fever.double_two_sevens`<br>`fever.double_all_nuki` |
+
+## H''''. 白ポッチ（`pocchi`、段 F1-4）
+
+| キー | 名前 | 型 | 取りうる値と意味 | 既定値 | 打ち方 | 関連項目 |
+|---|---|---|---|---|---|---|
+| `pocchi.auto_tsumo_after_riichi` | 白ポッチの自動のツモ和了<br>FS §2、Q-A8 の B・C、Q-A29。選んだ和了牌は、その種類に赤があれば（`tiles.red_fives`・`tiles.red_sevens` が 1 以上）赤、なければふつうの牌（虹にはしない）。アリスも選んだ牌で数える。フィーバー中のほかの席はツモ切りだけなので和了しない（Q-A10）。`tiles.pocchi` が 1 以上要る（`Rules::validate`）。フィーバーは `true`。2026-12-15 に足した（段 F1-4）。足す前の動作は `false` | 真偽値 | `true`：立直した人が白ポッチをツモったら、選択肢を出さずにツモ和了する。和了牌は、和了の形になる牌のすべて（手の中に 4 枚ある種類の 5 枚目も）のうち、裏ドラ・アリスまで数えた点が一番高い牌（同じなら牌の番号の小さい方）<br>`false`：白ポッチはふつうの白（立直の後も自動で和了しない） | `false` | 効く | `tiles.pocchi`<br>`fever.double_sangen_as_pocchi`<br>`alice.mode_pocchi_ippatsu_tsumo` |
 
 ## I. 牌譜の公開範囲（`log_visibility`）
 

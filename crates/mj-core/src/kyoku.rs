@@ -955,6 +955,28 @@ impl Kyoku {
         houtei: bool,
     ) -> Option<WinResult> {
         let p = &self.players[usize::from(seat)];
+        let r = self.evaluate_player(rules, p, seat, hand, win, tsumo, rinshan, chankan, houtei)?;
+        if !self.rules.calls.atozuke && !p.closed() && !self.all_waits_have_yaku(seat, hand, win) {
+            return None;
+        }
+        Some(r)
+    }
+
+    /// 席 `seat` の人の手が `p` だとしたときの和了の評価（白ポッチの和了牌を選ぶとき、ツモった牌を候補に替えた手で。段 F1-4）。
+    /// 後付けの条件は見ない
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_player(
+        &self,
+        rules: &Rules,
+        p: &Player,
+        seat: u8,
+        hand: &KindCounts,
+        win: Tile,
+        tsumo: bool,
+        rinshan: bool,
+        chankan: bool,
+        houtei: bool,
+    ) -> Option<WinResult> {
         let sets = p.sets();
         // 嶺上牌が最後のツモのときは `wall.haitei_on_last_rinshan`（D-171 の 8）
         let haitei =
@@ -996,16 +1018,66 @@ impl Kyoku {
             red_sevens: red + u8::from(is7(Variant::Red)),
             rainbow_sevens: rainbow + u8::from(is7(Variant::Rainbow)),
         };
-        let r = yaku::evaluate_ext(&w, &extra)?;
-        if !self.rules.calls.atozuke && !p.closed() && !self.all_waits_have_yaku(seat, hand, win) {
+        yaku::evaluate_ext(&w, &extra)
+    }
+
+    /// 席 `seat` がいまツモった牌を白ポッチとして和了するか（段 F1-4）：立直した人の白ポッチ（`pocchi.auto_tsumo_after_riichi`）、
+    /// ダブルフィーバーの人の三元牌（`fever.double_sangen_as_pocchi`）
+    fn drawn_as_pocchi(&self, seat: u8) -> Option<Tile> {
+        let t = self.drawn?;
+        if t.kind().index() < 31 || self.players[usize::from(seat)].riichi.is_none() {
             return None;
         }
-        Some(r)
+        let pocchi = self.rules.pocchi.auto_tsumo_after_riichi && t.variant() == Variant::Pocchi;
+        let sangen = self.rules.fever.double_sangen_as_pocchi
+            && self.fever.is_some_and(|f| f.seat == seat && f.double);
+        (pocchi || sangen).then_some(t)
+    }
+
+    /// 白ポッチとして和了するときの和了牌（Q-A8・Q-A29）：和了の形になる牌のすべて（5 枚目も）のうち、裏ドラ・アリスまで数えた
+    /// 点が一番高い牌。同じ点なら牌の番号の小さい方。印は、その種類に赤があれば赤、なければふつうの牌（虹にはしない）
+    fn pocchi_win_tile(&self, seat: u8, rinshan: bool) -> Option<Tile> {
+        let drawn = self.drawn_as_pocchi(seat)?;
+        let mut rest = self.players[usize::from(seat)].clone();
+        rest.remove(drawn);
+        let tiles = &self.rules.tiles;
+        let mut best: Option<(i32, Tile)> = None;
+        for k in agari::mask_kinds(self.forms.waits_with_fifth(&rest.c, rest.melds.is_empty())) {
+            let reds = match k.num() {
+                Some(5) => &tiles.red_fives,
+                Some(7) => &tiles.red_sevens,
+                _ => &RedFives { m: 0, p: 0, s: 0 },
+            };
+            let red = [reds.m, reds.p, reds.s]
+                .get(k.index() / 9)
+                .is_some_and(|&n| n > 0);
+            let t = if red {
+                Tile::with_variant(k, Variant::Red).expect("a red five or seven")
+            } else {
+                Tile::plain(k)
+            };
+            let mut p = rest.clone();
+            p.add(t);
+            let Some(r) =
+                self.evaluate_player(&self.rules, &p, seat, &p.c, t, true, rinshan, false, false)
+            else {
+                continue;
+            };
+            let hits = self.alice_for(&p, t, true).map_or(0, |a| a.hits);
+            let gain = self.hora_gain(seat, None, &r, None, true, hits).0[usize::from(seat)];
+            if best.is_none_or(|(g, _)| gain > g) {
+                best = Some((gain, t));
+            }
+        }
+        best.map(|(_, t)| t)
     }
 
     /// ツモ和了の和了牌。天和で `yakuman.tenhou_win_tile = "best"` なら、手牌14枚のうち
     /// 点数（基本点）が最も高くなる牌（同じならツモった牌、次に牌の順で先の牌）。
     fn tsumo_win_tile(&self, seat: u8, rinshan: bool) -> Tile {
+        if let Some(t) = self.pocchi_win_tile(seat, rinshan) {
+            return t;
+        }
         let drawn = self.drawn.expect("drawn");
         if self.rules.yakuman.tenhou_win_tile != TenhouWinTile::Best {
             return drawn;
@@ -1214,6 +1286,10 @@ impl Kyoku {
                 tile: drawn,
                 tsumogiri: true,
             }];
+        }
+        // 白ポッチ（ダブルフィーバーの人は三元牌も）のツモ和了は自動（選択肢を 1 つにする。FS §2、Q-A11 の A）
+        if self.pocchi_win_tile(actor, rinshan).is_some() {
+            return vec![Action::Tsumo];
         }
         let live = self.live();
         // ツモ和了
@@ -2131,6 +2207,15 @@ impl Kyoku {
         let rules = self.rules.clone();
         let sticks = self.kyotaku;
         let m = winners.len() as u32;
+        // 白ポッチ（三元牌）を `tile` として和了するとき：点・アリス・`hora` の手牌を数える間だけ、ツモった牌を `tile` に替える
+        let as_pocchi = match (loser, winners) {
+            (None, &[w]) => self.drawn_as_pocchi(w).map(|d| (usize::from(w), d)),
+            _ => None,
+        };
+        if let Some((w, d)) = as_pocchi {
+            self.players[w].remove(d);
+            self.players[w].add(tile);
+        }
         for (i, &w) in winners.iter().enumerate() {
             let tsumo = loser.is_none();
             let p = &self.players[usize::from(w)];
@@ -2142,7 +2227,7 @@ impl Kyoku {
                 .evaluate_win(w, &hand, tile, tsumo, rinshan, chankan, houtei)
                 .expect("hora was a legal choice");
             // 段 F1-3：アリス（立直した人の和了。裏ドラは `evaluate_win` で開いた後）
-            let alice = self.alice_for(w, tile, tsumo);
+            let alice = self.alice_for(&self.players[usize::from(w)], tile, tsumo);
             let hits = alice.as_ref().map_or(0, |a| a.hits);
             // リーチのみの出和了は、1 ヒットでもしたら役満にしない（立直 1 翻、昇格なし。FS §3）
             let r = if hits > 0 && r.yaku.iter().any(|y| y.yaku == Yaku::RiichiOnly) {
@@ -2165,24 +2250,7 @@ impl Kyoku {
             };
             // 包
             let pao = self.pao_for(w, &r);
-            let (mut deltas, mut points) = self.hora_payment(w, loser, &r, pao, honba_on);
-            // アリスのヒットの点（FS §3：ロンは放銃者、ツモは支払う人それぞれ）。立直の手に包はない（包は鳴きの役満だけ）
-            if hits > 0 && (r.yakuman == 0 || rules.alice.hits_on_yakuman) {
-                debug_assert!(pao.is_none());
-                let hits = i64::from(hits);
-                let payers: Vec<(usize, i64)> = match loser {
-                    Some(l) => vec![(usize::from(l), hits * i64::from(rules.points.ron_per_hit))],
-                    None => (0..usize::from(self.n))
-                        .filter(|&s| s != usize::from(w))
-                        .map(|s| (s, hits * i64::from(rules.points.tsumo_each_per_hit)))
-                        .collect(),
-                };
-                for (s, a) in payers {
-                    deltas[s] -= a as i32;
-                    deltas[usize::from(w)] += a as i32;
-                    points += a;
-                }
-            }
+            let (mut deltas, points) = self.hora_gain(w, loser, &r, pao, honba_on, hits);
             deltas[usize::from(w)] += stick_share as i32 * rules.points.riichi_deposit;
             for (s, d) in self.scores.iter_mut().zip(&deltas) {
                 *s += d;
@@ -2220,6 +2288,10 @@ impl Kyoku {
             };
             self.emit(Event::Hora(Box::new(ev)));
         }
+        if let Some((w, d)) = as_pocchi {
+            self.players[w].remove(tile);
+            self.players[w].add(d);
+        }
         self.kyotaku = 0;
         // フィーバーの人の和了は局を終えない（FS §6、FA）。ツモなら和了牌をツモ切りして次の席へ、ロンなら打牌が通ったのと同じに打った人の下家へ
         if let Some(f) = self.fever.as_mut()
@@ -2251,8 +2323,7 @@ impl Kyoku {
     /// 段 F1-3：和了した人のアリス（`alice.enabled` で立直しているときだけ。ほかは `None`）。
     /// 手牌は手の中の牌・和了牌・暗槓（Q-A25）・抜きドラ。めくる列はカンドラの表示牌の左の列から、まだツモっていない上段だけ（Q-A3・A6）。
     /// 毎回同じ位置から（ダブロンも。Q-A5）
-    fn alice_for(&self, w: u8, tile: Tile, tsumo: bool) -> Option<crate::alice::AliceRun> {
-        let p = &self.players[usize::from(w)];
+    fn alice_for(&self, p: &Player, tile: Tile, tsumo: bool) -> Option<crate::alice::AliceRun> {
         if !self.rules.alice.enabled || !self.fixed_rinshan() || p.riichi.is_none() {
             return None;
         }
@@ -2277,7 +2348,8 @@ impl Kyoku {
         let columns = (self.pile.len() - self.back) / 2;
         let row = crate::alice::row(&layout, &self.pile, self.front, columns);
         let ippatsu = tsumo && p.ippatsu && self.rules.dora.ippatsu;
-        let pocchi = tsumo && tile.variant() == Variant::Pocchi;
+        // ツモった牌が白ポッチそのものか（和了牌 `tile` は選んだ牌のことがある）
+        let pocchi = tsumo && self.drawn.is_some_and(|d| d.variant() == Variant::Pocchi);
         let mode = crate::alice::mode_for(&self.rules.alice, tsumo, ippatsu, pocchi);
         Some(crate::alice::run_with(&self.rules, mode, &row, &hand))
     }
@@ -2311,7 +2383,39 @@ impl Kyoku {
         None
     }
 
-    /// 和了の点数の移動（供託を除く）と、手の値。
+    /// 和了の点数の移動（供託を除く。アリスのヒットの点を含む）と、手の値。
+    /// ヒットの点は、ロンは放銃者、ツモは支払う人それぞれ（FS §3）。立直の手に包はない（包は鳴きの役満だけ）
+    fn hora_gain(
+        &self,
+        w: u8,
+        loser: Option<u8>,
+        r: &WinResult,
+        pao: Option<(u8, i64)>,
+        honba_on: bool,
+        hits: u32,
+    ) -> (Vec<i32>, i64) {
+        let (mut deltas, mut points) = self.hora_payment(w, loser, r, pao, honba_on);
+        let rules = &self.rules;
+        if hits > 0 && (r.yakuman == 0 || rules.alice.hits_on_yakuman) {
+            debug_assert!(pao.is_none());
+            let hits = i64::from(hits);
+            let payers: Vec<(usize, i64)> = match loser {
+                Some(l) => vec![(usize::from(l), hits * i64::from(rules.points.ron_per_hit))],
+                None => (0..usize::from(self.n))
+                    .filter(|&s| s != usize::from(w))
+                    .map(|s| (s, hits * i64::from(rules.points.tsumo_each_per_hit)))
+                    .collect(),
+            };
+            for (s, a) in payers {
+                deltas[s] -= a as i32;
+                deltas[usize::from(w)] += a as i32;
+                points += a;
+            }
+        }
+        (deltas, points)
+    }
+
+    /// 和了の点数の移動（供託を除く）と、手の値。アリスを含まない
     fn hora_payment(
         &self,
         w: u8,

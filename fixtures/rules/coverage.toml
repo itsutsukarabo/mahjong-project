@@ -1480,3 +1480,23 @@ tests = ["mj-core::fever_rake_by_wins"]
 key = "fever.tenpai_bonus_each"
 value = "*"
 tests = ["mj-core::a_fever_without_a_win_gets_the_tenpai_bonus"]
+
+[[case]]
+key = "fever.double_sangen_as_pocchi"
+value = "true"
+tests = ["mj-core::dragons_win_like_the_pocchi_in_a_double_fever", "mj-core::only_the_real_pocchi_uses_pattern_a"]
+
+[[case]]
+key = "fever.double_sangen_as_pocchi"
+value = "false"
+tests = ["mj-core::dragons_win_like_the_pocchi_in_a_double_fever"]
+
+[[case]]
+key = "pocchi.auto_tsumo_after_riichi"
+value = "true"
+tests = ["mj-core::the_pocchi_after_riichi_wins_by_itself", "mj-core::the_winning_tile_is_the_one_with_the_most_points", "mj-core::alice_hits_choose_the_winning_tile"]
+
+[[case]]
+key = "pocchi.auto_tsumo_after_riichi"
+value = "false"
+tests = ["mj-core::the_pocchi_after_riichi_wins_by_itself"]

@@ -63,6 +63,9 @@ pub struct Rules {
     /// 2026-12-15 に足した（段 F1-4）。区画ごと足したので、ない牌譜はフィーバーなしとして読む（[`ADDED_KEYS`]）
     #[serde(default)]
     pub fever: FeverRules,
+    /// 2026-12-15 に足した（段 F1-4）。区画ごと足したので、ない牌譜は白ポッチの自動のツモ和了なしとして読む（[`ADDED_KEYS`]）
+    #[serde(default)]
+    pub pocchi: PocchiRules,
     pub log_visibility: LogVisibility,
     /// 2026-12-12 に足した（D-168）。区画ごと足したので、ない牌譜は持ち時間なしとして読む（[`ADDED_KEYS`]）
     #[serde(default)]
@@ -661,6 +664,9 @@ pub const ADDED_KEYS: &[(&str, &str)] = &[
     ("fever.tenpai_bonus_each", "5"),
     ("rake.fever_per_win", "2"),
     ("rake.fever_max", "10"),
+    // 段 F1-4 の 3 つ目の区切り（2026-12-15）：白ポッチの自動のツモ和了・ダブルフィーバーの三元牌
+    ("fever.double_sangen_as_pocchi", "false"),
+    ("pocchi.auto_tsumo_after_riichi", "false"),
     // 持ち時間（D-168、2026-12-12）。3 つとも足す前の値なら、牌譜には `time` の区画も書かない
     ("time.enabled", "false"),
     ("time.per_action", "0.0"),
@@ -971,6 +977,8 @@ pub struct FeverRules {
     pub double_all_nuki: bool,
     /// フィーバーの局の荒牌で、フィーバーの人が 1 回も和了していなければ、ほかの人それぞれから受け取る点（テンパイ賞。Q-A12）
     pub tenpai_bonus_each: u16,
+    /// ダブルフィーバーの人が三元牌（白・發・中）をツモったら、白ポッチをツモったのと同じに自動でツモ和了する（Q-A11 の A）
+    pub double_sangen_as_pocchi: bool,
 }
 
 impl Default for FeverRules {
@@ -983,8 +991,18 @@ impl Default for FeverRules {
             double_two_sevens: false,
             double_all_nuki: false,
             tenpai_bonus_each: 5,
+            double_sangen_as_pocchi: false,
         }
     }
+}
+
+/// 白ポッチ（`tiles.pocchi`）の働き（FS §2）。段 F1-4 で足した区画。`false` ならふつうの白（今の動作）
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct PocchiRules {
+    /// 立直した人が白ポッチをツモったら、自動でツモ和了する。和了牌は、和了の形になる牌のすべて（5 枚目も）のうち、
+    /// 裏ドラ・アリスまで数えた点の一番高い牌（Q-A8。同じ点なら牌の番号の小さい方）。印は、その種類に赤があれば赤（Q-A29）
+    pub auto_tsumo_after_riichi: bool,
 }
 
 impl FeverRules {
@@ -1216,6 +1234,17 @@ impl Rules {
         }
         if fv.double_all_nuki && fv.trigger_nuki.is_empty() {
             errs.push("fever.double_all_nuki needs fever.trigger_nuki".into());
+        }
+        if fv.double_sangen_as_pocchi
+            && !(fv.double_both || fv.double_two_sevens || fv.double_all_nuki)
+        {
+            errs.push(
+                "fever.double_sangen_as_pocchi needs a double fever (fever.double_both, double_two_sevens or double_all_nuki)"
+                    .into(),
+            );
+        }
+        if self.pocchi.auto_tsumo_after_riichi && t.pocchi == 0 {
+            errs.push("pocchi.auto_tsumo_after_riichi needs tiles.pocchi".into());
         }
         let ex = &self.yaku.extra_yakuman;
         if ex.iter().enumerate().any(|(i, x)| ex[..i].contains(x)) {
