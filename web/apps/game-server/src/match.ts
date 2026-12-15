@@ -117,7 +117,8 @@ export class Match {
           new Promise((resolve) => {
             if (this.away.has(seat)) {
               this.standinPlays(seat, decision);
-              resolve({ standin: true });
+              // 1 手ごとに、ほかの受け口の中身を先に見る（代わりの打ち手が続けて打つ間も、サーバーを止めない）
+              setImmediate(() => resolve({ standin: true }));
             } else {
               this.personPlays(seat);
               this.waiting.set(seat, { resolve });

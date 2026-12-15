@@ -64,6 +64,10 @@ class Player {
   of<T extends ServerMessage["type"]>(type: T): Kind<T>[] {
     return this.got.filter((m): m is Kind<T> => m.type === type);
   }
+  /** この人の部屋の対局が終わっているか（部屋の帳面から） */
+  over(): boolean {
+    return this.conn.room?.state === "over";
+  }
   lines(): Record<string, unknown>[] {
     return this.of("update").flatMap((u) => (u as Update).events);
   }
@@ -404,6 +408,26 @@ describe("a connection that goes, and comes back (GAME_PROTOCOL 5.6)", () => {
       }
       await until(() => hub.rooms.size === 0, "the room is forgotten");
     }
+  });
+});
+
+describe("a game that only stand-ins play", () => {
+  it("lets the server look at the other connections between the moves, even without waits", async () => {
+    const { hub, ps, start } = table([H, H, AI], { length: "hanchan" });
+    const stopped = stopAt(ps[0]!, 1);
+    start();
+    await until(stopped, "the first decision");
+    ps.forEach((p) => p.conn.gone());
+    let turns = 0;
+    for (let done = false; !done && turns < 50; turns++) {
+      await tick();
+      const x = new Player(hub);
+      done = x.of("hello").length !== 1;
+      x.conn.gone();
+    }
+    // 半荘が終わる前に、ほかの受け口を何十回も見ている（まとめて打ち切ると、1 回目の前に終わってしまう）
+    expect(turns).toBe(50);
+    expect(ps[0]!.over()).toBe(false);
   });
 });
 
