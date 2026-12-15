@@ -500,6 +500,9 @@ pub fn match_fixture_for(
                 })
         }
     };
+    // プリセットごとの報酬の区画。局面によらないので、初めの判断で 1 度だけ作る（判断ごとに全部の観測を作り直さない。
+    // 選んだプリセットで作った policy の全部を行と比べるので、もし局面で変われば float_max_abs_diff に出る）
+    let mut sections: Vec<Vec<f32>> = Vec::new();
     for (gid, seed) in &games {
         let mut game = Game::new(rules.clone(), WallSource::Seed(*seed));
         'steps: while !game.is_over() {
@@ -531,12 +534,17 @@ pub fn match_fixture_for(
                 // 報酬の区画がその行と同じになるプリセットで作り直し、全部の入力を比べる
                 let row_policy = fx.f32s("policy", r).unwrap_or_default();
                 let section = reward_section(&row_policy, reward_offset);
-                let pick = presets.iter().find(|(_, ri)| {
-                    let x = ModelInputs::observe(&obs, k.events(), d.seat, &d.choices, ri);
-                    reward_section(&x.policy, reward_offset) == section
-                });
-                let (pid, ri) = match pick {
-                    Some((id, ri)) => (*id, *ri),
+                if sections.is_empty() {
+                    sections = presets
+                        .iter()
+                        .map(|(_, ri)| {
+                            let x = ModelInputs::observe(&obs, k.events(), d.seat, &d.choices, ri);
+                            reward_section(&x.policy, reward_offset)
+                        })
+                        .collect();
+                }
+                let (pid, ri) = match sections.iter().position(|x| *x == section) {
+                    Some(i) => presets[i],
                     None => ("(none)", RewardInput::default()),
                 };
                 *presets_used.entry(pid).or_default() += 1;
@@ -977,7 +985,87 @@ mod tests {
                 .all(|(x, y)| (x.as_f64().unwrap() - f64::from(*y)).abs() <= 1e-6)
     }
 
-    /// 観測が同じこと（ONNX_EXPORT の fixture）：exports の全部のモデルの fixture の 500 判断を種・席で作り直し、整数はぴったり、小数は 1e-6 以下
+    /// 観測にかかわる manifest の欄を全部つないだもの。`ModelInputs::observe` に入るのはルール・局の行・席・選択肢・報酬の値だけで、
+    /// モデルの名前・重みは入らない。モデルで変わりうるのは、ルール、観測の形、使う入力の一覧、行動の番号表、報酬の抽選と区画の場所、fixture の作り方。
+    /// 知らない欄が `observation` などに増えたときも、違う組になって確かめられる（欄を選ばずにまるごと入れる）
+    fn observation_key(m: &Value) -> String {
+        json!([
+            m["format"],
+            m["rules"],
+            m["observation"],
+            m["inputs"],
+            m["actions"],
+            m["reward"]["spec"],
+            m["reward"]["section"]["offset"],
+            m["fixture"],
+        ])
+        .to_string()
+    }
+
+    /// 組ごとに、いちばん新しい書き出し（exported_at、同じなら道の順で後）を 1 つ
+    fn newest_of_each_key(models: &[(PathBuf, Value)]) -> Vec<PathBuf> {
+        let mut newest = std::collections::BTreeMap::<String, (String, PathBuf)>::new();
+        for (dir, m) in models {
+            let at = (
+                m["exported_at"].as_str().unwrap_or("").to_string(),
+                dir.clone(),
+            );
+            let e = newest
+                .entry(observation_key(m))
+                .or_insert_with(|| at.clone());
+            if at > *e {
+                *e = at;
+            }
+        }
+        newest.into_values().map(|(_, d)| d).collect()
+    }
+
+    /// 代表の選び方：観測にかかわる欄が 1 つでも違えば別の組、モデルの名前・報酬の引かれ方だけの違いなら同じ組の新しい方。CI でも回る
+    #[test]
+    fn a_representative_is_taken_for_every_observation_setting() {
+        let base = json!({
+            "format": "mj-onnx-policy/1", "experiment": "a", "update": 1, "exported_at": "2026-12-10 10:00:00",
+            "rules": {"preset": "tenhou-sanma", "overrides": "", "length": "hanchan"},
+            "observation": {"policy_dim": 441}, "inputs": [{"name": "policy"}], "actions": {"count": 325},
+            "reward": {"spec": "x", "section": {"offset": 435, "observed": [1]}}, "fixture": {"rows": 500},
+        });
+        let with = |path: &str, v: Value| {
+            let mut m = base.clone();
+            *m.pointer_mut(path).unwrap() = v;
+            m
+        };
+        let mut newer = with("/experiment", json!("b"));
+        newer["exported_at"] = json!("2026-12-11 10:00:00");
+        newer["reward"]["section"]["observed"] = json!([2]);
+        let mut models = vec![
+            (PathBuf::from("new"), newer),
+            (PathBuf::from("old"), base.clone()),
+        ];
+        assert_eq!(newest_of_each_key(&models), [PathBuf::from("new")]);
+        for (i, (path, v)) in [
+            ("/rules/length", json!("single")),
+            ("/observation/policy_dim", json!(442)),
+            (
+                "/observation",
+                json!({"policy_dim": 441, "a_new_field": true}),
+            ),
+            ("/inputs", json!([{"name": "policy"}, {"name": "cand_x"}])),
+            ("/actions/count", json!(326)),
+            ("/reward/spec", json!("y")),
+            ("/reward/section/offset", json!(436)),
+            ("/fixture/rows", json!(400)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            models.push((PathBuf::from(format!("m{i}")), with(path, v)));
+            assert_eq!(newest_of_each_key(&models).len(), i + 2, "{path}");
+        }
+    }
+
+    /// 観測が同じこと（ONNX_EXPORT の fixture）：fixture の 500 判断を種・席で作り直し、整数はぴったり、小数は 1e-6 以下。
+    /// 作り直すのは、観測にかかわる設定（`observation_key`）の組ごとに代表 1 つ（モデルが増えても時間が延びない）。
+    /// manifest・報酬の値の確かめは全部のモデル。`MJ_EXPORTS_ALL=1` なら作り直しも全部のモデル
     #[test]
     fn fixture_observations_are_rebuilt_exactly() {
         let Some(root) = exports() else {
@@ -1001,7 +1089,26 @@ mod tests {
         assert!(!models.is_empty());
         let mut usable: Vec<String> = Vec::new();
         let mut skipped: Vec<String> = Vec::new();
-        for dir in &models {
+        let models: Vec<(PathBuf, Value)> = models
+            .into_iter()
+            .map(|d| {
+                let m = std::fs::read_to_string(d.join("manifest.json")).unwrap();
+                (d, serde_json::from_str(&m).unwrap())
+            })
+            .collect();
+        // 使えるモデルの中から代表を選ぶ（使えないものが代表になって、組ごと確かめから漏れないように）
+        let fits: Vec<(PathBuf, Value)> = models
+            .iter()
+            .filter(|(_, m)| {
+                manifest_length(m)
+                    .is_some_and(|l| check_manifest_for(&m.to_string(), l)["ok"] == true)
+            })
+            .cloned()
+            .collect();
+        let all = std::env::var("MJ_EXPORTS_ALL").is_ok_and(|v| v == "1");
+        let rebuild = newest_of_each_key(&fits);
+        let mut rebuilt: Vec<String> = Vec::new();
+        for (dir, _) in &models {
             let m = dir.strip_prefix(&root).unwrap().display().to_string();
             let (fx, manifest) = load(dir);
             // 使えるか、理由つきで選べないかのどちらか。対局の形は manifest のルールの length（1 局戦・半荘）
@@ -1037,28 +1144,31 @@ mod tests {
                 "{m}: fits only its own length"
             );
             let off = manifest["reward"]["section"]["offset"].as_u64().unwrap() as usize;
-            let r = match_fixture_for(&fx, off, length).unwrap();
-            eprintln!("{m} ({length:?}): {r}");
             usable.push(m.clone());
-            assert_eq!(
-                r["matched"],
-                json!(fx.rows),
-                "{m}: every fixture row is rebuilt"
-            );
-            assert_eq!(
-                r["content_mismatches"], 0,
-                "{m}: the rows found by game, seat, kyoku and event have the same content"
-            );
-            for (k, v) in r["int_mismatches"].as_object().unwrap() {
-                assert_eq!(v, &json!(0), "{m}: {k}");
+            if all || rebuild.contains(dir) {
+                let r = match_fixture_for(&fx, off, length).unwrap();
+                eprintln!("{m} ({length:?}): {r}");
+                rebuilt.push(m.clone());
+                assert_eq!(
+                    r["matched"],
+                    json!(fx.rows),
+                    "{m}: every fixture row is rebuilt"
+                );
+                assert_eq!(
+                    r["content_mismatches"], 0,
+                    "{m}: the rows found by game, seat, kyoku and event have the same content"
+                );
+                for (k, v) in r["int_mismatches"].as_object().unwrap() {
+                    assert_eq!(v, &json!(0), "{m}: {k}");
+                }
+                for (k, v) in r["float_max_abs_diff"].as_object().unwrap() {
+                    assert!(v.as_f64().unwrap() <= 1e-6, "{m}: {k} differs by {v}");
+                }
+                assert!(
+                    r["reward_presets"].get("(none)").is_none(),
+                    "{m}: every reward section is a trained preset"
+                );
             }
-            for (k, v) in r["float_max_abs_diff"].as_object().unwrap() {
-                assert!(v.as_f64().unwrap() <= 1e-6, "{m}: {k} differs by {v}");
-            }
-            assert!(
-                r["reward_presets"].get("(none)").is_none(),
-                "{m}: every reward section is a trained preset"
-            );
             // 対戦で入れる既定の値（7 段）は、manifest の observed のどれかと同じ
             let mine = {
                 let rules = game_rules();
@@ -1110,6 +1220,12 @@ mod tests {
             }
         }
         eprintln!("usable {usable:?}; not usable {skipped:?}");
+        eprintln!(
+            "rebuilt {} of {} usable: {rebuilt:?}",
+            rebuilt.len(),
+            usable.len()
+        );
         assert!(!usable.is_empty(), "at least one export is usable");
+        assert!(!rebuilt.is_empty());
     }
 }
