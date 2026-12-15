@@ -5,7 +5,7 @@
 //! フィーバーの段（F1-4・F1-5 など）のどの commit でも変わらないこと。変わったら、天鳳三麻の対戦の何かが変わった（直す前にオーナーに報告）。
 //! 牌譜の `game_start.engine.version`（crate の版）だけは比べない（版の番号を上げても対局は同じ）
 use mj_core::rules::{DeciSeconds, TimeRules};
-use mj_wasm::game::{Config, Length, Session};
+use mj_wasm::game::{Config, Length, Preset, Session};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -21,6 +21,7 @@ fn cfg(seed: u64, length: Length, time: Option<TimeRules>) -> Config {
         engine_git: "fingerprint".into(),
         reward_preset: None,
         length,
+        rules: Preset::Tenhou,
         time,
     }
 }

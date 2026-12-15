@@ -29,6 +29,18 @@ export interface ActionButton {
   mode?: PickMode;
 }
 
+/** 牌の名前（説明の字）。フィーバーの牌（虹 7・白ポッチ）は共通の部品の表（tileLabel）にないので、ここで足す */
+const tileName = (t: string): string => (t === "Pp" ? "白ポッチ" : t.endsWith("R") ? `虹${tileLabel(t.slice(0, -1))}` : tileLabel(t));
+/** 抜きの行動（`kita`・`kita:1m`、ツモった牌なら後ろに `:tsumogiri`）の牌。牌のない表記は北 */
+const nukiTile = (a: string): { tile: string; drawn: boolean } => {
+  const p = a.split(":").slice(1);
+  return { tile: p.find((x) => x !== "tsumogiri") ?? "N", drawn: p.includes("tsumogiri") };
+};
+/** 抜く牌の名前。3m・5m を抜けるのはフィーバーだけで、そこではフィ萬・バ萬の枠（rules/fever-sanma.toml） */
+const nukiName = (tile: string): string => ({ "3m": "フィ萬", "5m": "バ萬" })[tile] ?? tileName(tile);
+/** 同じ種類の牌（赤 5・赤 7・虹 7・白ポッチを、ふつうの牌の表記に） */
+const plain = (t: string): string => (t === "Pp" ? "P" : t.replace(/[rR]$/, ""));
+
 const head = (a: string) => a.split(":")[0]!;
 
 /** 選択肢 → ボタンの種類。打牌はボタンにしない（手牌を押す） */
@@ -53,9 +65,9 @@ const KAN: Record<string, string> = { ankan: "暗槓", kakan: "加槓", daiminka
 /** 行動の説明（ボタンの title） */
 function describe(a: string): string {
   const [h, t, flag] = a.split(":");
-  const tiles = t && t !== "tsumogiri" ? t.split(",").map(tileLabel).join("・") : "";
+  const tiles = t && t !== "tsumogiri" ? t.split(",").map(tileName).join("・") : "";
   if (KAN[h!]) return `${KAN[h!]} ${tiles}`.trim();
-  if (h === "kita") return t === "tsumogiri" ? "ツモった北を抜く" : "手牌の北を抜く";
+  if (h === "kita") return `${nukiTile(a).drawn ? "ツモった" : "手牌の"}${nukiName(nukiTile(a).tile)}を抜く`;
   if (h === "reach") return `立直して ${tiles} を切る${flag ? "（ツモ切り）" : ""}`;
   if (h === "pon" || h === "chi") return `${tiles} で鳴く`;
   return "";
@@ -74,7 +86,7 @@ export function routeOf(action: string): Route | null {
     case "kakan":
       return { action, need: [{ tile: t!, drawn: null }] };
     case "kita":
-      return { action, need: [{ tile: "N", drawn: t === "tsumogiri" }] };
+      return { action, need: [nukiTile(action)] };
     default:
       return null;
   }
@@ -99,7 +111,7 @@ export const routesOf = (choices: readonly string[], mode: PickMode): Route[] =>
 
 /** 槓の種類は赤 5 と普通の 5 を分けない（`ankan:5p` は 5p・5pr のどれを押してもよい）。ほかは別の牌（§9.5） */
 const fits = (r: Route, need: Route["need"][number], t: HandTile) =>
-  (need.drawn === null || need.drawn === t.drawn) && (need.tile === t.tile || (r.action.startsWith("ankan:") && need.tile === t.tile.replace(/r$/, "")));
+  (need.drawn === null || need.drawn === t.drawn) && (need.tile === t.tile || (r.action.startsWith("ankan:") && need.tile === plain(t.tile)));
 
 /** 選んだ牌を道の要る牌に 1 枚ずつ当てて、残りの要る牌を返す（当てはまらない牌があれば null） */
 function rest(r: Route, picked: readonly HandTile[]): Route["need"] | null {
@@ -156,6 +168,9 @@ export function matched(routes: readonly Route[], hand: readonly HandTile[], pic
 /** 選んだ牌が合ったらすぐ送るモード（抜きだけは「抜き」を押すまで送らない。§9.4） */
 export const sendsAtOnce = (mode: PickMode): boolean => mode !== "nuki";
 
+/** 抜きの選ぶモードの案内（フィーバー） */
+export const HINT_NUKI_FEVER = "抜く牌を選んでください（何枚でも。ツモった牌も、手牌の牌も）";
+
 export const HINT: Record<PickMode, string> = {
   reach: "立直して切る牌を選んでください",
   kan: "カンする牌を選んでください",
@@ -171,14 +186,13 @@ export const HINT: Record<PickMode, string> = {
 export function calledKey(v: Pick<TableView, "event_type" | "actor" | "seats">, human: number, pai: string): string | null {
   if (v.actor === null || v.actor === human) return null;
   const s = v.seats[v.actor]!;
-  const kind = (t: string) => t.replace(/r$/, "");
   switch (v.event_type) {
     case "dahai":
       return placeKey({ kind: "river", seat: s.seat, index: s.river.length - 1 });
     case "kita":
       return placeKey({ kind: "kita", seat: s.seat, index: s.kita.length - 1 });
     case "kakan": {
-      const i = s.melds.findIndex((m) => m.type === "kakan" && m.consumed.some((c) => kind(c) === kind(pai)));
+      const i = s.melds.findIndex((m) => m.type === "kakan" && m.consumed.some((c) => plain(c) === plain(pai)));
       return i < 0 ? null : placeKey({ kind: "kakan", seat: s.seat, index: i });
     }
     default:

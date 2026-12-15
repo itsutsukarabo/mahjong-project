@@ -1,0 +1,325 @@
+//! フィーバー三麻の対局（GAME_PROTOCOL §5.7、GAME_UI §10.1.9、段 A2）：`Session` で最後まで進み、牌譜の検査を通り、
+//! 画面へ渡す卓の状態の欄（フィーバーの席・和了の積み・レーキ・残りの枚数）が牌譜の行と合い、早すぎる時に出ないこと
+
+use mj_core::rules::presets;
+use mj_wasm::game::{Config, Length, Preset, Session};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+
+fn cfg(seed: u64, human: u8, length: Length) -> Config {
+    Config {
+        seed,
+        human_seat: human,
+        salt: "00112233445566778899aabbccddeeff".into(),
+        game_id: format!("fever-{seed}"),
+        players: vec!["a".into(), "b".into(), "c".into()],
+        engine_git: "test".into(),
+        reward_preset: None,
+        length,
+        rules: Preset::Fever,
+        time: None,
+    }
+}
+
+/// 人の席の選び方：和了 → 抜き（ツモった牌から）→ 立直 → RuleBot。RuleBot は今のままでは抜きドラを抜かない
+/// （フィーバーへの対応は段 F1-5）ので、抜き・フィーバーの場面を通すためにテストの中で選ぶ
+fn pick(s: &Session, seat: u8, ch: &[String], human: bool) -> String {
+    let find = |p: &dyn Fn(&String) -> bool| ch.iter().find(|c| p(c)).cloned();
+    let x = find(&|c| c == "tsumo" || c.starts_with("ron"))
+        .or_else(|| find(&|c| c.starts_with("kita") && c.ends_with(":tsumogiri")))
+        .or_else(|| find(&|c| c.starts_with("kita")))
+        .or_else(|| find(&|c| c.starts_with("reach")));
+    let bot = || s.rulebot(seat).unwrap();
+    let a = x.unwrap_or_else(bot);
+    assert!(ch.contains(&a), "{a} is not in {ch:?} (human: {human})");
+    a
+}
+
+#[test]
+fn fever_games_run_to_the_end_and_the_fields_follow_the_log() {
+    let mut seen: BTreeMap<&str, usize> = BTreeMap::new();
+    for seed in 0..40u64 {
+        let human = (seed % 3) as u8;
+        let mut s = Session::new(cfg(seed, human, Length::Single)).unwrap();
+        let (mut states, mut lines): (Vec<Value>, Vec<Value>) = (vec![], vec![]);
+        loop {
+            // 途中で切って送る（send_plan のとおり）：欄は、その時までに送った行だけから決まる
+            for step in s.send_plan(lines.len()).unwrap() {
+                let u = s.update(lines.len(), Some(step.to)).unwrap();
+                lines.extend(u["events"].as_array().unwrap().iter().cloned());
+                states.extend(u["states"].as_array().unwrap().iter().cloned());
+                if let Some(ch) = u["choices"].as_array() {
+                    // 選べる手が 1 つだけの番は聞かれない（DECISION_POINTS §1。切れない抜きドラの手番は除く）
+                    if ch.len() == 1 {
+                        *seen.entry("one choice").or_default() += 1;
+                        assert!(
+                            ch[0].as_str().unwrap().starts_with("kita"),
+                            "asked with one choice: {ch:?}"
+                        );
+                    }
+                }
+            }
+            if s.is_over() {
+                break;
+            }
+            let p = s.pending();
+            let mut acts = vec![];
+            if let Some(ch) = &p.human {
+                let last = states.last().unwrap();
+                assert!(
+                    last["seats"][human as usize]["tsumogiri_only"] != true,
+                    "a person was asked while another seat is in fever"
+                );
+                acts.push((human, pick(&s, human, ch, true)));
+            }
+            for (seat, ch) in &p.bots {
+                acts.push((*seat, pick(&s, *seat, ch, false)));
+            }
+            s.act(&acts).unwrap();
+        }
+        let log = mj_log::parse_jsonl(&s.finished_log().unwrap()).unwrap();
+        mj_log::validate_full(&log).unwrap();
+        // 厳密な再生は、抜きドラの行動（`kita:<牌>`）をまだ知らない（段 F1-5。FEVER_RULES_PLAN §9）。抜きのない局は通る。
+        // F1-5 が入ってこの確かめが落ちたら、どの局でも通ることを確かめる形に直す
+        let nuki = log.iter().any(|e| e["type"] == "kita");
+        assert_eq!(
+            mj_log::replay::replay_strict(&log).is_ok(),
+            !nuki,
+            "seed {seed}"
+        );
+        assert_eq!(lines.len(), log.len());
+
+        // 1 つずつ数え直して比べる。フィーバーの印は reach_accepted の行から
+        let body: Vec<&Value> = log.iter().filter(|e| e["kyoku_idx"] == 0).collect();
+        assert_eq!(states.len(), body.len());
+        let seat = states.last().unwrap()["seats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|x| x["fever"].is_object());
+        let from = seat.map(|f| {
+            body.iter()
+                .position(|e| e["type"] == "reach_accepted" && e["actor"] == f)
+                .unwrap()
+        });
+        let mut horas = 0;
+        for (i, (e, v)) in body.iter().zip(&states).enumerate() {
+            horas += usize::from(e["type"] == "hora");
+            assert_eq!(v["horas_in_kyoku"].as_array().unwrap().len(), horas);
+            let on = from.is_some_and(|f| i >= f);
+            for x in v["seats"].as_array().unwrap() {
+                let own = Some(x["seat"].as_u64().unwrap() as usize) == seat;
+                assert_eq!(x["fever"].is_object(), on && own, "seed {seed} event {i}");
+                assert_eq!(x["tsumogiri_only"] == true, on && !own);
+                if on && own {
+                    assert_eq!(x["fever"]["wins"], json!(horas));
+                }
+            }
+            match e["type"].as_str().unwrap() {
+                "hora" => {
+                    assert_eq!(v["result"]["horas"][0]["points"], e["points"]);
+                    if on {
+                        assert_eq!(v["result"]["horas"].as_array().unwrap().len(), 1);
+                    }
+                }
+                "kyoku_end" => assert_eq!(v["rake"], e["rake"]),
+                "ryukyoku" => {
+                    assert_eq!(v["live_remaining"], 0, "seed {seed}: {e}");
+                    *seen.entry("draw").or_default() += 1;
+                }
+                _ => assert!(v["result"].is_null(), "seed {seed} event {i}: {v}"),
+            }
+        }
+        if let Some(x) = seat {
+            *seen.entry("fever").or_default() += 1;
+            *seen.entry("fever wins").or_default() += horas;
+            if states.last().unwrap()["seats"][x]["fever"]["double"] == true {
+                *seen.entry("double").or_default() += 1;
+            }
+        }
+        if horas > 0 {
+            *seen.entry("won").or_default() += 1;
+        }
+        let nuki = body.iter().filter(|e| e["type"] == "kita").count();
+        *seen.entry("nuki").or_default() += nuki;
+    }
+    println!("{seen:?}");
+    for k in ["fever", "fever wins", "draw", "won", "nuki"] {
+        assert!(seen.get(k).copied().unwrap_or(0) > 0, "no {k}: {seen:?}");
+    }
+}
+
+/// 残りの枚数は、どの判断の時もエンジンの値と同じ
+#[test]
+fn the_tiles_left_are_the_engines() {
+    use mj_core::game::{Game, WallSource};
+    let bot = mj_bots::RuleBot::new(&presets::fever_sanma());
+    let mut kans = 0;
+    for seed in 0..15u64 {
+        let mut s = Session::new(cfg(seed, 0, Length::Single)).unwrap();
+        let mut g = Game::new(presets::fever_sanma(), WallSource::Seed(seed));
+        while !g.is_over() {
+            let u = s.update(0, None).unwrap();
+            let left = u["states"].as_array().unwrap().last().unwrap()["live_remaining"].clone();
+            assert_eq!(
+                left,
+                json!(g.current_kyoku().live_remaining()),
+                "seed {seed}"
+            );
+            // 槓を選べるなら槓、抜けるなら抜く。ほかは RuleBot
+            let acts: Vec<_> = g
+                .decisions()
+                .iter()
+                .map(|d| {
+                    let want = |p: &str| {
+                        d.choices
+                            .iter()
+                            .find(|c| c.to_string().starts_with(p))
+                            .copied()
+                    };
+                    let a = want("ankan")
+                        .or_else(|| want("kakan"))
+                        .or_else(|| want("daiminkan"))
+                        .or_else(|| want("kita"))
+                        .unwrap_or_else(|| bot.choose(g.current_kyoku(), d));
+                    (d.seat, a)
+                })
+                .collect();
+            kans += acts
+                .iter()
+                .filter(|a| a.1.to_string().contains("kan"))
+                .count();
+            let human: Option<Vec<String>> = s.pending().human;
+            let named: Vec<(u8, String)> = acts
+                .iter()
+                .map(|(x, a)| {
+                    let t = a.to_string();
+                    let drawn = format!("{t}:tsumogiri");
+                    let h = *x == 0
+                        && t.starts_with("kita")
+                        && human.as_ref().unwrap().contains(&drawn);
+                    (*x, if h { drawn } else { t })
+                })
+                .collect();
+            g.step(&acts).unwrap();
+            s.act(&named).unwrap();
+        }
+    }
+    assert!(kans > 2, "{kans} kans");
+}
+
+#[test]
+fn fever_is_one_kyoku_only_and_tenhou_tables_get_no_fever_fields() {
+    assert!(Session::new(cfg(1, 0, Length::Hanchan)).is_err());
+    let mut c = cfg(1, 0, Length::Single);
+    c.rules = Preset::Tenhou;
+    let u = Session::new(c).unwrap().update(0, None).unwrap();
+    let v = &u["states"][0];
+    assert!(v.get("horas_in_kyoku").is_none() && v["seats"][0].get("fever").is_none());
+    // 設定の JSON：省けば天鳳三麻、知らない名前は断る
+    let base = json!({"seed": "0x1", "human_seat": 0, "salt": "00112233445566778899aabbccddeeff", "game_id": "g", "players": ["a", "b", "c"]});
+    assert_eq!(
+        Config::from_json(&base.to_string()).unwrap().rules,
+        Preset::Tenhou
+    );
+    let mut f = base.clone();
+    f["rules"] = json!("fever-sanma");
+    let s = Session::new(Config::from_json(&f.to_string()).unwrap()).unwrap();
+    // 持ち時間はルールのまま（1 手 3.0 ＋ 予備 20.0、D-168）
+    let t = s.time().unwrap();
+    assert_eq!((t.per_action.0, t.reserve.0), (30, 200));
+    f["rules"] = json!("mahjong");
+    assert!(Config::from_json(&f.to_string()).is_err());
+}
+
+/// 画面のテスト（web/apps/replay/tests/game-fever-play.spec.ts）の対局：種・人の席・人の行動。相手は RuleBot。
+/// 作り直すとき：`MJ_WRITE_SCENARIOS=1 cargo test -p mj-wasm --test fever_session scenarios`。ふだんは、今のエンジンで同じ局になるかだけを見る
+#[test]
+fn the_scenarios_of_the_screen_test_still_play_out() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../web/apps/replay/tests/game-fever-scenarios.json"
+    );
+    let play = |seed: u64, human: u8, given: Option<&[String]>| {
+        let mut s = Session::new(cfg(seed, human, Length::Single)).unwrap();
+        let mut actions: Vec<String> = vec![];
+        while !s.is_over() {
+            let p = s.pending();
+            let mut acts = vec![];
+            if let Some(ch) = &p.human {
+                let a = match given {
+                    Some(g) => g[actions.len()].clone(),
+                    None => pick(&s, human, ch, true),
+                };
+                actions.push(a.clone());
+                acts.push((human, a));
+            }
+            for (seat, _) in &p.bots {
+                acts.push((*seat, s.rulebot(*seat).unwrap()));
+            }
+            s.act(&acts).unwrap();
+        }
+        let u = s.update(0, None).unwrap();
+        let last = u["states"].as_array().unwrap().last().unwrap().clone();
+        let fever = last["seats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["fever"].is_object())
+            .map(|x| {
+                (
+                    x["seat"].as_u64().unwrap() as u8,
+                    x["fever"]["wins"].as_u64().unwrap(),
+                )
+            });
+        let horas = last["horas_in_kyoku"].as_array().unwrap().clone();
+        let nuki = actions.iter().filter(|a| a.starts_with("kita")).count();
+        (actions, fever, horas, nuki)
+    };
+    type Got = (Vec<String>, Option<(u8, u64)>, Vec<Value>, usize);
+    type Want = fn(u8, &Got) -> bool;
+    let wants: [(&str, Want); 3] = [
+        // 人がフィーバーで 2 回以上和了し、抜きもある
+        ("own_fever", |h, g| {
+            g.1.is_some_and(|f| f.0 == h && f.1 >= 2) && g.3 >= 2
+        }),
+        // ほかの席がフィーバー：人はツモ切りだけ
+        ("other_fever", |h, g| {
+            g.1.is_some_and(|f| f.0 != h && f.1 >= 1)
+        }),
+        // フィーバーでない立直の和了（アリスがめくれる）
+        ("plain_win", |h, g| {
+            g.1.is_none()
+                && g.2.len() == 1
+                && g.2[0]["actor"] == h
+                && g.2[0]["alice_flipped"]
+                    .as_array()
+                    .is_some_and(|a| !a.is_empty())
+        }),
+    ];
+    if std::env::var("MJ_WRITE_SCENARIOS").is_ok() {
+        let out: Vec<Value> = wants
+            .iter()
+            .map(|(name, want)| {
+                let (seed, human, g) = (0..3000u64)
+                    .flat_map(|x| [0u8, 1, 2].map(|h| (x, h)))
+                    .map(|(x, h)| (x, h, play(x, h, None)))
+                    .find(|(_, h, g)| want(*h, g))
+                    .expect("a seed");
+                json!({"name": name, "seed": format!("0x{seed:x}"), "seat": human, "actions": g.0})
+            })
+            .collect();
+        std::fs::write(path, serde_json::to_string_pretty(&out).unwrap() + "\n").unwrap();
+    }
+    let list: Vec<Value> = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    assert_eq!(list.len(), wants.len());
+    for (x, (name, want)) in list.iter().zip(&wants) {
+        assert_eq!(x["name"], *name);
+        let seed = u64::from_str_radix(&x["seed"].as_str().unwrap()[2..], 16).unwrap();
+        let seat = x["seat"].as_u64().unwrap() as u8;
+        let actions: Vec<String> = serde_json::from_value(x["actions"].clone()).unwrap();
+        let g = play(seed, seat, Some(&actions));
+        assert_eq!(g.0, actions);
+        assert!(want(seat, &g), "{name}");
+    }
+}

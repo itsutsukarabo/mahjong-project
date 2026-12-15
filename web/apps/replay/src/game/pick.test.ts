@@ -92,3 +92,13 @@ test("the marked tile: the last discard, the last north, the added tile of that 
   expect(calledKey(v("dahai", 0), 0, "1p")).toBeNull();
   expect(calledKey(v("tsumo", 1), 0, "?")).toBeNull();
 });
+
+describe("fever nuki tiles", () => {
+  test("the same tile in the hand and drawn are told apart, and different tiles are different actions", () => {
+    const r = routesOf(["kita:1m", "kita:5m", "kita:1m:tsumogiri", "dahai:1p"], "nuki");
+    const h = [{ key: "h:0", tile: "1m", drawn: false }, { key: "h:1", tile: "5m", drawn: false }, { key: "h:2", tile: "1p", drawn: false }, { key: "d:0", tile: "1m", drawn: true }];
+    expect(matched(r, h, ["h:0"])).toBe("kita:1m");
+    expect(matched(r, h, ["h:1"])).toBe("kita:5m");
+    expect(matched(r, h, ["d:0"])).toBe("kita:1m:tsumogiri");
+  });
+});

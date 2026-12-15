@@ -1,7 +1,7 @@
 // 対戦モードの画面の側の受け口（GAME_PROTOCOL）。局を進める側（game-worker.ts）に start・act・log を送り、update などを受け取る。
 // Phase 3 で対戦サーバーに置き換えるときは、同じ形のメッセージを WebSocket でやり取りする別の実装に替える。
 import { DEFAULT_PACING, type Pacing, type PacingStats } from "./pacing";
-import type { CrashRecord, GameConfig, GameLength, GameMessage, GameRequest, HumanReply, ModelCheck, OpponentSpec, RebuildResult, SelfplayResult, TimingSummary, VerifyReport } from "./game-protocol";
+import type { CrashRecord, GameConfig, GameLength, GameMessage, GameRequest, GameRules, HumanReply, ModelCheck, OpponentSpec, RebuildResult, SelfplayResult, TimeSetting, TimingSummary, VerifyReport } from "./game-protocol";
 
 /** 行動に付けて送る、判断の番号と画面の側の時間（GAME_UI §9.16-6・§9.18） */
 export type ReplyMeta = Omit<HumanReply, "action" | "at">;
@@ -56,11 +56,12 @@ export class GameClient {
     this.send({ op: "start", config, opponents: Object.fromEntries(Object.entries(opponents)), pacing, modelBase });
   }
 
-  /** manifest.json（本文）ごとに、この対局で使えるか（エンジンが確かめる） */
-  async checkModels(manifests: Record<string, string>, length: GameLength = "single"): Promise<Record<string, ModelCheck>> {
+  /** manifest.json（本文）ごとに、この対局で使えるか（エンジンが確かめる）と、そのルールの持ち時間 */
+  async checkModels(manifests: Record<string, string>, length: GameLength = "single", rules?: GameRules): Promise<{ results: Record<string, ModelCheck>; time: TimeSetting }> {
     const p = this.once("models");
-    this.send({ op: "check_models", manifests, length });
-    return (await p).results;
+    this.send({ op: "check_models", manifests, length, rules });
+    const { results, time } = await p;
+    return { results, time };
   }
 
   /** テスト用：モデルの fixture で、観測と推論が書き出しのときと同じか */
@@ -121,9 +122,9 @@ export class GameClient {
   }
 
   /** テスト用：Worker の中で RuleBot 同士を回す */
-  async selfplay(games: number, seed: number, seats?: OpponentSpec[], modelBase?: string, length?: GameLength): Promise<SelfplayResult> {
+  async selfplay(games: number, seed: number, seats?: OpponentSpec[], modelBase?: string, length?: GameLength, rules?: GameRules): Promise<SelfplayResult> {
     const p = this.once("selfplay");
-    this.send({ op: "selfplay", games, seed, seats, modelBase, length });
+    this.send({ op: "selfplay", games, seed, seats, modelBase, length, rules });
     return (await p).result;
   }
 

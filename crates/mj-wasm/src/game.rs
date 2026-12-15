@@ -1,6 +1,6 @@
 //! 対戦モード（段 G1、docs/spec/GAME_PROTOCOL.md）：ブラウザの Worker の中で 1 局戦を進める受け口。
 //!
-//! - ルールは天鳳三麻の 1 局戦だけ（`rules/tenhou-sanma.toml` に `table.length = "single"`。学習のモデルが学んだ形）
+//! - ルールは天鳳三麻（1 局戦・半荘）と、フィーバー三麻（1 局戦だけ。`fever.rs`）
 //! - 局を進めるのは mj-core の `Game`、人の選択肢は `Kyoku::human_choices`、人の行動は `Action::parse_human`（D-148）、
 //!   相手は mj-bots の `RuleBot`、観測は mj-features の `Observer`（D-043：観測を作る実装は 1 つだけ）。ルールはここでも書かない
 //! - 画面へ渡すのは人の席から見てよいものだけ：席視点版の牌譜（`mj_log::redact`）と、それだけから作った卓の状態
@@ -56,6 +56,34 @@ pub fn game_rules_for(length: Length) -> Rules {
     }
 }
 
+/// 対局のルールのプリセット（GAME_PROTOCOL §2 の `config.rules`）。名前はプリセットの `meta.id`
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Preset {
+    Tenhou,
+    Fever,
+}
+
+impl Preset {
+    pub fn parse(s: &str) -> Result<Preset, String> {
+        match s {
+            "tenhou-sanma" => Ok(Preset::Tenhou),
+            "fever-sanma" => Ok(Preset::Fever),
+            _ => Err(format!("rules {s:?} is not tenhou-sanma or fever-sanma")),
+        }
+    }
+
+    /// このプリセットと対局の形のルール。フィーバーは 1 局戦だけ（`rules/fever-sanma.toml` の `table.length`）
+    pub fn rules(self, length: Length) -> Result<Rules, String> {
+        match (self, length) {
+            (Preset::Tenhou, _) => Ok(game_rules_for(length)),
+            (Preset::Fever, Length::Single) => Ok(presets::fever_sanma()),
+            (Preset::Fever, Length::Hanchan) => {
+                Err("rules fever-sanma has only the single length".into())
+            }
+        }
+    }
+}
+
 const SINGLE: &str = "[table]\nlength = 'single'";
 
 /// 対局を始めるときの設定（GAME_PROTOCOL §3 の `start`）。種と塩は画面の側が `crypto.getRandomValues` で作って渡す
@@ -76,6 +104,8 @@ pub struct Config {
     pub reward_preset: Option<String>,
     /// 対局の形（既定は 1 局戦）
     pub length: Length,
+    /// ルールのプリセット（既定は天鳳三麻）
+    pub rules: Preset,
     /// 持ち時間（`start.config.time`。None ならルールのまま。GAME_UI §9.16）
     pub time: Option<TimeRules>,
 }
@@ -112,6 +142,10 @@ impl Config {
         let engine_git = v["engine_git"].as_str().unwrap_or("unknown").to_string();
         let reward_preset = v["reward_preset"].as_str().map(str::to_string);
         let length = Length::parse(v["length"].as_str().unwrap_or("single"))?;
+        let rules = match v.get("rules") {
+            None | Some(Value::Null) => Preset::Tenhou,
+            Some(r) => Preset::parse(r.as_str().ok_or("start.rules: not a string")?)?,
+        };
         let time = match v.get("time") {
             None | Some(Value::Null) => None,
             Some(t) => Some(
@@ -122,6 +156,7 @@ impl Config {
         Ok(Config {
             reward_preset,
             length,
+            rules,
             time,
             seed,
             human_seat,
@@ -242,7 +277,7 @@ impl Session {
 
     /// 人の席が複数ある対局（オンライン対戦のサーバー）。`cfg.human_seat` は使わない
     pub fn with_humans(cfg: Config, seats: &[u8]) -> Result<Session, String> {
-        let mut rules = game_rules_for(cfg.length);
+        let mut rules = cfg.rules.rules(cfg.length)?;
         if let Some(t) = cfg.time {
             // 対局の前の設定で上書きする（牌譜の game_start.rules に実際の値が残る）。範囲はエンジンの確かめのまま（D-168）
             if t.enabled && t.per_action.0 == 0 && t.reserve.0 == 0 {
@@ -828,6 +863,13 @@ impl Session {
                     .filter(|u| u["event_idx"].as_u64().is_some_and(|x| x >= e0)),
             );
         }
+        let mut states = serde_json::to_value(&new_states).map_err(|e| e.to_string())?;
+        crate::fever::add_fields(
+            self.game.rules(),
+            self.game.current_kyoku().fever(),
+            &lines,
+            states.as_array_mut().expect("a list of states"),
+        );
         let human = if last && me.nuki.is_none() {
             self.choices_of(seat)
         } else {
@@ -842,7 +884,7 @@ impl Session {
         Ok(json!({
             "from": from,
             "events": new_lines,
-            "states": new_states,
+            "states": states,
             "uses": new_uses,
             "nuki_stopped": human.is_some() && me.nuki_stopped,
             // 人の判断の番号（選択肢があるときだけ。`act` に付けて返すと、遅れて届いた行動が次の判断に当たらない）
@@ -896,6 +938,7 @@ mod tests {
             engine_git: "test".into(),
             reward_preset: None,
             length: Length::Single,
+            rules: Preset::Tenhou,
             time: None,
         }
     }

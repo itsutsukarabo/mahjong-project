@@ -8,7 +8,8 @@ export const kindOf = (a: string) => KIND[a.split(":")[0]!] ?? a.split(":")[0]!;
 export function tilesFor(action: string): { tile: string; drawn: boolean | null }[] {
   const [h, t, flag] = action.split(":");
   if (h === "reach") return [{ tile: t!, drawn: flag === "tsumogiri" }];
-  if (h === "kita") return [{ tile: "N", drawn: t === "tsumogiri" }];
+  // 北抜きは kita・kita:tsumogiri、フィーバーの抜きドラは kita:<牌>・kita:<牌>:tsumogiri
+  if (h === "kita") return [{ tile: t && t !== "tsumogiri" ? t : "N", drawn: action.endsWith(":tsumogiri") }];
   return t!.split(",").map((tile) => ({ tile, drawn: null }));
 }
 

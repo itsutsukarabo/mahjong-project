@@ -60,7 +60,7 @@ const style = document.createElement("style");
 style.textContent = css + FEVER_CSS;
 document.head.append(style);
 ensureTileSprite();
-await prepareTiles(null);
+await prepareTiles(null, undefined, { fever: true });
 
 const screen = document.getElementById("screen")!;
 const alice = sceneName === "alice" ? { hora: 0, shown: 0 } : null;

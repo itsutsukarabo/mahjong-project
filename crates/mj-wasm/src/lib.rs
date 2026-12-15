@@ -11,6 +11,7 @@
 use wasm_bindgen::prelude::*;
 
 pub mod drawn;
+pub mod fever;
 pub mod game;
 pub mod model;
 pub mod truth;
@@ -358,9 +359,28 @@ pub fn check_full_log(jsonl: &str) -> Result<String, JsError> {
 
 /// 学習したモデル（ONNX）の manifest.json がこの対局で使えるか（`model.rs`）。`{ok, problems, inputs, engine}` の JSON
 #[wasm_bindgen]
-pub fn model_check(manifest_json: &str, length: &str) -> Result<String, JsError> {
-    let l = game::Length::parse(length).map_err(|e| JsError::new(&e))?;
-    Ok(model::check_manifest_for(manifest_json, l).to_string())
+pub fn model_check(
+    manifest_json: &str,
+    length: &str,
+    rules: Option<String>,
+) -> Result<String, JsError> {
+    let r = rules_of(length, rules)?;
+    Ok(model::check_manifest_rules(manifest_json, &r).to_string())
+}
+
+/// そのルールの持ち時間（`rules.time` の JSON。相手を選ぶ窓の「ルールのまま」の値を画面に書かないため）
+#[wasm_bindgen]
+pub fn rules_time(length: &str, rules: Option<String>) -> Result<String, JsError> {
+    let t = rules_of(length, rules)?.time;
+    Ok(serde_json::to_string(&t)?)
+}
+
+/// 対局の形とプリセットの名前（省くと天鳳三麻）のルール
+fn rules_of(length: &str, rules: Option<String>) -> Result<mj_core::rules::Rules, JsError> {
+    let e = |e: String| JsError::new(&e);
+    let l = game::Length::parse(length).map_err(e)?;
+    let p = game::Preset::parse(rules.as_deref().unwrap_or("tenhou-sanma")).map_err(e)?;
+    p.rules(l).map_err(e)
 }
 
 /// 行動の番号（ACTION_SPACE）→ 表記（AI・ボットの表記）

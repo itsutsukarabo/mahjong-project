@@ -5,7 +5,7 @@
 //! - 切る所はどの席にも同じで、だれが行動しても・反応できる席があってもなくても同じ
 use mj_core::rules::{DeciSeconds, TimeRules};
 use mj_log::{Viewer, redact};
-use mj_wasm::game::{Config, Length, Session, Wait};
+use mj_wasm::game::{Config, Length, Preset, Session, Wait};
 use serde_json::Value;
 
 fn cfg(seed: u64, length: Length, time: Option<TimeRules>) -> Config {
@@ -18,6 +18,7 @@ fn cfg(seed: u64, length: Length, time: Option<TimeRules>) -> Config {
         engine_git: "test".into(),
         reward_preset: None,
         length,
+        rules: Preset::Tenhou,
         time,
     }
 }

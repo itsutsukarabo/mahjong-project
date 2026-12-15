@@ -1,6 +1,6 @@
 // フィーバーの部品の字（GAME_UI §10.1.2・§10.1.8、段 A1）。卓の状態から読んだ形（fields.ts）を受けて字を作るだけ：
 // 点は牌譜の hora.points をそのまま出し、画面で掛け算・足し算をして点を出さない（原則 1）。翻・ヒット・1 翻の点・1 ヒットの点は並べて見せるだけ
-import { YAKU_JA } from "@mj/render-2d";
+import { REASON_JA, YAKU_JA } from "@mj/render-2d";
 import type { FeverHora, FeverScoring, FeverSeat, FeverTable } from "./fields";
 
 /**
@@ -98,21 +98,43 @@ export function aliceStepText(hits: number | null, fall: boolean | null): string
 
 /** まとめの結果の窓の 1 行 */
 export interface SummaryRow {
-  kind: "hora" | "rake" | "score";
+  kind: "hora" | "draw" | "rake" | "score";
   seat: number;
   text: string;
+}
+
+/** 流局の理由の名前。流し役満（`draws.nagashi_value = "yakuman"`）は共通の表にまだないので、ここで足す */
+const REASON: Record<string, string> = { nagashi_yakuman: "流し役満", ...REASON_JA };
+
+/** 流局（牌譜の ryukyoku のうち、まとめに出す欄） */
+export interface DrawInfo {
+  reason: string;
+  tenpai: readonly boolean[];
+  deltas: readonly number[];
+}
+
+/** 点の字：負の符号は、増減の字と同じ「−」にそろえる */
+const num = (x: number): string => (x < 0 ? `−${-x}` : `${x}`);
+
+/** 流局の 1 行：「荒牌流局　テンパイ：あなた　あなた +10・AI −5・RuleBot −5」（点は牌譜の deltas のまま。動かなければ出さない） */
+export function drawText(d: DrawInfo, names: readonly string[]): string {
+  const name = (s: number) => names[s] ?? `席${s}`;
+  const tenpai = d.tenpai.flatMap((t, s) => (t ? [name(s)] : []));
+  const moved = d.deltas.some((x) => x !== 0) ? d.deltas.map((x, s) => `${name(s)} ${x > 0 ? "+" : x < 0 ? "−" : "±"}${Math.abs(x)}`).join("・") : "";
+  return [REASON[d.reason] ?? d.reason, `テンパイ：${tenpai.join("・") || "なし"}`, moved].filter(Boolean).join("　");
 }
 
 /**
  * 局の終わりのまとめ：和了の一覧（順に）・レーキ（席ごと）・席ごとの点の移り（局の始まり → 終わり。差は見せるための引き算だけ）。
  * startScores・endScores は牌譜の kyoku_start・kyoku_end の点のまま
  */
-export function summaryRows(t: FeverTable, names: readonly string[], sc: FeverScoring, startScores: readonly number[], endScores: readonly number[]): SummaryRow[] {
+export function summaryRows(t: FeverTable, names: readonly string[], sc: FeverScoring, startScores: readonly number[], endScores: readonly number[], draw: DrawInfo | null = null): SummaryRow[] {
   const rows: SummaryRow[] = t.horas.map((h, i) => {
     const how = hanLinearText(h, sc) ?? `${h.points} 点`;
     const yaku = yakuText(h);
     return { kind: "hora", seat: h.actor, text: `${i + 1}. ${horaHead(h, names)}　${yaku ? `${yaku}　` : ""}${how}` };
   });
+  if (draw) rows.push({ kind: "draw", seat: -1, text: drawText(draw, names) });
   (t.rake ?? []).forEach((r, s) => {
     if (r !== 0) rows.push({ kind: "rake", seat: s, text: `レーキ ${names[s] ?? `席${s}`} −${r} 点` });
   });
@@ -120,7 +142,7 @@ export function summaryRows(t: FeverTable, names: readonly string[], sc: FeverSc
     const b = startScores[s];
     if (b === undefined) return;
     const d = e - b;
-    rows.push({ kind: "score", seat: s, text: `${names[s] ?? `席${s}`} ${b} → ${e}（${d > 0 ? "+" : d < 0 ? "−" : "±"}${Math.abs(d)}）` });
+    rows.push({ kind: "score", seat: s, text: `${names[s] ?? `席${s}`} ${num(b)} → ${num(e)}（${d > 0 ? "+" : d < 0 ? "−" : "±"}${Math.abs(d)}）` });
   });
   return rows;
 }

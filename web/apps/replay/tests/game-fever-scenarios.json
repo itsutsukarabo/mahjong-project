@@ -1,0 +1,57 @@
+[
+  {
+    "name": "own_fever",
+    "seed": "0x14",
+    "seat": 1,
+    "actions": [
+      "kita:1m",
+      "kita:1m:tsumogiri",
+      "dahai:S",
+      "kita:5m:tsumogiri",
+      "dahai:E",
+      "dahai:P",
+      "kita:3m:tsumogiri",
+      "dahai:9p",
+      "pass",
+      "dahai:W:tsumogiri",
+      "dahai:5pr",
+      "dahai:7mR:tsumogiri",
+      "pass",
+      "dahai:1s",
+      "dahai:S:tsumogiri",
+      "dahai:F",
+      "reach:F"
+    ]
+  },
+  {
+    "name": "other_fever",
+    "seed": "0x8",
+    "seat": 1,
+    "actions": [
+      "kita:3m",
+      "dahai:1p",
+      "dahai:8p",
+      "dahai:N:tsumogiri",
+      "kita:1m:tsumogiri",
+      "dahai:7sr",
+      "dahai:2s:tsumogiri",
+      "dahai:F:tsumogiri"
+    ]
+  },
+  {
+    "name": "plain_win",
+    "seed": "0x3",
+    "seat": 1,
+    "actions": [
+      "dahai:E:tsumogiri",
+      "dahai:S",
+      "dahai:N",
+      "dahai:P",
+      "dahai:6p",
+      "dahai:3p",
+      "dahai:9p",
+      "reach:4s",
+      "ron"
+    ]
+  }
+]

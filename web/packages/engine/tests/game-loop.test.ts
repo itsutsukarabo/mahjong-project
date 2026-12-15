@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { beforeAll, describe, expect, it } from "vitest";
 import init, { GameSession, action_name } from "../pkg/mj_wasm.js";
-import { type Engine, type LoopIo, MOVE_MS, SHOWN_SLACK_MS, runGame } from "../src/game-loop";
+import { type Engine, type LoopIo, MOVE_MS, SHOWN_SLACK_MS, asHuman, runGame } from "../src/game-loop";
 import type { GameMessage, GameUpdate, HumanReply, TimingLine } from "../src/game-protocol";
 import { OnnxOpponent, type Opponent, type PolicyModel, RuleBotOpponent, Timing } from "../src/opponent";
 import { type Clock, DEFAULT_PACING, NO_PACING, Pacer, type Pacing, PausableClock, REPLACEMENT_MS, cryptoRandom } from "../src/pacing";
@@ -602,5 +602,14 @@ describe("pause (GAME_UI 9.16-8, 9.21)", () => {
     const b = await playTimed({ ...t, pauses: [{ at: d0[0]!.t + 500, ms: 10_000 }] });
     expect(clocks(b.posts).some((x) => x.m.timed_out)).toBe(false);
     expect(b.log).toBe(a.log);
+  });
+});
+
+describe("asHuman", () => {
+  it("turns the bot's nuki into the drawn one when it can be taken, for the north and the fever tiles", () => {
+    expect(asHuman("kita", ["kita", "kita:tsumogiri"])).toBe("kita:tsumogiri");
+    expect(asHuman("kita:1m", ["kita:1m", "kita:1m:tsumogiri", "kita:3m"])).toBe("kita:1m:tsumogiri");
+    expect(asHuman("kita:3m", ["kita:1m:tsumogiri", "kita:3m"])).toBe("kita:3m");
+    expect(asHuman("dahai:1p", ["dahai:1p", "dahai:1p:tsumogiri"])).toBe("dahai:1p");
   });
 });

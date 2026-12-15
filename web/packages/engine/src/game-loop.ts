@@ -43,6 +43,15 @@ export interface LoopIo {
 type Pair = [number, string];
 
 /** 相手の判断を全部もらう。onChoice：1 人ずつ、行動と推論の時間（ms） */
+/**
+ * AI の表記の抜き（`kita`、フィーバーの抜きドラは `kita:<牌>`）を、人の表記に直す（打ち手が人の席を打つとき。D-148）：
+ * ツモった牌を抜けるならそれ、なければ手牌の牌（表記は同じ）
+ */
+export function asHuman(action: string, choices: readonly string[]): string {
+  const drawn = `${action}:tsumogiri`;
+  return action.startsWith("kita") && choices.includes(drawn) ? drawn : action;
+}
+
 export async function chooseAll(s: Pick<Engine, "opponents" | "observation" | "sample_unit">, opponent: (seat: number) => Opponent, clock: Clock = realClock, onChoice?: (seat: number, action: string, ms: number) => void): Promise<Pair[]> {
   const out: Pair[] = [];
   for (const [seat, choices] of JSON.parse(s.opponents()) as [number, string[]][]) {

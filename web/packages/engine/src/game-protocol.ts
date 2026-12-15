@@ -13,8 +13,10 @@ export interface GameConfig {
   /** 席の名前（絶対席番号の順） */
   players: string[];
   engine_git: string;
-  /** 対局の形：1 局戦（既定）か半荘（東南戦）。ルールは天鳳三麻のプリセット（GAME_PROTOCOL §2） */
+  /** 対局の形：1 局戦（既定）か半荘（東南戦）。フィーバー三麻は 1 局戦だけ */
   length?: GameLength;
+  /** ルールのプリセット（GAME_PROTOCOL §2。既定は天鳳三麻） */
+  rules?: GameRules;
   /** 持ち時間（秒、0.1 刻み）。省くとルールのまま（天鳳三麻はなし）。GAME_UI §9.16 */
   time?: TimeSetting | null;
 }
@@ -59,6 +61,7 @@ export type TimingLine =
     };
 
 export type GameLength = "single" | "hanchan";
+export type GameRules = "tenhou-sanma" | "fever-sanma";
 
 /** 相手の打ち手（GAME_PROTOCOL §6）：RuleBot か、学習したモデル（ONNX。model は public/models/ のフォルダ名 = index.json の id） */
 export type OpponentSpec = { kind: "rulebot" } | { kind: "onnx"; model: string; selection: "greedy" | "sample" };
@@ -87,11 +90,11 @@ export type GameRequest =
   | { op: "timing_log" }
   | { op: "log" }
   /** manifest.json（本文）が対局に合うか */
-  | { op: "check_models"; manifests: Record<string, string>; length: GameLength }
+  | { op: "check_models"; manifests: Record<string, string>; length: GameLength; rules?: GameRules }
   /** 半荘で、局の結果を見終えて次の局へ進む（局を進める側は、局が終わったらこれを待ってから相手を打たせる） */
   | { op: "next_kyoku" }
   /** テスト用：Worker の中で n 対局回す。seats：3 席の打ち手（人の席も打ち手が打つ。省略すると全部 RuleBot） */
-  | { op: "selfplay"; games: number; seed: number; seats?: OpponentSpec[]; modelBase?: string; length?: GameLength }
+  | { op: "selfplay"; games: number; seed: number; seats?: OpponentSpec[]; modelBase?: string; length?: GameLength; rules?: GameRules }
   /** テスト用：モデルの fixture で、観測（WASM）と推論（onnxruntime-web）が書き出しのときと同じか */
   | { op: "verify_model"; id: string; modelBase: string }
   /** テスト用：1 回の判断にかかった時間（この Worker で今までにモデルが打った判断）と、今の対局の待ちの記録。対局の途中では断る（相手が判断したことが分かるため） */
@@ -215,7 +218,8 @@ export type GameMessage =
    */
   | { type: "error"; message: string; fatal?: boolean; cause?: ErrorCause; model?: string }
   | { type: "selfplay"; result: SelfplayResult }
-  | { type: "models"; results: Record<string, ModelCheck> }
+  /** time：そのルールの持ち時間（「ルールのまま」の値。画面には書かない） */
+  | { type: "models"; results: Record<string, ModelCheck>; time: TimeSetting }
   | { type: "verify"; report: VerifyReport }
   | { type: "rebuilt"; result: RebuildResult }
   | { type: "timing"; summary: TimingSummary; pacing: PacingStats }

@@ -2,9 +2,9 @@
 // 画面へ送るのは GameSession.update の中身（人の席から見てよいものだけ）と、終わった後の全情報版の牌譜だけ。
 // ルールは書かない（原則1）：選択肢も行動の確かめも、エンジン（mj-core）が行う。
 // 相手の打ち手は RuleBot（mj-bots）か、学習したモデル（ONNX、onnxruntime-web。G3）。推論もこの Worker の中で行う。
-import init, { FixtureCheck, GameSession, action_name, check_full_log, model_check } from "../pkg/mj_wasm.js";
-import type { GameConfig, GameMessage, GameRequest, GameUpdate, HumanReply, ModelCheck, OpponentSpec, SelfplayResult, TimingLine, VerifyReport } from "./game-protocol";
-import { chooseAll, runGame } from "./game-loop";
+import init, { FixtureCheck, GameSession, action_name, check_full_log, model_check, rules_time } from "../pkg/mj_wasm.js";
+import type { GameConfig, GameMessage, GameRequest, GameUpdate, HumanReply, ModelCheck, OpponentSpec, SelfplayResult, TimeSetting, TimingLine, VerifyReport } from "./game-protocol";
+import { asHuman, chooseAll, runGame } from "./game-loop";
 import { OnnxModel, OnnxOpponent, type Opponent, RuleBotOpponent, type Row, Timing } from "./opponent";
 import { NO_PACING, Pacer, PausableClock, type Pacing } from "./pacing";
 import { rebuild } from "./rebuild";
@@ -71,12 +71,6 @@ function localIso(d: Date): string {
   return `${local}${off >= 0 ? "+" : "-"}${p(off / 60)}:${p(off % 60)}`;
 }
 
-/** AI の表記の北抜き（ツモった北、D-148）を、人の表記に直す（selfplay で人の席を打ち手が打つため） */
-function asHuman(action: string, choices: string[]): string {
-  if (action === "kita") return choices.includes("kita:tsumogiri") ? "kita:tsumogiri" : "kita";
-  return action;
-}
-
 async function run(config: GameConfig, opponents: Record<string, OpponentSpec>, pacing: Pacing, modelBase: string, my: number): Promise<void> {
   session?.free();
   session = new GameSession(JSON.stringify(config));
@@ -122,7 +116,7 @@ async function run(config: GameConfig, opponents: Record<string, OpponentSpec>, 
 }
 
 /** テスト用：3 席とも打ち手が打つ（人の席も）。止まらない・例外が出ないことを確かめる */
-async function selfplay(games: number, seed0: number, seats: OpponentSpec[], base: string, length: GameConfig["length"] = "single"): Promise<SelfplayResult> {
+async function selfplay(games: number, seed0: number, seats: OpponentSpec[], base: string, length: GameConfig["length"] = "single", rules?: GameConfig["rules"]): Promise<SelfplayResult> {
   const out: SelfplayResult = { games: 0, events: 0, errors: [], ends: {}, wins: {} };
   for (let g = 0; g < games; g++) {
     const human = g % 3;
@@ -134,6 +128,7 @@ async function selfplay(games: number, seed0: number, seats: OpponentSpec[], bas
       players: ["a", "b", "c"],
       engine_git: "selfplay",
       length,
+      rules,
     };
     const s = new GameSession(JSON.stringify(cfg));
     const rulebot = (seat: number) => s.rulebot(seat);
@@ -329,12 +324,12 @@ self.onmessage = async (ev: MessageEvent<GameRequest>) => {
         break;
       case "check_models": {
         const results: Record<string, ModelCheck> = {};
-        for (const [id, text] of Object.entries(req.manifests)) results[id] = JSON.parse(model_check(text, req.length)) as ModelCheck;
-        post({ type: "models", results });
+        for (const [id, text] of Object.entries(req.manifests)) results[id] = JSON.parse(model_check(text, req.length, req.rules)) as ModelCheck;
+        post({ type: "models", results, time: JSON.parse(rules_time(req.length, req.rules)) as TimeSetting });
         break;
       }
       case "selfplay":
-        post({ type: "selfplay", result: await selfplay(req.games, req.seed, req.seats ?? [{ kind: "rulebot" }, { kind: "rulebot" }, { kind: "rulebot" }], req.modelBase ?? "", req.length) });
+        post({ type: "selfplay", result: await selfplay(req.games, req.seed, req.seats ?? [{ kind: "rulebot" }, { kind: "rulebot" }, { kind: "rulebot" }], req.modelBase ?? "", req.length, req.rules) });
         break;
       case "verify_model":
         post({ type: "verify", report: await verifyModel(req.id, req.modelBase) });

@@ -13,18 +13,21 @@ import buildInfo from "@mj/engine/build-info";
 import { GameClient, newGameConfig, randomHex } from "@mj/engine/game";
 import { OnlineClient, type PublicSeat } from "@mj/engine/online";
 import { DEFAULT_PACING, type Pacing } from "@mj/engine/pacing";
-import type { CrashRecord, CrashReply, ErrorCause, GameConfig, GameLength, GameMessage, GameUpdate, ModelCheck, OpponentSpec, TimeSetting } from "@mj/engine/game-protocol";
+import type { CrashRecord, CrashReply, ErrorCause, GameConfig, GameLength, GameMessage, GameRules, GameUpdate, ModelCheck, OpponentSpec, TimeSetting } from "@mj/engine/game-protocol";
 import type { GameEnd, ReplayMeta, TableView } from "@mj/log-types";
-import { Flashes, type FlashUse, WIND_JA, captureRects, applyStates, css, ensureTileSprite, fixedAnchors, playCues, prepareTiles, renderFixed, type FixedScreen, type TileStates } from "@mj/render-2d";
+import { Flashes, type FlashUse, WIND_JA, captureRects, applyStates, css, ensureTileSprite, fixedAnchors, playCues, prepareTiles, renderFixed, seatPosOf, type FixedScreen, type TileStates } from "@mj/render-2d";
 import { type DrawnUse, cuesBetween } from "@mj/table-model";
 import { type GameAuto, gameAuto } from "./auto";
 import { placeOverlays } from "@mj/table-overlay";
 import { ROWS, actionRects, fitScreen, overPickedRect, placeAtRect, screenName } from "./layout";
 import { type Bindings, DEFAULT_KEYS, FIXED_KEYS, KEY_ACTIONS, type KeyAction, actionOf, assign, keyFromEvent, keyLabel, loadKeys, saveKeys } from "./keys";
-import { HINT, type HandTile, type PickMode, actionButtons, calledKey, matched, multiPick, pickable, pickedActions, routesOf, sendsAtOnce, toggle } from "./pick";
+import { HINT, HINT_NUKI_FEVER, type HandTile, type PickMode, actionButtons, calledKey, matched, multiPick, pickable, pickedActions, routesOf, sendsAtOnce, toggle } from "./pick";
 import { versionText } from "./version";
 import { useBundledFont } from "@mj/fonts";
-import { CREDITS, creditText } from "@mj/credits";
+import { activeCredits, creditText } from "@mj/credits";
+import { type FeverTable, readFever, readScoring } from "./fever/fields";
+import { FEVER_CSS, paintFever, playAlice } from "./fever/paint";
+import { FEVER_ROWS_2D } from "./fever/rows";
 import { type BootItem, type BootState, BOOT_ITEMS, crashText, soundRow } from "./boot";
 import { crashFileName, crashRecord } from "./crash-record";
 import { cleanName, inviteUrl, onlineNote, roomFromHash, serverUrl } from "./online";
@@ -72,16 +75,29 @@ const $ = <T extends HTMLElement>(id: string): T => {
 };
 
 const style = document.createElement("style");
-style.textContent = css;
+style.textContent = css + FEVER_CSS;
 document.head.append(style);
 ensureTileSprite();
-const tilesReady = prepareTiles(params.get("tiles")).then(
-  () => true,
-  (e: unknown) => {
-    console.warn("tiles", e);
-    return false;
-  },
-);
+/**
+ * 牌の絵を用意する。フィーバーの牌（赤 7・虹 7・白ポッチ・フィ萬・バ萬）は、フィーバーの対局の前にだけ読む。天鳳三麻の一枚絵は今までと同じ
+ * （配信の持ち物の prepareTiles。絵は tile-faces.ts の表の 1 か所から）。今の絵と同じなら読み直さない
+ */
+let tilesFor: { fever: boolean; ready: Promise<boolean> } | null = null;
+function tiles(fever: boolean): Promise<boolean> {
+  if (tilesFor?.fever === fever) return tilesFor.ready;
+  // 前の用意が終わってから替える（後から終わった古い絵で上書きしないように）
+  const before = tilesFor?.ready ?? Promise.resolve(true);
+  const ready = before.then(() => prepareTiles(params.get("tiles"), undefined, { fever })).then(
+    () => true,
+    (e: unknown) => {
+      console.warn("tiles", e);
+      return false;
+    },
+  );
+  tilesFor = { fever, ready };
+  return ready;
+}
+const tilesReady = tiles(false);
 
 let client = connect();
 /** オンラインの対局の受け口（GAME_PROTOCOL §5.6）。あれば、行動・次の局・牌譜はこちらへ。1 人の対局は今までどおり client（Worker） */
@@ -229,10 +245,10 @@ function downloadCrash(): void {
   setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
 }
 
-/** 出どころ・使用許諾（タイトルの隅から）：中身は @mj/credits（配信のセッションの持ち物、ASSETS.md と同じ） */
+/** 出どころ・使用許諾（タイトルの隅から）：中身は @mj/credits（配信のセッションの持ち物、ASSETS.md と同じ）。フィーバーを選んでいるか、その絵を読んだ後は、フィーバーの牌の絵の出どころも出す */
 function openCredits(): void {
   $("creditList").replaceChildren(
-    ...CREDITS.map((c) => {
+    ...activeCredits({ bgm: "sampled", se: "sampled", fever: gameRules() === "fever-sanma" || feverSeen }).map((c) => {
       const li = document.createElement("li");
       li.dataset.id = c.id;
       const url = document.createElement("span");
@@ -346,11 +362,14 @@ function fit(): void {
   placeAtRect($("formTag"), rects["form-tag"]!);
 }
 
+/** 画面に出す名前にした卓の状態 */
+const named = (v: TableView): TableView => ({ ...v, seats: v.seats.map((s) => ({ ...s, name: screenName(s.name) })) });
+
 /** 卓を描く。animate なら前の時点からの差で牌を動かす */
 function draw(animate: boolean): void {
   const raw = states[shown];
   if (!raw || !config) return;
-  const v: TableView = { ...raw, seats: raw.seats.map((s) => ({ ...s, name: screenName(s.name) })) };
+  const v = named(raw);
   const host = $("table");
   const before = animate && animOn ? captureRects(host) : null;
   const m = meta();
@@ -361,7 +380,8 @@ function draw(animate: boolean): void {
       devMode: false,
       viewSeat: human(),
       meta: m,
-      showResult: !!v.result && !closedResult,
+      // フィーバーの局は和了が何回もあり、点も翻だけで決まる（符がない）：結果は「局のまとめ」の窓（paintFeverNow）で出す
+      showResult: !!v.result && !closedResult && !isFever(),
       // 対局の終わり（局の結果の窓を閉じた後）：順位・点数・精算（ウマ・オカを含む。牌譜の game_end のまま）
       showGameEnd: over && shown === states.length - 1 && (closedResult || !v.result),
       // 段位はまだないので、どの席にも「段位 —」を出さない
@@ -388,8 +408,9 @@ function draw(animate: boolean): void {
         { label: "タイトルへ", id: "endTitle", onClick: () => void leave() },
       ],
     },
-    ROWS,
+    isFever() ? [...ROWS, ...FEVER_ROWS_2D] : ROWS,
   );
+  paintFeverNow(v);
   if (before) {
     const prev = states[shown - 1];
     // 局が替わったら前の局との差では動かさない
@@ -401,6 +422,69 @@ function draw(animate: boolean): void {
   document.body.dataset.kyoku = String(v.kyoku_idx);
   $("round").textContent = roundName(v);
   window.__game?.onDraw?.(v);
+}
+
+// ---- フィーバー（GAME_UI §10.1.8・§10.1.9）：部品は fever/、欄はエンジンから来た卓の状態（GAME_PROTOCOL §5.7） ----
+/** フィーバーの牌の絵を 1 度でも読んだか（出どころの表記に使う） */
+let feverSeen = false;
+const isFever = () => config?.rules === "fever-sanma";
+/** アリスのめくりを見せている間の、見せた枚数（見せていなければ null） */
+let aliceShown: number | null = null;
+/** アリスの 1 枚の間と、全部見せた後に置く間（ミリ秒。「牌の動き」を切っていれば見せずに進む） */
+const ALICE_STEP_MS = 350;
+const ALICE_HOLD_MS = 900;
+
+/** 今の時点の帯・札の印・知らせ・アリス・局のまとめを、卓の上に重ねる */
+function paintFeverNow(v: TableView): void {
+  const table: FeverTable | null = isFever() ? readFever(v) : null;
+  if (!table || !painted) return void $("table").querySelector(":scope > .fv-layer")?.remove();
+  const gs = lines.find((l) => l.type === "game_start");
+  const start = lines.find((l) => l.type === "kyoku_start" && Number(l.kyoku_idx) === v.kyoku_idx) as { scores?: number[] } | undefined;
+  const hora = table.horas.at(-1);
+  const ended = v.event_type === "kyoku_end";
+  paintFever($("table"), painted.rects, {
+    table,
+    names: v.seats.map((s) => s.name),
+    scoring: readScoring(gs?.rules),
+    posOf: (s) => seatPosOf(s, human(), v.seats.length),
+    notices: ended ? 0 : 3,
+    scale,
+    alice: aliceShown !== null && hora ? { hora, shown: aliceShown } : null,
+    summary: ended && !closedResult
+      ? {
+          start: start?.scores ?? [],
+          end: v.seats.map((s) => s.score),
+          draw: v.result?.ryukyoku ?? null,
+          onClose: () => {
+            closedResult = true;
+            draw(false);
+          },
+        }
+      : null,
+  });
+}
+
+/** 和了のアリスを 1 枚ずつ見せる。人の選択肢が届いたら、持ち時間を減らさないようにすぐやめる */
+async function showAlice(v: TableView): Promise<void> {
+  if (!isFever() || !animOn || v.event_type !== "hora") return;
+  const hora = readFever(v)?.horas.at(-1);
+  const n = hora?.alice?.steps.length ?? 0;
+  if (n === 0) return;
+  const of = config;
+  let done = false;
+  const stop = playAlice(n, ALICE_STEP_MS, (k) => {
+    aliceShown = k;
+    paintFeverNow(named(v));
+  }, () => (done = true));
+  const busy = () => config === of && choices === null;
+  let hold = ALICE_HOLD_MS;
+  while (busy() && (!done || hold > 0)) {
+    await new Promise((r) => setTimeout(r, 50));
+    if (done && !paused) hold -= 50;
+  }
+  stop();
+  aliceShown = null;
+  if (config === of) paintFeverNow(named(v));
 }
 
 /** 新しく描いた時点の色の変化（GAME_UI §4：河のツモ切り・ツモった牌を使った北抜き・暗槓・加槓。2 秒・0.2 秒） */
@@ -440,6 +524,7 @@ async function drain(): Promise<void> {
       // 効果音と BGM の合図（配信と同じ受け口 soundsBetween：打牌・鳴き・立直・抜き・和了・流局）
       if (shown > 0) sound.event(states[shown - 1]!, states[shown]!);
       draw(shown > 0);
+      await showAlice(states[shown]!);
       if (shown < states.length - 1 && animOn) await new Promise((r) => setTimeout(r, MOVE_MS));
     }
   } finally {
@@ -489,7 +574,8 @@ function sendNuki(tiles: "all" | string[]): void {
 const nukiAllButton = (): HTMLButtonElement[] => {
   if (nukiAll < 2) return [];
   const b = button("全抜き", () => sendNuki("all"), { kind: "nukiAll", nuki: "all" });
-  b.title = `抜ける北を全部（${nukiAll} 枚）続けて抜く。途中で引いた北は抜かない`;
+  const what = isFever() ? "牌" : "北";
+  b.title = `抜ける${what}を全部（${nukiAll} 枚）続けて抜く。途中で引いた${what}は抜かない`;
   return [b];
 };
 
@@ -767,7 +853,7 @@ function showPicking(m: PickMode): void {
   const extra = m === "nuki" ? nukiAllButton() : [];
   // 牌を選ぶと、案内の文の場所に「抜き」が来るので、文は消す
   const on = !!a && a.length > 0;
-  showActions([...extra, cancel], on ? "" : HINT[m]);
+  showActions([...extra, cancel], on ? "" : m === "nuki" && isFever() ? HINT_NUKI_FEVER : HINT[m]);
   const r = on && painted ? overPickedRect(painted.anchors, picked, extra.length + 1) : null;
   if (!on || !r) return;
   const b = button("抜き", () => sendNuki(a), { kind: "nuki", action: a.join("+"), over: "1" });
@@ -1026,7 +1112,7 @@ function beginOnline(seat: number, length: GameLength, time: TimeSetting | null)
   reset();
   opponentsNow = null;
   onlineLog = null;
-  $("formTag").textContent = length === "hanchan" ? "天鳳三麻・半荘" : "天鳳三麻・1 局戦";
+  showForm(config);
 }
 
 /** タイトル（§9.21、下図 1）：最初は「対局を始める」に枠 */
@@ -1045,10 +1131,26 @@ function showSetup(): void {
   $("startBtn").focus();
 }
 
+/** 対局の形の短い字（卓の左の列・始めるときの 1 行） */
+const RULES_JA: Record<GameRules, string> = { "tenhou-sanma": "天鳳三麻", "fever-sanma": "フィーバー三麻" };
+const formText = (c: GameConfig): string => `${RULES_JA[c.rules ?? "tenhou-sanma"]}・${c.length === "hanchan" ? "半荘" : "1 局戦"}`;
+
+/** 卓の左の列：対局の形の字と、自動の抜きのボタンの字（フィーバーの抜きドラは北ではない） */
+function showForm(c: GameConfig): void {
+  $("formTag").textContent = formText(c);
+  const b = $("autoNuki");
+  const fever = c.rules === "fever-sanma";
+  b.lastChild!.textContent = fever ? "自動抜き" : "自動北抜き";
+  b.title = b.title.replace(/^(北|牌)を/, fever ? "牌を" : "北を").replace(/引いた(北|牌)も/, fever ? "引いた牌も" : "引いた北も");
+}
+
+/** 選んでいるルールの持ち時間（エンジンの値。モデルの確かめと一緒に受け取る） */
+let ruleTime: TimeSetting | null = null;
+
 /** 持ち時間の 1 行の文 */
 function timeText(t: TimeSetting | undefined | "invalid"): string {
   if (t === "invalid") return "（設定の値が正しくありません）";
-  if (t === undefined) return "ルールのまま（天鳳三麻はなし）";
+  if (t === undefined) return gameRules() === "fever-sanma" && ruleTime?.enabled ? `ルールのまま（${timeText(ruleTime)}）` : "ルールのまま（天鳳三麻はなし）";
   return t.enabled ? `1 手 ${t.per_action.toFixed(1)} 秒 ＋ 予備 ${t.reserve.toFixed(1)} 秒` : "なし";
 }
 
@@ -1214,13 +1316,20 @@ let models: ModelInfo[] = [];
 const unreadable = new Map<string, string>();
 
 async function loadModels(): Promise<void> {
+  // ルールの持ち時間は、モデルの一覧がなくても要る
+  try {
+    ruleTime = (await client.checkModels({}, gameLength(), gameRules())).time;
+  } catch {
+    ruleTime = null;
+  }
+  if (!$("setup").hidden) $("timeNow").textContent = timeText(timeSetting(false));
   try {
     const res = await fetch(new URL("index.json", MODEL_BASE));
     if (!res.ok) throw new Error(String(res.status));
     const index = (await res.json()) as { models: { id: string; name: string; role: string }[] };
     const manifests: Record<string, string> = {};
     for (const m of index.models) manifests[m.id] = await (await fetch(new URL(`${m.id}/manifest.json`, MODEL_BASE))).text();
-    const checks: Record<string, ModelCheck> = await client.checkModels(manifests, gameLength());
+    const { results: checks } = await client.checkModels(manifests, gameLength(), gameRules());
     models = index.models.map((m) => {
       const bad = unreadable.get(m.id);
       const problems = [...(checks[m.id]?.problems ?? ["not checked"]), ...(bad ? [`読み込めませんでした：${bad}`] : [])];
@@ -1229,7 +1338,7 @@ async function loadModels(): Promise<void> {
   } catch {
     models = [];
   }
-  $("modelsNote").textContent = models.length === 0 ? "学習したモデルがありません（pnpm models で写すと選べます）。今は RuleBot だけ" : "";
+  $("modelsNote").textContent = gameRules() === "fever-sanma" ? "フィーバー三麻の AI はまだ学習していません（相手は RuleBot です）" : models.length === 0 ? "学習したモデルがありません（pnpm models で写すと選べます）。今は RuleBot だけ" : "";
   for (const [sel, i] of [["opp1", 1], ["opp2", 2]] as const) {
     const e = $<HTMLSelectElement>(sel);
     const opts = [new Option("RuleBot", "rulebot")];
@@ -1250,7 +1359,16 @@ async function loadModels(): Promise<void> {
 }
 
 /** 選んだ対局の形（1 局戦・半荘） */
-const gameLength = (): GameLength => ($<HTMLSelectElement>("length").value === "hanchan" ? "hanchan" : "single");
+const gameRules = (): GameRules => ($<HTMLSelectElement>("rules").value === "fever-sanma" ? "fever-sanma" : "tenhou-sanma");
+/** フィーバー三麻は 1 局戦だけ（`rules/fever-sanma.toml`）。選んであった形は覚えたままにする */
+const gameLength = (): GameLength => (gameRules() === "tenhou-sanma" && $<HTMLSelectElement>("length").value === "hanchan" ? "hanchan" : "single");
+/** ルールを替えたとき：対局の形の欄を合わせ、使えるモデルを確かめ直す */
+function rulesChanged(): Promise<void> {
+  const e = $<HTMLSelectElement>("length");
+  e.disabled = gameRules() === "fever-sanma";
+  e.title = e.disabled ? "フィーバー三麻は 1 局戦だけです" : "";
+  return loadModels();
+}
 
 /** 選んだ打ち手（下家・上家） */
 function chosen(i: 1 | 2): { spec: OpponentSpec; name: string } {
@@ -1273,9 +1391,10 @@ function startGame(): void {
   }
   $("setup").hidden = true;
   $("title").hidden = true;
-  for (const k of ["opp1", "opp2", "sel1", "sel2", "length"]) localStorage.setItem(`game.${k}`, $<HTMLSelectElement>(k).value);
+  for (const k of ["opp1", "opp2", "sel1", "sel2", "length", "rules"]) localStorage.setItem(`game.${k}`, $<HTMLSelectElement>(k).value);
   config = newGameConfig({ seed: params.get("seed"), humanSeat: params.has("seat") ? Number(params.get("seat")) : null, names: NAMES, engineGit: buildInfo.sources_commit ?? "unknown" });
   config.length = gameLength();
+  config.rules = gameRules();
   if (time) config.time = time;
   // 相手の席：下家 = 人の次の席、上家 = その次（三麻）。席の名前にモデルの名前（例 s2d@u410）を出す
   const h = config.human_seat;
@@ -1292,13 +1411,18 @@ function startGame(): void {
   // 初めてモデルと打つとき、局を進める側が「読み込み中」を知らせる（GAME_PROTOCOL の loading）。読むモデルの名前はここで出す
   $("loadingWhat").textContent = [...new Set(Object.values(opponents).flatMap((o) => (o.kind === "onnx" ? [o.model] : [])))].join("・");
   // 卓の左の列にも短い形で出す（GAME_UI §9.10「対局の形」、S1 の残り 3。持ち時間は持ち時間の箱にあるので入れない）
-  $("formTag").textContent = config.length === "hanchan" ? "天鳳三麻・半荘" : "天鳳三麻・1 局戦";
-  $("form").textContent = `${config.length === "hanchan" ? "天鳳三麻・半荘（東南戦）" : "天鳳三麻・1 局戦"}${time === undefined ? "" : time.enabled ? `・持ち時間 1 手 ${time.per_action.toFixed(1)} 秒 ＋ 予備 ${time.reserve.toFixed(1)} 秒` : "・持ち時間なし"}`;
+  showForm(config);
+  $("form").textContent = `${formText(config)}${config.length === "hanchan" ? "（東南戦）" : ""}${time === undefined ? "" : time.enabled ? `・持ち時間 1 手 ${time.per_action.toFixed(1)} 秒 ＋ 予備 ${time.reserve.toFixed(1)} 秒` : "・持ち時間なし"}`;
   hideSeed = params.has("hideseed") ? Number(params.get("hideseed")) : parseInt(randomHex(4), 16);
   reset();
   opponentsNow = { ...opponents };
   dropOnline();
-  client.start(config, opponents, pacing, MODEL_BASE);
+  const c = config;
+  const fever = c.rules === "fever-sanma";
+  feverSeen ||= fever;
+  // 牌の絵がそろってから始める（天鳳三麻を続けて打つときは、もうそろっているのですぐ）
+  if (tilesFor?.fever === fever) client.start(c, opponents, pacing, MODEL_BASE);
+  else void tiles(fever).then(() => config === c && client.start(c, opponents, pacing, MODEL_BASE));
 }
 
 /**
@@ -1331,6 +1455,7 @@ function reset(): void {
   choices = null;
   over = false;
   closedResult = false;
+  aliceShown = null;
   waitingNext = null;
   nextPressed.clear();
   sent = [];
@@ -1485,6 +1610,9 @@ function setup(): void {
   // 対局の形を替えたら、使えるモデルを確かめ直す（今のモデルは 1 局戦で学んだので、半荘では選べない）
   $<HTMLSelectElement>("length").value = params.get("length") ?? (params.get("autostart") === "1" ? "single" : (localStorage.getItem("game.length") ?? "single"));
   $("length").onchange = () => void loadModels();
+  $<HTMLSelectElement>("rules").value = params.get("rules") ?? (params.get("autostart") === "1" ? "tenhou-sanma" : (store.get("game.rules") ?? "tenhou-sanma"));
+  if (!$<HTMLSelectElement>("rules").value) $<HTMLSelectElement>("rules").value = "tenhou-sanma";
+  $("rules").onchange = () => void rulesChanged();
   for (const k of ["time", "timePer", "timeReserve"]) {
     const v = store.get(`game.${k}`);
     if (v !== null) $<HTMLInputElement>(k).value = v;
@@ -1554,7 +1682,7 @@ declare global {
       fullLog(): Promise<string>;
       /** 考えた時間の記録（終わってからだけ） */
       timingLog(): Promise<string>;
-      selfplay(games: number, seed: number, seats?: OpponentSpec[], length?: GameLength): ReturnType<GameClient["selfplay"]>;
+      selfplay(games: number, seed: number, seats?: OpponentSpec[], length?: GameLength, rules?: GameRules): ReturnType<GameClient["selfplay"]>;
       /** 写したモデルの一覧と、使えるか */
       models(): ModelInfo[];
       verifyModel(id: string): ReturnType<GameClient["verifyModel"]>;
@@ -1596,7 +1724,7 @@ const ready = (async () => {
     () => (bootRow("wasm", "読めませんでした", "ng"), false),
   );
   await Promise.all([font, tiles, engine]);
-  await loadModels();
+  await rulesChanged();
   if (await engine) bootRow("models", models.length === 0 ? "なし（RuleBot だけ）" : `${models.length} 個（使えるもの ${models.filter((m) => m.ok).length} 個）`, "ok");
   else bootRow("models", "—", "off");
   await sounds;
@@ -1641,7 +1769,7 @@ if (__TEST_HOOKS__ && navigator.webdriver) window.__game = {
   replies: () => replies,
   fullLog,
   timingLog: () => client.timingLog(),
-  selfplay: (g, s, seats, length) => client.selfplay(g, s, seats, MODEL_BASE, length),
+  selfplay: (g, s, seats, length, rules) => client.selfplay(g, s, seats, MODEL_BASE, length, rules),
   models: () => models,
   verifyModel: (id) => client.verifyModel(id, MODEL_BASE),
   timing: () => client.timing(),

@@ -1,0 +1,138 @@
+// フィーバー三麻の対局（GAME_UI §10.1、段 A2）：種と人の行動を決めた 1 局（tests/game-fever-scenarios.json。
+// crates/mj-wasm/tests/fever_session.rs が作る）を画面の操作で最後まで打つ。相手は RuleBot。値は卓の状態（エンジンから来た欄）と比べる。PC の横画面だけ
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { type Page, expect, test } from "@playwright/test";
+import { perform } from "./game-actions";
+
+interface Scenario {
+  name: string;
+  seed: string;
+  seat: number;
+  actions: string[];
+}
+const here = dirname(fileURLToPath(import.meta.url));
+const LIST = JSON.parse(readFileSync(join(here, "game-fever-scenarios.json"), "utf8")) as Scenario[];
+const scenario = (name: string) => LIST.find((x) => x.name === name)!;
+
+test.beforeEach(({}, info) => {
+  test.skip(info.project.name !== "pc", "PC の横画面で確かめる");
+});
+
+const watch = (page: Page): string[] => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  page.on("console", (m) => {
+    if (m.type() === "error") errors.push(m.text());
+  });
+  return errors;
+};
+
+async function play(page: Page, s: Scenario, extra = "anim=0"): Promise<void> {
+  await page.goto(`/game.html?rules=fever-sanma&seed=${s.seed}&seat=${s.seat}&botdelay=0&hideseed=1&time=none&autostart=1&${extra}`);
+  await page.evaluate(() => window.__game.ready);
+  expect(await page.evaluate(() => window.__game.config()!.rules)).toBe("fever-sanma");
+  for (const a of s.actions) {
+    await page.waitForFunction(() => window.__game.choices() !== null, null, { timeout: 30_000 });
+    await perform(page, a);
+  }
+  await page.waitForFunction(() => window.__game.over(), null, { timeout: 60_000 });
+}
+
+for (const name of ["own_fever", "other_fever", "plain_win"]) {
+  test(`play a fever game on the screen: ${name}`, async ({ page }, info) => {
+    test.setTimeout(120_000);
+    const errors = watch(page);
+    const s = scenario(name);
+    await play(page, s);
+    // 局のまとめ：和了の行の数・レーキ・点の動き。共通の部品の結果の窓（N翻N符）は出ない
+    const box = page.locator("#fever-summary");
+    await expect(box).toBeVisible();
+    await page.screenshot({ path: info.outputPath(`${name}.png`) });
+    const kinds = await box.locator("li").evaluateAll((es) => es.map((e) => (e as HTMLElement).dataset.kind));
+    const horas = kinds.filter((k) => k === "hora").length;
+    expect(horas).toBeGreaterThanOrEqual(name === "own_fever" ? 2 : 1);
+    expect(kinds).toContain("rake");
+    expect(kinds.filter((k) => k === "draw").length).toBe(name === "plain_win" ? 0 : 1);
+    await expect(box).not.toContainText("符");
+    // 役の多い和了の長い行も、窓の中で折り返して収まる
+    const out = await box.evaluate((e) => {
+      const b = e.getBoundingClientRect();
+      const r = document.createRange();
+      return [...e.querySelectorAll("li")].filter((li) => (r.selectNodeContents(li), r.getBoundingClientRect().right > b.right || r.getBoundingClientRect().bottom > b.bottom)).map((li) => li.textContent);
+    });
+    expect(out).toEqual([]);
+    await expect(page.locator("#autoNuki")).toHaveText("自動抜き");
+    await expect(page.locator("#table .result:not([data-part])")).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+}
+
+test("with the moves on, the alice tiles of a win are flipped one by one before the summary", async ({ page }) => {
+  test.setTimeout(120_000);
+  const errors = watch(page);
+  const s = scenario("plain_win");
+  await page.addInitScript(() => {
+    const seen: string[] = [];
+    (window as unknown as { __alice: string[] }).__alice = seen;
+    new MutationObserver(() => {
+      const steps = [...document.querySelectorAll<HTMLElement>(".fv-alice .fv-step")];
+      const now = steps.length ? steps.map((e) => e.dataset.shown).join("") : document.querySelector("#fever-summary") ? "summary" : "";
+      if (now && seen.at(-1) !== now) seen.push(now);
+    }).observe(document, { subtree: true, childList: true, attributes: true });
+  });
+  await play(page, s, "anim=1");
+  await expect(page.locator("#fever-summary")).toBeVisible();
+  const seen = await page.evaluate(() => (window as unknown as { __alice: string[] }).__alice);
+  const n = seen.find((x) => x !== "summary")!.length;
+  // 1 枚ずつ増え、全部見せてから、まとめ
+  const count = seen.slice(0, -1).map((x) => [...x].filter((c) => c === "1").length);
+  expect(seen.at(-1)).toBe("summary");
+  expect(count).toEqual([...count].sort((x, y) => x - y));
+  expect(count.at(-1)).toBe(n);
+  expect(errors).toEqual([]);
+});
+
+test("choosing fever: one kyoku only, models are not offered, the note, the rules' own time, and the credits of the fever tiles", async ({ page }) => {
+  const errors = watch(page);
+  await page.goto("/game.html");
+  await page.evaluate(() => window.__game.ready);
+  await page.evaluate(() => (document.querySelector("#setup") as HTMLElement).hidden = false);
+  const pickRules = (v: string) => page.evaluate((x) => {
+    const e = document.querySelector<HTMLSelectElement>("#rules")!;
+    e.value = x;
+    e.dispatchEvent(new Event("change"));
+  }, v);
+  await pickRules("fever-sanma");
+  await expect(page.locator("#length")).toBeDisabled();
+  await expect(page.locator("#modelsNote")).toContainText("フィーバー三麻の AI はまだ学習していません");
+  await expect(page.locator("#timeNow")).toContainText("3.0");
+  await expect(page.locator("#timeNow")).toContainText("20.0");
+  // 出どころの窓：フィーバーを選んでいるときだけ、その牌の絵の項目が出る
+  const credits = async () => {
+    await page.evaluate(() => document.querySelector<HTMLElement>("#titleCredits")!.click());
+    return page.locator("#creditList li").evaluateAll((ls) => ls.map((l) => (l as HTMLElement).dataset.id));
+  };
+  expect(await credits()).toContain("tiles-fever");
+  await pickRules("tenhou-sanma");
+  await expect(page.locator("#length")).toBeEnabled();
+  await expect(page.locator("#timeNow")).toContainText("天鳳三麻はなし");
+  expect(await credits()).not.toContain("tiles-fever");
+  expect(errors).toEqual([]);
+});
+
+test("the tenhou game is untouched: no fever layer", async ({ page }) => {
+  await page.goto("/game.html?seed=0x1&seat=0&botdelay=0&anim=0&autostart=1");
+  await page.waitForFunction(() => window.__game?.choices() !== null, null, { timeout: 30_000 });
+  await expect(page.locator(".fv-layer, .fv-band, #fever-summary")).toHaveCount(0);
+  await expect(page.locator("#autoNuki")).toHaveText("自動北抜き");
+});
+
+test("RuleBot games of fever in the worker all finish and pass the log check", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.goto("/game.html");
+  await page.evaluate(() => window.__game.ready);
+  const r = await page.evaluate(() => window.__game.selfplay(50, 5000, undefined, "single", "fever-sanma"));
+  expect(r.games).toBe(50);
+});

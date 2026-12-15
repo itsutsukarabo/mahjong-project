@@ -70,7 +70,7 @@ test("alice flips are shown one by one, with hits and the fall marked; step 0 sh
   expect(await shown()).not.toBe("111");
   await page.waitForFunction(() => window.__fever.aliceDone, null, { timeout: 5000 });
   expect(await shown()).toBe("111");
-  expect(await page.$$eval(".fv-step", (es) => es.map((e) => [(e as HTMLElement).querySelector(".fv-step-name")!.textContent, (e as HTMLElement).dataset.hits, (e as HTMLElement).dataset.fall ?? "0"]))).toEqual([
+  expect(await page.$$eval(".fv-step", (es) => es.map((e) => [(e as HTMLElement).dataset.tile, (e as HTMLElement).dataset.hits, (e as HTMLElement).dataset.fall ?? "0"]))).toEqual([
     ["1p", "1", "0"],
     ["7p", "1", "0"],
     ["Pp", "0", "1"],
@@ -90,8 +90,8 @@ test("the summary window lists the wins with the han_linear text, the rake and s
     ["hora", "3. AI（s3c u150） ロン（← RuleBot）　立直（1 翻）・赤 7（2 翻）　13 翻 × 2 点 ＋ ヒット 4 × 2 点 ＝ 34 点"],
     ["rake", "レーキ AI（s3c u150） −5 点"],
     ["score", "あなた 0 → 62（+62）"],
-    ["score", "AI（s3c u150） 0 → -20（−20）"],
-    ["score", "RuleBot 0 → -42（−42）"],
+    ["score", "AI（s3c u150） 0 → −20（−20）"],
+    ["score", "RuleBot 0 → −42（−42）"],
   ]);
   const [box] = await boxOf(page, "#fever-summary");
   // 中身の大きさで決まる窓も画面の中（transform で真ん中に合わせるので、ここでは画面の上での矩形で見る）

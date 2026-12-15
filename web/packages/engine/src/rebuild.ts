@@ -3,7 +3,7 @@
 // 決まる）、人の席は記録の答え。人の答えの確かめも局を進める側と同じ（選択肢にない・エンジンが拒んだ答えは飛ばし、時間切れはエンジンの
 // 時間切れの行動）。使った時間は牌譜に入らないので数えない。ルールは書かない（原則1）。
 import type { CrashRecord, CrashReply, GameUpdate, RebuildResult } from "./game-protocol";
-import { chooseAll, type Engine } from "./game-loop";
+import { asHuman, chooseAll, type Engine } from "./game-loop";
 import type { Opponent } from "./opponent";
 
 /** 作り直しに使うエンジンの口（mj-wasm の GameSession） */
@@ -19,12 +19,6 @@ export interface RebuildEngine extends Pick<Engine, "update" | "opponents" | "ob
 
 /** 代わりの打ち手の名前（牌譜の game_start.standin.by） */
 export const STANDIN = "RuleBot";
-
-/** AI の表記の北抜き（ツモった北）を人の表記に直す（代わりの打ち手が人の席を打つため。game-worker の asHuman と同じ） */
-function asHuman(action: string, choices: string[]): string {
-  if (action === "kita") return choices.includes("kita:tsumogiri") ? "kita:tsumogiri" : "kita";
-  return action;
-}
 
 const STEP_LIMIT = 20_000;
 

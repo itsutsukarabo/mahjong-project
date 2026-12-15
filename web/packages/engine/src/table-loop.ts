@@ -5,7 +5,7 @@
 // - 送るのは TableSession.update(席, …) の中身（その席の席視点版）だけ。ほかの人の席に判断があることは、どの中身にも出ない
 // - 切る所と待ち（Pacer）は卓に 1 つで、だれの行動でも同じ。待ちは送った時刻から測り、人が考える時間に重ねる
 // - 残る差（オーナーの決定 2026-12-15）：人が待ちより長く考えると次が遅れ、「だれかが考えている」ことは分かる。だれか・何を選べるかは分からない
-import { chooseAll, MOVE_MS, SHOWN_SLACK_MS } from "./game-loop";
+import { asHuman, chooseAll, MOVE_MS, SHOWN_SLACK_MS } from "./game-loop";
 import type { GameMessage, GameUpdate, HumanReply, TimingLine } from "./game-protocol";
 import type { Opponent } from "./opponent";
 import { type Clock, type Pacer, realClock, type WaitKind } from "./pacing";
@@ -82,9 +82,6 @@ const TICK_MS = 100;
 /** 自分の手番の行動で切れる行：ほかの人への待ちを置く前に、打った本人にはすぐ見せる */
 const OWN_TURN = new Set(["dahai", "kita", "ankan", "kakan"]);
 const round1 = (x: number) => Math.round(x * 10) / 10;
-
-/** AI の表記の北抜きを人の表記に直す（代わりの打ち手が人の席を打つため。game-worker.ts・rebuild.ts の asHuman と同じ） */
-const asHuman = (action: string, choices: string[]) => (action === "kita" && choices.includes("kita:tsumogiri") ? "kita:tsumogiri" : action);
 
 export async function runTable(s: TableEngine, seats: number[], opponent: (seat: number) => Opponent, pacer: Pacer, io: TableIo, clock: Clock = realClock): Promise<void> {
   const time = s.time();

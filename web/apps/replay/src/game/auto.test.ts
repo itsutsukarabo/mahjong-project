@@ -50,3 +50,10 @@ test("without auto nuki, the same as the shared autoAction (the three settings i
         for (const c of lists) expect(gameAuto(c, { ...s, autoNuki: false }), `${JSON.stringify(s)} ${c}`).toBe(autoAction(c, s));
       }
 });
+
+describe("fever nuki tiles", () => {
+  test("takes the drawn one first, then the hand", () => {
+    expect(gameAuto(["kita:1m", "kita:3m:tsumogiri", "dahai:1p"], on("autoNuki"))).toBe("kita:3m:tsumogiri");
+    expect(gameAuto(["kita:1m", "dahai:1p", "dahai:2p:tsumogiri"], on("autoNuki"))).toBe("kita:1m");
+  });
+});

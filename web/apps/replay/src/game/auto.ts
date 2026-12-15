@@ -34,7 +34,7 @@ export function gameAuto(choices: readonly string[], s: GameAuto, t: TurnState =
   }
   const heads = new Set(choices.map(head));
   if (s.autoNuki && heads.has("kita") && !heads.has("tsumo") && !heads.has("kyushu") && !t.stopped && !t.heldNuki) {
-    return choices.find((c) => c === "kita:tsumogiri") ?? choices.find((c) => head(c) === "kita")!;
+    return choices.find((c) => head(c) === "kita" && c.endsWith(":tsumogiri")) ?? choices.find((c) => head(c) === "kita")!;
   }
   if (s.noCalls && heads.has("pass") && [...heads].every((h) => CALLS.has(h))) return "pass";
   if (s.autoDiscard && !heads.has("tsumo") && !heads.has("ron") && !t.stopped) {

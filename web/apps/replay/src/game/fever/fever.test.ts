@@ -123,9 +123,9 @@ describe("fever text (GAME_UI 10.1.2)", () => {
       { kind: "hora", seat: 1, text: "1. AI（s3c u150） ツモ　立直（1 翻）・赤 7（2 翻）　3 翻 × 1 点 ＋ ヒット 2 × 2 点、2 人から ＝ 14 点" },
       { kind: "hora", seat: 1, text: "2. AI（s3c u150） ロン（← あなた）　立直（1 翻）・赤 7（2 翻）　2 翻 × 2 点 ＝ 4 点" },
       { kind: "rake", seat: 1, text: "レーキ AI（s3c u150） −5 点" },
-      { kind: "score", seat: 0, text: "あなた 0 → -11（−11）" },
+      { kind: "score", seat: 0, text: "あなた 0 → −11（−11）" },
       { kind: "score", seat: 1, text: "AI（s3c u150） 0 → 13（+13）" },
-      { kind: "score", seat: 2, text: "RuleBot 0 → -7（−7）" },
+      { kind: "score", seat: 2, text: "RuleBot 0 → −7（−7）" },
     ]);
   });
 });

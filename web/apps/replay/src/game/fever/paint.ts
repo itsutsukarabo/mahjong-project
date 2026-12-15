@@ -6,7 +6,7 @@ import { tileH, tilesNow } from "@mj/render-2d";
 import type { Rect, SeatPos } from "@mj/table-overlay";
 import { SEAT_POSITIONS } from "@mj/table-overlay";
 import type { FeverHora, FeverScoring, FeverTable } from "./fields";
-import { aliceStepText, aliceTitle, bandText, noticeLines, plateMark, summaryRows } from "./text";
+import { type DrawInfo, aliceStepText, aliceTitle, bandText, noticeLines, plateMark, summaryRows } from "./text";
 import { feverMarkId } from "./rows";
 
 export const FEVER_CSS = `
@@ -29,10 +29,10 @@ export const FEVER_CSS = `
 .fv-step { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 76px; font-size: 20px; white-space: nowrap; }
 .fv-step[data-shown="0"] { visibility: hidden; }
 .fv-step[data-fall="1"] { outline: 3px dashed #e07a5f; outline-offset: 2px; }
-.fv-step-name { font-size: 20px; color: #c9d6e2; }
 .fv-summary { min-width: 640px; max-width: 1100px; pointer-events: auto; }
 .fv-summary ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.fv-summary li { font-size: 20px; white-space: nowrap; }
+/* 役の多い和了の行は長い：窓の幅で折り返し、2 行目からは字下げする */
+.fv-summary li { font-size: 20px; white-space: normal; overflow-wrap: anywhere; padding-left: 1.4em; text-indent: -1.4em; }
 .fv-summary li[data-kind="rake"] { color: #ffd2c4; }
 .fv-summary li[data-kind="score"] { color: #cfe3f5; }
 .fv-summary button { margin-top: 12px; font-size: 20px; padding: 6px 18px; }
@@ -65,7 +65,7 @@ export interface FeverPaint {
   /** アリスの並び（めくりを見せている間だけ）。shown 枚目まで見せる */
   alice?: { hora: FeverHora; shown: number } | null;
   /** まとめの結果の窓（局の終わりだけ） */
-  summary?: { start: readonly number[]; end: readonly number[]; onClose?: () => void } | null;
+  summary?: { start: readonly number[]; end: readonly number[]; draw?: DrawInfo | null; onClose?: () => void } | null;
   /** 画面全体にかけた倍率（一枚絵の牌の大きさの段を選ぶため。既定 1） */
   scale?: number;
 }
@@ -131,10 +131,10 @@ function aliceBox(h: FeverHora, shown: number, r: Rect | undefined, scale: numbe
   (h.alice?.steps ?? []).forEach((s, i) => {
     const c = el("div", "fv-step");
     c.dataset.shown = i < shown ? "1" : "0";
+    c.dataset.tile = s.tile;
     if (s.fall) c.dataset.fall = "1";
     if (s.hits !== null) c.dataset.hits = String(s.hits);
-    // 牌の絵がまだない牌（フィ萬・バ萬・赤 7・虹 7・白ポッチ）は裏になるので、下に牌の表記を出す（字の仮の牌、§10.1.3 の A4 まで）
-    c.append(tilesNow().render(s.tile), el("span", "fv-step-name", s.tile), el("span", "fv-step-hit", aliceStepText(s.hits, null)));
+    c.append(tilesNow().render(s.tile), el("span", "fv-step-hit", aliceStepText(s.hits, null)));
     if (s.fall) c.append(el("span", "fv-step-fall", "転落"));
     row.append(c);
   });
@@ -147,7 +147,7 @@ function summaryBox(p: FeverPaint, s: NonNullable<FeverPaint["summary"]>, r: Rec
   box.id = "fever-summary";
   box.append(el("h3", "", "局のまとめ"));
   const ol = el("ol", "");
-  for (const row of summaryRows(p.table, p.names, p.scoring, s.start, s.end)) {
+  for (const row of summaryRows(p.table, p.names, p.scoring, s.start, s.end, s.draw)) {
     const li = el("li", "", row.text);
     li.dataset.kind = row.kind;
     li.dataset.seat = String(row.seat);
