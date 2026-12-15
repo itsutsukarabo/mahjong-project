@@ -2,8 +2,9 @@
 //!
 //! - 暗槓：直前にツモった牌の種類が槓の種類なら使った（4 枚目はツモった牌）
 //! - 加槓：直前にツモった牌の種類が加えた牌の種類なら使った（その種類の 4 枚目は 1 枚しかない）
-//! - 北抜き：ツモった牌が北でなければ（ポンの後でツモった牌がないときも）手牌の北。ツモった牌が北で手牌にほかの北がなければツモった北。
-//!   ツモった牌が北で手牌にも北があるときは、牌譜からは決まらない（エンジンの選択。D-148）
+//! - 北抜き（フィーバーの 1m・フィ萬・バ萬の抜きも同じ。抜いた牌は `pai`）：ツモった牌が抜いた牌の種類でなければ（ポンの後でツモった牌がない
+//!   ときも）手牌の牌。ツモった牌がその種類で手牌にほかに同じ種類がなければツモった牌。手牌にもあるときは、牌譜からは決まらない
+//!   （エンジンの選択。D-148）
 //!
 //! v0.5 以前の牌譜（欄がない）の暗槓・加槓に後から値を入れるのに使う（[`fill_missing`]）。学習の仕組みはこの値を使わない（D-147）
 
@@ -14,7 +15,7 @@ use serde_json::Value;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Derived {
     Known(bool),
-    /// 北抜きで、ツモった牌も北・手牌にも北がある（全情報からも決まらない）
+    /// 抜きで、ツモった牌も抜いた牌と同じ種類・手牌にも同じ種類がある（全情報からも決まらない）
     Ambiguous,
     /// 手牌かツモの牌が見えない（席の視点の版・公開版）
     Hidden,
@@ -107,7 +108,8 @@ pub fn derive(events: &[Value]) -> Result<Vec<(usize, Derived)>, LogError> {
                         .and_then(Value::as_str)
                         .and_then(kind),
                     "kakan" => e["pai"].as_str().and_then(kind),
-                    _ => Some(NORTH),
+                    // 抜いた牌（天鳳三麻・雀魂三麻はいつも北。フィーバーは 1m・フィ萬・バ萬）。`pai` のない行は北とみなす
+                    _ => e["pai"].as_str().map_or(Some(NORTH), kind),
                 };
                 let d = match (mine, target) {
                     _ if hidden => Derived::Hidden,
@@ -116,7 +118,7 @@ pub fn derive(events: &[Value]) -> Result<Vec<(usize, Derived)>, LogError> {
                     (Some(Some(dk)), Some(t)) => {
                         if dk != t {
                             Derived::Known(false)
-                        } else if ty == "kita" && seat.is_some_and(|s| hands[s][NORTH] >= 2) {
+                        } else if ty == "kita" && seat.is_some_and(|s| hands[s][t] >= 2) {
                             Derived::Ambiguous
                         } else {
                             Derived::Known(true)

@@ -142,6 +142,30 @@ fn field_values(log: &[Value]) -> Vec<(usize, Option<bool>)> {
         .collect()
 }
 
+/// `derive` の結果の指紋（FNV-1a。対局・位置・値）
+struct Fingerprint {
+    n: usize,
+    hash: u64,
+}
+
+impl Default for Fingerprint {
+    fn default() -> Self {
+        Self {
+            n: 0,
+            hash: 0xcbf2_9ce4_8422_2325,
+        }
+    }
+}
+
+impl Fingerprint {
+    fn add(&mut self, game: u64, at: usize, d: Derived) {
+        self.n += 1;
+        for b in format!("{game} {at} {d:?};").bytes() {
+            self.hash = (self.hash ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+}
+
 fn strip(log: &[Value]) -> Vec<Value> {
     let mut v = mjai::strip_extensions(log);
     v[0]["format_version"] = Value::String("0.5".into());
@@ -151,10 +175,19 @@ fn strip(log: &[Value]) -> Vec<Value> {
 #[test]
 fn tsumogiri_fields_are_consistent_in_self_play() {
     let mut counts: BTreeMap<&'static str, usize> = BTreeMap::new();
-    for (name, rules) in [
-        ("tenhou-sanma", presets::tenhou_sanma()),
-        ("mjsoul-sanma", presets::mjsoul_sanma()),
+    for (name, rules, want) in [
+        (
+            "tenhou-sanma",
+            presets::tenhou_sanma(),
+            (1336, 7100800070810730140),
+        ),
+        (
+            "mjsoul-sanma",
+            presets::mjsoul_sanma(),
+            (1368, 13791395085215958005),
+        ),
     ] {
+        let mut print = Fingerprint::default();
         for g in 0..GAMES {
             let human = g % 2 == 1;
             let (log, chosen) = play(&rules, 1000 + g, human);
@@ -162,6 +195,7 @@ fn tsumogiri_fields_are_consistent_in_self_play() {
             // 1) 全情報から決まる値・エンジンの選択と一致する
             let mut kita_no = 0usize;
             for (i, d) in derive(&log).unwrap() {
+                print.add(g, i, d);
                 let e = &log[i];
                 let ty = e["type"].as_str().unwrap();
                 let v = e["tsumogiri"]
@@ -254,6 +288,8 @@ fn tsumogiri_fields_are_consistent_in_self_play() {
                 }
             }
         }
+        // 8) 決めた値の全部が、フィーバーの抜きに合わせる前（2026-12-16、a84794e）と同じ
+        assert_eq!((print.n, print.hash), want, "{name}");
     }
     eprintln!("d146 consistency: {counts:?}");
     for k in [

@@ -8,6 +8,7 @@ use mj_core::policy::greedy_choice;
 use mj_core::rules::{Rules, presets};
 use mj_core::shanten::ShantenCalc;
 use mj_log::replay::replay_strict;
+use mj_log::tsumogiri::{Derived, derive};
 use mj_log::view::Replay;
 use mj_log::write::{GameMeta, game_log};
 use mj_log::{Viewer, redact, schema, to_jsonl, validate_full};
@@ -86,6 +87,9 @@ struct Seen {
     zero_bonus: u32,
     fi_ba: u32,
     rainbow: u32,
+    pulled_drawn: u32,
+    pulled_hand: u32,
+    pulled_either: u32,
 }
 
 #[test]
@@ -112,6 +116,7 @@ fn fever_logs_are_v07_and_replay_strictly() {
         }
         check_fields(&log, seed, &mut seen);
         check_views(&log, seed);
+        check_drawn(&log, &format!("seed {seed}"), &mut seen);
     }
     eprintln!("{seen:?}");
     let s = &seen;
@@ -128,8 +133,64 @@ fn fever_logs_are_v07_and_replay_strictly() {
         s.zero_bonus,
         s.fi_ba,
         s.rainbow,
+        s.pulled_drawn,
+        s.pulled_hand,
+        s.pulled_either,
     ] {
         assert!(n > 0, "{s:?}");
+    }
+}
+
+/// 抜き（1m・フィ萬・バ萬）・槓の `tsumogiri` の欄が、手牌とツモの並びから決まる値と合う（牌譜再生が照らし合わせる値）
+fn check_drawn(log: &[Value], at: &str, seen: &mut Seen) {
+    let used = derive(log).unwrap();
+    let lines = log
+        .iter()
+        .filter(|e| matches!(e["type"].as_str(), Some("kita" | "ankan" | "kakan")));
+    assert_eq!(used.len(), lines.count(), "{at}");
+    for (i, d) in used {
+        let e = &log[i];
+        let v = e["tsumogiri"].as_bool().unwrap();
+        let kita = e["type"] == "kita";
+        match d {
+            Derived::Known(b) => {
+                assert_eq!(v, b, "{at}: {e}");
+                seen.pulled_drawn += u32::from(kita && v);
+                seen.pulled_hand += u32::from(kita && !v);
+            }
+            // 同じ種類をツモった牌と手牌の両方に持っていたときだけ
+            Derived::Ambiguous => {
+                assert!(kita, "{at}: {e}");
+                seen.pulled_either += 1;
+            }
+            Derived::Hidden => assert_ne!(log[0]["visibility"], "full", "{at}: {e}"),
+        }
+    }
+}
+
+/// 見本の牌譜（全情報版・席 1 の視点版・公開版）が、最後まで再生でき、抜きの欄も食い違わない
+#[test]
+fn the_sample_logs_play_to_the_end() {
+    for name in ["fever_full", "fever_seat1", "fever_public"] {
+        let path = format!(
+            "{}/../../docs/spec/samples/{name}.jsonl",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(&path).unwrap();
+        let log: Vec<Value> = text
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        let mut seen = Seen::default();
+        check_drawn(&log, name, &mut seen);
+        if name == "fever_full" {
+            assert!(seen.pulled_drawn > 0 && seen.pulled_hand > 0, "{seen:?}");
+        }
+        let replay = Replay::from_jsonl(&text).unwrap();
+        let states = replay.kyoku_states(0).unwrap();
+        let end = log.iter().filter(|e| e["kyoku_idx"] == 0).count();
+        assert_eq!(states.len(), end, "{name}");
+        assert_eq!(states.last().unwrap().event_type, "kyoku_end", "{name}");
     }
 }
 
