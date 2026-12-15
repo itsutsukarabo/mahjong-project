@@ -5,6 +5,7 @@ import licTiles from "../../render-2d/assets/tiles/fluffy/LICENSE.md?url&no-inli
 import licBgm from "../../audio/sounds/bgm/vcsl/LICENSE.txt?url&no-inline";
 import licSe from "../../audio/sounds/se/vcsl/LICENSE.txt?url&no-inline";
 import licFont from "../../fonts/files/OFL-NotoSansJP.txt?url&no-inline";
+import licFever from "../../render-2d/assets/tiles/fever/LICENSE.md?url&no-inline";
 
 export interface Credit {
   /** 一覧の id（docs の一覧の見出しと同じ。突き合わせに使う） */
@@ -28,6 +29,23 @@ export const CREDITS: Credit[] = [
   { id: "font-noto-sans-jp", use: "字体", name: "Noto Sans JP", author: "Google", license: "SIL Open Font License 1.1", url: "https://fonts.google.com/noto/specimen/Noto+Sans+JP", licenseUrl: licFont },
 ];
 
+/**
+ * フィーバーの牌の絵（GAME_UI §10.1.7）：FluffyStuff の絵に手を加えたもの＋フィ・バの字の形（Noto Serif JP）。
+ * フィーバーの牌を描く画面だけで出す（activeCredits の fever）。CREDITS には入れない（天鳳三麻・雀魂三麻の画面の表記を変えないため）
+ */
+export const FEVER_TILES_CREDIT: Credit = {
+  id: "tiles-fever",
+  use: "フィーバーの牌の絵",
+  name: "riichi-mahjong-tiles に手を加えたもの（フィ・バの字：Noto Serif JP）",
+  author: "FluffyStuff・Adobe",
+  license: "CC0 1.0・SIL Open Font License 1.1",
+  url: "https://github.com/FluffyStuff/riichi-mahjong-tiles",
+  licenseUrl: licFever,
+};
+
+/** docs の素材の一覧（ASSETS.md）にあるもの全部（いつも出す CREDITS と、フィーバーのときだけ出すもの） */
+export const ALL_CREDITS: Credit[] = [...CREDITS, FEVER_TILES_CREDIT];
+
 /** 1 つの素材の表記の文（「牌の絵：riichi-mahjong-tiles（FluffyStuff、CC0 1.0）」） */
 export const creditText = (c: Credit): string => `${c.use}：${c.name}（${c.author}、${c.license}）`;
 
@@ -35,8 +53,11 @@ export const creditText = (c: Credit): string => `${c.use}：${c.name}（${c.aut
  * 今の画面で使っている素材だけ（BGM・効果音を消していれば出さない。効果音を合成音にしていれば効果音は自前なので出さない。
  * BGM の合成音〔?bgm=synth〕は録音を使わないので出さない）
  */
-export function activeCredits(o: { bgm: "off" | "synth" | "sampled"; se: "off" | "synth" | "sampled" }): Credit[] {
-  return CREDITS.filter((c) => (c.id === "bgm-vcsl" ? o.bgm === "sampled" : c.id === "se-vcsl" ? o.se === "sampled" : true));
+export function activeCredits(o: { bgm: "off" | "synth" | "sampled"; se: "off" | "synth" | "sampled"; fever?: boolean }): Credit[] {
+  const list = CREDITS.filter((c) => (c.id === "bgm-vcsl" ? o.bgm === "sampled" : c.id === "se-vcsl" ? o.se === "sampled" : true));
+  // フィーバーの牌を描く画面（prepareTiles の fever）では、牌の絵の次に出す
+  if (o.fever) list.splice(1, 0, FEVER_TILES_CREDIT);
+  return list;
 }
 
 /**

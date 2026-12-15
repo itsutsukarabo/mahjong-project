@@ -4,6 +4,8 @@
 // 一枚絵は大きさの段（既定は牌の幅 32・64・128 画素）ごとに、縦向きと横向き（左に 90° 倒したもの）の 2 枚。
 // 一枚絵は同じ大きさのマス（10 列）に並べるので、背景の位置を % で書けば、牌をどの大きさで見せても同じ書き方で済む。
 import { ALL_TILES, ART_H, ART_W, TILE_STYLE, type TileStyle, tileArt } from "./tile-art";
+import { atlasTiles, tileFace } from "./tile-faces";
+import { FEVER_URLS } from "./tiles-fever";
 import { FLUFFY_URLS, fluffyName } from "./tiles-fluffy";
 import { type TileOptions, type TileRenderer, ensureTileSprite, svgTiles, tileKind, useTiles } from "./tiles";
 
@@ -33,58 +35,78 @@ export function tileSvg(tile: string, st: TileStyle = TILE_STYLE): string {
 
 const svgUrl = (tile: string, st: TileStyle): string => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(tileSvg(tile, st))}`;
 
-/** 牌の絵の一式を読む */
-export async function loadTileSet(id: TileSetId, st: TileStyle = TILE_STYLE): Promise<TileImages> {
+/** FluffyStuff の形の牌を 1 枚描く：表の地（Front）の上に模様（sym、透明の地）を重ねる。sym がなければ白い面だけ */
+function drawFluffyFace(ctx: CanvasRenderingContext2D, front: HTMLImageElement, sym: HTMLImageElement | undefined, x: number, y: number, w: number, h: number): void {
+  // 自前の絵と同じ座標系（幅 60 × 高さ 80）：下に厚み（y 74〜79）、面は (1, 1)〜(59, 74)
+  const sx = w / ART_W;
+  const sy = h / ART_H;
+  const r = 7 * sx;
+  ctx.fillStyle = TILE_STYLE.side;
+  ctx.beginPath();
+  ctx.roundRect(x + sx, y + sy, 58 * sx, 78 * sy, r);
+  ctx.fill();
+  const fx = x + sx;
+  const fy = y + sy;
+  const fw = 58 * sx;
+  const fh = 73 * sy;
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(fx, fy, fw, fh, r);
+  ctx.clip();
+  ctx.drawImage(front, fx, fy, fw, fh);
+  // 模様は面いっぱいに描かれているので、少し内側に（ふちと重ならないように）
+  const ix = fw * 0.06;
+  const iy = fh * 0.05;
+  if (sym) ctx.drawImage(sym, fx + ix, fy + iy, fw - 2 * ix, fh - 2 * iy);
+  ctx.restore();
+  ctx.strokeStyle = TILE_STYLE.edge;
+  ctx.lineWidth = Math.max(1, 1.2 * sx);
+  ctx.beginPath();
+  ctx.roundRect(fx, fy, fw, fh, r);
+  ctx.stroke();
+}
+
+/**
+ * 牌の絵の一式を読む。fever のときだけ、フィーバーの牌の絵（tiles-fever.ts）も読む（天鳳三麻・雀魂三麻では読まない）。
+ * フィーバーの牌は自前の絵（own）にないので、own でも FluffyStuff の形（表の地＋手を加えた模様）で描く
+ */
+export async function loadTileSet(id: TileSetId, st: TileStyle = TILE_STYLE, fever = false): Promise<TileImages> {
+  const feverImgs = new Map<string, HTMLImageElement>();
+  if (fever) await Promise.all(Object.entries(FEVER_URLS).map(async ([k, u]) => feverImgs.set(k, await loadImage(u))));
   if (id === "own") {
     const imgs = new Map<string, HTMLImageElement>();
     await Promise.all(ALL_TILES.map(async (t) => imgs.set(t, await loadImage(svgUrl(t, st)))));
-    return { id, draw: (ctx, tile, x, y, w, h) => ctx.drawImage(imgs.get(tile) ?? imgs.get("?")!, x, y, w, h) };
+    const front = fever ? await loadImage(FLUFFY_URLS.Front!) : null;
+    return {
+      id,
+      draw(ctx, tile, x, y, w, h) {
+        const f = front && !imgs.has(tile) ? tileFace(tile) : null;
+        if (f && feverImgs.has(f.file)) drawFluffyFace(ctx, front!, feverImgs.get(f.file), x, y, w, h);
+        else ctx.drawImage(imgs.get(tile) ?? imgs.get("?")!, x, y, w, h);
+      },
+    };
   }
   const imgs = new Map<string, HTMLImageElement>();
   await Promise.all(Object.entries(FLUFFY_URLS).map(async ([k, u]) => imgs.set(k, await loadImage(u))));
+  for (const [k, v] of feverImgs) imgs.set(k, v);
   // 裏は自前の絵（2026-12-13 オーナー：光沢のある無地の黒。tile-art.ts）
   const back = await loadImage(svgUrl("?", st));
   return {
     id,
     draw(ctx, tile, x, y, w, h) {
       const name = fluffyName(tile);
-      if (name === null) {
+      if (name === null || !imgs.has(name)) {
         ctx.drawImage(back, x, y, w, h);
         return;
       }
-      // 自前の絵と同じ座標系（幅 60 × 高さ 80）：下に厚み（y 74〜79）、面は (1, 1)〜(59, 74)
-      const sx = w / ART_W;
-      const sy = h / ART_H;
-      const r = 7 * sx;
-      ctx.fillStyle = TILE_STYLE.side;
-      ctx.beginPath();
-      ctx.roundRect(x + sx, y + sy, 58 * sx, 78 * sy, r);
-      ctx.fill();
-      const fx = x + sx;
-      const fy = y + sy;
-      const fw = 58 * sx;
-      const fh = 73 * sy;
-      ctx.save();
-      ctx.beginPath();
-      ctx.roundRect(fx, fy, fw, fh, r);
-      ctx.clip();
-      ctx.drawImage(imgs.get("Front")!, fx, fy, fw, fh);
-      // 模様は面いっぱいに描かれているので、少し内側に（ふちと重ならないように）
-      const ix = fw * 0.06;
-      const iy = fh * 0.05;
-      const sym = imgs.get(name);
-      if (sym) ctx.drawImage(sym, fx + ix, fy + iy, fw - 2 * ix, fh - 2 * iy);
-      ctx.restore();
-      ctx.strokeStyle = TILE_STYLE.edge;
-      ctx.lineWidth = Math.max(1, 1.2 * sx);
-      ctx.beginPath();
-      ctx.roundRect(fx, fy, fw, fh, r);
-      ctx.stroke();
+      drawFluffyFace(ctx, imgs.get("Front")!, imgs.get(name), x, y, w, h);
     },
   };
 }
 
 export const ATLAS_COLS = 10;
+/** 天鳳三麻・雀魂三麻の一枚絵の段の数（ALL_TILES の 38 マス。style.ts の .tile-a の background-size: 1000% 400% と同じ） */
+export const ATLAS_ROWS = 4;
 
 export interface TileAtlas {
   /** 縦向きの一枚絵・横向きの一枚絵 */
@@ -138,15 +160,17 @@ export function buildTileAtlas(set: TileImages, cellW: number, tiles: string[] =
 /**
  * 牌の描き方を決めて、以後の描画（render・判断カードなど）で使う。kind は URL の tiles の値：
  * fluffy（既定。FluffyStuff の CC0 の素材の一枚絵）・own（自前の SVG の一枚絵）・svg（自前の SVG を <use> で。前の描き方）。
- * levels は一枚絵の牌の幅（画素）の段（既定は createAtlasTiles の 32・64・128。牌をもっと大きく見せる画面で足す）
+ * levels は一枚絵の牌の幅（画素）の段（既定は createAtlasTiles の 32・64・128。牌をもっと大きく見せる画面で足す）。
+ * opts.fever：フィーバーの牌（赤 7・虹 7・白ポッチ・フィ萬・バ萬。tile-faces.ts の FEVER_TILES）も一枚絵に入れる（GAME_UI §10.1.7）。
+ * 入れないとき（既定）の一枚絵・読むファイルは今までと同じ。svg（<use>）にはフィーバーの絵がなく、裏の絵になる
  */
-export async function prepareTiles(kind: string | null = null, levels?: number[]): Promise<TileRenderer> {
+export async function prepareTiles(kind: string | null = null, levels?: number[], opts: { fever?: boolean } = {}): Promise<TileRenderer> {
   ensureTileSprite();
   if (kind === "svg") {
     useTiles(svgTiles);
     return svgTiles;
   }
-  const r = await createAtlasTiles({ set: kind === "own" ? "own" : "fluffy", ...(levels ? { levels } : {}) });
+  const r = await createAtlasTiles({ set: kind === "own" ? "own" : "fluffy", ...(levels ? { levels } : {}), ...(opts.fever ? { fever: true } : {}) });
   useTiles(r);
   return r;
 }
@@ -169,13 +193,14 @@ export interface AtlasRenderer extends TileRenderer {
  * 一枚絵で牌を描く TileRenderer を作る。levels は一枚絵の牌の幅（画素）の段。
  * 牌を見せる幅 × devicePixelRatio 以上の一番小さい段を使う（縮める割合を小さくして、小さな牌でもぼやけにくく）
  */
-export async function createAtlasTiles(opts: { set?: TileSetId; levels?: number[]; dpr?: number; style?: TileStyle } = {}): Promise<AtlasRenderer> {
+export async function createAtlasTiles(opts: { set?: TileSetId; levels?: number[]; dpr?: number; style?: TileStyle; fever?: boolean } = {}): Promise<AtlasRenderer> {
   const id = opts.set ?? "fluffy";
-  const images = await loadTileSet(id, opts.style);
+  const images = await loadTileSet(id, opts.style, opts.fever ?? false);
+  const tiles = atlasTiles(opts.fever ?? false);
   const dpr = opts.dpr ?? (typeof window === "undefined" ? 1 : window.devicePixelRatio || 1);
   const levels = await Promise.all(
     [...(opts.levels ?? [32, 64, 128])].sort((a, b) => a - b).map(async (cellW) => {
-      const atlas = buildTileAtlas(images, cellW);
+      const atlas = buildTileAtlas(images, cellW, tiles);
       return { cellW, atlas, upUrl: await toUrl(atlas.up), sideUrl: await toUrl(atlas.side) };
     }),
   );
@@ -198,11 +223,14 @@ export async function createAtlasTiles(opts: { set?: TileSetId; levels?: number[
       const e = document.createElement("span");
       e.className = ["tile", "tile-a", `tile-${tileKind(known)}`, ...(o.classes ?? [])].join(" ");
       if (known.endsWith("r")) e.classList.add("tile-red");
+      if (known.endsWith("R")) e.classList.add("tile-rainbow");
       if (o.sideways) e.classList.add("tile-sideways");
       if (o.dim) e.classList.add("tile-dim");
       e.dataset.tile = tile;
       if (o.key) e.dataset.key = o.key;
       e.style.backgroundPosition = pos(index.get(known)!);
+      // 段の数が CSS の決め打ち（style.ts の .tile-a：4 段）と違うとき（フィーバーの牌を足した一枚絵）だけ、大きさを牌ごとに書く
+      if (rows !== ATLAS_ROWS) e.style.backgroundSize = `${cols * 100}% ${rows * 100}%`;
       return e;
     },
   };

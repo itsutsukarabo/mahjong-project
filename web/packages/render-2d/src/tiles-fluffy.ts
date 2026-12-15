@@ -1,5 +1,7 @@
 // FluffyStuff の riichi-mahjong-tiles（CC0、パブリックドメイン）の SVG の場所。出典は assets/tiles/fluffy/SOURCE.md。
 // new URL(…, import.meta.url) は Vite がそのまま束ねる（ファイルを dist に写して URL にする）。文字列は書き換えずに並べる
+import { tileFace } from "./tile-faces";
+
 export const FLUFFY_URLS: Record<string, string> = {
   "Front": new URL("../assets/tiles/fluffy/Front.svg", import.meta.url).href,
   "Haku": new URL("../assets/tiles/fluffy/Haku.svg", import.meta.url).href,
@@ -41,12 +43,8 @@ export const FLUFFY_URLS: Record<string, string> = {
   "Sou5-Dora": new URL("../assets/tiles/fluffy/Sou5-Dora.svg", import.meta.url).href,
 };
 
-/** 牌の表記 → ファイルの名前（`5pr` → Pin5-Dora、`E` → Ton）。裏（`?`）・知らない表記は null（自前の裏の絵で描く） */
+/** 牌の表記 → ファイルの名前（`5pr` → Pin5-Dora、`E` → Ton）。裏（`?`）・知らない表記は null（自前の裏の絵で描く）。
+ * 表は src/tile-faces.ts の tileFace（1 か所。フィーバーの牌はそのファイルが assets/tiles/fever にある：FEVER_URLS） */
 export function fluffyName(tile: string): string | null {
-  const honor: Record<string, string> = { E: "Ton", S: "Nan", W: "Shaa", N: "Pei", P: "Haku", F: "Hatsu", C: "Chun" };
-  if (honor[tile]) return honor[tile]!;
-  const m = /^([1-9])([mps])(r?)$/.exec(tile);
-  if (!m) return null;
-  const suit = { m: "Man", p: "Pin", s: "Sou" }[m[2] as "m" | "p" | "s"];
-  return `${suit}${m[1]}${m[3] ? "-Dora" : ""}`;
+  return tileFace(tile)?.file ?? null;
 }

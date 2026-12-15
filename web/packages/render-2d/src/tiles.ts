@@ -46,6 +46,8 @@ export function ensureTileSprite(doc: Document = document): void {
 export function tileKind(tile: string): string {
   if (tile === "?") return "back";
   if (/^[ESWNPFC]$/.test(tile)) return `z-${tile}`;
+  // 白ポッチ（Pp）は白の仲間（tile-faces.ts の tileFace の kind）
+  if (tile === "Pp") return "z-P";
   return tile[1] ?? "x";
 }
 

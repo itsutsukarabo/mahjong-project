@@ -4,7 +4,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { CREDITS, activeCredits, creditText } from "../src/index";
+import { ALL_CREDITS, CREDITS, activeCredits, creditText } from "../src/index";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, "..", "..", "..", "..");
@@ -12,7 +12,7 @@ const doc = readFileSync(join(repo, "docs", "spec", "ASSETS.md"), "utf8");
 
 describe("credits", () => {
   it("every credit on the screen is in the asset list in docs, with the same name, author, licence, URL and credit line", () => {
-    for (const c of CREDITS) {
+    for (const c of ALL_CREDITS) {
       const at = doc.indexOf(`### ${c.id}`);
       expect(at, c.id).toBeGreaterThan(0);
       const sec = doc.slice(at, doc.indexOf("\n### ", at + 1) === -1 ? undefined : doc.indexOf("\n### ", at + 1));
@@ -21,7 +21,7 @@ describe("credits", () => {
     }
     // docs の一覧の素材は全部画面にも出す
     const ids = [...doc.matchAll(/^### (\S+)/gm)].map((m) => m[1]);
-    expect(ids.sort()).toEqual(CREDITS.map((c) => c.id).sort());
+    expect(ids.sort()).toEqual(ALL_CREDITS.map((c) => c.id).sort());
   });
 
   it("each folder of recordings holds its licence and source list", () => {
@@ -40,6 +40,12 @@ describe("credits", () => {
       }
     }
     expect(existsSync(join(repo, "web", "packages", "render-2d", "assets", "tiles", "fluffy", "LICENSE.md"))).toBe(true);
+    // フィーバーの牌の絵：両方の使用許諾（FluffyStuff の CC0・Noto Serif JP の OFL）の全文と、手の加え方の表
+    const fever = join(repo, "web", "packages", "render-2d", "assets", "tiles", "fever");
+    const lic = readFileSync(join(fever, "LICENSE.md"), "utf8");
+    expect(lic).toContain("This work is in the public domain");
+    expect(lic).toContain("SIL OPEN FONT LICENSE Version 1.1");
+    expect(existsSync(join(fever, "SOURCE.md"))).toBe(true);
   });
 
   it("only the materials in use are credited (the BGM and SE recordings only when they are played)", () => {
@@ -47,5 +53,9 @@ describe("credits", () => {
     expect(ids({ bgm: "sampled", se: "sampled" })).toEqual(["tiles-fluffy", "bgm-vcsl", "se-vcsl", "font-noto-sans-jp"]);
     expect(ids({ bgm: "synth", se: "synth" })).toEqual(["tiles-fluffy", "font-noto-sans-jp"]);
     expect(ids({ bgm: "off", se: "sampled" })).toEqual(["tiles-fluffy", "se-vcsl", "font-noto-sans-jp"]);
+    // フィーバーの牌の絵は、フィーバーの牌を描く画面だけ（天鳳三麻・雀魂三麻の画面の表記は変わらない）
+    expect(ids({ bgm: "synth", se: "synth", fever: false })).toEqual(["tiles-fluffy", "font-noto-sans-jp"]);
+    expect(ids({ bgm: "synth", se: "synth", fever: true })).toEqual(["tiles-fluffy", "tiles-fever", "font-noto-sans-jp"]);
+    expect(CREDITS.map((c) => c.id)).not.toContain("tiles-fever");
   });
 });

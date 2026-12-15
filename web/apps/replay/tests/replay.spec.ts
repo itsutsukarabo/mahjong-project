@@ -449,6 +449,47 @@ test("screenshot tiles", async ({ page }, info) => {
   await expect(page).toHaveScreenshot("tiles.png", { fullPage: true });
 });
 
+// フィーバーの牌の絵（GAME_UI §10.1.7）：?fever=1 のときだけ一枚絵に 9 枚足す（5 段）。既定の一枚絵（上のテスト：38 枚・4 段）は変わらない
+test("fever tiles: added to the atlas only when asked, each drawn from its own picture", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  const svgs: string[] = [];
+  page.on("request", (r) => {
+    if (/(Man7-Red|Pin7-Red|Sou7-Red|Man7-Rainbow|Pin7-Rainbow|Sou7-Rainbow|Haku-Pocchi|Man-Fi|Man-Ba)[-.]/.test(r.url())) svgs.push(r.url());
+  });
+  // 既定のページは、フィーバーの絵を読まない
+  await page.goto("/tiles.html");
+  await page.waitForSelector("body[data-ready]");
+  expect(svgs, "no fever picture is loaded for today's games").toEqual([]);
+  expect(await page.locator("#fever").count()).toBe(0);
+  await page.goto("/tiles.html?fever=1");
+  await page.waitForSelector("body[data-ready]");
+  const atlas = await page.evaluate(() => (window as unknown as { __atlas: unknown }).__atlas);
+  expect(atlas).toMatchObject({ set: "fluffy", tiles: 47, cellW: 64, up: [640, 425] });
+  expect(svgs.length, "the nine fever pictures are loaded").toBe(9);
+  // 9 枚とも裏（?）でなく自分のマスで描かれ、マスは互いに違う。段の数（5）に合わせた背景の大きさ
+  const cells = await page.locator("#fever .tile-a").evaluateAll((els) => els.map((e) => ({ tile: (e as HTMLElement).dataset.tile, cls: e.className, pos: (e as HTMLElement).style.backgroundPosition, size: (e as HTMLElement).style.backgroundSize })));
+  expect(cells).toHaveLength(18);
+  const up = cells.filter((c) => !c.cls.includes("tile-sideways"));
+  expect(up.every((c) => !c.cls.includes("tile-back"))).toBe(true);
+  expect(new Set(up.map((c) => c.pos)).size).toBe(9);
+  expect(up.every((c) => c.size === "1000% 500%")).toBe(true);
+  expect(up.filter((c) => c.cls.includes("tile-red")).map((c) => c.tile)).toEqual(["7mr", "7pr", "7sr"]);
+  expect(up.filter((c) => c.cls.includes("tile-rainbow")).map((c) => c.tile)).toEqual(["7mR", "7pR", "7sR"]);
+  // 今の牌は、フィーバーの一枚絵でも同じマス（38 枚の後ろに足すだけ）
+  expect(await page.locator("#big .tile-a").count()).toBe(38);
+  expect(errors).toEqual([]);
+});
+
+test("screenshot fever tiles", async ({ page }, info) => {
+  test.skip(process.platform !== "linux", "snapshots are taken on the ubuntu CI");
+  const file = fileURLToPath(new URL(`./__screenshots__/tiles-fever-${info.project.name}.png`, import.meta.url));
+  test.skip(!existsSync(file) && !process.env.UPDATE_SNAPSHOTS, `no committed snapshot tiles-fever-${info.project.name}.png yet`);
+  await page.goto("/tiles.html?fever=1");
+  await page.waitForSelector("body[data-ready]");
+  await expect(page.locator("#fever")).toHaveScreenshot("tiles-fever.png");
+});
+
 test("animation performance (PERF=1)", async ({ page }, info) => {
   test.skip(!process.env.PERF, "set PERF=1 to measure");
   await open(page, "log=fixtures/rulebot.mjlog.jsonl&annot=fixtures/rulebot.annot.jsonl&speed=40");
