@@ -1561,6 +1561,8 @@ pub mod presets {
 
     pub const TENHOU_SANMA: &str = include_str!("../../../rules/tenhou-sanma.toml");
     pub const MJSOUL_SANMA: &str = include_str!("../../../rules/mjsoul-sanma.toml");
+    /// フィーバー三麻（1 局戦。段 F1-4 の終わりに置いた、D-162）
+    pub const FEVER_SANMA: &str = include_str!("../../../rules/fever-sanma.toml");
     /// テスト専用の四麻（majiang-core との差分テストに合わせた値）
     pub const TEST_YONMA: &str = include_str!("../../../fixtures/rules/test-yonma.toml");
 
@@ -1574,6 +1576,12 @@ pub mod presets {
         PresetFile::parse(MJSOUL_SANMA)
             .and_then(|p| p.resolve(&[]))
             .expect("rules/mjsoul-sanma.toml is complete")
+    }
+
+    pub fn fever_sanma() -> Rules {
+        PresetFile::parse(FEVER_SANMA)
+            .and_then(|p| p.resolve(&[]))
+            .expect("rules/fever-sanma.toml is complete")
     }
 
     pub fn test_yonma() -> Rules {
@@ -1598,7 +1606,7 @@ mod tests {
 
     #[test]
     fn presets_are_complete_and_valid() {
-        for text in [TENHOU_SANMA, MJSOUL_SANMA, TEST_YONMA] {
+        for text in [TENHOU_SANMA, MJSOUL_SANMA, FEVER_SANMA, TEST_YONMA] {
             let p = PresetFile::parse(text).unwrap();
             assert_eq!(
                 p.missing_keys(),

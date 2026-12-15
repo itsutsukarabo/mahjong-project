@@ -1,0 +1,205 @@
+# フィーバー三麻（オーナーのルール）— 段 F1-4 の終わりに置いた（2026-12-15、D-162）
+#
+# 出典の記号（`docs/spec/RULES_SOURCE_FEVER.md`）：FS ＝ オーナー提供の仕様書（2026-12-06）、FA ＝ オーナーの回答（2026-12-06）。
+# Q-* は質問票 `docs/spec/RULES_QUESTIONS_FEVER.md` の答え。値の予定の表は `docs/research/FEVER_RULES_PLAN.md` §2・§11.3。
+# 仕様書に書いていない項目は天鳳三麻と同じ（オーナー確認（2026-12-06）Q-B14）。全項目に値を書く（D-025）。
+# 項目の意味は docs/spec/RULES_CATALOG.md。牌の表記は、フィ萬 ＝ 3m、バ萬 ＝ 5m の枠（FEVER_RULES_PLAN §9）。
+
+[meta]
+id = "fever-sanma"
+name = "フィーバー三麻（1局戦）"
+provisional = []
+
+[table]
+num_players = 3                          # FS §1
+length = "single"                        # FS §1「一局戦、常に東場」
+extension = "sudden_death"               # 1 局戦では使わない
+extension_threshold = 40000              # 1 局戦では使わない
+extension_threshold_counts_kyotaku = false# 1 局戦では使わない
+extension_last_wind = "west"             # 1 局戦では使わない
+extension_renchan = "continue"           # 1 局戦では使わない
+oorasu_stop = "auto"                     # 1 局戦では使わない
+tobi = "below_zero"                      # 1 局戦では使わない
+tobi_single_kyoku = "none"               # FS §1（相対スコアのみ）、D-012
+tie_break = "seat_order"                 # 順位点 0 なので、どの値でも同じ
+leftover_kyotaku = "top"                 # 供託は 0 点なので、どの値でも同じ
+
+[points]
+starting = 0                             # FS §1「相対スコアのみ」（持ち点なし）
+returning = 0                            # FS §1（返し点なし）
+uma = [0, 0, 0]                          # FS §1（順位点なし）
+tsumo_payment = "loss"                   # FS §3（2 人から受け取る）。`han_linear` では使わない
+honba_ron = 0                            # オーナー確認（2026-12-14）Q-A20 の C（本場なし）
+honba_tsumo_each = 0                     # オーナー確認（2026-12-14）Q-A20 の C（本場なし）
+noten_penalty_total = 10                 # FS §5「場に 10 点」
+riichi_deposit = 0                       # FA（2026-12-06）「立直の供託：なし」
+kiriage_mangan = false                   # `han_linear` では使わない
+kazoe_yakuman = false                    # FS §3（数え役満なし）
+min_han = 1                              # 天鳳三麻と同じ（オーナー確認（2026-12-06）Q-B14）
+double_wind_pair_fu = 4                  # `han_linear` では使わない（符なし）
+rinshan_tsumo_fu = true                  # `han_linear` では使わない（符なし）
+scoring = "han_linear"                   # FS §3（符なし、ロン 翻×2・ツモ 翻ずつ）
+ron_per_han = 2                          # FS §3
+tsumo_each_per_han = 1                   # FS §3
+one_han_promote_to = 10                  # FS §3・FA（1 翻は 10 翻に昇格）
+ron_per_hit = 2                          # FS §3（アリスのヒット）
+tsumo_each_per_hit = 2                   # FS §3（アリスのヒット）
+
+[tiles]
+manzu = "ones_sevens_fi_ba"              # FS §1（1m・7m 各 4、フィ萬・バ萬 各 2。フィ萬は 3m、バ萬は 5m の枠）
+red_fives = { m = 0, p = 4, s = 4 }      # オーナー確認（2026-12-15）RULES_SOURCE_FEVER §2.1b（5p・5s は全部赤）
+red_sevens = { m = 3, p = 3, s = 3 }     # FS §1
+rainbow_sevens = { m = 1, p = 1, s = 1 } # FS §1
+pocchi = 1                               # FS §1（白のうち 1 枚）
+dead = ["3m", "5m"]                      # FA（フィ萬・バ萬は和了の形に使えない）
+kokushi_only = ["1m"]                    # FA（1m は国士無双だけ）
+seven_as_nine = ["m"]                    # FS §2（7m は 9m とも読める）、Q-A7 の A
+
+[wall]
+dora_indicator_slots = 5                 # `fixed_rinshan` では山の形に使わない
+dead_wall = 14                           # `fixed_rinshan` では山の形に使わない
+rinshan_max = 12                         # オーナー確認（2026-12-06）Q-B12「嶺上牌は 12 枚」
+layout = "fixed_rinshan"                 # FA・オーナー確認（2026-12-06）Q-A1・Q-A2
+rinshan_tiles = 12                       # オーナー確認（2026-12-06）Q-B12
+kan_dora_column_drawn = "no_kan"         # オーナー確認（2026-12-11）FEVER_RULES_PLAN §9.2 の (a)
+haitei_on_last_rinshan = true            # オーナー確認（2026-12-13）D-171 の 8
+
+[calls]
+chi = false                              # FA
+kuitan = true                            # FS §1
+atozuke = true                           # 天鳳三麻と同じ（オーナー確認（2026-12-06）Q-B14）
+kuikae = "forbidden"                     # 天鳳三麻と同じ（オーナー確認（2026-12-06）Q-B14）
+haitei_call = false                      # 天鳳三麻と同じ（オーナー確認（2026-12-06）Q-B14）
+kan_on_haitei = false                    # オーナー確認（2026-12-10）Q-A13 の B
+max_ron = 2                              # FA（ダブロンあり）
+multi_ron_deposit = "upstream"           # 天鳳三麻と同じ（オーナー確認（2026-12-06）Q-B14）
+furiten_on_yakuless_pass = true          # 天鳳三麻と同じ（オーナー確認（2026-12-06）Q-B14）
+
+[riichi]
+min_points = 0                           # FS §1（持ち点なし）、オーナー確認（2026-12-15）
+requires_draw = false                    # オーナー確認（2026-12-06）Q-B14「いつでもリーチできます」
+furiten_riichi = false                   # FS §1（フリテンでの立直は禁止）
+ankan_after_riichi = "wait_unchanged"    # 天鳳三麻と同じ（オーナー確認（2026-12-06）Q-B14）
+no_deposit_on_deal_in = true             # 天鳳三麻と同じ（オーナー確認（2026-12-06）Q-B14）
+pure_karaten_riichi = true               # 天鳳三麻と同じ（オーナー確認（2026-12-06）Q-B14）
+
+[dora]
+ippatsu = true                           # 天鳳三麻と同じ（オーナー確認（2026-12-06）Q-B14）
+ura = true                               # 天鳳三麻と同じ（オーナー確認（2026-12-06）Q-B14）
+kan_dora = true                          # 天鳳三麻と同じ（オーナー確認（2026-12-06）Q-B14）
+kan_ura = true                           # 天鳳三麻と同じ（オーナー確認（2026-12-06）Q-B14）
+kan_dora_timing = "all_immediate"        # オーナー確認（2026-12-13）D-171（どの槓でもすぐにめくる）
+kan_dora_on_kita = true                  # 天鳳三麻と同じ（オーナー確認（2026-12-06）Q-B14）
+ippatsu_on_chankan = true                # 天鳳三麻と同じ（オーナー確認（2026-12-06）Q-B14）
+red_seven_han = 1                        # FA（1 枚 1 翻）
+rainbow_seven_han = 1                    # FA（1 枚 1 翻）
+
+[kita]
+mode = "nukidora"                        # FS §2
+mandatory = false                        # FA（任意）
+after_pon = false                        # オーナー確認（2026-12-06）Q-B11
+after_riichi = "drawn_only"              # オーナー確認（2026-12-06）Q-B11
+ron_on_kita = true                       # FS §2（国士無双の 1m 待ち）
+ron_on_discard = true                    # FA（フィーバー中のツモ切り）
+ron_counts_as_chankan = false            # 抜いた牌へのロンは国士無双だけなので、どちらの値でも同じ（FEVER_RULES_PLAN §11.5 の 1）
+breaks_ippatsu = false                   # オーナー確認（2026-12-13）D-171
+ippatsu_on_kita_ron = true               # 同上
+breaks_first_turn = false                # オーナー確認（2026-12-13）D-171
+north_as_meld = "yakuhai"                # FS §2（北は共通の役牌）
+dora_per_kita = 1                        # FA（1 枚 1 翻）
+furiten = false                          # 天鳳三麻と同じ（オーナー確認（2026-12-06）Q-B14）
+pon_north = false                        # オーナー確認（2026-12-06）Q-B10（だれも切らないので起きない）
+daiminkan_north = false                  # 同上
+ankan_north = false                      # オーナー確認（2026-12-13）D-171（1m 4 枚の暗槓はできない）
+on_haitei = true                         # オーナー確認（2026-12-07）
+discardable = false                      # オーナー確認（2026-12-06）Q-B10
+tiles = ["1m", "3m", "5m"]               # FS §2（1m・フィ萬・バ萬）
+replacement_draw = "inherit"             # オーナー確認（2026-12-13）D-171
+ron_on_kita_hands = "kokushi_only"       # オーナー確認（2026-12-13）D-171
+
+[draws]
+kyushu_kyuhai = false                    # オーナー確認（2026-12-13）D-171（途中流局は一切ない）
+suukaikan = false                        # オーナー確認（2026-12-13）D-171（途中流局は一切ない）
+suukaikan_ron_only = true                # 四槓散了がないので使わない
+all_riichi = false                       # オーナー確認（2026-12-13）D-171（途中流局は一切ない）
+same_wind_discards = false               # 同上
+all_ron = false                          # 同上
+abortive_renchan = true                  # 途中流局・次の局がないので使わない
+nagashi_mangan = true                    # FS §3（流し役満あり。値は `nagashi_value`）
+nagashi_value = "yakuman"                # FS §3（流し役満）
+nagashi_payment = "as_tsumo"             # オーナー確認（2026-12-06）Q-B6 の A（役満のツモと同じ）
+nagashi_pays_honba = false               # 本場なしなので、どちらの値でも同じ
+nagashi_takes_kyotaku = false            # 供託 0 点なので、どちらの値でも同じ
+nagashi_with_own_calls = true            # 天鳳三麻と同じ（オーナー確認（2026-12-06）Q-B14）
+renchan = "tenpai"                       # 1 局戦なので使わない
+keishiki_tenpai = "any"                  # 天鳳三麻と同じ（オーナー確認（2026-12-06）Q-B14）
+noten_declaration = false                # 天鳳三麻と同じ（オーナー確認（2026-12-06）Q-B14）
+
+[yaku]
+chiitoi_quads = 4                        # FS §3（4 枚使い 1 つごとに ＋4 翻）
+han = { chanta_closed = 4, chanta_open = 2, junchan_closed = 6, junchan_open = 4, honroutou_closed = 4, honroutou_open = 4 }# オーナー確認（2026-12-06）Q-B1（今の翻の 2 倍）
+extra_yakuman = ["chiitoi_three_quads", "sevens_doukou", "daisharin", "manzu_honitsu"]# FS §3（特殊役満）
+riichi_only_ron_yakuman = true           # FS §3（リーチのみの出和了）
+
+[yakuman]
+composite = false                        # FS §3（ダブル役満なし）、オーナー確認（2026-12-15）Q-A30
+double_special = false                   # FS §3（ダブル役満なし）
+pao = ["daisangen", "daisuushii", "suukantsu"]# FS §3
+pao_ron_split = true                     # FS §3（ツモ全額・ロン折半）
+pao_scope = "full"                       # 天鳳三麻と同じ（オーナー確認（2026-12-06）Q-B14）
+pao_honba = "pao"                        # 本場なしなので使わない
+pao_tsumo_honba = "tsumo_total"          # 本場なしなので使わない
+kokushi_ron_on_ankan = false             # 天鳳三麻と同じ（オーナー確認（2026-12-06）Q-B14）
+tenhou_win_tile = "best"                 # 天鳳三麻と同じ（オーナー確認（2026-12-06）Q-B14）
+han_value = 40                           # FS §3
+suuankou_han = 30                        # FS §3（単騎は 40）
+
+[chips]
+enabled = false                          # オーナー確認（2026-12-14）Q-A23 の A（祝儀なし）
+
+[chips.values]
+ippatsu = 1                              # 祝儀なしなので使わない
+aka = 1                                  # 祝儀なしなので使わない
+ura = 1                                  # 祝儀なしなので使わない
+aka_when_open = true                     # 祝儀なしなので使わない
+yakuman_ron = 10                         # 祝儀なしなので使わない
+yakuman_tsumo_each = 5                   # 祝儀なしなので使わない
+kazoe_yakuman_counts = false             # 祝儀なしなので使わない
+point_value = 5000                       # 祝儀なしなので使わない
+
+[rake]
+mode = "income_tens"                     # FS §5
+min = 1                                  # FS §5
+unit = 10                                # FS §5
+max = 4                                  # FS §5
+fever_per_win = 2                        # FS §5（フィーバーは和了の回数 × 2）
+fever_max = 10                           # FS §5
+
+[alice]
+enabled = true                           # FS §4
+mode_pocchi_ippatsu_tsumo = "tulip_tulip"# FS §4（パターン A）
+mode_ippatsu_tsumo = "tulip_alice"       # FS §4（パターン B）
+mode_other = "alice_alice"               # FS §4（パターン C）
+fall_start = "rainbow_count"             # FS §4・FA（手の虹 7 の枚数）
+hits_on_yakuman = true                   # オーナー確認（2026-12-14）Q-A18
+
+[fever]
+trigger_sevens = 3                       # FS §6
+trigger_nuki = ["1m", "1m", "3m", "5m"]  # FS §6（1m 2 枚・フィ萬・バ萬）
+double_both = true                       # FS §6
+double_two_sevens = true                 # FS §6
+double_all_nuki = true                   # FS §6
+tenpai_bonus_each = 5                    # FS §6
+double_sangen_as_pocchi = true           # FS §6、オーナー確認（2026-12-06）Q-A11 の A
+
+[pocchi]
+auto_tsumo_after_riichi = true           # FS §2、オーナー確認（2026-12-06）Q-A8
+
+[log_visibility]
+ankan = "open"                           # 本PJの牌譜の既定値（LOG_FORMAT §5）
+ryukyoku_reveal = "tenpai_only"          # 本PJの牌譜の既定値（LOG_FORMAT §5）
+
+[time]
+enabled = true                           # オーナーの決定（2026-12-12）D-168「20+3.0」
+per_action = 3.0                         # 同上
+reserve = 20.0                           # 同上

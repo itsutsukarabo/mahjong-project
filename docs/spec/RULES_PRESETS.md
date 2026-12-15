@@ -1,6 +1,6 @@
 # RULES PRESETS — 天鳳三麻相当・雀魂三麻相当の値と出典
 
-状態：D-011・D-025・D-026 に基づくプリセットの値の記録。データファイルは `rules/tenhou-sanma.toml`（メイン）と `rules/mjsoul-sanma.toml`（次点）。
+状態：D-011・D-025・D-026 に基づくプリセットの値の記録。データファイルは `rules/tenhou-sanma.toml`（メイン）と `rules/mjsoul-sanma.toml`（次点）。フィーバー三麻 `rules/fever-sanma.toml`（2026-12-15、D-162）の出典は TOML の注と `RULES_SOURCE_FEVER.md`・`RULES_QUESTIONS_FEVER.md` に書いた。
 項目の意味・取りうる値は `docs/spec/RULES_CATALOG.md`（Rust の定義から生成）。
 
 ## 原則

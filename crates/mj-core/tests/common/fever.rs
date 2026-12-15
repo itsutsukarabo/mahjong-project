@@ -1,5 +1,6 @@
 //! フィーバー（段 F1-1c〜）のテストの共通部品：予定の値のルールと、手で組む牌山（`fixed_rinshan`）。
-//! プリセット `rules/fever-sanma.toml` は段 F1-4 の終わりに置く（D-162）ので、それまではここの値を使う。
+//! プリセット `rules/fever-sanma.toml`（段 F1-4 の終わりに置いた、D-162）と同じ値を、天鳳三麻への上書きで別に書いたもの。
+//! 2 つが同じであることは `f14_settle.rs` の `the_preset_has_the_planned_values` が確かめる。
 #![allow(dead_code)]
 
 use std::sync::Arc;
