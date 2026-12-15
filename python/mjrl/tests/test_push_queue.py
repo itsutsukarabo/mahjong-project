@@ -475,3 +475,96 @@ def test_two_worktrees_of_one_repo_push_and_realign_at_the_same_time(repos):
         assert repos.git(r, "rev-list", "--count", "origin/main..HEAD").strip() == "0"
         assert (r / f"wip-{r.name}").read_text(encoding="utf-8") == "writing"
     assert repos.stashes(base) == ""
+
+
+def test_third_try_checks_while_holding_the_lock_and_always_gets_in(repos):
+    # 検査の間に 2 回続けて main が進んでも、3 回目は鍵を持ったまま検査するので、後から来た push は待ち、必ず入る（オーナー 2026-12-16）
+    a, b, c = repos.clone("a"), repos.clone("b"), repos.clone("c")
+    repos.commit(a, "fa")
+    repos.commit(c, "fc")
+    started = lambda who: sum(x == ["start", who] for x in repos.checks())
+    ps = [repos.start(a, "--name", "session-a", CHECK_SECONDS="4")]
+    try:
+        for i in (1, 2):
+            until(lambda: started("a") == i, f"check {i} of a")
+            assert not repos.lock.exists()
+            repos.commit(b, f"fb{i}")
+            repos.git(b, "push", "-q", "--no-verify", "origin", "HEAD:main")
+        until(lambda: started("a") == 3, "check 3 of a")
+        assert "name=session-a" in (repos.lock / "owner").read_text(encoding="utf-8")
+        ps.append(repos.start(c, CHECK_SECONDS="0"))  # 検査は先に終わるが、鍵の前で待つ
+        outs = [repos.finish(p) for p in ps]
+    finally:
+        stop_all(ps)
+    assert [rc for rc, _ in outs] == [0, 0], outs
+    assert "持ったまま検査します" in outs[0][1] and "持ったまま" not in outs[1][1], outs
+    assert repos.main_log()[:4] == ["fc", "fa", "fb2", "fb1"], repos.main_log()
+    assert started("a") == 3
+    assert not repos.lock.exists() and slots(repos) == [] and tickets(repos) == [] and slot_tickets(repos) == []
+
+
+def slot_tickets(repos):
+    d = repos.lock.parent / "lock.checks.queue"
+    return sorted(p.name for p in d.iterdir()) if d.exists() else []
+
+
+def hold_slot(repos, pid):
+    slot = repos.lock.parent / "lock.checks" / "1"
+    slot.mkdir(parents=True)
+    (slot / "owner").write_text("name=other\n", encoding="utf-8", newline="\n")
+    (slot / "pid").write_text(f"{pid}\n", encoding="utf-8", newline="\n")
+    return slot
+
+
+def test_check_slots_are_given_in_arrival_order_and_dead_tickets_are_skipped(repos):
+    # 枠は 1 つで、持ち主がいる。死んだ人の札の後ろに c・a・b の順に並ぶ。c だけは見に来る間隔が長く、先着の競争なら a・b に負ける
+    owner, ps = live_owner(), []
+    dead = dead_pid()
+    q = repos.lock.parent / "lock.checks.queue"
+    q.mkdir()
+    (q / f"0000000000000000001-{dead}").write_text(f"pid={dead}\nname=gone\n", encoding="utf-8", newline="\n")
+    try:
+        slot = hold_slot(repos, owner.pid)
+        for n, name in enumerate("cab"):
+            r = repos.clone(name)
+            repos.commit(r, f"f{name}")
+            ps.append(repos.start(r, "--name", f"session-{name}", CHECK_SECONDS="1", MJ_PUSH_MAX_CHECKS="1", MJ_PUSH_POLL="6" if name == "c" else "1"))
+            # 死んだ人の札は最初に見た人（c）が消す
+            until(lambda: len([t for t in slot_tickets(repos) if not t.startswith("0")]) == n + 1, f"slot ticket of {name}")
+        until(lambda: "検査の枠の順番を待っています" in ps[2].out.read_text(encoding="utf-8"), "b waits its turn")
+        assert "先頭：session-c" in ps[2].out.read_text(encoding="utf-8")
+        assert len(slot_tickets(repos)) == 3 and repos.checks() == []
+        # 待つ間に main が進む。検査の前に取り込み直すので、古い main の上の検査をしない
+        d = repos.clone("d")
+        repos.commit(d, "fd")
+        repos.git(d, "push", "-q", "--no-verify", "origin", "HEAD:main")
+        shutil.rmtree(slot)  # 持ち主が返した
+        outs = [repos.finish(p) for p in ps]
+    finally:
+        owner.communicate(b"\n")
+        stop_all(ps)
+    assert [rc for rc, _ in outs] == [0, 0, 0], outs
+    starts = [x[1] for x in repos.checks() if x[0] == "start"]
+    assert starts[:3] == ["c", "a", "b"], starts
+    assert "持ち主のいない番号札を消しました" in outs[0][1] and "検査の前に取り込み直します" in outs[0][1], outs[0]
+    assert "検査の間に main が進みました" not in outs[0][1], outs[0]
+    assert max_overlap(repos.checks()) == 1
+    assert {"fa", "fb", "fc", "fd"} <= repos.files() and slots(repos) == [] and slot_tickets(repos) == []
+
+
+def test_stopped_while_waiting_for_a_slot_leaves_no_ticket(repos):
+    a = repos.clone("a")
+    repos.commit(a, "fa")
+    owner = live_owner()
+    try:
+        slot = hold_slot(repos, owner.pid)
+        q = f"{repos.lock.as_posix()}.checks.queue"
+        code = f'bash tools/push.sh & p=$!; until [ -n "$(ls {q} 2>/dev/null)" ]; do sleep 0.2; done; sleep 1; kill -TERM $p; wait $p; echo "rc=$?"'
+        env = repos.env | {"MJ_PUSH_MAX_CHECKS": "1"}
+        r = subprocess.run([BASH, "-c", code], cwd=a, env=env, capture_output=True, text=True, encoding="utf-8", timeout=120)
+        assert "rc=143" in r.stdout, r.stdout + r.stderr
+        # 自分の札は残さず、人の枠には触らない
+        assert slot_tickets(repos) == [] and (slot / "pid").read_text().strip() == str(owner.pid)
+    finally:
+        owner.communicate(b"\n")
+    assert repos.checks() == [] and "fa" not in repos.files()

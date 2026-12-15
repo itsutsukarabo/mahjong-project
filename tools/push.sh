@@ -5,16 +5,19 @@
 # git worktree）で回す。作業フォルダの HEAD をそこへ取り出し、最新の main に載せ（rebase）→ 差分の確かめ →
 # 検査の枠（同時に $MAX_CHECKS 人まで）と空きメモリ（$MEM_MIN_GB GB 以上）を待って検査（tools/check.sh）→
 # 番号札を取って並ぶ → 鍵を取る → main が検査の時から進んでいなければ push（pre-push フックは、検査した中身と同じなら検査を飛ばす）→ 鍵を返す。
-# main が進んでいたら、鍵を返して取り込み直し、検査し直す（$TRIES 回まで）。検査の間、作業フォルダは書き替えてよい（push するのは起動したときの HEAD）。
-# 鍵は着いた順（オーナー 2026-12-14）：$LOCK.queue/ に着いた時刻の札を置き、生きている札のうち一番前の人だけが鍵を取りに行く。
+# main が進んでいたら、鍵を返して取り込み直し、検査し直す。$TRIES 回目だけは、先に鍵を取って持ったまま検査する（その間は main が進まないので、
+# 検査が通れば必ず入る。オーナー 2026-12-16）。検査の間、作業フォルダは書き替えてよい（push するのは起動したときの HEAD）。
+# 鍵も検査の枠も着いた順（オーナー 2026-12-14・12-16）：$LOCK.queue/・$LOCK.checks.queue/ に着いた時刻の札を置き、生きている札のうち一番前の人だけが取りに行く。
+# 鍵を持って枠を待つことはあるが、枠を持って鍵を待つことはない（検査の後、枠を返してから鍵に並ぶ）ので、互いに待ち合って止まることはない。
 set -uo pipefail
 
 LOCK="${MJ_PUSH_LOCK:-$HOME/.mj-push-lock}" # リポジトリの外。同じ PC の全部のセッションで共通
 POLL="${MJ_PUSH_POLL:-15}"                  # 待つ間隔（秒）
 STALE="${MJ_PUSH_STALE:-2400}"              # これを過ぎて残っている鍵は、持ち主が生きていなければ外す（秒）
-TRIES=3                                     # main が進んだ・先を越されたときの、取り込み直しの上限
+TRIES=3                                     # main が進んだ・先を越されたときの、取り込み直しの上限（最後の回は鍵を持ったまま検査する）
 QUEUE="$LOCK.queue"                          # 番号札の置き場（札の名前は着いた時刻〔ナノ秒、19 桁〕-PID）
 CHECKS="$LOCK.checks"                        # 検査の枠（1・2… のフォルダ。中身は持ち主の PID）
+CHECKS_QUEUE="$CHECKS.queue"                 # 検査の枠の番号札の置き場（形は $QUEUE と同じ）
 MAX_CHECKS="${MJ_PUSH_MAX_CHECKS:-2}"        # 鍵の外で同時に回す検査の数
 MEM_KEEP_GB=8                                # 検査の間も残す空きメモリ（D-167）
 CHECK_PEAK_GB=7                              # 検査 1 つの一番大きいときのメモリ（実測 6.27 GB の切り上げ。check.sh の回し方を変えたら測り直す。DEV_SETUP §6.1）
@@ -47,15 +50,15 @@ release() {
   TOKEN=""
 }
 
-# 番号札を置く（書いてから名前を付けるので、ほかの人が書きかけの札を読むことはない）
+# 番号札を $1 に置く（書いてから名前を付けるので、ほかの人が書きかけの札を読むことはない）。持つ札は一度に 1 枚だけ
 take_ticket() {
-  local id
+  local id q="$1"
   [ -d "$(dirname "$LOCK")" ] || die "鍵の場所がありません：$LOCK"
-  mkdir "$QUEUE" 2>/dev/null || [ -d "$QUEUE" ] || die "番号札の場所を作れません：$QUEUE"
+  mkdir "$q" 2>/dev/null || [ -d "$q" ] || die "番号札の場所を作れません：$q"
   id="$(date +%s%N)-$(my_pid)"
-  printf 'pid=%s\nname=%s\ndir=%s\ntime=%s\n' "$(my_pid)" "$NAME" "$PWD" "$(date '+%F %T')" >"$QUEUE/.$id" &&
-    mv "$QUEUE/.$id" "$QUEUE/$id" || die "番号札を置けません：$QUEUE"
-  TICKET="$QUEUE/$id"
+  printf 'pid=%s\nname=%s\ndir=%s\ntime=%s\n' "$(my_pid)" "$NAME" "$PWD" "$(date '+%F %T')" >"$q/.$id" &&
+    mv "$q/.$id" "$q/$id" || die "番号札を置けません：$q"
+  TICKET="$q/$id"
 }
 
 drop_ticket() {
@@ -63,35 +66,35 @@ drop_ticket() {
   TICKET=""
 }
 
-# 札を着いた順に（名前の時刻は桁が同じなので、文字の順＝時刻の順）
-tickets() { ls "$QUEUE" 2>/dev/null | LC_ALL=C sort; }
+# 自分の札のある置き場の札を着いた順に（名前の時刻は桁が同じなので、文字の順＝時刻の順）
+tickets() { ls "${TICKET%/*}" 2>/dev/null | LC_ALL=C sort; }
 
 # 自分より前の、一番前の生きている札（なければ空）。持ち主が死んでいる札は消す（誰が消してもよい）
 ahead() {
-  local f pid
+  local f pid q="${TICKET%/*}"
   for f in $(tickets); do
-    [ "$QUEUE/$f" = "$TICKET" ] && return 0
-    pid="$(sed -n 's/^pid=//p' "$QUEUE/$f" 2>/dev/null)"
+    [ "$q/$f" = "$TICKET" ] && return 0
+    pid="$(sed -n 's/^pid=//p' "$q/$f" 2>/dev/null)"
     if [ -n "$pid" ] && ! alive "$pid"; then
-      rm -f "$QUEUE/$f" && say "持ち主のいない番号札を消しました（$f）" >&2 # 標準出力は札の名前だけ
+      rm -f "$q/$f" && say "持ち主のいない番号札を消しました（$f）" >&2 # 標準出力は札の名前だけ
       continue
     fi
-    [ -e "$QUEUE/$f" ] || continue # 待つ間にほかが消した
+    [ -e "$q/$f" ] || continue # 待つ間にほかが消した
     echo "$f"
     return 0
   done
 }
 
-# 前の人がいなくなるまで待つ（同じ前の人を待つ間は、1 分に 1 回だけ知らせる）
+# 前の人がいなくなるまで待つ（同じ前の人を待つ間は、1 分に 1 回だけ知らせる）。$1 は何の順番か
 wait_turn() {
-  local t0 last="" f n mins me="${TICKET##*/}"
+  local t0 last="" f n mins me="${TICKET##*/}" q="${TICKET%/*}"
   t0=$(date +%s)
   while f="$(ahead)" && [ -n "$f" ]; do
     mins=$((($(date +%s) - t0) / 60))
     if [ "$last" != "$f $mins" ]; then
       last="$f $mins"
       n=$(tickets | awk -v me="$me" '$0 == me { exit } { c++ } END { print c + 0 }')
-      say "順番を待っています（$mins 分）。前に $n 人、先頭：$(sed -n 's/^name=//p' "$QUEUE/$f" 2>/dev/null)（PID ${f##*-}）"
+      say "$1順番を待っています（$mins 分）。前に $n 人、先頭：$(sed -n 's/^name=//p' "$q/$f" 2>/dev/null)（PID ${f##*-}）"
     fi
     run sleep "$POLL"
   done
@@ -145,7 +148,7 @@ fetch_main() {
   return 1
 }
 
-# ---- 検査の枠（鍵の外で同時に $MAX_CHECKS 人まで）
+# ---- 検査の枠（同時に $MAX_CHECKS 人まで、着いた順）
 drop_slot() {
   [ -n "$SLOT" ] && [ "$(cat "$SLOT/pid" 2>/dev/null)" = "$(my_pid)" ] && rm -rf "$SLOT"
   SLOT=""
@@ -154,6 +157,8 @@ drop_slot() {
 take_slot() {
   local t0 last="" n pid who mins
   mkdir -p "$CHECKS" 2>/dev/null || die "検査の枠の場所を作れません：$CHECKS"
+  take_ticket "$CHECKS_QUEUE"
+  wait_turn "検査の枠の"
   t0=$(date +%s)
   while :; do
     who=""
@@ -162,6 +167,7 @@ take_slot() {
         printf '%s\n' "$(my_pid)" >"$CHECKS/$n/pid"
         printf 'name=%s\ndir=%s\ntime=%s\n' "$NAME" "$PWD" "$(date '+%F %T')" >"$CHECKS/$n/owner"
         SLOT="$CHECKS/$n"
+        drop_ticket # 枠を取ったら札は要らない（次の人が枠の前で待つ）
         return 0
       fi
       pid="$(cat "$CHECKS/$n/pid" 2>/dev/null)"
@@ -245,8 +251,8 @@ break_stale() {
 
 acquire() {
   local t0 last="" token pid since age who state
-  take_ticket
-  wait_turn
+  take_ticket "$QUEUE"
+  wait_turn "鍵の"
   t0=$(date +%s)
   while ! mkdir "$LOCK" 2>/dev/null; do
     [ -d "$(dirname "$LOCK")" ] || die "鍵の場所がありません：$LOCK"
@@ -300,6 +306,24 @@ check_files() {
   done <<<"$got"
 }
 
+# 最新の main を取り込み、差分を確かめる（push 用の作業フォルダで。セッションの作業フォルダには触らない）。$head を受け取り、$base を決める。
+# push するコミットがなければ 1 を返す
+prepare() {
+  local mine both
+  base="$(git rev-parse origin/main)"
+  git -C "$WT" reset -q --hard && git -C "$WT" clean -fdq && git -C "$WT" checkout -q --detach "$head" ||
+    die "push 用の作業フォルダに取り出せません：$WT"
+  mine="$(git log --format= --name-only --no-renames "$(git merge-base "$head" "$base")..$head" | sort -u)"
+  both="$(comm -12 <(echo "$mine") <(git diff --name-only --no-renames "$(git merge-base "$head" "$base")" "$base" | sort -u))"
+  [ -z "$both" ] || say "注意：main でも変わったファイルです。取り込んだ後の中身を見てください：$(xargs <<<"$both")"
+  if ! run git -C "$WT" rebase -q "$base"; then
+    git -C "$WT" rebase --abort
+    die "最新の取り込みで、ぶつかりました（作業フォルダはそのままです。手元で取り込んでから push し直してください）"
+  fi
+  [ -n "$(git -C "$WT" rev-list "$base..HEAD")" ] || return 1
+  cd "$WT" && check_files "$mine" && cd "$SRC" || exit 1
+}
+
 main() {
   NAME="" DRY="" PATHS=()
   while [ $# -gt 0 ]; do
@@ -314,7 +338,7 @@ main() {
   cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
   SRC="$PWD"
   NAME="${NAME:-$(basename "$PWD")}"
-  local head i base mine both stamp log checked
+  local head i base stamp log checked
   head="$(git rev-parse HEAD)" || die "HEAD がありません"
   # push するのは起動したときの HEAD のコミットだけ。作業フォルダの変更・この後のコミットは入らない（検査の間も作業を続けてよい）
   git diff --quiet HEAD -- || say "注意：コミットしていない変更があります（push には入りません）"
@@ -328,26 +352,25 @@ main() {
   log="$WT_ROOT/$(basename "$WT").push.log"
 
   for ((i = 1; i <= TRIES; i++)); do
-    # ---- 鍵の外：取り込み・差分の確かめ・検査（push 用の作業フォルダで。セッションの作業フォルダには触らない）
-    fetch_main || die "fetch に失敗しました"
-    base="$(git rev-parse origin/main)"
-    git -C "$WT" reset -q --hard && git -C "$WT" clean -fdq && git -C "$WT" checkout -q --detach "$head" ||
-      die "push 用の作業フォルダに取り出せません：$WT"
-    mine="$(git log --format= --name-only --no-renames "$(git merge-base "$head" "$base")..$head" | sort -u)"
-    both="$(comm -12 <(echo "$mine") <(git diff --name-only --no-renames "$(git merge-base "$head" "$base")" "$base" | sort -u))"
-    [ -z "$both" ] || say "注意：main でも変わったファイルです。取り込んだ後の中身を見てください：$(xargs <<<"$both")"
-    if ! run git -C "$WT" rebase -q "$base"; then
-      git -C "$WT" rebase --abort
-      die "最新の取り込みで、ぶつかりました（作業フォルダはそのままです。手元で取り込んでから push し直してください）"
+    # ---- 取り込み・差分の確かめ・検査。最後の回だけは鍵を持ったまま、ほかは鍵の外で
+    if [ "$i" = "$TRIES" ] && [ -z "$DRY" ]; then
+      say "$TRIES 回目なので、鍵を取ってから、持ったまま検査します（その間、ほかの push は待ちます）"
+      acquire
     fi
-    [ -n "$(git -C "$WT" rev-list "$base..HEAD")" ] || { say "push するコミットはありません"; return 0; }
-    cd "$WT" && check_files "$mine" && cd "$SRC" || exit 1
+    fetch_main || die "fetch に失敗しました"
+    prepare || { say "push するコミットはありません"; return 0; }
     [ -z "$DRY" ] || { say "--dry-run なので、検査と push はしません"; return 0; }
     stamp="$(stamp_file)"
     rm -f "$stamp"
     take_slot
     wait_memory
-    say "検査を始めます（$(git -C "$WT" rev-parse --short HEAD)、鍵の外。$WT）"
+    # 枠・メモリを待つ間に main が進んでいたら、検査の前に取り込み直す（古い main の上の検査は、通っても push できない）
+    fetch_main || die "fetch に失敗しました"
+    if [ "$(git rev-parse origin/main)" != "$base" ]; then
+      say "待っている間に main が進んだので、検査の前に取り込み直します"
+      prepare || { say "push するコミットはありません"; return 0; }
+    fi
+    say "検査を始めます（$(git -C "$WT" rev-parse --short HEAD)、鍵$([ -n "$TOKEN" ] && echo を持ったまま || echo の外)。$WT）"
     checked="$(git -C "$WT" rev-parse "HEAD^{tree}")"
     [ -z "$(git -C "$WT" status --porcelain)" ] || checked=""
     # 止められたときに子ごと止められるよう、run で直に動かす（サブシェルにしない）
@@ -357,7 +380,7 @@ main() {
     [ -n "$checked" ] && echo "$checked" >"$stamp"
 
     # ---- 鍵の中：main が検査の時のままなら push するだけ
-    acquire
+    [ -n "$TOKEN" ] || acquire
     fetch_main || die "fetch に失敗しました"
     if [ "$(git rev-parse origin/main)" != "$base" ]; then
       say "検査の間に main が進みました。鍵を返して、取り込み直して検査し直します（$i/$TRIES）"
