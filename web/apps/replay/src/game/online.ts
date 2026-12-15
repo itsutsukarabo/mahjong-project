@@ -38,11 +38,21 @@ export function cleanName(text: string): string {
   return text.replace(/\p{C}/gu, "").trim().slice(0, 12);
 }
 
+/** 切れた後に、つなぎ直すまでの間（ミリ秒）。使い切ったらあきらめる（人が全員切れた対局はサーバーが 60 秒で止める） */
+export const RELINK_MS = [300, 1000, 2000, 3000, 5000, 5000, 10_000, 10_000, 15_000, 15_000, 30_000, 30_000] as const;
+
+/** 持ち時間の設定を、オンラインの対局の持ち時間に（必ずある：なし・ルールのままなら、設定の窓の「自分で決める」の既定の値） */
+export function onlineTime<T extends { enabled: boolean; per_action: number; reserve: number }>(t: T | undefined): T | { enabled: true; per_action: number; reserve: number } {
+  return t?.enabled ? t : { enabled: true, per_action: 3, reserve: 20 };
+}
+
 /** 断られた理由を、人が読む文に（知らない理由はそのまま出す） */
 export function onlineNote(message: string): string {
   if (message.startsWith("protocol ")) return "サーバーと画面の版が違います。ページを読み込み直してください";
   const known: Record<string, string> = {
     "the host left the room": "部屋を作った人が出たので、部屋はなくなりました",
+    no_seat: "その対局にはもう戻れません（終わってから時間がたったか、止まりました）",
+    "this seat was opened on another screen": "この席は、別の画面で開かれました",
     no_room: "その招待の部屋はありません（終わったか、符号の打ち間違いです）",
     full: "その部屋はもう満席です",
     started: "その部屋の対局はもう始まっています",

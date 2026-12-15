@@ -6,7 +6,7 @@ import type { GameUpdate } from "@mj/engine/game-protocol";
 export class LeakError extends Error {}
 
 /** どこにあっても、対局の途中で送ってはいけない欄（`wall` は牌山。ルールの `rules.wall` は枚数の設定なので game_start では見ない） */
-const FORBIDDEN = new Set(["pile", "wall_salt", "game_seed", "salt", "seat_key", "standin"]);
+const FORBIDDEN = new Set(["pile", "wall_salt", "game_seed", "salt", "seat_key", "standin", "standins"]);
 const HIDDEN = "?";
 
 function scan(v: unknown, path: string): void {

@@ -1,6 +1,6 @@
 # 対戦モードのやり取り（GAME_PROTOCOL）
 
-状態：第13版（2026-12-16、段 A2：ルールの選び方 `config.rules`・フィーバー三麻の卓の状態の欄・`models` の `time`。§2・§4・§5.7・§7。天鳳三麻の対局のやり取りは変わらない）。第12版（2026-12-15、オンライン対戦：人の席が 2〜3 つの対局のやり取りと、待ちの例外。§5.6・§7。1 人の対局〔Worker〕のやり取りは第11版のまま変わらない）。第11版（2026-12-14、S1-6 の続き：落ちたときの記録 `CrashRecord` と、そこから全情報版を作り直す `rebuild`・`rebuilt`。§3・§5・§5.5・§7）。第10版（2026-12-14、S1-6：`error` に `fatal`・`cause`・`model`。§5・§7）。第9版（2026-12-14、S1-5：一時停止の依頼 `pause`・`resume`、考えた時間の記録の `pause_ms`：§3・§5.3・§5.4・§7）。第8版（2026-12-13、S1-1f：持ち時間 `start.config.time`・`update` の `decision`・`act` に付ける番号と時間・`shown`・`clock`・考えた時間の記録 `timing_log`：§3・§5・§5.3・§7）。第7版（2026-12-13、S1-1d：全抜きの依頼 `nuki` と `update` の `nuki_all`・`nuki_stopped`：§1・§3・§5・§5.2・§7）。第6版（2026-12-13、人の抜き・暗槓・加槓の後に決まった間 `replacement` 0.25 秒：§3・§5.1・§7。`model_check` は打ち方に効く項目だけを比べる：§6.2）。第5版（2026-12-13、S1-1a：打牌ごとに `update` を切る・`waiting` をなくす・ランダムな待ち `pacing`・抽選の相手の乱数を対局の種から。§1・§2・§3・§5・§5.1・§6・§7）。第4版（2026-12-10：③ のモデルの入力 opp_facts_ext〔§6〕。第3版：半荘〔§2・§3・§5〕、rows.json のない書き出しは使わない〔§6.2・§7〕）。第2版（2026-12-07、段 G3：相手に学習したモデル〔ONNX〕を選べる。§3・§6）。第1版（2026-12-06、段 G1）。人が AI と打つ対戦モードで、**局を進める側**と**画面**の間でやり取りする中身を決める。
+状態：第14版（2026-12-16、O2：代わりの打ち手の記録 `standins`・替わった／戻ったの知らせ・切れた後に戻る `resume`・`back`・持ち時間は必ずあり。§5.5・§5.6・§7）。第13版（2026-12-16、段 A2：ルールの選び方 `config.rules`・フィーバー三麻の卓の状態の欄・`models` の `time`。§2・§4・§5.7・§7。天鳳三麻の対局のやり取りは変わらない）。第12版（2026-12-15、オンライン対戦：人の席が 2〜3 つの対局のやり取りと、待ちの例外。§5.6・§7。1 人の対局〔Worker〕のやり取りは第11版のまま変わらない）。第11版（2026-12-14、S1-6 の続き：落ちたときの記録 `CrashRecord` と、そこから全情報版を作り直す `rebuild`・`rebuilt`。§3・§5・§5.5・§7）。第10版（2026-12-14、S1-6：`error` に `fatal`・`cause`・`model`。§5・§7）。第9版（2026-12-14、S1-5：一時停止の依頼 `pause`・`resume`、考えた時間の記録の `pause_ms`：§3・§5.3・§5.4・§7）。第8版（2026-12-13、S1-1f：持ち時間 `start.config.time`・`update` の `decision`・`act` に付ける番号と時間・`shown`・`clock`・考えた時間の記録 `timing_log`：§3・§5・§5.3・§7）。第7版（2026-12-13、S1-1d：全抜きの依頼 `nuki` と `update` の `nuki_all`・`nuki_stopped`：§1・§3・§5・§5.2・§7）。第6版（2026-12-13、人の抜き・暗槓・加槓の後に決まった間 `replacement` 0.25 秒：§3・§5.1・§7。`model_check` は打ち方に効く項目だけを比べる：§6.2）。第5版（2026-12-13、S1-1a：打牌ごとに `update` を切る・`waiting` をなくす・ランダムな待ち `pacing`・抽選の相手の乱数を対局の種から。§1・§2・§3・§5・§5.1・§6・§7）。第4版（2026-12-10：③ のモデルの入力 opp_facts_ext〔§6〕。第3版：半荘〔§2・§3・§5〕、rows.json のない書き出しは使わない〔§6.2・§7〕）。第2版（2026-12-07、段 G3：相手に学習したモデル〔ONNX〕を選べる。§3・§6）。第1版（2026-12-06、段 G1）。人が AI と打つ対戦モードで、**局を進める側**と**画面**の間でやり取りする中身を決める。
 
 - G1 では局を進める側は**ブラウザの Worker**（`web/packages/engine/src/game-worker.ts`、エンジンは WASM の `GameSession`、`crates/mj-wasm/src/game.rs`）。画面はメインのスレッド（`web/apps/replay/game.html`）
 - Phase 3 で対戦サーバーに置き換えるときは、同じ中身を WebSocket で送る。**画面はこの文書の中身だけを使う**ので、そのまま使える
@@ -135,7 +135,7 @@
   - なければ順に試し、選択肢にない・エンジンが拒んだ答えは飛ばす（局を進める側と同じ確かめ）。`nuki` は `nuki_all`・`nuki_tiles` で予定を立てる
   - 使った時間（`spend`）は牌譜に入らないので数えない
   - 記録の答えが尽きたら（そこで落ちた）、その後は**代わりの打ち手（RuleBot）**が人の席を打って最後まで進める（全情報版は終わった対局からしか作れない：`finished_log`）。代わりに打ち始めた所の直前の `[kyoku_idx, event_idx]` を `standin_from` に返す。そこから後は実際には打っていない手
-  - **牌譜の中の印**（2026-12-15、オーナーの指示）：代わりの打ち手が打った牌譜は、`game_start` に任意の欄 `standin`（`{seat, from_decision, after, by}`。LOG_FORMAT §4.1 の注）が入る（mj-wasm の `finished_log_with_standin`）。最後まで記録の答えで作れた牌譜には入らない（元の対局の牌譜と 1 バイトも同じ）。学習・分析で本物の対局として混ざらないため。前からある `game_start` の欄には任意に書ける所（meta など）がないので、欄を足した。`game_start` は知らない欄を拒まない（`validate_full`・`replay_strict`・牌譜再生とも通る。2026-12-15 に確かめた）
+  - **牌譜の中の印**：代わりの打ち手が打った牌譜は、`game_start` に任意の欄 `standins`（LOG_FORMAT §4.1 の注。`reason` は `record_end`、`until` は `null` の 1 行）が入る（mj-wasm の `finished_log_with_standins`）。最後まで記録の答えで作れた牌譜には入らない（元の対局の牌譜と 1 バイトも同じ）。学習・分析で本物の対局として混ざらないため。`game_start` は知らない欄を拒まない（`validate_full`・`replay_strict`・牌譜再生とも通る）。2026-12-15 の `standin`（1 席分）は、これの 1 行として読む
 - 結果：`log`（全情報版の JSONL）・`complete`（記録の答えで最後まで進んだ）・`used`・`skipped`・`lines_match`（作り直した席視点版の行の初めが記録の `lines` と同じか。違えば `lines_mismatch_at` に行の番号。版の違うエンジン・モデルで作り直すと違いうる）・`check`（`mj_log::validate_full`・`replay::replay_strict`。mj-wasm の `check_full_log`）
 
 ### 5.6 人の席が複数ある対局（オンライン対戦、第12版、2026-12-15。GAME_UI §10.2）
@@ -154,12 +154,22 @@
   | 分からない | 何を選べたか（ポンかロンか）、何を見送ったか。待ちの中で答えたときは、判断があったこと自体。中身（行・切る所・欄）は、考えた時も考えない時も 1 つも変わらない |
   | 今までどおり | AI の席の判断と選択肢の有無は渡さない（推論は待ちの間に済ませる。待ちより長くかかったときの残る差は §5.1 と同じ） |
 - **持ち時間**：席ごとに数える（1 手・予備とも。数え方は §5.3 と同じ）。`clock` はその席にだけ送る。`shown` は今の判断の 1 回目だけ
-- **画面 → サーバー**（どれも、ここにない欄があれば拒む。席の番号を言う欄はない）：`hello {protocol, screen}`・`create {length, seats, name, password?, time?}`・`join {room, name}`・`start`（主だけ、人の席が埋まってから）・`act {action, decision}`・`nuki {tiles, decision}`・`shown {decision}`・`next_kyoku`・`log`。座った後のものには `seat_key`。`act`・`nuki` の `screen_ms`・`mode_ms`・`by` は §3 と同じで、記録にだけ使う
-- **サーバー → 画面**：`hello`・`created`・`joined`（自分の席と鍵）・`seats`（名前・人か AI か・つながっているか）・`started {seat, length, time}`・`update`・`clock`・`rejected`・`log`・`error`。型は `web/packages/engine/src/online.ts`
+- **画面 → サーバー**（どれも、ここにない欄があれば拒む。席の番号を言う欄はない）：`hello {protocol, screen}`・`create {length, seats, name, password?, time}`・`join {room, name}`・`resume {room, seat_key}`・`back`・`start`（主だけ、人の席が埋まってから）・`act {action, decision}`・`nuki {tiles, decision}`・`shown {decision}`・`next_kyoku`・`log`。座った後のものには `seat_key`。`act`・`nuki` の `screen_ms`・`mode_ms`・`by` は §3 と同じで、記録にだけ使う
+- **サーバー → 画面**：`hello`・`created`・`joined`（自分の席と鍵）・`resumed`・`seats`（名前・人か AI か・つながっているか・代わりの打ち手か）・`started {seat, length, time}`・`update`・`clock`・`rejected`・`log`・`error`。型は `web/packages/engine/src/online.ts`
 - **席のくじ**：`start` を受けたとき、サーバーが乱数で席を並べ替える（席の鍵は人と一緒に動く）。対局の席は `started` の `seat` で、待つ部屋の席とは違うことがある。直後に、並べ替えた後の `seats` を送る
 - **対局の前に出た人**：その席は空き、鍵は使えなくなる（同じ招待で入り直す）。主が出たら部屋は消え、待っている人には `error`（`the host left the room`、`fatal`）を送って閉じる
 - **局の間**：人の席が全員 `next_kyoku` を送るか、30 秒たったら次の局（対戦の画面は 25 秒で自分から `next_kyoku` を送る：画面だけが結果の窓で止まって、ほかの人を待たせないため）
-- **切れた席**：RuleBot が代わりに最後まで打つ（戻るのは O2 の `resume`）。牌譜の `game_start.standin`（§5.5）には、**初めに切れた 1 席だけ**を書く（今の欄は 1 席分の形。2 席分を書くには LOG_FORMAT の変更が要る）。人が全員いなくなったら対局を止める
+- **代わりの打ち手（RuleBot）**（オーナーの決定 2026-12-16）：人の席は、①受け口が切れた ②**続けて 3 回時間切れ**になった、のどちらかで代わりになる。切れたときは今の判断から、時間切れのときは次の判断から打つ。答えを 1 つでも送れば、時間切れの数は 0 に戻る
+- **戻る**：切れた人は新しい受け口で `resume {room, seat_key}`、つながったまま代わりになった人は `back {seat_key}`（画面の「戻る」）。どちらも**次の判断から**本人に返す（代わりが打ち終えた判断は戻さない）
+  - `resume` の返事は `resumed {room, seat, length, time, over}`、続けて、その席がそれまでに受けたのと同じ所までの `update`（`from` は 0。その席に今、待っている判断があるときだけ選択肢と番号が付く）・`clock`・`seats`。待ちの間の行を先に送ることはない。送る前の確かめ（`guard.ts`）は同じものを通す。対局が終わっていれば `over` が `true` で、`update` は送らない（`log` で牌譜を取れる）
+  - 同じ席に、まだ生きている受け口があれば、新しい方に替える（古い方は `error` で閉じる。代わりの打ち手は入らず、待っている判断もそのまま）
+  - 鍵が合わないときは、部屋がないときと同じ返事（どちらかは言い分けない）
+- **人が全員切れた**：代わりの打ち手で 60 秒だけ続け、だれも戻らなければ対局を止めて部屋を消す。終わった部屋は、30 分の間は `resume` で牌譜を取れる
+- **替わった・戻ったの知らせ**：席の一覧 `seats` の 1 席ごとに `standin`（真偽値。代わりの打ち手が打っているか）を入れ、変わるたびに全員に送る。画面はこれを見て「○○さんの代わりに RuleBot が打ちます」「○○さんが戻りました」と短く出す。**理由・判断の中身・判断の番号は入れない**。牌譜（対局の行）には途中では何も出さない
+  - 切れた・戻ったは、その時にすぐ知らせる（受け口のことで、判断とは関わりがない）。戻った知らせを「次の判断が来た時」にしないのは、その人に判断（ポン・ロンなど）があることが分かってしまうため
+  - **時間切れで替わったことは、本人にだけすぐ知らせ、ほかの人には、その席の次のツモか局の終わりの行と一緒に知らせる**。その場で知らせると、今の時間切れがその人の判断だった（鳴けた・和了れた）と分かるため
+- **牌譜**：全情報版の `game_start.standins`（LOG_FORMAT §4.1 の注）に、何席分でも書く。書くのは終局の後に 1 度だけで、途中の行には入れない（`guard.ts` が `standin`・`standins` を拒む）
+- **持ち時間は必ずある**：`create` の `time` は要る欄で、`enabled: true` だけを受ける（なし・省略は断る）
 
 ### 5.7 フィーバー三麻の卓の状態の欄（第13版、2026-12-16。GAME_UI §10.1.6・§10.1.9）
 `config.rules` が `fever-sanma` の対局だけ、`update.states` のそれぞれに mj-wasm が足す（`crates/mj-wasm/src/fever.rs`）。`TableView`（mj-log）に欄が入ったら（段 F1-5）そちらに替える。天鳳三麻の対局には 1 つも付かない。
@@ -206,6 +216,7 @@
 - 画面は一覧の各モデルの manifest をエンジンに確かめさせ（§6.2）、相手を選ぶ窓に出す
 
 ## 7. テスト
+- 代わりの打ち手・戻る・続けて時間切れ（§5.6、第14版）：Rust（`crates/mj-wasm/src/game.rs` の `the_standins_go_only_into_game_start_…`：戻った・戻らなかった・同じ席が 2 回、の牌譜が検査を通り、形の違う一覧は断る）、vitest `standins.test.ts`（古い `standin` を 1 行として読む）・`apps/game-server/tests/match.test.ts`・`messages.test.ts`、Playwright `game-online.spec.ts`（一覧は GAME_UI §10.2.14）
 - フィーバー三麻（§5.7、第13版）：Rust `crates/mj-wasm/tests/fever_session.rs`（40 局を最後まで：牌譜の検査、欄が牌譜の行と合う・`reach_accepted` より前に付かない・荒牌流局で残り 0／残りの枚数がどの判断でもエンジンと同じ〔槓・抜きを優先して打つ〕／半荘と知らない名前を断る・天鳳三麻に欄が付かない／画面のテストの局面が今のエンジンで同じ）、vitest（`asHuman`・抜きの選び方・自動の抜き）、Playwright `game-fever-play.spec.ts`（3 つの局を画面の操作で最後まで・アリスを 1 枚ずつ・ルールの選び方・天鳳三麻に何も出ない・Worker の中の RuleBot 同士 50 局）
 - 人の席が複数ある対局（§5.6、第12版）：Rust `crates/mj-wasm/tests/table_session.rs`（人の席の置き方で牌譜が変わらない／どの席の行も全情報版を redact したものと同じで、選択肢は自分の分だけ。2 人に同時に聞く場面も／切る所は行の種類だけで決まる／時計と判断の番号は席ごと）、vitest `web/packages/engine/tests/table-loop.test.ts`（本物の WASM と仮の時計：待ちの中で答えれば 0.4〜1.0 秒のまま・3 秒考えても中身は 1 つも変わらず時刻だけ・全席に同時・拒むのは本人にだけ・時間切れ・代わりの打ち手・全抜き）、`web/apps/game-server/tests/match.test.ts`（受け口から最後まで・拒む行動・**画面から `pacing` を送っても待ちが変わらない**・送る前の確かめが 6 種類の違反で送らずに止める・公平な半荘は止めない・切れた席）、Playwright `web/apps/replay/tests/game-online.spec.ts`（2〜3 の画面で同時に。受けた WebSocket の中身そのものを見る）。1 人の対局が変わらないことは `tenhou_fingerprint.rs` と今までのテスト
 - Rust（`crates/mj-wasm/src/game.rs`）：同じ種と同じ人の行動の列から同じ牌譜、牌譜の検査（`mj_log::validate_full`・`replay_strict`）、人の選択肢がエンジンの `human_choices` と同じ、北の選び分け（`kita`・`kita:tsumogiri` で牌譜の `tsumogiri` が変わる）、間違った行動を拒んで何も変えない、全情報版の牌譜は終わってからだけ、**画面へ渡す中身に牌山・他家の手牌・他家のツモが入らない**（200 対局の全部の `update`）、相手の観測のマスクの数が選択肢の数と同じ

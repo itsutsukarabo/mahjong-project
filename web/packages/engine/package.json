@@ -11,6 +11,7 @@
     "./online": "./src/online.ts",
     "./opponent": "./src/opponent.ts",
     "./pacing": "./src/pacing.ts",
+    "./standins": "./src/standins.ts",
     "./table-loop": "./src/table-loop.ts",
     "./wasm": "./pkg/mj_wasm.js",
     "./wasm-file": "./pkg/mj_wasm_bg.wasm",

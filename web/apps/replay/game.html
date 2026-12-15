@@ -100,6 +100,9 @@
       #title .credits-link { position: absolute; right: 20px; bottom: 12px; height: 40px; padding: 0 16px; font-size: max(16px, var(--mj-min-font, 0px)); color: #8d9bad; background: transparent; border-color: #2c3b4f; }
       #error { position: absolute; left: 400px; top: 780px; width: 1120px; color: #ffb4a9; white-space: pre-wrap; pointer-events: none; z-index: 200; }
       #error:empty { display: none; }
+      #standin { position: absolute; left: 400px; top: 742px; display: flex; align-items: center; gap: 16px; padding: 1px 16px; background: #0d1620; border: 2px solid #8aa2b8; border-radius: 8px; color: #f3f6f9; font-size: max(20px, var(--mj-min-font, 0px)); z-index: 210; }
+      #standin[hidden] { display: none; }
+      #standin button { font-size: inherit; margin: 0; padding: 1px 20px; }
       /* タイトル（GAME_UI §9.21、下図 1）：画面いっぱいの無地。相手を選ぶ窓・設定の窓はこの上に開く */
       #title { position: absolute; inset: 0; z-index: 60; background: #0d141d; }
       #title .name { position: absolute; left: 560px; top: 200px; width: 800px; height: 160px; display: flex; align-items: center; justify-content: center; border: 2px dashed #3a4a5e; border-radius: 12px; color: #8d9bad; font-size: max(40px, var(--mj-min-font, 0px)); }
@@ -222,11 +225,17 @@
         <button id="lobbyStart" hidden>始める</button>
         <button id="lobbyLeave" style="font-weight:400">部屋を出る</button>
       </div>
+      <div id="relink" class="window" role="alertdialog" aria-label="つなぎ直し" hidden>
+        <h2>サーバーとの接続が切れました</h2>
+        <p class="note" id="relinkNote" role="status"></p>
+        <button id="relinkLeave">タイトルへ</button>
+      </div>
       <div id="title" hidden>
         <div class="name">（ゲームの名前は未定）</div>
         <div class="menu" role="menu">
           <button id="titleStart" role="menuitem">対局を始める</button>
           <button id="titleOnline" role="menuitem" hidden>友人と打つ</button>
+          <button id="titleResume" role="menuitem" hidden>さっきの対局に戻る</button>
           <button id="titlePrefs" role="menuitem">設定</button>
           <button id="titleQuit" role="menuitem" hidden>終わる</button>
         </div>
@@ -287,6 +296,7 @@
         <div class="foot"><button id="prefsClose">閉じる<span class="kbd">Esc</span></button></div>
       </div>
       <div id="error"></div>
+      <div id="standin" role="status" hidden><span>続けて時間切れになったので、RuleBot が代わりに打っています</span><button id="standinBack">戻る</button></div>
       <span id="round" class="sr"></span>
       <span id="status" class="sr" aria-live="polite"></span>
     </div>

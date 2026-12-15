@@ -52,7 +52,7 @@
 ### 4.1 一覧
 | type | 主なフィールド |
 |---|---|
-| `game_start` | `format_version`（`"0.6"`、フィーバーのルールなら `"0.7"`。§3.1）, `visibility`, `engine{name,version,git}`, `rules`（§4.3）, `seed{game_seed, rng}`, `players[{seat,name}]`, `standin`（任意。作り直した牌譜で代わりの打ち手が打ったときだけ、下の注） |
+| `game_start` | `format_version`（`"0.6"`、フィーバーのルールなら `"0.7"`。§3.1）, `visibility`, `engine{name,version,git}`, `rules`（§4.3）, `seed{game_seed, rng}`, `players[{seat,name}]`, `standins`（任意。人の席を代わりの打ち手が打った所があるときだけ、下の注。古い牌譜では `standin`） |
 | `kyoku_start` | `bakaze`, `kyoku`(1〜), `honba`, `kyotaku`, `oya`, `scores`, `dora_indicator`, `tehais`（席ごと13枚・整列済み）, `wall`（§4.2）, `wall_salt`, `wall_commit` |
 | `tsumo` | `actor`, `pai`, `rinshan`（省略時 false。槓・北抜きの補充） |
 | `dahai` | `actor`, `pai`, `tsumogiri` |
@@ -67,7 +67,27 @@
 | `kyoku_end` | `reason`, `rake`（任意。レーキのあるルールの牌譜にだけ、下の注）, `scores`, `kyotaku`, `honba_next`, `renchan`, `chips`（§4.5） |
 | `game_end` | `scores`（残った供託の精算後）, `ranks`（1始まり）, `settlement`（持ち点 − 返し点 ＋ ウマ ＋ オカ、点）, `tobi`（飛んだ席、bool[人数]。1局戦は `rules.table.tobi_single_kyoku` で記録だけ）, `chips_total`（§4.5） |
 
-- **`game_start.standin`**（任意、2026-12-15 に追加。既存の欄の意味と並びは変えていない。古い牌譜もそのまま読める）：対戦の画面が落ちたときの記録から作り直した全情報版の牌譜（GAME_PROTOCOL §5.5、GAME_UI §9.23）で、記録が途中で終わり、その後を代わりの打ち手が人の席を打ったときだけ書く（最後まで記録の答えで作れたときは書かない）。`{seat: 人の席, from_decision: 代わりに打ち始めた人の判断の番号（GAME_PROTOCOL の update.decision）, after: [kyoku_idx, event_idx]（代わりに打ち始める直前の最後のイベント）, by: 代わりの打ち手（"RuleBot"）}`。この印のある牌譜は、`after` より後が実際には打っていない手なので、学習・分析で本物の対局として使わない。書くのは mj-wasm の `finished_log_with_standin`、検査（`validate_full`・`replay_strict`）は印があっても通る（mj-wasm のテスト `the_standin_mark_goes_only_into_game_start`）
+- **`game_start.standins`**（任意、2026-12-16 に追加。オーナーの承認。版は上げない：既存の欄の意味と並びは変えていない）：人の席を、途中で代わりの打ち手が打った所の一覧。対戦の画面が落ちたときの記録から作り直した牌譜（GAME_PROTOCOL §5.5）と、オンライン対戦で席が切れた・続けて時間切れになった牌譜（§5.6）に書く。1 つもなければ欄ごと書かない
+  ```json
+  "standins": [
+    {"seat": 0, "from_decision": 12, "after": [0, 31], "until": [0, 58], "by": "RuleBot", "reason": "timeouts"},
+    {"seat": 2, "from_decision": 40, "after": [1, 7], "until": null, "by": "RuleBot", "reason": "disconnected"}
+  ]
+  ```
+  | 欄 | 中身 |
+  |---|---|
+  | `seat` | 代わりに打たれた席 |
+  | `from_decision` | 代わりが最初に打った判断の番号（GAME_PROTOCOL の `update.decision`） |
+  | `after` | その判断の直前の最後のイベント `[kyoku_idx, event_idx]` |
+  | `until` | 人がまた判断した最初の判断の、直前の最後のイベント。`null` は、その後に人の判断が 1 つもなかった（戻らなかったか、戻ったが打つ番が来る前に終わった） |
+  | `by` | 代わりの打ち手（`"RuleBot"`） |
+  | `reason` | `disconnected`（切れた）・`timeouts`（続けて時間切れ）・`record_end`（落ちたときの記録がそこで尽きた） |
+  - `seat` の `after` より後・`until` までの判断は、その人の手ではない。学習・分析で本物の対局として使うときは除く
+  - **並びは `after` の順**（同じなら席の順）。同じ席が何回替わっても 1 回ごとに 1 行で、同じ席の行は重ならない（`until` が `null` の行は、その席の最後の行だけ）。代わりが 1 つも打たないうちに人が戻ったときは書かない
+  - **いつ書くか**：全情報版の牌譜は、対局が終わってから 1 度だけ作る（`finished_log`。牌山・塩が入るので、途中では作れない）。`game_start` もその時に作るので、ファイルの 1 行目を後から書き替えることはない。途中で止めた対局の牌譜はない
+  - **席視点版**：対局の途中で送る席視点版の行には入れない（`game_start` は対局の始めに送るので、書けることがまだない。サーバーの送る前の確かめも拒む）。終わった後に全情報版から redact で作る席視点版・公開版には、終局の時点の一覧がそのまま残る（席が替わったことは、卓の全員に知らせてあること）。そのため、対局中に受けた席視点版の `game_start` とは、この欄だけが違いうる
+  - **古い牌譜の `standin`**（2026-12-15 の形：`{seat, from_decision, after, by}` の物 1 つ）は、`standins` の 1 行として読む：`[{…standin, "until": null, "reason": "record_end"}]`（この形を書いたのは、記録の作り直しと、初めに切れた 1 席だけを書いた開発中のオンライン対戦。理由は区別していなかった）。新しい牌譜には書かない。両方ある牌譜はない
+  - 書くのは mj-wasm の `finished_log_with_standins`（形・順・重なりを確かめ、合わなければ断る）、読むのは `web/packages/engine/src/standins.ts` の `standinsOf`。検査（`validate_full`・`replay_strict`）は `game_start` の知らない欄を拒まないので、`crates/mj-log` は変えていない
 - **`hora.limit`**（任意、2026-11-29 に追加。既存の欄の意味と並びは変えていない。古い牌譜もそのまま読める）：エンジンが点数を決めたときの区分をそのまま書く（mj-core の `yaku::base_and_limit`。表示用）
 
   | 値 | 区分 |

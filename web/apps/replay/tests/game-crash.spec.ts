@@ -67,9 +67,9 @@ const rebuild = async (page: Page, record: CrashRecord): Promise<RebuildResult> 
   return page.evaluate((t) => window.__rebuild.run(t), JSON.stringify(record));
 };
 
-/** 対局ごとに変わる塩・コミット・対局の番号を伏せ、代わりの打ち手の印（game_start.standin、最後の欄）を除く */
-const norm = (text: string) => text.replace(/"(wall_salt|wall_commit|game_id)":"[^"]*"/g, '"$1":""').replace(/,"standin":\{[^}]*\}/, "");
-const gameStart = (text: string) => JSON.parse(text.split("\n")[0]!) as { standin?: { seat: number; from_decision: number; after: [number, number]; by: string } };
+/** 対局ごとに変わる塩・コミット・対局の番号を伏せ、代わりの打ち手の印（game_start.standins、最後の欄）を除く */
+const norm = (text: string) => text.replace(/"(wall_salt|wall_commit|game_id)":"[^"]*"/g, '"$1":""').replace(/,"standins":\[\{[^}]*\}\]/, "");
+const gameStart = (text: string) => JSON.parse(text.split("\n")[0]!) as { standins?: { seat: number; from_decision: number; after: [number, number]; until: null; by: string; reason: string }[] };
 /** 牌譜の行のうち、(局, イベント) が at 以前のもの（対局の始めの行を含み、終わりの game_end は除く） */
 const upTo = (text: string, at: [number, number]) =>
   norm(text)
@@ -106,7 +106,7 @@ test("a record of a game played to the end rebuilds the same full log, and it pa
   expect(r.used).toBe(record.replies.length);
   expect(r.log).toBe(log);
   // 最後まで記録の答えで作った牌譜には、代わりの打ち手の印がない
-  expect(gameStart(r.log)).not.toHaveProperty("standin");
+  expect(gameStart(r.log)).not.toHaveProperty("standins");
   console.log(`rebuilt ${log.trim().split("\n").length} lines from ${r.used} replies; ${JSON.stringify(r.check)}`);
   expect(errors).toEqual([]);
 });
@@ -131,8 +131,8 @@ test("a record cut in the middle: up to the crash the log is the same as the gam
   expect(r.standin_from).not.toBeNull();
   const at = r.standin_from!;
   // 牌譜の中の印：代わりに打ち始めた人の判断の番号（記録の 5 つ目の答えを待っていた判断）と所、代わりの打ち手
-  expect(gameStart(r.log).standin).toEqual({ seat: 0, from_decision: record.replies[3]!.d + 1, after: at, by: "RuleBot" });
-  expect(gameStart(full.log)).not.toHaveProperty("standin");
+  expect(gameStart(r.log).standins).toEqual([{ seat: 0, from_decision: record.replies[3]!.d + 1, after: at, until: null, by: "RuleBot", reason: "record_end" }]);
+  expect(gameStart(full.log)).not.toHaveProperty("standins");
   const a = upTo(r.log, at);
   expect(a.length).toBeGreaterThan(10);
   expect(a).toEqual(upTo(full.log, at));

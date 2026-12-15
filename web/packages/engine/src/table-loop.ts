@@ -37,8 +37,8 @@ export type TableReply = HumanReply | (Omit<HumanReply, "action"> & { nuki: "all
 export interface TableIo {
   /** 席 seat の人にだけ送る */
   post(seat: number, m: GameMessage): void;
-  /** 席 seat の答えを 1 つ待つ（選択肢を送る前に呼ぶ） */
-  human(seat: number): Promise<TableReply>;
+  /** 席 seat の、判断 decision（`update.decision`）の答えを 1 つ待つ（選択肢を送る前に呼ぶ。拒んだ後も同じ番号で呼び直す） */
+  human(seat: number, decision: number): Promise<TableReply>;
   /** 時間切れ：待っていた答えを捨てる（この後に届いた行動は拒む） */
   cancelHuman(seat: number): void;
   /** 席 seat の画面がその判断の選択肢を描いた時刻（clock の時刻） */
@@ -115,7 +115,7 @@ export async function runTable(s: TableEngine, seats: number[], opponent: (seat:
       const next = !over && out.some((o) => o.u.events.some((e) => e.type === "kyoku_end")) ? io.nextKyoku() : null;
       const now = clock.now();
       for (const { seat, u } of out)
-        if (u.choices !== null) asked.set(seat, { seat, choices: u.choices, decision: u.decision!, answer: io.human(seat), postedAt: now, capAt: now + u.states.length * MOVE_MS + SHOWN_SLACK_MS });
+        if (u.choices !== null) asked.set(seat, { seat, choices: u.choices, decision: u.decision!, answer: io.human(seat, u.decision!), postedAt: now, capAt: now + u.states.length * MOVE_MS + SHOWN_SLACK_MS });
       for (const { seat, u } of out) io.post(seat, { type: "update", ...u });
       if (over) return;
       if (next) {
@@ -176,7 +176,7 @@ export async function runTable(s: TableEngine, seats: number[], opponent: (seat:
       const now = clock.now();
       const shown = got === null ? "" : "nuki" in got ? "nuki" : got.action;
       const reject = (message: string) => {
-        a.answer = io.human(seat);
+        a.answer = io.human(seat, a.decision);
         io.post(seat, { type: "rejected", action: shown, message });
       };
       if (got !== null && got.decision !== a.decision) {

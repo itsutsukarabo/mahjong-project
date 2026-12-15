@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanName, inviteUrl, onlineNote, roomFromHash, serverUrl } from "./online";
+import { cleanName, inviteUrl, onlineNote, onlineTime, roomFromHash, serverUrl } from "./online";
 
 const at = (url: string) => new URL(url);
 
@@ -28,5 +28,13 @@ describe("the online entrance", () => {
     expect(onlineNote("no_room")).toContain("ありません");
     expect(onlineNote("protocol 11 is not 12: reload the page")).toContain("読み込み直して");
     expect(onlineNote("x")).toContain("x");
+  });
+});
+
+describe("the time limit of an online game", () => {
+  it("is always there: the chosen one, or 3.0 + 20.0 seconds when the setting is none or the rules' own", () => {
+    const own = { enabled: true, per_action: 5, reserve: 10 };
+    expect(onlineTime(own)).toBe(own);
+    for (const t of [undefined, { enabled: false, per_action: 0, reserve: 0 }]) expect(onlineTime(t)).toEqual({ enabled: true, per_action: 3, reserve: 20 });
   });
 });

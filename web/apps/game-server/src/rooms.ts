@@ -5,7 +5,7 @@ import { keyHash, keyMatches, newInviteCode, newSeatKey, normalizeInvite } from 
 
 export type Length = "single" | "hanchan";
 export type SeatSpec = { kind: "human" } | { kind: "ai"; model: string | null };
-/** 持ち時間（秒、0.1 刻み。範囲はエンジンが確かめる）。null はルールのまま */
+/** 持ち時間（秒、0.1 刻み。範囲はエンジンが確かめる。オンラインの対局には必ずある） */
 export interface TimeSetting {
   enabled: boolean;
   per_action: number;
@@ -15,7 +15,7 @@ export interface RoomOptions {
   /** O1 は天鳳三麻だけ（(A) の後にフィーバー：O4） */
   rules: "tenhou-sanma";
   length: Length;
-  time?: TimeSetting | null;
+  time: TimeSetting;
   /** 席の形（絶対席番号の順、3 つ）。人の席は 1 つ以上 */
   seats: SeatSpec[];
   /** 主の名前（主は人の席の最初に座る） */
@@ -38,7 +38,7 @@ export interface Room {
   code: string;
   rules: RoomOptions["rules"];
   length: Length;
-  time: TimeSetting | null;
+  time: TimeSetting;
   seats: Seat[];
   host: number;
   state: "waiting" | "playing" | "over";
@@ -94,7 +94,7 @@ export class Rooms {
     let code = newInviteCode();
     while (this.rooms.has(code)) code = newInviteCode();
     const now = this.clock();
-    const room: Room = { code, rules: opts.rules, length: opts.length, time: opts.time ?? null, seats, host, state: "waiting", createdAt: now, touchedAt: now };
+    const room: Room = { code, rules: opts.rules, length: opts.length, time: opts.time, seats, host, state: "waiting", createdAt: now, touchedAt: now };
     this.rooms.set(code, room);
     const seatKey = this.sit(room, host, name);
     return { ok: true, value: { room, seat: host, seatKey } };
@@ -134,6 +134,11 @@ export class Rooms {
   sweep(): void {
     const now = this.clock();
     for (const [code, r] of this.rooms) if (r.state !== "playing" && now - r.touchedAt >= this.limits.idleMs) this.rooms.delete(code);
+  }
+
+  /** 誰もいない部屋を消すまでの時間を、今から数え直す */
+  touch(room: Room): void {
+    room.touchedAt = this.clock();
   }
 
   /** 部屋を消す（対局の途中で人が全員いなくなった） */

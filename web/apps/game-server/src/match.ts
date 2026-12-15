@@ -2,10 +2,12 @@
 // - 待ち（Pacer）はサーバーが持ち、範囲もサーバーが決める（PACING）。画面から範囲は受けない
 // - 送る前に guard.ts で、その席の席視点版かを確かめる。違えば送らずに対局を止め、全員に「続けられない」とだけ伝える
 // - 種・塩はサーバーの乱数。だれにも送らない（終わった後の全情報版の牌譜にだけ入る）
-// - 切れた席は代わりの打ち手（RuleBot）が最後まで打つ（戻るのは O2）。人が全員いなくなったら止める
+// - 切れた席・続けて 3 回時間切れの席は、代わりの打ち手（RuleBot）が打つ。人が戻ったら、次の判断から返す。打った所は牌譜の standins に書く
+// - 人が全員切れたら、代わりの打ち手で少しだけ続け、だれも戻らなければ止める
 import { randomBytes } from "node:crypto";
 import type { GameMessage, GameUpdate, HumanReply } from "@mj/engine/game-protocol";
 import { type Clock, DEFAULT_PACING, Pacer, type Pacing, realClock } from "@mj/engine/pacing";
+import type { Standin, StandinReason } from "@mj/engine/standins";
 import { runTable, type TableEngine, type TableReply } from "@mj/engine/table-loop";
 import { tableSession } from "./engine.ts";
 import { checkUpdate, LeakError } from "./guard.ts";
@@ -14,12 +16,18 @@ import type { Room } from "./rooms.ts";
 /** 局の間、全員が「次の局へ」を押すのを待つ上限 */
 export const NEXT_KYOKU_MAX_MS = 30_000;
 
+/** 続けて何回時間切れになったら代わりの打ち手にするか（オーナーの決定 2026-12-16） */
+export const TIMEOUTS_TO_STANDIN = 3;
+/** 人が全員切れてから、対局を止めるまで */
+export const ALL_GONE_MS = 60_000;
+
 export interface MatchOptions {
   engineGit: string;
   /** 待ちの範囲（既定は 1 人の対局と同じ。テストだけが替える） */
   pacing?: Pacing;
   clock?: Clock;
   nextKyokuMaxMs?: number;
+  allGoneMs?: number;
   /** 内側の例外の記録（牌・鍵は入れない） */
   log?: (line: string) => void;
   /** テスト用：種を決める・エンジンを包む（送る前の確かめが止めることを見る） */
@@ -38,7 +46,18 @@ export class Match {
   private readonly seats: number[];
   private readonly clock: Clock;
   private readonly waiting = new Map<number, Waiting>();
+  /** 受け口のない席 */
   private readonly gone = new Set<number>();
+  /** 代わりの打ち手が打つ席と、そのわけ */
+  private readonly away = new Map<number, StandinReason>();
+  /** 時間切れで代わりになったことを、まだほかの人に知らせていない席（その席の次のツモか局の終わりまで） */
+  private readonly untold = new Set<number>();
+  /** 続けて時間切れになった数 */
+  private readonly late = new Map<number, number>();
+  /** 席に送った最後の予備の残り */
+  private readonly reserve = new Map<number, number>();
+  /** 全員が切れた回（待っている間に戻ったら、前の待ちを無効にする） */
+  private emptied = 0;
   private readonly cursor = new Map<number, number>();
   /** 席に送った最後の判断の番号 */
   private readonly asked = new Map<number, number>();
@@ -46,16 +65,19 @@ export class Match {
   private readonly shownWait = new Map<string, (t: number) => void>();
   private nextDone: (() => void) | null = null;
   private readonly nextSeats = new Set<number>();
-  private standin: { seat: number; from_decision: number; after: unknown; by: string } | null = null;
+  private readonly standins: Standin[] = [];
   private stopped = false;
   private fullLog: string | null = null;
   private readonly room: Room;
   private readonly post: (seat: number, m: GameMessage) => void;
+  private readonly tell: (seat?: number) => void;
   private readonly opts: MatchOptions;
 
-  constructor(room: Room, post: (seat: number, m: GameMessage) => void, opts: MatchOptions) {
+  /** tell：席の一覧（代わりの打ち手か）が変わった。seat があれば、その席の人にだけ送る */
+  constructor(room: Room, post: (seat: number, m: GameMessage) => void, tell: (seat?: number) => void, opts: MatchOptions) {
     this.room = room;
     this.post = post;
+    this.tell = tell;
     this.opts = opts;
     this.clock = opts.clock ?? realClock;
     this.seats = room.seats.flatMap((s, i) => (s.kind === "human" ? [i] : []));
@@ -78,6 +100,11 @@ export class Match {
     return this.fullLog !== null;
   }
 
+  /** 席 seat を代わりの打ち手が打っているか（viewer に見せてよい範囲で） */
+  standingIn(seat: number, viewer: number): boolean {
+    return this.away.has(seat) && (seat === viewer || !this.untold.has(seat));
+  }
+
   /** 対局を最後まで進める */
   async run(): Promise<void> {
     const s = this.session;
@@ -86,12 +113,15 @@ export class Match {
     try {
       await runTable(engine, this.seats, () => ({ name: "RuleBot", choose: async (i) => s.rulebot(i.seat) }), pacer, {
         post: (seat, m) => this.send(seat, m),
-        human: (seat) =>
+        human: (seat, decision) =>
           new Promise((resolve) => {
-            if (this.gone.has(seat)) {
-              this.markStandin(seat);
+            if (this.away.has(seat)) {
+              this.standinPlays(seat, decision);
               resolve({ standin: true });
-            } else this.waiting.set(seat, { resolve });
+            } else {
+              this.personPlays(seat);
+              this.waiting.set(seat, { resolve });
+            }
           }),
         cancelHuman: (seat) => void this.waiting.delete(seat),
         shown: (seat, d) =>
@@ -104,16 +134,16 @@ export class Match {
         alive: () => !this.stopped,
       }, this.clock);
       if (!this.stopped) {
-        this.fullLog = this.standin ? s.finished_log_with_standin(JSON.stringify(this.standin)) : s.finished_log();
-        this.room.state = "over";
+        const rows = [...this.standins].sort((x, y) => x.after[0] - y.after[0] || x.after[1] - y.after[1] || x.seat - y.seat);
+        this.fullLog = rows.length ? s.finished_log_with_standins(JSON.stringify(rows)) : s.finished_log();
       }
     } catch (e) {
       this.stopped = true;
-      this.room.state = "over";
       this.opts.log?.(`match stopped: ${e instanceof LeakError ? "LEAK " : ""}${e instanceof Error ? e.message : String(e)}`);
       // 理由は送らない（中身から、ほかの席のことが分かるかもしれない）
       for (const seat of this.seats) if (!this.gone.has(seat)) this.post(seat, { type: "error", message: "the game cannot go on", fatal: true, cause: "game" });
     } finally {
+      this.room.state = "over";
       s.free();
     }
   }
@@ -128,13 +158,25 @@ export class Match {
       this.cursor.set(seat, at + u.events.length);
       if (m.decision !== null) this.asked.set(seat, m.decision);
     } else if (m.type !== "clock" && m.type !== "rejected") throw new LeakError(`${m.type} is not sent during a game`);
+    // 時間切れで替わったことは、この席のツモ・局の終わりの行と一緒に知らせる（その場で知らせると、鳴けた・和了れたことが分かる）
+    if (m.type === "update") for (const x of this.untold) if (m.events.some((e) => e.type === "kyoku_end" || (e.type === "tsumo" && e.actor === x))) (this.untold.delete(x), this.tell());
     if (!this.gone.has(seat)) this.post(seat, m);
+    if (m.type !== "clock") return;
+    this.reserve.set(seat, m.reserve);
+    if (!m.timed_out || this.away.has(seat)) return;
+    const n = (this.late.get(seat) ?? 0) + 1;
+    this.late.set(seat, n);
+    if (n < TIMEOUTS_TO_STANDIN) return;
+    this.away.set(seat, "timeouts");
+    this.untold.add(seat);
+    this.tell(seat);
   }
 
   private reply(seat: number, r: (at: number) => TableReply, what: string): void {
     const w = this.waiting.get(seat);
     if (!w) return this.post(seat, { type: "rejected", action: what, message: "no decision is waiting for you" });
     this.waiting.delete(seat);
+    this.late.set(seat, 0);
     w.resolve(r(this.clock.now()));
   }
 
@@ -179,26 +221,72 @@ export class Match {
     if (this.seats.every((x) => this.gone.has(x) || this.nextSeats.has(x))) this.nextDone?.();
   }
 
-  private markStandin(seat: number): void {
-    this.standin ??= { seat, from_decision: this.asked.get(seat) ?? 0, after: JSON.parse(this.session.position()), by: "RuleBot" };
+  private position(): [number, number] {
+    return (JSON.parse(this.session.position()) as [number, number] | null) ?? [0, 0];
   }
 
-  /** 席の受け口が切れた：この後は代わりの打ち手。人が全員いなくなったら止める */
+  /** 席 seat の、代わりの打ち手が打っている最中の行 */
+  private openRow(seat: number): Standin | undefined {
+    return this.standins.find((r) => r.seat === seat && r.until === null);
+  }
+
+  private standinPlays(seat: number, decision: number): void {
+    if (!this.openRow(seat)) this.standins.push({ seat, from_decision: decision, after: this.position(), until: null, by: "RuleBot", reason: this.away.get(seat)! });
+  }
+
+  private personPlays(seat: number): void {
+    const r = this.openRow(seat);
+    if (r) r.until = this.position();
+  }
+
+  /** 席の受け口が切れた：今の判断から代わりの打ち手。人が全員切れたら、少し待って止める */
   leave(seat: number): void {
-    if (this.over || this.gone.has(seat)) return;
+    if (this.over || this.stopped || this.gone.has(seat)) return;
     this.gone.add(seat);
-    if (this.gone.size === this.seats.length) this.stopped = true;
+    if (!this.away.has(seat)) this.away.set(seat, "disconnected");
+    this.untold.delete(seat);
     const w = this.waiting.get(seat);
     if (w) {
       this.waiting.delete(seat);
-      if (!this.stopped) this.markStandin(seat);
+      this.standinPlays(seat, this.asked.get(seat)!);
       w.resolve({ standin: true });
     }
-    if (this.stopped) {
-      for (const x of this.waiting.values()) x.resolve({ standin: true });
-      this.waiting.clear();
-    }
     this.checkNext();
+    if (this.gone.size < this.seats.length) return;
+    const n = ++this.emptied;
+    void this.clock.sleep(this.opts.allGoneMs ?? ALL_GONE_MS).then(() => {
+      if (n !== this.emptied || this.over) return;
+      this.stopped = true;
+      this.nextDone?.();
+    });
+  }
+
+  /** つながったまま代わりになった人が戻る：次の判断から。代わりの打ち手が打っていなければ false */
+  back(seat: number): boolean {
+    if (!this.away.delete(seat)) return false;
+    this.late.set(seat, 0);
+    this.untold.delete(seat);
+    this.tell();
+    return true;
+  }
+
+  /**
+   * 新しい受け口で戻った：これまでにこの席に送った所までの行と、時計を送り直す。送る前の確かめは対局の途中と同じ。
+   * 選択肢は、この席の答えを待っているとき（まだ生きている受け口から替えたとき）だけ。代わりの打ち手が引き受けた判断は返さない
+   */
+  resume(seat: number): void {
+    this.emptied++;
+    this.gone.delete(seat);
+    this.away.delete(seat);
+    this.late.set(seat, 0);
+    const to = this.cursor.get(seat) ?? 0;
+    if (to === 0) return;
+    const u = JSON.parse(this.session.update(seat, 0, to)) as GameUpdate;
+    if (!this.waiting.has(seat)) [u.choices, u.decision, u.nuki_all, u.nuki_stopped] = [null, null, 0, false];
+    checkUpdate(seat, u, u.choices, 0);
+    this.post(seat, { type: "update", ...u });
+    const reserve = this.reserve.get(seat);
+    if (reserve !== undefined) this.post(seat, { type: "clock", decision: null, move: null, reserve, timed_out: false });
   }
 
   /** 全情報版の牌譜。終わってからだけ */

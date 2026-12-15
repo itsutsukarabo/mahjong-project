@@ -5,6 +5,7 @@
 import type { CrashRecord, CrashReply, GameUpdate, RebuildResult } from "./game-protocol";
 import { asHuman, chooseAll, type Engine } from "./game-loop";
 import type { Opponent } from "./opponent";
+import type { Standin } from "./standins";
 
 /** 作り直しに使うエンジンの口（mj-wasm の GameSession） */
 export interface RebuildEngine extends Pick<Engine, "update" | "opponents" | "observation" | "sample_unit" | "act" | "nuki_next" | "timeout_action" | "position"> {
@@ -13,11 +14,11 @@ export interface RebuildEngine extends Pick<Engine, "update" | "opponents" | "ob
   nuki_tiles(tiles: string): string;
   is_over(): boolean;
   finished_log(): string;
-  /** game_start に代わりの打ち手の印 standin を足した牌譜（mj-wasm の finished_log_with_standin） */
-  finished_log_with_standin(standin: string): string;
+  /** game_start に代わりの打ち手の印 standins を足した牌譜（mj-wasm の finished_log_with_standins） */
+  finished_log_with_standins(standins: string): string;
 }
 
-/** 代わりの打ち手の名前（牌譜の game_start.standin.by） */
+/** 代わりの打ち手の名前（牌譜の game_start.standins の by） */
 export const STANDIN = "RuleBot";
 
 const STEP_LIMIT = 20_000;
@@ -91,7 +92,7 @@ export async function rebuild(record: CrashRecord, s: RebuildEngine, opponent: (
     s.act(JSON.stringify([...bots, [human, asHuman(s.rulebot(human), choices)]]));
   }
   // 代わりの打ち手が打った牌譜には、game_start に印を入れる（学習・分析で本物の対局と混ざらないため。LOG_FORMAT §4.1 の注）
-  const log = standin ? s.finished_log_with_standin(JSON.stringify({ seat: human, from_decision: standinDecision, after: standin, by: STANDIN })) : s.finished_log();
+  const log = standin ? s.finished_log_with_standins(JSON.stringify([{ seat: human, from_decision: standinDecision!, after: standin, until: null, by: STANDIN, reason: "record_end" }] satisfies Standin[])) : s.finished_log();
   let mismatch: number | null = null;
   for (let i = 0; i < record.lines.length; i++) {
     if (i >= seat.length || JSON.stringify(seat[i]) !== JSON.stringify(record.lines[i])) {

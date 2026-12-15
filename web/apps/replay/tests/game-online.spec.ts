@@ -207,7 +207,7 @@ test("3 people: one leaves in the middle; the others are told and play to the en
   const stay = all.filter((s) => s !== quit);
   const name = ["A", "B", "C"][all.indexOf(quit)]!;
   await quit.page.locator("#exit").click();
-  await expect(quit.page.locator("#leaveNote")).toContainText("RuleBot が最後まで");
+  await expect(quit.page.locator("#leaveNote")).toContainText("RuleBot が打ちます");
   await quit.page.locator("#leaveOk").click();
   await expect(quit.page.locator("#title")).toBeVisible();
   for (const s of stay) await expect(s.page.locator("#error")).toContainText(`${name} さんの回線が切れました`);
@@ -215,6 +215,66 @@ test("3 people: one leaves in the middle; the others are told and play to the en
   expect(lines(stay[0]!).length).toBe(lines(stay[1]!).length);
   checkFrames(all);
   await Promise.all(all.map((s) => s.ctx.close()));
+});
+
+test("a lost line comes back by itself with the same lines; after a reload the title leads back to the seat", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const a = await host(browser, "A", { length: "hanchan" });
+  const b = await guest(browser, a.url, "B");
+  await a.page.locator("#lobbyStart").click();
+  await Promise.all([a, b].map(started));
+  const go = playOn(a);
+  // B の受け口だけを切る（サーバーの側から見れば、線が切れたのと同じ）
+  await b.page.evaluate(() => window.__game.dropLine());
+  await expect(b.page.locator("#relink")).toBeVisible();
+  await expect(b.page.locator("#relink")).toBeHidden({ timeout: 10_000 });
+  const kinds = parse(b).map((m) => m.type);
+  const back = kinds.indexOf("resumed");
+  expect(back).toBeGreaterThan(0);
+  const again = parse(b)[back + 1]!;
+  expect([again.type, again.from, again.choices]).toEqual(["update", 0, null]);
+  const before = parse(b).slice(0, back).flatMap((m) => (m.type === "update" ? (m.events as object[]) : []));
+  expect((again.events as object[]).slice(0, before.length)).toEqual(before);
+  await expect(a.page.locator("#crash")).toBeHidden();
+  // 読み直しても、このタブなら戻れる
+  await b.page.reload();
+  await b.page.evaluate(() => window.__game.ready);
+  await expect(b.page.locator("#title")).toBeVisible();
+  await b.page.locator("#titleResume").click();
+  await started(b);
+  await Promise.all([go, playOn(b)]);
+  const tell = parse(a).flatMap((m) => (m.type === "seats" ? [(m.seats as { seat: number; standin: boolean }[]).find((x) => x.seat === mine(b).seat)!.standin] : []));
+  expect(tell).toContain(true);
+  expect(tell.at(-1)).toBe(false);
+  expect(await b.page.evaluate(() => window.__game.lines().length)).toBe(await a.page.evaluate(() => window.__game.lines().length));
+  // 終わったら券は消える
+  expect(await b.page.evaluate(() => sessionStorage.getItem("game.ticket"))).toBeNull();
+  expect([...a.errors, ...b.errors]).toEqual([]);
+  await Promise.all([a, b].map((s) => s.ctx.close()));
+});
+
+test("three timeouts in a row: the person sees that RuleBot plays and takes the seat back; the others are told in words", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const a = await openPage(browser, `/game.html?port=${port}&anim=0&time=0.3,0`);
+  await a.page.locator("#titleOnline").click();
+  await a.page.locator("#onName").fill("A");
+  await a.page.locator("#onLength").selectOption("hanchan");
+  await expect(a.page.locator("#onTime")).toContainText("1 手 0.3 秒");
+  await a.page.locator("#onCreate").click();
+  await expect(a.page.locator("#lobby")).toBeVisible();
+  const b = await guest(browser, await a.page.locator("#lobbyUrl").inputValue(), "B");
+  await a.page.locator("#lobbyStart").click();
+  await Promise.all([a, b].map(started));
+  const go = playOn(a).catch(() => 0);
+  await expect(b.page.locator("#standin")).toBeVisible({ timeout: 30_000 });
+  await expect(a.page.locator("#error")).toContainText("B さんの代わりに RuleBot が打ちます", { timeout: 30_000 });
+  await b.page.screenshot({ path: test.info().outputPath("standin.png") });
+  await b.page.locator("#standinBack").click();
+  await expect(b.page.locator("#standin")).toBeHidden();
+  await expect(a.page.locator("#error")).toContainText("B さんが戻りました");
+  expect([...a.errors, ...b.errors]).toEqual([]);
+  await Promise.all([a, b].map((s) => s.ctx.close()));
+  await go;
 });
 
 test("a wrong invite, a full room and a lost server are told in words; the entrance is not shown without a server", async ({ browser }) => {

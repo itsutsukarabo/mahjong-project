@@ -26,7 +26,7 @@ export function soundRow(s: { state: string; voice: string } | null, on: boolean
 export function crashText(cause: ErrorCause | "connection", model?: string): { head: string; what: string } {
   switch (cause) {
     case "connection":
-      return { head: "サーバーから切れました", what: "オンラインの対局に戻ることは、まだできません。あなたの席は RuleBot が最後まで打ちます。" };
+      return { head: "サーバーから切れました", what: "つなぎ直せませんでした。あなたの席は RuleBot が打ちます。つながるようになったら、このタブのタイトルの「さっきの対局に戻る」で戻れます。" };
     case "wasm":
       return { head: "読み込めませんでした", what: "対局の仕組み（エンジンの WASM）を読み込めませんでした。対局はできません。" };
     case "model":

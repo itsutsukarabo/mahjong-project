@@ -7,6 +7,7 @@ import { Budget } from "../src/messages.ts";
 import { Rooms } from "../src/rooms.ts";
 
 const SEATS = [{ kind: "human" }, { kind: "human" }, { kind: "ai", model: null }];
+const TIME = { enabled: true, per_action: 10, reserve: 20 };
 function setup(opts: { hostPassword?: string; maxRejects?: number; budget?: () => Budget } = {}) {
   const hub = new Hub(new Rooms(() => 0), { hostPassword: opts.hostPassword ?? "", screen: "test", match: { engineGit: "test" }, ...opts });
   const open = () => {
@@ -24,7 +25,7 @@ function setup(opts: { hostPassword?: string; maxRejects?: number; budget?: () =
 }
 function room(s = setup()) {
   const host = s.open();
-  host.say({ type: "create", length: "single", seats: SEATS, name: "主" });
+  host.say({ type: "create", length: "single", seats: SEATS, name: "主", time: TIME });
   const created = host.got.find((m) => m.type === "created") as Extract<ServerMessage, { type: "created" }>;
   const friend = s.open();
   friend.say({ type: "join", room: created.room, name: "友人" });
@@ -57,9 +58,9 @@ describe("hub", () => {
     expect(seats).toEqual({
       type: "seats",
       seats: [
-        { seat: 0, kind: "human", name: "主", connected: true },
-        { seat: 1, kind: "human", name: "友人", connected: true },
-        { seat: 2, kind: "ai", name: null, connected: true },
+        { seat: 0, kind: "human", name: "主", connected: true, standin: false },
+        { seat: 1, kind: "human", name: "友人", connected: true, standin: false },
+        { seat: 2, kind: "ai", name: null, connected: true, standin: false },
       ],
     });
     // 主の受け口が受けたものに友人の鍵がなく、友人の受け口が受けたものに主の鍵がない
@@ -81,7 +82,7 @@ describe("hub", () => {
     const { host, friend, created, open } = room();
     host.say({ type: "join", room: created.room, name: "again" });
     expect(host.last()).toEqual({ type: "rejected", message: "already in a room" });
-    friend.say({ type: "create", length: "single", seats: SEATS, name: "b" });
+    friend.say({ type: "create", length: "single", seats: SEATS, name: "b", time: TIME });
     expect(friend.last()).toEqual({ type: "rejected", message: "already in a room" });
     const third = open();
     third.say({ type: "join", room: created.room, name: "三人目" });
@@ -93,7 +94,7 @@ describe("hub", () => {
     expect(host.last()).toMatchObject({ type: "seats", seats: [{ connected: true }, { name: null, connected: false }, {}] });
     const again = open();
     again.say({ type: "join", room: created.room, name: "友人" });
-    expect(again.last()).toMatchObject({ type: "seats", seats: [{}, { name: "友人", connected: true }, {}] });
+    expect(again.last()).toMatchObject({ type: "seats", seats: [{}, { name: "友人", connected: true, standin: false }, {}] });
     again.say({ type: "next_kyoku", seat_key: joined.seat_key });
     expect(again.last()).toEqual({ type: "rejected", message: "not your seat" });
     host.c.gone();
@@ -106,11 +107,11 @@ describe("hub", () => {
   it("needs the host password to create a room when one is set (compared by sha256, same time)", () => {
     const s = setup({ hostPassword: "p".repeat(20) });
     const a = s.open();
-    a.say({ type: "create", length: "single", seats: SEATS, name: "主" });
+    a.say({ type: "create", length: "single", seats: SEATS, name: "主", time: TIME });
     expect(a.last()).toEqual({ type: "rejected", message: "wrong password" });
-    a.say({ type: "create", length: "single", seats: SEATS, name: "主", password: "p".repeat(19) });
+    a.say({ type: "create", length: "single", seats: SEATS, name: "主", time: TIME, password: "p".repeat(19) });
     expect(a.last()).toEqual({ type: "rejected", message: "wrong password" });
-    a.say({ type: "create", length: "single", seats: SEATS, name: "主", password: "p".repeat(20) });
+    a.say({ type: "create", length: "single", seats: SEATS, name: "主", time: TIME, password: "p".repeat(20) });
     expect(a.last()?.type).toBe("seats");
   });
   it("closes a connection that keeps sending refused messages, or sends too many", () => {

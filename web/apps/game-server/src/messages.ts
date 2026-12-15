@@ -16,7 +16,7 @@ interface Times {
 
 export type ClientMessage =
   | { type: "hello"; protocol: number; screen: string }
-  | { type: "create"; length: Length; seats: SeatSpec[]; name: string; password?: string; time?: TimeSetting | null }
+  | { type: "create"; length: Length; seats: SeatSpec[]; name: string; password?: string; time: TimeSetting }
   | { type: "join"; room: string; name: string }
   | { type: "resume"; room: string; seat_key: string }
   /** 主が始める（人の席が全部埋まってから） */
@@ -26,7 +26,9 @@ export type ClientMessage =
   | { type: "shown"; seat_key: string; decision: number }
   /** 全情報版の牌譜（終わってからだけ） */
   | { type: "log"; seat_key: string }
-  | { type: "next_kyoku"; seat_key: string };
+  | { type: "next_kyoku"; seat_key: string }
+  /** 続けて時間切れで代わりの打ち手になった席を、次の判断から自分に戻す */
+  | { type: "back"; seat_key: string };
 
 export type Parsed = { ok: true; msg: ClientMessage } | { ok: false; error: string };
 
@@ -41,7 +43,7 @@ const int = (v: unknown) => typeof v === "number" && Number.isSafeInteger(v) && 
  */
 const FIELDS: Record<ClientMessage["type"], { need: string[]; may?: string[] }> = {
   hello: { need: ["protocol", "screen"] },
-  create: { need: ["length", "seats", "name"], may: ["password", "time"] },
+  create: { need: ["length", "seats", "name", "time"], may: ["password"] },
   join: { need: ["room", "name"] },
   resume: { need: ["room", "seat_key"] },
   start: { need: ["seat_key"] },
@@ -50,6 +52,7 @@ const FIELDS: Record<ClientMessage["type"], { need: string[]; may?: string[] }> 
   shown: { need: ["seat_key", "decision"] },
   log: { need: ["seat_key"] },
   next_kyoku: { need: ["seat_key"] },
+  back: { need: ["seat_key"] },
 };
 
 export function parseClient(raw: string | Buffer): Parsed {
@@ -83,9 +86,10 @@ export function parseClient(raw: string | Buffer): Parsed {
       }
       if (!str(v.name, 64)) return bad("name");
       if (v.password !== undefined && !str(v.password, 256)) return bad("password");
-      if (v.time !== undefined && v.time !== null) {
+      {
+        // 持ち時間は必ずある（オーナーの決定 2026-12-16：1 人が考え続けて、ほかの人を待たせないため）
         const t = v.time;
-        if (!isObj(t) || Object.keys(t).sort().join() !== "enabled,per_action,reserve" || typeof t.enabled !== "boolean" || !ms(t.per_action) || !ms(t.reserve)) return bad("time");
+        if (!isObj(t) || Object.keys(t).sort().join() !== "enabled,per_action,reserve" || t.enabled !== true || !ms(t.per_action) || !ms(t.reserve)) return bad("time");
       }
       break;
     case "join":
@@ -112,6 +116,7 @@ export function parseClient(raw: string | Buffer): Parsed {
     case "start":
     case "log":
     case "next_kyoku":
+    case "back":
       if (!str(v.seat_key, 64)) return bad("seat_key");
       break;
   }

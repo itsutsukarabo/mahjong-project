@@ -4,9 +4,10 @@ import { cleanName, Rooms, type SeatSpec } from "../src/rooms.ts";
 
 const H: SeatSpec = { kind: "human" };
 const AI: SeatSpec = { kind: "ai", model: null };
+const TIME = { enabled: true, per_action: 10, reserve: 20 };
 const make = (seats: SeatSpec[] = [H, H, AI], clock = () => 0, limits = { maxRooms: 50, idleMs: 60_000 }) => {
   const rooms = new Rooms(clock, limits);
-  const r = rooms.create({ rules: "tenhou-sanma", length: "single", seats, name: "主" });
+  const r = rooms.create({ rules: "tenhou-sanma", length: "single", time: TIME, seats, name: "主" });
   if (!r.ok) throw new Error(r.reason);
   return { rooms, ...r.value };
 };
@@ -47,9 +48,9 @@ describe("rooms", () => {
     room.state = "playing";
     expect(rooms.join(room.code, "a")).toEqual({ ok: false, reason: "started" });
     const r = new Rooms();
-    expect(r.create({ rules: "tenhou-sanma", length: "single", seats: [AI, AI, AI], name: "a" })).toEqual({ ok: false, reason: "bad_seats" });
-    expect(r.create({ rules: "tenhou-sanma", length: "single", seats: [H, H], name: "a" })).toEqual({ ok: false, reason: "bad_seats" });
-    expect(r.create({ rules: "tenhou-sanma", length: "single", seats: [H, H, { kind: "bot" } as unknown as SeatSpec], name: "a" })).toEqual({ ok: false, reason: "bad_seats" });
+    expect(r.create({ rules: "tenhou-sanma", length: "single", time: TIME, seats: [AI, AI, AI], name: "a" })).toEqual({ ok: false, reason: "bad_seats" });
+    expect(r.create({ rules: "tenhou-sanma", length: "single", time: TIME, seats: [H, H], name: "a" })).toEqual({ ok: false, reason: "bad_seats" });
+    expect(r.create({ rules: "tenhou-sanma", length: "single", time: TIME, seats: [H, H, { kind: "bot" } as unknown as SeatSpec], name: "a" })).toEqual({ ok: false, reason: "bad_seats" });
   });
   it("forgets rooms nobody touched for the idle time, and caps the number of rooms", () => {
     let now = 0;
@@ -59,7 +60,7 @@ describe("rooms", () => {
     now = 59_999 + 60_000;
     expect(rooms.join(room.code, "三人目")).toEqual({ ok: false, reason: "no_room" });
     expect(rooms.size).toBe(0);
-    const opts = { rules: "tenhou-sanma" as const, length: "single" as const, seats: [H, H, AI], name: "a" };
+    const opts = { rules: "tenhou-sanma" as const, length: "single" as const, time: TIME, seats: [H, H, AI], name: "a" };
     expect(rooms.create(opts).ok).toBe(true);
     expect(rooms.create(opts).ok).toBe(true);
     expect(rooms.create(opts)).toEqual({ ok: false, reason: "too_many_rooms" });

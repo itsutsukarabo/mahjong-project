@@ -90,7 +90,7 @@ export class Connection {
         if (pw && !(typeof m.password === "string" && timingSafeEqual(sha(m.password), sha(pw)))) return this.reject("wrong password");
         // 学習したモデルはまだサーバーで動かせない。黙って RuleBot にせず、断る
         if (m.seats.some((s) => s.kind === "ai" && s.model != null)) return this.reject("models are not ready on the server yet");
-        const r = rooms.create({ rules: "tenhou-sanma", length: m.length, seats: m.seats, name: m.name, time: m.time ?? null });
+        const r = rooms.create({ rules: "tenhou-sanma", length: m.length, seats: m.seats, name: m.name, time: m.time });
         if (!r.ok) return this.reject(r.reason);
         this.bind(r.value.room, r.value.seat, r.value.seatKey);
         this.send({ type: "created", room: r.value.room.code, seat: r.value.seat, seat_key: r.value.seatKey });
@@ -107,8 +107,19 @@ export class Connection {
         return;
       }
       case "resume":
-        // 席の鍵で戻る（S2）は O2
-        return this.reject("resume is not ready yet (O2)");
+      {
+        if (this.room) return this.reject("already in a room");
+        const r = rooms.seatOf(m.room, m.seat_key);
+        const match = r && this.hub.match(r.room);
+        // 部屋がない・鍵が違う・止まった対局は、言い分けない
+        if (!r || !match || (r.room.state === "over" && !match.over)) return this.reject("no_seat");
+        this.hub.replace(r.room, r.seat);
+        this.bind(r.room, r.seat, m.seat_key);
+        this.send({ type: "resumed", room: r.room.code, seat: r.seat, length: r.room.length, time: r.room.time, over: match.over });
+        if (!match.over) match.resume(r.seat);
+        this.hub.broadcastSeats(r.room);
+        return;
+      }
       default: {
         if (!this.room || !this.seatKeyHash || !keyMatches(m.seat_key, this.seatKeyHash)) return this.reject("not your seat");
         if (m.type === "start") {
@@ -126,6 +137,8 @@ export class Connection {
             return match.shown(this.seat, m.decision);
           case "next_kyoku":
             return match.next(this.seat);
+          case "back":
+            return match.back(this.seat) ? undefined : this.reject("you are already playing");
           case "log": {
             const text = match.log();
             return text === null ? this.reject("the full log is given only after the game ends") : this.send({ type: "log", text });
@@ -157,7 +170,7 @@ export class Connection {
     this.hub.detach(this);
   }
 
-  /** サーバーの側の都合で終わらせる（部屋がなくなった） */
+  /** サーバーの側の都合で終わらせる（部屋がなくなった・同じ席の新しい受け口に替わった） */
   dismiss(why: string): void {
     this.room = null;
     this.send({ type: "error", message: why, fatal: true });
@@ -172,7 +185,8 @@ export class Connection {
 
 export class Hub {
   private bySeat = new Map<Room, Set<Connection>>();
-  private matches = new Map<Room, Match>();
+  /** 部屋が消えれば一緒に消える */
+  private matches = new WeakMap<Room, Match>();
   readonly rooms: Rooms;
   readonly opts: HubOptions;
   constructor(rooms: Rooms, opts: HubOptions) {
@@ -198,8 +212,9 @@ export class Hub {
     this.matches.get(c.room)?.leave(c.seat);
     if (!set?.size) {
       this.bySeat.delete(c.room);
-      this.matches.delete(c.room);
-      if (c.room.state !== "waiting") this.rooms.remove(c.room);
+      // 終わった部屋は、決めた時間まで残す（戻った人が牌譜を取れる）。止まった対局の部屋は要らない
+      if (c.room.state === "over" && !this.matches.get(c.room)?.over) this.rooms.remove(c.room);
+      else this.rooms.touch(c.room);
     }
     // 対局の前に出た：席を空ける（読み直した人が入り直せる）。主が出たら部屋を閉じる（始める人がいない）
     if (c.room.state === "waiting") {
@@ -214,6 +229,12 @@ export class Hub {
     const s = c.room.seats[c.seat];
     if (s?.kind === "human" && ![...(set ?? [])].some((o) => o.seat === c.seat)) s.connected = false;
     this.broadcastSeats(c.room);
+  }
+
+  /** 同じ席の前の受け口を、席を空けずに閉じる（新しい受け口に替える） */
+  replace(room: Room, seat: number): void {
+    const set = this.bySeat.get(room);
+    for (const x of [...(set ?? [])]) if (x.seat === seat) (set!.delete(x), x.dismiss("this seat was opened on another screen"));
   }
 
   match(room: Room): Match | undefined {
@@ -235,6 +256,7 @@ export class Hub {
         (seat, m) => {
           for (const x of this.bySeat.get(room) ?? []) if (x.seat === seat) x.send(m as ServerMessage);
         },
+        (seat) => this.broadcastSeats(room, seat),
         this.opts.match,
       );
     } catch (e) {
@@ -246,7 +268,10 @@ export class Hub {
     this.matches.set(room, match);
     for (const x of this.bySeat.get(room) ?? []) x.send({ type: "started", seat: x.seat, length: room.length, time: room.time });
     this.broadcastSeats(room);
-    void match.run();
+    void match.run().then(() => {
+      this.rooms.touch(room);
+      if (!match.over && !this.bySeat.get(room)?.size) this.rooms.remove(room);
+    });
     return null;
   }
 
@@ -257,9 +282,10 @@ export class Hub {
     for (const c of this.bySeat.get(room) ?? []) c.seat = order.indexOf(c.seat);
   }
 
-  /** 部屋の全員に席の一覧（名前・人か AI か・つながっているか） */
-  broadcastSeats(room: Room): void {
+  /** 部屋の全員（only があればその席だけ）に席の一覧（名前・人か AI か・つながっているか・代わりの打ち手か） */
+  broadcastSeats(room: Room, only?: number): void {
     const seats = this.rooms.publicSeats(room);
-    for (const c of this.bySeat.get(room) ?? []) c.send({ type: "seats", seats });
+    const match = this.matches.get(room);
+    for (const c of this.bySeat.get(room) ?? []) if (only === undefined || c.seat === only) c.send({ type: "seats", seats: seats.map((s) => ({ ...s, standin: match?.standingIn(s.seat, c.seat) ?? false })) });
   }
 }

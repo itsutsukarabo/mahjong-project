@@ -3,6 +3,7 @@ import type { GameMessage, GameUpdate } from "@mj/engine/game-protocol";
 import { DEFAULT_PACING, NO_PACING, type Pacing } from "@mj/engine/pacing";
 import type { TableEngine } from "@mj/engine/table-loop";
 import { ONLINE_PROTOCOL } from "@mj/engine/online";
+import { check_full_log } from "@mj/engine/wasm";
 import { describe, expect, it } from "vitest";
 import { checkUpdate, LeakError } from "../src/guard.ts";
 import { drawLots, Hub, type ServerMessage } from "../src/hub.ts";
@@ -15,6 +16,14 @@ type Kind<T extends ServerMessage["type"]> = Extract<ServerMessage, { type: T }>
 const H: SeatSpec = { kind: "human" };
 const AI: SeatSpec = { kind: "ai", model: null };
 
+/** 持ち時間（オンラインには必ずある）。答える人は待たせない長さ */
+const TIME = { enabled: true, per_action: 10, reserve: 20 };
+const tick = (n = 1) => new Promise<void>((r) => { let i = 0; const f = () => (++i > n ? r() : void setImmediate(f)); f(); });
+const until = async (f: () => boolean, what: string) => {
+  for (let i = 0; i < 20_000 && !f(); i++) await new Promise((r) => setTimeout(r, 1));
+  expect(f(), what).toBe(true);
+};
+
 /** 画面の代わり：選択肢が来たら答える */
 class Player {
   got: ServerMessage[] = [];
@@ -24,6 +33,8 @@ class Player {
   /** 答え方（既定：ツモ切り・見送り・最初の選択肢）。null なら答えない */
   pick: (u: Update) => string | null = (u) => u.choices!.find((c) => c.endsWith(":tsumogiri") && c.startsWith("dahai:")) ?? u.choices!.find((c) => c === "pass") ?? u.choices![0]!;
   autoNext = true;
+  /** 届くたびに呼ぶ */
+  on: (m: ServerMessage) => void = () => {};
   readonly conn;
   readonly ended: Promise<void>;
   constructor(hub: Hub) {
@@ -32,6 +43,7 @@ class Player {
     this.conn = hub.connect(
       (m) => {
         this.got.push(m);
+        this.on(m);
         if (m.type === "created" || m.type === "joined") [this.key, this.seat] = [m.seat_key, m.seat];
         if (m.type === "started") this.seat = m.seat;
         if (m.type === "error" || (m.type === "update" && m.over)) end();
@@ -59,7 +71,7 @@ class Player {
 
 // 受け口の数の上限は外す：待ちなしの対局は人よりずっと速い（上限の動きは hub.test.ts）
 function table(seats: SeatSpec[], o: Partial<MatchOptions> & { length?: "single" | "hanchan"; time?: unknown; lots?: (n: number) => number[] } = {}) {
-  const { length = "single", time, lots = (n) => Array.from({ length: n }, (_, i) => i), ...match } = o;
+  const { length = "single", time = TIME, lots = (n) => Array.from({ length: n }, (_, i) => i), ...match } = o;
   const logs: string[] = [];
   const hub = new Hub(new Rooms(), { hostPassword: "", screen: "test", lots, budget: () => new Budget(1e6, 1e6), match: { engineGit: "test", pacing: NO_PACING, seed: "0x5", log: (l) => logs.push(l), ...match } });
   const ps = seats.filter((s) => s.kind === "human").map(() => new Player(hub));
@@ -76,7 +88,7 @@ describe("a game over the connections", () => {
       start();
       await Promise.all(ps.map((p) => p.ended));
       for (const p of ps) {
-        expect(p.of("started")).toEqual([{ type: "started", seat: p.seat, length: "single", time: null }]);
+        expect(p.of("started")).toEqual([{ type: "started", seat: p.seat, length: "single", time: TIME }]);
         const during = p.got.slice(0, p.got.findIndex((m) => m.type === "update" && m.over) + 1);
         const text = JSON.stringify(during);
         for (const bad of ['"pile"', "wall_salt", "game_seed", "pacing", "afterDiscard"]) expect(text).not.toContain(bad);
@@ -117,7 +129,7 @@ describe("a game over the connections", () => {
     expect(ps[1]!.of("rejected").at(-1)!.message).toBe("only the host starts the game");
     const open = table([H, H, AI]);
     const lone = new Player(open.hub);
-    lone.say({ type: "create", length: "single", seats: [H, H, AI], name: "一人" });
+    lone.say({ type: "create", length: "single", seats: [H, H, AI], name: "一人", time: TIME });
     lone.say({ type: "start", seat_key: lone.key });
     expect(lone.of("rejected").at(-1)!.message).toBe("seats are still open");
     ps[0]!.pick = () => null;
@@ -198,7 +210,7 @@ describe("actions the server refuses", () => {
 
   it("an AI seat with a learned model is refused, not quietly replaced by RuleBot", () => {
     const p = new Player(table([H, H, AI]).hub);
-    p.say({ type: "create", length: "single", seats: [H, H, { kind: "ai", model: "s3c@u150" }], name: "主" });
+    p.say({ type: "create", length: "single", seats: [H, H, { kind: "ai", model: "s3c@u150" }], name: "主", time: TIME });
     expect(p.of("rejected").at(-1)!.message).toMatch(/models are not ready/);
     expect(p.of("created")).toEqual([]);
   });
@@ -246,35 +258,213 @@ describe("the waits belong to the server (GAME_PROTOCOL 5.6)", () => {
   });
 });
 
-describe("a connection that goes", () => {
-  it("a stand-in plays that seat to the end, the others see 'not connected', and the full log carries the mark", async () => {
+/** 全情報版を取り、牌譜の検査に通して、standins を返す */
+function standinsOfLog(p: Player): unknown[] | undefined {
+  p.say({ type: "log", seat_key: p.key });
+  const text = p.of("log").at(-1)!.text;
+  expect(() => check_full_log(text)).not.toThrow();
+  return JSON.parse(text.split("\n")[0]!).standins;
+}
+/** ほかの人に知らせた、席 x の「代わりの打ち手か」の移り変わり */
+const told = (p: Player, x: number) => p.of("seats").map((m) => m.seats[x]!.standin).filter((v, i, a) => i === 0 || v !== a[i - 1]);
+/** n 回目に聞かれたら止まる人 */
+function stopAt(p: Player, n: number): () => boolean {
+  const usual = p.pick;
+  let k = 0;
+  p.pick = (u) => (++k === n ? null : usual(u));
+  return () => k >= n;
+}
+
+describe("a connection that goes, and comes back (GAME_PROTOCOL 5.6)", () => {
+  it("a stand-in plays that seat to the end, the others are told, and the full log carries the row", async () => {
     const { ps, start } = table([H, H, H]);
     const [a, b, c] = ps as [Player, Player, Player];
-    let n = 0;
-    const usual = b.pick;
-    b.pick = (u) => (++n === 3 ? null : usual(u));
+    const stopped = stopAt(b, 3);
     start();
-    for (let i = 0; i < 3000 && n < 3; i++) await new Promise((r) => setImmediate(r));
-    expect(n).toBe(3);
+    await until(stopped, "the third decision");
+    const asked = (b.of("update") as Update[]).filter((u) => u.decision !== null).at(-1)!.decision;
     const sent = b.got.length;
     b.conn.gone();
     await Promise.all([a.ended, c.ended]);
     expect(b.got.length).toBe(sent);
-    expect(a.of("seats").at(-1)!.seats[1]).toMatchObject({ connected: false });
-    a.say({ type: "log", seat_key: a.key });
-    const start0 = JSON.parse(a.of("log")[0]!.text.split("\n")[0]!);
-    expect(start0.standin).toMatchObject({ seat: 1, by: "RuleBot", from_decision: 2 });
+    expect(a.of("seats").at(-1)!.seats[1]).toMatchObject({ connected: false, standin: true });
+    const last = b.lines().at(-1)!;
+    expect(standinsOfLog(a)).toEqual([{ seat: 1, from_decision: asked, after: [last.kyoku_idx, last.event_idx], until: null, by: "RuleBot", reason: "disconnected" }]);
   });
-  it("when every person is gone the game stops and the room is forgotten", async () => {
-    const { hub, ps, start } = table([H, H, AI]);
-    ps[0]!.pick = () => null;
+
+  it("comes back with the seat key: the same lines again from the first, no choices of a decision the stand-in took, and the next decisions are the person's", async () => {
+    const { hub, ps, room, start } = table([H, H, AI], { length: "hanchan" });
+    const [a, b] = ps as [Player, Player];
+    const stopped = stopAt(b, 4);
     start();
-    for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r));
-    ps[0]!.conn.gone();
-    ps[1]!.conn.gone();
-    for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r));
-    expect(hub.rooms.size).toBe(0);
+    await until(stopped, "the fourth decision");
+    b.conn.gone();
+    const n = b.lines().length;
+    await until(() => a.lines().length > n + 6, "the game goes on");
+    const b2 = new Player(hub);
+    b2.key = b.key;
+    b2.say({ type: "resume", room, seat_key: b.key });
+    expect(b2.of("resumed")).toEqual([{ type: "resumed", room, seat: 1, length: "hanchan", time: TIME, over: false }]);
+    b2.seat = 1;
+    const first = b2.of("update")[0] as Update;
+    expect([first.from, first.choices, first.decision]).toEqual([0, null, null]);
+    expect(first.events.slice(0, n)).toEqual(b.lines().slice(0, n));
+    expect(first.states.length).toBe(first.events.length - 1);
+    await Promise.all([a.ended, b2.ended]);
+    expect(b2.lines()).toHaveLength(a.lines().length);
+    expect(told(a, 1)).toEqual([false, true, false]);
+    const rows = standinsOfLog(a) as { seat: number; until: unknown; reason: string }[];
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ seat: 1, reason: "disconnected" });
+    expect(rows[0]!.until).not.toBeNull();
+    // 戻った後は本人が答えている
+    expect((b2.of("update") as Update[]).filter((u) => u.decision !== null).length).toBeGreaterThan(5);
+  }, 60_000);
+
+  it("the same seat twice, and another seat in between: one row each time, in order", async () => {
+    const { hub, ps, room, start } = table([H, H, AI], { length: "hanchan" });
+    const [a, b] = ps as [Player, Player];
+    const leaveAndReturn = async (p: Player, other: Player, at: number): Promise<Player> => {
+      const stopped = stopAt(p, at);
+      await until(stopped, `decision ${at}`);
+      const n = p.lines().length;
+      p.conn.gone();
+      await until(() => other.lines().length > n + 4, "the game goes on");
+      const q = new Player(hub);
+      [q.key, q.seat] = [p.key, p.seat];
+      q.say({ type: "resume", room, seat_key: p.key });
+      return q;
+    };
+    const first = leaveAndReturn(b, a, 3);
+    start();
+    const b2 = await first;
+    const a2 = await leaveAndReturn(a, b2, 4);
+    const b3 = await leaveAndReturn(b2, a2, 5);
+    await Promise.all([a2.ended, b3.ended]);
+    const rows = standinsOfLog(a2) as { seat: number; until: unknown }[];
+    expect(rows.map((r) => r.seat)).toEqual([1, 0, 1]);
+    expect(rows.every((r) => r.until !== null)).toBe(true);
+  }, 60_000);
+
+  it("a second screen with the same key takes the seat: the first is closed, the waiting decision stays, no stand-in", async () => {
+    const { hub, ps, room, start } = table([H, H, AI]);
+    const [a, b] = ps as [Player, Player];
+    const stopped = stopAt(b, 2);
+    start();
+    await until(stopped, "the second decision");
+    const b2 = new Player(hub);
+    [b2.key, b2.seat] = [b.key, 1];
+    b2.say({ type: "resume", room, seat_key: b.key });
+    expect(b.of("error").at(-1)!.fatal).toBe(true);
+    expect(b.closed).toHaveLength(1);
+    expect((b2.of("update")[0] as Update).choices).not.toBeNull();
+    await Promise.all([a.ended, b2.ended]);
+    expect(told(a, 1)).toEqual([false]);
+    expect(standinsOfLog(a)).toBeUndefined();
   });
+
+  it("a wrong key and a wrong room get the same words; after the end the seat key still gives the log", async () => {
+    const { hub, ps, room, start } = table([H, H, AI]);
+    const [a, b] = ps as [Player, Player];
+    start();
+    const x = new Player(hub);
+    x.say({ type: "resume", room, seat_key: "x".repeat(43) });
+    x.say({ type: "resume", room: "0".repeat(16), seat_key: b.key });
+    expect(x.of("rejected").map((m) => m.message)).toEqual(["no_seat", "no_seat"]);
+    await Promise.all([a.ended, b.ended]);
+    a.conn.gone();
+    b.conn.gone();
+    await tick(5);
+    const b2 = new Player(hub);
+    b2.key = b.key;
+    b2.say({ type: "resume", room, seat_key: b.key });
+    expect(b2.of("resumed")[0]).toMatchObject({ seat: 1, over: true });
+    expect(b2.of("update")).toEqual([]);
+    expect(standinsOfLog(b2)).toBeUndefined();
+  });
+
+  it("every person gone: a stand-in game for a while, then it stops and the room is forgotten; someone back in time keeps it", async () => {
+    for (const back of [false, true]) {
+      const { hub, ps, room, start } = table([H, H, AI], { length: "hanchan", allGoneMs: 60, pacing: { ...NO_PACING, afterDiscard: [0.01, 0.01], turn: [0.01, 0.01] } });
+      const [a, b] = ps as [Player, Player];
+      const stopped = stopAt(a, 2);
+      start();
+      await until(stopped, "the second decision");
+      a.conn.gone();
+      b.conn.gone();
+      if (back) {
+        const a2 = new Player(hub);
+        [a2.key, a2.seat] = [a.key, 0];
+        a2.pick = () => null;
+        a2.say({ type: "resume", room, seat_key: a.key });
+        expect(a2.of("resumed")).toHaveLength(1);
+        await new Promise((r) => setTimeout(r, 200));
+        expect(hub.rooms.size).toBe(1);
+        a2.conn.gone();
+      }
+      await until(() => hub.rooms.size === 0, "the room is forgotten");
+    }
+  });
+});
+
+describe("three timeouts in a row (GAME_PROTOCOL 5.6)", () => {
+  // 1 手 0.1 秒。描いた知らせをすぐ送るので、時間切れは 0.1 秒で来る
+  const SHORT = { enabled: true, per_action: 0.1, reserve: 0 };
+  const showAtOnce = (p: Player) => {
+    const usual = p.pick;
+    p.pick = (u) => (setImmediate(() => p.say({ type: "shown", seat_key: p.key, decision: u.decision })), usual(u));
+  };
+
+  it("the person is told at once, the others only with that seat's next draw or the end of the kyoku; back gives the seat from the next decision", async () => {
+    const { ps, start } = table([H, H, AI], { length: "hanchan", time: SHORT });
+    const [a, b] = ps as [Player, Player];
+    const usual = b.pick;
+    b.pick = () => null;
+    showAtOnce(a);
+    showAtOnce(b);
+    // 本人に届いた、その時の、ほかの人の受け口
+    let n = -1;
+    b.on = (m) => {
+      if (n >= 0 || m.type !== "seats" || !m.seats[1]!.standin) return;
+      expect(b.of("clock").filter((c) => c.timed_out)).toHaveLength(3);
+      expect(told(a, 1)).toEqual([false]);
+      n = a.lines().length;
+    };
+    start();
+    await until(() => n >= 0, "the person is told");
+    await until(() => told(a, 1).includes(true), "the others are told");
+    // 知らせの後に初めて届いた行に、その席のツモか局の終わりがある
+    const at = a.got.findIndex((m) => m.type === "seats" && m.seats[1]!.standin);
+    const next = a.got.slice(at).find((m) => m.type === "update") as Update;
+    expect(next.from).toBeGreaterThanOrEqual(n);
+    expect(next.events.some((e) => e.type === "kyoku_end" || (e.type === "tsumo" && e.actor === 1))).toBe(true);
+    b.pick = usual;
+    showAtOnce(b);
+    b.say({ type: "back", seat_key: b.key });
+    expect(told(a, 1)).toEqual([false, true, false]);
+    b.say({ type: "back", seat_key: b.key });
+    expect(b.of("rejected").at(-1)!.message).toBe("you are already playing");
+    await Promise.all([a.ended, b.ended]);
+    const rows = standinsOfLog(a) as { seat: number; reason: string; until: unknown }[];
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ seat: 1, reason: "timeouts" });
+    expect(rows[0]!.until).not.toBeNull();
+  }, 60_000);
+
+  it("an answer starts the count again: two timeouts, an answer, two timeouts do not hand over the seat", async () => {
+    const { ps, start } = table([H, H, AI], { time: SHORT });
+    const [a, b] = ps as [Player, Player];
+    const usual = b.pick;
+    let n = 0;
+    b.pick = (u) => (++n % 3 === 0 ? usual(u) : null);
+    showAtOnce(a);
+    showAtOnce(b);
+    start();
+    await Promise.all([a.ended, b.ended]);
+    expect(b.of("clock").filter((c) => c.timed_out).length).toBeGreaterThan(3);
+    expect(told(b, 1)).toEqual([false]);
+    expect(standinsOfLog(a)).toBeUndefined();
+  }, 60_000);
 });
 
 describe("the check before sending (guard.ts)", () => {
@@ -305,6 +495,7 @@ describe("the check before sending (guard.ts)", () => {
     const cases: [string, (e: TableEngine) => TableEngine, RegExp][] = [
       ["席の取り違え", swap, /visibility/],
       ["開いた手牌", edit((u, seat) => u.events.filter((e) => e.type === "kyoku_start").forEach((e) => ((e.tehais as string[][])[(seat + 1) % 3]![0] = "1m"))), /the hand of seat/],
+      ["代わりの打ち手の一覧", edit((u) => u.events.filter((e) => e.type === "game_start").forEach((e) => (e.standins = []))), /standins/],
       ["牌山", edit((u) => u.events.filter((e) => e.type === "kyoku_start").forEach((e) => (e.wall = { pile: [] }))), /pile|wall/],
       ["他家のツモ", edit((u, seat) => u.events.filter((e) => e.type === "tsumo" && e.actor !== seat).forEach((e) => (e.pai = "1p"))), /the draw of seat/],
       ["卓の状態の手牌", edit((u, seat) => u.states.forEach((s) => s.seats.filter((x) => x.seat !== seat).forEach((x) => (x.hand[0] = "1p")))), /is open/],

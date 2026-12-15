@@ -903,24 +903,71 @@ impl Session {
         Ok(mj_log::to_jsonl(&self.full_events()))
     }
 
-    /// 落ちたときの記録から作り直した全情報版の牌譜で、途中から代わりの打ち手が人の席を打ったもの（GAME_UI §9.23・GAME_PROTOCOL §5.5）。
-    /// `game_start` の最後に任意の欄 `standin`（LOG_FORMAT §4.1 の注）を足す：学習・分析で本物の対局と混ざらないための印。
-    /// `standin` は JSON の物（`seat`・`from_decision`・`after`・`by`）。ほかの行は `finished_log` と同じ
-    pub fn finished_log_with_standin(&self, standin: &str) -> Result<String, String> {
+    /// 全情報版の牌譜で、人の席を代わりの打ち手が打った所があるもの（落ちたときの記録の作り直し・オンライン対戦。GAME_PROTOCOL §5.5・§5.6）。
+    /// `game_start` の最後に任意の欄 `standins`（LOG_FORMAT §4.1 の注）を足す：学習・分析で本人の手と混ざらないための印。
+    /// `standins` はその一覧の JSON（形・順・重なりを確かめる）。ほかの行は `finished_log` と同じ
+    pub fn finished_log_with_standins(&self, standins: &str) -> Result<String, String> {
         if !self.game.is_over() {
             return Err("the full log is given only after the game ends".into());
         }
-        let mark: Value = serde_json::from_str(standin).map_err(|e| format!("standin: {e}"))?;
-        if !mark.is_object() {
-            return Err("standin: not an object".into());
-        }
+        let rows: Vec<Standin> =
+            serde_json::from_str(standins).map_err(|e| format!("standins: {e}"))?;
+        check_standins(&rows, self.game.rules().table.num_players)?;
         let mut events = self.full_events();
         events[0]
             .as_object_mut()
             .ok_or("game_start is not an object")?
-            .insert("standin".into(), mark);
+            .insert("standins".into(), json!(rows));
         Ok(mj_log::to_jsonl(&events))
     }
+}
+
+/// 代わりの打ち手が人の席を打った所 1 つ（LOG_FORMAT §4.1 の `game_start.standins` の 1 行）
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Standin {
+    seat: u8,
+    from_decision: u64,
+    after: (u32, u32),
+    until: Option<(u32, u32)>,
+    by: String,
+    reason: StandinReason,
+}
+
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum StandinReason {
+    Disconnected,
+    Timeouts,
+    RecordEnd,
+}
+
+/// 1 行以上・`after` の順・同じ席の行は重ならない
+fn check_standins(rows: &[Standin], seats: u8) -> Result<(), String> {
+    if rows.is_empty() {
+        return Err("standins: no rows (leave the field out)".into());
+    }
+    for (i, r) in rows.iter().enumerate() {
+        if r.seat >= seats {
+            return Err(format!("standins[{i}]: no seat {}", r.seat));
+        }
+        if r.until.is_some_and(|u| u <= r.after) {
+            return Err(format!("standins[{i}]: until is not after `after`"));
+        }
+        let Some(before) = i.checked_sub(1).map(|b| &rows[b]) else {
+            continue;
+        };
+        if (before.after, before.seat) >= (r.after, r.seat) {
+            return Err(format!("standins[{i}]: not in order"));
+        }
+        let last = rows[..i].iter().rev().find(|x| x.seat == r.seat);
+        if last.is_some_and(|x| x.until.is_none_or(|u| u > r.after)) {
+            return Err(format!(
+                "standins[{i}]: overlaps the row before of the seat"
+            ));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -977,24 +1024,70 @@ mod tests {
     }
 
     #[test]
-    fn the_standin_mark_goes_only_into_game_start() {
+    fn the_standins_go_only_into_game_start_and_the_log_passes_the_checks() {
         let mut s = Session::new(cfg(5, 0)).unwrap();
-        assert!(s.finished_log_with_standin("{}").is_err());
+        assert!(s.finished_log_with_standins("[]").is_err());
         play(&mut s, &mut chooser(5));
         let plain = s.finished_log().unwrap();
-        let mark = r#"{"seat":0,"from_decision":3,"after":[0,12],"by":"RuleBot"}"#;
-        let marked = s.finished_log_with_standin(mark).unwrap();
-        let (p, m): (Vec<&str>, Vec<&str>) = (plain.lines().collect(), marked.lines().collect());
-        assert_eq!(p.len(), m.len());
-        assert_eq!(p[1..], m[1..]);
-        let gs: Value = serde_json::from_str(m[0]).unwrap();
-        assert_eq!(gs["standin"], serde_json::from_str::<Value>(mark).unwrap());
-        assert!(!p[0].contains("standin"));
-        // 印があっても牌譜の検査を通る（game_start の欄は知らないものを拒まない）
-        let events = mj_log::parse_jsonl(&marked).unwrap();
-        mj_log::validate_full(&events).unwrap();
-        mj_log::replay::replay_strict(&events).unwrap();
-        assert!(s.finished_log_with_standin("[1]").is_err());
+        let row = |seat: u8, d: u64, after: [u32; 2], until: Option<[u32; 2]>, reason: &str| json!({"seat": seat, "from_decision": d, "after": after, "until": until, "by": "RuleBot", "reason": reason});
+        let good = [
+            // 戻らなかった
+            json!([row(0, 3, [0, 12], None, "record_end")]),
+            // 戻った
+            json!([row(0, 3, [0, 12], Some([0, 20]), "timeouts")]),
+            // 同じ席が 2 回替わり、その間にほかの席も替わった
+            json!([
+                row(0, 3, [0, 12], Some([0, 20]), "timeouts"),
+                row(2, 4, [0, 12], None, "disconnected"),
+                row(0, 9, [0, 20], None, "disconnected")
+            ]),
+        ];
+        for rows in &good {
+            let marked = s.finished_log_with_standins(&rows.to_string()).unwrap();
+            let (p, m): (Vec<&str>, Vec<&str>) =
+                (plain.lines().collect(), marked.lines().collect());
+            assert_eq!(p.len(), m.len());
+            assert_eq!(p[1..], m[1..]);
+            let mut gs: Value = serde_json::from_str(m[0]).unwrap();
+            assert_eq!(gs["standins"], *rows);
+            gs.as_object_mut().unwrap().remove("standins");
+            assert_eq!(gs, serde_json::from_str::<Value>(p[0]).unwrap());
+            // 検査（check_full_log と同じ 2 つ）を通り、redact した版にも残る
+            let events = mj_log::parse_jsonl(&marked).unwrap();
+            mj_log::validate_full(&events).unwrap();
+            mj_log::replay::replay_strict(&events).unwrap();
+            let public = redact(&events, Viewer::Public).unwrap();
+            assert_eq!(public[0]["standins"], *rows);
+        }
+        let mut odd = row(0, 3, [0, 12], None, "timeouts");
+        odd["note"] = json!(1);
+        let bad = [
+            json!([]),
+            json!({}),
+            json!([odd]),
+            json!([row(3, 3, [0, 12], None, "timeouts")]),
+            json!([row(0, 3, [0, 12], None, "bored")]),
+            json!([row(0, 3, [0, 12], Some([0, 12]), "timeouts")]),
+            // 順が逆・戻らないまま同じ席がまた替わる・重なる
+            json!([
+                row(0, 9, [0, 20], None, "timeouts"),
+                row(1, 3, [0, 12], None, "timeouts")
+            ]),
+            json!([
+                row(0, 3, [0, 12], None, "timeouts"),
+                row(0, 9, [0, 20], None, "timeouts")
+            ]),
+            json!([
+                row(0, 3, [0, 12], Some([0, 21]), "timeouts"),
+                row(0, 9, [0, 20], None, "timeouts")
+            ]),
+        ];
+        for rows in &bad {
+            assert!(
+                s.finished_log_with_standins(&rows.to_string()).is_err(),
+                "{rows}"
+            );
+        }
     }
 
     #[test]
