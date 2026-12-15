@@ -3,11 +3,12 @@
 #   bash tools/push.sh [--name セッションの名前] [--dry-run] [触ったファイル・フォルダ...]
 # 案 B（オーナー 2026-12-15）：検査は鍵の外で、セッションごとの push 用の作業フォルダ（$WT_ROOT/<作業フォルダの名前>-<道の印>、
 # git worktree）で回す。作業フォルダの HEAD をそこへ取り出し、最新の main に載せ（rebase）→ 差分の確かめ →
-# 検査の枠（同時に $MAX_CHECKS 人まで）と空きメモリ（$MEM_MIN_GB GB 以上）を待って検査（tools/check.sh）→
+# 検査の枠（同時に $MAX_CHECKS 人まで）と空きメモリ（$MEM_KEEP_GB ＋ $CHECK_PEAK_GB × 検査の数 GB 以上）を待って検査（tools/check.sh）→
 # 番号札を取って並ぶ → 鍵を取る → main が検査の時から進んでいなければ push（pre-push フックは、検査した中身と同じなら検査を飛ばす）→ 鍵を返す。
 # main が進んでいたら、鍵を返して取り込み直し、検査し直す。$TRIES 回目だけは、先に鍵を取って持ったまま検査する（その間は main が進まないので、
 # 検査が通れば必ず入る。オーナー 2026-12-16）。検査の間、作業フォルダは書き替えてよい（push するのは起動したときの HEAD）。
 # 鍵も検査の枠も着いた順（オーナー 2026-12-14・12-16）：$LOCK.queue/・$LOCK.checks.queue/ に着いた時刻の札を置き、生きている札のうち一番前の人だけが取りに行く。
+# 検査の間に空きメモリが $MEM_STOP_MB MB を割ったら、検査を止めて枠・鍵を返し、空くのを待ってやり直す（学習ではなく検査の方を止める。オーナー 2026-12-16）。
 # 鍵を持って枠を待つことはあるが、枠を持って鍵を待つことはない（検査の後、枠を返してから鍵に並ぶ）ので、互いに待ち合って止まることはない。
 set -uo pipefail
 
@@ -20,11 +21,13 @@ CHECKS="$LOCK.checks"                        # 検査の枠（1・2… のフォ
 CHECKS_QUEUE="$CHECKS.queue"                 # 検査の枠の番号札の置き場（形は $QUEUE と同じ）
 MAX_CHECKS="${MJ_PUSH_MAX_CHECKS:-2}"        # 鍵の外で同時に回す検査の数
 MEM_KEEP_GB=8                                # 検査の間も残す空きメモリ（D-167）
-CHECK_PEAK_GB=7                              # 検査 1 つの一番大きいときのメモリ（実測 6.27 GB の切り上げ。check.sh の回し方を変えたら測り直す。DEV_SETUP §6.1）
-MEM_MIN_GB="${MJ_PUSH_MEM_MIN_GB:-$((MEM_KEEP_GB + CHECK_PEAK_GB))}" # 空きメモリがこれより少なければ、検査を始めずに待つ
+CHECK_PEAK_GB=11                             # 検査 1 つの一番大きいときのメモリ（実測 11.00 GB。check.sh の回し方を変えたら測り直す。DEV_SETUP §6.2.5）
+MEM_STOP_MB=9728                             # 検査の間に空きがこれ（9.5 GB ＝ 8 GB ＋ 余裕 1.5 GB）を割ったら、検査を止める
+MEM_GRACE="${MJ_PUSH_MEM_GRACE:-15}"         # 後から始めた検査がほかにあるとき、先の検査はその検査が止まるのをこの秒数だけ待つ（8 GB を割ったら待たない）
+MEM_STOPS_MAX=5                              # 空きメモリのために止めてやり直す回数の上限
 DISK_MIN_GB="${MJ_PUSH_DISK_MIN_GB:-12}"     # push 用の作業フォルダのある所の空き。足りなければ止まる（target と .venv で 8 GB くらい）
 WT_ROOT="${MJ_PUSH_WT_ROOT:-$HOME/.mj-push-wt}" # push 用の作業フォルダの置き場（セッションの作業フォルダごとに 1 つ、使い回す）
-TOKEN="" CHILD="" RC=0 TICKET="" SLOT="" WT=""
+TOKEN="" CHILD="" RC=0 TICKET="" SLOT="" SLOT_SINCE="" WT="" LOW=""
 
 say() { echo "[push $(date +%T)] $*"; }
 die() { say "止まります：$*"; exit 1; }
@@ -112,18 +115,22 @@ tree_of() {
 # 止められたとき：先に子（git push・検査）を止める。鍵を返した後に push が通らないように。
 # 止めるのはプロセスの木ごと（Windows は taskkill /T、CLAUDE.md の PID の決まり）。$CHILD はこの push.sh が起動して、まだ wait で
 # 刈り取っていない子なので、PID がほかのプロセスに使い回されていることはない（起動した時刻で確かめる代わり）
+kill_child() {
+  local w
+  [ -n "$CHILD" ] || return 0
+  w="$(cat "/proc/$CHILD/winpid" 2>/dev/null)"
+  if [ -n "$w" ] && command -v taskkill >/dev/null 2>&1; then
+    MSYS_NO_PATHCONV=1 taskkill /T /F /PID "$w" >/dev/null 2>&1
+  fi
+  # Linux など taskkill のない所：子の下の孫（git push・フック・検査）まで止める
+  kill -TERM $(tree_of "$CHILD") 2>/dev/null
+  wait "$CHILD" 2>/dev/null
+  CHILD=""
+}
+
 stop() {
   trap '' INT TERM HUP
-  if [ -n "$CHILD" ]; then
-    local w
-    w="$(cat "/proc/$CHILD/winpid" 2>/dev/null)"
-    if [ -n "$w" ] && command -v taskkill >/dev/null 2>&1; then
-      MSYS_NO_PATHCONV=1 taskkill /T /F /PID "$w" >/dev/null 2>&1
-    fi
-    # Linux など taskkill のない所：子の下の孫（git push・フック・検査）まで止める
-    kill -TERM $(tree_of "$CHILD") 2>/dev/null
-    wait "$CHILD" 2>/dev/null
-  fi
+  kill_child
   say "途中で止められました"
   exit "$1"
 }
@@ -154,21 +161,19 @@ drop_slot() {
   SLOT=""
 }
 
+# 枠と空きメモリを一緒に待つ。見るのは札の先頭の人だけなので、2 人が同じ空きを見て同時に始めることはない。メモリを待つ間は枠を持たない
 take_slot() {
-  local t0 last="" n pid who mins
+  local t0 last="" n pid who mins empty others need f why
   mkdir -p "$CHECKS" 2>/dev/null || die "検査の枠の場所を作れません：$CHECKS"
   take_ticket "$CHECKS_QUEUE"
   wait_turn "検査の枠の"
   t0=$(date +%s)
   while :; do
-    who=""
+    who="" empty="" others=0
     for ((n = 1; n <= MAX_CHECKS; n++)); do
-      if mkdir "$CHECKS/$n" 2>/dev/null; then
-        printf '%s\n' "$(my_pid)" >"$CHECKS/$n/pid"
-        printf 'name=%s\ndir=%s\ntime=%s\n' "$NAME" "$PWD" "$(date '+%F %T')" >"$CHECKS/$n/owner"
-        SLOT="$CHECKS/$n"
-        drop_ticket # 枠を取ったら札は要らない（次の人が枠の前で待つ）
-        return 0
+      if [ ! -d "$CHECKS/$n" ]; then
+        empty="${empty:-$n}"
+        continue
       fi
       pid="$(cat "$CHECKS/$n/pid" 2>/dev/null)"
       # 書きかけ（pid がまだない）は生きているとみなす。持ち主の死んだ枠は外す
@@ -176,11 +181,27 @@ take_slot() {
         rm -rf "$CHECKS/$n" && say "持ち主のいない検査の枠を外しました（$n）"
         continue 2
       fi
+      others=$((others + 1))
       who="$who $(sed -n 's/^name=//p' "$CHECKS/$n/owner" 2>/dev/null)（PID ${pid:-?}）"
     done
+    why="検査の枠の空きを待っています"
+    if [ -n "$empty" ]; then
+      need=$((MEM_KEEP_GB + CHECK_PEAK_GB * (others + 1)))
+      f="$(free_mb)"
+      [ -n "$f" ] || say "注意：空きメモリを測れませんでした（待たずに検査します）"
+      if [ -z "$f" ] || [ "$f" -ge $((need * 1024)) ]; then
+        mkdir "$CHECKS/$empty" 2>/dev/null || continue # 先に取られた（古い push.sh など）ので数え直す
+        SLOT="$CHECKS/$empty" SLOT_SINCE="$(date +%s%N)"
+        printf '%s\n' "$(my_pid)" >"$SLOT/pid"
+        printf 'name=%s\ndir=%s\ntime=%s\nsince=%s\n' "$NAME" "$PWD" "$(date '+%F %T')" "$SLOT_SINCE" >"$SLOT/owner"
+        drop_ticket # 枠を取ったら札は要らない（次の人が枠の前で待つ）
+        return 0
+      fi
+      why="空きメモリが ${f} MB で、検査 $((others + 1)) つ目に要る ${need} GB に足りません。空くのを待っています"
+    fi
     mins=$((($(date +%s) - t0) / 60))
-    [ "$last" = "$mins" ] || say "検査の枠の空きを待っています（$mins 分）。検査中：$who"
-    last="$mins"
+    [ "$last" = "$mins ${empty:+m}" ] || say "$why（$mins 分）。検査中：${who:-なし}"
+    last="$mins ${empty:+m}"
     run sleep "$POLL"
   done
 }
@@ -196,16 +217,52 @@ free_mb() {
   fi
 }
 
-wait_memory() {
-  local t0 last="" f mins
-  t0=$(date +%s)
-  while f="$(free_mb)" && [ -n "$f" ] && [ "$f" -lt $((MEM_MIN_GB * 1024)) ]; do
-    mins=$((($(date +%s) - t0) / 60))
-    [ "$last" = "$mins" ] || say "空きメモリが ${f} MB で ${MEM_MIN_GB} GB に足りません。空くのを待っています（$mins 分）"
-    last="$mins"
-    run sleep "$POLL"
+# 検査の間の見張り用の空き（MB）。2 秒ごとに見るので、PowerShell を起動しない（Git Bash の /proc/meminfo の MemFree は Windows の空きの物理メモリ）
+free_mb_fast() {
+  if [ -n "${MJ_PUSH_FREE_MB_FILE:-}" ]; then
+    cat "$MJ_PUSH_FREE_MB_FILE" 2>/dev/null
+  else
+    awk '/^MemAvailable:/ { a = $2 } /^MemFree:/ { f = $2 } END { if (a == "") a = f; if (a != "") print int(a / 1024) }' /proc/meminfo 2>/dev/null
+  fi
+}
+
+# 自分より後に始めた検査がほかにあるか。since のない枠（古い push.sh）は見張りをしないので、後とはみなさない
+newer_check() {
+  local d t
+  for d in "$CHECKS"/*/; do
+    [ "${d%/}" != "$SLOT" ] || continue
+    t="$(sed -n 's/^since=//p' "$d/owner" 2>/dev/null)"
+    [ -n "$t" ] && [ "$t" -gt "$SLOT_SINCE" ] && return 0
   done
-  [ -n "$f" ] || say "注意：空きメモリを測れませんでした（待たずに検査します）"
+  return 1
+}
+
+# 検査を回し、空きメモリを見張る。足りなくなったら検査だけを木ごと止めて LOW に空き（MB）を入れ、1 を返す。
+# 2 つ同時のときは後から始めた方が先に止まる（両方が一度に止まらないように）
+run_check() {
+  local f since=""
+  LOW=""
+  # 止められたときに子ごと止められるよう、$CHILD に直に置く（サブシェルにしない）
+  bash -c 'cd "$1" && exec bash tools/check.sh' _ "$WT" &
+  CHILD=$!
+  while kill -0 "$CHILD" 2>/dev/null; do
+    sleep 2
+    f="$(free_mb_fast)"
+    if [ -z "$f" ] || [ "$f" -ge "$MEM_STOP_MB" ]; then
+      since=""
+      continue
+    fi
+    since="${since:-$(date +%s)}"
+    if [ "$f" -ge $((MEM_KEEP_GB * 1024)) ] && newer_check && [ $(($(date +%s) - since)) -lt "$MEM_GRACE" ]; then continue; fi
+    kill -0 "$CHILD" 2>/dev/null || break # もう終わっている
+    LOW="$f"
+    kill_child
+    return 1
+  done
+  wait "$CHILD"
+  RC=$?
+  CHILD=""
+  return "$RC"
 }
 
 # ---- push 用の作業フォルダ（git worktree。セッションの作業フォルダごとに 1 つ、使い回す）
@@ -338,7 +395,7 @@ main() {
   cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
   SRC="$PWD"
   NAME="${NAME:-$(basename "$PWD")}"
-  local head i base stamp log checked
+  local head i base stamp log checked stops=0
   head="$(git rev-parse HEAD)" || die "HEAD がありません"
   # push するのは起動したときの HEAD のコミットだけ。作業フォルダの変更・この後のコミットは入らない（検査の間も作業を続けてよい）
   git diff --quiet HEAD -- || say "注意：コミットしていない変更があります（push には入りません）"
@@ -363,7 +420,6 @@ main() {
     stamp="$(stamp_file)"
     rm -f "$stamp"
     take_slot
-    wait_memory
     # 枠・メモリを待つ間に main が進んでいたら、検査の前に取り込み直す（古い main の上の検査は、通っても push できない）
     fetch_main || die "fetch に失敗しました"
     if [ "$(git rev-parse origin/main)" != "$base" ]; then
@@ -373,8 +429,15 @@ main() {
     say "検査を始めます（$(git -C "$WT" rev-parse --short HEAD)、鍵$([ -n "$TOKEN" ] && echo を持ったまま || echo の外)。$WT）"
     checked="$(git -C "$WT" rev-parse "HEAD^{tree}")"
     [ -z "$(git -C "$WT" status --porcelain)" ] || checked=""
-    # 止められたときに子ごと止められるよう、run で直に動かす（サブシェルにしない）
-    run bash -c 'cd "$1" && exec bash tools/check.sh' _ "$WT" || die "検査が通りませんでした"
+    if ! run_check; then
+      [ -n "$LOW" ] || die "検査が通りませんでした"
+      stops=$((stops + 1))
+      [ "$stops" -le "$MEM_STOPS_MAX" ] || die "空きメモリが足りず、検査を $stops 回止めました（空き ${LOW} MB）"
+      say "空きメモリが ${LOW} MB に減ったので、検査を止めました（$stops 回目）。枠と鍵を返し、空くのを待って検査し直します"
+      release
+      i=$((i - 1)) # main が進んだ回数には数えない
+      continue
+    fi
     [ -n "$(git -C "$WT" status --porcelain)" ] && checked=""
     drop_slot
     [ -n "$checked" ] && echo "$checked" >"$stamp"

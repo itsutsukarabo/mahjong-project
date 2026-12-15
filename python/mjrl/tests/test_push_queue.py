@@ -588,3 +588,101 @@ def test_push_ends_normally_when_the_script_is_rewritten_while_it_runs(repos):
     assert "syntax error" not in out and "broken" not in out, out
     assert rc == 0, out
     assert "a1.txt" in repos.files()
+
+
+def has(p, text):
+    return text in p.out.read_text(encoding="utf-8")
+
+
+def test_second_check_needs_memory_for_two(repos):
+    """1 本目は空き 19 GB（8 ＋ 11）、2 本目は 30 GB（8 ＋ 11 × 2）以上で始める。2 本目は枠を持たずに待つ（オーナー 2026-12-16）"""
+    owner = live_owner()
+    a, p = repos.clone("a"), None
+    repos.commit(a, "fa")
+    try:
+        slot = hold_slot(repos, owner.pid)
+        repos.free.write_text(str(30 * 1024 - 1), encoding="utf-8")
+        p = repos.start(a)
+        until(lambda: has(p, "検査 2 つ目に要る 30 GB"), "waits for memory for two")
+        assert repos.checks() == [] and slots(repos) == ["1"]
+        repos.free.write_text(str(30 * 1024), encoding="utf-8")
+        rc, out = repos.finish(p)
+        assert rc == 0 and slots(repos) == ["1"], out
+        # 枠が空けば、19 GB でよい
+        shutil.rmtree(slot)
+        repos.git(a, "fetch", "-q")
+        repos.commit(a, "fa2")
+        repos.free.write_text(str(19 * 1024 - 1), encoding="utf-8")
+        p = repos.start(a)
+        until(lambda: has(p, "検査 1 つ目に要る 19 GB"), "waits for memory for one")
+        repos.free.write_text(str(19 * 1024), encoding="utf-8")
+        rc, out = repos.finish(p)
+    finally:
+        owner.communicate(b"\n")
+        stop_all([p] if p else [])
+    assert rc == 0 and {"fa", "fa2"} <= repos.files(), out
+
+
+def test_check_stops_when_memory_runs_low_and_starts_again(repos):
+    """検査の間に空きが 9.5 GB を割ったら、検査を止めて枠を返し、空いたらやり直して push する"""
+    a = repos.clone("a")
+    repos.commit(a, "fa")
+    p = repos.start(a, CHECK_SECONDS="8")
+    try:
+        until(lambda: repos.checks() == [["start", "a"]], "the check starts")
+        repos.free.write_text("9727", encoding="utf-8")
+        until(lambda: has(p, "検査を止めました（1 回目）") and has(p, "検査 1 つ目に要る 19 GB"), "stops and waits")
+        assert slots(repos) == [] and not repos.lock.exists()
+        time.sleep(8)  # 止めた検査は最後まで行かない
+        assert repos.checks() == [["start", "a"]]
+        repos.free.write_text("20000", encoding="utf-8")
+        rc, out = repos.finish(p)
+    finally:
+        stop_all([p])
+    assert rc == 0 and "fa" in repos.files(), out
+    assert repos.checks() == [["start", "a"], ["start", "a"], ["end", "a"]]
+    assert slots(repos) == [] and slot_tickets(repos) == [] and not repos.lock.exists()
+
+
+def test_the_newer_of_two_checks_stops_first(repos):
+    """2 つ同時に検査している間に空きが減ったら、後から始めた方だけが止まる。先の検査は、空きが戻れば最後まで行く"""
+    a, b = repos.clone("a"), repos.clone("b")
+    repos.commit(a, "fa")
+    repos.commit(b, "fb")
+    ps = [repos.start(a, CHECK_SECONDS="12", MJ_PUSH_MEM_GRACE="60")]
+    try:
+        until(lambda: ["start", "a"] in repos.checks(), "a starts")
+        ps.append(repos.start(b, CHECK_SECONDS="12", MJ_PUSH_MEM_GRACE="60"))
+        until(lambda: ["start", "b"] in repos.checks(), "b starts")
+        repos.free.write_text("9000", encoding="utf-8")
+        until(lambda: has(ps[1], "検査を止めました（1 回目）"), "b stops")
+        repos.free.write_text("100000", encoding="utf-8")
+        outs = [repos.finish(p) for p in ps]
+    finally:
+        stop_all(ps)
+    assert [rc for rc, _ in outs] == [0, 0], outs
+    assert "検査を止めました" not in outs[0][1], outs[0]
+    assert {"fa", "fb"} <= repos.files() and slots(repos) == []
+
+
+def test_low_memory_while_holding_the_lock_returns_the_lock(repos):
+    """鍵を持ったままの 3 回目でも、空きが 8 GB を割ったら鍵も返して待つ（ほかの push を止めない）"""
+    a, b = repos.clone("a"), repos.clone("b")
+    repos.commit(a, "fa")
+    started = lambda: repos.checks().count(["start", "a"])
+    p = repos.start(a, CHECK_SECONDS="6")
+    try:
+        for i in (1, 2):
+            until(lambda: started() == i, f"check {i}")
+            repos.commit(b, f"fb{i}")
+            repos.git(b, "push", "-q", "--no-verify", "origin", "HEAD:main")
+        until(lambda: started() == 3 and repos.lock.exists(), "check 3 with the lock")
+        repos.free.write_text("5000", encoding="utf-8")
+        until(lambda: has(p, "検査を止めました（1 回目）"), "stops")
+        repos.free.write_text("100000", encoding="utf-8")
+        rc, out = repos.finish(p)
+    finally:
+        stop_all([p])
+    assert rc == 0 and "fa" in repos.files(), out
+    assert out.count("持ったまま検査します") == 2 and out.count("鍵を返しました") == 4, out
+    assert not repos.lock.exists() and slots(repos) == []

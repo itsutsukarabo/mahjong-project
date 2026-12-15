@@ -2,7 +2,7 @@
 # CI（.github/workflows/ci.yml）と同じ検査を手元で回す。1つでも失敗したら非ゼロで終わる。
 # pre-push フック（.githooks/pre-push）から呼ばれる。手で回すときは `bash tools/check.sh`。
 # 順番は速い確かめが先（DEV_SETUP §6.2 の G、オーナー 2026-12-15）：fmt → キーの一覧・CI の組・牌譜サンプル・カタログ・TS の型・シナリオ（1〜2 分）
-# → clippy → cargo test → mj_py → pytest
+# → clippy → mj_py → cargo のテストと pytest を並べて（オーナー 2026-12-15、§6.2.5）
 set -euo pipefail
 export PATH="$HOME/.cargo/bin:$PATH"
 cd "$(dirname "$0")/.."
@@ -30,16 +30,6 @@ step "scenarios list"
 cargo run --locked -q -p mj-scenarios -- check
 step "cargo clippy"
 cargo clippy -q --workspace --all-targets --locked -- -D warnings
-step "cargo test"
-log="$(mktemp)"
-if ! cargo test -q --workspace --locked >"$log" 2>&1; then
-  grep -E "panicked|FAILED|error" "$log" | head -40
-  rm -f "$log"
-  echo "TESTS FAILED"
-  exit 1
-fi
-grep -E "^test result" "$log" | awk '{p+=$4; f+=$6} END {print "tests: " p " passed, " f " failed"}'
-rm -f "$log"
 step "mj_py from this tree (target/check-mj-py)"
 # Python のテストが古いエンジンで通らないように、手元のコードから mj_py を作り、下の pytest にだけ使わせる（PYTHONPATH）。
 # uv は mj-core などの変更では .venv の mj_py を作り直さない。.venv は学習が使っていることがあるので入れ替えない。
@@ -54,6 +44,51 @@ if [ -f target/release/mj_py.dll ]; then
 else
   cp target/release/libmj_py.so "$CHECK_MJ_PY/mj_py/mj_py.abi3.so"
 fi
-step "mjrl (python/mjrl/tests, uv)"
-MJ_CHECK_MJ_PY="$CHECK_MJ_PY" PYTHONPATH="$CHECK_MJ_PY" "$PY" -m uv run --frozen pytest python/mjrl/tests -q -p no:cacheprovider
+
+# ---- ここから並べる（オーナー 2026-12-15、DEV_SETUP §6.2.5）：cargo のテスト（nextest、実行ファイルをまたいで $TEST_THREADS 本ずつ）と、
+# pytest の組（tools/ci_groups.py。CI と同じ 3 組）を同時に回す。組み立ては先に済ませる（cargo の鍵で待ち合わないように）。
+# 出力は target/check-logs/ に分けて書き、全部が終わってから結果を出す。1 つでも落ちたら非ゼロ
+TEST_THREADS="${MJ_CHECK_TEST_THREADS:-8}"
+LOGS="$PWD/target/check-logs"
+rm -rf "$LOGS"
+mkdir -p "$LOGS"
+NEXTEST=""
+if cargo nextest --version >/dev/null 2>&1; then NEXTEST=1; else echo "cargo-nextest がないので cargo test で回します（遅い。入れ方は DEV_SETUP §6.2.5）"; fi
+step "build the tests"
+cargo test -q --workspace --locked --no-run 2>"$LOGS/build.log" || { tail -40 "$LOGS/build.log"; exit 1; }
+"$PY" -m uv run --frozen python -c "" # .venv をそろえるのは 1 回だけ（3 つの組が同時にしないように）
+
+rust_tests() {
+  if [ -n "$NEXTEST" ]; then
+    cargo nextest run --workspace --locked --no-fail-fast --test-threads "$TEST_THREADS" --color never && cargo test -q --workspace --locked --doc
+  else
+    cargo test -q --workspace --locked --no-fail-fast
+  fi
+}
+py_tests() {
+  local files
+  files="$("$PY" -I -X utf8 tools/ci_groups.py pytest "$1" | tr -d '\r')" && [ -n "$files" ] || return 1
+  # shellcheck disable=SC2086 # ファイルの名前に空白はない
+  MJ_CHECK_MJ_PY="$CHECK_MJ_PY" PYTHONPATH="$CHECK_MJ_PY" "$PY" -m uv run --frozen pytest $files -q -p no:cacheprovider --durations=5
+}
+step "tests (cargo ＋ pytest 3 groups, in parallel; logs in target/check-logs)"
+names=(rust pytest-1 pytest-2 pytest-3) pids=()
+# 途中で止められたら、並べたものも止める（push.sh からは木ごと taskkill される）
+trap 'kill "${pids[@]}" 2>/dev/null; exit 143' INT TERM HUP
+rust_tests >"$LOGS/rust.log" 2>&1 &
+pids+=($!)
+for g in 1 2 3; do
+  py_tests "$g" >"$LOGS/pytest-$g.log" 2>&1 &
+  pids+=($!)
+done
+bad=""
+for k in "${!names[@]}"; do
+  if wait "${pids[$k]}"; then s=ok; else s=FAILED bad=1; fi
+  echo "${names[$k]}: $s  $(grep -E '^ +Summary |^[0-9]+ (passed|failed).* in |^test result: FAILED' "$LOGS/${names[$k]}.log" | tail -1 | sed 's/^ *//')"
+done
+if [ -n "$bad" ]; then
+  grep -hE "^ +(FAIL|SIGABRT|ABORT|TIMEOUT|LEAK-FAIL) |panicked|^error|^FAILED |^ERROR " "$LOGS"/*.log | sort -u | head -40
+  echo "TESTS FAILED（くわしくは $LOGS）"
+  exit 1
+fi
 echo "ALL CHECKS OK"
