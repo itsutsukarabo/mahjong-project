@@ -1,6 +1,6 @@
 //! 対戦モード（段 G1、docs/spec/GAME_PROTOCOL.md）：ブラウザの Worker の中で 1 局戦を進める受け口。
 //!
-//! - ルールは天鳳三麻（1 局戦・半荘）と、フィーバー三麻（1 局戦だけ。`fever.rs`）
+//! - ルールは天鳳三麻（1 局戦・半荘）と、フィーバー三麻（1 局戦だけ。卓の状態のフィーバーの欄は mj-log の `TableView` のもの）
 //! - 局を進めるのは mj-core の `Game`、人の選択肢は `Kyoku::human_choices`、人の行動は `Action::parse_human`（D-148）、
 //!   相手は mj-bots の `RuleBot`、観測は mj-features の `Observer`（D-043：観測を作る実装は 1 つだけ）。ルールはここでも書かない
 //! - 画面へ渡すのは人の席から見てよいものだけ：席視点版の牌譜（`mj_log::redact`）と、それだけから作った卓の状態
@@ -863,13 +863,7 @@ impl Session {
                     .filter(|u| u["event_idx"].as_u64().is_some_and(|x| x >= e0)),
             );
         }
-        let mut states = serde_json::to_value(&new_states).map_err(|e| e.to_string())?;
-        crate::fever::add_fields(
-            self.game.rules(),
-            self.game.current_kyoku().fever(),
-            &lines,
-            states.as_array_mut().expect("a list of states"),
-        );
+        let states = serde_json::to_value(&new_states).map_err(|e| e.to_string())?;
         let human = if last && me.nuki.is_none() {
             self.choices_of(seat)
         } else {

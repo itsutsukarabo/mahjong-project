@@ -11,7 +11,6 @@
 use wasm_bindgen::prelude::*;
 
 pub mod drawn;
-pub mod fever;
 pub mod game;
 pub mod model;
 pub mod truth;

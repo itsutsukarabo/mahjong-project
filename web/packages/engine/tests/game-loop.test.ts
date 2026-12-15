@@ -608,8 +608,8 @@ describe("pause (GAME_UI 9.16-8, 9.21)", () => {
 describe("asHuman", () => {
   it("turns the bot's nuki into the drawn one when it can be taken, for the north and the fever tiles", () => {
     expect(asHuman("kita", ["kita", "kita:tsumogiri"])).toBe("kita:tsumogiri");
-    expect(asHuman("kita:1m", ["kita:1m", "kita:1m:tsumogiri", "kita:3m"])).toBe("kita:1m:tsumogiri");
-    expect(asHuman("kita:3m", ["kita:1m:tsumogiri", "kita:3m"])).toBe("kita:3m");
+    expect(asHuman("kita:1m", ["kita:1m", "kita:1m:tsumogiri", "kita:Fm"])).toBe("kita:1m:tsumogiri");
+    expect(asHuman("kita:Fm", ["kita:1m:tsumogiri", "kita:Fm"])).toBe("kita:Fm");
     expect(asHuman("dahai:1p", ["dahai:1p", "dahai:1p:tsumogiri"])).toBe("dahai:1p");
   });
 });

@@ -26,9 +26,9 @@ const hora = (actor: number, target: number, han: number, points: number, deltas
 function scene(name: string): TableView {
   const seats: SeatView[] = Array.from({ length: N }, (_, s) => ({
     seat: s, name: NAMES[s]!, wind: ["E", "S", "W"][s]!, score: [62, -20, -42][s]!,
-    hand: ["1m", "1m", "7mr", "1p", "2p", "3p", "7p", "7p", "Pp", "E", "E", "W", "W"], drawn: s === viewSeat ? "7mR" : null,
-    river: Array.from({ length: 8 }, (_, i) => ({ pai: ["1p", "9s", "E", "3m", "5m", "7s", "C", "F"][i]!, tsumogiri: s !== 1, riichi: s === 1 && i === 2, called: false, ron: false })),
-    melds: [], kita: s === 1 ? ["N", "3m"] : [], riichi: s === 1,
+    hand: ["1m", "1m", "7mr", "1p", "2p", "3p", "7p", "7p", "Pp", "E", "E", "W", "W"], drawn: s === viewSeat ? "7mn" : null,
+    river: Array.from({ length: 8 }, (_, i) => ({ pai: ["1p", "9s", "E", "Fm", "Bm", "7s", "C", "F"][i]!, tsumogiri: s !== 1, riichi: s === 1 && i === 2, called: false, ron: false })),
+    melds: [], kita: s === 1 ? ["N", "Fm"] : [], riichi: s === 1,
   }));
   const v: TableView = {
     kyoku_idx: 0, event_idx: 40, event_type: "tsumo", actor: 1, bakaze: "E", kyoku: 1, honba: 0, kyotaku: 0, oya: 0,
@@ -38,7 +38,7 @@ function scene(name: string): TableView {
   const horas = [
     hora(1, 1, 3, 14, [-7, 14, -7], { [F.aliceFlipped]: ["1p", "7p", "Pp"], [F.aliceHits]: 2, [F.aliceMode]: "tulip_tulip", [F.aliceSteps]: [{ [F.stepHits]: 1, [F.stepFall]: false }, { [F.stepHits]: 1, [F.stepFall]: false }, { [F.stepHits]: 0, [F.stepFall]: true }] }),
     hora(1, 0, 2, 4, [-4, 4, 0]),
-    hora(1, 2, 13, 34, [0, 34, -34], { [F.aliceFlipped]: ["3m", "7mR", "E", "S"], [F.aliceHits]: 4, [F.aliceMode]: "tulip_tulip" }),
+    hora(1, 2, 13, 34, [0, 34, -34], { [F.aliceFlipped]: ["Fm", "7mn", "E", "S"], [F.aliceHits]: 4, [F.aliceMode]: "tulip_tulip" }),
   ];
   const ext = v as unknown as Record<string, unknown>;
   (seats[1] as unknown as Record<string, unknown>)[F.seatFever] = { [F.double]: name !== "single", [F.wins]: 3, [F.points]: 52 };

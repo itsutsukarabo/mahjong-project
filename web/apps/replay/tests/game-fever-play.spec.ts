@@ -56,6 +56,9 @@ for (const name of ["own_fever", "other_fever", "plain_win"]) {
     expect(kinds).toContain("rake");
     expect(kinds.filter((k) => k === "draw").length).toBe(name === "plain_win" ? 0 : 1);
     await expect(box).not.toContainText("符");
+    // アリスのヒットの数は牌譜の欄（v0.7）から：「ヒット —」は残らない
+    await expect(box).not.toContainText("—");
+    if (name === "plain_win") await expect(box).toContainText(/ヒット \d+ × \d+ 点/);
     // 役の多い和了の長い行も、窓の中で折り返して収まる
     const out = await box.evaluate((e) => {
       const b = e.getBoundingClientRect();

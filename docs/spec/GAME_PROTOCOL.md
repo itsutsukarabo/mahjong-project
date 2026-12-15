@@ -172,17 +172,17 @@
 - **持ち時間は必ずある**：`create` の `time` は要る欄で、`enabled: true` だけを受ける（なし・省略は断る）
 
 ### 5.7 フィーバー三麻の卓の状態の欄（第13版、2026-12-16。GAME_UI §10.1.6・§10.1.9）
-`config.rules` が `fever-sanma` の対局だけ、`update.states` のそれぞれに mj-wasm が足す（`crates/mj-wasm/src/fever.rs`）。`TableView`（mj-log）に欄が入ったら（段 F1-5）そちらに替える。天鳳三麻の対局には 1 つも付かない。
+`config.rules` が `fever-sanma` の対局の `update.states` には、`TableView`（`crates/mj-log/src/view.rs`）のフィーバーの欄がそのまま載る。mj-wasm は足しも直しもしない（同じ値を 2 か所で作らない）。天鳳三麻の対局には 1 つも付かない。
 | 欄 | 中身 |
 |---|---|
-| `seats[].fever` | その席がフィーバー中なら `{double, wins, points}`（この局での和了の数と点の合計）、ほかの席は `null`。フィーバーの前は欄がない |
+| `seats[].fever` | その席がフィーバー中なら `{double, wins, points}`（和了の数と点の合計）、入っていなければ `null` |
 | `seats[].tsumogiri_only` | ほかの人のフィーバー中で、ツモ切りしかできない |
-| `live_remaining`（直し） | 嶺上牌が別の列の山（`wall.layout = "fixed_rinshan"`）での、ツモの残り。エンジンの `Kyoku::live_remaining` と同じ値 |
-| `result`（直し） | フィーバーで局が続く間、和了の時点だけその 1 つの和了を入れ、次の時点からは `null` |
-- `horas_in_kyoku`（この局のここまでの和了。0 回でも必ずある）・`rake`（`kyoku_end` の時点だけ。0 でも必ずある）は `TableView`（mj-log）の欄で、ここでは作らない
-- **いつから付くか**：立直が成り立った `reach_accepted` の時点から。発動は宣言の時にエンジンの中では決まっているが、宣言牌だけを先に送る間（§5.1）にほかの人へ知らせない
-- どの欄も、その席に送った行とルールから決まる（席視点版で隠れる情報は入れない）。和了の点・ヒットは計算せず、牌譜の値を足すだけ
-- まだないもの：アリスのヒットの合計・1 枚ごとのヒットと転落・判定の種類（牌譜の欄がない。F1-5）。画面は「ヒット —」と出す
+| `horas_in_kyoku` | この局のここまでの和了（0 回でも必ずある） |
+| `rake` | `kyoku_end` の時点だけ（0 でも必ずある） |
+- **いつからフィーバーになるか**：立直が成り立った `reach_accepted` の時点から（`reach_accepted.fever`、LOG_FORMAT §4.7）。発動は宣言の時にエンジンの中では決まっているが、宣言牌だけを先に送る間（§5.1）にほかの人へ知らせない
+- `result`：フィーバーで局が続く和了の結果は、次の動きで消える（積みは `horas_in_kyoku`）
+- 和了の行（`hora`）のアリスの欄 `alice_mode`・`alice_hits`・`alice_steps` も牌譜のまま。画面は計算しない
+- 牌の表記は LOG_FORMAT §3（フィ萬 `Fm`・バ萬 `Bm`・虹 7 `7mn`・`7pn`・`7sn`）。選択肢・行動も同じ（`kita:Fm`）。前の表記（`kita:3m`）は選択肢にないので断られる
 
 ## 6. 相手の打ち手
 - 受け口は**「席の観測を受け取り、行動を返す」**（`web/packages/engine/src/opponent.ts` の `Opponent`）：

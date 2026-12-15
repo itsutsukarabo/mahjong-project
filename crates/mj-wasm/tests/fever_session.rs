@@ -79,14 +79,8 @@ fn fever_games_run_to_the_end_and_the_fields_follow_the_log() {
         }
         let log = mj_log::parse_jsonl(&s.finished_log().unwrap()).unwrap();
         mj_log::validate_full(&log).unwrap();
-        // 厳密な再生は、抜きドラの行動（`kita:<牌>`）をまだ知らない（段 F1-5。FEVER_RULES_PLAN §9）。抜きのない局は通る。
-        // F1-5 が入ってこの確かめが落ちたら、どの局でも通ることを確かめる形に直す
-        let nuki = log.iter().any(|e| e["type"] == "kita");
-        assert_eq!(
-            mj_log::replay::replay_strict(&log).is_ok(),
-            !nuki,
-            "seed {seed}"
-        );
+        mj_log::replay::replay_strict(&log).unwrap_or_else(|e| panic!("seed {seed}: {e:?}"));
+        assert_eq!(log[0]["format_version"], "0.7");
         assert_eq!(lines.len(), log.len());
 
         // 1 つずつ数え直して比べる。フィーバーの印は reach_accepted の行から
@@ -117,9 +111,23 @@ fn fever_games_run_to_the_end_and_the_fields_follow_the_log() {
             }
             match e["type"].as_str().unwrap() {
                 "hora" => {
-                    assert_eq!(v["result"]["horas"][0]["points"], e["points"]);
-                    if on {
-                        assert_eq!(v["result"]["horas"].as_array().unwrap().len(), 1);
+                    let now = v["result"]["horas"].as_array().unwrap();
+                    assert_eq!(now.last().unwrap()["points"], e["points"]);
+                    // 続いた和了は次の動きで結果から消える：残るのは、並んだ hora の行（ダブロン）の分だけ
+                    let row = body[..=i]
+                        .iter()
+                        .rev()
+                        .take_while(|x| x["type"] == "hora")
+                        .count();
+                    assert_eq!(now.len(), row, "seed {seed} event {i}");
+                    // アリスをめくった和了には、ヒットの合計・1 枚ごとの結果・判定の種類が必ずある（画面が「ヒット —」にならない）
+                    if let Some(f) = e["alice_flipped"].as_array() {
+                        let steps = e["alice_steps"].as_array().unwrap();
+                        assert_eq!(steps.len(), f.len());
+                        let sum: u64 = steps.iter().map(|x| x["hits"].as_u64().unwrap()).sum();
+                        assert_eq!(e["alice_hits"], json!(sum));
+                        assert!(e["alice_mode"].is_string());
+                        *seen.entry("alice").or_default() += 1;
                     }
                 }
                 "kyoku_end" => assert_eq!(v["rake"], e["rake"]),
@@ -144,7 +152,7 @@ fn fever_games_run_to_the_end_and_the_fields_follow_the_log() {
         *seen.entry("nuki").or_default() += nuki;
     }
     println!("{seen:?}");
-    for k in ["fever", "fever wins", "draw", "won", "nuki"] {
+    for k in ["fever", "fever wins", "draw", "won", "nuki", "alice"] {
         assert!(seen.get(k).copied().unwrap_or(0) > 0, "no {k}: {seen:?}");
     }
 }
