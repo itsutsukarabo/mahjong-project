@@ -1,5 +1,5 @@
 {
   "extends": "../../tsconfig.base.json",
-  "compilerOptions": { "types": ["node"], "allowImportingTsExtensions": true, "resolveJsonModule": true },
-  "include": ["../../packages/engine/src/assets.d.ts", "src", "tests", "vite.config.ts", "vitest.config.ts"]
+  "compilerOptions": { "types": ["node"], "allowImportingTsExtensions": true, "resolveJsonModule": true, "allowJs": true, "checkJs": true },
+  "include": ["../../packages/engine/src/assets.d.ts", "src", "deploy", "tests", "vite.config.ts", "vitest.config.ts"]
 }

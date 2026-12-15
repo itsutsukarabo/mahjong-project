@@ -27,6 +27,7 @@ describe("the online entrance", () => {
     expect(cleanName(" \n ")).toBe("");
     expect(onlineNote("no_room")).toContain("ありません");
     expect(onlineNote("protocol 11 is not 12: reload the page")).toContain("読み込み直して");
+    expect(onlineNote("the server is stopping")).toContain("サーバーを止めます");
     expect(onlineNote("x")).toContain("x");
   });
 });

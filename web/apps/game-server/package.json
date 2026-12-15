@@ -7,6 +7,7 @@
   "scripts": {
     "build": "vite build",
     "serve": "vite build && node dist/main.js",
+    "pack": "node deploy/pack.mjs",
     "typecheck": "tsc -p .",
     "test": "vitest run",
     "bench": "node --expose-gc bench/bench.mjs"

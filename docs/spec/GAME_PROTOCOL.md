@@ -157,6 +157,7 @@
 - **画面 → サーバー**（どれも、ここにない欄があれば拒む。席の番号を言う欄はない）：`hello {protocol, screen}`・`create {length, seats, name, password?, time}`・`join {room, name}`・`resume {room, seat_key}`・`back`・`start`（主だけ、人の席が埋まってから）・`act {action, decision}`・`nuki {tiles, decision}`・`shown {decision}`・`next_kyoku`・`log`。座った後のものには `seat_key`。`act`・`nuki` の `screen_ms`・`mode_ms`・`by` は §3 と同じで、記録にだけ使う
 - **サーバー → 画面**：`hello`・`created`・`joined`（自分の席と鍵）・`resumed`・`seats`（名前・人か AI か・つながっているか・代わりの打ち手か）・`started {seat, length, time}`・`update`・`clock`・`rejected`・`log`・`error`。型は `web/packages/engine/src/online.ts`
 - **席のくじ**：`start` を受けたとき、サーバーが乱数で席を並べ替える（席の鍵は人と一緒に動く）。対局の席は `started` の `seat` で、待つ部屋の席とは違うことがある。直後に、並べ替えた後の `seats` を送る
+- **サーバーを止めるとき**（入れ替えなど。GAME_UI §10.2.15）：全員に `error`（`the server is stopping`、`fatal`）を送ってから閉じる。対局はサーバーの中にしかないので、続きはない（画面はつなぎ直さない）
 - **対局の前に出た人**：その席は空き、鍵は使えなくなる（同じ招待で入り直す）。主が出たら部屋は消え、待っている人には `error`（`the host left the room`、`fatal`）を送って閉じる
 - **局の間**：人の席が全員 `next_kyoku` を送るか、30 秒たったら次の局（対戦の画面は 25 秒で自分から `next_kyoku` を送る：画面だけが結果の窓で止まって、ほかの人を待たせないため）
 - **代わりの打ち手（RuleBot）**（オーナーの決定 2026-12-16）：人の席は、①受け口が切れた ②**続けて 3 回時間切れ**になった、のどちらかで代わりになる。切れたときは今の判断から、時間切れのときは次の判断から打つ。答えを 1 つでも送れば、時間切れの数は 0 に戻る

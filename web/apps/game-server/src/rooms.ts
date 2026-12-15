@@ -73,6 +73,10 @@ export class Rooms {
     this.limits = limits;
   }
 
+  /** 打っている部屋の数（入れ替えの台本が見る） */
+  get playing(): number {
+    return [...this.rooms.values()].filter((r) => r.state === "playing").length;
+  }
   get size(): number {
     return this.rooms.size;
   }

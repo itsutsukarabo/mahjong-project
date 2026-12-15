@@ -1,0 +1,39 @@
+# /etc/systemd/system/mj-game.service（GAME_UI §10.2.15）
+# 起動 systemctl start mj-game ／ 止める systemctl stop mj-game ／ 記録 journalctl -u mj-game
+[Unit]
+Description=mj-game online server
+After=network.target
+
+[Service]
+User=mj-game
+Group=mj-game
+WorkingDirectory=/opt/mj-game/current
+# 秘密（合言葉）と URL。root だけが読める形で置く（chmod 600）。中身の例は .env.example
+EnvironmentFile=/etc/mj-game/env
+Environment=MJ_GS_PAGES=/opt/mj-game/current/pages
+ExecStart=/usr/local/bin/node /opt/mj-game/current/main.js
+Restart=on-failure
+RestartSec=2
+# 止めるとき：画面に知らせてから自分で終わる（長くて 2 秒ほど）
+TimeoutStopSec=10
+# 1 GB の貸しサーバーで、暴れても OS と Caddy を道連れにしない
+MemoryMax=600M
+
+# できることを絞る：書ける所なし・ほかのプロセスや利用者の所は見えない
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

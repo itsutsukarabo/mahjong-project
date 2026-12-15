@@ -23,7 +23,7 @@ test.beforeAll(async ({}, info) => {
   if (info.project.name !== "pc") return;
   execFileSync(process.execPath, [join(server, "node_modules", "vite", "bin", "vite.js"), "build", "--logLevel", "error", "--outDir", out], { cwd: server, stdio: "pipe" });
   // 待ちなし（サーバーの側の設定。この PC だけで待ち受けるときにだけ効く）
-  child = spawn(process.execPath, [join(out, "main.js")], { env: { ...process.env, MJ_GS_HOST: "127.0.0.1", MJ_GS_PORT: "0", MJ_GS_HOST_PASSWORD: "", MJ_GS_TEST_NO_WAIT: "1" }, stdio: ["ignore", "pipe", "pipe"] });
+  child = spawn(process.execPath, [join(out, "main.js")], { env: { ...process.env, MJ_GS_HOST: "127.0.0.1", MJ_GS_PORT: "0", MJ_GS_HOST_PASSWORD: "", MJ_GS_ORIGIN: "", MJ_GS_PAGES: join(server, "..", "replay", "dist"), MJ_GS_TEST_NO_WAIT: "1" }, stdio: ["ignore", "pipe", "pipe"] });
   port = await new Promise<number>((resolve, reject) => {
     let err = "";
     child.stderr!.on("data", (d) => (err += String(d)));
@@ -306,4 +306,35 @@ test("a wrong invite, a full room and a lost server are told in words; the entra
   await expect(x.page.locator("#titleStart")).toBeVisible();
   await expect(x.page.locator("#titleOnline")).toBeHidden();
   await Promise.all([a, b, x].map((s) => s.ctx.close()));
+});
+
+test("the server gives the screen too: from its own address, 2 people play to the end under the CSP, and a game alone works there", async ({ browser }) => {
+  const site = `http://127.0.0.1:${port}`;
+  const bad: string[] = [];
+  /** CSP に止められた読み込み・見つからないファイルは、コンソールのエラーに出る */
+  const watch = (s: Screen) => {
+    s.page.on("console", (m) => m.type() === "error" && bad.push(m.text()));
+    s.page.on("response", (r) => r.status() >= 400 && bad.push(`${r.status()} ${r.url()}`));
+  };
+  const a = await openPage(browser, `${site}/`);
+  watch(a);
+  expect(a.page.url()).toBe(`${site}/game.html?online=1`);
+  await a.page.goto(`${site}/game.html?online=1&anim=0`);
+  await a.page.evaluate(() => window.__game.ready);
+  await a.page.locator("#titleOnline").click();
+  await a.page.locator("#onName").fill("A");
+  await a.page.locator("#onCreate").click();
+  await expect(a.page.locator("#lobby")).toBeVisible();
+  const url = await a.page.locator("#lobbyUrl").inputValue();
+  expect(url).toBe(`${site}/game.html?online=1#room=${mine(a).room}`);
+  const b = await guest(browser, url, "B");
+  watch(b);
+  await a.page.locator("#lobbyStart").click();
+  await Promise.all([playOn(a), playOn(b)]);
+  checkFrames([a, b]);
+  // 同じ所から、1 人の対局（Worker と WASM）も動く
+  await b.page.goto(`${site}/game.html?seed=0x1&seat=0&botdelay=0&anim=0&autostart=1`);
+  await b.page.waitForFunction(() => window.__game?.choices() !== null, null, { timeout: 30_000 });
+  expect(bad).toEqual([]);
+  await Promise.all([a, b].map((s) => s.ctx.close()));
 });

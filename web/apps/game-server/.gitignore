@@ -9,3 +9,5 @@ secrets/
 data/
 # Playwright が自分用に作るまとめ
 dist-pw/
+# 貸しサーバーに置くファイル（deploy/pack.mjs が作る）
+out/

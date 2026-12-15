@@ -1,0 +1,9 @@
+# /etc/caddy/Caddyfile の例（GAME_UI §10.2.15）。example.com を自分の名前に替える。
+# 証明書は Caddy が自分で取り、自分で取り直す（80 番と 443 番が外から届くこと）
+example.com {
+	encode zstd gzip
+	header Strict-Transport-Security "max-age=31536000"
+	# サーバーの中の台本だけが見る所
+	respond /status 404
+	reverse_proxy 127.0.0.1:8800
+}

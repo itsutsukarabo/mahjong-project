@@ -1,52 +1,31 @@
-// オンライン対戦のサーバーを起動する（GAME_UI §10.2.11）：node src/main.ts（設定は .env か環境変数：.env.example）。
+// オンライン対戦のサーバーを起動する（GAME_UI §10.2.11・§10.2.15）：設定は .env か環境変数（.env.example）。
 // node がそのまま読めない部品（@mj/engine の TS）を使うので、vite で 1 つにまとめて動かす（pnpm serve）
-import { createServer } from "node:http";
-import { WebSocketServer } from "ws";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import buildInfo from "@mj/engine/build-info";
 import { NO_PACING } from "@mj/engine/pacing";
 import { loadConfig } from "./config.ts";
-import { Hub } from "./hub.ts";
-import { Budget, MESSAGE_MAX_BYTES } from "./messages.ts";
-import { Rooms } from "./rooms.ts";
+import { Budget } from "./messages.ts";
+import { startServer } from "./server.ts";
 
+const here = dirname(fileURLToPath(import.meta.url));
 const cfg = loadConfig();
-const rooms = new Rooms(Date.now, { maxRooms: 50, idleMs: cfg.roomIdleMs });
-// 待ちなし・受け口の数の上限なし（Playwright のテスト用。待ちなしの対局は人よりずっと速く、上限に当たる）：この PC だけで待ち受けるときにだけ効く。画面からは変えられない
-const noWait = process.env.MJ_GS_TEST_NO_WAIT === "1" && cfg.host === "127.0.0.1";
-const hub = new Hub(rooms, { hostPassword: cfg.hostPassword, screen: process.env.MJ_GS_SCREEN ?? "dev", budget: noWait ? () => new Budget(1e6, 1e6) : undefined, match: { pacing: noWait ? NO_PACING : undefined, engineGit: buildInfo.sources_commit ?? "unknown", log: (l) => console.error(l) } });
+// 置いた版（deploy/pack.mjs）なら、その名前が隣の release.json にある
+const file = join(here, "release.json");
+const release = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as { id: string }).id : "dev";
+// 待ちなし・受け口ごとの数の上限なし（Playwright のテスト用。待ちなしの対局は人よりずっと速く、上限に当たる）：外に出さないときにだけ効く。画面からは変えられない
+const noWait = process.env.MJ_GS_TEST_NO_WAIT === "1" && cfg.origin === null;
+const server = await startServer(cfg, {
+  release,
+  hub: { budget: noWait ? () => new Budget(1e6, 1e6) : undefined, match: { pacing: noWait ? NO_PACING : undefined, engineGit: buildInfo.sources_commit ?? "unknown", log: (l) => console.error(l) } },
+});
+console.log(`game-server ${release}: http://${cfg.host}:${server.port}/health, ws://${cfg.host}:${server.port}/ws (pid ${process.pid})`);
 
-const http = createServer((req, res) => {
-  if (req.url === "/health") {
-    res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
-    res.end("ok\n");
-    return;
-  }
-  res.writeHead(404);
-  res.end();
-});
-// 中身の大きさの上限は ws の受け口でも掛ける（大きい中身を読む前に切る）
-const wss = new WebSocketServer({ server: http, path: "/ws", maxPayload: MESSAGE_MAX_BYTES });
-/** 生きているか：答えのない受け口（線が切れたまま）は切る。席は代わりの打ち手になる */
-const PING_MS = 15_000;
-wss.on("connection", (ws) => {
-  let alive = true;
-  ws.on("pong", () => (alive = true));
-  const ping = setInterval(() => {
-    if (!alive) return ws.terminate();
-    alive = false;
-    ws.ping();
-  }, PING_MS);
-  ws.on("close", () => clearInterval(ping));
-  const c = hub.connect(
-    (m) => ws.send(JSON.stringify(m)),
-    () => ws.close(1008),
-  );
-  ws.on("message", (data, isBinary) => (isBinary ? ws.close(1003) : c.receive(Array.isArray(data) ? Buffer.concat(data) : Buffer.isBuffer(data) ? data : Buffer.from(data))));
-  ws.on("close", () => c.gone());
-  ws.on("error", () => c.gone());
-});
-http.listen(cfg.port, cfg.host, () => {
-  const a = http.address();
-  const port = typeof a === "object" && a ? a.port : cfg.port;
-  console.log(`game-server: http://${cfg.host}:${port}/health, ws://${cfg.host}:${port}/ws (pid ${process.pid})`);
-});
+let stopping = false;
+for (const s of ["SIGTERM", "SIGINT"] as const)
+  process.on(s, () => {
+    if (stopping) return;
+    stopping = true;
+    void server.stop().then(() => process.exit(0));
+  });

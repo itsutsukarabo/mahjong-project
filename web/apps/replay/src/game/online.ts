@@ -53,6 +53,7 @@ export function onlineNote(message: string): string {
     "the host left the room": "部屋を作った人が出たので、部屋はなくなりました",
     no_seat: "その対局にはもう戻れません（終わってから時間がたったか、止まりました）",
     "this seat was opened on another screen": "この席は、別の画面で開かれました",
+    "the server is stopping": "サーバーを止めます（入れ替えなど）。この対局は続けられません。少し待ってから、部屋を作り直してください",
     no_room: "その招待の部屋はありません（終わったか、符号の打ち間違いです）",
     full: "その部屋はもう満席です",
     started: "その部屋の対局はもう始まっています",
