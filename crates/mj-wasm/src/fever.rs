@@ -3,6 +3,8 @@
 //! - 卓の状態（`mj_log::view::TableView`）にはフィーバーの欄がまだない（段 F1-5）。それまでの間、対戦の対局の `update` の中だけで足す
 //! - フィーバーの席・ダブルかはエンジンの値（`Kyoku::fever`）。いつからかは牌譜の行から：立直が成り立った時（`reach_accepted`）
 //!   （FEVER_RULES_PLAN §14.2 の 1）。**`reach_accepted` を送る前の状態には入れない**（宣言牌だけを先に送るとき、ロンの前に分からないように）
+//! - **`live_remaining` と `result` の直しは、`crates/mj-log/src/view.rs` の直しを待つ一時の形**（オーナー 2026-12-16）：今の `TableView` は
+//!   嶺上牌のツモも残りから引き、フィーバー中の和了の結果を次の時点にも残す。view.rs が直ったら、ここの直しを外す（同じ値を 2 か所で作らない）
 //! - 和了の数・点・レーキは、その席に送った行の値を数えて足すだけ。ルールの判断はここでしない（原則 1）
 //! - フィーバーのないルール（天鳳三麻）では何もしない
 
@@ -49,13 +51,13 @@ pub fn add_fields(rules: &Rules, fever: Option<Fever>, lines: &[Value], states: 
         let last = upto.last().copied().unwrap_or(&Value::Null);
         let rake = last.get("rake").cloned();
         let o = v.as_object_mut().expect("a table");
-        // 通常のツモの残り：嶺上牌は別の列（今の TableView は嶺上のツモも引いて数える）
+        // 【view.rs の直しを待つ一時の形】通常のツモの残り：嶺上牌は別の列（今の TableView は嶺上のツモも引いて数える）
         o.insert(
             "live_remaining".into(),
             json!(wall.live_remaining(drawn, kans)),
         );
         if let Some(f) = on {
-            // フィーバーの和了は局が続く：和了の行では、その和了だけ。次の行からは結果なし（和了の積みは horas_in_kyoku）
+            // 【view.rs の直しを待つ一時の形】フィーバーの和了は局が続く：和了の行では、その和了だけ。次の行からは結果なし（和了の積みは horas_in_kyoku）
             match last["type"].as_str() {
                 Some("hora") => {
                     o["result"] = json!({"horas": [body(last)], "ryukyoku": null});

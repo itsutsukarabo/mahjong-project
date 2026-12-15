@@ -1,7 +1,8 @@
 // アクションの選び方（GAME_UI §9.1・§9.3〜§9.5）：エンジンから受け取った人の選択肢を、アクションの段のボタンと「選ぶモード」に割り当てる。
 // DOM を使わない。合法かは決めない：選択肢の 1 つずつを「要る牌の組」に直し、選んだ牌の組と同じものを引くだけ（原則1）。
 import type { TableView } from "@mj/log-types";
-import { placeKey, tileLabel } from "@mj/table-model";
+import { placeKey } from "@mj/table-model";
+import { nukiName, plain, tileName } from "./tiles";
 
 /** 手の中の 1 枚（key は placeKey。描いた牌と同じもの） */
 export interface HandTile {
@@ -29,17 +30,11 @@ export interface ActionButton {
   mode?: PickMode;
 }
 
-/** 牌の名前（説明の字）。フィーバーの牌（虹 7・白ポッチ）は共通の部品の表（tileLabel）にないので、ここで足す */
-const tileName = (t: string): string => (t === "Pp" ? "白ポッチ" : t.endsWith("R") ? `虹${tileLabel(t.slice(0, -1))}` : tileLabel(t));
 /** 抜きの行動（`kita`・`kita:1m`、ツモった牌なら後ろに `:tsumogiri`）の牌。牌のない表記は北 */
 const nukiTile = (a: string): { tile: string; drawn: boolean } => {
   const p = a.split(":").slice(1);
   return { tile: p.find((x) => x !== "tsumogiri") ?? "N", drawn: p.includes("tsumogiri") };
 };
-/** 抜く牌の名前。3m・5m を抜けるのはフィーバーだけで、そこではフィ萬・バ萬の枠（rules/fever-sanma.toml） */
-const nukiName = (tile: string): string => ({ "3m": "フィ萬", "5m": "バ萬" })[tile] ?? tileName(tile);
-/** 同じ種類の牌（赤 5・赤 7・虹 7・白ポッチを、ふつうの牌の表記に） */
-const plain = (t: string): string => (t === "Pp" ? "P" : t.replace(/[rR]$/, ""));
 
 const head = (a: string) => a.split(":")[0]!;
 
