@@ -1,0 +1,257 @@
+// 人の席が複数ある対局を進める輪（オンライン対戦、GAME_PROTOCOL §5.6）。サーバー（web/apps/game-server）が動かす。
+// 1 人の対局の輪（game-loop.ts の runGame）とは別の関数で、そちらは変えていない。時計・乱数・送り口は外から渡す（tests/table-loop.test.ts は偽の時計）。
+// ルールは書かない（原則1）：切る所はエンジンの send_plan、選択肢・時間切れの行動もエンジン。
+// どの席にも守ること：
+// - 送るのは TableSession.update(席, …) の中身（その席の席視点版）だけ。ほかの人の席に判断があることは、どの中身にも出ない
+// - 切る所と待ち（Pacer）は卓に 1 つで、だれの行動でも同じ。待ちは送った時刻から測り、人が考える時間に重ねる
+// - 残る差（オーナーの決定 2026-12-15）：人が待ちより長く考えると次が遅れ、「だれかが考えている」ことは分かる。だれか・何を選べるかは分からない
+import { chooseAll, MOVE_MS, SHOWN_SLACK_MS } from "./game-loop";
+import type { GameMessage, GameUpdate, HumanReply, TimingLine } from "./game-protocol";
+import type { Opponent } from "./opponent";
+import { type Clock, type Pacer, realClock, type WaitKind } from "./pacing";
+
+/** 使うエンジンの口（mj-wasm の TableSession） */
+export interface TableEngine {
+  send_plan(from: number): string;
+  update(seat: number, from: number, to?: number): string;
+  humans(): string;
+  opponents(): string;
+  observation(seat: number): string;
+  sample_unit(seat: number): number;
+  rulebot(seat: number): string;
+  act(actions: string): void;
+  nuki(seat: number, tiles?: string): string;
+  nuki_next(seat: number): string | undefined;
+  time(): string | undefined;
+  clock(seat: number, elapsed_ms: number): string | undefined;
+  spend(seat: number, elapsed_ms: number): string | undefined;
+  timeout_action(seat: number): string | undefined;
+  decision_number(): number;
+  position(): string;
+  is_over(): boolean;
+}
+
+/** 人の席の答え：行動・まとめて抜く（GAME_PROTOCOL §3 の nuki）・代わりの打ち手（切れた席。RuleBot が打つ） */
+export type TableReply = HumanReply | (Omit<HumanReply, "action"> & { nuki: "all" | string[] }) | { standin: true };
+
+export interface TableIo {
+  /** 席 seat の人にだけ送る */
+  post(seat: number, m: GameMessage): void;
+  /** 席 seat の答えを 1 つ待つ（選択肢を送る前に呼ぶ） */
+  human(seat: number): Promise<TableReply>;
+  /** 時間切れ：待っていた答えを捨てる（この後に届いた行動は拒む） */
+  cancelHuman(seat: number): void;
+  /** 席 seat の画面がその判断の選択肢を描いた時刻（clock の時刻） */
+  shown?(seat: number, decision: number): Promise<number>;
+  /** 局の間：全員が「次の局へ」を押す（か、待つ長さの上限が来る）まで */
+  nextKyoku(): Promise<void>;
+  alive(): boolean;
+  /** 考えた時間の記録（サーバーの中だけ。対局の途中でだれにも送らない） */
+  record?(line: TimingLine | StandinLine): void;
+}
+
+/** 代わりの打ち手が打った判断 */
+export interface StandinLine {
+  type: "decision";
+  decision: number;
+  kyoku_idx: number | null;
+  event_idx: number | null;
+  seat: number;
+  by: "standin";
+  action: string;
+}
+
+interface ClockJson {
+  decision: number;
+  move: number;
+  reserve: number;
+  timed_out: boolean;
+}
+
+/** 人に聞いている判断 1 つ */
+interface Asked {
+  seat: number;
+  choices: string[];
+  decision: number;
+  answer: Promise<TableReply>;
+  postedAt: number;
+  capAt: number;
+}
+
+const TICK_MS = 100;
+/** 自分の手番の行動で切れる行：ほかの人への待ちを置く前に、打った本人にはすぐ見せる */
+const OWN_TURN = new Set(["dahai", "kita", "ankan", "kakan"]);
+const round1 = (x: number) => Math.round(x * 10) / 10;
+
+/** AI の表記の北抜きを人の表記に直す（代わりの打ち手が人の席を打つため。game-worker.ts・rebuild.ts の asHuman と同じ） */
+const asHuman = (action: string, choices: string[]) => (action === "kita" && choices.includes("kita:tsumogiri") ? "kita:tsumogiri" : action);
+
+export async function runTable(s: TableEngine, seats: number[], opponent: (seat: number) => Opponent, pacer: Pacer, io: TableIo, clock: Clock = realClock): Promise<void> {
+  const time = s.time();
+  const perAction = time === undefined ? 0 : Math.round((JSON.parse(time) as { per_action: number }).per_action * 10);
+  /** 席ごとの、次に送る行 */
+  const cursor = new Map(seats.map((x) => [x, 0]));
+  let sent = 0;
+  let byHuman = false;
+
+  const send = (seat: number, to: number): GameUpdate => {
+    const u = JSON.parse(s.update(seat, cursor.get(seat)!, to)) as GameUpdate;
+    cursor.set(seat, to);
+    return u;
+  };
+
+  if (time !== undefined) {
+    const reserve = Math.round((JSON.parse(time) as { reserve: number }).reserve * 10);
+    for (const x of seats) io.post(x, { type: "clock", decision: null, move: null, reserve, timed_out: false });
+  }
+
+  for (;;) {
+    const asked = new Map<number, Asked>();
+    for (const step of JSON.parse(s.send_plan(sent)) as { to: number; wait: WaitKind | null }[]) {
+      await pacer.wait(byHuman);
+      byHuman = false;
+      if (!io.alive()) return;
+      // 全部の席の中身を先に作ってから、続けて送る（席の順で送る時刻に差を付けない）
+      const out = seats.filter((x) => cursor.get(x)! < step.to).map((seat) => ({ seat, u: send(seat, step.to) }));
+      sent = step.to;
+      const over = out.some((o) => o.u.over);
+      const next = !over && out.some((o) => o.u.events.some((e) => e.type === "kyoku_end")) ? io.nextKyoku() : null;
+      const now = clock.now();
+      for (const { seat, u } of out)
+        if (u.choices !== null) asked.set(seat, { seat, choices: u.choices, decision: u.decision!, answer: io.human(seat), postedAt: now, capAt: now + u.states.length * MOVE_MS + SHOWN_SLACK_MS });
+      for (const { seat, u } of out) io.post(seat, { type: "update", ...u });
+      if (over) return;
+      if (next) {
+        await next;
+        if (!io.alive()) return;
+        // 局の間は数えない
+        for (const a of asked.values()) a.capAt = clock.now() + SHOWN_SLACK_MS;
+      }
+      pacer.sent(step.wait);
+    }
+
+    const at = s.decision_number();
+    const p = JSON.parse(s.position()) as [number, number] | null;
+    const where = { kyoku_idx: p?.[0] ?? null, event_idx: p?.[1] ?? null };
+    const pending = (JSON.parse(s.humans()) as [number, string[]][]).map(([seat]) => seat);
+    // 人の時計は AI の推論と並べて動かす（推論の後から数え始めると、出だしの遅れで AI に判断があったことが分かる）
+    const answers = pending.map(async (seat): Promise<[number, string]> => {
+      const a = asked.get(seat);
+      if (a) return [seat, await answer(a, at, where)];
+      // 全抜きの途中：選択肢は送っていない。エンジンの予定の次の 1 枚
+      const action = s.nuki_next(seat);
+      if (action === undefined) throw new Error(`seat ${seat} was not asked`);
+      io.record?.({ type: "decision", decision: at, ...where, seat, by: "nuki", action });
+      return [seat, action];
+    });
+    const bots = chooseAll(s, opponent, clock, (seat, action, ms) => io.record?.({ type: "decision", decision: at, ...where, seat, by: "ai", action, infer_ms: round1(ms) }));
+    const acts = [...(await bots), ...(await Promise.all(answers))];
+    if (!io.alive()) return;
+    s.act(JSON.stringify(acts));
+    byHuman = pending.length > 0;
+    // 全抜きの続きは、自分のツモの後の待ちを置かない（1 人の対局と同じ速さ）
+    if (pending.some((x) => !asked.has(x))) pacer.sent(null);
+
+    // 手番の行動は、打った本人にだけすぐ見せる（ほかの人には、前の行からの待ちの後に同時に）。中身は自分の行動だけ
+    const first = (JSON.parse(s.send_plan(sent)) as { to: number }[])[0];
+    for (const seat of pending) {
+      if (!first || cursor.get(seat)! >= first.to) continue;
+      const u = JSON.parse(s.update(seat, cursor.get(seat)!, first.to)) as GameUpdate;
+      if (!OWN_TURN.has(String(u.events.at(-1)?.type)) || !u.events.every((e) => e.actor === seat)) continue;
+      cursor.set(seat, first.to);
+      io.post(seat, { type: "update", ...u });
+    }
+  }
+
+  /** 席 1 つの答え（拒んだら待ち直す。時間は戻さない） */
+  async function answer(a: Asked, at: number, where: { kyoku_idx: number | null; event_idx: number | null }): Promise<string> {
+    const { seat } = a;
+    let start: number | null = null;
+    const r0 = time === undefined ? 0 : (JSON.parse(s.clock(seat, 0)!) as ClockJson).reserve;
+    for (;;) {
+      const got = time === undefined ? await a.answer : await withClock(a, () => start, (t) => (start = t));
+      if (!io.alive()) return "";
+      if (got !== null && "standin" in got) {
+        const action = asHuman(s.rulebot(seat), a.choices);
+        io.record?.({ type: "decision", decision: at, ...where, seat, by: "standin", action });
+        return action;
+      }
+      const now = clock.now();
+      const shown = got === null ? "" : "nuki" in got ? "nuki" : got.action;
+      const reject = (message: string) => {
+        a.answer = io.human(seat);
+        io.post(seat, { type: "rejected", action: shown, message });
+      };
+      if (got !== null && got.decision !== a.decision) {
+        reject(`decision ${got.decision} is over (now ${a.decision})`);
+        continue;
+      }
+      let action: string;
+      if (got === null) action = s.timeout_action(seat)!;
+      else if ("nuki" in got) {
+        try {
+          action = s.nuki(seat, got.nuki === "all" ? undefined : JSON.stringify(got.nuki));
+        } catch (e) {
+          reject(String(e));
+          continue;
+        }
+      } else {
+        action = got.action;
+        if (!a.choices.includes(action)) {
+          reject(`${action} is not a choice now`);
+          continue;
+        }
+      }
+      const elapsed = start === null ? 0 : Math.max(0, (got?.at ?? now) - start);
+      const spent = time === undefined ? null : (JSON.parse(s.spend(seat, elapsed)!) as ClockJson);
+      io.record?.({
+        type: "decision",
+        decision: at,
+        ...where,
+        seat,
+        by: got?.by ?? "human",
+        action,
+        screen_ms: got?.screen_ms ?? null,
+        side_ms: round1((got?.at ?? now) - a.postedAt),
+        used: spent ? (perAction - spent.move + (r0 - spent.reserve)) / 10 : null,
+        reserve_after: spent ? spent.reserve / 10 : null,
+        timed_out: got === null,
+        mode_ms: got === null ? null : (got.mode_ms ?? 0),
+      });
+      if (spent) io.post(seat, { type: "clock", decision: null, move: null, reserve: spent.reserve, timed_out: false });
+      return action;
+    }
+  }
+
+  /** 持ち時間（runGame の withClock と同じ決まり）：描いた時（なければ上限）から数え、0.1 秒ごとにその席だけへ残りを送る。時間切れなら null */
+  async function withClock(a: Asked, getStart: () => number | null, setStart: (t: number) => void): Promise<TableReply | null> {
+    const answered = a.answer;
+    if (getStart() === null) {
+      const shown = io.shown ? io.shown(a.seat, a.decision) : new Promise<number>(() => {});
+      const first = await Promise.race([answered.then((r) => ({ r })), shown.then((t) => ({ t })), clock.sleep(Math.max(0, a.capAt - clock.now())).then(() => ({ t: a.capAt }))]);
+      if ("r" in first) {
+        setStart(("at" in first.r ? first.r.at : undefined) ?? clock.now());
+        return first.r;
+      }
+      setStart(Math.min(first.t, a.capAt));
+    }
+    const start = getStart()!;
+    let last = -1;
+    for (;;) {
+      const used = clock.now() - start;
+      const tenths = Math.floor(used / TICK_MS);
+      const c = JSON.parse(s.clock(a.seat, used)!) as ClockJson;
+      if (tenths !== last || c.timed_out) io.post(a.seat, { type: "clock", decision: c.decision, move: c.move, reserve: c.reserve, timed_out: c.timed_out });
+      last = tenths;
+      if (c.timed_out) {
+        io.cancelHuman(a.seat);
+        return null;
+      }
+      const into = (clock.now() - start) % TICK_MS;
+      const tick = Symbol();
+      const r = await Promise.race([answered, clock.sleep(Math.max(1, TICK_MS - into)).then(() => tick)]);
+      if (r !== tick) return r as TableReply;
+      if (!io.alive()) return null;
+    }
+  }
+}

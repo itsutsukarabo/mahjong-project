@@ -1,0 +1,286 @@
+// 人の席が複数ある対局の輪（GAME_PROTOCOL §5.6、src/table-loop.ts）：本物のエンジン（WASM の TableSession）を仮の時計で進め、
+// 席ごとに届いた中身と時刻を見る。1 人の対局の輪（runGame）のテストは game-loop.test.ts
+import { readFileSync } from "node:fs";
+import { beforeAll, describe, expect, it } from "vitest";
+import init, { TableSession } from "../pkg/mj_wasm.js";
+import type { GameMessage, GameUpdate } from "../src/game-protocol";
+import { RuleBotOpponent } from "../src/opponent";
+import { type Clock, DEFAULT_PACING, NO_PACING, Pacer, type Pacing } from "../src/pacing";
+import { runTable, type TableEngine, type TableReply } from "../src/table-loop";
+
+beforeAll(async () => {
+  await init({ module_or_path: readFileSync(new URL("../pkg/mj_wasm_bg.wasm", import.meta.url)) });
+});
+
+/** 仮の時計：並んで眠る人が何人いてもよい。みんなが待ちに入ったら、次に起きる時刻まで進める */
+class VirtualClock implements Clock {
+  t = 0;
+  private q: { at: number; f: () => void }[] = [];
+  now = () => this.t;
+  sleep = (ms: number) => new Promise<void>((f) => this.q.push({ at: this.t + Math.max(0, ms), f }));
+  async run<T>(p: Promise<T>): Promise<T> {
+    let done = false;
+    const end = p.finally(() => (done = true));
+    end.catch(() => {});
+    while (!done) {
+      await new Promise((r) => setImmediate(r));
+      if (done) break;
+      if (this.q.length === 0) {
+        await new Promise((r) => setImmediate(r));
+        if (done) break;
+        if (this.q.length === 0) throw new Error("stuck: nobody is waiting for the clock");
+      }
+      this.q.sort((a, b) => a.at - b.at);
+      const x = this.q.shift()!;
+      this.t = Math.max(this.t, x.at);
+      x.f();
+    }
+    return end;
+  }
+}
+
+function rng(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32;
+  };
+}
+
+interface Got {
+  t: number;
+  m: GameMessage;
+}
+interface Opts {
+  seed: number;
+  seats?: number[];
+  length?: "single" | "hanchan";
+  pacing?: Pacing;
+  time?: { enabled: boolean; per_action: number; reserve: number };
+  /** 席が答えるまでの時間（ms）と答え。なければ 0 ms で RuleBot の手 */
+  think?: (seat: number, u: GameUpdate) => number;
+  reply?: (seat: number, u: GameUpdate, s: TableSession, tries: number) => TableReply;
+}
+interface Play {
+  got: Map<number, Got[]>;
+  updates: (seat: number) => (GameUpdate & { t: number })[];
+  log: string;
+  /** 判断ポイントごと：時刻と、聞かれた人の席・AI の席（エンジンから。画面には渡らない値） */
+  asked: { t: number; lines: number; humans: number[]; bots: number }[];
+  records: Record<string, unknown>[];
+  pacer: Pacer;
+  kyokuWaits: number;
+}
+
+const bot = (s: TableSession, seat: number, u: GameUpdate): string => {
+  const a = s.rulebot(seat);
+  return a === "kita" && u.choices!.includes("kita:tsumogiri") ? "kita:tsumogiri" : a;
+};
+
+async function play(o: Opts): Promise<Play> {
+  const seats = o.seats ?? [0, 1, 2];
+  const s = new TableSession(
+    JSON.stringify({ seed: `0x${o.seed.toString(16)}`, salt: "00112233445566778899aabbccddeeff", game_id: `t${o.seed}`, players: ["a", "b", "c"], engine_git: "test", length: o.length ?? "single", time: o.time ?? null }),
+    new Uint8Array(seats),
+  );
+  const clock = new VirtualClock();
+  const pacer = new Pacer(o.pacing ?? DEFAULT_PACING, clock, rng(o.seed));
+  const got = new Map<number, Got[]>(seats.map((x) => [x, []]));
+  const asked: Play["asked"] = [];
+  const records: Record<string, unknown>[] = [];
+  const cancelled = new Set<string>();
+  const tries = new Map<number, number>();
+  let kyokuWaits = 0;
+  const lastUpdate = (seat: number) => got.get(seat)!.filter((g) => g.m.type === "update").at(-1)!.m as GameUpdate & { type: "update" };
+  const engine = new Proxy(s, {
+    get(target, k) {
+      const v = Reflect.get(target, k) as unknown;
+      if (k === "act")
+        return (a: string) => {
+          asked.push({ t: clock.t, lines: 0, humans: (JSON.parse(target.humans()) as [number][]).map((x) => x[0]), bots: (JSON.parse(target.opponents()) as unknown[]).length });
+          target.act(a);
+        };
+      return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+    },
+  });
+  await clock.run(
+    runTable(engine as unknown as TableEngine, seats, () => new RuleBotOpponent((x) => s.rulebot(x)), pacer, {
+      post: (seat, m) => got.get(seat)!.push({ t: clock.t, m }),
+      human: async (seat) => {
+        const n = (tries.get(seat) ?? 0) + 1;
+        tries.set(seat, n);
+        await Promise.resolve();
+        const u = lastUpdate(seat);
+        const ms = o.think?.(seat, u) ?? 0;
+        if (ms > 0) await clock.sleep(ms);
+        const first = got.get(seat)!.filter((g) => g.m.type === "rejected").length;
+        return o.reply?.(seat, u, s, first) ?? { action: bot(s, seat, u), decision: u.decision! };
+      },
+      cancelHuman: (seat) => cancelled.add(`${seat}`),
+      nextKyoku: async () => {
+        kyokuWaits++;
+      },
+      alive: () => true,
+      record: (l) => records.push(l as unknown as Record<string, unknown>),
+    }, clock),
+  );
+  const log = s.finished_log();
+  s.free();
+  return { got, updates: (seat) => got.get(seat)!.flatMap((g) => (g.m.type === "update" ? [{ ...(g.m as GameUpdate & { type: "update" }), t: g.t }] : [])), log, asked, records, pacer, kyokuWaits };
+}
+
+const lastEvent = (u: GameUpdate) => u.events.at(-1) as { type: string; actor?: number };
+const parse = (log: string) => log.trim().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>);
+
+describe("each seat gets its own view", () => {
+  it("whole games with 2 and 3 people: every line once and in order, only their own hand and draws", async () => {
+    for (let seed = 1; seed <= 12; seed++) {
+      const seats = seed % 2 ? [0, 1, 2] : [0, 2];
+      const r = await play({ seed, seats });
+      const full = parse(r.log);
+      for (const me of seats) {
+        const us = r.updates(me);
+        let n = 0;
+        for (const u of us) {
+          expect(u.from).toBe(n);
+          n += u.events.length;
+        }
+        expect(n).toBe(full.length);
+        const lines = us.flatMap((u) => u.events);
+        expect(lines[0]!.visibility).toBe(`seat:${me}`);
+        const text = JSON.stringify(r.got.get(me));
+        for (const bad of ['"pile"', "wall_salt", "game_seed"]) expect(text).not.toContain(bad);
+        lines.forEach((e, i) => {
+          if (e.type === "kyoku_start") (e.tehais as string[][]).forEach((h, x) => expect(h.every((t) => t === "?")).toBe(x !== me));
+          if (e.type === "tsumo") expect(e.pai).toBe(e.actor === me ? full[i]!.pai : "?");
+        });
+        expect(us.at(-1)!.over).toBe(true);
+        expect(us.slice(0, -1).every((u) => !u.over)).toBe(true);
+      }
+    }
+  });
+
+  it("the same seed and answers give the same log whoever is a person, and the waits do not change it", async () => {
+    const a = await play({ seed: 5, seats: [0, 1, 2] });
+    const b = await play({ seed: 5, seats: [1], pacing: NO_PACING });
+    expect(b.log).toBe(a.log);
+  });
+
+  it("hanchan: waits once between kyoku for everybody", async () => {
+    const r = await play({ seed: 7, length: "hanchan", pacing: NO_PACING });
+    const kyoku = parse(r.log).filter((e) => e.type === "kyoku_end").length;
+    expect(kyoku).toBeGreaterThan(3);
+    expect(r.kyokuWaits).toBe(kyoku - 1);
+  }, 60_000);
+});
+
+describe("what the others can tell (GAME_PROTOCOL 5.6)", () => {
+  /** 席 me に届いた、打牌（自分のでない）から次の update まで */
+  const gaps = (r: Play, me: number) => {
+    const us = r.updates(me);
+    return us.flatMap((u, i) => (lastEvent(u).type === "dahai" && lastEvent(u).actor !== me && u.choices === null && us[i + 1] ? [{ ms: us[i + 1]!.t - u.t, t: u.t, next: us[i + 1]!.t }] : []));
+  };
+
+  it("another person's choice answered within the wait changes nothing: the same shape and the same random wait", async () => {
+    let hidden = 0;
+    for (let seed = 1; seed <= 40; seed++) {
+      const r = await play({ seed, think: () => 150 });
+      for (const me of [0, 1, 2])
+        for (const g of gaps(r, me)) {
+          expect(g.ms).toBeGreaterThanOrEqual(400 - 1e-6);
+          expect(g.ms).toBeLessThanOrEqual(1000 + 1e-6);
+          if (r.asked.some((a) => a.t >= g.t && a.t <= g.next && a.humans.length > 0 && !a.humans.includes(me))) hidden++;
+        }
+    }
+    expect(hidden).toBeGreaterThan(20);
+  }, 120_000);
+
+  it("the exception: a person who thinks longer than the wait delays everybody — and nothing but the time tells", async () => {
+    let slow = 0;
+    for (let seed = 1; seed <= 25; seed++) {
+      const call = (u: GameUpdate) => u.choices!.includes("pass");
+      const r = await play({ seed, think: (_, u) => (call(u) ? 3000 : 100) });
+      const fast = await play({ seed, think: () => 100 });
+      for (const me of [0, 1, 2]) {
+        // 中身は、待たせた対局と待たせない対局で 1 つも変わらない（届いた順も数も）
+        expect(r.updates(me).map(({ t: _, ...u }) => u)).toEqual(fast.updates(me).map(({ t: _, ...u }) => u));
+        expect(r.got.get(me)!.every((g) => g.m.type === "update")).toBe(true);
+        slow += gaps(r, me).filter((g) => Math.abs(g.ms - 3000) < 1).length;
+      }
+    }
+    expect(slow).toBeGreaterThan(3);
+  }, 120_000);
+
+  it("all seats get the same cuts at the same time, except one's own turn action, which comes back at once", async () => {
+    let own = 0;
+    for (let seed = 1; seed <= 10; seed++) {
+      const r = await play({ seed, think: () => 50 });
+      const at = (me: number) => new Map(r.updates(me).map((u) => [u.from + u.events.length, u]));
+      const views = [0, 1, 2].map(at);
+      expect([...views[1]!.keys()]).toEqual([...views[0]!.keys()]);
+      expect([...views[2]!.keys()]).toEqual([...views[0]!.keys()]);
+      for (const [to, u] of views[0]!) {
+        const e = lastEvent(u);
+        const ts = [0, 1, 2].map((x) => views[x]!.get(to)!.t);
+        const others = ts.filter((_, x) => !(x === e.actor && ["dahai", "kita", "ankan", "kakan"].includes(e.type)));
+        expect(new Set(others).size).toBe(1);
+        if (others.length === 2) {
+          const mine = ts[e.actor!]!;
+          expect(mine).toBeLessThanOrEqual(others[0]!);
+          if (mine < others[0]!) own++;
+        }
+      }
+    }
+    expect(own).toBeGreaterThan(50);
+  }, 60_000);
+});
+
+describe("answers", () => {
+  it("a wrong action, an old decision number and a nuki that is not possible are refused, only to that seat, and the game goes on", async () => {
+    const wrong: ((u: GameUpdate) => TableReply)[] = [() => ({ action: "ron:none", decision: 0 }), (u) => ({ action: u.choices![0]!, decision: u.decision! + 1 }), () => ({ nuki: ["kita", "kita", "kita"], decision: 0 })];
+    const r = await play({ seed: 3, reply: (seat, u, s, n) => (seat === 1 && n < wrong.length && u.decision === 0 ? wrong[n]!(u) : { action: bot(s, seat, u), decision: u.decision! }) });
+    expect(r.got.get(1)!.filter((g) => g.m.type === "rejected")).toHaveLength(3);
+    for (const me of [0, 2]) expect(r.got.get(me)!.some((g) => g.m.type === "rejected")).toBe(false);
+    expect(r.log).toBe((await play({ seed: 3 })).log);
+  });
+
+  it("the clock runs per seat, is told only to that seat, and a timeout plays the engine's action", async () => {
+    const r = await play({ seed: 4, time: { enabled: true, per_action: 1, reserve: 2 }, think: (seat) => (seat === 1 ? 60_000 : 300) });
+    const clocks = (me: number) => r.got.get(me)!.flatMap((g) => (g.m.type === "clock" ? [g.m] : []));
+    expect(clocks(1).some((c) => c.timed_out)).toBe(true);
+    expect(clocks(0).some((c) => c.timed_out)).toBe(false);
+    expect(clocks(0).every((c) => c.reserve === 20)).toBe(true);
+    expect(clocks(1).at(-1)!.reserve).toBe(0);
+    const t = r.records.filter((x) => x.timed_out === true);
+    expect(t.length).toBeGreaterThan(0);
+    expect(t.every((x) => x.seat === 1)).toBe(true);
+  }, 60_000);
+
+  it("a stand-in (a seat whose connection is gone) plays RuleBot's moves to the end", async () => {
+    const r = await play({ seed: 6, reply: (seat, u, s) => (seat === 2 ? { standin: true } : { action: bot(s, seat, u), decision: u.decision! }) });
+    expect(r.log).toBe((await play({ seed: 6 })).log);
+    const by = new Set(r.records.filter((x) => x.seat === 2).map((x) => x.by));
+    expect([...by]).toEqual(["standin"]);
+  });
+
+  it("taking out all norths at once works for any seat; the choices stay hidden on the way", async () => {
+    let used = 0;
+    for (let seed = 1; seed <= 60 && used < 4; seed++) {
+      const before = used;
+      const r = await play({
+        seed,
+        reply: (seat, u, s) => {
+          if (u.nuki_all >= 2) {
+            used++;
+            return { nuki: "all", decision: u.decision! };
+          }
+          return { action: bot(s, seat, u), decision: u.decision! };
+        },
+      });
+      if (used > before) expect(r.records.some((x) => x.by === "nuki")).toBe(true);
+    }
+    expect(used).toBeGreaterThanOrEqual(4);
+  }, 60_000);
+});

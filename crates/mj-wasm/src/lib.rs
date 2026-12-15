@@ -209,6 +209,137 @@ impl GameSession {
     }
 }
 
+/// オンライン対戦（GAME_PROTOCOL §5.6）：人の席が複数ある対局。サーバー（`web/apps/game-server`）だけが使う。
+/// 中身は `GameSession` と同じ `game::Session` で、席を引数に取る。`update(席, …)` はその席の席視点版だけを返し、
+/// ほかの人の席に判断があるかは入れない
+#[wasm_bindgen]
+pub struct TableSession {
+    inner: game::Session,
+}
+
+#[wasm_bindgen]
+impl TableSession {
+    /// 設定は `GameSession` と同じ JSON（`human_seat` は使わない）、`human_seats` は人の席（絶対席番号）
+    #[wasm_bindgen(constructor)]
+    pub fn new(config_json: &str, human_seats: &[u8]) -> Result<TableSession, JsError> {
+        let mut v: serde_json::Value =
+            serde_json::from_str(config_json).map_err(|e| JsError::new(&format!("start: {e}")))?;
+        v["human_seat"] = serde_json::json!(human_seats.first().copied().unwrap_or(0));
+        let cfg = game::Config::from_json(&v.to_string()).map_err(|e| JsError::new(&e))?;
+        let inner = game::Session::with_humans(cfg, human_seats).map_err(|e| JsError::new(&e))?;
+        Ok(TableSession { inner })
+    }
+
+    /// 席 `seat` の `update`（GAME_PROTOCOL §5）の JSON
+    pub fn update(&self, seat: u8, from: usize, to: Option<usize>) -> Result<String, JsError> {
+        let v = self
+            .inner
+            .update_of(seat, from, to)
+            .map_err(|e| JsError::new(&e))?;
+        Ok(v.to_string())
+    }
+
+    /// まだ送っていない行の送り方（§5.6。どの席にも同じ）：`[{to, wait}, …]` の JSON
+    pub fn send_plan(&self, from: usize) -> String {
+        let v: Vec<serde_json::Value> = self
+            .inner
+            .send_plan_table(from)
+            .iter()
+            .map(|s| serde_json::json!({"to": s.to, "wait": s.wait.map(game::Wait::name)}))
+            .collect();
+        serde_json::Value::Array(v).to_string()
+    }
+
+    /// 今の判断を待っている人の席 `[[席, [表記…]], …]` の JSON。サーバーの中だけで使い、どの画面にも送らない
+    pub fn humans(&self) -> String {
+        serde_json::to_string(&self.inner.pending_all().humans).expect("serialize")
+    }
+
+    /// AI の席の選択肢 `[[席, [表記…]], …]` の JSON
+    pub fn opponents(&self) -> String {
+        serde_json::to_string(&self.inner.pending_all().bots).expect("serialize")
+    }
+
+    /// AI の席の観測の JSON（人の席は例外）
+    pub fn observation(&self, seat: u8) -> Result<String, JsError> {
+        let v = self.inner.observation(seat).map_err(|e| JsError::new(&e))?;
+        Ok(v.to_string())
+    }
+
+    pub fn sample_unit(&self, seat: u8) -> f64 {
+        self.inner.sample_unit(seat)
+    }
+
+    /// RuleBot の行動（AI の表記）。切れた人の代わりにも使う
+    pub fn rulebot(&self, seat: u8) -> Result<String, JsError> {
+        self.inner.rulebot(seat).map_err(|e| JsError::new(&e))
+    }
+
+    /// 全部の席の行動 `[[席, 表記], …]`（拒んだら例外で、何も変わらない）
+    pub fn act(&mut self, actions_json: &str) -> Result<(), JsError> {
+        let a: Vec<(u8, String)> =
+            serde_json::from_str(actions_json).map_err(|e| JsError::new(&format!("act: {e}")))?;
+        self.inner.act(&a).map_err(|e| JsError::new(&e))
+    }
+
+    /// 全抜き（`tiles_json` がなければ全部、あれば人の表記の並び）。最初に送る行動を返す
+    pub fn nuki(&mut self, seat: u8, tiles_json: Option<String>) -> Result<String, JsError> {
+        let t: Option<Vec<String>> = tiles_json
+            .map(|x| serde_json::from_str(&x))
+            .transpose()
+            .map_err(|e| JsError::new(&format!("nuki: {e}")))?;
+        self.inner
+            .nuki_of(seat, t.as_deref())
+            .map_err(|e| JsError::new(&e))
+    }
+
+    pub fn nuki_next(&mut self, seat: u8) -> Option<String> {
+        self.inner.nuki_next_of(seat)
+    }
+
+    pub fn decision_number(&self) -> f64 {
+        self.inner.decision_number() as f64
+    }
+
+    pub fn time(&self) -> Option<String> {
+        self.inner
+            .time()
+            .map(|t| serde_json::to_string(&t).expect("serialize"))
+    }
+
+    pub fn clock(&self, seat: u8, elapsed_ms: f64) -> Option<String> {
+        self.inner.clock_of(seat, elapsed_ms).map(clock_json)
+    }
+
+    pub fn spend(&mut self, seat: u8, elapsed_ms: f64) -> Option<String> {
+        self.inner.spend_of(seat, elapsed_ms).map(clock_json)
+    }
+
+    pub fn timeout_action(&self, seat: u8) -> Option<String> {
+        self.inner.timeout_action_of(seat)
+    }
+
+    pub fn position(&self) -> Result<String, JsError> {
+        let p = self.inner.position().map_err(|e| JsError::new(&e))?;
+        Ok(serde_json::to_string(&p).expect("serialize"))
+    }
+
+    pub fn is_over(&self) -> bool {
+        self.inner.is_over()
+    }
+
+    /// 全情報版の牌譜（終わってからだけ）
+    pub fn finished_log(&self) -> Result<String, JsError> {
+        self.inner.finished_log().map_err(|e| JsError::new(&e))
+    }
+
+    pub fn finished_log_with_standin(&self, standin: &str) -> Result<String, JsError> {
+        self.inner
+            .finished_log_with_standin(standin)
+            .map_err(|e| JsError::new(&e))
+    }
+}
+
 fn clock_json(c: game::ClockView) -> String {
     serde_json::json!({"decision": c.decision, "move": c.mv, "reserve": c.reserve, "timed_out": c.timed_out}).to_string()
 }

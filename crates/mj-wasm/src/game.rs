@@ -140,21 +140,28 @@ pub struct Session {
     seed: u64,
     /// 進めた判断ポイントの数（抽選の乱数の「判断の番号」）
     steps: u64,
-    human: u8,
+    /// 人の席（1 人の対局なら 1 つ。オンライン対戦は 2〜3 つ：GAME_PROTOCOL §5.6）。席ごとの値はこの中だけに持つ
+    humans: Vec<Human>,
     salt: String,
     meta: GameMeta,
     bot: RuleBot,
     observer: Observer,
     reward: RewardInput,
     reward_preset: String,
+}
+
+/// 人の席 1 つの値（時計・全抜き・判断の番号）
+#[derive(Debug, Clone)]
+struct Human {
+    seat: u8,
     /// 人の全抜き（GAME_UI §9.1 C）の途中なら、その予定
     nuki: Option<NukiPlan>,
     /// 今の人の判断が、全抜きが途中で止まった所か（`update` の `nuki_stopped`）
     nuki_stopped: bool,
     /// 人の残りの予備の時間（0.1 秒の整数）。対局の始めに満タン、局をまたいで持ち越す（GAME_UI §9.16）
     reserve: u32,
-    /// 人が答えた判断の数（`update` の `decision`）。相手だけの判断は数えない（番号の飛びから相手の判断が分からないように）
-    human_steps: u64,
+    /// 人が答えた判断の数（`update` の `decision`）。ほかの席だけの判断は数えない（番号の飛びからほかの席の判断が分からないように）
+    steps: u64,
 }
 
 /// 持ち時間の今の残り（0.1 秒の整数）
@@ -183,6 +190,15 @@ pub struct Pending {
     /// 人の選択肢（人の表記、DECISION_POINTS §5。人の判断がなければ None）
     pub human: Option<Vec<String>>,
     /// 相手の席と、その選択肢（AI・ボットの表記）
+    pub bots: Vec<(u8, Vec<String>)>,
+}
+
+/// 今の判断ポイントの、人の席が複数ある形（[`Session::pending_all`]）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingAll {
+    /// 人の席と、その選択肢（人の表記）
+    pub humans: Vec<(u8, Vec<String>)>,
+    /// AI の席と、その選択肢（AI・ボットの表記）
     pub bots: Vec<(u8, Vec<String>)>,
 }
 
@@ -218,7 +234,14 @@ pub struct SendStep {
 const SAMPLE_DOMAIN: &[u8] = b"mj-game/opponent-sample/v1";
 
 impl Session {
+    /// 人の席が 1 つの対局（`cfg.human_seat`。画面の Worker）
     pub fn new(cfg: Config) -> Result<Session, String> {
+        let seat = cfg.human_seat;
+        Session::with_humans(cfg, &[seat])
+    }
+
+    /// 人の席が複数ある対局（オンライン対戦のサーバー）。`cfg.human_seat` は使わない
+    pub fn with_humans(cfg: Config, seats: &[u8]) -> Result<Session, String> {
         let mut rules = game_rules_for(cfg.length);
         if let Some(t) = cfg.time {
             // 対局の前の設定で上書きする（牌譜の game_start.rules に実際の値が残る）。範囲はエンジンの確かめのまま（D-168）
@@ -230,11 +253,11 @@ impl Session {
         }
         let reserve = rules.time.reserve.0;
         let n = rules.table.num_players;
-        if cfg.human_seat >= n {
-            return Err(format!(
-                "human_seat {} is not a seat (0..{n})",
-                cfg.human_seat
-            ));
+        if let Some(x) = seats.iter().find(|x| **x >= n) {
+            return Err(format!("human_seat {x} is not a seat (0..{n})"));
+        }
+        if seats.is_empty() || (1..seats.len()).any(|i| seats[..i].contains(&seats[i])) {
+            return Err("human seats: one or more different seats".into());
         }
         if cfg.salt.len() != 32 || !cfg.salt.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err("salt must be 32 hex characters (16 random bytes)".into());
@@ -256,7 +279,16 @@ impl Session {
             game: Game::new(rules, WallSource::Seed(cfg.seed)),
             seed: cfg.seed,
             steps: 0,
-            human: cfg.human_seat,
+            humans: seats
+                .iter()
+                .map(|&seat| Human {
+                    seat,
+                    nuki: None,
+                    nuki_stopped: false,
+                    reserve,
+                    steps: 0,
+                })
+                .collect(),
             salt: cfg.salt.to_lowercase(),
             // mj-log の組み立て（GameMeta::new、80592a8）を使う。欄が増えても直すのは mj-log の 1 か所
             meta: GameMeta::new(
@@ -269,15 +301,34 @@ impl Session {
             observer,
             reward,
             reward_preset,
-            nuki: None,
-            nuki_stopped: false,
-            reserve,
-            human_steps: 0,
         })
     }
 
+    /// 人の席（1 人の対局の口はどれもこの席。複数なら先に渡した席）
     pub fn human_seat(&self) -> u8 {
-        self.human
+        self.humans[0].seat
+    }
+
+    pub fn human_seats(&self) -> Vec<u8> {
+        self.humans.iter().map(|h| h.seat).collect()
+    }
+
+    fn is_human(&self, seat: u8) -> bool {
+        self.humans.iter().any(|h| h.seat == seat)
+    }
+
+    fn human(&self, seat: u8) -> Result<&Human, String> {
+        self.humans
+            .iter()
+            .find(|h| h.seat == seat)
+            .ok_or_else(|| format!("seat {seat} is not a human seat"))
+    }
+
+    fn human_mut(&mut self, seat: u8) -> Result<&mut Human, String> {
+        self.humans
+            .iter_mut()
+            .find(|h| h.seat == seat)
+            .ok_or_else(|| format!("seat {seat} is not a human seat"))
     }
 
     pub fn is_over(&self) -> bool {
@@ -292,26 +343,53 @@ impl Session {
 
     /// 人の席の席視点版の牌譜
     pub fn seat_events(&self) -> Result<Vec<Value>, String> {
-        redact(&self.full_events(), Viewer::Seat(self.human)).map_err(|e| e.0)
+        self.seat_events_of(self.human_seat())
     }
 
+    /// 人の席 `seat` の席視点版の牌譜（人でない席のものは渡さない）
+    pub fn seat_events_of(&self, seat: u8) -> Result<Vec<Value>, String> {
+        self.human(seat)?;
+        redact(&self.full_events(), Viewer::Seat(seat)).map_err(|e| e.0)
+    }
+
+    /// 今の判断ポイント（人の席が 1 つの形）
     pub fn pending(&self) -> Pending {
-        let mut human = None;
+        let p = self.pending_all();
+        let me = self.human_seat();
+        Pending {
+            human: p.humans.into_iter().find(|(s, _)| *s == me).map(|x| x.1),
+            bots: p.bots,
+        }
+    }
+
+    /// 今の判断ポイント（人の席が複数の形）
+    pub fn pending_all(&self) -> PendingAll {
+        let mut humans = Vec::new();
         let mut bots = Vec::new();
         for d in self.game.decisions() {
-            if d.seat == self.human {
+            if self.is_human(d.seat) {
                 let k = self.game.current_kyoku();
-                human = Some(
+                humans.push((
+                    d.seat,
                     k.human_choices(d.seat)
                         .iter()
                         .map(ToString::to_string)
                         .collect(),
-                );
+                ));
             } else {
                 bots.push((d.seat, d.choices.iter().map(ToString::to_string).collect()));
             }
         }
-        Pending { human, bots }
+        PendingAll { humans, bots }
+    }
+
+    /// 人の席 `seat` の選択肢（人の表記。その席の判断がなければ None）
+    fn choices_of(&self, seat: u8) -> Option<Vec<String>> {
+        self.pending_all()
+            .humans
+            .into_iter()
+            .find(|(s, _)| *s == seat)
+            .map(|x| x.1)
     }
 
     fn decision(&self, seat: u8) -> Result<&mj_core::kyoku::Decision, String> {
@@ -335,7 +413,7 @@ impl Session {
 
     /// 相手の席のモデルの入力（ONNX_EXPORT §2.1 の全部。観測は mj-features：D-043）。G3 でモデルに渡す
     pub fn model_inputs(&self, seat: u8) -> Result<crate::model::ModelInputs, String> {
-        if seat == self.human {
+        if self.is_human(seat) {
             return Err("observations are for the opponents' seats".into());
         }
         let d = self.decision(seat)?;
@@ -386,7 +464,7 @@ impl Session {
             if out.iter().any(|(x, _)| x == seat) {
                 return Err(format!("two actions for seat {seat}"));
             }
-            let a = if *seat == self.human {
+            let a = if self.is_human(*seat) {
                 let a = Action::parse_human(s).map_err(|e| e.to_string())?;
                 if !self.game.current_kyoku().human_choices(*seat).contains(&a) {
                     return Err(format!("{s} is not a choice of seat {seat}"));
@@ -405,20 +483,24 @@ impl Session {
         }
         self.game.step(&out).map_err(|e| e.0)?;
         self.steps += 1;
-        if out.iter().any(|(seat, _)| *seat == self.human) {
-            self.human_steps += 1;
+        for h in &mut self.humans {
+            if out.iter().any(|(seat, _)| *seat == h.seat) {
+                h.steps += 1;
+            }
+            h.nuki_stopped = false;
         }
-        self.nuki_stopped = false;
-        self.check_nuki();
+        for seat in self.human_seats() {
+            self.check_nuki(seat);
+        }
         Ok(())
     }
 
     /// 今「全抜き」で抜ける牌（人の表記、抜く順）：ツモった牌が先、残りは手牌から。人の選択肢にある抜きだけを数える
     /// （立直中はツモった牌だけ、などはエンジンの選択肢のとおり）
-    fn nuki_tiles(&self) -> VecDeque<String> {
+    fn nuki_tiles(&self, seat: u8) -> VecDeque<String> {
         let k = self.game.current_kyoku();
-        let counts = k.concealed_counts(self.human);
-        let choices = k.human_choices(self.human);
+        let counts = k.concealed_counts(seat);
+        let choices = k.human_choices(seat);
         let north: TileKind = "N".parse::<Tile>().expect("north").kind();
         let kinds = choices.iter().filter_map(|a| match *a {
             Action::KitaFrom { tsumogiri } => Some((north, tsumogiri)),
@@ -450,7 +532,14 @@ impl Session {
     /// 最初に送る行動（人の表記）を返す。どれも今抜ける牌で、2 枚以上でなければ拒む（何も変えない）。
     /// 選んだ牌も、ツモった牌を先に抜く
     pub fn nuki(&mut self, tiles: Option<&[String]>) -> Result<String, String> {
-        let all = self.nuki_tiles();
+        self.nuki_of(self.human_seat(), tiles)
+    }
+
+    /// 人の席 `seat` の [`Session::nuki`]。その席の判断がなければ拒む
+    pub fn nuki_of(&mut self, seat: u8, tiles: Option<&[String]>) -> Result<String, String> {
+        self.human(seat)?;
+        self.decision(seat)?;
+        let all = self.nuki_tiles(seat);
         let mut left = match tiles {
             None => all,
             Some(t) => {
@@ -478,17 +567,19 @@ impl Session {
             ));
         }
         let first = left.pop_front().expect("two or more");
-        self.nuki = Some(NukiPlan { left, asked: false });
+        self.human_mut(seat)?.nuki = Some(NukiPlan { left, asked: false });
         Ok(first)
     }
 
     /// 全抜きの途中で、次に送る人の行動（人の表記）。途中でない・人の判断でないなら None
     pub fn nuki_next(&mut self) -> Option<String> {
-        self.game
-            .decisions()
-            .iter()
-            .find(|d| d.seat == self.human)?;
-        self.nuki.as_mut()?.left.pop_front()
+        self.nuki_next_of(self.human_seat())
+    }
+
+    /// 人の席 `seat` の [`Session::nuki_next`]
+    pub fn nuki_next_of(&mut self, seat: u8) -> Option<String> {
+        self.decision(seat).ok()?;
+        self.human_mut(seat).ok()?.nuki.as_mut()?.left.pop_front()
     }
 
     /// 判断の番号：受け付けた判断ポイントの数（対局を通して 1 ずつ増える。席によらない）。考えた時間の記録（GAME_UI §9.18）だけに使い、
@@ -499,7 +590,7 @@ impl Session {
 
     /// 人の判断の番号：人が答えた判断の数（GAME_UI §9.16-6。`update` の `decision` と `clock` の `decision`）
     pub fn human_decision(&self) -> u64 {
-        self.human_steps
+        self.humans[0].steps
     }
 
     /// 今の局の位置：最後のイベントの (kyoku_idx, event_idx)（考えた時間の記録の、牌譜との対応。GAME_UI §9.18）
@@ -520,27 +611,35 @@ impl Session {
     /// 今の人の判断で `elapsed_ms` 考えたときの残り（何も変えない）。使った時間は 0.1 秒に切り捨てる（99 ms は 0、100 ms は 0.1 秒）。
     /// 1 手の時間を先に使い、超えた分を予備から引く。両方 0 になったら時間切れ。持ち時間がない・人の判断がないなら None
     pub fn clock(&self, elapsed_ms: f64) -> Option<ClockView> {
+        self.clock_of(self.human_seat(), elapsed_ms)
+    }
+
+    /// 人の席 `seat` の [`Session::clock`]
+    pub fn clock_of(&self, seat: u8, elapsed_ms: f64) -> Option<ClockView> {
         let t = self.time()?;
-        self.game
-            .decisions()
-            .iter()
-            .find(|d| d.seat == self.human)?;
+        self.decision(seat).ok()?;
+        let h = self.human(seat).ok()?;
         let used = (elapsed_ms.max(0.0) / 100.0)
             .floor()
             .min(f64::from(u32::MAX)) as u32;
         let over = used.saturating_sub(t.per_action.0);
         Some(ClockView {
-            decision: self.human_steps,
+            decision: h.steps,
             mv: t.per_action.0.saturating_sub(used),
-            reserve: self.reserve.saturating_sub(over),
-            timed_out: over >= self.reserve && used >= t.per_action.0,
+            reserve: h.reserve.saturating_sub(over),
+            timed_out: over >= h.reserve && used >= t.per_action.0,
         })
     }
 
     /// 人の判断が終わった（行動を送る前に呼ぶ）：使った時間を予備から引いて残す。戻り値はその後の残り
     pub fn spend(&mut self, elapsed_ms: f64) -> Option<ClockView> {
-        let c = self.clock(elapsed_ms)?;
-        self.reserve = c.reserve;
+        self.spend_of(self.human_seat(), elapsed_ms)
+    }
+
+    /// 人の席 `seat` の [`Session::spend`]
+    pub fn spend_of(&mut self, seat: u8, elapsed_ms: f64) -> Option<ClockView> {
+        let c = self.clock_of(seat, elapsed_ms)?;
+        self.human_mut(seat).ok()?.reserve = c.reserve;
         Some(c)
     }
 
@@ -550,7 +649,12 @@ impl Session {
     /// - ツモ切りがなく、ツモった牌を抜けるなら抜く（切れない抜きドラ。`kita.discardable = false`）
     /// - ポン・チーの直後は、手牌の一番右の切れる牌（選択肢の打牌は牌の順に並んでいる）
     pub fn timeout_action(&self) -> Option<String> {
-        let ch = self.pending().human?;
+        self.timeout_action_of(self.human_seat())
+    }
+
+    /// 人の席 `seat` の [`Session::timeout_action`]
+    pub fn timeout_action_of(&self, seat: u8) -> Option<String> {
+        let ch = self.choices_of(seat)?;
         if ch.iter().any(|c| c == "pass") {
             return Some("pass".into());
         }
@@ -568,14 +672,20 @@ impl Session {
     }
 
     /// 1 手進んだ後に、全抜きを続けるか・止めるか・終わりかを決める（GAME_UI §9.6「全抜きの進め方」）
-    fn check_nuki(&mut self) {
-        let Some(plan) = &self.nuki else { return };
+    fn check_nuki(&mut self, human: u8) {
+        let Ok(Human {
+            nuki: Some(plan), ..
+        }) = self.human(human)
+        else {
+            return;
+        };
         let events = self.game.current_kyoku().events();
-        let human = self.human;
         let own_nuki =
             |e: Option<&Event>| matches!(e, Some(Event::Kita { actor, .. }) if *actor == human);
-        let p = self.pending();
-        if let Some(ch) = &p.human {
+        let p = self.pending_all();
+        let mine = p.humans.iter().find(|(s, _)| *s == human).map(|x| &x.1);
+        let (mut stopped, mut asked) = (false, false);
+        if let Some(ch) = mine {
             let mut back = events.iter().rev();
             let drew = matches!(back.next(), Some(Event::Tsumo { actor, .. }) if *actor == human);
             // 先にした槓のカンドラ（後めくり）は、抜きと嶺上のツモの間に入る
@@ -586,13 +696,19 @@ impl Session {
                 if !plan.asked && !ch.iter().any(|c| c == "tsumo") && ch.contains(next) {
                     return;
                 }
-                self.nuki_stopped = true;
+                stopped = true;
             }
-            self.nuki = None;
-        } else if !p.bots.is_empty() && !self.game.is_over() && own_nuki(events.last()) {
-            self.nuki.as_mut().expect("a plan").asked = true;
         } else {
-            self.nuki = None;
+            // ほかの席（AI でも人でも）が、今の抜きに行動できる
+            let others = !p.bots.is_empty() || !p.humans.is_empty();
+            asked = others && !self.game.is_over() && own_nuki(events.last());
+        }
+        let h = self.human_mut(human).expect("a human seat");
+        if asked {
+            h.nuki.as_mut().expect("a plan").asked = true;
+        } else {
+            h.nuki = None;
+            h.nuki_stopped = stopped;
         }
     }
 
@@ -617,14 +733,13 @@ impl Session {
     ///   相手の返事が決まってから、嶺上のツモ（またはロン）と一緒に送る
     pub fn send_plan(&self, from: usize) -> Result<Vec<SendStep>, String> {
         let lines = self.seat_events()?;
+        let me = self.human_seat();
         let mut out = Vec::new();
         for (i, e) in lines.iter().enumerate().skip(from) {
             let wait = match e["type"].as_str() {
                 Some("dahai") => Some(Wait::Discard),
-                Some("tsumo" | "pon" | "chi") if e["actor"] != self.human => Some(Wait::Turn),
-                Some("kita" | "ankan" | "kakan") if e["actor"] == self.human => {
-                    Some(Wait::Replacement)
-                }
+                Some("tsumo" | "pon" | "chi") if e["actor"] != me => Some(Wait::Turn),
+                Some("kita" | "ankan" | "kakan") if e["actor"] == me => Some(Wait::Replacement),
                 _ => None,
             };
             if wait.is_some() {
@@ -642,13 +757,46 @@ impl Session {
         Ok(out)
     }
 
+    /// 人の席が複数ある対局の送り方（GAME_PROTOCOL §5.6）。どの席にも同じ所で切って同じ待ちを置く：
+    /// - 打牌・ツモ・ポン・チー・抜き・暗槓・加槓の後は、だれの行動でも必ず切る（人か AI か、反応できる席があるかによらない）
+    /// - 切る所の後ろに行が残るのは、局か対局が終わったときだけ（残りを 1 つで送る）
+    pub fn send_plan_table(&self, from: usize) -> Vec<SendStep> {
+        let lines = self.full_events();
+        let mut out = Vec::new();
+        for (i, e) in lines.iter().enumerate().skip(from) {
+            let wait = match e["type"].as_str() {
+                Some("dahai") => Wait::Discard,
+                Some("tsumo" | "pon" | "chi") => Wait::Turn,
+                Some("kita" | "ankan" | "kakan") => Wait::Replacement,
+                _ => continue,
+            };
+            out.push(SendStep {
+                to: i + 1,
+                wait: Some(wait),
+            });
+        }
+        if out.last().map_or(from, |s| s.to) < lines.len() {
+            out.push(SendStep {
+                to: lines.len(),
+                wait: None,
+            });
+        }
+        out
+    }
+
     /// 画面へ渡す差分（GAME_PROTOCOL §5 の `update`）：席視点版の牌譜の `from` 行目から `to` 行目の手前まで（None なら全部）、
     /// その行の卓の状態、北抜き・暗槓・加槓の「ツモった牌を使ったか」、人の選択肢、対局が終わったか。
     /// 途中までのときは、後ろの行があることも、その中身も入れない（選択肢は null、`over` は false）。
     /// 全抜きを続ける途中も選択肢は null。`nuki_all` は今「全抜き」で抜ける枚数（2 枚以上のときだけ。ほかは 0）、
     /// `nuki_stopped` は全抜きが予定を残して止まったか（理由は渡さない）
     pub fn update(&self, from: usize, to: Option<usize>) -> Result<Value, String> {
-        let mut lines = self.seat_events()?;
+        self.update_of(self.human_seat(), from, to)
+    }
+
+    /// 人の席 `seat` の [`Session::update`]。ほかの人の席に判断があるかは、どこにも入れない
+    pub fn update_of(&self, seat: u8, from: usize, to: Option<usize>) -> Result<Value, String> {
+        let me = self.human(seat)?;
+        let mut lines = self.seat_events_of(seat)?;
         let to = to.unwrap_or(lines.len());
         if to > lines.len() || from > to {
             return Err(format!("update {from}..{to} of {} lines", lines.len()));
@@ -680,13 +828,13 @@ impl Session {
                     .filter(|u| u["event_idx"].as_u64().is_some_and(|x| x >= e0)),
             );
         }
-        let human = if last && self.nuki.is_none() {
-            self.pending().human
+        let human = if last && me.nuki.is_none() {
+            self.choices_of(seat)
         } else {
             None
         };
         let nuki_all = match &human {
-            Some(_) => Some(self.nuki_tiles().len())
+            Some(_) => Some(self.nuki_tiles(seat).len())
                 .filter(|n| *n >= 2)
                 .unwrap_or(0),
             None => 0,
@@ -696,9 +844,9 @@ impl Session {
             "events": new_lines,
             "states": new_states,
             "uses": new_uses,
-            "nuki_stopped": human.is_some() && self.nuki_stopped,
+            "nuki_stopped": human.is_some() && me.nuki_stopped,
             // 人の判断の番号（選択肢があるときだけ。`act` に付けて返すと、遅れて届いた行動が次の判断に当たらない）
-            "decision": human.as_ref().map(|_| self.human_steps),
+            "decision": human.as_ref().map(|_| me.steps),
             "nuki_all": nuki_all,
             "choices": human,
             "over": last && self.game.is_over(),
@@ -1525,7 +1673,7 @@ mod tests {
                     continue;
                 } else {
                     assert_eq!(s.nuki_next(), None);
-                    let n = s.nuki_tiles().len();
+                    let n = s.nuki_tiles(s.human_seat()).len();
                     if ch.iter().any(|c| c == "tsumo" || c == "ron") {
                         as_human(s.rulebot(human).unwrap(), ch)
                     } else if n >= min
@@ -2001,7 +2149,7 @@ mod tests {
             if ron {
                 assert!(types(&u).contains(&"hora") && s.is_over());
                 assert_eq!(u["nuki_stopped"], false);
-                assert!(s.nuki.is_none());
+                assert!(s.humans[0].nuki.is_none());
             } else {
                 assert_eq!(types(&u), ["tsumo"]);
                 assert_eq!(u["nuki_stopped"], true);
@@ -2019,7 +2167,7 @@ mod tests {
         let mut from = 0;
         rest(&s, &mut from);
         let a = s.nuki_all().unwrap();
-        s.nuki.as_mut().unwrap().left.clear();
+        s.humans[0].nuki.as_mut().unwrap().left.clear();
         s.act(&[(0, a)]).unwrap();
         rest(&s, &mut from);
         s.act(&[(1, "pass".into())]).unwrap();
@@ -2068,7 +2216,7 @@ mod tests {
         for bad in [vec!["kita"], vec!["kita", "kita"], vec!["kita", "dahai:1p"]] {
             let t: Vec<String> = bad.iter().map(ToString::to_string).collect();
             assert!(s.nuki(Some(&t)).is_err(), "{bad:?}");
-            assert!(s.nuki.is_none());
+            assert!(s.humans[0].nuki.is_none());
         }
     }
 
