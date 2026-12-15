@@ -1,13 +1,13 @@
-// 起動のときの確かめ（STREAM_UI §1）：WASM を作ったときの mj-core・mj-log・mj-wasm のコミット（pnpm build:wasm が書く
-// web/packages/engine/pkg/build-info.json）と、今の作業フォルダ・main のコミットを比べる。違えば「WASM が古い可能性があります」。
+// 起動のときの確かめ（STREAM_UI §1）：WASM を作ったときのソースのコミット（pnpm build:wasm が書く web/packages/engine/pkg/build-info.json の
+// sources_commit）と、今の作業フォルダ・main のコミットを比べる。違えば「WASM が古い可能性があります」。
+// ソースの範囲は build:wasm と同じ web/scripts/wasm-sources.mjs の wasmSourcePaths（mj-wasm の依存を全部たどったクレート・rules/*.toml など。
+// 2026-12-15 対戦の ade6de7 から。前は mj-core・mj-log・mj-wasm・Cargo.lock の固定の並びで、mj-features などを直すたびに誤って「古い」と出た）。
 // 配信画面（dist/）の WASM が pkg/ の WASM と同じかも見る（WASM を作り直した後に画面を作り直していない）。
 // 確かめられないとき（git がない・build-info.json がない）はその旨を出すだけで、起動は止めない。
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-
-/** WASM の中身を決めるソース（web/scripts/build-wasm.mjs と同じ並び） */
-export const WASM_SOURCES = ["crates/mj-core", "crates/mj-log", "crates/mj-wasm", "Cargo.lock"];
+import { wasmSourcePaths } from "../../../scripts/wasm-sources.mjs";
 
 export interface BuildInfo {
   sources_commit: string | null;
@@ -51,9 +51,16 @@ export function checkWasm(root: string, pkg: string, dist: string): string[] {
   } catch {
     info = null;
   }
-  const head = git(root, ["log", "-1", "--format=%H", "--", ...WASM_SOURCES]);
-  // main：手元にある origin/main（取り込んだ時点のもの。ここでネットには出ない）
-  const main = git(root, ["log", "-1", "--format=%H", "origin/main", "--", ...WASM_SOURCES]);
+  // WASM の中身を決めるソースの道（build:wasm の sources_commit と同じたどり方。読めないときは確かめられない）
+  let sources: string[] | null = null;
+  try {
+    sources = wasmSourcePaths(root);
+  } catch {
+    sources = null;
+  }
+  const head = sources ? git(root, ["log", "-1", "--format=%H", "--", ...sources]) : null;
+  // main：手元にある origin/main（取り込んだ時点のもの。ここでネットには出ない）。道は今の作業フォルダからたどったもの
+  const main = sources ? git(root, ["log", "-1", "--format=%H", "origin/main", "--", ...sources]) : null;
   let sameDist: boolean | null = null;
   try {
     const built = readFileSync(join(pkg, "mj_wasm_bg.wasm"));
