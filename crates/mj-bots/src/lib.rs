@@ -15,10 +15,13 @@
 //!    暗槓・加槓はシャンテン数が悪くならなければする（降りているときはしない）。抜きドラ（北、フィーバーの 1m・フィ萬・バ萬）は必ず抜く
 //! 6. 九種九牌：シャンテン数が3以上なら流局にする
 //! 7. ノーテン宣言はしない（聴牌のまま）
+//! 8. フィーバーのあるルールでは、3・4・5 で発動を狙う（[`fever`]）。ほかのルールの打ち方は変わらない
 
 pub mod explore;
+pub mod fever;
 pub mod stats;
 
+use crate::fever::FeverPlay;
 use mj_core::action::Action;
 use mj_core::agari;
 use mj_core::event::Event;
@@ -46,6 +49,8 @@ pub struct PublicView {
     pub passed_after_riichi: Vec<[bool; NUM_KINDS]>,
     /// 見えている枚数（自分の手牌・全員の河・副露・北抜き・ドラ表示牌）
     pub visible: [u8; NUM_KINDS],
+    /// 自分が抜いた牌の枚数
+    pub my_nuki: KindCounts,
 }
 
 impl PublicView {
@@ -61,6 +66,7 @@ impl PublicView {
             riichi_at: vec![None; usize::from(n)],
             passed_after_riichi: vec![[false; NUM_KINDS]; usize::from(n)],
             visible: k.concealed_counts(seat),
+            my_nuki: [0; NUM_KINDS],
         };
         let mut pending_reach: Option<u8> = None;
         for e in k.events() {
@@ -92,7 +98,12 @@ impl PublicView {
                     v.visible[pai.kind().index()] -= 1;
                 }
                 // 抜いた北は手牌から消えるので、自分の分も数える
-                Event::Kita { pai, .. } => v.visible[pai.kind().index()] += 1,
+                Event::Kita { actor, pai, .. } => {
+                    v.visible[pai.kind().index()] += 1;
+                    if *actor == seat {
+                        v.my_nuki[pai.kind().index()] += 1;
+                    }
+                }
                 Event::Dora { dora_indicator } => v.visible[dora_indicator.kind().index()] += 1,
                 _ => {}
             }
@@ -179,13 +190,33 @@ impl Player for RuleBot {
 /// ルールベースのボット。
 pub struct RuleBot {
     calc: ShantenCalc,
+    /// フィーバーの打ち方（発動の条件のあるルールだけ。ほかのルールは `None` で、打ち方は変わらない）
+    fever: Option<FeverPlay>,
 }
 
 impl RuleBot {
     pub fn new(rules: &Rules) -> Self {
         Self {
             calc: ShantenCalc::new(rules.tiles.manzu),
+            fever: FeverPlay::of(rules),
         }
+    }
+
+    /// フィーバーのルールでも、フィーバーを考えない打ち方（強さを比べる相手）
+    pub fn without_fever_play(rules: &Rules) -> Self {
+        Self {
+            fever: None,
+            ..Self::new(rules)
+        }
+    }
+
+    /// フィーバーの打ち方の値を替える（値を測るとき）
+    pub fn with_fever_params(rules: &Rules, params: fever::Params) -> Self {
+        let mut b = Self::new(rules);
+        if let Some(f) = b.fever.as_mut() {
+            f.params = params;
+        }
+        b
     }
 
     /// 判断ポイント `d` での行動。
@@ -206,7 +237,11 @@ impl RuleBot {
         // ツモ後・鳴いた後の判断
         let cur = self.calc.shanten(&hand, melds);
         let opponents = view.riichi_opponents();
-        let folding = !opponents.is_empty() && cur >= 1;
+        let pushes = self
+            .fever
+            .as_ref()
+            .is_some_and(|f| f.pushes(&view, &hand, k.melds(d.seat), cur));
+        let folding = !opponents.is_empty() && cur >= 1 && !pushes;
         if ch.contains(&Action::Kyushu) && cur >= 3 {
             return Action::Kyushu;
         }
@@ -237,6 +272,12 @@ impl RuleBot {
                 }
             }
         }
+        if !folding
+            && let Some(f) = &self.fever
+            && let Some(a) = f.discard(&self.calc, &view, &hand, k.melds(d.seat), ch)
+        {
+            return a;
+        }
         self.discard(&view, &hand, melds, ch, folding, &opponents)
     }
 
@@ -247,6 +288,12 @@ impl RuleBot {
             .find(|a| *a == Action::Pass)
             .unwrap_or(ch[0]);
         if !view.riichi_opponents().is_empty() {
+            return pass;
+        }
+        if let Some(f) = &self.fever
+            && melds == 0
+            && f.stays_closed(view, hand)
+        {
             return pass;
         }
         for a in ch {

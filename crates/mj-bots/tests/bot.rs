@@ -231,3 +231,51 @@ fn bot_pulls_every_fever_nuki_tile() {
     assert!(offered > 100 && pulled == offered, "{pulled}/{offered}");
     assert!(hora >= 20, "{hora}");
 }
+
+/// フィーバーの打ち方は、考えない打ち方より強い（同じ牌山で 1 人だけ新しい打ち方。席を 3 つとも回す）。
+/// くわしい測りは `examples/fever_bench.rs`（10,000 山で 1 局 +2.28 対 −2.43）
+#[test]
+fn fever_play_beats_the_bot_without_it() {
+    let rules = presets::fever_sanma();
+    let (new, old) = (RuleBot::new(&rules), RuleBot::without_fever_play(&rules));
+    let (mut mine, mut fevers) = (0, [0, 0]);
+    for seed in 0..30 {
+        for me in 0..3u8 {
+            let mut g = Game::new(rules.clone(), WallSource::Seed(seed));
+            while !g.is_over() {
+                let k = g.current_kyoku();
+                let acts: Vec<_> = g
+                    .decisions()
+                    .iter()
+                    .map(|d| (d.seat, if d.seat == me { &new } else { &old }.choose(k, d)))
+                    .collect();
+                g.step(&acts).expect("legal");
+            }
+            for e in g.kyokus().flatten() {
+                match e {
+                    Event::KyokuEnd(k) => {
+                        mine += 2 * k.scores[usize::from(me)]
+                            - (0..3)
+                                .filter(|&s| s != me)
+                                .map(|s| k.scores[usize::from(s)])
+                                .sum::<i32>();
+                    }
+                    Event::ReachAccepted {
+                        actor,
+                        fever: Some(_),
+                        ..
+                    } => {
+                        fevers[usize::from(*actor != me)] += 1;
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    eprintln!(
+        "margin x2 {mine}, fevers new {} / old x2 {}",
+        fevers[0], fevers[1]
+    );
+    assert!(mine > 0, "{mine}");
+    assert!(2 * fevers[0] > fevers[1], "{fevers:?}");
+}
