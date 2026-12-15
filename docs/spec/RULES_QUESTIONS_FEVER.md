@@ -533,3 +533,10 @@ FS §3「ダブル役満以上は採用しない（上限 40）」「本役満�
 エンジン：`yaku.rs` の役満を 1 つだけ残す所（`Ctx::evaluate`）。
 **回答：A（オーナー 2026-12-15）**。役満を 1 つだけ残すとき、倍数が同じなら翻の大きい方（`han_linear` の 40）を残す（`fu_han` では点が倍数で決まるので今までどおり）。
 テスト `yakuman_do_not_add_up_and_suuankou_with_another_is_40`（`f12_score.rs`）：四暗刻だけ 30、四暗刻 ＋ 字一色 40（字一色だけを残す）、四暗刻 ＋ 大三元 40、四暗刻単騎 40、天鳳三麻（`composite = true`）は今までどおり 2 つ重なる
+
+### Q-A31 天鳳三麻と同じとした 22 キーの見直し（2026-12-16）
+Q-B14「ほかは天鳳三麻と同じ」から決めた 22 キーを、値・意味・天鳳三麻の値の出典の表でオーナーに見せた。
+**回答（オーナー 2026-12-16）**：`yakuman.kokushi_ron_on_ankan` だけ **`true`**（暗槓に国士無双でロンできる）。ほかの 21 キーは天鳳三麻と同じ値のまま：
+`points.min_han`・`calls.atozuke`・`calls.kuikae`・`calls.haitei_call`・`calls.multi_ron_deposit`・`calls.furiten_on_yakuless_pass`・`riichi.ankan_after_riichi`・`riichi.no_deposit_on_deal_in`・`riichi.pure_karaten_riichi`・`dora.ippatsu`・`dora.ura`・`dora.kan_dora`・`dora.kan_ura`・`dora.kan_dora_on_kita`・`dora.ippatsu_on_chankan`・`kita.furiten`・`draws.nagashi_with_own_calls`・`draws.keishiki_tenpai`・`draws.noten_declaration`・`yakuman.pao_scope`・`yakuman.tenhou_win_tile`
+- 7m の暗槓にも、7m を 9m として待つ国士無双でロンできる（Q-A7 の読み方のまま）。フィーバーの人の暗槓には、ほかの人は応じない（Q-A10 のまま）
+- テスト：`f14_kokushi_ankan.rs`

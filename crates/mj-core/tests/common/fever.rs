@@ -92,6 +92,7 @@ one_han_promote_to = 10
 han_value = 40
 suuankou_han = 30
 composite = false
+kokushi_ron_on_ankan = true
 pao = ['daisangen', 'daisuushii', 'suukantsu']
 [table]
 length = 'single'
