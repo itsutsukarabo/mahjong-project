@@ -5,6 +5,7 @@ import type { TableEngine } from "@mj/engine/table-loop";
 import { ONLINE_PROTOCOL } from "@mj/engine/online";
 import { check_full_log } from "@mj/engine/wasm";
 import { describe, expect, it } from "vitest";
+import { tableSession } from "../src/engine.ts";
 import { checkUpdate, LeakError } from "../src/guard.ts";
 import { drawLots, Hub, type ServerMessage } from "../src/hub.ts";
 import type { MatchOptions } from "../src/match.ts";
@@ -599,6 +600,41 @@ describe("the check before sending (guard.ts)", () => {
       for (const p of ps) expect(p.of("error")).toEqual([]);
     }
   }, 120_000);
+  it("fever games (not yet played online): every update of every seat passes, also while the kyoku goes on after a win; a draw or a tile not shown at the win is refused", () => {
+    let after = 0;
+    let caught = 0;
+    for (let seed = 0; seed < 30; seed++) {
+      const s = tableSession({ rules: "fever-sanma", seed: `0x${seed.toString(16)}`, salt: "00112233445566778899aabbccddeeff", game_id: `f${seed}`, players: ["a", "b", "c"], engine_git: "test", length: "single", time: null }, [0, 1, 2]);
+      const at = [0, 0, 0];
+      for (;;) {
+        const asked = new Map(JSON.parse(s.humans()) as [number, string[]][]);
+        for (const seat of [0, 1, 2]) {
+          const u = JSON.parse(s.update(seat, at[seat]!)) as GameUpdate;
+          const mine = asked.get(seat) ?? null;
+          checkUpdate(seat, u, mine, at[seat]!);
+          at[seat]! += u.events.length;
+          for (const st of u.states.filter((x) => !x.result)) {
+            const won = st.seats.find((x) => x.seat !== seat && st.horas_in_kyoku!.some((h) => h.actor === x.seat));
+            if (!won) continue;
+            after++;
+            const only = { ...u, events: [], states: [st], from: 0 };
+            for (const spoil of [() => (won.drawn = "1p"), () => won.hand.push("9s", "9s", "9s", "9s", "9s")]) {
+              const was: [string | null, string[]] = [won.drawn, [...won.hand]];
+              spoil();
+              expect(() => checkUpdate(seat, only, mine, 0)).toThrow(LeakError);
+              [won.drawn, won.hand] = [was[0], was[1]];
+              caught++;
+            }
+          }
+        }
+        if (s.is_over()) break;
+        s.act(JSON.stringify([...asked].map(([seat, c]) => [seat, c.find((a) => a === "tsumo" || a.startsWith("ron")) ?? c.find((a) => a.startsWith("kita")) ?? c.find((a) => a.startsWith("reach")) ?? s.rulebot(seat)])));
+      }
+      s.free();
+    }
+    expect(after).toBeGreaterThan(20);
+    expect(caught).toBe(after * 2);
+  }, 60_000);
   it("a skipped or repeated line is refused too", () => {
     const u = { from: 3, events: [], states: [], uses: [], choices: null, nuki_all: 0, nuki_stopped: false, decision: null, over: false } as GameUpdate;
     expect(() => checkUpdate(0, u, null, 2)).toThrow(LeakError);

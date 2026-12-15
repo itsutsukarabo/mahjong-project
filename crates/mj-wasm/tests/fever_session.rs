@@ -157,6 +157,161 @@ fn fever_games_run_to_the_end_and_the_fields_follow_the_log() {
     }
 }
 
+/// 席視点版に、隠す欄が漏れない（段 A3、LOG_FORMAT §5）：画面に届いた行を全情報版と 1 行ずつ比べ、違うのは表にある欄だけで、
+/// 違う所は伏せてある（`?`・null・欄なし）こと。卓の状態では、ほかの席の手牌は和了か流局で見せるまで伏せたままで、
+/// 和了の後も局が続く間（フィーバー）のツモは隠れたまま。立直の行には、フィーバーの発動を知らせる欄がないこと
+#[test]
+fn a_seat_gets_only_what_it_may_see_in_fever_games() {
+    let mut seen: BTreeMap<&str, usize> = BTreeMap::new();
+    for n in 0..90u64 {
+        let (seed, human) = (n / 3, (n % 3) as u8);
+        let me = usize::from(human);
+        let mut s = Session::new(cfg(seed, human, Length::Single)).unwrap();
+        let (mut states, mut lines): (Vec<Value>, Vec<Value>) = (vec![], vec![]);
+        loop {
+            for step in s.send_plan(lines.len()).unwrap() {
+                let u = s.update(lines.len(), Some(step.to)).unwrap();
+                lines.extend(u["events"].as_array().unwrap().iter().cloned());
+                states.extend(u["states"].as_array().unwrap().iter().cloned());
+            }
+            if s.is_over() {
+                break;
+            }
+            let p = s.pending();
+            let mut acts: Vec<(u8, String)> = vec![];
+            if let Some(ch) = &p.human {
+                acts.push((human, pick(&s, human, ch, true)));
+            }
+            for (seat, ch) in &p.bots {
+                acts.push((*seat, pick(&s, *seat, ch, false)));
+            }
+            s.act(&acts).unwrap();
+        }
+        let full = mj_log::parse_jsonl(&s.finished_log().unwrap()).unwrap();
+        assert_eq!(lines.len(), full.len());
+        for (got, all) in lines.iter().zip(&full) {
+            let ty = all["type"].as_str().unwrap();
+            let (g, f) = (got.as_object().unwrap(), all.as_object().unwrap());
+            assert!(
+                g.keys().all(|k| f.contains_key(k)),
+                "a field only the seat view has: {got}"
+            );
+            for (k, v) in f {
+                if g.get(k) == Some(v) {
+                    continue;
+                }
+                let at = format!("seed {seed} seat {me}: {ty}.{k}");
+                match (ty, k.as_str()) {
+                    ("game_start", "visibility") => assert_eq!(g[k], format!("seat:{me}"), "{at}"),
+                    ("game_start", "seed") => {
+                        assert!(g[k].get("game_seed").is_none(), "{at}");
+                    }
+                    ("kyoku_start", "wall" | "wall_salt") => assert!(!g.contains_key(k), "{at}"),
+                    ("kyoku_start", "tehais") => {
+                        for (x, h) in g[k].as_array().unwrap().iter().enumerate() {
+                            let h = h.as_array().unwrap();
+                            assert!(
+                                if x == me {
+                                    *h == *v[x].as_array().unwrap()
+                                } else {
+                                    h.iter().all(|t| t == "?")
+                                },
+                                "{at}"
+                            );
+                        }
+                    }
+                    ("tsumo", "pai") => {
+                        assert!(all["actor"] != me && g[k] == "?", "{at}");
+                        *seen.entry("hidden draw").or_default() += 1;
+                    }
+                    ("ankan", "consumed") => {
+                        assert!(
+                            all["actor"] != me && g[k].as_array().unwrap().iter().all(|t| t == "?"),
+                            "{at}"
+                        );
+                    }
+                    ("ryukyoku", "hands") => {
+                        for (x, h) in g[k].as_array().unwrap().iter().enumerate() {
+                            assert!(*h == v[x] || (x != me && h.is_null()), "{at}");
+                        }
+                    }
+                    _ => panic!("{at} is not the same in the seat view: {got}"),
+                }
+            }
+            // 宣言の時にはエンジンの中で発動が決まっているが、立直の行からは分からない（成り立った reach_accepted で初めて出る）
+            if ty == "reach" {
+                let keys: Vec<&String> = f
+                    .keys()
+                    .filter(|k| {
+                        !["game_id", "kyoku_idx", "event_idx", "type", "actor"]
+                            .contains(&k.as_str())
+                    })
+                    .collect();
+                assert!(keys.is_empty(), "reach has {keys:?}");
+                *seen.entry("reach").or_default() += 1;
+            }
+        }
+        // 卓の状態：見せた手（和了の hora.hand・流局の hands）より多くは見えない
+        let mut shown: Vec<Option<Value>> = vec![None; 3];
+        for (i, (e, v)) in lines
+            .iter()
+            .filter(|e| e["kyoku_idx"] == 0)
+            .zip(&states)
+            .enumerate()
+        {
+            match e["type"].as_str().unwrap() {
+                "hora" => {
+                    shown[e["actor"].as_u64().unwrap() as usize] = Some(e["hand"]["tehai"].clone())
+                }
+                "ryukyoku" => {
+                    for (x, h) in e["hands"].as_array().unwrap().iter().enumerate() {
+                        if !h.is_null() {
+                            shown[x] = Some(h.clone());
+                        }
+                    }
+                }
+                _ => {}
+            }
+            for (x, seat) in v["seats"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .enumerate()
+                .filter(|(x, _)| *x != me)
+            {
+                let mut left: Vec<Value> = shown[x]
+                    .as_ref()
+                    .map_or(vec![], |h| h.as_array().unwrap().clone());
+                for t in seat["hand"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|t| *t != "?")
+                {
+                    let at = left.iter().position(|y| y == t);
+                    assert!(
+                        at.is_some(),
+                        "seed {seed} seat {me} event {i}: {t} of seat {x} is open"
+                    );
+                    left.remove(at.unwrap());
+                }
+                assert!(
+                    seat["drawn"].is_null() || seat["drawn"] == "?",
+                    "seed {seed} seat {me} event {i}: the draw of seat {x}"
+                );
+                if shown[x].is_some() && e["type"] == "tsumo" && e["actor"] == x {
+                    assert_eq!(seat["drawn"], "?");
+                    *seen.entry("hidden draw after a win").or_default() += 1;
+                }
+            }
+        }
+    }
+    println!("{seen:?}");
+    for k in ["hidden draw", "hidden draw after a win", "reach"] {
+        assert!(seen.get(k).copied().unwrap_or(0) > 0, "no {k}: {seen:?}");
+    }
+}
+
 /// 残りの枚数は、どの判断の時もエンジンの値と同じ
 #[test]
 fn the_tiles_left_are_the_engines() {

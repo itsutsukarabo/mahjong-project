@@ -19,6 +19,11 @@ function scan(v: unknown, path: string): void {
 }
 
 const hidden = (tiles: unknown) => Array.isArray(tiles) && tiles.every((t) => t === HIDDEN);
+/** 伏せていない牌が、どれも見せた手の中にある（同じ牌の数も） */
+function within(tiles: string[], shown: string[]): boolean {
+  const left = [...shown];
+  return tiles.every((t) => t === HIDDEN || (left.includes(t) && left.splice(left.indexOf(t), 1).length === 1));
+}
 const open = (tiles: unknown) => Array.isArray(tiles) && tiles.every((t) => typeof t === "string" && t !== HIDDEN);
 
 /**
@@ -47,7 +52,9 @@ export function checkUpdate(seat: number, u: GameUpdate, choices: string[] | nul
     if (st.result) continue;
     for (const x of st.seats) {
       if (x.seat === seat) continue;
-      if (!hidden(x.hand) || (x.drawn != null && x.drawn !== HIDDEN)) throw new LeakError(`state: the hand of seat ${x.seat} is open`);
+      // フィーバーは和了の後も局が続く：和了した人の手は、見せた手（hora.hand）の分だけ見えてよい。その後のツモは伏せたまま
+      const won = st.horas_in_kyoku?.filter((h) => h.actor === x.seat).at(-1);
+      if (!(won ? within(x.hand, won.hand.tehai) : hidden(x.hand)) || (x.drawn != null && x.drawn !== HIDDEN)) throw new LeakError(`state: the hand of seat ${x.seat} is open`);
     }
   }
   if (u.choices !== null && JSON.stringify(u.choices) !== JSON.stringify(choices)) throw new LeakError(`the choices are not those of seat ${seat}`);
