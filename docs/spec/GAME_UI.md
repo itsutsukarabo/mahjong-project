@@ -231,6 +231,11 @@
   - **対戦のセッションの番号**：`MJ_PW_PORT=4192`・`MJ_PW_PORT_OFFSET=10000`（配信のテストは 15190〜17499。Chrome が通さない番号も、Windows が取っておく番号〔`netsh int ipv4 show excludedportrange protocol=tcp`、2026-12-12 は 5357・50000〜50059・50376〜50475・62612〜62711〕もない）。PowerShell では `$env:MJ_PW_PORT="4192"; $env:MJ_PW_PORT_OFFSET="10000"; corepack pnpm exec playwright test`
   - **別の作業フォルダの画面を拾わない確かめ**（tests/global-setup.ts）：テストの前に 1 回、`baseURL` の `game.html`・`index.html` を取り、手元の dist の同じファイルと比べる（組み立てた JS の名前〔中身の hash〕が入る）。違えば「この作業フォルダの build ではない」で止まる（同じ番号を別の作業フォルダが使っているか、dist が古い）
   - テスト：tests/ports.test.ts（vitest 3 本：環境変数なしで 4173・始まりの番号＋worker、あれば変わる、手で使う番号・範囲の外・整数でない値は断る）。手元の実測（2026-12-12）：(1) `MJ_PW_PORT=4192`・`MJ_PW_PORT_OFFSET=10000` で全部の Playwright：308 通る・1 落ちる（game-models.spec.ts:35：手元に写したモデルに s3c@u150 があり、テストが「s3@」だけを見ている。番号とは関係ない。CI はモデルの写しがないので飛ばす）・109 飛ばす（写しの比べは CI の ubuntu だけ・phone）、stream-perf は別に 3 本通る。(2) 2 つ目の作業フォルダ（一時の C:\mj-game-b、game.html の題を変えて build を違えた）と同時に、4192・10000 と 4193・20000 で game.spec・game-layout-stable・配信の stream.spec を回し、両方 35 通る・3 飛ばす。同時に 4192・4193 と、配信のテストのサーバー 15192・25192 が開いていた。(3) A の画面を 4192 番で出したまま、B から `MJ_PW_PORT=4192` で回すと global-setup が「not this folder's build」で止まる（前の作りなら A の画面を確かめていた）。A からは同じ番号でそのまま通る。環境変数なし（4173 番）は手元では回さない（配信のセッションの番号）：CI で確かめる
+  - **配牌の運に頼らない**（2026-12-17。CI 49794358177・49814785958 の 2 回、RuleBot の始めの九種九牌で、人が 1 度も聞かれずに局が終わって落ちた）
+    - 種を決めない 1 局戦（相手は RuleBot）では、人が 1 度も聞かれない対局が 1.6 %、人の始めの判断が鳴きの応答になる対局が 4.9 %（手元の WASM、種 3,000 個 × 席 3 つ＝9,000 回のうち 140 回と 440 回）
+    - 決まり：「人の番が来る」「続けて何度か聞かれる」を前提にするテストは、**種・席・相手を決める**。相手を決めないと、モデルの写しのある PC だけモデルになり、CI と違う対局になる。種を決めないなら、どんな対局でも成り立つことだけを見る
+    - 洗い出し方：`newGameConfig` の種の既定を運の悪い種に替え、`dist/models` を外した画面で対戦のテストを全部回す（席 2 なら、人が聞かれない種は `0x16`、鳴きから始まる種は `0x1`。サーバーの側は環境変数 `MJ_GS_TEST_SEED`）。RuleBot を変えると種は変わる。この日に落ちたのは `game-time.spec.ts` の設定の 1 本と、`game-online.spec.ts` の始めの 1 本（サーバーが記録を書き終える前に読んでいた）で、どちらも直した
+  - **落ちたときの記録**：対戦のテストは、落ちたときだけ trace と画面の写しを残す（`tests/game-actions.ts` の `onFailure`。新しい `game*.spec.ts` にも要る：`src/game/specs.test.ts` が見張る）。CI では成果物 `playwright-report-<組>` の `test-results/` に入る
   - **S1-0b 古い dist で誤って落ちない（2026-12-15、オーナーの依頼）**：手元の Playwright は vite preview で dist をそのまま出すので、ソースを直して作り直さずに回すと古い画面を確かめて落ちていた（対戦の版の表示のテスト、配信のセッションで対戦のテスト 10 件）。`vite build` のときに `dist/source-print.json` へソースの指紋を書き（web/apps/replay/source-print.ts。中身の sha256、組は web/apps/replay・web/packages の部品ごと・pnpm-lock.yaml。WASM の `engine/pkg` とモデルの写し `public/models` も入る。テスト・テストの結果・node_modules・dist は入れない。CRLF と LF は同じに数える。作ったときの `MJ_TEST_HOOKS` も入れる）、tests/global-setup.ts がテストの前に今のソースの指紋と比べる。違えば「replay の dist が古いです：作ったあとに <組> が変わりました。作り直してから回してください：…」で止まる（作り直しはしない：手元で動いている vite preview は作り直した後の新しいファイルを出さないことがあるため［推測］）。CI は毎回作り直すので比べない。わざと古い dist で回すときは `MJ_PW_STALE_DIST_OK=1`。足りない所：crates/mj-wasm を変えて `pnpm build:wasm` をしていないことは見ない（`engine/pkg` の中身で見るので、作り直していない WASM は「同じ」に見える）。テスト：src/game/source-print.test.ts（vitest 4 本：変えなければ同じ・CRLF だけの違いは同じ、ソース・WASM・モデル・lock・増えた部品は違う組の名前が出る、テスト・node_modules・dist は数えない、MJ_TEST_HOOKS=0 で作ったものは違う）。手元の実測（2026-12-15）：確かめは 1 回 174〜203 ms（3 回）、作り直した後は game-menu.spec.ts（pc）7 件通過、src/game/layout.ts に 1 行足すとテストの前に上の文で止まる
   - **S1-0c 古い WASM も（2026-12-15、オーナーの依頼。S1-0b の穴）**：S1-0b は `engine/pkg` の中身で見るので、crates を直して `pnpm build:wasm` をしていない WASM は「同じ」に見えていた。`web/scripts/wasm-sources.mjs` が、mj-wasm の Cargo.toml から mj-* の依存（`[dependencies]` だけ）を全部たどり、たどったクレートの `src`・`Cargo.toml`・`build.rs`、ワークスペースの `Cargo.toml`・`Cargo.lock`、ソースが `include_str!`・`include_bytes!` で取り込むファイル（今は `rules/tenhou-sanma.toml`・`rules/mjsoul-sanma.toml`・`fixtures/rules/test-yonma.toml`）の中身の sha256 を指紋にする（テスト・ベンチは入れない。CRLF と LF は同じ）。`build-wasm.mjs` が `pkg/build-info.json` の `sources_print`（指紋・クレート・ファイルの数）に書き、tests/global-setup.ts が S1-0b の前に今の指紋と比べ、違えば「WASM が古いです：…作り直してから回してください：cd web && pnpm build:wasm、続けて cd apps/replay && pnpm build」で止まる。`sources_print` のない WASM（この前に作ったもの）も止まる。CI は比べない（毎回作る）。`MJ_PW_STALE_DIST_OK=1` で飛ばせる。今の値：5 クレート（mj-bots・mj-core・mj-features・mj-log・mj-wasm）・49 ファイル・1 回 13 ms。テスト：src/game/wasm-sources.test.ts（vitest 3 本：依存をたどる〔dev-dependencies・使っていないクレートは入れない〕、使うクレート・Cargo.lock・取り込むルールのファイル・Cargo.toml が変わると変わる、テスト・使っていないクレート・取り込まないファイル・CRLF では変わらない）。手元で確かめた：前の WASM（12-14 に作ったもの）でテストの前に止まり、作り直した後は対戦の Playwright（pc）108 件・配信の `tests/wasm.test.ts` 4 本が通った。`sources_commit` も同じたどり方にそろえた（下の S1-0d）
   - **S1-0d sources_commit を同じたどり方に（2026-12-15、オーナーの決定）**：前の `build-wasm.mjs` の `sources_commit`・`dirty` は `crates/mj-core`・`mj-log`・`mj-wasm`・`Cargo.lock` だけを見ていて、mj-bots・mj-features・rules/*.toml だけを変えたコミットでは進まなかった。`wasm-sources.mjs` に `wasmSourcePaths(root)`（たどったクレートの `src` のフォルダ・`Cargo.toml`・`build.rs`、取り込むファイル、ワークスペースの `Cargo.toml`・`Cargo.lock` を、根からの `/` 区切りの道で並べて返す）と `wasmSourcesCommit(root)`（その道を最後に変えたコミットと、未コミットの変更があるか。git がなければ null・false）を足し、`build-wasm.mjs` はそれで決める。build-info.json の欄の名前と形は変えない（対戦の画面の「エンジン」の版〔§9.23〕も、配信の「WASM が古い可能性があります」もそのまま使える）。今の値：15 の道、最後のコミット 0c757a4（狭い並びと今は同じ）。`wasm-sources.mjs` は配信の `web/apps/stream/server/wasm-check.ts` も使う関数なので、返すものの決まりをテストで固定した（ファイルの頭にも書いた）。テスト：src/game/wasm-sources.test.ts に 3 本（道の並びがそのとおり、mj-bots だけ・取り込むルールのファイルだけを変えたコミットで進み、使っていないクレート・取り込まないファイル・テストだけのコミットでは進まない・未コミットは dirty、git がなければ null）。**配信の側**：`wasm-check.ts` の `WASM_SOURCES`（固定の 4 つ）を `wasmSourcePaths(root)` に替えるのは、オーナーが配信のセッションに頼む。替わるまでは、mj-bots・mj-features・rules だけを変えたコミットが入ると、作り直した後でも配信の起動の画面に「WASM が古い可能性があります」が誤って出ることがある（起動は止まらない。オーナーが許した）
@@ -1188,7 +1193,7 @@ interface Anchors {
 - テスト：`tests/game-hooks.spec.ts`（3 本、pc だけ）：(1) `MJ_TEST_HOOKS=0` で作ると入口の名前（`crashNow`・`rawAct`・`crashRecord`・`__rebuild`）が JS にない・ふつうの作りにはある、(2) `navigator.webdriver` を false にした画面には `__game`・`__rebuild` がなく、入口なしでタイトルから始めて牌を押せる、(3) 入口から読める行と卓に、牌山・塩・種の欄がなく、他家の配牌とツモが伏せてある（席 1、種 0x5 の 1 局）
 
 ## 10. 次の段の設計：(A) フィーバー・(B) オンライン対戦・(C) 3D（2026-12-15。**§10.0 の 9 つはオーナーが推奨のとおりに決めた**：2026-12-15）
-オーナーの方針（2026-12-15）：まず友人に配る（04_RELEASE「1. 小規模運営」、00_VISION の Phase 3）。Steam は後。順番は **(A) 対戦の画面でフィーバーのルール → (B) オンライン対戦 → (C) 3D**。3D はオンラインのすぐ後。見た目の作り込みは 3D の上で決める。S1 の残りの 2（窓のキー ↑↓ をキーの一覧に）・3（対局の形を卓に）は、ついでに足してよい。
+オーナーの方針（2026-12-15）：まず友人に配る（04_RELEASE「1. 小規模運営」、00_VISION の Phase 3）。Steam は後。順番は **(A) 対戦の画面でフィーバーのルール → (B) オンライン対戦 → (C) 3D**。3D はオンラインのすぐ後。見た目の作り込みは 3D の上で決める。S1 の残りの 2（窓のキー ↑↓ をキーの一覧に）・3（対局の形を卓に）は 2026-12-15 に済み（§8.5「S1 の残り」）。
 
 この節の数値のうち、出どころを書いていないものは［推測］。実測の値は、測った所（節・コマンド）を添えた。
 
@@ -1577,6 +1582,8 @@ interface Anchors {
 - **線が黙って切れたことに、画面が気づかなかった**（2026-12-16、手順書を書く時に読んで見つけた）：スマホの画面を消した・Wi-Fi を切ったときは、切れた知らせ（`close`）が来ないことがあり、戻っても止まったままになりえた。画面の受け口（`OnlineClient.check`）が 10 秒ごとと、画面に戻った・回線が戻った時に `hello` を送り、4 秒返事がなければ切れたとみなしてつなぎ直す（やり取りの形は変えていない）
 - **台本が、記録した PID のプロセスがもういないとき（PC を再起動した後など）に失敗した**：PowerShell の終了コードの扱い。直した
 
+**学習した AI**（2026-12-17）：`out/lan/models` に置いたモデルのフォルダ（2 つまで。`build` しても残る）を `MJ_GS_MODELS` に渡す。`check` と `start` は、サーバーが本当に読み込んだ名前を出す。置き方は手順書の 2。
+
 **まだ確かめていないこと**：本物の 2 台目からのつなぎ（ファイアウォールを通ること）、本物のスマホ（とくに iPhone の Safari）、スマホでの字の読みやすさ（1920×1080 の画面を 1/3 に縮めた形。縦向きはさらに小さい。スマホ用の配置はない、§7）。
 **テスト**：`tests/config.test.ts`・`tests/lan.test.ts`（動かしてよいかの決め方と、`check`・`start`・`status`・`stop` を本物のサーバーのプロセスで：止まったこと・合言葉を残さないこと・番号だけ同じ別のプロセスを止めないこと・番号がふさがっているとき）・`tests/server.test.ts`（ほかの機械からの `/status`・この PC だけの形）、Playwright `game-online.spec.ts`（音を出して CSP の断りがない・`clipboard` のない頁で写す・スマホの形で収まる・黙って切れた線から戻る）。
 
@@ -1601,8 +1608,8 @@ interface Anchors {
 **友人と試せること・試せないこと（O4 の終わり）**
 | | |
 |---|---|
-| 試せること | O2・家の中の 2 台のもの（§10.2.16）に加えて、フィーバー三麻の 1 局戦を 2〜3 人で。**今の試し用の版（`20261215-2358-5980dfc`）には入っていない**ので、試すときは版を作り直す |
-| 試せないこと | 離れた所の友人と打つ（貸しサーバー・TLS）、学習した AI を入れる（次の b）、フィーバーの半荘（ルールにない） |
+| 試せること | O2・家の中の 2 台のもの（§10.2.16）に加えて、フィーバー三麻の 1 局戦を 2〜3 人で。2026-12-17 に作り直した試し用の版に入っている |
+| 試せないこと | 離れた所の友人と打つ（貸しサーバー・TLS）、フィーバーで学習した AI と打つ（まだない）、フィーバーの半荘（ルールにない） |
 
 #### 10.2.18 「フィーバーリーチ」のボタンの枠とキー【オーナー決定 2026-12-16。作った 2026-12-16】
 **決定**：枠は上限 7 のまま。幅は「ダブルフィーバーリーチ」だけ 204、7 つ全部が出たときだけ「カン」と「抜き」を 104。字は 2 行（作った時に、2 行のボタンだけ 24px から 22px に：24px では枠との余白がほとんどないため）。キーは F と Shift+F（§9.9 の表と設定の窓にも、ボタンと同じ commit で出す）。
