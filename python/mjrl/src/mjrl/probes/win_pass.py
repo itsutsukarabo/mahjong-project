@@ -9,6 +9,9 @@
 
   python -m mjrl.probes.win_pass run --run runs/s3 --ckpt runs/s3/ckpt/u0000560.pt --games 1500 --models s3d1=runs/s3d1:runs/s3d1/models/snap_u0000300.pt --out DIR
   python -m mjrl.probes.win_pass summary DIR
+「OBS_V2 の情報を使い始めたか」の測り 2（STAGE3_PLAN §11.2）：3 位のまま半荘が終わる和了の場面の観測を 1 度だけ保存し（枝分かれなしで driver が同じ対局を打ち直す）、各モデルの見送りの確率を読む。
+  python -m mjrl.probes.win_pass last-rows DIR           # DIR/last_rows.npz
+  python -m mjrl.probes.win_pass last-prob DIR --models s3d3_u150=runs/s3d3:runs/s3d3/models/snap_u0000150.pt
 """
 
 from __future__ import annotations
@@ -136,6 +139,85 @@ def read(d: Path) -> tuple[dict[str, dict], dict[str, int], int]:
     return S, count, games
 
 
+def last_ids(S: dict[str, dict]) -> list[str]:
+    """和了すると 3 位のまま半荘が終わる（全部の繰り返しで）場面の ID"""
+    return sorted(k for k, s in S.items() if s["rank_start"] == N and group(s) == f"ends|rank{N}")
+
+
+def replay_rows(driver, cfg, games, seed: int, ids: set[str], env_threads: int = 1) -> dict[str, dict]:
+    """driver が games を打ち直し、ids の場面の観測の行（OBS_V2 の足した配列も）を集める。分岐しない"""
+    from types import SimpleNamespace
+
+    got: dict[str, dict] = {}
+
+    def want(sid, row, legal, act, pr):
+        if sid in ids:
+            got[sid] = {**{k: v.copy() for k, v in row.items()}, "replay_act": np.array([act])}
+        return []
+
+    frac = {k: float(k == "win") for k in (*(k for k, _ in ORDER), "other")}
+    play(driver, cfg, None, games, seed, frac, 1, env_threads, want, also=SimpleNamespace(obs_v2=True))
+    return got
+
+
+def last_rows(a) -> None:
+    import torch
+
+    torch.set_num_threads(a.threads)
+    d = Path(a.dir)
+    meta = json.loads((d / "set.json").read_text(encoding="utf-8"))
+    S, _, games = read(d)
+    assert games == meta["games"], "場面の組が最後まで作られていない"
+    ids = last_ids(S)
+    cfg, driver, _, _ = load(Path(meta["run"]), Path(meta["ckpt"]))
+    part = d / "last_rows"
+    part.mkdir(exist_ok=True)
+    for bi, gs in enumerate(blocks(meta["games"], meta["block"])):
+        want = {i for i in ids if int(i.split("-")[0]) in gs}
+        p = part / f"{bi:04d}.npz"
+        if p.exists() or not want:
+            continue
+        got = replay_rows(driver, cfg, gs, meta["seed"], want, a.env_threads)
+        assert got.keys() == want, f"打ち直しで出ない場面がある：{sorted(want - got.keys())}"
+        for i, r in got.items():
+            assert int(r["replay_act"][0]) == S[i]["act"], f"{i}：打ち直しの手が違う"
+        o = sorted(got)
+        t = p.with_suffix(".tmp.npz")
+        np.savez_compressed(t, ids=np.array(o), **{k: np.concatenate([got[i][k] for i in o]) for k in got[o[0]]})
+        t.replace(p)
+        print(p.name, len(o), flush=True)
+    L = [dict(np.load(p)) for p in sorted(part.glob("[0-9][0-9][0-9][0-9].npz"))]
+    out = {k: np.concatenate([x[k] for x in L]) for k in L[0]}
+    assert sorted(out["ids"].tolist()) == ids
+    np.savez_compressed(d / "last_rows.npz", **out)
+    print(f"{len(ids)} scenes", flush=True)
+
+
+def not_win(p: np.ndarray, mask: np.ndarray) -> np.ndarray:
+    """行ごとの、和了以外の合法手の確率の合計"""
+    return (p * (mask & ~WIN)).sum(1)
+
+
+def last_prob(a) -> None:
+    import torch
+
+    torch.set_num_threads(a.threads)
+    d = Path(a.dir)
+    b = dict(np.load(d / "last_rows.npz"))
+    S, _, _ = read(d)
+    f = d / "last_prob.json"
+    out = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+    for x in a.models:
+        name, rest = x.split("=")
+        r, c = rest.split(":", 1)
+        q = not_win(policy(load(Path(r), Path(c))[1], b)[0], b["mask"].astype(bool))
+        g = np.array([gain(S[i]) for i in b["ids"]])
+        out[name] = {"ckpt": c, "n": len(q), "mean": float(q.mean()), "median": float(np.median(q)), "max": float(q.max()), "over_half": int((q > 0.5).sum()),
+                     "mean_gain_positive": float(q[g > 0].mean()), "mean_gain_not_positive": float(q[g <= 0].mean()), "p": dict(zip(b["ids"].tolist(), q.tolist()))}
+        print(name, {k: v for k, v in out[name].items() if k != "p"}, flush=True)
+    write(f, out)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -152,9 +234,21 @@ def main() -> None:
     r.add_argument("--out", required=True)
     s = sub.add_parser("summary")
     s.add_argument("dir")
+    for n in ("last-rows", "last-prob"):
+        p = sub.add_parser(n)
+        p.add_argument("dir")
+        p.add_argument("--threads", type=int, default=3)
+        if n == "last-rows":
+            p.add_argument("--env-threads", type=int, default=1)
+        else:
+            p.add_argument("--models", nargs="+", required=True, help="名前=実験のフォルダ:重み")
     a = ap.parse_args()
     if a.cmd == "run":
         run(a)
+    elif a.cmd == "last-rows":
+        last_rows(a)
+    elif a.cmd == "last-prob":
+        last_prob(a)
     else:
         print(json.dumps(summarize(*read(Path(a.dir))), ensure_ascii=False, indent=1))
 
