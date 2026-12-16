@@ -31,6 +31,7 @@ import numpy as np
 import torch
 
 from .stats import JsonlLog, read_jsonl
+from .tenpai_watch import ended
 
 N = 3
 KEY_METRICS = ("tenpai_ece_no_riichi", "tenpai_auc", "waits_auc", "deal_in_ece", "deal_in_auc", "winner_ce", "rank_brier", "v_change_corr")
@@ -432,7 +433,7 @@ def main() -> None:
             print(f"predict_monitor u{upd}: {len(al)} alerts", flush=True)
         if a.once:
             break
-        stop = (run / "STOP").exists() or any(e.get("event") == "watchdog_end" for e in read_jsonl(run / "watchdog.jsonl"))
+        stop = (run / "STOP").exists() or ended(run)
         if stop and time.time() - last_activity > 3600:
             break
         time.sleep(a.poll)

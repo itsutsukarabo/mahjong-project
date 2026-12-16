@@ -33,8 +33,11 @@ def rising(s: list[tuple[int, float]], times: int = 3) -> list[tuple[int, float]
 
 
 def ended(run: Path) -> bool:
+    """見張り役（mjrl.watchdog）が終わったか：最後の watchdog_start の後に watchdog_end がある。終わった実験を延ばすと（§11.2、2026-12-16）、
+    前の終わりの記録が残ったまま続きが始まるので、記録があるだけでは終わりとしない"""
     p = run / "watchdog.jsonl"
-    return p.exists() and any('"watchdog_end"' in x for x in p.read_text(encoding="utf-8").splitlines())
+    ev = [r.get("event") for r in read_jsonl(p)] if p.exists() else []
+    return next((e == "watchdog_end" for e in reversed(ev) if e in ("watchdog_start", "watchdog_end")), False)
 
 
 def main() -> None:
