@@ -162,3 +162,14 @@ def test_s3d2d_is_s3d2c_with_the_branch_term_fixed_and_differs_from_s3d1_only_in
     # 本 1 の 1 更新の合計：recheck の係数 × 枝分かれの重み × 1 回（spread でないので、最初のミニバッチだけ。エポックは 1）
     assert not a.recheck.spread and a.ppo.epochs == 1 and a.predict_loss.branch_per_update == 0.0
     assert a.recheck.coef * a.predict_loss.branch == pytest.approx(b.predict_loss.branch_per_update)
+
+
+def test_s3d3_is_s3d2d_with_the_new_observation_only():
+    """本 3（§11.2、オーナー 2026-12-16）：s3d2d との差は OBS_V2 だけ。出発点は、u560_h に足した層（最後の層は 0）を足したもの"""
+    x, y = flat("s3d2d"), flat("s3d3")
+    d = {k: (x.get(k), y.get(k)) for k in set(x) | set(y) if x.get(k) != y.get(k)}
+    d.pop("purpose")
+    assert d == {"name": ("s3d2d", "s3d3"), "model.obs_v2": (None, True), "init_from": ("runs/s3_ref/u560_h.pt", "runs/s3_ref/u560_h_x.pt")}
+    a, b = load(CONFIGS / "s3d2d.toml"), load(CONFIGS / "s3d3.toml")
+    assert a.stop_at_update == b.stop_at_update == 450 and (a.model.obs_v2, b.model.obs_v2) == (False, True)
+    assert a.predict_loss == b.predict_loss, "打点の区分の頭の重みは既定のまま"
