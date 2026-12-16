@@ -207,6 +207,7 @@ for (const [name, query, root, min] of [
     expect(at.length).toBeGreaterThan(5);
     const bad = new Set<string>();
     let named = 0;
+    const slack: Record<number, number> = {};
     for (const [w, h] of [[1920, 1080], [2560, 1440], [1280, 720]] as const) {
       await page.setViewportSize({ width: w, height: h });
       for (const r of at) {
@@ -227,6 +228,7 @@ for (const [name, query, root, min] of [
           };
         });
         named += got.names.length;
+        slack[w] = Math.min(slack[w] ?? Infinity, ...(await page.evaluate(() => [...document.querySelectorAll<HTMLElement>("#seatband .drow3:not([hidden]):has(.act-fever) .drow3-deal")].flatMap((d) => [...d.querySelectorAll(".drow-by, .drow3-deal-total")].map((b) => b.getBoundingClientRect().left - d.getBoundingClientRect().left)))));
         for (const n of got.names) if (n !== "ダブルフィーバー立直") bad.add(`${w} ${r.kyoku_idx}:${r.event_idx} 名前 ${n}`);
         for (const n of got.tiles) if (n !== 1) bad.add(`${w} ${r.kyoku_idx}:${r.event_idx} 牌 ${n}`);
         for (const n of got.cut) bad.add(`${w} ${r.kyoku_idx}:${r.event_idx} 切れ ${n}`);
@@ -237,6 +239,8 @@ for (const [name, query, root, min] of [
         if (process.env.MJ_CUT_SHOTS && r === at[0]) await page.screenshot({ path: join(process.env.MJ_CUT_SHOTS, `marked-${min}-${w}.png`) });
       }
     }
+    // 落ちたときに、あと何 px だったかを残す（字の幅は OS で違う）
+    if (!min) console.log(`放銃の欄の余裕（今の形、px）：${JSON.stringify(slack)}`);
     expect(named).toBeGreaterThan(20);
     expect([...bad].slice(0, 40)).toEqual([]);
     expect(errors).toEqual([]);

@@ -79,10 +79,9 @@ function actionEl(action: string, fever?: FeverStart): HTMLElement {
   const verb = document.createElement("span");
   verb.className = "act-verb";
   if (fever) {
-    // 「ダブル｜フィーバー立直」「フィーバー｜立直」：候補の表では 2 段に組む（1 行では数字の欄を押し出す。§3.2.3）
-    const at = fever.double ? "ダブル".length : "フィーバー".length;
+    // 「ダブル｜フィーバー｜立直」に分けておき、候補の表では段に組む（1 行では数字の欄を押し出す。§3.2.3。段の数は index.html の .act-fever）
     verb.classList.add("act-fever");
-    for (const t of [a.verb.slice(0, at), a.verb.slice(at)]) verb.append(Object.assign(document.createElement("span"), { textContent: t }));
+    for (const t of a.verb.split(/(?<=ダブル)|(?=立直)/)) verb.append(Object.assign(document.createElement("span"), { textContent: t }));
   } else verb.textContent = a.verb;
   box.append(verb);
   if (a.tiles.length > 0) box.append(tilesOf(a.tiles, "act-tiles"));
