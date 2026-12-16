@@ -77,8 +77,8 @@ async function openPage(browser: Browser, url: string, before: (p: Page) => Prom
 }
 
 /** タイトルの「友人と打つ」から部屋を作る */
-async function host(browser: Browser, name: string, o: { people?: "2" | "3"; length?: "single" | "hanchan" } = {}): Promise<Screen & { url: string }> {
-  const s = await openPage(browser, `/game.html?port=${port}&anim=0`);
+async function host(browser: Browser, name: string, o: { people?: "2" | "3"; length?: "single" | "hanchan"; at?: number } = {}): Promise<Screen & { url: string }> {
+  const s = await openPage(browser, `/game.html?port=${o.at ?? port}&anim=0`);
   await s.page.locator("#titleOnline").click();
   await s.page.locator("#onName").fill(name);
   await s.page.locator("#onPeople").selectOption(o.people ?? "2");
@@ -238,9 +238,33 @@ test("3 people: one leaves in the middle; the others are told and play to the en
   await Promise.all(all.map((s) => s.ctx.close()));
 });
 
+/**
+ * 東 1 局がすぐには終わらない半荘の種。乱数の配牌だと、RuleBot が始めのツモで九種九牌を宣言して、人が 1 度も聞かれずに局が終わることがある
+ * （CI 49794358177）。RuleBot がどの席でも、始めに聞かれる人は 1 人で、ツモ切り・見送りで打つ東 1 局の中で、人はどちらも 5 回は聞かれる
+ */
+function calmSeed(): string {
+  initSync({ module: readFileSync(createRequire(import.meta.url).resolve("@mj/engine/wasm-file")) });
+  const calm = (seed: string, people: number[]) => {
+    const s = new TableSession(JSON.stringify({ rules: "tenhou-sanma", seed, salt: "0".repeat(32), game_id: "find", players: ["a", "b", "c"], engine_git: "test", length: "hanchan", time: null }), new Uint8Array(people));
+    const asked = new Map(people.map((x) => [x, 0]));
+    let first = 0;
+    while (!s.is_over() && ((JSON.parse(s.position()) as [number, number] | null)?.[0] ?? 0) === 0) {
+      const humans = JSON.parse(s.humans()) as [number, string[]][];
+      first ||= humans.length;
+      for (const [x] of humans) asked.set(x, asked.get(x)! + 1);
+      const bots = (JSON.parse(s.opponents()) as [number, string[]][]).map(([x]): [number, string] => [x, s.rulebot(x)]);
+      s.act(JSON.stringify([...humans.map(([x, c]): [number, string] => [x, c.find((a) => a.startsWith("dahai:") && a.endsWith(":tsumogiri")) ?? c.find((a) => a === "pass") ?? c[0]!]), ...bots]));
+    }
+    s.free();
+    return first === 1 && [...asked.values()].every((n) => n >= 5);
+  };
+  for (let n = 1; n < 1000; n++) if ([[1, 2], [0, 2], [0, 1]].every((p) => calm(`0x${n.toString(16)}`, p))) return `0x${n.toString(16)}`;
+  throw new Error("no such game");
+}
+
 test("a lost line comes back by itself with the same lines; after a reload the title leads back to the seat", async ({ browser }) => {
   test.setTimeout(120_000);
-  const a = await host(browser, "A", { length: "hanchan" });
+  const a = await host(browser, "A", { length: "hanchan", at: await serve({ MJ_GS_TEST_SEED: calmSeed() }) });
   const b = await guest(browser, a.url, "B");
   await a.page.locator("#lobbyStart").click();
   await Promise.all([a, b].map(started));
@@ -248,12 +272,18 @@ test("a lost line comes back by itself with the same lines; after a reload the t
   await expect.poll(async () => (await Promise.all([a, b].map((s) => s.page.evaluate(() => window.__game.choices() !== null)))).some(Boolean)).toBe(true);
   const asked = await b.page.evaluate(() => window.__game.choices());
   // B の受け口だけを切る（サーバーの側から見れば、線が切れたのと同じ）
-  await b.page.evaluate(() => window.__game.dropLine());
-  await expect(b.page.locator("#relink")).toBeVisible();
-  await expect(b.page.locator("#relink")).toBeHidden({ timeout: 10_000 });
+  // つなぎ直しの窓はすぐ消えることがあるので、出たことは画面の中で覚える
+  await b.page.evaluate(() => {
+    const w = document.getElementById("relink")!;
+    new MutationObserver(() => void (w.hidden || (w.dataset.seen = "1"))).observe(w, { attributeFilter: ["hidden"] });
+    window.__game.dropLine();
+  });
+  await expect(b.page.locator("#relink")).toHaveAttribute("data-seen", "1");
+  await expect.poll(() => parse(b).some((m) => m.type === "resumed"), { timeout: 10_000 }).toBe(true);
+  await expect(b.page.locator("#relink")).toBeHidden();
   const kinds = parse(b).map((m) => m.type);
   const back = kinds.indexOf("resumed");
-  expect(back).toBeGreaterThan(0);
+  await expect.poll(() => parse(b).length).toBeGreaterThan(back + 1);
   const again = parse(b)[back + 1]!;
   expect([again.type, again.from, again.choices]).toEqual(["update", 0, asked]);
   const go = playOn(a);
@@ -317,7 +347,7 @@ test("a line that dies without a word (a phone that slept, Wi-Fi off): the scree
 
 test("three timeouts in a row: the person sees that RuleBot plays and takes the seat back; the others are told in words", async ({ browser }) => {
   test.setTimeout(120_000);
-  const a = await openPage(browser, `/game.html?port=${port}&anim=0&time=0.3,0`);
+  const a = await openPage(browser, `/game.html?port=${await serve({ MJ_GS_TEST_SEED: calmSeed() })}&anim=0&time=0.3,0`);
   await a.page.locator("#titleOnline").click();
   await a.page.locator("#onName").fill("A");
   await a.page.locator("#onLength").selectOption("hanchan");
