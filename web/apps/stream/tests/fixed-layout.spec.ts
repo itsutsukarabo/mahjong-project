@@ -3,7 +3,7 @@
 // 置き場所（§9.20 の矩形・重なりなし・倍率）、カードの順番と矢印、カードの決まり（同じ列・空欄・次の判断まで同じ中身・想定pt差）、
 // 手牌ごとの確率（牌の上）、状況の行、学習の欄のページ送り、写し（自分の場所 3 通り）
 import { type ChildProcess, execSync, spawn } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -72,8 +72,10 @@ const watchRow = (u: number) =>
 
 let run = "";
 let dist = "";
-let server: ChildProcess | null = null;
+const servers: ChildProcess[] = [];
 let base = "";
+let bareRun = "";
+let bareBase = "";
 
 test.beforeAll(async ({}, info) => {
   dist = join(app, `dist-test-fx-${info.workerIndex}`);
@@ -98,24 +100,34 @@ test.beforeAll(async ({}, info) => {
   mkdirSync(join(run, "samples", fu), { recursive: true });
   writeFileSync(join(run, "samples", fu, `${fname}.mjlog.jsonl`), fever);
   writeFileSync(join(run, "samples", fu, `${fname}.annot.jsonl`), JSON.stringify({ game_id: cut.game_id, kyoku_idx: cut.kyoku_idx, event_idx: cut.event_idx - 1, seat: cut.actor, decision: act, choices: [act], policy: [[act, 1]], model: "s3@u10" }) + NL);
-  const port = testPort(7440, info.workerIndex);
-  base = `http://127.0.0.1:${port}`;
-  server = spawn(process.execPath, [join(app, "server", "main.ts"), "--gen", "none", "--run", run, "--port", String(port), "--poll", "150", "--dist", dist], { stdio: ["ignore", "pipe", "pipe"] });
+  // 学習が始まったばかり・グラフのデータがない：統計が 1 行だけで、評価・レーティング・打ち方の指標・③ の見張りがない（牌譜は同じ）
+  bareRun = mkdtempSync(join(tmpdir(), "mj-stream-fx-bare-"));
+  cpSync(join(run, "samples"), join(bareRun, "samples"), { recursive: true });
+  copyFileSync(join(run, "config.json"), join(bareRun, "config.json"));
+  writeFileSync(join(bareRun, "stats.jsonl"), statsRow(560).replace(/"play":.*(?=,"train")/, '"play":{"latest":{}}') + NL);
+  base = await serve(run, testPort(7440, info.workerIndex));
+  bareBase = await serve(bareRun, testPort(7480, info.workerIndex));
+});
+
+async function serve(dir: string, port: number): Promise<string> {
+  const server = spawn(process.execPath, [join(app, "server", "main.ts"), "--gen", "none", "--run", dir, "--port", String(port), "--poll", "150", "--dist", dist], { stdio: ["ignore", "pipe", "pipe"] });
+  servers.push(server);
   await new Promise<void>((resolve, reject) => {
     const t = setTimeout(() => reject(new Error("server did not start")), 20_000);
-    server!.stdout!.on("data", (b: Buffer) => {
+    server.stdout!.on("data", (b: Buffer) => {
       if (String(b).includes("stream: http")) {
         clearTimeout(t);
         resolve();
       }
     });
-    server!.on("exit", (c) => reject(new Error(`server exited ${c}`)));
+    server.on("exit", (c) => reject(new Error(`server exited ${c}`)));
   });
-});
+  return `http://127.0.0.1:${port}`;
+}
 
 test.afterAll(() => {
-  server?.kill();
-  if (run) rmSync(run, { recursive: true, force: true });
+  for (const s of servers) s.kill();
+  for (const d of [run, bareRun]) if (d) rmSync(d, { recursive: true, force: true });
   if (dist) rmSync(dist, { recursive: true, force: true });
 });
 
@@ -123,7 +135,7 @@ test.beforeEach(({}, info) => {
   test.skip(info.project.name !== "stream", "画面の大きさはテストの中で決める（1920×1080 と 1280×720）");
 });
 
-async function open(page: Page, query = "", w = 1920, h = 1080): Promise<string[]> {
+async function open(page: Page, query = "", w = 1920, h = 1080, bare = false): Promise<string[]> {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   page.on("console", (m) => {
@@ -131,9 +143,9 @@ async function open(page: Page, query = "", w = 1920, h = 1080): Promise<string[
   });
   await page.setViewportSize({ width: w, height: h });
   await page.clock.setFixedTime(new Date((T0 + 5700) * 1000));
-  await page.goto(`${base}/?layout=fixed&bgm=0&se=0&speed=100000&hold=100000&anim=0&page=charts${query}`);
+  await page.goto(`${bare ? bareBase : base}/?layout=fixed${query.includes("bgm=") ? "" : "&bgm=0&se=0"}&speed=100000&hold=100000&anim=0&page=charts${query}`);
   await expect.poll(() => page.evaluate(() => window.__stream.current()), { timeout: 30_000 }).toBe(PT);
-  await expect(page.locator("body")).toHaveAttribute("data-stats", "112");
+  await expect(page.locator("body")).toHaveAttribute("data-stats", bare ? "1" : "112");
   return errors;
 }
 
@@ -390,6 +402,66 @@ test("a table that pulls more than the north: the lower learning panel leaves ou
   await expect.poll(happenings, { timeout: 30_000 }).toBe(north.n);
   expect(errors).toEqual([]);
 });
+
+/**
+ * 学習の欄の組み合わせの全部（2026-12-17）：グラフのデータあり・なし × 休止中でない・休止中 × 5 つのページ × 素材の出どころの全部
+ * （BGM・効果音も入れて、入れ替わりを待たずに 1 つずつ入れる）× 言葉の説明の全部。はみ出した組み合わせと px を返す
+ */
+async function panelOver(page: Page): Promise<string[]> {
+  return page.evaluate(async (pages) => {
+    const el = (id: string) => document.getElementById(id)!;
+    const panel = el("panel");
+    const credits = el("credits");
+    const texts = credits.title.split("\n").map((t) => t.replace(/ https?:\S+$/, ""));
+    if (texts.length < 4) throw new Error(`credits: ${texts.length}`);
+    const bad: string[] = [];
+    for (const p of pages) {
+      window.__stream.page(p);
+      for (const t of texts) {
+        credits.querySelector(".cr-item")!.textContent = t;
+        const seen = new Set<string>();
+        for (let i = 0; ; i++) {
+          window.__stream.tip(i);
+          const tip = el("tip").dataset.tip!;
+          if (seen.has(tip)) break; // 一回りした
+          seen.add(tip);
+          const a = panel.getBoundingClientRect();
+          const c = credits.getBoundingClientRect();
+          const over = Math.max(panel.scrollHeight - panel.clientHeight - 1, c.bottom - a.bottom - 0.5, c.height > 0 ? 0 : 999);
+          const idle = el("idle");
+          const wide = idle.offsetHeight > 0 && (idle.scrollWidth > idle.clientWidth || idle.getBoundingClientRect().height >= 24);
+          if (over > 0 || wide) bad.push(`${p}・説明 ${tip}・${t.slice(0, 12)}：${over.toFixed(1)}px${wide ? "・休止中の帯" : ""}`);
+        }
+        if (seen.size < 20) throw new Error(`tips: ${seen.size}`);
+      }
+    }
+    return bad;
+  }, PAGES);
+}
+for (const [table, id] of [["a table that pulls the north only", PT], ["a table that pulls more than the north", FEVER]] as const)
+  for (const bare of [false, true])
+    test(`${table}, ${bare ? "no data for the graphs" : "graphs with data"}: every credit is whole on every page with every tip, learning or paused`, async ({ page }) => {
+      test.setTimeout(180_000);
+      const errors = await open(page, "&seat=0&tip=100000&bgm=1&se=sampled&vol=0&sevol=0&creditsec=100000", 1920, 1080, bare);
+      if (id === FEVER) {
+        await page.evaluate((i) => window.__stream.pick(i), id);
+        await expect(page.locator("#fxScreen [data-part=nuki]")).toHaveCount(3, { timeout: 30_000 });
+        await expect(page.locator("#credits")).toHaveAttribute("title", /フィーバーの牌の絵/);
+      }
+      if (bare) {
+        await page.evaluate(() => window.__stream.page("charts2"));
+        await expect(page.locator("#ratingBox")).toContainText("この期間のデータはまだありません");
+      }
+      const bad: string[] = [];
+      for (const [name, now, idle] of [["学習中", T0 + 5700, false], ["休止中", T0 + 420 * 3600, true]] as const) {
+        await page.clock.setFixedTime(new Date(now * 1000));
+        if (idle) await expect(page.locator("#idle")).toBeVisible({ timeout: 30_000 });
+        else await expect(page.locator("#idle")).toBeHidden({ timeout: 30_000 });
+        bad.push(...(await panelOver(page)).map((x) => `${name}・${x}`));
+      }
+      expect(bad).toEqual([]);
+      expect(errors).toEqual([]);
+    });
 
 // 移-3 の手順書の写しで見つけた 2 つ（STREAM_UI §3.15、2026-12-17）
 test("the result windows have no button to press, as in the current form", async ({ page }) => {

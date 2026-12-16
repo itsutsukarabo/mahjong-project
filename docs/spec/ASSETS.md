@@ -33,6 +33,7 @@
 - 牌の表記 → 絵：`web/packages/render-2d/src/tile-faces.ts` の `tileFace`（1 か所。2D の一枚絵と 3D の面が同じ表を引く）。フィーバーの牌の表記は `web/packages/table-model/src/tile-notation.ts` の `FEVER_NOTATION`（LOG_FORMAT §3 の v0.7：フィ萬 `Fm`・バ萬 `Bm`・虹 7 `7mn`）
 - 置き場：`web/packages/render-2d/assets/tiles/fever/`（`LICENSE.md`・`SOURCE.md`）。REPLAY_UI §7
 - 表記の文：フィーバーの牌の絵：riichi-mahjong-tiles に手を加えたもの（フィ・バの字：Noto Serif JP）（FluffyStuff・Adobe、CC0 1.0・SIL Open Font License 1.1）
+- 分けた表記の文（配信の固定レイアウトだけ。欄が狭く 1 つでは切れるので、2 つを順に出す。`parts`、STREAM_UI §3.12）：「フィーバーの牌の絵：riichi-mahjong-tiles に手を加えたもの（FluffyStuff、CC0 1.0）」「フィーバーの牌のフィ・バの字：Noto Serif JP（Adobe、SIL Open Font License 1.1）」
 
 ### bgm-vcsl
 - 何に使っているか：BGM の楽器の録音（ピアノ・グロッケンシュピール・バスドラム・スネア・ハイハット。`?bgm=synth` の合成音では使わない）。鳴らす画面：配信、対戦の画面（S1-4、GAME_UI §9.21。読み込めなかったときは合成の音）

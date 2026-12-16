@@ -1725,7 +1725,7 @@ function drawCredits(fever: boolean): void {
   const cm = params.get("credits");
   // 固定レイアウトは学習の欄が小さいので 1 行で入れ替える（画面の大きさによらない）
   const mode = cm === "rotate" || cm === "line" ? cm : fx || window.innerHeight <= 800 ? "rotate" : "line";
-  stopCredits = renderCredits($("credits"), list, mode, Math.max(3, num("creditsec", 12)) * 1000);
+  stopCredits = renderCredits($("credits"), list, mode, Math.max(3, num("creditsec", 12)) * 1000, fx !== null);
 }
 drawCredits(false);
 const bgmBox = $("bgmBox");

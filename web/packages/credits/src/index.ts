@@ -18,6 +18,8 @@ export interface Credit {
   url: string;
   /** 使用許諾の全文（リポジトリに置いた写し。Vite が dist/assets に写す） */
   licenseUrl: string;
+  /** 長い表記を、狭い欄で 1 つずつ入れ替えるときの分け方（renderCredits の split）。全部を合わせると、作者・使用許諾がそろう */
+  parts?: Pick<Credit, "use" | "name" | "author" | "license" | "url">[];
 }
 
 export { CHROMIUM_LICENSES_FILE, SOFTWARE, type Software, type Where, softwareFor, softwareText } from "./software";
@@ -41,13 +43,17 @@ export const FEVER_TILES_CREDIT: Credit = {
   license: "CC0 1.0・SIL Open Font License 1.1",
   url: "https://github.com/FluffyStuff/riichi-mahjong-tiles",
   licenseUrl: licFever,
+  parts: [
+    { use: "フィーバーの牌の絵", name: "riichi-mahjong-tiles に手を加えたもの", author: "FluffyStuff", license: "CC0 1.0", url: "https://github.com/FluffyStuff/riichi-mahjong-tiles" },
+    { use: "フィーバーの牌のフィ・バの字", name: "Noto Serif JP", author: "Adobe", license: "SIL Open Font License 1.1", url: "https://github.com/notofonts/noto-cjk" },
+  ],
 };
 
 /** docs の素材の一覧（ASSETS.md）にあるもの全部（いつも出す CREDITS と、フィーバーのときだけ出すもの） */
 export const ALL_CREDITS: Credit[] = [...CREDITS, FEVER_TILES_CREDIT];
 
 /** 1 つの素材の表記の文（「牌の絵：riichi-mahjong-tiles（FluffyStuff、CC0 1.0）」） */
-export const creditText = (c: Credit): string => `${c.use}：${c.name}（${c.author}、${c.license}）`;
+export const creditText = (c: Pick<Credit, "use" | "name" | "author" | "license">): string => `${c.use}：${c.name}（${c.author}、${c.license}）`;
 
 /**
  * 今の画面で使っている素材だけ（BGM・効果音を消していれば出さない。効果音を合成音にしていれば効果音は自前なので出さない。
@@ -62,12 +68,14 @@ export function activeCredits(o: { bgm: "off" | "synth" | "sampled"; se: "off" |
 
 /**
  * 表記を画面に置く（?credits=line|rotate|0）。line：右の欄の下に小さく常に全部（同じ配布元はまとめる）、
- * rotate：1 つずつ、決まった秒数ごとに入れ替える
+ * rotate：1 つずつ、決まった秒数ごとに入れ替える。
+ * split（rotate だけ）：分け方（parts）のある長い表記は、分けて順に出す（狭い欄で切れないように。配信の固定レイアウト、2026-12-17）
  */
-export function renderCredits(host: HTMLElement, list: Credit[], mode: "line" | "rotate", everyMs = 12_000): () => void {
+export function renderCredits(host: HTMLElement, list: Credit[], mode: "line" | "rotate", everyMs = 12_000, split = false): () => void {
   host.hidden = list.length === 0;
   host.dataset.mode = mode;
-  host.title = list.map((c) => `${creditText(c)} ${c.url}`).join("\n");
+  const each = list.flatMap((c) => (split && c.parts ? c.parts : [c]).map((x) => ({ id: c.id, url: x.url, text: creditText(x) })));
+  host.title = each.map((x) => `${x.text} ${x.url}`).join("\n");
   if (mode === "line") {
     // 同じ素材（名前・作者・使用許諾が同じ）は使い道をまとめる：「BGM・効果音：VCSL（…）」
     const groups = new Map<string, { uses: string[]; c: Credit }>();
@@ -90,11 +98,11 @@ export function renderCredits(host: HTMLElement, list: Credit[], mode: "line" | 
   }
   let i = 0;
   const show = () => {
-    const c = list[i++ % list.length]!;
+    const c = each[i++ % each.length]!;
     const x = document.createElement("span");
     x.className = "cr-item";
     x.dataset.ids = c.id;
-    x.textContent = creditText(c);
+    x.textContent = c.text;
     host.replaceChildren(x);
   };
   show();

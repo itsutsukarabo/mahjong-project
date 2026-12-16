@@ -24,6 +24,16 @@ describe("credits", () => {
     expect(ids.sort()).toEqual(ALL_CREDITS.map((c) => c.id).sort());
   });
 
+  it("a credit shown in parts keeps every name, author and licence, and its lines are in docs", () => {
+    const split = ALL_CREDITS.filter((c) => c.parts);
+    expect(split.map((c) => c.id)).toEqual(["tiles-fever"]);
+    for (const c of split) {
+      const all = c.parts!.map(creditText).join("\n");
+      for (const x of [...c.author.split("・"), ...c.license.split("・"), "riichi-mahjong-tiles に手を加えたもの", "Noto Serif JP"]) expect(all).toContain(x);
+      for (const p of c.parts!) expect(doc).toContain(creditText(p));
+    }
+  });
+
   it("each folder of recordings holds its licence and source list", () => {
     const pub = join(here, "..", "..", "audio", "sounds");
     for (const d of ["bgm/vcsl", "se/vcsl"]) {
