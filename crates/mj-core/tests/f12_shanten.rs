@@ -4,11 +4,14 @@
 //! 天鳳三麻・雀魂三麻・テスト用四麻では、今の数え方（`ShantenCalc::new`・`agari::waits`）と同じ。
 
 use mj_core::agari::{self, Forms};
-use mj_core::kyoku::{GOOD_WAIT_REMAINING, SeatView};
-use mj_core::rules::{Rules, presets};
+use mj_core::game::{TableState, ranks};
+use mj_core::kyoku::{GOOD_WAIT_REMAINING, SeatView, TableView};
+use mj_core::rules::{RedFives, Rules, presets};
+use mj_core::score::{PayCtx, hora_deltas};
 use mj_core::shanten::ShantenCalc;
 use mj_core::tile::{KindCounts, NUM_KINDS, Tile, TileKind, kind_counts};
 use mj_core::wall::{kind_in_use, tile_multiset};
+use mj_core::yaku::{RiichiKind, WinExtra, WinInput, WinResult, evaluate_ext};
 use rand_chacha::ChaCha8Rng;
 use rand_core::{RngCore, SeedableRng};
 
@@ -255,4 +258,275 @@ fn the_seat_view_waits_follow_the_winning_shapes() {
         differs += u32::from(want != by(&|e| agari::waits(e, true)));
     }
     assert!(differs > full(150), "{differs}");
+}
+
+// ---------------------------------------------------------------- 点差の条件と「役があるか」（`kyoku/outlook.rs`）
+
+/// フィーバーから、赤 5・赤 7・虹 7 の印を除いたルール。席の見え方は 7 の印と和了牌の印を点に入れないので、
+/// 待ちと点の計算は印のないルールで確かめる（印のずれは `marks_are_not_in_the_outlook_yet`）
+fn unmarked() -> Rules {
+    let mut r = presets::fever_sanma();
+    let none = || RedFives { m: 0, p: 0, s: 0 };
+    r.tiles.red_fives = none();
+    r.tiles.red_sevens = none();
+    r.tiles.rainbow_sevens = none();
+    r
+}
+
+fn counts_kinds(s: &str) -> Vec<TileKind> {
+    s.split_whitespace()
+        .map(|t| t.parse::<Tile>().unwrap().kind())
+        .collect()
+}
+
+/// 席 1（南家、3 位）から見た卓。持ち点 60・−50・20
+fn table(rules: &Rules) -> TableView {
+    TableView {
+        start: TableState::start(rules),
+        scores: vec![60, -50, 20],
+        kyotaku: 0,
+        seat: 1,
+    }
+}
+
+fn south(hand: KindCounts) -> SeatView {
+    SeatView {
+        jikaze: "S".parse::<Tile>().unwrap().kind(),
+        oya: false,
+        ..view(hand)
+    }
+}
+
+/// 点差の条件 40 欄：[道][ダマ・立直][上がる・下がる・終わる・順位・上との差]
+type Fields = [[[f32; 5]; 2]; 4];
+
+fn outlook(v: &SeatView, rules: &Rules) -> Option<Fields> {
+    v.win_outlook(rules, &table(rules), &v.hand, false)
+        .map(|o| o.map(|way| way.map(|x| x.to_vec())))
+}
+
+fn assert_fields(name: &str, got: &Fields, want: &Fields) {
+    for (way, cols) in want.iter().enumerate() {
+        for (col, vals) in cols.iter().enumerate() {
+            for (i, x) in vals.iter().enumerate() {
+                let g = got[way][col][i];
+                assert!(
+                    (g - x).abs() < 1e-5,
+                    "{name}: way {way} riichi {col} field {i}: got {g}, want {x}"
+                );
+            }
+        }
+    }
+}
+
+/// 手で数えた 40 欄。点は、ロンが翻 × 2、ツモが 2 人から翻ずつ、1 翻は 10 翻、役満は 40 翻。差は 10000 で割る
+#[test]
+fn outlook_fields_by_hand() {
+    let rules = unmarked();
+    let f = |up: f32, rank: f32, gap: f32| [up, 0.0, 1.0, rank, gap / 10000.0];
+    let none = [[0.0; 5]; 2];
+
+    // 7m を 9m と読む国士無双の 13 面待ち：どの牌でも役満。ツモ [20, 30, −20]、西家から [60, 30, −60]、東家から [−20, 30, 20]
+    let v = south(counts("1m 7m 1p 9p 1s 9s E S W N P F C"));
+    let want = [
+        [f(1.0, 1.0, 0.0); 2],
+        [f(1.0, 2.0, 30.0); 2],
+        [f(1.0, 1.0, 0.0); 2],
+        none,
+    ];
+    assert_fields("kokushi", &outlook(&v, &rules).expect("tenpai"), &want);
+    assert!(v.has_yaku_now(&rules, &v.hand));
+
+    // 引くと 4 枚使いになる七対子（1p 待ち）：七対子 2 ＋ 4 枚使い 4 ＝ 6 翻、ツモ・立直は 1 翻ずつ足す
+    let v = south(counts("1p 1p 1p 3p 3p 5s 5s 8s 8s E E C C"));
+    let want = [
+        [f(0.0, 3.0, 49.0), f(0.0, 3.0, 46.0)],
+        [f(0.0, 3.0, 46.0), f(0.0, 3.0, 42.0)],
+        [f(0.0, 3.0, 58.0), f(0.0, 3.0, 56.0)],
+        none,
+    ];
+    assert_fields("quad", &outlook(&v, &rules).expect("tenpai"), &want);
+    assert!(v.has_yaku_now(&rules, &v.hand));
+    // もう 4 枚使っている七対子（中の単騎）も同じ点
+    let v = south(counts("1p 1p 1p 1p 3p 3p 5s 5s 8s 8s E E C"));
+    assert_fields("quad held", &outlook(&v, &rules).expect("tenpai"), &want);
+
+    // 7m と東のシャンポン、ドラ 9p。7m は 9m と読むと混全帯么九 4 翻 ＋ ドラ 1、東なら場風も付いて 6 翻。
+    // （ドラがないと、7m のまま読んだ東だけの 1 翻が 10 翻になって、そちらが高い）。
+    // 重みは本物の 7m の見えない枚数（1 枚捨てられていて 1 枚）と東の 2 枚
+    let mut v = south(counts("7m 7m 1p 2p 3p 7p 8p 9p 1s 2s 3s E E"));
+    v.seen[6] += 1;
+    v.dora_indicators = counts_kinds("8p");
+    let third = |a: f32, b: f32| f(0.0, 3.0, (a + 2.0 * b) / 3.0);
+    let want = [
+        [third(52.0, 49.0), third(49.0, 46.0)],
+        [third(50.0, 46.0), third(46.0, 42.0)],
+        [third(60.0, 58.0), third(58.0, 56.0)],
+        none,
+    ];
+    assert_fields("7m as 9m", &outlook(&v, &rules).expect("tenpai"), &want);
+
+    // 役のない待ち（8s）と 1 翻の待ち（中）：ダマの 8s は和了しない、立直の 8s のロンはリーチのみの役満
+    let v = south(counts("1p 2p 3p 4p 5p 6p 2s 3s 4s 8s 8s C C"));
+    let half = |up: f32, ends: f32, rank: f32, gap: f32| [up, 0.0, ends, rank, gap / 10000.0];
+    let want = [
+        [half(0.0, 1.0, 3.0, 52.0), half(0.0, 1.0, 3.0, 62.5)],
+        [half(0.0, 0.5, 3.0, 50.0), half(0.5, 1.0, 2.5, 46.0)],
+        [half(0.0, 0.5, 3.0, 60.0), half(0.5, 1.0, 2.0, 33.0)],
+        none,
+    ];
+    assert_fields("yakuless", &outlook(&v, &rules).expect("tenpai"), &want);
+
+    // 使えない牌（フィ萬・バ萬）・国士無双だけの 1m の入った形は聴牌でない（前の数え方では、どれも聴牌だった）
+    for hand in [
+        "1p 2p 3p 4p 5p 6p 4s 5s 6s E E Fm Fm",
+        "1p 2p 3p 4p 5p 6p 4s 5s 6s E E 1m 1m",
+        "1p 2p 3p 4p 5p 6p 4s 5s 6s E E Bm 7m",
+        "1p 2p 3p 4p 5p 6p 4s 5s 6s E E E 1m",
+    ] {
+        let v = south(counts(hand));
+        assert_ne!(agari::waits(&v.hand, true), 0, "{hand}");
+        assert_eq!(outlook(&v, &rules), None, "{hand}");
+        let yakuhai = v.hand[27] >= 3;
+        assert_eq!(v.has_yaku_now(&rules, &v.hand), yakuhai, "{hand}");
+    }
+}
+
+fn win(
+    rules: &Rules,
+    v: &SeatView,
+    w: usize,
+    tsumo: bool,
+    riichi: bool,
+    x: &WinExtra,
+) -> Option<WinResult> {
+    let mut h = v.hand;
+    h[w] += 1;
+    let input = WinInput {
+        rules,
+        hand: h,
+        win_tile: TileKind::new(w as u8).unwrap(),
+        sets: &[],
+        tsumo,
+        riichi: if riichi {
+            RiichiKind::Single
+        } else {
+            RiichiKind::None
+        },
+        ippatsu: false,
+        haitei: false,
+        houtei: false,
+        rinshan: false,
+        chankan: false,
+        first_draw: false,
+        oya: false,
+        bakaze: v.bakaze,
+        jikaze: v.jikaze,
+        dora_indicators: &v.dora_indicators,
+        ura_indicators: &[],
+        aka: 0,
+        kita: 0,
+    };
+    evaluate_ext(&input, x)
+}
+
+/// 無作為の手で、待ちを「1 枚足すと `Forms` の和了形になる、使う牌」で数えた素直な計算と、40 欄・「役があるか」が同じ
+#[test]
+fn outlook_matches_the_winning_shapes_on_random_hands() {
+    let rules = unmarked();
+    let (f, cap, t) = (Forms::of(&rules), caps(&rules), table(&rules));
+    let mut rng = ChaCha8Rng::seed_from_u64(486);
+    let (mut tenpai, mut differs) = (0u32, 0u32);
+    for _ in 0..full(150_000) {
+        let v = south(hand(&mut rng, &cap, 13));
+        let waits: Vec<usize> = (0..NUM_KINDS)
+            .filter(|&k| cap[k] > 0 && v.hand[k] < 4)
+            .filter(|&k| {
+                let mut h = v.hand;
+                h[k] += 1;
+                f.is_agari(&h, true)
+            })
+            .collect();
+        let trip = [27, 28, 31, 32, 33].iter().any(|&k| v.hand[k] >= 3);
+        let x = WinExtra::default();
+        let yaku = trip
+            || waits
+                .iter()
+                .any(|&w| win(&rules, &v, w, false, false, &x).is_some());
+        assert_eq!(v.has_yaku_now(&rules, &v.hand), yaku, "{:?}", v.hand);
+        let got = outlook(&v, &rules);
+        assert_eq!(got.is_some(), !waits.is_empty(), "{:?}", v.hand);
+        let mask = waits.iter().fold(0u64, |m, w| m | 1 << w);
+        differs += u32::from(mask != agari::waits(&v.hand, true));
+        let Some(got) = got else { continue };
+        tenpai += 1;
+        let mut want: Fields = Default::default();
+        for (way, loser) in [(0, None), (1, Some(2u8)), (2, Some(0))] {
+            for riichi in [false, true] {
+                let mut sum = [0f32; 5];
+                let mut n = 0f32;
+                for &w in &waits {
+                    let c = f32::from(cap[w] - v.hand[w]);
+                    let r = win(&rules, &v, w, loser.is_none(), riichi, &x);
+                    let mut scores = t.scores.clone();
+                    if let Some(r) = &r {
+                        let ctx = PayCtx {
+                            n: 3,
+                            oya: 0,
+                            honba: 0,
+                        };
+                        let (d, _) = hora_deltas(&rules, ctx, 1, loser, r.base, None, true);
+                        scores.iter_mut().zip(&d).for_each(|(s, x)| *s += x);
+                    }
+                    let rk = ranks(&scores);
+                    let above = (0..3).find(|&p| rk[p] + 1 == rk[1]);
+                    let gap = above.map_or(0, |p| scores[p] - scores[1]);
+                    let one = |b: bool| f32::from(u8::from(b));
+                    let vals = [
+                        one(rk[1] < 3),
+                        0.0,
+                        one(r.is_some()),
+                        f32::from(rk[1]),
+                        gap as f32 / 10000.0,
+                    ];
+                    sum.iter_mut().zip(vals).for_each(|(s, x)| *s += c * x);
+                    n += c;
+                }
+                if n > 0.0 {
+                    want[way][usize::from(riichi)] = sum.map(|s| s / n);
+                }
+            }
+        }
+        assert_fields(&format!("{:?}", v.hand), &got, &want);
+    }
+    eprintln!("tenpai {tenpai}, waits differ from the plain shapes {differs}");
+    assert!(
+        tenpai > full(5_000) && differs > full(1_000),
+        "{tenpai} {differs}"
+    );
+}
+
+/// まだ合わない所の記録（FEVER_RULES_PLAN §18.3、F1-5b で直す）：席の見え方は、赤 7・虹 7 と、和了牌の印を点に入れない。
+/// 直したらこのテストが落ちるので、本当の点に書き替える
+#[test]
+fn marks_are_not_in_the_outlook_yet() {
+    let rules = presets::fever_sanma();
+    // （手、ロンの牌、席の見え方が数える翻、印の枚数、本当の翻）。7 は 1 枚 1 翻。
+    // 中だけの手は 7p の印で 2 翻だが、印を落とすと 1 翻に見えて 10 翻に上がる
+    for (hand, w, seen, marks, real) in [
+        ("1p 1p 1p 3p 3p 7s 7s 8s 8s E E C C", "1p", 6, 2, 8),
+        ("1p 2p 3p 6p 7p 8p 1s 2s 3s 9s 9s C C", "C", 10, 1, 2),
+    ] {
+        let v = south(counts(hand));
+        let got = outlook(&v, &rules).expect("tenpai");
+        let plain = outlook(&v, &unmarked()).expect("tenpai");
+        assert_fields(hand, &got, &plain);
+        let x = WinExtra {
+            red_sevens: marks,
+            ..WinExtra::default()
+        };
+        let w = counts_kinds(w)[0].index();
+        let han = |x: &WinExtra| win(&rules, &v, w, false, false, x).unwrap().base;
+        assert_eq!((han(&WinExtra::default()), han(&x)), (seen, real), "{hand}");
+    }
 }

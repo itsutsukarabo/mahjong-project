@@ -483,7 +483,7 @@ impl SeatView {
         hand: &KindCounts,
         riichi_now: bool,
     ) -> Option<[[RankStats; 2]; WIN_WAYS]> {
-        let waits = agari::waits(hand, self.closed);
+        let waits = agari::Forms::of(rules).waits(hand, self.closed);
         if waits == 0 {
             return None;
         }
@@ -599,7 +599,7 @@ impl SeatView {
         if self.open_yakuhai() || (27..NUM_KINDS).any(|k| hand[k] >= 3 && self.yakuhai_kind(k)) {
             return true;
         }
-        agari::mask_kinds(agari::waits(hand, self.closed))
+        agari::mask_kinds(agari::Forms::of(rules).waits(hand, self.closed))
             .any(|w| self.win_eval(rules, hand, w, false, false, 0).is_some())
     }
 
