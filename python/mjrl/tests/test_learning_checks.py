@@ -358,6 +358,34 @@ def _same_inputs(rollout_t: dict, recheck_t: dict) -> None:
     assert a == b, f"ふつうの行だけ：{sorted(a.keys() - b.keys())}、recheck の行だけ：{sorted(b.keys() - a.keys())}、違い：{[k for k in a.keys() & b.keys() if a[k] != b[k]]}"
 
 
+def test_recheck_keeps_only_its_own_row():
+    """取っておく行は写し：切り出したままだと、その行を持っている間、ステップの全部の行がメモリに残る（本 3 の最初の起動で +20 GB、2026-12-16）"""
+    from types import SimpleNamespace
+
+    from mjrl import rollout
+    from mjrl.pool import Pool
+    from mjrl.stats import Accum
+    from mjrl.timing import Timer
+    from test_policy3 import cfg_s3
+
+    cfg = cfg_s3(False)
+    cfg.recheck.enabled, cfg.recheck.frac, cfg.recheck.reps, cfg.recheck.max_per_step = True, 0.2, 2, 4
+    col = rollout.Collector(cfg, Pool(cfg.pool, 0), torch.device("cpu"))
+    orig, n = col.recheck.select, []
+
+    def select(b, *a, **k):
+        before = set(col.recheck.pending)
+        orig(b, *a, **k)
+        for did in set(col.recheck.pending) - before:
+            n.append(did)
+            assert not any(np.shares_memory(v.numpy(), b[q]) for q, v in col.recheck.pending[did].t.items())
+
+    col.recheck.select = select
+    torch.manual_seed(0)
+    col.collect(MjModel(cfg.model, dims_of(col.env)), {}, Timer(), SimpleNamespace(sample=lambda: None), Accum())
+    assert n
+
+
 @pytest.mark.parametrize("p3", [False, True, "obs_v2"])
 def test_recheck_rows_have_exactly_the_model_inputs_of_the_rollout_rows(p3):
     """手順 ⓪ の誤り 9 の再発防止：名前・形・型が全部同じ。モデルに実際に渡る引数も、ふつうの行・recheck の行（貯めたもの・分けたもの）で同じ"""

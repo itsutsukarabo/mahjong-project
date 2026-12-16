@@ -154,6 +154,10 @@ def measure(model, cfg: Config, games: int, seed: int, tables: int = 64, threads
                         split[nm][0] += int(act in s)
                         split[nm][1] += float(probs[i][s].sum())
         b = env.step(b["decision_id"], acts.astype(np.int64))
+    # 枝の答えのファイルに OBS_V2 の配列がなければ、OBS_V2 のモデルでは飛ばす（ほかの物差しは測る。飛ばしたことは書く）
+    skipped = ref is not None and getattr(model, "obs_v2", False) and "state_x" not in ref["t"]
+    if skipped:
+        ref = None
     branch = bands(model, ref) if ref is not None else {}
     items = []
     for key, label, better in ITEMS:
@@ -168,6 +172,8 @@ def measure(model, cfg: Config, games: int, seed: int, tables: int = 64, threads
             # 画面の「字牌の暗刻で 4 枚目が出たとき」の内訳（オーナー 2026-12-16）。3 つの数の合計は n
             items[-1]["split"] = {k: {"chosen": x, "share": round(x / n, 4) if n else None, "p_mean": round(y / n, 4) if n else None} for k, (x, y) in split.items()}
     out = {"games": games, "kyokus": len(kyokus), "mode": "greedy", "items": items}
+    if skipped:
+        out["branch_ref_skipped"] = "枝の答えのファイルに OBS_V2 の配列がない"
     if ref is not None and "regret" in ref:
         out["riichi_regret"] = {"label": "立直できる場面の後悔", "better": "low", **riichi_regret(model, ref["regret"])}
     return out

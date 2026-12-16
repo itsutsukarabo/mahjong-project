@@ -86,6 +86,19 @@ def test_deal_ins_from_a_tenpai_that_cannot_raise_the_rank(monkeypatch):
     assert ys.cheap_wins(log, "r", "") == (0, 0, 2, 1), "ノーテンからの放銃は数えない"
 
 
+def test_obs_v2_models_skip_branch_answers_without_the_new_arrays():
+    """本 3 の u0 で、見張りが KeyError: 'state_x' で止まった（2026-12-16）。古い枝の答えは飛ばし、ほかの物差しは測る"""
+    import mj_py
+
+    from mjrl.model import MjModel, dims_of
+
+    cfg = cfg_s3()
+    cfg.model.obs_v2 = True
+    m = MjModel(cfg.model, dims_of(mj_py.VecEnv(rules=cfg.env.rules, num_tables=1, seed=0, reward=cfg.env.reward, overrides=cfg.env.overrides()))).eval()
+    r = ys.measure(m, cfg, 2, 7, ref={"items": [], "diff": [], "t": {}, "regret": {}})
+    assert r["branch_ref_skipped"] and "riichi_regret" not in r and set(r["items"][0]["split"]) == {"pon", "daiminkan", "pass"}
+
+
 def test_branch_answers_are_split_by_the_measured_models_own_probability():
     """枝の答え：値は固定、帯はモデルの確率で決まる。物差しの帯の横に付く"""
     import torch

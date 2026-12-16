@@ -493,7 +493,8 @@ class Rechecker:
             self.pending[did] = Pending(
                 seat=int(b["seat"][i]), cands=cands, q=float(q[j]), p_old=r.astype(np.float64),
                 # 学習の行と同じ欄（rollout.recheck_keys）。2026-12-13 まで別の一覧で、cand_waits が抜けていた（手順 ⓪ の誤り 9）
-                t={k: torch.from_numpy(np.ascontiguousarray(b[k][i : i + 1])) for k in recheck_keys(self.cfg) if k in b},
+                # 1 行ずつ写す：切り出したままだと、その行を持っている間、このステップの全部の行の配列がメモリに残る（2026-12-16）
+                t={k: torch.from_numpy(b[k][i : i + 1].copy()) for k in recheck_keys(self.cfg) if k in b},
                 models=models[j].copy(), update=update, kind=int(kind[j]),
                 vals=np.zeros((len(cands), rc.reps)), got=np.zeros((len(cands), rc.reps), bool),
                 winner=np.zeros((len(cands), rc.reps), np.int64), deltas=np.zeros((len(cands), rc.reps, self.n), np.float32),
