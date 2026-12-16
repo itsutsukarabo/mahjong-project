@@ -37,18 +37,27 @@
   },
   {
     "name": "plain_win",
-    "seed": "0x4",
+    "seed": "0x5",
     "seat": 1,
     "actions": [
+      "kita:1m",
+      "dahai:E",
       "dahai:P",
       "dahai:F",
+      "dahai:C",
+      "dahai:N:tsumogiri",
       "dahai:2s",
-      "dahai:9p",
       "dahai:9s",
+      "dahai:1p",
+      "ankan:1s",
+      "dahai:6s",
+      "kita:Fm:tsumogiri",
+      "ankan:4s",
       "dahai:E:tsumogiri",
-      "dahai:2p",
-      "reach:5pr",
-      "tsumo"
+      "dahai:3s:tsumogiri",
+      "dahai:F:tsumogiri",
+      "reach:7mr",
+      "ron"
     ]
   }
 ]

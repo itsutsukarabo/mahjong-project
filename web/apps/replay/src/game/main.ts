@@ -16,7 +16,7 @@ import { DEFAULT_PACING, type Pacing } from "@mj/engine/pacing";
 import type { CrashRecord, CrashReply, ErrorCause, GameConfig, GameLength, GameMessage, GameRules, GameUpdate, ModelCheck, OpponentSpec, TimeSetting } from "@mj/engine/game-protocol";
 import type { GameEnd, ReplayMeta, TableView } from "@mj/log-types";
 import { Flashes, type FlashUse, WIND_JA, captureRects, applyStates, css, ensureTileSprite, fixedAnchors, playCues, prepareTiles, renderFixed, seatPosOf, type FixedScreen, type TileStates } from "@mj/render-2d";
-import { type DrawnUse, cuesBetween } from "@mj/table-model";
+import { type DrawnUse, type LogRules, type TableKind, cuesBetween, tableKind } from "@mj/table-model";
 import { type GameAuto, gameAuto } from "./auto";
 import { placeOverlays } from "@mj/table-overlay";
 import { ROWS, actionRects, fitScreen, overPickedRect, placeAtRect, screenName } from "./layout";
@@ -408,7 +408,7 @@ function draw(animate: boolean): void {
       viewSeat: human(),
       meta: m,
       // フィーバーの局は和了が何回もあり、点も翻だけで決まる（符がない）：結果は「局のまとめ」の窓（paintFeverNow）で出す
-      showResult: !!v.result && !closedResult && !isFever(),
+      showResult: !!v.result && !closedResult && !hasFever(v),
       // 対局の終わり（局の結果の窓を閉じた後）：順位・点数・精算（ウマ・オカを含む。牌譜の game_end のまま）
       showGameEnd: over && shown === states.length - 1 && (closedResult || !v.result),
       // 段位はまだないので、どの席にも「段位 —」を出さない
@@ -435,7 +435,7 @@ function draw(animate: boolean): void {
         { label: "タイトルへ", id: "endTitle", onClick: () => void leave() },
       ],
     },
-    isFever() ? [...ROWS, ...FEVER_ROWS_2D] : ROWS,
+    hasFever(v) ? [...ROWS, ...FEVER_ROWS_2D] : ROWS,
   );
   paintFeverNow(v);
   if (before) {
@@ -454,7 +454,22 @@ function draw(animate: boolean): void {
 // ---- フィーバー（GAME_UI §10.1.8・§10.1.9）：部品は fever/、欄はエンジンから来た卓の状態（GAME_PROTOCOL §5.7） ----
 /** フィーバーの牌の絵を 1 度でも読んだか（出どころの表記に使う） */
 let feverSeen = false;
-const isFever = () => config?.rules === "fever-sanma";
+/**
+ * 卓の見せ方（北以外も抜くか・フィーバーの牌が山に入るか）：牌譜の 1 行目のルールから、共通の tableKind（@mj/table-model）だけで決める。
+ * 選んだルールの名前（config.rules）を見るのは、対局の前だけ（その牌の絵を先に読む・窓の字）
+ */
+let kind: TableKind = tableKind(null);
+function setKind(rules: LogRules | null): void {
+  kind = tableKind(rules);
+  feverSeen ||= kind.feverTiles;
+  // 始める前に読んだ絵と同じなら、何もしない
+  if (rules) void tiles(kind.feverTiles);
+  const b = $("autoNuki");
+  b.lastChild!.textContent = kind.nukiMany ? "自動抜き" : "自動北抜き";
+  b.title = b.title.replace(/^(北|牌)を/, kind.nukiMany ? "牌を" : "北を").replace(/引いた(北|牌)も/, kind.nukiMany ? "引いた牌も" : "引いた北も");
+}
+/** フィーバーのある卓（局のまとめ・帯・札の印を出すか）：卓の状態の欄の有無（GAME_UI §10.1.6）。tableKind の 2 つとは別の問い */
+const hasFever = (v: TableView) => v.horas_in_kyoku !== undefined;
 /** アリスのめくりを見せている間の、見せた枚数（見せていなければ null） */
 let aliceShown: number | null = null;
 /** アリスの 1 枚の間と、全部見せた後に置く間（ミリ秒。「牌の動き」を切っていれば見せずに進む） */
@@ -463,7 +478,7 @@ const ALICE_HOLD_MS = 900;
 
 /** 今の時点の帯・札の印・知らせ・アリス・局のまとめを、卓の上に重ねる */
 function paintFeverNow(v: TableView): void {
-  const table: FeverTable | null = isFever() ? readFever(v) : null;
+  const table: FeverTable | null = hasFever(v) ? readFever(v) : null;
   if (!table || !painted) return void $("table").querySelector(":scope > .fv-layer")?.remove();
   const gs = lines.find((l) => l.type === "game_start");
   const start = lines.find((l) => l.type === "kyoku_start" && Number(l.kyoku_idx) === v.kyoku_idx) as { scores?: number[] } | undefined;
@@ -493,7 +508,7 @@ function paintFeverNow(v: TableView): void {
 
 /** 和了のアリスを 1 枚ずつ見せる。人の選択肢が届いたら、持ち時間を減らさないようにすぐやめる */
 async function showAlice(v: TableView): Promise<void> {
-  if (!isFever() || !animOn || v.event_type !== "hora") return;
+  if (!hasFever(v) || !animOn || v.event_type !== "hora") return;
   const hora = readFever(v)?.horas.at(-1);
   const n = hora?.alice?.steps.length ?? 0;
   if (n === 0) return;
@@ -601,7 +616,7 @@ function sendNuki(tiles: "all" | string[]): void {
 const nukiAllButton = (): HTMLButtonElement[] => {
   if (nukiAll < 2) return [];
   const b = button("全抜き", () => sendNuki("all"), { kind: "nukiAll", nuki: "all" });
-  const what = isFever() ? "牌" : "北";
+  const what = kind.nukiMany ? "牌" : "北";
   b.title = `抜ける${what}を全部（${nukiAll} 枚）続けて抜く。途中で引いた${what}は抜かない`;
   return [b];
 };
@@ -880,7 +895,7 @@ function showPicking(m: PickMode): void {
   const extra = m === "nuki" ? nukiAllButton() : [];
   // 牌を選ぶと、案内の文の場所に「抜き」が来るので、文は消す
   const on = !!a && a.length > 0;
-  showActions([...extra, cancel], on ? "" : m === "nuki" && isFever() ? HINT_NUKI_FEVER : HINT[m]);
+  showActions([...extra, cancel], on ? "" : m === "nuki" && kind.nukiMany ? HINT_NUKI_FEVER : HINT[m]);
   const r = on && painted ? overPickedRect(painted.anchors, picked, extra.length + 1) : null;
   if (!on || !r) return;
   const b = button("抜き", () => sendNuki(a), { kind: "nuki", action: a.join("+"), over: "1" });
@@ -932,6 +947,7 @@ function onUpdate(u: GameUpdate): void {
     return;
   }
   lines.push(...u.events);
+  if (u.from === 0) setKind((u.events[0]?.rules as LogRules | undefined) ?? null);
   for (const s of u.states) {
     // 卓の状態は (局, イベント) が 1 つずつ続く。局が替わったら次の局の 0 から（ID で確かめる）
     const last = states[states.length - 1];
@@ -1255,13 +1271,9 @@ function showSetup(): void {
 const RULES_JA: Record<GameRules, string> = { "tenhou-sanma": "天鳳三麻", "fever-sanma": "フィーバー三麻" };
 const formText = (c: GameConfig): string => `${RULES_JA[c.rules ?? "tenhou-sanma"]}・${c.length === "hanchan" ? "半荘" : "1 局戦"}`;
 
-/** 卓の左の列：対局の形の字と、自動の抜きのボタンの字（フィーバーの抜きドラは北ではない） */
+/** 卓の左の列：対局の形の字 */
 function showForm(c: GameConfig): void {
   $("formTag").textContent = formText(c);
-  const b = $("autoNuki");
-  const fever = c.rules === "fever-sanma";
-  b.lastChild!.textContent = fever ? "自動抜き" : "自動北抜き";
-  b.title = b.title.replace(/^(北|牌)を/, fever ? "牌を" : "北を").replace(/引いた(北|牌)も/, fever ? "引いた牌も" : "引いた北も");
 }
 
 /** 選んでいるルールの持ち時間（エンジンの値。モデルの確かめと一緒に受け取る） */
@@ -1539,7 +1551,6 @@ function startGame(): void {
   dropOnline();
   const c = config;
   const fever = c.rules === "fever-sanma";
-  feverSeen ||= fever;
   // 牌の絵がそろってから始める（天鳳三麻を続けて打つときは、もうそろっているのですぐ）
   if (tilesFor?.fever === fever) client.start(c, opponents, pacing, MODEL_BASE);
   else void tiles(fever).then(() => config === c && client.start(c, opponents, pacing, MODEL_BASE));

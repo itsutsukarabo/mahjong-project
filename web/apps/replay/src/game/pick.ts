@@ -1,8 +1,8 @@
 // アクションの選び方（GAME_UI §9.1・§9.3〜§9.5）：エンジンから受け取った人の選択肢を、アクションの段のボタンと「選ぶモード」に割り当てる。
 // DOM を使わない。合法かは決めない：選択肢の 1 つずつを「要る牌の組」に直し、選んだ牌の組と同じものを引くだけ（原則1）。
 import type { TableView } from "@mj/log-types";
-import { placeKey } from "@mj/table-model";
-import { plain, tileName } from "./tiles";
+import { placeKey, tileLabel } from "@mj/table-model";
+import { plain } from "./tiles";
 
 /** 手の中の 1 枚（key は placeKey。描いた牌と同じもの） */
 export interface HandTile {
@@ -60,9 +60,9 @@ const KAN: Record<string, string> = { ankan: "暗槓", kakan: "加槓", daiminka
 /** 行動の説明（ボタンの title） */
 function describe(a: string): string {
   const [h, t, flag] = a.split(":");
-  const tiles = t && t !== "tsumogiri" ? t.split(",").map(tileName).join("・") : "";
+  const tiles = t && t !== "tsumogiri" ? t.split(",").map(tileLabel).join("・") : "";
   if (KAN[h!]) return `${KAN[h!]} ${tiles}`.trim();
-  if (h === "kita") return `${nukiTile(a).drawn ? "ツモった" : "手牌の"}${tileName(nukiTile(a).tile)}を抜く`;
+  if (h === "kita") return `${nukiTile(a).drawn ? "ツモった" : "手牌の"}${tileLabel(nukiTile(a).tile)}を抜く`;
   if (h === "reach") return `立直して ${tiles} を切る${flag ? "（ツモ切り）" : ""}`;
   if (h === "pon" || h === "chi") return `${tiles} で鳴く`;
   return "";

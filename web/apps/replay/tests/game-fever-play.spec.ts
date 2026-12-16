@@ -40,12 +40,68 @@ async function play(page: Page, s: Scenario, extra = "anim=0"): Promise<void> {
   await page.waitForFunction(() => window.__game.over(), null, { timeout: 60_000 });
 }
 
+interface Drawn {
+  type: string;
+  /** 卓の状態（エンジンから来た欄）：席ごとに、フィーバー中か・ダブルか・ツモ切りだけか */
+  seats: (string | null)[];
+  band: string | null;
+  marks: (string | null)[];
+}
+/** 描くたびに、卓の状態の欄と、画面に見えている帯・席の印を控える（見えていない〔大きさがない〕ものは null） */
+async function watchFever(page: Page): Promise<() => Promise<Drawn[]>> {
+  await page.addInitScript(() => {
+    const seen: unknown[] = [];
+    (window as unknown as { __fever: unknown[] }).__fever = seen;
+    let game: Window["__game"];
+    Object.defineProperty(window, "__game", {
+      configurable: true,
+      get: () => game,
+      set: (g: Window["__game"]) => {
+        game = g;
+        const text = (sel: string) => {
+          const e = document.querySelector<HTMLElement>(sel);
+          const b = e?.getBoundingClientRect();
+          return e && b && b.width > 0 && b.height > 0 && e.checkVisibility({ opacityProperty: true, visibilityProperty: true }) ? e.textContent : null;
+        };
+        g.onDraw = (v) =>
+          seen.push({
+            type: v.event_type,
+            seats: v.seats.map((x) => (x.fever ? (x.fever.double ? "double" : "fever") : x.tsumogiri_only ? "tsumogiri" : null)),
+            band: text("#table .fv-band"),
+            marks: v.seats.map((x) => text(`#table .fv-mark[data-seat="${x.seat}"]`)),
+          });
+      },
+    });
+  });
+  return () => page.evaluate(() => (window as unknown as { __fever: Drawn[] }).__fever);
+}
+const MARK: Record<string, string> = { fever: "フィーバー", double: "ダブル", tsumogiri: "ツモ切りだけ" };
+
 for (const name of ["own_fever", "other_fever", "plain_win"]) {
   test(`play a fever game on the screen: ${name}`, async ({ page }, info) => {
     test.setTimeout(120_000);
     const errors = watch(page);
     const s = scenario(name);
+    const drawn = await watchFever(page);
     await play(page, s);
+    // 発動の後は、局が終わるまでずっと帯と 3 席の印が出ている。前は 1 つも出ていない
+    const seen = await drawn();
+    const on = seen.filter((d) => d.seats.some((x) => x === "fever" || x === "double"));
+    for (const d of seen) {
+      expect(d.marks, d.type).toEqual(d.seats.map((x) => (x === null ? null : MARK[x])));
+      expect(d.band, d.type).toBe(!on.includes(d) ? null : d.seats.includes("double") ? "ダブルフィーバー" : "フィーバー");
+    }
+    if (name === "plain_win") expect(on).toEqual([]);
+    else {
+      expect(on[0]!.type).toBe("reach_accepted");
+      expect(seen.indexOf(on[0]!)).toBeGreaterThan(0);
+      for (const t of ["tsumo", "dahai", "hora"]) expect(on.map((d) => d.type)).toContain(t);
+      // 記録の名前のとおり、自分かほかの人か。残りの 2 席はツモ切りだけ
+      for (const d of on) {
+        expect(d.seats[s.seat] !== "tsumogiri").toBe(name === "own_fever");
+        expect(d.seats.filter((x) => x === "tsumogiri").length).toBe(2);
+      }
+    }
     // 局のまとめ：和了の行の数・レーキ・点の動き。共通の部品の結果の窓（N翻N符）は出ない
     const box = page.locator("#fever-summary");
     await expect(box).toBeVisible();
@@ -58,7 +114,10 @@ for (const name of ["own_fever", "other_fever", "plain_win"]) {
     await expect(box).not.toContainText("符");
     // アリスのヒットの数は牌譜の欄（v0.7）から：「ヒット —」は残らない
     await expect(box).not.toContainText("—");
-    if (name === "plain_win") await expect(box).toContainText(/ヒット \d+ × \d+ 点/);
+    if (name === "plain_win") {
+      await expect(box).toContainText(/ヒット \d+ × \d+ 点/);
+      expect(s.actions.some((a) => a.startsWith("ron"))).toBe(true);
+    }
     // 役の多い和了の長い行も、窓の中で折り返して収まる
     const out = await box.evaluate((e) => {
       const b = e.getBoundingClientRect();
@@ -89,6 +148,7 @@ test("with the moves on, the alice tiles of a win are flipped one by one before 
   await expect(page.locator("#fever-summary")).toBeVisible();
   const seen = await page.evaluate(() => (window as unknown as { __alice: string[] }).__alice);
   const n = seen.find((x) => x !== "summary")!.length;
+  expect(n).toBeGreaterThanOrEqual(2);
   // 1 枚ずつ増え、全部見せてから、まとめ
   const count = seen.slice(0, -1).map((x) => [...x].filter((c) => c === "1").length);
   expect(seen.at(-1)).toBe("summary");

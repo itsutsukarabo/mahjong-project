@@ -450,14 +450,17 @@ fn the_scenarios_of_the_screen_test_still_play_out() {
         ("other_fever", |h, g| {
             g.1.is_some_and(|f| f.0 != h && f.1 >= 1)
         }),
-        // フィーバーでない立直の和了（アリスがめくれる）
+        // フィーバーでない立直の和了（アリスを 2 枚以上めくり、ヒットもある：1 枚ずつ見せる所とヒットの字を確かめるため）。
+        // 人のロン：画面のロンのボタンをフィーバーの卓で押す所は、この 1 局だけ（フィーバーの人の和了は聞かれない）
         ("plain_win", |h, g| {
             g.1.is_none()
                 && g.2.len() == 1
                 && g.2[0]["actor"] == h
+                && g.0.iter().any(|a| a.starts_with("ron"))
                 && g.2[0]["alice_flipped"]
                     .as_array()
-                    .is_some_and(|a| !a.is_empty())
+                    .is_some_and(|a| a.len() >= 2)
+                && g.2[0]["alice_hits"].as_u64().is_some_and(|n| n >= 1)
         }),
     ];
     if std::env::var("MJ_WRITE_SCENARIOS").is_ok() {
