@@ -17,6 +17,8 @@ export interface Series {
 export interface ChartOptions {
   width: number;
   height: number;
+  /** 字の大きさの下限（px。固定レイアウト。なければ今の大きさ） */
+  minFont?: number;
   series: Series[];
   /** 横の範囲（経過時間）。この外の点は描かない */
   x0: number;
@@ -108,7 +110,9 @@ export function spreadLabels(ys: number[], gap: number, top: number, bottom: num
 
 export function lineChart(o: ChartOptions): string {
   const { width: w, height: h } = o;
-  const fs = Math.max(10, Math.round(h * 0.115));
+  const min = o.minFont ?? 0;
+  const fs = Math.max(10, Math.round(h * 0.115), min);
+  const small = Math.max(fs * 0.9, min); // 目盛り・印の字
   const tickFmt = o.tick ?? o.format;
   const visible = o.series.map((s) => ({ ...s, points: s.points.filter(([x]) => x >= o.x0 - 1e-9 && x <= o.x1 + 1e-9) }));
   const ys = visible.flatMap((s) => s.points.map((p) => p[1]));
@@ -138,7 +142,7 @@ export function lineChart(o: ChartOptions): string {
   y0 -= pad;
   y1 += pad;
   const yt = niceTicks(y0, y1, 3).filter((v) => v >= y0 && v <= y1);
-  const padL = Math.round(fs * 0.6 * Math.max(...yt.map((v) => tickFmt(v).length), 3)) + 6;
+  const padL = Math.round((small / 0.9) * 0.6 * Math.max(...yt.map((v) => tickFmt(v).length), 3)) + 6;
   // 右端のラベルの幅（全角は 1 字、半角は 0.6 字で見積もる）
   const textW = (t: string) => [...t].reduce((a, ch) => a + (ch.charCodeAt(0) > 0x2e7f ? 1 : 0.62), 0) * fs;
   const endTexts = [
@@ -151,11 +155,13 @@ export function lineChart(o: ChartOptions): string {
   const X = (x: number) => padL + ((x - o.x0) / (o.x1 - o.x0 || 1)) * (w - padL - padR);
   const Y = (y: number) => padT + (1 - (y - y0) / (y1 - y0)) * (h - padT - padB);
   const parts: string[] = [];
+  // 字の下限で目盛りの字が大きくなった低いグラフでは、重なる目盛りの数を出さない（線は残す）
+  const labelled = yt.filter((v, i) => min === 0 || (Math.abs(Y(yt[0]!) - Y(yt[1] ?? yt[0]!)) >= small * 0.85 ? true : i % 2 === 0));
   // 目盛り（縦：値、横：経過時間）
   for (const v of yt) {
     const y = Y(v).toFixed(1);
     parts.push(`<line x1="${padL}" x2="${w - padR}" y1="${y}" y2="${y}" stroke="${COLORS.grid}" stroke-width="1"/>`);
-    parts.push(`<text x="${padL - 5}" y="${y}" fill="${COLORS.muted}" font-size="${fs * 0.9}" text-anchor="end" dominant-baseline="middle" font-variant-numeric="tabular-nums" data-tick="y">${esc(tickFmt(v))}</text>`);
+    if (labelled.includes(v)) parts.push(`<text x="${padL - 5}" y="${y}" fill="${COLORS.muted}" font-size="${small}" text-anchor="end" dominant-baseline="middle" font-variant-numeric="tabular-nums" data-tick="y">${esc(tickFmt(v))}</text>`);
   }
   parts.push(`<line x1="${padL}" x2="${w - padR}" y1="${h - padB}" y2="${h - padB}" stroke="${COLORS.axis}" stroke-width="1"/>`);
   const plotR = w - padR;
@@ -165,13 +171,13 @@ export function lineChart(o: ChartOptions): string {
     // 両端の目盛りの文字は描く範囲の内側に寄せる（右の値のラベルの欄にはみ出さない）
     const anchor = xv > plotR - fs * 1.2 ? "end" : xv < padL + fs * 1.2 ? "start" : "middle";
     parts.push(`<line x1="${x}" x2="${x}" y1="${h - padB}" y2="${h - padB + 4}" stroke="${COLORS.axis}" stroke-width="1"/>`);
-    parts.push(`<text x="${x}" y="${h - padB + fs * 0.95}" fill="${COLORS.muted}" font-size="${fs * 0.9}" text-anchor="${anchor}" dominant-baseline="middle" data-tick="x">${hourLabel(v)}</text>`);
+    parts.push(`<text x="${x}" y="${h - padB + fs * 0.95}" fill="${COLORS.muted}" font-size="${small}" text-anchor="${anchor}" dominant-baseline="middle" data-tick="x">${hourLabel(v)}</text>`);
   }
   for (const m of o.vmarks ?? []) {
     if (m.x < o.x0 || m.x > o.x1) continue;
     const x = X(m.x).toFixed(1);
     parts.push(`<line x1="${x}" x2="${x}" y1="${padT}" y2="${h - padB}" stroke="${COLORS.mark}" stroke-width="1.5" stroke-dasharray="3 3" data-mark="stage"/>`);
-    parts.push(`<text x="${x}" y="${padT + fs * 0.5}" dx="4" fill="${COLORS.mark}" font-size="${fs * 0.9}" dominant-baseline="middle">${esc(m.label)}</text>`);
+    parts.push(`<text x="${x}" y="${padT + fs * 0.5}" dx="4" fill="${COLORS.mark}" font-size="${small}" dominant-baseline="middle">${esc(m.label)}</text>`);
   }
   if (o.baseline && baseIn) {
     const y = Y(o.baseline.value).toFixed(1);

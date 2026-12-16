@@ -229,7 +229,7 @@ test("3. (v23) no outlook column; the head shows the seat's rank and expected po
       // 見出しに段位と想定ポイント（選んだ行動の value_outlook）が 1 つ
       const vo = row.predict!.candidates!.find((c) => c.action === row.decision)!.value_outlook!;
       await expect(card.locator("[data-part=expected-pt]")).toHaveCount(1);
-      await expect(card.locator(".dcard-head [data-part=expected-pt]")).toHaveText(`${DAN[vo.preset!]}・想定 ${ptText(vo.expected_pt!)}`);
+      await expect(card.locator(".dcard-head [data-part=expected-pt]")).toHaveText(`想定 ${ptText(vo.expected_pt!)}`);
       // 候補の行の想定pt差：注釈の値のまま（選んだ行は 0.0）。指を合わせると局の始まりとの差と期待の着順
       for (const r of await card.locator(".drow3:not(.drow3-cols)").all()) {
         const act = (await r.getAttribute("data-action"))!;

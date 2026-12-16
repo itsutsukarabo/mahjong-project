@@ -13,8 +13,17 @@ import type { ModelOrigin } from "../shared/protocol";
  */
 export class StreamReads {
   private readonly byKey = new Map<string, PredictEntry>();
+  private readonly presets = new Map<number, string>();
   constructor(readonly entries: PredictEntry[]) {
-    for (const e of entries) this.byKey.set(`${e.kyoku_idx}:${e.event_idx}:${e.seat}`, e);
+    for (const e of entries) {
+      this.byKey.set(`${e.kyoku_idx}:${e.event_idx}:${e.seat}`, e);
+      const preset = this.presets.has(e.seat) ? undefined : e.predict.candidates?.find((c) => c.value_outlook?.preset)?.value_outlook?.preset;
+      if (preset) this.presets.set(e.seat, preset);
+    }
+  }
+  /** その席の報酬のプリセット（段位）。1 つの牌譜の中では変わらないので、名前の行に 1 回だけ出す（2026-12-14 オーナー） */
+  preset(seat: number): string | undefined {
+    return this.presets.get(seat);
   }
   get size(): number {
     return this.entries.length;
@@ -244,7 +253,7 @@ export const ptText = (v: number, sign = true): string =>
 /**
  * 判断カード（STREAM_UI §3.2.3。2026-12-12 オーナー：どのカードも同じ列の表。詳しい形・簡易の形の切り替えはしない）。
  * 中身はその席の今の時点までの最後の判断（注釈）だけで決まり、その席の次の判断まで変わらない（ほかの席の判断では変わらない）。
- * 見出し：「いまの判断／前の判断」・選んだ行動・最大確率でない印・段位と想定ポイント（選んだ行動の value_outlook.preset・expected_pt。第23版）・価値・選んだ行動の確率。
+ * 見出し：「いまの判断／前の判断」・選んだ行動・「抽選」の印（最大確率でない手を選んだとき）・想定ポイント（選んだ行動の value_outlook.expected_pt）・価値・選んだ行動の確率。段位は名前の行に 1 回だけ。
  * 読みの表（reads を渡したとき）：outlookEl。候補の表：どのカードも同じ列「順位・行動・確信度の棒・放銃（合計と相手ごと）・点差・想定pt差」。
  * 想定pt差は value_outlook.vs_chosen_pt（選んだ手との差、選んだ行は 0.0）。指を合わせると change_pt（局の始まりとの差）と期待の着順（補助）。
  * データがない所は行・列ごと省かずに空欄（北抜き・鳴き・見送りの放銃、③ より前の注釈の点差・想定pt差、ボットの棒など）。
@@ -268,23 +277,24 @@ function decisionCardEl(a: Annotation, fresh: boolean, pred: PredictEntry | unde
   const label = document.createElement("span");
   label.className = "dcard-label";
   label.textContent = fresh ? "いまの判断" : "前の判断";
+  label.dataset.short = fresh ? "いま" : "前"; // 見出しが入りきらないときの短い形（fitHead）
   head.append(label, actionEl(a.decision));
   if (differs) {
     const d = document.createElement("span");
     d.className = "dcard-differs";
     d.dataset.part = "differs";
-    d.textContent = "最大確率でない";
+    d.textContent = "抽選";
     d.title = "最大確率ではない手を選んだ（抽選で選んだとき）";
     head.append(d);
   }
-  // 段位と想定ポイント（その席の 1 つだけ。選んだ行動の value_outlook。欄がなければ空欄）
+  // 想定ポイント（その席の 1 つだけ。選んだ行動の value_outlook。欄がなければ空欄）。段位は名前の行（seatPanel）
   const vo = cands?.find((c) => c.action === a.decision)?.value_outlook;
   const ept = document.createElement("span");
   ept.className = "dcard-pt";
   if (typeof vo?.expected_pt === "number") {
     ept.dataset.part = "expected-pt";
-    ept.textContent = `${vo.preset ? `${presetRankName(vo.preset)}・` : ""}想定 ${ptText(vo.expected_pt, false)}`;
-    ept.title = "この席の段位と想定ポイント（報酬の段位ポイントの期待値の見込み。この局の後、選んだ手で）";
+    ept.textContent = `想定 ${ptText(vo.expected_pt, false)}`;
+    ept.title = "この席の想定ポイント（報酬の段位ポイントの期待値の見込み。この局の後、選んだ手で）";
   }
   head.append(ept);
   const p = document.createElement("span");
@@ -504,6 +514,16 @@ function seatPanel(s: TableView["seats"][number], p: number, view: TableView, la
   nm.dataset.part = "seat-name";
   nm.textContent = name.long;
   head.append(nm);
+  // 段位（報酬の段位ポイントの表。判断で変わらない席の設定なので、ここに 1 回だけ。欄のない注釈では出さない）
+  const preset = reads?.preset(s.seat);
+  if (preset) {
+    const rk = document.createElement("span");
+    rk.className = "seatp-rank";
+    rk.dataset.part = "seat-rank";
+    rk.textContent = presetRankName(preset);
+    rk.title = "この席の段位（AI の報酬の段位ポイントの表）";
+    head.append(rk);
+  }
   panel.append(head);
   const a = last.get(s.seat);
   let card: HTMLElement;
@@ -549,22 +569,44 @@ export function renderSeatCards(hosts: Record<string, HTMLElement>, order: Recor
   return count;
 }
 
+/** 見出し・候補の行の欄（数字と「ツモ切り」）が、欄か見出しの外に出ているか。1px でもはみ出せば切れるので、余裕を見ない */
+const headCut = (h: HTMLElement): boolean => h.scrollWidth > h.clientWidth;
+
 /**
- * 描いた後に 1 回測って直す（字の幅・高さは OS で違う。CI の Linux の字は約 7% 広い）。カードの中身（行・列・候補の数）は変えず、字だけ変える：
- * 読みと見立ての表の言い方が切れるなら字を 1 段・2 段小さく、それでも切れれば言い方を折り返す。
- * 折り返してカードの高さに入りきらないときだけ、候補の表の字を詰める（data-squeeze）
+ * 見出しを 1 行に収める（STREAM_UI §3.2.3 の決まり、2026-12-14 オーナー）：数字（想定pt・確率）と「ツモ切り」は切らない。
+ * 入らなければ順に、言葉を短くする（「いまの判断」→「いま」）→ 字を 1 段・2 段小さくする（固定レイアウトは 12px まで）→
+ * 欄ごと出さない（価値 → 抽選の印 → 想定pt）
+ */
+function fitHead(h: HTMLElement): void {
+  delete h.dataset.tight;
+  delete h.dataset.hide;
+  const label = h.querySelector<HTMLElement>(".dcard-label");
+  if (label) {
+    label.dataset.full ??= label.textContent ?? "";
+    label.textContent = label.dataset.full;
+  }
+  const steps: (() => void)[] = [
+    () => {
+      if (label?.dataset.short) label.textContent = label.dataset.short;
+    },
+    () => (h.dataset.tight = "1"),
+    () => (h.dataset.tight = "2"),
+    () => (h.dataset.hide = "1"),
+    () => (h.dataset.hide = "2"),
+    () => (h.dataset.hide = "3"),
+  ];
+  for (const step of steps) {
+    if (!headCut(h)) return;
+    step();
+  }
+}
+
+/**
+ * 描いた後に 1 回測って直す（字の幅・高さは OS で違う）。カードの中身（行・列・候補の数）は変えない。
+ * カードの高さに入りきらないときだけ、候補の表の字を詰める（data-squeeze）
  */
 function fitCards(host: HTMLElement): void {
-  // 見出し（選んだ行動・段位と想定ポイント・価値・確率）が 1 行に入らなければ、見出しの字を 1 段・2 段小さくする。
-  // 1px でもはみ出すと「…」になるので、余裕を見ない
-  const cut = (h: HTMLElement) => h.scrollWidth > h.clientWidth || [...h.querySelectorAll<HTMLElement>(".dcard-pt")].some((x) => x.scrollWidth > x.clientWidth);
-  for (const h of host.querySelectorAll<HTMLElement>(".dcard-head")) {
-    delete h.dataset.tight;
-    for (const t of ["1", "2"]) {
-      if (!cut(h)) break;
-      h.dataset.tight = t;
-    }
-  }
+  for (const h of host.querySelectorAll<HTMLElement>(".dcard-head")) fitHead(h);
   for (const card of host.querySelectorAll<HTMLElement>(".dcard")) {
     delete card.dataset.squeeze;
     if (card.scrollHeight > card.clientHeight + 1) card.dataset.squeeze = "1";

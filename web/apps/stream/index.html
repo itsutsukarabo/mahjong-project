@@ -18,23 +18,24 @@
       /* 席の帯：席ごとの札と判断カード（卓の上の空いた場所） */
       #seatband { flex: none; height: var(--band); display: grid; grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr); gap: 0.5rem; padding: 0.45rem 0.8rem 0; box-sizing: border-box; }
       .seatp { min-width: 0; display: flex; flex-direction: column; gap: 0.2rem; }
-      .seatp-head { display: flex; align-items: baseline; gap: 0.35rem; font-size: 0.78rem; white-space: nowrap; overflow: hidden; }
+      .seatp-head { display: flex; align-items: baseline; gap: 0.35rem; font-size: max(0.78rem, var(--mj-min-font, 0px)); white-space: nowrap; overflow: hidden; }
       .seatp-arrow { color: #e6c229; font-weight: 800; }
       .seatp-wind { font-weight: 800; }
-      .seatp-wind i { font-style: normal; font-size: 0.6rem; background: #b3261e; color: #fff; border-radius: 0.2rem; padding: 0 0.2rem; margin-left: 0.2rem; vertical-align: 0.1rem; }
+      .seatp-wind i { font-style: normal; font-size: max(0.6rem, var(--mj-min-font, 0px)); background: #b3261e; color: #fff; border-radius: 0.2rem; padding: 0 0.2rem; margin-left: 0.2rem; vertical-align: 0.1rem; }
+      .seatp-rank { flex: none; font-size: max(0.62rem, var(--mj-min-font, 0px)); font-weight: 700; color: #c3c2b7; }
       .seatp-name { font-weight: 700; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
       .dcard { flex: 1; min-height: 0; overflow: hidden; background: #1c232c; border: 2px solid #2c3746; border-radius: 0.45rem; padding: 0.25rem 0.45rem; box-sizing: border-box; display: flex; flex-direction: column; gap: 0.15rem; --tw: 0.95rem; --th: 1.29rem; }
       .dcard-fresh { border-color: #e6c229; box-shadow: 0 0 0 1px rgba(230, 194, 41, 0.35); }
-      .dcard-none { color: #8d9bad; font-size: 0.7rem; justify-content: center; align-items: center; }
-      .dcard-head { display: flex; align-items: center; gap: 0.35rem; font-size: 0.78rem; font-weight: 700; white-space: nowrap; }
-      .dcard-label { font-size: 0.58rem; font-weight: 400; color: #c3c2b7; }
+      .dcard-none { color: #8d9bad; font-size: max(0.7rem, var(--mj-min-font, 0px)); justify-content: center; align-items: center; }
+      .dcard-head { display: flex; align-items: center; gap: 0.35rem; font-size: max(0.78rem, var(--mj-min-font, 0px)); font-weight: 700; white-space: nowrap; }
+      .dcard-label { font-size: max(0.58rem, var(--mj-min-font, 0px)); font-weight: 400; color: #c3c2b7; }
       .dcard-fresh .dcard-label { color: #e6c229; font-weight: 700; }
       .dcard-p { margin-left: auto; font-variant-numeric: tabular-nums; }
       .dcard-list { display: flex; flex-direction: column; gap: 0.08rem; }
-      .drow { display: grid; grid-template-columns: 1rem minmax(0, 7.2rem) 1fr; align-items: center; gap: 0.3rem; font-size: 0.66rem; color: #c3c2b7; white-space: nowrap; }
+      .drow { display: grid; grid-template-columns: 1rem minmax(0, 7.2rem) 1fr; align-items: center; gap: 0.3rem; font-size: max(0.66rem, var(--mj-min-font, 0px)); color: #c3c2b7; white-space: nowrap; }
       .drow-chosen { color: #f0efec; font-weight: 700; }
       .drow-plain { grid-template-columns: 1rem 1fr; }
-      .drow-note { font-size: 0.56rem; color: #8d9bad; }
+      .drow-note { font-size: max(0.56rem, var(--mj-min-font, 0px)); color: #8d9bad; }
       .drow-rank { text-align: center; color: #e6c229; }
       .drow-bar { height: 0.42rem; background: #2a333f; border-radius: 0.2rem; overflow: hidden; }
       .drow-bar i { display: block; height: 100%; background: #3987e5; border-radius: 0.2rem; }
@@ -43,26 +44,26 @@
       /* AI の読み（STREAM_UI §3.2.1）：候補ごとの放銃の確率（行の右端）と、名前の行の聴牌・和了の確率 */
       .drow-reads { grid-template-columns: 1rem minmax(0, 5.6rem) 1fr 3.1rem; }
       .drow-deal { text-align: right; font-variant-numeric: tabular-nums; color: #c3c2b7; font-weight: 400; }
-      .drow-deal small { font-size: 0.5rem; margin-right: 0.12rem; color: #8d9bad; }
+      .drow-deal small { font-size: max(0.5rem, var(--mj-min-font, 0px)); margin-right: 0.12rem; color: #8d9bad; }
       .drow-deal[data-level="mid"] { color: #f2c46d; }
       .drow-deal[data-level="high"] { color: #ff8a80; font-weight: 700; }
       /* 放銃の確率の相手ごとの内訳（deal_in_by）：合計と同じ列に右そろえ。矢印と風は席の札と同じ。
          stack：合計の下に 1 人 1 行（小さく）／inline：合計の後ろに（…・…）で 1 行 */
       .drow-withby .drow-deal { display: flex; flex-direction: column; align-items: flex-end; line-height: 1.05; }
-      .drow-by { display: flex; flex-direction: column; align-items: flex-end; font-size: 0.48rem; line-height: 1.05; color: #c3c2b7; font-weight: 400; font-variant-numeric: tabular-nums; white-space: nowrap; }
+      .drow-by { display: flex; flex-direction: column; align-items: flex-end; font-size: max(0.48rem, var(--mj-min-font, 0px)); line-height: 1.05; color: #c3c2b7; font-weight: 400; font-variant-numeric: tabular-nums; white-space: nowrap; }
       .drow-by-stack { grid-template-columns: 1rem minmax(0, 5.6rem) 1fr 3.4rem; }
       /* inline：放銃の欄は決まった幅（一番長い「放銃 12%（←南10%・↓西10%）」が入る幅）で右そろえ、残りを棒に。
          幅を行ごとに中身で決めると、行ごとに棒の長さが変わる（subgrid は OBS の古いブラウザで使えないことがある） */
       .drow-by-inline { grid-template-columns: 1rem minmax(0, 4.4rem) minmax(1.6rem, 1fr) 7.6rem; }
       .drow-by-inline .drow-deal { justify-content: flex-end; }
       .drow-by-inline .drow-deal { flex-direction: row; align-items: baseline; gap: 0.15rem; }
-      .drow-by-inline .drow-by { flex-direction: row; font-size: 0.46rem; letter-spacing: -0.02em; }
+      .drow-by-inline .drow-by { flex-direction: row; font-size: max(0.46rem, var(--mj-min-font, 0px)); letter-spacing: -0.02em; }
       .drow-by-inline .drow-by-seat + .drow-by-seat { margin-left: 0; }
       .drow-by-seat[data-level="mid"] { color: #f2c46d; }
       .drow-by-seat[data-level="high"] { color: #ff8a80; font-weight: 700; }
       /* ③ の見通し：点数の移動の期待値と、半荘の最後の着順の予測（名前の行の右、AI の読みの後ろ） */
-      .rd { margin-left: auto; display: inline-flex; align-items: center; gap: 0.5rem; font-size: 0.62rem; font-weight: 700; font-variant-numeric: tabular-nums; flex: none; }
-      .rd small { font-size: 0.5rem; font-weight: 400; color: #c3c2b7; margin-right: 0.15rem; }
+      .rd { margin-left: auto; display: inline-flex; align-items: center; gap: 0.5rem; font-size: max(0.62rem, var(--mj-min-font, 0px)); font-weight: 700; font-variant-numeric: tabular-nums; flex: none; }
+      .rd small { font-size: max(0.5rem, var(--mj-min-font, 0px)); font-weight: 400; color: #c3c2b7; margin-right: 0.15rem; }
       .rd-tenpai { display: inline-flex; align-items: center; gap: 0.15rem; }
       .rd-meter { display: inline-block; width: 2.2rem; height: 0.42rem; background: #2a333f; border-radius: 0.2rem; overflow: hidden; }
       .rd-meter i { display: block; height: 100%; background: #3987e5; }
@@ -71,16 +72,16 @@
       .rd-tenpai[data-level="riichi"] .rd-meter i { background: #c8463d; }
       .act { display: inline-flex; align-items: center; gap: 0.2rem; min-width: 0; overflow: hidden; }
       .act-tiles { display: inline-flex; gap: 1px; }
-      .act-extra { font-size: 0.55rem; color: #c3c2b7; font-weight: 400; }
+      .act-extra { font-size: max(0.55rem, var(--mj-min-font, 0px)); color: #c3c2b7; font-weight: 400; }
       /* ③ の点の予測（margin_by のある注釈）：見立て・点差・着順の確率、詳しいカードと簡易のカード */
-      .olstrip { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 0.4rem; font-size: 0.58rem; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; font-variant-numeric: tabular-nums; }
-      .olstrip small { font-size: 0.5rem; color: #c3c2b7; margin-right: 0.2rem; }
+      .olstrip { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 0.4rem; font-size: max(0.58rem, var(--mj-min-font, 0px)); letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; font-variant-numeric: tabular-nums; }
+      .olstrip small { font-size: max(0.5rem, var(--mj-min-font, 0px)); color: #c3c2b7; margin-right: 0.2rem; }
       .olstrip-sec { display: inline-flex; align-items: baseline; gap: 0.35rem; }
       /* 着順の確率は少し小さく（逆転の言い方が長いとき、1920 でも 1 行に収める。2026-12-11） */
-      .olstrip .rk { font-size: 0.5rem; gap: 0.18rem; }
-      .olstrip-seat { font-size: 0.56rem; }
+      .olstrip .rk { font-size: max(0.5rem, var(--mj-min-font, 0px)); gap: 0.18rem; }
+      .olstrip-seat { font-size: max(0.56rem, var(--mj-min-font, 0px)); }
       .olstrip-seat { display: inline-flex; align-items: baseline; gap: 0.2rem; font-weight: 700; }
-      .viewer { font-weight: 800; color: #0f1419; background: #e6c229; border-radius: 0.2rem; padding: 0 0.3rem; font-size: 0.56rem; }
+      .viewer { font-weight: 800; color: #0f1419; background: #e6c229; border-radius: 0.2rem; padding: 0 0.3rem; font-size: max(0.56rem, var(--mj-min-font, 0px)); }
       .gp { display: inline-flex; gap: 0.35rem; font-variant-numeric: tabular-nums; }
       .gp-long { gap: 0.2rem; font-weight: 700; }
       .gp-long .gp-opp + .gp-opp::before { content: "・"; margin-right: 0.15rem; color: #c3c2b7; font-weight: 400; }
@@ -94,58 +95,63 @@
       /* カードに入りきらない候補の行は、描いた後に下から隠す（cards.ts の fitCards。字の幅・高さが違う Linux でも測って決める） */
       .drow3[hidden], .drow[hidden] { display: none; }
       .dcard .dcard-list { gap: 0.04rem; }
-      .drow3 { display: grid; grid-template-columns: 0.7rem max-content 0.7rem minmax(0, 1fr) max-content 2.8rem; align-items: center; gap: 0.22rem; font-size: 0.62rem; color: #c3c2b7; white-space: nowrap; font-variant-numeric: tabular-nums; }
-      .dcard .dcard-p small { font-size: 0.52rem; font-weight: 400; color: #c3c2b7; margin-right: 0.4rem; }
-      /* 見出しの選んだ行動は縮めない（入りきらないときは段位と想定ポイントの側が縮み、fitCards が字を小さくする） */
+      .drow3 { display: grid; grid-template-columns: 0.7rem max-content 0.7rem minmax(0, 1fr) max-content 2.8rem; align-items: center; gap: 0.18rem; font-size: max(0.62rem, var(--mj-min-font, 0px)); color: #c3c2b7; white-space: nowrap; font-variant-numeric: tabular-nums; }
+      .dcard .dcard-p small { font-size: max(0.52rem, var(--mj-min-font, 0px)); font-weight: 400; color: #c3c2b7; margin-right: 0.4rem; }
+      /* 見出しの選んだ行動は縮めない（入りきらないときは fitCards が、言葉を短くする → 字を小さくする → 欄を出さない、の順に直す） */
       .dcard-head > .act { flex: none; }
-      /* 見出しの段位と想定ポイント（その席の 1 つだけ。第23版） */
-      .dcard-pt { font-size: 0.6rem; color: #f0efec; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+      /* 見出しの想定ポイント（その席の 1 つだけ。段位は名前の行に 1 回だけ、2026-12-16） */
+      .dcard-pt { flex: none; font-size: max(0.6rem, var(--mj-min-font, 0px)); color: #f0efec; }
       /* 見出しが 1 行に入りきらないときだけ、見出しの字を 1 段・2 段小さく（fitCards） */
-      .dcard-head[data-tight] { gap: 0.25rem; font-size: 0.72rem; }
-      .dcard-head[data-tight] .dcard-pt { font-size: 0.54rem; }
-      .dcard-head[data-tight] .dcard-p small { font-size: 0.48rem; margin-right: 0.25rem; }
-      .dcard-head[data-tight="2"] { gap: 0.18rem; font-size: 0.66rem; letter-spacing: -0.02em; }
-      .dcard-head[data-tight="2"] .dcard-pt { font-size: 0.5rem; }
-      .dcard-head[data-tight="2"] .dcard-label { font-size: 0.52rem; }
-      .drow3 .act-extra { font-size: 0.44rem; margin-left: 0.1rem; }
-      .drow3-cols { font-size: 0.48rem; color: #8d9bad; line-height: 1; }
+      .dcard-head[data-tight] { gap: 0.25rem; font-size: max(0.72rem, var(--mj-min-font, 0px)); }
+      .dcard-head[data-tight] .dcard-pt { font-size: max(0.54rem, var(--mj-min-font, 0px)); }
+      .dcard-head[data-tight] .dcard-p small { font-size: max(0.48rem, var(--mj-min-font, 0px)); margin-right: 0.25rem; }
+      .dcard-head[data-tight="2"] { gap: 0.18rem; font-size: max(0.66rem, var(--mj-min-font, 0px)); letter-spacing: -0.02em; }
+      .dcard-head[data-tight="2"] .dcard-pt { font-size: max(0.5rem, var(--mj-min-font, 0px)); }
+      .dcard-head[data-tight="2"] .dcard-label { font-size: max(0.52rem, var(--mj-min-font, 0px)); }
+      /* 1 段・2 段でも入らないときは、欄ごと出さない（半分の数字を見せない。§3.2.3）：価値 → 抽選の印 → 想定pt の順 */
+      .dcard-head[data-hide] .dcard-value, .dcard-head[data-hide="2"] .dcard-differs, .dcard-head[data-hide="3"] .dcard-differs, .dcard-head[data-hide="3"] .dcard-pt { display: none; }
+      .drow3 .act-extra { font-size: max(0.44rem, var(--mj-min-font, 0px)); margin-left: 0.1rem; }
+      .drow3-cols { font-size: max(0.48rem, var(--mj-min-font, 0px)); color: #8d9bad; line-height: 1; }
       .drow3-cols span:nth-last-child(-n+3) { text-align: right; }
-      .drow3-deal { text-align: right; display: flex; gap: 0.15rem; align-items: baseline; justify-content: flex-end; min-width: 0; overflow: hidden; }
+      /* 放銃：1 行目に合計、2 行目に相手ごと（1 行に並べると相手ごとの % が切れていた。2026-12-16） */
+      .drow3-deal { text-align: right; display: flex; flex-direction: column; align-items: flex-end; justify-content: center; line-height: 1.15; min-width: 0; overflow: hidden; }
       .drow3-deal-total { flex: none; }
-      .drow3-deal .drow-by { display: block; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.46rem; letter-spacing: -0.02em; }
+      .drow3-deal-total:only-child { line-height: 1.4; }
+      .drow3-deal .drow-by { display: block; flex: none; line-height: 1.25; white-space: nowrap; font-size: max(0.46rem, var(--mj-min-font, 0px)); letter-spacing: -0.03em; }
       .drow3-deal[data-level="mid"] { color: #f2c46d; }
       .drow3-deal[data-level="high"] { color: #ff8a80; font-weight: 700; }
-      .drow3-gap { text-align: right; font-size: 0.5rem; }
+      .drow3-gap { text-align: right; font-size: max(0.5rem, var(--mj-min-font, 0px)); }
       .drow3-gap .gp { gap: 0.25rem; justify-content: flex-end; }
       .drow3-rank { text-align: right; }
       .drow3-rank[data-sign="plus"] { color: #7fd99a; }
       .drow3-rank[data-sign="minus"] { color: #ff8a80; }
       .olstrip-pt { font-weight: 700; color: #f0efec; }
-      .olstrip[data-tight="1"] { font-size: 0.52rem; gap: 0.3rem; }
-      .olstrip[data-tight="1"] .rk { font-size: 0.46rem; gap: 0.14rem; }
-      .olstrip[data-tight="1"] .olstrip-seat { font-size: 0.5rem; }
-      .olstrip[data-tight="2"] { font-size: 0.48rem; gap: 0.25rem; letter-spacing: -0.02em; }
-      .olstrip[data-tight="2"] .rk { font-size: 0.42rem; gap: 0.1rem; }
-      .olstrip[data-tight="2"] .olstrip-seat { font-size: 0.46rem; }
+      .olstrip[data-tight="1"] { font-size: max(0.52rem, var(--mj-min-font, 0px)); gap: 0.3rem; }
+      .olstrip[data-tight="1"] .rk { font-size: max(0.46rem, var(--mj-min-font, 0px)); gap: 0.14rem; }
+      .olstrip[data-tight="1"] .olstrip-seat { font-size: max(0.5rem, var(--mj-min-font, 0px)); }
+      .olstrip[data-tight="2"] { font-size: max(0.48rem, var(--mj-min-font, 0px)); gap: 0.25rem; letter-spacing: -0.02em; }
+      .olstrip[data-tight="2"] .rk { font-size: max(0.42rem, var(--mj-min-font, 0px)); gap: 0.1rem; }
+      .olstrip[data-tight="2"] .olstrip-seat { font-size: max(0.46rem, var(--mj-min-font, 0px)); }
       /* その席の AI の読み（カードの中の表。2026-12-11 オーナー：推測の値はすべてその席のカードの中に。列は札・聴牌・和了・1位〜n位、第23版で見立ての列をやめた） */
-      .vw { --vw-tag: 2.2rem; --vw-num: 1.75rem; --vw-rk: 1.6rem; display: grid; column-gap: 0.2rem; font-size: 0.5rem; line-height: 1.3; font-variant-numeric: tabular-nums; white-space: nowrap; color: #c3c2b7; border-top: 1px solid #2c3746; border-bottom: 1px solid #2c3746; padding: 0.06rem 0; }
+      .vw { --vw-tag: 2.2rem; --vw-num: 1.75rem; --vw-rk: 1.6rem; display: grid; column-gap: 0.2rem; font-size: max(0.5rem, var(--mj-min-font, 0px)); line-height: 1.3; font-variant-numeric: tabular-nums; white-space: nowrap; color: #c3c2b7; border-top: 1px solid #2c3746; border-bottom: 1px solid #2c3746; padding: 0.06rem 0; }
       .vw-row { display: contents; }
       .vw-row > * { text-align: right; overflow: hidden; text-overflow: ellipsis; }
       .vw-row > .vw-tag { text-align: left; font-weight: 700; color: #f0efec; }
-      .vw-head > * { font-size: 0.42rem; color: #8d9bad; font-weight: 400 !important; }
+      .vw-head > * { font-size: max(0.42rem, var(--mj-min-font, 0px)); color: #8d9bad; font-weight: 400 !important; }
       .vw-head > .vw-tag { color: #8d9bad; overflow: visible; }
       .vw-self > * { color: #f0efec; }
       .vw-t[data-level="high"] { color: #ffb86b; font-weight: 700; }
       .vw-t[data-level="riichi"] { color: #ff8a80; font-weight: 700; }
       .vw-r[data-rank="1"] { color: #e6c229; }
 
-      .dcard-foot { margin-top: auto; display: flex; gap: 0.6rem; align-items: baseline; font-size: 0.62rem; color: #c3c2b7; white-space: nowrap; }
-      .dcard-differs { color: #ffb4a8; font-weight: 700; font-size: 0.5rem; }
+      .dcard-foot { margin-top: auto; display: flex; gap: 0.6rem; align-items: baseline; font-size: max(0.62rem, var(--mj-min-font, 0px)); color: #c3c2b7; white-space: nowrap; }
+      .dcard-differs { color: #ffb4a8; font-weight: 700; font-size: max(0.5rem, var(--mj-min-font, 0px)); }
       /* 確率のない打ち手（ボット）の棒は空欄 */
       .drow-bar-none { background: transparent; }
       /* 言い方が折り返してカードに入りきらないときだけ、候補の表の字と牌を詰める（fitCards） */
       .dcard[data-squeeze] { --tw: 0.7rem; --th: 0.95rem; gap: 0.04rem; }
-      .dcard[data-squeeze] .drow3 { font-size: 0.56rem; }
+      .dcard[data-squeeze] .drow3 { font-size: max(0.56rem, var(--mj-min-font, 0px)); }
+      .dcard[data-squeeze] .drow3-deal, .dcard[data-squeeze] .drow3-deal .drow-by { line-height: 1.06; }
 
       #table { position: relative; flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
       #table .stage { justify-content: center; }
@@ -161,17 +167,17 @@
       #table .dora-top { font-size: 14px; color: #e6ebf2; }
       #left { position: relative; }
       /* 牌譜を読めなかったときの知らせ（卓の上に重ねる。学習の数字の表示は続ける） */
-      #notice { position: absolute; left: 1.2rem; right: 1.2rem; top: calc(var(--band) + 0.6rem); z-index: 5; padding: 0.5rem 0.8rem; border-radius: 0.45rem; background: rgba(74, 24, 20, 0.95); border: 2px solid #e66767; color: #fff; font-size: 0.8rem; font-weight: 700; line-height: 1.45; }
+      #notice { position: absolute; left: 1.2rem; right: 1.2rem; top: calc(var(--band) + 0.6rem); z-index: 5; padding: 0.5rem 0.8rem; border-radius: 0.45rem; background: rgba(74, 24, 20, 0.95); border: 2px solid #e66767; color: #fff; font-size: max(0.8rem, var(--mj-min-font, 0px)); font-weight: 700; line-height: 1.45; }
       #notice[hidden] { display: none; }
       /* 再生の操作（STREAM_UI §3.8）：マウスを乗せたときだけ出す */
       /* 卓の右側の空きに縦に並べる（位置と大きさは main.ts の controlsArea）。入りきらなければたたむ */
-      .ctl { position: absolute; z-index: 8; display: flex; flex-direction: column; gap: 0.25rem; padding: 0.35rem 0.4rem; border-radius: 0.5rem; background: rgba(15, 20, 25, 0.94); border: 1px solid #45453f; box-shadow: 0 0.3rem 1rem rgba(0, 0, 0, 0.5); font-size: 0.6rem; opacity: 0; pointer-events: none; transition: opacity 0.2s; box-sizing: border-box; overflow: hidden; }
+      .ctl { position: absolute; z-index: 8; display: flex; flex-direction: column; gap: 0.25rem; padding: 0.35rem 0.4rem; border-radius: 0.5rem; background: rgba(15, 20, 25, 0.94); border: 1px solid #45453f; box-shadow: 0 0.3rem 1rem rgba(0, 0, 0, 0.5); font-size: max(0.6rem, var(--mj-min-font, 0px)); opacity: 0; pointer-events: none; transition: opacity 0.2s; box-sizing: border-box; overflow: hidden; }
       .ctl.ctl-on { opacity: 1; pointer-events: auto; }
       .ctl.ctl-collapsed { height: auto !important; }
       .ctl.ctl-collapsed .ctl-body { display: none; }
       .ctl-body { display: flex; flex-direction: column; gap: 0.2rem; overflow-y: auto; min-height: 0; }
       .ctl-body > * { flex-shrink: 0; }
-      .ctl-grid .ctl-b { padding: 0.1rem 0.15rem; font-size: 0.56rem; text-align: center; }
+      .ctl-grid .ctl-b { padding: 0.1rem 0.15rem; font-size: max(0.56rem, var(--mj-min-font, 0px)); text-align: center; }
       .ctl-toggle { font: inherit; color: #f0efec; background: #2d4a6e; border: 1px solid #45526a; border-radius: 0.3rem; padding: 0.12rem 0.4rem; cursor: pointer; white-space: nowrap; }
       .ctl[data-open="true"]:not(.ctl-collapsible) .ctl-toggle { display: none; }
       .ctl-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0.2rem; }
@@ -191,18 +197,18 @@
 
       .ctl-t { color: #c3c2b7; white-space: nowrap; }
       /* 手で操作しているときの小さな表示（配信にも映る） */
-      #modeBadge { position: absolute; right: 0.8rem; top: calc(var(--band) + 0.4rem); z-index: 6; padding: 0.12rem 0.55rem; border-radius: 0.35rem; background: rgba(230, 194, 41, 0.92); color: #1a1a19; font-size: 0.66rem; font-weight: 800; }
+      #modeBadge { position: absolute; right: 0.8rem; top: calc(var(--band) + 0.4rem); z-index: 6; padding: 0.12rem 0.55rem; border-radius: 0.35rem; background: rgba(230, 194, 41, 0.92); color: #1a1a19; font-size: max(0.66rem, var(--mj-min-font, 0px)); font-weight: 800; }
       #modeBadge[hidden], #toast[hidden], #liveBadge[hidden] { display: none; }
       /* 今流している局：最新のモデルで今打った局か、保存した牌譜か（卓の左下の隅に小さく） */
-      #liveBadge { position: absolute; z-index: 6; box-sizing: border-box; padding: 0.1rem 0.45rem; border-radius: 0.35rem; background: rgba(28, 35, 44, 0.9); border: 1px solid #45526a; color: #c3c2b7; font-size: 0.56rem; line-height: 1.35; }
+      #liveBadge { position: absolute; z-index: 6; box-sizing: border-box; padding: 0.1rem 0.45rem; border-radius: 0.35rem; background: rgba(28, 35, 44, 0.9); border: 1px solid #45526a; color: #c3c2b7; font-size: max(0.56rem, var(--mj-min-font, 0px)); line-height: 1.35; }
       #liveBadge[data-kind="live"] { color: #f0efec; border-color: #3ec27a; }
       /* BGM の音量（マウスを動かしたときだけ出す。操作待ちのときも同じ） */
-      #bgmBox { position: absolute; left: 0.5rem; bottom: 0.5rem; z-index: 9; display: flex; align-items: center; gap: 0.4rem; padding: 0.2rem 0.5rem; border-radius: 0.35rem; background: rgba(15, 20, 25, 0.94); border: 1px solid #45453f; font-size: 0.6rem; color: #c3c2b7; opacity: 0; pointer-events: none; transition: opacity 0.2s; }
+      #bgmBox { position: absolute; left: 0.5rem; bottom: 0.5rem; z-index: 9; display: flex; align-items: center; gap: 0.4rem; padding: 0.2rem 0.5rem; border-radius: 0.35rem; background: rgba(15, 20, 25, 0.94); border: 1px solid #45453f; font-size: max(0.6rem, var(--mj-min-font, 0px)); color: #c3c2b7; opacity: 0; pointer-events: none; transition: opacity 0.2s; }
       #bgmBox.on { opacity: 1; pointer-events: auto; }
       #bgmBox[hidden] { display: none; }
       #bgmBox input { width: 6rem; }
-      #toast { position: absolute; left: 50%; top: calc(var(--band) + 3rem); transform: translateX(-50%); z-index: 9; max-width: 80%; white-space: pre-wrap; user-select: text; padding: 0.4rem 0.7rem; border-radius: 0.4rem; background: rgba(28, 35, 44, 0.97); border: 1px solid #3987e5; font-size: 0.62rem; }
-      #empty { position: absolute; inset: 0; display: grid; place-items: center; font-size: 1.2rem; color: #c3c2b7; }
+      #toast { position: absolute; left: 50%; top: calc(var(--band) + 3rem); transform: translateX(-50%); z-index: 9; max-width: 80%; white-space: pre-wrap; user-select: text; padding: 0.4rem 0.7rem; border-radius: 0.4rem; background: rgba(28, 35, 44, 0.97); border: 1px solid #3987e5; font-size: max(0.62rem, var(--mj-min-font, 0px)); }
+      #empty { position: absolute; inset: 0; display: grid; place-items: center; font-size: max(1.2rem, var(--mj-min-font, 0px)); color: #c3c2b7; }
 
       /* 右の欄の中身は縮めない（入りきらないときは学習の出来事の行を減らす：trimTicker） */
       #panel > * { flex-shrink: 0; }
@@ -210,28 +216,28 @@
       body[data-bg="transparent"] #panel { background: rgba(26, 26, 25, 0.86); border-left-color: transparent; }
       body[data-bg="transparent"] .dcard { background: rgba(28, 35, 44, 0.9); }
       #head { display: flex; align-items: baseline; gap: 0.6rem; }
-      #head h1 { font-size: 1.1rem; margin: 0; font-weight: 800; letter-spacing: 0.02em; }
-      #stageBadge { font-size: 1rem; font-weight: 800; padding: 0.05rem 0.5rem; border-radius: 0.35rem; background: #2d4a6e; }
-      #runName { font-size: 0.7rem; color: #c3c2b7; margin-left: auto; }
-      #idle { display: none; align-items: center; gap: 0.5rem; padding: 0.1rem 0.5rem; border-radius: 0.35rem; background: #4a3a12; border: 1px solid #e6c229; font-size: 0.8rem; font-weight: 700; }
+      #head h1 { font-size: max(1.1rem, var(--mj-min-font, 0px)); margin: 0; font-weight: 800; letter-spacing: 0.02em; }
+      #stageBadge { font-size: max(1rem, var(--mj-min-font, 0px)); font-weight: 800; padding: 0.05rem 0.5rem; border-radius: 0.35rem; background: #2d4a6e; }
+      #runName { font-size: max(0.7rem, var(--mj-min-font, 0px)); color: #c3c2b7; margin-left: auto; }
+      #idle { display: none; align-items: center; gap: 0.5rem; padding: 0.1rem 0.5rem; border-radius: 0.35rem; background: #4a3a12; border: 1px solid #e6c229; font-size: max(0.8rem, var(--mj-min-font, 0px)); font-weight: 700; }
       body[data-idle="1"] #idle { display: flex; }
       #idle small { font-weight: 400; color: #f0efec; }
       #status { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.25rem; }
       .stat { background: #232321; border-radius: 0.35rem; padding: 0.15rem 0.45rem; }
-      .stat .k { font-size: 0.58rem; color: #c3c2b7; display: block; }
-      .stat .v { font-size: 0.95rem; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
-      .stat .v small { font-size: 0.58rem; font-weight: 400; color: #c3c2b7; margin-left: 0.25rem; }
-      #legend { font-size: 0.56rem; color: #c3c2b7; display: flex; gap: 0.6rem; flex-wrap: nowrap; align-items: center; white-space: nowrap; overflow: hidden; }
+      .stat .k { font-size: max(0.58rem, var(--mj-min-font, 0px)); color: #c3c2b7; display: block; }
+      .stat .v { font-size: max(0.95rem, var(--mj-min-font, 0px)); font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+      .stat .v small { font-size: max(0.58rem, var(--mj-min-font, 0px)); font-weight: 400; color: #c3c2b7; margin-left: 0.25rem; }
+      #legend { font-size: max(0.56rem, var(--mj-min-font, 0px)); color: #c3c2b7; display: flex; gap: 0.6rem; flex-wrap: nowrap; align-items: center; white-space: nowrap; overflow: hidden; }
       #legend i { display: inline-block; width: 1.1rem; height: 0; border-top: 3px solid #3987e5; vertical-align: middle; margin-right: 0.25rem; }
       #legend i.dot { width: 0.5rem; height: 0.5rem; border: none; border-radius: 50%; background: #3987e5; }
       #legend i.base { border-top: 2px dashed #8f8e88; }
       #ctrl { display: flex; align-items: center; gap: 0.5rem; }
       #range { margin-left: auto; display: inline-flex; border: 1px solid #45453f; border-radius: 0.3rem; overflow: hidden; }
-      #range button { font: inherit; font-size: 0.58rem; color: #c3c2b7; background: transparent; border: none; padding: 0.05rem 0.45rem; cursor: pointer; }
+      #range button { font: inherit; font-size: max(0.58rem, var(--mj-min-font, 0px)); color: #c3c2b7; background: transparent; border: none; padding: 0.05rem 0.45rem; cursor: pointer; }
       #range button[aria-pressed="true"] { background: #2d4a6e; color: #f0efec; font-weight: 700; }
       #charts { display: grid; grid-template-columns: 1fr 1fr; gap: 0.15rem 0.6rem; }
       /* ページ：打ち方のグラフ ⇄ 打ち方の指標（同じ高さで入れ替える） */
-      #pagetabs { display: flex; gap: 0.3rem; font-size: 0.6rem; }
+      #pagetabs { display: flex; gap: 0.3rem; font-size: max(0.6rem, var(--mj-min-font, 0px)); }
       #pagetabs span { padding: 0.02rem 0.5rem; border-radius: 0.3rem; color: #c3c2b7; border: 1px solid #45453f; cursor: pointer; }
       #pagetabs span[aria-selected="true"] { background: #2d4a6e; color: #f0efec; border-color: #2d4a6e; font-weight: 700; }
       #behavior { display: none; overflow: hidden; }
@@ -239,57 +245,60 @@
       body[data-page="behavior"] #behavior, body[data-page="stage3"] #behavior { display: block; }
       #pagetabs span[data-page="stage3"], #pagetabs span[data-page="charts2"], #pagetabs span[data-page="eval"] { display: none; }
       body[data-stage3] #pagetabs span[data-page="stage3"] { display: inline; }
-      .bh-head { display: flex; justify-content: space-between; gap: 0.5rem; font-size: 0.64rem; color: #c3c2b7; white-space: nowrap; }
-      .bh-head b { color: #f0efec; font-size: 0.74rem; }
-      .bh-grid { display: grid; grid-template-columns: 1fr auto auto auto; align-items: center; column-gap: 0.6rem; row-gap: 0.02rem; font-size: 0.66rem; margin-top: 0.05rem; line-height: 1.25; }
-      .bh-h { font-size: 0.54rem; color: #c3c2b7; text-align: right; }
+      .bh-head { display: flex; justify-content: space-between; gap: 0.5rem; font-size: max(0.64rem, var(--mj-min-font, 0px)); color: #c3c2b7; white-space: nowrap; }
+      .bh-head b { color: #f0efec; font-size: max(0.74rem, var(--mj-min-font, 0px)); }
+      .bh-grid { display: grid; grid-template-columns: 1fr auto auto auto; align-items: center; column-gap: 0.6rem; row-gap: 0.02rem; font-size: max(0.66rem, var(--mj-min-font, 0px)); margin-top: 0.05rem; line-height: 1.25; }
+      .bh-h { font-size: max(0.54rem, var(--mj-min-font, 0px)); color: #c3c2b7; text-align: right; }
       .bh-l { color: #f0efec; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .bh-v { font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; font-size: 0.74rem; }
-      .bh-sub { grid-column: 1 / -1; font-size: 0.56rem; color: #c3c2b7; padding-left: 0.8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.15; }
+      .bh-v { font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; font-size: max(0.74rem, var(--mj-min-font, 0px)); }
+      .bh-sub { grid-column: 1 / -1; font-size: max(0.56rem, var(--mj-min-font, 0px)); color: #c3c2b7; padding-left: 0.8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.15; }
       .bh-s svg { display: block; }
-      #eval .rankdiff { font-size: 0.6rem; color: #c3c2b7; margin-top: 0.1rem; line-height: 1.25; }
+      #eval .rankdiff { font-size: max(0.6rem, var(--mj-min-font, 0px)); color: #c3c2b7; margin-top: 0.1rem; line-height: 1.25; }
       #eval .rankdiff b { color: #f0efec; font-variant-numeric: tabular-nums; }
-      .bd { font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; font-size: 0.6rem; }
+      .bd { font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; font-size: max(0.6rem, var(--mj-min-font, 0px)); }
       .bd-good { color: #3ec27a; }
       .bd-bad { color: #ff8a80; }
       .bd-neutral { color: #f0efec; }
       .bd-flat, .bd-none { color: #8d9bad; }
       .chart { min-width: 0; }
-      .chart .title { font-size: 0.64rem; color: #c3c2b7; display: flex; justify-content: space-between; gap: 0.4rem; white-space: nowrap; }
-      .chart .title b { color: #f0efec; font-size: 0.76rem; font-variant-numeric: tabular-nums; }
+      .chart .title { font-size: max(0.64rem, var(--mj-min-font, 0px)); color: #c3c2b7; display: flex; justify-content: space-between; gap: 0.4rem; white-space: nowrap; }
+      .chart .title b { color: #f0efec; font-size: max(0.76rem, var(--mj-min-font, 0px)); font-variant-numeric: tabular-nums; }
       .chart .plot { height: 6.6vh; }
-      .chart .title small { font-size: 0.56rem; color: #e6c229; }
+      .chart .title small { font-size: max(0.56rem, var(--mj-min-font, 0px)); color: #e6c229; }
       #ratingBox .plot { height: 8.5vh; }
       .chart.wide { grid-column: 1 / -1; }
       .chart.wide .title { flex-wrap: wrap; white-space: normal; row-gap: 0; }
-      #eval { background: #232321; border-radius: 0.35rem; padding: 0.25rem 0.5rem; font-size: 0.64rem; }
+      #eval { background: #232321; border-radius: 0.35rem; padding: 0.25rem 0.5rem; font-size: max(0.64rem, var(--mj-min-font, 0px)); }
       #eval .ehead { display: flex; justify-content: space-between; gap: 0.5rem; }
-      #eval .ehead b { font-size: 0.72rem; }
+      #eval .ehead b { font-size: max(0.72rem, var(--mj-min-font, 0px)); }
       #eval table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
       #eval th { color: #c3c2b7; font-weight: 400; text-align: right; padding: 0 0.3rem; }
       #eval th:first-child, #eval td:first-child { text-align: left; }
-      #eval td { text-align: right; padding: 0 0.3rem; font-size: 0.72rem; }
+      #eval td { text-align: right; padding: 0 0.3rem; font-size: max(0.72rem, var(--mj-min-font, 0px)); }
       #eval .best { color: #c3c2b7; }
       #eval .best b { color: #f0efec; }
-      #ticker { flex: none; overflow: hidden; display: flex; flex-direction: column; gap: 0.1rem; font-size: 0.64rem; }
-      #ticker .tk-title { font-size: 0.58rem; color: #c3c2b7; }
+      #ticker { flex: none; overflow: hidden; display: flex; flex-direction: column; gap: 0.1rem; font-size: max(0.64rem, var(--mj-min-font, 0px)); }
+      #ticker .tk-title { font-size: max(0.58rem, var(--mj-min-font, 0px)); color: #c3c2b7; }
       .tk { flex: none; display: flex; gap: 0.5rem; white-space: nowrap; overflow: hidden; color: #c3c2b7; }
       .tk time { font-variant-numeric: tabular-nums; flex: none; }
       .tk-new { color: #f0efec; font-weight: 700; }
       .tk-new::before { content: "●"; color: #e6c229; margin-right: -0.2rem; }
-      #tip { flex: none; font-size: 0.64rem; color: #c3c2b7; border-left: 3px solid #3987e5; padding-left: 0.45rem; }
+      #tip { flex: none; font-size: max(0.64rem, var(--mj-min-font, 0px)); color: #c3c2b7; border-left: 3px solid #3987e5; padding-left: 0.45rem; }
       #tip b { color: #f0efec; }
-      #now { flex: none; font-size: 0.6rem; color: #c3c2b7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      #now { flex: none; font-size: max(0.6rem, var(--mj-min-font, 0px)); color: #c3c2b7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       #now b { color: #f0efec; }
-      #error { font-size: 0.6rem; color: #e66767; }
+      #error { font-size: max(0.6rem, var(--mj-min-font, 0px)); color: #e66767; }
       /* 素材の出どころ（STREAM_UI §3.12）：右の欄の一番下に小さく */
-      #credits { margin-top: auto; font-size: 0.44rem; line-height: 1.35; color: #8d9bad; display: flex; flex-wrap: wrap; column-gap: 0.5rem; align-items: baseline; border-top: 1px solid #2c2c29; padding-top: 0.15rem; }
+      #credits { margin-top: auto; font-size: max(0.44rem, var(--mj-min-font, 0px)); line-height: 1.35; color: #8d9bad; display: flex; flex-wrap: wrap; column-gap: 0.5rem; align-items: baseline; border-top: 1px solid #2c2c29; padding-top: 0.15rem; }
       #credits[hidden] { display: none; }
-      #credits::before { content: "素材"; font-size: 0.42rem; color: #6f7a88; }
+      #credits::before { content: "素材"; font-size: max(0.42rem, var(--mj-min-font, 0px)); color: #6f7a88; }
       #credits .cr-item { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
       /* ---- 固定レイアウト（?layout=fixed、GAME_UI §9.20）。1920×1080 の 1 枚（#fx）を全体の倍率（zoom）で拡大・縮小する。
          文字の大きさの元は 1080 ÷ 46 px に固定し（fixed.ts の ROOT_FONT_PX）、倍率は zoom だけでかける。今の形（既定）には効かない ---- */
       body[data-layout="fixed"] #stage { display: none; }
+      /* 字の下限（2026-12-14 オーナー、GAME_UI §8.4-13 と同じ口）：固定レイアウトだけ、1920×1080 の画面で 12px。学習の欄は 0.8 倍で入れるので 15px（× 0.8 ＝ 12px） */
+      body[data-layout="fixed"] { --mj-min-font: 12px; }
+      body[data-layout="fixed"] #panel { --mj-min-font: 15px; }
       #fx { position: absolute; width: 1920px; height: 1080px; overflow: hidden; background: #0f1419; }
       body[data-bg="transparent"] #fx { background: transparent; }
       #fxScreen { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; }
@@ -300,8 +309,8 @@
       .fxb[data-box^="card-"] > .seatp { flex: 1; min-height: 0; }
       body[data-layout="fixed"] .dcard { padding: 0.25rem 0.4rem; }
       body[data-layout="fixed"] .drow3 {
-        grid-template-columns: 0.7rem minmax(0, 1fr) 3rem max-content 2.6rem;
-        grid-template-areas: "rank act bar deal vs" ". by by gap gap"; row-gap: 0; column-gap: 0.25rem; line-height: 1.2;
+        grid-template-columns: 0.7rem minmax(max-content, 1fr) minmax(1rem, 3rem) max-content 2.6rem;
+        grid-template-areas: "rank act bar deal vs" ". sub sub sub sub"; row-gap: 0; column-gap: 0.25rem; line-height: 1.2;
       }
       body[data-layout="fixed"] .drow3 + .drow3 { margin-top: 0.08rem; }
       body[data-layout="fixed"] .drow3 > .drow-rank { grid-area: rank; }
@@ -309,19 +318,19 @@
       body[data-layout="fixed"] .drow3 > .drow-bar { grid-area: bar; }
       body[data-layout="fixed"] .drow3 > .drow3-deal { display: contents; }
       body[data-layout="fixed"] .drow3-deal > .drow3-deal-total { grid-area: deal; text-align: right; }
-      body[data-layout="fixed"] .drow3-deal > .drow-by { grid-area: by; text-align: left; font-size: 0.48rem; }
-      body[data-layout="fixed"] .drow3 > .drow3-gap { grid-area: gap; }
+      body[data-layout="fixed"] .drow3-deal > .drow-by { grid-area: sub; justify-self: start; font-size: max(0.48rem, var(--mj-min-font, 0px)); }
+      body[data-layout="fixed"] .drow3 > .drow3-gap { grid-area: sub; justify-self: end; }
       body[data-layout="fixed"] .drow3 > .drow3-rank { grid-area: vs; }
       body[data-layout="fixed"] .drow3-cols > :nth-child(1) { grid-area: rank; }
       body[data-layout="fixed"] .drow3-cols > :nth-child(2) { grid-area: act; }
       body[data-layout="fixed"] .drow3-cols > :nth-child(3) { grid-area: bar; }
       body[data-layout="fixed"] .drow3-cols > :nth-child(4) { grid-area: deal; text-align: right; }
-      body[data-layout="fixed"] .drow3-cols > :nth-child(5) { grid-area: gap; text-align: right; }
+      body[data-layout="fixed"] .drow3-cols > :nth-child(5) { grid-area: sub; justify-self: end; }
       body[data-layout="fixed"] .drow3-cols > :nth-child(6) { grid-area: vs; text-align: right; }
       /* 学習の欄（309×534）：見出し・段・数字 6 つ・学習の出来事・言葉の説明・素材は出したまま、真ん中だけをページで回す */
       .fxb[data-box="learn"] > #panel { zoom: 0.8; width: 100%; height: 100%; border-left: none; border-radius: 0.45rem; padding: 0.4rem 0.6rem; gap: 0.25rem; }
-      body[data-layout="fixed"] #head h1 { font-size: 0.9rem; }
-      body[data-layout="fixed"] #stageBadge { font-size: 0.8rem; }
+      body[data-layout="fixed"] #head h1 { font-size: max(0.9rem, var(--mj-min-font, 0px)); }
+      body[data-layout="fixed"] #stageBadge { font-size: max(0.8rem, var(--mj-min-font, 0px)); }
       body[data-layout="fixed"] #legend, body[data-layout="fixed"] #now:not(#fxStatus #now) { display: none; }
       body[data-layout="fixed"] #pagetabs span:not([aria-selected="true"]) { display: none; }
       body[data-layout="fixed"] #pagetabs span[aria-selected="true"] { display: inline; }
@@ -333,14 +342,25 @@
       body[data-layout="fixed"][data-nuki="1"] #ticker, body[data-layout="fixed"][data-nuki="1"] #tip { display: none; }
       /* グラフの大きさは変えず、部品の間を詰める（休止中の帯とグラフ 2 が重なると 14px 足りない） */
       body[data-layout="fixed"][data-nuki="1"] #panel { gap: 0.12rem; }
+      body[data-layout="fixed"][data-nuki="1"] #status { gap: 0.12rem 0.2rem; }
+      body[data-layout="fixed"][data-nuki="1"] .stat { padding-top: 0; padding-bottom: 0.04rem; }
+      body[data-layout="fixed"][data-nuki="1"] #credits { line-height: 1.2; padding-top: 0.05rem; }
+      /* 素材の出どころは切らない（§3.12）：12px にすると 1 行に入らないので折り返す */
+      body[data-layout="fixed"] #credits:not([hidden]) { display: block; line-height: 1.25; }
+      body[data-layout="fixed"] #credits::before { margin-right: 0.4rem; }
+      body[data-layout="fixed"] #credits .cr-item { white-space: normal; }
+      /* 打ち方の指標・③ の見張り：数字の入った補足と、行の名前は折り返す */
+      body[data-layout="fixed"] .bh-grid { column-gap: 0.35rem; }
+      body[data-layout="fixed"] .bh-sub, body[data-layout="fixed"] .bh-l { white-space: normal; overflow: visible; }
       /* 休止中の帯は 1 行に収める（2 行に折り返すと、その分だけ一番下の素材の出どころが欄の外に出ていた。2026-12-16） */
-      body[data-layout="fixed"] #idle { gap: 0.35rem; padding: 0 0.35rem; font-size: 0.62rem; line-height: 1.3; white-space: nowrap; }
-      body[data-layout="fixed"] #idle small { font-size: 0.56rem; }
-      /* 数字の 3 列：字の幅の広い環境（Linux の字体）でも欄からはみ出さない。列は縮められる */
-      body[data-layout="fixed"] #status { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-      body[data-layout="fixed"] .stat { padding: 0.12rem 0.35rem; overflow: hidden; }
-      body[data-layout="fixed"] .stat .v { font-size: 0.86rem; }
-      body[data-layout="fixed"] .stat .v small { font-size: 0.52rem; margin-left: 0.15rem; }
+      body[data-layout="fixed"] #idle { gap: 0.35rem; padding: 0 0.35rem; font-size: max(0.62rem, var(--mj-min-font, 0px)); line-height: 1.3; white-space: nowrap; }
+      body[data-layout="fixed"] #idle small { font-size: max(0.56rem, var(--mj-min-font, 0px)); }
+      /* 1 列の幅は中身で決める（「12,345 386時間前」を切らない。12px の下限で字が大きくなったため、2026-12-16） */
+      body[data-layout="fixed"] #status { display: flex; flex-wrap: wrap; gap: 0.2rem; }
+      body[data-layout="fixed"] .stat { flex: 1 1 25%; box-sizing: border-box; white-space: nowrap; } /* 25% と間：4 つは並ばない（いつも 3 つずつ 2 行） */
+      body[data-layout="fixed"] .stat { padding: 0.12rem 0.25rem; }
+      body[data-layout="fixed"] .stat .v { font-size: max(0.76rem, var(--mj-min-font, 0px)); }
+      body[data-layout="fixed"] .stat .v small { font-size: max(0.52rem, var(--mj-min-font, 0px)); margin-left: 0.15rem; }
       body[data-layout="fixed"] #ratingWrap, body[data-layout="fixed"] #eval { display: none; }
       body[data-layout="fixed"][data-page="charts"] #chart-call_rate, body[data-layout="fixed"][data-page="charts"] #chart-avg_hora_points { display: none; }
       body[data-layout="fixed"][data-page="charts2"] #chart-hora_rate, body[data-layout="fixed"][data-page="charts2"] #chart-deal_in_rate, body[data-layout="fixed"][data-page="charts2"] #chart-riichi_rate { display: none; }
@@ -349,7 +369,7 @@
       body[data-layout="fixed"][data-page="eval"] #eval { display: block; }
       body[data-layout="fixed"] #behavior { height: auto !important; max-height: 19rem; }
       /* 状況の行（1018×52）：選び方・価値・牌に結び付かない候補、今打った局か保存した牌譜か、再生中の牌譜 */
-      #fxStatus { display: flex; align-items: center; gap: 0.6rem; height: 100%; padding: 0 0.6rem; box-sizing: border-box; background: rgba(23, 34, 48, 0.88); border: 1px solid #3a4a5e; border-radius: 6px; font-size: 0.62rem; color: #c3c2b7; white-space: nowrap; overflow: hidden; --tw: 0.85rem; --th: 1.16rem; }
+      #fxStatus { display: flex; align-items: center; gap: 0.6rem; height: 100%; padding: 0 0.6rem; box-sizing: border-box; background: rgba(23, 34, 48, 0.88); border: 1px solid #3a4a5e; border-radius: 6px; font-size: max(0.62rem, var(--mj-min-font, 0px)); color: #c3c2b7; white-space: nowrap; overflow: hidden; --tw: 0.85rem; --th: 1.16rem; }
       #fxStatusAi, .fxs-ai { display: flex; align-items: center; gap: 0.45rem; min-width: 0; flex: 0 1 auto; overflow: hidden; }
       .fxs-mode { font-weight: 700; padding: 0.02rem 0.35rem; border-radius: 0.25rem; background: #2d4a6e; color: #f0efec; }
       .fxs-value { font-variant-numeric: tabular-nums; color: #f0efec; }
@@ -360,9 +380,9 @@
       .fxs-tiles { display: inline-flex; gap: 1px; }
       .fxs-p { font-variant-numeric: tabular-nums; }
       body[data-layout="fixed"] #liveBadge { position: static; flex: none; margin-left: auto; }
-      body[data-layout="fixed"] #fxStatus #now { display: block; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 0.5rem; color: #8d9bad; }
+      body[data-layout="fixed"] #fxStatus #now:not([hidden]) { display: block; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: max(0.5rem, var(--mj-min-font, 0px)); color: #8d9bad; }
       /* 隅の表示（170×52）：一時停止中・巻き戻し中 */
-      body[data-layout="fixed"] #modeBadge { position: static; display: flex; align-items: center; justify-content: center; height: 100%; box-sizing: border-box; font-size: 0.62rem; }
+      body[data-layout="fixed"] #modeBadge { position: static; display: flex; align-items: center; justify-content: center; height: 100%; box-sizing: border-box; font-size: max(0.62rem, var(--mj-min-font, 0px)); }
       body[data-layout="fixed"] #modeBadge[hidden] { display: none; }
       /* 手牌ごとの確率（牌の上、96×33） */
       .fxp { position: absolute; box-sizing: border-box; display: flex; align-items: center; justify-content: center; border-radius: 4px; background: rgba(23, 34, 48, 0.85); border: 1px solid #2c3746; color: #c3c2b7; font: 700 15px/1 "Noto Sans JP", "Noto Sans CJK JP", "Yu Gothic UI", "Meiryo", sans-serif; font-variant-numeric: tabular-nums; overflow: hidden; }
@@ -379,14 +399,14 @@
         .dcard { padding: 0.12rem 0.4rem; gap: 0.04rem; --tw: 0.8rem; --th: 1.09rem; }
         .dcard-list { gap: 0; }
         .seatp { gap: 0.1rem; }
-        .vw { font-size: 0.56rem; line-height: 1.25; }
-        .vw[data-tight] { font-size: 0.52rem; }
-        .vw[data-tight="2"] { font-size: 0.48rem; }
+        .vw { font-size: max(0.56rem, var(--mj-min-font, 0px)); line-height: 1.25; }
+        .vw[data-tight] { font-size: max(0.52rem, var(--mj-min-font, 0px)); }
+        .vw[data-tight="2"] { font-size: max(0.48rem, var(--mj-min-font, 0px)); }
         /* 固定レイアウトは画面の大きさによらず同じ（全体を zoom で縮めるだけ）：上の詰めを戻す */
         body[data-layout="fixed"] .dcard { padding: 0.25rem 0.4rem; gap: 0.1rem; --tw: 0.78rem; --th: 1.06rem; }
         body[data-layout="fixed"] .dcard-list { gap: 0.04rem; }
         body[data-layout="fixed"] .seatp { gap: 0.2rem; }
-        body[data-layout="fixed"] .vw { font-size: 0.5rem; line-height: 1.3; }
+        body[data-layout="fixed"] .vw { font-size: max(0.5rem, var(--mj-min-font, 0px)); line-height: 1.3; }
       }
     </style>
   </head>

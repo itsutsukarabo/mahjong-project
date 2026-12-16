@@ -162,12 +162,12 @@ const clock = (t: number | null) => {
   const d = new Date(t * 1000);
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 };
-/** 長さ（秒）を「2時間13分」「5分」「40秒」 */
+/** 長さ（秒）を「386時間」「5分」「40秒」（1 時間を超えたら分は出さない：「386時間14分前」が欄で切れていた。2026-12-14 オーナー） */
 const span = (sec: number) => {
   const t = Math.max(0, Math.floor(sec));
   if (t < 60) return `${t}秒`;
   const m = Math.floor(t / 60);
-  return m < 60 ? `${m}分` : `${Math.floor(m / 60)}時間${m % 60}分`;
+  return m < 60 ? `${m}分` : `${Math.floor(m / 60)}時間`;
 };
 const since = (t: number | null) => (t === null ? "" : `${span(Date.now() / 1000 - t)}前`);
 /** 打ち手の名前を短く（u0001725 → u1725） */
@@ -311,6 +311,9 @@ function drawRangeButtons(): void {
   document.body.dataset.range = cur;
 }
 
+/** グラフの字の下限（右の欄の --mj-min-font。固定レイアウトだけにあり、今の形は 0 ＝ 今の大きさのまま） */
+const chartMinFont = (): number => Number.parseFloat(getComputedStyle($("panel")).getPropertyValue("--mj-min-font")) || 0;
+
 /** グラフを描き直しそこねた（隠れていた）ので、見えたときに描く */
 let chartsDirty = false;
 function drawCharts(): void {
@@ -371,6 +374,7 @@ function drawChartsNow(): void {
     plot.innerHTML = lineChart({
       width: plot.clientWidth,
       height: plot.clientHeight,
+      minFont: chartMinFont(),
       series,
       x0,
       x1,
@@ -390,7 +394,7 @@ function drawChartsNow(): void {
   const lineage = cur().lineage;
   const joined = multi() && lineage !== null;
   rbox.dataset.joined = String(joined);
-  rbox.querySelector(".title > span")!.innerHTML = `レーティング${joined ? "（実験をつないだ計算）" : multi() ? "（実験ごとの計算・つないでいない）" : ""}<small>　▲最良の更新　┆段の切り替え</small>`;
+  rbox.querySelector(".title > span")!.innerHTML = `レーティング${joined ? "（実験をつないだ計算）" : multi() ? "（実験ごとの計算・つないでいない）" : ""}<small>${fx ? "　▲最良　┆段" : "　▲最良の更新　┆段の切り替え"}</small>`;
   const rplot = rbox.querySelector<HTMLElement>(".plot")!;
   const series: Series[] = [];
   const legend: Series[] = [];
@@ -453,7 +457,7 @@ function drawChartsNow(): void {
       if (e.became_best && v !== undefined && x !== null) pmarks.push({ x, y: v });
     }
   });
-  rplot.innerHTML = lineChart({ width: rplot.clientWidth, height: rplot.clientHeight, series, x0, x1, baseline, format: (v) => String(Math.round(v)), vmarks, pmarks });
+  rplot.innerHTML = lineChart({ width: rplot.clientWidth, height: rplot.clientHeight, minFont: chartMinFont(), series, x0, x1, baseline, format: (v) => String(Math.round(v)), vmarks, pmarks });
   rbox.querySelector("b")!.innerHTML = legend
     .map((s) => `<span style="color:${s.color}">●</span> ${s.name} ${s.points.at(-1) ? Math.round(s.points.at(-1)![1]) : "—"}`)
     .join("　");
@@ -477,7 +481,7 @@ function drawStatus(): void {
   $("sUpdateK").textContent = multi() ? `${stageLabel(stage)} の更新の回数` : "更新の回数";
   const n = last ? last.update : 0;
   $("sUpdate").innerHTML = lastAny
-    ? `${n.toLocaleString("ja-JP")}<small>${multi() ? `通算 ${T.totalUpdates.toLocaleString("ja-JP")} 回・` : ""}${since(lastAny.time)}</small>`
+    ? `${n.toLocaleString("ja-JP")}<small>${multi() && !fx ? `通算 ${T.totalUpdates.toLocaleString("ja-JP")} 回・` : ""}${since(lastAny.time)}</small>`
     : "—";
   $("sKps").textContent = last?.kyokus_per_s === null || last?.kyokus_per_s === undefined ? "—" : last.kyokus_per_s.toFixed(1);
   $("sElapsed").textContent = lastAny ? hms(T.totalElapsed) : "—";
@@ -498,6 +502,8 @@ function drawStatus(): void {
   $("sEvalTime").innerHTML = e ? `${clock(e.time)}<small>${since(e.time)}</small>` : "—";
   const c = curriculum;
   $("sCurriculum").innerHTML = c ? (c.reached ? `達した<small>→ ${stageLabel(c.target)}</small>` : `まだ<small>→ ${stageLabel(c.target)}</small>`) : "—";
+  // 固定レイアウトの欄は狭いので、通算の回数は指を合わせたときだけ（数字を途中で切らない）
+  if (fx) $("sUpdate").title = multi() ? `通算 ${T.totalUpdates.toLocaleString("ja-JP")} 回` : "";
   drawEval(e, evalRun, stage);
 }
 
@@ -609,7 +615,7 @@ function drawTicker(): void {
 
 /**
  * 入りきらない出来事の行は出さない（途中で切れた行を見せない）：右の欄全体が画面に収まるまで、古い方から消す。最低 1 件は残す。
- * 固定レイアウトの小さい欄で、それでも入らないとき（休止中の帯が出ている・説明が 2 行のとき）は、言葉の説明を外す。
+ * 固定レイアウトの小さい欄で、それでも入らないとき（休止中の帯が出ている・説明が 2 行のとき）は、言葉の説明、打ち方の指標の補足の行の順に外す。
  * 一番下の素材の出どころは、規約のために常に見せるので切らない（STREAM_UI §3.12）。
  * 欄の大きさは文字の読み込みや休止中の表示で後から変わるので、欄の大きさが変わるたびにも呼ぶ（ResizeObserver）
  */
@@ -620,6 +626,12 @@ function trimTicker(): void {
   if (fx) $("tip").hidden = false;
   while (rows.length > 1 && over()) rows.pop()!.remove();
   if (fx && over()) $("tip").hidden = true;
+  // それでも入らなければ、打ち方の指標の補足の行を後ろから外す（途中で切れた行・数字を見せない）
+  if (fx) {
+    const subs = [...$("behavior").querySelectorAll<HTMLElement>(".bh-sub")];
+    for (const e of subs) e.hidden = false;
+    while (subs.length > 0 && over()) subs.pop()!.hidden = true;
+  }
 }
 // 欄そのものと、欄の子の全部（素材の表記・凡例・見出しなど、後から伸びる子も）。決まった子だけを見ていたときは、見ていない子が伸びると
 // 次に何かが動くまであふれたままだった（CI の stream-720 でたまに落ちた、2026-12-15）
@@ -987,12 +999,32 @@ function drawNowFixed(stage: FixedStage, animate: boolean): void {
   for (const id of CARD_BOXES) stage.boxes[id]!.dataset.seat = order[id] === null ? "" : String(order[id]);
   const c = current;
   $("now").innerHTML = !c ? "" : `${c.live ? "今打った局" : `更新 ${c.update.toLocaleString("ja-JP")}`}　${model.meta.game_id}`;
+  fitStatus();
   document.body.dataset.sample = c?.id ?? "";
   document.body.dataset.event = String(raw.event_idx);
   document.body.dataset.kyoku = String(model.kyokuPos);
   drawMode();
   const learn = stage.last?.rects.learn;
   controls?.place(learn ? { left: learn.x, top: learn.y, width: learn.w, height: learn.h } : null);
+}
+
+/**
+ * 固定レイアウトの状況の行を 1 行に収める（数字を途中で切らない。STREAM_UI §3.2.3 の決まり）。入らなければ順に外す：
+ * 牌譜の番号（更新の番号は隣の「保存した牌譜」にもある）→「★最大確率と違う行動」→ 牌に結び付かない候補を後ろから
+ */
+function fitStatus(): void {
+  const row = document.getElementById("fxStatus")!;
+  const ai = $("fxStatusAi");
+  const now = $("now");
+  now.hidden = false;
+  const inner = ai.querySelector<HTMLElement>(".fxs-ai");
+  const cut = (): boolean => [row, ai, now, ...(inner ? [inner] : [])].some((e) => e.scrollWidth > e.clientWidth);
+  if (!cut()) return;
+  now.hidden = true;
+  for (const e of [...ai.querySelectorAll(".fxs-differs"), ...[...ai.querySelectorAll(".fxs-chip")].reverse()]) {
+    if (!cut()) return;
+    e.remove();
+  }
 }
 
 /** 「今打った局／保存した牌譜」の表示は、盤の左側の空き（左の席の手牌の帯より左）の上に置く（牌に重ねない） */
@@ -1558,6 +1590,8 @@ declare global {
       copied(): string | null;
       /** 今打った局：同じ牌山で流さなかった数・選び方（livemode）が違って流さなかった数 */
       liveCounts(): { dupes: number; skipped: number };
+      /** 受け取って待たせている、次の今打った局の数 */
+      liveReady(): number;
       /** 最後に流し始めた局（どこから取ったか・モデル名・更新の番号。配信のサーバーのコンソールにも出す） */
       playing(): PlayingInfo | null;
       /** 保存した牌譜を選んで流す（再生の操作の「過去の牌譜」と同じ） */
@@ -1568,6 +1602,7 @@ declare global {
 window.__stream = {
   current: () => current?.id ?? null,
   liveCounts: () => ({ dupes: liveDupes, skipped: liveSkipped }),
+  liveReady: () => liveReady.length,
   playing: () => lastPlaying,
   pick: (id) => actions.pick(id),
   event: () => (model ? model.view.event_idx : null),

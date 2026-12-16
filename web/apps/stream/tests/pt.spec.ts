@@ -3,7 +3,7 @@
 // 第23版（2026-12-12 オーナー：カードを単純に）：
 // ・候補の行の最後の欄は想定pt差（value_outlook.vs_chosen_pt：選んだ手との差、選んだ行は 0.0。正は緑・負は赤）。
 //   指を合わせると局の始まりとの差（change_pt）と期待の着順。値は本物の欄（2026-12-13。前は仮の値の写し）
-// ・カードの見出しに、その席の段位（preset から言い換え）と想定ポイント（expected_pt）を 1 つ
+// ・カードの見出しに、その席の想定ポイント（expected_pt）を 1 つ。段位（preset から言い換え）は名前の行に 1 回だけ（2026-12-16）
 // ・pt の欄がない注釈（rl-s3-u560）は想定pt差も段位も空欄（指を合わせると期待の着順）
 import { type ChildProcess, execSync, spawn } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -113,8 +113,6 @@ const DAN: Record<string, string> = { "tenhou-sanma-7dan-tonnan": "七段", "ten
 for (const which of ["first kyoku", "oorasu"] as const) {
   test(`cards show each candidate's points against the chosen action (vs_chosen_pt), each card head the rank and expected points of its own seat (${which})`, async ({ page }) => {
     const errors = await open(page, PT);
-    // CI（Linux）の字の幅を Windows でも確かめる（outlook3.spec と同じ）
-    if (process.platform !== "linux") await page.addStyleTag({ content: ".dcard { letter-spacing: 0.06em; }" });
     const m = moment(rows, which === "oorasu" ? LAST_KYOKU : 0);
     await hold(page, m);
     // 判断した席の段位と想定ポイント（選んだ候補の expected_pt）は、そのカードの見出しに 1 つだけ（第23版。読みの表には置かない）
@@ -122,14 +120,17 @@ for (const which of ["first kyoku", "oorasu"] as const) {
     const vo = chosen.value_outlook!;
     const mine = page.locator(`.dcard[data-seat="${m.last.seat}"] [data-part=expected-pt]`);
     await expect(mine).toHaveCount(1);
-    await expect(page.locator(`.dcard[data-seat="${m.last.seat}"] .dcard-head [data-part=expected-pt]`)).toHaveText(`${DAN[vo.preset!]}・想定 ${ptText(vo.expected_pt!).replace("+", "")}`);
+    await expect(page.locator(`.dcard[data-seat="${m.last.seat}"] .dcard-head [data-part=expected-pt]`)).toHaveText(`想定 ${ptText(vo.expected_pt!).replace("+", "")}`);
     await expect(page.locator("[data-part=seat-outlook] [data-part=expected-pt], [data-part=outlook-strip]")).toHaveCount(0);
     // どのカードも、その席の注釈の想定ポイント（自分の分）
     for (const card of await page.locator("[data-part=decision-card]").all()) {
       const seat = Number(await card.getAttribute("data-seat"));
       const a = [...rows].reverse().find((r) => r.seat === seat && r.predict?.candidates && r.kyoku_idx === m.kyoku && r.event_idx <= m.event)!;
       const c = a.predict!.candidates!.find((x) => x.action === a.decision)!;
-      await expect(card.locator("[data-part=expected-pt]")).toHaveText(`${DAN[c.value_outlook!.preset!]}・想定 ${ptText(c.value_outlook!.expected_pt!).replace("+", "")}`);
+      await expect(card.locator("[data-part=expected-pt]")).toHaveText(`想定 ${ptText(c.value_outlook!.expected_pt!).replace("+", "")}`);
+      // 段位は見出しではなく、名前の行に 1 回だけ（2026-12-14 オーナー）
+      await expect(card).not.toContainText("段");
+      await expect(page.locator(`.seatp[data-seat="${seat}"] .seatp-head [data-part=seat-rank]`)).toHaveText(DAN[c.value_outlook!.preset!]!);
     }
     // カード：どの候補の行も想定pt差（vs_chosen_pt のまま。選んだ行は 0.0）。指を合わせると局の始まりとの差（change_pt）と期待の着順
     let checked = 0;
@@ -170,13 +171,15 @@ for (const which of ["first kyoku", "oorasu"] as const) {
 
 test("the rank of each seat's preset is shown in Japanese (七段・八段); both appear in this hanchan", async ({ page }) => {
   const errors = await open(page, PT);
-  const seen = new Set<string>();
-  for (let k = 0; k <= LAST_KYOKU && seen.size < 2; k++) {
-    const mk = moment(rows, k);
-    await hold(page, mk);
-    const t = await page.locator(`.dcard[data-seat="${mk.last.seat}"] [data-part=expected-pt]`).textContent();
-    seen.add(t!.split("・")[0]!);
-  }
+  await hold(page, moment(rows, 0));
+  const ranks = page.locator(".seatp-head [data-part=seat-rank]");
+  await expect(ranks).toHaveCount(3);
+  const seen = new Set(await ranks.allTextContents());
+  // 席の設定なので、まだ判断のない配牌の時点から出ていて、局が進んでも変わらない
+  const at = async () => page.evaluate(() => [...document.querySelectorAll<HTMLElement>(".seatp")].map((e) => `${e.dataset.seat}${e.querySelector("[data-part=seat-rank]")?.textContent}`).sort());
+  const first = await at();
+  await hold(page, { kyoku: LAST_KYOKU, event: 1 });
+  expect(await at()).toEqual(first);
   expect([...seen].sort()).toEqual(["七段", "八段"]);
   expect(errors).toEqual([]);
 });
@@ -184,7 +187,7 @@ test("the rank of each seat's preset is shown in Japanese (七段・八段); bot
 test("annotations without the pt fields leave the vs-chosen points and the rank/points of the head blank (the same columns; expected rank on hover)", async ({ page }) => {
   const errors = await open(page, NOPT);
   await hold(page, { kyoku: 0, event: 60 });
-  await expect(page.locator("[data-part=vs-chosen-pt], [data-part=expected-pt], [data-part=change-pt], [data-part=rank-exp]")).toHaveCount(0);
+  await expect(page.locator("[data-part=vs-chosen-pt], [data-part=expected-pt], [data-part=change-pt], [data-part=rank-exp], [data-part=seat-rank]")).toHaveCount(0);
   await expect(page.locator(".drow3-cols span").last()).toHaveText("想定pt差");
   const titles = await page.locator(".drow3:not(.drow3-cols) .drow3-rank").evaluateAll((es) => es.map((e) => [e.textContent, e.getAttribute("title") ?? ""]));
   expect(titles.length).toBeGreaterThan(3);
@@ -230,9 +233,11 @@ test("the longest gaps (overtaking both ways, 5 digits) and the head's rank and 
       const fit = await ol.evaluate((e) => {
         const c = e.closest(".dcard")!;
         const card = c.getBoundingClientRect();
+        // 放銃は 2 段（合計・相手ごと）：scrollHeight は字の箱の余白（行の高さの外）まで数えるので、段の高さの合計で見る（字そのものは no-cut.spec）
+        const tall = (g: HTMLElement) => (g.classList.contains("drow3-deal") ? [...g.children].reduce((h, x) => h + (x as HTMLElement).offsetHeight, 0) : g.scrollHeight);
         const cells = [...c.querySelectorAll<HTMLElement>(".vw-row > *, .drow3:not(.drow3-cols) > *, .dcard-head > *")];
         return {
-          cut: cells.filter((g) => g.scrollWidth > g.clientWidth || g.scrollHeight > g.clientHeight + 1).map((g) => g.textContent),
+          cut: cells.filter((g) => g.scrollWidth > g.clientWidth || tall(g) > g.clientHeight + 1).map((g) => `${g.textContent} ${g.scrollWidth}x${g.scrollHeight}/${g.clientWidth}x${g.clientHeight}`),
           inside: Math.max(e.getBoundingClientRect().bottom, ...[...c.querySelectorAll(".drow3")].map((r) => r.getBoundingClientRect().bottom)) <= card.bottom + 0.5,
           tight: c.querySelector<HTMLElement>(".dcard-head")!.dataset.tight ?? "0",
         };

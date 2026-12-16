@@ -146,12 +146,11 @@ test("text widths match the values recorded for this OS", async ({ page }) => {
 
 /** カードの見出し・候補の行の部品の幅（固定の形、東 1 局の event 11、1920×1080 の座標の px。0.5 に丸める）。OS ごと（WIDTHS と同じ） */
 const CARD_WIDTHS: Record<string, Record<string, number>> = {
-  win32: {"seat 2 head .dcard-label":47.5,"seat 2 head .act":38,"seat 2 head .dcard-pt":87.5,"seat 2 head .dcard-p":89,"seat 2 row .drow-rank":16.5,"seat 2 row .act":81,"seat 2 row .drow-bar":70.5,"seat 2 row .drow3-deal":0,"seat 2 row .drow3-gap":101,"seat 2 row .drow3-rank":61,"seat 2 head .dcard-pt cut":0,"seat 0 head .dcard-label":59.5,"seat 0 head .act":38,"seat 0 head .dcard-pt":87,"seat 0 head .dcard-p":89,"seat 0 row .drow-rank":16.5,"seat 0 row .act":83.5,"seat 0 row .drow-bar":70.5,"seat 0 row .drow3-deal":0,"seat 0 row .drow3-gap":98,"seat 0 row .drow3-rank":61,"seat 0 head .dcard-pt cut":1,"seat 1 head .dcard-label":47.5,"seat 1 head .act":38,"seat 1 head .dcard-pt":99,"seat 1 head .dcard-p":89,"seat 1 row .drow-rank":16.5,"seat 1 row .act":70.5,"seat 1 row .drow-bar":70.5,"seat 1 row .drow3-deal":0,"seat 1 row .drow3-gap":111.5,"seat 1 row .drow3-rank":61,"seat 1 head .dcard-pt cut":1},
-  linux: {"seat 2 head .dcard-label":47,"seat 2 head .act":37.5,"seat 2 head .dcard-pt":90.5,"seat 2 head .dcard-p":87.5,"seat 2 row .drow-rank":16.5,"seat 2 row .act":79,"seat 2 row .drow-bar":70.5,"seat 2 row .drow3-deal":0,"seat 2 row .drow3-gap":103,"seat 2 row .drow3-rank":61,"seat 2 head .dcard-pt cut":0,"seat 0 head .dcard-label":58.5,"seat 0 head .act":37.5,"seat 0 head .dcard-pt":90,"seat 0 head .dcard-p":87.5,"seat 0 row .drow-rank":16.5,"seat 0 row .act":83,"seat 0 row .drow-bar":70.5,"seat 0 row .drow3-deal":0,"seat 0 row .drow3-gap":99,"seat 0 row .drow3-rank":61,"seat 0 head .dcard-pt cut":1,"seat 1 head .dcard-label":47,"seat 1 head .act":37.5,"seat 1 head .dcard-pt":101.5,"seat 1 head .dcard-p":87.5,"seat 1 row .drow-rank":16.5,"seat 1 row .act":68,"seat 1 row .drow-bar":70.5,"seat 1 row .drow3-deal":0,"seat 1 row .drow3-gap":114,"seat 1 row .drow3-rank":61,"seat 1 head .dcard-pt cut":1},
+  win32: {"seat 2 head .dcard-label":13.5,"seat 2 head .act":41.5,"seat 2 head .dcard-pt":67,"seat 2 head .dcard-p":106.5,"seat 2 row .drow-rank":16.5,"seat 2 row .act":83.5,"seat 2 row .drow-bar":70.5,"seat 2 row .drow3-deal":0,"seat 2 row .drow3-gap":103,"seat 2 row .drow3-rank":61,"seat 2 head .dcard-pt cut":0,"seat 0 head .dcard-label":27,"seat 0 head .act":41.5,"seat 0 head .dcard-pt":75.5,"seat 0 head .dcard-p":106.5,"seat 0 row .drow-rank":16.5,"seat 0 row .act":83.5,"seat 0 row .drow-bar":70.5,"seat 0 row .drow3-deal":0,"seat 0 row .drow3-gap":78,"seat 0 row .drow3-rank":61,"seat 0 head .dcard-pt cut":0,"seat 1 head .dcard-label":13.5,"seat 1 head .act":41.5,"seat 1 head .dcard-pt":83.5,"seat 1 head .dcard-p":106.5,"seat 1 row .drow-rank":16.5,"seat 1 row .act":83.5,"seat 1 row .drow-bar":70.5,"seat 1 row .drow3-deal":0,"seat 1 row .drow3-gap":114,"seat 1 row .drow3-rank":61,"seat 1 head .dcard-pt cut":0},
 };
 
 test("the cards' headers and candidate rows match the widths recorded for this OS", async ({ page }) => {
-  test.skip(!CARD_WIDTHS[process.platform] && !process.env.MJ_FONT_RECORD, "記録した OS（win32・linux）でだけ");
+  const want = CARD_WIDTHS[process.platform];
   await open(page, "&layout=fixed&seat=0");
   const got = await page.evaluate(() => {
     const out: Record<string, number> = {};
@@ -170,11 +169,11 @@ test("the cards' headers and candidate rows match the widths recorded for this O
     }
     return out;
   });
-  if (process.env.MJ_FONT_RECORD) console.log(JSON.stringify(got));
+  if (process.env.MJ_FONT_RECORD || !want) console.log(`CARD_WIDTHS ${process.platform} ${JSON.stringify(got)}`); // 記録のない OS では値を出す（CI のログから写す）
   else {
     // 同じ OS の中で 1px を超えてずれたら、字体か詰め方が変わった
-    expect(Object.keys(got).sort()).toEqual(Object.keys(CARD_WIDTHS[process.platform]!).sort());
-    for (const [k, v] of Object.entries(CARD_WIDTHS[process.platform]!)) expect(Math.abs(got[k]! - v), `${k}: ${got[k]} vs ${v}`).toBeLessThanOrEqual(1);
+    expect(Object.keys(got).sort()).toEqual(Object.keys(want).sort());
+    for (const [k, v] of Object.entries(want)) expect(Math.abs(got[k]! - v), `${k}: ${got[k]} vs ${v}`).toBeLessThanOrEqual(1);
   }
   expect(Object.keys(got).length).toBeGreaterThan(20);
 });

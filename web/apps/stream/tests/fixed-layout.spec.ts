@@ -246,14 +246,17 @@ test("the cards keep the card rules: the same columns, blanks, unchanged until t
   expect(Math.abs(lines.vs! - lines.act!)).toBeLessThan(6);
   expect(lines.gap! - lines.act!).toBeGreaterThan(8);
   // 次の判断まで同じ中身：ほかの席の判断では、その席のカードは変わらない
-  const html = (seat: number) => page.evaluate((s) => document.querySelector(`#fx .fxb [data-part=decision-card][data-seat="${s}"]`)?.outerHTML.replace(/ data-(tight|squeeze)="\d"/g, "").replace(/ dcard-fresh/, ""), seat);
+  const html = (seat: number) => page.evaluate((s) => document.querySelector(`#fx .fxb [data-part=decision-card][data-seat="${s}"]`)?.outerHTML.replace(/ data-(tight|hide|squeeze)="\d"/g, "").replace(/ dcard-fresh/, "").replace(/<span class="dcard-label".*?<\/span>/, ""), seat);
   const later = rows.filter((r) => r.kyoku_idx === m.kyoku && r.event_idx > m.event);
   const next = later.find((r) => r.seat !== m.seat)!;
   const own = later.find((r) => r.seat === m.seat)!;
   expect(next.event_idx).toBeLessThan(own.event_idx);
-  const before = (await html(m.seat))!.replace(/いまの判断/, "前の判断");
+  const label = page.locator(`#fx .fxb [data-part=decision-card][data-seat="${m.seat}"] .dcard-label`);
+  await expect(label).toHaveText(/^いま(の判断)?$/); // 見出しが入りきらなければ短い形
+  const before = await html(m.seat);
   await hold(page, { kyoku: m.kyoku, event: next.event_idx });
   expect(await html(m.seat)).toBe(before);
+  await expect(label).toHaveText(/^前(の判断)?$/);
   expect(errors).toEqual([]);
 });
 

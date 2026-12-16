@@ -425,7 +425,7 @@ test("shows that training is paused when no new statistics come for a while", as
   await expect(page.locator("body")).toHaveAttribute("data-stats", "120");
   await expect(page.locator("body")).toHaveAttribute("data-idle", "1");
   await expect(page.locator("#idle")).toBeVisible();
-  await expect(page.locator("#idleFor")).toContainText("最後の更新から 2時間13分");
+  await expect(page.locator("#idleFor")).toContainText("最後の更新から 2時間（");
   // 新しい統計が来たら消える
   await page.clock.setFixedTime(new Date((T0 + 1210 + 30) * 1000));
   appendFileSync(join(run, "stats.jsonl"), `${statsRow(121)}\n`);

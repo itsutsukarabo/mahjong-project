@@ -159,11 +159,9 @@ test("plays games the generator just played, asking for the next one while the c
   await expectFlowing(page);
   // 次の局は先に頼んである：終わったらすぐ次の今打った局に替わる。同じ牌山は続かない
   const ids: string[] = [(await cur(page))!];
-  // 「次は先に頼んである」は、かかった時間でなく、今の局の間に次の局がもう作るサーバーから渡っていることで見る（混んだ PC で時間がずれても同じ）
+  // 「次は先に頼んである」は、かかった時間でなく、今の局の間に次の局がもう画面に届いていることで見る（混んだ PC で時間がずれても同じ）
   for (let i = 0; i < 3; i++) {
-    const seedNow = Number(ids.at(-1)!.split("-").at(-1));
-    expect(Number.isInteger(seedNow), ids.at(-1)).toBe(true);
-    await expect.poll(() => genSeed - 1, { timeout: 15_000 }).toBeGreaterThan(seedNow);
+    await expect.poll(() => page.evaluate(() => window.__stream.liveReady()), { timeout: 15_000 }).toBeGreaterThan(0);
     ids.push(await nextGame(page));
   }
   expect(ids.every((x) => x.startsWith("live-"))).toBe(true);

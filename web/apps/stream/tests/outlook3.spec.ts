@@ -193,11 +193,11 @@ test("cards: every card is the same table (no full/simple switch); each candidat
         await expect(g.nth(i)).toHaveText(`${tag(t).slice(1)} ${Math.round(v) === 0 ? "±0" : `${closes ? "−" : "+"}${num(v)}`}`);
         expect(await g.nth(i).getAttribute("title")).toBe(phrase(tag(t), v, score(seat), score(t)));
       }
-      // 1 行で、カードの中に収まる
+      // 候補 1 つの行に並び（放銃だけ合計と相手ごとの 2 段、2026-12-16。縦の真ん中はそろう）、カードの中に収まる
       // 中身のあるセルだけ（ツモ・北抜きなどの候補は放銃が空）
-      const boxes = await r.locator(".drow3-deal, .drow3-gap, .drow3-rank").evaluateAll((es) => es.filter((e) => e.textContent).map((e) => e.getBoundingClientRect()).map((b) => [b.top, b.height]));
+      const boxes = await r.locator(".drow3-deal, .drow3-gap, .drow3-rank").evaluateAll((es) => es.filter((e) => e.textContent).map((e) => e.getBoundingClientRect()).map((b) => [b.top + b.height / 2, b.height]));
       expect(Math.max(...boxes.map((b) => b[0]!)) - Math.min(...boxes.map((b) => b[0]!))).toBeLessThan(4);
-      expect(Math.max(...boxes.map((b) => b[1]!))).toBeLessThan(24);
+      expect(Math.max(...boxes.map((b) => b[1]!))).toBeLessThan(34);
       const fits = await r.evaluate((e) => {
         const rb = e.getBoundingClientRect();
         return rb.right <= e.closest(".dcard")!.getBoundingClientRect().right + 0.5 && [...e.children].every((c) => {
