@@ -4,7 +4,7 @@
 //   pnpm exec vite build --outDir <dist>   （配信の画面を作っておく）
 //   node scripts/soak-mem.mjs --dist <dist> --port 5795 --layout current|fixed --minutes 90 --speed 20 --every 60 --out <結果.json> [--judge]
 // Chrome は Playwright ではなく raw-chrome.mjs で開く（Playwright は届いた通信の中身をレンダラーに控え続けるので、測りがその分増える）
-// --judge：温まった後（40 分より後）の前と後ろを比べ、増え続けていたら終わりのコード 1。60 分より短い測りは「判定できない」（0 で終わる・注を出す）。判定は scripts/soak-judge.ts
+// --judge：温まった後（40 分より後）の前と後ろを比べ、増え続けていたら終わりのコード 1。60 分より短い測りは「判定できない」（0 で終わる・注を出す）。4 時間以上は最後の 2 時間の 1 時間あたりの増えで見る。判定は scripts/soak-judge.ts
 // 1 手 20ms の 90 分で約 300 局（1 手 500ms の配信の 37.5 時間ぶん）。レンダラーは最初の約 40 分で温まって平らになる（§3.10）
 import { execFileSync, spawn } from "node:child_process";
 import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -177,9 +177,12 @@ let gameCount = 0;
 while (Date.now() - t0 < minutes * 60_000) {
   // 30 秒の間も 2 秒ごとに今の牌譜を見て、流した局の数を数える
   const until = Date.now() + every * 1000;
+  let domSum = 0;
+  let domN = 0;
   while (Date.now() < until) {
     await new Promise((r) => setTimeout(r, 2000));
-    const cur = await p.evaluate(() => window.__stream.current());
+    const [cur, dom] = await p.evaluate(() => [window.__stream.current(), document.getElementsByTagName("*").length]);
+    (domSum += dom), domN++; // DOM の数は手の進み方で ±100 ほど揺れるので、点の間の平均も残す（判定はこちら）
     if (cur && cur !== lastGame) (lastGame = cur), gameCount++, games.add(cur);
   }
   await p.evaluate(() => window.gc?.());
@@ -200,7 +203,7 @@ while (Date.now() - t0 < minutes * 60_000) {
   }));
   const pm = procMem();
   const parts = await p.breakdown().catch(() => null); // レンダラーの内訳（buffer が増え続けたら、文字列・通信の中身が残っている）
-  points.push({ min: Math.round((Date.now() - t0) / 600) / 100, games: gameCount, heapMB: Math.round((cm.JSHeapUsedSize / 1048576) * 10) / 10, heapTotalMB: Math.round((cm.JSHeapTotalSize / 1048576) * 10) / 10, nodes: cm.Nodes, documents: dc.documents, listeners: cm.JSEventListeners, frames: cm.Frames, ...v, ...pm, parts, u, genServed });
+  points.push({ min: Math.round((Date.now() - t0) / 600) / 100, games: gameCount, heapMB: Math.round((cm.JSHeapUsedSize / 1048576) * 10) / 10, heapTotalMB: Math.round((cm.JSHeapTotalSize / 1048576) * 10) / 10, nodes: cm.Nodes, documents: dc.documents, listeners: cm.JSEventListeners, frames: cm.Frames, domAvg: Math.round((domSum / Math.max(1, domN)) * 10) / 10, ...v, ...pm, parts, u, genServed });
   console.log(JSON.stringify(points.at(-1)));
 }
 clearInterval(feeder);

@@ -57,6 +57,36 @@ describe("judgeSoak", () => {
     expect(judgeSoak(warming, 1).verdict).toBe("fail");
   });
 
+  // 2026-12-16 オーナーの上限：1 時間あたり DOM 30・ヒープ 1 MB・レンダラー 20 MB。値は §3.10 の実時間 6 時間の測りの形
+  /** 5 分ごと hours 時間。renderer は 2 時間で warm だけ温まり、その後 rate MB/時 */
+  const long = (hours: number, rate: { renderer?: number; heap?: number; dom?: number }): SoakPoint[] =>
+    Array.from({ length: hours * 12 + 1 }, (_, i) => {
+      const h = i / 12;
+      const late = Math.max(0, h - 2);
+      return { min: i * 5, heapMB: 11 + (i % 3) * 0.2 + late * (rate.heap ?? 0.15), nodes: 7_500, listeners: 130, domNodes: 950 + (i % 2) * 120 + late * (rate.dom ?? 0), byType: { renderer: Math.round(330 + Math.min(h, 2) * 45 + late * (rate.renderer ?? 2)) } };
+    });
+
+  it("4 hours or longer: judged by the growth per hour in the last 2 hours, so the slow warm-up is not counted", () => {
+    const ok = judgeSoak(long(6, { renderer: 7.4 }));
+    expect(ok.long).toBe(true);
+    expect(ok.bad).toEqual([]);
+    expect(ok.perHour.renderer!).toBeCloseTo(7.4, 0);
+    // 上限のすぐ下は通り、すぐ上は落ちる
+    expect(judgeSoak(long(6, { renderer: 18 })).bad).toEqual([]);
+    expect(judgeSoak(long(6, { renderer: 22 })).bad).toEqual(["renderer"]);
+    expect(judgeSoak(long(6, { heap: 0.9 })).bad).toEqual([]);
+    expect(judgeSoak(long(6, { heap: 1.2 })).bad).toEqual(["heap"]);
+    expect(judgeSoak(long(24, { dom: 25 })).bad).toEqual([]);
+    expect(judgeSoak(long(24, { dom: 35 })).bad).toEqual(["dom"]);
+    expect(soakReport("fixed", judgeSoak(long(6, { dom: 127 }))).line).toMatch(/^::error::soak fixed：失敗（dom）.*最後の 2 時間/);
+  });
+
+  it("a 90-minute run also fails when the document keeps growing (130 an hour, the leak fixed on 2026-12-15)", () => {
+    const run = (rate: number) => series(90, () => 650).map((p, i) => ({ ...p, domNodes: 950 + (i % 2) * 120, domAvg: 1000 + (i % 3) * 8 + (i / 60) * rate }));
+    expect(judgeSoak(run(0)).bad).toEqual([]);
+    expect(judgeSoak(run(130)).bad).toEqual(["dom"]);
+  });
+
   it("the report: pass and 'cannot judge' end with 0 (a warning on GitHub), a failure ends with 1", () => {
     expect(soakReport("fixed", judgeSoak(series(90, () => 650))).exitCode).toBe(0);
     const short = soakReport("fixed", judgeSoak(series(13, (i) => 376 + i * 3.5)));
