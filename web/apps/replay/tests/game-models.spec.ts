@@ -168,6 +168,8 @@ test("choose the opponents, start, see the model names; the screen does not free
   await expect(page.locator("#setup")).toBeHidden();
   // 席の名前にモデルの名前（席 1 = 下家、席 2 = 上家）
   await expect(page.locator("#opponents")).toHaveText(`下家 ${shown(a!.name)}・上家 ${shown(b!.name, "・抽選")}`);
+  // 卓は、モデル 2 つと ONNX Runtime を読み終えてから出る。読む長さは PC しだいなので、最初の卓が届くのを待つ（expect の既定の 5 秒に頼らない）
+  await page.waitForFunction(() => window.__game.view() !== null, null, { timeout: 120_000 });
   await expect(page.locator("#table")).toContainText(shown(a!.name));
   // 人はツモ切りで打ち続け、終わるまで（相手の判断はモデル）
   for (let i = 0; i < 40; i++) {
