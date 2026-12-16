@@ -210,6 +210,15 @@ impl RuleBot {
         }
     }
 
+    /// 打ち方は同じで、シャンテン数・待ちをルールの和了の形（`agari::Forms`）に合わせて数えるもの。
+    /// フィーバーの卓では今の数え方より少し弱い（6 万山で 1 局 −0.071 ± 0.020 点、FEVER_RULES_PLAN §18）ので、ふだんは使わない
+    pub fn with_rule_shanten(rules: &Rules) -> Self {
+        Self {
+            calc: ShantenCalc::for_rules(rules),
+            ..Self::new(rules)
+        }
+    }
+
     /// フィーバーの打ち方の値を替える（値を測るとき）
     pub fn with_fever_params(rules: &Rules, params: fever::Params) -> Self {
         let mut b = Self::new(rules);
@@ -386,7 +395,7 @@ impl RuleBot {
             if ch.contains(&reach) {
                 let mut c = *hand;
                 c[tile.kind().index()] -= 1;
-                let waits = agari::waits(&c, melds == 0);
+                let waits = self.calc.waits(&c, melds == 0);
                 if agari::mask_kinds(waits).any(|w| view.remaining(w.index()) > 0) {
                     return reach;
                 }

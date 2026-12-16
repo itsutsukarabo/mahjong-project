@@ -6,6 +6,7 @@
 //! 他家の手牌と山の区別はしない。
 
 use super::*;
+use crate::agari::Forms;
 use crate::rules::Rules;
 use crate::shanten::ShantenCalc;
 
@@ -155,7 +156,7 @@ impl SeatView {
         closed: bool,
         unseen: &KindCounts,
     ) -> Option<WaitInfo> {
-        let waits = agari::waits(hand, closed);
+        let waits = Forms::of(rules).waits(hand, closed);
         if waits == 0 {
             return None;
         }
@@ -401,7 +402,7 @@ impl SeatView {
                 }
                 let mut h2 = h;
                 h2[d] -= 1;
-                let w = agari::waits(&h2, self.closed);
+                let w = calc.waits(&h2, self.closed);
                 if w == 0 {
                     continue;
                 }

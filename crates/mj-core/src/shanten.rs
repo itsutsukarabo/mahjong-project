@@ -11,12 +11,17 @@
 //! - 有効牌：13枚形（3n+1枚）で、その牌を1枚足すとシャンテン数が下がる種類。
 //!   ルールで使わない種類と、手牌に4枚ある種類は除く
 //!
+//! 和了の形のルール（[`Forms`]：使えない牌・国士無双だけの牌・7 の 9 読み・4 枚使いの七対子）があるルールでは
+//! （[`ShantenCalc::for_rules`]、フィーバー）、使えない牌を除き、7 の読み方を全部試した最小を取る。和了形 ⇔ −1、聴牌 ⇔ 0 が
+//! [`Forms`] の判定と一致する（`tests/f12_shanten.rs`）。
+//!
 //! この定義は @kobalab/majiang-core の `Util.xiangting` / `Util.tingpai` と同じ数え方で、
 //! 差分テスト（`tools/difftest-majiang`）で突き合わせる。実装は独立（数牌の分解を全探索する）。
 //! 1色の分解の結果は [`ShantenCalc`] の中に覚えておく（同じ形を2回目からは探索しない）。
 //! そのため `ShantenCalc` はスレッドをまたいで共有できない（スレッドごとに作る）。
 
-use crate::rules::Manzu;
+use crate::agari::{self, Forms};
+use crate::rules::{Manzu, Rules};
 use crate::tile::{KindCounts, NUM_KINDS, Suit, TileKind};
 use crate::wall::kind_in_use;
 use std::cell::RefCell;
@@ -29,6 +34,8 @@ pub struct ShantenCalc {
     /// 順子を作れない種類（字牌、三麻の 1m・9m）
     honor_like: [bool; NUM_KINDS],
     in_use: [bool; NUM_KINDS],
+    /// 和了の形のルール（今の形のままのルールでは `None` で、数え方は変わらない）
+    forms: Option<Forms>,
     /// 1色の枚数（5進数の符号）→ 分解の候補（パレート最小）
     cache: RefCell<HashMap<u32, Arc<[Mdg]>>>,
 }
@@ -148,7 +155,33 @@ impl ShantenCalc {
         Self {
             honor_like,
             in_use,
+            forms: None,
             cache: RefCell::new(HashMap::new()),
+        }
+    }
+
+    /// ルールの和了の形（[`Forms`]）に合わせた数え方。今の形のままのルール（天鳳三麻・雀魂三麻など）では [`Self::new`] と同じ
+    pub fn for_rules(rules: &Rules) -> Self {
+        let mut calc = Self::new(rules.tiles.manzu);
+        let forms = Forms::of(rules);
+        if forms.is_plain() {
+            return calc;
+        }
+        // 順子を作れるのは、使える牌が 3 つ続く所だけ（フィーバーの萬子は 7m と、7m を読み替えた 9m だけで、順子はない）
+        let usable = forms.shape_kinds();
+        for (k, alone) in calc.honor_like.iter_mut().enumerate() {
+            let run = |lo: usize| lo / 9 == (lo + 2) / 9 && usable >> lo & 0b111 == 0b111;
+            *alone = k >= 27 || !(k.saturating_sub(2)..=k).any(|lo| lo < 25 && run(lo));
+        }
+        calc.forms = Some(forms);
+        calc
+    }
+
+    /// 待ち（34 種のビット）。シャンテン数と同じ和了の形で数える
+    pub fn waits(&self, hand: &KindCounts, closed: bool) -> u64 {
+        match &self.forms {
+            None => agari::waits(hand, closed),
+            Some(f) => f.waits(hand, closed),
         }
     }
 
@@ -156,12 +189,39 @@ impl ShantenCalc {
     pub fn shanten(&self, hand: &KindCounts, melds: u8) -> i8 {
         let mut s = self.shanten_standard(hand, melds);
         if melds == 0 {
-            s = s.min(shanten_chiitoi(hand)).min(shanten_kokushi(hand));
+            s = s.min(self.closed_forms(hand));
         }
         s
     }
 
+    /// 七対子・国士無双の小さい方
+    fn closed_forms(&self, hand: &KindCounts) -> i8 {
+        let Some(f) = &self.forms else {
+            return shanten_chiitoi(hand).min(shanten_kokushi(hand));
+        };
+        let chiitoi = f.readings(&f.strip(hand, false));
+        let kokushi = f.readings(&f.strip(hand, true));
+        chiitoi
+            .iter()
+            .map(|c| f.shanten_chiitoi(c))
+            .chain(kokushi.iter().map(shanten_kokushi))
+            .min()
+            .expect("a reading")
+    }
+
     pub fn shanten_standard(&self, hand: &KindCounts, melds: u8) -> i8 {
+        match &self.forms {
+            None => self.standard_plain(hand, melds),
+            Some(f) => f
+                .readings(&f.strip(hand, false))
+                .iter()
+                .map(|c| self.standard_plain(c, melds))
+                .min()
+                .expect("a reading"),
+        }
+    }
+
+    fn standard_plain(&self, hand: &KindCounts, melds: u8) -> i8 {
         let mut c = *hand;
         let mut best = self.standard_with(&mut c, melds, false);
         for k in 0..NUM_KINDS {
@@ -237,6 +297,10 @@ impl ShantenCalc {
     /// 雀頭にもならない。その種類は一般形の計算を省き、七対子・国士無双だけを数え直す
     /// （全種類を数え直す [`Self::improving_kinds_naive`] と同じ結果になることをテストで確かめる）。
     pub fn improving_kinds(&self, hand: &KindCounts, melds: u8) -> Vec<TileKind> {
+        // 7 を 9 と読むと離れた牌も効くので、上の省き方は使わない
+        if self.forms.is_some() {
+            return self.improving_kinds_naive(hand, melds);
+        }
         let base_std = self.shanten_standard(hand, melds);
         let other = |c: &KindCounts| shanten_chiitoi(c).min(shanten_kokushi(c));
         let base = if melds == 0 {
@@ -288,6 +352,18 @@ impl ShantenCalc {
             c[i] -= 1;
         }
         out
+    }
+}
+
+impl Forms {
+    /// 七対子のシャンテン数（読み替えた後の手）。4 枚使いを認めるルールでは、同じ種類の 2 枚ごとに 1 組、余りを孤立牌に数える
+    fn shanten_chiitoi(&self, hand: &KindCounts) -> i8 {
+        if !self.chiitoi_quads() {
+            return shanten_chiitoi(hand);
+        }
+        let pairs = hand.iter().map(|&n| i32::from(n / 2)).sum::<i32>().min(7);
+        let singles = hand.iter().map(|&n| i32::from(n % 2)).sum::<i32>();
+        (13 - pairs * 2 - singles.min(7 - pairs)) as i8
     }
 }
 

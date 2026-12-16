@@ -2,8 +2,9 @@
 //!
 //! ```text
 //! cargo run --release -p mj-bots --example fever_bench -- [--games 3000] [--seed 1] [--threads 4]
-//!     [--fever 3] [--s1 1.1] [--s2 1.3] [--s3 2] [--closed 2] [--pushs 3] [--push 1]
+//!     [--fever 3] [--s1 1.1] [--s2 1.3] [--s3 2] [--closed 2] [--pushs 3] [--push 1] [--rule-shanten 1]
 //! ```
+//! `--rule-shanten 1`：新しい人をルールの和了の形で数える RuleBot（`with_rule_shanten`）に、前の人を今の RuleBot に替える（§18）
 //! 出す値は新しい打ち方の人の 1 局の点の動き（レーキの後）の平均と、同じ牌山の 3 席の平均を 1 つの標本とした標準誤差
 
 use mj_bots::RuleBot;
@@ -18,6 +19,9 @@ struct Sum {
     x: f64,
     xx: f64,
     old: f64,
+    /// 同じ牌山での（新しい人 − 前の人）の差とその 2 乗
+    d: f64,
+    dd: f64,
     /// 新しい人・前の人の順
     fever: [u32; 2],
     double: [u32; 2],
@@ -52,16 +56,23 @@ fn main() {
         get("--seed", 1.0) as u64,
         get("--threads", 4.0) as u64,
     );
+    let rule_shanten = get("--rule-shanten", 0.0) != 0.0;
     let parts: Vec<Sum> = std::thread::scope(|sc| {
         let hs: Vec<_> = (0..threads)
             .map(|t| {
                 sc.spawn(move || {
                     let rules = presets::fever_sanma();
-                    let new = RuleBot::with_fever_params(&rules, params);
-                    let old = RuleBot::without_fever_play(&rules);
+                    let (new, old) = if rule_shanten {
+                        (RuleBot::with_rule_shanten(&rules), RuleBot::new(&rules))
+                    } else {
+                        (
+                            RuleBot::with_fever_params(&rules, params),
+                            RuleBot::without_fever_play(&rules),
+                        )
+                    };
                     let mut s = Sum::default();
                     for g in (t..games).step_by(threads as usize) {
-                        let mut mean = 0.0;
+                        let (mut mean, old0) = (0.0, s.old);
                         for me in 0..3u8 {
                             let mut game =
                                 Game::new(rules.clone(), WallSource::Seed((seed << 32) + g));
@@ -112,6 +123,9 @@ fn main() {
                         s.walls += 1.0;
                         s.x += mean;
                         s.xx += mean * mean;
+                        let d = mean - (s.old - old0);
+                        s.d += d;
+                        s.dd += d * d;
                     }
                     s
                 })
@@ -125,6 +139,8 @@ fn main() {
         s.x += p.x;
         s.xx += p.xx;
         s.old += p.old;
+        s.d += p.d;
+        s.dd += p.dd;
         for i in 0..2 {
             s.fever[i] += p.fever[i];
             s.double[i] += p.double[i];
@@ -140,6 +156,11 @@ fn main() {
         "walls {} x 3 seats: new {m:+.2} ± {se:.2} / kyoku, old {:+.2}",
         s.walls,
         s.old / s.walls
+    );
+    let d = s.d / s.walls;
+    println!(
+        "  new - old on the same walls: {d:+.3} ± {:.3}",
+        ((s.dd / s.walls - d * d) / s.walls).sqrt()
     );
     for (i, name) in ["new", "old"].iter().enumerate() {
         let n = s.walls * [3.0, 6.0][i];

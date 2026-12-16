@@ -419,6 +419,26 @@ impl Forms {
         self.dead == 0 && self.kokushi_only == 0 && self.sevens == 0 && !self.chiitoi_quads
     }
 
+    pub(crate) fn chiitoi_quads(&self) -> bool {
+        self.chiitoi_quads
+    }
+
+    /// 面子・雀頭・七対子に使える牌の種類（読み替えた 9 を含む）
+    pub(crate) fn shape_kinds(&self) -> u64 {
+        let nines = mask_kinds(self.sevens).fold(0, |m, k| m | 1 << (k.index() + 2));
+        (self.in_use & !(self.dead | self.kokushi_only)) | nines
+    }
+
+    /// 国士無双に使える牌だけ（`kokushi` が true）・面子と七対子に使える牌だけを残した手
+    pub(crate) fn strip(&self, c: &KindCounts, kokushi: bool) -> KindCounts {
+        let drop = self.dead | if kokushi { 0 } else { self.kokushi_only };
+        let mut out = *c;
+        for k in mask_kinds(drop) {
+            out[k.index()] = 0;
+        }
+        out
+    }
+
     /// 7 の読み替えを全部試した手（7 の枚数を 7 と 9 に分ける。読み替えがなければ `c` だけ）
     pub fn readings(&self, c: &KindCounts) -> Vec<KindCounts> {
         let mut out = vec![*c];
