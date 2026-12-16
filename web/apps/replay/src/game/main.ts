@@ -1941,7 +1941,9 @@ const ready = (async () => {
   else {
     showTitle();
     // 招待の URL で開いた：名前を入れて入る所から
-    if (SERVER !== null && roomFromHash(location.hash)) showOnline();
+    // 招待の URL を読み直した人が、その部屋の席の券を持っていれば、窓でタイトルの「さっきの対局に戻る」を隠さない
+    const room = SERVER === null ? null : roomFromHash(location.hash);
+    if (room && ticket.get()?.room !== room) showOnline();
   }
 })();
 /**

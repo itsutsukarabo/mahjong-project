@@ -1,11 +1,13 @@
 // 家の LAN で試す台本（deploy/lan.mjs）：動かしてよいかの決め方と、check・start・status・stop を本物のサーバーのプロセスで。
 // ネットワークとファイアウォールの答えだけをにせものにし、127.0.0.1 で動かす（設定には触らない）
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { ONLINE_PROTOCOL } from "@mj/engine/online";
+import { WebSocket } from "ws";
 import { lan, problems, windows } from "../deploy/lan.mjs";
 
 const net = (category: string, address = "192.168.0.5") => ({ address, alias: "Wi-Fi", category });
@@ -65,7 +67,7 @@ describe("check, start, status, stop with a real server", () => {
       m.kill = (pid) => void process.kill(pid, "SIGKILL");
     }
   });
-  afterEach(() => lan("stop", m));
+  afterEach(() => lan("stop", m, true));
 
   it("start gives the URL and a new long password, status counts the screens, stop ends it and says so", async () => {
     await lan("start", m);
@@ -103,6 +105,37 @@ describe("check, start, status, stop with a real server", () => {
     await expect(lan("start", m)).rejects.toThrow(/まだ何も動かしていません/);
     expect([await answers(`http://127.0.0.1:${m.port}/`), existsSync(join(m.dir, "running.json"))]).toEqual([false, false]);
   }, 60_000);
+
+  it("stop waits for the game unless forced, and says where the records are", async () => {
+    await lan("start", m);
+    const { url } = record();
+    const games = join(m.dir, "games");
+    expect(text()).toContain(`対局の記録：${games}`);
+    expect(existsSync(games)).toBe(true);
+    const pass = text().match(/合言葉：(\S+)/)![1]!;
+    const ws = new WebSocket(`${url.replace("http", "ws")}ws`, { origin: new URL(url).origin });
+    const started = new Promise<void>((resolve) =>
+      ws.on("message", (d) => {
+        const r = JSON.parse(String(d));
+        if (r.type === "hello") ws.send(JSON.stringify({ type: "create", rules: "tenhou-sanma", name: "a", length: "hanchan", password: pass, seats: [{ kind: "human" }, { kind: "ai" }, { kind: "ai" }], time: { enabled: true, per_action: 30, reserve: 0 } }));
+        if (r.type === "created") ws.send(JSON.stringify({ type: "start", seat_key: r.seat_key }));
+        if (r.type === "started") resolve();
+      }),
+    );
+    ws.on("open", () => ws.send(JSON.stringify({ type: "hello", protocol: ONLINE_PROTOCOL, screen: "t" })));
+    ws.on("error", () => {});
+    await started;
+    await expect(lan("stop", m)).rejects.toThrow(/対局の途中です（1 卓）.*--force/);
+    expect(await answers(url)).toBe(true);
+    await lan("stop", m, true);
+    expect(await answers(url)).toBe(false);
+  }, 60_000);
+
+  it("a packed release without a folder for the records does not start", () => {
+    const p = spawnSync(process.execPath, [join(top, "app", "main.js")], { env: { ...process.env, MJ_GS_HOST: "127.0.0.1", MJ_GS_PORT: "0", MJ_GS_LOGS: "" }, encoding: "utf8", timeout: 20_000 });
+    expect(p.status).toBe(1);
+    expect(p.stderr).toContain("MJ_GS_LOGS is not set");
+  }, 30_000);
 
   it("stop does not touch another process that has the recorded number", async () => {
     const other = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });

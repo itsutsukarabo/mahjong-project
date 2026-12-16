@@ -6,14 +6,15 @@
 //   人が戻ったら、次の判断から返す。打った所は牌譜の standins に書く（オーナーの決定 2026-12-16）
 // - 人が全員切れたら、代わりの打ち手で少しだけ続け、だれも戻らなければ止める
 import { randomBytes } from "node:crypto";
-import type { GameMessage, GameUpdate, HumanReply } from "@mj/engine/game-protocol";
+import type { GameMessage, GameUpdate, HumanReply, TimingLine } from "@mj/engine/game-protocol";
 import { type Clock, DEFAULT_PACING, Pacer, type Pacing, realClock } from "@mj/engine/pacing";
 import type { Standin, StandinReason } from "@mj/engine/standins";
 import type { Opponent } from "@mj/engine/policy";
-import { runTable, type TableEngine, type TableReply } from "@mj/engine/table-loop";
+import { runTable, type StandinLine, type TableEngine, type TableReply } from "@mj/engine/table-loop";
 import { tableSession } from "./engine.ts";
 import { checkUpdate, LeakError } from "./guard.ts";
 import { InferError, type Models } from "./models.ts";
+import type { GameEnd, GameRecord } from "./records.ts";
 import type { Room } from "./rooms.ts";
 
 /** 局の間、全員が「次の局へ」を押すのを待つ上限 */
@@ -35,6 +36,8 @@ export interface MatchOptions {
   allGoneMs?: number;
   /** 内側の例外の記録（牌・鍵は入れない） */
   log?: (line: string) => void;
+  /** 終わった・止まった対局をサーバーに残す（records.ts）。中身は全情報版なので、だれにも送らない */
+  record?: (g: GameRecord) => void;
   /** テスト用：種を決める・エンジンを包む（送る前の確かめが止めることを見る） */
   seed?: string;
   wrap?: (e: TableEngine) => TableEngine;
@@ -73,6 +76,10 @@ export class Match {
   private readonly standins: Standin[] = [];
   private stopped = false;
   private fullLog: string | null = null;
+  private readonly gameId: string;
+  private readonly startedAt = new Date().toISOString();
+  /** 考えた時間の記録（GAME_UI §9.18・§10.2.20）。サーバーの中だけ */
+  private readonly timing: (TimingLine | StandinLine)[] = [];
   private readonly room: Room;
   private readonly post: (seat: number, m: GameMessage) => void;
   private readonly tell: (seat?: number) => void;
@@ -87,6 +94,8 @@ export class Match {
     this.clock = opts.clock ?? realClock;
     this.seats = room.seats.flatMap((s, i) => (s.kind === "human" ? [i] : []));
     const id = `online-${new Date().toISOString().replace(/[-:.TZ]/g, "").slice(0, 14)}-${randomBytes(4).toString("hex")}`;
+    this.gameId = id;
+    this.timing.push({ type: "timing_start", format: "mj-timing/2", game_id: id, started_at: this.startedAt, human_seats: this.seats, time: room.time });
     this.session = tableSession(
       {
         seed: opts.seed ?? `0x${randomBytes(8).toString("hex")}`,
@@ -151,20 +160,61 @@ export class Match {
           }),
         nextKyoku: () => this.nextKyoku(),
         alive: () => !this.stopped,
+        record: (line) => void this.timing.push(line),
       }, this.clock);
       if (!this.stopped) {
-        const rows = [...this.standins].sort((x, y) => x.after[0] - y.after[0] || x.after[1] - y.after[1] || x.seat - y.seat);
-        this.fullLog = rows.length ? s.finished_log_with_standins(JSON.stringify(rows)) : s.finished_log();
+        const rows = this.standinRows();
+        this.fullLog = rows === undefined ? s.finished_log() : s.finished_log_with_standins(rows);
+        this.keep("finished", this.fullLog);
       }
     } catch (e) {
+      const late = this.stopped;
       this.stopped = true;
-      this.opts.log?.(`match stopped: ${e instanceof LeakError ? "LEAK " : ""}${e instanceof Error ? e.message : String(e)}`);
+      this.opts.log?.(`match ${this.gameId} stopped: ${e instanceof LeakError ? "LEAK " : ""}${e instanceof Error ? e.message : String(e)}`);
+      // もう止めた対局（全員が切れた・サーバーを止めた）：記録は止めた時に残してある
+      if (late) return;
+      this.keep(e instanceof LeakError ? "leak" : e instanceof InferError ? "model_error" : "error");
       // 理由は送らない（中身から、ほかの席のことが分かるかもしれない）。AI が打てなくなったことだけは分ける（黙って RuleBot に替えない。GAME_UI §10.2.19）
       for (const seat of this.seats) if (!this.gone.has(seat)) this.post(seat, { type: "error", message: "the game cannot go on", fatal: true, cause: e instanceof InferError ? "model" : "game" });
     } finally {
       this.room.state = "over";
-      s.free();
+      try {
+        s.free();
+      } catch (e) {
+        // エンジンが例外で壊れていると、片付けも例外になる。ここで受けないと、サーバーごと（ほかの卓も）落ちる
+        this.opts.log?.(`match ${this.gameId}: the engine could not be freed (${e instanceof Error ? e.message : String(e)})`);
+      }
     }
+  }
+
+  /** 代わりの打ち手の一覧（LOG_FORMAT §4.1 の形と順）。なければ undefined */
+  private standinRows(): string | undefined {
+    if (!this.standins.length) return undefined;
+    return JSON.stringify([...this.standins].sort((x, y) => x.after[0] - y.after[0] || x.after[1] - y.after[1] || x.seat - y.seat));
+  }
+
+  /** 記録に残す。log がなければ、今の時点までの牌譜をエンジンに出させる（エンジンが壊れていれば、牌譜なしで残す） */
+  private keep(end: GameEnd, log: string | null = null): void {
+    if (!this.opts.record) return;
+    if (log === null)
+      try {
+        log = this.session.server_log(this.standinRows());
+      } catch (e) {
+        this.opts.log?.(`match ${this.gameId}: no log (${e instanceof Error ? e.message : String(e)})`);
+      }
+    const { rules, length } = this.room;
+    this.opts.record({ game_id: this.gameId, rules, length, started_at: this.startedAt, ended_at: new Date().toISOString(), end, log, timing: `${this.timing.map((l) => JSON.stringify(l)).join("\n")}\n` });
+  }
+
+  /** 途中で止めて、そこまでを残す */
+  halt(end: "abandoned" | "server_stopped"): void {
+    if (this.over || this.stopped) return;
+    this.stopped = true;
+    this.keep(end);
+    this.nextDone?.();
+    // 待っている判断があれば、輪をすぐ終わらせる（止まった対局では、この答えは使われない）
+    for (const w of this.waiting.values()) w.resolve({ standin: true });
+    this.waiting.clear();
   }
 
   private send(seat: number, m: GameMessage): void {
@@ -267,12 +317,7 @@ export class Match {
     if (this.gone.size < this.seats.length) return;
     const n = ++this.emptied;
     void this.clock.sleep(this.opts.allGoneMs ?? ALL_GONE_MS).then(() => {
-      if (n !== this.emptied || this.over) return;
-      this.stopped = true;
-      this.nextDone?.();
-      // 待っている判断があれば、輪をすぐ終わらせる（止まった対局では、この答えは使われない）
-      for (const w of this.waiting.values()) w.resolve({ standin: true });
-      this.waiting.clear();
+      if (n === this.emptied) this.halt("abandoned");
     });
   }
 

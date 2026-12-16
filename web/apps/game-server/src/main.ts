@@ -14,7 +14,13 @@ const here = dirname(fileURLToPath(import.meta.url));
 const cfg = loadConfig();
 // 置いた版（deploy/pack.mjs）なら、その名前が隣の release.json にある
 const file = join(here, "release.json");
-const release = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as { id: string }).id : "dev";
+const packed = existsSync(file);
+const release = packed ? (JSON.parse(readFileSync(file, "utf8")) as { id: string }).id : "dev";
+// 対局の記録の置き場所：置いた版では必ず渡す（版のフォルダの中に書くと、入れ替えで消える）。手元では data/games（.gitignore に入っている）
+if (cfg.logs === null) {
+  if (packed) throw new Error("MJ_GS_LOGS is not set: name a folder for the records of the games, outside the release");
+  cfg.logs = join(here, "..", "data", "games");
+}
 // 待ちなし・受け口ごとの数の上限なし（Playwright のテスト用。待ちなしの対局は人よりずっと速く、上限に当たる）：外に出さないときにだけ効く。画面からは変えられない
 const noWait = process.env.MJ_GS_TEST_NO_WAIT === "1" && cfg.origin === null;
 // 学習したモデル：1 つでも使えなければ、ここで止まる

@@ -3,7 +3,7 @@
 //   node web/apps/game-server/deploy/lan.mjs check   ネットワークとファイアウォールを見て、この PC だけで試しに動かす（ほかの機械は受けない）
 //   node web/apps/game-server/deploy/lan.mjs start   家の LAN に向けて動かし、URL と合言葉を出す
 //   node web/apps/game-server/deploy/lan.mjs status
-//   node web/apps/game-server/deploy/lan.mjs stop    記録した PID と起動した時刻が合うものだけを、木ごと止める
+//   node web/apps/game-server/deploy/lan.mjs stop    記録した PID と起動した時刻が合うものだけを、木ごと止める（途中の卓があれば止めない。--force で止める）
 //   … build   今のコミットから作り直す（start は、作ったものがなければ作る）
 // 待ち受けるのは家の LAN の住所 1 つだけ。start は、ネットワークが「プライベート」で、ファイアウォールが「パブリック」で
 // node を受けない形のときにだけ動く。設定は見るだけで、変えない。合言葉は起動のたびに作り、画面に出すだけでどこにも残さない
@@ -107,10 +107,12 @@ export const windows = {
   say: (s) => console.log(s),
 };
 
-/** @param {string} cmd @param {Machine} m */
-export async function lan(cmd, m) {
+/** @param {string} cmd @param {Machine} m @param {boolean} [force] 途中の卓があっても止める */
+export async function lan(cmd, m, force = false) {
   const record = join(m.dir, "running.json");
   const logFile = join(m.dir, "server.log");
+  // 対局の記録（GAME_UI §10.2.20）。app/ の外なので、build しても残る
+  const games = join(m.dir, "games");
 
   /** 動いていれば、その記録。PID が、記録した時刻に起動したそのプロセスのときだけ（PC を起動し直した後などに、番号だけ同じ別のものを止めない） @returns {Running | null} */
   const running = () => {
@@ -120,7 +122,7 @@ export async function lan(cmd, m) {
     return p !== null && p.started === r.started && p.path === process.execPath ? r : null;
   };
 
-  /** @param {string} url @returns {Promise<{ release: string, playing: number, sockets: number } | null>} */
+  /** @param {string} url @returns {Promise<{ release: string, playing: number, sockets: number, records?: object | null } | null>} */
   const statusOf = async (url) => {
     try {
       const r = await fetch(`${url}status`, { signal: AbortSignal.timeout(2000) });
@@ -153,7 +155,7 @@ export async function lan(cmd, m) {
       detached: true,
       windowsHide: true,
       stdio: ["ignore", log, log],
-      env: { ...process.env, MJ_GS_HOST: host, MJ_GS_PORT: String(m.port), MJ_GS_ORIGIN: "", MJ_GS_HOST_PASSWORD: password, MJ_GS_PAGES: join(a.to, "pages"), MJ_GS_SELF_ONLY: selfOnly ? "1" : "", MJ_GS_TEST_NO_WAIT: "", MJ_GS_TEST_SEED: "" },
+      env: { ...process.env, MJ_GS_HOST: host, MJ_GS_PORT: String(m.port), MJ_GS_ORIGIN: "", MJ_GS_HOST_PASSWORD: password, MJ_GS_PAGES: join(a.to, "pages"), MJ_GS_LOGS: games, MJ_GS_SELF_ONLY: selfOnly ? "1" : "", MJ_GS_TEST_NO_WAIT: "", MJ_GS_TEST_SEED: "" },
     });
     closeSync(log);
     child.unref();
@@ -175,6 +177,9 @@ export async function lan(cmd, m) {
     return m.say(now ? `動いています：${now.url}（PID ${now.pid}、版 ${now.release}、対局の途中 ${s?.playing ?? "?"} 卓、つながっている画面 ${s?.sockets ?? "?"}）` : "動いていません");
   }
   if (cmd === "stop") {
+    // 止め方は強制終了なので、途中の対局は記録に残らない
+    const playing = (now && (await statusOf(now.url))?.playing) || 0;
+    if (playing && !force) throw new Error(`対局の途中です（${playing} 卓）。今止めると、その対局の記録は残りません。終わってからか、stop --force で止めてください（まだ動いています）`);
     const url = await stop();
     return m.say(url ? `止めました（${url} は、もう答えません）` : "動いていません（止めるものはありません）");
   }
@@ -206,11 +211,12 @@ export async function lan(cmd, m) {
     return m.say("start で始められます");
   }
   const url = await launch(a, n.address, password, false);
-  m.say(`\n動いています（PID ${running()?.pid}、版 ${a.id}）\n  この PC で開く：${url}\n  部屋を作る合言葉：${password}\n  ほかの端末：この PC で部屋を作って出てきた「招待」の URL を開く\n  手順：docs/spec/GAME_LAN_TRIAL.md\n終わったら必ず：node web/apps/game-server/deploy/lan.mjs stop`);
+  const kept = (await statusOf(url))?.records;
+  m.say(`\n動いています（PID ${running()?.pid}、版 ${a.id}）\n  この PC で開く：${url}\n  部屋を作る合言葉：${password}\n  ほかの端末：この PC で部屋を作って出てきた「招待」の URL を開く\n  手順：docs/spec/GAME_LAN_TRIAL.md\n  対局の記録：${kept ? games : "この版は残しません（作り直した版から）"}\n終わったら必ず：node web/apps/game-server/deploy/lan.mjs stop`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
-  (process.platform === "win32" ? lan(process.argv[2] ?? "", windows) : Promise.reject(new Error("Windows の PC 用の台本です"))).catch((e) => {
+  (process.platform === "win32" ? lan(process.argv[2] ?? "", windows, process.argv.includes("--force")) : Promise.reject(new Error("Windows の PC 用の台本です"))).catch((e) => {
     console.error(e instanceof Error ? e.message : e);
     process.exitCode = 1;
   });

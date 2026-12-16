@@ -34,7 +34,7 @@ test.beforeAll(async ({}, info) => {
 /** サーバーを 1 つ起動して、番号を返す */
 async function serve(env: Record<string, string> = {}): Promise<number> {
   // 待ちなし（サーバーの側の設定。この PC だけで待ち受けるときにだけ効く）
-  const child = spawn(process.execPath, [join(out, "main.js")], { env: { ...process.env, MJ_GS_HOST: "127.0.0.1", MJ_GS_PORT: "0", MJ_GS_HOST_PASSWORD: "", MJ_GS_ORIGIN: "", MJ_GS_PAGES: join(server, "..", "replay", "dist"), MJ_GS_TEST_NO_WAIT: "1", ...env }, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(process.execPath, [join(out, "main.js")], { env: { ...process.env, MJ_GS_HOST: "127.0.0.1", MJ_GS_PORT: "0", MJ_GS_HOST_PASSWORD: "", MJ_GS_ORIGIN: "", MJ_GS_PAGES: join(server, "..", "replay", "dist"), MJ_GS_LOGS: join(out, "games"), MJ_GS_TEST_NO_WAIT: "1", ...env }, stdio: ["ignore", "pipe", "pipe"] });
   children.push(child);
   return new Promise<number>((resolve, reject) => {
     let err = "";
@@ -83,6 +83,8 @@ async function host(browser: Browser, name: string, o: { people?: "2" | "3"; len
   await s.page.locator("#onName").fill(name);
   await s.page.locator("#onPeople").selectOption(o.people ?? "2");
   await s.page.locator("#onLength").selectOption(o.length ?? "single");
+  // 記録を残すことの知らせは、「部屋を作る」の上に
+  await expect(s.page.locator("#onCreateBox .recordNote")).toBeInViewport({ ratio: 1 });
   await s.page.locator("#onCreate").click();
   await expect(s.page.locator("#lobby")).toBeVisible();
   return { ...s, url: await s.page.locator("#lobbyUrl").inputValue() };
@@ -94,6 +96,8 @@ async function guest(browser: Browser, url: string, name: string): Promise<Scree
   await expect(s.page.locator("#online")).toBeVisible();
   await expect(s.page.locator("#onCreateBox")).toBeHidden();
   await s.page.locator("#onName").fill(name);
+  await expect(s.page.locator("#onJoinBox .recordNote")).toHaveText("対局はサーバーに記録され、不具合を調べるのに使い、30 日で消えます。");
+  await expect(s.page.locator("#onJoinBox .recordNote")).toBeInViewport({ ratio: 1 });
   await s.page.locator("#onJoin").click();
   await expect(s.page.locator("#lobby")).toBeVisible();
   return s;
@@ -187,6 +191,9 @@ test("2 people and RuleBot on the real game screen: make a room, open the invite
   expect(lines(a).at(-1)!.type).toBe("game_end");
   expect(mine(a).seat).not.toBe(mine(b).seat);
   checkFrames([a, b]);
+  // サーバーにも同じ牌譜が残る
+  const id = String((lines(a)[0] as { game_id: string }).game_id);
+  expect(readFileSync(join(out, "games", id, `${id}.mjlog.jsonl`), "utf8")).toBe(await a.page.evaluate(() => window.__game.fullLog()));
   // 終わった後だけ、全情報版を保存できる（サーバーから切れても、受け取ってあるので保存できる）
   for (const s of [a, b]) {
     const full = await s.page.evaluate(() => window.__game.fullLog());
@@ -294,7 +301,9 @@ test("a lost line comes back by itself with the same lines; after a reload the t
   await b.page.reload();
   await b.page.evaluate(() => window.__game.ready);
   await expect(b.page.locator("#title")).toBeVisible();
-  await b.page.locator("#titleResume").click();
+  // 招待の URL のままでも、入る窓は「さっきの対局に戻る」に重ならない
+  await expect(b.page.locator("#online")).toBeHidden();
+  await b.page.locator("#titleResume").click({ timeout: 5_000 });
   await started(b);
   await Promise.all([go, playOn(b)]);
   const tell = parse(a).flatMap((m) => (m.type === "seats" ? [(m.seats as { seat: number; standin: boolean }[]).find((x) => x.seat === mine(b).seat)!.standin] : []));

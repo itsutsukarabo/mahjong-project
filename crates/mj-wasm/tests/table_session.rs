@@ -269,3 +269,41 @@ fn bad_human_seats_are_refused() {
         assert!(Session::with_humans(cfg(1, Length::Single, None), seats).is_err());
     }
 }
+
+/// サーバーが残す、今の時点までの全情報版（GAME_UI §10.2.20）：どこで止めても、終わった対局の牌譜の始めの行と同じで、再生の画面で読め、`standins` も入る
+#[test]
+fn the_log_so_far_is_the_beginning_of_the_finished_log() {
+    let mut s = Session::with_humans(cfg(3, Length::Hanchan, None), &[0, 1]).unwrap();
+    let mut x = 5;
+    let mut cuts = vec![s.log_so_far(None).unwrap()];
+    while !s.is_over() {
+        assert!(s.finished_log().is_err());
+        step(&mut s, Some(&mut x));
+        cuts.push(s.log_so_far(None).unwrap());
+    }
+    let full = s.finished_log().unwrap();
+    assert_eq!(cuts.last().unwrap(), &full);
+    for c in &cuts {
+        assert!(full.starts_with(c.as_str()));
+    }
+    for c in cuts.iter().step_by(7) {
+        // 再生の画面の部品で、途中の局の最後の行まで読める（検査の mj_log::replay は、局の終わりのない牌譜を断る）
+        let r = mj_log::view::Replay::from_jsonl(c).unwrap();
+        for k in r.meta().kyokus {
+            assert_eq!(
+                r.kyoku_states(k.kyoku_idx).unwrap().len(),
+                k.events as usize
+            );
+        }
+    }
+    let rows = r#"[{"seat":0,"from_decision":1,"after":[0,3],"until":null,"by":"RuleBot","reason":"disconnected"}]"#;
+    assert!(
+        s.log_so_far(Some(rows))
+            .unwrap()
+            .lines()
+            .next()
+            .unwrap()
+            .contains("standins")
+    );
+    assert!(s.log_so_far(Some("[]")).is_err());
+}

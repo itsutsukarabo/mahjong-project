@@ -10,7 +10,7 @@ const read = (p: string) => readFileSync(new URL(p, here), "utf8");
 describe("config", () => {
   it("reads .env lines (comments, quotes) and lets environment variables win", () => {
     expect(parseEnvFile("# c\nMJ_GS_PORT=9000\n\nMJ_GS_HOST_PASSWORD=\"abc\"\r\n")).toEqual({ MJ_GS_PORT: "9000", MJ_GS_HOST_PASSWORD: "abc" });
-    expect(loadConfig({ MJ_GS_PORT: "9001" }, null)).toEqual({ host: "127.0.0.1", port: 9001, hostPassword: "", roomIdleMs: 30 * 60_000, origin: null, pages: null, models: null, selfOnly: false });
+    expect(loadConfig({ MJ_GS_PORT: "9001" }, null)).toEqual({ host: "127.0.0.1", port: 9001, hostPassword: "", roomIdleMs: 30 * 60_000, origin: null, pages: null, models: null, logs: null, selfOnly: false });
   });
   it("never listens on every address, on Tailscale or on a public address, whatever the password", () => {
     for (const h of ["0.0.0.0", "::", "100.92.1.8", "172.15.0.1", "172.32.0.1", "8.8.8.8", "192.168.0.5.example.com", "169.254.1.1"]) expect(() => loadConfig({ MJ_GS_HOST: h, MJ_GS_HOST_PASSWORD: "x".repeat(16) }, null), h).toThrow(/this PC only/);

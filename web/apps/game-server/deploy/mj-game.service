@@ -11,6 +11,11 @@ WorkingDirectory=/opt/mj-game/current
 # 秘密（合言葉）と URL。root だけが読める形で置く（chmod 600）。中身の例は .env.example
 EnvironmentFile=/etc/mj-game/env
 Environment=MJ_GS_PAGES=/opt/mj-game/current/pages
+# 対局の記録（GAME_UI §10.2.20）。書けるのはこの /var/lib/mj-game だけで、読めるのは mj-game と root だけ
+Environment=MJ_GS_LOGS=/var/lib/mj-game/games
+StateDirectory=mj-game
+StateDirectoryMode=0700
+UMask=0077
 ExecStart=/usr/local/bin/node /opt/mj-game/current/main.js
 Restart=on-failure
 RestartSec=2
@@ -19,7 +24,7 @@ TimeoutStopSec=10
 # 1 GB の貸しサーバーで、暴れても OS と Caddy を道連れにしない
 MemoryMax=600M
 
-# できることを絞る：書ける所なし・ほかのプロセスや利用者の所は見えない
+# できることを絞る：書ける所は上の StateDirectory だけ・ほかのプロセスや利用者の所は見えない
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes

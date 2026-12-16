@@ -200,6 +200,7 @@ export class Hub {
   private bySeat = new Map<Room, Set<Connection>>();
   /** 部屋が消えれば一緒に消える */
   private matches = new WeakMap<Room, Match>();
+  private running = new Set<Match>();
   readonly rooms: Rooms;
   readonly opts: HubOptions;
   constructor(rooms: Rooms, opts: HubOptions) {
@@ -281,11 +282,18 @@ export class Hub {
     this.matches.set(room, match);
     for (const x of this.bySeat.get(room) ?? []) x.send({ type: "started", seat: x.seat, ...form(room) });
     this.broadcastSeats(room);
+    this.running.add(match);
     void match.run().then(() => {
+      this.running.delete(match);
       this.rooms.touch(room);
       if (!match.over && !this.bySeat.get(room)?.size) this.rooms.remove(room);
     });
     return null;
+  }
+
+  /** サーバーを止める：打っている対局を止めて、そこまでを残す */
+  stop(): void {
+    for (const m of this.running) m.halt("server_stopped");
   }
 
   /** 席を並べ替える（席の鍵・名前は席の中身と一緒に動く。受け口の席の番号と主の席も直す） */

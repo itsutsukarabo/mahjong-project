@@ -15,7 +15,7 @@ const top = mkdtempSync(join(tmpdir(), "mj-gs-"));
 const dir = join(top, "pages");
 let s: RunningServer;
 const boot = (o: { origin?: string | null; maxSockets?: number; selfOnly?: boolean } = {}) =>
-  startServer({ host: "127.0.0.1", port: 0, hostPassword: "", roomIdleMs: 60_000, origin: o.origin === undefined ? SITE : o.origin, pages: dir, models: null, selfOnly: o.selfOnly ?? false }, { release: "r1", maxSockets: o.maxSockets, hub: { match: { pacing: NO_PACING, engineGit: "test", log: () => {} } } });
+  startServer({ host: "127.0.0.1", port: 0, hostPassword: "", roomIdleMs: 60_000, origin: o.origin === undefined ? SITE : o.origin, pages: dir, models: null, logs: null, selfOnly: o.selfOnly ?? false }, { release: "r1", maxSockets: o.maxSockets, hub: { match: { pacing: NO_PACING, engineGit: "test", log: () => {} } } });
 
 beforeAll(async () => {
   mkdirSync(join(dir, "assets"), { recursive: true });
@@ -76,11 +76,11 @@ describe("pages", () => {
     expect((await get("/game.html", { method: "POST" })).status).toBe(405);
   });
   it("shows the number of games only inside the server, not through Caddy", async () => {
-    expect(JSON.parse((await get("/status")).body)).toEqual({ release: "r1", playing: 0, sockets: 0, rss_mb: expect.any(Number), ai_waits: null });
+    expect(JSON.parse((await get("/status")).body)).toEqual({ release: "r1", playing: 0, sockets: 0, rss_mb: expect.any(Number), ai_waits: null, records: null });
     expect((await get("/status", { headers: { "x-forwarded-for": "203.0.113.5" } })).status).toBe(404);
   });
   it("refuses a folder without the screen", async () => {
-    await expect(startServer({ host: "127.0.0.1", port: 0, hostPassword: "", roomIdleMs: 1, origin: null, pages: join(dir, "assets"), models: null, selfOnly: false }, { release: "r", hub: { match: { pacing: NO_PACING, engineGit: "t", log: () => {} } } })).rejects.toThrow(/game.html/);
+    await expect(startServer({ host: "127.0.0.1", port: 0, hostPassword: "", roomIdleMs: 1, origin: null, pages: join(dir, "assets"), models: null, logs: null, selfOnly: false }, { release: "r", hub: { match: { pacing: NO_PACING, engineGit: "t", log: () => {} } } })).rejects.toThrow(/game.html/);
   });
 });
 

@@ -902,7 +902,7 @@ impl Session {
         if !self.game.is_over() {
             return Err("the full log is given only after the game ends".into());
         }
-        Ok(mj_log::to_jsonl(&self.full_events()))
+        self.log_so_far(None)
     }
 
     /// 全情報版の牌譜で、人の席を代わりの打ち手が打った所があるもの（落ちたときの記録の作り直し・オンライン対戦。GAME_PROTOCOL §5.5・§5.6）。
@@ -912,6 +912,15 @@ impl Session {
         if !self.game.is_over() {
             return Err("the full log is given only after the game ends".into());
         }
+        self.log_so_far(Some(standins))
+    }
+
+    /// 今の時点までの全情報版の牌譜。**牌山・他家の手牌・塩が入るので、対局の途中でだれにも渡さない**：途中で止まった対局を
+    /// サーバーが自分のファイルに残すためだけのもの（GAME_UI §10.2.20）。終わっていなければ、最後の局が途中で切れ、`game_end` がない
+    pub fn log_so_far(&self, standins: Option<&str>) -> Result<String, String> {
+        let Some(standins) = standins else {
+            return Ok(mj_log::to_jsonl(&self.full_events()));
+        };
         let rows: Vec<Standin> =
             serde_json::from_str(standins).map_err(|e| format!("standins: {e}"))?;
         check_standins(&rows, self.game.rules().table.num_players)?;

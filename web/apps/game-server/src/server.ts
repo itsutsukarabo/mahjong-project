@@ -8,12 +8,15 @@ import { Hub, type HubOptions } from "./hub.ts";
 import { MESSAGE_MAX_BYTES } from "./messages.ts";
 import { originOk } from "./origin.ts";
 import { listPages, servePages } from "./pages.ts";
+import { Records } from "./records.ts";
 import { Rooms } from "./rooms.ts";
 
 /** 生きているか：答えのない受け口（線が切れたまま）は切る。席は代わりの打ち手になる */
 const PING_MS = 15_000;
 /** 同時の受け口の数の上限（友人の数卓には十分。部屋の上限は 50） */
 const MAX_SOCKETS = 200;
+/** 古い記録を片付ける間隔 */
+const SWEEP_MS = 3_600_000;
 /** 画面は止まった理由としてこの文を受ける（online.ts の onlineNote） */
 export const STOPPING = "the server is stopping";
 
@@ -31,7 +34,9 @@ export interface ServerOptions {
 
 export async function startServer(cfg: ServerConfig, o: ServerOptions): Promise<RunningServer> {
   const rooms = new Rooms(Date.now, { maxRooms: 50, idleMs: cfg.roomIdleMs });
-  const hub = new Hub(rooms, { ...o.hub, hostPassword: cfg.hostPassword, screen: o.release });
+  const log = o.hub.match.log ?? (() => {});
+  const records = cfg.logs !== null ? new Records(cfg.logs, { release: o.release, pages: cfg.pages, log }) : null;
+  const hub = new Hub(rooms, { ...o.hub, match: { ...o.hub.match, record: records ? (g) => records.save(g) : undefined }, hostPassword: cfg.hostPassword, screen: o.release });
   const pages = cfg.pages ? listPages(cfg.pages) : null;
   /** 同じ機械からのつなぎか（自分の住所へは、出どころの住所も同じになる） */
   const same = (x: Socket) => x.remoteAddress === x.localAddress;
@@ -45,7 +50,7 @@ export async function startServer(cfg: ServerConfig, o: ServerOptions): Promise<
     };
     if (req.url === "/health") return text(200, "ok\n");
     // 対局の数はサーバーの中の台本だけが見る
-    if (req.url === "/status" && !fromOutside(req)) return text(200, JSON.stringify({ release: o.release, playing: rooms.playing, sockets: wss.clients.size, rss_mb: Math.round(process.memoryUsage.rss() / 1048576), ai_waits: o.hub.match.models?.waits.summary() ?? null }), "application/json; charset=utf-8");
+    if (req.url === "/status" && !fromOutside(req)) return text(200, JSON.stringify({ release: o.release, playing: rooms.playing, sockets: wss.clients.size, rss_mb: Math.round(process.memoryUsage.rss() / 1048576), ai_waits: o.hub.match.models?.waits.summary() ?? null, records: records?.summary() ?? null }), "application/json; charset=utf-8");
     if (pages) return servePages(pages, req, res);
     res.writeHead(404);
     res.end();
@@ -89,11 +94,15 @@ export async function startServer(cfg: ServerConfig, o: ServerOptions): Promise<
     http.once("error", reject);
     http.listen(cfg.port, cfg.host, () => resolve());
   });
+  const sweep = setInterval(() => records?.sweep(), SWEEP_MS);
   const a = http.address();
   return {
     port: typeof a === "object" && a ? a.port : cfg.port,
     async stop() {
       stopping = true;
+      clearInterval(sweep);
+      // 受け口を閉じる前に：打っている対局を、そこまでで残す
+      hub.stop();
       const closed = new Promise<void>((r) => http.close(() => r()));
       for (const ws of wss.clients) {
         ws.send(JSON.stringify({ type: "error", message: STOPPING, fatal: true }));
@@ -107,6 +116,7 @@ export async function startServer(cfg: ServerConfig, o: ServerOptions): Promise<
       http.closeIdleConnections();
       await closed;
       clearTimeout(kill);
+      await records?.idle();
     },
   };
 }

@@ -41,6 +41,8 @@ export interface HumanReply {
 /** 考えた時間の記録の 1 行（GAME_UI §9.18、`<game_id>.timing.jsonl`）。時間は ms、持ち時間は秒（0.1 単位） */
 export type TimingLine =
   | { type: "timing_start"; format: "mj-timing/1"; game_id: string; started_at: string; human_seat: number; time: TimeSetting }
+  /** オンラインの対局（人の席が複数）。サーバーの中にだけ残す（GAME_UI §10.2.20） */
+  | { type: "timing_start"; format: "mj-timing/2"; game_id: string; started_at: string; human_seats: number[]; time: TimeSetting }
   | {
       type: "decision";
       decision: number;

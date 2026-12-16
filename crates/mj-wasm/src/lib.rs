@@ -338,6 +338,14 @@ impl TableSession {
             .finished_log_with_standins(standins)
             .map_err(|e| JsError::new(&e))
     }
+
+    /// 今の時点までの全情報版の牌譜。途中で止まった対局をサーバーが自分のファイルに残すためだけのもので、だれにも送らない（GAME_UI §10.2.20）。
+    /// 1 人の対局の `GameSession` にはない
+    pub fn server_log(&self, standins: Option<String>) -> Result<String, JsError> {
+        self.inner
+            .log_so_far(standins.as_deref())
+            .map_err(|e| JsError::new(&e))
+    }
 }
 
 fn clock_json(c: game::ClockView) -> String {
