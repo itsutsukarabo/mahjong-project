@@ -1,10 +1,10 @@
 // オンライン対戦の、画面の側の受け口（GAME_PROTOCOL §5.6）。1 人の対局の GameClient（Worker）に当たるもので、サーバー（web/apps/game-server）と
 // WebSocket で話す。席の鍵はここが覚えて付けるので、画面は席の番号も鍵も送らない。待ちの範囲を送る口はない（サーバーが決める）
-import type { GameLength, GameMessage, TimeSetting } from "./game-protocol";
+import type { GameLength, GameMessage, GameRules, TimeSetting } from "./game-protocol";
 import type { ReplyMeta } from "./game";
 
 /** やり取りの版（GAME_PROTOCOL の版）。サーバーと違えば始めない */
-export const ONLINE_PROTOCOL = 15;
+export const ONLINE_PROTOCOL = 16;
 
 export type OnlineSeat = { kind: "human" } | { kind: "ai"; model?: string | null };
 /** 席の一覧（ほかの人に見せてよいものだけ） */
@@ -17,16 +17,24 @@ export interface PublicSeat {
   standin: boolean;
 }
 
+/** 部屋の対局の形（主が作るときに決める。待つ部屋にいる人・始まった人・戻った人に知らせる） */
+export interface RoomForm {
+  rules: GameRules;
+  length: GameLength;
+  /** 持ち時間（いつもある） */
+  time: TimeSetting;
+}
+
 /** サーバー → 画面 */
 export type OnlineMessage =
   | { type: "hello"; protocol: number; screen: string }
-  | { type: "created"; room: string; seat: number; seat_key: string }
-  | { type: "joined"; room: string; seat: number; seat_key: string }
+  | ({ type: "created"; room: string; seat: number; seat_key: string } & RoomForm)
+  | ({ type: "joined"; room: string; seat: number; seat_key: string } & RoomForm)
   /** 席の鍵で戻った。続けて、それまでの行の update（from は 0）が来る。over なら対局は終わっていて、牌譜（log）だけ取れる */
-  | { type: "resumed"; room: string; seat: number; length: GameLength; time: TimeSetting; over: boolean }
+  | ({ type: "resumed"; room: string; seat: number; over: boolean } & RoomForm)
   | { type: "seats"; seats: PublicSeat[] }
-  /** 対局が始まった。席はサーバーのくじで決まる（待つ部屋の席から変わる）。time は持ち時間（いつもある）。待ちの範囲・種・塩は入れない */
-  | { type: "started"; seat: number; length: GameLength; time: TimeSetting }
+  /** 対局が始まった。席はサーバーのくじで決まる（待つ部屋の席から変わる）。待ちの範囲・種・塩は入れない */
+  | ({ type: "started"; seat: number } & RoomForm)
   | { type: "rejected"; message: string; action?: string }
   | Extract<GameMessage, { type: "update" | "clock" | "log" | "error" }>;
 
@@ -118,7 +126,7 @@ export class OnlineClient {
     if (this.key !== null) this.send({ ...m, seat_key: this.key });
   }
 
-  create(o: { length: GameLength; seats: OnlineSeat[]; name: string; password?: string; time: TimeSetting }): void {
+  create(o: { seats: OnlineSeat[]; name: string; password?: string } & RoomForm): void {
     this.send({ type: "create", ...o });
   }
   join(room: string, name: string): void {

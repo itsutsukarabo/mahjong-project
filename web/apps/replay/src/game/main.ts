@@ -11,7 +11,7 @@
 import { AudioSettings, type ChannelSettings, Sound } from "@mj/audio";
 import buildInfo from "@mj/engine/build-info";
 import { GameClient, newGameConfig, randomHex } from "@mj/engine/game";
-import { OnlineClient, type PublicSeat, type Ticket } from "@mj/engine/online";
+import { OnlineClient, type PublicSeat, type RoomForm, type Ticket } from "@mj/engine/online";
 import { DEFAULT_PACING, type Pacing } from "@mj/engine/pacing";
 import type { CrashRecord, CrashReply, ErrorCause, GameConfig, GameLength, GameMessage, GameRules, GameUpdate, ModelCheck, OpponentSpec, TimeSetting } from "@mj/engine/game-protocol";
 import type { GameEnd, ReplayMeta, TableView } from "@mj/log-types";
@@ -1090,6 +1090,9 @@ function wireOnline(c: OnlineClient): void {
         $("online").hidden = true;
         $("lobby").hidden = false;
         $("lobbyRoom").textContent = m.room;
+        $("lobbyForm").textContent = `${formText(m)}・持ち時間 ${timeText(m.time)}`;
+        // フィーバーの牌の絵は、待っている間に読んでおく
+        void tiles(m.rules === "fever-sanma");
         $<HTMLInputElement>("lobbyUrl").value = inviteUrl(location, m.room);
         $("lobbyStart").hidden = m.type !== "created";
         $("lobbyNote").textContent = m.type === "created" ? "URL を友人に送ってください。全員がそろったら始められます。" : "主が始めるのを待っています。";
@@ -1101,7 +1104,7 @@ function wireOnline(c: OnlineClient): void {
         break;
       case "started":
         ticket.set(c.ticket);
-        beginOnline(m.seat, m.length, m.time);
+        beginOnline(m.seat, m);
         break;
       case "resumed":
         if (m.over) {
@@ -1110,7 +1113,7 @@ function wireOnline(c: OnlineClient): void {
           c.log();
           break;
         }
-        beginOnline(m.seat, m.length, m.time);
+        beginOnline(m.seat, m);
         jump = true;
         break;
       case "update":
@@ -1240,15 +1243,18 @@ function showSeats(seats: PublicSeat[]): void {
 }
 
 /** 対局が始まった：1 人の対局と同じ画面に入る。種・塩は持たない（サーバーだけ）。相手も待ちも画面は決めない */
-function beginOnline(seat: number, length: GameLength, time: TimeSetting): void {
+function beginOnline(seat: number, { rules, length, time }: RoomForm): void {
   for (const id of WINDOWS) $(id).hidden = true;
   $("title").hidden = true;
-  config = { seed: "", salt: "", engine_git: "", game_id: "", human_seat: seat, players: [], length, time };
+  config = { seed: "", salt: "", engine_git: "", game_id: "", human_seat: seat, players: [], rules, length, time };
   hideSeed = parseInt(randomHex(4), 16);
   reset();
   opponentsNow = null;
   onlineLog = null;
   showForm(config);
+  // 待つ部屋を通らずに戻った人は、ここで初めて絵を読む。局の行は待ってくれないので、読めたら今の時点を描き直す
+  const c = config;
+  if (tilesFor?.fever !== (rules === "fever-sanma")) void tiles(rules === "fever-sanma").then(() => config === c && draw(false));
 }
 
 /** タイトル（§9.21、下図 1）：最初は「対局を始める」に枠 */
@@ -1270,7 +1276,7 @@ function showSetup(): void {
 
 /** 対局の形の短い字（卓の左の列・始めるときの 1 行） */
 const RULES_JA: Record<GameRules, string> = { "tenhou-sanma": "天鳳三麻", "fever-sanma": "フィーバー三麻" };
-const formText = (c: GameConfig): string => `${RULES_JA[c.rules ?? "tenhou-sanma"]}・${c.length === "hanchan" ? "半荘" : "1 局戦"}`;
+const formText = (c: Pick<GameConfig, "rules" | "length">): string => `${RULES_JA[c.rules ?? "tenhou-sanma"]}・${c.length === "hanchan" ? "半荘" : "1 局戦"}`;
 
 /** 卓の左の列：対局の形の字 */
 function showForm(c: GameConfig): void {
@@ -1695,12 +1701,22 @@ function setup(): void {
     showTitle();
   };
   $("onJoin").onclick = () => void goOnline((c, name) => c.join($<HTMLInputElement>("onRoom").value, name));
+  const onRules = $<HTMLSelectElement>("onRules");
+  // フィーバー三麻は 1 局戦だけ（半荘はサーバーも断る）。選んであった形は覚えたままにする
+  const onRulesChanged = () => {
+    const e = $<HTMLSelectElement>("onLength");
+    e.disabled = onRules.value === "fever-sanma";
+    e.title = e.disabled ? "フィーバー三麻は 1 局戦だけです" : "";
+  };
+  onRules.onchange = onRulesChanged;
+  onRulesChanged();
   $("onCreate").onclick = () => {
     const time = chosenTime();
     if (time === "invalid") return void ($("onNote").textContent = "持ち時間の値が正しくありません。設定で直してください");
     const ai = $<HTMLSelectElement>("onPeople").value === "2";
-    const length: GameLength = $<HTMLSelectElement>("onLength").value === "hanchan" ? "hanchan" : "single";
-    void goOnline((c, name) => c.create({ length, name, seats: [{ kind: "human" }, { kind: "human" }, { kind: ai ? "ai" : "human" }], password: $<HTMLInputElement>("onPass").value || undefined, time }));
+    const rules: GameRules = onRules.value === "fever-sanma" ? "fever-sanma" : "tenhou-sanma";
+    const length: GameLength = rules === "tenhou-sanma" && $<HTMLSelectElement>("onLength").value === "hanchan" ? "hanchan" : "single";
+    void goOnline((c, name) => c.create({ rules, length, name, seats: [{ kind: "human" }, { kind: "human" }, { kind: ai ? "ai" : "human" }], password: $<HTMLInputElement>("onPass").value || undefined, time }));
   };
   for (const [id, go] of [["onRoom", "onJoin"], ["onPass", "onCreate"]] as const) $(id).onkeydown = (e) => e.key === "Enter" && !e.isComposing && $(go).click();
   $("lobbyStart").onclick = () => online?.start();

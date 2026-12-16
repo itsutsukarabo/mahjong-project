@@ -1,6 +1,7 @@
 // 部屋・席・招待（GAME_UI §10.2.3）。部屋を作る人（主）が席の形（人か AI か）を決め、招待の符号を友人に送る。
 // 入る人は名前だけで座り、席の鍵を受け取る（アカウントは作らない）。どの席の人かは、いつも席の鍵だけで決める（画面が言う席の番号は信じない）。
 // 時計は外から渡す（偽の時計で試す）。局を進めるのはここではない（O1 の 1 段目で、人の席が複数ある GameSession をつなぐ）
+import type { GameRules } from "@mj/engine/game-protocol";
 import { keyHash, keyMatches, newInviteCode, newSeatKey, normalizeInvite } from "./secrets.ts";
 
 export type Length = "single" | "hanchan";
@@ -12,8 +13,7 @@ export interface TimeSetting {
   reserve: number;
 }
 export interface RoomOptions {
-  /** O1 は天鳳三麻だけ（(A) の後にフィーバー：O4） */
-  rules: "tenhou-sanma";
+  rules: GameRules;
   length: Length;
   time: TimeSetting;
   /** 席の形（絶対席番号の順、3 つ）。人の席は 1 つ以上 */
@@ -36,7 +36,7 @@ export type Seat = HumanSeat | AiSeat;
 
 export interface Room {
   code: string;
-  rules: RoomOptions["rules"];
+  rules: GameRules;
   length: Length;
   time: TimeSetting;
   seats: Seat[];

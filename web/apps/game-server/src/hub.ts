@@ -7,6 +7,7 @@
 //   局の行は match.ts が、guard.ts の確かめを通ったものだけを、その席の受け口にだけ渡す
 import { createHash, randomInt, timingSafeEqual } from "node:crypto";
 import { ONLINE_PROTOCOL, type OnlineMessage } from "@mj/engine/online";
+import { noSuchForm } from "./engine.ts";
 import { Match, type MatchOptions } from "./match.ts";
 import { Budget, type ClientMessage, parseClient } from "./messages.ts";
 import type { Room, Rooms } from "./rooms.ts";
@@ -29,6 +30,8 @@ export interface HubOptions {
 }
 
 const times = (m: { decision: number; screen_ms?: number; mode_ms?: number; by?: "human" | "auto" }) => ({ decision: m.decision, screen_ms: m.screen_ms, mode_ms: m.mode_ms, by: m.by });
+/** 部屋の対局の形（席の人に知らせるもの） */
+const form = (r: Room) => ({ rules: r.rules, length: r.length, time: r.time });
 const sha = (s: string) => createHash("sha256").update(s, "utf8").digest();
 
 /** 席のくじ（Fisher–Yates、node:crypto の乱数） */
@@ -90,10 +93,12 @@ export class Connection {
         if (pw && !(typeof m.password === "string" && timingSafeEqual(sha(m.password), sha(pw)))) return this.reject("wrong password");
         // 学習したモデルはまだサーバーで動かせない。黙って RuleBot にせず、断る
         if (m.seats.some((s) => s.kind === "ai" && s.model != null)) return this.reject("models are not ready on the server yet");
-        const r = rooms.create({ rules: "tenhou-sanma", length: m.length, seats: m.seats, name: m.name, time: m.time });
+        const no = noSuchForm(m.rules, m.length);
+        if (no) return this.reject(no);
+        const r = rooms.create({ rules: m.rules, length: m.length, seats: m.seats, name: m.name, time: m.time });
         if (!r.ok) return this.reject(r.reason);
         this.bind(r.value.room, r.value.seat, r.value.seatKey);
-        this.send({ type: "created", room: r.value.room.code, seat: r.value.seat, seat_key: r.value.seatKey });
+        this.send({ type: "created", room: r.value.room.code, seat: r.value.seat, seat_key: r.value.seatKey, ...form(r.value.room) });
         this.hub.broadcastSeats(r.value.room);
         return;
       }
@@ -102,7 +107,7 @@ export class Connection {
         const r = rooms.join(m.room, m.name);
         if (!r.ok) return this.reject(r.reason);
         this.bind(r.value.room, r.value.seat, r.value.seatKey);
-        this.send({ type: "joined", room: r.value.room.code, seat: r.value.seat, seat_key: r.value.seatKey });
+        this.send({ type: "joined", room: r.value.room.code, seat: r.value.seat, seat_key: r.value.seatKey, ...form(r.value.room) });
         this.hub.broadcastSeats(r.value.room);
         return;
       }
@@ -115,7 +120,7 @@ export class Connection {
         if (!r || !match || (r.room.state === "over" && !match.over)) return this.reject("no_seat");
         this.hub.replace(r.room, r.seat);
         this.bind(r.room, r.seat, m.seat_key);
-        this.send({ type: "resumed", room: r.room.code, seat: r.seat, length: r.room.length, time: r.room.time, over: match.over });
+        this.send({ type: "resumed", room: r.room.code, seat: r.seat, ...form(r.room), over: match.over });
         if (!match.over) match.resume(r.seat);
         this.hub.broadcastSeats(r.room);
         return;
@@ -269,7 +274,7 @@ export class Hub {
     }
     room.state = "playing";
     this.matches.set(room, match);
-    for (const x of this.bySeat.get(room) ?? []) x.send({ type: "started", seat: x.seat, length: room.length, time: room.time });
+    for (const x of this.bySeat.get(room) ?? []) x.send({ type: "started", seat: x.seat, ...form(room) });
     this.broadcastSeats(room);
     void match.run().then(() => {
       this.rooms.touch(room);

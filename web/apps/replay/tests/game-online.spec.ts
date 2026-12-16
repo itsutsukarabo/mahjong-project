@@ -2,14 +2,18 @@
 // 見るのは、つながって最後まで打てること、各画面が受けた WebSocket の中身そのものに、ほかの人の牌・鍵・種・待ちの範囲がないこと、切れた席。
 // サーバーは空いている番号で待ち受ける（ほかのセッションの番号を使わない）。番号は起動の行から読む
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { rmSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { initSync, TableSession } from "@mj/engine/wasm";
 import { type Browser, type BrowserContext, expect, type Page, test } from "@playwright/test";
+import { checkMarks, type Drawn, watchFever } from "./fever-watch";
 
 const server = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "game-server");
-let child: ChildProcess;
 let port = 0;
+/** 起動したサーバー（終わりに、この子だけを止める） */
+const children: ChildProcess[] = [];
 /** このテストの組が作って消す、まとめたサーバー（並べて回しても、ほかの組・手元の dist とぶつからない） */
 const out = join(server, "dist-pw", String(process.pid));
 
@@ -22,9 +26,15 @@ test.beforeEach(({}, info) => {
 test.beforeAll(async ({}, info) => {
   if (info.project.name !== "pc") return;
   execFileSync(process.execPath, [join(server, "node_modules", "vite", "bin", "vite.js"), "build", "--logLevel", "error", "--outDir", out], { cwd: server, stdio: "pipe" });
+  port = await serve();
+});
+
+/** サーバーを 1 つ起動して、番号を返す */
+async function serve(env: Record<string, string> = {}): Promise<number> {
   // 待ちなし（サーバーの側の設定。この PC だけで待ち受けるときにだけ効く）
-  child = spawn(process.execPath, [join(out, "main.js")], { env: { ...process.env, MJ_GS_HOST: "127.0.0.1", MJ_GS_PORT: "0", MJ_GS_HOST_PASSWORD: "", MJ_GS_ORIGIN: "", MJ_GS_PAGES: join(server, "..", "replay", "dist"), MJ_GS_TEST_NO_WAIT: "1" }, stdio: ["ignore", "pipe", "pipe"] });
-  port = await new Promise<number>((resolve, reject) => {
+  const child = spawn(process.execPath, [join(out, "main.js")], { env: { ...process.env, MJ_GS_HOST: "127.0.0.1", MJ_GS_PORT: "0", MJ_GS_HOST_PASSWORD: "", MJ_GS_ORIGIN: "", MJ_GS_PAGES: join(server, "..", "replay", "dist"), MJ_GS_TEST_NO_WAIT: "1", ...env }, stdio: ["ignore", "pipe", "pipe"] });
+  children.push(child);
+  return new Promise<number>((resolve, reject) => {
     let err = "";
     child.stderr!.on("data", (d) => (err += String(d)));
     child.stdout!.on("data", (d) => {
@@ -33,13 +43,14 @@ test.beforeAll(async ({}, info) => {
     });
     child.on("exit", (c) => reject(new Error(`the server stopped (${c}): ${err}`)));
   });
-});
+}
 
 // 自分が起動した子だけを止める
 test.afterAll(async () => {
-  if (!child) return;
-  const closed = new Promise((r) => child.once("close", r));
-  if (child.exitCode === null && child.kill()) await closed;
+  for (const child of children) {
+    const closed = new Promise((r) => child.once("close", r));
+    if (child.exitCode === null && child.kill()) await closed;
+  }
   rmSync(out, { recursive: true, force: true });
 });
 
@@ -50,13 +61,14 @@ interface Screen {
   errors: string[];
 }
 
-async function openPage(browser: Browser, url: string): Promise<Screen> {
+async function openPage(browser: Browser, url: string, before: (p: Page) => Promise<void> = async () => {}): Promise<Screen> {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
   const page = await ctx.newPage();
   const frames: string[] = [];
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   page.on("websocket", (ws) => ws.on("framereceived", (f) => void frames.push(String(f.payload))));
+  await before(page);
   await page.goto(url);
   await page.evaluate(() => window.__game.ready);
   return { ctx, page, frames, errors };
@@ -323,6 +335,82 @@ test("three timeouts in a row: the person sees that RuleBot plays and takes the 
   expect([...a.errors, ...b.errors]).toEqual([]);
   await Promise.all([a, b].map((s) => s.ctx.close()));
   await go;
+});
+
+/** だれが打っても同じ局になる（全部の席が RuleBot の手）、フィーバーで 2 回以上和了する局の種と、席ごとの行動。抜きの牌も出る */
+function feverGame(): { seed: string; script: string[][] } {
+  initSync({ module: readFileSync(createRequire(import.meta.url).resolve("@mj/engine/wasm-file")) });
+  for (let n = 0; n < 1000; n++) {
+    const seed = `0x${n.toString(16)}`;
+    const s = new TableSession(JSON.stringify({ rules: "fever-sanma", seed, salt: "0".repeat(32), game_id: "find", players: ["a", "b", "c"], engine_git: "test", length: "single", time: null }), new Uint8Array([0, 1, 2]));
+    const script: string[][] = [[], [], []];
+    while (!s.is_over()) {
+      const acts = (JSON.parse(s.humans()) as [number, string[]][]).map(([x, c]): [number, string] => {
+        const a = s.rulebot(x);
+        return [x, c.includes(`${a}:tsumogiri`) && a.startsWith("kita") ? `${a}:tsumogiri` : a];
+      });
+      for (const [x, a] of acts) script[x]!.push(a);
+      s.act(JSON.stringify(acts));
+    }
+    const last = (JSON.parse(s.update(0, 0)) as { states: { seats: { fever?: unknown; kita: string[] }[]; horas_in_kyoku: unknown[] }[] }).states.at(-1)!;
+    s.free();
+    if (last.seats.some((x) => x.fever) && last.horas_in_kyoku.length >= 2 && last.seats.every((x) => x.kita.length > 0)) return { seed, script };
+  }
+  throw new Error("no such game");
+}
+
+test("fever for 2 people and RuleBot: the rules are chosen when the room is made and shown to both; the band, the marks and the summary on both screens", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const { seed, script } = feverGame();
+  const at = await serve({ MJ_GS_TEST_SEED: seed });
+  const drawn: (() => Promise<Drawn[]>)[] = [];
+  const before = async (p: Page) => void drawn.push(await watchFever(p));
+  const a = await openPage(browser, `/game.html?port=${at}&anim=0`, before);
+  await a.page.locator("#titleOnline").click();
+  await a.page.locator("#onName").fill("主");
+  // 半荘を選んであっても、フィーバーにすると 1 局戦だけ。天鳳三麻に戻せば、また選べる
+  await a.page.locator("#onLength").selectOption("hanchan");
+  await a.page.locator("#onRules").selectOption("fever-sanma");
+  await expect(a.page.locator("#onLength")).toBeDisabled();
+  await a.page.locator("#onRules").selectOption("tenhou-sanma");
+  await expect(a.page.locator("#onLength")).toBeEnabled();
+  await expect(a.page.locator("#onLength")).toHaveValue("hanchan");
+  await a.page.locator("#onRules").selectOption("fever-sanma");
+  await a.page.locator("#onCreate").click();
+  await expect(a.page.locator("#lobby")).toBeVisible();
+  const b = await openPage(browser, (await a.page.locator("#lobbyUrl").inputValue()).replace("#", "&anim=0#"), before);
+  await b.page.locator("#onName").fill("友");
+  await b.page.locator("#onJoin").click();
+  for (const s of [a, b]) await expect(s.page.locator("#lobbyForm")).toHaveText("フィーバー三麻・1 局戦・持ち時間 1 手 3.0 秒 ＋ 予備 20.0 秒");
+  await b.page.screenshot({ path: test.info().outputPath("lobby.png") });
+  await a.page.locator("#lobbyStart").click();
+  await Promise.all([a, b].map(started));
+  await Promise.all(
+    [a, b].map(async ({ page }) => {
+      const mineNow = script[await page.evaluate(() => window.__game.config()!.human_seat)]!;
+      for (const action of mineNow) {
+        await page.waitForFunction(() => window.__game.choices() !== null, null, { timeout: 30_000 });
+        await page.evaluate((x) => window.__game.act(x), action);
+      }
+      await page.waitForFunction(() => window.__game.over(), null, { timeout: 60_000 });
+    }),
+  );
+  checkFrames([a, b]);
+  const seats: (string | null)[][] = [];
+  for (const [i, s] of [a, b].entries()) {
+    const on = checkMarks(await drawn[i]!());
+    expect(on.length).toBeGreaterThan(3);
+    seats.push(on.at(-1)!.seats);
+    await expect(s.page.locator("#formTag")).toHaveText("フィーバー三麻・1 局戦");
+    await expect(s.page.locator("#autoNuki")).toHaveText("自動抜き");
+    await expect(s.page.locator("#table [data-part=nuki]")).toHaveCount(3);
+    await expect(s.page.locator("#fever-summary li[data-kind=hora]")).toHaveCount(lines(s).filter((e) => e.type === "hora").length);
+    await s.page.screenshot({ path: test.info().outputPath(`end-${i}.png`) });
+    expect(parse(s).filter((m) => m.type === "rejected")).toEqual([]);
+  }
+  // どちらの画面にも、同じ席に同じ印
+  expect(seats[1]).toEqual(seats[0]);
+  await Promise.all([a, b].map((s) => s.ctx.close()));
 });
 
 test("a wrong invite, a full room and a lost server are told in words; the entrance is not shown without a server", async ({ browser }) => {

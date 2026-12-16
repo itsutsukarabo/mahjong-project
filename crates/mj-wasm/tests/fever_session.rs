@@ -196,6 +196,21 @@ fn a_seat_gets_only_what_it_may_see_in_fever_games() {
                 g.keys().all(|k| f.contains_key(k)),
                 "a field only the seat view has: {got}"
             );
+            // 隠すはずの所は、必ず隠れている（そのまま届けば、下の比べでは「同じ」になってしまう）
+            match ty {
+                "game_start" => {
+                    assert_eq!(g["visibility"], format!("seat:{me}"));
+                    assert!(g["seed"].get("game_seed").is_none());
+                }
+                "kyoku_start" => {
+                    assert!(!g.contains_key("wall") && !g.contains_key("wall_salt"));
+                    for (x, h) in g["tehais"].as_array().unwrap().iter().enumerate() {
+                        assert!(x == me || h.as_array().unwrap().iter().all(|t| t == "?"));
+                    }
+                }
+                "tsumo" => assert_eq!(g["pai"] == "?", all["actor"] != me),
+                _ => {}
+            }
             for (k, v) in f {
                 if g.get(k) == Some(v) {
                     continue;
@@ -238,16 +253,9 @@ fn a_seat_gets_only_what_it_may_see_in_fever_games() {
                     _ => panic!("{at} is not the same in the seat view: {got}"),
                 }
             }
-            // 宣言の時にはエンジンの中で発動が決まっているが、立直の行からは分からない（成り立った reach_accepted で初めて出る）
+            // 立直の行に隠した欄があれば、上の比べで落ちる：フィーバーになる宣言かの印は公開の情報で、どの席にも同じに届く（オーナー 2026-12-16）
             if ty == "reach" {
-                let keys: Vec<&String> = f
-                    .keys()
-                    .filter(|k| {
-                        !["game_id", "kyoku_idx", "event_idx", "type", "actor"]
-                            .contains(&k.as_str())
-                    })
-                    .collect();
-                assert!(keys.is_empty(), "reach has {keys:?}");
+                assert_eq!(got, all);
                 *seen.entry("reach").or_default() += 1;
             }
         }

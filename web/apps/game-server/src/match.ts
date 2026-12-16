@@ -90,6 +90,7 @@ export class Match {
         game_id: id,
         players: room.seats.map((s) => (s.kind === "human" ? (s.name ?? "?") : "RuleBot")),
         engine_git: opts.engineGit,
+        rules: room.rules,
         length: room.length,
         time: room.time,
       },

@@ -18,7 +18,7 @@ const release = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as { 
 const noWait = process.env.MJ_GS_TEST_NO_WAIT === "1" && cfg.origin === null;
 const server = await startServer(cfg, {
   release,
-  hub: { budget: noWait ? () => new Budget(1e6, 1e6) : undefined, match: { pacing: noWait ? NO_PACING : undefined, engineGit: buildInfo.sources_commit ?? "unknown", log: (l) => console.error(l) } },
+  hub: { budget: noWait ? () => new Budget(1e6, 1e6) : undefined, match: { pacing: noWait ? NO_PACING : undefined, seed: noWait ? process.env.MJ_GS_TEST_SEED || undefined : undefined, engineGit: buildInfo.sources_commit ?? "unknown", log: (l) => console.error(l) } },
 });
 console.log(`game-server ${release}: http://${cfg.host}:${server.port}/health, ws://${cfg.host}:${server.port}/ws (pid ${process.pid})`);
 

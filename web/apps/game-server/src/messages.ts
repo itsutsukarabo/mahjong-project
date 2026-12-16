@@ -2,6 +2,7 @@
 // 大きさ・形・欄の名前と型を決まりどおりに見て、知らない種類・知らない欄は拒む。どの席の人かは席の鍵で決め（rooms.ts）、
 // 行動は「今その席に判断があるか」（match.ts）・「判断の番号が今のものか・選択肢にあるか」（@mj/engine の runTable とエンジン）を見る。
 // サーバーでは受けない種類：selfplay・rebuild・verify_model（GAME_UI §9.24。手元の Worker だけのもの）
+import type { GameRules } from "@mj/engine/game-protocol";
 import type { Length, SeatSpec, TimeSetting } from "./rooms.ts";
 
 /** 1 つの中身の大きさの上限（バイト） */
@@ -16,7 +17,7 @@ interface Times {
 
 export type ClientMessage =
   | { type: "hello"; protocol: number; screen: string }
-  | { type: "create"; length: Length; seats: SeatSpec[]; name: string; password?: string; time: TimeSetting }
+  | { type: "create"; rules: GameRules; length: Length; seats: SeatSpec[]; name: string; password?: string; time: TimeSetting }
   | { type: "join"; room: string; name: string }
   | { type: "resume"; room: string; seat_key: string }
   /** 主が始める（人の席が全部埋まってから） */
@@ -45,7 +46,7 @@ const int = (v: unknown) => typeof v === "number" && Number.isSafeInteger(v) && 
  */
 const FIELDS: Record<ClientMessage["type"], { need: string[]; may?: string[] }> = {
   hello: { need: ["protocol", "screen"] },
-  create: { need: ["length", "seats", "name", "time"], may: ["password"] },
+  create: { need: ["rules", "length", "seats", "name", "time"], may: ["password"] },
   join: { need: ["room", "name"] },
   resume: { need: ["room", "seat_key"] },
   start: { need: ["seat_key"] },
@@ -79,6 +80,7 @@ export function parseClient(raw: string | Buffer): Parsed {
       if (!str(v.screen, 64)) return bad("screen");
       break;
     case "create":
+      if (v.rules !== "tenhou-sanma" && v.rules !== "fever-sanma") return bad("rules");
       if (v.length !== "single" && v.length !== "hanchan") return bad("length");
       if (!Array.isArray(v.seats) || v.seats.length !== 3) return bad("seats");
       for (const s of v.seats) {

@@ -25,7 +25,7 @@ function setup(opts: { hostPassword?: string; maxRejects?: number; budget?: () =
 }
 function room(s = setup()) {
   const host = s.open();
-  host.say({ type: "create", length: "single", seats: SEATS, name: "主", time: TIME });
+  host.say({ type: "create", rules: "tenhou-sanma", length: "single", seats: SEATS, name: "主", time: TIME });
   const created = host.got.find((m) => m.type === "created") as Extract<ServerMessage, { type: "created" }>;
   const friend = s.open();
   friend.say({ type: "join", room: created.room, name: "友人" });
@@ -82,7 +82,7 @@ describe("hub", () => {
     const { host, friend, created, open } = room();
     host.say({ type: "join", room: created.room, name: "again" });
     expect(host.last()).toEqual({ type: "rejected", message: "already in a room" });
-    friend.say({ type: "create", length: "single", seats: SEATS, name: "b", time: TIME });
+    friend.say({ type: "create", rules: "tenhou-sanma", length: "single", seats: SEATS, name: "b", time: TIME });
     expect(friend.last()).toEqual({ type: "rejected", message: "already in a room" });
     const third = open();
     third.say({ type: "join", room: created.room, name: "三人目" });
@@ -107,11 +107,11 @@ describe("hub", () => {
   it("needs the host password to create a room when one is set (compared by sha256, same time)", () => {
     const s = setup({ hostPassword: "p".repeat(20) });
     const a = s.open();
-    a.say({ type: "create", length: "single", seats: SEATS, name: "主", time: TIME });
+    a.say({ type: "create", rules: "tenhou-sanma", length: "single", seats: SEATS, name: "主", time: TIME });
     expect(a.last()).toEqual({ type: "rejected", message: "wrong password" });
-    a.say({ type: "create", length: "single", seats: SEATS, name: "主", time: TIME, password: "p".repeat(19) });
+    a.say({ type: "create", rules: "tenhou-sanma", length: "single", seats: SEATS, name: "主", time: TIME, password: "p".repeat(19) });
     expect(a.last()).toEqual({ type: "rejected", message: "wrong password" });
-    a.say({ type: "create", length: "single", seats: SEATS, name: "主", time: TIME, password: "p".repeat(20) });
+    a.say({ type: "create", rules: "tenhou-sanma", length: "single", seats: SEATS, name: "主", time: TIME, password: "p".repeat(20) });
     expect(a.last()?.type).toBe("seats");
   });
   it("closes a connection that keeps sending refused messages, or sends too many", () => {

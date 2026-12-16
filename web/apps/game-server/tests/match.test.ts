@@ -2,89 +2,13 @@
 import type { GameMessage, GameUpdate } from "@mj/engine/game-protocol";
 import { DEFAULT_PACING, NO_PACING, type Pacing } from "@mj/engine/pacing";
 import type { TableEngine } from "@mj/engine/table-loop";
-import { ONLINE_PROTOCOL } from "@mj/engine/online";
-import { check_full_log } from "@mj/engine/wasm";
 import { describe, expect, it } from "vitest";
 import { tableSession } from "../src/engine.ts";
 import { checkUpdate, LeakError } from "../src/guard.ts";
 import { drawLots, Hub, type ServerMessage } from "../src/hub.ts";
-import type { MatchOptions } from "../src/match.ts";
-import { Budget } from "../src/messages.ts";
 import { Rooms, type SeatSpec } from "../src/rooms.ts";
 
-type Update = GameUpdate & { type: "update" };
-type Kind<T extends ServerMessage["type"]> = Extract<ServerMessage, { type: T }>;
-const H: SeatSpec = { kind: "human" };
-const AI: SeatSpec = { kind: "ai", model: null };
-
-/** 持ち時間（オンラインには必ずある）。答える人は待たせない長さ */
-const TIME = { enabled: true, per_action: 10, reserve: 20 };
-const tick = (n = 1) => new Promise<void>((r) => { let i = 0; const f = () => (++i > n ? r() : void setImmediate(f)); f(); });
-const until = async (f: () => boolean, what: string) => {
-  for (let i = 0; i < 20_000 && !f(); i++) await new Promise((r) => setTimeout(r, 1));
-  expect(f(), what).toBe(true);
-};
-
-/** 画面の代わり：選択肢が来たら答える */
-class Player {
-  got: ServerMessage[] = [];
-  closed: string[] = [];
-  key = "";
-  seat = -1;
-  /** 答え方（既定：ツモ切り・見送り・最初の選択肢）。null なら答えない */
-  pick: (u: Update) => string | null = (u) => u.choices!.find((c) => c.endsWith(":tsumogiri") && c.startsWith("dahai:")) ?? u.choices!.find((c) => c === "pass") ?? u.choices![0]!;
-  autoNext = true;
-  /** 届くたびに呼ぶ */
-  on: (m: ServerMessage) => void = () => {};
-  readonly conn;
-  readonly ended: Promise<void>;
-  constructor(hub: Hub) {
-    let end!: () => void;
-    this.ended = new Promise((r) => (end = r));
-    this.conn = hub.connect(
-      (m) => {
-        this.got.push(m);
-        this.on(m);
-        if (m.type === "created" || m.type === "joined") [this.key, this.seat] = [m.seat_key, m.seat];
-        if (m.type === "started") this.seat = m.seat;
-        if (m.type === "error" || (m.type === "update" && m.over)) end();
-        if (m.type !== "update") return;
-        const u = m as Update;
-        const a = u.choices ? this.pick(u) : null;
-        // 送り先の中から呼び返さない（本物の受け口と同じで、答えは後から届く）
-        if (a !== null) setImmediate(() => this.say({ type: "act", seat_key: this.key, action: a, decision: u.decision }));
-        if (this.autoNext && !u.over && u.events.some((e) => e.type === "kyoku_end")) setImmediate(() => this.say({ type: "next_kyoku", seat_key: this.key }));
-      },
-      (why) => this.closed.push(why),
-    );
-    this.say({ type: "hello", protocol: ONLINE_PROTOCOL, screen: "test" });
-  }
-  say(m: unknown): void {
-    this.conn.receive(JSON.stringify(m));
-  }
-  of<T extends ServerMessage["type"]>(type: T): Kind<T>[] {
-    return this.got.filter((m): m is Kind<T> => m.type === type);
-  }
-  /** この人の部屋の対局が終わっているか（部屋の帳面から） */
-  over(): boolean {
-    return this.conn.room?.state === "over";
-  }
-  lines(): Record<string, unknown>[] {
-    return this.of("update").flatMap((u) => (u as Update).events);
-  }
-}
-
-// 受け口の数の上限は外す：待ちなしの対局は人よりずっと速い（上限の動きは hub.test.ts）
-function table(seats: SeatSpec[], o: Partial<MatchOptions> & { length?: "single" | "hanchan"; time?: unknown; lots?: (n: number) => number[] } = {}) {
-  const { length = "single", time = TIME, lots = (n) => Array.from({ length: n }, (_, i) => i), ...match } = o;
-  const logs: string[] = [];
-  const hub = new Hub(new Rooms(), { hostPassword: "", screen: "test", lots, budget: () => new Budget(1e6, 1e6), match: { engineGit: "test", pacing: NO_PACING, seed: "0x5", log: (l) => logs.push(l), ...match } });
-  const ps = seats.filter((s) => s.kind === "human").map(() => new Player(hub));
-  ps[0]!.say({ type: "create", length, seats, name: "主", time });
-  const room = ps[0]!.of("created")[0]!.room;
-  ps.slice(1).forEach((p, i) => p.say({ type: "join", room, name: `友人${i + 1}` }));
-  return { hub, ps, room, logs, start: () => ps[0]!.say({ type: "start", seat_key: ps[0]!.key }) };
-}
+import { AI, H, Player, standinsOfLog, stopAt, table, tick, TIME, told, type Update, until } from "./player.ts";
 
 describe("a game over the connections", () => {
   it("2 people and an AI, 3 people: everyone plays to the end and gets every line of their own view, and nothing else", async () => {
@@ -93,7 +17,7 @@ describe("a game over the connections", () => {
       start();
       await Promise.all(ps.map((p) => p.ended));
       for (const p of ps) {
-        expect(p.of("started")).toEqual([{ type: "started", seat: p.seat, length: "single", time: TIME }]);
+        expect(p.of("started")).toEqual([{ type: "started", seat: p.seat, rules: "tenhou-sanma", length: "single", time: TIME }]);
         const during = p.got.slice(0, p.got.findIndex((m) => m.type === "update" && m.over) + 1);
         const text = JSON.stringify(during);
         for (const bad of ['"pile"', "wall_salt", "game_seed", "pacing", "afterDiscard"]) expect(text).not.toContain(bad);
@@ -134,7 +58,7 @@ describe("a game over the connections", () => {
     expect(ps[1]!.of("rejected").at(-1)!.message).toBe("only the host starts the game");
     const open = table([H, H, AI]);
     const lone = new Player(open.hub);
-    lone.say({ type: "create", length: "single", seats: [H, H, AI], name: "一人", time: TIME });
+    lone.say({ type: "create", rules: "tenhou-sanma", length: "single", seats: [H, H, AI], name: "一人", time: TIME });
     lone.say({ type: "start", seat_key: lone.key });
     expect(lone.of("rejected").at(-1)!.message).toBe("seats are still open");
     ps[0]!.pick = () => null;
@@ -215,7 +139,7 @@ describe("actions the server refuses", () => {
 
   it("an AI seat with a learned model is refused, not quietly replaced by RuleBot", () => {
     const p = new Player(table([H, H, AI]).hub);
-    p.say({ type: "create", length: "single", seats: [H, H, { kind: "ai", model: "s3c@u150" }], name: "主", time: TIME });
+    p.say({ type: "create", rules: "tenhou-sanma", length: "single", seats: [H, H, { kind: "ai", model: "s3c@u150" }], name: "主", time: TIME });
     expect(p.of("rejected").at(-1)!.message).toMatch(/models are not ready/);
     expect(p.of("created")).toEqual([]);
   });
@@ -262,23 +186,6 @@ describe("the waits belong to the server (GAME_PROTOCOL 5.6)", () => {
     }
   });
 });
-
-/** 全情報版を取り、牌譜の検査に通して、standins を返す */
-function standinsOfLog(p: Player): unknown[] | undefined {
-  p.say({ type: "log", seat_key: p.key });
-  const text = p.of("log").at(-1)!.text;
-  expect(() => check_full_log(text)).not.toThrow();
-  return JSON.parse(text.split("\n")[0]!).standins;
-}
-/** ほかの人に知らせた、席 x の「代わりの打ち手か」の移り変わり */
-const told = (p: Player, x: number) => p.of("seats").map((m) => m.seats[x]!.standin).filter((v, i, a) => i === 0 || v !== a[i - 1]);
-/** n 回目に聞かれたら止まる人 */
-function stopAt(p: Player, n: number): () => boolean {
-  const usual = p.pick;
-  let k = 0;
-  p.pick = (u) => (++k === n ? null : usual(u));
-  return () => k >= n;
-}
 
 describe("a connection that goes, and comes back (GAME_PROTOCOL 5.6)", () => {
   /** 切れた席を待つ長さを短く（1 手 0.3 秒、予備なし） */
@@ -396,7 +303,7 @@ describe("a connection that goes, and comes back (GAME_PROTOCOL 5.6)", () => {
     const b2 = new Player(hub);
     b2.key = b.key;
     b2.say({ type: "resume", room, seat_key: b.key });
-    expect(b2.of("resumed")).toEqual([{ type: "resumed", room, seat: 1, length: "hanchan", time: QUICK, over: false }]);
+    expect(b2.of("resumed")).toEqual([{ type: "resumed", room, seat: 1, rules: "tenhou-sanma", length: "hanchan", time: QUICK, over: false }]);
     b2.seat = 1;
     const first = b2.of("update")[0] as Update;
     expect([first.from, first.choices, first.decision]).toEqual([0, null, null]);
@@ -637,7 +544,7 @@ describe("the check before sending (guard.ts)", () => {
       for (const p of ps) expect(p.of("error")).toEqual([]);
     }
   }, 120_000);
-  it("fever games (not yet played online): every update of every seat passes, also while the kyoku goes on after a win; a draw or a tile not shown at the win is refused", () => {
+  it("fever games: every update of every seat passes, also while the kyoku goes on after a win; a draw or a tile not shown at the win is refused", () => {
     let after = 0;
     let caught = 0;
     for (let seed = 0; seed < 30; seed++) {

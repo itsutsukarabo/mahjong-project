@@ -130,7 +130,7 @@ it("stopping tells every screen and ends, with a game going on and a socket that
     expect(got.some((m) => m.type === type), `${type}: ${JSON.stringify(got).slice(0, 400)}`).toBe(true);
   };
   ws.send(JSON.stringify({ type: "hello", protocol: ONLINE_PROTOCOL, screen: "t" }));
-  ws.send(JSON.stringify({ type: "create", name: "a", length: "single", seats: [{ kind: "human" }, { kind: "ai" }, { kind: "ai" }], time: { enabled: true, per_action: 3, reserve: 20 } }));
+  ws.send(JSON.stringify({ type: "create", rules: "tenhou-sanma", name: "a", length: "single", seats: [{ kind: "human" }, { kind: "ai" }, { kind: "ai" }], time: { enabled: true, per_action: 3, reserve: 20 } }));
   await until("created");
   ws.send(JSON.stringify({ type: "start", seat_key: (got.find((m) => m.type === "created") as unknown as { seat_key: string }).seat_key }));
   await until("started");
