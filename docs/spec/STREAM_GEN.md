@@ -33,6 +33,17 @@ uv run python -m mjrl.stream_gen stop --out stream
 - 落ちて立ち上げ直した記録：`<out>/restarts.jsonl`（時刻と終了コード。間を 2, 4, 8 … 最大 60 秒空ける）
 - 局を作る途中の例外（モデルが読めない、エンジンの例外など）は子の中で記録して、間を空けて続ける（`/api/status` の `last_error`）
 
+### 2.2 空きメモリの守り（`tools/stream_guard.py`、オーナー 2026-12-16・2026-12-17）
+学習と同じ PC で動かすときは、サーバーを守りから起動する。学習の watchdog は空き 8 GB で学習を止める（D-167）ので、その前に配信だけを落とす。
+```
+python tools/launch_hidden.py --name stream8793_guard --log runs/launch_logs/stream8793_guard --pids runs/launch_pids.jsonl --cwd <DIR> --cpu -- \
+  <python> -X utf8 tools/stream_guard.py --name stream8793 --log runs/launch_logs/stream8793 --pids runs/launch_pids.jsonl --cwd <DIR> -- <サーバーのコマンド>
+```
+- **止める**：空きが 10 GB（`--stop-gb`）を 2 回続けて下回ったとき。記録した PID と作られた時刻が同じプロセスの木だけを止める
+- **起動し直す**：守りが自分で止めたときだけ。空きが 18 GB（`--resume-gb`）以上のまま 300 秒（`--hold`）続いたら起動し、新しい PID と時刻を `--pids` に足す。18 GB は、サーバーが約 3.5 GB 使っても止める線まで 4.5 GB 残る値
+- **起動しない**：ポートを別のプロセスが使っているとき（触らずに待つ）。サーバーが守り以外で終わったとき（手で止めたものは起こさず、守りも終わる）
+- 前の守りは止めた後に起動し直さず、2026-12-16 23:24 から約 2 時間、新しい局が作られなかった。テストは `python/mjrl/tests/test_stream_guard.py`
+
 ## 3. 設定（コマンドラインの引数）
 | 引数 | 既定 | 内容 |
 |---|---|---|
