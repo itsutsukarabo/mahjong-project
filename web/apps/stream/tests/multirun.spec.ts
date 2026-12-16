@@ -207,8 +207,10 @@ test("joins s1a3 and s1b3 into one timeline and follows the second one", async (
 });
 
 test("puts the learning seat at the bottom and shows the RuleBot card without probabilities", async ({ page }) => {
+  // 待つのは「その牌譜が出る」ことだけで、速さは見ない。混んだ PC では開くのに 5 秒を超えることがあるので、上限を長く
+  test.setTimeout(120_000);
   const errors = await open(page, "&page=charts");
-  await expect.poll(() => page.evaluate(() => window.__stream.current())).toBe("u0000010/mjpy-777-7.greedy");
+  await expect.poll(() => page.evaluate(() => window.__stream.current()), { timeout: 30_000 }).toBe("u0000010/mjpy-777-7.greedy");
   // players：席0 = pool@u5、席1 = s1b3@u10（学習している席）、席2 = rulebot → 下は席1
   expect(await page.evaluate(() => window.__stream.seat())).toBe(1);
   await expect(page.locator(".seatp-0 [data-part=seat-name]")).toHaveText("最新の AI（u10）");
@@ -216,9 +218,9 @@ test("puts the learning seat at the bottom and shows the RuleBot card without pr
   expect(names).toEqual(["ルールベースのボット", "最新の AI（u10）", "過去の AI（u5）"].sort());
   // URL で席を決めたらそれに従う
   await page.goto(`${base}/?anim=0&speed=100000&page=charts&seat=0`);
-  await expect.poll(() => page.evaluate(() => window.__stream.seat())).toBe(0);
+  await expect.poll(() => page.evaluate(() => window.__stream.seat()), { timeout: 30_000 }).toBe(0);
   await page.goto(`${base}/?anim=0&speed=100000&page=charts`);
-  await expect.poll(() => page.evaluate(() => window.__stream.current())).toBe("u0000010/mjpy-777-7.greedy");
+  await expect.poll(() => page.evaluate(() => window.__stream.current()), { timeout: 30_000 }).toBe("u0000010/mjpy-777-7.greedy");
   // ボットの判断：選んだ行動と選択肢（確率の棒はない）
   const d = (await page.evaluate(() => window.__stream.decisions())).find((x) => x.seat === 2)!;
   await page.evaluate((e) => window.__stream.hold(e), d.event);

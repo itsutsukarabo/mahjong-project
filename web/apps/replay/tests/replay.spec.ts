@@ -204,10 +204,22 @@ test("result window closes and autoplay holds then continues", async ({ page }) 
   await expect(page.locator("[data-part=result]")).toHaveCount(0);
   // 自動再生（最速）：和了の窓で一度止まり、自動で閉じて対局の終わりまで進む
   await open(page, "log=fixtures/sample.mjlog.jsonl&kyoku=0&event=19&anim=0&speed=40");
-  await page.evaluate(() => window.__replay.play());
-  await expect(page.locator("[data-part=result]")).toBeVisible();
-  await expect(page.locator("[data-part=game-end]")).toBeVisible({ timeout: 10_000 });
-  expect(await page.evaluate(() => window.__replay.playing())).toBe(false);
+  // 和了の窓は 1 秒で自動で閉じる（main.ts の schedule）。外から見に行くと、混んだ PC では窓が出て閉じた後になり見逃すので、
+  // ページの中で出た・消えたを記録しておき、終わってから順番を確かめる
+  await page.evaluate(() => {
+    const log: string[] = [];
+    (window as unknown as { __windows: string[] }).__windows = log;
+    const look = () => {
+      const now = document.querySelector("[data-part=game-end]") ? "game-end" : document.querySelector("[data-part=result]") ? "result" : "none";
+      if (log.at(-1) !== now) log.push(now);
+    };
+    look();
+    new MutationObserver(look).observe(document.body, { childList: true, subtree: true });
+    window.__replay.play();
+  });
+  await expect(page.locator("[data-part=game-end]")).toBeVisible({ timeout: 30_000 });
+  expect(await page.evaluate(() => (window as unknown as { __windows: string[] }).__windows)).toEqual(["none", "result", "game-end"]);
+  await expect.poll(() => page.evaluate(() => window.__replay.playing())).toBe(false);
 });
 
 test("result window names the hand from hora.limit, and from han only in old logs", async ({ page }) => {
