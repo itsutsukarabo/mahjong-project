@@ -108,9 +108,24 @@ class Repos:
         p.out = Path(out.name)
         return p
 
-    def finish(self, p):
-        rc = p.wait(timeout=300)
-        return rc, p.out.read_text(encoding="utf-8")
+    def finish(self, p, seconds=300):
+        # 時間切れなら、途中までの出力・検査の記録・鍵を見せて落ちる。push.sh は残さない（鍵を待ち続けて 16 時間残ったことがある。2026-12-16）
+        try:
+            rc = p.wait(timeout=seconds)
+        except subprocess.TimeoutExpired:
+            stop_all([p])
+            left = sorted(x.relative_to(self.tmp).as_posix() for x in self.tmp.glob("lock*/**/*"))
+            out = p.out.read_text(encoding="utf-8", errors="replace")
+            pytest.fail(f"{seconds} 秒で終わりません。検査の記録 {self.checks()}、鍵・札・枠 {left}、途中までの出力：\n{out}", pytrace=False)
+        return rc, p.out.read_text(encoding="utf-8", errors="replace")
+
+    def shell(self, repo, code, seconds=300, **env):
+        # bash の短いプログラムを最後まで回す。出力はパイプでなくファイルで受け、待つのはプロセスの終わりだけ。push.sh が止まるときの taskkill が
+        # 検査の bash の fork の途中に当たると、できかけの子が 300 秒（MSYS の待ちの上限）何もせずに残り、パイプだとその間ずっと閉じない（2026-12-16 の時間切れ）
+        with open(self.tmp / f"{repo.name}.out", "wb") as out:
+            p = subprocess.Popen([BASH, "-c", code], cwd=repo, env=self.env | env, stdout=out, stderr=subprocess.STDOUT)
+        p.out = Path(out.name)
+        return self.finish(p, seconds)[1]
 
     def gated(self, repo, *args, **env):
         return self.start(repo, *args, CHECK_GATE=(self.tmp / "gate").as_posix(), **env)
@@ -318,14 +333,23 @@ def test_stopped_midway_returns_the_lock_and_never_pushes(repos):
     repos.commit(a, "fa")
     # 合図は bash から送る（Windows の Python は SIGTERM を送れず、trap が動かない強制終了になる）
     code = 'bash tools/push.sh & p=$!; until [ -s "$CHECK_LOG" ]; do sleep 0.2; done; kill -TERM $p; wait $p; echo "rc=$?"'
-    r = subprocess.run([BASH, "-c", code], cwd=a, env=repos.env | {"CHECK_GATE": (repos.tmp / "gate").as_posix()}, capture_output=True, text=True, encoding="utf-8", timeout=300)
-    assert "rc=143" in r.stdout, r.stdout + r.stderr
-    assert not repos.lock.exists() and slots(repos) == [], r.stdout
+    out = repos.shell(a, code, CHECK_GATE=(repos.tmp / "gate").as_posix())
+    assert "rc=143" in out, out
+    assert not repos.lock.exists() and slots(repos) == [], out
     # 検査も止まっている（終わりの記録が出ない）。鍵を返した後に、残った git push が通らない
     repos.open("a", 1)
     time.sleep(3)
     assert "fa" not in repos.files()
     assert [x[0] for x in repos.checks()] == ["start"]
+
+
+def test_shell_does_not_wait_for_leftover_children_and_shows_the_output_on_timeout(repos):
+    # テストの道具のテスト：出力を持ったままの子が残っていても待たない。時間切れなら、途中までの出力が落ちた理由に入る
+    t0 = time.time()
+    assert "rc=0" in repos.shell(repos.tmp, "sleep 60 & echo rc=0")
+    assert time.time() - t0 < 40
+    with pytest.raises(pytest.fail.Exception, match="(?s)途中までの出力.*half"):
+        repos.shell(repos.tmp, "echo half; sleep 60; echo rest", seconds=3)
 
 
 def test_old_lock_of_a_dead_process_is_removed(repos):
@@ -460,8 +484,8 @@ def test_stopped_while_waiting_leaves_no_ticket(repos):
         repos.put_lock(owner.pid, age=60)
         q = repos.queue.as_posix()
         code = f'bash tools/push.sh & p=$!; until [ -n "$(ls {q} 2>/dev/null)" ]; do sleep 0.2; done; sleep 1; kill -TERM $p; wait $p; echo "rc=$?"'
-        r = subprocess.run([BASH, "-c", code], cwd=a, env=repos.env, capture_output=True, text=True, encoding="utf-8", timeout=300)
-        assert "rc=143" in r.stdout, r.stdout + r.stderr
+        out = repos.shell(a, code)
+        assert "rc=143" in out, out
         assert tickets(repos) == []
         # 人の鍵には触らない
         assert (repos.lock / "owner").read_text(encoding="utf-8").startswith("token=old")
@@ -597,9 +621,8 @@ def test_stopped_while_waiting_for_a_slot_leaves_no_ticket(repos):
         slot = hold_slot(repos, owner.pid)
         q = f"{repos.lock.as_posix()}.checks.queue"
         code = f'bash tools/push.sh & p=$!; until [ -n "$(ls {q} 2>/dev/null)" ]; do sleep 0.2; done; sleep 1; kill -TERM $p; wait $p; echo "rc=$?"'
-        env = repos.env | {"MJ_PUSH_MAX_CHECKS": "1"}
-        r = subprocess.run([BASH, "-c", code], cwd=a, env=env, capture_output=True, text=True, encoding="utf-8", timeout=300)
-        assert "rc=143" in r.stdout, r.stdout + r.stderr
+        out = repos.shell(a, code, MJ_PUSH_MAX_CHECKS="1")
+        assert "rc=143" in out, out
         # 自分の札は残さず、人の枠には触らない
         assert slot_tickets(repos) == [] and (slot / "pid").read_text().strip() == str(owner.pid)
     finally:
