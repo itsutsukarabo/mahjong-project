@@ -8,7 +8,9 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Page, expect, test } from "@playwright/test";
-import { END_BUTTONS, perform } from "./game-actions";
+import { END_BUTTONS, onFailure, perform } from "./game-actions";
+
+test.use(onFailure);
 
 interface Scenario {
   name: string;

@@ -6,7 +6,9 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Page, expect, test } from "@playwright/test";
-import { perform, toGameEnd } from "./game-actions";
+import { onFailure, perform, toGameEnd } from "./game-actions";
+
+test.use(onFailure);
 
 interface Scenario {
   name: string;

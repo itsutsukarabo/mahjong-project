@@ -2,6 +2,9 @@
 // 12px（MIN_TEXT_PX）より小さくならない。卓（#table、共通の部品）の字は配信のセッションへの依頼（§8.4-13）なので、ここでは数えない
 import { type Page, expect, test } from "@playwright/test";
 import { readFileSync } from "node:fs";
+import { onFailure } from "./game-actions";
+
+test.use(onFailure);
 
 const ALL = JSON.parse(readFileSync("tests/game-scenarios.json", "utf8")) as { name: string; seed: string; seat: number }[];
 const kita = ALL.find((s) => s.name === "kita_drawn")!;

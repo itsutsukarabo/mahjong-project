@@ -8,6 +8,9 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Page, expect, test } from "@playwright/test";
 import type { CrashRecord, RebuildResult } from "@mj/engine/game-protocol";
+import { onFailure } from "./game-actions";
+
+test.use(onFailure);
 
 const here = dirname(fileURLToPath(import.meta.url));
 const index = join(here, "..", "public", "models", "index.json");

@@ -10,7 +10,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Page, expect, test } from "@playwright/test";
-import { perform } from "./game-actions";
+import { onFailure, perform } from "./game-actions";
+
+test.use(onFailure);
 
 const here = dirname(fileURLToPath(import.meta.url));
 const indexFile = join(here, "..", "public", "models", "index.json");

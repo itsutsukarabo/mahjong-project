@@ -2,7 +2,7 @@
 // 見るのは、つながって最後まで打てること、各画面が受けた WebSocket の中身そのものに、ほかの人の牌・鍵・種・待ちの範囲がないこと、切れた席。
 // サーバーは空いている番号で待ち受ける（ほかのセッションの番号を使わない）。番号は起動の行から読む
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
@@ -11,6 +11,9 @@ import { initSync, TableSession } from "@mj/engine/wasm";
 import { type Browser, type BrowserContext, expect, type Page, test } from "@playwright/test";
 import { writeFakeModel } from "../../game-server/tests/fake-model";
 import { checkMarks, type Drawn, watchFever } from "./fever-watch";
+import { onFailure } from "./game-actions";
+
+test.use(onFailure);
 
 const server = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "game-server");
 let port = 0;
@@ -191,9 +194,11 @@ test("2 people and RuleBot on the real game screen: make a room, open the invite
   expect(lines(a).at(-1)!.type).toBe("game_end");
   expect(mine(a).seat).not.toBe(mine(b).seat);
   checkFrames([a, b]);
-  // サーバーにも同じ牌譜が残る
+  // サーバーにも同じ牌譜が残る（書くのは終わりを知らせた後。書き切ってからこの名前になるので、あれば全部ある）
   const id = String((lines(a)[0] as { game_id: string }).game_id);
-  expect(readFileSync(join(out, "games", id, `${id}.mjlog.jsonl`), "utf8")).toBe(await a.page.evaluate(() => window.__game.fullLog()));
+  const kept = join(out, "games", id, `${id}.mjlog.jsonl`);
+  await expect.poll(() => existsSync(kept)).toBe(true);
+  expect(readFileSync(kept, "utf8")).toBe(await a.page.evaluate(() => window.__game.fullLog()));
   // 終わった後だけ、全情報版を保存できる（サーバーから切れても、受け取ってあるので保存できる）
   for (const s of [a, b]) {
     const full = await s.page.evaluate(() => window.__game.fullLog());

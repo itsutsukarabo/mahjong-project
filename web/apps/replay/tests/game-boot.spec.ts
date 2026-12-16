@@ -6,6 +6,9 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Page, expect, test } from "@playwright/test";
+import { onFailure } from "./game-actions";
+
+test.use(onFailure);
 
 const here = dirname(fileURLToPath(import.meta.url));
 

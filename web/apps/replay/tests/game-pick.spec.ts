@@ -3,7 +3,9 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Page, expect, test } from "@playwright/test";
-import { kindOf, perform, pickTile } from "./game-actions";
+import { kindOf, onFailure, perform, pickTile } from "./game-actions";
+
+test.use(onFailure);
 
 test.beforeEach(({}, info) => {
   test.skip(info.project.name !== "pc", "PC の横画面で確かめる");

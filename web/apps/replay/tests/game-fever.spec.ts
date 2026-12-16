@@ -2,6 +2,9 @@
 // 帯・札の印・小さな知らせ・アリスの並び・まとめの結果の窓が出ること、欄のない卓では何も出ないこと、置き場所がほかの部品に重ならないこと、
 // 字の下限（§9.22）。対局（GameSession）でフィーバーを打つのは A2 から
 import { type Page, expect, test } from "@playwright/test";
+import { onFailure } from "./game-actions";
+
+test.use(onFailure);
 
 test.beforeEach(({}, info) => {
   test.skip(info.project.name !== "pc", "PC の横画面で確かめる（窓の大きさはテストの中で決める）");

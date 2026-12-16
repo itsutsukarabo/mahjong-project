@@ -5,7 +5,9 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Page, expect, test } from "@playwright/test";
 import { checkMarks, watchFever } from "./fever-watch";
-import { kindOf, perform } from "./game-actions";
+import { kindOf, onFailure, perform } from "./game-actions";
+
+test.use(onFailure);
 
 interface Scenario {
   name: string;

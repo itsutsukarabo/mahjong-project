@@ -5,7 +5,9 @@ import { fileURLToPath } from "node:url";
 import { type Page, expect, test } from "@playwright/test";
 import { screenCommit } from "../screen-commit";
 import { versionText } from "../src/game/version";
-import { perform } from "./game-actions";
+import { onFailure, perform } from "./game-actions";
+
+test.use(onFailure);
 
 test.beforeEach(({}, info) => {
   test.skip(info.project.name !== "pc", "PC の横画面で確かめる");

@@ -1,6 +1,9 @@
 // 対戦の画面のテストで使う操作：人の行動 1 つを、画面のボタンと牌で送る（GAME_UI §9.3・§9.4）
 import { type Page, expect } from "@playwright/test";
 
+/** 落ちたときだけ、trace（操作ごとの DOM・通信・console）と画面の写しを残す（配信の e2e と同じ形。CI では成果物の test-results/ に入る） */
+export const onFailure = { trace: "retain-on-failure", screenshot: "only-on-failure" } as const;
+
 const KIND: Record<string, string> = { ankan: "kan", kakan: "kan", daiminkan: "kan", kita: "nuki" };
 export const kindOf = (a: string, marks?: Readonly<Record<string, { double: boolean }>> | null) => marks?.[a] ? (marks[a].double ? "doubleReach" : "feverReach") : KIND[a.split(":")[0]!] ?? a.split(":")[0]!;
 

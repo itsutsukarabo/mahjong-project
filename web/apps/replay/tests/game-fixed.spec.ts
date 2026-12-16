@@ -5,8 +5,10 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Page, expect, test } from "@playwright/test";
-import { perform, toGameEnd } from "./game-actions";
+import { onFailure, perform, toGameEnd } from "./game-actions";
 import type { Meld, TableView } from "@mj/log-types";
+
+test.use(onFailure);
 
 test.beforeEach(({}, info) => {
   test.skip(info.project.name !== "pc", "窓の大きさはテストの中で変える");

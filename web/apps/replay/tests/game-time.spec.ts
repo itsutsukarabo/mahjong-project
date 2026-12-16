@@ -3,7 +3,9 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Page, expect, test } from "@playwright/test";
-import { perform } from "./game-actions";
+import { onFailure, perform } from "./game-actions";
+
+test.use(onFailure);
 
 test.beforeEach(({}, info) => {
   test.skip(info.project.name !== "pc", "PC の横画面で確かめる");
@@ -183,10 +185,14 @@ test("without time (the Tenhou rules), no clock comes and nothing is shown; the 
 test("the setting before the game (in the settings window since S1-5): as the rules, none, or own values in tenths; both zero and out of range are refused; kept on this PC", async ({ page }) => {
   await spy(page);
   await page.setViewportSize({ width: 1920, height: 1080 });
-  await page.goto("/game.html");
+  // 種・席・相手を決める：乱数の配牌だと、RuleBot の九種九牌で、人が 1 度も聞かれずに（時計が始まらずに）局が終わることがある（CI 49814785958）。
+  // 相手を決めないと、モデルの写しのある PC だけモデルになり、CI と違う対局になる
+  const s = scenario("reach_and_win");
+  await page.goto(`/game.html?seed=${s.seed}&seat=${s.seat}`);
   await page.evaluate(() => window.__game.ready);
   await page.locator("#titleStart").click();
   await expect(page.locator("#setup")).toBeVisible();
+  for (const o of ["#opp1", "#opp2"]) await page.locator(o).selectOption("rulebot");
   await expect(page.locator("#timeNow")).toHaveText("ルールのまま（天鳳三麻はなし）");
   // 相手を選ぶ窓の「設定で変える」から、設定の窓の持ち時間の欄
   await page.locator("#timeChange").click();
