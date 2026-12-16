@@ -59,5 +59,28 @@
       "reach:7mr",
       "ron"
     ]
+  },
+  {
+    "name": "declared_ron",
+    "seed": "0x0",
+    "seat": 2,
+    "actions": [
+      "kita:1m",
+      "dahai:S",
+      "dahai:C",
+      "dahai:N",
+      "kita:1m:tsumogiri",
+      "dahai:P",
+      "dahai:N:tsumogiri",
+      "dahai:Pp:tsumogiri",
+      "pon:F,F",
+      "dahai:E",
+      "dahai:9s",
+      "dahai:8p",
+      "kita:Bm:tsumogiri",
+      "dahai:4p:tsumogiri",
+      "dahai:P:tsumogiri",
+      "ron"
+    ]
   }
 ]

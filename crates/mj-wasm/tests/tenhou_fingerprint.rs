@@ -135,3 +135,81 @@ fn tenhou_sanma_timed_single_kyoku_games_are_unchanged() {
         "seat view"
     );
 }
+
+/// 人の席が 2〜3 の卓（オンライン対戦、GAME_UI §10.2.10 の O4 の前に固定）：全情報版と、`update_of` で席ごとに届く行・選択肢・判断の番号。
+/// 返すのは (全情報版の sha256, 届いたものの sha256, 全情報版の行の数)
+fn table_fingerprint(length: Length, seeds: u64, tables: &[&[u8]]) -> (String, String, usize) {
+    let (mut full, mut sent) = (Sha256::new(), Sha256::new());
+    let mut lines = 0;
+    for seed in 0..seeds {
+        for &seats in tables {
+            let mut s = Session::with_humans(cfg(seed, length, timed()), seats).unwrap();
+            let mut from = 0;
+            loop {
+                for st in s.send_plan_table(from) {
+                    for &seat in seats {
+                        let u = s.update_of(seat, from, Some(st.to)).unwrap();
+                        sent.update([seat]);
+                        for e in u["events"].as_array().unwrap() {
+                            sent.update(line(e.clone()));
+                            sent.update(b"\n");
+                        }
+                        sent.update(format!(
+                            "{} {} {}\n",
+                            u["choices"], u["decision"], u["over"]
+                        ));
+                    }
+                    from = st.to;
+                }
+                if s.is_over() {
+                    break;
+                }
+                let p = s.pending_all();
+                let mut acts = Vec::new();
+                for (seat, ch) in &p.humans {
+                    acts.push((*seat, as_human(s.rulebot(*seat).unwrap(), ch)));
+                }
+                for (seat, _) in &p.bots {
+                    acts.push((*seat, s.rulebot(*seat).unwrap()));
+                }
+                s.act(&acts).unwrap();
+            }
+            for l in s.finished_log().unwrap().lines() {
+                full.update(line(serde_json::from_str(l).unwrap()));
+                full.update(b"\n");
+                lines += 1;
+            }
+        }
+    }
+    let hex = |h: Sha256| {
+        h.finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    };
+    (hex(full), hex(sent), lines)
+}
+
+#[test]
+fn tenhou_sanma_tables_with_two_or_three_people_are_unchanged() {
+    let single = table_fingerprint(Length::Single, 10, &[&[0, 1], &[1, 2], &[0, 2], &[0, 1, 2]]);
+    let hanchan = table_fingerprint(Length::Hanchan, 1, &[&[0, 2], &[0, 1, 2]]);
+    assert_eq!(
+        single,
+        (
+            "cdaac776e6f2ce3eb7dbde1ee24d346774f83339aa6a9b55cfbe51d1770a7c84".into(),
+            "418687a7e720ef8c07aabef5b5e6b3c24f58c9bec2075f6bd98dc46ee6454816".into(),
+            2956
+        ),
+        "single"
+    );
+    assert_eq!(
+        hanchan,
+        (
+            "1783367b1577af58c0876899a41d59953878c1e69ec67f7ea95a8077ffca714c".into(),
+            "63eb5615939c38c87ad12e1e85f281dfe78637693974be7c5ecc3863c5fbe493".into(),
+            1322
+        ),
+        "hanchan"
+    );
+}

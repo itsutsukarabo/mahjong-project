@@ -29,12 +29,13 @@ const watch = (page: Page): string[] => {
   return errors;
 };
 
-async function play(page: Page, s: Scenario, extra = "anim=0"): Promise<void> {
+async function play(page: Page, s: Scenario, extra = "anim=0", before: (action: string) => Promise<void> = async () => {}): Promise<void> {
   await page.goto(`/game.html?rules=fever-sanma&seed=${s.seed}&seat=${s.seat}&botdelay=0&hideseed=1&time=none&autostart=1&${extra}`);
   await page.evaluate(() => window.__game.ready);
   expect(await page.evaluate(() => window.__game.config()!.rules)).toBe("fever-sanma");
   for (const a of s.actions) {
     await page.waitForFunction(() => window.__game.choices() !== null, null, { timeout: 30_000 });
+    await before(a);
     await perform(page, a);
   }
   await page.waitForFunction(() => window.__game.over(), null, { timeout: 60_000 });
@@ -133,6 +134,28 @@ for (const name of ["own_fever", "other_fever", "plain_win"]) {
     expect(errors).toEqual([]);
   });
 }
+
+test("ron on the tile of a fever declaration: the person is asked ron or pass (no pon), and neither the reach nor the fever comes to be", async ({ page }) => {
+  const errors = watch(page);
+  const s = scenario("declared_ron");
+  const drawn = await watchFever(page);
+  let asked = 0;
+  await play(page, s, "anim=0", async (a) => {
+    if (a !== "ron") return;
+    asked++;
+    expect(await page.evaluate(() => window.__game.choices())).toEqual(["ron", "pass"]);
+    expect(await page.locator("#controls button").evaluateAll((es) => es.map((e) => (e as HTMLElement).dataset.kind))).toEqual(["ron", "pass"]);
+  });
+  expect(asked).toBe(1);
+  expect(await page.evaluate(() => window.__game.lines().slice(-5).map((e) => e.type))).toEqual(["reach", "dahai", "hora", "kyoku_end", "game_end"]);
+  const seen = await drawn();
+  expect(seen.length).toBeGreaterThan(5);
+  // 帯・席の印は、宣言の前も後も一度も出ない
+  for (const d of seen) expect([d.band, ...d.seats, ...d.marks], d.type).toEqual(Array(7).fill(null));
+  const kinds = await page.locator("#fever-summary li").evaluateAll((es) => es.map((e) => (e as HTMLElement).dataset.kind));
+  expect(kinds.filter((k) => k === "hora")).toHaveLength(1);
+  expect(errors).toEqual([]);
+});
 
 test("with the moves on, the alice tiles of a win are flipped one by one before the summary", async ({ page }) => {
   test.setTimeout(120_000);

@@ -395,6 +395,29 @@ fn fever_is_one_kyoku_only_and_tenhou_tables_get_no_fever_fields() {
     assert!(Config::from_json(&f.to_string()).is_err());
 }
 
+/// 立直の宣言牌へのロン：和了した席（ダブロンなら初めの 1 人）と、宣言した人の、宣言牌を切った後の手の 7 の枚数（暗槓の牌も数える）。
+/// 全情報版の牌譜だけから数え直す。成り立たなかった立直は、発動したはずかが牌譜に残らないため
+fn declared_ron(full: &[Value]) -> Option<(u8, usize)> {
+    let at = full.windows(3).position(|w| {
+        w[0]["type"] == "reach" && w[1]["type"] == "dahai" && w[2]["type"] == "hora"
+    })?;
+    let who = &full[at]["actor"];
+    let seven = |t: &Value| t.as_str().unwrap().starts_with('7');
+    let mut n = 0;
+    for e in &full[..=at + 1] {
+        match e["type"].as_str().unwrap() {
+            "kyoku_start" => {
+                let hand = &e["tehais"][who.as_u64().unwrap() as usize];
+                n = hand.as_array().unwrap().iter().filter(|t| seven(t)).count();
+            }
+            "tsumo" if e["actor"] == *who => n += usize::from(seven(&e["pai"])),
+            "dahai" if e["actor"] == *who => n -= usize::from(seven(&e["pai"])),
+            _ => {}
+        }
+    }
+    Some((full[at + 2]["actor"].as_u64().unwrap() as u8, n))
+}
+
 /// 画面のテスト（web/apps/replay/tests/game-fever-play.spec.ts）の対局：種・人の席・人の行動。相手は RuleBot。
 /// 作り直すとき：`MJ_WRITE_SCENARIOS=1 cargo test -p mj-wasm --test fever_session scenarios`。ふだんは、今のエンジンで同じ局になるかだけを見る
 #[test]
@@ -437,11 +460,18 @@ fn the_scenarios_of_the_screen_test_still_play_out() {
             });
         let horas = last["horas_in_kyoku"].as_array().unwrap().clone();
         let nuki = actions.iter().filter(|a| a.starts_with("kita")).count();
-        (actions, fever, horas, nuki)
+        let full = mj_log::parse_jsonl(&s.finished_log().unwrap()).unwrap();
+        (actions, fever, horas, nuki, declared_ron(&full))
     };
-    type Got = (Vec<String>, Option<(u8, u64)>, Vec<Value>, usize);
+    type Got = (
+        Vec<String>,
+        Option<(u8, u64)>,
+        Vec<Value>,
+        usize,
+        Option<(u8, usize)>,
+    );
     type Want = fn(u8, &Got) -> bool;
-    let wants: [(&str, Want); 3] = [
+    let wants: [(&str, Want); 4] = [
         // 人がフィーバーで 2 回以上和了し、抜きもある
         ("own_fever", |h, g| {
             g.1.is_some_and(|f| f.0 == h && f.1 >= 2) && g.3 >= 2
@@ -461,6 +491,11 @@ fn the_scenarios_of_the_screen_test_still_play_out() {
                     .as_array()
                     .is_some_and(|a| a.len() >= 2)
                 && g.2[0]["alice_hits"].as_u64().is_some_and(|n| n >= 1)
+        }),
+        // フィーバーになる立直の宣言牌に、人がロンした（Q-A27 の B：立直もフィーバーも成り立たず、局はそこで終わる）
+        ("declared_ron", |h, g| {
+            let need = usize::from(presets::fever_sanma().fever.trigger_sevens);
+            g.4.is_some_and(|(who, sevens)| who == h && sevens >= need)
         }),
     ];
     if std::env::var("MJ_WRITE_SCENARIOS").is_ok() {
