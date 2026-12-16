@@ -875,7 +875,7 @@ impl Session {
                 .unwrap_or(0),
             None => 0,
         };
-        Ok(json!({
+        let mut out = json!({
             "from": from,
             "events": new_lines,
             "states": states,
@@ -886,7 +886,15 @@ impl Session {
             "nuki_all": nuki_all,
             "choices": human,
             "over": last && self.game.is_over(),
-        }))
+        });
+        // 「フィーバーリーチ」になる候補（GAME_PROTOCOL §5.7）。フィーバーのルールで選択肢があるときだけ。自分の手から決まるので、ほかの席には送らない
+        if !out["choices"].is_null() {
+            let k = self.game.current_kyoku();
+            if let Some(f) = mj_log::replay::fever_reaches(k, seat, &k.human_choices(seat)) {
+                out["fever_reaches"] = f;
+            }
+        }
+        Ok(out)
     }
 
     /// 全情報版の牌譜（JSONL）。対局が終わってからだけ（途中で渡すと牌山・他家の手牌が見えてしまう）

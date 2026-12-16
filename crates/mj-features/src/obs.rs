@@ -157,7 +157,7 @@ pub fn seat_view(rules: &Rules, events: &[Event], seat: u8) -> Vec<ViewEvent> {
                 tile: *pai,
                 tsumogiri: *tsumogiri,
             },
-            Event::Reach { actor } => ViewEvent::Reach { actor: *actor },
+            Event::Reach { actor, .. } => ViewEvent::Reach { actor: *actor },
             Event::ReachAccepted {
                 actor,
                 scores,

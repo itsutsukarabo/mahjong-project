@@ -21,6 +21,8 @@ pub enum Event {
     },
     Reach {
         actor: u8,
+        /// この宣言がフィーバーになる立直のとき `Some(ダブルか)`（牌譜の `reach.fever`、LOG_FORMAT §4.7）。宣言牌がロンされたら、フィーバーには入らない
+        fever: Option<bool>,
     },
     ReachAccepted {
         actor: u8,

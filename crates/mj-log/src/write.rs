@@ -145,7 +145,13 @@ pub fn event_body(e: &Event) -> Value {
         } => {
             json!({"type": "dahai", "actor": actor, "pai": pai.to_string(), "tsumogiri": tsumogiri})
         }
-        Event::Reach { actor } => json!({"type": "reach", "actor": actor}),
+        Event::Reach { actor, fever } => {
+            let mut o = json!({"type": "reach", "actor": actor});
+            if let Some(double) = fever {
+                o["fever"] = json!({"double": double});
+            }
+            o
+        }
         Event::ReachAccepted {
             actor,
             scores,

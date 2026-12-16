@@ -1,0 +1,245 @@
+//! 「フィーバーリーチ」の印（FEVER_RULES_PLAN §19、オーナー 2026-12-16）：候補の印（`Kyoku::fever_reach`）・宣言の印（`Event::Reach`）・
+//! 応じる側の選択肢・実際の発動（`Event::ReachAccepted`）が、いつも同じ答えになること。
+
+#[path = "common/fever.rs"]
+mod fever;
+
+use fever::*;
+use mj_core::action::Action;
+use mj_core::event::Event;
+use mj_core::game::{Game, WallSource};
+use mj_core::kyoku::Kyoku;
+use mj_core::policy::greedy_choice;
+use mj_core::rules::{Rules, presets};
+use mj_core::scenario::{act, choices};
+use mj_core::shanten::ShantenCalc;
+use rand_chacha::ChaCha8Rng;
+use rand_core::{RngCore, SeedableRng};
+
+/// 最後の立直の行の印
+fn declared(k: &Kyoku) -> Option<bool> {
+    k.events()
+        .iter()
+        .rev()
+        .find_map(|e| match e {
+            Event::Reach { fever, .. } => Some(*fever),
+            _ => None,
+        })
+        .expect("a reach")
+}
+
+/// 立直が成り立った行の印（成り立たなければ None）
+fn accepted(k: &Kyoku, seat: u8) -> Option<Option<bool>> {
+    k.events().iter().find_map(|e| match e {
+        Event::ReachAccepted { actor, fever, .. } if *actor == seat => Some(*fever),
+        _ => None,
+    })
+}
+
+fn marks(k: &Kyoku, seat: u8) -> Vec<(String, Option<bool>)> {
+    choices(k, seat)
+        .iter()
+        .filter(|c| c.starts_with("reach:"))
+        .map(|c| (c.clone(), k.fever_reach(seat, c.parse().unwrap())))
+        .collect()
+}
+
+#[derive(Default, Debug)]
+struct Seen {
+    plain: u32,
+    marked: u32,
+    double: u32,
+    /// 同じ判断に、印のある候補とない候補が並んだ
+    mixed: u32,
+    ronned: u32,
+    ronned_plain: u32,
+    /// 印のない宣言牌を鳴けた（印のある宣言牌は鳴けない）
+    called: u32,
+}
+
+/// 今の立直の候補を 1 つずつ、写しで試す：宣言する → 応じる側がロンできるなら、ロンと見送りの両方
+fn check(k: &Kyoku, seat: u8, reaches: &[Action], seen: &mut Seen, at: &str) {
+    let got: Vec<_> = reaches.iter().map(|a| k.fever_reach(seat, *a)).collect();
+    seen.mixed += u32::from(got.iter().any(Option::is_some) && got.iter().any(Option::is_none));
+    for (a, mark) in reaches.iter().zip(got) {
+        let at = format!("{at} {a}");
+        let mut after = k.clone();
+        after.step(&[(seat, *a)]).unwrap();
+        assert_eq!(declared(&after), mark, "{at}");
+        let asked = after.decisions().to_vec();
+        // 立直が通っていれば次の番に進んでいる。だれかに聞いているなら、まだ通っていない
+        let waiting = !asked.is_empty() && accepted(&after, seat).is_none();
+        let can = |c: &Action| asked.iter().any(|d| d.choices.contains(c));
+        let mut passed = after.clone();
+        if waiting {
+            let calls = asked
+                .iter()
+                .flat_map(|d| &d.choices)
+                .any(|c| matches!(c, Action::Pon(..) | Action::Daiminkan | Action::Chi(..)));
+            assert!(!(calls && mark.is_some()), "{at}");
+            seen.called += u32::from(calls);
+            if can(&Action::Ron) {
+                let acts: Vec<_> = asked
+                    .iter()
+                    .map(|d| {
+                        let ron = d.choices.contains(&Action::Ron);
+                        (d.seat, if ron { Action::Ron } else { Action::Pass })
+                    })
+                    .collect();
+                let mut ron = after.clone();
+                ron.step(&acts).unwrap();
+                // 宣言の印は残り、立直は成り立たず、フィーバーにも入らない
+                assert!(ron.is_done(), "{at}");
+                assert_eq!(declared(&ron), mark, "{at}");
+                assert_eq!(accepted(&ron, seat), None, "{at}");
+                assert_eq!(ron.fever(), None, "{at}");
+                *(if mark.is_some() {
+                    &mut seen.ronned
+                } else {
+                    &mut seen.ronned_plain
+                }) += 1;
+            }
+            let acts: Vec<_> = asked.iter().map(|d| (d.seat, Action::Pass)).collect();
+            passed.step(&acts).unwrap();
+        }
+        assert_eq!(accepted(&passed, seat), Some(mark), "{at}");
+        let fever = passed.fever().map(|f| (f.seat, f.double));
+        assert_eq!(fever, mark.map(|d| (seat, d)), "{at}");
+        match mark {
+            None => seen.plain += 1,
+            Some(d) => {
+                seen.marked += 1;
+                seen.double += u32::from(d);
+            }
+        }
+    }
+}
+
+/// 抜き・暗槓を多めに選ぶ無作為の局。立直できる判断のたびに、候補を全部試す
+fn run(rules: &Rules, seeds: impl Iterator<Item = u64>) -> Seen {
+    let calc = ShantenCalc::new(rules.tiles.manzu);
+    let mut seen = Seen::default();
+    for seed in seeds {
+        let mut rng = ChaCha8Rng::seed_from_u64(seed);
+        let mut g = Game::new(rules.clone(), WallSource::Seed(seed));
+        while !g.is_over() {
+            let k = g.current_kyoku();
+            let mut acts = Vec::new();
+            for d in g.decisions() {
+                let reaches: Vec<Action> = d
+                    .choices
+                    .iter()
+                    .copied()
+                    .filter(|a| matches!(a, Action::Reach { .. }))
+                    .collect();
+                if !reaches.is_empty() {
+                    check(k, d.seat, &reaches, &mut seen, &format!("seed {seed}"));
+                }
+                // 立直でない行動には印がない
+                for a in d.choices.iter().filter(|a| !reaches.contains(a)) {
+                    assert_eq!(k.fever_reach(d.seat, *a), None);
+                }
+                let pulls: Vec<Action> = d
+                    .choices
+                    .iter()
+                    .copied()
+                    .filter(|a| matches!(a, Action::Kita | Action::KitaTile(_) | Action::Ankan(_)))
+                    .collect();
+                let a = if !pulls.is_empty() && rng.next_u32() % 100 < 80 {
+                    pulls[rng.next_u32() as usize % pulls.len()]
+                } else if !reaches.is_empty() && rng.next_u32().is_multiple_of(2) {
+                    // 半分は立直しないで打ち続ける（候補の形を多く見る）
+                    let cuts: Vec<Action> = d
+                        .choices
+                        .iter()
+                        .copied()
+                        .filter(|a| matches!(a, Action::Dahai { .. }))
+                        .collect();
+                    cuts.get(rng.next_u32() as usize % cuts.len().max(1))
+                        .copied()
+                        .unwrap_or(reaches[0])
+                } else {
+                    let hand = k.concealed_counts(d.seat);
+                    let melds = k.melds(d.seat).len() as u8;
+                    greedy_choice(&mut rng, &d.choices, &hand, melds, &calc, 30)
+                };
+                acts.push((d.seat, a));
+            }
+            g.step(&acts).unwrap();
+        }
+    }
+    seen
+}
+
+#[test]
+fn the_marks_are_the_same_as_what_happens_in_random_kyoku() {
+    // 後ろの種は、印のある宣言牌がロンされる局（6・41）・印のない宣言牌がロンされる局（119）・ダブルの局（4・175）が入るように 0〜599 で測ったもの
+    let seen = if std::env::var_os("MJ_FULL").is_some() {
+        run(&presets::fever_sanma(), 0..20_000)
+    } else {
+        run(&presets::fever_sanma(), (0..60).chain([119, 175]))
+    };
+    eprintln!("{seen:?}");
+    for x in [
+        seen.plain,
+        seen.marked,
+        seen.double,
+        seen.mixed,
+        seen.ronned,
+        seen.ronned_plain,
+        seen.called,
+    ] {
+        assert!(x > 0, "{seen:?}");
+    }
+}
+
+/// 天鳳三麻・雀魂三麻：立直に印が 1 つも付かない
+#[test]
+fn other_rules_have_no_marks() {
+    for rules in [presets::tenhou_sanma(), presets::mjsoul_sanma()] {
+        let seen = run(&rules, 0..8);
+        assert!(seen.plain > 0 && seen.marked == 0, "{seen:?}");
+    }
+}
+
+#[test]
+fn the_mark_depends_on_the_tile_that_is_cut() {
+    let check = |h: &str, seven: Option<bool>, other: Option<bool>| {
+        let k = Setup::new(fever(), [h, J1, J2]).draws("4s").kyoku();
+        let m = marks(&k, 0);
+        let (a, b): (Vec<_>, Vec<_>) = m.iter().partition(|x| x.0.starts_with("reach:7"));
+        assert!(!a.is_empty() && !b.is_empty(), "{m:?}");
+        assert!(a.iter().all(|x| x.1 == seven), "{m:?}");
+        assert!(b.iter().all(|x| x.1 == other), "{m:?}");
+    };
+    // 7p 3 枚ちょうど：3s・4s を切ればフィーバーリーチ、7p を切れば 2 枚になって普通の立直
+    let h = "7pr 7pr 7pr 2p 3p 4p 6s 6s 6s 8s 8s 8s 3s";
+    check(h, None, Some(false));
+    // 7p 3 枚 ＋ 7s 3 枚：3s・4s を切ればダブル、7 を切ればシングル
+    let h = "7pr 7pr 7pr 2p 3p 4p 7sr 7sr 7sr 8s 8s 8s 3s";
+    check(h, Some(false), Some(true));
+}
+
+#[test]
+fn the_mark_is_out_before_the_others_choose_and_stays_after_a_ron() {
+    // 席 0 のフィーバーになる立直の宣言牌 2p を、席 1 がロンできる（f14_fever と同じ形）
+    let hand = "7pr 7pr 7sr 8s 9s 2s 3s 4s 6s 6s 6s W W";
+    let ron = "3p 4p 2s 3s 4s 6p 6p 6p 8p 8p 8p 4s 4s";
+    let mut k = Setup::new(fever(), [hand, ron, J2]).draws("2p").kyoku();
+    act(&mut k, 0, "reach:2p:tsumogiri");
+    assert_eq!(choices(&k, 1), ["ron", "pass"]);
+    assert!(matches!(
+        k.events(),
+        [
+            ..,
+            Event::Reach {
+                actor: 0,
+                fever: Some(false)
+            },
+            Event::Dahai { actor: 0, .. }
+        ]
+    ));
+    act(&mut k, 1, "ron");
+    assert_eq!((declared(&k), accepted(&k, 0)), (Some(false), None));
+    assert_eq!(k.fever(), None);
+}

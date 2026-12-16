@@ -1,4 +1,4 @@
-//! 牌譜（LOG_FORMAT v0.4）と注釈の**型**。TS の型（`web/packages/log-types`）はここから生成する（手書きしない。REPO_LAYOUT §2）。
+//! 牌譜（LOG_FORMAT v0.8）と注釈の**型**。TS の型（`web/packages/log-types`）はここから生成する（手書きしない。REPO_LAYOUT §2）。
 //!
 //! - 読み書きの本体（`write.rs`・`redact`・検証）は `serde_json::Value` で扱う。この型は、牌譜を型として読む側
 //!   （牌譜の再生 [`crate::view`]、WASM、FE）のためのもの
@@ -7,6 +7,7 @@
 //! - TS の生成：`cargo test -p mj-log --features ts --test ts_types`（`MJ_UPDATE_TS=1` で書き出し、なしなら一致を確かめる）
 
 use serde::{Deserialize, Deserializer, Serialize};
+use std::collections::BTreeMap;
 
 #[cfg(feature = "ts")]
 use ts_rs::TS;
@@ -40,7 +41,7 @@ pub enum Body {
     KyokuStart(KyokuStart),
     Tsumo(Tsumo),
     Dahai(Dahai),
-    Reach(Actor),
+    Reach(Reach),
     ReachAccepted(ReachAccepted),
     Chi(Call),
     Pon(Call),
@@ -172,8 +173,12 @@ pub struct Dahai {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(TS))]
-pub struct Actor {
+pub struct Reach {
     pub actor: u8,
+    /// フィーバーになる立直の宣言（「フィーバーリーチ」。v0.8、LOG_FORMAT §4.7）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub fever: Option<FeverStart>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -188,7 +193,7 @@ pub struct ReachAccepted {
     pub fever: Option<FeverStart>,
 }
 
-/// `reach_accepted.fever`（v0.7）
+/// `reach.fever`（v0.8）・`reach_accepted.fever`（v0.7）
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(TS))]
 pub struct FeverStart {
@@ -426,6 +431,10 @@ pub struct Annotation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub selection: Option<String>,
+    /// 「フィーバーリーチ」になる立直の候補（鍵は `choices` と同じ表記）。省略は記録なし（LOG_FORMAT §6）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub fever_reaches: Option<BTreeMap<String, FeverStart>>,
 }
 
 /// JSONL を型で読む（1行目からの行番号付きのエラー）

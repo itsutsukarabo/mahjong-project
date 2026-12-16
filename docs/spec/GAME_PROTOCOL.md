@@ -70,6 +70,7 @@
 | `nuki_all` | 今「全抜き」で抜ける枚数（人の選択肢があるときだけ数える。2 以上のときだけその数、ほかは 0）。立直中はツモった北だけが抜けるので 0。画面は手牌の北を数えて決めない |
 | `nuki_stopped` | 全抜きが、抜く予定の牌を残して止まった `update` だけ `true`。理由・席・何ができたかは入れない（§5.2） |
 | `decision` | 人の判断の番号（人が答えた判断の数、0 から）。選択肢があるときだけ、ほかは `null`。**相手だけの判断は数えない**（数えると番号の飛びから相手に判断があったことが分かる。`crates/mj-wasm/src/game.rs` の `the_decision_number_counts_only_the_human`） |
+| `fever_reaches` | `choices` の立直のうち「フィーバーリーチ」になるもの（§5.7）。**フィーバーのルールで `choices` があるときだけ**の欄。ほかのルールでは欄がない |
 | `over` | 対局が終わったか（`game_end` が `events` に入った） |
 
 - 対局の結果（和了・流局・点数・順位）は、`events` の `hora`・`ryukyoku`・`kyoku_end`・`game_end` と `states` の `result` にある（牌譜と同じ）
@@ -184,10 +185,14 @@
 | 欄 | 中身 |
 |---|---|
 | `seats[].fever` | その席がフィーバー中なら `{double, wins, points}`（和了の数と点の合計）、入っていなければ `null` |
+| `seats[].fever_reach` | この局で「フィーバーリーチ」を宣言した席なら `{double}`、していなければ `null`。**宣言の行 `reach` の卓から**局の終わりまで残る。宣言牌がロンされたら、こちらだけが残り、`fever` は `null` のまま |
 | `seats[].tsumogiri_only` | ほかの人のフィーバー中で、ツモ切りしかできない |
 | `horas_in_kyoku` | この局のここまでの和了（0 回でも必ずある） |
 | `rake` | `kyoku_end` の時点だけ（0 でも必ずある） |
-- **いつからフィーバーになるか**：立直が成り立った `reach_accepted` の時点から（`reach_accepted.fever`、LOG_FORMAT §4.7）。発動は宣言の時にエンジンの中では決まっているが、宣言牌だけを先に送る間（§5.1）にほかの人へ知らせない
+- **いつからフィーバーになるか**：立直が成り立った `reach_accepted` の時点から（`reach_accepted.fever`、LOG_FORMAT §4.7）。ロンできる人が考えている間は、まだフィーバーではない
+- **「フィーバーリーチ」の宣言の印**（2026-12-16、オーナー。FEVER_RULES_PLAN §19）：フィーバーになる立直は、宣言の行 `reach` に `fever: {double}` が付き（LOG_FORMAT §4.7）、卓の `seats[].fever_reach` も同じ行から入る。どの席にも同じ行で、宣言牌と一緒に届くので、ロンするかを選ぶ人はそれを知って選ぶ。`double` は「ダブルフィーバーリーチ」
+- **候補ごとの印 `update.fever_reaches`**（同上）：`{"reach:9s": {"double": false}}`。鍵は `choices` の表記そのまま（手出しとツモ切りは別の鍵）で、なる候補だけが入る（1 つもなければ `{}`）。行動の表記・番号は変わらず、`act` で送るのは今までどおり `reach:9s`。**自分の手の情報なので、その席の人にだけ届く**。宣言・発動と同じ関数で数えるので、画面は数えない
+- 2 つの印は任意の欄を足しただけなので、**版は第 16 版のまま**（今の画面・サーバーは、知らない欄を読まずにそのまま動く。`web/packages/engine/src/online.ts` の版の数字も変えない）。画面がこの印でボタンを分ける時に版を上げるかは、対戦のセッションがその時に決める
 - `result`：フィーバーで局が続く和了の結果は、次の動きで消える（積みは `horas_in_kyoku`）
 - 和了の行（`hora`）のアリスの欄 `alice_mode`・`alice_hits`・`alice_steps` も牌譜のまま。画面は計算しない
 - 牌の表記は LOG_FORMAT §3（フィ萬 `Fm`・バ萬 `Bm`・虹 7 `7mn`・`7pn`・`7sn`）。選択肢・行動も同じ（`kita:Fm`）。前の表記（`kita:3m`）は選択肢にないので断られる
@@ -224,7 +229,7 @@
 
 ## 7. テスト
 - 代わりの打ち手・戻る・続けて時間切れ（§5.6、第14版）：Rust（`crates/mj-wasm/src/game.rs` の `the_standins_go_only_into_game_start_…`：戻った・戻らなかった・同じ席が 2 回、の牌譜が検査を通り、形の違う一覧は断る）、vitest `standins.test.ts`（古い `standin` を 1 行として読む）・`apps/game-server/tests/match.test.ts`・`messages.test.ts`、Playwright `game-online.spec.ts`（一覧は GAME_UI §10.2.14）
-- フィーバー三麻（§5.7、第13版）：Rust `crates/mj-wasm/tests/fever_session.rs`（40 局を最後まで：牌譜の検査、欄が牌譜の行と合う・`reach_accepted` より前に付かない・荒牌流局で残り 0／残りの枚数がどの判断でもエンジンと同じ〔槓・抜きを優先して打つ〕／半荘と知らない名前を断る・天鳳三麻に欄が付かない／画面のテストの局面が今のエンジンで同じ）、vitest（`asHuman`・抜きの選び方・自動の抜き）、Playwright `game-fever-play.spec.ts`（3 つの局を画面の操作で最後まで・アリスを 1 枚ずつ・ルールの選び方・天鳳三麻に何も出ない・Worker の中の RuleBot 同士 50 局）
+- フィーバー三麻（§5.7、第13版）：Rust `crates/mj-wasm/tests/fever_session.rs`（候補の印 `fever_reaches` は選択肢のある席の `update` だけに付き、選んだ立直の `reach` の行の印と同じ／40 局を最後まで：牌譜の検査、欄が牌譜の行と合う・`reach_accepted` より前に付かない・荒牌流局で残り 0／残りの枚数がどの判断でもエンジンと同じ〔槓・抜きを優先して打つ〕／半荘と知らない名前を断る・天鳳三麻に欄が付かない／画面のテストの局面が今のエンジンで同じ）、vitest（`asHuman`・抜きの選び方・自動の抜き）、Playwright `game-fever-play.spec.ts`（3 つの局を画面の操作で最後まで・アリスを 1 枚ずつ・ルールの選び方・天鳳三麻に何も出ない・Worker の中の RuleBot 同士 50 局）
 - 人の席が複数ある対局（§5.6、第12版）：Rust `crates/mj-wasm/tests/table_session.rs`（人の席の置き方で牌譜が変わらない／どの席の行も全情報版を redact したものと同じで、選択肢は自分の分だけ。2 人に同時に聞く場面も／切る所は行の種類だけで決まる／時計と判断の番号は席ごと）、vitest `web/packages/engine/tests/table-loop.test.ts`（本物の WASM と仮の時計：待ちの中で答えれば 0.4〜1.0 秒のまま・3 秒考えても中身は 1 つも変わらず時刻だけ・全席に同時・拒むのは本人にだけ・時間切れ・代わりの打ち手・全抜き）、`web/apps/game-server/tests/match.test.ts`（受け口から最後まで・拒む行動・**画面から `pacing` を送っても待ちが変わらない**・送る前の確かめが 6 種類の違反で送らずに止める・公平な半荘は止めない・切れた席）、Playwright `web/apps/replay/tests/game-online.spec.ts`（2〜3 の画面で同時に。受けた WebSocket の中身そのものを見る）。1 人の対局が変わらないことは `tenhou_fingerprint.rs` と今までのテスト
 - Rust（`crates/mj-wasm/src/game.rs`）：同じ種と同じ人の行動の列から同じ牌譜、牌譜の検査（`mj_log::validate_full`・`replay_strict`）、人の選択肢がエンジンの `human_choices` と同じ、北の選び分け（`kita`・`kita:tsumogiri` で牌譜の `tsumogiri` が変わる）、間違った行動を拒んで何も変えない、全情報版の牌譜は終わってからだけ、**画面へ渡す中身に牌山・他家の手牌・他家のツモが入らない**（200 対局の全部の `update`）、相手の観測のマスクの数が選択肢の数と同じ
 - Rust（同じファイル、§5.1・§6）：打牌を含む `update` は、相手が反応できてもできなくても打牌で終わり、次の `update` の形も同じ（60 局）／欄が §5 の表と同じ／抜きは嶺上のツモかロンと同じ `update`（相手がロンする・見送るの両方。人がロンできるときだけ先に送る）／途中までの `update` は後ろの行について何も言わない／抽選の相手でも同じ種・同じ人の行動から同じ牌譜

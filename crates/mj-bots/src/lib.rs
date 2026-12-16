@@ -76,7 +76,7 @@ impl PublicView {
                     v.bakaze = s.bakaze.kind().index();
                     v.visible[s.dora_indicator.kind().index()] += 1;
                 }
-                Event::Reach { actor } => pending_reach = Some(*actor),
+                Event::Reach { actor, .. } => pending_reach = Some(*actor),
                 Event::Dahai { actor, pai, .. } => {
                     let k = pai.kind().index();
                     let a = usize::from(*actor);

@@ -48,6 +48,11 @@ pub struct SeatView {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub fever: Option<Option<SeatFever>>,
+    /// この局でその席が「フィーバーリーチ」を宣言した（`reach.fever`）。宣言した行の卓から局の終わりまで。フィーバーのあるルールの卓には必ずあり、
+    /// 宣言していなければ `null`。フィーバーに入ったかは `fever`（宣言牌がロンされたら、こちらだけが残る）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub fever_reach: Option<Option<schema::FeverStart>>,
     /// 今その席はツモ切りしかできない（ほかの人のフィーバー中）。フィーバーのあるルールの卓には必ずある
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
@@ -293,6 +298,7 @@ impl Replay {
                     kita: Vec::new(),
                     riichi: false,
                     fever: self.rules.fever.enabled().then_some(None),
+                    fever_reach: self.rules.fever.enabled().then_some(None),
                     tsumogiri_only: self.rules.fever.enabled().then_some(false),
                 }
             })
@@ -371,6 +377,9 @@ impl Replay {
                 }
                 Body::Reach(r) => {
                     pending_riichi = Some(r.actor);
+                    if r.fever.is_some() {
+                        seats[usize::from(r.actor)].fever_reach = Some(r.fever.clone());
+                    }
                     actor = Some(r.actor);
                 }
                 Body::ReachAccepted(r) => {
@@ -384,6 +393,8 @@ impl Replay {
                         for s in seats.iter_mut() {
                             s.tsumogiri_only = Some(s.seat != r.actor);
                         }
+                        // 0.7 の牌譜には宣言の印がない：成り立った時に分かる
+                        seats[usize::from(r.actor)].fever_reach = Some(Some(f.clone()));
                         seats[usize::from(r.actor)].fever = Some(Some(SeatFever {
                             double: f.double,
                             wins: 0,

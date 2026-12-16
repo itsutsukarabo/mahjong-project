@@ -1,5 +1,4 @@
 // 生成：cargo test -p mj-log --features ts --test ts_types（MJ_UPDATE_TS=1）。手で書き換えない
-export type { Actor } from "./Actor";
 export type { AliceStep } from "./AliceStep";
 export type { Ankan } from "./Ankan";
 export type { Annotation } from "./Annotation";
@@ -22,6 +21,7 @@ export type { KyokuSummary } from "./KyokuSummary";
 export type { LogEvent } from "./LogEvent";
 export type { Meld } from "./Meld";
 export type { Player } from "./Player";
+export type { Reach } from "./Reach";
 export type { ReachAccepted } from "./ReachAccepted";
 export type { ReplayMeta } from "./ReplayMeta";
 export type { ResultView } from "./ResultView";

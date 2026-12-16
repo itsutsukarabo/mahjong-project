@@ -1460,7 +1460,7 @@ impl Kyoku {
         let k = tile.kind();
         let ki = k.index();
         // フィーバーになる立直の宣言牌は、ポン・大明槓・チーできない（ロンはできる。Q-A27 の B）
-        let fever_declaration = riichi_pending && self.fever_trigger(actor).is_some();
+        let fever_declaration = riichi_pending && self.fever_trigger(actor, None).is_some();
         for off in 1..self.n {
             let s = (actor + off) % self.n;
             // フィーバーの後、フィーバーの人でない席は応じない（ロン・鳴きなし。Q-A10）
@@ -1693,6 +1693,7 @@ impl Kyoku {
             !p.first_discard_done
         };
         if riichi {
+            let fever = self.fever_trigger(actor, Some(tile));
             let double = self.uninterrupted && first;
             let p = &mut self.players[usize::from(actor)];
             p.riichi = Some(if double {
@@ -1700,7 +1701,7 @@ impl Kyoku {
             } else {
                 RiichiKind::Single
             });
-            self.emit(Event::Reach { actor });
+            self.emit(Event::Reach { actor, fever });
         }
         let houtei = self.live() == 0;
         {
@@ -1959,11 +1960,7 @@ impl Kyoku {
             RespondKind::Discard => {
                 if riichi_pending {
                     // 宣言牌が通ったら、その手でフィーバーの発動を数える（Q-A9。ロンされたら発動しない）
-                    let fever = if self.fever.is_none() {
-                        self.fever_trigger(actor)
-                    } else {
-                        None
-                    };
+                    let fever = self.fever_trigger(actor, None);
                     self.accept_riichi(actor, fever);
                     if let Some(double) = fever {
                         self.fever = Some(Fever {
@@ -2046,13 +2043,26 @@ impl Kyoku {
         }
     }
 
-    /// 立直した `seat` の今の手（宣言牌を切った後）でフィーバーが発動するか。発動するなら `Some(ダブルか)`（FS §6、Q-A9）。
+    /// 立直の候補 `action`（`seat` の今の選択肢）を選ぶと「フィーバーリーチ」になるか。なるなら `Some(ダブルか)`。
+    /// 立直でない行動・フィーバーにならない立直は `None`。宣言の印（`Event::Reach`）・発動と同じ関数で数える
+    pub fn fever_reach(&self, seat: u8, action: Action) -> Option<bool> {
+        match action {
+            Action::Reach { tile, .. } => self.fever_trigger(seat, Some(tile)),
+            _ => None,
+        }
+    }
+
+    /// `seat` が立直すると、その手でフィーバーが発動するか。発動するなら `Some(ダブルか)`（FS §6、Q-A9）。
+    /// `cut`：これから切る宣言牌（まだ手にある）。切った後に呼ぶときは `None`。
+    /// 候補の印・宣言の印・宣言牌に応じる側の選択肢・発動の 4 か所が、全部この関数を呼ぶ。
     /// A：手の中と暗槓の 7 の枚数（7m・7p・7s をまたぐ）。B：抜いた牌（手の中の牌は数えない）
-    fn fever_trigger(&self, seat: u8) -> Option<bool> {
+    fn fever_trigger(&self, seat: u8, cut: Option<Tile>) -> Option<bool> {
         let f = &self.rules.fever;
-        if !f.enabled() {
+        // フィーバーは局に 1 回だけ（始まった後に立直する人はいない）
+        if !f.enabled() || self.fever.is_some() {
             return None;
         }
+        let cut = cut.map(|t| t.kind().index());
         let p = &self.players[usize::from(seat)];
         let sevens: Vec<u8> = [6usize, 15, 24]
             .iter()
@@ -2063,7 +2073,7 @@ impl Kyoku {
                     .filter(|m| m.kind == MeldKind::Ankan && m.tiles[0].kind().index() == i)
                     .map(|m| m.tiles.len() as u8)
                     .sum::<u8>();
-                p.c[i] + ankan
+                p.c[i] - u8::from(cut == Some(i)) + ankan
             })
             .collect();
         let a = f.trigger_sevens > 0 && sevens.iter().sum::<u8>() >= f.trigger_sevens;

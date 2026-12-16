@@ -301,7 +301,7 @@ pub(crate) fn our_flow(events: &[Event]) -> Vec<Value> {
         let v = match e {
             Event::Tsumo { actor, pai, .. } => json!(["tsumo", actor, pai.to_string()]),
             Event::Dahai { actor, pai, .. } => json!(["dahai", actor, pai.to_string()]),
-            Event::Reach { actor } => json!(["reach", actor]),
+            Event::Reach { actor, .. } => json!(["reach", actor]),
             Event::ReachAccepted { actor, .. } => json!(["reach_accepted", actor]),
             Event::Pon { actor, pai, .. } => json!(["pon", actor, pai.to_string()]),
             Event::Chi { actor, pai, .. } => json!(["chi", actor, pai.to_string()]),

@@ -125,7 +125,7 @@ pub fn kyoku_log(events: &[Event]) -> Vec<Value> {
                 let key = if *rinshan { "gangzimo" } else { "zimo" };
                 out.push(json!({key: {"l": l(*actor, oya), "p": mj(*pai)}}));
             }
-            Event::Reach { actor } => pending_reach = Some(*actor),
+            Event::Reach { actor, .. } => pending_reach = Some(*actor),
             Event::Dahai {
                 actor,
                 pai,

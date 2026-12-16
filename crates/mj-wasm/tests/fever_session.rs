@@ -80,7 +80,7 @@ fn fever_games_run_to_the_end_and_the_fields_follow_the_log() {
         let log = mj_log::parse_jsonl(&s.finished_log().unwrap()).unwrap();
         mj_log::validate_full(&log).unwrap();
         mj_log::replay::replay_strict(&log).unwrap_or_else(|e| panic!("seed {seed}: {e:?}"));
-        assert_eq!(log[0]["format_version"], "0.7");
+        assert_eq!(log[0]["format_version"], "0.8");
         assert_eq!(lines.len(), log.len());
 
         // 1 つずつ数え直して比べる。フィーバーの印は reach_accepted の行から
@@ -320,6 +320,81 @@ fn a_seat_gets_only_what_it_may_see_in_fever_games() {
     }
 }
 
+/// 「フィーバーリーチ」の候補の印 `fever_reaches`（GAME_PROTOCOL §5.7）：フィーバーのルールで、その席に選択肢がある `update` にだけ付く。
+/// 中身は自分の候補だけで、ほかの席には、印も、だれかに印のある候補があることも届かない。宣言すると、同じ印が `reach` の行で全部の席に届く
+#[test]
+fn the_marks_of_the_candidates_go_only_to_the_seat_that_chooses() {
+    let mut seen: BTreeMap<&str, usize> = BTreeMap::new();
+    for seed in (0..12u64).chain([175]) {
+        let seats = [0u8, 1, 2];
+        let mut s = Session::with_humans(cfg(seed, 0, Length::Single), &seats).unwrap();
+        let mut from = 0;
+        // 選んだ立直の（席、候補の印）。次の `reach` の行と比べる
+        let mut declared: Option<(u8, Option<Value>)> = None;
+        loop {
+            let p = s.pending_all();
+            let plan = s.send_plan_table(from);
+            let end = plan.last().map_or(from, |x| x.to);
+            let mut asked: BTreeMap<u8, Value> = BTreeMap::new();
+            for seat in seats {
+                let mut at = from;
+                for step in &plan {
+                    let u = s.update_of(seat, at, Some(step.to)).unwrap();
+                    at = step.to;
+                    let marks = u.get("fever_reaches");
+                    assert_eq!(marks.is_some(), u["choices"].is_array(), "seed {seed}");
+                    for e in u["events"].as_array().unwrap() {
+                        if e["type"] == "reach" {
+                            let (who, mark) = declared.as_ref().unwrap();
+                            assert_eq!(e["actor"], json!(who), "seed {seed}");
+                            assert_eq!(e.get("fever"), mark.as_ref(), "seed {seed} seat {seat}");
+                            *seen.entry("lines").or_default() += 1;
+                        }
+                    }
+                    let Some(m) = marks else {
+                        // 印のことは、選択肢のない席の update のどこにも出ない
+                        assert!(!u.to_string().contains("fever_reaches"));
+                        continue;
+                    };
+                    let own = &p.humans.iter().find(|x| x.0 == seat).unwrap().1;
+                    for (k, v) in m.as_object().unwrap() {
+                        assert!(k.starts_with("reach:") && own.contains(k), "{k} of {own:?}");
+                        assert!(v["double"].is_boolean() && v.as_object().unwrap().len() == 1);
+                        *seen.entry("marks").or_default() += 1;
+                    }
+                    if own.iter().any(|c| c.starts_with("reach:"))
+                        && m.as_object().unwrap().is_empty()
+                    {
+                        *seen.entry("only plain").or_default() += 1;
+                    }
+                    asked.insert(seat, m.clone());
+                }
+            }
+            from = end;
+            if s.is_over() {
+                break;
+            }
+            let acts: Vec<(u8, String)> = p
+                .humans
+                .iter()
+                .map(|(seat, ch)| (*seat, pick(&s, *seat, ch, true)))
+                .collect();
+            declared = acts
+                .iter()
+                .find(|a| a.1.starts_with("reach:"))
+                .map(|(seat, a)| (*seat, asked[seat].get(a).cloned()));
+            if declared.as_ref().is_some_and(|d| d.1.is_some()) {
+                *seen.entry("declared").or_default() += 1;
+            }
+            s.act(&acts).unwrap();
+        }
+    }
+    println!("{seen:?}");
+    for k in ["marks", "only plain", "declared", "lines"] {
+        assert!(seen.get(k).copied().unwrap_or(0) > 0, "no {k}: {seen:?}");
+    }
+}
+
 /// 残りの枚数は、どの判断の時もエンジンの値と同じ
 #[test]
 fn the_tiles_left_are_the_engines() {
@@ -387,6 +462,7 @@ fn fever_is_one_kyoku_only_and_tenhou_tables_get_no_fever_fields() {
     let u = Session::new(c).unwrap().update(0, None).unwrap();
     let v = &u["states"][0];
     assert!(v.get("horas_in_kyoku").is_none() && v["seats"][0].get("fever").is_none());
+    assert!(v["seats"][0].get("fever_reach").is_none() && u.get("fever_reaches").is_none());
     // 設定の JSON：省けば天鳳三麻、知らない名前は断る
     let base = json!({"seed": "0x1", "human_seat": 0, "salt": "00112233445566778899aabbccddeeff", "game_id": "g", "players": ["a", "b", "c"]});
     assert_eq!(

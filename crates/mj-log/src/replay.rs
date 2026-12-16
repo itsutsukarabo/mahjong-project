@@ -13,7 +13,7 @@ use mj_core::action::Action;
 use mj_core::kyoku::{Decision, Kyoku, KyokuSetup};
 use mj_core::tile::Tile;
 use mj_core::wall::Wall;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -84,6 +84,20 @@ pub struct ReplayedDecision {
     /// 応答の判断で、ほかの席のロン・鳴きが先に決まったため、この席の選んだ行動が牌譜から分からない（ロン以外のどれでもあり得る）。
     /// 例：ポンを選んだが、ほかの席のロンが優先された。`chosen` は見送りとして再生する
     pub hidden: bool,
+    /// 「フィーバーリーチ」になる立直の候補（注釈の `fever_reaches`）。フィーバーのないルールでは None
+    pub fever_reaches: Option<Value>,
+}
+
+/// 選択肢のうち「フィーバーリーチ」になるもの：`{"reach:9s": {"double": false}}`（LOG_FORMAT §6、GAME_PROTOCOL §5.7）。
+/// 1 つもなければ空、フィーバーの発動の条件がないルールでは None。なるかは宣言の印・発動と同じ `Kyoku::fever_reach`
+pub fn fever_reaches(k: &Kyoku, seat: u8, choices: &[Action]) -> Option<Value> {
+    k.rules().fever.enabled().then(|| {
+        let marks = choices.iter().filter_map(|a| {
+            let double = k.fever_reach(seat, *a)?;
+            Some((a.to_string(), json!({"double": double})))
+        });
+        Value::Object(marks.collect())
+    })
 }
 
 /// D-146 の欄（`kita`・`ankan`・`kakan` の `tsumogiri`）。学習の道具の再生では比べない（D-147）
@@ -112,6 +126,7 @@ fn replay_inner(events: &[Value], strict: bool) -> Result<Vec<ReplayedDecision>,
     let gs = events.first().ok_or_else(|| LogError("empty log".into()))?;
     let rules = crate::start_rules(gs["format_version"].as_str(), &gs["rules"])?;
     let rules = Arc::new(rules);
+    let old_fever = gs["format_version"] == crate::FORMAT_VERSION_FEVER_OLD;
     // 局ごとに分ける（kyoku_idx で突き合わせる）
     let mut kyokus: BTreeMap<i64, Vec<&Value>> = BTreeMap::new();
     for e in events {
@@ -172,6 +187,7 @@ fn replay_inner(events: &[Value], strict: bool) -> Result<Vec<ReplayedDecision>,
                     choices: d.choices.clone(),
                     chosen: a,
                     hidden,
+                    fever_reaches: fever_reaches(&k, d.seat, &d.choices),
                 });
                 // D-148：牌譜の北抜きの欄が、人の選べる北（ツモった北・手牌の北）なら、その北で再生する。判断ポイントの記録は `Kita` のまま
                 let play = match (a, log.get(at).and_then(|e| e[EXT_FIELD].as_bool())) {
@@ -208,6 +224,14 @@ fn replay_inner(events: &[Value], strict: bool) -> Result<Vec<ReplayedDecision>,
                 {
                     o.remove(EXT_FIELD);
                 }
+            }
+            // 0.7 の牌譜の `reach` には宣言の印がない
+            if old_fever
+                && theirs["type"] == "reach"
+                && theirs.get("fever").is_none()
+                && let Some(o) = mine.as_object_mut()
+            {
+                o.shift_remove("fever");
             }
             if let Some(o) = theirs.as_object_mut() {
                 for key in [
@@ -358,6 +382,14 @@ pub fn check_annotations(
                     "annotation {k}/{e}/seat {seat}: choices {got:?} != engine {want:?}"
                 ));
             }
+        }
+        if let Some(f) = a.get("fever_reaches")
+            && Some(f) != d.fever_reaches.as_ref()
+        {
+            return err(format!(
+                "annotation {k}/{e}/seat {seat}: fever_reaches {f} != engine {:?}",
+                d.fever_reaches
+            ));
         }
     }
     Ok(annotations.len())

@@ -183,7 +183,7 @@ pub fn kyoku_seat_stats(events: &[Event], n: u8) -> Vec<SeatStats> {
                     }
                 }
             }
-            Event::Reach { actor } => riichi[usize::from(*actor)] = true,
+            Event::Reach { actor, .. } => riichi[usize::from(*actor)] = true,
             Event::Chi { actor, .. }
             | Event::Pon { actor, .. }
             | Event::Daiminkan { actor, .. } => call[usize::from(*actor)] = true,
