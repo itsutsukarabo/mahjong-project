@@ -3,15 +3,20 @@
 //!
 //! cargo run --release -p mj-features --example perturb_obs -- --log 牌譜.jsonl [--log ...] --out DIR [--per-kind 250] [--seed 1]
 //!
+//! `--rank-scenes`（STAGE3_PLAN §11.2 の測り 1）：オーラス・延長戦の、着順の条件で答えが変わりうる判断だけを全部（per-kind は見ない）。
+//! 種類は W（和了でき、ほかの手もある）・R（同じ牌で立直もダマもできる）・D（立直の選択がなく、聴牌を取る打牌が 2 種類以上）、変え方は base と持ち点の交換 2 つ。
+//! OBS_V2 の足した配列も x.bin に書く（条件が変わる場面かは Python が、モデルを見ずにこの配列から決める）
+//!
 //! 変えるのはイベント列（見えている所）だけで、シャンテン数・点数・現物・待ちの残りなどの計算した欄は、観測を作る本物のコードが作り直す。
 //! 合法手は元のまま（自分の赤を替えた変え方だけ、選択肢の牌の赤も一緒に替える）。行：i32 の見出し [判断, 変え方, 種類, 出来事の長さ]
 use mj_core::action::Action;
 use mj_core::event::Event;
 use mj_core::kyoku::Kyoku;
+use mj_core::kyoku::RANK_STATS;
 use mj_core::rules::Rules;
 use mj_core::shanten::ShantenCalc;
 use mj_core::tile::{Tile, TileKind};
-use mj_features::obs::{MAX_EVENTS, Observer, RewardInput};
+use mj_features::obs::{ACT_X, MAX_EVENTS, Observer, RewardInput, STATE_X, TILE_X, TILE_X_PER};
 use mj_features::reward::preset;
 use mj_log::replay::{kyoku_setup, replay};
 use rand_chacha::ChaCha8Rng;
@@ -70,6 +75,44 @@ fn kind_of(c: &[Action]) -> Option<usize> {
         any(|a| matches!(a, Action::Dahai { .. })),
     ];
     t.iter().position(|&x| x)
+}
+
+/// `--rank-scenes` の種類
+const RANK_KINDS: [&str; 3] = ["W", "R", "D"];
+
+/// W・R・D（D は候補の数だけで見る。聴牌を取る打牌が 2 種類以上かは、足した配列を作ってから見る）
+fn rank_kind_of(c: &[Action]) -> Option<usize> {
+    if c.iter().any(|a| matches!(a, Action::Tsumo | Action::Ron)) {
+        return Some(0);
+    }
+    let reach = |t: &Tile| {
+        c.iter()
+            .any(|a| matches!(a, Action::Reach { tile, .. } if tile == t))
+    };
+    let dahai: Vec<Tile> = c
+        .iter()
+        .filter_map(|a| match a {
+            Action::Dahai { tile, .. } => Some(*tile),
+            _ => None,
+        })
+        .collect();
+    if dahai.iter().any(reach) {
+        return Some(1);
+    }
+    let any_reach = c.iter().any(|a| matches!(a, Action::Reach { .. }));
+    (!any_reach && dahai.len() >= 2).then_some(2)
+}
+
+/// 聴牌を取る打牌の数（`tile_x` の点差の条件のうち、順位の期待値がどこかで 0 でない牌。赤とふつうの 5 は別に数える）
+fn tenpai_tiles(tile_x: &[f32]) -> usize {
+    tile_x
+        .chunks(TILE_X_PER)
+        .filter(|r| {
+            r[TILE_X_PER - 8 * RANK_STATS..]
+                .chunks(RANK_STATS)
+                .any(|w| w[3] > 0.0)
+        })
+        .count()
 }
 
 fn plain(k: usize) -> Tile {
@@ -484,9 +527,14 @@ impl Ctx<'_> {
 }
 
 fn main() {
-    let mut a = std::env::args().skip(1);
+    let mut a = std::env::args().skip(1).peekable();
+    let mut rank_scenes = false;
     let (mut logs, mut out, mut per, mut seed) = (Vec::new(), String::new(), 250usize, 1u64);
     while let Some(x) = a.next() {
+        if x == "--rank-scenes" {
+            rank_scenes = true;
+            continue;
+        }
         let v = a.next().expect("value");
         match x.as_str() {
             "--log" => logs.push(v),
@@ -511,7 +559,25 @@ fn main() {
     for (gi, g) in games.iter().enumerate() {
         let r = replay(g).expect("replay");
         for d in &r {
-            if let (true, Some(k)) = (d.choices.len() >= 2, kind_of(&d.choices)) {
+            let k = if rank_scenes {
+                let s = g
+                    .iter()
+                    .find(|e| e["type"] == "kyoku_start" && e["kyoku_idx"] == d.kyoku_idx)
+                    .expect("kyoku_start");
+                let (wind, num) = (
+                    s["bakaze"].as_str().expect("bakaze"),
+                    s["kyoku"].as_u64().expect("kyoku"),
+                );
+                let last = g[0]["rules"]["table"]["num_players"].as_u64().expect("n");
+                if wind == "E" || (wind == "S" && num < last) {
+                    None
+                } else {
+                    rank_kind_of(&d.choices)
+                }
+            } else {
+                kind_of(&d.choices)
+            };
+            if let (true, Some(k)) = (d.choices.len() >= 2, k) {
                 let key = [
                     gi as u64,
                     d.kyoku_idx as u64,
@@ -531,9 +597,11 @@ fn main() {
     }
     let mut want: BTreeMap<(usize, i64, u64, u8), usize> = BTreeMap::new();
     for (k, v) in &mut pool {
-        eprintln!("{}: {} decisions", KINDS[*k], v.len());
+        let kinds: &[&str] = if rank_scenes { &RANK_KINDS } else { &KINDS };
+        eprintln!("{}: {} decisions", kinds[*k], v.len());
         v.sort_unstable();
-        for x in v.iter().take(per) {
+        let take = if rank_scenes { v.len() } else { per };
+        for x in v.iter().take(take) {
             want.insert((x.1, x.2, x.3, x.4), *k);
         }
     }
@@ -552,6 +620,7 @@ fn main() {
         file("mask"),
         file("waits"),
     );
+    let mut fx = rank_scenes.then(|| file("x"));
     let mut dims: Vec<(String, usize)> = Vec::new();
     let mut rng = ChaCha8Rng::seed_from_u64(seed);
     let (mut id, mut same) = (0i32, BTreeMap::<&str, [u64; 2]>::new());
@@ -588,13 +657,21 @@ fn main() {
                     let r10 = preset("tenhou-sanma-10dan-tonnan")
                         .expect("preset")
                         .input(rules.table.num_players);
-                    let base = obs.observe(k.events(), d.seat, &d.choices, &r7);
+                    let (base, base_x) = obs.observe_with_x(k.events(), d.seat, &d.choices, &r7);
+                    if rank_scenes && kind == 2 && tenpai_tiles(&base_x.tile_x) < 2 {
+                        continue;
+                    }
                     for (vi, v) in VARIANTS.iter().enumerate() {
+                        if rank_scenes
+                            && !matches!(*v, "base" | "own_score_swap" | "opp_scores_swap")
+                        {
+                            continue;
+                        }
                         let Some((e, c)) = cx.apply(v, k.events(), &d.choices, &mut rng) else {
                             continue;
                         };
                         let rw = if *v == "reward_10dan" { &r10 } else { &r7 };
-                        let o = obs.observe(&e, d.seat, &c, rw);
+                        let (o, ox) = obs.observe_with_x(&e, d.seat, &c, rw);
                         let s = same.entry(v).or_default();
                         s[0] += 1;
                         s[1] += u64::from(
@@ -659,6 +736,16 @@ fn main() {
                         }
                         let m: Vec<u8> = o.mask.iter().map(|&x| u8::from(x)).collect();
                         fm.write_all(&m).expect("write");
+                        if let Some(fx) = &mut fx {
+                            // 長さは mj-features の定数（x_dims）：state_x・tile_x・act_x・events_x（MAX_EVENTS まで 0 で埋める）
+                            for x in ox.state_x.iter().chain(&ox.tile_x).chain(&ox.act_x) {
+                                fx.write_all(&x.to_le_bytes()).expect("write");
+                            }
+                            for i in 0..MAX_EVENTS {
+                                let x = f32::from(ox.events_x.get(i).copied().unwrap_or(0));
+                                fx.write_all(&x.to_le_bytes()).expect("write");
+                            }
+                        }
                         for x in &o.cand_waits {
                             fw.write_all(&x.to_le_bytes()).expect("write");
                         }
@@ -671,7 +758,12 @@ fn main() {
             }
         }
     }
-    let meta = json!({"kinds": KINDS, "variants": VARIANTS, "dims": dims, "keys": keys,
+    let kinds: Vec<&str> = if rank_scenes {
+        RANK_KINDS.to_vec()
+    } else {
+        KINDS.to_vec()
+    };
+    let meta = json!({"kinds": kinds, "x_dims": [STATE_X, TILE_X, ACT_X, MAX_EVENTS], "variants": VARIANTS, "dims": dims, "keys": keys,
                       "observation_unchanged": same.iter().map(|(k, v)| (k.to_string(), json!(v))).collect::<serde_json::Map<_, _>>()});
     std::fs::write(
         format!("{out}/meta.json"),
