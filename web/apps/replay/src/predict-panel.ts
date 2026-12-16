@@ -220,7 +220,7 @@ function candRow(c: CandReview, pr: PointReview, isDiscard: boolean): HTMLElemen
   tr.dataset.action = c.action;
   if (c.chosen) tr.classList.add("chosen");
   const name = el("td");
-  const lab = actionLabel(c.action);
+  const lab = actionLabel(c.action, pr.entry.fever_reaches?.[c.action]);
   const box = el("span", "tiles");
   box.append(el("span", "", `${c.chosen ? "★" : ""}${lab.verb}`));
   for (const t of lab.tiles) box.append(tileEl(t));
@@ -436,7 +436,7 @@ export class PredictPanel {
     const e = cur.entry;
     root.dataset.key = `${e.kyoku_idx}:${e.event_idx}:${e.seat}`;
     const head = el("div", "pv-head");
-    const lab = actionLabel(e.decision);
+    const lab = actionLabel(e.decision, e.fever_reaches?.[e.decision]);
     head.append(
       el("b", "", `${this.host.roundLabel(e.kyoku_idx)}　#${e.event_idx}　席 ${e.seat}（${names[e.seat] ?? ""}）の判断：`),
       `${lab.verb}${lab.tiles.length ? ` ${lab.tiles.join(" ")}` : ""}${lab.extra ? ` ${lab.extra}` : ""}`,

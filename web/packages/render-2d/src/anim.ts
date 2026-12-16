@@ -27,6 +27,32 @@ export interface PlayOptions {
   scale?: number;
 }
 
+/** 掛け声の一番大きい瞬間の倍率（下のアニメーションの 2 つ目のコマ） */
+const SHOUT_PEAK = 1.08;
+
+/**
+ * 長い掛け声（「ダブルフィーバーリーチ」は「リーチ」の 4 倍近い幅）を枠の中に入れる：左右にはみ出すぶんだけ内側へ寄せ、枠より長いときだけ字を縮める。
+ * 枠は卓（[data-part=board]）、固定レイアウトは左右のカードの内側（FX_SIDE、GAME_UI §9.20）。測るのはこの掛け声を出すときの 1 回だけ
+ */
+const FX_SIDE = 324;
+function fitShout(sh: HTMLElement, anchor: HTMLElement, scale: number): void {
+  const overlay = anchor.closest<HTMLElement>(".fx-overlay");
+  const frame = overlay ?? anchor.closest<HTMLElement>("[data-part=board]");
+  if (!frame) return;
+  const f = frame.getBoundingClientRect();
+  const a = anchor.getBoundingClientRect();
+  const margin = overlay ? FX_SIDE : 4;
+  const min = (f.left - a.left) / scale + margin;
+  const max = (f.right - a.left) / scale - margin;
+  const room = max - min;
+  let w = sh.offsetWidth * SHOUT_PEAK;
+  if (w > room) {
+    sh.style.fontSize = `${Math.floor(Number.parseFloat(getComputedStyle(sh).fontSize) * (room / w) * 10) / 10}px`;
+    w = sh.offsetWidth * SHOUT_PEAK;
+  }
+  sh.style.left = `${Math.round(Math.min(Math.max(0, min + w / 2), max - w / 2))}px`;
+}
+
 /** 手がかりどおりに動かす。動かしたアニメーションの数を返す（テスト・計測用） */
 export function playCues(root: HTMLElement, before: Rects, cues: Cues, opts: PlayOptions): number {
   let count = 0;
@@ -74,12 +100,13 @@ export function playCues(root: HTMLElement, before: Rects, cues: Cues, opts: Pla
     if (anchor) {
       const sh = document.createElement("div");
       sh.className = `shout shout-${cues.shout.kind}`;
-      sh.textContent = shoutLabel(cues.shout.kind);
+      sh.textContent = shoutLabel(cues.shout.kind, cues.shout.fever);
       anchor.append(sh);
+      if (cues.shout.fever) fitShout(sh, anchor, scale);
       const a = sh.animate(
         [
           { opacity: 0, transform: "translate(-50%, -50%) scale(0.6)" },
-          { opacity: 1, transform: "translate(-50%, -50%) scale(1.08)", offset: 0.18 },
+          { opacity: 1, transform: `translate(-50%, -50%) scale(${SHOUT_PEAK})`, offset: 0.18 },
           { opacity: 1, transform: "translate(-50%, -50%) scale(1)", offset: 0.7 },
           { opacity: 0, transform: "translate(-50%, -50%) scale(1)" },
         ],

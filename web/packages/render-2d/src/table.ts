@@ -505,7 +505,7 @@ function chipEl(c: ChoiceView, tiles: TileRenderer): HTMLElement {
   chip.dataset.action = c.action;
   if (c.chosen) chip.classList.add("chip-chosen");
   if (c.best) chip.classList.add("chip-best");
-  const l = actionLabel(c.action);
+  const l = actionLabel(c.action, c.fever);
   chip.append(el("span", "chip-verb", l.verb + (l.extra ? ` ${l.extra}` : "")));
   if (l.tiles.length > 0) {
     const t = el("span", "chip-tiles");

@@ -1,6 +1,7 @@
 // 予測の確認（REPLAY_UI §12、D-134）：注釈の predict（LOG_FORMAT §6.1）の予測と、エンジン（mj-wasm の predict_truth）が出した
 // 本当の値を並べ、大きく違う所に印を付ける。ここでは値を並べて比べるだけで、シャンテン数・待ち・当たり牌・役・点数は計算しない（原則1）。
 // 判断ポイントの対応付けは (kyoku_idx, event_idx, seat) のキーで行い、エンジンの値のキーと一致を確かめる（CLAUDE.md）。
+import type { Annotation } from "@mj/log-types";
 
 /** 牌の種類の並び（赤の区別なし。LOG_FORMAT §3） */
 export const KINDS = [
@@ -67,6 +68,8 @@ export interface PredictEntry {
   decision: string;
   model: string | null;
   policy: Map<string, number>;
+  /** 「フィーバー立直」になる立直の候補（注釈のまま） */
+  fever_reaches?: Annotation["fever_reaches"];
   predict: Predict;
 }
 
@@ -188,6 +191,7 @@ export function parsePredictEntries(text: string): PredictEntry[] {
       decision: o.decision,
       model: typeof o.model === "string" ? o.model : null,
       policy,
+      ...(o.fever_reaches && typeof o.fever_reaches === "object" ? { fever_reaches: o.fever_reaches as Annotation["fever_reaches"] } : {}),
       predict: { winner: numArr(p.winner), deal_in: isNum(p.deal_in) ? p.deal_in : undefined, candidates, reads },
     });
   }

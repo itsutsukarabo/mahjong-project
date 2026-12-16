@@ -177,7 +177,7 @@ export function statusAiEl(lay: AnnotationLayout | null, mode: SelectionMode | n
     const chip = document.createElement("span");
     chip.className = c.chosen ? "fxs-chip fxs-chip-chosen" : "fxs-chip";
     chip.dataset.action = c.action;
-    const l = actionLabel(c.action);
+    const l = actionLabel(c.action, c.fever);
     chip.append(text("fxs-verb", l.verb + (l.extra ? ` ${l.extra}` : "")));
     if (l.tiles.length > 0) {
       const t = document.createElement("span");

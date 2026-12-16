@@ -2,7 +2,7 @@
 // 区画 i は手牌の i 枚目（ツモ牌があれば最後の区画）。各区画の「打牌の行動の表記」（DECISION_POINTS §5）も持つ。
 // 将来のゲームモードでは、エンジンが返す合法手の一覧にこの表記があるかで区画を押せるかを決める
 // （ここでは合法手の判定はしない。原則1）。
-import type { Annotation, SeatView } from "@mj/log-types";
+import type { Annotation, FeverStart, SeatView } from "@mj/log-types";
 
 export interface BandSlot {
   /** 区画の番号（0 始まり、左から） */
@@ -62,6 +62,8 @@ export interface ChoiceView {
   chosen: boolean;
   /** 一番確率の高い行動（同じ確率なら選択肢の並びで先のもの） */
   best: boolean;
+  /** 「フィーバー立直」になる候補（注釈の fever_reaches のまま） */
+  fever?: FeverStart;
 }
 
 export interface AnnotationLayout {
@@ -106,6 +108,7 @@ export function layoutAnnotation(a: Annotation, seat: Pick<SeatView, "hand" | "d
       slot,
       chosen: action === a.decision,
       best: action === bestAction,
+      ...(a.fever_reaches?.[action] && { fever: a.fever_reaches[action] }),
     };
   });
   const bySlot = new Map<number, ChoiceView>();

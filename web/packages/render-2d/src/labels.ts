@@ -1,5 +1,5 @@
 // 表示用の文字列の表（役の id → 日本語名など）。ルールの処理ではない（どの役が付くか・何点かは牌譜に書かれている）。
-import type { Hora } from "@mj/log-types";
+import type { FeverStart, Hora } from "@mj/log-types";
 import type { ShoutKind } from "@mj/table-model";
 import { tableKindNow } from "./table-kind";
 
@@ -99,8 +99,15 @@ const SHOUT_JA: Record<Exclude<ShoutKind, "kita">, string> = {
   tsumo: "ツモ",
 };
 
+/**
+ * フィーバーに入る立直の言葉（オーナー 2026-12-16）：卓の上の掛け声は「フィーバーリーチ」、AI の候補の一覧は漢字の書き方にそろえて「フィーバー立直」。
+ * 印（卓の fever_reach・注釈の fever_reaches）を見るだけで、ここでルールは数えない
+ */
+const feverPrefix = (f: FeverStart | null | undefined): string => (f ? (f.double ? "ダブルフィーバー" : "フィーバー") : "");
+
 /** 発声の吹き出しの言葉 */
-export const shoutLabel = (k: ShoutKind): string => (k === "kita" ? nukiJa().shout : SHOUT_JA[k]);
+export const shoutLabel = (k: ShoutKind, fever?: FeverStart | null): string =>
+  k === "kita" ? nukiJa().shout : `${k === "reach" ? feverPrefix(fever) : ""}${SHOUT_JA[k]}`;
 
 const LIMIT_JA: Record<string, string> = {
   mangan: "満貫",
@@ -148,10 +155,10 @@ const ACT_JA: Record<string, string> = {
   pass: "見送り",
 };
 
-/** 行動の表記（DECISION_POINTS §5）→ 短い日本語。牌の部分は牌の表記のまま返す */
-export function actionLabel(action: string): { verb: string; tiles: string[]; tsumogiri: boolean; extra: string } {
+/** 行動の表記（DECISION_POINTS §5）→ 短い日本語。牌の部分は牌の表記のまま返す。fever：その立直の候補の印（注釈の fever_reaches） */
+export function actionLabel(action: string, fever?: FeverStart | null): { verb: string; tiles: string[]; tsumogiri: boolean; extra: string } {
   const [kind = "", arg = "", flag = ""] = action.split(":");
-  const verb = kind === "kita" ? nukiJa().act : (ACT_JA[kind] ?? kind);
+  const verb = kind === "kita" ? nukiJa().act : `${kind === "reach" ? feverPrefix(fever) : ""}${ACT_JA[kind] ?? kind}`;
   const tiles = arg && kind !== "declare" && kind !== "pass" ? arg.split(",") : [];
   let extra = "";
   if (kind === "declare") extra = arg === "tenpai" ? "聴牌" : "ノーテン";

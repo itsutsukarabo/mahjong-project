@@ -1,6 +1,6 @@
 // アニメーションの手がかり：「前の卓の状態」と「次の卓の状態」の差から、どの牌がどこからどこへ動いたかを作る
 // （docs/spec/REPLAY_UI.md §5）。ルールの判断はしない：イベントの種類と、手牌・河・副露の並びの差を見るだけ。
-import type { SeatView, TableView } from "@mj/log-types";
+import type { FeverStart, SeatView, TableView } from "@mj/log-types";
 import { type DrawnUse, hiddenPicks } from "./drawn";
 
 /** 画面の上の牌の置き場所。レンダラーは同じ形のキー（placeKey）を DOM の data-key に付ける */
@@ -49,7 +49,8 @@ export interface Cues {
   moves: Move[];
   /** 新しく現れた牌（ツモ・槓・ドラ表示牌） */
   appear: Place[];
-  shout: { seat: number; kind: ShoutKind } | null;
+  /** fever：宣言した立直が「フィーバーリーチ」（その行の卓の fever_reach。印を見るだけで、ルールは数えない） */
+  shout: { seat: number; kind: ShoutKind; fever?: FeverStart } | null;
 }
 
 const NONE: Cues = { moves: [], appear: [], shout: null };
@@ -210,7 +211,7 @@ export function cuesBetween(prev: TableView | null, next: TableView, opts: CueOp
       break;
     }
     case "reach":
-      shout = { seat: a, kind: "reach" };
+      shout = { seat: a, kind: "reach", ...(n.fever_reach && { fever: n.fever_reach }) };
       break;
     case "chi":
     case "pon":

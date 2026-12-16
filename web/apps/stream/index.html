@@ -72,6 +72,9 @@
       .rd-tenpai[data-level="riichi"] .rd-meter i { background: #c8463d; }
       .act { display: inline-flex; align-items: center; gap: 0.2rem; min-width: 0; overflow: hidden; }
       .act-tiles { display: inline-flex; gap: 1px; }
+      /* フィーバー立直・ダブルフィーバー立直：候補の表の行の中だけ 2 段（数字の欄の幅を残す） */
+      .drow3 .act-fever { display: flex; flex-direction: column; line-height: 1.1; font-size: max(0.43rem, var(--mj-min-font, 0px)); letter-spacing: -0.08em; }
+      .drow3 .act:has(.act-fever) { gap: 0.08rem; }
       .act-extra { font-size: max(0.55rem, var(--mj-min-font, 0px)); color: #c3c2b7; font-weight: 400; }
       /* ③ の点の予測（margin_by のある注釈）：見立て・点差・着順の確率、詳しいカードと簡易のカード */
       .olstrip { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 0.4rem; font-size: max(0.58rem, var(--mj-min-font, 0px)); letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; font-variant-numeric: tabular-nums; }

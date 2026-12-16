@@ -147,3 +147,19 @@ describe("drawn uses from the engine", () => {
     expect(m.ankanDrawn()).toEqual({ "1:0": "5pr" });
   });
 });
+
+describe("the call of a reach", () => {
+  const before = view(10, "tsumo", 1, with1(seat(1, H, "S", { fever: null, fever_reach: null })));
+  const at = (extra: Partial<SeatView>) => view(11, "reach", 1, with1(seat(1, H, "S", extra)));
+  it("takes the mark from the table's fever_reach of the one who declared, and from nothing else", () => {
+    expect(cuesBetween(before, at({ fever: null, fever_reach: { double: true } })).shout).toEqual({ seat: 1, kind: "reach", fever: { double: true } });
+    // 印なし（フィーバーにならない立直・0.7 の牌譜の宣言の行）、欄のない卓（天鳳三麻・古い牌譜）、ほかの席の印
+    expect(cuesBetween(before, at({ fever: null, fever_reach: null })).shout).toEqual({ seat: 1, kind: "reach" });
+    expect(cuesBetween(before, at({})).shout).toEqual({ seat: 1, kind: "reach" });
+    const other = { ...others[0]!, fever_reach: { double: false } };
+    expect(cuesBetween(before, view(11, "reach", 1, [other, seat(1, H, "S", { fever_reach: null }), others[1]!])).shout).toEqual({ seat: 1, kind: "reach" });
+  });
+  it("is the same for a hidden hand", () => {
+    expect(cuesBetween(before, at({ fever_reach: { double: false } }), hidden).shout).toEqual({ seat: 1, kind: "reach", fever: { double: false } });
+  });
+});

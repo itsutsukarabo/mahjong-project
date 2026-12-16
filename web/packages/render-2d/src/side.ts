@@ -32,7 +32,7 @@ export function renderSide(container: HTMLElement, list: Annotation[], view: Tab
     for (const act of acts) {
       const p = probs.get(act) ?? null;
       const row = el("div", act === a.decision ? "side-row side-chosen" : "side-row");
-      const l = actionLabel(act);
+      const l = actionLabel(act, a.fever_reaches?.[act]);
       row.append(el("span", "side-act", `${l.verb}${l.tiles.length ? ` ${l.tiles.join(",")}` : ""}${l.tsumogiri ? " ツモ切り" : ""}${l.extra ? ` ${l.extra}` : ""}`));
       const bar = el("span", "side-bar");
       const fill = el("span", "side-fill");

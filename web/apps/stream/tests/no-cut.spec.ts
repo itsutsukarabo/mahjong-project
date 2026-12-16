@@ -6,7 +6,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type Page, expect, test } from "@playwright/test";
+import { type Page, expect, test } from "./fixture";
 import { testPort } from "./ports";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -21,6 +21,8 @@ interface Row {
   event_idx: number;
   seat: number;
 }
+const LONG = "rl-s3-pt"; // 想定pt・点差・相手ごとの放銃の全部がある注釈
+const MARKED = "u0012345/mjpy-9090-5409m.fresh.greedy";
 const rowsOf = (fx: string): Row[] => readFileSync(join(fixtures, `${fx}.annot.jsonl`), "utf8").trim().split(NL).map((l) => JSON.parse(l) as Row);
 
 /** 長い値の統計：更新 12,345 回・386 時間前・評価・打ち方の指標・③ の見張り */
@@ -76,6 +78,19 @@ test.beforeAll(async ({}, info) => {
     const [u, name] = id.split("/") as [string, string];
     mkdirSync(join(run, "samples", u), { recursive: true });
     for (const k of ["mjlog", "annot"]) copyFileSync(join(fixtures, `${fx}.${k}.jsonl`), join(run, "samples", u, `${name}.${k}.jsonl`));
+  }
+  // 手で作った注釈：立直の候補に全部「ダブルフィーバー」の印（いちばん長い名前）。実際の印はフィーバーの学習の環境ができてから（2026-12-16）
+  {
+    const [u, name] = MARKED.split("/") as [string, string];
+    mkdirSync(join(run, "samples", u), { recursive: true });
+    {
+      copyFileSync(join(fixtures, `${LONG}.mjlog.jsonl`), join(run, "samples", u, `${name}.mjlog.jsonl`));
+      put(join("samples", u, `${name}.annot.jsonl`), readFileSync(join(fixtures, `${LONG}.annot.jsonl`), "utf8").trim().split(NL).map((x) => {
+        const a = JSON.parse(x) as { policy?: [string, number][]; choices?: string[] };
+        const names = [...(a.choices ?? []), ...(a.policy ?? []).map(([n]) => n)].filter((n) => n.startsWith("reach:"));
+        return JSON.stringify(names.length > 0 ? { ...a, fever_reaches: Object.fromEntries(names.map((n) => [n, { double: true }])) } : a);
+      }));
+    }
   }
   const port = testPort(7540, info.workerIndex);
   base = `http://127.0.0.1:${port}`;
@@ -184,6 +199,48 @@ for (const [name, query, root, min] of [
       expect(errors).toEqual([]);
     });
   }
+
+  test(`${name}: a reach marked in fever_reaches is named ダブルフィーバー立直 whole, and still no number and no tile is cut`, async ({ page }) => {
+    test.setTimeout(180_000);
+    const errors = await open(page, query, MARKED);
+    const at = rowsOf(LONG).filter((r) => (JSON.stringify(r).match(/"reach:/g) ?? []).length > 0);
+    expect(at.length).toBeGreaterThan(5);
+    const bad = new Set<string>();
+    let named = 0;
+    for (const [w, h] of [[1920, 1080], [2560, 1440], [1280, 720]] as const) {
+      await page.setViewportSize({ width: w, height: h });
+      for (const r of at) {
+        await page.evaluate(([e, k]) => window.__stream.hold(e!, k), [r.event_idx, r.kyoku_idx]);
+        const got = await page.evaluate(() => {
+          const acts = [...document.querySelectorAll<HTMLElement>(".dcard .act, .fxs-chip")].filter((e) => e.checkVisibility());
+          const reach = acts.filter((e) => /立直/.test(e.textContent!));
+          return {
+            names: reach.map((e) => e.querySelector(".act-verb, .fxs-verb")!.textContent),
+            tiles: reach.map((e) => e.querySelectorAll(".tile").length),
+            cut: reach
+              .filter((e) => {
+                const box = e.getBoundingClientRect();
+                const host = e.closest(".dcard, #fxStatus")!.getBoundingClientRect();
+                return e.scrollWidth > e.clientWidth || box.right > host.right + 0.5 || [...e.children].some((c) => c.getBoundingClientRect().right > box.right + 0.5);
+              })
+              .map((e) => `${e.parentElement!.className} ${e.textContent} ${e.scrollWidth}/${e.clientWidth}`),
+          };
+        });
+        named += got.names.length;
+        for (const n of got.names) if (n !== "ダブルフィーバー立直") bad.add(`${w} ${r.kyoku_idx}:${r.event_idx} 名前 ${n}`);
+        for (const n of got.tiles) if (n !== 1) bad.add(`${w} ${r.kyoku_idx}:${r.event_idx} 牌 ${n}`);
+        for (const n of got.cut) bad.add(`${w} ${r.kyoku_idx}:${r.event_idx} 切れ ${n}`);
+        const x = await look(page, min ? "#fx" : "#seatband", w === 1920 ? min : 0);
+        for (const n of [...x.small, ...x.cut]) bad.add(`${w} ${r.kyoku_idx}:${r.event_idx} ${n}`);
+        const over = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>(".dcard")].filter((c) => c.scrollHeight > c.clientHeight + 1).map((c) => `カードの高さ ${c.scrollHeight}/${c.clientHeight}`));
+        for (const n of over) bad.add(`${w} ${r.kyoku_idx}:${r.event_idx} ${n}`);
+        if (process.env.MJ_CUT_SHOTS && r === at[0]) await page.screenshot({ path: join(process.env.MJ_CUT_SHOTS, `marked-${min}-${w}.png`) });
+      }
+    }
+    expect(named).toBeGreaterThan(20);
+    expect([...bad].slice(0, 40)).toEqual([]);
+    expect(errors).toEqual([]);
+  });
 
   test(`${name}: the learning panel's pages cut no number${min ? " and have no text smaller than 12px" : ""}`, async ({ page }) => {
     test.setTimeout(180_000);

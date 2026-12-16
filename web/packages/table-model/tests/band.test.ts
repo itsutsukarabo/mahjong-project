@@ -26,6 +26,11 @@ describe("band slots", () => {
     expect(bandSlots(seat(["1m", "2m"], null)).length).toBe(2);
   });
 
+  it("carries the fever mark of the annotation (fever_reaches) to that choice only", () => {
+    const a: Annotation = { game_id: "g", kyoku_idx: 0, event_idx: 1, seat: 0, decision: "dahai:1m", choices: ["dahai:1m", "reach:1m", "reach:5p"], fever_reaches: { "reach:5p": { double: true } } };
+    expect(layoutAnnotation(a, seat(["1m", "5p"], null)).choices.map((c) => c.fever)).toEqual([undefined, undefined, { double: true }]);
+  });
+
   it("splits an annotation into slot choices and other choices", () => {
     const a: Annotation = {
       game_id: "g", kyoku_idx: 0, event_idx: 1, seat: 0, decision: "dahai:5p:tsumogiri",

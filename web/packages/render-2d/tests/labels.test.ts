@@ -24,6 +24,18 @@ describe("the words for pulling a tile (table-model の tableKind の nukiMany)"
   });
 });
 
+describe("the words for a reach that starts a fever (オーナー 2026-12-16)", () => {
+  it("the call: フィーバーリーチ・ダブルフィーバーリーチ by the mark only, リーチ without it", () => {
+    expect([shoutLabel("reach"), shoutLabel("reach", null), shoutLabel("reach", { double: false }), shoutLabel("reach", { double: true })]).toEqual(["リーチ", "リーチ", "フィーバーリーチ", "ダブルフィーバーリーチ"]);
+    expect(shoutLabel("ron", { double: true })).toBe("ロン");
+  });
+  it("the choice: フィーバー立直・ダブルフィーバー立直, the tile stays a tile; other actions never change", () => {
+    expect(actionLabel("reach:9s", { double: false })).toEqual({ verb: "フィーバー立直", tiles: ["9s"], tsumogiri: false, extra: "" });
+    expect(actionLabel("reach:7mr:tsumogiri", { double: true })).toEqual({ verb: "ダブルフィーバー立直", tiles: ["7mr"], tsumogiri: true, extra: "" });
+    expect([actionLabel("reach:9s").verb, actionLabel("reach:7m", null).verb, actionLabel("dahai:7m", { double: true }).verb]).toEqual(["立直", "立直", "打"]);
+  });
+});
+
 describe("limitName", () => {
   it("uses hora.limit when present (including 3・4 han mangan)", () => {
     expect(limitName(hora(4, 30, 0, "mangan"))).toBe("満貫");

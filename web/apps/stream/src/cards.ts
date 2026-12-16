@@ -1,7 +1,7 @@
 // 卓の上の「席の帯」（STREAM_UI §3.2）：席ごとのプレイヤーの札と、その席の最後の判断の「判断カード」。
 // 判断カードは注釈（D-022）をそのまま並べるだけ：選んだ行動、確率の高い順に上位 4 件、価値、選んだ行動が最大確率でないか。
 // 視点は回さない。並びは画面の上の席の位置に合わせる（左の席 → 左、右の席 → 右、下の席 → 真ん中）
-import type { Annotation, TableView } from "@mj/log-types";
+import type { Annotation, FeverStart, TableView } from "@mj/log-types";
 import { type Seating, WIND_JA, actionLabel, relPos, tilesNow } from "@mj/render-2d";
 import { type PredictCandidate, type PredictEntry, modelLabel, parseModelName } from "@mj/table-model";
 import type { ModelOrigin } from "../shared/protocol";
@@ -72,13 +72,18 @@ function tilesOf(tiles: string[], cls: string): HTMLElement {
 }
 
 /** 行動の表記（「打 [5p]」「立直 [5p]」「ポン [5p][5p]」「見送り」） */
-function actionEl(action: string): HTMLElement {
-  const a = actionLabel(action);
+function actionEl(action: string, fever?: FeverStart): HTMLElement {
+  const a = actionLabel(action, fever);
   const box = document.createElement("span");
   box.className = "act";
   const verb = document.createElement("span");
   verb.className = "act-verb";
-  verb.textContent = a.verb;
+  if (fever) {
+    // 「ダブル｜フィーバー立直」「フィーバー｜立直」：候補の表では 2 段に組む（1 行では数字の欄を押し出す。§3.2.3）
+    const at = fever.double ? "ダブル".length : "フィーバー".length;
+    verb.classList.add("act-fever");
+    for (const t of [a.verb.slice(0, at), a.verb.slice(at)]) verb.append(Object.assign(document.createElement("span"), { textContent: t }));
+  } else verb.textContent = a.verb;
   box.append(verb);
   if (a.tiles.length > 0) box.append(tilesOf(a.tiles, "act-tiles"));
   if (a.tsumogiri || a.extra) {
@@ -278,7 +283,7 @@ function decisionCardEl(a: Annotation, fresh: boolean, pred: PredictEntry | unde
   label.className = "dcard-label";
   label.textContent = fresh ? "いまの判断" : "前の判断";
   label.dataset.short = fresh ? "いま" : "前"; // 見出しが入りきらないときの短い形（fitHead）
-  head.append(label, actionEl(a.decision));
+  head.append(label, actionEl(a.decision, a.fever_reaches?.[a.decision]));
   if (differs) {
     const d = document.createElement("span");
     d.className = "dcard-differs";
@@ -377,7 +382,7 @@ function decisionCardEl(a: Annotation, fresh: boolean, pred: PredictEntry | unde
     }
     const aux = [typeof cp === "number" ? `局の始まりとの差 ${ptText(cp)}` : "", typeof e0 === "number" ? `期待の着順 ${e0.toFixed(2)}` : ""].filter((x) => x);
     if (aux.length > 0) g.title = `${typeof vs === "number" ? "想定pt（選んだ手との差）。" : ""}${aux.join("・")}`;
-    row.append(rank, actionEl(act), bar, d, m, g);
+    row.append(rank, actionEl(act, a.fever_reaches?.[act]), bar, d, m, g);
     list.append(row);
   }
   card.append(list);
