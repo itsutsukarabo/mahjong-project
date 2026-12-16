@@ -20,7 +20,7 @@ import torch
 
 from .config import from_dict
 from .diagnose import SLOT_KIND, load_any
-from .model import dims_of
+from .model import dims_of, x_env_kw
 from .rollout import TENSOR_KEYS, forward, to_device
 
 W = 5  # 牌の種類ごとの分析の数
@@ -62,7 +62,7 @@ def run(model, cfg, games: int, seed: int, bots: tuple[int, ...], acts: Acts, la
     e = cfg.env
     sched = [(i, mj_py.game_seed(seed, i), [s in bots for s in range(3)]) for i in range(games)]
     env = mj_py.VecEnv(rules=e.rules, num_tables=min(256, games), seed=seed, threads=0, reward=e.reward, max_events=e.max_events,
-                       overrides=e.overrides(), schedule=sched, debug_obs=True, record_logs=True)
+                       overrides=e.overrides(), schedule=sched, debug_obs=True, record_logs=True, **x_env_kw(cfg, model))
     off = {n: o for n, o, _ in layout}
     dc, to = off["discard_candidates"], off["table"]
     gen = torch.Generator().manual_seed(seed)

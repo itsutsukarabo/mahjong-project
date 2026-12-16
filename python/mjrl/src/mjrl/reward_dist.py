@@ -23,7 +23,7 @@ import torch  # noqa: E402
 
 from .config import from_dict  # noqa: E402
 from .diagnose import load_any  # noqa: E402
-from .model import dims_of  # noqa: E402
+from .model import dims_of, x_env_kw  # noqa: E402
 from .rollout import TENSOR_KEYS, forward, to_device  # noqa: E402
 
 plt.rcParams["font.family"] = ["Yu Gothic", "Meiryo", "DejaVu Sans"]
@@ -33,7 +33,7 @@ def play(cfg, model, games: int, seed: int, bots_seats: tuple[int, ...]) -> dict
     e = cfg.env
     sched = [(i, mj_py.game_seed(seed, i), [s in bots_seats for s in range(3)]) for i in range(games)]
     env = mj_py.VecEnv(rules=e.rules, num_tables=min(256, games), seed=seed, threads=0, reward=e.reward,
-                       max_events=e.max_events, overrides=e.overrides(), schedule=sched)
+                       max_events=e.max_events, overrides=e.overrides(), schedule=sched, **x_env_kw(cfg, model))
     gen = torch.Generator().manual_seed(seed)
     fins = []
     b = env.observe()

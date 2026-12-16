@@ -282,6 +282,7 @@ def audit_model(model, cfg, games: int, seed: int, dev, mode: str) -> dict:
     from .learned_audit import LearnedTally
     from .model import AUX_HAND, AUX_TENPAI, AUX_WAITS
     from .predict import POLICY_TILES_VISIBLE
+    from .model import x_env_kw
     from .rollout import TENSOR_KEYS, forward, to_device
 
     e = cfg.env
@@ -291,7 +292,7 @@ def audit_model(model, cfg, games: int, seed: int, dev, mode: str) -> dict:
     names = mj_py.action_names()
     sched = [(i, mj_py.game_seed(seed, i), [False] * n) for i in range(games)]
     env = mj_py.VecEnv(rules=e.rules, num_tables=min(64, games), seed=seed, threads=1, reward=e.reward, max_events=e.max_events,
-                       overrides=e.overrides(), schedule=sched, record_logs=True)
+                       overrides=e.overrides(), schedule=sched, record_logs=True, **x_env_kw(cfg, model))
     rng = np.random.default_rng(seed)
     pending: dict[int, list] = defaultdict(list)
     tally = Tally()

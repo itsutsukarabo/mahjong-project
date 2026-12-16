@@ -28,7 +28,7 @@ import torch
 
 from .config import from_dict
 from .diagnose import load_any
-from .model import dims_of
+from .model import dims_of, x_env_kw
 from .recheck_train import STRATA, crn_u, sample_with, strata_tables, stratum_of
 from .rollout import TENSOR_KEYS, forward, to_device
 
@@ -66,7 +66,7 @@ def collect(model, cfg, games: int, seed: int, per_kind: int, reps: int, dev, rn
     n = 3 if "sanma" in e.rules else 4
     sched = [(i, mj_py.game_seed(seed, i), [False] * n) for i in range(games)]
     env = mj_py.VecEnv(rules=e.rules, num_tables=min(256, games), seed=seed, threads=0, reward=e.reward,
-                       max_events=e.max_events, overrides=e.overrides(), schedule=sched)
+                       max_events=e.max_events, overrides=e.overrides(), schedule=sched, **x_env_kw(cfg, model))
     names = mj_py.action_names()
     head = np.array([x.split(":")[0] for x in names])
     tables = strata_tables()
@@ -177,7 +177,7 @@ def examples_table(model, cfg, ex_dir: Path, dev) -> list[dict]:
         target = (info["kyoku_idx"], info["event_idx"], info["seat"])
         e = cfg.env
         env = mj_py.VecEnv(rules=e.rules, num_tables=1, seed=seed_, threads=1, reward=e.reward, max_events=e.max_events,
-                           overrides=e.overrides(), schedule=[(g, mj_py.game_seed(seed_, g), [False, False, False])])
+                           overrides=e.overrides(), schedule=[(g, mj_py.game_seed(seed_, g), [False, False, False])], **x_env_kw(cfg))
         b = env.observe()
         found = None
         while not env.is_done and found is None:

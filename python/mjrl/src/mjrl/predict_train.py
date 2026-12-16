@@ -26,7 +26,7 @@ import torch.nn.functional as F
 
 from .config import from_dict
 from .diagnose import load_any
-from .model import AUX_HAND, AUX_SHANTEN, AUX_TENPAI, AUX_WAITS, NUM_KINDS, SHANTEN_CLASSES, dims_of
+from .model import AUX_HAND, AUX_SHANTEN, AUX_TENPAI, AUX_WAITS, NUM_KINDS, SHANTEN_CLASSES, dims_of, x_env_kw
 from .predict import YAKU_LABELS, PredictHeads, action_kind_names, calib_table, compress, discard_kind, ece, rel_outcome
 from .recheck_train import crn_u, sample_with
 from .rollout import TENSOR_KEYS, to_device
@@ -41,7 +41,7 @@ def play_chunk(model, cfg, seed: int, first: int, games: int, dev, branch_frac: 
     n = 3 if "sanma" in e.rules else 4
     sched = [(first + i, mj_py.game_seed(seed, first + i), [False] * n) for i in range(games)]
     env = mj_py.VecEnv(rules=e.rules, num_tables=min(256, games), seed=seed, threads=0, reward=e.reward,
-                       max_events=e.max_events, overrides=e.overrides(), schedule=sched)
+                       max_events=e.max_events, overrides=e.overrides(), schedule=sched, **x_env_kw(cfg, model))
     kinds = action_kind_names()
     # 見えている枚数（自分の手を含む、方策の入力の tiles 区画の後ろ 34。÷4）
     vis_off = {nm: o for nm, o, _ in env.policy_layout}["tiles"] + 34

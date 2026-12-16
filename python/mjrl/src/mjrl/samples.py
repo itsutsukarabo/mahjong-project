@@ -24,7 +24,7 @@ import numpy as np
 import torch
 
 from .config import Config
-from .model import MjModel
+from .model import MjModel, x_env_kw
 from .pool import LATEST, Pool
 from .rollout import TENSOR_KEYS, forward, to_device
 
@@ -121,6 +121,7 @@ def play_mode(
         overrides=e.overrides(),
         schedule=sched,
         player_names=names,
+        **x_env_kw(cfg, model, *opponents.values()),
     )
     an = np.array(action_names(), dtype=object)
     annots: dict[int, list[dict]] = {}

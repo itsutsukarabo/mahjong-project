@@ -27,7 +27,7 @@ import torch
 from .config import from_dict
 from .diagnose import load_any
 from .evaluate import ARRANGEMENTS_3, eval_seed
-from .model import dims_of
+from .model import dims_of, x_env_kw
 from .rollout import TENSOR_KEYS, forward, to_device
 
 
@@ -45,7 +45,7 @@ def play(cfg, model, walls: int, greedy: bool, dev: torch.device, seed: int) -> 
     sched = [(w * len(arr) + ai, eval_seed(cfg.eval.final_seed, w), [not x for x in pat]) for w in range(walls) for ai, pat in enumerate(arr)]
     e = cfg.env
     env = mj_py.VecEnv(rules=e.rules, num_tables=cfg.eval.tables, seed=cfg.eval.seed, threads=e.threads, reward=e.reward,
-                       max_events=e.max_events, overrides=e.overrides(), schedule=sched, record_logs=True)
+                       max_events=e.max_events, overrides=e.overrides(), schedule=sched, record_logs=True, **x_env_kw(cfg, model))
     gen = torch.Generator(device=dev).manual_seed(seed)
     b = env.observe()
     fins = list(b["finished"])

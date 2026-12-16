@@ -24,6 +24,7 @@ import mj_py
 import numpy as np
 import torch
 
+from .model import x_env_kw
 from .rollout import TENSOR_KEYS, forward, to_device
 
 RULES = "tenhou-sanma"
@@ -36,7 +37,7 @@ def play(games: int, seed: int, model, dev: torch.device, self_play: bool, table
         bots = [False] * 3 if self_play else [s != g % 3 for s in range(3)]
         sched.append((g, int(mj_py.game_seed(seed, g)), bots))
     env = mj_py.VecEnv(rules=RULES, num_tables=min(tables, games), seed=seed, threads=0, reward="tenhou-sanma-7dan+",
-                       schedule=sched, record_logs=True)
+                       schedule=sched, record_logs=True, **x_env_kw(model))
     b = env.observe()
     fins = list(b["finished"])
     decisions = 0

@@ -23,7 +23,7 @@ import torch
 
 from .config import from_dict
 from .diagnose import load_any
-from .model import CAND_X, dims_of
+from .model import CAND_X, dims_of, x_env_kw
 from .rollout import TENSOR_KEYS, forward, to_device
 
 
@@ -33,7 +33,7 @@ def collect(model, cfg, games: int, seed: int) -> dict:
     kita = names.index("kita")
     sched = [(i, mj_py.game_seed(seed, i), [False] * 3) for i in range(games)]
     env = mj_py.VecEnv(rules=e.rules, num_tables=min(256, games), seed=seed, threads=0, reward=e.reward,
-                       max_events=e.max_events, overrides=e.overrides(), schedule=sched)
+                       max_events=e.max_events, overrides=e.overrides(), schedule=sched, **x_env_kw(cfg, model))
     rng = np.random.default_rng(seed)
     keep = {k: [] for k in TENSOR_KEYS}
     stats = {"kita_legal": 0, "mask_ok": 0, "cand_slot_ok": 0, "kita_in_top3": 0, "legal_counts": []}

@@ -255,13 +255,14 @@ def deal_in_eval(model, cfg, games: int, seed: int, dev) -> dict:
     import mj_py
 
     from .model import AUX_TENPAI
+    from .model import x_env_kw
     from .rollout import TENSOR_KEYS, forward, to_device
 
     e = cfg.env
     n = 3 if "sanma" in e.rules else 4
     sched = [(i, mj_py.game_seed(seed, i), [False] * n) for i in range(games)]
     env = mj_py.VecEnv(rules=e.rules, num_tables=min(256, games), seed=seed, threads=0, reward=e.reward,
-                       max_events=e.max_events, overrides=e.overrides(), schedule=sched)
+                       max_events=e.max_events, overrides=e.overrides(), schedule=sched, **x_env_kw(cfg, model))
     dk = discard_kind()
     rng = np.random.default_rng(seed)
     P, Y, D, G = [], [], [], []  # 組ごとの予測・答え・判断の番号・危ない局面か

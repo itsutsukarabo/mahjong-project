@@ -20,14 +20,14 @@ import torch
 
 from .config import from_dict
 from .diagnose import SLOT_KIND, Names, kind_class, load_any
-from .model import Dims, dims_of
+from .model import Dims, dims_of, x_env_kw
 from .rollout import TENSOR_KEYS, forward, to_device
 
 
 def run(model, cfg, layout, games: int, seed: int, nm: Names) -> dict:
     e = cfg.env
     env = mj_py.VecEnv(rules=e.rules, num_tables=min(128, games), seed=seed, threads=0, reward=e.reward, max_events=e.max_events,
-                       overrides=e.overrides(), schedule=[(i, mj_py.game_seed(seed, i), [False] * 3) for i in range(games)], debug_obs=True)
+                       overrides=e.overrides(), schedule=[(i, mj_py.game_seed(seed, i), [False] * 3) for i in range(games)], debug_obs=True, **x_env_kw(cfg, model))
     off = {n: o for n, o, _ in layout}
     so = off["seats"]
     gen = torch.Generator().manual_seed(seed)

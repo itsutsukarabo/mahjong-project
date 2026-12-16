@@ -25,7 +25,7 @@ import torch
 from .config import from_dict
 from .diagnose import load_any
 from .evaluate import ARRANGEMENTS_3, eval_seed
-from .model import dims_of
+from .model import dims_of, x_env_kw
 from .rollout import TENSOR_KEYS, forward, to_device
 
 METRICS = ("hora", "delta", "reward_1b", "rank")
@@ -43,7 +43,7 @@ def play(model, cfg, walls: int, reps: int, base: int, dev, greedy: bool = False
                 gid = (w * len(arr) + ai) * reps + r
                 sched.append((gid, gs, [not x for x in pat]))  # pat の True がモデルの席、ほかは RuleBot
     env = mj_py.VecEnv(rules=e.rules, num_tables=min(512, len(sched)), seed=base, threads=0, reward=e.reward,
-                       max_events=e.max_events, overrides=e.overrides(), schedule=sched)
+                       max_events=e.max_events, overrides=e.overrides(), schedule=sched, **x_env_kw(cfg, model))
     out = np.full((walls, len(arr), reps, len(METRICS), 2), np.nan)
     gen = torch.Generator(device=dev).manual_seed(base)
     b = env.observe()
