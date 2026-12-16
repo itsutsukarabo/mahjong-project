@@ -200,6 +200,62 @@ for (const [name, query, root, min] of [
     });
   }
 
+  test(`${name}: at 2560×1440 and 1280×720 too, the cards cut no number and no ツモ切り at any decision`, async ({ page }) => {
+    test.setTimeout(300_000);
+    const bad = new Set<string>();
+    // 放銃の欄の左の余裕（px。字の幅は OS で違うので、落ちたときにあと何 px かを見る）
+    const slack: Record<string, [number, string]> = {};
+    for (const [fx, id] of Object.entries(SAMPLES)) {
+      const errors = await open(page, query, id);
+      const at = [...new Map(rowsOf(fx).map((r) => [`${r.kyoku_idx}:${r.event_idx}`, r])).values()];
+      for (const [w, h] of [[2560, 1440], [1280, 720]] as const) {
+        await page.setViewportSize({ width: w, height: h });
+        for (const r of at) {
+          await page.evaluate(([e, k]) => window.__stream.hold(e!, k), [r.event_idx, r.kyoku_idx]);
+          for (const n of (await look(page, min ? "#fx" : "#seatband", 0)).cut) bad.add(`${w} ${fx} ${r.kyoku_idx}:${r.event_idx} ${n}`);
+          if (min) continue;
+          const [room, text] = await page.evaluate(() =>
+            [...document.querySelectorAll<HTMLElement>("#seatband .drow3:not([hidden]) .drow3-deal")]
+              .flatMap((d) => [...d.children].map((b) => [b.getBoundingClientRect().left - d.getBoundingClientRect().left, d.parentElement!.textContent!] as [number, string]))
+              .reduce((x, y) => (y[0] < x[0] ? y : x), [1e9, ""] as [number, string]),
+          );
+          if (room < (slack[w]?.[0] ?? 1e9)) slack[w] = [room, `${fx} ${r.kyoku_idx}:${r.event_idx} ${text}`];
+        }
+      }
+      expect(errors).toEqual([]);
+    }
+    if (!min) console.log(`放銃の欄の余裕（今の形、ふつうの行、px）：${JSON.stringify(slack)}`);
+    expect([...bad].slice(0, 60)).toEqual([]);
+  });
+
+  if (!min)
+    test(`${name}: where the deal-in numbers do not fit, only that row puts the point gaps on two lines, in the same height`, async ({ page }) => {
+      test.setTimeout(180_000);
+      const errors = await open(page, query, SAMPLES["rl-s3-pt"]);
+      const rows = () =>
+        page.evaluate(() =>
+          [...document.querySelectorAll<HTMLElement>("#seatband .drow3:not(.drow3-cols):not([hidden])")].map((r) => ({ key: `${r.closest<HTMLElement>("[data-seat]")!.dataset.seat} ${r.dataset.action}`, narrow: r.dataset.narrow === "1", h: r.getBoundingClientRect().height, two: new Set([...r.querySelectorAll(".gp-opp")].map((x) => Math.round(x.getBoundingClientRect().top))).size === 2 })),
+        );
+      for (const [w, h] of [[1920, 1080], [1280, 720]] as const) {
+        await page.setViewportSize({ width: w, height: h });
+        await page.evaluate(() => window.__stream.hold(78, 4));
+        await page.evaluate(() => document.querySelector("#wide")?.remove());
+        await page.evaluate(() => window.__stream.redrawBand());
+        const before = await rows();
+        // 字の幅が 5 割広い環境のつもりで、1 つの席の内訳だけを広げて描き直す
+        await page.addStyleTag({ content: '#seatband [data-seat="1"] .drow-by { letter-spacing: 0.25em !important; }' }).then((e) => e.evaluate((x) => ((x as HTMLElement).id = "wide")));
+        await page.evaluate(() => window.__stream.redrawBand());
+        const after = await rows();
+        const hit = after.filter((r) => r.narrow);
+        expect(hit.length).toBeGreaterThan(0);
+        expect(hit.every((r) => r.two)).toBe(true);
+        expect(after.filter((r) => !r.key.startsWith("1 "))).toEqual(before.filter((r) => !r.key.startsWith("1 ")));
+        after.forEach((r, i) => expect(Math.abs(r.h - before[i]!.h), r.key).toBeLessThan(1));
+        expect((await look(page, "#seatband", 0)).cut).toEqual([]);
+      }
+      expect(errors).toEqual([]);
+    });
+
   test(`${name}: a reach marked in fever_reaches is named ダブルフィーバー立直 whole, and still no number and no tile is cut`, async ({ page }) => {
     test.setTimeout(180_000);
     const errors = await open(page, query, MARKED);

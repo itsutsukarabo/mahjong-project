@@ -133,6 +133,8 @@
       .drow3-deal[data-level="high"] { color: #ff8a80; font-weight: 700; }
       .drow3-gap { text-align: right; font-size: max(0.5rem, var(--mj-min-font, 0px)); }
       .drow3-gap .gp { gap: 0.25rem; justify-content: flex-end; }
+      /* 放銃の数字が切れる行だけ（cards.ts の fitRows）：点差を相手ごとに 1 段ずつ */
+      .drow3[data-narrow] .drow3-gap .gp { display: flex; flex-direction: column; align-items: flex-end; gap: 0; line-height: 1.05; }
       .drow3-rank { text-align: right; }
       .drow3-rank[data-sign="plus"] { color: #7fd99a; }
       .drow3-rank[data-sign="minus"] { color: #ff8a80; }

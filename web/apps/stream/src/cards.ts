@@ -606,11 +606,27 @@ function fitHead(h: HTMLElement): void {
 }
 
 /**
+ * 放銃の欄（合計・相手ごとの内訳）が欄の左にはみ出して切れる行だけ、点差を相手ごとに 1 段ずつ（2 段）に組んで幅を空ける（data-narrow）。
+ * 放銃の欄が 2 段なので、行の高さは変わらない。固定レイアウトは内訳と点差が 2 行目にあり、欄の箱がない（display: contents）ので対象外
+ */
+function fitRows(host: HTMLElement): void {
+  const rows = [...host.querySelectorAll<HTMLElement>(".drow3:not(.drow3-cols)")];
+  for (const r of rows) delete r.dataset.narrow;
+  const cut = rows.filter((r) => {
+    const deal = r.querySelector<HTMLElement>(".drow3-deal");
+    const box = deal?.getBoundingClientRect();
+    return !!box && box.width > 0 && [...deal!.children].some((x) => x.getBoundingClientRect().left < box.left);
+  });
+  for (const r of cut) r.dataset.narrow = "1";
+}
+
+/**
  * 描いた後に 1 回測って直す（字の幅・高さは OS で違う）。カードの中身（行・列・候補の数）は変えない。
  * カードの高さに入りきらないときだけ、候補の表の字を詰める（data-squeeze）
  */
 function fitCards(host: HTMLElement): void {
   for (const h of host.querySelectorAll<HTMLElement>(".dcard-head")) fitHead(h);
+  fitRows(host);
   for (const card of host.querySelectorAll<HTMLElement>(".dcard")) {
     delete card.dataset.squeeze;
     if (card.scrollHeight > card.clientHeight + 1) card.dataset.squeeze = "1";
