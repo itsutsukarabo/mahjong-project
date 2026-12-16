@@ -10,8 +10,12 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readF
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type Page, expect, test } from "@playwright/test";
+import { type Page, expect as baseExpect, test } from "@playwright/test";
 import { testPort } from "./ports";
+
+// 待つのは「その形になる」ことだけで、速さは見ない。混んだ PC・CI では開くのに 5 秒を超えることがあるので、上限を長く（条件が満たされたらすぐ進む）
+const expect = baseExpect.configure({ timeout: 30_000 });
+test.describe.configure({ timeout: 120_000 });
 
 const here = dirname(fileURLToPath(import.meta.url));
 const app = join(here, "..");
@@ -138,11 +142,25 @@ async function open(page: Page, query = ""): Promise<string[]> {
   return errors;
 }
 
-const panelFits = (page: Page) =>
-  page.evaluate(() => {
-    const p = document.querySelector<HTMLElement>("#panel")!;
-    return p.scrollHeight <= p.clientHeight + 1;
-  });
+/**
+ * 右の欄が画面に収まる。牌譜が始まって「再生中：…」の行が 2 行になったときなど、欄の中身が伸びた直後は、次に描く前に
+ * 出来事の行を削る（main.ts の ResizeObserver → trimTicker）まであふれている。描いた後の形を待って見る（run 49708861022）
+ */
+const expectPanelFits = (page: Page) =>
+  expect
+    .poll(() =>
+      page.evaluate(() => {
+        const p = document.querySelector<HTMLElement>("#panel")!;
+        return p.scrollHeight - p.clientHeight;
+      }),
+    )
+    .toBeLessThanOrEqual(1);
+
+/** 打ち方の指標の行（実験 1 に 2 回・実験 2 に 1 回）。使うテストが自分で書く（落ちた後は新しい worker が空の実験から始めるので、前のテストに頼らない） */
+function writeBehavior(): void {
+  writeFileSync(join(run1, "behavior.jsonl"), `${[behaviorRow(30, T0, 0), behaviorRow(60, T0, 1)].join("\n")}\n`);
+  writeFileSync(join(run2, "behavior.jsonl"), `${behaviorRow(10, T1, 2)}\n`);
+}
 
 test("the server takes --run more than once", async ({}, info) => {
   const { proc, out } = await startServer(["--run", run1, "--run", run2, "--port", String(testPort(5390, info.workerIndex))]);
@@ -192,7 +210,7 @@ test("joins s1a3 and s1b3 into one timeline and follows the second one", async (
   }
   // 1280×720 でも出来事は 2 件以上（前は 1 件しか入らなかった）
   expect(await page.locator("[data-part=happening]").count()).toBeGreaterThanOrEqual(2);
-  expect(await panelFits(page)).toBe(true);
+  await expectPanelFits(page);
   // 評価は今の実験の最新。打ち手の名前に実験の名前を付ける
   await expect(page.locator("#eval")).toContainText("AI（s1b3 u20）");
   // 2つ目の実験に記録が増える → 付いていく
@@ -207,10 +225,8 @@ test("joins s1a3 and s1b3 into one timeline and follows the second one", async (
 });
 
 test("puts the learning seat at the bottom and shows the RuleBot card without probabilities", async ({ page }) => {
-  // 待つのは「その牌譜が出る」ことだけで、速さは見ない。混んだ PC では開くのに 5 秒を超えることがあるので、上限を長く
-  test.setTimeout(120_000);
   const errors = await open(page, "&page=charts");
-  await expect.poll(() => page.evaluate(() => window.__stream.current()), { timeout: 30_000 }).toBe("u0000010/mjpy-777-7.greedy");
+  await expect.poll(() => page.evaluate(() => window.__stream.current())).toBe("u0000010/mjpy-777-7.greedy");
   // players：席0 = pool@u5、席1 = s1b3@u10（学習している席）、席2 = rulebot → 下は席1
   expect(await page.evaluate(() => window.__stream.seat())).toBe(1);
   await expect(page.locator(".seatp-0 [data-part=seat-name]")).toHaveText("最新の AI（u10）");
@@ -218,9 +234,9 @@ test("puts the learning seat at the bottom and shows the RuleBot card without pr
   expect(names).toEqual(["ルールベースのボット", "最新の AI（u10）", "過去の AI（u5）"].sort());
   // URL で席を決めたらそれに従う
   await page.goto(`${base}/?anim=0&speed=100000&page=charts&seat=0`);
-  await expect.poll(() => page.evaluate(() => window.__stream.seat()), { timeout: 30_000 }).toBe(0);
+  await expect.poll(() => page.evaluate(() => window.__stream.seat())).toBe(0);
   await page.goto(`${base}/?anim=0&speed=100000&page=charts`);
-  await expect.poll(() => page.evaluate(() => window.__stream.current()), { timeout: 30_000 }).toBe("u0000010/mjpy-777-7.greedy");
+  await expect.poll(() => page.evaluate(() => window.__stream.current())).toBe("u0000010/mjpy-777-7.greedy");
   // ボットの判断：選んだ行動と選択肢（確率の棒はない）
   const d = (await page.evaluate(() => window.__stream.decisions())).find((x) => x.seat === 2)!;
   await page.evaluate((e) => window.__stream.hold(e), d.event);
@@ -236,8 +252,7 @@ test("puts the learning seat at the bottom and shows the RuleBot card without pr
 });
 
 test("shows the behavior metrics page with the change from the last evaluation", async ({ page }) => {
-  writeFileSync(join(run1, "behavior.jsonl"), `${[behaviorRow(30, T0, 0), behaviorRow(60, T0, 1)].join("\n")}\n`);
-  writeFileSync(join(run2, "behavior.jsonl"), `${behaviorRow(10, T1, 2)}\n`);
+  writeBehavior();
   await page.clock.setFixedTime(new Date((T1 + 20 * 300 + 60) * 1000));
   const errors = await open(page, "&page=behavior");
   await expect(page.locator("body")).toHaveAttribute("data-behavior", "3");
@@ -263,7 +278,7 @@ test("shows the behavior metrics page with the change from the last evaluation",
   // 推移の小さな線（3 回分）
   expect(await b.locator(".bh-s svg path").count()).toBe(8);
   // 右の欄からはみ出さない・表が欄の中に収まる
-  expect(await panelFits(page)).toBe(true);
+  await expectPanelFits(page);
   const inside = await b.evaluate((el) => {
     const r = el.getBoundingClientRect();
     return [...el.querySelectorAll(".bh-l, .bh-v, .bd, .bh-sub")].every((c) => c.getBoundingClientRect().bottom <= r.bottom + 0.5);
@@ -283,10 +298,17 @@ test("shows the behavior metrics page with the change from the last evaluation",
 });
 
 test("alternates the charts and the behavior metrics", async ({ page }) => {
+  writeBehavior();
+  // ページは 1 秒ごとに替わる。外から見に行く間隔より短いことがあるので、替わった順をページの中で控える
+  await page.addInitScript(() => {
+    const seen: string[] = ((window as unknown as { __pages: string[] }).__pages = []);
+    new MutationObserver(() => {
+      const p = document.body?.dataset.page;
+      if (p && p !== seen.at(-1)) seen.push(p);
+    }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-page"] });
+  });
   await open(page, "&pagesec=1");
-  await expect(page.locator("body")).toHaveAttribute("data-page", "charts");
-  await expect(page.locator("body")).toHaveAttribute("data-page", "behavior", { timeout: 4000 });
-  await expect(page.locator("body")).toHaveAttribute("data-page", "charts", { timeout: 4000 });
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __pages: string[] }).__pages.slice(0, 3))).toEqual(["charts", "behavior", "charts"]);
 });
 
 const SHOTS: [string, string][] = [
@@ -301,8 +323,7 @@ for (const [name, query] of SHOTS) {
     // 決まった状態（このテストだけを回しても同じ）
     writeFileSync(join(run2, "stats.jsonl"), `${Array.from({ length: 20 }, (_, i) => statsRow(i + 1, T1, "1b")).join("\n")}\n`);
     writeFileSync(join(run2, "rating_lineage.jsonl"), `${lineageRow()}\n`);
-    writeFileSync(join(run1, "behavior.jsonl"), `${[behaviorRow(30, T0, 0), behaviorRow(60, T0, 1)].join("\n")}\n`);
-    writeFileSync(join(run2, "behavior.jsonl"), `${behaviorRow(10, T1, 2)}\n`);
+    writeBehavior();
     await page.clock.setFixedTime(new Date((T1 + 20 * 300 + 60) * 1000));
     await open(page, query);
     await expect(page.locator("body")).toHaveAttribute("data-stats", "80");
