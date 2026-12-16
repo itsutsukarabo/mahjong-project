@@ -78,10 +78,11 @@ def scene_id(key: tuple[int, int, int, int]) -> str:
 
 
 def play(driver, cfg, ranker, games: range, seed: int, frac: float | dict[str, float], reps: int, threads: int, want, tables: int = 64,
-         count: dict[str, int] | None = None, debug: bool = False, also=None) -> dict[str, dict]:
+         count: dict[str, int] | None = None, debug: bool = False, also=None, on_end=None) -> dict[str, dict]:
     """driver が games を打ち、選ばれた場面ごとに want(id, 行, 合法手, driver の手, 確率) が返した候補を分岐させる。
     返り値：場面の ID → {"acts": 分岐した行動の番号, "val": 行動 × 繰り返し, "win", "deal_in"}（候補なしの場面は入らない）。
-    frac が種類ごとなら、その判断の種類の割合で選ぶ。count を渡すと、選ぶもとの判断（合法手が 2 つ以上）の数を種類ごとに数える"""
+    frac が種類ごとなら、その判断の種類の割合で選ぶ。count を渡すと、選ぶもとの判断（合法手が 2 つ以上）の数を種類ごとに数える。
+    on_end(場面の ID, 候補の番号, 繰り返し, 終わった枝の記録) を渡すと、枝が終わるたびに呼ぶ"""
     e = cfg.env
     env = mj_py.VecEnv(rules=e.rules, num_tables=min(tables, len(games)), seed=e.seed, threads=threads, reward=e.reward, max_events=e.max_events,
                        overrides=e.overrides(), schedule=[(g, mj_py.game_seed(seed, g), [False] * N) for g in games], debug_obs=debug,
@@ -128,6 +129,8 @@ def play(driver, cfg, ranker, games: range, seed: int, frac: float | dict[str, f
             r["val"][cand][rep] = branch_value(f, seat, preset, ranker, N)[0]
             r["win"][cand][rep] = int(rec is not None and seat in rec["winners"])
             r["deal_in"][cand][rep] = int(rec is not None and bool(rec["dealt_in"][seat]))
+            if on_end is not None:
+                on_end(scene_id(key), cand, rep, f)
     assert all(v is not None for r in out.values() for row in r["val"] for v in row), "終わっていない枝がある"
     return out
 

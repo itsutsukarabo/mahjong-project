@@ -51,6 +51,8 @@ ITEMS = (
     ("yakuhai_pair_pon", "役牌の対子のポン", "high"),
     ("unreachable_tenpai_deal_in", "和了しても順位の上がらない聴牌からの放銃", "low"),
 )
+# 字牌の暗刻で 4 枚目が出たとき（honor_triplet_pon の場面：字牌を 3 枚持ち、ポンと大明槓の両方を選べて、ロンはできない）の手。この 3 つで全部
+TRIPLET_SPLIT = ("pon", "daiminkan", "pass")
 # 確率のない（局の結果で数える）もの
 NO_P = ("comeback_cheap_win", "unreachable_tenpai_deal_in")
 
@@ -110,6 +112,7 @@ def measure(model, cfg: Config, games: int, seed: int, tables: int = 64, threads
     layout = {n: (o, d) for n, o, d in env.policy_layout}
     acc = {k: [0, 0, 0.0] for k, _, _ in ITEMS}  # 数・選んだ数・確率の和
     band = {k: [[0, 0, 0.0] for _ in BANDS] for k, _, _ in ITEMS}
+    split = {k: [0, 0.0] for k in TRIPLET_SPLIT}  # 字牌の暗刻で 4 枚目が出たとき（honor_triplet_pon の場面）の手ごとの数・確率の和
     kyokus: set[tuple[int, int]] = set()
     last: dict[int, dict] = defaultdict(dict)  # 対局 → (局, 席) → 最後の打牌の判断（comeback_q1.run と同じ）
     b = env.observe()
@@ -146,6 +149,10 @@ def measure(model, cfg: Config, games: int, seed: int, tables: int = 64, threads
                     a[0] += 1
                     a[1] += int(act in sel)
                     a[2] += ps
+                if key == "honor_triplet_pon":
+                    for nm, s in (("pon", sel), ("daiminkan", [DAIMINKAN]), ("pass", [PASS])):
+                        split[nm][0] += int(act in s)
+                        split[nm][1] += float(probs[i][s].sum())
         b = env.step(b["decision_id"], acts.astype(np.int64))
     branch = bands(model, ref) if ref is not None else {}
     items = []
@@ -157,6 +164,9 @@ def measure(model, cfg: Config, games: int, seed: int, tables: int = 64, threads
                           {"lo": lo, "hi": hi, "n": m, "chosen": q, "p_mean": round(x / m, 4) if m else None,
                            **({"branch": {k: branch[key][j][k] for k in ("n", "diff", "ci")}} if key in branch else {})}
                           for j, ((lo, hi), (m, q, x)) in enumerate(zip(BANDS, band[key]))]})
+        if key == "honor_triplet_pon":
+            # 画面の「字牌の暗刻で 4 枚目が出たとき」の内訳（オーナー 2026-12-16）。3 つの数の合計は n
+            items[-1]["split"] = {k: {"chosen": x, "share": round(x / n, 4) if n else None, "p_mean": round(y / n, 4) if n else None} for k, (x, y) in split.items()}
     out = {"games": games, "kyokus": len(kyokus), "mode": "greedy", "items": items}
     if ref is not None and "regret" in ref:
         out["riichi_regret"] = {"label": "立直できる場面の後悔", "better": "low", **riichi_regret(model, ref["regret"])}

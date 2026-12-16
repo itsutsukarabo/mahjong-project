@@ -53,6 +53,12 @@ def test_measure_gives_every_item_in_the_screen_shape():
         else:
             assert sum(q["n"] for q in x["bands"]) == x["n"] and sum(q["chosen"] for q in x["bands"]) == x["chosen"]
             assert all(q["lo"] - 1e-6 <= q["p_mean"] <= q["hi"] + 1e-6 for q in x["bands"] if q["n"])
+    # 字牌の暗刻で 4 枚目が出たとき：ポン・大明槓・見送りの 3 つで全部、ポンは項目の数と同じ
+    x = r["items"][0]
+    assert x["key"] == "honor_triplet_pon" and x["n"] > 0 and set(x["split"]) == {"pon", "daiminkan", "pass"}
+    assert sum(v["chosen"] for v in x["split"].values()) == x["n"] and x["split"]["pon"]["chosen"] == x["chosen"]
+    assert abs(sum(v["p_mean"] for v in x["split"].values()) - 1) < 1e-3 and abs(x["split"]["pon"]["p_mean"] - x["p_mean"]) < 1e-9
+    assert all("split" not in y for y in r["items"][1:])
 
 
 def test_bands_cover_every_probability():
