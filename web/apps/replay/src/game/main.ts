@@ -15,11 +15,11 @@ import { OnlineClient, type PublicSeat, type Ticket } from "@mj/engine/online";
 import { DEFAULT_PACING, type Pacing } from "@mj/engine/pacing";
 import type { CrashRecord, CrashReply, ErrorCause, GameConfig, GameLength, GameMessage, GameRules, GameUpdate, ModelCheck, OpponentSpec, TimeSetting } from "@mj/engine/game-protocol";
 import type { GameEnd, ReplayMeta, TableView } from "@mj/log-types";
-import { Flashes, type FlashUse, WIND_JA, captureRects, applyStates, css, ensureTileSprite, fixedAnchors, playCues, prepareTiles, renderFixed, seatPosOf, type FixedScreen, type TileStates } from "@mj/render-2d";
-import { type DrawnUse, type LogRules, type TableKind, cuesBetween, tableKind } from "@mj/table-model";
+import { Flashes, type FlashUse, WIND_JA, captureRects, applyStates, css, ensureTileSprite, fixedAnchors, playCues, prepareTiles, renderFixed, seatPosOf, tableKindNow, type FixedScreen, type TileStates, useTableRules } from "@mj/render-2d";
+import { type DrawnUse, type LogRules, cuesBetween } from "@mj/table-model";
 import { type GameAuto, gameAuto } from "./auto";
 import { placeOverlays } from "@mj/table-overlay";
-import { ROWS, actionRects, fitScreen, overPickedRect, placeAtRect, screenName } from "./layout";
+import { actionRects, fitScreen, gameRows, overPickedRect, placeAtRect, screenName } from "./layout";
 import { type Bindings, DEFAULT_KEYS, FIXED_KEYS, KEY_ACTIONS, type KeyAction, actionOf, assign, keyFromEvent, keyLabel, loadKeys, saveKeys } from "./keys";
 import { HINT, HINT_NUKI_FEVER, type HandTile, type PickMode, actionButtons, calledKey, matched, multiPick, pickable, pickedActions, routesOf, sendsAtOnce, toggle } from "./pick";
 import { versionText } from "./version";
@@ -381,7 +381,7 @@ let scale = 1;
 function fit(): void {
   scale = fitScreen($("screen"));
   const anchors = fixedAnchors();
-  const { rects } = placeOverlays(anchors, ROWS);
+  const { rects } = placeOverlays(anchors, gameRows());
   AUTO.forEach((id, i) => placeAtRect($(id), rects[`auto-${i}`]!));
   placeAtRect($("settings"), rects.settings!);
   placeAtRect($("exit"), rects.exit!);
@@ -435,7 +435,7 @@ function draw(animate: boolean): void {
         { label: "タイトルへ", id: "endTitle", onClick: () => void leave() },
       ],
     },
-    hasFever(v) ? [...ROWS, ...FEVER_ROWS_2D] : ROWS,
+    hasFever(v) ? [...gameRows(), ...FEVER_ROWS_2D] : gameRows(),
   );
   paintFeverNow(v);
   if (before) {
@@ -455,15 +455,16 @@ function draw(animate: boolean): void {
 /** フィーバーの牌の絵を 1 度でも読んだか（出どころの表記に使う） */
 let feverSeen = false;
 /**
- * 卓の見せ方（北以外も抜くか・フィーバーの牌が山に入るか）：牌譜の 1 行目のルールから、共通の tableKind（@mj/table-model）だけで決める。
+ * 卓の見せ方（北以外も抜くか・フィーバーの牌が山に入るか）：牌譜の 1 行目のルールを共通の useTableRules に渡し、tableKindNow だけを見る
+ * （抜きの言葉・牌の絵・抜いた牌の 8 枚の欄と、それに合わせて動く箱）。
  * 選んだルールの名前（config.rules）を見るのは、対局の前だけ（その牌の絵を先に読む・窓の字）
  */
-let kind: TableKind = tableKind(null);
 function setKind(rules: LogRules | null): void {
-  kind = tableKind(rules);
+  // 卓の形はすぐに替わる。牌の絵は、始める前に読んであれば何もしない
+  useTableRules(rules).catch((e: unknown) => console.warn("tiles", e));
+  const kind = tableKindNow();
   feverSeen ||= kind.feverTiles;
-  // 始める前に読んだ絵と同じなら、何もしない
-  if (rules) void tiles(kind.feverTiles);
+  fit();
   const b = $("autoNuki");
   b.lastChild!.textContent = kind.nukiMany ? "自動抜き" : "自動北抜き";
   b.title = b.title.replace(/^(北|牌)を/, kind.nukiMany ? "牌を" : "北を").replace(/引いた(北|牌)も/, kind.nukiMany ? "引いた牌も" : "引いた北も");
@@ -616,7 +617,7 @@ function sendNuki(tiles: "all" | string[]): void {
 const nukiAllButton = (): HTMLButtonElement[] => {
   if (nukiAll < 2) return [];
   const b = button("全抜き", () => sendNuki("all"), { kind: "nukiAll", nuki: "all" });
-  const what = kind.nukiMany ? "牌" : "北";
+  const what = tableKindNow().nukiMany ? "牌" : "北";
   b.title = `抜ける${what}を全部（${nukiAll} 枚）続けて抜く。途中で引いた${what}は抜かない`;
   return [b];
 };
@@ -895,7 +896,7 @@ function showPicking(m: PickMode): void {
   const extra = m === "nuki" ? nukiAllButton() : [];
   // 牌を選ぶと、案内の文の場所に「抜き」が来るので、文は消す
   const on = !!a && a.length > 0;
-  showActions([...extra, cancel], on ? "" : m === "nuki" && kind.nukiMany ? HINT_NUKI_FEVER : HINT[m]);
+  showActions([...extra, cancel], on ? "" : m === "nuki" && tableKindNow().nukiMany ? HINT_NUKI_FEVER : HINT[m]);
   const r = on && painted ? overPickedRect(painted.anchors, picked, extra.length + 1) : null;
   if (!on || !r) return;
   const b = button("抜き", () => sendNuki(a), { kind: "nuki", action: a.join("+"), over: "1" });

@@ -1,11 +1,16 @@
 // 対戦の画面の固定レイアウト（GAME_UI §9.3・§9.8・§9.10・§9.19）：全体の倍率と、対戦だけの部品（アクションのボタン・自動の設定・設定・退出）を、
 // 置き場所の表（@mj/table-overlay）から出た矩形に置く。矩形の数字はここに書かない。卓の DOM の class も読まない。
+import { tableKindNow } from "@mj/render-2d";
 import { modelLabel } from "@mj/table-model";
 import { GAME_LOCAL_ROWS_2D } from "./rows";
-import { type Anchors, GAME_ROWS_2D, type PlaceRow, type Quad, type Rect, SCREEN, SHARED_ROWS_2D, actionRows2D, overTileRow2D, placeOverlays, plateId, quadOf, screenFit } from "@mj/table-overlay";
+import { type Anchors, GAME_ROWS_2D, type PlaceRow, type Quad, type Rect, SCREEN, SHARED_ROWS_2D, actionRows2D, nukiRows, overTileRow2D, placeOverlays, plateId, quadOf, screenFit } from "@mj/table-overlay";
 
 /** 対戦の表（ボタンの行を除く）：両方の画面で使う行 ＋ 対戦だけの行 ＋ 対戦の側に置いた行（rows.ts） */
-export const ROWS: readonly PlaceRow[] = [...SHARED_ROWS_2D, ...GAME_ROWS_2D, ...GAME_LOCAL_ROWS_2D];
+const ROWS: readonly PlaceRow[] = [...SHARED_ROWS_2D, ...GAME_ROWS_2D, ...GAME_LOCAL_ROWS_2D];
+/** 北以外も抜く卓（抜いた牌の 8 枚の欄、REPLAY_UI §3.1.1）の表：左の札・持ち時間が、欄に当たらない所へ動く */
+const NUKI_ROWS: readonly PlaceRow[] = nukiRows(ROWS);
+/** 今の卓（useTableRules に渡したルール）の表 */
+export const gameRows = (): readonly PlaceRow[] => (tableKindNow().nukiMany ? NUKI_ROWS : ROWS);
 /** ボタンを出せる数の上限（自分の札に当たらない数） */
 export const MAX_ACTIONS = 7;
 
@@ -51,7 +56,7 @@ export function placeAtRect(e: HTMLElement, r: Rect): void {
 
 /** ボタンの矩形（左から右へ。持ち時間の左に右づめ）と、段の空いた所（自分の札とボタンの間。案内の文の場所） */
 export function actionRects(anchors: Anchors, count: number): { buttons: Rect[]; rest: Rect; pushed: string[] } {
-  const { rects, pushed } = placeOverlays(anchors, [...ROWS, ...actionRows2D(count)]);
+  const { rects, pushed } = placeOverlays(anchors, [...gameRows(), ...actionRows2D(count)]);
   const buttons = Array.from({ length: count }, (_, i) => rects[`action-${count - 1 - i}`]!);
   const plate = rects[plateId("self")]!;
   const gap = 8;
@@ -73,7 +78,7 @@ export function overPickedRect(anchors: Anchors, keys: readonly string[], count:
   const y = Math.min(...ys);
   const all = quadOf({ x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y }, "self");
   // 表の行は牌 1 枚に結び付く形なので、選んだ牌全部を囲む四角を 1 枚の牌として渡す
-  const rows = [...ROWS, ...actionRows2D(count), overTileRow2D("over", "picked", `action-${count - 1}`)];
+  const rows = [...gameRows(), ...actionRows2D(count), overTileRow2D("over", "picked", `action-${count - 1}`)];
   return placeOverlays({ ...anchors, tile: (k) => (k === "picked" ? all : anchors.tile(k)) }, rows).rects.over ?? null;
 }
 

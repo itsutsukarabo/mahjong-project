@@ -1,14 +1,15 @@
 // フィーバーの部品の見本（テスト用のページ、GAME_UI §10.1.8 の段 A1。tests/game-fever.spec.ts）。手で作った卓の状態に、案の名前（fever/fields.ts）で
 // フィーバーの欄を入れ、対戦の画面と同じ固定レイアウト（renderFixed ＋ 対戦の表 ＋ フィーバーの表）で描く。対局（GameSession）はまだフィーバーを打てない（A2）。
 // ?scene= band（フィーバー中・ツモ切りだけ・知らせ）・alice（めくりの並び）・summary（局のまとめ）・none（欄のない卓：何も出ない）
+// ?nuki= 抜いた牌の枚数（0〜8、既定 8：一番場所を取る形）
 // ?view= 自分の席 0〜2 ?step= アリスの 1 枚の間（ミリ秒、既定 0 で 1 度に見せる）
 import type { Hora, ReplayMeta, SeatView, TableView } from "@mj/log-types";
-import { FIXED_2D, type FixedScreen, css, ensureTileSprite, prepareTiles, renderFixed, seatPosOf } from "@mj/render-2d";
+import { FIXED_2D, type FixedScreen, css, ensureTileSprite, prepareTiles, renderFixed, seatPosOf, useTableRules } from "@mj/render-2d";
 import { screenFit } from "@mj/table-overlay";
 import { FEVER_FIELDS as F, readFever, readScoring } from "./fever/fields";
 import { FEVER_CSS, paintFever, playAlice } from "./fever/paint";
 import { FEVER_ROWS_2D } from "./fever/rows";
-import { ROWS } from "./layout";
+import { gameRows } from "./layout";
 
 const params = new URLSearchParams(location.search);
 const viewSeat = Number(params.get("view") ?? 0);
@@ -17,7 +18,10 @@ const NAMES = ["あなた", "AI（s3c u150）", "RuleBot"].map((_, i, a) => a[(i
 const START = [0, 0, 0];
 
 /** フィーバーのルール（テストの値 common/fever.rs と同じ点：ロン 2・ツモ各 1・ヒット 2） */
-const RULES = { points: { scoring: "han_linear", ron_per_han: 2, tsumo_each_per_han: 1, ron_per_hit: 2, tsumo_each_per_hit: 2 }, alice: { enabled: true } };
+const RULES = {
+  kita: { tiles: ["1m", "Fm", "Bm"] }, tiles: { manzu: "ones_sevens_fi_ba" },
+  points: { scoring: "han_linear", ron_per_han: 2, tsumo_each_per_han: 1, ron_per_hit: 2, tsumo_each_per_hit: 2 }, alice: { enabled: true },
+};
 
 const hora = (actor: number, target: number, han: number, points: number, deltas: number[], more: Record<string, unknown> = {}): Hora =>
   ({ actor, target, pai: "7mr", hand: { tehai: [], melds: [] }, yaku: [{ id: "riichi", han: 1 }, { id: "red_seven", han: 2 }], han, fu: 0, yakuman: 0, points, ura_indicators: [], deltas, scores: [], ...more }) as Hora;
@@ -28,7 +32,7 @@ function scene(name: string): TableView {
     seat: s, name: NAMES[s]!, wind: ["E", "S", "W"][s]!, score: [62, -20, -42][s]!,
     hand: ["1m", "1m", "7mr", "1p", "2p", "3p", "7p", "7p", "Pp", "E", "E", "W", "W"], drawn: s === viewSeat ? "7mn" : null,
     river: Array.from({ length: 8 }, (_, i) => ({ pai: ["1p", "9s", "E", "Fm", "Bm", "7s", "C", "F"][i]!, tsumogiri: s !== 1, riichi: s === 1 && i === 2, called: false, ron: false })),
-    melds: [], kita: s === 1 ? ["N", "Fm"] : [], riichi: s === 1,
+    melds: [], kita: name === "none" ? (s === 1 ? ["N"] : []) : ["1m", "Fm", "1m", "Bm", "1m", "Fm", "Bm", "1m"].slice(0, Number(params.get("nuki") ?? 8)), riichi: s === 1,
   }));
   const v: TableView = {
     kyoku_idx: 0, event_idx: 40, event_type: "tsumo", actor: 1, bakaze: "E", kyoku: 1, honba: 0, kyotaku: 0, oya: 0,
@@ -54,13 +58,14 @@ function scene(name: string): TableView {
 const sceneName = params.get("scene") ?? "band";
 let view = scene(sceneName);
 const meta: ReplayMeta = { game_id: "fever", visibility: "full", num_players: N, players: NAMES, kyokus: [], game_end: null };
-const rows = [...ROWS, ...FEVER_ROWS_2D];
 
 const style = document.createElement("style");
 style.textContent = css + FEVER_CSS;
 document.head.append(style);
 ensureTileSprite();
 await prepareTiles(null, undefined, { fever: true });
+if (sceneName !== "none") await useTableRules(RULES);
+const rows = [...gameRows(), ...FEVER_ROWS_2D];
 
 const screen = document.getElementById("screen")!;
 const alice = sceneName === "alice" ? { hora: 0, shown: 0 } : null;

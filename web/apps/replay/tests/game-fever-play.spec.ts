@@ -106,6 +106,9 @@ for (const name of ["own_fever", "other_fever", "plain_win"]) {
     const box = page.locator("#fever-summary");
     await expect(box).toBeVisible();
     await page.screenshot({ path: info.outputPath(`${name}.png`) });
+    // 抜いた牌は 8 枚の欄に、卓の状態の順のまま（共通の部品、REPLAY_UI §3.1.1）
+    const pulled = await page.$$eval("#table [data-part=nuki]", (es) => es.map((e) => [...e.querySelectorAll<HTMLElement>(".tile")].map((x) => x.dataset.tile).join(",")).sort());
+    expect(pulled).toEqual((await page.evaluate(() => window.__game.view()!.seats.map((x) => x.kita.join(",")))).sort());
     const kinds = await box.locator("li").evaluateAll((es) => es.map((e) => (e as HTMLElement).dataset.kind));
     const horas = kinds.filter((k) => k === "hora").length;
     expect(horas).toBeGreaterThanOrEqual(name === "own_fever" ? 2 : 1);
@@ -190,6 +193,7 @@ test("the tenhou game is untouched: no fever layer", async ({ page }) => {
   await page.waitForFunction(() => window.__game?.choices() !== null, null, { timeout: 30_000 });
   await expect(page.locator(".fv-layer, .fv-band, #fever-summary")).toHaveCount(0);
   await expect(page.locator("#autoNuki")).toHaveText("自動北抜き");
+  await expect(page.locator("#table [data-part=nuki]")).toHaveCount(0);
 });
 
 test("RuleBot games of fever in the worker all finish and pass the log check", async ({ page }) => {

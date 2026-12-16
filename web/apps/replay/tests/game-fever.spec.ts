@@ -42,7 +42,15 @@ for (const view of [0, 1, 2]) {
       ...Object.entries(fixed.river).map(([p, r]) => [`river-${p}`, r] as [string, R]),
       ...Object.entries(fixed.riverExt).map(([p, r]) => [`riverExt-${p}`, r] as [string, R]),
       ["drawn", fixed.drawn],
+      // 描いた牌と、抜いた牌の 8 枚の欄（REPLAY_UI §3.1.1。窓が 1920×1080 なので倍率は 1）
+      ...(await page.$$eval("#screen [data-part=nuki], #screen .tile", (es) =>
+        es.filter((e) => !e.closest(".fv-layer")).map((e): [string, R] => {
+          const r = e.getBoundingClientRect();
+          return [e.matches(".tile") ? `tile-${(e as HTMLElement).dataset.tile}` : "nuki", { x: r.x, y: r.y, w: r.width, h: r.height }];
+        }),
+      )),
     ];
+    expect(others.filter(([id]) => id === "nuki").length).toBe(3);
     const mine = [...(await boxOf(page, ".fv-mark")), ...(await boxOf(page, "#fever-notices"))];
     expect(mine.length).toBe(4);
     const screen = { x: 0, y: 0, w: 1920, h: 1080 };
