@@ -99,8 +99,11 @@ export interface Stage3Row {
   rank: { brier: number | null; ruleBrier: number | null; accuracy: number | null; ruleAccuracy: number | null; version: number | null };
   /** 親の第 1 ツモの北抜き（kita_first）：北を抜く確率の平均・最大確率で抜く割合 */
   kita: { p: number | null; argmax: number | null };
-  /** 大明槓（calls）：1 局あたりの回数・できるときにする割合 */
-  daiminkan: { perKyoku: number | null; chosenShare: number | null };
+  /**
+   * 字牌の暗刻で 4 枚目が出たとき（yardsticks の honor_triplet_pon の split）：場面の数と、ポン・大明槓・見送りの割合（3 つで全部）。
+   * split のない古い記録は null（0 ではない）
+   */
+  honorTriplet: { n: number | null; pon: number | null; daiminkan: number | null; pass: number | null } | null;
 }
 
 /** behavior.jsonl の1行（評価のたびの打ち方の指標。RL_TRAINING §14.1）。値が null はその判断が1回もなかった */

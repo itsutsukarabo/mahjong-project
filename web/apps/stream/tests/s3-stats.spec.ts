@@ -1,6 +1,6 @@
 // 配信画面の ③ の学習統計（2026-12-10 オーナーの決定 A・C・D・E）：
 // A 評価の結果に平均着順の差（対ボット・対 ③ の出発点、95% の区間）、C・D・E 打ち方の指標の続きのページ「③ の見張り」に
-// 着順の予測の当たり・親の第 1 ツモの北抜き・大明槓を評価ごとの推移で（打ち方の指標のページには入りきらないため）。
+// 着順の予測の当たり・親の第 1 ツモの北抜き・字牌の暗刻で 4 枚目が出たとき（ポン・大明槓・見送り。2026-12-16 に大明槓の割合から替えた）を評価ごとの推移で（打ち方の指標のページには入りきらないため）。
 // 値は jsonl のまま。値がある実験とない実験の両方で確かめる
 import { type ChildProcess, execSync, spawn } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -15,10 +15,11 @@ const app = join(here, "..");
 const T0 = 1795860000;
 const NL = String.fromCharCode(10);
 
+type Kind = "with" | "without" | "old" | "mixed";
 let dist = "";
 const roots: string[] = [];
 const servers: ChildProcess[] = [];
-const bases: Record<"with" | "without", string> = { with: "", without: "" };
+const bases: Record<Kind, string> = { with: "", without: "", old: "", mixed: "" };
 
 const vs = (a: number, b: number, d: number, ci: [number, number]) => ({
   pairs: 1950,
@@ -39,28 +40,34 @@ const evalRow = (u: number, stage3: boolean) =>
       ...(stage3 ? { "s3_init/s2d_u1087": vs(1.929, 2.071, -0.141, [-0.175, -0.107]) } : {}),
     },
   });
-const watchRow = (u: number, brier: number, kita: number, dmk: number) =>
+const watchRow = (u: number, brier: number, kita: number, split: [number, number, number] | null) =>
   JSON.stringify({
     update: u,
     candidate: `u${String(u).padStart(7, "0")}`,
     time: T0 + u * 10,
     kita_first: { n: 1320, p_kita_mean: kita, share_argmax_kita: kita + 0.002 },
-    calls: { daiminkan_legal: { n: 204, p_mean: 0.05, chosen_share: dmk }, daiminkan_per_kyoku: 0.0125, kyokus: 3000 },
+    yardsticks: {
+      items: [
+        { key: "oorasu_first_riichi", n: 151, share: 0.7616 },
+        { key: "honor_triplet_pon", n: 237, share: 0.5907, ...(split && { split: { pon: { share: split[0] }, daiminkan: { share: split[1] }, pass: { share: split[2] } } }) },
+      ],
+    },
     rank: { predictor_version: 15, last_retrain: { version: 15, val_brier: brier, rule_brier: 1.1988, val_accuracy: 0.4048, rule_accuracy: 0.4006 } },
   });
 const statsRow = (u: number, stage: string) => JSON.stringify({ update: u, time: T0 + u * 10, elapsed: u * 60, stage, totals: { kyokus: u * 1000 }, play: { latest: { hora_rate: 0.2, deal_in_rate: 0.1 } } });
 const behaviorRow = (u: number) => JSON.stringify({ update: u, time: T0 + u * 10, riichi: { p_riichi: 0.9 }, tenpai_max_wait: 0.5, pon: {}, defense: { deal_in_to_riichi: 0.2 } });
 
-async function start(kind: "with" | "without", port: number): Promise<void> {
+async function start(kind: Kind, port: number): Promise<void> {
   const root = mkdtempSync(join(tmpdir(), `mj-stream-s3stats-${kind}-`));
   roots.push(root);
-  const s3 = kind === "with";
+  const s3 = kind !== "without";
+  const cut = { with: 0, without: 0, mixed: 2, old: 3 }[kind]; // 内訳（split）のない古い記録の行の数（頭から）
   const ups = [300, 350, 400];
   writeFileSync(join(root, "config.json"), JSON.stringify({ name: s3 ? "s3" : "s2d" }));
   writeFileSync(join(root, "stats.jsonl"), ups.map((u) => statsRow(u, s3 ? "3" : "2")).join(NL) + NL);
   writeFileSync(join(root, "eval.jsonl"), ups.map((u) => evalRow(u, s3)).join(NL) + NL);
   writeFileSync(join(root, "behavior.jsonl"), ups.map(behaviorRow).join(NL) + NL);
-  if (s3) writeFileSync(join(root, "stage3_watch.jsonl"), [watchRow(300, 0.7012, 0.1695, 0.069), watchRow(350, 0.6955, 0.1503, 0.0621), watchRow(400, 0.6925, 0.1696, 0.0539)].join(NL) + NL);
+  if (s3) writeFileSync(join(root, "stage3_watch.jsonl"), ([[300, 0.7012, 0.1695, [0.62, 0.1, 0.28]], [350, 0.6955, 0.1503, [0.6118, 0.0802, 0.308]], [400, 0.6925, 0.1696, [0.5907, 0.1139, 0.2954]]] as const).map(([u, b, k, sp], i) => watchRow(u, b, k, i < cut ? null : [...sp])).join(NL) + NL);
   const server = spawn(process.execPath, [join(app, "server", "main.ts"), "--run", root, "--port", String(port), "--poll", "150", "--dist", dist], { stdio: ["ignore", "pipe", "pipe"] });
   servers.push(server);
   await new Promise<void>((resolve, reject) => {
@@ -82,6 +89,8 @@ test.beforeAll(async ({}, info) => {
   // 7090 番台・7190 番台（Chrome が通さない番号・配信の 5180・8790 を避ける）
   await start("with", testPort(7090, info.workerIndex));
   await start("without", testPort(7190, info.workerIndex));
+  await start("old", testPort(7240, info.workerIndex));
+  await start("mixed", testPort(7290, info.workerIndex));
 });
 
 test.afterAll(() => {
@@ -90,7 +99,7 @@ test.afterAll(() => {
   if (dist) rmSync(dist, { recursive: true, force: true });
 });
 
-async function open(page: Page, kind: "with" | "without", query = ""): Promise<string[]> {
+async function open(page: Page, kind: Kind, query = ""): Promise<string[]> {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   await page.goto(`${bases[kind]}/?mode=greedy${query}`);
@@ -131,19 +140,50 @@ test("C·D·E: the ③ watch page shows the values as written, the change since 
   await expect(val("s3_kita_first")).toHaveText("17%");
   await expect(diff("s3_kita_first")).toHaveText("▲ +1.9pt");
   await expect(row("s3_kita_first_sub")).toHaveText("一番確率の高い手が北抜きの割合 17%");
-  await expect(val("s3_daiminkan")).toHaveText("5%");
-  await expect(diff("s3_daiminkan")).toHaveText("▼ −0.8pt");
-  await expect(row("s3_daiminkan_sub")).toHaveText("1 局あたり 0.013 回");
-  for (const k of ["s3_rank_brier", "s3_kita_first", "s3_daiminkan"]) await expect(trend(k)).toHaveCount(1);
-  // ページの中に収まる（はみ出して切れない）
-  const fits = await page.evaluate(() => {
-    const host = document.querySelector("#behavior")!.getBoundingClientRect();
-    const last = [...document.querySelectorAll("#behavior .bh-sub")].at(-1)!.getBoundingClientRect();
-    return last.bottom <= host.bottom + 0.5;
-  });
-  expect(fits).toBe(true);
+  await expect(row("s3_honor_triplet")).toHaveText("字牌の暗刻で 4 枚目が出たとき：ポン");
+  await expect(val("s3_honor_triplet")).toHaveText("59%");
+  await expect(diff("s3_honor_triplet")).toHaveText("▼ −2.1pt");
+  await expect(diff("s3_honor_triplet")).toHaveClass(/bd-good/);
+  await expect(row("s3_honor_triplet_sub")).toHaveText("ポン 59%・大明槓 11%・見送り 30%（237 場面）");
+  await expect(page.locator("#behavior")).not.toContainText("大明槓ができるとき");
+  for (const k of ["s3_rank_brier", "s3_kita_first", "s3_honor_triplet"]) await expect(trend(k)).toHaveCount(1);
+  await expectFits(page);
   expect(errors).toEqual([]);
 });
+
+/** ページの中に収まる（はみ出して切れない）。行の名前・補足も「…」にならない */
+async function expectFits(page: Page): Promise<void> {
+  const bad = await page.evaluate(() => {
+    const host = document.querySelector("#behavior")!.getBoundingClientRect();
+    return [...document.querySelectorAll<HTMLElement>("#behavior .bh-l, #behavior .bh-sub")].filter((e) => e.getBoundingClientRect().bottom > host.bottom + 0.5 || e.scrollWidth > e.clientWidth).map((e) => `${e.scrollWidth}/${e.clientWidth} ${e.textContent}`);
+  });
+  expect(bad).toEqual([]);
+}
+
+for (const layout of ["", "&layout=fixed"]) {
+  test(`the honor-triplet row says 記録なし (not 0%) when the records have no breakdown, and starts from the first one that has it${layout ? " (fixed layout)" : ""}`, async ({ page }) => {
+    const row = (k: string) => page.locator(`#behavior [data-metric=${k}]`);
+    const cell = (i: number) => row("s3_honor_triplet").locator(`xpath=following-sibling::span[${i}]`);
+    let errors = await open(page, "old", `&page=stage3${layout}`);
+    if (layout) await page.evaluate(() => window.__stream.page("stage3"));
+    await expect(cell(1)).toHaveText("記録なし");
+    await expect(cell(2).locator("path")).toHaveCount(0); // 「記録なし」は差の列まで使うので、次は推移
+    await expect(cell(2)).toHaveClass(/bh-s/);
+    await expect(row("s3_honor_triplet_sub")).toHaveText("ポン・大明槓・見送りの内訳は、この評価の記録にありません");
+    await expect(row("s3_kita_first").locator("xpath=following-sibling::span[1]")).toHaveText("17%"); // ほかの行は今までどおり
+    await expectFits(page);
+    expect(errors).toEqual([]);
+    // 前の評価に内訳がない：今の値は出し、差は「—」、線は引かない
+    errors = await open(page, "mixed", `&page=stage3${layout}`);
+    if (layout) await page.evaluate(() => window.__stream.page("stage3"));
+    await expect(cell(1)).toHaveText("59%");
+    await expect(cell(2)).toHaveText("—");
+    await expect(cell(3).locator("path")).toHaveCount(0);
+    await expect(row("s3_honor_triplet_sub")).toHaveText("ポン 59%・大明槓 11%・見送り 30%（237 場面）");
+    await expectFits(page);
+    expect(errors).toEqual([]);
+  });
+}
 
 test("C·D·E: the behaviour page itself is unchanged in ③, and the page goes graphs → behaviour → ③ watch → graphs", async ({ page }) => {
   const errors = await open(page, "with", "&page=behavior");

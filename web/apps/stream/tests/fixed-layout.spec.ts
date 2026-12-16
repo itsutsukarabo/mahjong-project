@@ -66,7 +66,7 @@ const watchRow = (u: number) =>
   JSON.stringify({
     update: u, candidate: `u${String(u).padStart(7, "0")}`, time: T0 + u * 10,
     kita_first: { n: 1320, p_kita_mean: 0.69, share_argmax_kita: 0.7 },
-    calls: { daiminkan_legal: { n: 204, p_mean: 0.05, chosen_share: 0.06 }, daiminkan_per_kyoku: 0.0125, kyokus: 3000 },
+    yardsticks: { games: 300, kyokus: 2590, mode: "greedy", items: [{ key: "oorasu_first_riichi", n: 151, chosen: 115, share: 0.7616 }, { key: "honor_triplet_pon", n: 237, share: 0.5907, split: { pon: { share: 0.5907 }, daiminkan: { share: 0.1139 }, pass: { share: 0.2954 } } }] },
     rank: { predictor_version: 15, last_retrain: { version: 15, val_brier: 1.19, rule_brier: 1.1988, val_accuracy: 0.4048, rule_accuracy: 0.4006 } },
   });
 

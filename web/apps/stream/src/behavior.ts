@@ -64,6 +64,8 @@ interface Stage3Metric {
   fmt: (v: number | null) => string;
   unit: "pt" | "raw";
   good: Metric["good"];
+  /** 古い記録でこの欄がない（「—」＝ その場面がなかった、と分けて「記録なし」と出す） */
+  missing?: (r: Stage3Row) => boolean;
   /** 行の下に小さく出す補足（同じ行の値から） */
   sub: (r: Stage3Row) => string;
 }
@@ -80,13 +82,15 @@ export const STAGE3_METRICS: Stage3Metric[] = [
   },
   { key: "s3_kita_first", label: "親の第 1 ツモで北を抜く確率", get: (r) => r.kita.p, fmt: (v) => pct(v), unit: "pt", good: null, sub: (r) => `一番確率の高い手が北抜きの割合 ${pct(r.kita.argmax)}` },
   {
-    key: "s3_daiminkan",
-    label: "大明槓ができるときにする割合",
-    get: (r) => r.daiminkan.chosenShare,
+    // 大きく出すのはポンの割合（物差し honor_triplet_pon の share と同じ値。低いほど良い、LEARNING_SYSTEM §6.1）
+    key: "s3_honor_triplet",
+    label: "字牌の暗刻で 4 枚目が出たとき：ポン",
+    get: (r) => r.honorTriplet?.pon ?? null,
+    missing: (r) => !r.honorTriplet, // 古いサーバーのままなら欄ごと届かない
     fmt: (v) => pct(v),
     unit: "pt",
-    good: null,
-    sub: (r) => `1 局あたり ${f3(r.daiminkan.perKyoku)} 回`,
+    good: "down",
+    sub: ({ honorTriplet: t }) => (t ? `ポン ${pct(t.pon)}・大明槓 ${pct(t.daiminkan)}・見送り ${pct(t.pass)}（${t.n ?? "—"} 場面）` : "ポン・大明槓・見送りの内訳は、この評価の記録にありません"),
   },
 ];
 
@@ -118,7 +122,7 @@ export function renderBehavior(host: HTMLElement, rows: BehaviorRow[], title: st
 }
 
 /**
- * 「③ の見張り」のページ（2026-12-10 オーナー：着順の予測の当たり・親の第 1 ツモの北抜き・大明槓を評価ごとの推移で）。
+ * 「③ の見張り」のページ（2026-12-10 オーナー：着順の予測の当たり・親の第 1 ツモの北抜き・字牌の暗刻で 4 枚目が出たときを評価ごとの推移で）。
  * 打ち方の指標のページには入りきらない（1920×1080・2560×1440 とも切れた）ので、同じ形（今・前回から・推移）の続きのページにする
  */
 export function renderStage3(host: HTMLElement, s3: Stage3Row[], sparkW: number): void {
@@ -133,8 +137,10 @@ export function renderStage3(host: HTMLElement, s3: Stage3Row[], sparkW: number)
   out.push(`<span class="bh-h"></span><span class="bh-h">今</span><span class="bh-h">前回から</span><span class="bh-h">推移</span>`);
   for (const m of STAGE3_METRICS) {
     const v = m.get(l3);
+    // 「記録なし」は差の列まで使う（値の列が広がって、ほかの行の名前が切れないように）
+    const cells = m.missing?.(l3) ? `<span class="bh-v bh-missing">記録なし</span>` : `<span class="bh-v">${m.fmt(v)}</span>${diffCell(v, p3 ? m.get(p3) : null, m.good, m.unit)}`;
     out.push(
-      `<span class="bh-l" data-metric="${m.key}">${m.label}</span><span class="bh-v">${m.fmt(v)}</span>${diffCell(v, p3 ? m.get(p3) : null, m.good, m.unit)}<span class="bh-s">${spark(s3.slice(-12).map(m.get), sparkW, sh)}</span>`,
+      `<span class="bh-l" data-metric="${m.key}">${m.label}</span>${cells}<span class="bh-s">${spark(s3.slice(-12).map(m.get), sparkW, sh)}</span>`,
     );
     out.push(`<span class="bh-sub" data-metric="${m.key}_sub">${m.sub(l3)}</span>`);
   }

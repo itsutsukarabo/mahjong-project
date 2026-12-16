@@ -222,14 +222,16 @@ export function slimStage3(r: Json): Stage3Row | null {
   if (update === null) return null;
   const lr = obj(obj(r.rank).last_retrain);
   const kf = obj(r.kita_first);
-  const calls = obj(r.calls);
+  const items = obj(r.yardsticks).items;
+  const triplet = obj(Array.isArray(items) ? items.find((x) => obj(x).key === "honor_triplet_pon") : null);
+  const split = triplet.split ? obj(triplet.split) : null;
   return {
     update,
     time: num(r.time),
     candidate: str(r.candidate),
     rank: { brier: num(lr.val_brier), ruleBrier: num(lr.rule_brier), accuracy: num(lr.val_accuracy), ruleAccuracy: num(lr.rule_accuracy), version: num(lr.version) },
     kita: { p: num(kf.p_kita_mean), argmax: num(kf.share_argmax_kita) },
-    daiminkan: { perKyoku: num(calls.daiminkan_per_kyoku), chosenShare: num(obj(calls.daiminkan_legal).chosen_share) },
+    honorTriplet: split && { n: num(triplet.n), pon: num(obj(split.pon).share), daiminkan: num(obj(split.daiminkan).share), pass: num(obj(split.pass).share) },
   };
 }
 

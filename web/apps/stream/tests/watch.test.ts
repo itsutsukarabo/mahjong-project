@@ -127,15 +127,26 @@ describe("behavior and lineage", () => {
     const s = slimStage3({
       update: 400, candidate: "u0000400", time: 9,
       kita_first: { n: 1320, p_kita_mean: 0.1696, share_argmax_kita: 0.172 },
-      calls: { daiminkan_legal: { chosen_share: 0.0539 }, daiminkan_per_kyoku: 0.0125 },
+      yardsticks: {
+        items: [
+          { key: "oorasu_first_riichi", n: 151, share: 0.7616 },
+          { key: "honor_triplet_pon", n: 237, chosen: 140, share: 0.5907, split: { pon: { chosen: 140, share: 0.5907, p_mean: 0.56 }, daiminkan: { chosen: 27, share: 0.1139, p_mean: 0.11 }, pass: { chosen: 70, share: 0.2954, p_mean: 0.33 } } },
+        ],
+      },
       rank: { last_retrain: { version: 15, val_brier: 0.6925, rule_brier: 1.1988, val_accuracy: 0.4048, rule_accuracy: 0.4006 } },
     })!;
     expect(s).toEqual({
       update: 400, time: 9, candidate: "u0000400",
       rank: { brier: 0.6925, ruleBrier: 1.1988, accuracy: 0.4048, ruleAccuracy: 0.4006, version: 15 },
       kita: { p: 0.1696, argmax: 0.172 },
-      daiminkan: { perKyoku: 0.0125, chosenShare: 0.0539 },
+      honorTriplet: { n: 237, pon: 0.5907, daiminkan: 0.1139, pass: 0.2954 },
     });
+    // 内訳のない古い記録・物差しのない記録は null（0 にしない）。場面がなかった評価は数が 0 で割合が null
+    const triplet = (item: object) => slimStage3({ update: 1, yardsticks: { items: [{ key: "honor_triplet_pon", ...item }] } })!.honorTriplet;
+    expect(triplet({ n: 237, chosen: 140, share: 0.5907 })).toBeNull();
+    expect(slimStage3({ update: 1 })!.honorTriplet).toBeNull();
+    const none = { chosen: 0, share: null, p_mean: null };
+    expect(triplet({ n: 0, share: null, split: { pon: none, daiminkan: none, pass: none } })).toEqual({ n: 0, pon: null, daiminkan: null, pass: null });
     // u0 の行は着順の予測がまだ（rank: null）
     expect(slimStage3({ update: 0, rank: null, kita_first: { p_kita_mean: 0.136 } })!.rank.brier).toBeNull();
     expect(slimStage3({})).toBeNull();

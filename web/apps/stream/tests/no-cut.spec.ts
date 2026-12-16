@@ -51,7 +51,7 @@ const behavior = (u: number, i: number) =>
 const watch = (u: number, i: number) =>
   JSON.stringify({
     update: u, candidate: cand(u), time: T0 + i * 80_000, kita_first: { n: 1320, p_kita_mean: 0.69, share_argmax_kita: 0.7 + i * 0.011 },
-    calls: { daiminkan_legal: { n: 204, p_mean: 0.05, chosen_share: 0.06 }, daiminkan_per_kyoku: 0.0125, kyokus: 3000 },
+    yardsticks: { games: 300, kyokus: 2590, mode: "greedy", items: [{ key: "oorasu_first_riichi", n: 151, chosen: 115, share: 0.7616 }, { key: "honor_triplet_pon", n: 1237, share: 0.6 - i * 0.013, split: { pon: { share: 0.6 - i * 0.013 }, daiminkan: { share: 0.11 }, pass: { share: 0.29 + i * 0.013 } } }] },
     rank: { predictor_version: 15, last_retrain: { version: 15, val_brier: 1.19, rule_brier: 1.1988, val_accuracy: 0.4048, rule_accuracy: 0.4006 } },
   });
 
