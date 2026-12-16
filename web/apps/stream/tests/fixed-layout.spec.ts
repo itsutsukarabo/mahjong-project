@@ -90,8 +90,8 @@ test.beforeAll(async ({}, info) => {
   copyFileSync(join(fixtures, "rl-s3-pt.annot.jsonl"), join(run, "samples", u, `${name}.annot.jsonl`));
   writeFileSync(join(run, "behavior.jsonl"), [480, 560].map(behaviorRow).join(NL) + NL);
   writeFileSync(join(run, "stage3_watch.jsonl"), [480, 560].map(watchRow).join(NL) + NL);
-  // フィーバー三麻の見本の牌譜（抜きの欄 tsumogiri は外す：replay.spec.ts の同じ所の注）。配信は注釈のある牌譜だけを流すので、最初の打牌に 1 行付ける
-  const fever = readFileSync(join(app, "..", "..", "..", "docs", "spec", "samples", "fever_full.jsonl"), "utf8").replace(/("type":"kita"[^\n]*?),"tsumogiri":(?:true|false)/g, "$1");
+  // フィーバー三麻の見本の牌譜。配信は注釈のある牌譜だけを流すので、最初の打牌に 1 行付ける
+  const fever = readFileSync(join(app, "..", "..", "..", "docs", "spec", "samples", "fever_full.jsonl"), "utf8");
   const cut = fever.split(NL).filter(Boolean).map((l) => JSON.parse(l) as { type: string; game_id: string; kyoku_idx: number; event_idx: number; actor: number; pai: string }).find((e) => e.type === "dahai")!;
   const act = `dahai:${cut.pai}`;
   const [fu, fname] = FEVER.split("/") as [string, string];

@@ -496,16 +496,14 @@ test("fever tiles: added to the atlas only when asked, each drawn from its own p
 // 卓の見せ方（抜きの言葉・牌の絵）は牌譜の 1 行目のルールで決まる（table-model の tableKind）：天鳳三麻の牌譜は今のまま、
 // フィーバー三麻の見本の牌譜（LOG_FORMAT §7、v0.7 の表記）は最後まで例外なく再生でき、どの牌も裏でなく自分の絵で出る
 for (const [name, file, want] of [
-  ["tenhou sanma", null, { shout: "キタ", art: 0, marked: [] as string[] }],
-  ["fever sanma", "fever_full.jsonl", { shout: "抜き", art: 9, marked: ["7mn", "7mr", "Bm", "Fm", "Pp"] }],
+  ["tenhou sanma", null, { shout: "キタ", art: 0, marked: [] as string[], pulled: {} as Record<string, string[]> }],
+  ["fever sanma", "fever_full.jsonl", { shout: "抜き", art: 9, marked: ["7mn", "7mr", "Bm", "Fm", "Pp"], pulled: {"0": ["Bm", "1m", "1m"], "1": ["Bm", "Fm"], "2": ["1m"]} }],
 ] as const) {
-  test(`the rules in the first line decide the words for pulled tiles and the tile art: ${name}`, async ({ page }) => {
+  test(`the rules in the first line decide the words for pulled tiles and the tile art: ${name}`, async ({ page }, info) => {
     const url = file ? "fixtures/fever.mjlog.jsonl" : "fixtures/rl-kita-riichi.mjlog.jsonl";
     if (file) {
-      // 抜きの欄 tsumogiri は外して読む：エンジンの mj_log::tsumogiri::derive が抜いた牌をいつも北として数えるので、1 萬・フィ萬・バ萬の
-      // 抜きで欄と食い違い、今は牌譜が開けない（2026-12-16 に報告。mj-log が直ったら外すのをやめる）。色を変える牌の正しさはここでは見ない
-      const body = readFileSync(fileURLToPath(new URL(`../../../../docs/spec/samples/${file}`, import.meta.url)), "utf8")
-        .replace(/("type":"kita"[^\n]*?),"tsumogiri":(?:true|false)/g, "$1");
+      // 見本の牌譜をそのまま（1 萬・フィ萬・バ萬を抜く行の欄 tsumogiri も、エンジンの数え直しと合う。mj-log は 94bf4a1 で直った）
+      const body = readFileSync(fileURLToPath(new URL(`../../../../docs/spec/samples/${file}`, import.meta.url)), "utf8");
       await page.route(`**/${url}`, (route) => route.fulfill({ body, contentType: "text/plain" }));
     }
     const art = new Set<string>();
@@ -517,17 +515,27 @@ for (const [name, file, want] of [
     const tiles = new Set<string>();
     const back = new Set<string>();
     const shouts = new Set<string>();
+    // 北以外も抜く卓：抜いた牌は、牌譜の抜いた順のまま 8 枚の欄に並ぶ（席ごとに、どの時点でも）
+    const pulled: Record<string, string[]> = {};
     for (let moved = true; moved; ) {
       moved = await page.evaluate(() => window.__replay.next());
       const got = await page.evaluate(() => ({
         tiles: [...document.querySelectorAll<HTMLElement>(".tile-a")].map((e) => [e.dataset.tile!, e.classList.contains("tile-back")] as const),
         shouts: [...document.querySelectorAll(".shout-kita")].map((e) => e.textContent!),
+        nuki: [...document.querySelectorAll<HTMLElement>("[data-part=nuki]")].map((g) => [g.closest<HTMLElement>("[data-seat]")!.dataset.seat!, g.children.length, [...g.querySelectorAll<HTMLElement>(".tile")].map((t) => t.dataset.tile!)] as const),
       }));
+      for (const [seat, cells, row] of got.nuki) {
+        if (info.project.name === "pc") expect(cells).toBe(8);
+        const before = pulled[seat] ?? [];
+        expect(row.slice(0, before.length), `seat ${seat}`).toEqual(before);
+        pulled[seat] = row;
+      }
       for (const [t, b] of got.tiles) if (t !== "?") (b ? back : tiles).add(t);
       for (const x of got.shouts) shouts.add(x);
     }
     expect([...back], "no known tile is drawn face down").toEqual([]);
     expect([...shouts]).toEqual([want.shout]);
+    if (info.project.name === "pc") expect(pulled).toEqual(want.pulled);
     expect(art.size).toBe(want.art);
     expect([...tiles]).toEqual(expect.arrayContaining([...want.marked]));
     expect(errors).toEqual([]);
