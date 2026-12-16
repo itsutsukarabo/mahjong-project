@@ -409,6 +409,34 @@ fn the_hand_goes_on_after_each_fever_win() {
     assert_eq!(k.fever().map(|f| f.wins), Some(2));
 }
 
+/// フィーバーの人は、待ちの牌が自分の河にあってもフリテンの答え（`Kyoku::furiten_flags`）が 3 つとも `false`。
+/// 同じ手・同じ河でも、フィーバーにならないルールなら河のフリテン。立直の前から待ちの牌を河に置くため、フリテンの立直ができるルールで試す
+#[test]
+fn the_fever_seat_is_never_furiten() {
+    for (trigger, river) in [
+        ("", false),
+        (
+            "[fever]\ntrigger_sevens = 0\ndouble_both = false\ndouble_two_sevens = false",
+            true,
+        ),
+    ] {
+        let r = fever_with(&format!("[riichi]\nfuriten_riichi = true\n{trigger}"));
+        // 1 巡目に 7p を切り、2 巡目に 6s を引いて E を切って立直：待ちは 7p・N
+        let hand = "7pr 7pr 7sr 8s 9s 2s 3s 4s 6s 6s E N N";
+        let mut k = Setup::new(r, [hand, J1, J2])
+            .draws("7pn 9p 9s 6s")
+            .rinshan("N N Pp")
+            .kyoku();
+        act(&mut k, 0, "dahai:7pn:tsumogiri");
+        while !choices(&k, 0).iter().any(|a| a == "reach:E") {
+            auto(&mut k);
+        }
+        act(&mut k, 0, "reach:E");
+        assert_eq!(k.fever().is_some(), !river);
+        assert_eq!(k.furiten_flags(0), [river, false, false]);
+    }
+}
+
 #[test]
 fn a_fever_without_a_win_gets_the_tenpai_bonus() {
     // 当たり牌（7p 2 枚・N 2 枚）をドラ表示牌と嶺上牌に置き、だれも和了しない。テンパイ賞を 7 点にしたルールで、

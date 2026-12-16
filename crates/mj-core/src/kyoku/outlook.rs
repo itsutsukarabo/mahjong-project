@@ -679,8 +679,13 @@ impl SeatView {
 }
 
 impl Kyoku {
-    /// 席 `seat` のフリテン（OBS_V2 の観測の欄の答え。テストだけが使う）：[河、同巡の見逃し、立直後の見逃し]
+    /// 席 `seat` のフリテン（OBS_V2 の観測の欄の答え。テストだけが使う）：[河、同巡の見逃し、立直後の見逃し]。
+    /// フィーバーの人は 3 つとも `false`：和了の後も待ちは変わらず「フリテンにもならない」（RULES_SOURCE_FEVER §6、FEVER_RULES_PLAN §2 の表の 34・§14.2 の 4）。
+    /// ロンの判定（`Kyoku::ron_result`）も、フィーバーの人ではフリテンを見ない
     pub fn furiten_flags(&self, seat: u8) -> [bool; 3] {
+        if self.fever.is_some_and(|f| f.seat == seat) {
+            return [false; 3];
+        }
         let p = &self.players[usize::from(seat)];
         [
             p.waits & p.discard_mask != 0,
