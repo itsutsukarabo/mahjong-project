@@ -1,0 +1,52 @@
+325	kakan:7mr
+326	kakan:7mn
+327	kakan:7pr
+328	kakan:7pn
+329	kakan:7sr
+330	kakan:7sn
+331	kakan:Pp
+332	pon:7mr,7mr
+333	pon:7mr,7mn
+334	pon:7pr,7pr
+335	pon:7pr,7pn
+336	pon:7sr,7sr
+337	pon:7sr,7sn
+338	pon:Pp,P
+339	reach:7mr
+340	reach:7mr:tsumogiri
+341	reach:7mn
+342	reach:7mn:tsumogiri
+343	reach:7pr
+344	reach:7pr:tsumogiri
+345	reach:7pn
+346	reach:7pn:tsumogiri
+347	reach:7sr
+348	reach:7sr:tsumogiri
+349	reach:7sn
+350	reach:7sn:tsumogiri
+351	reach:Pp
+352	reach:Pp:tsumogiri
+353	dahai:7mr
+354	dahai:7mr:tsumogiri
+355	dahai:7mn
+356	dahai:7mn:tsumogiri
+357	dahai:7pr
+358	dahai:7pr:tsumogiri
+359	dahai:7pn
+360	dahai:7pn:tsumogiri
+361	dahai:7sr
+362	dahai:7sr:tsumogiri
+363	dahai:7sn
+364	dahai:7sn:tsumogiri
+365	dahai:Pp
+366	dahai:Pp:tsumogiri
+367	kita:1m
+368	kita:Fm
+369	kita:Bm
+tile 37	7mr
+tile 38	7mn
+tile 39	7pr
+tile 40	7pn
+tile 41	7sr
+tile 42	7sn
+tile 43	Pp
