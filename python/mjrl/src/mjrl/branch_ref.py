@@ -12,6 +12,11 @@
     値のない手（場面を作ったときの候補にない手）を選んだ場面は数えず、missing に数を書く
 
   python -m mjrl.branch_ref --runs runs --out runs/branch_ref/v2.pt --random-set runs/random_regret/v2
+
+--add-x OLD：前のファイル OLD と同じ行に、OBS_V2 の足した配列（model.X_KEYS）を付けたファイルを作る（2026-12-17）。枝分かれはし直さず、場面を作った対局を
+打ち直して ID（対局・局・出来事・席）で同じ判断の行を取る。**今までの配列が全部の行で 1 ビットも違わなければ**書く（違えば止まる）。値・並びは OLD のまま。途中の区切りは <out>.parts に残り、再開できる
+
+  python -m mjrl.branch_ref --runs runs --add-x runs/branch_ref/v2.pt --random-set runs/random_regret/v2 --out runs/branch_ref/v2x.pt
 """
 
 from __future__ import annotations
@@ -24,6 +29,7 @@ import numpy as np
 import torch
 
 from .probes.common import NAMES, mean_ci
+from .model import X_KEYS
 from .rollout import ANSWER_KEYS, TENSOR_KEYS, forward
 
 HEAD = np.array([n.split(":")[0] for n in NAMES])
@@ -33,6 +39,10 @@ PON_ITEM = {"honor_triplet": "honor_triplet_pon", "yakuhai_pair": "yakuhai_pair_
 KEYS = tuple(k for k in TENSOR_KEYS if k not in (*ANSWER_KEYS, "critic", "aux"))
 # 場面の入力のファイル（learn_check、ID で突き合わせて打ち直したもの）と、値のファイル
 SOURCES = (("scenes_pon_u560.pt", "pon_u560"), ("scenes_pon_s3c.pt", "pon_s3c_u300"), ("scenes_riichi_s3c.pt", "riichi_s3c_u300"))
+
+# --add-x で打ち直す対局：場面のファイル → （実験, 重み, 牌山の種）。調べの道具（pon_probe・riichi_probe）の種
+DRIVERS = {"pon_u560": ("s3", "s3/ckpt/u0000560.pt", 20261214), "pon_s3c_u300": ("s3c", "s3c/ckpt/u0000300.pt", 20261214),
+           "riichi_s3c_u300": ("s3c", "s3c/ckpt/u0000300.pt", 20261211)}
 
 
 def band_of(p: float) -> int:
@@ -82,7 +92,7 @@ def pair_diff(acts: list[int], val: np.ndarray, first: np.ndarray) -> float | No
     return None if a is None or b is None else float(val[a].mean() - val[b].mean())
 
 
-def random_rows(d: Path, threads: int = 4) -> tuple[dict, dict]:
+def random_rows(d: Path, threads: int = 4, also=None) -> tuple[dict, dict]:
     """主の物差しの場面の組 → （物差しの行 {"items", "diff", "source", "t"}, 立直できる場面 {"sid", "acts", "val", "t"}）"""
     from .probes import random_regret as rr
     from .probes.common import load
@@ -128,13 +138,92 @@ def random_rows(d: Path, threads: int = 4) -> tuple[dict, dict]:
                             pon["t"].append(tensors(row))
             return []
 
-        rr.play(driver, cfg, None, gs, meta["seed"], meta["frac"], meta["reps"], threads, want, debug=True)
+        rr.play(driver, cfg, None, gs, meta["seed"], meta["frac"], meta["reps"], threads, want, debug=True, also=also)
         if seen != base.keys():
             raise ValueError(f"block {bi}: the set of scenes differs")
         print(f"block {bi} riichi {len(ri['sid'])} pon {len(pon['items'])}", flush=True)
     for x in (pon, ri):
         x["t"] = {k: torch.cat([r[k] for r in x["t"]]) for k in x["t"][0]} if x["t"] else {}
     return pon, ri
+
+
+def source_ids(runs: Path) -> list[tuple[str, tuple[int, int, int, int]]]:
+    """make の行の順に （場面のファイル, (対局, 局, 出来事, 席)）"""
+    out = []
+    for rf, probe in SOURCES:
+        d = torch.load(runs / "learn_check" / rf, weights_only=False)
+        sc = json.loads((runs / "s3_probe" / probe / "scenes.json").read_text(encoding="utf-8"))["scenes"]
+        for j, ev in zip(d["scene"], d["event_idx"]):
+            if item_and_diff(sc[j]) is not None:
+                out.append((probe, (int(sc[j]["game"]), int(sc[j]["kyoku_idx"]), int(ev), int(sc[j]["seat"]))))
+    return out
+
+
+def replay_rows(driver, cfg, games, seed: int, ids: set[tuple], threads: int = 1) -> dict[tuple, dict]:
+    """driver（最大確率）が games を打ち直し、ids の判断の行（モデルの入力と OBS_V2 の足した配列）を集める。分岐しない"""
+    from types import SimpleNamespace
+
+    from .probes import random_regret as rr
+
+    got: dict[tuple, dict] = {}
+
+    def want(sid, row, legal, act, pr):
+        key = tuple(int(x) for x in sid.split("-"))
+        if key in ids:
+            got[key] = {k: torch.from_numpy(row[k].copy()) for k in dict.fromkeys((*KEYS, *X_KEYS)) if k in row}
+        return []
+
+    rr.play(driver, cfg, None, games, seed, 1.0, 1, threads, want, also=SimpleNamespace(obs_v2=True))
+    if got.keys() != ids:
+        raise ValueError(f"打ち直しで出ない場面がある：{sorted(ids - got.keys())[:5]}")
+    return got
+
+
+def with_x(old: dict, new: dict, what: str) -> dict:
+    """old（入力の名前 → 行）に new の足した配列を付ける。old にある配列が new と 1 ビットでも違えば止まる"""
+    for k, v in old.items():
+        if k not in new or new[k].dtype != v.dtype or not torch.equal(new[k], v):
+            raise ValueError(f"{what}: {k} が前のファイルと違う")
+    return {**old, **{k: new[k] for k in X_KEYS}}
+
+
+def add_x(old: dict, runs: Path, random_set: Path, parts: Path, threads: int, block: int = 50) -> dict:
+    from types import SimpleNamespace
+
+    from .probes.common import load
+
+    parts.mkdir(parents=True, exist_ok=True)
+    ids = source_ids(runs)
+    if [p for p, _ in ids] != old["source"][: len(ids)]:
+        raise ValueError("場面の並びが前のファイルと違う")
+    rows: dict[tuple, dict] = {}
+    for probe, (run, ck, seed) in DRIVERS.items():
+        todo = {k for p, k in ids if p == probe}
+        cfg = driver = None
+        for s in range(0, max(k[0] for k in todo) + 1, block):
+            w = {k for k in todo if s <= k[0] < s + block}
+            f = parts / f"{probe}_{s:05d}.pt"
+            if not w:
+                continue
+            if not f.exists():
+                if driver is None:
+                    cfg, driver, _, _ = load(runs / run, runs / ck)
+                t = f.with_suffix(".tmp")
+                torch.save(replay_rows(driver, cfg, range(s, s + block), seed, w, threads), t)
+                t.replace(f)
+                print(f.name, len(w), flush=True)
+            rows |= {(probe, k): v for k, v in torch.load(f, weights_only=False).items()}
+    f = parts / "random.pt"
+    if not f.exists():
+        t = f.with_suffix(".tmp")
+        torch.save(random_rows(random_set, threads, SimpleNamespace(obs_v2=True)), t)
+        t.replace(f)
+    pon, ri = torch.load(f, weights_only=False)
+    if pon["items"] != old["items"][len(ids):] or pon["diff"] != old["diff"][len(ids):] or ri["sid"] != old["regret"]["sid"]:
+        raise ValueError("固定のランダムな場面の並びが前のファイルと違う")
+    got = [rows[i] for i in ids]
+    t = {k: torch.cat([*(r[k] for r in got), pon["t"][k]]) for k in dict.fromkeys((*old["t"], *X_KEYS))}
+    return {**old, "t": with_x(old["t"], t, "物差し"), "regret": {**old["regret"], "t": with_x(old["regret"]["t"], ri["t"], "立直の後悔")}}
 
 
 def probs_of(model, t: dict, n: int, chunk: int = 256) -> np.ndarray:
@@ -192,8 +281,14 @@ def main() -> None:
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--random-set", type=Path, default=None)
     ap.add_argument("--threads", type=int, default=4)
+    ap.add_argument("--add-x", type=Path, default=None, help="前のファイルに OBS_V2 の足した配列を付ける（--random-set も要る）")
     a = ap.parse_args()
     torch.set_num_threads(a.threads)
+    if a.add_x is not None:
+        r = add_x(torch.load(a.add_x, weights_only=False), a.runs, a.random_set, Path(f"{a.out}.parts"), a.threads)
+        torch.save(r, a.out)
+        print("DONE", len(r["items"]), len(r["regret"]["sid"]), sorted(r["t"]))
+        return
     r = make(a.runs)
     if a.random_set is not None:
         pon, r["regret"] = random_rows(a.random_set, a.threads)
