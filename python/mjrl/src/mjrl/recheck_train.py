@@ -63,6 +63,13 @@ def crn_u(parent: np.ndarray, rep: np.ndarray, kyoku: np.ndarray, event: np.ndar
     return (x >> np.uint64(11)).astype(np.float64) / float(1 << 53)
 
 
+def last_place_win(act_x: np.ndarray, n: int) -> np.ndarray:
+    """行ごとに：今の和了（ロン・ツモ）をすると、最下位のまま半荘が終わるか（OBS_V2 の act_x の欄から。裏ドラ・一発は見ない。STAGE3_PLAN §11.2 の測り 2）。
+    枠 0・1 ＝ ロン・ツモ、欄 0 ＝ できるか、9 ＝ 半荘が終わるか、10 ＝ 局の後の順位 / 4、11 ＝ 順位の変化 / 3"""
+    x = np.asarray(act_x[:, :2], np.float32)
+    return ((x[:, :, 0] > 0.5) & (x[:, :, 9] > 0.5) & (np.abs(x[:, :, 10] * 4 - n) < 0.1) & (np.abs(x[:, :, 11]) < 0.1)).any(1)
+
+
 def mj_py_action_index(name: str) -> int:
     import mj_py
 
@@ -387,6 +394,8 @@ class Rechecker:
         self.prior_src = "config"
         self.watch_hits: list[dict] = []
         self.push_log: list[tuple[int, float, float, float]] = []
+        # 本 3（§11.2 の測り 2）：最下位のまま半荘が終わる和了の場面の [学習する席の判断の数, 選んだ数]（この更新の分）。act_x のある観測だけ。記録だけ
+        self.last_win: np.ndarray | None = None
         # D-163：必ず抜き取る種類の判断の数（1 回の更新あたりの移動平均と、この更新の数・選んだ数）
         self.always_rows_ema = 0.0
         self.always_rows_cur = 0
@@ -454,6 +463,10 @@ class Rechecker:
             # 上限を超えたら、でたらめに選ぶ（並びの先頭に偏らない）
             rest = self.rng.choice(rest, room, replace=False) if room else rest[:0]
         pick = np.concatenate([must, rest]).astype(np.int64)
+        if "act_x" in b:
+            lw = multi & last_place_win(b["act_x"][li], self.n)
+            c = np.array([lw.sum(), lw[pick].sum()], np.int64)
+            self.last_win = c if self.last_win is None else self.last_win + c
         if len(pick) == 0:
             return
         pk = probs[torch.from_numpy(pick).to(probs.device)].float().cpu().numpy()
@@ -688,6 +701,9 @@ class Rechecker:
             out["push_max"] = float(max((x[3] for x in pl), default=0.0))
             out["watch_hits"] = len(self.watch_hits)
             self.push_log = []
+        if self.last_win is not None:
+            out["last_place_win"] = {"seen": int(self.last_win[0]), "picked": int(self.last_win[1])}
+            self.last_win[:] = 0
         self.kind_floor_raised[:] = 0
         self.kind_floor_cands[:] = 0
         self.kind_completed[:] = 0
