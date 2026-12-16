@@ -2,3 +2,4 @@ test-results/
 playwright-report/
 dist-test-*/
 e2e-failures/
+unit-failures/
