@@ -47,10 +47,13 @@ fi
 
 # ---- ここから並べる（オーナー 2026-12-15、DEV_SETUP §6.2.5）：cargo のテスト（nextest、実行ファイルをまたいで $TEST_THREADS 本ずつ）と、
 # pytest の組（tools/ci_groups.py。CI と同じ 3 組）を同時に回す。組み立ては先に済ませる（cargo の鍵で待ち合わないように）。
-# 出力は target/check-logs/ に分けて書き、全部が終わってから結果を出す。1 つでも落ちたら非ゼロ
+# 出力は target/check-logs/（push.sh からは、回ごとの記録のフォルダ $MJ_CHECK_LOGS）に分けて書き、全部が終わってから結果を出す。1 つでも落ちたら非ゼロ
 TEST_THREADS="${MJ_CHECK_TEST_THREADS:-8}"
-LOGS="$PWD/target/check-logs"
-rm -rf "$LOGS"
+LOGS="${MJ_CHECK_LOGS:-}"
+if [ -z "$LOGS" ]; then
+  LOGS="$PWD/target/check-logs"
+  rm -rf "$LOGS"
+fi
 mkdir -p "$LOGS"
 NEXTEST=""
 if cargo nextest --version >/dev/null 2>&1; then NEXTEST=1; else echo "cargo-nextest がないので cargo test で回します（遅い。入れ方は DEV_SETUP §6.2.5）"; fi
@@ -71,7 +74,7 @@ py_tests() {
   # shellcheck disable=SC2086 # ファイルの名前に空白はない
   MJ_CHECK_MJ_PY="$CHECK_MJ_PY" PYTHONPATH="$CHECK_MJ_PY" "$PY" -m uv run --frozen pytest $files -q -p no:cacheprovider --durations=5
 }
-step "tests (cargo ＋ pytest 3 groups, in parallel; logs in target/check-logs)"
+step "tests (cargo ＋ pytest 3 groups, in parallel; logs in $LOGS)"
 names=(rust pytest-1 pytest-2 pytest-3) pids=()
 # 途中で止められたら、並べたものも止める（push.sh からは木ごと taskkill される）
 trap 'kill "${pids[@]}" 2>/dev/null; exit 143' INT TERM HUP
@@ -87,7 +90,7 @@ for k in "${!names[@]}"; do
   echo "${names[$k]}: $s  $(grep -E '^ +Summary |^[0-9]+ (passed|failed).* in |^test result: FAILED' "$LOGS/${names[$k]}.log" | tail -1 | sed 's/^ *//')"
 done
 if [ -n "$bad" ]; then
-  grep -hE "^ +(FAIL|SIGABRT|ABORT|TIMEOUT|LEAK-FAIL) |panicked|^error|^FAILED |^ERROR " "$LOGS"/*.log | sort -u | head -40
+  grep -hE "^ +(FAIL|SIGABRT|ABORT|TIMEOUT|LEAK-FAIL) |panicked|^error|^FAILED |^ERROR " "$LOGS"/rust.log "$LOGS"/pytest-*.log | sort -u | head -40
   echo "TESTS FAILED（くわしくは $LOGS）"
   exit 1
 fi

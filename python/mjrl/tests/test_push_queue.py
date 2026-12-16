@@ -25,7 +25,25 @@ else
   sleep "${CHECK_SECONDS:-1}"
 fi
 echo "end ${w%-*} $(date +%s%N)" >>"$CHECK_LOG"
+if [ -n "${CHECK_PRIORITY:-}" ]; then "$CHECK_PYTHON" -I "$CHECK_PRIORITY"; fi
+echo "said by ${w%-*}"
+if [ -n "${MJ_CHECK_LOGS:-}" ]; then echo "detail ${CHECK_FAIL:-ok}" >"$MJ_CHECK_LOGS/pytest-2.log"; fi
 [ -z "${CHECK_FAIL:-}" ]
+"""
+# 自分と、自分が起動した子の優先度を書く
+PRIORITY = """import os, subprocess, sys
+def now():
+    if sys.platform != "win32":
+        return os.getpriority(os.PRIO_PROCESS, 0)
+    import ctypes
+    k = ctypes.windll.kernel32
+    k.GetCurrentProcess.restype = ctypes.c_void_p
+    k.GetPriorityClass.argtypes = [ctypes.c_void_p]
+    return k.GetPriorityClass(k.GetCurrentProcess())
+with open(os.environ["CHECK_LOG"] + ".priority", "a") as f:
+    f.write(f"{now()}\\n")
+if len(sys.argv) == 1:
+    subprocess.run([sys.executable, "-I", __file__, "child"], check=True)
 """
 
 
@@ -89,6 +107,10 @@ class Repos:
         path = self.tmp / name
         self.git(base, "worktree", "add", "-q", "-b", f"work-{name}", str(path), "origin/main")
         return path
+
+    def worktrees(self):
+        # push 用の作業フォルダ（横の <名前>.logs は検査の記録）
+        return [p for p in self.wt_root.iterdir() if p.is_dir() and p.suffix != ".logs"]
 
     def stashes(self, repo):
         return self.git(repo, "stash", "list")
@@ -248,7 +270,7 @@ def test_worktree_is_reused_and_the_session_folder_is_left_alone(repos):
     repos.commit(a, "fa2")
     rc, out2 = repos.finish(repos.start(a))
     assert rc == 0 and "使います" in out2, out2
-    wts = [p.name for p in repos.wt_root.iterdir() if p.is_dir()]
+    wts = [p.name for p in repos.worktrees()]
     assert len(wts) == 1 and wts[0].startswith("a-"), wts
     # 作業フォルダの枝は push.sh が動かさない（取り込みは push 用の作業フォルダで）
     assert repos.git(a, "rev-parse", "--abbrev-ref", "HEAD").strip() == "main"
@@ -262,7 +284,7 @@ def test_stops_when_the_disk_is_short_or_a_foreign_folder_is_in_the_way(repos):
     assert not repos.wt_root.exists() or not any(repos.wt_root.iterdir())
     # 置き場に、このリポジトリのものでないフォルダがあれば、消さずに止まる
     rc, out = repos.finish(repos.start(a, "--dry-run"))
-    wt = next(p for p in repos.wt_root.iterdir() if p.is_dir())
+    wt = next(iter(repos.worktrees()))
     subprocess.run(["git", "worktree", "remove", "--force", str(wt)], cwd=a, env=repos.env, check=True)
     wt.mkdir()
     (wt / "keep.txt").write_text("someone else's", encoding="utf-8")
@@ -312,7 +334,7 @@ def test_hook_still_checks_a_tree_that_was_not_checked(repos):
     a = repos.clone("a")
     repos.commit(a, "fa")
     rc, out = repos.finish(repos.start(a, "--dry-run"))
-    wt = next(p for p in repos.wt_root.iterdir() if p.is_dir())
+    wt = next(iter(repos.worktrees()))
     gitdir = Path(repos.git(wt, "rev-parse", "--absolute-git-dir").strip())
     (gitdir / "mj-checked-tree").write_text("0" * 40 + "\n", encoding="utf-8")
     r = subprocess.run(["git", "push", "origin", "HEAD:main"], cwd=wt, env=repos.env, capture_output=True, text=True, encoding="utf-8")
@@ -525,7 +547,7 @@ def test_two_worktrees_of_one_repo_push_and_realign_at_the_same_time(repos):
     assert [rc for rc, _ in outs] == [0, 0], outs
     assert {"fa", "fb"} <= repos.files()
     # push 用の作業フォルダは 2 つ（セッションごと）
-    assert sorted(p.name.split("-")[0] for p in repos.wt_root.iterdir() if p.is_dir()) == ["a", "b"]
+    assert sorted(p.name.split("-")[0] for p in repos.worktrees()) == ["a", "b"]
     rs = [subprocess.Popen([BASH, "tools/realign.sh", "--wip"], cwd=r, env=repos.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) for r in (a, b)]
     got = [(p.wait(timeout=300), p.stdout.read().decode("utf-8")) for p in rs]
     assert [rc for rc, _ in got] == [0, 0], got
@@ -752,3 +774,45 @@ def test_low_memory_while_holding_the_lock_returns_the_lock(repos):
     assert rc == 0 and "fa" in repos.files(), out
     assert out.count("持ったまま検査します") == 2 and out.count("鍵を返しました") == 4, out
     assert not repos.lock.exists() and slots(repos) == []
+
+
+def test_the_check_and_its_children_run_at_a_lower_priority(repos):
+    """検査と、検査が起動した子は BelowNormal（Linux は nice 10）。もう下がっている所から push.sh を起動しても、それより下げない"""
+    script = repos.tmp / "priority.py"
+    script.write_text(PRIORITY, encoding="utf-8")
+    env = {"CHECK_PRIORITY": script.as_posix(), "CHECK_PYTHON": Path(sys.executable).as_posix()}
+    a = repos.clone("a")
+    for i, code in enumerate(("bash tools/push.sh", "nice -n $((10 - $(nice))) bash tools/push.sh")):
+        repos.commit(a, f"f{i}")
+        out = repos.shell(a, f'{code}; echo "rc=$?"', **env)
+        assert "rc=0" in out, out
+    got = Path(f"{repos.check_log}.priority").read_text().split()
+    assert got == [str(0x4000 if sys.platform == "win32" else 10)] * 4
+
+
+def test_each_check_leaves_its_own_logs_and_only_old_ones_of_push_sh_are_removed(repos):
+    """落ちた回の記録が、次の回の後も残る。古い記録を消すとき、push.sh の印のないフォルダ・名前の形の違うものには触らない"""
+    a = repos.clone("a")
+    repos.commit(a, "fa")
+    rc, out = repos.finish(repos.start(a, "--name", "session-a", CHECK_FAIL="broken"))
+    assert rc != 0
+    (root,) = repos.wt_root.glob("a-*.logs")
+    (bad,) = root.iterdir()
+    assert bad.name in out  # 落ちたときの知らせに、記録の場所が出る
+    assert (bad / "pytest-2.log").read_text().strip() == "detail broken"
+    until(lambda: "said by a" in (bad / "check.log").read_text(), "check.log", 20)
+    mark = (bad / "mj-push-log").read_text(encoding="utf-8")
+    assert "name=session-a" in mark and "rc=1" in mark
+    # 印のないフォルダと、形の違う名前（どちらも一番古い）
+    foreign, other = root / "20200101-000000-abc1234-1", root / "notes"
+    foreign.mkdir()
+    other.mkdir()
+    (other / "mj-push-log").touch()
+    for i in range(3):
+        time.sleep(1.1)  # 名前の時刻（秒）で並ぶ
+        repos.commit(a, f"f{i}")
+        rc, out = repos.finish(repos.start(a, MJ_PUSH_KEEP_LOGS="3"))
+        assert rc == 0, out
+        assert bad.exists() == (i < 2)
+    assert foreign.exists() and other.exists()
+    assert len(list(root.iterdir())) == 3 + 2

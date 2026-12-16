@@ -9,6 +9,8 @@
 # 検査が通れば必ず入る。オーナー 2026-12-16）。検査の間、作業フォルダは書き替えてよい（push するのは起動したときの HEAD）。
 # 鍵も検査の枠も着いた順（オーナー 2026-12-14・12-16）：$LOCK.queue/・$LOCK.checks.queue/ に着いた時刻の札を置き、生きている札のうち一番前の人だけが取りに行く。
 # 検査の間に空きメモリが $MEM_STOP_MB MB を割ったら、検査を止めて枠・鍵を返し、空くのを待ってやり直す（学習ではなく検査の方を止める。オーナー 2026-12-16）。
+# 検査は子のプロセスも含めて低い優先度（Windows の BelowNormal）で回す。検査の時間は 10.7 → 13.2 分、重なった学習の 1 更新は 162 → 107 秒（実測。オーナー 2026-12-17）。
+# 検査の記録は回ごとに別のフォルダ（$WT_ROOT/<作業フォルダの名前>-<道の印>.logs/<始めた時刻>-<コミット>-<PID>）に残す。新しい方から $KEEP_LOGS 回ぶん（オーナー 2026-12-17）。
 # 鍵を持って枠を待つことはあるが、枠を持って鍵を待つことはない（検査の後、枠を返してから鍵に並ぶ）ので、互いに待ち合って止まることはない。
 set -uo pipefail
 
@@ -27,7 +29,10 @@ MEM_GRACE="${MJ_PUSH_MEM_GRACE:-15}"         # 後から始めた検査がほか
 MEM_STOPS_MAX=5                              # 空きメモリのために止めてやり直す回数の上限
 DISK_MIN_GB="${MJ_PUSH_DISK_MIN_GB:-12}"     # push 用の作業フォルダのある所の空き。足りなければ止まる（target と .venv で 8 GB くらい）
 WT_ROOT="${MJ_PUSH_WT_ROOT:-$HOME/.mj-push-wt}" # push 用の作業フォルダの置き場（セッションの作業フォルダごとに 1 つ、使い回す）
-TOKEN="" CHILD="" RC=0 TICKET="" SLOT="" SLOT_SINCE="" WT="" LOW=""
+CHECK_NICE=10                                # 検査の優先度（nice の値。Windows では 5〜14 が BelowNormal、15 以上が Idle）
+KEEP_LOGS="${MJ_PUSH_KEEP_LOGS:-20}"         # 残す検査の記録の数（セッションの作業フォルダごと）
+LOG_MARK="mj-push-log"                       # push.sh が書いた記録の印（このファイルのあるフォルダだけを消す）
+TOKEN="" CHILD="" RC=0 TICKET="" SLOT="" SLOT_SINCE="" WT="" LOW="" LOGS=""
 
 say() { echo "[push $(date +%T)] $*"; }
 die() { say "止まります：$*"; exit 1; }
@@ -237,13 +242,32 @@ newer_check() {
   return 1
 }
 
+# この回の検査の記録のフォルダを作り、古い記録を消す。消すのは、記録の置き場の中で、名前の形が合い、push.sh の印（$LOG_MARK）のあるものだけ
+new_logs() {
+  local root="$WT.logs" d n=0
+  LOGS="$root/$(date +%Y%m%d-%H%M%S)-$(git -C "$WT" rev-parse --short HEAD)-$(my_pid)"
+  mkdir -p "$LOGS" || die "検査の記録の場所を作れません：$LOGS"
+  printf 'name=%s\ncommit=%s\npid=%s\nstart=%s\n' "$NAME" "$(git -C "$WT" rev-parse HEAD)" "$(my_pid)" "$(date '+%F %T')" >"$LOGS/$LOG_MARK"
+  # 名前は時刻で始まるので、文字の逆順＝新しい順
+  while IFS= read -r d; do
+    [[ "$d" =~ ^[0-9]{8}-[0-9]{6}-[0-9a-f]+-[0-9]+$ ]] && [ -f "$root/$d/$LOG_MARK" ] || continue
+    n=$((n + 1))
+    [ "$n" -le "$KEEP_LOGS" ] || rm -rf "${root:?}/$d"
+  done < <(ls "$root" | LC_ALL=C sort -r)
+}
+
 # 検査を回し、空きメモリを見張る。足りなくなったら検査だけを木ごと止めて LOW に空き（MB）を入れ、1 を返す。
 # 2 つ同時のときは後から始めた方が先に止まる（両方が一度に止まらないように）
 run_check() {
-  local f since=""
+  local f since="" up
   LOW=""
+  new_logs
+  # nice は今の値に足すので、もう下がっている所から起動しても Idle まで下がらないよう、差だけ足す
+  up=$((CHECK_NICE - $(nice)))
+  [ "$up" -ge 0 ] || up=0
   # 止められたときに子ごと止められるよう、$CHILD に直に置く（サブシェルにしない）
-  bash -c 'cd "$1" && exec bash tools/check.sh' _ "$WT" &
+  # 画面に出す分は check.log にも写す（パイプでつなぐと、残った子がパイプを持っている間ずっと待つので、プロセス置換で）
+  MJ_CHECK_LOGS="$LOGS" nice -n "$up" bash -c 'cd "$1" && exec bash tools/check.sh > >(tee "$MJ_CHECK_LOGS/check.log") 2>&1' _ "$WT" &
   CHILD=$!
   while kill -0 "$CHILD" 2>/dev/null; do
     sleep 2
@@ -257,11 +281,13 @@ run_check() {
     kill -0 "$CHILD" 2>/dev/null || break # もう終わっている
     LOW="$f"
     kill_child
+    echo "end=$(date '+%F %T') stopped (free $f MB)" >>"$LOGS/$LOG_MARK"
     return 1
   done
   wait "$CHILD"
   RC=$?
   CHILD=""
+  echo "end=$(date '+%F %T') rc=$RC" >>"$LOGS/$LOG_MARK"
   return "$RC"
 }
 
@@ -430,7 +456,7 @@ main() {
     checked="$(git -C "$WT" rev-parse "HEAD^{tree}")"
     [ -z "$(git -C "$WT" status --porcelain)" ] || checked=""
     if ! run_check; then
-      [ -n "$LOW" ] || die "検査が通りませんでした"
+      [ -n "$LOW" ] || die "検査が通りませんでした（記録：$LOGS）"
       stops=$((stops + 1))
       [ "$stops" -le "$MEM_STOPS_MAX" ] || die "空きメモリが足りず、検査を $stops 回止めました（空き ${LOW} MB）"
       say "空きメモリが ${LOW} MB に減ったので、検査を止めました（$stops 回目）。枠と鍵を返し、空くのを待って検査し直します"
