@@ -6,7 +6,7 @@ import { streamProjects } from "./playwright.project";
 export default defineConfig({
   timeout: 120_000,
   expect: { toHaveScreenshot: { maxDiffPixelRatio: 0.002, animations: "disabled" } },
-  reporter: [["list"]],
+  reporter: [["list"], ["./tests/keep-failures.ts"]],
   use: { launchOptions: { args: process.env.CI ? [] : ["--disable-gpu"] } },
   projects: streamProjects("stream"),
 });

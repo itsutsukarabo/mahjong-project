@@ -10,7 +10,7 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readF
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type Page, expect as baseExpect, test } from "@playwright/test";
+import { type Page, expect as baseExpect, test } from "./fixture";
 import { testPort } from "./ports";
 
 // 待つのは「その形になる」ことだけで、速さは見ない。混んだ PC・CI では開くのに 5 秒を超えることがあるので、上限を長く（条件が満たされたらすぐ進む）

@@ -16,7 +16,7 @@ export default defineConfig({
   snapshotPathTemplate: "{testDir}/__screenshots__/{arg}-{projectName}{ext}",
   timeout: 180_000,
   expect: { toHaveScreenshot: { maxDiffPixelRatio: 0.002, animations: "disabled" } },
-  reporter: [["list"], ["html", { open: "never" }]],
+  reporter: [["list"], ["html", { open: "never" }], ["../stream/tests/keep-failures.ts"]],
   use: {
     baseURL: base,
     launchOptions: { args: process.env.CI ? [] : ["--disable-gpu"] },

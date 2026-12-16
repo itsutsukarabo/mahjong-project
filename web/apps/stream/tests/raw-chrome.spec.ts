@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { chromium, expect, test } from "@playwright/test";
+import { chromium, expect, test } from "./fixture";
 // @ts-expect-error 型のない台本（.mjs）
 import { openRawChrome } from "../scripts/raw-chrome.mjs";
 
