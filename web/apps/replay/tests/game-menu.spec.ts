@@ -287,9 +287,24 @@ test("sound (S1-4): with sound on, sound effects play at the set volume and the 
   await open(page, "autostart=1&seed=0x5&seat=0&botdelay=0&anim=0");
   expect(await page.evaluate(() => window.__game.sound())).toMatchObject({ se: null, bgm: null });
   const s = scenario("reach_and_win");
+  // 音の土台（AudioContext）を控える：効果音は土台が動いている間だけ鳴る（数える）ので、動いてから打つ
+  await page.addInitScript(() => {
+    const Native = window.AudioContext;
+    const made: AudioContext[] = [];
+    (window as unknown as { __ctx: AudioContext[] }).__ctx = made;
+    window.AudioContext = class extends Native {
+      constructor(o?: AudioContextOptions) {
+        super(o);
+        // BGM・効果音が使うもの（@mj/audio の tone.ts）だけ。Tone.js が読み込みのときに作る既定のものは、使わないので動かない
+        if (o?.latencyHint === "playback") made.push(this);
+      }
+    };
+  });
   const errors = await open(page, `autostart=1&seed=${s.seed}&seat=${s.seat}&botdelay=0&anim=0&hideseed=1&sound=1&bgm=0`);
-  await page.mouse.click(5, 1070);
   await expect.poll(() => page.evaluate(() => window.__game.sound().se?.state), { timeout: 20_000 }).toBe("ready");
+  // 読み終わってから押す（読み終わる前に押しても、土台がまだないことがある）。土台が動くまでの時間は PC の混み方しだいなので、動いたのを見てから進む
+  await page.mouse.click(5, 1070);
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __ctx: AudioContext[] }).__ctx.map((c) => c.state)), { timeout: 20_000 }).toEqual(["running"]);
   expect(await page.evaluate(() => window.__game.sound().se!.volume)).toBe(0.8);
   for (const a of s.actions.slice(0, 3)) {
     await ready(page);

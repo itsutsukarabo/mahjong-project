@@ -256,6 +256,44 @@ test("a model whose rules or action table do not fit the game cannot be chosen",
   await expect(page.locator("#opponents")).toHaveText("下家 RuleBot・上家 RuleBot");
 });
 
+for (const list of ["none", "one"] as const) {
+  test(`the list of models is ${list === "none" ? "not there (404): only RuleBot is offered, with a note" : "there: the model is offered next to RuleBot, no note"}; a game against RuleBot runs to the end`, async ({ page }) => {
+    // PC に写しがあってもなくても（CI にはない）同じ形になるように、一覧はここで決める
+    const ok = JSON.parse(readFileSync(join(here, "model-manifest-ok.json"), "utf8"));
+    let asked = 0;
+    await page.route("**/models/**", (r) => {
+      const url = new URL(r.request().url()).pathname;
+      if (url === "/models/index.json") asked++;
+      if (list === "one" && url === "/models/index.json") return r.fulfill({ json: { models: [{ id: "fit@u1", name: "fit@u1", role: "合う" }] } });
+      if (list === "one" && url === "/models/fit@u1/manifest.json") return r.fulfill({ json: ok });
+      return r.fulfill({ status: 404, body: "not here" });
+    });
+    const errors = await open(page, "botdelay=0&anim=0&seed=0x5&seat=0");
+    expect(asked).toBeGreaterThan(0);
+    await page.locator("#titleStart").click();
+    for (const sel of ["#opp1", "#opp2"]) {
+      const options = page.locator(`${sel} option`);
+      expect(await options.evaluateAll((os) => os.map((o) => [(o as HTMLOptionElement).value, (o as HTMLOptionElement).disabled]))).toEqual(
+        list === "none" ? [["rulebot", false]] : [["rulebot", false], ["fit@u1", false]],
+      );
+      await page.locator(sel).selectOption("rulebot");
+    }
+    await expect(page.locator("#modelsNote")).toHaveText(list === "none" ? "学習したモデルがありません（pnpm models で写すと選べます）。今は RuleBot だけ" : "");
+    await page.locator("#startBtn").click();
+    await expect(page.locator("#opponents")).toHaveText("下家 RuleBot・上家 RuleBot");
+    for (let i = 0; i < 200; i++) {
+      await page.waitForFunction(() => window.__game.over() || window.__game.choices() !== null);
+      const ch = await page.evaluate(() => (window.__game.over() ? null : window.__game.choices()));
+      if (!ch) break;
+      await perform(page, ch.find((c) => c === "tsumo" || c === "ron") ?? ch.find((c) => c === "pass") ?? ch.find((c) => c.startsWith("dahai:") && c.endsWith(":tsumogiri")) ?? ch.find((c) => c.startsWith("dahai:"))!);
+    }
+    expect(await page.evaluate(() => window.__game.over())).toBe(true);
+    expect(await page.evaluate(() => window.__game.lines().at(-1)!.type)).toBe("game_end");
+    // 一覧の 404 のほかに、エラーはない
+    expect(errors.filter((e) => !(list === "none" && e.includes("404")))).toEqual([]);
+  });
+}
+
 test("③ models (hanchan) can be chosen only for a hanchan, and play whole hanchan games inside the worker", async ({ page }) => {
   const s3 = hanchanModels();
   test.skip(s3.length < 2, "半荘のモデルの写しが 2 つない（pnpm models）");

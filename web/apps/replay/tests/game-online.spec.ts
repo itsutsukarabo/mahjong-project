@@ -361,10 +361,11 @@ test("the server gives the screen too: from its own address, 2 people play to th
   const bad: string[] = [];
   /** CSP に止められた読み込み・見つからないファイルは、コンソールのエラーに出る */
   const watch = (s: Screen) => {
-    // 学習したモデルの一覧だけは、なくてよい（git に入れないので CI にはなく、サーバーに置く形〔deploy/pack.mjs〕にも入れない。なければ RuleBot だけになる）
+    // 学習したモデルの一覧の 404 だけは、なくてよい（git に入れないので CI にはなく、サーバーに置く形〔deploy/pack.mjs〕にも入れない）。
+    // この 1 つの道の、404 だけ。一覧がないときに RuleBot だけになって最後まで打てることは game-models.spec.ts
     const noModels = (url: string) => url === `${site}/models/index.json`;
-    s.page.on("console", (m) => m.type() === "error" && !noModels(m.location().url) && bad.push(m.text()));
-    s.page.on("response", (r) => r.status() >= 400 && !noModels(r.url()) && bad.push(`${r.status()} ${r.url()}`));
+    s.page.on("console", (m) => m.type() === "error" && !(noModels(m.location().url) && m.text().includes("404")) && bad.push(m.text()));
+    s.page.on("response", (r) => r.status() >= 400 && !(noModels(r.url()) && r.status() === 404) && bad.push(`${r.status()} ${r.url()}`));
   };
   const a = await openPage(browser, `${site}/`);
   watch(a);
