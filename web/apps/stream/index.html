@@ -172,7 +172,7 @@
       #table .result { zoom: 1.3; }
       /* 低い画面（1280×720 など）では拡大しない（右側の操作の部品の場所に結果の窓がはみ出さないように） */
       @media (max-height: 800px) { #table .result { zoom: 1; } }
-      #table .result-close { display: none; } /* 配信では押さない（自動で閉じる） */
+      #table .result-close, #fxScreen .result-close { display: none; } /* 配信では押さない（自動で閉じる） */
       #table .plate { font-size: 17px; }
       #table .plate-rank, #table .plate-riichi, #table .plate-arrow, #table .plate-oya::after { font-size: 13px; }
       #table .ai-list { zoom: 1.4; }

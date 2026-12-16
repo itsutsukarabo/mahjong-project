@@ -391,6 +391,59 @@ test("a table that pulls more than the north: the lower learning panel leaves ou
   expect(errors).toEqual([]);
 });
 
+// 移-3 の手順書の写しで見つけた 2 つ（STREAM_UI §3.15、2026-12-17）
+test("the result windows have no button to press, as in the current form", async ({ page }) => {
+  for (const layout of ["fixed", "classic"]) {
+    const errors = await open(page, "&seat=0");
+    if (layout !== "fixed") {
+      await page.goto(`${base}/?bgm=0&se=0&speed=100000&hold=100000&anim=0&seat=0`);
+      await expect.poll(() => page.evaluate(() => window.__stream.current()), { timeout: 30_000 }).toBe(PT);
+    }
+    expect(await page.evaluate(() => !!document.getElementById("fx"))).toBe(layout === "fixed");
+    // 和了・流局の窓
+    const ends = readFileSync(join(fixtures, "rl-s3-pt.mjlog.jsonl"), "utf8").trim().split(NL).map((l) => JSON.parse(l) as { type: string; kyoku_idx: number; event_idx: number });
+    for (const type of ["hora", "ryukyoku"]) {
+      const e = ends.find((x) => x.type === type);
+      if (!e) continue;
+      await hold(page, { kyoku: e.kyoku_idx, event: e.event_idx });
+      await expect(page.locator(".result"), `${layout} ${type}`).toBeVisible();
+      await expect(page.locator(".result-close:visible"), `${layout} ${type}`).toHaveCount(0);
+    }
+    // 対局の終わりの窓
+    await page.evaluate(() => window.__stream.finish());
+    await expect(page.locator("[data-part=game-end]"), layout).toBeVisible();
+    await expect(page.locator(".result-close:visible"), `${layout} game end`).toHaveCount(0);
+    expect(errors).toEqual([]);
+  }
+});
+
+for (const [w, h] of [[1920, 1080], [1280, 720]] as const) {
+  test(`paused by hand, the corner badge is beside the status row and hides nothing of it, on both tables, at ${w}×${h}`, async ({ page }) => {
+    const errors = await open(page, "&seat=0", w, h);
+    for (const id of [FEVER, PT]) {
+      await page.evaluate((i) => window.__stream.pick(i), id);
+      await expect.poll(() => page.evaluate(() => document.body.dataset.sample), { timeout: 30_000 }).toBe(id);
+      await expect(page.locator("#fxScreen [data-part=nuki]")).toHaveCount(id === FEVER ? 3 : 0);
+      const badge = page.locator("#fxb-corner #modeBadge");
+      await page.keyboard.press(" ");
+      if (!(await badge.innerText()).includes("一時停止中")) await page.keyboard.press(" ");
+      await expect(badge).toContainText(id === FEVER ? "一時停止中・過去の牌譜" : "一時停止中");
+      const [status] = await rectsOf(page, "#fxb-status");
+      const [corner] = await rectsOf(page, "#modeBadge");
+      expect(corner!.x - (status!.x + status!.w), `${id}: the gap`).toBeGreaterThanOrEqual(6);
+      // 牌譜の名前が外されず、行も札も字を切らない
+      await expect(page.locator("#fxStatus #now")).toBeVisible();
+      await expect(page.locator("#fxStatus #now")).toContainText(id === FEVER ? "f15-58" : "mjpy-");
+      const over = await page.evaluate(() => ["fxStatus", "fxStatusAi", "now", "modeBadge"].map((x) => document.getElementById(x)!).filter((e) => e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1).map((e) => `${e.id} ${e.scrollWidth}x${e.scrollHeight} > ${e.clientWidth}x${e.clientHeight}`));
+      expect(over, id).toEqual([]);
+      // 札は卓の牌・名前の札にも当たらない
+      const table = await rectsOf(page, "#fxScreen .tile, #fxScreen .fx-overlay > .fx-box");
+      expect(table.filter((t) => hit(corner!, t)).map((t) => t.id), id).toEqual([]);
+    }
+    expect(errors).toEqual([]);
+  });
+}
+
 test("without ?layout=fixed the stream keeps its current form", async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto(`${base}/?bgm=0&se=0&speed=100000&anim=0`);
