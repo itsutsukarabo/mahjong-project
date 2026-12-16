@@ -1,9 +1,10 @@
 //! フィーバーの打ち方（段 F1-5a の区切り 4）。発動の条件（`fever.*`）のあるルールだけで、[`crate::RuleBot`] が使う。
 //!
 //! - 聴牌：立直できる打牌のうち、「見えていない待ちの枚数 × 発動の重み」が一番大きいもの
-//! - 打牌：シャンテン数が最小のもののうち、「受け入れの枚数 × 手の中の 7 の枚数の重み」が一番大きいもの
+//! - 打牌：シャンテン数が最小のもののうち、「受け入れの枚数 × 手の中の、一番多い種類の 7 の枚数の重み」が一番大きいもの
+//!   （発動は同じ種類の 7 が 3 枚以上なので、7m・7p・7s を合わせた枚数では数えない。オーナー 2026-12-17）
 //! - 鳴き：7 がある・抜きの条件がそろった門前の手は、ポンしない（鳴くと立直できない）
-//! - 押し引き：ほかの人の立直に、7 が 2 枚以上・抜きの条件がそろった門前の手は、2 シャンテンまで降りない
+//! - 押し引き：ほかの人の立直に、同じ種類の 7 が 2 枚以上・抜きの条件がそろった門前の手は、2 シャンテンまで降りない
 //!
 //! 発動の条件はエンジンの `Kyoku::fever_trigger` と同じ数え方を、自分の手と自分の抜きだけで見積もる。発動したかはエンジンが決める。
 //! フィーバー中は、ほかの席はツモ切りだけ・本人の和了は自動なので、選ぶことがない。
@@ -25,11 +26,11 @@ const SEVENS: [usize; 3] = [6, 15, 24];
 pub struct Params {
     /// 発動する立直の重み（発動しない立直は 1）
     pub fever: f64,
-    /// 手の中の 7 が 0〜3 枚以上のときの受け入れの重み（抜きの条件がまだのとき）
+    /// 一番多い種類の 7 が 0〜3 枚以上のときの受け入れの重み（抜きの条件がまだのとき）
     pub sevens: [f64; 4],
-    /// 7 がこの枚数以上の門前の手はポンしない
+    /// 一番多い種類の 7 がこの枚数以上の門前の手はポンしない
     pub closed_sevens: u8,
-    /// 7 がこの枚数以上（か抜きの条件がそろった）門前の手は、シャンテン数が `push` 以下なら立直に降りない
+    /// 一番多い種類の 7 がこの枚数以上（か抜きの条件がそろった）門前の手は、シャンテン数が `push` 以下なら立直に降りない
     pub push_sevens: u8,
     pub push: i8,
 }
@@ -71,14 +72,20 @@ impl FeverPlay {
             })
     }
 
-    /// 手の中（と暗槓）の 7 の枚数
+    /// 手の中（と暗槓）の 7m・7p・7s のうち、一番多い種類の枚数（発動は同じ種類の 7 で数える）
     fn sevens(hand: &KindCounts, melds: &[Meld]) -> u8 {
-        let ankan = melds
-            .iter()
-            .filter(|m| m.kind == MeldKind::Ankan && SEVENS.contains(&m.tiles[0].kind().index()))
-            .map(|m| m.tiles.len() as u8)
-            .sum::<u8>();
-        SEVENS.iter().map(|&i| hand[i]).sum::<u8>() + ankan
+        let ankan = |i: usize| {
+            melds
+                .iter()
+                .filter(|m| m.kind == MeldKind::Ankan && m.tiles[0].kind().index() == i)
+                .map(|m| m.tiles.len() as u8)
+                .sum::<u8>()
+        };
+        SEVENS
+            .map(|i| hand[i] + ankan(i))
+            .into_iter()
+            .max()
+            .unwrap_or(0)
     }
 
     /// 門前の手を鳴かずに残すか
@@ -141,7 +148,7 @@ impl FeverPlay {
         if let Some((a, ..)) = best {
             return Some(a);
         }
-        // 打牌：受け入れと 7 の枚数
+        // 打牌：受け入れと、一番多い種類の 7 の枚数
         let cands: Vec<(Action, usize, i8)> = ch
             .iter()
             .filter_map(|a| match a {
@@ -219,10 +226,11 @@ mod tests {
         assert!(FeverPlay::of(&presets::fever_sanma()).is_some());
     }
 
-    /// 7 を切れば両面（3s・6s、8 枚）、4s を切れば嵌張（6s、4 枚）で 7 が 3 枚残る：発動する方を選ぶ。抜きで発動するなら広い方
+    /// 7 を切れば両面（3s・6s、8 枚）、4s を切れば嵌張（6s、4 枚）で 7s が 3 枚残る：発動する方を選ぶ。抜きで発動するなら広い方。
+    /// 7 が種類をまたいで 3 枚（7p 7p 7s）なら、どちらも発動しないので広い方
     #[test]
     fn riichi_prefers_the_fever_over_a_wider_wait() {
-        let h = hand("1p 2p 3p E E E S S S 7p 7p 4s 5s 7s");
+        let h = hand("1p 2p 3p E E E S S 7s 7s 7s 4s 5s S");
         let calc = ShantenCalc::new(presets::fever_sanma().tiles.manzu);
         let reach = |t: &str| Action::Reach {
             tile: t.parse().expect("tile"),
@@ -232,6 +240,9 @@ mod tests {
         let mut v = view(&h);
         let f = play();
         assert_eq!(f.discard(&calc, &v, &h, &[], &ch), Some(reach("4s")));
+        let across = hand("1p 2p 3p E E E S S S 7p 7p 4s 5s 7s");
+        let w = view(&across);
+        assert_eq!(f.discard(&calc, &w, &across, &[], &ch), Some(reach("7s")));
         for (i, n) in [(0, 2), (2, 1), (4, 1)] {
             v.my_nuki[i] = n; // 1m 2 枚・フィ萬・バ萬
         }
@@ -243,11 +254,14 @@ mod tests {
         let f = play();
         let none = hand("1p 2p 3p E E S S 4p 5p 4s 5s 9s 9s");
         let one = hand("1p 2p 3p E E S S 4p 5p 4s 5s 7s 9s");
-        let two = hand("1p 2p 3p E E S S 7p 5p 4s 5s 7s 9s");
+        let two = hand("1p 2p 3p E E S S 5p 4s 5s 7s 7s 9s");
         let mut v = view(&none);
         assert!(!f.stays_closed(&v, &none) && f.stays_closed(&v, &one));
         assert!(!f.pushes(&v, &one, &[], 1) && f.pushes(&v, &two, &[], 2));
         assert!(!f.pushes(&v, &two, &[], 3));
+        // 7p と 7s が 1 枚ずつ：合わせて 2 枚でも、同じ種類は 1 枚
+        let across = hand("1p 2p 3p E E S S 7p 5p 4s 5s 7s 9s");
+        assert!(!f.pushes(&v, &across, &[], 2));
         for (i, n) in [(0, 2), (2, 1), (4, 1)] {
             v.my_nuki[i] = n;
         }

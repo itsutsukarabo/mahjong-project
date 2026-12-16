@@ -7,6 +7,7 @@ use mj_core::game::{Game, WallSource};
 use mj_core::policy::greedy_choice;
 use mj_core::rules::{Rules, presets};
 use mj_core::shanten::ShantenCalc;
+use mj_core::wall::{WallSpec, generate_wall};
 use mj_log::replay::replay_strict;
 use mj_log::tsumogiri::{Derived, derive};
 use mj_log::view::Replay;
@@ -18,9 +19,20 @@ use serde_json::{Value, json};
 
 /// 抜き・槓を選べるときは `eager` の割合（%）で選び、ほかは greedy。人の抜き（手牌の牌か、ツモった牌か）も混ぜる
 fn play(rules: &Rules, seed: u64, eager: u32) -> Vec<Value> {
+    play_on(
+        rules,
+        WallSource::Seed(seed),
+        seed,
+        eager,
+        format!("f15-{seed}"),
+    )
+}
+
+/// `seed` は打ち方の乱数の種
+fn play_on(rules: &Rules, walls: WallSource, seed: u64, eager: u32, id: String) -> Vec<Value> {
     let calc = ShantenCalc::new(rules.tiles.manzu);
     let mut rng = ChaCha8Rng::seed_from_u64(seed);
-    let mut g = Game::new(rules.clone(), WallSource::Seed(seed));
+    let mut g = Game::new(rules.clone(), walls);
     while !g.is_over() {
         let k = g.current_kyoku();
         let acts: Vec<(u8, Action)> = g
@@ -57,7 +69,7 @@ fn play(rules: &Rules, seed: u64, eager: u32) -> Vec<Value> {
         g.step(&acts).unwrap();
     }
     let meta = GameMeta::new(
-        format!("f15-{seed}"),
+        id,
         (0..3).map(|i| format!("p{i}")).collect(),
         "0.1.0".into(),
         "test".into(),
@@ -102,8 +114,8 @@ struct Seen {
 fn fever_logs_are_v08_and_replay_strictly() {
     let rules = presets::fever_sanma();
     let mut seen = Seen::default();
-    // 175 はダブルフィーバーの局（0〜299 で測った）
-    for seed in (0..60).chain([175, RONNED]) {
+    // 175 はダブルフィーバーの局、98 はテンパイ賞の動いた局（0〜1499 で測った）
+    for seed in (0..60).chain([98, 175, RONNED]) {
         let log = play(&rules, seed, 80);
         assert_eq!(log[0]["format_version"], "0.8");
         validate_full(&log).unwrap_or_else(|e| panic!("seed {seed}: {e}"));
@@ -672,10 +684,27 @@ fn only_rules_with_fever_things_write_v08() {
 
 /// フィーバーの牌譜のサンプル（LOG_FORMAT §7）：`docs/spec/samples/fever_full.jsonl`・`fever_seat1.jsonl`・`fever_public.jsonl`。
 /// 作り直し：`MJ_UPDATE_SAMPLES=1 cargo test -p mj-log --test f15_fever_log fever_samples`
+/// 山は種 58 の山の 2 枚（ツモ山の 13 枚目の 1s と 28 枚目の 7mn）を入れ替えたもの（`rng: "manual"`）。席 0 が 7m を 3 枚持ってフィーバーになる。
+/// 種 58 のままの局は 7m 7m 7p で発動していた（7 を種類をまたいで数えた誤り、FEVER_RULES_PLAN §23）。入れ替えは、見本に要る場面・
+/// 抜きの並び・牌の絵の種類（画面のテスト `replay.spec.ts` が見る）が前の見本と同じになるものを選んだ
 #[test]
 fn fever_samples_are_up_to_date() {
     const SEED: u64 = 58;
-    let log = play(&presets::fever_sanma(), SEED, 80);
+    let rules = presets::fever_sanma();
+    let mut wall = generate_wall(&WallSpec::of(&rules), SEED, 0);
+    assert_eq!(
+        [wall.pile[12], wall.pile[27]].map(|t| t.to_string()),
+        ["1s", "7mn"]
+    );
+    wall.pile.swap(12, 27);
+    let log = play_on(
+        &rules,
+        WallSource::Manual(vec![wall]),
+        SEED,
+        80,
+        // 名前は前の見本のまま（配信の固定レイアウトのテストが見る）
+        format!("f15-{SEED}"),
+    );
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/spec/samples");
     for (name, text) in [
         ("fever_full", to_jsonl(&log)),

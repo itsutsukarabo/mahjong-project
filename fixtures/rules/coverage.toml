@@ -1414,7 +1414,7 @@ tests = ["mj-core::rake_brackets"]
 [[case]]
 key = "fever.trigger_sevens"
 value = "*"
-tests = ["mj-core::three_sevens_start_fever_when_the_declaration_tile_passes", "mj-core::double_fever_follows_each_key"]
+tests = ["mj-core::three_sevens_start_fever_when_the_declaration_tile_passes", "mj-core::sevens_of_different_kinds_do_not_add_up", "mj-core::red_rainbow_and_plain_sevens_are_the_same_kind", "mj-core::double_fever_follows_each_key"]
 
 [[case]]
 key = "fever.trigger_nuki"

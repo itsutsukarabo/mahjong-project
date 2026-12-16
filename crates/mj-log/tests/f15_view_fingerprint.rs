@@ -3,6 +3,7 @@
 //! 見本の牌譜と、天鳳三麻・雀魂三麻・フィーバー三麻の無作為の局（抜き・槓は選べるときに半分選ぶ）を、
 //! 全情報・席視点版 3 つ・公開情報版で読み、全部のイベントの卓を JSON にして並べた sha256。
 //! `TableView` の欄を足す・値を直すなど、わざと変えたときだけ、理由をコミットに書いて値を替える。
+//! 2026-12-17：見本とフィーバー三麻の値を替えた（発動の条件を「同じ種類の 7 を 3 枚以上」に直し、局の中身が変わったため。FEVER_RULES_PLAN §23）
 
 use mj_core::action::Action;
 use mj_core::game::{Game, WallSource};
@@ -119,7 +120,7 @@ fn samples() {
     ] {
         n += add(&mut h, s);
     }
-    assert_eq!((n, short(h).as_str()), (1118, "5afb8ba23ae74055"));
+    assert_eq!((n, short(h).as_str()), (1118, "e8c96003835d20e3"));
 }
 
 #[test]
@@ -137,5 +138,5 @@ fn mjsoul_sanma() {
 #[test]
 fn fever_sanma() {
     let (n, h) = games(&presets::fever_sanma(), 0..60);
-    assert_eq!((n, h.as_str()), (32830, "807b741d87a64aec"));
+    assert_eq!((n, h.as_str()), (32845, "9b298e76707f9656"));
 }

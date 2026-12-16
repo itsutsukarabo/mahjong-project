@@ -45,13 +45,15 @@ fn double(seat: u8) -> Option<(u8, bool)> {
     Some((seat, true))
 }
 
-/// 7p 7p ＋ 7s 8s 9s：種類をまたいで 7 が 3 枚（Q-A9 の例）。7p・W のシャンポン待ち
+/// 7s 3 枚と 7p 2 枚：同じ種類の 7 が 3 枚で発動。7p・W のシャンポン待ち
+const THREE_7S: &str = "7pr 7pr 7sr 7sr 7sr 2s 3s 4s 6s 6s 6s W W";
+/// 7p 2 枚と 7s 1 枚：合わせて 3 枚でも、種類をまたぐので発動しない（オーナー 2026-12-17）。同じ待ち
 const CROSS: &str = "7pr 7pr 7sr 8s 9s 2s 3s 4s 6s 6s 6s W W";
 
 #[test]
 fn three_sevens_start_fever_when_the_declaration_tile_passes() {
-    // 種類をまたいで 3 枚：宣言牌（E）が通った時に発動
-    let k = riichi_first(fever(), CROSS, "E", "", &[], "reach:E:tsumogiri");
+    // 同じ種類の 7 が 3 枚：宣言牌（E）が通った時に発動
+    let k = riichi_first(fever(), THREE_7S, "E", "", &[], "reach:E:tsumogiri");
     assert_eq!(fv(k.fever()), single(0));
     // 宣言牌に 7 を切って 3 枚になる：7p 7p 7p ＋ 7s の手から 7s を切る
     let h = "7pr 7pr 7pr 7sr 2s 3s 4s 6s 6s 6s 8s 8s W";
@@ -69,14 +71,50 @@ fn three_sevens_start_fever_when_the_declaration_tile_passes() {
     let r =
         fever_with("[fever]\ntrigger_sevens = 0\ndouble_both = false\ndouble_two_sevens = false");
     assert_eq!(
-        riichi_first(r, CROSS, "E", "", &[], "reach:E:tsumogiri").fever(),
+        riichi_first(r, THREE_7S, "E", "", &[], "reach:E:tsumogiri").fever(),
         None
     );
     // 立直しなければ 7 を持っていても発動しない
-    let mut k = Setup::new(fever(), [CROSS, J1, J2]).draws("E").kyoku();
+    let mut k = Setup::new(fever(), [THREE_7S, J1, J2]).draws("E").kyoku();
     act(&mut k, 0, "dahai:E:tsumogiri");
     auto(&mut k);
     assert_eq!(fv(k.fever()), None);
+}
+
+/// 7m・7p・7s をまたいで合わせた枚数では発動しない（FS §6 の A は同じ種類の 7 を 3 枚以上。オーナー 2026-12-17）。
+/// どの手も、2026-12-17 までの数え方（3 種類の合計）では発動していた
+#[test]
+fn sevens_of_different_kinds_do_not_add_up() {
+    let run = |h: &str, draw: &str, reach: &str| {
+        fv(riichi_first(fever(), h, draw, "", &[], reach).fever())
+    };
+    for (h, n) in [
+        (CROSS, 3),                                         // 7p 7p 7s
+        ("7mr 7pr 8p 9p 7sr 8s 9s 2s 3s 4s 6s 6s 6s", 3),   // 1 枚ずつ
+        ("7mr 7mn 7pr 7pr 2p 3p 4p 2s 3s 4s 6s 6s 6s", 4),  // 7m 7m 7p 7p
+        ("7mr 7mn 7pr 7pn 7sr 8s 9s 2s 3s 4s 6s 6s 6s", 5), // 7m 7m 7p 7p 7s
+    ] {
+        assert_eq!(h.split(' ').filter(|t| t.starts_with('7')).count(), n);
+        assert_eq!(run(h, "E", "reach:E:tsumogiri"), None, "{h}");
+    }
+    // 宣言牌に 7 を切る：切った後で数える。7p 3 枚から 7p を切ると 2 枚（残りは 7s 1 枚と合わせて 3 枚）
+    let h = "7pr 7pr 7pr 7sr 8s 9s 2s 3s 4s 6s 6s 6s 2p";
+    assert_eq!(run(h, "3p", "reach:7pr"), None);
+    // 7p 4 枚から 1 枚切っても 3 枚（虹 7 も同じ種類に数える）
+    let h = "7pr 7pr 7pr 7pn 2p 2s 3s 4s 6s 6s 6s W W";
+    assert_eq!(run(h, "3p", "reach:7pr"), single(0));
+}
+
+/// 赤 7・虹 7・ふつうの 7 は同じ種類として数える
+#[test]
+fn red_rainbow_and_plain_sevens_are_the_same_kind() {
+    let h = "7pr 7pn 7pr 2s 3s 4s 6s 6s 6s 8s 8s W W";
+    let k = riichi_first(fever(), h, "E", "", &[], "reach:E:tsumogiri");
+    assert_eq!(fv(k.fever()), single(0));
+    let r = fever_with("[tiles]\nred_sevens = { m = 3, p = 1, s = 3 }");
+    let h = "7p 7pr 7pn 2s 3s 4s 6s 6s 6s 8s 8s W W";
+    let k = riichi_first(r, h, "E", "", &[], "reach:E:tsumogiri");
+    assert_eq!(fv(k.fever()), single(0));
 }
 
 #[test]
@@ -122,6 +160,10 @@ fn double_fever_follows_each_key() {
     };
     assert_eq!(run(fever()), double(0));
     assert_eq!(run(off("double_both")), single(0));
+    // 抜いた牌で発動しても、7 が種類をまたいで 3 枚（7p 7p 7s）なら「A と B の両方」ではない（オーナー 2026-12-17）
+    let h = "1m 1m Fm Bm 7pr 7pr 7sr 8s 9s 6s 6s 6s W";
+    let k = riichi_first(fever(), h, "9p", "2s 3s 4s W", &pulls, "reach:9p");
+    assert_eq!(fv(k.fever()), single(0));
     // 7p 3 枚 ＋ 7s 3 枚（`double_two_sevens`）
     let h = "7pr 7pr 7pr 7sr 7sr 7sr 2s 3s 4s 8s 8s W W";
     let run = |r: Rules| {
@@ -131,6 +173,13 @@ fn double_fever_follows_each_key() {
     };
     assert_eq!(run(fever()), double(0));
     assert_eq!(run(off("double_two_sevens")), single(0));
+    // 7p 2 枚 ＋ 7s 3 枚は、2 種類とも 3 枚ではないのでダブルでない
+    let k = riichi_first(fever(), THREE_7S, "9p", "", &[], "reach:9p:tsumogiri");
+    assert_eq!(fv(k.fever()), single(0));
+    // 暗槓の 7p ＋ 手の 7s 3 枚（`double_two_sevens` も暗槓を数える）
+    let h = "7pr 7pr 7pr 7pn 7sr 7sr 7sr 2s 3s 4s 8s 8s W";
+    let k = riichi_first(fever(), h, "W", "9p", &["ankan:7p"], "reach:9p:tsumogiri");
+    assert_eq!(fv(k.fever()), double(0));
     // 抜きドラ 8 枚を全部抜く（`double_all_nuki`）
     let h = "1m 1m 1m 1m Fm Fm Bm Bm 6s 6s 6s 8s 8s";
     let pulls = [
@@ -152,7 +201,7 @@ const PON_2P: &str = "2p 2p 1p 4p 9p 3s 9s S P F C E N";
 #[test]
 fn the_fever_declaration_tile_can_be_ronned_but_not_called() {
     // フィーバーになる立直（7 が 3 枚）の宣言牌 2p：ポンできない（判断ポイントもない）、ロンはできる（Q-A27 の B）
-    let fever_hand = "7pr 7pr 7sr 8s 9s 2s 3s 4s 6s 6s 6s W W";
+    let fever_hand = THREE_7S;
     let mut k = Setup::new(fever(), [fever_hand, PON_2P, J2])
         .draws("2p")
         .kyoku();
@@ -193,7 +242,7 @@ fn others_only_discard_what_they_draw() {
     // 席 1 が先に立直（7 なし、2p・5p 待ち）、席 0 が 2 巡目にフィーバーの立直。その後、席 2 の 2p に席 1 はロンできず、
     // 席 1 は当たり牌 5p を引いてもツモ切り、席 2 は抜きドラの牌（1m、`kita.discardable = false`）を引いてもツモ切り。
     // フィーバーの人のほかに判断ポイントは出ない
-    let mut k = Setup::new(fever(), [CROSS, RON_2P, J2])
+    let mut k = Setup::new(fever(), [THREE_7S, RON_2P, J2])
         .draws("E 9s N S 9p 2p 1p 5p 1m")
         .kyoku();
     act(&mut k, 0, "dahai:E:tsumogiri");
@@ -338,8 +387,8 @@ fn ryukyoku(k: &Kyoku) -> mj_core::event::Ryukyoku {
         .expect("ryukyoku")
 }
 
-/// 7p 7p ＋ 7s 8s 9s ＋ N N：7p・N のシャンポン待ち（N は J1・J2 が持たない。フィーバーの抜きドラは 1m・Fm・Bm で、北はふつうの字牌）
-const WAIT_7P_N: &str = "7pr 7pr 7sr 8s 9s 2s 3s 4s 6s 6s 6s N N";
+/// 7p 7p ＋ 7s 7s 7s ＋ N N：7p・N のシャンポン待ち（N は J1・J2 が持たない。フィーバーの抜きドラは 1m・Fm・Bm で、北はふつうの字牌）
+const WAIT_7P_N: &str = "7pr 7pr 7sr 7sr 7sr 2s 3s 4s 6s 6s 6s N N";
 
 #[test]
 fn the_hand_goes_on_after_each_fever_win() {
@@ -422,7 +471,7 @@ fn the_fever_seat_is_never_furiten() {
     ] {
         let r = fever_with(&format!("[riichi]\nfuriten_riichi = true\n{trigger}"));
         // 1 巡目に 7p を切り、2 巡目に 6s を引いて E を切って立直：待ちは 7p・N
-        let hand = "7pr 7pr 7sr 8s 9s 2s 3s 4s 6s 6s E N N";
+        let hand = "7pr 7pr 7sr 7sr 7sr 2s 3s 4s 6s 6s E N N";
         let mut k = Setup::new(r, [hand, J1, J2])
             .draws("7pn 9p 9s 6s")
             .rinshan("N N Pp")

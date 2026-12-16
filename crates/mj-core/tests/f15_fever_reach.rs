@@ -13,6 +13,7 @@ use mj_core::policy::greedy_choice;
 use mj_core::rules::{Rules, presets};
 use mj_core::scenario::{act, choices};
 use mj_core::shanten::ShantenCalc;
+use mj_core::tile::Tile;
 use rand_chacha::ChaCha8Rng;
 use rand_core::{RngCore, SeedableRng};
 
@@ -55,11 +56,50 @@ struct Seen {
     ronned_plain: u32,
     /// 印のない宣言牌を鳴けた（印のある宣言牌は鳴けない）
     called: u32,
+    /// 7 が種類をまたいで 3 枚以上あるのに、どの種類も 3 枚ない立直（発動しない。オーナー 2026-12-17）
+    across: u32,
+}
+
+/// 規則の文（FS §6、フィーバー三麻の値）から別に数え直した答え：`seat` が `cut` を切って立直するとフィーバーか・ダブルか。
+/// エンジンの `fever_trigger` を使わず、見える手・副露・抜きのイベントから数える。2 つ目は、7 が種類をまたいでだけ 3 枚以上か
+fn by_the_book(k: &Kyoku, seat: u8, cut: Tile) -> (Option<bool>, bool) {
+    let mut held = k.concealed(seat);
+    held.remove(held.iter().position(|t| *t == cut).expect("in the hand"));
+    held.extend(k.melds(seat).iter().flat_map(|m| m.tiles.iter().copied()));
+    let of = |p: char| {
+        held.iter()
+            .filter(|t| t.to_string().starts_with(&format!("7{p}")))
+            .count()
+    };
+    let sevens = [of('m'), of('p'), of('s')];
+    let pulled = |name: &str| {
+        k.events()
+            .iter()
+            .filter(|e| matches!(e, Event::Kita { actor, pai, .. } if *actor == seat && pai.to_string() == name))
+            .count()
+    };
+    let (m1, fi, ba) = (pulled("1m"), pulled("Fm"), pulled("Bm"));
+    let a = sevens.iter().any(|&n| n >= 3);
+    let b = m1 >= 2 && fi >= 1 && ba >= 1;
+    let two = sevens.iter().filter(|&&n| n >= 3).count() >= 2;
+    let all = (m1, fi, ba) == (4, 2, 2);
+    let across = !a && sevens.iter().sum::<usize>() >= 3;
+    ((a || b).then_some((a && b) || two || all), across)
 }
 
 /// 今の立直の候補を 1 つずつ、写しで試す：宣言する → 応じる側がロンできるなら、ロンと見送りの両方
 fn check(k: &Kyoku, seat: u8, reaches: &[Action], seen: &mut Seen, at: &str) {
     let got: Vec<_> = reaches.iter().map(|a| k.fever_reach(seat, *a)).collect();
+    if k.rules().fever.enabled() {
+        for (a, mark) in reaches.iter().zip(&got) {
+            let Action::Reach { tile, .. } = a else {
+                unreachable!()
+            };
+            let (want, across) = by_the_book(k, seat, *tile);
+            assert_eq!(*mark, want, "{at} {a}");
+            seen.across += u32::from(across);
+        }
+    }
     seen.mixed += u32::from(got.iter().any(Option::is_some) && got.iter().any(Option::is_none));
     for (a, mark) in reaches.iter().zip(got) {
         let at = format!("{at} {a}");
@@ -173,11 +213,12 @@ fn run(rules: &Rules, seeds: impl Iterator<Item = u64>) -> Seen {
 
 #[test]
 fn the_marks_are_the_same_as_what_happens_in_random_kyoku() {
-    // 後ろの種は、印のある宣言牌がロンされる局（6・41）・印のない宣言牌がロンされる局（119）・ダブルの局（4・175）が入るように 0〜599 で測ったもの
+    // 種は、印のある宣言牌がロンされる局（41）・ダブルの局（4・175）・印のある候補とない候補が並ぶ局（101）が入るように 0〜1499 で測ったもの
+    // （同じ種類の 7 を 3 枚の条件で測り直した、2026-12-17）
     let seen = if std::env::var_os("MJ_FULL").is_some() {
         run(&presets::fever_sanma(), 0..20_000)
     } else {
-        run(&presets::fever_sanma(), (0..60).chain([119, 175]))
+        run(&presets::fever_sanma(), (0..60).chain([101, 175]))
     };
     eprintln!("{seen:?}");
     for x in [
@@ -188,6 +229,7 @@ fn the_marks_are_the_same_as_what_happens_in_random_kyoku() {
         seen.ronned,
         seen.ronned_plain,
         seen.called,
+        seen.across,
     ] {
         assert!(x > 0, "{seen:?}");
     }
@@ -223,7 +265,7 @@ fn the_mark_depends_on_the_tile_that_is_cut() {
 #[test]
 fn the_mark_is_out_before_the_others_choose_and_stays_after_a_ron() {
     // 席 0 のフィーバーになる立直の宣言牌 2p を、席 1 がロンできる（f14_fever と同じ形）
-    let hand = "7pr 7pr 7sr 8s 9s 2s 3s 4s 6s 6s 6s W W";
+    let hand = "7pr 7pr 7sr 7sr 7sr 2s 3s 4s 6s 6s 6s W W";
     let ron = "3p 4p 2s 3s 4s 6p 6p 6p 8p 8p 8p 4s 4s";
     let mut k = Setup::new(fever(), [hand, ron, J2]).draws("2p").kyoku();
     act(&mut k, 0, "reach:2p:tsumogiri");

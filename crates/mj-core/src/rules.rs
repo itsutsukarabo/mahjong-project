@@ -965,7 +965,7 @@ impl Default for AliceRules {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct FeverRules {
-    /// A：立直が成り立った時の手（宣言牌を切った後の 13 枚 ＋ 暗槓）の 7 の枚数（種類・赤・虹を問わない）がこれ以上で発動。0 なら A はない
+    /// A：立直が成り立った時の手（宣言牌を切った後の 13 枚 ＋ 暗槓）に、同じ種類の 7（7m・7p・7s のどれか。赤・虹を問わない）がこれ以上で発動。種類をまたいで合わせない（オーナー 2026-12-17）。0 なら A はない
     pub trigger_sevens: u8,
     /// B：抜いた牌がこの牌をすべて含む（同じ牌は枚数ぶん）と発動。空なら B はない。手の中の牌は数えない
     pub trigger_nuki: Vec<KitaTile>,

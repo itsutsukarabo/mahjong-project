@@ -479,27 +479,15 @@ fn fever_is_one_kyoku_only_and_tenhou_tables_get_no_fever_fields() {
     assert!(Config::from_json(&f.to_string()).is_err());
 }
 
-/// 立直の宣言牌へのロン：和了した席（ダブロンなら初めの 1 人）と、宣言した人の、宣言牌を切った後の手の 7 の枚数（暗槓の牌も数える）。
-/// 全情報版の牌譜だけから数え直す。成り立たなかった立直は、発動したはずかが牌譜に残らないため
-fn declared_ron(full: &[Value]) -> Option<(u8, usize)> {
+/// 立直の宣言牌へのロン：和了した席（ダブロンなら初めの 1 人）と、その立直がフィーバーリーチだったか（宣言の行の印）
+fn declared_ron(full: &[Value]) -> Option<(u8, bool)> {
     let at = full.windows(3).position(|w| {
         w[0]["type"] == "reach" && w[1]["type"] == "dahai" && w[2]["type"] == "hora"
     })?;
-    let who = &full[at]["actor"];
-    let seven = |t: &Value| t.as_str().unwrap().starts_with('7');
-    let mut n = 0;
-    for e in &full[..=at + 1] {
-        match e["type"].as_str().unwrap() {
-            "kyoku_start" => {
-                let hand = &e["tehais"][who.as_u64().unwrap() as usize];
-                n = hand.as_array().unwrap().iter().filter(|t| seven(t)).count();
-            }
-            "tsumo" if e["actor"] == *who => n += usize::from(seven(&e["pai"])),
-            "dahai" if e["actor"] == *who => n -= usize::from(seven(&e["pai"])),
-            _ => {}
-        }
-    }
-    Some((full[at + 2]["actor"].as_u64().unwrap() as u8, n))
+    Some((
+        full[at + 2]["actor"].as_u64().unwrap() as u8,
+        full[at]["fever"].is_object(),
+    ))
 }
 
 /// 画面のテスト（web/apps/replay/tests/game-fever-play.spec.ts）の対局：種・人の席・人の行動。相手は RuleBot。
@@ -552,7 +540,7 @@ fn the_scenarios_of_the_screen_test_still_play_out() {
         Option<(u8, u64)>,
         Vec<Value>,
         usize,
-        Option<(u8, usize)>,
+        Option<(u8, bool)>,
     );
     type Want = fn(u8, &Got) -> bool;
     let wants: [(&str, Want); 4] = [
@@ -568,6 +556,7 @@ fn the_scenarios_of_the_screen_test_still_play_out() {
         // 人のロン：画面のロンのボタンをフィーバーの卓で押す所は、この 1 局だけ（フィーバーの人の和了は聞かれない）
         ("plain_win", |h, g| {
             g.1.is_none()
+                && g.4.is_none_or(|(_, fever)| !fever)
                 && g.2.len() == 1
                 && g.2[0]["actor"] == h
                 && g.0.iter().any(|a| a.starts_with("ron"))
@@ -578,8 +567,7 @@ fn the_scenarios_of_the_screen_test_still_play_out() {
         }),
         // フィーバーになる立直の宣言牌に、人がロンした（Q-A27 の B：立直もフィーバーも成り立たず、局はそこで終わる）
         ("declared_ron", |h, g| {
-            let need = usize::from(presets::fever_sanma().fever.trigger_sevens);
-            g.4.is_some_and(|(who, sevens)| who == h && sevens >= need)
+            g.4.is_some_and(|(who, fever)| who == h && fever)
         }),
     ];
     if std::env::var("MJ_WRITE_SCENARIOS").is_ok() {

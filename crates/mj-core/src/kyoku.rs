@@ -2055,7 +2055,7 @@ impl Kyoku {
     /// `seat` が立直すると、その手でフィーバーが発動するか。発動するなら `Some(ダブルか)`（FS §6、Q-A9）。
     /// `cut`：これから切る宣言牌（まだ手にある）。切った後に呼ぶときは `None`。
     /// 候補の印・宣言の印・宣言牌に応じる側の選択肢・発動の 4 か所が、全部この関数を呼ぶ。
-    /// A：手の中と暗槓の 7 の枚数（7m・7p・7s をまたぐ）。B：抜いた牌（手の中の牌は数えない）
+    /// A：手の中と暗槓の 7 のうち、どれか 1 種類（7m・7p・7s）の枚数。種類をまたいで合わせない（オーナー 2026-12-17）。赤・虹は同じ種類。B：抜いた牌（手の中の牌は数えない）
     fn fever_trigger(&self, seat: u8, cut: Option<Tile>) -> Option<bool> {
         let f = &self.rules.fever;
         // フィーバーは局に 1 回だけ（始まった後に立直する人はいない）
@@ -2076,7 +2076,7 @@ impl Kyoku {
                 p.c[i] - u8::from(cut == Some(i)) + ankan
             })
             .collect();
-        let a = f.trigger_sevens > 0 && sevens.iter().sum::<u8>() >= f.trigger_sevens;
+        let a = f.trigger_sevens > 0 && sevens.iter().any(|&n| n >= f.trigger_sevens);
         let b = !f.trigger_nuki.is_empty()
             && f.trigger_nuki.iter().all(|x| {
                 let want = f.trigger_nuki.iter().filter(|y| *y == x).count();
