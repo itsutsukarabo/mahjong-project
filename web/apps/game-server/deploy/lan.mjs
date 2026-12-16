@@ -9,7 +9,7 @@
 // node を受けない形のときにだけ動く。設定は見るだけで、変えない。合言葉は起動のたびに作り、画面に出すだけでどこにも残さない
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { build, commitNow, out } from "./pack.mjs";
@@ -113,6 +113,14 @@ export async function lan(cmd, m, force = false) {
   const logFile = join(m.dir, "server.log");
   // 対局の記録（GAME_UI §10.2.20）。app/ の外なので、build しても残る
   const games = join(m.dir, "games");
+  // 学習した AI（GAME_UI §10.2.19）：下にモデルのフォルダを置けば使う。なければ RuleBot だけ。これも app/ の外
+  const models = join(m.dir, "models");
+  const hasAi = existsSync(models) && readdirSync(models).length > 0;
+  /** 動かしたサーバーが読み込んだ AI（起動の行から。フォルダの名前ではなく、manifest の名前） */
+  const aiText = () => {
+    const loaded = readFileSync(logFile, "utf8").match(/, models (.+)/)?.[1];
+    return loaded ? `${loaded.trim().replaceAll(" ", "・")} と RuleBot` : `RuleBot だけ（学習した AI を使うなら ${models} にモデルのフォルダを置く）`;
+  };
 
   /** 動いていれば、その記録。PID が、記録した時刻に起動したそのプロセスのときだけ（PC を起動し直した後などに、番号だけ同じ別のものを止めない） @returns {Running | null} */
   const running = () => {
@@ -155,7 +163,7 @@ export async function lan(cmd, m, force = false) {
       detached: true,
       windowsHide: true,
       stdio: ["ignore", log, log],
-      env: { ...process.env, MJ_GS_HOST: host, MJ_GS_PORT: String(m.port), MJ_GS_ORIGIN: "", MJ_GS_HOST_PASSWORD: password, MJ_GS_PAGES: join(a.to, "pages"), MJ_GS_LOGS: games, MJ_GS_SELF_ONLY: selfOnly ? "1" : "", MJ_GS_TEST_NO_WAIT: "", MJ_GS_TEST_SEED: "" },
+      env: { ...process.env, MJ_GS_HOST: host, MJ_GS_PORT: String(m.port), MJ_GS_ORIGIN: "", MJ_GS_HOST_PASSWORD: password, MJ_GS_PAGES: join(a.to, "pages"), MJ_GS_LOGS: games, MJ_GS_MODELS: hasAi ? models : "", MJ_GS_SELF_ONLY: selfOnly ? "1" : "", MJ_GS_TEST_NO_WAIT: "", MJ_GS_TEST_SEED: "" },
     });
     closeSync(log);
     child.unref();
@@ -208,11 +216,12 @@ export async function lan(cmd, m, force = false) {
       }
     }
     if (bad.length) throw new Error("start の前に、✗ を直してください");
+    m.say(`AI：${aiText()}`);
     return m.say("start で始められます");
   }
   const url = await launch(a, n.address, password, false);
   const kept = (await statusOf(url))?.records;
-  m.say(`\n動いています（PID ${running()?.pid}、版 ${a.id}）\n  この PC で開く：${url}\n  部屋を作る合言葉：${password}\n  ほかの端末：この PC で部屋を作って出てきた「招待」の URL を開く\n  手順：docs/spec/GAME_LAN_TRIAL.md\n  対局の記録：${kept ? games : "この版は残しません（作り直した版から）"}\n終わったら必ず：node web/apps/game-server/deploy/lan.mjs stop`);
+  m.say(`\n動いています（PID ${running()?.pid}、版 ${a.id}）\n  この PC で開く：${url}\n  部屋を作る合言葉：${password}\n  ほかの端末：この PC で部屋を作って出てきた「招待」の URL を開く\n  手順：docs/spec/GAME_LAN_TRIAL.md\n  AI：${aiText()}\n  対局の記録：${kept ? games : "この版は残しません（作り直した版から）"}\n終わったら必ず：node web/apps/game-server/deploy/lan.mjs stop`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)

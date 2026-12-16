@@ -9,6 +9,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { ONLINE_PROTOCOL } from "@mj/engine/online";
 import { WebSocket } from "ws";
 import { lan, problems, windows } from "../deploy/lan.mjs";
+import { noSuchForm } from "../src/engine.ts";
+import { writeFakeModel } from "./fake-model.ts";
 
 const net = (category: string, address = "192.168.0.5") => ({ address, alias: "Wi-Fi", category });
 const rule = (action: string, ...profiles: string[]) => ({ name: "Node.js", action, profiles });
@@ -129,6 +131,21 @@ describe("check, start, status, stop with a real server", () => {
     expect(await answers(url)).toBe(true);
     await lan("stop", m, true);
     expect(await answers(url)).toBe(false);
+  }, 60_000);
+
+  it("uses the learned models put in its models folder, and says which; a wrong one stops it before anyone can sit", async () => {
+    await lan("check", m);
+    expect(said.at(-2)).toBe(`AI：RuleBot だけ（学習した AI を使うなら ${join(m.dir, "models")} にモデルのフォルダを置く）`);
+    // フォルダの名前ではなく、manifest の名前を出す（偽のモデルを書くのに WASM が要るので、先に読ませる）
+    noSuchForm("tenhou-sanma", "single");
+    const ids = [writeFakeModel(join(m.dir, "models"), "hanchan", 1, "x"), writeFakeModel(join(m.dir, "models"), "single", 2, "y")];
+    await lan("start", m);
+    expect(text()).toContain(`AI：${ids.join("・")} と RuleBot`);
+    await lan("stop", m);
+    writeFileSync(join(m.dir, "models", "x", "model.onnx"), "broken");
+    await expect(lan("check", m)).rejects.toThrow(/model x: model\.onnx is not the file of its manifest/);
+    expect(existsSync(join(m.dir, "running.json"))).toBe(false);
+    rmSync(join(m.dir, "models"), { recursive: true });
   }, 60_000);
 
   it("a packed release without a folder for the records does not start", () => {
