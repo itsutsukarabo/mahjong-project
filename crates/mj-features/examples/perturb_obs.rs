@@ -346,14 +346,14 @@ impl Ctx<'_> {
                     }
                 }
                 e.retain(|x| {
-                    !matches!(x, Event::Reach { actor } | Event::ReachAccepted { actor, .. } if *actor == p)
+                    !matches!(x, Event::Reach { actor, .. } | Event::ReachAccepted { actor, .. } if *actor == p)
                 });
             }
             "opp_genbutsu" => {
                 // 立直している相手の河の、鳴かれていない牌 1 枚を、自分の手にある現物でない牌に替える（その牌が現物になる）
                 let p = self.opps().into_iter().find(|&p| {
                     ev.iter()
-                        .any(|x| matches!(x, Event::Reach { actor } if *actor == p))
+                        .any(|x| matches!(x, Event::Reach { actor, .. } if *actor == p))
                 })?;
                 let river: u64 = ev
                     .iter()
