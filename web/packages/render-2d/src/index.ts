@@ -12,6 +12,7 @@ export { FEVER_URLS } from "./tiles-fever";
 export { FEVER_TILES, type TileFace, type TileMark, atlasTiles, tileFace } from "./tile-faces";
 export { tileArt, ALL_TILES, TILE_STYLE, type TileStyle } from "./tile-art";
 export { YAKU_JA, REASON_JA, WIND_JA, actionLabel, limitName, pct, shoutLabel } from "./labels";
+export { tableKindNow } from "./table-kind";
 export { MIN_FONT_VAR, css } from "./style";
 export type { ResultButton } from "./result";
 export { PLATE_FONT_MAX, PLATE_FONT_MIN, PLATE_INNER, plateNameSize, textEm } from "./plate-fit";

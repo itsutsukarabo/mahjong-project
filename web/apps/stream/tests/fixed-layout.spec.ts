@@ -17,6 +17,7 @@ const shots = join(app, "..", "replay", "tests", "__screenshots__");
 const T0 = 1795860000;
 const NL = String.fromCharCode(10);
 const PT = "u0000560/mjpy-9090-5409.fresh.greedy";
+const FEVER = "u0000010/mjpy-777-1.fresh.greedy";
 
 interface Row {
   kyoku_idx: number;
@@ -53,6 +54,22 @@ const ratingRow = (u: number) => {
   return JSON.stringify({ update: u, time: T0 + u * 10 + 61, mode: "sample", ratings: r, by_mode: { sample: r } });
 };
 
+const behaviorRow = (u: number) =>
+  JSON.stringify({
+    update: u, candidate: `u${String(u).padStart(7, "0")}`, time: T0 + u * 10, seconds: 41.2, games: 600, mode: "sample",
+    riichi: { p_riichi: 0.9, decisions: 700, by_wait: { "0-2": 0.85, "3-4": 0.93, "5-8": 0.95, "9+": 0.97 }, by_dama_yaku: { yes: 0.9, no: 0.95 }, dama_kyokus: 12 },
+    tenpai_max_wait: 0.45, tenpai_max_wait_given_tenpai: 0.55,
+    pon: { p_pon_yaku_fixed: 0.7, p_pon_no_yaku_fixed: 0.2, after_pon_best_discard: 0.74, yakuless_end_other: 0.4 },
+    defense: { p_not_genbutsu: 0.7, deal_in_to_riichi: 0.21 },
+  });
+const watchRow = (u: number) =>
+  JSON.stringify({
+    update: u, candidate: `u${String(u).padStart(7, "0")}`, time: T0 + u * 10,
+    kita_first: { n: 1320, p_kita_mean: 0.69, share_argmax_kita: 0.7 },
+    calls: { daiminkan_legal: { n: 204, p_mean: 0.05, chosen_share: 0.06 }, daiminkan_per_kyoku: 0.0125, kyokus: 3000 },
+    rank: { predictor_version: 15, last_retrain: { version: 15, val_brier: 1.19, rule_brier: 1.1988, val_accuracy: 0.4048, rule_accuracy: 0.4006 } },
+  });
+
 let run = "";
 let dist = "";
 let server: ChildProcess | null = null;
@@ -71,6 +88,16 @@ test.beforeAll(async ({}, info) => {
   mkdirSync(join(run, "samples", u), { recursive: true });
   copyFileSync(join(fixtures, "rl-s3-pt.mjlog.jsonl"), join(run, "samples", u, `${name}.mjlog.jsonl`));
   copyFileSync(join(fixtures, "rl-s3-pt.annot.jsonl"), join(run, "samples", u, `${name}.annot.jsonl`));
+  writeFileSync(join(run, "behavior.jsonl"), [480, 560].map(behaviorRow).join(NL) + NL);
+  writeFileSync(join(run, "stage3_watch.jsonl"), [480, 560].map(watchRow).join(NL) + NL);
+  // フィーバー三麻の見本の牌譜（抜きの欄 tsumogiri は外す：replay.spec.ts の同じ所の注）。配信は注釈のある牌譜だけを流すので、最初の打牌に 1 行付ける
+  const fever = readFileSync(join(app, "..", "..", "..", "docs", "spec", "samples", "fever_full.jsonl"), "utf8").replace(/("type":"kita"[^\n]*?),"tsumogiri":(?:true|false)/g, "$1");
+  const cut = fever.split(NL).filter(Boolean).map((l) => JSON.parse(l) as { type: string; game_id: string; kyoku_idx: number; event_idx: number; actor: number; pai: string }).find((e) => e.type === "dahai")!;
+  const act = `dahai:${cut.pai}`;
+  const [fu, fname] = FEVER.split("/") as [string, string];
+  mkdirSync(join(run, "samples", fu), { recursive: true });
+  writeFileSync(join(run, "samples", fu, `${fname}.mjlog.jsonl`), fever);
+  writeFileSync(join(run, "samples", fu, `${fname}.annot.jsonl`), JSON.stringify({ game_id: cut.game_id, kyoku_idx: cut.kyoku_idx, event_idx: cut.event_idx - 1, seat: cut.actor, decision: act, choices: [act], policy: [[act, 1]], model: "s3@u10" }) + NL);
   const port = testPort(7440, info.workerIndex);
   base = `http://127.0.0.1:${port}`;
   server = spawn(process.execPath, [join(app, "server", "main.ts"), "--gen", "none", "--run", run, "--port", String(port), "--poll", "150", "--dist", dist], { stdio: ["ignore", "pipe", "pipe"] });
@@ -262,8 +289,50 @@ test("each own hand tile has its probability right above it, the status row has 
   expect(errors).toEqual([]);
 });
 
+const PAGES = ["charts", "charts2", "eval", "behavior", "stage3"] as const;
+/**
+ * 学習の欄の中身が欄に収まり、素材の出どころが切れないこと：全部のページ × 言葉の説明の一回り（長い説明のときも）。
+ * idle のときは、休止中の帯（最後の更新からの長い時間）が出ていて、1 行で、字が欄からはみ出さないことも見る
+ */
+async function panelFits(page: Page, now: number, idle: boolean): Promise<void> {
+  await page.clock.setFixedTime(new Date(now * 1000));
+  const bar = page.locator("#idle");
+  if (idle) {
+    await expect(bar).toBeVisible({ timeout: 30_000 }); // 時刻で変わる表示は 5 秒ごとに描き直す
+    await expect(page.locator("#idleFor")).toContainText(/\d{3,}時間/);
+  } else await expect(bar).toBeHidden({ timeout: 30_000 });
+  for (const p of PAGES) {
+    await page.evaluate((x) => window.__stream.page(x), p);
+    const seen = await page.evaluate(async () => {
+      const panel = document.getElementById("panel")!;
+      const tip = document.getElementById("tip")!;
+      const bar = document.getElementById("idle")!;
+      const look = () => {
+        const a = panel.getBoundingClientRect();
+        const c = document.getElementById("credits")!.getBoundingClientRect();
+        const fits = panel.scrollHeight <= panel.clientHeight + 1 && c.height > 0 && c.top >= a.top && c.bottom <= a.bottom + 0.5;
+        const line = bar.offsetHeight === 0 || (bar.scrollWidth <= bar.clientWidth && bar.getBoundingClientRect().height < 24);
+        return { tip: tip.dataset.tip!, over: panel.scrollHeight - panel.clientHeight, ok: fits && line };
+      };
+      const out = [look()];
+      await new Promise<void>((done) => {
+        const mo = new MutationObserver(() => {
+          out.push(look());
+          if (new Set(out.map((x) => x.tip)).size < 6) return;
+          mo.disconnect();
+          done();
+        });
+        mo.observe(tip, { attributes: true, attributeFilter: ["data-tip"] });
+      });
+      return out;
+    });
+    expect(seen.filter((x) => !x.ok), `${p}${idle ? "（休止中）" : ""}`).toEqual([]);
+  }
+}
+
 test("the learning panel turns its middle page: graphs 1, graphs 2 with the rating, the latest evaluation", async ({ page }) => {
-  const errors = await open(page, "&seat=0");
+  test.setTimeout(120_000);
+  const errors = await open(page, "&seat=0&tip=1");
   const shown = (ids: string[]) => page.evaluate((xs) => xs.filter((id) => (document.getElementById(id)?.offsetHeight ?? 0) > 0), ids);
   const all = ["chart-hora_rate", "chart-deal_in_rate", "chart-riichi_rate", "chart-call_rate", "chart-avg_hora_points", "ratingBox", "eval", "head", "status", "ticker", "credits"];
   await page.evaluate(() => window.__stream.page("charts"));
@@ -272,20 +341,50 @@ test("the learning panel turns its middle page: graphs 1, graphs 2 with the rati
   expect(await shown(all)).toEqual(["chart-call_rate", "chart-avg_hora_points", "ratingBox", "head", "status", "ticker", "credits"]);
   await page.evaluate(() => window.__stream.page("eval"));
   expect(await shown(all)).toEqual(["eval", "head", "status", "ticker", "credits"]);
-  // どのページも欄に収まり、一番下の素材の出どころが欄の中に全部見える
-  for (const p of ["charts", "charts2", "eval"] as const) {
-    await page.evaluate((x) => window.__stream.page(x), p);
-    const fit = await page.evaluate(() => {
-      const panel = document.getElementById("panel")!;
-      const a = panel.getBoundingClientRect();
-      const c = document.getElementById("credits")!.getBoundingClientRect();
-      return { over: panel.scrollHeight - panel.clientHeight, credits: c.height > 0 && c.top >= a.top && c.bottom <= a.bottom + 0.5 };
-    });
-    expect(fit, p).toEqual({ over: 0, credits: true });
-  }
+  // 休止中でない・休止中 420 時間・説明の一回りのどれでも、どのページも欄に収まり、素材の出どころが欄の中に全部見える
+  await panelFits(page, T0 + 5700, false);
+  await panelFits(page, T0 + 420 * 3600, true);
   // グラフを描いた（大きさ 0 の空のグラフでない）
   await page.evaluate(() => window.__stream.page("charts2"));
   expect(await page.evaluate(() => [...document.querySelectorAll<SVGElement>("#chart-call_rate svg, #ratingBox svg")].map((s) => Number(s.getAttribute("width")) > 100))).toEqual([true, true]);
+  expect(errors).toEqual([]);
+});
+
+test("a table that pulls more than the north: every page of the lower learning panel fits with the credits whole, also while the learning is paused", async ({ page }) => {
+  test.setTimeout(180_000);
+  const errors = await open(page, "&seat=0&tip=1");
+  await page.evaluate((i) => window.__stream.pick(i), FEVER);
+  await expect(page.locator("#fxScreen [data-part=nuki]")).toHaveCount(3, { timeout: 30_000 });
+  await panelFits(page, T0 + 5700, false);
+  await panelFits(page, T0 + 420 * 3600, true);
+  expect(errors).toEqual([]);
+});
+
+test("a table that pulls more than the north: the lower learning panel leaves out the happenings and the tip, and keeps the graphs and the credits whole; back on a north table they return", async ({ page }) => {
+  test.setTimeout(120_000);
+  // 言葉の説明は最初の 1 つ（短い）のまま：長い説明の間は出来事が減るので、戻ったことを件数で比べられるように
+  const errors = await open(page, "&seat=0&tip=100000");
+  const shown = () => page.evaluate(() => ["chart-hora_rate", "chart-deal_in_rate", "chart-riichi_rate", "head", "status", "ticker", "tip", "credits"].filter((id) => (document.getElementById(id)?.offsetHeight ?? 0) > 0));
+  const plot = () => page.evaluate(() => document.querySelector<HTMLElement>("#chart-hora_rate .plot")!.offsetHeight);
+  const happenings = () => page.locator("#ticker .tk").count();
+  const panelH = () => page.evaluate(() => document.getElementById("fxb-learn")!.offsetHeight);
+  const go = async (id: string) => {
+    await page.evaluate((i) => window.__stream.pick(i), id);
+    await expect.poll(() => page.evaluate(() => document.body.dataset.sample), { timeout: 30_000 }).toBe(id);
+    await page.evaluate(() => window.__stream.page("charts"));
+  };
+  const north = { shown: await shown(), plot: await plot(), n: await happenings(), h: await panelH() };
+  expect(north.shown).toContain("ticker");
+  await go(FEVER);
+  await expect(page.locator("#fxScreen [data-part=nuki]")).toHaveCount(3);
+  expect(await shown()).toEqual(["chart-hora_rate", "chart-deal_in_rate", "chart-riichi_rate", "head", "status", "credits"]);
+  expect([await plot(), await panelH()]).toEqual([north.plot, north.h - 60]);
+  // 北だけの卓の牌譜に戻ると、今までの形に戻る
+  await go(PT);
+  await expect(page.locator("#fxScreen [data-part=nuki]")).toHaveCount(0);
+  await expect.poll(shown).toContain("ticker");
+  expect([await plot(), await panelH()]).toEqual([north.plot, north.h]);
+  await expect.poll(happenings, { timeout: 30_000 }).toBe(north.n);
   expect(errors).toEqual([]);
 });
 

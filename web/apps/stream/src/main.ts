@@ -9,7 +9,7 @@
 //   layout（fixed：固定レイアウト〔1920×1080 を 1 枚、卓は対戦と同じ。GAME_UI §9.20〕。既定は今の形）
 import { Engine } from "@mj/engine";
 import { useBundledFont } from "@mj/fonts";
-import { Flashes, captureRects, computeMetrics, css, ensureTileSprite, prepareTiles, playCues, render, useTableRules } from "@mj/render-2d";
+import { Flashes, captureRects, computeMetrics, css, ensureTileSprite, prepareTiles, playCues, render, tableKindNow, useTableRules } from "@mj/render-2d";
 import { type Bgm, AudioSettings, DEFAULT_PREFS, type Se, Sound, bgmTone } from "@mj/audio";
 import { activeCredits, renderCredits } from "@mj/credits";
 import { ReplayModel, type SelectionMode, cuesBetween, detectSelectionMode, layoutAnnotation, logRules, parsePredictEntries, tableKind } from "@mj/table-model";
@@ -609,12 +609,17 @@ function drawTicker(): void {
 
 /**
  * 入りきらない出来事の行は出さない（途中で切れた行を見せない）：右の欄全体が画面に収まるまで、古い方から消す。最低 1 件は残す。
+ * 固定レイアウトの小さい欄で、それでも入らないとき（休止中の帯が出ている・説明が 2 行のとき）は、言葉の説明を外す。
+ * 一番下の素材の出どころは、規約のために常に見せるので切らない（STREAM_UI §3.12）。
  * 欄の大きさは文字の読み込みや休止中の表示で後から変わるので、欄の大きさが変わるたびにも呼ぶ（ResizeObserver）
  */
 function trimTicker(): void {
   const panel = $("panel");
   const rows = [...$("ticker").querySelectorAll<HTMLElement>(".tk")];
-  while (rows.length > 1 && panel.scrollHeight > panel.clientHeight + 1) rows.pop()!.remove();
+  const over = (): boolean => panel.scrollHeight > panel.clientHeight + 1;
+  if (fx) $("tip").hidden = false;
+  while (rows.length > 1 && over()) rows.pop()!.remove();
+  if (fx && over()) $("tip").hidden = true;
 }
 // 欄そのものと、欄の子の全部（素材の表記・凡例・見出しなど、後から伸びる子も）。決まった子だけを見ていたときは、見ていない子が伸びると
 // 次に何かが動くまであふれたままだった（CI の stream-720 でたまに落ちた、2026-12-15）
@@ -710,6 +715,8 @@ function drawTip(): void {
   const [k, v] = TIPS[i]!;
   $("tip").innerHTML = `<b>${k}</b>：${v}`;
   $("tip").dataset.tip = String(i);
+  // 外している間は ResizeObserver が呼ばれないので、短い説明に替わったらここで戻す
+  if (fx) trimTicker();
 }
 
 // ---- 牌譜の再生 ----
@@ -966,6 +973,13 @@ function drawNowFixed(stage: FixedStage, animate: boolean): void {
     if (use?.used === "drawn") flashes.add(use);
   }
   flashes.apply(stage.screen, raw);
+  // 抜いた牌の 8 枚の欄を出す卓：学習の欄が 60px 低いので、学習の出来事と言葉の説明を外す（STREAM_UI §3.13、オーナー 2026-12-16）。
+  // 北だけの卓の牌譜に戻ったら、出来事を描き直す
+  const nuki = tableKindNow().nukiMany ? "1" : "0";
+  if ((document.body.dataset.nuki ?? "0") !== nuki) {
+    document.body.dataset.nuki = nuki;
+    drawTicker();
+  }
   const lay = drawProbs(stage, raw.seats[seat], mine);
   $("fxStatusAi").replaceChildren(statusAiEl(lay, selection, model.annotations.length > 0 || model.allAnnotations.length > 0));
   const order = cardOrder(seat, model.meta.num_players);

@@ -4,12 +4,14 @@
 // 消した場所に判断カード 3 枚・学習の欄（ページ送り）・状況の行・隅の表示を置く（置き場所の表は @mj/table-overlay の STREAM_ROWS_2D）。
 // **重ねる表示は卓の DOM を読まない**：置き場所は renderFixed が返す矩形（rects）と手がかりの点（anchors）だけで決める（tests/fixed-overlay.test.ts）
 import type { Annotation, SeatView, TableView } from "@mj/log-types";
-import { type FixedOptions, type FixedScreen, actionLabel, renderFixed, seatPosOf, tilesNow } from "@mj/render-2d";
+import { type FixedOptions, type FixedScreen, actionLabel, renderFixed, seatPosOf, tableKindNow, tilesNow } from "@mj/render-2d";
 import { type AnnotationLayout, type ChoiceView, type SelectionMode, layoutAnnotation, placeKey } from "@mj/table-model";
-import { type Rect, SHARED_ROWS_2D, STREAM_ROWS_2D, type SeatPos, screenFit } from "@mj/table-overlay";
+import { type Rect, SHARED_ROWS_2D, STREAM_ROWS_2D, type SeatPos, nukiRows, screenFit } from "@mj/table-overlay";
 
 /** 置き場所の表（両方の画面の行 ＋ 配信だけの行） */
+/** 今の三麻の表と、北以外も抜く卓（抜いた牌の 8 枚の欄）の表 */
 export const ROWS = [...SHARED_ROWS_2D, ...STREAM_ROWS_2D];
+const NUKI_ROWS = nukiRows(ROWS);
 /** 判断カードの枠 */
 export const CARD_BOXES = ["card-a", "card-b", "card-c"] as const;
 /** 手牌ごとの確率の箱：牌の上、状況の行と手牌の間（y 896、高さ 33。§9.20） */
@@ -90,7 +92,7 @@ export function fit(stage: FixedStage): void {
 
 /** 卓を描き、配信だけの箱を矩形に置く。箱の中身は呼ぶ側が入れる */
 export function drawFixed(stage: FixedStage, view: TableView, opts: Omit<FixedOptions, "scale" | "selfLine" | "states">): FixedScreen {
-  const last = renderFixed(stage.screen, view, { ...opts, scale: stage.scale, selfLine: 0 }, ROWS);
+  const last = renderFixed(stage.screen, view, { ...opts, scale: stage.scale, selfLine: 0 }, tableKindNow().nukiMany ? NUKI_ROWS : ROWS);
   for (const r of STREAM_ROWS_2D) {
     const rect = last.rects[r.id];
     if (rect) place(stage.boxes[r.id]!, rect);

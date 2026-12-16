@@ -6,13 +6,14 @@
 // 今の render()（computeMetrics の配置。配信・牌譜再生画面）とは別の入口で、今の画面は何も変わらない。四麻は対象外（§9.20）
 import type { SeatView, TableView } from "@mj/log-types";
 import { bandSlots, placeKey } from "@mj/table-model";
-import { type Anchors, type Placed, type PlaceRow, type Quad, type Rect, SCREEN, SEAT_POSITIONS, SHARED_ROWS_2D, type SeatPos, placeOverlays, plateId, quadOf, shoutId } from "@mj/table-overlay";
+import { type NukiSpot, nukiPlace, type Anchors, type Placed, type PlaceRow, type Quad, type Rect, SCREEN, SEAT_POSITIONS, SHARED_ROWS_2D, type SeatPos, placeOverlays, plateId, quadOf, shoutId } from "@mj/table-overlay";
 import { el, meldEl } from "./dom";
 import { ROT, relPos, seatPlaces, slotMeldGap, slotMeldW, tileH } from "./layout";
 import { gameEndEl, resultEl } from "./result";
 import { plateNameSize } from "./plate-fit";
 import { applyStates } from "./states";
-import { type RenderOptions, beginPaint, centerEl, doraEl, drawnOf, fitStrip, handGroup, kitaSlot, meldBlock, place, plateEl, riverEl, sized, sticksEl, stripLength, turnSeat } from "./table";
+import { type RenderOptions, beginPaint, centerEl, doraEl, drawnOf, fitStrip, handGroup, kitaSlot, meldBlock, meldWidth, nukiBeside, place, plateEl, riverEl, sized, sticksEl, stripLength, turnSeat } from "./table";
+import { tableKindNow } from "./table-kind";
 import type { TileRenderer } from "./tiles";
 
 /** 牌の大きさ（幅。GAME_UI §9.10 の決定）と、手牌の下の線の太さ */
@@ -89,6 +90,20 @@ const lineOf = (opts: Pick<FixedOptions, "selfLine">): number => {
 
 /** 空の席（晒した牌のない帯の長さを数えるため） */
 const NO_MELDS = { seat: 0, hand: [], drawn: null, melds: [], kita: [] } as unknown as SeatView;
+
+/**
+ * 自分の抜いた牌の欄（北以外も抜く卓）のために、手牌のかたまりを左へ寄せる量。欄の幅は今の三麻の北の置き場より extra だけ広い。
+ * 寄せるのは欄が画面の右の端（4px 手前）を越える分だけで、手牌の左の端が画面の端（4px）に届くまで。spill は枠（手牌 3 枚分）に
+ * 入らない槓のはみ出しの合計（かたまりが両側へ半分ずつ広がる）。それでも入らない分は over（大明槓 3 つ以上など）
+ */
+export function selfNukiShift(spill: number): { extra: number; shift: number; over: number } {
+  const extra = nukiPlace("fixed-self").cols * SELF_MELD_W - (SELF_MELD_W + 29);
+  const left = FIXED_2D.hand.self.x - spill / 2;
+  const right = FIXED_2D.drawn.x + HAND_W + SELF_MELD_GAP + SELF_MELD_W + 29 + spill / 2 + extra;
+  const need = Math.max(0, right - (SCREEN.w - 4));
+  const shift = Math.min(need, Math.max(0, left - 4));
+  return { extra, shift, over: need - shift };
+}
 
 /** 晒した牌の始まりの枠：副露のない 1 つのかたまりの、北の置き場 */
 function meldFrame(pos: SeatPos): Rect {
@@ -170,8 +185,14 @@ function selfHandEl(view: TableView, opts: FixedOptions, tiles: TileRenderer): H
   const melds = el("span", "melds");
   s.melds.forEach((m, i) => melds.append(meldEl(m, s.seat, seatPlaces(n, "four"), tiles, placeKey({ kind: "meld", seat: s.seat, index: i }), placeKey({ kind: "kakan", seat: s.seat, index: i }), drawnOf(s.seat, i))));
   exposed.append(melds);
-  const k = kitaSlot(s, n, tiles);
+  const k = kitaSlot(s, n, tiles, "fixed-self");
   if (k) exposed.append(k);
+  if (tableKindNow().nukiMany) {
+    const spill = s.melds.reduce((a, m) => a + Math.max(0, meldWidth(m, s.seat, seatPlaces(n, "four"), b.mw) + b.gap - SELF_SLOT), 0);
+    const f = selfNukiShift(spill);
+    // かたまりは中央にそろえるので、伸びた分は数えず、左へ寄せる量は 2 倍
+    exposed.style.marginRight = `${2 * f.shift - f.extra}px`;
+  }
   box.append(hand, exposed);
   return box;
 }
@@ -216,7 +237,10 @@ export function paintTable(host: HTMLElement, view: TableView, opts: FixedOption
     if (p === 0) continue;
     const strip = sized(placeAt(el("div", "strip seat"), FIXED_2D.hand[pos], p), stripW);
     strip.dataset.seat = String(s.seat);
-    strip.append(handGroup(s, n, opts.devMode, tiles, { w: stripW, fit: FIT, exact: true }, seatPlaces(n, "four")));
+    const spot: NukiSpot = `fixed-${pos}`;
+    strip.append(handGroup(s, n, opts.devMode, tiles, { w: stripW, fit: FIT, exact: true }, seatPlaces(n, "four"), spot));
+    const nuki = nukiBeside(s, n, tiles, spot, slotMeldW(3 * (stripW + 1), FIT), 0);
+    if (nuki) strip.append(nuki);
     table.append(strip);
   }
   const self = selfHandEl(view, opts, tiles);

@@ -58,6 +58,16 @@ export const css = `
 .kakan-stack { display: inline-flex; flex-direction: column; }
 .kita { display: inline-flex; align-items: flex-end; position: relative; padding-right: 2px; width: calc(var(--tw) + 29px); flex: none; box-sizing: border-box; }
 .kita-empty { height: var(--th); visibility: hidden; }
+/* 北以外も抜く卓の、抜いた牌の欄（table.ts の nukiGrid。置く所は table-overlay の nuki.ts） */
+.nuki { display: grid; grid-template-columns: repeat(var(--nuki-cols), var(--tw)); }
+.nuki-cell { width: var(--tw); height: var(--th); }
+.nuki-empty { box-sizing: border-box; border: 1px dashed rgba(255, 255, 255, 0.22); border-radius: 3px; }
+.nuki-beside { position: absolute; }
+.kita.nuki-row, .kita.nuki-block-up, .kita.nuki-block-down { height: var(--th); padding: 0; }
+.kita.nuki-block-up, .kita.nuki-block-down { width: calc(var(--nuki-cols) * var(--tw)); }
+.kita > .nuki { position: absolute; left: 0; bottom: 0; }
+.kita.nuki-block-down > .nuki { bottom: auto; top: 0; }
+.self-melds-side > .kita.nuki-block-down { height: calc(2 * var(--th)); }
 .kita-count {
   align-self: flex-start; margin-left: 3px; font-size: ${minFont("11px")}; font-weight: 700; line-height: 1.3;
   background: rgba(0, 0, 0, 0.55); color: #fff; padding: 0 4px; border-radius: 3px;

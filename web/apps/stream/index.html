@@ -329,6 +329,13 @@
       body[data-layout="fixed"] .chart .plot { overflow: hidden; }
       body[data-layout="fixed"] .chart .plot { height: 76px; }
       body[data-layout="fixed"] #ratingBox .plot { height: 70px; }
+      /* 抜いた牌の 8 枚の欄を出す卓（フィーバー）だけ：低くなった学習の欄では、学習の出来事と言葉の説明を外す */
+      body[data-layout="fixed"][data-nuki="1"] #ticker, body[data-layout="fixed"][data-nuki="1"] #tip { display: none; }
+      /* グラフの大きさは変えず、部品の間を詰める（休止中の帯とグラフ 2 が重なると 14px 足りない） */
+      body[data-layout="fixed"][data-nuki="1"] #panel { gap: 0.12rem; }
+      /* 休止中の帯は 1 行に収める（2 行に折り返すと、その分だけ一番下の素材の出どころが欄の外に出ていた。2026-12-16） */
+      body[data-layout="fixed"] #idle { gap: 0.35rem; padding: 0 0.35rem; font-size: 0.62rem; line-height: 1.3; white-space: nowrap; }
+      body[data-layout="fixed"] #idle small { font-size: 0.56rem; }
       /* 数字の 3 列：字の幅の広い環境（Linux の字体）でも欄からはみ出さない。列は縮められる */
       body[data-layout="fixed"] #status { grid-template-columns: repeat(3, minmax(0, 1fr)); }
       body[data-layout="fixed"] .stat { padding: 0.12rem 0.35rem; overflow: hidden; }

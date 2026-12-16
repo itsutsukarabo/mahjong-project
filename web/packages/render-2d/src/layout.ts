@@ -1,6 +1,9 @@
 // 画面の寸法（docs/spec/REPLAY_UI.md §3）。画面の大きさと人数から、牌の大きさと各部の位置を決める。
 // すべて整数の CSS px にする（高 DPI でにじませないため。拡大縮小の transform は使わない）。
 
+import { nukiPlace } from "@mj/table-overlay";
+import { tableKindNow } from "./table-kind";
+
 export type LayoutKind = "landscape" | "portrait";
 
 export interface Metrics {
@@ -138,7 +141,9 @@ function landscape(width: number, height: number, n: number, opts: LayoutOptions
     // 案 A：卓の右の余白（盤の右端から画面の右端まで）に、一番広い加槓（3 枚＋横向き 1 枚）が入る牌の幅
     const margin = Math.floor((width - boardW) / 2) - 8;
     const sideMw = Math.max(12, Math.min(mw, Math.floor((margin - 3) / (3 + 1.36))));
-    if (boardW <= width && boardH + selfH <= height) {
+    // 北以外も抜く卓：他家の抜いた牌の欄を帯の外の側に出すので、盤の左右に牌の高さと間の分の余白を残す
+    const beside = n === 3 && tableKindNow().nukiMany ? tileH(slotMeldW(3 * (ow + 1), opts.meldFit ?? "pon")) + (nukiPlace("today-opponent").gap ?? 0) : 0;
+    if (boardW + 2 * beside <= width && boardH + selfH <= height) {
       const cy = top + topArm + Math.round(b.center / 2);
       const stripLen = n === 4 ? b.cross : armsH;
       const stripCy = n === 4 ? cy : top + Math.round(armsH / 2);

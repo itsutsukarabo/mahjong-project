@@ -591,3 +591,102 @@ test("the font-floor hook --mj-min-font: unset keeps every size; set raises the 
   for (const name of ["hora", "ryukyoku", "end"]) expect(got.boxes[`${name}20px`], name).toEqual(got.boxes[`${name}unset`]);
   expect(errors).toEqual([]);
 });
+
+// ---- 北以外も抜く卓（フィーバー三麻）の、抜いた牌の 8 枚の欄（REPLAY_UI §3.1.1、オーナー 2026-12-16 の案 1）
+
+/** 欄の四角と、ほかの部品（手牌・副露・河の枠・名前の札・ドラ・置き場所の表の箱）との重なり（px）と、画面の外に出た量 */
+const nukiCheck = (root: string) => {
+  const el = document.querySelector<HTMLElement>(root)!;
+  const box = (e: Element) => e.getBoundingClientRect();
+  const fr = box(el);
+  const others: [string, DOMRect][] = [
+    ...[...el.querySelectorAll(".river-box, .plate, .center, .dora, .fx-sticks")].map((e): [string, DOMRect] => [e.className, box(e)]),
+    ...[...document.querySelectorAll<HTMLElement>(root === "#screen" ? "#own .own-box" : "#none")].map((e): [string, DOMRect] => [e.dataset.id!, box(e)]),
+    ...[...el.querySelectorAll(".seat [data-part=hand] .tile, .seat .meld .tile")].map((e): [string, DOMRect] => [`tile ${(e as HTMLElement).dataset.key}`, box(e)]),
+  ];
+  const grids = [...el.querySelectorAll<HTMLElement>("[data-part=nuki]")];
+  return grids.map((g, i) => {
+    const q = box(g);
+    const hits = [...others, ...grids.filter((_, j) => j !== i).map((e): [string, DOMRect] => ["nuki", box(e)])]
+      .map(([n, r]) => ({ n, w: Math.min(q.right, r.right) - Math.max(q.left, r.left), h: Math.min(q.bottom, r.bottom) - Math.max(q.top, r.top) }))
+      .filter((x) => x.w > 1 && x.h > 1)
+      .map((x) => `${x.n} ${Math.round(x.w)}x${Math.round(x.h)}`);
+    const out = Math.round(Math.max(0, fr.left - q.left, fr.top - q.top, q.right - fr.right, q.bottom - fr.bottom));
+    const tiles = [...g.querySelectorAll<HTMLElement>(".tile")];
+    const self = g.closest<HTMLElement>(".seat")!.dataset.part === "self";
+    const cells = [...g.children].map((c) => box(c)).map((r) => [r.x, r.y, r.width, r.height].map((v) => Math.round(v)).join(","));
+    return { self, hits, out, tiles: tiles.map((t) => t.dataset.tile), cells, size: tiles[0] ? [tiles[0].offsetWidth, tiles[0].offsetHeight] : null };
+  });
+};
+const PULLED = ["1m", "Fm", "1m", "Bm", "1m", "Fm", "Bm", "1m"];
+
+for (const rows of ["game", "stream"] as const) {
+  test(`eight places for pulled tiles, fixed layout (${rows} boxes): in the order they were pulled, full size, over nothing`, async ({ page }, info) => {
+    test.skip(info.project.name !== "pc", "スマホの大きさでは同じ 1920×1080 を縮めるだけ");
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    for (const view of [0, 1, 2]) {
+      for (const scene of ["start", "melds", "kakan", "ankan", "daiminkan"]) {
+        const cells: string[][][] = [];
+        for (const n of [0, 3, 8]) {
+          await page.goto(`/fixed.html?view=${view}&scene=${scene}&nuki=${n}&rows=${rows}`);
+          await page.waitForSelector("body[data-ready='1']");
+          const got = await page.evaluate(nukiCheck, "#screen");
+          const at = `view ${view} ${scene} ${n}`;
+          expect(got, at).toHaveLength(3);
+          for (const g of got) {
+            expect(g.tiles, at).toEqual(PULLED.slice(0, n));
+            expect(g.cells, at).toHaveLength(8);
+            // 大きさは今の三麻の北と同じ（帯に入らない槓 4 つでは、今と同じく他家の牌が全員そろって縮む）
+            if (n) expect(g.size, at).toEqual(g.self ? [84, 114] : scene === "daiminkan" ? [31, 42] : [33, 45]);
+            // 自分の枠に入らない槓が 4 つのときだけ、右の画面の外に出る（大明槓 159px・暗槓 39px。REPLAY_UI §3.1.1）。牌どうしは重ならない
+            const over = g.self ? ({ daiminkan: 159, ankan: 39 }[scene] ?? 0) : 0;
+            expect(Math.abs(g.out - over), `${at}: out ${g.out}`).toBeLessThanOrEqual(1);
+            expect(g.hits, at).toEqual([]);
+          }
+          cells.push(got.map((g) => g.cells));
+        }
+        // 欄は抜く前から同じ場所（抜いても何も動かない）
+        expect(cells[1]).toEqual(cells[0]);
+        expect(cells[2]).toEqual(cells[0]);
+      }
+    }
+  });
+}
+
+test("eight places for pulled tiles, the classic layout (replay and stream sizes): full size, over nothing", async ({ page }, info) => {
+  test.skip(info.project.name !== "pc", "スマホの縦画面はまだ今の三麻と同じ 1 枚と枚数");
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  // 卓の場所の大きさ（実測）：牌譜再生 1440×900・1920×1080、配信 1920×1080・1280×720
+  const stream = { maxRiver: 52, doraTop: true };
+  const SIZES = [[1140, 803, {}], [1620, 983, {}], [1296, 824, { ...stream, oppUnits: 21 }], [856, 564, { ...stream, oppUnits: 18 }]] as const;
+  for (const scene of ["start", "melds", "kakan", "ankan", "daiminkan"]) {
+    await page.goto(`/fixed.html?scene=${scene}&nuki=8&own=0`);
+    await page.waitForSelector("body[data-ready='1']");
+    for (const [w, h, layout] of SIZES) {
+      await page.evaluate(([w, h, layout]) => {
+        document.getElementById("classic")?.remove();
+        const d = document.createElement("div");
+        d.id = "classic";
+        d.style.cssText = `position:fixed;left:0;top:0;width:${w}px;height:${h}px;background:#0f1620;z-index:99`;
+        document.body.append(d);
+        window.__fixed.classic(d, w, h, {}, layout);
+      }, [w, h, layout] as const);
+      const got = await page.evaluate(nukiCheck, "#classic");
+      const at = `${scene} ${w}x${h}`;
+      expect(got, at).toHaveLength(3);
+      for (const g of got) {
+        expect(g.tiles, at).toEqual(PULLED);
+        // 自分の大明槓 4 つのときだけ、右へ少し出る（10px まで）
+        expect(g.out, at).toBeLessThanOrEqual(g.self && scene === "daiminkan" ? 10 : 0);
+        expect(g.hits, at).toEqual([]);
+      }
+    }
+  }
+});
+
+test("a table that pulls only the north keeps one tile and its count, even when alice is on", async ({ page }) => {
+  await page.goto("/fixed.html?scene=melds");
+  await page.waitForSelector("body[data-ready='1']");
+  expect(await page.locator("[data-part=nuki]").count()).toBe(0);
+  expect(await page.locator(".kita-count").allTextContents()).toEqual(["×2", "×2", "×2"]);
+});

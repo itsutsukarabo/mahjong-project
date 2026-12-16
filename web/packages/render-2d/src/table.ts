@@ -2,6 +2,8 @@
 // 和了判定・点数計算・合法手の判定はしない（原則1）。配置は docs/spec/REPLAY_UI.md §3。
 import type { ReplayMeta, SeatView, TableView } from "@mj/log-types";
 import { type AnnotationLayout, type ChoiceView, type SelectionMode, bandSlots, meldLayout, placeKey } from "@mj/table-model";
+import { NUKI_CELLS, type NukiSpot, nukiPlace } from "@mj/table-overlay";
+import { tableKindNow } from "./table-kind";
 import { WIND_JA, actionLabel, pct } from "./labels";
 import { DIR, type HandBlock, type MeldFit, type Metrics, ROT, type Seating, relPos, slotMeldGap, slotMeldW, tileH } from "./layout";
 import { el, meldEl } from "./dom";
@@ -135,7 +137,7 @@ export function stripLength(s: SeatView, n: number, w: number, block: HandBlock 
 }
 
 /** 副露の幅（px）：牌の幅 mw の牌を並べた幅（横向きの牌・加槓の重ねは高さの分。dom.ts の meldEl と同じ並び） */
-function meldWidth(m: SeatView["melds"][number], seat: number, n: number, mw: number): number {
+export function meldWidth(m: SeatView["melds"][number], seat: number, n: number, mw: number): number {
   let x = 0;
   for (const slot of meldLayout(m, seat, n)) x += slot.some((t) => t.sideways) ? tileH(mw) : mw;
   return x;
@@ -175,10 +177,54 @@ function kitaEl(s: SeatView, tiles: TileRenderer): HTMLElement | null {
 }
 
 /**
+ * 北以外も抜く卓の、抜いた牌の欄（REPLAY_UI §3.1.1）：抜いた順に 1 枚ずつ、どれも同じ大きさで。8 枚分を先に取っておく。
+ * 並べ方・置く所は table-overlay の nukiPlace の表だけで決まる
+ */
+export function nukiGrid(s: SeatView, tiles: TileRenderer, cols: number): HTMLElement {
+  const grid = el("span", "nuki");
+  grid.dataset.part = "nuki";
+  grid.dataset.count = String(s.kita.length);
+  grid.style.setProperty("--nuki-cols", String(cols));
+  for (let i = 0; i < Math.max(NUKI_CELLS, s.kita.length); i++) {
+    const t = s.kita[i];
+    const cell = el("span", t === undefined ? "nuki-cell nuki-empty" : "nuki-cell");
+    if (t !== undefined) cell.append(tiles.render(t, { key: placeKey({ kind: "kita", seat: s.seat, index: i }) }));
+    grid.append(cell);
+  }
+  return grid;
+}
+
+/** 副露の隣の、抜いた牌の置き場。欄を帯の隣の列に出す席（beside。nukiBeside）では、今の三麻と同じ幅の空きだけを置く */
+function nukiSlot(s: SeatView, tiles: TileRenderer, spot: NukiSpot): HTMLElement {
+  const { at, cols } = nukiPlace(spot);
+  const box = el("span", `kita nuki-${at}`);
+  if (at.startsWith("beside")) return box;
+  box.dataset.part = "kita";
+  box.append(nukiGrid(s, tiles, cols));
+  box.style.setProperty("--nuki-cols", String(cols));
+  return box;
+}
+
+/**
+ * 手牌の帯の隣の列に出す、抜いた牌の欄（帯の要素の中に絶対位置で置く）。w は副露の牌の幅、rest は副露のない帯の、中身の後ろの余り。
+ * 帯の端からの距離で置くので、副露・槓が増えても動かない。欄を帯の隣に出さない席・北だけを抜く卓では null
+ */
+export function nukiBeside(s: SeatView, n: number, tiles: TileRenderer, spot: NukiSpot, w: number, rest: number): HTMLElement | null {
+  const p = nukiPlace(spot);
+  if (n !== 3 || !tableKindNow().nukiMany || !p.at.startsWith("beside")) return null;
+  const grid = sized(nukiGrid(s, tiles, p.cols), w);
+  grid.classList.add("nuki-beside");
+  grid.style.right = `${p.end ?? rest}px`;
+  grid.style[p.at === "beside-inner" ? "bottom" : "top"] = `calc(100% + ${p.gap ?? 0}px)`;
+  return grid;
+}
+
+/**
  * 抜いた北の置き場：北があれば kitaEl、三麻で北がまだなければ同じ幅の空きを取っておく（2026-12-10 オーナー：北を抜いても、
  * 今ある副露・晒した牌が動かないように）。四麻は北を抜かないので置かない
  */
-export function kitaSlot(s: SeatView, n: number, tiles: TileRenderer): HTMLElement | null {
+export function kitaSlot(s: SeatView, n: number, tiles: TileRenderer, spot?: NukiSpot): HTMLElement | null {
+  if (n === 3 && spot && tableKindNow().nukiMany) return nukiSlot(s, tiles, spot);
   const k = kitaEl(s, tiles);
   if (k || n !== 3) return k;
   const empty = el("span", "kita kita-empty");
@@ -192,7 +238,7 @@ export function kitaSlot(s: SeatView, n: number, tiles: TileRenderer): HTMLEleme
  * 残っている手牌と今ある晒した牌は動かない（2026-12-10 オーナー。手出しで抜けた所を詰めるのは GAME_UI §2.1 のとおり）。
  * places は席の場所の数（seatPlaces。鳴いた牌の横向きを決める）
  */
-export function handGroup(s: SeatView, n: number, show: boolean, tiles: TileRenderer, block?: { w: number; fit: MeldFit; exact?: boolean }, places = n): HTMLElement {
+export function handGroup(s: SeatView, n: number, show: boolean, tiles: TileRenderer, block?: { w: number; fit: MeldFit; exact?: boolean }, places = n, spot?: NukiSpot): HTMLElement {
   const row = el("div", block ? "hand-group hand-group-center" : "hand-group");
   const hand = el("span", "hand");
   hand.dataset.part = "hand";
@@ -206,7 +252,7 @@ export function handGroup(s: SeatView, n: number, show: boolean, tiles: TileRend
   melds.dataset.part = "melds";
   s.melds.forEach((m, i) => melds.append(meldEl(m, s.seat, places, tiles, placeKey({ kind: "meld", seat: s.seat, index: i }), placeKey({ kind: "kakan", seat: s.seat, index: i }), drawnOf(s.seat, i))));
   exposed.append(melds);
-  const k = kitaSlot(s, n, tiles);
+  const k = kitaSlot(s, n, tiles, spot);
   if (k) exposed.append(k);
   row.append(exposed);
   if (block) {
@@ -385,7 +431,12 @@ function boardEl(view: TableView, opts: RenderOptions, tiles: TileRenderer, turn
         const strip = sized(place(el("div", "strip"), x, y, len, m.od, ROT[p]), stripW);
         strip.dataset.seat = String(s.seat);
         strip.classList.add("seat");
-        strip.append(handGroup(s, n, opts.devMode || s.seat === opts.viewSeat, tiles, m.handBlock === "center" ? { w: stripW, fit: m.meldFit } : undefined));
+        strip.append(handGroup(s, n, opts.devMode || s.seat === opts.viewSeat, tiles, m.handBlock === "center" ? { w: stripW, fit: m.meldFit } : undefined, n, "today-opponent"));
+        // 抜いた牌の欄（北以外も抜く卓だけ）：帯の外の側。副露のない帯の中身の端にそろえる。牌の大きさは今の北と同じ（副露の牌と同じ幅）
+        const mw = m.handBlock === "center" ? slotMeldW(3 * (stripW + 1), m.meldFit) : stripW;
+        const spare = m.handBlock === "center" ? (len - stripLength({ ...s, hand: [], drawn: null, melds: [], kita: [] }, n, m.ow, "center", m.meldFit)) / 2 : 0;
+        const nuki = nukiBeside(s, n, tiles, "today-opponent", mw, Math.max(0, Math.round(spare)));
+        if (nuki) strip.append(nuki);
         board.append(strip);
       }
       // 名前：その席の手牌の始まる側の角（下＝左下、右＝右下、上＝右上、左＝左上）
@@ -555,7 +606,7 @@ function selfEl(view: TableView, opts: RenderOptions, tiles: TileRenderer, turn:
   s.melds.forEach((x, i) => inner.append(meldEl(x, s.seat, n, tiles, placeKey({ kind: "meld", seat: s.seat, index: i }), placeKey({ kind: "kakan", seat: s.seat, index: i }), drawnOf(s.seat, i))));
   meldBox.append(inner);
   // 北の置き場は三麻なら北を抜く前から取っておく（抜いたときに副露が動かない）。案 A は下から積むので北の置き場を先に（一番下）
-  const k = kitaSlot(s, n, tiles);
+  const k = kitaSlot(s, n, tiles, m.layout !== "landscape" ? undefined : mode === "above" ? "today-self-above" : "today-self");
   if (k) {
     if (mode === "side") meldBox.prepend(k);
     else meldBox.append(k);

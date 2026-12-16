@@ -1,12 +1,13 @@
 // 固定レイアウト（GAME_UI §9.10・§9.19）の見本（テスト用のページ。tests/fixed.spec.ts）。手で作った卓の状態を @mj/render-2d の renderFixed で描き、
 // 対戦だけの行（ボタン・持ち時間など）の矩形は点線の枠で見せる。倍率は screenFit で決め、CSS の zoom で全体にかける。
 // ?view= 自分の席 0〜2（空く場所が 左・上・右 と変わる） ?scene= start・melds・kakan・ankan・daiminkan（SCENES） ?river= 河の枚数 ?own=0 で枠を出さない
+// ?nuki=N 北以外も抜く卓（フィーバー三麻）で、抜いた牌を N 枚（0〜8）にする ?rows=stream で、対戦だけの行の代わりに配信だけの行を出す
 // ?font=bundled 同梱の字体（@mj/fonts）を読み込んでから描く
 import type { Meld, ReplayMeta, SeatView, TableView } from "@mj/log-types";
-import { type FixedOptions, type FixedScreen, type TileStates, type RenderOptions, applyStates, captureRects, computeMetrics, css, ensureTileSprite, paintOverlay, paintSelfHand, playCues, prepareTiles, render, renderFixed } from "@mj/render-2d";
+import { type FixedOptions, type FixedScreen, type LayoutOptions, type TileStates, type RenderOptions, applyStates, captureRects, computeMetrics, css, ensureTileSprite, paintOverlay, paintSelfHand, playCues, prepareTiles, render, renderFixed, tableKindNow, useTableRules } from "@mj/render-2d";
 import { type CueOptions, cuesBetween } from "@mj/table-model";
 import { useBundledFont } from "@mj/fonts";
-import { GAME_ROWS_2D, SHARED_ROWS_2D, actionRows2D, screenFit } from "@mj/table-overlay";
+import { GAME_ROWS_2D, SHARED_ROWS_2D, STREAM_ROWS_2D, actionRows2D, nukiRows, screenFit } from "@mj/table-overlay";
 
 const params = new URLSearchParams(location.search);
 const viewSeat = Number(params.get("view") ?? 0);
@@ -59,8 +60,13 @@ function makeView(sc: Scene): TableView {
 const scene = { ...(SCENES[params.get("scene") ?? "start"] ?? SCENES.start!) };
 if (params.has("river")) scene.river = Number(params.get("river"));
 let view = makeView(scene);
+if (params.has("nuki")) {
+  for (const x of view.seats) x.kita = ["1m", "Fm", "1m", "Bm", "1m", "Fm", "Bm", "1m"].slice(0, Number(params.get("nuki")));
+  await useTableRules({ kita: { tiles: ["1m", "Fm", "Bm"] }, tiles: { manzu: "ones_sevens_fi_ba" } });
+}
 const meta: ReplayMeta = { game_id: "fixed", visibility: "full", num_players: N, players: view.seats.map((s) => s.name), kyokus: [], game_end: null };
-const rows = [...SHARED_ROWS_2D, ...GAME_ROWS_2D, ...actionRows2D(6)];
+const today = [...SHARED_ROWS_2D, ...(params.get("rows") === "stream" ? STREAM_ROWS_2D : [...GAME_ROWS_2D, ...actionRows2D(6)])];
+const rows = tableKindNow().nukiMany ? nukiRows(today) : today;
 
 const style = document.createElement("style");
 style.textContent = css;
@@ -115,7 +121,7 @@ declare global {
       overlayOnly(host: HTMLElement, rects: FixedScreen["rects"]): void;
       selfOnly(host: HTMLElement): void;
       /** 今までの配置（render・computeMetrics）で描く：新しい口を渡したとき・渡さないときの比べ */
-      classic(host: HTMLElement, w: number, h: number, more?: Partial<RenderOptions>): void;
+      classic(host: HTMLElement, w: number, h: number, more?: Partial<RenderOptions>, layout?: LayoutOptions): void;
     };
   }
 }
@@ -134,9 +140,9 @@ window.__fixed = {
   states: (s) => applyStates(screen, s),
   overlayOnly: (host, rects) => paintOverlay(host, view, rects, options()),
   selfOnly: (host) => paintSelfHand(host, view, options()),
-  classic: (host, w, h, more = {}) =>
+  classic: (host, w, h, more = {}, layout = {}) =>
     render(host, view, {
-      devMode: true, viewSeat, metrics: computeMetrics(w, h, N), meta, showResult: false, showGameEnd: false,
+      devMode: true, viewSeat, metrics: computeMetrics(w, h, N, undefined, layout), meta, showResult: false, showGameEnd: false,
       ai: { show: false, loaded: false, annotation: null, mode: null, otherSeats: [] }, ...more,
     }),
 };
