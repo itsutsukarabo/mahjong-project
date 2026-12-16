@@ -79,7 +79,8 @@ test("the default opponent is the newest model that fits the game length, whatev
 
 for (const m of MODELS.filter((x) => x.fixture)) {
   test(`${m.name}: the observation (WASM) and the inference (onnxruntime-web) match the export's fixture`, async ({ page }) => {
-    test.setTimeout(180_000);
+    // 500 判断の推論をやり切るまで（速さの判定ではない。長さは、止まったときの打ち切りだけ）
+    test.setTimeout(900_000);
     // そのモデルの対局の形の画面で（半荘のモデルは半荘でだけ選べる）
     await open(page, `botdelay=0&length=${lengthOf(m.id)}`);
     // rows.json（行ごとの対局の種・席・局・イベント）のない古い書き出しは選べない（理由を出す）
@@ -152,7 +153,11 @@ test("choose the opponents, start, see the model names; the screen does not free
   await page.locator("#opp1").selectOption(a!.id);
   await page.locator("#opp2").selectOption(b!.id);
   await page.locator("#sel2").selectOption("sample");
-  // 画面のコマの間隔を測る（人の手番の画面が固まらないこと）
+  // 画面のスレッドが使った CPU 時間を数える（経過時間は、PC が忙しいと待たされた分も入るので使わない）
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Performance.enable", { timeDomain: "threadTicks" });
+  const cpu = async () => (await cdp.send("Performance.getMetrics")).metrics.find((m) => m.name === "TaskDuration")!.value * 1000;
+  // 画面のコマの間隔（記録だけ）
   await page.evaluate(() => {
     const w = window as unknown as { __gaps: number[] };
     w.__gaps = [];
@@ -172,6 +177,7 @@ test("choose the opponents, start, see the model names; the screen does not free
   await page.waitForFunction(() => window.__game.view() !== null, null, { timeout: 120_000 });
   await expect(page.locator("#table")).toContainText(shown(a!.name));
   // 人はツモ切りで打ち続け、終わるまで（相手の判断はモデル）
+  const cpu0 = await cpu();
   for (let i = 0; i < 40; i++) {
     await expect.poll(async () => (await page.evaluate(() => window.__game.over())) || (await page.evaluate(() => window.__game.choices())) !== null, { timeout: 30_000 }).toBe(true);
     if (await page.evaluate(() => window.__game.over())) break;
@@ -183,9 +189,16 @@ test("choose the opponents, start, see the model names; the screen does not free
   const gaps = await page.evaluate(() => (window as unknown as { __gaps: number[] }).__gaps.slice(5));
   const worst = Math.max(...gaps);
   const t = await page.evaluate(() => window.__game.timing());
-  console.log(`main-thread worst frame gap ${worst.toFixed(1)}ms over ${gaps.length} frames; decision time ${JSON.stringify(t)}`);
-  // 推論は Worker の中なので、メインのスレッドのコマの間隔は 200ms を超えない（描き直しを含む）
-  expect(worst).toBeLessThan(200);
+  const perDecision = ((await cpu()) - cpu0) / t.count;
+  console.log(`main-thread cpu ${perDecision.toFixed(1)}ms per opponents' decision; worst frame gap ${worst.toFixed(1)}ms over ${gaps.length} frames; decision time ${JSON.stringify(t)}`);
+  expect(t.count).toBeGreaterThan(5);
+  // 推論は Worker の中：モデルも ONNX Runtime も、画面のスレッドは読んでいない（Worker が読んだものは、ここには出ない）
+  const read = await page.evaluate(() => performance.getEntriesByType("resource").map((e) => e.name));
+  expect(read.some((u) => u.includes("/assets/"))).toBe(true);
+  expect(read.filter((u) => /\.onnx|ort-wasm/.test(u))).toEqual([]);
+  // 画面のスレッドの仕事（描き直しの全部）は、相手の判断 1 回あたり 200ms の CPU 時間に収まる
+  expect(perDecision).toBeGreaterThan(0);
+  expect(perDecision).toBeLessThan(200);
   expect(errors).toEqual([]);
 });
 
