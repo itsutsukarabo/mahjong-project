@@ -25,8 +25,16 @@ def flat(name: str) -> dict:
     return go(tomllib.loads((CONFIGS / f"{name}.toml").read_text(encoding="utf-8")))
 
 
+# §11.2 の延ばす決まりで、u300 の続きから延ばした実験（オーナー 2026-12-16）。ほかの実験との比べは、始めたときの長さ（300）で見る
+EXTENDED = {"s3d1": 450, "s3d2d": 450}
+
+
 def diff(a: str, b: str) -> dict:
     x, y = flat(a), flat(b)
+    for n, d in ((a, x), (b, y)):
+        if n in EXTENDED:
+            assert d["stop_at_update"] == EXTENDED[n]
+            d["stop_at_update"] = 300
     return {k: (x.get(k), y.get(k)) for k in set(x) | set(y) if x.get(k) != y.get(k)}
 
 
@@ -40,6 +48,15 @@ def test_s3d1_is_s3c_with_another_schedule_only():
     assert schedule(c, 0) == pytest.approx((3e-5, 0.0003)) and schedule(c, 300) == pytest.approx((1e-5, 0.0003))
     # 延ばしたときは下限のまま
     assert schedule(c, 450) == pytest.approx((1e-5, 0.0003))
+
+
+def test_extended_runs_have_the_same_length_and_keep_the_schedule_floor():
+    """本 1 と本 2（s3d2d）は同じ 450 まで延ばす（§11.2）。学習率は u300 で下限に着き、その後は下限のまま（total_updates は変えない）。u350・u400・u450 の版が残る"""
+    a, b = load(CONFIGS / "s3d1.toml"), load(CONFIGS / "s3d2d.toml")
+    assert a.stop_at_update == b.stop_at_update == 450 and a.ppo.total_updates == b.ppo.total_updates == 300
+    for c in (a, b):
+        assert all(schedule(c, u) == schedule(c, 300) for u in range(300, 451))
+        assert {350, 400, 450} <= set(c.ckpt.model_snapshots)
 
 
 def test_s3d2_differs_from_s3d1_only_in_how_recheck_is_learned():

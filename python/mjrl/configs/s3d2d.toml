@@ -7,7 +7,8 @@ delta の頭が壊れて u159 で止まった（D-117）。その項を本 1 と
 300 更新で止める。検出力が足りなければ stop_at_update だけを大きくして続ける（学習率は 300 で下限に着き、その後は下限のまま）
 """
 init_from = "runs/s3_ref/u560_h.pt"
-stop_at_update = 300
+# 300 → 450：§11.2 の延ばす決まり（オーナー 2026-12-16）。u300 の続きから。下げ方は ppo.total_updates（300）のままなので、u301 からは下限の学習率
+stop_at_update = 450
 device = "cuda"
 seed = 3
 
