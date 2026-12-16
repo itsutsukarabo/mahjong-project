@@ -403,7 +403,7 @@
 **起動するのと同じ TOML** で、次の全部を捨てる用のフォルダ（`runs/` の外。下の `$T`）で通す。どれかが落ちたら起動しない。小さなモデルのテストは代わりにならない。GPU を使うので、学習が動いていないときに行う
    1. 学習と見本：`$PY -m mjrl.train --config <起動する TOML> --run-dir $T --max-updates 2` → `stats.jsonl` が 2 行、`samples/` と `eval_queue/` ができる
    2. 評価：`$PY -X utf8 -m mjrl.evaluate --run $T --once` → `eval.jsonl`・`heads_eval.jsonl` に u0 の行
-   3. 見張り 3 つ（`--once`、引数は下の 3 と同じ）：`stage3_watch`・`predict_monitor`・`tenpai_watch` → それぞれの jsonl に u0 の行
+   3. 見張り 3 つ（引数は下の 3 と同じ）：`stage3_watch`・`predict_monitor` は `--once` で。`tenpai_watch` には `--once` がないので、u0 の行が出たら記録した PID で止める → それぞれの記録に u0 の行
    4. 主の物差し：`$PY -m mjrl.probes.random_regret choose --set <v2 の写し> --run $T --ckpt $T/models/<版> --name reh`（組の写しに書く。本物の `runs/random_regret/v2` には書かない）
    5. 配信の生成：`.venv-stream` の Python で `-m mjrl.stream_gen child --run $T --out <別の捨てる用> --port 18793 --prefill 1` → `games/` に 1 局、`/api/status` の `last_error` が空。確かめたら記録した PID で止める
    6. メモリ：2 更新では膨らみが見えない。起動した後の **u2・u5・u12** で、`host_mem` と PC の空きを前の実験の同じ更新と並べる（本 3 の 2 回目は u2 の空きが 19.8 GB〔s3d2d 31.4 GB〕で、ここで気づけた）
