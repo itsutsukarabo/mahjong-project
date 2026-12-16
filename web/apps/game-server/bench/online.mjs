@@ -1,0 +1,56 @@
+// 動いているサーバーに、人の代わりの受け口をつないで卓を同時に回し、AI の判断が待ちに収まるか（場面ごと）とメモリを読む（GAME_UI §10.2.19）。
+// 待ち・通信は本物と同じ（bench.mjs は待ちを入れない上限の見積もり）。サーバーと同じ機械で、別の窓から回す。人はすぐツモ切り・見送りで答える
+// 使い方（web/apps/game-server で）：node bench/online.mjs --port 8800 --model s3@u560 --length hanchan --tables 5 --seconds 180
+// 合言葉は MJ_GS_HOST_PASSWORD から。サーバーは起動し直してから測る（数は起動してからの合計）
+import { WebSocket } from "ws";
+
+const arg = (k, d) => {
+  const i = process.argv.indexOf(`--${k}`);
+  return i < 0 ? d : process.argv[i + 1];
+};
+const [port, tables, seconds, length, model] = [arg("port", "8800"), Number(arg("tables", 5)), Number(arg("seconds", 180)), arg("length", "hanchan"), arg("model", "")];
+const status = async () => (await fetch(`http://127.0.0.1:${port}/status`)).json();
+const protocol = Number(arg("protocol", 17));
+const end = Date.now() + seconds * 1000;
+let games = 0;
+let peak = 0;
+const errors = [];
+
+/** 人 1 人 ＋ AI 2 席の卓を、時間まで続けて打つ */
+async function table() {
+  while (Date.now() < end) {
+    await new Promise((done) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, { headers: { origin: arg("origin", `http://127.0.0.1:${port}`) } });
+      let key = "";
+      const say = (m) => ws.readyState === 1 && ws.send(JSON.stringify({ ...m, ...(key ? { seat_key: key } : {}) }));
+      const stop = setTimeout(() => ws.close(), Math.max(1, end - Date.now()));
+      ws.on("close", () => (clearTimeout(stop), done()));
+      ws.on("error", (e) => (errors.push(String(e)), done()));
+      ws.on("open", () => say({ type: "hello", protocol, screen: "bench" }));
+      ws.on("message", (raw) => {
+        const m = JSON.parse(String(raw));
+        const ai = { kind: "ai", model: model || null };
+        if (m.type === "hello") say({ type: "create", rules: "tenhou-sanma", length, seats: [{ kind: "human" }, ai, ai], name: "bench", password: process.env.MJ_GS_HOST_PASSWORD || undefined, time: { enabled: true, per_action: 5, reserve: 10 } });
+        if (m.type === "rejected" || m.type === "error") (errors.push(m.message), ws.close());
+        if (m.type === "created") ((key = m.seat_key), say({ type: "start" }));
+        if (m.type !== "update") return;
+        if (m.over) return (games++, ws.close());
+        if (m.events.some((e) => e.type === "kyoku_end")) say({ type: "next_kyoku" });
+        if (!m.choices) return;
+        say({ type: "shown", decision: m.decision });
+        say({ type: "act", action: m.choices.find((c) => c.startsWith("dahai:") && c.endsWith(":tsumogiri")) ?? m.choices.find((c) => c === "pass") ?? m.choices[0], decision: m.decision });
+      });
+    });
+    if (errors.length) return;
+  }
+}
+const watch = setInterval(() => void status().then((s) => (peak = Math.max(peak, s.rss_mb ?? 0)), () => {}), 500);
+const before = await status();
+await Promise.all(Array.from({ length: tables }, (_, i) => new Promise((r) => setTimeout(r, i * 137)).then(table)));
+clearInterval(watch);
+const s = await status();
+const rate = (x) => (x ? `${x.n} 回のうち ${x.over} 回超えた（${((100 * x.over) / Math.max(1, x.n)).toFixed(2)} %、最大 ${x.over_max_ms} ms）。判断 平均 ${x.mean_ms}・95% 点 ${x.p95_ms}・最大 ${x.max_ms} ms` : "なし");
+console.log(`${model || "RuleBot"} ${length} ${tables} 卓 ${seconds} 秒、終わった対局 ${games}`);
+console.log(`AI の番：${rate(s.ai_waits?.turn)}\n鳴きの判断：${rate(s.ai_waits?.call)}`);
+console.log(`メモリ：始め ${before.rss_mb} MB、最大 ${peak} MB${errors.length ? `\n失敗：${[...new Set(errors)].join(" / ")}` : ""}`);
+process.exit(errors.length ? 1 : 0);

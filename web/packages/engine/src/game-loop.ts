@@ -2,7 +2,7 @@
 // 偽の時計で試せる（tests/game-loop.test.ts）。ルールは書かない（原則1）：どこで切って送るかもエンジンの send_plan が決める。
 // 持ち時間（GAME_UI §9.16）：時計を読むのはここ（Worker）、残りと時間切れの行動を決めるのはエンジン（GameSession.clock・spend・timeout_action）。
 import type { GameMessage, GameUpdate, HumanReply, TimingLine } from "./game-protocol";
-import type { Observation, Opponent } from "./opponent";
+import type { Observation, Opponent } from "./policy";
 import { type Clock, type Pacer, type WaitKind, realClock } from "./pacing";
 
 /** 使うエンジンの口（mj-wasm の GameSession） */

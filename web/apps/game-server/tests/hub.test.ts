@@ -37,7 +37,7 @@ describe("hub", () => {
   it("answers hello with the protocol, and closes on a different protocol (the screen must reload)", () => {
     const { open, hub } = setup();
     const a = open();
-    expect(a.got[0]).toEqual({ type: "hello", protocol: ONLINE_PROTOCOL, screen: "test" });
+    expect(a.got[0]).toEqual({ type: "hello", protocol: ONLINE_PROTOCOL, screen: "test", models: [] });
     const got: ServerMessage[] = [];
     const closed: string[] = [];
     hub.connect((m) => got.push(m), (w) => closed.push(w)).receive(JSON.stringify({ type: "hello", protocol: ONLINE_PROTOCOL - 1, screen: "old" }));

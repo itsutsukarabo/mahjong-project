@@ -4,7 +4,7 @@
 // 時間切れの行動）。使った時間は牌譜に入らないので数えない。ルールは書かない（原則1）。
 import type { CrashRecord, CrashReply, GameUpdate, RebuildResult } from "./game-protocol";
 import { asHuman, chooseAll, type Engine } from "./game-loop";
-import type { Opponent } from "./opponent";
+import type { Opponent } from "./policy";
 import type { Standin } from "./standins";
 
 /** 作り直しに使うエンジンの口（mj-wasm の GameSession） */

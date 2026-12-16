@@ -1,0 +1,264 @@
+// 学習した AI をサーバーで（GAME_UI §10.2.19）：置き場所の調べ方・部屋を作る時の決まり・対局・漏れ・推論の失敗。
+// モデルは小さな偽物（fake-model.ts。読み込みと推論の道は本物と同じ）。本物のモデルの確かめは最後の 1 本（写した PC だけ）
+import { createHash } from "node:crypto";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { type Opponent, toInputs } from "@mj/engine/policy";
+import { check_full_log } from "@mj/engine/wasm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { noSuchForm } from "../src/engine.ts";
+import { AiWaits, findModels, InferError, Models } from "../src/models.ts";
+import type { MatchOptions } from "../src/match.ts";
+import type { SeatSpec } from "../src/rooms.ts";
+import { writeFakeModel } from "./fake-model.ts";
+import { H, type Player, table, TIME, until, type Update } from "./player.ts";
+
+type Served = NonNullable<MatchOptions["models"]>;
+const SINGLE = "fake-single@u1";
+const HANCHAN = "fake-hanchan@u1";
+const ai = (model: string | null): SeatSpec => ({ kind: "ai", model });
+let top: string;
+let both: string;
+let models: Models;
+const fresh = () => mkdtempSync(join(top, "d-"));
+
+beforeAll(async () => {
+  noSuchForm("tenhou-sanma", "single"); // WASM を読む
+  top = mkdtempSync(join(tmpdir(), "mj-models-"));
+  both = fresh();
+  writeFakeModel(both, "single");
+  writeFakeModel(both, "hanchan");
+  models = await Models.load(both);
+}, 60_000);
+afterAll(async () => {
+  await models?.close();
+  rmSync(top, { recursive: true, force: true });
+});
+
+describe("the folder of models", () => {
+  it("takes what is there: the names and the games come from the manifests, not from the code or the folder names", () => {
+    expect(models.list).toEqual([
+      { id: HANCHAN, forms: [{ rules: "tenhou-sanma", length: "hanchan" }] },
+      { id: SINGLE, forms: [{ rules: "tenhou-sanma", length: "single" }] },
+    ]);
+    // 1 つ差し替える：フォルダの中身だけ
+    const d = fresh();
+    cpSync(both, d, { recursive: true });
+    writeFakeModel(d, "hanchan", 2, "hanchan");
+    expect(findModels(d).map((m) => m.id)).toEqual(["fake-hanchan@u2", SINGLE]);
+  });
+
+  it("does not start with three, none, a wrong file, the same one twice, or one for other games", async () => {
+    const d = fresh();
+    expect(() => findModels(d)).toThrow(/no model/);
+    writeFakeModel(d, "single", 1, "a");
+    writeFakeModel(d, "single", 1, "b");
+    expect(() => findModels(d)).toThrow(/twice/);
+    writeFakeModel(d, "hanchan", 1, "c");
+    expect(() => findModels(d)).toThrow(/3 models/);
+    const e = fresh();
+    writeFakeModel(e, "single", 1, "a");
+    const man = JSON.parse(readFileSync(join(e, "a", "manifest.json"), "utf8"));
+    const put = (m: object) => writeFileSync(join(e, "a", "manifest.json"), JSON.stringify(m));
+    put({ ...man, rules: { ...man.rules, overrides: "[points]\nstarting = 30000" } });
+    expect(() => findModels(e)).toThrow(/cannot be used in any game: rules differ/);
+    // manifest と違うファイル。manifest に合っていても、読めない中身なら起動しない
+    put(man);
+    writeFileSync(join(e, "a", "model.onnx"), "broken");
+    expect(() => findModels(e)).toThrow(/not the file of its manifest/);
+    put({ ...man, onnx: { sha256: createHash("sha256").update("broken").digest("hex") } });
+    await expect(Models.load(e)).rejects.toThrow(/the models cannot be run/);
+  }, 30_000);
+});
+
+describe("making a room", () => {
+  it("the models are told at hello; an unknown one, the other length and fever are refused, never replaced by RuleBot", () => {
+    const { ps } = table([H, H, ai(null)], { models });
+    const p = ps[1]!;
+    expect(p.of("hello")[0]!.models).toEqual(models.list);
+    // 置き場所はどこにも出ない
+    expect(JSON.stringify(p.got)).not.toContain("mj-models-");
+    const other = table([H, H, ai(null)], {}).ps[0]!;
+    expect(other.of("hello")[0]!.models).toEqual([]);
+    const q = new (p.constructor as typeof Player)(table([H, H, ai(null)], { models }).hub);
+    for (const [model, rules, length, why] of [
+      ["s3@u560", "tenhou-sanma", "hanchan", /no such model/],
+      [SINGLE, "tenhou-sanma", "hanchan", /does not play this game/],
+      [HANCHAN, "tenhou-sanma", "single", /does not play this game/],
+      [SINGLE, "fever-sanma", "single", /does not play this game/],
+    ] as const) {
+      q.say({ type: "create", rules, length, seats: [H, H, ai(model)], name: "主", time: TIME });
+      expect(q.of("rejected").at(-1)!.message).toMatch(why);
+    }
+    expect(q.of("created")).toEqual([]);
+  });
+});
+
+/** 時刻・乱数の塩に関わる欄を除いた、届いた中身（持ち時間の clock は時刻そのものなので除く） */
+const content = (p: Player) =>
+  p.got.filter((m) => m.type !== "clock" && m.type !== "log").map((m) => JSON.stringify(m).replace(/"(game_id|seat_key|room|wall_commit|wall_salt)":"[^"]*"/g, '"$1":""'));
+/** 打ち手だけを包む */
+const wrapped = (choose: (o: Opponent, i: Parameters<Opponent["choose"]>[0]) => Promise<string>, waits = new AiWaits()): Served => ({
+  list: models.list,
+  refusal: (...a) => models.refusal(...a),
+  waits,
+  opponent: (id) => {
+    const o = models.opponent(id);
+    return { name: o.name, choose: (i) => choose(o, i) };
+  },
+});
+
+describe("games with a learned model", () => {
+  it.each([["single", SINGLE, [H, H, ai(SINGLE)]], ["hanchan", HANCHAN, [ai(HANCHAN), H, H]], ["single", SINGLE, [ai(SINGLE), H, ai(SINGLE)]]] as const)("%s with %s to the end; the log names the model and passes the check", async (length, id, seats) => {
+    const { ps, start, logs } = table([...seats], { models, length });
+    start();
+    await Promise.all(ps.map((p) => p.ended));
+    await until(() => ps[0]!.over(), "closed");
+    expect(logs).toEqual([]);
+    ps[0]!.say({ type: "log", seat_key: ps[0]!.key });
+    const text = ps[0]!.of("log")[0]!.text;
+    expect(() => check_full_log(text)).not.toThrow();
+    const start0 = JSON.parse(text.split("\n")[0]!) as { players: { name: string }[]; standins?: unknown };
+    expect(start0.players.map((x) => x.name === id)).toEqual(seats.map((s) => s.kind === "ai"));
+    expect(start0.standins).toBeUndefined();
+    expect(ps[0]!.of("seats").at(-1)!.seats.map((s) => s.name === id)).toEqual(seats.map((s) => s.kind === "ai"));
+  }, 60_000);
+
+  it("nothing about the AI's thinking is sent: the same game with a slow and a fast AI gives every seat the same content", async () => {
+    const run = async (ms: number) => {
+      const waits = new AiWaits();
+      const t = table([H, H, ai(SINGLE)], { seed: "0x7", models: wrapped(async (o, i) => (ms && (await new Promise((r) => setTimeout(r, ms))), o.choose(i)), waits) });
+      t.start();
+      await Promise.all(t.ps.map((p) => p.ended));
+      expect(waits.summary().turn.n).toBeGreaterThan(10);
+      expect(waits.summary().turn.mean_ms).toBeGreaterThanOrEqual(ms * 0.9);
+      return t.ps;
+    };
+    const [fast, slow] = [await run(0), await run(15)];
+    const rule = table([H, H, ai(null)], { seed: "0x7" });
+    rule.start();
+    await Promise.all(rule.ps.map((p) => p.ended));
+    const plain = rule.ps;
+    fast.forEach((p, i) => {
+      expect(content(slow[i]!)).toEqual(content(p));
+      // 受けた中身の欄の名前は、相手が RuleBot の時と同じ（牌譜の行の中は guard.ts と fever.test.ts が見る）
+      const keys = (q: Player) => new Set(q.of("update").flatMap((u) => Object.keys(u)));
+      expect(keys(p)).toEqual(keys(plain[i]!));
+      const raw = JSON.stringify([...p.got, ...slow[i]!.got]);
+      for (const bad of ["infer", "over_ms", "waits", "logits", "mean_ms", "mj-models-", "model.onnx"]) expect(raw).not.toContain(bad);
+      // AI の席の選択肢・判断はない：選択肢が付くのは自分の判断だけ
+      for (const u of p.of("update") as Update[]) expect(u.choices === null).toBe(u.decision === null);
+    });
+  }, 60_000);
+
+  it("a person cut off or leaving while the AI is thinking: the game still ends, and the stand-in is RuleBot, not the model", async () => {
+    for (const how of ["gone", "leave"] as const) {
+      let thinking: (() => void) | null = null;
+      let n = 0;
+      const t = table([H, H, ai(SINGLE)], { time: { enabled: true, per_action: 0.1, reserve: 0 }, models: wrapped(async (o, i) => (++n === 4 && (await new Promise<void>((r) => (thinking = r))), o.choose(i))) });
+      const [a, b] = t.ps as [Player, Player];
+      t.start();
+      await until(() => thinking !== null, "the AI is thinking");
+      if (how === "gone") b.conn.gone();
+      else b.say({ type: "leave", seat_key: b.key });
+      thinking!();
+      await a.ended;
+      await until(() => a.over(), "closed");
+      a.say({ type: "log", seat_key: a.key });
+      const standins = (JSON.parse(a.of("log")[0]!.text.split("\n")[0]!) as { standins: { seat: number; by: string }[] }).standins;
+      expect(standins.map((s) => [s.seat, s.by])).toEqual([[1, "RuleBot"]]);
+    }
+  }, 60_000);
+});
+
+describe("when the model cannot answer", () => {
+  it("the table stops and says so to everybody; RuleBot does not take over; other tables go on", async () => {
+    let n = 0;
+    const bad = wrapped((o, i) => (++n >= 5 ? Promise.reject(new InferError("boom /secret/place")) : o.choose(i)));
+    const t = table([H, H, ai(SINGLE)], { seed: "0x3", time: { enabled: true, per_action: 0.5, reserve: 0 }, models: bad });
+    const fine = table([H, H, ai(SINGLE)], { models });
+    t.start();
+    fine.start();
+    await Promise.all(t.ps.map((p) => p.ended));
+    for (const p of t.ps) {
+      expect(p.of("error")).toEqual([{ type: "error", message: "the game cannot go on", fatal: true, cause: "model" }]);
+      expect(p.of("update").some((u) => (u as Update).over)).toBe(false);
+    }
+    expect(t.logs.join()).toContain("boom");
+    // 途中で止まった対局の牌譜は渡さない
+    t.ps[0]!.say({ type: "log", seat_key: t.ps[0]!.key });
+    expect(t.ps[0]!.of("log")).toEqual([]);
+    await Promise.all(fine.ps.map((p) => p.ended));
+    expect(fine.logs).toEqual([]);
+  }, 60_000);
+
+  it("the inference thread dies: the game stops, the list gets empty, new rooms with a model are refused, RuleBot rooms still work", async () => {
+    const mine = await Models.load(both);
+    const t = table([H, H, ai(SINGLE)], { models: mine });
+    const usual = t.ps[0]!.pick;
+    let n = 0;
+    t.ps[0]!.pick = (u) => (++n === 2 && void mine.close(), usual(u));
+    t.start();
+    await Promise.all(t.ps.map((p) => p.ended));
+    expect(t.ps[0]!.of("error")[0]).toMatchObject({ cause: "model" });
+    expect(mine.list).toEqual([]);
+    const q = table([H, H, ai(null)], { models: mine });
+    q.start();
+    await Promise.all(q.ps.map((p) => p.ended));
+    expect(q.ps[0]!.of("error")).toEqual([]);
+    q.ps[0]!.say({ type: "hello", protocol: q.ps[0]!.of("hello")[0]!.protocol, screen: "x" });
+    expect(mine.refusal(SINGLE, "tenhou-sanma", "single")).toMatch(/stopped working/);
+  }, 60_000);
+});
+
+// 本物のモデル（git にはない。pnpm models で写した PC だけ）：書き出しの確かめの資料で、PyTorch と同じ手になるか
+const REAL = fileURLToPath(new URL("../../replay/public/models/", import.meta.url));
+describe.skipIf(!["s3@u560", "s2d@u1087"].every((d) => existsSync(join(REAL, d))))("the two real models", () => {
+  it("in the server's inference thread they choose as PyTorch did (the probabilities differ by 1e-4 at most), and play to the end", async () => {
+    const d = fresh();
+    for (const m of ["s3@u560", "s2d@u1087"]) {
+      mkdirSync(join(d, m));
+      for (const f of ["manifest.json", "model.onnx"]) cpSync(join(REAL, m, f), join(d, m, f));
+    }
+    const real = await Models.load(d);
+    try {
+      expect(real.list).toEqual([
+        { id: "s2d@u1087", forms: [{ rules: "tenhou-sanma", length: "single" }] },
+        { id: "s3@u560", forms: [{ rules: "tenhou-sanma", length: "hanchan" }] },
+      ]);
+      const infer = (real as unknown as { infer(m: number, x: ReturnType<typeof toInputs>): Promise<Float32Array> }).infer.bind(real);
+      for (const [i, { manifest, id }] of findModels(d).entries()) {
+        const at = join(REAL, id, "fixture");
+        const index = JSON.parse(readFileSync(join(at, "index.json"), "utf8")) as Record<string, { file: string; dtype: string; shape: number[] }>;
+        const T = { float32: Float32Array, int16: Int16Array, int32: Int32Array, int64: BigInt64Array, bool: Uint8Array } as const;
+        const all = Object.fromEntries(Object.entries(index).map(([k, v]) => [k, new T[v.dtype as keyof typeof T](new Uint8Array(readFileSync(join(at, v.file))).buffer)]));
+        const row = (k: string, n: number) => (all[k] as Float32Array).slice(n * (all[k]!.length / index[k]!.shape[0]!), (n + 1) * (all[k]!.length / index[k]!.shape[0]!));
+        const ref = Object.keys(index).find((k) => k.startsWith("logits"))!;
+        for (let n = 0; n < 500; n += 10) {
+          const got = await infer(i, toInputs(manifest, Object.fromEntries(manifest.inputs.map((x) => [x.name, row(x.name, n)]))));
+          const prob = (lg: ArrayLike<number>) => {
+            const legal = Array.from(row("mask", n)).flatMap((m, a) => (m ? [a] : []));
+            const top1 = Math.max(...legal.map((a) => lg[a]!));
+            const e = legal.map((a) => Math.exp(lg[a]! - top1));
+            const sum = e.reduce((x, y) => x + y, 0);
+            return e.map((x) => x / sum);
+          };
+          const [p, q] = [prob(got), prob(row(ref, n))];
+          expect(Math.max(...p.map((x, k) => Math.abs(x - q[k]!))), `${id} row ${n}`).toBeLessThan(1e-4);
+          expect(p.indexOf(Math.max(...p))).toBe(q.indexOf(Math.max(...q)));
+        }
+      }
+      for (const [id, length] of [["s2d@u1087", "single"], ["s3@u560", "hanchan"]] as const) {
+        const { ps, start, logs } = table([H, ai(id), ai(id)], { models: real, length });
+        start();
+        await Promise.all(ps.map((p) => p.ended));
+        expect(logs).toEqual([]);
+        expect(ps[0]!.of("error")).toEqual([]);
+      }
+    } finally {
+      await real.close();
+    }
+  }, 180_000);
+});

@@ -2,12 +2,14 @@
 // 見るのは、つながって最後まで打てること、各画面が受けた WebSocket の中身そのものに、ほかの人の牌・鍵・種・待ちの範囲がないこと、切れた席。
 // サーバーは空いている番号で待ち受ける（ほかのセッションの番号を使わない）。番号は起動の行から読む
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { initSync, TableSession } from "@mj/engine/wasm";
 import { type Browser, type BrowserContext, expect, type Page, test } from "@playwright/test";
+import { writeFakeModel } from "../../game-server/tests/fake-model";
 import { checkMarks, type Drawn, watchFever } from "./fever-watch";
 
 const server = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "game-server");
@@ -411,6 +413,56 @@ test("fever for 2 people and RuleBot: the rules are chosen when the room is made
   // どちらの画面にも、同じ席に同じ印
   expect(seats[1]).toEqual(seats[0]);
   await Promise.all([a, b].map((s) => s.ctx.close()));
+});
+
+test("a learned model on the server: chosen when the room is made, only where it can play; its name on both screens; the game goes to the end", async ({ browser }) => {
+  // 本物のモデルは CI にないので、小さな偽物（読み込みと推論の道は本物と同じ）
+  initSync({ module: readFileSync(createRequire(import.meta.url).resolve("@mj/engine/wasm-file")) });
+  const dir = mkdtempSync(join(tmpdir(), "mj-pw-models-"));
+  try {
+    writeFakeModel(dir, "single", 12);
+    writeFakeModel(dir, "hanchan", 3);
+    const at = await serve({ MJ_GS_MODELS: dir });
+    const a = await openPage(browser, `/game.html?port=${at}&anim=0`);
+    await a.page.locator("#titleOnline").click();
+    await a.page.locator("#onName").fill("主");
+    const option = (id: string) => a.page.locator(`#onAi option[value="${id}"]`);
+    await expect(a.page.locator("#onAi option")).toHaveCount(3);
+    await expect(option("fake-single@u12")).toBeEnabled();
+    await expect(option("fake-hanchan@u3")).toBeDisabled();
+    await a.page.locator("#onAi").selectOption("fake-single@u12");
+    // 半荘にすると使えないので、RuleBot に戻る。フィーバーではどちらも使えない。人 3 人なら欄を出さない
+    await a.page.locator("#onLength").selectOption("hanchan");
+    await expect(a.page.locator("#onAi")).toHaveValue("");
+    await expect(option("fake-hanchan@u3")).toBeEnabled();
+    await a.page.locator("#onRules").selectOption("fever-sanma");
+    await expect(a.page.locator("#onAi option:enabled")).toHaveCount(1);
+    await a.page.locator("#onRules").selectOption("tenhou-sanma");
+    await a.page.locator("#onPeople").selectOption("3");
+    await expect(a.page.locator("#onAiRow")).toBeHidden();
+    await a.page.locator("#onPeople").selectOption("2");
+    await a.page.locator("#onLength").selectOption("single");
+    await a.page.locator("#onAi").selectOption("fake-single@u12");
+    await a.page.screenshot({ path: test.info().outputPath("window.png") });
+    await a.page.locator("#onCreate").click();
+    await expect(a.page.locator("#lobby")).toBeVisible();
+    const b = await guest(browser, await a.page.locator("#lobbyUrl").inputValue(), "友");
+    for (const s of [a, b]) await expect(s.page.locator("#lobbySeats")).toContainText("AI（fake-single u12）");
+    await a.page.locator("#lobbyStart").click();
+    await Promise.all([a, b].map(started));
+    for (const s of [a, b]) await expect(s.page.locator("#table")).toContainText("AI（fake-single u12）");
+    await Promise.all([playOn(a), playOn(b)]);
+    checkFrames([a, b]);
+    for (const s of [a, b]) {
+      expect((lines(s)[0]!.players as { name: string }[]).map((p) => p.name)).toContain("fake-single@u12");
+      const raw = s.frames.join("\n");
+      for (const bad of ["mj-pw-models-", "model.onnx", "infer", "over_ms", "waits"]) expect(raw).not.toContain(bad);
+    }
+    await a.page.screenshot({ path: test.info().outputPath("end.png") });
+    await Promise.all([a, b].map((s) => s.ctx.close()));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("a wrong invite, a full room and a lost server are told in words; the entrance is not shown without a server", async ({ browser }) => {

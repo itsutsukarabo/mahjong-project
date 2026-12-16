@@ -77,7 +77,7 @@ export class Connection {
         return this.shut("protocol");
       }
       this.helloOk = true;
-      this.send({ type: "hello", protocol: ONLINE_PROTOCOL, screen: this.hub.opts.screen });
+      this.send({ type: "hello", protocol: ONLINE_PROTOCOL, screen: this.hub.opts.screen, models: this.hub.opts.match.models?.list ?? [] });
       return;
     }
     if (!this.helloOk) return this.reject("hello first");
@@ -91,10 +91,15 @@ export class Connection {
         if (this.room) return this.reject("already in a room");
         const pw = this.hub.opts.hostPassword;
         if (pw && !(typeof m.password === "string" && timingSafeEqual(sha(m.password), sha(pw)))) return this.reject("wrong password");
-        // 学習したモデルはまだサーバーで動かせない。黙って RuleBot にせず、断る
-        if (m.seats.some((s) => s.kind === "ai" && s.model != null)) return this.reject("models are not ready on the server yet");
         const no = noSuchForm(m.rules, m.length);
         if (no) return this.reject(no);
+        // 使えないモデルは、黙って RuleBot にせず断る
+        const { models } = this.hub.opts.match;
+        for (const s of m.seats) {
+          if (s.kind !== "ai" || s.model == null) continue;
+          const why = models ? models.refusal(s.model, m.rules, m.length) : "no such model on the server";
+          if (why) return this.reject(why);
+        }
         const r = rooms.create({ rules: m.rules, length: m.length, seats: m.seats, name: m.name, time: m.time });
         if (!r.ok) return this.reject(r.reason);
         this.bind(r.value.room, r.value.seat, r.value.seatKey);

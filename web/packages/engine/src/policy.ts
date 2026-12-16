@@ -1,0 +1,183 @@
+// 打ち手の受け口（GAME_PROTOCOL §6）のうち、推論の部品（onnxruntime-web）に触らない所：観測・打ち手・手の選び方。
+// 画面の Worker（opponent.ts）と、オンライン対戦のサーバー（推論は別のスレッド。GAME_UI §10.2.19）が同じものを使う
+/**
+ * mj-features の観測（GameSession.observation）：選択肢と、モデルの入力の全部（ONNX_EXPORT §2.1）。
+ * 観測を作るのは mj-features だけ（D-043）。ここでは型付きの配列に詰めるだけ
+ */
+export interface Observation {
+  seat: number;
+  choices: string[];
+  policy: number[];
+  /** MAX_EVENTS × 6（足りない行は −1） */
+  events: number[];
+  events_len: number;
+  mask: boolean[];
+  cand_x: number[];
+  cand_waits: number[];
+  opp_facts: number[];
+  table_facts: number[];
+  /** 相手ごとの足した事実（3 × 40、③ のモデルから。manifest の inputs にあるモデルにだけ渡す：toFeeds は manifest の入力だけを作る） */
+  opp_facts_ext: number[];
+}
+
+export interface OpponentInput {
+  seat: number;
+  /** 選択肢（AI・ボットの表記、DECISION_POINTS §5）。返すのはこのどれか */
+  choices: string[];
+  /** 観測（使う打ち手だけが呼ぶ） */
+  observation(): Observation;
+  /** 抽選に使う乱数（0 以上 1 未満）。対局の種・席・判断の番号から決まる（GameSession.sample_unit。GAME_PROTOCOL §6） */
+  random(): number;
+}
+
+export interface Opponent {
+  readonly name: string;
+  choose(input: OpponentInput): Promise<string>;
+}
+
+/** エンジンの中の RuleBot（mj-bots）。観測は使わない */
+export class RuleBotOpponent implements Opponent {
+  readonly name = "RuleBot";
+  constructor(private readonly rulebot: (seat: number) => string) {}
+
+  async choose(input: OpponentInput): Promise<string> {
+    return this.rulebot(input.seat);
+  }
+}
+
+/** manifest.json のうち、ここで使う所（ONNX_EXPORT §2） */
+export interface ModelManifest {
+  experiment: string;
+  update: number;
+  inputs: { name: string; dtype: string; shape: (string | number)[] }[];
+  outputs: { name: string }[];
+  observation: { max_events: number };
+}
+
+export type Selection = "greedy" | "sample";
+
+/** 1 行の入力（名前 → 配列） */
+export type Row = Record<string, ArrayLike<number> | ArrayLike<boolean> | BigInt64Array>;
+
+/** 入力 1 つ（型付きの配列にしたもの。別のスレッドにもこのまま渡せる） */
+export interface Input {
+  dtype: string;
+  data: Float32Array | Int16Array | Int32Array | BigInt64Array | Uint8Array;
+  dims: number[];
+}
+
+/** manifest の入力の型と形のとおりに並べる（形の "batch" は 1） */
+export function toInputs(manifest: ModelManifest, row: Row): Record<string, Input> {
+  const out: Record<string, Input> = {};
+  for (const inp of manifest.inputs) {
+    const dims = inp.shape.map((d) => (typeof d === "number" ? d : 1));
+    const v = row[inp.name];
+    if (v === undefined) throw new Error(`input ${inp.name} is missing`);
+    let data: Input["data"];
+    switch (inp.dtype) {
+      case "float32":
+        data = v instanceof Float32Array ? v : Float32Array.from(v as ArrayLike<number>);
+        break;
+      case "int16":
+        data = v instanceof Int16Array ? v : Int16Array.from(v as ArrayLike<number>);
+        break;
+      case "int32":
+        data = v instanceof Int32Array ? v : Int32Array.from(v as ArrayLike<number>);
+        break;
+      case "int64":
+        data = v instanceof BigInt64Array ? v : BigInt64Array.from(Array.from(v as ArrayLike<number>, (x) => BigInt(x)));
+        break;
+      case "bool":
+        data = v instanceof Uint8Array ? v : Uint8Array.from(v as ArrayLike<boolean>, (x) => (x ? 1 : 0));
+        break;
+      default:
+        throw new Error(`input ${inp.name}: dtype ${inp.dtype}`);
+    }
+    out[inp.name] = { dtype: inp.dtype, data, dims };
+  }
+  return out;
+}
+
+/** 打ち手が使うモデルの口（OnnxModel。テストでは差し替える） */
+export interface PolicyModel {
+  readonly manifest: ModelManifest;
+  logits(row: Row): Promise<Float32Array>;
+}
+
+/** 観測 → 1 行の入力 */
+export function observationRow(o: Observation): Row {
+  return {
+    policy: o.policy,
+    events: o.events,
+    events_len: [o.events_len],
+    mask: o.mask,
+    cand_x: o.cand_x,
+    cand_waits: o.cand_waits,
+    opp_facts: o.opp_facts,
+    table_facts: o.table_facts,
+    opp_facts_ext: o.opp_facts_ext,
+  };
+}
+
+/** 1 回の判断にかかった時間（ms：観測を作る・推論・選ぶ の合計）の記録 */
+export class Timing {
+  readonly ms: number[] = [];
+  add(v: number): void {
+    this.ms.push(v);
+  }
+  summary(): { count: number; mean: number; p95: number; max: number } {
+    const s = [...this.ms].sort((a, b) => a - b);
+    const n = s.length;
+    return {
+      count: n,
+      mean: n ? s.reduce((a, b) => a + b, 0) / n : 0,
+      p95: n ? s[Math.min(n - 1, Math.floor(0.95 * n))]! : 0,
+      max: n ? s[n - 1]! : 0,
+    };
+  }
+}
+
+/**
+ * 学習したモデルの打ち手。観測（mj-features）をモデルに入れ、使える行動の中から選ぶ：
+ * greedy は logits の一番大きい行動（既定）、sample は softmax の確率で抽選。番号 → 表記はエンジン（actionName）
+ */
+export class OnnxOpponent implements Opponent {
+  readonly name: string;
+  constructor(
+    private readonly model: PolicyModel,
+    private readonly selection: Selection,
+    private readonly actionName: (id: number) => string,
+    private readonly timing: Timing,
+  ) {
+    this.name = `${model.manifest.experiment}@u${model.manifest.update}`;
+  }
+
+  async choose(input: OpponentInput): Promise<string> {
+    const t0 = performance.now();
+    const o = input.observation();
+    const lg = await this.model.logits(observationRow(o));
+    const legal: number[] = [];
+    o.mask.forEach((m, i) => {
+      if (m) legal.push(i);
+    });
+    let pick = legal[0]!;
+    if (this.selection === "greedy") {
+      for (const i of legal) if (lg[i]! > lg[pick]!) pick = i;
+    } else {
+      const mx = Math.max(...legal.map((i) => lg[i]!));
+      const w = legal.map((i) => Math.exp(lg[i]! - mx));
+      let r = input.random() * w.reduce((a, b) => a + b, 0);
+      for (let j = 0; j < legal.length; j++) {
+        r -= w[j]!;
+        if (r <= 0) {
+          pick = legal[j]!;
+          break;
+        }
+      }
+    }
+    const a = this.actionName(pick);
+    if (!input.choices.includes(a)) throw new Error(`${this.name} chose ${a}, not a choice (${input.choices.join(" ")})`);
+    this.timing.add(performance.now() - t0);
+    return a;
+  }
+}

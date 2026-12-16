@@ -30,7 +30,9 @@ export function crashText(cause: ErrorCause | "connection", model?: string): { h
     case "wasm":
       return { head: "読み込めませんでした", what: "対局の仕組み（エンジンの WASM）を読み込めませんでした。対局はできません。" };
     case "model":
-      return { head: "対局を続けられません", what: `相手のモデル（${model ?? "?"}）を読み込めませんでした。ほかの相手を選んでください。` };
+      // モデルの名前がないのは、オンラインの対局の途中でサーバーの AI が打てなくなったとき（GAME_UI §10.2.19）
+      if (model === undefined) return { head: "対局を続けられません", what: "サーバーの AI が動かなくなったので、この対局を止めました（RuleBot には替えていません）。" };
+      return { head: "対局を続けられません", what: `相手のモデル（${model}）を読み込めませんでした。ほかの相手を選んでください。` };
     case "worker":
       return { head: "対局を続けられません", what: "局を進める側が止まりました。この対局は続けられません。" };
     case "game":

@@ -10,6 +10,7 @@
     "./game-protocol": "./src/game-protocol.ts",
     "./online": "./src/online.ts",
     "./opponent": "./src/opponent.ts",
+    "./policy": "./src/policy.ts",
     "./pacing": "./src/pacing.ts",
     "./standins": "./src/standins.ts",
     "./table-loop": "./src/table-loop.ts",

@@ -118,6 +118,11 @@ export class Pacer {
     if (ms > 0) this.stats.waits++;
   }
 
+  /** 待ちの残り（ms。過ぎていれば負の数、待ちがなければ null） */
+  left(): number | null {
+    return this.due === null ? null : this.due - this.clock.now();
+  }
+
   /** 次を送る前に呼ぶ：残りを待つ。過ぎていればすぐ戻る（人が考えていたとき。byHuman なら遅れに数えない） */
   async wait(byHuman: boolean): Promise<void> {
     if (this.due === null) return;

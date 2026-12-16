@@ -45,7 +45,7 @@ export async function startServer(cfg: ServerConfig, o: ServerOptions): Promise<
     };
     if (req.url === "/health") return text(200, "ok\n");
     // 対局の数はサーバーの中の台本だけが見る
-    if (req.url === "/status" && !fromOutside(req)) return text(200, JSON.stringify({ release: o.release, playing: rooms.playing, sockets: wss.clients.size }), "application/json; charset=utf-8");
+    if (req.url === "/status" && !fromOutside(req)) return text(200, JSON.stringify({ release: o.release, playing: rooms.playing, sockets: wss.clients.size, rss_mb: Math.round(process.memoryUsage.rss() / 1048576), ai_waits: o.hub.match.models?.waits.summary() ?? null }), "application/json; charset=utf-8");
     if (pages) return servePages(pages, req, res);
     res.writeHead(404);
     res.end();

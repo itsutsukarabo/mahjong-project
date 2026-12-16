@@ -157,7 +157,7 @@ export class Rooms {
 
   /** 席の名前と人か AI か（ほかの人に見せてよいものだけ。鍵は出さない） */
   publicSeats(room: Room): { seat: number; kind: "human" | "ai"; name: string | null; connected: boolean }[] {
-    return room.seats.map((s, seat) => (s.kind === "human" ? { seat, kind: "human", name: s.name, connected: s.connected } : { seat, kind: "ai", name: null, connected: true }));
+    return room.seats.map((s, seat) => (s.kind === "human" ? { seat, kind: "human", name: s.name, connected: s.connected } : { seat, kind: "ai", name: s.model, connected: true }));
   }
 
   private find(invite: unknown): Room | undefined {

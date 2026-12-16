@@ -9,9 +9,11 @@ import { randomBytes } from "node:crypto";
 import type { GameMessage, GameUpdate, HumanReply } from "@mj/engine/game-protocol";
 import { type Clock, DEFAULT_PACING, Pacer, type Pacing, realClock } from "@mj/engine/pacing";
 import type { Standin, StandinReason } from "@mj/engine/standins";
+import type { Opponent } from "@mj/engine/policy";
 import { runTable, type TableEngine, type TableReply } from "@mj/engine/table-loop";
 import { tableSession } from "./engine.ts";
 import { checkUpdate, LeakError } from "./guard.ts";
+import { InferError, type Models } from "./models.ts";
 import type { Room } from "./rooms.ts";
 
 /** 局の間、全員が「次の局へ」を押すのを待つ上限 */
@@ -24,6 +26,8 @@ export const ALL_GONE_MS = 60_000;
 
 export interface MatchOptions {
   engineGit: string;
+  /** 学習したモデル（AI の席に選べるもの。なければ RuleBot だけ） */
+  models?: Pick<Models, "list" | "refusal" | "opponent" | "waits">;
   /** 待ちの範囲（既定は 1 人の対局と同じ。テストだけが替える） */
   pacing?: Pacing;
   clock?: Clock;
@@ -88,7 +92,7 @@ export class Match {
         seed: opts.seed ?? `0x${randomBytes(8).toString("hex")}`,
         salt: randomBytes(16).toString("hex"),
         game_id: id,
-        players: room.seats.map((s) => (s.kind === "human" ? (s.name ?? "?") : "RuleBot")),
+        players: room.seats.map((s) => (s.kind === "human" ? (s.name ?? "?") : (s.model ?? "RuleBot"))),
         engine_git: opts.engineGit,
         rules: room.rules,
         length: room.length,
@@ -113,7 +117,11 @@ export class Match {
     const engine = this.opts.wrap?.(s as unknown as TableEngine) ?? (s as unknown as TableEngine);
     const pacer = new Pacer(this.opts.pacing ?? DEFAULT_PACING, this.clock);
     try {
-      await runTable(engine, this.seats, () => ({ name: "RuleBot", choose: async (i) => s.rulebot(i.seat) }), pacer, {
+      const bot: Opponent = { name: "RuleBot", choose: async (i) => s.rulebot(i.seat) };
+      const ai = this.room.seats.map((x) => (x.kind === "ai" && x.model !== null ? this.opts.models!.opponent(x.model) : null));
+      await runTable(engine, this.seats, (seat) => ai[seat] ?? bot, pacer, {
+        // サーバーの中で数えるだけ（だれにも送らない）
+        aiDone: (x) => x.seats.some((i) => ai[i]) && this.opts.models!.waits.add(x),
         post: (seat, m) => this.send(seat, m),
         human: (seat, decision) =>
           new Promise((resolve) => {
@@ -151,8 +159,8 @@ export class Match {
     } catch (e) {
       this.stopped = true;
       this.opts.log?.(`match stopped: ${e instanceof LeakError ? "LEAK " : ""}${e instanceof Error ? e.message : String(e)}`);
-      // 理由は送らない（中身から、ほかの席のことが分かるかもしれない）
-      for (const seat of this.seats) if (!this.gone.has(seat)) this.post(seat, { type: "error", message: "the game cannot go on", fatal: true, cause: "game" });
+      // 理由は送らない（中身から、ほかの席のことが分かるかもしれない）。AI が打てなくなったことだけは分ける（黙って RuleBot に替えない。GAME_UI §10.2.19）
+      for (const seat of this.seats) if (!this.gone.has(seat)) this.post(seat, { type: "error", message: "the game cannot go on", fatal: true, cause: e instanceof InferError ? "model" : "game" });
     } finally {
       this.room.state = "over";
       s.free();

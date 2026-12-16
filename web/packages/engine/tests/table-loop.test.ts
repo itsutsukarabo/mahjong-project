@@ -4,9 +4,8 @@ import { readFileSync } from "node:fs";
 import { beforeAll, describe, expect, it } from "vitest";
 import init, { TableSession } from "../pkg/mj_wasm.js";
 import type { GameMessage, GameUpdate } from "../src/game-protocol";
-import { RuleBotOpponent } from "../src/opponent";
 import { type Clock, DEFAULT_PACING, NO_PACING, Pacer, type Pacing } from "../src/pacing";
-import { runTable, type TableEngine, type TableReply } from "../src/table-loop";
+import { type AiDone, runTable, type TableEngine, type TableReply } from "../src/table-loop";
 
 beforeAll(async () => {
   await init({ module_or_path: readFileSync(new URL("../pkg/mj_wasm_bg.wasm", import.meta.url)) });
@@ -37,6 +36,13 @@ class VirtualClock implements Clock {
     }
     return end;
   }
+  /** 残っている待ちを全部起こす（対局が止まった後に、だれかがまだ数えていないか） */
+  async drain(): Promise<void> {
+    for (let i = 0; i < 200 && this.q.length > 0; i++) {
+      for (const x of this.q.splice(0)) ((this.t = Math.max(this.t, x.at)), x.f());
+      await new Promise((r) => setImmediate(r));
+    }
+  }
 }
 
 function rng(seed: number): () => number {
@@ -63,6 +69,10 @@ interface Opts {
   think?: (seat: number, u: GameUpdate) => number;
   /** 時間切れになった席を、その判断から代わりの打ち手にするか */
   instead?: (seat: number) => boolean;
+  /** AI が考える時間（ms）：待ちは仮の時計で進む */
+  aiThinks?: (call: boolean) => number;
+  /** AI の判断の所で、人も選んでいる最中なら失敗する */
+  aiFails?: boolean;
   reply?: (seat: number, u: GameUpdate, s: TableSession, tries: number) => TableReply;
 }
 interface Play {
@@ -73,6 +83,8 @@ interface Play {
   asked: { t: number; lines: number; humans: number[]; bots: number }[];
   records: Record<string, unknown>[];
   pacer: Pacer;
+  /** AI の判断が済んだ知らせと、その時刻 */
+  ai: (AiDone & { t: number })[];
   kyokuWaits: number;
 }
 
@@ -92,6 +104,7 @@ async function play(o: Opts): Promise<Play> {
   const got = new Map<number, Got[]>(seats.map((x) => [x, []]));
   const asked: Play["asked"] = [];
   const records: Record<string, unknown>[] = [];
+  const ai: Play["ai"] = [];
   const cancelled = new Set<string>();
   const tries = new Map<number, number>();
   let kyokuWaits = 0;
@@ -107,8 +120,15 @@ async function play(o: Opts): Promise<Play> {
       return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(target) : v;
     },
   });
+  let alive = true;
   await clock.run(
-    runTable(engine as unknown as TableEngine, seats, () => new RuleBotOpponent((x) => s.rulebot(x)), pacer, {
+    runTable(engine as unknown as TableEngine, seats, () => ({ name: "t", choose: async (i) => {
+      const ms = o.aiThinks?.(i.choices.includes("pass")) ?? 0;
+      if (ms > 0) await clock.sleep(ms);
+      if (o.aiFails && i.choices.includes("pass") && (JSON.parse(s.humans()) as unknown[]).length > 0) throw new Error("the AI failed");
+      return s.rulebot(i.seat);
+    } }), pacer, {
+      aiDone: (x) => ai.push({ ...x, t: clock.t }),
       post: (seat, m) => got.get(seat)!.push({ t: clock.t, m }),
       human: async (seat) => {
         const n = (tries.get(seat) ?? 0) + 1;
@@ -127,13 +147,18 @@ async function play(o: Opts): Promise<Play> {
       nextKyoku: async () => {
         kyokuWaits++;
       },
-      alive: () => true,
+      alive: () => alive,
       record: (l) => records.push(l as unknown as Record<string, unknown>),
     }, clock),
-  );
+  ).catch(async (e) => {
+    alive = false;
+    s.free();
+    await clock.drain();
+    throw e;
+  });
   const log = s.finished_log();
   s.free();
-  return { got, updates: (seat) => got.get(seat)!.flatMap((g) => (g.m.type === "update" ? [{ ...(g.m as GameUpdate & { type: "update" }), t: g.t }] : [])), log, asked, records, pacer, kyokuWaits };
+  return { got, updates: (seat) => got.get(seat)!.flatMap((g) => (g.m.type === "update" ? [{ ...(g.m as GameUpdate & { type: "update" }), t: g.t }] : [])), log, asked, records, pacer, ai, kyokuWaits };
 }
 
 const lastEvent = (u: GameUpdate) => u.events.at(-1) as { type: string; actor?: number };
@@ -322,5 +347,47 @@ describe("answers", () => {
       if (used > before) expect(r.records.some((x) => x.by === "nuki")).toBe(true);
     }
     expect(used).toBeGreaterThanOrEqual(4);
+  }, 60_000);
+});
+
+describe("the AI's thinking and the waits (GAME_UI 10.2.19)", () => {
+  // 待ちを同じ長さに決めて、AI の考える時間だけを変える
+  const FIXED: Pacing = { afterDiscard: [400, 400], turn: [300, 300], replacement: [400, 400] };
+  const times = (r: Play) => r.updates(0).map((u) => u.t);
+  it("within the waits nothing anybody gets changes, not even the time; beyond them it is counted by scene", async () => {
+    for (const seed of [3, 5, 12]) {
+      const none = await play({ seed, seats: [0], pacing: FIXED });
+      const fits = await play({ seed, seats: [0], pacing: FIXED, aiThinks: (call) => (call ? 190 : 290) });
+      expect(fits.got).toEqual(none.got);
+      for (const x of fits.ai) expect(x.over_ms, x.scene).toBe(0);
+      expect(new Set(fits.ai.map((x) => x.scene))).toEqual(new Set(["turn", "call"]));
+
+      // AI の番だけ 50 ms 超える
+      const late = await play({ seed, seats: [0], pacing: FIXED, aiThinks: (call) => (call ? 0 : 450) });
+      expect(late.ai.map((x) => [x.seats, x.scene])).toEqual(none.ai.map((x) => [x.seats, x.scene]));
+      expect(late.ai.filter((x) => x.scene === "call").every((x) => x.over_ms === 0)).toBe(true);
+      const over = late.ai.filter((x) => x.over_ms > 0);
+      expect(over.length).toBeGreaterThan(3);
+      expect(over.every((x) => x.scene === "turn" && x.ms === 450)).toBe(true);
+      // 中身は 1 つも変わらない（変わるのは時刻だけ）
+      expect(late.updates(0).map(({ t: _, ...u }) => u)).toEqual(none.updates(0).map(({ t: _, ...u }) => u));
+      expect(times(late).at(-1)!).toBeGreaterThan(times(none).at(-1)!);
+      expect(JSON.stringify([...late.got.values()])).not.toMatch(/over_ms|"scene"|infer/);
+    }
+  }, 60_000);
+
+  it("the AI fails while a person is still choosing: the loop ends with that error, and the person's clock does not touch the closed game", async () => {
+    const lost: unknown[] = [];
+    const seen = (e: unknown) => void lost.push(e);
+    process.on("unhandledRejection", seen);
+    let failed = 0;
+    for (let seed = 0; seed < 400 && failed < 3; seed++) {
+      const r = await play({ seed, pacing: NO_PACING, time: { enabled: true, per_action: 3, reserve: 5 }, think: () => 1000, aiFails: true, seats: [0, 1] }).catch((e: Error) => e);
+      if (r instanceof Error) (expect(r.message).toBe("the AI failed"), failed++);
+    }
+    await new Promise((r) => setTimeout(r, 50));
+    process.off("unhandledRejection", seen);
+    expect(failed).toBe(3);
+    expect(lost).toEqual([]);
   }, 60_000);
 });

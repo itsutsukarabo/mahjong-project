@@ -67,6 +67,8 @@ export function onlineNote(message: string): string {
     started: "その部屋の対局はもう始まっています",
     bad_name: "その名前は使えません",
     "wrong password": "合言葉が違います",
+    "no such model on the server": "その AI は、もうサーバーにありません。窓を開き直して選んでください",
+    "the models stopped working on the server": "サーバーの AI が動かなくなっています。RuleBot を選んでください",
     "seats are still open": "まだ全員がそろっていません",
   };
   return known[message] ?? `サーバーに断られました：${message}`;

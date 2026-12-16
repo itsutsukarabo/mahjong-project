@@ -11,7 +11,7 @@
 import { AudioSettings, type ChannelSettings, Sound } from "@mj/audio";
 import buildInfo from "@mj/engine/build-info";
 import { GameClient, newGameConfig, randomHex } from "@mj/engine/game";
-import { OnlineClient, type PublicSeat, type RoomForm, type Ticket } from "@mj/engine/online";
+import { OnlineClient, type PublicSeat, type RoomForm, type ServerModel, type Ticket } from "@mj/engine/online";
 import { DEFAULT_PACING, type Pacing } from "@mj/engine/pacing";
 import type { CrashRecord, CrashReply, ErrorCause, GameConfig, GameLength, GameMessage, GameRules, GameUpdate, ModelCheck, OpponentSpec, TimeSetting } from "@mj/engine/game-protocol";
 import type { GameEnd, ReplayMeta, TableView } from "@mj/log-types";
@@ -1027,7 +1027,41 @@ function showOnline(note = ""): void {
   for (const id of ["onJoin", "onCreate"]) $<HTMLButtonElement>(id).disabled = false;
   $("lobby").hidden = true;
   $("online").hidden = false;
+  if (!room) void askModels();
   $($<HTMLInputElement>("onName").value ? (room ? "onJoin" : "onCreate") : "onName").focus();
+}
+
+/** サーバーで選べる学習したモデル（窓を開くたびに聞く。つながらなければ RuleBot だけ：部屋を作る時に、つながらないと分かる） */
+let serverModels: ServerModel[] = [];
+async function askModels(): Promise<void> {
+  const c = new OnlineClient(SERVER!, __SCREEN_COMMIT__ ?? "dev");
+  serverModels = await c.ready.then(() => c.models, () => []);
+  c.close();
+  showAi();
+}
+
+/** 窓で選んでいる対局の形（フィーバー三麻は 1 局戦だけ） */
+function chosenForm(): { rules: GameRules; length: GameLength } {
+  const rules: GameRules = $<HTMLSelectElement>("onRules").value === "fever-sanma" ? "fever-sanma" : "tenhou-sanma";
+  return { rules, length: rules === "tenhou-sanma" && $<HTMLSelectElement>("onLength").value === "hanchan" ? "hanchan" : "single" };
+}
+
+/** AI の席の打ち手の欄：選んだ形で使えないモデルは選べない（選んであれば RuleBot に戻す） */
+function showAi(): void {
+  const e = $<HTMLSelectElement>("onAi");
+  const was = e.value;
+  const form = chosenForm();
+  e.replaceChildren(
+    new Option("RuleBot", ""),
+    ...serverModels.map((m) => {
+      const o = new Option(screenName(m.id), m.id);
+      o.disabled = !m.forms.some((f) => f.rules === form.rules && f.length === form.length);
+      if (o.disabled) o.textContent += `　${formText(form)}では使えません`;
+      return o;
+    }),
+  );
+  e.value = [...e.options].some((o) => o.value === was && !o.disabled) ? was : "";
+  $("onAiRow").hidden = $<HTMLSelectElement>("onPeople").value !== "2";
 }
 
 /** オンラインの対局に使う持ち時間 */
@@ -1230,7 +1264,7 @@ function showSeats(seats: PublicSeat[]): void {
   $("lobbySeats").replaceChildren(
     ...seats.map((s) => {
       const li = document.createElement("li");
-      const who = s.kind === "ai" ? "RuleBot" : (s.name ?? "（空き）");
+      const who = s.kind === "ai" ? screenName(s.name ?? "RuleBot") : (s.name ?? "（空き）");
       li.append(
         Object.assign(document.createElement("span"), { textContent: s.seat === online?.seat ? `${who}（あなた）` : who }),
         Object.assign(document.createElement("span"), { className: "state", textContent: s.kind === "ai" ? "AI" : s.name === null ? "待っています" : s.connected ? "います" : "切断中" }),
@@ -1707,16 +1741,19 @@ function setup(): void {
     const e = $<HTMLSelectElement>("onLength");
     e.disabled = onRules.value === "fever-sanma";
     e.title = e.disabled ? "フィーバー三麻は 1 局戦だけです" : "";
+    showAi();
   };
+  $("onLength").onchange = showAi;
+  $("onPeople").onchange = showAi;
   onRules.onchange = onRulesChanged;
   onRulesChanged();
   $("onCreate").onclick = () => {
     const time = chosenTime();
     if (time === "invalid") return void ($("onNote").textContent = "持ち時間の値が正しくありません。設定で直してください");
     const ai = $<HTMLSelectElement>("onPeople").value === "2";
-    const rules: GameRules = onRules.value === "fever-sanma" ? "fever-sanma" : "tenhou-sanma";
-    const length: GameLength = rules === "tenhou-sanma" && $<HTMLSelectElement>("onLength").value === "hanchan" ? "hanchan" : "single";
-    void goOnline((c, name) => c.create({ rules, length, name, seats: [{ kind: "human" }, { kind: "human" }, { kind: ai ? "ai" : "human" }], password: $<HTMLInputElement>("onPass").value || undefined, time }));
+    const form = chosenForm();
+    const model = $<HTMLSelectElement>("onAi").value || null;
+    void goOnline((c, name) => c.create({ ...form, name, seats: [{ kind: "human" }, { kind: "human" }, ai ? { kind: "ai", model } : { kind: "human" }], password: $<HTMLInputElement>("onPass").value || undefined, time }));
   };
   for (const [id, go] of [["onRoom", "onJoin"], ["onPass", "onCreate"]] as const) $(id).onkeydown = (e) => e.key === "Enter" && !e.isComposing && $(go).click();
   $("lobbyStart").onclick = () => online?.start();

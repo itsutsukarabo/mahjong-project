@@ -140,7 +140,7 @@ describe("actions the server refuses", () => {
   it("an AI seat with a learned model is refused, not quietly replaced by RuleBot", () => {
     const p = new Player(table([H, H, AI]).hub);
     p.say({ type: "create", rules: "tenhou-sanma", length: "single", seats: [H, H, { kind: "ai", model: "s3c@u150" }], name: "主", time: TIME });
-    expect(p.of("rejected").at(-1)!.message).toMatch(/models are not ready/);
+    expect(p.of("rejected").at(-1)!.message).toMatch(/no such model/);
     expect(p.of("created")).toEqual([]);
   });
 

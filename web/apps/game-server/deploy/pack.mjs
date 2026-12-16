@@ -5,6 +5,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { staleWasmMessage } from "./stale.mjs";
@@ -40,10 +41,12 @@ export function build(work) {
   // 入口の中の名前 crashNow は JS を縮めても残る（desktop の pack.mjs と同じ見分け方）
   if (readdirSync(join(built, "assets")).some((f) => f.endsWith(".js") && readFileSync(join(built, "assets", f), "utf8").includes("crashNow"))) throw new Error("画面にテスト用の入口が入っている");
   cpSync(built, join(root, "pages"), { recursive: true, filter: (p) => !/^[\\/]((models|fixtures)|(fixed|melds|tiles|fever)\.html|source-print\.json)$/.test(p.slice(built.length)) });
-  // 学習したモデルはまだ載せない（GAME_UI §10.2.14 の順番の 6）。1 人の対局の相手は RuleBot だけになる
+  // 学習したモデルは入れない。1 人の対局（ブラウザの中で動く）の相手は RuleBot だけになる
   mkdirSync(join(root, "pages", "models"));
   writeFileSync(join(root, "pages", "models", "index.json"), JSON.stringify({ models: [] }));
   cpSync(join(engine, "mj_wasm_bg.wasm"), join(root, "mj_wasm_bg.wasm"));
+  // 推論の部品（モデルは入れない：サーバーの MJ_GS_MODELS のフォルダに別に置く。GAME_UI §10.2.19）
+  cpSync(createRequire(join(server, "package.json")).resolve("onnxruntime-web/ort-wasm-simd-threaded.wasm"), join(root, "ort-wasm-simd-threaded.wasm"));
   cpSync(realpathSync(join(server, "node_modules", "ws")), join(root, "node_modules", "ws"), { recursive: true });
   writeFileSync(join(root, "package.json"), JSON.stringify({ name: "mj-game", private: true, type: "module" }));
   writeFileSync(join(root, "release.json"), JSON.stringify({ id, commit, made_at: now }));

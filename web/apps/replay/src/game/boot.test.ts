@@ -16,6 +16,7 @@ describe("boot", () => {
   it("says what happened for each cause, with the model's id", () => {
     expect(crashText("wasm").what).toContain("WASM");
     expect(crashText("model", "s3@u560").what).toContain("s3@u560");
+    expect(crashText("model").what).toContain("サーバーの AI");
     expect(crashText("worker").head).toBe("対局を続けられません");
     expect(crashText("game").what).toContain("続けられません");
   });

@@ -4,13 +4,14 @@ import type { GameLength, GameMessage, GameRules, TimeSetting } from "./game-pro
 import type { ReplyMeta } from "./game";
 
 /** やり取りの版（GAME_PROTOCOL の版）。サーバーと違えば始めない */
-export const ONLINE_PROTOCOL = 16;
+export const ONLINE_PROTOCOL = 17;
 
 export type OnlineSeat = { kind: "human" } | { kind: "ai"; model?: string | null };
 /** 席の一覧（ほかの人に見せてよいものだけ） */
 export interface PublicSeat {
   seat: number;
   kind: "human" | "ai";
+  /** 人の名前（空きなら null）。AI の席は学習したモデルの id（RuleBot なら null） */
   name: string | null;
   connected: boolean;
   /** 代わりの打ち手（RuleBot）が打っているか（GAME_PROTOCOL §5.6。理由は入らない） */
@@ -25,9 +26,16 @@ export interface RoomForm {
   time: TimeSetting;
 }
 
+/** サーバーで選べる学習したモデルと、使える対局の形（GAME_UI §10.2.19。置き場所は入れない） */
+export interface ServerModel {
+  /** `s3@u560` の形（牌譜に残る名前と同じ） */
+  id: string;
+  forms: { rules: GameRules; length: GameLength }[];
+}
+
 /** サーバー → 画面 */
 export type OnlineMessage =
-  | { type: "hello"; protocol: number; screen: string }
+  | { type: "hello"; protocol: number; screen: string; models: ServerModel[] }
   | ({ type: "created"; room: string; seat: number; seat_key: string } & RoomForm)
   | ({ type: "joined"; room: string; seat: number; seat_key: string } & RoomForm)
   /** 席の鍵で戻った。続けて、それまでの行の update（from は 0）が来る。over なら対局は終わっていて、牌譜（log）だけ取れる */
@@ -63,12 +71,16 @@ export class OnlineClient {
   /** 返事を待っている確かめ（つながるまでは、つながるのを待つ） */
   private waiting: ReturnType<typeof setTimeout> | null;
   private readonly hello: object;
+  /** サーバーで選べるモデル（ready の後） */
+  models: ServerModel[] = [];
 
   constructor(url: string, screen: string) {
     this.ws = new WebSocket(url);
     this.ready = new Promise((resolve, reject) => {
       this.onMessage((m) => {
-        if (m.type === "hello") resolve();
+        if (m.type !== "hello") return;
+        this.models = m.models;
+        resolve();
       });
       this.onClose(() => reject(new Error("the connection closed")));
     });

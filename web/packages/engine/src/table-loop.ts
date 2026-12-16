@@ -7,7 +7,7 @@
 // - 残る差（オーナーの決定 2026-12-15）：人が待ちより長く考えると次が遅れ、「だれかが考えている」ことは分かる。だれか・何を選べるかは分からない
 import { asHuman, chooseAll, MOVE_MS, SHOWN_SLACK_MS } from "./game-loop";
 import type { GameMessage, GameUpdate, HumanReply, TimingLine } from "./game-protocol";
-import type { Opponent } from "./opponent";
+import type { Opponent } from "./policy";
 import { type Clock, type Pacer, realClock, type WaitKind } from "./pacing";
 
 /** 使うエンジンの口（mj-wasm の TableSession） */
@@ -51,6 +51,21 @@ export interface TableIo {
   alive(): boolean;
   /** 考えた時間の記録（サーバーの中だけ。対局の途中でだれにも送らない） */
   record?(line: TimingLine | StandinLine): void;
+  /** AI の席の判断が全部済んだ（サーバーの中の記録だけ。だれにも送らない） */
+  aiDone?(x: AiDone): void;
+}
+
+/**
+ * AI の席の判断 1 回が、待ちに収まったか。待ちを超えると次の送りが遅れ、人は「AI に判断があった」と推し量れる（GAME_UI §10.2.19）。
+ * scene：turn ＝ AI の番、call ＝ ほかの人の牌への判断（見送りがある）
+ */
+export interface AiDone {
+  seats: number[];
+  scene: "turn" | "call";
+  /** 判断にかかった時間（席が 2 つならその合計） */
+  ms: number;
+  /** 待ちを超えた長さ（収まれば 0） */
+  over_ms: number;
 }
 
 /** 代わりの打ち手が打った判断 */
@@ -144,8 +159,14 @@ export async function runTable(s: TableEngine, seats: number[], opponent: (seat:
       io.record?.({ type: "decision", decision: at, ...where, seat, by: "nuki", action });
       return [seat, action];
     });
+    // 途中で止まったとき（AI が打てないなど）、待っている人の答えを見る者がいなくなる。失敗を宙に浮かせない
+    for (const a of answers) a.catch(() => {});
+    const ai = JSON.parse(s.opponents()) as [number, string[]][];
+    const t0 = clock.now();
     const bots = chooseAll(s, opponent, clock, (seat, action, ms) => io.record?.({ type: "decision", decision: at, ...where, seat, by: "ai", action, infer_ms: round1(ms) }));
-    const acts = [...(await bots), ...(await Promise.all(answers))];
+    const chosen = await bots;
+    if (ai.length) io.aiDone?.({ seats: ai.map(([x]) => x), scene: ai.some(([, c]) => c.includes("pass")) ? "call" : "turn", ms: clock.now() - t0, over_ms: Math.max(0, -(pacer.left() ?? 0)) });
+    const acts = [...chosen, ...(await Promise.all(answers))];
     if (!io.alive()) return;
     s.act(JSON.stringify(acts));
     byHuman = pending.length > 0;
