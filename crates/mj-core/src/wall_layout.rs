@@ -5,8 +5,10 @@
 //! 段 F1-1b（2026-12-12）で牌山の型（[`crate::wall::Wall`] の `rinshan`）・山の生成（[`crate::wall::generate_wall`]）・
 //! 局の進行（[`crate::kyoku::Kyoku`]）につないだ。局の進行は位置をこの型で数えず、`pile` の末尾から列を外す形で同じ位置になる（テスト `kyoku_follows_plan_table`）。
 
+use crate::rules::{Rules, WallLayout};
 use crate::tile::Tile;
-use crate::wall::HAND_SIZE;
+use crate::wall::{HAND_SIZE, tile_multiset};
+use std::ops::Range;
 
 /// `fixed_rinshan` の山の位置。`pile` は通常のツモ山（引く順）、`pile[0]` が最初のツモ
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,6 +57,97 @@ impl FixedRinshan {
     }
 }
 
+/// 山の進みを、公開のイベント（ツモと槓）だけから数える。牌の中身は持たず、`pile` と嶺上牌の列の位置だけを数える。
+/// 卓の状態（`mj-log` の `view.rs`）のように、[`crate::kyoku::Kyoku`] を持たない所が使う（FEVER_RULES_PLAN §20.1 の 1・5）。
+///
+/// | | 嶺上牌を引く | 槓 |
+/// |---|---|---|
+/// | `dead_wall_constant` | `pile` の末尾から 1 枚（海底が 1 枚手前に動く） | 動かない |
+/// | `fixed_rinshan` | 別の列から 1 枚（海底は動かない） | `pile` の末尾の 2 枚（カンドラ・カン裏の列）が外れる |
+///
+/// 全部の判断でエンジンと同じ値になることは `tests/f15_wall_tracker.rs`
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WallTracker {
+    fixed: bool,
+    /// まだ引いていない `pile` の先頭と末尾（末尾は含まない）
+    front: usize,
+    back: usize,
+    /// `pile` の末尾に残す枚数（[`crate::rules::WallRules::reserve`]）
+    reserve: usize,
+    /// 引いた嶺上牌と、引ける上限
+    rinshan_draws: usize,
+    rinshan_limit: usize,
+}
+
+impl WallTracker {
+    /// 配牌の直後
+    pub fn new(rules: &Rules) -> Self {
+        let w = &rules.wall;
+        let fixed = w.layout == WallLayout::FixedRinshan;
+        // `pile` の外：配牌と表示牌（ドラ・裏の枠）。`fixed_rinshan` は表示牌 1 枚ずつと嶺上牌の列（[`cut_fixed_rinshan`]）
+        let outside = if fixed {
+            2 + usize::from(w.rinshan_tiles)
+        } else {
+            2 * usize::from(w.dora_indicator_slots)
+        };
+        let haipai = HAND_SIZE * usize::from(rules.table.num_players);
+        let max = usize::from(w.rinshan_max);
+        Self {
+            fixed,
+            front: 0,
+            back: tile_multiset(&rules.tiles).len() - haipai - outside,
+            reserve: w.reserve(),
+            rinshan_draws: 0,
+            rinshan_limit: if fixed {
+                max.min(usize::from(w.rinshan_tiles))
+            } else {
+                max
+            },
+        }
+    }
+
+    /// ツモ（`rinshan` は牌譜の `tsumo.rinshan`）
+    pub fn draw(&mut self, rinshan: bool) {
+        if !rinshan {
+            self.front += 1;
+            return;
+        }
+        self.rinshan_draws += 1;
+        if !self.fixed {
+            self.back = self.back.saturating_sub(1);
+        }
+    }
+
+    /// 槓（暗槓・加槓・大明槓）。カンドラの列がもう引かれていたら（通常のツモの残りが 2 枚未満）外れない
+    pub fn kan(&mut self) {
+        if self.fixed && self.live_remaining() >= 2 {
+            self.back -= 2;
+        }
+    }
+
+    /// 通常のツモで引ける残り枚数（[`crate::kyoku::Kyoku::live_remaining`] と同じ）
+    pub fn live_remaining(&self) -> usize {
+        self.back
+            .saturating_sub(self.front)
+            .saturating_sub(self.reserve)
+    }
+
+    /// `pile` のうち、まだ引いても外してもいない位置。`dead_wall_constant` では末尾の `reserve` 枚（王牌の側）も入る
+    pub fn pile_left(&self) -> Range<usize> {
+        self.front.min(self.back)..self.back
+    }
+
+    /// 嶺上牌の別の列（`KyokuStart::rinshan`）のうち引いた枚数（`dead_wall_constant` は列がないので 0）
+    pub fn rinshan_used(&self) -> usize {
+        if self.fixed { self.rinshan_draws } else { 0 }
+    }
+
+    /// 嶺上牌をあと何枚引けるか（`wall.rinshan_max` と、`fixed_rinshan` は列の枚数まで）
+    pub fn rinshan_left(&self) -> usize {
+        self.rinshan_limit.saturating_sub(self.rinshan_draws)
+    }
+}
+
 /// `fixed_rinshan` の山の切り方の結果（[`crate::wall::generate_wall`] が `Wall` に入れる）
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FixedRinshanCut {
@@ -97,8 +190,8 @@ pub fn cut_fixed_rinshan(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rules::{Manzu, RedFives, TileRules, WallLayout};
-    use crate::wall::{WallSpec, generate_wall, shuffled_tiles, tile_multiset};
+    use crate::rules::{Manzu, RedFives, TileRules};
+    use crate::wall::{WallSpec, generate_wall, shuffled_tiles};
 
     const FEVER: FixedRinshan = FixedRinshan {
         pile_len: 59,

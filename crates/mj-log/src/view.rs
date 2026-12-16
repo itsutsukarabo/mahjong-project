@@ -7,8 +7,9 @@
 //! - 局の区切りは `kyoku_idx` で行い、`event_idx` の連番を確かめる（行の並びに頼らない。CLAUDE.md）
 
 use crate::schema::{self, Body, LogEvent, Meld};
-use mj_core::rules::{Rules, WallLayout};
+use mj_core::rules::Rules;
 use mj_core::tile::Tile;
+use mj_core::wall_layout::WallTracker;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -266,15 +267,8 @@ impl Replay {
         let Body::KyokuStart(ks) = &events[0].body else {
             unreachable!("checked")
         };
-        let total = mj_core::wall::tile_multiset(&self.rules.tiles).len();
-        // 通常のツモの残りの始まり。今の形は王牌を除いた枚数（嶺上を引くと海底が 1 枚手前に動くので、どのツモでも 1 減る）。
-        // `fixed_rinshan` は嶺上牌が別の列で、嶺上を引いても減らず、槓ごとにカンドラの列の 2 枚が減る（LOG_FORMAT §4.2.1）
-        let fixed = self.rules.wall.layout == WallLayout::FixedRinshan;
-        let mut live = if fixed {
-            total - 13 * n - 2 - usize::from(self.rules.wall.rinshan_tiles)
-        } else {
-            total - 13 * n - usize::from(self.rules.wall.dead_wall)
-        } as u32;
+        // 通常のツモの残り。嶺上牌と槓で海底がどう動くかは山の形で違う（LOG_FORMAT §4.2.1）。数え方は mj-core の 1 か所だけ
+        let mut wall = WallTracker::new(&self.rules);
         let wind_of = |s: usize| WINDS[(s + n - usize::from(ks.oya)) % n].to_string();
         let mut seats: Vec<SeatView> = (0..n)
             .map(|s| {
@@ -330,12 +324,8 @@ impl Replay {
             ) {
                 result = None;
             }
-            // 槓のカンドラの列の 2 枚は、残りが 2 枚未満なら外れない（`Kyoku::take_kan_dora_column` と同じ）
-            if fixed
-                && live >= 2
-                && matches!(e.body, Body::Ankan(_) | Body::Kakan(_) | Body::Daiminkan(_))
-            {
-                live -= 2;
+            if matches!(e.body, Body::Ankan(_) | Body::Kakan(_) | Body::Daiminkan(_)) {
+                wall.kan();
             }
             match &e.body {
                 Body::KyokuStart(_) => {}
@@ -344,9 +334,7 @@ impl Replay {
                     merge_drawn(s);
                     s.drawn = Some(t.pai.clone());
                     let rinshan = t.rinshan == Some(true);
-                    if !(fixed && rinshan) {
-                        live = live.saturating_sub(1);
-                    }
+                    wall.draw(rinshan);
                     if !rinshan {
                         normal_draws += 1;
                     }
@@ -542,7 +530,7 @@ impl Replay {
                 kyotaku,
                 oya: ks.oya,
                 dora_indicators: dora.clone(),
-                live_remaining: live,
+                live_remaining: wall.live_remaining() as u32,
                 junme: normal_draws.saturating_sub(1) / n as u32 + 1,
                 seats: seats.clone(),
                 result: result.clone(),
