@@ -10,8 +10,10 @@ import { type DrawInfo, aliceStepText, aliceTitle, bandText, inOrder, noticeLine
 import { feverMarkId } from "./rows";
 
 export const FEVER_CSS = `
-.fv-layer { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; pointer-events: none; z-index: 40; font-family: inherit; }
-.fv-layer > * { position: absolute; box-sizing: border-box; }
+.fv-layer { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; pointer-events: none; font-family: inherit; }
+/* 重なりの順（GAME_UI §10.1.10）：帯・札の印・知らせは 20（牌より上、掛け声 30 と窓より下）。層そのものには z-index を付けない
+   （付けると中の全部がその 1 つの高さになり、結果の窓〔render-2d の .result、40〕の上に帯が出る） */
+.fv-layer > * { position: absolute; box-sizing: border-box; z-index: 20; }
 .fv-band { transform: translate(-50%, -50%); white-space: nowrap; padding: 1px 14px; font-size: 20px; font-weight: 700; color: #fff4d6;
   background: #3a2408; border: 3px solid #f0b43c; border-radius: 6px; }
 .fv-band[data-double="1"] { border-style: double; border-width: 6px; padding: 0 11px; }
@@ -25,7 +27,8 @@ export const FEVER_CSS = `
 .fv-note[data-kind="reach"] .fv-note-what { white-space: normal; word-break: keep-all; font-weight: 700; }
 .fv-note[data-new="1"] { border-color: #f0b43c; }
 .fv-alice, .fv-summary { transform: translate(-50%, -50%); background: #0d1620; border: 2px solid #8aa2b8; border-radius: 8px; color: #f3f6f9; padding: 14px 20px; }
-.fv-alice { z-index: 2; }
+.fv-summary { z-index: 40; }
+.fv-alice { z-index: 41; }
 .fv-alice h3, .fv-summary h3 { margin: 0 0 10px; font-size: 24px; }
 .fv-alice-row { display: flex; gap: 10px; }
 .fv-step { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 76px; font-size: 20px; white-space: nowrap; }

@@ -2,6 +2,7 @@
 // 帯・札の印・小さな知らせ・アリスの並び・まとめの結果の窓が出ること、欄のない卓では何も出ないこと、置き場所がほかの部品に重ならないこと、
 // 字の下限（§9.22）。対局（GameSession）でフィーバーを打つのは A2 から
 import { type Page, expect, test } from "@playwright/test";
+import { expectUnder } from "./fever-stack";
 import { onFailure } from "./game-actions";
 
 test.use(onFailure);
@@ -106,6 +107,8 @@ test("alice flips are shown one by one, with hits and the fall marked; step 0 sh
   await open(page, "scene=alice");
   expect(await page.evaluate(() => window.__fever.aliceDone)).toBe(true);
   expect(await shown()).toBe("111");
+  // 帯・印・知らせは、アリスの並びの下に隠れる（GAME_UI §10.1.10）
+  await expectUnder(page, "#fever-alice", { parts: 4, overlaps: 0 });
 });
 
 test("the summary window lists the wins with the han_linear text, the rake and score changes", async ({ page }) => {

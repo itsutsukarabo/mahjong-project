@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Page, expect, test } from "@playwright/test";
+import { expectUnder } from "./fever-stack";
 import { checkMarks, watchFever } from "./fever-watch";
 import { kindOf, onFailure, perform } from "./game-actions";
 
@@ -111,6 +112,23 @@ for (const name of ["own_fever", "other_fever", "plain_win"]) {
     expect(out).toEqual([]);
     await expect(page.locator("#autoNuki")).toHaveText("自動抜き");
     await expect(page.locator("#table .result:not([data-part])")).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+}
+
+for (const name of ["own_fever", "other_fever"]) {
+  test(`the band and the seat marks stay under the summary window and the end window: ${name}`, async ({ page }, info) => {
+    test.setTimeout(120_000);
+    const errors = watch(page);
+    await play(page, scenario(name));
+    // 帯 1 つと 3 席の印は、窓が出ても消さずに残り、窓の下に隠れる
+    await expect(page.locator("#fever-summary")).toBeVisible();
+    await expectUnder(page, "#fever-summary", { parts: 4, overlaps: 1 });
+    await page.screenshot({ path: info.outputPath("summary.png") });
+    await page.locator("#fever-summary-close").click();
+    await expect(page.locator("#table [data-part=game-end]")).toBeVisible();
+    await expectUnder(page, "#table [data-part=game-end]", { parts: 4, overlaps: 1 });
+    await page.screenshot({ path: info.outputPath("end.png") });
     expect(errors).toEqual([]);
   });
 }
