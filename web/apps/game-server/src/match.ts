@@ -313,7 +313,10 @@ export class Match {
     const to = this.cursor.get(seat) ?? 0;
     if (to === 0) return;
     const u = JSON.parse(this.session.update(seat, 0, to)) as GameUpdate;
-    if (!this.waiting.has(seat)) [u.choices, u.decision, u.nuki_all, u.nuki_stopped] = [null, null, 0, false];
+    if (!this.waiting.has(seat)) {
+      [u.choices, u.decision, u.nuki_all, u.nuki_stopped] = [null, null, 0, false];
+      delete u.fever_reaches;
+    }
     checkUpdate(seat, u, u.choices, 0);
     this.post(seat, { type: "update", ...u });
     const reserve = this.reserve.get(seat);

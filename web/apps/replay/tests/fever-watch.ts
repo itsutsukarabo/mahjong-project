@@ -7,6 +7,9 @@ export interface Drawn {
   seats: (string | null)[];
   band: string | null;
   marks: (string | null)[];
+  /** 「フィーバーリーチ」の宣言：卓の状態（fever_reach。なければ null）と、見えている知らせの字 */
+  declared: (boolean | null)[];
+  notes: string[];
 }
 /** 描くたびに、卓の状態の欄と、画面に見えている帯・席の印を控える（見えていない〔大きさがない〕ものは null） */
 export async function watchFever(page: Page): Promise<() => Promise<Drawn[]>> {
@@ -29,6 +32,8 @@ export async function watchFever(page: Page): Promise<() => Promise<Drawn[]>> {
             type: v.event_type,
             seats: v.seats.map((x) => (x.fever ? (x.fever.double ? "double" : "fever") : x.tsumogiri_only ? "tsumogiri" : null)),
             band: text("#table .fv-band"),
+            declared: v.seats.map((x) => x.fever_reach?.double ?? null),
+            notes: [...document.querySelectorAll("#table .fv-note[data-kind=reach]")].map((e) => e.textContent!),
             marks: v.seats.map((x) => text(`#table .fv-mark[data-seat="${x.seat}"]`)),
           });
       },

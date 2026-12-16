@@ -2,7 +2,7 @@
 import { type Page, expect } from "@playwright/test";
 
 const KIND: Record<string, string> = { ankan: "kan", kakan: "kan", daiminkan: "kan", kita: "nuki" };
-export const kindOf = (a: string) => KIND[a.split(":")[0]!] ?? a.split(":")[0]!;
+export const kindOf = (a: string, marks?: Readonly<Record<string, { double: boolean }>> | null) => marks?.[a] ? (marks[a].double ? "doubleReach" : "feverReach") : KIND[a.split(":")[0]!] ?? a.split(":")[0]!;
 
 /** 選ぶモードで押す牌（順に。牌の表記とツモ牌か）。drawn が null ならどちらでもよい */
 export function tilesFor(action: string): { tile: string; drawn: boolean | null }[] {
@@ -32,7 +32,8 @@ export async function perform(page: Page, action: string): Promise<void> {
     await page.locator("#controls button[data-over]").click();
   } else if (action.startsWith("dahai:")) await page.locator(`#table .slot[data-action="${action}"][data-enabled="1"]`).first().click();
   else {
-    const kind = kindOf(action);
+    // 立直は、エンジンの印で「フィーバーリーチ」のボタンに分かれる
+    const kind = kindOf(action, await page.evaluate(() => window.__game.feverReaches()));
     const b = page.locator(`#controls button[data-kind="${kind}"]`);
     const direct = (await b.getAttribute("data-action")) !== null;
     await b.click();

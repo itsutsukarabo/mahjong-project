@@ -13,7 +13,7 @@ import buildInfo from "@mj/engine/build-info";
 import { GameClient, newGameConfig, randomHex } from "@mj/engine/game";
 import { OnlineClient, type PublicSeat, type RoomForm, type ServerModel, type Ticket } from "@mj/engine/online";
 import { DEFAULT_PACING, type Pacing } from "@mj/engine/pacing";
-import type { CrashRecord, CrashReply, ErrorCause, GameConfig, GameLength, GameMessage, GameRules, GameUpdate, ModelCheck, OpponentSpec, TimeSetting } from "@mj/engine/game-protocol";
+import type { CrashRecord, CrashReply, ErrorCause, FeverReaches, GameConfig, GameLength, GameMessage, GameRules, GameUpdate, ModelCheck, OpponentSpec, TimeSetting } from "@mj/engine/game-protocol";
 import type { GameEnd, ReplayMeta, TableView } from "@mj/log-types";
 import { Flashes, type FlashUse, WIND_JA, captureRects, applyStates, css, ensureTileSprite, fixedAnchors, playCues, prepareTiles, renderFixed, seatPosOf, tableKindNow, type FixedScreen, type TileStates, useTableRules } from "@mj/render-2d";
 import { type DrawnUse, type LogRules, cuesBetween } from "@mj/table-model";
@@ -25,7 +25,7 @@ import { HINT, HINT_NUKI_FEVER, type HandTile, type PickMode, actionButtons, cal
 import { versionText } from "./version";
 import { useBundledFont } from "@mj/fonts";
 import { activeCredits, creditText } from "@mj/credits";
-import { type FeverTable, readFever, readScoring } from "./fever/fields";
+import { type FeverTable, feverReachesOf, readFever, readScoring } from "./fever/fields";
 import { FEVER_CSS, paintFever, playAlice } from "./fever/paint";
 import { FEVER_ROWS_2D } from "./fever/rows";
 import { type BootItem, type BootState, BOOT_ITEMS, crashText, soundRow } from "./boot";
@@ -144,6 +144,8 @@ let choices: string[] | null = null;
 /** 今「全抜き」で抜ける枚数（エンジンが数える。2 以上のときだけボタンを出す）と、全抜きが途中で止まったか（GAME_PROTOCOL §5.2） */
 let nukiAll = 0;
 let nukiStopped = false;
+/** 選択肢の立直のうち「フィーバーリーチ」になるもの（エンジンの印。GAME_PROTOCOL §5.7）。フィーバーのルールでなければない */
+let feverMarks: FeverReaches | undefined;
 let over = false;
 /** 選ぶモード（なければ null）と、選んだ牌のキー（選んだ順。GAME_UI §9.4） */
 let mode: PickMode | null = null;
@@ -491,6 +493,7 @@ function paintFeverNow(v: TableView): void {
     scoring: readScoring(gs?.rules),
     posOf: (s) => seatPosOf(s, human(), v.seats.length),
     notices: ended ? 0 : 3,
+    reaches: feverReachesOf(lines, v.kyoku_idx, v.event_idx),
     scale,
     alice: aliceShown !== null && hora ? { hora, shown: aliceShown } : null,
     summary: ended && !closedResult
@@ -665,7 +668,7 @@ function wireBand(): void {
   const turn = !!choices && !drawing && waitingNext === null;
   document.body.dataset.turn = turn ? "1" : "0";
   const hand = handTiles();
-  const routes = turn && mode ? routesOf(choices!, mode) : [];
+  const routes = turn && mode ? routesOf(choices!, mode, feverMarks) : [];
   const can = pickable(routes, hand, picked, !!mode && multiPick(mode));
   // 応答（鳴く・スキップ）を聞かれているだけのときは、手牌を暗くしない
   const choosing = turn && (mode !== null || choices!.some((c) => c.startsWith("dahai:")));
@@ -693,9 +696,9 @@ function wireBand(): void {
 const keyOf = (slot: HTMLElement) => slot.querySelector<HTMLElement>("[data-key]")!.dataset.key!;
 
 /** ボタンの種類 → キーの行動（ボタンの隅に出すキーと、押したキーからボタンを探すのに使う。§9.9） */
-const KIND_ACTION: Record<string, KeyAction> = { tsumo: "win", ron: "win", reach: "reach", kyushu: "kyushu", kan: "kan", pon: "pon", chi: "chi", nuki: "nuki", nukiAll: "nukiAll", pass: "pass" };
+const KIND_ACTION: Record<string, KeyAction> = { tsumo: "win", ron: "win", reach: "reach", feverReach: "feverReach", doubleReach: "doubleReach", kyushu: "kyushu", kan: "kan", pon: "pon", chi: "chi", nuki: "nuki", nukiAll: "nukiAll", pass: "pass" };
 /** キーの行動 → ボタンの種類（前にあるものから押す） */
-const ACTION_KINDS: Partial<Record<KeyAction, string[]>> = { win: ["tsumo", "ron"], reach: ["reach"], pon: ["pon"], kan: ["kan"], chi: ["chi"], nuki: ["nuki"], nukiAll: ["nukiAll"], kyushu: ["kyushu"], pass: ["pass"] };
+const ACTION_KINDS: Partial<Record<KeyAction, string[]>> = { win: ["tsumo", "ron"], reach: ["reach"], feverReach: ["feverReach"], doubleReach: ["doubleReach"], pon: ["pon"], kan: ["kan"], chi: ["chi"], nuki: ["nuki"], nukiAll: ["nukiAll"], kyushu: ["kyushu"], pass: ["pass"] };
 const label = (a: KeyAction, short = true) => keyLabel(keys[a], short, layoutMap);
 
 /** 開いている窓（上にあるものから） */
@@ -797,7 +800,7 @@ function onKey(e: KeyboardEvent): void {
 /** 選ぶモードで牌を押した：選ぶ・外す。組が選択肢と合ったら送る（抜きは「抜き」を押すまで待つ） */
 function pick(key: string): void {
   if (!choices || !mode) return;
-  const routes = routesOf(choices, mode);
+  const routes = routesOf(choices, mode, feverMarks);
   const hand = handTiles();
   picked = toggle(routes, hand, picked, key, multiPick(mode));
   const a = matched(routes, hand, picked);
@@ -815,7 +818,7 @@ function showActions(buttons: HTMLButtonElement[], hint = ""): void {
   const bar = $("controls");
   bar.replaceChildren(...buttons);
   $("hint").textContent = hint;
-  const { buttons: rects, rest } = actionRects(painted?.anchors ?? fixedAnchors(), buttons.length);
+  const { buttons: rects, rest } = actionRects(painted?.anchors ?? fixedAnchors(), buttons.map((b) => b.dataset.kind ?? ""));
   buttons.forEach((b, i) => placeAtRect(b, rects[i]!));
   placeAtRect($("hint"), rest);
 }
@@ -863,7 +866,7 @@ function showControls(): void {
   status(nukiStopped ? "全抜きを止めました" : "あなたの番");
   if (mode) showPicking(mode);
   else {
-    const buttons = actionButtons(choices).map((b) => {
+    const buttons = actionButtons(choices, feverMarks).map((b) => {
         const onclick = b.action
           ? () => send(b.action!)
           : () => {
@@ -872,6 +875,8 @@ function showControls(): void {
             };
         const e = button(b.label, onclick, { kind: b.kind, ...(b.action ? { action: b.action } : { mode: b.mode! }) });
         e.title = b.title;
+        // 長い名前は決めた所でだけ折り返す（字の中身は変えない）
+        if (b.lines) (e.replaceChildren(b.lines[0], document.createElement("wbr"), b.lines[1]), (e.dataset.lines = "2"));
         return e;
       });
     // 「全抜き」は「抜き」の右（§9.3 の並び）
@@ -966,6 +971,7 @@ function onUpdate(u: GameUpdate): void {
   if (u.decision !== null && u.decision !== decision) modeMs = 0;
   decision = u.decision;
   choices = u.choices;
+  feverMarks = u.fever_reaches;
   nukiAll = u.nuki_all;
   nukiStopped = u.nuki_stopped;
   over = u.over;
@@ -1862,6 +1868,8 @@ declare global {
       /** 今「全抜き」で抜ける枚数と、全抜きが止まったか（選択肢を出しているときだけ。ほかは 0・false） */
       nukiAll(): number;
       nukiStopped(): boolean;
+      /** 「フィーバーリーチ」の候補の印（エンジンから来たまま。フィーバーのルールで選択肢を出しているときだけ） */
+      feverReaches(): FeverReaches | null;
       /** 選ぶモード（なければ null）と、選んだ牌のキー */
       mode(): PickMode | null;
       picked(): string[];
@@ -1954,6 +1962,7 @@ if (__TEST_HOOKS__ && navigator.webdriver) window.__game = {
   autos: () => autos,
   nukiAll: () => (choices && !drawing && waitingNext === null ? nukiAll : 0),
   nukiStopped: () => !!choices && !drawing && waitingNext === null && nukiStopped,
+  feverReaches: () => (choices && !drawing && waitingNext === null ? (feverMarks ?? null) : null),
   mode: () => mode,
   picked: () => picked,
   cursor: () => cursor,

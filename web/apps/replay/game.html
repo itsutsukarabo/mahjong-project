@@ -30,8 +30,10 @@
       #controls > button { font-size: max(24px, var(--mj-min-font, 0px)); font-weight: 700; background: #24405f; border-color: #5f86b3; }
       #controls > button[data-action="pass"], #controls > button[data-cancel] { font-weight: 400; background: #1d2938; border-color: #3a4a5e; }
       #controls > button[data-cancel] { font-size: max(22px, var(--mj-min-font, 0px)); }
+      /* 2 行の長い名前（「フィーバーリーチ」）：決めた所（wbr）でだけ折り返す。隅のキーは 2 行目の横（GAME_UI §10.2.18） */
+      #controls > button[data-lines] { white-space: normal; word-break: keep-all; line-height: 1; padding: 0 2px; font-size: max(22px, var(--mj-min-font, 0px)); }
       /* 隅のキーが字の下限で大きくなった分だけ、名前を左へ寄せる（1920×1080・拡大なしでは 0） */
-      #controls > button[data-key] { padding-right: calc(max(0px, var(--mj-min-font, 0px) - 13px) * 4); }
+      #controls > button[data-key]:not([data-lines]) { padding-right: calc(max(0px, var(--mj-min-font, 0px) - 13px) * 4); }
       /* 対局の終わりの窓のボタンは 5 つ：窓に入らなければ 2 段に（右づめ）。結果の窓の 1.4 倍の中 */
       #table .result-buttons { flex-wrap: wrap; row-gap: 8px; }
       #table .result-buttons > .result-close { padding: 6px 18px; }
@@ -123,7 +125,7 @@
       #menu .col button { width: 400px; height: 68px; margin: 0; font-weight: 400; }
       #menu .col button#menuClose { height: 80px; font-size: max(28px, var(--mj-min-font, 0px)); font-weight: 700; border-width: 3px; border-color: #5f86b3; background: #24405f; }
       /* 設定の窓（§9.21、下図 2）：左は音・表示・自動、右は持ち時間・キーボード。変えたらすぐ効いて、この PC に覚える */
-      #prefs { width: 1300px; height: 880px; z-index: 90; padding: 20px 40px; }
+      #prefs { width: 1300px; height: 920px; z-index: 90; padding: 20px 40px; }
       #prefs h2 { font-size: max(32px, var(--mj-min-font, 0px)); }
       #prefs .cols { display: grid; grid-template-columns: 600px 1fr; gap: 40px; }
       #prefs h3 { font-size: max(22px, var(--mj-min-font, 0px)); margin: 14px 0 6px; }

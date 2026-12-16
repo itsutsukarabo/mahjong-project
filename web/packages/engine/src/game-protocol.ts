@@ -108,6 +108,9 @@ export type GameRequest =
 /** 北抜き・暗槓・加槓で「ツモった牌を使ったか」（@mj/table-model の DrawnUse と同じ形） */
 export type DrawnUseJson = Record<string, unknown>;
 
+/** 立直の選択肢 → ダブルか（GAME_PROTOCOL §5.7 の `update.fever_reaches`） */
+export type FeverReaches = Readonly<Record<string, { double: boolean }>>;
+
 export interface GameUpdate {
   from: number;
   /** 席視点版の牌譜の新しい行 */
@@ -117,6 +120,11 @@ export interface GameUpdate {
   uses: DrawnUseJson[];
   /** 人の選択肢（人の表記）。なければ null（全抜きを続けている途中も null） */
   choices: string[] | null;
+  /**
+   * choices の立直のうち「フィーバーリーチ」になるもの（鍵は choices の表記そのまま。なる候補がなければ {}）。フィーバーのルールで choices が
+   * あるときだけの欄で、その席の人にだけ届く（GAME_PROTOCOL §5.7）。画面はこれでボタンを分け、自分では数えない
+   */
+  fever_reaches?: FeverReaches;
   /** 今「全抜き」で抜ける枚数（2 以上のときだけ。ほかは 0。画面は手牌の北を数えない） */
   nuki_all: number;
   /** 全抜きが、抜く予定の牌を残して止まった（理由は渡さない） */

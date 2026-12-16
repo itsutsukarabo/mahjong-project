@@ -65,6 +65,21 @@ for (const view of [0, 1, 2]) {
   });
 }
 
+test("the notices of fever reach declarations: newest first among the wins, the double one in two lines, all inside their box", async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await open(page, "scene=declared");
+  expect(await page.$$eval(".fv-note", (es) => es.map((e) => [(e as HTMLElement).dataset.kind, e.textContent]))).toEqual([
+    ["reach", "RuleBotフィーバーリーチ"],
+    ["hora", "AI（s3c u150）ロン 34 点"],
+    ["reach", "AI（s3c u150）ダブルフィーバーリーチ"],
+  ]);
+  const lines = await page.$$eval(".fv-note[data-kind=reach] .fv-note-what", (es) => es.map((e) => Math.round(e.getBoundingClientRect().height / 26)));
+  expect(lines).toEqual([1, 2]);
+  const [box] = await boxOf(page, "#fever-notices");
+  const last = await page.$eval(".fv-note:last-child", (e) => (e as HTMLElement).offsetTop + (e as HTMLElement).offsetHeight);
+  expect(last).toBeLessThanOrEqual(box!.h);
+});
+
 test("a table without fever fields shows nothing new", async ({ page }) => {
   await open(page, "scene=none");
   expect(await page.locator("#fever").count()).toBe(0);
@@ -113,7 +128,7 @@ for (const [w, h, dpr] of [[1280, 720, 1], [1920, 1080, 1]] as const) {
   test(`fever text is at least 12 real px and not cut at ${w}×${h}`, async ({ browser }) => {
     const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: dpr });
     const page = await ctx.newPage();
-    for (const scene of ["band", "alice", "summary"]) {
+    for (const scene of ["band", "alice", "summary", "declared"]) {
       await open(page, `scene=${scene}`);
       const all = await page.evaluate(() => {
         const scale = window.__fever.scale();
@@ -123,7 +138,7 @@ for (const [w, h, dpr] of [[1280, 720, 1], [1920, 1080, 1]] as const) {
           const t = (n.textContent ?? "").trim();
           const el = n.parentElement!;
           if (!t || !el.checkVisibility({ checkVisibilityCSS: true })) continue;
-          const box = el.closest<HTMLElement>(".fv-mark, .fv-note, .fv-band, li, .fv-step") ?? el;
+          const box = el.closest<HTMLElement>(".fv-mark, .fv-note-what, .fv-note, .fv-band, li, .fv-step") ?? el;
           out.push({ text: t, real: parseFloat(getComputedStyle(el).fontSize) * scale * window.devicePixelRatio, cut: box.scrollWidth > box.clientWidth + 1 });
         }
         return out;

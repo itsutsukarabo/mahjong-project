@@ -9,6 +9,8 @@ import type { Hora, TableView, YakuEntry } from "@mj/log-types";
 export const FEVER_FIELDS = {
   /** SeatView：その席のフィーバー（なければ欄なしか null） */
   seatFever: "fever",
+  /** Reach：「フィーバーリーチ」の宣言の印（{ double }）。発動の印は seatFever（宣言牌にロンされると、宣言だけが残る） */
+  reachFever: "fever",
   /** SeatFever：ダブルか */
   double: "double",
   /** SeatFever：このフィーバーでの和了の数 */
@@ -134,6 +136,25 @@ export function readFever(v: TableView, F: FeverFields = FEVER_FIELDS): FeverTab
   const horas = (Array.isArray(horasRaw) ? (horasRaw as Hora[]) : (v.result?.horas ?? [])).map((h) => readHora(h, F));
   const rake = Array.isArray(rakeRaw) && rakeRaw.every((x) => num(x) !== null) ? (rakeRaw as number[]) : null;
   return { seats: seatsRaw.map((s) => ({ fever: readSeatFever(s.fever, F), tsumogiriOnly: s.only === true })), horas, rake };
+}
+
+/** 「フィーバーリーチ」の宣言 1 つ。after：その局で、宣言の前にあった和了の数（並べる順） */
+export interface FeverReach {
+  seat: number;
+  double: boolean;
+  after: number;
+}
+/** その局の、その時点までの「フィーバーリーチ」の宣言（牌譜の行 reach の印から） */
+export function feverReachesOf(lines: readonly Record<string, unknown>[], kyokuIdx: number, eventIdx: number, F: FeverFields = FEVER_FIELDS): FeverReach[] {
+  const out: FeverReach[] = [];
+  let after = 0;
+  for (const l of lines) {
+    if (l.kyoku_idx !== kyokuIdx || Number(l.event_idx) > eventIdx) continue;
+    if (l.type === "hora") after++;
+    const f = l.type === "reach" ? l[F.reachFever] : undefined;
+    if (isObj(f)) out.push({ seat: Number(l.actor), double: f[F.double] === true, after });
+  }
+  return out;
 }
 
 const ruleAt = (rules: unknown, path: readonly string[]): unknown => path.reduce<unknown>((o, k) => field(o, k), rules);

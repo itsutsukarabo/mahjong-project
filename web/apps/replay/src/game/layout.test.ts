@@ -1,6 +1,6 @@
 // 字の下限の式（GAME_UI §9.22）
 import { describe, expect, it } from "vitest";
-import { MIN_TEXT_PX, minFontPx, screenName } from "./layout";
+import { MAX_ACTIONS, MIN_TEXT_PX, buttonWidths, minFontPx, screenName } from "./layout";
 
 describe("minFontPx (GAME_UI 9.22)", () => {
   it("is the floor in real pixels divided by scale and devicePixelRatio", () => {
@@ -14,6 +14,16 @@ describe("minFontPx (GAME_UI 9.22)", () => {
   });
   it("treats a missing devicePixelRatio as 1", () => {
     expect(minFontPx(1, 0)).toBe(12);
+  });
+});
+
+describe("buttonWidths (GAME_UI 10.2.18)", () => {
+  it("only the double fever reach is wide; kan and nuki are narrow only when all the slots are used with it", () => {
+    const all = ["tsumo", "reach", "feverReach", "doubleReach", "kan", "nuki", "nukiAll"];
+    expect(all).toHaveLength(MAX_ACTIONS);
+    expect(buttonWidths(all)).toEqual([132, 132, 132, 204, 104, 104, 132]);
+    expect(buttonWidths(all.slice(1))).toEqual([132, 132, 204, 132, 132, 132]);
+    expect(buttonWidths(["reach", "kan", "nuki"])).toEqual([132, 132, 132]);
   });
 });
 

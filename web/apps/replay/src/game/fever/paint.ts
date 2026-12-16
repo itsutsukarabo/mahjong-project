@@ -5,8 +5,8 @@
 import { tileH, tilesNow } from "@mj/render-2d";
 import type { Rect, SeatPos } from "@mj/table-overlay";
 import { SEAT_POSITIONS } from "@mj/table-overlay";
-import type { FeverHora, FeverScoring, FeverTable } from "./fields";
-import { type DrawInfo, aliceStepText, aliceTitle, bandText, noticeLines, plateMark, summaryRows } from "./text";
+import type { FeverHora, FeverReach, FeverScoring, FeverTable } from "./fields";
+import { type DrawInfo, aliceStepText, aliceTitle, bandText, inOrder, noticeLines, plateMark, reachParts, reachText, summaryRows } from "./text";
 import { feverMarkId } from "./rows";
 
 export const FEVER_CSS = `
@@ -21,6 +21,8 @@ export const FEVER_CSS = `
 .fv-mark[data-kind="tsumogiri"] { color: #dfe7ef; background: #1b2530; border: 2px dashed #9fb3c8; }
 .fv-notices { display: flex; flex-direction: column; gap: 6px; overflow: hidden; }
 .fv-note { display: flex; flex-direction: column; font-size: 20px; line-height: 1.3; white-space: nowrap; overflow: hidden; color: #f3f6f9; background: #142230; border: 2px solid #5d7a96; border-radius: 4px; padding: 4px 8px; }
+/* 長い「ダブルフィーバーリーチ」は「リーチ」の前で折り返す */
+.fv-note[data-kind="reach"] .fv-note-what { white-space: normal; word-break: keep-all; font-weight: 700; }
 .fv-note[data-new="1"] { border-color: #f0b43c; }
 .fv-alice, .fv-summary { transform: translate(-50%, -50%); background: #0d1620; border: 2px solid #8aa2b8; border-radius: 8px; color: #f3f6f9; padding: 14px 20px; }
 .fv-alice { z-index: 2; }
@@ -60,8 +62,10 @@ export interface FeverPaint {
   scoring: FeverScoring;
   /** 席 → 画面の場所（render-2d の seatPosOf） */
   posOf: (seat: number) => SeatPos;
-  /** 小さな知らせに出す和了の数（新しいものから。0 で出さない） */
+  /** 小さな知らせに出す宣言・和了の数（新しいものから。0 で出さない） */
   notices: number;
+  /** この局の「フィーバーリーチ」の宣言（牌譜の行から。fields.ts の feverReachesOf） */
+  reaches?: readonly FeverReach[];
   /** アリスの並び（めくりを見せている間だけ）。shown 枚目まで見せる */
   alice?: { hora: FeverHora; shown: number } | null;
   /** まとめの結果の窓（局の終わりだけ） */
@@ -100,15 +104,32 @@ export function paintFever(host: HTMLElement, rects: Readonly<Record<string, Rec
     e.title = m.title;
     parts.push(e);
   });
-  if (p.notices > 0 && p.table.horas.length > 0) {
+  const reaches = p.reaches ?? [];
+  if (p.notices > 0 && p.table.horas.length + reaches.length > 0) {
     const box = put(el("div", "fv-notices"), rects["fever-notices"]);
     box.id = "fever-notices";
-    const recent = p.table.horas.slice(-p.notices).reverse();
-    recent.forEach((h, i) => {
-      const t = noticeLines(h, p.names);
+    const note = (kind: string, who: string, what: (string | Node)[], title: string) => {
       const n = el("div", "fv-note");
-      n.append(el("span", "fv-note-who", t.who), el("span", "fv-note-what", t.what));
-      n.title = t.title;
+      const w = el("span", "fv-note-what");
+      w.append(...what);
+      n.append(el("span", "fv-note-who", who), w);
+      n.title = title;
+      n.dataset.kind = kind;
+      return n;
+    };
+    const all = inOrder(
+      reaches,
+      p.table.horas,
+      (r) => {
+        const [a, b] = reachParts(r);
+        return note("reach", p.names[r.seat] ?? `席${r.seat}`, [a, el("wbr", ""), b], reachText(r, p.names));
+      },
+      (h) => {
+        const t = noticeLines(h, p.names);
+        return note("hora", t.who, [t.what], t.title);
+      },
+    );
+    all.slice(-p.notices).reverse().forEach((n, i) => {
       n.dataset.new = i === 0 ? "1" : "0";
       box.append(n);
     });
@@ -147,7 +168,7 @@ function summaryBox(p: FeverPaint, s: NonNullable<FeverPaint["summary"]>, r: Rec
   box.id = "fever-summary";
   box.append(el("h3", "", "局のまとめ"));
   const ol = el("ol", "");
-  for (const row of summaryRows(p.table, p.names, p.scoring, s.start, s.end, s.draw)) {
+  for (const row of summaryRows(p.table, p.names, p.scoring, s.start, s.end, s.draw, p.reaches)) {
     const li = el("li", "", row.text);
     li.dataset.kind = row.kind;
     li.dataset.seat = String(row.seat);

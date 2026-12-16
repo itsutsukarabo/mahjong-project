@@ -1,5 +1,6 @@
 // アクションの選び方（GAME_UI §9.1・§9.3〜§9.5）：エンジンから受け取った人の選択肢を、アクションの段のボタンと「選ぶモード」に割り当てる。
 // DOM を使わない。合法かは決めない：選択肢の 1 つずつを「要る牌の組」に直し、選んだ牌の組と同じものを引くだけ（原則1）。
+import type { FeverReaches } from "@mj/engine/game-protocol";
 import type { TableView } from "@mj/log-types";
 import { placeKey, tileLabel } from "@mj/table-model";
 import { plain } from "./tiles";
@@ -12,8 +13,8 @@ export interface HandTile {
   drawn: boolean;
 }
 
-/** 選ぶモード。鳴きはポンとチーで分ける（ボタンが別） */
-export type PickMode = "reach" | "kan" | "pon" | "chi" | "nuki";
+/** 選ぶモード。鳴きはポンとチー、立直はフィーバーになるかで分ける（ボタンが別） */
+export type PickMode = "reach" | "feverReach" | "doubleReach" | "kan" | "pon" | "chi" | "nuki";
 /** 道：選択肢 1 つと、それに要る牌（drawn が null ならどちらでもよい） */
 export interface Route {
   action: string;
@@ -24,6 +25,8 @@ export interface Route {
 export interface ActionButton {
   kind: string;
   label: string;
+  /** 2 行に分けて書く長い名前（つなぐと label） */
+  lines?: readonly [string, string];
   /** 指を合わせたときの文（どの牌の槓か など） */
   title: string;
   action?: string;
@@ -38,15 +41,25 @@ const nukiTile = (a: string): { tile: string; drawn: boolean } => {
 
 const head = (a: string) => a.split(":")[0]!;
 
-/** 選択肢 → ボタンの種類。打牌はボタンにしない（手牌を押す） */
+/**
+ * 選択肢 → ボタンの種類。打牌はボタンにしない（手牌を押す）。
+ * marks（update.fever_reaches）にある立直は「フィーバーリーチ」「ダブルフィーバーリーチ」（GAME_UI §10.2.18）。どれがなるかは、エンジンの印だけで決める
+ */
 const KIND: Record<string, string> = { ankan: "kan", kakan: "kan", daiminkan: "kan", kita: "nuki" };
-const kindOf = (a: string) => KIND[head(a)] ?? head(a);
+const kindOf = (a: string, marks?: FeverReaches) => {
+  const f = marks?.[a];
+  return f ? (f.double ? "doubleReach" : "feverReach") : (KIND[head(a)] ?? head(a));
+};
+/** 2 行に書くボタンの名前 */
+const LINES: Record<string, readonly [string, string]> = { feverReach: ["フィーバー", "リーチ"], doubleReach: ["ダブルフィーバー", "リーチ"] };
 
 /** ボタンの並び（左 → 右）と名前（§9.3）。スキップは一番右 */
 const BUTTONS: readonly [kind: string, label: string][] = [
   ["tsumo", "ツモ"],
   ["ron", "ロン"],
   ["reach", "立直"],
+  ["feverReach", "フィーバーリーチ"],
+  ["doubleReach", "ダブルフィーバーリーチ"],
   ["kyushu", "九種九牌"],
   ["kan", "カン"],
   ["pon", "ポン"],
@@ -58,12 +71,12 @@ const BUTTONS: readonly [kind: string, label: string][] = [
 const KAN: Record<string, string> = { ankan: "暗槓", kakan: "加槓", daiminkan: "大明槓" };
 
 /** 行動の説明（ボタンの title） */
-function describe(a: string): string {
+function describe(a: string, reach = "立直"): string {
   const [h, t, flag] = a.split(":");
   const tiles = t && t !== "tsumogiri" ? t.split(",").map(tileLabel).join("・") : "";
   if (KAN[h!]) return `${KAN[h!]} ${tiles}`.trim();
   if (h === "kita") return `${nukiTile(a).drawn ? "ツモった" : "手牌の"}${tileLabel(nukiTile(a).tile)}を抜く`;
-  if (h === "reach") return `立直して ${tiles} を切る${flag ? "（ツモ切り）" : ""}`;
+  if (h === "reach") return `${reach}して ${tiles} を切る${flag ? "（ツモ切り）" : ""}`;
   if (h === "pon" || h === "chi") return `${tiles} で鳴く`;
   return "";
 }
@@ -87,20 +100,25 @@ export function routeOf(action: string): Route | null {
   }
 }
 
-/** ボタンの並び。暗槓・加槓・大明槓は「カン」1 つ、ポンの赤の有無も「ポン」1 つにまとめる */
-export function actionButtons(choices: readonly string[]): ActionButton[] {
+/**
+ * ボタンの並び。暗槓・加槓・大明槓は「カン」1 つ、ポンの赤の有無も「ポン」1 つにまとめる。
+ * marks のあるルール（フィーバー）では、ふつうの立直は「リーチ」と書く（天鳳三麻は「立直」のまま）
+ */
+export function actionButtons(choices: readonly string[], marks?: FeverReaches): ActionButton[] {
   const out: ActionButton[] = [];
-  for (const [kind, label] of BUTTONS) {
-    const list = choices.filter((c) => kindOf(c) === kind);
-    if (list.length === 1) out.push({ kind, label, title: describe(list[0]!), action: list[0]! });
-    else if (list.length > 1) out.push({ kind, label, title: list.map(describe).join("／"), mode: kind as PickMode });
+  for (const [kind, name] of BUTTONS) {
+    const list = choices.filter((c) => kindOf(c, marks) === kind);
+    const label = kind === "reach" && marks ? "リーチ" : name;
+    const about = { kind, label, title: list.map((c) => describe(c, label)).join("／"), ...(LINES[kind] ? { lines: LINES[kind] } : {}) };
+    if (list.length === 1) out.push({ ...about, action: list[0]! });
+    else if (list.length > 1) out.push({ ...about, mode: kind as PickMode });
   }
   return out;
 }
 
-export const routesOf = (choices: readonly string[], mode: PickMode): Route[] =>
+export const routesOf = (choices: readonly string[], mode: PickMode, marks?: FeverReaches): Route[] =>
   choices
-    .filter((c) => kindOf(c) === mode)
+    .filter((c) => kindOf(c, marks) === mode)
     .map(routeOf)
     .filter((r): r is Route => r !== null);
 
@@ -168,6 +186,8 @@ export const HINT_NUKI_FEVER = "抜く牌を選んでください（何枚でも
 
 export const HINT: Record<PickMode, string> = {
   reach: "立直して切る牌を選んでください",
+  feverReach: "フィーバーリーチで切る牌を選んでください",
+  doubleReach: "ダブルフィーバーリーチで切る牌を選んでください",
   kan: "カンする牌を選んでください",
   pon: "ポンに使う 2 枚を選んでください",
   chi: "チーに使う 2 枚を選んでください",

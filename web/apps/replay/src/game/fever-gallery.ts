@@ -1,6 +1,6 @@
 // フィーバーの部品の見本（テスト用のページ、GAME_UI §10.1.8 の段 A1。tests/game-fever.spec.ts）。手で作った卓の状態に、案の名前（fever/fields.ts）で
 // フィーバーの欄を入れ、対戦の画面と同じ固定レイアウト（renderFixed ＋ 対戦の表 ＋ フィーバーの表）で描く。対局（GameSession）はまだフィーバーを打てない（A2）。
-// ?scene= band（フィーバー中・ツモ切りだけ・知らせ）・alice（めくりの並び）・summary（局のまとめ）・none（欄のない卓：何も出ない）
+// ?scene= band（フィーバー中・ツモ切りだけ・知らせ）・alice（めくりの並び）・summary（局のまとめ）・declared（「フィーバーリーチ」の宣言の知らせ）・none（欄のない卓：何も出ない）
 // ?nuki= 抜いた牌の枚数（0〜8、既定 8：一番場所を取る形）
 // ?view= 自分の席 0〜2 ?step= アリスの 1 枚の間（ミリ秒、既定 0 で 1 度に見せる）
 import type { Hora, ReplayMeta, SeatView, TableView } from "@mj/log-types";
@@ -83,7 +83,8 @@ function draw(): void {
   const scoring = readScoring(RULES);
   const end = view.seats.map((s) => s.score);
   paintFever(screen, painted.rects, {
-    table, names: NAMES, scoring, posOf: (s) => seatPosOf(s, viewSeat, N), notices: sceneName === "band" ? 3 : 0, scale: fit.scale,
+    table, names: NAMES, scoring, posOf: (s) => seatPosOf(s, viewSeat, N), notices: sceneName === "band" || sceneName === "declared" ? 3 : 0, scale: fit.scale,
+    reaches: sceneName === "declared" ? [{ seat: 1, double: true, after: 2 }, { seat: 2, double: false, after: 3 }] : [],
     alice: alice ? { hora: table.horas[alice.hora]!, shown: alice.shown } : null,
     summary: sceneName === "summary" ? { start: START, end } : null,
   });

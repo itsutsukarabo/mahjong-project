@@ -19,6 +19,23 @@ describe("buttons", () => {
   });
 });
 
+describe("fever reaches (GAME_UI 10.2.18): which is which comes only from the engine's marks", () => {
+  const c = ["dahai:9s", "reach:9s", "reach:9s:tsumogiri", "reach:1p", "reach:E", "reach:7s"];
+  const marks = { "reach:9s": { double: false }, "reach:1p": { double: false }, "reach:E": { double: true } };
+  const show = (x: string[], m?: typeof marks | Record<string, never>) => actionButtons(x, m).map((b) => `${b.label}${b.mode ? `*${b.mode}` : `=${b.action}`}`);
+  test("three buttons, each with its own tiles; the same tile from the hand and drawn can differ", () => {
+    expect(show(c, marks)).toEqual(["リーチ*reach", "フィーバーリーチ*feverReach", "ダブルフィーバーリーチ=reach:E"]);
+    expect(routesOf(c, "reach", marks).map((r) => r.action)).toEqual(["reach:9s:tsumogiri", "reach:7s"]);
+    expect(routesOf(c, "feverReach", marks).map((r) => r.action)).toEqual(["reach:9s", "reach:1p"]);
+    for (const b of actionButtons(c, marks)) expect(b.lines?.join("") ?? b.label).toBe(b.label);
+  });
+  test("no fever button without a mark, no plain button if every reach is a fever, and without the field (tenhou) all is as before", () => {
+    expect(show(c, {})).toEqual(["リーチ*reach"]);
+    expect(show(["reach:9s", "reach:1p"], marks)).toEqual(["フィーバーリーチ*feverReach"]);
+    expect(show(c)).toEqual(["立直*reach"]);
+  });
+});
+
 describe("picking", () => {
   test("riichi: a drawn tile and the same tile in the hand are different ways; red and plain fives too", () => {
     const h = hand(["5p", "5pr", "9s"], "5p");

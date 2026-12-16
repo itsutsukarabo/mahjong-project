@@ -5,7 +5,7 @@ const ev = (code: string, mods: Partial<{ shiftKey: boolean; ctrlKey: boolean; a
 
 describe("key bindings (GAME_UI 9.9, 9.21 K-1)", () => {
   it("the defaults are the table of 9.9, every action has its own key", () => {
-    expect(KEY_ACTIONS.map((a) => DEFAULT_KEYS[a.action])).toEqual(["ArrowLeft", "ArrowRight", "Enter", "Space", "KeyA", "KeyR", "KeyP", "KeyK", "KeyC", "KeyN", "Shift+KeyN", "KeyQ", "KeyS", "Shift+Digit1", "Shift+Digit2", "Shift+Digit3", "Shift+Digit4"]);
+    expect(KEY_ACTIONS.map((a) => DEFAULT_KEYS[a.action])).toEqual(["ArrowLeft", "ArrowRight", "Enter", "Space", "KeyA", "KeyR", "KeyF", "Shift+KeyF", "KeyP", "KeyK", "KeyC", "KeyN", "Shift+KeyN", "KeyQ", "KeyS", "Shift+Digit1", "Shift+Digit2", "Shift+Digit3", "Shift+Digit4"]);
     expect(new Set(Object.values(DEFAULT_KEYS)).size).toBe(KEY_ACTIONS.length);
   });
 

@@ -9,6 +9,8 @@ export type KeyAction =
   | "pick"
   | "win"
   | "reach"
+  | "feverReach"
+  | "doubleReach"
   | "pon"
   | "kan"
   | "chi"
@@ -32,6 +34,8 @@ export const KEY_ACTIONS: { action: KeyAction; label: string }[] = [
   { action: "pick", label: "抜く牌を選ぶ・外す" },
   { action: "win", label: "和了（ツモ・ロン）" },
   { action: "reach", label: "立直" },
+  { action: "feverReach", label: "フィーバーリーチ" },
+  { action: "doubleReach", label: "ダブルフィーバーリーチ" },
   { action: "pon", label: "ポン" },
   { action: "kan", label: "カン" },
   { action: "chi", label: "チー" },
@@ -52,6 +56,8 @@ export const DEFAULT_KEYS: Bindings = {
   pick: "Space",
   win: "KeyA",
   reach: "KeyR",
+  feverReach: "KeyF",
+  doubleReach: "Shift+KeyF",
   pon: "KeyP",
   kan: "KeyK",
   chi: "KeyC",

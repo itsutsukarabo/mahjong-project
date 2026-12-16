@@ -58,5 +58,7 @@ export function checkUpdate(seat: number, u: GameUpdate, choices: string[] | nul
     }
   }
   if (u.choices !== null && JSON.stringify(u.choices) !== JSON.stringify(choices)) throw new LeakError(`the choices are not those of seat ${seat}`);
+  // 「フィーバーリーチ」の候補の印は自分の手の情報：選択肢のある席にだけ、その選択肢の分だけ
+  if (u.fever_reaches !== undefined && (u.choices === null || Object.keys(u.fever_reaches).some((a) => !u.choices!.includes(a)))) throw new LeakError(`the fever marks are not those of the choices of seat ${seat}`);
   if (u.choices === null && (u.decision !== null || u.nuki_all !== 0)) throw new LeakError("a decision number without choices");
 }

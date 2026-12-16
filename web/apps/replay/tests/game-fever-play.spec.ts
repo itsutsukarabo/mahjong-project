@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Page, expect, test } from "@playwright/test";
 import { checkMarks, watchFever } from "./fever-watch";
-import { perform } from "./game-actions";
+import { kindOf, perform } from "./game-actions";
 
 interface Scenario {
   name: string;
@@ -36,6 +36,14 @@ async function play(page: Page, s: Scenario, extra = "anim=0", before: (action: 
   expect(await page.evaluate(() => window.__game.config()!.rules)).toBe("fever-sanma");
   for (const a of s.actions) {
     await page.waitForFunction(() => window.__game.choices() !== null, null, { timeout: 30_000 });
+    // 出ているボタンは、エンジンの選択肢と印のとおりの種類だけ
+    const at = await page.evaluate(() => ({
+      choices: window.__game.choices()!,
+      marks: window.__game.feverReaches(),
+      buttons: [...document.querySelectorAll<HTMLElement>("#controls button")].map((e) => e.dataset.kind!),
+    }));
+    expect(at.marks).not.toBeNull();
+    expect([...at.buttons.filter((k) => k !== "nukiAll")].sort()).toEqual([...new Set(at.choices.filter((c) => !c.startsWith("dahai:")).map((c) => kindOf(c, at.marks)))].sort());
     await before(a);
     await perform(page, a);
   }
@@ -70,7 +78,17 @@ for (const name of ["own_fever", "other_fever", "plain_win"]) {
     // 抜いた牌は 8 枚の欄に、卓の状態の順のまま（共通の部品、REPLAY_UI §3.1.1）
     const pulled = await page.$$eval("#table [data-part=nuki]", (es) => es.map((e) => [...e.querySelectorAll<HTMLElement>(".tile")].map((x) => x.dataset.tile).join(",")).sort());
     expect(pulled).toEqual((await page.evaluate(() => window.__game.view()!.seats.map((x) => x.kita.join(",")))).sort());
+    // 宣言の行から「フィーバーリーチ」の知らせ。まとめでは和了より前の行
+    const said = seen.findIndex((d) => d.declared.some((x) => x !== null));
     const kinds = await box.locator("li").evaluateAll((es) => es.map((e) => (e as HTMLElement).dataset.kind));
+    if (name === "plain_win") expect([said, kinds.includes("reach"), seen.some((d) => d.notes.length > 0)]).toEqual([-1, false, false]);
+    else {
+      expect(seen[said]!.type).toBe("reach");
+      expect(seen.slice(0, said).flatMap((d) => d.notes)).toEqual([]);
+      expect(seen[said]!.notes).toEqual([expect.stringMatching(seen[said]!.declared.includes(true) ? /ダブルフィーバーリーチ$/ : /[^ル]フィーバーリーチ$/)]);
+      expect(kinds[0]).toBe("reach");
+      expect(await box.locator("li").first().textContent()).toMatch(/ (ダブル)?フィーバーリーチ$/);
+    }
     const horas = kinds.filter((k) => k === "hora").length;
     expect(horas).toBeGreaterThanOrEqual(name === "own_fever" ? 2 : 1);
     expect(kinds).toContain("rake");
@@ -112,9 +130,122 @@ test("ron on the tile of a fever declaration: the person is asked ron or pass (n
   expect(seen.length).toBeGreaterThan(5);
   // 帯・席の印は、宣言の前も後も一度も出ない
   for (const d of seen) expect([d.band, ...d.seats, ...d.marks], d.type).toEqual(Array(7).fill(null));
+  // 宣言の知らせは、宣言の行からロンまで出ている（帯・印とは別）。まとめにも宣言とロンが順に並ぶ
+  const said = seen.findIndex((d) => d.type === "reach" && d.declared.some((x) => x !== null));
+  expect(said).toBeGreaterThan(0);
+  for (const [i, d] of seen.entries()) if (d.type !== "kyoku_end" && d.type !== "game_end") expect(d.notes.length, `${i} ${d.type}`).toBe(i >= said ? 1 : 0);
+  expect(seen[said]!.notes[0]).toMatch(/フィーバーリーチ$/);
+  expect(await page.locator("#fever-summary li").first().textContent()).toMatch(/フィーバーリーチ$/);
   const kinds = await page.locator("#fever-summary li").evaluateAll((es) => es.map((e) => (e as HTMLElement).dataset.kind));
+  expect(kinds.slice(0, 2)).toEqual(["reach", "hora"]);
   expect(kinds.filter((k) => k === "hora")).toHaveLength(1);
   expect(errors).toEqual([]);
+});
+
+/**
+ * 画面に届く選択肢を差し替える（ボタンの見た目だけの確かめ。局では起きにくい組を出すため）。手牌の牌から、ふつう 2・フィーバー 2・ダブル 1〜2 の立直を作る
+ */
+async function forge(page: Page, kinds: string[]): Promise<void> {
+  await page.addInitScript((want) => {
+    const data = Object.getOwnPropertyDescriptor(MessageEvent.prototype, "data")!;
+    const done = new WeakSet<object>();
+    Object.defineProperty(MessageEvent.prototype, "data", {
+      configurable: true,
+      get(this: MessageEvent) {
+        const m = data.get!.call(this) as { type?: string; choices?: string[] | null; fever_reaches?: Record<string, { double: boolean }>; nuki_all?: number } | null;
+        if (m?.type !== "update" || !m.choices?.some((c) => c.startsWith("dahai:")) || done.has(m)) return m;
+        done.add(m);
+        const dahai = m.choices.filter((c) => c.startsWith("dahai:"));
+        const reach = [...new Set(dahai.filter((c) => !c.endsWith(":tsumogiri")))].map((c) => c.replace("dahai", "reach"));
+        const use: string[] = [];
+        const marks: Record<string, { double: boolean }> = {};
+        if (want.includes("reach")) use.push(...reach.slice(0, 2));
+        if (want.includes("feverReach")) for (const a of reach.slice(2, 4)) (use.push(a), (marks[a] = { double: false }));
+        if (want.includes("doubleReach")) for (const a of reach.slice(4, 6)) (use.push(a), (marks[a] = { double: true }));
+        if (want.includes("tsumo")) use.push("tsumo");
+        if (want.includes("kan")) use.push("ankan:1s");
+        if (want.includes("nuki")) use.push("kita:1m");
+        m.choices = [...dahai, ...use];
+        m.fever_reaches = marks;
+        m.nuki_all = want.includes("nukiAll") ? 2 : 0;
+        return m;
+      },
+    });
+  }, kinds);
+  await page.goto("/game.html?rules=fever-sanma&seed=0x10&seat=0&botdelay=0&hideseed=1&time=none&autostart=1&anim=0");
+  await page.waitForFunction(() => window.__game?.choices()?.some((c) => c.startsWith("dahai:")), null, { timeout: 30_000 });
+  expect(await page.locator("#controls button").evaluateAll((es) => es.map((e) => (e as HTMLElement).dataset.kind))).toEqual(kinds);
+}
+const ALL7 = ["tsumo", "reach", "feverReach", "doubleReach", "kan", "nuki", "nukiAll"];
+
+for (const [w, h] of [[1920, 1080], [1280, 720]] as const) {
+  test(`no button's name is cut or covered, also with all seven at once (${w}×${h})`, async ({ page }, info) => {
+    const errors = watch(page);
+    await page.setViewportSize({ width: w, height: h });
+    for (const kinds of [ALL7, ALL7.slice(1), ["reach", "feverReach"], ["doubleReach", "nuki"]]) {
+      await forge(page, kinds);
+      if (kinds === ALL7) await page.screenshot({ path: info.outputPath("seven.png") });
+      const got = await page.locator("#controls button").evaluateAll((es) =>
+        es.map((e) => {
+          const b = e.getBoundingClientRect();
+          const k = b.width / (e as HTMLElement).offsetWidth;
+          const edge = parseFloat(getComputedStyle(e).borderLeftWidth) * k;
+          const r = document.createRange();
+          r.selectNodeContents(e);
+          // 縦は字そのものの高さ（字体の行の高さは字より広い）
+          const em = parseFloat(getComputedStyle(e).fontSize) * k;
+          const text = [...r.getClientRects()].filter((x) => x.width > 0).map((x) => ({ left: x.left, right: x.right, top: (x.top + x.bottom - em) / 2, bottom: (x.top + x.bottom + em) / 2 }));
+          // 隅のキー：右下から 6・2px
+          const key = getComputedStyle(e, "::after");
+          const [kw, kh] = [parseFloat(key.width) * k, parseFloat(key.height) * k];
+          const corner = { left: b.right - edge - 6 * k - kw, top: b.bottom - edge - 2 * k - kh };
+          return {
+            name: e.textContent,
+            lines: new Set(text.map((x) => Math.round(x.top))).size,
+            inside: text.every((x) => x.left >= b.left + edge - 0.5 && x.right <= b.right - edge + 0.5 && x.top >= b.top + edge - 0.5 && x.bottom <= b.bottom - edge + 0.5),
+            underKey: text.some((x) => x.right > corner.left + 0.5 && x.bottom > corner.top + 2 * k),
+            x: [b.left, b.right],
+          };
+        }),
+      );
+      const what = kinds.join("+");
+      expect(got.filter((g) => !g.inside).map((g) => g.name), `${what}: cut`).toEqual([]);
+      expect(got.filter((g) => g.underKey && g.lines === 2).map((g) => g.name), `${what}: under the key`).toEqual([]);
+      expect(got.map((g) => [g.name, g.lines]), what).toEqual(
+        kinds.map((k) => [{ tsumo: "ツモ", reach: "リーチ", feverReach: "フィーバーリーチ", doubleReach: "ダブルフィーバーリーチ", kan: "カン", nuki: "抜き", nukiAll: "全抜き" }[k], /fever|double/.test(k) ? 2 : 1]),
+      );
+      // 隣のボタン・自分の札・持ち時間に重ならない
+      got.forEach((g, i) => i > 0 && expect(g.x[0]!, what).toBeGreaterThan(got[i - 1]!.x[1]!));
+      const plate = await page.evaluate(() => {
+        const s = window.__game.scale();
+        const r = window.__game.screen()!.rects["plate-self"]!;
+        return (r.x + r.w) * s + document.querySelector("#screen")!.getBoundingClientRect().left;
+      });
+      expect(got[0]!.x[0]!, what).toBeGreaterThanOrEqual(plate);
+    }
+    expect(errors).toEqual([]);
+  });
+}
+
+test("R, F and Shift+F go to their own buttons, and each narrows the tiles to its own", async ({ page }) => {
+  await forge(page, ["reach", "feverReach", "doubleReach"]);
+  const { choices, marks } = await page.evaluate(() => ({ choices: window.__game.choices()!, marks: window.__game.feverReaches()! }));
+  expect(await page.locator("#controls button").evaluateAll((es) => es.map((e) => (e as HTMLElement).dataset.key))).toEqual(["R", "F", "⇧F"]);
+  for (const [key, kind, hint] of [["KeyR", "reach", "立直して切る牌"], ["KeyF", "feverReach", "フィーバーリーチで切る牌"], ["Shift+KeyF", "doubleReach", "ダブルフィーバーリーチで切る牌"]] as const) {
+    await page.keyboard.press(key);
+    expect(await page.evaluate(() => window.__game.mode())).toBe(kind);
+    await expect(page.locator("#hint")).toContainText(hint);
+    const on = await page.$$eval('#table .slot[data-enabled="1"]', (es) => [...new Set(es.map((e) => (e as HTMLElement).dataset.action!.replace("dahai", "reach")))].sort());
+    expect(on).toEqual(choices.filter((c) => c.startsWith("reach:") && kindOf(c, marks) === kind).sort());
+    await page.keyboard.press("Escape");
+    expect(await page.evaluate(() => window.__game.mode())).toBeNull();
+  }
+});
+
+test("without a fever reach there is no such button, and F does nothing", async ({ page }) => {
+  await forge(page, ["reach"]);
+  for (const key of ["KeyF", "Shift+KeyF"]) await page.keyboard.press(key);
+  expect(await page.evaluate(() => [window.__game.mode(), window.__game.sent().length])).toEqual([null, 0]);
 });
 
 test("with the moves on, the alice tiles of a win are flipped one by one before the summary", async ({ page }) => {
@@ -177,6 +308,7 @@ test("the tenhou game is untouched: no fever layer", async ({ page }) => {
   await expect(page.locator(".fv-layer, .fv-band, #fever-summary")).toHaveCount(0);
   await expect(page.locator("#autoNuki")).toHaveText("自動北抜き");
   await expect(page.locator("#table [data-part=nuki]")).toHaveCount(0);
+  expect(await page.evaluate(() => window.__game.feverReaches())).toBeNull();
 });
 
 test("RuleBot games of fever in the worker all finish and pass the log check", async ({ page }) => {

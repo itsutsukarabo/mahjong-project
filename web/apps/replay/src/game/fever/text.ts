@@ -1,7 +1,7 @@
 // フィーバーの部品の字（GAME_UI §10.1.2・§10.1.8、段 A1）。卓の状態から読んだ形（fields.ts）を受けて字を作るだけ：
 // 点は牌譜の hora.points をそのまま出し、画面で掛け算・足し算をして点を出さない（原則 1）。翻・ヒット・1 翻の点・1 ヒットの点は並べて見せるだけ
 import { REASON_JA, YAKU_JA } from "@mj/render-2d";
-import type { FeverHora, FeverScoring, FeverSeat, FeverTable } from "./fields";
+import type { FeverHora, FeverReach, FeverScoring, FeverSeat, FeverTable } from "./fields";
 
 /**
  * 卓の中央の帯（フィーバー中の席がなければ null）：「フィーバー」「ダブルフィーバー」、2 人なら「フィーバー（2 人）」。誰かは札の印で見せ、帯の title に名前を入れる。
@@ -41,6 +41,17 @@ const payers = (h: FeverHora) => h.deltas.filter((d) => d < 0).length;
 /** 小さな知らせの 2 行（細い枠に入れるので、名前と「ロン 24 点」に分ける。放銃者は title に） */
 export function noticeLines(h: FeverHora, names: readonly string[]): { who: string; what: string; title: string } {
   return { who: names[h.actor] ?? `席${h.actor}`, what: `${isTsumo(h) ? "ツモ" : "ロン"} ${h.points} 点`, title: noticeText(h, names) };
+}
+
+/** 宣言の名前：「フィーバーリーチ」「ダブルフィーバーリーチ」を、折り返してよい所で分けたもの */
+export const reachParts = (r: FeverReach): [string, string] => [r.double ? "ダブルフィーバー" : "フィーバー", "リーチ"];
+/** 宣言の 1 行の字：「あなた フィーバーリーチ」 */
+export const reachText = (r: FeverReach, names: readonly string[]): string => `${names[r.seat] ?? `席${r.seat}`} ${reachParts(r).join("")}`;
+
+/** 宣言と和了を、起きた順に並べる */
+export function inOrder<R, H>(reaches: readonly FeverReach[], horas: readonly FeverHora[], reach: (r: FeverReach) => R, hora: (h: FeverHora, i: number) => H): (R | H)[] {
+  const at = (k: number) => reaches.filter((r) => r.after === k).map(reach);
+  return [...horas.flatMap((h, i) => [...at(i), hora(h, i)]), ...at(horas.length)];
 }
 
 /** 和了の 1 行の字：「あなた ツモ 18 点」「AI ロン 24 点（← あなた）」 */
@@ -98,7 +109,7 @@ export function aliceStepText(hits: number | null, fall: boolean | null): string
 
 /** まとめの結果の窓の 1 行 */
 export interface SummaryRow {
-  kind: "hora" | "draw" | "rake" | "score";
+  kind: "reach" | "hora" | "draw" | "rake" | "score";
   seat: number;
   text: string;
 }
@@ -125,15 +136,16 @@ export function drawText(d: DrawInfo, names: readonly string[]): string {
 }
 
 /**
- * 局の終わりのまとめ：和了の一覧（順に）・レーキ（席ごと）・席ごとの点の移り（局の始まり → 終わり。差は見せるための引き算だけ）。
+ * 局の終わりのまとめ：「フィーバーリーチ」の宣言と和了の一覧（起きた順に）・レーキ（席ごと）・席ごとの点の移り（局の始まり → 終わり。差は見せるための引き算だけ）。
  * startScores・endScores は牌譜の kyoku_start・kyoku_end の点のまま
  */
-export function summaryRows(t: FeverTable, names: readonly string[], sc: FeverScoring, startScores: readonly number[], endScores: readonly number[], draw: DrawInfo | null = null): SummaryRow[] {
-  const rows: SummaryRow[] = t.horas.map((h, i) => {
+export function summaryRows(t: FeverTable, names: readonly string[], sc: FeverScoring, startScores: readonly number[], endScores: readonly number[], draw: DrawInfo | null = null, reaches: readonly FeverReach[] = []): SummaryRow[] {
+  const win = (h: FeverHora, i: number): SummaryRow => {
     const how = hanLinearText(h, sc) ?? `${h.points} 点`;
     const yaku = yakuText(h);
     return { kind: "hora", seat: h.actor, text: `${i + 1}. ${horaHead(h, names)}　${yaku ? `${yaku}　` : ""}${how}` };
-  });
+  };
+  const rows = inOrder<SummaryRow, SummaryRow>(reaches, t.horas, (r) => ({ kind: "reach", seat: r.seat, text: reachText(r, names) }), win);
   if (draw) rows.push({ kind: "draw", seat: -1, text: drawText(draw, names) });
   (t.rake ?? []).forEach((r, s) => {
     if (r !== 0) rows.push({ kind: "rake", seat: s, text: `レーキ ${names[s] ?? `席${s}`} −${r} 点` });

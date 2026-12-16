@@ -2,7 +2,7 @@
 // 点は牌譜の hora.points のまま（画面で計算しない）
 import type { Hora, SeatView, TableView } from "@mj/log-types";
 import { describe, expect, it } from "vitest";
-import { FEVER_FIELDS, type FeverFields, readFever, readHora, readScoring } from "./fields";
+import { FEVER_FIELDS, type FeverFields, feverReachesOf, readFever, readHora, readScoring } from "./fields";
 import { aliceStepText, aliceTitle, bandText, hanLinearText, horaHead, noticeLines, plateMark, summaryRows, yakuText } from "./text";
 
 const NAMES = ["あなた", "AI（s3c u150）", "RuleBot"];
@@ -128,6 +128,25 @@ describe("fever text (GAME_UI 10.1.2)", () => {
       { kind: "score", seat: 2, text: "RuleBot 0 → −7（−7）" },
     ]);
   });
+});
+
+// 「フィーバーリーチ」の宣言（牌譜の行 reach の印。GAME_PROTOCOL §5.7）
+it("the declarations come from the log's reach lines up to the moment shown, and stand among the wins in order", () => {
+  const line = (event_idx: number, type: string, more: object = {}) => ({ kyoku_idx: 0, event_idx, type, ...more });
+  const lines = [line(3, "reach", { actor: 2 }), line(5, "reach", { actor: 1, fever: { double: true } }), line(8, "hora"), line(9, "reach", { actor: 0, fever: { double: false } }), line(11, "hora"), { ...line(4, "reach", { actor: 1, fever: { double: false } }), kyoku_idx: 1 }];
+  const at = (e: number) => feverReachesOf(lines, 0, e);
+  expect(at(4)).toEqual([]);
+  expect(at(5)).toEqual([{ seat: 1, double: true, after: 0 }]);
+  expect(at(11)).toEqual([{ seat: 1, double: true, after: 0 }, { seat: 0, double: false, after: 1 }]);
+  const t = readFever(withFever(FEVER_FIELDS))!;
+  expect(t.horas).toHaveLength(2);
+  expect(summaryRows(t, NAMES, readScoring(FEVER_RULES), [], [], null, at(11)).map((r) => [r.kind, r.seat, r.kind === "reach" ? r.text : ""])).toEqual([
+    ["reach", 1, "AI（s3c u150） ダブルフィーバーリーチ"],
+    ["hora", 1, ""],
+    ["reach", 0, "あなた フィーバーリーチ"],
+    ["hora", 1, ""],
+    ["rake", 1, ""],
+  ]);
 });
 
 it("readHora keeps the log's fields as they are", () => {

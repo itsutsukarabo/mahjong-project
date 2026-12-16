@@ -87,6 +87,11 @@ test("the settings window: sound, display and the automatic settings take effect
   const names = await page.locator("#keyList .krow > span:first-child").allTextContents();
   expect(names).not.toContain("チー");
   expect(names).toContain("立直");
+  expect(names).toEqual(expect.arrayContaining(["フィーバーリーチ", "ダブルフィーバーリーチ"]));
+  await expect(page.locator('#keyList button[data-key-action="feverReach"]')).toHaveText("F");
+  await expect(page.locator('#keyList button[data-key-action="doubleReach"]')).toHaveText("Shift+F");
+  // 長い名前も、隣のキーのボタンに当たらない
+  expect(await page.locator("#keyList .krow:not(.fixed)").evaluateAll((rs) => rs.filter((r) => r.children[0]!.getBoundingClientRect().right > r.children[1]!.getBoundingClientRect().left).map((r) => r.textContent))).toEqual([]);
   await expect(page.locator("#keyList .krow.fixed")).toHaveText([/Esc（変えられません）/, /F11・Alt\+Enter（変えられません）/, /^窓・タイトルの中で選ぶ・押す↑↓・Enter（変えられません）$/]);
   // 窓の中に収まる（はみ出さない）
   const win = (await page.locator("#prefs").boundingBox())!;

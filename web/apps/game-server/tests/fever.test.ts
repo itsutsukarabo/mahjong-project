@@ -5,6 +5,7 @@ import { NO_PACING, type Pacing } from "@mj/engine/pacing";
 import { check_full_log } from "@mj/engine/wasm";
 import { describe, expect, it } from "vitest";
 import { tableSession } from "../src/engine.ts";
+import { checkUpdate, LeakError } from "../src/guard.ts";
 import type { SeatSpec } from "../src/rooms.ts";
 import { AI, H, Player, standinsOfLog, stopAt, table, tick, told, type Update, until } from "./player.ts";
 
@@ -164,8 +165,28 @@ describe("fever games over the connections", () => {
         for (const u of p.of("update") as Update[]) {
           const last = u.states.at(-1);
           if (u.choices && last?.seats[p.seat]!.tsumogiri_only) throw new Error(`seat ${p.seat} was asked during another seat's fever`);
+          // 「フィーバーリーチ」の候補の印は、選択肢のある人に、その選択肢の分だけ（ほかの人の update には欄もない）
+          expect("fever_reaches" in u, `seat ${p.seat}`).toBe(u.choices !== null);
+          const marks = u.fever_reaches ?? {};
+          expect(Object.keys(marks).filter((a) => !a.startsWith("reach:") || !u.choices!.includes(a))).toEqual([]);
+          if (Object.keys(marks).length > 0) count("decisions with fever marks");
         }
       }
+      // 宣言の印（reach.fever）は、どの席にも同じ行で同じに届く。宣言した人が選んだ時の候補の印とも同じ
+      all.forEach((e, i) => {
+        if (e.type !== "reach") return;
+        for (const p of ps) {
+          expect((p.lines() as Line[])[i], `seat ${p.seat} line ${i}`).toEqual(e);
+          expect(states(p)[i - 1]!.seats[e.actor!]!.fever_reach).toEqual(e.fever ?? null);
+        }
+        count(e.fever ? "fever declarations" : "plain declarations");
+        const me = ps.find((p) => p.seat === e.actor);
+        if (!me) return;
+        const asked = (me.of("update") as Update[]).filter((u) => u.choices !== null && u.from + u.events.length <= i).at(-1)!;
+        const action = g.script[me.seat]![asked.decision!]!;
+        expect(action).toMatch(/^reach:/);
+        expect(asked.fever_reaches![action]).toEqual(e.fever);
+      });
       // 卓の状態の公開の所（手牌とツモのほか全部：フィーバーの印・和了の積み・点・河・抜いた牌）は、どの席にも同じものが同じ行で届く
       const open = (v: TableView) => JSON.stringify({ ...v, result: null, seats: v.seats.map(({ hand: _, drawn: __, ...x }) => x) }, (k, x: unknown) => (k === "concealed" || k === "waits" ? undefined : x));
       const views = ps.map((p) => states(p).map(open));
@@ -182,6 +203,8 @@ describe("fever games over the connections", () => {
       }
     }
     expect(seen.fever).toBe(20);
+    expect(seen["fever declarations"]).toBeGreaterThanOrEqual(24);
+    expect(seen["decisions with fever marks"]).toBeGreaterThan(10);
     expect(seen["wins in fever"]).toBeGreaterThanOrEqual(40);
     expect(seen["hidden draw after a win"]).toBeGreaterThan(100);
   }, 120_000);
@@ -206,6 +229,7 @@ describe("the waits of a fever game (GAME_PROTOCOL 5.6)", () => {
   it("automatic wins and forced draws: every seat gets the lines at the same time, and the wait after a discard is the same whether a win follows or not", async () => {
     const after: Record<string, Set<number>> = { hora: new Set(), tsumo: new Set() };
     let wins = 0;
+    let declared = 0;
     let n = 0;
     for (const g of games([H, H, H], (x) => x.fever >= 0 && x.all.filter((e) => e.type === "hora").length >= 2)) {
       if (++n > 6) break;
@@ -224,6 +248,16 @@ describe("the waits of a fever game (GAME_PROTOCOL 5.6)", () => {
       const st = states(ps[0]!);
       const from = all.findIndex((_, i) => i > 0 && !!st[i - 1]?.seats.some((x) => x.fever));
       expect(from).toBeGreaterThan(0);
+      // 「フィーバーリーチ」の宣言の行と宣言牌は、宣言した人でないどの席にも同じ時に届く（宣言した人には、自分の行動なので先か同じ）
+      all.forEach((e, i) => {
+        if (e.type !== "reach" || !e.fever) return;
+        const others = [0, 1, 2].filter((x) => x !== e.actor);
+        for (const k of [i, i + 1]) {
+          expect(new Set(others.map((x) => at[x]![k])).size, `seed ${n} line ${k}`).toBe(1);
+          expect(at[e.actor!]![k]!).toBeLessThanOrEqual(at[others[0]!]![k]!);
+        }
+        declared++;
+      });
       for (let i = from; i < all.length; i++) {
         // 自分の手番の行動だけは、本人に先に見せる（フィーバーの人の抜き・暗槓。ツモ切りだけの席は選んでいないので同じ時）
         const others = [0, 1, 2].filter((x) => x !== all[i]!.actor);
@@ -239,6 +273,7 @@ describe("the waits of a fever game (GAME_PROTOCOL 5.6)", () => {
       }
     }
     expect(wins).toBeGreaterThan(5);
+    expect(declared).toBeGreaterThanOrEqual(6);
     expect([[...after.hora!], [...after.tsumo!]]).toEqual([[900], [900]]);
   }, 60_000);
 
@@ -316,6 +351,47 @@ describe("a fever game goes on to the end whatever happens on the way", () => {
     (b2.lines() as Line[]).forEach((g, i) => hiddenParts(1, g, all[i]!));
     expect(states(b2).some((v) => v.seats.some((x) => x.fever))).toBe(true);
     expect(await standins(a)).toBeUndefined();
+  }, 60_000);
+
+  it("back on the decision of a fever reach: the marks come again with the choices, but not once the stand-in has taken it", async () => {
+    const marked = (u: Update) => Object.keys(u.fever_reaches ?? {}).length > 0;
+    /** 席 1 が「フィーバーリーチ」を選べる判断まで進めて、そこで止める */
+    const stopped = async () => {
+      const [g] = games([H, H, AI], (x) => x.all.some((e) => e.type === "reach" && e.actor === 1 && e.fever));
+      const t = play([H, H, AI], g!, { time: { enabled: true, per_action: 30, reserve: 0 } });
+      const [a, b] = t.ps as [Player, Player];
+      const usual = b.pick;
+      let asked: Update | null = null;
+      b.pick = (u) => (marked(u) ? ((asked = u), null) : usual(u));
+      t.start();
+      await until(() => asked !== null, "a fever reach to choose");
+      const back = () => {
+        const b2 = new Player(t.hub);
+        [b2.key, b2.seat] = [b.key, 1];
+        b2.pick = () => null;
+        b2.say({ type: "resume", room: t.room, seat_key: b.key });
+        return { b2, u: b2.of("update")[0] as Update };
+      };
+      return { a, b, asked: asked as unknown as Update, back };
+    };
+    // 持ち時間の中で戻った：その判断に、同じ印で
+    const x = await stopped();
+    x.b.conn.gone();
+    const again = x.back();
+    expect([again.u.choices, again.u.decision, again.u.fever_reaches]).toEqual([x.asked.choices, x.asked.decision, x.asked.fever_reaches]);
+    for (const p of [x.a, again.b2]) p.conn.gone();
+    // やめて代わりが引き受けた判断：選択肢も印も付かない
+    const y = await stopped();
+    y.b.say({ type: "leave", seat_key: y.b.key });
+    const late = y.back();
+    expect([late.u.choices, late.u.decision, "fever_reaches" in late.u]).toEqual([null, null, false]);
+    expect(late.b2.of("error")).toEqual([]);
+    // 印だけが残った・選択肢にない印は、送る前の確かめが止める
+    const mine = { ...x.asked, from: 0, events: [], states: [] };
+    expect(() => checkUpdate(1, mine, mine.choices, 0)).not.toThrow();
+    expect(() => checkUpdate(1, { ...mine, choices: null, decision: null, nuki_all: 0 }, null, 0)).toThrow(LeakError);
+    expect(() => checkUpdate(1, { ...mine, fever_reaches: { "reach:XX": { double: false } } }, mine.choices, 0)).toThrow(LeakError);
+    for (const p of [y.a, late.b2]) p.conn.gone();
   }, 60_000);
 
   it("the person in fever leaves, or lets the time run out three times: RuleBot plays on, the others are told, and the log passes the check", async () => {

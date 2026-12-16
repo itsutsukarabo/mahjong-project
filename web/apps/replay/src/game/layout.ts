@@ -2,8 +2,8 @@
 // 置き場所の表（@mj/table-overlay）から出た矩形に置く。矩形の数字はここに書かない。卓の DOM の class も読まない。
 import { tableKindNow } from "@mj/render-2d";
 import { modelLabel } from "@mj/table-model";
-import { GAME_LOCAL_ROWS_2D } from "./rows";
-import { type Anchors, GAME_ROWS_2D, type PlaceRow, type Quad, type Rect, SCREEN, SHARED_ROWS_2D, actionRows2D, nukiRows, overTileRow2D, placeOverlays, plateId, quadOf, screenFit } from "@mj/table-overlay";
+import { GAME_LOCAL_ROWS_2D, NARROW_WHEN_FULL, WIDE_BUTTON } from "./rows";
+import { type Anchors, BUTTON, GAME_ROWS_2D, type PlaceRow, type Quad, type Rect, SCREEN, SHARED_ROWS_2D, actionRows2D, nukiRows, overTileRow2D, placeOverlays, plateId, quadOf, screenFit } from "@mj/table-overlay";
 
 /** 対戦の表（ボタンの行を除く）：両方の画面で使う行 ＋ 対戦だけの行 ＋ 対戦の側に置いた行（rows.ts） */
 const ROWS: readonly PlaceRow[] = [...SHARED_ROWS_2D, ...GAME_ROWS_2D, ...GAME_LOCAL_ROWS_2D];
@@ -54,9 +54,18 @@ export function placeAtRect(e: HTMLElement, r: Rect): void {
   e.style.height = `${r.h}px`;
 }
 
-/** ボタンの矩形（左から右へ。持ち時間の左に右づめ）と、段の空いた所（自分の札とボタンの間。案内の文の場所） */
-export function actionRects(anchors: Anchors, count: number): { buttons: Rect[]; rest: Rect; pushed: string[] } {
-  const { rects, pushed } = placeOverlays(anchors, [...gameRows(), ...actionRows2D(count)]);
+/** ボタンの幅（左から右へ。kinds はボタンの種類） */
+export function buttonWidths(kinds: readonly string[]): number[] {
+  const full = kinds.length >= MAX_ACTIONS && kinds.some((k) => k in WIDE_BUTTON);
+  return kinds.map((k) => WIDE_BUTTON[k] ?? (full ? NARROW_WHEN_FULL[k] : undefined) ?? BUTTON.w);
+}
+
+/** ボタンの矩形（左から右へ。持ち時間の左に右づめ。kinds はボタンの種類）と、段の空いた所（自分の札とボタンの間。案内の文の場所） */
+export function actionRects(anchors: Anchors, kinds: readonly string[]): { buttons: Rect[]; rest: Rect; pushed: string[] } {
+  const count = kinds.length;
+  const widths = buttonWidths(kinds);
+  // 表の行は右から（action-0 が持ち時間の隣）
+  const { rects, pushed } = placeOverlays(anchors, [...gameRows(), ...actionRows2D(count).map((r, i) => ({ ...r, w: widths[count - 1 - i]! }))]);
   const buttons = Array.from({ length: count }, (_, i) => rects[`action-${count - 1 - i}`]!);
   const plate = rects[plateId("self")]!;
   const gap = 8;
