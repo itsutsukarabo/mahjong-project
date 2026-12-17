@@ -189,9 +189,31 @@ def diff_ci(a: dict, b: dict, v: str, c: str, reps: int = 2000, seed: int = 1) -
     return [float((S.sum(1) / C.sum(1)).mean()), *(float(q) for q in np.quantile(z, [0.025, 0.975]))]
 
 
+def excess_ci(a: dict, b: dict, v: str, reps: int = 2000, seed: int = 1) -> list[float]:
+    """（条件が変わる場面の a − b）−（変わらない場面の a − b）と、その 95%：[値, 下, 上]。STAGE3_PLAN §11.2 の測り 1 の決め方。
+    2 つの場面の組は同じ半荘から出るので、半荘を同時に抜き直す（別々の幅を足し引きしない）"""
+    games = np.unique(np.concatenate([np.array(a[f"{v}|{k}|{c}"], float).reshape(-1, 6)[:, 0] for k in KINDS for c in ("changed", "same")]))
+    w = np.random.default_rng(seed).multinomial(len(games), np.full(len(games), 1 / len(games)), size=reps)
+    val, z = {}, {}
+    for c in ("changed", "same"):
+        m, r = [], []
+        for k in KINDS:
+            x, y = (np.array(o[f"{v}|{k}|{c}"], float).reshape(-1, 6) for o in (a, b))
+            assert len(x) == len(y) and (x[:, 0] == y[:, 0]).all(), "同じ場面で比べる"
+            if not len(x):
+                continue
+            g = np.searchsorted(games, x[:, 0])
+            s, n = np.bincount(g, x[:, 1] - y[:, 1], len(games)), np.bincount(g, minlength=len(games))
+            m.append(s.sum() / n.sum())
+            r.append((w @ s) / np.maximum(w @ n, 1))
+        val[c], z[c] = np.mean(m), np.mean(r, 0)
+    return [float(val["changed"] - val["same"]), *(float(q) for q in np.quantile(z["changed"] - z["same"], [0.025, 0.975]))]
+
+
 def compare(a) -> None:
     A, B = (json.loads((a.dir / f"react_{n}.json").read_text(encoding="utf-8")) for n in (a.a, a.b))
-    print(json.dumps({f"{v}|{c}": [round(x, 5) for x in diff_ci(A, B, v, c)] for v in VARIANTS for c in ("changed", "same")}))
+    print(json.dumps({f"{v}|{c}": [round(x, 5) for x in diff_ci(A, B, v, c)] for v in VARIANTS for c in ("changed", "same")}
+                     | {f"{v}|changed-same": [round(x, 5) for x in excess_ci(A, B, v)] for v in VARIANTS}))
 
 
 def main() -> None:

@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from mjrl.probes.rank_react import KINDS, NAMES, TILES, condition_change, diff_ci, tile_actions
+from mjrl.probes.rank_react import KINDS, NAMES, TILES, condition_change, diff_ci, excess_ci, tile_actions
 
 
 def blank():
@@ -42,3 +42,17 @@ def test_the_difference_is_the_mean_of_the_three_kinds():
 
     v, lo, hi = diff_ci(out(0.05), out(0.0), "own_score_swap", "changed", reps=200)
     assert np.allclose([v, lo, hi], 0.05)
+
+
+def test_a_rise_in_both_kinds_of_scenes_is_not_counted_as_reading_the_condition():
+    rng = np.random.default_rng(0)
+    noise = {(k, c): rng.normal(0, 0.01, 40) for k in KINDS for c in ("changed", "same")}
+
+    def out(changed, same):
+        up = {"changed": changed, "same": same}
+        return {f"own_score_swap|{k}|{c}": [[g, 0.2 + up[c] + (n[g] if up[c] else 0), 0, 0, 0, 0] for g in range(40)] for (k, c), n in noise.items()}
+
+    v, lo, hi = excess_ci(out(0.05, 0.05), out(0, 0), "own_score_swap", reps=500)
+    assert lo < 0 < hi and abs(v) < 0.01  # 持ち点全体に敏感になっただけ
+    v, lo, hi = excess_ci(out(0.08, 0.05), out(0, 0), "own_score_swap", reps=500)
+    assert lo > 0 and lo < v < hi and abs(v - 0.03) < 0.01
