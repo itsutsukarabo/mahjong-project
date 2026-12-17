@@ -1687,11 +1687,18 @@ impl Game {
 ### 22.6 手間［推測］
 mj-core はコードとテストで 30 分ほどと、守りの一式・push の検査に 1 時間ほど。観測も形も変わらないので危なさは小さい。mj-py（`starts`・袋・`stop_at`）は別の push にする。
 
-### 22.7 決めてほしいこと
-1. 起家：(a) 席 0 ＝ 起家のまま、欄を足さない（推奨）、(b) 起家の欄を足す
-2. 始めの状態を渡した対局の牌譜：(a) 最初は書かない（推奨）、(b) LOG_FORMAT に印を足して書く
-3. mj-py の `starts`・袋・`stop_at` をだれが作るか。袋の形（§22.3 の 2）は学習が決める
-4. 対戦の `start_state` を今入れるか、局ごとのモデルの切り替えを作る時にするか
+### 22.7 決まったこと（オーナー 2026-12-18）
+1. 起家：**席 0 ＝ 起家のまま**。欄を足さない
+2. 始めの状態を渡した対局の牌譜：**最初は書かない**。要るようになったら LOG_FORMAT に印を足す話として別に決める
+3. **mj-py の `starts`・袋・`stop_at` は学習が作る**。フィーバーは `Game::from_state` と `TableState::check` とそのテスト（§22.4）だけ。呼ぶ側の約束は §22.8
+4. 対戦の `start_state` は**今は入れない**（学習は 1 つのモデル、CURRICULUM_V2 §2.1）
+
+### 22.8 呼ぶ側（学習の mj-py）との約束
+- `Game::from_state(rules, walls, start)`：`start` が §22.1 の条件に合わなければ `Err(理由)` を返し、卓を作らない。直して進めることはしない。条件は `TableState::check` と同じで、袋を作る時に先に確かめてよい
+- `Game::new` は今と同じ（中身は `begin` に移すだけ、`check` も通さない）。`starts`・`stop_at` を渡さない卓は、今と 1 ビットも同じ配列になる（§22.5 の突き合わせで確かめるのは学習）
+- 始めた後の局は、ふつうの半荘と同じ進み方（`progress`・`settle`・終局の精算）。`kyoku_idx` は 0 から数える。種から作る山は「始めてから何局目か」で決まる
+- 「この局を過ぎたら閉じる」（`stop_at`）は mj-py の側で、局の始まりの状態（`kyoku_ends` の `next`）を見て閉じる。エンジンには足さない
+- 牌譜は書かない（上の 2）。`record_logs` と一緒に渡されたら、mj-py が断るか書かないかは学習が決める
 
 ## 23. フィーバーの発動の条件 A の直し（オーナー 2026-12-17）
 **決定**：A は「**同じ種類の 7 を 3 枚以上**」。7m・7p・7s をまたいで合わせた 3 枚では発動しない。赤 7・虹 7 は同じ種類。数える範囲と時点（宣言牌を切った後の 13 枚 ＋ 暗槓、Q-A9 の A）、ダブルの 3 つの条件は変えない。「A と B の両方」の A は、この A。
@@ -1775,3 +1782,102 @@ mj-core はコードとテストで 30 分ほどと、守りの一式・push の
 **直すかと、直し方の形（オーナーが決める）**
 - (a) **観測の版の設定にする**（推奨）：`Observer` に設定を 1 つ足し、既定は今のまま。新① からの学習だけが新しい値を使う。前のモデル（旧 s3・s3d3）は前の値で読み続けられるので、物差しの相手・配信・対戦がそのまま動く。モデルごとにどちらの版かを書いておき、mj-py と mj-wasm が読む所が要る（学習・対戦の持ち物）
 - (b) そのまま直す：形は簡単だが、前のモデルが学んだ時と違う値を読む（和了の欄で 15% の和了、`cand_x` はダブル立直の候補だけ）
+
+## 25. 新しい観測の版・新②〜⑧ のための mj-core の関数（設計の一覧、2026-12-18。**コードはまだない**）
+OBS_V3_DESIGN A.2・§D.1 の 4a・5・7・8・§D.2 の 6、CURRICULUM_V2 §5.1（3 着確定の和了を外す）、§22 の `Game::from_state` を 1 つの一覧にした。
+
+**守り方（全部に共通）**
+- どれも**今の関数の横に足す**。今の `win_now`・`win_outlook`・`has_yaku_now`・`analysis.rs` の関数は中身も引数も変えない。今の版の観測（OBS_V2 を含む）は 1 ビットも変わらない（D-147）
+- ルールの式（点数・支払い・終わり・裏ドラ）は、エンジンの関数（`yaku::evaluate_ext`・`score::hora_deltas`・`game::after_kyoku`）を呼ぶだけにする。観測の側（mj-features）にも Python にも書かない（原則 1）
+- 確かめ（全部の区切りで）：牌譜の golden、`f15_obs_unchanged`（`MJ_FULL=1`）、D-147 の A テスト、`obs_bench` の 6 つの指紋、RuleBot の対局の指紋
+- `analysis.rs` は重なる所なので、直す前に差分をオーナーに報告する（下の 3 の `analysis.rs` 385 行の分）
+
+### 25.1 一覧
+| # | 頼み | 足す関数（どれも新しい名前） | 場所 | 中で使うもの |
+|---|---|---|---|---|
+| 1 | A.2 全員の逆転条件 | `reversal_table(rules, t: &TableView, pao: [Option<u8>; 3]) -> Option<ReversalTable>` | `kyoku/outlook.rs` | `hora_deltas`・`after_kyoku` |
+| 2 | §D.1 4a その場で確定している役 | `struct WinSituation`、`Kyoku::win_situation(seat, how) -> WinSituation`、`SeatView::win_now_v3(rules, t, hand, w, loser, red_ron, &WinSituation) -> Option<WinNow>` | `kyoku.rs`（事実を集める）、`kyoku/outlook.rs` | 本物の和了と同じ `WinInput` の作り方 |
+| 3 | §D.1 5 ダブル立直 | `WinSituation.riichi`（上）、`Kyoku::riichi_kind_if_declared(seat) -> RiichiKind`、`SeatView::win_outlook_v3(.., riichi_kind)`、`analysis.rs` の立直の点の横の版 | `kyoku.rs`・`outlook.rs`・`analysis.rs`（重なる所） | 立直の宣言でダブルかを決める今の条件（`kyoku.rs` 1737 行） |
+| 4 | §D.1 7 役があるか（ロン・ツモ） | `SeatView::yaku_now(rules, hand) -> YakuNow { ron: bool, tsumo: bool }` | `outlook.rs` | `win_eval`（ツモの時は `tsumo = true`） |
+| 5 | §D.1 8 包 | `WinSituation.pao: Option<u8>`（包の人。決まっている時だけ）。`win_now_v3` と 1 が `hora_deltas` に渡す | `kyoku.rs`（`pao_for` 2434 行の判定を、和了の前に見える形で） | `pao_for`・`yakuman.pao_scope` |
+| 6 | §D.2 6 赤の口 | `SeatView::after_discard(&self, t: Tile) -> SeatView`（手の中の牌・赤 5・赤 7・虹 7 の数を 1 枚分減らした写し） | `analysis.rs`（重なる所）か `outlook.rs` | なし（数え直すだけ） |
+| 7 | CURRICULUM_V2 §5.1 | `Kyoku::ai_skip_win(seat, action: &Action) -> Option<SkipKind>`、`enum SkipKind { Tsumo, Ron, KitaRon, Chankan }` | `kyoku.rs` | 本物の和了の評価（`evaluate_player`）・`pao_for`・`hora_deltas`・`after_kyoku`・河 |
+| 8 | 新②〜⑧ の始まりの状態 | `TableState::check(rules)`、`Game::from_state(rules, walls, start)`（§22.2） | `game.rs` | `begin`（今の `new` の中身） |
+
+### 25.2 それぞれの形
+**1. `reversal_table`**
+```rust
+/// 基本点の段（15）。1 翻 30・40・50 符、2 翻 30・40・50 符、3 翻 30・40・50 符、4 翻 30 符、満貫、跳満、倍満、三倍満、役満
+pub const STEP_BASES: [i64; 15] = [240, 320, 400, 480, 640, 800, 960, 1280, 1600, 1920, 2000, 3000, 4000, 6000, 8000];
+pub struct ReversalTable {
+    /// [和了する席（判断する人から見た相対 0..3）][抜く相手（和了する席から見た次の席・その次）][道（その相手から直撃・もう 1 人からロン・ツモ）]
+    /// ＝ 抜くのに要る最小の段（0 ＝ もう上、1..=15、16 ＝ 届かない）
+    pub need: [[[u8; 3]; 2]; 3],
+    /// [和了する席][道（ツモ・次の席からロン・その次からロン）] ＝ 半荘が終わる最小の段（16 ＝ どの段でも終わらない）
+    pub ends: [[u8; 3]; 3],
+}
+```
+- `TableView` は今の持ち点（成立した立直の棒を引いた後）・供託・局の始めの状態（本場・親）を持っているので、A.2 の `(st, kyotaku_now)` の代わりにこれを受け取る
+- 段ごと・道ごとに `hora_deltas`（本場あり）、供託を和了者へ、`after_kyoku` で局の後の順位と終わり。同点は席 0 から近い席が上（`ranks`、§22.7 の 1）
+- 「抜く」は、局の後（終わるなら最終）の順位で、その相手より上になること
+- `pao`：和了する席ごとの包の人（5 と同じ事実）。役満の段だけに効く
+- 三麻で、点数の方式が `fu_han` のルールだけ。四麻とフィーバー（`points.scoring` が翻ごとの点）は `None`（学習は三麻だけ）
+- 使い回し：中身は `TableView` と `pao` だけで決まる純粋な関数。同じ間は前の結果を使うのは呼ぶ側（mj-features）
+
+**2. `WinSituation`（4a）**
+```rust
+pub struct WinSituation {
+    pub haitei: bool, pub houtei: bool, pub rinshan: bool, pub chankan: bool,
+    pub first_draw: bool, pub ippatsu: bool,
+    pub riichi: RiichiKind,   // 3 のダブル立直
+    pub pao: Option<u8>,      // 5 の包の人
+}
+pub enum WinHow { Tsumo, Ron { from: u8 }, KitaRon { from: u8 }, Chankan { from: u8 } }
+```
+- `Kyoku::win_situation(seat, how)`：本物の和了が `evaluate_player`（`kyoku.rs` 1013 行）に渡す値と同じ式で作る。**本物の和了の道も、この関数を呼ぶ形に置き替える**（式を 2 つにしない）。置き替えで値が変わらないことは守りの一式で確かめる
+- `win_now_v3` は `WinSituation` を `WinInput` に入れて評価する。裏ドラは入れない（和了を選ぶ時には見えていない。§24 の補足、§D.1 4b）
+- 4b（裏の期待値と分布、一発・海底の事実の欄）は学習が形を決めてからにする。この一覧には入れない
+- テスト用だけに、裏ドラの表示牌を入れて評価する口（`#[doc(hidden)]`）を置き、**全部の和了で、牌譜の点と一致**することを確かめる（`outlook_win.rs` の「裏ドラ・一発などの付いた和了を除く」を外す）
+
+**3. ダブル立直（5）**
+- 立直している人の和了の判断：`WinSituation.riichi` に、その人の本当の立直（`Single`／`Double`）を入れる
+- これから立直する列（`win_outlook_v3`、`analysis.rs` の立直の点の横の版）：`riichi_kind_if_declared(seat)` が、今この席が立直を宣言したらダブル立直になるか（第 1 巡・鳴きなし。宣言の時の今の条件と同じ式）を返し、その種類で数える
+- `analysis.rs` 385 行（`wait_info_sets` の中の `RiichiKind::Single`）は今の関数を変えず、種類を受け取る横の版を足す。重なる所なので差分を先に報告する
+
+**4. `yaku_now`（7）**
+- `ron`：今の `has_yaku_now` と同じ（待ちのどれかで、ダマのロンで役がある。副露の役牌・手の中の役牌の暗刻）
+- `tsumo`：門前ならいつも true（門前清自摸和）。副露していれば、待ちのどれかでツモの評価に役がある
+- 今の `has_yaku_now` は残す（OBS_V2 が使っている）
+
+**5. 包（8）**
+- 包の人は、大三元・大四喜の 3 つ目・4 つ目の副露を鳴かせた席で、副露が見えた時点で決まる（公開の事実）。`pao_for` の判定を、和了の結果ではなく副露から引ける形に分ける
+- 責任払いの対象の基本点（`pao_scope`）は、和了の結果（役満の内訳）が要るので `win_now_v3` の中で決める。1 の `reversal_table` は役満の段で全額を対象にする［近似。複合役満の分け方は段では表せない］
+
+**6. `after_discard`（赤の口）**
+- `tile_x` は打牌の候補ごとに「その牌を切った後の手」で点を見る。今は手の中の牌の数だけを減らし、赤の数（`SeatView::aka`、フィーバーの `ext.red_sevens`・`rainbow_sevens`）が残る。候補が赤のときは赤を 1 枚減らした写しを作る
+- 観測の側は、赤の候補（37 種のうち赤の 3 種、フィーバーは赤 7・虹 7 も）で、この写しを使って今の関数を呼ぶ。今の関数は変えない
+
+**7. `ai_skip_win`（CURRICULUM_V2 §5）**
+- `action` が和了の行動（ツモ・ロン・北へのロン・槍槓）のとき、§5 の 2〜5 が**全部**成り立てば `Some`。条件 1（天鳳の報酬か）は呼ぶ側が決め、成り立たなければ呼ばない
+- 2・3・4：その和了の本物の点（`evaluate_player`、包を含む）に、**裏ドラ・槓裏が一番よく乗った翻**を足した点で、`hora_deltas`・供託・`after_kyoku` を通す。半荘が終わり、そのうえで最終の順位が 3 着なら成り立つ。「一番よく乗る」は、立直している時、裏の表示牌の数だけ「和了者の手と副露で一番多い種類の枚数」を足す（自分から見えている 4 枚が全部見えている種類の表示牌は除く）。裏が少ない方が順位は上がらないので、一番多い時に 3 着なら、どの裏でも 3 着［推測：点が増えるほど順位は下がらない。テストで確かめる］
+- 5：ツモなら成り立つ。ロン・北へのロン・槍槓は、和了者でも放銃者でもない席の**全員**が、その牌と同じ種類の牌を自分の河に捨てている（赤も同じ種類、鳴かれた捨て牌も含める）
+- 見えている情報と自分の手だけを使う（相手の手・山を見ない）
+- 三麻だけ（四麻は `None`）
+- テスト：(a) 外した和了をエンジンで実際にさせ、裏の表示牌を一番よく乗る牌に置いた山でも、`game_end` の順位が 3 着、(b) 5 の条件で外したロンの場面で、ほかの席にロンの選択肢がない、(c) 外さなかった場面の `mask` と牌譜が 1 ビットも同じ（D-147。この関数は合法手を変えない）、(d) 条件を 1 つずつ外すと `None` になる局面を手で組む
+
+**8. `Game::from_state`**：§22 のとおり（約束は §22.8）
+
+### 25.3 作る順と区切り［手間は推測］
+1. 8（`from_state`）：新②の前に要る。§22.6 の見積もり
+2. 2・3・4・5（和了の欄の直し）：`WinSituation` を作り、本物の和了の道も同じ関数に置き替える。守りの一式が一番大事な区切り
+3. 1（`reversal_table`）：2 の包の事実を使う
+4. 6（赤の口）と 3 の `analysis.rs` の横の版：重なる所の差分を報告してから
+5. 7（`ai_skip_win`）：2 の評価と 1 の考え方を使う
+
+各区切りで、足した関数のテストと守りの一式を通してから push する。mj-features・mj-py の呼び方は学習が作る。
+
+### 25.4 決めてほしいこと
+1. 段の 15 個（`STEP_BASES`）：上の案（1〜3 翻の 30・40・50 符、4 翻 30 符、満貫〜役満）でよいか。OBS_V3_DESIGN A.1 は「1 翻 30 符〜役満」とだけある
+2. 逆転条件に包を入れるか：(a) 入れる（役満の段だけ、全額を対象。推奨。§D.1 8「A の逆転条件も同じ」）、(b) 入れない（A.2 の「包なし」のまま）
+3. `ai_skip_win` の条件 1：(a) 呼ぶ側が決め、成り立たなければ呼ばない（推奨。エンジンは報酬を知らない）、(b) 引数で渡す（CURRICULUM_V2 §5.1 の文）
+4. 6 の写し（`after_discard`）の場所：(a) `outlook.rs`（推奨。重なる所を触らない）、(b) `analysis.rs`（`SeatView` の定義の横）
