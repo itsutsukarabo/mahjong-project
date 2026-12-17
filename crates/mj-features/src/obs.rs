@@ -7,30 +7,38 @@
 //! - **価値関数だけの入力**（[`Observation::critic`]）は全情報のイベント列から作る（学習時だけ使う）
 //! - 同じ入力からは常に同じ観測になる（乱数・時刻・ハッシュの順序に依らない）
 
-use crate::{NUM_ACTIONS, legal_mask, tile_index};
+use crate::wide::{is_wide, new_tile_slot, wide_legal_mask, wide_tile_index};
+use crate::{NUM_ACTIONS, NUM_TILES, legal_mask, tile_index};
 use mj_core::action::Action;
 use mj_core::agari::Forms;
 use mj_core::catalog::{CATALOG, Item, Kind};
 use mj_core::event::Event;
 use mj_core::kyoku::{FeverSeen, KanAct, SeatExt, SeatView};
 use mj_core::rules::{
-    AnkanVisibility, GameLength, NorthAsMeld, Rules, Scoring, WallLayout, lookup, rules_to_table,
+    AnkanVisibility, GameLength, NorthAsMeld, RonOnKitaHands, Rules, Scoring, WallLayout, lookup,
+    rules_to_table,
 };
 use mj_core::shanten::ShantenCalc;
 use mj_core::tile::{KindCounts, NUM_KINDS, Tile, TileKind, Variant};
-use mj_core::wall::dora_kinds_from_indicator;
-use mj_core::wall_layout::WallTracker;
+use mj_core::wall::{dora_kinds_from_indicator, tile_multiset};
+use mj_core::wall_layout::{FlippedTiles, WallTracker};
 use mj_core::yaku::{OpenKind, OpenSet};
 
+mod fever;
 mod x;
-pub use x::{ACT_X, ACT_X_PER, ACT_X_SLOTS, ObservationX, STATE_X, TILE_X, TILE_X_PER};
+pub use fever::{FEVER_X, FEVER_X_SECTIONS};
+pub use x::{
+    ACT_X, ACT_X_PER, ACT_X_SLOTS, ACT_X_SLOTS_WIDE, ObservationX, STATE_X, TILE_X, TILE_X_PER,
+    TILE_X_PER_WIDE,
+};
 
 const NORTH: usize = 30;
 const UNKNOWN_TILE: i16 = 37;
 const NO_TILE: i16 = 38;
 
 /// イベント列の1つ（トークン）の欄の数：[種類, 席（自分から見た相対 0〜3）, 牌（0〜36、37 = 見えない、38 = なし）,
-/// 付加1, 付加2, 位置（局の中の順番 0〜）]
+/// 付加1, 付加2, 位置（局の中の順番 0〜）]。広い卓（[`crate::wide`]）だけ、牌 39〜45 ＝ 足した牌（牌の番号 37〜43 ＋ 2）、
+/// 立直の 2 つの行の付加1 ＝ フィーバーの印（なし 0・フィーバー 1・ダブル 2）
 pub const EVENT_FIELDS: usize = 6;
 
 /// イベント列の長さの上限（D-045：1局 192 件）
@@ -96,17 +104,24 @@ pub enum ViewEvent {
     },
     Reach {
         actor: u8,
+        /// フィーバーリーチの宣言の印（牌譜の `reach.fever`。`Some(ダブルか)`）
+        fever: Option<bool>,
     },
     ReachAccepted {
         actor: u8,
         scores: Vec<i32>,
         kyotaku: u32,
-        /// この立直でフィーバーに入ったか（牌譜の `reach_accepted.fever` がある）
-        fever: bool,
+        /// この立直でフィーバーに入ったら `Some(ダブルか)`（牌譜の `reach_accepted.fever`）
+        fever: Option<bool>,
     },
-    /// フィーバーの人の和了（`hora.continues = true`。この後も局が続く）。持ち点は全員に見える。トークンにはしない
+    /// フィーバーの人の和了（`hora.continues = true`。この後も局が続く）。持ち点・裏ドラ表示牌・アリスでめくった牌は全員に見える。
+    /// トークンにはしない
     FeverWin {
         scores: Vec<i32>,
+        /// 見せた裏ドラ表示牌の全部（前の和了で見せた分も入る）
+        ura: Vec<Tile>,
+        /// アリスでめくった牌（めくった順）
+        flipped: Vec<Tile>,
     },
     Call {
         kind: i16,
@@ -166,7 +181,10 @@ pub fn seat_view(rules: &Rules, events: &[Event], seat: u8) -> Vec<ViewEvent> {
                 tile: *pai,
                 tsumogiri: *tsumogiri,
             },
-            Event::Reach { actor, .. } => ViewEvent::Reach { actor: *actor },
+            Event::Reach { actor, fever } => ViewEvent::Reach {
+                actor: *actor,
+                fever: *fever,
+            },
             Event::ReachAccepted {
                 actor,
                 scores,
@@ -176,7 +194,7 @@ pub fn seat_view(rules: &Rules, events: &[Event], seat: u8) -> Vec<ViewEvent> {
                 actor: *actor,
                 scores: scores.clone(),
                 kyotaku: *kyotaku,
-                fever: fever.is_some(),
+                fever: *fever,
             },
             Event::Chi {
                 actor,
@@ -216,6 +234,8 @@ pub fn seat_view(rules: &Rules, events: &[Event], seat: u8) -> Vec<ViewEvent> {
             },
             Event::Hora(h) if h.continues == Some(true) => ViewEvent::FeverWin {
                 scores: h.scores.clone(),
+                ura: h.ura_indicators.clone(),
+                flipped: h.alice_flipped.clone().unwrap_or_default(),
             },
             // ほかの和了・流局・局の終わりは判断ポイントの後にしか来ない
             Event::Hora(_) | Event::Ryukyoku(_) | Event::KyokuEnd(_) => continue,
@@ -242,7 +262,7 @@ pub struct Observation {
     pub policy: Vec<f32>,
     /// イベント列（局の始めから。トークンの欄は [`EVENT_FIELDS`]）
     pub events: Vec<[i16; EVENT_FIELDS]>,
-    /// 合法手マスク（325）
+    /// 合法手マスク（325。広い卓は 370）
     pub mask: Vec<bool>,
     /// 価値関数だけの入力（隠れた情報。学習時だけ使う）
     pub critic: Vec<f32>,
@@ -264,6 +284,8 @@ pub struct Observation {
     pub opp_facts_ext: Vec<f32>,
     /// D-151：卓の見えている事実 [`TABLE_FACTS`]：供託の本数、自分が立直を宣言したか、聴牌料の合計 / [`points_scale`]、局の始めの供託の本数
     pub table_facts: Vec<f32>,
+    /// F1-5b：フィーバーの卓の足した欄（[`FEVER_X`]、並びは [`FEVER_X_SECTIONS`]。見えている情報だけ）。広い卓でなければ空
+    pub fever_x: Vec<f32>,
 }
 
 /// D-151：相手ごとの事実の幅（安全 34 ＋ 立直 1 ＋ 門前の枚数 1）
@@ -283,6 +305,11 @@ pub const TABLE_FACTS: usize = 4;
 
 /// D-105 の `cand_waits` の長さ（打牌 37 ＋ 北抜き・槓 70）
 pub const CAND_WAIT_SLOTS: usize = 37 + CAND_KAN_SLOTS;
+/// 広い卓で `cand_waits`・`cand_x` の末尾に足す候補の数：足した牌の打牌 7（牌の番号 37〜43 の順）、北以外の抜きドラ 3（1m・フィ萬・バ萬）
+pub const NEW_CANDS: usize = 7;
+pub const NEW_NUKI: usize = 3;
+/// 広い卓の `cand_waits` の長さ（117）
+pub const CAND_WAIT_SLOTS_WIDE: usize = CAND_WAIT_SLOTS + NEW_CANDS + NEW_NUKI;
 
 /// 打牌の候補（牌の番号 37）ごとの特徴の数（D-084・D-087）：
 /// 0 その牌を切ると聴牌か、1 待ちの種類の数 / 3、2 待ちの見えない枚数 / 12、3 ダマでロンして役の付く待ちの見えない枚数 / 12、
@@ -302,6 +329,8 @@ pub const CAND_KAN: usize = 6;
 pub const CAND_KAN_SLOTS: usize = 2 + 34 + 34;
 /// `cand_x` の次元（37 × 11 ＋ ポン 5 ＋ 見送り 5 ＋ 北抜き・槓 70 × 6）。D-101 の区画は末尾に足した（前の区画の位置は変えない）
 pub const CAND_X: usize = 37 * CAND_PER_TILE + 2 * CAND_CALL + CAND_KAN_SLOTS * CAND_KAN;
+/// 広い卓の `cand_x` の長さ（932）：末尾に、足した牌の打牌 7 × 11、北以外の抜きドラ 3 × 6。足した牌の打牌は、ふつうの牌の行には入らない
+pub const CAND_X_WIDE: usize = CAND_X + NEW_CANDS * CAND_PER_TILE + NEW_NUKI * CAND_KAN;
 
 /// 補助タスクのラベルの区画（相対の席 1〜3 の順。三麻・四麻で同じ長さ。いない席は 0）
 /// - `opp_hand`：他家の手の中の牌の枚数（34 種 × 3、0〜4 の整数）
@@ -340,6 +369,9 @@ pub struct Observer {
     rule_features: Vec<f32>,
     /// 点の欄を割る数（[`points_scale`]）
     scale: f32,
+    /// 広い卓か（[`is_wide`]。牌の一覧を作るので 1 回だけ求める）と、足した牌ごとのルールの枚数
+    wide: bool,
+    new_copies: [u8; NEW_CANDS],
 }
 
 /// 点の欄を割る数（FEVER_RULES_PLAN §20.7 の ◆17）：フィーバーの点数の方式（`points.scoring = "han_linear"`、和了の中央 22 点）は 100、
@@ -368,6 +400,17 @@ impl Observer {
             forms: Forms::of(rules),
             rule_features: rule_features(rules),
             scale: points_scale(rules),
+            wide: is_wide(rules),
+            new_copies: {
+                let mut n = [0; NEW_CANDS];
+                for i in tile_multiset(&rules.tiles)
+                    .into_iter()
+                    .filter_map(new_tile_slot)
+                {
+                    n[i] += 1;
+                }
+                n
+            },
         }
     }
 
@@ -425,11 +468,19 @@ impl Observer {
         );
         // self 区画の先頭は (シャンテン数 + 1) / 8（小さな整数なので f32 で正確に戻せる）
         let shanten = (policy[N_HAND] * 8.0 - 1.0).round() as i8;
+        let fever_x = if self.wide {
+            self.fever_x(&st, seat, choices, &policy)
+        } else {
+            Vec::new()
+        };
         let o = Observation {
+            fever_x,
             shanten,
             policy,
             events: tokens,
-            mask: {
+            mask: if self.wide {
+                wide_legal_mask(choices)
+            } else {
                 let m = legal_mask(choices);
                 debug_assert_eq!(m.len(), NUM_ACTIONS);
                 m
@@ -445,11 +496,27 @@ impl Observer {
         (o, st)
     }
 
-    /// D-105：候補ごとの後の形の待ち（[`CAND_WAIT_SLOTS`]）
+    /// この卓の牌の番号（広い卓は足した牌を 37〜43 にする）
+    fn ti(&self, t: Tile) -> usize {
+        if self.wide {
+            wide_tile_index(t)
+        } else {
+            tile_index(t)
+        }
+    }
+
+    /// D-105：候補ごとの後の形の待ち（[`CAND_WAIT_SLOTS`]・[`CAND_WAIT_SLOTS_WIDE`]）
     fn cand_waits(&self, st: &State, seat: u8, choices: &[Action]) -> Vec<u64> {
         let rules = &self.rules;
         let v = self.view_of(st, seat);
-        let mut out = vec![0u64; CAND_WAIT_SLOTS];
+        let mut out = vec![
+            0u64;
+            if self.wide {
+                CAND_WAIT_SLOTS_WIDE
+            } else {
+                CAND_WAIT_SLOTS
+            }
+        ];
         let mut by_kind: [Option<u64>; NUM_KINDS] = [None; NUM_KINDS];
         for a in choices {
             let (slot, w) = match a {
@@ -457,7 +524,9 @@ impl Observer {
                     let k = tile.kind().index();
                     let w = *by_kind[k]
                         .get_or_insert_with(|| v.discard_waits(rules, &self.calc, tile.kind()));
-                    (tile_index(*tile), w)
+                    let i = self.ti(*tile);
+                    let new = i.checked_sub(NUM_TILES).map(|j| CAND_WAIT_SLOTS + j);
+                    (new.unwrap_or(i), w)
                 }
                 Action::Kita => (
                     37,
@@ -468,6 +537,11 @@ impl Observer {
                         TileKind::new(30).expect("north"),
                     )
                     .map_or(0, |l| l.waits),
+                ),
+                Action::KitaTile(k) if self.wide => (
+                    CAND_WAIT_SLOTS + NEW_CANDS + k.index() / 2,
+                    v.kan_lookahead(rules, &self.calc, KanAct::Kita, *k)
+                        .map_or(0, |l| l.waits),
                 ),
                 Action::Daiminkan => match st.last_discard {
                     Some(k) => (
@@ -527,13 +601,18 @@ impl Observer {
                 .collect(),
             // 天鳳三麻・雀魂三麻ではいつも `SeatExt::default()`
             ext: SeatExt {
-                pulled: st.own_pulled,
+                // 北は `SeatView::kita` から（`SeatExt::pulled` は北以外だけ）
+                pulled: {
+                    let mut p = st.nuki[s];
+                    p[NORTH] = 0;
+                    p
+                },
                 red_sevens: st.own_red_sevens,
                 rainbow_sevens: st.own_rainbow_sevens,
                 north_yakuhai: self.rules.kita.north_as_meld == NorthAsMeld::Yakuhai,
-                fever: st.fever.map(|(p, wins)| FeverSeen {
-                    mine: p == seat,
-                    wins,
+                fever: st.fever.map(|f| FeverSeen {
+                    mine: f.seat == seat,
+                    wins: f.wins,
                 }),
             },
         }
@@ -543,15 +622,15 @@ impl Observer {
     fn cand_features(&self, st: &State, seat: u8, choices: &[Action]) -> Vec<f32> {
         let rules = &self.rules;
         let v = self.view_of(st, seat);
-        let mut out = vec![0f32; CAND_X];
+        let mut out = vec![0f32; if self.wide { CAND_X_WIDE } else { CAND_X }];
         let mut done = [false; NUM_KINDS];
         let mut per_kind = [[0f32; CAND_PER_TILE]; NUM_KINDS];
         let mut pon: Option<TileKind> = None;
         // D-101：北抜き・槓の候補ごとの項
         let kan_base = 37 * CAND_PER_TILE + 2 * CAND_CALL;
-        let kan_slot = |slot: usize, act: KanAct, kind: TileKind, out: &mut Vec<f32>| {
+        let new_nuki = CAND_X + NEW_CANDS * CAND_PER_TILE;
+        let kan_at = |o: usize, act: KanAct, kind: TileKind, out: &mut Vec<f32>| {
             if let Some(l) = v.kan_lookahead(rules, &self.calc, act, kind) {
-                let o = kan_base + slot * CAND_KAN;
                 out[o] = 1.0;
                 out[o + 1] = f32::from(l.shanten) / 8.0;
                 out[o + 2] = f32::from(l.ukeire) / 60.0;
@@ -560,11 +639,20 @@ impl Observer {
                 out[o + 5] = f32::from(u8::from(l.waits_same));
             }
         };
+        let kan_slot = |slot: usize, act: KanAct, kind: TileKind, out: &mut Vec<f32>| {
+            kan_at(kan_base + slot * CAND_KAN, act, kind, out)
+        };
         for a in choices {
             match a {
                 Action::Kita => {
                     kan_slot(0, KanAct::Kita, TileKind::new(30).expect("north"), &mut out)
                 }
+                Action::KitaTile(k) if self.wide => kan_at(
+                    new_nuki + k.index() / 2 * CAND_KAN,
+                    KanAct::Kita,
+                    *k,
+                    &mut out,
+                ),
                 Action::Daiminkan => {
                     if let Some(k) = st.last_discard {
                         kan_slot(1, KanAct::Daiminkan, k, &mut out);
@@ -611,8 +699,12 @@ impl Observer {
                 f[9] = f32::from(u8::from(sf.ryanmen_safe_all));
                 f[10] = f32::from(v.seen[k.index()]) / 4.0;
             }
-            let i = tile_index(tile);
-            out[i * CAND_PER_TILE..(i + 1) * CAND_PER_TILE].copy_from_slice(&per_kind[k.index()]);
+            let i = self.ti(tile);
+            let o = match i.checked_sub(NUM_TILES) {
+                Some(j) => CAND_X + j * CAND_PER_TILE,
+                None => i * CAND_PER_TILE,
+            };
+            out[o..o + CAND_PER_TILE].copy_from_slice(&per_kind[k.index()]);
         }
         if let Some(k) = pon {
             let o = 37 * CAND_PER_TILE;
@@ -646,15 +738,31 @@ impl Observer {
             let pos = tokens.len() as i16;
             tokens.push([t[0], t[1], t[2], t[3], t[4], pos]);
         };
-        let ti = |t: Tile| tile_index(t) as i16;
+        // 足した牌は 39〜45（37 = 見えない、38 = なし の後ろ）
+        let ti = |t: Tile| {
+            let i = self.ti(t);
+            (if i < NUM_TILES { i } else { i + 2 }) as i16
+        };
+        let mark = |fever: &Option<bool>| fever.map_or(0, |double| 1 + i16::from(double));
         for v in view {
-            if let ViewEvent::FeverWin { scores } = v {
+            if let ViewEvent::FeverWin {
+                scores,
+                ura,
+                flipped,
+            } = v
+            {
                 // トークンにしない（`events`・`events_x` は変わらない）。供託は和了した人が取る
                 st.scores.clone_from(scores);
                 st.kyotaku = 0;
-                if let Some((_, wins)) = &mut st.fever {
-                    *wins = wins.saturating_add(1);
+                if let Some(f) = &mut st.fever {
+                    f.wins = f.wins.saturating_add(1);
                 }
+                // 裏ドラ表示牌は和了のたびに全部が並ぶので、新しく見えた分だけ数える
+                for t in ura.iter().skip(st.ura_shown) {
+                    st.see(*t);
+                }
+                st.ura_shown = st.ura_shown.max(ura.len());
+                st.flipped.flip(&st.wall, flipped);
                 continue;
             }
             st.token_red.push(token_red(v));
@@ -680,7 +788,7 @@ impl Observer {
                         st.add_own(*t);
                     }
                     st.indicators.push(*dora_indicator);
-                    st.visible[dora_indicator.kind().index()] += 1;
+                    st.see(*dora_indicator);
                     push([ev::DORA, 0, ti(*dora_indicator), 0, 0], &mut tokens);
                 }
                 ViewEvent::Draw {
@@ -689,6 +797,7 @@ impl Observer {
                     rinshan,
                 } => {
                     st.wall.draw(*rinshan);
+                    st.last_turn = *actor;
                     if *actor == seat {
                         let t = tile.expect("own draw is visible");
                         st.add_own(t);
@@ -705,6 +814,7 @@ impl Observer {
                     tile,
                     tsumogiri,
                 } => {
+                    st.last_turn = *actor;
                     if *actor == seat {
                         st.remove_own(*tile);
                         st.drawn = None;
@@ -720,7 +830,7 @@ impl Observer {
                     }
                     st.discards[usize::from(*actor)].push(*tile);
                     st.last_discard = Some(tile.kind());
-                    st.visible[tile.kind().index()] += 1;
+                    st.see(*tile);
                     let bit = 1u64 << tile.kind().index();
                     st.disc_mask[usize::from(*actor)] |= bit;
                     for p in 0..st.riichi.len() {
@@ -748,10 +858,14 @@ impl Observer {
                         &mut tokens,
                     );
                 }
-                ViewEvent::Reach { actor } => {
+                ViewEvent::Reach { actor, fever } => {
                     st.riichi[usize::from(*actor)] = true;
+                    st.declared[usize::from(*actor)] = *fever;
                     st.pending_reach = Some(*actor);
-                    push([ev::REACH, rel(*actor), NO_TILE, 0, 0], &mut tokens);
+                    push(
+                        [ev::REACH, rel(*actor), NO_TILE, mark(fever), 0],
+                        &mut tokens,
+                    );
                 }
                 ViewEvent::ReachAccepted {
                     actor,
@@ -762,11 +876,15 @@ impl Observer {
                     st.scores = scores.clone();
                     st.kyotaku = *kyotaku;
                     st.riichi_accepted += 1;
-                    if *fever {
-                        st.fever = Some((*actor, 0));
+                    if let Some(double) = *fever {
+                        st.fever = Some(FeverState {
+                            seat: *actor,
+                            double,
+                            wins: 0,
+                        });
                     }
                     push(
-                        [ev::REACH_ACCEPTED, rel(*actor), NO_TILE, 0, 0],
+                        [ev::REACH_ACCEPTED, rel(*actor), NO_TILE, mark(fever), 0],
                         &mut tokens,
                     );
                 }
@@ -817,7 +935,7 @@ impl Observer {
                         }
                     }
                     for t in consumed {
-                        st.visible[t.kind().index()] += 1;
+                        st.see(*t);
                     }
                     st.melds[usize::from(*actor)] += 1;
                     st.tsumo_only[usize::from(*actor)] = 0;
@@ -845,7 +963,7 @@ impl Observer {
                             if *actor == seat {
                                 st.remove_own(*t);
                             }
-                            st.visible[t.kind().index()] += 1;
+                            st.see(*t);
                         }
                         if *actor == seat {
                             st.own_sets.push(OpenSet {
@@ -885,7 +1003,7 @@ impl Observer {
                         st.own_meld_red += u8::from(tile.is_red());
                         st.count_seven(*tile, true);
                     }
-                    st.visible[tile.kind().index()] += 1;
+                    st.see(*tile);
                     push([ev::KAKAN, rel(*actor), ti(*tile), 0, 0], &mut tokens);
                 }
                 ViewEvent::Kita { actor, tile } => {
@@ -893,12 +1011,9 @@ impl Observer {
                     if *actor == seat {
                         st.remove_own(*tile);
                         st.drawn = None;
-                        // 北は `SeatView::kita` から（`SeatExt::pulled` は北以外だけ）
-                        if tile.kind().index() != NORTH {
-                            st.own_pulled[tile.kind().index()] += 1;
-                        }
                     }
-                    st.visible[tile.kind().index()] += 1;
+                    st.nuki[usize::from(*actor)][tile.kind().index()] += 1;
+                    st.see(*tile);
                     st.kita[usize::from(*actor)] += 1;
                     // D-151：北抜きへのロン（`kita.ron_on_kita`）を見逃すと同巡のフリテン。抜いた北を捨て牌とみなすルール（`kita.furiten`）
                     let nb = 1u64 << tile.kind().index();
@@ -916,11 +1031,12 @@ impl Observer {
                 }
                 ViewEvent::Dora { indicator } => {
                     st.indicators.push(*indicator);
-                    st.visible[indicator.kind().index()] += 1;
+                    st.see(*indicator);
                     push([ev::DORA, 0, ti(*indicator), 0, 0], &mut tokens);
                 }
                 ViewEvent::FeverWin { .. } => unreachable!("handled above"),
             }
+            self.note_missed(&mut st, v, seat);
             // OBS_V2：自分の打牌の後と配牌の 13 枚形の待ち（エンジンと同じ時に作る）
             match v {
                 ViewEvent::Start { .. } => st.own_waits = st.waits13(&self.forms),
@@ -931,6 +1047,53 @@ impl Observer {
             }
         }
         (st, tokens)
+    }
+
+    /// 自分がロンしなかった牌を数える（[`OwnMissed`]）。エンジンの見送りの処理（`Kyoku` の応答）と同じ条件：
+    /// 打牌・加槓と、どの手でもロンできる抜きドラは、待ちの形に入っていればいつも。国士無双だけがロンできる抜きドラ・暗槓は、
+    /// ロンの選択肢が出るとき（国士無双の聴牌で、まだフリテンでない）だけ
+    fn note_missed(&self, st: &mut State, v: &ViewEvent, seat: u8) {
+        let (actor, kind, kokushi_only) = match v {
+            ViewEvent::Discard { actor, .. } if *actor == seat => {
+                st.missed.turn = 0;
+                st.missed_prev.turn = 0;
+                return;
+            }
+            ViewEvent::Discard { actor, tile, .. } | ViewEvent::Kakan { actor, tile } => {
+                (*actor, tile.kind(), false)
+            }
+            ViewEvent::Kita { actor, tile } if self.rules.kita.ron_on_kita => (
+                *actor,
+                tile.kind(),
+                self.rules.kita.ron_on_kita_hands == RonOnKitaHands::KokushiOnly,
+            ),
+            ViewEvent::Ankan {
+                actor,
+                consumed: Some(c),
+            } if self.rules.yakuman.kokushi_ron_on_ankan => (*actor, c[0].kind(), true),
+            _ => return,
+        };
+        if actor == seat {
+            return;
+        }
+        let riichi = st.riichi[usize::from(seat)];
+        if kokushi_only {
+            let furiten = st.disc_mask[usize::from(seat)]
+                | if riichi {
+                    st.missed.riichi
+                } else {
+                    st.missed.turn
+                };
+            let closed = st.own_sets.is_empty();
+            if !closed || st.own_waits & furiten != 0 || self.calc.shanten_kokushi(&st.own) != 0 {
+                return;
+            }
+        }
+        let bit = 1u64 << kind.index();
+        st.missed.turn |= bit;
+        if riichi {
+            st.missed.riichi |= bit;
+        }
     }
 
     fn policy_vector(
@@ -1239,6 +1402,24 @@ impl Observer {
     }
 }
 
+/// 始まったフィーバー
+#[derive(Clone, Copy)]
+struct FeverState {
+    seat: u8,
+    double: bool,
+    wins: u8,
+}
+
+/// 自分がロンしなかった牌の種類（自分のフリテンの欄 `state_x` の 1・2 と `tile_x` の 0 だけが読む。エンジンの `furiten_temp`・
+/// `furiten_riichi` と同じ時に立つ）。相手の安全な牌のための `passed`・`doujun` とは別に持つ（FEVER_RULES_PLAN §21.11）
+#[derive(Clone, Copy, Default)]
+struct OwnMissed {
+    /// 自分の最後の打牌の後（同巡）
+    turn: u64,
+    /// 自分の立直の後
+    riichi: u64,
+}
+
 /// 席視点のイベント列をなぞった状態
 struct State {
     bakaze: usize,
@@ -1259,18 +1440,30 @@ struct State {
     melds: Vec<u8>,
     kita: Vec<u8>,
     indicators: Vec<Tile>,
-    /// 自分の手牌以外で見えている枚数（河・副露・北抜き・表示牌）
+    /// 自分の手牌以外で見えている枚数（河・副露・北抜き・表示牌。フィーバーの和了で見えた裏ドラ表示牌も）
     visible: [u8; NUM_KINDS],
+    /// `visible` と自分の手の中のうち、足した牌 7 つの枚数（広い卓だけ）
+    visible_new: [u8; NEW_CANDS],
+    own_new: [u8; NEW_CANDS],
+    /// 見えた裏ドラ表示牌の枚数（`visible` に足した数）と、アリスでめくって見えた牌
+    ura_shown: usize,
+    flipped: FlippedTiles,
+    /// 最後にツモったか切った席（次にツモる席は、鳴きがなければこの次）
+    last_turn: u8,
     /// 自分の副露（暗槓を含む。D-085：エンジンの `Kyoku::seat_view` と同じになることをテストで確かめる）
     own_sets: Vec<OpenSet>,
     /// 自分の副露の赤牌の数
     own_meld_red: u8,
-    /// 自分の手と副露の赤 7・虹 7（m・p・s）、自分が抜いた北以外の牌（どれも [`SeatExt`] の欄。フィーバーの卓だけ）
+    /// 自分の手と副露の赤 7・虹 7（m・p・s。[`SeatExt`] の欄。フィーバーの卓だけ）
     own_red_sevens: [u8; 3],
     own_rainbow_sevens: [u8; 3],
-    own_pulled: KindCounts,
-    /// フィーバーの人の席と、始まった後の和了の回数
-    fever: Option<(u8, u8)>,
+    /// 席ごとの抜いた牌
+    nuki: Vec<KindCounts>,
+    /// 席ごとのフィーバーリーチの宣言の印（`Some(ダブルか)`）と、始まったフィーバー
+    declared: Vec<Option<bool>>,
+    fever: Option<FeverState>,
+    /// 席ごとの副露の白ポッチ
+    meld_pocchi: Vec<u8>,
     /// 席ごとの河にある牌の種類のマスク
     disc_mask: Vec<u64>,
     /// 席ごとの、その人の立直の後に他家が切った牌の種類（現物、D-087）
@@ -1296,9 +1489,9 @@ struct State {
     meld_red: Vec<u8>,
     /// 席ごとの副露（暗槓・加槓を含む）の赤 7・虹 7 の枚数（フィーバーの卓だけ）
     meld_sevens: Vec<[u8; 2]>,
-    /// OBS_V2：最後のイベントを当てる前の `doujun`・`passed`（その牌への判断の時点のフリテンは、その牌を数えない）
-    doujun_prev: Vec<u64>,
-    passed_prev: Vec<u64>,
+    /// OBS_V2：自分の見逃しと、最後のイベントを当てる前の値（その牌への判断の時点のフリテンは、その牌を数えない）
+    missed: OwnMissed,
+    missed_prev: OwnMissed,
     /// OBS_V2：自分の最後の打牌の後（と配牌）の 13 枚形の待ち（エンジンの `waits` と同じ時に作る。フリテンの欄に使う）
     own_waits: u64,
     /// OBS_V2：トークンごとの「手から出した赤の枚数」（ポン・チー・大明槓・暗槓・加槓。ほかは 0。`events` と同じ位置）
@@ -1341,7 +1534,7 @@ impl State {
 
     /// フィーバーの人か（この人はフリテンにならない）
     fn in_fever(&self, seat: u8) -> bool {
-        self.fever.is_some_and(|(p, _)| p == seat)
+        self.fever.is_some_and(|f| f.seat == seat)
     }
 
     /// 自分の赤 7・虹 7 を 1 枚足す（`add`）か引く。ほかの牌では何もしない
@@ -1367,8 +1560,7 @@ impl State {
         // 表示牌のめくりは判断の牌を変えない：加槓のカンドラをすぐめくるルール（フィーバー）では、槍槓の判断がめくりの後に来る。
         // ほかのめくりの後の判断（暗槓など）では、めくりの前も後も同じ値
         if !matches!(v, ViewEvent::Dora { .. }) {
-            self.doujun_prev.clone_from(&self.doujun);
-            self.passed_prev.clone_from(&self.passed);
+            self.missed_prev = self.missed;
         }
         match v {
             ViewEvent::Start {
@@ -1389,6 +1581,7 @@ impl State {
             } => {
                 let a = usize::from(*actor);
                 for t in consumed.iter().chain(std::iter::once(tile)) {
+                    self.meld_pocchi[a] += u8::from(t.variant() == Variant::Pocchi);
                     self.meld_tiles[a][t.kind().index()] += 1;
                     self.meld_red[a] += u8::from(t.is_red());
                     count_seven(&mut self.meld_sevens[a], *t);
@@ -1400,6 +1593,7 @@ impl State {
             } => {
                 let a = usize::from(*actor);
                 for t in c {
+                    self.meld_pocchi[a] += u8::from(t.variant() == Variant::Pocchi);
                     self.meld_tiles[a][t.kind().index()] += 1;
                     self.meld_red[a] += u8::from(t.is_red());
                     count_seven(&mut self.meld_sevens[a], *t);
@@ -1410,6 +1604,7 @@ impl State {
                 self.meld_tiles[a][tile.kind().index()] += 1;
                 self.meld_red[a] += u8::from(tile.is_red());
                 count_seven(&mut self.meld_sevens[a], *tile);
+                self.meld_pocchi[a] += u8::from(tile.variant() == Variant::Pocchi);
                 self.last_actor = Some(*actor);
                 self.last_tile = Some(*tile);
             }
@@ -1491,12 +1686,19 @@ impl State {
             kita: vec![0; n],
             indicators: Vec::new(),
             visible: [0; NUM_KINDS],
+            visible_new: [0; NEW_CANDS],
+            own_new: [0; NEW_CANDS],
+            ura_shown: 0,
+            flipped: FlippedTiles::default(),
+            last_turn: 0,
             own_sets: Vec::new(),
             own_meld_red: 0,
             own_red_sevens: [0; 3],
             own_rainbow_sevens: [0; 3],
-            own_pulled: [0; NUM_KINDS],
+            nuki: vec![[0; NUM_KINDS]; n],
+            declared: vec![None; n],
             fever: None,
+            meld_pocchi: vec![0; n],
             disc_mask: vec![0; n],
             last_discard: None,
             passed: vec![0; n],
@@ -1512,13 +1714,24 @@ impl State {
             meld_red: vec![0; n],
             meld_sevens: vec![[0; 2]; n],
             token_red: Vec::new(),
-            doujun_prev: vec![0; n],
-            passed_prev: vec![0; n],
+            missed: OwnMissed::default(),
+            missed_prev: OwnMissed::default(),
             own_waits: 0,
         }
     }
 
+    /// 自分の手の外に牌が 1 枚見えた
+    fn see(&mut self, t: Tile) {
+        self.visible[t.kind().index()] += 1;
+        if let Some(i) = new_tile_slot(t) {
+            self.visible_new[i] += 1;
+        }
+    }
+
     fn add_own(&mut self, t: Tile) {
+        if let Some(i) = new_tile_slot(t) {
+            self.own_new[i] += 1;
+        }
         self.own[t.kind().index()] += 1;
         if t.is_red() {
             self.own_red[t.kind().index()] += 1;
@@ -1527,6 +1740,9 @@ impl State {
     }
 
     fn remove_own(&mut self, t: Tile) {
+        if let Some(i) = new_tile_slot(t) {
+            self.own_new[i] -= 1;
+        }
         self.own[t.kind().index()] -= 1;
         if t.is_red() {
             self.own_red[t.kind().index()] -= 1;

@@ -739,6 +739,11 @@ impl Kyoku {
         for t in &self.dora_indicators[..self.revealed] {
             seen[t.kind().index()] += 1;
         }
+        // フィーバーの人の和了で見せた裏ドラ表示牌（もう引かれない）。アリスでめくった牌は、まだ引けるので数えない
+        let shown = self.fever.map_or(0, |f| usize::from(f.ura_shown));
+        for t in &self.ura_indicators[..shown] {
+            seen[t.kind().index()] += 1;
+        }
         let riichi_genbutsu = self
             .players
             .iter()

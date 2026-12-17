@@ -9,28 +9,21 @@ use mj_core::action::Action;
 use mj_core::agari::Forms;
 use mj_core::event::{Event, KyokuStart};
 use mj_core::game::{Game, TableState, WallSource};
-use mj_core::kyoku::{Kyoku, MeldKind, RANK_STATS, TableView, YAKU_DIST};
+use mj_core::kyoku::{KanAct, Kyoku, MeldKind, RANK_STATS, SeatView, TableView, YAKU_DIST};
 use mj_core::policy::greedy_choice;
 use mj_core::rules::{Rules, presets};
 use mj_core::scenario::{Scenario, act, choices};
 use mj_core::shanten::ShantenCalc;
 use mj_core::tile::{KindCounts, NUM_KINDS, Tile, TileKind, Variant};
 use mj_features::obs::{
-    ACT_X_PER, Observation, Observer, RewardInput, TILE_X_PER, points_scale, rule_ext_features,
-    rule_ext_keys,
+    ACT_X_PER, ACT_X_SLOTS_WIDE, CAND_KAN, CAND_PER_TILE, CAND_WAIT_SLOTS, CAND_WAIT_SLOTS_WIDE,
+    CAND_X, CAND_X_WIDE, FEVER_X, FEVER_X_SECTIONS, Observation, ObservationX, Observer,
+    RewardInput, TILE_X_PER, TILE_X_PER_WIDE, points_scale, rule_ext_features, rule_ext_keys,
 };
-use mj_features::{action_to_id, tile_index};
+use mj_features::tile_index;
+use mj_features::wide::{new_tiles, wide_action_to_id, wide_tile_index};
 use rand_chacha::ChaCha8Rng;
 use rand_core::SeedableRng;
-
-/// 今の表（325）に番号のある選択肢だけ（`observe` は番号のない行動で止まる。FEVER_RULES_PLAN §21 の区切り 4）
-fn known(choices: &[Action]) -> Vec<Action> {
-    choices
-        .iter()
-        .copied()
-        .filter(|a| action_to_id(a).is_some())
-        .collect()
-}
 
 /// `policy` の区画
 fn section<'a>(obs: &Observer, o: &'a Observation, name: &str) -> &'a [f32] {
@@ -63,6 +56,13 @@ struct Seen {
     opp_marks: usize,
     no_estimate: usize,
     cut_sevens: usize,
+    fever_reach: usize,
+    pulls: usize,
+    new_pons: usize,
+    new_cuts: usize,
+    flipped_points: usize,
+    flipped_drawn: usize,
+    flipped_waits: usize,
 }
 
 fn table(rules: &Rules, k: &Kyoku, seat: u8) -> TableView {
@@ -91,7 +91,7 @@ fn compare(
         score_coef: 0.01,
         score_base: 5,
     };
-    let o = obs.observe(events, seat, &known(choices), &reward);
+    let o = obs.observe(events, seat, choices, &reward);
     let x = obs.observe_x(events, seat, choices);
     let forms = Forms::of(rules);
     let scale = points_scale(rules);
@@ -173,24 +173,25 @@ fn compare(
         let Action::Dahai { tile, .. } = a else {
             continue;
         };
-        let (i, kind) = (tile_index(*tile), tile.kind().index());
+        let (i, kind) = (wide_tile_index(*tile), tile.kind().index());
         let mut h = hand;
         h[kind] -= 1;
         let w = forms.waits(&h, closed);
-        if action_to_id(a).is_some() {
-            assert_eq!(o.cand_waits[i], w, "{at}: waits after {tile}");
-        }
+        let slot = if i < 37 { i } else { CAND_WAIT_SLOTS + i - 37 };
+        assert_eq!(o.cand_waits[slot], w, "{at}: waits after {tile}");
         let river = events.iter().any(|e| {
             matches!(e, Event::Dahai { actor, pai, .. }
                 if *actor == seat && w >> pai.kind().index() & 1 == 1)
         });
         // 立直後の見逃しはここでは見ない（立直の後に切り方を選ぶことはない）
         assert_eq!(
-            x.tile_x[i * TILE_X_PER] == 1.0,
+            x.tile_x[i * TILE_X_PER_WIDE] == 1.0,
             !fever && (river || w >> kind & 1 == 1),
             "{at}: furiten after {tile}"
         );
     }
+
+    wide_arrays(rules, obs, calc, k, seat, choices, &o, &x, &v, seen, at);
 
     // 赤の欄：手と副露の牌を 1 枚ずつ見て数えた翻
     let han = |t: &Tile| -> u8 {
@@ -236,7 +237,7 @@ fn compare(
     for a in choices {
         if let Action::Dahai { tile, .. } = a {
             let want = all + pulled - ind(tile) - u32::from(han(tile));
-            let i = tile_index(*tile) * TILE_X_PER + 1;
+            let i = wide_tile_index(*tile) * TILE_X_PER_WIDE + 1;
             assert_eq!(x.tile_x[i], want as f32 / 8.0, "{at}: han after {tile}");
             seen.cut_sevens += usize::from(han(tile) > 0 && tile.kind().num() == Some(7));
         }
@@ -359,6 +360,401 @@ fn compare(
     seen.rainbow_sevens += usize::from(v.ext.rainbow_sevens != [0; 3]);
 }
 
+/// `fever_x` の区画
+fn fever_section<'a>(o: &'a Observation, name: &str) -> &'a [f32] {
+    let mut at = 0;
+    for (n, w) in FEVER_X_SECTIONS {
+        if n == name {
+            return &o.fever_x[at..at + w];
+        }
+        at += w;
+    }
+    panic!("no section {name}")
+}
+
+/// 広い卓で増えた分（区切り 4）を、牌譜の行とエンジンの牌を 1 枚ずつ数えた値と比べる
+#[allow(clippy::too_many_arguments)]
+fn wide_arrays(
+    rules: &Rules,
+    obs: &Observer,
+    calc: &ShantenCalc,
+    k: &Kyoku,
+    seat: u8,
+    choices: &[Action],
+    o: &Observation,
+    x: &ObservationX,
+    v: &SeatView,
+    seen: &mut Seen,
+    at: &str,
+) {
+    let events = k.events();
+    let n = rules.table.num_players;
+    let flag = |b: bool| f32::from(u8::from(b));
+    assert_eq!(
+        (o.mask.len(), o.cand_x.len(), o.cand_waits.len()),
+        (370, CAND_X_WIDE, CAND_WAIT_SLOTS_WIDE)
+    );
+    assert_eq!((CAND_X_WIDE, CAND_WAIT_SLOTS_WIDE), (932, 117));
+    assert_eq!(x.tile_x.len(), 44 * 62);
+    assert_eq!(x.act_x.len(), ACT_X_SLOTS_WIDE * 14);
+    assert_eq!((o.fever_x.len(), FEVER_X), (128, 128));
+    for (i, &m) in o.mask.iter().enumerate() {
+        let legal = choices
+            .iter()
+            .any(|a| usize::from(wide_action_to_id(a).unwrap().0) == i);
+        assert_eq!(m, legal, "{at}: mask {i}");
+    }
+
+    // 出来事の牌の番号と、立直の行の印
+    let tok = |t: &Tile| -> i16 {
+        match new_tiles().iter().position(|x| x == t) {
+            Some(i) => 39 + i as i16,
+            None => tile_index(*t) as i16,
+        }
+    };
+    let mark = |f: &Option<bool>| match f {
+        None => 0,
+        Some(false) => 1,
+        Some(true) => 2,
+    };
+    let want: Vec<(i16, i16)> = events
+        .iter()
+        .filter_map(|e| match e {
+            Event::KyokuStart(s) => Some((tok(&s.dora_indicator), 0)),
+            Event::Tsumo {
+                actor,
+                pai,
+                rinshan,
+            } => Some((
+                if *actor == seat { tok(pai) } else { 37 },
+                i16::from(*rinshan),
+            )),
+            Event::Dahai { pai, tsumogiri, .. } => Some((tok(pai), i16::from(*tsumogiri))),
+            Event::Reach { fever, .. } | Event::ReachAccepted { fever, .. } => {
+                Some((38, mark(fever)))
+            }
+            Event::Pon { target, pai, .. } | Event::Daiminkan { target, pai, .. } => {
+                Some((tok(pai), i16::from((target + n - seat) % n)))
+            }
+            Event::Ankan { consumed, .. } => Some((tok(&Tile::plain(consumed[0].kind())), 0)),
+            Event::Kakan { pai, .. } | Event::Kita { pai, .. } => Some((tok(pai), 0)),
+            Event::Dora { dora_indicator } => Some((tok(dora_indicator), 0)),
+            _ => None,
+        })
+        .collect();
+    let got: Vec<(i16, i16)> = o.events.iter().map(|t| (t[2], t[3])).collect();
+    assert_eq!(got, want, "{at}: events");
+
+    // 候補の行：立直の候補の印。足した牌の打牌は自分の行だけ
+    let mut marks = vec![[0.0; 2]; 44];
+    for a in choices {
+        if let Action::Reach { tile, .. } = a {
+            let f = k.fever_reach(seat, *a);
+            marks[wide_tile_index(*tile)] = [flag(f.is_some()), flag(f == Some(true))];
+            seen.fever_reach += usize::from(f.is_some());
+        }
+    }
+    for (i, m) in marks.iter().enumerate() {
+        let f = &x.tile_x[i * TILE_X_PER_WIDE..(i + 1) * TILE_X_PER_WIDE];
+        assert_eq!(f[TILE_X_PER..], *m, "{at}: fever reach of tile {i}");
+    }
+    let cut = |t: Tile| {
+        choices.iter().any(
+            |a| matches!(a, Action::Dahai { tile, .. } | Action::Reach { tile, .. } if *tile == t),
+        )
+    };
+    for (j, t) in new_tiles().into_iter().enumerate() {
+        let row = |i: usize| &o.cand_x[i..i + CAND_PER_TILE];
+        let plain = tile_index(t);
+        let want = if cut(t) {
+            f32::from(v.seen[t.kind().index()]) / 4.0
+        } else {
+            0.0
+        };
+        assert_eq!(row(CAND_X + j * CAND_PER_TILE)[10], want, "{at}: {t}");
+        if !cut(Tile::plain(t.kind())) {
+            assert!(row(plain * CAND_PER_TILE).iter().all(|&y| y == 0.0));
+            assert_eq!(o.cand_waits[plain], 0);
+        }
+    }
+    for (j, t) in ["1m", "Fm", "Bm"].into_iter().enumerate() {
+        let kind = t.parse::<Tile>().unwrap().kind();
+        let can = choices.contains(&Action::KitaTile(kind));
+        let l = v
+            .kan_lookahead(rules, calc, KanAct::Kita, kind)
+            .filter(|_| can);
+        let f = &o.cand_x[CAND_X + 7 * CAND_PER_TILE + j * CAND_KAN..][..CAND_KAN];
+        let want = l.map_or([0.0; 6], |l| {
+            [
+                1.0,
+                f32::from(l.shanten) / 8.0,
+                f32::from(l.ukeire) / 60.0,
+                f32::from(l.wait_remaining) / 12.0,
+                1.0,
+                flag(l.waits_same),
+            ]
+        });
+        assert_eq!(f, want, "{at}: pull {t}");
+        assert_eq!(
+            o.cand_waits[CAND_WAIT_SLOTS + 7 + j],
+            l.map_or(0, |l| l.waits)
+        );
+        assert_eq!(x.act_x[(15 + j) * ACT_X_PER], flag(can), "{at}: slot {t}");
+        seen.pulls += usize::from(can);
+    }
+    for (j, pairs) in [
+        vec!["7mr 7mr", "7pr 7pr", "7sr 7sr"],
+        vec!["7mr 7mn", "7pr 7pn", "7sr 7sn"],
+        vec!["Pp P"],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let can = choices.iter().any(|a| {
+            pairs.iter().any(|p| {
+                let p = tiles(p);
+                *a == Action::Pon(p[0], p[1])
+            })
+        });
+        assert_eq!(x.act_x[(12 + j) * ACT_X_PER], flag(can), "{at}: pon {j}");
+        seen.new_pons += usize::from(can);
+    }
+
+    // `fever_x`：席ごと
+    let seats = fever_section(o, "seats");
+    for r in 0..4u8 {
+        let f = &seats[usize::from(r) * 11..][..11];
+        if r >= n {
+            assert!(f.iter().all(|&y| y == 0.0));
+            continue;
+        }
+        let p = (seat + r) % n;
+        let declared = events.iter().find_map(|e| match e {
+            Event::Reach { actor, fever } if *actor == p => *fever,
+            _ => None,
+        });
+        let on = k.fever().filter(|f| f.seat == p);
+        let wins = events
+            .iter()
+            .filter(|e| matches!(e, Event::Hora(h) if h.actor == p))
+            .count();
+        let pulled = |t: &str| {
+            let t: Tile = t.parse().unwrap();
+            events
+                .iter()
+                .filter(|e| matches!(e, Event::Kita { actor, pai, .. } if *actor == p && *pai == t))
+                .count() as f32
+        };
+        let melded = |v: Variant, num: Option<u8>| {
+            k.melds(p)
+                .iter()
+                .flat_map(|m| &m.tiles)
+                .filter(|t| t.variant() == v && t.kind().num() == num)
+                .count() as f32
+        };
+        let want = [
+            flag(declared.is_some()),
+            flag(declared == Some(true)),
+            flag(on.is_some()),
+            flag(on.is_some_and(|f| f.double)),
+            wins as f32 / 5.0,
+            pulled("1m") / 4.0,
+            pulled("Fm") / 2.0,
+            pulled("Bm") / 2.0,
+            melded(Variant::Red, Some(7)) / 9.0,
+            melded(Variant::Rainbow, Some(7)) / 3.0,
+            melded(Variant::Pocchi, None),
+        ];
+        assert_eq!(f, want, "{at}: seat {r}");
+    }
+    // 自分の牌・ツモった牌・候補・条件
+    let held = k.concealed(seat);
+    let copies = [3.0, 1.0, 3.0, 1.0, 3.0, 1.0, 1.0];
+    let drawn = match events.last() {
+        Some(Event::Tsumo { actor, pai, .. }) if *actor == seat => Some(*pai),
+        _ => None,
+    };
+    // 見えている牌の全部：自分の手の中と、出来事の行（和了の裏ドラは最後の和了の行が全部）
+    let mut visible: Vec<Tile> = held.to_vec();
+    for e in events {
+        match e {
+            Event::KyokuStart(s) => visible.push(s.dora_indicator),
+            Event::Dahai { pai, .. } | Event::Kakan { pai, .. } | Event::Kita { pai, .. } => {
+                visible.push(*pai)
+            }
+            Event::Pon { consumed, .. }
+            | Event::Daiminkan { consumed, .. }
+            | Event::Ankan { consumed, .. } => visible.extend(consumed),
+            Event::Dora { dora_indicator } => visible.push(*dora_indicator),
+            _ => {}
+        }
+    }
+    if let Some(Event::Hora(h)) = events.iter().rfind(|e| matches!(e, Event::Hora(_))) {
+        visible.extend(&h.ura_indicators);
+    }
+    let mut kinds = [0u8; NUM_KINDS];
+    for t in &visible {
+        kinds[t.kind().index()] += 1;
+    }
+    assert_eq!(v.seen, kinds, "{at}: seen");
+    for (t, &c) in kinds.iter().enumerate() {
+        assert_eq!(section(obs, o, "tiles")[NUM_KINDS + t], f32::from(c) / 4.0);
+    }
+    let hand = k.concealed_counts(seat);
+    let melds = k.melds(seat).len() as u8;
+    let cands = fever_section(o, "discard_candidates");
+    for (j, t) in new_tiles().into_iter().enumerate() {
+        let count = |ts: &[Tile]| ts.iter().filter(|x| **x == t).count() as f32;
+        assert_eq!(fever_section(o, "own_tiles")[j], count(&held) / copies[j]);
+        assert_eq!(fever_section(o, "drawn")[j], flag(drawn == Some(t)));
+        assert_eq!(
+            fever_section(o, "unseen")[j],
+            (copies[j] - count(&visible)) / copies[j],
+            "{at}: unseen {t}"
+        );
+        let can = choices
+            .iter()
+            .any(|a| matches!(a, Action::Dahai { tile, .. } if *tile == t));
+        let mut want = [0.0; 3];
+        if can {
+            let mut h = hand;
+            h[t.kind().index()] -= 1;
+            let uk: u32 = calc
+                .improving_kinds(&h, melds)
+                .iter()
+                .map(|k| u32::from(4 - kinds[k.index()].min(4)))
+                .sum();
+            want = [
+                1.0,
+                (f32::from(calc.shanten(&h, melds)) + 1.0) / 8.0,
+                uk as f32 / 60.0,
+            ];
+            seen.new_cuts += 1;
+        }
+        assert_eq!(
+            [cands[j], cands[7 + j], cands[14 + j]],
+            want,
+            "{at}: cut {t}"
+        );
+    }
+    let ankan: Vec<Tile> = k
+        .melds(seat)
+        .iter()
+        .filter(|m| m.kind == MeldKind::Ankan)
+        .flat_map(|m| m.tiles.clone())
+        .collect();
+    let sevens = [6, 15, 24].map(|i| {
+        held.iter()
+            .chain(&ankan)
+            .filter(|t| t.kind().index() == i)
+            .count()
+    });
+    assert_eq!(
+        fever_section(o, "sevens"),
+        sevens.map(|c| c as f32 / 4.0),
+        "{at}"
+    );
+    let nuki = |t: &str, want: usize| {
+        let t: Tile = t.parse().unwrap();
+        let have = events
+            .iter()
+            .filter(|e| matches!(e, Event::Kita { actor, pai, .. } if *actor == seat && *pai == t))
+            .count();
+        want.saturating_sub(have)
+    };
+    let short = nuki("1m", 2) + nuki("Fm", 1) + nuki("Bm", 1);
+    let trigger = fever_section(o, "trigger");
+    assert_eq!(trigger[0], short as f32 / 4.0, "{at}: short");
+    let riichi = events
+        .iter()
+        .any(|e| matches!(e, Event::Reach { actor, .. } if *actor == seat));
+    let on = k.fever().is_none() && !riichi && (short == 0 || sevens.iter().any(|&c| c >= 3));
+    assert_eq!(trigger[1] == 1.0, on, "{at}: trigger");
+    assert!(trigger[1] >= trigger[2]);
+    if !events.iter().any(|e| matches!(e, Event::Hora(_))) {
+        assert!(o.fever_x[92..].iter().all(|&y| y == 0.0), "{at}: flipped");
+    }
+}
+
+/// `flipped_*`：和了の後の全部のツモの時点で、3 つの席の欄を、めくった位置の牌を実際に引いた席と比べる
+fn check_flipped(rules: &Rules, obs: &Observer, events: &[Event], seen: &mut Seen, at: &str) {
+    let Event::KyokuStart(start) = &events[0] else {
+        panic!("kyoku_start")
+    };
+    let Some(first) = events.iter().position(|e| matches!(e, Event::Hora(_))) else {
+        return;
+    };
+    let times =
+        (first + 1..=events.len()).filter(|&i| matches!(events[i - 1], Event::Tsumo { .. }));
+    for (event, seat) in times.flat_map(|i| [0, 1, 2].map(|s| (i, s))) {
+        let got = &obs
+            .observe(&events[..event], seat, &[], &RewardInput::default())
+            .fever_x[92..];
+        let v = obs.seat_view(&events[..event], seat);
+        let mut h = v.hand;
+        if let Event::Tsumo { actor, pai, .. } = &events[event - 1]
+            && *actor == seat
+        {
+            h[pai.kind().index()] -= 1;
+        }
+        let own_waits = Forms::of(rules).waits(&h, v.closed);
+        // 見えている位置：和了の時までの槓で外れた列の左から、上段を 1 枚おきに
+        let (mut kans, mut front) = (0, 0);
+        let mut at_pos = std::collections::BTreeMap::new();
+        for e in &events[..event] {
+            match e {
+                Event::Tsumo { rinshan: false, .. } => front += 1,
+                Event::Ankan { .. } | Event::Kakan { .. } | Event::Daiminkan { .. } => kans += 1,
+                Event::Hora(h) => {
+                    for (m, t) in h.alice_flipped.iter().flatten().enumerate() {
+                        let i = start.pile.len() - 2 - 2 * (kans + m);
+                        assert_eq!(start.pile[i], *t, "{at}: flipped at {i}");
+                        at_pos.insert(i, *t);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let (mut mine, mut waits) = ([0.0f32; NUM_KINDS], [0.0f32; 2]);
+        let mut later_kan = false;
+        for e in &events[event..] {
+            match e {
+                Event::Tsumo {
+                    actor,
+                    pai,
+                    rinshan: false,
+                } => {
+                    if let Some(t) = at_pos.get(&front) {
+                        assert_eq!(t, pai, "{at}: drawn tile");
+                        let k = t.kind().index();
+                        if *actor == seat {
+                            mine[k] += 1.0;
+                        }
+                        waits[usize::from(*actor != seat)] += (own_waits >> k & 1) as f32;
+                        seen.flipped_drawn += 1;
+                    }
+                    front += 1;
+                }
+                Event::Ankan { .. } => later_kan = true,
+                _ => {}
+            }
+        }
+        let want: Vec<f32> = mine
+            .iter()
+            .map(|c| c / 4.0)
+            .chain(waits.map(|c| c / 12.0))
+            .collect();
+        if later_kan {
+            // 後の槓で外れた列の牌は、実際には引かれない
+            assert!(got.iter().zip(&want).all(|(g, w)| g >= w), "{at}");
+        } else {
+            assert_eq!(got, want, "{at} event {event} seat {seat}: flipped");
+        }
+        seen.flipped_points += 1;
+        seen.flipped_waits += usize::from(want[NUM_KINDS] + want[NUM_KINDS + 1] > 0.0);
+    }
+}
+
 /// `eager`：抜き・槓を選べるときに必ず選ぶ（嶺上牌・カンドラの列の道）。ほかは RuleBot（立直・フィーバーの道）
 fn run(rules: &Rules, seeds: impl Iterator<Item = u64>, eager: bool, seen: &mut Seen) {
     let (obs, calc) = (Observer::new(rules), ShantenCalc::for_rules(rules));
@@ -399,6 +795,9 @@ fn run(rules: &Rules, seeds: impl Iterator<Item = u64>, eager: bool, seen: &mut 
             }
             g.step(&acts).expect("legal");
         }
+        for events in g.kyokus() {
+            check_flipped(rules, &obs, events, seen, &format!("seed {seed}"));
+        }
     }
 }
 
@@ -426,7 +825,14 @@ fn fields_match_the_engine_in_random_fever_kyoku() {
             && seen.red_sevens > 0
             && seen.rainbow_sevens > 0
             && seen.opp_marks > 0
-            && seen.cut_sevens > 0,
+            && seen.cut_sevens > 0
+            && seen.fever_reach > 0
+            && seen.pulls > 0
+            && seen.new_pons > 0
+            && seen.new_cuts > 0
+            && seen.flipped_points > 0
+            && seen.flipped_drawn > 0
+            && seen.flipped_waits > 0,
         "{seen:?}"
     );
 }
@@ -492,13 +898,13 @@ fn kokushi_waiting_for_the_seven_that_reads_as_nine() {
     );
     assert_eq!(o.shanten, 0);
     let x = obs.observe_x(&ev, 0, &[dahai("2p")]);
-    let two = tile_index("2p".parse().unwrap()) * TILE_X_PER;
+    let two = tile_index("2p".parse().unwrap()) * TILE_X_PER_WIDE;
     assert_eq!(x.tile_x[two], 0.0, "2p を切ってもフリテンでない");
 
     // 7m を切ると河のフリテン（`policy` の `self`・`state_x`・切った後の `tile_x`）
     ev[1] = draw(0, "7mr");
     let x = obs.observe_x(&ev, 0, &[dahai("7mr")]);
-    let seven = tile_index("7mr".parse().unwrap()) * TILE_X_PER;
+    let seven = wide_tile_index("7mr".parse().unwrap()) * TILE_X_PER_WIDE;
     assert_eq!(x.tile_x[seven], 1.0, "7m を切った後はフリテン");
     ev.extend([cut(0, "7mr"), draw(1, "7mr"), cut(1, "7mr")]);
     let o = obs.observe(&ev, 0, &[Action::Pass], &RewardInput::default());
@@ -640,10 +1046,6 @@ fn a_pending_kan_dora_before_a_chankan_decision_is_not_a_pass() {
             act(&mut k, 1, "dahai:E:tsumogiri");
             let want = [false, !riichi, riichi];
             assert_eq!(k.furiten_flags(0), want, "{at}");
-            // 立直した人が槍槓を見逃した後の欄（2）は、エンジンと違って 0 のまま（前からのずれ。FEVER_RULES_PLAN §21.10）
-            if riichi {
-                continue;
-            }
             let x = obs.observe_x(k.events(), 0, &[Action::Pass]);
             assert_eq!(
                 x.state_x[..3],
@@ -798,8 +1200,8 @@ fn points_are_scaled_by_the_scoring() {
     assert!(w.dama_points >= 2.0);
     assert_eq!(o.cand_x[i * 11 + 4], w.dama_points / 100.0);
     assert_eq!(o.cand_x[i * 11 + 5], w.riichi_points / 100.0);
-    assert_eq!(x.tile_x[i * TILE_X_PER + 2], w.dama_points / 100.0);
-    assert_eq!(x.tile_x[i * TILE_X_PER + 3], w.riichi_points / 100.0);
+    assert_eq!(x.tile_x[i * TILE_X_PER_WIDE + 2], w.dama_points / 100.0);
+    assert_eq!(x.tile_x[i * TILE_X_PER_WIDE + 3], w.riichi_points / 100.0);
     let mut h = v.hand;
     h[nine.index()] -= 1;
     let mut after = v.clone();
@@ -824,7 +1226,7 @@ fn points_are_scaled_by_the_scoring() {
     let o = after.win_outlook(&rules, &t, &h, false).expect("tenpai");
     for (way, cols) in o.iter().enumerate().take(3) {
         for (j, s) in cols.iter().enumerate() {
-            let at = i * TILE_X_PER + 7 + YAKU_DIST + (way * 2 + j) * RANK_STATS + 4;
+            let at = i * TILE_X_PER_WIDE + 7 + YAKU_DIST + (way * 2 + j) * RANK_STATS + 4;
             let want = s.gap_above * 100.0;
             assert!((x.tile_x[at] - want).abs() < 1e-5, "{way} {j}");
             gaps += usize::from(want > 0.01);

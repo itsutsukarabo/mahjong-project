@@ -8,6 +8,7 @@
 use crate::rules::{Rules, WallLayout};
 use crate::tile::Tile;
 use crate::wall::{HAND_SIZE, tile_multiset};
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 /// `fixed_rinshan` の山の位置。`pile` は通常のツモ山（引く順）、`pile[0]` が最初のツモ
@@ -145,6 +146,36 @@ impl WallTracker {
     /// 嶺上牌をあと何枚引けるか（`wall.rinshan_max` と、`fixed_rinshan` は列の枚数まで）
     pub fn rinshan_left(&self) -> usize {
         self.rinshan_limit.saturating_sub(self.rinshan_draws)
+    }
+}
+
+/// アリスでめくって見えた牌のうち、まだツモ山にある牌の `pile` の位置（F1-5b、FEVER_RULES_PLAN §21.11）。牌は和了の行
+/// （`hora.alice_flipped`）から受け取り、山の中身は読まない。めくった牌は伏せて同じ位置に戻り、その位置のツモで引かれる
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FlippedTiles {
+    at: BTreeMap<usize, Tile>,
+}
+
+impl FlippedTiles {
+    /// 和了の行を受け取る。`wall` はその和了の時点の山の進み。`m` 番目の牌の位置は [`FixedRinshan::alice_index`] と同じ
+    /// （カンドラのために外した列の左の列の上段から、左へ 1 列ずつ）。めくりは毎回同じ位置からなので、前に見た牌は重ねない
+    pub fn flip(&mut self, wall: &WallTracker, flipped: &[Tile]) {
+        for (m, &t) in flipped.iter().enumerate() {
+            if let Some(i) = wall.back.checked_sub(2 * (m + 1)) {
+                self.at.insert(i, t);
+            }
+        }
+    }
+
+    /// まだ引かれる牌と、それを引く席。`next` は次にツモる席、`n` は人数。
+    /// もう引かれた牌と、槓でツモ山から外れた列（カンドラの表示牌になった）の牌は出ない。
+    /// 席は「鳴きがなく、1 人ずつ順にツモる」として数える：フィーバーの後は鳴きも、ほかの席の槓・抜きもないので必ずこのとおりになる。
+    /// 嶺上牌は別の列なので、フィーバーの人の槓・抜きでも順はずれない
+    pub fn left(&self, wall: &WallTracker, next: u8, n: u8) -> impl Iterator<Item = (u8, Tile)> {
+        let front = wall.front;
+        self.at
+            .range(front..front + wall.live_remaining())
+            .map(move |(&i, &t)| (((usize::from(next) + i - front) % usize::from(n)) as u8, t))
     }
 }
 

@@ -21,7 +21,7 @@
 //! 役ごとのあと何枚は (min(d, 9) + 1) / 10（届かないとき 1）。`yakuhai_pairs` だけは数 / 4
 
 use super::*;
-use crate::NUM_TILES;
+use crate::wide::NUM_TILES_WIDE;
 use mj_core::game::TableState;
 use mj_core::kyoku::{RANK_STATS, TableView, WIN_WAYS, YAKU_DIST, YAKU_IMPOSSIBLE};
 use mj_core::rules::KitaMode;
@@ -37,8 +37,13 @@ pub const STATE_X: usize = 3 + 4 + 2 * 3 + YAKU_DIST + 1;
 pub const TILE_X_PER: usize = 1 + 3 + 3 + YAKU_DIST + WIN_WAYS * 2 * RANK_STATS;
 /// `tile_x` の長さ（牌の番号の数は mj-features の定数から取る）
 pub const TILE_X: usize = NUM_TILES * TILE_X_PER;
+/// 広い卓の `tile_x` の、牌の番号 1 つあたりの欄の数（62）：末尾に、その牌を切って立直するとフィーバーになるか・ダブルか
+/// （立直の候補でない牌は 0。`Kyoku::fever_reach` と同じ）。広い卓の `tile_x` は 44 行で、足した牌の打牌は 37〜43 の行だけに入る
+pub const TILE_X_PER_WIDE: usize = TILE_X_PER + 2;
 /// `act_x` の枠の数
 pub const ACT_X_SLOTS: usize = 12;
+/// 広い卓の `act_x` の枠の数（[`slot::PON_NEW`]・[`slot::NUKI_NEW`]）
+pub const ACT_X_SLOTS_WIDE: usize = ACT_X_SLOTS + 6;
 /// `act_x` の枠 1 つあたりの欄の数
 pub const ACT_X_PER: usize = 14;
 /// `act_x` の長さ
@@ -67,6 +72,10 @@ pub mod slot {
     pub const KITA: usize = 10;
     /// 九種九牌：[1、么九牌の種類の数 / 13、国士無双のシャンテン数 / 13]
     pub const KYUSHU: usize = 11;
+    /// 広い卓のポン（欄は [`PON`] と同じ）：赤 7 が 2 枚、赤 7 と虹 7、白ポッチと白
+    pub const PON_NEW: usize = 12;
+    /// 広い卓の北以外の抜きドラ（欄は [`KITA`] と同じ）：1m・フィ萬・バ萬
+    pub const NUKI_NEW: usize = 15;
 }
 
 /// 観測の新しい版の足した配列
@@ -181,10 +190,10 @@ impl Observer {
         f.push(f32::from(u8::from(waits & st.disc_mask[s] != 0)));
         // 同巡・立直後の見逃しは、今の判断の牌（最後のイベント）を数えない
         f.push(f32::from(u8::from(
-            !st.riichi[s] && waits & st.doujun_prev[s] != 0,
+            !st.riichi[s] && waits & st.missed_prev.turn != 0,
         )));
         f.push(f32::from(u8::from(
-            st.riichi[s] && waits & st.passed_prev[s] != 0,
+            st.riichi[s] && waits & st.missed_prev.riichi != 0,
         )));
         let dora = self.dora_of(st);
         let hand_dora: u32 = (0..NUM_KINDS)
@@ -232,8 +241,13 @@ impl Observer {
         let rules = &self.rules;
         let n = st.riichi.len();
         let s = usize::from(seat);
-        let mut out = vec![0f32; TILE_X];
-        let mut done = [false; NUM_TILES];
+        let (rows, per) = if self.wide {
+            (NUM_TILES_WIDE, TILE_X_PER_WIDE)
+        } else {
+            (NUM_TILES, TILE_X_PER)
+        };
+        let mut out = vec![0f32; rows * per];
+        let mut done = [false; NUM_TILES_WIDE];
         let dora = self.dora_of(st);
         let table = self.table_view(st, seat);
         let meld_dora = self.meld_dora(st, &dora, s);
@@ -242,19 +256,26 @@ impl Observer {
                 Action::Dahai { tile, .. } | Action::Reach { tile, .. } => *tile,
                 _ => continue,
             };
-            let i = tile_index(tile);
+            let i = self.ti(tile);
             let k = tile.kind().index();
+            if self.wide && matches!(a, Action::Reach { .. }) && st.own[k] > 0 {
+                let h = after_cut(v, tile).hand;
+                if let Some(double) = v.fever_if_riichi(rules, &h, &v.sets) {
+                    out[i * per + TILE_X_PER] = 1.0;
+                    out[i * per + TILE_X_PER + 1] = f32::from(u8::from(double));
+                }
+            }
             if done[i] || st.own[k] == 0 {
                 continue;
             }
             done[i] = true;
             let after = after_cut(v, tile);
             let h = after.hand;
-            let f = &mut out[i * TILE_X_PER..(i + 1) * TILE_X_PER];
+            let f = &mut out[i * per..(i + 1) * per];
             let waits = self.forms.waits(&h, v.closed);
             let furiten = !st.in_fever(seat)
                 && (waits & (st.disc_mask[s] | 1 << k) != 0
-                    || (st.riichi[s] && waits & st.passed[s] != 0));
+                    || (st.riichi[s] && waits & st.missed.riichi != 0));
             f[0] = f32::from(u8::from(furiten));
             let hand_dora: u32 = (0..NUM_KINDS)
                 .map(|x| u32::from(h[x]) * u32::from(dora[x]))
@@ -298,7 +319,12 @@ impl Observer {
     fn act_x(&self, st: &State, v: &SeatView, seat: u8, choices: &[Action]) -> Vec<f32> {
         let rules = &self.rules;
         let s = usize::from(seat);
-        let mut out = vec![0f32; ACT_X];
+        let slots = if self.wide {
+            ACT_X_SLOTS_WIDE
+        } else {
+            ACT_X_SLOTS
+        };
+        let mut out = vec![0f32; slots * ACT_X_PER];
         let table = self.table_view(st, seat);
         let riichi_opp = (0..st.riichi.len())
             .filter(|&p| p != s && st.riichi[p])
@@ -400,7 +426,15 @@ impl Observer {
                             f32::from(p.safe_tiles) / 14.0,
                         ]);
                     }
-                    set(slot::PON + usize::from(reds.min(2)), &f);
+                    let has = |v: Variant| x.variant() == v || y.variant() == v;
+                    let sl = if self.wide && has(Variant::Pocchi) {
+                        slot::PON_NEW + 2
+                    } else if self.wide && k.num() == Some(7) && has(Variant::Red) {
+                        slot::PON_NEW + usize::from(has(Variant::Rainbow))
+                    } else {
+                        slot::PON + usize::from(reds.min(2))
+                    };
+                    set(sl, &f);
                 }
                 Action::Daiminkan | Action::Ankan(_) | Action::Kakan(_) => {
                     let (sl, act, kind) = match a {
@@ -421,18 +455,22 @@ impl Observer {
                     }
                     set(sl, &f);
                 }
-                Action::Kita => {
+                Action::Kita | Action::KitaTile(_) => {
+                    let (sl, kind) = match a {
+                        Action::KitaTile(k) if self.wide => (slot::NUKI_NEW + k.index() / 2, *k),
+                        Action::KitaTile(_) => continue,
+                        _ => (slot::KITA, TileKind::new(30).expect("north")),
+                    };
                     let mut f = vec![1.0, 0.0];
-                    if let Some(mut after) =
-                        after_kan(v, KanAct::Kita, TileKind::new(30).expect("north"))
+                    if let Some(mut after) = after_kan(v, KanAct::Kita, kind)
                         && let Some(w) = after.wait_info(rules)
                     {
                         let with = w.dama_points;
-                        after.kita -= 1;
+                        pull(&mut after, kind, false);
                         let without = after.wait_info(rules).map_or(0.0, |x| x.dama_points);
                         f[1] = (with - without) / self.scale;
                     }
-                    set(slot::KITA, &f);
+                    set(sl, &f);
                 }
                 Action::Kyushu => {
                     let kinds = (0..NUM_KINDS)
@@ -470,6 +508,15 @@ fn after_cut(v: &SeatView, tile: Tile) -> SeatView {
     a
 }
 
+/// 抜いた牌を 1 枚足す（`add`）か戻す。`SeatView::kita` は抜いた牌の全部、`ext.pulled` は北以外の種類ごと
+fn pull(v: &mut SeatView, kind: TileKind, add: bool) {
+    let step = |n: &mut u8| *n = if add { *n + 1 } else { *n - 1 };
+    step(&mut v.kita);
+    if kind.index() != NORTH {
+        step(&mut v.ext.pulled[kind.index()]);
+    }
+}
+
 /// 北抜き・槓の後の席から見える形（嶺上牌を引く前）。できなければ None
 fn after_kan(v: &SeatView, act: KanAct, kind: TileKind) -> Option<SeatView> {
     let k = kind.index();
@@ -480,7 +527,7 @@ fn after_kan(v: &SeatView, act: KanAct, kind: TileKind) -> Option<SeatView> {
                 return None;
             }
             a.hand[k] -= 1;
-            a.kita += 1;
+            pull(&mut a, kind, true);
         }
         KanAct::Kakan => {
             if a.hand[k] == 0 {

@@ -111,9 +111,22 @@ pub fn num_tiles(rules: &Rules) -> usize {
 
 /// 牌 → 広い卓の牌の番号。足した牌は 37〜43、ほかは [`tile_index`] と同じ（フィ萬・バ萬は 3m・ふつうの 5m の番号）
 pub fn wide_tile_index(t: Tile) -> usize {
-    match new_tiles().iter().position(|&x| x == t) {
-        Some(i) => NUM_TILES + i,
-        None => tile_index(t),
+    new_tile_slot(t).map_or_else(|| tile_index(t), |i| NUM_TILES + i)
+}
+
+/// 足した牌なら [`new_tiles`] の何番目か（0〜6）。観測が牌ごとに何度も呼ぶので、一覧を作らずに決める
+pub fn new_tile_slot(t: Tile) -> Option<usize> {
+    let rainbow = match t.variant() {
+        Variant::Pocchi => return Some(6),
+        Variant::Red => 0,
+        Variant::Rainbow => 1,
+        _ => return None,
+    };
+    match t.kind().index() {
+        6 => Some(rainbow),
+        15 => Some(2 + rainbow),
+        24 => Some(4 + rainbow),
+        _ => None,
     }
 }
 

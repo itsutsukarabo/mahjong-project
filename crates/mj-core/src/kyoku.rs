@@ -445,6 +445,8 @@ pub struct Fever {
     pub double: bool,
     /// フィーバーの後の和了の回数
     pub wins: u8,
+    /// その和了で見せた裏ドラ表示牌の枚数（F1-5b）。和了の後の槓のカン裏は、次の和了まで見えない
+    pub ura_shown: u8,
 }
 
 /// 7m・7p・7s
@@ -1999,6 +2001,7 @@ impl Kyoku {
                             seat: actor,
                             double,
                             wins: 0,
+                            ura_shown: 0,
                         });
                     }
                 }
@@ -2340,11 +2343,13 @@ impl Kyoku {
             self.players[w].add(d);
         }
         self.kyotaku = 0;
+        let ura_shown = self.fever.map_or(0, |_| self.ura_tiles().len() as u8);
         // フィーバーの人の和了は局を終えない（FS §6、FA）。ツモなら和了牌をツモ切りして次の席へ、ロンなら打牌が通ったのと同じに打った人の下家へ
         if let Some(f) = self.fever.as_mut()
             && winners == [f.seat]
         {
             f.wins = f.wins.saturating_add(1);
+            f.ura_shown = ura_shown;
             let seat = f.seat;
             match loser {
                 None => {

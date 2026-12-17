@@ -12,8 +12,11 @@ use mj_core::policy::uniform_choice;
 use mj_core::rules::{Rules, presets};
 use mj_core::tile::Tile;
 use mj_core::wall::uniform_below;
-use mj_features::action_to_id;
-use mj_features::obs::{ACT_X, Observer, RewardInput, STATE_X, TILE_X};
+use mj_features::obs::{
+    ACT_X, ACT_X_PER, Observation, Observer, RewardInput, STATE_X, TILE_X, TILE_X_PER,
+    TILE_X_PER_WIDE,
+};
+use mj_features::wide::is_wide;
 use rand_chacha::ChaCha8Rng;
 use rand_core::SeedableRng;
 
@@ -65,6 +68,49 @@ struct Seen {
     furiten: [usize; 3],
     tenpai_cands: usize,
     win_slots: usize,
+    after_fever_win: usize,
+}
+
+/// 方策が読む配列（critic・補助の答えを除く）
+fn visible(o: &Observation) -> [Vec<f32>; 5] {
+    let events = o.events.iter().flatten().map(|&t| f32::from(t)).collect();
+    let mask = o.mask.iter().map(|&m| f32::from(u8::from(m))).collect();
+    [
+        o.policy.clone(),
+        events,
+        o.cand_x.clone(),
+        o.fever_x.clone(),
+        mask,
+    ]
+}
+
+/// フィーバーの和了の後の全部の時点で、3 つの席の見える配列が隠れた牌（まだめくっていない牌・まだ見えていないカン裏も）に
+/// よらない
+fn no_leak_after_fever_wins(
+    obs: &Observer,
+    rules: &Rules,
+    events: &[Event],
+    rng: &mut ChaCha8Rng,
+) -> usize {
+    let first = events.iter().position(|e| matches!(e, Event::Hora(_)));
+    let times = first.unwrap_or(events.len()) + 1..events.len();
+    for n in times.clone() {
+        for seat in 0..3 {
+            let ev = &events[..n];
+            let hidden = hide_shuffled(ev, seat, rules, rng);
+            let reward = RewardInput::default();
+            assert_eq!(
+                visible(&obs.observe(ev, seat, &[], &reward)),
+                visible(&obs.observe(&hidden, seat, &[], &reward)),
+                "event {n} seat {seat}"
+            );
+            assert_eq!(
+                obs.observe_x(ev, seat, &[]),
+                obs.observe_x(&hidden, seat, &[])
+            );
+        }
+    }
+    times.len()
 }
 
 fn check(rules: Rules, games: u64, random: bool) -> Seen {
@@ -74,6 +120,7 @@ fn check(rules: Rules, games: u64, random: bool) -> Seen {
     let mut rng = ChaCha8Rng::seed_from_u64(7);
     let reward = RewardInput::default();
     let mut seen = Seen::default();
+    let wide = is_wide(&rules);
     for seed in 0..games {
         let mut g = Game::new(rules.clone(), WallSource::Seed(seed));
         while !g.is_over() {
@@ -82,19 +129,18 @@ fn check(rules: Rules, games: u64, random: bool) -> Seen {
             for d in g.decisions() {
                 seen.points += 1;
                 let events = k.events();
-                // 今の表（325）に番号のない行動（フィーバーの赤 7 の打牌など）は `observe` に渡せない（FEVER_RULES_PLAN §21 の区切り 4）
-                let known: Vec<Action> = d
-                    .choices
-                    .iter()
-                    .copied()
-                    .filter(|a| action_to_id(a).is_some())
-                    .collect();
-                let before = obs.observe(events, d.seat, &known, &reward);
+                let before = obs.observe(events, d.seat, &d.choices, &reward);
                 let x = obs.observe_x(events, d.seat, &d.choices);
-                assert_eq!(before, obs.observe(events, d.seat, &known, &reward));
+                assert_eq!(before, obs.observe(events, d.seat, &d.choices, &reward));
                 assert_eq!(x.state_x.len(), STATE_X);
-                assert_eq!(x.tile_x.len(), TILE_X);
-                assert_eq!(x.act_x.len(), ACT_X);
+                assert_eq!(
+                    x.tile_x.len(),
+                    if wide { 44 * TILE_X_PER_WIDE } else { TILE_X }
+                );
+                assert_eq!(
+                    x.act_x.len(),
+                    if wide { ACT_X + 6 * ACT_X_PER } else { ACT_X }
+                );
                 assert_eq!(x.events_x.len(), before.events.len());
                 assert!(
                     x.state_x
@@ -116,12 +162,8 @@ fn check(rules: Rules, games: u64, random: bool) -> Seen {
                 );
                 // 天鳳三麻・四麻の `observe` の漏れは `observation.rs` が見る
                 if rules.fever.enabled() {
-                    let h = obs.observe(&hidden, d.seat, &known, &reward);
-                    assert_eq!(
-                        (&before.policy, &before.events, &before.cand_x),
-                        (&h.policy, &h.events, &h.cand_x),
-                        "observe leaked hidden information"
-                    );
+                    let h = obs.observe(&hidden, d.seat, &d.choices, &reward);
+                    assert_eq!(visible(&before), visible(&h), "observe leaked");
                 }
                 let hand: u32 = k
                     .concealed_counts(d.seat)
@@ -151,11 +193,10 @@ fn check(rules: Rules, games: u64, random: bool) -> Seen {
                 }
                 seen.tenpai_cands += x
                     .tile_x
-                    .chunks(mj_features::obs::TILE_X_PER)
-                    .filter(|c| c[20..].iter().any(|v| *v != 0.0))
+                    .chunks(if wide { TILE_X_PER_WIDE } else { TILE_X_PER })
+                    .filter(|c| c[20..TILE_X_PER].iter().any(|v| *v != 0.0))
                     .count();
-                seen.win_slots +=
-                    usize::from(x.act_x[0] == 1.0 || x.act_x[mj_features::obs::ACT_X_PER] == 1.0);
+                seen.win_slots += usize::from(x.act_x[0] == 1.0 || x.act_x[ACT_X_PER] == 1.0);
                 let mut act = if random {
                     uniform_choice(&mut rng, &d.choices)
                 } else {
@@ -171,6 +212,11 @@ fn check(rules: Rules, games: u64, random: bool) -> Seen {
                 acts.push((d.seat, act));
             }
             g.step(&acts).expect("legal");
+        }
+        if wide {
+            for events in g.kyokus() {
+                seen.after_fever_win += no_leak_after_fever_wins(&obs, &rules, events, &mut rng);
+            }
         }
     }
     seen
@@ -198,6 +244,33 @@ fn observe_x_yonma() {
 fn observe_x_fever() {
     let s = check(presets::fever_sanma(), 5, false);
     eprintln!("{s:?}");
-    assert!(s.tenpai_cands > 0, "{s:?}");
+    assert!(s.tenpai_cands > 0 && s.after_fever_win > 0, "{s:?}");
     check(presets::fever_sanma(), 1, true);
+}
+
+/// フィーバーの和了は少ないので、観測を作らずに局を進めて、和了のあった局だけを見る
+#[test]
+fn nothing_leaks_after_a_fever_win() {
+    let rules = presets::fever_sanma();
+    let (bot, obs) = (RuleBot::new(&rules), Observer::new(&rules));
+    let mut rng = ChaCha8Rng::seed_from_u64(11);
+    let (mut times, mut seed) = (0, 100);
+    while times < 60 {
+        assert!(seed < 400, "{times}");
+        let mut g = Game::new(rules.clone(), WallSource::Seed(seed));
+        while !g.is_over() {
+            let k = g.current_kyoku();
+            let acts: Vec<_> = g
+                .decisions()
+                .iter()
+                .map(|d| (d.seat, bot.choose(k, d)))
+                .collect();
+            g.step(&acts).expect("legal");
+        }
+        for events in g.kyokus() {
+            times += no_leak_after_fever_wins(&obs, &rules, events, &mut rng);
+        }
+        seed += 1;
+    }
+    eprintln!("{times} 時点、種 100〜{}", seed - 1);
 }
