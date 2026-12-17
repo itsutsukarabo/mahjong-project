@@ -407,6 +407,8 @@ python tools/launch_hidden.py --name stream8790 --log runs/stream_logs/8790 --pi
   `--cpu` は GPU を見せない（`CUDA_VISIBLE_DEVICES` を空にする）
 - PID・プロセスの作られた時刻・コマンドは `runs/launch_pids.jsonl` に残る。**PC の再起動の後は、古い PID で止めない**：止める前に `launch_hidden.same_process(記録)` で、
   PID と作られた時刻の両方が同じことを確かめる（配信の `stream_gen stop` も `pids.json` の PID を使うので、再起動の後は使わない）
+- **止めるとき**（オーナー 2026-12-17）：`python tools/launch_hidden.py --stop <名前> --pids runs/launch_pids.jsonl`。その名前のいちばん新しい記録と、PID・作られた時刻を照合し、合ったときだけ木ごと止める。
+  **照合が合わない時は何も止めずに終わる（終了コード 1）。その時は止めずに報告する**（別の書き方で止め直さない）
 - 再起動の後に続きを回すときは、済んだ段の記録を見て手で起動する（自動では起こさない）
 - **段を順に回す道具は `tools/chain_steps.py` で記録する**（オーナーの決定 2026-12-12）。段の成否はいちばん新しい記録で決め、済んだ段は飛ばす。失敗した段・記録のない段が
   1 つでもあれば、終わりの記録は `ok: false` と段の名前（`failed`）になる。別のプロセスに任せる段は `output_done`（`mem.json` が done・同じチェックポイント・出力が読める）で確かめる。
