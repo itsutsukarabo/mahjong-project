@@ -2,6 +2,7 @@
 // Phase 3 で対戦サーバーに置き換えるときは、同じ形のメッセージを WebSocket でやり取りする別の実装に替える。
 import { DEFAULT_PACING, type Pacing, type PacingStats } from "./pacing";
 import type { CrashRecord, GameConfig, GameLength, GameMessage, GameRequest, GameRules, HumanReply, ModelCheck, OpponentSpec, RebuildResult, SelfplayResult, TimeSetting, TimingSummary, VerifyReport } from "./game-protocol";
+import type { WinAt } from "./win-wait";
 
 /** 行動に付けて送る、判断の番号と画面の側の時間（GAME_UI §9.16-6・§9.18） */
 export type ReplyMeta = Omit<HumanReply, "action" | "at">;
@@ -82,6 +83,11 @@ export class GameClient {
   /** 半荘：局の結果を見終えて次の局へ */
   nextKyoku(): void {
     this.send({ op: "next_kyoku" });
+  }
+
+  /** 和了のたびの結果の窓の「確認」（番号は win_wait のまま） */
+  winOk(at: WinAt): void {
+    this.send({ op: "win_ok", kyoku_idx: at.kyoku_idx, event_idx: at.event_idx });
   }
 
   /** 人の行動（人の表記） */

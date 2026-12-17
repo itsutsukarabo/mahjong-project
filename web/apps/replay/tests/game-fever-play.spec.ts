@@ -338,3 +338,47 @@ test("RuleBot games of fever in the worker all finish and pass the log check", a
   const r = await page.evaluate(() => window.__game.selfplay(50, 5000, undefined, "single", "fever-sanma"));
   expect(r.games).toBe(50);
 });
+
+// 和了のたびの結果の窓の待ち（GAME_PROTOCOL §5.8）：Worker の中で待ち、「確認」で進む。窓の絵は配信の部品が入ってから。
+// 待ちを 10 分にして、時間切れでは進まない形で見る（PC の忙しさに頼らない：GAME_UI §8.5）
+test("after every win the worker waits for the confirmation; one for another win is dropped", async ({ page }) => {
+  test.setTimeout(120_000);
+  const errors = watch(page);
+  const s = scenario("own_fever");
+  await page.goto(`/game.html?rules=fever-sanma&seed=${s.seed}&seat=${s.seat}&botdelay=0&hideseed=1&time=none&autostart=1&anim=0&winwait=600000`);
+  await page.evaluate(() => window.__game.ready);
+  const state = () =>
+    page.evaluate(() => {
+      const g = window.__game;
+      const w = g.winWaits().at(-1);
+      return g.over() ? { kind: "over" as const } : w && w.left > 0 ? { kind: "win" as const, w, lines: g.lines().length } : g.choices() ? { kind: "choose" as const } : null;
+    });
+  const actions = [...s.actions];
+  let windows = 0;
+  for (;;) {
+    await expect.poll(async () => (await state()) !== null, { timeout: 60_000 }).toBe(true);
+    const x = (await state())!;
+    if (x.kind === "over") break;
+    if (x.kind === "choose") {
+      await perform(page, actions.shift()!);
+      continue;
+    }
+    // 前の和了への確認は捨てられる：局を進める側が次の頼み（断られる行動）に答えた後も、行は増えていない
+    const refused = await page.evaluate((at) => {
+      window.__game.winOk({ ...at, event_idx: at.event_idx - 1 });
+      window.__game.rawAct("pass");
+      return window.__game.rejected().length;
+    }, x.w);
+    await page.waitForFunction((n) => window.__game.rejected().length > n, refused);
+    expect(await state()).toEqual(x);
+    const hora = await page.evaluate(() => window.__game.lines().at(-1)!);
+    expect([hora.type, hora.kyoku_idx, hora.event_idx]).toEqual(["hora", x.w.kyoku_idx, x.w.event_idx]);
+    await page.evaluate((at) => window.__game.winOk(at), x.w);
+    await page.waitForFunction((n) => window.__game.lines().length > n, x.lines);
+    windows++;
+  }
+  expect(actions).toEqual([]);
+  expect(windows).toBeGreaterThanOrEqual(1);
+  expect((await page.evaluate(() => window.__game.winWaits())).map((w) => w.left)).toEqual(Array.from({ length: windows }, () => [600, 0]).flat());
+  expect(errors).toEqual([]);
+});

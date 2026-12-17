@@ -4,6 +4,7 @@
 import type { GameMessage, GameUpdate, HumanReply, TimingLine } from "./game-protocol";
 import type { Observation, Opponent } from "./policy";
 import { type Clock, type Pacer, type WaitKind, realClock } from "./pacing";
+import { type WinAt, waitWin, winAt } from "./win-wait";
 
 /** 使うエンジンの口（mj-wasm の GameSession） */
 export interface Engine {
@@ -34,6 +35,8 @@ export interface LoopIo {
   shown?(decision: number): Promise<number>;
   /** 半荘の局の間：画面の「次の局へ」を待つ（結果を送る前に呼ぶ） */
   nextKyoku(): Promise<void>;
+  /** 和了のたびの結果の窓：画面の「確認」を待つ（窓の残りを送る前に呼ぶ。GAME_PROTOCOL §5.8） */
+  winOk?(at: WinAt): Promise<void>;
   /** この対局がまだ今の対局か（新しい対局が始まったら false） */
   alive(): boolean;
   /** 考えた時間の記録の 1 行（GAME_UI §9.18。画面には対局が終わってから渡す） */
@@ -133,6 +136,11 @@ export async function runGame(s: Engine, opponent: (seat: number) => Opponent, h
         if (!io.alive()) return;
         // 局の間は数えない：次の局の選択肢は「次の局へ」の後から
         if (u.choices !== null) capAt = clock.now() + SHOWN_SLACK_MS;
+      }
+      if (step.wait === "win" && pacer.pacing.win) {
+        const w = winAt(u.events);
+        await waitWin(w, pacer.pacing.win, io.winOk?.(w) ?? new Promise(() => {}), clock, io.post, io.alive);
+        if (!io.alive()) return;
       }
       pacer.sent(step.wait);
     }

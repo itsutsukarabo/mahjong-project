@@ -2,8 +2,8 @@
 // 乱数は牌山の種とも抽選の相手の乱数とも別（既定は crypto.getRandomValues）。待ちは送る時刻だけを変え、行動・牌譜は変えない。
 
 /** 待ちの種類（エンジンの GameSession.send_plan の wait）：discard = 打牌の後、turn = 相手の手番（ツモ・ポンの後）、
- * replacement = 人の抜き・暗槓・加槓の後（嶺上のツモか相手のロンまで） */
-export type WaitKind = "discard" | "turn" | "replacement";
+ * replacement = 人の抜き・暗槓・加槓の後（嶺上のツモか相手のロンまで）、win = フィーバーのルールの和了の後（結果の窓。win-wait.ts が待つ） */
+export type WaitKind = "discard" | "turn" | "replacement" | "win";
 
 /** 待ちの長さの範囲 [最短, 最長]（ms） */
 export interface Pacing {
@@ -11,7 +11,12 @@ export interface Pacing {
   turn: [number, number];
   /** ほかの 2 つと違い、決まった長さ（最短 ＝ 最長）：相手がロンできたかが、考えた時間から分からないようにするだけの間 */
   replacement: [number, number];
+  /** 和了のたびの結果の窓の長さ（GAME_PROTOCOL §5.8）。乱数ではない。省くか 0 なら待たない（窓の部品が main に入るまでの既定） */
+  win?: number;
 }
+
+/** 和了のたびの結果の窓の長さ（オーナーの決定 2026-12-17）。画面が窓を出せるようになったら DEFAULT_PACING に入れる */
+export const WIN_MS = 2000;
 
 /** 人の抜き・暗槓・加槓の後の間（GAME_PROTOCOL §5.1、2026-12-13 オーナー）。決め方と実測は §5.1 */
 export const REPLACEMENT_MS = 250;
@@ -101,14 +106,15 @@ export class Pacer {
   private due: number | null = null;
 
   constructor(
-    private readonly pacing: Pacing,
+    readonly pacing: Pacing,
     private readonly clock: Clock = realClock,
     private readonly random: () => number = cryptoRandom,
   ) {}
 
   /** 送った直後に呼ぶ：ここから次の待ちを測る */
   sent(kind: WaitKind | null): void {
-    if (kind === null) {
+    // 和了の後は win-wait.ts が待ち終えている
+    if (kind === null || kind === "win") {
       this.due = null;
       return;
     }

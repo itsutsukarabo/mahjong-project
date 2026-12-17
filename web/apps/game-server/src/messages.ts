@@ -28,6 +28,8 @@ export type ClientMessage =
   /** 全情報版の牌譜（終わってからだけ） */
   | { type: "log"; seat_key: string }
   | { type: "next_kyoku"; seat_key: string }
+  /** 和了のたびの結果の窓の「確認」（GAME_PROTOCOL §5.8） */
+  | { type: "win_ok"; seat_key: string; kyoku_idx: number; event_idx: number }
   /** 続けて時間切れで代わりの打ち手になった席を、次の判断から自分に戻す */
   | { type: "back"; seat_key: string }
   /** 対局の途中で自分からやめる：持ち時間を待たずに、すぐ代わりの打ち手に渡す（この後に resume で戻れる） */
@@ -55,6 +57,7 @@ const FIELDS: Record<ClientMessage["type"], { need: string[]; may?: string[] }> 
   shown: { need: ["seat_key", "decision"] },
   log: { need: ["seat_key"] },
   next_kyoku: { need: ["seat_key"] },
+  win_ok: { need: ["seat_key", "kyoku_idx", "event_idx"] },
   back: { need: ["seat_key"] },
   leave: { need: ["seat_key"] },
 };
@@ -117,6 +120,10 @@ export function parseClient(raw: string | Buffer): Parsed {
     case "shown":
       if (!str(v.seat_key, 64)) return bad("seat_key");
       if (!int(v.decision)) return bad("decision");
+      break;
+    case "win_ok":
+      if (!str(v.seat_key, 64)) return bad("seat_key");
+      for (const k of ["kyoku_idx", "event_idx"]) if (!int(v[k])) return bad(k);
       break;
     case "start":
     case "log":

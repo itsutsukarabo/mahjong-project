@@ -45,7 +45,9 @@ const MODEL_BASE = new URL("models/", location.href).href;
 const MOVE_MS = 240;
 const botDelay = params.get("botdelay");
 const fixedWait: [number, number] = [Number(botDelay), Number(botDelay)];
-const pacing: Pacing = botDelay === null ? DEFAULT_PACING : { afterDiscard: fixedWait, turn: fixedWait, replacement: fixedWait };
+/** 和了のたびの結果の窓の待ち（ミリ秒。GAME_UI §10.1.11）。窓の部品が入るまでは、確かめのときだけ URL で入れる */
+const winMs = params.get("winwait");
+const pacing: Pacing = { ...(botDelay === null ? DEFAULT_PACING : { afterDiscard: fixedWait, turn: fixedWait, replacement: fixedWait }), ...(winMs === null ? {} : { win: Number(winMs) }) };
 /** この PC に覚える設定の読み書き（使えない環境でも落ちない：その場だけの設定になる） */
 const store = {
   get(k: string): string | null {
@@ -987,11 +989,15 @@ function onUpdate(u: GameUpdate): void {
   void drain();
 }
 
+/** 和了のたびの結果の窓の残り（局を進める側から来たまま。GAME_PROTOCOL §5.8）。窓の部品（配信）が入るまでは、受け取るだけで何も出さない */
+let winWaits: Extract<GameMessage, { type: "win_wait" }>[] = [];
+
 function connect(): GameClient {
   const c = new GameClient();
   c.onMessage((m: GameMessage) => {
     if (m.type === "update") onUpdate(m);
     else if (m.type === "clock") onClock(m);
+    else if (m.type === "win_wait") winWaits.push(m);
     else if (m.type === "rejected") {
       rejected.push(m.action);
       showError(`送れませんでした：${m.message}`);
@@ -1171,6 +1177,9 @@ function wireOnline(c: OnlineClient): void {
         break;
       case "clock":
         onClock(m);
+        break;
+      case "win_wait":
+        winWaits.push(m);
         break;
       case "rejected":
         if (config) {
@@ -1638,6 +1647,7 @@ function reset(): void {
   aliceShown = null;
   waitingNext = null;
   nextPressed.clear();
+  winWaits = [];
   sent = [];
   replies = [];
   autos = [];
@@ -1902,6 +1912,9 @@ declare global {
       keys(): Bindings;
       sound(): { prefs: ReturnType<AudioSettings["get"]>; se: { state: string; volume: number; played: Record<string, number> } | null; bgm: { state: string; volume: number } | null };
       nextKyoku(): void;
+      /** 和了のたびの結果の窓の残り（届いたまま）と、その「確認」 */
+      winWaits(): { kyoku_idx: number; event_idx: number; left: number }[];
+      winOk(at: { kyoku_idx: number; event_idx: number }): void;
       modelBase: string;
       flashes: Flashes;
       hideSeed(): number;
@@ -1990,6 +2003,8 @@ if (__TEST_HOOKS__ && navigator.webdriver) window.__game = {
   keys: () => keys,
   sound: () => ({ prefs: audio.get(), se: sound.se ? { ...sound.se.info } : null, bgm: sound.bgm ? { state: sound.bgm.info.state, volume: sound.bgm.info.volume } : null }),
   nextKyoku,
+  winWaits: () => winWaits,
+  winOk: (at) => link().winOk(at),
   modelBase: MODEL_BASE,
   flashes,
   hideSeed: () => hideSeed,

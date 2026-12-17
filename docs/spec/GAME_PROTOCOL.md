@@ -1,6 +1,6 @@
 # 対戦モードのやり取り（GAME_PROTOCOL）
 
-状態：第17版（2026-12-16、学習した AI をサーバーで：`hello` の返事の `models`・`create` の AI の席の `model`・席の一覧の AI の `name`・推論の失敗の `cause`。§5.6。1 人の対局〔Worker〕のやり取りは変わらない）。第16版（2026-12-16、O4：オンラインの部屋のルール `rules`〔天鳳三麻・フィーバー三麻〕。`create` と、部屋に入った・始まった・戻ったの知らせに付く。§5.6。**第16版に任意の欄を足した**〔2026-12-16、版は上げない〕：`update` の `fever_reaches` と卓の `seats[].fever_reach`。§5・§5.7）。第15版（2026-12-16：自分からやめる `leave`。§5.6）。第14版（2026-12-16、O2：代わりの打ち手の記録 `standins`・替わった／戻ったの知らせ・切れた後に戻る `resume`・`back`・持ち時間は必ずあり。§5.5・§5.6・§7）。第13版（2026-12-16、段 A2：ルールの選び方 `config.rules`・フィーバー三麻の卓の状態の欄・`models` の `time`。§2・§4・§5.7・§7。天鳳三麻の対局のやり取りは変わらない）。第12版（2026-12-15、オンライン対戦：人の席が 2〜3 つの対局のやり取りと、待ちの例外。§5.6・§7。1 人の対局〔Worker〕のやり取りは第11版のまま変わらない）。第11版（2026-12-14、S1-6 の続き：落ちたときの記録 `CrashRecord` と、そこから全情報版を作り直す `rebuild`・`rebuilt`。§3・§5・§5.5・§7）。第10版（2026-12-14、S1-6：`error` に `fatal`・`cause`・`model`。§5・§7）。第9版（2026-12-14、S1-5：一時停止の依頼 `pause`・`resume`、考えた時間の記録の `pause_ms`：§3・§5.3・§5.4・§7）。第8版（2026-12-13、S1-1f：持ち時間 `start.config.time`・`update` の `decision`・`act` に付ける番号と時間・`shown`・`clock`・考えた時間の記録 `timing_log`：§3・§5・§5.3・§7）。第7版（2026-12-13、S1-1d：全抜きの依頼 `nuki` と `update` の `nuki_all`・`nuki_stopped`：§1・§3・§5・§5.2・§7）。第6版（2026-12-13、人の抜き・暗槓・加槓の後に決まった間 `replacement` 0.25 秒：§3・§5.1・§7。`model_check` は打ち方に効く項目だけを比べる：§6.2）。第5版（2026-12-13、S1-1a：打牌ごとに `update` を切る・`waiting` をなくす・ランダムな待ち `pacing`・抽選の相手の乱数を対局の種から。§1・§2・§3・§5・§5.1・§6・§7）。第4版（2026-12-10：③ のモデルの入力 opp_facts_ext〔§6〕。第3版：半荘〔§2・§3・§5〕、rows.json のない書き出しは使わない〔§6.2・§7〕）。第2版（2026-12-07、段 G3：相手に学習したモデル〔ONNX〕を選べる。§3・§6）。第1版（2026-12-06、段 G1）。人が AI と打つ対戦モードで、**局を進める側**と**画面**の間でやり取りする中身を決める。
+状態：第18版（2026-12-17、和了のたびの結果の窓の待ち：`win_wait`・`win_ok`・`pacing.win`、フィーバーのルールの和了の後で切る。§3・§5・§5.8・§7。天鳳三麻のやり取りは変わらない）。第17版（2026-12-16、学習した AI をサーバーで：`hello` の返事の `models`・`create` の AI の席の `model`・席の一覧の AI の `name`・推論の失敗の `cause`。§5.6。1 人の対局〔Worker〕のやり取りは変わらない）。第16版（2026-12-16、O4：オンラインの部屋のルール `rules`〔天鳳三麻・フィーバー三麻〕。`create` と、部屋に入った・始まった・戻ったの知らせに付く。§5.6。**第16版に任意の欄を足した**〔2026-12-16、版は上げない〕：`update` の `fever_reaches` と卓の `seats[].fever_reach`。§5・§5.7）。第15版（2026-12-16：自分からやめる `leave`。§5.6）。第14版（2026-12-16、O2：代わりの打ち手の記録 `standins`・替わった／戻ったの知らせ・切れた後に戻る `resume`・`back`・持ち時間は必ずあり。§5.5・§5.6・§7）。第13版（2026-12-16、段 A2：ルールの選び方 `config.rules`・フィーバー三麻の卓の状態の欄・`models` の `time`。§2・§4・§5.7・§7。天鳳三麻の対局のやり取りは変わらない）。第12版（2026-12-15、オンライン対戦：人の席が 2〜3 つの対局のやり取りと、待ちの例外。§5.6・§7。1 人の対局〔Worker〕のやり取りは第11版のまま変わらない）。第11版（2026-12-14、S1-6 の続き：落ちたときの記録 `CrashRecord` と、そこから全情報版を作り直す `rebuild`・`rebuilt`。§3・§5・§5.5・§7）。第10版（2026-12-14、S1-6：`error` に `fatal`・`cause`・`model`。§5・§7）。第9版（2026-12-14、S1-5：一時停止の依頼 `pause`・`resume`、考えた時間の記録の `pause_ms`：§3・§5.3・§5.4・§7）。第8版（2026-12-13、S1-1f：持ち時間 `start.config.time`・`update` の `decision`・`act` に付ける番号と時間・`shown`・`clock`・考えた時間の記録 `timing_log`：§3・§5・§5.3・§7）。第7版（2026-12-13、S1-1d：全抜きの依頼 `nuki` と `update` の `nuki_all`・`nuki_stopped`：§1・§3・§5・§5.2・§7）。第6版（2026-12-13、人の抜き・暗槓・加槓の後に決まった間 `replacement` 0.25 秒：§3・§5.1・§7。`model_check` は打ち方に効く項目だけを比べる：§6.2）。第5版（2026-12-13、S1-1a：打牌ごとに `update` を切る・`waiting` をなくす・ランダムな待ち `pacing`・抽選の相手の乱数を対局の種から。§1・§2・§3・§5・§5.1・§6・§7）。第4版（2026-12-10：③ のモデルの入力 opp_facts_ext〔§6〕。第3版：半荘〔§2・§3・§5〕、rows.json のない書き出しは使わない〔§6.2・§7〕）。第2版（2026-12-07、段 G3：相手に学習したモデル〔ONNX〕を選べる。§3・§6）。第1版（2026-12-06、段 G1）。人が AI と打つ対戦モードで、**局を進める側**と**画面**の間でやり取りする中身を決める。
 
 - G1 では局を進める側は**ブラウザの Worker**（`web/packages/engine/src/game-worker.ts`、エンジンは WASM の `GameSession`、`crates/mj-wasm/src/game.rs`）。画面はメインのスレッド（`web/apps/replay/game.html`）
 - Phase 3 で対戦サーバーに置き換えるときは、同じ中身を WebSocket で送る。**画面はこの文書の中身だけを使う**ので、そのまま使える
@@ -27,7 +27,7 @@
 ## 3. 画面 → 局を進める側
 | 種類 | 中身 | 意味 |
 |---|---|---|
-| `start` | `config`：`{ seed: "0x…"（u64 の 16 進）, human_seat: 席, salt: 16 バイトの 16 進 32 文字, game_id, players: [名前 × 3], engine_git, reward_preset?（§6.1） }`、`opponents`：相手の席 → 打ち手（`{kind: "rulebot"}`／`{kind: "onnx", model: <モデルの id>, selection: "greedy" \| "sample"}`）、`pacing`：`{ afterDiscard: [最短, 最長], turn: [最短, 最長], replacement: [最短, 最長] }`（待ちの範囲、ms。既定 [400, 1000]・[300, 700]・[250, 250]、0 なら待ちなし。§5.1）、`modelBase`（モデルの写しの置き場所の URL） | 対局を始める。種・塩・人の席は画面が `crypto.getRandomValues` で作る（塩は LOG_FORMAT §4.6 のとおり種から作らない）。サーバーに置き換えたときは、サーバーが作る |
+| `start` | `config`：`{ seed: "0x…"（u64 の 16 進）, human_seat: 席, salt: 16 バイトの 16 進 32 文字, game_id, players: [名前 × 3], engine_git, reward_preset?（§6.1） }`、`opponents`：相手の席 → 打ち手（`{kind: "rulebot"}`／`{kind: "onnx", model: <モデルの id>, selection: "greedy" \| "sample"}`）、`pacing`：`{ afterDiscard: [最短, 最長], turn: [最短, 最長], replacement: [最短, 最長], win? }`（待ちの範囲、ms。`win` は和了のたびの結果の窓の長さ〔第18版、§5.8〕。既定 [400, 1000]・[300, 700]・[250, 250]、0 なら待ちなし。§5.1）、`modelBase`（モデルの写しの置き場所の URL） | 対局を始める。種・塩・人の席は画面が `crypto.getRandomValues` で作る（塩は LOG_FORMAT §4.6 のとおり種から作らない）。サーバーに置き換えたときは、サーバーが作る |
 | `act` | `action`：人の表記の 1 つ（今の `choices` のどれか）。第8版から `decision`（答えた判断の番号、`update` の `decision`）・`screen_ms`（描いてから押すまで）・`mode_ms`（選ぶモードにいた時間）・`by`（`human`／自動の設定なら `auto`）を付けられる（`nuki` も同じ） | 人の行動。選択肢にない・人の判断がない・番号が今の判断と違う（遅れて届いた）ときは `rejected` が返り、何も変わらない |
 | `shown` | `decision`：描いた判断の番号 | 画面が選択肢を描いた。持ち時間はこの時から数える（§5.3） |
 | `pause` | なし | 一時停止（§5.4）。止めている間は時計・待ち・相手の手番を進めず、`update`・`clock` を送らない |
@@ -37,6 +37,7 @@
 | `log` | なし | 全情報版の牌譜をもらう（終わってからだけ。途中なら `error`） |
 | `check_models` | `manifests`：モデルの id → manifest.json の本文、`length`（対局の形） | モデルがその形の対局で使えるか（§6.2）。`models` が返る |
 | `next_kyoku` | なし | 半荘で、局の結果を見終えて次の局へ（§2） |
+| `win_ok` | `kyoku_idx`・`event_idx`（`win_wait` のまま） | 第18版。和了のたびの結果の窓の「確認」（§5.8）。今の窓のものでなければ、何も返さずに捨てる |
 | `rebuild` | `record`：落ちたときの記録（§5.5 の `CrashRecord`）、`modelBase` | 第11版。記録から全情報版の牌譜を作り直す（§5.5）。**作り直す道具（`web/apps/replay/rebuild.html`）だけが送り、対戦の画面は送らない**。今の対局には触らない（別の `GameSession` で進める）。`rebuilt` が返る |
 
 ## 4. 人の選択肢（`update.choices`）
@@ -56,6 +57,7 @@
 | `error` | `message`。第10版から `fatal`（その対局はもう続けられない）・`cause`（`wasm`：エンジンの WASM を読めない／`model`：相手のモデルを読めない、`model` にその id／`game`：対局の途中の例外／`worker`：局を進める側そのものが止まった）・`model` | 局を進められないとき・頼まれたことができないとき。`fatal` のとき画面は何が起きたかと「タイトルへ」を出す（GAME_UI §9.23）。`worker` は局を進める側からは送れないので、画面の側の受け口（`GameClient`）が Worker の `error`・`messageerror` を同じ形にして渡し、その後の頼みはすぐ断る。`fatal` でないもの（終わる前の記録の頼みなど）は今までどおり |
 | `loading` | `done` | 初めてモデルと打つとき、読み込み始めと読み終え（見せ方用。読むモデルの id は画面が自分で出す） |
 | `clock` | `decision`・`move`・`reserve`（0.1 秒の整数）・`timed_out` | 持ち時間があるときだけ。人の判断の間は 0.1 秒ごと、答えた後と対局の始めは `decision: null`・`move: null`（予備だけ）（§5.3） |
+| `win_wait` | `kyoku_idx`・`event_idx`・`left`（秒） | 第18版。和了のたびの結果の窓の残り。0 なら窓の終わり（§5.8）。待ちを入れたフィーバーのルールの対局だけ |
 | `timing_log` | `text`：考えた時間の記録（JSONL） | `timing_log` を頼まれ、対局が終わっているとき |
 | `rebuilt` | `result`：`{ log, complete, standin_from, used, skipped, lines_match, lines_mismatch_at, check }`（§5.5） | 第11版。`rebuild` を頼まれたとき |
 
@@ -87,6 +89,7 @@
   - 途中までの `update` は `choices` が `null`、`over` が `false`。後ろに行があることは分からない
   - **人の抜き・暗槓・加槓の後も必ず切る**（2026-12-13 オーナーの決定）：人が選んだらすぐ送り、`replacement` の間を置いてから、嶺上のツモ（または相手のロン）を送る。ロンできる相手がいてもいなくても同じ
   - **相手の抜き・暗槓・加槓**は、ほかの席の返事が決まってから、嶺上のツモ（またはロン）と同じ `update` で送る。間の待ちはない。人がロンできるときだけ、先に送って聞く
+  - **フィーバーのルールでは、和了の後も必ず切る**（第18版。§5.8）
 - **待ち**（送った時刻から測る。Worker の `Pacer`、`web/packages/engine/src/pacing.ts`）
 
   | 待ち | いつ | 長さ（一様） |
@@ -156,8 +159,8 @@
   | 今までどおり | AI の席の判断と選択肢の有無・推論にかかった時間は、どの欄にも入れない（推論は待ちの間に済ませる。待ちより長くかかったときの残る差は §5.1 と同じ。超えた回数はサーバーが数える：GAME_UI §10.2.19） |
 - **持ち時間**：席ごとに数える（1 手・予備とも。数え方は §5.3 と同じ）。`clock` はその席にだけ送る。`shown` は今の判断の 1 回目だけ
 - **線の確かめ**：サーバーは 15 秒ごとの ping に返事のない受け口を切る（気づくまで 15〜30 秒）。画面は 10 秒ごとと、画面・回線に戻った時に `hello` を送り直し、4 秒何も返らなければ切れたとみなしてつなぎ直す（サーバーは、いつ来た `hello` にも `hello` を返す）
-- **画面 → サーバー**（どれも、ここにない欄があれば拒む。席の番号を言う欄はない）：`hello {protocol, screen}`・`create {rules, length, seats, name, password?, time}`・`join {room, name}`・`resume {room, seat_key}`・`back`・`leave`・`start`（主だけ、人の席が埋まってから）・`act {action, decision}`・`nuki {tiles, decision}`・`shown {decision}`・`next_kyoku`・`log`。座った後のものには `seat_key`。`act`・`nuki` の `screen_ms`・`mode_ms`・`by` は §3 と同じで、記録にだけ使う
-- **サーバー → 画面**：`hello`・`created`・`joined`（自分の席と鍵）・`resumed`・`seats`（名前・人か AI か・つながっているか・代わりの打ち手か）・`started {seat, rules, length, time}`・`update`・`clock`・`rejected`・`log`・`error`。型は `web/packages/engine/src/online.ts`
+- **画面 → サーバー**（どれも、ここにない欄があれば拒む。席の番号を言う欄はない）：`hello {protocol, screen}`・`create {rules, length, seats, name, password?, time}`・`join {room, name}`・`resume {room, seat_key}`・`back`・`leave`・`start`（主だけ、人の席が埋まってから）・`act {action, decision}`・`nuki {tiles, decision}`・`shown {decision}`・`next_kyoku`・`win_ok {kyoku_idx, event_idx}`・`log`。座った後のものには `seat_key`。`act`・`nuki` の `screen_ms`・`mode_ms`・`by` は §3 と同じで、記録にだけ使う
+- **サーバー → 画面**：`hello`・`created`・`joined`（自分の席と鍵）・`resumed`・`seats`（名前・人か AI か・つながっているか・代わりの打ち手か）・`started {seat, rules, length, time}`・`update`・`clock`・`win_wait`・`rejected`・`log`・`error`。型は `web/packages/engine/src/online.ts`
 - **席のくじ**：`start` を受けたとき、サーバーが乱数で席を並べ替える（席の鍵は人と一緒に動く）。対局の席は `started` の `seat` で、待つ部屋の席とは違うことがある。直後に、並べ替えた後の `seats` を送る
 - **サーバーを止めるとき**（入れ替えなど。GAME_UI §10.2.15）：全員に `error`（`the server is stopping`、`fatal`）を送ってから閉じる。対局はサーバーの中にしかないので、続きはない（画面はつなぎ直さない）
 - **対局の前に出た人**：その席は空き、鍵は使えなくなる（同じ招待で入り直す）。主が出たら部屋は消え、待っている人には `error`（`the host left the room`、`fatal`）を送って閉じる
@@ -203,6 +206,16 @@
 - 和了の行（`hora`）のアリスの欄 `alice_mode`・`alice_hits`・`alice_steps` も牌譜のまま。画面は計算しない
 - 牌の表記は LOG_FORMAT §3（フィ萬 `Fm`・バ萬 `Bm`・虹 7 `7mn`・`7pn`・`7sn`）。選択肢・行動も同じ（`kita:Fm`）。前の表記（`kita:3m`）は選択肢にないので断られる
 
+### 5.8 和了のたびの結果の窓の待ち（第18版、2026-12-17。GAME_UI §10.1.11、オーナーの決定）
+フィーバーのルールでは和了の後も局が続くので、和了のたびに結果の窓を見せる間を、**局を進める側**が置く（`web/packages/engine/src/win-wait.ts`。1 人の対局の Worker とオンラインのサーバーで同じ）。画面の秒数は届いたものを見せるだけで、自分では数えない。
+- **切る所**：フィーバーのルール（`fever` の発動の条件があるルール）だけ、和了（`hora`）の後で必ず切る（`send_plan` の待ちの種類 `win`）。同時のロンは、最後の 1 つの後で 1 回だけ。切るので、窓の間に次のツモや選択肢が画面に来ることはない。天鳳三麻・雀魂三麻では切らず、届くものも時刻も変わらない
+- **待ち**：全員が `win_ok` を送るか、`pacing.win`（ミリ秒、オーナーの決定は 2,000）が過ぎるかの早い方。最後の和了も同じで、終わってから残り（レーキ・`kyoku_end` など）を送る。待ちの後に、ほかの待ちは足さない
+- **知らせ**：`win_wait {kyoku_idx, event_idx, left}`。番号はその和了の行、`left` は残りの秒数（切り上げ）。始め・1 秒ごと・終わり（0）に送る（2 秒なら 2・1・0、早く終われば 2・0）
+- **持ち時間**：この間は選択肢を送っていないので、減らない。1 人の対局の一時停止では、この待ちも止まる
+- **オンライン**：`win_wait` は全員に同じものを同じ時に送る。**だれが・何人押したかは、本人を含めてだれにも送らない**。切れた席・代わりの打ち手の席は、押したものとして数える。窓の間に戻った人には、行の送り直しに続けて今の残りを送る。前の和了の番号の `win_ok` は捨てる（次の窓を飛ばさない）
+  - 残る差：2 秒より早く進めば、全員が押した（か、切れている）ことは分かる。手牌・選択・判断のあるなしには関係がない
+- **今の既定は待ちなし**（`DEFAULT_PACING` に `win` がない。サーバーも同じ）：窓の中身は共通の部品（配信）なので、それが main に入り、対戦の画面が窓を出せるようになったら `WIN_MS` を入れる。それまで画面は `win_wait` を受け取るだけで、確かめのときだけ URL の `winwait=<ミリ秒>` で入れる
+
 ## 6. 相手の打ち手
 - 受け口は**「席の観測を受け取り、行動を返す」**（`web/packages/engine/src/opponent.ts` の `Opponent`）：
   ```ts
@@ -234,6 +247,7 @@
 - 画面は一覧の各モデルの manifest をエンジンに確かめさせ（§6.2）、相手を選ぶ窓に出す
 
 ## 7. テスト
+- 和了のたびの結果の窓の待ち（§5.8、第18版）：Rust `crates/mj-wasm/tests/fever_session.rs`（和了の後で必ず切る・同時のロンは 1 回・天鳳三麻では切らない）、vitest `web/packages/engine/tests/win-wait.test.ts`（2・1・0 と 2 秒／押せばすぐ・次の窓は丸ごと／同時のロン／一時停止／待ちの有無で行・選択肢・時計・牌譜が同じ／天鳳三麻は時刻まで同じ）・`web/apps/game-server/tests/fever.test.ts`（だれが・何人押しても、全員が押すまでどの席に届くものも時刻も変わらない／前の和了の番号は捨てる／切れた席は押したものとして数え、戻った人には窓が届く）、Playwright `game-fever-play.spec.ts`（Worker：10 分の待ちが「確認」でだけ進む）
 - 学習した AI の席（§5.6、第17版）：vitest `web/apps/game-server/tests/models.test.ts`（断る言葉・一覧・最後まで・推論の失敗・速い AI と遅い AI で届く中身が同じ）・`web/packages/engine/tests/table-loop.test.ts`（待ちを超えた数）、Playwright `game-online.spec.ts`（一覧は GAME_UI §10.2.19）
 - 代わりの打ち手・戻る・続けて時間切れ（§5.6、第14版）：Rust（`crates/mj-wasm/src/game.rs` の `the_standins_go_only_into_game_start_…`：戻った・戻らなかった・同じ席が 2 回、の牌譜が検査を通り、形の違う一覧は断る）、vitest `standins.test.ts`（古い `standin` を 1 行として読む）・`apps/game-server/tests/match.test.ts`・`messages.test.ts`、Playwright `game-online.spec.ts`（一覧は GAME_UI §10.2.14）
 - フィーバー三麻（§5.7、第13版）：Rust `crates/mj-wasm/tests/fever_session.rs`（候補の印 `fever_reaches` は選択肢のある席の `update` だけに付き、選んだ立直の `reach` の行の印と同じ／40 局を最後まで：牌譜の検査、欄が牌譜の行と合う・`reach_accepted` より前に付かない・荒牌流局で残り 0／残りの枚数がどの判断でもエンジンと同じ〔槓・抜きを優先して打つ〕／半荘と知らない名前を断る・天鳳三麻に欄が付かない／画面のテストの局面が今のエンジンで同じ）、vitest（`asHuman`・抜きの選び方・自動の抜き）。オンラインでは `web/apps/game-server/tests/fever.test.ts`（宣言の印はどの席にも同じ行・同じ時、`fever_reaches` は選択肢のある人だけ、代わりが引き受けた判断では戻っても付かない）、Playwright `game-fever-play.spec.ts`（3 つの局を画面の操作で最後まで・アリスを 1 枚ずつ・ルールの選び方・天鳳三麻に何も出ない・Worker の中の RuleBot 同士 50 局）

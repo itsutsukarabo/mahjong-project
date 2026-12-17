@@ -95,6 +95,8 @@ export type GameRequest =
   | { op: "check_models"; manifests: Record<string, string>; length: GameLength; rules?: GameRules }
   /** 半荘で、局の結果を見終えて次の局へ進む（局を進める側は、局が終わったらこれを待ってから相手を打たせる） */
   | { op: "next_kyoku" }
+  /** 和了のたびの結果の窓の「確認」（§5.8）。番号は win_wait のまま。今の窓のものでなければ捨てる */
+  | { op: "win_ok"; kyoku_idx: number; event_idx: number }
   /** テスト用：Worker の中で n 対局回す。seats：3 席の打ち手（人の席も打ち手が打つ。省略すると全部 RuleBot） */
   | { op: "selfplay"; games: number; seed: number; seats?: OpponentSpec[]; modelBase?: string; length?: GameLength; rules?: GameRules }
   /** テスト用：モデルの fixture で、観測（WASM）と推論（onnxruntime-web）が書き出しのときと同じか */
@@ -219,6 +221,11 @@ export type GameMessage =
   | { type: "log"; text: string }
   /** 持ち時間の残り（0.1 秒の整数）。decision が null なら人の判断の外（予備だけを出す）。持ち時間なしなら来ない */
   | { type: "clock"; decision: number | null; move: number | null; reserve: number; timed_out: boolean }
+  /**
+   * 和了のたびの結果の窓の残り（§5.8）。番号はその和了（同時の和了なら最後の）`hora` の行、left は残りの秒数（切り上げ）で、0 なら窓の終わり。
+   * 送った時・1 秒ごと・終わった時に届く。オンラインでは全員に同じものが届き、だれが・何人押したかは入らない
+   */
+  | { type: "win_wait"; kyoku_idx: number; event_idx: number; left: number }
   /** 考えた時間の記録（JSONL） */
   | { type: "timing_log"; text: string }
   /**

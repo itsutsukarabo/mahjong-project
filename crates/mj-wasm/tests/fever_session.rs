@@ -596,3 +596,76 @@ fn the_scenarios_of_the_screen_test_still_play_out() {
         assert!(want(seat, &g), "{name}");
     }
 }
+
+/// 和了の後は必ず切る（和了のたびの結果の窓。GAME_PROTOCOL §5.8）：同時のロンは最後の 1 つの後で 1 回だけ。1 人の対局と人が複数の対局で同じ。
+/// 天鳳三麻では切らない（送り方は今までのまま）
+#[test]
+fn every_win_of_a_fever_game_ends_its_update() {
+    use mj_wasm::game::Wait;
+    let (mut going_on, mut at_the_end, mut together) = (0, 0, 0);
+    // 218・315（RuleBot どうし）：最後が 2 人の同時のロン
+    let fever = (0..24).chain([218, 315]).map(|x| (Preset::Fever, x));
+    for (preset, seed) in fever.chain((0..6).map(|x| (Preset::Tenhou, x))) {
+        for seats in [&[0][..], &[0, 1, 2]] {
+            let mut c = cfg(seed, 0, Length::Single);
+            c.rules = preset;
+            let mut s = Session::with_humans(c, seats).unwrap();
+            let mut from = 0;
+            loop {
+                let lines = s.seat_events_of(0).unwrap();
+                let kind = |i: usize| lines.get(i).and_then(|e| e["type"].as_str());
+                let steps = if seats.len() == 1 {
+                    s.send_plan(from).unwrap()
+                } else {
+                    s.send_plan_table(from)
+                };
+                for st in steps {
+                    // 途中に、和了の後の行が入っていない
+                    for i in from..st.to - 1 {
+                        if preset == Preset::Fever && kind(i) == Some("hora") {
+                            assert_eq!(kind(i + 1), Some("hora"), "seed {seed} line {i}");
+                            together += 1;
+                        }
+                    }
+                    let win = preset == Preset::Fever && kind(st.to - 1) == Some("hora");
+                    assert_eq!(st.wait == Some(Wait::Win), win, "seed {seed}");
+                    if win {
+                        assert_ne!(kind(st.to), Some("hora"));
+                        let more = lines[st.to - 1]["continues"] == true;
+                        *(if more { &mut going_on } else { &mut at_the_end }) += 1;
+                        // 窓の間に見える中身に、後ろの行があることも、選択肢も出ない
+                        let u = s.update_of(0, from, Some(st.to)).unwrap();
+                        assert!(u["choices"].is_null() && u["over"] == false);
+                    }
+                    from = st.to;
+                }
+                if s.is_over() {
+                    break;
+                }
+                let p = s.pending_all();
+                let acts: Vec<(u8, String)> = p
+                    .humans
+                    .iter()
+                    .map(|(x, ch)| {
+                        let bot = s.rulebot(*x).unwrap();
+                        let drawn = format!("{bot}:tsumogiri");
+                        let a = if seed < 200 {
+                            pick(&s, *x, ch, true)
+                        } else if bot.starts_with("kita") && ch.contains(&drawn) {
+                            drawn
+                        } else {
+                            bot
+                        };
+                        (*x, a)
+                    })
+                    .chain(p.bots.iter().map(|(x, _)| (*x, s.rulebot(*x).unwrap())))
+                    .collect();
+                s.act(&acts).unwrap();
+            }
+        }
+    }
+    assert!(
+        going_on > 10 && at_the_end > 30 && together == 4,
+        "{going_on} {at_the_end} {together}"
+    );
+}

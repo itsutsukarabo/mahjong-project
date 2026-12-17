@@ -9,6 +9,7 @@ import { asHuman, chooseAll, MOVE_MS, SHOWN_SLACK_MS } from "./game-loop";
 import type { GameMessage, GameUpdate, HumanReply, TimingLine } from "./game-protocol";
 import type { Opponent } from "./policy";
 import { type Clock, type Pacer, realClock, type WaitKind } from "./pacing";
+import { type WinAt, waitWin, winAt } from "./win-wait";
 
 /** 使うエンジンの口（mj-wasm の TableSession） */
 export interface TableEngine {
@@ -48,6 +49,8 @@ export interface TableIo {
   shown?(seat: number, decision: number): Promise<number>;
   /** 局の間：全員が「次の局へ」を押す（か、待つ長さの上限が来る）まで */
   nextKyoku(): Promise<void>;
+  /** 和了のたびの結果の窓：人の席の全員が「確認」を押すまで（窓の残りを送る前に呼ぶ。GAME_PROTOCOL §5.8） */
+  winOk?(at: WinAt): Promise<void>;
   alive(): boolean;
   /** 考えた時間の記録（サーバーの中だけ。対局の途中でだれにも送らない） */
   record?(line: TimingLine | StandinLine): void;
@@ -141,6 +144,12 @@ export async function runTable(s: TableEngine, seats: number[], opponent: (seat:
         if (!io.alive()) return;
         // 局の間は数えない
         for (const a of asked.values()) a.capAt = clock.now() + SHOWN_SLACK_MS;
+      }
+      if (step.wait === "win" && pacer.pacing.win) {
+        // 残りは全部の席に同じものを送る（だれが・何人押したかは、輪にも来ない）
+        const w = winAt(out[0]!.u.events);
+        await waitWin(w, pacer.pacing.win, io.winOk?.(w) ?? new Promise(() => {}), clock, (m) => seats.forEach((x) => io.post(x, m)), io.alive);
+        if (!io.alive()) return;
       }
       pacer.sent(step.wait);
     }

@@ -2,9 +2,10 @@
 // WebSocket で話す。席の鍵はここが覚えて付けるので、画面は席の番号も鍵も送らない。待ちの範囲を送る口はない（サーバーが決める）
 import type { GameLength, GameMessage, GameRules, TimeSetting } from "./game-protocol";
 import type { ReplyMeta } from "./game";
+import type { WinAt } from "./win-wait";
 
 /** やり取りの版（GAME_PROTOCOL の版）。サーバーと違えば始めない */
-export const ONLINE_PROTOCOL = 17;
+export const ONLINE_PROTOCOL = 18;
 
 export type OnlineSeat = { kind: "human" } | { kind: "ai"; model?: string | null };
 /** 席の一覧（ほかの人に見せてよいものだけ） */
@@ -44,7 +45,7 @@ export type OnlineMessage =
   /** 対局が始まった。席はサーバーのくじで決まる（待つ部屋の席から変わる）。待ちの範囲・種・塩は入れない */
   | ({ type: "started"; seat: number } & RoomForm)
   | { type: "rejected"; message: string; action?: string }
-  | Extract<GameMessage, { type: "update" | "clock" | "log" | "error" }>;
+  | Extract<GameMessage, { type: "update" | "clock" | "win_wait" | "log" | "error" }>;
 
 export interface Ticket {
   room: string;
@@ -171,6 +172,10 @@ export class OnlineClient {
   }
   nextKyoku(): void {
     this.mine({ type: "next_kyoku" });
+  }
+  /** 和了のたびの結果の窓の「確認」（番号は win_wait のまま） */
+  winOk(at: WinAt): void {
+    this.mine({ type: "win_ok", kyoku_idx: at.kyoku_idx, event_idx: at.event_idx });
   }
   log(): void {
     this.mine({ type: "log" });

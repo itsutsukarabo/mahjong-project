@@ -23,6 +23,7 @@ describe("parseClient", () => {
       { type: "start", seat_key: KEY },
       { type: "log", seat_key: KEY },
       { type: "next_kyoku", seat_key: KEY },
+      { type: "win_ok", seat_key: KEY, kyoku_idx: 0, event_idx: 83 },
       { type: "back", seat_key: KEY },
       { type: "leave", seat_key: KEY },
       { type: "create", rules: "tenhou-sanma", length: "single", seats: [{ kind: "human" }, { kind: "human" }, { kind: "ai" }], name: "主", time: { enabled: true, per_action: 5, reserve: 20 } },
@@ -57,6 +58,8 @@ describe("parseClient", () => {
   it("refuses wrong types, missing fields, broken JSON and messages over the size limit", () => {
     expect(ok({ type: "act", seat_key: KEY, action: "5p" })).toEqual({ ok: false, error: "missing decision" });
     expect(ok({ type: "act", seat_key: KEY, action: "5p", decision: -1 }).ok).toBe(false);
+    expect(ok({ type: "win_ok", seat_key: KEY, kyoku_idx: 0 })).toEqual({ ok: false, error: "missing event_idx" });
+    expect(ok({ type: "win_ok", seat_key: KEY, kyoku_idx: 0, event_idx: "83" })).toEqual({ ok: false, error: "bad event_idx" });
     expect(ok({ type: "act", seat_key: KEY, action: "5p", decision: 1.5 }).ok).toBe(false);
     expect(ok({ type: "act", seat_key: KEY, action: "", decision: 1 }).ok).toBe(false);
     expect(ok({ type: "act", seat_key: 5, action: "5p", decision: 1 }).ok).toBe(false);

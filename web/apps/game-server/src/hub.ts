@@ -147,6 +147,8 @@ export class Connection {
             return match.shown(this.seat, m.decision);
           case "next_kyoku":
             return match.next(this.seat);
+          case "win_ok":
+            return match.winOk(this.seat, m);
           case "back":
             return match.back(this.seat) ? undefined : this.reject("you are already playing");
           case "leave":

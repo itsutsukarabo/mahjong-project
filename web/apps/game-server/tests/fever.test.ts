@@ -418,3 +418,94 @@ describe("a fever game goes on to the end whatever happens on the way", () => {
     expect(await standins(y.ps[0]!)).toMatchObject([{ seat: 1, reason: "disconnected" }]);
   }, 60_000);
 });
+
+describe("the window after every win (GAME_PROTOCOL 5.8)", () => {
+  type Window = { type: "win_wait"; kyoku_idx: number; event_idx: number; left: number };
+  const WIN: Pacing = { ...NO_PACING, win: 2000 };
+  /** 和了が 2 回以上ある局を、press で決めた「確認」で打つ。席ごとに、届いたものと時刻を返す */
+  async function windows(press: (seat: number, n: number, w: Window) => { kyoku_idx: number; event_idx: number } | null) {
+    const [g] = games([H, H, H], (x) => x.all.filter((e, i) => e.type === "hora" && x.all[i + 1]?.type !== "hora").length >= 2);
+    const clock = jumpClock();
+    const t = play([H, H, H], g!, { pacing: WIN, clock });
+    const got = t.ps.map(() => [] as { t: number; m: string }[]);
+    for (const p of t.ps) {
+      let n = -1;
+      p.on = (m) => {
+        // 違ってよいのは、対局ごとに変わる名前と塩だけ
+        if (m.type === "update" || m.type === "win_wait" || m.type === "seats" || m.type === "clock") got[p.seat]!.push({ t: clock.now(), m: JSON.stringify(m).replace(/"(game_id|wall_commit)":"[^"]*"/g, "") });
+        if (m.type !== "win_wait" || m.left !== 2) return;
+        const at = press(p.seat, ++n, m);
+        if (at) setImmediate(() => p.say({ type: "win_ok", seat_key: p.key, kyoku_idx: at.kyoku_idx, event_idx: at.event_idx }));
+      };
+    }
+    t.start();
+    await Promise.all(t.ps.map((p) => p.ended));
+    clock.stop();
+    await full(t.ps[0]!);
+    expect(t.logs).toEqual([]);
+    for (const p of t.ps) expect([p.of("rejected"), p.of("error")]).toEqual([[], []]);
+    const ticks = got[0]!.filter((x) => x.m.includes('"win_wait"')).map((x) => ({ t: x.t, ...(JSON.parse(x.m) as Window) }));
+    return { got, ticks, lefts: ticks.map((x) => x.left) };
+  }
+
+  it("who pressed, and how many, changes nothing for anybody until all have: then it ends at once", async () => {
+    const none = await windows(() => null);
+    const n = none.lefts.length / 3;
+    expect(n).toBeGreaterThanOrEqual(2);
+    expect(none.lefts).toEqual(Array.from({ length: n }, () => [2, 1, 0]).flat());
+    for (let i = 0; i < n; i++) expect(none.ticks[i * 3 + 2]!.t - none.ticks[i * 3]!.t).toBe(2000);
+    // 窓の番号は、その和了の行のもの
+    expect(new Set(none.ticks.map((x) => x.event_idx)).size).toBe(n);
+    for (const some of [[0], [1], [2], [0, 1], [1, 2]]) {
+      const r = await windows((seat, _, w) => (some.includes(seat) ? w : null));
+      expect(r.got, `pressed by ${some.join()}`).toEqual(none.got);
+    }
+    const all = await windows((_, __, w) => w);
+    expect(all.lefts).toEqual(Array.from({ length: n }, () => [2, 0]).flat());
+    expect(new Set(all.ticks.map((x) => x.t)).size).toBe(1);
+    // 早く進んでも、届く中身は同じ
+    const rest = (r: typeof all) => r.got.map((g) => g.map((x) => x.m).filter((m) => !m.includes('"win_wait"')));
+    expect(rest(all)).toEqual(rest(none));
+  }, 120_000);
+
+  it("a press for another win is dropped: it does not end the window", async () => {
+    let before: Window | null = null;
+    const r = await windows((seat, n, w) => {
+      if (n === 0 && seat === 2) before = w;
+      // 2 つ目の窓で、席 2 だけが前の和了の番号を送る
+      return n === 1 && seat === 2 ? before : w;
+    });
+    expect(r.lefts.slice(0, 5)).toEqual([2, 0, 2, 1, 0]);
+  }, 60_000);
+
+  it("a seat whose person has gone counts as pressed; coming back, the window is shown again", async () => {
+    const [g] = games([H, H, AI], (x) => x.fever === 0 && x.all.filter((e) => e.type === "hora").length >= 2);
+    const t = play([H, H, AI], g!, { pacing: { ...NO_PACING, win: 600_000 } });
+    const [a, b] = t.ps as [Player, Player];
+    t.start();
+    const open = (p: Player, n: number) => (p.of("win_wait") as Window[]).filter((x) => x.left === 600)[n];
+    const press = (p: Player, w: Window) => p.say({ type: "win_ok", seat_key: p.key, kyoku_idx: w.kyoku_idx, event_idx: w.event_idx });
+    await until(() => !!open(a, 0), "the first window");
+    // 1 人が押した後に、もう 1 人が切れた：残りはつながっている人だけなので、すぐ進む
+    press(a, open(a, 0)!);
+    await tick(20);
+    expect((a.of("win_wait") as Window[]).map((x) => x.left)).toEqual([600]);
+    b.conn.gone();
+    await until(() => !!open(a, 1), "the second window");
+    expect((a.of("win_wait") as Window[]).map((x) => x.left)).toEqual([600, 0, 600]);
+    // 2 つ目の窓の間に戻る：同じ窓が届き、その人の「確認」も要る
+    const b2 = new Player(t.hub);
+    b2.key = b.key;
+    b2.pick = b.pick;
+    b2.say({ type: "resume", room: t.room, seat_key: b.key });
+    expect(b2.of("win_wait")).toEqual([open(a, 1)]);
+    press(a, open(a, 1)!);
+    await tick(20);
+    expect((a.of("win_wait") as Window[]).at(-1)!.left).toBe(600);
+    // 残りの窓は 2 人とも押す
+    for (const p of [a, b2]) p.on = (m) => m.type === "win_wait" && m.left === 600 && setImmediate(() => press(p, m));
+    press(b2, open(a, 1)!);
+    await Promise.all([a.ended, b2.ended]);
+    await full(a);
+  }, 60_000);
+});
