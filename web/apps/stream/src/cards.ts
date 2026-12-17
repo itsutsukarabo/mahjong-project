@@ -175,13 +175,6 @@ const windOf = (view: TableView, seat: number): string => {
   return s ? (WIND_JA[s.wind] ?? s.wind) : "?";
 };
 
-/** 今の持ち点で、判断した席が相手より上か下か（2026-12-11 オーナー：この比べだけは許す） */
-function standing(view: TableView, me: number, them: number): "above" | "below" | "even" {
-  const a = view.seats[me]?.score ?? 0;
-  const b = view.seats[them]?.score ?? 0;
-  return a > b ? "above" : a < b ? "below" : "even";
-}
-
 /** 今の持ち点の差（自分 − 相手）。言い方（逆転するか）を決めるためだけに使う（2026-12-11 オーナー） */
 const scoreDiff = (view: TableView, me: number, them: number): number => (view.seats[me]?.score ?? 0) - (view.seats[them]?.score ?? 0);
 
@@ -201,10 +194,13 @@ export function gapPhrase(opp: string, gap: number, diff: number): string {
   return diff > 0 ? (-gap > diff ? `${opp}に逆転される（${n}詰められる）` : `${opp}に ${n}詰められる`) : `${opp}に ${n}離される`;
 }
 
-/** 差が詰まる（−）か開く（＋）か：下で gap 正・上で gap 負は詰まる。同じ持ち点からは開く */
-const closes = (gap: number, st: "above" | "below" | "even"): boolean => (st === "below" && gap > 0) || (st === "above" && gap < 0);
+/**
+ * 点差の短い形（2026-12-18 オーナー）：自分にとって得（gap 正）なら「得754」、損（gap 負）なら「損975」、0 は「±0」。
+ * 前の形は − が「差が詰まる」・＋ が「開く」の印で、同じ印が持ち点の上下で得にも損にもなった。▲▼ は ▲754 が −754 とも読めるので使わない
+ */
+export const gapText = (gap: number): string => (Math.round(gap) === 0 ? "±0" : `${gap > 0 ? "得" : "損"}${num(gap)}`);
 
-/** 各相手との点差（判断した席 seat から見た gap。相対の席 1〜）。long：言い方の文、短い：「東 −1,200」（− 詰まる・＋ 開く。指を合わせると言い方の文） */
+/** 各相手との点差（判断した席 seat から見た gap。相対の席 1〜）。long：言い方の文、短い：「東 得1,200」（詰まるか開くかは、指を合わせると出る言い方の文） */
 function gapEl(gap: number[], seat: number, view: TableView, viewSeat: number, long: boolean): HTMLElement {
   const n = view.seats.length;
   const box = document.createElement("span");
@@ -212,19 +208,17 @@ function gapEl(gap: number[], seat: number, view: TableView, viewSeat: number, l
   box.dataset.part = "gap";
   gap.forEach((v, i) => {
     const target = (seat + i + 1) % n;
-    const st = standing(view, seat, target);
     const x = document.createElement("span");
     x.className = "gp-opp";
     x.dataset.seat = String(target);
     // 色は自分にとって得（gap 正）か損か
     x.dataset.sign = Math.round(v) === 0 ? "zero" : v > 0 ? "plus" : "minus";
-    x.dataset.dir = Math.round(v) === 0 ? "same" : closes(v, st) ? "close" : "open";
     const phrase = gapPhrase(oppTag(target, view, viewSeat), v, scoreDiff(view, seat, target));
     if (long) x.textContent = phrase;
     else {
-      // カードの中は風だけ（「東 −1,200」。オーナーの例のとおり、幅も詰める）
+      // カードの中は風だけ（「東 得1,200」。オーナーの例のとおり、幅も詰める）
       const s = view.seats[target];
-      x.textContent = `${s ? (WIND_JA[s.wind] ?? s.wind) : "?"} ${Math.round(v) === 0 ? "±0" : `${closes(v, st) ? "−" : "+"}${num(v)}`}`;
+      x.textContent = `${s ? (WIND_JA[s.wind] ?? s.wind) : "?"} ${gapText(v)}`;
       x.title = phrase;
     }
     box.append(x);
@@ -315,7 +309,7 @@ function decisionCardEl(a: Annotation, fresh: boolean, pred: PredictEntry | unde
   list.className = "dcard-list";
   const cols = document.createElement("div");
   cols.className = "drow3 drow3-cols";
-  cols.innerHTML = `<span></span><span></span><span></span><span>放銃</span><span title="− 詰まる・＋ 開く">点差</span><span title="${VS_CHOSEN_TITLE}">想定pt差</span>`;
+  cols.innerHTML = `<span></span><span></span><span></span><span>放銃</span><span title="${GAP_TITLE}">点差</span><span title="${VS_CHOSEN_TITLE}">想定pt差</span>`;
   list.append(cols);
   // 確率のない打ち手（ルールベースのボット）は選択肢を並べる（選んだ行動が先頭。棒・放銃・点差は空欄）
   const bot = policy.length === 0 && (a.choices?.length ?? 0) > 0;
@@ -363,7 +357,7 @@ function decisionCardEl(a: Annotation, fresh: boolean, pred: PredictEntry | unde
         if (e) d.append(e);
       }
     }
-    // 点差（各相手、注釈の gap のまま。符号は詰まる・開く）
+    // 点差（各相手、注釈の gap のまま。印は自分にとっての得・損）
     const m = document.createElement("span");
     m.className = "drow3-gap";
     if (cand?.gap) m.append(gapEl(cand.gap, a.seat, view, viewSeat, false));
@@ -389,6 +383,7 @@ function decisionCardEl(a: Annotation, fresh: boolean, pred: PredictEntry | unde
 }
 
 /** 候補の表の最後の欄の見出しの説明（見出しは短く「想定pt差」。STREAM_UI §3.2.3・§3.4） */
+const GAP_TITLE = "相手との差の動き（AI の予測）。得 は自分に得（緑）、損 は自分に損（赤）。詰まるか開くかは、値に指を合わせると出る";
 const VS_CHOSEN_TITLE = "想定pt（選んだ手との差）：その候補を選んだときの想定ポイント − 選んだ手の想定ポイント（AI の予測）。＋ は AI の予測で選んだ手より良いと見ている手";
 
 /** 候補の表の行の数（全部のカードで同じ。画面の高さで決める：高さ 800px より大きい画面は 3、低い画面は 2） */

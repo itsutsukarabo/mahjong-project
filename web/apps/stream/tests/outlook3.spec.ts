@@ -152,7 +152,7 @@ for (const which of ["first kyoku", "oorasu"] as const) {
   });
 }
 
-test("cards: every card is the same table (no full/simple switch); each candidate shows deal-in, the gap per opponent (− closes, + opens) and the vs-chosen points cell (blank here, expected rank on hover) on one line", async ({ page }) => {
+test("cards: every card is the same table (no full/simple switch); each candidate shows deal-in, the gap per opponent (得 good for that seat in green, 損 bad in red) and the vs-chosen points cell (blank here, expected rank on hover) on one line", async ({ page }) => {
   const errors = await open(page, REAL);
   // CI（Linux）の字は Windows より幅がある（2026-12-11 にここで落ちた）。手元でも同じ所を確かめるため、カードの字を 6% 広げて確かめる
   // Linux では字そのものが広いので広げない（広げると二重に数える。pt.spec と同じ）
@@ -184,13 +184,13 @@ test("cards: every card is the same table (no full/simple switch); each candidat
       const rk = r.locator(".drow3-rank");
       await expect(rk).toHaveText("");
       expect(await rk.getAttribute("title")).toContain(`期待の着順 ${c.rank!.expected[0]!.toFixed(2)}`);
-      // 点差：相手ごと、「←東 −1,200」（− 詰まる・＋ 開く）、指を合わせると言い方の文
+      // 点差：相手ごと、「東 得1,200」「南 損800」（自分にとっての得・損。2026-12-18）と色、指を合わせると言い方の文（詰まるか開くか）
       const g = r.locator("[data-part=gap] .gp-opp");
       for (let i = 0; i < 2; i++) {
         const t = (seat + i + 1) % 3;
         const v = c.gap![i]!;
-        const closes = (score(seat) < score(t) && v > 0) || (score(seat) > score(t) && v < 0);
-        await expect(g.nth(i)).toHaveText(`${tag(t).slice(1)} ${Math.round(v) === 0 ? "±0" : `${closes ? "−" : "+"}${num(v)}`}`);
+        await expect(g.nth(i)).toHaveText(`${tag(t).slice(1)} ${Math.round(v) === 0 ? "±0" : `${v > 0 ? "得" : "損"}${num(v)}`}`);
+        await expect(g.nth(i)).toHaveCSS("color", Math.round(v) === 0 ? "rgb(195, 194, 183)" : v > 0 ? "rgb(127, 217, 154)" : "rgb(255, 138, 128)");
         expect(await g.nth(i).getAttribute("title")).toBe(phrase(tag(t), v, score(seat), score(t)));
       }
       // 候補 1 つの行に並び（放銃だけ合計と相手ごとの 2 段、2026-12-16。縦の真ん中はそろう）、カードの中に収まる
@@ -306,7 +306,7 @@ test("the four scenes of the gap wording on the real log: same points, zero gap,
     const chosenGap = page.locator(`.dcard[data-seat="${at.seat}"] .drow-chosen [data-part=gap] .gp-opp`);
     for (const i of [0, 1]) await expect(chosenGap.nth(i)).toHaveAttribute("title", want[i]!);
     console.log(`${name}: ${want.join(" / ")}`);
-    // 表と候補の行の欄は切れず（点差は短い形「東 −1,200」）、カードの中に収まる。CI（Linux）の字は Windows より約 7% 幅があるので、
+    // 表と候補の行の欄は切れず（点差は短い形「東 得1,200」）、カードの中に収まる。CI（Linux）の字は Windows より約 7% 幅があるので、
     // Linux 以外では字を 5% 広げて描き直しても収まることを確かめる
     for (const [w, h] of [[1920, 1080], [2560, 1440], [1280, 720]] as const) {
       await page.setViewportSize({ width: w, height: h });
