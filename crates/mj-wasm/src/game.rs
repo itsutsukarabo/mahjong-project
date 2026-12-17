@@ -779,7 +779,7 @@ impl Session {
                 Some("dahai") => Some(Wait::Discard),
                 Some("tsumo" | "pon" | "chi") if e["actor"] != me => Some(Wait::Turn),
                 Some("kita" | "ankan" | "kakan") if e["actor"] == me => Some(Wait::Replacement),
-                Some("hora") if self.cuts_after_win(&lines, i) => Some(Wait::Win),
+                Some("hora") if self.cuts_after_win() => Some(Wait::Win),
                 _ => None,
             };
             if wait.is_some() {
@@ -797,9 +797,10 @@ impl Session {
         Ok(out)
     }
 
-    /// `lines[i]`（`hora`）の後で切るか：フィーバーのルールだけ。同時のロンの途中では切らない（窓は全部の和了を 1 度に見せる）
-    fn cuts_after_win(&self, lines: &[Value], i: usize) -> bool {
-        self.game.rules().fever.enabled() && lines.get(i + 1).is_none_or(|e| e["type"] != "hora")
+    /// 和了（`hora`）の後で切るか：フィーバーのルールだけ。同時のロンも 1 人ずつ切る
+    /// （窓は 1 人ずつ順に出す。オーナー 2026-12-17。1 人目の窓の間は、2 人目のことは届かない）
+    fn cuts_after_win(&self) -> bool {
+        self.game.rules().fever.enabled()
     }
 
     /// 人の席が複数ある対局の送り方（GAME_PROTOCOL §5.6）。どの席にも同じ所で切って同じ待ちを置く：
@@ -814,7 +815,7 @@ impl Session {
                 Some("dahai") => Wait::Discard,
                 Some("tsumo" | "pon" | "chi") => Wait::Turn,
                 Some("kita" | "ankan" | "kakan") => Wait::Replacement,
-                Some("hora") if self.cuts_after_win(&lines, i) => Wait::Win,
+                Some("hora") if self.cuts_after_win() => Wait::Win,
                 _ => continue,
             };
             out.push(SendStep {

@@ -532,8 +532,15 @@ fn the_scenarios_of_the_screen_test_still_play_out() {
             });
         let horas = last["horas_in_kyoku"].as_array().unwrap().clone();
         let nuki = actions.iter().filter(|a| a.starts_with("kita")).count();
-        let full = mj_log::parse_jsonl(&s.finished_log().unwrap()).unwrap();
-        (actions, fever, horas, nuki, declared_ron(&full))
+        let log = s.finished_log().unwrap();
+        let full = mj_log::parse_jsonl(&log).unwrap();
+        // 並んだ hora の行：2 人の同時のロン
+        let kinds: Vec<Value> = log
+            .lines()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap()["type"].clone())
+            .collect();
+        let double = kinds.windows(2).any(|w| w[0] == "hora" && w[1] == "hora");
+        (actions, fever, horas, nuki, declared_ron(&full), double)
     };
     type Got = (
         Vec<String>,
@@ -541,9 +548,10 @@ fn the_scenarios_of_the_screen_test_still_play_out() {
         Vec<Value>,
         usize,
         Option<(u8, bool)>,
+        bool,
     );
     type Want = fn(u8, &Got) -> bool;
-    let wants: [(&str, Want); 4] = [
+    let wants: [(&str, Want); 5] = [
         // 人がフィーバーで 2 回以上和了し、抜きもある
         ("own_fever", |h, g| {
             g.1.is_some_and(|f| f.0 == h && f.1 >= 2) && g.3 >= 2
@@ -568,6 +576,10 @@ fn the_scenarios_of_the_screen_test_still_play_out() {
         // フィーバーになる立直の宣言牌に、人がロンした（Q-A27 の B：立直もフィーバーも成り立たず、局はそこで終わる）
         ("declared_ron", |h, g| {
             g.4.is_some_and(|(who, fever)| who == h && fever)
+        }),
+        // 人が、2 人に同時にロンされる（窓が 1 人ずつ 2 回出る）
+        ("double_ron", |h, g| {
+            g.5 && g.2.len() == 2 && g.2.iter().all(|x| x["target"] == h)
         }),
     ];
     if std::env::var("MJ_WRITE_SCENARIOS").is_ok() {
@@ -597,7 +609,7 @@ fn the_scenarios_of_the_screen_test_still_play_out() {
     }
 }
 
-/// 和了の後は必ず切る（和了のたびの結果の窓。GAME_PROTOCOL §5.8）：同時のロンは最後の 1 つの後で 1 回だけ。1 人の対局と人が複数の対局で同じ。
+/// 和了の後は必ず切る（和了のたびの結果の窓。GAME_PROTOCOL §5.8）：同時のロンも 1 人ずつ。1 人の対局と人が複数の対局で同じ。
 /// 天鳳三麻では切らない（送り方は今までのまま）
 #[test]
 fn every_win_of_a_fever_game_ends_its_update() {
@@ -622,20 +634,30 @@ fn every_win_of_a_fever_game_ends_its_update() {
                 for st in steps {
                     // 途中に、和了の後の行が入っていない
                     for i in from..st.to - 1 {
-                        if preset == Preset::Fever && kind(i) == Some("hora") {
-                            assert_eq!(kind(i + 1), Some("hora"), "seed {seed} line {i}");
-                            together += 1;
-                        }
+                        assert!(
+                            preset != Preset::Fever || kind(i) != Some("hora"),
+                            "seed {seed} line {i}"
+                        );
                     }
                     let win = preset == Preset::Fever && kind(st.to - 1) == Some("hora");
                     assert_eq!(st.wait == Some(Wait::Win), win, "seed {seed}");
                     if win {
-                        assert_ne!(kind(st.to), Some("hora"));
                         let more = lines[st.to - 1]["continues"] == true;
                         *(if more { &mut going_on } else { &mut at_the_end }) += 1;
                         // 窓の間に見える中身に、後ろの行があることも、選択肢も出ない
                         let u = s.update_of(0, from, Some(st.to)).unwrap();
                         assert!(u["choices"].is_null() && u["over"] == false);
+                        let horas = |u: &Value| {
+                            let last = u["states"].as_array().unwrap().last().unwrap();
+                            last["result"]["horas"].as_array().unwrap().len()
+                        };
+                        if kind(st.to) == Some("hora") {
+                            // 同時のロンの 1 人目：2 人目のことは、行にも卓の状態にもない
+                            together += 1;
+                            assert_eq!(horas(&u), 1, "seed {seed}");
+                            let next = s.update_of(0, st.to, Some(st.to + 1)).unwrap();
+                            assert_eq!(horas(&next), 2, "seed {seed}");
+                        }
                     }
                     from = st.to;
                 }

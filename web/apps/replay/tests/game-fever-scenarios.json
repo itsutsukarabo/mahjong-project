@@ -73,5 +73,27 @@
       "reach:3p",
       "ron"
     ]
+  },
+  {
+    "name": "double_ron",
+    "seed": "0xda",
+    "seat": 1,
+    "actions": [
+      "kita:Bm:tsumogiri",
+      "dahai:W:tsumogiri",
+      "dahai:F",
+      "dahai:N",
+      "dahai:P:tsumogiri",
+      "dahai:9p",
+      "dahai:E:tsumogiri",
+      "dahai:7mn",
+      "dahai:S:tsumogiri",
+      "pass",
+      "kita:1m:tsumogiri",
+      "dahai:N:tsumogiri",
+      "pass",
+      "dahai:6p",
+      "dahai:2p"
+    ]
   }
 ]

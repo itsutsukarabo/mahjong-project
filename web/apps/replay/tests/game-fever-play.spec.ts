@@ -449,6 +449,49 @@ test("a window after every win, over the band and the marks; only its own confir
   expect(errors).toEqual([]);
 });
 
+test("two people win on one tile at a fever table: one window for each, in order, each with its own confirmation", async ({ page }, info) => {
+  test.setTimeout(hang(120_000));
+  const errors = watch(page);
+  const s = scenario("double_ron");
+  await openFever(page, s, "anim=0&winwait=600000");
+  const actions = [...s.actions];
+  type H = { type: string; event_idx: number; actor: number; target: number; points: number; deltas: number[] };
+  const horas = () => page.evaluate(() => window.__game.lines().filter((l) => l.type === "hora")) as Promise<unknown> as Promise<H[]>;
+  const box = page.locator("#table .result");
+  const value = box.locator(".result-value");
+  const shown = box.locator(".result-hora");
+
+  // 1 人目：全部出る。2 人目のことは、行にも窓にもない
+  expect(await toWin(page, actions)).not.toBeNull();
+  const [one, ...none] = await horas();
+  expect(none).toEqual([]);
+  await expect(shown).toHaveCount(1);
+  await expect(shown).toHaveAttribute("data-actor", String(one!.actor));
+  await expect(value).toContainText(`＝ ${one!.points} 点`);
+  await expect(page.locator("#winOk")).toHaveText(/^確認（\d+）$/);
+  await page.screenshot({ path: info.outputPath("win-0.png") });
+  const first = (await box.locator(".result-deltas").innerText()).replace(/\s+/g, " ");
+  await page.locator("#winOk").click();
+
+  // 2 人目：1 人目は名前と点だけの行、2 人目が全部。点の移動は 2 人の合計。「確認」は押していない形に戻る
+  await page.waitForFunction((n) => window.__game.winWaits().some((w) => w.event_idx === n && w.left > 0) && document.querySelectorAll("#table .result .result-hora").length === 2, one!.event_idx + 1);
+  const two = (await horas())[1]!;
+  expect([two.target, two.actor === one!.actor]).toEqual([one!.target, false]);
+  await expect(shown.last()).toHaveAttribute("data-actor", String(two.actor));
+  await expect(value).toHaveCount(1);
+  await expect(value).toContainText(`＝ ${two.points} 点`);
+  await expect(page.locator("#winOk")).toHaveText(/^確認（\d+）$/);
+  await page.screenshot({ path: info.outputPath("win-1.png") });
+  expect((await box.locator(".result-deltas").innerText()).replace(/\s+/g, " ")).not.toBe(first);
+  const paid = Math.abs(one!.deltas[one!.target]! + two.deltas[one!.target]!);
+  await expect(box.locator(`.delta-row[data-seat="${one!.target}"] .delta-minus`)).toHaveText(new RegExp(`^\\D${paid}$`));
+  await page.locator("#winOk").click();
+  await expect(page.locator("#fever-summary")).toBeVisible();
+  expect(actions).toEqual([]);
+  expectWindows((await page.evaluate(() => window.__game.winWaits())).map((w) => w.left), 2, 600);
+  expect(errors).toEqual([]);
+});
+
 test("a pause during the window stops the wait too; back to the same window", async ({ page }) => {
   const s = scenario("plain_win");
   await openFever(page, s, "anim=0&winwait=600000");

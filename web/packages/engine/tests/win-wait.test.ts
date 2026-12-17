@@ -97,7 +97,7 @@ describe("the window after every win", () => {
         const { got } = await play({ seed, win: WIN_MS, seats });
         for (const x of seats) {
           const w = windowsOf(got.get(x)!);
-          expect(w.length).toBeGreaterThanOrEqual(seed === DOUBLE_RON ? 1 : 2);
+          expect(w.length).toBeGreaterThanOrEqual(2);
           expect(w.at(-1)!.continues).toBe(seed !== DOUBLE_RON);
           for (const k of w) expect(k).toMatchObject({ ticks: [[0, 2], [1000, 1], [2000, 0]], next: 2000 });
         }
@@ -116,13 +116,25 @@ describe("the window after every win", () => {
     ]);
   });
 
-  it("two people win on one tile: one window, after the last of them", async () => {
-    for (const seats of [[0], [0, 1, 2]]) {
-      const { got } = await play({ seed: DOUBLE_RON, win: WIN_MS, seats });
-      const last = got.get(0)!.filter(isWin).at(-1)!.m as GameUpdate & { type: "update" };
-      expect(last.events.slice(-2).map((e) => e.type)).toEqual(["hora", "hora"]);
-      expect(windowsOf(got.get(0)!).at(-1)).toMatchObject({ ticks: [[0, 2], [1000, 1], [2000, 0]], next: 2000 });
-    }
+  it("two people win on one tile: one window for each, with its own whole wait; in the first one nothing about the second has come", async () => {
+    type U = GameUpdate & { type: "update" };
+    for (const seats of [[0], [0, 1, 2]])
+      for (const press of [undefined, (_: WinAt, n: number) => (n === 0 ? 300 : null)]) {
+        const { got } = await play({ seed: DOUBLE_RON, win: WIN_MS, seats, press });
+        for (const x of seats) {
+          const [one, two] = got.get(x)!.filter(isWin).slice(-2).map((g) => g.m as U) as [U, U];
+          expect([one, two].map((u) => u.events.filter((e) => e.type === "hora").length)).toEqual([1, 1]);
+          const [h1, h2] = [one, two].map((u) => u.events.at(-1)!) as [Record<string, unknown>, Record<string, unknown>];
+          expect([h2.event_idx, h2.target, h2.pai]).toEqual([Number(h1.event_idx) + 1, h1.target, h1.pai]);
+          expect(h2.actor).not.toBe(h1.actor);
+          // 1 人目の窓の卓の状態には和了が 1 つだけ。選択肢も終わりの印もない
+          expect([one, two].map((u) => u.states.at(-1)!.result!.horas.length)).toEqual([1, 2]);
+          expect([one.choices, one.over]).toEqual([null, false]);
+          const w = windowsOf(got.get(x)!).slice(-2);
+          expect(w[0]).toMatchObject(press && seats.length === 1 ? { ticks: [[0, 2], [300, 0]], next: 300 } : { next: press ? 300 : 2000 });
+          expect(w[1]).toMatchObject({ ticks: [[0, 2], [1000, 1], [2000, 0]], next: 2000 });
+        }
+      }
   });
 
   it("a pause stops it, and the rest comes after", async () => {

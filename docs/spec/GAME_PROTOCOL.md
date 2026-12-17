@@ -208,7 +208,7 @@
 
 ### 5.8 和了のたびの結果の窓の待ち（第18版、2026-12-17。GAME_UI §10.1.11、オーナーの決定）
 フィーバーのルールでは和了の後も局が続くので、和了のたびに結果の窓を見せる間を、**局を進める側**が置く（`web/packages/engine/src/win-wait.ts`。1 人の対局の Worker とオンラインのサーバーで同じ）。画面の秒数は届いたものを見せるだけで、自分では数えない。
-- **切る所**：フィーバーのルール（`fever` の発動の条件があるルール）だけ、和了（`hora`）の後で必ず切る（`send_plan` の待ちの種類 `win`）。同時のロンは、最後の 1 つの後で 1 回だけ。切るので、窓の間に次のツモや選択肢が画面に来ることはない。天鳳三麻・雀魂三麻では切らず、届くものも時刻も変わらない
+- **切る所**：フィーバーのルール（`fever` の発動の条件があるルール）だけ、和了（`hora`）の後で必ず切る（`send_plan` の待ちの種類 `win`）。同時のロンも 1 人ずつ切り、待ちも 1 人ずつ（2 回。オーナー 2026-12-17）。1 人目の窓の間は、2 人目の和了は行にも卓の状態にも入らない。切るので、窓の間に次のツモや選択肢が画面に来ることはない。天鳳三麻・雀魂三麻では切らず、届くものも時刻も変わらない
 - **待ち**：全員が `win_ok` を送るか、`pacing.win`（ミリ秒、オーナーの決定は 2,000）が過ぎるかの早い方。最後の和了も同じで、終わってから残り（レーキ・`kyoku_end` など）を送る。待ちの後に、ほかの待ちは足さない
 - **知らせ**：`win_wait {kyoku_idx, event_idx, left}`。番号はその和了の行、`left` は残りの秒数（切り上げ）。始め・秒が減るたび・終わり（0）に送り、同じ秒は 2 度送らない（2 秒なら 2・1・0、早く終われば 2・0）
 - **持ち時間**：この間は選択肢を送っていないので、減らない。1 人の対局の一時停止では、この待ちも止まる
@@ -247,7 +247,7 @@
 - 画面は一覧の各モデルの manifest をエンジンに確かめさせ（§6.2）、相手を選ぶ窓に出す
 
 ## 7. テスト
-- 和了のたびの結果の窓の待ち（§5.8、第18版）：Rust `crates/mj-wasm/tests/fever_session.rs`（和了の後で必ず切る・同時のロンは 1 回・天鳳三麻では切らない）、vitest `web/packages/engine/tests/win-wait.test.ts`（2・1・0 と 2 秒／押せばすぐ・次の窓は丸ごと／同時のロン／一時停止／待ちの有無で行・選択肢・時計・牌譜が同じ／天鳳三麻は時刻まで同じ）・`web/apps/game-server/tests/fever.test.ts`（だれが・何人押しても、全員が押すまでどの席に届くものも時刻も変わらない／前の和了の番号は捨てる／切れた席は押したものとして数え、戻った人には窓が届く）、Playwright `game-fever-play.spec.ts`（Worker：10 分の待ちが「確認」でだけ進む）
+- 和了のたびの結果の窓の待ち（§5.8、第18版）：Rust `crates/mj-wasm/tests/fever_session.rs`（和了の後で必ず切る・同時のロンも 1 人ずつ・1 人目の `update` に 2 人目のことがない・天鳳三麻では切らない）、vitest `web/packages/engine/tests/win-wait.test.ts`（2・1・0 と 2 秒／押せばすぐ・次の窓は丸ごと／同時のロンは 1 人ずつ 2 回／早く起きる時計でも同じ秒を 2 度送らない／一時停止／待ちの有無で行・選択肢・時計・牌譜が同じ／天鳳三麻は時刻まで同じ）・`web/apps/game-server/tests/fever.test.ts`（だれが・何人押しても、全員が押すまでどの席に届くものも時刻も変わらない〔同時のロンの 2 つの窓でも〕／前の和了の番号は捨てる／切れた席は押したものとして数え、戻った人には窓が届く）、Playwright `game-fever-play.spec.ts`（Worker：10 分の待ちが「確認」でだけ進む・同時のロンは窓が 2 回）
 - 学習した AI の席（§5.6、第17版）：vitest `web/apps/game-server/tests/models.test.ts`（断る言葉・一覧・最後まで・推論の失敗・速い AI と遅い AI で届く中身が同じ）・`web/packages/engine/tests/table-loop.test.ts`（待ちを超えた数）、Playwright `game-online.spec.ts`（一覧は GAME_UI §10.2.19）
 - 代わりの打ち手・戻る・続けて時間切れ（§5.6、第14版）：Rust（`crates/mj-wasm/src/game.rs` の `the_standins_go_only_into_game_start_…`：戻った・戻らなかった・同じ席が 2 回、の牌譜が検査を通り、形の違う一覧は断る）、vitest `standins.test.ts`（古い `standin` を 1 行として読む）・`apps/game-server/tests/match.test.ts`・`messages.test.ts`、Playwright `game-online.spec.ts`（一覧は GAME_UI §10.2.14）
 - フィーバー三麻（§5.7、第13版）：Rust `crates/mj-wasm/tests/fever_session.rs`（候補の印 `fever_reaches` は選択肢のある席の `update` だけに付き、選んだ立直の `reach` の行の印と同じ／40 局を最後まで：牌譜の検査、欄が牌譜の行と合う・`reach_accepted` より前に付かない・荒牌流局で残り 0／残りの枚数がどの判断でもエンジンと同じ〔槓・抜きを優先して打つ〕／半荘と知らない名前を断る・天鳳三麻に欄が付かない／画面のテストの局面が今のエンジンで同じ）、vitest（`asHuman`・抜きの選び方・自動の抜き）。オンラインでは `web/apps/game-server/tests/fever.test.ts`（宣言の印はどの席にも同じ行・同じ時、`fever_reaches` は選択肢のある人だけ、代わりが引き受けた判断では戻っても付かない）、Playwright `game-fever-play.spec.ts`（3 つの局を画面の操作で最後まで・アリスを 1 枚ずつ・ルールの選び方・天鳳三麻に何も出ない・Worker の中の RuleBot 同士 50 局）

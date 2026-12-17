@@ -423,8 +423,9 @@ describe("the window after every win (GAME_PROTOCOL 5.8)", () => {
   type Window = { type: "win_wait"; kyoku_idx: number; event_idx: number; left: number };
   const WIN: Pacing = { ...NO_PACING, win: 2000 };
   /** 和了が 2 回以上ある局を、press で決めた「確認」で打つ。席ごとに、届いたものと時刻を返す */
-  async function windows(press: (seat: number, n: number, w: Window) => { kyoku_idx: number; event_idx: number } | null) {
-    const [g] = games([H, H, H], (x) => x.all.filter((e, i) => e.type === "hora" && x.all[i + 1]?.type !== "hora").length >= 2);
+  async function windows(press: (seat: number, n: number, w: Window) => { kyoku_idx: number; event_idx: number } | null, double = false) {
+    const ron2 = (all: { type?: unknown }[]) => all.some((e, i) => e.type === "hora" && all[i + 1]?.type === "hora");
+    const [g] = games([H, H, H], (x) => ron2(x.all) === double && x.all.filter((e) => e.type === "hora").length >= 2);
     const clock = jumpClock();
     const t = play([H, H, H], g!, { pacing: WIN, clock });
     const got = t.ps.map(() => [] as { t: number; m: string }[]);
@@ -466,6 +467,18 @@ describe("the window after every win (GAME_PROTOCOL 5.8)", () => {
     // 早く進んでも、届く中身は同じ
     const rest = (r: typeof all) => r.got.map((g) => g.map((x) => x.m).filter((m) => !m.includes('"win_wait"')));
     expect(rest(all)).toEqual(rest(none));
+  }, 120_000);
+
+  it("two people win on one tile: two windows, and in both who pressed changes nothing for anybody", async () => {
+    const none = await windows(() => null, true);
+    const n = none.lefts.length / 3;
+    expect(none.lefts).toEqual(Array.from({ length: n }, () => [2, 1, 0]).flat());
+    const ids = none.ticks.filter((x) => x.left === 2).map((x) => x.event_idx);
+    // 並んだ 2 つの和了に、1 つずつ窓
+    expect(ids.some((x, i) => ids[i + 1] === x + 1)).toBe(true);
+    for (const some of [[0], [1], [2], [0, 1], [1, 2]])
+      expect((await windows((seat, _, w) => (some.includes(seat) ? w : null), true)).got, `pressed by ${some.join()}`).toEqual(none.got);
+    expect((await windows((_, __, w) => w, true)).lefts).toEqual(Array.from({ length: n }, () => [2, 0]).flat());
   }, 120_000);
 
   it("a press for another win is dropped: it does not end the window", async () => {
