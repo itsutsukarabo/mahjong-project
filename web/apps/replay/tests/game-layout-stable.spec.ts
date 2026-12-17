@@ -10,7 +10,8 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type Page, expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { expect, test, hang } from "./guard";
 import { onFailure, perform } from "./game-actions";
 
 test.use(onFailure);
@@ -129,7 +130,7 @@ async function play(page: Page, s: Scenario): Promise<void> {
           r = await page.evaluate(() => (window.__game.over() ? "over" : window.__game.waitingNext() !== null ? "between" : window.__game.choices() ? "choices" : null));
           return r;
         },
-        { timeout: 30_000 },
+        { timeout: hang(30_000) },
       )
       .not.toBeNull();
     if (r === "over") break;
@@ -175,7 +176,7 @@ function moved(before: Snap, after: Snap, freeSeat: number | null): string[] {
 
 for (const [w, h] of [[0, 0], [1920, 1080], [1280, 720]] as const) {
   test(`game: hands, melds and the north slot do not move on draw, discard, kita, pon and kakan (${w ? `${w}×${h}` : "the project's size"})`, async ({ page }) => {
-    test.setTimeout(400_000);
+    test.setTimeout(hang(400_000));
     if (w) await page.setViewportSize({ width: w, height: h });
     const errors: string[] = [];
     page.on("pageerror", (e) => errors.push(String(e)));

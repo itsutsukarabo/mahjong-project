@@ -161,9 +161,7 @@ describe("each seat gets its own view", () => {
       }
     }
     for (const k of KINDS) expect(kinds, k).toContain(k);
-    // 上限：この 4 局は手元で 1.3〜1.4 秒。前の 12 局は手元で 2.5〜3.0 秒、CI で 4.1〜4.2 秒、遅い機械（run 49561168918）で既定の 5 秒を超えた。
-    // 同じ割合なら 4 局は CI で 2 秒ほど、遅い機械で 2.5 秒ほど［推測］。その 4 倍
-  }, 10_000);
+  });
 
   it("a seat out of time with a stand-in: that very decision is the stand-in's, and the time is used up all the same", async () => {
     const opts: Opts = { seed: 5, seats: [0, 1], time: { enabled: true, per_action: 1, reserve: 2 }, think: (seat) => (seat === 1 ? 60_000 : 0), pacing: NO_PACING };

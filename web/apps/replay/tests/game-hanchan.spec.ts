@@ -7,7 +7,8 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type Page, expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { expect, test, hang } from "./guard";
 import { END_BUTTONS, onFailure, perform } from "./game-actions";
 
 test.use(onFailure);
@@ -37,14 +38,14 @@ async function next(page: Page): Promise<"choices" | "between" | "over"> {
         r = await page.evaluate(() => (window.__game.over() ? "over" : window.__game.waitingNext() !== null ? "between" : window.__game.choices() ? "choices" : null));
         return r;
       },
-      { timeout: 30_000 },
+      { timeout: hang(30_000) },
     )
     .not.toBeNull();
   return r!;
 }
 
 test("play a whole hanchan with RuleBots: results between kyoku, renchan, an exhaustive draw, the west round, the final standings, and saving the log", async ({ page, context }, info) => {
-  test.setTimeout(300_000);
+  test.setTimeout(hang(300_000));
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   page.on("console", (m) => {
@@ -129,7 +130,7 @@ test("play a whole hanchan with RuleBots: results between kyoku, renchan, an exh
 });
 
 test("RuleBot against RuleBot for 50 hanchan games inside the worker: never stuck, no exceptions", async ({ page }) => {
-  test.setTimeout(300_000);
+  test.setTimeout(hang(300_000));
   await page.goto("/game.html?botdelay=0&anim=0");
   await page.evaluate(() => window.__game.ready);
   const r = await page.evaluate(() => window.__game.selfplay(50, 3000, undefined, "hanchan"));

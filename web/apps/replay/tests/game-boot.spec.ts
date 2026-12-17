@@ -5,7 +5,8 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type Page, expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { expect, test, hang } from "./guard";
 import { onFailure } from "./game-actions";
 
 test.use(onFailure);
@@ -25,7 +26,7 @@ async function playRuleBot(page: Page): Promise<void> {
   await page.locator("#opp1").selectOption("rulebot");
   await page.locator("#opp2").selectOption("rulebot");
   await page.locator("#startBtn").click();
-  await page.waitForFunction(() => window.__game.over() || window.__game.choices() !== null, null, { timeout: 30_000 });
+  await page.waitForFunction(() => window.__game.over() || window.__game.choices() !== null, null, { timeout: hang(30_000) });
   await expect(page.locator("#crash")).toBeHidden();
 }
 

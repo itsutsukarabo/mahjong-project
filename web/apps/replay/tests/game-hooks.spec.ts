@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { expect, test } from "@playwright/test";
+import { expect, test, hang } from "./guard";
 import { onFailure } from "./game-actions";
 
 test.use(onFailure);
@@ -25,7 +25,7 @@ const assetsText = (dir: string) =>
     .join("\n");
 
 test("a build made with MJ_TEST_HOOKS=0 has no test hooks; the usual build has them", async () => {
-  test.setTimeout(180_000);
+  test.setTimeout(hang(180_000));
   const out = mkdtempSync(join(tmpdir(), "mj-nohooks-"));
   try {
     const vite = join(app, "node_modules", "vite", "bin", "vite.js");
@@ -47,7 +47,7 @@ test("a page that is not driven by automation gets no hooks, and the game still 
   page.on("pageerror", (e) => errors.push(String(e)));
   // 種と席を決める：でたらめな種だと、最初の判断がポンの応答で、押せる牌が出ないことがある（CI の run 49467110785）。親なら最初の判断は必ず打牌
   await page.goto("/game.html?seed=0x5&seat=0&botdelay=0&anim=0");
-  await expect(page.locator("#title")).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator("#title")).toBeVisible({ timeout: hang(30_000) });
   expect(await page.evaluate(() => [navigator.webdriver, typeof window.__game])).toEqual([false, "undefined"]);
   await page.locator("#titleStart").click();
   await page.locator("#opp1").selectOption("rulebot");
@@ -55,11 +55,11 @@ test("a page that is not driven by automation gets no hooks, and the game still 
   await page.locator("#startBtn").click();
   // 入口がないので、画面の様子で見る：押せる牌が出たら押すと、手牌の数（押せる区画）が一度消え、卓の字（残りの枚数）が進む
   const slot = page.locator('#table .slot[data-enabled="1"]').last();
-  await expect(slot).toBeVisible({ timeout: 30_000 });
+  await expect(slot).toBeVisible({ timeout: hang(30_000) });
   const tableText = () => page.locator("#table").innerText();
   const before = await tableText();
   await slot.click();
-  await expect.poll(tableText, { timeout: 10_000 }).not.toBe(before);
+  await expect.poll(tableText, { timeout: hang(10_000) }).not.toBe(before);
   expect(await page.evaluate(() => typeof window.__game)).toBe("undefined");
   await page.goto("/rebuild.html");
   await expect(page.locator("h1")).toBeVisible();
@@ -68,13 +68,13 @@ test("a page that is not driven by automation gets no hooks, and the game still 
 });
 
 test("what the hooks can read is only what the screen holds: no wall, salt, other hands or other draws", async ({ page }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(hang(120_000));
   await page.addInitScript(() => {
     for (const k of ["autoWin", "noCalls", "autoNuki", "autoDiscard"]) localStorage.setItem(`game.${k}`, "1");
   });
   await page.goto("/game.html?seed=0x5&seat=1&botdelay=0&anim=0&opp1=rulebot&opp2=rulebot&autostart=1");
   await page.evaluate(() => window.__game.ready);
-  await page.waitForFunction(() => window.__game.over(), null, { timeout: 60_000 });
+  await page.waitForFunction(() => window.__game.over(), null, { timeout: hang(60_000) });
   const got = await page.evaluate(() => ({ lines: window.__game.lines(), view: window.__game.view() }));
   const me = 1;
   const start = got.lines.find((l) => l.type === "game_start")!;

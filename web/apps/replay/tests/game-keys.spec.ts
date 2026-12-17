@@ -2,7 +2,8 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type Page, expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { expect, test, hang } from "./guard";
 import { kindOf, onFailure, tilesFor } from "./game-actions";
 
 test.use(onFailure);
@@ -87,7 +88,7 @@ async function byKeys(page: Page, action: string): Promise<void> {
 }
 
 test("the keyboard alone plays every decision of the scenarios", async ({ page }) => {
-  test.setTimeout(300_000);
+  test.setTimeout(hang(300_000));
   const seen = new Set<string>();
   for (const s of ALL.filter((x) => !x.length)) {
     const errors = await open(page, q(s));
@@ -171,7 +172,7 @@ test("auto nuki: with every switch on, norths are taken one by one (the drawn on
   let both = 0;
   for (const s of [scenario("kita_drawn"), scenario("kita_hand"), scenario("nuki_all_stopped")]) {
     const errors = await open(page, q(s));
-    await expect.poll(() => page.evaluate(() => window.__game.over()), { timeout: 30_000 }).toBe(true);
+    await expect.poll(() => page.evaluate(() => window.__game.over()), { timeout: hang(30_000) }).toBe(true);
     const sent = await page.evaluate(() => window.__game.sent());
     for (const a of sent) expect(a === "tsumo" || a === "ron" || a === "pass" || a.startsWith("kita") || /^dahai:[^:]+:tsumogiri$/.test(a), a).toBe(true);
     // 人には聞いていない。抜けるときはいつも抜く（ツモった北を切るのは、抜きが選択肢にないとき〔海底〕だけ）

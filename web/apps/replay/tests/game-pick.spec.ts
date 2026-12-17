@@ -2,7 +2,8 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type Page, expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { expect, test, hang } from "./guard";
 import { kindOf, onFailure, perform, pickTile } from "./game-actions";
 
 test.use(onFailure);
@@ -65,7 +66,7 @@ function expected(choices: string[], kind: string, slot: string): boolean {
 }
 
 test("at every decision: one button per kind in the fixed order, a mode lights exactly the tiles of the engine's choices, cancel changes nothing", async ({ page }) => {
-  test.setTimeout(240_000);
+  test.setTimeout(hang(240_000));
   const seen: Record<string, number> = {};
   const count = (k: string) => (seen[k] = (seen[k] ?? 0) + 1);
   for (const s of ALL.filter((x) => !x.length)) {

@@ -6,7 +6,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type Page, expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { expect, test, hang } from "./guard";
 import type { CrashRecord, RebuildResult } from "@mj/engine/game-protocol";
 import { onFailure } from "./game-actions";
 
@@ -50,7 +51,7 @@ async function play(page: Page, upTo = Infinity, skip: (k: number) => boolean = 
     if (skip(k)) {
       k++;
       // 時間切れを待つ（局を進める側が時間切れの行動で進めると、次の行が届く）
-      await page.waitForFunction((n) => window.__game.over() || window.__game.lines().length !== n, n0, { timeout: 30_000 });
+      await page.waitForFunction((n) => window.__game.over() || window.__game.lines().length !== n, n0, { timeout: hang(30_000) });
       continue;
     }
     // 選ぶ手は選択肢（エンジンが決める並び）から決める：k 番目の判断は打牌の (5k+3) 番目、打牌がなければ選択肢の先頭。
@@ -87,9 +88,9 @@ const upTo = (text: string, at: [number, number]) =>
 /** 最後まで打って、牌譜と、落ちたことにした記録を取る */
 async function playOut(page: Page, query: string, skip?: (k: number) => boolean): Promise<{ log: string; record: CrashRecord; errors: string[] }> {
   const errors = await open(page, query);
-  await page.waitForFunction(() => window.__game.choices() !== null, null, { timeout: 30_000 });
+  await page.waitForFunction(() => window.__game.choices() !== null, null, { timeout: hang(30_000) });
   await play(page, Infinity, skip);
-  await page.waitForFunction(() => window.__game.over(), null, { timeout: 60_000 });
+  await page.waitForFunction(() => window.__game.over(), null, { timeout: hang(60_000) });
   const log = await page.evaluate(() => window.__game.fullLog());
   await page.evaluate(() => window.__game.crashNow("the test says it broke after the end"));
   const record = (await page.evaluate(() => window.__game.crashRecord()))!;
@@ -97,7 +98,7 @@ async function playOut(page: Page, query: string, skip?: (k: number) => boolean)
 }
 
 test("a record of a game played to the end rebuilds the same full log, and it passes validate_full and replay_strict", async ({ page }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(hang(120_000));
   const { log, record, errors } = await playOut(page, "seed=0x5&seat=0&botdelay=0&anim=0&hideseed=1&opp1=rulebot&opp2=rulebot&autostart=1");
   expect(record.format).toBe("mj-crash/1");
   expect(record.config.seed).toBe("0x5");
@@ -115,14 +116,14 @@ test("a record of a game played to the end rebuilds the same full log, and it pa
 });
 
 test("a record cut in the middle: up to the crash the log is the same as the game played to the end, then a stand-in plays on and it passes the checks", async ({ page }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(hang(180_000));
   const q = "seed=0x5&seat=0&botdelay=0&anim=0&hideseed=1&opp1=rulebot&opp2=rulebot&autostart=1";
   const full = await playOut(page, q);
   // 同じ種・同じ答えで 4 回答えたところで落ちる
   const errors = await open(page, q);
-  await page.waitForFunction(() => window.__game.choices() !== null, null, { timeout: 30_000 });
+  await page.waitForFunction(() => window.__game.choices() !== null, null, { timeout: hang(30_000) });
   expect(await play(page, 4)).toBe(4);
-  await page.waitForFunction(() => window.__game.choices() !== null, null, { timeout: 30_000 });
+  await page.waitForFunction(() => window.__game.choices() !== null, null, { timeout: hang(30_000) });
   await page.evaluate(() => window.__game.crashNow("the test says it broke here"));
   await expect(page.locator("#crash")).toBeVisible();
   const record = (await page.evaluate(() => window.__game.crashRecord()))!;
@@ -145,7 +146,7 @@ test("a record cut in the middle: up to the crash the log is the same as the gam
 });
 
 test("timed-out decisions are rebuilt with the engine's timeout action", async ({ page }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(hang(180_000));
   // 1 手 0.5 秒、予備なし。初めの 2 回は答えずに時間切れにする
   const { log, record, errors } = await playOut(page, "seed=0x9&seat=1&botdelay=0&anim=0&hideseed=1&opp1=rulebot&opp2=rulebot&autostart=1&time=0.5,0.0", (k) => k < 2);
   expect(record.replies.filter((x) => "timeout" in x).length).toBeGreaterThanOrEqual(2);
@@ -160,7 +161,7 @@ test("timed-out decisions are rebuilt with the engine's timeout action", async (
 test("learned opponents (sampling) are rebuilt the same", async ({ page }) => {
   const m = MODELS.find((x) => x.id.startsWith("s2d@"));
   test.skip(!m, "モデルの写しがない（pnpm models）");
-  test.setTimeout(300_000);
+  test.setTimeout(hang(300_000));
   const { log, record, errors } = await playOut(page, `seed=0x5&seat=0&botdelay=0&anim=0&hideseed=1&opp1=${m!.id}&opp2=rulebot&sel1=sample&autostart=1`);
   expect(Object.values(record.opponents)).toContainEqual({ kind: "onnx", model: m!.id, selection: "sample" });
   const r = await rebuild(page, record);
@@ -171,11 +172,11 @@ test("learned opponents (sampling) are rebuilt the same", async ({ page }) => {
 });
 
 test("the crash window keeps the record: save it, open the rebuild tool, and rebuild from the one this PC remembers", async ({ page, context }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(hang(120_000));
   const errors = await open(page, "seed=0x5&seat=0&botdelay=0&anim=0&hideseed=1&opp1=rulebot&opp2=rulebot&autostart=1");
-  await page.waitForFunction(() => window.__game.choices() !== null, null, { timeout: 30_000 });
+  await page.waitForFunction(() => window.__game.choices() !== null, null, { timeout: hang(30_000) });
   await play(page, 2);
-  await page.waitForFunction(() => window.__game.choices() !== null, null, { timeout: 30_000 });
+  await page.waitForFunction(() => window.__game.choices() !== null, null, { timeout: hang(30_000) });
   await page.evaluate(() => window.__game.crashNow("the test says it broke here"));
   await expect(page.locator("#crashSaved")).toContainText("記録を保存");
   await expect(page.locator("#crashTitle")).toBeFocused();
@@ -194,7 +195,7 @@ test("the crash window keeps the record: save it, open the rebuild tool, and reb
   await tool.waitForLoadState();
   expect(new URL(tool.url()).pathname).toMatch(/\/rebuild\.html$/);
   await tool.locator("#stored").click();
-  await expect(tool.locator("#result")).toBeVisible({ timeout: 60_000 });
+  await expect(tool.locator("#result")).toBeVisible({ timeout: hang(60_000) });
   await expect(tool.locator("#result")).toHaveAttribute("data-ok", "true");
   await expect(tool.locator("#check")).toContainText("通った");
   await expect(tool.locator("#used")).toHaveText("2（飛ばした答え 0）");

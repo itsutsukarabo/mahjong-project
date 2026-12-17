@@ -2,7 +2,8 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type Page, expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { expect, test, hang } from "./guard";
 import { screenCommit } from "../screen-commit";
 import { versionText } from "../src/game/version";
 import { onFailure, perform } from "./game-actions";
@@ -359,10 +360,10 @@ test("sound (S1-4): with sound on, sound effects play at the set volume and the 
     };
   });
   const errors = await open(page, `autostart=1&seed=${s.seed}&seat=${s.seat}&botdelay=0&anim=0&hideseed=1&sound=1&bgm=0`);
-  await expect.poll(() => page.evaluate(() => window.__game.sound().se?.state), { timeout: 20_000 }).toBe("ready");
+  await expect.poll(() => page.evaluate(() => window.__game.sound().se?.state), { timeout: hang(20_000) }).toBe("ready");
   // 読み終わってから押す（読み終わる前に押しても、土台がまだないことがある）。土台が動くまでの時間は PC の混み方しだいなので、動いたのを見てから進む
   await page.mouse.click(5, 1070);
-  await expect.poll(() => page.evaluate(() => (window as unknown as { __ctx: AudioContext[] }).__ctx.map((c) => c.state)), { timeout: 20_000 }).toEqual(["running"]);
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __ctx: AudioContext[] }).__ctx.map((c) => c.state)), { timeout: hang(20_000) }).toEqual(["running"]);
   expect(await page.evaluate(() => window.__game.sound().se!.volume)).toBe(0.8);
   for (const a of s.actions.slice(0, 3)) {
     await ready(page);

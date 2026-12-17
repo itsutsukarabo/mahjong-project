@@ -9,7 +9,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type Page, expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { expect, test, hang } from "./guard";
 import { onFailure, perform } from "./game-actions";
 
 test.use(onFailure);
@@ -80,7 +81,7 @@ test("the default opponent is the newest model that fits the game length, whatev
 for (const m of MODELS.filter((x) => x.fixture)) {
   test(`${m.name}: the observation (WASM) and the inference (onnxruntime-web) match the export's fixture`, async ({ page }) => {
     // 500 判断の推論をやり切るまで（速さの判定ではない。長さは、止まったときの打ち切りだけ）
-    test.setTimeout(900_000);
+    test.setTimeout(hang(900_000));
     // そのモデルの対局の形の画面で（半荘のモデルは半荘でだけ選べる）
     await open(page, `botdelay=0&length=${lengthOf(m.id)}`);
     // rows.json（行ごとの対局の種・席・局・イベント）のない古い書き出しは選べない（理由を出す）
@@ -116,7 +117,7 @@ test("models against models (and RuleBot) for 50 games inside the worker; decisi
   const b = has("s2c@");
   const c = has("s2b-B@");
   test.skip(!a || !b || !c, "モデルの写しがない（pnpm models）");
-  test.setTimeout(600_000);
+  test.setTimeout(hang(600_000));
   await open(page, "botdelay=0");
   const onnx = (id: string, selection: "greedy" | "sample" = "greedy") => ({ kind: "onnx" as const, model: id, selection });
   // 人の席（g % 3）は RuleBot が打つ。残りの 2 席がモデル（モデル同士）か、モデルと RuleBot
@@ -144,7 +145,7 @@ test("choose the opponents, start, see the model names; the screen does not free
   const a = has("s2d@");
   const b = has("s2c@");
   test.skip(!a || !b, "モデルの写しがない（pnpm models）");
-  test.setTimeout(180_000);
+  test.setTimeout(hang(180_000));
   const errors = await open(page, "seed=0x5&seat=0&botdelay=0&anim=0&hideseed=1");
   // タイトル（§9.21）から「対局を始める」で相手を選ぶ窓
   await expect(page.locator("#title")).toBeVisible();
@@ -174,18 +175,18 @@ test("choose the opponents, start, see the model names; the screen does not free
   // 席の名前にモデルの名前（席 1 = 下家、席 2 = 上家）
   await expect(page.locator("#opponents")).toHaveText(`下家 ${shown(a!.name)}・上家 ${shown(b!.name, "・抽選")}`);
   // 卓は、モデル 2 つと ONNX Runtime を読み終えてから出る。読む長さは PC しだいなので、最初の卓が届くのを待つ（expect の既定の 5 秒に頼らない）
-  await page.waitForFunction(() => window.__game.view() !== null, null, { timeout: 120_000 });
+  await page.waitForFunction(() => window.__game.view() !== null, null, { timeout: hang(120_000) });
   await expect(page.locator("#table")).toContainText(shown(a!.name));
   // 人はツモ切りで打ち続け、終わるまで（相手の判断はモデル）
   const cpu0 = await cpu();
   for (let i = 0; i < 40; i++) {
-    await expect.poll(async () => (await page.evaluate(() => window.__game.over())) || (await page.evaluate(() => window.__game.choices())) !== null, { timeout: 30_000 }).toBe(true);
+    await expect.poll(async () => (await page.evaluate(() => window.__game.over())) || (await page.evaluate(() => window.__game.choices())) !== null, { timeout: hang(30_000) }).toBe(true);
     if (await page.evaluate(() => window.__game.over())) break;
     const ch = (await page.evaluate(() => window.__game.choices()))!;
     const pick = ch.find((c) => c === "tsumo" || c === "ron") ?? ch.find((c) => c === "pass") ?? ch.find((c) => c.endsWith(":tsumogiri")) ?? ch.find((c) => c.startsWith("dahai:")) ?? ch[0]!;
     await perform(page, pick);
   }
-  await expect.poll(() => page.evaluate(() => window.__game.over()), { timeout: 30_000 }).toBe(true);
+  await expect.poll(() => page.evaluate(() => window.__game.over()), { timeout: hang(30_000) }).toBe(true);
   const gaps = await page.evaluate(() => (window as unknown as { __gaps: number[] }).__gaps.slice(5));
   const worst = Math.max(...gaps);
   const t = await page.evaluate(() => window.__game.timing());
@@ -206,7 +207,7 @@ test("sampling opponents (real models): the same seed and the same human actions
   const a = has("s2d@");
   const b = has("s2c@");
   test.skip(!a || !b, "モデルの写しがない（pnpm models）");
-  test.setTimeout(300_000);
+  test.setTimeout(hang(300_000));
   await page.addInitScript(() => {
     for (const k of ["autoWin", "noCalls", "autoDiscard"]) localStorage.setItem(`game.${k}`, "1");
   });
@@ -314,7 +315,7 @@ for (const list of ["none", "one"] as const) {
 test("③ models (hanchan) can be chosen only for a hanchan, and play whole hanchan games inside the worker", async ({ page }) => {
   const s3 = hanchanModels();
   test.skip(s3.length < 2, "半荘のモデルの写しが 2 つない（pnpm models）");
-  test.setTimeout(900_000);
+  test.setTimeout(hang(900_000));
   await open(page, "botdelay=0&length=hanchan");
   const list = await page.evaluate(() => window.__game.models());
   for (const m of list) expect(m.ok, `${m.id}: ${m.problems.join(" ")}`).toBe(lengthOf(m.id) === "hanchan");
@@ -334,7 +335,7 @@ test("③ models (hanchan) can be chosen only for a hanchan, and play whole hanc
 test("a whole hanchan against two ③ models on the game screen", async ({ page }) => {
   const s3 = hanchanModels();
   test.skip(s3.length < 2, "半荘のモデルの写しが 2 つない（pnpm models）");
-  test.setTimeout(900_000);
+  test.setTimeout(hang(900_000));
   // 人の手は自動の切り替え（自動和了・鳴きなし・ツモ切り）で打ち、局の間は「次の局へ」を押す
   await page.addInitScript(() => {
     for (const k of ["autoWin", "noCalls", "autoDiscard"]) localStorage.setItem(`game.${k}`, "1");
@@ -356,7 +357,7 @@ test("a whole hanchan against two ③ models on the game screen", async ({ page 
     }
     await page.waitForTimeout(150);
   }
-  await expect.poll(() => page.evaluate(() => window.__game.over()), { timeout: 60_000 }).toBe(true);
+  await expect.poll(() => page.evaluate(() => window.__game.over()), { timeout: hang(60_000) }).toBe(true);
   const lines = (await page.evaluate(() => window.__game.lines())) as { type: string }[];
   expect(lines.filter((l) => l.type === "kyoku_start").length).toBe(betweens + 1);
   expect(lines.at(-1)?.type).toBe("game_end");

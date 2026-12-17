@@ -1,7 +1,8 @@
 // フィーバーの部品（GAME_UI §10.1.8、段 A1）：見本のページ（fever.html。手で作った卓の状態に案の名前でフィーバーの欄を入れたもの）で、
 // 帯・札の印・小さな知らせ・アリスの並び・まとめの結果の窓が出ること、欄のない卓では何も出ないこと、置き場所がほかの部品に重ならないこと、
 // 字の下限（§9.22）。対局（GameSession）でフィーバーを打つのは A2 から
-import { type Page, expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { expect, test, hang } from "./guard";
 import { expectUnder } from "./fever-stack";
 import { onFailure } from "./game-actions";
 
@@ -95,7 +96,7 @@ test("alice flips are shown one by one, with hits and the fall marked; step 0 sh
   await expect(page.locator("#fever-alice h3")).toHaveText("チューリップ：ヒット 2");
   const shown = () => page.$$eval(".fv-step", (es) => es.map((e) => (e as HTMLElement).dataset.shown).join(""));
   expect(await shown()).not.toBe("111");
-  await page.waitForFunction(() => window.__fever.aliceDone, null, { timeout: 5000 });
+  await page.waitForFunction(() => window.__fever.aliceDone, null, { timeout: hang(5000) });
   expect(await shown()).toBe("111");
   expect(await page.$$eval(".fv-step", (es) => es.map((e) => [(e as HTMLElement).dataset.tile, (e as HTMLElement).dataset.hits, (e as HTMLElement).dataset.fall ?? "0"]))).toEqual([
     ["1p", "1", "0"],

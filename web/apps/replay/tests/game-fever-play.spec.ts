@@ -3,7 +3,8 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type Page, expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { expect, test, hang } from "./guard";
 import { expectUnder } from "./fever-stack";
 import { checkMarks, watchFever } from "./fever-watch";
 import { kindOf, onFailure, perform } from "./game-actions";
@@ -38,7 +39,7 @@ async function play(page: Page, s: Scenario, extra = "anim=0", before: (action: 
   await page.evaluate(() => window.__game.ready);
   expect(await page.evaluate(() => window.__game.config()!.rules)).toBe("fever-sanma");
   for (const a of s.actions) {
-    await page.waitForFunction(() => window.__game.choices() !== null, null, { timeout: 30_000 });
+    await page.waitForFunction(() => window.__game.choices() !== null, null, { timeout: hang(30_000) });
     // 出ているボタンは、エンジンの選択肢と印のとおりの種類だけ
     const at = await page.evaluate(() => ({
       choices: window.__game.choices()!,
@@ -50,12 +51,12 @@ async function play(page: Page, s: Scenario, extra = "anim=0", before: (action: 
     await before(a);
     await perform(page, a);
   }
-  await page.waitForFunction(() => window.__game.over(), null, { timeout: 60_000 });
+  await page.waitForFunction(() => window.__game.over(), null, { timeout: hang(60_000) });
 }
 
 for (const name of ["own_fever", "other_fever", "plain_win"]) {
   test(`play a fever game on the screen: ${name}`, async ({ page }, info) => {
-    test.setTimeout(120_000);
+    test.setTimeout(hang(120_000));
     const errors = watch(page);
     const s = scenario(name);
     const drawn = await watchFever(page);
@@ -118,7 +119,7 @@ for (const name of ["own_fever", "other_fever", "plain_win"]) {
 
 for (const name of ["own_fever", "other_fever"]) {
   test(`the band and the seat marks stay under the summary window and the end window: ${name}`, async ({ page }, info) => {
-    test.setTimeout(120_000);
+    test.setTimeout(hang(120_000));
     const errors = watch(page);
     await play(page, scenario(name));
     // 帯 1 つと 3 席の印は、窓が出ても消さずに残り、窓の下に隠れる
@@ -193,7 +194,7 @@ async function forge(page: Page, kinds: string[]): Promise<void> {
     });
   }, kinds);
   await page.goto("/game.html?rules=fever-sanma&seed=0x10&seat=0&botdelay=0&hideseed=1&time=none&autostart=1&anim=0");
-  await page.waitForFunction(() => window.__game?.choices()?.some((c) => c.startsWith("dahai:")), null, { timeout: 30_000 });
+  await page.waitForFunction(() => window.__game?.choices()?.some((c) => c.startsWith("dahai:")), null, { timeout: hang(30_000) });
   expect(await page.locator("#controls button").evaluateAll((es) => es.map((e) => (e as HTMLElement).dataset.kind))).toEqual(kinds);
 }
 const ALL7 = ["tsumo", "reach", "feverReach", "doubleReach", "kan", "nuki", "nukiAll"];
@@ -269,7 +270,7 @@ test("without a fever reach there is no such button, and F does nothing", async 
 });
 
 test("with the moves on, the alice tiles of a win are flipped one by one before the summary", async ({ page }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(hang(120_000));
   const errors = watch(page);
   const s = scenario("plain_win");
   await page.addInitScript(() => {
@@ -324,7 +325,7 @@ test("choosing fever: one kyoku only, models are not offered, the note, the rule
 
 test("the tenhou game is untouched: no fever layer", async ({ page }) => {
   await page.goto("/game.html?seed=0x1&seat=0&botdelay=0&anim=0&autostart=1");
-  await page.waitForFunction(() => window.__game?.choices() !== null, null, { timeout: 30_000 });
+  await page.waitForFunction(() => window.__game?.choices() !== null, null, { timeout: hang(30_000) });
   await expect(page.locator(".fv-layer, .fv-band, #fever-summary")).toHaveCount(0);
   await expect(page.locator("#autoNuki")).toHaveText("自動北抜き");
   await expect(page.locator("#table [data-part=nuki]")).toHaveCount(0);
@@ -332,7 +333,7 @@ test("the tenhou game is untouched: no fever layer", async ({ page }) => {
 });
 
 test("RuleBot games of fever in the worker all finish and pass the log check", async ({ page }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(hang(120_000));
   await page.goto("/game.html");
   await page.evaluate(() => window.__game.ready);
   const r = await page.evaluate(() => window.__game.selfplay(50, 5000, undefined, "single", "fever-sanma"));
@@ -342,7 +343,7 @@ test("RuleBot games of fever in the worker all finish and pass the log check", a
 // 和了のたびの結果の窓の待ち（GAME_PROTOCOL §5.8）：Worker の中で待ち、「確認」で進む。窓の絵は配信の部品が入ってから。
 // 待ちを 10 分にして、時間切れでは進まない形で見る（PC の忙しさに頼らない：GAME_UI §8.5）
 test("after every win the worker waits for the confirmation; one for another win is dropped", async ({ page }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(hang(120_000));
   const errors = watch(page);
   const s = scenario("own_fever");
   await page.goto(`/game.html?rules=fever-sanma&seed=${s.seed}&seat=${s.seat}&botdelay=0&hideseed=1&time=none&autostart=1&anim=0&winwait=600000`);
@@ -356,7 +357,7 @@ test("after every win the worker waits for the confirmation; one for another win
   const actions = [...s.actions];
   let windows = 0;
   for (;;) {
-    await expect.poll(async () => (await state()) !== null, { timeout: 60_000 }).toBe(true);
+    await expect.poll(async () => (await state()) !== null, { timeout: hang(60_000) }).toBe(true);
     const x = (await state())!;
     if (x.kind === "over") break;
     if (x.kind === "choose") {

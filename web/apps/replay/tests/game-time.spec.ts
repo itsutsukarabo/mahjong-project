@@ -2,7 +2,8 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type Page, expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { expect, test, hang } from "./guard";
 import { onFailure, perform } from "./game-actions";
 
 test.use(onFailure);
@@ -83,7 +84,7 @@ test("into the reserve: bold, a bar, and the reserve goes down and is carried to
   const s = scenario("reach_and_win");
   await open(page, `seed=${s.seed}&seat=${s.seat}&botdelay=0&anim=0&hideseed=1&time=0.3,5.0`);
   await ready(page);
-  await expect(page.locator("#clock")).toHaveAttribute("data-state", "reserve", { timeout: 2000 });
+  await expect(page.locator("#clock")).toHaveAttribute("data-state", "reserve", { timeout: hang(2000) });
   // 色のほかに：字が太い・枠が太い・線が出る
   const look = await page.locator("#clock").evaluate((e) => [getComputedStyle(e).fontWeight, getComputedStyle(e).borderTopWidth, getComputedStyle(e.querySelector(".bar")!).display]);
   expect(look).toEqual(["800", "3px", "block"]);
@@ -111,7 +112,7 @@ test("timeout: the engine discards the drawn tile, a mode in use closes, and the
   const n = (await page.evaluate(() => window.__game.lines())).length;
   await page.locator('#controls button[data-kind="reach"]').click();
   expect(await page.evaluate(() => window.__game.mode())).toBe("reach");
-  await expect.poll(() => page.evaluate(() => window.__game.mode()), { timeout: 3000 }).toBeNull();
+  await expect.poll(() => page.evaluate(() => window.__game.mode()), { timeout: hang(3000) }).toBeNull();
   const after = (await page.evaluate(() => window.__game.lines())).slice(n) as { type: string; actor?: number; tsumogiri?: boolean }[];
   const mine = after.find((l) => l.actor === human && (l.type === "dahai" || l.type === "reach"))!;
   // 立直せずにツモ切り

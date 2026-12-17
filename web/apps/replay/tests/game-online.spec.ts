@@ -8,7 +8,8 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { initSync, TableSession } from "@mj/engine/wasm";
-import { type Browser, type BrowserContext, expect, type Page, test } from "@playwright/test";
+import type { Browser, BrowserContext, Page } from "@playwright/test";
+import { expect, test, hang } from "./guard";
 import { writeFakeModel } from "../../game-server/tests/fake-model";
 import { checkMarks, type Drawn, watchFever } from "./fever-watch";
 import { onFailure } from "./game-actions";
@@ -121,7 +122,7 @@ async function playOn(s: Screen): Promise<number> {
         return g.choices() ? "play" : null;
       },
       null,
-      { timeout: 60_000 },
+      { timeout: hang(60_000) },
     );
     const what = await h.jsonValue();
     if (what === "over") return n;
@@ -210,7 +211,7 @@ test("2 people and RuleBot on the real game screen: make a room, open the invite
 });
 
 test("a hanchan on two screens: the next kyoku comes after both press, and both screens end with the same lines", async ({ browser }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(hang(180_000));
   const a = await host(browser, "A", { length: "hanchan" });
   const b = await guest(browser, a.url, "B");
   await a.page.locator("#lobbyStart").click();
@@ -275,7 +276,7 @@ function calmSeed(): string {
 }
 
 test("a lost line comes back by itself with the same lines; after a reload the title leads back to the seat", async ({ browser }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(hang(120_000));
   const a = await host(browser, "A", { length: "hanchan", at: await serve({ MJ_GS_TEST_SEED: calmSeed() }) });
   const b = await guest(browser, a.url, "B");
   await a.page.locator("#lobbyStart").click();
@@ -291,7 +292,7 @@ test("a lost line comes back by itself with the same lines; after a reload the t
     window.__game.dropLine();
   });
   await expect(b.page.locator("#relink")).toHaveAttribute("data-seen", "1");
-  await expect.poll(() => parse(b).some((m) => m.type === "resumed"), { timeout: 10_000 }).toBe(true);
+  await expect.poll(() => parse(b).some((m) => m.type === "resumed"), { timeout: hang(10_000) }).toBe(true);
   await expect(b.page.locator("#relink")).toBeHidden();
   const kinds = parse(b).map((m) => m.type);
   const back = kinds.indexOf("resumed");
@@ -308,7 +309,7 @@ test("a lost line comes back by itself with the same lines; after a reload the t
   await expect(b.page.locator("#title")).toBeVisible();
   // 招待の URL のままでも、入る窓は「さっきの対局に戻る」に重ならない
   await expect(b.page.locator("#online")).toBeHidden();
-  await b.page.locator("#titleResume").click({ timeout: 5_000 });
+  await b.page.locator("#titleResume").click({ timeout: hang(5_000) });
   await started(b);
   await Promise.all([go, playOn(b)]);
   const tell = parse(a).flatMap((m) => (m.type === "seats" ? [(m.seats as { seat: number; standin: boolean }[]).find((x) => x.seat === mine(b).seat)!.standin] : []));
@@ -323,7 +324,7 @@ test("a lost line comes back by itself with the same lines; after a reload the t
 });
 
 test("a line that dies without a word (a phone that slept, Wi-Fi off): the screen notices by itself, and comes back to the seat", async ({ browser }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(hang(120_000));
   // 半荘で：1 局戦だと、始まってすぐの九種九牌（RuleBot）で、戻る前に終わることがある
   const a = await host(browser, "A", { length: "hanchan" });
   const b = await openPage(browser, `/game.html?port=${port}&anim=0`);
@@ -350,7 +351,7 @@ test("a line that dies without a word (a phone that slept, Wi-Fi off): the scree
   // 画面に戻った知らせ（なければ 10 秒ごとの確かめ）から、返事を 4 秒待って気づく
   await b.page.evaluate(() => window.dispatchEvent(new Event("online")));
   expect(n).toBe(1);
-  await expect.poll(() => n, { timeout: 8_000 }).toBe(2);
+  await expect.poll(() => n, { timeout: hang(8_000) }).toBe(2);
   await expect.poll(() => parse(b).filter((m) => m.type === "resumed").length).toBe(1);
   await expect(b.page.locator("#relink")).toBeHidden();
   await Promise.all([a, b].map(playOn));
@@ -360,7 +361,7 @@ test("a line that dies without a word (a phone that slept, Wi-Fi off): the scree
 });
 
 test("three timeouts in a row: the person sees that RuleBot plays and takes the seat back; the others are told in words", async ({ browser }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(hang(120_000));
   const a = await openPage(browser, `/game.html?port=${await serve({ MJ_GS_TEST_SEED: calmSeed() })}&anim=0&time=0.3,0`);
   await a.page.locator("#titleOnline").click();
   await a.page.locator("#onName").fill("A");
@@ -372,8 +373,8 @@ test("three timeouts in a row: the person sees that RuleBot plays and takes the 
   await a.page.locator("#lobbyStart").click();
   await Promise.all([a, b].map(started));
   const go = playOn(a).catch(() => 0);
-  await expect(b.page.locator("#standin")).toBeVisible({ timeout: 30_000 });
-  await expect(a.page.locator("#error")).toContainText("B さんの代わりに RuleBot が打ちます", { timeout: 30_000 });
+  await expect(b.page.locator("#standin")).toBeVisible({ timeout: hang(30_000) });
+  await expect(a.page.locator("#error")).toContainText("B さんの代わりに RuleBot が打ちます", { timeout: hang(30_000) });
   await b.page.screenshot({ path: test.info().outputPath("standin.png") });
   await b.page.locator("#standinBack").click();
   await expect(b.page.locator("#standin")).toBeHidden();
@@ -406,7 +407,7 @@ function feverGame(): { seed: string; script: string[][] } {
 }
 
 test("fever for 2 people and RuleBot: the rules are chosen when the room is made and shown to both; the band, the marks and the summary on both screens", async ({ browser }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(hang(120_000));
   const { seed, script } = feverGame();
   const at = await serve({ MJ_GS_TEST_SEED: seed });
   const drawn: (() => Promise<Drawn[]>)[] = [];
@@ -435,10 +436,10 @@ test("fever for 2 people and RuleBot: the rules are chosen when the room is made
     [a, b].map(async ({ page }) => {
       const mineNow = script[await page.evaluate(() => window.__game.config()!.human_seat)]!;
       for (const action of mineNow) {
-        await page.waitForFunction(() => window.__game.choices() !== null, null, { timeout: 30_000 });
+        await page.waitForFunction(() => window.__game.choices() !== null, null, { timeout: hang(30_000) });
         await page.evaluate((x) => window.__game.act(x), action);
       }
-      await page.waitForFunction(() => window.__game.over(), null, { timeout: 60_000 });
+      await page.waitForFunction(() => window.__game.over(), null, { timeout: hang(60_000) });
     }),
   );
   checkFrames([a, b]);
@@ -532,7 +533,7 @@ test("a wrong invite, a full room and a lost server are told in words; the entra
   await x.page.locator("#titleOnline").click();
   await x.page.locator("#onName").fill("x");
   await x.page.locator("#onCreate").click();
-  await expect(x.page.locator("#onNote")).toContainText("サーバーにつながりません", { timeout: 15_000 });
+  await expect(x.page.locator("#onNote")).toContainText("サーバーにつながりません", { timeout: hang(15_000) });
   await x.page.goto("/game.html");
   await x.page.evaluate(() => window.__game.ready);
   await expect(x.page.locator("#titleStart")).toBeVisible();
@@ -573,7 +574,7 @@ test("the server gives the screen too: from its own address, 2 people play to th
   checkFrames([a, b]);
   // 同じ所から、1 人の対局（Worker と WASM）も動く
   await b.page.goto(`${site}/game.html?seed=0x1&seat=0&botdelay=0&anim=0&autostart=1`);
-  await b.page.waitForFunction(() => window.__game?.choices() !== null, null, { timeout: 30_000 });
+  await b.page.waitForFunction(() => window.__game?.choices() !== null, null, { timeout: hang(30_000) });
   expect(bad).toEqual([]);
   await Promise.all([a, b].map((s) => s.ctx.close()));
 });

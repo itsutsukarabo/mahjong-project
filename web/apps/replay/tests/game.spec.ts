@@ -5,7 +5,8 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type Page, expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { expect, test, hang } from "./guard";
 import { onFailure, perform, toGameEnd } from "./game-actions";
 
 test.use(onFailure);
@@ -62,7 +63,7 @@ const choices = (page: Page) => page.evaluate(() => window.__game.choices());
 /** 局面の人の行動の列を最後まで送る。each(行動, その時の選択肢) で途中を確かめる */
 async function play(page: Page, s: Scenario, each?: (action: string, ch: string[]) => Promise<void>): Promise<void> {
   for (const a of s.actions) {
-    await expect.poll(() => choices(page), { timeout: 20_000 }).not.toBeNull();
+    await expect.poll(() => choices(page), { timeout: hang(20_000) }).not.toBeNull();
     const ch = (await choices(page))!;
     // nuki:all は「全抜き」（選択肢の表記にはない。抜ける牌が 2 枚以上のときだけ押せる）
     if (a === "nuki:all") expect(await page.evaluate(() => window.__game.nukiAll())).toBeGreaterThanOrEqual(2);
@@ -70,7 +71,7 @@ async function play(page: Page, s: Scenario, each?: (action: string, ch: string[
     if (each) await each(a, ch);
     await perform(page, a);
   }
-  await expect.poll(() => page.evaluate(() => window.__game.over()), { timeout: 20_000 }).toBe(true);
+  await expect.poll(() => page.evaluate(() => window.__game.over()), { timeout: hang(20_000) }).toBe(true);
 }
 
 const q = (s: Scenario, extra = "") => `seed=${s.seed}&seat=${s.seat}&botdelay=0&anim=0&hideseed=1${extra}`;
@@ -218,7 +219,7 @@ test("auto win, no calls and tsumogiri play a whole game without asking", async 
     for (const k of ["autoWin", "noCalls", "autoDiscard"]) localStorage.setItem(`game.${k}`, "1");
   });
   const errors = await open(page, "seed=0x8&seat=2&botdelay=0&anim=0");
-  await expect.poll(() => page.evaluate(() => window.__game.over()), { timeout: 30_000 }).toBe(true);
+  await expect.poll(() => page.evaluate(() => window.__game.over()), { timeout: hang(30_000) }).toBe(true);
   const sent = await page.evaluate(() => window.__game.sent());
   expect(sent.length).toBeGreaterThan(0);
   // ツモ切り・和了・見送りだけ（立直・鳴き・手出しはしない）
@@ -243,7 +244,7 @@ test("tsumogiri discards flash for 2 seconds and then return (GAME_UI 4)", async
   await open(page, `seed=${s.seed}&seat=${s.seat}&botdelay=0&hideseed=1`);
   // ツモ切りの打牌を 1 つ送る
   for (const a of s.actions) {
-    await expect.poll(() => choices(page), { timeout: 20_000 }).not.toBeNull();
+    await expect.poll(() => choices(page), { timeout: hang(20_000) }).not.toBeNull();
     await perform(page, a);
     if (a.endsWith(":tsumogiri") && a.startsWith("dahai:")) break;
   }
@@ -251,7 +252,7 @@ test("tsumogiri discards flash for 2 seconds and then return (GAME_UI 4)", async
   expect(await page.locator("#table .river-tsumogiri").count()).toBe(0);
   await expect(page.locator("#table .river-tsumogiri-flash").first()).toBeAttached();
   await expect(page.locator('#table [data-flash="drawn"]').first()).toBeAttached();
-  await expect(page.locator('#table .river-tsumogiri-flash[data-flash="drawn"]')).toHaveCount(0, { timeout: 6000 });
+  await expect(page.locator('#table .river-tsumogiri-flash[data-flash="drawn"]')).toHaveCount(0, { timeout: hang(6000) });
 });
 
 test("the screen only receives what the human seat may see (no wall, no other hands, no other draws)", async ({ page }) => {
@@ -292,7 +293,7 @@ test("the screen only receives what the human seat may see (no wall, no other ha
 });
 
 test("RuleBot against RuleBot for 200 games inside the worker: never stuck, no exceptions", async ({ page }) => {
-  test.setTimeout(240_000);
+  test.setTimeout(hang(240_000));
   await open(page, "botdelay=0&anim=0");
   const r = await page.evaluate(() => window.__game.selfplay(200, 1000));
   expect(r.errors).toEqual([]);
@@ -305,10 +306,10 @@ test("by default the next move comes 0.4-1.0 s after a discard and 0.3-0.7 s aft
   const s = scenario("exhaustive_draw");
   await open(page, `seed=${s.seed}&seat=${s.seat}&anim=0&hideseed=1`);
   for (const a of s.actions.slice(0, 5)) {
-    await expect.poll(() => choices(page), { timeout: 20_000 }).not.toBeNull();
+    await expect.poll(() => choices(page), { timeout: hang(20_000) }).not.toBeNull();
     await perform(page, a);
   }
-  await expect.poll(() => choices(page), { timeout: 20_000 }).not.toBeNull();
+  await expect.poll(() => choices(page), { timeout: hang(20_000) }).not.toBeNull();
   // 対局の途中では、判断の時間の記録を渡さない（相手が判断したことが分かるため）
   expect(await page.evaluate(() => window.__game.timing().then(() => "given", (e: unknown) => String(e)))).toContain("only after the game ends");
   const got = await page.evaluate(() => {

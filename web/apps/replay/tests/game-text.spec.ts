@@ -1,6 +1,7 @@
 // 字の下限（GAME_UI §9.22、オーナーの決定 2026-12-14）：対戦の持ち物の字は、描かれる大きさ（CSS の px × 全体の倍率 × devicePixelRatio）が
 // 12px（MIN_TEXT_PX）より小さくならない。卓（#table、共通の部品）の字は配信のセッションへの依頼（§8.4-13）なので、ここでは数えない
-import { type Page, expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./guard";
 import { readFileSync } from "node:fs";
 import { onFailure } from "./game-actions";
 
