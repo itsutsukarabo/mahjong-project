@@ -513,7 +513,7 @@ fn a_kan_takes_its_column_out_of_the_flipped_tiles() {
 fn a_flipped_tile_disappears_when_it_is_drawn() {
     let obs = Observer::new(&presets::fever_sanma());
     let mut ev = in_fever();
-    // 位置 57 から 1 枚おきに 28 枚めくる（アリスの上限）。最後の位置 3 は、次に引く牌
+    // 位置 57 から 1 枚おきに 28 枚めくる。最後の位置 3 は、次に引く牌
     let flipped = vec!["9p"; 27].join(" ") + " E";
     ev.push(hora(0, 2, "E", "7sr", &flipped));
     let a = look(&obs, &ev);
