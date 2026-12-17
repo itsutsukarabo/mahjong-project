@@ -145,6 +145,8 @@ class Collector:
             overrides=e.overrides(),
             first_game_index=first_game_index,
             **({"obs_x": True} if obs_x_of(cfg) else {}),
+            # recheck.record_push：押しの大きい判断の対局の牌譜を残す
+            **({"record_logs": True} if cfg.recheck.enabled and cfg.recheck.record_picks and cfg.recheck.record_push > 0 else {}),
         )
         self.seats = 4
         self.num_players = 3 if "sanma" in e.rules else 4
@@ -328,6 +330,8 @@ class Collector:
                 fbr = [f for f in self.batch["finished"] if f.get("branch") is not None]
                 if fbr and self.recheck is not None:
                     self.recheck.finished(fbr, self._s3_branch_values(fbr) if self.s3 is not None else terminal_reward(cfg.reward, finished_arrays(fbr)))
+                if fin and self.recheck is not None and cfg.recheck.record_picks:
+                    self.recheck.games_finished(fin)
                 if self.s3 is not None:
                     self._s3_kyoku_ends(self.batch.get("kyoku_ends", []))
                 if fin and cfg.model.predict and self.s3 is None:

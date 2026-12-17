@@ -139,7 +139,8 @@ def update(
     lr0 = schedule(cfg, 0)[0]
     for g in opt.param_groups:
         # s3b：候補ごとの項 pred_policy3 だけは別の学習率（本体と同じ割合で下げる）
-        g["lr"] = p.p3_lr * lr / lr0 if g.get("name") == "p3" else lr
+        # ppo.x_lr：OBS_V2 の足した欄を読む層（組 x）も同じ形
+        g["lr"] = {"p3": p.p3_lr, "x": p.x_lr}[g["name"]] * lr / lr0 if g.get("name") in ("p3", "x") else lr
     idx_all = torch.from_numpy(np.nonzero(train)[0]).to(dev)
     adv_t = torch.from_numpy(adv).float().to(dev)
     ret_t = torch.from_numpy(ret).float().to(dev)

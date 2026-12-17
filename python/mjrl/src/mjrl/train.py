@@ -62,9 +62,20 @@ def model_file(model: MjModel, cfg: Config, update: int) -> dict:
     }
 
 
+# OBS_V2 の足した欄を読む層の名前の始まり（model.py の x_state・x_event・x_tile・x_tile_riichi・x_act）
+X_PREFIX = ("x_state.", "x_event.", "x_tile.", "x_tile_riichi.", "x_act.")
+
+
 def build_optimizer(model: MjModel, cfg: Config) -> torch.optim.Optimizer:
     """Adam。s3b（pred_policy3）では、候補ごとの項だけを別の組にする（学習率 ppo.p3_lr）。着順の予測の写し rank_net は学習しない。
     それ以外のモデルは今までと同じ 1 つの組（学習の結果は 1 ビットも変わらない）"""
+    if cfg.ppo.x_lr > 0:
+        # 2026-12-17：OBS_V2 の足した欄を読む層（x_*）だけを別の組にする（学習率 ppo.x_lr）
+        x = [p for n, p in model.named_parameters() if n.startswith(X_PREFIX)]
+        if not x or getattr(model, "pred_policy3", None) is not None:
+            raise ValueError("ppo.x_lr needs model.obs_v2 = true (and no pred_policy3)")
+        return torch.optim.Adam([{"params": [p for n, p in model.named_parameters() if not n.startswith(X_PREFIX)], "name": "base"},
+                                 {"params": x, "name": "x", "lr": cfg.ppo.x_lr}], lr=cfg.ppo.lr, eps=1e-5)
     if getattr(model, "pred_policy3", None) is None:
         return torch.optim.Adam(model.parameters(), lr=cfg.ppo.lr, eps=1e-5)
     base, p3 = [], []
@@ -85,6 +96,9 @@ def continue_optimizer(opt: torch.optim.Optimizer, model: MjModel, ckpt: Path) -
     params = dict(model.named_parameters())
     # 前のモデルの重みの名前（state_dict の並びのうち重みのもの。前のモデルは 1 つの組）
     old_names = [k for k in old_sd if k in params or k.startswith(("predict.", "pred_policy."))]
+    if [g.get("name") for g in st["param_groups"]] == ["base", "x"]:
+        # ppo.x_lr の実験：重みの番号は組の順（本体、x_* の層）
+        old_names.sort(key=lambda k: k.startswith(X_PREFIX))
     if len(old_names) != len(old_ids):
         # 前のモデルにあって今はない重み（OLD_KEYS など）を数え違えないよう、形で確かめる
         raise ValueError(f"optimizer state has {len(old_ids)} params but checkpoint has {len(old_names)} weights")
@@ -118,6 +132,20 @@ def load_model_file(path: Path, dev: torch.device) -> MjModel:
     return m
 
 
+def save_picks(run: Path, log: JsonlLog, rc) -> None:
+    """recheck.record_picks：選んだ判断の行と、押しの大きい判断の入力（npz）・牌譜を書く"""
+    for r in rc.picks:
+        log.append(r)
+    for name, data in rc.pick_files.items():
+        p = run / "recheck_picks" / name
+        p.parent.mkdir(exist_ok=True)
+        if isinstance(data, str):
+            p.write_text(data, encoding="utf-8")
+        else:
+            np.savez_compressed(p, **data)
+    rc.picks, rc.pick_files = [], {}
+
+
 class Trainer:
     def __init__(self, cfg: Config, run_dir: Path, resume: bool = True):
         self.cfg = cfg
@@ -135,6 +163,7 @@ class Trainer:
         self.gen = torch.Generator().manual_seed(cfg.seed)
         self.stats_log = JsonlLog(run_dir / "stats.jsonl")
         self.events_log = JsonlLog(run_dir / "events.jsonl")
+        self.picks_log = JsonlLog(run_dir / "recheck_picks.jsonl")
         self.pool = Pool(cfg.pool, cfg.seed)
         self.update_idx = 0
         self.elapsed = 0.0
@@ -192,6 +221,8 @@ class Trainer:
         self.stage = s["stage"]
         self.stats_log.truncate(s["stats_lines"])
         self.events_log.truncate(s["events_lines"])
+        if "picks_lines" in s:
+            self.picks_log.truncate(s["picks_lines"])
         if "stage3" in s and self.collector.s3 is not None:
             self.collector.s3_load(s["stage3"])
         self.events_log.append({"event": "resume", "update": self.update_idx, "from": str(path), "time": time.time()})
@@ -222,6 +253,7 @@ class Trainer:
             "pool": self.pool.state(),
             "stats_lines": self.stats_log.lines(),
             "events_lines": self.events_log.lines(),
+            **({"picks_lines": self.picks_log.lines()} if self.cfg.recheck.record_picks else {}),
             "totals": self.totals,
             "overflow_total": self.overflow_total,
             "elapsed": self.elapsed,
@@ -298,6 +330,9 @@ class Trainer:
             # recheck.strength = "info"：判断ごとの強さに、この更新の利得の標準偏差（ppo の adv_norm = "batch" と同じ数え方）を掛ける
             sig = float(adv[train].std()) + 1e-8 if train.any() else None
             rb = col.recheck.batch(self.update_idx, self.dev, sig_adv=sig) if col.recheck is not None else None
+            if col.recheck is not None and c.recheck.record_picks:
+                # 見張りで止める前に書く（止まった判断も残るように）
+                save_picks(self.run, self.picks_log, col.recheck)
             if col.recheck is not None and col.recheck.watch_hits:
                 watch_stop(self.run, col.recheck.watch_hits)
             losses = ppo_update(

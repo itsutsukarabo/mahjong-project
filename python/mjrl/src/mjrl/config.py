@@ -82,6 +82,8 @@ class PpoCfg:
     init_optimizer_from: str = ""
     # 2026-12-11（s3b）：0 から育つ候補ごとの項 pred_policy3 だけの学習率（下げ方は本体と同じ割合）
     p3_lr: float = 1e-4
+    # 2026-12-17（オーナー）：OBS_V2 の足した欄を読む層（model の x_*）だけの学習率（下げ方は本体と同じ割合）。0 なら今までどおり本体と同じ 1 つの組
+    x_lr: float = 0.0
     steps_per_update: int = 128
     minibatch: int = 4096
     epochs: int = 3
@@ -371,6 +373,20 @@ class RecheckCfg:
     var_prior_s0: float = 0.0112
     sel_prior_d0: float = 1.181
     sel_prior_s0: float = 0.01203
+    # 2026-12-17（オーナー、STAGE3_PLAN §13.2 の案 1）：smyth_prior で、分散がこの値以下なら 0 とみなして除く（丸めの残り 約 1e-33 が log で大きく外れ、
+    # 事前の値を下げるため。本物の最小は v2 で 1.4e-8 なので 1e-12）。全部除かれたら設定の値に戻る。0 なら今まで（ちょうど 0 だけ除く）
+    var_zero: float = 0.0
+    # 2026-12-17（オーナー、§13.2 の案 2）、strength = "kind"：16 回をまとめて「1 回だけの答え」とみなし、強さ K を種類ごとに 1 つにする。
+    # K_種類 ＝ σ_adv²／v_種類、v_種類 ＝ 平均[(答え − 今の予測)²]（recheck_train.kind_answer の e2 の、前の更新までに使った判断の平均）。
+    # 数の少ない種類は全体の平均へ、全体は kind_var0（v2 の全部の判断の平均）へ、kind_prior_n 個分だけ寄せる。
+    # 判断ごとの K・分散の寄せ・λ_JS・t の門・持ち上げは使わない（target_floor = 0・target_gate = false・target_floor_split = false・target_form = "linear"、
+    # target_center = "now"・weight_once = true と一緒に）
+    kind_prior_n: float = 50.0
+    kind_var0: float = 0.01105
+    # 2026-12-17（オーナー、§13.2 の記録）：選んだ判断を全部 runs/<name>/recheck_picks.jsonl に 1 行ずつ（対局・局・出来事の番号・席、候補、値、強さ、押し）。記録だけ
+    record_picks: bool = False
+    # record_picks のとき、押しがこの値を超えた判断は、モデルの入力（npz）と、その対局の牌譜（対局が終わったとき）も recheck_picks/ に残す。0 なら残さない
+    record_push: float = 0.0
     # strength = "info" の見張り（オーナー 2026-12-15）：1 つの判断の押し（強さ × 動き の全変動距離 × rows_per_minibatch、§11.5 の s×TV）が
     # この値を超えたら、その判断の中身を runs/<name>/recheck_watch.jsonl に書き、その更新は recheck を使わずに STOP を置く。0 なら見ない
     push_watch: float = 0.0
