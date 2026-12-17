@@ -16,12 +16,14 @@ export function winAt(events: readonly Record<string, unknown>[]): WinAt {
 }
 
 /**
- * 全員が「確認」を押す（ok）か、ms が過ぎるまで待つ。残りの秒数（切り上げ）を始めと 1 秒ごとに送り、終わったら 0 を 1 度だけ送る。
+ * 全員が「確認」を押す（ok）か、ms が過ぎるまで待つ。残りの秒数（切り上げ）を始めと減るたびに送り、終わったら 0 を 1 度だけ送る
+ * （時計は少し早く起こすことがある：PausableClock。そのときに同じ秒を 2 度送らない）。
  * だれが・何人押したかは、ここにも来ない
  */
 export async function waitWin(at: WinAt, ms: number, ok: Promise<void>, clock: Clock, post: (m: GameMessage) => void, alive: () => boolean): Promise<void> {
   const end = clock.now() + ms;
   let pressed = false;
+  let sent: number | null = null;
   const done = ok.then(() => void (pressed = true));
   for (;;) {
     // 一時停止の間は送らない
@@ -30,7 +32,8 @@ export async function waitWin(at: WinAt, ms: number, ok: Promise<void>, clock: C
     if (!alive()) return;
     const rest = pressed ? 0 : Math.max(0, end - clock.now());
     const left = Math.ceil(rest / 1000);
-    post({ type: "win_wait", ...at, left });
+    if (left !== sent) post({ type: "win_wait", ...at, left });
+    sent = left;
     if (left === 0) return;
     await Promise.race([done, clock.sleep(rest - (left - 1) * 1000)]);
   }

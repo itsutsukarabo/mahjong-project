@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { initSync, TableSession } from "@mj/engine/wasm";
 import type { Browser, BrowserContext, Page } from "@playwright/test";
 import { expect, hang, test } from "./guard";
+import { expectWindows } from "./win-window";
 import { writeFakeModel } from "../../game-server/tests/fake-model";
 import { checkMarks, type Drawn, watchFever } from "./fever-watch";
 import { onFailure } from "./game-actions";
@@ -495,14 +496,20 @@ test("the window of a win for 2 people: pressing changes only the presser's own 
   let windows = 0;
   while (await toWin()) {
     const [one, two] = windows % 2 === 0 ? [a, b] : [b, a];
-    for (const s of [a, b]) await expect(s.page.locator("#winOk")).toHaveText("確認（600）");
-    const before = [one, two].map((s) => parse(s).filter((m) => m.type === "win_wait" || m.type === "update").length);
+    // 秒は見ている間に進んでよい（値は決めない）。行は、2 人とも押すまで増えない
+    const open = /^確認（\d+）$/;
+    const pressed = /^確認しました（\d+）$/;
+    for (const s of [a, b]) await expect(s.page.locator("#winOk")).toHaveText(open);
+    // hello は、つなぎを保つために画面が決まった間隔で聞くことへの返事（押したこととは関係がない）
+    const others = () => [one, two].map((s) => parse(s).filter((m) => m.type !== "win_wait" && m.type !== "hello").map((m) => m.type));
+    const before = others();
     await one.page.locator("#winOk").click();
-    await expect(one.page.locator("#winOk")).toHaveText("確認しました（600）");
+    await expect(one.page.locator("#winOk")).toHaveText(pressed);
     // もう 1 度押しても何も起きない
     await one.page.locator("#winOk").click();
-    await expect(two.page.locator("#winOk")).toHaveText("確認（600）");
-    expect([one, two].map((s) => parse(s).filter((m) => m.type === "win_wait" || m.type === "update").length)).toEqual(before);
+    await expect(two.page.locator("#winOk")).toHaveText(open);
+    expect(others()).toEqual(before);
+    for (const s of [one, two]) expect((parse(s).filter((m) => m.type === "win_wait").at(-1) as { left: number }).left).toBeGreaterThan(0);
     if (windows === 0) for (const [i, s] of [one, two].entries()) await s.page.screenshot({ path: test.info().outputPath(`win-${i}.png`) });
     await two.page.locator("#winOk").click();
     windows++;
@@ -512,9 +519,11 @@ test("the window of a win for 2 people: pressing changes only the presser's own 
   expect(windows).toBeGreaterThanOrEqual(2);
   for (const s of [a, b]) {
     await expect(s.page.locator("#fever-summary")).toBeVisible();
-    expect(parse(s).filter((m) => m.type === "win_wait").map((m) => (m as { left: number }).left)).toEqual(Array.from({ length: windows }, () => [600, 0]).flat());
+    expectWindows(parse(s).filter((m) => m.type === "win_wait").map((m) => (m as { left: number }).left), windows, 600);
     expect(parse(s).filter((m) => m.type === "rejected")).toEqual([]);
   }
+  // 残りの知らせは、どちらにも同じものが同じ並びで届く（押したことは混ざらない）
+  expect(parse(b).filter((m) => m.type === "win_wait")).toEqual(parse(a).filter((m) => m.type === "win_wait"));
   checkFrames([a, b]);
   await Promise.all([a, b].map((s) => s.ctx.close()));
 });

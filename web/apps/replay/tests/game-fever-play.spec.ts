@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Page } from "@playwright/test";
 import { expect, hang, test } from "./guard";
+import { expectWindows } from "./win-window";
 import { expectUnder } from "./fever-stack";
 import { checkMarks, watchFever } from "./fever-watch";
 import { kindOf, onFailure, perform } from "./game-actions";
@@ -420,7 +421,7 @@ test("a window after every win, over the band and the marks; only its own confir
     await expect(box.locator(".result-hora").last()).toHaveAttribute("data-actor", String(hora.actor));
     await expect(box.locator(".result-value").last()).toContainText(`＝ ${hora.points} 点`);
     await expect(box).not.toContainText("符");
-    await expect(box.locator("button")).toHaveText(["確認（600）"]);
+    await expect(box.locator("button")).toHaveText([/^確認（\d+）$/]);
     await page.screenshot({ path: info.outputPath(`win-${won.length}.png`) });
     await expectUnder(page, "#table .result", { parts: 4, overlaps: 0 });
     // 窓の間は、選択肢も押せる牌もない
@@ -442,7 +443,7 @@ test("a window after every win, over the band and the marks; only its own confir
   }
   expect(actions).toEqual([]);
   expect(won.length).toBeGreaterThanOrEqual(2);
-  expect((await page.evaluate(() => window.__game.winWaits())).map((w) => w.left)).toEqual(won.flatMap(() => [600, 0]));
+  expectWindows((await page.evaluate(() => window.__game.winWaits())).map((w) => w.left), won.length, 600);
   await expect(page.locator("#fever-summary")).toBeVisible();
   await expect(page.locator("#table .result")).toHaveCount(0);
   expect(errors).toEqual([]);
@@ -460,7 +461,7 @@ test("a pause during the window stops the wait too; back to the same window", as
   await page.keyboard.press("Enter");
   await page.keyboard.press("Escape");
   await expect(page.locator("#pauseCover")).toBeHidden();
-  await expect(page.locator("#winOk")).toHaveText("確認（600）");
+  await expect(page.locator("#winOk")).toHaveText(/^確認（\d+）$/);
   await page.locator("#winOk").click();
   await expect(page.locator("#fever-summary")).toBeVisible();
 });

@@ -7,7 +7,7 @@ import { type Engine, asHuman, runGame } from "../src/game-loop";
 import type { GameMessage, GameRules, GameUpdate } from "../src/game-protocol";
 import { DEFAULT_PACING, NO_PACING, Pacer, type Pacing, PausableClock, WIN_MS } from "../src/pacing";
 import { runTable, type TableEngine } from "../src/table-loop";
-import type { WinAt } from "../src/win-wait";
+import { waitWin, type WinAt } from "../src/win-wait";
 import { VirtualClock } from "./virtual-clock";
 
 beforeAll(async () => {
@@ -144,6 +144,16 @@ describe("the window after every win", () => {
             if (rules === "tenhou-sanma") expect(on.got.get(x)).toEqual(off.got.get(x));
           }
         }
+  });
+
+  it("a clock that wakes a little early: no second is sent twice", async () => {
+    const c = new VirtualClock();
+    // 本物の時計と同じで、頼んだ時間よりわずかに早く起きる（残りが 1 ms より多いときだけ）
+    const early = { now: c.now, sleep: (ms: number) => c.sleep(ms > 1 ? ms - 0.4 : ms) };
+    const lefts: number[] = [];
+    await c.run(waitWin({ kyoku_idx: 0, event_idx: 9 }, 3000, new Promise<void>(() => {}), early, (m) => void lefts.push((m as { left: number }).left), () => true));
+    expect(lefts).toEqual([3, 2, 1, 0]);
+    expect(c.t).toBe(3000);
   });
 
   it("the default pacing has the window of 2 seconds; no pacing has none", () => {
