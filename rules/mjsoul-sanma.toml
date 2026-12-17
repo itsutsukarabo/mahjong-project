@@ -35,8 +35,8 @@ starting = 35000                         # M4「配原：35000」
 returning = 35000                        # M4「35000点開始の35000点返し」
 uma = [15000, 0, -15000]                 # M4「ウマ15-0-15（順位ウマのみ）」
 tsumo_payment = "loss"                   # M1「三人麻雀段位戦ではツモ損が有効です」
-honba_ron = 300                          # オーナー確認（2026-11-28）質問票 Q2
-honba_tsumo_each = 100                   # オーナー確認（2026-11-28）質問票 Q3
+honba_ron = 200                          # オーナーの決定（2026-12-18、SANMA_RULES_FIX_PLAN §1 の 2。RiichiEnv 0.4.12 と同じ。前は 300、質問票 Q2）
+honba_tsumo_each = 100                   # オーナー確認（2026-11-28）質問票 Q3（2026-12-18 も同じ）
 noten_penalty_total = 2000               # オーナー確認（2026-11-28）質問票 Q4
 riichi_deposit = 1000                    # オーナー確認（2026-11-28）質問票 Q5
 kiriage_mangan = false                   # オーナー確認（2026-11-28）質問票 Q6
@@ -87,18 +87,20 @@ requires_draw = true                     # M4「ツモ番がある場合に可�
 furiten_riichi = true                    # M4「フリテンリーチあり」
 ankan_after_riichi = "wait_unchanged"    # M4「待ち牌の種類が変わらない場合のみ。送り槓不可、牌姿や役の増減は不問」
 no_deposit_on_deal_in = true             # オーナー確認（2026-11-28）質問票 Q14
-pure_karaten_riichi = true               # オーナー確認（2026-11-28）D-033 B1（今の動作のまま）
+pure_karaten_riichi = false              # M4「カラテンの形式は手持ち4枚での単騎待ちのみ不可」・RiichiEnv 0.4.12。オーナー 2026-12-18、SANMA_RULES_FIX_PLAN §1 の 6（D-033 B1 を上書き）
 
 [dora]
 ippatsu = true                           # M4「北を抜いた時点で、一発…の判定が消える」（一発がある前提）
 ura = true                               # M4「槓ドラ/槓裏あり」（裏ドラがある前提）
 kan_dora = true                          # M4「槓ドラ/槓裏あり」
 kan_ura = true                           # M4「槓ドラ/槓裏あり」
-kan_dora_timing = "ankan_immediate_after_pass" # M4「暗槓は即乗り、明槓/加槓は後めくり（打牌後または続く槓の直前）」＋オーナー確認（2026-11-28）回答C（ロンされたら乗らない）
+kan_dora_timing = "ankan_immediate"      # M4「明槓/加槓は後めくり（打牌後または続く槓の直前）」：打牌の直後・応答の前（RiichiEnv に合わせる。オーナー 2026-12-18、SANMA_RULES_FIX_PLAN §1 の 4）
 kan_dora_on_kita = true                  # オーナー確認（2026-11-28）（天鳳三麻と同じ）
 ippatsu_on_chankan = true                # オーナー確認（2026-12-03）D-090（天鳳三麻と同じ）
 red_seven_han = 0                        # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
 rainbow_seven_han = 0                    # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
+chankan_precedes_pending_kan_dora = false # 加槓の宣言でめくる（今までの動作）。RiichiEnv 0.4.12 の雀魂の設定と同じ（SANMA_RULES_FIX_PLAN §1 の 8）
+kita_ron_precedes_pending_kan_dora = false # オーナーの決定（2026-12-18）。RiichiEnv 0.4.12 の雀魂の設定と同じ（SANMA_RULES_FIX_PLAN §1 の 9）
 
 [kita]
 mode = "nukidora"                        # M2（抜き北を前提とした説明）
@@ -140,6 +142,7 @@ nagashi_with_own_calls = true            # オーナー確認（2026-11-28）D-0
 renchan = "tenpai"                       # M4「ノーテン親流れ、聴牌連荘」
 keishiki_tenpai = "no_pure_karaten"      # M4「形式聴牌あり。カラテンの形式は手持ち4枚での単騎待ちのみ不可」＋オーナー確認（2026-11-28）I-1
 noten_declaration = false                # オーナー確認（2026-11-28）質問票 Q21
+kita_after_fourth_kan_aborts = false     # RiichiEnv 0.4.12 の雀魂の設定と同じ（オーナー 2026-12-18、SANMA_RULES_FIX_PLAN §4.3 の 8）
 
 [yaku]
 chiitoi_quads = 0                        # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）

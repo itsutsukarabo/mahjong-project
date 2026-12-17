@@ -32,8 +32,8 @@ starting = 35000                         # 3人打ち「35000開始の40000点�
 returning = 40000
 uma = [20000, 0, -20000]                 # 3人打ち「順位ウマ +20, 0, -20」
 tsumo_payment = "loss"                   # オーナー（ツモ損あり）
-honba_ron = 1000                         # オーナー（1本場あたりロン 1000点）
-honba_tsumo_each = 500                   # オーナー（1本場あたりツモ 1人 500点）
+honba_ron = 200                          # 天鳳マニュアル 雀荘戦の表「三南＝200」・RiichiEnv 0.4.12（オーナー 2026-12-18、SANMA_RULES_FIX_PLAN §1 の 1。前は 1000）
+honba_tsumo_each = 100                   # 同上（1 人 100。前は 500）
 noten_penalty_total = 2000               # オーナー（場に 2000点）
 riichi_deposit = 1000                    # オーナー（1000点）
 kiriage_mangan = false                   # 雀荘戦の相違点に「切り上げ満貫」→ 段位戦はなし
@@ -84,18 +84,20 @@ requires_draw = true                     # オーナー確認（2026-11-28）回
 furiten_riichi = true                    # 「振聴リーチあり」
 ankan_after_riichi = "wait_unchanged"    # 「待ちが変わらない場合のみ。送り槓不可、牌姿や役の増減は不問」
 no_deposit_on_deal_in = true             # 「リーチ宣言牌で放銃した場合は供託料は発生しない」
-pure_karaten_riichi = true               # オーナー確認（2026-11-28）D-033 B1（今の動作のまま）
+pure_karaten_riichi = false              # RiichiEnv 0.4.12（手の中に 4 枚ある種類を待ちにしない）。オーナー 2026-12-18、SANMA_RULES_FIX_PLAN §1 の 5（D-033 B1 を上書き）
 
 [dora]
 ippatsu = true                           # 役一覧【懸賞】一発
 ura = true                               # 役一覧【懸賞】裏ドラ
 kan_dora = true                          # 「カンドラ/カン裏あり」
 kan_ura = true
-kan_dora_timing = "ankan_immediate_after_pass" # 「暗槓は即乗り、明槓/加槓は後めくり」＋オーナー確認（2026-11-28）回答C「ロンされたらその槓のカンドラは乗らない」
+kan_dora_timing = "ankan_immediate"      # 「暗槓は即乗り、明槓/加槓は後めくり（打牌または続く嶺上の直前）」：打牌の直後・応答の前にめくり、その打牌へのロンに乗る（オーナー 2026-12-18、SANMA_RULES_FIX_PLAN §1 の 3。回答C を上書き）
 kan_dora_on_kita = true                  # オーナー確認（2026-11-28）「北抜きを宣言し、その補充のための嶺上牌をツモる直前にめくる」
 ippatsu_on_chankan = true                # オーナー確認（2026-12-03）D-090「付ける」（夜間の majiang-core との差分テストで見つかった）
 red_seven_han = 0                        # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
 rainbow_seven_han = 0                    # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
+chankan_precedes_pending_kan_dora = true # 天鳳マニュアル「明槓/加槓は後めくり（打牌または続く嶺上の直前）」。RiichiEnv 0.4.12 の天鳳の設定と同じ（オーナー 2026-12-18、SANMA_RULES_FIX_PLAN 8）
+kita_ron_precedes_pending_kan_dora = true # 北抜きが通った後にめくる（オーナー確認 2026-11-28）。RiichiEnv 0.4.12 の天鳳の設定と同じ（SANMA_RULES_FIX_PLAN §1 の 9）
 
 [kita]
 mode = "nukidora"                        # 3人打ち「北は抜きドラ」
@@ -135,8 +137,9 @@ nagashi_pays_honba = false               # オーナー確認（2026-11-28）D-0
 nagashi_takes_kyotaku = false            # オーナー確認（2026-11-28）D-033 B2（今の動作のまま）
 nagashi_with_own_calls = true            # オーナー確認（2026-11-28）D-033 B4（今の動作のまま）
 renchan = "tenpai"                       # 「ノーテン親流れ、聴牌連荘」
-keishiki_tenpai = "any"                  # T4「形式聴牌あり。5枚目を待つ聴牌あり」（オーナー確認（2026-11-28）I-1）
+keishiki_tenpai = "no_pure_karaten"      # T4「5枚目を待つ聴牌あり（…純手牌で４枚使用していなければ成立）」（オーナー 2026-12-18、SANMA_RULES_FIX_PLAN §1 の 7。I-1 を上書き）
 noten_declaration = false                # オーナー（ノーテン宣言なし）
+kita_after_fourth_kan_aborts = true      # RiichiEnv 0.4.12 の天鳳の設定と同じ（オーナー 2026-12-18、SANMA_RULES_FIX_PLAN §4.3 の 8）
 
 [yaku]
 chiitoi_quads = 0                        # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
@@ -151,7 +154,7 @@ pao = ["daisangen", "daisuushii"]        # 「大三元/大四喜のパオあり
 pao_ron_split = true                     # 「ツモ＝全額・ロン＝折半」
 pao_scope = "full"                       # オーナー確認（2026-11-28）I-3「複合役満は全額が責任払い」
 pao_honba = "pao"                        # オーナー確認（2026-11-28）I-3「積み棒はツモでもロンでも包の人が全額」
-pao_tsumo_honba = "tsumo_total"          # 本PJ（天鳳三麻は本場のロン1000＝ツモ500×2で、どちらの値でも同じ額）
+pao_tsumo_honba = "tsumo_total"          # 本PJ（天鳳三麻は本場のロン200＝ツモ100×2で、どちらの値でも同じ額）
 kokushi_ron_on_ankan = false             # 「他家が暗槓した牌では国士無双はあがれない」
 tenhou_win_tile = "best"                 # オーナー確認（2026-11-28）I-4「手牌14枚のうち最も高得点になる牌を和了牌とみなす」
 han_value = 40                           # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）

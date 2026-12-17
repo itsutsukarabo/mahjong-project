@@ -93,6 +93,8 @@ kan_dora_on_kita = true
 ippatsu_on_chankan = true
 red_seven_han = 0                        # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
 rainbow_seven_han = 0                    # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
+chankan_precedes_pending_kan_dora = false # 本PJ（足す前の動作のまま。2026-12-18 に足したキー、SANMA_RULES_FIX_PLAN §3.1）
+kita_ron_precedes_pending_kan_dora = true # 本PJ（足す前の動作のまま。2026-12-18 に足したキー、SANMA_RULES_FIX_PLAN §3.1）
 
 [kita]
 mode = "none"
@@ -134,6 +136,7 @@ nagashi_with_own_calls = true
 renchan = "tenpai"
 keishiki_tenpai = "any"
 noten_declaration = false
+kita_after_fourth_kan_aborts = false     # 本PJ（足す前の動作のまま。2026-12-18 に足したキー、SANMA_RULES_FIX_PLAN §4.3 の 8）
 
 [yaku]
 chiitoi_quads = 0                        # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）

@@ -41,8 +41,9 @@ all_ron = false
 ";
 
 /// フィーバーの牌（112 枚）と予定の値
+/// 元は凍結した天鳳三麻（直す前の値。2026-12-18 に足した 3 つのキーも、フィーバーの値と同じ足す前の動作）
 pub fn fever() -> Rules {
-    let r = presets::with(&presets::tenhou_sanma(), FEVER_VALUES_TILES);
+    let r = presets::with(&presets::tenhou_sanma_v1(), FEVER_VALUES_TILES);
     presets::with(&presets::with(&r, FEVER_VALUES), FEVER_ALICE)
 }
 
@@ -135,7 +136,7 @@ pub fn fever_with(o: &str) -> Rules {
 
 /// 天鳳三麻の牌（9m がある）で、抜きドラは 1m、ほかはフィーバーの予定の値
 pub fn tenhou_tiles(o: &str) -> Rules {
-    let r = presets::with(&presets::tenhou_sanma(), FEVER_VALUES);
+    let r = presets::with(&presets::tenhou_sanma_v1(), FEVER_VALUES);
     presets::with(&presets::with(&r, "[kita]\ntiles = ['1m']"), o)
 }
 

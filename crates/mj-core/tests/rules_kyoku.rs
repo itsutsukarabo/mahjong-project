@@ -7,8 +7,10 @@ use mj_core::rules::{Rules, presets};
 use mj_core::scenario::{Scenario, act, auto, auto_to_end, auto_until_seat, choices};
 use mj_core::yaku::Yaku;
 
+/// 元にするルールは、凍結した天鳳三麻（直す前の値。SANMA_RULES_FIX_PLAN §2）。キーの値ごとの分岐を、上書きで確かめる。
+/// 直した値（本場 200／100・後めくりのドラ・4 枚使いの単騎など）は `sanma_rules_fix.rs`
 fn sanma() -> Rules {
-    presets::tenhou_sanma()
+    presets::tenhou_sanma_v1()
 }
 
 fn with(o: &str) -> Rules {

@@ -93,6 +93,8 @@ kan_dora_on_kita = true                  # 天鳳三麻と同じ（オーナー�
 ippatsu_on_chankan = true                # 天鳳三麻と同じ（オーナー確認（2026-12-06）Q-B14）
 red_seven_han = 1                        # FA（1 枚 1 翻）
 rainbow_seven_han = 1                    # FA（1 枚 1 翻）
+chankan_precedes_pending_kan_dora = false # 本PJ（足す前の動作のまま。2026-12-18 に足したキー、SANMA_RULES_FIX_PLAN §3.1）
+kita_ron_precedes_pending_kan_dora = true # 本PJ（足す前の動作のまま。2026-12-18 に足したキー、SANMA_RULES_FIX_PLAN §3.1）
 
 [kita]
 mode = "nukidora"                        # FS §2
@@ -134,6 +136,7 @@ nagashi_with_own_calls = true            # 天鳳三麻と同じ（オーナー�
 renchan = "tenpai"                       # 1 局戦なので使わない
 keishiki_tenpai = "any"                  # 天鳳三麻と同じ（オーナー確認（2026-12-06）Q-B14）
 noten_declaration = false                # 天鳳三麻と同じ（オーナー確認（2026-12-06）Q-B14）
+kita_after_fourth_kan_aborts = false     # 本PJ（足す前の動作のまま。2026-12-18 に足したキー、SANMA_RULES_FIX_PLAN §4.3 の 8）
 
 [yaku]
 chiitoi_quads = 4                        # FS §3（4 枚使い 1 つごとに ＋4 翻）

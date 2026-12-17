@@ -1178,6 +1178,36 @@ value = "false"
 tests = ["mj-core::dora_ippatsu_on_chankan_true_and_false"]
 
 [[case]]
+key = "dora.chankan_precedes_pending_kan_dora"
+value = "true"
+tests = ["mj-core::chankan_on_the_second_kakan_and_the_first_kakan_dora"]
+
+[[case]]
+key = "dora.chankan_precedes_pending_kan_dora"
+value = "false"
+tests = ["mj-core::chankan_on_the_second_kakan_and_the_first_kakan_dora"]
+
+[[case]]
+key = "dora.kita_ron_precedes_pending_kan_dora"
+value = "true"
+tests = ["mj-core::ron_on_kita_after_daiminkan_and_the_pending_kan_dora"]
+
+[[case]]
+key = "dora.kita_ron_precedes_pending_kan_dora"
+value = "false"
+tests = ["mj-core::ron_on_kita_after_daiminkan_and_the_pending_kan_dora"]
+
+[[case]]
+key = "draws.kita_after_fourth_kan_aborts"
+value = "true"
+tests = ["mj-core::kita_after_the_fourth_kan_by_two_players"]
+
+[[case]]
+key = "draws.kita_after_fourth_kan_aborts"
+value = "false"
+tests = ["mj-core::kita_after_the_fourth_kan_by_two_players"]
+
+[[case]]
 key = "kita.ippatsu_on_kita_ron"
 value = "true"
 tests = ["mj-core::kita_ippatsu_on_kita_ron_true_and_false"]

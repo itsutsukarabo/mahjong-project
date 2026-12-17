@@ -515,6 +515,8 @@ pub struct Kyoku {
     discard_total: usize,
     first_winds: Vec<TileKind>,
     suukaikan_pending: bool,
+    /// 今の北抜きが通ったら四槓散了にするか（`draws.kita_after_fourth_kan_aborts`。宣言の時に決める）
+    kita_aborts: bool,
     events: Vec<Event>,
     phase: Phase,
     /// 今の場の各席の選択肢（1つだけの席も含む）
@@ -573,6 +575,7 @@ impl Kyoku {
             discard_total: 0,
             first_winds: Vec::new(),
             suukaikan_pending: false,
+            kita_aborts: false,
             events: Vec::new(),
             phase: Phase::Done,
             options: Vec::new(),
@@ -1872,7 +1875,10 @@ impl Kyoku {
             consumed,
             tsumogiri,
         });
-        self.after_kan_dora(MeldKind::Kakan);
+        // 槍槓の判定を先にするルールなら、前の槓のドラとこの加槓の分は、加槓が通った後（resolve_respond）
+        if !self.rules.dora.chankan_precedes_pending_kan_dora {
+            self.after_kan_dora(MeldKind::Kakan);
+        }
         self.phase = Phase::Respond {
             kind: RespondKind::Kakan,
             actor,
@@ -1916,6 +1922,16 @@ impl Kyoku {
             pai: tile,
             tsumogiri,
         });
+        // 四槓散了の形の後、後めくりのドラが残っていない時の北抜きは、通ったら流局（`draws.kita_after_fourth_kan_aborts`。
+        // RiichiEnv 0.4.12 と同じく、宣言の時のドラで決める）
+        self.kita_aborts = self.rules.draws.kita_after_fourth_kan_aborts
+            && self.rules.draws.suukaikan
+            && self.suukaikan_pending
+            && self.pending_dora == 0;
+        // 北へのロンの判定より先に、残っている後めくりのドラをめくる（`dora.kita_ron_precedes_pending_kan_dora = false`）
+        if self.rules.dora.kan_dora_on_kita && !self.rules.dora.kita_ron_precedes_pending_kan_dora {
+            self.flush_pending_dora();
+        }
         self.phase = Phase::Respond {
             kind: RespondKind::Kita,
             actor,
@@ -2058,11 +2074,19 @@ impl Kyoku {
                 if kind == RespondKind::Kakan && self.rules.dora.ippatsu_on_chankan {
                     self.break_ippatsu_all();
                 }
+                // 槍槓がなかったので、前の槓のドラとこの加槓の分をめくる（`dora.chankan_precedes_pending_kan_dora`）
+                if kind == RespondKind::Kakan && self.rules.dora.chankan_precedes_pending_kan_dora {
+                    self.after_kan_dora(MeldKind::Kakan);
+                }
                 self.draw(actor, true, true);
             }
             RespondKind::Kita => {
                 if self.rules.kita.breaks_ippatsu && self.rules.kita.ippatsu_on_kita_ron {
                     self.break_ippatsu_all();
+                }
+                if std::mem::take(&mut self.kita_aborts) {
+                    self.abortive(RyukyokuReason::Suukaikan, None);
+                    return;
                 }
                 // 北抜きが通ったら、補充の嶺上牌をツモる直前に後めくりのカンドラをめくる（オーナー確認 2026-11-28）
                 if self.rules.dora.kan_dora_on_kita {

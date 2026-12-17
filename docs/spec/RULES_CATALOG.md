@@ -9,7 +9,7 @@
 - テスト対応表：`fixtures/rules/coverage.toml`。下の「値」の行ごとに、その分岐を確かめるテストを対応付ける（数値の項目は1つ以上）
 - 「打ち方」：打ち方に効く項目（RL の観測のルール設定に入れる。D-042）。全項目に必須の印（`Item::play`）で、付け忘れはコンパイルエラーになる
 
-項目数：**167**、テスト対応表の行数（項目 × 値）：**298**
+項目数：**170**、テスト対応表の行数（項目 × 値）：**304**
 
 ## A. 対局の形（`table`）
 
@@ -36,8 +36,8 @@
 | `points.returning` | 返し点<br>精算の基準点。（返し点 − 配給原点）× 人数をトップがオカとして受け取る | 整数 | 0〜1000000（点） | `40000` | 効く | `points.starting`<br>`points.uma` |
 | `points.uma` | 順位ウマ<br>精算で順位ごとに足す点数（1位から順、合計0）。RL の報酬の順位点とは別物（D-019） | 整数の配列（人数分） | 各要素 -1000000〜1000000（点）。1位から順に人数分 | `[20000, 0, -20000]` | 効く | `table.tie_break`<br>`points.returning` |
 | `points.tsumo_payment` | ツモ和了の支払い<br>三麻でのツモ和了の払い方。四麻は `standard` だけ | 列挙 | `standard`：四麻の支払い（子のツモは親が2人分・子が1人分、親のツモは子が2人分ずつ）。四麻専用<br>`loss`：ツモ損。四麻と同じ1人あたりの額を払い、いない北家の分は誰も払わない<br>`split`：いない北家の分を、残りの支払う人で等分して上乗せする（100点単位に切り上げ） | `"loss"` | 効く | `table.num_players`<br>`points.honba_tsumo_each` |
-| `points.honba_ron` | 本場（ロン）<br>1本場あたり、ロン和了で放銃者が和了者に払う点数 | 整数 | 0〜100000（点） | `1000` | 効く | `points.honba_tsumo_each`<br>`calls.multi_ron_deposit` |
-| `points.honba_tsumo_each` | 本場（ツモ）<br>1本場あたり、ツモ和了で支払う人1人が払う点数 | 整数 | 0〜100000（点） | `500` | 効く | `points.honba_ron` |
+| `points.honba_ron` | 本場（ロン）<br>1本場あたり、ロン和了で放銃者が和了者に払う点数 | 整数 | 0〜100000（点） | `200` | 効く | `points.honba_tsumo_each`<br>`calls.multi_ron_deposit` |
+| `points.honba_tsumo_each` | 本場（ツモ）<br>1本場あたり、ツモ和了で支払う人1人が払う点数 | 整数 | 0〜100000（点） | `100` | 効く | `points.honba_ron` |
 | `points.noten_penalty_total` | 聴牌料（ノーテン罰符）<br>荒牌流局のとき場に出る合計。ノーテン者が等分して払い、聴牌者が等分して受け取る（全員聴牌・全員ノーテンなら移動なし） | 整数 | 0〜100000（点） | `2000` | 効く | `draws.keishiki_tenpai`<br>`draws.noten_declaration` |
 | `points.riichi_deposit` | 立直の供託<br>立直が成立したときに場に出す点数（立直棒）。次の和了者が受け取る | 整数 | 0〜100000（点） | `1000` | 効く | `riichi.min_points`<br>`riichi.no_deposit_on_deal_in`<br>`table.leftover_kyotaku` |
 | `points.kiriage_mangan` | 切り上げ満貫 | 真偽値 | `true`：4翻30符・3翻60符（子 7700・親 11600）を満貫にする<br>`false`：切り上げない（子 7700・親 11600 のまま） | `false` | 効く |  |
@@ -106,7 +106,7 @@
 | `riichi.furiten_riichi` | 振聴立直 | 真偽値 | `true`：振聴でも立直できる<br>`false`：振聴では立直できない | `true` | 効く |  |
 | `riichi.ankan_after_riichi` | 立直後の暗槓 | 列挙 | `forbidden`：立直後の暗槓はできない<br>`wait_unchanged`：ツモった牌での暗槓で、待ちが変わらなければできる（牌姿・役の増減は問わない。送り槓は不可）<br>`form_unchanged`：ツモった牌での暗槓で、待ちが変わらず、どの面子の取り方でもその牌が刻子のときだけできる | `"wait_unchanged"` | 効く |  |
 | `riichi.no_deposit_on_deal_in` | 宣言牌での放銃の供託 | 真偽値 | `true`：立直の宣言牌でロンされたら立直は不成立で、供託を出さない<br>`false`：宣言牌でロンされても供託を出す | `true` | 効く | `points.riichi_deposit` |
-| `riichi.pure_karaten_riichi` | 4枚使いの単騎待ちでの立直 | 真偽値 | `true`：自分で4枚使っている牌しか待ちがない形（4枚使いの単騎待ち）でも立直できる<br>`false`：立直できない（手の中に4枚ない待ちが1つ以上要る） | `true` | 効く | `draws.keishiki_tenpai` |
+| `riichi.pure_karaten_riichi` | 4枚使いの単騎待ちでの立直 | 真偽値 | `true`：自分で4枚使っている牌しか待ちがない形（4枚使いの単騎待ち）でも立直できる<br>`false`：立直できない（手の中に4枚ない待ちが1つ以上要る） | `false` | 効く | `draws.keishiki_tenpai` |
 
 ## E''. ドラ・一発（`dora`）
 
@@ -116,9 +116,11 @@
 | `dora.ura` | 裏ドラ | 真偽値 | `true`：立直して和了したら裏ドラを見る<br>`false`：裏ドラなし | `true` | 効く | `dora.kan_ura`<br>`chips.values.ura` |
 | `dora.kan_dora` | カンドラ | 真偽値 | `true`：槓のたびにドラ表示牌を1枚めくる<br>`false`：カンドラなし | `true` | 効く | `dora.kan_dora_timing`<br>`wall.dora_indicator_slots` |
 | `dora.kan_ura` | カン裏 | 真偽値 | `true`：カンドラの下の裏ドラも見る<br>`false`：裏ドラは最初の1枚だけ | `true` | 効く | `dora.ura`<br>`dora.kan_dora` |
-| `dora.kan_dora_timing` | カンドラをめくる時機 | 列挙 | `ankan_immediate`：暗槓はその場でめくる（即乗り）。大明槓・加槓は嶺上ツモの後の打牌（または次の槓）でめくる（後めくり）<br>`all_immediate`：どの槓もその場でめくる<br>`all_delayed`：どの槓も嶺上ツモの後の打牌（または次の槓）でめくる<br>`ankan_immediate_after_pass`：暗槓はその場でめくる（即乗り）。大明槓・加槓は嶺上ツモの後の打牌が通った後（ロンがなかった場合。ロンされたらめくらない）、または次の槓の前にめくる | `"ankan_immediate_after_pass"` | 効く | `dora.kan_dora`<br>`dora.kan_dora_on_kita` |
+| `dora.kan_dora_timing` | カンドラをめくる時機 | 列挙 | `ankan_immediate`：暗槓はその場でめくる（即乗り）。大明槓・加槓は嶺上ツモの後の打牌（または次の槓）でめくる（後めくり）<br>`all_immediate`：どの槓もその場でめくる<br>`all_delayed`：どの槓も嶺上ツモの後の打牌（または次の槓）でめくる<br>`ankan_immediate_after_pass`：暗槓はその場でめくる（即乗り）。大明槓・加槓は嶺上ツモの後の打牌が通った後（ロンがなかった場合。ロンされたらめくらない）、または次の槓の前にめくる | `"ankan_immediate"` | 効く | `dora.kan_dora`<br>`dora.kan_dora_on_kita` |
 | `dora.kan_dora_on_kita` | 北抜きと後めくりのカンドラ<br>北抜きへのロンの判定の後（ロンされたらめくらない）。嶺上開花（槓の直後の嶺上ツモで和了）では、どちらの値でもその槓のカンドラはめくらない | 真偽値 | `true`：大明槓・加槓の後、打牌の前に北抜きをしたら、北抜きの補充の嶺上牌をツモる直前に、残っている後めくりのカンドラをめくる<br>`false`：北抜きではめくらない（打牌が通った後か、次の槓の前まで待つ） | `true` | 効く | `dora.kan_dora_timing`<br>`kita.mode` |
 | `dora.ippatsu_on_chankan` | 加槓への槍槓の一発<br>暗槓（国士無双の槍槓）と北抜き（`kita.ippatsu_on_kita_ron`）は別の項目 | 真偽値 | `true`：立直者が一発の巡目のうちに、他家の加槓を槍槓したら一発が付く（加槓が一発を消すのは、加槓が通った後）<br>`false`：加槓の時点で一発が消えるので、加槓への槍槓に一発は付かない | `true` | 効く | `dora.ippatsu`<br>`kita.ippatsu_on_kita_ron` |
+| `dora.chankan_precedes_pending_kan_dora` | 加槓への槍槓と、前の槓の後めくりのカンドラ<br>加槓だけに効く（暗槓・北抜きは別）。前の槓の後めくりのカンドラが残るのは、大明槓・加槓の嶺上ツモの後、打牌の前に続けて加槓したときだけ | 真偽値 | `true`：前の槓（大明槓・加槓）の後めくりのカンドラが残っているときに加槓したら、槍槓の判定を先にする。前のカンドラ（とその加槓の分）は加槓が通った後、嶺上牌をツモる直前にめくるので、槍槓には乗らない<br>`false`：加槓の宣言で、残っている前の槓のカンドラをめくる（槍槓に乗る） | `true` | 効く | `dora.kan_dora_timing`<br>`dora.kita_ron_precedes_pending_kan_dora` |
+| `dora.kita_ron_precedes_pending_kan_dora` | 北へのロンと、前の槓の後めくりのカンドラ<br>`dora.kan_dora_on_kita` が true のときだけ効く（false なら北抜きではめくらない） | 真偽値 | `true`：前の槓（大明槓・加槓）の後めくりのカンドラが残っているときに北を抜いたら、北へのロンの判定を先にする。前のカンドラは北抜きが通った後にめくるので、北へのロンには乗らない<br>`false`：北抜きの宣言で、残っている前の槓のカンドラをめくる（北へのロンに乗る） | `true` | 効く | `dora.kan_dora_on_kita`<br>`dora.chankan_precedes_pending_kan_dora`<br>`kita.ron_on_kita` |
 | `dora.red_seven_han` | 赤 7 の翻<br>赤 7（`tiles.red_sevens`）1 枚あたりの翻（ドラ）。表示牌のドラと重なれば足す（Q-B13）。7m を 9m と読んでも同じ（Q-A16）。2026-12-14 に足した（段 F1-2）。足す前の動作は 0 | 整数 | 0〜13（翻） | `0` | 効く | `tiles.red_sevens.m`<br>`dora.rainbow_seven_han` |
 | `dora.rainbow_seven_han` | 虹 7 の翻<br>虹 7（`tiles.rainbow_sevens`）1 枚あたりの翻（ドラ）。表示牌のドラと重なれば足す（Q-B13）。7m を 9m と読んでも同じ（Q-A16）。2026-12-14 に足した（段 F1-2）。足す前の動作は 0 | 整数 | 0〜13（翻） | `0` | 効く | `tiles.rainbow_sevens.m`<br>`dora.red_seven_han` |
 
@@ -155,6 +157,7 @@
 | `draws.kyushu_kyuhai` | 九種九牌 | 真偽値 | `true`：第1ツモで么九牌が9種以上あれば流局を宣言できる（鳴き・北抜きの前）<br>`false`：九種九牌の流局なし | `true` | 効く | `draws.abortive_renchan`<br>`kita.breaks_first_turn` |
 | `draws.suukaikan` | 四槓散了 | 真偽値 | `true`：2人以上で合わせて4回槓したら、4回目の槓の後の打牌が通った時点で流局<br>`false`：四槓散了なし（槓は合わせて4回まで） | `true` | 効く | `wall.rinshan_max`<br>`draws.suukaikan_ron_only` |
 | `draws.suukaikan_ron_only` | 四槓散了になる打牌への鳴き<br>`draws.suukaikan` が true のときだけ効く。どちらの値でも局の結果は同じで、出す選択肢だけが違うので、打ち方には効かない（観測のルール設定に入れない） | 真偽値 | `true`：4回目の槓の後の打牌では、ロンだけを聞く（ポン・チー・大明槓は出さない）。ロンがなければその打牌で流局<br>`false`：ロンのほかに鳴きも聞く（鳴いても流局の判定が先なので何も起きない） | `true` | — | `draws.suukaikan` |
+| `draws.kita_after_fourth_kan_aborts` | 四槓散了の後の北抜き<br>`draws.suukaikan` が true のときだけ効く。後めくりのカンドラが残っている時（大明槓・加槓の嶺上ツモの直後）の北抜きでは流局しない | 真偽値 | `true`：2人以上で合わせて4回槓した後、後めくりのカンドラが残っていない時に宣言した北抜きが通ったら（北へのロンがなければ）、そこで四槓散了<br>`false`：北抜きでは流局しない（4回目の槓の後の打牌が通った時点で流局） | `true` | 効く | `draws.suukaikan`<br>`kita.mode` |
 | `draws.all_riichi` | 全員の立直（四家立直・三家立直） | 真偽値 | `true`：全員が立直したら、最後の立直が成立した時点で流局<br>`false`：流局しない | `false` | 効く | `draws.abortive_renchan` |
 | `draws.same_wind_discards` | 第1打が全員同じ風牌（四風連打） | 真偽値 | `true`：鳴き・北抜きのない第1巡で全員の第1打が同じ風牌なら流局<br>`false`：流局しない | `false` | 効く | `draws.abortive_renchan` |
 | `draws.all_ron` | 放銃者以外の全員のロン（三家和・三麻のダブロン） | 真偽値 | `true`：放銃者以外の全員がロンしたら和了にせず流局<br>`false`：流局にしない（`calls.max_ron` まで和了） | `false` | 効く | `calls.max_ron` |
@@ -166,7 +169,7 @@
 | `draws.nagashi_takes_kyotaku` | 流し満貫の供託 | 真偽値 | `true`：場の供託を受け取る（2人以上なら親から順で最初の人だけ）<br>`false`：供託は場に残す（次の和了者が受け取る） | `false` | 効く | `draws.nagashi_mangan` |
 | `draws.nagashi_with_own_calls` | 自分が鳴いた流し満貫 | 真偽値 | `true`：自分がポン・チー・大明槓・加槓をしていても成立する（成立しないのは捨て牌を鳴かれたときと、么九牌以外を切ったとき）<br>`false`：自分が鳴いたら成立しない（暗槓・北抜きは鳴きに数えない） | `true` | 効く | `draws.nagashi_mangan` |
 | `draws.renchan` | 連荘の条件 | 列挙 | `agari`：和了連荘。親が和了したときだけ連荘（流局なら聴牌でも親流れ）<br>`tenpai`：聴牌連荘。親が和了または流局時に聴牌なら連荘（ノーテンなら親流れ）<br>`always`：流局なら親が聴牌でもノーテンでも連荘 | `"tenpai"` | 効く | `table.oorasu_stop` |
-| `draws.keishiki_tenpai` | 形式聴牌<br>荒牌流局の聴牌の判定（聴牌料・連荘・流局時の手牌の公開に使う）。立直できるかの聴牌の判定には使わない | 列挙 | `any`：役のない聴牌も、自分で4枚使っている牌の単騎待ち（5枚目を待つ形）も聴牌とする<br>`no_pure_karaten`：役のない聴牌は聴牌とする。自分で4枚使っている牌しか待ちがない形（4枚使いの単騎待ち）はノーテン<br>`yaku_required`：役のある聴牌で、自分で4枚使っていない待ちがある場合だけ聴牌とする | `"any"` | 効く | `points.noten_penalty_total` |
+| `draws.keishiki_tenpai` | 形式聴牌<br>荒牌流局の聴牌の判定（聴牌料・連荘・流局時の手牌の公開に使う）。立直できるかの聴牌の判定には使わない | 列挙 | `any`：役のない聴牌も、自分で4枚使っている牌の単騎待ち（5枚目を待つ形）も聴牌とする<br>`no_pure_karaten`：役のない聴牌は聴牌とする。自分で4枚使っている牌しか待ちがない形（4枚使いの単騎待ち）はノーテン<br>`yaku_required`：役のある聴牌で、自分で4枚使っていない待ちがある場合だけ聴牌とする | `"no_pure_karaten"` | 効く | `points.noten_penalty_total` |
 | `draws.noten_declaration` | ノーテン宣言 | 真偽値 | `true`：荒牌流局のとき、聴牌の人は「ノーテン」と宣言して手牌を伏せられる（聴牌料・連荘はノーテン扱い）<br>`false`：聴牌なら必ず聴牌扱い | `false` | 効く | `points.noten_penalty_total` |
 
 ## G'. 役（`yaku`、段 F1-2）

@@ -492,6 +492,15 @@ pub struct DoraRules {
     /// 2026-12-14（段 F1-2）：虹 7 の 1 枚あたりの翻（フィーバーは 1、FA）。足す前の動作は 0
     #[serde(default)]
     pub rainbow_seven_han: u8,
+    /// 2026-12-18（SANMA_RULES_FIX_PLAN §3.1）：前の槓の後めくりのドラが残っているときに加槓したら、槍槓の判定を先にし、
+    /// 前のドラ（とその加槓の分）は加槓が通った後にめくる（槍槓に前のドラは乗らない）。false は加槓の宣言でめくる（足す前の動作）
+    #[serde(default)]
+    pub chankan_precedes_pending_kan_dora: bool,
+    /// 2026-12-18（SANMA_RULES_FIX_PLAN §3.1）：前の槓の後めくりのドラが残っているときに北を抜いたら、北へのロンの判定を先にし、
+    /// 前のドラは北抜きが通った後にめくる（足す前の動作）。false は北抜きの宣言でめくる（北へのロンに乗る）。
+    /// `dora.kan_dora_on_kita` が true のときだけ効く
+    #[serde(default = "yes")]
+    pub kita_ron_precedes_pending_kan_dora: bool,
 }
 
 rule_enum! {
@@ -671,6 +680,10 @@ pub const ADDED_KEYS: &[(&str, &str)] = &[
     ("time.enabled", "false"),
     ("time.per_action", "0.0"),
     ("time.reserve", "0.0"),
+    // 三麻のルールの値の直し（2026-12-18、SANMA_RULES_FIX_PLAN §3.1・§4.3 の 8）
+    ("dora.chankan_precedes_pending_kan_dora", "false"),
+    ("dora.kita_ron_precedes_pending_kan_dora", "true"),
+    ("draws.kita_after_fourth_kan_aborts", "false"),
 ];
 
 rule_enum! {
@@ -719,6 +732,11 @@ pub struct DrawRules {
     pub renchan: Renchan,
     pub keishiki_tenpai: KeishikiTenpai,
     pub noten_declaration: bool,
+    /// 2026-12-18（SANMA_RULES_FIX_PLAN §4.3 の 8）：四槓散了の形（2 人以上で合わせて 4 回の槓）の後、
+    /// 後めくりのドラが残っていない時に宣言した北抜きが通ったら、そこで四槓散了。false は北抜きでは流局しない（足す前の動作）。
+    /// `draws.suukaikan` が true のときだけ効く
+    #[serde(default)]
+    pub kita_after_fourth_kan_aborts: bool,
 }
 
 rule_enum! {
@@ -1561,6 +1579,10 @@ pub mod presets {
 
     pub const TENHOU_SANMA: &str = include_str!("../../../rules/tenhou-sanma.toml");
     pub const MJSOUL_SANMA: &str = include_str!("../../../rules/mjsoul-sanma.toml");
+    /// 直す前（2026-12）の天鳳三麻・雀魂三麻の値の凍結（SANMA_RULES_FIX_PLAN §2）。古いモデルを同じ条件で確かめるとき・
+    /// 古い牌譜を読み直すときだけに使う。D-147 の A テストはこちらで守る
+    pub const TENHOU_SANMA_V1: &str = include_str!("../../../rules/tenhou-sanma-v1.toml");
+    pub const MJSOUL_SANMA_V1: &str = include_str!("../../../rules/mjsoul-sanma-v1.toml");
     /// フィーバー三麻（1 局戦。段 F1-4 の終わりに置いた、D-162）
     pub const FEVER_SANMA: &str = include_str!("../../../rules/fever-sanma.toml");
     /// テスト専用の四麻（majiang-core との差分テストに合わせた値）
@@ -1576,6 +1598,31 @@ pub mod presets {
         PresetFile::parse(MJSOUL_SANMA)
             .and_then(|p| p.resolve(&[]))
             .expect("rules/mjsoul-sanma.toml is complete")
+    }
+
+    pub fn tenhou_sanma_v1() -> Rules {
+        PresetFile::parse(TENHOU_SANMA_V1)
+            .and_then(|p| p.resolve(&[]))
+            .expect("rules/tenhou-sanma-v1.toml is complete")
+    }
+
+    pub fn mjsoul_sanma_v1() -> Rules {
+        PresetFile::parse(MJSOUL_SANMA_V1)
+            .and_then(|p| p.resolve(&[]))
+            .expect("rules/mjsoul-sanma-v1.toml is complete")
+    }
+
+    /// 名前（`meta.id`）からプリセットを引く。テスト専用の四麻（`test-yonma`）も含む
+    pub fn by_name(name: &str) -> Option<Rules> {
+        Some(match name {
+            "tenhou-sanma" => tenhou_sanma(),
+            "mjsoul-sanma" => mjsoul_sanma(),
+            "tenhou-sanma-v1" => tenhou_sanma_v1(),
+            "mjsoul-sanma-v1" => mjsoul_sanma_v1(),
+            "fever-sanma" => fever_sanma(),
+            "test-yonma" => test_yonma(),
+            _ => return None,
+        })
     }
 
     pub fn fever_sanma() -> Rules {
@@ -1606,7 +1653,14 @@ mod tests {
 
     #[test]
     fn presets_are_complete_and_valid() {
-        for text in [TENHOU_SANMA, MJSOUL_SANMA, FEVER_SANMA, TEST_YONMA] {
+        for text in [
+            TENHOU_SANMA,
+            MJSOUL_SANMA,
+            TENHOU_SANMA_V1,
+            MJSOUL_SANMA_V1,
+            FEVER_SANMA,
+            TEST_YONMA,
+        ] {
             let p = PresetFile::parse(text).unwrap();
             assert_eq!(
                 p.missing_keys(),

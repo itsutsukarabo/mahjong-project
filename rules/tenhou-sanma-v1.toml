@@ -1,0 +1,217 @@
+# 凍結（2026-12-18、SANMA_RULES_FIX_PLAN §2）：tenhou-sanma を直す前の値の写し。値は 1 つも変えない。
+# 古いモデル（s3@u560 など）を同じ条件で確かめるとき・古い牌譜を読み直すときだけに使う。D-147 の A テストはこちらで守る。
+# 新しく足したキーは、足す前の動作の値を書く。
+# 天鳳三麻相当（段位戦 3人打ち）— メインの学習ルール（D-011）
+#
+# 出典：天鳳マニュアル「ルール / 段位戦3人打ち」「ルール / 段位戦4人打ち」「役一覧」「ルール / 雀荘戦」
+#       https://tenhou.net/man/  （2026-11-22 取得）
+#       公式説明にない項目・卓の選択は、オーナーの回答（2026-11-22、D-026）
+# 3人打ちの節は「段位戦4人打と異なる部分のみ記載」と明記されているので、3人打ちの節にない項目は
+# 4人打ちの節の記述を適用した。項目ごとの出典と根拠は docs/spec/RULES_PRESETS.md。
+# 項目の意味は docs/spec/RULES_CATALOG.md。全項目に値を書く（D-025）。
+# 天鳳の牌譜・データは参照していない（ルール説明のページのみ）。
+
+[meta]
+id = "tenhou-sanma-v1"
+name = "天鳳三麻相当（段位戦3人打ち）・旧の値・凍結（2026-12）"
+provisional = []
+
+[table]
+num_players = 3
+length = "hanchan"                       # オーナー（東南戦）
+extension = "sudden_death"               # 4人打ち「東南戦の西入あり、以降サドンデスルールで終了」
+extension_threshold = 40000              # オーナー（2026-11-26 訂正：三人打ちは40000点以上の人が出たら終了）
+extension_threshold_counts_kyotaku = false  # オーナー（供託は判定に含めない）
+extension_last_wind = "west"             # 「最大局数=…三南:西3局」
+extension_renchan = "continue"  # オーナー確認（2026-11-28）I-2「延長戦中も親が連荘するときは続ける」
+oorasu_stop = "auto"                     # 「ラス親トップの自動和了り止め、自動聴牌止めあり」
+tobi = "below_zero"                      # 「点数がマイナスで飛び終了…0点は続行」
+tobi_single_kyoku = "none"               # 本PJ D-012
+tie_break = "seat_order"                 # 「終了時に同点の場合は東1局の風順で順位を決定」
+leftover_kyotaku = "top"                 # 「終了時の供託はトップ取り」
+
+[points]
+starting = 35000                         # 3人打ち「35000開始の40000点返し」
+returning = 40000
+uma = [20000, 0, -20000]                 # 3人打ち「順位ウマ +20, 0, -20」
+tsumo_payment = "loss"                   # オーナー（ツモ損あり）
+honba_ron = 1000                         # オーナー（1本場あたりロン 1000点）
+honba_tsumo_each = 500                   # オーナー（1本場あたりツモ 1人 500点）
+noten_penalty_total = 2000               # オーナー（場に 2000点）
+riichi_deposit = 1000                    # オーナー（1000点）
+kiriage_mangan = false                   # 雀荘戦の相違点に「切り上げ満貫」→ 段位戦はなし
+kazoe_yakuman = true                     # 役一覧「数え役満は13翻以上」
+min_han = 1                              # 「2飜縛りなし/常に1飜縛り」
+double_wind_pair_fu = 4                  # 「連風牌は4符」
+rinshan_tsumo_fu = true                  # 「嶺上ツモも2符加算」
+scoring = "fu_han"                       # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
+ron_per_han = 2                          # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
+tsumo_each_per_han = 1                   # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
+one_han_promote_to = 0                   # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
+ron_per_hit = 2                          # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-3）
+tsumo_each_per_hit = 2                   # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-3）
+
+[tiles]
+manzu = "terminals_only"                 # 3人打ち「二萬～八萬を使用しない」
+red_fives = { m = 0, p = 1, s = 1 }      # オーナー（赤あり 5p・5s 各1）。4人打ち「赤ありルールでの枚数：各1枚」
+red_sevens = { m = 0, p = 0, s = 0 }     # 本PJ（今の動作のまま。2026-12-11 に足したキー、段 F1-1a）
+rainbow_sevens = { m = 0, p = 0, s = 0 } # 本PJ（今の動作のまま。2026-12-11 に足したキー、段 F1-1a）
+pocchi = 0                               # 本PJ（今の動作のまま。2026-12-11 に足したキー、段 F1-1a）
+dead = []                                # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
+kokushi_only = []                        # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
+seven_as_nine = []                       # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
+
+[wall]
+dora_indicator_slots = 5                 # カンドラあり・四槓散了から最大 1+4 枚
+dead_wall = 14                           # オーナー（王牌は常に14枚）
+rinshan_max = 8                          # 3人打ち「嶺上牌は8枚」
+layout = "dead_wall_constant"            # 本PJ（今の動作のまま。2026-12-12 に足したキー、段 F1-1b）
+rinshan_tiles = 0                        # 本PJ（今の動作のまま。2026-12-12 に足したキー、段 F1-1b）
+kan_dora_column_drawn = "no_kan"         # 本PJ（今の動作のまま。layout が dead_wall_constant なので使わない。段 F1-1b）
+haitei_on_last_rinshan = false           # 本PJ（今の動作のまま。2026-12-13 に足したキー、D-171 の 8）
+
+[calls]
+chi = false                              # 3人打ち「チーはできない」
+kuitan = true                            # オーナー（喰いタンあり）
+atozuke = true                           # 「後付けあり」
+kuikae = "forbidden"                     # 「喰い替えなし」
+haitei_call = false                      # 「海底牌は鳴けない」
+kan_on_haitei = false                    # 本PJ（今の動作のまま。2026-12-07 に足したキー、DECISION_POINTS #14）
+max_ron = 2                              # 「ダブロンあり」、オーナー（放銃者以外の2人が同時にロンなら両方和了）
+multi_ron_deposit = "upstream"           # 「積み棒/供託は上家取り」
+furiten_on_yakuless_pass = true          # オーナー確認（2026-11-28）「役なしでも見逃しになる」
+
+[riichi]
+min_points = 1000                        # 「リーチ宣言は得点が1000点以上でツモ巡がある場合に可能」
+requires_draw = true                     # オーナー確認（2026-11-28）回答F「ツモ山の残りが3枚以上必要（自分のツモ番が少なくとも1回残る）」
+furiten_riichi = true                    # 「振聴リーチあり」
+ankan_after_riichi = "wait_unchanged"    # 「待ちが変わらない場合のみ。送り槓不可、牌姿や役の増減は不問」
+no_deposit_on_deal_in = true             # 「リーチ宣言牌で放銃した場合は供託料は発生しない」
+pure_karaten_riichi = true               # オーナー確認（2026-11-28）D-033 B1（今の動作のまま）
+
+[dora]
+ippatsu = true                           # 役一覧【懸賞】一発
+ura = true                               # 役一覧【懸賞】裏ドラ
+kan_dora = true                          # 「カンドラ/カン裏あり」
+kan_ura = true
+kan_dora_timing = "ankan_immediate_after_pass" # 「暗槓は即乗り、明槓/加槓は後めくり」＋オーナー確認（2026-11-28）回答C「ロンされたらその槓のカンドラは乗らない」
+kan_dora_on_kita = true                  # オーナー確認（2026-11-28）「北抜きを宣言し、その補充のための嶺上牌をツモる直前にめくる」
+ippatsu_on_chankan = true                # オーナー確認（2026-12-03）D-090「付ける」（夜間の majiang-core との差分テストで見つかった）
+red_seven_han = 0                        # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
+rainbow_seven_han = 0                    # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
+chankan_precedes_pending_kan_dora = false # 本PJ（足す前の動作のまま。2026-12-18 に足したキー、SANMA_RULES_FIX_PLAN §3.1）
+kita_ron_precedes_pending_kan_dora = true # 本PJ（足す前の動作のまま。2026-12-18 に足したキー、SANMA_RULES_FIX_PLAN §3.1）
+
+[kita]
+mode = "nukidora"                        # 3人打ち「北は抜きドラ」
+mandatory = false                        # オーナー（任意。抜かずに手牌で使える）
+after_pon = false                        # 「ポンの直後は抜けない」
+after_riichi = "drawn_only"              # オーナー（ツモってきた北を抜くか抜かないかを選べる）
+ron_on_kita = true                       # 3人打ち「抜いた北は役満以外でも和了可能」、オーナー
+ron_on_discard = true                    # オーナー（切った北にも、北待ちで役があればロンできる）
+ron_counts_as_chankan = false            # オーナー（槍槓は付かない）
+breaks_ippatsu = true                    # 「抜きは鳴きと同じ扱い(一発/地和/九種/両立直は消える)」
+ippatsu_on_kita_ron = true               # オーナー確認（2026-11-28）D-046「つく」
+breaks_first_turn = true
+north_as_meld = "otakaze"                # 「北を面子で使用した場合はオタ風」
+dora_per_kita = 1                        # 「北は抜きドラ」（1枚＝ドラ1）
+furiten = false                          # オーナー確認（2026-11-28）D-033 B5（今の動作のまま）
+pon_north = true                         # オーナー確認（2026-11-28）D-033 B6・D-041
+daiminkan_north = true                   # オーナー確認（2026-11-28）D-041
+ankan_north = true                       # オーナー確認（2026-11-28）D-041
+on_haitei = false                        # 本PJ（今の動作のまま。2026-12-07 に足したキー、DECISION_POINTS #14）
+discardable = true                       # 本PJ（今の動作のまま。2026-12-07 に足したキー、DECISION_POINTS #14）
+tiles = ["N"]                            # 本PJ（今の動作のまま。2026-12-13 に足したキー、D-171）
+replacement_draw = "rinshan"             # 本PJ（今の動作のまま。2026-12-13 に足したキー、D-171）
+ron_on_kita_hands = "any"                # 本PJ（今の動作のまま。2026-12-13 に足したキー、D-171）
+
+[draws]
+kyushu_kyuhai = true                     # 途中流局「九種九牌…四槓散了…」
+suukaikan = true
+suukaikan_ron_only = true                # オーナー確認（2026-12-03）D-095「ロンだけを聞く」（夜間の RiichiEnv との差分テストで見つかった）
+all_riichi = false                       # オーナー（3人全員の立直では流局しない）
+same_wind_discards = false               # オーナー（第1打が3人とも同じ風牌でも流局しない）
+all_ron = false                          # オーナー（放銃者以外の2人が同時にロンなら両方和了）
+abortive_renchan = true                  # 「すべて連荘」
+nagashi_mangan = true                    # 「流し満貫あり」＋オーナー確認（2026-11-28）回答D「聴牌料の清算を満貫の清算に代える。連荘は親の聴牌で決める」
+nagashi_value = "mangan"                 # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
+nagashi_payment = "as_tsumo"             # オーナー確認（2026-11-28）D-033 B3（今の動作のまま）
+nagashi_pays_honba = false               # オーナー確認（2026-11-28）D-033 B2（今の動作のまま）
+nagashi_takes_kyotaku = false            # オーナー確認（2026-11-28）D-033 B2（今の動作のまま）
+nagashi_with_own_calls = true            # オーナー確認（2026-11-28）D-033 B4（今の動作のまま）
+renchan = "tenpai"                       # 「ノーテン親流れ、聴牌連荘」
+keishiki_tenpai = "any"                  # T4「形式聴牌あり。5枚目を待つ聴牌あり」（オーナー確認（2026-11-28）I-1）
+noten_declaration = false                # オーナー（ノーテン宣言なし）
+kita_after_fourth_kan_aborts = false     # 本PJ（足す前の動作のまま。2026-12-18 に足したキー、SANMA_RULES_FIX_PLAN §4.3 の 8）
+
+[yaku]
+chiitoi_quads = 0                        # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
+han = { chanta_closed = 2, chanta_open = 1, junchan_closed = 3, junchan_open = 2, honroutou_closed = 2, honroutou_open = 2 }  # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
+extra_yakuman = []                       # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
+riichi_only_ron_yakuman = false          # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
+
+[yakuman]
+composite = true                         # 役一覧「役満は複合あり」
+double_special = false                   # 「四暗刻単騎・国士無双十三面待ち等はすべてシングル役満」
+pao = ["daisangen", "daisuushii"]        # 「大三元/大四喜のパオあり」「四槓子のパオなし」
+pao_ron_split = true                     # 「ツモ＝全額・ロン＝折半」
+pao_scope = "full"                       # オーナー確認（2026-11-28）I-3「複合役満は全額が責任払い」
+pao_honba = "pao"                        # オーナー確認（2026-11-28）I-3「積み棒はツモでもロンでも包の人が全額」
+pao_tsumo_honba = "tsumo_total"          # 本PJ（天鳳三麻は本場のロン1000＝ツモ500×2で、どちらの値でも同じ額）
+kokushi_ron_on_ankan = false             # 「他家が暗槓した牌では国士無双はあがれない」
+tenhou_win_tile = "best"                 # オーナー確認（2026-11-28）I-4「手牌14枚のうち最も高得点になる牌を和了牌とみなす」
+han_value = 40                           # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
+suuankou_han = 30                        # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
+
+[chips]
+enabled = false                          # 雀荘戦の相違点に「祝儀は一発/赤/裏/役満」→ 段位戦はなし
+
+[chips.values]
+# 祝儀なしなので使わない。値は参考として天鳳の雀荘戦（三人打ち）のもの（TJ）
+ippatsu = 1
+aka = 1
+ura = 1
+aka_when_open = true                     # 雀荘戦「赤は副露可」
+yakuman_ron = 10                         # 雀荘戦「役満はロン10枚・ツモ5枚オール」
+yakuman_tsumo_each = 5
+kazoe_yakuman_counts = false             # 雀荘戦「数え役満の役満祝儀なし」
+point_value = 5000                       # 雀荘戦「三人打ちは1枚5000点」
+
+[rake]
+mode = "none"                            # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
+min = 1                                  # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
+unit = 10                                # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
+max = 4                                  # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
+fever_per_win = 2                        # 本PJ（レーキなし・フィーバーなしの卓では使わない。2026-12-15 に足したキー、段 F1-4）
+fever_max = 10                           # 本PJ（同上）
+
+[alice]
+enabled = false                          # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-3）
+mode_pocchi_ippatsu_tsumo = "tulip_tulip" # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-3）
+mode_ippatsu_tsumo = "tulip_alice"       # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-3）
+mode_other = "alice_alice"               # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-3）
+fall_start = "rainbow_count"             # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-3）
+hits_on_yakuman = false                  # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-3）
+
+[fever]
+trigger_sevens = 0                       # 本PJ（今の動作のまま。2026-12-15 に足したキー、段 F1-4）
+trigger_nuki = []                        # 本PJ（今の動作のまま。2026-12-15 に足したキー、段 F1-4）
+double_both = false                      # 本PJ（今の動作のまま。2026-12-15 に足したキー、段 F1-4）
+double_two_sevens = false                # 本PJ（今の動作のまま。2026-12-15 に足したキー、段 F1-4）
+double_all_nuki = false                  # 本PJ（今の動作のまま。2026-12-15 に足したキー、段 F1-4）
+tenpai_bonus_each = 5                    # 本PJ（フィーバーのない卓では使わない。2026-12-15 に足したキー、段 F1-4）
+double_sangen_as_pocchi = false          # 本PJ（今の動作のまま。2026-12-15 に足したキー、段 F1-4）
+
+[pocchi]
+auto_tsumo_after_riichi = false          # 本PJ（今の動作のまま。2026-12-15 に足したキー、段 F1-4）
+
+[log_visibility]
+# 本PJの牌譜の既定値（天鳳のルールではない。LOG_FORMAT §5）
+ankan = "open"
+ryukyoku_reveal = "tenpai_only"
+
+[time]
+# 対戦の画面だけが使う（エンジン・学習は使わない）
+enabled = false                          # オーナーの決定（2026-12-12）D-168「既定の値のまま（持ち時間なし）」
+per_action = 0.0                         # 同上（1手ごとの持ち時間、秒。0.1 刻み）
+reserve = 0.0                            # 同上（予備の時間、秒。0.1 刻み）
