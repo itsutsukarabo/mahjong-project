@@ -1,7 +1,7 @@
 //! 手順 ⓪ (1)：観測の材料（`SeatView`）の、今ある欠けを固定するテスト（docs/spec/LEARNING_SYSTEM.md §1）。
 //! 今の観測は変えない（D-147）ので「今はこう見える」を書く。観測の版を分けて直すときは、ここが変わる。
 
-use mj_core::kyoku::SeatView;
+use mj_core::kyoku::{SeatExt, SeatView};
 use mj_core::rules::presets;
 use mj_core::shanten::ShantenCalc;
 use mj_core::tile::{Tile, TileKind};
@@ -34,6 +34,7 @@ fn view(hand: &str, dora_indicator: &str) -> SeatView {
             .count() as u8,
         kita: 0,
         riichi_genbutsu: vec![],
+        ext: SeatExt::default(),
     }
 }
 

@@ -15,6 +15,50 @@ pub struct PayCtx {
     pub honba: u32,
 }
 
+/// ロンの額（本場・レーキを除く）。`base` は `WinResult::base`（`fu_han` は基本点、`han_linear` は翻）、`oya` は和了者が親か。
+/// `fu_han` は 基本点 ×（親 6・子 4）を 100 点単位に切り上げ、`han_linear` は 翻 × `ron_per_han`（親の差・切り上げなし）
+pub fn ron_points(rules: &Rules, oya: bool, base: i64) -> i64 {
+    if rules.points.scoring == Scoring::HanLinear {
+        base * i64::from(rules.points.ron_per_han)
+    } else {
+        round_up_100(base * if oya { 6 } else { 4 })
+    }
+}
+
+/// 局がここで終わるときに 1 人が払うレーキ（`rake.mode`、FS §5）。`income` は局の始めからの持ち点の増え、
+/// `fever_wins` はフィーバーの人ならその局の和了の回数（ほかの人は None）。
+/// フィーバーの人が 1 回以上和了した局は、収入でなく回数で決まる（Q-B4）。レーキなしのルールではいつも 0
+pub fn rake_owed(rules: &Rules, income: i32, fever_wins: Option<u8>) -> i32 {
+    match fever_wins {
+        Some(w) if w > 0 => rules.rake.of_fever_wins(w),
+        _ => rules.rake.of_income(income),
+    }
+}
+
+/// 局がここで終わるときの全員のレーキ。`fever` は（フィーバーの人の席, 和了の回数）
+pub fn rakes(rules: &Rules, start: &[i32], end: &[i32], fever: Option<(u8, u8)>) -> Vec<i32> {
+    end.iter()
+        .zip(start)
+        .enumerate()
+        .map(|(i, (&e, &s))| {
+            let wins = fever.filter(|f| usize::from(f.0) == i).map(|f| f.1);
+            rake_owed(rules, e - s, wins)
+        })
+        .collect()
+}
+
+/// 1 回の和了の点 `points` から、その和了で増えるレーキを引いたもの。`fever_wins` は、フィーバーの人（この和了がフィーバーの
+/// 1 回目になる人も）なら、この和了の前の和了の回数。ほかの人は、この和了がその局のただ 1 つの収入として数える
+pub fn points_after_rake(rules: &Rules, points: i64, fever_wins: Option<u8>) -> i64 {
+    let after = rake_owed(
+        rules,
+        points as i32,
+        fever_wins.map(|w| w.saturating_add(1)),
+    );
+    let before = rake_owed(rules, 0, fever_wins);
+    points - i64::from(after - before)
+}
+
 /// 和了の点数の移動（供託を除く）と、和了者が受け取る手の値（本場を除く）。
 ///
 /// - ロン：放銃者が 基本点 ×（親 6・子 4）を100点単位に切り上げて払う。本場は `honba_ron` × 本場
@@ -39,16 +83,7 @@ pub fn hora_deltas(
     let mut d = vec![0i64; n];
     let wi = usize::from(w);
     let honba = if honba_on { i64::from(ctx.honba) } else { 0 };
-    let mul = if w == ctx.oya { 6 } else { 4 };
-    let linear = rules.points.scoring == Scoring::HanLinear;
-    // ロンの額（`han_linear` は `base` が翻：翻 × ron_per_han。親の差・切り上げなし）
-    let ron_amount = |b: i64| {
-        if linear {
-            b * i64::from(rules.points.ron_per_han)
-        } else {
-            round_up_100(b * mul)
-        }
-    };
+    let ron_amount = |b: i64| ron_points(rules, w == ctx.oya, b);
     let mut points = 0i64;
     let pay = |d: &mut Vec<i64>, from: usize, amt: i64| {
         d[from] -= amt;

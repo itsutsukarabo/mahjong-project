@@ -5,8 +5,8 @@
 
 use mj_core::agari::{self, Forms};
 use mj_core::game::{TableState, ranks};
-use mj_core::kyoku::{GOOD_WAIT_REMAINING, SeatView, TableView};
-use mj_core::rules::{RedFives, Rules, presets};
+use mj_core::kyoku::{GOOD_WAIT_REMAINING, SeatExt, SeatView, TableView};
+use mj_core::rules::{RakeMode, RedFives, Rules, presets};
 use mj_core::score::{PayCtx, hora_deltas};
 use mj_core::shanten::ShantenCalc;
 use mj_core::tile::{KindCounts, NUM_KINDS, Tile, TileKind, kind_counts};
@@ -204,6 +204,7 @@ fn view(hand: KindCounts) -> SeatView {
         aka: 0,
         kita: 0,
         riichi_genbutsu: Vec::new(),
+        ext: SeatExt::default(),
     }
 }
 
@@ -262,14 +263,15 @@ fn the_seat_view_waits_follow_the_winning_shapes() {
 
 // ---------------------------------------------------------------- 点差の条件と「役があるか」（`kyoku/outlook.rs`）
 
-/// フィーバーから、赤 5・赤 7・虹 7 の印を除いたルール。席の見え方は 7 の印と和了牌の印を点に入れないので、
-/// 待ちと点の計算は印のないルールで確かめる（印のずれは `marks_are_not_in_the_outlook_yet`）
+/// フィーバーから、赤 5・赤 7・虹 7 の印とレーキを除いたルール。待ちと翻の数え方だけを見るテストで使う
+/// （印は `marks_are_in_the_outlook` と `f15_outlook_points.rs`、レーキも `f15_outlook_points.rs` が見る）
 fn unmarked() -> Rules {
     let mut r = presets::fever_sanma();
     let none = || RedFives { m: 0, p: 0, s: 0 };
     r.tiles.red_fives = none();
     r.tiles.red_sevens = none();
     r.tiles.rainbow_sevens = none();
+    r.rake.mode = RakeMode::None;
     r
 }
 
@@ -506,21 +508,18 @@ fn outlook_matches_the_winning_shapes_on_random_hands() {
     );
 }
 
-/// まだ合わない所の記録（FEVER_RULES_PLAN §18.3、F1-5b で直す）：席の見え方は、赤 7・虹 7 と、和了牌の印を点に入れない。
-/// 直したらこのテストが落ちるので、本当の点に書き替える
+/// 赤 7・虹 7 と、和了牌の印が点に入っている（FEVER_RULES_PLAN §18.3 のずれを F1-5b の区切り 2 で直した）
 #[test]
-fn marks_are_not_in_the_outlook_yet() {
-    let rules = presets::fever_sanma();
-    // （手、ロンの牌、席の見え方が数える翻、印の枚数、本当の翻）。7 は 1 枚 1 翻。
+fn marks_are_in_the_outlook() {
+    let mut rules = presets::fever_sanma();
+    rules.rake.mode = RakeMode::None;
+    // （手、ロンの牌、印を落としたときの翻、印の枚数、本当の翻）。7 は 1 枚 1 翻。
     // 中だけの手は 7p の印で 2 翻だが、印を落とすと 1 翻に見えて 10 翻に上がる
     for (hand, w, seen, marks, real) in [
         ("1p 1p 1p 3p 3p 7s 7s 8s 8s E E C C", "1p", 6, 2, 8),
         ("1p 2p 3p 6p 7p 8p 1s 2s 3s 9s 9s C C", "C", 10, 1, 2),
     ] {
         let v = south(counts(hand));
-        let got = outlook(&v, &rules).expect("tenpai");
-        let plain = outlook(&v, &unmarked()).expect("tenpai");
-        assert_fields(hand, &got, &plain);
         let x = WinExtra {
             red_sevens: marks,
             ..WinExtra::default()
@@ -528,5 +527,9 @@ fn marks_are_not_in_the_outlook_yet() {
         let w = counts_kinds(w)[0].index();
         let han = |x: &WinExtra| win(&rules, &v, w, false, false, x).unwrap().base;
         assert_eq!((han(&WinExtra::default()), han(&x)), (seen, real), "{hand}");
+        let kind = TileKind::new(w as u8).unwrap();
+        let t = table(&rules);
+        let got = v.win_now(&rules, &t, &v.hand, kind, Some(2), false, false);
+        assert_eq!(i64::from(got.expect("yaku").gain), real * 2, "{hand}");
     }
 }

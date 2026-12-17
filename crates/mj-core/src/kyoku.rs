@@ -20,7 +20,8 @@ use std::sync::Arc;
 
 mod analysis;
 pub use analysis::{
-    GOOD_WAIT_REMAINING, KanAct, KanLook, PonDetail, PonLook, Safety, SeatView, Shape, WaitInfo,
+    FeverSeen, GOOD_WAIT_REMAINING, KanAct, KanLook, PonDetail, PonLook, Safety, SeatExt, SeatView,
+    Shape, WaitInfo,
 };
 // 観測の新しい版（OBS_V2_PLAN）のための計算。analysis の横に足した（今の関数は変えない）
 mod outlook;
@@ -444,6 +445,37 @@ pub struct Fever {
     pub double: bool,
     /// フィーバーの後の和了の回数
     pub wins: u8,
+}
+
+/// 7m・7p・7s
+pub(crate) const SEVEN_KINDS: [usize; 3] = [6, 15, 24];
+
+/// 枚数から数えたフィーバーの条件（FS §6、Q-A9）：手の中と暗槓の 7m・7p・7s の枚数 `sevens`（宣言牌を切った後）と、
+/// 種類ごとの抜いた枚数 `nuki`。発動するなら `Some(ダブルか)`。局の状態（もう始まっているか）は見ない。
+/// エンジン（`Kyoku::fever_reach` など）と席から見た見積もり（`SeatView`）の両方が、この関数で数える
+pub(crate) fn fever_by_counts(rules: &Rules, sevens: &[u8; 3], nuki: &KindCounts) -> Option<bool> {
+    let f = &rules.fever;
+    let a = f.trigger_sevens > 0 && sevens.iter().any(|&n| n >= f.trigger_sevens);
+    let b = !f.trigger_nuki.is_empty()
+        && f.trigger_nuki.iter().all(|x| {
+            let want = f.trigger_nuki.iter().filter(|y| *y == x).count();
+            usize::from(nuki[x.kind().index()]) >= want
+        });
+    if !(a || b) {
+        return None;
+    }
+    let two_sevens =
+        f.trigger_sevens > 0 && sevens.iter().filter(|&&n| n >= f.trigger_sevens).count() >= 2;
+    let set = crate::wall::tile_multiset(&rules.tiles);
+    let all_nuki = rules.kita.tiles.iter().all(|x| {
+        let k = x.kind();
+        usize::from(nuki[k.index()]) >= set.iter().filter(|t| t.kind() == k).count()
+    });
+    Some(
+        (f.double_both && a && b)
+            || (f.double_two_sevens && two_sevens)
+            || (f.double_all_nuki && b && all_nuki),
+    )
 }
 
 /// 局の状態。
@@ -2064,39 +2096,16 @@ impl Kyoku {
         }
         let cut = cut.map(|t| t.kind().index());
         let p = &self.players[usize::from(seat)];
-        let sevens: Vec<u8> = [6usize, 15, 24]
-            .iter()
-            .map(|&i| {
-                let ankan = p
-                    .melds
-                    .iter()
-                    .filter(|m| m.kind == MeldKind::Ankan && m.tiles[0].kind().index() == i)
-                    .map(|m| m.tiles.len() as u8)
-                    .sum::<u8>();
-                p.c[i] - u8::from(cut == Some(i)) + ankan
-            })
-            .collect();
-        let a = f.trigger_sevens > 0 && sevens.iter().any(|&n| n >= f.trigger_sevens);
-        let b = !f.trigger_nuki.is_empty()
-            && f.trigger_nuki.iter().all(|x| {
-                let want = f.trigger_nuki.iter().filter(|y| *y == x).count();
-                usize::from(p.nuki[x.kind().index()]) >= want
-            });
-        if !(a || b) {
-            return None;
-        }
-        let two_sevens =
-            f.trigger_sevens > 0 && sevens.iter().filter(|&&n| n >= f.trigger_sevens).count() >= 2;
-        let set = crate::wall::tile_multiset(&self.rules.tiles);
-        let all_nuki = self.rules.kita.tiles.iter().all(|x| {
-            let k = x.kind();
-            usize::from(p.nuki[k.index()]) >= set.iter().filter(|t| t.kind() == k).count()
+        let sevens = SEVEN_KINDS.map(|i| {
+            let ankan = p
+                .melds
+                .iter()
+                .filter(|m| m.kind == MeldKind::Ankan && m.tiles[0].kind().index() == i)
+                .map(|m| m.tiles.len() as u8)
+                .sum::<u8>();
+            p.c[i] - u8::from(cut == Some(i)) + ankan
         });
-        Some(
-            (f.double_both && a && b)
-                || (f.double_two_sevens && two_sevens)
-                || (f.double_all_nuki && b && all_nuki),
-        )
+        fever_by_counts(&self.rules, &sevens, &p.nuki)
     }
 
     /// 立直の成立。`fever` は、この立直でフィーバーに入ったら `Some(ダブルか)`
@@ -2690,17 +2699,9 @@ impl Kyoku {
     ) {
         // レーキ（`rake.mode`、FS §5）：局の収入が正の人が払い、持ち点から引く。払った点は誰も受け取らない
         let rake = (self.rules.rake.mode != RakeMode::None).then(|| {
-            let r: Vec<i32> = self
-                .scores
-                .iter()
-                .zip(&self.start_scores)
-                .map(|(&end, &start)| self.rules.rake.of_income(end - start))
-                .collect();
             // フィーバーの人が 1 回以上和了した局：その人のレーキは min(和了の回数 × `rake.fever_per_win`, `rake.fever_max`)（Q-B4）
-            let mut r = r;
-            if let Some(f) = self.fever.filter(|f| f.wins > 0) {
-                r[usize::from(f.seat)] = self.rules.rake.of_fever_wins(f.wins);
-            }
+            let fever = self.fever.map(|f| (f.seat, f.wins));
+            let r = score::rakes(&self.rules, &self.start_scores, &self.scores, fever);
             for (s, x) in self.scores.iter_mut().zip(&r) {
                 *s -= x;
             }

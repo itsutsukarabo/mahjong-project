@@ -12,7 +12,7 @@ use mj_core::action::Action;
 use mj_core::agari;
 use mj_core::catalog::{CATALOG, Item, Kind};
 use mj_core::event::Event;
-use mj_core::kyoku::{KanAct, SeatView};
+use mj_core::kyoku::{KanAct, SeatExt, SeatView};
 use mj_core::rules::{AnkanVisibility, GameLength, Rules, lookup, rules_to_table};
 use mj_core::shanten::ShantenCalc;
 use mj_core::tile::{KindCounts, NUM_KINDS, Tile, TileKind};
@@ -497,6 +497,8 @@ impl Observer {
                 .filter(|&p| p != s && st.riichi[p])
                 .map(|p| st.disc_mask[p] | st.passed[p])
                 .collect(),
+            // フィーバーの情報はまだ数えない（FEVER_RULES_PLAN §21 の区切り 3 で数える。天鳳三麻・雀魂三麻ではいつもこの値）
+            ext: SeatExt::default(),
         }
     }
 

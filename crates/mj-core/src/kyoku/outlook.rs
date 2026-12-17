@@ -6,7 +6,7 @@
 //! - 役を見たポンの先読み（[`SeatView::pon_yaku_lookahead`]、§2.3）
 //!
 //! どれも見えている情報（[`SeatView`]）と卓の状態（[`TableView`]）だけから計算する。和了の判定・役・点数・支払い・局の後の進み方は
-//! エンジンと同じ関数（`yaku::evaluate`・`score::hora_deltas`・`game::after_kyoku`）を呼ぶ。
+//! エンジンと同じ関数（`yaku::evaluate_ext`・`score::hora_deltas`・`score::rakes`・`game::after_kyoku`）を呼ぶ。
 
 #![allow(clippy::needless_range_loop)] // 牌の種類・道の番号で複数の配列を同時に引く
 
@@ -193,8 +193,11 @@ fn toitoi_shanten(hand: &KindCounts, m: u8) -> i8 {
 }
 
 impl SeatView {
-    fn yakuhai_kind(&self, k: usize) -> bool {
-        k >= 31 || k == self.bakaze.index() || k == self.jikaze.index()
+    pub(super) fn yakuhai_kind(&self, k: usize) -> bool {
+        k >= 31
+            || k == self.bakaze.index()
+            || k == self.jikaze.index()
+            || (k == NORTH && self.ext.north_yakuhai)
     }
 
     /// 役ごとの「あと何枚」（OBS_V2_PLAN §3）：その役の形だけを目指したときの、聴牌までの枚数（シャンテン数）。並びは [`YAKU_DIST_NAMES`]。
@@ -409,6 +412,7 @@ impl SeatView {
     ) -> Option<WinResult> {
         let mut h = *hand;
         h[w.index()] += 1;
+        let marks = self.marks(rules, &h, &self.sets, extra_aka);
         let input = WinInput {
             rules,
             hand: h,
@@ -431,19 +435,23 @@ impl SeatView {
             jikaze: self.jikaze,
             dora_indicators: &self.dora_indicators,
             ura_indicators: &[],
-            aka: self.aka + extra_aka,
+            aka: marks.aka,
             kita: self.kita,
         };
-        yaku::evaluate(&input).filter(|r| r.yakuman > 0 || r.yaku_han() > 0)
+        yaku::evaluate_ext(&input, &self.win_extra(marks))
+            .filter(|r| r.yakuman > 0 || r.yaku_han() > 0)
     }
 
-    /// 和了したときの局の後：(局の後の持ち点、終わるか、局の後か最終の順位)
+    /// 和了したときの局の後：(局の後の持ち点、終わるか、局の後か最終の順位)。局はこの和了で終わるとして、エンジンの `finish` と
+    /// 同じにレーキを引く（フィーバーの続きの和了は数えない）。`rake_wins` は自分の、この和了の前のフィーバーの和了の回数（[`SeatView::rake_wins`]）。
+    /// ほかの席がフィーバーの人のときは、自分に和了の判断がない（Q-A10）ので考えない
     fn settle_win(
         rules: &Rules,
         t: &TableView,
         loser: Option<u8>,
         base: i64,
         riichi: bool,
+        rake_wins: Option<u8>,
     ) -> (Vec<i32>, bool, Vec<u8>) {
         let n = t.scores.len();
         let me = usize::from(t.seat);
@@ -463,6 +471,13 @@ impl SeatView {
             *s += x;
         }
         scores[me] += sticks as i32 * rules.points.riichi_deposit;
+        if rules.rake.mode != RakeMode::None {
+            let fever = rake_wins.map(|w| (t.seat, w.saturating_add(1)));
+            let rakes = score::rakes(rules, &t.start.scores, &scores, fever);
+            for (s, x) in scores.iter_mut().zip(&rakes) {
+                *s -= x;
+            }
+        }
         let oya_won = t.seat == t.start.oya;
         match after_kyoku(rules, &t.start, &scores, 0, KyokuResult::Hora { oya_won }) {
             AfterKyoku::End(e) => (e.scores, true, e.ranks),
@@ -512,6 +527,7 @@ impl SeatView {
                 if riichi && (!self.closed || riichi_now) {
                     continue;
                 }
+                let rake_wins = self.rake_wins(rules, hand, &self.sets, riichi);
                 let (mut wsum, mut acc) = (0f32, RankStats::default());
                 for w in agari::mask_kinds(waits) {
                     let c = f32::from(unseen[w.index()]);
@@ -522,7 +538,7 @@ impl SeatView {
                     match self.win_eval(rules, hand, w, loser.is_none(), riichi || riichi_now, 0) {
                         Some(r) => {
                             let (scores, ends, rk) =
-                                Self::settle_win(rules, t, loser, r.base, riichi);
+                                Self::settle_win(rules, t, loser, r.base, riichi, rake_wins);
                             acc.up += c * f32::from(u8::from(rk[me] < now[me]));
                             acc.down += c * f32::from(u8::from(rk[me] > now[me]));
                             acc.ends += c * f32::from(u8::from(ends));
@@ -571,9 +587,12 @@ impl SeatView {
             u8::from(red_ron && loser.is_some()),
         )?;
         let me = usize::from(t.seat);
-        let before = t.scores[me];
+        // 点の増えは、この和了で増える分のレーキだけを引く（前の和了の分のレーキは、局がここで終わっても払うもの）
+        let rake_wins = self.rake_wins(rules, hand, &self.sets, false);
+        let before =
+            t.scores[me] - score::rake_owed(rules, t.scores[me] - t.start.scores[me], rake_wins);
         // 立直の棒はもう `t.scores` から引いてある（成立した立直）
-        let (scores, ends, rk) = Self::settle_win(rules, t, loser, r.base, false);
+        let (scores, ends, rk) = Self::settle_win(rules, t, loser, r.base, false, rake_wins);
         let now = ranks(&t.scores);
         let mine = rk[me];
         let by_rank = |x: u8| (0..scores.len()).find(|&p| rk[p] == x);
@@ -721,6 +740,7 @@ mod tests {
             aka: 0,
             kita: 0,
             riichi_genbutsu: Vec::new(),
+            ext: SeatExt::default(),
         }
     }
 

@@ -1,7 +1,7 @@
 //! 局面の分析（学習の観測と計測に使う、席から見た情報だけの計算。D-083〜D-087、D-085）。
 //!
 //! 計算は [`SeatView`]（席から見える情報）の上の関数として1つだけ持つ。エンジン（`Kyoku::seat_view`）と
-//! 観測（mj-features がイベント列から組み立てる）の両方がこれを呼ぶ。和了の判定・役・点数は `yaku::evaluate`（エンジンと同じ）。
+//! 観測（mj-features がイベント列から組み立てる）の両方がこれを呼ぶ。和了の判定・役は `yaku::evaluate_ext`、点は `score`（エンジンと同じ）。
 //! 「見えない牌」は、その席から見て所在の分からない牌（4 − 自分の手牌・全員の河・副露・北抜き・めくれたドラ表示牌）。
 //! 他家の手牌と山の区別はしない。
 
@@ -22,7 +22,8 @@ pub struct WaitInfo {
     pub remaining: u8,
     /// そのうち、立直しなくてもロンで役が付く待ちの見えない枚数（ダマで和了できる枚数）
     pub dama_remaining: u8,
-    /// ダマでロンしたときの点数（待ちの牌の見えない枚数で重み付けした平均。役のない待ちは 0 として数える）
+    /// ダマでロンしたときの点数（待ちの牌の見えない枚数で重み付けした平均。役のない待ちは 0 として数える）。
+    /// レーキのあるルールでは、その和了の分のレーキを引いた後（点差の欄〔`win_outlook`〕と同じ数え方。`score::rake_owed`）
     pub dama_points: f32,
     /// 立直してロンしたときの点数（一発・裏ドラを除く、同じ平均。門前でなければ 0）
     pub riichi_points: f32,
@@ -116,7 +117,77 @@ pub struct SeatView {
     pub kita: u8,
     /// 立直している他家ごとの現物のマスク（牌の種類のビット。席の順）
     pub riichi_genbutsu: Vec<u64>,
+    /// 天鳳三麻・雀魂三麻にない情報（その卓ではいつも `SeatExt::default()`）
+    pub ext: SeatExt,
 }
+
+/// [`SeatView`] のうち、フィーバー三麻などの卓だけの情報（FEVER_RULES_PLAN §21.8）。どれも席から見えるもの。
+/// 天鳳三麻・雀魂三麻では全部 0・なしで、見積もりは今までと同じ
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SeatExt {
+    /// 抜いた牌のうち**北以外**の種類ごとの枚数（北は `SeatView::kita` − この合計）。
+    /// 北抜きの候補は `kita` だけを増減して差を見るので、北をここに入れると、その差が消える
+    pub pulled: KindCounts,
+    /// 自分の手と副露の赤 7・虹 7 の枚数（m・p・s）。翻はどちらも 1 枚 1 翻だが（RULES_SOURCE_FEVER §2.1、
+    /// `dora.red_seven_han`・`rainbow_seven_han`）、アリスの転落カウントの始めの値は虹 7 だけを数える
+    /// （同 §4、`alice.fall_start = "rainbow_count"`）ので、分けて持つ
+    pub red_sevens: [u8; 3],
+    pub rainbow_sevens: [u8; 3],
+    /// 北がだれにとっても役牌（`kita.north_as_meld = "yakuhai"`）
+    pub north_yakuhai: bool,
+    /// フィーバーが始まっているか
+    pub fever: Option<FeverSeen>,
+}
+
+impl Default for SeatExt {
+    fn default() -> Self {
+        SeatExt {
+            pulled: [0; NUM_KINDS],
+            red_sevens: [0; 3],
+            rainbow_sevens: [0; 3],
+            north_yakuhai: false,
+            fever: None,
+        }
+    }
+}
+
+/// 始まっているフィーバー（席から見たもの）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FeverSeen {
+    /// 自分がフィーバーの人
+    pub mine: bool,
+    /// フィーバーの人の、始まった後の和了の回数
+    pub wins: u8,
+}
+
+/// 赤・虹の枚数（1 組の手の中）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) struct Marks {
+    pub aka: u8,
+    pub red_sevens: u8,
+    pub rainbow_sevens: u8,
+}
+
+/// 印付きの牌の枚数 `marked`（m・p・s）が、印のある種類では使う 4 枚の全部か（1 種類もなければ false）。
+/// フィーバーの 5p・5s は 4 枚とも赤 5、7m・7p・7s は赤 3 ＋ 虹 1（RULES_SOURCE_FEVER §2.1・§2.1b、
+/// `tiles.red_fives`・`red_sevens`・`rainbow_sevens`）。天鳳三麻・雀魂三麻の 5 は 4 枚のうち 1 枚だけ赤なので false
+fn all_marked(rules: &Rules, marked: [u8; 3], kinds: [usize; 3]) -> bool {
+    let mut any = false;
+    for (n, k) in marked.into_iter().zip(kinds) {
+        let copies =
+            crate::wall::copies_of(rules.tiles.manzu, TileKind::new(k as u8).expect("kind"));
+        if n > 0 && copies == 4 {
+            if n < 4 {
+                return false;
+            }
+            any = true;
+        }
+    }
+    any
+}
+
+/// 5m・5p・5s
+const FIVE_KINDS: [usize; 3] = [4, 13, 22];
 
 /// ルールで使う牌か（牌山の牌の集合と同じ判定：[`crate::wall::kind_in_use`]。D-171）
 fn kind_exists(rules: &Rules, k: usize) -> bool {
@@ -137,7 +208,112 @@ impl SeatView {
     }
 
     fn yakuhai(&self, k: TileKind) -> bool {
-        k.index() >= 31 || k == self.bakaze || k == self.jikaze
+        self.yakuhai_kind(k.index())
+    }
+
+    /// 抜いた牌の種類ごとの枚数
+    pub(super) fn nuki(&self) -> KindCounts {
+        let mut out = self.ext.pulled;
+        out[NORTH] = self.kita.saturating_sub(out.iter().sum());
+        out
+    }
+
+    /// 和了の形 `hand`（和了牌を含む手の中の牌）・副露 `sets` の、赤 5・赤 7・虹 7 の枚数。
+    /// **印のある種類が 4 枚とも印付きなら、形にある枚数がそのまま印の枚数**（切った牌・鳴いた牌・和了牌の分も正しい）。
+    /// そうでないルール（天鳳三麻・雀魂三麻の赤 5）は、今までどおり持っている枚数の欄（＋ `extra_aka`）で、和了牌の印は数えない。
+    /// 7 の赤と虹の内訳：持っている虹 7 は残っていると数え、残りを赤とする（種類だけでは、切る・鳴く・和了する 7 が虹か分からない。
+    /// 虹を切ったときは、呼ぶ側が `ext.rainbow_sevens` を直す）。翻は同じなので、点は内訳によらない
+    pub(super) fn marks(
+        &self,
+        rules: &Rules,
+        hand: &KindCounts,
+        sets: &[OpenSet],
+        extra_aka: u8,
+    ) -> Marks {
+        let t = &rules.tiles;
+        let count = |k: usize| {
+            let in_sets: u8 = sets
+                .iter()
+                .map(|s| match s.kind {
+                    OpenKind::Chi => u8::from((s.tile.index()..s.tile.index() + 3).contains(&k)),
+                    _ if s.tile.index() != k => 0,
+                    OpenKind::Pon => 3,
+                    OpenKind::Minkan | OpenKind::Ankan => 4,
+                })
+                .sum();
+            hand[k] + in_sets
+        };
+        let mut out = Marks {
+            aka: self.aka + extra_aka,
+            red_sevens: self.ext.red_sevens.iter().sum(),
+            rainbow_sevens: self.ext.rainbow_sevens.iter().sum(),
+        };
+        let fives = [t.red_fives.m, t.red_fives.p, t.red_fives.s];
+        if all_marked(rules, fives, FIVE_KINDS) {
+            out.aka = (0..3)
+                .filter(|&s| fives[s] == 4)
+                .map(|s| count(FIVE_KINDS[s]))
+                .sum();
+        }
+        let sevens = [
+            t.red_sevens.m + t.rainbow_sevens.m,
+            t.red_sevens.p + t.rainbow_sevens.p,
+            t.red_sevens.s + t.rainbow_sevens.s,
+        ];
+        if all_marked(rules, sevens, SEVEN_KINDS) {
+            (out.red_sevens, out.rainbow_sevens) = (0, 0);
+            for s in (0..3).filter(|&s| sevens[s] == 4) {
+                let n = count(SEVEN_KINDS[s]);
+                let rainbow = self.ext.rainbow_sevens[s].min(n);
+                out.rainbow_sevens += rainbow;
+                out.red_sevens += n - rainbow;
+            }
+        }
+        out
+    }
+
+    /// 和了の評価に足す情報（抜いた牌の種類ごとの枚数、赤 7・虹 7）
+    pub(super) fn win_extra(&self, m: Marks) -> yaku::WinExtra {
+        yaku::WinExtra {
+            nuki: self.nuki(),
+            red_sevens: m.red_sevens,
+            rainbow_sevens: m.rainbow_sevens,
+        }
+    }
+
+    /// 13 枚形の手 `hand`（副露 `sets`）で今立直するとフィーバーになるか。なるなら `Some(ダブルか)`。
+    /// エンジンの `Kyoku::fever_reach` と同じ関数（[`fever_by_counts`]）で数える。立直できる形かは見ない
+    pub fn fever_if_riichi(
+        &self,
+        rules: &Rules,
+        hand: &KindCounts,
+        sets: &[OpenSet],
+    ) -> Option<bool> {
+        if !rules.fever.enabled() || self.ext.fever.is_some() {
+            return None;
+        }
+        let sevens = SEVEN_KINDS.map(|k| {
+            let ankan = sets
+                .iter()
+                .any(|s| s.kind == OpenKind::Ankan && s.tile.index() == k);
+            hand[k] + if ankan { 4 } else { 0 }
+        });
+        fever_by_counts(rules, &sevens, &self.nuki())
+    }
+
+    /// レーキの数え方（`score::points_after_rake` の `fever_wins`）：自分がフィーバーの人なら今までの和了の回数、
+    /// `riichi`（これから立直する）でフィーバーになる手なら 0 回、ほかは None（ふつうのレーキ）
+    pub(super) fn rake_wins(
+        &self,
+        rules: &Rules,
+        hand: &KindCounts,
+        sets: &[OpenSet],
+        riichi: bool,
+    ) -> Option<u8> {
+        match self.ext.fever {
+            Some(f) => f.mine.then_some(f.wins),
+            None => (riichi && self.fever_if_riichi(rules, hand, sets).is_some()).then_some(0),
+        }
     }
 
     /// 副露（暗槓を含む）に役牌の刻子・槓子がある
@@ -160,9 +336,11 @@ impl SeatView {
         if waits == 0 {
             return None;
         }
-        let points = |w: TileKind, riichi: RiichiKind| -> i64 {
+        // その牌のロンの点（その和了の分のレーキを引いた後）。役がなければ None
+        let points = |w: TileKind, riichi: RiichiKind, rake_wins: Option<u8>| -> Option<i64> {
             let mut h = *hand;
             h[w.index()] += 1;
+            let marks = self.marks(rules, &h, sets, 0);
             let input = WinInput {
                 rules,
                 hand: h,
@@ -181,29 +359,31 @@ impl SeatView {
                 jikaze: self.jikaze,
                 dora_indicators: &self.dora_indicators,
                 ura_indicators: &[],
-                aka: self.aka,
+                aka: marks.aka,
                 kita: self.kita,
             };
-            match yaku::evaluate(&input) {
-                Some(r) if r.yakuman > 0 || r.yaku_han() > 0 => {
-                    yaku::round_up_100(r.base * if self.oya { 6 } else { 4 })
-                }
-                _ => 0,
-            }
+            yaku::evaluate_ext(&input, &self.win_extra(marks))
+                .filter(|r| r.yakuman > 0 || r.yaku_han() > 0)
+                .map(|r| {
+                    let p = score::ron_points(rules, self.oya, r.base);
+                    score::points_after_rake(rules, p, rake_wins)
+                })
         };
+        let dama_rake = self.rake_wins(rules, hand, sets, false);
+        let riichi_rake = self.rake_wins(rules, hand, sets, closed);
         let mut info = WaitInfo::default();
         let (mut dama_sum, mut riichi_sum) = (0i64, 0i64);
         for w in agari::mask_kinds(waits) {
             let n = unseen[w.index()];
             info.kinds += 1;
             info.remaining += n;
-            let d = points(w, RiichiKind::None);
-            if d > 0 {
+            if let Some(d) = points(w, RiichiKind::None, dama_rake) {
                 info.dama_remaining += n;
+                dama_sum += d * i64::from(n);
             }
-            dama_sum += d * i64::from(n);
             if closed {
-                riichi_sum += points(w, RiichiKind::Single) * i64::from(n);
+                let r = points(w, RiichiKind::Single, riichi_rake).unwrap_or(0);
+                riichi_sum += r * i64::from(n);
             }
         }
         if info.remaining > 0 {
@@ -578,6 +758,35 @@ impl Kyoku {
             aka: p.aka_total(),
             kita: p.kita,
             riichi_genbutsu,
+            ext: self.seat_ext(seat),
+        }
+    }
+
+    /// 席 `seat` の見え方のうち、天鳳三麻・雀魂三麻にない情報
+    fn seat_ext(&self, seat: u8) -> SeatExt {
+        let p = &self.players[usize::from(seat)];
+        let mut pulled = p.nuki;
+        pulled[NORTH] = 0;
+        let sevens = |v: Variant, held: usize| {
+            [0, 1, 2].map(|s| {
+                let in_melds = p
+                    .melds
+                    .iter()
+                    .flat_map(|m| m.tiles.iter())
+                    .filter(|t| t.variant() == v && t.kind().index() == SEVEN_KINDS[s])
+                    .count() as u8;
+                p.marked[held + s] + in_melds
+            })
+        };
+        SeatExt {
+            pulled,
+            red_sevens: sevens(Variant::Red, 3),
+            rainbow_sevens: sevens(Variant::Rainbow, 6),
+            north_yakuhai: self.rules.kita.north_as_meld == NorthAsMeld::Yakuhai,
+            fever: self.fever.map(|f| FeverSeen {
+                mine: f.seat == seat,
+                wins: f.wins,
+            }),
         }
     }
 
@@ -750,7 +959,7 @@ impl Kyoku {
 
 #[cfg(test)]
 mod tests {
-    use super::{KanAct, NUM_KINDS, SeatView};
+    use super::{KanAct, NUM_KINDS, SeatExt, SeatView};
     use crate::rules::presets;
     use crate::scenario::Scenario;
     use crate::shanten::ShantenCalc;
@@ -992,6 +1201,7 @@ mod tests {
             aka: 0,
             kita: 0,
             riichi_genbutsu: Vec::new(),
+            ext: SeatExt::default(),
         }
     }
 
