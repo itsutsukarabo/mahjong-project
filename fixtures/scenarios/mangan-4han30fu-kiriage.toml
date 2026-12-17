@@ -4,7 +4,7 @@ title = "4翻30符の切り上げ満貫（三麻）"
 description = "席0（親）が 1巡目は普通に打牌し、2巡目に立直。1巡回った後（一発なし）、席1 が切った 9s を席0 が平和・両面でロンする。立直・平和・ドラ2（9p の雀頭）の 4翻30符。ルールは天鳳三麻に切り上げ満貫（points.kiriage_mangan = true）を足したもの"
 expect_text = "席0 の和了は 4翻30符で、切り上げ満貫により満貫（hora.limit = mangan）。親の満貫 12,000（切り上げがなければ 11,600）"
 source = "オーナー指示（2026-11-29）：3・4 翻の満貫（例：4翻30符）が出る局面を牌譜再生画面のテストに使う"
-rules = "tenhou-sanma"
+rules = "tenhou-sanma-v1"  # 書き出した牌譜（logs/）は直す前の値で作った（2026-12-18、凍結した名前）
 overrides = "[points]\nkiriage_mangan = true"
 script = [
     "0=dahai:E",

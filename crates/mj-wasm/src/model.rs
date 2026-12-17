@@ -170,7 +170,8 @@ pub fn check_manifest_rules(text: &str, game: &Rules) -> Value {
         m["rules"]["overrides"].as_str(),
     ) {
         (Some("tenhou-sanma"), Some(o)) => {
-            match std::panic::catch_unwind(|| presets::with(&presets::tenhou_sanma(), o)) {
+            // manifest の "tenhou-sanma" は、学んだ時（2026-12-18 の直しの前）の値 ＝ 凍結した `tenhou-sanma-v1`
+            match std::panic::catch_unwind(|| presets::with(&presets::tenhou_sanma_v1(), o)) {
                 Ok(r) => {
                     let (play, other): (Vec<_>, Vec<_>) =
                         diff(&r, game).into_iter().partition(|d| d.play);

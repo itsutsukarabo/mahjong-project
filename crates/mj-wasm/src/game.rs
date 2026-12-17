@@ -48,11 +48,13 @@ impl Length {
     }
 }
 
-/// 対局の形ごとのルール：天鳳三麻のプリセット（半荘はプリセットのまま `table.length = "hanchan"`、西入あり）。1 局戦は長さだけ替える
+/// 対局の形ごとのルール：天鳳三麻のプリセット（半荘はプリセットのまま `table.length = "hanchan"`、西入あり）。1 局戦は長さだけ替える。
+/// 当面は凍結した直す前の値（`tenhou-sanma-v1`。s3@u560 が直す前の本場で学んだため。新しいルールへの切り替えはオーナーが決める、
+/// 2026-12-18、SANMA_RULES_FIX_PLAN §6 の 3）
 pub fn game_rules_for(length: Length) -> Rules {
     match length {
-        Length::Single => presets::with(&presets::tenhou_sanma(), SINGLE),
-        Length::Hanchan => presets::tenhou_sanma(),
+        Length::Single => presets::with(&presets::tenhou_sanma_v1(), SINGLE),
+        Length::Hanchan => presets::tenhou_sanma_v1(),
     }
 }
 

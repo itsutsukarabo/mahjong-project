@@ -990,7 +990,8 @@ fn a_pending_kan_dora_before_a_chankan_decision_is_not_a_pass() {
     // 席 0：5s を引いて S を切ると 8p だけの待ち
     let s0 = "1p 2p 3p 4p 5p 6p 7p 9p 3s 4s E E S";
     let s2 = "8p C F F P P W W 6s 6s 2s 2p 3p";
-    for rules in [presets::tenhou_sanma(), presets::mjsoul_sanma()] {
+    // この並びになるのは直す前の値（ankan_immediate_after_pass・加槓の宣言でめくる）：凍結した名前で（2026-12-18 の三麻のルールの値の直しの前の値。凍結した名前、SANMA_RULES_FIX_PLAN §2）
+    for rules in [presets::tenhou_sanma_v1(), presets::mjsoul_sanma_v1()] {
         let obs = Observer::new(&rules);
         for (daiminkan, riichi) in [(false, false), (false, true), (true, false), (true, true)] {
             let at = format!("daiminkan {daiminkan} riichi {riichi}");

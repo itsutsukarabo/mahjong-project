@@ -6,9 +6,10 @@ use mj_log::write::rules_json;
 #[test]
 fn added_keys_default_to_legacy_values() {
     // 足したキーのない牌譜（形式 0.6 まで）の rules を読むと、足す前の動作の値になる（serde の既定値と ADDED_KEYS が同じ）
+    // 足したキーが全部足す前の値のプリセット（天鳳三麻・雀魂三麻は凍結した名前（2026-12-18 の三麻のルールの値の直しの前の値。凍結した名前、SANMA_RULES_FIX_PLAN §2））
     for r in [
-        presets::tenhou_sanma(),
-        presets::mjsoul_sanma(),
+        presets::tenhou_sanma_v1(),
+        presets::mjsoul_sanma_v1(),
         presets::test_yonma(),
     ] {
         let mut v = serde_json::to_value(&r).unwrap();
@@ -29,7 +30,7 @@ fn added_keys_default_to_legacy_values() {
 #[test]
 fn log_rules_omit_added_keys_only_at_legacy_values() {
     // 足す前の動作の値なら書かない（足す前の牌譜と同じ）。違う値なら書く。どちらも読み直すと同じ Rules。ほかのキーの順番は変えない
-    let r = presets::tenhou_sanma();
+    let r = presets::tenhou_sanma_v1();
     let v = rules_json(&r);
     let mut full = serde_json::to_value(&r).unwrap();
     for (key, _) in ADDED_KEYS {

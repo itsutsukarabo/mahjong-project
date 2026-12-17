@@ -37,11 +37,8 @@ fn main() {
     let with_x = args.iter().any(|a| a == "--x");
     let mut x_time = Duration::ZERO;
     let mut digest_x = 0xcbf2_9ce4_8422_2325u64;
-    let rules = match rules_name.as_str() {
-        "tenhou-sanma" => presets::tenhou_sanma(),
-        "mjsoul-sanma" => presets::mjsoul_sanma(),
-        _ => presets::test_yonma(),
-    };
+    // 名前は `presets::by_name`（凍結した tenhou-sanma-v1・mjsoul-sanma-v1 も。2026-12-18、SANMA_RULES_FIX_PLAN §3）
+    let rules = presets::by_name(&rules_name).unwrap_or_else(presets::test_yonma);
     let bot = RuleBot::new(&rules);
     let obs = Observer::new(&rules);
     let reward = RewardInput::default();

@@ -168,9 +168,10 @@ fn log_visibility_ryukyoku_reveal_each_value() {
 fn sample_rules_equal_main_preset() {
     let ev = parse_jsonl(FULL).unwrap();
     let in_log: Rules = serde_json::from_value(ev[0]["rules"].clone()).unwrap();
-    assert_eq!(in_log, mj_core::rules::presets::tenhou_sanma());
+    // 見本の牌譜は直す前の値で作った：凍結した名前と比べる（2026-12-18 の三麻のルールの値の直しの前の値。凍結した名前、SANMA_RULES_FIX_PLAN §2）
+    assert_eq!(in_log, mj_core::rules::presets::tenhou_sanma_v1());
     // 書き方も Rust の牌譜の書き出しと同じ（足したキーは足す前の動作の値なら書かない。LOG_FORMAT §4.3）
-    let want = mj_log::write::rules_json(&mj_core::rules::presets::tenhou_sanma());
+    let want = mj_log::write::rules_json(&mj_core::rules::presets::tenhou_sanma_v1());
     let got: std::collections::BTreeSet<String> = ev[0]["rules"]
         .as_object()
         .unwrap()

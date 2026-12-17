@@ -76,8 +76,9 @@ fn tenhou_and_mjsoul_observations_are_unchanged() {
     let full = std::env::var_os("MJ_FULL").is_some();
     let games = if full { 40 } else { 2 };
     let got = [
-        digest(&presets::tenhou_sanma(), games),
-        digest(&presets::mjsoul_sanma(), games),
+        // 指紋は直す前の値で取った：凍結した名前で回す（2026-12-18 の三麻のルールの値の直しの前の値。凍結した名前、SANMA_RULES_FIX_PLAN §2）
+        digest(&presets::tenhou_sanma_v1(), games),
+        digest(&presets::mjsoul_sanma_v1(), games),
     ];
     assert_eq!(got, if full { WANT_40 } else { WANT_2 }, "{got:#x?}");
 }

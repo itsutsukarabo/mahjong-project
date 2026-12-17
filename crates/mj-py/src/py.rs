@@ -691,14 +691,10 @@ impl VecEnv {
 /// 行動の番号（0〜324）の表記（DECISION_POINTS §5。注釈の `decision`・`choices` に使う）
 /// プリセットの名前と上書き（TOML）からルールを作る
 fn build_rules(rules: &str, overrides: &str) -> PyResult<mj_core::rules::Rules> {
-    let base = match rules {
-        "tenhou-sanma" => presets::tenhou_sanma(),
-        "mjsoul-sanma" => presets::mjsoul_sanma(),
-        "test-yonma" => presets::test_yonma(),
-        // 点数・局の進みの関数だけ。学習の環境（`Env`）は、観測・行動の番号が入る段 F1-5b まで断る
-        "fever-sanma" => presets::fever_sanma(),
-        other => return Err(PyValueError::new_err(format!("unknown rules {other}"))),
-    };
+    // 名前は mj-core の `presets::by_name`（tenhou-sanma・mjsoul-sanma・凍結した tenhou-sanma-v1・mjsoul-sanma-v1・
+    // fever-sanma・test-yonma。2026-12-18、SANMA_RULES_FIX_PLAN §3）
+    let base = presets::by_name(rules)
+        .ok_or_else(|| PyValueError::new_err(format!("unknown rules {rules}")))?;
     Ok(if overrides.is_empty() {
         base
     } else {

@@ -38,7 +38,8 @@ const CASES: &[(&str, &str, Option<&str>, u64)] = &[
 
 fn rules_for(name: &str, length: Option<&str>) -> Rules {
     let base = match name {
-        "tenhou-sanma" => presets::tenhou_sanma(),
+        // 金の牌譜は直す前の値で作った：凍結した名前で読む（2026-12-18 の三麻のルールの値の直しの前の値。凍結した名前、SANMA_RULES_FIX_PLAN §2）
+        "tenhou-sanma" => presets::tenhou_sanma_v1(),
         "test-yonma" => presets::test_yonma(),
         _ => panic!("unknown rules {name}"),
     };

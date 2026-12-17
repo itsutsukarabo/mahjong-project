@@ -164,6 +164,9 @@ pub fn preset(name: &str) -> Result<Rules, String> {
     Ok(match name {
         "tenhou-sanma" => presets::tenhou_sanma(),
         "mjsoul-sanma" => presets::mjsoul_sanma(),
+        // 凍結した名前（2026-12-18、SANMA_RULES_FIX_PLAN §2）
+        "tenhou-sanma-v1" => presets::tenhou_sanma_v1(),
+        "mjsoul-sanma-v1" => presets::mjsoul_sanma_v1(),
         "test-yonma" => presets::test_yonma(),
         "fever-sanma" => presets::fever_sanma(),
         other => return Err(format!("unknown rules {other}")),

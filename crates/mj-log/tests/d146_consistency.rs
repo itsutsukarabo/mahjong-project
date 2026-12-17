@@ -177,13 +177,14 @@ fn tsumogiri_fields_are_consistent_in_self_play() {
     let mut counts: BTreeMap<&'static str, usize> = BTreeMap::new();
     for (name, rules, want) in [
         (
+            // 指紋は直す前の値で取った：凍結した名前で（2026-12-18 の三麻のルールの値の直しの前の値。凍結した名前、SANMA_RULES_FIX_PLAN §2）
             "tenhou-sanma",
-            presets::tenhou_sanma(),
+            presets::tenhou_sanma_v1(),
             (1336, 7100800070810730140),
         ),
         (
             "mjsoul-sanma",
-            presets::mjsoul_sanma(),
+            presets::mjsoul_sanma_v1(),
             (1368, 13791395085215958005),
         ),
     ] {

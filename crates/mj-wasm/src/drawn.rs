@@ -668,7 +668,7 @@ mod tests {
         if std::env::var("MJ_WRITE_V06").is_err() {
             return;
         }
-        let rules = presets::tenhou_sanma();
+        let rules = presets::tenhou_sanma_v1();
         let mut best: Option<(usize, u64, Vec<Value>)> = None;
         for seed in 0..300u64 {
             let mut rng = ChaCha8Rng::seed_from_u64(seed ^ 0xd145);

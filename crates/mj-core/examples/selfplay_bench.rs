@@ -97,11 +97,8 @@ fn main() {
             _ => panic!("unknown {a}"),
         }
     }
-    let base = match rules_name.as_str() {
-        "tenhou-sanma" => presets::tenhou_sanma(),
-        "test-yonma" => presets::test_yonma(),
-        _ => panic!("unknown rules"),
-    };
+    // 名前は `presets::by_name`（凍結した tenhou-sanma-v1・mjsoul-sanma-v1 も。2026-12-18、SANMA_RULES_FIX_PLAN §3）
+    let base = presets::by_name(&rules_name).expect("unknown rules");
     let rules = if mode == "single" {
         presets::with(&base, "[table]\nlength = 'single'")
     } else {

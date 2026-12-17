@@ -115,7 +115,8 @@ def play_rows(rules: str, games: int, length: str, seed: int) -> dict:
 def test_d147_observations_rewards_and_records_unchanged(rules, length, games):
     """全部の判断ポイントの観測（バイト）・選んだ行動・対局の終わりの記録（報酬・統計・予測の頭の答え・RuleBot の判断）が実装の前と同じ。
     北抜き・暗槓・加槓を通る局が入っている"""
-    r = play_rows(rules, games, length, 20261206)
+    # 金の値は直す前の値で取った：凍結した名前で回す（2026-12-18、SANMA_RULES_FIX_PLAN §2。金の値の鍵は今の名前のまま）
+    r = play_rows(f"{rules}-v1", games, length, 20261206)
     assert r["events"]["kita"] > 0 and r["events"]["ankan"] > 0 and r["events"]["kakan"] > 0, r["events"]
     check_golden(f"rows/{rules}/{length}", r)
 
@@ -133,6 +134,9 @@ def test_d147_action_space_unchanged():
 
 def tiny_cfg():
     cfg = load(CONFIGS / "tiny-test.toml")
+    # 金の値は直す前の値で取った：凍結した名前で回す（2026-12-18、SANMA_RULES_FIX_PLAN §2）
+    assert cfg.env.rules == "tenhou-sanma"
+    cfg.env.rules = "tenhou-sanma-v1"
     cfg.env.threads = 1
     cfg.samples.every = 0
     return cfg

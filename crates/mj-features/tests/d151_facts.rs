@@ -160,10 +160,13 @@ fn ron_kinds_by_opponent_add_up_to_deal_in_kinds() {
 fn tenpai_by_rule_follows_keishiki_tenpai() {
     // 4 枚使いの単騎だけの形（1p〜9p ＋ 1s1s1s ＋ 1s：1s 待ちだが 1s は自分で 4 枚）
     let h = "1p 2p 3p 4p 5p 6p 7p 8p 9p 1s 1s 1s 1s";
-    let k = Scenario::new(sanma(), &[J0, h, J2]).draws("E").kyoku();
+    // 凍結した天鳳三麻（2026-12-18 の三麻のルールの値の直しの前の値。凍結した名前、SANMA_RULES_FIX_PLAN §2）。直した天鳳三麻は雀魂三麻と同じ no_pure_karaten
+    let k = Scenario::new(presets::tenhou_sanma_v1(), &[J0, h, J2])
+        .draws("E")
+        .kyoku();
     assert!(
         k.tenpai_by_rule(1),
-        "天鳳三麻：純カラも聴牌（keishiki_tenpai = any）"
+        "天鳳三麻（凍結）：純カラも聴牌（keishiki_tenpai = any）"
     );
     let k = Scenario::new(presets::mjsoul_sanma(), &[J0, h, J2])
         .draws("E")

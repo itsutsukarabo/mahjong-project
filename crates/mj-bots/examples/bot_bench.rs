@@ -123,12 +123,9 @@ fn main() {
     let games: u64 = get("--games", "2000").parse().expect("--games");
     let threads: u64 = get("--threads", "1").parse().expect("--threads");
     let seed: u64 = get("--seed", "1").parse().expect("--seed");
-    let base = match rules_name.as_str() {
-        "tenhou-sanma" => presets::tenhou_sanma(),
-        "mjsoul-sanma" => presets::mjsoul_sanma(),
-        "test-yonma" => presets::test_yonma(),
-        other => panic!("unknown rules {other}"),
-    };
+    // 名前は `presets::by_name`（凍結した tenhou-sanma-v1・mjsoul-sanma-v1 も。2026-12-18、SANMA_RULES_FIX_PLAN §3）
+    let base =
+        presets::by_name(&rules_name).unwrap_or_else(|| panic!("unknown rules {rules_name}"));
     let rules = if mode == "single" {
         presets::with(&base, "[table]\nlength = 'single'")
     } else {
