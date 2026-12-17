@@ -1004,3 +1004,15 @@
 - **B6 の 1・2** も新しい観測の版の設計に入れる（OBS_V2_PLAN §3〜§5）
 - **始め方と本 2 の形（オーナー 2026-12-13、報告の後）**：案 X で始める（本 1 ＝ `s3d1` を 2026-12-13 10:50 に開始）。本 2 は `s3d2`：どのミニバッチにも 32 個ずつ使い回す・係数 0.2・目標は (a′)。
   回す時期は本 1 の後にオーナーが決める。配信に「選んだ手との差」を出す（8793 番）。8791・8792 は止め、8790（u560）は予備に残す
+
+## D-173 天鳳三麻・雀魂三麻のルールの値の直しと、直す前の値の凍結（オーナー 2026-12-18、`docs/research/SANMA_RULES_FIX_PLAN.md`）
+- **値**（`rules/tenhou-sanma.toml`・`rules/mjsoul-sanma.toml`）：
+  - 本場はロン 200・ツモ 1 人 100（両方）
+  - 後めくりのカンドラは打牌の直後・応答の前にめくり、その打牌へのロンに乗る（`dora.kan_dora_timing = "ankan_immediate"`。**D-033 の前の 2026-11-28 の回答 C を置き換える**）
+  - 4 枚使いの単騎待ちだけの立直はできない（`riichi.pure_karaten_riichi = false`。**D-033 B1 を置き換える**）
+  - 天鳳三麻の 4 枚使いの単騎の流局はノーテン（`draws.keishiki_tenpai = "no_pure_karaten"`。天鳳のマニュアルの全文「5枚目を待つ聴牌あり(手牌＝純手牌＋副露手牌として純手牌で４枚使用していなければ成立)」。前の I-1 の `any` は、T4 の引用がカッコの中の条件を省いていた）
+  - 足したキー（RiichiEnv 0.4.12 の名前と動き）：`dora.chankan_precedes_pending_kan_dora`（天鳳 true・雀魂 false）、`dora.kita_ron_precedes_pending_kan_dora`（天鳳 true・雀魂 false）、`draws.kita_after_fourth_kan_aborts`（天鳳 true・雀魂 false）
+- **凍結**：直す前の値を `tenhou-sanma-v1`・`mjsoul-sanma-v1` として残す。D-147 の A テスト、前の指紋・金の牌譜・見本の牌譜は凍結の名前で回し、1 ビットも変えない
+- **対戦**は当面、凍結した `tenhou-sanma-v1` で打つ（s3@u560 が直す前の本場で学んだため）。新しいルールへの切り替えは、新しいモデルができた時にオーナーが決める
+- **フィーバーのプリセット**は変えない（`pure_karaten_riichi = true`・`keishiki_tenpai = "any"` のまま）。足したキーは今の動きの値（false・true・false）。どの槓もすぐにめくる（D-171）ので、`chankan_precedes_pending_kan_dora = true` にすると加槓したその槓のドラを槍槓の後に回すことになり D-171 に反する
+- カタログの既定は直した天鳳三麻と同じ（本場 200／100 など）

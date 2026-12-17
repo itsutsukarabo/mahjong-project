@@ -18,7 +18,7 @@
 | `table.tobi_single_kyoku` | `none` | 確認済み | D-012（オーナーの決定）。1局戦だけ |
 | `log_visibility.ankan`・`ryukyoku_reveal` | `open`・`tenpai_only` | 対象外 | 牌譜の公開範囲で、対局の結果に影響しない |
 | `chips.values.*`（8項目） | 天鳳の雀荘戦の値 | 対象外 | `chips.enabled = false` なので使わない |
-| `yakuman.pao_tsumo_honba` | `tsumo_total` | 対象外 | 天鳳三麻ではどちらの値でも同じ額（ロン 1000 ＝ ツモ 500 × 2人） |
+| `yakuman.pao_tsumo_honba` | `tsumo_total` | 対象外 | 天鳳三麻ではどちらの値でも同じ額（ロン 200 ＝ ツモ 100 × 2人。2026-12-18 の D-173 の後。凍結した v1 もロン 1000 ＝ ツモ 500 × 2人で同じ） |
 
 → カタログの項目では、**天鳳三麻の対局の結果に影響する「本PJ」の値はない**。
 

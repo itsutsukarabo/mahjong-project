@@ -33,8 +33,8 @@
 | 旧番号 | 項目 | 回答 |
 |---|---|---|
 | Q1 | 対局の長さ（`table.length`） | 東南戦（`hanchan`） |
-| Q2 | 本場（ロン）（`points.honba_ron`） | 300点 |
-| Q3 | 本場（ツモ）（`points.honba_tsumo_each`） | 100点 |
+| Q2 | 本場（ロン）（`points.honba_ron`） | 300点（2026-12-18 に D-173 で 200点に直した。凍結した `mjsoul-sanma-v1` は 300点） |
+| Q3 | 本場（ツモ）（`points.honba_tsumo_each`） | 100点（2026-12-18 も同じ） |
 | Q4 | 聴牌料（`points.noten_penalty_total`） | 2000点 |
 | Q5 | 立直の供託（`points.riichi_deposit`） | 1000点 |
 | Q6 | 切り上げ満貫（`points.kiriage_mangan`） | 切り上げない |
@@ -62,7 +62,7 @@
 ### I 節（カタログで表せなかったルール）の回答
 | | 内容 | 天鳳三麻 | 雀魂三麻 | 反映したキー |
 |---|---|---|---|---|
-| I-1 | 形式聴牌の4枚使いの単騎待ち | `any`（T4「5枚目を待つ聴牌あり」） | `no_pure_karaten`（役のない聴牌は聴牌、4枚使いの単騎待ちだけノーテン） | `draws.keishiki_tenpai` を `any`／`no_pure_karaten`／`yaku_required` の3択にした |
+| I-1 | 形式聴牌の4枚使いの単騎待ち | `any`（T4「5枚目を待つ聴牌あり」）。**2026-12-18 に D-173 で `no_pure_karaten` に直した**：T4 の全文は「5枚目を待つ聴牌あり(手牌＝純手牌＋副露手牌として純手牌で４枚使用していなければ成立)」で、この引用はカッコの中の条件を省いていた。凍結した v1 は `any` | `no_pure_karaten`（役のない聴牌は聴牌、4枚使いの単騎待ちだけノーテン） | `draws.keishiki_tenpai` を `any`／`no_pure_karaten`／`yaku_required` の3択にした |
 | I-2 | 延長戦中に誰かが終了点数に届いても、親が連荘するとき（親の和了・聴牌）は続ける（和了止め・聴牌止めを除く） | 続ける | 続ける | `table.extension_renchan = "continue"`（両プリセットとも。延長戦でない最終局も同じ扱い） |
 | I-3 | 包の積み棒と、複合役満の責任払いの範囲（下の詳細仕様） | 積み棒は包の人・全額が責任払い | 積み棒は包の人・包の役満の分だけ責任払い | `yakuman.pao_honba`（`pao`）、`yakuman.pao_scope`（`full`／`pao_yaku_only`）。ツモの積み棒の額は上の Q1 |
 | I-4 | 天和の和了牌 | 最も高得点になる牌 | 最も高得点になる牌 | `yakuman.tenhou_win_tile = "best"`（天鳳はダブル役満がないので点数は変わらないが、処理をそろえる） |

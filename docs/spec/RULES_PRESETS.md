@@ -34,7 +34,7 @@
 | 回答 | キーと値 | 補足 |
 |---|---|---|
 | ツモの支払い：ツモ損あり | `points.tsumo_payment = "loss"` | |
-| 本場：ロン 1000点、ツモ 1人500点（1本場あたり） | `points.honba_ron = 1000`、`points.honba_tsumo_each = 500` | |
+| 本場：ロン 1000点、ツモ 1人500点（1本場あたり） | `points.honba_ron = 1000`、`points.honba_tsumo_each = 500` | 2026-12-18 に 200・100 へ直した（D-173）。凍結した `tenhou-sanma-v1` は 1000・500 のまま |
 | 流局時の聴牌料：場に 2000点 | `points.noten_penalty_total = 2000` | 聴牌1人なら 2000 を受け取り（ノーテン2人が1000ずつ）、聴牌2人なら 1000 ずつ受け取る（ノーテン1人が2000） |
 | 立直の供託：1000点 | `points.riichi_deposit = 1000` | 数値の設定として持つ |
 | 西入の終了条件：~~30000点~~ → **40000点**以上の人が出たら終了（2026-11-26 にオーナーが訂正：三人打ちのトップ条件は40000点）。供託を含めるかもフラグ、既定は含めない | `table.extension_threshold = 40000`、`table.extension_threshold_counts_kyotaku = false` | 同じ点数を「南3局の終了時に西入するか」の判定にも使う（カタログ `table.extension_threshold` の定義。トップ条件として入る・抜けるの両方に使うことは訂正で確定） |
@@ -53,11 +53,11 @@
 | 回答 | キーと値 | 補足 |
 |---|---|---|
 | B. 海底牌での槓・北抜き：不可（天鳳・雀魂とも） | キーなし | 王牌を常に `wall.dead_wall` 枚に保つ処理から導かれる、今のエンジンの動作と同じ（DECISION_POINTS #14） |
-| C. 明槓・加槓の後の打牌がロンされたら、その槓のカンドラは乗らない（天鳳・雀魂とも） | `dora.kan_dora_timing = "ankan_immediate_after_pass"`（値を足した） | 後めくりのカンドラを、打牌が通った後（ロンがなかった場合）にめくる。majiang-core（打牌の直後、応答の前）は `ankan_immediate` のまま残し、四麻のテスト用ルールで使う |
+| C. 明槓・加槓の後の打牌がロンされたら、その槓のカンドラは乗らない（天鳳・雀魂とも）。**2026-12-18 に D-173 で直した**（乗る。`ankan_immediate`。凍結した v1 はこの回答のまま） | `dora.kan_dora_timing = "ankan_immediate_after_pass"`（値を足した） | 後めくりのカンドラを、打牌が通った後（ロンがなかった場合）にめくる。majiang-core（打牌の直後、応答の前）は `ankan_immediate` のまま残し、四麻のテスト用ルールで使う |
 | D. 流し満貫：聴牌料の清算を満貫の清算に代える。連荘は親の聴牌で決める（天鳳・雀魂とも） | `draws.nagashi_mangan = true` | 今のエンジンの動作と同じ（前回 Claude Code が決めていた点が確認された） |
 | E. ツモ損での包のツモ：包の人が払うのはツモ損後の合計額（子の役満 24000、親の役満 32000。天鳳・雀魂とも） | キーなし（`yakuman.pao` の説明を直した） | それまでの動作（ロンと同じ額 32000）を直した。テスト `pao_tsumo_with_tsumo_payment` |
 | F. 三麻の立直：ツモ山の残りが3枚以上必要（天鳳・雀魂とも） | `riichi.requires_draw = true` | 今のエンジンの動作と同じ（残りが人数以上） |
-| I-1. 形式聴牌：天鳳 `any`、雀魂 `no_pure_karaten` | `draws.keishiki_tenpai` を真偽値から3択に変えた | 四麻のテスト用ルールは `any` |
+| I-1. 形式聴牌：天鳳 `any`、雀魂 `no_pure_karaten`。**2026-12-18 に D-173 で天鳳を `no_pure_karaten` に直した**（T4 の引用がカッコの中の条件を省いていた。凍結した v1 は `any`） | `draws.keishiki_tenpai` を真偽値から3択に変えた | 四麻のテスト用ルールは `any` |
 | I-2. 延長戦中も親が連荘するときは続ける（延長戦でない最終局も同じ） | `table.extension_renchan = "continue"`（キーを足した） | それまでの動作（誰かが届いたら終わる）は `end_if_reached` として残した。majiang-core の既定（延長戦方式 1）がこちらで、四麻の局単位の差分テストで使う。テスト `extension_renchan_continue_and_end_if_reached` |
 | I-3. 包の積み棒は包の人が全額。複合役満の範囲は天鳳 `full`、雀魂 `pao_yaku_only` | `yakuman.pao_honba = "pao"`、`yakuman.pao_scope`（キーを足した） | ツモの積み棒の額 `yakuman.pao_tsumo_honba` は雀魂三麻で2通りに読めるので仮（質問票 Q1） |
 | I-4. 天和の和了牌：最も高得点になる牌（天鳳・雀魂とも） | `yakuman.tenhou_win_tile = "best"`（キーを足した） | 四麻のテスト用ルールは `drawn`（majiang-core） |
@@ -92,8 +92,8 @@
 | `points.returning` | `40000` | T3「35000開始の40000点返し」 | `35000` | M4「35000点開始の35000点返し」 |
 | `points.uma` | `[20000, 0, -20000]` | T3「順位ウマ +20, 0, -20」 | `[15000, 0, -15000]` | M4「ウマ15-0-15（順位ウマのみ）」 |
 | `points.tsumo_payment` | `loss` | **オーナー確認（2026-11-22）**「ツモ損あり」 | `loss` | M1「三人麻雀段位戦ではツモ損が有効です」 |
-| `points.honba_ron` | `1000` | **オーナー確認（2026-11-22）**「ロン和了 1000点（1本場あたり）」 | `300` | **オーナー確認（2026-11-28）**質問票 Q2 |
-| `points.honba_tsumo_each` | `500` | **オーナー確認（2026-11-22）**「ツモ和了 1人500点（1本場あたり）」 | `100` | **オーナー確認（2026-11-28）**質問票 Q3 |
+| `points.honba_ron` | `200` | **オーナー 2026-12-18**（D-173）。TJ の雀荘戦の表「三南=200」。RiichiEnv 0.4.12 `score.rs`。前の 1000（オーナー確認 2026-11-22）は凍結した v1 に残す | `200` | **オーナー 2026-12-18**（D-173。RiichiEnv の雀魂の設定と同じ）。前の 300（質問票 Q2）は v1 に残す |
+| `points.honba_tsumo_each` | `100` | **オーナー 2026-12-18**（D-173）。ロン 200 の 2 人分。前の 500（オーナー確認 2026-11-22）は v1 に残す | `100` | **オーナー確認（2026-11-28）**質問票 Q3（2026-12-18 も同じ値） |
 | `points.noten_penalty_total` | `2000` | **オーナー確認（2026-11-22）**「場に 2000点」 | `2000` | **オーナー確認（2026-11-28）**質問票 Q4 |
 | `points.riichi_deposit` | `1000` | **オーナー確認（2026-11-22）**「1000点」 | `1000` | **オーナー確認（2026-11-28）**質問票 Q5 |
 | `points.kiriage_mangan` | `false` | 雀荘戦との差から（TJ「切り上げ満貫」） | `false` | **オーナー確認（2026-11-28）**質問票 Q6 |
@@ -162,7 +162,7 @@
 | `riichi.furiten_riichi` | `true` | T4「振聴リーチあり」 | `true` | M4「フリテンリーチあり」 |
 | `riichi.ankan_after_riichi` | `wait_unchanged` | T4「待ちが変わらない場合のみ。送り槓不可、牌姿や役の増減は不問」 | `wait_unchanged` | M4「待ち牌の種類が変わらない場合のみ。送り槓不可、牌姿や役の増減は不問」 |
 | `riichi.no_deposit_on_deal_in` | `true` | T4「リーチ宣言牌で放銃した場合は供託料は発生しない」 | `true` | **オーナー確認（2026-11-28）**質問票 Q14 |
-| `riichi.pure_karaten_riichi` | `true` | **オーナー確認（2026-11-28）**D-033 B1（今の動作のまま） | `true` | **オーナー確認（2026-11-28）**D-033 B1（今の動作のまま） |
+| `riichi.pure_karaten_riichi` | `false` | **オーナー 2026-12-18**（D-173、D-033 B1 を直した）。RiichiEnv 0.4.12 `hand_evaluator_3p.rs`。v1 は `true` | `false` | **オーナー 2026-12-18**（D-173）。M4「カラテンの形式は手持ち4枚での単騎待ちのみ不可」とも合う。v1 は `true` |
 
 ### E''. ドラ・一発（`dora`）
 
@@ -172,7 +172,9 @@
 | `dora.ura` | `true` | TY【懸賞】裏ドラ | `true` | M4「槓ドラ/槓裏あり」（裏ドラがある前提） |
 | `dora.kan_dora` | `true` | T4「カンドラ/カン裏あり」 | `true` | M4「槓ドラ/槓裏あり」 |
 | `dora.kan_ura` | `true` | T4「カンドラ/カン裏あり」 | `true` | M4「槓ドラ/槓裏あり」 |
-| `dora.kan_dora_timing` | `ankan_immediate_after_pass` | 「暗槓は即乗り、明槓/加槓は後めくり」＋**オーナー確認（2026-11-28）**回答C「ロンされたらその槓のカンドラは乗らない」 | `ankan_immediate_after_pass` | M4「暗槓は即乗り、明槓/加槓は後めくり（打牌後または続く槓の直前）」＋**オーナー確認（2026-11-28）**回答C（ロンされたら乗らない） |
+| `dora.kan_dora_timing` | `ankan_immediate` | T4「明槓/加槓は後めくり（打牌または続く嶺上の直前）」＋**オーナー 2026-12-18**（D-173、回答C を直した：打牌の直後・応答の前にめくり、その打牌へのロンに乗る）。v1 は `ankan_immediate_after_pass` | `ankan_immediate` | M4「暗槓は即乗り、明槓/加槓は後めくり（打牌後または続く槓の直前）」＋**オーナー 2026-12-18**（D-173）。v1 は `ankan_immediate_after_pass` |
+| `dora.chankan_precedes_pending_kan_dora` | `true` | T4「続く嶺上の直前」＋**オーナー 2026-12-18**（D-173）：前の槓の後めくりのドラは、加槓への槍槓が通った後（嶺上牌の直前）にめくる。RiichiEnv 0.4.12 の天鳳の設定。2026-12-18 に足したキー、v1 は `false` | `false` | 加槓の宣言でめくる（今の動作。RiichiEnv の雀魂の設定） |
+| `dora.kita_ron_precedes_pending_kan_dora` | `true` | 北抜きへのロンの判定が先（今の動作。RiichiEnv の天鳳の設定）。2026-12-18 に足したキー | `false` | **オーナー 2026-12-18**（D-173）：北抜きの宣言でめくり、北へのロンに乗る。RiichiEnv の雀魂の設定。v1 は `true` |
 | `dora.kan_dora_on_kita` | `true` | **オーナー確認（2026-11-28）**「北抜きを宣言し、その補充のための嶺上牌をツモる直前にめくる」 | `true` | **オーナー確認（2026-11-28）**（天鳳三麻と同じ） |
 | `dora.ippatsu_on_chankan` | `true` | **オーナー確認（2026-12-03）**D-090「加槓への槍槓では一発を付ける。一発を消すのは加槓が成立した時点」（夜間の majiang-core との差分テストで見つかった） | `true` | **オーナー確認（2026-12-03）**D-090（天鳳三麻と同じ） |
 | `dora.red_seven_han` | `0` | 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2） | `0` | 本PJ（同じ） |
@@ -210,6 +212,7 @@
 |---|---|---|---|---|
 | `draws.kyushu_kyuhai` | `true` | T4 途中流局「九種九牌」 | `true` | M4「途中流局は九種九牌・四槓散了のみ」 |
 | `draws.suukaikan` | `true` | T4 途中流局「四槓散了」 | `true` | M4（前の行と同じ記述） |
+| `draws.kita_after_fourth_kan_aborts` | `true` | **オーナー 2026-12-18**（D-173）：4 回目の槓（2 人以上の槓）の後の北抜きが通ったら四槓散了。宣言の時に後めくりのドラが残っていれば流さない。RiichiEnv 0.4.12 の天鳳の設定（`state_3p/sanma.rs`）。2026-12-18 に足したキー、v1 は `false`（北抜きでは流さず、次の打牌が通った時に流れる） | `false` | **オーナー 2026-12-18**（D-173。RiichiEnv の雀魂の設定、今の動作） |
 | `draws.suukaikan_ron_only` | `true` | **オーナー確認（2026-12-03）**D-095「4回目の槓の後の打牌ではロンだけを聞く」（夜間の RiichiEnv との差分テストで見つかった） | `true` | **オーナー確認（2026-12-03）**D-095（天鳳三麻と同じ） |
 | `draws.all_riichi` | `false` | **オーナー確認（2026-11-22）**「3人全員の立直：流局しない」 | `false` | M4（前の行と同じ記述） |
 | `draws.same_wind_discards` | `false` | **オーナー確認（2026-11-22）**「第1打が3人とも同じ風牌：流局しない」 | `false` | M4（前の行と同じ記述） |
@@ -249,7 +252,7 @@
 | `yakuman.pao_ron_split` | `true` | T4「ツモ＝全額・ロン＝折半」 | `true` | M4「ツモ＝全額・ロン＝折半」 |
 | `yakuman.pao_scope` | `full` | **オーナー確認（2026-11-28）**I-3「複合役満は全額が責任払い」 | `pao_yaku_only` | M4「複合役満の場合にはパオ部分のみ責任払い」＋**オーナー確認（2026-11-28）**I-3 |
 | `yakuman.pao_honba` | `pao` | **オーナー確認（2026-11-28）**I-3「積み棒はツモでもロンでも包の人が全額」 | `pao` | M4「積み棒は包」＋**オーナー確認（2026-11-28）**I-3（ツモでもロンでも包の人が全額） |
-| `yakuman.pao_tsumo_honba` | `tsumo_total` | 本PJ（天鳳三麻は本場のロン1000＝ツモ500×2で、どちらの値でも同じ額） | `tsumo_total` | **オーナー確認（2026-11-28）**D-032「200点（1人100点×2人分）」 |
+| `yakuman.pao_tsumo_honba` | `tsumo_total` | 本PJ（天鳳三麻は本場のロン200＝ツモ100×2で、どちらの値でも同じ額。v1 もロン1000＝ツモ500×2で同じ） | `tsumo_total` | **オーナー確認（2026-11-28）**D-032「200点（1人100点×2人分）」 |
 | `yakuman.kokushi_ron_on_ankan` | `false` | TY「他家が暗槓した牌では国士無双はあがれない」 | `true` | M4「国士無双の暗槓の槍槓あり」 |
 | `yakuman.tenhou_win_tile` | `best` | **オーナー確認（2026-11-28）**I-4「手牌14枚のうち最も高得点になる牌を和了牌とみなす」 | `best` | M4「天和発生時は、最も高得点となる牌をツモ牌とする」＋**オーナー確認（2026-11-28）**I-4 |
 | `yakuman.han_value` | `40` | 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2） | `40` | 本PJ（同じ） |
@@ -311,6 +314,11 @@
 - 天鳳三麻の未確認の項目はない（テスト `tenhou_preset_has_no_provisional_values`）。`yakuman.pao_tsumo_honba` は本PJの値だが、天鳳三麻ではどちらの値でも同じ額になる
 - 祝儀の値（`chips.values.*`）は、両プリセットとも `chips.enabled = false` なので使わない。参考として天鳳の雀荘戦（TJ）の値を入れ、本PJの値として数えた
 
+## 凍結したプリセット（2026-12-18、D-173、SANMA_RULES_FIX_PLAN §2）
+- `rules/tenhou-sanma-v1.toml`・`rules/mjsoul-sanma-v1.toml`（`presets::tenhou_sanma_v1()`・`mjsoul_sanma_v1()`）は、2026-12-18 の直しの前の値の写し。足したキー 3 つは足す前の動作の値（`chankan_precedes_pending_kan_dora = false`・`kita_ron_precedes_pending_kan_dora = true`・`kita_after_fourth_kan_aborts = false`）
+- 足す前の値のキーは牌譜に書かないので、凍結の名前で打った牌譜は直しの前と同じ（LOG_FORMAT §4.3）。D-147 の A テスト・前の指紋・金の牌譜・対戦（s3@u560 が直しの前の本場で学んだため。切り替えはオーナーが決める）は凍結の名前で回す
+- 上の表の値は直した後の値。直す前の値は各行の「v1 は」の注と、凍結のファイルにある
+
 ## 両プリセットの差分（確認済みの値どうし）
 `rules/*.toml` を比べた値（雀魂の仮の値と、使わない祝儀の値を除く）。出典は上の表。
 
@@ -318,9 +326,9 @@
 |---|---|---|
 | `points.returning` | `40000` | `35000` |
 | `points.uma` | `[20000, 0, -20000]` | `[15000, 0, -15000]` |
-| `points.honba_ron` | `1000` | `300` |
-| `points.honba_tsumo_each` | `500` | `100` |
-| `draws.keishiki_tenpai` | `any` | `no_pure_karaten` |
+| `dora.chankan_precedes_pending_kan_dora` | `true` | `false` |
+| `dora.kita_ron_precedes_pending_kan_dora` | `true` | `false` |
+| `draws.kita_after_fourth_kan_aborts` | `true` | `false` |
 | `yakuman.double_special` | `false` | `true` |
 | `yakuman.pao_scope` | `full` | `pao_yaku_only` |
 | `yakuman.kokushi_ron_on_ankan` | `false` | `true` |

@@ -14,7 +14,7 @@
 | `crates/mj-py/` | RL 環境：多数の卓をまとめて進め、判断ポイントごとの観測・合法手マスクを返す（`env.rs`）。Python からは PyO3（feature `python`、maturin、`pyproject.toml`）。速さの計測 `python/bench_random.py` |
 | `crates/mj-bots/` | ルールベースのボット（`RuleBot`：シャンテン数・受け入れ・簡単な押し引き。公開の情報だけを読む）と、ボット同士の対局の統計・速さ（`examples/bot_bench.rs`） |
 | `tools/difftest-majiang/` | Rust の差分テスト本体（シャンテン数・待ち、和了・点数、四麻の局進行。生成・比較・最小化）＋ `node/`（majiang-core 1.4.1 を呼ぶハーネス） |
-| `tools/difftest-riichienv/` | 三麻の差分テスト（シャンテン数・待ち、和了・点数、北抜きを含む局進行）＋ `harness/`（RiichiEnv 0.4.11 を隔離した venv で呼ぶ Python） |
+| `tools/difftest-riichienv/` | 三麻の差分テスト（シャンテン数・待ち、和了・点数、北抜きを含む局進行）＋ `harness/`（RiichiEnv 0.4.12 を隔離した venv で呼ぶ Python。天鳳・雀魂の設定は `--rule`） |
 | `tools/rules-catalog/` | `docs/spec/RULES_CATALOG.md` の生成と、テスト対応表（`fixtures/rules/coverage.toml`）の検査、質問票の下書き |
 | `rules/` | プリセット（`tenhou-sanma.toml`, `mjsoul-sanma.toml`）。出典は `docs/spec/RULES_PRESETS.md` |
 | `fixtures/` | `rules/`（テスト専用の四麻ルール `test-yonma.toml`、差分テスト用の上書き `majiang-yonma-game.toml`・`riichienv-sanma.toml`、テスト対応表 `coverage.toml`）、`difftest-riichienv/`（変換表に当たった手の例・回帰用の局）、`features/action_ids.txt`（行動の番号表の初版。背番号として固定、D-038）、`golden/walls.json`（固定シードの牌山のハッシュ）、`golden/games.json` と `golden/games/*.actions.json`（固定の行動列から作った牌譜のハッシュ） |

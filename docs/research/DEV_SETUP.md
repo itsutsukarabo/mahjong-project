@@ -105,7 +105,7 @@ rustc -vV
 | Node.js | 24.18.0 | `.github/workflows/*.yml` の `NODE_VERSION`、`tools/difftest-majiang/node/package.json` の `engines` |
 | @kobalab/majiang-core | 1.4.1 | `tools/difftest-majiang/node/package.json`（完全一致）＋ `package-lock.json` |
 | Python | 3.12.10 | `.github/workflows/ci.yml` の `PYTHON_VERSION` |
-| RiichiEnv（参考・隔離環境のみ） | 0.4.11（PyPI）／ 0ee1236（GitHub） | 本体には入れない（D-010）。三麻の差分テストを作るときにこの版で隔離環境を作る |
+| RiichiEnv（参考・隔離環境のみ） | 0.4.12（PyPI）／ d14ff66（GitHub） | 本体には入れない（D-010）。三麻の差分テストを作るときにこの版で隔離環境を作る（2026-12-18 に 0.4.11／0ee1236 から上げた。D-173） |
 
 ### 差分テストをローカルで回す
 ```bash
