@@ -1,0 +1,29 @@
+id = "ron-on-kita-kan-dora"
+category = "後めくりのカンドラ"
+title = "大明槓の後の北抜きへのロンとカンドラ"
+description = "席1 が席0 の中を大明槓し、嶺上牌の北を抜く。席2 が北の単騎でロンする（一気通貫・發）。大明槓のカンドラ表示牌は 8p（ドラ 9p、席2 が 1 枚）"
+expect_text = "天鳳は北へのロンの判定が先で乗らない（dora.kita_ron_precedes_pending_kan_dora = true）。雀魂は北抜きの宣言でめくって乗る（false）"
+source = "オーナー 2026-12-18（D-173）・RiichiEnv 0.4.12 GameRule"
+rules = "tenhou-sanma"
+difftest = ["riichienv"]
+script = [
+    "0=dahai:C",
+    "1=daiminkan",
+    "1=kita",
+    "2=ron",
+]
+
+[setup]
+hands = [
+    "C 1m 9m 2p 6p 9p 3s 7s S W F 4s 5s",
+    "C C C 1m 9m 2s 6s 9s S W W E E",
+    "F F F 1p 2p 3p 4p 5p 6p 7p 8p 9p N",
+]
+draws = "E"
+rinshan = "N"
+dora = "S 8p"
+
+[expect]
+# rare に ron_on_kita を書かない：雀魂（新）は「北抜き → ドラ → 和了」の並びになり、mj_bots::stats::rare_events
+# （和了の直前が北抜きかで数える）が数えないため（2026-12-18。数え方の直しは mj-bots の持ち主に相談）
+hora = [{ seat = 2, from = 1, yaku = ["ittsu"] }]

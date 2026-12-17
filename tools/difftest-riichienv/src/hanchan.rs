@@ -69,7 +69,7 @@ fn run(
 ) -> (HanchanOutcome, Retry) {
     let mut player = make();
     let mut res = HanchanOutcome::default();
-    let mut st = h.ask(json!({"op": "game_new", "game": gid, "seed": seed, "mode": MODE}));
+    let mut st = h.ask(json!({"op": "game_new", "game": gid, "seed": seed, "mode": MODE, "rule": crate::rule_name()}));
     if let Some(e) = st.get("error") {
         panic!("harness error: {e}");
     }

@@ -1,8 +1,8 @@
-//! mj-core と RiichiEnv 0.4.11 の三麻の差分テスト。
+//! mj-core と RiichiEnv 0.4.12 の三麻の差分テスト。
 //!
 //! ```text
 //! difftest-riichienv [--cases 20000] [--hora-cases N] [--game-cases N] [--hanchan-cases N] [--seed S | --random-seed] [--kan-heavy]
-//!     [--python PATH] [--harness PATH] [--out DIR] [--inject-fault]
+//!     [--rule tenhou|mjsoul] [--python PATH] [--harness PATH] [--out DIR] [--inject-fault]
 //! ```
 //! - 層：手牌（シャンテン数・待ち）、和了・点数、局進行（北抜きを含む、`game.rs`）、半荘（局をまたぐ進行・終局、`hanchan.rs`。
 //!   `--hanchan-cases`、既定 0）
@@ -11,7 +11,9 @@
 //! - 局進行の打ち手：乱数の牌山の局は、偶数番が通常のボット（RuleBot）、奇数番が通常のボットと探索用ボット
 //!   （`mj_bots::explore`、槓・立直・北抜きなどを積極的に選ぶ）を席ごとに混ぜたもの（D-047）。回帰用の局は RuleBot
 //! - 狙った局面（`fixtures/scenarios` の `difftest` に `riichienv` があるもの、D-047）：手で組んだ牌山と台本を RiichiEnv と並べて回す
-//! - ルールは `fixtures/rules/riichienv-sanma.toml`（`tenhou-sanma.toml` を RiichiEnv の三麻の固定値に合わせた上書き）
+//! - ルールは `--rule`（既定 tenhou）：天鳳の設定（`GameRule.default_tenhou()` と `tenhou-sanma`）か、雀魂の設定
+//!   （`GameRule.default_mjsoul()` と `mjsoul-sanma`）。どちらにも `fixtures/rules/riichienv-sanma.toml`（1 局戦にするだけの上書き）を重ねる
+//!   （2026-12-18、D-173：本場・後めくりのドラ・4 枚使いの単騎の立直の上書きは、プリセットを直したので消した）
 //! - シャンテン数の定義の違い（D-018）は、下の [`convert_shanten`] の変換表で吸収する
 
 mod game;
@@ -33,8 +35,25 @@ pub static INJECT_FAULT: std::sync::atomic::AtomicBool = std::sync::atomic::Atom
 
 pub const OVERRIDES: &str = include_str!("../../../fixtures/rules/riichienv-sanma.toml");
 
+/// 比べるルールの設定（`--rule`）：false ＝ 天鳳、true ＝ 雀魂
+pub static MJSOUL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// RiichiEnv の `GameRule` の名前（ハーネスに渡す）
+pub fn rule_name() -> &'static str {
+    if MJSOUL.load(std::sync::atomic::Ordering::Relaxed) {
+        "mjsoul"
+    } else {
+        "tenhou"
+    }
+}
+
 pub fn rules() -> Rules {
-    presets::with(&presets::tenhou_sanma(), OVERRIDES)
+    let base = if MJSOUL.load(std::sync::atomic::Ordering::Relaxed) {
+        presets::mjsoul_sanma()
+    } else {
+        presets::tenhou_sanma()
+    };
+    presets::with(&base, OVERRIDES)
 }
 
 #[derive(Debug, Default, Clone, Copy, Serialize)]
@@ -164,6 +183,11 @@ fn main() {
             "--out" => out_dir = Some(PathBuf::from(val())),
             "--python" => python = val(),
             "--harness" => harness_path = PathBuf::from(val()),
+            "--rule" => match val().as_str() {
+                "tenhou" => MJSOUL.store(false, std::sync::atomic::Ordering::Relaxed),
+                "mjsoul" => MJSOUL.store(true, std::sync::atomic::Ordering::Relaxed),
+                other => panic!("--rule {other}: tenhou or mjsoul"),
+            },
             "--inject-fault" => INJECT_FAULT.store(true, std::sync::atomic::Ordering::Relaxed),
             _ => panic!("unknown argument {a}"),
         }
@@ -176,7 +200,10 @@ fn main() {
     }
     let hora_n = hora_n.unwrap_or(cases);
     let game_n = game_n.unwrap_or(cases / 100);
-    eprintln!("difftest-riichienv: seed={seed} cases={cases} hora={hora_n} games={game_n}");
+    eprintln!(
+        "difftest-riichienv: rule={} seed={seed} cases={cases} hora={hora_n} games={game_n}",
+        rule_name()
+    );
     let rules = rules();
     // 和了・点数の層だけ：RiichiEnv の HandEvaluator3P.calc は GameRule を受け取らず、四暗刻単騎・国士無双十三面を
     // 常に2倍役満にする（2026-11-28 の実測。局進行の層は GameRule.default_tenhou でシングル）
@@ -575,10 +602,10 @@ length = 'hanchan'",
         scen_rows.push(json!({"id": d.id, "result": result, "rare": o.rare, "decisions": o.decisions, "mismatch": o.mismatch}));
     }
 
-    let summary = json!({
+    let mut summary = json!({
         "seed": seed,
-        "riichienv": "0.4.11",
-        "rules": "fixtures/rules/riichienv-sanma.toml（tenhou-sanma への上書き）",
+        "riichienv": "0.4.12",
+        "rules": format!("fixtures/rules/riichienv-sanma.toml（{}-sanma への上書き）", rule_name()),
         "shanten": shanten,
         "shanten_converted": converted,
         "waits": waits,
@@ -618,6 +645,7 @@ length = 'hanchan'",
         "game_failures": game_failures.len(),
         "hanchan_failures": hanchan_failures.len(),
     });
+    summary["rule"] = json!(rule_name());
     println!("{}", serde_json::to_string_pretty(&summary).unwrap());
     if let Some(dir) = out_dir {
         std::fs::create_dir_all(&dir).unwrap();

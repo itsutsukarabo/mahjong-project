@@ -1,4 +1,4 @@
-"""RiichiEnv（riichienv 0.4.11）の差分テスト用ハーネス。1行1ケースで読み、1行1ケースで返す。
+"""RiichiEnv（riichienv 0.4.12）の差分テスト用ハーネス。1行1ケースで読み、1行1ケースで返す。
 
 本体の依存には入れない（D-010）。隔離した venv で動かす（docs/research/DEV_SETUP.md §4）。
 
@@ -147,8 +147,10 @@ GAMES = {}
 
 
 class G:
-    def __init__(self, seed, mode, wall=None, oya=None):
-        self.env = r.RiichiEnv(game_mode=mode, seed=seed)
+    def __init__(self, seed, mode, wall=None, oya=None, rule="tenhou"):
+        # 0.4.12：ルールの設定（GameRule）を明示する（天鳳 default_tenhou・雀魂 default_mjsoul）
+        rule = r.GameRule.default_mjsoul() if rule == "mjsoul" else r.GameRule.default_tenhou()
+        self.env = r.RiichiEnv(game_mode=mode, seed=seed, rule=rule)
         if wall is None:
             self.obs = self.env.reset()
         else:
@@ -243,7 +245,7 @@ def handle(c):
     if op == "hora":
         return hora(c)
     if op == "game_new":
-        g = G(c["seed"], c.get("mode", "3p-red-single"), c.get("wall"), c.get("oya"))
+        g = G(c["seed"], c.get("mode", "3p-red-single"), c.get("wall"), c.get("oya"), c.get("rule", "tenhou"))
         GAMES[c["game"]] = g
         return g.state(first=True)
     if op == "game_step":

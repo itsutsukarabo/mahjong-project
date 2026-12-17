@@ -128,6 +128,18 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+      # 雀魂の設定（GameRule.default_mjsoul と mjsoul-sanma。D-173）。小さく回す
+      - name: difftest vs RiichiEnv (sanma, mjsoul rule, small, fixed seed)
+        shell: bash
+        run: |
+          cargo run --release --locked -p difftest-riichienv --             --rule mjsoul --cases 2000 --game-cases 100 --seed "$DIFFTEST_SEED" --python "$RIICHIENV_PYTHON" --out difftest-riichienv-mjsoul-out
+          {
+            echo "### difftest RiichiEnv, mjsoul rule (${{ inputs.os }})"
+            echo '```json'
+            cat difftest-riichienv-mjsoul-out/summary.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: upload difftest result
         if: always()
         uses: actions/upload-artifact@v5
@@ -136,5 +148,6 @@ jobs:
           path: |
             difftest-out/
             difftest-riichienv-out/
+            difftest-riichienv-mjsoul-out/
           if-no-files-found: ignore
 

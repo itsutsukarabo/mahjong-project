@@ -388,7 +388,7 @@ fn run(
 ) -> (GameOutcome, (usize, usize)) {
     let mut player = make();
     let mut out = GameOutcome::default();
-    let mut req = json!({"op": "game_new", "game": gid, "seed": seed});
+    let mut req = json!({"op": "game_new", "game": gid, "seed": seed, "rule": crate::rule_name()});
     if let Some(m) = manual {
         req["wall"] = json!(m.ids);
         req["oya"] = json!(m.oya);

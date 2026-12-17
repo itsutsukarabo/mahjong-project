@@ -72,6 +72,12 @@ jobs:
         run: |
           cargo run --release --locked -p difftest-riichienv --             --cases "${{ github.event.inputs.cases || '2000000' }}" --game-cases 20000 --hanchan-cases 300 --random-seed             --python .venv-riichienv/bin/python --out difftest-riichienv-out
 
+      # 雀魂の設定（GameRule.default_mjsoul と mjsoul-sanma。D-173）。半荘の層は天鳳だけ
+      - name: difftest vs RiichiEnv (sanma, mjsoul rule, random seed)
+        if: always()
+        run: |
+          cargo run --release --locked -p difftest-riichienv --             --rule mjsoul --cases 200000 --game-cases 5000 --random-seed             --python .venv-riichienv/bin/python --out difftest-riichienv-mjsoul-out
+
       - name: summary
         if: always()
         run: |
@@ -90,6 +96,10 @@ jobs:
             echo '```json'
             cat difftest-riichienv-out/summary.json || true
             echo '```'
+            echo "### nightly difftest (RiichiEnv, mjsoul rule)"
+            echo '```json'
+            cat difftest-riichienv-mjsoul-out/summary.json || true
+            echo '```'
             echo '```'
             head -n 5 difftest-riichienv-out/hand_failures.jsonl || true
             head -n 5 difftest-riichienv-out/hora_failures.jsonl | cut -c1-2000 || true
@@ -105,6 +115,7 @@ jobs:
           path: |
             difftest-out/
             difftest-riichienv-out/
+            difftest-riichienv-mjsoul-out/
           retention-days: 90
 
   # 配信画面の重さのテストの確かめ（web/apps/stream/tests/perf.spec.ts、STREAM_UI §3.10「CI の見張り」。2026-12-06 オーナーの許し）。

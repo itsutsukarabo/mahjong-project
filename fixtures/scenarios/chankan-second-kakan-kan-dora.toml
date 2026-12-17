@@ -1,0 +1,36 @@
+id = "chankan-second-kakan-kan-dora"
+category = "後めくりのカンドラ"
+title = "続けた加槓への槍槓と、前の加槓のカンドラ"
+description = "席1 が中と 3s をポンし、ツモった中を加槓、嶺上牌の 3s を続けて加槓する。席2 が 3s を槍槓する。1 つ目の加槓のカンドラ表示牌は 8p（ドラ 9p、席2 が 1 枚）"
+expect_text = "天鳳は槍槓の判定が先で、1 つ目の加槓のドラは槍槓が通った後にめくる（乗らない。dora.chankan_precedes_pending_kan_dora = true）。雀魂は 2 つ目の加槓の宣言でめくる（乗る）"
+source = "天鳳 ルール（https://tenhou.net/man/）「続く嶺上の直前」・オーナー 2026-12-18（D-173）・RiichiEnv 0.4.12 GameRule"
+rules = "tenhou-sanma"
+difftest = ["riichienv"]
+script = [
+    "0=dahai:C",
+    "1=pon:C,C",
+    "1=dahai:1p",
+    "2=dahai:4p:tsumogiri",
+    "0=dahai:3s",
+    "1=pon:3s,3s",
+    "1=dahai:9s",
+    "2=dahai:8p:tsumogiri",
+    "0=dahai:1m:tsumogiri",
+    "1=kakan:C",
+    "1=kakan:3s",
+    "2=ron",
+]
+
+[setup]
+hands = [
+    "C 3s 1m 9m 2p 6p 9p 7s S W F F E",
+    "C C 3s 3s 1p 4p 8p 2s 6s 9s S W W",
+    "1s 2s 4p 5p 6p 7p 8p 9p 5s 6s 7s 9m 9m",
+]
+draws = "1m 4p 1m 8p 1m C"
+rinshan = "3s"
+dora = "1p 8p 2p"
+
+[expect]
+rare = ["chankan"]
+hora = [{ seat = 2, from = 1, yaku = ["chankan"] }]

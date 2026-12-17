@@ -1,0 +1,30 @@
+id = "kita-after-suukan-mjsoul"
+category = "四槓散了"
+title = "2 人で 4 回の槓の後の北抜き（mjsoul-sanma）"
+description = "席0 が東・南、席1 が西・白を暗槓し、席1 の嶺上牌の北を抜く。4 つ目の槓は暗槓なのでドラは見えている"
+expect_text = "雀魂は北抜きでは流局せず、次の打牌が通ったところで四槓散了（draws.kita_after_fourth_kan_aborts = false）。もう一方のルールでは台本が合わないので、差分テストでは除外になる"
+source = "オーナー 2026-12-18（D-173）・RiichiEnv 0.4.12 GameRule・state_3p/sanma.rs"
+rules = "mjsoul-sanma"
+difftest = ["riichienv"]
+script = [
+    "0=ankan:E",
+    "0=ankan:S",
+    "0=dahai:8p:tsumogiri",
+    "1=ankan:W",
+    "1=ankan:P",
+    "1=kita",
+    "1=dahai:5s:tsumogiri",
+]
+
+[setup]
+hands = [
+    "E E E E S S S S 1p 2p 3p 4p 5p",
+    "W W W W P P P P 1s 2s 3s 4s 9m",
+    "1m 1m 9m 6p 9p 3s 7s F F C C 8s 2s",
+]
+draws = "6p 6s"
+rinshan = "7p 8p 7s N 5s"
+
+[expect]
+ryukyoku = "suukaikan"
+rare = ["suukaikan"]

@@ -1,0 +1,28 @@
+id = "daiminkan-discard-ron-kan-dora"
+category = "後めくりのカンドラ"
+title = "大明槓の後の打牌へのロンとカンドラ"
+description = "席0 が東を暗槓して中を切り、席1 が大明槓する。席1 が嶺上牌の 1s をツモ切りし、席2 がロンする。大明槓のカンドラ表示牌は 8p（ドラ 9p、席2 が 1 枚）"
+expect_text = "大明槓のカンドラは打牌の直後・応答の前にめくり、その打牌へのロンに乗る（dora.kan_dora_timing = ankan_immediate。凍結した v1 は乗らない）"
+source = "天鳳 ルール（https://tenhou.net/man/）「明槓/加槓は後めくり（打牌または続く嶺上の直前）」・オーナー 2026-12-18（D-173）"
+rules = "tenhou-sanma"
+difftest = ["riichienv"]
+script = [
+    "0=ankan:E",
+    "0=dahai:C",
+    "1=daiminkan",
+    "1=dahai:1s:tsumogiri",
+    "2=ron",
+]
+
+[setup]
+hands = [
+    "E E E 1p 2p 3p 4p 5p 6p 7p 8p C 5s",
+    "C C C 9m 1p 4p 8p 2s 6s 9s S W P",
+    "2s 3s F F F 5p 6p 7p 7p 8p 9p 9m 9m",
+]
+draws = "E"
+rinshan = "9s 1s"
+dora = "W S 8p"
+
+[expect]
+hora = [{ seat = 2, from = 1 }]
