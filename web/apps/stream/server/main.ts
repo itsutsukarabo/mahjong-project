@@ -16,7 +16,7 @@ import type { Mode } from "../shared/protocol.ts";
 import { DEFAULT_GEN, NotReady, fetchJson, resolveGen, slimGame, slimStatus } from "./gen.ts";
 import { playingLine } from "./playing.ts";
 
-import { checkWasm } from "./wasm-check.ts";
+import { checkRemoteMain, checkWasm, remoteMain } from "./wasm-check.ts";
 import { RunWatcher } from "./watch.ts";
 
 interface Options {
@@ -125,7 +125,12 @@ function main(): void {
   {
     const here = dirname(fileURLToPath(import.meta.url));
     const root = resolve(here, "..", "..", "..", "..");
-    for (const w of checkWasm(root, join(root, "web", "packages", "engine", "pkg"), opt.dist)) console.warn(`注意：${w}`);
+    const pkg = join(root, "web", "packages", "engine", "pkg");
+    const warn = (xs: string[]) => xs.forEach((w) => console.warn(`注意：${w}`));
+    warn(checkWasm(root, pkg, opt.dist));
+    // 手元の origin/main は古いことがあるので、GitHub の main の先頭も裏で聞く（起動は待たせない）。牌譜を作るサーバーを使わない
+    // ときは聞かない（--gen none。テストのたびにネットに出ないため）
+    if (opt.gen !== null) void remoteMain(root).then((tip) => warn(checkRemoteMain(root, pkg, tip)));
   }
   // 実験ごとに見張る。牌譜は今の実験（最後）からだけ
   const watchers = opt.runs.map((r, i) => new RunWatcher(r, i, i === opt.runs.length - 1));

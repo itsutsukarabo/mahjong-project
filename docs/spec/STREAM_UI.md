@@ -31,7 +31,7 @@ pnpm --filter @mj/stream serve -- --run C:/Users/<you>/mahjong-project/runs/s2c
 - 設定ファイルでもよい：`--config stream.config.json`（形は `stream.config.example.json`。`run` は文字列か、段の順の配列。中の相対パスは設定ファイルの場所から）。引数が設定ファイルより優先（`--run` を書いたら設定ファイルの `run` は使わない）
 - `start` は `build` と `serve` を続けて行う（`pnpm --filter @mj/stream start -- --run …`）
 - **学習の側が mj-core を変えたら**（ルールの項目が増えたなど）、`git pull --rebase` → `pnpm build:wasm` → `pnpm --filter @mj/stream build` で作り直す。作り直さないと、新しい牌譜を読めない（§3.7）
-- **起動のときの確かめ**：`pnpm build:wasm` は作ったときの WASM のソース（`web/scripts/wasm-sources.mjs` の `wasmSourcePaths`：mj-wasm の依存を全部たどったクレート・`rules/*.toml` など・Cargo.toml・Cargo.lock）を最後に変えたコミットを `web/packages/engine/pkg/build-info.json` の `sources_commit` に書く。起動のときの確かめ（`server/wasm-check.ts`）も同じ `wasmSourcePaths` で今のコミットを出し直す（2026-12-15。前は mj-core・mj-log・mj-wasm・Cargo.lock の固定の並びで、mj-features などを直すたびに誤って「古い」と出た）。サーバーは起動のときにそれを、今の作業フォルダの同じソースの最後のコミットと、手元の `origin/main` のもの（取り込んだ時点。ネットには出ない）と比べ、違えば「注意：WASM が古い可能性があります…」をコンソールに出す。配信画面（dist/）の WASM が pkg/ の WASM と違うとき（WASM を作り直した後に画面を作り直していない）も知らせる。知らせるだけで起動は止めない（`server/wasm-check.ts`）
+- **起動のときの確かめ**：`pnpm build:wasm` は作ったときの WASM のソース（`web/scripts/wasm-sources.mjs` の `wasmSourcePaths`：mj-wasm の依存を全部たどったクレート・`rules/*.toml` など・Cargo.toml・Cargo.lock）を最後に変えたコミットを `web/packages/engine/pkg/build-info.json` の `sources_commit` に書く。起動のときの確かめ（`server/wasm-check.ts`）も同じ `wasmSourcePaths` で今のコミットを出し直す（2026-12-15。前は mj-core・mj-log・mj-wasm・Cargo.lock の固定の並びで、mj-features などを直すたびに誤って「古い」と出た）。サーバーは起動のときにそれを、今の作業フォルダの同じソースの最後のコミットと比べ、違えば「注意：WASM が古い可能性があります…」をコンソールに出す。「main にもっと新しい mj-core などがあります」は、**main にあって、作業フォルダにも WASM にも入っていないソースのコミットがあるときだけ**（2026-12-17。前は手元の `origin/main` と違うだけで出していて、手元の `origin/main` が古いと、もう入っているコミットを「新しい」と出した）。起動のときは手元の `origin/main` と比べ、起動の後に裏で GitHub の main の先頭も聞く（`git ls-remote`、読むだけ・5 秒まで。`--gen none` のときは聞かない）。先頭が手元にないコミットなら「git fetch の後に分かります」、ネットに出られなければ「手元の origin/main とだけ比べています」と出す。配信画面（dist/）の WASM が pkg/ の WASM と違うとき（WASM を作り直した後に画面を作り直していない）も知らせる。知らせるだけで起動は止めない（`server/wasm-check.ts`）
 
 ### OBS への取り込み
 1. ソースの「＋」→「ブラウザ」
@@ -992,7 +992,7 @@ GAME_UI §8.4 の移-3。上から順に進めて、最後の表（手順 5）�
   - **言葉の説明**：`tip=1` で切り替わる、和了率・放銃率・立直率・副露率・レーティングの説明がある
   - スナップショット 3 か所 × 2 つの大きさ（`start`・`transparent`・`idle`）。ubuntu の CI でだけ比べる
 - 単体（`watch.test.ts`）：`behavior.jsonl`・`rating_lineage.jsonl` の行の読み方（`null` を残す、`by_mode` がなければ `ratings`）
-- 単体（`wasm.test.ts`）：起動のときの確かめの文（同じなら何も出さない・作業フォルダや main が進んでいれば「古い可能性」・build-info がない・画面の WASM が違う）、build:wasm と同じソースの範囲（一時の git の器で、mj-features だけを直したコミット：作り直していなければ「古い」、作り直せば出ない、ソースでないファイルだけなら出ない）、横軸の目盛りの間引き（狭いと刻みを粗くし、目盛りの間が文字の幅以上）
+- 単体（`wasm.test.ts`）：起動のときの確かめの文（同じなら何も出さない・作業フォルダや main が進んでいれば「古い可能性」・build-info がない・画面の WASM が違う）、build:wasm と同じソースの範囲（一時の git の器で、mj-features だけを直したコミット：作り直していなければ「古い」、作り直せば出ない、ソースでないファイルだけなら出ない）、main との比べ（手元の origin/main が古いだけなら何も出さない・main にだけあるソースのコミットは知らせる・GitHub の先頭を聞いても手元の origin/main を動かさない・ネットに出られないとき）、横軸の目盛りの間引き（狭いと刻みを粗くし、目盛りの間が文字の幅以上）
 - Playwright（`tests/rules.spec.ts`）：一番新しい牌譜のルールに知らない項目を入れ、知らせ（作り直しの案内と項目の名前。生のエラーは出さない）、その牌譜を飛ばして前の牌譜を流す、学習の数字は出たまま、読める新しい牌譜を流し始めたら知らせが消える
 - Playwright（`tests/controls.spec.ts`、1920×1080・1280×720）：一時フォルダに RuleBot 同士の半荘（10 局、一番新しい）と学習の自己対戦（1 局、前の）を置き、
   - 一時停止で止まる（隅に「一時停止中」、時間がたっても進まない）、局と手を選んで飛ぶ、1手戻る（「巻き戻し中」）・進む、次の局・前の局・局の頭、局の一覧から選ぶ、速さを変える、再開すると牌譜の終わりで止まり次の牌譜へ進まない（対局の終わりの窓）、過去の牌譜を選ぶ（「過去の牌譜」）、最新に戻ると自動再生に戻り隅の表示が消える
