@@ -18,7 +18,7 @@ export interface Credit {
   url: string;
   /** 使用許諾の全文（リポジトリに置いた写し。Vite が dist/assets に写す） */
   licenseUrl: string;
-  /** 長い表記を、狭い欄で 1 つずつ入れ替えるときの分け方（renderCredits の split）。全部を合わせると、作者・使用許諾がそろう */
+  /** 配信の欄（renderCredits）では 1 行に入らず切れる長い表記の分け方。全部を合わせると、作者・使用許諾がそろう */
   parts?: Pick<Credit, "use" | "name" | "author" | "license" | "url">[];
 }
 
@@ -69,17 +69,17 @@ export function activeCredits(o: { bgm: "off" | "synth" | "sampled"; se: "off" |
 /**
  * 表記を画面に置く（?credits=line|rotate|0）。line：右の欄の下に小さく常に全部（同じ配布元はまとめる）、
  * rotate：1 つずつ、決まった秒数ごとに入れ替える。
- * split（rotate だけ）：分け方（parts）のある長い表記は、分けて順に出す（狭い欄で切れないように。配信の固定レイアウト、2026-12-17）
+ * 分け方（parts）のある長い表記は、分けて出す（欄の幅で切れないように。2026-12-17 オーナー）
  */
-export function renderCredits(host: HTMLElement, list: Credit[], mode: "line" | "rotate", everyMs = 12_000, split = false): () => void {
+export function renderCredits(host: HTMLElement, list: Credit[], mode: "line" | "rotate", everyMs = 12_000): () => void {
   host.hidden = list.length === 0;
   host.dataset.mode = mode;
-  const each = list.flatMap((c) => (split && c.parts ? c.parts : [c]).map((x) => ({ id: c.id, url: x.url, text: creditText(x) })));
+  const each = list.flatMap((c) => (c.parts ?? [c]).map((x) => ({ ...x, id: c.id, text: creditText(x) })));
   host.title = each.map((x) => `${x.text} ${x.url}`).join("\n");
   if (mode === "line") {
     // 同じ素材（名前・作者・使用許諾が同じ）は使い道をまとめる：「BGM・効果音：VCSL（…）」
-    const groups = new Map<string, { uses: string[]; c: Credit }>();
-    for (const c of list) {
+    const groups = new Map<string, { uses: string[]; c: (typeof each)[number] }>();
+    for (const c of each) {
       const k = `${c.name}|${c.author}|${c.license}`;
       const g = groups.get(k);
       if (g) g.uses.push(c.use);
@@ -89,7 +89,7 @@ export function renderCredits(host: HTMLElement, list: Credit[], mode: "line" | 
       ...[...groups.values()].map(({ uses, c }) => {
         const x = document.createElement("span");
         x.className = "cr-item";
-        x.dataset.ids = list.filter((y) => y.name === c.name && y.author === c.author && y.license === c.license).map((y) => y.id).join(" ");
+        x.dataset.ids = each.filter((y) => y.name === c.name && y.author === c.author && y.license === c.license).map((y) => y.id).join(" ");
         x.textContent = `${uses.join("・")}：${c.name}（${c.author}、${c.license}）`;
         return x;
       }),

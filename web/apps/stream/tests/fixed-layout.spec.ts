@@ -463,6 +463,37 @@ for (const [table, id] of [["a table that pulls the north only", PT], ["a table 
       expect(errors).toEqual([]);
     });
 
+// 今の形（既定）でも、フィーバーの牌の絵の表記が 1 行に入らず、使用許諾が「…」で切れていた（2026-12-17）
+for (const [w, h] of [[1920, 1080], [2560, 1440], [1280, 720]] as const)
+  test(`the current form, a table that pulls more than the north: every credit is whole, its licence too, at ${w}×${h}`, async ({ page }) => {
+    const errors = await open(page, "", w, h); // 数えるエラーの受け口
+    for (const b of [base, bareBase]) {
+      await page.clock.setFixedTime(new Date((T0 + 420 * 3600) * 1000)); // 休止中（欄が一番混む）
+      await page.goto(`${b}/?bgm=1&se=sampled&vol=0&sevol=0&creditsec=3&speed=100000&hold=100000&anim=0&tip=100000`);
+      await expect(page.locator("#idle")).toBeVisible({ timeout: 30_000 });
+      await page.evaluate((i) => window.__stream.pick(i), FEVER);
+      await expect(page.locator("#credits")).toHaveAttribute("title", /フィーバーの牌の絵/);
+      // 入れ替えのときは全部が一回りするまで見る。縦に欄からはみ出さないことは、グラフのデータがないときだけ見る
+      // （データがあって休止中のときは、天鳳三麻の卓でも前から下にはみ出す。STREAM_UI §3.12「残っていること」）
+      const want = h > 800 ? await page.locator("#credits .cr-item").count() : (await page.locator("#credits").getAttribute("title"))!.split("\n").length;
+      const down = b === bareBase;
+      const seen = new Map<string, boolean>();
+      const look = async () => {
+        for (const [t, ok] of await page.evaluate((down) => {
+          const p = document.getElementById("panel")!.getBoundingClientRect();
+          return [...document.querySelectorAll<HTMLElement>("#credits .cr-item")].map((e) => [e.textContent!, e.scrollWidth <= e.clientWidth && (!down || e.getBoundingClientRect().bottom <= p.bottom + 0.5)] as const);
+        }, down)) seen.set(t, ok && (seen.get(t) ?? true));
+        return seen.size;
+      };
+      // 1 行ずつ全部（BGM と効果音は 1 行にまとまる）か、1 つずつの入れ替え
+      await expect.poll(look, { timeout: 40_000 }).toBe(want);
+      expect([...seen].filter(([, ok]) => !ok)).toEqual([]);
+      const all = [...seen.keys()].join();
+      for (const x of ["手を加えたもの（FluffyStuff、CC0 1.0）", "Noto Serif JP（Adobe、SIL Open Font License 1.1）"]) expect(all).toContain(x);
+    }
+    expect(errors).toEqual([]);
+  });
+
 // 移-3 の手順書の写しで見つけた 2 つ（STREAM_UI §3.15、2026-12-17）
 test("the result windows have no button to press, as in the current form", async ({ page }) => {
   for (const layout of ["fixed", "classic"]) {
