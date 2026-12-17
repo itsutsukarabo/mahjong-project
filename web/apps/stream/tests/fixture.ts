@@ -1,8 +1,12 @@
 // 配信の e2e の共通の test（2026-12-16 オーナー：落ちたときだけ、原因を追える記録を残す）。trace・画面の写しは playwright.project.ts の use、
 // ここでは落ちたときに「測った枠の値」（boxes.json）を足す。次の回が test-results/ を消しても残るように写すのは tests/keep-failures.ts
-import { type Page, test as base } from "@playwright/test";
+// 待つ上限は「止まったときの番」だけ（GAME_UI §8.5、2026-12-17）：expect の既定の 5 秒は、低い優先度のテストでは正しい画面でも過ぎる。
+// 値は対戦のテストと同じ 1 か所（replay の tests/guard.ts）で決める
+import type { Page } from "@playwright/test";
+import { test as base } from "../../replay/tests/guard";
 
-export { chromium, expect, type Page } from "@playwright/test";
+export { chromium, type Page } from "@playwright/test";
+export { expect, hang } from "../../replay/tests/guard";
 
 /** 今の画面の主な部品の枠・中身の大きさ・字の大きさ（id・data-box・data-part・data-key・data-seat のあるもの） */
 const boxes = (page: Page) =>

@@ -977,6 +977,7 @@ GAME_UI §8.4 の移-3。上から順に進めて、最後の表（手順 5）�
 ## 4. テスト
 - **落ちたときの記録（2026-12-16 オーナー）**：配信の e2e は、落ちたテストだけ trace（操作ごとの DOM・通信・console）・画面の写し・エラーの文・測った枠の値（`boxes.json`：主な部品の矩形・中身の大きさ・字の大きさ・字体の読み込み）を残す（`playwright.project.ts`・`tests/fixture.ts`。テストは `@playwright/test` でなく `./fixture` から `test` を読む）。手元では `web/apps/stream/e2e-failures/<始めた時刻>/<テスト>/` に写し、次に回しても消えない（`tests/keep-failures.ts`）。CI は成果物 `playwright-report-<組>` に入る。trace は `pnpm exec playwright show-trace <trace.zip>` で開く。重さのテスト（stream-perf）だけは、記録を取ること自体が重さに効くので trace を取らない
   - きっかけ：2026-12-16 に `fixed-layout.spec.ts:185`（1920×1080）が手元で 1 回だけ落ち、回し直して記録が消え、原因が分からなかった（その後 48 回のくり返しでは出ていない）
+- **待つ上限は「止まったときの番」だけ（2026-12-17 オーナー）**：配信の e2e の `expect`・`test` は `tests/fixture.ts` のもの（中身は対戦と同じ `web/apps/replay/tests/guard.ts`。GAME_UI §8.5）を使う。何も書かない待ちの上限は CI 15 秒・手元 75 秒（前は既定の 5 秒で、低い優先度のときに正しい画面が落ちた：`controls.spec.ts`）。数秒で消える表示（操作の部品は 3 秒で隠れる）は、上限を延ばしても見逃すので、消えない形で見る：部品の上にマウスを置いておく、出た表示を記録しておいて後から読む、描いたその場で読む
 - **落ちた単体テストの記録（2026-12-17 オーナー）**：配信の単体テストも、落ちたテストの名前とエラーの文を `web/apps/stream/unit-failures/<始めた時刻>-<PID>.txt` に残す（`tests/keep-unit-failures.ts`。落ちたその場で書き足す。読み込めないファイル・`beforeAll` の失敗も）。次に回しても消えない。落ちなければ何も作らない。CI では書かない（ログに全部残る）。きっかけ：2026-12-17 に e2e と同時に回した 1 回だけ 65 本中 1 本が落ち、名前が残っていなかった。テストは `keep-unit-failures.test.ts`（わざと落とした小さなテストを本物の vitest で回す）
 - 単体（`pnpm --filter @mj/stream test`、vitest）：
   - `watch.test.ts`：書きかけの行を待つ、壊れた行を読み飛ばす、UTF-8 の文字の切れ目、切り詰めと書き直しで読み直す、評価の欄の読み方、牌譜が書き終わるまで一覧に出さない、一覧にない名前の牌譜は読めない

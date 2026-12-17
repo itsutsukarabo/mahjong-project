@@ -1,7 +1,8 @@
 // 固定レイアウトの口（@mj/render-2d の renderFixed・@mj/table-overlay。GAME_UI §9.10・§9.19 のテストの案）を、見本のページ fixed.html で確かめる。
 // 矩形の数字は §9.10 の表（重ねる表示の分は render-2d の fixed.test.ts と同じ）。画面の大きさはこのテストの中で決めるので pc でだけ回す
-import { type Page, expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import type { TableView } from "@mj/log-types";
+import { expect, test } from "./guard";
 
 test.beforeEach(({}, info) => {
   test.skip(info.project.name !== "pc", "画面の大きさはテストの中で変える");
@@ -620,16 +621,22 @@ const nukiCheck = (root: string) => {
 };
 const PULLED = ["1m", "Fm", "1m", "Bm", "1m", "Fm", "Bm", "1m"];
 
-for (const rows of ["game", "stream"] as const) {
-  test(`eight places for pulled tiles, fixed layout (${rows} boxes): in the order they were pulled, full size, over nothing`, async ({ page }, info) => {
-    test.skip(info.project.name !== "pc", "スマホの大きさでは同じ 1920×1080 を縮めるだけ");
-    await page.setViewportSize({ width: 1920, height: 1080 });
-    for (const view of [0, 1, 2]) {
+// 場面ごとにページを 1 回だけ開き、抜いた枚数は同じページで替える（前は枚数ごとに開き直し、1 本で 45 回。時間は確かめていない）
+for (const rows of ["game", "stream"] as const)
+  for (const view of [0, 1, 2])
+    test(`eight places for pulled tiles, fixed layout (${rows} boxes, view ${view}): in the order they were pulled, full size, over nothing`, async ({ page }, info) => {
+      test.skip(info.project.name !== "pc", "スマホの大きさでは同じ 1920×1080 を縮めるだけ");
+      await page.setViewportSize({ width: 1920, height: 1080 });
       for (const scene of ["start", "melds", "kakan", "ankan", "daiminkan"]) {
         const cells: string[][][] = [];
+        await page.goto(`/fixed.html?view=${view}&scene=${scene}&nuki=0&rows=${rows}`);
+        await page.waitForSelector("body[data-ready='1']");
         for (const n of [0, 3, 8]) {
-          await page.goto(`/fixed.html?view=${view}&scene=${scene}&nuki=${n}&rows=${rows}`);
-          await page.waitForSelector("body[data-ready='1']");
+          await page.evaluate((kita) => {
+            const v = structuredClone(window.__fixed.view());
+            for (const s of v.seats) s.kita = kita;
+            window.__fixed.set(v);
+          }, PULLED.slice(0, n));
           const got = await page.evaluate(nukiCheck, "#screen");
           const at = `view ${view} ${scene} ${n}`;
           expect(got, at).toHaveLength(3);
@@ -649,9 +656,7 @@ for (const rows of ["game", "stream"] as const) {
         expect(cells[1]).toEqual(cells[0]);
         expect(cells[2]).toEqual(cells[0]);
       }
-    }
-  });
-}
+    });
 
 test("eight places for pulled tiles, the classic layout (replay and stream sizes): full size, over nothing", async ({ page }, info) => {
   test.skip(info.project.name !== "pc", "スマホの縦画面はまだ今の三麻と同じ 1 枚と枚数");

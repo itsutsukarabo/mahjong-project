@@ -8,7 +8,7 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSyn
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type Page, expect, test } from "./fixture";
+import { type Page, expect, hang, test } from "./fixture";
 import { testPort } from "./ports";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -70,12 +70,19 @@ async function open(page: Page, query = ""): Promise<string[]> {
 
 const pos = (page: Page) => page.evaluate(() => window.__stream.position());
 
-/** 部品を出す（たたんでいれば開く） */
+/**
+ * 部品を出す（たたんでいれば開く）。部品は数秒で自分から隠れ、隠れたら押せない。テストが遅れている間に隠れないように、マウスを部品の上に
+ * 置いておく（上にある間は隠れない）。置く前に隠れたら出し直す
+ */
 async function showControls(page: Page): Promise<void> {
-  await page.evaluate(() => (window as unknown as { __showControls: () => void }).__showControls());
   const bar = page.locator("#controls");
-  if (await bar.evaluate((b) => b.classList.contains("ctl-collapsed"))) await bar.locator("[data-ctl=toggle]").click();
-  await expect(bar).not.toHaveClass(/ctl-collapsed/);
+  await expect(async () => {
+    await page.evaluate(() => (window as unknown as { __showControls: () => void }).__showControls());
+    await bar.hover({ timeout: 2000 });
+    if (await bar.evaluate((b) => b.classList.contains("ctl-collapsed"))) await bar.locator("[data-ctl=toggle]").click({ timeout: 2000 });
+    expect(await bar.getAttribute("class")).toMatch(/ctl-on/);
+    expect(await bar.getAttribute("class")).not.toMatch(/ctl-collapsed/);
+  }).toPass({ timeout: hang(30_000) });
 }
 
 /** 部品が、牌（手牌・河・副露・北抜き・他家の手牌）・判断カード・結果の窓・対局の終わりの窓に重なっていないか */
@@ -173,10 +180,17 @@ test("pauses, steps, moves between kyoku, jumps, picks a past log and returns to
   const len = await page.evaluate(() => Number((document.querySelector("[data-ctl=event]") as HTMLInputElement).max));
   await page.locator("[data-ctl=event]").fill(String(len - 3));
   await page.locator("[data-ctl=event]").press("Enter");
+  // 再生は数秒で終わりに着いて止まるので、出た表示を記録しておいて、後から読む
+  await page.evaluate(() => {
+    const w = window as unknown as { __badges: string[] };
+    const b = document.querySelector("#modeBadge")!;
+    w.__badges = [];
+    new MutationObserver(() => w.__badges.push(b.textContent!)).observe(b, { childList: true, characterData: true, subtree: true });
+  });
   await page.keyboard.press(" ");
-  await expect(page.locator("#modeBadge")).toHaveText("▶ 手動で再生中");
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __badges: string[] }).__badges)).toContain("▶ 手動で再生中");
   // （和了の結果の窓はいつもどおり hold の 5 秒出してから進むので、待つのは長めに）
-  await expect.poll(async () => (await pos(page))!.paused, { timeout: 15_000 }).toBe(true);
+  await expect.poll(async () => (await pos(page))!.paused).toBe(true);
   await page.waitForTimeout(800);
   expect(await page.evaluate(() => window.__stream.current())).toBe(NEW);
   await expect(page.locator("[data-part=game-end]")).toBeVisible();
@@ -192,7 +206,7 @@ test("pauses, steps, moves between kyoku, jumps, picks a past log and returns to
   await expect.poll(async () => (await pos(page))!.manual).toBe(false);
   await expect(page.locator("#modeBadge")).toBeHidden();
   const e1 = (await pos(page))!.event;
-  await expect.poll(async () => (await pos(page))!.event, { timeout: 5000 }).toBeGreaterThan(e1);
+  await expect.poll(async () => (await pos(page))!.event).toBeGreaterThan(e1);
   // 名札に「段位 —」を出さない（AI・ボットの席）
   await expect(page.locator(".plate-rank")).toHaveCount(0);
   expect(errors).toEqual([]);
@@ -211,9 +225,11 @@ test("puts the controls in the free space right of the table without covering ti
     await page.locator("[data-ctl=event]").fill(String(e));
     await page.locator("[data-ctl=event]").press("Enter");
     await expect.poll(async () => (await pos(page))!.event).toBeGreaterThan(0);
-    await page.evaluate(() => (window as unknown as { __showControls: () => void }).__showControls());
-    const bar = page.locator("#controls");
-    await expect(bar).toHaveClass(/ctl-on/);
+    // 出した直後の組を、その場で読む（読むまでの間に隠れることがない）
+    expect(await page.evaluate(() => {
+      (window as unknown as { __showControls: () => void }).__showControls();
+      return document.querySelector("#controls")!.classList.contains("ctl-on");
+    })).toBe(true);
     // たたんだ状態（1280×720）でも、開いた状態でも重ならない
     expect(await overlapsWithTable(page), `kyoku ${k} event ${e}`).toEqual([]);
     await showControls(page);
@@ -231,11 +247,14 @@ test("shows the controls only while the mouse moves, and not at all with control
   await open(page);
   const bar = page.locator("#controls");
   await expect(bar).not.toHaveClass(/ctl-on/);
-  await page.mouse.move(300, 600);
-  await page.mouse.move(320, 620);
-  await expect(bar).toHaveClass(/ctl-on/);
+  // 動かしてから 3 秒で隠れるので、見るのが遅れて隠れた後だったら、動かし直す
+  await expect(async () => {
+    await page.mouse.move(300, 600);
+    await page.mouse.move(320, 620);
+    expect(await bar.getAttribute("class")).toMatch(/ctl-on/);
+  }).toPass({ timeout: hang(30_000) });
   await page.mouse.move(page.viewportSize()!.width - 5, 5); // 卓の外（右の欄）へ
-  await expect(bar).not.toHaveClass(/ctl-on/, { timeout: 5000 });
+  await expect(bar).not.toHaveClass(/ctl-on/);
   // ?controls=0：部品を作らない
   await page.goto(`${base}/?anim=0&speed=200&controls=0`);
   await expect.poll(() => page.evaluate(() => window.__stream.current())).toBe(NEW);
@@ -337,7 +356,7 @@ test("the DOM does not grow with the training: stats rows and saved logs add no 
     await expect(options).toHaveCount(had + 40);
     await expect(page.locator("[data-ctl=sample]")).toHaveValue(NEW);
     await page.mouse.move(5, 5); // 部品の上にマウスがある間は隠れない
-    await expect(page.locator("#controls")).not.toHaveClass(/ctl-on/, { timeout: 8000 });
+    await expect(page.locator("#controls")).not.toHaveClass(/ctl-on/);
     await expect(options).toHaveCount(0);
     expect(Math.abs((await count()) - before)).toBeLessThanOrEqual(12);
   } finally {

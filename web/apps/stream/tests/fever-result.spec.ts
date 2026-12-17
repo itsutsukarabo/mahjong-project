@@ -119,8 +119,11 @@ for (const layout of ["", "&layout=fixed"])
     await expect(win.locator(".result-linear")).toBeVisible();
     // 飛んだときはめくらない
     await page.evaluate((n) => window.__stream.hold(n), WIN.event_idx - 1);
-    await page.evaluate((n) => window.__stream.hold(n), WIN.event_idx);
-    await expect(win).toHaveAttribute("data-alice", "done", { timeout: 200 });
+    // 描いたその場で読む（後から読むと、めくり終わっただけの done と見分けられない）
+    expect(await page.evaluate(async (n) => {
+      await window.__stream.hold(n);
+      return document.querySelector("[data-part=result]")?.getAttribute("data-alice");
+    }, WIN.event_idx)).toBe("done");
   });
 
 test("the stream opens a window at every win of a fever kyoku, also the second and later ones", async ({ page }) => {
