@@ -116,6 +116,30 @@ test("A: in stage ③ the eval box shows the average-rank difference against the
   expect(errors).toEqual([]);
 });
 
+test("the eval table has the measures across and the AI and the bot down in the current form (3 rows); the fixed layout keeps the measures down (5 rows); the same numbers", async ({ page }) => {
+  const cells = () => page.locator("#eval table tr").evaluateAll((es) => es.map((r) => [...r.children].map((c) => c.textContent!)));
+  const errors = await open(page, "with");
+  const now = await cells();
+  expect(now).toHaveLength(3);
+  expect(now[0]).toEqual(["", "平均順位", "和了率", "放銃率", "平均打点"]);
+  expect(now[1]![0]).toMatch(/^AI（.+）$/);
+  expect(now[2]![0]).toBe("ボット");
+  expect(now.slice(1).flatMap((r) => r.slice(1)).filter((x) => !/\d|^—$/.test(x))).toEqual([]); // この記録には平均打点がない（—）
+  // 3 つの大きさで、欄の右にはみ出さず、どの行も折り返さない
+  for (const [w, h] of [[1920, 1080], [2560, 1440], [1280, 720]] as const) {
+    await page.setViewportSize({ width: w, height: h });
+    const bad = await page.locator("#eval").evaluate((e) => {
+      const right = e.getBoundingClientRect().right - parseFloat(getComputedStyle(e).paddingRight) + 0.6;
+      return [...e.querySelectorAll("th, td")].filter((c) => c.getBoundingClientRect().right > right || c.getBoundingClientRect().height > 2 * parseFloat(getComputedStyle(c).fontSize)).map((c) => c.textContent);
+    });
+    expect(bad, `${w}×${h}`).toEqual([]);
+  }
+  errors.push(...(await open(page, "with", "&layout=fixed&page=eval")));
+  const fixed = await cells();
+  expect(fixed).toEqual(now[0]!.map((_, i) => now.map((r) => r[i]!)));
+  expect(errors).toEqual([]);
+});
+
 test("A: without ③ (stage ②, no other opponent) the eval box has no average-rank line, as before", async ({ page }) => {
   const errors = await open(page, "without");
   await expect(page.locator("#eval table")).toBeVisible();

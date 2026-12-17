@@ -532,10 +532,15 @@ function drawEval(e: EvalRow | undefined, run: RunState, stageNow: string | null
   const m = e.by_mode[mode()] ? mode() : e.mode;
   const res = e.by_mode[m];
   const rb = res?.rulebot;
-  const row = (label: string, a: string, b: string) => `<tr><td>${label}</td><td>${a}</td><td>${b}</td></tr>`;
-  const table = rb
-    ? `<table><tr><th></th><th>AI（${playerName(run, e.candidate)}）</th><th>ボット</th></tr>${row("平均順位", rb.a.avg_rank?.toFixed(3) ?? "—", rb.b.avg_rank?.toFixed(3) ?? "—")}${row("和了率", pct(rb.a.hora_rate), pct(rb.b.hora_rate))}${row("放銃率", pct(rb.a.deal_in_rate), pct(rb.b.deal_in_rate))}${row("平均打点", int(rb.a.avg_hora_points), int(rb.b.avg_hora_points))}</table>`
-    : "";
+  // 今の形は、指標を横・AI とボットを縦に並べて 3 行に（2026-12-18 オーナー：空いた高さで言葉の説明を出す）。固定レイアウトの評価は 1 つのページで、縦に余りがあり横が狭いので、指標を縦に 5 行のまま
+  let table = "";
+  if (rb) {
+    const cols = ["平均順位", "和了率", "放銃率", "平均打点"];
+    const cells = [rb.a, rb.b].map((x) => [x.avg_rank?.toFixed(3) ?? "—", pct(x.hora_rate), pct(x.deal_in_rate), int(x.avg_hora_points)]);
+    const who = [`AI（${playerName(run, e.candidate)}）`, "ボット"];
+    const grid = fx ? [["", ...who], ...cols.map((c, i) => [c, ...cells.map((v) => v[i]!)])] : [["", ...cols], ...who.map((w, i) => [w, ...cells[i]!])];
+    table = `<table>${grid.map((r, i) => `<tr>${r.map((x) => (i === 0 ? `<th>${x}</th>` : `<td>${x}</td>`)).join("")}</tr>`).join("")}</table>`;
+  }
   let best = "";
   if (e.best_before && res?.best) {
     // 段の主な指標（RL_TRAINING §6.3：①-a は和了率、①-b は局収支、②・③ は報酬）
@@ -615,8 +620,9 @@ function drawTicker(): void {
 
 /**
  * 入りきらない出来事の行は出さない（途中で切れた行を見せない）：右の欄全体が画面に収まるまで、古い方から消す。最低 1 件は残す。
- * それでも入らない間だけ（休止中の帯が出ている・説明が長いとき）、言葉の説明を外し、次に、今の形は「再生中」の行（それでも足りなければ残りの出来事も）、固定レイアウトは
- * 打ち方の指標の補足の行を外す（今の形でも外すのは 2026-12-17 オーナー。固定レイアウトの「再生中」は状況の行にあるので外さない）。
+ * それでも入らない間だけ（休止中の帯が出ている・説明が長いとき）、言葉の説明を外し、次に、今の形は「再生中」の行、固定レイアウトは
+ * 打ち方の指標の補足の行を外す（固定レイアウトの「再生中」は状況の行にあるので外さない）。最後の備えに、残りの出来事の欄も外す
+ * （今の形は 2026-12-17、固定レイアウトは 2026-12-18 オーナー：休止中の「グラフ 2」で素材の出どころが切れていた）。
  * 一番下の素材の出どころは、規約のために常に見せるので切らない（STREAM_UI §3.12）。
  * 欄の大きさは文字の読み込みや休止中の表示で後から変わるので、欄の大きさが変わるたびにも呼ぶ（ResizeObserver）
  */
@@ -625,17 +631,20 @@ function trimTicker(): void {
   const rows = [...$("ticker").querySelectorAll<HTMLElement>(".tk")];
   const over = (): boolean => panel.scrollHeight > panel.clientHeight + 1;
   $("tip").hidden = false;
-  if (!fx) $("now").hidden = $("ticker").hidden = false;
+  $("ticker").hidden = false;
+  if (!fx) $("now").hidden = false;
+  // 補足の行も、測る前に全部戻す（前に外したままで測ると、先に外すはずの説明が残り、補足の方が消える）
+  const subs = fx ? [...$("behavior").querySelectorAll<HTMLElement>(".bh-sub")] : [];
+  for (const e of subs) e.hidden = false;
   while (rows.length > 1 && over()) rows.pop()!.remove();
   if (over()) $("tip").hidden = true;
   if (!fx && over()) $("now").hidden = true;
-  if (!fx && over()) $("ticker").hidden = true; // 最後の備え（評価の欄が長いときなど）
-  // それでも入らなければ、打ち方の指標の補足の行を後ろから外す（途中で切れた行・数字を見せない）
-  if (fx) {
-    const subs = [...$("behavior").querySelectorAll<HTMLElement>(".bh-sub")];
-    for (const e of subs) e.hidden = false;
-    while (subs.length > 0 && over()) subs.pop()!.hidden = true;
-  }
+  // 固定レイアウト：打ち方の指標の補足の行を後ろから外す（途中で切れた行・数字を見せない）
+  while (subs.length > 0 && over()) subs.pop()!.hidden = true;
+  // 最後の備え（評価の欄が長いとき、固定レイアウトの休止中の「グラフ 2」など）。固定レイアウトは、素材の出どころが本当に切れるときだけ
+  // （学習中の「グラフ 2」は下の余白にかかるだけで切れないので、出来事を残す）
+  const cut = (): boolean => $("credits").getBoundingClientRect().bottom > panel.getBoundingClientRect().bottom + 0.5;
+  if (fx ? cut() : over()) $("ticker").hidden = true;
 }
 // 欄そのものと、欄の子の全部（素材の表記・凡例・見出しなど、後から伸びる子も）。決まった子だけを見ていたときは、見ていない子が伸びると
 // 次に何かが動くまであふれたままだった（CI の stream-720 でたまに落ちた、2026-12-15）

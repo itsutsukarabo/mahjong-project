@@ -288,6 +288,7 @@
       #eval table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
       #eval th { color: #c3c2b7; font-weight: 400; text-align: right; padding: 0 0.3rem; }
       #eval th:first-child, #eval td:first-child { text-align: left; }
+      body:not([data-layout="fixed"]) #eval :is(th, td) { white-space: nowrap; }
       #eval td { text-align: right; padding: 0 0.3rem; font-size: max(0.72rem, var(--mj-min-font, 0px)); }
       #eval .best { color: #c3c2b7; }
       #eval .best b { color: #f0efec; }

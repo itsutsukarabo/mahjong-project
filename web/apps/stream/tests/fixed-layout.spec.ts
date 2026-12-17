@@ -76,6 +76,8 @@ const servers: ChildProcess[] = [];
 let base = "";
 let bareRun = "";
 let bareBase = "";
+let twoRun = "";
+let twoBase = "";
 
 test.beforeAll(async ({}, info) => {
   dist = join(app, `dist-test-fx-${info.workerIndex}`);
@@ -105,12 +107,17 @@ test.beforeAll(async ({}, info) => {
   cpSync(join(run, "samples"), join(bareRun, "samples"), { recursive: true });
   copyFileSync(join(run, "config.json"), join(bareRun, "config.json"));
   writeFileSync(join(bareRun, "stats.jsonl"), statsRow(560).replace(/"play":.*(?=,"train")/, '"play":{"latest":{}}') + NL);
-  base = await serve(run, testPort(7440, info.workerIndex));
-  bareBase = await serve(bareRun, testPort(7480, info.workerIndex));
+  base = await serve([run], testPort(7440, info.workerIndex));
+  bareBase = await serve([bareRun], testPort(7480, info.workerIndex));
+  // 配信と同じ、つないでいない 2 つの実験：レーティングの見出しが長くなり、固定レイアウトの「グラフ 2」が一番高くなる
+  twoRun = mkdtempSync(join(tmpdir(), "mj-stream-fx-two-"));
+  for (const f of ["stats.jsonl", "eval.jsonl", "rating.jsonl", "events.jsonl", "behavior.jsonl", "stage3_watch.jsonl", "samples"]) cpSync(join(run, f), join(twoRun, f), { recursive: true });
+  writeFileSync(join(twoRun, "config.json"), JSON.stringify({ name: "s3d3" }));
+  twoBase = await serve([run, twoRun], testPort(7520, info.workerIndex));
 });
 
-async function serve(dir: string, port: number): Promise<string> {
-  const server = spawn(process.execPath, [join(app, "server", "main.ts"), "--gen", "none", "--run", dir, "--port", String(port), "--poll", "150", "--dist", dist], { stdio: ["ignore", "pipe", "pipe"] });
+async function serve(dirs: string[], port: number): Promise<string> {
+  const server = spawn(process.execPath, [join(app, "server", "main.ts"), "--gen", "none", ...dirs.flatMap((d) => ["--run", d]), "--port", String(port), "--poll", "150", "--dist", dist], { stdio: ["ignore", "pipe", "pipe"] });
   servers.push(server);
   await new Promise<void>((resolve, reject) => {
     const t = setTimeout(() => reject(new Error("server did not start")), 20_000);
@@ -127,7 +134,7 @@ async function serve(dir: string, port: number): Promise<string> {
 
 test.afterAll(() => {
   for (const s of servers) s.kill();
-  for (const d of [run, bareRun]) if (d) rmSync(d, { recursive: true, force: true });
+  for (const d of [run, bareRun, twoRun]) if (d) rmSync(d, { recursive: true, force: true });
   if (dist) rmSync(dist, { recursive: true, force: true });
 });
 
@@ -488,6 +495,77 @@ for (const [w, h] of [[1920, 1080], [2560, 1440], [1280, 720]] as const)
       expect(bad).toEqual([]);
       expect(errors).toEqual([]);
     });
+
+// 2026-12-18 オーナー：休止中の「グラフ 2」で、つないでいない 2 つの実験だと素材の出どころの下が切れていた（固定レイアウトには最後の備えがなかった）
+test("two runs that are not joined: every credit is whole on every page with every tip, learning or paused; the last happening goes only where the credits would be cut", async ({ page }) => {
+  test.setTimeout(180_000);
+  const errors = await open(page); // エラーの受け口
+  for (const [name, now] of [["学習中", T0 + 5700], ["休止中", T0 + 420 * 3600]] as const) {
+    await page.clock.setFixedTime(new Date(now * 1000));
+    await page.goto(`${twoBase}/?layout=fixed&bgm=1&se=sampled&vol=0&sevol=0&creditsec=100000&speed=100000&hold=100000&anim=0&tip=100000&page=charts`);
+    await expect(page.locator("body")).toHaveAttribute("data-stats", "224");
+    await expect.poll(() => page.evaluate(() => window.__stream.current()), { timeout: 30_000 }).not.toBeNull();
+    if (now > T0 + 6000) await expect(page.locator("#idle")).toBeVisible({ timeout: 30_000 });
+    const bad = await page.evaluate(async (pages) => {
+      const el = (id: string) => document.getElementById(id)!;
+      const credits = el("credits");
+      const texts = credits.title.split("\n").map((t) => t.replace(/ https?:\S+$/, ""));
+      const cut = () => credits.getBoundingClientRect().bottom - el("panel").getBoundingClientRect().bottom;
+      const out: string[] = [];
+      let saved = 0;
+      for (const p of pages) {
+        window.__stream.page(p);
+        for (const t of texts) {
+          credits.querySelector(".cr-item")!.textContent = t;
+          for (let i = 0; i < 21; i++) {
+            window.__stream.tip(i);
+            if (credits.offsetHeight === 0 || cut() > 0.5) out.push(`${p}・説明 ${i}・${t.slice(0, 12)}：${cut().toFixed(1)}px`);
+            if (!el("ticker").hidden) continue;
+            // 出来事の欄を外したのは、戻すと出どころが切れるときだけ
+            el("ticker").hidden = false;
+            if (cut() > 0.5) saved++;
+            else out.push(`${p}・説明 ${i}・${t.slice(0, 12)}：要らないのに出来事を外した`);
+            el("ticker").hidden = true;
+          }
+        }
+      }
+      return { out, saved };
+    }, PAGES);
+    console.log(`${name}：出来事の欄を外して出どころを守った組み合わせ ${bad.saved}`);
+    expect(bad.out, name).toEqual([]);
+    if (name === "休止中") expect(bad.saved).toBeGreaterThan(0);
+  }
+  expect(errors).toEqual([]);
+});
+
+test("the fixed layout: as the panel gets fuller it leaves out the tip, the second lines of the measures, and only then the last happening; with room again all return", async ({ page }) => {
+  const errors = await open(page, "&tip=100000&bgm=1&se=sampled&vol=0&sevol=0&creditsec=100000");
+  const steps = await page.evaluate(async () => {
+    const el = (id: string) => document.getElementById(id)!;
+    window.__stream.page("behavior");
+    el("behavior").style.maxHeight = "none";
+    const left = () => {
+      const subs = [...document.querySelectorAll<HTMLElement>("#behavior .bh-sub")].filter((e) => !e.hidden).length;
+      return [el("tip").offsetHeight > 0 ? "説明" : "", subs > 0 ? "補足" : "", el("ticker").offsetHeight > 0 ? "出来事" : ""].filter(Boolean).join("・");
+    };
+    const out: string[] = [];
+    for (const h of [...Array.from({ length: 160 }, (_, i) => i * 4), 0]) {
+      el("status").style.paddingBottom = `${h}px`;
+      window.__stream.tip(0);
+      if (el("credits").getBoundingClientRect().bottom > el("panel").getBoundingClientRect().bottom + 0.5) break;
+      if (out.at(-1) !== left()) out.push(left());
+    }
+    el("status").style.paddingBottom = "";
+    // 本当の空きより広くして、全部が戻ることを見る
+    el("pagetabs").parentElement!.style.display = "none";
+    window.__stream.tip(0);
+    out.push(`戻す：${left()}`);
+    return out;
+  });
+  console.log(steps.join(" → "));
+  expect(steps.slice(-4)).toEqual(["補足・出来事", "出来事", "", "戻す：説明・補足・出来事"]);
+  expect(errors).toEqual([]);
+});
 
 test("the current form: as the panel gets fuller it leaves out the happenings down to one, the tip, the line of the record playing, and only then the last happening; with room again all return", async ({ page }) => {
   const errors = await open(page);
