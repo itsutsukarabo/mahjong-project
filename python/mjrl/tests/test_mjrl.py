@@ -220,7 +220,7 @@ def test_resume_matches_uninterrupted(tmp_path, self_only):
     assert ev2.pending() == [] and not (q / f"{rows[0]['candidate']}.pt").exists()
 
 
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="GPU がない（CI は CPU だけ）")
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="GPU を見せていない（既定。conftest.py）。学習の起動の前に MJ_TEST_GPU=1 で手で回す")
 def test_resume_on_gpu(tmp_path):
     """GPU に読み込んだチェックポイントから再開できる（乱数の状態の tensor が GPU に移っても戻せる。試運転で見つけた不具合）"""
     over = dict(samples__every=0)
