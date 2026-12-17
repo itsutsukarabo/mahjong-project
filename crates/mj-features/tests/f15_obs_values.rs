@@ -12,6 +12,7 @@ use mj_core::game::{Game, TableState, WallSource};
 use mj_core::kyoku::{Kyoku, MeldKind, RANK_STATS, TableView, YAKU_DIST};
 use mj_core::policy::greedy_choice;
 use mj_core::rules::{Rules, presets};
+use mj_core::scenario::{Scenario, act, choices};
 use mj_core::shanten::ShantenCalc;
 use mj_core::tile::{KindCounts, NUM_KINDS, Tile, TileKind, Variant};
 use mj_features::obs::{
@@ -565,6 +566,92 @@ fn a_kakan_tile_under_decision_is_not_passed_yet() {
         [0.0, 1.0, 0.0],
         "見逃した後は同巡のフリテン"
     );
+}
+
+/// 席 `seat` の、`prefix` で始まる選択肢を選ぶ
+fn act_like(k: &mut Kyoku, seat: u8, prefix: &str) {
+    let a = choices(k, seat)
+        .into_iter()
+        .find(|c| c.starts_with(prefix))
+        .unwrap_or_else(|| panic!("seat {seat}: no {prefix} in {:?}", choices(k, seat)));
+    act(k, seat, &a);
+}
+
+/// 天鳳三麻・雀魂三麻でも、前の槓（大明槓・加槓）の後めくりが残ったまま次の加槓をすると「加槓 → めくり → 槍槓の判断」に並ぶ。
+/// まだ答えていない加槓の牌を見逃しに数えず、見逃した後は数える（エンジンの `furiten_flags` と同じ）
+#[test]
+fn a_pending_kan_dora_before_a_chankan_decision_is_not_a_pass() {
+    // 席 0：5s を引いて S を切ると 8p だけの待ち
+    let s0 = "1p 2p 3p 4p 5p 6p 7p 9p 3s 4s E E S";
+    let s2 = "8p C F F P P W W 6s 6s 2s 2p 3p";
+    for rules in [presets::tenhou_sanma(), presets::mjsoul_sanma()] {
+        let obs = Observer::new(&rules);
+        for (daiminkan, riichi) in [(false, false), (false, true), (true, false), (true, true)] {
+            let at = format!("daiminkan {daiminkan} riichi {riichi}");
+            let (s1, draws) = if daiminkan {
+                (
+                    "8p 8p C C C 1m 1m 9m 9m 1s 1s 2s 4p",
+                    "9s 9s 7s 7s 5s 9s 7s",
+                )
+            } else {
+                (
+                    "8p 8p C C 1m 1m 9m 9m 1s 1s 2s 2s 4p",
+                    "9s 9s 7s 7s 7s 5s C",
+                )
+            };
+            let mut k = Scenario::new(rules.clone(), &[s0, s1, s2])
+                .draws(draws)
+                .rinshan("8p E")
+                .kyoku();
+            act(&mut k, 0, "dahai:9s:tsumogiri");
+            act(&mut k, 1, "dahai:9s:tsumogiri");
+            act_like(&mut k, 2, "dahai:8p");
+            act_like(&mut k, 1, "pon:");
+            act_like(&mut k, 1, "dahai:4p");
+            if !daiminkan {
+                act_like(&mut k, 2, "dahai:C");
+                act_like(&mut k, 1, "pon:");
+                act_like(&mut k, 1, "dahai:2s");
+            }
+            act(&mut k, 2, "dahai:7s:tsumogiri");
+            act_like(&mut k, 0, if riichi { "reach:S" } else { "dahai:S" });
+            if daiminkan {
+                act(&mut k, 1, "dahai:9s:tsumogiri");
+                act_like(&mut k, 2, "dahai:C");
+                act_like(&mut k, 1, "daiminkan");
+            } else {
+                act_like(&mut k, 1, "kakan:C");
+            }
+            act_like(&mut k, 1, "kakan:8p");
+            let ev = k.events();
+            assert!(
+                matches!(
+                    ev[ev.len() - 2..],
+                    [Event::Kakan { .. }, Event::Dora { .. }]
+                ),
+                "{at}: 加槓 → めくり"
+            );
+            let d = k.decisions().iter().find(|d| d.seat == 0).expect("chankan");
+            assert!(d.choices.contains(&Action::Ron), "{at}");
+            assert_eq!(k.furiten_flags(0), [false; 3], "{at}");
+            let x = obs.observe_x(ev, 0, &d.choices);
+            assert_eq!(x.state_x[..3], [0.0; 3], "{at}: 判断の時はまだ");
+            act(&mut k, 0, "pass");
+            act(&mut k, 1, "dahai:E:tsumogiri");
+            let want = [false, !riichi, riichi];
+            assert_eq!(k.furiten_flags(0), want, "{at}");
+            // 立直した人が槍槓を見逃した後の欄（2）は、エンジンと違って 0 のまま（前からのずれ。FEVER_RULES_PLAN §21.10）
+            if riichi {
+                continue;
+            }
+            let x = obs.observe_x(k.events(), 0, &[Action::Pass]);
+            assert_eq!(
+                x.state_x[..3],
+                want.map(|b| f32::from(u8::from(b))),
+                "{at}: 見逃した後"
+            );
+        }
+    }
 }
 
 #[test]
