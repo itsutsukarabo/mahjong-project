@@ -6,7 +6,7 @@
 import { Engine } from "@mj/engine";
 import type { TableView } from "@mj/log-types";
 import {
-  Flashes, captureRects, chooseLayout, computeMetrics, css, ensureTileSprite, prepareTiles, type LayoutKind, playCues, render, renderSide, sideCss, useTableRules,
+  ALICE_MIN_HOLD_MS, AliceFlip, Flashes, captureRects, chooseLayout, computeMetrics, css, ensureTileSprite, prepareTiles, type LayoutKind, playCues, render, renderSide, sideCss, useTableRules,
 } from "@mj/render-2d";
 import { type Cues, type DrawnUse, ReplayModel, type SelectionMode, cuesBetween, detectSelectionMode, layoutAnnotation, logRules, parsePredictEntries } from "@mj/table-model";
 import { PredictPanel, predictCss } from "./predict-panel";
@@ -62,6 +62,8 @@ let source: { log: string | null; annot: string | null } = { log: null, annot: n
 const perf = { renders: 0, totalMs: 0, maxMs: 0, lastAnims: 0 };
 /** 北抜き・暗槓・加槓でツモった牌を使ったときの色（REPLAY_UI §5.4） */
 const flashes = new Flashes();
+/** フィーバーの和了の窓の、アリスのめくり（REPLAY_UI §5.3） */
+const flip = new AliceFlip();
 /** 伏せた手牌のでたらめな位置の種（REPLAY_UI §5.5。テストでは hideseed で決める） */
 const hideSeed = params.get("hideseed") !== null ? Number(params.get("hideseed")) : Math.floor(Math.random() * 2 ** 31);
 /** 最後に動かした手がかり（テスト用） */
@@ -110,6 +112,8 @@ function draw(animate = false): void {
   const hide = hiding();
   // 伏せている間は、ほかの席の判断（選んだ打牌などから手牌が分かる）を出さない
   const shown = hide ? here.filter((a) => a.seat === seat) : here;
+  // めくるのは 1 手進んで窓が出たときだけ。自動再生で窓が短いときは最初から全部見せる
+  const aliceShown = flip.before(v, resultVisible() && !gameEndVisible(), animate && animOn() && (timer === null || resultHold() >= ALICE_MIN_HOLD_MS));
   render(host, v, {
     devMode: !hide,
     viewSeat: seat,
@@ -123,6 +127,7 @@ function draw(animate = false): void {
       otherSeats: shown.filter((a) => a.seat !== seat).map((a) => a.seat),
     },
     showResult: resultVisible(),
+    aliceShown,
     showGameEnd: gameEndVisible(),
     // ツモった牌でした暗槓は表の 1 枚をツモった牌に（伏せている席は公開版と同じく、ツモった牌が赤かを使わない）
     ankanDrawn: model.ankanDrawn((x) => hide && x !== seat),
@@ -136,6 +141,7 @@ function draw(animate = false): void {
       draw();
     },
   });
+  flip.after(host);
   if (before) {
     const d = timer !== null ? Math.min(MOVE_MS, Math.round(speed() * 0.6)) : MOVE_MS;
     const use = model.drawnUse;
@@ -174,9 +180,11 @@ function stop(): void {
   $("play").textContent = "▶ 再生";
 }
 
+/** 自動再生で結果の窓を出しておく時間（ms） */
+const resultHold = () => Math.min(4000, Math.max(1000, speed() * 8));
+
 /** 自動再生：結果の窓が開いたら、しばらく止めてから閉じて進む */
 function schedule(): void {
-  const hold = Math.min(4000, Math.max(1000, speed() * 8));
   timer = window.setTimeout(async () => {
     if (!model) return stop();
     if (gameEndVisible()) return stop();
@@ -190,7 +198,7 @@ function schedule(): void {
       return stop();
     }
     schedule();
-  }, resultVisible() ? hold : speed());
+  }, resultVisible() ? resultHold() : speed());
 }
 
 function play(): void {

@@ -8,7 +8,7 @@ import { atlasTiles, tileFace } from "./tile-faces";
 import { FEVER_URLS } from "./tiles-fever";
 import { FLUFFY_URLS, fluffyName } from "./tiles-fluffy";
 import { type LogRules, tableKind } from "@mj/table-model";
-import { setTableKind, tableKindNow } from "./table-kind";
+import { setScoring, setTableKind, tableKindNow } from "./table-kind";
 import { type TileOptions, type TileRenderer, ensureTileSprite, svgTiles, tileKind, useTiles } from "./tiles";
 
 /** 牌の絵の一式。fluffy：FluffyStuff の riichi-mahjong-tiles（CC0。裏だけは自前の絵）、own：自前の SVG（tile-art.ts） */
@@ -192,6 +192,7 @@ let prepared: { kind: string | null; levels: number[] | undefined; fever: boolea
 export async function useTableRules(rules: LogRules | null | undefined): Promise<void> {
   const kind = tableKind(rules);
   setTableKind(kind);
+  setScoring(rules);
   if (kind.feverTiles && prepared && !prepared.fever) await prepareTiles(prepared.kind, prepared.levels, { fever: true });
 }
 

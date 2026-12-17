@@ -9,7 +9,7 @@
 //   layout（fixed：固定レイアウト〔1920×1080 を 1 枚、卓は対戦と同じ。GAME_UI §9.20〕。既定は今の形）
 import { Engine } from "@mj/engine";
 import { useBundledFont } from "@mj/fonts";
-import { Flashes, captureRects, computeMetrics, css, ensureTileSprite, prepareTiles, playCues, render, tableKindNow, useTableRules } from "@mj/render-2d";
+import { ALICE_MIN_HOLD_MS, AliceFlip, Flashes, captureRects, computeMetrics, css, ensureTileSprite, prepareTiles, playCues, render, tableKindNow, useTableRules } from "@mj/render-2d";
 import { type Bgm, AudioSettings, DEFAULT_PREFS, type Se, Sound, bgmTone } from "@mj/audio";
 import { activeCredits, renderCredits } from "@mj/credits";
 import { ReplayModel, type SelectionMode, cuesBetween, detectSelectionMode, layoutAnnotation, logRules, parsePredictEntries, tableKind } from "@mj/table-model";
@@ -896,6 +896,14 @@ function learnerSeat(v: { seats: { seat: number; name: string }[] }): number {
   return s ? s.seat : 0;
 }
 
+/** フィーバーの和了の窓の、アリスのめくり（REPLAY_UI §5.3）。めくるのは 1 手進んで窓が出たときだけ。飛んだとき・窓が短いときは最初から全部見せる */
+const flip = new AliceFlip();
+function flipBefore(rk: string | null, animate: boolean): number | undefined {
+  if (!model) return undefined;
+  const ended = model.atEnd && !!model.meta.game_end && (gameEndShown || manual);
+  return flip.before(model.view, rk !== null && rk !== closedResult && !ended, animate && ANIM && !lightMode && HOLD >= ALICE_MIN_HOLD_MS);
+}
+
 const resultKey = () => (model?.view.result ? `${model.view.kyoku_idx}:${model.view.result.horas.length}:${model.view.result.ryukyoku ? 1 : 0}` : null);
 
 /** 直前の描き直しで替えた席の札とカードの数（テストから読む） */
@@ -926,6 +934,7 @@ function drawNow(animate = false): void {
   const s = raw.seats[seat];
   const before = animate && ANIM && !lightMode ? captureRects(host) : null;
   const rk = resultKey();
+  const aliceShown = flipBefore(rk, animate);
   render(host, v, {
     devMode: true, // 全情報版の牌譜：全員の手牌を表に出す
     viewSeat: seat,
@@ -934,6 +943,7 @@ function drawNow(animate = false): void {
     meta: { ...model.meta, players: model.meta.players.map((p) => displayName(p, cur()).short) },
     ai: { show: true, loaded: true, annotation: mine && s ? layoutAnnotation(mine, s) : null, mode: selection, otherSeats: [] },
     showResult: rk !== null && rk !== closedResult,
+    aliceShown,
     // 手で操作しているときは、牌譜の最後にいれば対局の終わりの窓を出す
     showGameEnd: model.atEnd && !!model.meta.game_end && (gameEndShown || manual),
     // 段位のない打ち手（AI・ボット）の名札に「段位 —」を出さない
@@ -947,6 +957,7 @@ function drawNow(animate = false): void {
     if (use?.used === "drawn") flashes.add(use);
   }
   flashes.apply(host, raw);
+  flip.after(host);
   bandRedrawn = renderSeatBand($("seatband"), raw, model.allAnnotations, seat, cur(), reads);
   const c = current;
   $("now").innerHTML = !c
@@ -974,11 +985,13 @@ function drawNowFixed(stage: FixedStage, animate: boolean): void {
   const mine = model.annotations.find((a) => a.seat === seat);
   const before = animate && ANIM && !lightMode ? captureRects(stage.screen) : null;
   const rk = resultKey();
+  const aliceShown = flipBefore(rk, animate);
   drawFixed(stage, v, {
     devMode: true,
     viewSeat: seat,
     meta: { ...model.meta, players: model.meta.players.map((p) => displayName(p, cur()).short) },
     showResult: rk !== null && rk !== closedResult,
+    aliceShown,
     showGameEnd: model.atEnd && !!model.meta.game_end && (gameEndShown || manual),
     rankless: raw.seats.filter((x) => isAiName(x.name)).map((x) => x.seat),
     ankanDrawn: model.ankanDrawn(),
@@ -989,6 +1002,7 @@ function drawNowFixed(stage: FixedStage, animate: boolean): void {
     if (use?.used === "drawn") flashes.add(use);
   }
   flashes.apply(stage.screen, raw);
+  flip.after(stage.screen);
   // 抜いた牌の 8 枚の欄を出す卓：学習の欄が 60px 低いので、学習の出来事と言葉の説明を外す（STREAM_UI §3.13、オーナー 2026-12-16）。
   // 北だけの卓の牌譜に戻ったら、出来事を描き直す
   const nuki = tableKindNow().nukiMany ? "1" : "0";

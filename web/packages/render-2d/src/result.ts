@@ -2,7 +2,9 @@
 import type { Hora, ReplayMeta, TableView } from "@mj/log-types";
 import { DORA_IDS, REASON_JA, WIND_JA, YAKU_JA, limitName, signed } from "./labels";
 import { el, meldEl } from "./dom";
+import { ALICE_MODE_JA, type FeverHora, aliceCells, aliceFalls, aliceStepText, hanLinearText, readHora, showAlice } from "./fever-win";
 import { horaPayments } from "./payments";
+import { scoringNow } from "./table-kind";
 import type { TileRenderer } from "./tiles";
 
 /** 結果の窓・対局の終わりの窓の下に置く、画面ごとのボタン（GAME_UI §8.4-12・§9.14-8。対戦は「次の局へ」） */
@@ -62,12 +64,108 @@ function deltasEl(view: TableView, deltas: number[], scores: number[]): HTMLElem
   return box;
 }
 
-function horaEl(view: TableView, h: Hora, tiles: TileRenderer, places: number): HTMLElement {
+/** 和了形：手牌＋和了牌＋副露 */
+function handEl(h: Hora, tiles: TileRenderer, places: number): HTMLElement {
+  const hand = el("div", "result-hand");
+  hand.append(tilesRow(h.hand.tehai, tiles), tilesRow([h.pai], tiles, "result-win"));
+  const melds = el("span", "melds");
+  for (const m of h.hand.melds) melds.append(meldEl(m, h.actor, places, tiles));
+  hand.append(melds);
+  return hand;
+}
+
+/** 役と翻数（ドラの類は分けて出す） */
+function yakuEls(h: Hora): [HTMLElement, HTMLElement] {
+  const yaku = el("div", "result-yaku");
+  const doraIds: readonly string[] = DORA_IDS;
+  for (const y of h.yaku.filter((x) => !doraIds.includes(x.id))) {
+    const row = el("div", "yaku-row");
+    row.append(el("span", "yaku-name", YAKU_JA[y.id] ?? y.id), el("span", "yaku-han", y.yakuman ? (y.yakuman === 1 ? "役満" : `${y.yakuman}倍役満`) : `${y.han ?? 0}翻`));
+    yaku.append(row);
+  }
+  const dora = el("div", "result-dora");
+  for (const id of DORA_IDS) {
+    const y = h.yaku.find((x) => x.id === id);
+    dora.append(el("span", y ? "dora-item" : "dora-item dora-zero", `${YAKU_JA[id]} ${y?.han ?? 0}`));
+  }
+  return [yaku, dora];
+}
+
+/** ドラ表示牌と裏ドラ表示牌 */
+function indicatorsEl(view: TableView, h: Hora, tiles: TileRenderer): HTMLElement {
+  const ind = el("div", "result-indicators");
+  ind.style.setProperty("--tw", "22px");
+  ind.style.setProperty("--th", "30px");
+  ind.append(el("span", "ind-label", "ドラ表示"), tilesRow(view.dora_indicators, tiles));
+  ind.append(el("span", "ind-label", "裏ドラ表示"), h.ura_indicators.length > 0 ? tilesRow(h.ura_indicators, tiles) : el("span", "ind-none", "なし"));
+  return ind;
+}
+
+/** アリス：めくった牌と、下に「＋2」「転落」。8 枚以上は途中を省く。めくった枚数・ヒット・転落の数は、めくり終わってから大きく出す */
+function aliceEl(f: FeverHora, tiles: TileRenderer): HTMLElement | null {
+  if (!f.alice) return null;
+  const { steps, hits, mode } = f.alice;
+  const box = el("div", "result-alice");
+  box.dataset.part = "alice";
+  const head = el("div", "alice-head");
+  head.append(el("span", "alice-mode", mode ? (ALICE_MODE_JA[mode] ?? mode) : "アリス"));
+  if (steps.length === 0) {
+    head.append(el("span", "ind-none", "めくれる牌なし"));
+    box.append(head);
+    return box;
+  }
+  const falls = aliceFalls(steps);
+  const sum = el("span", "alice-sum after-flip");
+  sum.append(el("span", "", `${steps.length} 枚`), el("span", "", `ヒット ${hits ?? "—"}`), el("span", "", `転落 ${falls ?? "—"}`));
+  head.append(sum);
+  const row = el("div", "alice-row");
+  for (const c of aliceCells(steps)) {
+    const cell = el("span", "more" in c ? "alice-cell alice-more" : "alice-cell");
+    cell.dataset.shown = "1";
+    if ("more" in c) cell.textContent = `…ほか ${c.more} 枚…`;
+    else {
+      cell.dataset.tile = c.step.tile;
+      cell.append(tiles.render(c.step.tile), el("span", "alice-hit", aliceStepText(c.step.hits, null).replace("+", "＋")), el("span", "alice-fall", c.step.fall ? "転落" : ""));
+    }
+    row.append(cell);
+  }
+  box.append(head, row);
+  return box;
+}
+
+/**
+ * 符のないルール（han_linear、フィーバー）の和了：和了した人 → 和了形 → ドラ・裏ドラ → 役と翻 → アリス → 合計 → 点（2026-12-17 オーナー）。
+ * brief は同時のロンの前の方の和了：人と点だけ（中身は 1 つ前の窓で見せた。全部を 2 つ並べると配信の画面で切れる）。
+ * 点は牌譜の値。null なら今までの形で描く
+ */
+function linearHoraEl(view: TableView, h: Hora, tiles: TileRenderer, places: number, head: HTMLElement, brief: boolean): HTMLElement[] | null {
+  const f = readHora(h);
+  const text = hanLinearText(f, scoringNow());
+  if (text === null) return null;
+  if (brief) {
+    head.classList.add("result-brief");
+    head.append(el("span", "result-linear", text));
+    return [head];
+  }
+  const alice = aliceEl(f, tiles);
+  const sum = el("div", "result-sum", h.yakuman > 0 ? "合計 役満" : `合計 ${h.han} 翻`);
+  const value = el("div", "result-value after-flip");
+  value.append(el("span", "result-linear", text));
+  if (h.pao !== undefined) value.append(el("span", "result-pao", `包：${seatName(view, h.pao)}`));
+  return [head, handEl(h, tiles, places), indicatorsEl(view, h, tiles), ...yakuEls(h), ...(alice ? [alice] : []), sum, value];
+}
+
+function horaEl(view: TableView, h: Hora, tiles: TileRenderer, places: number, brief: boolean): HTMLElement {
   const box = el("section", "result-hora");
   box.dataset.actor = String(h.actor);
   const how = h.actor === h.target ? "ツモ" : `ロン ← ${seatName(view, h.target)}`;
   const head = el("div", "result-head");
   head.append(el("span", "result-who", seatName(view, h.actor)), el("span", "result-how", how));
+  const linear = linearHoraEl(view, h, tiles, places, head, brief);
+  if (linear) {
+    box.append(...linear);
+    return box;
+  }
   box.append(head);
   const name = limitName(h);
   const value = el("div", "result-value");
@@ -85,42 +183,19 @@ function horaEl(view: TableView, h: Hora, tiles: TileRenderer, places: number): 
   if (pay.honba > 0) payRow.append(el("span", "pay-extra pay-honba", `本場 +${pay.honba.toLocaleString("ja-JP")}`));
   if (pay.kyotaku > 0) payRow.append(el("span", "pay-extra pay-kyotaku", `供託 +${pay.kyotaku.toLocaleString("ja-JP")}`));
   if (payRow.childElementCount > 0) box.append(payRow);
-  // 和了形：手牌＋和了牌＋副露
-  const hand = el("div", "result-hand");
-  hand.append(tilesRow(h.hand.tehai, tiles), tilesRow([h.pai], tiles, "result-win"));
-  const melds = el("span", "melds");
-  for (const m of h.hand.melds) melds.append(meldEl(m, h.actor, places, tiles));
-  hand.append(melds);
-  box.append(hand);
-  // 役と翻数（ドラの類は分けて出す）
-  const yaku = el("div", "result-yaku");
-  const doraIds: readonly string[] = DORA_IDS;
-  for (const y of h.yaku.filter((x) => !doraIds.includes(x.id))) {
-    const row = el("div", "yaku-row");
-    row.append(el("span", "yaku-name", YAKU_JA[y.id] ?? y.id), el("span", "yaku-han", y.yakuman ? (y.yakuman === 1 ? "役満" : `${y.yakuman}倍役満`) : `${y.han ?? 0}翻`));
-    yaku.append(row);
-  }
-  const dora = el("div", "result-dora");
-  for (const id of DORA_IDS) {
-    const y = h.yaku.find((x) => x.id === id);
-    dora.append(el("span", y ? "dora-item" : "dora-item dora-zero", `${YAKU_JA[id]} ${y?.han ?? 0}`));
-  }
-  box.append(yaku, dora);
+  box.append(handEl(h, tiles, places), ...yakuEls(h));
   const sum = el("div", "result-sum");
   sum.append(el("span", "", h.yakuman > 0 ? `役満 ×${h.yakuman}` : `${h.han}翻 ${h.fu}符`));
   box.append(sum);
-  // ドラ表示牌と裏ドラ表示牌
-  const ind = el("div", "result-indicators");
-  ind.style.setProperty("--tw", "22px");
-  ind.style.setProperty("--th", "30px");
-  ind.append(el("span", "ind-label", "ドラ表示"), tilesRow(view.dora_indicators, tiles));
-  ind.append(el("span", "ind-label", "裏ドラ表示"), h.ura_indicators.length > 0 ? tilesRow(h.ura_indicators, tiles) : el("span", "ind-none", "なし"));
-  box.append(ind);
+  box.append(indicatorsEl(view, h, tiles));
   return box;
 }
 
-/** 局の結果の窓。places は席の場所の数（layout.ts の seatPlaces：和了形の副露も、卓の上と同じ横向きにする） */
-export function resultEl(view: TableView, tiles: TileRenderer, onClose?: () => void, hidden: (seat: number) => boolean = () => false, places = view.seats.length, buttons?: ResultButton[]): HTMLElement {
+/**
+ * 局の結果の窓。aliceShown は、最後の和了のアリスを何こま目まで見せるか（fever-win.ts。省けば全部。めくり終わるまで点は出さない）。
+ * places は席の場所の数（layout.ts の seatPlaces：和了形の副露も、卓の上と同じ横向きにする）
+ */
+export function resultEl(view: TableView, tiles: TileRenderer, onClose?: () => void, hidden: (seat: number) => boolean = () => false, places = view.seats.length, buttons?: ResultButton[], aliceShown?: number): HTMLElement {
   const r = view.result;
   const box = el("div", "result");
   box.dataset.part = "result";
@@ -128,11 +203,19 @@ export function resultEl(view: TableView, tiles: TileRenderer, onClose?: () => v
   const n = view.seats.length;
   if (r.horas.length > 0) {
     box.dataset.kind = "hora";
-    for (const h of r.horas) box.append(horaEl(view, h, tiles, places));
+    r.horas.forEach((h, i) => box.append(horaEl(view, h, tiles, places, i < r.horas.length - 1)));
     const total = new Array<number>(n).fill(0);
     for (const h of r.horas) h.deltas.forEach((d, i) => (total[i] = (total[i] ?? 0) + d));
     const last = r.horas[r.horas.length - 1]!;
-    box.append(deltasEl(view, total, last.scores));
+    const deltas = deltasEl(view, total, last.scores);
+    box.append(deltas);
+    if (scoringNow().hanLinear) {
+      deltas.classList.add("after-flip");
+      box.dataset.alice = "done";
+      const outer = document.createDocumentFragment();
+      outer.append(box);
+      if (aliceShown !== undefined) showAlice(outer, aliceShown);
+    }
   }
   if (r.ryukyoku) {
     const k = r.ryukyoku;

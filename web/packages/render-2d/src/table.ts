@@ -40,6 +40,8 @@ export interface RenderOptions {
   onCloseResult?: () => void;
   /** 局の結果の窓の下のボタン（GAME_UI §8.4-12）。渡さなければ今までの「閉じる」（onCloseResult を呼ぶ） */
   resultButtons?: ResultButton[];
+  /** 最後の和了のアリスを何こま目まで見せるか（GAME_UI §10.1.11、fever-win.ts）。省けば全部 */
+  aliceShown?: number;
   /** 対局の終わりの窓の下のボタン。渡さなければ今までの「閉じる」 */
   gameEndButtons?: ResultButton[];
   onSwitchSeat?: (seat: number) => void;
@@ -689,7 +691,7 @@ export function render(container: HTMLElement, view: TableView, opts: RenderOpti
   if (opts.showGameEnd && opts.meta.game_end) {
     stage.append(gameEndEl(opts.meta, opts.onCloseResult, opts.gameEndButtons));
   } else if (opts.showResult && view.result) {
-    stage.append(resultEl(view, tiles, opts.onCloseResult, (x) => !opts.devMode && x !== opts.viewSeat, view.seats.length, opts.resultButtons));
+    stage.append(resultEl(view, tiles, opts.onCloseResult, (x) => !opts.devMode && x !== opts.viewSeat, view.seats.length, opts.resultButtons, opts.aliceShown));
   }
   if (opts.states) applyStates(stage, opts.states);
   container.replaceChildren(stage);

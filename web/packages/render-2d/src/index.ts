@@ -18,4 +18,4 @@ export type { ResultButton } from "./result";
 export { PLATE_FONT_MAX, PLATE_FONT_MIN, PLATE_INNER, plateNameSize, textEm } from "./plate-fit";
 export { type Payments, horaPayments } from "./payments";
 export { renderSide, sideCss } from "./side";
-export { ALICE_MODE_JA, type AliceStep, FEVER_FIELDS, FEVER_RULE_KEYS, type FeverFields, type FeverHora, type FeverScoring, aliceStepText, aliceTitle, hanLinearText, playAlice, readHora, readScoring } from "./fever-win";
+export { ALICE_ALL_MAX, ALICE_MIN_HOLD_MS, ALICE_MODE_JA, type AliceCell, AliceFlip, type AliceStep, FEVER_FIELDS, FEVER_RULE_KEYS, type FeverFields, type FeverHora, type FeverScoring, aliceCells, aliceCount, aliceFalls, aliceStepMs, aliceStepText, aliceTitle, hanLinearText, playAlice, readHora, readScoring, showAlice } from "./fever-win";

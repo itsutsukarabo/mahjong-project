@@ -215,6 +215,21 @@ export const css = `
 .result-value { display: flex; gap: 12px; align-items: baseline; }
 .result-limit { font-size: 22px; font-weight: 800; color: #b3261e; }
 .result-points { font-size: 22px; font-weight: 800; font-variant-numeric: tabular-nums; }
+/* 符のないルール（フィーバー）の和了：アリスの並びと点の書き方。めくり終わるまで、点と数は場所だけ取って見せない */
+.result-linear { word-break: keep-all; font-size: 18px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.result[data-alice="flipping"] .result-hora:last-of-type .after-flip, .result[data-alice="flipping"] > .after-flip { visibility: hidden; }
+.result-brief { flex-wrap: wrap; gap: 0 10px; }
+.result-brief .result-linear { font-size: ${minFont("15px")}; }
+.result-alice { display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; border: 1px solid #cfc8b5; border-radius: 6px; }
+.alice-head { display: flex; flex-wrap: wrap; gap: 2px 12px; align-items: baseline; }
+.alice-mode { font-size: ${minFont("13px")}; font-weight: 700; }
+.alice-sum { display: inline-flex; gap: 12px; font-size: 20px; font-weight: 800; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.alice-row { display: flex; gap: 2px; align-items: flex-start; --tw: 26px; --th: 35px; }
+.alice-cell { display: flex; flex-direction: column; align-items: center; flex: 0 1 40px; min-width: 26px; font-size: ${minFont("13px")}; line-height: 1.2; white-space: nowrap; }
+.alice-cell[data-shown="0"] { visibility: hidden; }
+.alice-more { flex: none; align-self: center; padding: 0 4px; }
+.alice-hit { font-weight: 700; }
+.alice-fall { min-height: 1.2em; color: #a3261c; font-weight: 700; }
 .result-pao { font-size: ${minFont("12px")}; color: #8a2b2b; }
 .result-pay { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; margin-top: 2px; }
 .pay-text { font-size: 18px; font-weight: 800; font-variant-numeric: tabular-nums; }
