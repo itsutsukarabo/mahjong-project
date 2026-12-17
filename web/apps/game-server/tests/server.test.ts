@@ -14,8 +14,8 @@ const SITE = "https://mj.example";
 const top = mkdtempSync(join(tmpdir(), "mj-gs-"));
 const dir = join(top, "pages");
 let s: RunningServer;
-const boot = (o: { origin?: string | null; maxSockets?: number; selfOnly?: boolean } = {}) =>
-  startServer({ host: "127.0.0.1", port: 0, hostPassword: "", roomIdleMs: 60_000, origin: o.origin === undefined ? SITE : o.origin, pages: dir, models: null, logs: null, selfOnly: o.selfOnly ?? false }, { release: "r1", maxSockets: o.maxSockets, hub: { match: { pacing: NO_PACING, engineGit: "test", log: () => {} } } });
+const boot = (o: { origin?: string | null; maxSockets?: number; selfOnly?: boolean; seed?: string; lots?: (n: number) => number[] } = {}) =>
+  startServer({ host: "127.0.0.1", port: 0, hostPassword: "", roomIdleMs: 60_000, origin: o.origin === undefined ? SITE : o.origin, pages: dir, models: null, logs: null, selfOnly: o.selfOnly ?? false }, { release: "r1", maxSockets: o.maxSockets, hub: { lots: o.lots, match: { pacing: NO_PACING, seed: o.seed, engineGit: "test", log: () => {} } } });
 
 beforeAll(async () => {
   mkdirSync(join(dir, "assets"), { recursive: true });
@@ -121,7 +121,9 @@ describe("origin", () => {
 });
 
 it("stopping tells every screen and ends, with a game going on and a socket that does not answer", async () => {
-  const t = await boot();
+  // 人はくじで親にする：必ず始めに聞かれて、そこで止まる。乱数の席だと、RuleBot の始めの九種九牌で局がすぐ終わり、対局中でなくなることがある
+  // （CI 50066057252。種 0〜2999 で数えると、親は 0、席 1 は 57、席 2 は 83）
+  const t = await boot({ lots: (n) => Array.from({ length: n }, (_, i) => i) });
   const ws = (await open(SITE, t.port)) as WebSocket;
   const got: { type: string; message?: string }[] = [];
   ws.on("message", (d) => got.push(JSON.parse(String(d))));

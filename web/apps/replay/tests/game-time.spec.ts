@@ -82,18 +82,30 @@ test("the clock: 'move +reserve' at the right of the action row, counting down i
 
 test("into the reserve: bold, a bar, and the reserve goes down and is carried to the next move", async ({ page }) => {
   const s = scenario("reach_and_win");
-  await open(page, `seed=${s.seed}&seat=${s.seat}&botdelay=0&anim=0&hideseed=1&time=0.3,5.0`);
+  const from = Date.now();
+  // 予備は長くして、見ている間に尽きないようにする（5 秒だと、忙しい PC では太さを読む前に時間切れになり、枠が元に戻っていた）
+  const FULL = 6000;
+  await open(page, `seed=${s.seed}&seat=${s.seat}&botdelay=0&anim=0&hideseed=1&time=0.3,600.0`);
   await ready(page);
-  await expect(page.locator("#clock")).toHaveAttribute("data-state", "reserve", { timeout: hang(2000) });
   // 色のほかに：字が太い・枠が太い・線が出る
-  const look = await page.locator("#clock").evaluate((e) => [getComputedStyle(e).fontWeight, getComputedStyle(e).borderTopWidth, getComputedStyle(e.querySelector(".bar")!).display]);
-  expect(look).toEqual(["800", "3px", "block"]);
+  const clock = page.locator("#clock");
+  await expect(clock).toHaveAttribute("data-state", "reserve");
+  await expect(clock).toHaveCSS("font-weight", "800");
+  await expect(clock).toHaveCSS("border-top-width", "3px");
+  await expect(clock.locator(".bar")).toHaveCSS("display", "block");
   await page.waitForTimeout(600);
   await perform(page, s.actions[0]!);
   await ready(page);
-  const reserve = (await clocks(page)).filter((x) => x.decision === null).at(-1)!.reserve;
-  expect(reserve).toBeLessThan(50);
-  expect(reserve).toBeGreaterThan(30);
+  const c = await clocks(page);
+  const reserve = c.filter((x) => x.decision === null).at(-1)!.reserve;
+  // 減った分は、待った 0.6 秒より少なくなく、テストが始まってからの時間より多くない。どちらも、PC が遅くても成り立つ
+  // （きっちりの値は engine の vitest の偽の時計で見る）
+  expect(FULL - reserve).toBeGreaterThanOrEqual(5);
+  expect(FULL - reserve).toBeLessThanOrEqual((Date.now() - from) / 100);
+  // 判断の間は減る一方で、その続きが決まった値
+  const own = c.filter((x) => x.decision === 0).map((x) => x.reserve);
+  for (let i = 1; i < own.length; i++) expect(own[i]!).toBeLessThanOrEqual(own[i - 1]!);
+  expect(reserve).toBeLessThanOrEqual(own.at(-1)!);
   // 次の手は 1 手が満タン、予備は続き
   await expect.poll(async () => (await clocks(page)).filter((x) => x.decision === 1).at(0)).toMatchObject({ move: 3, reserve });
 });

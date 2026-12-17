@@ -128,7 +128,12 @@ async function playOn(s: Screen): Promise<number> {
     const what = await h.jsonValue();
     if (what === "over") return n;
     if (what === "crash") throw new Error(await s.page.locator("#crash").innerText());
-    if (what === "next") await s.page.locator("#nextKyoku").click();
+    if (what === "next")
+      // 見てから押すまでに、画面が自動で次の局へ進んでいる（25 秒、NEXT_AUTO_MS）ことがある。locator の click だと、もう無いボタンを上限まで待ち続けるので、
+      // まだ待っているかを見るのと押すのを、画面の中で 1 度にする
+      await s.page.evaluate(() => {
+        if (window.__game.waitingNext() !== null) document.querySelector<HTMLElement>("#nextKyoku")!.click();
+      });
     else {
       await s.page.evaluate(() => {
         const g = window.__game;
