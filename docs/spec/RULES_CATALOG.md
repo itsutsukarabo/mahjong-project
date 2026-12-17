@@ -169,7 +169,7 @@
 | `draws.nagashi_takes_kyotaku` | 流し満貫の供託 | 真偽値 | `true`：場の供託を受け取る（2人以上なら親から順で最初の人だけ）<br>`false`：供託は場に残す（次の和了者が受け取る） | `false` | 効く | `draws.nagashi_mangan` |
 | `draws.nagashi_with_own_calls` | 自分が鳴いた流し満貫 | 真偽値 | `true`：自分がポン・チー・大明槓・加槓をしていても成立する（成立しないのは捨て牌を鳴かれたときと、么九牌以外を切ったとき）<br>`false`：自分が鳴いたら成立しない（暗槓・北抜きは鳴きに数えない） | `true` | 効く | `draws.nagashi_mangan` |
 | `draws.renchan` | 連荘の条件 | 列挙 | `agari`：和了連荘。親が和了したときだけ連荘（流局なら聴牌でも親流れ）<br>`tenpai`：聴牌連荘。親が和了または流局時に聴牌なら連荘（ノーテンなら親流れ）<br>`always`：流局なら親が聴牌でもノーテンでも連荘 | `"tenpai"` | 効く | `table.oorasu_stop` |
-| `draws.keishiki_tenpai` | 形式聴牌<br>荒牌流局の聴牌の判定（聴牌料・連荘・流局時の手牌の公開に使う）。立直できるかの聴牌の判定には使わない | 列挙 | `any`：役のない聴牌も、自分で4枚使っている牌の単騎待ち（5枚目を待つ形）も聴牌とする<br>`no_pure_karaten`：役のない聴牌は聴牌とする。自分で4枚使っている牌しか待ちがない形（4枚使いの単騎待ち）はノーテン<br>`yaku_required`：役のある聴牌で、自分で4枚使っていない待ちがある場合だけ聴牌とする | `"no_pure_karaten"` | 効く | `points.noten_penalty_total` |
+| `draws.keishiki_tenpai` | 形式聴牌<br>荒牌流局の聴牌の判定（聴牌料・連荘・流局時の手牌の公開に使う）。立直できるかの聴牌の判定には使わない | 列挙 | `any`：役のない聴牌も、自分で4枚使っている牌の単騎待ち（5枚目を待つ形）も聴牌とする<br>`no_pure_karaten`：役のない聴牌は聴牌とする。自分で4枚使っている牌しか待ちがない形（4枚使いの単騎待ち）はノーテン<br>`yaku_required`：役のある聴牌で、自分で4枚使っていない待ちがある場合だけ聴牌とする | `"any"` | 効く | `points.noten_penalty_total` |
 | `draws.noten_declaration` | ノーテン宣言 | 真偽値 | `true`：荒牌流局のとき、聴牌の人は「ノーテン」と宣言して手牌を伏せられる（聴牌料・連荘はノーテン扱い）<br>`false`：聴牌なら必ず聴牌扱い | `false` | 効く | `points.noten_penalty_total` |
 
 ## G'. 役（`yaku`、段 F1-2）

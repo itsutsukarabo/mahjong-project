@@ -622,10 +622,10 @@ fn pure_karaten_riichi_and_exhaustive_tenpai() {
             choices(&k, 0).iter().any(|c| c == "reach:2s:tsumogiri")
         },
     );
-    // 流局の聴牌：天鳳の凍結（`keishiki_tenpai = "any"`）だけ聴牌
+    // 流局の聴牌：天鳳三麻は `keishiki_tenpai = "any"` で聴牌（直すかはオーナーの確認待ち、2026-12-18）、雀魂三麻はノーテン
     each(
         "4 枚使いの単騎の流局",
-        [true, false, false, false],
+        [true, true, false, false],
         |r| {
             let r = presets::with(r, "[wall]\ndead_wall = 40");
             let mut k = Scenario::new(r, &[PURE_KARATEN, J1, J2]).kyoku();
