@@ -1,7 +1,10 @@
 // フィーバーの部品の字（GAME_UI §10.1.2・§10.1.8、段 A1）。卓の状態から読んだ形（fields.ts）を受けて字を作るだけ：
 // 点は牌譜の hora.points をそのまま出し、画面で掛け算・足し算をして点を出さない（原則 1）。翻・ヒット・1 翻の点・1 ヒットの点は並べて見せるだけ
-import { REASON_JA, YAKU_JA } from "@mj/render-2d";
+import { REASON_JA, YAKU_JA, hanLinearText } from "@mj/render-2d";
 import type { FeverHora, FeverReach, FeverScoring, FeverSeat, FeverTable } from "./fields";
+
+// 点の字とアリスの字は共通の部品へ移した（@mj/render-2d の fever-win.ts、2026-12-17）
+export { ALICE_MODE_JA, aliceStepText, aliceTitle, hanLinearText } from "@mj/render-2d";
 
 /**
  * 卓の中央の帯（フィーバー中の席がなければ null）：「フィーバー」「ダブルフィーバー」、2 人なら「フィーバー（2 人）」。誰かは札の印で見せ、帯の title に名前を入れる。
@@ -35,8 +38,6 @@ export function plateMark(s: FeverSeat): PlateMark | null {
 }
 
 const isTsumo = (h: FeverHora) => h.actor === h.target;
-/** 払った人の数（牌譜の deltas で負の席。数えるだけ） */
-const payers = (h: FeverHora) => h.deltas.filter((d) => d < 0).length;
 
 /** 小さな知らせの 2 行（細い枠に入れるので、名前と「ロン 24 点」に分ける。放銃者は title に） */
 export function noticeLines(h: FeverHora, names: readonly string[]): { who: string; what: string; title: string } {
@@ -60,21 +61,6 @@ export function noticeText(h: FeverHora, names: readonly string[]): string {
   return isTsumo(h) ? `${who} ツモ ${h.points} 点` : `${who} ロン ${h.points} 点（← ${names[h.target] ?? `席${h.target}`}）`;
 }
 
-/**
- * han_linear の点の字：「3 翻 × 2 点 ＋ ヒット 2 × 2 点 ＝ 10 点」。ツモは「… × 1 点 ＋ ヒット 2 × 2 点、2 人から ＝ 14 点」。
- * アリスのない和了・ヒットの数が牌譜にない和了はヒットの項を出さない（ヒットの数が分からないときは「ヒット —」）。fu_han のルールでは null（今の結果の窓のまま）
- */
-export function hanLinearText(h: FeverHora, sc: FeverScoring): string | null {
-  if (!sc.hanLinear) return null;
-  const tsumo = isTsumo(h);
-  const perHan = tsumo ? sc.tsumoEachPerHan : sc.ronPerHan;
-  const perHit = tsumo ? sc.tsumoEachPerHit : sc.ronPerHit;
-  let s = `${h.han} 翻 × ${perHan} 点`;
-  if (h.alice) s += h.alice.hits === null ? " ＋ ヒット —" : ` ＋ ヒット ${h.alice.hits} × ${perHit} 点`;
-  if (tsumo) s += `、${payers(h)} 人から`;
-  return `${s} ＝ ${h.points} 点`;
-}
-
 /** 役の並び（「立直（1 翻）・赤 7（2 翻）」。役の名前に数字が入るので翻はかっこに）。名前の表は共通の部品（@mj/render-2d の YAKU_JA） */
 export function yakuText(h: FeverHora): string {
   return h.yaku.map((y) => `${YAKU_JA[y.id] ?? y.id}${y.han !== undefined ? `（${y.han} 翻）` : ""}`).join("・");
@@ -84,27 +70,6 @@ export function yakuText(h: FeverHora): string {
 export function horaHead(h: FeverHora, names: readonly string[]): string {
   const who = names[h.actor] ?? `席${h.actor}`;
   return isTsumo(h) ? `${who} ツモ` : `${who} ロン（← ${names[h.target] ?? `席${h.target}`}）`;
-}
-
-/** アリスの判定の種類の名前（rules.rs の AliceMode） */
-export const ALICE_MODE_JA: Record<string, string> = {
-  alice_alice: "アリス",
-  tulip_alice: "チューリップ（転落はアリス）",
-  tulip_tulip: "チューリップ",
-};
-
-/** アリスの並びの見出し：「アリス：ヒット 3」 */
-export function aliceTitle(h: FeverHora): string | null {
-  if (!h.alice) return null;
-  const mode = h.alice.mode ? (ALICE_MODE_JA[h.alice.mode] ?? h.alice.mode) : "アリス";
-  if (h.alice.steps.length === 0) return `${mode}：めくれる牌なし`;
-  return `${mode}：ヒット ${h.alice.hits ?? "—"}`;
-}
-
-/** めくった 1 枚の下の字：「+2」「+0」、転落のときは「転落」を足す。1 枚ごとの欄がなければ空 */
-export function aliceStepText(hits: number | null, fall: boolean | null): string {
-  if (hits === null && fall === null) return "";
-  return [hits === null ? "" : `+${hits}`, fall ? "転落" : ""].filter(Boolean).join(" ");
 }
 
 /** まとめの結果の窓の 1 行 */

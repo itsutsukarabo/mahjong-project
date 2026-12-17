@@ -9,6 +9,9 @@ import type { FeverHora, FeverReach, FeverScoring, FeverTable } from "./fields";
 import { type DrawInfo, aliceStepText, aliceTitle, bandText, inOrder, noticeLines, plateMark, reachParts, reachText, summaryRows } from "./text";
 import { feverMarkId } from "./rows";
 
+// めくりは共通の部品へ移した（@mj/render-2d の fever-win.ts、2026-12-17）
+export { playAlice } from "@mj/render-2d";
+
 export const FEVER_CSS = `
 .fv-layer { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; pointer-events: none; font-family: inherit; }
 /* 重なりの順（GAME_UI §10.1.10）：帯・札の印・知らせは 20（牌より上、掛け声 30 と窓より下）。層そのものには z-index を付けない
@@ -187,27 +190,3 @@ function summaryBox(p: FeverPaint, s: NonNullable<FeverPaint["summary"]>, r: Rec
   }
   return box;
 }
-
-/**
- * アリスのめくりを 1 枚ずつ見せる。stepMs が 0（演出なし・anim=0 のテスト）なら全部を 1 度に見せて、すぐ done。
- * show(n) は n 枚目まで見せた形を描く関数（paintFever を呼ぶ）。止める関数を返す
- */
-export function playAlice(count: number, stepMs: number, show: (n: number) => void, done: () => void): () => void {
-  if (stepMs <= 0 || count === 0) {
-    show(count);
-    done();
-    return () => {};
-  }
-  let n = 0;
-  show(0);
-  const id = setInterval(() => {
-    n += 1;
-    show(n);
-    if (n >= count) {
-      clearInterval(id);
-      done();
-    }
-  }, stepMs);
-  return () => clearInterval(id);
-}
-
