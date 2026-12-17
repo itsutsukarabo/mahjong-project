@@ -239,28 +239,31 @@ LOG_FORMAT のサンプル和了（親・中ポン・ドラ2・ロン）を `Uti
 - 三麻（北抜き・ツモ損など）は majiang-core では比べられない（§5「三麻への対応」）。三麻の局進行は RiichiEnv との差分テスト（`tools/difftest-riichienv`）
 
 ### 6.2 三麻：RiichiEnv との差分テスト（2026-11-28 追記）
-- 実装：`tools/difftest-riichienv`（Rust の本体）＋ `harness/harness.py`（RiichiEnv 0.4.11 を呼ぶ。隔離した venv、`harness/requirements.txt` で版を固定。D-010）
+- 実装：`tools/difftest-riichienv`（Rust の本体）＋ `harness/harness.py`（RiichiEnv 0.4.12 を呼ぶ。2026-12-18 に 0.4.11 から上げた。隔離した venv、`harness/requirements.txt` で版を固定。D-010）
 - 層（件数は「比較／除外／不一致」。除外・変換の理由は summary.json に出す）：
   - 手牌：三麻の手牌（13枚・14枚）のシャンテン数（`calculate_shanten_3p`）と待ち（`HandEvaluator3P.get_waits`）
   - 和了・点数：三麻の和了形に状況役・ドラ・抜きドラ・本場を付け、役・翻・符・役満・支払い（ツモ損）を比べる（`HandEvaluator3P.calc`）
   - 局進行（北抜きを含む）：RiichiEnv（`3p-red-single`）と mj-core を**同じ牌山で並べて**進め、判断ポイントごとに判断する席と選択肢を比べ、ボット（`mj-bots`）の行動を両方に与える。局の終わりに流れ（ツモ・打牌・鳴き・北抜き・立直）・カンドラの並び・和了と流局の点数の移動・持ち点を比べる。立直は RiichiEnv では2手なので、立直の後の打牌の選択肢（立直できる牌）も比べる
   - 検出の確認：`--inject-fault` で、和了は混一色の符を 10、局進行は最初の和了の点数の移動を 100 ずらすと、それぞれ食い違いになった［実測：2000 件で和了 138 件、局 18/19 局。組み直し後は 30 局中 27 局（和了のない 3 局を除く全部）］
   - 組み直し後の実測（`--game-cases 2000 --seed 20261128`＋回帰用の局 1）：比較 2,001 局／除外 0／不一致 0、判断ポイント 71,826。組み直しの回数（1 = 最初の写し方で合った）：1 回 84 局、2 回 191、3 回 527、4 回 714、5 回 417、6 回 59、7 回 9
-- ルール：`fixtures/rules/riichienv-sanma.toml`（`tenhou-sanma.toml` への上書き）
-- **RiichiEnv と本PJ（天鳳三麻）が違う項目と、差分テストでの扱い**：
+- ルール：`--rule tenhou`（`GameRule.default_tenhou()` と `tenhou-sanma`）か `--rule mjsoul`（`GameRule.default_mjsoul()` と `mjsoul-sanma`）。どちらにも `fixtures/rules/riichienv-sanma.toml`（1 局戦にするだけの上書き）を重ねる
+- 2026-12-18（D-173）：プリセットを RiichiEnv 0.4.12 に合わせて直したので、本場・後めくりのカンドラ・4 枚使いの単騎の立直の上書きを消した。足したキー 3 つ（`dora.chankan_precedes_pending_kan_dora`・`dora.kita_ron_precedes_pending_kan_dora`・`draws.kita_after_fourth_kan_aborts`）は RiichiEnv の `GameRule` の同じ名前の欄と同じ値
+- **RiichiEnv と本PJ が違う項目と、差分テストでの扱い**（2026-12-18 の後。前の行のうち消したものは、下の表の後に残す）：
 
-| 項目 | RiichiEnv 0.4.11 | 天鳳三麻（本PJ） | 扱い |
+| 項目 | RiichiEnv 0.4.12 | 本PJ | 扱い |
 |---|---|---|---|
-| 本場 | ロン 100 × (人数 − 1) ＝ 200、ツモ 1人 100（`score.rs` の `calculate_score`） | ロン 1000、ツモ 1人 500 | 上書き（`points.honba_ron = 200`、`honba_tsumo_each = 100`）。天鳳の値は仕様テスト `honba_ron_and_tsumo_values` |
 | 対局の長さ | 差分テストは `3p-red-single`（1局戦） | 東南戦 | 上書き（`table.length = single`） |
-| 後めくりのカンドラ | 大明槓は打牌の直後（応答の前）、**加槓は嶺上ツモの直後（打牌の前）**にめくる［実測：牌譜の並び］。北抜きの前にも残りをめくる［読解：`state_3p/sanma.rs`］ | 打牌が通った後（`ankan_immediate_after_pass`） | 上書き（`dora.kan_dora_timing = "ankan_immediate"`）。めくる位置は比べず、めくった表示牌の並びだけを比べる。嶺上開花で点数が変われば和了の比較で見つかる（見つかっていない） |
+| 後めくりのカンドラの位置 | 表示牌を打牌（`dahai`）の前に出す（`state_3p/mod.rs` 1224・1225 行） | 打牌の直後・応答の前（`ankan_immediate`） | 点数と判断の時に見える情報は同じで、牌譜の並びだけが違う。めくる位置は比べず、めくった表示牌の並びだけを比べる |
 | 牌山の作り | 配牌後の 69 枚のうち、`T[0..8]` が嶺上牌（先頭から取る）、`T[8..18]` がドラ表示牌の山（D_i の表 `T[8+2i]`・裏 `T[9+2i]`）、通常のツモは末尾から（回数は 55 − 嶺上ツモの回数）（`state_3p/wall.rs`） | 王牌は常に 14 枚。`pile` の先頭からツモ・末尾から嶺上、表示牌は別の 10 枚（LOG_FORMAT §4.2） | **除外なし（2026-11-28 に直した）**。前回「4・5枚目の表示牌が通常のツモと重なるので写せない」と書いたのは**誤り**：実際に使われる牌（通常のツモ `T[68..14+R]`、嶺上 `T[0..R]`、めくる表示牌 `T[8..10+2K]`）は R ≥ K なのでいつも重ならない。写せなかったのは、私の写し方が嶺上ツモの回数 R とカンドラの枚数 K を先に決めていたため。今は R・K を実際の値に合わせて牌山を組み直し、同じ seed でやり直す（`game.rs` の `our_wall`・`run_until_stable`）。正規化した牌山の形は変えていない |
 | シャンテン数（D-018） | 手の中の4枚目を数えない（4枚使いの単騎待ちだけの聴牌は 1 シャンテン） | majiang-core と同じ（残り枚数を考えない） | **変換表**（`src/main.rs` の `convert_shanten`）：RiichiEnv の値が「1枚ずつ交換して、生きた待ちのある聴牌に届く最小の回数」と一致すれば定義の違いとする。例は `fixtures/difftest-riichienv/conversions.jsonl`（回帰テスト付き） |
 | 2倍役満（和了の層） | `HandEvaluator3P.calc` は `GameRule` を受け取らず、四暗刻単騎・国士無双十三面を常に2倍［実測］ | すべてシングル | 和了の層だけ `yakuman.double_special = true`。局進行は `GameRule.default_tenhou`（シングル）で一致 |
 | 天和の和了牌 | 国士無双は十三面待ちとして数え、四暗刻などはツモ牌で数える［実測］ | 最も高い点数の牌（I-4、`best`） | 変換：ツモ牌（`drawn`）で数えた値と一致すれば、この違いとする（20 万件中 2 件［実測］） |
 | 役満と数え役満の取り方 | 同じ点数なら数え役満の取り方を返すことがある（例：四暗刻の形を一盃口・混一色などの 13 翻） | 役満を選ぶ | 変換：支払いが同じなら一致とする（20 万件中 6 件［実測］） |
 | 北抜きへのロンの一発 | 一発を付ける（`state_3p/sanma.rs` のコメント「MjSoul awards ippatsu for ron on kita」）［読解］ | 一発を付ける（D-046、`kita.ippatsu_on_kita_ron = true`。2026-11-29 に変更） | 同じ。狙った局面 `ron-on-kita-ippatsu`（手で組んだ牌山）で比べた |
-| 4枚使いの単騎待ちでの立直 | できない（`hand_evaluator_3p.rs` の `is_tenpai` は手の中に4枚ある種類を待ちにしない）［読解＋実測：狙った局面 `suukaikan-sanma` の第1ツモで立直の選択肢が食い違った］ | できる（D-033 B1、`riichi.pure_karaten_riichi = true`） | 上書き（`riichi.pure_karaten_riichi = false`）。天鳳の値は仕様テスト `riichi_pure_karaten_riichi_true_and_false` |
+
+- **2026-12-18 に消した上書き**（プリセットの値が RiichiEnv と同じになった。D-173）：本場（RiichiEnv はロン 200・ツモ 1 人 100、`score.rs`。前の天鳳三麻はロン 1000・ツモ 500、雀魂三麻はロン 300）、後めくりのカンドラ（前のプリセットは打牌が通った後 `ankan_immediate_after_pass`）、4 枚使いの単騎待ちでの立直（RiichiEnv はできない、`hand_evaluator_3p.rs`。前のプリセットはできた、D-033 B1）。凍結した `tenhou-sanma-v1`・`mjsoul-sanma-v1` は前の値のまま
+- 足したキー 3 つの狙った局面（手で組んだ牌山）：`daiminkan-discard-ron-kan-dora`・`chankan-second-kakan-kan-dora`・`ron-on-kita-kan-dora`・`kita-after-suukan-tenhou`・`kita-after-suukan-mjsoul`（後の 2 つは台本がそのルールの流れに合わせてあるので、もう一方の設定では台本が合わず除外になる）。こちらの側だけを直す前の値にすると、天鳳の設定で 4 つ・雀魂の設定で 2 つが不一致になる（検出の確かめ、2026-12-18）
+- 実測（ローカル、Windows、2026-12-18、`--cases 200000 --game-cases 2000 --hanchan-cases 20 --seed 20261218 --game-seeds-file fixtures/difftest-riichienv/regression_games.txt`）：天鳳の設定・雀魂の設定とも、シャンテン数 200,000／0／0、待ち 179,830／20,170／0、和了 156,113／43,887／0、局進行 2,002／0／0（判断ポイント 73,017）、半荘 20／0／0。狙った局面は天鳳 15／1／0・雀魂 16／0／0。時間は 93 秒・90 秒
 
 - 実測（ローカル、Windows、2026-11-28、`--cases 200000 --game-cases 2000 --random-seed`、seed 1795802953679877900）：シャンテン数 200,000／0／0（変換 886）、待ち 179,885／20,115／0、和了 155,919／44,081／0（変換 8、比べた役 41 種）、局進行 1,911／89／0（判断ポイント 69,890）
 
