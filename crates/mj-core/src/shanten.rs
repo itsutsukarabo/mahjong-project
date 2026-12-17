@@ -196,29 +196,52 @@ impl ShantenCalc {
 
     /// 七対子・国士無双の小さい方
     fn closed_forms(&self, hand: &KindCounts) -> i8 {
-        let Some(f) = &self.forms else {
-            return shanten_chiitoi(hand).min(shanten_kokushi(hand));
-        };
-        let chiitoi = f.readings(&f.strip(hand, false));
-        let kokushi = f.readings(&f.strip(hand, true));
-        chiitoi
-            .iter()
-            .map(|c| f.shanten_chiitoi(c))
-            .chain(kokushi.iter().map(shanten_kokushi))
-            .min()
-            .expect("a reading")
+        self.shanten_chiitoi(hand).min(self.shanten_kokushi(hand))
     }
 
-    pub fn shanten_standard(&self, hand: &KindCounts, melds: u8) -> i8 {
+    /// 七対子のシャンテン数（[`shanten_chiitoi`] のルール版：使えない牌・7 の 9 読み・4 枚使い）。今の形のままのルールでは同じ関数
+    pub fn shanten_chiitoi(&self, hand: &KindCounts) -> i8 {
         match &self.forms {
-            None => self.standard_plain(hand, melds),
+            None => shanten_chiitoi(hand),
+            Some(f) => self.min_over_shapes(hand, |c| f.shanten_chiitoi(c)),
+        }
+    }
+
+    /// 国士無双のシャンテン数（[`shanten_kokushi`] のルール版：7 の 9 読み）。今の形のままのルールでは同じ関数
+    pub fn shanten_kokushi(&self, hand: &KindCounts) -> i8 {
+        match &self.forms {
+            None => shanten_kokushi(hand),
             Some(f) => f
-                .readings(&f.strip(hand, false))
+                .readings(&f.strip(hand, true))
                 .iter()
-                .map(|c| self.standard_plain(c, melds))
+                .map(shanten_kokushi)
                 .min()
                 .expect("a reading"),
         }
+    }
+
+    /// 面子・雀頭・七対子に使える牌だけを残し、7 の読み方を全部試した手での `f` の最小。今の形のままのルールでは `f(hand)`
+    pub(crate) fn min_over_shapes(&self, hand: &KindCounts, f: impl Fn(&KindCounts) -> i8) -> i8 {
+        match &self.forms {
+            None => f(hand),
+            Some(x) => x
+                .readings(&x.strip(hand, false))
+                .iter()
+                .map(f)
+                .min()
+                .expect("a reading"),
+        }
+    }
+
+    /// 面子・雀頭に使える種類か（今の形のままのルールでは全部）
+    pub(crate) fn can_shape(&self, k: usize) -> bool {
+        self.forms
+            .as_ref()
+            .is_none_or(|f| f.shape_kinds() >> k & 1 == 1)
+    }
+
+    pub fn shanten_standard(&self, hand: &KindCounts, melds: u8) -> i8 {
+        self.min_over_shapes(hand, |c| self.standard_plain(c, melds))
     }
 
     fn standard_plain(&self, hand: &KindCounts, melds: u8) -> i8 {

@@ -23,7 +23,7 @@
 | `reward` | 6 | 報酬設定（REWARD_CONFIG §5）：順位点（正規化、4人分）、持ち点の係数 × 10000、基準点との差 / 10000 |
 
 - シャンテン数・受け入れは、自分の手牌と見えている牌（河・副露・北抜き・表示牌）だけから数える（D-042）
-- 持ち点は1万点で割る。三麻と四麻で大きさをそろえない（人数はルール設定で伝わる。D-042）
+- 持ち点は1万点で割る（フィーバー三麻は 100。ほかの点の欄も同じ。§5.6）。三麻と四麻で大きさをそろえない（人数はルール設定で伝わる。D-042）
 - 順位は、同点なら起家に近い席が上（`table.tie_break = seat_order` と同じ数え方）
 
 ## 3. イベント列 `events`（トランスフォーマーに渡す前提、D-042）
@@ -115,6 +115,26 @@
 - 表にない「打ち方に効く」項目（全部の次元）と、表の列挙・集合に後から足された値（`キー=値` で 1 次元ずつ）は、**自動で** `rules_ext` に入る（新しい項目に印を付ける手作業はない）。並びはカタログの順。`mj_features::obs::rule_ext_keys`・`Observer::rule_ext`、mj-py の `VecEnv.rules_ext`・`mj_py.rule_ext_keys()`
 - 今の `rules_ext` の並びは `mj_py.rule_ext_keys()`（固定はテスト `python/mjrl/tests/test_f10_rules_ext.py`。段 F1-1c で `kita.tiles`・`kita.replacement_draw`・`kita.ron_on_kita_hands` の 8 次元が末尾に、F1-1d で `wall.haitei_on_last_rinshan` の 1 次元が `wall` の位置に増え、25 次元。F1-2 の 1 つ目の区切りで `tiles.dead`（1m・3m・5m の 3 次元）・`tiles.kokushi_only`（1m の 1 次元）・`tiles.seven_as_nine`（m の 1 次元）が `tiles` の位置に、`yaku.chiitoi_quads` の 1 次元が `yaku` の位置〔`draws` の後〕に増え、31 次元。F1-2 の 2 つ目の区切りで `dora.red_seven_han`・`dora.rainbow_seven_han` の 2 次元が `dora` の位置に、`yaku.han`〔6 つの整数〕の 6 次元・`yaku.extra_yakuman` の 4 次元が `yaku` の位置に増え、43 次元。`yaku.han` は今の卓でも 0 でない〔今の翻 ÷ 10〕。F1-2 の 3 つ目の区切りで `points.scoring`〔2〕・`points.ron_per_han`・`points.tsumo_each_per_han`・`points.one_han_promote_to` の 5 次元が `points` の位置〔先頭〕に、`yaku.riichi_only_ron_yakuman`・`yakuman.han_value`・`yakuman.suuankou_han`・`rake.*`〔mode 2・min・unit・max〕の 8 次元が後ろに増え、56 次元。今の卓でも 0 でない値がある〔点数の方式・レーキの one-hot、使わない数のキーの既定〕。F1-2 の 4 つ目の区切りで `draws.nagashi_value`〔mangan・yakuman の 2〕が `draws` の位置〔`kita.*` の後、`yaku.chiitoi_quads` の前〕に増え、58 次元。今の卓は mangan〔one-hot の 1 つ目〕。F1-3 の 1 つ目の区切りで `alice.enabled`・`alice.mode_pocchi_ippatsu_tsumo`〔3〕・`alice.mode_ippatsu_tsumo`〔3〕・`alice.mode_other`〔3〕・`alice.fall_start`〔2〕の 12 次元が末尾〔`rake.*` の後〕に増え、70 次元。今の卓はアリスなし・判定の種類と転落の既定の one-hot が 1。F1-3 の 2 つ目の区切りで `points.ron_per_hit`・`points.tsumo_each_per_hit` の 2 次元が `points` の位置〔`points.tsumo_each_per_han` の後、4・5 番目〕に、`alice.hits_on_yakuman` の 1 次元が末尾に増え、73 次元。今の卓は 1 ヒットあたりの点の既定 2〔÷ 10000〕と、役満のヒット 0。F1-4 の 1 つ目の区切りで `fever.trigger_sevens`・`fever.trigger_nuki`〔N・1m・3m・5m の multi-hot の 4〕・`fever.double_both`・`fever.double_two_sevens`・`fever.double_all_nuki` の 8 次元が末尾〔`alice.*` の後〕に増え、81 次元。今の卓はフィーバーなしで 8 つとも 0。`fever.trigger_nuki` の multi-hot は同じ牌の枚数を持たない〔フィーバーの 1m 2 枚と 1m 1 枚の違いは入らない〕。F1-4 の 2 つ目の区切りで `rake.fever_per_win`・`rake.fever_max` の 2 次元が `rake` の位置〔`rake.max` の後〕に、`fever.tenpai_bonus_each` の 1 次元が末尾に増え、84 次元。今の卓でも使わない数のキーの既定〔2・10・5、÷ 10000〕が入る。F1-4 の 3 つ目の区切りで `fever.double_sangen_as_pocchi`・`pocchi.auto_tsumo_after_riichi` の 2 次元が末尾に増え、86 次元。今の卓は 0）。最初に足した 3 つ：`calls.kan_on_haitei`・`kita.on_haitei`・`kita.discardable`（天鳳三麻・雀魂三麻は `[0, 0, 1]`）。今のモデルは読まない（フィーバーのモデルが読む予定）
 - テスト：`crates/mj-features/tests/f10_rules_v1.rs`（表の指紋 ＝ 表を作る前の `rule_feature_keys` の指紋 `093a26cc…`、どの項目も `rules` か `rules_ext` のどちらか一方、プリセットの `rules` 区画が 129 のまま）、`obs.rs` の `adding_items_or_enum_values_only_grows_rules_ext`（試しのカタログに項目と列挙の値を足しても `rules` 区画は同じ）、`python/mjrl/tests/test_f10_rules_ext.py`
+
+### 5.6 フィーバー三麻の卓での値（2026-12-17、段 F1-5b の区切り 3。FEVER_RULES_PLAN §20.5・§20.7・§21.10）
+配列の形・並びは変えず、今ある欄の値だけをエンジンの答えに合わせる。**分かれ道はルールから決まり、天鳳三麻・雀魂三麻の値は 1 ビットも変わらない**。
+
+| 欄 | 天鳳三麻・雀魂三麻 | フィーバー三麻（`rules/fever-sanma.toml`） |
+|---|---|---|
+| 点の欄（この文書で「/ 10000」「× 10000」と書いた所の全部と、`rules`・`rules_ext` の点の項目・順位点） | 10000 で割る（掛ける） | **100**。割る数は `obs::points_scale`（`points.scoring = "han_linear"` なら 100） |
+| 待ち・シャンテン数・受け入れ・役ごとのあと何枚 | 今の和了の形 | ルールの和了の形（`agari::Forms`・`ShantenCalc::for_rules`）：使えないフィ萬・バ萬、国士無双だけの 1m、7m の 9m 読み、4 枚使いの七対子 |
+| フリテンの欄（`self`、`state_x` の 0〜2、`tile_x` の 0） | 待ちと見逃しから | 同じ。**フィーバーの人はいつも 0**（フリテンにならない。`Kyoku::furiten_flags`） |
+| ツモ山の残り（`table`）・あと何回ツモれるか（`state_x`） | 全部の牌 − 配牌 − 王牌 − ツモの数 | `WallTracker::live_remaining`：嶺上牌は別の列なので減らさず、槓 1 回で 2 枚減る |
+| 持ち点・点差（`seats`・`reward`・点差の条件） | 局の始めか、立直の成立の後 | フィーバーの人の和了（`hora.continues = true`）の後も更新する。**トークンは足さない** |
+| ドラになる牌（`tiles`） | 北に `kita.dora_per_kita` を足す | `kita.tiles`（1m・フィ萬・バ萬）に足す。北は足さない |
+| 山の残り（`critic`） | ツモ山の残りとめくっていない表示牌 | 同じ ＋ 嶺上牌の列の残り。裏ドラ表示牌は、槓で外れた列の下段（カン裏）も |
+| 赤の欄（`state_x` の自分の手・自分の副露・相手 3 人の副露、`tile_x` の 1） | 赤 5 の枚数 | 翻で数える：赤 5 ＋ 赤 7 × `dora.red_seven_han` ＋ 虹 7 × `dora.rainbow_seven_han`（`yaku::mark_han`。点の計算と同じ）。割る数 3・8 は同じなので 1 を超えることがある。白ポッチは入れない。`events_x` と、ポンの「使う赤」は赤 5 の枚数のまま（OBS_V2_PLAN §13.2） |
+| ポンの候補の「役牌か」（`act_x`） | 三元牌・場風・自風 | 同じ ＋ 北（`kita.north_as_meld = "yakuhai"`） |
+| `rules_ext` の `fever.trigger_nuki` | 空なので 0 | 枚数 / 2（1m 2 枚 ＝ 1、フィ萬・バ萬 1 枚 ＝ 0.5） |
+
+- `events`・`events_x`・`mask`・`opp_facts`・`opp_facts_ext` は変わらない
+- 赤 7・虹 7・白ポッチの牌の番号と行動の番号はまだない（区切り 4）。それまで `observe` に渡せるのは番号のある選択肢だけ
+- テスト：`crates/mj-features/tests/f15_obs_values.rs`（全部の判断でエンジンと比べる・手で組んだ形）、`obs_x.rs` の `observe_x_fever`（漏れの検査）、`crates/mj-core/tests/f15_yaku_distance.rs`
 
 ## 6. 検査（`crates/mj-features/tests/observation.rs`）
 1. **漏れの検査**：自己対戦（天鳳三麻・雀魂三麻・四麻、ボットと一様な乱数）のすべての判断ポイントで、全情報のイベント列の隠れた欄（他家の配牌・他家のツモ・牌山・めくっていない表示牌・裏ドラ）を乱数の牌に書き換えても、`policy`・`events`・`mask` が完全に一致する。`critic` は変わる（区画が分かれていることの確認）

@@ -12,7 +12,7 @@
 
 use super::*;
 use crate::game::{AfterKyoku, KyokuResult, TableState, after_kyoku, ranks};
-use crate::shanten::{ShantenCalc, shanten_chiitoi, shanten_kokushi};
+use crate::shanten::ShantenCalc;
 
 /// 役ごとの「あと何枚」の並び（OBS_V2_PLAN §3、◆ の決定 2026-12-13：一気通貫・三暗刻・小三元を足す）
 pub const YAKU_DIST_NAMES: [&str; 13] = [
@@ -202,7 +202,8 @@ impl SeatView {
 
     /// 役ごとの「あと何枚」（OBS_V2_PLAN §3）：その役の形だけを目指したときの、聴牌までの枚数（シャンテン数）。並びは [`YAKU_DIST_NAMES`]。
     /// `hand` は手の中の牌（3n+1 枚か 3n+2 枚。打牌の候補ごとには切った後の 3n+1 枚）、副露は `self.sets`。
-    /// 届かない役は [`YAKU_IMPOSSIBLE`]。`yakuhai_pairs` だけは数（役牌の対子以上の種類の数）
+    /// 届かない役は [`YAKU_IMPOSSIBLE`]。`yakuhai_pairs` だけは数（役牌の対子以上の種類の数）。
+    /// フィーバーの和了の形（使えない牌・7 の 9 読み・4 枚使いの七対子）は `calc`（[`ShantenCalc::for_rules`]）が見る
     pub fn yaku_distance(
         &self,
         rules: &Rules,
@@ -256,7 +257,7 @@ impl SeatView {
         out[2] = yk.iter().filter(|&&k| hand[k] >= 2).count() as i8;
         // 対々和
         if set_kinds.iter().all(|&(kd, _)| kd != OpenKind::Chi) {
-            out[3] = toitoi_shanten(hand, melds);
+            out[3] = calc.min_over_shapes(hand, |h| toitoi_shanten(h, melds));
         }
         // 混一色・清一色（色ごとの一番近いもの）
         for s in 0..3usize {
@@ -278,8 +279,8 @@ impl SeatView {
         }
         // 七対子・国士無双（門前だけ）
         if melds == 0 {
-            out[6] = shanten_chiitoi(hand);
-            out[7] = shanten_kokushi(hand);
+            out[6] = calc.shanten_chiitoi(hand);
+            out[7] = calc.shanten_kokushi(hand);
         }
         // 大三元
         let dragons_in_sets = set_kinds
@@ -300,7 +301,7 @@ impl SeatView {
         }
         // 四暗刻（門前。暗槓は刻子として数える）
         if !open {
-            out[9] = toitoi_shanten(hand, melds);
+            out[9] = calc.min_over_shapes(hand, |h| toitoi_shanten(h, melds));
         }
         // 一気通貫（色ごとの一番近いもの。チーした 123・456・789 は済み）
         for s in 0..3usize {
@@ -333,7 +334,9 @@ impl SeatView {
             out[11] = calc.shanten_standard(hand, melds);
         } else {
             let want = usize::from(3 - ankans);
-            let mut order: Vec<usize> = (0..NUM_KINDS).filter(|&k| exists(k)).collect();
+            let mut order: Vec<usize> = (0..NUM_KINDS)
+                .filter(|&k| exists(k) && calc.can_shape(k))
+                .collect();
             order.sort_by(|&a, &b| hand[b].cmp(&hand[a]).then(a.cmp(&b)));
             let top: Vec<usize> = order.into_iter().take(5).collect();
             let mut pick = vec![0usize; want];
@@ -718,6 +721,7 @@ impl Kyoku {
 mod tests {
     use super::*;
     use crate::rules::presets;
+    use crate::shanten::{shanten_chiitoi, shanten_kokushi};
 
     fn k(s: &str) -> usize {
         s.parse::<crate::tile::Tile>().unwrap().kind().index()

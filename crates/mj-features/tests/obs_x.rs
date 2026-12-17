@@ -12,6 +12,7 @@ use mj_core::policy::uniform_choice;
 use mj_core::rules::{Rules, presets};
 use mj_core::tile::Tile;
 use mj_core::wall::uniform_below;
+use mj_features::action_to_id;
 use mj_features::obs::{ACT_X, Observer, RewardInput, STATE_X, TILE_X};
 use rand_chacha::ChaCha8Rng;
 use rand_core::SeedableRng;
@@ -35,6 +36,9 @@ fn hide_shuffled(events: &[Event], seat: u8, rules: &Rules, rng: &mut ChaCha8Rng
                     }
                 }
                 for t in s.pile.iter_mut() {
+                    *t = random_tile(rng, rules);
+                }
+                for t in s.rinshan.iter_mut() {
                     *t = random_tile(rng, rules);
                 }
                 for t in s.dora_indicators.iter_mut().skip(1) {
@@ -78,9 +82,16 @@ fn check(rules: Rules, games: u64, random: bool) -> Seen {
             for d in g.decisions() {
                 seen.points += 1;
                 let events = k.events();
-                let before = obs.observe(events, d.seat, &d.choices, &reward);
+                // 今の表（325）に番号のない行動（フィーバーの赤 7 の打牌など）は `observe` に渡せない（FEVER_RULES_PLAN §21 の区切り 4）
+                let known: Vec<Action> = d
+                    .choices
+                    .iter()
+                    .copied()
+                    .filter(|a| action_to_id(a).is_some())
+                    .collect();
+                let before = obs.observe(events, d.seat, &known, &reward);
                 let x = obs.observe_x(events, d.seat, &d.choices);
-                assert_eq!(before, obs.observe(events, d.seat, &d.choices, &reward));
+                assert_eq!(before, obs.observe(events, d.seat, &known, &reward));
                 assert_eq!(x.state_x.len(), STATE_X);
                 assert_eq!(x.tile_x.len(), TILE_X);
                 assert_eq!(x.act_x.len(), ACT_X);
@@ -103,6 +114,15 @@ fn check(rules: Rules, games: u64, random: bool) -> Seen {
                     obs.observe_x(&hidden, d.seat, &d.choices),
                     "observe_x leaked hidden information"
                 );
+                // 天鳳三麻・四麻の `observe` の漏れは `observation.rs` が見る
+                if rules.fever.enabled() {
+                    let h = obs.observe(&hidden, d.seat, &known, &reward);
+                    assert_eq!(
+                        (&before.policy, &before.events, &before.cand_x),
+                        (&h.policy, &h.events, &h.cand_x),
+                        "observe leaked hidden information"
+                    );
+                }
                 let hand: u32 = k
                     .concealed_counts(d.seat)
                     .iter()
@@ -172,4 +192,12 @@ fn observe_x_yonma() {
     eprintln!("{s:?}");
     assert!(s.furiten.iter().all(|&c| c > 0), "{s:?}");
     assert!(s.tenpai_cands > 0 && s.win_slots > 0, "{s:?}");
+}
+
+#[test]
+fn observe_x_fever() {
+    let s = check(presets::fever_sanma(), 5, false);
+    eprintln!("{s:?}");
+    assert!(s.tenpai_cands > 0, "{s:?}");
+    check(presets::fever_sanma(), 1, true);
 }

@@ -516,10 +516,11 @@ impl<'a, 'b> Ctx<'a, 'b> {
                 yakuman: 0,
             });
         }
-        if self.w.aka > 0 {
+        let [aka, red_sevens, rainbow_sevens] = mark_han(rules, self.w.aka, self.extra);
+        if aka > 0 {
             out.push(YakuItem {
                 yaku: Yaku::Aka,
-                han: self.w.aka,
+                han: aka,
                 yakuman: 0,
             });
         }
@@ -530,22 +531,14 @@ impl<'a, 'b> Ctx<'a, 'b> {
                 yakuman: 0,
             });
         }
-        for (y, n, per) in [
-            (
-                Yaku::RedSeven,
-                self.extra.red_sevens,
-                rules.dora.red_seven_han,
-            ),
-            (
-                Yaku::RainbowSeven,
-                self.extra.rainbow_sevens,
-                rules.dora.rainbow_seven_han,
-            ),
+        for (y, han) in [
+            (Yaku::RedSeven, red_sevens),
+            (Yaku::RainbowSeven, rainbow_sevens),
         ] {
-            if n * per > 0 {
+            if han > 0 {
                 out.push(YakuItem {
                     yaku: y,
-                    han: n * per,
+                    han,
                     yakuman: 0,
                 });
             }
@@ -1202,6 +1195,15 @@ impl Default for WinExtra {
             rainbow_sevens: 0,
         }
     }
+}
+
+/// 印のある牌の翻（赤 5・赤 7・虹 7）。和了の翻と、観測の「赤」の欄（`mj-features`）の両方がこれを使う
+pub fn mark_han(rules: &Rules, aka: u8, x: &WinExtra) -> [u8; 3] {
+    [
+        aka,
+        x.red_sevens * rules.dora.red_seven_han,
+        x.rainbow_sevens * rules.dora.rainbow_seven_han,
+    ]
 }
 
 /// [`evaluate_nuki`] に赤 7・虹 7 を足したもの。和了の形のルール（[`Forms`]）に従い、

@@ -13,6 +13,11 @@
 //!   点差の条件（道 4 × ダマ・立直 2 × [上がる割合・下がる割合・終わる割合・順位の期待値 / 4・すぐ上との点差 / 10000]）40
 //! - `act_x`（枠 [`ACT_X_SLOTS`] × [`ACT_X_PER`]。枠の並びは [`slot`]。その行動ができない枠は 0）
 //!
+//! **「/ 10000」と書いた点の欄は、ルールの割る数 [`points_scale`] で割る**（天鳳三麻・雀魂三麻は 10000、フィーバーは 100）。
+//!
+//! **赤の欄（`state_x` の 5 つと `tile_x` の 1）は翻で数える**：赤 5 ＋ 赤 7・虹 7 × ルールの翻（[`mark_han`]。白ポッチは翻がないので入れない）。
+//! 天鳳三麻・雀魂三麻では赤 5 の枚数と同じ
+//!
 //! 役ごとのあと何枚は (min(d, 9) + 1) / 10（届かないとき 1）。`yakuhai_pairs` だけは数 / 4
 
 use super::*;
@@ -21,6 +26,7 @@ use mj_core::game::TableState;
 use mj_core::kyoku::{RANK_STATS, TableView, WIN_WAYS, YAKU_DIST, YAKU_IMPOSSIBLE};
 use mj_core::rules::KitaMode;
 use mj_core::shanten::shanten_kokushi;
+use mj_core::yaku::{WinExtra, mark_han};
 
 #[cfg(doc)]
 use mj_core::kyoku::YAKU_DIST_NAMES;
@@ -138,6 +144,16 @@ impl Observer {
         n
     }
 
+    /// 赤 5 の枚数と [赤 7, 虹 7] の枚数 → 翻（点の計算と同じ [`mark_han`]）
+    fn red_han(&self, aka: u8, [red_sevens, rainbow_sevens]: [u8; 2]) -> f32 {
+        let x = WinExtra {
+            red_sevens,
+            rainbow_sevens,
+            ..WinExtra::default()
+        };
+        f32::from(mark_han(&self.rules, aka, &x).iter().sum::<u8>())
+    }
+
     fn table_view(&self, st: &State, seat: u8) -> TableView {
         TableView {
             start: TableState {
@@ -160,7 +176,8 @@ impl Observer {
         let mut f = Vec::with_capacity(STATE_X);
         let total: u32 = st.own.iter().map(|&x| u32::from(x)).sum();
         // 待ち：自分の最後の打牌の後の 13 枚形の待ち（エンジンのフリテンと同じ。鳴き・槓の後も次の打牌まで変えない）
-        let waits = st.own_waits;
+        // フィーバーの人はフリテンにならない（`Kyoku::furiten_flags`）
+        let waits = if st.in_fever(seat) { 0 } else { st.own_waits };
         f.push(f32::from(u8::from(waits & st.disc_mask[s] != 0)));
         // 同巡・立直後の見逃しは、今の判断の牌（最後のイベント）を数えない
         f.push(f32::from(u8::from(
@@ -175,8 +192,14 @@ impl Observer {
             .sum();
         f.push(hand_dora as f32 / 8.0);
         f.push(self.meld_dora(st, &dora, s) as f32 / 8.0);
-        f.push(f32::from(st.own_red.iter().sum::<u8>()) / 3.0);
-        f.push(f32::from(st.own_meld_red) / 3.0);
+        // 赤は翻で数える（赤 5・赤 7・虹 7。天鳳三麻・雀魂三麻では赤 5 の枚数と同じ）
+        let in_melds = st.meld_sevens[s];
+        let in_hand = [
+            st.own_red_sevens.iter().sum::<u8>() - in_melds[0],
+            st.own_rainbow_sevens.iter().sum::<u8>() - in_melds[1],
+        ];
+        f.push(self.red_han(st.own_red.iter().sum(), in_hand) / 3.0);
+        f.push(self.red_han(st.own_meld_red, in_melds) / 3.0);
         for r in 1..4usize {
             if r >= n {
                 f.extend([0.0; 2]);
@@ -184,7 +207,7 @@ impl Observer {
             }
             let p = (s + r) % n;
             f.push(self.meld_dora(st, &dora, p) as f32 / 8.0);
-            f.push(f32::from(st.meld_red[p]) / 3.0);
+            f.push(self.red_han(st.meld_red[p], st.meld_sevens[p]) / 3.0);
         }
         f.extend(yaku_fields(&v.yaku_distance(
             &self.rules,
@@ -192,7 +215,7 @@ impl Observer {
             &st.own,
         )));
         // あと何回ツモれるか：次にツモる人から順に山を引くとして（鳴き・槓は見ない）
-        let live = self.live0.saturating_sub(st.draws as usize);
+        let live = st.wall.live_remaining();
         let d = if total % 3 == 2 {
             n - 1
         } else {
@@ -225,22 +248,25 @@ impl Observer {
                 continue;
             }
             done[i] = true;
-            let mut after = v.clone();
-            after.hand[k] -= 1;
-            after.aka -= u8::from(tile.is_red());
+            let after = after_cut(v, tile);
             let h = after.hand;
             let f = &mut out[i * TILE_X_PER..(i + 1) * TILE_X_PER];
-            let waits = agari::waits(&h, v.closed);
-            let furiten = waits & (st.disc_mask[s] | 1 << k) != 0
-                || (st.riichi[s] && waits & st.passed[s] != 0);
+            let waits = self.forms.waits(&h, v.closed);
+            let furiten = !st.in_fever(seat)
+                && (waits & (st.disc_mask[s] | 1 << k) != 0
+                    || (st.riichi[s] && waits & st.passed[s] != 0));
             f[0] = f32::from(u8::from(furiten));
             let hand_dora: u32 = (0..NUM_KINDS)
                 .map(|x| u32::from(h[x]) * u32::from(dora[x]))
                 .sum();
-            f[1] = (hand_dora + meld_dora + u32::from(after.aka)) as f32 / 8.0;
+            let sevens = [
+                after.ext.red_sevens.iter().sum(),
+                after.ext.rainbow_sevens.iter().sum(),
+            ];
+            f[1] = ((hand_dora + meld_dora) as f32 + self.red_han(after.aka, sevens)) / 8.0;
             if let Some(w) = after.wait_info(rules) {
-                f[2] = w.dama_points / 10000.0;
-                f[3] = w.riichi_points / 10000.0;
+                f[2] = w.dama_points / self.scale;
+                f[3] = w.riichi_points / self.scale;
             }
             for r in 1..4usize {
                 if r < n {
@@ -259,6 +285,8 @@ impl Observer {
                         let b = ro + (way * 2 + c) * RANK_STATS;
                         let mut vals = x.to_vec();
                         vals[3] /= 4.0;
+                        // 点差は mj-core（`RankStats::gap_above`）が 10000 で割っている
+                        vals[4] *= 10000.0 / self.scale;
                         f[b..b + RANK_STATS].copy_from_slice(&vals);
                     }
                 }
@@ -285,7 +313,7 @@ impl Observer {
         let win_fields = |w: Option<mj_core::kyoku::WinNow>| -> Vec<f32> {
             let mut f = vec![1.0];
             if let Some(w) = w {
-                f.push(w.gain as f32 / 10000.0);
+                f.push(w.gain as f32 / self.scale);
                 f.push(f32::from(u8::from(w.yakuman)));
                 for c in 0..6 {
                     f.push(f32::from(u8::from(w.limit_class == c)));
@@ -293,8 +321,8 @@ impl Observer {
                 f.push(f32::from(u8::from(w.ends)));
                 f.push(f32::from(w.rank_after) / 4.0);
                 f.push(f32::from(w.rank_change) / 3.0);
-                f.push(w.gap_above as f32 / 10000.0);
-                f.push(w.gap_below as f32 / 10000.0);
+                f.push(w.gap_above as f32 / self.scale);
+                f.push(w.gap_below as f32 / self.scale);
             }
             f
         };
@@ -349,7 +377,10 @@ impl Observer {
                     let k = x.kind();
                     let ki = k.index();
                     let reds = u8::from(x.is_red()) + u8::from(y.is_red());
-                    let yakuhai = ki >= 31 || ki == st.bakaze || k == v.jikaze;
+                    let yakuhai = ki >= 31
+                        || ki == st.bakaze
+                        || k == v.jikaze
+                        || (ki == NORTH && v.ext.north_yakuhai);
                     let mut f = vec![
                         1.0,
                         f32::from(u8::from(ki >= 27)),
@@ -365,7 +396,7 @@ impl Observer {
                             f32::from(p.dama_remaining) / 12.0,
                             f32::from(p.shanten) / 8.0,
                             f32::from(p.ukeire) / 60.0,
-                            p.dama_points / 10000.0,
+                            p.dama_points / self.scale,
                             f32::from(p.safe_tiles) / 14.0,
                         ]);
                     }
@@ -385,7 +416,7 @@ impl Observer {
                     if let Some(after) = after_kan(v, act, kind) {
                         f[1] = f32::from(u8::from(after.has_yaku_now(rules, &after.hand)));
                         if let Some(w) = after.wait_info(rules) {
-                            f[2] = w.dama_points / 10000.0;
+                            f[2] = w.dama_points / self.scale;
                         }
                     }
                     set(sl, &f);
@@ -399,7 +430,7 @@ impl Observer {
                         let with = w.dama_points;
                         after.kita -= 1;
                         let without = after.wait_info(rules).map_or(0.0, |x| x.dama_points);
-                        f[1] = (with - without) / 10000.0;
+                        f[1] = (with - without) / self.scale;
                     }
                     set(slot::KITA, &f);
                 }
@@ -424,6 +455,19 @@ impl Observer {
         }
         out
     }
+}
+
+/// 打牌の後の席から見える形（赤・赤 7・虹 7 は切った牌の印で減らす）
+fn after_cut(v: &SeatView, tile: Tile) -> SeatView {
+    let k = tile.kind().index();
+    let mut a = v.clone();
+    a.hand[k] -= 1;
+    a.aka -= u8::from(tile.is_red());
+    if k < 27 && k % 9 == 6 {
+        a.ext.red_sevens[k / 9] -= u8::from(tile.variant() == Variant::Red);
+        a.ext.rainbow_sevens[k / 9] -= u8::from(tile.variant() == Variant::Rainbow);
+    }
+    a
 }
 
 /// 北抜き・槓の後の席から見える形（嶺上牌を引く前）。できなければ None
@@ -472,4 +516,30 @@ fn after_kan(v: &SeatView, act: KanAct, kind: TileKind) -> Option<SeatView> {
         }
     }
     Some(a)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mj_core::rules::presets;
+
+    /// 虹 7 を切れば虹 7、赤 7 を切れば赤 7、ほかの牌ならどちらも減らない（点は内訳によらないので、配列の値では見えない）
+    #[test]
+    fn cutting_a_marked_seven_reduces_only_its_own_count() {
+        let rules = presets::fever_sanma();
+        let obs = Observer::new(&rules);
+        let mut st = State::new(&rules);
+        for t in ["7pr", "7pn", "7sr", "5pr", "E"] {
+            st.add_own(t.parse().unwrap());
+        }
+        let v = obs.view_of(&st, 0);
+        let counts = |v: &SeatView| (v.ext.red_sevens, v.ext.rainbow_sevens, v.aka);
+        assert_eq!(counts(&v), ([0, 1, 1], [0, 1, 0], 1));
+        let cut = |t: &str| counts(&after_cut(&v, t.parse().unwrap()));
+        assert_eq!(cut("7pn"), ([0, 1, 1], [0, 0, 0], 1));
+        assert_eq!(cut("7pr"), ([0, 0, 1], [0, 1, 0], 1));
+        assert_eq!(cut("7sr"), ([0, 1, 0], [0, 1, 0], 1));
+        assert_eq!(cut("5pr"), ([0, 1, 1], [0, 1, 0], 0));
+        assert_eq!(cut("E"), counts(&v));
+    }
 }
