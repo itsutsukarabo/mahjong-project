@@ -122,3 +122,19 @@ for (const layout of ["", "&layout=fixed"])
     await page.evaluate((n) => window.__stream.hold(n), WIN.event_idx);
     await expect(win).toHaveAttribute("data-alice", "done", { timeout: 200 });
   });
+
+test("the stream opens a window at every win of a fever kyoku, also the second and later ones", async ({ page }) => {
+  test.setTimeout(120_000);
+  const wins = EVENTS.filter((e) => e.type === "hora").map((e) => e.event_idx);
+  expect(wins.length).toBeGreaterThanOrEqual(3);
+  await page.addInitScript(() => {
+    const w = window as unknown as { __wins: number[] };
+    w.__wins = [];
+    new MutationObserver(() => {
+      const v = window.__stream?.view();
+      if (v?.event_type === "hora" && document.querySelector("#table [data-part=result]") && !w.__wins.includes(v.event_idx)) w.__wins.push(v.event_idx);
+    }).observe(document, { childList: true, subtree: true });
+  });
+  await page.goto(`${base}/?bgm=0&se=0&speed=5&hold=60&anim=0`);
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __wins: number[] }).__wins), { timeout: 60_000 }).toEqual(wins);
+});

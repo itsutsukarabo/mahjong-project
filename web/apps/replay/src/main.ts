@@ -6,7 +6,7 @@
 import { Engine } from "@mj/engine";
 import type { TableView } from "@mj/log-types";
 import {
-  ALICE_MIN_HOLD_MS, AliceFlip, Flashes, captureRects, chooseLayout, computeMetrics, css, ensureTileSprite, prepareTiles, type LayoutKind, playCues, render, renderSide, sideCss, useTableRules,
+  ALICE_MIN_HOLD_MS, AliceFlip, Flashes, captureRects, chooseLayout, computeMetrics, css, ensureTileSprite, prepareTiles, type LayoutKind, playCues, render, renderSide, resultKey, sideCss, useTableRules,
 } from "@mj/render-2d";
 import { type Cues, type DrawnUse, ReplayModel, type SelectionMode, cuesBetween, detectSelectionMode, layoutAnnotation, logRules, parsePredictEntries } from "@mj/table-model";
 import { PredictPanel, predictCss } from "./predict-panel";
@@ -74,7 +74,6 @@ const animOn = () => $<HTMLInputElement>("anim").checked;
 const viewSeat = () => Number($<HTMLSelectElement>("viewSeat").value || 0);
 /** 他家の手牌を伏せるか（GAME_UI の見せ方で描く） */
 const hiding = () => $<HTMLInputElement>("hide").checked;
-const resultKey = (v: TableView) => (v.result ? `${v.kyoku_idx}:${v.result.horas.length}:${v.result.ryukyoku ? 1 : 0}` : null);
 const resultVisible = () => {
   if (!model) return false;
   const k = resultKey(model.view);

@@ -78,6 +78,48 @@ test("autoplay with a short window shows everything from the start", async ({ pa
   expect(await win(page).getAttribute("data-alice")).toBe("done");
 });
 
+/** 自動再生で出た窓（局:出ている和了の数:流局、出た順） */
+const windows = async (page: Page): Promise<string[]> => {
+  await page.evaluate(() => {
+    const w = window as unknown as { __wins: string[] };
+    w.__wins = [];
+    let last = "";
+    new MutationObserver(() => {
+      const r = document.querySelector("[data-part=result]");
+      const v = window.__replay.view()!;
+      const now = r ? `${v.kyoku_idx}:${r.querySelectorAll(".result-hora").length}:${v.event_idx}` : "";
+      if (now && now !== last) w.__wins.push(now);
+      last = now;
+    }).observe(document.getElementById("table")!, { childList: true });
+    const s = document.getElementById("speed") as HTMLSelectElement;
+    s.append(new Option("test", "1", true, true));
+    document.getElementById("play")!.click();
+  });
+  await expect(page.locator("#play")).toHaveText("▶ 再生", { timeout: 120_000 });
+  return page.evaluate(() => (window as unknown as { __wins: string[] }).__wins);
+};
+
+test("autoplay opens a window at every win of the fever kyoku, also the second and later ones", async ({ page }, info) => {
+  test.skip(info.project.name !== "pc", "画面の大きさによらない");
+  test.setTimeout(180_000);
+  expect(HORAS.length).toBeGreaterThanOrEqual(3);
+  await open(page, LINES.join("\n"), "&anim=0");
+  const got = (await windows(page)).filter((x) => !x.split(":")[1]!.startsWith("0"));
+  // 最後の和了の窓は kyoku_end でも出したまま（event だけが進む）ことがあるので、和了の行の窓だけを数える
+  expect(got.filter((x) => HORAS.some((h) => x === `0:1:${h.event_idx}`))).toEqual(HORAS.map((h) => `0:1:${h.event_idx}`));
+});
+
+test("a closed window of the fever stays closed, and the next win opens its own", async ({ page }) => {
+  await open(page, LINES.join("\n"), "&anim=0");
+  await stepTo(page, HORAS[0]!.event_idx);
+  await win(page).locator(".result-close").click();
+  await expect(win(page)).toHaveCount(0);
+  await page.locator("#ai").evaluate((e) => e.dispatchEvent(new Event("change"))); // 描き直しても出ない
+  await expect(win(page)).toHaveCount(0);
+  await stepTo(page, HORAS[1]!.event_idx);
+  await expect(win(page)).toBeVisible();
+});
+
 for (const n of [7, 8, 15])
   test(`${n} flipped tiles with the longest list of yaku are whole in the window`, async ({ page }, info) => {
     const ids = ["riichi", "ippatsu", "menzen_tsumo", "pinfu", "tanyao", "iipeikou", "haitei", "chiitoi_quads", "red_seven", "rainbow_seven", "dora", "aka", "ura", "kita"];

@@ -7,6 +7,16 @@ import { horaPayments } from "./payments";
 import { scoringNow } from "./table-kind";
 import type { TileRenderer } from "./tiles";
 
+/**
+ * どの結果の窓か（閉じたかを見分ける鍵）：局・今出ている和了の数・流局。フィーバーの局では和了の後も局が続き、次の和了で数が 1 に戻るので、
+ * この局で何回目の和了か（horas_in_kyoku の数）も足す。この欄はフィーバーのない卓にはないので、鍵は今までと同じ
+ */
+export function resultKey(v: Pick<TableView, "kyoku_idx" | "result" | "horas_in_kyoku">): string | null {
+  if (!v.result) return null;
+  const key = `${v.kyoku_idx}:${v.result.horas.length}:${v.result.ryukyoku ? 1 : 0}`;
+  return v.horas_in_kyoku ? `${key}:${v.horas_in_kyoku.length}` : key;
+}
+
 /** 結果の窓・対局の終わりの窓の下に置く、画面ごとのボタン（GAME_UI §8.4-12・§9.14-8。対戦は「次の局へ」） */
 export interface ResultButton {
   label: string;

@@ -9,7 +9,7 @@
 //   layout（fixed：固定レイアウト〔1920×1080 を 1 枚、卓は対戦と同じ。GAME_UI §9.20〕。既定は今の形）
 import { Engine } from "@mj/engine";
 import { useBundledFont } from "@mj/fonts";
-import { ALICE_MIN_HOLD_MS, AliceFlip, Flashes, captureRects, computeMetrics, css, ensureTileSprite, prepareTiles, playCues, render, tableKindNow, useTableRules } from "@mj/render-2d";
+import { ALICE_MIN_HOLD_MS, AliceFlip, Flashes, captureRects, computeMetrics, css, ensureTileSprite, prepareTiles, playCues, render, resultKey as keyOf, tableKindNow, useTableRules } from "@mj/render-2d";
 import { type Bgm, AudioSettings, DEFAULT_PREFS, type Se, Sound, bgmTone } from "@mj/audio";
 import { activeCredits, renderCredits } from "@mj/credits";
 import { ReplayModel, type SelectionMode, cuesBetween, detectSelectionMode, layoutAnnotation, logRules, parsePredictEntries, tableKind } from "@mj/table-model";
@@ -904,7 +904,7 @@ function flipBefore(rk: string | null, animate: boolean): number | undefined {
   return flip.before(model.view, rk !== null && rk !== closedResult && !ended, animate && ANIM && !lightMode && HOLD >= ALICE_MIN_HOLD_MS);
 }
 
-const resultKey = () => (model?.view.result ? `${model.view.kyoku_idx}:${model.view.result.horas.length}:${model.view.result.ryukyoku ? 1 : 0}` : null);
+const resultKey = () => (model ? keyOf(model.view) : null);
 
 /** 直前の描き直しで替えた席の札とカードの数（テストから読む） */
 let bandRedrawn = 0;
