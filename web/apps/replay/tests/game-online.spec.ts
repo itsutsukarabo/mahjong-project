@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { initSync, TableSession } from "@mj/engine/wasm";
 import type { Browser, BrowserContext, Page } from "@playwright/test";
-import { expect, test, hang } from "./guard";
+import { expect, hang, test } from "./guard";
 import { writeFakeModel } from "../../game-server/tests/fake-model";
 import { checkMarks, type Drawn, watchFever } from "./fever-watch";
 import { onFailure } from "./game-actions";
@@ -457,6 +457,65 @@ test("fever for 2 people and RuleBot: the rules are chosen when the room is made
   }
   // どちらの画面にも、同じ席に同じ印
   expect(seats[1]).toEqual(seats[0]);
+  await Promise.all([a, b].map((s) => s.ctx.close()));
+});
+
+test("the window of a win for 2 people: pressing changes only the presser's own button; it goes on when both have pressed", async ({ browser }) => {
+  test.setTimeout(hang(120_000));
+  const { seed, script } = feverGame();
+  const at = await serve({ MJ_GS_TEST_SEED: seed, MJ_GS_TEST_WIN: "600000" });
+  const a = await openPage(browser, `/game.html?port=${at}&anim=0`);
+  await a.page.locator("#titleOnline").click();
+  await a.page.locator("#onName").fill("主");
+  await a.page.locator("#onRules").selectOption("fever-sanma");
+  await a.page.locator("#onCreate").click();
+  await expect(a.page.locator("#lobby")).toBeVisible();
+  const b = await openPage(browser, (await a.page.locator("#lobbyUrl").inputValue()).replace("#", "&anim=0#"));
+  await b.page.locator("#onName").fill("友");
+  await b.page.locator("#onJoin").click();
+  await expect(b.page.locator("#lobby")).toBeVisible();
+  await a.page.locator("#lobbyStart").click();
+  await Promise.all([a, b].map(started));
+  const left = await Promise.all([a, b].map(async ({ page }) => [...script[await page.evaluate(() => window.__game.config()!.human_seat)]!]));
+  /** 両方の画面に和了の窓が出るまで打つ。終われば false */
+  const toWin = async (): Promise<boolean> => {
+    const got = await Promise.all(
+      [a, b].map(async ({ page }, i) => {
+        for (;;) {
+          const h = await page.waitForFunction(() => (window.__game.over() ? "over" : document.querySelector("#winOk") ? "win" : window.__game.choices() ? "choose" : null), null, { timeout: hang(60_000) });
+          const what = await h.jsonValue();
+          if (what !== "choose") return what;
+          await page.evaluate((x) => window.__game.act(x), left[i]!.shift()!);
+        }
+      }),
+    );
+    expect(got[1]).toBe(got[0]);
+    return got[0] === "win";
+  };
+  let windows = 0;
+  while (await toWin()) {
+    const [one, two] = windows % 2 === 0 ? [a, b] : [b, a];
+    for (const s of [a, b]) await expect(s.page.locator("#winOk")).toHaveText("確認（600）");
+    const before = [one, two].map((s) => parse(s).filter((m) => m.type === "win_wait" || m.type === "update").length);
+    await one.page.locator("#winOk").click();
+    await expect(one.page.locator("#winOk")).toHaveText("確認しました（600）");
+    // もう 1 度押しても何も起きない
+    await one.page.locator("#winOk").click();
+    await expect(two.page.locator("#winOk")).toHaveText("確認（600）");
+    expect([one, two].map((s) => parse(s).filter((m) => m.type === "win_wait" || m.type === "update").length)).toEqual(before);
+    if (windows === 0) for (const [i, s] of [one, two].entries()) await s.page.screenshot({ path: test.info().outputPath(`win-${i}.png`) });
+    await two.page.locator("#winOk").click();
+    windows++;
+    // どちらの画面でも、この窓は閉じた（次の和了がすぐ来て、次の窓が出ていることはある）
+    await Promise.all([a, b].map((s) => s.page.waitForFunction((n) => window.__game.winWaits().filter((w) => w.left === 0).length >= n, windows)));
+  }
+  expect(windows).toBeGreaterThanOrEqual(2);
+  for (const s of [a, b]) {
+    await expect(s.page.locator("#fever-summary")).toBeVisible();
+    expect(parse(s).filter((m) => m.type === "win_wait").map((m) => (m as { left: number }).left)).toEqual(Array.from({ length: windows }, () => [600, 0]).flat());
+    expect(parse(s).filter((m) => m.type === "rejected")).toEqual([]);
+  }
+  checkFrames([a, b]);
   await Promise.all([a, b].map((s) => s.ctx.close()));
 });
 

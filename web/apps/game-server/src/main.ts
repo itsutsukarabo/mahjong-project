@@ -27,7 +27,7 @@ const noWait = process.env.MJ_GS_TEST_NO_WAIT === "1" && cfg.origin === null;
 const models = cfg.models ? await Models.load(cfg.models) : undefined;
 const server = await startServer(cfg, {
   release,
-  hub: { budget: noWait ? () => new Budget(1e6, 1e6) : undefined, match: { models, pacing: noWait ? NO_PACING : undefined, seed: noWait ? process.env.MJ_GS_TEST_SEED || undefined : undefined, engineGit: buildInfo.sources_commit ?? "unknown", log: (l) => console.error(l) } },
+  hub: { budget: noWait ? () => new Budget(1e6, 1e6) : undefined, match: { models, pacing: noWait ? { ...NO_PACING, win: Number(process.env.MJ_GS_TEST_WIN ?? 0) } : undefined, seed: noWait ? process.env.MJ_GS_TEST_SEED || undefined : undefined, engineGit: buildInfo.sources_commit ?? "unknown", log: (l) => console.error(l) } },
 });
 console.log(`game-server ${release}: http://${cfg.host}:${server.port}/health, ws://${cfg.host}:${server.port}/ws (pid ${process.pid})${models ? `, models ${models.list.map((m) => m.id).join(" ")}` : ""}`);
 

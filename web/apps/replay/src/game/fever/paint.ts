@@ -1,8 +1,9 @@
-// フィーバーの部品を重ねる表示として描く（GAME_UI §10.1.2・§10.1.8、段 A1）：帯・札の印・小さな知らせ・アリスの並び・まとめの結果の窓。
+// フィーバーの部品を重ねる表示として描く（GAME_UI §10.1.2・§10.1.8、段 A1）：帯・札の印・小さな知らせ・局のまとめの窓。
+// 和了のたびの結果の窓とアリスの並びは共通の部品（render-2d の result.ts・fever-win.ts）。
 // 卓（render-2d）の DOM の class は読まず、置き場所の表（rows.ts）から出た矩形に置くだけ（3D の卓でもそのまま使える：§10.1.4）。
 // 色だけで分けない：印は字と枠の形（フィーバー＝実線、ダブル＝二重線、ツモ切りだけ＝点線）。字は 1920×1080 の座標で 20px 以上
 // （最小の窓 1280×720 で 13px、字の下限 12px：§9.22）
-import { type FeverHora, type FeverScoring, aliceStepText, aliceTitle, tileH, tilesNow } from "@mj/render-2d";
+import type { FeverScoring } from "@mj/render-2d";
 import type { Rect, SeatPos } from "@mj/table-overlay";
 import { SEAT_POSITIONS } from "@mj/table-overlay";
 import type { FeverReach, FeverTable } from "./fields";
@@ -26,14 +27,9 @@ export const FEVER_CSS = `
 /* 長い「ダブルフィーバーリーチ」は「リーチ」の前で折り返す */
 .fv-note[data-kind="reach"] .fv-note-what { white-space: normal; word-break: keep-all; font-weight: 700; }
 .fv-note[data-new="1"] { border-color: #f0b43c; }
-.fv-alice, .fv-summary { transform: translate(-50%, -50%); background: #0d1620; border: 2px solid #8aa2b8; border-radius: 8px; color: #f3f6f9; padding: 14px 20px; }
+.fv-summary { transform: translate(-50%, -50%); background: #0d1620; border: 2px solid #8aa2b8; border-radius: 8px; color: #f3f6f9; padding: 14px 20px; }
 .fv-summary { z-index: 40; }
-.fv-alice { z-index: 41; }
-.fv-alice h3, .fv-summary h3 { margin: 0 0 10px; font-size: 24px; }
-.fv-alice-row { display: flex; gap: 10px; }
-.fv-step { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 76px; font-size: 20px; white-space: nowrap; }
-.fv-step[data-shown="0"] { visibility: hidden; }
-.fv-step[data-fall="1"] { outline: 3px dashed #e07a5f; outline-offset: 2px; }
+.fv-summary h3 { margin: 0 0 10px; font-size: 24px; }
 .fv-summary { min-width: 640px; max-width: 1100px; pointer-events: auto; }
 .fv-summary ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 /* 役の多い和了の行は長い：窓の幅で折り返し、2 行目からは字下げする */
@@ -69,16 +65,11 @@ export interface FeverPaint {
   notices: number;
   /** この局の「フィーバーリーチ」の宣言（牌譜の行から。fields.ts の feverReachesOf） */
   reaches?: readonly FeverReach[];
-  /** アリスの並び（めくりを見せている間だけ）。shown 枚目まで見せる */
-  alice?: { hora: FeverHora; shown: number } | null;
   /** まとめの結果の窓（局の終わりだけ） */
   summary?: { start: readonly number[]; end: readonly number[]; draw?: DrawInfo | null; onClose?: () => void } | null;
   /** 画面全体にかけた倍率（一枚絵の牌の大きさの段を選ぶため。既定 1） */
   scale?: number;
 }
-
-/** アリスの並びの牌の幅（1920×1080 の座標） */
-const ALICE_TILE_W = 56;
 
 /** host の中に重ねる表示の層を 1 枚作り（あれば作り直し）、フィーバーの部品を描く */
 export function paintFever(host: HTMLElement, rects: Readonly<Record<string, Rect>>, p: FeverPaint): HTMLElement {
@@ -138,32 +129,9 @@ export function paintFever(host: HTMLElement, rects: Readonly<Record<string, Rec
     });
     parts.push(box);
   }
-  if (p.alice?.hora.alice) parts.push(aliceBox(p.alice.hora, p.alice.shown, rects["fever-alice"], p.scale ?? 1));
   if (p.summary) parts.push(summaryBox(p, p.summary, rects["fever-summary"]));
   layer.replaceChildren(...parts);
   return layer;
-}
-
-function aliceBox(h: FeverHora, shown: number, r: Rect | undefined, scale: number): HTMLElement {
-  const box = put(el("div", "fv-alice"), r, false);
-  box.id = "fever-alice";
-  box.append(el("h3", "", aliceTitle(h) ?? ""));
-  const row = el("div", "fv-alice-row");
-  row.style.setProperty("--tw", `${ALICE_TILE_W}px`);
-  row.style.setProperty("--th", `${tileH(ALICE_TILE_W)}px`);
-  for (const [k, v] of Object.entries(tilesNow().vars?.(ALICE_TILE_W, scale) ?? {})) row.style.setProperty(k, v);
-  (h.alice?.steps ?? []).forEach((s, i) => {
-    const c = el("div", "fv-step");
-    c.dataset.shown = i < shown ? "1" : "0";
-    c.dataset.tile = s.tile;
-    if (s.fall) c.dataset.fall = "1";
-    if (s.hits !== null) c.dataset.hits = String(s.hits);
-    c.append(tilesNow().render(s.tile), el("span", "fv-step-hit", aliceStepText(s.hits, null)));
-    if (s.fall) c.append(el("span", "fv-step-fall", "転落"));
-    row.append(c);
-  });
-  box.append(row);
-  return box;
 }
 
 function summaryBox(p: FeverPaint, s: NonNullable<FeverPaint["summary"]>, r: Rect | undefined): HTMLElement {

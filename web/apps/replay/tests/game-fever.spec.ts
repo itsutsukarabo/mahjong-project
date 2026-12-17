@@ -20,7 +20,8 @@ async function open(page: Page, q: string): Promise<void> {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   await page.goto(`/fever.html?${q}`);
-  await page.waitForSelector("body[data-ready='1']");
+  // 頁が例外で止まったら、待つ上限まで待たずに落とす
+  await expect.poll(async () => errors.length > 0 || (await page.locator("body[data-ready='1']").count()) > 0).toBe(true);
   expect(errors).toEqual([]);
 }
 
@@ -88,28 +89,21 @@ test("the notices of fever reach declarations: newest first among the wins, the 
 test("a table without fever fields shows nothing new", async ({ page }) => {
   await open(page, "scene=none");
   expect(await page.locator("#fever").count()).toBe(0);
-  expect(await page.locator(".fv-band, .fv-mark, .fv-note, .fv-alice, .fv-summary").count()).toBe(0);
+  expect(await page.locator(".fv-band, .fv-mark, .fv-note, .result, .fv-summary").count()).toBe(0);
 });
 
-test("alice flips are shown one by one, with hits and the fall marked; step 0 shows them all at once", async ({ page }) => {
-  await open(page, "scene=alice&step=400");
-  await expect(page.locator("#fever-alice h3")).toHaveText("チューリップ：ヒット 2");
-  const shown = () => page.$$eval(".fv-step", (es) => es.map((e) => (e as HTMLElement).dataset.shown).join(""));
-  expect(await shown()).not.toBe("111");
-  await page.waitForFunction(() => window.__fever.aliceDone, null, { timeout: hang(5000) });
-  expect(await shown()).toBe("111");
-  expect(await page.$$eval(".fv-step", (es) => es.map((e) => [(e as HTMLElement).dataset.tile, (e as HTMLElement).dataset.hits, (e as HTMLElement).dataset.fall ?? "0"]))).toEqual([
-    ["1p", "1", "0"],
-    ["7p", "1", "0"],
-    ["Pp", "0", "1"],
-  ]);
-  await expect(page.locator(".fv-step[data-fall='1'] .fv-step-fall")).toHaveText("転落");
-
-  await open(page, "scene=alice");
-  expect(await page.evaluate(() => window.__fever.aliceDone)).toBe(true);
-  expect(await shown()).toBe("111");
-  // 帯・印・知らせは、アリスの並びの下に隠れる（GAME_UI §10.1.10）
-  await expectUnder(page, "#fever-alice", { parts: 4, overlaps: 0 });
+test("the window of a win: the largest one (15 alice tiles, 9 yaku, 2 melds) with the confirm button stays inside the smallest screen, over the band and the marks", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await open(page, "scene=win");
+  const box = page.locator("#table .result, #screen .result").first();
+  await expect(box.locator(".alice-cell")).toHaveCount(7);
+  await page.screenshot({ path: test.info().outputPath("win.png") });
+  // 窓もボタンも画面の中で、窓の中に巻き物（はみ出し）がない
+  const r = (await box.boundingBox())!;
+  const b = (await page.locator("#winOk").boundingBox())!;
+  for (const x of [r, b]) expect([x.x >= 0, x.y >= 0, x.x + x.width <= 1280, x.y + x.height <= 720]).toEqual([true, true, true, true]);
+  expect(await box.evaluate((e) => [e.scrollHeight <= e.clientHeight + 1, e.scrollWidth <= e.clientWidth + 1])).toEqual([true, true]);
+  await expectUnder(page, "#screen .result", { parts: 4, overlaps: 0 });
 });
 
 test("the summary window lists the wins with the han_linear text, the rake and score changes", async ({ page }) => {
@@ -135,7 +129,7 @@ for (const [w, h, dpr] of [[1280, 720, 1], [1920, 1080, 1]] as const) {
   test(`fever text is at least 12 real px and not cut at ${w}×${h}`, async ({ browser }) => {
     const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: dpr });
     const page = await ctx.newPage();
-    for (const scene of ["band", "alice", "summary", "declared"]) {
+    for (const scene of ["band", "win", "summary", "declared"]) {
       await open(page, `scene=${scene}`);
       const all = await page.evaluate(() => {
         const scale = window.__fever.scale();
@@ -145,7 +139,7 @@ for (const [w, h, dpr] of [[1280, 720, 1], [1920, 1080, 1]] as const) {
           const t = (n.textContent ?? "").trim();
           const el = n.parentElement!;
           if (!t || !el.checkVisibility({ checkVisibilityCSS: true })) continue;
-          const box = el.closest<HTMLElement>(".fv-mark, .fv-note-what, .fv-note, .fv-band, li, .fv-step") ?? el;
+          const box = el.closest<HTMLElement>(".fv-mark, .fv-note-what, .fv-note, .fv-band, li") ?? el;
           out.push({ text: t, real: parseFloat(getComputedStyle(el).fontSize) * scale * window.devicePixelRatio, cut: box.scrollWidth > box.clientWidth + 1 });
         }
         return out;

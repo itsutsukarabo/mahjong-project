@@ -24,7 +24,6 @@ export const FEVER_ROWS_2D: readonly PlaceRow[] = [
   { id: "fever-band", ref: { of: "center", at: "center" }, corner: "center", dx: 0, dy: 76, w: 0, h: 0 },
   /** 小さな知らせ：右の河の右の縦の空き（右の手牌の左、右の人の抜いた牌の欄の下から、右の札の印の上まで。新しいものを上に積む） */
   { id: "fever-notices", ref: { of: "river", pos: "right", at: "eo" }, corner: "tl", dx: 8, dy: 46, w: 186, h: 354 },
-  /** アリスの並び・まとめの結果の窓：卓の真ん中（今の結果の窓と同じ点）。中身の大きさで決まる */
-  { id: "fever-alice", ref: { of: "center", at: "center" }, corner: "center", dx: 0, dy: 0, w: 0, h: 0 },
+  /** 局のまとめ：卓の真ん中（和了の結果の窓と同じ点）。中身の大きさで決まる */
   { id: "fever-summary", ref: { of: "center", at: "center" }, corner: "center", dx: 0, dy: 0, w: 0, h: 0 },
 ];

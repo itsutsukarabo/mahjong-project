@@ -7,6 +7,8 @@
     <style>
       html, body { margin: 0; height: 100%; background: #05080c; overflow: hidden; }
       #screen { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; overflow: hidden; }
+      /* 和了の窓は対戦の画面（game.html）と同じ倍率・高さの上限 */
+      #screen .result { transform-origin: 0 0; scale: 1.4; max-height: 640px !important; }
     </style>
   </head>
   <body>

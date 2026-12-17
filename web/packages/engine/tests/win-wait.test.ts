@@ -5,7 +5,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import init, { GameSession, TableSession } from "../pkg/mj_wasm.js";
 import { type Engine, asHuman, runGame } from "../src/game-loop";
 import type { GameMessage, GameRules, GameUpdate } from "../src/game-protocol";
-import { NO_PACING, Pacer, type Pacing, PausableClock, WIN_MS } from "../src/pacing";
+import { DEFAULT_PACING, NO_PACING, Pacer, type Pacing, PausableClock, WIN_MS } from "../src/pacing";
 import { runTable, type TableEngine } from "../src/table-loop";
 import type { WinAt } from "../src/win-wait";
 import { VirtualClock } from "./virtual-clock";
@@ -146,8 +146,8 @@ describe("the window after every win", () => {
         }
   });
 
-  it("the default pacing has no window yet (the part that draws it comes first)", async () => {
+  it("the default pacing has the window of 2 seconds; no pacing has none", () => {
     expect(NO_PACING.win ?? 0).toBe(0);
-    expect((await import("../src/pacing")).DEFAULT_PACING.win ?? 0).toBe(0);
+    expect(DEFAULT_PACING.win).toBe(2000);
   });
 });

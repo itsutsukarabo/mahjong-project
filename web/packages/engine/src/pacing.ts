@@ -11,17 +11,17 @@ export interface Pacing {
   turn: [number, number];
   /** ほかの 2 つと違い、決まった長さ（最短 ＝ 最長）：相手がロンできたかが、考えた時間から分からないようにするだけの間 */
   replacement: [number, number];
-  /** 和了のたびの結果の窓の長さ（GAME_PROTOCOL §5.8）。乱数ではない。省くか 0 なら待たない（窓の部品が main に入るまでの既定） */
+  /** 和了のたびの結果の窓の長さ（GAME_PROTOCOL §5.8）。乱数ではない。省くか 0 なら待たず、画面も窓を出さない（テスト用） */
   win?: number;
 }
 
-/** 和了のたびの結果の窓の長さ（オーナーの決定 2026-12-17）。画面が窓を出せるようになったら DEFAULT_PACING に入れる */
+/** 和了のたびの結果の窓の長さ（オーナーの決定 2026-12-17） */
 export const WIN_MS = 2000;
 
 /** 人の抜き・暗槓・加槓の後の間（GAME_PROTOCOL §5.1、2026-12-13 オーナー）。決め方と実測は §5.1 */
 export const REPLACEMENT_MS = 250;
-/** 決定（2026-12-12、GAME_UI §9.7）：打牌の後 0.4〜1.0 秒、相手の手番 0.3〜0.7 秒 */
-export const DEFAULT_PACING: Pacing = { afterDiscard: [400, 1000], turn: [300, 700], replacement: [REPLACEMENT_MS, REPLACEMENT_MS] };
+/** 決定（2026-12-12、GAME_UI §9.7）：打牌の後 0.4〜1.0 秒、相手の手番 0.3〜0.7 秒。和了のたびの窓は 2 秒（フィーバーのルールだけ。GAME_UI §10.1.11） */
+export const DEFAULT_PACING: Pacing = { afterDiscard: [400, 1000], turn: [300, 700], replacement: [REPLACEMENT_MS, REPLACEMENT_MS], win: WIN_MS };
 /** 待ちなし（テスト用） */
 export const NO_PACING: Pacing = { afterDiscard: [0, 0], turn: [0, 0], replacement: [0, 0] };
 

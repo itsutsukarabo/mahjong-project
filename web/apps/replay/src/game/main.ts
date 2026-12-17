@@ -15,7 +15,7 @@ import { OnlineClient, type PublicSeat, type RoomForm, type ServerModel, type Ti
 import { DEFAULT_PACING, type Pacing } from "@mj/engine/pacing";
 import type { CrashRecord, CrashReply, ErrorCause, FeverReaches, GameConfig, GameLength, GameMessage, GameRules, GameUpdate, ModelCheck, OpponentSpec, TimeSetting } from "@mj/engine/game-protocol";
 import type { GameEnd, ReplayMeta, TableView } from "@mj/log-types";
-import { Flashes, type FlashUse, WIND_JA, captureRects, applyStates, css, ensureTileSprite, fixedAnchors, playAlice, playCues, prepareTiles, readScoring, renderFixed, seatPosOf, tableKindNow, type FixedScreen, type TileStates, useTableRules } from "@mj/render-2d";
+import { ALICE_MIN_HOLD_MS, AliceFlip, Flashes, type FlashUse, WIND_JA, captureRects, applyStates, css, ensureTileSprite, fixedAnchors, playCues, prepareTiles, readScoring, renderFixed, seatPosOf, tableKindNow, type FixedScreen, type TileStates, useTableRules } from "@mj/render-2d";
 import { type DrawnUse, type LogRules, cuesBetween } from "@mj/table-model";
 import { type GameAuto, gameAuto } from "./auto";
 import { placeOverlays } from "@mj/table-overlay";
@@ -45,7 +45,7 @@ const MODEL_BASE = new URL("models/", location.href).href;
 const MOVE_MS = 240;
 const botDelay = params.get("botdelay");
 const fixedWait: [number, number] = [Number(botDelay), Number(botDelay)];
-/** 和了のたびの結果の窓の待ち（ミリ秒。GAME_UI §10.1.11）。窓の部品が入るまでは、確かめのときだけ URL で入れる */
+/** 確かめ用：和了のたびの結果の窓の待ち（ミリ秒。GAME_UI §10.1.11）。なければ決まった 2 秒で、botdelay を決めたときは待たない（窓も出ない） */
 const winMs = params.get("winwait");
 const pacing: Pacing = { ...(botDelay === null ? DEFAULT_PACING : { afterDiscard: fixedWait, turn: fixedWait, replacement: fixedWait }), ...(winMs === null ? {} : { win: Number(winMs) }) };
 /** この PC に覚える設定の読み書き（使えない環境でも落ちない：その場だけの設定になる） */
@@ -404,6 +404,7 @@ function draw(animate: boolean): void {
   const host = $("table");
   const before = animate && animOn ? captureRects(host) : null;
   const m = meta();
+  const showResult = hasFever(v) ? winAtNow(v) : !!v.result && !closedResult;
   painted = renderFixed(
     host,
     v,
@@ -411,8 +412,9 @@ function draw(animate: boolean): void {
       devMode: false,
       viewSeat: human(),
       meta: m,
-      // フィーバーの局は和了が何回もあり、点も翻だけで決まる（符がない）：結果は「局のまとめ」の窓（paintFeverNow）で出す
-      showResult: !!v.result && !closedResult && !hasFever(v),
+      // フィーバーの局は和了のたびに、局を進める側が待っている間だけ出す。局の終わりは「局のまとめ」の窓（paintFeverNow）
+      showResult,
+      aliceShown: flip.before(v, showResult, animOn && !win?.pressed && (win?.left ?? 0) * 1000 >= ALICE_MIN_HOLD_MS),
       // 対局の終わり（局の結果の窓を閉じた後）：順位・点数・精算（ウマ・オカを含む。牌譜の game_end のまま）
       showGameEnd: over && shown === states.length - 1 && (closedResult || !v.result),
       // 段位はまだないので、どの席にも「段位 —」を出さない
@@ -425,7 +427,7 @@ function draw(animate: boolean): void {
         draw(false);
       },
       // 結果の窓のボタン（render-2d の口、配信のセッションの 3e44c07。REPLAY_UI §3.6・§5.3）：半荘の局の間は「次の局へ」、対局の終わりは「タイトルへ」
-      resultButtons: waitingNext !== null && v.kyoku_idx === waitingNext ? [{ label: "次の局へ", id: "nextKyoku", onClick: nextKyoku }] : undefined,
+      resultButtons: hasFever(v) ? [{ label: winText(), id: "winOk", onClick: pressWin }] : waitingNext !== null && v.kyoku_idx === waitingNext ? [{ label: "次の局へ", id: "nextKyoku", onClick: nextKyoku }] : undefined,
       // 対局の終わりのボタンは全部この窓に（GAME_UI §9.22、オーナーの決定 2026-12-14：前の手牌の上の段 #end はなくした）
       gameEndButtons: [
         ...(online
@@ -441,6 +443,7 @@ function draw(animate: boolean): void {
     },
     hasFever(v) ? [...gameRows(), ...FEVER_ROWS_2D] : gameRows(),
   );
+  flip.after(host);
   paintFeverNow(v);
   if (before) {
     const prev = states[shown - 1];
@@ -475,19 +478,45 @@ function setKind(rules: LogRules | null): void {
 }
 /** フィーバーのある卓（局のまとめ・帯・札の印を出すか）：卓の状態の欄の有無（GAME_UI §10.1.6）。tableKind の 2 つとは別の問い */
 const hasFever = (v: TableView) => v.horas_in_kyoku !== undefined;
-/** アリスのめくりを見せている間の、見せた枚数（見せていなければ null） */
-let aliceShown: number | null = null;
-/** アリスの 1 枚の間と、全部見せた後に置く間（ミリ秒。「牌の動き」を切っていれば見せずに進む） */
-const ALICE_STEP_MS = 350;
-const ALICE_HOLD_MS = 900;
+// ---- 和了のたびの結果の窓（GAME_UI §10.1.11、GAME_PROTOCOL §5.8） ----
+/** 局を進める側が待っている和了（win_wait のまま）と、残りの秒数・自分が「確認」を押したか。待っていなければ null。画面では数えない */
+let win: { kyoku_idx: number; event_idx: number; left: number; pressed: boolean } | null = null;
+/** 窓の中のアリスのめくり（共通の部品） */
+const flip = new AliceFlip();
+/** 描く時点が、今待っている和了か（＝窓を出すか） */
+const winAtNow = (v: TableView) => win !== null && v.kyoku_idx === win.kyoku_idx && v.event_idx === win.event_idx;
+const winText = () => (win?.pressed ? `確認しました（${win.left}）` : `確認（${win?.left ?? 0}）`);
 
-/** 今の時点の帯・札の印・知らせ・アリス・局のまとめを、卓の上に重ねる */
+/** 残りの知らせ：窓を出す・秒数の字だけ替える・閉じる。描くのが遅れてまだその和了に来ていなければ、来た時に draw が出す */
+function onWinWait(m: Extract<GameMessage, { type: "win_wait" }>): void {
+  winWaits.push(m);
+  const cur = states[shown];
+  const same = win !== null && win.kyoku_idx === m.kyoku_idx && win.event_idx === m.event_idx;
+  const open = !!cur && winAtNow(cur);
+  win = m.left === 0 ? null : { kyoku_idx: m.kyoku_idx, event_idx: m.event_idx, left: m.left, pressed: same && win!.pressed };
+  if (win && same) {
+    const b = document.getElementById("winOk");
+    if (b) b.textContent = winText();
+  } else if (open || (cur && winAtNow(cur))) draw(false);
+}
+
+/** 「確認」：1 人ならすぐ進む。オンラインでは全員が押すか時間が過ぎるまで、めくり終わった形のまま待つ（ほかの人が押したかは分からない） */
+function pressWin(): void {
+  if (!win || win.pressed || paused) return;
+  win.pressed = true;
+  const { kyoku_idx, event_idx } = win;
+  const v = states[shown]!;
+  flip.before(v, false, false);
+  draw(false);
+  link().winOk({ kyoku_idx, event_idx });
+}
+
+/** 今の時点の帯・札の印・知らせ・局のまとめを、卓の上に重ねる */
 function paintFeverNow(v: TableView): void {
   const table: FeverTable | null = hasFever(v) ? readFever(v) : null;
   if (!table || !painted) return void $("table").querySelector(":scope > .fv-layer")?.remove();
   const gs = lines.find((l) => l.type === "game_start");
   const start = lines.find((l) => l.type === "kyoku_start" && Number(l.kyoku_idx) === v.kyoku_idx) as { scores?: number[] } | undefined;
-  const hora = table.horas.at(-1);
   const ended = v.event_type === "kyoku_end";
   paintFever($("table"), painted.rects, {
     table,
@@ -497,7 +526,6 @@ function paintFeverNow(v: TableView): void {
     notices: ended ? 0 : 3,
     reaches: feverReachesOf(lines, v.kyoku_idx, v.event_idx),
     scale,
-    alice: aliceShown !== null && hora ? { hora, shown: aliceShown } : null,
     summary: ended && !closedResult
       ? {
           start: start?.scores ?? [],
@@ -510,29 +538,6 @@ function paintFeverNow(v: TableView): void {
         }
       : null,
   });
-}
-
-/** 和了のアリスを 1 枚ずつ見せる。人の選択肢が届いたら、持ち時間を減らさないようにすぐやめる */
-async function showAlice(v: TableView): Promise<void> {
-  if (!hasFever(v) || !animOn || v.event_type !== "hora") return;
-  const hora = readFever(v)?.horas.at(-1);
-  const n = hora?.alice?.steps.length ?? 0;
-  if (n === 0) return;
-  const of = config;
-  let done = false;
-  const stop = playAlice(n, ALICE_STEP_MS, (k) => {
-    aliceShown = k;
-    paintFeverNow(named(v));
-  }, () => (done = true));
-  const busy = () => config === of && choices === null;
-  let hold = ALICE_HOLD_MS;
-  while (busy() && (!done || hold > 0)) {
-    await new Promise((r) => setTimeout(r, 50));
-    if (done && !paused) hold -= 50;
-  }
-  stop();
-  aliceShown = null;
-  if (config === of) paintFeverNow(named(v));
 }
 
 /** 新しく描いた時点の色の変化（GAME_UI §4：河のツモ切り・ツモった牌を使った北抜き・暗槓・加槓。2 秒・0.2 秒） */
@@ -572,7 +577,6 @@ async function drain(): Promise<void> {
       // 効果音と BGM の合図（配信と同じ受け口 soundsBetween：打牌・鳴き・立直・抜き・和了・流局）
       if (shown > 0) sound.event(states[shown - 1]!, states[shown]!);
       draw(shown > 0);
-      await showAlice(states[shown]!);
       if (shown < states.length - 1 && animOn) await new Promise((r) => setTimeout(r, MOVE_MS));
     }
   } finally {
@@ -761,6 +765,11 @@ function onKey(e: KeyboardEvent): void {
   if (a === null) return;
   if (a.startsWith("auto")) {
     $(AUTO[Number(a.slice(4)) - 1]!).click();
+    return handled();
+  }
+  // 和了のたびの窓：決定のキーで「確認」
+  if (a === "decide" && win !== null) {
+    $("table").querySelector<HTMLButtonElement>("#winOk")?.click();
     return handled();
   }
   // 局の間：決定のキーで「次の局へ」
@@ -989,7 +998,7 @@ function onUpdate(u: GameUpdate): void {
   void drain();
 }
 
-/** 和了のたびの結果の窓の残り（局を進める側から来たまま。GAME_PROTOCOL §5.8）。窓の部品（配信）が入るまでは、受け取るだけで何も出さない */
+/** テスト用：届いた win_wait（GAME_PROTOCOL §5.8） */
 let winWaits: Extract<GameMessage, { type: "win_wait" }>[] = [];
 
 function connect(): GameClient {
@@ -997,7 +1006,7 @@ function connect(): GameClient {
   c.onMessage((m: GameMessage) => {
     if (m.type === "update") onUpdate(m);
     else if (m.type === "clock") onClock(m);
-    else if (m.type === "win_wait") winWaits.push(m);
+    else if (m.type === "win_wait") onWinWait(m);
     else if (m.type === "rejected") {
       rejected.push(m.action);
       showError(`送れませんでした：${m.message}`);
@@ -1179,7 +1188,7 @@ function wireOnline(c: OnlineClient): void {
         onClock(m);
         break;
       case "win_wait":
-        winWaits.push(m);
+        onWinWait(m);
         break;
       case "rejected":
         if (config) {
@@ -1644,7 +1653,7 @@ function reset(): void {
   jump = false;
   $("standin").hidden = true;
   closedResult = false;
-  aliceShown = null;
+  win = null;
   waitingNext = null;
   nextPressed.clear();
   winWaits = [];

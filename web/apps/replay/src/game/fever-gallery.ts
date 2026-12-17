@@ -4,7 +4,7 @@
 // ?nuki= 抜いた牌の枚数（0〜8、既定 8：一番場所を取る形）
 // ?view= 自分の席 0〜2 ?step= アリスの 1 枚の間（ミリ秒、既定 0 で 1 度に見せる）
 import type { Hora, ReplayMeta, SeatView, TableView } from "@mj/log-types";
-import { FEVER_FIELDS as F, FIXED_2D, type FixedScreen, css, ensureTileSprite, playAlice, prepareTiles, readScoring, renderFixed, seatPosOf, useTableRules } from "@mj/render-2d";
+import { FEVER_FIELDS as F, FIXED_2D, type FixedScreen, css, ensureTileSprite, prepareTiles, readScoring, renderFixed, seatPosOf, useTableRules } from "@mj/render-2d";
 import { screenFit } from "@mj/table-overlay";
 import { readFever } from "./fever/fields";
 import { FEVER_CSS, paintFever } from "./fever/paint";
@@ -48,6 +48,19 @@ function scene(name: string): TableView {
   (seats[1] as unknown as Record<string, unknown>)[F.seatFever] = { [F.double]: name !== "single", [F.wins]: 3, [F.points]: 52 };
   for (const s of [0, 2]) (seats[s] as unknown as Record<string, unknown>)[F.tsumogiriOnly] = true;
   ext[F.horasInKyoku] = horas;
+  if (name === "win") {
+    // 一番大きい窓：役が多く、アリス 15 枚（実測の最大。GAME_UI §10.1.11）、副露 2 つ
+    const steps = Array.from({ length: 15 }, (_, i) => ({ [F.stepHits]: i % 3 === 2 ? 2 : 1, [F.stepFall]: i === 14 }));
+    const big = hora(1, 2, 13, 64, [0, 64, -64], {
+      hand: { tehai: ["1p", "2p", "3p", "7p", "7p", "E", "E"], melds: [{ type: "pon", pai: "W", consumed: ["W", "W"], target: 0 }, { type: "ankan", consumed: ["9s", "9s", "9s", "9s"] }] },
+      yaku: [["riichi", 1], ["ippatsu", 1], ["houtei", 1], ["yakuhai_bakaze", 1], ["yakuhai_jikaze", 1], ["toitoi", 2], ["dora", 2], ["red_seven", 2], ["ura", 2]].map(([id, han]) => ({ id, han })),
+      ura_indicators: ["1p"], scores: [62, 44, -106],
+      [F.aliceFlipped]: ["Fm", "7mn", "E", "S", "1p", "2p", "3p", "4p", "5p", "6p", "7p", "8p", "9p", "W", "N"], [F.aliceHits]: 19, [F.aliceMode]: "tulip_tulip", [F.aliceSteps]: steps,
+    });
+    horas.push(big);
+    v.event_type = "hora";
+    v.result = { horas: [big], ryukyoku: null };
+  }
   if (name === "summary") {
     ext[F.rake] = [0, 5, 0];
     v.event_type = "kyoku_end";
@@ -68,7 +81,6 @@ if (sceneName !== "none") await useTableRules(RULES);
 const rows = [...gameRows(), ...FEVER_ROWS_2D];
 
 const screen = document.getElementById("screen")!;
-const alice = sceneName === "alice" ? { hora: 0, shown: 0 } : null;
 let painted: FixedScreen | null = null;
 
 function draw(): void {
@@ -76,7 +88,7 @@ function draw(): void {
   screen.style.setProperty("zoom", String(fit.scale));
   screen.style.left = `${fit.left / fit.scale}px`;
   screen.style.top = `${fit.top / fit.scale}px`;
-  painted = renderFixed(screen, view, { devMode: false, viewSeat, meta, showResult: false, showGameEnd: false, scale: fit.scale, rankless: [0, 1, 2] }, rows);
+  painted = renderFixed(screen, view, { devMode: false, viewSeat, meta, showResult: sceneName === "win", resultButtons: [{ label: "確認（2）", id: "winOk", onClick: () => {} }], showGameEnd: false, scale: fit.scale, rankless: [0, 1, 2] }, rows);
   const table = readFever(view);
   screen.querySelector(":scope > .fv-layer")?.remove();
   if (!table) return;
@@ -85,7 +97,6 @@ function draw(): void {
   paintFever(screen, painted.rects, {
     table, names: NAMES, scoring, posOf: (s) => seatPosOf(s, viewSeat, N), notices: sceneName === "band" || sceneName === "declared" ? 3 : 0, scale: fit.scale,
     reaches: sceneName === "declared" ? [{ seat: 1, double: true, after: 2 }, { seat: 2, double: false, after: 3 }] : [],
-    alice: alice ? { hora: table.horas[alice.hora]!, shown: alice.shown } : null,
     summary: sceneName === "summary" ? { start: START, end } : null,
   });
 }
@@ -95,7 +106,6 @@ declare global {
     __fever: {
       view(): TableView;
       set(v: TableView): void;
-      aliceDone: boolean;
       scale(): number;
       /** 置き場所の矩形・押し戻した行・卓の寸法の表（重ならないことのテスト） */
       layout(): { rects: FixedScreen["rects"]; pushed: string[]; fixed: typeof FIXED_2D };
@@ -105,14 +115,9 @@ declare global {
 window.__fever = {
   view: () => view,
   set: (v) => { view = v; draw(); },
-  aliceDone: false,
   scale: () => screenFit(window.innerWidth, window.innerHeight).scale,
   layout: () => ({ rects: painted!.rects, pushed: painted!.pushed, fixed: FIXED_2D }),
 };
 draw();
-if (alice) {
-  const count = readFever(view)!.horas[0]!.alice!.steps.length;
-  playAlice(count, Number(params.get("step") ?? 0), (n) => { alice.shown = n; draw(); }, () => { window.__fever.aliceDone = true; });
-}
 window.addEventListener("resize", () => draw());
 document.body.dataset.ready = "1";
