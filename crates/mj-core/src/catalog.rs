@@ -1361,7 +1361,7 @@ pub const CATALOG: &[Item] = &[
         title: "形式聴牌",
         kind: Kind::Enum(KeishikiTenpai::VALUES),
         desc: "荒牌流局の聴牌の判定（聴牌料・連荘・流局時の手牌の公開に使う）。立直できるかの聴牌の判定には使わない",
-        default: "\"any\"",
+        default: "\"no_pure_karaten\"",
         related: &["points.noten_penalty_total"],
         play: true,
     },

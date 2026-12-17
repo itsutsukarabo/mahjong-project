@@ -137,7 +137,7 @@ nagashi_pays_honba = false               # オーナー確認（2026-11-28）D-0
 nagashi_takes_kyotaku = false            # オーナー確認（2026-11-28）D-033 B2（今の動作のまま）
 nagashi_with_own_calls = true            # オーナー確認（2026-11-28）D-033 B4（今の動作のまま）
 renchan = "tenpai"                       # 「ノーテン親流れ、聴牌連荘」
-keishiki_tenpai = "any"                  # T4「形式聴牌あり。5枚目を待つ聴牌あり」（オーナー確認（2026-11-28）I-1）
+keishiki_tenpai = "no_pure_karaten"      # T4「形式聴牌あり。5枚目を待つ聴牌あり(手牌＝純手牌＋副露手牌として純手牌で４枚使用していなければ成立)」（オーナー 2026-12-18、SANMA_RULES_FIX_PLAN §1 の 7。前の I-1 の any は、T4 の引用がカッコの中の条件を省いていた）
 noten_declaration = false                # オーナー（ノーテン宣言なし）
 kita_after_fourth_kan_aborts = true      # RiichiEnv 0.4.12 の天鳳の設定と同じ（オーナー 2026-12-18、SANMA_RULES_FIX_PLAN §4.3 の 8）
 
