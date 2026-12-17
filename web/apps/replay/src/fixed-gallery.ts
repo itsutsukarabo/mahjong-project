@@ -115,6 +115,8 @@ declare global {
       /** 卓の状態を替えて描く（animate なら前の状態からの差で牌を動かし、動かしたアニメーションの数を返す） */
       set(v: TableView, animate?: boolean, cue?: CueOptions): number;
       scale(): number;
+      /** 卓のルール（牌譜の 1 行目の rules）。和了の窓の点の書き方が変わる */
+      rules(rules: unknown): Promise<unknown>;
       tile(key: string): ReturnType<FixedScreen["anchors"]["tile"]>;
       states(s: TileStates): number;
       /** 卓を描かずに、重ねる表示だけ・手前の手牌だけを host に描く */
@@ -136,6 +138,7 @@ window.__fixed = {
     return before ? playCues(screen, before, cuesBetween(prev, v, cue), { duration: 2000, scale }) : 0;
   },
   scale: () => scale,
+  rules: async (r) => useTableRules(r as Parameters<typeof useTableRules>[0]),
   tile: (key) => last.anchors.tile(key),
   states: (s) => applyStates(screen, s),
   overlayOnly: (host, rects) => paintOverlay(host, view, rects, options()),

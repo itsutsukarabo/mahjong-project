@@ -40,8 +40,10 @@ export interface RenderOptions {
   onCloseResult?: () => void;
   /** 局の結果の窓の下のボタン（GAME_UI §8.4-12）。渡さなければ今までの「閉じる」（onCloseResult を呼ぶ） */
   resultButtons?: ResultButton[];
-  /** 最後の和了のアリスを何こま目まで見せるか（GAME_UI §10.1.11、fever-win.ts）。省けば全部 */
+  /** 全部出している和了のアリスを何こま目まで見せるか（GAME_UI §10.1.11、fever-win.ts）。省けば全部 */
   aliceShown?: number;
+  /** 同時のロンで、何人目の和了（result.horas の番号、0 から）の窓を出すか（REPLAY_UI §5.3）。省けば今までどおり最後の和了を全部出す */
+  resultHora?: number;
   /** 対局の終わりの窓の下のボタン。渡さなければ今までの「閉じる」 */
   gameEndButtons?: ResultButton[];
   onSwitchSeat?: (seat: number) => void;
@@ -691,7 +693,7 @@ export function render(container: HTMLElement, view: TableView, opts: RenderOpti
   if (opts.showGameEnd && opts.meta.game_end) {
     stage.append(gameEndEl(opts.meta, opts.onCloseResult, opts.gameEndButtons));
   } else if (opts.showResult && view.result) {
-    stage.append(resultEl(view, tiles, opts.onCloseResult, (x) => !opts.devMode && x !== opts.viewSeat, view.seats.length, opts.resultButtons, opts.aliceShown));
+    stage.append(resultEl(view, tiles, opts.onCloseResult, (x) => !opts.devMode && x !== opts.viewSeat, view.seats.length, opts.resultButtons, opts.aliceShown, opts.resultHora));
   }
   if (opts.states) applyStates(stage, opts.states);
   container.replaceChildren(stage);

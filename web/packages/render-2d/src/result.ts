@@ -2,7 +2,7 @@
 import type { Hora, ReplayMeta, TableView } from "@mj/log-types";
 import { DORA_IDS, REASON_JA, WIND_JA, YAKU_JA, limitName, signed } from "./labels";
 import { el, meldEl } from "./dom";
-import { ALICE_MODE_JA, type FeverHora, aliceCells, aliceFalls, aliceStepText, hanLinearText, readHora, showAlice } from "./fever-win";
+import { ALICE_MODE_JA, type FeverHora, aliceCells, aliceFalls, aliceStepText, hanLinearText, horasUpTo, readHora, showAlice } from "./fever-win";
 import { horaPayments } from "./payments";
 import { scoringNow } from "./table-kind";
 import type { TileRenderer } from "./tiles";
@@ -15,6 +15,24 @@ export function resultKey(v: Pick<TableView, "kyoku_idx" | "result" | "horas_in_
   if (!v.result) return null;
   const key = `${v.kyoku_idx}:${v.result.horas.length}:${v.result.ryukyoku ? 1 : 0}`;
   return v.horas_in_kyoku ? `${key}:${v.horas_in_kyoku.length}` : key;
+}
+
+/**
+ * フィーバー中（誰かのフィーバーリーチが成り立った後）の同時の和了は、ルールでは起きない（2026-12-17 オーナー）。起きていたら、その説明。
+ * フィーバーに入る前のダブロン・フィーバーのない卓は null
+ */
+export function feverDouble(v: Pick<TableView, "kyoku_idx" | "event_idx" | "seats" | "result">): string | null {
+  const horas = v.result?.horas ?? [];
+  const fever = v.seats.flatMap((s, i) => (s.fever ? [i] : []));
+  if (horas.length < 2 || fever.length === 0) return null;
+  return `フィーバー中に和了が ${horas.length} つ並びました：kyoku_idx ${v.kyoku_idx}・event_idx ${v.event_idx}・フィーバーの席 ${fever.join("・")}・和了した席 ${horas.map((h) => h.actor).join("・")}`;
+}
+let noted: string | null = null;
+/** 窓は止めずに、ブラウザーの記録（console）に残す。窓を描き直しても 1 回だけ */
+function noteFeverDouble(v: TableView): void {
+  const s = feverDouble(v);
+  if (s !== null && s !== noted) console.warn("result", s);
+  noted = s ?? noted;
 }
 
 /** 結果の窓・対局の終わりの窓の下に置く、画面ごとのボタン（GAME_UI §8.4-12・§9.14-8。対戦は「次の局へ」） */
@@ -203,9 +221,11 @@ function horaEl(view: TableView, h: Hora, tiles: TileRenderer, places: number, b
 
 /**
  * 局の結果の窓。aliceShown は、最後の和了のアリスを何こま目まで見せるか（fever-win.ts。省けば全部。めくり終わるまで点は出さない）。
+ * hora は、同時のロンの何人目の和了を全部出すか（0 から）：その和了までの窓を出す。前の和了は人と点の 1 行、後の和了は次の窓に残し、
+ * 点の移動もその和了までの合計（1 人ずつ順に出す画面のため。2026-12-17 オーナー）。省けば全部の和了（最後の和了を全部出す）
  * places は席の場所の数（layout.ts の seatPlaces：和了形の副露も、卓の上と同じ横向きにする）
  */
-export function resultEl(view: TableView, tiles: TileRenderer, onClose?: () => void, hidden: (seat: number) => boolean = () => false, places = view.seats.length, buttons?: ResultButton[], aliceShown?: number): HTMLElement {
+export function resultEl(view: TableView, tiles: TileRenderer, onClose?: () => void, hidden: (seat: number) => boolean = () => false, places = view.seats.length, buttons?: ResultButton[], aliceShown?: number, hora?: number): HTMLElement {
   const r = view.result;
   const box = el("div", "result");
   box.dataset.part = "result";
@@ -213,10 +233,12 @@ export function resultEl(view: TableView, tiles: TileRenderer, onClose?: () => v
   const n = view.seats.length;
   if (r.horas.length > 0) {
     box.dataset.kind = "hora";
-    r.horas.forEach((h, i) => box.append(horaEl(view, h, tiles, places, i < r.horas.length - 1)));
+    noteFeverDouble(view);
+    const horas = horasUpTo(r.horas, hora);
+    horas.forEach((h, i) => box.append(horaEl(view, h, tiles, places, i < horas.length - 1)));
     const total = new Array<number>(n).fill(0);
-    for (const h of r.horas) h.deltas.forEach((d, i) => (total[i] = (total[i] ?? 0) + d));
-    const last = r.horas[r.horas.length - 1]!;
+    for (const h of horas) h.deltas.forEach((d, i) => (total[i] = (total[i] ?? 0) + d));
+    const last = horas[horas.length - 1]!;
     const deltas = deltasEl(view, total, last.scores);
     box.append(deltas);
     if (scoringNow().hanLinear) {

@@ -230,13 +230,20 @@ export const aliceStepMs = (cells: number): number => (cells > 0 ? Math.min(ALIC
 /** 転落の数（牌譜の fall の印を数えるだけ）。1 枚でも印がなければ null */
 export const aliceFalls = (steps: readonly AliceStep[]): number | null => (steps.some((s) => s.fall === null) ? null : steps.filter((s) => s.fall).length);
 
-/** 卓の状態の最後の和了の、めくりのこまの数（アリスのない和了・和了でない窓は 0） */
-export function aliceCount(view: Pick<TableView, "result">): number {
-  const h = view.result?.horas.at(-1);
+/** 窓に出す和了：n 人目（0 から）まで。省けば全部。ない番号は黙って別の和了を出さずに例外 */
+export function horasUpTo<H>(horas: readonly H[], n: number | undefined): readonly H[] {
+  if (n === undefined) return horas;
+  if (!Number.isInteger(n) || n < 0 || n >= horas.length) throw new RangeError(`resultHora ${n}: 和了は ${horas.length} つ`);
+  return horas.slice(0, n + 1);
+}
+
+/** 窓で全部出す和了（hora 人目。省けば最後の和了）の、めくりのこまの数（アリスのない和了・和了でない窓は 0） */
+export function aliceCount(view: Pick<TableView, "result">, hora?: number): number {
+  const h = horasUpTo(view.result?.horas ?? [], hora).at(-1);
   return h ? aliceCells(readHora(h).alice?.steps ?? []).length : 0;
 }
 
-/** 描いてある窓の、最後の和了のめくりを n こま目までにする（窓は作り直さない）。全部めくるまで、点・点の移動は出さない */
+/** 描いてある窓の、全部出している和了のめくりを n こま目までにする（窓は作り直さない）。全部めくるまで、点・点の移動は出さない */
 export function showAlice(root: ParentNode, n: number): void {
   const box = root.querySelector<HTMLElement>("[data-part=result][data-alice]");
   if (!box) return;

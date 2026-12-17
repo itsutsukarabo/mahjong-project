@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Hora, TableView } from "@mj/log-types";
 import { type AliceCell, AliceFlip, aliceCells, aliceCount, aliceFalls, aliceStepMs, hanLinearText, readHora, readScoring } from "../src/fever-win";
+import { feverDouble } from "../src/index";
 
 const sc = readScoring({ points: { scoring: "han_linear", ron_per_han: 2, tsumo_each_per_han: 1, ron_per_hit: 2, tsumo_each_per_hit: 2 }, alice: { enabled: true } });
 const hora = (tsumo: boolean, han: number, points: number, hits: number | null, more: Partial<Hora> = {}): Hora => ({
@@ -82,5 +83,18 @@ describe("AliceFlip", () => {
     expect(draw(f, a, true, false)).toBeUndefined();
     expect(draw(f, view([hora(false, 3, 3900, null)], null))).toBeUndefined();
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("one window at a time for a double ron (resultHora)", () => {
+  const two = view([hora(false, 1, 8, 3, flips(3)), hora(false, 1, 8, 3, flips(9))]);
+  it("counts the tiles of the chosen win; without it, of the last one; a number that is not there is an error", () => {
+    expect([aliceCount(two, 0), aliceCount(two, 1), aliceCount(two)]).toEqual([3, 7, 7]);
+    for (const n of [-1, 2, 0.5]) expect(() => aliceCount(two, n)).toThrow(RangeError);
+  });
+  it("wins at once during a fever are reported; before the fever and on other tables they are not", () => {
+    const at = (n: number, fever: unknown) => ({ ...two, event_idx: 9, seats: [{ fever }, { fever: null }, {}], result: { horas: two.result!.horas.slice(0, n), ryukyoku: null } }) as unknown as TableView;
+    expect(feverDouble(at(2, { double: false }))).toContain("event_idx 9・フィーバーの席 0・和了した席 0・0");
+    expect([feverDouble(at(2, null)), feverDouble(at(2, undefined)), feverDouble(at(1, { double: false }))]).toEqual([null, null, null]);
   });
 });

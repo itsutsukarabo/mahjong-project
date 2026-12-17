@@ -145,3 +145,76 @@ test("one han counted as ten and a yakuman: the line adds up to the points of th
     await page.unroute("**/fixtures/fw.mjlog.jsonl");
   }
 });
+
+test("a double ron one win at a time (resultHora): each window has the whole hand and yaku of its win, whole at every size", async ({ page }, info) => {
+  test.skip(info.project.name !== "pc", "大きさはこのテストの中で変える");
+  const errors: string[] = [];
+  const warns: string[] = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  page.on("console", (m) => void (m.type() === "warning" && m.text().startsWith("result") && warns.push(m.text())));
+  const ids = ["riichi", "ippatsu", "pinfu", "tanyao", "iipeikou", "haitei", "chiitoi_quads", "red_seven", "rainbow_seven", "dora", "aka", "ura", "kita"];
+  const win = (actor: number, n: number, yaku: string[], points: number) => ({ ...HORAS[0]!, ...flips(n), actor, target: 2, yaku: yaku.map((id) => ({ id, han: 4 })), han: 4 * yaku.length, points, deltas: [0, 1, 2].map((s) => (s === actor ? points : s === 2 ? -points : 0)), scores: [0, 1, 2].map((s) => 100 * s + points) });
+  const horas = [win(0, 15, ids, 134), win(1, 7, ids.slice(1), 110)];
+  const rules = (JSON.parse(LINES[0]!) as { rules: unknown }).rules;
+  const look = (root: string) => page.locator(root).locator(".result").evaluate((w) => {
+    const b = w.getBoundingClientRect();
+    const text = (s: string) => [...w.querySelectorAll(s)].map((e) => e.textContent);
+    return {
+      actors: [...w.querySelectorAll<HTMLElement>(".result-hora")].map((e) => Number(e.dataset.actor)),
+      full: [...w.querySelectorAll<HTMLElement>(".result-hora:has(.result-hand)")].map((e) => [Number(e.dataset.actor), e.querySelectorAll(".result-hand .tile").length, e.querySelectorAll(".yaku-row").length, e.querySelectorAll(".alice-cell").length]),
+      points: text(".result-linear").map((x) => x!.split("＝ ")[1]),
+      deltas: text(".result-deltas .delta"),
+      // 窓の下の余白（12px）だけがはみ出すのは、字も牌も切れないのでよい
+      over: [...w.querySelectorAll("*")].some((e) => ((r) => r.right > b.right + 0.5 || r.bottom > b.bottom + 0.5)(e.getBoundingClientRect())) || b.left < 0 || b.top < 0 || b.right > innerWidth + 0.5 || b.bottom > innerHeight + 0.5,
+    };
+  });
+  const tiles = (HORAS[0]!.hand as { tehai: string[] }).tehai.length + 1 + (HORAS[0]!.hand as { melds: { consumed: string[]; pai?: string }[] }).melds.reduce((a, m) => a + m.consumed.length + (m.pai ? 1 : 0), 0);
+  const plain = (xs: string[]) => xs.filter((x) => !["dora", "aka", "ura", "kita"].includes(x)).length;
+  const FIRST = { actors: [0], full: [[0, tiles, plain(ids), 7]], points: ["134 点"], deltas: ["+134", "±0", "-134"], over: false };
+  const SECOND = { actors: [0, 1], full: [[1, tiles, plain(ids.slice(1)), 7]], points: ["134 点", "110 点"], deltas: ["+134", "+110", "-244"], over: false };
+  const setup = async (w: number, h: number, fever = false) => {
+    await page.setViewportSize({ width: w, height: h });
+    await page.goto("/fixed.html?own=0");
+    await page.waitForSelector("body[data-ready='1']");
+    await page.evaluate(async ([horas, rules, fever]) => {
+      await window.__fixed.rules(rules);
+      const v = structuredClone(window.__fixed.view()) as unknown as { seats: object[]; result: unknown };
+      if (fever) v.seats[0] = { ...v.seats[0], fever: { double: false, wins: 0, points: 0 } };
+      v.result = { horas, ryukyoku: null };
+      window.__fixed.set(v as never);
+    }, [horas, rules, fever] as const);
+  };
+  // 固定レイアウト（対戦の PC の画面）
+  for (const [w, h] of [[1920, 1080], [2560, 1440], [1280, 720]] as const) {
+    await setup(w, h);
+    expect(await look("#screen"), `${w}x${h} as before`).toEqual(SECOND);
+    for (const [n, want] of [[0, FIRST], [1, SECOND]] as const) {
+      await page.evaluate((n) => void window.__fixed.draw({ resultHora: n }), n);
+      expect(await look("#screen"), `${w}x${h} hora ${n}`).toEqual(want);
+      await shot(page, `double-${w}-${n}`);
+    }
+  }
+  await setup(1920, 1080);
+  // 今までの配置：配信 1920×1080・1280×720 の卓の場所の大きさで、配信と同じ窓の見せ方（拡大 1.3 倍・1 倍、「閉じる」なし。stream の index.html）
+  for (const [w, h, zoom] of [[1296, 824, 1.3], [856, 564, 1]] as const)
+    for (const [n, want] of [[0, FIRST], [1, SECOND]] as const) {
+      await page.evaluate(([w, h, n, zoom]) => {
+        document.getElementById("classic")?.remove();
+        const d = document.createElement("div");
+        d.id = "classic";
+        d.style.cssText = `position:fixed;left:0;top:0;width:${w}px;height:${h}px;z-index:99`;
+        document.body.append(d);
+        window.__fixed.classic(d, w, h, { showResult: true, resultHora: n });
+        d.querySelector<HTMLElement>(".result")!.style.setProperty("zoom", String(zoom));
+        d.querySelector(".result-close")!.remove();
+      }, [w, h, n, zoom] as const);
+      expect(await look("#classic"), `classic ${w}x${h} hora ${n}`).toEqual(want);
+    }
+  // フィーバーに入る前のダブロンは記録に残さない。フィーバー中に並んだら、窓は出したまま 1 回だけ残す
+  expect(warns).toEqual([]);
+  await setup(1920, 1080, true);
+  await page.evaluate(() => void window.__fixed.draw());
+  expect(await look("#screen")).toEqual(SECOND);
+  expect(warns).toHaveLength(1);
+  expect(errors).toEqual([]);
+});
