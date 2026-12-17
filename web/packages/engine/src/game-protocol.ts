@@ -104,6 +104,11 @@ export type GameRequest =
   /** テスト用：1 回の判断にかかった時間（この Worker で今までにモデルが打った判断）と、今の対局の待ちの記録。対局の途中では断る（相手が判断したことが分かるため） */
   | { op: "timing" }
   /**
+   * テスト用：対局の時計を、テストが進める時計（manual-clock.ts）で動かす。ms だけ進めるか、次に起きる所まで進め（"next"。人の行動を待っているときは進めない）、今の時刻を test_clock で返す。
+   * 対局の前に 1 度送ると（by: 0）、次の start から効く。送らない対局はいつも実時間
+   */
+  | { op: "test_clock"; by: number | "next" }
+  /**
    * 落ちたときの記録（CrashRecord）から全情報版の牌譜を作り直す（第11版、GAME_UI §9.23 の案 A）。作り直す道具（rebuild.html）だけが使い、
    * 対戦の画面は送らない。今の対局には触らない（別の GameSession で進める）
    */
@@ -239,6 +244,8 @@ export type GameMessage =
   | { type: "models"; results: Record<string, ModelCheck>; time: TimeSetting }
   | { type: "verify"; report: VerifyReport }
   | { type: "rebuilt"; result: RebuildResult }
+  /** テスト用：test_clock の答え（進めて、その続きが済んだ後）。asked：人の行動を待っているか */
+  | { type: "test_clock"; now: number; asked: boolean }
   | { type: "timing"; summary: TimingSummary; pacing: PacingStats }
   /** 相手のモデルを読み込んでいる・読み込んだ（見せ方用） */
   | { type: "loading"; done: boolean };

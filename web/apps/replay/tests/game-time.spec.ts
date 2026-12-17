@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import type { Page } from "@playwright/test";
 import { expect, test, hang } from "./guard";
 import { onFailure, perform } from "./game-actions";
+import { advance, toAsked } from "./test-clock";
 
 test.use(onFailure);
 
@@ -22,7 +23,7 @@ interface Scenario {
 const ALL = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "game-scenarios.json"), "utf8")) as Scenario[];
 const scenario = (name: string) => ALL.find((s) => s.name === name)!;
 
-/** Worker から来た clock を、届いた時刻つきで残す */
+/** Worker から来た clock を残す */
 const spy = (page: Page) =>
   page.addInitScript(() => {
     const seen: unknown[] = [];
@@ -32,7 +33,7 @@ const spy = (page: Page) =>
       constructor(url: string | URL, opts?: WorkerOptions) {
         super(url, opts);
         this.addEventListener("message", (ev) => {
-          if ((ev.data as { type: string }).type === "clock") seen.push({ ...ev.data, t: performance.now() });
+          if ((ev.data as { type: string }).type === "clock") seen.push(ev.data);
         });
       }
     };
@@ -49,29 +50,25 @@ async function open(page: Page, query: string): Promise<string[]> {
 }
 const ready = (page: Page) => page.waitForFunction(() => window.__game.over() || window.__game.choices() !== null);
 const clockText = (page: Page) => page.locator("#clock .t").textContent();
-type Clock = { decision: number | null; move: number | null; reserve: number; timed_out: boolean; t: number };
+type Clock = { decision: number | null; move: number | null; reserve: number; timed_out: boolean };
 const clocks = (page: Page) => page.evaluate(() => (window as unknown as { __clocks: Clock[] }).__clocks) as Promise<Clock[]>;
 
 test("the clock: 'move +reserve' at the right of the action row, counting down in tenths; only the reserve, dim, on the others' turns", async ({ page }) => {
   const s = scenario("reach_and_win");
-  // 待ちあり（相手の番が見える長さ）。1 手は長めにして、予備に入らないように
-  const errors = await open(page, `seed=${s.seed}&seat=${s.seat}&anim=0&hideseed=1&time=30.0,20.0`);
-  await ready(page);
+  // 待ちあり（相手の番が見える）。時計はテストが進める
+  const errors = await open(page, `seed=${s.seed}&seat=${s.seat}&anim=0&hideseed=1&time=30.0,20.0&testclock=1`);
+  await toAsked(page);
   await expect(page.locator("#clock")).toBeVisible();
   await expect(page.locator("#clock")).toHaveAttribute("data-state", "own");
-  await expect.poll(() => clockText(page)).toMatch(/^[12]?\d\.\d \+20\.0$/);
-  const first = (await clocks(page)).find((x) => x.decision !== null)!;
-  expect(first).toMatchObject({ move: 300, reserve: 200, timed_out: false });
+  await expect.poll(() => clockText(page)).toBe("30.0 +20.0");
   // 場所：段の一番右（1426, 840, 170×52）。ボタン・手牌と重ならない
   const r = await page.locator("#clock").boundingBox();
   expect([r!.x, r!.y, r!.width, r!.height].map(Math.round)).toEqual([1426, 840, 170, 52]);
-  // 0.1 秒ごとに減る。同じ値は 2 度来ない（きっちり 1 ずつは engine の vitest の偽の時計で見る。実時間ではタイマーが遅れて飛ぶことがある）
-  await page.waitForTimeout(700);
+  // 0.7 秒で、0.1 秒ごとに 1 ずつ減る（同じ値は 2 度来ない）
+  await advance(page, 700);
   const c = (await clocks(page)).filter((x) => x.decision !== null);
-  expect(c.length).toBeGreaterThanOrEqual(5);
-  for (let i = 1; i < c.length; i++) expect(c[i - 1]!.move! - c[i]!.move!).toBeGreaterThanOrEqual(1);
-  // 減った分は、届いた時刻の差と 0.2 秒より違わない
-  expect(Math.abs((c[0]!.move! - c.at(-1)!.move!) * 100 - (c.at(-1)!.t - c[0]!.t))).toBeLessThan(200);
+  expect(c.map((x) => [x.move, x.reserve, x.timed_out])).toEqual([300, 299, 298, 297, 296, 295, 294, 293].map((m) => [m, 200, false]));
+  expect(await clockText(page)).toBe("29.3 +20.0");
   // 答えると、相手の番は予備だけを薄く
   await perform(page, s.actions[0]!);
   await expect(page.locator("#clock")).toHaveAttribute("data-state", "others");
@@ -112,10 +109,10 @@ test("into the reserve: bold, a bar, and the reserve goes down and is carried to
 
 test("timeout: the engine discards the drawn tile, a mode in use closes, and the late press is refused", async ({ page }) => {
   const s = scenario("reach_and_win");
-  await open(page, `seed=${s.seed}&seat=${s.seat}&botdelay=0&anim=0&hideseed=1&time=1.0,0.0`);
+  await open(page, `seed=${s.seed}&seat=${s.seat}&botdelay=0&anim=0&hideseed=1&time=1.0,0.0&testclock=1`);
   // 立直のモードに入ったまま、時間を使い切る
   for (const a of s.actions) {
-    await ready(page);
+    await toAsked(page);
     const ch = (await page.evaluate(() => window.__game.choices()))!;
     if (ch.filter((c) => c.startsWith("reach:")).length > 1) break;
     await perform(page, a);
@@ -124,16 +121,20 @@ test("timeout: the engine discards the drawn tile, a mode in use closes, and the
   const n = (await page.evaluate(() => window.__game.lines())).length;
   await page.locator('#controls button[data-kind="reach"]').click();
   expect(await page.evaluate(() => window.__game.mode())).toBe("reach");
-  await expect.poll(() => page.evaluate(() => window.__game.mode()), { timeout: hang(3000) }).toBeNull();
+  // 1.0 秒の手前まではモードのまま、ちょうど 1.0 秒で閉じる
+  await advance(page, 999);
+  expect(await page.evaluate(() => window.__game.mode())).toBe("reach");
+  await advance(page, 1);
+  expect(await page.evaluate(() => window.__game.mode())).toBeNull();
   const after = (await page.evaluate(() => window.__game.lines())).slice(n) as { type: string; actor?: number; tsumogiri?: boolean }[];
   const mine = after.find((l) => l.actor === human && (l.type === "dahai" || l.type === "reach"))!;
   // 立直せずにツモ切り
   expect(mine).toMatchObject({ type: "dahai", tsumogiri: true });
   const out = (await clocks(page)).filter((x) => x.timed_out);
-  expect(out.length).toBeGreaterThanOrEqual(1);
+  expect(out).toHaveLength(1);
   expect(out[0]).toMatchObject({ move: 0, reserve: 0 });
   // 遅れて届いた、前の判断の行動は拒まれる（次の判断に当たらない）
-  await ready(page);
+  await toAsked(page);
   await page.evaluate((d) => window.__game.rawAct("dahai:1p", d!), out[0]!.decision);
   await expect.poll(() => page.evaluate(() => window.__game.rejected().length)).toBe(1);
   await expect(page.locator("#error")).toContainText(/is over|no decision/);

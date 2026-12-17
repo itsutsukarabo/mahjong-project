@@ -6,6 +6,7 @@
 // anim（0 でアニメーションを切る）、hideseed（伏せた手牌のでたらめな位置の種）、
 // autostart（1 で相手を選ぶ窓を出さずに始める）、opp1・opp2（下家・上家の打ち手：rulebot かモデルの id）、sel1・sel2（greedy／sample）、
 // se・bgm（0 で消す・1 で鳴らす。その回だけ、覚えない）、sound=1（設定どおり。自動の操作〔navigator.webdriver〕の下では、どれもなければ音を消す：テストで録音を読まない）
+// testclock=1（局を進める側の時計を、テストが window.__game.testClock で進めるまで止める。テスト用の入口がある所だけ）
 // online=1（「友人と打つ」を出す。サーバーはこの頁と同じ所の /ws）・port（この PC のサーバーの番号。ほかの PC のサーバーは URL で選べない）・#room=（招待の符号）
 // 画面のつながり（§9.21）：タイトル →「対局を始める」→ 相手を選ぶ窓 → 対局 → 終局の窓の「タイトルへ」。対局中は Esc・「設定」で一時停止
 import { AudioSettings, type ChannelSettings, Sound } from "@mj/audio";
@@ -1911,6 +1912,8 @@ declare global {
       models(): ModelInfo[];
       verifyModel(id: string): ReturnType<GameClient["verifyModel"]>;
       timing(): ReturnType<GameClient["timing"]>;
+      /** 局を進める側の時計を進める（URL の testclock=1 で始めたときだけ：実時間では進まない） */
+      testClock(by: number | "next"): ReturnType<GameClient["testClock"]>;
       start(): void;
       /** 線が切れたのと同じにする（オンラインの受け口を閉じる） */
       dropLine(): void;
@@ -1959,6 +1962,7 @@ const ready = (async () => {
   await sounds;
   $("boot").hidden = true;
   // 既定は相手を選ぶ窓を出す。autostart=1 なら選んだもの（URL・前回）で始める
+  if (__TEST_HOOKS__ && navigator.webdriver && params.get("testclock") === "1") await client.testClock(0);
   if (params.get("autostart") === "1") startGame();
   else {
     showTitle();
@@ -2005,6 +2009,7 @@ if (__TEST_HOOKS__ && navigator.webdriver) window.__game = {
   models: () => models,
   verifyModel: (id) => client.verifyModel(id, MODEL_BASE),
   timing: () => client.timing(),
+  testClock: (by) => client.testClock(by),
   start: startGame,
   dropLine: () => online?.close(),
   waitingNext: () => (drawing ? null : waitingNext),

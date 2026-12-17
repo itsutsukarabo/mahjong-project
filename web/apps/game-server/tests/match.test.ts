@@ -1,6 +1,7 @@
 // 対局（src/match.ts・src/hub.ts）と、送る前の確かめ（src/guard.ts）：本物のエンジンで、受け口から最後まで打つ
 import type { GameMessage, GameUpdate } from "@mj/engine/game-protocol";
 import { DEFAULT_PACING, NO_PACING, type Pacing } from "@mj/engine/pacing";
+import { ManualClock } from "@mj/engine/manual-clock";
 import type { TableEngine } from "@mj/engine/table-loop";
 import { describe, expect, it } from "vitest";
 import { tableSession } from "../src/engine.ts";
@@ -50,7 +51,7 @@ describe("a game over the connections", () => {
     ps[1]!.say({ type: "next_kyoku", seat_key: ps[1]!.key });
     await Promise.all(ps.map((p) => p.ended));
     expect(ended()).toBeGreaterThan(3);
-  }, 60_000);
+  });
 
   it("only the host starts, once, with every seat taken; the full log is refused before the end", async () => {
     const { hub, ps, room, start } = table([H, H, H]);
@@ -192,7 +193,9 @@ describe("a connection that goes, and comes back (GAME_PROTOCOL 5.6)", () => {
   const QUICK = { enabled: true, per_action: 0.3, reserve: 0 };
 
   it("back within the time of the decision: the same choices come again, the person's own answer counts, and no stand-in appears anywhere", async () => {
-    const { hub, ps, room, start } = table([H, H, AI], { time: { enabled: true, per_action: 3, reserve: 10 } });
+    // 時計はテストが進める（待っている間に、実時間で持ち時間が尽きない）
+    const clock = new ManualClock();
+    const { hub, ps, room, start } = table([H, H, AI], { clock, time: { enabled: true, per_action: 3, reserve: 10 } });
     const [a, b] = ps as [Player, Player];
     const stopped = stopAt(b, 3);
     start();
@@ -201,7 +204,7 @@ describe("a connection that goes, and comes back (GAME_PROTOCOL 5.6)", () => {
     const seen = a.lines().length;
     b.conn.gone();
     // 1 手の分が過ぎて予備に入っても待つ。その間、ほかの人の画面は進まない
-    await new Promise((r) => setTimeout(r, 5500));
+    await clock.advance(5500);
     expect(a.lines().length).toBe(seen);
     expect(a.of("seats").at(-1)!.seats[1]).toMatchObject({ connected: false, standin: false });
     const b2 = new Player(hub);
@@ -212,6 +215,7 @@ describe("a connection that goes, and comes back (GAME_PROTOCOL 5.6)", () => {
     expect([again.from, again.choices, again.decision]).toEqual([0, asked.choices, asked.decision]);
     // 切れている間も時計は進んでいた
     expect(b2.of("clock")[0]!.reserve).toBeLessThanOrEqual(100);
+    await clock.advance(100);
     await until(() => b2.of("clock").some((c) => c.decision === asked.decision), "the clock of the decision");
     expect(b2.of("clock").find((c) => c.decision === asked.decision)!.reserve).toBeLessThan(100);
     b2.pick = new Player(hub).pick;
@@ -220,7 +224,7 @@ describe("a connection that goes, and comes back (GAME_PROTOCOL 5.6)", () => {
     expect(b2.of("rejected")).toEqual([]);
     expect(told(a, 1)).toEqual([false]);
     expect(standinsOfLog(a)).toBeUndefined();
-  }, 30_000);
+  });
 
   it("the stand-in is told to the others like a timeout: only with that seat's next draw or the end of the kyoku", async () => {
     const { ps, start } = table([H, H, AI], { length: "hanchan", time: QUICK });
@@ -236,11 +240,11 @@ describe("a connection that goes, and comes back (GAME_PROTOCOL 5.6)", () => {
     expect(next.from).toBeGreaterThan(n);
     expect(next.events.some((e) => e.type === "kyoku_end" || (e.type === "tsumo" && e.actor === 1))).toBe(true);
     a.conn.gone();
-  }, 30_000);
+  });
 
   it("leaving by oneself: the stand-in takes the waiting decision at once, the others do not wait and are told at once; back gives the next decision", async () => {
-    // 1 手 30 秒：待っていたら、この時間の中では終わらない
-    const { hub, ps, room, start } = table([H, H, AI], { length: "hanchan", time: { enabled: true, per_action: 30, reserve: 0 } });
+    // 1 手 600 秒：代わりの番を待っていたら、テストの上限（300 秒）の中では進まない
+    const { hub, ps, room, start } = table([H, H, AI], { length: "hanchan", time: { enabled: true, per_action: 600, reserve: 0 } });
     const [a, b] = ps as [Player, Player];
     const stopped = stopAt(b, 3);
     start();
@@ -251,12 +255,10 @@ describe("a connection that goes, and comes back (GAME_PROTOCOL 5.6)", () => {
     for (const key of [b.key, "x".repeat(43)]) a.say({ type: "leave", seat_key: key });
     expect(a.of("rejected").map((m) => m.message)).toEqual(["not your seat", "not your seat"]);
     expect(told(a, 1)).toEqual([false]);
-    const from = Date.now();
     b.say({ type: "leave", seat_key: b.key });
     expect(b.closed).toEqual(["left"]);
     expect(a.of("seats").at(-1)!.seats[1]).toMatchObject({ connected: false, standin: true });
     await until(stoppedA, "the others go on");
-    expect(Date.now() - from).toBeLessThan(10_000);
     const b2 = new Player(hub);
     [b2.key, b2.seat] = [b.key, 1];
     b2.say({ type: "resume", room, seat_key: b.key });
@@ -273,7 +275,7 @@ describe("a connection that goes, and comes back (GAME_PROTOCOL 5.6)", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ seat: 1, from_decision: asked, reason: "disconnected" });
     expect(rows[0]!.until).not.toBeNull();
-  }, 60_000);
+  });
 
   it("gone past the time: a stand-in plays that decision and the rest to the end, the others are told, and the full log carries the row", async () => {
     const { ps, start } = table([H, H, H], { time: QUICK });
@@ -289,7 +291,7 @@ describe("a connection that goes, and comes back (GAME_PROTOCOL 5.6)", () => {
     expect(a.of("seats").at(-1)!.seats[1]).toMatchObject({ connected: false, standin: true });
     const last = b.lines().at(-1)!;
     expect(standinsOfLog(a)).toEqual([{ seat: 1, from_decision: asked, after: [last.kyoku_idx, last.event_idx], until: null, by: "RuleBot", reason: "disconnected" }]);
-  }, 30_000);
+  });
 
   it("comes back after the time: the same lines again from the first, no choices of a decision the stand-in took, and the next decisions are the person's", async () => {
     const { hub, ps, room, start } = table([H, H, AI], { length: "hanchan", time: QUICK });
@@ -318,7 +320,7 @@ describe("a connection that goes, and comes back (GAME_PROTOCOL 5.6)", () => {
     expect(rows[0]!.until).not.toBeNull();
     // 戻った後は本人が答えている
     expect((b2.of("update") as Update[]).filter((u) => u.decision !== null).length).toBeGreaterThan(5);
-  }, 60_000);
+  });
 
   it("the same seat twice, and another seat in between: one row each time, in order", async () => {
     const { hub, ps, room, start } = table([H, H, AI], { length: "hanchan", time: QUICK });
@@ -343,7 +345,7 @@ describe("a connection that goes, and comes back (GAME_PROTOCOL 5.6)", () => {
     const rows = standinsOfLog(a2) as { seat: number; until: unknown }[];
     expect(rows.map((r) => r.seat)).toEqual([1, 0, 1]);
     expect(rows.every((r) => r.until !== null)).toBe(true);
-  }, 60_000);
+  });
 
   it("a second screen with the same key takes the seat: the first is closed, the waiting decision stays, no stand-in", async () => {
     const { hub, ps, room, start } = table([H, H, AI]);
@@ -403,7 +405,7 @@ describe("a connection that goes, and comes back (GAME_PROTOCOL 5.6)", () => {
       }
       await until(() => hub.rooms.size === 0, "the room is forgotten");
     }
-  }, 30_000);
+  });
 });
 
 describe("a game that only stand-ins play", () => {
@@ -425,7 +427,7 @@ describe("a game that only stand-ins play", () => {
     // 半荘が終わる前に、ほかの受け口を何十回も見ている（まとめて打ち切ると、1 回目の前に終わってしまう）
     expect(turns).toBe(50);
     expect(r.state).toBe("playing");
-  }, 30_000);
+  });
 });
 
 describe("three timeouts in a row (GAME_PROTOCOL 5.6)", () => {
@@ -470,7 +472,7 @@ describe("three timeouts in a row (GAME_PROTOCOL 5.6)", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ seat: 1, reason: "timeouts" });
     expect(rows[0]!.until).not.toBeNull();
-  }, 60_000);
+  });
 
   it("an answer starts the count again: two timeouts, an answer, two timeouts do not hand over the seat", async () => {
     const { ps, start } = table([H, H, AI], { time: SHORT });
@@ -485,7 +487,7 @@ describe("three timeouts in a row (GAME_PROTOCOL 5.6)", () => {
     expect(b.of("clock").filter((c) => c.timed_out).length).toBeGreaterThan(3);
     expect(told(b, 1)).toEqual([false]);
     expect(standinsOfLog(a)).toBeUndefined();
-  }, 60_000);
+  });
 });
 
 describe("the check before sending (guard.ts)", () => {
@@ -543,7 +545,7 @@ describe("the check before sending (guard.ts)", () => {
       expect(logs).toEqual([]);
       for (const p of ps) expect(p.of("error")).toEqual([]);
     }
-  }, 120_000);
+  });
   it("fever games: every update of every seat passes, also while the kyoku goes on after a win; a draw or a tile not shown at the win is refused", () => {
     let after = 0;
     let caught = 0;
@@ -578,7 +580,7 @@ describe("the check before sending (guard.ts)", () => {
     }
     expect(after).toBeGreaterThan(20);
     expect(caught).toBe(after * 2);
-  }, 60_000);
+  });
   it("a skipped or repeated line is refused too", () => {
     const u = { from: 3, events: [], states: [], uses: [], choices: null, nuki_all: 0, nuki_stopped: false, decision: null, over: false } as GameUpdate;
     expect(() => checkUpdate(0, u, null, 2)).toThrow(LeakError);

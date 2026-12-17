@@ -8,6 +8,7 @@
     ".": "./src/index.ts",
     "./game": "./src/game.ts",
     "./game-protocol": "./src/game-protocol.ts",
+    "./manual-clock": "./src/manual-clock.ts",
     "./online": "./src/online.ts",
     "./opponent": "./src/opponent.ts",
     "./policy": "./src/policy.ts",

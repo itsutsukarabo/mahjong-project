@@ -39,6 +39,7 @@
 | `next_kyoku` | なし | 半荘で、局の結果を見終えて次の局へ（§2） |
 | `win_ok` | `kyoku_idx`・`event_idx`（`win_wait` のまま） | 第18版。和了のたびの結果の窓の「確認」（§5.8）。今の窓のものでなければ、何も返さずに捨てる |
 | `rebuild` | `record`：落ちたときの記録（§5.5 の `CrashRecord`）、`modelBase` | 第11版。記録から全情報版の牌譜を作り直す（§5.5）。**作り直す道具（`web/apps/replay/rebuild.html`）だけが送り、対戦の画面は送らない**。今の対局には触らない（別の `GameSession` で進める）。`rebuilt` が返る |
+| `test_clock` | `by`：進める ms か `"next"`（次に起きる所まで。人の行動を待っているときは進めない） | テスト用。対局の時計を、テストが進める時計に替えて進める（対局の前に `by: 0` を送ると、次の `start` から効く）。`test_clock`（`now`・`asked`）が返る。送らない対局はいつも実時間で、ふつうに開いた画面は送らない（GAME_UI §8.5・§9.24） |
 
 ## 4. 人の選択肢（`update.choices`）
 - 人の席に判断ポイントがあるときだけ配列（2 つ以上。エンジンの `Kyoku::human_choices` そのまま、DECISION_POINTS §5 の並び）。ないときは `null`

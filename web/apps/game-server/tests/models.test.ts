@@ -31,7 +31,7 @@ beforeAll(async () => {
   writeFakeModel(both, "single");
   writeFakeModel(both, "hanchan");
   models = await Models.load(both);
-}, 60_000);
+});
 afterAll(async () => {
   await models?.close();
   rmSync(top, { recursive: true, force: true });
@@ -70,7 +70,7 @@ describe("the folder of models", () => {
     expect(() => findModels(e)).toThrow(/not the file of its manifest/);
     put({ ...man, onnx: { sha256: createHash("sha256").update("broken").digest("hex") } });
     await expect(Models.load(e)).rejects.toThrow(/the models cannot be run/);
-  }, 30_000);
+  });
 });
 
 describe("making a room", () => {
@@ -124,7 +124,7 @@ describe("games with a learned model", () => {
     expect(start0.players.map((x) => x.name === id)).toEqual(seats.map((s) => s.kind === "ai"));
     expect(start0.standins).toBeUndefined();
     expect(ps[0]!.of("seats").at(-1)!.seats.map((s) => s.name === id)).toEqual(seats.map((s) => s.kind === "ai"));
-  }, 60_000);
+  });
 
   it("nothing about the AI's thinking is sent: the same game with a slow and a fast AI gives every seat the same content", async () => {
     const run = async (ms: number) => {
@@ -151,7 +151,7 @@ describe("games with a learned model", () => {
       // AI の席の選択肢・判断はない：選択肢が付くのは自分の判断だけ
       for (const u of p.of("update") as Update[]) expect(u.choices === null).toBe(u.decision === null);
     });
-  }, 60_000);
+  });
 
   it("a person cut off or leaving while the AI is thinking: the game still ends, and the stand-in is RuleBot, not the model", async () => {
     for (const how of ["gone", "leave"] as const) {
@@ -170,7 +170,7 @@ describe("games with a learned model", () => {
       const standins = (JSON.parse(a.of("log")[0]!.text.split("\n")[0]!) as { standins: { seat: number; by: string }[] }).standins;
       expect(standins.map((s) => [s.seat, s.by])).toEqual([[1, "RuleBot"]]);
     }
-  }, 60_000);
+  });
 });
 
 describe("when the model cannot answer", () => {
@@ -192,7 +192,7 @@ describe("when the model cannot answer", () => {
     expect(t.ps[0]!.of("log")).toEqual([]);
     await Promise.all(fine.ps.map((p) => p.ended));
     expect(fine.logs).toEqual([]);
-  }, 60_000);
+  });
 
   it("the inference thread dies: the game stops, the list gets empty, new rooms with a model are refused, RuleBot rooms still work", async () => {
     const mine = await Models.load(both);
@@ -210,7 +210,7 @@ describe("when the model cannot answer", () => {
     expect(q.ps[0]!.of("error")).toEqual([]);
     q.ps[0]!.say({ type: "hello", protocol: q.ps[0]!.of("hello")[0]!.protocol, screen: "x" });
     expect(mine.refusal(SINGLE, "tenhou-sanma", "single")).toMatch(/stopped working/);
-  }, 60_000);
+  });
 });
 
 // 本物のモデル（git にはない。pnpm models で写した PC だけ）：書き出しの確かめの資料で、PyTorch と同じ手になるか
@@ -260,5 +260,5 @@ describe.skipIf(!["s3@u560", "s2d@u1087"].every((d) => existsSync(join(REAL, d))
     } finally {
       await real.close();
     }
-  }, 180_000);
+  });
 });

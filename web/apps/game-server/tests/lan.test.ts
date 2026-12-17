@@ -44,7 +44,7 @@ describe("check, start, status, stop with a real server", () => {
     writeFileSync(join(top, "app", "release.json"), JSON.stringify({ id: "lan-test" }));
     mkdirSync(join(top, "app", "pages"));
     writeFileSync(join(top, "app", "pages", "game.html"), "<p>game</p>");
-  }, 60_000);
+  });
   afterAll(() => rmSync(top, { recursive: true, force: true }));
 
   beforeEach(async () => {
@@ -95,7 +95,7 @@ describe("check, start, status, stop with a real server", () => {
     expect(said.at(-1)).toBe("動いていません");
     await lan("start", m);
     expect(text().match(/合言葉：(\S+)/g)![1]).not.toContain(pass);
-  }, 60_000);
+  });
 
   it("check runs it for a moment and leaves nothing running; with something to fix, start does not run at all", async () => {
     await lan("check", m);
@@ -106,7 +106,7 @@ describe("check, start, status, stop with a real server", () => {
     await expect(lan("check", m)).rejects.toThrow(/✗ を直して/);
     await expect(lan("start", m)).rejects.toThrow(/まだ何も動かしていません/);
     expect([await answers(`http://127.0.0.1:${m.port}/`), existsSync(join(m.dir, "running.json"))]).toEqual([false, false]);
-  }, 60_000);
+  });
 
   it("stop waits for the game unless forced, and says where the records are", async () => {
     await lan("start", m);
@@ -131,7 +131,7 @@ describe("check, start, status, stop with a real server", () => {
     expect(await answers(url)).toBe(true);
     await lan("stop", m, true);
     expect(await answers(url)).toBe(false);
-  }, 60_000);
+  });
 
   it("uses the learned models put in its models folder, and says which; a wrong one stops it before anyone can sit", async () => {
     await lan("check", m);
@@ -146,13 +146,13 @@ describe("check, start, status, stop with a real server", () => {
     await expect(lan("check", m)).rejects.toThrow(/model x: model\.onnx is not the file of its manifest/);
     expect(existsSync(join(m.dir, "running.json"))).toBe(false);
     rmSync(join(m.dir, "models"), { recursive: true });
-  }, 60_000);
+  });
 
   it("a packed release without a folder for the records does not start", () => {
     const p = spawnSync(process.execPath, [join(top, "app", "main.js")], { env: { ...process.env, MJ_GS_HOST: "127.0.0.1", MJ_GS_PORT: "0", MJ_GS_LOGS: "" }, encoding: "utf8", timeout: 20_000 });
     expect(p.status).toBe(1);
     expect(p.stderr).toContain("MJ_GS_LOGS is not set");
-  }, 30_000);
+  });
 
   it("stop does not touch another process that has the recorded number", async () => {
     const other = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
@@ -165,7 +165,7 @@ describe("check, start, status, stop with a real server", () => {
     } finally {
       other.kill();
     }
-  }, 30_000);
+  });
 
   it("a port in use: start says so and does not take the other server for its own", async () => {
     const other = createServer((s) => s.destroy());
@@ -173,5 +173,5 @@ describe("check, start, status, stop with a real server", () => {
     await expect(lan("start", m)).rejects.toThrow(/EADDRINUSE/);
     expect(existsSync(join(m.dir, "running.json"))).toBe(false);
     await new Promise((r) => other.close(r));
-  }, 30_000);
+  });
 });

@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import type { Page } from "@playwright/test";
 import { expect, test, hang } from "./guard";
 import { onFailure, perform, toGameEnd } from "./game-actions";
+import { advance, toAsked } from "./test-clock";
 
 test.use(onFailure);
 
@@ -241,18 +242,44 @@ test("a wrong action is refused and the game goes on", async ({ page }) => {
 
 test("tsumogiri discards flash for 2 seconds and then return (GAME_UI 4)", async ({ page }) => {
   const s = scenario("exhaustive_draw");
+  // 実時間では見ない（GAME_UI §8.5）：色を変えるアニメーションは作られた所で止め、時間をテストが進める。画面の時計も止めて、次の手の描き直しを待たせる
+  await page.addInitScript(() => {
+    const real = Element.prototype.animate;
+    Element.prototype.animate = function (this: Element, ...a: Parameters<typeof real>) {
+      const x = real.apply(this, a);
+      if ((x.effect as KeyframeEffect).getKeyframes().some((k) => "filter" in k)) x.pause();
+      return x;
+    };
+  });
+  const T0 = new Date("2026-12-18T00:00:00Z");
+  await page.clock.install({ time: T0 });
   await open(page, `seed=${s.seed}&seat=${s.seat}&botdelay=0&hideseed=1`);
-  // ツモ切りの打牌を 1 つ送る
-  for (const a of s.actions) {
+  const cut = s.actions.findIndex((a) => a.startsWith("dahai:") && a.endsWith(":tsumogiri"));
+  for (const a of s.actions.slice(0, cut)) {
     await expect.poll(() => choices(page), { timeout: hang(20_000) }).not.toBeNull();
     await perform(page, a);
-    if (a.endsWith(":tsumogiri") && a.startsWith("dahai:")) break;
   }
+  await expect.poll(() => choices(page), { timeout: hang(20_000) }).not.toBeNull();
+  await page.clock.pauseAt(new Date(T0.getTime() + 3_600_000));
+  await perform(page, s.actions[cut]!);
   // 河のツモ切りは、ずっと暗くはしない（class は river-tsumogiri-flash）
   expect(await page.locator("#table .river-tsumogiri").count()).toBe(0);
-  await expect(page.locator("#table .river-tsumogiri-flash").first()).toBeAttached();
-  await expect(page.locator('#table [data-flash="drawn"]').first()).toBeAttached();
-  await expect(page.locator('#table .river-tsumogiri-flash[data-flash="drawn"]')).toHaveCount(0, { timeout: hang(6000) });
+  const tile = page.locator(`#table .river-tsumogiri-flash[data-key^="r:${s.seat}:"][data-flash="drawn"]`);
+  await expect(tile).toHaveCount(1);
+  const at = (ms: number) =>
+    tile.evaluate((e, t) => {
+      const a = e.getAnimations().find((x) => (x.effect as KeyframeEffect).getKeyframes().some((k) => "filter" in k))!;
+      a.currentTime = t;
+      return Number(/brightness\(([\d.]+)\)/.exec(getComputedStyle(e).filter)?.[1] ?? 1);
+    }, ms);
+  // 2 秒の間は暗いまま、その後の 0.2 秒で戻る
+  expect(await at(0)).toBeCloseTo(0.86, 3);
+  expect(await at(1999)).toBeCloseTo(0.86, 3);
+  expect(await at(2100)).toBeCloseTo(0.93, 2);
+  expect(await at(2199)).toBeGreaterThan(0.995);
+  // 終わると印も消える
+  await tile.evaluate((e) => e.getAnimations().forEach((a) => a.finish()));
+  await expect(tile).toHaveCount(0);
 });
 
 test("the screen only receives what the human seat may see (no wall, no other hands, no other draws)", async ({ page }) => {
@@ -304,29 +331,39 @@ test("RuleBot against RuleBot for 200 games inside the worker: never stuck, no e
 
 test("by default the next move comes 0.4-1.0 s after a discard and 0.3-0.7 s after an opponent's draw (GAME_UI 9.7)", async ({ page }) => {
   const s = scenario("exhaustive_draw");
-  await open(page, `seed=${s.seed}&seat=${s.seat}&anim=0&hideseed=1`);
+  // 局を進める側の時計をテストが進め、どの時刻に送られたかを見る（届いた実時間は、PC の忙しさで変わる）
+  await open(page, `seed=${s.seed}&seat=${s.seat}&anim=0&hideseed=1&testclock=1`);
+  const times: number[] = [];
+  const stamp = async (now: number) => {
+    const n = await page.evaluate(() => (window as unknown as { __workerMessages: { type: string }[] }).__workerMessages.filter((m) => m.type === "update").length);
+    while (times.length < n) times.push(now);
+  };
+  // 始めの 1 通は待たずに来る：1 つ目の待ちを飛ばす前に印を付ける
+  await page.waitForFunction(() => (window as unknown as { __workerMessages: { type: string }[] }).__workerMessages.some((m) => m.type === "update"));
+  await stamp((await advance(page, 0)).now);
   for (const a of s.actions.slice(0, 5)) {
-    await expect.poll(() => choices(page), { timeout: hang(20_000) }).not.toBeNull();
+    await toAsked(page, stamp);
     await perform(page, a);
+    // 人の行動の後の 1 手は待たずに来る：時計を進めずに印を付ける
+    await stamp((await advance(page, 0)).now);
   }
-  await expect.poll(() => choices(page), { timeout: hang(20_000) }).not.toBeNull();
+  await toAsked(page, stamp);
   // 対局の途中では、判断の時間の記録を渡さない（相手が判断したことが分かるため）
   expect(await page.evaluate(() => window.__game.timing().then(() => "given", (e: unknown) => String(e)))).toContain("only after the game ends");
   const got = await page.evaluate(() => {
-    const w = window as unknown as { __workerTimes: number[]; __workerMessages: { type: string; events: { type: string; actor?: number }[]; choices: string[] | null }[] };
-    return w.__workerMessages.map((m, i) => ({ t: w.__workerTimes[i]!, type: m.type, last: m.events?.at(-1), asked: !!m.choices })).filter((m) => m.type === "update");
+    const w = window as unknown as { __workerMessages: { type: string; events: { type: string; actor?: number }[]; choices: string[] | null }[] };
+    return w.__workerMessages.filter((m) => m.type === "update").map((m) => ({ last: m.events.at(-1), asked: !!m.choices }));
   });
+  expect(times).toHaveLength(got.length);
   const gaps = { discard: [] as number[], turn: [] as number[] };
   got.slice(0, -1).forEach((m, i) => {
     if (m.asked) return;
     const kind = m.last!.type === "dahai" ? "discard" : m.last!.type === "tsumo" || m.last!.type === "pon" ? "turn" : null;
-    if (kind) gaps[kind].push(got[i + 1]!.t - m.t);
+    if (kind) gaps[kind].push(times[i + 1]! - times[i]!);
   });
   console.log(`gaps: ${JSON.stringify(gaps)}`);
   expect(gaps.discard.length).toBeGreaterThanOrEqual(8);
   expect(gaps.turn.length).toBeGreaterThanOrEqual(5);
-  // 下は待ちの最短（メッセージの受け取りのずれ 30 ms）。上は遅い機械でも落ちないようにゆるくする（分布は engine の vitest で確かめる）
-  for (const g of gaps.discard) expect(g).toBeGreaterThanOrEqual(370);
-  for (const g of gaps.turn) expect(g).toBeGreaterThanOrEqual(270);
-  for (const g of [...gaps.discard, ...gaps.turn]) expect(g).toBeLessThan(2500);
+  // 待ちの範囲ちょうど（分布は engine の vitest で確かめる）
+  for (const [kind, lo, hi] of [["discard", 400, 1000], ["turn", 300, 700]] as const) for (const g of gaps[kind]) expect([g >= lo, g <= hi], `${kind} ${g}`).toEqual([true, true]);
 });

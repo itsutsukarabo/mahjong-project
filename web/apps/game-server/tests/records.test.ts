@@ -230,7 +230,7 @@ describe("the games", () => {
       // 時間の記録は、途中も終わった後も、だれにも送らない
       for (const p of ps) expect(JSON.stringify(p.got)).not.toMatch(/mj-timing|side_ms|infer_ms/);
     }
-  }, 60_000);
+  });
 
   it("everybody left: what was played, with the stand-in marked", async () => {
     const { got, ps, start } = recorded([H, H, AI], { length: "hanchan", allGoneMs: 30, time: { enabled: true, per_action: 0.1, reserve: 0 } });
@@ -352,7 +352,7 @@ describe("through the server", () => {
     }
     for (const x of there()) expect(Object.keys(JSON.parse(readFileSync(join(dir, x, "info.json"), "utf8"))).sort()).toEqual(["end", "ended_at", "format", "game_id", "length", "release", "rules", "started_at"]);
     expect(logs).toEqual([]);
-  }, 60_000);
+  });
 
   it("a folder that went away in the middle does not stop the game", async () => {
     const s = await boot();
@@ -362,7 +362,7 @@ describe("through the server", () => {
     await until(() => a.over, "the game ends");
     await until(() => logs.some((l) => l.includes("not saved")), "told");
     await s.stop();
-  }, 60_000);
+  });
 });
 
 it("the unit file gives one place to write, and the screen says the same number of days as the server keeps", () => {

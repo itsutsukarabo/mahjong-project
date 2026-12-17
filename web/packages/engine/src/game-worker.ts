@@ -6,6 +6,7 @@ import init, { FixtureCheck, GameSession, action_name, check_full_log, model_che
 import type { GameConfig, GameMessage, GameRequest, GameUpdate, HumanReply, ModelCheck, OpponentSpec, SelfplayResult, TimeSetting, TimingLine, VerifyReport } from "./game-protocol";
 import { asHuman, chooseAll, runGame } from "./game-loop";
 import { OnnxModel, OnnxOpponent, type Opponent, RuleBotOpponent, type Row, Timing } from "./opponent";
+import { ManualClock } from "./manual-clock";
 import { NO_PACING, Pacer, PausableClock, type Pacing } from "./pacing";
 import { rebuild } from "./rebuild";
 import type { WinAt } from "./win-wait";
@@ -36,6 +37,8 @@ const timing = new Timing();
 let pacer = new Pacer(NO_PACING);
 /** 対局の時計（一時停止できる。§9.21）。対局ごとに作り直す */
 let clock = new PausableClock();
+/** テスト用：対局の時計の下の時計（test_clock が来たときだけ。なければ実時間） */
+let testClock: ManualClock | null = null;
 
 function loadModel(id: string, base: string): Promise<OnnxModel> {
   let m = models.get(id);
@@ -78,7 +81,7 @@ async function run(config: GameConfig, opponents: Record<string, OpponentSpec>, 
   session?.free();
   session = new GameSession(JSON.stringify(config));
   const s = session;
-  clock = new PausableClock();
+  clock = new PausableClock(testClock ?? undefined);
   pacer = new Pacer(pacing, clock);
   const rulebot = (seat: number) => s.rulebot(seat);
   // 相手の打ち手を用意する（モデルは初めての時だけ読み込む）
@@ -356,6 +359,14 @@ self.onmessage = async (ev: MessageEvent<GameRequest>) => {
         } finally {
           s.free();
         }
+        break;
+      }
+      case "test_clock": {
+        const c = (testClock ??= new ManualClock());
+        await c.advance(req.by === "next" ? 0 : req.by);
+        // もう人が聞かれていれば、進めない（持ち時間は、画面が選択肢を描いてから数える）
+        if (req.by === "next" && humanWait === null) await c.next();
+        post({ type: "test_clock", now: c.now(), asked: humanWait !== null });
         break;
       }
       case "timing":

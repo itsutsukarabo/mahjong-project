@@ -80,6 +80,14 @@ export class GameClient {
     return { ...r.summary, pacing: r.pacing };
   }
 
+  /** テスト用：対局の時計を、テストが進める時計にする・進める（GAME_PROTOCOL の test_clock） */
+  async testClock(by: number | "next"): Promise<{ now: number; asked: boolean }> {
+    const p = this.once("test_clock");
+    this.send({ op: "test_clock", by });
+    const { now, asked } = await p;
+    return { now, asked };
+  }
+
   /** 半荘：局の結果を見終えて次の局へ */
   nextKyoku(): void {
     this.send({ op: "next_kyoku" });

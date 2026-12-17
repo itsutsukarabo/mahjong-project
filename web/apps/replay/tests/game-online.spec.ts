@@ -82,8 +82,8 @@ async function openPage(browser: Browser, url: string, before: (p: Page) => Prom
 }
 
 /** タイトルの「友人と打つ」から部屋を作る */
-async function host(browser: Browser, name: string, o: { people?: "2" | "3"; length?: "single" | "hanchan"; at?: number } = {}): Promise<Screen & { url: string }> {
-  const s = await openPage(browser, `/game.html?port=${o.at ?? port}&anim=0`);
+async function host(browser: Browser, name: string, o: { people?: "2" | "3"; length?: "single" | "hanchan"; at?: number; time?: string } = {}): Promise<Screen & { url: string }> {
+  const s = await openPage(browser, `/game.html?port=${o.at ?? port}&anim=0${o.time ? `&time=${o.time}` : ""}`);
   await s.page.locator("#titleOnline").click();
   await s.page.locator("#onName").fill(name);
   await s.page.locator("#onPeople").selectOption(o.people ?? "2");
@@ -229,7 +229,8 @@ test("a hanchan on two screens: the next kyoku comes after both press, and both 
 });
 
 test("3 people: one leaves in the middle; the others are told and play to the end", async ({ browser }) => {
-  const a = await host(browser, "A", { people: "3" });
+  // 持ち時間は 1 手 600 秒 ＋ 予備 3600 秒：やめた人の番を待つなら、このテストの上限の中では終わらない
+  const a = await host(browser, "A", { people: "3", time: "600,3600" });
   const b = await guest(browser, a.url, "B");
   const c = await guest(browser, a.url, "C");
   await a.page.locator("#lobbyStart").click();
@@ -244,10 +245,8 @@ test("3 people: one leaves in the middle; the others are told and play to the en
   await quit.page.locator("#leaveOk").click();
   await expect(quit.page.locator("#title")).toBeVisible();
   for (const s of stay) await expect(s.page.locator("#error")).toContainText(`${name} さんの代わりに RuleBot が打ちます`);
-  // やめた人の番の持ち時間（1 手 3 秒 ＋ 予備 20 秒）は待たない
-  const from = Date.now();
+  // やめた人の番の持ち時間は待たない：終わりまで打てることが、その確かめ
   await Promise.all(stay.map(playOn));
-  expect(Date.now() - from).toBeLessThan(20_000);
   // 対局が始まってからの知らせだけ（待つ部屋の、まだ空いている席は数えない）
   const all0 = parse(stay[0]!);
   const told = all0.slice(all0.findIndex((m) => m.type === "started")).flatMap((m) => (m.type === "seats" ? [(m.seats as { connected: boolean; standin: boolean }[])[1]!] : []));
@@ -334,17 +333,30 @@ test("a line that dies without a word (a phone that slept, Wi-Fi off): the scree
   // 半荘で：1 局戦だと、始まってすぐの九種九牌（RuleBot）で、戻る前に終わることがある
   const a = await host(browser, "A", { length: "hanchan" });
   const b = await openPage(browser, `/game.html?port=${port}&anim=0`);
-  // 初めの線だけを、途中から何も通さないようにする（どちらの側にも、切れた知らせは行かない）
+  // 初めの線だけを、途中から何も通さないようにする（どちらの側にも、切れた知らせは行かない）。asks・answers は画面の確かめ（hello）とその返事
   let dead = false;
   let n = 0;
+  let asks = 0;
+  let answers = 0;
+  const hello = (m: string | Buffer) => (JSON.parse(String(m)) as { type: string }).type === "hello";
   await b.page.routeWebSocket(/\/ws$/, (ws) => {
     const first = n++ === 0;
     const server = ws.connectToServer();
-    ws.onMessage((m) => void ((first && dead) || server.send(m)));
-    server.onMessage((m) => void ((first && dead) || ws.send(m)));
+    ws.onMessage((m) => {
+      if (first && hello(m)) asks++;
+      if (!first || !dead) server.send(m);
+    });
+    server.onMessage((m) => {
+      if (first && dead) return;
+      if (first && hello(m)) answers++;
+      ws.send(m);
+    });
     ws.onClose(() => {});
     server.onClose(() => {});
   });
+  // B の画面の時計は、切ってからはテストが進める（実時間の幅では見ない。GAME_UI §8.5）
+  const T0 = new Date("2026-12-18T00:00:00Z");
+  await b.page.clock.install({ time: T0 });
   await b.page.goto(a.url.replace("#", "&anim=0#"));
   await b.page.reload();
   await b.page.evaluate(() => window.__game.ready);
@@ -353,11 +365,24 @@ test("a line that dies without a word (a phone that slept, Wi-Fi off): the scree
   await expect(b.page.locator("#lobby")).toBeVisible();
   await a.page.locator("#lobbyStart").click();
   await Promise.all([a, b].map(started));
+  // 時計を止める。止める時に 10 秒ごとの確かめが 1 度動くので、その返事まで届いてから線を殺す
+  await b.page.clock.pauseAt(new Date(T0.getTime() + 3_600_000));
+  await expect.poll(() => asks > 0 && asks === answers).toBe(true);
+  const before = asks;
   dead = true;
-  // 画面に戻った知らせ（なければ 10 秒ごとの確かめ）から、返事を 4 秒待って気づく
+  // 画面に戻った知らせで、すぐ確かめる（時計は止まっているので、10 秒ごとの確かめではない）
   await b.page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect.poll(() => asks).toBe(before + 1);
+  // 返事を 4 秒待って、切れたと気づく
+  await b.page.clock.runFor(3_999);
+  await expect(b.page.locator("#relink")).toBeHidden();
   expect(n).toBe(1);
-  await expect.poll(() => n, { timeout: hang(8_000) }).toBe(2);
+  await b.page.clock.runFor(1);
+  await expect(b.page.locator("#relink")).toBeVisible();
+  // 0.3 秒後に、つなぎ直す
+  await b.page.clock.runFor(300);
+  await expect.poll(() => n).toBe(2);
+  await b.page.clock.resume();
   await expect.poll(() => parse(b).filter((m) => m.type === "resumed").length).toBe(1);
   await expect(b.page.locator("#relink")).toBeHidden();
   await Promise.all([a, b].map(playOn));

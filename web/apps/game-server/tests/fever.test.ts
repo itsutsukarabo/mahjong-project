@@ -207,7 +207,7 @@ describe("fever games over the connections", () => {
     expect(seen["decisions with fever marks"]).toBeGreaterThan(10);
     expect(seen["wins in fever"]).toBeGreaterThanOrEqual(40);
     expect(seen["hidden draw after a win"]).toBeGreaterThan(100);
-  }, 120_000);
+  });
 
   it("a hanchan of fever is refused when the room is made, in the engine's words; the room's rules are told on the way in", () => {
     const { hub, ps, room } = table([H, H, AI], FEVER);
@@ -275,7 +275,7 @@ describe("the waits of a fever game (GAME_PROTOCOL 5.6)", () => {
     expect(wins).toBeGreaterThan(5);
     expect(declared).toBeGreaterThanOrEqual(6);
     expect([[...after.hora!], [...after.tsumo!]]).toEqual([[900], [900]]);
-  }, 60_000);
+  });
 
   it("a person thinks about ron on the tile of a declaration: nobody else is sent anything, and afterwards nothing tells who it was", async () => {
     let found = 0;
@@ -316,7 +316,7 @@ describe("the waits of a fever game (GAME_PROTOCOL 5.6)", () => {
       });
     }
     expect(found).toBe(3);
-  }, 60_000);
+  });
 });
 
 describe("a fever game goes on to the end whatever happens on the way", () => {
@@ -351,7 +351,7 @@ describe("a fever game goes on to the end whatever happens on the way", () => {
     (b2.lines() as Line[]).forEach((g, i) => hiddenParts(1, g, all[i]!));
     expect(states(b2).some((v) => v.seats.some((x) => x.fever))).toBe(true);
     expect(await standins(a)).toBeUndefined();
-  }, 60_000);
+  });
 
   it("back on the decision of a fever reach: the marks come again with the choices, but not once the stand-in has taken it", async () => {
     const marked = (u: Update) => Object.keys(u.fever_reaches ?? {}).length > 0;
@@ -392,7 +392,7 @@ describe("a fever game goes on to the end whatever happens on the way", () => {
     expect(() => checkUpdate(1, { ...mine, choices: null, decision: null, nuki_all: 0 }, null, 0)).toThrow(LeakError);
     expect(() => checkUpdate(1, { ...mine, fever_reaches: { "reach:XX": { double: false } } }, mine.choices, 0)).toThrow(LeakError);
     for (const p of [y.a, late.b2]) p.conn.gone();
-  }, 60_000);
+  });
 
   it("the person in fever leaves, or lets the time run out three times: RuleBot plays on, the others are told, and the log passes the check", async () => {
     // 自分から退出
@@ -416,7 +416,7 @@ describe("a fever game goes on to the end whatever happens on the way", () => {
     y.ps[1]!.conn.gone();
     await y.ps[0]!.ended;
     expect(await standins(y.ps[0]!)).toMatchObject([{ seat: 1, reason: "disconnected" }]);
-  }, 60_000);
+  });
 });
 
 describe("the window after every win (GAME_PROTOCOL 5.8)", () => {
@@ -467,7 +467,7 @@ describe("the window after every win (GAME_PROTOCOL 5.8)", () => {
     // 早く進んでも、届く中身は同じ
     const rest = (r: typeof all) => r.got.map((g) => g.map((x) => x.m).filter((m) => !m.includes('"win_wait"')));
     expect(rest(all)).toEqual(rest(none));
-  }, 120_000);
+  });
 
   it("two people win on one tile: two windows, and in both who pressed changes nothing for anybody", async () => {
     const none = await windows(() => null, true);
@@ -479,7 +479,7 @@ describe("the window after every win (GAME_PROTOCOL 5.8)", () => {
     for (const some of [[0], [1], [2], [0, 1], [1, 2]])
       expect((await windows((seat, _, w) => (some.includes(seat) ? w : null), true)).got, `pressed by ${some.join()}`).toEqual(none.got);
     expect((await windows((_, __, w) => w, true)).lefts).toEqual(Array.from({ length: n }, () => [2, 0]).flat());
-  }, 120_000);
+  });
 
   it("a press for another win is dropped: it does not end the window", async () => {
     let before: Window | null = null;
@@ -489,7 +489,7 @@ describe("the window after every win (GAME_PROTOCOL 5.8)", () => {
       return n === 1 && seat === 2 ? before : w;
     });
     expect(r.lefts.slice(0, 5)).toEqual([2, 0, 2, 1, 0]);
-  }, 60_000);
+  });
 
   it("a seat whose person has gone counts as pressed; coming back, the window is shown again", async () => {
     const [g] = games([H, H, AI], (x) => x.fever === 0 && x.all.filter((e) => e.type === "hora").length >= 2);
@@ -522,5 +522,5 @@ describe("the window after every win (GAME_PROTOCOL 5.8)", () => {
     press(b2, open(a, 1)!);
     await Promise.all([a.ended, b2.ended]);
     await full(a);
-  }, 60_000);
+  });
 });

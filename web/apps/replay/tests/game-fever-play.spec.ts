@@ -9,6 +9,7 @@ import { expectWindows } from "./win-window";
 import { expectUnder } from "./fever-stack";
 import { checkMarks, watchFever } from "./fever-watch";
 import { kindOf, onFailure, perform } from "./game-actions";
+import { advance, toAsked } from "./test-clock";
 
 test.use(onFailure);
 
@@ -341,20 +342,26 @@ test("the window closes by itself when the time of the game side is over; the se
       if (t !== (seen.at(-1) ?? "")) seen.push(t);
     }).observe(document, { subtree: true, childList: true, characterData: true });
   });
-  await openFever(page, s, "anim=0&winwait=2000");
-  const actions = [...s.actions];
-  for (const a of actions) {
-    await page.waitForFunction(() => window.__game.choices() !== null, null, { timeout: hang(30_000) });
+  await openFever(page, s, "anim=0&winwait=2000&testclock=1");
+  for (const a of s.actions) {
+    await toAsked(page);
     await perform(page, a);
   }
+  // 局を進める側の時計はテストが進める：2 秒の手前までは出たまま、ちょうど 2 秒で閉じる
+  const ok = page.locator("#winOk");
+  await expect(ok).toHaveText("確認（2）");
+  await advance(page, 999);
+  await expect(ok).toHaveText("確認（2）");
+  await advance(page, 1);
+  await expect(ok).toHaveText("確認（1）");
+  await advance(page, 999);
+  await expect(ok).toHaveText("確認（1）");
+  await expect(page.locator("#fever-summary")).toBeHidden();
+  await advance(page, 1);
   await expect(page.locator("#fever-summary")).toBeVisible();
-  const lefts = (await page.evaluate(() => window.__game.winWaits())).map((w) => w.left);
-  expect([lefts[0], lefts.at(-1)]).toEqual([2, 0]);
-  // 出た字は、来た残りだけ（0 で閉じる）。遅い PC では途中の秒が画面に出る前に次が来ることがある
-  const labels = await page.evaluate(() => (window as unknown as { __labels: string[] }).__labels);
-  expect(labels.length).toBeGreaterThanOrEqual(2);
-  expect(labels.at(-1)).toBe("");
-  expect(lefts.filter((l) => l > 0).map((l) => `確認（${l}）`)).toEqual(expect.arrayContaining(labels.slice(0, -1)));
+  expect((await page.evaluate(() => window.__game.winWaits())).map((w) => w.left)).toEqual([2, 1, 0]);
+  // 出た字は、来た残りだけ（0 で閉じる）
+  expect(await page.evaluate(() => (window as unknown as { __labels: string[] }).__labels)).toEqual(["確認（2）", "確認（1）", ""]);
   expect(errors).toEqual([]);
 });
 
