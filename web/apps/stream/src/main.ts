@@ -615,7 +615,8 @@ function drawTicker(): void {
 
 /**
  * 入りきらない出来事の行は出さない（途中で切れた行を見せない）：右の欄全体が画面に収まるまで、古い方から消す。最低 1 件は残す。
- * 固定レイアウトの小さい欄で、それでも入らないとき（休止中の帯が出ている・説明が 2 行のとき）は、言葉の説明、打ち方の指標の補足の行の順に外す。
+ * それでも入らない間だけ（休止中の帯が出ている・説明が長いとき）、言葉の説明を外し、次に、今の形は「再生中」の行（それでも足りなければ残りの出来事も）、固定レイアウトは
+ * 打ち方の指標の補足の行を外す（今の形でも外すのは 2026-12-17 オーナー。固定レイアウトの「再生中」は状況の行にあるので外さない）。
  * 一番下の素材の出どころは、規約のために常に見せるので切らない（STREAM_UI §3.12）。
  * 欄の大きさは文字の読み込みや休止中の表示で後から変わるので、欄の大きさが変わるたびにも呼ぶ（ResizeObserver）
  */
@@ -623,9 +624,12 @@ function trimTicker(): void {
   const panel = $("panel");
   const rows = [...$("ticker").querySelectorAll<HTMLElement>(".tk")];
   const over = (): boolean => panel.scrollHeight > panel.clientHeight + 1;
-  if (fx) $("tip").hidden = false;
+  $("tip").hidden = false;
+  if (!fx) $("now").hidden = $("ticker").hidden = false;
   while (rows.length > 1 && over()) rows.pop()!.remove();
-  if (fx && over()) $("tip").hidden = true;
+  if (over()) $("tip").hidden = true;
+  if (!fx && over()) $("now").hidden = true;
+  if (!fx && over()) $("ticker").hidden = true; // 最後の備え（評価の欄が長いときなど）
   // それでも入らなければ、打ち方の指標の補足の行を後ろから外す（途中で切れた行・数字を見せない）
   if (fx) {
     const subs = [...$("behavior").querySelectorAll<HTMLElement>(".bh-sub")];
@@ -728,7 +732,7 @@ function drawTip(): void {
   $("tip").innerHTML = `<b>${k}</b>：${v}`;
   $("tip").dataset.tip = String(i);
   // 外している間は ResizeObserver が呼ばれないので、短い説明に替わったらここで戻す
-  if (fx) trimTicker();
+  trimTicker();
 }
 
 // ---- 牌譜の再生 ----

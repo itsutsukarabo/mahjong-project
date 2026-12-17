@@ -407,7 +407,7 @@ test("a table that pulls more than the north: the lower learning panel leaves ou
  * 学習の欄の組み合わせの全部（2026-12-17）：グラフのデータあり・なし × 休止中でない・休止中 × 5 つのページ × 素材の出どころの全部
  * （BGM・効果音も入れて、入れ替わりを待たずに 1 つずつ入れる）× 言葉の説明の全部。はみ出した組み合わせと px を返す
  */
-async function panelOver(page: Page): Promise<string[]> {
+async function panelOver(page: Page, pages: readonly string[] = PAGES): Promise<string[]> {
   return page.evaluate(async (pages) => {
     const el = (id: string) => document.getElementById(id)!;
     const panel = el("panel");
@@ -416,9 +416,10 @@ async function panelOver(page: Page): Promise<string[]> {
     if (texts.length < 4) throw new Error(`credits: ${texts.length}`);
     const bad: string[] = [];
     for (const p of pages) {
-      window.__stream.page(p);
-      for (const t of texts) {
-        credits.querySelector(".cr-item")!.textContent = t;
+      window.__stream.page(p as "charts");
+      // 全部を常に出す形（line）は 1 回だけ
+      for (const t of credits.dataset.mode === "line" ? ["全部"] : texts) {
+        if (credits.dataset.mode !== "line") credits.querySelector(".cr-item")!.textContent = t;
         const seen = new Set<string>();
         for (let i = 0; ; i++) {
           window.__stream.tip(i);
@@ -427,16 +428,16 @@ async function panelOver(page: Page): Promise<string[]> {
           seen.add(tip);
           const a = panel.getBoundingClientRect();
           const c = credits.getBoundingClientRect();
-          const over = Math.max(panel.scrollHeight - panel.clientHeight - 1, c.bottom - a.bottom - 0.5, c.height > 0 ? 0 : 999);
+          const over = Math.max(panel.scrollHeight - panel.clientHeight - 1, c.bottom - a.bottom - 0.5, c.height > 0 ? 0 : 999, ...[...credits.querySelectorAll(".cr-item")].map((e) => e.scrollWidth - e.clientWidth));
           const idle = el("idle");
-          const wide = idle.offsetHeight > 0 && (idle.scrollWidth > idle.clientWidth || idle.getBoundingClientRect().height >= 24);
+          const wide = idle.offsetHeight > 0 && (idle.scrollWidth > idle.clientWidth || (document.body.dataset.layout === "fixed" && idle.getBoundingClientRect().height >= 24));
           if (over > 0 || wide) bad.push(`${p}・説明 ${tip}・${t.slice(0, 12)}：${over.toFixed(1)}px${wide ? "・休止中の帯" : ""}`);
         }
         if (seen.size < 20) throw new Error(`tips: ${seen.size}`);
       }
     }
     return bad;
-  }, PAGES);
+  }, pages);
 }
 for (const [table, id] of [["a table that pulls the north only", PT], ["a table that pulls more than the north", FEVER]] as const)
   for (const bare of [false, true])
@@ -463,6 +464,57 @@ for (const [table, id] of [["a table that pulls the north only", PT], ["a table 
       expect(errors).toEqual([]);
     });
 
+// 今の形（既定）：学習のデータがそろうと右の欄があふれ、天鳳三麻の卓でも一番下の素材の出どころが画面の外へ出ていた（2026-12-17 オーナー：
+// 入りきらない間だけ、言葉の説明 → 再生中の行の順に外す）。短い説明から一番長い説明まで全部で見る
+for (const [w, h] of [[1920, 1080], [2560, 1440], [1280, 720]] as const)
+  for (const bare of [false, true])
+    test(`the current form at ${w}×${h}, ${bare ? "no data for the graphs" : "graphs with data"}: every credit is whole on every page with every tip, on both tables, learning or paused`, async ({ page }) => {
+      test.setTimeout(180_000);
+      const errors = await open(page, "", w, h); // エラーの受け口
+      const bad: string[] = [];
+      for (const [name, now] of [["学習中", T0 + 5700], ["休止中", T0 + 420 * 3600]] as const) {
+        await page.clock.setFixedTime(new Date(now * 1000));
+        await page.goto(`${bare ? bareBase : base}/?bgm=1&se=sampled&vol=0&sevol=0&creditsec=100000&speed=100000&hold=100000&anim=0&tip=100000`);
+        await expect(page.locator("body")).toHaveAttribute("data-stats", bare ? "1" : "112");
+        for (const [table, id] of [["北だけの卓", PT], ["フィーバーの卓", FEVER]] as const) {
+          await page.evaluate((i) => window.__stream.pick(i), id);
+          await expect.poll(() => page.evaluate(() => document.body.dataset.sample), { timeout: 30_000 }).toBe(id);
+          await expect(page.locator("#credits")).toHaveAttribute("title", id === FEVER ? /フィーバーの牌の絵/ : /^(?!.*フィーバー)/s);
+          if (now > T0 + 6000) await expect(page.locator("#idle")).toBeVisible({ timeout: 30_000 });
+          else await expect(page.locator("#idle")).toBeHidden();
+          bad.push(...(await panelOver(page, ["charts", "behavior", "stage3"])).map((x) => `${name}・${table}・${x}`));
+        }
+      }
+      expect(bad).toEqual([]);
+      expect(errors).toEqual([]);
+    });
+
+test("the current form: as the panel gets fuller it leaves out the happenings down to one, the tip, the line of the record playing, and only then the last happening; with room again all return", async ({ page }) => {
+  const errors = await open(page);
+  await page.goto(`${bareBase}/?bgm=1&se=sampled&vol=0&sevol=0&speed=100000&hold=100000&anim=0&tip=100000`);
+  await expect(page.locator("body")).toHaveAttribute("data-stats", "1");
+  await expect.poll(() => page.evaluate(() => window.__stream.current()), { timeout: 30_000 }).toBe(PT);
+  const steps = await page.evaluate(async () => {
+    const el = (id: string) => document.getElementById(id)!;
+    const out: string[] = [];
+    // 評価の欄を 4px ずつ高くしていく。最後に元に戻す
+    for (const h of [...Array.from({ length: 160 }, (_, i) => i * 4), 0]) {
+      el("eval").style.paddingBottom = `${h}px`;
+      window.__stream.tip(0);
+      const left = ["tip", "now", "ticker"].filter((id) => el(id).offsetHeight > 0).join("・");
+      const cut = el("panel").scrollHeight > el("panel").clientHeight + 1;
+      if (cut) break;
+      if (out.at(-1) !== left) out.push(left);
+    }
+    el("eval").style.paddingBottom = "";
+    window.__stream.tip(0);
+    out.push(["tip", "now", "ticker"].filter((id) => el(id).offsetHeight > 0).join("・"));
+    return out;
+  });
+  expect(steps).toEqual(["tip・now・ticker", "now・ticker", "ticker", "", "tip・now・ticker"]);
+  expect(errors).toEqual([]);
+});
+
 // 今の形（既定）でも、フィーバーの牌の絵の表記が 1 行に入らず、使用許諾が「…」で切れていた（2026-12-17）
 for (const [w, h] of [[1920, 1080], [2560, 1440], [1280, 720]] as const)
   test(`the current form, a table that pulls more than the north: every credit is whole, its licence too, at ${w}×${h}`, async ({ page }) => {
@@ -473,16 +525,14 @@ for (const [w, h] of [[1920, 1080], [2560, 1440], [1280, 720]] as const)
       await expect(page.locator("#idle")).toBeVisible({ timeout: 30_000 });
       await page.evaluate((i) => window.__stream.pick(i), FEVER);
       await expect(page.locator("#credits")).toHaveAttribute("title", /フィーバーの牌の絵/);
-      // 入れ替えのときは全部が一回りするまで見る。縦に欄からはみ出さないことは、グラフのデータがないときだけ見る
-      // （データがあって休止中のときは、天鳳三麻の卓でも前から下にはみ出す。STREAM_UI §3.12「残っていること」）
+      // 入れ替えのときは全部が一回りするまで見る
       const want = h > 800 ? await page.locator("#credits .cr-item").count() : (await page.locator("#credits").getAttribute("title"))!.split("\n").length;
-      const down = b === bareBase;
       const seen = new Map<string, boolean>();
       const look = async () => {
-        for (const [t, ok] of await page.evaluate((down) => {
+        for (const [t, ok] of await page.evaluate(() => {
           const p = document.getElementById("panel")!.getBoundingClientRect();
-          return [...document.querySelectorAll<HTMLElement>("#credits .cr-item")].map((e) => [e.textContent!, e.scrollWidth <= e.clientWidth && (!down || e.getBoundingClientRect().bottom <= p.bottom + 0.5)] as const);
-        }, down)) seen.set(t, ok && (seen.get(t) ?? true));
+          return [...document.querySelectorAll<HTMLElement>("#credits .cr-item")].map((e) => [e.textContent!, e.scrollWidth <= e.clientWidth && e.getBoundingClientRect().bottom <= p.bottom + 0.5] as const);
+        })) seen.set(t, ok && (seen.get(t) ?? true));
         return seen.size;
       };
       // 1 行ずつ全部（BGM と効果音は 1 行にまとまる）か、1 つずつの入れ替え
