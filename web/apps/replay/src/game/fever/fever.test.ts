@@ -1,9 +1,10 @@
 // フィーバーの部品の読み取りと字（GAME_UI §10.1.8、段 A1）：欄のない卓は何も変えない、欄の名前は対応表だけで追いかけられる、
 // 点は牌譜の hora.points のまま（画面で計算しない）
 import type { Hora, SeatView, TableView } from "@mj/log-types";
+import { FEVER_FIELDS, type FeverFields, aliceStepText, aliceTitle, hanLinearText, readHora, readScoring } from "@mj/render-2d";
 import { describe, expect, it } from "vitest";
-import { FEVER_FIELDS, type FeverFields, feverReachesOf, readFever, readHora, readScoring } from "./fields";
-import { aliceStepText, aliceTitle, bandText, hanLinearText, horaHead, noticeLines, plateMark, summaryRows, yakuText } from "./text";
+import { feverReachesOf, readFever } from "./fields";
+import { bandText, horaHead, noticeLines, plateMark, summaryRows, yakuText } from "./text";
 
 const NAMES = ["あなた", "AI（s3c u150）", "RuleBot"];
 const FEVER_RULES = { points: { scoring: "han_linear", ron_per_han: 2, tsumo_each_per_han: 1, ron_per_hit: 2, tsumo_each_per_hit: 2 }, alice: { enabled: true } };

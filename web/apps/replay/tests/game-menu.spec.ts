@@ -31,6 +31,50 @@ async function open(page: Page, query: string): Promise<string[]> {
   return errors;
 }
 const ready = (page: Page) => page.waitForFunction(() => window.__game.over() || window.__game.choices() !== null);
+
+/**
+ * 局を進める側（Worker）に届いたかを、時間ではなく**返事**で確かめる道具。Worker は頼まれた順に返すので、`__reached()` の返事が来れば、
+ * その前に送った一時停止・続けるはもう効いていて、それまでに Worker が出したものは全部ページに届いている（対局を変えない依頼 check_models を使う）。
+ * 来た持ち時間（clock）も、届いた順に時刻（ページの時計）つきで残す。`__pauseOnAct = true` なら、次に人の行動を送った直後に、同じ処理の中で「設定」を押す
+ */
+type Seen = { decision: number | null; move: number | null; t: number };
+type Spy = { __seen: Seen[]; __reached(): Promise<number>; __pauseOnAct: boolean };
+const spyWorker = (page: Page) =>
+  page.addInitScript(() => {
+    const w = window as unknown as Spy;
+    w.__seen = [];
+    w.__pauseOnAct = false;
+    const W = window.Worker;
+    window.Worker = class extends W {
+      constructor(url: string | URL, opts?: WorkerOptions) {
+        super(url, opts);
+        this.addEventListener("message", (ev) => {
+          const m = ev.data as { type: string; decision: number | null; move: number | null };
+          if (m.type === "clock") w.__seen.push({ decision: m.decision, move: m.move, t: performance.now() });
+        });
+        w.__reached = () =>
+          new Promise((r) => {
+            const on = (ev: MessageEvent) => {
+              if ((ev.data as { type: string }).type !== "models") return;
+              this.removeEventListener("message", on);
+              r(performance.now());
+            };
+            this.addEventListener("message", on);
+            super.postMessage({ op: "check_models", manifests: {}, length: "single" });
+          });
+      }
+      override postMessage(m: unknown, o?: unknown): void {
+        super.postMessage(m, o as StructuredSerializeOptions);
+        if (!w.__pauseOnAct || (m as { op: string }).op !== "act") return;
+        w.__pauseOnAct = false;
+        // 画面が送り終えてから（同じ処理の続きで）止める：止める依頼は、行動のすぐ後に Worker に届く
+        queueMicrotask(() => document.getElementById("settings")!.click());
+      }
+    };
+  });
+const reached = (page: Page) => page.evaluate(() => (window as unknown as Spy).__reached());
+const seen = (page: Page) => page.evaluate(() => (window as unknown as Spy).__seen);
+const pageNow = (page: Page) => page.evaluate(() => performance.now());
 const focused = (page: Page) => page.evaluate(() => document.activeElement?.id ?? "");
 
 test("the title: start, settings (and quit only in the app); up and down move, Enter opens; start goes to choosing the opponents and back", async ({ page }) => {
@@ -167,20 +211,7 @@ test("keys: choose an action, press a key; a key in use swaps; Esc, F11 and Ctrl
 
 test("pause: Esc cancels a mode first, then pauses; the table is covered and nothing moves; the clock stands still; back to the same mode", async ({ page }) => {
   const s = scenario("kita_drawn");
-  const seen: { decision: number | null; move: number | null }[] = [];
-  await page.exposeFunction("__clockSeen", (m: { decision: number | null; move: number | null }) => seen.push(m));
-  await page.addInitScript(() => {
-    const W = window.Worker;
-    window.Worker = class extends W {
-      constructor(url: string | URL, opts?: WorkerOptions) {
-        super(url, opts);
-        this.addEventListener("message", (ev) => {
-          const m = ev.data as { type: string };
-          if (m.type === "clock") (window as unknown as { __clockSeen(x: unknown): void }).__clockSeen(m);
-        });
-      }
-    };
-  });
+  await spyWorker(page);
   const errors = await open(page, `autostart=1&seed=${s.seed}&seat=${s.seat}&botdelay=800&anim=0&hideseed=1&time=30.0,20.0`);
   await ready(page);
   await page.locator('#controls button[data-kind="nuki"]').click();
@@ -189,6 +220,12 @@ test("pause: Esc cancels a mode first, then pauses; the table is covered and not
   await page.keyboard.press("Escape");
   expect(await page.evaluate(() => [window.__game.mode(), window.__game.paused()])).toEqual([null, false]);
   await page.locator('#controls button[data-kind="nuki"]').click();
+  // 基準：ここより後に Worker が出した、最初の持ち時間
+  const from = await pageNow(page);
+  await reached(page);
+  const k = (await seen(page)).length;
+  await expect.poll(async () => (await seen(page)).length).toBeGreaterThan(k);
+  const before = (await seen(page))[k]!;
   // 右上の「設定」でも止まる（モードのまま）
   await page.locator("#settings").click();
   expect(await page.evaluate(() => [window.__game.mode(), window.__game.paused()])).toEqual(["nuki", true]);
@@ -202,23 +239,30 @@ test("pause: Esc cancels a mode first, then pauses; the table is covered and not
   await expect(page.locator("#pauseRound")).toContainText("東1局");
   await expect(page.locator("#pauseClock")).toHaveText(/^1 手 \d+\.\d ＋ 予備 20\.0$/);
   // 止めている間は、時計も何も来ない。卓のキーも効かない
-  const n = seen.length;
-  const last = seen.at(-1)!;
+  const stopped = await reached(page);
+  const n = (await seen(page)).length;
   await page.keyboard.press("KeyN");
   await page.waitForTimeout(1500);
-  expect(seen.length).toBe(n);
+  const until = await reached(page);
+  expect((await seen(page)).length).toBe(n);
   // 戻る：モードのまま、時計は止めた所から
   await page.keyboard.press("Escape");
   await expect(cover).toBeHidden();
   expect(await page.evaluate(() => [window.__game.mode(), window.__game.paused()])).toEqual(["nuki", false]);
-  await expect.poll(() => seen.length).toBeGreaterThan(n);
-  expect(last.move! - seen[n]!.move!).toBeLessThanOrEqual(2);
+  await page.waitForFunction((n) => (window as unknown as Spy).__seen.length > n, n);
+  const after = (await seen(page))[n]!;
+  expect(after.decision).toBe(before.decision);
+  // 止めていた間（stopped 〜 until は、必ず止まっていた）は減らない。刻みの数では比べない：Worker のタイマーが遅れると、0.1 秒ごとの知らせは
+  // 正しく飛ぶ。減った分は、実際に過ぎた時間から止めていた時間を引いたものより多くない（0.1 秒の切り捨てで、1 つまで多くなる）
+  expect((before.move! - after.move!) * 100).toBeLessThanOrEqual(after.t - from - (until - stopped) + 100);
   expect(errors).toEqual([]);
 });
 
 // 測る値は PC の混み具合で変わるので、決まった上限（「1100 ms より短い」など）とは比べない。比べるのは、同じページの時計で測った値の差だけ：
 // 止めずに押すまでの時間（描いた時 → 押した後）から、止めていた長さ（必ず 1200 ms 以上：止めてから戻すまでにテストが 1200 ms 待つ）を引いたものより、記録の screen_ms が長くないこと。
 // 局を進める側の時間（side_ms・pause_ms）の引き算は、偽の時計で game-loop.test.ts の「pause」で確かめる（ここでは、止めた判断にだけ pause_ms が付くことを見る）
+// 相手の番で止める操作は、人の打牌を送った直後に、同じ処理の中で押す：テストの側から押すと、押すまでに相手の番が終わって、自分の番で止めていることがある
+// （自分の番では、戻しても局は進まない）
 test("pause in the opponents' turn: the game does not go on until going back; the time paused is taken out of the record (pause_ms)", async ({ page }) => {
   const s = scenario("kita_drawn");
   // 描くたびの時刻（ページの時計）を覚える：選択肢を描いた時刻（記録の数え始め）は、最後に描いた時より後
@@ -233,6 +277,7 @@ test("pause in the opponents' turn: the game does not go on until going back; th
       },
     });
   });
+  await spyWorker(page);
   const errors = await open(page, `autostart=1&seed=${s.seed}&seat=${s.seat}&botdelay=600&anim=0&hideseed=1`);
   const PAUSE = 1200;
   // 判断を描いてから 0.3 秒で止め、1.2 秒止めて、戻ってから答える
@@ -247,13 +292,19 @@ test("pause in the opponents' turn: the game does not go on until going back; th
   // 相手の番で止める：局は進まない
   await ready(page);
   await perform(page, s.actions[1]!);
-  await page.locator("#settings").click();
+  await ready(page);
+  expect(s.actions[2]).toMatch(/^dahai:/);
+  await page.evaluate(() => void ((window as unknown as Spy).__pauseOnAct = true));
+  await perform(page, s.actions[2]!);
+  await reached(page);
   const lines = await page.evaluate(() => window.__game.lines().length);
+  expect(await page.evaluate(() => [window.__game.paused(), window.__game.choices()])).toEqual([true, null]);
   await page.waitForTimeout(1500);
+  await reached(page);
   expect(await page.evaluate(() => window.__game.lines().length)).toBe(lines);
   await page.locator("#menuClose").click();
-  await expect.poll(() => page.evaluate(() => window.__game.lines().length)).toBeGreaterThan(lines);
-  for (const a of s.actions.slice(2)) {
+  await page.waitForFunction((n) => window.__game.lines().length > n, lines);
+  for (const a of s.actions.slice(3)) {
     await ready(page);
     await perform(page, a);
   }

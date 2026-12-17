@@ -15,7 +15,7 @@ import { OnlineClient, type PublicSeat, type RoomForm, type ServerModel, type Ti
 import { DEFAULT_PACING, type Pacing } from "@mj/engine/pacing";
 import type { CrashRecord, CrashReply, ErrorCause, FeverReaches, GameConfig, GameLength, GameMessage, GameRules, GameUpdate, ModelCheck, OpponentSpec, TimeSetting } from "@mj/engine/game-protocol";
 import type { GameEnd, ReplayMeta, TableView } from "@mj/log-types";
-import { Flashes, type FlashUse, WIND_JA, captureRects, applyStates, css, ensureTileSprite, fixedAnchors, playCues, prepareTiles, renderFixed, seatPosOf, tableKindNow, type FixedScreen, type TileStates, useTableRules } from "@mj/render-2d";
+import { Flashes, type FlashUse, WIND_JA, captureRects, applyStates, css, ensureTileSprite, fixedAnchors, playAlice, playCues, prepareTiles, readScoring, renderFixed, seatPosOf, tableKindNow, type FixedScreen, type TileStates, useTableRules } from "@mj/render-2d";
 import { type DrawnUse, type LogRules, cuesBetween } from "@mj/table-model";
 import { type GameAuto, gameAuto } from "./auto";
 import { placeOverlays } from "@mj/table-overlay";
@@ -25,8 +25,8 @@ import { HINT, HINT_NUKI_FEVER, type HandTile, type PickMode, actionButtons, cal
 import { versionText } from "./version";
 import { useBundledFont } from "@mj/fonts";
 import { activeCredits, creditText } from "@mj/credits";
-import { type FeverTable, feverReachesOf, readFever, readScoring } from "./fever/fields";
-import { FEVER_CSS, paintFever, playAlice } from "./fever/paint";
+import { type FeverTable, feverReachesOf, readFever } from "./fever/fields";
+import { FEVER_CSS, paintFever } from "./fever/paint";
 import { FEVER_ROWS_2D } from "./fever/rows";
 import { type BootItem, type BootState, BOOT_ITEMS, crashText, soundRow } from "./boot";
 import { crashFileName, crashRecord } from "./crash-record";

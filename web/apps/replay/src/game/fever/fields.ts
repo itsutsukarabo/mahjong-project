@@ -1,13 +1,10 @@
 // フィーバーの欄の読み取り（GAME_UI §10.1.6・§10.1.8、段 A1）：卓の状態（TableView）・牌譜の hora・ルールから、画面の部品が使う形に直す。
-// 欄の名前は案（§10.1.6）で、フィーバーのセッションが F1-4・F1-5 で変えることがある。**名前はこのファイルの FEVER_FIELDS にだけ書く**：
-// 変わったら、この表の右側を直すだけで画面の部品（text.ts・paint.ts）は直さない。形（入れ子・型）が変わったら、下の読む関数を直す。
+// 欄の名前は案（§10.1.6）で、フィーバーのセッションが F1-4・F1-5 で変えることがある。**名前は共通の部品（@mj/render-2d の fever-win.ts）の FEVER_FIELDS にだけ書く**：
+// 変わったら、その表の右側を直すだけで画面の部品（text.ts・paint.ts）は直さない。形（入れ子・型）が変わったら、下の読む関数を直す。
 // 画面は欄を読んで見せるだけで、フィーバーの決まり（誰がツモ切りだけか・アリスのヒット）を判断しない（原則 1）。
 // 欄がない卓（天鳳三麻・欄が入る前の牌譜）では readFever が null を返し、画面は今までのまま
 import type { Hora, TableView } from "@mj/log-types";
 import { FEVER_FIELDS, type FeverFields, type FeverHora, readHora } from "@mj/render-2d";
-
-// 和了の読み取り（欄の名前の表・hora・点のルール）は共通の部品へ移した（@mj/render-2d の fever-win.ts、2026-12-17）
-export { type AliceStep, FEVER_FIELDS, FEVER_RULE_KEYS, type FeverFields, type FeverHora, type FeverScoring, readHora, readScoring } from "@mj/render-2d";
 
 export interface SeatFever {
   double: boolean;

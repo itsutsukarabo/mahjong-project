@@ -2,15 +2,12 @@
 // 卓（render-2d）の DOM の class は読まず、置き場所の表（rows.ts）から出た矩形に置くだけ（3D の卓でもそのまま使える：§10.1.4）。
 // 色だけで分けない：印は字と枠の形（フィーバー＝実線、ダブル＝二重線、ツモ切りだけ＝点線）。字は 1920×1080 の座標で 20px 以上
 // （最小の窓 1280×720 で 13px、字の下限 12px：§9.22）
-import { tileH, tilesNow } from "@mj/render-2d";
+import { type FeverHora, type FeverScoring, aliceStepText, aliceTitle, tileH, tilesNow } from "@mj/render-2d";
 import type { Rect, SeatPos } from "@mj/table-overlay";
 import { SEAT_POSITIONS } from "@mj/table-overlay";
-import type { FeverHora, FeverReach, FeverScoring, FeverTable } from "./fields";
-import { type DrawInfo, aliceStepText, aliceTitle, bandText, inOrder, noticeLines, plateMark, reachParts, reachText, summaryRows } from "./text";
+import type { FeverReach, FeverTable } from "./fields";
+import { type DrawInfo, bandText, inOrder, noticeLines, plateMark, reachParts, reachText, summaryRows } from "./text";
 import { feverMarkId } from "./rows";
-
-// めくりは共通の部品へ移した（@mj/render-2d の fever-win.ts、2026-12-17）
-export { playAlice } from "@mj/render-2d";
 
 export const FEVER_CSS = `
 .fv-layer { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; pointer-events: none; font-family: inherit; }

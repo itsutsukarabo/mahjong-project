@@ -1,13 +1,13 @@
-// フィーバーの部品の見本（テスト用のページ、GAME_UI §10.1.8 の段 A1。tests/game-fever.spec.ts）。手で作った卓の状態に、案の名前（fever/fields.ts）で
+// フィーバーの部品の見本（テスト用のページ、GAME_UI §10.1.8 の段 A1。tests/game-fever.spec.ts）。手で作った卓の状態に、案の名前（@mj/render-2d の FEVER_FIELDS）で
 // フィーバーの欄を入れ、対戦の画面と同じ固定レイアウト（renderFixed ＋ 対戦の表 ＋ フィーバーの表）で描く。対局（GameSession）はまだフィーバーを打てない（A2）。
 // ?scene= band（フィーバー中・ツモ切りだけ・知らせ）・alice（めくりの並び）・summary（局のまとめ）・declared（「フィーバーリーチ」の宣言の知らせ）・none（欄のない卓：何も出ない）
 // ?nuki= 抜いた牌の枚数（0〜8、既定 8：一番場所を取る形）
 // ?view= 自分の席 0〜2 ?step= アリスの 1 枚の間（ミリ秒、既定 0 で 1 度に見せる）
 import type { Hora, ReplayMeta, SeatView, TableView } from "@mj/log-types";
-import { FIXED_2D, type FixedScreen, css, ensureTileSprite, prepareTiles, renderFixed, seatPosOf, useTableRules } from "@mj/render-2d";
+import { FEVER_FIELDS as F, FIXED_2D, type FixedScreen, css, ensureTileSprite, playAlice, prepareTiles, readScoring, renderFixed, seatPosOf, useTableRules } from "@mj/render-2d";
 import { screenFit } from "@mj/table-overlay";
-import { FEVER_FIELDS as F, readFever, readScoring } from "./fever/fields";
-import { FEVER_CSS, paintFever, playAlice } from "./fever/paint";
+import { readFever } from "./fever/fields";
+import { FEVER_CSS, paintFever } from "./fever/paint";
 import { FEVER_ROWS_2D } from "./fever/rows";
 import { gameRows } from "./layout";
 

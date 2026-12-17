@@ -1,10 +1,7 @@
 // フィーバーの部品の字（GAME_UI §10.1.2・§10.1.8、段 A1）。卓の状態から読んだ形（fields.ts）を受けて字を作るだけ：
 // 点は牌譜の hora.points をそのまま出し、画面で掛け算・足し算をして点を出さない（原則 1）。翻・ヒット・1 翻の点・1 ヒットの点は並べて見せるだけ
-import { REASON_JA, YAKU_JA, hanLinearText } from "@mj/render-2d";
-import type { FeverHora, FeverReach, FeverScoring, FeverSeat, FeverTable } from "./fields";
-
-// 点の字とアリスの字は共通の部品へ移した（@mj/render-2d の fever-win.ts、2026-12-17）
-export { ALICE_MODE_JA, aliceStepText, aliceTitle, hanLinearText } from "@mj/render-2d";
+import { type FeverHora, type FeverScoring, REASON_JA, YAKU_JA, hanLinearText } from "@mj/render-2d";
+import type { FeverReach, FeverSeat, FeverTable } from "./fields";
 
 /**
  * 卓の中央の帯（フィーバー中の席がなければ null）：「フィーバー」「ダブルフィーバー」、2 人なら「フィーバー（2 人）」。誰かは札の印で見せ、帯の title に名前を入れる。
