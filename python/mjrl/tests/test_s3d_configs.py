@@ -110,14 +110,14 @@ def test_s3d2b_differs_from_s3d1_only_in_how_recheck_is_learned():
 
 
 def test_s3d1r_differs_from_s3d1_only_in_seed_and_length():
-    """本 1 の種違いの 2 本目（§11.5、オーナー 2026-12-14）：行動の抜き取りの種と、30 更新で止めることだけが違う。下げ方は total_updates で決まるので u30 までは同じ"""
+    """本 1 の種違いの 2 本目（§11.5、オーナー 2026-12-14）：行動の抜き取りの種だけが違う（長さは 30 で一度止め、オーナー 2026-12-17 に 300 へ延ばした）。下げ方は total_updates で決まるので u300 まで同じ"""
     d = diff("s3d1", "s3d1r")
     assert d.pop("name") == ("s3d1", "s3d1r")
     d.pop("purpose")
-    assert d == {"seed": (3, 4), "stop_at_update": (300, 30)}
+    assert d == {"seed": (3, 4)}
     a, b = load(CONFIGS / "s3d1.toml"), load(CONFIGS / "s3d1r.toml")
     assert a.env.seed == b.env.seed
-    assert all(schedule(a, u) == schedule(b, u) for u in range(0, 31))
+    assert b.stop_at_update == 300 and all(schedule(a, u) == schedule(b, u) for u in range(0, 301))
 
 
 def test_s3d2c_differs_from_s3d1_only_inside_recheck():

@@ -7,7 +7,8 @@ purpose = """
 本 2 のやり直し（s3d2c）の 30 更新の試しを止める決まりの値の根拠にする。30 更新で止める
 """
 init_from = "runs/s3_ref/u560_h.pt"
-stop_at_update = 30
+# 30 → 300（オーナー 2026-12-17）：u30 の続きから。種だけのぶれを u200・u250・u300 の本 1 との差で測る（STAGE3_PLAN §11.2）。下げ方は ppo.total_updates（300）のまま
+stop_at_update = 300
 device = "cuda"
 seed = 4
 
