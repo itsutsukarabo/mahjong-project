@@ -47,3 +47,29 @@ def test_launch_has_no_console_window_and_is_recorded(tmp_path):
     assert got["child"] == 0 and got["grandchild"] == 0
     assert got["cp"] != 0  # コンソールそのものはある（孫が新しく開かずに引き継ぐ）
     assert not lh.same_process(rec)  # 終わったプロセス
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows のプロセスの停止")
+def test_stop_needs_a_matching_record(tmp_path):
+    """照合が通らないときは何も止めない。通れば子も含めて止める（2026-12-17、照合なしで画面のサーバーを止めた件）"""
+    pids = tmp_path / "pids.jsonl"
+    child = "import subprocess, sys; p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); print(p.pid, flush=True); p.wait()"
+    rec = lh.launch("s", [sys.executable, "-c", child], tmp_path / "s", pids, cwd=tmp_path, cpu=True)
+    try:
+        out = tmp_path / "s.out.log"
+        end = time.time() + 60
+        while time.time() < end and not out.read_text().strip():
+            time.sleep(0.1)
+        kid = int(out.read_text())
+        assert not lh.stop("ほか", pids)[0]
+        old = tmp_path / "old.jsonl"
+        old.write_text(json.dumps({**rec, "created": rec["created"] - 100}) + "\n", encoding="utf-8")
+        assert not lh.stop("s", old)[0]
+        assert lh.same_process(rec)  # 照合が通らない間は生きている
+        assert lh.stop("s", pids)[0]
+        assert not lh.same_process(rec)
+        assert lh.created_at(kid) is None
+        assert not lh.stop("s", pids)[0]  # もういない
+    finally:
+        if lh.same_process(rec):
+            lh.stop("s", pids)

@@ -1,12 +1,14 @@
 """長い処理（学習・調べ・配信）を、端末のタブに残らない別のプロセスとして起動する（docs/research/DEV_SETUP.md §7）。
 
   python tools/launch_hidden.py --name stream8790 --log runs/stream_logs/8790 --pids runs/launch_pids.jsonl [--cwd DIR] [--cpu] -- <exe> <引数...>
+  python tools/launch_hidden.py --stop stream8790 --pids runs/launch_pids.jsonl      # 照合が通ったときだけ、木ごと止める
 
 - フラグは CREATE_NO_WINDOW だけ。DETACHED_PROCESS と一緒に渡すと CREATE_NO_WINDOW は Windows に無視され、venv の python.exe が起こす
   子の python.exe が新しいコンソールを開く。それが Windows Terminal のタブになり、タブの復元で再起動の後に勝手に起き直す（2026-12-12 の件）
 - 出力は <log>.out.log・<log>.err.log に足す
 - PID・起動時刻・コマンドを --pids に 1 行の JSON で足す。PC の再起動の後は PID が別のプロセスを指しうるので、止める前に
-  `same_process`（PID とプロセスの作られた時刻）で確かめる。古い記録の PID では止めない
+  `same_process`（PID とプロセスの作られた時刻）で確かめる。古い記録の PID では止めない。止めるのは `--stop` で行う：その名前のいちばん新しい
+  記録と照合し、通らなければ何も止めずに終了コード 1（2026-12-17、照合を別の書き方でして失敗したまま止めた件）
 """
 
 from __future__ import annotations
@@ -69,15 +71,38 @@ def launch(name: str, cmd: list[str], log: Path, pids: Path, cwd: Path | None = 
     return rec
 
 
+def stop(name: str, pids: Path) -> tuple[bool, str]:
+    """`name` のいちばん新しい記録のプロセスを、照合が通ったときだけ木ごと止める。（止めたか, 説明）"""
+    recs = [r for r in (json.loads(x) for x in pids.read_text(encoding="utf-8").splitlines() if x.strip()) if r.get("name") == name]
+    if not recs:
+        return False, f"止めていない：{name} の記録がない"
+    rec = recs[-1]
+    if not same_process(rec):
+        return False, f"止めていない：PID {rec['pid']}（{rec['at']} 起動）が今いないか、作られた時刻が記録と違う"
+    r = subprocess.run(["taskkill", "/PID", str(rec["pid"]), "/T", "/F"], capture_output=True, check=False)
+    for _ in range(50):
+        if not same_process(rec):
+            return True, f"止めた：{name} PID {rec['pid']}（{rec['at']} 起動、照合 OK）"
+        time.sleep(0.1)
+    return False, f"止まっていない：PID {rec['pid']}（taskkill の終了コード {r.returncode}）"
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--name", required=True)
-    ap.add_argument("--log", required=True, type=Path)
+    ap.add_argument("--stop", metavar="NAME", help="この名前のいちばん新しい記録のプロセスを、照合が通ったときだけ木ごと止める")
+    ap.add_argument("--name")
+    ap.add_argument("--log", type=Path)
     ap.add_argument("--pids", required=True, type=Path)
     ap.add_argument("--cwd", type=Path)
     ap.add_argument("--cpu", action="store_true", help="GPU を見せない（CUDA_VISIBLE_DEVICES を空にする）")
     ap.add_argument("cmd", nargs=argparse.REMAINDER)
     a = ap.parse_args()
+    if a.stop:
+        ok, msg = stop(a.stop, a.pids.resolve())
+        print(msg)
+        return 0 if ok else 1
+    if not a.name or not a.log:
+        ap.error("--name と --log が要る")
     cmd = a.cmd[1:] if a.cmd[:1] == ["--"] else a.cmd
     if not cmd:
         ap.error("コマンドがない")
