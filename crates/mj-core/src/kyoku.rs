@@ -26,9 +26,9 @@ pub use analysis::{
 // 観測の新しい版（OBS_V2_PLAN）のための計算。analysis の横に足した（今の関数は変えない）
 mod outlook;
 pub use outlook::{
-    PonYakuLook, RANK_STATS, RankStats, ReversalTable, STEP_BASES, STEP_NONE, TableView, WIN_WAYS,
-    WinNow, WinSituation, YAKU_DIST, YAKU_DIST_NAMES, YAKU_IMPOSSIBLE, YakuNow, limit_class,
-    reversal_table,
+    DealIn, PonYakuLook, RANK_STATS, RankStats, ReversalTable, STEP_BASES, STEP_NONE, TableView,
+    WIN_WAYS, WinNow, WinSituation, YAKU_DIST, YAKU_DIST_NAMES, YAKU_IMPOSSIBLE, YakuNow, han_step,
+    han_step_of_step, limit_class, reversal_table,
 };
 
 const NORTH: usize = 30;
@@ -2293,26 +2293,6 @@ impl Kyoku {
         }
         for (i, &w) in winners.iter().enumerate() {
             let tsumo = loser.is_none();
-            let p = &self.players[usize::from(w)];
-            let mut hand = p.c;
-            if !tsumo {
-                hand[tile.kind().index()] += 1;
-            }
-            let r = self
-                .evaluate_win(w, &hand, tile, tsumo, rinshan, chankan, houtei)
-                .expect("hora was a legal choice");
-            // 段 F1-3：アリス（立直した人の和了。裏ドラは `evaluate_win` で開いた後）
-            let alice = self.alice_for(&self.players[usize::from(w)], tile, tsumo);
-            let hits = alice.as_ref().map_or(0, |a| a.hits);
-            // リーチのみの出和了は、1 ヒットでもしたら役満にしない（立直 1 翻、昇格なし。FS §3）
-            let r = if hits > 0 && r.yaku.iter().any(|y| y.yaku == Yaku::RiichiOnly) {
-                let mut plain = (*rules).clone();
-                plain.yaku.riichi_only_ron_yakuman = false;
-                self.evaluate_win_with(&plain, w, &hand, tile, tsumo, rinshan, chankan, houtei)
-                    .expect("the same hand without riichi_only")
-            } else {
-                r
-            };
             // 積み棒と供託
             let split = rules.calls.multi_ron_deposit == MultiRonDeposit::Split;
             let honba_on = i == 0 || split;
@@ -2323,9 +2303,9 @@ impl Kyoku {
             } else {
                 0
             };
-            // 包
-            let pao = self.pao_for(w, &r);
-            let (mut deltas, points) = self.hora_gain(w, loser, &r, pao, honba_on, hits);
+            let (r, alice, pao, mut deltas, points) = self
+                .win_payment(w, loser, tile, rinshan, chankan, houtei, honba_on)
+                .expect("hora was a legal choice");
             deltas[usize::from(w)] += stick_share as i32 * rules.points.riichi_deposit;
             for (s, d) in self.scores.iter_mut().zip(&deltas) {
                 *s += d;
@@ -2410,6 +2390,49 @@ impl Kyoku {
         }
         let (renchan, honba_next) = hora_continuation(winners.contains(&self.oya), self.honba);
         self.finish("hora", renchan, honba_next, true, false);
+    }
+
+    /// 1 人の和了の本物の結果（本物の和了 `hora` と、放銃の打点 `Kyoku::deal_in_by` が同じ関数を使う。FEVER_RULES_PLAN §25 の 9）：
+    /// (評価〔裏ドラ・一発などを含む〕、アリス、包、点の移動〔供託を除く。本場は `honba_on` のとき〕、手の値)。和了できなければ None
+    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+    fn win_payment(
+        &self,
+        w: u8,
+        loser: Option<u8>,
+        tile: Tile,
+        rinshan: bool,
+        chankan: bool,
+        houtei: bool,
+        honba_on: bool,
+    ) -> Option<(
+        WinResult,
+        Option<crate::alice::AliceRun>,
+        Option<(u8, i64)>,
+        Vec<i32>,
+        i64,
+    )> {
+        let tsumo = loser.is_none();
+        let p = &self.players[usize::from(w)];
+        let mut hand = p.c;
+        if !tsumo {
+            hand[tile.kind().index()] += 1;
+        }
+        let r = self.evaluate_win(w, &hand, tile, tsumo, rinshan, chankan, houtei)?;
+        // 段 F1-3：アリス（立直した人の和了。裏ドラは `evaluate_win` で開いた後）
+        let alice = self.alice_for(p, tile, tsumo);
+        let hits = alice.as_ref().map_or(0, |a| a.hits);
+        // リーチのみの出和了は、1 ヒットでもしたら役満にしない（立直 1 翻、昇格なし。FS §3）
+        let r = if hits > 0 && r.yaku.iter().any(|y| y.yaku == Yaku::RiichiOnly) {
+            let mut plain = (*self.rules).clone();
+            plain.yaku.riichi_only_ron_yakuman = false;
+            self.evaluate_win_with(&plain, w, &hand, tile, tsumo, rinshan, chankan, houtei)?
+        } else {
+            r
+        };
+        // 包
+        let pao = self.pao_for(w, &r);
+        let (deltas, points) = self.hora_gain(w, loser, &r, pao, honba_on, hits);
+        Some((r, alice, pao, deltas, points))
     }
 
     /// 段 F1-3：和了した人のアリス（`alice.enabled` で立直しているときだけ。ほかは `None`）。

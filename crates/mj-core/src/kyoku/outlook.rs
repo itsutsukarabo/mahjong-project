@@ -220,6 +220,53 @@ pub fn reversal_table(rules: &Rules, t: &TableView, pao: [Option<u8>; 3]) -> Opt
     Some(out)
 }
 
+/// 翻の段（FEVER_RULES_PLAN §25 の 9、OBS_V3_DESIGN §H.2）：1..=4 ＝ 翻（満貫未満）、5 満貫、6 跳満、7 倍満、8 三倍満、
+/// 9 役満（数え役満・ダブル役満を含む）。区分はエンジンの `base_and_limit` が決めた `WinResult::limit`（切り上げ満貫・数え役満のルールを見る）。
+/// 0（当たらない）は呼ぶ側
+pub fn han_step(w: &WinResult) -> u8 {
+    use crate::yaku::Limit;
+    match w.limit {
+        Limit::None => w.han.clamp(1, 4),
+        Limit::Mangan => 5,
+        Limit::Haneman => 6,
+        Limit::Baiman => 7,
+        Limit::Sanbaiman => 8,
+        _ => 9,
+    }
+}
+
+/// 逆転条件の段の番号（1..=15、[`STEP_BASES`]）→ 翻の段（OBS_V3_DESIGN §H.2 の 1 対 1 の表）。4 翻 30 符（10 段目）は、
+/// このルールで切り上げ満貫なら満貫（5）。範囲の外は 0
+pub fn han_step_of_step(rules: &Rules, step: u8) -> u8 {
+    match step {
+        1..=3 => 1,
+        4..=6 => 2,
+        7..=9 => 3,
+        10 => {
+            if yaku::base_and_limit(rules, 4, 30, 0).1 == yaku::Limit::None {
+                4
+            } else {
+                5
+            }
+        }
+        11..=15 => step - 6,
+        _ => 0,
+    }
+}
+
+/// 放銃の答え（FEVER_RULES_PLAN §25 の 9）：席 `seat` が牌を切ったら、相手がロンしたときの本物の結果。学習の答えのデータにだけ使う
+/// （裏ドラ・槓裏を山から見るので、観測には入れない）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DealIn {
+    /// 翻の段（[`han_step`]、1..=9）
+    pub han_step: u8,
+    pub han: u8,
+    pub fu: u8,
+    pub yakuman: u8,
+    /// `seat` が払う点（本場を含み、包があれば包の分け方どおり。供託・立直の棒は含めない）
+    pub pay: i64,
+}
+
 /// 役を見たポンの先読み（OBS_V2_PLAN §2.3）
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct PonYakuLook {
@@ -994,6 +1041,55 @@ impl Kyoku {
             }
             _ => None,
         }
+    }
+
+    /// 放銃の答え（FEVER_RULES_PLAN §25 の 9）：手番の席 `seat` が今 `tile`（赤を区別。打牌・立直の宣言牌）を切ったら、相手 `o` が
+    /// ロンしたときの本物の結果。ロンできるかは本物の応答の選択肢と同じ判定（フリテン・役なし・抜きドラの牌の打牌・フィーバーの後など）、
+    /// 点は本物の和了と同じ関数（裏ドラ・槓裏・一発・河底・包・切る牌の赤を含む）。本場は 1 人目として数える。ロンできなければ None
+    pub fn deal_in_by(&self, seat: u8, o: u8, tile: Tile) -> Option<DealIn> {
+        if o == seat || o >= self.n || !self.deal_in_can_ron(seat, tile).contains(&o) {
+            return None;
+        }
+        let houtei = self.live() == 0;
+        let (r, _, _, d, _) = self.win_payment(o, Some(seat), tile, false, false, houtei, true)?;
+        Some(DealIn {
+            han_step: han_step(&r),
+            han: r.han,
+            fu: r.fu,
+            yakuman: r.yakuman,
+            pay: -i64::from(d[usize::from(seat)]),
+        })
+    }
+
+    /// 放銃の答えの全員まとめ（FEVER_RULES_PLAN §25 の 9）：ロンできる全員が和了するとして、ルールどおり（`calls.max_ron` の頭跳ね・
+    /// ダブロン、2 人目からの本場は `calls.multi_ron_deposit`）に和了する人を決めた後の、`seat` の払いの合計と一番高い翻の段。
+    /// 誰もロンできないとき、全員のロンで流局（`draws.all_ron`）のときは None
+    pub fn deal_in_total(&self, seat: u8, tile: Tile) -> Option<(u8, i64)> {
+        let mut rons = self.deal_in_can_ron(seat, tile);
+        if rons.is_empty() || (self.rules.draws.all_ron && rons.len() == usize::from(self.n - 1)) {
+            return None;
+        }
+        rons.truncate(usize::from(self.rules.calls.max_ron));
+        let houtei = self.live() == 0;
+        let split = self.rules.calls.multi_ron_deposit == MultiRonDeposit::Split;
+        let (mut step, mut pay) = (0u8, 0i64);
+        for (i, &w) in rons.iter().enumerate() {
+            let (r, _, _, d, _) =
+                self.win_payment(w, Some(seat), tile, false, false, houtei, i == 0 || split)?;
+            step = step.max(han_step(&r));
+            pay -= i64::from(d[usize::from(seat)]);
+        }
+        Some((step, pay))
+    }
+
+    /// `seat` が `tile` を切ったとき、ロンの選択肢がある席（放銃者の下家から順。本物の応答の選択肢と同じ関数）
+    fn deal_in_can_ron(&self, seat: u8, tile: Tile) -> Vec<u8> {
+        let houtei = self.live() == 0;
+        self.respond_options(RespondKind::Discard, seat, tile, false, houtei)
+            .into_iter()
+            .filter(|(_, c)| c.contains(&Action::Ron))
+            .map(|(s, _)| s)
+            .collect()
     }
 
     /// 席 `seat` が今立直を宣言したら、ダブル立直になるか（FEVER_RULES_PLAN §25 の 3）：宣言の時のエンジンの条件
