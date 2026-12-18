@@ -1617,7 +1617,7 @@ RuleBot をこれ以上強くしない。フィーバーの卓の強い打ち手
 - 見送りのフリテン：打牌・加槓・抜いた牌・暗槓 × 立直の有無を、起きるルールで `furiten_flags` と比べて一致（`f15_obs_missed.rs`）。フィーバーの立直後の打牌の見逃しも入る
 - わざと壊した 23 通りを全部捕まえた。うち 5 通り（抜きドラのルールの条件・ダブルの印・抜きドラの `cand_waits`・暗槓の 7・立直の後の条件の印）は無作為の局では出ず、手で組んだテストを足した
 
-## 22. `Game::from_state`：局の始まりの状態から始める（CURRICULUM_V2 §2・§3。設計の一覧、2026-12-18。**コードはまだない**）
+## 22. `Game::from_state`：局の始まりの状態から始める（CURRICULUM_V2 §2・§3。設計の一覧、2026-12-18。コードは §25.5 の 8）
 学習を ① からやり直す計画の新②〜⑧ で使う。始めるのは**局の始まり**（配牌の前）だけで、打っている途中の手牌・河からは始めない。F1-5b の区切り 5 より先に作る（オーナー 2026-12-18）。12/17 の見積もりをこの一覧で置き替える。
 
 ### 22.1 始められる状態
@@ -1903,3 +1903,14 @@ impl Kyoku {
 2. 逆転条件に包を入れる：役満の段だけ、全額を対象
 3. `ai_skip_win` の条件 1（天鳳の報酬か）は呼ぶ側が決め、成り立たなければ呼ばない。CURRICULUM_V2 §5.1 の文は学習が合わせて直す
 4. `after_discard` は `outlook.rs` に置く
+
+### 25.5 作ったもの（2026-12-18。analysis.rs の 3 の横の版は差分を報告して待っている）
+| # | 名前（`mj_core::kyoku` から出す） | テスト | 25.1 の形からの違い |
+|---|---|---|---|
+| 2・4・5 | `WinSituation`（`pao` は包の候補の一覧 `Vec<(PaoYaku, u8)>`、`pao_seat()`）、`Kyoku::win_situation(seat)`、`SeatView::win_now_v3`、`yaku_now`、`YakuNow` | `tests/win_situation.rs`（自己対戦の和了の点・終わり・順位が牌譜と同じ。包の大四喜） | `win_situation` は `how` を取らず、今の判断の場面（手番のツモ・打牌／加槓／暗槓／北抜きへの応答）から決める。本物の和了の評価（`evaluate_player`）も同じ `situation_for` を通る |
+| 3 | `Kyoku::riichi_kind_if_declared(seat)`、`SeatView::win_outlook_v3` | 同上 | `analysis.rs` の横の版はまだ（重なる所） |
+| 1 | `reversal_table`、`ReversalTable`、`STEP_BASES`、`STEP_NONE`（= 16） | `tests/reversal_table.rs` | なし |
+| 6 | `SeatView::after_discard(t) -> Option<SeatView>` | `tests/after_discard.rs`（天鳳三麻・フィーバー三麻の打牌で、切った後の見え方の手・赤 5・赤 7・虹 7 と同じ） | 手にない牌なら `None` |
+| 9 | `han_step`、`han_step_of_step`、`DealIn`、`Kyoku::deal_in_by`、`deal_in_total` | `tests/deal_in.rs`（5 つのルールの自己対戦の全部のロン 3,159 回〔ダブロン 26 回〕で牌譜の点・翻・符と同じ、ロンの選択肢も同じ） | `outlook.rs` に置いた（`analysis.rs` は変えない）。点は `hora` から切り出した 1 人分の関数 `win_payment`（本物の和了もこれを通る）で、アリスも含む |
+| 7 | `Kyoku::ai_skip_win(t: &TableView, seat, action)`、`SkipKind` | `tests/ai_skip_win.rs`（外した和了を実際にさせて 3 着で終わる・ダブロンの選択肢がない・牌譜が同じ・条件を外すと None） | **`t`（局の始めの状態と今の点）を足した**（`Kyoku` は局の番号を持たないので、終わるかを決められない。`win_now_v3` と同じ渡し方）。置き場所は `outlook.rs`。アリス・フィーバーのルール（見えない山で点が増える）と後めくりのカンドラが残る時は `None`（外さない側に倒す） |
+| 8 | `TableState::check`、`Game::from_state` | `tests/from_state.rs`（§22.4 の 1〜6。観測〔`observe_with_x`〕は mj-features にあるので、ここでは牌譜の全部の行と終局を比べる） | なし。100 点単位の確かめは、レーキのない翻と符の点の計算だけ |
