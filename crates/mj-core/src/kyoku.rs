@@ -23,6 +23,9 @@ pub use analysis::{
     FeverSeen, GOOD_WAIT_REMAINING, KanAct, KanLook, PonDetail, PonLook, Safety, SeatExt, SeatView,
     Shape, WaitInfo,
 };
+// 見えている事実（OBS_V3_DESIGN §J.10）：イベント列だけから作る
+mod facts;
+pub use facts::{SeenFacts, seen_facts};
 // 観測の新しい版（OBS_V2_PLAN）のための計算。analysis の横に足した（今の関数は変えない）
 mod outlook;
 pub use outlook::{
