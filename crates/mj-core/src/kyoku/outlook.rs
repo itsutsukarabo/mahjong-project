@@ -293,8 +293,10 @@ pub enum SkipKind {
 }
 
 /// 役を見たポンの先読み（OBS_V2_PLAN §2.3）
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PonYakuLook {
+    /// 選んだ打牌の種類（下の値はどれもこの牌を切った後。OBS_V3_DESIGN §J.11 の「形を保つ牌」、2026-12-19 に足した。ほかの値は前と同じ）
+    pub discard: TileKind,
     /// 鳴いた後に役があるか（役牌の刻子、喰いタンの形、手の中の役牌の暗刻）
     pub yaku: bool,
     /// 役がある打牌の中で一番良いもの（なければ全部の中で一番良いもの）の後のシャンテン数
@@ -1189,6 +1191,7 @@ impl SeatView {
             let dama = info.map_or(0, |w| w.dama_remaining);
             let yaku = yakuhai_set || tanyao || anko || dama > 0;
             let cand = PonYakuLook {
+                discard: TileKind::new(d as u8).expect("kind"),
                 yaku,
                 shanten: s.shanten,
                 ukeire: s.ukeire,
@@ -1570,6 +1573,11 @@ mod tests {
         ]);
         let p2 = v2.pon_yaku_lookahead(&rules, &calc, six).expect("pair");
         assert!(p2.yaku, "9s を切ればタンヤオの形（喰いタンあり）");
+        assert_eq!(
+            p2.discard,
+            TileKind::new(k("9s") as u8).unwrap(),
+            "選んだ打牌は 9s"
+        );
         rules.calls.kuitan = false;
         let p3 = v2.pon_yaku_lookahead(&rules, &calc, six).expect("pair");
         assert!(

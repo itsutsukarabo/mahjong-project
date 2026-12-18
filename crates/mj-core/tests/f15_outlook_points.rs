@@ -523,6 +523,21 @@ fn check(k: &Kyoku, seat: u8, choices: &[Action], calc: &ShantenCalc, seen: &mut
                 })
             });
         assert!(same, "{at} {a} {hand:?} {look:?}");
+        // 選んだ打牌（`discard`）：ポンした種類でなく手にあり、それを切った後の答えが先読みの値と同じ
+        assert_ne!(look.discard, x.kind(), "{at} {a} {look:?}");
+        let i = rest
+            .iter()
+            .position(|t| t.kind() == look.discard)
+            .expect("the chosen discard is in the hand");
+        let mut after = rest.clone();
+        after.remove(i);
+        let w = oracle(rules, &v, &after, &tiles, &sets, &nuki, None)
+            .expect("tenpai after the discard");
+        assert_eq!(
+            (w.dama_remaining, w.dama_points),
+            (look.dama_remaining, look.dama_points),
+            "{at} {a} {look:?}"
+        );
         seen.pon_look += 1;
         seen.pon_look_seven += u32::from(x.kind().num() == Some(7));
     }
