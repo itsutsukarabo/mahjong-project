@@ -300,7 +300,7 @@ AI の判断の記録・行動確率・価値の推定などは牌譜に混ぜ�
   - ほかの席のロン・鳴きが先に決まった応答は、その席の選んだ行動が牌譜に残らない（例：ポンを選んだが、ほかの席のロンが優先された）。注釈の `decision` はロン以外の選択肢のどれでもよい（2026-12-05、D-134 の作業で直した。前は約 4〜10% の牌譜の注釈を読み違えていた）
 
 ## 7. サンプル（1局分）
-- ファイル：`docs/spec/samples/sample_full.jsonl`（全情報版）、`sample_public.jsonl`（公開情報版）、`sample_annot.jsonl`（注釈）
+- ファイル：`docs/spec/samples/sample_full.jsonl`（全情報版）、`sample_public.jsonl`（公開情報版）、`sample_annot.jsonl`（注釈）、`sample_d173_full.jsonl`・`sample_d173_public.jsonl`（2026-12-18 の三麻のルールの値の直し〔D-173〕の後の値の全情報版・公開情報版。先頭の `rules` だけが違う）
 - 生成と検証：`python -I docs/spec/samples/make_sample_log.py`（`--check` で、コミット済みのファイルと一致するかも確かめる。CI で実行）
   - 検証内容：配牌＋牌山＝三麻108枚、ツモが `pile` の先頭・嶺上が末尾と一致、打牌・副露の牌が手牌にある、打牌後の枚数、点数の合計、公開版と3つ組が一致、注釈のキーが存在するイベントを指す
 - Rust 側の検証：`cargo test -p mj-log`（`redact(全情報版)` が `sample_public.jsonl` と1行ずつ一致、`wall_commit` の再計算、`rules` が `Rules` として読めること）
