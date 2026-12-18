@@ -24,6 +24,16 @@ describe("horaPayments", () => {
   it("splits honba and kyotaku off a ron but writes no tsumo text", () => {
     expect(horaPayments(hora(2, 0, 12000, [-14000, 0, 17000]), 0)).toMatchObject({ text: null, honba: 2000, kyotaku: 3000 }); // rulebot k2
   });
+  // 上の三麻の値は試験用の牌譜（rulebot.mjlog.jsonl）の、直す前の本場の値（ロン 1000・ツモ 1 人 500、今の tenhou-sanma-v1）。
+  // 分け方は本場の値を使わないので、直した後の値（天鳳三麻・雀魂三麻ともロン 200・ツモ 1 人 100、2026-12-18）でも同じに分かれる
+  it("splits the corrected sanma honba (ron 200, tsumo 100 each) the same way", () => {
+    // 子のツモ 2,000・4,000、2 本場（1 人 100 × 2 本場）、供託 1 本
+    expect(horaPayments(hora(1, 1, 6000, [-2200, 7400, -4200]), 2)).toMatchObject({ text: "2,000・4,000", honba: 400, kyotaku: 1000 });
+    // 親のツモ 6,000オール、1 本場（1 人 100）
+    expect(horaPayments(hora(0, 0, 12000, [12200, -6100, -6100]), 0)).toMatchObject({ text: "6,000オール", honba: 200, kyotaku: 0 });
+    // ロン 12,000、3 本場（200 × 3）、供託 2 本
+    expect(horaPayments(hora(2, 0, 12000, [-12600, 0, 14600]), 0)).toMatchObject({ text: null, honba: 600, kyotaku: 2000 });
+  });
   it("falls back to the per-seat list for pao or uneven values", () => {
     const pao = horaPayments(hora(1, 1, 24000, [-24000, 24000, 0], 0), 2);
     expect(pao.text).toBeNull();
