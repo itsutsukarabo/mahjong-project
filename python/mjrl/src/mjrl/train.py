@@ -440,6 +440,10 @@ class Trainer:
             row["gpu"]["torch_max_allocated_mb"] = torch.cuda.max_memory_allocated() / 2**20
             row["gpu"]["torch_max_allocated_collect_mb"] = collect_peak
             row["gpu"]["torch_max_reserved_mb"] = torch.cuda.max_memory_reserved() / 2**20
+            # D-138 の a の確かめ（オーナー 2026-12-19）：上限に当たって手元の分を手放して取り直した回数・メモリ不足の回数（始めからの累計）
+            ms = torch.cuda.memory_stats()
+            row["gpu"]["num_alloc_retries"] = int(ms.get("num_alloc_retries", 0))
+            row["gpu"]["num_ooms"] = int(ms.get("num_ooms", 0))
             torch.cuda.reset_peak_memory_stats()
         # 2026-12-10：PC 本体のメモリ（学習のプロセスと PC の空き、GB）
         from .hostmem import free_gb, process_gb
