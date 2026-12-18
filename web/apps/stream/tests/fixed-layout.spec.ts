@@ -9,6 +9,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Page, expect, test } from "./fixture";
 import { testPort } from "./ports";
+import { tipWidths } from "./tip-lines";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const app = join(here, "..");
@@ -351,6 +352,14 @@ async function panelFits(page: Page, now: number, idle: boolean): Promise<void> 
     expect(seen.filter((x) => !x.ok), `${p}${idle ? "（休止中）" : ""}`).toEqual([]);
   }
 }
+
+// 言葉の説明は全部 1 行（2026-12-18 オーナー、STREAM_UI §3.4）。固定レイアウトの欄が一番狭い（2026-12-18 の測りで余り 39px）
+test("every explanation of the words fits in one line in the fixed layout", async ({ page }) => {
+  await open(page, "&seat=0&tip=1");
+  const res = await tipWidths(page);
+  expect(res.texts.length).toBe(21);
+  expect(res.over, JSON.stringify(res)).toEqual([]);
+});
 
 test("the learning panel turns its middle page: graphs 1, graphs 2 with the rating, the latest evaluation", async ({ page }) => {
   test.setTimeout(120_000);

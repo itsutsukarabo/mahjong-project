@@ -10,6 +10,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Page, expect, test } from "./fixture";
 import { testPort } from "./ports";
+import { tipWidths } from "./tip-lines";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const app = join(here, "..");
@@ -449,15 +450,23 @@ test("rotates short explanations of the words", async ({ page }) => {
     await page.evaluate((n) => window.__stream.tip(n), i);
     await expect(tip).toContainText(word);
   }
-  // 第23版（2026-12-12 オーナー）：判断カードの「想定pt差」の意味（＋ は AI の予測で選んだ手より良いと見ている手。予測はまだ粗い）
+  // 第23版（2026-12-12 オーナー）の「想定pt差」。2026-12-18 から 1 行の説明（オーナー）
   let found = "";
   for (let n = 0; n < 60 && !found; n++) {
     await page.evaluate((x) => window.__stream.tip(x), n);
     const t = await tip.innerText();
     if (t.startsWith("想定pt差")) found = t;
   }
-  expect(found).toContain("選んだ手より良いと見ている手");
-  expect(found).toContain("選んだ手が悪いとは限らない");
+  expect(found).toBe("想定pt差：選んだ手との想定ptの差");
+});
+
+// 言葉の説明は全部 1 行（2026-12-18 オーナー、STREAM_UI §3.4）。折り返さずに並べた幅が欄の幅に収まる
+test("every explanation of the words fits in one line", async ({ page }) => {
+  await open(page, "&speed=100000&tip=1");
+  const res = await tipWidths(page);
+  expect(res.texts.length).toBe(21);
+  expect(new Set(res.texts).size).toBe(21);
+  expect(res.over, JSON.stringify(res)).toEqual([]);
 });
 
 const compare = !!process.env.CI && process.platform === "linux";

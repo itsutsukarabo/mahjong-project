@@ -293,7 +293,7 @@ test("shows the behavior metrics page with the change from the last evaluation",
     }
     return out.join("\n");
   });
-  for (const w of ["打ち方の指標", "立直の確率", "一番広い待ちを選ぶ", "ポン（役が確定する・しない）", "ポンの後に一番良い打牌", "役のないポンが役なしで終わる", "立直に現物があるのに危ない牌", "立直への放銃率"]) expect(tips).toContain(w);
+  for (const w of ["打ち方の指標", "立直の確率", "一番広い待ち", "ポン：", "ポンの後", "役のないポン", "危ない牌", "立直への放銃率"]) expect(tips).toContain(w);
   expect(errors).toEqual([]);
 });
 
