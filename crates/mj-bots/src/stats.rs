@@ -32,7 +32,8 @@ pub fn rare_events(events: &[Event]) -> Vec<&'static str> {
     let mut prev_non_dora: Option<&Event> = None;
     let mut prev_tsumo_after_kita = false;
     let mut ron_targets: Vec<u8> = Vec::new();
-    let mut last_non_hora: Option<&Event> = None;
+    // 和了・ドラ表示を除いた最後のイベント（北抜きへのロンの判定に使う）
+    let mut last_play: Option<&Event> = None;
     for e in events {
         match e {
             Event::Ryukyoku(r) => match r.reason {
@@ -71,8 +72,10 @@ pub fn rare_events(events: &[Event]) -> Vec<&'static str> {
                         out.push("double_ron");
                     }
                     ron_targets.push(h.target);
-                    // 北抜きへのロン：和了の前の最後のイベント（同時の和了を除く）が北抜き
-                    let after_kita = matches!(last_non_hora, Some(Event::Kita { .. }));
+                    // 北抜きへのロン：和了の前の最後のイベント（同時の和了と、ドラ表示を除く）が北抜き。
+                    // 北抜きの宣言でカンドラをめくる卓（dora.kita_ron_precedes_pending_kan_dora = false、D-173）では
+                    // 「北抜き → ドラ → 和了」の並びになる
+                    let after_kita = matches!(last_play, Some(Event::Kita { .. }));
                     if after_kita {
                         out.push("ron_on_kita");
                         if has(Yaku::Ippatsu) {
@@ -108,8 +111,8 @@ pub fn rare_events(events: &[Event]) -> Vec<&'static str> {
         if !matches!(e, Event::Dora { .. }) {
             prev_non_dora = Some(e);
         }
-        if !matches!(e, Event::Hora(_)) {
-            last_non_hora = Some(e);
+        if !matches!(e, Event::Hora(_) | Event::Dora { .. }) {
+            last_play = Some(e);
         }
     }
     out

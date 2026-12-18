@@ -24,6 +24,5 @@ rinshan = "N"
 dora = "S 8p"
 
 [expect]
-# rare に ron_on_kita を書かない：雀魂（新）は「北抜き → ドラ → 和了」の並びになり、mj_bots::stats::rare_events
-# （和了の直前が北抜きかで数える）が数えないため（2026-12-18。数え方の直しは mj-bots の持ち主に相談）
 hora = [{ seat = 2, from = 1, yaku = ["ittsu"] }]
+rare = ["ron_on_kita"]
