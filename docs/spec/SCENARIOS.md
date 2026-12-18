@@ -33,11 +33,15 @@ status = "requested"
 | 局面 | 表の行 | ルール | 比べる相手 | 状態 |
 |---|---|---|---|---|
 | [槍槓（三麻）](#chankan-sanma) | 槍槓 | tenhou-sanma | riichienv | テストあり |
+| [続けた加槓への槍槓と、前の加槓のカンドラ](#chankan-second-kakan-kan-dora) | 後めくりのカンドラ | tenhou-sanma | riichienv | テストあり |
 | [槍槓（四麻）](#chankan-yonma) | 槍槓 | test-yonma | majiang | テストあり |
 | [地和（三麻）](#chiihou-sanma) | 天和・地和 | tenhou-sanma | riichienv | テストあり |
 | [地和（四麻）](#chiihou-yonma) | 天和・地和 | test-yonma | majiang | テストあり |
+| [大明槓の後の打牌へのロンとカンドラ](#daiminkan-discard-ron-kan-dora) | 後めくりのカンドラ | tenhou-sanma | riichienv | テストあり |
+| [2 人で 4 回の槓の後の北抜き（mjsoul-sanma）](#kita-after-suukan-mjsoul) | 四槓散了 | mjsoul-sanma | riichienv | テストあり |
+| [2 人で 4 回の槓の後の北抜き（tenhou-sanma）](#kita-after-suukan-tenhou) | 四槓散了 | tenhou-sanma | riichienv | テストあり |
 | [北抜きの補充での嶺上開花とカンドラ](#kita-rinshan-kan-dora) | 北抜きの補充での嶺上開花 | tenhou-sanma | riichienv | テストあり |
-| [4翻30符の切り上げ満貫（三麻）](#mangan-4han30fu-kiriage) | 点数の区分 | tenhou-sanma | 仕様テストのみ | テストあり |
+| [4翻30符の切り上げ満貫（三麻）](#mangan-4han30fu-kiriage) | 点数の区分 | tenhou-sanma-v1 | 仕様テストのみ | テストあり |
 | [流し満貫（三麻）](#nagashi-sanma) | 流し満貫 | tenhou-sanma | riichienv | テストあり |
 | [流し満貫（四麻）](#nagashi-yonma) | 流し満貫 | test-yonma | majiang | テストあり |
 | [包：複合役満（大三元＋字一色）](#pao-compound) | 包 | tenhou-sanma | riichienv | テストあり |
@@ -46,6 +50,7 @@ status = "requested"
 | [包：大四喜のロン（四麻）](#pao-daisuushii-ron) | 包 | test-yonma | majiang | テストあり |
 | [包：大四喜のツモ（四麻）](#pao-daisuushii-tsumo) | 包 | test-yonma | majiang | テストあり |
 | [北抜きへのロンでの一発](#ron-on-kita-ippatsu) | 北抜きへのロンでの一発 | tenhou-sanma | riichienv | テストあり |
+| [大明槓の後の北抜きへのロンとカンドラ](#ron-on-kita-kan-dora) | 後めくりのカンドラ | tenhou-sanma | riichienv | テストあり |
 | [北抜きへのロン](#ron-on-kita) | 北抜きへのロン | tenhou-sanma | riichienv | テストあり |
 | [四槓散了（三麻）](#suukaikan-sanma) | 四槓散了 | tenhou-sanma | riichienv | テストあり |
 | [四槓散了（四麻）](#suukaikan-yonma) | 四槓散了 | test-yonma | majiang | テストあり |
@@ -58,6 +63,13 @@ status = "requested"
 - **局面**：席0（親）は 4p・6p の嵌張で 5p 待ち（一気通貫）。席2 が切った 5p を席1 がポンする（席0 はこのときロンを見送る）。席1 が後で赤の 5p をツモって加槓し、その 5p で席0 がロンする
 - **期待される結果**：席0 の和了に槍槓が付く（一気通貫と合わせて）。見送りの同巡フリテンは席0 の次の打牌で解けている
 - **出典**：天鳳 ルール（https://tenhou.net/man/）「槍槓」
+
+### 続けた加槓への槍槓と、前の加槓のカンドラ
+<a id="chankan-second-kakan-kan-dora"></a>`fixtures/scenarios/chankan-second-kakan-kan-dora.toml`
+
+- **局面**：席1 が中と 3s をポンし、ツモった中を加槓、嶺上牌の 3s を続けて加槓する。席2 が 3s を槍槓する。1 つ目の加槓のカンドラ表示牌は 8p（ドラ 9p、席2 が 1 枚）
+- **期待される結果**：天鳳は槍槓の判定が先で、1 つ目の加槓のドラは槍槓が通った後にめくる（乗らない。dora.chankan_precedes_pending_kan_dora = true）。雀魂は 2 つ目の加槓の宣言でめくる（乗る）
+- **出典**：天鳳 ルール（https://tenhou.net/man/）「続く嶺上の直前」・オーナー 2026-12-18（D-173）・RiichiEnv 0.4.12 GameRule
 
 ### 槍槓（四麻）
 <a id="chankan-yonma"></a>`fixtures/scenarios/chankan-yonma.toml`
@@ -79,6 +91,27 @@ status = "requested"
 - **局面**：鳴きのない第1巡に、子の席1 が第1ツモで和了する（四麻）
 - **期待される結果**：地和（役満）
 - **出典**：test-yonma（四麻の比較用ルール）・majiang-core の lib/hule.js
+
+### 大明槓の後の打牌へのロンとカンドラ
+<a id="daiminkan-discard-ron-kan-dora"></a>`fixtures/scenarios/daiminkan-discard-ron-kan-dora.toml`
+
+- **局面**：席0 が東を暗槓して中を切り、席1 が大明槓する。席1 が嶺上牌の 1s をツモ切りし、席2 がロンする。大明槓のカンドラ表示牌は 8p（ドラ 9p、席2 が 1 枚）
+- **期待される結果**：大明槓のカンドラは打牌の直後・応答の前にめくり、その打牌へのロンに乗る（dora.kan_dora_timing = ankan_immediate。凍結した v1 は乗らない）
+- **出典**：天鳳 ルール（https://tenhou.net/man/）「明槓/加槓は後めくり（打牌または続く嶺上の直前）」・オーナー 2026-12-18（D-173）
+
+### 2 人で 4 回の槓の後の北抜き（mjsoul-sanma）
+<a id="kita-after-suukan-mjsoul"></a>`fixtures/scenarios/kita-after-suukan-mjsoul.toml`
+
+- **局面**：席0 が東・南、席1 が西・白を暗槓し、席1 の嶺上牌の北を抜く。4 つ目の槓は暗槓なのでドラは見えている
+- **期待される結果**：雀魂は北抜きでは流局せず、次の打牌が通ったところで四槓散了（draws.kita_after_fourth_kan_aborts = false）。もう一方のルールでは台本が合わないので、差分テストでは除外になる
+- **出典**：オーナー 2026-12-18（D-173）・RiichiEnv 0.4.12 GameRule・state_3p/sanma.rs
+
+### 2 人で 4 回の槓の後の北抜き（tenhou-sanma）
+<a id="kita-after-suukan-tenhou"></a>`fixtures/scenarios/kita-after-suukan-tenhou.toml`
+
+- **局面**：席0 が東・南、席1 が西・白を暗槓し、席1 の嶺上牌の北を抜く。4 つ目の槓は暗槓なのでドラは見えている
+- **期待される結果**：天鳳は北抜きが通ったところで四槓散了（draws.kita_after_fourth_kan_aborts = true）。もう一方のルールでは台本が合わないので、差分テストでは除外になる
+- **出典**：オーナー 2026-12-18（D-173）・RiichiEnv 0.4.12 GameRule・state_3p/sanma.rs
 
 ### 北抜きの補充での嶺上開花とカンドラ
 <a id="kita-rinshan-kan-dora"></a>`fixtures/scenarios/kita-rinshan-kan-dora.toml`
@@ -149,6 +182,13 @@ status = "requested"
 - **局面**：席1 が北の単騎で立直する。一発の巡目のうちに席0 が北を抜き、席1 がその北でロンする
 - **期待される結果**：席1 の和了にダブル立直（第1巡の立直）・一発が付く（D-046：天鳳三麻・雀魂三麻とも「つく」）
 - **出典**：オーナー確認（2026-11-28）D-046
+
+### 大明槓の後の北抜きへのロンとカンドラ
+<a id="ron-on-kita-kan-dora"></a>`fixtures/scenarios/ron-on-kita-kan-dora.toml`
+
+- **局面**：席1 が席0 の中を大明槓し、嶺上牌の北を抜く。席2 が北の単騎でロンする（一気通貫・發）。大明槓のカンドラ表示牌は 8p（ドラ 9p、席2 が 1 枚）
+- **期待される結果**：天鳳は北へのロンの判定が先で乗らない（dora.kita_ron_precedes_pending_kan_dora = true）。雀魂は北抜きの宣言でめくって乗る（false）
+- **出典**：オーナー 2026-12-18（D-173）・RiichiEnv 0.4.12 GameRule
 
 ### 北抜きへのロン
 <a id="ron-on-kita"></a>`fixtures/scenarios/ron-on-kita.toml`
