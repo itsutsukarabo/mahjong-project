@@ -436,7 +436,7 @@ impl Kyoku {
   - どの席から見た値か：`seat` から見た値。相手の流し満貫も含む（捨て牌と鳴かれたかは全員に見えている）
 - **関わるルールのキー**（エンジンの今の動き：`kyoku.rs` の `interrupt`・`break_ippatsu_all`・`apply_call`・北抜き・加槓・荒牌流局の `nagashi`）
   - 一発：`dora.ippatsu`、`dora.ippatsu_on_chankan`（加槓で消えるのが通った後か）、`kita.breaks_ippatsu`、`kita.ippatsu_on_kita_ron`
-  - 第 1 巡：`kita.breaks_first_turn`、`kita.inherit` ほか（FEVER_RULES_PLAN 416 行：天和・地和・九種九牌は `breaks_first_turn = false` だけでは残らない）
+  - 第 1 巡：`kita.breaks_first_turn`、`kita.replacement_draw`（`inherit` のとき元の引きを引き継ぐ。FEVER_RULES_PLAN 416 行：天和・地和・九種九牌は `breaks_first_turn = false` だけでは残らない）
   - 流し満貫：`draws.nagashi_mangan`（false なら 3 欄とも 0）、`draws.nagashi_with_own_calls`、`tiles.seven_as_nine`（7 を 9 として么九牌に数える、D-171）、`draws.nagashi_value`（値は欄に入れない。役満か満貫かは `rules_x3` で見える）
 - **見えている情報だけか（テスト）**：`tests/obs_x3.rs` と同じやり方で、隠れた牌（他家の手牌・他家のツモ・山・めくっていない表示牌・裏ドラ）を書き換えたイベント列で同じ値になることを確かめる。加えて、エンジンの本物の値（`Player::ippatsu`・`uninterrupted`・`Player::nagashi`）と、自己対戦の全部の判断で一致することを確かめる（一発は自分が立直しているときの `Player::ippatsu`、流し満貫は 3 席とも）。天鳳三麻・雀魂三麻・フィーバー三麻で、それぞれの値が 1 になる場面が 20 以上あること
 - **フィーバー三麻での扱い**
