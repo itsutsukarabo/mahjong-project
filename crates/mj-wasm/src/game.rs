@@ -58,7 +58,8 @@ pub fn game_rules_for(length: Length) -> Rules {
     }
 }
 
-/// 対局のルールのプリセット（GAME_PROTOCOL §2 の `config.rules`）。名前はプリセットの `meta.id`
+/// 対局のルールのプリセット（GAME_PROTOCOL §2 の `config.rules`）。名前はプリセットの `meta.id`。
+/// ただし `tenhou-sanma` は、当面は凍結の `tenhou-sanma-v1` の値で打つ（`game_rules_for`。やり取りの名前は変えない）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Preset {
     Tenhou,
@@ -1287,6 +1288,36 @@ mod tests {
         assert!(s.finished_log().is_err());
         play(&mut s, &mut chooser(3));
         assert!(s.finished_log().is_ok());
+    }
+
+    /// 天鳳三麻の対局は、当面は凍結の `tenhou-sanma-v1`（直す前の本場 ロン 1000・ツモ 1 人 500 など）で打つ。
+    /// s3@u560 がこの値で学んだため（オーナー 2026-12-18、SANMA_RULES_FIX_PLAN §6 の 3）。牌譜の 1 行目のルールにもその値が出る
+    #[test]
+    fn tenhou_games_play_the_frozen_v1_values() {
+        let v1 = presets::tenhou_sanma_v1();
+        assert_eq!(game_rules_for(Length::Hanchan), v1);
+        assert_ne!(game_rules_for(Length::Hanchan), presets::tenhou_sanma());
+        assert_eq!(game_rules_for(Length::Single), presets::with(&v1, SINGLE));
+        assert_eq!(
+            Preset::Tenhou.rules(Length::Single).unwrap(),
+            game_rules_for(Length::Single)
+        );
+        assert_eq!(
+            Preset::Fever.rules(Length::Single).unwrap(),
+            presets::fever_sanma()
+        );
+        let mut s = Session::new(cfg(3, 2)).unwrap();
+        play(&mut s, &mut chooser(3));
+        let log = s.finished_log().unwrap();
+        let head: Value = serde_json::from_str(log.lines().next().unwrap()).unwrap();
+        let r = &head["rules"];
+        assert_eq!(head["type"], "game_start");
+        assert_eq!(r["points"]["honba_ron"], 1000);
+        assert_eq!(r["points"]["honba_tsumo_each"], 500);
+        assert_eq!(r["riichi"]["pure_karaten_riichi"], true);
+        assert_eq!(r["dora"]["kan_dora_timing"], "ankan_immediate_after_pass");
+        assert_eq!(r["draws"]["keishiki_tenpai"], "any");
+        assert_eq!(r["table"]["length"], "single");
     }
 
     #[test]
