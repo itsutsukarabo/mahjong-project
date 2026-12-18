@@ -1114,6 +1114,21 @@ fn rule_ext_keys() -> Vec<String> {
     mj_features::obs::rule_ext_keys()
 }
 
+/// 版 3 の `rules_x3` の列の名前（`rules` 129 列 ＋ `rules_ext` の固定の一覧。CURRICULUM_V2 §16 の 1。重ならない名前：
+/// `キー`・`キー[i]`・`キー=値`）。チェックポイントに残し、読み込むときに始まりが同じかを確かめる
+#[pyfunction]
+fn rules_x3_keys() -> Vec<String> {
+    mj_features::obs::rules_x3_keys()
+}
+
+/// 版 3 の `rules_x3` の値（列ごとにルールに依らない固定の割る数で割って ±4 で切る。CURRICULUM_V2 §16 の 3）。
+/// `rules` はプリセットの名前、`overrides` は上書きの TOML（空なら上書きなし）
+#[pyfunction]
+#[pyo3(signature = (rules, overrides = ""))]
+fn rules_x3(rules: &str, overrides: &str) -> PyResult<Vec<f32>> {
+    Ok(mj_features::obs::rules_x3(&build_rules(rules, overrides)?))
+}
+
 /// 補助タスクのラベルの区画（名前, 次元）
 #[pyfunction]
 fn aux_sections() -> Vec<(String, usize)> {
@@ -1150,6 +1165,8 @@ fn mj_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(game_seed, m)?)?;
     m.add_function(wrap_pyfunction!(rule_feature_keys, m)?)?;
     m.add_function(wrap_pyfunction!(rule_ext_keys, m)?)?;
+    m.add_function(wrap_pyfunction!(rules_x3_keys, m)?)?;
+    m.add_function(wrap_pyfunction!(rules_x3, m)?)?;
     m.add_function(wrap_pyfunction!(validate_annotations, m)?)?;
     Ok(())
 }

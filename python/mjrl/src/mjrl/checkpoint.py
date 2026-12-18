@@ -72,3 +72,27 @@ def latest(ckpt_dir: Path) -> Path | None:
 
 def load(path: Path, dev: torch.device) -> dict:
     return torch.load(path, map_location=dev, weights_only=False)
+
+
+RULES_X3_KEY = "rules_x3_keys"
+
+
+def rules_x3_meta() -> dict:
+    """チェックポイントに残す `rules_x3` の列の名前の一覧（CURRICULUM_V2 §16 の 1。フィーバーのモデル〔F1-6〕が読む配列）"""
+    import mj_py
+
+    return {RULES_X3_KEY: list(mj_py.rules_x3_keys())}
+
+
+def check_rules_x3(saved: list[str], current: list[str]) -> int:
+    """読み込むときの確かめ：保存した列の名前の一覧が、今の一覧の始まりと同じか。同じなら読む列の数（保存した数）を返す。
+
+    新しい列は末尾に足すだけの決まり（CURRICULUM_V2 §16 の 1）なので、今の一覧の方が長いのはよい（足した列はモデルが読まない）。
+    途中の名前が違う・今の方が短いときは、並びが変わったので止める。
+    """
+    if len(saved) > len(current):
+        raise ValueError(f"rules_x3: saved {len(saved)} columns, current only {len(current)}")
+    for i, (a, b) in enumerate(zip(saved, current)):
+        if a != b:
+            raise ValueError(f"rules_x3: column {i} was {a!r}, now {b!r}")
+    return len(saved)

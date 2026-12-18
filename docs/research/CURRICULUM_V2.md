@@ -494,6 +494,9 @@
 
 1. **`rules_ext` の列の順の固定**（案 A）：フィーバーの牌譜 v0.9 と、フィーバー三麻だけに効く 2 つのキー（`pocchi.win_tile`・`yakuman.suuankou_han_tanki`）の**両方が main に入った後の 95 列**を始まりとして固定の一覧にする（オーナー 2026-12-19 の直し：`pocchi.win_tile` は列挙のキーで値ごとに 1 列の 2 列。0〜58 番は今のまま、59 番に `yakuman.suuankou_han_tanki`、前の 59〜91 番は 60〜92 番、93・94 番が `pocchi.win_tile`〔`max_with_alice`・`points_then_alice`〕。`rules` と合わせて 129 ＋ 95 ＝ 224。前は 94 列、その前は「今の 92 列」）。列には重ならない名前を付け（`キー=値`・`キー[i]`）、新しい列は末尾に足すだけにする。モデルのチェックポイントに列の名前の一覧を残し、読み込むときに始まりが同じかを確かめる。
    作るのは上の 2 つが main に入った後。OBSERVATION §5.5 と DEV_SETUP 315 行は、直す前に文の案をオーナーに報告する。`tools/check_key_lists.py` の直しはフィーバー
+   - **作った所（2026-12-19、7f1f8a6 の後）**：`crates/mj-features/src/obs/rules_x3.rs` の `RULES_EXT_COLUMNS`（名前, 割る数）の 95 列。始まりの 95 列は `RULES_EXT_START`、指紋 `ebfd66ca…`（`tests/obs_rules_x3.rs` の `the_first_95_columns_are_frozen`）。名前は真偽・整数が `キー`、順位ごとが `キー[i]`、列挙・集合が値ごとに `キー=値`（今の `rule_ext_keys` は `v1` にない列挙を `キー` だけで並べていたので、そこだけ名前が違う。`rule_ext_keys`・`rule_ext_features` の並び・値は変えていない）。
+     カタログから出る列と一覧が名前も割る数も同じでないと `the_list_covers_the_catalog_and_nothing_else` が落ちる（カタログに項目・値を足したら、一覧の末尾に足す）。
+     チェックポイント：`mjrl.checkpoint.rules_x3_meta()`（`rules_x3_keys` の一覧）を残し、読み込むときに `check_rules_x3(保存した一覧, 今の一覧)`（始まりが同じなら読む列の数を返す。途中が違う・今の方が短いなら止める）。フィーバーのモデル（F1-6）を作るときに学習・評価の読み込みにつなぐ
 2. **本物のフィーバーのプリセットでの観測のテスト**（牌譜 v0.9 で、`f15_obs_missed.rs`・`f15_obs_values.rs` のフィーバーの場面は 3 つのキーを false にしたルール `fever_before_0_9` で回すようになったため）：
    1. `f15_obs_values.rs` の `fields_match_the_engine_in_random_fever_kyoku` を `presets::fever_sanma`（3 つのキーが true）でも回す。自動の和了・抜き・暗槓の後の観測（持ち点・抜いた枚数・フィーバーの席・ダブルか）がエンジンと一致すること。場面の数えに「自動の和了の後」「抜きでの昇格の後」「自動の暗槓・抜きの後」を足す
    2. 自動の和了のルールで、立直の人のフリテンの欄（`state_x` の 0〜2・`tile_x` の 0）がエンジンの `furiten_flags` と一致する（見送りが起きない）
@@ -504,6 +507,10 @@
 3. **`rules`・`rules_ext` の値の大きさのそろえ方（決まったこと：案 1。オーナー 2026-12-18）**：列ごとに、ルールに依らない固定の割る数を決め、1 の列の一覧（`RULES_EXT_COLUMNS`）に一緒に書く。そのうえで ±4 で切る。割る数を決めていない列があればテストが落ちる。
    新①からの三麻のモデルが読む `policy` の `rules` 区画は直さない（D-147）。フィーバーのモデル（F1-6）は、`policy` の `rules` 区画ではなく、そろえた `rules`・`rules_ext` を OBS_V3 の別の配列で読む（配列の形の案に入れて、作る前に報告する）。
    作るのは 1 と同じく、フィーバーの牌譜 v0.9 が main に入った後。調べの道具は `crates/mj-features/examples/rules_scale_table.rs`（今の値：フィーバー三麻の `rules` 6 番 `table.extension_threshold` が 400、フィーバー三麻の点の小さな値 0.01〜0.1、同じ列で fu_han と han_linear の割る数が 100 倍違う）
+   - **作った所（2026-12-19）**：`mj_features::obs::rules_x3`（mj-py の `mj_py.rules_x3(rules, overrides)`・`mj_py.rules_x3_keys()`）。129 ＋ 95 ＝ 224 列。割る数（どのルールでも同じ）：
+     - `rules` 区画：点の整数と順位点は 10000（`RULES_V1_POINTS_DIV`。天鳳三麻・雀魂三麻の今の値と同じ）、ほかの整数は 10、真偽・列挙は 1。フィーバー三麻の `table.extension_threshold` は 40000 ÷ 10000 ＝ 4（今の `rules` の 400 は切れる大きさだった）
+     - `rules_ext`：点の整数は 10（`RULES_EXT_POINTS_DIV`。フィーバー三麻の値は 1〜10 点で、0.1〜1。1 翻のロン 2 点 → 0.2、`rake.fever_max` 10 点 → 1）、ほかの整数は 10（翻・枚。`yakuman.han_value` 40 → 4）、真偽・列挙は 1（`fever.trigger_nuki` は今と同じ枚数 ÷ 2）
+     - そのうえで ±4 で切る。6 つのプリセット（天鳳三麻・雀魂三麻・その v1・フィーバー三麻・試しの四麻）で切れる列はない（`values_match_the_current_sections_up_to_the_divisor`：今の `rules`・`rules_ext` と割る数の違いだけで同じ）
 4. **フィーバー三麻での打点の見込み（OBS_V3_DESIGN §B.1）**：han_linear では点が翻に比例し、翻の段（§H.2、満貫などの区分）の意味が違う。フィーバーのモデルで B をどの形で出すか（翻の数のまま・点の見込みなど）を F1-6 の前に決める（オーナー 2026-12-18）
 5. **フィーバーの卓で和了した人の見せた手（オーナー 2026-12-19）**：牌譜 v0.9 で、フィーバーの卓では局が続く和了（`hora.continues = true`）の行から局の終わりまで、和了した人の手が全員に見える（卓の状態の `SeatView.hand_open`、LOG_FORMAT §4.7 の 213 行。手は `hora.hand.tehai` の本当の牌になり、その後の自動の暗槓・抜き・ツモ切りで変わる。ツモった牌は切るまで見えない）。「人と AI は同じ情報を見る」原則なので、フィーバーのモデルの観測でも見せた手が見えるようにする。**どの配列にどう入れるかを F1-6 の前に決めて報告する**。三麻の新しいモデル（新①）には関係ない
    - 今の観測の側：`Event::Hora` の `continues = true` は `ViewEvent::FeverWin`（持ち点・裏ドラ・めくった牌）になり、`actor` と `tehai` は読んでいない（`crates/mj-features/src/obs.rs` 241 行）
