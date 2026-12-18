@@ -11,6 +11,7 @@
 pub mod obs;
 pub mod reward;
 pub mod wide;
+pub mod yaku_dist;
 
 use mj_core::action::Action;
 use mj_core::tile::{Tile, TileKind};
