@@ -469,7 +469,10 @@
    - `… --name s3d1_predict --log runs/launch_logs/s3d1_predict … --cpu -- $PY -m mjrl.predict_monitor --run runs/s3d1 --baseline runs/s3_ref/u560_h.pt --fixed-model runs/s3_ref/u560.pt --ranker-ckpt runs/s3/ckpt/u0000560.pt`
    - `… --name s3d1_tenpai --log runs/launch_logs/s3d1_tenpai … --cpu -- $PY -m mjrl.tenpai_watch --run runs/s3d1`
 4. **配信の牌譜を作るサーバー**：新しいポート **8793**（試しで使った番号で、今は空いている。127.0.0.1 だけ、環境は `.venv-stream`、CPU）
-   `… --name stream8793 --log runs/stream_logs/8793 … --cpu -- C:/Users/tetsu/mahjong-project/.venv-stream/Scripts/python.exe -m mjrl.stream_gen serve --run runs/s3d1 --out stream_s3d1 --port 8793 --threads 2 --prefill 3`
+   `… --name stream8793 --log runs/stream_logs/8793 … --cpu -- C:/Users/tetsu/mahjong-project/.venv-stream/Scripts/python.exe -m mjrl.stream_gen serve --run runs/s3d1 --out stream_s3d1 --port 8793 --threads 2 --prefill 3 --rules tenhou-sanma-v1`
+   - **`--rules`**（2026-12-18、オーナーの決定）：ルールの値の直し（SANMA_RULES_FIX_PLAN）の前に学んだモデル（s3・s3d1 など）を出している間は、`--rules tenhou-sanma-v1`（凍結の名前）を付けて旧の値で打つ。
+     付けなければ今までどおり実験の `config.json` の `env.rules` を使う（区切り 0 の後、旧の段の設定は `tenhou-sanma-v1`。それより前に作った `config.json` は `tenhou-sanma` のままで、新しい mj-py では直した値になる）。
+     凍結の名前は新しい mj-py にしかないので、`.venv-stream` の mj-py を作り直すのと、`--rules tenhou-sanma-v1` を付けて起動し直すのは同時に行う（2026-12-18 の時点の `.venv-stream` の mj-py は 12-16 22:00 の作りで、直す前の値・凍結の名前を知らない）
    - 起動は `runs/s3d1/ckpt/u0000010.pt` ができてから（それまで打つモデルがない）。新しいチェックポイントは自動で読み替える
    - `.venv-stream` の mj-py は 2026-12-12 18:43 に作ったもので、注釈の欄（rank・value_outlook・gap・全員の pt）はそろっている。**ただし `mjrl` は `C:/Users/tetsu/mahjong-stream`（c8eda3a）を読む。**
      候補の「選んだ手との差」（`vs_chosen_pt`、D-166 の 4）はこの版にないので、配信に出すなら、そのフォルダを新しい main に進めてから起動する

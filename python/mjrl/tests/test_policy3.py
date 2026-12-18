@@ -62,7 +62,7 @@ def models(seed: int = 0):
 
 def test_config_fills_rank_env_and_row_keys_only_for_policy3():
     c3 = cfg_s3(True)
-    assert c3.model.rank_rules == "tenhou-sanma" and c3.model.rank_overrides == c3.env.overrides()  # 半荘はプリセットの既定なので空
+    assert c3.model.rank_rules == "tenhou-sanma-v1" and c3.model.rank_overrides == c3.env.overrides()  # 半荘はプリセットの既定なので空
     assert set(RANK_KEYS) <= set(row_keys(c3))
     assert not set(RANK_KEYS) & set(row_keys(cfg_s3(False))), "今までの設定の学習の行は変えない（D-147）"
     assert set(RANK_KEYS) <= set(TENSOR_KEYS)

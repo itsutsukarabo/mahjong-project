@@ -14,7 +14,7 @@ from typing import Any
 
 @dataclass
 class EnvCfg:
-    rules: str = "tenhou-sanma"
+    rules: str = "tenhou-sanma-v1"  # 凍結の名前（旧の値、SANMA_RULES_FIX_PLAN §2）。新① からの設定は直した名前を書く
     # 1局戦（①・②）は single、③は hanchan
     length: str = "single"
     tables: int = 512

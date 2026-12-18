@@ -10,7 +10,7 @@ device = "cuda"
 seed = 3
 
 [env]
-rules = "tenhou-sanma"
+rules = "tenhou-sanma-v1"
 # ③：半荘（東南戦）
 length = "hanchan"
 tables = 1024

@@ -441,7 +441,7 @@ def main() -> None:
     s = sub.add_parser("summary")
     s.add_argument("files", nargs="+")
     s.add_argument("--branch", help="分岐の場面（comeback_probe の scenes.json）から Q3 の見込み")
-    s.add_argument("--rules", default="tenhou-sanma", help="by_ends（after_kyoku）に使うルール（打ったときと同じ）")
+    s.add_argument("--rules", default="tenhou-sanma-v1", help="by_ends（after_kyoku）に使うルール（打ったときと同じ）")
     s.add_argument("--overrides", default="", help="同じく上書き（半荘は空）")
     c = sub.add_parser("compare", help="打ち直した q1.json（新）が前の q1.json（旧）と同じ場面・同じ結果か")
     c.add_argument("old")

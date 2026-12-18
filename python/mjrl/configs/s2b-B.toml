@@ -12,7 +12,7 @@ device = "cuda"
 seed = 1
 
 [env]
-rules = "tenhou-sanma"
+rules = "tenhou-sanma-v1"
 length = "single"
 tables = 1024
 seed = 20261206

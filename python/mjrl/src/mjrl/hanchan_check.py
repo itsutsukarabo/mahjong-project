@@ -27,7 +27,7 @@ import torch
 from .model import x_env_kw
 from .rollout import TENSOR_KEYS, forward, to_device
 
-RULES = "tenhou-sanma"
+RULES = "tenhou-sanma-v1"  # 旧のモデルを旧の値で確かめる（凍結の名前、SANMA_RULES_FIX_PLAN §2）
 
 
 def play(games: int, seed: int, model, dev: torch.device, self_play: bool, tables: int = 64) -> tuple[list[dict], int, int]:

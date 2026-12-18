@@ -1683,3 +1683,19 @@ def test_d149_predict_audit_records_every_rule(tmp_path):
     # 全員の現物を切る候補は、本当の答えも必ず放銃しない（現物の数え方がエンジンのフリテンと矛盾しない）
     v = res["card"].get("deal_in/all_genbutsu")
     assert v is None or v["mean_label"] == 0.0
+
+
+def test_stream_rules_option_overrides_config_rules(tmp_path):
+    """配信の --rules（2026-12-18、オーナーの決定）：指定すると config.json の env.rules の代わりにその名前で打つ（牌譜の game_start.rules に出る）。
+    指定がなければ今までどおり config.json の名前"""
+    from mjrl.stream_gen import Generator
+
+    run = _stream_run(tmp_path)
+    # 本場 1 本のロンの額：凍結の名前 1000、直した名前 200（SANMA_RULES_FIX_PLAN §1 の 1）
+    for rules, want, honba in [(None, "tenhou-sanma-v1", 1000), ("tenhou-sanma", "tenhou-sanma", 200), ("tenhou-sanma-v1", "tenhou-sanma-v1", 1000)]:
+        g = Generator(run, tmp_path / f"stream_{rules}", ["latest", "latest", "rulebot"], ["greedy"], 1, 50, min_ckpt_age=0, rules=rules)
+        assert g.cfg.env.rules == want
+        m = g.play_one()
+        stem = g.games / f"{m['game_id']}.{m['selection']}"
+        ev = [json.loads(x) for x in stem.with_name(stem.name + ".mjlog.jsonl").read_text(encoding="utf-8").splitlines()]
+        assert ev[0]["type"] == "game_start" and ev[0]["rules"]["points"]["honba_ron"] == honba, ev[0]["rules"]["points"]

@@ -135,7 +135,7 @@ def test_d147_action_space_unchanged():
 def tiny_cfg():
     cfg = load(CONFIGS / "tiny-test.toml")
     # 金の値は直す前の値で取った：凍結した名前で回す（2026-12-18、SANMA_RULES_FIX_PLAN §2）
-    assert cfg.env.rules == "tenhou-sanma"
+    assert cfg.env.rules == "tenhou-sanma-v1"  # 既定は凍結の名前（区切り 0）
     cfg.env.rules = "tenhou-sanma-v1"
     cfg.env.threads = 1
     cfg.samples.every = 0

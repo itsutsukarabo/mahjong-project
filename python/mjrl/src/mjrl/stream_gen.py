@@ -87,13 +87,19 @@ class GenState:
 
 class Generator:
     def __init__(self, run: Path, out: Path, seats: list[str], modes: list[str], threads: int, keep: int, min_ckpt_age: float = 2.0,
-                 predict_detail: bool = True, max_lag: int = 0):
+                 predict_detail: bool = True, max_lag: int = 0, rules: str | None = None):
         torch.set_num_threads(max(1, threads))
         self.run = run
         self.out = out
         self.games = out / "games"
         self.games.mkdir(parents=True, exist_ok=True)
         self.cfg: Config = from_dict(json.loads((run / "config.json").read_text(encoding="utf-8")))
+        if rules:
+            # --rules（2026-12-18、オーナーの決定）：古いモデルの間は凍結の名前（tenhou-sanma-v1）で打つ。着順の予測の局の後の計算も同じ名前に
+            old = self.cfg.env.rules
+            self.cfg.env.rules = rules
+            if self.cfg.model.rank_rules == old:
+                self.cfg.model.rank_rules = rules
         self.run_name = self.cfg.name
         self.modes = modes
         self.keep = keep
@@ -469,7 +475,7 @@ def make_handler(gen: Generator, wait_seconds: float):
 
 def serve(a) -> None:
     gen = Generator(Path(a.run), Path(a.out), a.seats.split(","), a.modes.split(","), a.threads, a.keep, predict_detail=not a.no_predict_detail,
-                    max_lag=a.max_lag)
+                    max_lag=a.max_lag, rules=a.rules)
     stop = threading.Event()
     th = threading.Thread(target=gen.loop, args=(a.prefill, stop), daemon=True)
     th.start()
@@ -536,6 +542,8 @@ def main() -> None:
     ap.add_argument("--no-predict-detail", action="store_true", help="注釈に全部の候補の予測と切る前の読みを書かない（D-134。既定は書く）")
     ap.add_argument("--max-lag", type=int, default=0,
                     help="D-143：今のモデルより何更新古いモデルの作り置きまで渡すか（0 は今のモデルの局だけ。前の実験の局は渡さない）")
+    ap.add_argument("--rules", default=None,
+                    help="打つルールの名前（既定は実験の config.json の env.rules）。直す前のモデルの間は tenhou-sanma-v1（凍結の名前、SANMA_RULES_FIX_PLAN §2）")
     ap.add_argument("--wait", type=float, default=20.0, help="/api/next で作り置きがないとき待つ秒数（過ぎたら 503）")
     a, rest = ap.parse_known_args()
     if a.cmd == "stop":
