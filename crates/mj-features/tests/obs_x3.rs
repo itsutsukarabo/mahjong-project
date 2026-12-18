@@ -5,21 +5,25 @@
 //! 4. 漏れの検査：隠れた牌（他家の手牌・他家のツモ・山・めくっていない表示牌・裏ドラ）を書き換えても版 3 の配列が同じ
 //! 5. §D.3（OBS_V3_DESIGN §J.11 の検査 3）：大明槓・暗槓・加槓・北抜きの枠の待ちの残りが、エンジンの手・待ち・見えない枚数から数えた値と同じ。
 //!    切れる牌の印・形を保つ牌の印はエンジンの関数が入るまで 0、ポン・ほかの枠の待ちの残りも 0
+//! 6. 打点の見込み（§B.1 の検査を直した形）：ロンした判断の `state_x3` の見込みのロンの段が、牌譜の和了（`hora`）に付いた役の欄では、
+//!    本物の翻の段（`han_step_of(han, limit)`）以下。役が付いたのに見込みが 0（届かない）の数・段の差の分布も出す。フィーバーは 0
 
 use mj_bots::RuleBot;
 use mj_core::action::Action;
 use mj_core::agari::{Forms, mask_kinds};
 use mj_core::event::Event;
 use mj_core::game::{Game, WallSource};
-use mj_core::kyoku::YAKU_DIST;
+use mj_core::kyoku::{YAKU_DIST, han_step_of};
 use mj_core::rules::{Rules, presets};
 use mj_core::tile::{NUM_KINDS, Tile};
 use mj_core::wall::uniform_below;
+use mj_core::yaku::Yaku;
 use mj_features::obs::{
     ACT_X_PER, ACT_X3_PER, EST3, Observer, REV3, RewardInput, STATE_X, STATE_X3, TILE_HEAD,
     TILE_X_PER, TILE_X_PER_WIDE, TILE_X3_ROWS, YAKU3,
 };
 use mj_features::wide::is_wide;
+use mj_features::yaku_dist::FAMILIES as YAKU_FAMILIES;
 use rand_chacha::ChaCha8Rng;
 use rand_core::SeedableRng;
 
@@ -97,6 +101,35 @@ fn kan_waits(
     Some((sl, left as f32 / 12.0))
 }
 
+/// 打点の見込みの欄（役の距離の 19 本の順）に当たる、牌譜の和了の役
+fn est_family_has(f: usize, y: Yaku) -> bool {
+    use Yaku::*;
+    match f {
+        0 => matches!(y, Riichi | DoubleRiichi),
+        1 => y == Chiitoitsu,
+        2 => y == Tanyao,
+        3 => matches!(
+            y,
+            YakuhaiHaku | YakuhaiHatsu | YakuhaiChun | YakuhaiBakaze | YakuhaiJikaze | YakuhaiNorth
+        ),
+        4 => y == Pinfu,
+        5 => y == Iipeikou,
+        6 => y == Ryanpeikou,
+        7 => y == Chanta,
+        8 => y == Junchan,
+        9 => y == Ittsu,
+        10 => y == SanshokuDoukou,
+        11 => y == Toitoi,
+        12 => y == Sanankou,
+        13 => y == Shousangen,
+        14 => y == Honroutou,
+        15 => y == Honitsu,
+        16 => y == Chinitsu,
+        17 => matches!(y, Kokushi | Kokushi13),
+        _ => false,
+    }
+}
+
 /// 判断の数、0 でない役の距離の欄のあった候補の行の数、0 でない点差の条件の行の数、0 でない逆転条件の判断の数
 fn check(rules: Rules, games: u64, leak_every: usize) -> (usize, usize, usize, usize) {
     let bot = RuleBot::new(&rules);
@@ -110,6 +143,10 @@ fn check(rules: Rules, games: u64, leak_every: usize) -> (usize, usize, usize, u
     let forms = Forms::of(&rules);
     let (mut points, mut rows, mut outlook, mut rev) = (0, 0, 0, 0);
     let (mut kans, mut kan_waits_nonzero) = (0, 0);
+    // 6：ロンの判断の見込み（局の始めの行・判断の時の行の数・席・見込みのロンの段 19）と、段の差（本物 − 見込み）の数え
+    let est_at = 13 + mj_features::obs::YAKU3;
+    let mut rons: Vec<(Event, usize, u8, Vec<f32>)> = Vec::new();
+    let (mut est_checked, mut est_zero, mut est_diff) = (0usize, 0usize, [0usize; 10]);
     // 逆転条件の始まり（state_x3 の後ろの 45）
     let rev_at = STATE_X3 - REV3;
     for seed in 0..games {
@@ -193,6 +230,21 @@ fn check(rules: Rules, games: u64, leak_every: usize) -> (usize, usize, usize, u
                         x2.act_x[sl * ACT_X_PER..(sl + 1) * ACT_X_PER]
                     );
                 }
+                // 6：打点の見込み（フィーバーは 0）
+                let est = &x3.state_x[est_at..est_at + EST3];
+                if rules.fever.enabled() {
+                    assert!(est.iter().all(|&x| x == 0.0));
+                } else {
+                    assert!(est.iter().all(|&x| (0.0..=1.0).contains(&x)));
+                }
+                if d.choices.iter().any(|a| matches!(a, Action::Ron)) {
+                    rons.push((
+                        events[0].clone(),
+                        events.len(),
+                        d.seat,
+                        (0..YAKU_FAMILIES).map(|f| est[2 * f]).collect(),
+                    ));
+                }
                 // 5：§D.3 の 69 欄（切れる牌の印 34・形を保つ牌の印 34・待ちの残り 1）
                 let mut want = vec![0f32; slots];
                 let mut seen = vec![false; slots];
@@ -238,6 +290,39 @@ fn check(rules: Rules, games: u64, leak_every: usize) -> (usize, usize, usize, u
             }
             g.step(&acts).expect("legal");
         }
+        // 6：ロンした判断の見込みと、牌譜の和了
+        for ev in g.kyokus() {
+            for (start, len, seat, est) in rons.iter() {
+                if ev.first() != Some(start) {
+                    continue;
+                }
+                for e in ev.iter().skip(*len) {
+                    let Event::Hora(h) = e else { break };
+                    if h.actor != *seat || h.target == *seat {
+                        continue;
+                    }
+                    let real = han_step_of(h.han, h.limit);
+                    for (f, &x) in est.iter().enumerate() {
+                        if !h.yaku.iter().any(|y| est_family_has(f, y.yaku)) {
+                            continue;
+                        }
+                        let e = (x * 9.0).round() as u8;
+                        est_checked += 1;
+                        if e == 0 {
+                            est_zero += 1;
+                            continue;
+                        }
+                        assert!(e <= real, "family {f} est {e} real {real} game {seed}");
+                        est_diff[usize::from(real - e).min(9)] += 1;
+                    }
+                }
+            }
+        }
+        rons.clear();
+    }
+    eprintln!("estimate: checked {est_checked} unreachable {est_zero} real-est {est_diff:?}");
+    if !rules.fever.enabled() && games >= 2 {
+        assert!(est_checked > 0, "no ron to check the estimate");
     }
     eprintln!("kan/kita slots {kans} tenpai after {kan_waits_nonzero}");
     (points, rows, outlook, rev)

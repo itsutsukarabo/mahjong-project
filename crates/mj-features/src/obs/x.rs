@@ -156,7 +156,7 @@ impl Observer {
     }
 
     /// 赤 5 の枚数と [赤 7, 虹 7] の枚数 → 翻（点の計算と同じ [`mark_han`]）
-    fn red_han(&self, aka: u8, [red_sevens, rainbow_sevens]: [u8; 2]) -> f32 {
+    pub(super) fn red_han(&self, aka: u8, [red_sevens, rainbow_sevens]: [u8; 2]) -> f32 {
         let x = WinExtra {
             red_sevens,
             rainbow_sevens,

@@ -4,21 +4,48 @@
 //! 版 3 では版 2 の今の 13 種の役の距離・古い点差の条件などは計算しない。どれも見えている情報だけから。
 //!
 //! - `state_x`（[`STATE_X3`]）：版 2 の始めの 13 欄（[`Observer::state_head`]）／役の距離 19（[`crate::yaku_dist`]）＋ 役牌の対子以上の種類の数 / 4／
-//!   打点の見込み 19 × 2（§B。**フィーバーの口 `form_yaku_han`・`han_step_of` を待つ間は 0**）／あと何回ツモれるか／事実の欄 10／逆転条件 45
+//!   打点の見込み 19 × 2（§B.1。役ごとに［ロン・ツモの翻の段 ÷ 9］。三麻の符と翻のルールだけ、フィーバーは §16 の 4 で決めるまで 0）／
+//!   あと何回ツモれるか／事実の欄 10／逆転条件 45
 //! - `tile_ids`・`tile_x`：打牌・立直の候補の牌の番号（`policy` の牌の番号、重なりなし、小さい順）と、その行（[`TILE_X3_PER`] 欄）だけ（案 (b)）。
-//!   行は 版 2 の始めの 7 欄（[`Observer::tile_head`]）／役の距離 19 ＋ 役牌の数／打点の見込み 38／点差の条件 40／裏ドラ 8
+//!   行は 版 2 の始めの 7 欄（[`Observer::tile_head`]）／役の距離 19 ＋ 役牌の数／打点の見込み 38（切った後の手）／点差の条件 40／裏ドラ 8
 //! - `act_x`（枠 × [`ACT_X3_PER`]）：版 2 の 14 欄 ＋ 鳴き・槓・北抜きの後の打牌の項 69（§D.3）
 //!
-//! **まだ 0 の欄**（エンジンの口・決めることを待つ。OBS_V3_DESIGN §J.9）：打点の見込み、事実の欄のうち第 1 巡・一発・海底・流し満貫、
-//! 逆転条件、点差の条件（`win_outlook_v3`）、裏ドラ、§D.3 の切れる牌・形を保つ牌。今入っているのは、版 2 と同じ欄・役の距離・役牌の数・
-//! あと何回ツモれるか・役がある（ロン・ツモ）・槓の数と槓にできる組の数
+//! **まだ 0 の欄**（エンジンの口・決めることを待つ。OBS_V3_DESIGN §J.9）：事実の欄のうち第 1 巡・一発・海底・流し満貫（§J.10）、
+//! 裏ドラ（§J.8）、§D.3 の切れる牌・形を保つ牌（§J.11）、フィーバーの打点の見込みと逆転条件（CURRICULUM_V2 §16 の 4）
 
 use super::x::yd;
 use super::*;
+use crate::yaku_dist::YAKU_IMPOSSIBLE;
 use crate::yaku_dist::{DistInput, FAMILIES, Shared, YakuDist};
-use mj_core::kyoku::{RANK_STATS, STEP_NONE, WIN_WAYS, han_step_of_step, reversal_table};
+use mj_core::kyoku::{
+    RANK_STATS, STEP_NONE, WIN_WAYS, han_step_of, han_step_of_step, reversal_table,
+};
+use mj_core::rules::Scoring;
 use mj_core::wall::kind_in_use;
-use mj_core::yaku::RiichiKind;
+use mj_core::yaku::{RiichiKind, Yaku, base_and_limit, form_yaku_han};
+
+/// 打点の見込みの欄（[`crate::yaku_dist::FAMILY_NAMES`] の順）の役。`None` は一般形（立直して和了）、役満の 2 欄は別に扱う
+const EST_YAKU: [Option<Yaku>; FAMILIES] = [
+    None,
+    Some(Yaku::Chiitoitsu),
+    Some(Yaku::Tanyao),
+    Some(Yaku::YakuhaiHaku),
+    Some(Yaku::Pinfu),
+    Some(Yaku::Iipeikou),
+    Some(Yaku::Ryanpeikou),
+    Some(Yaku::Chanta),
+    Some(Yaku::Junchan),
+    Some(Yaku::Ittsu),
+    Some(Yaku::SanshokuDoukou),
+    Some(Yaku::Toitoi),
+    Some(Yaku::Sanankou),
+    Some(Yaku::Shousangen),
+    Some(Yaku::Honroutou),
+    Some(Yaku::Honitsu),
+    Some(Yaku::Chinitsu),
+    None,
+    None,
+];
 
 /// 役の距離の欄（19 ＋ 役牌の対子以上の種類の数）
 pub const YAKU3: usize = FAMILIES + 1;
@@ -160,8 +187,13 @@ impl Observer {
         let mut y = [0f32; YAKU3];
         let now = self.yaku3(v, st.own, shared, None, &mut y);
         f.extend(y);
-        // 打点の見込み（§B）：フィーバーの口を待つ間は 0
-        f.extend([0f32; EST3]);
+        // 打点の見込み（§B.1）
+        let mut est = [0f32; EST3];
+        let s = usize::from(seat);
+        let dora = self.dora_of(st);
+        let dh = self.dora_han(v, &st.own, &dora, self.meld_dora(st, &dora, s));
+        self.est3(v.closed, st.riichi[s], dh, &now, &mut est);
+        f.extend(est);
         f.push(self.draws_left(st, seat));
         // 事実の欄
         let mut facts = [0f32; FACTS3];
@@ -190,6 +222,73 @@ impl Observer {
         f.extend(self.reversal3(st, seat));
         debug_assert_eq!(f.len(), STATE_X3);
         (f, now)
+    }
+
+    /// 手の中・副露・抜いた北のドラと、赤 5・赤 7・虹 7 の翻（裏ドラは入れない。版 2 の `tile_x` の 1 欄と同じ数え方）
+    fn dora_han(
+        &self,
+        v: &SeatView,
+        hand: &KindCounts,
+        dora: &[u8; NUM_KINDS],
+        meld_dora: u32,
+    ) -> u32 {
+        let hand_dora: u32 = (0..NUM_KINDS)
+            .map(|k| u32::from(hand[k]) * u32::from(dora[k]))
+            .sum();
+        let sevens = [
+            v.ext.red_sevens.iter().sum(),
+            v.ext.rainbow_sevens.iter().sum(),
+        ];
+        hand_dora + meld_dora + self.red_han(v.aka, sevens) as u32
+    }
+
+    /// 打点の見込み 38（OBS_V3_DESIGN §B.1）：役の距離 `dist` の欄ごとに［ロンの翻の段 ÷ 9、ツモの翻の段 ÷ 9］。
+    /// 翻 ＝ その役の翻（`form_yaku_han`。門前か副露か）＋ ドラ `dora_han` ＋ 立直していれば 1 ＋（ツモの列で門前なら門前ツモ 1）。
+    /// 一般形は門前なら「立直して和了」（立直 1）、副露していれば届かない。役満の 2 欄は 9。
+    /// 符は 30 符とみなす（七対子 25、平和のツモ 20）。区分は `base_and_limit`、段は `han_step_of`。届かない欄は 0。
+    /// 一緒に付きやすい役は足さない（見込みは下限の形）。三麻の符と翻のルールだけ（`han_linear` は 0）
+    fn est3(
+        &self,
+        closed: bool,
+        riichi: bool,
+        dora_han: u32,
+        dist: &[i8; FAMILIES],
+        f: &mut [f32],
+    ) {
+        if self.rules.points.scoring != Scoring::FuHan {
+            return;
+        }
+        for (i, &d) in dist.iter().enumerate() {
+            if d >= YAKU_IMPOSSIBLE {
+                continue;
+            }
+            if i >= FAMILIES - 2 {
+                f[2 * i] = 1.0;
+                f[2 * i + 1] = 1.0;
+                continue;
+            }
+            let yaku_han = match EST_YAKU[i] {
+                Some(y) => u32::from(form_yaku_han(&self.rules, y, closed)),
+                None if closed => 0,
+                None => continue,
+            };
+            // 立直：一般形は「立直して和了」なのでいつも、ほかは今立直していれば
+            let riichi_han = u32::from(riichi || EST_YAKU[i].is_none());
+            if yaku_han + riichi_han == 0 {
+                continue;
+            }
+            for tsumo in [false, true] {
+                let han = yaku_han + riichi_han + dora_han + u32::from(tsumo && closed);
+                let fu = match EST_YAKU[i] {
+                    Some(Yaku::Chiitoitsu) => 25,
+                    Some(Yaku::Pinfu) if tsumo => 20,
+                    _ => 30,
+                };
+                let han = han.min(u32::from(u8::MAX)) as u8;
+                let (_, limit) = base_and_limit(&self.rules, han, fu, 0);
+                f[2 * i + usize::from(tsumo)] = f32::from(han_step_of(han, limit)) / 9.0;
+            }
+        }
     }
 
     /// 逆転条件 45：抜くのに要る段 ÷ 16（18。[和了する席][抜く相手][道]）、その翻の段 ÷ 9（18。届かないは 0）、終わる段 ÷ 16（9）
@@ -259,8 +358,17 @@ impl Observer {
             let f = &mut out[r * per..(r + 1) * per];
             let after = self.tile_head(st, v, seat, tile, &dora, meld_dora, f);
             let o = TILE_HEAD;
-            self.yaku3(v, after.hand, shared, Some(now), &mut f[o..o + YAKU3]);
-            // 打点の見込み 38・裏ドラ 8：口を待つ間は 0。点差の条件 40（版 2 と同じ値の直し）
+            let d = self.yaku3(v, after.hand, shared, Some(now), &mut f[o..o + YAKU3]);
+            // 打点の見込み 38（§B.1。切った後の手。立直の宣言牌の行も、今立直していなければ立直は数えない：一般形の欄が立直を含む）
+            let dh = self.dora_han(&after, &after.hand, &dora, meld_dora);
+            self.est3(
+                v.closed,
+                st.riichi[s],
+                dh,
+                &d,
+                &mut f[o + YAKU3..o + YAKU3 + EST3],
+            );
+            // 裏ドラ 8：口を待つ間は 0。点差の条件 40（版 2 と同じ値の直し）
             let ro = o + YAKU3 + EST3;
             if let Some(w) = after.win_outlook_v3(
                 &self.rules,
