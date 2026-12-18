@@ -857,6 +857,31 @@ impl SeatView {
             .any(|w| self.win_eval(rules, hand, w, false, false, 0).is_some())
     }
 
+    /// 手の中の牌 `t` を切った後の写し（FEVER_RULES_PLAN §25 の 6、OBS_V3_DESIGN §D.2 の 6・§25.4 の 4）：手の中の数を 1 枚減らし、
+    /// `t` が赤 5 なら `aka`、赤 7・虹 7 なら `ext.red_sevens`・`ext.rainbow_sevens` も 1 枚減らす。ほかの欄（見えている牌など）は
+    /// そのまま（切った牌は河に出て見えるが、候補ごとの点の見込みは手の中だけを見る）。手にない牌なら None
+    pub fn after_discard(&self, t: Tile) -> Option<SeatView> {
+        let k = t.kind().index();
+        if self.hand[k] == 0 {
+            return None;
+        }
+        let mut v = self.clone();
+        v.hand[k] -= 1;
+        if t.is_red() {
+            v.aka = v.aka.checked_sub(1)?;
+        }
+        if let Some(s) = SEVEN_KINDS.iter().position(|&x| x == k) {
+            match t.variant() {
+                Variant::Red => v.ext.red_sevens[s] = v.ext.red_sevens[s].checked_sub(1)?,
+                Variant::Rainbow => {
+                    v.ext.rainbow_sevens[s] = v.ext.rainbow_sevens[s].checked_sub(1)?
+                }
+                _ => {}
+            }
+        }
+        Some(v)
+    }
+
     /// 今の手（13 枚形）に役があるか、ロン（ダマ）とツモで別に（FEVER_RULES_PLAN §25 の 4）。`ron` は [`Self::has_yaku_now`] と同じ。
     /// `tsumo` は、門前ならいつも true（門前清自摸和）、副露していれば `ron` か、待ちのどれかでツモの評価に役がある
     pub fn yaku_now(&self, rules: &Rules, hand: &KindCounts) -> YakuNow {
