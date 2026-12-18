@@ -34,7 +34,9 @@ use mj_core::kyoku::YAKU_DIST_NAMES;
 /// `state_x` の長さ
 pub const STATE_X: usize = 3 + 4 + 2 * 3 + YAKU_DIST + 1;
 /// `tile_x` の牌の番号 1 つあたりの欄の数
-pub const TILE_X_PER: usize = 1 + 3 + 3 + YAKU_DIST + WIN_WAYS * 2 * RANK_STATS;
+pub const TILE_X_PER: usize = TILE_HEAD + YAKU_DIST + WIN_WAYS * 2 * RANK_STATS;
+/// `tile_x` の候補ごとの始めの欄（版 2・版 3 で同じ。`Observer::tile_head`）
+pub const TILE_HEAD: usize = 1 + 3 + 3;
 /// `tile_x` の長さ（牌の番号の数は mj-features の定数から取る）
 pub const TILE_X: usize = NUM_TILES * TILE_X_PER;
 /// 広い卓の `tile_x` の、牌の番号 1 つあたりの欄の数（62）：末尾に、その牌を切って立直するとフィーバーになるか・ダブルか
@@ -180,10 +182,22 @@ impl Observer {
     }
 
     fn state_x(&self, st: &State, v: &SeatView, seat: u8) -> Vec<f32> {
+        let mut f = Vec::with_capacity(STATE_X);
+        self.state_head(st, seat, &mut f);
+        f.extend(yaku_fields(&v.yaku_distance(
+            &self.rules,
+            &self.calc,
+            &st.own,
+        )));
+        f.push(self.draws_left(st, seat));
+        debug_assert_eq!(f.len(), STATE_X);
+        f
+    }
+
+    /// `state_x` の始めの 13 欄（版 2・版 3 で同じ）：自分のフリテン 3、自分のドラ・赤 4、相手ごとの副露のドラ・赤 6
+    pub(super) fn state_head(&self, st: &State, seat: u8, f: &mut Vec<f32>) {
         let n = st.riichi.len();
         let s = usize::from(seat);
-        let mut f = Vec::with_capacity(STATE_X);
-        let total: u32 = st.own.iter().map(|&x| u32::from(x)).sum();
         // 待ち：自分の最後の打牌の後の 13 枚形の待ち（エンジンのフリテンと同じ。鳴き・槓の後も次の打牌まで変えない）
         // フィーバーの人はフリテンにならない（`Kyoku::furiten_flags`）
         let waits = if st.in_fever(seat) { 0 } else { st.own_waits };
@@ -218,11 +232,13 @@ impl Observer {
             f.push(self.meld_dora(st, &dora, p) as f32 / 8.0);
             f.push(self.red_han(st.meld_red[p], st.meld_sevens[p]) / 3.0);
         }
-        f.extend(yaku_fields(&v.yaku_distance(
-            &self.rules,
-            &self.calc,
-            &st.own,
-        )));
+    }
+
+    /// 自分があと何回ツモれるか / 24（版 2・版 3 で同じ）
+    pub(super) fn draws_left(&self, st: &State, seat: u8) -> f32 {
+        let n = st.riichi.len();
+        let s = usize::from(seat);
+        let total: u32 = st.own.iter().map(|&x| u32::from(x)).sum();
         // あと何回ツモれるか：次にツモる人から順に山を引くとして（鳴き・槓は見ない）
         let live = st.wall.live_remaining();
         let d = if total % 3 == 2 {
@@ -232,14 +248,11 @@ impl Observer {
                 .map_or(0, |a| (s + n - (usize::from(a) + 1) % n) % n)
         };
         let mine = if live > d { (live - d - 1) / n + 1 } else { 0 };
-        f.push(mine as f32 / 24.0);
-        debug_assert_eq!(f.len(), STATE_X);
-        f
+        mine as f32 / 24.0
     }
 
     fn tile_x(&self, st: &State, v: &SeatView, seat: u8, choices: &[Action]) -> Vec<f32> {
         let rules = &self.rules;
-        let n = st.riichi.len();
         let s = usize::from(seat);
         let (rows, per) = if self.wide {
             (NUM_TILES_WIDE, TILE_X_PER_WIDE)
@@ -269,34 +282,10 @@ impl Observer {
                 continue;
             }
             done[i] = true;
-            let after = after_cut(v, tile);
-            let h = after.hand;
             let f = &mut out[i * per..(i + 1) * per];
-            let waits = self.forms.waits(&h, v.closed);
-            let furiten = !st.in_fever(seat)
-                && (waits & (st.disc_mask[s] | 1 << k) != 0
-                    || (st.riichi[s] && waits & st.missed.riichi != 0));
-            f[0] = f32::from(u8::from(furiten));
-            let hand_dora: u32 = (0..NUM_KINDS)
-                .map(|x| u32::from(h[x]) * u32::from(dora[x]))
-                .sum();
-            let sevens = [
-                after.ext.red_sevens.iter().sum(),
-                after.ext.rainbow_sevens.iter().sum(),
-            ];
-            f[1] = ((hand_dora + meld_dora) as f32 + self.red_han(after.aka, sevens)) / 8.0;
-            if let Some(w) = after.wait_info(rules) {
-                f[2] = w.dama_points / self.scale;
-                f[3] = w.riichi_points / self.scale;
-            }
-            for r in 1..4usize {
-                if r < n {
-                    let p = (s + r) % n;
-                    let safe = st.disc_mask[p] | st.passed[p] | st.doujun[p];
-                    f[3 + r] = f32::from(u8::from(safe >> k & 1 == 1));
-                }
-            }
-            let yo = 7;
+            let after = self.tile_head(st, v, seat, tile, &dora, meld_dora, f);
+            let h = after.hand;
+            let yo = TILE_HEAD;
             f[yo..yo + YAKU_DIST]
                 .copy_from_slice(&yaku_fields(&after.yaku_distance(rules, &self.calc, &h)));
             if let Some(o) = after.win_outlook(rules, &table, &h, st.riichi[s]) {
@@ -314,6 +303,52 @@ impl Observer {
             }
         }
         out
+    }
+
+    /// 打牌の候補 1 つの、版 2・版 3 で同じ始めの [`TILE_HEAD`] 欄（`f[..7]` に書く）：切った後にフリテンか、切った後のドラ・赤・抜きドラ / 8、
+    /// 赤を抜いたダマ・立直の点 2、相手ごとにその牌が安全か 3。戻り値は切った後の見え方
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn tile_head(
+        &self,
+        st: &State,
+        v: &SeatView,
+        seat: u8,
+        tile: Tile,
+        dora: &[u8; NUM_KINDS],
+        meld_dora: u32,
+        f: &mut [f32],
+    ) -> SeatView {
+        let rules = &self.rules;
+        let n = st.riichi.len();
+        let s = usize::from(seat);
+        let k = tile.kind().index();
+        let after = after_cut(v, tile);
+        let h = after.hand;
+        let waits = self.forms.waits(&h, v.closed);
+        let furiten = !st.in_fever(seat)
+            && (waits & (st.disc_mask[s] | 1 << k) != 0
+                || (st.riichi[s] && waits & st.missed.riichi != 0));
+        f[0] = f32::from(u8::from(furiten));
+        let hand_dora: u32 = (0..NUM_KINDS)
+            .map(|x| u32::from(h[x]) * u32::from(dora[x]))
+            .sum();
+        let sevens = [
+            after.ext.red_sevens.iter().sum(),
+            after.ext.rainbow_sevens.iter().sum(),
+        ];
+        f[1] = ((hand_dora + meld_dora) as f32 + self.red_han(after.aka, sevens)) / 8.0;
+        if let Some(w) = after.wait_info(rules) {
+            f[2] = w.dama_points / self.scale;
+            f[3] = w.riichi_points / self.scale;
+        }
+        for r in 1..4usize {
+            if r < n {
+                let p = (s + r) % n;
+                let safe = st.disc_mask[p] | st.passed[p] | st.doujun[p];
+                f[3 + r] = f32::from(u8::from(safe >> k & 1 == 1));
+            }
+        }
+        after
     }
 
     fn act_x(&self, st: &State, v: &SeatView, seat: u8, choices: &[Action]) -> Vec<f32> {
