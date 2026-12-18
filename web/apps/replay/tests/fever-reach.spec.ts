@@ -146,3 +146,25 @@ for (const [name, want] of [["own_fever", true], ["other_fever", true], ["declar
     if (!want) await expect(page.locator("#table .fv-band, #table .fv-mark")).toHaveCount(0);
   });
 }
+
+// 牌譜 0.9（オーナー 2026-12-18・19）：局が続く和了の後は、伏せている席の手も表で見せる（卓の状態の hand_open。印も枠も付けない）。
+// 手の部品は対戦の画面と同じ（render-2d の handGroup）。牌譜は本物のエンジンで作った配信のテストのもの（web/apps/stream/tests/logs/make.mjs）
+test("after a win that goes on, the winner's hidden hand is shown face up to the end of the kyoku", async ({ page }) => {
+  const log = read("../../stream/tests/logs/fever-kita.mjlog.jsonl");
+  const evs = log.trim().split("\n").map((l) => JSON.parse(l) as Ev & { target?: number; continues?: boolean });
+  const h = evs.find((e) => e.type === "hora" && e.continues && e.actor === e.target)!;
+  const errors = await open(page, log, `&hide=1&seat=${(h.actor + 1) % 3}`);
+  const backs = () => page.locator(`[data-key^="h:${h.actor}:"]`).evaluateAll((ts) => ts.map((t) => t.classList.contains("tile-back")));
+  await page.evaluate(([k, n]) => window.__replay.goto(k!, n!), [h.kyoku_idx, h.event_idx - 1]);
+  expect(await page.evaluate((a) => window.__replay.view()!.seats[a]!.hand_open, h.actor)).toBe(false);
+  expect(new Set(await backs())).toEqual(new Set([true]));
+  await page.evaluate(([k, n]) => window.__replay.goto(k!, n!), [h.kyoku_idx, h.event_idx]);
+  expect(await page.evaluate((a) => window.__replay.view()!.seats[a]!.hand_open, h.actor)).toBe(true);
+  expect(new Set(await backs())).toEqual(new Set([false]));
+  // 局の終わりの 1 つ前まで表のまま。札・枠は足さない
+  const end = evs.find((e) => e.event_idx > h.event_idx && (e.type === "ryukyoku" || (e.type === "hora" && !e.continues)))!;
+  await page.evaluate(([k, n]) => window.__replay.goto(k!, n!), [h.kyoku_idx, end.event_idx - 1]);
+  expect(new Set(await backs())).toEqual(new Set([false]));
+  await expect(page.locator(".hand-open, [data-part=hand].open")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
