@@ -1,0 +1,260 @@
+//! 観測の版 3 の足した配列（OBS_V3_DESIGN §J。案 L1・行の大きさの案 (b)、オーナー 2026-12-18）。
+//!
+//! 版 2（[`super::x`]、`observe_with_x`）の配列は 1 ビットも変えず、版 3 は別の関数 [`Observer::observe_with_x3`] で作る。
+//! 版 3 では版 2 の今の 13 種の役の距離・古い点差の条件などは計算しない。どれも見えている情報だけから。
+//!
+//! - `state_x`（[`STATE_X3`]）：版 2 の始めの 13 欄（[`Observer::state_head`]）／役の距離 19（[`crate::yaku_dist`]）＋ 役牌の対子以上の種類の数 / 4／
+//!   打点の見込み 19 × 2（§B。**フィーバーの口 `form_yaku_han`・`han_step_of` を待つ間は 0**）／あと何回ツモれるか／事実の欄 10／逆転条件 45
+//! - `tile_ids`・`tile_x`：打牌・立直の候補の牌の番号（`policy` の牌の番号、重なりなし、小さい順）と、その行（[`TILE_X3_PER`] 欄）だけ（案 (b)）。
+//!   行は 版 2 の始めの 7 欄（[`Observer::tile_head`]）／役の距離 19 ＋ 役牌の数／打点の見込み 38／点差の条件 40／裏ドラ 8
+//! - `act_x`（枠 × [`ACT_X3_PER`]）：版 2 の 14 欄 ＋ 鳴き・槓・北抜きの後の打牌の項 69（§D.3）
+//!
+//! **まだ 0 の欄**（エンジンの口・決めることを待つ。OBS_V3_DESIGN §J.9）：打点の見込み、事実の欄のうち第 1 巡・一発・海底・流し満貫、
+//! 逆転条件、点差の条件（`win_outlook_v3`）、裏ドラ、§D.3 の切れる牌・形を保つ牌。今入っているのは、版 2 と同じ欄・役の距離・役牌の数・
+//! あと何回ツモれるか・役がある（ロン・ツモ）・槓の数と槓にできる組の数
+
+use super::x::yd;
+use super::*;
+use crate::yaku_dist::{DistInput, FAMILIES, Shared, YakuDist};
+use mj_core::kyoku::{RANK_STATS, WIN_WAYS};
+use mj_core::wall::kind_in_use;
+
+/// 役の距離の欄（19 ＋ 役牌の対子以上の種類の数）
+pub const YAKU3: usize = FAMILIES + 1;
+/// 打点の見込みの欄（役ごとに ロン・ツモ の翻の段）
+pub const EST3: usize = FAMILIES * 2;
+/// 事実の欄（流し満貫 3・槓の数と槓にできる組の数 2・第 1 巡 1・一発の巡のツモ 1・海底の順番 1・役がある ロン/ツモ 2）
+pub const FACTS3: usize = 10;
+/// 逆転条件の欄（抜くのに要る段 18・その翻の段 18・終わる段 9）
+pub const REV3: usize = 45;
+/// `state_x`（版 3）の長さ：始めの 13 ＋ 役の距離 ＋ 打点の見込み ＋ あと何回ツモれるか ＋ 事実 ＋ 逆転条件
+pub const STATE_X3: usize = 13 + YAKU3 + EST3 + 1 + FACTS3 + REV3;
+/// 裏ドラの欄（道 4 × ［裏の期待翻、裏で順位が上がる割合］。§J.8）
+pub const URA3: usize = WIN_WAYS * 2;
+/// `tile_x`（版 3）の行の欄の数
+pub const TILE_X3_PER: usize = TILE_HEAD + YAKU3 + EST3 + WIN_WAYS * 2 * RANK_STATS + URA3;
+/// 広い卓の行の欄の数（末尾に、その牌を切って立直するとフィーバーになるか・ダブルか。版 2 と同じ）
+pub const TILE_X3_PER_WIDE: usize = TILE_X3_PER + 2;
+/// 1 つの判断の打牌・立直の候補の牌の番号の数の上限（手の中の牌は 14 枚まで。案 (b) の行の数）
+pub const TILE_X3_ROWS: usize = 14;
+/// §D.3 の欄（その後に切れる牌の印 34、形を保つ牌の印 34、その牌を切った後の待ちの残り 1）
+pub const CALL3: usize = NUM_KINDS * 2 + 1;
+/// `act_x`（版 3）の枠 1 つあたりの欄の数
+pub const ACT_X3_PER: usize = ACT_X_PER + CALL3;
+
+/// 観測の版 3 の足した配列
+#[derive(Debug, Clone, PartialEq)]
+pub struct ObservationX3 {
+    pub state_x: Vec<f32>,
+    /// 版 2 と同じ（トークンごとの、手から出した赤の枚数）
+    pub events_x: Vec<i16>,
+    /// 打牌・立直の候補の牌の番号（小さい順、[`TILE_X3_ROWS`] まで）
+    pub tile_ids: Vec<u8>,
+    /// `tile_ids` の行（`tile_ids.len()` × 行の欄の数）
+    pub tile_x: Vec<f32>,
+    pub act_x: Vec<f32>,
+}
+
+impl Observer {
+    /// 今の観測と版 3 の足した配列を、イベント列を 1 回なぞって作る（今の観測は `observe` と同じ値）
+    pub fn observe_with_x3(
+        &self,
+        events: &[Event],
+        seat: u8,
+        choices: &[Action],
+        reward: &RewardInput,
+    ) -> (Observation, ObservationX3) {
+        let (o, st) = self.observe_state(events, seat, choices, reward);
+        let x = self.x3_from_state(&st, seat, choices);
+        (o, x)
+    }
+
+    /// 版 3 の行の欄の数（広い卓は 2 つ多い）
+    pub fn tile_x3_per(&self) -> usize {
+        if self.wide {
+            TILE_X3_PER_WIDE
+        } else {
+            TILE_X3_PER
+        }
+    }
+
+    /// 版 3 の `act_x` の枠の数（版 2 と同じ）
+    pub fn act_x3_slots(&self) -> usize {
+        if self.wide {
+            ACT_X_SLOTS_WIDE
+        } else {
+            ACT_X_SLOTS
+        }
+    }
+
+    fn x3_from_state(&self, st: &State, seat: u8, choices: &[Action]) -> ObservationX3 {
+        let v = self.view_of(st, seat);
+        let shared = Shared::default();
+        let (state_x, now) = self.state_x3(st, &v, seat, &shared);
+        let (tile_ids, tile_x) = self.tile_x3(st, &v, seat, choices, &shared, &now);
+        ObservationX3 {
+            state_x,
+            events_x: st.token_red.clone(),
+            tile_ids,
+            tile_x,
+            act_x: self.act_x3(st, &v, seat, choices),
+        }
+    }
+
+    /// 役の距離の入力（手 `hand`、見えている枚数は席から見える枚数 − 手）
+    fn dist_input<'a>(&self, v: &'a SeatView, hand: KindCounts) -> DistInput<'a> {
+        let mut seen = [0u8; NUM_KINDS];
+        for (k, s) in seen.iter_mut().enumerate() {
+            *s = v.seen[k].saturating_sub(hand[k]);
+        }
+        DistInput {
+            hand,
+            sets: &v.sets,
+            seen,
+            exists: std::array::from_fn(|k| {
+                kind_in_use(
+                    self.rules.tiles.manzu,
+                    TileKind::new(k as u8).expect("kind"),
+                )
+            }),
+            yakuhai: std::array::from_fn(|k| yakuhai_kind(v, k)),
+            kuitan: self.rules.calls.kuitan,
+        }
+    }
+
+    /// 役の距離 19 ＋ 役牌の対子以上の種類の数（`f` に書く）。戻り値は 19 欄の値（打牌の候補の省き方に使う）
+    fn yaku3(
+        &self,
+        v: &SeatView,
+        hand: KindCounts,
+        shared: &Shared,
+        before: Option<&[i8; FAMILIES]>,
+        f: &mut [f32],
+    ) -> [i8; FAMILIES] {
+        let inp = self.dist_input(v, hand);
+        let y = YakuDist::with_shared(&inp, shared);
+        let d = match before {
+            Some(b) => y.all_after_discard(b),
+            None => y.all(),
+        };
+        for (i, x) in d.iter().enumerate() {
+            f[i] = yd(*x);
+        }
+        let pairs = (27..NUM_KINDS)
+            .filter(|&k| inp.exists[k] && inp.yakuhai[k] && hand[k] >= 2)
+            .count();
+        f[FAMILIES] = pairs as f32 / 4.0;
+        d
+    }
+
+    fn state_x3(
+        &self,
+        st: &State,
+        v: &SeatView,
+        seat: u8,
+        shared: &Shared,
+    ) -> (Vec<f32>, [i8; FAMILIES]) {
+        let mut f = Vec::with_capacity(STATE_X3);
+        self.state_head(st, seat, &mut f);
+        let mut y = [0f32; YAKU3];
+        let now = self.yaku3(v, st.own, shared, None, &mut y);
+        f.extend(y);
+        // 打点の見込み（§B）：フィーバーの口を待つ間は 0
+        f.extend([0f32; EST3]);
+        f.push(self.draws_left(st, seat));
+        // 事実の欄
+        let mut facts = [0f32; FACTS3];
+        // 槓の数と、槓にできる組の数（手の中の 4 枚・暗刻、4 枚目が見えていないポン）/ 4
+        let kans = v
+            .sets
+            .iter()
+            .filter(|s| matches!(s.kind, OpenKind::Ankan | OpenKind::Minkan))
+            .count();
+        let can = (0..NUM_KINDS).filter(|&k| st.own[k] >= 3).count()
+            + v.sets
+                .iter()
+                .filter(|s| s.kind == OpenKind::Pon && v.seen[s.tile.index()] < 4)
+                .count();
+        facts[3] = kans as f32 / 4.0;
+        facts[4] = can as f32 / 4.0;
+        // 役がある（ロン・ツモ）：今の手が 3n+1 枚のとき（D.1 の 7、`yaku_now`）
+        let total: u32 = st.own.iter().map(|&x| u32::from(x)).sum();
+        if total % 3 == 1 {
+            let y = v.yaku_now(&self.rules, &st.own);
+            facts[8] = f32::from(u8::from(y.ron));
+            facts[9] = f32::from(u8::from(y.tsumo));
+        }
+        f.extend(facts);
+        // 逆転条件（§A）：包の事実の口を決めるまで 0
+        f.extend([0f32; REV3]);
+        debug_assert_eq!(f.len(), STATE_X3);
+        (f, now)
+    }
+
+    fn tile_x3(
+        &self,
+        st: &State,
+        v: &SeatView,
+        seat: u8,
+        choices: &[Action],
+        shared: &Shared,
+        now: &[i8; FAMILIES],
+    ) -> (Vec<u8>, Vec<f32>) {
+        let per = self.tile_x3_per();
+        let s = usize::from(seat);
+        let dora = self.dora_of(st);
+        let meld_dora = self.meld_dora(st, &dora, s);
+        // 候補の牌の番号と、その牌（同じ番号の牌は同じ）。立直の宣言の牌も
+        let mut cands: Vec<(usize, Tile, bool)> = Vec::new();
+        for a in choices {
+            let (tile, reach) = match a {
+                Action::Dahai { tile, .. } => (*tile, false),
+                Action::Reach { tile, .. } => (*tile, true),
+                _ => continue,
+            };
+            let i = self.ti(tile);
+            match cands.iter_mut().find(|c| c.0 == i) {
+                Some(c) => c.2 |= reach,
+                None => cands.push((i, tile, reach)),
+            }
+        }
+        cands.sort_unstable_by_key(|c| c.0);
+        cands.retain(|c| st.own[c.1.kind().index()] > 0);
+        debug_assert!(cands.len() <= TILE_X3_ROWS);
+        let mut ids = Vec::with_capacity(cands.len());
+        let mut out = vec![0f32; cands.len() * per];
+        for (r, &(i, tile, reach)) in cands.iter().enumerate() {
+            ids.push(i as u8);
+            let f = &mut out[r * per..(r + 1) * per];
+            let after = self.tile_head(st, v, seat, tile, &dora, meld_dora, f);
+            let o = TILE_HEAD;
+            self.yaku3(v, after.hand, shared, Some(now), &mut f[o..o + YAKU3]);
+            // 打点の見込み 38・点差の条件 40・裏ドラ 8：口を待つ間は 0
+            if self.wide && reach {
+                let base = TILE_X3_PER;
+                if let Some(double) = v.fever_if_riichi(&self.rules, &after.hand, &v.sets) {
+                    f[base] = 1.0;
+                    f[base + 1] = f32::from(u8::from(double));
+                }
+            }
+        }
+        (ids, out)
+    }
+
+    fn act_x3(&self, st: &State, v: &SeatView, seat: u8, choices: &[Action]) -> Vec<f32> {
+        let v2 = self.act_x(st, v, seat, choices);
+        let slots = self.act_x3_slots();
+        let mut out = vec![0f32; slots * ACT_X3_PER];
+        for sl in 0..slots {
+            out[sl * ACT_X3_PER..sl * ACT_X3_PER + ACT_X_PER]
+                .copy_from_slice(&v2[sl * ACT_X_PER..(sl + 1) * ACT_X_PER]);
+            // §D.3（切れる牌・形を保つ牌・待ちの残り）：喰い替えの口を決めるまで 0
+        }
+        out
+    }
+}
+
+/// 役牌の種類（三元牌・場風・自風、`kita.north_as_meld = "yakuhai"` なら北）。版 2 の `act_x` のポンの「役牌か」と同じ
+fn yakuhai_kind(v: &SeatView, k: usize) -> bool {
+    k >= 31 || k == v.bakaze.index() || k == v.jikaze.index() || (k == NORTH && v.ext.north_yakuhai)
+}

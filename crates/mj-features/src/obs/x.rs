@@ -89,7 +89,7 @@ pub struct ObservationX {
     pub act_x: Vec<f32>,
 }
 
-fn yd(d: i8) -> f32 {
+pub(super) fn yd(d: i8) -> f32 {
     (f32::from(d.clamp(-1, YAKU_IMPOSSIBLE)) + 1.0) / 10.0
 }
 
@@ -134,7 +134,7 @@ impl Observer {
     }
 
     /// 種類ごとのドラの数（表示牌から。抜きドラは別）
-    fn dora_of(&self, st: &State) -> [u8; NUM_KINDS] {
+    pub(super) fn dora_of(&self, st: &State) -> [u8; NUM_KINDS] {
         let mut d = [0u8; NUM_KINDS];
         for t in &st.indicators {
             for k in dora_kinds_from_indicator(self.rules.tiles.manzu, t.kind()) {
@@ -145,7 +145,7 @@ impl Observer {
     }
 
     /// 席 `p` の副露と抜き北のドラの数（抜きドラを含む）
-    fn meld_dora(&self, st: &State, dora: &[u8; NUM_KINDS], p: usize) -> u32 {
+    pub(super) fn meld_dora(&self, st: &State, dora: &[u8; NUM_KINDS], p: usize) -> u32 {
         let mut n: u32 = (0..NUM_KINDS)
             .map(|k| u32::from(st.meld_tiles[p][k]) * u32::from(dora[k]))
             .sum();
@@ -165,7 +165,7 @@ impl Observer {
         f32::from(mark_han(&self.rules, aka, &x).iter().sum::<u8>())
     }
 
-    fn table_view(&self, st: &State, seat: u8) -> TableView {
+    pub(super) fn table_view(&self, st: &State, seat: u8) -> TableView {
         TableView {
             start: TableState {
                 bakaze: (st.bakaze - 27) as u8,
@@ -351,7 +351,7 @@ impl Observer {
         after
     }
 
-    fn act_x(&self, st: &State, v: &SeatView, seat: u8, choices: &[Action]) -> Vec<f32> {
+    pub(super) fn act_x(&self, st: &State, v: &SeatView, seat: u8, choices: &[Action]) -> Vec<f32> {
         let rules = &self.rules;
         let s = usize::from(seat);
         let slots = if self.wide {

@@ -26,10 +26,16 @@ use mj_core::yaku::{OpenKind, OpenSet};
 
 mod fever;
 mod x;
+mod x3;
 pub use fever::{FEVER_X, FEVER_X_SECTIONS};
+pub use x::TILE_HEAD;
 pub use x::{
     ACT_X, ACT_X_PER, ACT_X_SLOTS, ACT_X_SLOTS_WIDE, ObservationX, STATE_X, TILE_X, TILE_X_PER,
     TILE_X_PER_WIDE,
+};
+pub use x3::{
+    ACT_X3_PER, CALL3, EST3, FACTS3, ObservationX3, REV3, STATE_X3, TILE_X3_PER, TILE_X3_PER_WIDE,
+    TILE_X3_ROWS, URA3, YAKU3,
 };
 
 const NORTH: usize = 30;

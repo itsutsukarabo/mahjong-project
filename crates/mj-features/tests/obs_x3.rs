@@ -1,0 +1,171 @@
+//! 観測の版 3 の足した配列（`Observer::observe_with_x3`、OBS_V3_DESIGN §J）の検査。
+//! 1. 長さ・有限、打牌・立直の候補の牌の番号（`tile_ids`）が候補と同じ（小さい順・重なりなし・14 まで）
+//! 2. 版 2 と同じ欄（`state_x` の始めの 13 とあと何回ツモれるか、`tile_x` の行の始めの 7、`act_x` の枠ごとの始めの 14、`events_x`）が版 2 と同じ
+//! 3. 今の観測（`observe`）は版 3 を作っても変わらない
+//! 4. 漏れの検査：隠れた牌（他家の手牌・他家のツモ・山・めくっていない表示牌・裏ドラ）を書き換えても版 3 の配列が同じ
+
+use mj_bots::RuleBot;
+use mj_core::action::Action;
+use mj_core::event::Event;
+use mj_core::game::{Game, WallSource};
+use mj_core::rules::{Rules, presets};
+use mj_core::tile::Tile;
+use mj_core::wall::uniform_below;
+use mj_features::obs::{
+    ACT_X_PER, ACT_X3_PER, Observer, RewardInput, STATE_X, STATE_X3, TILE_HEAD, TILE_X_PER,
+    TILE_X_PER_WIDE, TILE_X3_ROWS,
+};
+use mj_features::wide::is_wide;
+use rand_chacha::ChaCha8Rng;
+use rand_core::SeedableRng;
+
+fn random_tile(rng: &mut ChaCha8Rng, rules: &Rules) -> Tile {
+    let all = mj_core::wall::tile_multiset(&rules.tiles);
+    all[uniform_below(rng, all.len() as u32) as usize]
+}
+
+/// 席 `seat` から見えない牌を書き換えたイベント列（`obs_x.rs` と同じ）
+fn hide_shuffled(events: &[Event], seat: u8, rules: &Rules, rng: &mut ChaCha8Rng) -> Vec<Event> {
+    events
+        .iter()
+        .map(|e| match e {
+            Event::KyokuStart(s) => {
+                let mut s = s.clone();
+                for (p, h) in s.tehais.iter_mut().enumerate() {
+                    if p != usize::from(seat) {
+                        for t in h.iter_mut() {
+                            *t = random_tile(rng, rules);
+                        }
+                    }
+                }
+                for t in s.pile.iter_mut() {
+                    *t = random_tile(rng, rules);
+                }
+                for t in s.rinshan.iter_mut() {
+                    *t = random_tile(rng, rules);
+                }
+                for t in s.dora_indicators.iter_mut().skip(1) {
+                    *t = random_tile(rng, rules);
+                }
+                for t in s.ura_indicators.iter_mut() {
+                    *t = random_tile(rng, rules);
+                }
+                Event::KyokuStart(s)
+            }
+            Event::Tsumo { actor, rinshan, .. } if *actor != seat => Event::Tsumo {
+                actor: *actor,
+                pai: random_tile(rng, rules),
+                rinshan: *rinshan,
+            },
+            other => other.clone(),
+        })
+        .collect()
+}
+
+/// 判断の数と、0 でない役の距離の欄のあった候補の行の数
+fn check(rules: Rules, games: u64, leak_every: usize) -> (usize, usize) {
+    let bot = RuleBot::new(&rules);
+    let obs = Observer::new(&rules);
+    let reward = RewardInput::default();
+    let wide = is_wide(&rules);
+    let per = obs.tile_x3_per();
+    let per2 = if wide { TILE_X_PER_WIDE } else { TILE_X_PER };
+    let slots = obs.act_x3_slots();
+    let mut rng = ChaCha8Rng::seed_from_u64(0x0b3);
+    let (mut points, mut rows) = (0, 0);
+    for seed in 0..games {
+        let mut g = Game::new(rules.clone(), WallSource::Seed(0x0b3_0000 + seed));
+        while !g.is_over() {
+            let k = g.current_kyoku();
+            let mut acts = Vec::new();
+            for d in g.decisions() {
+                points += 1;
+                let events = k.events();
+                let (o3, x3) = obs.observe_with_x3(events, d.seat, &d.choices, &reward);
+                let (o2, x2) = obs.observe_with_x(events, d.seat, &d.choices, &reward);
+                // 3：今の観測は同じ
+                assert_eq!(o3, o2);
+                assert_eq!(o3, obs.observe(events, d.seat, &d.choices, &reward));
+                // 1：長さ・有限
+                assert_eq!(x3.state_x.len(), STATE_X3);
+                assert_eq!(x3.tile_x.len(), x3.tile_ids.len() * per);
+                assert_eq!(x3.act_x.len(), slots * ACT_X3_PER);
+                assert!(
+                    x3.state_x
+                        .iter()
+                        .chain(&x3.tile_x)
+                        .chain(&x3.act_x)
+                        .all(|x| x.is_finite())
+                );
+                // 候補の牌の番号：版 2 の tile_x の 0 でない行と同じ並び（版 2 は候補でない行が 0）
+                assert!(x3.tile_ids.len() <= TILE_X3_ROWS);
+                assert!(x3.tile_ids.windows(2).all(|w| w[0] < w[1]));
+                let cand2: Vec<u8> = (0..x2.tile_x.len() / per2)
+                    .filter(|&i| {
+                        x2.tile_x[i * per2..(i + 1) * per2]
+                            .iter()
+                            .any(|&x| x != 0.0)
+                    })
+                    .map(|i| i as u8)
+                    .collect();
+                for i in &cand2 {
+                    assert!(x3.tile_ids.contains(i), "candidate row {i} missing");
+                }
+                let has_cut = d
+                    .choices
+                    .iter()
+                    .any(|a| matches!(a, Action::Dahai { .. } | Action::Reach { .. }));
+                assert_eq!(x3.tile_ids.is_empty(), !has_cut);
+                // 2：版 2 と同じ欄
+                assert_eq!(x3.state_x[..13], x2.state_x[..13]);
+                assert_eq!(x3.state_x[13 + 20 + 38], x2.state_x[STATE_X - 1]);
+                assert_eq!(x3.events_x, x2.events_x);
+                for (r, &i) in x3.tile_ids.iter().enumerate() {
+                    let i = usize::from(i);
+                    assert_eq!(
+                        x3.tile_x[r * per..r * per + TILE_HEAD],
+                        x2.tile_x[i * per2..i * per2 + TILE_HEAD],
+                        "tile row {i}"
+                    );
+                    if wide {
+                        assert_eq!(
+                            x3.tile_x[r * per + per - 2..(r + 1) * per],
+                            x2.tile_x[(i + 1) * per2 - 2..(i + 1) * per2]
+                        );
+                    }
+                    let y = &x3.tile_x[r * per + TILE_HEAD..r * per + TILE_HEAD + 19];
+                    rows += usize::from(y.iter().any(|&x| x != 0.0));
+                }
+                for sl in 0..slots {
+                    assert_eq!(
+                        x3.act_x[sl * ACT_X3_PER..sl * ACT_X3_PER + ACT_X_PER],
+                        x2.act_x[sl * ACT_X_PER..(sl + 1) * ACT_X_PER]
+                    );
+                }
+                // 4：漏れ
+                if leak_every > 0 && points % leak_every == 0 {
+                    let hidden = hide_shuffled(events, d.seat, &rules, &mut rng);
+                    let (_, xh) = obs.observe_with_x3(&hidden, d.seat, &d.choices, &reward);
+                    assert_eq!(x3, xh, "leak at game {seed}");
+                }
+                acts.push((d.seat, bot.choose(k, d)));
+            }
+            g.step(&acts).expect("legal");
+        }
+    }
+    (points, rows)
+}
+
+#[test]
+fn version_3_arrays_keep_version_2_fields_and_do_not_leak() {
+    let full = std::env::var_os("MJ_FULL").is_some();
+    let games = if full { 40 } else { 2 };
+    for (rules, mult) in [
+        (presets::tenhou_sanma(), 1),
+        (presets::mjsoul_sanma(), 1),
+        (presets::fever_sanma(), 8),
+    ] {
+        let (points, rows) = check(rules, games * mult, 5);
+        assert!(points > 100 && rows > 100, "{points} {rows}");
+    }
+}
