@@ -11,13 +11,22 @@ runs/<name>/gpu_procs.jsonl に残す。
 - そこで、学習の側のプロセス（見張り役が起動した木）の値を足し、「全体 − 学習の側」を学習の外の使用量として残す
 
 Windows 以外では nvidia-smi の全体だけを残す（プロセスごとは空）。
+
+学習を回さずに記録だけを回す（オーナー 2026-12-19 の 2）：
+  python -m mjrl.gpu_procs --out runs/gpu_log_<日付>/gpu_procs.jsonl --interval-s 60 --start 08:00 --hours 12
+（`tools/launch_hidden.py` で起動して PID と起動の時刻を残す）。この時は学習の側がないので、outside_mb は GPU 全体と同じ。
+1 回ごとに、かかった時間（took_s）と PowerShell の CPU の時間（ps_cpu_s）を残す（記録の重さを見るため。WMI の側の分は入らない）。
 """
 
 from __future__ import annotations
 
+import argparse
+import datetime as dt
 import json
 import subprocess
 import sys
+import time
+from pathlib import Path
 
 MB = 1024 * 1024
 
@@ -27,7 +36,7 @@ $ErrorActionPreference = 'SilentlyContinue'
 $a = (Get-Counter -Counter '\GPU Adapter Memory(*)\Dedicated Usage').CounterSamples | ForEach-Object { @{ n = $_.InstanceName; v = $_.CookedValue } }
 $p = (Get-Counter -Counter '\GPU Process Memory(*)\Dedicated Usage').CounterSamples | Where-Object { $_.CookedValue -gt 0 } | ForEach-Object { @{ n = $_.InstanceName; v = $_.CookedValue } }
 $w = Get-CimInstance Win32_Process | ForEach-Object { @{ pid = $_.ProcessId; ppid = $_.ParentProcessId; name = $_.Name } }
-@{ adapters = @($a); procs = @($p); tree = @($w) } | ConvertTo-Json -Depth 4 -Compress
+@{ adapters = @($a); procs = @($p); tree = @($w); cpu_s = (Get-Process -Id $PID).TotalProcessorTime.TotalSeconds } | ConvertTo-Json -Depth 4 -Compress
 """
 
 
@@ -89,11 +98,45 @@ def snapshot(own: dict[str, int]) -> dict:
         return row
     try:
         r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", _PS], capture_output=True, text=True, timeout=60)
-        row |= parse(json.loads(r.stdout), own)
+        raw = json.loads(r.stdout)
+        row |= parse(raw, own)
+        if isinstance(raw.get("cpu_s"), (int, float)):
+            row["ps_cpu_s"] = round(raw["cpu_s"], 2)
     except (OSError, ValueError, subprocess.TimeoutExpired) as e:
         row["error"] = repr(e)[:200]
     return row
 
 
+def start_time(hhmm: str | None, now: dt.datetime) -> dt.datetime:
+    """--start の時刻（HH:MM）の次に来る時。None なら今"""
+    if not hhmm:
+        return now
+    h, m = (int(x) for x in hhmm.split(":"))
+    t = now.replace(hour=h, minute=m, second=0, microsecond=0)
+    return t if t >= now else t + dt.timedelta(days=1)
+
+
+def main(argv: list[str] | None = None) -> None:
+    ap = argparse.ArgumentParser(description="学習を回さずに GPU の記録だけを回す（gpu_procs.jsonl と同じ形）")
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--interval-s", type=float, default=60.0)
+    ap.add_argument("--start", default=None, help="始める時刻 HH:MM（なければ今から）")
+    ap.add_argument("--hours", type=float, default=12.0)
+    a = ap.parse_args(argv)
+    out = Path(a.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    begin = start_time(a.start, dt.datetime.now())
+    while dt.datetime.now() < begin:
+        time.sleep(min(60.0, max(1.0, (begin - dt.datetime.now()).total_seconds())))
+    end = time.time() + a.hours * 3600
+    while time.time() < end:
+        t0 = time.time()
+        row = {"time": round(t0, 1), "at": dt.datetime.now().isoformat(timespec="seconds"), "standalone": True} | snapshot({})
+        row["took_s"] = round(time.time() - t0, 2)
+        with open(out, "a", encoding="utf-8", newline="\n") as f:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        time.sleep(max(0.0, a.interval_s - (time.time() - t0)))
+
+
 if __name__ == "__main__":
-    print(json.dumps(snapshot({}), ensure_ascii=False))
+    main()

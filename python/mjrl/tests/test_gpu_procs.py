@@ -34,3 +34,14 @@ def test_parse_sums_the_process_trees_and_takes_the_outside_from_the_adapter():
 def test_descendants_follows_children_and_survives_loops():
     tree = [{"pid": 2, "ppid": 1}, {"pid": 3, "ppid": 2}, {"pid": 1, "ppid": 3}, {"pid": 9, "ppid": 8}]
     assert descendants(tree, [1]) == {1, 2, 3}
+
+
+def test_start_time_is_the_next_hhmm():
+    import datetime as dt
+
+    from mjrl.gpu_procs import start_time
+
+    now = dt.datetime(2026, 12, 19, 1, 30)
+    assert start_time(None, now) == now
+    assert start_time("08:00", now) == dt.datetime(2026, 12, 19, 8, 0)
+    assert start_time("01:00", now) == dt.datetime(2026, 12, 20, 1, 0)
