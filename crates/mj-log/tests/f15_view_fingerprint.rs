@@ -124,16 +124,29 @@ fn samples() {
 }
 
 #[test]
-fn tenhou_sanma() {
+fn tenhou_sanma_v1() {
     // 指紋は直す前の値で取った：凍結した名前で（2026-12-18 の三麻のルールの値の直しの前の値。凍結した名前、SANMA_RULES_FIX_PLAN §2）
     let (n, h) = games(&presets::tenhou_sanma_v1(), 0..6);
     assert_eq!((n, h.as_str()), (23325, "892a9ac11a25be1c"));
 }
 
 #[test]
-fn mjsoul_sanma() {
+fn mjsoul_sanma_v1() {
     let (n, h) = games(&presets::mjsoul_sanma_v1(), 0..6);
     assert_eq!((n, h.as_str()), (23325, "f73db26616d7fefd"));
+}
+
+// 直した値（D-173、2026-12-18）で取った指紋
+#[test]
+fn tenhou_sanma() {
+    let (n, h) = games(&presets::tenhou_sanma(), 0..6);
+    assert_eq!((n, h.as_str()), (23325, "13516d9a6c24e75e"));
+}
+
+#[test]
+fn mjsoul_sanma() {
+    let (n, h) = games(&presets::mjsoul_sanma(), 0..6);
+    assert_eq!((n, h.as_str()), (23325, "13516d9a6c24e75e"));
 }
 
 #[test]

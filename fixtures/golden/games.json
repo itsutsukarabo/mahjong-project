@@ -50,6 +50,86 @@
       "ryukyoku": 5,
       "bytes": 207530,
       "sha256": "54e5ca241d3bad273301970d651a4eeab5be8468f02cae342d8dbf5642c01532"
+    },
+    {
+      "name": "tenhou-sanma-hanchan-1",
+      "events": 1057,
+      "kyoku": 11,
+      "steps": 530,
+      "hora": 7,
+      "ryukyoku": 4,
+      "bytes": 141664,
+      "sha256": "650098fc85a6eb9ad5c378e516bf28ba047d9de58fc45f45010679106fa35b41"
+    },
+    {
+      "name": "tenhou-sanma-hanchan-2",
+      "events": 911,
+      "kyoku": 9,
+      "steps": 448,
+      "hora": 6,
+      "ryukyoku": 3,
+      "bytes": 121556,
+      "sha256": "6eb4393e0cd72cfac7d8e207456b7f999f8d9ce963c82d6a65f13ea0f7a6b997"
+    },
+    {
+      "name": "tenhou-sanma-tonpuu-3",
+      "events": 219,
+      "kyoku": 3,
+      "steps": 103,
+      "hora": 3,
+      "ryukyoku": 0,
+      "bytes": 32165,
+      "sha256": "ec5ee984e6562955db5854c610286768e971403a3ac293a5b3133bce904ec0ba"
+    },
+    {
+      "name": "tenhou-sanma-single-4",
+      "events": 59,
+      "kyoku": 1,
+      "steps": 31,
+      "hora": 1,
+      "ryukyoku": 0,
+      "bytes": 10961,
+      "sha256": "46fe986cb071236bde7820e919793b5c385407deb722ddf2a20f3cc15d1e3e04"
+    },
+    {
+      "name": "mjsoul-sanma-hanchan-1",
+      "events": 1057,
+      "kyoku": 11,
+      "steps": 530,
+      "hora": 7,
+      "ryukyoku": 4,
+      "bytes": 141637,
+      "sha256": "1428d6b01ff7b6b4c6f6d015d8376313825c8d2794165cb3e4e872237db91709"
+    },
+    {
+      "name": "mjsoul-sanma-hanchan-2",
+      "events": 911,
+      "kyoku": 9,
+      "steps": 448,
+      "hora": 6,
+      "ryukyoku": 3,
+      "bytes": 121529,
+      "sha256": "0be22edb55e8deecb4149fd148eabbb65748734533207d763e743777fd65559a"
+    },
+    {
+      "name": "mjsoul-sanma-tonpuu-3",
+      "events": 219,
+      "kyoku": 3,
+      "steps": 103,
+      "hora": 3,
+      "ryukyoku": 0,
+      "bytes": 32136,
+      "sha256": "2ec5935ec6610a07078eaa7c89d81f8c93237d154a6db18ff7328fcddfde4e8a"
+    },
+    {
+      "name": "mjsoul-sanma-single-4",
+      "events": 59,
+      "kyoku": 1,
+      "steps": 31,
+      "hora": 1,
+      "ryukyoku": 0,
+      "bytes": 10930,
+      "sha256": "a4a2dbae221a247b02ff1ef2ae973cc321f916142f024410e180db64ee76bd0e"
     }
   ]
 }

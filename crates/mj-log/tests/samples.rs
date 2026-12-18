@@ -248,3 +248,36 @@ fn sample_replays_on_the_engine_and_annotations_are_decision_points() {
         4
     );
 }
+
+/// 直した値（D-173、2026-12-18）の見本：同じ局で、先頭の rules だけが直したプリセット（凍結の v1 の見本は上のテストで）
+const D173_FULL: &str = include_str!("../../../docs/spec/samples/sample_d173_full.jsonl");
+const D173_PUBLIC: &str = include_str!("../../../docs/spec/samples/sample_d173_public.jsonl");
+
+#[test]
+fn d173_sample_has_the_fixed_preset_and_replays_on_the_engine() {
+    let ev = parse_jsonl(D173_FULL).unwrap();
+    let r = validate_full(&ev).unwrap();
+    assert_eq!((r.events, r.kyoku, r.draws, r.rinshan_draws), (25, 1, 7, 1));
+    let in_log: Rules = serde_json::from_value(ev[0]["rules"].clone()).unwrap();
+    assert_eq!(in_log, mj_core::rules::presets::tenhou_sanma());
+    assert_eq!(
+        ev[0]["rules"],
+        mj_log::write::rules_json(&mj_core::rules::presets::tenhou_sanma()),
+        "same as mj_log::write::rules_json"
+    );
+    // 先頭の rules のほかは凍結の v1 の見本と同じ
+    let v1 = parse_jsonl(FULL).unwrap();
+    assert_eq!(ev[1..], v1[1..]);
+    let ours = redact(&ev, Viewer::Public).unwrap();
+    let want: Vec<&str> = D173_PUBLIC.lines().collect();
+    assert_eq!(ours.len(), want.len());
+    for (o, w) in ours.iter().zip(&want) {
+        assert_eq!(canonical_json(o), *w);
+    }
+    let decisions = mj_log::replay::replay(&ev).unwrap_or_else(|e| panic!("{e}"));
+    let ann = parse_jsonl(ANNOT).unwrap();
+    assert_eq!(
+        mj_log::replay::check_annotations(&ann, &decisions).unwrap_or_else(|e| panic!("{e}")),
+        4
+    );
+}

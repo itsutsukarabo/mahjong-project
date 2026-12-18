@@ -36,13 +36,14 @@ def sort_key(t):
     return (KINDS.index(t[:-1] if red else t), 0 if red else 1)
 
 
-def load_rules():
+def load_rules(path="rules/tenhou-sanma-v1.toml"):
     def read(rel):
         with open(os.path.join(ROOT, rel), "rb") as f:
             return tomllib.load(f)
 
-    # 見本は直す前の値で作った：凍結した名前で読む（2026-12-18 の三麻のルールの値の直し、D-173・SANMA_RULES_FIX_PLAN §2）
-    rules = read("rules/tenhou-sanma-v1.toml")
+    # 見本は直す前の値で作った：凍結した名前で読む（2026-12-18 の三麻のルールの値の直し、D-173・SANMA_RULES_FIX_PLAN §2）。
+    # 直した値の見本（sample_d173_*）は rules/tenhou-sanma.toml から
+    rules = read(path)
     del rules["meta"]
     # 牌譜の形式 0.6 の後に足したキーは、足す前の動作の値なら書かない（LOG_FORMAT §4.3、mj-core の rules::ADDED_KEYS と同じ表。
     # Rust の書き出し mj_log::write::rules_json と同じになることは crates/mj-log/tests/samples.rs の sample_rules_equal_main_preset で確かめる）
@@ -307,6 +308,13 @@ assert [(d["game_id"], d["kyoku_idx"], d["event_idx"]) for d in pub] == \
        [(d["game_id"], d["kyoku_idx"], d["event_idx"]) for d in ev]
 validate_annotations(annotations, ev)
 
+# 直した値（D-173、2026-12-18）の見本：同じ局で、先頭の rules だけが rules/tenhou-sanma.toml。
+# この局（本場 0・形式聴牌なし・槓のカンドラと槍槓・北へのロンなし・四槓なし）では、直した値で点も進みも変わらない
+# （crates/mj-log/tests/samples.rs の d173_sample_* で、エンジンでの再生と直したプリセットとの一致を確かめる）
+ev_d173 = [{**ev[0], "rules": load_rules("rules/tenhou-sanma.toml")}] + ev[1:]
+validate(ev_d173)
+pub_d173 = redact_public(ev_d173)
+
 
 def render(rows):
     return "".join(canonical(d) + "\n" for d in rows)
@@ -316,6 +324,8 @@ outputs = {
     "sample_full.jsonl": render(ev),
     "sample_public.jsonl": render(pub),
     "sample_annot.jsonl": render(annotations),
+    "sample_d173_full.jsonl": render(ev_d173),
+    "sample_d173_public.jsonl": render(pub_d173),
 }
 
 if "--check" in sys.argv[1:]:

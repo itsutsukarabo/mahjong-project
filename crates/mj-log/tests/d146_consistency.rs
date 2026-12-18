@@ -187,6 +187,17 @@ fn tsumogiri_fields_are_consistent_in_self_play() {
             presets::mjsoul_sanma_v1(),
             (1368, 13791395085215958005),
         ),
+        // 直した値（D-173、2026-12-18）
+        (
+            "tenhou-sanma (D-173)",
+            presets::tenhou_sanma(),
+            (1360, 3233570147321080053),
+        ),
+        (
+            "mjsoul-sanma (D-173)",
+            presets::mjsoul_sanma(),
+            (1360, 3233570147321080053),
+        ),
     ] {
         let mut print = Fingerprint::default();
         for g in 0..GAMES {

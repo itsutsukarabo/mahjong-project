@@ -29,17 +29,28 @@ fn root() -> PathBuf {
 
 /// (名前, ルール, 対局の長さの上書き, 牌山のシード)
 const CASES: &[(&str, &str, Option<&str>, u64)] = &[
-    ("sanma-hanchan-1", "tenhou-sanma", None, 1),
-    ("sanma-hanchan-2", "tenhou-sanma", None, 2),
-    ("sanma-tonpuu-3", "tenhou-sanma", Some("tonpuu"), 3),
-    ("sanma-single-4", "tenhou-sanma", Some("single"), 4),
+    // 2026-12-18 の三麻のルールの値の直し（D-173）の前の値で作ったもの：凍結した名前で読む（SANMA_RULES_FIX_PLAN §2）
+    ("sanma-hanchan-1", "tenhou-sanma-v1", None, 1),
+    ("sanma-hanchan-2", "tenhou-sanma-v1", None, 2),
+    ("sanma-tonpuu-3", "tenhou-sanma-v1", Some("tonpuu"), 3),
+    ("sanma-single-4", "tenhou-sanma-v1", Some("single"), 4),
     ("yonma-hanchan-1", "test-yonma", None, 1),
+    // 直した値（D-173）：同じ種で天鳳三麻・雀魂三麻
+    ("tenhou-sanma-hanchan-1", "tenhou-sanma", None, 1),
+    ("tenhou-sanma-hanchan-2", "tenhou-sanma", None, 2),
+    ("tenhou-sanma-tonpuu-3", "tenhou-sanma", Some("tonpuu"), 3),
+    ("tenhou-sanma-single-4", "tenhou-sanma", Some("single"), 4),
+    ("mjsoul-sanma-hanchan-1", "mjsoul-sanma", None, 1),
+    ("mjsoul-sanma-hanchan-2", "mjsoul-sanma", None, 2),
+    ("mjsoul-sanma-tonpuu-3", "mjsoul-sanma", Some("tonpuu"), 3),
+    ("mjsoul-sanma-single-4", "mjsoul-sanma", Some("single"), 4),
 ];
 
 fn rules_for(name: &str, length: Option<&str>) -> Rules {
     let base = match name {
-        // 金の牌譜は直す前の値で作った：凍結した名前で読む（2026-12-18 の三麻のルールの値の直しの前の値。凍結した名前、SANMA_RULES_FIX_PLAN §2）
-        "tenhou-sanma" => presets::tenhou_sanma_v1(),
+        "tenhou-sanma-v1" => presets::tenhou_sanma_v1(),
+        "tenhou-sanma" => presets::tenhou_sanma(),
+        "mjsoul-sanma" => presets::mjsoul_sanma(),
         "test-yonma" => presets::test_yonma(),
         _ => panic!("unknown rules {name}"),
     };

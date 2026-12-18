@@ -16,12 +16,8 @@ fn main() {
             .unwrap(),
     )
     .unwrap();
-    let base = match doc["rules"].as_str().unwrap() {
-        // 金の牌譜は直す前の値で作った：凍結した名前で（2026-12-18 の三麻のルールの値の直しの前の値。凍結した名前、SANMA_RULES_FIX_PLAN §2）
-        "tenhou-sanma" => presets::tenhou_sanma_v1(),
-        "tenhou-sanma-v1" => presets::tenhou_sanma_v1(),
-        _ => presets::test_yonma(),
-    };
+    // 直す前の値の金の牌譜は rules = "tenhou-sanma-v1"（2026-12-18 の三麻のルールの値の直し、D-173）
+    let base = presets::by_name(doc["rules"].as_str().unwrap()).expect("rules");
     let rules = match doc["length"].as_str() {
         Some(l) => presets::with(&base, &format!("[table]\nlength = '{l}'")),
         None => base,
