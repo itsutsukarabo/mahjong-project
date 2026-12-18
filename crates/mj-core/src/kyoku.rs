@@ -26,9 +26,9 @@ pub use analysis::{
 // 観測の新しい版（OBS_V2_PLAN）のための計算。analysis の横に足した（今の関数は変えない）
 mod outlook;
 pub use outlook::{
-    DealIn, PonYakuLook, RANK_STATS, RankStats, ReversalTable, STEP_BASES, STEP_NONE, TableView,
-    WIN_WAYS, WinNow, WinSituation, YAKU_DIST, YAKU_DIST_NAMES, YAKU_IMPOSSIBLE, YakuNow, han_step,
-    han_step_of_step, limit_class, reversal_table,
+    DealIn, PonYakuLook, RANK_STATS, RankStats, ReversalTable, STEP_BASES, STEP_NONE, SkipKind,
+    TableView, WIN_WAYS, WinNow, WinSituation, YAKU_DIST, YAKU_DIST_NAMES, YAKU_IMPOSSIBLE,
+    YakuNow, han_step, han_step_of_step, limit_class, reversal_table,
 };
 
 const NORTH: usize = 30;

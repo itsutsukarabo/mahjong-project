@@ -267,6 +267,15 @@ pub struct DealIn {
     pub pay: i64,
 }
 
+/// AI の手から外す和了の種類（FEVER_RULES_PLAN §25 の 7、CURRICULUM_V2 §5）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SkipKind {
+    Tsumo,
+    Ron,
+    KitaRon,
+    Chankan,
+}
+
 /// 役を見たポンの先読み（OBS_V2_PLAN §2.3）
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct PonYakuLook {
@@ -1090,6 +1099,91 @@ impl Kyoku {
             .filter(|(_, c)| c.contains(&Action::Ron))
             .map(|(s, _)| s)
             .collect()
+    }
+
+    /// 3 着確定の和了を AI の手から外すか（FEVER_RULES_PLAN §25 の 7、CURRICULUM_V2 §5 の 2〜5）：`action` がこの判断の和了
+    /// （ツモ・ロン）で、次の全部が成り立てば `Some`。条件 1（天鳳の報酬か）は呼ぶ側が決める。合法手は変えない
+    /// - 2・3・4：この和了の点（自分から見える情報と自分の手だけで数える。包を含む）で半荘が終わり、最終の順位が 3 着。立直していれば
+    ///   裏ドラ・槓裏の表示牌が 0 枚から全部まで同じ種類で乗る場合のどれでも（種類は、自分から 4 枚とも見えている種類を除いた全部）
+    /// - 5：ツモ、または和了者でも放銃者でもない席の全員が、その牌と同じ種類の牌を自分の河に捨てている（鳴かれた捨て牌を含む）
+    ///
+    /// `t` は局の始めの状態と今の持ち点（`win_now_v3` と同じ）。三麻だけ。アリス・フィーバーのルール（見えない山で点が増える）と、
+    /// カンドラが後めくりで残っている時は、外さない（None）
+    pub fn ai_skip_win(&self, t: &TableView, seat: u8, action: &Action) -> Option<SkipKind> {
+        if self.n != 3
+            || self.rules.alice.enabled
+            || self.rules.fever.enabled()
+            || self.pending_dora > 0
+            || t.seat != seat
+        {
+            return None;
+        }
+        let (kind, loser, tile) = match (action, &self.phase) {
+            (
+                Action::Tsumo,
+                Phase::Turn {
+                    actor,
+                    after_call: None,
+                    ..
+                },
+            ) if *actor == seat => (SkipKind::Tsumo, None, self.drawn?),
+            (
+                Action::Ron,
+                Phase::Respond {
+                    kind, actor, tile, ..
+                },
+            ) if *actor != seat => {
+                let k = match kind {
+                    RespondKind::Discard => SkipKind::Ron,
+                    RespondKind::Kakan | RespondKind::Ankan => SkipKind::Chankan,
+                    RespondKind::Kita => SkipKind::KitaRon,
+                };
+                (k, Some(*actor), *tile)
+            }
+            _ => return None,
+        };
+        // 5：ほかの席がダブロンできないことが、河だけで言える
+        if let Some(l) = loser {
+            let safe = (0..self.n).filter(|&o| o != seat && o != l).all(|o| {
+                self.players[usize::from(o)]
+                    .discards
+                    .iter()
+                    .any(|d| d.kind() == tile.kind())
+            });
+            if !safe {
+                return None;
+            }
+        }
+        let sit = self.win_situation(seat)?;
+        let v = self.seat_view(seat);
+        let w = tile.kind();
+        let mut hand = v.hand;
+        if loser.is_none() {
+            hand[w.index()] = hand[w.index()].checked_sub(1)?;
+        }
+        let red = tile.is_red();
+        let third = |ura: &[TileKind]| {
+            v.win_now_with_ura(&self.rules, t, &hand, w, loser, red, &sit, ura)
+                .is_some_and(|x| x.ends && usize::from(x.rank_after) == usize::from(self.n))
+        };
+        if !third(&[]) {
+            return None;
+        }
+        if sit.riichi != RiichiKind::None {
+            let unseen = v.unseen();
+            let most = self.revealed;
+            for k in (0..NUM_KINDS).filter(|&k| unseen[k] > 0) {
+                let Some(ind) = TileKind::new(k as u8) else {
+                    continue;
+                };
+                for c in 1..=most {
+                    if !third(&vec![ind; c]) {
+                        return None;
+                    }
+                }
+            }
+        }
+        Some(kind)
     }
 
     /// 席 `seat` が今立直を宣言したら、ダブル立直になるか（FEVER_RULES_PLAN §25 の 3）：宣言の時のエンジンの条件
