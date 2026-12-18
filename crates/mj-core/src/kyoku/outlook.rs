@@ -131,6 +131,95 @@ pub struct YakuNow {
     pub tsumo: bool,
 }
 
+/// 逆転条件の段の基本点（15 段、FEVER_RULES_PLAN §25 の 1・§25.4 の 1）：1 翻 30・40・50 符、2 翻 30・40・50 符、3 翻 30・40・50 符、
+/// 4 翻 30 符、満貫、跳満、倍満、三倍満、役満
+pub const STEP_BASES: [i64; 15] = [
+    240, 320, 400, 480, 640, 800, 960, 1280, 1600, 1920, 2000, 3000, 4000, 6000, 8000,
+];
+/// 逆転条件の表の「届かない・終わらない」
+pub const STEP_NONE: u8 = 16;
+
+/// 全員の逆転条件（FEVER_RULES_PLAN §25 の 1、OBS_V3_DESIGN A.2）。席は判断する人（`TableView::seat`）から見た相対
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReversalTable {
+    /// [和了する席][抜く相手（和了する席から見た次の席・その次）][道（その相手から直撃のロン・もう 1 人からのロン・ツモ）]
+    /// ＝ 抜くのに要る最小の段（0 ＝ 今もう上、1..=15、16 ＝ どの段でも抜けない）
+    pub need: [[[u8; 3]; 2]; 3],
+    /// [和了する席][道（ツモ・次の席からのロン・その次の席からのロン）] ＝ 半荘が終わる最小の段（16 ＝ どの段でも終わらない）
+    pub ends: [[u8; 3]; 3],
+}
+
+/// 逆転条件の表（FEVER_RULES_PLAN §25 の 1）。段ごと・道ごとに、エンジンの `hora_deltas`（本場あり）・供託を和了者へ・`after_kyoku` で
+/// 局の後（終わるなら最終）の順位を出す。同点は席 0 から近い席が上（`ranks`）。`pao`：和了する席（相対）ごとの包の人（役満の段だけ、
+/// 全額を対象。§25.4 の 2）。三麻で点数の方式が `fu_han` のルールだけ（ほかは None）
+pub fn reversal_table(rules: &Rules, t: &TableView, pao: [Option<u8>; 3]) -> Option<ReversalTable> {
+    let n = t.scores.len();
+    if n != 3 || rules.points.scoring != Scoring::FuHan {
+        return None;
+    }
+    let seat = |rel: usize| ((usize::from(t.seat) + rel) % n) as u8;
+    let ctx = PayCtx {
+        n: n as u8,
+        oya: t.start.oya,
+        honba: t.start.honba,
+    };
+    // 和了 w・放銃 loser・段 step（1..=15）の局の後：(順位、終わるか)
+    let after = |w: u8, loser: Option<u8>, step: usize, pao: Option<u8>| -> (Vec<u8>, bool) {
+        let base = STEP_BASES[step - 1];
+        let pao = pao.filter(|_| step == STEP_BASES.len()).map(|p| (p, base));
+        let (d, _) = score::hora_deltas(rules, ctx, w, loser, base, pao, true);
+        let mut scores: Vec<i32> = t.scores.iter().zip(&d).map(|(s, x)| s + x).collect();
+        scores[usize::from(w)] += t.kyotaku as i32 * rules.points.riichi_deposit;
+        let oya_won = w == t.start.oya;
+        match after_kyoku(rules, &t.start, &scores, 0, KyokuResult::Hora { oya_won }) {
+            AfterKyoku::End(e) => (e.ranks, true),
+            AfterKyoku::Next(_) => (ranks(&scores), false),
+        }
+    };
+    let now = ranks(&t.scores);
+    let mut out = ReversalTable {
+        need: [[[STEP_NONE; 3]; 2]; 3],
+        ends: [[STEP_NONE; 3]; 3],
+    };
+    for wr in 0..3 {
+        let w = seat(wr);
+        let wi = usize::from(w);
+        let others = [(w + 1) % 3, (w + 2) % 3];
+        // 道：ツモ・次の席からのロン・その次の席からのロン
+        let ways = [None, Some(others[0]), Some(others[1])];
+        let mut ranks_by: Vec<Vec<(Vec<u8>, bool)>> = Vec::new();
+        for loser in ways {
+            ranks_by.push(
+                (1..=STEP_BASES.len())
+                    .map(|step| after(w, loser, step, pao[wr]))
+                    .collect::<Vec<_>>(),
+            );
+        }
+        for (wi_way, r) in ranks_by.iter().enumerate() {
+            if let Some(i) = r.iter().position(|(_, e)| *e) {
+                out.ends[wr][wi_way] = i as u8 + 1;
+            }
+        }
+        for (ti, &target) in others.iter().enumerate() {
+            let tg = usize::from(target);
+            // 道：その相手から直撃・もう 1 人からのロン・ツモ
+            let other = others[1 - ti];
+            let by = [Some(target), Some(other), None];
+            for (k, loser) in by.iter().enumerate() {
+                if now[wi] < now[tg] {
+                    out.need[wr][ti][k] = 0;
+                    continue;
+                }
+                let r = &ranks_by[ways.iter().position(|x| x == loser).expect("way")];
+                if let Some(i) = r.iter().position(|(rk, _)| rk[wi] < rk[tg]) {
+                    out.need[wr][ti][k] = i as u8 + 1;
+                }
+            }
+        }
+    }
+    Some(out)
+}
+
 /// 役を見たポンの先読み（OBS_V2_PLAN §2.3）
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct PonYakuLook {
