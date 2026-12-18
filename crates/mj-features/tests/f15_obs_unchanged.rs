@@ -94,3 +94,29 @@ const WANT_40: [(u64, u64, u64, u64); 2] = [
     (0x3e88, 0xb0f, 0x9387_0c30_8265_74ca, 0x3426_bb21_1324_c3d2),
     (0x41a3, 0xb9f, 0xacc7_ce64_7d7a_cead, 0x0a2e_b88c_0576_4998),
 ];
+
+/// 直した名前（`tenhou-sanma`・`mjsoul-sanma`、SANMA_RULES_FIX_PLAN §1）の観測の指紋の記録。
+/// 直した値で観測が変わったら（本場の額・後めくりのドラ・4 枚使いの単騎など）ここが落ちる。
+/// 新① からの学習はこの名前で回すので、観測をわざと変えたとき（D-147 の考え方でオーナーに確かめてから）だけ値を取り直す
+#[test]
+fn current_names_observations_are_recorded() {
+    let full = std::env::var_os("MJ_FULL").is_some();
+    let games = if full { 40 } else { 2 };
+    let got = [
+        digest(&presets::tenhou_sanma(), games),
+        digest(&presets::mjsoul_sanma(), games),
+    ];
+    assert_eq!(got, if full { NOW_40 } else { NOW_2 }, "{got:#x?}");
+}
+
+/// 2 対局ずつ（ふだんの検査）
+const NOW_2: [(u64, u64, u64, u64); 2] = [
+    (0x31a, 0x93, 0x53c2_e07a_a875_7445, 0x228c_dcc4_ba9c_85e6),
+    (0x31a, 0x93, 0x1a55_b01d_d2b5_7445, 0x228c_dcc4_ba9c_85e6),
+];
+
+/// 40 対局ずつ（2805bcb で取った値。`MJ_FULL=1 cargo test --release -p mj-features --test f15_obs_unchanged`）
+const NOW_40: [(u64, u64, u64, u64); 2] = [
+    (0x43af, 0xbd3, 0x0283_e69f_eab1_161a, 0xd2a7_1b9d_884e_e674),
+    (0x43af, 0xbd3, 0x73d1_7453_bb91_161a, 0xd2a7_1b9d_884e_e674),
+];

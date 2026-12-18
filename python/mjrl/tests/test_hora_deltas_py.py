@@ -112,3 +112,22 @@ def test_noten_deltas_matches_engine_exhaustive_draws():
     assert mj_py.noten_deltas("tenhou-sanma", OV, [False, False, False]) == [0, 0, 0]
     with pytest.raises(ValueError):
         mj_py.noten_deltas("tenhou-sanma", OV, [True, False])
+
+
+@pytest.mark.parametrize("rules,ron,tsumo_each", [
+    ("tenhou-sanma", 200, 100), ("mjsoul-sanma", 200, 100),  # 直した値（SANMA_RULES_FIX_PLAN §1 の 1・2、オーナー 2026-12-18）
+    ("tenhou-sanma-v1", 1000, 500), ("mjsoul-sanma-v1", 300, 100),  # 凍結の名前（直す前の値、§2）
+])
+def test_honba_amounts_by_rule_name(rules, ron, tsumo_each):
+    """本場 1 本の額：ロンは放銃者が ron 点、ツモは和了者以外の 1 人ずつ tsumo_each 点を余分に払う。
+    本場 3 本で直した値は 600 点（OBS_COVERAGE §4）、凍結の天鳳三麻は 3,000 点"""
+    for honba in (1, 3):
+        for w, loser in [(0, None), (1, None), (1, 0), (2, 1)]:
+            base = mj_py.hora_deltas(rules, OV, {"oya": 0, "honba": 0, "kyotaku": 0}, w, loser, 3, 30)["deltas"]
+            got = mj_py.hora_deltas(rules, OV, {"oya": 0, "honba": honba, "kyotaku": 0}, w, loser, 3, 30)["deltas"]
+            extra = [g - b for g, b in zip(got, base)]
+            if loser is None:
+                want = [honba * tsumo_each * 2 if s == w else -honba * tsumo_each for s in range(3)]
+            else:
+                want = [honba * ron if s == w else -honba * ron if s == loser else 0 for s in range(3)]
+            assert extra == want, (rules, honba, w, loser, extra)
