@@ -527,3 +527,85 @@ describe("the window after every win (GAME_PROTOCOL 5.8)", () => {
     await full(a);
   });
 });
+
+describe("coming back after the fields of v0.9 (LOG_FORMAT 4.7, GAME_PROTOCOL 5.6)", () => {
+  type Window = { type: "win_wait"; kyoku_idx: number; event_idx: number; left: number };
+  type Seat = TableView["seats"][number] & { hand_open?: boolean; fever_reach?: unknown; river: (TableView["seats"][number]["river"][number] & { tsumo_hora?: boolean })[] };
+  const seatsOf = (v: TableView) => v.seats as Seat[];
+  const horas = (all: Line[]) => all.flatMap((e, i) => (e.type === "hora" ? [i] : []));
+  /** 和了の窓 k（その局の k 番目の和了、0 から）の間に席 1 の人が切れて戻る。戻る前に届いていた卓の状態と、戻って作り直された卓の状態を返す */
+  async function backIn(g: Found, k: number) {
+    const t = play([H, H, AI], g, { pacing: { ...NO_PACING, win: 600_000 } });
+    const [a, b] = t.ps as [Player, Player];
+    const opened = (p: Player) => (p.of("win_wait") as Window[]).filter((x) => x.left === 600);
+    const press = (p: Player, w: Window) => setImmediate(() => p.say({ type: "win_ok", seat_key: p.key, kyoku_idx: w.kyoku_idx, event_idx: w.event_idx }));
+    // k より前の窓は 2 人ともすぐ押す。k の窓は押さずに待たせる
+    for (const p of [a, b]) p.on = (m) => void (m.type === "win_wait" && m.left === 600 && opened(p).length <= k && press(p, m as Window));
+    t.start();
+    await until(() => opened(b).length > k, `the window of win ${k}`);
+    const live = states(b);
+    b.conn.gone();
+    const b2 = new Player(t.hub);
+    [b2.key, b2.seat, b2.pick] = [b.key, 1, b.pick];
+    b2.say({ type: "resume", room: t.room, seat_key: b.key });
+    const back = states(b2);
+    // 残りの窓は 2 人とも押して、最後まで
+    for (const p of [a, b2]) p.on = (m) => void (m.type === "win_wait" && m.left === 600 && press(p, m as Window));
+    const w = opened(a).at(-1)!;
+    press(a, w);
+    press(b2, w);
+    await Promise.all([a.ended, b2.ended]);
+    await full(a);
+    return { live, back };
+  }
+  /** 戻る前に届いた時点のどれも、戻って作り直された同じ時点と、欄の 1 つ 1 つまで同じ。最後の時点も同じ（窓の間は局が進まない） */
+  function expectSame(live: TableView[], back: TableView[]): TableView {
+    const at = (v: TableView) => `${v.kyoku_idx}:${v.event_idx}`;
+    const rebuilt = new Map(back.map((v) => [at(v), v]));
+    expect(live.length).toBeGreaterThan(10);
+    for (const v of live) expect(rebuilt.get(at(v)), at(v)).toEqual(v);
+    expect(at(back.at(-1)!)).toBe(at(live.at(-1)!));
+    return live.at(-1)!;
+  }
+
+  it("in the window of a win that goes on: the winner's hand is open, the same as it was", async () => {
+    const [g] = games([H, H, AI], (x) => x.all.some((e) => e.type === "hora" && e.continues === true));
+    const k = horas(g!.all).findIndex((i) => g!.all[i]!.continues === true);
+    const { live, back } = await backIn(g!, k);
+    const last = expectSame(live, back);
+    const winner = Number(g!.all[horas(g!.all)[k]!]!.actor);
+    expect(seatsOf(last).map((s) => s.hand_open)).toEqual([0, 1, 2].map((x) => x === winner));
+    expect(seatsOf(last)[winner]!.hand).not.toContain("?");
+  });
+
+  it("after a tsumo win that goes on: the tile it went on with is marked tsumo_hora in the river, the same as it was", async () => {
+    const [g] = games([H, H, AI], (x) => {
+      const hs = horas(x.all);
+      return hs.some((i, n) => x.all[i]!.continues === true && x.all[i]!.target === x.all[i]!.actor && n + 1 < hs.length);
+    });
+    const hs = horas(g!.all);
+    const n = hs.findIndex((i) => g!.all[i]!.continues === true && g!.all[i]!.target === g!.all[i]!.actor);
+    const { live, back } = await backIn(g!, n + 1);
+    const last = expectSame(live, back);
+    const winner = Number(g!.all[hs[n]!]!.actor);
+    const marked = seatsOf(last).flatMap((s, x) => s.river.flatMap((r, i) => (r.tsumo_hora === true ? [[x, i]] : [])));
+    expect(marked.length).toBeGreaterThan(0);
+    expect(marked.every(([x]) => x === winner)).toBe(true);
+  });
+
+  it("after a pull that starts the fever: fever_reach, the fever and the others' tsumogiri only, the same as they were", async () => {
+    const [g] = games([H, H, AI], (x) => {
+      const p = x.all.findIndex((e) => e.type === "kita" && e.fever !== undefined);
+      return p >= 0 && x.all[p + 1]?.type !== "hora" && horas(x.all).some((i) => i > p);
+    }, 3000);
+    expect(g, "a game with a pull that starts the fever, and a win after it").toBeDefined();
+    const p = g!.all.findIndex((e) => e.type === "kita" && e.fever !== undefined);
+    const k = horas(g!.all).findIndex((i) => i > p);
+    const { live, back } = await backIn(g!, k);
+    const last = expectSame(live, back);
+    const who = Number(g!.all[p]!.actor);
+    expect(seatsOf(last)[who]!.fever_reach).toEqual(g!.all[p]!.fever);
+    expect(seatsOf(last)[who]!.fever).not.toBeNull();
+    expect(seatsOf(last).map((s) => s.tsumogiri_only)).toEqual([0, 1, 2].map((x) => x !== who));
+  });
+});

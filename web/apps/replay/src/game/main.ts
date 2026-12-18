@@ -475,7 +475,11 @@ function setKind(rules: LogRules | null): void {
   fit();
   const b = $("autoNuki");
   b.lastChild!.textContent = kind.nukiMany ? "自動抜き" : "自動北抜き";
-  b.title = b.title.replace(/^(北|牌)を/, kind.nukiMany ? "牌を" : "北を").replace(/引いた(北|牌)も/, kind.nukiMany ? "引いた牌も" : "引いた北も");
+  // 説明の文（GAME_UI §9.8）。抜きドラの牌を切れない卓（kita.discardable = false、フィーバー三麻）は、立直の後に引いた抜ける牌は
+  // 抜くしかなく、エンジンが聞かずに抜く（選択肢が 1 つ）。その時は設定に関わらないことを書く。後ろのキーの字（（Shift+4））はそのまま
+  const key = b.title.match(/（[^（）]*）$/)?.[0] ?? "";
+  const forced = rules?.kita?.discardable === false;
+  b.title = `${forced ? "抜ける牌を引くたびに 1 枚ずつ抜く。立直の後は、この設定に関わらず必ず自動で抜く" : `${kind.nukiMany ? "牌" : "北"}を抜けるたびに 1 枚ずつ抜く。嶺上牌で引いた${kind.nukiMany ? "牌" : "北"}も抜く（和了・九種九牌もできるときは聞く）`}${key}`;
 }
 /** フィーバーのある卓（局のまとめ・帯・札の印を出すか）：卓の状態の欄の有無（GAME_UI §10.1.6）。tableKind の 2 つとは別の問い */
 const hasFever = (v: TableView) => v.horas_in_kyoku !== undefined;

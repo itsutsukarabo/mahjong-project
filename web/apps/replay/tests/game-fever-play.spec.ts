@@ -517,3 +517,140 @@ test("a pause during the window stops the wait too; back to the same window", as
   await page.locator("#winOk").click();
   await expect(page.locator("#fever-summary")).toBeVisible();
 });
+
+// ---- 聞かずに進む所（2026-12-18 の 3 つのキー、GAME_UI §9.8）：立直の後の抜き・和了、フィーバーの人の暗槓・抜き。
+// エンジンが選択肢を 1 つにした所は人に聞かない：ボタンが出ず、判断の番号も持ち時間も使わない ----
+interface Shot {
+  /** 何が変わったときの控えか */
+  what: "controls" | "clock";
+  /** その時までに人が送った行動の数 */
+  sent: number;
+  /** 見えているボタンの種類 */
+  kinds: string[];
+  clock: string;
+}
+/** 操作の段（#controls）のボタンと持ち時間の表示（#clock）が変わるたびに控える */
+async function watchControls(page: Page): Promise<() => Promise<Shot[]>> {
+  await page.addInitScript(() => {
+    const shots: unknown[] = [];
+    (window as unknown as { __shots: unknown[] }).__shots = shots;
+    document.addEventListener("DOMContentLoaded", () => {
+      const controls = document.getElementById("controls")!;
+      const clock = document.getElementById("clock")!;
+      const shot = (what: string) => () =>
+        shots.push({
+          what,
+          sent: window.__game?.sent().length ?? 0,
+          kinds: [...controls.querySelectorAll<HTMLElement>("button")].filter((b) => !b.hidden && b.offsetParent !== null).map((b) => b.dataset.kind ?? ""),
+          clock: clock.hidden ? "hidden" : (clock.dataset.state ?? ""),
+        });
+      new MutationObserver(shot("controls")).observe(controls, { childList: true, subtree: true, attributes: true });
+      new MutationObserver(shot("clock")).observe(clock, { attributes: true, attributeFilter: ["data-state", "hidden"] });
+    });
+  });
+  return () => page.evaluate(() => (window as unknown as { __shots: Shot[] }).__shots);
+}
+/** 持ち時間あり（1 手 30 秒・予備なし）で開き、台本の行動を最後まで画面から送る */
+async function playTimed(page: Page, s: Scenario, extra = "anim=0", upTo = s.actions.length): Promise<void> {
+  await page.goto(`/game.html?rules=fever-sanma&seed=${s.seed}&seat=${s.seat}&botdelay=0&hideseed=1&time=30.0,0.0&autostart=1&${extra}`);
+  await page.evaluate(() => window.__game.ready);
+  for (const a of s.actions.slice(0, upTo)) {
+    await page.waitForFunction(() => window.__game.choices() !== null, null, { timeout: hang(30_000) });
+    await perform(page, a);
+  }
+}
+/** 人が最後の行動を送った後：ボタンが 1 つも出ず、持ち時間の表示が自分の番（own・reserve）にならない */
+function expectNothingAsked(shots: Shot[], n: number): void {
+  const after = shots.filter((x) => x.sent >= n);
+  expect(after.length).toBeGreaterThan(0);
+  expect(after.filter((x) => x.what === "controls" && x.kinds.length > 0)).toEqual([]);
+  expect(after.filter((x) => x.what === "clock" && (x.clock === "own" || x.clock === "reserve"))).toEqual([]);
+}
+type LogLine = { type: string; actor?: number; fever?: unknown; kyoku_idx: number; event_idx: number };
+
+test("after a riichi, a tile to pull is pulled without asking: no 抜き nor 全抜き, no decision and no time; the description of 自動抜き says so", async ({ page }) => {
+  test.setTimeout(hang(120_000));
+  const errors = watch(page);
+  const s = scenario("riichi_kita");
+  const shots = await watchControls(page);
+  await playTimed(page, s);
+  await page.waitForFunction(() => window.__game.over(), null, { timeout: hang(60_000) });
+  const lines = (await page.evaluate(() => window.__game.lines())) as LogLine[];
+  const r = lines.findIndex((e) => e.type === "reach_accepted" && e.actor === s.seat);
+  const pulls = lines.slice(r).filter((e) => e.type === "kita" && e.actor === s.seat);
+  expect([r > 0, pulls.length > 0, pulls.every((e) => e.fever === undefined)]).toEqual([true, true, true]);
+  // 人が送ったのは台本の行動だけ（立直の後の抜きは、エンジンが打った）
+  expect(await page.evaluate(() => window.__game.sent())).toEqual(s.actions);
+  expect(s.actions.at(-1)).toMatch(/^reach:/);
+  expectNothingAsked(await shots(), s.actions.length);
+  // 抜きドラの牌を切れない卓の説明の文（GAME_UI §9.8）。ツモ切りの説明は卓によらない
+  await expect(page.locator("#autoNuki")).toHaveAttribute("title", "抜ける牌を引くたびに 1 枚ずつ抜く。立直の後は、この設定に関わらず必ず自動で抜く（Shift+4）");
+  await expect(page.locator("#autoDiscard")).toHaveAttribute("title", "ツモった牌をそのまま切る。暗槓・抜きができる時も聞かずに切る（ツモ和了・ロンができるときは聞く）（Shift+3）");
+  expect(errors).toEqual([]);
+});
+
+test("after a riichi, the win is not asked: it comes by itself and the window of the win is shown; the game goes on after 確認", async ({ page }) => {
+  test.setTimeout(hang(120_000));
+  const errors = watch(page);
+  const s = scenario("plain_win");
+  const shots = await watchControls(page);
+  await page.goto(`/game.html?rules=fever-sanma&seed=${s.seed}&seat=${s.seat}&botdelay=0&hideseed=1&time=30.0,0.0&autostart=1&anim=0&winwait=600000`);
+  await page.evaluate(() => window.__game.ready);
+  const actions = [...s.actions];
+  const at = await toWin(page, actions);
+  expect(actions).toEqual([]);
+  expect(at).not.toBeNull();
+  const hora = (await page.evaluate(() => window.__game.lines().at(-1)!)) as LogLine;
+  expect([hora.type, hora.actor, hora.event_idx]).toEqual(["hora", s.seat, at!.event_idx]);
+  await expect(page.locator("#table .result")).toHaveCount(1);
+  expect(await page.evaluate(() => window.__game.choices())).toBeNull();
+  expectNothingAsked(await shots(), s.actions.length);
+  await page.locator("#winOk").click();
+  await expect(page.locator("#fever-summary")).toBeVisible();
+  expect(await page.evaluate(() => window.__game.sent())).toEqual(s.actions);
+  expect(errors).toEqual([]);
+});
+
+test("a person in a riichi (not a fever) who can make a closed kan sees only カン, and clicking the drawn tile discards it", async ({ page }) => {
+  test.setTimeout(hang(120_000));
+  const errors = watch(page);
+  const s = scenario("riichi_ankan");
+  // 台本の最後は RuleBot の暗槓。その判断で、台本の代わりにツモ牌を押す（そこから先は台本と違う局になるので見ない）
+  expect(s.actions.at(-1)).toMatch(/^ankan:/);
+  await playTimed(page, s, "anim=0", s.actions.length - 1);
+  await page.waitForFunction(() => window.__game.choices() !== null, null, { timeout: hang(30_000) });
+  await expect(page.locator("#autoDiscard")).toHaveAttribute("aria-checked", "false");
+  const choices = (await page.evaluate(() => window.__game.choices()))!;
+  const discard = choices.filter((c) => c.startsWith("dahai:"));
+  expect(choices.filter((c) => !c.startsWith("ankan:") && !c.startsWith("dahai:"))).toEqual([]);
+  expect(discard).toHaveLength(1);
+  expect(discard[0]).toMatch(/:tsumogiri$/);
+  expect(await page.locator("#controls button").evaluateAll((es) => es.filter((e) => (e as HTMLElement).offsetParent !== null).map((e) => (e as HTMLElement).dataset.kind))).toEqual(["kan"]);
+  // 押せる牌はツモ牌だけ
+  await expect(page.locator('#table .slot[data-enabled="1"]')).toHaveCount(1);
+  const n = await page.evaluate(() => window.__game.lines().length);
+  await page.locator(`#table .slot[data-action="${discard[0]}"]`).click();
+  await expect.poll(() => page.evaluate(() => window.__game.sent().at(-1))).toBe(discard[0]);
+  // エンジンが受け取って、人のツモ切りの行が来る（断られない）
+  await page.waitForFunction((d) => window.__game.lines().slice(d.n).some((e) => e.type === "dahai" && e.actor === d.seat && e.tsumogiri === true), { n, seat: s.seat }, { timeout: hang(30_000) });
+  expect(await page.evaluate(() => window.__game.rejected())).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("the person in fever is never asked: no buttons and no time, the tsumo, kan, pulls and wins come by themselves", async ({ page }) => {
+  test.setTimeout(hang(120_000));
+  const errors = watch(page);
+  const s = scenario("own_fever");
+  const shots = await watchControls(page);
+  await playTimed(page, s);
+  await page.waitForFunction(() => window.__game.over(), null, { timeout: hang(60_000) });
+  const lines = (await page.evaluate(() => window.__game.lines())) as LogLine[];
+  const on = lines.findIndex((e) => e.type === "reach_accepted" && e.actor === s.seat && typeof e.fever === "object" && e.fever !== null);
+  expect(on).toBeGreaterThan(0);
+  const mine = lines.slice(on + 1).filter((e) => e.actor === s.seat).map((e) => e.type);
+  expect(mine.filter((t) => t === "hora").length).toBeGreaterThanOrEqual(2);
+  expect(mine).toContain("dahai");
+  expect(await page.evaluate(() => window.__game.sent())).toEqual(s.actions);
+  expectNothingAsked(await shots(), s.actions.length);
+  expect(errors).toEqual([]);
+});

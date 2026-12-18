@@ -50,6 +50,8 @@ interface Opts {
   opponent?: (s: GameSession) => Opponent;
   /** 人の選び方（なければ、種から決まる乱数で選択肢のどれか） */
   human?: Policy;
+  /** ルール（なければ天鳳三麻） */
+  rules?: "fever-sanma";
 }
 type Policy = (s: GameSession, seat: number, choices: string[]) => string;
 
@@ -71,7 +73,7 @@ async function play(o: Opts): Promise<{ posts: Post[]; log: string; human: numbe
   await new Promise((r) => setImmediate(r));
   const human = o.seed % 3;
   const s = new GameSession(
-    JSON.stringify({ seed: `0x${o.seed.toString(16)}`, human_seat: human, salt: "00112233445566778899aabbccddeeff", game_id: `t${o.seed}`, players: ["a", "b", "c"], engine_git: "test", length: o.length ?? "single" }),
+    JSON.stringify({ seed: `0x${o.seed.toString(16)}`, human_seat: human, salt: "00112233445566778899aabbccddeeff", game_id: `t${o.seed}`, players: ["a", "b", "c"], engine_git: "test", length: o.length ?? "single", ...(o.rules && { rules: o.rules, time: { enabled: false, per_action: 0, reserve: 0 } }) }),
   );
   const clock = new FakeClock();
   const pacer = new Pacer(o.pacing ?? DEFAULT_PACING, clock, rng(o.waitSeed ?? o.seed));
@@ -236,6 +238,29 @@ describe("the waits (GAME_UI 9.7)", () => {
     for (const v of b.cannot) expect(v).toBeCloseTo(REPLACEMENT_MS, 6);
     expect(b.late).toBeGreaterThanOrEqual(b.can.length);
   }, 120_000);
+
+  it("after a riichi on a fever table, the engine pulls a drawn tile without asking (one choice): no decision, shown at once, then the same fixed pause", async () => {
+    // 画面のテストと同じ局（tests/game-fever-scenarios.json の riichi_kita。crates/mj-wasm/tests/fever_session.rs が作る）。人の席は種 % 3
+    const list = JSON.parse(readFileSync(new URL("../../../apps/replay/tests/game-fever-scenarios.json", import.meta.url), "utf8")) as { name: string; seed: string; seat: number; actions: string[] }[];
+    const sc = list.find((x) => x.name === "riichi_kita")!;
+    expect(Number(sc.seed) % 3).toBe(sc.seat);
+    const script = [...sc.actions];
+    const r = await play({ seed: Number(sc.seed), rules: "fever-sanma", human: () => script.shift()!, humanThink: 700, pacing: { ...DEFAULT_PACING, win: 0 } });
+    expect([script, r.actions]).toEqual([[], sc.actions]);
+    const reached = r.posts.findIndex((p) => p.u.events.some((e) => e.type === "reach_accepted" && e.actor === r.human));
+    expect(reached).toBeGreaterThan(0);
+    const pulls = r.posts.flatMap((p, i) => (i > reached && last(p.u).type === "kita" && last(p.u).actor === r.human ? [i] : []));
+    expect(pulls.length).toBeGreaterThan(0);
+    for (const i of pulls) {
+      const p = r.posts[i]!;
+      // 聞かずに抜く：選択肢も判断の番号もなく、ツモの行と一緒に届く。次（嶺上のツモ）までは人の抜きと同じ 0.25 秒
+      expect([p.u.choices, p.u.decision ?? null]).toEqual([null, null]);
+      expect(p.u.events.map((e) => e.type).slice(-2)).toEqual(["tsumo", "kita"]);
+      expect(r.posts[i + 1]!.t - p.t).toBeCloseTo(REPLACEMENT_MS, 6);
+    }
+    // 立直の後の人の判断は 0（行動は台本の立直まで）
+    expect(r.posts.slice(reached + 1).filter((p) => p.u.choices !== null)).toEqual([]);
+  });
 
   it("does not wait after an opponent's nuki: it comes together with the replacement draw", async () => {
     let nuki = 0;
