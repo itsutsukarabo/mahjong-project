@@ -29,12 +29,6 @@ export interface FeverTable {
 }
 
 type Obj = Record<string, unknown>;
-/**
- * v0.9 の欄の名前（LOG_FORMAT §4.7）。共通の部品の FEVER_FIELDS にまだないので、ここで既定の名前を持つ。
- * 配信が FEVER_FIELDS に足したら（kitaFever・handOpen・tsumoHora）、そちらの名前を使う（下の nameOf）
- */
-const V09 = { kitaFever: "fever", handOpen: "hand_open", tsumoHora: "tsumo_hora" } as const;
-const nameOf = (F: FeverFields, k: keyof typeof V09): string => (F as Partial<Record<string, string>>)[k] ?? V09[k];
 const isObj = (x: unknown): x is Obj => typeof x === "object" && x !== null && !Array.isArray(x);
 const num = (x: unknown): number | null => (typeof x === "number" && Number.isFinite(x) ? x : null);
 const field = (o: unknown, name: string): unknown => (isObj(o) ? o[name] : undefined);
@@ -49,8 +43,8 @@ export function readFever(v: TableView, F: FeverFields = FEVER_FIELDS): FeverTab
   const seatsRaw = v.seats.map((s) => ({
     fever: field(s, F.seatFever),
     only: field(s, F.tsumogiriOnly),
-    open: field(s, nameOf(F, "handOpen")),
-    tsumoHora: (Array.isArray(s.river) ? (s.river as unknown[]) : []).flatMap((r, i) => (field(r, nameOf(F, "tsumoHora")) === true ? [i] : [])),
+    open: field(s, F.handOpen),
+    tsumoHora: (Array.isArray(s.river) ? (s.river as unknown[]) : []).flatMap((r, i) => (field(r, F.tsumoHora) === true ? [i] : [])),
   }));
   const horasRaw = field(v, F.horasInKyoku);
   const rakeRaw = field(v, F.rake);
@@ -81,7 +75,7 @@ export function feverReachesOf(lines: readonly Record<string, unknown>[], kyokuI
   for (const l of lines) {
     if (l.kyoku_idx !== kyokuIdx || Number(l.event_idx) > eventIdx) continue;
     if (l.type === "hora") after++;
-    const f = l.type === "reach" ? l[F.reachFever] : l.type === "kita" ? l[nameOf(F, "kitaFever")] : undefined;
+    const f = l.type === "reach" ? l[F.reachFever] : l.type === "kita" ? l[F.kitaFever] : undefined;
     if (isObj(f)) out.push({ seat: Number(l.actor), double: f[F.double] === true, after, by: l.type === "kita" ? "kita" : "reach" });
   }
   return out;

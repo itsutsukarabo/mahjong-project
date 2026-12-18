@@ -1395,7 +1395,7 @@ interface Anchors {
 #### 10.1.12 牌譜 v0.9 の欄と聞かずに進む所（2026-12-19。オーナーの決定 2026-12-18〜19）
 牌譜 v0.9（LOG_FORMAT §4.7）の 3 つ：抜きでの昇格の印 `kita.fever`、和了者の手を表にする `seats[].hand_open`、ツモ和了の後のツモ切りの牌 `river[].tsumo_hora`（GAME_PROTOCOL §5.7）。
 - **作った所（対戦）**：
-  - `src/game/fever/fields.ts`：`readFever` の席に `handOpen`・`tsumoHora`（河の何枚目か）、`feverReachesOf` が `kita.fever` の行も読む（`by: "kita"`）。知らせの説明・局のまとめは「抜きで」を前に（`reachText`）。欄の名前は FEVER_FIELDS にまだないので fields.ts の既定の名前を使い、配信が足したらそちらを使う
+  - `src/game/fever/fields.ts`：`readFever` の席に `handOpen`・`tsumoHora`（河の何枚目か）、`feverReachesOf` が `kita.fever` の行も読む（`by: "kita"`）。知らせの説明・局のまとめは「抜きで」を前に（`reachText`）。欄の名前は共通の部品の `FEVER_FIELDS` の `kitaFever`・`handOpen`・`tsumoHora`（配信が 27ea3de で足した。fields.ts の仮の名前は消した）
   - 卓の状態は `renderFixed` にそのまま渡している（`draw` の `named` は名前だけを替える）ので、共通の部品は `hand_open`・`tsumo_hora` を卓の状態から読める
   - 聞かずに進む所：エンジンが選択肢を 1 つにし、送り方は今のまま（GAME_PROTOCOL §5.7 の「聞かずに進む所」）。画面は何もしない（選択肢がないのでボタンも持ち時間も出ない）。「自動抜き」「ツモ切り」の説明の文（§9.8 の表）
   - 戻った時：卓の状態は牌譜の行から作り直すので同じ値（GAME_PROTOCOL §5.6）。掛け声は出し直さない
@@ -1829,6 +1829,7 @@ interface Anchors {
 | 重ねる表示（札・ドラ表示・自動の設定・ボタン・時計・結果の窓） | そのまま（DOM） |
 | 自分の手牌（`selfHand: "screen"`：§9.19-4） | そのまま DOM の層。押す・選ぶモード・全抜き・キーの印は変わらない |
 | **足りない口** | (1) カメラが動いた後に手がかりの点を返し直す知らせ、(2) 3D の `tile(key)`（写した四角）、(3) 牌の動きの層またぎ（手牌の DOM → 卓の上の河）、(4) テスト用に、押せる区画と牌の画面の上の四角を返す口（`__game.screen()` の 3D 版） |
+| **v0.9 の絵（2D は配信の部品が描く。3D は今は作らない、レビュー役 2026-12-19）** | 手を表にする（`seats[].hand_open`。2D は `handGroup`）・ツモ和了の牌の赤い枠（`river[].tsumo_hora`。2D は `river-tsumo-hora`）・2 つの叫び（「抜き」→「フィーバーリーチ」、`Cues.shout.then`。叫びは DOM の重ねる表示なら 2D と同じ） |
 
 #### 10.3.2 手牌のクリック・選ぶモード・全抜き・キー
 - 自分の手牌を「画面の層」（DOM）に残すので、今の Playwright の DOM の確かめ（`.slot[data-enabled]`・`data-key`）はそのまま通る

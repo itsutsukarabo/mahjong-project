@@ -25,8 +25,8 @@ function withFever(f: FeverFields): TableView {
   put(v.seats[0]!, f.tsumogiriOnly, true);
   put(v.seats[2]!, f.tsumogiriOnly, true);
   // v0.9 の欄（局が続く和了の後の手・ツモ和了の後のツモ切りの牌）
-  put(v.seats[1]!, "hand_open", true);
-  v.seats[1]!.river = ["1p", "7p", "9s"].map((pai, i) => ({ pai, tsumogiri: true, riichi: false, called: false, ron: false, ...(i === 1 && { tsumo_hora: true }) }));
+  put(v.seats[1]!, f.handOpen, true);
+  v.seats[1]!.river = ["1p", "7p", "9s"].map((pai, i) => ({ pai, tsumogiri: true, riichi: false, called: false, ron: false, ...(i === 1 && { [f.tsumoHora]: true }) }));
   put(v, f.horasInKyoku, [
     hora(1, 1, 3, 14, [-7, 14, -7], { [f.aliceFlipped]: ["1p", "7p", "Pp"], [f.aliceHits]: 2, [f.aliceMode]: "tulip_tulip", [f.aliceSteps]: [{ [f.stepHits]: 1, [f.stepFall]: false }, { [f.stepHits]: 1, [f.stepFall]: false }, { [f.stepHits]: 0, [f.stepFall]: true }] }),
     hora(1, 0, 2, 4, [-4, 4, 0]),
