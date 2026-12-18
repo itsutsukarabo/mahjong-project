@@ -1400,7 +1400,7 @@ interface Anchors {
   - 聞かずに進む所：エンジンが選択肢を 1 つにし、送り方は今のまま（GAME_PROTOCOL §5.7 の「聞かずに進む所」）。画面は何もしない（選択肢がないのでボタンも持ち時間も出ない）。「自動抜き」「ツモ切り」の説明の文（§9.8 の表）
   - 戻った時：卓の状態は牌譜の行から作り直すので同じ値（GAME_PROTOCOL §5.6）。掛け声は出し直さない
 - **配信の側（共通の部品。レビュー役から依頼済み、2026-12-19）**：FEVER_FIELDS の `kitaFever`、`kita.fever` の行で「抜き」→「フィーバーリーチ」の掛け声の順、`hand_open` の手を表にする（印も枠も付けない）、`tsumo_hora` の牌の赤い枠（色だけにしない）。場所は render-2d の `table.ts` 249 行（手の表裏）・294〜297 行（河の class）、table-model の `cues.ts` 196・214・244 行
-- **配信の push の後に足すテスト**：手が表になる・赤い枠・掛け声の順・抜いた牌へのロンの後の印（画面の Playwright、戻った時も）。［未確認］抜いた牌へのロンの後に「フィーバーの印が残らない」を確かめるとき、`seats[].fever_reach` は LOG_FORMAT §4.7 では**ロンされても残る**（掛け声の印）。残らないのは席の `fever`・ほかの席の `tsumogiri_only`・帯と札の印、の形で確かめる案（オーナーに確認する）
+- **配信の push の後に足すテスト**：手が表になる・赤い枠・掛け声の順・抜いた牌へのロンの後の印（画面の Playwright、戻った時も）。抜いた牌へのロンの後は、`seats[].fever_reach` が**残る**こと（掛け声の印）と、席の `fever`・ほかの席の `tsumogiri_only`・帯と札の印が**残らない**ことを確かめる（LOG_FORMAT 211・212 行のとおり。オーナー確認 2026-12-19）
 - **テスト**（GAME_PROTOCOL §7）：vitest `fever.test.ts`（fields.ts の 3 つの欄と「抜きで」）、`web/packages/engine/tests/game-loop.test.ts`（立直の後の自動の抜きと 0.25 秒）、`web/apps/game-server/tests/fever.test.ts`（戻った時に卓の状態が欄の 1 つ 1 つまで同じ：局が続く和了の窓・ツモ和了の後・抜きでの昇格の後）、Playwright `game-fever-play.spec.ts`（場面 `riichi_kita`・`plain_win`・`riichi_ankan`・`own_fever`。場面は `crates/mj-wasm/tests/fever_session.rs` が作る）
 
 ### 10.2 (B) オンライン対戦
