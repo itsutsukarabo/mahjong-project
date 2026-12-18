@@ -63,6 +63,9 @@ fn main() {
     let mut t_new_discard = Duration::ZERO;
     let mut checksum = 0i64;
     let per_family = args.iter().any(|a| a == "--per-family");
+    // 1 つの部分だけを回す（obs・new・old・none）。プロセスの CPU 時間の差で比べる用
+    let only = get("--only", "all");
+    let run = |part: &str| only == "all" || only == part;
     let mut fam = [Duration::ZERO; 19];
     for g_i in 0..games {
         let mut g = Game::new(rules.clone(), WallSource::Seed((seed << 32) + g_i));
@@ -71,7 +74,9 @@ fn main() {
             let mut acts = Vec::new();
             for d in g.decisions() {
                 let t0 = Instant::now();
-                let _ = obs.observe_with_x(k.events(), d.seat, &d.choices, &reward);
+                if run("obs") {
+                    let _ = obs.observe_with_x(k.events(), d.seat, &d.choices, &reward);
+                }
                 t_obs += t0.elapsed();
                 n_obs += 1;
                 let v = k.seat_view(d.seat);
@@ -97,7 +102,7 @@ fn main() {
                 let t1 = Instant::now();
                 let shared = Shared::default();
                 let mut before = None;
-                for h in &hands {
+                for h in hands.iter().filter(|_| run("new")) {
                     let inp = inputs(&rules, &v, *h);
                     let y = YakuDist::with_shared(&inp, &shared);
                     // 手番（打牌の候補がある）では、最初の手は切る前の手、後は候補ごとの手
@@ -151,7 +156,7 @@ fn main() {
                     t_new_discard += dt;
                 }
                 let t2 = Instant::now();
-                for h in &hands {
+                for h in hands.iter().filter(|_| run("old")) {
                     let r = v.yaku_distance(&rules, &calc, h);
                     checksum += r.iter().map(|&x| i64::from(x)).sum::<i64>();
                 }

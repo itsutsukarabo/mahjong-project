@@ -106,37 +106,19 @@ struct Group {
 
 impl Group {
     fn take(hand: &KindCounts, cap: &KindCounts, spec: &Spec, first: usize, n: usize) -> Group {
+        let bits = |m: u64| ((m >> first) & ((1 << n) - 1)) as u16;
         let mut g = Group {
             hand: [0; 9],
             cap: [0; 9],
-            allow: 0,
-            seq: 0,
-            trip: 0,
-            pair: 0,
-            yakuhai: 0,
+            allow: bits(spec.allow),
+            seq: bits(spec.seq),
+            trip: bits(spec.trip),
+            pair: bits(spec.pair),
+            yakuhai: bits(spec.yakuhai),
             n,
         };
-        for r in 0..n {
-            let k = first + r;
-            g.hand[r] = hand[k];
-            g.cap[r] = cap[k];
-            let bit = 1u16 << r;
-            if spec.allow[k] {
-                g.allow |= bit;
-            }
-            if spec.seq[k] {
-                g.seq |= bit;
-            }
-            if spec.trip[k] {
-                g.trip |= bit;
-            }
-            if spec.pair[k] {
-                g.pair |= bit;
-            }
-            if spec.yakuhai[k] {
-                g.yakuhai |= bit;
-            }
-        }
+        g.hand[..n].copy_from_slice(&hand[first..first + n]);
+        g.cap[..n].copy_from_slice(&cap[first..first + n]);
         // 使えない種類（どの順子・刻子・雀頭にも入らない）は、手・上限を見ない（置く枚数がいつも 0）。鍵をそろえて表を使い回す
         let usable = (g.trip | g.pair | g.seq | (g.seq << 1) | (g.seq << 2)) & g.allow;
         g.allow = usable;
@@ -400,6 +382,7 @@ impl Prepared {
         spec: &Spec,
         extra: Extra,
         g: usize,
+        derive: bool,
     ) -> Rows {
         let (first, n) = GROUPS[g];
         let grp = Group::take(hand, cap, spec, first, n);
@@ -408,7 +391,8 @@ impl Prepared {
         }
         let e = grp.effective(extra);
         // 一般形・三暗刻・平和（刻子なし）の組の表は、刻子の数（3 まで）を数える 1 つの表から作れる（作る表の数を減らす）
-        let derivable = grp.pair == grp.allow
+        let derivable = derive
+            && grp.pair == grp.allow
             && match e {
                 Extra::None => grp.trip == grp.allow || grp.trip == 0,
                 Extra::Trips(_) => grp.trip == grp.allow,
@@ -445,7 +429,8 @@ impl Prepared {
 
     pub(super) fn new(hand: &KindCounts, cap: &KindCounts, spec: &Spec) -> Prepared {
         let extra = Extra::of(spec);
-        let rows: [Rows; 4] = std::array::from_fn(|g| Self::group_rows(hand, cap, spec, extra, g));
+        let rows: [Rows; 4] =
+            std::array::from_fn(|g| Self::group_rows(hand, cap, spec, extra, g, true));
         let pair: [Rows; 6] =
             std::array::from_fn(|i| join(&rows[PAIRS[i].0], &rows[PAIRS[i].1], extra));
         // 組 g 以外 ＝ 残りの 2 つの組の表 ＋ もう 1 つの組
@@ -470,7 +455,14 @@ impl Prepared {
     }
 
     /// 手・上限が `new` のときと組単位で違ってよい（違う組だけ表を作り直す）
-    pub(super) fn solve(&self, hand: &KindCounts, cap: &KindCounts, sets: u8, pair: u8) -> i32 {
+    pub(super) fn solve(
+        &self,
+        hand: &KindCounts,
+        cap: &KindCounts,
+        sets: u8,
+        pair: u8,
+        derive: bool,
+    ) -> i32 {
         STATS.with(|s| s.borrow_mut()[0] += 1);
         let (sets, pair) = (usize::from(sets), usize::from(pair));
         let mut changed = [0usize; 4];
@@ -482,7 +474,7 @@ impl Prepared {
                 n_changed += 1;
             }
         }
-        let fresh = |g: usize| Self::group_rows(hand, cap, &self.spec, self.extra, g);
+        let fresh = |g: usize| Self::group_rows(hand, cap, &self.spec, self.extra, g, derive);
         match n_changed {
             0 => pick(&self.except[0], &self.rows[0], self.extra, sets, pair),
             1 => pick(
