@@ -3,14 +3,17 @@
 //! 2. 版 2 と同じ欄（`state_x` の始めの 13 とあと何回ツモれるか、`tile_x` の行の始めの 7、`act_x` の枠ごとの始めの 14、`events_x`）が版 2 と同じ
 //! 3. 今の観測（`observe`）は版 3 を作っても変わらない
 //! 4. 漏れの検査：隠れた牌（他家の手牌・他家のツモ・山・めくっていない表示牌・裏ドラ）を書き換えても版 3 の配列が同じ
+//! 5. §D.3（OBS_V3_DESIGN §J.11 の検査 3）：大明槓・暗槓・加槓・北抜きの枠の待ちの残りが、エンジンの手・待ち・見えない枚数から数えた値と同じ。
+//!    切れる牌の印・形を保つ牌の印はエンジンの関数が入るまで 0、ポン・ほかの枠の待ちの残りも 0
 
 use mj_bots::RuleBot;
 use mj_core::action::Action;
+use mj_core::agari::{Forms, mask_kinds};
 use mj_core::event::Event;
 use mj_core::game::{Game, WallSource};
 use mj_core::kyoku::YAKU_DIST;
 use mj_core::rules::{Rules, presets};
-use mj_core::tile::Tile;
+use mj_core::tile::{NUM_KINDS, Tile};
 use mj_core::wall::uniform_below;
 use mj_features::obs::{
     ACT_X_PER, ACT_X3_PER, EST3, Observer, REV3, RewardInput, STATE_X, STATE_X3, TILE_HEAD,
@@ -63,6 +66,37 @@ fn hide_shuffled(events: &[Event], seat: u8, rules: &Rules, rng: &mut ChaCha8Rng
         .collect()
 }
 
+/// 槓・北抜きの後（嶺上牌を引く前）の 13 枚の形の待ちの見えない枚数 ÷ 12（聴牌でなければ 0）。エンジンの手と見えない枚数から数える。
+/// 枠は `act_x` の大明槓 7・暗槓 8・加槓 9・北抜き 10（広い卓の北以外の抜きは見ない）
+fn kan_waits(
+    k: &mj_core::kyoku::Kyoku,
+    forms: &Forms,
+    seat: u8,
+    a: &Action,
+) -> Option<(usize, f32)> {
+    let sv = k.seat_view(seat);
+    let mut h = sv.hand;
+    let (sl, kind, n, closed) = match a {
+        Action::Daiminkan => {
+            let t = k.events().iter().rev().find_map(|e| match e {
+                Event::Dahai { pai, .. } => Some(*pai),
+                _ => None,
+            })?;
+            (7, t.kind(), 3, false)
+        }
+        Action::Ankan(x) => (8, *x, 4, sv.closed),
+        Action::Kakan(t) => (9, t.kind(), 1, sv.closed),
+        Action::Kita => (10, mj_core::tile::TileKind::new(30)?, 1, sv.closed),
+        _ => return None,
+    };
+    h[kind.index()] = h[kind.index()].checked_sub(n)?;
+    let unseen = k.unseen_counts(seat);
+    let left: u32 = mask_kinds(forms.waits(&h, closed))
+        .map(|w| u32::from(unseen[w.index()]))
+        .sum();
+    Some((sl, left as f32 / 12.0))
+}
+
 /// 判断の数、0 でない役の距離の欄のあった候補の行の数、0 でない点差の条件の行の数、0 でない逆転条件の判断の数
 fn check(rules: Rules, games: u64, leak_every: usize) -> (usize, usize, usize, usize) {
     let bot = RuleBot::new(&rules);
@@ -73,7 +107,9 @@ fn check(rules: Rules, games: u64, leak_every: usize) -> (usize, usize, usize, u
     let per2 = if wide { TILE_X_PER_WIDE } else { TILE_X_PER };
     let slots = obs.act_x3_slots();
     let mut rng = ChaCha8Rng::seed_from_u64(0x0b3);
+    let forms = Forms::of(&rules);
     let (mut points, mut rows, mut outlook, mut rev) = (0, 0, 0, 0);
+    let (mut kans, mut kan_waits_nonzero) = (0, 0);
     // 逆転条件の始まり（state_x3 の後ろの 45）
     let rev_at = STATE_X3 - REV3;
     for seed in 0..games {
@@ -157,6 +193,41 @@ fn check(rules: Rules, games: u64, leak_every: usize) -> (usize, usize, usize, u
                         x2.act_x[sl * ACT_X_PER..(sl + 1) * ACT_X_PER]
                     );
                 }
+                // 5：§D.3 の 69 欄（切れる牌の印 34・形を保つ牌の印 34・待ちの残り 1）
+                let mut want = vec![0f32; slots];
+                let mut seen = vec![false; slots];
+                for a in &d.choices {
+                    let sl = match a {
+                        Action::Daiminkan => 7,
+                        Action::Ankan(_) => 8,
+                        Action::Kakan(_) => 9,
+                        Action::Kita => 10,
+                        _ => continue,
+                    };
+                    if std::mem::replace(&mut seen[sl], true) {
+                        continue;
+                    }
+                    if let Some((_, w)) = kan_waits(k, &forms, d.seat, a) {
+                        want[sl] = w;
+                        kans += 1;
+                        kan_waits_nonzero += usize::from(w > 0.0);
+                    }
+                }
+                let kita_tile = d.choices.iter().any(|a| matches!(a, Action::KitaTile(_)));
+                for sl in 0..slots {
+                    let call = &x3.act_x[sl * ACT_X3_PER + ACT_X_PER..(sl + 1) * ACT_X3_PER];
+                    assert!(
+                        call[..2 * NUM_KINDS].iter().all(|&x| x == 0.0),
+                        "marks slot {sl}"
+                    );
+                    if !(kita_tile && sl >= 15) {
+                        assert_eq!(
+                            call[2 * NUM_KINDS],
+                            want[sl],
+                            "kan waits slot {sl} game {seed}"
+                        );
+                    }
+                }
                 // 4：漏れ
                 if leak_every > 0 && points % leak_every == 0 {
                     let hidden = hide_shuffled(events, d.seat, &rules, &mut rng);
@@ -168,6 +239,7 @@ fn check(rules: Rules, games: u64, leak_every: usize) -> (usize, usize, usize, u
             g.step(&acts).expect("legal");
         }
     }
+    eprintln!("kan/kita slots {kans} tenpai after {kan_waits_nonzero}");
     (points, rows, outlook, rev)
 }
 

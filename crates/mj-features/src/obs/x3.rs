@@ -298,7 +298,23 @@ impl Observer {
         for sl in 0..slots {
             out[sl * ACT_X3_PER..sl * ACT_X3_PER + ACT_X_PER]
                 .copy_from_slice(&v2[sl * ACT_X_PER..(sl + 1) * ACT_X_PER]);
-            // §D.3（切れる牌・形を保つ牌・待ちの残り）：喰い替えの口を決めるまで 0
+        }
+        // §D.3（§J.11）：切れる牌の印・形を保つ牌の印（各 34）は、エンジンの公開の関数（`PonYakuLook::discard`・`kuikae_forbidden`）が入るまで 0。
+        // 槓・北抜きの枠の待ちの残り（最後の 1 欄）：槓・北抜きの後の 13 枚の形（嶺上牌を引く前）が聴牌なら、待ちの見えない枚数 ÷ 12
+        // （役のない待ちも数える）。ポンの枠は版 2 の欄（dama_remaining）にあるので 0。同じ枠の行動が 2 つ以上なら、版 2 と同じく先の行動の値
+        let mut done = vec![false; slots];
+        for a in choices {
+            let Some((sl, act, kind)) = self.kan_slot(st, a) else {
+                continue;
+            };
+            if sl >= slots || std::mem::replace(&mut done[sl], true) {
+                continue;
+            }
+            if let Some(w) =
+                super::x::after_kan(v, act, kind).and_then(|after| after.wait_info(&self.rules))
+            {
+                out[sl * ACT_X3_PER + ACT_X_PER + 2 * NUM_KINDS] = f32::from(w.remaining) / 12.0;
+            }
         }
         out
     }

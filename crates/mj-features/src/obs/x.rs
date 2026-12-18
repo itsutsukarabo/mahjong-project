@@ -472,14 +472,8 @@ impl Observer {
                     set(sl, &f);
                 }
                 Action::Daiminkan | Action::Ankan(_) | Action::Kakan(_) => {
-                    let (sl, act, kind) = match a {
-                        Action::Daiminkan => match st.last_discard {
-                            Some(k) => (slot::DAIMINKAN, KanAct::Daiminkan, k),
-                            None => continue,
-                        },
-                        Action::Ankan(k) => (slot::ANKAN, KanAct::Ankan, *k),
-                        Action::Kakan(t) => (slot::KAKAN, KanAct::Kakan, t.kind()),
-                        _ => unreachable!(),
+                    let Some((sl, act, kind)) = self.kan_slot(st, a) else {
+                        continue;
                     };
                     let mut f = vec![1.0, 0.0, 0.0, riichi_opp as f32 / 3.0];
                     if let Some(after) = after_kan(v, act, kind) {
@@ -491,10 +485,8 @@ impl Observer {
                     set(sl, &f);
                 }
                 Action::Kita | Action::KitaTile(_) => {
-                    let (sl, kind) = match a {
-                        Action::KitaTile(k) if self.wide => (slot::NUKI_NEW + k.index() / 2, *k),
-                        Action::KitaTile(_) => continue,
-                        _ => (slot::KITA, TileKind::new(30).expect("north")),
+                    let Some((sl, _, kind)) = self.kan_slot(st, a) else {
+                        continue;
                     };
                     let mut f = vec![1.0, 0.0];
                     if let Some(mut after) = after_kan(v, KanAct::Kita, kind)
@@ -530,6 +522,24 @@ impl Observer {
     }
 }
 
+impl Observer {
+    /// 槓・北抜きの行動の `act_x` の枠・種類・牌の種類（それ以外の行動・枠のない行動は None）。版 2 と版 3（§D.3 の待ちの残り）で同じ枠に置くため
+    pub(super) fn kan_slot(&self, st: &State, a: &Action) -> Option<(usize, KanAct, TileKind)> {
+        match a {
+            Action::Daiminkan => st
+                .last_discard
+                .map(|k| (slot::DAIMINKAN, KanAct::Daiminkan, k)),
+            Action::Ankan(k) => Some((slot::ANKAN, KanAct::Ankan, *k)),
+            Action::Kakan(t) => Some((slot::KAKAN, KanAct::Kakan, t.kind())),
+            Action::KitaTile(k) if self.wide => {
+                Some((slot::NUKI_NEW + k.index() / 2, KanAct::Kita, *k))
+            }
+            Action::Kita => Some((slot::KITA, KanAct::Kita, TileKind::new(30).expect("north"))),
+            _ => None,
+        }
+    }
+}
+
 /// 打牌の後の席から見える形（赤・赤 7・虹 7 は切った牌の印で減らす）
 fn after_cut(v: &SeatView, tile: Tile) -> SeatView {
     let k = tile.kind().index();
@@ -553,7 +563,7 @@ fn pull(v: &mut SeatView, kind: TileKind, add: bool) {
 }
 
 /// 北抜き・槓の後の席から見える形（嶺上牌を引く前）。できなければ None
-fn after_kan(v: &SeatView, act: KanAct, kind: TileKind) -> Option<SeatView> {
+pub(super) fn after_kan(v: &SeatView, act: KanAct, kind: TileKind) -> Option<SeatView> {
     let k = kind.index();
     let mut a = v.clone();
     match act {
