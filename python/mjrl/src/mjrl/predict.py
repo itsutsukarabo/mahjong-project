@@ -249,6 +249,19 @@ def isotonic_map(p: np.ndarray, y: np.ndarray, bins: int = 20) -> list[dict]:
     return [{"pred_upper": hi, "calibrated": s / n_, "n": int(n_)} for s, n_, hi in out]
 
 
+def winner_labels(gids: list[int], kidx: list[int], seats: list[int], outcome: dict[tuple[int, int], int], n: int) -> tuple[np.ndarray, np.ndarray]:
+    """行ごとの和了した人の答え（判断した席から見た相対の席、流局は n）と、局の終わりが見つかったか。鍵は (game_id, kyoku_idx)"""
+    wr = np.full(len(gids), n, np.int64)
+    ok = np.zeros(len(gids), bool)
+    for i, key in enumerate(zip(gids, kidx)):
+        o = outcome.get(key)
+        if o is None:
+            continue
+        ok[i] = True
+        wr[i] = n if o < 0 else (o - seats[i]) % n
+    return wr, ok
+
+
 def deal_in_eval(model, cfg, games: int, seed: int, dev) -> dict:
     """D-112・D-113：自己対戦（抽選）の打牌の判断で、全部の候補の放銃の予測の較正・単調な対応表・判断の中の順番の正しさ（一番高い予測が放銃の牌か、
     判断ごとの AUC）を、全部と危ない局面（他家が聴牌）に分けて。和了する人の予測の較正（選んだ行動、局の結果で）も"""
@@ -266,15 +279,17 @@ def deal_in_eval(model, cfg, games: int, seed: int, dev) -> dict:
     dk = discard_kind()
     rng = np.random.default_rng(seed)
     P, Y, D, G = [], [], [], []  # 組ごとの予測・答え・判断の番号・危ない局面か
-    wins, gids, seats = [], [], []
-    outcome: dict[int, int] = {}
+    wins, gids, kidx, seats = [], [], [], []
+    # 局ごとの和了した人（鍵は (game_id, kyoku_idx)、流局は −1）。学習の答え（rollout._s3_kyoku_ends）と同じく winners の 1 人目。
+    # 2026-12-18 まで対局ごとに 1 人（最後の局の和了者）しか覚えず、半荘では前の局の行の答えがずれていた
+    outcome: dict[tuple[int, int], int] = {}
     dec = 0
     b = env.observe()
     while not env.is_done:
         nrow = len(b["decision_id"])
         acts = np.zeros(nrow, np.int64)
         for s0 in range(0, nrow, 512):
-            sub = {k: b[k][s0 : s0 + 512] for k in (*TENSOR_KEYS, "label_deal_in", "game_id", "seat") if k in b}
+            sub = {k: b[k][s0 : s0 + 512] for k in (*TENSOR_KEYS, "label_deal_in", "game_id", "kyoku_idx", "seat") if k in b}
             t = to_device(sub, TENSOR_KEYS, dev)
             with torch.no_grad():
                 out = forward(model, t, False, critic=False)
@@ -302,12 +317,13 @@ def deal_in_eval(model, cfg, games: int, seed: int, dev) -> dict:
             for j in np.nonzero(sel)[0]:
                 wins.append(wp[j])
                 gids.append(int(sub["game_id"][rows[j]]))
+                kidx.append(int(sub["kyoku_idx"][rows[j]]))
                 seats.append(int(sub["seat"][rows[j]]))
             dec += len(pr)
         b = env.step(b["decision_id"], acts)
-        for f in b["finished"]:
-            ws = [s_ for s_ in range(n) if f["stats"]["hora"][s_] > 0]
-            outcome[int(f["game_id"])] = ws[0] if ws else -1
+        for r in b.get("kyoku_ends", []):
+            ws = list(r["winners"])
+            outcome[(int(r["game_id"]), int(r["kyoku_idx"]))] = int(ws[0]) if ws else -1
     P, Y, D, G = (np.array(x) for x in (P, Y, D, G))
 
     def rank_stats(m):
@@ -327,9 +343,10 @@ def deal_in_eval(model, cfg, games: int, seed: int, dev) -> dict:
         out[name] = {"pairs": int(m.sum()), "ece": ece(P[m], Y[m]), "calibration": calib_table(P[m], Y[m]), **rank_stats(m)}
     out["isotonic_map"] = isotonic_map(P, Y)
     if wins:
-        w = np.array(wins)
-        wr = np.array([n if outcome[g] < 0 else (outcome[g] - s_) % n for g, s_ in zip(gids, seats)])
-        out["winner"] = {"rows": int(len(wr)), "self_win_ece": ece(w[:, 0], (wr == 0).astype(float)),
+        wr, ok = winner_labels(gids, kidx, seats, outcome, n)
+        w = np.array(wins)[ok]
+        wr = wr[ok]
+        out["winner"] = {"rows": int(len(wr)), "rows_without_kyoku_end": int((~ok).sum()), "self_win_ece": ece(w[:, 0], (wr == 0).astype(float)),
                          "brier": float(((w - np.eye(n + 1)[wr]) ** 2).sum(1).mean()),
                          "top_ece": ece(w.max(1), (w.argmax(1) == wr).astype(float))}
     return out

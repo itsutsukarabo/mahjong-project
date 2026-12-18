@@ -995,6 +995,33 @@ def test_isotonic_map_is_monotone_and_deal_in_eval_runs():
     model = MjModel(cfg.model, dims_of(env)).eval()
     r = deal_in_eval(model, cfg, 6, 5, torch.device("cpu"))
     assert r["pairs"] > 0 and {"all", "danger", "isotonic_map", "winner"} <= set(r)
+    assert r["winner"]["rows_without_kyoku_end"] == 0
+
+
+def test_deal_in_eval_winner_is_per_kyoku():
+    """2026-12-18（CURRICULUM_V2 の 2 の g）：和了した人の答えは (対局, 局) ごと。半荘で、前の局の行に最後の局の和了者を付けない"""
+    from mjrl.predict import winner_labels
+
+    # 対局 7：局 0 は席 1 が和了、局 1 は流局、局 2 は席 2 が和了。対局 8 の局 0 は記録がない
+    outcome = {(7, 0): 1, (7, 1): -1, (7, 2): 2}
+    gids, kidx, seats = [7, 7, 7, 7, 8], [0, 0, 1, 2, 0], [0, 1, 2, 2, 0]
+    wr, ok = winner_labels(gids, kidx, seats, outcome, 3)
+    assert ok.tolist() == [True, True, True, True, False]
+    # 席から見た相対：局 0 の席 0 から席 1 は 1、席 1 自身は 0。局 1 は流局（3）。局 2 の席 2 自身は 0
+    assert wr[:4].tolist() == [1, 0, 3, 0]
+
+
+def test_deal_in_eval_hanchan_labels_every_row():
+    """半荘でも全部の行に局の終わりの答えが付く（対局ごとの答えだった時は、最後の局の和了者が全部の局に付いていた）"""
+    from mjrl.model import MjModel, dims_of
+    from mjrl.predict import deal_in_eval
+
+    cfg = tiny(model__cand_head=True, model__cand_v2=True, model__cand_kan=True, model__predict=True)
+    cfg.env.length = "hanchan"
+    env = mj_py.VecEnv(num_tables=2, seed=3)
+    model = MjModel(cfg.model, dims_of(env)).eval()
+    r = deal_in_eval(model, cfg, 2, 5, torch.device("cpu"))
+    assert r["winner"]["rows"] > 0 and r["winner"]["rows_without_kyoku_end"] == 0
 
 
 def test_samples_fresh_half_names_and_walls(tmp_path):
