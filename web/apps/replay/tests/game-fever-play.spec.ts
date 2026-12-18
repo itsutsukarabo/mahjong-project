@@ -104,7 +104,9 @@ for (const name of ["own_fever", "other_fever", "plain_win"]) {
     await expect(box).not.toContainText("—");
     if (name === "plain_win") {
       await expect(box).toContainText(/ヒット \d+ × \d+ 点/);
-      expect(s.actions.some((a) => a.startsWith("ron"))).toBe(true);
+      // 立直の後の和了は自動（人は「ロン」「ツモ」を選ばない）。和了したのは人の席
+      expect(s.actions.filter((a) => a === "ron" || a === "tsumo")).toEqual([]);
+      expect(await page.evaluate(() => window.__game.lines().filter((e) => e.type === "hora").map((e) => e.actor))).toEqual([s.seat]);
     }
     // 役の多い和了の長い行も、窓の中で折り返して収まる
     const out = await box.evaluate((e) => {

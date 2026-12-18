@@ -279,9 +279,12 @@ describe("the waits of a fever game (GAME_PROTOCOL 5.6)", () => {
 
   it("a person thinks about ron on the tile of a declaration: nobody else is sent anything, and afterwards nothing tells who it was", async () => {
     let found = 0;
-    // 宣言牌にロンした局（同じ選び方なので、受け口からの対局でも同じ所で聞かれる）
-    const ronned = ({ all }: Found) => all.some((e, i) => e.type === "reach" && all[i + 2]?.type === "hora");
-    for (const g of games([H, H, H], ronned)) {
+    // 宣言牌にロンした局（同じ選び方なので、受け口からの対局でも同じ所で聞かれる）。ロンした人が選んだ局だけ：
+    // 立直している人のロンは自動で、だれも聞かれない（riichi.auto_win_after_riichi、牌譜 v0.9）
+    const ronned = ({ all, script }: Found) =>
+      all.some((e, i) => e.type === "reach" && all[i + 2]?.type === "hora" && script[Number(all[i + 2]!.actor)]?.at(-1) === "ron");
+    // 人が選ぶロンは、立直していない人だけで少ない（600 の種で 1 局）ので、3,000 の種まで探す
+    for (const g of games([H, H, H], ronned, 3000)) {
       if (found === 3) break;
       const { ps, start } = play([H, H, H], g, { time: { enabled: true, per_action: 30, reserve: 0 } });
       let thinking: { p: Player; u: Update } | null = null;

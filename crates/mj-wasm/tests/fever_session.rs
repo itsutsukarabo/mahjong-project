@@ -561,21 +561,24 @@ fn the_scenarios_of_the_screen_test_still_play_out() {
             g.1.is_some_and(|f| f.0 != h && f.1 >= 1)
         }),
         // フィーバーでない立直の和了（アリスを 2 枚以上めくり、ヒットもある：1 枚ずつ見せる所とヒットの字を確かめるため）。
-        // 人のロン：画面のロンのボタンをフィーバーの卓で押す所は、この 1 局だけ（フィーバーの人の和了は聞かれない）
+        // 人の立直の後の自動の和了（ロン・ツモを選ばない。立直の後の和了は強制：riichi.auto_win_after_riichi、オーナー 2026-12-18）。
+        // アリスは立直の和了だけなので、人がロンのボタンを押す確かめは declared_ron に移した
         ("plain_win", |h, g| {
             g.1.is_none()
                 && g.4.is_none_or(|(_, fever)| !fever)
                 && g.2.len() == 1
                 && g.2[0]["actor"] == h
-                && g.0.iter().any(|a| a.starts_with("ron"))
+                && !g.0.iter().any(|a| a == "ron" || a == "tsumo")
                 && g.2[0]["alice_flipped"]
                     .as_array()
                     .is_some_and(|a| a.len() >= 2)
                 && g.2[0]["alice_hits"].as_u64().is_some_and(|n| n >= 1)
         }),
-        // フィーバーになる立直の宣言牌に、人がロンした（Q-A27 の B：立直もフィーバーも成り立たず、局はそこで終わる）
+        // フィーバーになる立直の宣言牌に、人がロンした（Q-A27 の B：立直もフィーバーも成り立たず、局はそこで終わる）。
+        // 人は立直していない（最後の行動が、人が選んだロン）：フィーバーの卓でロンのボタンを押す所はこの局
         ("declared_ron", |h, g| {
             g.4.is_some_and(|(who, fever)| who == h && fever)
+                && g.0.last().is_some_and(|a| a == "ron")
         }),
         // 人が、2 人に同時にロンされる（窓が 1 人ずつ 2 回出る）
         ("double_ron", |h, g| {
