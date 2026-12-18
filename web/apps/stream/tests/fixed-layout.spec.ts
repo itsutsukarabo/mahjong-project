@@ -353,11 +353,11 @@ async function panelFits(page: Page, now: number, idle: boolean): Promise<void> 
   }
 }
 
-// 言葉の説明は全部 1 行（2026-12-18 オーナー、STREAM_UI §3.4）。固定レイアウトの欄が一番狭い（2026-12-18 の測りで余り 39px）
+// 言葉の説明は全部 1 行（2026-12-18 オーナー、STREAM_UI §3.4）。固定レイアウトの欄が一番狭い（2026-12-18 の測りで、点差の文の余り 15px）
 test("every explanation of the words fits in one line in the fixed layout", async ({ page }) => {
   await open(page, "&seat=0&tip=1");
   const res = await tipWidths(page);
-  expect(res.texts.length).toBe(21);
+  expect(res.texts.length).toBe(22);
   expect(res.over, JSON.stringify(res)).toEqual([]);
 });
 

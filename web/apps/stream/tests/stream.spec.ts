@@ -464,8 +464,9 @@ test("rotates short explanations of the words", async ({ page }) => {
 test("every explanation of the words fits in one line", async ({ page }) => {
   await open(page, "&speed=100000&tip=1");
   const res = await tipWidths(page);
-  expect(res.texts.length).toBe(21);
-  expect(new Set(res.texts).size).toBe(21);
+  expect(res.texts.length).toBe(22);
+  expect(new Set(res.texts).size).toBe(22);
+  expect(res.texts).toContain("点差：相手との差の動き。得・損は自分から見て");
   expect(res.over, JSON.stringify(res)).toEqual([]);
 });
 
