@@ -36,7 +36,7 @@ export const css = `
 /* ツモ切りの牌は少し暗く（SVG の牌は中の svg、一枚絵の牌は要素に。暗さは TILE_STYLE.tsumogiriDim の一か所。北抜き・暗槓・加槓でツモった牌を使ったときの一時的な色も同じ：anim.ts の FLASH_DIM） */
 .river-tsumogiri svg, .river-tsumogiri.tile-a { filter: brightness(${TILE_STYLE.tsumogiriDim}); }
 .river-called { outline: 1px dashed #9fb3c8; outline-offset: -1px; }
-.river-ron { outline: 2px solid var(--minus); outline-offset: 0; border-radius: 3px; }
+.river-ron, .river-tsumo-hora { outline: 2px solid var(--minus); outline-offset: 0; border-radius: 3px; }
 
 /* 他家の手牌の帯（横画面）・段（縦画面） */
 .strip { display: flex; align-items: flex-end; }

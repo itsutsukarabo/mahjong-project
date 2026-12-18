@@ -246,6 +246,9 @@ export function handGroup(s: SeatView, n: number, show: boolean, tiles: TileRend
   const row = el("div", block ? "hand-group hand-group-center" : "hand-group");
   const hand = el("span", "hand");
   hand.dataset.part = "hand";
+  // 局が続く和了の後は、伏せている席でも手を表で見せる（卓の状態の hand_open、牌譜 0.9。印も枠も付けない。オーナー 2026-12-18）。
+  // 見えない人のツモは卓の状態で "?" のまま来るので、そのまま裏で描く
+  if (s.hand_open) show = true;
   s.hand.forEach((t, i) => hand.append(tiles.render(show ? t : "?", { key: placeKey({ kind: "hand", seat: s.seat, index: i }) })));
   if (s.drawn !== null) {
     hand.append(tiles.render(show ? s.drawn : "?", { classes: ["tile-drawn"], key: placeKey({ kind: "drawn", seat: s.seat }) }));
@@ -294,6 +297,8 @@ export function riverEl(s: SeatView, tiles: TileRenderer, perRow = 6, rows?: Riv
     const classes = [r.tsumogiri ? (activeTsumogiriDim === "flash" ? "river-tsumogiri-flash" : "river-tsumogiri") : "river-tedashi"];
     if (r.called) classes.push("river-called");
     if (r.ron) classes.push("river-ron");
+    // 局が続くツモ和了の後にツモ切りした和了牌（卓の状態の tsumo_hora、牌譜 0.9）。ロンの牌と同じ赤い枠（オーナー 2026-12-18）
+    if (r.tsumo_hora) classes.push("river-tsumo-hora");
     if (r.riichi) classes.push("river-riichi");
     row.append(tiles.render(r.pai, { sideways: r.riichi, dim: r.called, classes, key: placeKey({ kind: "river", seat: s.seat, index: i }) }));
   });
