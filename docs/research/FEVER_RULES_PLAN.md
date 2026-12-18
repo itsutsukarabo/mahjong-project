@@ -1783,8 +1783,8 @@ mj-core はコードとテストで 30 分ほどと、守りの一式・push の
 - (a) **観測の版の設定にする**（推奨）：`Observer` に設定を 1 つ足し、既定は今のまま。新① からの学習だけが新しい値を使う。前のモデル（旧 s3・s3d3）は前の値で読み続けられるので、物差しの相手・配信・対戦がそのまま動く。モデルごとにどちらの版かを書いておき、mj-py と mj-wasm が読む所が要る（学習・対戦の持ち物）
 - (b) そのまま直す：形は簡単だが、前のモデルが学んだ時と違う値を読む（和了の欄で 15% の和了、`cand_x` はダブル立直の候補だけ）
 
-## 25. 新しい観測の版・新②〜⑧ のための mj-core の関数（設計の一覧、2026-12-18。**コードはまだない**）
-OBS_V3_DESIGN A.2・§D.1 の 4a・5・7・8・§D.2 の 6、CURRICULUM_V2 §5.1（3 着確定の和了を外す）、§22 の `Game::from_state` を 1 つの一覧にした。
+## 25. 新しい観測の版・新②〜⑧ のための mj-core の関数（設計の一覧、2026-12-18。§25.4 はオーナーが決めた。作り始めてよい）
+OBS_V3_DESIGN A.2・§D.1 の 4a・5・7・8・§D.2 の 6・§H（放銃の打点）、CURRICULUM_V2 §5.1（3 着確定の和了を外す）、§22 の `Game::from_state` を 1 つの一覧にした。
 
 **守り方（全部に共通）**
 - どれも**今の関数の横に足す**。今の `win_now`・`win_outlook`・`has_yaku_now`・`analysis.rs` の関数は中身も引数も変えない。今の版の観測（OBS_V2 を含む）は 1 ビットも変わらない（D-147）
@@ -1800,9 +1800,10 @@ OBS_V3_DESIGN A.2・§D.1 の 4a・5・7・8・§D.2 の 6、CURRICULUM_V2 §5.1
 | 3 | §D.1 5 ダブル立直 | `WinSituation.riichi`（上）、`Kyoku::riichi_kind_if_declared(seat) -> RiichiKind`、`SeatView::win_outlook_v3(.., riichi_kind)`、`analysis.rs` の立直の点の横の版 | `kyoku.rs`・`outlook.rs`・`analysis.rs`（重なる所） | 立直の宣言でダブルかを決める今の条件（`kyoku.rs` 1737 行） |
 | 4 | §D.1 7 役があるか（ロン・ツモ） | `SeatView::yaku_now(rules, hand) -> YakuNow { ron: bool, tsumo: bool }` | `outlook.rs` | `win_eval`（ツモの時は `tsumo = true`） |
 | 5 | §D.1 8 包 | `WinSituation.pao: Option<u8>`（包の人。決まっている時だけ）。`win_now_v3` と 1 が `hora_deltas` に渡す | `kyoku.rs`（`pao_for` 2434 行の判定を、和了の前に見える形で） | `pao_for`・`yakuman.pao_scope` |
-| 6 | §D.2 6 赤の口 | `SeatView::after_discard(&self, t: Tile) -> SeatView`（手の中の牌・赤 5・赤 7・虹 7 の数を 1 枚分減らした写し） | `analysis.rs`（重なる所）か `outlook.rs` | なし（数え直すだけ） |
+| 6 | §D.2 6 赤の口 | `SeatView::after_discard(&self, t: Tile) -> SeatView`（手の中の牌・赤 5・赤 7・虹 7 の数を 1 枚分減らした写し） | `outlook.rs`（§25.4 の 4） | なし（数え直すだけ） |
 | 7 | CURRICULUM_V2 §5.1 | `Kyoku::ai_skip_win(seat, action: &Action) -> Option<SkipKind>`、`enum SkipKind { Tsumo, Ron, KitaRon, Chankan }` | `kyoku.rs` | 本物の和了の評価（`evaluate_player`）・`pao_for`・`hora_deltas`・`after_kyoku`・河 |
 | 8 | 新②〜⑧ の始まりの状態 | `TableState::check(rules)`、`Game::from_state(rules, walls, start)`（§22.2） | `game.rs` | `begin`（今の `new` の中身） |
+| 9 | OBS_V3 §H 放銃の打点（学習の答え。観測には入れない） | `han_step(w: &WinResult) -> u8`、`han_step_of_step(rules, step) -> u8`、`struct DealIn`、`Kyoku::deal_in_by(seat, o, tile) -> Option<DealIn>`、`Kyoku::deal_in_total(seat, tile) -> Option<(u8, i64)>` | `outlook.rs` で済めばそちら。`analysis.rs` に置くなら差分を先に報告 | 本物のロンの道（`ron_result` → `evaluate_win`、2 の `WinSituation`）・`hora_deltas`・ダブロンと頭跳ねの決め方 |
 
 ### 25.2 それぞれの形
 **1. `reversal_table`**
@@ -1867,17 +1868,38 @@ pub enum WinHow { Tsumo, Ron { from: u8 }, KitaRon { from: u8 }, Chankan { from:
 
 **8. `Game::from_state`**：§22 のとおり（約束は §22.8）
 
-### 25.3 作る順と区切り［手間は推測］
-1. 8（`from_state`）：新②の前に要る。§22.6 の見積もり
-2. 2・3・4・5（和了の欄の直し）：`WinSituation` を作り、本物の和了の道も同じ関数に置き替える。守りの一式が一番大事な区切り
-3. 1（`reversal_table`）：2 の包の事実を使う
-4. 6（赤の口）と 3 の `analysis.rs` の横の版：重なる所の差分を報告してから
+**9. 放銃の打点（OBS_V3_DESIGN §H.3 の学習の案、オーナー 2026-12-18）**
+```rust
+/// 0 ＝ 当たらない、1..=4 ＝ 翻（満貫未満）、5 満貫、6 跳満、7 倍満、8 三倍満、9 役満（数え役満を含む）
+pub fn han_step(w: &WinResult) -> u8;
+/// 逆転条件の 15 段の番号 → 翻の段（このルールの切り上げ満貫を見る）
+pub fn han_step_of_step(rules: &Rules, step: u8) -> u8;
+pub struct DealIn { pub han_step: u8, pub han: u8, pub fu: u8, pub yakuman: u8, pub pay: i64 /* 本場・包込み、供託なし */ }
+impl Kyoku {
+    /// 席 seat が今 tile（赤を区別）を切ったら、相手 o がロンしたときの本物の結果
+    pub fn deal_in_by(&self, seat: u8, o: u8, tile: Tile) -> Option<DealIn>;
+    /// ダブロン・頭跳ねをルールどおりに決めた後の、払いの合計と一番高い段
+    pub fn deal_in_total(&self, seat: u8, tile: Tile) -> Option<(u8, i64)>;
+}
+```
+- `han_step` は `WinResult::limit`（`base_and_limit` が決める区分）から引く：`Limit::None` なら翻、それ以外は満貫〜役満。役満の倍数（ダブル役満・雀魂の大四喜）は 9 にまとめる
+- 点は、その時点で山や場で決まっている事実を全部入れた**本当の点**：裏ドラ・槓裏（立直していれば今の山の表示牌）、一発、河底、包、切る牌の赤。評価は本物のロンと同じ道（`ron_result` → `evaluate_win`。2 の `WinSituation` ができればそれ）。**学習の答えのデータにだけ使い、観測には入れない**（山の中身を見るため）
+- ロンできるか（フリテン・役なし・北へのロンを認めないルールなど）も本物のロンと同じ判定。今の `deal_in_kinds`・`ron_kinds_by` は変えない（D-147）
+- テスト：自己対戦のすべてのロンで、ロンの直前に呼んだ `deal_in_by`・`deal_in_total` の点と、牌譜の `hora` の点の移動が一致
+
+### 25.3 作る順と区切り（オーナー 2026-12-18 に入れ替え）［手間は推測］
+②では始まりの場と点を散らさないことに決まったので、8（`from_state`）は③の前に間に合えばよい。新①に要るのは新しい観測の版（OBS_V3）の部品なので、それを先に作る。
+1. 2・3・4・5（和了の欄の直し）：`WinSituation` を作り、本物の和了の道も同じ関数に置き替える。守りの一式が一番大事な区切り
+2. 1（`reversal_table`）：2 の包の事実を使う
+3. 6（`after_discard`）と 3 の `analysis.rs` の横の版：重なる所の差分を報告してから
+4. 9（放銃の打点）：2 の評価を使う。`analysis.rs` に置くなら差分を先に報告
 5. 7（`ai_skip_win`）：2 の評価と 1 の考え方を使う
+6. 8（`from_state`）：③の前まで。§22.6 の見積もり
 
 各区切りで、足した関数のテストと守りの一式を通してから push する。mj-features・mj-py の呼び方は学習が作る。
 
-### 25.4 決めてほしいこと
-1. 段の 15 個（`STEP_BASES`）：上の案（1〜3 翻の 30・40・50 符、4 翻 30 符、満貫〜役満）でよいか。OBS_V3_DESIGN A.1 は「1 翻 30 符〜役満」とだけある
-2. 逆転条件に包を入れるか：(a) 入れる（役満の段だけ、全額を対象。推奨。§D.1 8「A の逆転条件も同じ」）、(b) 入れない（A.2 の「包なし」のまま）
-3. `ai_skip_win` の条件 1：(a) 呼ぶ側が決め、成り立たなければ呼ばない（推奨。エンジンは報酬を知らない）、(b) 引数で渡す（CURRICULUM_V2 §5.1 の文）
-4. 6 の写し（`after_discard`）の場所：(a) `outlook.rs`（推奨。重なる所を触らない）、(b) `analysis.rs`（`SeatView` の定義の横）
+### 25.4 決めたこと（オーナー 2026-12-18、4 つとも推奨どおり）
+1. 段の 15 個（`STEP_BASES`）は案のとおり（1〜3 翻の 30・40・50 符、4 翻 30 符、満貫〜役満）。翻の段（9 の `han_step`）との対応は OBS_V3_DESIGN §H.2 の 1 対 1 の表
+2. 逆転条件に包を入れる：役満の段だけ、全額を対象
+3. `ai_skip_win` の条件 1（天鳳の報酬か）は呼ぶ側が決め、成り立たなければ呼ばない。CURRICULUM_V2 §5.1 の文は学習が合わせて直す
+4. `after_discard` は `outlook.rs` に置く
