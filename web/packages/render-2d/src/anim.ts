@@ -102,12 +102,29 @@ export function playCues(root: HTMLElement, before: Rects, cues: Cues, opts: Pla
       const { kind, fever, then } = cues.shout;
       const ms = Math.max(500, d * 3.5);
       const first = showShout(anchor, kind, fever, ms, scale);
-      // 2 つ目（抜きからのフィーバーリーチ）は 1 つ目が消えてから同じ所に出す（重ねない。オーナー 2026-12-18）
-      if (then) first.addEventListener("finish", () => anchor.isConnected && showShout(anchor, then.kind, then.fever, ms, scale));
+      // 2 つ目（抜きからのフィーバーリーチ）は 1 つ目が消えてから同じ席の置き場に出す（重ねない。オーナー 2026-12-18）
+      if (then) afterShout(first, root, cues.shout.seat, (a) => showShout(a, then.kind, then.fever, ms, scale));
       count++;
     }
   }
   return count;
+}
+
+/**
+ * 1 つ目の掛け声が終わったら、その席の「今の」置き場（root の [data-shout=席]）を探し直して show を呼ぶ。
+ * 固定レイアウトは描くたびに置き場を作り直す（fixed.ts）ので、1 つ目の間に描き直されても（対戦の画面の嶺上のツモ）2 つ目は出る。
+ * 1 つ目が取り消されても同じ（1 回だけ）。置き場がもうなければ出さない
+ */
+export function afterShout(first: Pick<Animation, "addEventListener">, root: ParentNode, seat: number, show: (anchor: HTMLElement) => void): void {
+  let done = false;
+  const go = () => {
+    if (done) return;
+    done = true;
+    const anchor = root.querySelector<HTMLElement>(`[data-shout="${seat}"]`);
+    if (anchor?.isConnected) show(anchor);
+  };
+  first.addEventListener("finish", go);
+  first.addEventListener("cancel", go);
 }
 
 /** 大きな文字を 1 つ出す（REPLAY_UI §5.2）。終わったら消える */
