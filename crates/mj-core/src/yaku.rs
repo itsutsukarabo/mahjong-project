@@ -306,6 +306,42 @@ pub fn base_points(rules: &Rules, han: u8, fu: u8, yakuman: u8) -> i64 {
     base_and_limit(rules, han, fu, yakuman).0
 }
 
+/// 手の形の役（と七対子）の翻（OBS_V3_DESIGN §B.1 の 1）。`closed` は門前か。翻を書くのはここだけ（`form_yaku`・七対子の役もここから引く）。
+/// - 門前だけの役（平和・一盃口・二盃口・七対子）は、副露なら 0
+/// - 断么九は、喰いタンなし（`calls.kuitan = false`）の副露なら 0
+/// - ルールで変わる翻：混全帯么九・純全帯么九・混老頭（`yaku.han`）
+/// - 手の形の役でないもの（立直・ツモ・一発・海底などの状況の役、ドラ、役満）は 0
+pub fn form_yaku_han(rules: &Rules, y: Yaku, closed: bool) -> u8 {
+    let yh = rules.yaku.han;
+    let (c, o) = match y {
+        Yaku::Pinfu => (1, 0),
+        Yaku::Tanyao => (1, u8::from(rules.calls.kuitan)),
+        Yaku::Iipeikou => (1, 0),
+        Yaku::Ryanpeikou => (3, 0),
+        Yaku::YakuhaiHaku
+        | Yaku::YakuhaiHatsu
+        | Yaku::YakuhaiChun
+        | Yaku::YakuhaiBakaze
+        | Yaku::YakuhaiJikaze
+        | Yaku::YakuhaiNorth => (1, 1),
+        Yaku::Chanta => (yh.chanta_closed, yh.chanta_open),
+        Yaku::Junchan => (yh.junchan_closed, yh.junchan_open),
+        Yaku::Ittsu => (2, 1),
+        Yaku::Sanshoku => (2, 1),
+        Yaku::SanshokuDoukou => (2, 2),
+        Yaku::Toitoi => (2, 2),
+        Yaku::Sanankou => (2, 2),
+        Yaku::Sankantsu => (2, 2),
+        Yaku::Shousangen => (2, 2),
+        Yaku::Honroutou => (yh.honroutou_closed, yh.honroutou_open),
+        Yaku::Honitsu => (3, 2),
+        Yaku::Chinitsu => (6, 5),
+        Yaku::Chiitoitsu => (2, 0),
+        _ => (0, 0),
+    };
+    if closed { c } else { o }
+}
+
 /// 役満の基本点（`fu_han` は 8000 × 倍数。`han_linear` は `yakuman.han_value` 翻、四暗刻だけのときは `suuankou_han`）
 pub fn yakuman_base(rules: &Rules, items: &[YakuItem]) -> i64 {
     match rules.points.scoring {
@@ -652,7 +688,7 @@ impl<'a, 'b> Ctx<'a, 'b> {
         if self.closed && w.sets.is_empty() && self.is_chiitoi() {
             let mut items = vec![YakuItem {
                 yaku: Yaku::Chiitoitsu,
-                han: 2,
+                han: form_yaku_han(w.rules, Yaku::Chiitoitsu, true),
                 yakuman: 0,
             }];
             // 4 枚使いの種類ごとに `yaku.chiitoi_quads`（Q-B3）
@@ -794,8 +830,10 @@ impl<'a, 'b> Ctx<'a, 'b> {
         let w = self.w;
         let closed = self.closed;
         let mut out = Vec::new();
-        let mut add = |y, closed_han: u8, open_han: u8| {
-            let han = if closed { closed_han } else { open_han };
+        let rules = w.rules;
+        // 翻は 1 か所（[`form_yaku_han`]）から引く。0 なら付けない（門前だけの役の副露、喰いタンなしの副露の断么九）
+        let mut add = |y| {
+            let han = form_yaku_han(rules, y, closed);
             if han > 0 {
                 out.push(YakuItem {
                     yaku: y,
@@ -822,11 +860,11 @@ impl<'a, 'b> Ctx<'a, 'b> {
             && !self.is_yakuhai_tile(pair)
             && wait == Wait::Ryanmen;
         if pinfu {
-            add(Yaku::Pinfu, 1, 0);
+            add(Yaku::Pinfu);
         }
         // 断么九
-        if all_tiles.iter().all(|&k| !is_yaochu(k)) && (closed || w.rules.calls.kuitan) {
-            add(Yaku::Tanyao, 1, 1);
+        if all_tiles.iter().all(|&k| !is_yaochu(k)) {
+            add(Yaku::Tanyao);
         }
         // 一盃口・二盃口
         let mut seqs: Vec<usize> = blocks
@@ -847,32 +885,32 @@ impl<'a, 'b> Ctx<'a, 'b> {
         }
         if closed {
             if peikou == 2 {
-                add(Yaku::Ryanpeikou, 3, 0);
+                add(Yaku::Ryanpeikou);
             } else if peikou == 1 {
-                add(Yaku::Iipeikou, 1, 0);
+                add(Yaku::Iipeikou);
             }
         }
         // 役牌
         for b in blocks.iter().filter(|b| !b.shuntsu) {
             let k = b.tile;
             match k {
-                HAKU => add(Yaku::YakuhaiHaku, 1, 1),
-                HATSU => add(Yaku::YakuhaiHatsu, 1, 1),
-                CHUN => add(Yaku::YakuhaiChun, 1, 1),
+                HAKU => add(Yaku::YakuhaiHaku),
+                HATSU => add(Yaku::YakuhaiHatsu),
+                CHUN => add(Yaku::YakuhaiChun),
                 _ => {}
             }
             if k == w.bakaze.index() {
-                add(Yaku::YakuhaiBakaze, 1, 1);
+                add(Yaku::YakuhaiBakaze);
             }
             if k == w.jikaze.index() {
-                add(Yaku::YakuhaiJikaze, 1, 1);
+                add(Yaku::YakuhaiJikaze);
             }
             if k == NORTH
                 && w.rules.kita.north_as_meld == NorthAsMeld::Yakuhai
                 && w.bakaze.index() != NORTH
                 && w.jikaze.index() != NORTH
             {
-                add(Yaku::YakuhaiNorth, 1, 1);
+                add(Yaku::YakuhaiNorth);
             }
         }
         // 混全帯么九・純全帯么九
@@ -880,40 +918,39 @@ impl<'a, 'b> Ctx<'a, 'b> {
         let has_honor = all_tiles.iter().any(|&k| k >= 27);
         let all_have_yaochu = blocks.iter().all(block_has_yaochu) && is_yaochu(pair);
         let any_seq = blocks.iter().any(|b| b.shuntsu);
-        let yh = w.rules.yaku.han;
         if all_have_yaochu && any_seq {
             if has_honor {
-                add(Yaku::Chanta, yh.chanta_closed, yh.chanta_open);
+                add(Yaku::Chanta);
             } else {
-                add(Yaku::Junchan, yh.junchan_closed, yh.junchan_open);
+                add(Yaku::Junchan);
             }
         }
         // 一気通貫
         for s in 0..3 {
             let base = s * 9;
             if [0, 3, 6].iter().all(|o| seqs.contains(&(base + o))) {
-                add(Yaku::Ittsu, 2, 1);
+                add(Yaku::Ittsu);
             }
         }
         // 三色同順・三色同刻
         for n in 0..9 {
             if n <= 6 && (0..3).all(|s| seqs.contains(&(s * 9 + n))) {
-                add(Yaku::Sanshoku, 2, 1);
+                add(Yaku::Sanshoku);
             }
             if (0..3).all(|s| blocks.iter().any(|b| !b.shuntsu && b.tile == s * 9 + n)) {
-                add(Yaku::SanshokuDoukou, 2, 2);
+                add(Yaku::SanshokuDoukou);
             }
         }
         // 対々和・三暗刻・三槓子
         if blocks.iter().all(|b| !b.shuntsu) {
-            add(Yaku::Toitoi, 2, 2);
+            add(Yaku::Toitoi);
         }
         let ankou = blocks.iter().filter(|b| !b.shuntsu && !b.open).count();
         if ankou == 3 {
-            add(Yaku::Sanankou, 2, 2);
+            add(Yaku::Sanankou);
         }
         if blocks.iter().filter(|b| b.kan).count() == 3 {
-            add(Yaku::Sankantsu, 2, 2);
+            add(Yaku::Sankantsu);
         }
         // 小三元
         let dragons = blocks
@@ -921,18 +958,18 @@ impl<'a, 'b> Ctx<'a, 'b> {
             .filter(|b| !b.shuntsu && (HAKU..=CHUN).contains(&b.tile))
             .count();
         if dragons == 2 && (HAKU..=CHUN).contains(&pair) {
-            add(Yaku::Shousangen, 2, 2);
+            add(Yaku::Shousangen);
         }
         // 混老頭
         if all_tiles.iter().all(|&k| is_yaochu(k)) && has_honor && !any_seq {
-            add(Yaku::Honroutou, yh.honroutou_closed, yh.honroutou_open);
+            add(Yaku::Honroutou);
         }
         // 混一色・清一色
         if single_suit(&all_tiles).is_some() {
             if has_honor {
-                add(Yaku::Honitsu, 3, 2);
+                add(Yaku::Honitsu);
             } else {
-                add(Yaku::Chinitsu, 6, 5);
+                add(Yaku::Chinitsu);
             }
         }
         (out, pinfu)
@@ -942,25 +979,27 @@ impl<'a, 'b> Ctx<'a, 'b> {
     fn flush_terminal_yaku_chiitoi(&self) -> Vec<YakuItem> {
         let tiles: Vec<usize> = (0..NUM_KINDS).filter(|&k| self.w.hand[k] > 0).collect();
         let mut out = Vec::new();
-        let mut add = |y, han| {
+        let rules = self.w.rules;
+        // 七対子は門前だけ。翻は 1 か所（[`form_yaku_han`]）から引く
+        let mut add = |y| {
             out.push(YakuItem {
                 yaku: y,
-                han,
+                han: form_yaku_han(rules, y, true),
                 yakuman: 0,
             })
         };
         if tiles.iter().all(|&k| !is_yaochu(k)) {
-            add(Yaku::Tanyao, 1);
+            add(Yaku::Tanyao);
         }
         let has_honor = tiles.iter().any(|&k| k >= 27);
         if tiles.iter().all(|&k| is_yaochu(k)) && has_honor {
-            add(Yaku::Honroutou, self.w.rules.yaku.han.honroutou_closed);
+            add(Yaku::Honroutou);
         }
         if single_suit(&tiles).is_some() {
             if has_honor {
-                add(Yaku::Honitsu, 3);
+                add(Yaku::Honitsu);
             } else {
-                add(Yaku::Chinitsu, 6);
+                add(Yaku::Chinitsu);
             }
         }
         out

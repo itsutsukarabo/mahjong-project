@@ -224,9 +224,15 @@ pub fn reversal_table(rules: &Rules, t: &TableView, pao: [Option<u8>; 3]) -> Opt
 /// 9 役満（数え役満・ダブル役満を含む）。区分はエンジンの `base_and_limit` が決めた `WinResult::limit`（切り上げ満貫・数え役満のルールを見る）。
 /// 0（当たらない）は呼ぶ側
 pub fn han_step(w: &WinResult) -> u8 {
+    han_step_of(w.han, w.limit)
+}
+
+/// 翻と点数の区分から翻の段（1〜9、OBS_V3_DESIGN §H.2・§B.1 の 2）。区分がなければ翻を 1〜4 に収め、満貫 5・跳満 6・倍満 7・
+/// 三倍満 8・役満（数え役満を含む）9。[`han_step`] の中身（和了の結果から翻と区分だけを抜き出す形）
+pub fn han_step_of(han: u8, limit: crate::yaku::Limit) -> u8 {
     use crate::yaku::Limit;
-    match w.limit {
-        Limit::None => w.han.clamp(1, 4),
+    match limit {
+        Limit::None => han.clamp(1, 4),
         Limit::Mangan => 5,
         Limit::Haneman => 6,
         Limit::Baiman => 7,
