@@ -14,10 +14,10 @@ use mj_core::shanten::ShantenCalc;
 
 #[test]
 fn the_preset_has_the_planned_values() {
-    // プリセットと、テストが使ってきた予定の値（天鳳三麻への上書き）が、全部のキーで同じ
+    // プリセットと、テストが使ってきた予定の値（天鳳三麻への上書き）に 2026-12-18 の 3 つのキーを入れたものが、全部のキーで同じ
     let (a, b) = (
         rules_to_table(&presets::fever_sanma()),
-        rules_to_table(&fever::fever()),
+        rules_to_table(&fever::fever_preset()),
     );
     for (sec, v) in &b {
         assert_eq!(a.get(sec), Some(v), "[{sec}]");

@@ -67,6 +67,9 @@ pub enum Event {
         actor: u8,
         pai: Tile,
         tsumogiri: bool,
+        /// この抜きが通ったらフィーバーに昇格する（`Some(ダブルか)`。立直の後の抜き、フィーバー中のダブルへの抜き。
+        /// 牌譜の `kita.fever`、RULES_SOURCE_FEVER §6、オーナー 2026-12-18）。フィーバーのないルールではいつも None
+        fever: Option<bool>,
     },
     Dora {
         dora_indicator: Tile,

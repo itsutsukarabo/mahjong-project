@@ -82,6 +82,7 @@ furiten_riichi = false                   # FS §1（フリテンでの立直は�
 ankan_after_riichi = "wait_unchanged"    # 天鳳三麻と同じ（オーナー確認（2026-12-06）Q-B14）
 no_deposit_on_deal_in = true             # 天鳳三麻と同じ（オーナー確認（2026-12-06）Q-B14）
 pure_karaten_riichi = true               # 天鳳三麻と同じ（オーナー確認（2026-12-06）Q-B14）
+auto_win_after_riichi = true             # オーナー 2026-12-18（立直の後は和了を見送れない。フリテンの立直の禁止と揃える）
 
 [dora]
 ippatsu = true                           # 天鳳三麻と同じ（オーナー確認（2026-12-06）Q-B14）
@@ -194,6 +195,8 @@ double_two_sevens = true                 # FS §6
 double_all_nuki = true                   # FS §6
 tenpai_bonus_each = 5                    # FS §6
 double_sangen_as_pocchi = true           # FS §6、オーナー確認（2026-12-06）Q-A11 の A
+promote_on_kita = true                   # RULES_SOURCE_FEVER §6「リーチ中に抜きドラを新規に抜いたところで…昇格」、オーナー 2026-12-18
+auto_kan_kita = true                     # RULES_SOURCE_FEVER §6「誰も選択の余地がない」、オーナー 2026-12-18
 
 [pocchi]
 auto_tsumo_after_riichi = true           # FS §2、オーナー確認（2026-12-06）Q-A8

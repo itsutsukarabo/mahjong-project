@@ -781,7 +781,8 @@ fn estimates_match_the_engine_in_random_fever_kyoku() {
         seen.pulled,
         seen.pon_look,
         seen.pon_look_seven,
-        seen.fever_wins,
+        // `fever_wins`（和了した後のフィーバーの人の判断ポイント）は数えない：フィーバーの人の暗槓・抜きは自動になり、フィーバーに
+        // 入った後はだれにも判断ポイントがない（オーナー 2026-12-18、RULES_SOURCE_FEVER §6）
         seen.reaches,
         seen.marked,
         seen.wins,

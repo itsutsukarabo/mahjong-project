@@ -518,6 +518,9 @@ pub struct Kyoku {
     suukaikan_pending: bool,
     /// 今の北抜きが通ったら四槓散了にするか（`draws.kita_after_fourth_kan_aborts`。宣言の時に決める）
     kita_aborts: bool,
+    /// 今の北抜きが通ったら、フィーバーに昇格するか（`Some(ダブルか)`。立直の後の抜き・フィーバー中のダブルへの抜き。
+    /// 抜いた時に決め、通った時に入る。RULES_SOURCE_FEVER §6、オーナー 2026-12-18）
+    kita_fever: Option<bool>,
     events: Vec<Event>,
     phase: Phase,
     /// 今の場の各席の選択肢（1つだけの席も含む）
@@ -577,6 +580,7 @@ impl Kyoku {
             first_winds: Vec::new(),
             suukaikan_pending: false,
             kita_aborts: false,
+            kita_fever: None,
             events: Vec::new(),
             phase: Phase::Done,
             options: Vec::new(),
@@ -1366,8 +1370,8 @@ impl Kyoku {
             .evaluate_win(actor, &p.c, drawn, true, rinshan, false, false)
             .is_some()
         {
-            // フィーバーの人の和了は自動（選択肢を 1 つにする。Q-A11 の A）
-            if self.fever.is_some() {
+            // フィーバーの人の和了は自動（選択肢を 1 つにする。Q-A11 の A）。立直の後の和了は見送れない（`riichi.auto_win_after_riichi`）
+            if self.fever.is_some() || (p.riichi.is_some() && rules.riichi.auto_win_after_riichi) {
                 return vec![Action::Tsumo];
             }
             out.push(Action::Tsumo);
@@ -1422,6 +1426,16 @@ impl Kyoku {
             Vec::new()
         };
         let kita_ok = !nuki.is_empty();
+        // フィーバーの人は選ばない（元の文「誰も選択の余地がない」、`fever.auto_kan_kita`、オーナー 2026-12-18）：できる暗槓は必ず行い、抜きドラの牌は必ず抜く。
+        // 抜きドラの牌は暗槓できない（`kita.ankan_north = false`）ので、2 つが同時に出ることはない
+        if rules.fever.auto_kan_kita && self.fever.is_some_and(|f| f.seat == actor) {
+            if let Some(&a) = out.iter().find(|a| matches!(a, Action::Ankan(_))) {
+                return vec![a];
+            }
+            if let Some(&k) = nuki.first() {
+                return vec![Action::nuki(k)];
+            }
+        }
         out.extend(nuki.iter().map(|&k| Action::nuki(k)));
         let must_kita = kita_ok && rules.kita.mandatory;
         // 打牌（立直中はツモ切りだけ）
@@ -1552,8 +1566,12 @@ impl Kyoku {
                 }
             };
             if can_ron {
-                // フィーバーの人のロンは自動（ほかの席はフィーバーの後は応じないので、ここに来るのはフィーバーの人だけ）
-                if self.fever.is_some() {
+                // フィーバーの人のロンは自動（ほかの席はフィーバーの後は応じないので、ここに来るのはフィーバーの人だけ）。
+                // 立直の後のロンは見送れない（`riichi.auto_win_after_riichi`）
+                if self.fever.is_some()
+                    || (self.players[usize::from(s)].riichi.is_some()
+                        && rules.riichi.auto_win_after_riichi)
+                {
                     out.push((s, vec![Action::Ron]));
                     continue;
                 }
@@ -1933,10 +1951,13 @@ impl Kyoku {
         if self.rules.kita.breaks_ippatsu && !self.rules.kita.ippatsu_on_kita_ron {
             self.break_ippatsu_all();
         }
+        // 立直の後の抜きでフィーバーの条件を満たしたか（抜いた後の数で。通った時に入る）
+        self.kita_fever = self.fever_by_kita(actor, None);
         self.emit(Event::Kita {
             actor,
             pai: tile,
             tsumogiri,
+            fever: self.kita_fever,
         });
         // 四槓散了の形の後、後めくりのドラが残っていない時の北抜きは、通ったら流局（`draws.kita_after_fourth_kan_aborts`。
         // RiichiEnv 0.4.12 と同じく、宣言の時のドラで決める）
@@ -2104,6 +2125,21 @@ impl Kyoku {
                     self.abortive(RyukyokuReason::Suukaikan, None);
                     return;
                 }
+                // 抜きが通った：立直の後の抜きでフィーバーに昇格する（フィーバー中ならダブルに）。補充のツモから、フィーバーの和了・
+                // ほかの席のツモ切りだけになる（RULES_SOURCE_FEVER §6、オーナー 2026-12-18）
+                if let Some(double) = self.kita_fever.take() {
+                    match self.fever.as_mut() {
+                        Some(f) => f.double |= double,
+                        None => {
+                            self.fever = Some(Fever {
+                                seat: actor,
+                                double,
+                                wins: 0,
+                                ura_shown: 0,
+                            })
+                        }
+                    }
+                }
                 // 北抜きが通ったら、補充の嶺上牌をツモる直前に後めくりのカンドラをめくる（オーナー確認 2026-11-28）
                 if self.rules.dora.kan_dora_on_kita {
                     self.flush_pending_dora();
@@ -2137,9 +2173,14 @@ impl Kyoku {
         if !f.enabled() || self.fever.is_some() {
             return None;
         }
-        let cut = cut.map(|t| t.kind().index());
+        let sevens = self.sevens_of(seat, cut.map(|t| t.kind().index()));
+        fever_by_counts(&self.rules, &sevens, &self.players[usize::from(seat)].nuki)
+    }
+
+    /// 席 `seat` の手の中と暗槓の 7 の種類ごとの枚数（`cut` はこれから切る牌。フィーバーの条件 A の数え方）
+    fn sevens_of(&self, seat: u8, cut: Option<usize>) -> [u8; 3] {
         let p = &self.players[usize::from(seat)];
-        let sevens = SEVEN_KINDS.map(|i| {
+        SEVEN_KINDS.map(|i| {
             let ankan = p
                 .melds
                 .iter()
@@ -2147,8 +2188,28 @@ impl Kyoku {
                 .map(|m| m.tiles.len() as u8)
                 .sum::<u8>();
             p.c[i] - u8::from(cut == Some(i)) + ankan
-        });
-        fever_by_counts(&self.rules, &sevens, &p.nuki)
+        })
+    }
+
+    /// 立直の後の抜きでの昇格（RULES_SOURCE_FEVER §6、オーナー 2026-12-18）：席 `seat` が（`extra` を抜いたら、`None` なら今の数で）
+    /// 抜いた後に、フィーバーに昇格するなら `Some(ダブルか)`。立直が成り立った、フィーバーのない局の人はフィーバー（またはダブル）に、
+    /// フィーバーの人（ダブルでない）はダブルの条件を満たした時だけ `Some(true)`。それ以外は None
+    fn fever_by_kita(&self, seat: u8, extra: Option<TileKind>) -> Option<bool> {
+        let f = &self.rules.fever;
+        let p = &self.players[usize::from(seat)];
+        if !f.enabled() || !f.promote_on_kita || !p.riichi_accepted {
+            return None;
+        }
+        let mut nuki = p.nuki;
+        if let Some(k) = extra {
+            nuki[k.index()] += 1;
+        }
+        let now = fever_by_counts(&self.rules, &self.sevens_of(seat, None), &nuki);
+        match self.fever {
+            None => now,
+            Some(x) if x.seat == seat && !x.double => now.filter(|&d| d),
+            Some(_) => None,
+        }
     }
 
     /// 立直の成立。`fever` は、この立直でフィーバーに入ったら `Some(ダブルか)`

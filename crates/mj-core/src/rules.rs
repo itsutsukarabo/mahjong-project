@@ -463,6 +463,11 @@ pub struct RiichiRules {
     pub ankan_after_riichi: RiichiAnkan,
     pub no_deposit_on_deal_in: bool,
     pub pure_karaten_riichi: bool,
+    /// 2026-12-18（フィーバー、オーナーの決定）：立直の後は和了を見送れない。ツモ和了できる時はツモ和了だけ、ロンできる時（打牌・抜き・
+    /// 槍槓）はロンだけを選択肢にする（選択肢が 1 つなので自動）。白ポッチの自動のツモ（`pocchi.auto_tsumo_after_riichi`）とは別のキー。
+    /// false は見送れる（足す前の動作）
+    #[serde(default)]
+    pub auto_win_after_riichi: bool,
 }
 
 rule_enum! {
@@ -684,6 +689,10 @@ pub const ADDED_KEYS: &[(&str, &str)] = &[
     ("dora.chankan_precedes_pending_kan_dora", "false"),
     ("dora.kita_ron_precedes_pending_kan_dora", "true"),
     ("draws.kita_after_fourth_kan_aborts", "false"),
+    // フィーバーの立直の後（2026-12-18、オーナーの決定。RULES_SOURCE_FEVER §6）
+    ("riichi.auto_win_after_riichi", "false"),
+    ("fever.promote_on_kita", "false"),
+    ("fever.auto_kan_kita", "false"),
 ];
 
 rule_enum! {
@@ -997,6 +1006,14 @@ pub struct FeverRules {
     pub tenpai_bonus_each: u16,
     /// ダブルフィーバーの人が三元牌（白・發・中）をツモったら、白ポッチをツモったのと同じに自動でツモ和了する（Q-A11 の A）
     pub double_sangen_as_pocchi: bool,
+    /// 2026-12-18（RULES_SOURCE_FEVER §6、オーナーの決定）：立直が成り立った後の抜きで発動の条件を満たしたら、抜きが通った時に
+    /// フィーバーに昇格する（フィーバーの人がダブルの条件を満たしたらダブルに）。false は立直の宣言の時だけで決める（足す前の動作）
+    #[serde(default)]
+    pub promote_on_kita: bool,
+    /// 2026-12-18（RULES_SOURCE_FEVER §6「誰も選択の余地がない」、オーナーの決定）：フィーバーの人は、できる暗槓を必ず行い、
+    /// 抜きドラの牌を必ず抜く（選択肢を 1 つにする）。false は選べる（足す前の動作）
+    #[serde(default)]
+    pub auto_kan_kita: bool,
 }
 
 impl Default for FeverRules {
@@ -1010,6 +1027,8 @@ impl Default for FeverRules {
             double_all_nuki: false,
             tenpai_bonus_each: 5,
             double_sangen_as_pocchi: false,
+            promote_on_kita: false,
+            auto_kan_kita: false,
         }
     }
 }

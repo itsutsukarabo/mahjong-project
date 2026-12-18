@@ -88,6 +88,7 @@ furiten_riichi = true                    # 「振聴リーチあり」
 ankan_after_riichi = "wait_unchanged"    # 「待ちが変わらない場合のみ。送り槓不可、牌姿や役の増減は不問」
 no_deposit_on_deal_in = true             # 「リーチ宣言牌で放銃した場合は供託料は発生しない」
 pure_karaten_riichi = true               # オーナー確認（2026-11-28）D-033 B1（今の動作のまま）
+auto_win_after_riichi = false            # 本PJ（今の動作のまま。2026-12-18 に足したキー）
 
 [dora]
 ippatsu = true                           # 役一覧【懸賞】一発
@@ -201,6 +202,8 @@ double_two_sevens = false                # 本PJ（今の動作のまま。2026-
 double_all_nuki = false                  # 本PJ（今の動作のまま。2026-12-15 に足したキー、段 F1-4）
 tenpai_bonus_each = 5                    # 本PJ（フィーバーのない卓では使わない。2026-12-15 に足したキー、段 F1-4）
 double_sangen_as_pocchi = false          # 本PJ（今の動作のまま。2026-12-15 に足したキー、段 F1-4）
+promote_on_kita = false                  # 本PJ（今の動作のまま。2026-12-18 に足したキー）
+auto_kan_kita = false                    # 本PJ（今の動作のまま。2026-12-18 に足したキー）
 
 [pocchi]
 auto_tsumo_after_riichi = false          # 本PJ（今の動作のまま。2026-12-15 に足したキー、段 F1-4）

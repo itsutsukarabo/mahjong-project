@@ -836,6 +836,18 @@ pub const CATALOG: &[Item] = &[
         related: &["draws.keishiki_tenpai"],
         play: true,
     },
+    Item {
+        key: "riichi.auto_win_after_riichi",
+        title: "立直の後の和了の強制",
+        kind: b(
+            "立直の後は和了を見送れない。ツモ和了できる時はツモ和了だけ、ロンできる時（打牌・抜き・槍槓）はロンだけを選択肢にする（選択肢が 1 つなので自動）",
+            "立直の後も和了を見送れる",
+        ),
+        desc: "オーナー 2026-12-18（フィーバー）。フリテンの立直の禁止（`riichi.furiten_riichi = false`）と揃え、立直の後に和了を見送る場面をなくす。国士無双の 1m（抜きドラの牌）を引いた時も、抜かずにツモ和了する。白ポッチの自動のツモ（`pocchi.auto_tsumo_after_riichi`）は別のキー。フィーバーは `true`。2026-12-18 に足した。足す前の動作は `false`",
+        default: "false",
+        related: &["riichi.furiten_riichi", "pocchi.auto_tsumo_after_riichi"],
+        play: true,
+    },
     // ---- dora
     Item {
         key: "dora.ippatsu",
@@ -1877,6 +1889,34 @@ pub const CATALOG: &[Item] = &[
             "fever.double_two_sevens",
             "fever.double_all_nuki",
         ],
+        play: true,
+    },
+    Item {
+        key: "fever.promote_on_kita",
+        title: "立直の後の抜きでの昇格",
+        kind: b(
+            "立直が成り立った後の抜きで発動の条件を満たしたら、抜きが通った時にフィーバーに昇格する（フィーバーの人がダブルの条件を満たしたらダブルに）",
+            "フィーバーは立直の宣言の時の手だけで決める",
+        ),
+        desc: "RULES_SOURCE_FEVER §6「リーチ中に抜きドラを新規に抜いたところでリーチがフィーバーリーチに昇格することもあり得る」、オーナー 2026-12-18。昇格を起こした抜きには牌譜の `kita.fever` の印が付く。抜きがロン（国士無双）されたら昇格しない（宣言牌がロンされた時と同じ）。補充のツモから、フィーバーの和了・ほかの席のツモ切りだけになる。フィーバーは `true`。2026-12-18 に足した。足す前の動作は `false`",
+        default: "false",
+        related: &[
+            "fever.trigger_nuki",
+            "fever.double_both",
+            "fever.double_all_nuki",
+        ],
+        play: true,
+    },
+    Item {
+        key: "fever.auto_kan_kita",
+        title: "フィーバーの人の暗槓・抜きは自動",
+        kind: b(
+            "フィーバーの人は、できる暗槓を必ず行い、抜きドラの牌を必ず抜く（選択肢を 1 つにする）",
+            "フィーバーの人は暗槓・抜きを選べる",
+        ),
+        desc: "RULES_SOURCE_FEVER §6「誰も選択の余地がない」、オーナー 2026-12-18。暗槓は立直中の暗槓の決まり（`riichi.ankan_after_riichi`）でできるものだけ。抜きドラの牌は暗槓できない（`kita.ankan_north = false`）ので、2 つが同時に出ることはない。フィーバーは `true`。2026-12-18 に足した。足す前の動作は `false`",
+        default: "false",
+        related: &["riichi.ankan_after_riichi", "fever.promote_on_kita"],
         play: true,
     },
     // ---- H''''. pocchi

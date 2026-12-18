@@ -88,6 +88,7 @@ furiten_riichi = true                    # M4「フリテンリーチあり」
 ankan_after_riichi = "wait_unchanged"    # M4「待ち牌の種類が変わらない場合のみ。送り槓不可、牌姿や役の増減は不問」
 no_deposit_on_deal_in = true             # オーナー確認（2026-11-28）質問票 Q14
 pure_karaten_riichi = false              # M4「カラテンの形式は手持ち4枚での単騎待ちのみ不可」・RiichiEnv 0.4.12。オーナー 2026-12-18、SANMA_RULES_FIX_PLAN §1 の 6（D-033 B1 を上書き）
+auto_win_after_riichi = false            # 本PJ（今の動作のまま。2026-12-18 に足したキー）
 
 [dora]
 ippatsu = true                           # M4「北を抜いた時点で、一発…の判定が消える」（一発がある前提）
@@ -200,6 +201,8 @@ double_two_sevens = false                # 本PJ（今の動作のまま。2026-
 double_all_nuki = false                  # 本PJ（今の動作のまま。2026-12-15 に足したキー、段 F1-4）
 tenpai_bonus_each = 5                    # 本PJ（フィーバーのない卓では使わない。2026-12-15 に足したキー、段 F1-4）
 double_sangen_as_pocchi = false          # 本PJ（今の動作のまま。2026-12-15 に足したキー、段 F1-4）
+promote_on_kita = false                  # 本PJ（今の動作のまま。2026-12-18 に足したキー）
+auto_kan_kita = false                    # 本PJ（今の動作のまま。2026-12-18 に足したキー）
 
 [pocchi]
 auto_tsumo_after_riichi = false          # 本PJ（今の動作のまま。2026-12-15 に足したキー、段 F1-4）

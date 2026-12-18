@@ -1530,3 +1530,33 @@ tests = ["mj-core::the_pocchi_after_riichi_wins_by_itself", "mj-core::the_winnin
 key = "pocchi.auto_tsumo_after_riichi"
 value = "false"
 tests = ["mj-core::the_pocchi_after_riichi_wins_by_itself"]
+
+[[case]]
+key = "riichi.auto_win_after_riichi"
+value = "true"
+tests = ["mj-core::a_riichi_kokushi_waiting_on_1m_wins_without_a_choice"]
+
+[[case]]
+key = "riichi.auto_win_after_riichi"
+value = "false"
+tests = ["mj-core::the_keys_off_keep_the_old_behavior"]
+
+[[case]]
+key = "fever.promote_on_kita"
+value = "true"
+tests = ["mj-core::a_pull_after_riichi_starts_fever_and_the_replacement_tsumo_is_a_fever_win", "mj-core::a_pull_in_fever_upgrades_to_double", "mj-core::kokushi_may_ron_the_promoting_pull_and_then_there_is_no_fever"]
+
+[[case]]
+key = "fever.promote_on_kita"
+value = "false"
+tests = ["mj-core::the_keys_off_keep_the_old_behavior"]
+
+[[case]]
+key = "fever.auto_kan_kita"
+value = "true"
+tests = ["mj-core::a_pull_after_riichi_starts_fever_and_the_replacement_tsumo_is_a_fever_win", "mj-core::a_pull_in_fever_upgrades_to_double"]
+
+[[case]]
+key = "fever.auto_kan_kita"
+value = "false"
+tests = ["mj-core::the_keys_off_keep_the_old_behavior"]

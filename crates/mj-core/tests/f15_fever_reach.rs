@@ -54,6 +54,8 @@ struct Seen {
     mixed: u32,
     ronned: u32,
     ronned_plain: u32,
+    /// 立直している人が宣言牌に自動でロンした（`riichi.auto_win_after_riichi`）
+    ronned_auto: u32,
     /// 印のない宣言牌を鳴けた（印のある宣言牌は鳴けない）
     called: u32,
     /// 7 が種類をまたいで 3 枚以上あるのに、どの種類も 3 枚ない立直（発動しない。オーナー 2026-12-17）
@@ -142,9 +144,38 @@ fn check(k: &Kyoku, seat: u8, reaches: &[Action], seen: &mut Seen, at: &str) {
             let acts: Vec<_> = asked.iter().map(|d| (d.seat, Action::Pass)).collect();
             passed.step(&acts).unwrap();
         }
+        // 立直している人のロンは自動（`riichi.auto_win_after_riichi`、2026-12-18）：宣言牌がロンされて局が終わったら、
+        // 宣言の印は残り、立直は成り立たず、フィーバーにも入らない（上の選んだロンと同じ）
+        // （フィーバーに入った後は全部が自動なので、立直が通っても局の終わりまで進み、後の和了がある。それは下で見る）
+        if passed.is_done()
+            && accepted(&passed, seat).is_none()
+            && passed
+                .events()
+                .iter()
+                .any(|e| matches!(e, Event::Hora { .. }))
+        {
+            assert_eq!(declared(&passed), mark, "{at}");
+            assert_eq!(passed.fever(), None, "{at}");
+            seen.ronned_auto += 1;
+            continue;
+        }
         assert_eq!(accepted(&passed, seat), Some(mark), "{at}");
         let fever = passed.fever().map(|f| (f.seat, f.double));
-        assert_eq!(fever, mark.map(|d| (seat, d)), "{at}");
+        // 立直が通った後、自動で進むうちの抜きで入る・ダブルに上がることがある（`kita.fever`、`fever.promote_on_kita`、2026-12-18）。
+        // 入るのは、前から立直しているほかの席のこともある（その人の抜きも自動）
+        let by_kita = passed.events().iter().rev().find_map(|e| match e {
+            Event::Kita {
+                actor,
+                fever: Some(d),
+                ..
+            } => Some((*actor, *d)),
+            _ => None,
+        });
+        let want = match (mark, by_kita) {
+            (Some(d), k) => Some((seat, d || k == Some((seat, true)))),
+            (None, k) => k,
+        };
+        assert_eq!(fever, want, "{at}");
         match mark {
             None => seen.plain += 1,
             Some(d) => {

@@ -130,6 +130,22 @@ double_sangen_as_pocchi = true
 auto_tsumo_after_riichi = true
 ";
 
+/// 2026-12-18 に足した 3 つのキー（立直の後の和了の強制、抜きでの昇格、フィーバーの人の暗槓・抜きは自動）のプリセットの値。
+/// [`fever`] には入れていない（今までのテストの場面を、足す前の動作のまま保つ）。プリセットと同じルールは [`fever_preset`]
+pub const FEVER_AFTER_RIICHI: &str = "
+[riichi]
+auto_win_after_riichi = true
+[fever]
+promote_on_kita = true
+auto_kan_kita = true
+";
+
+/// フィーバー三麻のプリセットと全部のキーで同じルール（[`fever`] に [`FEVER_AFTER_RIICHI`] を入れたもの）
+#[allow(dead_code)]
+pub fn fever_preset() -> Rules {
+    presets::with(&fever(), FEVER_AFTER_RIICHI)
+}
+
 pub fn fever_with(o: &str) -> Rules {
     presets::with(&fever(), o)
 }

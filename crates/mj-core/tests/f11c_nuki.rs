@@ -236,7 +236,7 @@ fn a_nuki_tile_drawn_after_riichi_is_pulled() {
     }
     assert!(k.events().iter().any(|e| matches!(
         e,
-        Event::Kita { actor: 0, pai, tsumogiri: true } if pai.to_string() == "Bm"
+        Event::Kita { actor: 0, pai, tsumogiri: true, .. } if pai.to_string() == "Bm"
     )));
     // 切れるルールなら選ぶ
     let mut k = Setup::new(fever_with("[kita]\ndiscardable = true"), [TENPAI, J1, J2])
