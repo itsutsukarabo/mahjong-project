@@ -356,6 +356,8 @@ class Pending:
     # follow はポンの行動ごとの（ポンの後の観測, 切れる牌, その観測での π_old〔全行動〕）
     pairs: list[tuple[int, int]] | None = None
     follow: dict[int, tuple[dict, np.ndarray, np.ndarray]] | None = None
+    # 選んだ行動の候補の中の番号（−1 はなし：ポンの後の打牌の判断）。watch.recheck の「選ばなかった候補」に使う
+    chosen: int = 0
 
 
 @dataclass
@@ -389,6 +391,7 @@ class Done:
     # recheck.record_picks：どの判断か（Pending.ids）と、記録する値
     ids: tuple[int, int, int, int] | None = None
     pick: dict | None = None
+    chosen: int = 0
 
 
 class Rechecker:
@@ -454,6 +457,12 @@ class Rechecker:
         self.pair_gap: list[float] = []
         self.follow_done = 0
         self.follow_key = -1
+        # watch.recheck（CURRICULUM_V2 §9.2 の E）：種類ごとの [完了, 確信（π_old の一番 ≥ conf_threshold）, そのうち打ち比べの一番が逆, 逆が 2 SE を超える]
+        self.watch = bool(getattr(cfg, "watch", None) and cfg.watch.recheck)
+        self.contrary = np.zeros((len(STRATA), 4), np.int64)
+        # 段 B の確かめに使う、batch の候補の行のうち「この更新で初めて使う判断の、選ばなかった候補」
+        self.check_cands: np.ndarray | None = None
+        self.stage_b_last: dict | None = None
 
     # ---- 1・2：抜き取りと枝分かれ
     def select(self, b: dict, li: np.ndarray, probs: torch.Tensor, actions: np.ndarray, models: np.ndarray, update: int) -> None:
@@ -682,7 +691,7 @@ class Rechecker:
             if len(rows) >= 2:
                 subs.append(Pending(seat=p.seat, cands=[int(d) for d in ds], q=p.q, p_old=pp.copy(), t=t, models=p.models, update=p.update,
                                     vals=p.vals[rows].copy(), got=np.ones((len(rows), reps), bool), winner=p.winner[rows].copy(),
-                                    deltas=p.deltas[rows].copy(), kind=STRATA.index("discard")))
+                                    deltas=p.deltas[rows].copy(), kind=STRATA.index("discard"), chosen=-1))
         main = Pending(seat=p.seat, cands=list(p.cands), q=p.q, p_old=p.p_old, t=p.t, models=p.models, update=p.update, vals=vals,
                        got=np.ones_like(vals, bool), winner=winner, deltas=deltas, kind=p.kind, ids=p.ids)
         self.pending[did] = main
@@ -788,11 +797,82 @@ class Rechecker:
             extra = (kind_a or {"kind": p.kind}) | {"target_lift": (po / po.sum()).astype(np.float32)}
         if rc.record_picks:
             extra |= {"ids": p.ids, "pick": {"p": po[c].round(6).tolist(), "mean": mean.round(5).tolist(), "se": se.round(5).tolist(), "q": p.q}}
+        if self.watch and p.kind >= 0:
+            self._watch_contrary(p, po, c, mean)
         self.done.append(Done(t=p.t, target=target.astype(np.float32), weight=min(1.0 / max(p.q, 1e-12), rc.weight_cap), update=p.update,
                               cands=list(p.cands), winner=p.winner, deltas=p.deltas,
-                              p_old=(po / po.sum()).astype(np.float32) if rc.target_center == "now" else None, **({"kind": p.kind} | extra)))
+                              p_old=(po / po.sum()).astype(np.float32) if rc.target_center == "now" else None, chosen=p.chosen,
+                              **({"kind": p.kind} | extra)))
         self.stats["completed"] += 1
         del self.pending[did]
+
+    def _watch_contrary(self, p: Pending, po: np.ndarray, c: np.ndarray, mean: np.ndarray) -> None:
+        """「確信しているのに打ち比べと逆」：π_old の一番の行動（全部の行動で）が conf_threshold 以上で候補にあり、打ち比べの平均の一番がそれと違う。
+        2 SE：一番の平均 − π_old の一番の平均 ＞ 2 × √(両方の平均の分散の和)"""
+        row = self.contrary[p.kind]
+        row[0] += 1
+        top = int(np.argmax(po))
+        if po[top] / max(po.sum(), 1e-12) < self.rc.conf_threshold or top not in p.cands:
+            return
+        row[1] += 1
+        ti = p.cands.index(top)
+        bi = int(np.argmax(mean))
+        if bi == ti:
+            return
+        row[2] += 1
+        r = p.vals.shape[1]
+        se = np.sqrt((p.vals[bi].var(ddof=1) + p.vals[ti].var(ddof=1)) / r) if r >= 2 else np.inf
+        row[3] += int(mean[bi] - mean[ti] > 2 * se)
+
+    def stage_b_check(self, model, rt: dict, bf16: bool) -> dict | None:
+        """watch.recheck（CURRICULUM_V2 §9.2 の E）：この更新で初めて使う判断の、選ばなかった候補の段 B の予測（学ぶ前）と打ち比べの結果。
+        和了する人（判断した席から見た相対の席と流局）の Brier（繰り返しの平均）、自分の和了の確率の較正（10 区間）、種類ごとの Brier"""
+        from .rollout import forward
+
+        if self.check_cands is None or not self.check_cands.any():
+            return None
+        sel = np.nonzero(self.check_cands)[0]
+        cr = rt["cand_rows"].cpu().numpy()
+        ca = rt["cand_acts"]
+        probs = []
+        # 判断（行）を 256 個ずつ：その行だけを推論して、候補の行を詰め直す
+        dec = np.unique(cr[sel])
+        with torch.no_grad():
+            for s0 in range(0, len(dec), 256):
+                ds = dec[s0 : s0 + 256]
+                cs = sel[np.isin(cr[sel], ds)]
+                ti = torch.from_numpy(ds.astype(np.int64)).to(rt["cand_rows"].device)
+                t = {k: v[ti] for k, v in rt["t"].items()}
+                out = forward(model, t, bf16, critic=False)
+                if out.pred is None:
+                    return None
+                rows = torch.from_numpy(np.searchsorted(ds, cr[cs]).astype(np.int64)).to(ti.device)
+                acts = ca[torch.from_numpy(cs.astype(np.int64)).to(ca.device)]
+                if out.pred.get("v2"):
+                    p2 = model.predict2
+                    b = p2.stage_b(out.pred["h"], out.pred["a"], t["cand_x"], t["table_facts"], rows, acts, model.discard_kind_t, model.cf_index_t)
+                    probs.append((cs, b["winner_prob"].float()))
+                else:
+                    pm = model.predict
+                    a = pm.stage_a(model, out.pred["h"]) if "h" in out.pred else out.pred["a"]
+                    probs.append((cs, torch.softmax(pm.stage_b(out.pred["h"], a, t["cand_x"], rows, acts)["winner"].float(), -1)))
+        sel = np.concatenate([c for c, _ in probs])
+        prob = torch.cat([x for _, x in probs])
+        prob = prob.cpu().numpy().astype(np.float64)
+        y = rt["cand_winner"].cpu().numpy()[sel]  # (候補, 繰り返し)
+        k = prob.shape[1]
+        onehot = np.eye(k)[y]  # (候補, 繰り返し, k)
+        brier = ((prob[:, None, :] - onehot) ** 2).sum(-1).mean(1)
+        p0, y0 = prob[:, 0], (y == 0).mean(1)
+        edges = np.linspace(0, 1, 11)
+        bins = np.clip(np.digitize(p0, edges) - 1, 0, 9)
+        calib = [[round(float(p0[bins == i].mean()), 4), round(float(y0[bins == i].mean()), 4), int((bins == i).sum())] for i in range(10) if (bins == i).any()]
+        ece = float(sum(n * abs(pm_ - ym) for pm_, ym, n in calib) / len(p0))
+        kinds = np.array([self.done[int(r)].kind for r in cr[sel]])
+        self.stage_b_last = {"n_cands": len(p0), "brier": float(brier.mean()), "self_win_ece": ece, "self_win_calib": calib,
+                             "brier_by_kind": {STRATA[i]: [float(brier[kinds == i].mean()), int((kinds == i).sum())]
+                                               for i in range(len(STRATA)) if (kinds == i).any()}}
+        return self.stage_b_last
 
     def refit_priors(self) -> None:
         """§11.5 の (オ-1)・(カ)：持っておく判断が prior_min_n 個以上なら、その分散から (d₀, s₀²) を見積もり直す（足りなければ設定の値のまま）。
@@ -902,7 +982,9 @@ class Rechecker:
         elif self.rc.strength != "coef":
             raise ValueError(f"recheck.strength = {self.rc.strength!r}")
         if not self.done:
+            self.check_cands = None
             return None
+        new = [d.first < 0 for d in self.done]
         for d in self.done:
             if d.first < 0:
                 d.first = update
@@ -911,12 +993,15 @@ class Rechecker:
         w = np.array([d.weight for d in self.done])
         # D-100：選ばなかった候補を含む候補ごとの結果（行, 行動, 和了した人の繰り返しごと, 点数の移動の繰り返しごと）
         cr, ca, cw, cd = [], [], [], []
+        chk = []
         for i, d in enumerate(self.done):
             for c, act in enumerate(d.cands):
                 cr.append(i)
                 ca.append(act)
                 cw.append(d.winner[c])
                 cd.append(d.deltas[c])
+                chk.append(new[i] and c != d.chosen)
+        self.check_cands = np.array(chk, bool) if self.watch else None
         extra = {}
         if self.rc.target_center == "now":
             # §11.5 の (A)、案 (iv)：作った時点の動き（目標 − π_old）を渡し、recheck_loss が今の方策に足す。
@@ -985,6 +1070,12 @@ class Rechecker:
             out["eligible_ema"] = round(self.elig_ema, 1)
             out["call_skipped"] = int(self.call_skipped)
             self.call_skipped = 0
+        if self.watch:
+            out["watch"] = {"contrary_by_kind": {STRATA[i]: {"completed": int(r[0]), "confident": int(r[1]), "contrary": int(r[2]), "contrary_2se": int(r[3])}
+                                                 for i, r in enumerate(self.contrary) if r[0]},
+                            "stage_b_unchosen": self.stage_b_last}
+            self.contrary[:] = 0
+            self.stage_b_last = None
         if self.rc.call_pairs:
             # 見張り（測るだけ）：ポンの「一番良い切る牌の値（偏らない形）− 方策の重みの平均」。u50 ごとの分布は stats.jsonl の値を集めて見る
             g = np.array(self.pair_gap)

@@ -40,7 +40,7 @@ def watch_stop(run, hits: list[dict]) -> None:
         for h in hits:
             f.write(json.dumps(h, ensure_ascii=False, default=float) + "\n")
     (run / "STOP").write_text("recheck.push_watch\n", encoding="utf-8")
-from .rollout import Collector, gae, take_terminal, take_terminal_by_cat
+from .rollout import Collector, adv_split, gae, take_terminal, take_terminal_by_cat
 from .samples import play_and_write
 from .stats import Accum, JsonlLog, read_jsonl
 from .timing import Gpu, GpuSampler, Timer
@@ -360,6 +360,16 @@ class Trainer:
             # recheck.strength = "info"：判断ごとの強さに、この更新の利得の標準偏差（ppo の adv_norm = "batch" と同じ数え方）を掛ける
             sig = float(adv[train].std()) + 1e-8 if train.any() else None
             rb = col.recheck.batch(self.update_idx, self.dev, sig_adv=sig) if col.recheck is not None else None
+            split = None
+            if c.watch.adv_split_at and self.update_idx == c.watch.adv_split_at and col.recheck is not None and getattr(col.recheck, "kvar", None) is not None:
+                # CURRICULUM_V2 §9.2 の G：q は種類ごとの打ち比べの平均[A²]（最後の 1 つは全体で、種類のない行に）
+                from .recheck_train import stratum_of, strata_tables
+
+                kind = stratum_of(rows.t["mask"].cpu().numpy(), strata_tables())
+                split = adv_split(rows, adv, train, kind, np.asarray(col.recheck.kvar[: len(col.recheck.kvar) - 1]), c.ppo.gamma, c.ppo.lam)
+            if rb is not None and c.watch.recheck:
+                # CURRICULUM_V2 §9.2 の E：この更新で初めて使う判断の選ばなかった候補の段 B の当たり（学ぶ前の予測で。測るだけ）
+                col.recheck.stage_b_check(self.model, rb, c.ppo.bf16)
             if col.recheck is not None and c.recheck.record_picks:
                 # 見張りで止める前に書く（止まった判断も残るように）
                 save_picks(self.run, self.picks_log, col.recheck)
@@ -411,6 +421,9 @@ class Trainer:
             "discard": col.discard.take(),
             # D-099：抜き取り再検証（枝分かれさせた判断・作った卓・完了・学習に使った数）
             "recheck": col.recheck.take_stats() if col.recheck is not None else None,
+            # CURRICULUM_V2 §9.2：予測の項の効き（watch.term_effect、測るだけ）
+            **({"watch": {"term_effect": col.take_term_watch()}} if c.watch.term_effect else {}),
+            **({"adv_split": split} if split is not None else {}),
             **({"stage3": col.s3_stats()} if col.s3 is not None else {}),
             "timing": timing,
             "gpu": self.sampler.take(),

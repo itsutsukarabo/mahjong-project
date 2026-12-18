@@ -177,6 +177,8 @@ class Collector:
 
             self.recheck = Rechecker(cfg, self.env, self.num_players, cfg.seed)
         self.update_idx = 0
+        # CURRICULUM_V2 §9.2：予測の項の効き（watch.term_effect）
+        self.term_watch = None
         # D-100：終わった対局の答え（和了した席・全員の点数の移動・席ごとのあがり役）。行には game_id で付ける
         self.game_outcome: dict[int, tuple] = {}
         self.pred_pending: list[dict] = []
@@ -207,6 +209,34 @@ class Collector:
         g = g[first]
         self.table_game[t] = g
         self.seat_model[t, : self.num_players] = self.pool.assign(g, self.num_players)
+
+    def _watch_terms(self, out, mask: np.ndarray) -> None:
+        """CURRICULUM_V2 §9.2「予測の項の効き」：予測の項を 0 にすると一番の手が変わる判断の数（合法手 2 つ以上、種類ごと）"""
+        from .recheck_train import STRATA, strata_tables, stratum_of
+
+        if self.term_watch is None:
+            self.term_strata = strata_tables()
+            self.term_watch = np.zeros((len(STRATA), 2), np.int64)
+        p = out.pred
+        lg0 = out.logits.index_put((p["rows"], p["acts"]), -p["term"].to(out.logits.dtype), accumulate=True)
+        changed = (out.logits.argmax(-1) != lg0.argmax(-1)).cpu().numpy()
+        multi = mask.sum(1) >= 2
+        kind = stratum_of(mask, self.term_strata)
+        np.add.at(self.term_watch[:, 0], kind[multi], 1)
+        np.add.at(self.term_watch[:, 1], kind[multi & changed], 1)
+
+
+    def take_term_watch(self) -> dict | None:
+        """この更新の予測の項の効き（種類ごとの [判断の数, 一番の手が変わった数] と全体の割合）。取ったら 0 に戻す"""
+        from .recheck_train import STRATA
+
+        if self.term_watch is None:
+            return None
+        w = self.term_watch
+        out = {"by_kind": {STRATA[i]: [int(w[i, 0]), int(w[i, 1])] for i in range(len(STRATA)) if w[i, 0]},
+               "decisions": int(w[:, 0].sum()), "changed_frac": float(w[:, 1].sum() / max(w[:, 0].sum(), 1))}
+        w[:] = 0
+        return out
 
     def collect(
         self, model: MjModel, opponents: dict[int, MjModel], timer: Timer, gpu: GpuSampler, accum: Accum
@@ -275,6 +305,8 @@ class Collector:
                 if len(li):
                     lt = take(t, torch.from_numpy(li).to(self.dev))
                     out = forward(model, lt, cfg.ppo.bf16)
+                    if cfg.watch.term_effect and out.pred is not None and "term" in out.pred:
+                        self._watch_terms(out, b["mask"][li])
                     dist = torch.distributions.Categorical(logits=out.logits)
                     a = dist.sample()
                     lt["action"] = a
@@ -686,6 +718,25 @@ def terminal_reward(rc, fa: dict[str, np.ndarray]) -> np.ndarray:
         # エンジンの `rewards_normalized` そのもの。天鳳は係数 0 なので順位点だけ、雀魂は持ち点の部分が入る（D-128 の ①-b の点数の部分は外した）
         return fa["rewards_normalized"].astype(np.float64)
     raise NotImplementedError(f"reward stage {rc.stage}（③ は次の段で作る）")
+
+
+def adv_split(rows: Rows, adv: np.ndarray, train: np.ndarray, kind: np.ndarray, q: np.ndarray, gamma: float, lam: float) -> dict:
+    """CURRICULUM_V2 §9.2 の G（2026-12-18 の測り方）：後の自分の判断の手の抽選のぶれ F（完全な Q があれば消せる分）の、利得の分散に占める割合。
+    F(行) ＝ (γλ)² × (q[次の行の種類] ＋ F(次の行))。q は種類ごとの手の本当の差の大きさ（打ち比べの平均[A²]）。
+    相手の手の分は自分の分の 0.5〜2 倍とみなした幅も（s3c u300 の測りと同じ。そのときは 3.3〜7.2%）"""
+    gl2 = (gamma * lam) ** 2
+    nxt = rows.next
+    has = (nxt >= 0) & ~rows.done
+    f = np.zeros(len(rows))
+    for st in np.unique(rows.step)[::-1]:
+        i = np.nonzero((rows.step == st) & has)[0]
+        j = nxt[i]
+        f[i] = gl2 * (q[kind[j]] + f[j])
+    v = float(adv[train].var())
+    fm, qm = float(f[train].mean()), float(q[kind[train]].mean())
+    return {"var_adv": v, "own_later": fm, "share_own": fm / v if v > 0 else None,
+            "share_low": (fm + 0.5 * (qm + fm)) / v if v > 0 else None, "share_high": (fm + 2.0 * (qm + fm)) / v if v > 0 else None,
+            "q_mean": qm, "rows": int(train.sum())}
 
 
 def gae(rows: Rows, value: np.ndarray, gamma: float, lam: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:

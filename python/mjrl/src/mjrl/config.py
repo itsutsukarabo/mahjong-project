@@ -137,6 +137,20 @@ class PpoCfg:
 
 
 @dataclass
+class WatchCfg:
+    """CURRICULUM_V2 §9.2 の見張り（測るだけ。学習は変えない。オーナー 2026-12-18）。既定は全部 false（今までの記録のまま）"""
+
+    # 予測の項の効き：学習する席の判断（合法手 2 つ以上）で、予測の項を 0 にすると一番の手が変わる割合（種類ごと、毎更新。u50 ごとは stats から集める）
+    term_effect: bool = False
+    # E：打ち比べの見張り。「確信しているのに打ち比べと逆」の割合（種類ごと）、種類ごとの完了の数、
+    # 段 B の当たり（その更新で初めて使う判断の選ばなかった候補、学ぶ前の予測。和了する人の Brier と自分の和了の較正）
+    recheck: bool = False
+    # G：利得のぶれの内訳（CURRICULUM_V2 §9.2、新① の u50 ごろに 1 回）。この更新の番号で 1 回だけ測る（0 は測らない）。
+    # 完全な Q があれば消せる「後の自分の手の抽選のぶれ」が GAE の利得の分散に占める割合。種類ごとの手の本当の差 q は打ち比べの平均[A²]（strength = "kind"・"single"）
+    adv_split_at: int = 0
+
+
+@dataclass
 class PredictLossCfg:
     """D-100：予測の頭の損失の重み（model.predict のとき）"""
 
@@ -477,6 +491,7 @@ class Config:
     recheck: RecheckCfg = field(default_factory=RecheckCfg)
     stage3: Stage3Cfg = field(default_factory=Stage3Cfg)
     predict_loss: PredictLossCfg = field(default_factory=PredictLossCfg)
+    watch: WatchCfg = field(default_factory=WatchCfg)
 
     def to_dict(self) -> dict[str, Any]:
         return dataclasses.asdict(self)
