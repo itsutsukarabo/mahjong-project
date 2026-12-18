@@ -740,6 +740,8 @@ def test_the_newer_of_two_checks_stops_first(repos):
         until(lambda: ["start", "b"] in repos.checks(), "b starts")
         repos.free.write_text("9000", encoding="utf-8")
         until(lambda: has(ps[1], "検査を止めました（1 回目）"), "b stops")
+        # b が枠を返した後も、空きが戻るまで a は待つ（見張りの 2 秒より長く低いままにする。2026-12-18、混んだ PC で両方が止まった）
+        time.sleep(5)
         repos.free.write_text("100000", encoding="utf-8")
         repos.open("a", 1)
         repos.open("b", 2, 3)

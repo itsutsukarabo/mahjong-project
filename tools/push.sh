@@ -25,7 +25,7 @@ MAX_CHECKS="${MJ_PUSH_MAX_CHECKS:-2}"        # 鍵の外で同時に回す検査
 MEM_KEEP_GB=8                                # 検査の間も残す空きメモリ（D-167）
 CHECK_PEAK_GB=11                             # 検査 1 つの一番大きいときのメモリ（実測 11.00 GB。check.sh の回し方を変えたら測り直す。DEV_SETUP §6.2.5）
 MEM_STOP_MB=9728                             # 検査の間に空きがこれ（9.5 GB ＝ 8 GB ＋ 余裕 1.5 GB）を割ったら、検査を止める
-MEM_GRACE="${MJ_PUSH_MEM_GRACE:-15}"         # 後から始めた検査がほかにあるとき、先の検査はその検査が止まるのをこの秒数だけ待つ（8 GB を割ったら待たない）
+MEM_GRACE="${MJ_PUSH_MEM_GRACE:-15}"         # 後から始めた検査がほかにあるとき、先の検査はその検査が止まり空きが戻るのを、空きが減ってからこの秒数だけ待つ（8 GB を割ったら待たない）
 MEM_STOPS_MAX=5                              # 空きメモリのために止めてやり直す回数の上限
 DISK_MIN_GB="${MJ_PUSH_DISK_MIN_GB:-12}"     # push 用の作業フォルダのある所の空き。足りなければ止まる（target と .venv で 8 GB くらい）
 WT_ROOT="${MJ_PUSH_WT_ROOT:-$HOME/.mj-push-wt}" # push 用の作業フォルダの置き場（セッションの作業フォルダごとに 1 つ、使い回す）
@@ -259,7 +259,7 @@ new_logs() {
 # 検査を回し、空きメモリを見張る。足りなくなったら検査だけを木ごと止めて LOW に空き（MB）を入れ、1 を返す。
 # 2 つ同時のときは後から始めた方が先に止まる（両方が一度に止まらないように）
 run_check() {
-  local f since="" up
+  local f since="" newer="" up
   LOW=""
   new_logs
   # nice は今の値に足すので、もう下がっている所から起動しても Idle まで下がらないよう、差だけ足す
@@ -273,11 +273,13 @@ run_check() {
     sleep 2
     f="$(free_mb_fast)"
     if [ -z "$f" ] || [ "$f" -ge "$MEM_STOP_MB" ]; then
-      since=""
+      since="" newer=""
       continue
     fi
     since="${since:-$(date +%s)}"
-    if [ "$f" -ge $((MEM_KEEP_GB * 1024)) ] && newer_check && [ $(($(date +%s) - since)) -lt "$MEM_GRACE" ]; then continue; fi
+    # 後の検査が止まって枠を返した後も、同じ空きの減りの間は待つ（止めた検査の分の空きが戻るまで。2026-12-18、両方が止まった）
+    [ -n "$newer" ] || ! newer_check || newer=1
+    if [ "$f" -ge $((MEM_KEEP_GB * 1024)) ] && [ -n "$newer" ] && [ $(($(date +%s) - since)) -lt "$MEM_GRACE" ]; then continue; fi
     kill -0 "$CHILD" 2>/dev/null || break # もう終わっている
     LOW="$f"
     kill_child
