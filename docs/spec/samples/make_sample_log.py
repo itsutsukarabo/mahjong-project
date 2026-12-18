@@ -41,7 +41,8 @@ def load_rules():
         with open(os.path.join(ROOT, rel), "rb") as f:
             return tomllib.load(f)
 
-    rules = read("rules/tenhou-sanma.toml")
+    # 見本は直す前の値で作った：凍結した名前で読む（2026-12-18 の三麻のルールの値の直し、D-173・SANMA_RULES_FIX_PLAN §2）
+    rules = read("rules/tenhou-sanma-v1.toml")
     del rules["meta"]
     # 牌譜の形式 0.6 の後に足したキーは、足す前の動作の値なら書かない（LOG_FORMAT §4.3、mj-core の rules::ADDED_KEYS と同じ表。
     # Rust の書き出し mj_log::write::rules_json と同じになることは crates/mj-log/tests/samples.rs の sample_rules_equal_main_preset で確かめる）
@@ -82,7 +83,10 @@ ADDED_KEYS = [("calls.kan_on_haitei", False), ("kita.on_haitei", False), ("kita.
               # 段 F1-4 の 3 つ目（2026-12-15）：ダブルフィーバーの三元牌・白ポッチの自動のツモ和了
               ("fever.double_sangen_as_pocchi", False), ("pocchi.auto_tsumo_after_riichi", False),
               # 持ち時間（D-168、2026-12-12）
-              ("time.enabled", False), ("time.per_action", 0.0), ("time.reserve", 0.0)]
+              ("time.enabled", False), ("time.per_action", 0.0), ("time.reserve", 0.0),
+              # 2026-12-18（D-173）：後めくりのカンドラと槍槓・北へのロンの順、四槓の後の北抜き
+              ("dora.chankan_precedes_pending_kan_dora", False), ("dora.kita_ron_precedes_pending_kan_dora", True),
+              ("draws.kita_after_fourth_kan_aborts", False)]
 
 
 def tile_multiset(rules):
