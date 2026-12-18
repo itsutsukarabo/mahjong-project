@@ -9,7 +9,7 @@
 - テスト対応表：`fixtures/rules/coverage.toml`。下の「値」の行ごとに、その分岐を確かめるテストを対応付ける（数値の項目は1つ以上）
 - 「打ち方」：打ち方に効く項目（RL の観測のルール設定に入れる。D-042）。全項目に必須の印（`Item::play`）で、付け忘れはコンパイルエラーになる
 
-項目数：**170**、テスト対応表の行数（項目 × 値）：**304**
+項目数：**173**、テスト対応表の行数（項目 × 値）：**310**
 
 ## A. 対局の形（`table`）
 
@@ -107,6 +107,7 @@
 | `riichi.ankan_after_riichi` | 立直後の暗槓 | 列挙 | `forbidden`：立直後の暗槓はできない<br>`wait_unchanged`：ツモった牌での暗槓で、待ちが変わらなければできる（牌姿・役の増減は問わない。送り槓は不可）<br>`form_unchanged`：ツモった牌での暗槓で、待ちが変わらず、どの面子の取り方でもその牌が刻子のときだけできる | `"wait_unchanged"` | 効く |  |
 | `riichi.no_deposit_on_deal_in` | 宣言牌での放銃の供託 | 真偽値 | `true`：立直の宣言牌でロンされたら立直は不成立で、供託を出さない<br>`false`：宣言牌でロンされても供託を出す | `true` | 効く | `points.riichi_deposit` |
 | `riichi.pure_karaten_riichi` | 4枚使いの単騎待ちでの立直 | 真偽値 | `true`：自分で4枚使っている牌しか待ちがない形（4枚使いの単騎待ち）でも立直できる<br>`false`：立直できない（手の中に4枚ない待ちが1つ以上要る） | `false` | 効く | `draws.keishiki_tenpai` |
+| `riichi.auto_win_after_riichi` | 立直の後の和了の強制<br>オーナー 2026-12-18（フィーバー）。フリテンの立直の禁止（`riichi.furiten_riichi = false`）と揃え、立直の後に和了を見送る場面をなくす。国士無双の 1m（抜きドラの牌）を引いた時も、抜かずにツモ和了する。白ポッチの自動のツモ（`pocchi.auto_tsumo_after_riichi`）は別のキー。フィーバーは `true`。2026-12-18 に足した。足す前の動作は `false` | 真偽値 | `true`：立直の後は和了を見送れない。ツモ和了できる時はツモ和了だけ、ロンできる時（打牌・抜き・槍槓）はロンだけを選択肢にする（選択肢が 1 つなので自動）<br>`false`：立直の後も和了を見送れる | `false` | 効く | `riichi.furiten_riichi`<br>`pocchi.auto_tsumo_after_riichi` |
 
 ## E''. ドラ・一発（`dora`）
 
@@ -249,6 +250,8 @@
 | `fever.double_all_nuki` | ダブルフィーバー（抜きドラを全部抜く）<br>FS §6「全 8 枚の抜きドラをすべて抜く」。`fever.trigger_nuki` が要る（`Rules::validate`）。フィーバーは `true`。2026-12-15 に足した（段 F1-4）。足す前の動作は `false` | 真偽値 | `true`：`kita.tiles` の牌を山にある枚数ぶん全部抜いていたらダブルフィーバー（フィーバーの牌では 1m 4・フィ萬 2・バ萬 2 の 8 枚）<br>`false`：全部抜いてもダブルにしない | `false` | 効く | `fever.trigger_nuki`<br>`kita.tiles` |
 | `fever.tenpai_bonus_each` | フィーバーのテンパイ賞<br>FS §6、Q-A12。フィーバーの局が荒牌で終わり、フィーバーの人が 1 回も和了していなければ、ほかの人それぞれからこの点を受け取る。フィーバーの局はノーテン罰符なし（和了していてもいなくても）。フィーバーの人の和了は自動（ツモ・ロンとも選択肢 1 つ）で、和了しても局は続き（ツモ和了は和了牌をツモ切り、ロンは打った人の下家のツモへ）、フィーバーの人はフリテンにならない。フィーバーは 5。2026-12-15 に足した（段 F1-4） | 整数 | 0〜1000（点） | `5` | 効く | `fever.trigger_sevens`<br>`fever.trigger_nuki`<br>`rake.fever_per_win` |
 | `fever.double_sangen_as_pocchi` | ダブルフィーバーの三元牌<br>FS §6、Q-A11 の A。一発ツモのアリスの判定は、ツモった牌が白ポッチそのものなら `alice.mode_pocchi_ippatsu_tsumo`、ほかの三元牌なら `alice.mode_ippatsu_tsumo`。和了した後、ツモった牌をツモ切りして局が続く。`fever.double_*` のどれかが要る（`Rules::validate`）。フィーバーは `true`。2026-12-15 に足した（段 F1-4）。足す前の動作は `false` | 真偽値 | `true`：ダブルフィーバーの人が三元牌（白・發・中）をツモったら、白ポッチをツモったのと同じに自動でツモ和了する（和了牌の選び方は `pocchi.auto_tsumo_after_riichi`）<br>`false`：三元牌はふつうの牌 | `false` | 効く | `pocchi.auto_tsumo_after_riichi`<br>`fever.double_both`<br>`fever.double_two_sevens`<br>`fever.double_all_nuki` |
+| `fever.promote_on_kita` | 立直の後の抜きでの昇格<br>RULES_SOURCE_FEVER §6「リーチ中に抜きドラを新規に抜いたところでリーチがフィーバーリーチに昇格することもあり得る」、オーナー 2026-12-18。昇格を起こした抜きには牌譜の `kita.fever` の印が付く。抜きがロン（国士無双）されたら昇格しない（宣言牌がロンされた時と同じ）。補充のツモから、フィーバーの和了・ほかの席のツモ切りだけになる。フィーバーは `true`。2026-12-18 に足した。足す前の動作は `false` | 真偽値 | `true`：立直が成り立った後の抜きで発動の条件を満たしたら、抜きが通った時にフィーバーに昇格する（フィーバーの人がダブルの条件を満たしたらダブルに）<br>`false`：フィーバーは立直の宣言の時の手だけで決める | `false` | 効く | `fever.trigger_nuki`<br>`fever.double_both`<br>`fever.double_all_nuki` |
+| `fever.auto_kan_kita` | フィーバーの人の暗槓・抜きは自動<br>RULES_SOURCE_FEVER §6「誰も選択の余地がない」、オーナー 2026-12-18。暗槓は立直中の暗槓の決まり（`riichi.ankan_after_riichi`）でできるものだけ。抜きドラの牌は暗槓できない（`kita.ankan_north = false`）ので、2 つが同時に出ることはない。フィーバーは `true`。2026-12-18 に足した。足す前の動作は `false` | 真偽値 | `true`：フィーバーの人は、できる暗槓を必ず行い、抜きドラの牌を必ず抜く（選択肢を 1 つにする）<br>`false`：フィーバーの人は暗槓・抜きを選べる | `false` | 効く | `riichi.ankan_after_riichi`<br>`fever.promote_on_kita` |
 
 ## H''''. 白ポッチ（`pocchi`、段 F1-4）
 
