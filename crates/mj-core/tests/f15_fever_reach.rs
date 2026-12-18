@@ -246,10 +246,15 @@ fn run(rules: &Rules, seeds: impl Iterator<Item = u64>) -> Seen {
 fn the_marks_are_the_same_as_what_happens_in_random_kyoku() {
     // 種は、印のある宣言牌がロンされる局（41）・ダブルの局（4・175）・印のある候補とない候補が並ぶ局（101）が入るように 0〜1499 で測ったもの
     // （同じ種類の 7 を 3 枚の条件で測り直した、2026-12-17）
+    // 2026-12-18：立直の人のロンは自動になり、選んだロンが減った。印のない宣言牌を選んでロンする局（206）と、印のある宣言牌を
+    // 立直していない人が選んでロンする局（3285）を足した（0〜19999 で測った）
     let seen = if std::env::var_os("MJ_FULL").is_some() {
         run(&presets::fever_sanma(), 0..20_000)
     } else {
-        run(&presets::fever_sanma(), (0..60).chain([101, 175]))
+        run(
+            &presets::fever_sanma(),
+            (0..60).chain([101, 175, 206, 3285]),
+        )
     };
     eprintln!("{seen:?}");
     for x in [
