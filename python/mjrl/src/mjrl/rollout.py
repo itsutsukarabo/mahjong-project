@@ -94,6 +94,18 @@ def to_device(b: dict, keys, dev: torch.device) -> dict[str, torch.Tensor]:
     return out
 
 
+def cat_parts(parts: list[dict[str, torch.Tensor]]) -> dict[str, torch.Tensor]:
+    """D-138（オーナー 2026-12-19 の b）：parts の同じキーを縦につなぐ（`torch.cat` と 1 ビットも同じ値。キーは parts[0] のもの）。
+    キーごとに、つないだらそのキーの元を parts から外すので、元とつないだ物が全部そろう瞬間がない
+    （GPU の最大は行の 1 倍 ＋ 一番大きいキー 1 つ分。前は 2 倍）。parts の dict は空になる"""
+    out = {}
+    for k in list(parts[0]):
+        out[k] = torch.cat([p[k] for p in parts])
+        for p in parts:
+            p.pop(k, None)
+    return out
+
+
 def take(t: dict[str, torch.Tensor], idx: torch.Tensor) -> dict[str, torch.Tensor]:
     return {k: v[idx] for k, v in t.items()}
 
@@ -421,7 +433,7 @@ class Collector:
             if cfg.model.predict and parts:
                 self._attach_outcomes(parts, OK[:n], SE[:n])
             out = Rows(
-                t=({k: torch.cat([p[k] for p in parts]) for k in parts[0]} | getattr(self, "_labels", {}))
+                t=(cat_parts(parts) | getattr(self, "_labels", {}))
                 if parts
                 else {},
                 table=TB[:n].copy(),

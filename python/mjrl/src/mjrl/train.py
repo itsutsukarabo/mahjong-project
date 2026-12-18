@@ -353,6 +353,8 @@ class Trainer:
         g0, k0, d0 = col.games, col.kyokus, col.decisions
         col.update_idx = self.update_idx
         rows = col.collect(self.model, self.opponents, self.timer, self.sampler, self.accum)
+        # D-138 の調べ（2026-12-19）：この更新の、集め終わるまでの GPU の最大（学習の前。全体の最大は torch_max_allocated_mb）
+        collect_peak = torch.cuda.max_memory_allocated() / 2**20 if self.dev.type == "cuda" else 0.0
         with self.timer("gae"):
             value = rows.t["value"].float().cpu().numpy().astype(np.float64)
             adv, ret, train = gae(rows, value, c.ppo.gamma, c.ppo.lam)
@@ -436,6 +438,7 @@ class Trainer:
         }
         if self.dev.type == "cuda":
             row["gpu"]["torch_max_allocated_mb"] = torch.cuda.max_memory_allocated() / 2**20
+            row["gpu"]["torch_max_allocated_collect_mb"] = collect_peak
             row["gpu"]["torch_max_reserved_mb"] = torch.cuda.max_memory_reserved() / 2**20
             torch.cuda.reset_peak_memory_stats()
         # 2026-12-10：PC 本体のメモリ（学習のプロセスと PC の空き、GB）
