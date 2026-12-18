@@ -59,7 +59,7 @@
 | セッション | 持ち物 |
 |---|---|
 | 学習 | `python/mjrl`（学習の道具・設定）、観測の新しい版（`crates/mj-features` の観測）、`crates/mj-py` の観測・行動の口、学習の文書（LEARNING_SYSTEM・STAGE3_PLAN・RL_TRAINING など） |
-| フィーバー | フィーバーのためのエンジン（`crates/mj-core` の牌・山・行動・役と点数・ルールのキー）、フィーバーの文書、`tools/check.sh`・`tools/push.sh`・`tools/check_key_lists.py`、CI（`.github/workflows/`。nightly の結果を報告のたびに見る）、差分テストの道具（`tools/difftest-riichienv`・`tools/difftest-majiang`）（オーナー 2026-12-15） |
+| フィーバー | フィーバーのためのエンジン（`crates/mj-core` の牌・山・行動・役と点数・ルールのキー）、フィーバーの文書、`tools/check.sh`・`tools/push.sh`・`tools/check_key_lists.py`、CI（`.github/workflows/`。nightly の結果を報告のたびに見る）、差分テストの道具（`tools/difftest-riichienv`・`tools/difftest-majiang`）（オーナー 2026-12-15）、crates/mj-bots（RuleBot・珍しい局面の数え方 stats.rs。差分テスト・局面・ベンチで使う。RuleBot の打ち方を変える前はオーナーに報告する。対戦の局面と学習の相手が変わるため。オーナー 2026-12-18） |
 | 対戦 | `web/apps/replay` の `game.html`・`src/game/`・対戦のテスト、`crates/mj-wasm`、`web/packages/engine`、GAME_UI・GAME_PROTOCOL、オンライン対戦のサーバー（`web/apps/game-server`）、3D の卓を描く部品（`web/packages/render-3d`、`@mj/render-3d`）（オーナー 2026-12-15、GAME_UI §10.0 の B-5・C-2） |
 | 配信 | `web/apps/stream`、牌譜再生の画面（`web/apps/replay` の対戦以外）、共通の部品（`@mj/render-2d`・`@mj/table-model`・`@mj/table-overlay`・`web/packages/audio` など）、STREAM_UI・REPLAY_UI・ASSETS |
 
