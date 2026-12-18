@@ -639,6 +639,36 @@ test("a wrong invite, a full room and a lost server are told in words; the entra
   await Promise.all([a, b, x].map((s) => s.ctx.close()));
 });
 
+test("the passphrase and the invite are typed with the keyboard: letters go in, Enter sends, a wrong passphrase is told in words", async ({ browser }) => {
+  // fill では受け手の取り消し（keydown の既定の動きを止める）が見えないので、キーを 1 つずつ押す
+  const pass = "katana-sakura-2026";
+  const at = await serve({ MJ_GS_HOST_PASSWORD: pass });
+  const a = await openPage(browser, `/game.html?port=${at}&anim=0`);
+  await a.page.locator("#titleOnline").click();
+  await a.page.locator("#onName").pressSequentially("主");
+  await a.page.locator("#onPass").pressSequentially("wrong-wrong-wrong");
+  await expect(a.page.locator("#onPass")).toHaveValue("wrong-wrong-wrong");
+  await a.page.locator("#onPass").press("Enter");
+  await expect(a.page.locator("#onNote")).toContainText("合言葉が違います");
+  await a.page.locator("#onPass").press("Control+A");
+  await a.page.locator("#onPass").press("Backspace");
+  await a.page.locator("#onPass").pressSequentially(pass);
+  await expect(a.page.locator("#onPass")).toHaveValue(pass);
+  await a.page.locator("#onPass").press("Enter");
+  await expect(a.page.locator("#lobby")).toBeVisible();
+  // 招待の符号も打って入れる（招待の URL を開かずに、符号だけを聞いた人）
+  const room = (await a.page.locator("#lobbyRoom").textContent())!.trim();
+  const b = await openPage(browser, `/game.html?port=${at}&anim=0`);
+  await b.page.locator("#titleOnline").click();
+  await b.page.locator("#onName").pressSequentially("友");
+  await b.page.locator("#onRoom").pressSequentially(room);
+  await expect(b.page.locator("#onRoom")).toHaveValue(room);
+  await b.page.locator("#onRoom").press("Enter");
+  await expect(b.page.locator("#lobby")).toBeVisible();
+  await expect(a.page.locator("#lobbySeats")).toContainText("友");
+  await Promise.all([a, b].map((s) => s.ctx.close()));
+});
+
 test("the server gives the screen too: from its own address, 2 people play to the end under the CSP, and a game alone works there", async ({ browser }) => {
   const site = `http://127.0.0.1:${port}`;
   const bad: string[] = [];

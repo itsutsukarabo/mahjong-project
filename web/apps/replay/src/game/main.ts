@@ -1781,7 +1781,11 @@ function setup(): void {
     const model = $<HTMLSelectElement>("onAi").value || null;
     void goOnline((c, name) => c.create({ ...form, name, seats: [{ kind: "human" }, { kind: "human" }, ai ? { kind: "ai", model } : { kind: "human" }], password: $<HTMLInputElement>("onPass").value || undefined, time }));
   };
-  for (const [id, go] of [["onRoom", "onJoin"], ["onPass", "onCreate"]] as const) $(id).onkeydown = (e) => e.key === "Enter" && !e.isComposing && $(go).click();
+  // 本体を { } で囲む：on〜 の受け手が false を返すと、キーの既定の動き（字を入れる）が取り消される
+  for (const [id, go] of [["onRoom", "onJoin"], ["onPass", "onCreate"]] as const)
+    $(id).onkeydown = (e) => {
+      if (e.key === "Enter" && !e.isComposing) $(go).click();
+    };
   $("lobbyStart").onclick = () => online?.start();
   $("lobbyCopy").onclick = () => {
     const url = $<HTMLInputElement>("lobbyUrl");
