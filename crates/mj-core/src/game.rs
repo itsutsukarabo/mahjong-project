@@ -83,6 +83,67 @@ impl TableState {
             scores: vec![rules.points.starting; n],
         }
     }
+
+    /// この状態から局を始められるか（FEVER_RULES_PLAN §22.1）。だめなら理由。直して進めることはしない
+    /// - 点数：人数分、合計 ＋ 供託 × 立直の棒 ＝ 配給原点 × 人数（レーキのあるルールは以下）、飛びの条件に当たる人がいない、
+    ///   レーキのない翻と符の点の計算なら 100 点単位
+    /// - `oya = kyoku_num`（`kyoku_num` は人数未満）、場風はルールの最後の場まで（延長戦のあるルールは `extension_last_wind` まで）
+    /// - 延長戦の場の 0 本場で終了点数に届いた人がいれば断る（親が流れた時に終わっているので、起きない状態）
+    pub fn check(&self, rules: &Rules) -> Result<(), String> {
+        let t = &rules.table;
+        let n = usize::from(t.num_players);
+        if self.scores.len() != n {
+            return Err(format!(
+                "scores has {} seats, the rules have {n}",
+                self.scores.len()
+            ));
+        }
+        let total: i64 = self.scores.iter().map(|&x| i64::from(x)).sum::<i64>()
+            + i64::from(self.kyotaku) * i64::from(rules.points.riichi_deposit);
+        let want = i64::from(rules.points.starting) * n as i64;
+        let raked = rules.rake.mode != RakeMode::None;
+        if total > want || (!raked && total != want) {
+            return Err(format!(
+                "scores + kyotaku = {total}, the rules start with {want} in all"
+            ));
+        }
+        let tobi = if t.length == GameLength::Single {
+            t.tobi_single_kyoku
+        } else {
+            t.tobi
+        };
+        if let Some(s) = busted(tobi, &self.scores).iter().position(|&b| b) {
+            return Err(format!("seat {s} is already busted ({})", self.scores[s]));
+        }
+        if !raked
+            && rules.points.scoring == Scoring::FuHan
+            && let Some(x) = self.scores.iter().find(|&&x| x % 100 != 0)
+        {
+            return Err(format!("{x} is not a multiple of 100"));
+        }
+        if usize::from(self.kyoku_num) >= n || self.oya != self.kyoku_num {
+            return Err(format!(
+                "oya {} must equal kyoku_num {} (below {n})",
+                self.oya, self.kyoku_num
+            ));
+        }
+        let regular_last_wind = if t.length == GameLength::Tonpuu { 0 } else { 1 };
+        let last_wind = if t.extension == Extension::SuddenDeath {
+            (t.extension_last_wind as u8).max(regular_last_wind)
+        } else {
+            regular_last_wind
+        };
+        if self.bakaze > last_wind {
+            return Err(format!(
+                "bakaze {} is past the last wind {last_wind}",
+                self.bakaze
+            ));
+        }
+        if self.bakaze > regular_last_wind && self.honba == 0 && someone_reached(rules, self) {
+            return Err("someone had reached the end score before this extension kyoku".into());
+        }
+        Ok(())
+    }
 }
 
 /// 席の順位（1 始まり）。持ち点の高い順、同点は起家に近い席が上。
@@ -304,9 +365,22 @@ pub struct Game {
 
 impl Game {
     pub fn new(rules: Rules, walls: WallSource) -> Self {
+        let state = TableState::start(&rules);
+        Self::begin(rules, walls, state)
+    }
+
+    /// 局の始まりの状態 `start` から始める（FEVER_RULES_PLAN §22、CURRICULUM_V2 §2・§3）。`start` が [`TableState::check`] に
+    /// 合わなければ `Err(理由)` で、卓を作らない。後はふつうの半荘と同じ進み方で、`kyoku_idx`（種から作る山の番号）は 0 から。
+    /// 祝儀の累計は 0 から。席 0 が起家（同点の順位）のまま
+    pub fn from_state(rules: Rules, walls: WallSource, start: TableState) -> Result<Self, String> {
+        start.check(&rules)?;
+        Ok(Self::begin(rules, walls, start))
+    }
+
+    /// 今の `new` の中身（`new` からは `check` を通さない）
+    fn begin(rules: Rules, walls: WallSource, state: TableState) -> Self {
         let n = rules.table.num_players;
         let spec = WallSpec::of(&rules);
-        let state = TableState::start(&rules);
         let rules = Arc::new(rules);
         let current = Kyoku::new(
             rules.clone(),
