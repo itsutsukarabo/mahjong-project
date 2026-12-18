@@ -10,6 +10,8 @@ uv run python -m mjrl.watchdog --config python/mjrl/configs/s1a.toml --run-dir r
 - 記録：runs/<name>/watchdog.jsonl（起動・終了・再開・理由）、pids.txt（プロセスの番号）
 - 2026-12-10：PC 本体の空きメモリが `--min-free-gb` GB を下回ったら、学習を落として再開せずに止まる（`low_memory`、評価は残りを済ませて止める）。
   配信の牌譜を作るサーバーなど、見張り役が起動していないプロセスには触らない
+- 2026-12-19（D-138 の調べ）：`--gpu-log-s` 秒ごとに、GPU 全体・学習と評価のプロセスの木の使用量・学習の外（全体 − 学習の側）・ほかの大きい順のプロセスを
+  runs/<name>/gpu_procs.jsonl に残す（`mjrl.gpu_procs`。Windows で取れる値・取れない値はそのファイルの説明）。0 なら残さない
 - 止め方：runs/<name>/STOP を置く（学習がチェックポイントを書いて終わり、評価の残りを済ませてから終わる）
 """
 
@@ -24,6 +26,7 @@ import time
 from collections import deque
 from pathlib import Path
 
+from .gpu_procs import snapshot as gpu_snapshot
 from .hostmem import free_gb
 
 POLL_S = 5.0
@@ -129,6 +132,8 @@ def main() -> None:
     ap.add_argument("--eval-drain-minutes", type=float, default=30.0)
     # 2026-12-10：③ の始めに学習のプロセスが 5 更新で 34GB になり、PC 全体の空きが 3.8GB（全体 61.7GB）まで減った。空きがこれを下回ったら止める
     ap.add_argument("--min-free-gb", type=float, default=8.0)
+    # 2026-12-19（D-138 の調べ、オーナー）：GPU のプロセスごとの記録の間隔（秒）。1 回に 3 秒ほど（PowerShell の性能カウンタ）
+    ap.add_argument("--gpu-log-s", type=float, default=60.0)
     a = ap.parse_args()
     run = Path(a.run_dir)
     run.mkdir(parents=True, exist_ok=True)
@@ -153,12 +158,22 @@ def main() -> None:
     if not a.no_eval:
         ev.start(["-m", "mjrl.evaluate", "--run", str(run)])
     last_lines, last_progress = stats_lines(run), time.time()
+    gpu_log = Log(run / "gpu_procs.jsonl")
+    last_gpu = 0.0
     train_done = False
     status = "done"
     try:
         while True:
             time.sleep(POLL_S)
             now = time.time()
+            # ---- GPU の使用量の記録（D-138 の調べ）
+            if a.gpu_log_s > 0 and now - last_gpu >= a.gpu_log_s:
+                last_gpu = now
+                own = {c.name: c.p.pid for c in (train, ev) if c.p is not None and c.poll() is None}
+                gpu_log.path.parent.mkdir(parents=True, exist_ok=True)
+                with open(gpu_log.path, "a", encoding="utf-8") as f:
+                    f.write(json.dumps({"time": now, "at": time.strftime("%Y-%m-%d %H:%M:%S"), "stats_lines": stats_lines(run),
+                                        **gpu_snapshot(own)}, ensure_ascii=False) + "\n")
             # ---- 学習
             if not train_done and train.poll() is None:
                 free = free_gb()
