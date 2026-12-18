@@ -801,9 +801,19 @@ fn run(rules: &Rules, seeds: impl Iterator<Item = u64>, eager: bool, seen: &mut 
     }
 }
 
+/// フィーバー三麻の、2026-12-18 の 3 つのキー（立直の後の和了の強制・抜きでの昇格・フィーバーの人の自動の暗槓と抜き）を入れる前のルール。
+/// 立直の人の見送り・フィーバー中の判断ポイントを確かめるため（新しいキーではどちらも自動で、判断ポイントがない。オーナー 2026-12-18）
+fn fever_before_0_9() -> Rules {
+    let mut r = presets::fever_sanma();
+    r.riichi.auto_win_after_riichi = false;
+    r.fever.promote_on_kita = false;
+    r.fever.auto_kan_kita = false;
+    r
+}
+
 #[test]
 fn fields_match_the_engine_in_random_fever_kyoku() {
-    let rules = presets::fever_sanma();
+    let rules = fever_before_0_9();
     let mut seen = Seen::default();
     if std::env::var_os("MJ_FULL").is_some() {
         run(&rules, 0..2000, false, &mut seen);

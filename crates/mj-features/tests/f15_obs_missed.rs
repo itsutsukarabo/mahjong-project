@@ -164,7 +164,17 @@ struct Case {
 
 const PLAIN: &[fn() -> Rules] = &[presets::tenhou_sanma, presets::mjsoul_sanma];
 const KOKUSHI_ANKAN: &[fn() -> Rules] = &[presets::mjsoul_sanma];
-const FEVER: &[fn() -> Rules] = &[presets::fever_sanma];
+const FEVER: &[fn() -> Rules] = &[fever_before_0_9];
+
+/// フィーバー三麻の、2026-12-18 の 3 つのキー（立直の後の和了の強制・抜きでの昇格・フィーバーの人の自動の暗槓と抜き）を入れる前のルール。
+/// 立直の人の見送り・フィーバー中の判断ポイントを確かめるため（新しいキーではどちらも自動で、判断ポイントがない。オーナー 2026-12-18）
+fn fever_before_0_9() -> Rules {
+    let mut r = presets::fever_sanma();
+    r.riichi.auto_win_after_riichi = false;
+    r.fever.promote_on_kita = false;
+    r.fever.auto_kan_kita = false;
+    r
+}
 
 const CASES: &[Case] = &[
     Case {
