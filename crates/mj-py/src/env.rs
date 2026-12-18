@@ -45,6 +45,9 @@ pub struct GameSpec {
     /// `game_seed` の1局目の牌山から、配牌・引いた牌・めくれた表示牌の位置はそのままにして、残り（ツモ山の残り・めくれていない表示牌・
     /// 裏ドラ表示牌）だけを並べ替えた牌山で打つ（1局戦だけ）
     pub reshuffle: Option<(u64, u64, u64, u64)>,
+    /// 席ごとの観測の足した配列の版（0 = なし、2 = OBS_V2、3 = 版 3。OBS_V3_DESIGN §J.2）。`None` なら `EnvConfig` の `obs_x`・`obs_x3`。
+    /// 物差しの対局で、古いモデルの席だけ版 2 を作る（評価は対局ごとに席の並びを回すので、対局ごとに渡す）
+    pub obs_x: Option<Vec<u8>>,
 }
 
 /// 牌山のうち、まだ誰も見ていない牌（ツモ山の `front` から末尾の `back_used` 枚の手前まで・`revealed` 枚目より後のドラ表示牌・
@@ -112,6 +115,9 @@ pub struct EnvConfig {
     /// OBS_V2：観測の新しい版の足した配列（`state_x`・`events_x`・`tile_x`・`act_x`）も作る（`Observer::observe_with_x`）。
     /// false なら今までと同じ（足した配列は空）
     pub obs_x: bool,
+    /// 観測の版 3 の足した配列（`state_x3`・`tile_ids3`・`tile_x3`・`act_x3`、`Observer::observe_with_x3`。OBS_V3_DESIGN §J）を全部の席で作る。
+    /// `obs_x` と両方は立てない（席ごとに分けるときは `GameSpec::obs_x`）
+    pub obs_x3: bool,
 }
 
 impl EnvConfig {
@@ -128,6 +134,7 @@ impl EnvConfig {
             schedule: None,
             debug_obs: false,
             obs_x: false,
+            obs_x3: false,
         }
     }
 }
@@ -182,6 +189,14 @@ pub struct Batch {
     pub events_x: Vec<i16>,
     pub tile_x: Vec<f32>,
     pub act_x: Vec<f32>,
+    /// 版 3（OBS_V3_DESIGN §J、版 3 の席があるときだけ。ほかの版の行は 0）：行 × `STATE_X3`・行 × `TILE_X3_ROWS` の候補の牌の番号（足りない分は −1）・
+    /// 行 × `TILE_X3_ROWS` × 行の欄（足りない分は 0）・行 × 枠 × `ACT_X3_PER`。`events_x` は版 2 と同じ配列を使う
+    pub state_x3: Vec<f32>,
+    pub tile_ids3: Vec<i8>,
+    pub tile_x3: Vec<f32>,
+    pub act_x3: Vec<f32>,
+    /// 行ごとの足した配列の版（0・2・3）
+    pub obs_ver: Vec<i8>,
     /// D-151 の答えのデータ（隠れた情報）：行 × 3（相対の席 1〜3）× 34、その種類の牌を今切ったらその相手がロンできるか（`Kyoku::ron_kinds_by`）
     pub ron_by: Vec<f32>,
     /// D-152 の答えのデータ（隠れた情報）：行 × 3（相対の席 1〜3）、ルールの聴牌か（`Kyoku::tenpai_by_rule`。いない席は 0）
@@ -460,6 +475,8 @@ struct Table {
     presets: Vec<&'static Preset>,
     bots: Vec<bool>,
     names: Option<Vec<String>>,
+    /// 席ごとの足した配列の版（`GameSpec::obs_x`）
+    obs_x: Option<Vec<u8>>,
     bot_decisions: Vec<BotDecision>,
     /// Python に返す判断ポイント（ボットでない席）
     pending: Vec<Pending>,
@@ -583,6 +600,8 @@ struct Row {
     table_facts: Vec<f32>,
     /// OBS_V2（`obs_x` のときだけ。ほかは None）
     x: Option<mj_features::obs::ObservationX>,
+    /// 版 3（その席が版 3 のときだけ）
+    x3: Option<mj_features::obs::ObservationX3>,
     ron_by: [u64; 3],
     tenpai_rule: [bool; 3],
     /// その局の始まりの状態（③、2026-12-10）
@@ -700,6 +719,33 @@ pub struct VecEnv {
     branch_finished: Vec<Finished>,
     /// 観測の `rules_ext`（ルールが決まれば一定。`policy` には入れない。OBSERVATION §5.5）
     rules_ext: Vec<f32>,
+    /// 版 2・版 3 の足した配列を返す席があるか（[`has_ver`]）
+    vers: [bool; 2],
+    /// 版 3 の `tile_x3` の行の欄の数・`act_x3` の枠の数
+    x3_shape: (usize, usize),
+}
+
+/// 席ごとの版がないときの足した配列の版
+fn default_ver(cfg: &EnvConfig) -> u8 {
+    if cfg.obs_x3 {
+        3
+    } else if cfg.obs_x {
+        2
+    } else {
+        0
+    }
+}
+
+/// 版 `v` の足した配列を返す席があるか（設定の既定の版か、決めた対局の一覧の席ごとの版）
+fn has_ver(cfg: &EnvConfig, v: u8) -> bool {
+    let spec = |g: &GameSpec| match &g.obs_x {
+        Some(x) => x.contains(&v),
+        None => default_ver(cfg) == v,
+    };
+    match &cfg.schedule {
+        Some(s) => s.iter().any(spec),
+        None => default_ver(cfg) == v,
+    }
 }
 
 impl VecEnv {
@@ -708,6 +754,7 @@ impl VecEnv {
             .num_threads(cfg.threads)
             .build()
             .expect("thread pool");
+        assert!(!(cfg.obs_x && cfg.obs_x3), "obs_x and obs_x3 are exclusive");
         let rules_key = serde_json::to_string(&cfg.rules).expect("rules json");
         let obs = Observer::new(&cfg.rules);
         let layout = obs.layout();
@@ -716,6 +763,14 @@ impl VecEnv {
             for g in s {
                 assert_eq!(g.bots.len(), n, "bots per seat (game {})", g.game_id);
                 assert!(!g.bots.iter().all(|&b| b), "all-bot game {}", g.game_id);
+                if let Some(v) = &g.obs_x {
+                    assert_eq!(v.len(), n, "obs_x per seat (game {})", g.game_id);
+                    assert!(
+                        v.iter().all(|x| matches!(x, 0 | 2 | 3)),
+                        "obs_x is 0, 2 or 3 (game {})",
+                        g.game_id
+                    );
+                }
                 // 段 F1-1b：1 局戦の牌山の混ぜ直し（`reshuffle_wall`）は今の山の形だけ（fixed_rinshan の嶺上牌の別の列は混ぜない）
                 assert!(
                     g.reshuffle.is_none()
@@ -734,6 +789,7 @@ impl VecEnv {
                 presets: Vec::new(),
                 bots: Vec::new(),
                 names: None,
+                obs_x: None,
                 bot_decisions: Vec::new(),
                 pending: Vec::new(),
                 bot_actions: Vec::new(),
@@ -764,6 +820,8 @@ impl VecEnv {
             branch_finished: Vec::new(),
             rules_ext: obs.rule_ext(),
             timing: Timing::default(),
+            vers: [has_ver(&cfg, 2), has_ver(&cfg, 3)],
+            x3_shape: (obs.tile_x3_per(), obs.act_x3_slots()),
             cfg,
         };
         let mut fin = Vec::new();
@@ -796,9 +854,19 @@ impl VecEnv {
         self.cfg.max_events
     }
 
-    /// OBS_V2 の足した配列を作るか
+    /// OBS_V2 の足した配列を作るか（版 2 の席があるか）
     pub fn obs_x(&self) -> bool {
-        self.cfg.obs_x
+        self.vers[0]
+    }
+
+    /// 版 3 の足した配列を作るか（版 3 の席があるか）
+    pub fn obs_x3(&self) -> bool {
+        self.vers[1]
+    }
+
+    /// 版 3 の `tile_x3` の行の欄の数・`act_x3` の枠の数
+    pub fn x3_dims(&self) -> (usize, usize) {
+        self.x3_shape
     }
 
     /// これまでの時間の内訳（秒の累計。壁時計）
@@ -949,6 +1017,7 @@ impl VecEnv {
                     presets: parent.presets.clone(),
                     bots: parent.bots.clone(),
                     names: parent.names.clone(),
+                    obs_x: parent.obs_x.clone(),
                     bot_decisions: Vec::new(),
                     pending,
                     bot_actions,
@@ -1044,6 +1113,7 @@ impl VecEnv {
             presets: parent.presets.clone(),
             bots: parent.bots.clone(),
             names: None,
+            obs_x: parent.obs_x.clone(),
             bot_decisions: Vec::new(),
             pending: vec![Pending {
                 decision_id: -1,
@@ -1283,6 +1353,7 @@ impl VecEnv {
                         t.game_seed = s.game_seed;
                         t.bots = s.bots;
                         t.names = s.names;
+                        t.obs_x = s.obs_x;
                         t.bot_decisions.clear();
                         t.overflow = 0;
                         t.game = match s.reshuffle {
@@ -1355,6 +1426,7 @@ impl VecEnv {
                     bots: vec![false; n],
                     names: None,
                     reshuffle: None,
+                    obs_x: None,
                 })
             }
         }
@@ -1431,17 +1503,64 @@ impl VecEnv {
             b.opp_facts.extend(&r.opp_facts);
             b.opp_facts_ext.extend(&r.opp_facts_ext);
             b.table_facts.extend(&r.table_facts);
-            if let Some(x) = &r.x {
-                b.state_x.extend(&x.state_x);
-                b.tile_x.extend(&x.tile_x);
-                b.act_x.extend(&x.act_x);
+            let [v2, v3] = self.vers;
+            if v2 {
+                match &r.x {
+                    Some(x) => {
+                        b.state_x.extend(&x.state_x);
+                        b.tile_x.extend(&x.tile_x);
+                        b.act_x.extend(&x.act_x);
+                    }
+                    None => {
+                        b.state_x.extend([0.0; mj_features::obs::STATE_X]);
+                        b.tile_x.extend([0.0; mj_features::obs::TILE_X]);
+                        b.act_x.extend([0.0; mj_features::obs::ACT_X]);
+                    }
+                }
+            }
+            if v3 {
+                let (per, slots) = self.x3_shape;
+                let rows = mj_features::obs::TILE_X3_ROWS;
+                match &r.x3 {
+                    Some(x) => {
+                        let k = x.tile_ids.len();
+                        b.state_x3.extend(&x.state_x);
+                        b.tile_ids3.extend(x.tile_ids.iter().map(|&i| i as i8));
+                        b.tile_ids3.extend(std::iter::repeat_n(-1i8, rows - k));
+                        b.tile_x3.extend(&x.tile_x);
+                        b.tile_x3
+                            .extend(std::iter::repeat_n(0f32, (rows - k) * per));
+                        b.act_x3.extend(&x.act_x);
+                    }
+                    None => {
+                        b.state_x3.extend([0.0; mj_features::obs::STATE_X3]);
+                        b.tile_ids3.extend(std::iter::repeat_n(-1i8, rows));
+                        b.tile_x3.extend(std::iter::repeat_n(0f32, rows * per));
+                        b.act_x3.extend(std::iter::repeat_n(
+                            0f32,
+                            slots * mj_features::obs::ACT_X3_PER,
+                        ));
+                    }
+                }
+                b.obs_ver.push(if r.x3.is_some() {
+                    3
+                } else if r.x.is_some() {
+                    2
+                } else {
+                    0
+                });
+            }
+            if v2 || v3 {
                 // events と同じ位置・同じ長さで切る（上限を超えた行は先頭から max_events 個、D-045）
+                let ex: &[i16] = match (&r.x, &r.x3) {
+                    (Some(x), _) => &x.events_x,
+                    (_, Some(x)) => &x.events_x,
+                    _ => &[],
+                };
                 let m = l;
-                b.events_x.extend(x.events_x.iter().take(m));
-                b.events_x.extend(std::iter::repeat_n(
-                    0i16,
-                    m.saturating_sub(x.events_x.len()),
-                ));
+                b.events_x.extend(ex.iter().take(m));
+                b.events_x
+                    .extend(std::iter::repeat_n(0i16, m.saturating_sub(ex.len())));
             }
             for m in r.ron_by {
                 b.ron_by
@@ -1681,11 +1800,24 @@ fn rows_of(cfg: &EnvConfig, key: &str, t: &Table, pos: usize) -> Vec<Row> {
             .iter()
             .map(|p| {
                 let reward = t.presets[usize::from(p.seat)].input(n);
-                let (o, x) = if cfg.obs_x {
-                    let (o, x) = obs.observe_with_x(k.events(), p.seat, &p.choices, &reward);
-                    (o, Some(x))
-                } else {
-                    (obs.observe(k.events(), p.seat, &p.choices, &reward), None)
+                let ver = t
+                    .obs_x
+                    .as_ref()
+                    .map_or_else(|| default_ver(cfg), |v| v[usize::from(p.seat)]);
+                let (o, x, x3) = match ver {
+                    2 => {
+                        let (o, x) = obs.observe_with_x(k.events(), p.seat, &p.choices, &reward);
+                        (o, Some(x), None)
+                    }
+                    3 => {
+                        let (o, x) = obs.observe_with_x3(k.events(), p.seat, &p.choices, &reward);
+                        (o, None, Some(x))
+                    }
+                    _ => (
+                        obs.observe(k.events(), p.seat, &p.choices, &reward),
+                        None,
+                        None,
+                    ),
                 };
                 let debug = cfg
                     .debug_obs
@@ -1716,6 +1848,7 @@ fn rows_of(cfg: &EnvConfig, key: &str, t: &Table, pos: usize) -> Vec<Row> {
                     opp_facts_ext: o.opp_facts_ext,
                     table_facts: o.table_facts,
                     x,
+                    x3,
                     ron_by: std::array::from_fn(|i| {
                         let o = i as u8 + 1;
                         if o < n {
@@ -1932,6 +2065,7 @@ mod tests {
                         bots: vec![false; 3],
                         names: None,
                         reshuffle: None,
+                        obs_x: None,
                     })
                     .collect(),
             ),
@@ -2263,6 +2397,7 @@ mod tests {
                 bots,
                 names: None,
                 reshuffle: None,
+                obs_x: None,
             });
         }
         let mut env = VecEnv::new(EnvConfig {

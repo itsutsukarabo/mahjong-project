@@ -9,6 +9,8 @@
 //! b = env.step(b["decision_id"], actions) # actions: 行ごとの行動の番号（0〜324）
 //! ```
 //! - `schedule`：`[(game_id, game_seed, [席ごとに RuleBot か]), ...]`（評価。尽きたら `env.is_done`）
+//! - `obs_x`：観測の足した配列の版。`True`／`2` は OBS_V2（`state_x`・`events_x`・`tile_x`・`act_x`）、`3` は版 3（`state_x3`・`events_x`・
+//!   `tile_ids3`・`tile_x3`・`act_x3`・`obs_ver`、OBS_V3_DESIGN §J）。`obs_x_seats` は決めた対局ごとの席ごとの版（`[[3, 2, 2], ...]`、0 はなし）
 //! - 終わった対局（`b["finished"]`）の `stats` は席ごとの打ち方の統計（`mj_bots::stats::SeatStats` の欄の名前の dict）
 //!
 //! 卓の進行と観測づくりの間は GIL を手放す。
@@ -23,7 +25,7 @@ use numpy::ndarray::{Array1, Array2, Array3};
 use numpy::{IntoPyArray, PyReadonlyArray1};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyList};
+use pyo3::types::{PyBool, PyDict, PyList};
 
 #[pyclass(unsendable)]
 struct VecEnv {
@@ -56,7 +58,7 @@ fn to_py<'py>(
     py: Python<'py>,
     inner: &Inner,
     x_f32: bool,
-    b: Batch,
+    mut b: Batch,
 ) -> PyResult<Bound<'py, PyDict>> {
     let n = b.decision_id.len();
     let d = PyDict::new(py);
@@ -172,7 +174,7 @@ fn to_py<'py>(
         )?;
         d.set_item(
             "events_x",
-            Array2::from_shape_vec((n, inner.max_events()), b.events_x)
+            Array2::from_shape_vec((n, inner.max_events()), std::mem::take(&mut b.events_x))
                 .map_err(err)?
                 .into_pyarray(py),
         )?;
@@ -203,6 +205,57 @@ fn to_py<'py>(
                     .into_any(),
             )?,
         )?;
+    }
+    // 版 3（版 3 の席があるときだけ）
+    if inner.obs_x3() {
+        use mj_features::obs::{ACT_X3_PER, STATE_X3, TILE_X3_ROWS};
+        let (per, slots) = inner.x3_dims();
+        let half = |a: Bound<'py, PyAny>| -> PyResult<Bound<'py, PyAny>> {
+            if x_f32 {
+                Ok(a)
+            } else {
+                a.call_method1("astype", ("float16",))
+            }
+        };
+        if !inner.obs_x() {
+            d.set_item(
+                "events_x",
+                Array2::from_shape_vec((n, inner.max_events()), std::mem::take(&mut b.events_x))
+                    .map_err(err)?
+                    .into_pyarray(py),
+            )?;
+        }
+        d.set_item(
+            "state_x3",
+            Array2::from_shape_vec((n, STATE_X3), b.state_x3)
+                .map_err(err)?
+                .into_pyarray(py),
+        )?;
+        d.set_item(
+            "tile_ids3",
+            Array2::from_shape_vec((n, TILE_X3_ROWS), b.tile_ids3)
+                .map_err(err)?
+                .into_pyarray(py),
+        )?;
+        d.set_item(
+            "tile_x3",
+            half(
+                Array3::from_shape_vec((n, TILE_X3_ROWS, per), b.tile_x3)
+                    .map_err(err)?
+                    .into_pyarray(py)
+                    .into_any(),
+            )?,
+        )?;
+        d.set_item(
+            "act_x3",
+            half(
+                Array3::from_shape_vec((n, slots, ACT_X3_PER), b.act_x3)
+                    .map_err(err)?
+                    .into_pyarray(py)
+                    .into_any(),
+            )?,
+        )?;
+        d.set_item("obs_ver", b.obs_ver.into_pyarray(py))?;
     }
     if !b.debug_melds.is_empty() {
         d.set_item(
@@ -391,7 +444,7 @@ fn kyoku_end_dict<'py>(
 #[pymethods]
 impl VecEnv {
     #[new]
-    #[pyo3(signature = (rules="tenhou-sanma", num_tables=64, seed=0, threads=0, reward="tenhou-sanma-7dan+", record_logs=false, max_events=192, overrides="", first_game_index=0, schedule=None, debug_obs=false, player_names=None, reshuffles=None, obs_x=false, obs_x_f32=false))]
+    #[pyo3(signature = (rules="tenhou-sanma", num_tables=64, seed=0, threads=0, reward="tenhou-sanma-7dan+", record_logs=false, max_events=192, overrides="", first_game_index=0, schedule=None, debug_obs=false, player_names=None, reshuffles=None, obs_x=None, obs_x_f32=false, obs_x_seats=None))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         rules: &str,
@@ -407,10 +460,20 @@ impl VecEnv {
         debug_obs: bool,
         player_names: Option<Vec<Vec<String>>>,
         reshuffles: Option<Vec<Option<Reshuffle>>>,
-        obs_x: bool,
+        obs_x: Option<&Bound<'_, PyAny>>,
         obs_x_f32: bool,
+        obs_x_seats: Option<Vec<Vec<u8>>>,
     ) -> PyResult<Self> {
         let rules = build_rules(rules, overrides)?;
+        // obs_x：None・False は なし、True・2 は版 2、3 は版 3
+        let ver: u8 = match obs_x {
+            None => 0,
+            Some(x) if x.is_instance_of::<PyBool>() => 2 * u8::from(x.extract::<bool>()?),
+            Some(x) => match x.extract::<u8>() {
+                Ok(v @ (0 | 2 | 3)) => v,
+                _ => return Err(PyValueError::new_err("obs_x must be a bool, 2 or 3")),
+            },
+        };
         if rules.fever.enabled() {
             return Err(PyValueError::new_err(
                 "fever rules are not supported by the environment yet (no observation and action ids; FEVER_RULES_PLAN §15.3)",
@@ -427,6 +490,13 @@ impl VecEnv {
                 {
                     return Err(PyValueError::new_err(
                         "player_names must have one entry per schedule game",
+                    ));
+                }
+                if let Some(o) = &obs_x_seats
+                    && o.len() != s.len()
+                {
+                    return Err(PyValueError::new_err(
+                        "obs_x_seats must have one entry per schedule game",
                     ));
                 }
                 if let Some(r) = &reshuffles
@@ -455,6 +525,7 @@ impl VecEnv {
                 }
                 let mut names_it = player_names.map(|v| v.into_iter());
                 let mut resh_it = reshuffles.map(|v| v.into_iter());
+                let mut ox_it = obs_x_seats.map(|v| v.into_iter());
                 let mut v = Vec::with_capacity(s.len());
                 for (game_id, game_seed, bots) in s {
                     let names = names_it.as_mut().and_then(|it| it.next());
@@ -468,12 +539,22 @@ impl VecEnv {
                             "game {game_id}: bots must have {n} seats and at least one non-bot seat"
                         )));
                     }
+                    let ox = ox_it.as_mut().and_then(|it| it.next());
+                    if ox
+                        .as_ref()
+                        .is_some_and(|x| x.len() != n || x.iter().any(|v| !matches!(v, 0 | 2 | 3)))
+                    {
+                        return Err(PyValueError::new_err(format!(
+                            "game {game_id}: obs_x_seats must have {n} versions (0, 2 or 3)"
+                        )));
+                    }
                     v.push(GameSpec {
                         game_id,
                         game_seed,
                         bots,
                         names,
                         reshuffle: resh_it.as_mut().and_then(|it| it.next()).flatten(),
+                        obs_x: ox,
                     });
                 }
                 Some(v)
@@ -487,7 +568,8 @@ impl VecEnv {
                 first_game_index,
                 schedule,
                 debug_obs,
-                obs_x,
+                obs_x: ver == 2,
+                obs_x3: ver == 3,
                 ..EnvConfig::new(rules, num_tables, seed, reward)
             }),
             obs_x_f32,
@@ -544,10 +626,24 @@ impl VecEnv {
         )
     }
 
-    /// 足した配列を作るか（`obs_x`）
+    /// 版 2 の足した配列を返すか（`obs_x`）
     #[getter]
     fn obs_x(&self) -> bool {
         self.inner.obs_x()
+    }
+
+    /// 版 3 の足した配列を返すか
+    #[getter]
+    fn obs_x3(&self) -> bool {
+        self.inner.obs_x3()
+    }
+
+    /// 版 3 の配列の形：(state_x3, tile_x3 の行の数, 行ごとの欄, act_x3 の枠, 枠ごとの欄)
+    #[getter]
+    fn obs_x3_dims(&self) -> (usize, usize, usize, usize, usize) {
+        use mj_features::obs::{ACT_X3_PER, STATE_X3, TILE_X3_ROWS};
+        let (per, slots) = self.inner.x3_dims();
+        (STATE_X3, TILE_X3_ROWS, per, slots, ACT_X3_PER)
     }
 
     #[getter]
