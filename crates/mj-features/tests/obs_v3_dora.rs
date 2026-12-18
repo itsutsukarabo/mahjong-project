@@ -88,6 +88,17 @@ fn check(rules: &Rules, games: u64) -> usize {
     checked
 }
 
+/// フィーバー三麻の、2026-12-18 の 3 つのキー（立直の後の和了の強制・抜きでの昇格・フィーバーの人の自動の暗槓と抜き）を入れる前のルール。
+/// 立直の後のツモ和了は新しいキーでは自動で判断ポイントにならず、数えられるツモ和了が足りなくなるため（数えているのはドラ・赤で、
+/// 3 つのキーとは関係がない。オーナー 2026-12-19）
+fn fever_before_0_9() -> Rules {
+    let mut r = presets::fever_sanma();
+    r.riichi.auto_win_after_riichi = false;
+    r.fever.promote_on_kita = false;
+    r.fever.auto_kan_kita = false;
+    r
+}
+
 #[test]
 fn own_dora_and_red_match_the_engine_at_tsumo_wins() {
     let games = if std::env::var_os("MJ_FULL").is_some() {
@@ -99,7 +110,7 @@ fn own_dora_and_red_match_the_engine_at_tsumo_wins() {
     for (name, rules, mult) in [
         ("tenhou-sanma", presets::tenhou_sanma(), 1),
         ("mjsoul-sanma", presets::mjsoul_sanma(), 1),
-        ("fever-sanma", presets::fever_sanma(), 10),
+        ("fever-sanma", fever_before_0_9(), 10),
     ] {
         let n = check(&rules, games * mult);
         eprintln!("{name}: {n} tsumo wins checked");
