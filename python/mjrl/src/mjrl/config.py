@@ -271,6 +271,10 @@ class EvalCfg:
     # 何更新ごとのチェックポイントを評価するか
     every: int = 50
     memorials: int = 3
+    # CURRICULUM_V2 §8.2・§13.6（オーナー 2026-12-18）：重みの移動平均（EMA）を評価だけに使う。1 更新ごとに EMA ← ema_decay × EMA ＋ (1 − ema_decay) × 今の重み。
+    # 評価の待ち行列（eval_queue）とスナップショット（ckpt.model_snapshots）に書くモデルを EMA の重みにする。
+    # 自己対戦・プールの相手・打ち比べ・学習・配信用の途中の牌譜（samples）は今の重みのまま。0 なら使わない（今まで）
+    ema_decay: float = 0.0
     # 行動の選び方（両方の打ち手に同じものを使う）："sample"（確率どおりに抽選）・"greedy"（一番確率の高い行動）
     modes: tuple[str, ...] = ("sample", "greedy")
     # 最良のモデルの更新・カリキュラムの目安・rating.jsonl の ratings に使う選び方（ほかの選び方は by_mode に記録する）

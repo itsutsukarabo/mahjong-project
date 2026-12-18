@@ -116,3 +116,41 @@ def test_band_check_stops_and_reports(tmp_path):
         st = read_jsonl(run / "stats.jsonl")
         assert len(st) == (2 if stop else 3)
         assert np.isfinite(st[-1]["train"]["approx_kl"])
+
+
+def test_ema_is_for_evaluation_only(tmp_path):
+    """CURRICULUM_V2 §8.2・§13.6：評価の待ち行列に書くモデルは EMA の重み、プールの相手は今の重み。再開しても EMA は続く。既定（0）なら今の重み"""
+    from mjrl.train import Trainer
+
+    cfg = load(CONFIGS / "tiny-test.toml")
+    cfg.samples.every = 0
+    cfg.eval.ema_decay = 0.5
+    cfg.pool.save_every = 2
+    cfg.pool.self_only = False
+    run = tmp_path / "run"
+    tr = Trainer(cfg, run)
+    w = [_params(tr.model)]
+    for _ in range(2):
+        tr.train(max_updates=1, log_every=0)
+        w.append(_params(tr.model))
+    want = {k: v.float() for k, v in w[0].items() if v.is_floating_point()}
+    for i in (1, 2):
+        want = {k: 0.5 * want[k] + 0.5 * w[i][k].float() for k in want}
+    q = torch.load(run / "eval_queue" / "u0000002.pt", weights_only=False)
+    assert q["ema_decay"] == 0.5
+    for k, v in want.items():
+        assert torch.allclose(q["model"][k].float(), v, atol=1e-6), k
+    assert any(not torch.equal(q["model"][k], w[2][k]) for k in want)
+    pool = torch.load(run / "pool" / "v0000002.pt", weights_only=False)
+    assert "ema_decay" not in pool and all(torch.equal(pool["model"][k], w[2][k]) for k in w[2])
+    # 再開：チェックポイント（ckpt.every = 2）から EMA を読む
+    tr2 = Trainer(cfg, run)
+    assert tr2.ema is not None and all(torch.allclose(tr2.ema[k].float(), v, atol=1e-6) for k, v in want.items())
+    # 既定：評価のファイルは今の重み・印なし
+    cfg0 = load(CONFIGS / "tiny-test.toml")
+    cfg0.samples.every = 0
+    tr0 = Trainer(cfg0, tmp_path / "run0")
+    tr0.train(max_updates=2, log_every=0)
+    q0 = torch.load(tmp_path / "run0" / "eval_queue" / "u0000002.pt", weights_only=False)
+    assert tr0.ema is None and "ema_decay" not in q0
+    assert all(torch.equal(q0["model"][k], v) for k, v in _params(tr0.model).items())

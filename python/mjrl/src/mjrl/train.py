@@ -50,16 +50,35 @@ def build_model(cfg: Config, dims: Dims, dev: torch.device) -> MjModel:
     return MjModel(cfg.model, dims).to(dev)
 
 
-def model_file(model: MjModel, cfg: Config, update: int) -> dict:
-    """評価・プール用のモデルだけのファイル"""
+def model_file(model: MjModel, cfg: Config, update: int, weights: dict | None = None) -> dict:
+    """評価・プール用のモデルだけのファイル。weights を渡すとその重み（EMA、CURRICULUM_V2 §8.2）で書き、印 ema_decay を付ける"""
     d = model.dims
-    return {
+    out = {
         "update": update,
-        "model": model.state_dict(),
+        "model": model.state_dict() if weights is None else weights,
         "model_cfg": cfg.to_dict()["model"],
         "dims": dataclasses.asdict(d),
         "name": cfg.name,
     }
+    if weights is not None:
+        out["ema_decay"] = cfg.eval.ema_decay
+    return out
+
+
+def ema_init(model: MjModel) -> dict[str, torch.Tensor]:
+    """EMA の重みの始まり（今の重みの写し）"""
+    return {k: v.detach().clone() for k, v in model.state_dict().items()}
+
+
+@torch.no_grad()
+def ema_step(ema: dict[str, torch.Tensor], model: MjModel, decay: float) -> None:
+    """EMA ← decay × EMA ＋ (1 − decay) × 今の重み。浮動小数でない値（数の記録など）は今の値を写す"""
+    for k, v in model.state_dict().items():
+        e = ema[k]
+        if v.is_floating_point():
+            e.mul_(decay).add_(v.detach().to(e.dtype), alpha=1.0 - decay)
+        else:
+            e.copy_(v)
 
 
 # OBS_V2 の足した欄を読む層の名前の始まり（model.py の x_state・x_event・x_tile・x_tile_riichi・x_act）
@@ -188,6 +207,8 @@ class Trainer:
             self.model.predict_branch_coef = cfg.predict_loss.branch
         self.opt = build_optimizer(self.model, cfg)
         self.opponents: dict[int, MjModel] = {}
+        # CURRICULUM_V2 §8.2：評価だけに使う EMA の重み（eval.ema_decay = 0 なら持たない）
+        self.ema: dict[str, torch.Tensor] | None = None
         if self.state is not None:
             self._restore(self.state, ck)
             self._extend(run_dir / "config.json")
@@ -200,6 +221,9 @@ class Trainer:
             if cfg.ppo.init_optimizer_from:
                 info = continue_optimizer(self.opt, self.model, Path(cfg.ppo.init_optimizer_from))
                 self.events_log.append({"event": "init_optimizer_from", "path": cfg.ppo.init_optimizer_from, **info, "time": time.time()})
+        if cfg.eval.ema_decay > 0 and self.ema is None:
+            # 新しい実験（init_from の重みを含む）は今の重みから始める。再開は _restore で読んだ値
+            self.ema = ema_init(self.model)
         self.gpu = Gpu()
         self.sampler = GpuSampler(self.gpu)
         self.timer = Timer()
@@ -225,6 +249,8 @@ class Trainer:
             self.picks_log.truncate(s["picks_lines"])
         if "stage3" in s and self.collector.s3 is not None:
             self.collector.s3_load(s["stage3"])
+        if s.get("ema") is not None and self.cfg.eval.ema_decay > 0:
+            self.ema = {k: v.to(self.dev) for k, v in s["ema"].items()}
         self.events_log.append({"event": "resume", "update": self.update_idx, "from": str(path), "time": time.time()})
 
     def _extend(self, path: Path) -> None:
@@ -262,6 +288,7 @@ class Trainer:
             "git": checkpoint.git_commit(),
             # ③：着順の予測の仕組みの今の版（再開したら、これから始まる対局はこの版。学ばせるデータは持ち越さない）
             **({"stage3": self.collector.s3_state()} if self.collector.s3 is not None else {}),
+            **({"ema": self.ema} if self.ema is not None else {}),
         }
 
     def save(self) -> Path:
@@ -293,6 +320,9 @@ class Trainer:
             if u % c.pool.memorial_every == 0:
                 self.pool.add_memorial(u, mf, self.run / "memorial", "interval")
                 self.events_log.append({"event": "memorial", "update": u, "reason": "interval", "time": time.time()})
+            if due and self.ema is not None:
+                # CURRICULUM_V2 §8.2：評価に出すのは EMA の重み（プール・記念の写しは今の重みのまま）
+                checkpoint.atomic_save(model_file(self.model, c, u, self.ema), mf)
             if not due:
                 mf.unlink()
             else:
@@ -303,7 +333,7 @@ class Trainer:
         if u in c.ckpt.model_snapshots:
             snap = models / f"snap_u{u:07d}.pt"
             if not snap.exists():
-                checkpoint.atomic_save(model_file(self.model, c, u), snap)
+                checkpoint.atomic_save(model_file(self.model, c, u, self.ema), snap)
         if c.samples.every and u % c.samples.every == 0:
             # プールに入れたばかりの版が席に座ることがあるので、牌譜の前に相手のモデルを読み直す
             self._opponents()
@@ -340,6 +370,8 @@ class Trainer:
                 pred_extra=getattr(col, "pred_ready", None),
                 pred_new=getattr(col, "pred_new", None),
             )
+            if self.ema is not None:
+                ema_step(self.ema, self.model, self.cfg.eval.ema_decay)
             if self.dev.type == "cuda":
                 torch.cuda.synchronize()
         self.sampler.sample()
