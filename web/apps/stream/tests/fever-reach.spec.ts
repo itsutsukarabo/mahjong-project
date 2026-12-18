@@ -166,7 +166,7 @@ for (const layout of ["", "&layout=fixed"]) {
   });
 }
 
-test("the kita that would start fever is ronned: both calls still come, the fever never starts and no fever mark is left", async ({ page }) => {
+test("the kita that would start fever is ronned: both calls still come, the call mark stays to the end, and the fever never starts", async ({ page }) => {
   test.setTimeout(60_000);
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(String(e)));
@@ -184,9 +184,16 @@ test("the kita that would start fever is ronned: both calls still come, the feve
   // 立直の宣言の後のロンと同じく、掛け声は 2 つとも出る（オーナー 2026-12-19）
   await expect.poll(async () => (await shouts()).map((s) => s.text), { timeout: 10_000 }).toEqual(["抜き", "フィーバーリーチ"]);
   await page.evaluate(([n, q]) => window.__stream.stepTo(n!, q), [evs[i + 1]!.event_idx, k.kyoku_idx]);
-  const v = await page.evaluate((a) => ({ type: window.__stream.view()!.event_type, reach: window.__stream.view()!.seats[a]!.fever_reach, on: window.__stream.view()!.seats.some((s) => !!s.fever), open: window.__stream.view()!.seats.some((s) => s.hand_open) }), k.actor);
-  // 掛け声の印（fever_reach）だけが残り、フィーバーには入らない（LOG_FORMAT §4.7）
-  expect(v).toEqual({ type: "hora", reach: { double: false }, on: false, open: false });
+  const look = () => page.evaluate((a) => {
+    const v = window.__stream.view()!;
+    return { type: v.event_type, reach: v.seats[a]!.fever_reach, on: v.seats.some((s) => !!s.fever), only: v.seats.some((s) => !!s.tsumogiri_only), open: v.seats.some((s) => s.hand_open) };
+  }, k.actor);
+  // 掛け声の印（fever_reach）はロンされても局の終わりまで残り、席の fever とほかの席の tsumogiri_only は入らない（LOG_FORMAT §4.7 の 211・212 行）
+  expect(await look()).toEqual({ type: "hora", reach: { double: false }, on: false, only: false, open: false });
+  const end = evs.find((x) => x.event_idx > k.event_idx && x.type === "kyoku_end")!;
+  await page.evaluate(([n, q]) => window.__stream.stepTo(n!, q), [end.event_idx, k.kyoku_idx]);
+  expect(await look()).toEqual({ type: "kyoku_end", reach: { double: false }, on: false, only: false, open: false });
+  // フィーバー中の表示（fever から出す帯・席の印）は出ない
   await expect(page.locator(".fv-band, .fv-mark, .river-tsumo-hora")).toHaveCount(0);
   expect(errors).toEqual([]);
 });
