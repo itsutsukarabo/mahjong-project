@@ -474,6 +474,7 @@ impl Ctx<'_> {
                         actor: p,
                         pai: plain(30),
                         tsumogiri: false,
+                        fever: None,
                     },
                 );
                 e.insert(

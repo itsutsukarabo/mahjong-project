@@ -4,6 +4,9 @@
 //! 全情報・席視点版 3 つ・公開情報版で読み、全部のイベントの卓を JSON にして並べた sha256。
 //! `TableView` の欄を足す・値を直すなど、わざと変えたときだけ、理由をコミットに書いて値を替える。
 //! 2026-12-17：見本とフィーバー三麻の値を替えた（発動の条件を「同じ種類の 7 を 3 枚以上」に直し、局の中身が変わったため。FEVER_RULES_PLAN §23）
+//! 2026-12-18：見本とフィーバー三麻の値を替えた（フィーバーのルールの卓に `hand_open`・`tsumo_hora` の欄を足し、フィーバー三麻の
+//! プリセットに立直の後の和了の強制・抜きでの昇格・フィーバーの人の自動の暗槓と抜きを入れたため。LOG_FORMAT §4.7 の v0.9）。
+//! 天鳳三麻・雀魂三麻の 4 つの値は変えていない
 
 use mj_core::action::Action;
 use mj_core::game::{Game, WallSource};
@@ -120,7 +123,7 @@ fn samples() {
     ] {
         n += add(&mut h, s);
     }
-    assert_eq!((n, short(h).as_str()), (1118, "e8c96003835d20e3"));
+    assert_eq!((n, short(h).as_str()), (1118, "d84238eff90e11fb"));
 }
 
 #[test]
@@ -152,5 +155,5 @@ fn mjsoul_sanma() {
 #[test]
 fn fever_sanma() {
     let (n, h) = games(&presets::fever_sanma(), 0..60);
-    assert_eq!((n, h.as_str()), (32845, "9b298e76707f9656"));
+    assert_eq!((n, h.as_str()), (32845, "6724de7b08cfb111"));
 }

@@ -21,6 +21,8 @@ def test_rules_ext_is_separate_from_policy():
                         "tiles.manzu=ones_sevens_fi_ba", "tiles.red_sevens.m", "tiles.red_sevens.p", "tiles.red_sevens.s", "tiles.rainbow_sevens.m",
                         "tiles.rainbow_sevens.p", "tiles.rainbow_sevens.s", "tiles.pocchi", *["tiles.dead"] * 3, "tiles.kokushi_only", "tiles.seven_as_nine", "wall.layout", "wall.layout", "wall.rinshan_tiles",
                         "wall.kan_dora_column_drawn", "wall.kan_dora_column_drawn", "wall.haitei_on_last_rinshan", "calls.kan_on_haitei",
+                        # 2026-12-18（フィーバー、オーナーの決定）：立直の後の和了の強制が riichi の位置に
+                        "riichi.auto_win_after_riichi",
                         # 2026-12-18（D-173）：後めくりのカンドラと槍槓・北へのロンの順が dora の位置（先頭）に
                         "dora.chankan_precedes_pending_kan_dora", "dora.kita_ron_precedes_pending_kan_dora",
                         # 2026-12-14（段 F1-2 の 2 つ目）：赤 7・虹 7 の翻が dora の位置に
@@ -48,22 +50,26 @@ def test_rules_ext_is_separate_from_policy():
                         # 同じく 2 つ目：テンパイ賞
                         "fever.tenpai_bonus_each",
                         # 同じく 3 つ目：ダブルフィーバーの三元牌、白ポッチの自動のツモ和了
-                        "fever.double_sangen_as_pocchi", "pocchi.auto_tsumo_after_riichi"]
+                        "fever.double_sangen_as_pocchi",
+                        # 2026-12-18（フィーバー、オーナーの決定）：抜きでの昇格、フィーバーの人の暗槓・抜きは自動（fever の末尾）
+                        "fever.promote_on_kita", "fever.auto_kan_kita",
+                        "pocchi.auto_tsumo_after_riichi"]
         ext = list(env.rules_ext)
-        assert len(ext) == len(keys) == 89
+        assert len(ext) == len(keys) == 92
         # アリスなし。判定の種類の既定は tulip_tulip（3 つ目）・tulip_alice（2 つ目）・alice_alice（1 つ目）、転落は rainbow_count（1 つ目）
-        assert ext[65:78] == [0.0] + [0.0, 0.0, 1.0] + [0.0, 1.0, 0.0] + [1.0, 0.0, 0.0] + [1.0, 0.0] + [0.0]
-        # フィーバーなし（テンパイ賞は使わない数のキーの既定 5）
-        assert ext[78:86] == [0.0] * 8 and ext[86] > 0 and ext[87:] == [0.0] * 2
+        assert ext[66:79] == [0.0] + [0.0, 0.0, 1.0] + [0.0, 1.0, 0.0] + [1.0, 0.0, 0.0] + [1.0, 0.0] + [0.0]
+        # フィーバーなし（テンパイ賞は使わない数のキーの既定 5）。2026-12-18 の 3 つ（立直の後の和了の強制は 27 番）も足す前の値 0
+        assert ext[79:87] == [0.0] * 8 and ext[87] > 0 and ext[88:] == [0.0] * 4
+        assert ext[keys.index("riichi.auto_win_after_riichi")] == 0.0
         # 点数の方式 fu_han・レーキ none は one-hot の 1 つ目
         assert ext[0:2] == [1.0, 0.0] and ext[keys.index("rake.mode"):][:2] == [1.0, 0.0]
-        # 2026-12-18（D-173）：足す前の値は槍槓が先 false・北へのロンが先 true・四槓の後の北抜きで流れる false
-        assert ext[7:45] == [0.0] * 8 + [0.0] * 5 + [1.0, 0.0, 0.0, 1.0, 0.0, 0.0] + [0.0] + [0.0, 1.0] + [0.0] * 2 + [0.0, 1.0] + [1.0, 0.0, 0.0, 0.0] + [1.0, 0.0] + [1.0, 0.0] + [0.0] + [1.0, 0.0] + [0.0]
+        # 2026-12-18（D-173）：足す前の値は槍槓が先 false・北へのロンが先 true・四槓の後の北抜きで流れる false（その前の 27 番は立直の後の和了の強制 false）
+        assert ext[7:46] == [0.0] * 8 + [0.0] * 5 + [1.0, 0.0, 0.0, 1.0, 0.0, 0.0] + [0.0] + [0.0] + [0.0, 1.0] + [0.0] * 2 + [0.0, 1.0] + [1.0, 0.0, 0.0, 0.0] + [1.0, 0.0] + [1.0, 0.0] + [0.0] + [1.0, 0.0] + [0.0]
         # 翻の上書きの既定（今の翻）：混全帯么九 2・1、純全帯么九 3・2、混老頭 2・2。同じ翻は同じ値、足した役満はどれも 0
-        han = dict(zip(keys[45:51], ext[45:51]))
+        han = dict(zip(keys[46:52], ext[46:52]))
         assert han["yaku.han.chanta_closed"] == han["yaku.han.junchan_open"] == han["yaku.han.honroutou_closed"] == han["yaku.han.honroutou_open"]
         assert 0 < han["yaku.han.chanta_open"] < han["yaku.han.chanta_closed"] < han["yaku.han.junchan_closed"]
-        assert ext[51:56] == [0.0] * 5
+        assert ext[52:57] == [0.0] * 5
         # 今の卓でも 0 でない数の値（使わないキーの既定）：1 翻あたりの点・役満の翻・レーキの数
         named = dict(zip(keys, ext))
         assert all(named[k] > 0 for k in ("points.ron_per_han", "points.tsumo_each_per_han", "points.ron_per_hit", "points.tsumo_each_per_hit", "yakuman.han_value", "yakuman.suuankou_han", "rake.min", "rake.unit", "rake.max", "rake.fever_per_win", "rake.fever_max", "fever.tenpai_bonus_each"))
@@ -83,15 +89,15 @@ def test_tile_items_of_f1_1a_go_to_rules_ext():
 
 
 def test_rules_ext_new_keys_by_rule_name():
-    """rules_ext の 89 列のうち D-173 で足した 3 列（27・28・41 番）の値を、直した名前・凍結の名前で（SANMA_RULES_FIX_PLAN §1 の 8・9、§8 の 2）。
-    ほかの 86 列は 4 つの名前で同じ（直した値の違いは policy の rules 区画に出る）"""
+    """rules_ext の 92 列のうち D-173 で足した 3 列（28・29・42 番。2026-12-18 に 27 番へ立直の後の和了の強制が入る前は 27・28・41 番）の値を、直した名前・凍結の名前で（SANMA_RULES_FIX_PLAN §1 の 8・9、§8 の 2）。
+    ほかの 89 列は 4 つの名前で同じ（直した値の違いは policy の rules 区画に出る）"""
     keys = list(mj_py.rule_ext_keys())
-    assert len(keys) == 89
+    assert len(keys) == 92
     new = ["dora.chankan_precedes_pending_kan_dora", "dora.kita_ron_precedes_pending_kan_dora", "draws.kita_after_fourth_kan_aborts"]
-    assert [keys.index(k) for k in new] == [27, 28, 41]
+    assert [keys.index(k) for k in new] == [28, 29, 42]
     want = {"tenhou-sanma": [1.0, 1.0, 1.0], "mjsoul-sanma": [0.0, 0.0, 0.0], "tenhou-sanma-v1": [0.0, 1.0, 0.0], "mjsoul-sanma-v1": [0.0, 1.0, 0.0]}
     ext = {r: list(mj_py.VecEnv(rules=r, num_tables=1, seed=0).rules_ext) for r in want}
     for r, w in want.items():
-        assert [ext[r][i] for i in (27, 28, 41)] == w, r
-    rest = [i for i in range(89) if i not in (27, 28, 41)]
+        assert [ext[r][i] for i in (28, 29, 42)] == w, r
+    rest = [i for i in range(92) if i not in (28, 29, 42)]
     assert len({tuple(ext[r][i] for i in rest) for r in want}) == 1

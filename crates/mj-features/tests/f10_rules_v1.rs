@@ -163,6 +163,10 @@ fn every_play_item_is_in_rules_or_rules_ext_but_not_both() {
         "dora.chankan_precedes_pending_kan_dora",
         "dora.kita_ron_precedes_pending_kan_dora",
         "draws.kita_after_fourth_kan_aborts",
+        // 2026-12-18（フィーバー、オーナーの決定）：立直の後の和了の強制（riichi の位置）、抜きでの昇格・フィーバーの人の暗槓と抜きは自動
+        "riichi.auto_win_after_riichi",
+        "fever.promote_on_kita",
+        "fever.auto_kan_kita",
     ]
     .iter()
     .map(|s| s.to_string())

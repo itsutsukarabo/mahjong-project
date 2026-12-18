@@ -623,6 +623,7 @@ fn a_pulled_tile_is_no_pass_without_the_rule() {
                 actor: 1,
                 pai: "N".parse().unwrap(),
                 tsumogiri: true,
+                fever: None,
             },
             draw(1, "P", true),
             cut(1, "P"),

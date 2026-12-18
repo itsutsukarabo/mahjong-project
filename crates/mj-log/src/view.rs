@@ -28,6 +28,11 @@ pub struct RiverTile {
     pub called: bool,
     /// ロンされた牌
     pub ron: bool,
+    /// フィーバーのツモ和了（局が続く和了、`hora.continues`）の後にツモ切りした和了牌（白ポッチで和了したら白ポッチ）。
+    /// 立っている牌だけに `true` があり、ほかの牌には欄がない（天鳳三麻などの卓の状態は変わらない。2026-12-18）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub tsumo_hora: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -58,6 +63,11 @@ pub struct SeatView {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub tsumogiri_only: Option<bool>,
+    /// 手を表にしている（フィーバーの人が和了して局が続いた後。和了の行で `hand` が本当の牌になり、局の終わりまで続く）。
+    /// フィーバーのあるルールの卓には必ずある（2026-12-18）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub hand_open: Option<bool>,
 }
 
 /// 席のフィーバー（`SeatView.fever`）
@@ -152,6 +162,23 @@ fn sort_tiles(v: &mut [String]) {
         Ok(t) => (0, Some(t)),
         Err(_) => (1, None),
     });
+}
+
+/// 席がフィーバーに入る（`reach_accepted.fever`、抜きが通った `kita.fever`）。ほかの席は局の終わりまでツモ切りだけ（LOG_FORMAT §4.7）。
+/// もうフィーバーの人なら、ダブルに上がる（`kita.fever`、v0.9）
+fn start_fever(seats: &mut [SeatView], actor: u8, f: &schema::FeverStart) {
+    if let Some(Some(now)) = seats[usize::from(actor)].fever.as_mut() {
+        now.double |= f.double;
+        return;
+    }
+    for s in seats.iter_mut() {
+        s.tsumogiri_only = Some(s.seat != actor);
+    }
+    seats[usize::from(actor)].fever = Some(Some(SeatFever {
+        double: f.double,
+        wins: 0,
+        points: 0,
+    }));
 }
 
 /// 手牌から1枚除く（なければ `?` を1枚除く。見えない手）
@@ -294,6 +321,7 @@ impl Replay {
                     fever: self.rules.fever.enabled().then_some(None),
                     fever_reach: self.rules.fever.enabled().then_some(None),
                     tsumogiri_only: self.rules.fever.enabled().then_some(false),
+                    hand_open: self.rules.fever.enabled().then_some(false),
                 }
             })
             .collect();
@@ -301,6 +329,10 @@ impl Replay {
         let (mut honba, mut kyotaku) = (ks.honba, ks.kyotaku);
         let mut normal_draws = 0u32;
         let mut pending_riichi: Option<u8> = None;
+        // 立直の後の抜きでの昇格（`kita.fever`）：抜きが通ったら（次の行が和了でなければ）入る
+        let mut pending_kita_fever: Option<(u8, schema::FeverStart)> = None;
+        // 局が続くツモ和了の和了者：次のその人のツモ切りに `tsumo_hora` を立てる
+        let mut tsumo_hora_seat: Option<u8> = None;
         let mut last_discard: Option<(usize, usize)> = None;
         let mut result: Option<ResultView> = None;
         let mut horas_in_kyoku = self.rules.fever.enabled().then(Vec::new);
@@ -326,6 +358,11 @@ impl Replay {
             }
             if matches!(e.body, Body::Ankan(_) | Body::Kakan(_) | Body::Daiminkan(_)) {
                 wall.kan();
+            }
+            if let Some((a, f)) = pending_kita_fever.take()
+                && !matches!(e.body, Body::Hora(_))
+            {
+                start_fever(&mut seats, a, &f);
             }
             match &e.body {
                 Body::KyokuStart(_) => {}
@@ -359,6 +396,7 @@ impl Replay {
                         riichi,
                         called: false,
                         ron: false,
+                        tsumo_hora: (tsumo_hora_seat.take() == Some(d.actor)).then_some(true),
                     });
                     last_discard = Some((a, s.river.len() - 1));
                     actor = Some(d.actor);
@@ -378,16 +416,9 @@ impl Replay {
                     kyotaku = r.kyotaku;
                     // フィーバーに入った：ほかの席は局の終わりまでツモ切りだけ（LOG_FORMAT §4.7）
                     if let Some(f) = &r.fever {
-                        for s in seats.iter_mut() {
-                            s.tsumogiri_only = Some(s.seat != r.actor);
-                        }
                         // 0.7 の牌譜には宣言の印がない：成り立った時に分かる
                         seats[usize::from(r.actor)].fever_reach = Some(Some(f.clone()));
-                        seats[usize::from(r.actor)].fever = Some(Some(SeatFever {
-                            double: f.double,
-                            wins: 0,
-                            points: 0,
-                        }));
+                        start_fever(&mut seats, r.actor, f);
                     }
                     actor = Some(r.actor);
                 }
@@ -450,9 +481,19 @@ impl Replay {
                 }
                 Body::Kita(k) => {
                     let s = &mut seats[usize::from(k.actor)];
-                    merge_drawn(s);
-                    take(&mut s.hand, &k.pai).map_err(ctx)?;
+                    // ツモった牌を抜いた（D-146）：ツモった牌の方を除く（手を表にした後、見えないツモ `?` の代わりに手の同じ牌を除かない）
+                    if k.tsumogiri == Some(true) && s.drawn.is_some() {
+                        s.drawn = None;
+                    } else {
+                        merge_drawn(s);
+                        take(&mut s.hand, &k.pai).map_err(ctx)?;
+                    }
                     s.kita.push(k.pai.clone());
+                    // 立直の後の抜きでの昇格（v0.9）：掛け声の印はこの行から。フィーバーに入るのは抜きが通った時
+                    if let Some(f) = &k.fever {
+                        s.fever_reach = Some(Some(f.clone()));
+                        pending_kita_fever = Some((k.actor, f.clone()));
+                    }
                     actor = Some(k.actor);
                 }
                 Body::Dora(d) => dora.push(d.dora_indicator.clone()),
@@ -467,6 +508,13 @@ impl Replay {
                     let s = &mut seats[usize::from(h.actor)];
                     s.hand = h.hand.tehai.clone();
                     sort_tiles(&mut s.hand);
+                    // 局が続く和了（フィーバー）：手を表にし、ツモ和了ならこの後のツモ切りが和了牌
+                    if h.continues == Some(true) {
+                        s.hand_open = Some(true);
+                        if h.actor == h.target {
+                            tsumo_hora_seat = Some(h.actor);
+                        }
+                    }
                     if let Some(Some(f)) = s.fever.as_mut() {
                         f.wins += 1;
                         f.points += h.points;

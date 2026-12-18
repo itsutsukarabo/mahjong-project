@@ -25,4 +25,9 @@ fever_reach?: FeverStart | null,
 /**
  * 今その席はツモ切りしかできない（ほかの人のフィーバー中）。フィーバーのあるルールの卓には必ずある
  */
-tsumogiri_only?: boolean, };
+tsumogiri_only?: boolean, 
+/**
+ * 手を表にしている（フィーバーの人が和了して局が続いた後。和了の行で `hand` が本当の牌になり、局の終わりまで続く）。
+ * フィーバーのあるルールの卓には必ずある（2026-12-18）
+ */
+hand_open?: boolean, };

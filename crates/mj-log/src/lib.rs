@@ -1,4 +1,4 @@
-//! 牌譜（`docs/spec/LOG_FORMAT.md` v0.8）の読み書き・検証・情報の秘匿（redact）。
+//! 牌譜（`docs/spec/LOG_FORMAT.md` v0.9）の読み書き・検証・情報の秘匿（redact）。
 //!
 //! 検証と変換は `serde_json::Value` の上で行う。エンジン（`mj-core`）の型付きのイベントから
 //! 牌譜を作るのは [`write`]。
@@ -22,12 +22,16 @@ pub mod write;
 
 /// フィーバーのルールでない牌譜の版（天鳳三麻・雀魂三麻。LOG_FORMAT §3.1）
 pub const FORMAT_VERSION: &str = "0.6";
-/// フィーバーのルールの牌譜の版
-pub const FORMAT_VERSION_FEVER: &str = "0.8";
-/// フィーバーのルールの牌譜の前の版。宣言の印（`reach.fever`）がない。読むだけで、書かない
+/// フィーバーのルールの牌譜の版（0.9：立直の後の抜きでの昇格の印 `kita.fever`。オーナー 2026-12-18）
+pub const FORMAT_VERSION_FEVER: &str = "0.9";
+/// フィーバーのルールの牌譜の前の版。`kita.fever` がない（その頃のエンジンは抜きで昇格しない）。読むだけで、書かない
+pub const FORMAT_VERSION_FEVER_08: &str = "0.8";
+/// フィーバーのルールの牌譜の前の前の版。宣言の印（`reach.fever`）もない。読むだけで、書かない
 pub const FORMAT_VERSION_FEVER_OLD: &str = "0.7";
 /// 読める版
-pub const KNOWN_VERSIONS: [&str; 8] = ["0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8"];
+pub const KNOWN_VERSIONS: [&str; 9] = [
+    "0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9",
+];
 pub const HIDDEN: &str = "?";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,7 +49,7 @@ fn err<T>(msg: impl Into<String>) -> Result<T, LogError> {
     Err(LogError(msg.into()))
 }
 
-/// 牌譜に書く版（LOG_FORMAT §3.1、オーナー 2026-12-16）：フィーバーの欄・表記が出るルール（フィーバーの発動の条件・フィ萬とバ萬・虹 7・アリス）だけ 0.8。
+/// 牌譜に書く版（LOG_FORMAT §3.1、オーナー 2026-12-16・2026-12-18）：フィーバーの欄・表記が出るルール（フィーバーの発動の条件・フィ萬とバ萬・虹 7・アリス）だけ 0.9。
 /// ほかは 0.6 のまま（天鳳三麻・雀魂三麻の牌譜は 1 バイトも変わらない）
 pub fn format_version_for(rules: &Rules) -> &'static str {
     let r = &rules.tiles.rainbow_sevens;
@@ -68,7 +72,12 @@ pub fn check_version(version: &str, rules: &Rules) -> Result<(), LogError> {
     let fever = format_version_for(rules) == FORMAT_VERSION_FEVER;
     match (
         fever,
-        [FORMAT_VERSION_FEVER_OLD, FORMAT_VERSION_FEVER].contains(&version),
+        [
+            FORMAT_VERSION_FEVER_OLD,
+            FORMAT_VERSION_FEVER_08,
+            FORMAT_VERSION_FEVER,
+        ]
+        .contains(&version),
     ) {
         (true, false) => err(format!(
             "フィーバーのルールの牌譜なのに、版が {version} です。0.7 より前の試しのフィーバーの牌譜は読めません"
@@ -356,10 +365,18 @@ pub fn validate_full(events: &[Value]) -> Result<Report, LogError> {
     // 宣言の印（`reach.fever`）と発動の印（`reach_accepted.fever`）は同じ。違ってよいのは、宣言牌がロンされても立直が成り立つルール
     // （`riichi.no_deposit_on_deal_in = false`）で、発動の印がないときだけ。0.7 には宣言の印がない（LOG_FORMAT §4.7）
     let declared_marks = events[0]["format_version"] != FORMAT_VERSION_FEVER_OLD;
+    // 抜きでの昇格の印（`kita.fever`）は 0.9 から（LOG_FORMAT §4.7）
+    let kita_marks = events[0]["format_version"] == FORMAT_VERSION_FEVER;
     let mut declared: Option<&Value> = None;
     for (i, e) in events.iter().enumerate() {
         match e["type"].as_str() {
             Some("reach") => declared = Some(e),
+            Some("kita") if !kita_marks && e.get("fever").is_some() => {
+                return err(format!(
+                    "{:?}: kita.fever is only in a v{FORMAT_VERSION_FEVER} log",
+                    event_key(e)?
+                ));
+            }
             Some("reach_accepted") if declared_marks => {
                 let ronned = events.get(i + 1).is_some_and(|n| n["type"] == "hora");
                 let same = declared.take().is_some_and(|d| {

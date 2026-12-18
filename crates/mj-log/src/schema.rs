@@ -1,4 +1,4 @@
-//! 牌譜（LOG_FORMAT v0.8）と注釈の**型**。TS の型（`web/packages/log-types`）はここから生成する（手書きしない。REPO_LAYOUT §2）。
+//! 牌譜（LOG_FORMAT v0.9）と注釈の**型**。TS の型（`web/packages/log-types`）はここから生成する（手書きしない。REPO_LAYOUT §2）。
 //!
 //! - 読み書きの本体（`write.rs`・`redact`・検証）は `serde_json::Value` で扱う。この型は、牌譜を型として読む側
 //!   （牌譜の再生 [`crate::view`]、WASM、FE）のためのもの
@@ -193,7 +193,7 @@ pub struct ReachAccepted {
     pub fever: Option<FeverStart>,
 }
 
-/// `reach.fever`（v0.8）・`reach_accepted.fever`（v0.7）
+/// `reach.fever`（v0.8）・`reach_accepted.fever`（v0.7）・`kita.fever`（v0.9）
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(TS))]
 pub struct FeverStart {
@@ -243,6 +243,11 @@ pub struct Kita {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub tsumogiri: Option<bool>,
+    /// 立直の後のこの抜きでフィーバーに入る（フィーバーの人ならダブルに上がる）。抜きが通った時に入り、ロンされたら入らない
+    /// （v0.9、`fever.promote_on_kita`、LOG_FORMAT §4.7）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub fever: Option<FeverStart>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -1,6 +1,6 @@
-# LOG FORMAT — 牌譜（イベント列）形式 v0.8
+# LOG FORMAT — 牌譜（イベント列）形式 v0.9
 
-状態：**承認済みの方針（D-014・D-017・D-022・D-028・D-066・D-068・D-146）と、オーナーの決定（2026-12-16、フィーバー）に基づく v0.8**。天鳳三麻・雀魂三麻の牌譜は `"0.6"` のまま（§3.1）。
+状態：**承認済みの方針（D-014・D-017・D-022・D-028・D-066・D-068・D-146）と、オーナーの決定（2026-12-16・2026-12-18、フィーバー）に基づく v0.9**。天鳳三麻・雀魂三麻の牌譜は `"0.6"` のまま（§3.1）。
 
 ## 変更履歴
 | 版 | 内容 |
@@ -12,6 +12,7 @@
 | 0.6 | 任意の欄を1つ足した（既存の欄の意味と並びは変えていない。v0.5 以前の牌譜もそのまま読める。D-146）：`kita`・`ankan`・`kakan` の `tsumogiri`（直前にツモった牌〔嶺上牌を含む〕を使ったか、§4.1 の注）。全情報版・席視点版・公開情報版の全部に載る（§5） |
 | 0.7 | **フィーバーのルールの牌譜だけ**（2026-12-16、オーナー。FEVER_RULES_PLAN §16）。書く範囲と読む版の決まり（§3.1）／牌の表記：フィ萬 `Fm`・バ萬 `Bm`、虹 7 `7mn`・`7pn`・`7sn`（§3）／任意の欄：`reach_accepted.fever`、`hora` の `continues`・`drawn`・`alice_mode`・`alice_hits`・`alice_steps`、`ryukyoku.tenpai_bonus`（§4.7）。0.6 の牌譜の欄の意味と並びは変えていない。天鳳三麻・雀魂三麻の牌譜は 1 バイトも変わらない |
 | 0.8 | **フィーバーのルールの牌譜だけ**（2026-12-16、オーナー。FEVER_RULES_PLAN §19）。任意の欄を 1 つ足した：`reach.fever`（「フィーバーリーチ」の宣言の印、§4.7）。ほかは 0.7 と同じで、0.7 の牌譜も読める。注釈の任意の欄 `fever_reaches`（§6）も同じ時に足した。天鳳三麻・雀魂三麻の牌譜は `"0.6"` のままで、1 バイトも変わらない |
+| 0.9 | **フィーバーのルールの牌譜だけ**（2026-12-18、オーナー。RULES_SOURCE_FEVER §6）。任意の欄を 1 つ足した：`kita.fever`（立直の後の抜きでフィーバーに入る・ダブルに上がる印、§4.7。ルールのキー `fever.promote_on_kita`）。ほかは 0.8 と同じで、0.7・0.8 の牌譜も読める（その頃のルールには `fever.promote_on_kita` などのキーがなく、ない＝前の動きとして打ち直せる）。卓の状態の欄 `hand_open`・`tsumo_hora`（§4.7）も同じ時に足した。天鳳三麻・雀魂三麻の牌譜は `"0.6"` のままで、1 バイトも変わらない |
 | 0.4 | v0.3 の「局進行の実装に合わせた追加」（`hora.pao`、役満の `{id, yakuman}`、`melds` に暗槓、`ryukyoku.actor`、`game_end.settlement`・`tobi`）をオーナーが承認した（D-028）。**ルールの変更に合わせた追加**：後めくりのカンドラを打牌が通った後にめくるルール（`rules.dora.kan_dora_timing = "ankan_immediate_after_pass"`）での `dora` の位置（§4.1。打牌がロンされたら `dora` は出ない）／天和で和了牌を選ぶルール（`rules.yakuman.tenhou_win_tile = "best"`）では `hora.pai` が直前の `tsumo` の牌と違うことがある／`rules` に足したキー（`yakuman.pao_scope`・`pao_honba`・`pao_tsumo_honba`・`tenhou_win_tile`、`draws.keishiki_tenpai` は真偽値から文字列に） |
 
 ---
@@ -44,16 +45,16 @@
 - 席：`actor`/`target`/`seat` は**絶対席番号** `0..num_players-1`（席 0 = 起家）。点数・祝儀の配列は絶対席番号順
 
 ### 3.1 版（`game_start.format_version`）
-- **書く版**：フィーバーのルールの牌譜は `"0.8"`、ほかは `"0.6"`。フィーバーのルールとは、`fever.trigger_sevens > 0` か `fever.trigger_nuki` が空でない（発動の条件がある）、`tiles.manzu = "ones_sevens_fi_ba"`、`tiles.rainbow_sevens` が 1 枚以上、`alice.enabled = true` のどれかに当たるもの（フィ萬・バ萬・虹・アリスだけを使う試しのルールも含む）。決めるのは `mj_log` の 1 か所（`format_version_for`）
-- **読む版**：`"0.1"`〜`"0.8"`。フィーバーのルールの牌譜は `"0.7"` と `"0.8"`（0.7 には宣言の印 `reach.fever` がないので、フィーバーになる立直かは `reach_accepted` まで分からない）。知らない版の牌譜は、版の番号を書いた文で断る（黙って欄を捨てない）。`mj-log` の検査・再生・変換（redact）・卓の再生が見る。欄のない入力は 0.6 とみなす
-- **ルールと版が合わない牌譜は断る**：フィーバーのルールなのに 0.6 以前と書いてあるもの（0.7 より前に試しで作った牌譜。フィ萬が `3m`、虹 7 が `7mR` だった）は読み替えない。フィーバーのルールでないのに `"0.7"`・`"0.8"` と書いてあるものも断る
+- **書く版**：フィーバーのルールの牌譜は `"0.9"`、ほかは `"0.6"`。フィーバーのルールとは、`fever.trigger_sevens > 0` か `fever.trigger_nuki` が空でない（発動の条件がある）、`tiles.manzu = "ones_sevens_fi_ba"`、`tiles.rainbow_sevens` が 1 枚以上、`alice.enabled = true` のどれかに当たるもの（フィ萬・バ萬・虹・アリスだけを使う試しのルールも含む）。決めるのは `mj_log` の 1 か所（`format_version_for`）
+- **読む版**：`"0.1"`〜`"0.9"`。フィーバーのルールの牌譜は `"0.7"`・`"0.8"`・`"0.9"`（0.7 には宣言の印 `reach.fever` がないので、フィーバーになる立直かは `reach_accepted` まで分からない。0.7・0.8 には `kita.fever` がなく、あれば断る）。知らない版の牌譜は、版の番号を書いた文で断る（黙って欄を捨てない）。`mj-log` の検査・再生・変換（redact）・卓の再生が見る。欄のない入力は 0.6 とみなす
+- **ルールと版が合わない牌譜は断る**：フィーバーのルールなのに 0.6 以前と書いてあるもの（0.7 より前に試しで作った牌譜。フィ萬が `3m`、虹 7 が `7mR` だった）は読み替えない。フィーバーのルールでないのに `"0.7"`・`"0.8"`・`"0.9"` と書いてあるものも断る
 
 ## 4. イベント
 
 ### 4.1 一覧
 | type | 主なフィールド |
 |---|---|
-| `game_start` | `format_version`（`"0.6"`、フィーバーのルールなら `"0.8"`。§3.1）, `visibility`, `engine{name,version,git}`, `rules`（§4.3）, `seed{game_seed, rng}`, `players[{seat,name}]`, `standins`（任意。人の席を代わりの打ち手が打った所があるときだけ、下の注。古い牌譜では `standin`） |
+| `game_start` | `format_version`（`"0.6"`、フィーバーのルールなら `"0.9"`。§3.1）, `visibility`, `engine{name,version,git}`, `rules`（§4.3）, `seed{game_seed, rng}`, `players[{seat,name}]`, `standins`（任意。人の席を代わりの打ち手が打った所があるときだけ、下の注。古い牌譜では `standin`） |
 | `kyoku_start` | `bakaze`, `kyoku`(1〜), `honba`, `kyotaku`, `oya`, `scores`, `dora_indicator`, `tehais`（席ごと13枚・整列済み）, `wall`（§4.2）, `wall_salt`, `wall_commit` |
 | `tsumo` | `actor`, `pai`, `rinshan`（省略時 false。槓・北抜きの補充） |
 | `dahai` | `actor`, `pai`, `tsumogiri` |
@@ -61,7 +62,7 @@
 | `chi` / `pon` / `daiminkan` | `actor`, `target`, `pai`, `consumed` |
 | `ankan` | `actor`, `consumed`, `tsumogiri`（v0.6） |
 | `kakan` | `actor`, `pai`（加えた牌）, `consumed`（元のポンの3枚）, `tsumogiri`（v0.6） |
-| `kita` | `actor`, `pai`, `tsumogiri`（v0.6） |
+| `kita` | `actor`, `pai`, `tsumogiri`（v0.6）, `fever`（任意。立直の後のこの抜きでフィーバーに入る・ダブルに上がるとき〔v0.9〕、§4.7） |
 | `dora` | `dora_indicator` |
 | `hora` | `actor`, `target`（ツモは actor と同じ）, `pai`（和了牌）, `hand{tehai, melds}`, `yaku`（役は `{id, han}`、役満は `{id, yakuman}`＝倍数）, `han`（合計。役満なら 0）, `fu`, `yakuman`（役満の倍数の合計。数え役満は 1）, `limit`（任意。点数の区分、下の注）, `points`（和了者が受け取る手の値。本場・供託を除く）, `ura_indicators`（立直していなければ空）, `alice_flipped`（任意。アリスでめくった牌、下のフィーバーの注）, `alice_mode`・`alice_hits`・`alice_steps`・`drawn`・`continues`（v0.7、§4.7）, `pao`（包の人。あるときだけ）, `deltas`, `scores` |
 | `ryukyoku` | §4.4（九種九牌なら宣言者 `actor`。フィーバーに入った局なら `tenpai_bonus`〔v0.7、§4.7〕） |
@@ -190,11 +191,12 @@
   - 理由：シードはデュプリケート評価や対局の作り直しのために公開・共有することがある。塩をシードから作ると、シードを知る人がコミットから牌山を逆算・照合できてしまい、コミットの意味がなくなる
 - 公開情報版にはコミットだけを載せる。対局後に全情報版を公開すれば、牌山が途中で差し替えられていないことを誰でも確かめられる
 
-### 4.7 フィーバーの欄（v0.7。`reach.fever` は v0.8）
+### 4.7 フィーバーの欄（v0.7。`reach.fever` は v0.8、`kita.fever` は v0.9）
 | イベント | 欄 | 型 | いつ書く | 意味 |
 |---|---|---|---|---|
 | `reach` | `fever` | `{"double": bool}` | フィーバーになる立直（「フィーバーリーチ」）の宣言のとき（v0.8） | `actor` が「フィーバーリーチ」を宣言した。`double` は「ダブルフィーバーリーチ」（ダブル立直ではない）。**フィーバーに入ったという意味ではない**（入ったかは `reach_accepted.fever`）。行は宣言牌の `dahai` の前なので、ほかの席は宣言牌にロンするかを選ぶ前に知る |
 | `reach_accepted` | `fever` | `{"double": bool}` | この立直でフィーバーに入ったとき | `actor` がフィーバーに入った。`double` はダブルフィーバー。**立直が成り立った時**に書く（宣言牌でロンされたらフィーバーに入らず、書かない）。前の `reach.fever` と同じ値 |
+| `kita` | `fever` | `{"double": bool}` | 立直が成り立った後の抜きで、発動の条件（ダブルの条件）を満たしたとき（v0.9、`rules.fever.promote_on_kita = true`） | フィーバーの人でなければ、この抜きでフィーバーに入る（`double` はダブルフィーバー）。フィーバーの人なら、ダブルに上がる（`double` は必ず true）。**入るのは抜きが通った時**で、抜きがロン（国士無双）されたら入らない（次の行が `hora`）。`reach_accepted.fever` のような発動の行は別にない。立直の後の抜きは選択肢が 1 つで自動なので、判断の行（注釈）はない |
 | `hora` | `continues` | bool | `rules.fever` に発動の条件があるルールの和了で必ず | true なら、この和了の後も局が続く（フィーバーの人の和了）。次に来るのは、ツモ和了なら和了した人のツモ切りの `dahai`、ロンなら打った人の次の席の `tsumo`（山が尽きていれば `ryukyoku`。後めくりの `dora` が先に入ることがある）。false なら次は、同時和了のほかの `hora` か `kyoku_end` |
 | `hora` | `drawn` | 牌 | `pai` と違う牌を引いてツモ和了したとき | 実際に引いた牌（白ポッチ、ダブルフィーバーの三元牌）。`pai` は和了牌として選んだ牌。局が続くときにツモ切りするのは `drawn` の牌。天和で和了牌を選ぶルール（`rules.yakuman.tenhou_win_tile = "best"`）には使わない |
 | `hora` | `alice_mode` | string | `alice_flipped` があるとき | 使った判定：`alice_alice`・`tulip_alice`・`tulip_tulip`（`rules.alice.mode_*` の値） |
@@ -203,9 +205,14 @@
 | `ryukyoku` | `tenpai_bonus` | int[人数] | フィーバーに入った局の流局で必ず（動きがなければ全員 0） | テンパイ賞の点の動き（合計 0）。**`deltas` に含まれている**ので、足し直さない。動くのはフィーバーの人が 1 回も和了していないときだけ |
 
 - **宣言と発動の行の並び**：通ったとき `reach`（`fever`）→ `dahai` →（後めくりの `dora`）→ `reach_accepted`（`fever`）。ロンされたとき `reach`（`fever`）→ `dahai` → `hora` で、発動の印はどこにも出ない。検査（`validate_full`）は、0.8 の牌譜で 2 つの印が同じことを見る。再生は、宣言の印がエンジンの答えと同じことも見る
+- **抜きでの昇格の行の並び**（v0.9）：通ったとき `kita`（`fever`）→（後めくりの `dora`）→ `tsumo`（`rinshan`）。補充のツモから、フィーバーの人の和了は局が続く和了になり、ほかの席はツモ切りだけになる。ロンされたとき `kita`（`fever`）→ `hora`。再生（`replay_strict`）は、`kita.fever` がエンジンの答えと同じことを見る
 - 1 局に `hora` が何回も出る。`hora.deltas` の合計は、どの回も和了した人が受け取った供託の分だけ（供託を除けば 0）で、点数の合計の式（§4.1 のレーキの注）は変わらない
 - どの欄も任意の欄で、フィーバーのルールでない牌譜には書かない
 - **卓の状態の `seats[].fever_reach`**（v0.8 と同じ時、2026-12-16）：牌譜の行ではなく、牌譜から作る卓の状態（`mj_log::view` の `SeatView`。牌譜再生・配信・対戦の画面が読む）の欄。`reach.fever` の行から入り、値は同じ `{"double": bool}`、宣言していなければ `null`。局の終わりまで残り、宣言牌がロンされても残る（そのとき `fever` は `null` のまま）。0.7 の牌譜には宣言の印がないので、`reach_accepted` の行で入る。フィーバーのないルールの卓には欄がない
+- **卓の状態の、抜きでの昇格**（v0.9）：`kita.fever` の行で `fever_reach` に同じ値が入る（掛け声の印。ロンされても残る）。席の `fever` とほかの席の `tsumogiri_only` は、次の行が `hora` でなければ次の行の卓から入る。フィーバーの人の `kita.fever` は `fever.double` を true にする
+- **卓の状態の `seats[].hand_open`**（v0.9 と同じ時、2026-12-18）：局が続く和了（`hora.continues = true`）の行から局の終わりまで、和了者が true。手（`hand`）はその行で `hora.hand.tehai` の本当の牌になり、その後の自動の暗槓・抜き・ツモ切りの行で変わる（見えない人のツモは `?` の `drawn` のまま）。フィーバーのあるルールの卓には必ずあり（ほかは false）、フィーバーのないルールの卓には欄がない
+- **卓の状態の `seats[].river[].tsumo_hora`**（同じ時）：局が続くツモ和了の直後の、和了者のツモ切りの牌（和了牌。白ポッチで和了したら白ポッチ）だけに `true`。ほかの牌には欄がない（フィーバーのないルールの卓は変わらない）。ロンされた牌は今までどおり `ron`
+- **通信が切れて戻った時の卓の状態**：対戦のサーバーの `resume`（`web/apps/game-server/src/match.ts`）は、その席の視点の牌譜の行から `mj_log::view::Replay` で卓の状態を作り直す（`crates/mj-wasm/src/game.rs` の `update`）ので、上の欄（`fever_reach`・`fever`・`tsumogiri_only`・`hand_open`・`tsumo_hora`）は途中から入っても同じ値になる。欄を足すときは、牌譜の行から作れる形に限る（画面の側に別の状態を持たない）
 - 例：`{"type":"reach","actor":1,"fever":{"double":false}}`、`{"type":"reach_accepted","actor":1,"scores":[0,-1,0],"kyotaku":1,"fever":{"double":false}}`（共通の欄は省略。数字は形の例）
 
 ## 5. 全情報版・席視点版・公開情報版
@@ -306,7 +313,7 @@ AI の判断の記録・行動確率・価値の推定などは牌譜に混ぜ�
 - Rust 側の検証：`cargo test -p mj-log`（`redact(全情報版)` が `sample_public.jsonl` と1行ずつ一致、`wall_commit` の再計算、`rules` が `Rules` として読めること）
 - ルール：`rules/tenhou-sanma.toml`（天鳳三麻相当のプリセットそのまま）
 - 牌山は手で組んだもの（`seed.rng = "manual"`）
-- **フィーバーの見本（v0.8）**：`fever_full.jsonl`（全情報版）・`fever_seat1.jsonl`（席 1 の視点）・`fever_public.jsonl`（公開版）。フィーバー三麻のプリセットの 1 局で、普通の立直とフィーバーリーチの宣言・発動・局が続く和了・引いた牌と違う和了牌（`drawn`）・抜き・アリス・流局（`tenpai_bonus`）が入っている。作り直しと確かめは `crates/mj-log/tests/f15_fever_log.rs` の `fever_samples_are_up_to_date`（`MJ_UPDATE_SAMPLES=1` で作り直す）
+- **フィーバーの見本（v0.9）**：`fever_full.jsonl`（全情報版）・`fever_seat1.jsonl`（席 1 の視点）・`fever_public.jsonl`（公開版）。フィーバー三麻のプリセットの 1 局で、普通の立直とフィーバーリーチの宣言・発動・局が続く和了・引いた牌と違う和了牌（`drawn`）・抜き・アリス・流局（`tenpai_bonus`）が入っている。作り直しと確かめは `crates/mj-log/tests/f15_fever_log.rs` の `fever_samples_are_up_to_date`（`MJ_UPDATE_SAMPLES=1` で作り直す）
 
 流れ：東1局・親=席0。席1が北抜き → 席0が席2の中をポン → 席1が立直 → 席0の白を席2がポンせず見送り（注釈） → 席1のツモ切り 9s を席0がロン（中・ドラ2、3翻30符、親 5800＋供託 1000）。
 

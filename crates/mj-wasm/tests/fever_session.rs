@@ -80,7 +80,7 @@ fn fever_games_run_to_the_end_and_the_fields_follow_the_log() {
         let log = mj_log::parse_jsonl(&s.finished_log().unwrap()).unwrap();
         mj_log::validate_full(&log).unwrap();
         mj_log::replay::replay_strict(&log).unwrap_or_else(|e| panic!("seed {seed}: {e:?}"));
-        assert_eq!(log[0]["format_version"], "0.8");
+        assert_eq!(log[0]["format_version"], "0.9");
         assert_eq!(lines.len(), log.len());
 
         // 1 つずつ数え直して比べる。フィーバーの印は reach_accepted の行から

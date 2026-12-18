@@ -208,8 +208,14 @@ pub fn event_body(e: &Event) -> Value {
             actor,
             pai,
             tsumogiri,
+            fever,
         } => {
-            json!({"type": "kita", "actor": actor, "pai": pai.to_string(), "tsumogiri": tsumogiri})
+            let mut o = json!({"type": "kita", "actor": actor, "pai": pai.to_string(), "tsumogiri": tsumogiri});
+            // v0.9：立直の後のこの抜きでフィーバーに入る・ダブルに上がる（`fever.promote_on_kita`、LOG_FORMAT §4.7）
+            if let Some(double) = fever {
+                o["fever"] = json!({"double": double});
+            }
+            o
         }
         Event::Dora { dora_indicator } => {
             json!({"type": "dora", "dora_indicator": dora_indicator.to_string()})

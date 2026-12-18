@@ -1,4 +1,4 @@
-//! 牌譜 v0.8・v0.7（LOG_FORMAT §3・§3.1・§4.7・§5、F1-5a の区切り 3、オーナー 2026-12-16）。
+//! 牌譜 v0.9・v0.8・v0.7（LOG_FORMAT §3・§3.1・§4.7・§5、F1-5a の区切り 3、オーナー 2026-12-16）。
 //! フィーバーの対局を 書く → 検査 → 厳しい再生 → 席視点版・公開版 → 卓 と通し、欄の中身を牌譜のイベントだけから確かめる。
 //! 天鳳三麻・雀魂三麻の牌譜は 0.6 のままで、フィーバーの欄・表記が出ない（1 バイトも変わらないことは `golden_games.rs`）。
 
@@ -111,13 +111,13 @@ struct Seen {
 }
 
 #[test]
-fn fever_logs_are_v08_and_replay_strictly() {
+fn fever_logs_are_v09_and_replay_strictly() {
     let rules = presets::fever_sanma();
     let mut seen = Seen::default();
     // 175 はダブルフィーバーの局、98 はテンパイ賞の動いた局（0〜1499 で測った）
     for seed in (0..60).chain([98, 175, RONNED]) {
         let log = play(&rules, seed, 80);
-        assert_eq!(log[0]["format_version"], "0.8");
+        assert_eq!(log[0]["format_version"], "0.9");
         validate_full(&log).unwrap_or_else(|e| panic!("seed {seed}: {e}"));
         replay_strict(&log).unwrap_or_else(|e| panic!("seed {seed}: {e}"));
         let text = to_jsonl(&log);
@@ -239,6 +239,24 @@ fn check_fields(log: &[Value], seed: u64, seen: &mut Seen) {
                 }
                 seen.declared += u32::from(mark.is_some());
                 seen.plain_reach += u32::from(mark.is_none());
+            }
+            // 立直の後の抜きで入る・ダブルに上がる（v0.9、`kita.fever`）。抜きがロンされたら入らない
+            "kita" if e.get("fever").is_some() => {
+                let ronned = next == Some("hora");
+                if !ronned {
+                    let double = e["fever"]["double"].as_bool().unwrap();
+                    match fever {
+                        Some((s, _)) => {
+                            assert_eq!(s, e["actor"].as_u64().unwrap(), "{at}");
+                            assert!(double, "{at}");
+                        }
+                        None => {
+                            fever = Some((e["actor"].as_u64().unwrap(), 0));
+                            seen.fever += 1;
+                        }
+                    }
+                    seen.double += u32::from(double);
+                }
             }
             "reach_accepted" => {
                 if let Some(f) = e.get("fever") {
@@ -401,6 +419,11 @@ fn check_views(log: &[Value], seed: u64) {
             for (x, y) in a.seats.iter().zip(&b.seats) {
                 assert_eq!((&x.fever, x.tsumogiri_only), (&y.fever, y.tsumogiri_only));
                 assert_eq!(x.fever_reach, y.fever_reach);
+                assert_eq!(x.hand_open, y.hand_open);
+                let marks = |r: &[mj_log::view::RiverTile]| {
+                    r.iter().map(|t| t.tsumo_hora).collect::<Vec<_>>()
+                };
+                assert_eq!(marks(&x.river), marks(&y.river));
             }
         }
     }
@@ -408,7 +431,23 @@ fn check_views(log: &[Value], seed: u64) {
     let kyoku: Vec<&Value> = log.iter().filter(|e| e["kyoku_idx"] == 0).collect();
     let (mut who, mut wins, mut points) = (None, 0u64, 0i64);
     let mut declared = vec![Value::Null; 3];
+    // 立直の後の抜きでの昇格（v0.9、`kita.fever`）：印はその行から、入る・ダブルに上がるのは次の行が和了でない時
+    let mut pending: Option<(u64, Value)> = None;
     for (e, t) in kyoku.iter().zip(&states) {
+        if let Some((a, d)) = pending.take()
+            && e["type"] != "hora"
+        {
+            match &mut who {
+                Some((w, now)) if *w == a => *now = json!(now == &json!(true) || d == json!(true)),
+                _ => who = Some((a, d)),
+            }
+        }
+        if e["type"] == "kita"
+            && let Some(f) = e.get("fever")
+        {
+            declared[e["actor"].as_u64().unwrap() as usize] = f.clone();
+            pending = Some((e["actor"].as_u64().unwrap(), f["double"].clone()));
+        }
         if e["type"] == "reach"
             && let Some(f) = e.get("fever")
         {
@@ -469,6 +508,8 @@ fn tenhou_and_mjsoul_logs_stay_v06_without_the_new_fields() {
                 let s = &v["seats"][0];
                 assert!(s.get("fever").is_none() && s.get("tsumogiri_only").is_none());
                 assert!(s.get("fever_reach").is_none());
+                assert!(s.get("hand_open").is_none());
+                assert!(!v.to_string().contains("tsumo_hora"));
             }
         }
     }
@@ -495,16 +536,16 @@ fn readers_refuse_unknown_versions_and_versions_that_do_not_fit_the_rules() {
     };
     let fever = play(&presets::fever_sanma(), 1, 80);
     let tenhou = play(&presets::tenhou_sanma(), 1, 80);
-    for v in ["0.9", "1.0", "x", ""] {
+    for v in ["1.0", "x", ""] {
         refused(&with(&fever, v), "読めません");
         refused(&with(&tenhou, v), "読めません");
     }
     // 知らない版は、知らないルールのキーがあっても版の文で断る
-    let mut newer = with(&tenhou, "0.9");
+    let mut newer = with(&tenhou, "1.0");
     newer[0]["rules"]["table"]["no_such_key"] = json!(1);
-    refused(&newer, "0.9");
+    refused(&newer, "1.0");
     refused(&with(&fever, "0.6"), "試しのフィーバー");
-    for v in ["0.7", "0.8"] {
+    for v in ["0.7", "0.8", "0.9"] {
         refused(&with(&tenhou, v), "フィーバーのルールの牌譜だけ");
     }
     // 欄がないときは 0.6 とみなす：天鳳三麻は読め、フィーバーは断る
@@ -518,6 +559,15 @@ fn readers_refuse_unknown_versions_and_versions_that_do_not_fit_the_rules() {
         validate_full(&with(&tenhou, v)).unwrap();
         Replay::from_jsonl(&to_jsonl(&with(&tenhou, v))).unwrap();
     }
+}
+
+/// 0.9 より前のルール：2026-12-18 の 3 つのキーがない（＝ false。牌譜の `rules` にも書かれない）
+fn before_0_9() -> Rules {
+    let mut r = presets::fever_sanma();
+    r.fever.promote_on_kita = false;
+    r.fever.auto_kan_kita = false;
+    r.riichi.auto_win_after_riichi = false;
+    r
 }
 
 /// 前の版の牌譜：宣言の印を消して 0.7 と書いたもの（0.7 の書き手が出していた形）
@@ -535,7 +585,7 @@ fn as_v07(log: &[Value]) -> Vec<Value> {
 fn v07_fever_logs_are_still_read() {
     let mut waits = 0;
     for seed in (0..20).chain([175, RONNED]) {
-        let log = play(&presets::fever_sanma(), seed, 80);
+        let log = play(&before_0_9(), seed, 80);
         let old = as_v07(&log);
         validate_full(&old).unwrap_or_else(|e| panic!("seed {seed}: {e}"));
         replay_strict(&old).unwrap_or_else(|e| panic!("seed {seed}: {e}"));
@@ -647,9 +697,9 @@ fn annotations_can_carry_the_marks_of_the_candidates() {
     assert!(ds.iter().all(|d| d.fever_reaches.is_none()));
 }
 
-/// 0.8 と書くのは、フィーバーの発動・フィ萬とバ萬・虹・アリスのどれかがあるルール（オーナー 2026-12-16）
+/// 0.9 と書くのは、フィーバーの発動・フィ萬とバ萬・虹・アリスのどれかがあるルール（オーナー 2026-12-16・2026-12-18）
 #[test]
-fn only_rules_with_fever_things_write_v08() {
+fn only_rules_with_fever_things_write_v09() {
     let v = |r: &Rules| mj_log::format_version_for(r);
     let t = presets::tenhou_sanma();
     assert_eq!(
@@ -661,19 +711,19 @@ fn only_rules_with_fever_things_write_v08() {
         ("0.6", "0.6", "0.6")
     );
     let f = presets::fever_sanma();
-    assert_eq!(v(&f), "0.8");
+    assert_eq!(v(&f), "0.9");
     let mut r = t.clone();
     r.tiles.rainbow_sevens.p = 1;
-    assert_eq!(v(&r), "0.8");
+    assert_eq!(v(&r), "0.9");
     let mut r = t.clone();
     r.alice.enabled = true;
-    assert_eq!(v(&r), "0.8");
+    assert_eq!(v(&r), "0.9");
     let mut r = t.clone();
     r.tiles.manzu = f.tiles.manzu;
-    assert_eq!(v(&r), "0.8");
+    assert_eq!(v(&r), "0.9");
     let mut r = t.clone();
     r.fever.trigger_sevens = 3;
-    assert_eq!(v(&r), "0.8");
+    assert_eq!(v(&r), "0.9");
     // 赤 7・白ポッチ・レーキだけでは 0.6（0.6 で書ける）
     let mut r = t;
     r.tiles.red_sevens.p = 1;
