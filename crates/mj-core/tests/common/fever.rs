@@ -140,10 +140,21 @@ promote_on_kita = true
 auto_kan_kita = true
 ";
 
-/// フィーバー三麻のプリセットと全部のキーで同じルール（[`fever`] に [`FEVER_AFTER_RIICHI`] を入れたもの）
+/// 2026-12-19 に足したキー（オーナーの決定、RULES_SOURCE_FEVER の元の文）：白ポッチの和了牌・四暗刻単騎の翻。[`fever`] は足す前の動作のまま
+pub const FEVER_2026_12_19: &str = "
+[pocchi]
+win_tile = 'points_then_alice'
+[yakuman]
+suuankou_han_tanki = true
+";
+
+/// フィーバー三麻のプリセットと全部のキーで同じルール（[`fever`] に [`FEVER_AFTER_RIICHI`]・[`FEVER_2026_12_19`] を入れたもの）
 #[allow(dead_code)]
 pub fn fever_preset() -> Rules {
-    presets::with(&fever(), FEVER_AFTER_RIICHI)
+    presets::with(
+        &presets::with(&fever(), FEVER_AFTER_RIICHI),
+        FEVER_2026_12_19,
+    )
 }
 
 pub fn fever_with(o: &str) -> Rules {

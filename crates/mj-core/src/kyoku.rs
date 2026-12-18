@@ -1107,14 +1107,18 @@ impl Kyoku {
         (pocchi || sangen).then_some(t)
     }
 
-    /// 白ポッチとして和了するときの和了牌（Q-A8・Q-A29）：和了の形になる牌のすべて（5 枚目も）のうち、裏ドラ・アリスまで数えた
-    /// 点が一番高い牌。同じ点なら牌の番号の小さい方。印は、その種類に赤があれば赤、なければふつうの牌（虹にはしない）
+    /// 白ポッチとして和了するときの和了牌（Q-A8・Q-A29）：和了の形になる牌のすべて（5 枚目も）のうち、`pocchi.win_tile` で選ぶ。
+    /// `max_with_alice` は裏ドラ・アリスまで数えた点が一番高い牌、`points_then_alice` は裏ドラまで（アリスなし）の点が一番高い牌で、
+    /// 同じ点の中ではアリスまで数えた点が一番高い牌（2026-12-19）。どちらも、なお同じなら牌の番号の小さい方。
+    /// 印は、その種類に赤があれば赤、なければふつうの牌（虹にはしない）
     fn pocchi_win_tile(&self, seat: u8, rinshan: bool) -> Option<Tile> {
         let drawn = self.drawn_as_pocchi(seat)?;
         let mut rest = self.players[usize::from(seat)].clone();
         rest.remove(drawn);
         let tiles = &self.rules.tiles;
-        let mut best: Option<(i32, Tile)> = None;
+        let first = self.rules.pocchi.win_tile == crate::rules::PocchiWinTile::PointsThenAlice;
+        // 比べる値：(先に比べる点, 次に比べる点)。`max_with_alice` は 2 つとも、アリスまで数えた点
+        let mut best: Option<((i32, i32), Tile)> = None;
         for k in agari::mask_kinds(self.forms.waits_with_fifth(&rest.c, rest.melds.is_empty())) {
             let reds = match k.num() {
                 Some(5) => &tiles.red_fives,
@@ -1138,8 +1142,14 @@ impl Kyoku {
             };
             let hits = self.alice_for(&p, t, true).map_or(0, |a| a.hits);
             let gain = self.hora_gain(seat, None, &r, None, true, hits).0[usize::from(seat)];
-            if best.is_none_or(|(g, _)| gain > g) {
-                best = Some((gain, t));
+            let key = if first {
+                let plain = self.hora_gain(seat, None, &r, None, true, 0).0[usize::from(seat)];
+                (plain, gain)
+            } else {
+                (gain, gain)
+            };
+            if best.is_none_or(|(g, _)| key > g) {
+                best = Some((key, t));
             }
         }
         best.map(|(_, t)| t)

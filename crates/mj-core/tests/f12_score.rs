@@ -125,6 +125,49 @@ impl<'a> Win<'a> {
 }
 
 #[test]
+fn suuankou_tanki_follows_its_key() {
+    // 2026-12-19（オーナーの決定、元の文「4 アンコのみ 30」）：`yakuman.suuankou_han_tanki = true` なら単騎も 30 翻。
+    // ほかの役満と重なれば 40 翻（フィーバーは複合なしで、点の大きい方の 1 つ）。false（足す前の動作）なら単騎は 40 翻
+    let on = fever_with("[yakuman]\nsuuankou_han_tanki = true");
+    let off = fever();
+    let suuankou = "2p 2p 2p 4p 4p 4p 6s 6s 6s 8s 8s 8s W W";
+    // 四暗刻単騎 ＋ 字一色
+    let tsuuiisou = "E E E S S S W W W F F F C C";
+    for (what, rules, hand, win, tsumo, pay) in [
+        ("tanki ron, key on", &on, suuankou, "W", false, 60),
+        ("tanki tsumo, key on", &on, suuankou, "W", true, 30),
+        ("not tanki, key on", &on, suuankou, "8s", true, 30),
+        ("tanki + tsuuiisou, key on", &on, tsuuiisou, "C", false, 80),
+        ("tanki ron, key off", &off, suuankou, "W", false, 80),
+        (
+            "tanki + tsuuiisou, key off",
+            &off,
+            tsuuiisou,
+            "C",
+            false,
+            80,
+        ),
+    ] {
+        let w = Win::new(rules, hand, win);
+        let w = if tsumo { w.tsumo() } else { w };
+        let (res, d) = w.points();
+        assert_eq!(res.limit, Limit::Yakuman, "{what} {res:?}");
+        if tsumo {
+            assert_eq!(d, vec![-pay, 2 * pay, -pay], "{what} {res:?}");
+        } else {
+            assert_eq!(d, vec![0, pay, -pay], "{what} {res:?}");
+        }
+    }
+    // `fu_han`（天鳳三麻）では使わない：キーを入れても点は同じ
+    let t = presets::tenhou_sanma();
+    let tk = presets::with(&t, "[yakuman]\nsuuankou_han_tanki = true");
+    assert_eq!(
+        Win::new(&t, suuankou, "W").points().1,
+        Win::new(&tk, suuankou, "W").points().1
+    );
+}
+
+#[test]
 fn hand_counted_points_of_han_linear() {
     let r = fever();
     // (説明, 和了, 和了者の受け取り, 支払い〔ロンは放銃者、ツモは 1 人分〕)

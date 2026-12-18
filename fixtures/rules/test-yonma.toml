@@ -157,6 +157,7 @@ kokushi_ron_on_ankan = false
 tenhou_win_tile = "drawn"                # majiang-core（和了牌はツモった牌）
 han_value = 40                           # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
 suuankou_han = 30                        # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
+suuankou_han_tanki = false               # 本PJ（今の動作のまま。2026-12-19 に足したキー）
 
 [chips]
 enabled = false
@@ -200,6 +201,7 @@ auto_kan_kita = false                    # 本PJ（今の動作のまま。2026-
 
 [pocchi]
 auto_tsumo_after_riichi = false          # 本PJ（今の動作のまま。2026-12-15 に足したキー、段 F1-4）
+win_tile = "max_with_alice"              # 本PJ（今の動作のまま。2026-12-19 に足したキー）
 
 [log_visibility]
 ankan = "open"

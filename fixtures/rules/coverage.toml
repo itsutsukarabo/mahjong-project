@@ -1560,3 +1560,23 @@ tests = ["mj-core::a_pull_after_riichi_starts_fever_and_the_replacement_tsumo_is
 key = "fever.auto_kan_kita"
 value = "false"
 tests = ["mj-core::the_keys_off_keep_the_old_behavior"]
+
+[[case]]
+key = "pocchi.win_tile"
+value = "points_then_alice"
+tests = ["mj-core::points_then_alice_puts_the_points_before_the_hits"]
+
+[[case]]
+key = "pocchi.win_tile"
+value = "max_with_alice"
+tests = ["mj-core::points_then_alice_puts_the_points_before_the_hits", "mj-core::alice_hits_choose_the_winning_tile"]
+
+[[case]]
+key = "yakuman.suuankou_han_tanki"
+value = "true"
+tests = ["mj-core::suuankou_tanki_follows_its_key"]
+
+[[case]]
+key = "yakuman.suuankou_han_tanki"
+value = "false"
+tests = ["mj-core::suuankou_tanki_follows_its_key", "mj-core::hand_counted_points_of_han_linear"]

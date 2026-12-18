@@ -36,7 +36,9 @@ def test_rules_ext_is_separate_from_policy():
                         # 同じく、混全帯么九・純全帯么九・混老頭の翻（門前・副露）と足した役満 4 つが yaku の位置に
                         "yaku.han.chanta_closed", "yaku.han.chanta_open", "yaku.han.junchan_closed", "yaku.han.junchan_open",
                         "yaku.han.honroutou_closed", "yaku.han.honroutou_open", *["yaku.extra_yakuman"] * 4,
-                        "yaku.riichi_only_ron_yakuman", "yakuman.han_value", "yakuman.suuankou_han", *["rake.mode"] * 2, "rake.min", "rake.unit", "rake.max",
+                        "yaku.riichi_only_ron_yakuman", "yakuman.han_value", "yakuman.suuankou_han",
+                        # 2026-12-19（フィーバー、オーナーの決定）：四暗刻単騎の翻が yakuman の位置（59 番）に
+                        "yakuman.suuankou_han_tanki", *["rake.mode"] * 2, "rake.min", "rake.unit", "rake.max",
                         # 2026-12-15（段 F1-4 の 2 つ目）：フィーバーのレーキ（和了 1 回あたり・上限）が rake の位置に
                         "rake.fever_per_win", "rake.fever_max",
                         # 2026-12-14（段 F1-3 の 1 つ目）：アリス（真偽）、判定の種類 3 つ（各 3 値）、転落カウントの初期値（2 値）が末尾に
@@ -53,13 +55,17 @@ def test_rules_ext_is_separate_from_policy():
                         "fever.double_sangen_as_pocchi",
                         # 2026-12-18（フィーバー、オーナーの決定）：抜きでの昇格、フィーバーの人の暗槓・抜きは自動（fever の末尾）
                         "fever.promote_on_kita", "fever.auto_kan_kita",
-                        "pocchi.auto_tsumo_after_riichi"]
+                        "pocchi.auto_tsumo_after_riichi",
+                        # 2026-12-19（フィーバー、オーナーの決定）：白ポッチの和了牌の決め方（max_with_alice・points_then_alice）が末尾に
+                        *["pocchi.win_tile"] * 2]
         ext = list(env.rules_ext)
-        assert len(ext) == len(keys) == 92
+        assert len(ext) == len(keys) == 95
+        # 2026-12-19 の 2 つも足す前の値：四暗刻単騎 0（59 番）、白ポッチの和了牌は max_with_alice（one-hot の 1 つ目）
+        assert ext[59] == 0.0 and ext[93:95] == [1.0, 0.0]
         # アリスなし。判定の種類の既定は tulip_tulip（3 つ目）・tulip_alice（2 つ目）・alice_alice（1 つ目）、転落は rainbow_count（1 つ目）
-        assert ext[66:79] == [0.0] + [0.0, 0.0, 1.0] + [0.0, 1.0, 0.0] + [1.0, 0.0, 0.0] + [1.0, 0.0] + [0.0]
+        assert ext[67:80] == [0.0] + [0.0, 0.0, 1.0] + [0.0, 1.0, 0.0] + [1.0, 0.0, 0.0] + [1.0, 0.0] + [0.0]
         # フィーバーなし（テンパイ賞は使わない数のキーの既定 5）。2026-12-18 の 3 つ（立直の後の和了の強制は 27 番）も足す前の値 0
-        assert ext[79:87] == [0.0] * 8 and ext[87] > 0 and ext[88:] == [0.0] * 4
+        assert ext[80:88] == [0.0] * 8 and ext[88] > 0 and ext[89:93] == [0.0] * 4
         assert ext[keys.index("riichi.auto_win_after_riichi")] == 0.0
         # 点数の方式 fu_han・レーキ none は one-hot の 1 つ目
         assert ext[0:2] == [1.0, 0.0] and ext[keys.index("rake.mode"):][:2] == [1.0, 0.0]
@@ -89,15 +95,15 @@ def test_tile_items_of_f1_1a_go_to_rules_ext():
 
 
 def test_rules_ext_new_keys_by_rule_name():
-    """rules_ext の 92 列のうち D-173 で足した 3 列（28・29・42 番。2026-12-18 に 27 番へ立直の後の和了の強制が入る前は 27・28・41 番）の値を、直した名前・凍結の名前で（SANMA_RULES_FIX_PLAN §1 の 8・9、§8 の 2）。
-    ほかの 89 列は 4 つの名前で同じ（直した値の違いは policy の rules 区画に出る）"""
+    """rules_ext の 95 列（2026-12-19 に四暗刻単騎の 59 番・白ポッチの和了牌の 93・94 番が入った）のうち D-173 で足した 3 列（28・29・42 番。2026-12-18 に 27 番へ立直の後の和了の強制が入る前は 27・28・41 番）の値を、直した名前・凍結の名前で（SANMA_RULES_FIX_PLAN §1 の 8・9、§8 の 2）。
+    ほかの 92 列は 4 つの名前で同じ（直した値の違いは policy の rules 区画に出る）"""
     keys = list(mj_py.rule_ext_keys())
-    assert len(keys) == 92
+    assert len(keys) == 95
     new = ["dora.chankan_precedes_pending_kan_dora", "dora.kita_ron_precedes_pending_kan_dora", "draws.kita_after_fourth_kan_aborts"]
     assert [keys.index(k) for k in new] == [28, 29, 42]
     want = {"tenhou-sanma": [1.0, 1.0, 1.0], "mjsoul-sanma": [0.0, 0.0, 0.0], "tenhou-sanma-v1": [0.0, 1.0, 0.0], "mjsoul-sanma-v1": [0.0, 1.0, 0.0]}
     ext = {r: list(mj_py.VecEnv(rules=r, num_tables=1, seed=0).rules_ext) for r in want}
     for r, w in want.items():
         assert [ext[r][i] for i in (28, 29, 42)] == w, r
-    rest = [i for i in range(92) if i not in (28, 29, 42)]
+    rest = [i for i in range(95) if i not in (28, 29, 42)]
     assert len({tuple(ext[r][i] for i in rest) for r in want}) == 1

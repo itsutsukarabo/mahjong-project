@@ -129,6 +129,31 @@ fn alice_hits_choose_the_winning_tile() {
 }
 
 #[test]
+fn points_then_alice_puts_the_points_before_the_hits() {
+    // 2026-12-19（オーナーの決定、元の文「裏ドラまでの打点で決め、決まらない時だけアリスで」）：`pocchi.win_tile = "points_then_alice"`
+    let h = "4s 5s 2p 3p 4p 6p 7pr 8p 1s 1s 1s N N";
+    let r = fever();
+    let first = fever_with("[pocchi]\nwin_tile = 'points_then_alice'");
+    let n = pile_len(&r);
+    let pai = |r: &Rules, dora: &str, flipped: &str| {
+        let s = second_draw(r.clone(), h, "Pp").dora(dora).ura("9p");
+        let k = reach(s.at(n - 2, flipped));
+        let h = horas(&k).remove(0);
+        assert_eq!(h.alice_flipped.as_ref().unwrap()[0], t(flipped));
+        (h.pai, h.alice_hits)
+    };
+    // 打点が同じ（ドラなし）：アリスで決まる。どちらの値でも、ヒットの多い 6s（alice_hits_choose_the_winning_tile と同じ場面）
+    assert_eq!(pai(&r, "1p", "6s").0, t("6s"));
+    assert_eq!(pai(&first, "1p", "6s").0, t("6s"));
+    // ドラ表示牌 2s（ドラ 3s）：3s はドラ 1 翻だけ打点が高い。アリスの 1 枚目は 6s
+    let (old, old_hits) = pai(&r, "2s", "6s");
+    let (new, new_hits) = pai(&first, "2s", "6s");
+    assert_eq!(new, t("3s"), "打点の高い 3s");
+    assert_eq!(old, t("6s"), "足す前の動作は、ヒットまで数えて高い 6s");
+    assert!(old_hits > new_hits, "{old_hits:?} {new_hits:?}");
+}
+
+#[test]
 fn the_fifth_tile_can_be_the_winning_tile() {
     // 4s を 4 枚持つ手：2s3s(4s) ＋ (4s)5s6s ＋ 4s4s4s。待ちは 1s・7s と、5 枚目の 4s（`waits` には入らない）
     let h = "4s 4s 4s 4s 2s 3s 5s 6s 8s 8s 8s N N";

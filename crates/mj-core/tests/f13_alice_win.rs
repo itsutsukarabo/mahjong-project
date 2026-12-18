@@ -74,6 +74,31 @@ fn alice_ron_adds_hits_and_writes_the_flipped_tiles() {
 
 /// 一発ツモ（白ポッチ以外 ＝ パターン B：ヒットはチューリップ、転落はアリス）：支払う人それぞれがヒット × 2 を足す
 #[test]
+fn a_pulled_nuki_tile_counts_as_a_hit() {
+    // Q3（オーナー 2026-12-18）：抜きドラもアリスのヒットに数える。席 0 は第 1 巡に 1m を引いて抜き、補充の 9p で立直（9p を切る）、
+    // 席 1 の 4p をロン。手の中・和了牌に萬子はなく、抜いた 1m だけがある
+    let ron = |top: &str| {
+        let mut k = Setup::new(fever(), [TENPAI, J1, J2])
+            .draws("1m")
+            .rinshan("9p")
+            .at(57, top)
+            .at(55, "9p")
+            .kyoku();
+        act(&mut k, 0, "kita:1m");
+        act(&mut k, 0, "reach:9p:tsumogiri");
+        act(&mut k, 1, "dahai:4p");
+        act(&mut k, 0, "ron");
+        horas(&k).remove(0)
+    };
+    let hit = ron("1m");
+    let miss = ron("E");
+    // 1m は抜いた 1 枚に当たって 1 ヒット、次の 9p で外れて終わり。E は手牌のどれにも当たらない
+    assert_eq!(hit.alice_flipped, Some(tiles("1m 9p")));
+    assert_eq!((hit.alice_hits, miss.alice_hits), (Some(1), Some(0)));
+    assert_eq!(hit.points, miss.points + 2, "1 ヒット × ロンの 2 点");
+}
+
+#[test]
 fn ippatsu_tsumo_uses_pattern_b_and_each_pays_hits() {
     let run = |r: Rules| {
         let mut k = Setup::new(r, [TENPAI, J1, J2])

@@ -167,6 +167,10 @@ fn every_play_item_is_in_rules_or_rules_ext_but_not_both() {
         "riichi.auto_win_after_riichi",
         "fever.promote_on_kita",
         "fever.auto_kan_kita",
+        // 2026-12-19（フィーバー、オーナーの決定）：四暗刻単騎の翻（真偽、yakuman の位置）、白ポッチの和了牌の決め方（2 値、末尾）
+        "yakuman.suuankou_han_tanki",
+        "pocchi.win_tile",
+        "pocchi.win_tile",
     ]
     .iter()
     .map(|s| s.to_string())
@@ -237,6 +241,8 @@ fn presets_rules_section_is_unchanged_and_rules_ext_holds_the_added_keys() {
                     "alice.mode_pocchi_ippatsu_tsumo" if nth == 2 => 1.0,
                     "alice.mode_ippatsu_tsumo" if nth == 1 => 1.0,
                     "alice.mode_other" | "alice.fall_start" if first => 1.0,
+                    // 2026-12-19：白ポッチの和了牌は max_with_alice（one-hot の 1 つ目）
+                    "pocchi.win_tile" if first => 1.0,
                     "points.ron_per_han" => 0.0002,
                     "points.tsumo_each_per_han" | "rake.min" => 0.0001,
                     // 段 F1-3 の 2 つ目：1 ヒットあたりの点の既定 2（10000 で割る）

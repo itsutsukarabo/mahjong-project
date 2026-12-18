@@ -342,12 +342,18 @@ pub fn form_yaku_han(rules: &Rules, y: Yaku, closed: bool) -> u8 {
     if closed { c } else { o }
 }
 
-/// 役満の基本点（`fu_han` は 8000 × 倍数。`han_linear` は `yakuman.han_value` 翻、四暗刻だけのときは `suuankou_han`）
+/// 役満の基本点（`fu_han` は 8000 × 倍数。`han_linear` は `yakuman.han_value` 翻、四暗刻だけのときは `suuankou_han`。
+/// `yakuman.suuankou_han_tanki` なら四暗刻単騎だけのときも `suuankou_han`）
 pub fn yakuman_base(rules: &Rules, items: &[YakuItem]) -> i64 {
+    let tanki = rules.yakuman.suuankou_han_tanki;
     match rules.points.scoring {
         Scoring::FuHan => 8000 * items.iter().map(|i| i64::from(i.yakuman)).sum::<i64>(),
         Scoring::HanLinear => {
-            if !items.is_empty() && items.iter().all(|i| i.yaku == Yaku::Suuankou) {
+            if !items.is_empty()
+                && items
+                    .iter()
+                    .all(|i| i.yaku == Yaku::Suuankou || (tanki && i.yaku == Yaku::SuuankouTanki))
+            {
                 i64::from(rules.yakuman.suuankou_han)
             } else {
                 i64::from(rules.yakuman.han_value)

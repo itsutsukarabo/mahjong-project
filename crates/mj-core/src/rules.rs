@@ -693,6 +693,9 @@ pub const ADDED_KEYS: &[(&str, &str)] = &[
     ("riichi.auto_win_after_riichi", "false"),
     ("fever.promote_on_kita", "false"),
     ("fever.auto_kan_kita", "false"),
+    // 白ポッチの和了牌・四暗刻単騎（2026-12-19、オーナーの決定。RULES_SOURCE_FEVER の元の文）
+    ("pocchi.win_tile", "\"max_with_alice\""),
+    ("yakuman.suuankou_han_tanki", "false"),
 ];
 
 rule_enum! {
@@ -803,6 +806,10 @@ pub struct YakumanRules {
     /// `han_linear` での四暗刻（単騎でない）の翻（フィーバーは 30）。ほかの役満と重なれば `han_value`。`fu_han` では使わない
     #[serde(default = "default_suuankou_han")]
     pub suuankou_han: u8,
+    /// 2026-12-19（フィーバー、オーナーの決定。RULES_SOURCE_FEVER の元の文「4 アンコのみ 30」）：`han_linear` で、四暗刻単騎も
+    /// `suuankou_han` にする（役満が四暗刻・四暗刻単騎だけのとき。ほかの役満と重なれば `han_value`）。false は単騎を `han_value`（足す前の動作）
+    #[serde(default)]
+    pub suuankou_han_tanki: bool,
 }
 
 fn default_yakuman_han() -> u8 {
@@ -1040,6 +1047,24 @@ pub struct PocchiRules {
     /// 立直した人が白ポッチをツモったら、自動でツモ和了する。和了牌は、和了の形になる牌のすべて（5 枚目も）のうち、
     /// 裏ドラ・アリスまで数えた点の一番高い牌（Q-A8。同じ点なら牌の番号の小さい方）。印は、その種類に赤があれば赤（Q-A29）
     pub auto_tsumo_after_riichi: bool,
+    /// 2026-12-19（フィーバー、オーナーの決定。RULES_SOURCE_FEVER の元の文）：白ポッチ（三元牌）として和了するときの和了牌の決め方。
+    /// 候補（和了の形になる牌のすべて、5 枚目も）と赤の印は変わらない
+    pub win_tile: PocchiWinTile,
+}
+
+rule_enum! {
+    /// 白ポッチの和了牌の決め方（`pocchi.win_tile`）
+    PocchiWinTile {
+        MaxWithAlice = "max_with_alice" => "裏ドラ・アリスまで数えた点が一番高い牌（同じ点なら牌の番号の小さい方）",
+        PointsThenAlice = "points_then_alice" => "裏ドラまで数えた点（アリスなし）が一番高い牌。同じ点の牌の中では、アリスまで数えた点が一番高い牌（それも同じなら牌の番号の小さい方）",
+    }
+}
+
+impl Default for PocchiWinTile {
+    /// 足す前の動作
+    fn default() -> Self {
+        PocchiWinTile::MaxWithAlice
+    }
 }
 
 impl FeverRules {

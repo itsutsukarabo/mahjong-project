@@ -89,7 +89,9 @@ ADDED_KEYS = [("calls.kan_on_haitei", False), ("kita.on_haitei", False), ("kita.
               ("dora.chankan_precedes_pending_kan_dora", False), ("dora.kita_ron_precedes_pending_kan_dora", True),
               ("draws.kita_after_fourth_kan_aborts", False),
               # 2026-12-18（フィーバー、オーナーの決定）：立直の後の和了の強制、抜きでの昇格、フィーバーの人の暗槓・抜きは自動
-              ("riichi.auto_win_after_riichi", False), ("fever.promote_on_kita", False), ("fever.auto_kan_kita", False)]
+              ("riichi.auto_win_after_riichi", False), ("fever.promote_on_kita", False), ("fever.auto_kan_kita", False),
+              # 2026-12-19（フィーバー、オーナーの決定）：白ポッチの和了牌の決め方、四暗刻単騎の翻
+              ("pocchi.win_tile", "max_with_alice"), ("yakuman.suuankou_han_tanki", False)]
 
 
 def tile_multiset(rules):

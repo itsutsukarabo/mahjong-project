@@ -163,6 +163,7 @@ kokushi_ron_on_ankan = false             # 「他家が暗槓した牌では国�
 tenhou_win_tile = "best"                 # オーナー確認（2026-11-28）I-4「手牌14枚のうち最も高得点になる牌を和了牌とみなす」
 han_value = 40                           # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
 suuankou_han = 30                        # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-2）
+suuankou_han_tanki = false               # 本PJ（今の動作のまま。2026-12-19 に足したキー）
 
 [chips]
 enabled = false                          # 雀荘戦の相違点に「祝儀は一発/赤/裏/役満」→ 段位戦はなし
@@ -207,6 +208,7 @@ auto_kan_kita = false                    # 本PJ（今の動作のまま。2026-
 
 [pocchi]
 auto_tsumo_after_riichi = false          # 本PJ（今の動作のまま。2026-12-15 に足したキー、段 F1-4）
+win_tile = "max_with_alice"              # 本PJ（今の動作のまま。2026-12-19 に足したキー）
 
 [log_visibility]
 # 本PJの牌譜の既定値（天鳳のルールではない。LOG_FORMAT §5）
