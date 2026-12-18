@@ -312,7 +312,7 @@ bash tools/realign.sh [--wip]                               # push の後に、�
 - 移したもの（C の Windows の check）は nightly の仕事として足し、`workflow_dispatch` でも起動できるようにする。nightly の赤は朝の報告で見る
 
 #### 6.2.3 キーの一覧の写し（F1-4 の 1 つ目の区切りで push が 2 回落ちた元）
-ルールのキーを足すと、mj-core（`rules.rs` の ADDED_KEYS・`catalog.rs`）のほかに、写しが 2 つある：`crates/mj-features/tests/f10_rules_v1.rs`（rules_ext に入るキーの一覧と既定の値）と `docs/spec/samples/make_sample_log.py`（ADDED_KEYS）。
+ルールのキーを足すと、mj-core（`rules.rs` の ADDED_KEYS・`catalog.rs`）のほかに、写しが 3 つある：`crates/mj-features/tests/f10_rules_v1.rs`（rules_ext に入るキーの一覧と既定の値）と `docs/spec/samples/make_sample_log.py`（ADDED_KEYS）と `crates/mj-features/src/obs/rules_x3.rs` の `RULES_EXT_COLUMNS`（rules_ext の列の名前と割る数。play のキー・値を足したら末尾に 1 行ずつ足す。足し忘れると `obs_rules_x3` の `the_list_covers_the_catalog_and_nothing_else` が落ちる。オーナー 2026-12-19）。
 
 | 案 | 中身 | よい所 | 悪い所 |
 |---|---|---|---|
