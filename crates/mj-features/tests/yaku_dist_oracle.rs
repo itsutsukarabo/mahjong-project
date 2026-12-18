@@ -8,7 +8,7 @@
 //! 順子の読みと刻子の読み）ことがある。動的計画の値が総当たりより小さいのは、その距離の和了の形で、そういう「隠す役」が出たときだけ許す
 //! （[`masks`]。許した数は数えて出す）。動的計画の値が総当たりより大きいことは、一度も許さない。
 //!
-//! ふだんの検査は 2 回の入れ替えまで（`MJ_FULL=1` で 3 回、手の数も多く）。
+//! ふだんの検査は 2 回の入れ替えまで（`MJ_FULL=1` で 3 回、手の数も多く。push の検査の debug では手を 1/3 に）。
 
 #![allow(clippy::needless_range_loop)] // 役・距離の番号で複数の配列を引く
 
@@ -523,13 +523,26 @@ fn run(rules: &Rules, cases: u64, depth: usize, seed: u64) {
 #[test]
 fn yaku_distance_matches_brute_force_tenhou_sanma() {
     let full = std::env::var_os("MJ_FULL").is_some();
-    let (cases, depth) = if full { (600, 3) } else { (60, 2) };
+    // push の検査（debug）は 1/3 の手（約 1 分）。release のふだんは 60 手、MJ_FULL=1 は 600 手・3 回の入れ替えまで
+    let (cases, depth) = if full {
+        (600, 3)
+    } else if cfg!(debug_assertions) {
+        (20, 2)
+    } else {
+        (60, 2)
+    };
     run(&presets::tenhou_sanma(), cases, depth, 0xd157);
 }
 
 #[test]
 fn yaku_distance_matches_brute_force_mjsoul_sanma() {
     let full = std::env::var_os("MJ_FULL").is_some();
-    let (cases, depth) = if full { (300, 3) } else { (30, 2) };
+    let (cases, depth) = if full {
+        (300, 3)
+    } else if cfg!(debug_assertions) {
+        (10, 2)
+    } else {
+        (30, 2)
+    };
     run(&presets::mjsoul_sanma(), cases, depth, 0x5017);
 }

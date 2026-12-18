@@ -451,7 +451,10 @@
 - 旧の段の設定 25 個（`python/mjrl/configs/s1a.toml`〜`s3d3.toml`）の `env.rules` を `tenhou-sanma-v1` に。報酬の名前（`tenhou-sanma-7dan+`）は変えない
 - 道具の既定：`config.py` の `EnvCfg.rules`、`hanchan_check.RULES`、`probes/comeback_q1` の `--rules` を `tenhou-sanma-v1` に。**新① からの設定は `rules = "tenhou-sanma"` を書く**（既定に頼らない）
 - 配信：`stream_gen` に `--rules`（指定がなければ実験の `config.json` の `env.rules`。着順の予測の局の後の計算 `rank_rules` も同じ名前に）。古いモデルの間は `--rules tenhou-sanma-v1`（STAGE3_PLAN §11.3 の 4 の配信の起動）
-- **残る注意**：区切り 0 より前に書いた実験の `config.json`（`runs/*/config.json`）は `env.rules = "tenhou-sanma"` のままで、それを読む道具（評価・見張り・予測の点検など 27 か所）は、新しい mj-py では直した値で打つ。旧のモデルを旧の値で確かめるときは、設定の `env.rules` を `-v1` にして渡す
+- **旧の実験の記録**（オーナー 2026-12-18 の 6 回目、案 A）：`runs/` の `config.json` 54 個（全部 `env.rules = "tenhou-sanma"`、一番新しいものも 12-17）の `env.rules` を `tenhou-sanma-v1` に、うち 4 個は `model.rank_rules` も同じに書き替えた。
+  旧の実験は旧の値（今の v1）で打たれたので、記録が本当に使ったルールを指すようにする。値の置き換えだけで、ほかの値は 1 つも変わらないことを読み直して確かめた。元は同じフォルダに `config.json.orig`（54 個）。
+  書き替える前に、`config.json` の中身・指紋を前の値と比べる道具がないことを確かめた（読むのは名前・`stop_at_update`・`eval.link_u0_to`・設定の値だけ。チェックポイントの `config` を読み比べる所もない。配信の画面は `name` だけ）。
+  確かめ：書き替えた `runs/s3d3/config.json` で評価の道（`evaluate.play_duplicate`）に s3d3/u450 と RuleBot を 24 半荘打たせ、`game_start` の本場は 1,000／500、本場のある和了のロン 39 回の放銃者の 1 本あたりの余分は全部 1,000
 
 ### 15.2 観測の指紋（SANMA_RULES_FIX_PLAN §6 の 2）
 - 凍結の名前：`f15_obs_unchanged`（`MJ_FULL=1` の 40 対局）は直す前と同じ（フィーバーが a7329c2 で凍結の名前に移した）。D-147 の A テスト（`test_d147_learning_unchanged`）も凍結の名前で通る

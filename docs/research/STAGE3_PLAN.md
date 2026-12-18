@@ -473,6 +473,8 @@
    - **`--rules`**（2026-12-18、オーナーの決定）：ルールの値の直し（SANMA_RULES_FIX_PLAN）の前に学んだモデル（s3・s3d1 など）を出している間は、`--rules tenhou-sanma-v1`（凍結の名前）を付けて旧の値で打つ。
      付けなければ今までどおり実験の `config.json` の `env.rules` を使う（区切り 0 の後、旧の段の設定は `tenhou-sanma-v1`。それより前に作った `config.json` は `tenhou-sanma` のままで、新しい mj-py では直した値になる）。
      凍結の名前は新しい mj-py にしかないので、`.venv-stream` の mj-py を作り直すのと、`--rules tenhou-sanma-v1` を付けて起動し直すのは同時に行う（2026-12-18 の時点の `.venv-stream` の mj-py は 12-16 22:00 の作りで、直す前の値・凍結の名前を知らない）
+     **2026-12-18 17:03 に切り替えた**（オーナーの了解）：`C:/Users/tetsu/mahjong-stream` を 49f34eb に進め、守り（PID 28944）と配信（36440）を記録した PID と起動時刻で止め、`.venv-stream` の mj-py を作り直し（17:03:42）、`--rules tenhou-sanma-v1` を付けて守りから起動し直した（守り 20288、サーバー 40956）。
+     同じコマンドを別のポート（18793、捨てる用の出力）で 1 局打たせ、牌譜の 1 行目が本場 1,000／500・`ankan_immediate_after_pass`・`pure_karaten_riichi` true・`keishiki_tenpai` any（凍結の v1 の値）であることを確かめた
    - 起動は `runs/s3d1/ckpt/u0000010.pt` ができてから（それまで打つモデルがない）。新しいチェックポイントは自動で読み替える
    - `.venv-stream` の mj-py は 2026-12-12 18:43 に作ったもので、注釈の欄（rank・value_outlook・gap・全員の pt）はそろっている。**ただし `mjrl` は `C:/Users/tetsu/mahjong-stream`（c8eda3a）を読む。**
      候補の「選んだ手との差」（`vs_chosen_pt`、D-166 の 4）はこの版にないので、配信に出すなら、そのフォルダを新しい main に進めてから起動する
