@@ -16,7 +16,12 @@
 
 use mj_core::tile::{KindCounts, NUM_KINDS};
 use mj_core::yaku::{OpenKind, OpenSet};
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+
+mod fast;
+#[doc(hidden)]
+pub use fast::stats as fast_stats;
 
 /// 届かない役の値（今の `outlook::YAKU_IMPOSSIBLE` と同じ）
 pub const YAKU_IMPOSSIBLE: i8 = 9;
@@ -98,8 +103,12 @@ fn set_kinds(s: &OpenSet) -> Vec<usize> {
     }
 }
 
+/// 手どうしで共有する組の表（[`YakuDist::with_shared`]）
+#[derive(Default)]
+pub struct Shared(RefCell<Vec<(Spec, fast::Prepared)>>);
+
 /// 動的計画の条件
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 struct Spec {
     /// 手の中で使える種類
     allow: [bool; NUM_KINDS],
@@ -150,6 +159,28 @@ impl Spec {
     }
 }
 
+/// 足りない枚数の下限：面子 `sets` 個・雀頭 `pair` 個の牌の数 − 使える種類にある手の牌の数（種類ごとに使える枚数まで）
+fn quick_lb(hand: &KindCounts, spec: &Spec, sets: u8, pair: u8) -> i32 {
+    let mut have = 0i32;
+    for k in 0..NUM_KINDS {
+        if hand[k] == 0 || !spec.allow[k] {
+            continue;
+        }
+        let in_seq = spec.seq[k] || (k >= 1 && spec.seq[k - 1]) || (k >= 2 && spec.seq[k - 2]);
+        let most = if in_seq {
+            4
+        } else if spec.trip[k] {
+            3
+        } else if spec.pair[k] {
+            2
+        } else {
+            0
+        };
+        have += i32::from(hand[k].min(most));
+    }
+    (3 * i32::from(sets) + 2 * i32::from(pair) - have).max(0)
+}
+
 /// 手の牌から決まった牌を先に使ったあとの、残りの手・上限と、足りない枚数
 struct Forced {
     hand: KindCounts,
@@ -180,8 +211,9 @@ fn take_forced(hand: &KindCounts, cap: &KindCounts, need: &KindCounts) -> Option
     })
 }
 
-/// 牌の種類の順に置いていく動的計画。`sets` 個の面子と `pair` 個の雀頭を作るのに足りない枚数の最小（作れなければ INF）
-fn dp(hand: &KindCounts, cap: &KindCounts, spec: &Spec, sets: u8, pair: u8) -> i32 {
+/// 牌の種類の順に置いていく動的計画（答え合わせ用の素朴な形。34 種類を通して HashMap で覚える）。
+/// `sets` 個の面子と `pair` 個の雀頭を作るのに足りない枚数の最小（作れなければ INF）。速い形は [`fast::dp`]
+fn dp_reference(hand: &KindCounts, cap: &KindCounts, spec: &Spec, sets: u8, pair: u8) -> i32 {
     let mut memo: Memo = HashMap::new();
     go(
         hand,
@@ -297,6 +329,16 @@ pub struct YakuDist<'a> {
     no_melds: bool,
     /// 門前（副露は暗槓だけ）
     menzen: bool,
+    /// 答え合わせ用の素朴な動的計画で計算する（テストだけ）
+    reference: bool,
+    /// 役の条件ごとに作った組の表（同じ条件の決まった牌の形で使い回す）
+    prep: RefCell<Vec<(Spec, fast::Prepared)>>,
+    /// ほかの手と共有する組の表（[`Shared`]。あればこちらを使う）
+    shared: Option<&'a Shared>,
+    /// 一般形の足りない枚数（4 面子 1 雀頭の役の下限）
+    std_need: Cell<Option<i32>>,
+    /// 一盃口の足りない枚数（二盃口の下限）
+    iipeikou_need: Cell<Option<i32>>,
 }
 
 impl<'a> YakuDist<'a> {
@@ -313,7 +355,62 @@ impl<'a> YakuDist<'a> {
             sets: 4u8.saturating_sub(inp.sets.len() as u8),
             no_melds: inp.sets.is_empty(),
             menzen: inp.sets.iter().all(|s| s.kind == OpenKind::Ankan),
+            reference: false,
+            prep: RefCell::new(Vec::new()),
+            shared: None,
+            std_need: Cell::new(None),
+            iipeikou_need: Cell::new(None),
         }
+    }
+
+    /// 組の表を `shared` で共有する（1 回の判断の、今の手と打牌の候補ごとの手。どの手にも正しい：表は手・上限の違う組だけ作り直す。
+    /// 速いのは、手どうしが少しの組しか違わないとき）
+    pub fn with_shared(inp: &'a DistInput<'a>, shared: &'a Shared) -> Self {
+        YakuDist {
+            shared: Some(shared),
+            ..Self::new(inp)
+        }
+    }
+
+    /// 答え合わせ用：同じ役の条件を、素朴な動的計画（[`dp_reference`]）で計算する。速い形との突き合わせのテストだけに使う
+    pub fn new_reference(inp: &'a DistInput<'a>) -> Self {
+        YakuDist {
+            reference: true,
+            ..Self::new(inp)
+        }
+    }
+
+    fn solve(&self, hand: &KindCounts, cap: &KindCounts, spec: &Spec, sets: u8, pair: u8) -> i32 {
+        if self.reference {
+            return dp_reference(hand, cap, spec, sets, pair);
+        }
+        // 足りない枚数が 10 以上と分かれば、欄の値は届かないとき（9）と同じなので、表を作らない
+        if quick_lb(hand, spec, sets, pair) >= fast::LIMIT_I32 {
+            return INF;
+        }
+        let mut prep = match self.shared {
+            Some(sh) => sh.0.borrow_mut(),
+            None => self.prep.borrow_mut(),
+        };
+        let i = match prep.iter().position(|(s, _)| s == spec) {
+            Some(i) => i,
+            None => {
+                let p = fast::Prepared::new(&self.inp.hand, &self.cap, spec);
+                prep.push((spec.clone(), p));
+                prep.len() - 1
+            }
+        };
+        prep[i].1.solve(hand, cap, sets, pair)
+    }
+
+    /// 一般形の足りない枚数（4 面子 1 雀頭の形の役は、これより近くならない）
+    fn std_lb(&self) -> i32 {
+        if let Some(v) = self.std_need.get() {
+            return v;
+        }
+        let v = self.standard();
+        self.std_need.set(Some(v));
+        v
     }
 
     fn exists(&self) -> [bool; NUM_KINDS] {
@@ -329,20 +426,36 @@ impl<'a> YakuDist<'a> {
     }
 
     fn run(&self, spec: &Spec) -> i32 {
-        dp(&self.inp.hand, &self.cap, spec, self.sets, 1)
+        self.solve(&self.inp.hand, &self.cap, spec, self.sets, 1)
     }
 
     /// 決まった牌（`need`、面子 `n_sets` 個・雀頭 `n_pairs` 個分）を先に取り、残りを `spec` で
-    fn run_forced(&self, spec: &Spec, need: &KindCounts, n_sets: u8, n_pairs: u8) -> i32 {
+    /// `bound` 以上にしかならない（決まった牌だけで `bound` 以上足りない）ときは計算せずに INF（最小を探すときの枝刈り。答えは変わらない）
+    fn run_forced(
+        &self,
+        spec: &Spec,
+        need: &KindCounts,
+        n_sets: u8,
+        n_pairs: u8,
+        bound: i32,
+    ) -> i32 {
         if n_sets > self.sets || n_pairs > 1 {
             return INF;
         }
         match take_forced(&self.inp.hand, &self.cap, need) {
             None => INF,
-            Some(f) => {
-                f.cost
-                    .saturating_add(dp(&f.hand, &f.cap, spec, self.sets - n_sets, 1 - n_pairs))
+            Some(f)
+                if f.cost + quick_lb(&f.hand, spec, self.sets - n_sets, 1 - n_pairs) >= bound =>
+            {
+                INF
             }
+            Some(f) => f.cost.saturating_add(self.solve(
+                &f.hand,
+                &f.cap,
+                spec,
+                self.sets - n_sets,
+                1 - n_pairs,
+            )),
         }
     }
 
@@ -352,28 +465,42 @@ impl<'a> YakuDist<'a> {
 
     /// 全部の欄（足りない枚数 − 1、届かなければ [`YAKU_IMPOSSIBLE`]）
     pub fn all(&self) -> [i8; FAMILIES] {
-        let needs = [
-            self.standard(),
-            self.chiitoi(),
-            self.tanyao(),
-            self.yakuhai(),
-            self.pinfu(),
-            self.iipeikou(),
-            self.ryanpeikou(),
-            self.chanta(false),
-            self.chanta(true),
-            self.ittsu(),
-            self.sanshoku_doukou(),
-            self.toitoi(),
-            self.sanankou(),
-            self.shousangen(),
-            self.honroutou(),
-            self.honitsu(false),
-            self.honitsu(true),
-            self.kokushi(),
-            self.yakuman(),
+        self.all_skipping([false; FAMILIES])
+    }
+
+    /// 打牌の候補の手の全部の欄。`before` は切る前の手（この手 ＋ 切った牌 1 枚、切った牌はこの手では見えている牌に入る）の [`Self::all`]。
+    /// 1 枚切ると足りない枚数は同じか 1 増えるだけなので、切る前に届かない（[`YAKU_IMPOSSIBLE`]）欄は計算せずに届かない
+    pub fn all_after_discard(&self, before: &[i8; FAMILIES]) -> [i8; FAMILIES] {
+        self.all_skipping(before.map(|v| v == YAKU_IMPOSSIBLE))
+    }
+
+    fn all_skipping(&self, skip: [bool; FAMILIES]) -> [i8; FAMILIES] {
+        let fams: [&dyn Fn() -> i32; FAMILIES] = [
+            &|| self.standard(),
+            &|| self.chiitoi(),
+            &|| self.tanyao(),
+            &|| self.yakuhai(),
+            &|| self.pinfu(),
+            &|| self.iipeikou(),
+            &|| self.ryanpeikou(),
+            &|| self.chanta(false),
+            &|| self.chanta(true),
+            &|| self.ittsu(),
+            &|| self.sanshoku_doukou(),
+            &|| self.toitoi(),
+            &|| self.sanankou(),
+            &|| self.shousangen(),
+            &|| self.honroutou(),
+            &|| self.honitsu(false),
+            &|| self.honitsu(true),
+            &|| self.kokushi(),
+            &|| self.yakuman(),
         ];
-        needs.map(|n| {
+        std::array::from_fn(|f| {
+            if skip[f] {
+                return YAKU_IMPOSSIBLE;
+            }
+            let n = fams[f]();
             if n >= INF {
                 YAKU_IMPOSSIBLE
             } else {
@@ -439,36 +566,82 @@ impl<'a> YakuDist<'a> {
     }
 
     pub fn iipeikou(&self) -> i32 {
+        if let Some(v) = self.iipeikou_need.get() {
+            return v;
+        }
+        let v = self.iipeikou_calc();
+        self.iipeikou_need.set(Some(v));
+        v
+    }
+
+    fn iipeikou_calc(&self) -> i32 {
         if !self.menzen {
             return INF;
         }
+        let lb = self.std_lb();
         let spec = Spec::new(self.exists());
         let mut best = INF;
-        for s in self.seq_starts() {
+        for (c, s) in self.peikou_starts() {
+            // 決まった牌の足りない枚数（ちょうど c）だけで今の最良に届かない。並びは c の小さい順なので、後も同じ
+            if c >= best {
+                break;
+            }
             let mut need = [0u8; NUM_KINDS];
             for d in 0..3 {
                 need[s + d] += 2;
             }
-            best = best.min(self.run_forced(&spec, &need, 2, 0));
+            best = best.min(self.run_forced(&spec, &need, 2, 0, best));
+            if best <= lb {
+                break;
+            }
         }
         best
+    }
+
+    /// 順子の始まりと、その順子 2 つ分の決まった牌の足りない枚数（上限で置けない始まりは除く）。足りない枚数の小さい順
+    fn peikou_starts(&self) -> Vec<(i32, usize)> {
+        let mut v: Vec<(i32, usize)> = self
+            .seq_starts()
+            .into_iter()
+            .filter(|&s| (0..3).all(|d| self.cap[s + d] >= 2))
+            .map(|s| {
+                let c = (0..3)
+                    .map(|d| i32::from(2u8.saturating_sub(self.inp.hand[s + d])))
+                    .sum();
+                (c, s)
+            })
+            .collect();
+        v.sort_unstable();
+        v
     }
 
     pub fn ryanpeikou(&self) -> i32 {
         if !self.no_melds {
             return INF;
         }
+        // 二盃口の手は一盃口の手でもあるので、一盃口より近くならない
+        let lb = self.iipeikou();
         let spec = Spec::new(self.exists());
-        let starts = self.seq_starts();
+        let starts = self.peikou_starts();
         let mut best = INF;
-        for (i, &s1) in starts.iter().enumerate() {
-            for &s2 in &starts[i..] {
+        for (i, &(c1, s1)) in starts.iter().enumerate() {
+            if 2 * c1 >= best {
+                break;
+            }
+            for &(c2, s2) in &starts[i..] {
+                // 2 つの順子の決まった牌の足りない枚数は c1 + c2 以上（重なる種類では 4 枚要るので、もっと多い）
+                if c1 + c2 >= best {
+                    break;
+                }
                 let mut need = [0u8; NUM_KINDS];
                 for d in 0..3 {
                     need[s1 + d] += 2;
                     need[s2 + d] += 2;
                 }
-                best = best.min(self.run_forced(&spec, &need, 4, 0));
+                best = best.min(self.run_forced(&spec, &need, 4, 0, best));
+                if best <= lb {
+                    return best;
+                }
             }
         }
         best
@@ -505,6 +678,7 @@ impl<'a> YakuDist<'a> {
     }
 
     pub fn ittsu(&self) -> i32 {
+        let lb = self.std_lb();
         let spec = Spec::new(self.exists());
         let mut best = INF;
         for s in 0..3usize {
@@ -528,12 +702,16 @@ impl<'a> YakuDist<'a> {
                     need[k + d] += 1;
                 }
             }
-            best = best.min(self.run_forced(&spec, &need, n, 0));
+            best = best.min(self.run_forced(&spec, &need, n, 0, best));
+            if best <= lb {
+                break;
+            }
         }
         best
     }
 
     pub fn sanshoku_doukou(&self) -> i32 {
+        let lb = self.std_lb();
         let spec = Spec::new(self.exists());
         let mut best = INF;
         for r in 0..9usize {
@@ -555,7 +733,10 @@ impl<'a> YakuDist<'a> {
                 n += 1;
                 need[k] = 3;
             }
-            best = best.min(self.run_forced(&spec, &need, n, 0));
+            best = best.min(self.run_forced(&spec, &need, n, 0, best));
+            if best <= lb {
+                break;
+            }
         }
         best
     }
@@ -580,7 +761,7 @@ impl<'a> YakuDist<'a> {
     }
 
     /// 決まった刻子（副露にあれば済み）と雀頭
-    fn honor_forced(&self, trips: &[usize], pair: Option<usize>, spec: &Spec) -> i32 {
+    fn honor_forced(&self, trips: &[usize], pair: Option<usize>, spec: &Spec, bound: i32) -> i32 {
         let mut need = [0u8; NUM_KINDS];
         let mut n = 0u8;
         for &k in trips {
@@ -603,7 +784,7 @@ impl<'a> YakuDist<'a> {
             need[k] += 2;
             np = 1;
         }
-        self.run_forced(spec, &need, n, np)
+        self.run_forced(spec, &need, n, np, bound)
     }
 
     pub fn shousangen(&self) -> i32 {
@@ -614,7 +795,7 @@ impl<'a> YakuDist<'a> {
         let mut best = INF;
         for &p in &DRAGONS {
             let trips: Vec<usize> = DRAGONS.iter().copied().filter(|&k| k != p).collect();
-            best = best.min(self.honor_forced(&trips, Some(p), &spec));
+            best = best.min(self.honor_forced(&trips, Some(p), &spec, best));
         }
         best
     }
@@ -684,7 +865,7 @@ impl<'a> YakuDist<'a> {
         let mut best = INF;
         // 大三元
         if DRAGONS.iter().all(|&k| ex[k]) {
-            best = best.min(self.honor_forced(&DRAGONS, None, &free));
+            best = best.min(self.honor_forced(&DRAGONS, None, &free, best));
         }
         // 四暗刻（副露は暗槓だけ）
         if self.menzen {
@@ -692,10 +873,10 @@ impl<'a> YakuDist<'a> {
         }
         // 小四喜・大四喜
         if WINDS.iter().all(|&k| ex[k]) {
-            best = best.min(self.honor_forced(&WINDS, None, &free));
+            best = best.min(self.honor_forced(&WINDS, None, &free, best));
             for &p in &WINDS {
                 let trips: Vec<usize> = WINDS.iter().copied().filter(|&k| k != p).collect();
-                best = best.min(self.honor_forced(&trips, Some(p), &free));
+                best = best.min(self.honor_forced(&trips, Some(p), &free, best));
             }
         }
         // 字一色
