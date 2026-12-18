@@ -436,6 +436,14 @@ class Rechecker:
         self.always_rows_cur = 0
         self.always_taken_cur = 0
         self.always_acc = 0.0
+        # CURRICULUM_V2 §7（selection = "uniform"）：選べる判断の数（1 回の更新あたりの移動平均と、この更新の数）。ポンの組がないときに選ばなかった鳴きの判断の数
+        self.elig_ema = 0.0
+        self.elig_cur = 0
+        self.call_skipped = 0
+        if self.rc.selection not in ("conf", "uniform") or self.rc.cands not in ("top", "all"):
+            raise ValueError(f"recheck.selection = {self.rc.selection!r}, recheck.cands = {self.rc.cands!r}")
+        if self.rc.call_pairs:
+            raise ValueError("recheck.call_pairs = true is not implemented yet（ポン＋切る牌の組の口、CURRICULUM_V2 の 2 の a の区切り 5）")
 
     # ---- 1・2：抜き取りと枝分かれ
     def select(self, b: dict, li: np.ndarray, probs: torch.Tensor, actions: np.ndarray, models: np.ndarray, update: int) -> None:
@@ -451,6 +459,8 @@ class Rechecker:
                 self.kind_rows_ema = self.kind_rows_cur.copy() if first else 0.7 * self.kind_rows_ema + 0.3 * self.kind_rows_cur
                 self.always_rows_ema = float(self.always_rows_cur) if self.always_rows_ema == 0 else (
                     0.7 * self.always_rows_ema + 0.3 * self.always_rows_cur)
+                self.elig_ema = float(self.elig_cur) if self.elig_ema == 0 else 0.7 * self.elig_ema + 0.3 * self.elig_cur
+            self.elig_cur = 0
             self.kind_rows_cur[:] = 0
             self.always_rows_cur = 0
             self.always_taken_cur = 0
@@ -461,6 +471,9 @@ class Rechecker:
         if not multi.any():
             return
         p_top = probs.max(1).values.float().cpu().numpy()
+        if rc.selection == "uniform":
+            self._select_uniform(b, li, probs, actions, models, update, mask, multi, kind, p_top)
+            return
         w = np.where(p_top >= rc.conf_threshold, rc.conf_boost, 1.0)
         wbar = float(w[multi].mean())
         q = rc.frac * (rc.random_share + (1 - rc.random_share) * w / wbar)
@@ -540,6 +553,66 @@ class Rechecker:
                 winner=np.zeros((len(cands), rc.reps), np.int64), deltas=np.zeros((len(cands), rc.reps, self.n), np.float32),
             )
 
+    def _select_uniform(self, b: dict, li: np.ndarray, probs: torch.Tensor, actions: np.ndarray, models: np.ndarray, update: int,
+                        mask: np.ndarray, multi: np.ndarray, kind: np.ndarray, p_top: np.ndarray) -> None:
+        """CURRICULUM_V2 §7（オーナー 2026-12-18）：選択肢が 2 つ以上ある判断から同じ確率で選ぶ。確率 q ＝ per_update ／ 選べる判断の数の移動平均
+        （最初の更新は frac）。どの判断も同じ q なので、重み 1／q は全部同じ。1 step の上限 max_per_step を超えたら、でたらめに選ぶ"""
+        rc = self.rc
+        elig = multi.copy()
+        if not rc.call_pairs:
+            # ポン・大明槓のできる判断は「ポン＋切る牌」の組で打つ（区切り 5）。組の口ができるまでは選ばない（数だけ記録）
+            call = (mask & (self.strata["pon"] | self.strata["daiminkan"])[None, :]).any(1)
+            self.call_skipped += int((elig & call).sum())
+            elig &= ~call
+        self.elig_cur += int(elig.sum())
+        q = min(1.0, rc.per_update / self.elig_ema) if (rc.per_update > 0 and self.elig_ema > 0) else rc.frac
+        pick = np.nonzero(elig & (self.rng.random(len(li)) < q))[0]
+        if len(pick) > rc.max_per_step:
+            pick = self.rng.choice(pick, rc.max_per_step, replace=False)
+        if "act_x" in b:
+            lw = multi & last_place_win(b["act_x"][li], self.n)
+            c = np.array([lw.sum(), lw[pick].sum()], np.int64)
+            self.last_win = c if self.last_win is None else self.last_win + c
+        if len(pick) == 0:
+            return
+        pk = probs[torch.from_numpy(pick.astype(np.int64)).to(probs.device)].float().cpu().numpy()
+        for j, r in zip(pick, pk):
+            i = int(li[j])
+            legal = np.nonzero(mask[j])[0]
+            chosen = int(actions[i])
+            if rc.cands == "all":
+                cands = [chosen] + [int(x) for x in legal if int(x) != chosen]
+            else:
+                order = legal[np.argsort(-r[legal])]
+                cands = [chosen] + [int(x) for x in order if int(x) != chosen][:2]
+                rest = [int(x) for x in legal if int(x) not in cands]
+                if rest:
+                    cands.append(int(self.rng.choice(rest)))
+            self._branch(b, i, j, cands, q, r, models, update, kind, p_top)
+
+    def _branch(self, b: dict, i: int, j: int, cands: list[int], q: float, r: np.ndarray, models: np.ndarray, update: int,
+                kind: np.ndarray, p_top: np.ndarray) -> None:
+        """判断 i（学習する席の行 j）を候補 cands で枝分かれさせ、結果を待つ判断に入れる"""
+        rc = self.rc
+        did = int(b["decision_id"][i])
+        made = self.env.branch(did, cands, rc.reps, int(self.rng.integers(1 << 62)))
+        self.stats["branched"] += 1
+        self.stats["branch_tables"] += made
+        self.stats["confident"] += int(p_top[j] >= rc.conf_threshold)
+        self.kind_branched[kind[j]] += 1
+        ids = None
+        if rc.record_picks:
+            ids = (int(b["game_id"][i]), int(b["kyoku_idx"][i]), int(b["event_idx"][i]), int(b["seat"][i]))
+            self.pick_open[ids[0]] = self.pick_open.get(ids[0], 0) + 1
+        self.pending[did] = Pending(
+            ids=ids,
+            seat=int(b["seat"][i]), cands=cands, q=float(q), p_old=r.astype(np.float64),
+            t={k: torch.from_numpy(b[k][i : i + 1].copy()) for k in recheck_keys(self.cfg) if k in b},
+            models=models[j].copy(), update=update, kind=int(kind[j]),
+            vals=np.zeros((len(cands), rc.reps)), got=np.zeros((len(cands), rc.reps), bool),
+            winner=np.zeros((len(cands), rc.reps), np.int64), deltas=np.zeros((len(cands), rc.reps, self.n), np.float32),
+        )
+
     def branch_models(self, b: dict, rows: np.ndarray) -> np.ndarray:
         """枝分かれの卓の行の打ち手（枝分かれした時点の席の割り当て）"""
         par = b["branch_of"][rows]
@@ -582,7 +655,7 @@ class Rechecker:
         base = po[c]
         info = None
         kind_a = None
-        if rc.strength == "kind" and mass > 0:
+        if rc.strength in ("kind", "single") and mass > 0:
             z, tau, e2 = kind_answer(base / mass, p.vals)
             kind_a = {"e2": e2, "tau": tau, "mass": float(mass), "kind": p.kind,
                       "diag": {"cands": list(p.cands), "vals": p.vals.round(5).tolist(), "e2": e2, "tau": tau}}
@@ -625,7 +698,7 @@ class Rechecker:
                      "sel_d": info["sel_d"], "diag": {"cands": list(p.cands), "vals": p.vals.round(5).tolist(), "s2": info["s2"], "s2_pooled": info["s2p"],
                                                     "var_a": info["var_a"], "lambda_js": info["ljs"], "tau": info["tau"], "lifted": info["lifted"].tolist(),
                                                     "var_prior": list(self.vpri), "sel_prior": list(self.spri), "sel_s2": info["sel_s2"].tolist()}}
-        if rc.strength == "kind":
+        if rc.strength in ("kind", "single"):
             # 持ち上げはない（info_parts の「持ち上げだけの目標」＝ π_old）
             extra = (kind_a or {"kind": p.kind}) | {"target_lift": (po / po.sum()).astype(np.float32)}
         if rc.record_picks:
@@ -658,9 +731,11 @@ class Rechecker:
         old = [d for d in self.done if d.first >= 0 and np.isfinite(d.e2)]
         self.kvar = kind_vars(np.array([d.kind for d in old], np.int64), np.array([d.e2 for d in old], float), float(self.rc.kind_var0),
                               float(self.rc.kind_prior_n), len(STRATA))
+        single = self.rc.strength == "single"
         for d in self.done:
             if d.first < 0 and np.isfinite(d.e2):
-                v = float(self.kvar[d.kind])
+                # "single"（CURRICULUM_V2 §7）：全部の判断に 1 つの v ＝ 全体の平均[A²]（kind_vars の最後、kind_var0 へ kind_prior_n 個分寄せる）
+                v = float(self.kvar[-1] if single else self.kvar[d.kind])
                 d.unit_tilt = d.tau / (self.cfg.ppo.minibatch * v)
                 d.diag["var_a"] = v
 
@@ -734,10 +809,10 @@ class Rechecker:
         self.done = [d for d in self.done if update - d.update <= self.rc.keep_updates]
         if self.rc.strength == "info":
             self.refit_priors()
-        elif self.rc.strength == "kind":
+        elif self.rc.strength in ("kind", "single"):
             rc = self.rc
             if rc.target_floor > 0 or rc.target_gate or rc.target_floor_split or rc.target_form != "linear":
-                raise ValueError("recheck.strength = 'kind' needs target_floor = 0, target_gate = false, target_floor_split = false, target_form = 'linear'")
+                raise ValueError(f"recheck.strength = {rc.strength!r} needs target_floor = 0, target_gate = false, target_floor_split = false, target_form = 'linear'")
             self.set_kind_strength()
         elif self.rc.strength != "coef":
             raise ValueError(f"recheck.strength = {self.rc.strength!r}")
@@ -763,7 +838,7 @@ class Rechecker:
             # 押しは目標に着いても止まらないので、使い回しの分だけ押しすぎないよう weight_once と必ず一緒に（オーナー 2026-12-14）
             if not self.rc.weight_once:
                 raise ValueError("recheck.target_center = 'now' needs recheck.weight_once = true")
-            if self.rc.strength in ("info", "kind"):
+            if self.rc.strength in ("info", "kind", "single"):
                 if sig_adv is None:
                     raise ValueError(f"recheck.strength = {self.rc.strength!r} needs sig_adv")
                 if self.rc.strength == "info" and (self.rc.target_form != "shrink_linear" or not self.rc.target_floor_split):
@@ -775,7 +850,7 @@ class Rechecker:
                           "s_lift": torch.from_numpy(sl).float().to(dev), "s_tilt": torch.from_numpy(st).float().to(dev)}
             else:
                 extra["shift"] = torch.from_numpy(np.stack([d.target - d.p_old for d in self.done])).float().to(dev)
-        elif self.rc.strength in ("info", "kind"):
+        elif self.rc.strength in ("info", "kind", "single"):
             raise ValueError(f"recheck.strength = {self.rc.strength!r} needs recheck.target_center = 'now'")
         elif self.rc.target_center != "old":
             raise ValueError(f"recheck.target_center = {self.rc.target_center!r}")
@@ -808,11 +883,11 @@ class Rechecker:
             # §11.5（2026-12-15）：事前の値（どこから）と、この更新で初めて使った判断の押しの大きさ（s×TV、種類ごとの平均と最大）
             out["var_prior"] = {"d0": self.vpri[0], "s0": self.vpri[1], "source": self.prior_src}
             out["sel_prior"] = {"d0": self.spri[0], "s0": self.spri[1], "source": self.prior_src}
-        if self.rc.strength == "kind":
-            # 種類ごとの v ＝ 平均[(答え − 今の予測)²] と強さ K ＝ σ_adv²／v（最後の更新）
+        if self.rc.strength in ("kind", "single"):
+            # 種類ごとの v ＝ 平均[(答え − 今の予測)²] と強さ K ＝ σ_adv²／v（最後の更新）。"single" で使うのは "all
             out["kind_var"] = {k: float(v) for k, v in zip((*STRATA, "all"), self.kvar)}
             out["kind_k"] = {k: float(self.sig**2 / v) for k, v in zip((*STRATA, "all"), self.kvar)} if np.isfinite(self.sig) else None
-        if self.rc.strength in ("info", "kind"):
+        if self.rc.strength in ("info", "kind", "single"):
             pl = self.push_log
             ks = sorted({x[0] for x in pl if x[0] >= 0})
             out["lift_push_by_kind"] = {STRATA[k]: float(np.mean([x[1] for x in pl if x[0] == k])) for k in ks}
@@ -821,6 +896,10 @@ class Rechecker:
             out["push_max"] = float(max((x[3] for x in pl), default=0.0))
             out["watch_hits"] = len(self.watch_hits)
             self.push_log = []
+        if self.rc.selection == "uniform":
+            out["eligible_ema"] = round(self.elig_ema, 1)
+            out["call_skipped"] = int(self.call_skipped)
+            self.call_skipped = 0
         if self.last_win is not None:
             out["last_place_win"] = {"seen": int(self.last_win[0]), "picked": int(self.last_win[1])}
             self.last_win[:] = 0

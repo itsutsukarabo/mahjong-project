@@ -405,6 +405,17 @@ class RecheckCfg:
     # target_center = "now"・weight_once = true と一緒に）
     kind_prior_n: float = 50.0
     kind_var0: float = 0.01105
+    # ---- CURRICULUM_V2 §7（オーナー 2026-12-18）：網羅型の打ち比べ。既定は今まで（"conf"・"top"・call_pairs なし）
+    # selection = "uniform"：選択肢が 2 つ以上ある判断から同じ確率で選ぶ（確信の優先・種類ごとの割合・always_kinds を使わない）。
+    # 1 更新に選ぶ数の見込みは per_update（確率 ＝ per_update ／ 選べる判断の数の移動平均。最初の更新は frac）
+    selection: str = "conf"
+    per_update: int = 0
+    # cands = "all"：選んだ判断では合法手を全部打つ（"top" は今まで：選んだ手・確率の上位 2 つ・でたらめな 1 つ）
+    cands: str = "top"
+    # ポン・大明槓のできる判断の「ポン＋切る牌」の組（CURRICULUM_V2 の 2 の a）。組の口ができるまで、uniform ではこの判断を選ばない（False）
+    call_pairs: bool = False
+    # strength = "single"：強さ K を全部の判断に 1 つ（σ_adv² ÷ 全体の平均[A²]。"kind" から種類分けを外したもの、§7）。
+    # "kind" と同じく target_center = "now"・weight_once・target_form = "linear" と一緒に
     # 2026-12-17（オーナー、§13.2 の記録）：選んだ判断を全部 runs/<name>/recheck_picks.jsonl に 1 行ずつ（対局・局・出来事の番号・席、候補、値、強さ、押し）。記録だけ
     record_picks: bool = False
     # record_picks のとき、押しがこの値を超えた判断は、モデルの入力（npz）と、その対局の牌譜（対局が終わったとき）も recheck_picks/ に残す。0 なら残さない
