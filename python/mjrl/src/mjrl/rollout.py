@@ -215,6 +215,14 @@ class Collector:
         gamma = cfg.ppo.gamma
         coef = cfg.reward.shanten_coef
         parts: list[dict] = []
+        if self.recheck is not None and cfg.recheck.call_pairs:
+            # CURRICULUM_V2 §7：「ポン＋切る牌」の組の重み（ポンの後の観測での今の方策の確率）
+            def follow_probs(fo: dict) -> np.ndarray:
+                with torch.no_grad():
+                    o = forward(model, to_device(fo, row_keys(cfg), self.dev), cfg.ppo.bf16, critic=False)
+                return torch.softmax(o.logits.float(), -1).cpu().numpy()
+
+            self.recheck.policy_fn = follow_probs
         # D-130：この更新で過去の席に座らせる版を引く
         self.pool.begin_update(self.update_idx)
         rows = self.carry

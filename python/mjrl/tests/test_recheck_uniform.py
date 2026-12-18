@@ -86,9 +86,36 @@ def test_call_decisions_wait_for_the_pon_pairs():
     from mjrl.recheck_train import Rechecker
 
     cfg = rc.cfg
-    cfg.recheck.call_pairs = True
+    cfg.recheck.call_pairs, cfg.recheck.selection = True, "conf"
     with pytest.raises(ValueError):
         Rechecker(cfg, env, 3, 1)
+
+
+def test_pon_pairs_are_weighted_by_the_policy_after_the_pon_and_feed_the_discard_answer():
+    """ポンの値 ＝ Σ π_old(切る牌｜ポンの後) × 値(ポン, 切る牌)。ポンの後の打牌の判断も答えになる。見張りは繰り返しを半分に分けた一番の値との差"""
+    from mjrl.recheck_train import STRATA, Pending
+
+    rc, _ = uniform(call_pairs=True, **SINGLE)
+    PON, D3 = IDX["pon:C,C"], IDX["dahai:3p"]
+    pp = np.zeros(len(IDX))
+    pp[D1], pp[D3] = 0.25, 0.75
+    pairs = [(PASS, -1), (PON, D1), (PON, D3)]
+    vals = np.array([[0.1] * 4, [0.2] * 4, [0.0] * 4])
+    po = np.zeros(len(IDX))
+    po[PASS], po[PON] = 0.5, 0.5
+    p = Pending(seat=0, cands=[PASS, PON], q=0.5, p_old=po, t={"x": torch.zeros(1, 2)}, models=np.zeros(3), update=0, vals=vals,
+                got=np.ones((3, 4), bool), winner=np.zeros((3, 4), np.int64), deltas=np.zeros((3, 4, 3), np.float32), kind=STRATA.index("pon"),
+                pairs=pairs, follow={PON: ({"x": torch.ones(1, 2)}, np.array([D1, D3]), pp)})
+    rc.pending[5] = p
+    rc._complete_pairs(5, p)
+    assert not rc.pending and len(rc.done) == 2
+    main, sub = rc.done
+    assert main.cands == [PASS, PON] and np.allclose(main.diag["vals"], [[0.1] * 4, [0.05] * 4])
+    assert main.weight == pytest.approx(2.0) and sub.weight == pytest.approx(2.0)
+    assert sub.cands == [D1, D3] and sub.kind == STRATA.index("discard") and torch.equal(sub.t["x"], torch.ones(1, 2))
+    assert sub.target[D1] > 0.25 * 1.0 and sub.target[D3] < 0.75
+    st = rc.take_stats()
+    assert st["pair_gap"]["n"] == 1 and st["pair_gap"]["values"][0] == pytest.approx(0.15) and st["follow_completed"] == 1
 
 
 def test_single_strength_is_one_k_for_every_kind():
@@ -131,3 +158,24 @@ def test_learning_with_uniform_all_and_single(tmp_path, monkeypatch):
     rows = [json.loads(x) for x in (tmp_path / "a" / "recheck_picks.jsonl").read_text(encoding="utf-8").splitlines()]
     assert rows and all(r["kind"] not in ("pon", "daiminkan") for r in rows)
     assert all(len(r["acts"]) == len(set(r["acts"])) >= 2 for r in rows)
+
+
+def test_learning_with_pon_pairs(tmp_path, monkeypatch):
+    """ポンの組の打ち比べで学習が回り、ポンの判断・ポンの後の打牌の判断が完了し、見張りが書かれる（実際の mj_py の follow_observe・branch_then）"""
+    import mjrl.recheck_train as rt
+
+    real = rt.kind_answer
+    monkeypatch.setattr(rt, "kind_answer", lambda p, v: real(p, v + 0.1 * np.arange(len(p))[:, None]))
+    calls = []
+    real_pairs = rt.Rechecker._branch_pairs
+    monkeypatch.setattr(rt.Rechecker, "_branch_pairs", lambda self, *a, **k: (calls.append(1), real_pairs(self, *a, **k))[1])
+    cfg = tiny(ppo__steps_per_update=64)
+    over = dict(enabled=True, selection="uniform", cands="all", call_pairs=True, frac=0.3, per_update=40, reps=2, max_per_step=8, **SINGLE)
+    for k, v in over.items():
+        setattr(cfg.recheck, k, v)
+    run_updates(tmp_path / "a", cfg, 3)
+    st = [json.loads(x) for x in (tmp_path / "a" / "stats.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert calls, "ポンのできる判断を選んだ"
+    assert all("pair_gap" in x["recheck"] for x in st) and all(x["recheck"]["call_skipped"] == 0 for x in st)
+    assert sum(x["recheck"]["follow_completed"] for x in st) > 0
+    assert sum(x["recheck"]["pair_gap"]["n"] for x in st) > 0

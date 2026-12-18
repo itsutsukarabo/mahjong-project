@@ -616,6 +616,34 @@ impl VecEnv {
             .map_err(|e| PyValueError::new_err(e.to_string()))
     }
 
+    /// CURRICULUM_V2 §7：`branch` に候補ごとの「ポンの後に切る牌」（`thens`、−1 はなし）を足したもの
+    fn branch_then(
+        &mut self,
+        decision_id: i64,
+        actions: Vec<i64>,
+        thens: Vec<i64>,
+        reps: u32,
+        seed: u64,
+    ) -> PyResult<usize> {
+        self.inner
+            .branch_then(decision_id, &actions, &thens, reps, seed)
+            .map_err(|e| PyValueError::new_err(e.to_string()))
+    }
+
+    /// CURRICULUM_V2 §7：判断 `decision_id` で行動 `action`（ポン）を取り、ほかの席が見送ったときの、その席の次の判断の観測（1 行、局の状態は変えない）
+    fn follow_observe<'py>(
+        &mut self,
+        py: Python<'py>,
+        decision_id: i64,
+        action: i64,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let b = self
+            .inner
+            .follow_observe(decision_id, action)
+            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        to_py(py, &self.inner, self.obs_x_f32, b)
+    }
+
     /// D-107 の分析：打牌・北抜き・槓の候補ごとの (行動の番号, 待ちのビット, 見えている牌から数えた残り, 引ける山の残り, 王牌の残り)
     fn wait_detail(&self, decision_id: i64) -> PyResult<Vec<crate::env::WaitDetail>> {
         self.inner

@@ -478,6 +478,9 @@ struct Table {
     branch: Option<BranchInfo>,
     /// 観測を返す前に作った枝分かれの卓：次の `step` では進めず、答えも求めない（その次の観測から返す）
     hold: bool,
+    /// CURRICULUM_V2 §7（オーナー 2026-12-18）：「ポン＋切る牌」の組の枝分かれの卓で、ポンした席が次に切る牌（席, 行動）。
+    /// ポンが通った直後のその席の判断で、その行動を取る（Python には返さない）。ポンが通らなかったら捨てる
+    then: Option<(u8, Action)>,
     /// まだ返していない、終わった局の記録（③、2026-12-10）
     kyoku_ends: Vec<KyokuEndRec>,
 }
@@ -741,6 +744,7 @@ impl VecEnv {
                 fresh: false,
                 branch: None,
                 hold: false,
+                then: None,
                 kyoku_ends: Vec::new(),
             })
             .collect();
@@ -839,6 +843,36 @@ impl VecEnv {
         reps: u32,
         seed: u64,
     ) -> Result<usize, EnvError> {
+        self.branch_with(decision_id, actions, None, reps, seed)
+    }
+
+    /// CURRICULUM_V2 §7：`branch` に、候補ごとの「次に切る牌」（`thens`、−1 はなし）を足したもの。ポンの候補に切る牌を付けると、
+    /// その卓はポンが通った直後に、その牌を切る（「ポン＋切る牌」の組）。切る牌は `follow_observe` の合法手から選ぶ
+    pub fn branch_then(
+        &mut self,
+        decision_id: i64,
+        actions: &[i64],
+        thens: &[i64],
+        reps: u32,
+        seed: u64,
+    ) -> Result<usize, EnvError> {
+        if thens.len() != actions.len() {
+            return Err(EnvError::BadAction {
+                decision_id,
+                action: thens.len() as i64,
+            });
+        }
+        self.branch_with(decision_id, actions, Some(thens), reps, seed)
+    }
+
+    fn branch_with(
+        &mut self,
+        decision_id: i64,
+        actions: &[i64],
+        thens: Option<&[i64]>,
+        reps: u32,
+        seed: u64,
+    ) -> Result<usize, EnvError> {
         let (ti, pi) = self
             .tables
             .iter()
@@ -866,6 +900,21 @@ impl VecEnv {
                 });
             }
             forced.push(act);
+        }
+        let mut follow: Vec<Option<Action>> = vec![None; forced.len()];
+        if let Some(th) = thens {
+            for (ci, &a) in th.iter().enumerate() {
+                if a < 0 {
+                    continue;
+                }
+                if a >= NUM_ACTIONS as i64 || !matches!(forced[ci], Action::Pon(..)) {
+                    return Err(EnvError::BadAction {
+                        decision_id,
+                        action: a,
+                    });
+                }
+                follow[ci] = Some(id_to_action(ActionId(a as u16)));
+            }
         }
         let seat = self.tables[ti].pending[pi].seat;
         let mut made = 0;
@@ -917,6 +966,7 @@ impl VecEnv {
                         rep: r,
                         kyoku_idx: parent.game.kyokus().count() as i32 - 1,
                     }),
+                    then: follow[ci].map(|a| (seat, a)),
                 };
                 if t.pending.is_empty() {
                     // 判断した席だけの場：その場で進める
@@ -935,6 +985,84 @@ impl VecEnv {
             }
         }
         Ok(made)
+    }
+
+    /// CURRICULUM_V2 §7（「ポン＋切る牌」の組）：待っている判断ポイント `decision_id` で行動 `action`（ポン）を取り、
+    /// 同じ場のほかの席が見送った（見送れなければ最初の選択肢）ときの、その席の次の判断の観測（1 行。判断の番号は −1）。
+    /// 局の状態は変えない。その席の判断がなければ 0 行
+    pub fn follow_observe(&mut self, decision_id: i64, action: i64) -> Result<Batch, EnvError> {
+        let (ti, pi) = self
+            .tables
+            .iter()
+            .enumerate()
+            .find_map(|(ti, t)| {
+                t.pending
+                    .iter()
+                    .position(|p| p.decision_id == decision_id)
+                    .map(|pi| (ti, pi))
+            })
+            .ok_or(EnvError::UnknownDecision(decision_id))?;
+        if !(0..NUM_ACTIONS as i64).contains(&action) {
+            return Err(EnvError::BadAction {
+                decision_id,
+                action,
+            });
+        }
+        let act = id_to_action(ActionId(action as u16));
+        let parent = &self.tables[ti];
+        let seat = parent.pending[pi].seat;
+        if !parent.pending[pi].choices.contains(&act) {
+            return Err(EnvError::IllegalAction {
+                decision_id,
+                action: act.to_string(),
+            });
+        }
+        let mut game = parent.game.clone();
+        let mut acts: Vec<(u8, Action)> = game
+            .decisions()
+            .iter()
+            .map(|d| {
+                if d.seat == seat {
+                    (seat, act)
+                } else if d.choices.contains(&Action::Pass) {
+                    (d.seat, Action::Pass)
+                } else {
+                    (d.seat, d.choices[0])
+                }
+            })
+            .collect();
+        acts.sort_by_key(|a| a.0);
+        game.step(&acts).expect("legal");
+        let Some(d) = game.decisions().iter().find(|d| d.seat == seat).cloned() else {
+            return Ok(self.pack_rows(Vec::new(), Vec::new()));
+        };
+        let t = Table {
+            idx: ti,
+            game_id: parent.game_id,
+            game_seed: parent.game_seed,
+            game,
+            presets: parent.presets.clone(),
+            bots: parent.bots.clone(),
+            names: None,
+            bot_decisions: Vec::new(),
+            pending: vec![Pending {
+                decision_id: -1,
+                seat,
+                choices: d.choices.clone(),
+            }],
+            bot_actions: Vec::new(),
+            next_decision: -1,
+            overflow: 0,
+            needs_game: false,
+            idle: false,
+            fresh: false,
+            hold: false,
+            kyoku_ends: Vec::new(),
+            branch: None,
+            then: None,
+        };
+        let rows = rows_of(&self.cfg, &self.rules_key, &t, ti);
+        Ok(self.pack_rows(rows, Vec::new()))
     }
 
     /// 行動を与えて進め、次の判断ポイントの観測を返す。`decision_ids` と `actions` は同じ長さ
@@ -1246,17 +1374,25 @@ impl VecEnv {
     }
 
     fn pack(&mut self, rows: Vec<Row>, finished: Vec<Finished>) -> Batch {
+        // 終わった局の記録（ふつうの卓。枝分かれの卓の記録は Finished::kyoku_end で返す）
+        let mut ends = Vec::new();
+        for t in &mut self.tables {
+            if t.branch.is_none() {
+                ends.append(&mut t.kyoku_ends);
+            }
+        }
+        let mut b = self.pack_rows(rows, finished);
+        b.kyoku_ends = ends;
+        b
+    }
+
+    /// 行を詰める（局の終わりの記録は取らない。`follow_observe` の行は卓の上限の数に入れない）
+    fn pack_rows(&mut self, rows: Vec<Row>, finished: Vec<Finished>) -> Batch {
         let l = self.cfg.max_events;
         let mut b = Batch {
             finished,
             ..Default::default()
         };
-        // 終わった局の記録（ふつうの卓。枝分かれの卓の記録は Finished::kyoku_end で返す）
-        for t in &mut self.tables {
-            if t.branch.is_none() {
-                b.kyoku_ends.append(&mut t.kyoku_ends);
-            }
-        }
         for r in rows {
             b.decision_id.push(r.decision_id);
             b.table.push(r.table);
@@ -1324,8 +1460,10 @@ impl VecEnv {
             // 上限を超えたら先頭から l 個を入れ、印を付けて数える（D-045）
             let over = r.events.len() > l;
             if over {
-                self.overflow_total += 1;
-                self.tables[r.pos].overflow += 1;
+                if r.decision_id >= 0 {
+                    self.overflow_total += 1;
+                    self.tables[r.pos].overflow += 1;
+                }
                 eprintln!(
                     "warning: event sequence {} > max_events {l} (table {}, decision {})",
                     r.events.len(),
@@ -1376,7 +1514,28 @@ fn settle(cfg: &EnvConfig, key: &str, t: &mut Table) -> Option<Finished> {
         let k = t.game.current_kyoku();
         let mut bot_actions = Vec::new();
         let mut pending = Vec::new();
+        // 「ポン＋切る牌」の組（CURRICULUM_V2 §7）：ポンが通った直後のその席の判断なら、決めた牌を切る。
+        // その席の判断が来たのにポンが通っていなければ（ほかの席のロンなど）、決めた牌は捨てる
+        let mut forced: Option<(u8, Action)> = None;
+        if let Some((fs, fa)) = t.then
+            && t.game.decisions().iter().any(|d| d.seat == fs)
+        {
+            t.then = None;
+            let ponned = matches!(k.events().last(), Some(mj_core::event::Event::Pon { actor, .. }) if *actor == fs);
+            let legal = t
+                .game
+                .decisions()
+                .iter()
+                .any(|d| d.seat == fs && d.choices.contains(&fa));
+            if ponned && legal {
+                forced = Some((fs, fa));
+            }
+        }
         for d in t.game.decisions() {
+            if forced.is_some_and(|(fs, _)| fs == d.seat) {
+                bot_actions.push(forced.expect("checked"));
+                continue;
+            }
             if t.bots[usize::from(d.seat)] {
                 let a = with_worker(&cfg.rules, key, |_, bot| bot.choose(k, d));
                 if cfg.record_logs {
@@ -1892,6 +2051,110 @@ mod tests {
             !env.tables.iter().any(|t| t.branch.is_some()),
             "finished branch tables are removed"
         );
+    }
+
+    #[test]
+    fn pon_pairs_discard_the_chosen_tile_right_after_the_pon() {
+        // CURRICULUM_V2 §7：「ポン＋切る牌」の組。follow_observe はポンの後の判断の観測（局の状態は変えない）、
+        // branch_then の卓はポンが通った直後に決めた牌を切る（その席には聞かない）
+        use mj_core::event::Event;
+        let mut env = VecEnv::new(cfg(5, 2));
+        let mut b = env.observe();
+        let (did, seat, pon) = 'found: loop {
+            for t in &env.tables {
+                for p in &t.pending {
+                    if let Some(a) = p.choices.iter().find(|a| matches!(a, Action::Pon(..))) {
+                        break 'found (
+                            p.decision_id,
+                            p.seat,
+                            i64::from(action_to_id(a).unwrap().0),
+                        );
+                    }
+                }
+            }
+            let a = first_legal(&b);
+            b = env.step(&b.decision_id, &a).unwrap();
+        };
+        let pass = i64::from(action_to_id(&Action::Pass).unwrap().0);
+        let n_tables = env.tables.len();
+        let before: Vec<usize> = env
+            .tables
+            .iter()
+            .map(|t| t.game.current_kyoku().events().len())
+            .collect();
+        let fo = env.follow_observe(did, pon).unwrap();
+        assert_eq!(fo.decision_id, vec![-1]);
+        assert_eq!(fo.seat, vec![seat as i8]);
+        assert!(fo.kyoku_ends.is_empty());
+        let after: Vec<usize> = env
+            .tables
+            .iter()
+            .map(|t| t.game.current_kyoku().events().len())
+            .collect();
+        assert_eq!(
+            (env.tables.len(), &before),
+            (n_tables, &after),
+            "follow_observe does not move the tables"
+        );
+        let legal: Vec<i64> = (0..NUM_ACTIONS as i64)
+            .filter(|&a| fo.mask[a as usize])
+            .collect();
+        assert!(!legal.is_empty());
+        // 最初の合法手でない牌を選ぶ（first_legal で進めると違う牌になる）
+        let d = *legal.last().unwrap();
+        let Action::Dahai { tile, .. } = id_to_action(ActionId(d as u16)) else {
+            panic!("discard after pon")
+        };
+        assert!(
+            env.branch_then(did, &[pass, pon], &[-1, d, 0], 1, 3)
+                .is_err(),
+            "lengths differ"
+        );
+        assert!(
+            env.branch_then(did, &[pass, pon], &[d, -1], 1, 3).is_err(),
+            "a discard only after a pon"
+        );
+        assert_eq!(
+            env.branch_then(did, &[pass, pon], &[-1, d], 2, 3).unwrap(),
+            4
+        );
+        let k0 = env
+            .tables
+            .iter()
+            .find(|t| t.pending.iter().any(|p| p.decision_id == did))
+            .unwrap()
+            .game
+            .current_kyoku()
+            .events()
+            .len();
+        let mut checked = 0;
+        for _ in 0..2000 {
+            for t in env
+                .tables
+                .iter()
+                .filter(|t| t.branch.is_some_and(|br| br.cand == 1))
+            {
+                let ev = t.game.current_kyoku().events();
+                if let Some(j) = (k0..ev.len())
+                    .find(|&j| matches!(ev[j], Event::Pon { actor, .. } if actor == seat))
+                    && j + 1 < ev.len()
+                {
+                    match &ev[j + 1] {
+                        Event::Dahai { actor, pai, .. } => {
+                            assert!(*actor == seat && pai.kind() == tile.kind())
+                        }
+                        e => panic!("after the pon: {e:?}"),
+                    }
+                    checked += 1;
+                }
+            }
+            if !env.tables.iter().any(|t| t.branch.is_some()) {
+                break;
+            }
+            let a = first_legal(&b);
+            b = env.step(&b.decision_id, &a).unwrap();
+        }
+        assert!(checked > 0, "the pon went through in some branch table");
     }
 
     #[test]

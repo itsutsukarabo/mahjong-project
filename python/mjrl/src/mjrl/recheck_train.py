@@ -352,6 +352,10 @@ class Pending:
     kind: int = -1
     # recheck.record_picks：(game_id, kyoku_idx, event_idx, seat)
     ids: tuple[int, int, int, int] | None = None
+    # CURRICULUM_V2 §7（call_pairs）：枝の候補ごとの（方策の行動, ポンの後に切る牌〔−1 はなし〕）。cands は方策の行動（重ならない）。
+    # follow はポンの行動ごとの（ポンの後の観測, 切れる牌, その観測での π_old〔全行動〕）
+    pairs: list[tuple[int, int]] | None = None
+    follow: dict[int, tuple[dict, np.ndarray, np.ndarray]] | None = None
 
 
 @dataclass
@@ -442,8 +446,14 @@ class Rechecker:
         self.call_skipped = 0
         if self.rc.selection not in ("conf", "uniform") or self.rc.cands not in ("top", "all"):
             raise ValueError(f"recheck.selection = {self.rc.selection!r}, recheck.cands = {self.rc.cands!r}")
-        if self.rc.call_pairs:
-            raise ValueError("recheck.call_pairs = true is not implemented yet（ポン＋切る牌の組の口、CURRICULUM_V2 の 2 の a の区切り 5）")
+        if self.rc.call_pairs and self.rc.selection != "uniform":
+            raise ValueError("recheck.call_pairs = true needs recheck.selection = 'uniform'")
+        # call_pairs：ポンの後の観測の π_old を出す関数（rollout が置く。観測の dict → (行, 行動) の確率）
+        self.policy_fn = None
+        # call_pairs の見張り（測るだけ、オーナー 2026-12-18）：ポンごとの「一番良い切る牌の値（繰り返しを半分に分けて偏らない形）− 方策の重みの平均の値」
+        self.pair_gap: list[float] = []
+        self.follow_done = 0
+        self.follow_key = -1
 
     # ---- 1・2：抜き取りと枝分かれ
     def select(self, b: dict, li: np.ndarray, probs: torch.Tensor, actions: np.ndarray, models: np.ndarray, update: int) -> None:
@@ -560,7 +570,7 @@ class Rechecker:
         rc = self.rc
         elig = multi.copy()
         if not rc.call_pairs:
-            # ポン・大明槓のできる判断は「ポン＋切る牌」の組で打つ（区切り 5）。組の口ができるまでは選ばない（数だけ記録）
+            # ポン・大明槓のできる判断は「ポン＋切る牌」の組で打つ（call_pairs）。組を使わないときは選ばない（数だけ記録）
             call = (mask & (self.strata["pon"] | self.strata["daiminkan"])[None, :]).any(1)
             self.call_skipped += int((elig & call).sum())
             elig &= ~call
@@ -580,6 +590,9 @@ class Rechecker:
             i = int(li[j])
             legal = np.nonzero(mask[j])[0]
             chosen = int(actions[i])
+            if rc.call_pairs and (mask[j] & self.strata["pon"]).any():
+                self._branch_pairs(b, i, j, chosen, legal, q, r, models, update, kind, p_top)
+                continue
             if rc.cands == "all":
                 cands = [chosen] + [int(x) for x in legal if int(x) != chosen]
             else:
@@ -590,12 +603,38 @@ class Rechecker:
                     cands.append(int(self.rng.choice(rest)))
             self._branch(b, i, j, cands, q, r, models, update, kind, p_top)
 
+    def _branch_pairs(self, b: dict, i: int, j: int, chosen: int, legal: np.ndarray, q: float, r: np.ndarray, models: np.ndarray,
+                      update: int, kind: np.ndarray, p_top: np.ndarray) -> None:
+        """CURRICULUM_V2 §7（オーナー 2026-12-18）：ポンのできる判断。ポンは「ポン＋切る牌」の組（切れる牌の全部）、ほかの合法手（見送り・大明槓・ロン）は
+        そのまま打つ。ポンの値は、ポンの後の観測での π_old で重みを付けた平均（_complete_pairs）"""
+        if self.policy_fn is None:
+            raise RuntimeError("recheck.call_pairs needs Rechecker.policy_fn")
+        did = int(b["decision_id"][i])
+        acts = [chosen] + [int(x) for x in legal if int(x) != chosen]
+        pairs: list[tuple[int, int]] = []
+        follow = {}
+        for a in acts:
+            if self.strata["pon"][a]:
+                fo = self.env.follow_observe(did, a)
+                if len(fo["decision_id"]):
+                    ds = np.nonzero(fo["mask"][0])[0]
+                    pp = np.asarray(self.policy_fn(fo), np.float64)[0]
+                    follow[a] = ({k: torch.from_numpy(fo[k][0:1].copy()) for k in recheck_keys(self.cfg) if k in fo}, ds, pp)
+                    pairs += [(a, int(d)) for d in ds]
+                    continue
+            pairs.append((a, -1))
+        self._branch(b, i, j, acts, q, r, models, update, kind, p_top, pairs=pairs, follow=follow)
+
     def _branch(self, b: dict, i: int, j: int, cands: list[int], q: float, r: np.ndarray, models: np.ndarray, update: int,
-                kind: np.ndarray, p_top: np.ndarray) -> None:
+                kind: np.ndarray, p_top: np.ndarray, pairs: list[tuple[int, int]] | None = None, follow: dict | None = None) -> None:
         """判断 i（学習する席の行 j）を候補 cands で枝分かれさせ、結果を待つ判断に入れる"""
         rc = self.rc
         did = int(b["decision_id"][i])
-        made = self.env.branch(did, cands, rc.reps, int(self.rng.integers(1 << 62)))
+        if pairs is None:
+            made = self.env.branch(did, cands, rc.reps, int(self.rng.integers(1 << 62)))
+        else:
+            made = self.env.branch_then(did, [a for a, _ in pairs], [d for _, d in pairs], rc.reps, int(self.rng.integers(1 << 62)))
+        nb = len(cands) if pairs is None else len(pairs)
         self.stats["branched"] += 1
         self.stats["branch_tables"] += made
         self.stats["confident"] += int(p_top[j] >= rc.conf_threshold)
@@ -609,9 +648,52 @@ class Rechecker:
             seat=int(b["seat"][i]), cands=cands, q=float(q), p_old=r.astype(np.float64),
             t={k: torch.from_numpy(b[k][i : i + 1].copy()) for k in recheck_keys(self.cfg) if k in b},
             models=models[j].copy(), update=update, kind=int(kind[j]),
-            vals=np.zeros((len(cands), rc.reps)), got=np.zeros((len(cands), rc.reps), bool),
-            winner=np.zeros((len(cands), rc.reps), np.int64), deltas=np.zeros((len(cands), rc.reps, self.n), np.float32),
+            vals=np.zeros((nb, rc.reps)), got=np.zeros((nb, rc.reps), bool),
+            winner=np.zeros((nb, rc.reps), np.int64), deltas=np.zeros((nb, rc.reps, self.n), np.float32),
+            pairs=pairs, follow=follow,
         )
+
+    def _complete_pairs(self, did: int, p: Pending) -> None:
+        """「ポン＋切る牌」の組の結果を、ポンの判断（方策の行動ごと）と、ポンの後の打牌の判断（ポンごと）の答えにする。
+        ポンの値 ＝ Σ_d π_old(d｜ポンの後) × 値(ポン, d)（繰り返しごと）。和了した人・点数の移動は、繰り返しごとに π_old で 1 つの切る牌を引いた枝のもの。
+        ポンの後の打牌の判断は、選ぶ確率 q も同じ（重み 1／q）。見張り：繰り返しを半分に分け、片方で一番の切る牌を選んでもう片方で測った値の、重みの平均との差"""
+        acts = np.array([a for a, _ in p.pairs])
+        reps = p.vals.shape[1]
+        vals = np.zeros((len(p.cands), reps))
+        winner = np.zeros((len(p.cands), reps), np.int64)
+        deltas = np.zeros((len(p.cands), reps, self.n), np.float32)
+        subs = []
+        for ci, a in enumerate(p.cands):
+            rows = np.nonzero(acts == a)[0]
+            if a not in p.follow:
+                vals[ci], winner[ci], deltas[ci] = p.vals[rows[0]], p.winner[rows[0]], p.deltas[rows[0]]
+                continue
+            t, ds, pp = p.follow[a]
+            w = pp[ds] / max(pp[ds].sum(), 1e-12)
+            vals[ci] = w @ p.vals[rows]
+            pick = self.rng.choice(len(rows), reps, p=w)
+            winner[ci] = p.winner[rows[pick], np.arange(reps)]
+            deltas[ci] = p.deltas[rows[pick], np.arange(reps)]
+            if reps >= 2 and len(rows) >= 2:
+                h = reps // 2
+                m1, m2 = p.vals[rows, :h].mean(1), p.vals[rows, h:].mean(1)
+                best = 0.5 * (m2[int(np.argmax(m1))] + m1[int(np.argmax(m2))])
+                self.pair_gap.append(float(best - vals[ci].mean()))
+            if len(rows) >= 2:
+                subs.append(Pending(seat=p.seat, cands=[int(d) for d in ds], q=p.q, p_old=pp.copy(), t=t, models=p.models, update=p.update,
+                                    vals=p.vals[rows].copy(), got=np.ones((len(rows), reps), bool), winner=p.winner[rows].copy(),
+                                    deltas=p.deltas[rows].copy(), kind=STRATA.index("discard")))
+        main = Pending(seat=p.seat, cands=list(p.cands), q=p.q, p_old=p.p_old, t=p.t, models=p.models, update=p.update, vals=vals,
+                       got=np.ones_like(vals, bool), winner=winner, deltas=deltas, kind=p.kind, ids=p.ids)
+        self.pending[did] = main
+        self._complete(did, main)
+        for sp in subs:
+            # ポンの後の打牌の判断：待っている判断の ID と重ならない負の番号で _complete を通す
+            key = self.follow_key
+            self.follow_key -= 1
+            self.pending[key] = sp
+            self._complete(key, sp)
+            self.follow_done += 1
 
     def branch_models(self, b: dict, rows: np.ndarray) -> np.ndarray:
         """枝分かれの卓の行の打ち手（枝分かれした時点の席の割り当て）"""
@@ -641,7 +723,10 @@ class Rechecker:
             p.winner[cand, rep] = self.n if not winners else (winners[0] - seat) % self.n
             p.deltas[cand, rep] = [deltas[(seat + j) % self.n] for j in range(self.n)]
             if p.got.all():
-                self._complete(int(parent), p)
+                if p.pairs is not None:
+                    self._complete_pairs(int(parent), p)
+                else:
+                    self._complete(int(parent), p)
 
     def _complete(self, did: int, p: Pending) -> None:
         rc = self.rc
@@ -900,6 +985,14 @@ class Rechecker:
             out["eligible_ema"] = round(self.elig_ema, 1)
             out["call_skipped"] = int(self.call_skipped)
             self.call_skipped = 0
+        if self.rc.call_pairs:
+            # 見張り（測るだけ）：ポンの「一番良い切る牌の値（偏らない形）− 方策の重みの平均」。u50 ごとの分布は stats.jsonl の値を集めて見る
+            g = np.array(self.pair_gap)
+            out["pair_gap"] = {"n": len(g), "values": [round(float(x), 5) for x in g],
+                               **({"mean": float(g.mean()), "p10": float(np.quantile(g, 0.1)), "p50": float(np.median(g)),
+                                   "p90": float(np.quantile(g, 0.9))} if len(g) else {})}
+            out["follow_completed"] = int(self.follow_done)
+            self.pair_gap, self.follow_done = [], 0
         if self.last_win is not None:
             out["last_place_win"] = {"seen": int(self.last_win[0]), "picked": int(self.last_win[1])}
             self.last_win[:] = 0

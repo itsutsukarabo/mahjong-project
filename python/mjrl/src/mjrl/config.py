@@ -412,7 +412,9 @@ class RecheckCfg:
     per_update: int = 0
     # cands = "all"：選んだ判断では合法手を全部打つ（"top" は今まで：選んだ手・確率の上位 2 つ・でたらめな 1 つ）
     cands: str = "top"
-    # ポン・大明槓のできる判断の「ポン＋切る牌」の組（CURRICULUM_V2 の 2 の a）。組の口ができるまで、uniform ではこの判断を選ばない（False）
+    # ポン・大明槓のできる判断（CURRICULUM_V2 §7、オーナー 2026-12-18）。False：uniform ではこの判断を選ばない（数だけ記録）。
+    # True：ポンは「ポン＋切る牌」の組（切れる牌の全部）で打ち、ポンの値はポンの後の今の方策の確率で重みを付けた平均。
+    # ポンの後の打牌の判断も網羅型の答えとして足す。大明槓・見送りは単独の行動。見張り pair_gap（一番良い切る牌の値を、繰り返しを半分に分けて偏らない形で）
     call_pairs: bool = False
     # strength = "single"：強さ K を全部の判断に 1 つ（σ_adv² ÷ 全体の平均[A²]。"kind" から種類分けを外したもの、§7）。
     # "kind" と同じく target_center = "now"・weight_once・target_form = "linear" と一緒に
