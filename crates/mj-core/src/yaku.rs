@@ -1517,6 +1517,38 @@ mod tests {
     }
 
     #[test]
+    fn daisuushii_is_double_only_in_mjsoul() {
+        // 大四喜（東をポン、南・西・北の暗刻、9p 単騎）を子（南家）がツモ。字一色・四暗刻にならない形
+        // （SANMA_RULES_FIX_PLAN §1 の表の 31、オーナー 2026-12-18：天鳳三麻 1 倍、雀魂三麻は double_special = true で 2 倍）
+        for (rules, want, pay) in [
+            (presets::tenhou_sanma(), 1, [-16000, 24000, -8000]),
+            (presets::tenhou_sanma_v1(), 1, [-16000, 24000, -8000]),
+            (presets::mjsoul_sanma(), 2, [-32000, 48000, -16000]),
+            (presets::mjsoul_sanma_v1(), 2, [-32000, 48000, -16000]),
+        ] {
+            let mut w =
+                W::new(rules.clone(), "S S S W W W N N N 9p 9p", "9p").set(OpenKind::Pon, "E");
+            w.tsumo = true;
+            let r = w.eval().unwrap();
+            assert_eq!(r.yakuman, want, "{r:?}");
+            // 役は大四喜だけ（2 倍は役の役満の数で表す）
+            assert_eq!(r.yaku.len(), 1, "{r:?}");
+            assert_eq!(
+                (r.yaku[0].yaku, r.yaku[0].yakuman),
+                (Yaku::Daisuushii, want)
+            );
+            // 親（席0）が基本点 ×2、子（席2）が ×1 を払う（三麻のツモ損で北家の分はない）
+            let ctx = crate::score::PayCtx {
+                n: 3,
+                oya: 0,
+                honba: 0,
+            };
+            let (d, _) = crate::score::hora_deltas(&rules, ctx, 1, None, r.base, None, true);
+            assert_eq!(d, pay, "yakuman {want}");
+        }
+    }
+
+    #[test]
     fn dora_ura_flag() {
         let mut w = W::new(sanma(), "2p 3p 4p 6p 7p 8p 3s 4s 5s 6s 7s 8s 5p 5p", "8s");
         w.riichi = RiichiKind::Single;
