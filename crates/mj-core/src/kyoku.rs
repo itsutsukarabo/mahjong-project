@@ -26,8 +26,8 @@ pub use analysis::{
 // 観測の新しい版（OBS_V2_PLAN）のための計算。analysis の横に足した（今の関数は変えない）
 mod outlook;
 pub use outlook::{
-    PonYakuLook, RANK_STATS, RankStats, TableView, WIN_WAYS, WinNow, YAKU_DIST, YAKU_DIST_NAMES,
-    YAKU_IMPOSSIBLE, limit_class,
+    PonYakuLook, RANK_STATS, RankStats, TableView, WIN_WAYS, WinNow, WinSituation, YAKU_DIST,
+    YAKU_DIST_NAMES, YAKU_IMPOSSIBLE, YakuNow, limit_class,
 };
 
 const NORTH: usize = 30;
@@ -1023,10 +1023,8 @@ impl Kyoku {
         houtei: bool,
     ) -> Option<WinResult> {
         let sets = p.sets();
-        // 嶺上牌が最後のツモのときは `wall.haitei_on_last_rinshan`（D-171 の 8）
-        let haitei =
-            tsumo && self.live() == 0 && (!rinshan || self.rules.wall.haitei_on_last_rinshan);
-        let first_draw = tsumo && !rinshan && self.uninterrupted && !p.first_discard_done;
+        // 和了の状況は観測の新しい版（`Kyoku::win_situation`）と同じ関数で作る（FEVER_RULES_PLAN §25 の 2。式を 2 つにしない）
+        let s = self.situation_for(p, seat, tsumo, rinshan, chankan, houtei);
         let ura: Vec<TileKind> = if p.riichi.is_some() {
             self.ura_tiles().iter().map(|t| t.kind()).collect()
         } else {
@@ -1040,13 +1038,13 @@ impl Kyoku {
             win_tile: win.kind(),
             sets: &sets,
             tsumo,
-            riichi: p.riichi.unwrap_or(RiichiKind::None),
-            ippatsu: p.ippatsu,
-            haitei,
-            houtei,
-            rinshan,
-            chankan,
-            first_draw,
+            riichi: s.riichi,
+            ippatsu: s.ippatsu,
+            haitei: s.haitei,
+            houtei: s.houtei,
+            rinshan: s.rinshan,
+            chankan: s.chankan,
+            first_draw: s.first_draw,
             oya: seat == self.oya,
             bakaze: self.bakaze_kind(),
             jikaze: self.jikaze(seat),
@@ -1064,6 +1062,31 @@ impl Kyoku {
             rainbow_sevens: rainbow + u8::from(is7(Variant::Rainbow)),
         };
         yaku::evaluate_ext(&w, &extra)
+    }
+
+    /// 席 `seat` の人（手が `p`）の和了の状況（本物の和了の評価 `evaluate_player` と、観測の新しい版の `Kyoku::win_situation` の両方が使う）。
+    /// 嶺上牌が最後のツモのときの海底は `wall.haitei_on_last_rinshan`（D-171 の 8）
+    fn situation_for(
+        &self,
+        p: &Player,
+        _seat: u8,
+        tsumo: bool,
+        rinshan: bool,
+        chankan: bool,
+        houtei: bool,
+    ) -> WinSituation {
+        WinSituation {
+            haitei: tsumo
+                && self.live() == 0
+                && (!rinshan || self.rules.wall.haitei_on_last_rinshan),
+            houtei,
+            rinshan,
+            chankan,
+            first_draw: tsumo && !rinshan && self.uninterrupted && !p.first_discard_done,
+            ippatsu: p.ippatsu,
+            riichi: p.riichi.unwrap_or(RiichiKind::None),
+            pao: p.pao.clone(),
+        }
     }
 
     /// 席 `seat` がいまツモった牌を白ポッチとして和了するか（段 F1-4）：立直した人の白ポッチ（`pocchi.auto_tsumo_after_riichi`）、
@@ -1725,19 +1748,11 @@ impl Kyoku {
     }
 
     fn discard(&mut self, actor: u8, tile: Tile, tsumogiri: bool, riichi: bool) {
-        let first = {
-            let p = &self.players[usize::from(actor)];
-            !p.first_discard_done
-        };
         if riichi {
             let fever = self.fever_trigger(actor, Some(tile));
-            let double = self.uninterrupted && first;
-            let p = &mut self.players[usize::from(actor)];
-            p.riichi = Some(if double {
-                RiichiKind::Double
-            } else {
-                RiichiKind::Single
-            });
+            // 観測の新しい版の `riichi_kind_if_declared` と同じ式（FEVER_RULES_PLAN §25 の 3）
+            let kind = self.riichi_kind_if_declared(actor);
+            self.players[usize::from(actor)].riichi = Some(kind);
             self.emit(Event::Reach { actor, fever });
         }
         let houtei = self.live() == 0;
@@ -2432,31 +2447,7 @@ impl Kyoku {
 
     /// 包の人と、包の対象の役満の基本点
     fn pao_for(&self, w: u8, r: &WinResult) -> Option<(u8, i64)> {
-        if r.yakuman == 0 || r.kazoe {
-            return None;
-        }
-        let p = &self.players[usize::from(w)];
-        for &(y, seat) in &p.pao {
-            let yk = match y {
-                PaoYaku::Daisangen => Yaku::Daisangen,
-                PaoYaku::Daisuushii => Yaku::Daisuushii,
-                PaoYaku::Suukantsu => Yaku::Suukantsu,
-            };
-            if let Some(item) = r.yaku.iter().find(|i| i.yaku == yk) {
-                let base = match self.rules.yakuman.pao_scope {
-                    PaoScope::Full => r.base,
-                    PaoScope::PaoYakuOnly => yaku::yakuman_base(
-                        &self.rules,
-                        &[yaku::YakuItem {
-                            yakuman: item.yakuman.min(r.yakuman),
-                            ..*item
-                        }],
-                    ),
-                };
-                return Some((seat, base));
-            }
-        }
-        None
+        pao_payment(&self.rules, &self.players[usize::from(w)].pao, r)
     }
 
     /// 和了の点数の移動（供託を除く。アリスのヒットの点を含む）と、手の値。
@@ -2757,4 +2748,37 @@ impl Kyoku {
         });
         self.phase = Phase::Done;
     }
+}
+
+/// 包の人と、包の対象の役満の基本点（`pao` は和了者の包の記録〔鳴いた時に決まる〕、`r` は和了の結果）。本物の和了と観測の新しい版
+/// （[`SeatView::win_now_v3`]）が同じ関数を使う
+pub(crate) fn pao_payment(
+    rules: &Rules,
+    pao: &[(PaoYaku, u8)],
+    r: &WinResult,
+) -> Option<(u8, i64)> {
+    if r.yakuman == 0 || r.kazoe {
+        return None;
+    }
+    for &(y, seat) in pao {
+        let yk = match y {
+            PaoYaku::Daisangen => Yaku::Daisangen,
+            PaoYaku::Daisuushii => Yaku::Daisuushii,
+            PaoYaku::Suukantsu => Yaku::Suukantsu,
+        };
+        if let Some(item) = r.yaku.iter().find(|i| i.yaku == yk) {
+            let base = match rules.yakuman.pao_scope {
+                PaoScope::Full => r.base,
+                PaoScope::PaoYakuOnly => yaku::yakuman_base(
+                    rules,
+                    &[yaku::YakuItem {
+                        yakuman: item.yakuman.min(r.yakuman),
+                        ..*item
+                    }],
+                ),
+            };
+            return Some((seat, base));
+        }
+    }
+    None
 }

@@ -95,6 +95,42 @@ pub struct WinNow {
     pub gap_below: i32,
 }
 
+/// 和了の状況（FEVER_RULES_PLAN §25 の 2・3・5、OBS_V3_DESIGN §D.1 の 4a・5・8）。本物の和了の評価（`Kyoku::evaluate_player`）と
+/// 同じ関数（`Kyoku::situation_for`）で作る。どれも和了を選ぶ時点で見えている事実（裏ドラは入れない）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WinSituation {
+    /// 海底摸月（ツモで、山の最後の牌。嶺上牌が最後のときは `wall.haitei_on_last_rinshan`）
+    pub haitei: bool,
+    /// 河底撈魚（最後の打牌へのロン）
+    pub houtei: bool,
+    /// 嶺上牌のツモ
+    pub rinshan: bool,
+    /// 槍槓（加槓・暗槓へのロン、北抜きへのロンで `kita.ron_counts_as_chankan`）
+    pub chankan: bool,
+    /// 第 1 巡の鳴きのないツモ（天和・地和）
+    pub first_draw: bool,
+    /// 一発の権利がある（立直の宣言から次の自分の打牌まで、鳴き・槓で消えていない）
+    pub ippatsu: bool,
+    /// 和了者の立直（ダブル立直を区別する）
+    pub riichi: RiichiKind,
+    /// 包の記録（鳴いた時に決まる：(役満, 包の人)）。点の分け方は和了の結果で決まる（`kyoku::pao_payment`）
+    pub pao: Vec<(PaoYaku, u8)>,
+}
+
+impl WinSituation {
+    /// 包の人（記録の 1 つ目。ふつうは 1 つしかない）
+    pub fn pao_seat(&self) -> Option<u8> {
+        self.pao.first().map(|&(_, s)| s)
+    }
+}
+
+/// 今の手に役があるか（FEVER_RULES_PLAN §25 の 4、OBS_V3_DESIGN §D.1 の 7）：ロン（ダマ）とツモのそれぞれ
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct YakuNow {
+    pub ron: bool,
+    pub tsumo: bool,
+}
+
 /// 役を見たポンの先読み（OBS_V2_PLAN §2.3）
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct PonYakuLook {
@@ -413,6 +449,27 @@ impl SeatView {
         riichi: bool,
         extra_aka: u8,
     ) -> Option<WinResult> {
+        let kind = if riichi {
+            RiichiKind::Single
+        } else {
+            RiichiKind::None
+        };
+        self.win_eval_in(rules, hand, w, tsumo, kind, extra_aka, None, &[])
+    }
+
+    /// [`Self::win_eval`] の、立直の種類・和了の状況（`sit`、なければ一発・海底などなし）・裏ドラの表示牌（`ura`）を渡す版
+    #[allow(clippy::too_many_arguments)]
+    fn win_eval_in(
+        &self,
+        rules: &Rules,
+        hand: &KindCounts,
+        w: TileKind,
+        tsumo: bool,
+        riichi: RiichiKind,
+        extra_aka: u8,
+        sit: Option<&WinSituation>,
+        ura: &[TileKind],
+    ) -> Option<WinResult> {
         let mut h = *hand;
         h[w.index()] += 1;
         let marks = self.marks(rules, &h, &self.sets, extra_aka);
@@ -422,22 +479,18 @@ impl SeatView {
             win_tile: w,
             sets: &self.sets,
             tsumo,
-            riichi: if riichi {
-                RiichiKind::Single
-            } else {
-                RiichiKind::None
-            },
-            ippatsu: false,
-            haitei: false,
-            houtei: false,
-            rinshan: false,
-            chankan: false,
-            first_draw: false,
+            riichi,
+            ippatsu: sit.is_some_and(|s| s.ippatsu),
+            haitei: sit.is_some_and(|s| s.haitei),
+            houtei: sit.is_some_and(|s| s.houtei),
+            rinshan: sit.is_some_and(|s| s.rinshan),
+            chankan: sit.is_some_and(|s| s.chankan),
+            first_draw: sit.is_some_and(|s| s.first_draw),
             oya: self.oya,
             bakaze: self.bakaze,
             jikaze: self.jikaze,
             dora_indicators: &self.dora_indicators,
-            ura_indicators: &[],
+            ura_indicators: ura,
             aka: marks.aka,
             kita: self.kita,
         };
@@ -453,6 +506,7 @@ impl SeatView {
         t: &TableView,
         loser: Option<u8>,
         base: i64,
+        pao: Option<(u8, i64)>,
         riichi: bool,
         rake_wins: Option<u8>,
     ) -> (Vec<i32>, bool, Vec<u8>) {
@@ -469,7 +523,7 @@ impl SeatView {
             oya: t.start.oya,
             honba: t.start.honba,
         };
-        let (d, _) = score::hora_deltas(rules, ctx, t.seat, loser, base, None, true);
+        let (d, _) = score::hora_deltas(rules, ctx, t.seat, loser, base, pao, true);
         for (s, x) in scores.iter_mut().zip(&d) {
             *s += x;
         }
@@ -501,6 +555,37 @@ impl SeatView {
         hand: &KindCounts,
         riichi_now: bool,
     ) -> Option<[[RankStats; 2]; WIN_WAYS]> {
+        let now = if riichi_now {
+            RiichiKind::Single
+        } else {
+            RiichiKind::None
+        };
+        self.outlook_in(rules, t, hand, now, RiichiKind::Single)
+    }
+
+    /// [`Self::win_outlook`] の、立直の種類を見る版（FEVER_RULES_PLAN §25 の 3、OBS_V3_DESIGN §D.1 の 5）：
+    /// `riichi_now` はもう立直しているならその種類（ダブル立直を区別）、`if_declared` は今立直を宣言したときの種類
+    /// （[`Kyoku::riichi_kind_if_declared`]）。並びと 0 の列は `win_outlook` と同じ
+    pub fn win_outlook_v3(
+        &self,
+        rules: &Rules,
+        t: &TableView,
+        hand: &KindCounts,
+        riichi_now: RiichiKind,
+        if_declared: RiichiKind,
+    ) -> Option<[[RankStats; 2]; WIN_WAYS]> {
+        self.outlook_in(rules, t, hand, riichi_now, if_declared)
+    }
+
+    fn outlook_in(
+        &self,
+        rules: &Rules,
+        t: &TableView,
+        hand: &KindCounts,
+        riichi_kind: RiichiKind,
+        if_declared: RiichiKind,
+    ) -> Option<[[RankStats; 2]; WIN_WAYS]> {
+        let riichi_now = riichi_kind != RiichiKind::None;
         let waits = agari::Forms::of(rules).waits(hand, self.closed);
         if waits == 0 {
             return None;
@@ -538,10 +623,11 @@ impl SeatView {
                         continue;
                     }
                     wsum += c;
-                    match self.win_eval(rules, hand, w, loser.is_none(), riichi || riichi_now, 0) {
+                    let kind = if riichi { if_declared } else { riichi_kind };
+                    match self.win_eval_in(rules, hand, w, loser.is_none(), kind, 0, None, &[]) {
                         Some(r) => {
                             let (scores, ends, rk) =
-                                Self::settle_win(rules, t, loser, r.base, riichi, rake_wins);
+                                Self::settle_win(rules, t, loser, r.base, None, riichi, rake_wins);
                             acc.up += c * f32::from(u8::from(rk[me] < now[me]));
                             acc.down += c * f32::from(u8::from(rk[me] > now[me]));
                             acc.ends += c * f32::from(u8::from(ends));
@@ -589,17 +675,74 @@ impl SeatView {
             riichi,
             u8::from(red_ron && loser.is_some()),
         )?;
+        Some(self.win_now_of(rules, t, hand, &r, loser, None))
+    }
+
+    /// 今の和了の判断の本物の結果で、和了の状況（`sit`：一発・海底・河底・嶺上・槍槓・天和・地和・ダブル立直・包）を入れたもの
+    /// （FEVER_RULES_PLAN §25 の 2、OBS_V3_DESIGN §D.1 の 4a・5・8）。引数は [`Self::win_now`] と同じで、立直は `sit.riichi`。
+    /// 裏ドラは入れない（和了を選ぶ時には見えていない）。役がなければ None
+    #[allow(clippy::too_many_arguments)]
+    pub fn win_now_v3(
+        &self,
+        rules: &Rules,
+        t: &TableView,
+        hand: &KindCounts,
+        w: TileKind,
+        loser: Option<u8>,
+        red_ron: bool,
+        sit: &WinSituation,
+    ) -> Option<WinNow> {
+        self.win_now_with_ura(rules, t, hand, w, loser, red_ron, sit, &[])
+    }
+
+    /// テストだけに使う：[`Self::win_now_v3`] に裏ドラの表示牌（`ura`、種類）を入れたもの。全部の和了で牌譜の点と一致することを確かめる
+    #[doc(hidden)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn win_now_with_ura(
+        &self,
+        rules: &Rules,
+        t: &TableView,
+        hand: &KindCounts,
+        w: TileKind,
+        loser: Option<u8>,
+        red_ron: bool,
+        sit: &WinSituation,
+        ura: &[TileKind],
+    ) -> Option<WinNow> {
+        let r = self.win_eval_in(
+            rules,
+            hand,
+            w,
+            loser.is_none(),
+            sit.riichi,
+            u8::from(red_ron && loser.is_some()),
+            Some(sit),
+            ura,
+        )?;
+        let pao = super::pao_payment(rules, &sit.pao, &r);
+        Some(self.win_now_of(rules, t, hand, &r, loser, pao))
+    }
+
+    fn win_now_of(
+        &self,
+        rules: &Rules,
+        t: &TableView,
+        hand: &KindCounts,
+        r: &WinResult,
+        loser: Option<u8>,
+        pao: Option<(u8, i64)>,
+    ) -> WinNow {
         let me = usize::from(t.seat);
         // 点の増えは、この和了で増える分のレーキだけを引く（前の和了の分のレーキは、局がここで終わっても払うもの）
         let rake_wins = self.rake_wins(rules, hand, &self.sets, false);
         let before =
             t.scores[me] - score::rake_owed(rules, t.scores[me] - t.start.scores[me], rake_wins);
         // 立直の棒はもう `t.scores` から引いてある（成立した立直）
-        let (scores, ends, rk) = Self::settle_win(rules, t, loser, r.base, false, rake_wins);
+        let (scores, ends, rk) = Self::settle_win(rules, t, loser, r.base, pao, false, rake_wins);
         let now = ranks(&t.scores);
         let mine = rk[me];
         let by_rank = |x: u8| (0..scores.len()).find(|&p| rk[p] == x);
-        Some(WinNow {
+        WinNow {
             gain: scores[me] - before,
             yakuman: r.yakuman > 0,
             limit_class: limit_class(r.limit),
@@ -612,7 +755,7 @@ impl SeatView {
                 by_rank(mine - 1).map_or(0, |p| scores[p] - scores[me])
             },
             gap_below: by_rank(mine + 1).map_or(0, |p| scores[me] - scores[p]),
-        })
+        }
     }
 
     /// 今の手（13 枚形）に役があるか（手の中の役牌の暗刻・副露の役牌・喰いタンの形・門前のツモ）：
@@ -623,6 +766,17 @@ impl SeatView {
         }
         agari::mask_kinds(agari::Forms::of(rules).waits(hand, self.closed))
             .any(|w| self.win_eval(rules, hand, w, false, false, 0).is_some())
+    }
+
+    /// 今の手（13 枚形）に役があるか、ロン（ダマ）とツモで別に（FEVER_RULES_PLAN §25 の 4）。`ron` は [`Self::has_yaku_now`] と同じ。
+    /// `tsumo` は、門前ならいつも true（門前清自摸和）、副露していれば `ron` か、待ちのどれかでツモの評価に役がある
+    pub fn yaku_now(&self, rules: &Rules, hand: &KindCounts) -> YakuNow {
+        let ron = self.has_yaku_now(rules, hand);
+        let tsumo = self.closed
+            || ron
+            || agari::mask_kinds(agari::Forms::of(rules).waits(hand, self.closed))
+                .any(|w| self.win_eval(rules, hand, w, true, false, 0).is_some());
+        YakuNow { ron, tsumo }
     }
 
     /// 役を見たポンの先読み（`kind` をポン。喰い替えになる同じ種類の打牌は除く）。対子がなければ None
@@ -701,6 +855,43 @@ impl SeatView {
 }
 
 impl Kyoku {
+    /// 今の判断で席 `seat` が和了するときの状況（FEVER_RULES_PLAN §25 の 2）：手番のツモの後ならツモ、打牌・加槓・北抜き・暗槓への
+    /// 応答ならロン。本物の和了の評価と同じ関数で作る。和了の判断の場面でなければ None（和了できるかは見ない）
+    pub fn win_situation(&self, seat: u8) -> Option<WinSituation> {
+        let p = &self.players[usize::from(seat)];
+        match &self.phase {
+            Phase::Turn {
+                actor,
+                rinshan,
+                after_call: None,
+            } if *actor == seat => Some(self.situation_for(p, seat, true, *rinshan, false, false)),
+            Phase::Respond {
+                kind,
+                actor,
+                houtei,
+                ..
+            } if *actor != seat => {
+                let (chankan, houtei) = match kind {
+                    RespondKind::Discard => (false, *houtei),
+                    RespondKind::Kakan | RespondKind::Ankan => (true, false),
+                    RespondKind::Kita => (self.rules.kita.ron_counts_as_chankan, false),
+                };
+                Some(self.situation_for(p, seat, false, false, chankan, houtei))
+            }
+            _ => None,
+        }
+    }
+
+    /// 席 `seat` が今立直を宣言したら、ダブル立直になるか（FEVER_RULES_PLAN §25 の 3）：宣言の時のエンジンの条件
+    /// （第 1 巡で、局の始めから鳴き・槓がない）と同じ。立直できるかは見ない
+    pub fn riichi_kind_if_declared(&self, seat: u8) -> RiichiKind {
+        if self.uninterrupted && !self.players[usize::from(seat)].first_discard_done {
+            RiichiKind::Double
+        } else {
+            RiichiKind::Single
+        }
+    }
+
     /// 席 `seat` のフリテン（OBS_V2 の観測の欄の答え。テストだけが使う）：[河、同巡の見逃し、立直後の見逃し]。
     /// フィーバーの人は 3 つとも `false`：和了の後も待ちは変わらず「フリテンにもならない」（RULES_SOURCE_FEVER §6、FEVER_RULES_PLAN §2 の表の 34・§14.2 の 4）。
     /// ロンの判定（`Kyoku::ron_result`）も、フィーバーの人ではフリテンを見ない
