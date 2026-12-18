@@ -558,6 +558,124 @@ test("the window of a win for 2 people: pressing changes only the presser's own 
   await Promise.all([a, b].map((s) => s.ctx.close()));
 });
 
+/**
+ * だれが打っても同じ局になる（全部の席が RuleBot の手）、局が続くツモ和了の後に和了者がツモ切りし（牌譜 0.9 の hand_open・tsumo_hora）、
+ * その後にもう 1 度和了の窓が出る局の種と、席ごとの行動と、和了者の席
+ */
+function openHandGame(): { seed: string; script: string[][]; winner: number } {
+  initSync({ module: readFileSync(createRequire(import.meta.url).resolve("@mj/engine/wasm-file")) });
+  for (let n = 0; n < 3000; n++) {
+    const seed = `0x${n.toString(16)}`;
+    const s = new TableSession(JSON.stringify({ rules: "fever-sanma", seed, salt: "0".repeat(32), game_id: "find", players: ["a", "b", "c"], engine_git: "test", length: "single", time: null }), new Uint8Array([0, 1, 2]));
+    const script: string[][] = [[], [], []];
+    while (!s.is_over()) {
+      const acts = (JSON.parse(s.humans()) as [number, string[]][]).map(([x, c]): [number, string] => {
+        const a = s.rulebot(x);
+        return [x, c.includes(`${a}:tsumogiri`) && a.startsWith("kita") ? `${a}:tsumogiri` : a];
+      });
+      for (const [x, a] of acts) script[x]!.push(a);
+      s.act(JSON.stringify(acts));
+    }
+    const ls = s.finished_log().trim().split("\n").map((l) => JSON.parse(l) as { type: string; actor?: number; target?: number; continues?: boolean });
+    s.free();
+    for (const [i, e] of ls.entries()) {
+      if (e.type !== "hora" || !e.continues || e.actor !== e.target) continue;
+      const c = ls.findIndex((x, k) => k > i && x.actor === e.actor && x.type !== "dora");
+      if (ls[c]?.type !== "dahai") continue;
+      const end = ls.findIndex((x, k) => k > c && (x.type === "kyoku_end" || x.type === "ryukyoku"));
+      if (ls.slice(c, end).some((x) => x.type === "hora")) return { seed, script, winner: e.actor! };
+    }
+  }
+  throw new Error("no such game");
+}
+
+// 牌譜 0.9（GAME_UI §10.1.12、GAME_PROTOCOL §5.6）：読み直して戻った画面の卓は、牌譜の行から作り直した状態で描く。
+// 局が続くツモ和了の後の表にした手（hand_open）とツモ切りした和了牌の赤い枠（tsumo_hora）が、戻る前と同じに見える
+test("coming back after a continuing tsumo win: the open hand and the red frame look the same after a reload", async ({ browser }) => {
+  test.setTimeout(hang(180_000));
+  const { seed, script, winner } = openHandGame();
+  const at = await serve({ MJ_GS_TEST_SEED: seed, MJ_GS_TEST_WIN: "600000" });
+  const a = await openPage(browser, `/game.html?port=${at}&anim=0`);
+  await a.page.locator("#titleOnline").click();
+  await a.page.locator("#onName").fill("主");
+  await a.page.locator("#onRules").selectOption("fever-sanma");
+  await a.page.locator("#onCreate").click();
+  await expect(a.page.locator("#lobby")).toBeVisible();
+  const b = await openPage(browser, (await a.page.locator("#lobbyUrl").inputValue()).replace("#", "&anim=0#"));
+  await b.page.locator("#onName").fill("友");
+  await b.page.locator("#onJoin").click();
+  await expect(b.page.locator("#lobby")).toBeVisible();
+  await a.page.locator("#lobbyStart").click();
+  await Promise.all([a, b].map(started));
+  const seats = await Promise.all([a, b].map((s) => s.page.evaluate(() => window.__game.config()!.human_seat)));
+  const left = seats.map((x) => [...script[x]!]);
+  /** 両方の画面に和了の窓が出るまで打つ。終われば false */
+  const toWin = async (): Promise<boolean> => {
+    const got = await Promise.all(
+      [a, b].map(async ({ page }, i) => {
+        for (;;) {
+          const h = await page.waitForFunction(() => (window.__game.over() ? "over" : document.querySelector("#winOk") ? "win" : window.__game.choices() ? "choose" : null), null, { timeout: hang(60_000) });
+          const what = await h.jsonValue();
+          if (what !== "choose") return what;
+          await page.evaluate((x) => window.__game.act(x), left[i]!.shift()!);
+        }
+      }),
+    );
+    expect(got[1]).toBe(got[0]);
+    return got[0] === "win";
+  };
+  /** 和了者の手の描いた牌と卓の状態、赤い枠の付いた河の牌と卓の状態の tsumo_hora */
+  const look = (s: Screen) =>
+    s.page.evaluate((w) => {
+      const v = window.__game.view()!;
+      const x = v.seats[w]!;
+      return {
+        at: [v.kyoku_idx, v.event_idx],
+        open: x.hand_open ?? false,
+        hand: [...document.querySelectorAll<HTMLElement>(`#table [data-key^="h:${w}:"]`)].map((e) => e.dataset.tile!),
+        state: x.hand,
+        frames: [...document.querySelectorAll<HTMLElement>("#table .river-tsumo-hora")].map((e) => e.dataset.key!),
+        marked: x.river.flatMap((r, i) => (r.tsumo_hora ? [`r:${w}:${i}`] : [])),
+      };
+    }, winner);
+  const press = async () => {
+    for (const s of [a, b]) await s.page.locator("#winOk").click();
+    await Promise.all([a, b].map((s) => s.page.waitForFunction(() => window.__game.winWaits().at(-1)!.left === 0)));
+  };
+  // 手を伏せて見ている画面（和了者でない人）。2 人とも和了者でなければ b
+  const x = seats[1] !== winner ? b : a;
+  let checked = false;
+  while (await toWin()) {
+    const before = await look(x);
+    if (checked || before.marked.length === 0) {
+      await press();
+      continue;
+    }
+    // 表にした手は、卓の状態の手のとおりの牌（裏は 1 枚もない）。赤い枠は tsumo_hora の牌だけ
+    expect(before.open).toBe(true);
+    expect(before.hand).toEqual(before.state);
+    expect(before.hand.length).toBeGreaterThan(0);
+    expect(before.hand).not.toContain("?");
+    expect(before.frames).toEqual(before.marked);
+    // 読み直して、タイトルから同じ席に戻る。和了の窓は待ちの知らせ（win_wait）でまた出る
+    await x.page.reload();
+    await x.page.evaluate(() => window.__game.ready);
+    await x.page.locator("#titleResume").click({ timeout: hang(5_000) });
+    await started(x);
+    await expect(x.page.locator("#winOk")).toBeVisible({ timeout: hang(10_000) });
+    await expect.poll(() => look(x)).toEqual(before);
+    checked = true;
+    await press();
+  }
+  expect(checked).toBe(true);
+  for (const s of [a, b]) {
+    await expect(s.page.locator("#fever-summary")).toBeVisible();
+    expect(parse(s).filter((m) => m.type === "rejected")).toEqual([]);
+  }
+  expect([...a.errors, ...b.errors]).toEqual([]);
+  await Promise.all([a, b].map((s) => s.ctx.close()));
+});
+
 test("a learned model on the server: chosen when the room is made, only where it can play; its name on both screens; the game goes to the end", async ({ browser }) => {
   // 本物のモデルは CI にないので、小さな偽物（読み込みと推論の道は本物と同じ）
   initSync({ module: readFileSync(createRequire(import.meta.url).resolve("@mj/engine/wasm-file")) });

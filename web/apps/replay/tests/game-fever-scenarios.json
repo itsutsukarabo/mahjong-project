@@ -131,5 +131,57 @@
       "reach:5sr",
       "ankan:8p"
     ]
+  },
+  {
+    "name": "kita_fever",
+    "seed": "0x33",
+    "seat": 0,
+    "actions": [
+      "kita:1m:tsumogiri",
+      "dahai:N:tsumogiri",
+      "pass",
+      "dahai:E:tsumogiri",
+      "dahai:C",
+      "dahai:W:tsumogiri",
+      "dahai:3s",
+      "dahai:9p:tsumogiri",
+      "dahai:1s:tsumogiri",
+      "dahai:6p",
+      "pass",
+      "dahai:N:tsumogiri",
+      "dahai:F:tsumogiri"
+    ]
+  },
+  {
+    "name": "open_hand",
+    "seed": "0x8",
+    "seat": 0,
+    "actions": [
+      "kita:1m",
+      "kita:Bm",
+      "dahai:S:tsumogiri",
+      "dahai:Pp",
+      "dahai:1p:tsumogiri",
+      "dahai:3s",
+      "dahai:P:tsumogiri",
+      "dahai:2s:tsumogiri"
+    ]
+  },
+  {
+    "name": "kita_ron",
+    "seed": "0x3181",
+    "seat": 1,
+    "actions": [
+      "dahai:5sr",
+      "dahai:4p",
+      "dahai:5pr",
+      "dahai:2s",
+      "dahai:F",
+      "pass",
+      "dahai:P",
+      "dahai:N",
+      "dahai:3p:tsumogiri",
+      "reach:8s"
+    ]
   }
 ]

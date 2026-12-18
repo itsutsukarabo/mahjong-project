@@ -664,3 +664,174 @@ test("the person in fever is never asked: no buttons and no time, the tsumo, kan
   expectNothingAsked(await shots(), s.actions.length);
   expect(errors).toEqual([]);
 });
+
+// ---- 牌譜 0.9 の表示（GAME_UI §10.1.12。絵は共通の部品：配信の 27ea3de・a0a693d）：抜きからの昇格の掛け声 2 つの順、
+// 局が続く和了の後の手を表にする（hand_open）、ツモ和了の後にツモ切りした和了牌の赤い枠（tsumo_hora）、昇格の抜きへのロンの後 ----
+interface Seen {
+  kyoku: number;
+  event: number;
+  type: string;
+  /** 席ごとに：描いた手牌の牌（裏は "?"）・卓の状態の手・hand_open・fever_reach・fever・tsumogiri_only */
+  seats: { hand: string[]; state: string[]; open: boolean; reach: { double: boolean } | null; fever: boolean; only: boolean }[];
+  /** 赤い枠の付いた河の牌（data-key）と、卓の状態の tsumo_hora の牌 */
+  frames: string[];
+  marked: string[];
+  /** フィーバー中の表示（帯・席の印）が見えているか */
+  shown: boolean;
+}
+interface Called {
+  text: string;
+  seat: number;
+  /** 出た時に、同じ所に出ている掛け声の数（自分を含む） */
+  together: number;
+}
+/** 描くたびの卓の状態と画面、出た掛け声を控える（ページを開く前に呼ぶ） */
+async function watchV09(page: Page): Promise<{ seen: () => Promise<Seen[]>; called: () => Promise<Called[]> }> {
+  await page.addInitScript(() => {
+    const seen: unknown[] = [];
+    const called: unknown[] = [];
+    Object.assign(window, { __v09: seen, __called: called });
+    new MutationObserver((ms) => {
+      for (const m of ms)
+        for (const n of m.addedNodes)
+          if (n instanceof HTMLElement && n.classList.contains("shout")) {
+            const anchor = n.parentElement!;
+            called.push({ text: n.textContent, seat: Number(anchor.dataset.shout), together: anchor.querySelectorAll(".shout").length });
+          }
+    }).observe(document, { childList: true, subtree: true });
+    let game: Window["__game"];
+    Object.defineProperty(window, "__game", {
+      configurable: true,
+      get: () => game,
+      set: (g: Window["__game"]) => {
+        game = g;
+        const visible = (sel: string) =>
+          [...document.querySelectorAll<HTMLElement>(sel)].some((e) => {
+            const b = e.getBoundingClientRect();
+            return b.width > 0 && b.height > 0 && e.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+          });
+        g.onDraw = (v) =>
+          seen.push({
+            kyoku: v.kyoku_idx,
+            event: v.event_idx,
+            type: v.event_type,
+            seats: v.seats.map((x) => ({
+              hand: [...document.querySelectorAll<HTMLElement>(`#table [data-key^="h:${x.seat}:"]`)].map((e) => e.dataset.tile!),
+              state: x.hand,
+              open: x.hand_open ?? false,
+              reach: (x.fever_reach as { double: boolean } | undefined) ?? null,
+              fever: !!x.fever,
+              only: !!x.tsumogiri_only,
+            })),
+            frames: [...document.querySelectorAll<HTMLElement>("#table .river-tsumo-hora")].map((e) => e.dataset.key!),
+            marked: v.seats.flatMap((x) => x.river.flatMap((r, i) => (r.tsumo_hora ? [`r:${x.seat}:${i}`] : []))),
+            shown: visible("#table .fv-band, #table .fv-mark"),
+          });
+      },
+    });
+  });
+  return {
+    seen: () => page.evaluate(() => (window as unknown as { __v09: Seen[] }).__v09),
+    called: () => page.evaluate(() => (window as unknown as { __called: Called[] }).__called),
+  };
+}
+/** 牌の動きあり・相手は 0.3 秒ずつ（ふだんの速さに近く、掛け声が 2 つ目まで出る間に次の時点が何度も描かれる）で、台本のとおりに最後まで打つ */
+async function playPaced(page: Page, s: Scenario): Promise<LogLine[]> {
+  await page.goto(`/game.html?rules=fever-sanma&seed=${s.seed}&seat=${s.seat}&botdelay=300&hideseed=1&time=none&autostart=1&anim=1`);
+  await page.evaluate(() => window.__game.ready);
+  for (const a of s.actions) {
+    await page.waitForFunction(() => window.__game.choices() !== null, null, { timeout: hang(60_000) });
+    await perform(page, a);
+  }
+  await page.waitForFunction(() => window.__game.over(), null, { timeout: hang(120_000) });
+  expect(await page.evaluate(() => window.__game.sent())).toEqual(s.actions);
+  return (await page.evaluate(() => window.__game.lines())) as LogLine[];
+}
+/** その席の掛け声で、抜きの後に出たもの（抜きから 2 つ） */
+const callsAfterKita = (called: Called[], seat: number, nth: number) => {
+  const mine = called.filter((c) => c.seat === seat);
+  const at = mine.filter((c) => c.text === "抜き")[nth];
+  return at ? mine.slice(mine.indexOf(at), mine.indexOf(at) + 2) : [];
+};
+
+test("v0.9: the kita that starts fever calls 抜き, then the fever reach in the same place after it is gone", async ({ page }) => {
+  test.setTimeout(hang(240_000));
+  const errors = watch(page);
+  const s = scenario("kita_fever");
+  const { seen, called } = await watchV09(page);
+  const lines = await playPaced(page, s);
+  const kitas = lines.filter((e) => e.type === "kita" && typeof e.fever === "object" && e.fever !== null);
+  expect(kitas.length).toBeGreaterThan(0);
+  const all = await called();
+  for (const k of kitas) {
+    const nth = lines.filter((e) => e.type === "kita" && e.actor === k.actor && lines.indexOf(e) < lines.indexOf(k)).length;
+    const word = (k.fever as { double: boolean }).double ? "ダブルフィーバーリーチ" : "フィーバーリーチ";
+    // 2 つ目は 1 つ目が消えてから同じ所に出る（重ならない）
+    expect(callsAfterKita(all, k.actor!, nth)).toEqual([
+      { text: "抜き", seat: k.actor, together: 1 },
+      { text: word, seat: k.actor, together: 1 },
+    ]);
+    // その行から、席の fever_reach と fever が入り、帯と席の印が出る
+    const at = (await seen()).find((d) => d.kyoku === k.kyoku_idx && d.event === k.event_idx)!;
+    expect([at.seats[k.actor!]!.reach, at.seats[k.actor!]!.fever, at.shown]).toEqual([k.fever, true, true]);
+  }
+  expect(errors).toEqual([]);
+});
+
+test("v0.9: after another seat's continuing tsumo win its hand is drawn face up, and the tile it then discards keeps the red frame to the end of the kyoku", async ({ page }) => {
+  test.setTimeout(hang(120_000));
+  const errors = watch(page);
+  const s = scenario("open_hand");
+  const { seen } = await watchV09(page);
+  await play(page, s);
+  const lines = (await page.evaluate(() => window.__game.lines())) as (LogLine & { target?: number; continues?: boolean; pai?: string })[];
+  const h = lines.find((e) => e.type === "hora" && e.continues && e.actor === e.target && e.actor !== s.seat)!;
+  const w = h.actor!;
+  const cut = lines.find((e) => e.kyoku_idx === h.kyoku_idx && e.event_idx > h.event_idx && e.actor === w && e.type !== "dora")!;
+  expect(cut.type).toBe("dahai");
+  const drawn = (await seen()).filter((d) => d.kyoku === h.kyoku_idx);
+  // 手が表になるのは、その席の局が続く最初の和了（ロンでもよい）の時点から
+  const i = drawn.findIndex((d) => d.seats[w]!.open);
+  const first = lines.find((e) => e.kyoku_idx === h.kyoku_idx && e.type === "hora" && e.continues && e.actor === w)!;
+  expect([drawn[i]?.type, drawn[i]?.event]).toEqual(["hora", first.event_idx]);
+  const c = drawn.findIndex((d) => d.event === cut.event_idx);
+  expect([i > 0, c > i]).toEqual([true, true]);
+  for (const [n, d] of drawn.entries()) {
+    const x = d.seats[w]!;
+    // 描いた手は、いつも卓の状態の手のとおり（伏せていれば裏、hand_open の後は表）
+    expect(x.hand, `${d.type} ${d.event}`).toEqual(x.state);
+    expect(x.open, `${d.type} ${d.event}`).toBe(n >= i);
+    expect(x.hand.includes("?"), `${d.type} ${d.event}`).toBe(n < i);
+    // 赤い枠は tsumo_hora の牌だけ。ツモ切りした時から局の終わりまで、その 1 枚
+    expect(d.frames, `${d.type} ${d.event}`).toEqual(d.marked);
+    expect(d.marked.length, `${d.type} ${d.event}`).toBe(n >= c ? 1 : 0);
+  }
+  // 自分の手は前から表のまま（hand_open は和了者だけ）
+  expect(drawn.every((d) => d.seats.every((x, k) => x.open === (k === w && drawn.indexOf(d) >= i)))).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test("v0.9: the kita that would start fever is ronned: both calls come, fever_reach stays, and no fever, no tsumogiri only, no band and no marks", async ({ page }) => {
+  test.setTimeout(hang(240_000));
+  const errors = watch(page);
+  const s = scenario("kita_ron");
+  const { seen, called } = await watchV09(page);
+  const lines = await playPaced(page, s);
+  const i = lines.findIndex((e) => e.type === "kita" && typeof e.fever === "object" && e.fever !== null);
+  const k = lines[i]!;
+  expect(lines[i + 1]).toMatchObject({ type: "hora", target: k.actor });
+  const after = (await seen()).filter((d) => d.kyoku === k.kyoku_idx && d.event >= k.event_idx);
+  expect(after.map((d) => d.type)).toContain("hora");
+  for (const d of after) {
+    // 掛け声の印 fever_reach は局の終わりまで残る。席の fever・ほかの席のツモ切りだけ・帯と印・手を表にすること・赤い枠はない（LOG_FORMAT §4.7 の 211・212 行）
+    expect(d.seats[k.actor!]!.reach, `${d.type} ${d.event}`).toEqual({ double: false });
+    expect([d.seats.some((x) => x.fever), d.seats.some((x) => x.only), d.shown, d.seats.some((x) => x.open), d.frames], `${d.type} ${d.event}`).toEqual([false, false, false, false, []]);
+  }
+  const nth = lines.slice(0, i).filter((e) => e.type === "kita" && e.actor === k.actor).length;
+  // 立直の宣言の後のロンと同じく、掛け声は 2 つとも出る（オーナー 2026-12-19）
+  expect(callsAfterKita(await called(), k.actor!, nth).map((c) => [c.text, c.together])).toEqual([
+    ["抜き", 1],
+    ["フィーバーリーチ", 1],
+  ]);
+  expect(errors).toEqual([]);
+});

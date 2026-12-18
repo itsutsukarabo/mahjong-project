@@ -556,7 +556,7 @@ fn the_scenarios_of_the_screen_test_still_play_out() {
         Vec<Vec<String>>,
     );
     type Want = fn(u8, &Got) -> bool;
-    let wants: [(&str, Want); 7] = [
+    let wants: [(&str, Want); 10] = [
         // 人がフィーバーで 2 回以上和了し、抜きもある
         ("own_fever", |h, g| {
             g.1.is_some_and(|f| f.0 == h && f.1 >= 2) && g.3 >= 2
@@ -614,12 +614,42 @@ fn the_scenarios_of_the_screen_test_still_play_out() {
                     (r + 1..g.7.len()).any(|k| g.7[k].iter().any(|c| c.starts_with("ankan")))
                 })
         }),
+        // 立直の後の抜きでフィーバーに入る（kita.fever、次の行がロンでない）：掛け声「抜き」→「フィーバーリーチ」の順（牌譜 0.9）
+        ("kita_fever", |_, g| {
+            g.6.windows(2).any(|w| {
+                w[0]["type"] == "kita" && w[0]["fever"].is_object() && w[1]["type"] != "hora"
+            })
+        }),
+        // ほかの席（手を伏せている席）の局が続くツモ和了の後に、その席がツモ切りする：手が表になり、その牌に赤い枠（牌譜 0.9）
+        ("open_hand", |h, g| {
+            g.6.iter().enumerate().any(|(i, e)| {
+                e["type"] == "hora"
+                    && e["continues"] == true
+                    && e["actor"] == e["target"]
+                    && e["actor"] != h
+                    && g.6[i + 1..]
+                        .iter()
+                        .find(|x| x["actor"] == e["actor"] && x["type"] != "dora")
+                        .is_some_and(|x| x["type"] == "dahai")
+            })
+        }),
+        // 昇格の印の付いた抜きがロンされる（フィーバーに入らない。掛け声の印 fever_reach は残る：LOG_FORMAT §4.7）。
+        // 抜きの直後のロンは稀なので、この場面だけ種を多く探す
+        ("kita_ron", |_, g| {
+            g.6.windows(2).any(|w| {
+                w[0]["type"] == "kita"
+                    && w[0]["fever"].is_object()
+                    && w[1]["type"] == "hora"
+                    && w[1]["target"] == w[0]["actor"]
+            })
+        }),
     ];
     if std::env::var("MJ_WRITE_SCENARIOS").is_ok() {
         let out: Vec<Value> = wants
             .iter()
             .map(|(name, want)| {
-                let (seed, human, g) = (0..3000u64)
+                let seeds = if *name == "kita_ron" { 30000u64 } else { 3000 };
+                let (seed, human, g) = (0..seeds)
                     .flat_map(|x| [0u8, 1, 2].map(|h| (x, h)))
                     .map(|(x, h)| (x, h, play(x, h, None)))
                     .find(|(_, h, g)| want(*h, g))
