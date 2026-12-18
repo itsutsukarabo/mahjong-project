@@ -20,6 +20,9 @@ const PRESETS: [&str; 6] = [
     "test-yonma",
 ];
 
+/// 区画の名前・列のキー・プリセットごとの値
+type Section = (&'static str, Vec<String>, Vec<Vec<f32>>);
+
 /// キー（`キー=値` は前だけ）のカタログの形
 fn kind_of(key: &str) -> Option<Kind> {
     let base = key.split('=').next().unwrap();
@@ -53,7 +56,7 @@ fn main() {
             std::iter::repeat_n(p, w)
         })
         .collect();
-    let sections: [(&str, Vec<String>, Vec<Vec<f32>>); 2] = [
+    let sections: [Section; 2] = [
         (
             "rules",
             rule_feature_keys().iter().map(|s| s.to_string()).collect(),
