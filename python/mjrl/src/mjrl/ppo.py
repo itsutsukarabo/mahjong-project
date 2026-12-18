@@ -59,11 +59,44 @@ def schedule_updates(cfg: Config) -> int:
     return n
 
 
+def policy_update_index(cfg: Config, update: int) -> int:
+    """方策を学ぶ更新の番号（価値だけの期間を除いて 0 から。価値だけの期間の中は負）"""
+    return update + cfg.ppo.schedule_offset - cfg.ppo.value_only_updates
+
+
+def value_only(cfg: Config, update: int) -> bool:
+    """CURRICULUM_V2 §8.1 の 4：この更新は価値の頭だけを学ぶか"""
+    return cfg.ppo.schedule_form == "warmup_floor" and policy_update_index(cfg, update) < 0
+
+
 def schedule(cfg: Config, update: int) -> tuple[float, float]:
-    """学習率とエントロピー係数（更新の回数で線形に下げる）。D-136：下げきる回数は total_updates、0 なら実験の長さ（stop_at_update）"""
-    f = min((update + cfg.ppo.schedule_offset) / max(schedule_updates(cfg), 1), 1.0)
+    """学習率とエントロピー係数。"linear"（既定）は更新の回数で線形に下げる（D-136：下げきる回数は total_updates、0 なら実験の長さ stop_at_update）。
+    "warmup_floor" は CURRICULUM_V2 §8.1・§13.5 の形（PpoCfg の説明）"""
     p = cfg.ppo
-    return p.lr + (p.lr_final - p.lr) * f, p.ent_coef + (p.ent_coef_final - p.ent_coef) * f
+    if p.schedule_form == "linear":
+        f = min((update + p.schedule_offset) / max(schedule_updates(cfg), 1), 1.0)
+        return p.lr + (p.lr_final - p.lr) * f, p.ent_coef + (p.ent_coef_final - p.ent_coef) * f
+    if p.schedule_form != "warmup_floor":
+        raise ValueError(f"ppo.schedule_form = {p.schedule_form!r}")
+    if p.total_updates <= 0:
+        raise ValueError("ppo.schedule_form = 'warmup_floor' needs ppo.total_updates（段の予定の長さ。価値だけの期間を含めない）")
+    u = policy_update_index(cfg, update)
+    if u < 0:
+        # 価値だけの期間：価値の頭は段の始めの学習率で学ぶ（エントロピーは使わない）
+        return p.lr, 0.0
+    w = max(p.warmup_updates, 0)
+    end = p.decay_frac * p.total_updates
+    if u < w:
+        lr = p.lr * (u + 1) / w
+    else:
+        f = min(max((u - w) / max(end - w, 1.0), 0.0), 1.0)
+        lr = p.lr + (p.lr_final - p.lr) * f
+    if u < p.ent_hold or p.ent_decay_end <= p.ent_hold:
+        ent = p.ent_coef if u < p.ent_hold or p.ent_decay_end <= 0 else p.ent_coef_final
+    else:
+        g = min((u - p.ent_hold) / (p.ent_decay_end - p.ent_hold), 1.0)
+        ent = p.ent_coef + (p.ent_coef_final - p.ent_coef) * g
+    return lr, ent
 
 
 def capped_backward(model, loss: torch.Tensor, cap: float) -> torch.Tensor:
@@ -135,8 +168,11 @@ def update(
 ) -> dict[str, float]:
     p = cfg.ppo
     dev = rows.t["policy"].device
+    if value_only(cfg, update_idx):
+        return value_only_update(cfg, model, opt, rows, ret, train, update_idx, gen)
     lr, ent_coef = schedule(cfg, update_idx)
-    lr0 = schedule(cfg, 0)[0]
+    # "warmup_floor" のウォームアップの 1 回目は lr ÷ warmup_updates なので、組ごとの学習率の割合は段の始めの lr に対して取る
+    lr0 = p.lr if p.schedule_form == "warmup_floor" else schedule(cfg, 0)[0]
     for g in opt.param_groups:
         # s3b：候補ごとの項 pred_policy3 だけは別の学習率（本体と同じ割合で下げる）
         # ppo.x_lr：OBS_V2 の足した欄を読む層（組 x）も同じ形
@@ -435,6 +471,57 @@ def update(
         out["ppo_rows_move_kl"] = k_ppo
         out["recheck_move_kl_ratio"] = k_rc / k_ppo if k_ppo > 0 else None
     return out
+
+
+def value_parameters(model: MjModel) -> list[torch.nn.Parameter]:
+    """価値の頭（value_head と、価値だけが読む特権の入力 critic_in）。価値だけの期間に動かすのはこれだけ"""
+    return [*model.value_head.parameters(), *model.critic_in.parameters()]
+
+
+def value_only_update(cfg: Config, model: MjModel, opt: torch.optim.Optimizer, rows: Rows, ret: np.ndarray, train: np.ndarray,
+                      update_idx: int, gen: torch.Generator) -> dict[str, float]:
+    """CURRICULUM_V2 §8.1 の 4（オーナー 2026-12-18）：幹も方策の頭も止めて、価値の頭だけを新しい報酬に合わせる。
+    損失は PPO の価値の損失（価値のクリップを含む）だけ。ほかの重みの勾配は捨てるので、Adam もそれらを動かさない（勾配のない重みは飛ばす）"""
+    p = cfg.ppo
+    dev = rows.t["policy"].device
+    lr, _ = schedule(cfg, update_idx)
+    vp = value_parameters(model)
+    keep = {id(x) for x in vp}
+    for g in opt.param_groups:
+        g["lr"] = lr
+    idx_all = torch.from_numpy(np.nonzero(train)[0]).to(dev)
+    ret_t = torch.from_numpy(ret).float().to(dev)
+    lens = rows.t["events_len"][idx_all].cpu()
+    model.train()
+    tot, count, skipped = 0.0, 0, 0
+    for _ in range(p.epochs):
+        for mb in minibatches(idx_all, lens, p.minibatch, p.length_grouped, gen):
+            t = {k: v[mb] for k, v in rows.t.items()}
+            out = forward(model, t, p.bf16)
+            v_old = t["value"]
+            v_clip = v_old + (out.value - v_old).clamp(-p.value_clip, p.value_clip)
+            r = ret_t[mb]
+            vf = 0.5 * torch.max((out.value - r) ** 2, (v_clip - r) ** 2).mean()
+            opt.zero_grad(set_to_none=True)
+            (p.vf_coef * vf).backward()
+            for group in opt.param_groups:
+                for w in group["params"]:
+                    if id(w) not in keep:
+                        w.grad = None
+            if not torch.isfinite(vf):
+                skipped += 1
+                opt.zero_grad(set_to_none=True)
+                continue
+            torch.nn.utils.clip_grad_norm_(vp, p.max_grad_norm)
+            opt.step()
+            tot += float(vf.detach())
+            count += 1
+    with torch.no_grad():
+        v = rows.t["value"][idx_all].float()
+        r = ret_t[idx_all]
+        ev = float(1 - (r - v).var() / (r.var() + 1e-8))
+    return {"phase": "value_only", "loss_value": tot / max(count, 1), "explained_variance": ev, "lr": lr, "ent_coef": 0.0,
+            "minibatches": count, "train_rows": len(idx_all), "nonfinite_skipped": skipped, "epochs_run": p.epochs}
 
 
 def _heads_check(model, rows: Rows, idx_all: torch.Tensor, ret_t: torch.Tensor, pred_new: dict | None, n: int, p, update_idx: int) -> dict:

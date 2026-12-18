@@ -116,6 +116,24 @@ class PpoCfg:
     # （その判断の行の平均。0 で足さない）
     call_ent_coef: float = 0.0
     call_ent_floor: float = 0.3
+    # ---- CURRICULUM_V2 §8.1・§13.5（オーナー 2026-12-18）：新しい段の学習率・エントロピーの形。既定（"linear"）は今までどおり
+    # "linear"：学習率・エントロピー係数を実験の長さで線形に下げる（D-136）。
+    # "warmup_floor"：価値だけの期間（value_only_updates）の後、最初の warmup_updates で 0 から lr まで上げ、
+    # 予定の長さ（total_updates。価値だけの期間を含めない）の decay_frac で lr_final まで線形に下げ、以後は lr_final のまま。
+    # エントロピー係数は ent_hold まで ent_coef、ent_decay_end までに ent_coef_final へ線形、以後は ent_coef_final
+    schedule_form: str = "linear"
+    warmup_updates: int = 10
+    decay_frac: float = 0.75
+    ent_hold: int = 0
+    ent_decay_end: int = 0
+    # 報酬が変わる段の初めに、幹も方策の頭も止めて価値の頭（value_head・critic_in）だけを学ぶ更新の数（§8.1 の 4）。0 なら使わない
+    value_only_updates: int = 0
+    # 設定の誤りの見張り（§8.1 の表）：方策を学ぶ更新の band_from〜band_to の近似 KL・クリップの割合の中央値が帯 [下, 上] の外なら、
+    # 自動で直さず STOP を置いて止まり、events.jsonl に書く。空なら見ない
+    kl_band: list = field(default_factory=list)
+    clip_band: list = field(default_factory=list)
+    band_from: int = 10
+    band_to: int = 50
 
 
 @dataclass

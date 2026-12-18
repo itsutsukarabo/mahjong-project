@@ -42,7 +42,7 @@ def watch_stop(run, hits: list[dict]) -> None:
     (run / "STOP").write_text("recheck.push_watch\n", encoding="utf-8")
 from .rollout import Collector, gae, take_terminal, take_terminal_by_cat
 from .samples import play_and_write
-from .stats import Accum, JsonlLog
+from .stats import Accum, JsonlLog, read_jsonl
 from .timing import Gpu, GpuSampler, Timer
 
 
@@ -400,8 +400,35 @@ class Trainer:
         row["host_mem"] = {"process_gb": round(pm["rss"], 2), "process_peak_gb": round(pm["peak"], 2), "free_gb": round(free_gb(), 2)}
         row["slow_update"] = self._check_slow(el, timing)
         self.stats_log.append(row)
+        self._check_band()
         self.periodic()
         return row
+
+    def _check_band(self) -> None:
+        """CURRICULUM_V2 §8.1（オーナー 2026-12-18）：方策を学ぶ更新の band_from〜band_to の近似 KL・クリップの割合の中央値が、学習率ごとの帯の外なら
+        自動で直さず STOP を置いて止まる（設定の誤り〔学習率の桁など〕を捕まえるだけ）。帯が空なら見ない。確かめるのは band_to の更新の後の 1 回"""
+        p = self.cfg.ppo
+        if not (p.kl_band or p.clip_band):
+            return
+        from .ppo import policy_update_index
+
+        # stats の update は学んだ後の番号（1 から）。方策の更新の番号は学んだ更新の番号（0 から）で数える
+        if policy_update_index(self.cfg, self.update_idx - 1) != p.band_to:
+            return
+        rows = [r for r in read_jsonl(self.run / "stats.jsonl")
+                if r.get("train", {}).get("phase") != "value_only" and p.band_from <= policy_update_index(self.cfg, int(r["update"]) - 1) <= p.band_to]
+        out = {}
+        for key, band in (("approx_kl", p.kl_band), ("clip_frac", p.clip_band)):
+            xs = [r["train"][key] for r in rows if r.get("train", {}).get(key) is not None]
+            if not band or not xs:
+                continue
+            med = float(np.median(xs))
+            out[key] = {"median": med, "band": list(band), "rows": len(xs), "ok": band[0] <= med <= band[1]}
+        bad = [k for k, v in out.items() if not v["ok"]]
+        self.events_log.append({"event": "band_check", "update": self.update_idx, "result": out, "stop": bool(bad), "time": time.time()})
+        if bad:
+            (self.run / "STOP").write_text(f"ppo band: {', '.join(bad)} out of band\n", encoding="utf-8")
+            print(f"STOP u{self.update_idx}: {', '.join(bad)} out of band {out}", flush=True)
 
     def _check_slow(self, el: float, timing: dict) -> bool:
         """1更新の時間が直近の平均の SLOW_FACTOR 倍を超えたら events.jsonl に警告を書く（その更新は平均に入れない）"""
