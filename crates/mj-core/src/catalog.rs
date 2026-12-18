@@ -1595,7 +1595,7 @@ pub const CATALOG: &[Item] = &[
             "四暗刻単騎も `yakuman.suuankou_han` 翻（役満が四暗刻・四暗刻単騎だけのとき。ほかの役満と重なれば `yakuman.han_value`）",
             "四暗刻単騎は `yakuman.han_value` 翻",
         ),
-        desc: "RULES_SOURCE_FEVER の元の文「4 アンコのみ 30」、オーナー 2026-12-19（§1 の書き直しの「単騎は 40」は使わない）。`fu_han` では使わない。フィーバーは `true`。2026-12-19 に足した。足す前の動作は `false`",
+        desc: "RULES_SOURCE_FEVER の元の文「4 アンコのみ 30」、オーナー 2026-12-18（D-174。§1 の書き直しの「単騎は 40」は使わない）。`fu_han` では使わない。フィーバーは `true`。2026-12-19 に足した。足す前の動作は `false`",
         default: "false",
         related: &["yakuman.suuankou_han", "yakuman.han_value"],
         play: true,
@@ -1952,7 +1952,7 @@ pub const CATALOG: &[Item] = &[
         key: "pocchi.win_tile",
         title: "白ポッチの和了牌の決め方",
         kind: Kind::Enum(PocchiWinTile::VALUES),
-        desc: "白ポッチ（ダブルフィーバーの人の三元牌も）として和了するときの和了牌。候補（和了の形になる牌のすべて、5 枚目も）と赤の印（Q-A29）は変わらない。RULES_SOURCE_FEVER の元の文「裏ドラまでの打点で決め、決まらない時だけアリスで」、オーナー 2026-12-19。フィーバーは `\"points_then_alice\"`。2026-12-19 に足した。足す前の動作は `\"max_with_alice\"`",
+        desc: "白ポッチ（ダブルフィーバーの人の三元牌も）として和了するときの和了牌。候補（和了の形になる牌のすべて、5 枚目も）と赤の印（Q-A29）は変わらない。RULES_SOURCE_FEVER の元の文「裏ドラまでの打点で決め、決まらない時だけアリスで」、オーナー 2026-12-18（D-174）。フィーバーは `\"points_then_alice\"`。2026-12-19 に足した。足す前の動作は `\"max_with_alice\"`",
         default: "\"max_with_alice\"",
         related: &[
             "pocchi.auto_tsumo_after_riichi",

@@ -202,7 +202,7 @@
 | `yakuman.tenhou_win_tile` | 天和の和了牌<br>天和の符・役（四暗刻単騎・国士無双十三面待ち・純正九蓮宝燈など）を数えるときの和了牌。同じ点数なら第1ツモの牌、次に牌の順で先の牌 | 列挙 | `drawn`：天和の和了牌は親の第1ツモの牌<br>`best`：天和は手牌14枚のうち、和了牌とみなしたときに最も高い点数になる牌を和了牌とする | `"best"` | — | `yakuman.double_special` |
 | `yakuman.han_value` | 役満の翻（han_linear）<br>`points.scoring = han_linear` での役満の翻（ダブル役満なし。ほかの役満と重なっても、この翻）。ドラは足さない（Q-A17）。フィーバーは 40。2026-12-14 に足した（段 F1-2） | 整数 | 1〜100（翻） | `40` | 効く | `points.scoring`<br>`yakuman.suuankou_han` |
 | `yakuman.suuankou_han` | 四暗刻の翻（han_linear）<br>`han_linear` で、役満が四暗刻（単騎でない）だけのときの翻（FS §3。単騎は `yakuman.suuankou_han_tanki` で決まる）。フィーバーは 30。2026-12-14 に足した（段 F1-2） | 整数 | 1〜100（翻） | `30` | 効く | `yakuman.han_value` |
-| `yakuman.suuankou_han_tanki` | 四暗刻単騎の翻（han_linear）<br>RULES_SOURCE_FEVER の元の文「4 アンコのみ 30」、オーナー 2026-12-19（§1 の書き直しの「単騎は 40」は使わない）。`fu_han` では使わない。フィーバーは `true`。2026-12-19 に足した。足す前の動作は `false` | 真偽値 | `true`：四暗刻単騎も `yakuman.suuankou_han` 翻（役満が四暗刻・四暗刻単騎だけのとき。ほかの役満と重なれば `yakuman.han_value`）<br>`false`：四暗刻単騎は `yakuman.han_value` 翻 | `false` | 効く | `yakuman.suuankou_han`<br>`yakuman.han_value` |
+| `yakuman.suuankou_han_tanki` | 四暗刻単騎の翻（han_linear）<br>RULES_SOURCE_FEVER の元の文「4 アンコのみ 30」、オーナー 2026-12-18（D-174。§1 の書き直しの「単騎は 40」は使わない）。`fu_han` では使わない。フィーバーは `true`。2026-12-19 に足した。足す前の動作は `false` | 真偽値 | `true`：四暗刻単騎も `yakuman.suuankou_han` 翻（役満が四暗刻・四暗刻単騎だけのとき。ほかの役満と重なれば `yakuman.han_value`）<br>`false`：四暗刻単騎は `yakuman.han_value` 翻 | `false` | 効く | `yakuman.suuankou_han`<br>`yakuman.han_value` |
 
 ## H. 祝儀（`chips`、D-013）
 
@@ -259,7 +259,7 @@
 | キー | 名前 | 型 | 取りうる値と意味 | 既定値 | 打ち方 | 関連項目 |
 |---|---|---|---|---|---|---|
 | `pocchi.auto_tsumo_after_riichi` | 白ポッチの自動のツモ和了<br>FS §2、Q-A8 の B・C、Q-A29。選んだ和了牌は、その種類に赤があれば（`tiles.red_fives`・`tiles.red_sevens` が 1 以上）赤、なければふつうの牌（虹にはしない）。アリスも選んだ牌で数える。フィーバー中のほかの席はツモ切りだけなので和了しない（Q-A10）。`tiles.pocchi` が 1 以上要る（`Rules::validate`）。フィーバーは `true`。2026-12-15 に足した（段 F1-4）。足す前の動作は `false` | 真偽値 | `true`：立直した人が白ポッチをツモったら、選択肢を出さずにツモ和了する。和了牌は、和了の形になる牌のすべて（手の中に 4 枚ある種類の 5 枚目も）のうち、裏ドラ・アリスまで数えた点が一番高い牌（同じなら牌の番号の小さい方）<br>`false`：白ポッチはふつうの白（立直の後も自動で和了しない） | `false` | 効く | `tiles.pocchi`<br>`fever.double_sangen_as_pocchi`<br>`alice.mode_pocchi_ippatsu_tsumo` |
-| `pocchi.win_tile` | 白ポッチの和了牌の決め方<br>白ポッチ（ダブルフィーバーの人の三元牌も）として和了するときの和了牌。候補（和了の形になる牌のすべて、5 枚目も）と赤の印（Q-A29）は変わらない。RULES_SOURCE_FEVER の元の文「裏ドラまでの打点で決め、決まらない時だけアリスで」、オーナー 2026-12-19。フィーバーは `"points_then_alice"`。2026-12-19 に足した。足す前の動作は `"max_with_alice"` | 列挙 | `max_with_alice`：裏ドラ・アリスまで数えた点が一番高い牌（同じ点なら牌の番号の小さい方）<br>`points_then_alice`：裏ドラまで数えた点（アリスなし）が一番高い牌。同じ点の牌の中では、アリスまで数えた点が一番高い牌（それも同じなら牌の番号の小さい方） | `"max_with_alice"` | 効く | `pocchi.auto_tsumo_after_riichi`<br>`fever.double_sangen_as_pocchi` |
+| `pocchi.win_tile` | 白ポッチの和了牌の決め方<br>白ポッチ（ダブルフィーバーの人の三元牌も）として和了するときの和了牌。候補（和了の形になる牌のすべて、5 枚目も）と赤の印（Q-A29）は変わらない。RULES_SOURCE_FEVER の元の文「裏ドラまでの打点で決め、決まらない時だけアリスで」、オーナー 2026-12-18（D-174）。フィーバーは `"points_then_alice"`。2026-12-19 に足した。足す前の動作は `"max_with_alice"` | 列挙 | `max_with_alice`：裏ドラ・アリスまで数えた点が一番高い牌（同じ点なら牌の番号の小さい方）<br>`points_then_alice`：裏ドラまで数えた点（アリスなし）が一番高い牌。同じ点の牌の中では、アリスまで数えた点が一番高い牌（それも同じなら牌の番号の小さい方） | `"max_with_alice"` | 効く | `pocchi.auto_tsumo_after_riichi`<br>`fever.double_sangen_as_pocchi` |
 
 ## I. 牌譜の公開範囲（`log_visibility`）
 
