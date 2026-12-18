@@ -501,10 +501,12 @@ fn the_scenarios_of_the_screen_test_still_play_out() {
     let play = |seed: u64, human: u8, given: Option<&[String]>| {
         let mut s = Session::new(cfg(seed, human, Length::Single)).unwrap();
         let mut actions: Vec<String> = vec![];
+        let mut asked: Vec<Vec<String>> = vec![];
         while !s.is_over() {
             let p = s.pending();
             let mut acts = vec![];
             if let Some(ch) = &p.human {
+                asked.push(ch.clone());
                 let a = match given {
                     Some(g) => g[actions.len()].clone(),
                     None => pick(&s, human, ch, true),
@@ -540,7 +542,8 @@ fn the_scenarios_of_the_screen_test_still_play_out() {
             .map(|l| serde_json::from_str::<Value>(l).unwrap()["type"].clone())
             .collect();
         let double = kinds.windows(2).any(|w| w[0] == "hora" && w[1] == "hora");
-        (actions, fever, horas, nuki, declared_ron(&full), double)
+        let d = declared_ron(&full);
+        (actions, fever, horas, nuki, d, double, full, asked)
     };
     type Got = (
         Vec<String>,
@@ -549,9 +552,11 @@ fn the_scenarios_of_the_screen_test_still_play_out() {
         usize,
         Option<(u8, bool)>,
         bool,
+        Vec<Value>,
+        Vec<Vec<String>>,
     );
     type Want = fn(u8, &Got) -> bool;
-    let wants: [(&str, Want); 5] = [
+    let wants: [(&str, Want); 7] = [
         // 人がフィーバーで 2 回以上和了し、抜きもある
         ("own_fever", |h, g| {
             g.1.is_some_and(|f| f.0 == h && f.1 >= 2) && g.3 >= 2
@@ -584,6 +589,31 @@ fn the_scenarios_of_the_screen_test_still_play_out() {
         ("double_ron", |h, g| {
             g.5 && g.2.len() == 2 && g.2.iter().all(|x| x["target"] == h)
         }),
+        // 人がフィーバーでない立直をして、その後に引いた抜ける牌をエンジンが聞かずに抜く（抜きドラの牌を切れない卓。
+        // 人の行動に、立直の後の抜きはない）。その抜きは昇格の印 kita.fever のない抜き
+        ("riichi_kita", |h, g| {
+            let r = g.6.iter().position(|e| {
+                e["type"] == "reach_accepted" && e["actor"] == h && !e["fever"].is_object()
+            });
+            let after =
+                g.0.iter()
+                    .position(|a| a.starts_with("reach"))
+                    .unwrap_or(g.0.len());
+            r.is_some_and(|r| {
+                g.6[r..]
+                    .iter()
+                    .any(|e| e["type"] == "kita" && e["actor"] == h && !e["fever"].is_object())
+            }) && !g.0[after..].iter().any(|a| a.starts_with("kita"))
+        }),
+        // 人がフィーバーでない立直をして、その後に暗槓できる牌を引く（選択肢は暗槓とツモ切りだけ）。
+        // 台本の行動は RuleBot の暗槓。画面のテストはその判断でツモ牌を押して、ツモ切りが送られるのを見る（そこで止める）
+        ("riichi_ankan", |h, g| {
+            let after = g.0.iter().position(|a| a.starts_with("reach"));
+            g.1.is_none_or(|f| f.0 != h)
+                && after.is_some_and(|r| {
+                    (r + 1..g.7.len()).any(|k| g.7[k].iter().any(|c| c.starts_with("ankan")))
+                })
+        }),
     ];
     if std::env::var("MJ_WRITE_SCENARIOS").is_ok() {
         let out: Vec<Value> = wants
@@ -593,7 +623,7 @@ fn the_scenarios_of_the_screen_test_still_play_out() {
                     .flat_map(|x| [0u8, 1, 2].map(|h| (x, h)))
                     .map(|(x, h)| (x, h, play(x, h, None)))
                     .find(|(_, h, g)| want(*h, g))
-                    .expect("a seed");
+                    .unwrap_or_else(|| panic!("no seed for {name}"));
                 json!({"name": name, "seed": format!("0x{seed:x}"), "seat": human, "actions": g.0})
             })
             .collect();

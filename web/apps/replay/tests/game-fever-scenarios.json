@@ -95,5 +95,41 @@
       "dahai:6p",
       "dahai:2p"
     ]
+  },
+  {
+    "name": "riichi_kita",
+    "seed": "0x3",
+    "seat": 0,
+    "actions": [
+      "dahai:8p",
+      "dahai:E",
+      "pass",
+      "dahai:S",
+      "dahai:C",
+      "dahai:9s",
+      "pass",
+      "kita:1m:tsumogiri",
+      "dahai:W:tsumogiri",
+      "pass",
+      "reach:2p"
+    ]
+  },
+  {
+    "name": "riichi_ankan",
+    "seed": "0x24",
+    "seat": 2,
+    "actions": [
+      "kita:Bm",
+      "kita:Bm",
+      "dahai:E",
+      "dahai:W",
+      "dahai:N:tsumogiri",
+      "kita:1m:tsumogiri",
+      "dahai:P",
+      "dahai:7mr:tsumogiri",
+      "dahai:3s",
+      "reach:5sr",
+      "ankan:8p"
+    ]
   }
 ]
