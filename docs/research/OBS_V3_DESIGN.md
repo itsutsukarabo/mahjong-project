@@ -396,7 +396,8 @@ impl Kyoku {
 ### J.9 作った所と、まだ 0 の欄（2026-12-18 夜）
 - mj-features：`Observer::observe_with_x3`（`crates/mj-features/src/obs/x3.rs`）。版 2 の `state_x`・`tile_x` の計算は値を変えずに部品に分けて使い回す（`state_head`・`draws_left`・`tile_head`。`f15_obs_unchanged` を `MJ_FULL=1` で同じ）
   - 入っている欄：版 2 と同じ欄（`state_x3` の始めの 13 とあと何回ツモれるか、`tile_x3` の行の始めの 7、`act_x3` の枠ごとの始めの 14、`events_x`）、役の距離 19 ＋ 役牌の対子以上の種類の数（`state_x3` と打牌の候補ごと）、事実の欄の槓の数・槓にできる組の数・役がある（ロン・ツモ）、広い卓の「切って立直するとフィーバーか・ダブルか」
-  - **まだ 0 の欄**：打点の見込み 38（フィーバーの `form_yaku_han`・`han_step_of` を待つ）、逆転条件 45・点差の条件 40（`reversal_table`・`win_outlook_v3` をつなぐ）、裏ドラ 8（§J.8 の関数を待つ）、§D.3 の 69（喰い替えで切れない牌の口を決める）、事実の欄の流し満貫 3・第 1 巡・一発・海底（下）
+  - 逆転条件 45・点差の条件 40 は 85cdc91 でつないだ（逆転条件は三麻の符と翻のルールだけ。フィーバーは `han_linear` で 0、§16 の 4 で決める）。**ダブル立直と包は観測の側で分からない**ので、それまではふつうの立直・包なしで渡す（§J.10 の関数に足す）。点差の条件は、ダブル立直のない場面で版 2 の同じ 40 欄と同じ（`obs_x3.rs`）
+  - **まだ 0 の欄**：打点の見込み 38（フィーバーの `form_yaku_han`・`han_step_of` を待つ）、裏ドラ 8（§J.8 の関数を待つ）、§D.3 の 69（喰い替えで切れない牌の口を決める）、事実の欄の流し満貫 3・第 1 巡・一発・海底（下）
   - 検査：`tests/obs_x3.rs`（版 2 と同じ欄が版 2 と同じ、今の観測〔`observe`〕が変わらない、隠れた牌を書き換えても版 3 の配列が同じ。天鳳三麻・雀魂三麻・フィーバー三麻）
 - mj-py：`VecEnv(obs_x=3)` で `state_x3`（f32）・`events_x`・`tile_ids3`（行 × 14、int8、足りない分は −1）・`tile_x3`（行 × 14 × 113、f16）・`act_x3`（行 × 12 × 83、f16）・`obs_ver` を返す。`obs_x=True` は今までどおり版 2（キーも値も同じ。`test_obs_x_v2_pinned.py` が版 3 を作る前の指紋と比べる）
   - **席ごとの版は、決めた対局ごとに渡す**（`obs_x_seats=[[3, 2, 2], ...]`、`schedule` と同じ長さ）：§J.2 の「`obs_x=[3, 2, 2]`」は、評価が対局ごとに席の並びを回す（`evaluate.py` の `ARRANGEMENTS_3`）ので、固定の席の並びではモデルと席が合わない。版の違う行の配列は 0。検査 `test_obs_x3.py`
@@ -431,12 +432,14 @@ impl Kyoku {
 | 8・9 | 役がある（ロン・ツモ） | 0／1 | 観測の側（`yaku_now`。作った） |
 
 - **関数の形（案）**：`mj_core::kyoku` の公開の関数で、`SeatView`（席から見える形）と同じく**イベント列だけから作れる**もの。観測（`mj-features`）はイベント列をなぞって作るので、`Kyoku` を持たない［観測の作りの事実：`Observer::observe_state`］
-  - 案 a：`pub fn seen_facts(rules: &Rules, events: &[Event], seat: u8) -> SeenFacts`。`SeenFacts { nagashi: [bool; 4]（相対の席 0〜3。いない席は false）, first_turn: bool, ippatsu_draws: u8 }`
+  - 案 a：`pub fn seen_facts(rules: &Rules, events: &[Event], seat: u8) -> SeenFacts`。`SeenFacts { nagashi: [bool; 4]（相対の席 0〜3。いない席は false）, first_turn: bool, ippatsu_draws: u8, riichi: [RiichiKind; 4]（相対の席ごとの今の立直の種類）, riichi_if_declared: RiichiKind（自分が今立直したらダブルか）, pao: [Option<u8>; 4]（相対の席ごとの包の人。相対の席で） }`
+  - 後の 3 つ（ダブル立直・包）は事実の欄でなく、逆転条件（`reversal_table` の `pao`）と点差の条件（`win_outlook_v3` の `riichi_now`・`if_declared`）に渡す。エンジンの `riichi_kind_if_declared` は `Kyoku` の `uninterrupted`・`first_discard_done` を見るので、観測から呼べない［事実：`outlook.rs` 1191 行］
   - 案 b：`Kyoku` を作り直す代わりに、`Kyoku::seen_facts(&self, seat)` を作り、観測は mj-py（`Kyoku` がある）で値を渡す。ただし配信・WASM（イベント列から観測を作る）では使えないので、**案 a を推奨**
   - どの席から見た値か：`seat` から見た値。相手の流し満貫も含む（捨て牌と鳴かれたかは全員に見えている）
 - **関わるルールのキー**（エンジンの今の動き：`kyoku.rs` の `interrupt`・`break_ippatsu_all`・`apply_call`・北抜き・加槓・荒牌流局の `nagashi`）
   - 一発：`dora.ippatsu`、`dora.ippatsu_on_chankan`（加槓で消えるのが通った後か）、`kita.breaks_ippatsu`、`kita.ippatsu_on_kita_ron`
   - 第 1 巡：`kita.breaks_first_turn`、`kita.replacement_draw`（`inherit` のとき元の引きを引き継ぐ。FEVER_RULES_PLAN 416 行：天和・地和・九種九牌は `breaks_first_turn = false` だけでは残らない）
+  - ダブル立直：一発・第 1 巡と同じ（第 1 巡が途切れていないか）。包：`yakuman.pao` ほかの包のキー［キーの一覧はフィーバーが書く］
   - 流し満貫：`draws.nagashi_mangan`（false なら 3 欄とも 0）、`draws.nagashi_with_own_calls`、`tiles.seven_as_nine`（7 を 9 として么九牌に数える、D-171）、`draws.nagashi_value`（値は欄に入れない。役満か満貫かは `rules_x3` で見える）
 - **見えている情報だけか（テスト）**：`tests/obs_x3.rs` と同じやり方で、隠れた牌（他家の手牌・他家のツモ・山・めくっていない表示牌・裏ドラ）を書き換えたイベント列で同じ値になることを確かめる。加えて、エンジンの本物の値（`Player::ippatsu`・`uninterrupted`・`Player::nagashi`）と、自己対戦の全部の判断で一致することを確かめる（一発は自分が立直しているときの `Player::ippatsu`、流し満貫は 3 席とも）。天鳳三麻・雀魂三麻・フィーバー三麻で、それぞれの値が 1 になる場面が 20 以上あること
 - **フィーバー三麻での扱い**
