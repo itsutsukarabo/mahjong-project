@@ -399,7 +399,8 @@ bash tools/realign.sh [--wip]                               # push の後に、�
 ```bash
 # mahjong-project で。例：配信のサーバー（環境の作り直しは STREAM_GEN §2.1）
 python tools/launch_hidden.py --name stream8790 --log runs/stream_logs/8790 --pids runs/launch_pids.jsonl --cwd C:/Users/tetsu/mahjong-project --cpu -- \
-  C:/Users/tetsu/mahjong-project/.venv-stream/Scripts/python.exe -m mjrl.stream_gen serve --run runs/s3 --out stream --port 8790 --threads 2 --prefill 3
+  C:/Users/tetsu/mahjong-project/.venv-stream/Scripts/python.exe -m mjrl.stream_gen serve --run runs/s3 --out stream --port 8790 --threads 2 --prefill 3 --rules tenhou-sanma-v1
+# 古いモデルの間は v1（STREAM_UI §2.3・STAGE3_PLAN §11.3 の 4）
 ```
 - **理由**：2026-12-12 14:25 に Windows Update の自動の再起動で PC が落ち、18:31 のログオンで Windows Terminal がタブを復元し（`firstWindowPreference: persistedLayoutAndContent`）、
   調べの `s3bc_chain2.py` が勝手に起き直した。配信のサーバー 3 本もタブとして保存されていた（venv でない python.exe のコマンドなので動かなかった［推測］）
