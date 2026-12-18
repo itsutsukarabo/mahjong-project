@@ -457,7 +457,8 @@
 - 凍結の名前：`f15_obs_unchanged`（`MJ_FULL=1` の 40 対局）は直す前と同じ（フィーバーが a7329c2 で凍結の名前に移した）。D-147 の A テスト（`test_d147_learning_unchanged`）も凍結の名前で通る
 - 直した名前の記録：`f15_obs_unchanged` に `current_names_observations_are_recorded` を足した（2・40 対局、2805bcb で取った値）。40 対局で判断 17,327 回（天鳳・雀魂とも。凍結の名前では 16,008・16,803 回）。
   直した天鳳三麻と雀魂三麻は、この 40 対局では同じ対局になり（判断の数と足した配列の指紋が同じ）、今の配列の指紋だけが違う（policy の rules 区画の返し・ウマ・2 倍役満・包の範囲などの値が違うため）
-- `obs_bench --games 1000 --x` の指紋（オーナーから受けた値）：tenhou-sanma 326,745 判断、72bf6533676553bb・2076d2f5bbf819b7・8373bfc53f5f52be。mjsoul-sanma 326,745 判断、1af0f742560553bb・c85f1124647d8f73・63d25b2ab1dbd83e。学習のセッションでの確かめは §15.6
+- `obs_bench --games 1000 --x` の指紋（オーナーから受けた値）：tenhou-sanma 326,745 判断、72bf6533676553bb・2076d2f5bbf819b7・8373bfc53f5f52be。mjsoul-sanma 326,745 判断、1af0f742560553bb・c85f1124647d8f73・63d25b2ab1dbd83e。学習のセッションで 2805bcb の上で回し直し、**6 つとも同じ**（2026-12-18、`obs_bench --games 1000 --x`、1 スレッド、低い優先度で同時に回したので時間の値は比べに使わない）。
+  凍結の名前も直す前と同じ：tenhou-sanma-v1 317,545 判断 c259377dc16c5bb4・aa56203370c82f48・354057527f4e3b98、mjsoul-sanma-v1 326,692 判断 58b9ef4919957ee1・e6e6d74c3b4bad9c・9848a51455ca4a72（FEVER_RULES_PLAN §21.10 の値）
 
 ### 15.3 点の移動のテスト
 - `test_hora_deltas_py` などは、エンジンの点の移動と牌譜を突き合わせる形なので、直した値でもそのまま通る（ルールの値を Python に書いていない）
