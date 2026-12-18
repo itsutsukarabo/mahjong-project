@@ -80,3 +80,18 @@ def test_tile_items_of_f1_1a_go_to_rules_ext():
     ext = dict(zip(mj_py.rule_ext_keys(), env.rules_ext))
     assert ext["tiles.pocchi"] > 0 and ext["tiles.red_sevens.p"] > 0 and ext["tiles.red_sevens.m"] == 0
     assert env.policy_dim == 441
+
+
+def test_rules_ext_new_keys_by_rule_name():
+    """rules_ext の 89 列のうち D-173 で足した 3 列（27・28・41 番）の値を、直した名前・凍結の名前で（SANMA_RULES_FIX_PLAN §1 の 8・9、§8 の 2）。
+    ほかの 86 列は 4 つの名前で同じ（直した値の違いは policy の rules 区画に出る）"""
+    keys = list(mj_py.rule_ext_keys())
+    assert len(keys) == 89
+    new = ["dora.chankan_precedes_pending_kan_dora", "dora.kita_ron_precedes_pending_kan_dora", "draws.kita_after_fourth_kan_aborts"]
+    assert [keys.index(k) for k in new] == [27, 28, 41]
+    want = {"tenhou-sanma": [1.0, 1.0, 1.0], "mjsoul-sanma": [0.0, 0.0, 0.0], "tenhou-sanma-v1": [0.0, 1.0, 0.0], "mjsoul-sanma-v1": [0.0, 1.0, 0.0]}
+    ext = {r: list(mj_py.VecEnv(rules=r, num_tables=1, seed=0).rules_ext) for r in want}
+    for r, w in want.items():
+        assert [ext[r][i] for i in (27, 28, 41)] == w, r
+    rest = [i for i in range(89) if i not in (27, 28, 41)]
+    assert len({tuple(ext[r][i] for i in rest) for r in want}) == 1
