@@ -4,7 +4,8 @@ import mj_py
 
 
 def test_rules_ext_is_separate_from_policy():
-    for rules in ("tenhou-sanma", "mjsoul-sanma"):
+    # 2026-12-18（D-173）：値の並びは凍結の名前（直す前の値）で確かめる。直した名前は新しいキー 3 つの値だけが違う
+    for rules in ("tenhou-sanma-v1", "mjsoul-sanma-v1"):
         env = mj_py.VecEnv(rules=rules, num_tables=1, seed=0)
         assert env.policy_dim == 441
         layout = {n: d for n, _, d in env.policy_layout}
@@ -20,10 +21,14 @@ def test_rules_ext_is_separate_from_policy():
                         "tiles.manzu=ones_sevens_fi_ba", "tiles.red_sevens.m", "tiles.red_sevens.p", "tiles.red_sevens.s", "tiles.rainbow_sevens.m",
                         "tiles.rainbow_sevens.p", "tiles.rainbow_sevens.s", "tiles.pocchi", *["tiles.dead"] * 3, "tiles.kokushi_only", "tiles.seven_as_nine", "wall.layout", "wall.layout", "wall.rinshan_tiles",
                         "wall.kan_dora_column_drawn", "wall.kan_dora_column_drawn", "wall.haitei_on_last_rinshan", "calls.kan_on_haitei",
+                        # 2026-12-18（D-173）：後めくりのカンドラと槍槓・北へのロンの順が dora の位置（先頭）に
+                        "dora.chankan_precedes_pending_kan_dora", "dora.kita_ron_precedes_pending_kan_dora",
                         # 2026-12-14（段 F1-2 の 2 つ目）：赤 7・虹 7 の翻が dora の位置に
                         "dora.red_seven_han", "dora.rainbow_seven_han", "kita.on_haitei", "kita.discardable",
                         # 2026-12-13（段 F1-1c、D-171）：抜きドラの牌（N・1m・3m・5m）、補充のツモの扱い、抜いた牌へのロンができる手
                         *["kita.tiles"] * 4, *["kita.replacement_draw"] * 2, *["kita.ron_on_kita_hands"] * 2,
+                        # 2026-12-18（D-173）：四槓の後の北抜きで流れるかが draws の位置（先頭）に
+                        "draws.kita_after_fourth_kan_aborts",
                         # 2026-12-14（段 F1-2 の 4 つ目）：流しの役の大きさ（mangan・yakuman）が draws の位置に
                         *["draws.nagashi_value"] * 2, "yaku.chiitoi_quads",
                         # 同じく、混全帯么九・純全帯么九・混老頭の翻（門前・副露）と足した役満 4 つが yaku の位置に
@@ -45,19 +50,20 @@ def test_rules_ext_is_separate_from_policy():
                         # 同じく 3 つ目：ダブルフィーバーの三元牌、白ポッチの自動のツモ和了
                         "fever.double_sangen_as_pocchi", "pocchi.auto_tsumo_after_riichi"]
         ext = list(env.rules_ext)
-        assert len(ext) == len(keys) == 86
+        assert len(ext) == len(keys) == 89
         # アリスなし。判定の種類の既定は tulip_tulip（3 つ目）・tulip_alice（2 つ目）・alice_alice（1 つ目）、転落は rainbow_count（1 つ目）
-        assert ext[62:75] == [0.0] + [0.0, 0.0, 1.0] + [0.0, 1.0, 0.0] + [1.0, 0.0, 0.0] + [1.0, 0.0] + [0.0]
+        assert ext[65:78] == [0.0] + [0.0, 0.0, 1.0] + [0.0, 1.0, 0.0] + [1.0, 0.0, 0.0] + [1.0, 0.0] + [0.0]
         # フィーバーなし（テンパイ賞は使わない数のキーの既定 5）
-        assert ext[75:83] == [0.0] * 8 and ext[83] > 0 and ext[84:] == [0.0] * 2
+        assert ext[78:86] == [0.0] * 8 and ext[86] > 0 and ext[87:] == [0.0] * 2
         # 点数の方式 fu_han・レーキ none は one-hot の 1 つ目
         assert ext[0:2] == [1.0, 0.0] and ext[keys.index("rake.mode"):][:2] == [1.0, 0.0]
-        assert ext[7:42] == [0.0] * 8 + [0.0] * 5 + [1.0, 0.0, 0.0, 1.0, 0.0, 0.0] + [0.0] * 3 + [0.0, 1.0] + [1.0, 0.0, 0.0, 0.0] + [1.0, 0.0] + [1.0, 0.0] + [1.0, 0.0] + [0.0]
+        # 2026-12-18（D-173）：足す前の値は槍槓が先 false・北へのロンが先 true・四槓の後の北抜きで流れる false
+        assert ext[7:45] == [0.0] * 8 + [0.0] * 5 + [1.0, 0.0, 0.0, 1.0, 0.0, 0.0] + [0.0] + [0.0, 1.0] + [0.0] * 2 + [0.0, 1.0] + [1.0, 0.0, 0.0, 0.0] + [1.0, 0.0] + [1.0, 0.0] + [0.0] + [1.0, 0.0] + [0.0]
         # 翻の上書きの既定（今の翻）：混全帯么九 2・1、純全帯么九 3・2、混老頭 2・2。同じ翻は同じ値、足した役満はどれも 0
-        han = dict(zip(keys[42:48], ext[42:48]))
+        han = dict(zip(keys[45:51], ext[45:51]))
         assert han["yaku.han.chanta_closed"] == han["yaku.han.junchan_open"] == han["yaku.han.honroutou_closed"] == han["yaku.han.honroutou_open"]
         assert 0 < han["yaku.han.chanta_open"] < han["yaku.han.chanta_closed"] < han["yaku.han.junchan_closed"]
-        assert ext[48:53] == [0.0] * 5
+        assert ext[51:56] == [0.0] * 5
         # 今の卓でも 0 でない数の値（使わないキーの既定）：1 翻あたりの点・役満の翻・レーキの数
         named = dict(zip(keys, ext))
         assert all(named[k] > 0 for k in ("points.ron_per_han", "points.tsumo_each_per_han", "points.ron_per_hit", "points.tsumo_each_per_hit", "yakuman.han_value", "yakuman.suuankou_han", "rake.min", "rake.unit", "rake.max", "rake.fever_per_win", "rake.fever_max", "fever.tenpai_bonus_each"))

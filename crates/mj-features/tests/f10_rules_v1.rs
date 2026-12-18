@@ -159,6 +159,10 @@ fn every_play_item_is_in_rules_or_rules_ext_but_not_both() {
         // 2026-12-15（段 F1-4 の 3 つ目）：ダブルフィーバーの三元牌、白ポッチの自動のツモ和了（末尾）
         "fever.double_sangen_as_pocchi",
         "pocchi.auto_tsumo_after_riichi",
+        // 2026-12-18（D-173）：後めくりのカンドラと槍槓・北へのロンの順、四槓の後の北抜きで流れるか（真偽）
+        "dora.chankan_precedes_pending_kan_dora",
+        "dora.kita_ron_precedes_pending_kan_dora",
+        "draws.kita_after_fourth_kan_aborts",
     ]
     .iter()
     .map(|s| s.to_string())
@@ -182,7 +186,8 @@ fn every_play_item_is_in_rules_or_rules_ext_but_not_both() {
 
 #[test]
 fn presets_rules_section_is_unchanged_and_rules_ext_holds_the_added_keys() {
-    for r in [presets::tenhou_sanma(), presets::mjsoul_sanma()] {
+    // 2026-12-18（D-173）：凍結の名前（直す前の値）で確かめる。直した名前は新しいキー 3 つの値だけが違う
+    for r in [presets::tenhou_sanma_v1(), presets::mjsoul_sanma_v1()] {
         let o = Observer::new(&r);
         let f = rule_features(&r);
         assert_eq!(f.len(), 129);
@@ -206,6 +211,8 @@ fn presets_rules_section_is_unchanged_and_rules_ext_holds_the_added_keys() {
                 *n += 1;
                 match k.as_str() {
                     "kita.discardable" => 1.0,
+                    // 2026-12-18（D-173）：足す前の値は北へのロンが後めくりのカンドラより先（true）、ほかの 2 つは false
+                    "dora.kita_ron_precedes_pending_kan_dora" => 1.0,
                     "wall.layout" | "wall.kan_dora_column_drawn" if first => 1.0,
                     // 抜きドラの牌は北だけ・補充は rinshan・ロンは any（どれも 1 つ目）
                     "kita.tiles" | "kita.replacement_draw" | "kita.ron_on_kita_hands" if first => {
