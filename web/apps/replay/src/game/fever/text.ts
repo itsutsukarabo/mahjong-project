@@ -44,7 +44,8 @@ export function noticeLines(h: FeverHora, names: readonly string[]): { who: stri
 /** 宣言の名前：「フィーバーリーチ」「ダブルフィーバーリーチ」を、折り返してよい所で分けたもの */
 export const reachParts = (r: FeverReach): [string, string] => [r.double ? "ダブルフィーバー" : "フィーバー", "リーチ"];
 /** 宣言の 1 行の字：「あなた フィーバーリーチ」 */
-export const reachText = (r: FeverReach, names: readonly string[]): string => `${names[r.seat] ?? `席${r.seat}`} ${reachParts(r).join("")}`;
+/** 名前と宣言（立直の後の抜きでの昇格は「抜きで」を前に） */
+export const reachText = (r: FeverReach, names: readonly string[]): string => `${names[r.seat] ?? `席${r.seat}`} ${r.by === "kita" ? "抜きで" : ""}${reachParts(r).join("")}`;
 
 /** 宣言と和了を、起きた順に並べる */
 export function inOrder<R, H>(reaches: readonly FeverReach[], horas: readonly FeverHora[], reach: (r: FeverReach) => R, hora: (h: FeverHora, i: number) => H): (R | H)[] {

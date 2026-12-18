@@ -24,6 +24,9 @@ function withFever(f: FeverFields): TableView {
   put(v.seats[1]!, f.seatFever, { [f.double]: true, [f.wins]: 2, [f.points]: 18 });
   put(v.seats[0]!, f.tsumogiriOnly, true);
   put(v.seats[2]!, f.tsumogiriOnly, true);
+  // v0.9 の欄（局が続く和了の後の手・ツモ和了の後のツモ切りの牌）
+  put(v.seats[1]!, "hand_open", true);
+  v.seats[1]!.river = ["1p", "7p", "9s"].map((pai, i) => ({ pai, tsumogiri: true, riichi: false, called: false, ron: false, ...(i === 1 && { tsumo_hora: true }) }));
   put(v, f.horasInKyoku, [
     hora(1, 1, 3, 14, [-7, 14, -7], { [f.aliceFlipped]: ["1p", "7p", "Pp"], [f.aliceHits]: 2, [f.aliceMode]: "tulip_tulip", [f.aliceSteps]: [{ [f.stepHits]: 1, [f.stepFall]: false }, { [f.stepHits]: 1, [f.stepFall]: false }, { [f.stepHits]: 0, [f.stepFall]: true }] }),
     hora(1, 0, 2, 4, [-4, 4, 0]),
@@ -43,9 +46,9 @@ describe("readFever (GAME_UI 10.1.6 / 10.1.8)", () => {
   it("reads the fields named in FEVER_FIELDS", () => {
     const t = readFever(withFever(FEVER_FIELDS))!;
     expect(t.seats).toEqual([
-      { fever: null, tsumogiriOnly: true },
-      { fever: { double: true, wins: 2, points: 18 }, tsumogiriOnly: false },
-      { fever: null, tsumogiriOnly: true },
+      { fever: null, tsumogiriOnly: true, handOpen: false, tsumoHora: [] },
+      { fever: { double: true, wins: 2, points: 18 }, tsumogiriOnly: false, handOpen: true, tsumoHora: [1] },
+      { fever: null, tsumogiriOnly: true, handOpen: false, tsumoHora: [] },
     ]);
     expect(t.rake).toEqual([0, 5, 0]);
     expect(t.horas.map((h) => [h.actor, h.target, h.points])).toEqual([[1, 1, 14], [1, 0, 4]]);
@@ -87,12 +90,12 @@ describe("fever text (GAME_UI 10.1.2)", () => {
 
   it("band and plate marks say it in words, not only in colour", () => {
     expect(bandText(t, NAMES)).toEqual({ text: "ダブルフィーバー", title: "AI（s3c u150）（ダブル）" });
-    const two = { ...t, seats: t.seats.map((s, i) => (i === 0 ? { fever: { double: false, wins: 0, points: 0 }, tsumogiriOnly: false } : s)) };
+    const two = { ...t, seats: t.seats.map((s, i) => (i === 0 ? { ...s, fever: { double: false, wins: 0, points: 0 }, tsumogiriOnly: false } : s)) };
     expect(bandText(two, NAMES)?.text).toBe("フィーバー（2 人）");
-    expect(bandText({ ...t, seats: t.seats.map(() => ({ fever: null, tsumogiriOnly: false })) }, NAMES)).toBeNull();
+    expect(bandText({ ...t, seats: t.seats.map((s) => ({ ...s, fever: null, tsumogiriOnly: false })) }, NAMES)).toBeNull();
     expect(t.seats.map((s) => plateMark(s)?.text ?? null)).toEqual(["ツモ切りだけ", "ダブル", "ツモ切りだけ"]);
     expect(plateMark(t.seats[1]!)!.title).toBe("ダブルのフィーバー中。このフィーバーで 2 回和了・18 点");
-    expect(plateMark({ fever: { double: false, wins: 0, points: 0 }, tsumogiriOnly: false })).toEqual({ kind: "fever", text: "フィーバー", title: "フィーバー中" });
+    expect(plateMark({ fever: { double: false, wins: 0, points: 0 }, tsumogiriOnly: false, handOpen: false, tsumoHora: [] })).toEqual({ kind: "fever", text: "フィーバー", title: "フィーバー中" });
   });
 
   it("notices name the winner and the points from the log", () => {
@@ -137,8 +140,8 @@ it("the declarations come from the log's reach lines up to the moment shown, and
   const lines = [line(3, "reach", { actor: 2 }), line(5, "reach", { actor: 1, fever: { double: true } }), line(8, "hora"), line(9, "reach", { actor: 0, fever: { double: false } }), line(11, "hora"), { ...line(4, "reach", { actor: 1, fever: { double: false } }), kyoku_idx: 1 }];
   const at = (e: number) => feverReachesOf(lines, 0, e);
   expect(at(4)).toEqual([]);
-  expect(at(5)).toEqual([{ seat: 1, double: true, after: 0 }]);
-  expect(at(11)).toEqual([{ seat: 1, double: true, after: 0 }, { seat: 0, double: false, after: 1 }]);
+  expect(at(5)).toEqual([{ seat: 1, double: true, after: 0, by: "reach" }]);
+  expect(at(11)).toEqual([{ seat: 1, double: true, after: 0, by: "reach" }, { seat: 0, double: false, after: 1, by: "reach" }]);
   const t = readFever(withFever(FEVER_FIELDS))!;
   expect(t.horas).toHaveLength(2);
   expect(summaryRows(t, NAMES, readScoring(FEVER_RULES), [], [], null, at(11)).map((r) => [r.kind, r.seat, r.kind === "reach" ? r.text : ""])).toEqual([
@@ -148,6 +151,24 @@ it("the declarations come from the log's reach lines up to the moment shown, and
     ["hora", 1, ""],
     ["rake", 1, ""],
   ]);
+});
+
+// 立直の後の抜きでの昇格（v0.9 の kita.fever、LOG_FORMAT §4.7）：印の付いた抜きの行だけ。抜いた牌がロンされても宣言は残る（宣言牌と同じ）
+it("a pull that starts the fever (kita.fever) is a declaration too, said as one by a pull; a pull without the mark is not", () => {
+  const line = (event_idx: number, type: string, more: object = {}) => ({ kyoku_idx: 0, event_idx, type, ...more });
+  const lines = [
+    line(3, "reach", { actor: 2 }),
+    line(6, "kita", { actor: 2, pai: "Fm", tsumogiri: true }),
+    line(9, "kita", { actor: 2, pai: "1m", tsumogiri: true, fever: { double: false } }),
+    line(10, "hora", { actor: 0, target: 2 }),
+    line(14, "kita", { actor: 1, pai: "Bm", tsumogiri: true, fever: { double: true } }),
+  ];
+  const at = (e: number) => feverReachesOf(lines, 0, e);
+  expect(at(8)).toEqual([]);
+  expect(at(10)).toEqual([{ seat: 2, double: false, after: 0, by: "kita" }]);
+  expect(at(14).at(-1)).toEqual({ seat: 1, double: true, after: 1, by: "kita" });
+  const t = readFever(withFever(FEVER_FIELDS))!;
+  expect(summaryRows(t, NAMES, readScoring(FEVER_RULES), [], [], null, at(14)).filter((r) => r.kind === "reach").map((r) => r.text)).toEqual(["RuleBot 抜きでフィーバーリーチ", "AI（s3c u150） 抜きでダブルフィーバーリーチ"]);
 });
 
 it("readHora keeps the log's fields as they are", () => {
