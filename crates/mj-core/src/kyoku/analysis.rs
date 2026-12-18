@@ -332,6 +332,20 @@ impl SeatView {
         closed: bool,
         unseen: &KindCounts,
     ) -> Option<WaitInfo> {
+        self.wait_info_sets_kind(rules, hand, sets, closed, unseen, RiichiKind::Single)
+    }
+
+    /// [`Self::wait_info_sets`] の、立直の列を立直の種類 `riichi_kind`（今立直を宣言したときの種類。ダブル立直を区別する）で
+    /// 数える版（FEVER_RULES_PLAN §25 の 3、OBS_V3_DESIGN §D.1 の 5）。`RiichiKind::Single` なら今の関数と同じ値
+    pub(super) fn wait_info_sets_kind(
+        &self,
+        rules: &Rules,
+        hand: &KindCounts,
+        sets: &[OpenSet],
+        closed: bool,
+        unseen: &KindCounts,
+        riichi_kind: RiichiKind,
+    ) -> Option<WaitInfo> {
         let waits = Forms::of(rules).waits(hand, closed);
         if waits == 0 {
             return None;
@@ -382,7 +396,7 @@ impl SeatView {
                 dama_sum += d * i64::from(n);
             }
             if closed {
-                let r = points(w, RiichiKind::Single, riichi_rake).unwrap_or(0);
+                let r = points(w, riichi_kind, riichi_rake).unwrap_or(0);
                 riichi_sum += r * i64::from(n);
             }
         }
@@ -509,6 +523,35 @@ impl SeatView {
         let mut h = self.hand;
         h[kind.index()] -= 1;
         self.wait_info_sets(rules, &h, &self.sets, self.closed, &self.unseen())
+    }
+
+    /// [`Self::wait_info`] の、立直の列を `riichi_kind`（[`Kyoku::riichi_kind_if_declared`]）で数える版（FEVER_RULES_PLAN §25 の 3）
+    pub fn wait_info_v3(&self, rules: &Rules, riichi_kind: RiichiKind) -> Option<WaitInfo> {
+        let unseen = self.unseen();
+        self.wait_info_sets_kind(
+            rules,
+            &self.hand,
+            &self.sets,
+            self.closed,
+            &unseen,
+            riichi_kind,
+        )
+    }
+
+    /// [`Self::discard_wait_info`] の、立直の列を `riichi_kind` で数える版（FEVER_RULES_PLAN §25 の 3）
+    pub fn discard_wait_info_v3(
+        &self,
+        rules: &Rules,
+        kind: TileKind,
+        riichi_kind: RiichiKind,
+    ) -> Option<WaitInfo> {
+        if self.hand[kind.index()] == 0 {
+            return None;
+        }
+        let mut h = self.hand;
+        h[kind.index()] -= 1;
+        let unseen = self.unseen();
+        self.wait_info_sets_kind(rules, &h, &self.sets, self.closed, &unseen, riichi_kind)
     }
 
     pub(super) fn shape_of(
