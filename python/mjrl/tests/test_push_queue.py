@@ -4,6 +4,7 @@
 pre-push フックは本物（.githooks/pre-push）を使い、検査した中身と同じものを push するときは検査を飛ばすことも確かめる。"""
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -363,6 +364,34 @@ def test_stopped_midway_returns_the_lock_and_never_pushes(repos):
     time.sleep(3)
     assert "fa" not in repos.files()
     assert [x[0] for x in repos.checks()] == ["start"]
+
+
+def _last_line_is_the_end(out, rc):
+    # 最後の行（シェルの rc= の行を除く）が「終わりました（終了コード N）」で、N が本当の終了コード（DEV_SETUP §6.1）
+    lines = [x for x in out.splitlines() if x.strip() and not x.startswith("rc=")]
+    assert re.fullmatch(rf"\[push \d\d:\d\d:\d\d\] 終わりました（終了コード {rc}）", lines[-1]), out
+    assert sum("終わりました" in x for x in lines) == 1, out
+
+
+def test_the_last_line_says_it_ended_with_the_exit_code(repos):
+    # 成功
+    a = repos.clone("a")
+    repos.commit(a, "fa")
+    rc, out = repos.finish(repos.start(a))
+    assert rc == 0 and "fa" in repos.files(), out
+    _last_line_is_the_end(out, 0)
+    # 失敗（検査が通らない）
+    repos.commit(a, "fb")
+    rc, out = repos.finish(repos.start(a, CHECK_FAIL="1"))
+    assert rc == 1 and "fb" not in repos.files(), out
+    _last_line_is_the_end(out, 1)
+    # 止めた（TERM）。合図は bash から送る
+    code = 'bash tools/push.sh & p=$!; until [ -s "$CHECK_LOG" ]; do sleep 0.2; done; kill -TERM $p; wait $p; echo "rc=$?"'
+    repos.check_log.unlink(missing_ok=True)
+    out = repos.shell(a, code, CHECK_GATE=(repos.tmp / "gate").as_posix())
+    assert "rc=143" in out, out
+    _last_line_is_the_end(out, 143)
+    assert not repos.lock.exists() and slots(repos) == [], out
 
 
 def test_shell_does_not_wait_for_leftover_children_and_shows_the_output_on_timeout(repos):

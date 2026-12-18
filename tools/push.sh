@@ -51,6 +51,14 @@ alive() {
   fi
 }
 
+# 終わりの処理：鍵・札・枠を返してから、最後に必ず終わりの 1 行を書く（push.sh の終わりを待つ人の合図。「鍵を返しました」は
+# やり直しの前にも出るので合図にならない。DEV_SETUP §6.1、2026-12-18）
+on_exit() {
+  local rc=$?
+  release
+  say "終わりました（終了コード $rc）"
+}
+
 release() {
   drop_ticket
   drop_slot
@@ -410,6 +418,7 @@ prepare() {
 }
 
 main() {
+  trap on_exit EXIT
   NAME="" DRY="" PATHS=()
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -429,7 +438,6 @@ main() {
   git diff --quiet HEAD -- || say "注意：コミットしていない変更があります（push には入りません）"
   [ -z "$(git ls-files --others --exclude-standard)" ] || say "注意：git に入っていないファイルがあります（push には入りません）"
 
-  trap release EXIT
   trap 'stop 130' INT
   trap 'stop 143' TERM
   trap 'stop 129' HUP
