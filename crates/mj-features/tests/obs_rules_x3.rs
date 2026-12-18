@@ -5,7 +5,7 @@ use mj_core::rules::presets;
 use mj_features::obs::{
     RULES_EXT_COLUMNS, RULES_EXT_START, RULES_V1, RULES_X3_CLIP, V1, points_scale,
     rule_ext_features, rule_ext_keys, rule_feature_keys, rule_features, rules_ext_catalog_columns,
-    rules_x3, rules_x3_keys, rules_x3_len,
+    rules_x3, rules_x3_keys, rules_x3_len, rules_x3_unclipped,
 };
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
@@ -171,5 +171,45 @@ fn fever_values_are_on_one_scale() {
     assert_eq!(
         t[keys.iter().position(|n| n == "points.uma[0]").unwrap()],
         2.0
+    );
+}
+
+/// 守り（オーナー 2026-12-19）：どのプリセットの `rules_x3` にも、±4 で切られる列がない。
+/// プリセットは `rules/` の toml の全部と試しの四麻（これから足すプリセットも、`rules/` に置けばここで見る。
+/// `presets::by_name` に名前がなければ落ちる）。切られたら列の名前と切る前の値を書いて落ちる
+#[test]
+fn no_preset_is_clipped() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rules");
+    let mut names: Vec<String> = std::fs::read_dir(&dir)
+        .expect("rules/")
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|x| x == "toml"))
+        .map(|p| {
+            let t: toml::Table = toml::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+            t["meta"]["id"].as_str().unwrap().to_string()
+        })
+        .collect();
+    names.sort();
+    names.push("test-yonma".into());
+    assert!(names.len() >= 6, "{names:?}");
+    let keys = rules_x3_keys();
+    let mut bad = Vec::new();
+    for name in &names {
+        let r =
+            presets::by_name(name).unwrap_or_else(|| panic!("{name} は presets::by_name にない"));
+        let x = rules_x3_unclipped(&r);
+        assert_eq!(x.len(), keys.len());
+        for (k, v) in keys.iter().zip(&x) {
+            if v.abs() > RULES_X3_CLIP {
+                bad.push(format!(
+                    "{name} の {k} = {v}（±{RULES_X3_CLIP} で切られる）"
+                ));
+            }
+        }
+    }
+    assert!(
+        bad.is_empty(),
+        "rules_x3 で切られる列：\n{}",
+        bad.join("\n")
     );
 }

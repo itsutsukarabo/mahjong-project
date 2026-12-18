@@ -32,6 +32,7 @@ pub use fever::{FEVER_X, FEVER_X_SECTIONS};
 pub use rules_x3::{
     RULES_EXT_COLUMNS, RULES_EXT_POINTS_DIV, RULES_EXT_START, RULES_INT_DIV, RULES_V1_POINTS_DIV,
     RULES_X3_CLIP, rules_ext_catalog_columns, rules_x3, rules_x3_keys, rules_x3_len,
+    rules_x3_unclipped,
 };
 pub use x::TILE_HEAD;
 pub use x::{

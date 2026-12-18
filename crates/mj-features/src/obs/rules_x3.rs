@@ -139,11 +139,18 @@ pub fn rules_x3_keys() -> Vec<String> {
 
 /// `rules_x3` の値（並びは [`rules_x3_keys`]）
 pub fn rules_x3(rules: &Rules) -> Vec<f32> {
+    rules_x3_unclipped(rules)
+        .into_iter()
+        .map(|x| x.clamp(-RULES_X3_CLIP, RULES_X3_CLIP))
+        .collect()
+}
+
+/// 切る前の `rules_x3` の値（割る数で割っただけ）。守りのテストで、プリセットに ±4 で切られる列がないことを確かめる
+pub fn rules_x3_unclipped(rules: &Rules) -> Vec<f32> {
     let t = rules_to_table(rules);
-    let clip = |x: f32| x.clamp(-RULES_X3_CLIP, RULES_X3_CLIP);
     let mut out = Vec::with_capacity(rules_x3_len());
     for (_, raw, div) in v1_raw(&t) {
-        out.push(clip(raw / div));
+        out.push(raw / div);
     }
     let ext = ext_raw(CATALOG, &t);
     for (name, div) in RULES_EXT_COLUMNS {
@@ -152,7 +159,7 @@ pub fn rules_x3(rules: &Rules) -> Vec<f32> {
             .find(|(n, _, _)| n == name)
             .unwrap_or_else(|| panic!("rules_ext column {name} is not in the catalog"))
             .1;
-        out.push(clip(raw / div));
+        out.push(raw / div);
     }
     out
 }
