@@ -96,7 +96,7 @@ function draw(): void {
   const end = view.seats.map((s) => s.score);
   paintFever(screen, painted.rects, {
     table, names: NAMES, scoring, posOf: (s) => seatPosOf(s, viewSeat, N), notices: sceneName === "band" || sceneName === "declared" ? 3 : 0, scale: fit.scale,
-    reaches: sceneName === "declared" ? [{ seat: 1, double: true, after: 2 }, { seat: 2, double: false, after: 3 }] : [],
+    reaches: sceneName === "declared" ? [{ seat: 1, double: true, after: 2, by: "reach" }, { seat: 2, double: false, after: 3, by: "reach" }] : [],
     summary: sceneName === "summary" ? { start: START, end } : null,
   });
 }
