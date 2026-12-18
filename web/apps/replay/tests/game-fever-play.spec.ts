@@ -559,9 +559,19 @@ async function playTimed(page: Page, s: Scenario, extra = "anim=0", upTo = s.act
     await perform(page, a);
   }
 }
-/** 人が最後の行動を送った後：ボタンが 1 つも出ず、持ち時間の表示が自分の番（own・reserve）にならない */
+/**
+ * 人が最後の行動を送った後：ボタンが 1 つも出ず、持ち時間の表示が自分の番（own・reserve）にならない。
+ * 送った後でも、局を進める側が行動を受け取る前に出した最後の判断の時計（0.1 秒ごと、game-loop.ts）が遅れて届くことがある。
+ * 局を進める側は行動を受け取ると必ず自分の番でない時計（decision null）を送るので、その表示より後だけを見る
+ */
 function expectNothingAsked(shots: Shot[], n: number): void {
-  const after = shots.filter((x) => x.sent >= n);
+  const sentNow = shots.filter((x) => x.sent >= n);
+  const taken = sentNow.findIndex((x) => x.what === "clock" && x.clock === "others");
+  expect(taken).toBeGreaterThanOrEqual(0);
+  const late = sentNow.slice(0, taken);
+  // 遅れて届くのは時計だけで、ボタンは送った時に消えている
+  expect(late.filter((x) => x.what === "controls" && x.kinds.length > 0)).toEqual([]);
+  const after = sentNow.slice(taken);
   expect(after.length).toBeGreaterThan(0);
   expect(after.filter((x) => x.what === "controls" && x.kinds.length > 0)).toEqual([]);
   expect(after.filter((x) => x.what === "clock" && (x.clock === "own" || x.clock === "reserve"))).toEqual([]);
