@@ -1725,30 +1725,7 @@ impl Kyoku {
 
     /// 鳴いた直後に切れない種類（ビット）
     fn kuikae_mask(&self, called: TileKind, chi: Option<(TileKind, TileKind)>) -> u64 {
-        let rule = self.rules.calls.kuikae;
-        if rule == Kuikae::Allowed {
-            return 0;
-        }
-        let mut m = 1u64 << called.index();
-        if rule == Kuikae::Forbidden
-            && let Some((a, b)) = chi
-        {
-            let (lo, hi) = if a < b {
-                (a.index(), b.index())
-            } else {
-                (b.index(), a.index())
-            };
-            let c = called.index();
-            let same_suit = |x: usize| x / 9 == c / 9;
-            if c < lo && hi + 1 < 27 && same_suit(hi + 1) && (hi + 1) % 9 != 0 {
-                // 鳴いた牌が下端：反対側の筋（例：3 を 45 で鳴いて 6）
-                m |= 1 << (hi + 1);
-            }
-            if c > hi && lo >= 1 && same_suit(lo - 1) && lo % 9 != 0 {
-                m |= 1 << (lo - 1);
-            }
-        }
-        m
+        kuikae_forbidden(&self.rules, called, chi)
     }
 
     // ------------------------------------------------------------ 遷移：手番
@@ -2846,6 +2823,37 @@ impl Kyoku {
         });
         self.phase = Phase::Done;
     }
+}
+
+/// 喰い替えで、鳴いた直後に切れない牌の種類（ビット。`calls.kuikae`）：`called` は鳴いた牌、`chi` はチーで手から出した 2 枚
+/// （ポン・大明槓は None）。`allowed` なら 0、`suji_allowed` なら鳴いた牌の種類だけ、`forbidden` ならチーの筋の反対側も
+/// （例：3 を 45 で鳴いて 6）。エンジンの鳴いた後の打牌の選択肢と同じ関数（OBS_V3_DESIGN §J.11 の 2、2026-12-19 に公開）。
+/// 抜きドラの牌を切れない決まり（`kita.discardable = false`）は手によるので、ここには入れない
+pub fn kuikae_forbidden(rules: &Rules, called: TileKind, chi: Option<(TileKind, TileKind)>) -> u64 {
+    let rule = rules.calls.kuikae;
+    if rule == Kuikae::Allowed {
+        return 0;
+    }
+    let mut m = 1u64 << called.index();
+    if rule == Kuikae::Forbidden
+        && let Some((a, b)) = chi
+    {
+        let (lo, hi) = if a < b {
+            (a.index(), b.index())
+        } else {
+            (b.index(), a.index())
+        };
+        let c = called.index();
+        let same_suit = |x: usize| x / 9 == c / 9;
+        if c < lo && hi + 1 < 27 && same_suit(hi + 1) && (hi + 1) % 9 != 0 {
+            // 鳴いた牌が下端：反対側の筋（例：3 を 45 で鳴いて 6）
+            m |= 1 << (hi + 1);
+        }
+        if c > hi && lo >= 1 && same_suit(lo - 1) && lo % 9 != 0 {
+            m |= 1 << (lo - 1);
+        }
+    }
+    m
 }
 
 /// 包の人と、包の対象の役満の基本点（`pao` は和了者の包の記録〔鳴いた時に決まる〕、`r` は和了の結果）。本物の和了と観測の新しい版
