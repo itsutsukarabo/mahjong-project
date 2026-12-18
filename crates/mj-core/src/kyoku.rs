@@ -27,8 +27,8 @@ pub use analysis::{
 mod outlook;
 pub use outlook::{
     DealIn, PonYakuLook, RANK_STATS, RankStats, ReversalTable, STEP_BASES, STEP_NONE, SkipKind,
-    TableView, WIN_WAYS, WinNow, WinSituation, YAKU_DIST, YAKU_DIST_NAMES, YAKU_IMPOSSIBLE,
-    YakuNow, han_step, han_step_of, han_step_of_step, limit_class, reversal_table,
+    TableView, UraStats, WIN_WAYS, WinNow, WinSituation, YAKU_DIST, YAKU_DIST_NAMES,
+    YAKU_IMPOSSIBLE, YakuNow, han_step, han_step_of, han_step_of_step, limit_class, reversal_table,
 };
 
 const NORTH: usize = 30;

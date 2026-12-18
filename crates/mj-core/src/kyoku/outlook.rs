@@ -75,6 +75,16 @@ impl RankStats {
     }
 }
 
+/// 立直の列の裏ドラ（OBS_V3_DESIGN §J.8、§D.1 の 4b）：1 つの道（ツモか、ある相手からのロン）の 2 つの値。
+/// 待ちの牌の見えない枚数で重み付けした平均（[`RankStats`] と同じ重み。役がなく和了できない待ちは 0 として数える）
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct UraStats {
+    /// 裏ドラの期待翻 ÷ 4（0..=1、1 を超えたら 1）。表示牌 1 枚ごとに 0〜4 翻で切り、表示牌の枚数（1 ＋ 槓の数。槓裏がなければ 1）分足す
+    pub han: f32,
+    /// 裏ドラの分布で平均して、和了した後の順位（局の後、終わるなら最終）が、裏なしで和了したときより上になる割合
+    pub up: f32,
+}
+
 /// 1 つの和了の結果（本物の点数・本物の道。ロン・ツモの判断の `act_x`）
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WinNow {
@@ -726,6 +736,189 @@ impl SeatView {
         if_declared: RiichiKind,
     ) -> Option<[[RankStats; 2]; WIN_WAYS]> {
         self.outlook_in(rules, t, hand, riichi_now, if_declared)
+    }
+
+    /// 立直の列の裏ドラ（OBS_V3_DESIGN §J.8、§D.1 の 4b）：13 枚形の手 `hand` が聴牌のとき、道（ツモ、相対の席 1〜3 のロン。並びは
+    /// [`WIN_WAYS`]）ごとの [`UraStats`]。立直は、もうしていれば `riichi_now`（その種類）、していなければ今宣言したとき（`if_declared`、
+    /// 立直の棒を出す）。いない席の道と、待ちの牌がもう見えない所にないときは 0。聴牌でない・門前でなく立直していない・
+    /// 裏ドラのないルールなら None。
+    ///
+    /// - 表示牌：見えない牌（自分から見て。和了牌の 1 枚を除く）から、戻さずにめくる。枚数は `dora.kan_ura` なら今のドラ表示牌と同じ、
+    ///   ほかは 1。めくれた表示牌の次の牌の種類が裏ドラ（[`crate::wall::dora_kinds_from_indicator`]）
+    /// - 乗る翻はエンジンの数え方（手・副露の牌と、抜いた牌。`yaku.rs` の `dora_items`。オーナー 2026-12-19）
+    /// - 順位が上がる割合は、乗る翻の数で種類を組に分けて多変量超幾何で正確に数える。点は本物の和了の点（`hora_deltas`、本場・供託を含む）。
+    ///   一発・海底などの状況は入れない（[`Self::win_outlook_v3`] と同じ）
+    pub fn ura_outlook(
+        &self,
+        rules: &Rules,
+        t: &TableView,
+        hand: &KindCounts,
+        riichi_now: RiichiKind,
+        if_declared: RiichiKind,
+    ) -> Option<[UraStats; WIN_WAYS]> {
+        let declare = riichi_now == RiichiKind::None;
+        if !rules.dora.ura || (declare && !self.closed) {
+            return None;
+        }
+        let waits = agari::Forms::of(rules).waits(hand, self.closed);
+        if waits == 0 {
+            return None;
+        }
+        let kind = if declare { if_declared } else { riichi_now };
+        let n_ind = if rules.dora.kan_ura {
+            self.dora_indicators.len().max(1)
+        } else {
+            1
+        };
+        let n = t.scores.len() as u8;
+        let me = usize::from(t.seat);
+        let unseen = self.unseen();
+        let rake_wins = self.rake_wins(rules, hand, &self.sets, declare);
+        let ura_han = |r: &WinResult| -> u8 {
+            r.yaku
+                .iter()
+                .filter(|y| y.yaku == Yaku::Ura)
+                .map(|y| y.han)
+                .sum()
+        };
+        let (mut wsum, mut han_acc) = (0f64, 0f64);
+        let mut up_acc = [0f64; WIN_WAYS];
+        for w in agari::mask_kinds(waits) {
+            let c = unseen[w.index()];
+            if c == 0 {
+                continue;
+            }
+            let cw = f64::from(c);
+            wsum += cw;
+            let mut pool = unseen;
+            pool[w.index()] -= 1;
+            // 乗る翻ごとの組：(翻, 枚数, その組の種類の 1 つ)
+            let mut classes: Vec<(u8, u32, TileKind)> = Vec::new();
+            let mut total = 0u32;
+            for k in 0..NUM_KINDS {
+                let kk = TileKind::new(k as u8).expect("kind");
+                if pool[k] == 0 || !crate::wall::kind_in_use(rules.tiles.manzu, kk) {
+                    continue;
+                }
+                let Some(r) = self.win_eval_in(rules, hand, w, true, kind, 0, None, &[kk]) else {
+                    continue;
+                };
+                let h = ura_han(&r);
+                total += u32::from(pool[k]);
+                match classes.iter_mut().find(|x| x.0 == h) {
+                    Some(x) => x.1 += u32::from(pool[k]),
+                    None => classes.push((h, u32::from(pool[k]), kk)),
+                }
+            }
+            if total == 0 || (total as usize) < n_ind {
+                continue;
+            }
+            // 期待翻：1 枚あたりの期待値（4 翻で切る）× 枚数（戻さずにめくっても 1 枚ごとの分布は同じ）
+            let per: f64 = classes
+                .iter()
+                .map(|&(h, m, _)| f64::from(h.min(4)) * f64::from(m))
+                .sum::<f64>()
+                / f64::from(total);
+            han_acc += cw * per * n_ind as f64;
+            // 組ごとの枚数の組み合わせ（多変量超幾何）：(確率, 裏の表示牌の代表の並び)
+            let mut comps: Vec<(f64, Vec<TileKind>)> = Vec::new();
+            fn choose(n: u32, k: usize) -> f64 {
+                let k = k as u32;
+                if k > n {
+                    return 0.0;
+                }
+                (0..k).fold(1.0, |a, i| a * f64::from(n - i) / f64::from(i + 1))
+            }
+            fn walk(
+                classes: &[(u8, u32, TileKind)],
+                i: usize,
+                left: usize,
+                p: f64,
+                list: &mut Vec<TileKind>,
+                out: &mut Vec<(f64, Vec<TileKind>)>,
+            ) {
+                if i == classes.len() {
+                    if left == 0 {
+                        out.push((p, list.clone()));
+                    }
+                    return;
+                }
+                let (_, m, kk) = classes[i];
+                for take in 0..=left.min(m as usize) {
+                    for _ in 0..take {
+                        list.push(kk);
+                    }
+                    walk(classes, i + 1, left - take, p * choose(m, take), list, out);
+                    list.truncate(list.len() - take);
+                }
+            }
+            walk(&classes, 0, n_ind, 1.0, &mut Vec::new(), &mut comps);
+            let all = choose(total, n_ind);
+            for way in 0..WIN_WAYS {
+                let loser = match way {
+                    0 => None,
+                    r if (r as u8) < n => Some((t.seat + r as u8) % n),
+                    _ => continue,
+                };
+                let tsumo = loser.is_none();
+                let rank_of = |ura: &[TileKind]| -> Option<u8> {
+                    let r = self.win_eval_in(rules, hand, w, tsumo, kind, 0, None, ura)?;
+                    let (_, _, rk) =
+                        Self::settle_win(rules, t, loser, r.base, None, declare, rake_wins);
+                    Some(rk[me])
+                };
+                let Some(plain) = rank_of(&[]) else { continue };
+                let mut by_han: Vec<(u8, bool)> = Vec::new();
+                let mut up = 0f64;
+                for (p, list) in &comps {
+                    let h: u8 = list
+                        .iter()
+                        .map(|x| classes.iter().find(|c| c.2 == *x).expect("class").0)
+                        .sum();
+                    let better = match by_han.iter().find(|x| x.0 == h) {
+                        Some(x) => x.1,
+                        None => {
+                            let b = rank_of(list).is_some_and(|rk| rk < plain);
+                            by_han.push((h, b));
+                            b
+                        }
+                    };
+                    if better {
+                        up += p / all;
+                    }
+                }
+                up_acc[way] += cw * up;
+            }
+        }
+        let mut out = [UraStats::default(); WIN_WAYS];
+        if wsum == 0.0 {
+            return Some(out);
+        }
+        for way in 0..WIN_WAYS {
+            if way != 0 && way as u8 >= n {
+                continue;
+            }
+            out[way] = UraStats {
+                han: (han_acc / wsum / 4.0).min(1.0) as f32,
+                up: (up_acc[way] / wsum) as f32,
+            };
+        }
+        Some(out)
+    }
+
+    /// テストだけに使う：和了の評価（13 枚形の手 `hand` ＋ 和了牌 `w`、立直の種類 `riichi`、裏ドラの表示牌 `ura`。一発・海底などなし）。
+    /// [`Self::ura_outlook`] を配り直しで確かめる
+    #[doc(hidden)]
+    pub fn win_result_with_ura(
+        &self,
+        rules: &Rules,
+        hand: &KindCounts,
+        w: TileKind,
+        tsumo: bool,
+        riichi: RiichiKind,
+        ura: &[TileKind],
+    ) -> Option<WinResult> {
+        self.win_eval_in(rules, hand, w, tsumo, riichi, 0, None, ura)
     }
 
     fn outlook_in(
