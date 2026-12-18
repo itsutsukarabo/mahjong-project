@@ -16,8 +16,9 @@
 use super::x::yd;
 use super::*;
 use crate::yaku_dist::{DistInput, FAMILIES, Shared, YakuDist};
-use mj_core::kyoku::{RANK_STATS, WIN_WAYS};
+use mj_core::kyoku::{RANK_STATS, STEP_NONE, WIN_WAYS, han_step_of_step, reversal_table};
 use mj_core::wall::kind_in_use;
+use mj_core::yaku::RiichiKind;
 
 /// 役の距離の欄（19 ＋ 役牌の対子以上の種類の数）
 pub const YAKU3: usize = FAMILIES + 1;
@@ -185,10 +186,33 @@ impl Observer {
             facts[9] = f32::from(u8::from(y.tsumo));
         }
         f.extend(facts);
-        // 逆転条件（§A）：包の事実の口を決めるまで 0
-        f.extend([0f32; REV3]);
+        // 逆転条件（§A）：三麻の符と翻のルールだけ（ほかは 0）。包は見えている事実の関数（§J.10）を待つ間なし
+        f.extend(self.reversal3(st, seat));
         debug_assert_eq!(f.len(), STATE_X3);
         (f, now)
+    }
+
+    /// 逆転条件 45：抜くのに要る段 ÷ 16（18。[和了する席][抜く相手][道]）、その翻の段 ÷ 9（18。届かないは 0）、終わる段 ÷ 16（9）
+    fn reversal3(&self, st: &State, seat: u8) -> [f32; REV3] {
+        let mut out = [0f32; REV3];
+        let t = self.table_view(st, seat);
+        let Some(r) = reversal_table(&self.rules, &t, [None; 3]) else {
+            return out;
+        };
+        let mut i = 0;
+        for w in &r.need {
+            for opp in w {
+                for &step in opp {
+                    out[i] = f32::from(step) / f32::from(STEP_NONE);
+                    out[18 + i] = f32::from(han_step_of_step(&self.rules, step)) / 9.0;
+                    i += 1;
+                }
+            }
+        }
+        for (j, &step) in r.ends.iter().flatten().enumerate() {
+            out[36 + j] = f32::from(step) / f32::from(STEP_NONE);
+        }
+        out
     }
 
     fn tile_x3(
@@ -204,6 +228,13 @@ impl Observer {
         let s = usize::from(seat);
         let dora = self.dora_of(st);
         let meld_dora = self.meld_dora(st, &dora, s);
+        let table = self.table_view(st, seat);
+        // 今の立直・立直したときの種類：ダブル立直は見えている事実の関数（§J.10）を待つ間、ふつうの立直とみなす
+        let riichi_now = if st.riichi[s] {
+            RiichiKind::Single
+        } else {
+            RiichiKind::None
+        };
         // 候補の牌の番号と、その牌（同じ番号の牌は同じ）。立直の宣言の牌も
         let mut cands: Vec<(usize, Tile, bool)> = Vec::new();
         for a in choices {
@@ -229,7 +260,26 @@ impl Observer {
             let after = self.tile_head(st, v, seat, tile, &dora, meld_dora, f);
             let o = TILE_HEAD;
             self.yaku3(v, after.hand, shared, Some(now), &mut f[o..o + YAKU3]);
-            // 打点の見込み 38・点差の条件 40・裏ドラ 8：口を待つ間は 0
+            // 打点の見込み 38・裏ドラ 8：口を待つ間は 0。点差の条件 40（版 2 と同じ値の直し）
+            let ro = o + YAKU3 + EST3;
+            if let Some(w) = after.win_outlook_v3(
+                &self.rules,
+                &table,
+                &after.hand,
+                riichi_now,
+                RiichiKind::Single,
+            ) {
+                for (way, cols) in w.iter().enumerate() {
+                    for (c, x) in cols.iter().enumerate() {
+                        let b = ro + (way * 2 + c) * RANK_STATS;
+                        let mut vals = x.to_vec();
+                        vals[3] /= 4.0;
+                        // 点差は mj-core（`RankStats::gap_above`）が 10000 で割っている
+                        vals[4] *= 10000.0 / self.scale;
+                        f[b..b + RANK_STATS].copy_from_slice(&vals);
+                    }
+                }
+            }
             if self.wide && reach {
                 let base = TILE_X3_PER;
                 if let Some(double) = v.fever_if_riichi(&self.rules, &after.hand, &v.sets) {

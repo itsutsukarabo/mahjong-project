@@ -8,12 +8,13 @@ use mj_bots::RuleBot;
 use mj_core::action::Action;
 use mj_core::event::Event;
 use mj_core::game::{Game, WallSource};
+use mj_core::kyoku::YAKU_DIST;
 use mj_core::rules::{Rules, presets};
 use mj_core::tile::Tile;
 use mj_core::wall::uniform_below;
 use mj_features::obs::{
-    ACT_X_PER, ACT_X3_PER, Observer, RewardInput, STATE_X, STATE_X3, TILE_HEAD, TILE_X_PER,
-    TILE_X_PER_WIDE, TILE_X3_ROWS,
+    ACT_X_PER, ACT_X3_PER, EST3, Observer, REV3, RewardInput, STATE_X, STATE_X3, TILE_HEAD,
+    TILE_X_PER, TILE_X_PER_WIDE, TILE_X3_ROWS, YAKU3,
 };
 use mj_features::wide::is_wide;
 use rand_chacha::ChaCha8Rng;
@@ -62,8 +63,8 @@ fn hide_shuffled(events: &[Event], seat: u8, rules: &Rules, rng: &mut ChaCha8Rng
         .collect()
 }
 
-/// 判断の数と、0 でない役の距離の欄のあった候補の行の数
-fn check(rules: Rules, games: u64, leak_every: usize) -> (usize, usize) {
+/// 判断の数、0 でない役の距離の欄のあった候補の行の数、0 でない点差の条件の行の数、0 でない逆転条件の判断の数
+fn check(rules: Rules, games: u64, leak_every: usize) -> (usize, usize, usize, usize) {
     let bot = RuleBot::new(&rules);
     let obs = Observer::new(&rules);
     let reward = RewardInput::default();
@@ -72,7 +73,9 @@ fn check(rules: Rules, games: u64, leak_every: usize) -> (usize, usize) {
     let per2 = if wide { TILE_X_PER_WIDE } else { TILE_X_PER };
     let slots = obs.act_x3_slots();
     let mut rng = ChaCha8Rng::seed_from_u64(0x0b3);
-    let (mut points, mut rows) = (0, 0);
+    let (mut points, mut rows, mut outlook, mut rev) = (0, 0, 0, 0);
+    // 逆転条件の始まり（state_x3 の後ろの 45）
+    let rev_at = STATE_X3 - REV3;
     for seed in 0..games {
         let mut g = Game::new(rules.clone(), WallSource::Seed(0x0b3_0000 + seed));
         while !g.is_over() {
@@ -135,7 +138,19 @@ fn check(rules: Rules, games: u64, leak_every: usize) -> (usize, usize) {
                     }
                     let y = &x3.tile_x[r * per + TILE_HEAD..r * per + TILE_HEAD + 19];
                     rows += usize::from(y.iter().any(|&x| x != 0.0));
+                    // 点差の条件 40：ダブル立直を見ない間は、版 2 の tile_x の同じ 40 欄と同じ（OBS_V3_DESIGN §J.9）
+                    let o3 = r * per + TILE_HEAD + YAKU3 + EST3;
+                    let o2 = i * per2 + TILE_HEAD + YAKU_DIST;
+                    assert_eq!(
+                        x3.tile_x[o3..o3 + 40],
+                        x2.tile_x[o2..o2 + 40],
+                        "outlook row {i}"
+                    );
+                    outlook += usize::from(x3.tile_x[o3..o3 + 40].iter().any(|&x| x != 0.0));
                 }
+                let rv = &x3.state_x[rev_at..];
+                assert!(rv.iter().all(|&x| (0.0..=1.0).contains(&x)));
+                rev += usize::from(rv.iter().any(|&x| x != 0.0));
                 for sl in 0..slots {
                     assert_eq!(
                         x3.act_x[sl * ACT_X3_PER..sl * ACT_X3_PER + ACT_X_PER],
@@ -153,7 +168,7 @@ fn check(rules: Rules, games: u64, leak_every: usize) -> (usize, usize) {
             g.step(&acts).expect("legal");
         }
     }
-    (points, rows)
+    (points, rows, outlook, rev)
 }
 
 #[test]
@@ -165,7 +180,18 @@ fn version_3_arrays_keep_version_2_fields_and_do_not_leak() {
         (presets::mjsoul_sanma(), 1),
         (presets::fever_sanma(), 8),
     ] {
-        let (points, rows) = check(rules, games * mult, 5);
-        assert!(points > 100 && rows > 100, "{points} {rows}");
+        let fever = rules.fever.enabled();
+        let (points, rows, outlook, rev) = check(rules, games * mult, 5);
+        eprintln!("points {points} rows {rows} outlook {outlook} reversal {rev}");
+        assert!(
+            points > 100 && rows > 100 && outlook > 20,
+            "{points} {rows} {outlook}"
+        );
+        // 逆転条件は三麻の符と翻のルールだけ（フィーバーは han_linear なので 0）
+        if fever {
+            assert_eq!(rev, 0);
+        } else {
+            assert!(rev * 2 > points, "{rev} / {points}");
+        }
     }
 }
