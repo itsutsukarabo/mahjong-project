@@ -268,7 +268,8 @@ class GpuCfg:
     temp_resume: int = 78
     # PyTorch が使ってよい VRAM の割合（ほかのアプリと合わせて VRAM を超えると、Windows は共有メモリに溢れさせて極端に遅くなる）。
     # D-138：学習・評価・配信を合わせて一番重い瞬間でも 13.0GB 以下（既定は D-138 の値。以前の実験は config.json に値が残る）
-    memory_fraction: float = 0.45
+    # 2026-12-19（オーナーの OK）：0.45 → 0.39（6,358 MiB。OBS_V3_DESIGN §J.12。num_ooms が 1 回でも、1 更新が 20% 以上延びたら止めて報告）
+    memory_fraction: float = 0.39
     # D-129：評価のプロセスの割合と、PyTorch のメモリの確保の仕方（PYTORCH_CUDA_ALLOC_CONF。空なら触らない。最初の確保より前に設定する）
     eval_memory_fraction: float = 0.1
     alloc_conf: str = "expandable_segments:True"
