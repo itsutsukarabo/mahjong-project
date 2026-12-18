@@ -50,8 +50,17 @@ export interface Cues {
   /** 新しく現れた牌（ツモ・槓・ドラ表示牌） */
   appear: Place[];
   /** fever：宣言した立直が「フィーバーリーチ」（その行の卓の fever_reach。印を見るだけで、ルールは数えない） */
-  shout: { seat: number; kind: ShoutKind; fever?: FeverStart } | null;
+  shout: { seat: number; kind: ShoutKind; fever?: FeverStart; then?: { kind: "reach"; fever: FeverStart } } | null;
+  // then：1 つ目の後に、重ねずに続けて出す掛け声。立直の後の抜きでフィーバーに入る・ダブルに上がる行（牌譜 0.9 の kita.fever）で
+  // 「抜き」→「（ダブル）フィーバーリーチ」（オーナー 2026-12-18）。卓の状態ではその行で fever_reach に kita.fever と同じ値が入るので、それの変わり目を見る
 }
+
+/** 抜きの行の掛け声。fever_reach がこの行で入った・ダブルに変わった（＝ kita.fever の印。LOG_FORMAT §4.7）なら、続けてフィーバーリーチ */
+const kitaShout = (p: SeatView, n: SeatView, seat: number): NonNullable<Cues["shout"]> => {
+  const f = n.fever_reach;
+  const promoted = !!f && (!p.fever_reach || p.fever_reach.double !== f.double);
+  return { seat, kind: "kita", ...(promoted && { then: { kind: "reach" as const, fever: f } }) };
+};
 
 const NONE: Cues = { moves: [], appear: [], shout: null };
 
@@ -193,7 +202,7 @@ export function cuesBetween(prev: TableView | null, next: TableView, opts: CueOp
         const tr = target === undefined ? undefined : prev.seats[target];
         if (target !== undefined && tr && tr.river.length > 0) moves.push({ from: { kind: "river", seat: target, index: tr.river.length - 1 }, to: { kind: "meld", seat: a, index: m }, role: "main" });
         else appear.push({ kind: "meld", seat: a, index: m });
-      } else if (kind === "kita") shout = { seat: a, kind: "kita" };
+      } else if (kind === "kita") shout = kitaShout(p, n, a);
       else if (kind === "ankan" || kind === "kakan") shout = { seat: a, kind: "kan" };
       moves.push(...hm);
       return { moves, appear, shout };
@@ -241,7 +250,7 @@ export function cuesBetween(prev: TableView | null, next: TableView, opts: CueOp
       break;
     }
     case "kita": {
-      shout = { seat: a, kind: "kita" };
+      shout = kitaShout(p, n, a);
       const pai = n.kita[n.kita.length - 1] ?? "N";
       const from = sourceOf(p, a, pai, false);
       moves.push({ from, to: { kind: "kita", seat: a, index: n.kita.length - 1 }, role: "main" }, ...shifts(p, n, a, from));

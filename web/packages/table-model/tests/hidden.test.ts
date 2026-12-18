@@ -163,3 +163,21 @@ describe("the call of a reach", () => {
     expect(cuesBetween(before, at({ fever_reach: { double: false } }), hidden).shout).toEqual({ seat: 1, kind: "reach", fever: { double: false } });
   });
 });
+
+describe("the kita that starts fever (log 0.9 kita.fever)", () => {
+  const before = (fr: SeatView["fever_reach"]) => seat(1, H, "1m", { riichi: true, fever_reach: fr });
+  const after = (fr: SeatView["fever_reach"]) => seat(1, H, null, { riichi: true, kita: ["1m"], fever_reach: fr });
+  const cue = (p: SeatView, n: SeatView, opts = {}) => cuesBetween(view(10, "tsumo", 1, with1(p)), view(11, "kita", 1, with1(n)), opts).shout;
+  it("calls 抜き and then the fever reach, in that order, when fever_reach comes in on the kita row", () => {
+    expect(cue(before(null), after({ double: false }))).toEqual({ seat: 1, kind: "kita", then: { kind: "reach", fever: { double: false } } });
+    // フィーバーの人の抜きでダブルに上がる
+    expect(cue(before({ double: false }), after({ double: true }))).toEqual({ seat: 1, kind: "kita", then: { kind: "reach", fever: { double: true } } });
+    // 伏せた手でも同じ
+    expect(cue(before(null), after({ double: false }), hidden)?.then).toEqual({ kind: "reach", fever: { double: false } });
+  });
+  it("calls only 抜き when the mark does not change", () => {
+    expect(cue(before(null), after(null))).toEqual({ seat: 1, kind: "kita" });
+    expect(cue(before({ double: false }), after({ double: false }))).toEqual({ seat: 1, kind: "kita" });
+    expect(cue(seat(1, H, "1m"), seat(1, H, null, { kita: ["1m"] }))).toEqual({ seat: 1, kind: "kita" });
+  });
+});

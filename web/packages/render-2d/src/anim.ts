@@ -1,7 +1,8 @@
 // アニメーション（docs/spec/REPLAY_UI.md §5）：描き直す前の牌の位置（data-key ごとの画面上の矩形）を取っておき、
 // 描き直した後の同じ牌を、前の位置から今の位置へ動かす（FLIP）。どの牌が動いたかは table-model の cuesBetween
 // （前後の卓の状態の差）が決める。ルールの判断はしない。Web Animations API だけを使い、毎フレームの JS を書かない。
-import { type Cues, placeKey } from "@mj/table-model";
+import type { FeverStart } from "@mj/log-types";
+import { type Cues, placeKey, type ShoutKind } from "@mj/table-model";
 import { shoutLabel } from "./labels";
 import { TILE_STYLE } from "./tile-art";
 
@@ -98,25 +99,35 @@ export function playCues(root: HTMLElement, before: Rects, cues: Cues, opts: Pla
   if (cues.shout) {
     const anchor = root.querySelector<HTMLElement>(`[data-shout="${cues.shout.seat}"]`);
     if (anchor) {
-      const sh = document.createElement("div");
-      sh.className = `shout shout-${cues.shout.kind}`;
-      sh.textContent = shoutLabel(cues.shout.kind, cues.shout.fever);
-      anchor.append(sh);
-      if (cues.shout.fever) fitShout(sh, anchor, scale);
-      const a = sh.animate(
-        [
-          { opacity: 0, transform: "translate(-50%, -50%) scale(0.6)" },
-          { opacity: 1, transform: `translate(-50%, -50%) scale(${SHOUT_PEAK})`, offset: 0.18 },
-          { opacity: 1, transform: "translate(-50%, -50%) scale(1)", offset: 0.7 },
-          { opacity: 0, transform: "translate(-50%, -50%) scale(1)" },
-        ],
-        { duration: Math.max(500, d * 3.5), easing: "ease-out", fill: "forwards" },
-      );
-      a.onfinish = () => sh.remove();
+      const { kind, fever, then } = cues.shout;
+      const ms = Math.max(500, d * 3.5);
+      const first = showShout(anchor, kind, fever, ms, scale);
+      // 2 つ目（抜きからのフィーバーリーチ）は 1 つ目が消えてから同じ所に出す（重ねない。オーナー 2026-12-18）
+      if (then) first.addEventListener("finish", () => anchor.isConnected && showShout(anchor, then.kind, then.fever, ms, scale));
       count++;
     }
   }
   return count;
+}
+
+/** 大きな文字を 1 つ出す（REPLAY_UI §5.2）。終わったら消える */
+function showShout(anchor: HTMLElement, kind: ShoutKind, fever: FeverStart | undefined, ms: number, scale: number): Animation {
+  const sh = document.createElement("div");
+  sh.className = `shout shout-${kind}`;
+  sh.textContent = shoutLabel(kind, fever);
+  anchor.append(sh);
+  if (fever) fitShout(sh, anchor, scale);
+  const a = sh.animate(
+    [
+      { opacity: 0, transform: "translate(-50%, -50%) scale(0.6)" },
+      { opacity: 1, transform: `translate(-50%, -50%) scale(${SHOUT_PEAK})`, offset: 0.18 },
+      { opacity: 1, transform: "translate(-50%, -50%) scale(1)", offset: 0.7 },
+      { opacity: 0, transform: "translate(-50%, -50%) scale(1)" },
+    ],
+    { duration: ms, easing: "ease-out", fill: "forwards" },
+  );
+  a.addEventListener("finish", () => sh.remove());
+  return a;
 }
 
 /** ツモった牌を使った北抜き・暗槓・加槓の色（ツモ切りの牌と同じ明るさ。style.ts の .river-tsumogiri）と時間（REPLAY_UI §5.4） */

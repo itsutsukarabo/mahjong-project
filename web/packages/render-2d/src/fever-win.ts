@@ -9,6 +9,12 @@ export const FEVER_FIELDS = {
   seatFever: "fever",
   /** Reach：「フィーバーリーチ」の宣言の印（{ double }）。発動の印は seatFever（宣言牌にロンされると、宣言だけが残る） */
   reachFever: "fever",
+  /** Kita：立直の後の抜きでフィーバーに入る・ダブルに上がる印（{ double }、v0.9）。卓の状態ではその行で SeatView の fever_reach に同じ値が入り、掛け声はそれで出す（table-model の cues.ts） */
+  kitaFever: "fever",
+  /** SeatView：局が続く和了の後、その席の手を表で見せる（v0.9） */
+  handOpen: "hand_open",
+  /** RiverTile：局が続くツモ和了の後にツモ切りした和了牌（v0.9。赤い枠はロンの牌と同じ） */
+  tsumoHora: "tsumo_hora",
   /** SeatFever：ダブルか */
   double: "double",
   /** SeatFever：このフィーバーでの和了の数 */
