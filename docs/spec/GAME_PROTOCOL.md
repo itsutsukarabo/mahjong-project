@@ -222,7 +222,7 @@
   - 残る差：2 秒より早く進めば、全員が押した（か、切れている）ことは分かる。手牌・選択・判断のあるなしには関係がない
 - **既定は 2 秒**（`DEFAULT_PACING` の `win`。1 人の対局もサーバーも同じ。2026-12-17、窓の取り付けと一緒に入れた）。`win` が 0 か無ければ待たず、`win_wait` も来ないので、画面は窓を出さない（テスト用：画面の URL の `botdelay`・`winwait=<ミリ秒>`、サーバーの `MJ_GS_TEST_NO_WAIT`・`MJ_GS_TEST_WIN`）
 
-### 5.9 友人戦の流れ【案、2026-12-19。作るのはオーナーの確認の後。GAME_UI §10.2.21、GAME_FRIEND_FLOW】
+### 5.9 友人戦の流れ【決定 2026-12-19（GAME_FRIEND_FLOW 第3版）。F1 から作る。GAME_UI §10.2.21】
 版は作る時に第19版に上げる（`hello` の版が変わるので、前の画面は断られ、読み直せば新しい画面になる）。1 人の対局（Worker）のやり取りは、和了・流局の窓の待ち（下の「窓」）のほかは変えない。
 
 - **鍵とプレイヤーの番号**：
@@ -254,7 +254,8 @@
   | `entered` | `room, member, member_key` | `create`・`enter`・`rejoin` の返事（`member` は自分の番号） |
   | `seated` | `seat, seat_key` | `sit` の返事。`rejoin` で座っている席に戻った時も |
   | `room` | `code, host, members: [{member, name, connected}], seats: [{seat, kind: "human" \| "ai" \| "open", member?, model?, connected, standin}], rules, length, time, state: "waiting" \| "playing", games: [{game_id, rules, length, ended_at, end}]` | 変わるたびに部屋の全員に。今の `seats` の代わり。鍵・番号のハッシュは入れない |
-  | `start_check` | `seats: [{seat, name, kind}], ok_ms` | ③-1。くじの後の席（対局の席）。`ok_ms` は OK を自分から押すまで（2 回目は 0：OK なし・2 秒で閉じる） |
+  | `start_check` | `seats: [{seat, name, kind}], ok` | ③-1。くじの後の席（対局の席）。`ok` は OK を付けるか（2 回目は `false`：OK なし・2 秒で閉じる） |
+  | `start_wait` | `left` | ③-1 の残りの秒（10・9…0。OK のない 2 回目は 2・1・0）。画面は 0 で自分から `start_ok` を送る（Q3） |
   | `started` | `seat, rules, length, time` | 配牌の前（今と同じ。座っていない人には送らない） |
   | `win_wait` | `kyoku_idx, event_idx, show_ms, ok, left` | 下の「窓」 |
   | `again_wait` | `left` | ③-5。10・9…0 |
@@ -262,14 +263,14 @@
   | `stats` | `tabs: [{rules, length, rows: [{member?, name, games, ranks: number[], mean_rank, mean_score, standin_games}]}]` | `stats` の返事 |
   - なくすもの：`created`・`joined`・`resumed`（`entered` にまとめる）、席の一覧 `seats`（`room` にまとめる）
 - **窓**（§5.8 の作り直し。§7.4 の依頼：演出の長さと OK の残りを分けて送る）
-  - **切る所**：どのルールでも、和了（同時のロンは 1 人ずつ）と流局（`ryukyoku`）の後で切る（`send_plan` の待ちの種類 `win`。今はフィーバーのルールの和了だけ）。1 人の対局（Worker）も同じ所で切る
-  - **待ちの長さ**：局を進める側（Worker の `game-loop.ts`・サーバーの `table-loop.ts`）が `@mj/table-model` の `resultWaitMs(windows, { okMs: 5000, gapMs: 2000, spareMs: 7000 })` で決める。窓 1 つの長さ：OK のある窓は `show_ms` ＋ 5,000 ＋ 7,000、OK のない窓（③-4・同時のロンの最後でない窓）は `show_ms` ＋ 2,000。`show_ms` は `showMs(h)`（牌譜の `hora` の `ura_indicators`・`alice_flipped` の枚数だけから。流局は 0）。1 人の対局とテスト（`pacing.win = 0`）は `{ anim: false }` で `show_ms` が 0
+  - **切る所**：オンラインの卓では、どのルールでも、和了（同時のロンは 1 人ずつ）と流局（`ryukyoku`）の後で切る（`send_plan` の待ちの種類 `win`）。**1 人の対局（Worker）は今のまま**（フィーバーのルールの和了だけ、2 秒と「確認」。Q1）
+  - **待ちの長さ**：局を進める側（Worker の `game-loop.ts`・サーバーの `table-loop.ts`）が `@mj/table-model` の `resultWaitMs(windows, { okMs: 5000, gapMs: 2000, spareMs: 7000 })` で決める。窓 1 つの長さ：OK のある窓は `show_ms` ＋ 5,000 ＋ 7,000、OK のない窓（③-4・同時のロンの最後でない窓）は `show_ms` ＋ 2,000。`show_ms` は `showMs(h)`（牌譜の `hora` の `ura_indicators`・`alice_flipped` の枚数だけから。流局は 0）。演出のない和了は 600 ms（窓 300 ＋ 点 300。Q4）。テスト（`pacing.win = 0`）は `{ anim: false }` で `show_ms` が 0
   - **知らせ**：`win_wait {kyoku_idx, event_idx, show_ms, ok, left}`。`kyoku_idx`・`event_idx` はその窓の行（和了か流局）。`show_ms` は演出の長さ（窓の始めに 1 度、ミリ秒。画面はこの長さで演出を終える）。`ok` は OK を付けるか。`left` は**画面が自分から押すまでの残り**の秒（OK のある窓は 5・4…0、OK のない窓は窓が閉じるまでの 2・1・0）で、**演出が終わってから**送り始める（演出の間は `left` を送らない。始めの 1 つだけ `left: null`）。OK のある窓は、`left` が 0 になった後も余りの 7 秒の間は `win_ok` を待ち、窓が閉じる時に `left: 0` をもう 1 度送らずに、次の `update` を送る［推測：閉じたことは次の行で分かる。今の「0 を 1 度だけ」をそのまま残すなら、閉じる時に `closed: true` を足す］
   - **押さなかった人**：OK のある窓で、窓が閉じる時（`show_ms` ＋ 12 秒）までに `win_ok` が届かなかった人の席は、次の判断から代わりの打ち手（今の 3 回の時間切れと同じ扱い：`standins` の `reason` は `disconnected`、`back` で戻る）。切れている席・代わりの席は、押したものとして数える（今と同じ）
   - **だれが押したか**は今までどおり送らない。全員が押すと早く進むので、残る差は今と同じ（§5.8 の「残る差」）
-- **③-1 の待ち**：`start_check` を送ってから 15 秒、または全員の `start_ok` の早い方で配牌。届かなかった人の席は代わりの打ち手から始める（`standins` に書く。戻れば次の判断から）
-- **③-5 の待ち**：最後の窓が閉じてから 10 秒（`again_wait`）。人の席の全員の `again`（AI の席は押したものに数える）で、くじを引き直して `start_check {ok_ms: 0}`。ルールは前の対局のまま
-- **部屋の寿命**：最後の `enter`・`rejoin` から 24 時間（打っている間は消さない）。上限は 50 部屋。待機中の部屋はサーバーのファイルに残し、入れ替えの後も `rejoin` で戻れる（GAME_UI §10.2.21 の §6.1 の 5）
+- **③-1 の待ち**：`start_check` を送ってから 15 秒、または全員の `start_ok` の早い方で配牌（2 回目は 2 秒で配牌）。届かなかった人の席は代わりの打ち手から始める（`standins` に書く。戻れば次の判断から）
+- **③-5 の待ち**：③-5 の窓（対局の終わりの `update`）を全員に送った時から 10 秒（`again_wait`、Q6）。人の席の全員の `again`（AI の席は押したものに数える）で、くじを引き直して `start_check {ok: false}`。ルールは前の対局のまま
+- **部屋の寿命**：最後の `enter`・`rejoin` から 24 時間（打っている間は消さない）。上限は 50 部屋で、埋まっていれば作れないと断る（古い部屋は消さない。Q8）。待機中の部屋はサーバーのファイルに残し、入れ替えの後も `rejoin` で戻れる（GAME_UI §10.2.21 の §6.1 の 5）
 
 ## 6. 相手の打ち手
 - 受け口は**「席の観測を受け取り、行動を返す」**（`web/packages/engine/src/opponent.ts` の `Opponent`）：
