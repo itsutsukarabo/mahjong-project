@@ -143,10 +143,11 @@ fn check(rules: Rules, games: u64, leak_every: usize) -> (usize, usize, usize, u
     let forms = Forms::of(&rules);
     let (mut points, mut rows, mut outlook, mut rev) = (0, 0, 0, 0);
     let (mut kans, mut kan_waits_nonzero) = (0, 0);
-    // 6：ロンの判断の見込み（局の始めの行・判断の時の行の数・席・見込みのロンの段 19）と、段の差（本物 − 見込み）の数え
+    // 6：ロン・ツモの判断の見込み（局の始めの行・判断の時の行の数・席・ツモか・見込みのその道の段 19）と、段の差（本物 − 見込み）の数え
     let est_at = 13 + mj_features::obs::YAKU3;
-    let mut rons: Vec<(Event, usize, u8, Vec<f32>)> = Vec::new();
+    let mut rons: Vec<(Event, usize, u8, bool, Vec<f32>)> = Vec::new();
     let (mut est_checked, mut est_zero, mut est_diff) = (0usize, 0usize, [0usize; 10]);
+    let mut est_tsumo = 0usize;
     // 逆転条件の始まり（state_x3 の後ろの 45）
     let rev_at = STATE_X3 - REV3;
     for seed in 0..games {
@@ -237,13 +238,18 @@ fn check(rules: Rules, games: u64, leak_every: usize) -> (usize, usize, usize, u
                 } else {
                     assert!(est.iter().all(|&x| (0.0..=1.0).contains(&x)));
                 }
-                if d.choices.iter().any(|a| matches!(a, Action::Ron)) {
-                    rons.push((
-                        events[0].clone(),
-                        events.len(),
-                        d.seat,
-                        (0..YAKU_FAMILIES).map(|f| est[2 * f]).collect(),
-                    ));
+                for (tsumo, way) in [(false, Action::Ron), (true, Action::Tsumo)] {
+                    if d.choices.contains(&way) {
+                        rons.push((
+                            events[0].clone(),
+                            events.len(),
+                            d.seat,
+                            tsumo,
+                            (0..YAKU_FAMILIES)
+                                .map(|f| est[2 * f + usize::from(tsumo)])
+                                .collect(),
+                        ));
+                    }
                 }
                 // 5：§D.3 の 69 欄（切れる牌の印 34・形を保つ牌の印 34・待ちの残り 1）
                 let mut want = vec![0f32; slots];
@@ -292,13 +298,13 @@ fn check(rules: Rules, games: u64, leak_every: usize) -> (usize, usize, usize, u
         }
         // 6：ロンした判断の見込みと、牌譜の和了
         for ev in g.kyokus() {
-            for (start, len, seat, est) in rons.iter() {
+            for (start, len, seat, tsumo, est) in rons.iter() {
                 if ev.first() != Some(start) {
                     continue;
                 }
                 for e in ev.iter().skip(*len) {
                     let Event::Hora(h) = e else { break };
-                    if h.actor != *seat || h.target == *seat {
+                    if h.actor != *seat || (h.target == *seat) != *tsumo {
                         continue;
                     }
                     let real = han_step_of(h.han, h.limit);
@@ -308,6 +314,7 @@ fn check(rules: Rules, games: u64, leak_every: usize) -> (usize, usize, usize, u
                         }
                         let e = (x * 9.0).round() as u8;
                         est_checked += 1;
+                        est_tsumo += usize::from(*tsumo);
                         if e == 0 {
                             est_zero += 1;
                             continue;
@@ -320,9 +327,11 @@ fn check(rules: Rules, games: u64, leak_every: usize) -> (usize, usize, usize, u
         }
         rons.clear();
     }
-    eprintln!("estimate: checked {est_checked} unreachable {est_zero} real-est {est_diff:?}");
+    eprintln!(
+        "estimate: checked {est_checked} (tsumo {est_tsumo}) unreachable {est_zero} real-est {est_diff:?}"
+    );
     if !rules.fever.enabled() && games >= 2 {
-        assert!(est_checked > 0, "no ron to check the estimate");
+        assert!(est_checked > 0, "no win to check the estimate");
     }
     eprintln!("kan/kita slots {kans} tenpai after {kan_waits_nonzero}");
     (points, rows, outlook, rev)
