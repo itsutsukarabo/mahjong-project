@@ -4,6 +4,7 @@
  "automation-events": "7.1.19",
  "tslib": "2.9.1",
  "onnxruntime-web": "1.31.1",
+ "three": "0.187.0",
  "electron": "45.7.0",
  "rust-std": "rustc 1.100.0 (0ef1bc386 2026-11-09)"
 }

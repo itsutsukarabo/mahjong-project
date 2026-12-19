@@ -9,6 +9,7 @@ import licLicenseAutomationEvents from "../licenses/LICENSE-automation-events.tx
 import licLicenseElectron from "../licenses/LICENSE-electron.txt?url&no-inline";
 import licLicenseOnnxruntime from "../licenses/LICENSE-onnxruntime.txt?url&no-inline";
 import licLicenseStandardizedAudioContext from "../licenses/LICENSE-standardized-audio-context.txt?url&no-inline";
+import licLicenseThree from "../licenses/LICENSE-three.txt?url&no-inline";
 import licLicenseTone from "../licenses/LICENSE-tone.txt?url&no-inline";
 import licLicenseTslib from "../licenses/LICENSE-tslib.txt?url&no-inline";
 import licLicensesRustCrates from "../licenses/LICENSES-rust-crates.txt?url&no-inline";
@@ -90,6 +91,17 @@ export const SOFTWARE: Software[] = [
       { label: "LICENSE", url: licLicenseOnnxruntime },
       { label: "ThirdPartyNotices", url: licThirdpartynoticesOnnxruntime },
     ],
+  },
+  {
+    id: "three",
+    name: "three.js",
+    version: "0.187.0",
+    author: "three.js authors",
+    license: "MIT",
+    url: "https://github.com/mrdoob/three.js",
+    use: "対戦の 3D の卓を描く",
+    where: ["game", "desktop"],
+    files: [{ label: "LICENSE", url: licLicenseThree }],
   },
   {
     id: "rust-crates",

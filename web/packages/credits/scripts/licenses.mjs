@@ -3,6 +3,7 @@
 // 依存の版を変えたら回し直す。tests/software.test.ts が、写した版と今の依存（package.json・Cargo.lock）の食い違いで落ちる。
 // - JS：画面に束ねられるパッケージ（vite が束ねたモジュールを数えて確かめた。ASSETS.md）の LICENSE をそのまま写す
 // - ONNX Runtime（onnxruntime-web）：npm のパッケージに LICENSE・ThirdPartyNotices が入っていないので、同じ版のタグから取る
+// - three.js：同じ版のタグ（r187 など）の LICENSE（対戦が依存に足す前から写せるように。npm のパッケージの LICENSE と同じ文［推測］）
 // - Electron：配布の zip に入る LICENSE（Chromium の LICENSES.chromium.html は包んだアプリの横に Electron が置くものを使う）
 // - Rust（mj-wasm の WASM に入る crate）：cargo metadata で wasm32 の通常の依存だけをたどり、各 crate の使用許諾のファイルを 1 つにまとめる。
 //   作るときだけ動く crate（proc-macro・build-dependencies とその先）・ほかの OS の crate・試験用の crate は入らないので、名前と理由だけを JSON に
@@ -61,6 +62,17 @@ for (const [f, as] of [["LICENSE", "LICENSE-onnxruntime.txt"], ["ThirdPartyNotic
 }
 written["onnxruntime-web"] = ortV;
 
+// ---- three.js（対戦の 3D の卓。@mj/render-3d の依存。版を上げたら THREE_V と software.ts を直して回し直す。
+//      入れた版との食い違いは tests/software.test.ts が落とす）。npm の版 0.N.x は GitHub のタグ rN
+const THREE_V = "0.187.0";
+{
+  const tag = `r${THREE_V.split(".")[1]}`;
+  const res = await fetch(`https://raw.githubusercontent.com/mrdoob/three.js/${tag}/LICENSE`);
+  if (!res.ok) throw new Error(`three.js LICENSE: HTTP ${res.status}`);
+  writeFileSync(join(out, "LICENSE-three.txt"), `three ${THREE_V}（https://github.com/mrdoob/three.js/blob/${tag}/LICENSE）\n\n${(await res.text()).replace(/\r\n/g, "\n").trimEnd()}\n`);
+}
+written.three = THREE_V;
+
 // ---- Electron
 const electron = pkgDir("electron", join(web, "apps", "desktop"));
 const ev = JSON.parse(readFileSync(join(electron, "package.json"), "utf8")).version;
@@ -114,4 +126,4 @@ copyFileSync(join(sysroot, "share", "doc", "rust", "COPYRIGHT-library.html"), jo
 written["rust-std"] = rustc;
 
 writeFileSync(join(out, "versions.json"), `${JSON.stringify(written, null, 1)}\n`);
-console.log(`licenses/：JS ${js.length}・onnxruntime ${ortV}・electron ${ev}・Rust の crate ${crates.length}（入らない ${notShipped.length}）・${rustc}`);
+console.log(`licenses/：JS ${js.length}・onnxruntime ${ortV}・three ${THREE_V}・electron ${ev}・Rust の crate ${crates.length}（入らない ${notShipped.length}）・${rustc}`);

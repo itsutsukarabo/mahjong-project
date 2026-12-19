@@ -95,9 +95,11 @@ Rust の crate は `cargo metadata --filter-platform wasm32-unknown-unknown` で
 | automation-events | automation-events 7.1.19（Tone.js の中） | Christoph Guttandin | MIT | 同上 | `LICENSE-automation-events.txt` |
 | tslib | tslib 2.9.1（Tone.js の中） | Microsoft Corporation | 0BSD | 同上 | `LICENSE-tslib.txt` |
 | onnxruntime-web | ONNX Runtime Web 1.31.1（対戦の相手の推論。WASM の中の C++ 版に protobuf・flatbuffers などが入る） | Microsoft Corporation | MIT ＋ ThirdPartyNotices | 牌譜再生・対戦・PC のアプリ | `LICENSE-onnxruntime.txt`・`ThirdPartyNotices-onnxruntime.txt`（npm のパッケージに入っていないので、同じ版のタグ v1.31.1 から取得、2026-12-15） |
+| three | three.js 0.187.0（対戦の 3D の卓を描く。`@mj/render-3d` の依存） | three.js authors | MIT | 対戦・PC のアプリ（牌譜再生・配信には入らない） | `LICENSE-three.txt`（同じ版のタグ r187 から取得、2026-12-19。対戦の依頼、2026-12-19） |
 | rust-crates | Rust のライブラリ 33 個（serde・serde_json・toml・sha2・wasm-bindgen など。ルールのエンジンの WASM） | 各 crate の作者 | MIT・Apache-2.0・Zlib・Unlicense・BSD-2-Clause・Unicode-3.0（crate ごと） | 配信・牌譜再生・対戦・PC のアプリ | `LICENSES-rust-crates.txt`（crate ごとの配布物のファイルの写し） |
 | rust-std | Rust の標準ライブラリ 1.100.0 | The Rust Project Developers | MIT OR Apache-2.0（一部は COPYRIGHT のとおり） | 同上 | `COPYRIGHT-rust-library.html`（ツールチェーンの `share/doc/rust` の写し、1.5 MB） |
 | electron | Electron 45.7.0（Chromium・Node.js を含む） | Electron contributors・GitHub Inc. | MIT（Chromium などは LICENSES.chromium.html） | PC のアプリ | `LICENSE-electron.txt`。Chromium などの全文 `LICENSES.chromium.html`（5.7 MB）は、Electron の配布物に入っていて、`web/apps/desktop/scripts/pack.mjs` が Electron の一式を写すので実行ファイルの横に置かれる（リポジトリには写さない） |
 
 - 画面に出すのは対戦の画面の「出どころ・使用許諾」の窓（対戦のセッションの持ち物。今は素材の `CREDITS` だけ）。`SOFTWARE` と全文へのリンクをそこに足すのは対戦のセッションに頼む。配信の画面の右下の表記は素材だけのまま（配信の規約のための表記で、プログラムの使用許諾の表示の場所ではない）
 - 配信のサーバー（`web/apps/stream/server`、Node.js と ws〔MIT〕）は配信する PC の中だけで動き、配らない
+- three.js（2026-12-19）：対戦が `@mj/replay` を `@mj/render-3d` に依存させる前に一覧に足した（足す前だと、上の「画面の依存が一覧か入らないの表にある」のテストが落ちるため）。テストは、一覧にあるものが画面の依存に入ったら、入っている版と一覧の版が同じことも確かめる。three の型（`@types/three`）とその依存（`@types/webxr`・`@types/stats.js`・fflate・meshoptimizer・@tweenjs/tween.js・@dimforge/rapier3d-compat）は、`devDependencies` に置けばテストのたどり方（`dependencies`・`optionalDependencies` だけ）には出てこない。three の `examples/jsm`（addons）の中には、ほかの作者のプログラムの写し（`examples/jsm/libs` の fflate など）があり、それを使う addon を読み込むと画面に入る［推測］。使うときは束ねたモジュールを数え直して、一覧に足す

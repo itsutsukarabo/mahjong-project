@@ -86,7 +86,7 @@ describe("software licences", () => {
     expect(v("electron")).toBe(json(join(web, "apps", "desktop", "package.json")).devDependencies.electron);
     expect(readFileSync(join(repo, "rust-toolchain.toml"), "utf8")).toContain(`channel = "${v("rust-std")}"`);
     // 写した全文の版も同じ（依存を上げたら scripts/licenses.mjs を回し直す）
-    for (const id of ["tone", "standardized-audio-context", "automation-events", "tslib", "onnxruntime-web", "electron"]) expect(versions[id], id).toBe(v(id));
+    for (const id of ["tone", "standardized-audio-context", "automation-events", "tslib", "onnxruntime-web", "three", "electron"]) expect(versions[id], id).toBe(v(id));
     expect(versions["rust-std"]).toContain(`rustc ${v("rust-std")} `);
   });
 
@@ -95,6 +95,10 @@ describe("software licences", () => {
     for (const app of ["replay", "stream"]) {
       for (const [name] of prodClosure(join(web, "apps", app))) {
         expect(listed.has(name) || name in NOT_BUNDLED, `${app}: ${name}`).toBe(true);
+      }
+      // 一覧にあるものは、入っている版も一覧の版と同じ（three.js は対戦が @mj/render-3d に足した後から、ここで確かめられる）
+      for (const [name, version] of prodClosure(join(web, "apps", app))) {
+        if (listed.has(name)) expect(version, `${app}: ${name}`).toBe(SOFTWARE.find((s) => s.id === name)!.version);
       }
     }
   });
@@ -111,6 +115,9 @@ describe("software licences", () => {
     expect(softwareFor("stream").map((s) => s.id)).toEqual(["tone", "standardized-audio-context", "automation-events", "tslib", "rust-crates", "rust-std"]);
     expect(softwareFor("desktop").map((s) => s.id)).toContain("electron");
     expect(softwareFor("game").map((s) => s.id)).toContain("onnxruntime-web");
+    // three.js は対戦の 3D の卓だけ（対戦の画面と、それを包む PC のアプリ。牌譜再生・配信には入らない）
+    expect(SOFTWARE.filter((s) => s.where.includes("game") && !s.where.includes("replay")).map((s) => s.id)).toEqual(["three"]);
+    expect(softwareFor("desktop").map((s) => s.id)).toContain("three");
     expect(softwareText(SOFTWARE[0]!)).toBe("Tone.js 15.1.22（Yotam Mann、MIT）");
     // 素材の全文の写し（置き場の LICENSE.md・LICENSE.txt・OFL-NotoSansJP.txt）
     expect(CREDITS.map((c) => c.licenseUrl.split("?")[0]!.split("/").slice(-2).join("/"))).toEqual(["fluffy/LICENSE.md", "vcsl/LICENSE.txt", "vcsl/LICENSE.txt", "files/OFL-NotoSansJP.txt"]);
