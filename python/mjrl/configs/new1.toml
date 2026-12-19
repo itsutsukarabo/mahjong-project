@@ -121,6 +121,8 @@ outcome_every = 8
 outcome_buffer_updates = 4
 outcome_rows_per_update = 16000
 branch_per_update = 0.05
+# 打点の区分の頭の重み（版 2 と同じ。版 3 のモデルも持つ、オーナー 2026-12-19。頭だけに効く）
+win_class = 0.05
 # §9.2 の翻の段の頭の重み（オーナー 2026-12-19。頭だけに効く）
 han_step = 0.05
 

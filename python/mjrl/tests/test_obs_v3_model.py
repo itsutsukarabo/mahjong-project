@@ -167,3 +167,122 @@ def test_training_updates_with_obs_v3_and_recheck(tmp_path):
         b = forward(tr.model, t, False)
     legal = t["mask"]
     assert torch.allclose(a.logits[legal], b.logits[legal]) and json.dumps(x_env_kw(m)) == '{"obs_x": 3}'
+
+
+# ---- 打点の区分の頭（win_class、OBS_V2 §4 と同じ形。版 3 のモデルも持つ、オーナー 2026-12-19）
+
+
+def test_win_class_head_learns_only_its_own_weights():
+    """版 2 と同じ：段 B の入力を止めた別のネットワーク。損失の勾配は頭の重みにだけ入る（幹・段 A・b_out・版 3 の層・行動の埋め込みには入らない）"""
+    from mjrl.predict_v2 import WIN_CLASSES, predict_losses_v2
+
+    env, t = batch()
+    m = model(env).train()
+    assert m.predict2.win_class is not None
+    pred = forward(m, t, False, critic=False).pred
+    rows = pred["rows"]
+    assert pred["b"]["win_class"].shape == (len(rows), 3, WIN_CLASSES)
+    n = len(t["policy"])
+    t = dict(t)
+    first = torch.full((n,), -1, dtype=torch.long)
+    for j in range(len(rows) - 1, -1, -1):
+        first[rows[j]] = pred["acts"][j]
+    t["action"] = first
+    t["outcome_ok"] = torch.ones(n, dtype=torch.bool)
+    t["win_class_rel"] = torch.randint(-1, WIN_CLASSES, (n, 3), generator=torch.Generator().manual_seed(3))
+    loss = predict_losses_v2(pred, t, 3, keys=("win_class",))["win_class"]
+    assert torch.isfinite(loss) and loss > 0
+    m.zero_grad()
+    loss.backward()
+    got = {k for k, p in m.named_parameters() if p.grad is not None and p.grad.abs().sum() > 0}
+    assert got and all(k.startswith("predict2.win_class.") for k in got), sorted(got)
+
+
+def test_single_kyoku_outcomes_carry_win_class():
+    """新① は 1 局戦。終わった対局の答え（Collector._single_outcomes）に局の記録の win_class が付き、和了した席（stats の hora）と合う。
+    判断した席から見た相対の席に直した答え（_labels_for）でも、和了した人の所だけ 0〜5、和了した人がいなければ全部 −1
+    （足す前は 1 局戦の答えが全部 −1 で、頭が学ばなかった）。席 1・2 は RuleBot（和了のある局を作るため）"""
+    from mjrl.rollout import Collector
+
+    seed, games = 21, 96
+    sched = [(g, int(mj_py.game_seed(seed, g)), [False, True, True]) for g in range(games)]
+    cfg = cfg_of(3)
+    env = mj_py.VecEnv(rules=cfg.env.rules, num_tables=16, seed=seed, threads=1, overrides="[table]\nlength = 'single'", schedule=sched)
+    c = Collector.__new__(Collector)
+    c.num_players, c.game_outcome = 3, {}
+    rng = np.random.default_rng(seed)
+    fins = []
+    b = env.observe()
+    while not env.is_done:
+        b = env.step(b["decision_id"], np.array([int(rng.choice(np.nonzero(x)[0])) for x in b["mask"]]))
+        fin = [f for f in b["finished"] if f.get("branch") is None]
+        c._single_outcomes(fin, b["kyoku_ends"])
+        fins += fin
+    assert len(fins) == games and len(c.game_outcome) == games
+    won = 0
+    for f in fins:
+        o = c.game_outcome[int(f["game_id"])]
+        hora = [s for s in range(3) if f["stats"]["hora"][s] > 0]
+        assert len(o) == 5 and o[4] is not None
+        assert [s for s in range(3) if o[4][s] >= 0] == hora and all(-1 <= x <= 5 for x in o[4])
+        won += bool(hora)
+    assert won >= 10, won
+    gid = np.array([int(f["game_id"]) for f in fins for _ in range(3)])
+    seat = np.array([s for _ in fins for s in range(3)])
+    lab = c._labels_for(gid, seat)
+    for i in range(len(gid)):
+        wc = c.game_outcome[int(gid[i])][4]
+        assert lab["win_class_rel"][i].tolist() == [wc[(seat[i] + o) % 3] for o in range(3)]
+        w = int(lab["winner_rel"][i])
+        assert (w == 3) == all(x == -1 for x in lab["win_class_rel"][i]) and (w == 3 or lab["win_class_rel"][i][w] >= 0)
+
+
+def test_training_records_win_class_loss(tmp_path):
+    """新① の形の学習のループで、ためた行に打点の区分の答えの欄が付き、局が終わった行があれば頭の損失が stats に出る"""
+    from test_mjrl import run_updates
+
+    from mjrl.stats import read_jsonl
+
+    cfg = cfg_of(3)
+    cfg.reward.stage_name = "新①"
+    cfg.predict_loss.outcome_every = 1
+    cfg.ppo.steps_per_update = 96  # 1 局戦の局が終わるまで回す（tiny-test の 16 では 2 更新で終わった局がない）
+    torch.manual_seed(0)
+    tr = run_updates(tmp_path / "r", cfg, 2)
+    pr = tr.collector.pred_ready
+    assert pr is not None and pr["win_class_rel"].shape == (len(pr["outcome_ok"]), 3)
+    assert all(len(o) == 5 and o[4] is not None for o in tr.collector.game_outcome.values())
+    st = read_jsonl(tmp_path / "r" / "stats.jsonl")
+    assert all(np.isfinite(r["train"]["loss_total"]) for r in st)
+
+
+def test_predict_monitor_gives_win_class_metrics(monkeypatch):
+    """予測の見張り（predict_monitor）が版 3 のモデルで回り、打点の区分の値（対数損失・基準・区分ごとの ECE）を出す。
+    学ぶ前のモデルどうしではほぼ和了がないので、このテストの中だけ席 1・2 を RuleBot にする（見張りが読むのは席 0 の判断の行）"""
+    import types
+
+    from mjrl import predict_monitor as pm
+    from mjrl.config import from_dict
+
+    real = mj_py.VecEnv
+
+    def vec_env(**kw):
+        kw["schedule"] = [(g, s_, [False, True, True]) for g, s_, _ in kw["schedule"]]
+        return real(**kw)
+
+    monkeypatch.setattr(pm, "mj_py", types.SimpleNamespace(VecEnv=vec_env, game_seed=mj_py.game_seed))
+    d = cfg_of(3).to_dict()
+    d["env"]["length"] = "hanchan"
+    d["reward"]["stage"] = "3"
+    cfg = from_dict(d)
+    e = cfg.env
+    probe = real(rules=e.rules, num_tables=1, seed=0, reward=e.reward, overrides=e.overrides(), **x_env_kw(cfg))
+    torch.manual_seed(0)
+    m = MjModel(cfg.model, dims_of(probe)).eval()
+    R = pm.collect(m, m, cfg, 2, 5, "sample", torch.device("cpu"), None, frac=1.0)
+    assert len(R["win_class"]) > 0 and {x["rel"] for x in R["win_class"]} <= {0, 1, 2}
+    a = pm.summarize(R)
+    assert a["win_class_rows"] == len(R["win_class"])
+    for k in ("win_class_logloss", "win_class_logloss_base", "win_class_logloss_gain", "win_class_baiman_plus_rate"):
+        assert np.isfinite(a[k]), k
+    assert any(k.startswith("win_class_ece_") for k in a)

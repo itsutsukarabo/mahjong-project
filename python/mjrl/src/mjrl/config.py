@@ -182,7 +182,7 @@ class PredictLossCfg:
     ron_by: float = 0.1
     # D-151（predict_v2）：流局したときの聴牌（局の結果の答え。幹と段 A には流さない）
     draw_tenpai: float = 0.05
-    # OBS_V2 §4（B6 の 2）：打点の区分の頭（model.obs_v2 のモデルだけが持つ。幹と段 A には流さない）
+    # OBS_V2 §4（B6 の 2）：打点の区分の頭（model.obs_v2・model.obs_v3 のモデルだけが持つ。幹と段 A には流さない）
     win_class: float = 0.05
     # CURRICULUM_V2 §9.2：放銃の打点の翻の段の頭（model.han_step_head のときだけ。幹と段 A には流さない）
     han_step: float = 0.05

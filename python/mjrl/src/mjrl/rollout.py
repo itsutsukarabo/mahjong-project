@@ -398,14 +398,7 @@ class Collector:
                 if self.s3 is not None:
                     self._s3_kyoku_ends(self.batch.get("kyoku_ends", []))
                 if fin and cfg.model.predict and self.s3 is None:
-                    for f in fin:
-                        st_ = f["stats"]
-                        ws = [s_ for s_ in range(self.num_players) if st_["hora"][s_] > 0]
-                        # D-151：荒牌流局（流し満貫を含む）の局なら、席ごとの流局の聴牌
-                        draw = ([bool(x) for x in st_["exhaustive_tenpai"][: self.num_players]]
-                                if int(st_["exhaustive"][0]) > 0 else None)
-                        self.game_outcome[int(f["game_id"])] = (ws[0] if ws else -1, [int(x) for x in st_["score_delta"][: self.num_players]],
-                                                                 f.get("yaku_label"), draw)
+                    self._single_outcomes(fin, self.batch.get("kyoku_ends", []))
                 if fin:
                     fa = finished_arrays(fin)
                     ft = fa["table"]
@@ -462,6 +455,20 @@ class Collector:
         return out
 
     # ---- ③（2026-12-10、STAGE3_PLAN §6）
+    def _single_outcomes(self, fin: list[dict], kyoku_ends: list[dict]) -> None:
+        """1 局戦（③ でない）の終わった対局の答え（D-100）。fin は枝分かれでない終わった対局"""
+        n = self.num_players
+        # OBS_V2 §4：席ごとの打点の区分（−1 は和了なし）。1 局戦でも同じ回の kyoku_ends に同じ game_id で来る（枝分かれの卓の記録は入らない）。
+        # 古い mj-py にはない
+        wc_of = {int(r["game_id"]): [int(x) for x in r["win_class"][:n]] for r in kyoku_ends if "win_class" in r}
+        for f in fin:
+            st_ = f["stats"]
+            ws = [s_ for s_ in range(n) if st_["hora"][s_] > 0]
+            # D-151：荒牌流局（流し満貫を含む）の局なら、席ごとの流局の聴牌
+            draw = [bool(x) for x in st_["exhaustive_tenpai"][:n]] if int(st_["exhaustive"][0]) > 0 else None
+            self.game_outcome[int(f["game_id"])] = (ws[0] if ws else -1, [int(x) for x in st_["score_delta"][:n]], f.get("yaku_label"), draw,
+                                                    wc_of.get(int(f["game_id"])))
+
     def _s3_preset(self, b: dict, i: int):
         from .stage3 import Preset
 

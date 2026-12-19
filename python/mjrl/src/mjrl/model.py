@@ -12,7 +12,8 @@
   北抜き・九種九牌）ごとの項にする。**どれも最後の層（埋め込み）を 0 で始める**（D-084）ので、u560 から始めた直後の出力は今と同じ
 - OBS_V3（`obs_v3`、OBS_V3_DESIGN §J・オーナー 2026-12-19 の案 M1）：mj-py の版 3 の配列（`obs_x=3`）を読む。入れ方は版 2 と同じで、
   `state_x3` は状態トークンに足し、`tile_x3` は行ごとの項を `tile_ids3` の牌の番号の打牌・立直の打牌の行動に置き（−1 の行は捨てる）、`act_x3` は枠ごと。
-  `rules_x3` は読まない。新① はゼロから始めるので、足した層もふつうの初め方。予測の頭は今と同じ形
+  `rules_x3` は読まない。新① はゼロから始めるので、足した層もふつうの初め方。予測の頭は今と同じ形で、打点の区分の頭（`win_class`）も
+  版 2 と同じ形で持つ（版 2 のモデルと同じ物差しで比べ、予測の見張りをそのまま使うため。オーナー 2026-12-19）
 - D-083・D-084・D-087（`cand_v2`）：候補ごとの特徴に mj-features の `cand_x`（牌ごと 11：聴牌・待ちの種類と残り・ダマの役と点数・
   立直の点数・良い形・立直者の数・現物・筋・見えている枚数）を足す。立直の打牌の行動にだけ足す項（`riichi_head`）、ポンの行動の項
   （`pon_head`、ポンの先読み 5）、見送りの項（`pass_head`、今の手のまま 5。ポンできる判断のときだけ）を持つ。最後の層はすべて 0 で始める
@@ -173,7 +174,7 @@ class MjModel(nn.Module):
             del self.pred_policy
             self.predict2 = PredictV2(d, n, hidden=cfg.predict_hidden, fact_width=int(getattr(cfg, "opp_fact_width", 36)),
                                       yakuhai_fixed=bool(getattr(cfg, "yakuhai_fixed", False)), tenpai_bce=bool(getattr(cfg, "tenpai_bce", False)),
-                                      win_class=bool(getattr(cfg, "obs_v2", False)), han_step=bool(getattr(cfg, "han_step_head", False)))
+                                      win_class=bool(getattr(cfg, "obs_v2", False) or getattr(cfg, "obs_v3", False)), han_step=bool(getattr(cfg, "han_step_head", False)))
             self.pred_policy2 = mlp(1 + (n + 1) + n + 2, 32, 1)
             nn.init.zeros_(self.pred_policy2[-1].weight)
             nn.init.zeros_(self.pred_policy2[-1].bias)
