@@ -12,7 +12,7 @@
 import { AudioSettings, type ChannelSettings, Sound } from "@mj/audio";
 import buildInfo from "@mj/engine/build-info";
 import { GameClient, newGameConfig, randomHex } from "@mj/engine/game";
-import { type OnlineMessage, OnlineClient, type PublicSeat, type RoomForm, type RoomView, type ServerModel, type Ticket } from "@mj/engine/online";
+import { type OnlineMessage, OnlineClient, type PublicSeat, type RoomForm, type RoomView, type ServerModel, type StatsTab, type Ticket } from "@mj/engine/online";
 import { DEFAULT_PACING, type Pacing } from "@mj/engine/pacing";
 import type { CrashRecord, CrashReply, ErrorCause, FeverReaches, GameConfig, GameLength, GameMessage, GameRules, GameUpdate, ModelCheck, OpponentSpec, TimeSetting } from "@mj/engine/game-protocol";
 import type { GameEnd, ReplayMeta, TableView } from "@mj/log-types";
@@ -604,20 +604,56 @@ function feverSummary(v: TableView): HTMLElement | null {
     { start: start?.scores ?? [], end: end.seats.map((x) => x.score), draw: end.result?.ryukyoku ?? [...states].reverse().find((x) => x.kyoku_idx === v.kyoku_idx && x.result)?.result?.ryukyoku ?? null },
   );
 }
-/** 通算成績のタブの場所（F4 で中身を入れる。今の対局のルールと形のタブだけ） */
+/** ③-5 の通算成績（今の対局のルールと形のタブだけ。中身は届いた stats から。届いたら同じ要素を描き直す） */
 function statsPlace(): HTMLElement {
   const box = document.createElement("section");
   box.className = "end-stats";
   box.id = "endStats";
   box.dataset.part = "end-stats";
-  const tabs = Object.assign(document.createElement("div"), { className: "end-stats-tabs" });
-  tabs.setAttribute("role", "tablist");
-  const tab = Object.assign(document.createElement("button"), { type: "button", textContent: config ? formText(config) : "" });
-  tab.setAttribute("role", "tab");
-  tab.setAttribute("aria-selected", "true");
-  tabs.append(tab);
-  box.append(Object.assign(document.createElement("h3"), { textContent: "通算成績" }), tabs, Object.assign(document.createElement("p"), { className: "end-stats-note", textContent: "この部屋の通算成績は、次の版で出します" }));
+  const view = Object.assign(document.createElement("div"), { className: "stats-view" });
+  box.append(Object.assign(document.createElement("h3"), { textContent: "通算成績" }), view);
+  if (config) paintStats(view, statsNow, { rules: config.rules ?? "tenhou-sanma", length: config.length ?? "single" });
   return box;
+}
+
+/**
+ * 通算成績のタブと表を描く（② と ③-5 で同じもの。GAME_FRIEND_FLOW §5）。only があれば、そのタブだけ（打っていなくても出す）。
+ * 選んだタブは要素の data-tab に持つ（描き直しても、届き直しても替わらない）。名前はほかの人が決めた字なので textContent で入れる
+ */
+function paintStats(view: HTMLElement, tabs: StatsTab[], only?: Pick<StatsTab, "rules" | "length">): void {
+  const key = (t: Pick<StatsTab, "rules" | "length">) => `${t.rules}:${t.length}`;
+  const shown = only ? [tabs.find((t) => key(t) === key(only)) ?? { ...only, rows: [] }] : tabs;
+  const chosen = shown.find((t) => key(t) === view.dataset.tab) ?? shown[0];
+  view.dataset.tab = chosen ? key(chosen) : "";
+  const bar = Object.assign(document.createElement("div"), { className: "stats-tabs" });
+  bar.setAttribute("role", "tablist");
+  for (const t of shown) {
+    const b = Object.assign(document.createElement("button"), { type: "button", textContent: formText(t) });
+    b.dataset.tab = key(t);
+    b.setAttribute("role", "tab");
+    b.setAttribute("aria-selected", String(t === chosen));
+    b.onclick = () => {
+      view.dataset.tab = key(t);
+      paintStats(view, tabs, only);
+    };
+    bar.append(b);
+  }
+  const parts: HTMLElement[] = [bar];
+  if (!chosen?.rows.length) parts.push(Object.assign(document.createElement("p"), { className: "stats-note", textContent: "まだ最後まで打った対局はありません" }));
+  else {
+    const table = Object.assign(document.createElement("table"), { className: "stats-table" });
+    const head = table.createTHead().insertRow();
+    for (const h of ["名前", "対局", "1 位", "2 位", "3 位", "平均着順", "平均点", "代わり"]) head.append(Object.assign(document.createElement("th"), { textContent: h }));
+    const body = table.createTBody();
+    for (const r of chosen.rows) {
+      const tr = body.insertRow();
+      tr.dataset.member = String(r.member);
+      if (r.member === online?.member) tr.className = "me";
+      for (const v of [r.name, String(r.games), ...r.ranks.map(String), r.mean_rank.toFixed(2), Number.isInteger(r.mean_score) ? String(r.mean_score) : r.mean_score.toFixed(1), String(r.standin_games)]) tr.insertCell().textContent = v;
+    }
+    parts.push(table);
+  }
+  view.replaceChildren(...parts);
 }
 /**
  * 「待機場所に戻る」：押せる 10 秒の間なら、サーバーがほかの人にそろわないと知らせる。この画面は卓を閉じて ② に替える（部屋のつながりは残す）
@@ -1183,6 +1219,9 @@ let justMade = false;
 let serverModels: ServerModel[] = [];
 /** 部屋の様子（サーバーの知らせのまま。画面は自分で持たない）と、その部屋の中の自分の番号 */
 let roomNow: RoomView | null = null;
+/** 通算成績（サーバーの stats のまま）と、頼んだ時の一覧の局数（局数が増えたら頼み直す。-1 はまだ頼んでいない） */
+let statsNow: StatsTab[] = [];
+let statsAsked = -1;
 
 /** オンラインの対局に使う持ち時間（ホストの設定から） */
 function chosenTime(): TimeSetting | "invalid" {
@@ -1197,6 +1236,8 @@ function dropOnline(): void {
   onlineLog = null;
   seatsNow = [];
   roomNow = null;
+  statsNow = [];
+  statsAsked = -1;
   o?.close();
 }
 
@@ -1425,6 +1466,11 @@ function wireOnline(c: OnlineClient): void {
       }
       case "room": {
         roomNow = m;
+        // 通算成績は ② を開いた時と、一覧の局数が増えた時（対局が終わった時：③-5 にも使う）に頼む
+        if (m.games.length !== statsAsked) {
+          statsAsked = m.games.length;
+          c.stats();
+        }
         const t = c.ticket;
         if (t) book.put(t, m.rules);
         showSeats(m.seats);
@@ -1465,6 +1511,14 @@ function wireOnline(c: OnlineClient): void {
         again.off = m.why;
         // 字（gameEndNote）が替わるので描き直す
         if (config) draw(false);
+        break;
+      case "stats":
+        statsNow = m.tabs;
+        paintStats($("lobbyStats"), statsNow);
+        $("lobbyStatsRow").hidden = statsNow.length === 0;
+        // ③-5 の成績の場所は、今の対局のルールと形のタブだけ（要素はそのまま：描き直しで消えない）
+        const end = document.getElementById("endStats");
+        if (end && config) paintStats(end.querySelector<HTMLElement>(".stats-view")!, statsNow, { rules: config.rules ?? "tenhou-sanma", length: config.length ?? "single" });
         break;
       case "log":
         // ② の一覧から頼んだ牌譜（今の対局のものは、終わった時の onlineLog が受ける）

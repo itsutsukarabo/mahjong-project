@@ -38,7 +38,7 @@ test.beforeAll(async ({}, info) => {
 /** サーバーを 1 つ起動して、番号を返す */
 async function serve(env: Record<string, string> = {}): Promise<number> {
   // 待ちなし（サーバーの側の設定。この PC だけで待ち受けるときにだけ効く）
-  const child = spawn(process.execPath, [join(out, "main.js")], { env: { ...process.env, MJ_GS_HOST: "127.0.0.1", MJ_GS_PORT: "0", MJ_GS_HOST_PASSWORD: "", MJ_GS_ORIGIN: "", MJ_GS_PAGES: join(server, "..", "replay", "dist"), MJ_GS_LOGS: join(out, "games"), MJ_GS_TEST_NO_WAIT: "1", ...env }, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(process.execPath, [join(out, "main.js")], { env: { ...process.env, MJ_GS_HOST: "127.0.0.1", MJ_GS_PORT: "0", MJ_GS_HOST_PASSWORD: "", MJ_GS_ORIGIN: "", MJ_GS_PAGES: join(server, "..", "replay", "dist"), MJ_GS_LOGS: join(out, "games"), MJ_GS_ROOMS: join(out, "rooms"), MJ_GS_TEST_NO_WAIT: "1", ...env }, stdio: ["ignore", "pipe", "pipe"] });
   children.push(child);
   return new Promise<number>((resolve, reject) => {
     let err = "";
@@ -287,8 +287,9 @@ test("the end screen (③-5): both press もう 1 ゲーム！ and the next game
     await expect(s.page.locator("#again")).toHaveCount(0);
   }
   const first = await a.page.evaluate(() => window.__game.fullLog());
-  // 通算成績の場所（中身は F4）と、ボタンの横の字はまだない
+  // 通算成績（今の対局のルールと形のタブだけ）：2 人の行。ボタンの横の字はまだない
   await expect(a.page.locator("#table [data-part=game-end] #endStats [role=tab]")).toHaveText(["天鳳三麻・1 局戦"]);
+  await expect(a.page.locator("#endStats .stats-table tbody tr")).toHaveCount(2);
   await expect(a.page.locator("#table [data-part=result-note]")).toHaveCount(0);
   await a.page.locator("#onAgain").click();
   // 押した後は押せず、数えは 0 まで続く。ボタンの列の左に「ほかの人を待っています」
@@ -404,6 +405,76 @@ function calmSeed(): string {
   for (let n = 1; n < 1000; n++) if ([[1, 2], [0, 2], [0, 1]].every((p) => calm(`0x${n.toString(16)}`, p))) return `0x${n.toString(16)}`;
   throw new Error("no such game");
 }
+
+test("the server stops and starts again on the same folders: both come back to the room with the same rules and host, the game in the list with its log, and the stats; the next game starts (F4)", async ({ browser }) => {
+  test.setTimeout(hang(180_000));
+  // このテストが作って消すフォルダ（部屋と記録）
+  const kept = mkdtempSync(join(tmpdir(), "mj-pw-rooms-"));
+  const env = { MJ_GS_ROOMS: join(kept, "rooms"), MJ_GS_LOGS: join(kept, "games") };
+  /** このテストが起動した子（終わりに止めてからフォルダを消す） */
+  const ours: ChildProcess[] = [];
+  try {
+    const at = await serve(env);
+    const child = children.at(-1)!;
+    ours.push(child);
+    const a = await host(browser, "主", { at, length: "hanchan", rules: "tenhou-sanma" });
+    await a.page.locator("#lobbyLength").selectOption("single");
+    await expect(a.page.locator("#lobbyForm")).toContainText("天鳳三麻・1 局戦");
+    const b = await guest(browser, a.url, "友");
+    await begin(a, b);
+    await Promise.all([started(a), started(b)]);
+    await Promise.all([playOn(a), playOn(b)]);
+    const first = await a.page.evaluate(() => window.__game.fullLog());
+    const id = String(JSON.parse(first.split("\n")[0]!).game_id);
+    for (const s of [a, b]) await expect(s.page.locator("#endStats .stats-table tbody tr")).toHaveCount(2);
+    for (const s of [a, b]) {
+      await s.page.locator("#toLobby").click();
+      await expect(s.page.locator("#lobby")).toBeVisible();
+    }
+    const stats = await a.page.locator("#lobbyStats").innerText();
+    // 部屋のファイルに一覧と成績が書かれるまで待ってから止める（止め方は、落ちた時と同じ：知らせずに）
+    const file = join(kept, "rooms", mine(a).room);
+    await expect.poll(() => (existsSync(join(file, "stats.jsonl")) ? (JSON.parse(readFileSync(join(file, "room.json"), "utf8")) as { games: unknown[] }).games.length : 0)).toBe(1);
+    const closed = new Promise((r) => child.once("close", r));
+    child.kill();
+    await closed;
+    expect(await serve({ ...env, MJ_GS_PORT: String(at) })).toBe(at);
+    ours.push(children.at(-1)!);
+    // 読み直して戻る：ホストは「入った部屋」の一覧から、友人は招待の URL の窓から（同じプレイヤーの番号なので同じメンバー）
+    for (const s of [a, b]) {
+      await comeBack(s);
+      await expect(s.page.locator("#lobby")).toBeVisible();
+    }
+    for (const s of [a, b]) {
+      await expect(s.page.locator("#lobbyForm")).toContainText("天鳳三麻・1 局戦");
+      await expect(s.page.locator("#lobbyMembers li").first()).toContainText("（ホスト");
+      await expect(s.page.locator("#lobbySeats li", { hasText: "（あなた）" })).toHaveCount(1);
+      await expect(s.page.locator("#lobbyGames li")).toHaveCount(1);
+      await expect(s.page.locator("#lobbyStats .stats-table tbody tr")).toHaveCount(2);
+    }
+    expect(await a.page.locator("#lobbyStats").innerText()).toBe(stats);
+    await a.page.screenshot({ path: test.info().outputPath("lobby-after-restart.png"), fullPage: true });
+    // 一覧の牌譜は、前の起動の記録から
+    const [download] = await Promise.all([b.page.waitForEvent("download"), b.page.locator(`#lobbyGames li[data-game="${id}"] button.gameLog`).click()]);
+    expect(readFileSync(await download.path(), "utf8")).toBe(first);
+    // そのまま次の対局を始められる（席は座ったまま。新しい席の鍵で）
+    await expect(a.page.locator("#lobbyStart")).toBeEnabled();
+    await begin(a, b);
+    await Promise.all([started(a), started(b)]);
+    await Promise.all([playOn(a), playOn(b)]);
+    for (const s of [a, b]) await expect(s.page.locator("#endStats .stats-table tbody tr td:nth-child(2)")).toHaveText(["2", "2"]);
+    await a.page.screenshot({ path: test.info().outputPath("end-2.png") });
+    expect([...a.errors, ...b.errors]).toEqual([]);
+    await Promise.all([a, b].map((s) => s.ctx.close()));
+  } finally {
+    // このテストが起動した子を止めてから、このテストが作ったフォルダを消す
+    for (const c of ours) {
+      const closed = new Promise((r) => c.once("close", r));
+      if (c.exitCode === null && c.kill()) await closed;
+    }
+    rmSync(kept, { recursive: true, force: true });
+  }
+});
 
 test("a lost line comes back by itself with the same lines; after a reload the title leads back to the seat", async ({ browser }) => {
   test.setTimeout(hang(120_000));

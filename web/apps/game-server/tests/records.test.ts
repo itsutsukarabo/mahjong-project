@@ -399,7 +399,7 @@ describe("through the server", () => {
 
 it("the unit file gives one place to write, and the screen says the same number of days as the server keeps", () => {
   const unit = readFileSync(new URL("../deploy/mj-game.service", import.meta.url), "utf8").split(/\r?\n/);
-  for (const l of ["ProtectSystem=strict", "StateDirectory=mj-game", "StateDirectoryMode=0700", "UMask=0077", "Environment=MJ_GS_LOGS=/var/lib/mj-game/games"]) expect(unit).toContain(l);
+  for (const l of ["ProtectSystem=strict", "StateDirectory=mj-game", "StateDirectoryMode=0700", "UMask=0077", "Environment=MJ_GS_LOGS=/var/lib/mj-game/games", "Environment=MJ_GS_ROOMS=/var/lib/mj-game/rooms"]) expect(unit).toContain(l);
   expect(unit.filter((l) => /^(ReadWritePaths|StateDirectory|LogsDirectory|CacheDirectory)=/.test(l))).toEqual(["StateDirectory=mj-game"]);
   const html = readFileSync(new URL("../../replay/game.html", import.meta.url), "utf8");
   expect(html.split(`対局はサーバーに記録され、不具合を調べるのに使い、${KEEP_DAYS} 日で消えます。`)).toHaveLength(3);
