@@ -1,7 +1,10 @@
 // 3D の卓（GAME_UI §10.3.7 の D1b）の前の確かめ：このブラウザ（手元は --disable-gpu、CI の ubuntu は引数なし）で WebGL が描けるか。
 // 描けない所でも落とさず、結果を記録に残す（test.info().annotations と標準出力の「webgl: …」の 1 行）。描ける所では、
 // 三角形を 1 つ描いて真ん中の色を読み、赤（255,0,0,255）であることを確かめる。画素を見る 3D のテストは、ここが描けない所では理由を書いて飛ばす（D1b の案 d）
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./guard";
+import { onFailure } from "./game-actions";
+
+test.use(onFailure);
 
 test.beforeEach(({}, info) => {
   test.skip(info.project.name !== "pc", "PC の横画面で確かめる");
