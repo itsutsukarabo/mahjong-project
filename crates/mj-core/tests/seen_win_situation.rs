@@ -1,6 +1,6 @@
 //! 和了の状況（OBS_V3_DESIGN §J.11b、オーナー 2026-12-20）：`kyoku::seen_win_situation`（イベント列だけから作る）。
 //!
-//! - 自己対戦（天鳳三麻・雀魂三麻・フィーバー三麻）の**全部の**判断の時点で、**全部の**席について、エンジンの
+//! - 自己対戦（天鳳三麻・雀魂三麻・フィーバー三麻、凍結の v1 の 2 つ）の**全部の**判断の時点で、**全部の**席について、エンジンの
 //!   `Kyoku::win_situation`（本物の和了の評価と同じ `situation_for`）と同じ。和了を選ぶ場面でない席は両方 None
 //! - 隠れた牌（他家の配牌・他家のツモ・山・嶺上牌・めくっていない表示牌・裏ドラ）を書き換えたイベント列でも同じ
 //! - 海底・河底・嶺上・槍槓・一発・天和地和の場面・包が、それぞれ実際に出ること（数は `MJ_FULL=1` で 20 倍）
@@ -218,4 +218,11 @@ fn seen_win_situation_follows_pao() {
         assert_eq!(w.pao.iter().map(|&(_, s)| s).collect::<Vec<_>>(), [2]);
         assert!(c.pao > 0, "{c:?}");
     }
+}
+
+/// 凍結の版（天鳳三麻 v1・雀魂三麻 v1）でも同じ
+#[test]
+fn seen_win_situation_matches_the_engine_frozen_v1() {
+    check("tenhou_sanma_v1", presets::tenhou_sanma_v1(), 60);
+    check("mjsoul_sanma_v1", presets::mjsoul_sanma_v1(), 60);
 }

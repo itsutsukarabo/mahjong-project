@@ -420,7 +420,7 @@ MJ_FULL を読むテスト（2026-12-19。足したら行を足す）：
 | `crates/mj-core/tests/f15_fever_reach.rs`（フィーバー） | フィーバー立直の局のテスト | 種 0..60 ＋ 選んだ 4 つ | 種 0..20,000 |
 | `crates/mj-core/tests/seen_facts.rs`（フィーバー） | `seen_facts_match_the_engine_*` | フィーバー 300 対局・四麻 40 対局（ダブル立直の回数の確かめなし） | 3,000・120 対局（ダブル立直が 20 回以上あること） |
 | `crates/mj-core/tests/discard_kinds.rs`（フィーバー） | `discard_kinds_match_the_engine_*`（3 本） | 天鳳三麻・雀魂三麻 40 対局、フィーバー 150 対局 | 20 倍 |
-| `crates/mj-core/tests/seen_win_situation.rs`（フィーバー） | `seen_win_situation_matches_the_engine_*`（3 本） | 天鳳三麻・雀魂三麻 150 対局、フィーバー 600 対局 | 20 倍 |
+| `crates/mj-core/tests/seen_win_situation.rs`（フィーバー） | `seen_win_situation_matches_the_engine_*`（4 本） | 天鳳三麻・雀魂三麻 150 対局、フィーバー 600 対局、v1 の 2 つ 60 対局ずつ | 20 倍 |
 | `crates/mj-core/tests/f18_auto_decisions.rs`（フィーバー） | 3 本とも（自動の動きの判断ポイント、CURRICULUM_V2 §16 の 2 番の ①〜③） | 天鳳三麻・雀魂三麻 100 対局、フィーバー 600 対局 | 20 倍 |
 | `crates/mj-log/tests/f18_auto_rows.rs`（フィーバー） | 2 本とも（自動の抜き・暗槓の行の形〔同 ④〕、見せた手の後に判断ポイントがない〔§16 の 5〕） | フィーバー 500 対局・300 対局 | 20 倍 |
 | `crates/mj-features/tests/action_space_wide.rs`（学習） | `every_fever_choice_has_an_id` | 120 局 | 20,000 局（`MJ_FULL` が `1` のときだけ） |
