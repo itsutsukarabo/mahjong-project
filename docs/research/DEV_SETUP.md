@@ -419,6 +419,7 @@ MJ_FULL を読むテスト（2026-12-19。足したら行を足す）：
 | `crates/mj-core/tests/f15_outlook_points.rs`（フィーバー） | `full(n)` の所と `estimates_match_the_engine_in_random_fever_kyoku` | 1/30、局は種 0..100 ＋ 選んだ 5 つ | 全部、局は種 0..20,000 |
 | `crates/mj-core/tests/f15_fever_reach.rs`（フィーバー） | フィーバー立直の局のテスト | 種 0..60 ＋ 選んだ 4 つ | 種 0..20,000 |
 | `crates/mj-core/tests/seen_facts.rs`（フィーバー） | `seen_facts_match_the_engine_*` | フィーバー 300 対局・四麻 40 対局（ダブル立直の回数の確かめなし） | 3,000・120 対局（ダブル立直が 20 回以上あること） |
+| `crates/mj-core/tests/discard_kinds.rs`（フィーバー） | `discard_kinds_match_the_engine_*`（3 本） | 天鳳三麻・雀魂三麻 40 対局、フィーバー 150 対局 | 20 倍 |
 | `crates/mj-features/tests/action_space_wide.rs`（学習） | `every_fever_choice_has_an_id` | 120 局 | 20,000 局（`MJ_FULL` が `1` のときだけ） |
 | `crates/mj-features/tests/f15_obs_unchanged.rs`（学習） | 2 本とも（D-147 の指紋） | 2 対局 | 40 対局（記録した指紋 `WANT_40`・`NOW_40` と比べる） |
 | `crates/mj-features/tests/f15_obs_values.rs`（学習） | フィーバーの局の値 | 種 0..5 ＋ 選んだ 7 つ、無作為 3 | 2,000、無作為 400 |

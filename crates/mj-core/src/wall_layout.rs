@@ -147,6 +147,13 @@ impl WallTracker {
     pub fn rinshan_left(&self) -> usize {
         self.rinshan_limit.saturating_sub(self.rinshan_draws)
     }
+
+    /// 手番で嶺上牌を引けるか（槓・北抜き）。エンジンの `Kyoku::can_rinshan_on_turn` と同じ：嶺上牌が残っていて、通常のツモが残っているか、
+    /// `haitei_ok`（`calls.kan_on_haitei`・`kita.on_haitei`）で嶺上牌の置き場が残っている（`fixed_rinshan` は別の列なので常に）
+    pub fn can_rinshan_on_turn(&self, haitei_ok: bool) -> bool {
+        let left = self.fixed || self.back > self.front;
+        self.rinshan_left() > 0 && (self.live_remaining() > 0 || (haitei_ok && left))
+    }
 }
 
 /// アリスでめくって見えた牌のうち、まだツモ山にある牌の `pile` の位置（F1-5b、FEVER_RULES_PLAN §21.11）。牌は和了の行

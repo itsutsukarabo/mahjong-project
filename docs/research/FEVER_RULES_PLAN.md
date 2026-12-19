@@ -1904,7 +1904,7 @@ impl Kyoku {
 3. `ai_skip_win` の条件 1（天鳳の報酬か）は呼ぶ側が決め、成り立たなければ呼ばない。CURRICULUM_V2 §5.1 の文は学習が合わせて直す
 4. `after_discard` は `outlook.rs` に置く
 
-### 25.5 作ったもの（2026-12-18。analysis.rs の 3 の横の版は差分を報告して待っている）
+### 25.5 作ったもの（2026-12-18〜19。§25.1 の 1〜9 は全部入った）
 | # | 名前（`mj_core::kyoku` から出す） | テスト | 25.1 の形からの違い |
 |---|---|---|---|
 | 2・4・5 | `WinSituation`（`pao` は包の候補の一覧 `Vec<(PaoYaku, u8)>`、`pao_seat()`）、`Kyoku::win_situation(seat)`、`SeatView::win_now_v3`、`yaku_now`、`YakuNow` | `tests/win_situation.rs`（自己対戦の和了の点・終わり・順位が牌譜と同じ。包の大四喜） | `win_situation` は `how` を取らず、今の判断の場面（手番のツモ・打牌／加槓／暗槓／北抜きへの応答）から決める。本物の和了の評価（`evaluate_player`）も同じ `situation_for` を通る |
@@ -1914,3 +1914,5 @@ impl Kyoku {
 | 9 | `han_step`、`han_step_of_step`、`DealIn`、`Kyoku::deal_in_by`、`deal_in_total` | `tests/deal_in.rs`（5 つのルールの自己対戦の全部のロン 3,159 回〔ダブロン 26 回〕で牌譜の点・翻・符と同じ、ロンの選択肢も同じ） | `outlook.rs` に置いた（`analysis.rs` は変えない）。点は `hora` から切り出した 1 人分の関数 `win_payment`（本物の和了もこれを通る）で、アリスも含む |
 | 7 | `Kyoku::ai_skip_win(t: &TableView, seat, action)`、`SkipKind` | `tests/ai_skip_win.rs`（外した和了を実際にさせて 3 着で終わる・ダブロンの選択肢がない・牌譜が同じ・条件を外すと None） | **`t`（局の始めの状態と今の点）を足した**（`Kyoku` は局の番号を持たないので、終わるかを決められない。`win_now_v3` と同じ渡し方）。置き場所は `outlook.rs`。アリス・フィーバーのルール（見えない山で点が増える）と後めくりのカンドラが残る時は `None`（外さない側に倒す） |
 | 8 | `TableState::check`、`Game::from_state` | `tests/from_state.rs`（§22.4 の 1〜6。観測〔`observe_with_x`〕は mj-features にあるので、ここでは牌譜の全部の行と終局を比べる） | なし。100 点単位の確かめは、レーキのない翻と符の点の計算だけ |
+| 3（`analysis.rs` の横の版、112b499） | `SeatView::wait_info_v3`・`discard_wait_info_v3`（立直の列を立直の種類で数える。今の `wait_info`・`discard_wait_info` は変えない） | `tests/wait_info_v3.rs` | 重なる所なので差分を報告してから入れた（オーナーの許可 2026-12-18） |
+| OBS_V3 §J.11（2026-12-19） | (a) `SeatView::discard_kinds_after_pon`・`discard_kinds_after_kan`、部品の `kuikae_forbidden`・`discard_kinds_after_call`・`kita_after_call_ok`・`nuki_discard_filter`・`nuki_kinds`、`WallTracker::can_rinshan_on_turn`。(b) `SeatView::pon_yaku_lookahead_within`（今の `pon_yaku_lookahead` は変えない、D-147） | `tests/discard_kinds.rs`（3 つのルールの自己対戦で、ポンの直後の合法の打牌と同じ・槓や北抜きの後は手出しの合法の打牌と同じ・抜けるかが同じ・(b) は切れる牌の中だけ） | エンジンの鳴いた後・ツモの後の合法の打牌も `nuki_discard_filter` を通る形に置き替えた（合法手は同じ。守りの一式で確かめた） |

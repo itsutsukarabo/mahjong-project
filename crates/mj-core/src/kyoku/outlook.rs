@@ -1150,12 +1150,74 @@ impl SeatView {
         YakuNow { ron, tsumo }
     }
 
+    /// ポンした後に切れる牌の種類（ビット。OBS_V3_DESIGN §J.11 の (a)）：`kind` をポンした後の手から、喰い替えで切れない種類
+    /// `forbidden`（[`super::kuikae_forbidden`]）と、抜きドラの決まり（[`super::nuki_discard_filter`]。エンジンの合法の打牌と同じ関数）で
+    /// 切れない種類を除く。`wall_ok` は今の山で嶺上牌を引けるか（[`crate::wall_layout::WallTracker::can_rinshan_on_turn`] に
+    /// `kita.on_haitei`）。ポンの後に抜けて `kita.mandatory` なら 0（打牌はない）。対子がなければ 0
+    pub fn discard_kinds_after_pon(
+        &self,
+        rules: &Rules,
+        kind: TileKind,
+        forbidden: u64,
+        wall_ok: bool,
+    ) -> u64 {
+        let k = kind.index();
+        if self.hand[k] < 2 {
+            return 0;
+        }
+        let mut h = self.hand;
+        h[k] -= 2;
+        super::discard_kinds_after_call(rules, &h, forbidden, true, wall_ok)
+    }
+
+    /// 槓・北抜きの後（嶺上牌を引く前）の手 `self` で切れる牌の種類（ビット。OBS_V3_DESIGN §J.11 の (a)）。嶺上牌はまだ見えないので入れず、
+    /// 抜きドラの決まり（[`super::nuki_discard_filter`]）の「ほかに切れる牌がない」「抜ける」も嶺上牌なしの手で見る［近似］。
+    /// `riichi`（自分が立直している）なら 0（ツモ切りだけ）。フィーバーの人が抜ける（`fever.auto_kan_kita`）なら 0（抜くだけ）。
+    /// `wall_ok` は嶺上牌を引いた後の山で嶺上牌をまた引けるか（`kita.on_haitei`）
+    pub fn discard_kinds_after_kan(&self, rules: &Rules, riichi: bool, wall_ok: bool) -> u64 {
+        if riichi {
+            return 0;
+        }
+        let kinds = (0..NUM_KINDS)
+            .filter(|&i| self.hand[i] > 0)
+            .fold(0u64, |m, i| m | 1 << i);
+        let kita_ok = wall_ok && kinds & super::nuki_kinds(rules) != 0;
+        if kita_ok && rules.fever.auto_kan_kita && self.ext.fever.is_some_and(|f| f.mine) {
+            return 0;
+        }
+        super::nuki_discard_filter(rules, kinds, kita_ok, false)
+    }
+
     /// 役を見たポンの先読み（`kind` をポン。喰い替えになる同じ種類の打牌は除く）。対子がなければ None
     pub fn pon_yaku_lookahead(
         &self,
         rules: &Rules,
         calc: &ShantenCalc,
         kind: TileKind,
+    ) -> Option<PonYakuLook> {
+        self.pon_look(rules, calc, kind, None)
+    }
+
+    /// 版 3 の観測の「形を保つ牌」（OBS_V3_DESIGN §J.11 の (b)）：[`Self::pon_yaku_lookahead`] と同じ選び方で、打牌を `allowed`
+    /// （ビット。[`Self::discard_kinds_after_pon`] の値）の中だけから選ぶ。切れる牌がなければ None。
+    /// 版 2 の観測は [`Self::pon_yaku_lookahead`] のまま（D-147。そちらは鳴いた牌の種類だけを除く）
+    pub fn pon_yaku_lookahead_within(
+        &self,
+        rules: &Rules,
+        calc: &ShantenCalc,
+        kind: TileKind,
+        allowed: u64,
+    ) -> Option<PonYakuLook> {
+        self.pon_look(rules, calc, kind, Some(allowed))
+    }
+
+    /// `allowed` が None なら鳴いた牌の種類だけを除く（版 2 の形）、Some なら打牌をその種類の中だけから選ぶ
+    fn pon_look(
+        &self,
+        rules: &Rules,
+        calc: &ShantenCalc,
+        kind: TileKind,
+        allowed: Option<u64>,
     ) -> Option<PonYakuLook> {
         let k = kind.index();
         if self.hand[k] < 2 {
@@ -1174,7 +1236,11 @@ impl SeatView {
         let sets_simple = after.sets.iter().all(|s| simple(s.tile.index()));
         let mut best: Option<(bool, PonYakuLook)> = None;
         for d in 0..NUM_KINDS {
-            if after.hand[d] == 0 || d == k {
+            let skip = match allowed {
+                None => d == k,
+                Some(m) => m >> d & 1 == 0,
+            };
+            if after.hand[d] == 0 || skip {
                 continue;
             }
             let mut h = after.hand;

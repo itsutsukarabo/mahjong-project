@@ -1329,38 +1329,31 @@ impl Kyoku {
             .collect();
         if let Some((forbidden, kind)) = after_call {
             // 鳴いた後：打牌（喰い替えの牌を除く）、北抜き（ポンの後、ルールで許すとき）
+            // 抜けるか・切れる牌の種類は観測（OBS_V3_DESIGN §J.11 の (a)）と同じ関数で
             let kita_ok = kita_mode
-                && kind == MeldKind::Pon
-                && rules.kita.after_pon
-                && !held_nuki.is_empty()
-                && self.can_rinshan_on_turn(rules.kita.on_haitei);
-            let must_kita = kita_ok && rules.kita.mandatory;
+                && kita_after_call_ok(
+                    rules,
+                    kind == MeldKind::Pon,
+                    &p.c,
+                    self.can_rinshan_on_turn(rules.kita.on_haitei),
+                );
             if kita_ok {
                 out.extend(held_nuki.iter().map(|&k| Action::nuki(k)));
             }
-            if !must_kita {
-                let mut tiles: Vec<Tile> = p
-                    .distinct_tiles()
-                    .into_iter()
-                    .filter(|&t| self.kuikae_ok(forbidden, t))
-                    .collect();
-                if kita_mode && !rules.kita.discardable {
-                    let keep: Vec<Tile> = tiles
-                        .iter()
-                        .copied()
-                        .filter(|t| !rules.kita.is_nuki_tile(t.kind()))
-                        .collect();
-                    // 抜きドラの牌を切れないとき：ほかに切れる牌も抜きドラもなければ切れる（選べる手を 0 にしない）
-                    if !keep.is_empty() || kita_ok {
-                        tiles = keep;
-                    }
-                }
-                for t in tiles {
-                    out.push(Action::Dahai {
-                        tile: t,
-                        tsumogiri: false,
-                    });
-                }
+            let tiles = p.distinct_tiles();
+            let kinds = tiles
+                .iter()
+                .filter(|&&t| self.kuikae_ok(forbidden, t))
+                .fold(0u64, |m, t| m | 1 << t.kind().index());
+            let ok = nuki_discard_filter(rules, kinds, kita_ok, true);
+            for t in tiles
+                .into_iter()
+                .filter(|t| ok >> t.kind().index() & 1 == 1)
+            {
+                out.push(Action::Dahai {
+                    tile: t,
+                    tsumogiri: false,
+                });
             }
             out.sort();
             return out;
@@ -1450,7 +1443,6 @@ impl Kyoku {
             }
         }
         out.extend(nuki.iter().map(|&k| Action::nuki(k)));
-        let must_kita = kita_ok && rules.kita.mandatory;
         // 打牌（立直中はツモ切りだけ）
         let mut discards: Vec<(Tile, bool)> = Vec::new();
         if riichi {
@@ -1463,20 +1455,12 @@ impl Kyoku {
             }
             discards.push((drawn, true));
         }
-        if must_kita {
-            discards.retain(|(t, _)| !rules.kita.is_nuki_tile(t.kind()));
-        }
-        if kita_mode && !rules.kita.discardable {
-            let keep: Vec<(Tile, bool)> = discards
-                .iter()
-                .copied()
-                .filter(|(t, _)| !rules.kita.is_nuki_tile(t.kind()))
-                .collect();
-            // 抜きドラの牌を切れないとき：ほかに切れる牌も抜きドラもなければ切れる（立直中にツモった北を抜けないときなど。選べる手を 0 にしない）
-            if !keep.is_empty() || kita_ok {
-                discards = keep;
-            }
-        }
+        // 抜きドラの決まり（観測と同じ関数。立直中にツモった北を抜けないときは、ほかに切れる牌がないので切れる）
+        let kinds = discards
+            .iter()
+            .fold(0u64, |m, (t, _)| m | 1 << t.kind().index());
+        let ok = nuki_discard_filter(rules, kinds, kita_ok, false);
+        discards.retain(|(t, _)| ok >> t.kind().index() & 1 == 1);
         // 立直
         let can_riichi = !riichi
             && p.closed()
@@ -2854,6 +2838,65 @@ pub fn kuikae_forbidden(rules: &Rules, called: TileKind, chi: Option<(TileKind, 
         }
     }
     m
+}
+
+/// 抜きドラの牌の種類（ビット。`kita.mode = "nukidora"` の卓だけ。ほかは 0）
+pub fn nuki_kinds(rules: &Rules) -> u64 {
+    if rules.kita.mode != KitaMode::Nukidora {
+        return 0;
+    }
+    TileKind::all()
+        .filter(|&k| rules.kita.is_nuki_tile(k))
+        .fold(0, |m, k| m | 1 << k.index())
+}
+
+/// 鳴いた後に抜けるか（`kita.after_pon`。ポンの後だけ）：`hand` は鳴いた後の手、`wall_ok` は山の状態で嶺上牌を引けるか
+/// （エンジンの `can_rinshan_on_turn(kita.on_haitei)`、観測は [`crate::wall_layout::WallTracker::can_rinshan_on_turn`]）
+pub fn kita_after_call_ok(rules: &Rules, pon: bool, hand: &KindCounts, wall_ok: bool) -> bool {
+    let held = (0..NUM_KINDS).any(|i| hand[i] > 0 && nuki_kinds(rules) >> i & 1 == 1);
+    pon && rules.kita.after_pon && held && wall_ok
+}
+
+/// 鳴いた後に切れる牌の種類（ビット。OBS_V3_DESIGN §J.11 の (a)）：`hand` は鳴いた後の手、`forbidden` は喰い替え
+/// （[`kuikae_forbidden`]）、`pon` はポンか（チーなら false）、`wall_ok` は嶺上牌を引けるか。エンジンの鳴いた後の打牌と同じ部品
+/// （[`kita_after_call_ok`]・[`nuki_discard_filter`]）で
+pub fn discard_kinds_after_call(
+    rules: &Rules,
+    hand: &KindCounts,
+    forbidden: u64,
+    pon: bool,
+    wall_ok: bool,
+) -> u64 {
+    let kinds = (0..NUM_KINDS)
+        .filter(|&i| hand[i] > 0)
+        .fold(0u64, |m, i| m | 1 << i)
+        & !forbidden;
+    let kita_ok = nuki_kinds(rules) != 0 && kita_after_call_ok(rules, pon, hand, wall_ok);
+    nuki_discard_filter(rules, kinds, kita_ok, true)
+}
+
+/// 打牌の候補の種類 `kinds`（ビット）から、抜きドラの決まりで切れない種類を除く（OBS_V3_DESIGN §J.11 の (a)）。エンジンの合法の打牌
+/// （鳴いた後・ツモの後）と観測が同じ関数を使う。`kita_ok` は今抜けるか、`after_call` は鳴いた後の手番か。
+/// - 鳴いた後に抜けて `kita.mandatory`：打牌はない（0。抜くだけ）
+/// - ツモの後に抜けて `kita.mandatory`：抜きドラの牌は切れない
+/// - `kita.discardable = false`：抜きドラの牌は切れない。ただしほかに切れる牌がなく、抜けもしなければ切れる（選べる手を 0 にしない）
+pub fn nuki_discard_filter(rules: &Rules, kinds: u64, kita_ok: bool, after_call: bool) -> u64 {
+    let nuki = nuki_kinds(rules);
+    let must_kita = kita_ok && rules.kita.mandatory;
+    if after_call && must_kita {
+        return 0;
+    }
+    let mut k = kinds;
+    if must_kita {
+        k &= !nuki;
+    }
+    if nuki != 0 && !rules.kita.discardable {
+        let keep = k & !nuki;
+        if keep != 0 || kita_ok {
+            k = keep;
+        }
+    }
+    k
 }
 
 /// 包の人と、包の対象の役満の基本点（`pao` は和了者の包の記録〔鳴いた時に決まる〕、`r` は和了の結果）。本物の和了と観測の新しい版
