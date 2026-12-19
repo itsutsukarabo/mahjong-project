@@ -18,6 +18,8 @@ export interface StatsRow {
   time: number | null;
   elapsed: number | null;
   stage: string | null;
+  /** 段の名前（"新①"〜"⑨"。CURRICULUM_V2 §9.4）。旧の実験の行には無い */
+  stage_name?: string;
   kyokus: number | null;
   kyokus_per_s: number | null;
   play: PlayRates;
@@ -40,8 +42,21 @@ export interface EvalRow {
   mode: Mode | string;
   best_before: string | null;
   became_best: boolean | null;
+  /** 新①・新② の門（CURRICULUM_V2 §9.3・§9.4）。これがある行の became_best は「門で前の最良に有意に勝って置き換えた」（＝ won） */
+  gate?: EvalGate;
+  stage_name?: string;
   /** 選び方 → 相手（"rulebot"・"best"・others：ほかの相手。③ の出発点 "s3_init/…" など、jsonl の名前のまま） → 結果 */
   by_mode: Record<string, { rulebot?: EvalVs; best?: EvalVs; others?: Record<string, EvalVs> }>;
+}
+
+/** eval.jsonl の gate の欄（CURRICULUM_V2 §9.4）。best が null は段の始め（前の最良がなく、diff・ci95 も null で won は真） */
+export interface EvalGate {
+  /** "hora_rate"（新①）・"reward_1b"（新②） */
+  metric: string;
+  best: string | null;
+  diff: number | null;
+  ci95: [number, number] | null;
+  won: boolean;
 }
 
 /** rating.jsonl の最後の行（全打ち手の今のレーティング。選び方ごと） */
@@ -86,6 +101,12 @@ export interface CurriculumState {
   target: string | null;
   reached: boolean;
   reached_at: { update: number; time: number | null } | null;
+  stage_name?: string;
+  /**
+   * 門のある段（新①・新②）の conditions（CURRICULUM_V2 §9.4）：前の最良に続けて勝てなかった回数、次の段へ進む回数、最短の更新が済んだか。
+   * 続けて勝てなかった回数は、画面で数えずにこの値を出す（数える所を 1 つにする。オーナー 2026-12-19）
+   */
+  gate?: { noWinStreak: number; needed: number | null; minUpdatesDone: boolean | null };
 }
 
 /**
@@ -180,6 +201,11 @@ export type ServerMessage =
   | { type: "lineage"; run: number; latest: LineageSnapshot | null }
   /** origin：始まりのモデルの元（たどれなければ null）。実験ごとに 1 回だけたどる */
   | { type: "origin"; run: number; origin: ModelOrigin | null };
+
+/** 画面に出す段の名前：stage_name（"新①" など、CURRICULUM_V2 §9.4）があればそれ、なければ stage から（旧の実験） */
+export function stageText(stage: string | null | undefined, name?: string | null): string {
+  return name ? name : stageLabel(stage);
+}
 
 /** 段の名前（"1a" → "①-a"） */
 export function stageLabel(stage: string | null | undefined): string {

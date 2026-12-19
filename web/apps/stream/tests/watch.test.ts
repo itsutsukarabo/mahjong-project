@@ -113,6 +113,20 @@ describe("behavior and lineage", () => {
     expect(slimBehavior({ update: 1 })!.tenpaiMaxWait).toBeNull();
     expect(slimBehavior({})).toBeNull();
   });
+  it("reads stage_name and the gate of the new stages (CURRICULUM_V2 9.4), and leaves old rows as they were", () => {
+    const gate = { kind: "vs_past_best", metric: "hora_rate", best: "u0000025", diff: 0.019, ci95: [0.004, 0.034], won: true };
+    const e = slimEval({ update: 50, candidate: "u0000050", best_before: "u0000025", became_best: true, gate, stage_name: "新①", results: {} })!;
+    expect(e.gate).toEqual({ metric: "hora_rate", best: "u0000025", diff: 0.019, ci95: [0.004, 0.034], won: true });
+    expect(e.stage_name).toBe("新①");
+    // 段の始め：前の最良がなく、diff・ci95 は null で won は真
+    expect(slimEval({ update: 0, candidate: "u0000000", gate: { ...gate, best: null, diff: null, ci95: null, won: true }, results: {} })!.gate).toEqual({ metric: "hora_rate", best: null, diff: null, ci95: null, won: true });
+    // 形の違う gate は付けない（今までの行として見せる）。旧の行には gate・stage_name の欄がない
+    expect(slimEval({ update: 1, candidate: "u1", gate: { kind: "other", won: true }, results: {} })!.gate).toBeUndefined();
+    const old = slimEval({ update: 1, candidate: "u1", became_best: false, results: {} })!;
+    expect("gate" in old || "stage_name" in old).toBe(false);
+    expect(slimStats({ update: 5, stage: "1a", stage_name: "新①" })!.stage_name).toBe("新①");
+    expect("stage_name" in slimStats({ update: 5, stage: "1a", stage_name: "" })!).toBe(false);
+  });
   it("keeps the other eval opponents (③'s starting point) by their jsonl name", () => {
     const vs = (d: number) => ({ metrics: { avg_rank: { a: 1.9, b: 2.1, diff: d, ci95: [-0.175, -0.107] } } });
     const e = slimEval({ update: 400, candidate: "u0000400", mode: "greedy", best_before: "u0000300", results: { u0000300: vs(0.01), rulebot: vs(-0.1), "s3_init/s2d_u1087": vs(-0.14) } })!;

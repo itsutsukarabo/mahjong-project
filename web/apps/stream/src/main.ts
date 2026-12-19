@@ -14,8 +14,8 @@ import { type Bgm, AudioSettings, DEFAULT_PREFS, type Se, Sound, bgmTone } from 
 import { activeCredits, renderCredits } from "@mj/credits";
 import { ReplayModel, type SelectionMode, cuesBetween, detectSelectionMode, layoutAnnotation, logRules, parsePredictEntries, tableKind } from "@mj/table-model";
 import {
-  type BehaviorRow, type Stage3Row, type EvalVs, type GenGame, type LineageSnapshot, type ModelOrigin, type CurriculumState, type EvalRow, type Mode, type PlayRates, type RatingSnapshot, type SampleEntry, type ServerMessage, type StatsRow,
-  type TrainingEvent, stageLabel,
+  type BehaviorRow, type Stage3Row, type EvalVs, type GenGame, type LineageSnapshot, type ModelOrigin, type CurriculumState, type EvalGate, type EvalRow, type Mode, type PlayRates, type RatingSnapshot, type SampleEntry, type ServerMessage, type StatsRow,
+  type TrainingEvent, stageLabel, stageText,
 } from "../shared/protocol";
 import type { TableView } from "@mj/log-types";
 import { PerfMonitor, countMove, perfLog, perfOverlay, timed } from "./perf";
@@ -277,12 +277,15 @@ function hoursOf(rows: StatsRow[], update: number): number | null {
 }
 
 /** 段の切り替え（stats.jsonl の stage が変わった行） */
-function stageChanges(rows: StatsRow[]): { update: number; time: number | null; stage: string }[] {
-  const out: { update: number; time: number | null; stage: string }[] = [];
+/** 実験の中で段が変わった所。段の名前（stage_name、CURRICULUM_V2 §9.4）が変わったときも数え、label は画面に出す名前 */
+function stageChanges(rows: StatsRow[]): { update: number; time: number | null; label: string }[] {
+  const out: { update: number; time: number | null; label: string }[] = [];
   for (let i = 1; i < rows.length; i++) {
-    const s = rows[i]!.stage;
-    const p = rows[i - 1]!.stage;
-    if (s && p && s !== p) out.push({ update: rows[i]!.update, time: rows[i]!.time, stage: s });
+    const r = rows[i]!;
+    const q = rows[i - 1]!;
+    const s = r.stage_name ?? r.stage;
+    const p = q.stage_name ?? q.stage;
+    if (s && p && s !== p) out.push({ update: r.update, time: r.time, label: stageText(r.stage, r.stage_name) });
   }
   return out;
 }
@@ -340,10 +343,12 @@ function drawChartsNow(): void {
   const vmarks: { x: number; label: string }[] = [];
   state.runs.forEach((r, i) => {
     const rows = sortedStats(r);
-    if (i > 0) vmarks.push({ x: T.starts[i]!, label: stageLabel(rows[0]?.stage ?? r.curriculum?.stage) !== "—" ? stageLabel(rows[0]?.stage ?? r.curriculum?.stage) : (r.name ?? `実験${i + 1}`) });
+    const head = rows[0]?.stage ? rows[0] : r.curriculum;
+    const headLabel = stageText(head?.stage, head?.stage_name);
+    if (i > 0) vmarks.push({ x: T.starts[i]!, label: headLabel !== "—" ? headLabel : (r.name ?? `実験${i + 1}`) });
     for (const c of stageChanges(rows)) {
       const x = T.x(i, c.update);
-      if (x !== null) vmarks.push({ x, label: stageLabel(c.stage) });
+      if (x !== null) vmarks.push({ x, label: c.label });
     }
   });
   const allRows = state.runs.reduce((a, r) => a + r.stats.size, 0);
@@ -473,12 +478,15 @@ function drawStatus(): void {
   // 今の実験にまだ統計がなければ、前の実験の最後の行
   const lastAny = [...state.runs].reverse().map((r) => sortedStats(r).at(-1)).find((x) => x !== undefined);
   const curriculum = [...state.runs].reverse().map((r) => r.curriculum).find((c) => c !== null) ?? null;
-  const stage = last?.stage ?? run.curriculum?.stage ?? lastAny?.stage ?? null;
-  $("stageBadge").textContent = stageLabel(stage);
+  const stageSrc = last?.stage ? last : run.curriculum?.stage ? run.curriculum : lastAny;
+  const stage = stageSrc?.stage ?? null;
+  // 段の名前は stage_name（新①〜⑨、CURRICULUM_V2 §9.4）があればそれ、なければ stage から（オーナー 2026-12-19）
+  const stageName = stageText(stage, stageSrc?.stage_name);
+  $("stageBadge").textContent = stageName;
   const names = state.runs.map((r) => r.name).filter((x): x is string => !!x);
   $("runName").textContent = names.length > 0 ? `実験 ${names.join(" → ")}` : "";
   // 更新の回数：実験ごとに 0 から数え直すので、今の段の回数と通算を分ける（実験が1つなら今までどおり）
-  $("sUpdateK").textContent = multi() ? `${stageLabel(stage)} の更新の回数` : "更新の回数";
+  $("sUpdateK").textContent = multi() ? `${stageName} の更新の回数` : "更新の回数";
   const n = last ? last.update : 0;
   $("sUpdate").innerHTML = lastAny
     ? `${n.toLocaleString("ja-JP")}<small>${multi() && !fx ? `通算 ${T.totalUpdates.toLocaleString("ja-JP")} 回・` : ""}${since(lastAny.time)}</small>`
@@ -501,13 +509,45 @@ function drawStatus(): void {
   }
   $("sEvalTime").innerHTML = e ? `${clock(e.time)}<small>${since(e.time)}</small>` : "—";
   const c = curriculum;
-  $("sCurriculum").innerHTML = c ? (c.reached ? `達した<small>→ ${stageLabel(c.target)}</small>` : `まだ<small>→ ${stageLabel(c.target)}</small>`) : "—";
+  $("sCurriculum").innerHTML = c ? (c.reached ? `達した<small>→ ${targetText(c)}</small>` : `まだ<small>→ ${targetText(c)}</small>`) : "—";
   // 固定レイアウトの欄は狭いので、通算の回数は指を合わせたときだけ（数字を途中で切らない）
   if (fx) $("sUpdate").title = multi() ? `通算 ${T.totalUpdates.toLocaleString("ja-JP")} 回` : "";
   drawEval(e, evalRun, stage);
 }
 
+/**
+ * 次の段の名前。段の名前（stage_name）のある実験は、target（"1b" など、報酬を選ぶ鍵）から名前を作ると旧の名前（①-b）になって
+ * 新②と食い違うので、「次の段」とだけ出す（CURRICULUM_V2 §9.4）
+ */
+function targetText(c: CurriculumState): string {
+  return c.stage_name ? "次の段" : stageLabel(c.target);
+}
+
 const sign = (v: number) => (v >= 0 ? "+" : "");
+/** 門の量（CURRICULUM_V2 §9.3・§9.4 の gate.metric）の名前と書き方：新① の和了率は pt、新② の報酬は小数 3 桁 */
+const GATE_METRIC: Record<string, [string, (v: number, unit: boolean) => string]> = {
+  hora_rate: ["和了率", (v, u) => `${sign(v)}${(v * 100).toFixed(1)}${u ? "pt" : ""}`],
+  reward_1b: ["報酬", (v) => `${sign(v)}${v.toFixed(3)}`],
+};
+
+/**
+ * 門のある評価の行（新①・新②）：前の最良との差と、勝って置き換えたか。勝てなかった回数は curriculum.jsonl の no_win_streak を
+ * 同じ更新の行から読む（画面で数えない。オーナー 2026-12-19）。段の始め（前の最良がない）はそう書く
+ */
+function gateLine(e: EvalRow, g: EvalGate, run: RunState, judged: string): string {
+  const [label, fmt] = GATE_METRIC[g.metric] ?? [g.metric, (v: number) => `${sign(v)}${v.toFixed(3)}`];
+  if (!g.best) return `<div class="best" data-part="gate">段の始め：前の最良がないので、${playerName(run, e.candidate)} を最良にした${judged}</div>`;
+  const ci = g.ci95 ? `［${fmt(g.ci95[0], false)}, ${fmt(g.ci95[1], false)}］` : "";
+  let verdict = "勝った・最良を置き換えた";
+  if (!g.won) {
+    const c = run.curriculum;
+    const s = c && c.update === e.update ? c.gate : undefined;
+    const rule = s?.needed != null ? `${s.needed} 回続けて勝てなければ次の段へ。` : "";
+    const min = s?.minUpdatesDone === false ? "最短の更新数まではこの段を続ける。" : "";
+    verdict = `勝てなかった${s ? `（${rule}${min}今 ${s.noWinStreak} 回目）` : ""}`;
+  }
+  return `<div class="best" data-part="gate">前の最良（${playerName(run, g.best)}）との${label}の差 <b>${g.diff !== null ? fmt(g.diff, true) : "—"}</b>${ci} → <b>${verdict}</b>${judged}</div>`;
+}
 const MAIN_METRIC: Record<string, [string, string, (v: number, unit: boolean) => string]> = {
   "1a": ["hora_rate", "和了率", (v, u) => `${sign(v)}${(v * 100).toFixed(1)}${u ? "pt" : ""}`],
   "1b": ["score_delta", "局収支", (v, u) => `${sign(v)}${Math.round(v).toLocaleString("ja-JP")}${u ? "点" : ""}`],
@@ -542,13 +582,15 @@ function drawEval(e: EvalRow | undefined, run: RunState, stageNow: string | null
     table = `<table>${grid.map((r, i) => `<tr>${r.map((x) => (i === 0 ? `<th>${x}</th>` : `<td>${x}</td>`)).join("")}</tr>`).join("")}</table>`;
   }
   let best = "";
-  if (e.best_before && res?.best) {
+  const judged = m !== e.mode ? `（判定は${MODE_SHORT[e.mode] ?? e.mode}）` : "";
+  if (e.gate) best = gateLine(e, e.gate, run, judged);
+  else if (e.best_before && res?.best) {
     // 段の主な指標（RL_TRAINING §6.3：①-a は和了率、①-b は局収支、②・③ は報酬）
     const stage = stageNow ?? "1a";
     const [key, label, fmt] = MAIN_METRIC[stage] ?? MAIN_METRIC["2"]!;
     const d = res.best.diff[key];
     const ci = d?.ci95 ? `［${fmt(d.ci95[0], false)}, ${fmt(d.ci95[1], false)}］` : "";
-    best = `<div class="best">最良（${playerName(run, e.best_before)}）との${label}の差 <b>${d ? fmt(d.diff, true) : "—"}</b>${ci} → <b>${e.became_best ? "最良に更新" : "更新なし"}</b>${m !== e.mode ? `（判定は${MODE_SHORT[e.mode] ?? e.mode}）` : ""}</div>`;
+    best = `<div class="best">最良（${playerName(run, e.best_before)}）との${label}の差 <b>${d ? fmt(d.diff, true) : "—"}</b>${ci} → <b>${e.became_best ? "最良に更新" : "更新なし"}</b>${judged}</div>`;
   }
   // ③：平均着順の差（AI − 相手）と 95% の区間（eval.jsonl の値のまま。2026-12-10 オーナー）。対ボットと、ほかの相手（③ の出発点など）
   let ranks = "";
@@ -575,6 +617,13 @@ const EVENT_JA: Record<string, (e: TrainingEvent) => string | null> = {
   memorial: (e) => (e.update ? `節目のモデルを保存した（u${e.update}）` : null),
 };
 
+/** 最良の更新の出来事：門のある行（新①・新②）は「門を通った」、段の始めは最良にしたこと、門のない行（旧の実験）は今までどおり */
+function bestText(r: RunState, e: EvalRow): string {
+  if (e.gate?.best) return `門を通った：${playerName(r, e.candidate)} が前の最良 ${playerName(r, e.gate.best)} に勝った`;
+  if (e.gate) return `段の始めのモデル ${playerName(r, e.candidate)} を最良にした`;
+  return `最良のモデルが ${playerName(r, e.candidate)} に更新された`;
+}
+
 function happenings(): Happening[] {
   const out: Happening[] = [];
   // 実験が複数のときは、どの実験の出来事かを頭に付ける
@@ -584,10 +633,10 @@ function happenings(): Happening[] {
       const t = EVENT_JA[e.event]?.(e);
       if (t && e.time !== null) out.push({ time: e.time, text: pre + t });
     }
-    for (const e of r.evals.values()) if (e.became_best && e.time !== null) out.push({ time: e.time, text: `最良のモデルが ${playerName(r, e.candidate)} に更新された` });
+    for (const e of r.evals.values()) if (e.became_best && e.time !== null) out.push({ time: e.time, text: bestText(r, e) });
     const c = r.curriculum;
-    if (c?.reached_at && c.reached_at.time !== null) out.push({ time: c.reached_at.time, text: `${pre}次の段（${stageLabel(c.target)}）の目安に達した` });
-    for (const s of stageChanges(sortedStats(r))) if (s.time !== null) out.push({ time: s.time, text: `${pre}段が ${stageLabel(s.stage)} に切り替わった` });
+    if (c?.reached_at && c.reached_at.time !== null) out.push({ time: c.reached_at.time, text: `${pre}${c.stage_name ? "次の段へ進む" : `次の段（${stageLabel(c.target)}）の`}目安に達した` });
+    for (const s of stageChanges(sortedStats(r))) if (s.time !== null) out.push({ time: s.time, text: `${pre}段が ${s.label} に切り替わった` });
   }
   return out.sort((a, b) => b.time - a.time);
 }
@@ -869,6 +918,14 @@ window.setInterval(prefetch, 2000);
 function pickFallback(): SampleEntry | null {
   return chooseFallback(state.samples, { mode: mode(), bad: (id) => bad.has(id), playCount: (id) => playCount.get(id) ?? 0, currentId: current?.id ?? null });
 }
+
+/** 受け取って流していない今打った局があるか（直近に流した局と同じ牌山の局は数えない。pickNext が飛ばすので） */
+function liveWaiting(): boolean {
+  return liveReady.some((g) => !g.wallSeed || !recentSeeds.includes(g.wallSeed));
+}
+
+/** 予備の牌譜から今打った局へ、半荘の途中（局の終わり）で切り替えた記録（テスト用。直近 20 件） */
+const liveSwitches: { from: string; kyoku: number; kyokus: number; to: string }[] = [];
 
 /** 次に流す局：牌譜を作るサーバーの局があればそれ、なければ予備の牌譜（待たない。画面を止めない） */
 function pickNext(): SampleEntry | null {
@@ -1184,6 +1241,20 @@ async function tick(): Promise<void> {
       const next = pickNext();
       if (next) await load(next);
       return schedule(next && bad.has(next.id) ? 50 : speed);
+    }
+    // 予備の牌譜を流している間に今打った局が届いたら、半荘の終わりまで待たずに、局の終わり（結果の窓を HOLD だけ出した後）で切り替える。
+    // 予備の半荘は途中で切れてよい（オーナー 2026-12-19、STREAM_UI §2.3）。最後の局は今までどおり対局の終わりの窓の後
+    if (!manual && current && !current.live && liveWaiting() && model.eventIdx === model.length - 1 && model.kyokuPos < model.meta.kyokus.length - 1) {
+      const from = { from: current.id, kyoku: model.kyokuPos, kyokus: model.meta.kyokus.length };
+      const next = pickNext();
+      if (next) {
+        await load(next);
+        if (current?.id === next.id) {
+          liveSwitches.push({ ...from, to: next.id });
+          if (liveSwitches.length > 20) liveSwitches.shift();
+        }
+        return schedule(bad.has(next.id) ? 50 : speed);
+      }
     }
     const moved = await model.next();
     if (!moved) {
@@ -1624,6 +1695,8 @@ declare global {
       liveReady(): number;
       /** 最後に流し始めた局（どこから取ったか・モデル名・更新の番号。配信のサーバーのコンソールにも出す） */
       playing(): PlayingInfo | null;
+      /** 予備の牌譜から今打った局へ局の終わりで切り替えた記録（from の何局目〔0 から〕の終わりで、全部で何局だったか） */
+      liveSwitches(): { from: string; kyoku: number; kyokus: number; to: string }[];
       /** 保存した牌譜を選んで流す（再生の操作の「過去の牌譜」と同じ） */
       pick(id: string): Promise<void>;
     };
@@ -1633,6 +1706,7 @@ window.__stream = {
   current: () => current?.id ?? null,
   liveCounts: () => ({ dupes: liveDupes, skipped: liveSkipped }),
   liveReady: () => liveReady.length,
+  liveSwitches: () => [...liveSwitches],
   playing: () => lastPlaying,
   pick: (id) => actions.pick(id),
   event: () => (model ? model.view.event_idx : null),

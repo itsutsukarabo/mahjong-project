@@ -2,7 +2,7 @@
 // fs.watch は Windows で追記を取りこぼすことがあるので、一定の間隔でファイルの大きさを見て、増えた分だけ読む。
 import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import type { BehaviorRow, Stage3Row, CurriculumState, EvalRow, LineageSnapshot, EvalVs, Mode, ModelOrigin, PlayRates, RatingSnapshot, SampleEntry, ServerMessage, StatsRow, TrainingEvent } from "../shared/protocol.ts";
+import type { BehaviorRow, Stage3Row, CurriculumState, EvalGate, EvalRow, LineageSnapshot, EvalVs, Mode, ModelOrigin, PlayRates, RatingSnapshot, SampleEntry, ServerMessage, StatsRow, TrainingEvent } from "../shared/protocol.ts";
 import { resolveOrigin } from "./origin.ts";
 
 type Json = Record<string, unknown>;
@@ -120,6 +120,28 @@ function rates(p: Json): PlayRates {
   };
 }
 
+/** stage_name（CURRICULUM_V2 §9.4）は、書いてある行だけに付ける（旧の実験の行は今までと同じ形） */
+function stageName(r: Json): { stage_name?: string } {
+  const n = str(r.stage_name);
+  return n ? { stage_name: n } : {};
+}
+
+/** eval.jsonl の gate（CURRICULUM_V2 §9.4）。形が違えば付けない（今までの行として見せる） */
+function slimGate(v: unknown): { gate?: EvalGate } {
+  const g = obj(v);
+  if (g.kind !== "vs_past_best" || typeof g.won !== "boolean") return {};
+  const ci = g.ci95;
+  return {
+    gate: {
+      metric: str(g.metric) ?? "",
+      best: str(g.best),
+      diff: num(g.diff),
+      ci95: Array.isArray(ci) && ci.length === 2 && ci.every((x) => typeof x === "number") ? [ci[0] as number, ci[1] as number] : null,
+      won: g.won,
+    },
+  };
+}
+
 export function slimStats(r: Json): StatsRow | null {
   const update = num(r.update);
   if (update === null) return null;
@@ -128,6 +150,7 @@ export function slimStats(r: Json): StatsRow | null {
     time: num(r.time),
     elapsed: num(r.elapsed),
     stage: str(r.stage),
+    ...stageName(r),
     kyokus: num(obj(r.totals).kyokus),
     kyokus_per_s: num(obj(r.throughput).kyokus_per_s),
     play: rates(obj(obj(r.play).latest)),
@@ -182,7 +205,7 @@ export function slimEval(r: Json): EvalRow | null {
   const best = str(r.best_before);
   const by_mode: EvalRow["by_mode"] = { [mode]: slimResults(obj(r.results), best) };
   for (const [k, v] of Object.entries(obj(r.results_by_mode))) by_mode[k] = slimResults(obj(v), best);
-  return { update, time: num(r.time), candidate, mode, best_before: best, became_best: typeof r.became_best === "boolean" ? r.became_best : null, by_mode };
+  return { update, time: num(r.time), candidate, mode, best_before: best, became_best: typeof r.became_best === "boolean" ? r.became_best : null, ...slimGate(r.gate), ...stageName(r), by_mode };
 }
 
 export function slimRating(r: Json): RatingSnapshot | null {
@@ -349,7 +372,17 @@ export class RunWatcher {
         // 段が変わったら「初めて達した行」を数え直す
         let reachedAt = prev && prev.stage === stage ? prev.reached_at : null;
         if (row.reached === true && !reachedAt) reachedAt = { update, time: num(row.time) };
-        this.curriculumLatest = { update, stage, target: str(row.target), reached: row.reached === true, reached_at: reachedAt };
+        const cond = obj(row.conditions);
+        const streak = num(cond.no_win_streak);
+        this.curriculumLatest = {
+          update,
+          stage,
+          target: str(row.target),
+          reached: row.reached === true,
+          reached_at: reachedAt,
+          ...stageName(row),
+          ...(streak !== null ? { gate: { noWinStreak: streak, needed: num(cond.gate_streak_needed), minUpdatesDone: typeof cond.min_updates_done === "boolean" ? cond.min_updates_done : null } } : {}),
+        };
       }
       if (reset || r) out.push({ type: "curriculum", run: this.index, latest: this.curriculumLatest });
     }
