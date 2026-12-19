@@ -4,7 +4,10 @@
 //! 3. 今の観測（`observe`）は版 3 を作っても変わらない
 //! 4. 漏れの検査：隠れた牌（他家の手牌・他家のツモ・山・めくっていない表示牌・裏ドラ）を書き換えても版 3 の配列が同じ
 //! 5. §D.3（OBS_V3_DESIGN §J.11 の検査 3）：大明槓・暗槓・加槓・北抜きの枠の待ちの残りが、エンジンの手・待ち・見えない枚数から数えた値と同じ。
-//!    切れる牌の印・形を保つ牌の印はエンジンの関数が入るまで 0、ポン・ほかの枠の待ちの残りも 0
+//!    ポン・ほかの枠の待ちの残りは 0。切れる牌の印・形を保つ牌の印（§J.11 の (a)・(b)）は 0／1 で、形を保つ牌はポンの枠だけ・切れる牌の中に 1 つ
+//! 9. §D.3 の印とエンジンの合法手（§J.11 の検査 1・2、`call_marks_match_the_engine_legal_discards`）：ポンの枠の切れる牌の印は、ポンが通った直後の
+//!    合法の打牌の種類と同じ。槓・北抜きの枠の印は、嶺上牌を引いた直後の合法の手出しの打牌の種類と同じ（打牌のある場面）。
+//!    例外［フィーバーの推測］：嶺上牌を除いた手が抜きドラの牌だけで抜けない時は、嶺上牌がそれ以外ならエンジンは抜きドラの牌を切らせない。数えて出す
 //! 6. 打点の見込み（§B.1 の検査を直した形）：ロンした判断の `state_x3` の見込みのロンの段が、牌譜の和了（`hora`）に付いた役の欄では、
 //!    本物の翻の段（`han_step_of(han, limit)`）以下。役が付いたのに見込みが 0（届かない）の数・段の差の分布も出す。フィーバーは 0
 
@@ -328,10 +331,28 @@ fn check(rules: Rules, games: u64, leak_every: usize) -> (usize, usize, usize, u
                 let kita_tile = d.choices.iter().any(|a| matches!(a, Action::KitaTile(_)));
                 for sl in 0..slots {
                     let call = &x3.act_x[sl * ACT_X3_PER + ACT_X_PER..(sl + 1) * ACT_X3_PER];
-                    assert!(
-                        call[..2 * NUM_KINDS].iter().all(|&x| x == 0.0),
-                        "marks slot {sl}"
-                    );
+                    // 印は 0／1。形を保つ牌の印はポンの枠だけで、切れる牌があればちょうど 1 つ・切れる牌の中、なければ 0
+                    // （エンジンの合法手との一致は `call_marks_match_the_engine_legal_discards`）
+                    assert!(call[..2 * NUM_KINDS].iter().all(|&x| x == 0.0 || x == 1.0));
+                    let active = x3.act_x[sl * ACT_X3_PER] == 1.0;
+                    let pon = matches!(sl, 4..=6 | 12..=14);
+                    let kan = matches!(sl, 7..=10) || (wide && sl >= 15);
+                    if !(active && (pon || kan)) {
+                        assert!(
+                            call[..2 * NUM_KINDS].iter().all(|&x| x == 0.0),
+                            "marks slot {sl}"
+                        );
+                    }
+                    let cut = call[..NUM_KINDS].iter().filter(|&&x| x == 1.0).count();
+                    let keep: Vec<usize> = (0..NUM_KINDS)
+                        .filter(|&i| call[NUM_KINDS + i] == 1.0)
+                        .collect();
+                    if pon && active && cut > 0 {
+                        assert_eq!(keep.len(), 1, "keep slot {sl}");
+                        assert_eq!(call[keep[0]], 1.0, "keep within cut slot {sl}");
+                    } else {
+                        assert!(keep.is_empty(), "keep slot {sl}");
+                    }
                     if !(kita_tile && sl >= 15) {
                         assert_eq!(
                             call[2 * NUM_KINDS],
@@ -504,5 +525,181 @@ fn ippatsu_fact_is_one_until_the_next_own_draw() {
             "{choices:?}"
         );
         assert_eq!(x, 0.0, "引いた後");
+    }
+}
+
+/// 合法の打牌の種類（ビット）。`tedashi` なら手出しだけ（嶺上牌のツモ切りを入れない）
+fn legal_kinds(choices: &[Action], tedashi: bool) -> u64 {
+    choices
+        .iter()
+        .filter_map(|a| match a {
+            Action::Dahai { tile, tsumogiri } | Action::Reach { tile, tsumogiri }
+                if !(tedashi && *tsumogiri) =>
+            {
+                Some(tile.kind().index())
+            }
+            _ => None,
+        })
+        .fold(0, |m, i| m | 1 << i)
+}
+
+/// 枠の切れる牌の印（34 欄）をビットに
+fn mark_bits(act_x: &[f32], sl: usize) -> u64 {
+    let at = sl * ACT_X3_PER + ACT_X_PER;
+    (0..NUM_KINDS)
+        .filter(|&i| act_x[at + i] == 1.0)
+        .fold(0, |m, i| m | 1 << i)
+}
+
+#[derive(Default, Debug)]
+struct CallCount {
+    pon: usize,
+    kan: usize,
+    kan_no_discard: usize,
+    /// 例外［フィーバーの推測］：嶺上牌を除いた手が抜きドラの牌だけで抜けない（印が抜きドラの牌だけ）場面の数と、そのうち合法手と違った数
+    nuki_only: usize,
+    nuki_only_differ: usize,
+    leak: usize,
+}
+
+/// §D.3 の印とエンジンの合法手（上の 9）。鳴き・槓・北抜きを増やすため、選べれば半分選び、ほかの判断の 1/4 は無作為（`discard_kinds.rs` と同じ）。
+/// 印のある判断では、隠れた牌を書き換えても版 3 の配列が同じことも見る
+fn check_calls(rules: Rules, games: u64) -> CallCount {
+    let bot = RuleBot::new(&rules);
+    let obs = Observer::new(&rules);
+    let reward = RewardInput::default();
+    let wide = is_wide(&rules);
+    let nuki = mj_core::kyoku::nuki_kinds(&rules);
+    let mut c = CallCount::default();
+    for seed in 0..games {
+        let mut g = Game::new(rules.clone(), WallSource::Seed(0xd3_0000 + seed));
+        let mut rng = ChaCha8Rng::seed_from_u64(0xd3 ^ seed);
+        // 席ごとの、通るのを待っている鳴き（ポンなら true）と、その判断の時の切れる牌の印
+        let mut want: Vec<Option<(bool, u64)>> = vec![None; usize::from(rules.table.num_players)];
+        while !g.is_over() {
+            let k = g.current_kyoku();
+            let events = k.events();
+            let last = events
+                .iter()
+                .rev()
+                .find(|e| !matches!(e, Event::Dora { .. }));
+            let mut acts = Vec::new();
+            for d in g.decisions() {
+                let s = usize::from(d.seat);
+                match (last, want[s]) {
+                    (Some(Event::Pon { actor, .. }), Some((true, m))) if *actor == d.seat => {
+                        assert_eq!(legal_kinds(&d.choices, false), m, "pon game {seed}");
+                        c.pon += 1;
+                        want[s] = None;
+                    }
+                    (
+                        Some(Event::Tsumo {
+                            actor,
+                            rinshan: true,
+                            ..
+                        }),
+                        Some((false, m)),
+                    ) if *actor == d.seat => {
+                        let legal = legal_kinds(&d.choices, true);
+                        let nuki_only = nuki != 0 && m != 0 && m & !nuki == 0;
+                        c.nuki_only += usize::from(nuki_only);
+                        if legal_kinds(&d.choices, false) == 0 {
+                            c.kan_no_discard += 1;
+                        } else if nuki_only && legal != m {
+                            c.nuki_only_differ += 1;
+                        } else {
+                            assert_eq!(legal, m, "kan game {seed}: {:?}", d.choices);
+                        }
+                        c.kan += 1;
+                        want[s] = None;
+                    }
+                    _ => {}
+                }
+                let special = d.choices.iter().find(|a| {
+                    matches!(
+                        a,
+                        Action::Pon(..)
+                            | Action::Daiminkan
+                            | Action::Ankan(_)
+                            | Action::Kakan(_)
+                            | Action::Kita
+                            | Action::KitaTile(_)
+                    )
+                });
+                let a = match special {
+                    Some(a) if uniform_below(&mut rng, 2) == 0 => *a,
+                    _ if uniform_below(&mut rng, 4) == 0 => {
+                        d.choices[uniform_below(&mut rng, d.choices.len() as u32) as usize]
+                    }
+                    _ => bot.choose(k, d),
+                };
+                if special.is_some() {
+                    let (_, x3) = obs.observe_with_x3(events, d.seat, &d.choices, &reward);
+                    // 選んだ行動の枠（同じ枠の行動が 2 つ以上なら先の行動の値なので、先の行動を選んだ時だけ）
+                    let slot_of = |a: &Action| match a {
+                        Action::Pon(..) => None,
+                        Action::Daiminkan => Some(7),
+                        Action::Ankan(_) => Some(8),
+                        Action::Kakan(_) => Some(9),
+                        Action::Kita => Some(10),
+                        Action::KitaTile(t) if wide => Some(15 + t.index() / 2),
+                        _ => None,
+                    };
+                    if let Action::Pon(..) = a {
+                        // ポンの枠はどれも同じ牌の種類なので、印も同じ
+                        let marks: Vec<u64> = [4, 5, 6, 12, 13, 14]
+                            .into_iter()
+                            .filter(|&sl| {
+                                sl < obs.act_x3_slots() && x3.act_x[sl * ACT_X3_PER] == 1.0
+                            })
+                            .map(|sl| mark_bits(&x3.act_x, sl))
+                            .collect();
+                        assert!(marks.windows(2).all(|w| w[0] == w[1]));
+                        want[usize::from(d.seat)] = Some((true, marks[0]));
+                    } else if let Some(sl) = slot_of(&a)
+                        && d.choices.iter().find(|b| slot_of(b) == Some(sl)) == Some(&a)
+                    {
+                        want[usize::from(d.seat)] = Some((false, mark_bits(&x3.act_x, sl)));
+                    }
+                    let hidden = hide_shuffled(events, d.seat, &rules, &mut rng);
+                    let (_, xh) = obs.observe_with_x3(&hidden, d.seat, &d.choices, &reward);
+                    assert_eq!(x3, xh, "leak at game {seed}");
+                    c.leak += 1;
+                }
+                acts.push((d.seat, a));
+            }
+            g.step(&acts).expect("legal");
+            // 通らなかった鳴き（ほかの人のロン・槍槓など）と、局が変わった時の待ちは捨てる
+            let ev = g.current_kyoku().events();
+            let now = ev.iter().rev().find(|e| !matches!(e, Event::Dora { .. }));
+            if !matches!(
+                now,
+                Some(Event::Pon { .. })
+                    | Some(Event::Daiminkan { .. })
+                    | Some(Event::Ankan { .. })
+                    | Some(Event::Kakan { .. })
+                    | Some(Event::Kita { .. })
+                    | Some(Event::Tsumo { rinshan: true, .. })
+            ) {
+                want.iter_mut().for_each(|w| *w = None);
+            }
+        }
+    }
+    eprintln!("{c:?}");
+    c
+}
+
+#[test]
+fn call_marks_match_the_engine_legal_discards() {
+    let full = std::env::var_os("MJ_FULL").is_some();
+    for (rules, games) in [
+        (presets::tenhou_sanma(), 30),
+        (presets::mjsoul_sanma(), 30),
+        (presets::fever_sanma(), 60),
+    ] {
+        let games = if full { games * 20 } else { games };
+        let c = check_calls(rules, games);
+        assert!(c.pon >= 30 && c.kan >= 20, "{c:?}");
+        assert_eq!(c.nuki_only_differ, 0, "例外が起きた：{c:?}");
     }
 }

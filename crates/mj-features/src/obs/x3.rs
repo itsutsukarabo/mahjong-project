@@ -19,8 +19,8 @@ use super::*;
 use crate::yaku_dist::YAKU_IMPOSSIBLE;
 use crate::yaku_dist::{DistInput, FAMILIES, Shared, YakuDist};
 use mj_core::kyoku::{
-    RANK_STATS, STEP_NONE, SeenFacts, WIN_WAYS, han_step_of, han_step_of_step, reversal_table,
-    seen_facts,
+    RANK_STATS, STEP_NONE, SeenFacts, WIN_WAYS, han_step_of, han_step_of_step, kuikae_forbidden,
+    reversal_table, seen_facts,
 };
 use mj_core::rules::Scoring;
 use mj_core::wall::kind_in_use;
@@ -464,24 +464,67 @@ impl Observer {
             out[sl * ACT_X3_PER..sl * ACT_X3_PER + ACT_X_PER]
                 .copy_from_slice(&v2[sl * ACT_X_PER..(sl + 1) * ACT_X_PER]);
         }
-        // §D.3（§J.11）：切れる牌の印・形を保つ牌の印（各 34）は、エンジンの公開の関数（`PonYakuLook::discard`・`kuikae_forbidden`）が入るまで 0。
-        // 槓・北抜きの枠の待ちの残り（最後の 1 欄）：槓・北抜きの後の 13 枚の形（嶺上牌を引く前）が聴牌なら、待ちの見えない枚数 ÷ 12
-        // （役のない待ちも数える）。ポンの枠は版 2 の欄（dama_remaining）にあるので 0。同じ枠の行動が 2 つ以上なら、版 2 と同じく先の行動の値
+        // §D.3（§J.11）：枠ごとに［切れる牌の印 34・形を保つ牌の印 34・待ちの残り 1］。同じ枠の行動が 2 つ以上なら、版 2 と同じく先の行動の値
+        // - ポン：切れる牌の印は `discard_kinds_after_pon`（喰い替えは `kuikae_forbidden`、抜けるかは今の山の `can_rinshan_on_turn`）、
+        //   形を保つ牌は `pon_yaku_lookahead_within` の打牌（切れる牌の中から）。待ちの残りは版 2 の欄（dama_remaining）にあるので 0
+        // - 槓・北抜き：切れる牌の印は `discard_kinds_after_kan`（嶺上牌を引く前の手。立直していれば 0）。抜けるかは、山の写しに
+        //   槓（槓のときだけ）と嶺上牌のツモをした後の `can_rinshan_on_turn`。形を保つ牌は 0（嶺上牌を引く前は決まらない）。
+        //   待ちの残り：槓・北抜きの後の 13 枚の形（嶺上牌を引く前）が聴牌なら、待ちの見えない枚数 ÷ 12（役のない待ちも数える）
+        let rules = &self.rules;
+        let s = usize::from(seat);
         let mut done = vec![false; slots];
         for a in choices {
-            let Some((sl, act, kind)) = self.kan_slot(st, a) else {
-                continue;
-            };
-            if sl >= slots || std::mem::replace(&mut done[sl], true) {
-                continue;
-            }
-            if let Some(w) =
-                super::x::after_kan(v, act, kind).and_then(|after| after.wait_info(&self.rules))
-            {
-                out[sl * ACT_X3_PER + ACT_X_PER + 2 * NUM_KINDS] = f32::from(w.remaining) / 12.0;
+            match a {
+                Action::Pon(x, y) => {
+                    let sl = self.pon_slot(*x, *y);
+                    if sl >= slots || std::mem::replace(&mut done[sl], true) {
+                        continue;
+                    }
+                    let k = x.kind();
+                    let f = kuikae_forbidden(rules, k, None);
+                    let wall_ok = st.wall.can_rinshan_on_turn(rules.kita.on_haitei);
+                    let ok = v.discard_kinds_after_pon(rules, k, f, wall_ok);
+                    let at = sl * ACT_X3_PER + ACT_X_PER;
+                    put_bits(&mut out[at..at + NUM_KINDS], ok);
+                    if let Some(p) = v.pon_yaku_lookahead_within(rules, &self.calc, k, ok) {
+                        out[at + NUM_KINDS + p.discard.index()] = 1.0;
+                    }
+                }
+                _ => {
+                    let Some((sl, act, kind)) = self.kan_slot(st, a) else {
+                        continue;
+                    };
+                    if sl >= slots || std::mem::replace(&mut done[sl], true) {
+                        continue;
+                    }
+                    let Some(after) = super::x::after_kan(v, act, kind) else {
+                        continue;
+                    };
+                    let mut wall = st.wall.clone();
+                    if act != KanAct::Kita {
+                        wall.kan();
+                    }
+                    wall.draw(true);
+                    let wall_ok = wall.can_rinshan_on_turn(rules.kita.on_haitei);
+                    let ok = after.discard_kinds_after_kan(rules, st.riichi[s], wall_ok);
+                    let at = sl * ACT_X3_PER + ACT_X_PER;
+                    put_bits(&mut out[at..at + NUM_KINDS], ok);
+                    if let Some(w) = after.wait_info(rules) {
+                        out[at + 2 * NUM_KINDS] = f32::from(w.remaining) / 12.0;
+                    }
+                }
             }
         }
         out
+    }
+}
+
+/// ビット `bits` の種類を 1 にする（34 欄）
+fn put_bits(f: &mut [f32], bits: u64) {
+    for (i, x) in f.iter_mut().enumerate() {
+        if bits >> i & 1 == 1 {
+            *x = 1.0;
+        }
     }
 }
 

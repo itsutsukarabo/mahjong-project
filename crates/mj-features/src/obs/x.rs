@@ -466,15 +466,7 @@ impl Observer {
                             f32::from(p.safe_tiles) / 14.0,
                         ]);
                     }
-                    let has = |v: Variant| x.variant() == v || y.variant() == v;
-                    let sl = if self.wide && has(Variant::Pocchi) {
-                        slot::PON_NEW + 2
-                    } else if self.wide && k.num() == Some(7) && has(Variant::Red) {
-                        slot::PON_NEW + usize::from(has(Variant::Rainbow))
-                    } else {
-                        slot::PON + usize::from(reds.min(2))
-                    };
-                    set(sl, &f);
+                    set(self.pon_slot(*x, *y), &f);
                 }
                 Action::Daiminkan | Action::Ankan(_) | Action::Kakan(_) => {
                     let Some((sl, act, kind)) = self.kan_slot(st, a) else {
@@ -528,6 +520,19 @@ impl Observer {
 }
 
 impl Observer {
+    /// ポン（手から出す 2 枚 `x`・`y`）の `act_x` の枠。版 2 と版 3（§D.3 の印）で同じ枠に置くため
+    pub(super) fn pon_slot(&self, x: Tile, y: Tile) -> usize {
+        let has = |v: Variant| x.variant() == v || y.variant() == v;
+        let reds = u8::from(x.is_red()) + u8::from(y.is_red());
+        if self.wide && has(Variant::Pocchi) {
+            slot::PON_NEW + 2
+        } else if self.wide && x.kind().num() == Some(7) && has(Variant::Red) {
+            slot::PON_NEW + usize::from(has(Variant::Rainbow))
+        } else {
+            slot::PON + usize::from(reds.min(2))
+        }
+    }
+
     /// 槓・北抜きの行動の `act_x` の枠・種類・牌の種類（それ以外の行動・枠のない行動は None）。版 2 と版 3（§D.3 の待ちの残り）で同じ枠に置くため
     pub(super) fn kan_slot(&self, st: &State, a: &Action) -> Option<(usize, KanAct, TileKind)> {
         match a {
