@@ -2,7 +2,8 @@
 # CI（.github/workflows/ci.yml）と同じ検査を手元で回す。1つでも失敗したら非ゼロで終わる。
 # pre-push フック（.githooks/pre-push）から呼ばれる。手で回すときは `bash tools/check.sh`。
 # 順番は速い確かめが先（DEV_SETUP §6.2 の G、オーナー 2026-12-15）：fmt → キーの一覧・CI の組・牌譜サンプル・カタログ・TS の型・シナリオ（1〜2 分）
-# → clippy → mj_py → web の用意（pnpm install・WASM） → cargo のテストと pytest と web（型の検査・単体テスト）を並べて（オーナー 2026-12-15、§6.2.5。
+# → clippy → mj_py → web の用意（pnpm install・WASM） → cargo のテストと pytest を並べて（オーナー 2026-12-15、§6.2.5）。
+# web（型の検査・単体テスト）は cargo のテストが終わってから、pytest と並べて回す（同時に動くものを減らす。オーナー 2026-12-19）。
 # web はオーナー 2026-12-19 の案 B：CI の web の仕事と同じ `pnpm typecheck`・`pnpm test` を毎回。Playwright は入れない）
 set -euo pipefail
 export PATH="$HOME/.cargo/bin:$PATH"
@@ -85,28 +86,43 @@ web_tests() {
   # 色の印を付けない（下の結果の行を読むため）
   NO_COLOR=1 FORCE_COLOR=0 pnpm typecheck && NO_COLOR=1 FORCE_COLOR=0 pnpm test
 }
-step "tests (cargo ＋ pytest 3 groups ＋ web, in parallel; logs in $LOGS)"
-names=(rust pytest-1 pytest-2 pytest-3 web) pids=()
+# cargo のテストの後に web を回す（cargo が落ちても web は回す）。終了コードと秒は $LOGS/<名前>.rc・.sec に書く
+rust_then_web() {
+  local r=0 w=0 t
+  t=$SECONDS
+  rust_tests >"$LOGS/rust.log" 2>&1 || r=$?
+  echo "$r" >"$LOGS/rust.rc"
+  echo $((SECONDS - t)) >"$LOGS/rust.sec"
+  t=$SECONDS
+  web_tests >"$LOGS/web.log" 2>&1 || w=$?
+  echo "$w" >"$LOGS/web.rc"
+  echo $((SECONDS - t)) >"$LOGS/web.sec"
+  [ "$r" -eq 0 ] && [ "$w" -eq 0 ]
+}
+step "tests (cargo then web, alongside pytest 3 groups; logs in $LOGS)"
+names=(rust pytest-1 pytest-2 pytest-3) pids=()
 # 途中で止められたら、並べたものも止める（push.sh からは木ごと taskkill される）
 trap 'kill "${pids[@]}" 2>/dev/null; exit 143' INT TERM HUP
-rust_tests >"$LOGS/rust.log" 2>&1 &
+rust_then_web &
 pids+=($!)
 for g in 1 2 3; do
   py_tests "$g" >"$LOGS/pytest-$g.log" 2>&1 &
   pids+=($!)
 done
-web_tests >"$LOGS/web.log" 2>&1 &
-pids+=($!)
 bad=""
 for k in "${!names[@]}"; do
   if wait "${pids[$k]}"; then s=ok; else s=FAILED bad=1; fi
-  if [ "${names[$k]}" = web ]; then
+  if [ "${names[$k]}" = rust ]; then
+    # 並べた仕事は cargo のテスト→web なので、それぞれの終了コードで分けて出す
+    [ "$(cat "$LOGS/rust.rc" 2>/dev/null)" = 0 ] && s=ok || s=FAILED
+    echo "rust: $s  $(grep -aE '^ +Summary |^test result: FAILED' "$LOGS/rust.log" | tail -1 | sed 's/^ *//')  ($(cat "$LOGS/rust.sec" 2>/dev/null) 秒)"
+    [ "$(cat "$LOGS/web.rc" 2>/dev/null)" = 0 ] && s=ok || s=FAILED
     # vitest は組ごとに「Tests  N passed」を出すので足す
-    sum="$(grep -E ' test: +Tests +[0-9]+' "$LOGS/web.log" | sed -E 's/.*Tests +//' | awk '{for(i=1;i<NF;i++){if($(i+1)~/^passed/)p+=$i;if($(i+1)~/^failed/)f+=$i;if($(i+1)~/^skipped/)k+=$i}} END{printf "%d passed, %d failed, %d skipped", p, f, k}')"
-    echo "web: $s  $sum"
+    sum="$(grep -aE ' test: +Tests +[0-9]+' "$LOGS/web.log" | sed -E 's/.*Tests +//' | awk '{for(i=1;i<NF;i++){if($(i+1)~/^passed/)p+=$i;if($(i+1)~/^failed/)f+=$i;if($(i+1)~/^skipped/)k+=$i}} END{printf "%d passed, %d failed, %d skipped", p, f, k}')"
+    echo "web: $s  $sum  ($(cat "$LOGS/web.sec" 2>/dev/null) 秒、cargo のテストの後)"
     continue
   fi
-  echo "${names[$k]}: $s  $(grep -E '^ +Summary |^[0-9]+ (passed|failed).* in |^test result: FAILED' "$LOGS/${names[$k]}.log" | tail -1 | sed 's/^ *//')"
+  echo "${names[$k]}: $s  $(grep -aE '^ +Summary |^[0-9]+ (passed|failed).* in |^test result: FAILED' "$LOGS/${names[$k]}.log" | tail -1 | sed 's/^ *//')"
 done
 if [ -n "$bad" ]; then
   grep -hE "^ +(FAIL|SIGABRT|ABORT|TIMEOUT|LEAK-FAIL) |panicked|^error|^FAILED |^ERROR " "$LOGS"/rust.log "$LOGS"/pytest-*.log | sort -u | head -40

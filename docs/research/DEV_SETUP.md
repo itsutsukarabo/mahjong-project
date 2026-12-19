@@ -427,6 +427,22 @@ MJ_FULL を読むテスト（2026-12-19。足したら行を足す）：
 | `crates/mj-features/tests/yaku_dist_fast.rs`（学習） | `yaku_dist_fast_matches_reference` | debug 500・release 20,000 手 | 200,000 手 |
 | `crates/mj-features/tests/yaku_dist_oracle.rs`（学習） | 天鳳・雀魂の 2 本 | debug 20・10 手、release 60・30 手（入れ替え 2 回まで） | 600・300 手（入れ替え 3 回まで） |
 
+**O1：テストの組み立ての最適化（オーナー 2026-12-19 に決めて、入れた）**：根の `Cargo.toml` に `[profile.test] opt-level = 1`。debug-assertions・overflow-checks は dev から受け継ぐ（付いたまま）。clippy・`cargo build`・mj_py（maturin、release）・WASM は変わらない。O3・O2 は今は作らない。
+測り（2026-12-19 10:48〜11:22、手元、nice 10、組み立て 4 ジョブ・テスト 8 本ずつ。`Cargo.toml` は変えず、同じ意味の `CARGO_PROFILE_TEST_OPT_LEVEL` で）：
+
+| | opt-level 0（前） | 1（入れた） | 2 |
+|---|---|---|---|
+| テストを回す時間 | 722 秒・600 秒（初めと終わり） | 64 秒 | 77 秒 |
+| 1 本ごとの時間の合計 | 4,441 秒 | 418 秒 | 536 秒 |
+| 一番長いテスト | obs_x3 273 秒 | obs_x3 21 秒 | obs_x3 28 秒 |
+| 冷えた所からの組み立て（依存 59 個を含む） | — | 118 秒 | 254 秒 |
+| mj-core を触った後の組み立て直し | 100 秒・45 秒 | 26 秒 | 45 秒 |
+
+- 全部合格（638 本）。指紋も同じ：`f15_obs_unchanged`（既定と MJ_FULL）、golden、D-147 の A テスト、obs_bench の 4 つ（test の設定の 1・2 で組んだもの。observe・cand_x・x の指紋が release と同じ）
+- test の成果物が dev と分かれるので、組み立ての置き場は 1 つあたり約 4 GB 増える（古い成果物は cargo が消さない）。入れるときは各作業フォルダで 1 回 `cargo clean` する。push 用の作業フォルダは push.sh が O1 の後の最初の検査の前に 1 回だけ target を空にする（`CLEAN_EPOCH`、印は `~/.mj-push-wt/<名前>.clean`）。入れる前に使われていない古い置き場（`mahjong-dev`・`mahjong-f11b`・`mahjong-fever` の target）を消した（空き 69 → 84 GB）
+- 手元の check.sh の web の段（`pnpm typecheck`・`pnpm test`）は、cargo のテストが終わってから回す（pytest の 3 組とは並べたまま）。O1 の最初の push の検査（12/19 13:04〜13:32、front の検査と重なった回）で、配信の `wasm.test.ts` の git を多く起動する 2 本が 5 秒の上限で時間切れになり、同じ日に対戦の検査も 2 回、中身は通ったのに vitest の時間切れで止まったため、同時に動くものを減らす（オーナー 2026-12-19。上限を延ばす案は、重すぎることが隠れるので今は入れない）。結果の行に rust・web それぞれの秒を出す
+- 同時に回す obs_bench の 4 つ（守りの一式）：1 つずつ約 2,150 秒 → 同時に 522 秒。obs_bench 4 つの working set の合計は最大 149 MB、空きは最小 34.5 GB（D-167 に余裕）
+
 - `mj-full` の時間は未実測（初めの回で測って、ここに書く）。nightly の赤は今までどおり、フィーバーのセッションが報告のたびに見る
 
 ## 7. 長い処理の起動（学習・調べ・配信。Windows）

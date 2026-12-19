@@ -29,6 +29,8 @@ MEM_GRACE="${MJ_PUSH_MEM_GRACE:-15}"         # 後から始めた検査がほか
 MEM_STOPS_MAX=5                              # 空きメモリのために止めてやり直す回数の上限
 DISK_MIN_GB="${MJ_PUSH_DISK_MIN_GB:-12}"     # push 用の作業フォルダのある所の空き。足りなければ止まる（target と .venv で 8 GB くらい）
 WT_ROOT="${MJ_PUSH_WT_ROOT:-$HOME/.mj-push-wt}" # push 用の作業フォルダの置き場（セッションの作業フォルダごとに 1 つ、使い回す）
+# push 用の作業フォルダの target を 1 回だけ空にする印の値（clean_once）。Cargo.toml の [profile.*] を変えて古い成果物が大きく残るときだけ上げる
+CLEAN_EPOCH="o1-2026-12-19"                  # [profile.test] opt-level = 1（DEV_SETUP §6.2.8 の O1、オーナー 2026-12-19）
 CHECK_NICE=10                                # 検査の優先度（nice の値。Windows では 5〜14 が BelowNormal、15 以上が Idle）
 KEEP_LOGS="${MJ_PUSH_KEEP_LOGS:-20}"         # 残す検査の記録の数（セッションの作業フォルダごと）
 LOG_MARK="mj-push-log"                       # push.sh が書いた記録の印（このファイルのあるフォルダだけを消す）
@@ -329,6 +331,19 @@ wt_prepare() {
   fi
 }
 
+# push 用の作業フォルダの target を、CLEAN_EPOCH ごとに 1 回だけ空にする（組み立ての設定が変わると、古い成果物は cargo が消さずに残り、
+# 1 つあたり約 4 GB 増える。DEV_SETUP §6.2.8 の O1）。印は $WT.clean（push.sh が作る）。取り出した中身がまだ O1 の前なら空にしない
+clean_once() {
+  local mark="$WT.clean"
+  [ "$(cat "$mark" 2>/dev/null)" != "$CLEAN_EPOCH" ] || return 0
+  grep -q '^\[profile\.test\]' "$WT/Cargo.toml" 2>/dev/null || return 0
+  if [ -d "$WT/target" ]; then
+    say "組み立ての設定が変わったので、push 用の作業フォルダの target を 1 回だけ空にします（$CLEAN_EPOCH。この回の組み立ては全部やり直しになります）"
+    rm -rf "${WT:?}/target" || die "push 用の作業フォルダの target を消せません：$WT/target"
+  fi
+  echo "$CLEAN_EPOCH" >"$mark"
+}
+
 # 検査した中身の印（pre-push フックが見る）。検査の前と後で push 用の作業フォルダに git に入っていない変更がないときだけ書く
 stamp_file() { echo "$(git -C "$WT" rev-parse --absolute-git-dir)/mj-checked-tree"; }
 
@@ -462,6 +477,7 @@ main() {
       say "待っている間に main が進んだので、検査の前に取り込み直します"
       prepare || { say "push するコミットはありません"; return 0; }
     fi
+    clean_once
     say "検査を始めます（$(git -C "$WT" rev-parse --short HEAD)、鍵$([ -n "$TOKEN" ] && echo を持ったまま || echo の外)。$WT）"
     checked="$(git -C "$WT" rev-parse "HEAD^{tree}")"
     [ -z "$(git -C "$WT" status --porcelain)" ] || checked=""

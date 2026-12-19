@@ -26,6 +26,11 @@ ts-rs = { version = "12.0.1", features = ["serde-compat", "no-serde-warnings"] }
 rand_chacha = { version = "=0.9.0", default-features = false }
 rand_core = { version = "=0.9.3", default-features = false }
 
+# テストの組み立ての最適化（DEV_SETUP §6.2.8 の O1、オーナー 2026-12-19）。
+# debug-assertions・overflow-checks は dev から受け継ぐ（付いたまま）。clippy・cargo build・mj_py（maturin）・WASM は変わらない
+[profile.test]
+opt-level = 1
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
