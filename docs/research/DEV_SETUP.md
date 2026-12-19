@@ -393,6 +393,42 @@ bash tools/realign.sh [--wip]                               # push の後に、�
 - 直したこと：毎時 0 分は混むので（GitHub の文書も避けるように勧めている）、`43 17 * * *`（02:43 JST）にずらした。効くかは未確認（数日の記録で見る）
 - 効かないとき：急ぐ結果は `gh workflow run nightly.yml` で手で始められる（手で起動した回は、すぐ始まっている）
 
+#### 6.2.8 テストの時間の的・MJ_FULL の nightly・長いテストの知らせ（オーナー 2026-12-19）
+調べ（2026-12-19、記録を読んだだけ）：CI の check（ubuntu）は B1 の直後（run 49528196650、12/15 20:55 JST）の 8.8 分から、12/19 には 20 分（50406974931、08:03 JST）・32.6 分（50410436442、08:27 JST）に延びた。延びたのは test の段だけ（組み立て 14→27 秒、キャッシュは当たっている、差分テスト 3 つで 1〜1.8 分）。テスト 1 本ごとの時間の合計が 1,529 秒（429 本）→ 4,004 秒（619 本）で、CI は 4 本ずつ並べるので、時間は「合計 ÷ 4」で決まる。同じ中身で、どの段も約 1.67 倍遅い回が半分くらいある（［推測］ランナーの CPU の違い）。持ち主ごとの合計（50406974931）：学習 1,547 秒・フィーバー 1,371 秒・対戦 752 秒・mj-log 334 秒。手元（push.sh の記録、12/18 17:00〜12/19 09:05）：検査 1 本だけのとき Rust の中央値 491 秒・全体 668 秒、2 本が重なると 869 秒・1,364 秒（遅れの大半は検査どうしの CPU の取り合い［推測］）
+
+**的**（オーナー 2026-12-19）：
+
+| 対象 | 的 |
+|---|---|
+| CI の check（ubuntu） | 速い回で 10 分以下、遅い回で 15 分以下 |
+| テスト 1 本 | 既定の数（MJ_FULL なし）で 60 秒以下（CI の速い回） |
+| 1 本ごとの時間の合計 | 1,500 秒以下（CI の速い回） |
+| 手元の check.sh | 1 本だけのとき 15 分以下、2 本が重なっても 30 分以下 |
+
+- 確かめる中身は減らさない。数を減らすときは、大きい数を `MJ_FULL=1`（nightly の `mj-full`）に移す。重いテストの扱い（最適化の段 O1・数を減らす O3・仕事を分ける O2）は O1 を測ってから決め、決まったら全部のテストに同じ形で当てる（D-169）
+
+**O4：長いテストの知らせ**：`check.yml` の test の段は出力を `nextest.log` に写し、`python -I -X utf8 tools/ci_groups.py slow-tests nextest.log 60` が 60 秒を超えたテストを長い順に run の要約（Summary）に表で出す。**落とさない**（知らせるだけ）。手元でも `target/check-logs/rust.log` に同じものが使える
+
+**MJ_FULL の nightly**（`nightly.yml` の `mj-full`、ubuntu-24.04、上限 150 分）：`MJ_FULL=1 cargo nextest run --workspace --locked --no-fail-fast --release`。速さのため release で組むが、`CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS`・`CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS` で debug の確かめは付けたまま。組み立ての置き場は check と分ける（`shared-key: mj-full`）。60 秒を超えたテストは要約に出す。MJ_FULL を読まないテストも全部一緒に回る。それまでは MJ_FULL はどこでも回っていなかった（push ごとの CI・check.sh・nightly のどれにも設定がない）
+
+MJ_FULL を読むテスト（2026-12-19。足したら行を足す）：
+
+| ファイル（持ち主） | テスト | 既定の数 | MJ_FULL=1 |
+|---|---|---|---|
+| `crates/mj-core/tests/f12_shanten.rs`（フィーバー） | ファイルの全部（`full(n)`） | 1/30（例：無作為の手 1 万組） | 全部（30 万組など） |
+| `crates/mj-core/tests/f15_outlook_points.rs`（フィーバー） | `full(n)` の所と `estimates_match_the_engine_in_random_fever_kyoku` | 1/30、局は種 0..100 ＋ 選んだ 5 つ | 全部、局は種 0..20,000 |
+| `crates/mj-core/tests/f15_fever_reach.rs`（フィーバー） | フィーバー立直の局のテスト | 種 0..60 ＋ 選んだ 4 つ | 種 0..20,000 |
+| `crates/mj-core/tests/seen_facts.rs`（フィーバー） | `seen_facts_match_the_engine_*` | フィーバー 300 対局・四麻 40 対局（ダブル立直の回数の確かめなし） | 3,000・120 対局（ダブル立直が 20 回以上あること） |
+| `crates/mj-features/tests/action_space_wide.rs`（学習） | `every_fever_choice_has_an_id` | 120 局 | 20,000 局（`MJ_FULL` が `1` のときだけ） |
+| `crates/mj-features/tests/f15_obs_unchanged.rs`（学習） | 2 本とも（D-147 の指紋） | 2 対局 | 40 対局（記録した指紋 `WANT_40`・`NOW_40` と比べる） |
+| `crates/mj-features/tests/f15_obs_values.rs`（学習） | フィーバーの局の値 | 種 0..5 ＋ 選んだ 7 つ、無作為 3 | 2,000、無作為 400 |
+| `crates/mj-features/tests/obs_v3_dora.rs`（学習） | `own_dora_and_red_match_the_engine_at_tsumo_wins` | 8 対局（フィーバーは 10 倍） | 200 対局 |
+| `crates/mj-features/tests/obs_x3.rs`（学習） | `version_3_arrays_keep_version_2_fields_and_do_not_leak` | 2 対局（ルールごとの倍数をかける） | 40 対局 |
+| `crates/mj-features/tests/yaku_dist_fast.rs`（学習） | `yaku_dist_fast_matches_reference` | debug 500・release 20,000 手 | 200,000 手 |
+| `crates/mj-features/tests/yaku_dist_oracle.rs`（学習） | 天鳳・雀魂の 2 本 | debug 20・10 手、release 60・30 手（入れ替え 2 回まで） | 600・300 手（入れ替え 3 回まで） |
+
+- `mj-full` の時間は未実測（初めの回で測って、ここに書く）。nightly の赤は今までどおり、フィーバーのセッションが報告のたびに見る
+
 ## 7. 長い処理の起動（学習・調べ・配信。Windows）
 オーナーの決定（2026-12-12）：長い処理は、端末のタブに残らない形で起動する。`tools/launch_hidden.py` を使う。
 

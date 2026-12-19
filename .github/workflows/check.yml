@@ -86,8 +86,19 @@ jobs:
         with:
           tool: cargo-nextest@0.9.152
 
+      # 出力を nextest.log にも写し、60 秒を超えたテストを要約に出す（落とさない。DEV_SETUP §6.2.8 の O4、オーナー 2026-12-19）
       - name: test (unit + golden + log samples)
-        run: cargo nextest run --workspace --locked --no-fail-fast
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo nextest run --workspace --locked --no-fail-fast 2>&1 | tee nextest.log
+
+      - name: slow tests (over 60 s) to the summary
+        if: always()
+        shell: bash
+        run: |
+          [ -f nextest.log ] || exit 0
+          python -I -X utf8 tools/ci_groups.py slow-tests nextest.log 60 >> "$GITHUB_STEP_SUMMARY"
 
       # nextest は doctest を回さない
       - name: doctests

@@ -118,6 +118,51 @@ jobs:
             difftest-riichienv-mjsoul-out/
           retention-days: 90
 
+  # MJ_FULL=1 の大きい数のテスト（DEV_SETUP §6.2.8、オーナー 2026-12-19。push ごとの CI と手元の check.sh は既定の数だけ）。
+  # 速さのため release で組むが、debug-assertions・overflow-checks は付けたまま（debug の検査と同じ確かめ）。
+  # どのテストが MJ_FULL で何を増やすかは DEV_SETUP §6.2.8 の表。60 秒を超えたテストは要約に出す（落とさない）
+  mj-full:
+    name: cargo tests with MJ_FULL=1 (ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      MJ_FULL: "1"
+      CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS: "true"
+      CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS: "true"
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+
+      # 組み立ての設定が check と違うので、置き場も分ける
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: mj-full
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12.10"
+
+      - name: cargo-nextest (pinned)
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest@0.9.152
+
+      - name: test with MJ_FULL=1 (release, with debug assertions and overflow checks)
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo nextest run --workspace --locked --no-fail-fast --release 2>&1 | tee nextest.log
+
+      - name: slow tests (over 60 s) to the summary
+        if: always()
+        shell: bash
+        run: |
+          [ -f nextest.log ] || exit 0
+          echo "MJ_FULL=1、release（debug-assertions・overflow-checks 付き）" >> "$GITHUB_STEP_SUMMARY"
+          python -I -X utf8 tools/ci_groups.py slow-tests nextest.log 60 >> "$GITHUB_STEP_SUMMARY"
+
   # 配信画面の重さのテストの確かめ（web/apps/stream/tests/perf.spec.ts、STREAM_UI §3.10「CI の見張り」。2026-12-06 オーナーの許し）。
   # わざと遅くした 2 つ（CPU 4 倍遅くでコマごとに +14ms・2 秒ごとに 80ms 止める）を、今の判定が見つける（上限を超える）ことを確かめる。
   # 見つけたら合格、見逃したら失敗。ふつう・CPU 4 倍遅く・測り直しのテストも一緒に回る。差分テストのジョブとは独立

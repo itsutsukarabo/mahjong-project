@@ -6,6 +6,7 @@
   python -I -X utf8 tools/ci_groups.py pytest <組>       # その組のテストのファイルを 1 行に 1 つ書く
   python -I -X utf8 tools/ci_groups.py check             # 組み立てなしの確かめ（pytest のファイルの漏れ・重なり、ci.yml の matrix と組の名前）
   python -I -X utf8 tools/ci_groups.py pytest-times a.xml b.xml ...   # 記録の時間（PYTEST_TIMES）を junit の XML から書き直す
+  python -I -X utf8 tools/ci_groups.py slow-tests nextest.log [秒]    # cargo nextest の出力から、秒（既定 60）を超えたテストを長い順に Markdown の表で書く（落とさない。DEV_SETUP §6.2 の O4）
 
 標準ライブラリだけ。テストのファイル・設定は変えない。
 """
@@ -119,6 +120,34 @@ def write_times(paths):
     print(f"{len(t)} files, {sum(t.values()):.0f}s")
 
 
+# nextest の 1 行（色の符号を外した後）：「PASS [  12.345s] (  3/624) mj-core::deal_in deal_in_matches_every_ron」
+NEXTEST_LINE = re.compile(r"^\s*(PASS|FAIL|SIGSEGV|SIGABRT|TIMEOUT|LEAK)\s*\[\s*([\d.]+)s\]\s*(?:\(\s*\d+/\d+\)\s*)?(\S+)\s+(\S+)")
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def slow_tests(path, over):
+    """テスト 1 本の的（既定の数で 60 秒以下、CI の速い回。オーナー 2026-12-19）を超えたものを知らせる。終了コードはいつも 0"""
+    seen = {}
+    for line in Path(path).read_text(encoding="utf-8", errors="replace").splitlines():
+        # GitHub のログの頭の時刻は付かない（tee の写し）。付いていても外す
+        m = NEXTEST_LINE.match(re.sub(r"^\S+Z ", "", ANSI.sub("", line)))
+        if m:
+            seen[(m.group(3), m.group(4))] = (float(m.group(2)), m.group(1))
+    total = sum(t for t, _ in seen.values())
+    slow = sorted(((t, r, b, n) for (b, n), (t, r) in seen.items() if t > over), reverse=True)
+    print(f"### cargo のテストの時間（{len(seen)} 本、1 本ごとの合計 {total:.0f} 秒。push ごとの CI の的：既定の数で 1 本 {over:g} 秒以下・合計 1,500 秒以下）\n")
+    if not seen:
+        print("nextest の行が読めませんでした（出力の形が変わったか、テストが回っていない）")
+        return
+    if not slow:
+        print(f"{over:g} 秒を超えたテストはありません")
+        return
+    print(f"{over:g} 秒を超えたテスト {len(slow)} 本（合わせて {sum(s[0] for s in slow):.0f} 秒）\n")
+    print("| 秒 | 結果 | 実行ファイル | テスト |\n|---:|---|---|---|")
+    for t, r, b, n in slow:
+        print(f"| {t:.1f} | {r} | `{b}` | `{n}` |")
+
+
 def main(a):
     if a[:1] == ["playwright"] and len(a) == 2 and a[1] in PLAYWRIGHT:
         print(" ".join(PLAYWRIGHT[a[1]]))
@@ -129,6 +158,8 @@ def main(a):
         check()
     elif a == ["playwright-check"]:
         playwright_check()
+    elif a[:1] == ["slow-tests"] and len(a) in (2, 3):
+        slow_tests(a[1], float(a[2]) if len(a) == 3 else 60.0)
     elif a[:1] == ["pytest-times"] and len(a) > 1:
         write_times(a[1:])
     else:
