@@ -262,7 +262,8 @@
 
 - **段の名前 `stage_name`**（作った所：`config.py` の `RewardCfg.stage_name`）：`"新①"`〜`"⑨"`。設定の `reward.stage_name` に書き、`stats.jsonl`・`curriculum.jsonl`・`eval.jsonl` の行とチェックポイントに同じ値が入る。空（旧の実験）なら欄を書かない。
   `stage`（`"1a"` など）は今のまま、報酬と目安を選ぶ鍵。牌譜を作るサーバーの `/api/next`・`/api/status` の `stage_label` は、`stage_name` があればそれ、なければ今の `STAGE_LABEL`（`stream_gen.stage_label`）。配信は「`stage_name` があれば使い、なければ今の `stageLabel(stage)`」で読む
-- **門の結果**（§9.3。新①・新② の門を作るときにこの形で書く。まだ作っていない）：
+- **門の結果**（§9.3。作った所：設定 `eval.gate = "vs_past_best"`・`eval.gate_streak`（既定 3）・`eval.gate_min_updates`（新① 100・新② 200 を設定に書く）、`evaluate.gate_of`・`gate_streak`、テスト `python/mjrl/tests/test_gate_v2.py`）：
+  `eval.gate` のときは `eval.adopt = "significant"`（区間の下が 0 より上で勝ち）・`reward.stage` が `1a` か `1b` でないと評価が始まらない。RuleBot との対局は今までどおり行い、`results` に記録するだけ（門には使わない）
   - `eval.jsonl` の行に `gate: {kind: "vs_past_best", metric, best, diff, ci95, won}`。`metric` は §9.3 の段ごとの量：新① は `"hora_rate"`（和了率）、新② は `"reward_1b"`（② の報酬、局の収支を log で圧縮）。`best` は比べた前の最良の名前、`diff` は 候補 − 前の最良、`ci95` はその 95% 区間 [下, 上]、`won` は区間の下が 0 より上か
   - `curriculum.jsonl` の `conditions` に `no_win_streak`（続けて勝てなかった回数）・`min_updates_done`（§9.3 の最短の更新数が済んだか）。`reached` は「3 回続けて勝てず、最短の更新も済んだ」
   - **`became_best` の意味は `gate` の欄があるかで読み分ける**：`gate` がある行は「門で前の最良に有意に勝って置き換えた」（＝ `gate.won`）。`gate` がない行（旧の実験）は今までの意味（①-a は有意に勝った、①-b 以降は非劣性で置き換えた、D-114）。配信の「最良のモデルが更新された」の出来事は、どちらの行でも `became_best` を見ればよい（意味の違いは見出しの説明で分ける）

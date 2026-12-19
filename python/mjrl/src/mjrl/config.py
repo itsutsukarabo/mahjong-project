@@ -337,6 +337,12 @@ class EvalCfg:
     # D-114：最良の採用。"significant"（今まで：有意に勝つ）か "noninferior"（差の区間の下端が −noninferior_margin より上）
     adopt: str = "significant"
     noninferior_margin: float = 0.015
+    # CURRICULUM_V2 §9.3・§9.4（新①・新② の門、オーナー 2026-12-18・12-19）："vs_past_best" なら、重い評価のたびに候補を前の最良（過去の自分）と
+    # 同じ牌山・席の 6 通りで比べ（adopt は "significant"：差の 95% 区間の下が 0 より上で勝ち、勝てば置き換える）、eval.jsonl に gate を書く。
+    # gate_streak 回続けて勝てず、gate_min_updates 更新が済んだら reached（RuleBot の門は使わない）。空なら今まで（段ごとの D-055 の目安）
+    gate: str = ""
+    gate_streak: int = 3
+    gate_min_updates: int = 0
     # D-124：軽い評価のたびに、北抜きの見送りの割合と北抜きだけの判断の質を測る（抜き取る北抜きの判断の数。0 で測らない）と自己対戦の局の数
     kita_watch_per_kind: int = 0
     kita_watch_games: int = 400

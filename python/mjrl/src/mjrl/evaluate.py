@@ -212,6 +212,28 @@ def significant(m: dict) -> bool:
     return m["ci95"][0] > 0
 
 
+# CURRICULUM_V2 §9.3：門で比べる量（段ごと）。新① は和了率、新② は ② の報酬（局の収支を log で圧縮、評価の reward_1b）
+GATE_METRIC = {"1a": "hora_rate", "1b": "reward_1b"}
+
+
+def gate_of(best_name: str | None, metric: str, res: dict) -> dict:
+    """§9.4 の gate の欄：前の最良（過去の自分）との比べ。前の最良がない（段の始めの出発点）なら won は True で、diff・ci95 は null"""
+    if best_name is None or best_name not in res:
+        return {"kind": "vs_past_best", "metric": metric, "best": best_name, "diff": None, "ci95": None, "won": best_name is None}
+    m = res[best_name]["metrics"][metric]
+    return {"kind": "vs_past_best", "metric": metric, "best": best_name, "diff": m["diff"], "ci95": list(m["ci95"]), "won": significant(m)}
+
+
+def gate_streak(hist: list[dict]) -> int:
+    """§9.4 の no_win_streak：最後から数えて、前の最良に続けて勝てなかった評価の回数（gate のある行だけを見る）"""
+    n = 0
+    for h in reversed([h for h in hist if "gate" in h]):
+        if h["gate"]["won"]:
+            break
+        n += 1
+    return n
+
+
 def noninferior(m: dict, margin: float, lower_is_better: bool = False) -> bool:
     """D-114：差（候補 − 最良）の 95% 区間が −margin より上（着順なら +margin より下）"""
     return m["ci95"][1] < margin if lower_is_better else m["ci95"][0] > -margin
@@ -296,6 +318,10 @@ class Evaluator:
         # 段ごとの主な指標（①-a は和了率。①-b 以降は局収支、②以降は報酬）
         # D-114：①-b の主な指標は ①-b の報酬（log 圧縮）。D-128・D-132：② は採用（非劣性）を着順で、伸びの判定を ② の報酬で
         self.key = {"1a": "hora_rate", "1b": "reward_1b", "2": "avg_rank"}.get(cfg.reward.stage, "reward")
+        if cfg.eval.gate:
+            if cfg.eval.gate != "vs_past_best" or cfg.reward.stage not in GATE_METRIC or cfg.eval.adopt != "significant":
+                raise ValueError(f"eval.gate = {cfg.eval.gate!r} needs 'vs_past_best', reward.stage in {sorted(GATE_METRIC)} and eval.adopt = 'significant'")
+            self.key = GATE_METRIC[cfg.reward.stage]
         self.growth_key = {"1a": "hora_rate", "1b": "reward_1b", "2": "reward_2"}.get(cfg.reward.stage, "reward")
         self.modes = list(cfg.eval.modes)
         self.primary = cfg.eval.rating_mode
@@ -408,6 +434,10 @@ class Evaluator:
             )
         else:
             became_best = best is None or (best["name"] in res and significant(res[best["name"]]["metrics"][key]))
+        gate = gate_of(best["name"] if best else None, key, res) if cfg.eval.gate else None
+        if gate is not None:
+            # §9.4：gate のある行の became_best は「門で前の最良に有意に勝って置き換えた」（＝ gate.won）
+            became_best = gate["won"]
         row = {
             "update": upd,
             "candidate": name,
@@ -416,6 +446,7 @@ class Evaluator:
             "walls": cfg.eval.walls,
             "best_before": best["name"] if best else None,
             "became_best": became_best,
+            **({"gate": gate} if gate is not None else {}),
             **({"stage_name": cfg.reward.stage_name} if cfg.reward.stage_name else {}),
             "mode": self.primary,
             "results": res,
@@ -568,7 +599,14 @@ class Evaluator:
             if not (lo <= v <= hi):
                 flags.append(f"{m}={v:.4f} outside [{lo}, {hi}]")
         cond: dict = {"plateau_last3": plateau, "not_extreme": not flags, "extreme_flags": flags, **cond_growth}
-        if stage == "1a":
+        if getattr(ev, "gate", ""):
+            # CURRICULUM_V2 §9.3・§9.4：過去の自分に gate_streak 回続けて勝てず、最短の更新が済んだら次へ（RuleBot の門は使わない。RuleBot との結果は記録だけ）
+            cond["no_win_streak"] = gate_streak(hist)
+            cond["min_updates_done"] = row["update"] >= ev.gate_min_updates
+            cond["gate_streak_needed"] = ev.gate_streak
+            reached = cond["no_win_streak"] >= ev.gate_streak and cond["min_updates_done"]
+            target = {"1a": "1b", "1b": "2"}[stage]
+        elif stage == "1a":
             # D-060：RuleBot の和了率を上回ることは目安から外した（参考として記録だけする）
             cond["hora_above_rulebot"] = significant(rb["hora_rate"])
             reached = plateau and not flags
@@ -615,7 +653,7 @@ class Evaluator:
             reached = cond["beats_rulebot"] and cond["deal_in_within_rulebot_plus_3pt"] and plateau and not flags
             target = "3"
         out = {"update": row["update"], "stage": stage, "target": target, "reached": reached, "conditions": cond, "time": time.time(),
-               **({"stage_name": self.cfg.reward.stage_name} if self.cfg.reward.stage_name else {})}
+               **({"stage_name": sn} if (sn := getattr(self.cfg.reward, "stage_name", "")) else {})}
         self.cur_log.append(out)
         if reached and self.cfg.eval.stop_training_on_gate and not (self.run / "STOP").exists():
             # D-072：目安に達したら学習を止める（段の切り替えはしない、D-056）
