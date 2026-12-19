@@ -459,17 +459,22 @@
 
 ---
 
-## 14. mj-py の始めの状態・袋・閉じる局（設計だけ。コードはフィーバーの `Game::from_state` の後）
+## 14. mj-py の始めの状態・袋・閉じる局（作った所、2026-12-19）
 
-- 呼び方の約束は FEVER_RULES_PLAN §22.7・§22.8（フィーバーの作業の木、2026-12-18。main にはまだない）。mj-py の `starts`・袋・`stop_at` は学習が作る（§22.7 の 3）
+- 呼び方の約束は FEVER_RULES_PLAN §22.7・§22.8。`Game::from_state(rules, walls, TableState)` は main にある（`crates/mj-core/src/game.rs`、7d8b401。`TableState::check` で確かめる）。mj-py の `starts`・袋・`stop_at` は学習が作る（§22.7 の 3）
 - **口**（`VecEnv` の引数に足す。どれも既定は None で、渡さない卓は今と 1 ビットも同じ）
   1. `starts`：`schedule` と同じ長さの一覧。1 つは `after_kyoku` の `start` と同じ形の dict（`scores`・`bakaze`・`kyoku`〔1 始まり〕・`honba`・`kyotaku`・`oya`）か None（＝ 東 1 局）。物差しの決まった始まりの状態（専門家との比べ、A）に使う
   2. `start_bag`：学習の本番（種から作り続ける卓）用の始まりの状態の袋。対局の番号 g から決まる乱数（`splitmix(seed ^ g)`）で 1 つ引くので、同じ番号ならいつも同じ状態で、途中から再開しても変わらない。混ぜる割合（§13.4）は Python が袋に入れる数で決める
   3. `stop_at`：(場風, 局)。その局の始まりの状態になった時点で卓を閉じる（連荘の間は続く。その前に半荘が終われば普通の終局）。閉じた卓は `finished` に `stopped: true` と、その時の状態（`kyoku_ends` の `next` と同じ形）を付ける。学習はその状態から §4 の予測で報酬を作る
+- **作った形**（2026-12-19。`crates/mj-py/src/env.rs`・`py.rs`、テスト `python/mjrl/tests/test_start_states.py`）
+  - `starts`：dict は `after_kyoku` の `start` と同じ形（`kyoku` は 1 始まり、mj-core の `kyoku_num` は 0 始まりに直す）。`scores` は人数より長くてよいが余りは 0 に限る（四麻の幅の配列）。`schedule` と同じ長さでないと断る。`schedule` なしで渡しても断る
+  - `start_bag`：`schedule` がない時だけ（`schedule` と一緒なら断る。決めた対局は `starts` で渡す）。引き方は `bag[splitmix64(seed ^ g) % len]`（g は対局の通し番号、seed は VecEnv の種）。空の袋は断る
+  - `stop_at`：Python では (場風 0〜3, 局〔1 始まり〕)。閉じるのは「局が替わって、前の局と違う (場風, 局) のその局に入った時」だけ：始めの状態がその局なら、その連荘でも閉じない（`entered_from_other`）。枝分かれの卓は見ない。閉じた卓の `finished` は `stopped: True` と `stop_state`（`kyoku_ends` の `next` と同じ形）を持ち、`ranks`・`rewards` は 0、`scores` は閉じた局の始まりの点数、`kyokus` と `stats` は終わった局だけ。閉じていない卓の dict は今までと同じ（`stopped` の鍵を持たない）
+  - 断るもの：上の 3 つの他に、`reshuffles`（中身のある物）と一緒、`record_logs` と一緒、状態が `TableState::check` に通らない（合計・親・飛び・場風の範囲など。何番目の状態かを書く）
 - **断る組み合わせ**（`ValueError`。直して進めない）：`reshuffles` と一緒（東 1 局の山が前提、§22.3 の 4）。`record_logs` と一緒（始めの状態を渡した対局の牌譜は書かない、§22.7 の 2）。袋・`starts` の状態が `TableState::check` に通らない（受け取る時に全部を確かめる）
 - **観測**：局の始まりの行（`kyoku_start`）から読むので変わらない。`kyoku_idx` は始めてから数える（0 から）。起家は席 0 のまま（§22.7 の 1）
 - **旧ルールの生データ**（`runs/start_states_oldrule`）は `rule_version` の印で分けて袋に入れる（持ち点を直すかは §11 の 1）
-- **テスト**：(1) 渡さない卓は新旧の mj-py の突き合わせ（44,800 行 × 4）と D-147 の A テストで同じ。(2) `starts` の状態が最初の局の観測（場風・局・本場・供託・親・点数）に入る。(3) `stop_at`：南 3 局の始まりで閉じ、南 2 局の連荘の間は閉じない。半荘が先に終わる卓は普通の終局。(4) 袋の引き方が対局の番号だけで決まる（再開しても同じ）。(5) 断る組み合わせを 1 つずつ。
+- **テスト**（`test_start_states.py`、14 本・18.6 秒〔scratch の mj_py、CPU〕）：(1) 渡さない卓は新旧の mj-py の突き合わせ（44,800 行 × 4）と D-147 の A テストで同じ。(2) `starts` の状態が最初の局の観測（場風・局・本場・供託・親・点数）に入る。(3) `stop_at`：南 3 局の始まりで閉じ、南 2 局の連荘の間は閉じない。半荘が先に終わる卓は普通の終局。(4) 袋の引き方が対局の番号だけで決まる（再開しても同じ）。(5) 断る組み合わせを 1 つずつ。
   途中の局から元の半荘の残りと全部の行が同じになることは、mj-core のテスト（§22.4 の 2）で見る（mj-py の種から作る山は「始めてから何局目か」で決まるので、元の半荘と同じ山にならない）
 
 ---

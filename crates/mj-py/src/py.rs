@@ -13,12 +13,18 @@
 //!   `tile_ids3`・`tile_x3`・`act_x3`・`obs_ver`、OBS_V3_DESIGN §J）。`obs_x_seats` は決めた対局ごとの席ごとの版（`[[3, 2, 2], ...]`、0 はなし）
 //! - `label_han_step`：放銃の打点の翻の段の答え `label_han_step`（行 × 3 × 37 の int8、CURRICULUM_V2 §9.2。D-100 の答えのデータで入力ではない）も返す。
 //!   `debug_obs` も立てると、前に絞らずに作った `debug_han_step_full` も返す（絞りの確かめ用）
+//! - `starts`・`start_bag`・`stop_at`（CURRICULUM_V2 §14、`Game::from_state`）：`starts` は `schedule` と同じ長さの、局の始まりの状態の dict
+//!   （`after_kyoku` の `start` と同じ形：`scores`・`bakaze`・`kyoku`〔1 始まり〕・`honba`・`kyotaku`・`oya`）か None（東 1 局）の一覧。
+//!   `start_bag` は `schedule` がないときの状態の袋（対局の通し番号ごとに `splitmix64(seed ^ g)` で 1 つ引く）。`stop_at` は (場風, 局〔1 始まり〕)：
+//!   局が替わってその局の始まりになったら卓を閉じ、`finished` に `stopped: True` と `stop_state`（`kyoku_ends` の `next` と同じ形）を付ける
+//!   （順位・報酬は 0）。`reshuffles`・`record_logs` とは一緒に使えず、状態が `TableState::check` に通らなければ `ValueError`
 //! - 終わった対局（`b["finished"]`）の `stats` は席ごとの打ち方の統計（`mj_bots::stats::SeatStats` の欄の名前の dict）
 //!
 //! 卓の進行と観測づくりの間は GIL を手放す。
 
 use crate::env::{Batch, EnvConfig, GameSpec, VecEnv as Inner};
 use mj_bots::stats::SeatStats;
+use mj_core::game::TableState;
 use mj_core::rules::presets;
 use mj_features::obs::{AUX_SECTIONS, EVENT_FIELDS};
 use mj_features::reward::RewardSpec;
@@ -374,6 +380,11 @@ fn to_py<'py>(
             Some(r) => x.set_item("kyoku_end", kyoku_end_dict(py, r)?)?,
             None => x.set_item("kyoku_end", py.None())?,
         }
+        // CURRICULUM_V2 §14 の 3：`stop_at` で閉じた卓だけ（ほかの卓の dict は今までと同じ）
+        if let Some(st) = &f.stopped {
+            x.set_item("stopped", true)?;
+            x.set_item("stop_state", state_dict(py, st)?)?;
+        }
         fin.append(x)?;
     }
     d.set_item("finished", fin)?;
@@ -410,6 +421,48 @@ fn to_py<'py>(
     }
     d.set_item("kyoku_ends", ke)?;
     Ok(d)
+}
+
+/// 局の始まりの状態の dict（`after_kyoku` の `start` と同じ形、`kyoku` は 1 始まり）を `TableState` にして `check` で確かめる。
+/// `scores` は人数より長くてよいが、余りは 0（四麻の幅の配列の三麻）
+fn table_state_of(
+    d: &Bound<'_, PyDict>,
+    rules: &mj_core::rules::Rules,
+) -> Result<TableState, String> {
+    let get = |k: &str| -> Result<Bound<'_, PyAny>, String> {
+        d.get_item(k)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("{k} is missing"))
+    };
+    let n = usize::from(rules.table.num_players);
+    let scores: Vec<i32> = get("scores")?
+        .extract()
+        .map_err(|e| format!("scores: {e}"))?;
+    if scores.len() < n || scores[n..].iter().any(|&x| x != 0) {
+        return Err(format!(
+            "scores must have {n} seats (extra entries must be 0)"
+        ));
+    }
+    let num = |k: &str| -> Result<u32, String> {
+        get(k)?.extract::<u32>().map_err(|e| format!("{k}: {e}"))
+    };
+    let small = |k: &str| -> Result<u8, String> {
+        u8::try_from(num(k)?).map_err(|_| format!("{k} is too large"))
+    };
+    let kyoku = small("kyoku")?;
+    if kyoku == 0 {
+        return Err("kyoku is 1-based".to_string());
+    }
+    let st = TableState {
+        bakaze: small("bakaze")?,
+        kyoku_num: kyoku - 1,
+        honba: num("honba")?,
+        kyotaku: num("kyotaku")?,
+        oya: small("oya")?,
+        scores: scores[..n].to_vec(),
+    };
+    st.check(rules)?;
+    Ok(st)
 }
 
 fn state_dict<'py>(py: Python<'py>, s: &crate::env::KyokuState) -> PyResult<Bound<'py, PyDict>> {
@@ -464,7 +517,7 @@ fn kyoku_end_dict<'py>(
 #[pymethods]
 impl VecEnv {
     #[new]
-    #[pyo3(signature = (rules="tenhou-sanma", num_tables=64, seed=0, threads=0, reward="tenhou-sanma-7dan+", record_logs=false, max_events=192, overrides="", first_game_index=0, schedule=None, debug_obs=false, player_names=None, reshuffles=None, obs_x=None, obs_x_f32=false, obs_x_seats=None, label_han_step=false))]
+    #[pyo3(signature = (rules="tenhou-sanma", num_tables=64, seed=0, threads=0, reward="tenhou-sanma-7dan+", record_logs=false, max_events=192, overrides="", first_game_index=0, schedule=None, debug_obs=false, player_names=None, reshuffles=None, obs_x=None, obs_x_f32=false, obs_x_seats=None, label_han_step=false, starts=None, start_bag=None, stop_at=None))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         rules: &str,
@@ -484,6 +537,9 @@ impl VecEnv {
         obs_x_f32: bool,
         obs_x_seats: Option<Vec<Vec<u8>>>,
         label_han_step: bool,
+        starts: Option<Vec<Option<Bound<'_, PyDict>>>>,
+        start_bag: Option<Vec<Bound<'_, PyDict>>>,
+        stop_at: Option<(u8, u8)>,
     ) -> PyResult<Self> {
         let rules = build_rules(rules, overrides)?;
         // obs_x：None・False は なし、True・2 は版 2、3 は版 3
@@ -503,6 +559,82 @@ impl VecEnv {
         let reward = RewardSpec::parse(reward)
             .ok_or_else(|| PyValueError::new_err(format!("unknown reward {reward}")))?;
         let n = usize::from(rules.table.num_players);
+        // CURRICULUM_V2 §14：始まりの状態（受け取る時に全部を TableState::check で確かめる）
+        let starts: Option<Vec<Option<TableState>>> = match starts {
+            None => None,
+            Some(v) => Some(
+                v.iter()
+                    .enumerate()
+                    .map(|(i, d)| {
+                        d.as_ref()
+                            .map(|d| {
+                                table_state_of(d, &rules)
+                                    .map_err(|e| PyValueError::new_err(format!("starts[{i}]: {e}")))
+                            })
+                            .transpose()
+                    })
+                    .collect::<PyResult<_>>()?,
+            ),
+        };
+        let start_bag: Option<Vec<TableState>> = match start_bag {
+            None => None,
+            Some(v) => {
+                if v.is_empty() {
+                    return Err(PyValueError::new_err("start_bag is empty"));
+                }
+                Some(
+                    v.iter()
+                        .enumerate()
+                        .map(|(i, d)| {
+                            table_state_of(d, &rules)
+                                .map_err(|e| PyValueError::new_err(format!("start_bag[{i}]: {e}")))
+                        })
+                        .collect::<PyResult<_>>()?,
+                )
+            }
+        };
+        let any_start = start_bag.is_some()
+            || starts
+                .as_ref()
+                .is_some_and(|v| v.iter().any(Option::is_some));
+        if any_start
+            && reshuffles
+                .as_ref()
+                .is_some_and(|r| r.iter().any(Option::is_some))
+        {
+            return Err(PyValueError::new_err(
+                "starts/start_bag cannot be used with reshuffles (reshuffles need the East 1 wall)",
+            ));
+        }
+        if any_start && record_logs {
+            return Err(PyValueError::new_err(
+                "starts/start_bag cannot be used with record_logs (no log for games from a start state)",
+            ));
+        }
+        if start_bag.is_some() && schedule.is_some() {
+            return Err(PyValueError::new_err(
+                "start_bag is for games without a schedule (use starts with a schedule)",
+            ));
+        }
+        if let Some(v) = &starts
+            && schedule.as_ref().is_none_or(|s| s.len() != v.len())
+        {
+            return Err(PyValueError::new_err(
+                "starts must have one entry per schedule game",
+            ));
+        }
+        let stop_at = match stop_at {
+            None => None,
+            Some((bw, k)) => {
+                if k == 0 || usize::from(k) > n || bw > 3 {
+                    return Err(PyValueError::new_err(format!(
+                        "stop_at = ({bw}, {k}): the wind is 0..=3 and kyoku is 1-based (1..={n})"
+                    )));
+                }
+                Some((bw, k - 1))
+            }
+        };
+        let mut starts_it = starts.map(|v| v.into_iter());
         let schedule = match schedule {
             None => None,
             Some(s) => {
@@ -576,6 +708,7 @@ impl VecEnv {
                         names,
                         reshuffle: resh_it.as_mut().and_then(|it| it.next()).flatten(),
                         obs_x: ox,
+                        start: starts_it.as_mut().and_then(|it| it.next()).flatten(),
                     });
                 }
                 Some(v)
@@ -592,6 +725,8 @@ impl VecEnv {
                 obs_x: ver == 2,
                 obs_x3: ver == 3,
                 label_han_step,
+                start_bag,
+                stop_at,
                 ..EnvConfig::new(rules, num_tables, seed, reward)
             }),
             obs_x_f32,

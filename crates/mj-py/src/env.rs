@@ -15,7 +15,7 @@
 use mj_bots::RuleBot;
 use mj_bots::stats::{SeatStats, game_seat_stats};
 use mj_core::action::Action;
-use mj_core::game::{Game, WallSource};
+use mj_core::game::{Game, TableState, WallSource};
 use mj_core::rules::Rules;
 use mj_features::obs::{EVENT_FIELDS, Observer};
 use mj_features::reward::{Preset, RewardSpec};
@@ -48,6 +48,9 @@ pub struct GameSpec {
     /// 席ごとの観測の足した配列の版（0 = なし、2 = OBS_V2、3 = 版 3。OBS_V3_DESIGN §J.2）。`None` なら `EnvConfig` の `obs_x`・`obs_x3`。
     /// 物差しの対局で、古いモデルの席だけ版 2 を作る（評価は対局ごとに席の並びを回すので、対局ごとに渡す）
     pub obs_x: Option<Vec<u8>>,
+    /// 局の始まりの状態（CURRICULUM_V2 §14 の `starts`・`start_bag`。`Game::from_state`、FEVER_RULES_PLAN §22.7）。`None` なら東 1 局から（今まで）。
+    /// `reshuffle` と一緒には使わない（東 1 局の山が前提）
+    pub start: Option<TableState>,
 }
 
 /// 牌山のうち、まだ誰も見ていない牌（ツモ山の `front` から末尾の `back_used` 枚の手前まで・`revealed` 枚目より後のドラ表示牌・
@@ -120,6 +123,12 @@ pub struct EnvConfig {
     pub obs_x3: bool,
     /// 放銃の打点の翻の段の答え（CURRICULUM_V2 §9.2、D-100 の答えのデータ。入力には入れない）を作る（`Batch::han_step`）。false なら作らない（今まで）
     pub label_han_step: bool,
+    /// CURRICULUM_V2 §14 の 2：始まりの状態の袋（`schedule` がないとき）。対局の通し番号 g ごとに `splitmix64(seed ^ g)` で 1 つ引く
+    /// （同じ番号ならいつも同じ状態。再開しても変わらない）。`None` なら東 1 局から（今まで）
+    pub start_bag: Option<Vec<TableState>>,
+    /// CURRICULUM_V2 §14 の 3：(場風, その場の何局目か〔0 始まり〕)。始めてから局が替わってその局の始まりになった時点で卓を閉じる
+    /// （連荘の間は続く。その前に対局が終われば普通の終局）。閉じた卓は `Finished::stopped` にその時の状態を付ける
+    pub stop_at: Option<(u8, u8)>,
 }
 
 impl EnvConfig {
@@ -138,6 +147,8 @@ impl EnvConfig {
             obs_x: false,
             obs_x3: false,
             label_han_step: false,
+            start_bag: None,
+            stop_at: None,
         }
     }
 }
@@ -418,6 +429,9 @@ pub struct Finished {
     /// D-100 の答えのデータ：席ごとの、最後の局のあがり役（和了した席は和了の役、和了しなかった席は聴牌ならその形でつく役。
     /// 役の番号は `mj_core::yaku::Yaku` の並び（ドラ・赤・裏・北を除く 0〜45）の multi-hot。答えがない席（聴牌していない）は None
     pub yaku_label: Vec<Option<Vec<u8>>>,
+    /// CURRICULUM_V2 §14 の 3：`stop_at` で閉じた卓なら、閉じた時の状態（閉じた局の始まり。`KyokuEndRec::next` と同じ形）。
+    /// 対局は終わっていないので順位・報酬は 0、打ち方の統計は終わった局だけ
+    pub stopped: Option<KyokuState>,
 }
 
 /// D-100 のあがり役の答えの次元（`Yaku` のドラより前の役の数）
@@ -784,6 +798,16 @@ impl VecEnv {
                         g.game_id
                     );
                 }
+                assert!(
+                    g.start.is_none() || g.reshuffle.is_none(),
+                    "start and reshuffle cannot be used together (game {})",
+                    g.game_id
+                );
+                if let Some(st) = &g.start
+                    && let Err(e) = st.check(&cfg.rules)
+                {
+                    panic!("start of game {}: {e}", g.game_id);
+                }
                 // 段 F1-1b：1 局戦の牌山の混ぜ直し（`reshuffle_wall`）は今の山の形だけ（fixed_rinshan の嶺上牌の別の列は混ぜない）
                 assert!(
                     g.reshuffle.is_none()
@@ -793,6 +817,28 @@ impl VecEnv {
                 );
             }
         }
+        if let Some(b) = &cfg.start_bag {
+            assert!(!b.is_empty(), "start_bag is empty");
+            assert!(
+                cfg.schedule.is_none(),
+                "start_bag is for games without a schedule"
+            );
+            for (i, st) in b.iter().enumerate() {
+                if let Err(e) = st.check(&cfg.rules) {
+                    panic!("start_bag[{i}]: {e}");
+                }
+            }
+        }
+        let has_start = cfg.start_bag.is_some()
+            || cfg
+                .schedule
+                .as_ref()
+                .is_some_and(|s| s.iter().any(|g| g.start.is_some()));
+        // §22.7 の 2：始めの状態を渡した対局の牌譜は書かない
+        assert!(
+            !(has_start && cfg.record_logs),
+            "starts/start_bag cannot be used with record_logs"
+        );
         let tables = (0..cfg.num_tables)
             .map(|idx| Table {
                 idx,
@@ -1379,11 +1425,18 @@ impl VecEnv {
                         t.obs_x = s.obs_x;
                         t.bot_decisions.clear();
                         t.overflow = 0;
-                        t.game = match s.reshuffle {
-                            None => {
+                        t.game = match (s.reshuffle, s.start) {
+                            (None, None) => {
                                 Game::new(self.cfg.rules.clone(), WallSource::Seed(s.game_seed))
                             }
-                            Some((front, back_used, revealed, seed)) => {
+                            (None, Some(st)) => Game::from_state(
+                                self.cfg.rules.clone(),
+                                WallSource::Seed(s.game_seed),
+                                st,
+                            )
+                            .expect("start checked in VecEnv::new"),
+                            (Some(_), Some(_)) => unreachable!("checked in VecEnv::new"),
+                            (Some((front, back_used, revealed, seed)), None) => {
                                 let rules = &self.cfg.rules;
                                 let spec = mj_core::wall::WallSpec::of(rules);
                                 let mut w = mj_core::wall::generate_wall(&spec, s.game_seed, 0);
@@ -1450,6 +1503,9 @@ impl VecEnv {
                     names: None,
                     reshuffle: None,
                     obs_x: None,
+                    start: self.cfg.start_bag.as_ref().map(|b| {
+                        b[(splitmix64(self.cfg.seed ^ i) % b.len() as u64) as usize].clone()
+                    }),
                 })
             }
         }
@@ -1643,6 +1699,21 @@ fn settle(cfg: &EnvConfig, key: &str, t: &mut Table) -> Option<Finished> {
             t.idle = true;
             return Some(fin);
         }
+        // CURRICULUM_V2 §14 の 3：局が替わって `stop_at` の局の始まりになったら閉じる（前の局が別の局の時だけ。連荘の間は続く。
+        // 始めの状態がその局なら、その連荘でも閉じない）。枝分かれの卓は局の終わりで終わるので見ない
+        if let Some((bw, kn)) = cfg.stop_at
+            && t.branch.is_none()
+            && !t.game.is_over()
+            && t.game.state().bakaze == bw
+            && t.game.state().kyoku_num == kn
+            && entered_from_other(&t.game)
+        {
+            let fin = finish_stopped(cfg, t);
+            t.pending.clear();
+            t.bot_actions.clear();
+            t.needs_game = true;
+            return Some(fin);
+        }
         if t.game.is_over() {
             let fin = finish(cfg, t);
             t.pending.clear();
@@ -1715,6 +1786,45 @@ fn settle(cfg: &EnvConfig, key: &str, t: &mut Table) -> Option<Finished> {
     }
 }
 
+/// 今の局が、別の局（場風か何局目かが違う）の次の局か（始めの局なら false）
+fn entered_from_other(g: &Game) -> bool {
+    let c = g.kyokus().count();
+    if c < 2 {
+        return false;
+    }
+    let prev = g.kyokus().nth(c - 2).map(kyoku_state_of);
+    let now = kyoku_state_of(g.current_kyoku().events());
+    prev.is_some_and(|p| (p.bakaze, p.kyoku) != (now.bakaze, now.kyoku))
+}
+
+/// `stop_at` で閉じた卓の結果（CURRICULUM_V2 §14 の 3。対局は続いているので順位・報酬は 0。打ち方の統計は終わった局だけ。牌譜は書かない）
+fn finish_stopped(cfg: &EnvConfig, t: &Table) -> Finished {
+    let n = cfg.rules.table.num_players;
+    let done = t.game.kyokus().count() - 1;
+    let st = kyoku_state_of(t.game.current_kyoku().events());
+    Finished {
+        game_id: t.game_id,
+        game_seed: t.game_seed,
+        table: t.idx as i64,
+        scores: st.scores.clone(),
+        ranks: vec![0; usize::from(n)],
+        rewards: vec![0.0; usize::from(n)],
+        rewards_normalized: vec![0.0; usize::from(n)],
+        presets: t.presets.iter().map(|p| p.id).collect(),
+        kyokus: done as u32,
+        stats: game_seat_stats(t.game.kyokus().take(done), n),
+        bots: t.bots.clone(),
+        bot_decisions: t.bot_decisions.clone(),
+        open_end: vec![None; usize::from(n)],
+        overflow: t.overflow,
+        log_jsonl: None,
+        branch: None,
+        yaku_label: vec![None; usize::from(n)],
+        kyoku_end: None,
+        stopped: Some(st),
+    }
+}
+
 /// 半荘の枝分かれの卓の、枝分かれした局の終わりの結果（対局は続いているので順位・報酬は 0。打ち方の統計はその局だけ）
 fn finish_branch_kyoku(cfg: &EnvConfig, t: &Table, kyoku_idx: i32) -> Finished {
     let n = cfg.rules.table.num_players;
@@ -1748,6 +1858,7 @@ fn finish_branch_kyoku(cfg: &EnvConfig, t: &Table, kyoku_idx: i32) -> Finished {
         branch: t.branch,
         yaku_label: rec.yaku_label.clone(),
         kyoku_end: Some(rec),
+        stopped: None,
     }
 }
 
@@ -1804,6 +1915,7 @@ fn finish(cfg: &EnvConfig, t: &Table) -> Finished {
                 .find(|r| r.kyoku_idx == br.kyoku_idx)
                 .cloned()
         }),
+        stopped: None,
     }
 }
 
@@ -2133,6 +2245,7 @@ mod tests {
                         names: None,
                         reshuffle: None,
                         obs_x: None,
+                        start: None,
                     })
                     .collect(),
             ),
@@ -2465,6 +2578,7 @@ mod tests {
                 names: None,
                 reshuffle: None,
                 obs_x: None,
+                start: None,
             });
         }
         let mut env = VecEnv::new(EnvConfig {
