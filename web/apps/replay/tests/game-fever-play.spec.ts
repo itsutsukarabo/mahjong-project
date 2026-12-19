@@ -735,9 +735,12 @@ async function watchV09(page: Page): Promise<{ seen: () => Promise<Seen[]>; call
     called: () => page.evaluate(() => (window as unknown as { __called: Called[] }).__called),
   };
 }
-/** 牌の動きあり・相手は 0.3 秒ずつ（ふだんの速さに近く、掛け声が 2 つ目まで出る間に次の時点が何度も描かれる）で、台本のとおりに最後まで打つ */
+/**
+ * 牌の動きあり・相手は 0.3 秒ずつ（ふだんの速さに近く、掛け声が 2 つ目まで出る間に次の時点が何度も描かれる）・和了の窓はふだんの 2 秒で、台本のとおりに最後まで打つ。
+ * botdelay を決めると窓が出ない（main.ts）ので winwait で決める。窓がないと、抜きへのロンの後の局と対局の終わりが 2 つ目の掛け声より前に描かれる
+ */
 async function playPaced(page: Page, s: Scenario): Promise<LogLine[]> {
-  await page.goto(`/game.html?rules=fever-sanma&seed=${s.seed}&seat=${s.seat}&botdelay=300&hideseed=1&time=none&autostart=1&anim=1`);
+  await page.goto(`/game.html?rules=fever-sanma&seed=${s.seed}&seat=${s.seat}&botdelay=300&winwait=2000&hideseed=1&time=none&autostart=1&anim=1`);
   await page.evaluate(() => window.__game.ready);
   for (const a of s.actions) {
     await page.waitForFunction(() => window.__game.choices() !== null, null, { timeout: hang(60_000) });
@@ -759,10 +762,10 @@ const promotions = (lines: LogLine[]) =>
   lines.flatMap((e, i) => (e.type === "kita" && typeof e.fever === "object" && e.fever !== null ? [{ k: e, nth: lines.slice(0, i).filter((x) => x.type === "kita" && x.actor === e.actor).length }] : []));
 
 // 掛け声 2 つの順（「抜き」→「（ダブル）フィーバーリーチ」、2 つ目は 1 つ目が消えてから同じ所に）。昇格の抜きがロンされても 2 つとも出る（オーナー 2026-12-19）。
-// 今は対戦の画面で 2 つ目が出ない：固定レイアウトは描くたびに掛け声の置き場を作り直し（render-2d fixed.ts）、2 つ目は前の置き場がある時だけ出る（anim.ts）。
-// 対戦では抜きの後の嶺上のツモが 0.25 秒後に描かれる。共通の部品の直しを配信に頼んだ（オーナー 2026-12-19）。配信の push の後に fixme を外す
+// 固定レイアウトは描くたびに掛け声の置き場を作り直し、対戦では抜きの後の嶺上のツモが 0.25 秒後に描かれる。2 つ目は、1 つ目が終わった時に
+// その席の今の置き場を探し直して出す（render-2d の afterShout、配信の e0b2c2d）。相手 0.3 秒・牌の動きありで、置き場が何度も作り直される中で確かめる
 for (const name of ["kita_fever", "kita_ron"]) {
-  test.fixme(`v0.9: the kita that starts fever calls 抜き, then the fever reach in the same place after it is gone: ${name}`, async ({ page }) => {
+  test(`v0.9: the kita that starts fever calls 抜き, then the fever reach in the same place after it is gone: ${name}`, async ({ page }) => {
     test.setTimeout(hang(240_000));
     const errors = watch(page);
     const s = scenario(name);
