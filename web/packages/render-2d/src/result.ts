@@ -1,8 +1,9 @@
 // 局の結果（和了・流局）と対局の終わりの窓。表示する値はすべて牌譜（hora・ryukyoku・game_end）に書かれたもの。
 import type { Hora, ReplayMeta, TableView } from "@mj/log-types";
+import { ALICE_FULL_ROW, type ResultStage } from "@mj/table-model";
 import { DORA_IDS, REASON_JA, WIND_JA, YAKU_JA, limitName, signed } from "./labels";
 import { el, meldEl } from "./dom";
-import { ALICE_MODE_JA, type FeverHora, aliceCells, aliceFalls, aliceStepText, hanLinearText, horasUpTo, readHora, showAlice } from "./fever-win";
+import { ALICE_MODE_JA, type AliceCell, type FeverHora, aliceCells, aliceFalls, aliceStepText, hanLinearText, horasUpTo, readHora, showAlice } from "./fever-win";
 import { horaPayments } from "./payments";
 import { scoringNow } from "./table-kind";
 import type { TileRenderer } from "./tiles";
@@ -41,21 +42,43 @@ export interface ResultButton {
   onClick: () => void;
   /** ボタンの id（テスト・キーボードで指すため。省ける） */
   id?: string;
+  /** ボタンの中の数え：「OK（5）」の形で出す（GAME_FRIEND_FLOW §7.1）。部品は数えない。字を替えるのは外から（ボタンの id で） */
+  count?: number;
+  /** 押せなくする（押した後・演出の間） */
+  disabled?: boolean;
 }
 
-/** 窓の下のボタン：渡されなければ今までの「閉じる」1 つ（配信・牌譜再生画面）。渡されたら右下に並べる */
-function footer(onClose?: () => void, buttons?: ResultButton[]): HTMLElement {
-  if (!buttons) {
+/**
+ * 結果の窓の、渡した時だけ効く口（GAME_FRIEND_FLOW §7.1。対戦の窓）。どれも渡さなければ今の DOM のまま（配信・牌譜再生）
+ */
+export interface ResultMore {
+  /** 窓の演出の進み（ResultShow が作る）。全部出す和了の裏ドラ・アリスをこの形にし、点は done まで場所だけ取って見せない */
+  stage?: ResultStage;
+  /** アリスを 15 枚まで全部、8 枚ずつの段で見せる（オーナー 2026-12-19、案 A）。stage を渡したときの既定は true */
+  aliceAll?: boolean;
+  /** ボタンの列の左に小さく出す字（「ほかの人を待っています」） */
+  note?: string;
+}
+
+/** 窓の下のボタン：渡されなければ今までの「閉じる」1 つ（配信・牌譜再生画面）。渡されたら右下に並べる。note があれば列の左に字 */
+function footer(onClose?: () => void, buttons?: ResultButton[], note?: string): HTMLElement {
+  if (!buttons && note === undefined) {
     const b = el("button", "result-close", "閉じる") as HTMLButtonElement;
     b.type = "button";
     b.onclick = () => onClose?.();
     return b;
   }
   const row = el("div", "result-buttons");
-  for (const x of buttons) {
-    const b = el("button", "result-close", x.label) as HTMLButtonElement;
+  if (note !== undefined) {
+    const n = el("span", "result-note", note);
+    n.dataset.part = "result-note";
+    row.append(n);
+  }
+  for (const x of buttons ?? [{ label: "閉じる", onClick: () => onClose?.() }]) {
+    const b = el("button", "result-close", x.count === undefined ? x.label : `${x.label}（${x.count}）`) as HTMLButtonElement;
     b.type = "button";
     if (x.id) b.id = x.id;
+    if (x.disabled) b.disabled = true;
     b.onclick = () => x.onClick();
     row.append(b);
   }
@@ -103,7 +126,7 @@ function handEl(h: Hora, tiles: TileRenderer, places: number): HTMLElement {
 }
 
 /** 役と翻数（ドラの類は分けて出す） */
-function yakuEls(h: Hora): [HTMLElement, HTMLElement] {
+function yakuEls(h: Hora, stage?: ResultStage): [HTMLElement, HTMLElement] {
   const yaku = el("div", "result-yaku");
   const doraIds: readonly string[] = DORA_IDS;
   for (const y of h.yaku.filter((x) => !doraIds.includes(x.id))) {
@@ -114,23 +137,45 @@ function yakuEls(h: Hora): [HTMLElement, HTMLElement] {
   const dora = el("div", "result-dora");
   for (const id of DORA_IDS) {
     const y = h.yaku.find((x) => x.id === id);
-    dora.append(el("span", y ? "dora-item" : "dora-item dora-zero", `${YAKU_JA[id]} ${y?.han ?? 0}`));
+    const item = el("span", y ? "dora-item" : "dora-item dora-zero", `${YAKU_JA[id]} ${y?.han ?? 0}`);
+    // 演出の窓：「裏ドラ N 翻」は表示牌を全部返してから明るくする（showStage が data-lit を替える）
+    if (stage && id === "ura") {
+      item.classList.add("dora-ura");
+      item.dataset.lit = stage.ura >= h.ura_indicators.length ? "1" : "0";
+    }
+    dora.append(item);
   }
   return [yaku, dora];
 }
 
-/** ドラ表示牌と裏ドラ表示牌 */
-function indicatorsEl(view: TableView, h: Hora, tiles: TileRenderer): HTMLElement {
+/** ドラ表示牌と裏ドラ表示牌。stage があれば、裏ドラは stage.ura 枚目まで表、残りは裏（1 枚ずつ返す演出、showStage） */
+function indicatorsEl(view: TableView, h: Hora, tiles: TileRenderer, stage?: ResultStage): HTMLElement {
   const ind = el("div", "result-indicators");
   ind.style.setProperty("--tw", "22px");
   ind.style.setProperty("--th", "30px");
   ind.append(el("span", "ind-label", "ドラ表示"), tilesRow(view.dora_indicators, tiles));
-  ind.append(el("span", "ind-label", "裏ドラ表示"), h.ura_indicators.length > 0 ? tilesRow(h.ura_indicators, tiles) : el("span", "ind-none", "なし"));
+  ind.append(el("span", "ind-label", "裏ドラ表示"), h.ura_indicators.length === 0 ? el("span", "ind-none", "なし") : stage ? uraRow(h.ura_indicators, tiles, stage.ura) : tilesRow(h.ura_indicators, tiles));
   return ind;
 }
 
+/** 返す裏ドラ表示牌：1 枚ごとに表と裏を持ち、data-shown で見せる方を替える */
+function uraRow(list: string[], tiles: TileRenderer, shown: number): HTMLElement {
+  const r = el("span", "result-tiles result-ura");
+  list.forEach((t, i) => {
+    const c = el("span", "ura-cell");
+    c.dataset.shown = i < shown ? "1" : "0";
+    const face = tiles.render(t);
+    face.classList.add("ura-face");
+    const back = tiles.render("?");
+    back.classList.add("ura-back");
+    c.append(face, back);
+    r.append(c);
+  });
+  return r;
+}
+
 /** アリス：めくった牌と、下に「＋2」「転落」。8 枚以上は途中を省く。めくった枚数・ヒット・転落の数は、めくり終わってから大きく出す */
-function aliceEl(f: FeverHora, tiles: TileRenderer): HTMLElement | null {
+function aliceEl(f: FeverHora, tiles: TileRenderer, all = false, shown?: number): HTMLElement | null {
   if (!f.alice) return null;
   const { steps, hits, mode } = f.alice;
   const box = el("div", "result-alice");
@@ -146,18 +191,21 @@ function aliceEl(f: FeverHora, tiles: TileRenderer): HTMLElement | null {
   const sum = el("span", "alice-sum after-flip");
   sum.append(el("span", "", `${steps.length} 枚`), el("span", "", `ヒット ${hits ?? "—"}`), el("span", "", `転落 ${falls ?? "—"}`));
   head.append(sum);
-  const row = el("div", "alice-row");
-  for (const c of aliceCells(steps)) {
+  // all（対戦の窓）：省かずに全部、8 枚ずつの段に（15 枚なら 8 ＋ 7）。省くと途中の牌の当たりが見えない
+  const cells: AliceCell[] = all ? steps.map((step) => ({ step })) : aliceCells(steps);
+  const rows: HTMLElement[] = [];
+  cells.forEach((c, i) => {
+    if (i % (all ? ALICE_FULL_ROW : cells.length) === 0) rows.push(el("div", all ? "alice-row alice-row-all" : "alice-row"));
     const cell = el("span", "more" in c ? "alice-cell alice-more" : "alice-cell");
-    cell.dataset.shown = "1";
+    cell.dataset.shown = shown === undefined || i < shown ? "1" : "0";
     if ("more" in c) cell.textContent = `…ほか ${c.more} 枚…`;
     else {
       cell.dataset.tile = c.step.tile;
       cell.append(tiles.render(c.step.tile), el("span", "alice-hit", aliceStepText(c.step.hits, null).replace("+", "＋")), el("span", "alice-fall", c.step.fall ? "転落" : ""));
     }
-    row.append(cell);
-  }
-  box.append(head, row);
+    rows.at(-1)!.append(cell);
+  });
+  box.append(head, ...rows);
   return box;
 }
 
@@ -166,7 +214,7 @@ function aliceEl(f: FeverHora, tiles: TileRenderer): HTMLElement | null {
  * brief は同時のロンの前の方の和了：人と点だけ（中身は 1 つ前の窓で見せた。全部を 2 つ並べると配信の画面で切れる）。
  * 点は牌譜の値。null なら今までの形で描く
  */
-function linearHoraEl(view: TableView, h: Hora, tiles: TileRenderer, places: number, head: HTMLElement, brief: boolean): HTMLElement[] | null {
+function linearHoraEl(view: TableView, h: Hora, tiles: TileRenderer, places: number, head: HTMLElement, brief: boolean, more: ResultMore = {}): HTMLElement[] | null {
   const f = readHora(h);
   const text = hanLinearText(f, scoringNow());
   if (text === null) return null;
@@ -175,35 +223,36 @@ function linearHoraEl(view: TableView, h: Hora, tiles: TileRenderer, places: num
     head.append(el("span", "result-linear", text));
     return [head];
   }
-  const alice = aliceEl(f, tiles);
+  const alice = aliceEl(f, tiles, more.aliceAll ?? !!more.stage, more.stage?.alice);
   const sum = el("div", "result-sum", h.yakuman > 0 ? "合計 役満" : `合計 ${h.han} 翻`);
   const value = el("div", "result-value after-flip");
   value.append(el("span", "result-linear", text));
   if (h.pao !== undefined) value.append(el("span", "result-pao", `包：${seatName(view, h.pao)}`));
-  return [head, handEl(h, tiles, places), indicatorsEl(view, h, tiles), ...yakuEls(h), ...(alice ? [alice] : []), sum, value];
+  return [head, handEl(h, tiles, places), indicatorsEl(view, h, tiles, more.stage), ...yakuEls(h, more.stage), ...(alice ? [alice] : []), sum, value];
 }
 
-function horaEl(view: TableView, h: Hora, tiles: TileRenderer, places: number, brief: boolean): HTMLElement {
+function horaEl(view: TableView, h: Hora, tiles: TileRenderer, places: number, brief: boolean, more: ResultMore = {}): HTMLElement {
   const box = el("section", "result-hora");
   box.dataset.actor = String(h.actor);
   const how = h.actor === h.target ? "ツモ" : `ロン ← ${seatName(view, h.target)}`;
   const head = el("div", "result-head");
   head.append(el("span", "result-who", seatName(view, h.actor)), el("span", "result-how", how));
-  const linear = linearHoraEl(view, h, tiles, places, head, brief);
+  const linear = linearHoraEl(view, h, tiles, places, head, brief, more);
   if (linear) {
     box.append(...linear);
     return box;
   }
   box.append(head);
   const name = limitName(h);
-  const value = el("div", "result-value");
+  // 演出の窓では、点（点数・支払い）は演出が終わるまで場所だけ取る（after-flip。符のないルールと同じ）
+  const value = el("div", more.stage ? "result-value after-flip" : "result-value");
   if (name) value.append(el("span", "result-limit", name));
   value.append(el("span", "result-points", `${h.points.toLocaleString("ja-JP")}点`));
   if (h.pao !== undefined) value.append(el("span", "result-pao", `包：${seatName(view, h.pao)}`));
   box.append(value);
   // 支払いの書き方（ツモ）と、本場・供託の分（牌譜の deltas から分ける。点数は計算しない）
   const pay = horaPayments(h, view.oya);
-  const payRow = el("div", "result-pay");
+  const payRow = el("div", more.stage ? "result-pay after-flip" : "result-pay");
   payRow.dataset.part = "payments";
   if (pay.text) payRow.append(el("span", "pay-text", pay.text));
   else if (h.actor === h.target || h.pao !== undefined)
@@ -211,11 +260,11 @@ function horaEl(view: TableView, h: Hora, tiles: TileRenderer, places: number, b
   if (pay.honba > 0) payRow.append(el("span", "pay-extra pay-honba", `本場 +${pay.honba.toLocaleString("ja-JP")}`));
   if (pay.kyotaku > 0) payRow.append(el("span", "pay-extra pay-kyotaku", `供託 +${pay.kyotaku.toLocaleString("ja-JP")}`));
   if (payRow.childElementCount > 0) box.append(payRow);
-  box.append(handEl(h, tiles, places), ...yakuEls(h));
+  box.append(handEl(h, tiles, places), ...yakuEls(h, more.stage));
   const sum = el("div", "result-sum");
   sum.append(el("span", "", h.yakuman > 0 ? `役満 ×${h.yakuman}` : `${h.han}翻 ${h.fu}符`));
   box.append(sum);
-  box.append(indicatorsEl(view, h, tiles));
+  box.append(indicatorsEl(view, h, tiles, more.stage));
   return box;
 }
 
@@ -225,7 +274,7 @@ function horaEl(view: TableView, h: Hora, tiles: TileRenderer, places: number, b
  * 点の移動もその和了までの合計（1 人ずつ順に出す画面のため。2026-12-17 オーナー）。省けば全部の和了（最後の和了を全部出す）
  * places は席の場所の数（layout.ts の seatPlaces：和了形の副露も、卓の上と同じ横向きにする）
  */
-export function resultEl(view: TableView, tiles: TileRenderer, onClose?: () => void, hidden: (seat: number) => boolean = () => false, places = view.seats.length, buttons?: ResultButton[], aliceShown?: number, hora?: number): HTMLElement {
+export function resultEl(view: TableView, tiles: TileRenderer, onClose?: () => void, hidden: (seat: number) => boolean = () => false, places = view.seats.length, buttons?: ResultButton[], aliceShown?: number, hora?: number, more: ResultMore = {}): HTMLElement {
   const r = view.result;
   const box = el("div", "result");
   box.dataset.part = "result";
@@ -235,13 +284,19 @@ export function resultEl(view: TableView, tiles: TileRenderer, onClose?: () => v
     box.dataset.kind = "hora";
     noteFeverDouble(view);
     const horas = horasUpTo(r.horas, hora);
-    horas.forEach((h, i) => box.append(horaEl(view, h, tiles, places, i < horas.length - 1)));
+    // 演出（stage・aliceAll）は、全部出す和了（最後）にだけ
+    horas.forEach((h, i) => box.append(horaEl(view, h, tiles, places, i < horas.length - 1, i === horas.length - 1 ? more : {})));
     const total = new Array<number>(n).fill(0);
     for (const h of horas) h.deltas.forEach((d, i) => (total[i] = (total[i] ?? 0) + d));
     const last = horas[horas.length - 1]!;
     const deltas = deltasEl(view, total, last.scores);
     box.append(deltas);
-    if (scoringNow().hanLinear) {
+    if (more.stage) {
+      // 演出の窓：形は stage だけで決める（aliceShown は見ない）
+      deltas.classList.add("after-flip");
+      box.dataset.stage = "1";
+      box.dataset.alice = more.stage.done ? "done" : "flipping";
+    } else if (scoringNow().hanLinear) {
       deltas.classList.add("after-flip");
       box.dataset.alice = "done";
       const outer = document.createDocumentFragment();
@@ -268,10 +323,28 @@ export function resultEl(view: TableView, tiles: TileRenderer, onClose?: () => v
       else row.append(el("span", "ind-none", t ? "（手牌は非公開）" : ""));
       list.append(row);
     });
-    box.append(list, deltasEl(view, k.deltas, k.scores));
+    // フィーバーに入った局の流局の聴牌賞（ryukyoku.tenpai_bonus。欄のある牌譜だけ。増減に含まれている。オーナー 2026-12-19）
+    if (k.tenpai_bonus) box.append(list, tenpaiBonusEl(view, k.tenpai_bonus), deltasEl(view, k.deltas, k.scores));
+    else box.append(list, deltasEl(view, k.deltas, k.scores));
+    if (more.stage) box.dataset.stage = "1";
   }
-  box.append(footer(onClose, buttons));
+  box.append(footer(onClose, buttons, more.note));
   return box;
+}
+
+/** 聴牌賞の 1 行：動いた席と点。動きがなければ「動きなし」（フィーバーの人が和了した局など、LOG_FORMAT §4.7） */
+function tenpaiBonusEl(view: TableView, bonus: number[]): HTMLElement {
+  const row = el("div", "result-tenpai-bonus");
+  row.dataset.part = "tenpai-bonus";
+  row.append(el("span", "tb-label", "聴牌賞"));
+  const moved = bonus.flatMap((b, i) => (b !== 0 ? [i] : []));
+  if (moved.length === 0) row.append(el("span", "ind-none", "動きなし"));
+  for (const i of moved) {
+    const b = bonus[i]!;
+    row.append(el("span", `tb-item ${b > 0 ? "delta-plus" : "delta-minus"}`, `${seatName(view, i)} ${signed(b)}`));
+  }
+  row.append(el("span", "tb-note", "（下の増減に含む）"));
+  return row;
 }
 
 /** 対局の終わりの窓：順位・点数・精算 */

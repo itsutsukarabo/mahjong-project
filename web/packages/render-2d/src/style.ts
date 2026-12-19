@@ -1,4 +1,5 @@
 import { TILE_STYLE } from "./tile-art";
+import { SHOW_URA_MS } from "@mj/table-model";
 
 /**
  * 字の下限の口（GAME_UI §8.4-13、2026-12-14 オーナー）：CSS の変数 --mj-min-font（画面の座標の px）。
@@ -273,6 +274,20 @@ export const css = `
 .final-rank { font-weight: 800; }
 .final-tobi { color: #c62f28; font-size: ${minFont("11px")}; }
 .result-buttons { display: flex; justify-content: flex-end; gap: 10px; }
+/* 対戦の窓の口（GAME_FRIEND_FLOW §7.1）：渡した時だけ出る要素。配信・牌譜再生の窓には出ない */
+.result-note { margin-right: auto; align-self: center; font-size: ${minFont("13px")}; color: #5a6270; }
+.result-close:disabled { cursor: default; opacity: 0.55; }
+.ura-cell { display: inline-flex; }
+.ura-cell[data-shown="0"] .ura-face, .ura-cell[data-shown="1"] .ura-back { display: none; }
+.ura-cell[data-shown="1"] .ura-face { animation: ura-flip ${SHOW_URA_MS - 100}ms ease-out; }
+@keyframes ura-flip { from { transform: scaleX(0); } to { transform: none; } }
+.dora-ura[data-lit="0"] { opacity: 0.2; }
+.dora-ura { transition: opacity 200ms ease-out ${SHOW_URA_MS - 100}ms; }
+.alice-row-all { flex-wrap: nowrap; }
+.alice-row-all .alice-cell { flex: 0 0 auto; min-width: 30px; }
+.result-tenpai-bonus { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; font-size: ${minFont("13px")}; font-variant-numeric: tabular-nums; }
+.tb-label { font-weight: 700; }
+.tb-note { font-size: ${minFont("11px")}; color: #8a8f98; }
 .result-close {
   align-self: center; font-size: ${minFont("14px")}; padding: 6px 26px; border-radius: 6px; cursor: pointer;
   border: 1px solid #9aa3ad; background: #fff; color: #1c2430;

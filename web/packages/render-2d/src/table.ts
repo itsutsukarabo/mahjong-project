@@ -1,7 +1,7 @@
 // 卓を描く（DOM）。卓の状態（WASM の TableView）と画面の寸法（layout.ts）から要素を作るだけで、
 // 和了判定・点数計算・合法手の判定はしない（原則1）。配置は docs/spec/REPLAY_UI.md §3。
 import type { ReplayMeta, SeatView, TableView } from "@mj/log-types";
-import { type AnnotationLayout, type ChoiceView, type SelectionMode, bandSlots, meldLayout, placeKey } from "@mj/table-model";
+import { type AnnotationLayout, type ChoiceView, type ResultStage, type SelectionMode, bandSlots, meldLayout, placeKey } from "@mj/table-model";
 import { NUKI_CELLS, type NukiSpot, nukiPlace } from "@mj/table-overlay";
 import { tableKindNow } from "./table-kind";
 import { WIND_JA, actionLabel, pct } from "./labels";
@@ -46,6 +46,12 @@ export interface RenderOptions {
   resultHora?: number;
   /** 対局の終わりの窓の下のボタン。渡さなければ今までの「閉じる」 */
   gameEndButtons?: ResultButton[];
+  /** 結果の窓の演出の進み（GAME_FRIEND_FLOW §7.1、対戦の窓。ResultShow の before() の値）。渡すと裏ドラ・アリスをこの形にし、点は done まで見せない。aliceShown より先 */
+  resultStage?: ResultStage;
+  /** アリスを 15 枚まで全部、8 枚ずつの段で見せる（resultStage を渡した時の既定は true。配信は今の 7 こまのまま） */
+  aliceAll?: boolean;
+  /** 結果の窓のボタンの列の左に小さく出す字（「ほかの人を待っています」） */
+  resultNote?: string;
   onSwitchSeat?: (seat: number) => void;
   /** 名札に「段位 —」を出さない席（段位のない打ち手：AI・ボット。配信画面） */
   rankless?: number[];
@@ -698,7 +704,7 @@ export function render(container: HTMLElement, view: TableView, opts: RenderOpti
   if (opts.showGameEnd && opts.meta.game_end) {
     stage.append(gameEndEl(opts.meta, opts.onCloseResult, opts.gameEndButtons));
   } else if (opts.showResult && view.result) {
-    stage.append(resultEl(view, tiles, opts.onCloseResult, (x) => !opts.devMode && x !== opts.viewSeat, view.seats.length, opts.resultButtons, opts.aliceShown, opts.resultHora));
+    stage.append(resultEl(view, tiles, opts.onCloseResult, (x) => !opts.devMode && x !== opts.viewSeat, view.seats.length, opts.resultButtons, opts.aliceShown, opts.resultHora, { stage: opts.resultStage, aliceAll: opts.aliceAll, note: opts.resultNote }));
   }
   if (opts.states) applyStates(stage, opts.states);
   container.replaceChildren(stage);
