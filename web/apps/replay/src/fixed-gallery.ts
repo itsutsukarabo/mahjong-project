@@ -4,7 +4,7 @@
 // ?nuki=N 北以外も抜く卓（フィーバー三麻）で、抜いた牌を N 枚（0〜8）にする ?rows=stream で、対戦だけの行の代わりに配信だけの行を出す
 // ?font=bundled 同梱の字体（@mj/fonts）を読み込んでから描く
 import type { Meld, ReplayMeta, SeatView, TableView } from "@mj/log-types";
-import { type FixedOptions, type FixedScreen, type LayoutOptions, type TileStates, type RenderOptions, applyStates, captureRects, computeMetrics, css, ensureTileSprite, paintOverlay, paintSelfHand, playCues, prepareTiles, render, renderFixed, tableKindNow, useTableRules } from "@mj/render-2d";
+import { type FixedOptions, type FixedScreen, type LayoutOptions, ResultShow, type TileStates, type RenderOptions, applyStates, captureRects, computeMetrics, css, ensureTileSprite, paintOverlay, paintSelfHand, playCues, prepareTiles, render, renderFixed, tableKindNow, useTableRules } from "@mj/render-2d";
 import { type CueOptions, cuesBetween } from "@mj/table-model";
 import { useBundledFont } from "@mj/fonts";
 import { GAME_ROWS_2D, SHARED_ROWS_2D, STREAM_ROWS_2D, actionRows2D, nukiRows, screenFit } from "@mj/table-overlay";
@@ -122,11 +122,20 @@ declare global {
       /** 卓を描かずに、重ねる表示だけ・手前の手牌だけを host に描く */
       overlayOnly(host: HTMLElement, rects: FixedScreen["rects"]): void;
       selfOnly(host: HTMLElement): void;
+      /**
+       * 今の卓の結果の窓を、対戦の窓の演出（ResultShow、GAME_FRIEND_FLOW §7.1）で出す。more は描く時のほかの口（resultButtons など）。
+       * 描き直しても演出は続く（draw を呼ぶと、その時の形で描く）。終わったら body の data-show-done が "1"
+       */
+      resultShow(hora?: number, play?: boolean, more?: Partial<FixedOptions>): void;
+      /** resultShow の窓を、その時の形でもう一度描く（対戦の画面の嶺上のツモのような描き直し） */
+      showRedraw(): void;
       /** 今までの配置（render・computeMetrics）で描く：新しい口を渡したとき・渡さないときの比べ */
       classic(host: HTMLElement, w: number, h: number, more?: Partial<RenderOptions>, layout?: LayoutOptions): void;
     };
   }
 }
+/** 演出の窓を出している間の描き直し（resultShow）。ほかの描き方をしたら消す */
+let redrawShow: (() => void) | null = null;
 window.__fixed = {
   draw,
   view: () => view,
@@ -137,6 +146,15 @@ window.__fixed = {
     draw();
     return before ? playCues(screen, before, cuesBetween(prev, v, cue), { duration: 2000, scale }) : 0;
   },
+  resultShow(hora, play = true, more = {}) {
+    document.body.dataset.showDone = "0";
+    const show = new ResultShow(() => (document.body.dataset.showDone = "1"));
+    const paint = () => draw({ showResult: true, resultHora: hora, resultStage: show.before(view, true, play, hora), ...more });
+    paint();
+    show.after(screen);
+    redrawShow = paint;
+  },
+  showRedraw: () => redrawShow?.(),
   scale: () => scale,
   rules: async (r) => useTableRules(r as Parameters<typeof useTableRules>[0]),
   tile: (key) => last.anchors.tile(key),

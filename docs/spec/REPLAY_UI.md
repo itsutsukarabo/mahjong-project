@@ -224,9 +224,17 @@ playCues(screen, before, cuesBetween(prev, view, …), { duration, scale });
   - **1 人ずつ順に出す口**（2026-12-17 オーナー。対戦のフィーバーのルールの卓で使う）：`RenderOptions`・`FixedOptions` の `resultHora`（`result.horas` の番号、0 から）。その和了までの窓を出す：1 人目の窓（0）は 1 人目の全部だけで、2 人目のことは出さない。2 人目の窓（1）は、1 人目が 1 行・2 人目が全部。点の移動もその和了までの合計。めくりのこまの数は `aliceCount(view, resultHora)`。ない番号は例外。渡さなければ今までの形（牌譜再生・配信は渡さない）。配信の今までの配置の 1280×720 では、2 人目の窓が一番長いとき（役 8 つ・めくり 7 枚・1 人目の行が 2 行）に窓の下の余白 12px のうち 7px が足りないが、字と牌は切れないのでこのまま（2026-12-17 オーナー）
   - フィーバー中（誰かのフィーバーリーチが成り立った後＝`SeatView.fever` がある）の同時の和了は、ルールでは起きない。並んでいたら窓は止めずに出し、ブラウザーの記録に `console.warn` で 1 回残す（render-2d の `feverDouble`）
 - 流局：種類、各席の聴牌・ノーテンと公開された手牌（`ryukyoku.hands`、非公開は「手牌は非公開」）、点数の増減。他家の手牌を伏せているとき（§5.5）は、伏せた席のノーテンの手を出さない（全情報版の牌譜には書かれているが、公開情報版にはない）
+- **聴牌賞**（2026-12-19 オーナー、GAME_FRIEND_FLOW §7.1）：フィーバーに入った局の流局（牌譜に `ryukyoku.tenpai_bonus` がある時だけ）は、点数の増減の上に「聴牌賞」の 1 行（動いた席と点、動きがなければ「動きなし」、「（下の増減に含む）」）。点は `deltas` に含まれているので足し直さない（LOG_FORMAT §4.7）。配信・牌譜再生・対戦の全部の窓に出る
 - 対局の終わり（最後の時点）：順位・名前・点数・精算（`game_end.settlement`）、祝儀（0 以外があるときだけ）、飛び
 - 閉じるボタン（Esc でも閉じる）。閉じたら同じ局の同じ結果では出さない。見分ける鍵は局・今出ている和了の数・流局で、フィーバーの局ではその局で何回目の和了か（`horas_in_kyoku` の数）も足す（render-2d の `resultKey`。牌譜再生・配信で同じもの）ので、和了のたびに出る（2026-12-17。前は 2 回目からの窓が出なかった）
 - **画面ごとのボタンを渡す口**（2026-12-14、GAME_UI §8.4-12・§9.14-8）：`RenderOptions`・`FixedOptions` の `resultButtons`（局の結果の窓）・`gameEndButtons`（対局の終わりの窓）に `{ label, onClick, id? }` の列を渡すと、「閉じる」の代わりに窓の右下に並べる（対戦は「次の局へ」）。渡さなければ今までの「閉じる」（`onCloseResult`）。牌譜再生・配信の画面は渡さない
+- **対戦の窓の口**（2026-12-19 オーナー、GAME_FRIEND_FLOW §7.1・§7.2。どれも渡した時だけ効く。渡さなければ今の DOM のまま＝配信・牌譜再生は変わらない）
+  - `RenderOptions`・`FixedOptions` の `resultStage`（`{ ura, alice, done }`、@mj/table-model の `ResultStage`）：全部出す和了の裏ドラ表示牌を `ura` 枚目まで表・残りは裏（`.ura-cell` の `data-shown`）、「裏ドラ N」は全部返すまで薄く（`.dora-ura` の `data-lit`）、アリスは `alice` 枚目まで、点（点数・支払い・点の移動）は `done` まで場所だけ取って見せない。窓は作り直さずに `showStage(root, stage)` で替える。進めるのは `ResultShow`（使い方は `AliceFlip` と同じ：描く前に `before(view, visible, play, hora?)` の値を `resultStage` に渡し、描いた後に `after(root)`。`play` が false なら最初から最後の形。終わったら構える時に渡した関数を 1 回呼ぶ）。時間割は @mj/table-model の `showSteps`（下の式）
+  - `aliceAll`：アリスを省かずに 15 枚まで全部、8 枚ずつの段で（15 枚なら 8 ＋ 7。`resultStage` を渡した時の既定は true）。配信・牌譜再生は今の 7 こま
+  - `ResultButton` の `count`（「OK（5）」の形。部品は数えない。字を替えるのは外から、ボタンの id で）・`disabled`。`resultNote`：ボタンの列の左に小さく出す字（「ほかの人を待っています」）
+  - OK のない窓は `resultButtons: []`、ダブロンは今の `resultHora` のまま（前の和了は 1 行）
+  - **演出の長さの式**は @mj/table-model の `result-show.ts` だけに置く（DOM を使わないので、対戦のサーバー〔Node〕も同じ式を呼ぶ）：窓が出る 300 ms → 裏ドラを 1 枚 400 ms → アリスを 1 枚 min(160, 2400 ÷ 枚数) ms → 点が出る 300 ms（`showMs`。流局と演出なしは 0）。入力は牌譜の和了の行の `ura_indicators`・`alice_flipped` の枚数だけ（`showInputOf`）。待ちは `resultWaitMs(窓の列, RESULT_WAIT)`：最後でない窓は「演出 ＋ 2 秒」、最後の窓は「演出 ＋ 5 秒 ＋ 余り 7 秒」、③-4（フィーバー中の和了）は `FEVER_WIN_WAIT` で「演出 ＋ 2 秒」。今までのめくりの数（`ALICE_STEP_MS` 350・`ALICE_TOTAL_MS` 1200・`ALICE_ALL_MAX` 7・`ALICE_MIN_HOLD_MS` 2000）もここに移した（値は同じ。render-2d は今までの名前で出し直す）
+  - テスト：`tests/result-show.spec.ts`（止めた時計で、式の値の時に形が替わる・15 枚の 2 段・描き直しても続く・演出なし・ボタンと字・聴牌賞の行・口を渡さない窓に新しい部品がない）、`packages/table-model/tests/result-show.test.ts`（式の値と、Node で読めること）、`packages/render-2d/tests/result-stage.test.ts`（`ResultShow` が時間割どおり）。口を足す前と後で配信・牌譜再生の窓の DOM が同じことは `tests/result-dom.spec.ts`（`MJ_RESULT_DUMP=<ファイル>` の時だけ回る。2026-12-19：見本の牌譜 13 本の和了・流局・対局の終わりと手で作った窓 31 の、合わせて 159 の窓のうち、違ったのは聴牌賞の行が足された 5 つだけ）
 - 対局の終わりの順位の列は 40px。飛びの席があるときだけ 76px に広げ、「3位 飛び」を 1 行に入れる（飛びのない窓は今のまま）
 - 自動再生：窓が開いたら min(4s, max(1s, 間隔 × 8)) 止めてから自動で閉じて進む。対局の終わりの窓で止まる
 
