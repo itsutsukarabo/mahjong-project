@@ -79,7 +79,7 @@ impl RankStats {
 /// 待ちの牌の見えない枚数で重み付けした平均（[`RankStats`] と同じ重み。役がなく和了できない待ちは 0 として数える）
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct UraStats {
-    /// 裏ドラの期待翻 ÷ 4（0..=1、1 を超えたら 1）。表示牌 1 枚ごとに 0〜4 翻で切り、表示牌の枚数（1 ＋ 槓の数。槓裏がなければ 1）分足す
+    /// 裏ドラの期待翻 ÷ 4（0..=1、1 を超えたら 1）。表示牌 1 枚ごとに 0〜4 翻で切り、表示牌の枚数（1 ＋ 槓の数。槓裏がなければ 1）分足す。道（ツモ・ロン）ごとの評価で数える
     pub han: f32,
     /// 裏ドラの分布で平均して、和了した後の順位（局の後、終わるなら最終）が、裏なしで和了したときより上になる割合
     pub up: f32,
@@ -749,6 +749,8 @@ impl SeatView {
     ///   オーナー 2026-12-20）から、戻さずにめくる。枚数は `dora.kan_ura` なら今のドラ表示牌と同じ、
     ///   ほかは 1。めくれた表示牌の次の牌の種類が裏ドラ（[`crate::wall::dora_kinds_from_indicator`]）
     /// - 乗る翻はエンジンの数え方（手・副露の牌と、抜いた牌。`yaku.rs` の `dora_items`。オーナー 2026-12-19）
+    /// - 乗る翻は道ごと（ツモかロンか）の評価で数える。ツモだけ役満になる形（四暗刻のシャンポン待ち）では、ツモの道は 0 翻で、ロンの道に乗る
+    ///   （2026-12-20 に直した。前はどの道もツモの評価だった）
     /// - 順位が上がる割合は、乗る翻の数で種類を組に分けて多変量超幾何で正確に数える。点は本物の和了の点（`hora_deltas`、本場・供託を含む）。
     ///   一発・海底などの状況は入れない（[`Self::win_outlook_v3`] と同じ）
     pub fn ura_outlook(
@@ -784,79 +786,74 @@ impl SeatView {
                 .map(|y| y.han)
                 .sum()
         };
-        let (mut wsum, mut han_acc) = (0f64, 0f64);
+        let (mut wsum, mut han_acc) = (0f64, [0f64; WIN_WAYS]);
         let mut up_acc = [0f64; WIN_WAYS];
+        fn choose(n: u32, k: usize) -> f64 {
+            let k = k as u32;
+            if k > n {
+                return 0.0;
+            }
+            (0..k).fold(1.0, |a, i| a * f64::from(n - i) / f64::from(i + 1))
+        }
+        fn walk(
+            classes: &[(u8, u32, TileKind)],
+            i: usize,
+            left: usize,
+            p: f64,
+            list: &mut Vec<TileKind>,
+            out: &mut Vec<(f64, Vec<TileKind>)>,
+        ) {
+            if i == classes.len() {
+                if left == 0 {
+                    out.push((p, list.clone()));
+                }
+                return;
+            }
+            let (_, m, kk) = classes[i];
+            for take in 0..=left.min(m as usize) {
+                for _ in 0..take {
+                    list.push(kk);
+                }
+                walk(classes, i + 1, left - take, p * choose(m, take), list, out);
+                list.truncate(list.len() - take);
+            }
+        }
         for w in agari::mask_kinds(waits) {
             let c = unseen[w.index()];
             if c == 0 {
                 continue;
             }
             let cw = f64::from(c);
-            wsum += cw;
             let mut pool = unseen;
             pool[w.index()] -= 1;
-            // 乗る翻ごとの組：(翻, 枚数, その組の種類の 1 つ)
-            let mut classes: Vec<(u8, u32, TileKind)> = Vec::new();
-            let mut total = 0u32;
-            for k in 0..NUM_KINDS {
-                let kk = TileKind::new(k as u8).expect("kind");
-                if pool[k] == 0 || !crate::wall::kind_in_use(rules.tiles.manzu, kk) {
-                    continue;
+            // 乗る翻ごとの組：(翻, 枚数, その組の種類の 1 つ)。ツモとロンで別に分ける（ツモだけ役満になる形〔四暗刻のシャンポン待ち〕では、
+            // ツモに裏が乗らずロンに乗る。2026-12-20 に直した）
+            let classes_of = |tsumo: bool| -> (Vec<(u8, u32, TileKind)>, u32) {
+                let mut classes: Vec<(u8, u32, TileKind)> = Vec::new();
+                let mut total = 0u32;
+                for k in 0..NUM_KINDS {
+                    let kk = TileKind::new(k as u8).expect("kind");
+                    if pool[k] == 0 || !crate::wall::kind_in_use(rules.tiles.manzu, kk) {
+                        continue;
+                    }
+                    let Some(r) = self.win_eval_in(rules, hand, w, tsumo, kind, 0, None, &[kk])
+                    else {
+                        continue;
+                    };
+                    let h = ura_han(&r);
+                    total += u32::from(pool[k]);
+                    match classes.iter_mut().find(|x| x.0 == h) {
+                        Some(x) => x.1 += u32::from(pool[k]),
+                        None => classes.push((h, u32::from(pool[k]), kk)),
+                    }
                 }
-                let Some(r) = self.win_eval_in(rules, hand, w, true, kind, 0, None, &[kk]) else {
-                    continue;
-                };
-                let h = ura_han(&r);
-                total += u32::from(pool[k]);
-                match classes.iter_mut().find(|x| x.0 == h) {
-                    Some(x) => x.1 += u32::from(pool[k]),
-                    None => classes.push((h, u32::from(pool[k]), kk)),
-                }
-            }
-            if total == 0 || (total as usize) < n_ind {
+                (classes, total)
+            };
+            wsum += cw;
+            let by_tsumo = [classes_of(false), classes_of(true)];
+            if by_tsumo[1].1 == 0 || (by_tsumo[1].1 as usize) < n_ind {
                 continue;
             }
-            // 期待翻：1 枚あたりの期待値（4 翻で切る）× 枚数（戻さずにめくっても 1 枚ごとの分布は同じ）
-            let per: f64 = classes
-                .iter()
-                .map(|&(h, m, _)| f64::from(h.min(4)) * f64::from(m))
-                .sum::<f64>()
-                / f64::from(total);
-            han_acc += cw * per * n_ind as f64;
-            // 組ごとの枚数の組み合わせ（多変量超幾何）：(確率, 裏の表示牌の代表の並び)
-            let mut comps: Vec<(f64, Vec<TileKind>)> = Vec::new();
-            fn choose(n: u32, k: usize) -> f64 {
-                let k = k as u32;
-                if k > n {
-                    return 0.0;
-                }
-                (0..k).fold(1.0, |a, i| a * f64::from(n - i) / f64::from(i + 1))
-            }
-            fn walk(
-                classes: &[(u8, u32, TileKind)],
-                i: usize,
-                left: usize,
-                p: f64,
-                list: &mut Vec<TileKind>,
-                out: &mut Vec<(f64, Vec<TileKind>)>,
-            ) {
-                if i == classes.len() {
-                    if left == 0 {
-                        out.push((p, list.clone()));
-                    }
-                    return;
-                }
-                let (_, m, kk) = classes[i];
-                for take in 0..=left.min(m as usize) {
-                    for _ in 0..take {
-                        list.push(kk);
-                    }
-                    walk(classes, i + 1, left - take, p * choose(m, take), list, out);
-                    list.truncate(list.len() - take);
-                }
-            }
-            walk(&classes, 0, n_ind, 1.0, &mut Vec::new(), &mut comps);
-            let all = choose(total, n_ind);
             for way in 0..WIN_WAYS {
                 let loser = match way {
                     0 => None,
@@ -864,6 +861,24 @@ impl SeatView {
                     _ => continue,
                 };
                 let tsumo = loser.is_none();
+                let (classes, total) = (
+                    &by_tsumo[usize::from(tsumo)].0,
+                    by_tsumo[usize::from(tsumo)].1,
+                );
+                if total == 0 || (total as usize) < n_ind {
+                    continue;
+                }
+                let all = choose(total, n_ind);
+                // 期待翻：1 枚あたりの期待値（4 翻で切る）× 枚数（戻さずにめくっても 1 枚ごとの分布は同じ）
+                let per: f64 = classes
+                    .iter()
+                    .map(|&(h, m, _)| f64::from(h.min(4)) * f64::from(m))
+                    .sum::<f64>()
+                    / f64::from(total);
+                han_acc[way] += cw * per * n_ind as f64;
+                // 組ごとの枚数の組み合わせ（多変量超幾何）：(確率, 裏の表示牌の代表の並び)
+                let mut comps: Vec<(f64, Vec<TileKind>)> = Vec::new();
+                walk(classes, 0, n_ind, 1.0, &mut Vec::new(), &mut comps);
                 let rank_of = |ura: &[TileKind]| -> Option<u8> {
                     let r = self.win_eval_in(rules, hand, w, tsumo, kind, 0, None, ura)?;
                     let (_, _, rk) =
@@ -902,7 +917,7 @@ impl SeatView {
                 continue;
             }
             out[way] = UraStats {
-                han: (han_acc / wsum / 4.0).min(1.0) as f32,
+                han: (han_acc[way] / wsum / 4.0).min(1.0) as f32,
                 up: (up_acc[way] / wsum) as f32,
             };
         }

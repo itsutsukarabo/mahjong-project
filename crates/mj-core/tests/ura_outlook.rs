@@ -10,15 +10,15 @@
 //!   本物の点（`win_now_with_ura`）で数える（`ura_outlook` の中の計算とは別の道）
 //! - 見えない牌は山の牌を 1 枚ずつ数える（フィ萬・バ萬は 2 枚。`ura_outlook` は `SeatView::unseen_in`、オーナー 2026-12-20）。
 //!   宣言するとフィーバーになる立直の和了は、フィーバーの人のレーキで数える。純カラの立直（フィーバー三麻の `pure_karaten_riichi`）は None。
-//!   どちらも 300 個ずつ集めると出る場面（30 個では出ない）。300 個では、ツモで四暗刻になる形のロンの `up` が合わない
-//!   （`ura_outlook` は乗る翻をツモの評価で組に分けるので、役満で裏の乗らないツモの組にロンの道も入る。2026-12-20 に報告、直すのは待ち）
+//!   どちらも場面を 300 個ずつ集めると出る（30 個では出ない）。乗る翻はツモとロンで別に数える（ツモだけ役満になる形、
+//!   `ura_outlook_counts_ron_apart_from_a_yakuman_tsumo`。2026-12-20）
 //! - 天鳳三麻・雀魂三麻・フィーバー三麻。順位が上がる場面（`up` > 0）が、どのルールでも 1 つ以上ある。フィーバー三麻の自己対戦は
 //!   全員 0 点の最初の局で終わることが多く、和了すれば裏によらず 1 位なので、自分を 4〜24 点（フィーバーの点の単位。和了 1 回で 9〜24 点ほど動く）下げた卓で数える
 
 #![allow(clippy::needless_range_loop)] // 牌の種類・道の番号で複数の配列を同時に引く
 
 use mj_core::action::Action;
-use mj_core::game::{Game, WallSource};
+use mj_core::game::{Game, TableState, WallSource};
 use mj_core::kyoku::{FeverSeen, SeatView, TableView, UraStats, WIN_WAYS, WinSituation};
 use mj_core::policy::greedy_choice;
 use mj_core::rules::{Rules, presets};
@@ -188,7 +188,7 @@ struct Truth<'a> {
     c: &'a Case,
     t: TableView,
     waits: Vec<TileKind>,
-    one: HashMap<(usize, usize), u8>,
+    one: HashMap<(usize, usize, bool), u8>,
     rank: HashMap<(usize, usize, Vec<usize>), Option<u8>>,
 }
 
@@ -215,19 +215,22 @@ impl<'a> Truth<'a> {
             rank: HashMap::new(),
         }
     }
-    /// 表示牌 1 枚の裏の翻
-    fn han1(&mut self, w: TileKind, ind: TileKind) -> u8 {
+    /// 表示牌 1 枚の裏の翻（ツモかロンか。ツモだけ役満になる形では、ツモに裏が乗らない）
+    fn han1(&mut self, w: TileKind, ind: TileKind, tsumo: bool) -> u8 {
         let (rules, c) = (self.rules, self.c);
-        *self.one.entry((w.index(), ind.index())).or_insert_with(|| {
-            c.v.win_result_with_ura(rules, &c.hand, w, true, c.kind(), &[ind])
-                .map_or(0, |r| {
-                    r.yaku
-                        .iter()
-                        .filter(|y| y.yaku == Yaku::Ura)
-                        .map(|y| y.han)
-                        .sum()
-                })
-        })
+        *self
+            .one
+            .entry((w.index(), ind.index(), tsumo))
+            .or_insert_with(|| {
+                c.v.win_result_with_ura(rules, &c.hand, w, tsumo, c.kind(), &[ind])
+                    .map_or(0, |r| {
+                        r.yaku
+                            .iter()
+                            .filter(|y| y.yaku == Yaku::Ura)
+                            .map(|y| y.han)
+                            .sum()
+                    })
+            })
     }
     /// 道 `way` で和了した後の順位
     fn rank(&mut self, w: TileKind, way: usize, ura: &[TileKind]) -> Option<u8> {
@@ -276,7 +279,7 @@ impl<'a> Truth<'a> {
     /// 全部の並びを数え上げる（表示牌 `n` 枚、1 か 2）
     fn exact(&mut self, n: usize) -> [UraStats; WIN_WAYS] {
         let pool = self.pool();
-        let (mut wsum, mut han) = (0f64, 0f64);
+        let (mut wsum, mut han) = (0f64, [0f64; WIN_WAYS]);
         let mut up = [0f64; WIN_WAYS];
         for w in self.waits.clone() {
             let cw = f64::from(pool[w.index()]);
@@ -309,11 +312,13 @@ impl<'a> Truth<'a> {
             }
             let plain: Vec<Option<u8>> =
                 (0..self.ways()).map(|way| self.rank(w, way, &[])).collect();
-            let mut h = 0f64;
+            let mut h = [0f64; WIN_WAYS];
             let mut u = [0f64; WIN_WAYS];
             for (pr, seq) in &seqs {
-                let s: u8 = seq.iter().map(|&x| self.han1(w, x).min(4)).sum();
-                h += pr * f64::from(s);
+                for way in 0..self.ways() {
+                    let s: u8 = seq.iter().map(|&x| self.han1(w, x, way == 0).min(4)).sum();
+                    h[way] += pr * f64::from(s);
+                }
                 for way in 0..self.ways() {
                     if let (Some(r), Some(p0)) = (self.rank(w, way, seq), plain[way])
                         && r < p0
@@ -322,7 +327,9 @@ impl<'a> Truth<'a> {
                     }
                 }
             }
-            han += cw * h;
+            for way in 0..WIN_WAYS {
+                han[way] += cw * h[way];
+            }
             for way in 0..WIN_WAYS {
                 up[way] += cw * u[way];
             }
@@ -335,10 +342,10 @@ impl<'a> Truth<'a> {
         let tiles: Vec<usize> = (0..NUM_KINDS)
             .flat_map(|k| std::iter::repeat_n(k, usize::from(pool[k])))
             .collect();
-        let (mut got, mut han) = (0f64, 0f64);
+        let (mut got, mut han) = (0f64, [0f64; WIN_WAYS]);
         let mut up = [0f64; WIN_WAYS];
         if self.waits.iter().all(|w| pool[w.index()] == 0) {
-            return self.finish(0.0, 0.0, up);
+            return self.finish(0.0, han, up);
         }
         while (got as usize) < draws {
             let mut bag = tiles.clone();
@@ -353,10 +360,12 @@ impl<'a> Truth<'a> {
                 ura.push(TileKind::new(bag.swap_remove(j) as u8).unwrap());
             }
             got += 1.0;
-            han += ura
-                .iter()
-                .map(|&x| f64::from(self.han1(w, x).min(4)))
-                .sum::<f64>();
+            for way in 0..self.ways() {
+                han[way] += ura
+                    .iter()
+                    .map(|&x| f64::from(self.han1(w, x, way == 0).min(4)))
+                    .sum::<f64>();
+            }
             for way in 0..self.ways() {
                 if let (Some(r), Some(p0)) = (self.rank(w, way, &ura), self.rank(w, way, &[]))
                     && r < p0
@@ -367,14 +376,14 @@ impl<'a> Truth<'a> {
         }
         self.finish(got, han, up)
     }
-    fn finish(&self, wsum: f64, han: f64, up: [f64; WIN_WAYS]) -> [UraStats; WIN_WAYS] {
+    fn finish(&self, wsum: f64, han: [f64; WIN_WAYS], up: [f64; WIN_WAYS]) -> [UraStats; WIN_WAYS] {
         let mut out = [UraStats::default(); WIN_WAYS];
         if wsum == 0.0 {
             return out;
         }
         for way in 0..self.ways() {
             out[way] = UraStats {
-                han: (han / wsum / 4.0).min(1.0) as f32,
+                han: (han[way] / wsum / 4.0).min(1.0) as f32,
                 up: (up[way] / wsum) as f32,
             };
         }
@@ -416,7 +425,7 @@ fn close(a: &[UraStats; WIN_WAYS], b: &[UraStats; WIN_WAYS], tol: [f32; 2], what
 }
 
 fn run(name: &str, rules: Rules, uneven: bool) {
-    let all = cases(&rules, 30, uneven);
+    let all = cases(&rules, 300, uneven);
     let mut rng = ChaCha8Rng::seed_from_u64(20261219);
     let (mut ups, mut hans, mut karaten) = (0usize, 0usize, 0usize);
     for (i, c) in all.iter().enumerate() {
@@ -528,4 +537,62 @@ fn ura_outlook_is_none_where_it_does_not_apply() {
         }
     }
     assert!(checked > 0);
+}
+
+/// ツモなら四暗刻（役満で裏が乗らない）、ロンなら四暗刻にならず裏が乗る形（シャンポン待ち。2026-12-20 に見つけた case 226 の形）。
+/// 乗る翻はツモとロンで別に数える：ツモの道は 0 翻、ロンの道は配り直しの数え上げと同じ（前は全部の道をツモの評価で組に分けて 0 にしていた）
+#[test]
+fn ura_outlook_counts_ron_apart_from_a_yakuman_tsumo() {
+    for (rules, scores) in [
+        (presets::tenhou_sanma(), vec![35_000, 35_000, 35_000]),
+        (presets::fever_sanma(), vec![7, -14, 7]),
+    ] {
+        // 222p 33p 777p 發發 中中中：3p・發のシャンポン待ち。表示牌は 9s（裏ドラは 1s、手にない）
+        let mut hand = [0u8; NUM_KINDS];
+        for (k, c) in [(10, 3), (11, 2), (16, 3), (32, 2), (33, 3)] {
+            hand[k] = c;
+        }
+        let mut seen = hand;
+        seen[26] += 1;
+        let v = SeatView {
+            hand,
+            sets: Vec::new(),
+            closed: true,
+            seen,
+            dora_indicators: vec![TileKind::new(26).unwrap()],
+            bakaze: TileKind::new(27).unwrap(),
+            jikaze: TileKind::new(29).unwrap(),
+            oya: false,
+            aka: 0,
+            kita: 0,
+            riichi_genbutsu: Vec::new(),
+            ext: Default::default(),
+        };
+        let mut start = TableState::start(&rules);
+        start.scores = scores.clone();
+        let c = Case {
+            hand,
+            v,
+            t: TableView {
+                start,
+                scores,
+                kyotaku: 0,
+                seat: 1,
+            },
+            riichi_now: RiichiKind::None,
+            if_declared: RiichiKind::Single,
+        };
+        let have = got(&rules, &c);
+        assert_eq!(have[0].han, 0.0, "ツモは四暗刻で裏が乗らない: {have:?}");
+        assert!(
+            have[1].han > 0.0 && have[2].han > 0.0,
+            "ロンは裏が乗る: {have:?}"
+        );
+        close(
+            &have,
+            &Truth::new(&rules, &c).exact(1),
+            [1e-4, 1e-4],
+            "suuankou shanpon",
+        );
+    }
 }
