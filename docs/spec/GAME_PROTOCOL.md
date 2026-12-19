@@ -275,7 +275,7 @@
   - `room` の席は `{seat, kind, member, name, connected, standin}`。AI の席の `name` は学習したモデルの id（RuleBot なら `null`。上の表の `model` の代わりに、今の席の一覧と同じ `name`）。`games` は F3 で足す
   - `notice {message: "model_reset", seats}`：ホストだけに、`room` の後に送る（ルールを変えて、使えないモデルの席を RuleBot に戻した：Q5）
   - `resumed {room, seat, rules, length, time, over: false}` は残した：`rejoin` で打っている対局に戻った時、`entered`・`seated` の後に送り、続けてそれまでの行の `update`（`from` 0）・時計・窓を送る（今の `resume` の返事と同じ）
-  - ③-1：`start_wait` は 10・9…0 を 1 秒ごと。0 の後もサーバーは `start_check` から 15 秒まで待つ。窓の間に切れた人は待たない（配牌から切れた席）。前の窓・OK のない窓の `start_ok` は捨てる
+  - ③-1：`start_check` の席は `{seat, kind, member, name}`（`member` は人の席のメンバーの番号。くじで席の番号が変わるので、画面は自分の行をこれで見分ける）。`start_wait` は 10・9…0 を 1 秒ごと。0 の後もサーバーは `start_check` から 15 秒まで待つ。窓の間に切れた人は待たない（配牌から切れた席）。前の窓・OK のない窓の `start_ok` は捨てる
   - 対局が終わると、部屋は `waiting` に戻る（座っていた人は座ったまま、席はくじの後の並び）。打っている間も `enter`・`rejoin` で部屋に入れるが、座っていない人には局の行を送らず、`sit` は `started` で断る
   - ホストがいなくても部屋は消さない（だれもいなくなっても 24 時間。サーバーの設定 `MJ_GS_ROOM_IDLE_MIN` の既定を 1440 分に）。同じプレイヤーの番号の `enter` は同じメンバー（入室の鍵を新しくし、前の鍵は使えない）。同じメンバーの別の画面がつなぐと、前の画面を閉じる
   - F2 まで今のまま：`next_kyoku`・`win_wait {kyoku_idx, event_idx, left}`・`win_ok`（§5.6・§5.8）、`log {seat_key}`（終わってから）

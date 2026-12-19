@@ -772,9 +772,11 @@ test("a wrong invite, a full table and a lost server are told in words; the room
   await expect(x.page.locator("#onNote")).toContainText("その部屋はありません");
   // 待機部屋で読み直した人は、同じメンバーのまま、席も残っている
   await b.page.reload();
-  await expect(a.page.locator("#lobbyMembers")).toContainText("B（");
+  await expect(a.page.locator("#lobbyMembers li", { hasText: "B" })).toContainText("いません・席 2");
   await b.page.locator("#onJoin").click();
   await expect(b.page.locator("#lobby")).toBeVisible();
+  await expect(a.page.locator("#lobbyMembers li", { hasText: "B" })).toContainText("います・席 2");
+  await expect(a.page.locator("#lobbyMembers li")).toHaveCount(3);
   await expect(b.page.locator("#lobbySeats")).toContainText("B（あなた）");
   // ホストが出ても部屋は残る。ほかの人は始められず、そのことを知らされる。ホストは「入った部屋」から戻れる
   await a.page.locator("#lobbyLeave").click();

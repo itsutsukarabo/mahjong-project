@@ -66,7 +66,7 @@ export type OnlineMessage =
   /** ホストだけへの知らせ（ルールを変えて、使えないモデルの席を RuleBot に戻した：Q5） */
   | { type: "notice"; message: string; seats: number[] }
   /** ③-1 開始の知らせの窓：くじの後の席。ok が false なら OK のない 2 秒の窓（2 回目） */
-  | { type: "start_check"; seats: { seat: number; name: string | null; kind: "human" | "ai" }[]; ok: boolean }
+  | { type: "start_check"; seats: { seat: number; member: number | null; name: string | null; kind: "human" | "ai" }[]; ok: boolean }
   /** ③-1 の残りの秒（サーバーが数える。画面は 0 が届いたら自分から start_ok を送る） */
   | { type: "start_wait"; left: number }
   /** 対局が始まった。待ちの範囲・種・塩は入れない */

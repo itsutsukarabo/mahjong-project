@@ -239,7 +239,7 @@ describe("hub: the start window (③-1) and back to the room", () => {
     a.lobby({ type: "set_seat", seat: 2, spec: { kind: "ai", model: null } });
     a.lobby({ type: "start" });
     for (const p of [a, b]) {
-      expect(p.of("start_check")).toEqual([{ type: "start_check", ok: true, seats: [{ seat: 0, kind: "human", name: "主" }, { seat: 1, kind: "human", name: "友人" }, { seat: 2, kind: "ai", name: null }] }]);
+      expect(p.of("start_check")).toEqual([{ type: "start_check", ok: true, seats: [{ seat: 0, kind: "human", member: 0, name: "主" }, { seat: 1, kind: "human", member: 1, name: "友人" }, { seat: 2, kind: "ai", member: null, name: null }] }]);
       expect(p.of("start_wait")).toEqual([{ type: "start_wait", left: START_OK_SECONDS }]);
     }
     expect(a.of("room").at(-1)!.state).toBe("playing");
@@ -257,6 +257,15 @@ describe("hub: the start window (③-1) and back to the room", () => {
     expect(watcher.of("start_check")).toEqual([]);
     expect(watcher.of("update")).toEqual([]);
     expect(watcher.of("room").at(-1)!.state).toBe("waiting");
+  });
+
+  it("the window shows the seats after the draw, with the member numbers (the seat numbers change with the draw)", async () => {
+    const { a, b } = seated({ lots: () => [1, 0, 2] });
+    a.lobby({ type: "start" });
+    expect(a.of("start_check")[0]!.seats.map((x) => [x.seat, x.member, x.name])).toEqual([[0, 1, "友人"], [1, 0, "主"], [2, null, null]]);
+    await until(() => a.of("started").length === 1, "started");
+    expect([a.of("started")[0]!.seat, b.of("started")[0]!.seat]).toEqual([1, 0]);
+    await Promise.all([a.ended, b.ended]);
   });
 
   it("a seat with no OK in 15 seconds starts with a stand-in; it plays from its next decision when the person comes back (back)", async () => {

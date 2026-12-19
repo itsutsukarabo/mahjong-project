@@ -399,7 +399,8 @@ export class Hub {
     room.state = "playing";
     this.matches.set(room, match);
     const people = room.seats.flatMap((s, i) => (s.kind === "human" ? [i] : []));
-    const seats = room.seats.map((s, seat) => ({ seat, kind: s.kind, name: s.kind === "human" ? s.name : s.model }));
+    // 席はくじの後。だれが自分かは、画面がメンバーの番号で見分ける（座った時の席の番号はくじで変わる）
+    const seats = room.seats.map((s, seat) => ({ seat, kind: s.kind, member: s.kind === "human" ? s.member : null, name: s.kind === "human" ? s.name : s.model }));
     const shown: ServerMessage = { type: "start_check", seats, ok };
     this.toSeated(room, shown);
     this.broadcastRoom(room);

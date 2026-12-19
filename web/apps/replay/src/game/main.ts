@@ -1252,7 +1252,7 @@ function showStartCheck(m: Extract<OnlineMessage, { type: "start_check" }>): voi
   $("startSeats").replaceChildren(
     ...m.seats.map((s) => {
       const li = document.createElement("li");
-      const who = s.kind === "ai" ? `AI（${screenName(s.name ?? "RuleBot")}）` : s.seat === c.seat ? `${s.name}（あなた）` : (s.name ?? "");
+      const who = s.kind === "ai" ? `AI（${screenName(s.name ?? "RuleBot")}）` : s.member === c.member ? `${s.name}（あなた）` : (s.name ?? "");
       li.append(Object.assign(document.createElement("span"), { textContent: `${["東", "南", "西"][s.seat]}　${who}` }));
       return li;
     }),
