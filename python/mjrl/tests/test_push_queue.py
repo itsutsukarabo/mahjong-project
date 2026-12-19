@@ -65,8 +65,10 @@ class Repos:
         self.queue = tmp / "lock.queue"
         self.wt_root, self.free = tmp / "wt", tmp / "free_mb"
         self.free.write_text("100000", encoding="utf-8")
-        # pre-push フックの中から回ると GIT_DIR などが渡ってくる。残すと本物のリポジトリに触るので、必ず外す
-        self.env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "MJ_PUSH_"))}
+        # pre-push フックの中から回ると GIT_DIR などが渡ってくる。残すと本物のリポジトリに触るので、必ず外す。
+        # 本物の push の検査の中で回ると MJ_CHECK_LOGS（その回の記録のフォルダ）も渡ってくる。残すと、偽の検査が本物の pytest-2.log を
+        # 上書きする（o41 で起きた。オーナー 2026-12-20）ので、MJ_CHECK_ で始まるものも外す
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "MJ_PUSH_", "MJ_CHECK_"))}
         if sys.platform == "win32":
             self.env["PATH"] = str(Path(BASH).parent) + os.pathsep + self.env["PATH"]
         self.env |= {
@@ -330,6 +332,37 @@ def test_session_keeps_working_during_the_check_and_realigns_after_push(repos):
     assert (a / "wip").read_text(encoding="utf-8") == "writing"
     assert set(repos.git(a, "status", "--porcelain").split()) >= {"fa", "wip"}
     assert repos.stashes(a) == ""
+
+
+def test_outer_check_logs_are_left_alone(tmp_path, monkeypatch):
+    """本物の push の検査の中で回るとき（外に MJ_CHECK_LOGS がある）、偽の検査は外の記録を書き替えない。
+    push.sh を通る検査（push.sh が自分の記録のフォルダを渡す）と、フックが直に回す検査（何も渡さない）の両方"""
+    outer = tmp_path / "outer-logs"
+    outer.mkdir()
+    real = "pytest-2: ok  177 passed\n"
+    (outer / "pytest-2.log").write_text(real, encoding="utf-8")
+    monkeypatch.setenv("MJ_CHECK_LOGS", outer.as_posix())
+    monkeypatch.setenv("MJ_CHECK_SOMETHING", "x")
+    (tmp_path / "r").mkdir()
+    repos = Repos(tmp_path / "r")
+    assert not any(k.startswith("MJ_CHECK_") for k in repos.env)
+    a = repos.clone("a")
+    repos.commit(a, "fa")
+    rc, out = repos.finish(repos.start(a))
+    assert rc == 0, out
+    assert "detail ok" in "".join(p.read_text() for p in repos.wt_root.glob("a-*.logs/*/pytest-2.log"))
+    repos.realign(a)
+    repos.commit(a, "fb")
+    rc, out = repos.finish(repos.start(a, "--dry-run"))
+    assert rc == 0, out
+    wt = next(iter(repos.worktrees()))
+    gitdir = Path(repos.git(wt, "rev-parse", "--absolute-git-dir").strip())
+    (gitdir / "mj-checked-tree").write_text("0" * 40 + "\n", encoding="utf-8")
+    r = subprocess.run(["git", "push", "origin", "HEAD:main"], cwd=wt, env=repos.env, capture_output=True, text=True, encoding="utf-8")
+    assert r.returncode == 0, r.stderr
+    assert [x[0] for x in repos.checks()] == ["start", "end", "start", "end"]
+    assert (outer / "pytest-2.log").read_text(encoding="utf-8") == real
+    assert sorted(p.name for p in outer.iterdir()) == ["pytest-2.log"]
 
 
 def test_hook_still_checks_a_tree_that_was_not_checked(repos):
