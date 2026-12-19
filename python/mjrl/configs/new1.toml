@@ -1,0 +1,154 @@
+# 新①（CURRICULUM_V2 §2 の表の 1 行目）の設定の案（2026-12-19。オーナーの了解の前。この設定ではまだ学習を回さない）
+# 決まったことを 1 つにまとめた：§2 の報酬、§6 の観測（版 3、OBS_V3_DESIGN §J.13）、§7 の打ち比べ、§8.1 の学習率、§8.2・§13.6 の EMA、
+# §9.3・§9.4 の門と段の名前、§13.5 のエントロピー。モデルの大きさ・予測の頭は s3d3 と同じ（版 2 の足した欄を版 3 に替える）
+name = "new1"
+purpose = """
+新①：全員 35000 からの 1 局戦（東 1 局）を、ゼロから自分自身だけと打つ。報酬は和了 ＋1、シャンテンの形の報酬 Φ ＝ −0.1 × シャンテン数、γ 0.995（旧 ①-a と同じ）。
+観測は版 3。門（§9.3）：25 更新ごとに前の最良（EMA の重み）と 2,000 牌山 × 6 席の並びで和了率を比べ、3 回続けて有意に勝てなければ終わる（最短 100 更新、最長 240 更新）
+"""
+stop_at_update = 240
+device = "cuda"
+# 旧のどの実験の種とも重ならない値
+seed = 11
+
+[env]
+# 直したルール（D-173。凍結の tenhou-sanma-v1 は旧の段だけ）
+rules = "tenhou-sanma"
+length = "single"
+# 旧 ①-a（s1a6）と同じ卓の数（1 更新の行の数・時間を旧と比べられる）
+tables = 512
+# 旧のどの実験の牌山の種とも重ならない値
+seed = 20261220
+reward = "tenhou-sanma-7dan+"
+
+[model]
+layers = 4
+d_model = 256
+heads = 8
+ff = 1024
+cand_head = true
+cand_hidden = 64
+cand_v2 = true
+cand_kan = true
+predict = true
+predict_v2 = true
+opp_fact_width = 76
+yakuhai_fixed = true
+tenpai_bce = true
+# §6・OBS_V3_DESIGN §J.13（案 M1）：版 3 の観測。版 2 とは一緒に使えない
+obs_v2 = false
+obs_v3 = true
+
+[ppo]
+steps_per_update = 128
+minibatch = 512
+# 旧 ①-a（s1a6、ゼロからの 1 局戦）と同じ。§8.1 の帯もこの値の旧の学習から取った
+epochs = 2
+length_grouped = true
+adv_norm = "batch"
+gamma = 0.995
+lam = 0.95
+clip = 0.2
+# §7：鳴きのエントロピーの下限（D-070）はなくす
+call_ent_coef = 0.0
+# §8.1：ゼロから 3e-4、最初の 10 更新でウォームアップ、下げきった所から lr_final（1/10）のまま。
+# 予定の長さ 134 の 3/4（u100）で 3e-5 に下げきる。3/4 の所を門の最短 gate_min_updates 100 に合わせた（オーナー 2026-12-19、§9.3）。
+# 予定の長さを超えた後（u134〜最長 240）は下限の学習率のまま門を確かめ続ける
+schedule_form = "warmup_floor"
+lr = 3e-4
+lr_final = 3e-5
+warmup_updates = 10
+total_updates = 134
+decay_frac = 0.75
+# §13.5：0.01 を 50 更新、150 更新までに 0.001 へ、以後 0.001
+ent_coef = 0.01
+ent_coef_final = 0.001
+ent_hold = 50
+ent_decay_end = 150
+# §8.1 の 4：報酬の変わらない段（ゼロから）なので価値だけの期間はない
+value_only_updates = 0
+# §8.1 の表の 3e-4（ゼロから）の帯：更新 10〜50 の中央値が外れたら STOP を置いて止まる
+kl_band = [0.0024, 0.042]
+clip_band = [0.027, 0.54]
+band_from = 10
+band_to = 50
+
+[reward]
+stage = "1a"
+stage_name = "新①"
+shanten_coef = 0.1
+
+[pool]
+# §2：自分自身だけ
+self_only = true
+
+[ckpt]
+every = 10
+keep = 3
+model_snapshots = [25, 50, 75, 100, 125, 134, 150, 175, 200, 225, 240]
+
+[samples]
+every = 10
+fresh_half = true
+games = 2
+games_sample = 2
+games_greedy = 4
+
+[eval]
+every = 25
+# §9.3：2,000 牌山 × 6 席の並び（δ 0.015）
+walls = 2000
+duplicate = true
+memorials = 0
+gate = "vs_past_best"
+adopt = "significant"
+gate_streak = 3
+gate_min_updates = 100
+stop_training_on_gate = true
+# §8.2・§13.6：評価だけ EMA、①② は 0.9
+ema_decay = 0.9
+light_every = 0
+predict_games = 400
+behavior_games = 600
+
+[predict_loss]
+# 予測の頭の重みは s3d3 と同じ（D-116・D-151 の形を変えない。§7 の予測の項の効きを旧と比べる）
+winner = 0.05
+delta = 0.05
+outcome_every = 8
+outcome_buffer_updates = 4
+outcome_rows_per_update = 16000
+branch_per_update = 0.05
+
+[recheck]
+# §7：網羅型の打ち比べ（同じ確率で選ぶ・合法手を全部・ポンの組・強さは 1 つの K・4 回）。1 更新に約 250 判断（§13.3 の見積もりの前提）
+enabled = true
+selection = "uniform"
+per_update = 250
+frac = 0.001
+cands = "all"
+call_pairs = true
+strength = "single"
+reps = 4
+target_center = "now"
+weight_once = true
+target_form = "linear"
+# s3d3 と同じ（D-170・D-172：完了した判断を全部のミニバッチに分け、どのミニバッチにも 32 判断。強さの倍数 1）
+spread = true
+rows_per_minibatch = 32
+coef = 1.0
+max_per_step = 16
+
+[gpu]
+# 本番の値（オーナー 2026-12-19。D-138：配信・評価も含めて 13 GB 以下）。num_ooms が 1 回でも、1 更新が 20% 以上遅ければ止めて報告
+memory_fraction = 0.39
+eval_memory_fraction = 0.1
+alloc_conf = "expandable_segments:True"
+grad_checkpoint = true
+
+[aux]
+# s3d3 と同じ（旧 ①-a の 0.1 より重い。版 2 以降の相手の手の読みの頭と同じ重み）
+opp_hand = 0.3
+opp_shanten = 0.3
+opp_tenpai = 0.3
+opp_waits = 0.3
