@@ -52,7 +52,8 @@ interface Play {
   pacer: Pacer;
   /** AI の判断が済んだ知らせと、その時刻 */
   ai: (AiDone & { t: number })[];
-  kyokuWaits: number;
+  /** 開いた結果の窓（和了・流局のたび）の番号と、OK を付けたか */
+  windows: { at: [number, number]; ok: boolean }[];
 }
 
 const bot = (s: TableSession, seat: number, u: GameUpdate): string => {
@@ -67,14 +68,15 @@ async function play(o: Opts): Promise<Play> {
     new Uint8Array(seats),
   );
   const clock = new VirtualClock();
-  const pacer = new Pacer(o.pacing ?? DEFAULT_PACING, clock, rng(o.seed));
+  // 結果の窓（友人戦の F2）は、窓を見る所だけで入れる（ほかの所は今までの待ちのまま比べる）
+  const pacer = new Pacer(o.pacing ?? { ...DEFAULT_PACING, win: 0 }, clock, rng(o.seed));
   const got = new Map<number, Got[]>(seats.map((x) => [x, []]));
   const asked: Play["asked"] = [];
   const records: Record<string, unknown>[] = [];
   const ai: Play["ai"] = [];
   const cancelled = new Set<string>();
   const tries = new Map<number, number>();
-  let kyokuWaits = 0;
+  const windows: Play["windows"] = [];
   const lastUpdate = (seat: number) => got.get(seat)!.filter((g) => g.m.type === "update").at(-1)!.m as GameUpdate & { type: "update" };
   const engine = new Proxy(s, {
     get(target, k) {
@@ -111,9 +113,8 @@ async function play(o: Opts): Promise<Play> {
         cancelled.add(`${seat}`);
         return o.instead?.(seat) ? { standin: true } : undefined;
       },
-      nextKyoku: async () => {
-        kyokuWaits++;
-      },
+      // 全員がすぐ押す（OK のない窓は約束を使わない）
+      windowOpen: async (at, ok) => void windows.push({ at: [at.kyoku_idx, at.event_idx], ok }),
       alive: () => alive,
       record: (l) => records.push(l as unknown as Record<string, unknown>),
     }, clock),
@@ -125,7 +126,7 @@ async function play(o: Opts): Promise<Play> {
   });
   const log = s.finished_log();
   s.free();
-  return { got, updates: (seat) => got.get(seat)!.flatMap((g) => (g.m.type === "update" ? [{ ...(g.m as GameUpdate & { type: "update" }), t: g.t }] : [])), log, asked, records, pacer, ai, kyokuWaits };
+  return { got, updates: (seat) => got.get(seat)!.flatMap((g) => (g.m.type === "update" ? [{ ...(g.m as GameUpdate & { type: "update" }), t: g.t }] : [])), log, asked, records, pacer, ai, windows };
 }
 
 const lastEvent = (u: GameUpdate) => u.events.at(-1) as { type: string; actor?: number };
@@ -198,11 +199,19 @@ describe("each seat gets its own view", () => {
     expect(b.log).toBe(a.log);
   });
 
-  it("hanchan: waits once between kyoku for everybody", async () => {
-    const r = await play({ seed: 7, length: "hanchan", pacing: NO_PACING });
-    const kyoku = parse(r.log).filter((e) => e.type === "kyoku_end").length;
-    expect(kyoku).toBeGreaterThan(3);
-    expect(r.kyokuWaits).toBe(kyoku - 1);
+  it("hanchan: one window after every win and draw, with OK, and nothing else waits between kyoku (no next-kyoku button any more)", async () => {
+    const r = await play({ seed: 7, length: "hanchan", pacing: { ...NO_PACING, win: 1 } });
+    const ends = parse(r.log).filter((e) => e.type === "hora" || e.type === "ryukyoku");
+    expect(parse(r.log).filter((e) => e.type === "kyoku_end").length).toBeGreaterThan(3);
+    expect(r.windows.map((w) => w.at)).toEqual(ends.map((e) => [e.kyoku_idx, e.event_idx]));
+    // 天鳳三麻：同時のロンでなければ、どの窓にも OK
+    const following = ends.map((e, i) => e.type === "hora" && ends[i + 1]?.type === "hora" && ends[i + 1]!.event_idx === Number(e.event_idx) + 1);
+    expect(r.windows.map((w) => w.ok)).toEqual(following.map((f) => !f));
+    // 窓の行で update が切れ、窓の残りはどの席にも同じものが届く
+    for (const x of [0, 1, 2]) for (const u of r.updates(x)) expect(u.events.slice(0, -1).some((e) => e.type === "hora" || e.type === "ryukyoku")).toBe(false);
+    const waits = [0, 1, 2].map((x) => r.got.get(x)!.filter((g) => g.m.type === "win_wait"));
+    expect(waits[1]).toEqual(waits[0]);
+    expect(waits[2]).toEqual(waits[0]);
   }, 60_000);
 });
 

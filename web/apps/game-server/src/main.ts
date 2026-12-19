@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import buildInfo from "@mj/engine/build-info";
 import { NO_PACING } from "@mj/engine/pacing";
+import { WINDOW_WAITS } from "@mj/engine/win-wait";
 import { loadConfig } from "./config.ts";
 import { Budget } from "./messages.ts";
 import { Models } from "./models.ts";
@@ -25,9 +26,11 @@ if (cfg.logs === null) {
 const noWait = process.env.MJ_GS_TEST_NO_WAIT === "1" && cfg.origin === null;
 // 学習したモデル：1 つでも使えなければ、ここで止まる
 const models = cfg.models ? await Models.load(cfg.models) : undefined;
+// 待ちなしのテストで結果の窓を出す：MJ_GS_TEST_WIN（ms）は、OK のある窓で画面が自分から押すまでの長さ（本当は 5 秒）。演出・余り・OK のない窓は本当の長さ
+const testWin = noWait ? Number(process.env.MJ_GS_TEST_WIN ?? 0) : 0;
 const server = await startServer(cfg, {
   release,
-  hub: { budget: noWait ? () => new Budget(1e6, 1e6) : undefined, match: { models, pacing: noWait ? { ...NO_PACING, win: Number(process.env.MJ_GS_TEST_WIN ?? 0) } : undefined, seed: noWait ? process.env.MJ_GS_TEST_SEED || undefined : undefined, engineGit: buildInfo.sources_commit ?? "unknown", log: (l) => console.error(l) } },
+  hub: { budget: noWait ? () => new Budget(1e6, 1e6) : undefined, match: { models, pacing: noWait ? { ...NO_PACING, win: testWin } : undefined, waits: testWin ? { ...WINDOW_WAITS, result: { ...WINDOW_WAITS.result, okMs: testWin } } : undefined, seed: noWait ? process.env.MJ_GS_TEST_SEED || undefined : undefined, engineGit: buildInfo.sources_commit ?? "unknown", log: (l) => console.error(l) } },
 });
 console.log(`game-server ${release}: http://${cfg.host}:${server.port}/health, ws://${cfg.host}:${server.port}/ws (pid ${process.pid})${models ? `, models ${models.list.map((m) => m.id).join(" ")}` : ""}`);
 

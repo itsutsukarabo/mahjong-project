@@ -10,7 +10,6 @@ import { fileURLToPath } from "node:url";
 import { initSync, TableSession } from "@mj/engine/wasm";
 import type { Browser, BrowserContext, Page } from "@playwright/test";
 import { expect, hang, test } from "./guard";
-import { expectWindows } from "./win-window";
 import { writeFakeModel } from "../../game-server/tests/fake-model";
 import { checkMarks, type Drawn, watchFever } from "./fever-watch";
 import { onFailure } from "./game-actions";
@@ -147,7 +146,7 @@ async function guest(browser: Browser, url: string, name: string, o: { sit?: boo
 
 const started = (s: Screen) => s.page.waitForFunction(() => window.__game.config() !== null && window.__game.view() !== null);
 
-/** 最後まで打つ（ツモ切り・見送り・最初の選択肢。局の間は「次の局へ」）。打った数 */
+/** 最後まで打つ（ツモ切り・見送り・最初の選択肢。局の間に押すものはない：結果の窓はサーバーが閉じる・画面が自分で OK を押す）。打った数 */
 async function playOn(s: Screen): Promise<number> {
   let n = 0;
   for (;;) {
@@ -156,7 +155,8 @@ async function playOn(s: Screen): Promise<number> {
         const g = window.__game;
         if (!document.getElementById("crash")!.hidden) return "crash";
         if (g.over()) return "over";
-        if (g.waitingNext() !== null) return "next";
+        // 「次の局へ」はなくした（友人戦の F2）
+        if (document.querySelector("#nextKyoku")) return "next";
         return g.choices() ? "play" : null;
       },
       null,
@@ -165,13 +165,8 @@ async function playOn(s: Screen): Promise<number> {
     const what = await h.jsonValue();
     if (what === "over") return n;
     if (what === "crash") throw new Error(await s.page.locator("#crash").innerText());
-    if (what === "next")
-      // 見てから押すまでに、画面が自動で次の局へ進んでいる（25 秒、NEXT_AUTO_MS）ことがある。locator の click だと、もう無いボタンを上限まで待ち続けるので、
-      // まだ待っているかを見るのと押すのを、画面の中で 1 度にする
-      await s.page.evaluate(() => {
-        if (window.__game.waitingNext() !== null) document.querySelector<HTMLElement>("#nextKyoku")!.click();
-      });
-    else {
+    if (what === "next") throw new Error("the next-kyoku button is shown on the online table");
+    {
       await s.page.evaluate(() => {
         const g = window.__game;
         const c = g.choices();
@@ -274,14 +269,23 @@ test("2 people and RuleBot on the real game screen: make a room, open the invite
   await Promise.all([a, b].map((s) => s.ctx.close()));
 });
 
-test("a hanchan on two screens: the next kyoku comes after both press, and both screens end with the same lines", async ({ browser }) => {
-  test.setTimeout(hang(180_000));
-  const a = await host(browser, "A", { length: "hanchan" });
+test("a hanchan on two screens: a window after every win and draw, pressed by the screens themselves at 0; no next-kyoku button; both screens end with the same lines", async ({ browser }) => {
+  test.setTimeout(hang(240_000));
+  // OK のある窓で、画面が自分から押すまで 1 秒（本当は 5 秒。演出と余り 7 秒は本当の長さ）
+  const at = await serve({ MJ_GS_TEST_WIN: "1000" });
+  const a = await host(browser, "A", { at, length: "hanchan" });
   const b = await guest(browser, a.url, "B");
   await begin(a, b);
   await Promise.all([playOn(a), playOn(b)]);
   expect(lines(a).filter((e) => e.type === "kyoku_end").length).toBeGreaterThan(1);
   expect(lines(a).length).toBe(lines(b).length);
+  // 和了と流局の行ごとに窓が 1 つ（天鳳三麻は同時のロンでなければ OK あり）。どちらにも同じ残りが届く
+  const ends = lines(a).filter((e) => e.type === "hora" || e.type === "ryukyoku");
+  const waits = (s: Screen) => parse(s).filter((m) => m.type === "win_wait") as { kyoku_idx: number; event_idx: number; ok: boolean; left: number | null }[];
+  expect(waits(a).filter((w) => w.left === null).map((w) => [w.kyoku_idx, w.event_idx])).toEqual(ends.map((e) => [e.kyoku_idx, e.event_idx]));
+  expect(waits(b)).toEqual(waits(a));
+  // 画面が 0 で自分から押したので、だれも RuleBot にならない（12 秒まで押さなければ替わる）
+  for (const s of [a, b]) expect(playingSeats(s).flat().some((x) => x.standin)).toBe(false);
   checkFrames([a, b]);
   await Promise.all([a, b].map((s) => s.ctx.close()));
 });
@@ -540,22 +544,40 @@ test("fever for 2 people and RuleBot: the rules are chosen when the room is made
   await Promise.all([a, b].map((s) => s.ctx.close()));
 });
 
-test("the window of a win for 2 people: pressing changes only the presser's own button; it goes on when both have pressed", async ({ browser }) => {
-  test.setTimeout(hang(120_000));
+test("the windows of a fever game for 2 people: a win that goes on has no button and closes by itself; the last one has OK with the seconds; pressing changes only the presser's own button; it goes on when both have pressed", async ({ browser }) => {
+  test.setTimeout(hang(150_000));
   const { seed, script } = feverGame();
+  // OK のある窓は、画面が自分から押すまで 600 秒（テストが押す）。OK のない窓は本当の長さ（演出 ＋ 2 秒）
   const at = await serve({ MJ_GS_TEST_SEED: seed, MJ_GS_TEST_WIN: "600000" });
   const a = await host(browser, "主", { at, rules: "fever-sanma" });
   const b = await guest(browser, a.url, "友");
   await begin(a, b);
   await Promise.all([a, b].map(started));
   const left = await Promise.all([a, b].map(async ({ page }) => [...script[await page.evaluate(() => window.__game.config()!.human_seat)]!]));
-  /** 両方の画面に和了の窓が出るまで打つ。終われば false */
+  /** OK のない窓が出た所（画面ごと） */
+  const bare = [0, 0];
+  /** OK のある窓が出るまで打つ（OK のない窓は、ボタンがないことを見て、閉じるのを待つ）。終われば false */
   const toWin = async (): Promise<boolean> => {
     const got = await Promise.all(
       [a, b].map(async ({ page }, i) => {
         for (;;) {
-          const h = await page.waitForFunction(() => (window.__game.over() ? "over" : document.querySelector("#winOk") ? "win" : window.__game.choices() ? "choose" : null), null, { timeout: hang(60_000) });
+          const h = await page.waitForFunction(
+            () => {
+              const g = window.__game;
+              if (g.over()) return "over";
+              if (document.querySelector("#winOk")) return "win";
+              if (document.querySelector("#table [data-part=result]")) return "bare";
+              return g.choices() ? "choose" : null;
+            },
+            null,
+            { timeout: hang(60_000) },
+          );
           const what = await h.jsonValue();
+          if (what === "bare") {
+            bare[i]!++;
+            await page.waitForFunction(() => !document.querySelector("#table [data-part=result]") || !!document.querySelector("#winOk"), null, { timeout: hang(30_000) });
+            continue;
+          }
           if (what !== "choose") return what;
           await page.evaluate((x) => window.__game.act(x), left[i]!.shift()!);
         }
@@ -567,34 +589,38 @@ test("the window of a win for 2 people: pressing changes only the presser's own 
   let windows = 0;
   while (await toWin()) {
     const [one, two] = windows % 2 === 0 ? [a, b] : [b, a];
-    // 秒は見ている間に進んでよい（値は決めない）。行は、2 人とも押すまで増えない
-    const open = /^確認（\d+）$/;
-    const pressed = /^確認しました（\d+）$/;
-    for (const s of [a, b]) await expect(s.page.locator("#winOk")).toHaveText(open);
+    // 演出の後に数えが届く（秒は見ている間に進んでよい。値は決めない）
+    const open = /^OK（\d+）$/;
+    for (const s of [a, b]) await expect(s.page.locator("#winOk")).toHaveText(open, { timeout: hang(15_000) });
     // hello は、つなぎを保つために画面が決まった間隔で聞くことへの返事（押したこととは関係がない）
     const others = () => [one, two].map((s) => parse(s).filter((m) => m.type !== "win_wait" && m.type !== "hello").map((m) => m.type));
     const before = others();
     await one.page.locator("#winOk").click();
-    await expect(one.page.locator("#winOk")).toHaveText(pressed);
-    // もう 1 度押しても何も起きない
-    await one.page.locator("#winOk").click();
+    await expect(one.page.locator("#winOk")).toHaveText("待っています");
+    await expect(one.page.locator("#winOk")).toBeDisabled();
+    await expect(one.page.locator("#table [data-part=result-note]")).toHaveText("ほかの人を待っています");
     await expect(two.page.locator("#winOk")).toHaveText(open);
+    await expect(two.page.locator("#table [data-part=result-note]")).toHaveCount(0);
     expect(others()).toEqual(before);
-    for (const s of [one, two]) expect((parse(s).filter((m) => m.type === "win_wait").at(-1) as { left: number }).left).toBeGreaterThan(0);
     if (windows === 0) for (const [i, s] of [one, two].entries()) await s.page.screenshot({ path: test.info().outputPath(`win-${i}.png`) });
     await two.page.locator("#winOk").click();
     windows++;
-    // どちらの画面でも、この窓は閉じた（次の和了がすぐ来て、次の窓が出ていることはある）
-    await Promise.all([a, b].map((s) => s.page.waitForFunction((n) => window.__game.winWaits().filter((w) => w.left === 0).length >= n, windows)));
+    // どちらの画面でも、この窓は閉じた（行が先へ進む）
+    await Promise.all([a, b].map((s) => s.page.waitForFunction(() => window.__game.over() || !document.querySelector("#winOk"))));
   }
-  expect(windows).toBeGreaterThanOrEqual(2);
+  expect(windows).toBeGreaterThanOrEqual(1);
+  // 局が続く和了は OK のない窓（feverGame は和了が 2 回以上の局）
+  const waits = (s: Screen) => parse(s).filter((m) => m.type === "win_wait") as { kyoku_idx: number; event_idx: number; ok: boolean; left: number | null; show_ms: number }[];
+  const noOk = waits(a).filter((w) => !w.ok);
+  expect(noOk.length).toBeGreaterThanOrEqual(1);
+  for (const id of new Set(noOk.map((w) => `${w.kyoku_idx}:${w.event_idx}`))) expect(noOk.filter((w) => `${w.kyoku_idx}:${w.event_idx}` === id).map((w) => w.left)).toEqual([null, 2, 1, 0]);
+  expect(bare[0]! + bare[1]!).toBeGreaterThanOrEqual(1);
   for (const s of [a, b]) {
     await expect(s.page.locator("#fever-summary")).toBeVisible();
-    expectWindows(parse(s).filter((m) => m.type === "win_wait").map((m) => (m as { left: number }).left), windows, 600);
     expect(parse(s).filter((m) => m.type === "rejected")).toEqual([]);
   }
   // 残りの知らせは、どちらにも同じものが同じ並びで届く（押したことは混ざらない）
-  expect(parse(b).filter((m) => m.type === "win_wait")).toEqual(parse(a).filter((m) => m.type === "win_wait"));
+  expect(waits(b)).toEqual(waits(a));
   checkFrames([a, b]);
   await Promise.all([a, b].map((s) => s.ctx.close()));
 });
@@ -618,13 +644,18 @@ function openHandGame(): { seed: string; script: string[][]; winner: number } {
       s.act(JSON.stringify(acts));
     }
     const ls = s.finished_log().trim().split("\n").map((l) => JSON.parse(l) as { type: string; actor?: number; target?: number; continues?: boolean });
+    type V = { event_idx: number; seats: { hand_open?: boolean; river: { tsumo_hora?: boolean }[] }[] };
+    const views = (JSON.parse(s.update(0, 0)) as { states: V[] }).states;
     s.free();
+    // OK のある窓（友人戦の F2：局を終える和了か流局。1 局戦なので最後の 1 つ）の時点。窓の間は局が進まないので、その間に読み直す
+    const end = ls.length - 1 - [...ls].reverse().findIndex((x) => x.type === "hora" || x.type === "ryukyoku");
+    const at = views.find((v) => v.event_idx === (ls[end] as { event_idx?: number }).event_idx);
     for (const [i, e] of ls.entries()) {
       if (e.type !== "hora" || !e.continues || e.actor !== e.target) continue;
       const c = ls.findIndex((x, k) => k > i && x.actor === e.actor && x.type !== "dora");
       if (ls[c]?.type !== "dahai") continue;
-      const end = ls.findIndex((x, k) => k > c && (x.type === "kyoku_end" || x.type === "ryukyoku"));
-      if (ls.slice(c, end).some((x) => x.type === "hora")) return { seed, script, winner: e.actor! };
+      const w = at?.seats[e.actor!];
+      if (w?.hand_open && w.river.some((r) => r.tsumo_hora)) return { seed, script, winner: e.actor! };
     }
   }
   throw new Error("no such game");
@@ -672,8 +703,11 @@ test("coming back after a continuing tsumo win: the open hand and the red frame 
       };
     }, winner);
   const press = async () => {
-    for (const s of [a, b]) await s.page.locator("#winOk").click();
-    await Promise.all([a, b].map((s) => s.page.waitForFunction(() => window.__game.winWaits().at(-1)!.left === 0)));
+    for (const s of [a, b]) {
+      await expect(s.page.locator("#winOk")).toHaveText(/^OK（\d+）$/, { timeout: hang(15_000) });
+      await s.page.locator("#winOk").click();
+    }
+    await Promise.all([a, b].map((s) => s.page.waitForFunction(() => window.__game.over() || !document.querySelector("#winOk"))));
   };
   // 手を伏せて見ている画面（和了者でない人）。2 人とも和了者でなければ b
   const x = seats[1] !== winner ? b : a;
@@ -690,7 +724,7 @@ test("coming back after a continuing tsumo win: the open hand and the red frame 
     expect(before.hand.length).toBeGreaterThan(0);
     expect(before.hand).not.toContain("?");
     expect(before.frames).toEqual(before.marked);
-    // 読み直して、招待の URL の窓の「入る」で同じ席に戻る。和了の窓は待ちの知らせ（win_wait）でまた出る
+    // 読み直して、招待の URL の窓の「入る」で同じ席に戻る。結果の窓は待ちの知らせ（win_wait）でまた出る（OK のある窓。局を終える和了か流局）
     await comeBack(x);
     await started(x);
     await expect(x.page.locator("#winOk")).toBeVisible({ timeout: hang(10_000) });

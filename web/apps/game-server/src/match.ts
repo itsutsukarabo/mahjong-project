@@ -11,15 +11,12 @@ import { type Clock, DEFAULT_PACING, Pacer, type Pacing, realClock } from "@mj/e
 import type { Standin, StandinReason } from "@mj/engine/standins";
 import type { Opponent } from "@mj/engine/policy";
 import { runTable, type StandinLine, type TableEngine, type TableReply } from "@mj/engine/table-loop";
-import type { WinAt } from "@mj/engine/win-wait";
+import type { WindowWaits, WinAt } from "@mj/engine/win-wait";
 import { tableSession } from "./engine.ts";
 import { checkUpdate, LeakError } from "./guard.ts";
 import { InferError, type Models } from "./models.ts";
 import type { GameEnd, GameRecord } from "./records.ts";
 import type { Room } from "./rooms.ts";
-
-/** 局の間、全員が「次の局へ」を押すのを待つ上限 */
-export const NEXT_KYOKU_MAX_MS = 30_000;
 
 /** 続けて何回時間切れになったら代わりの打ち手にするか（オーナーの決定 2026-12-16） */
 export const TIMEOUTS_TO_STANDIN = 3;
@@ -33,7 +30,8 @@ export interface MatchOptions {
   /** 待ちの範囲（既定は 1 人の対局と同じ。テストだけが替える） */
   pacing?: Pacing;
   clock?: Clock;
-  nextKyokuMaxMs?: number;
+  /** 結果の窓の長さ（テストだけが替える。既定は ③-3・③-4 の決まり：@mj/engine の WINDOW_WAITS） */
+  waits?: WindowWaits;
   allGoneMs?: number;
   /** 内側の例外の記録（牌・鍵は入れない） */
   log?: (line: string) => void;
@@ -72,10 +70,11 @@ export class Match {
   private readonly asked = new Map<number, number>();
   private readonly shownAt = new Map<string, number>();
   private readonly shownWait = new Map<string, (t: number) => void>();
-  private nextDone: (() => void) | null = null;
-  private readonly nextSeats = new Set<number>();
-  /** 和了のたびの結果の窓：どの和了か・全員が確認した時の受け口・最後に送った残り。窓の間だけ */
-  private win: { at: WinAt; ok: () => void; last: GameMessage | null } | null = null;
+  /**
+   * 結果の窓（和了・流局のたび。GAME_PROTOCOL §5.9）：どの行か・OK を付けたか・全員が押した時の受け口・最後に送った残り。窓の間だけ。
+   * 戻った人には last を送り直す
+   */
+  private win: { at: WinAt; ok: boolean; done: () => void; last: GameMessage | null } | null = null;
   private readonly winSeats = new Set<number>();
   private readonly standins: Standin[] = [];
   private stopped = false;
@@ -162,13 +161,14 @@ export class Match {
             if (t !== undefined) resolve(t);
             else this.shownWait.set(`${seat}:${d}`, resolve);
           }),
-        nextKyoku: () => this.nextKyoku(),
-        winOk: (at) =>
-          new Promise((ok) => {
+        windowOpen: (at, ok) =>
+          new Promise((done) => {
             this.winSeats.clear();
-            this.win = { at, ok, last: null };
-            this.checkWin();
+            this.win = { at, ok, done, last: null };
+            if (ok) this.checkWin();
           }),
+        windowClosed: (at, pressed) => this.windowClosed(at, pressed),
+        waits: this.opts.waits,
         alive: () => !this.stopped,
         record: (line) => void this.timing.push(line),
       }, this.clock);
@@ -221,8 +221,7 @@ export class Match {
     if (this.over || this.stopped) return;
     this.stopped = true;
     this.keep(end);
-    this.nextDone?.();
-    this.win?.ok();
+    this.win?.done();
     // 待っている判断があれば、輪をすぐ終わらせる（止まった対局では、この答えは使われない）
     for (const w of this.waiting.values()) w.resolve({ standin: true });
     this.waiting.clear();
@@ -239,7 +238,6 @@ export class Match {
       if (m.decision !== null) this.asked.set(seat, m.decision);
     } else if (m.type === "win_wait") {
       if (this.win) this.win.last = m;
-      if (m.left === 0) this.win = null;
     } else if (m.type !== "clock" && m.type !== "rejected") throw new LeakError(`${m.type} is not sent during a game`);
     // 時間切れで替わったことは、この席のツモ・局の終わりの行と一緒に知らせる（その場で知らせると、鳴けた・和了れたことが分かる）
     if (m.type === "update") for (const x of this.untold) if (m.events.some((e) => e.type === "kyoku_end" || (e.type === "tsumo" && e.actor === x))) (this.untold.delete(x), this.tell());
@@ -282,39 +280,32 @@ export class Match {
     this.shownWait.delete(key);
   }
 
-  private nextKyoku(): Promise<void> {
-    this.nextSeats.clear();
-    return new Promise((resolve) => {
-      const done = () => {
-        if (this.nextDone !== done) return;
-        this.nextDone = null;
-        resolve();
-      };
-      this.nextDone = done;
-      void this.clock.sleep(this.opts.nextKyokuMaxMs ?? NEXT_KYOKU_MAX_MS).then(done);
-      this.checkNext();
-    });
-  }
-
-  next(seat: number): void {
-    this.nextSeats.add(seat);
-    this.checkNext();
-  }
-
-  private checkNext(): void {
-    if (this.seats.every((x) => this.gone.has(x) || this.nextSeats.has(x))) this.nextDone?.();
-  }
-
-  /** 和了のたびの結果の窓の「確認」。押したことは、本人を含めてだれにも送らない。前の和了への遅れた確認は捨てる */
+  /** 結果の窓の OK（③-3）。押したことは、本人を含めてだれにも送らない。OK のない窓・前の窓への遅れた OK は捨てる */
   winOk(seat: number, at: WinAt): void {
-    if (this.win?.at.kyoku_idx !== at.kyoku_idx || this.win.at.event_idx !== at.event_idx) return;
+    if (!this.win?.ok || this.win.at.kyoku_idx !== at.kyoku_idx || this.win.at.event_idx !== at.event_idx) return;
     this.winSeats.add(seat);
     this.checkWin();
   }
 
   /** 切れた席・代わりの打ち手の席は、押したものとして数える（待たせない） */
   private checkWin(): void {
-    if (this.seats.every((x) => this.gone.has(x) || this.away.has(x) || this.winSeats.has(x))) this.win?.ok();
+    if (this.win?.ok && this.seats.every((x) => this.gone.has(x) || this.away.has(x) || this.winSeats.has(x))) this.win.done();
+  }
+
+  /**
+   * 窓が閉じた。OK のある窓で、余りまで待っても OK の届かなかった席は、次の判断から代わりの打ち手（③-3：12 秒で RuleBot。
+   * 戻るのは今の時間切れと同じ `back`）。窓は全員に同じ時に閉じるので、替わったことはすぐ全員に知らせる（判断の時のことは何も分からない）
+   */
+  private windowClosed(at: WinAt, pressed: boolean): void {
+    const w = this.win;
+    this.win = null;
+    if (pressed || !w?.ok || w.at.kyoku_idx !== at.kyoku_idx || w.at.event_idx !== at.event_idx) return;
+    const late = this.seats.filter((x) => !this.gone.has(x) && !this.away.has(x) && !this.winSeats.has(x));
+    for (const x of late) {
+      this.away.set(x, "disconnected");
+      this.untold.delete(x);
+    }
+    if (late.length) this.tell();
   }
 
   private position(): [number, number] {
@@ -339,7 +330,6 @@ export class Match {
   leave(seat: number): void {
     if (this.over || this.stopped || this.gone.has(seat)) return;
     this.gone.add(seat);
-    this.checkNext();
     this.checkWin();
     if (this.gone.size < this.seats.length) return;
     const n = ++this.emptied;

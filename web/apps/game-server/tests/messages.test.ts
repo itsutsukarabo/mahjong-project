@@ -31,7 +31,6 @@ describe("parseClient", () => {
       { type: "nuki", seat_key: KEY, tiles: ["kita:tsumogiri", "kita"], decision: 4 },
       { type: "shown", seat_key: KEY, decision: 4 },
       { type: "log", seat_key: KEY },
-      { type: "next_kyoku", seat_key: KEY },
       { type: "win_ok", seat_key: KEY, kyoku_idx: 0, event_idx: 83 },
       { type: "back", seat_key: KEY },
       { type: "leave", seat_key: KEY },
@@ -65,11 +64,14 @@ describe("parseClient", () => {
       { type: "start", member_key: KEY },
       { type: "set_rules", member_key: KEY, rules: "tenhou-sanma", length: "single", time: TIME },
       { type: "act", seat_key: KEY, action: "5p", decision: 0 },
-      { type: "next_kyoku", seat_key: KEY },
+      { type: "win_ok", seat_key: KEY, kyoku_idx: 0, event_idx: 1 },
     ]) {
       expect(ok(m).ok).toBe(true);
       expect(ok({ ...m, pacing })).toEqual({ ok: false, error: "unknown field pacing" });
     }
+  });
+  it("the next-kyoku button is gone (the friend flow F2): next_kyoku is an unknown type", () => {
+    expect(ok({ type: "next_kyoku", seat_key: KEY })).toEqual({ ok: false, error: 'unknown type "next_kyoku"' });
   });
   it("refuses wrong types, missing fields, broken JSON and messages over the size limit", () => {
     expect(ok({ type: "act", seat_key: KEY, action: "5p" })).toEqual({ ok: false, error: "missing decision" });

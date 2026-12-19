@@ -673,7 +673,7 @@ fn the_scenarios_of_the_screen_test_still_play_out() {
 }
 
 /// 和了の後は必ず切る（和了のたびの結果の窓。GAME_PROTOCOL §5.8）：同時のロンも 1 人ずつ。1 人の対局と人が複数の対局で同じ。
-/// 天鳳三麻では切らない（送り方は今までのまま）
+/// 1 人の対局の天鳳三麻では切らない（送り方は今までのまま）。人の席が複数の卓は、天鳳三麻でも和了と流局の後で切る（友人戦の F2、GAME_PROTOCOL §5.9）
 #[test]
 fn every_win_of_a_fever_game_ends_its_update() {
     use mj_wasm::game::Wait;
@@ -694,16 +694,26 @@ fn every_win_of_a_fever_game_ends_its_update() {
                 } else {
                     s.send_plan_table(from)
                 };
-                for st in steps {
-                    // 途中に、和了の後の行が入っていない
-                    for i in from..st.to - 1 {
-                        assert!(
-                            preset != Preset::Fever || kind(i) != Some("hora"),
-                            "seed {seed} line {i}"
-                        );
+                let table = seats.len() > 1;
+                // 窓を出す行：卓はどのルールでも和了と流局、1 人の対局はフィーバーのルールの和了だけ
+                let cut = |k: Option<&str>| {
+                    if table {
+                        matches!(k, Some("hora" | "ryukyoku"))
+                    } else {
+                        preset == Preset::Fever && k == Some("hora")
                     }
+                };
+                for st in steps {
+                    // 途中に、窓を出す行が入っていない
+                    for i in from..st.to - 1 {
+                        assert!(!cut(kind(i)), "seed {seed} line {i}");
+                    }
+                    assert_eq!(
+                        st.wait == Some(Wait::Win),
+                        cut(kind(st.to - 1)),
+                        "seed {seed}"
+                    );
                     let win = preset == Preset::Fever && kind(st.to - 1) == Some("hora");
-                    assert_eq!(st.wait == Some(Wait::Win), win, "seed {seed}");
                     if win {
                         let more = lines[st.to - 1]["continues"] == true;
                         *(if more { &mut going_on } else { &mut at_the_end }) += 1;

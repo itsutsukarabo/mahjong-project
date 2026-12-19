@@ -249,7 +249,8 @@ pub enum Wait {
     Turn,
     /// 人の抜き・暗槓・加槓の後（嶺上のツモか、相手のロンを見せるまで）
     Replacement,
-    /// フィーバーのルールの和了の後（和了のたびの結果の窓。GAME_UI §10.1.11）。同時の和了なら、最後の 1 つの後だけ
+    /// 結果の窓の後：1 人の対局はフィーバーのルールの和了の後（GAME_UI §10.1.11）、人の席が複数の卓はどのルールでも和了と流局の後
+    /// （GAME_PROTOCOL §5.9）。同時の和了は 1 人ずつ
     Win,
 }
 
@@ -808,7 +809,8 @@ impl Session {
 
     /// 人の席が複数ある対局の送り方（GAME_PROTOCOL §5.6）。どの席にも同じ所で切って同じ待ちを置く：
     /// - 打牌・ツモ・ポン・チー・抜き・暗槓・加槓の後は、だれの行動でも必ず切る（人か AI か、反応できる席があるかによらない）
-    /// - フィーバーのルールでは、和了の後も必ず切る（[`Session::cuts_after_win`]）
+    /// - 和了（同時のロンは 1 人ずつ）と流局の後も、どのルールでも必ず切る（結果の窓。友人戦の F2、GAME_FRIEND_FLOW ③-3・③-4、
+    ///   GAME_PROTOCOL §5.9。1 人の対局の [`Session::send_plan`] はフィーバーのルールの和了だけのまま）
     /// - 切る所の後ろに行が残るのは、局か対局が終わったときだけ（残りを 1 つで送る）
     pub fn send_plan_table(&self, from: usize) -> Vec<SendStep> {
         let lines = self.full_events();
@@ -818,7 +820,7 @@ impl Session {
                 Some("dahai") => Wait::Discard,
                 Some("tsumo" | "pon" | "chi") => Wait::Turn,
                 Some("kita" | "ankan" | "kakan") => Wait::Replacement,
-                Some("hora") if self.cuts_after_win() => Wait::Win,
+                Some("hora" | "ryukyoku") => Wait::Win,
                 _ => continue,
             };
             out.push(SendStep {

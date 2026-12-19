@@ -2,6 +2,7 @@
 import type { GameMessage, GameUpdate } from "@mj/engine/game-protocol";
 import { DEFAULT_PACING, NO_PACING, type Pacing } from "@mj/engine/pacing";
 import { ManualClock } from "@mj/engine/manual-clock";
+import { RESULT_WAIT, showInputOf, showMs } from "@mj/table-model";
 import type { TableEngine } from "@mj/engine/table-loop";
 import { describe, expect, it } from "vitest";
 import { tableSession } from "../src/engine.ts";
@@ -36,21 +37,29 @@ describe("a game over the connections", () => {
     }
   });
 
-  it("hanchan: the next kyoku starts when every person has pressed", async () => {
-    const { ps, start } = table([H, H, AI], { length: "hanchan" });
-    ps[1]!.autoNext = false;
+  it("hanchan: after every win and draw the window waits for every person's OK; there is no next-kyoku button", async () => {
+    const waits = { result: { okMs: 60_000, gapMs: 0, spareMs: 0 }, fever: { okMs: 0, gapMs: 0, spareMs: 0 }, anim: false };
+    const { ps, start } = table([H, H, AI], { length: "hanchan", pacing: { ...NO_PACING, win: 1 }, waits });
+    ps[1]!.autoOk = false;
     start();
-    const ended = () => ps[0]!.lines().filter((e) => e.type === "kyoku_end").length;
-    for (let i = 0; i < 2000 && ended() === 0; i++) await new Promise((r) => setImmediate(r));
-    for (let i = 0; i < 200; i++) await new Promise((r) => setImmediate(r));
-    expect(ended()).toBe(1);
+    const ok = () => ps[0]!.of("win_wait").filter((w) => "show_ms" in w && w.ok && w.left !== null);
+    await until(() => ok().length === 1, "the first window");
     const n = ps[0]!.got.length;
     await new Promise((r) => setTimeout(r, 50));
+    // 1 人が押していないので、行は増えない
     expect(ps[0]!.got.length).toBe(n);
-    ps[1]!.autoNext = true;
-    ps[1]!.say({ type: "next_kyoku", seat_key: ps[1]!.key });
+    const w = ok()[0]!;
+    ps[1]!.autoOk = true;
+    ps[1]!.say({ type: "win_ok", seat_key: ps[1]!.key, kyoku_idx: w.kyoku_idx, event_idx: w.event_idx });
     await Promise.all(ps.map((p) => p.ended));
-    expect(ended()).toBeGreaterThan(3);
+    const lines = ps[0]!.lines();
+    expect(lines.filter((e) => e.type === "kyoku_end").length).toBeGreaterThan(3);
+    // 窓は和了と流局の行ごとに 1 つ（窓の始めの left: null）、どの席にも同じもの
+    const opened = ps[0]!.of("win_wait").filter((x) => x.left === null).map((x) => [x.kyoku_idx, x.event_idx]);
+    expect(opened).toEqual(lines.filter((e) => e.type === "hora" || e.type === "ryukyoku").map((e) => [e.kyoku_idx, e.event_idx]));
+    expect(ps[1]!.of("win_wait")).toEqual(ps[0]!.of("win_wait"));
+    // だれも代わりの打ち手にならない
+    expect(ps[0]!.of("room").every((r) => r.seats.every((x) => !x.standin))).toBe(true);
   });
 
   it("only the host starts, once, with every seat taken; the full log is refused before the end", async () => {
@@ -181,13 +190,19 @@ describe("the waits belong to the server (GAME_PROTOCOL 5.6)", () => {
       }
       start();
       await Promise.all(ps.map((p) => p.ended));
-      return slept;
+      const lines = ps[0]!.lines();
+      const windows = ps[0]!.of("win_wait").flatMap((w) => ("show_ms" in w && w.left === null ? [{ show_ms: w.show_ms, line: lines.find((e) => e.kyoku_idx === w.kyoku_idx && e.event_idx === w.event_idx)! }] : []));
+      return { slept, windows };
     };
     for (const send of [false, true]) {
-      const slept = await run(send);
+      const { slept, windows } = await run(send);
       expect(slept.length).toBeGreaterThan(30);
       const max = DEFAULT_PACING.afterDiscard[1];
-      expect(slept.every((x) => x > 0 && x <= max)).toBe(true);
+      // 結果の窓（友人戦の F2）も既定の長さ：演出（式のとおり。600 ms 以上）・1 秒ずつの残り・余り 7 秒。ほかは既定の範囲の待ち
+      expect(windows.length).toBeGreaterThan(0);
+      for (const w of windows) expect(w.show_ms).toBe(showMs(showInputOf(w.line)));
+      const win = new Set([...windows.map((w) => w.show_ms), RESULT_WAIT.spareMs]);
+      expect(slept.filter((x) => !win.has(x)).every((x) => x > 0 && x <= max)).toBe(true);
       // 打牌の後の待ち（0.7 秒より長いのは打牌の後だけ）も入っている
       expect(slept.some((x) => x > DEFAULT_PACING.turn[1])).toBe(true);
     }

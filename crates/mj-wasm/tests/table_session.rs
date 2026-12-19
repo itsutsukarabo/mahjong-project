@@ -170,6 +170,8 @@ fn the_cuts_are_the_same_for_every_actor_and_whoever_could_react() {
                     "dahai" => Some(Wait::Discard),
                     "tsumo" | "pon" | "chi" => Some(Wait::Turn),
                     "kita" | "ankan" | "kakan" => Some(Wait::Replacement),
+                    // 結果の窓（友人戦の F2）：天鳳三麻でも、和了と流局の後で切る
+                    "hora" | "ryukyoku" => Some(Wait::Win),
                     _ => None,
                 };
                 assert_eq!(st.wait, want);
@@ -180,7 +182,11 @@ fn the_cuts_are_the_same_for_every_actor_and_whoever_could_react() {
                 for l in &lines[from..st.to - 1] {
                     let t = l["type"].as_str().unwrap();
                     assert!(
-                        !["dahai", "tsumo", "pon", "chi", "kita", "ankan", "kakan"].contains(&t)
+                        ![
+                            "dahai", "tsumo", "pon", "chi", "kita", "ankan", "kakan", "hora",
+                            "ryukyoku"
+                        ]
+                        .contains(&t)
                     );
                 }
                 *kinds.entry(kind).or_insert(0) += 1;
@@ -193,7 +199,7 @@ fn the_cuts_are_the_same_for_every_actor_and_whoever_could_react() {
             step(&mut s, Some(&mut x));
         }
     }
-    for k in ["dahai", "tsumo", "pon", "kita", "ankan"] {
+    for k in ["dahai", "tsumo", "pon", "kita", "ankan", "hora", "ryukyoku"] {
         assert!(kinds.get(k).is_some_and(|n| *n > 5), "{k}: {kinds:?}");
     }
 }

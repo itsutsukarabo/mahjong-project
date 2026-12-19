@@ -26,6 +26,7 @@
   },
   "dependencies": {
     "@mj/log-types": "workspace:*",
+    "@mj/table-model": "workspace:*",
     "onnxruntime-web": "1.31.1"
   },
   "devDependencies": {

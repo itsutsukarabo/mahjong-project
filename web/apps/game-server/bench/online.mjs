@@ -38,9 +38,10 @@ async function table() {
           for (const x of [{ type: "set_rules", rules: "tenhou-sanma", length, time: { enabled: true, per_action: 5, reserve: 10 } }, { type: "sit", seat: 0 }, { type: "set_seat", seat: 1, spec: ai }, { type: "set_seat", seat: 2, spec: ai }, { type: "start" }]) say({ ...x, member_key: m.member_key });
         if (m.type === "seated") key = m.seat_key;
         if (m.type === "start_check") say({ type: "start_ok" });
+        // 結果の窓（F2）：数えが始まったら OK（画面が押すのと同じ）
+        if (m.type === "win_wait" && m.ok && m.left !== null) say({ type: "win_ok", kyoku_idx: m.kyoku_idx, event_idx: m.event_idx });
         if (m.type !== "update") return;
         if (m.over) return (games++, ws.close());
-        if (m.events.some((e) => e.type === "kyoku_end")) say({ type: "next_kyoku" });
         if (!m.choices) return;
         say({ type: "shown", decision: m.decision });
         say({ type: "act", action: m.choices.find((c) => c.startsWith("dahai:") && c.endsWith(":tsumogiri")) ?? m.choices.find((c) => c === "pass") ?? m.choices[0], decision: m.decision });

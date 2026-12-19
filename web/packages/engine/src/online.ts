@@ -4,8 +4,8 @@ import type { GameLength, GameMessage, GameRules, TimeSetting } from "./game-pro
 import type { ReplyMeta } from "./game";
 import type { WinAt } from "./win-wait";
 
-/** やり取りの版（GAME_PROTOCOL の版）。サーバーと違えば始めない（第19版：友人戦の流れ、§5.9） */
-export const ONLINE_PROTOCOL = 19;
+/** やり取りの版（GAME_PROTOCOL の版）。サーバーと違えば始めない（第19版：友人戦の流れ、第20版：結果の窓 F2。§5.9） */
+export const ONLINE_PROTOCOL = 20;
 
 /** ホストが席に置くもの（②-4）：AI（model が null なら RuleBot）か、空き（人を席から外す・AI を退かす） */
 export type SeatSet = { kind: "ai"; model: string | null } | { kind: "open" };
@@ -236,10 +236,7 @@ export class OnlineClient {
   shown(decision: number): void {
     this.mine({ type: "shown", decision });
   }
-  nextKyoku(): void {
-    this.mine({ type: "next_kyoku" });
-  }
-  /** 和了のたびの結果の窓の「確認」（番号は win_wait のまま） */
+  /** 結果の窓の OK（③-3。番号は win_wait のまま。GAME_PROTOCOL §5.9） */
   winOk(at: WinAt): void {
     this.mine({ type: "win_ok", kyoku_idx: at.kyoku_idx, event_idx: at.event_idx });
   }

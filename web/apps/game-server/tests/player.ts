@@ -39,7 +39,10 @@ export class Player {
   autoStart = true;
   /** 答え方（既定：ツモ切り・見送り・最初の選択肢）。null なら答えない */
   pick: (u: Update) => string | null = (u) => u.choices!.find((c) => c.endsWith(":tsumogiri") && c.startsWith("dahai:")) ?? u.choices!.find((c) => c === "pass") ?? u.choices![0]!;
-  autoNext = true;
+  /** 結果の窓（OK のある窓）の数えが始まったら OK を送る（画面が押すのと同じ。友人戦の F2） */
+  autoOk = true;
+  /** OK を送った窓 */
+  readonly pressed = new Set<string>();
   /** 届くたびに呼ぶ */
   on: (m: ServerMessage) => void = () => {};
   readonly conn;
@@ -56,12 +59,15 @@ export class Player {
         if (m.type === "started" || m.type === "resumed") this.seat = m.seat;
         if (m.type === "start_check" && this.autoStart) setImmediate(() => this.say({ type: "start_ok", seat_key: this.key }));
         if (m.type === "error" || (m.type === "update" && m.over)) end();
+        if (m.type === "win_wait" && "show_ms" in m && m.ok && m.left !== null && this.autoOk && !this.pressed.has(`${m.kyoku_idx}:${m.event_idx}`)) {
+          this.pressed.add(`${m.kyoku_idx}:${m.event_idx}`);
+          setImmediate(() => this.say({ type: "win_ok", seat_key: this.key, kyoku_idx: m.kyoku_idx, event_idx: m.event_idx }));
+        }
         if (m.type !== "update") return;
         const u = m as Update;
         const a = u.choices ? this.pick(u) : null;
         // 送り先の中から呼び返さない（本物の受け口と同じで、答えは後から届く）
         if (a !== null) setImmediate(() => this.say({ type: "act", seat_key: this.key, action: a, decision: u.decision }));
-        if (this.autoNext && !u.over && u.events.some((e) => e.type === "kyoku_end")) setImmediate(() => this.say({ type: "next_kyoku", seat_key: this.key }));
       },
       (why) => this.closed.push(why),
     );

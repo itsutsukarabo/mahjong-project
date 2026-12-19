@@ -231,6 +231,12 @@ export type GameMessage =
    * 送った時・1 秒ごと・終わった時に届く。オンラインでは全員に同じものが届き、だれが・何人押したかは入らない
    */
   | { type: "win_wait"; kyoku_idx: number; event_idx: number; left: number }
+  /**
+   * オンラインの卓の結果の窓（GAME_PROTOCOL §5.9、友人戦の F2）。番号は窓の行（和了か流局）。show_ms は演出の長さ（ms）、ok は OK を付けるか。
+   * left は演出が終わってからの残りの秒（OK のある窓は画面が自分から押すまで、OK のない窓は閉じるまで）。演出の間は null（窓の始めの 1 つ）。
+   * OK のある窓は left が 0 の後も、余りの間は OK を待つ（閉じたことは次の update で分かる）
+   */
+  | { type: "win_wait"; kyoku_idx: number; event_idx: number; show_ms: number; ok: boolean; left: number | null }
   /** 考えた時間の記録（JSONL） */
   | { type: "timing_log"; text: string }
   /**

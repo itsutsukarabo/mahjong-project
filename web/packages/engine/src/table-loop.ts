@@ -9,7 +9,7 @@ import { asHuman, chooseAll, MOVE_MS, SHOWN_SLACK_MS } from "./game-loop";
 import type { GameMessage, GameUpdate, HumanReply, TimingLine } from "./game-protocol";
 import type { Opponent } from "./policy";
 import { type Clock, type Pacer, realClock, type WaitKind } from "./pacing";
-import { type WinAt, waitWin, winAt } from "./win-wait";
+import { type WindowWaits, type WinAt, waitWindow, windowOf, winAt } from "./win-wait";
 
 /** 使うエンジンの口（mj-wasm の TableSession） */
 export interface TableEngine {
@@ -47,10 +47,15 @@ export interface TableIo {
   cancelHuman(seat: number): { standin: true } | void;
   /** 席 seat の画面がその判断の選択肢を描いた時刻（clock の時刻） */
   shown?(seat: number, decision: number): Promise<number>;
-  /** 局の間：全員が「次の局へ」を押す（か、待つ長さの上限が来る）まで */
-  nextKyoku(): Promise<void>;
-  /** 和了のたびの結果の窓：人の席の全員が「確認」を押すまで（窓の残りを送る前に呼ぶ。GAME_PROTOCOL §5.8） */
-  winOk?(at: WinAt): Promise<void>;
+  /**
+   * 結果の窓（和了・流局のたび。GAME_PROTOCOL §5.9、友人戦の F2）が開く：ok なら、人の席の全員が OK を押した時に解ける約束を返す
+   * （窓の残りを送る前に呼ぶ）。OK のない窓は呼ぶだけ（返す約束は使わない）
+   */
+  windowOpen?(at: WinAt, ok: boolean): Promise<void>;
+  /** 結果の窓が閉じた。pressed が false なら、OK のある窓で余りまで待っても全員がそろわなかった（届かなかった人を代わりの打ち手にする） */
+  windowClosed?(at: WinAt, pressed: boolean): void;
+  /** 窓の長さ（テストで短くする。既定は WINDOW_WAITS：③-3 と ③-4 の決まり） */
+  waits?: WindowWaits;
   alive(): boolean;
   /** 考えた時間の記録（サーバーの中だけ。対局の途中でだれにも送らない） */
   record?(line: TimingLine | StandinLine): void;
@@ -125,7 +130,8 @@ export async function runTable(s: TableEngine, seats: number[], opponent: (seat:
 
   for (;;) {
     const asked = new Map<number, Asked>();
-    for (const step of JSON.parse(s.send_plan(sent)) as { to: number; wait: WaitKind | null }[]) {
+    const plan = JSON.parse(s.send_plan(sent)) as { to: number; wait: WaitKind | null }[];
+    for (const [i, step] of plan.entries()) {
       await pacer.wait(byHuman);
       byHuman = false;
       if (!io.alive()) return;
@@ -133,23 +139,25 @@ export async function runTable(s: TableEngine, seats: number[], opponent: (seat:
       const out = seats.filter((x) => cursor.get(x)! < step.to).map((seat) => ({ seat, u: send(seat, step.to) }));
       sent = step.to;
       const over = out.some((o) => o.u.over);
-      const next = !over && out.some((o) => o.u.events.some((e) => e.type === "kyoku_end")) ? io.nextKyoku() : null;
       const now = clock.now();
       for (const { seat, u } of out)
         if (u.choices !== null) asked.set(seat, { seat, choices: u.choices, decision: u.decision!, answer: io.human(seat, u.decision!), postedAt: now, capAt: now + u.states.length * MOVE_MS + SHOWN_SLACK_MS });
       for (const { seat, u } of out) io.post(seat, { type: "update", ...u });
-      if (over) return;
-      if (next) {
-        await next;
+      if (over && !(step.wait === "win" && pacer.pacing.win)) return;
+      if (step.wait === "win" && pacer.pacing.win && out.length) {
+        // 結果の窓（和了・流局のたび）：残りは全部の席に同じものを送る（だれが・何人押したかは、輪にも来ない）。
+        // 同時のロンの 1 人目：次に送る所がすぐ次の 1 行で、それも窓（和了）
+        const line = out[0]!.u.events.at(-1)!;
+        const at = winAt(out[0]!.u.events);
+        const next = plan[i + 1];
+        const w = windowOf(line, line.type === "hora" && next?.to === step.to + 1 && next.wait === "win", io.waits);
+        const ok = io.windowOpen?.(at, w.ok) ?? new Promise<void>(() => {});
+        const pressed = await waitWindow(at, w, w.ok ? ok : new Promise<void>(() => {}), clock, (m) => seats.forEach((x) => io.post(x, m)), io.alive);
         if (!io.alive()) return;
-        // 局の間は数えない
+        io.windowClosed?.(at, pressed);
+        // 窓の間は数えない
         for (const a of asked.values()) a.capAt = clock.now() + SHOWN_SLACK_MS;
-      }
-      if (step.wait === "win" && pacer.pacing.win) {
-        // 残りは全部の席に同じものを送る（だれが・何人押したかは、輪にも来ない）
-        const w = winAt(out[0]!.u.events);
-        await waitWin(w, pacer.pacing.win, io.winOk?.(w) ?? new Promise(() => {}), clock, (m) => seats.forEach((x) => io.post(x, m)), io.alive);
-        if (!io.alive()) return;
+        if (over) return;
       }
       pacer.sent(step.wait);
     }

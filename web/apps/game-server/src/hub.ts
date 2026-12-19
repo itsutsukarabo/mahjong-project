@@ -146,8 +146,6 @@ export class Connection {
             return match.nuki(this.seat, m.tiles, times(m));
           case "shown":
             return match.shown(this.seat, m.decision);
-          case "next_kyoku":
-            return match.next(this.seat);
           case "win_ok":
             return match.winOk(this.seat, m);
           case "back":

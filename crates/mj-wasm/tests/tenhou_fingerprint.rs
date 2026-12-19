@@ -4,6 +4,8 @@
 //! 全情報版の牌譜と、人の席の席視点版の行を、種の順につなげた sha256 を固定する。
 //! フィーバーの段（F1-4・F1-5 など）のどの commit でも変わらないこと。変わったら、天鳳三麻の対戦の何かが変わった（直す前にオーナーに報告）。
 //! 牌譜の `game_start.engine.version`（crate の版）だけは比べない（版の番号を上げても対局は同じ）
+//! 2026-12-19（友人戦の F2、GAME_PROTOCOL 第20版）：人の席が複数の卓は、天鳳三麻でも和了・流局の後で `update` を切るようにした。
+//! 全情報版の指紋と行の数は変わらない。届いたもの（`update` ごとの選択肢・判断の番号・終わりの印の行）の指紋だけを撮り直した
 use mj_core::rules::{DeciSeconds, TimeRules};
 use mj_wasm::game::{Config, Length, Preset, Session};
 use serde_json::Value;
@@ -198,7 +200,7 @@ fn tenhou_sanma_tables_with_two_or_three_people_are_unchanged() {
         single,
         (
             "cdaac776e6f2ce3eb7dbde1ee24d346774f83339aa6a9b55cfbe51d1770a7c84".into(),
-            "418687a7e720ef8c07aabef5b5e6b3c24f58c9bec2075f6bd98dc46ee6454816".into(),
+            "1cdc56051e90e87f5570d946231d564b366e7740b4bedc8efada3a0c0f101be4".into(),
             2956
         ),
         "single"
@@ -207,7 +209,7 @@ fn tenhou_sanma_tables_with_two_or_three_people_are_unchanged() {
         hanchan,
         (
             "1783367b1577af58c0876899a41d59953878c1e69ec67f7ea95a8077ffca714c".into(),
-            "63eb5615939c38c87ad12e1e85f281dfe78637693974be7c5ecc3863c5fbe493".into(),
+            "9c1e65bd2129b287244db802c7abdfd7e5cc54f6e32ab5c66f4af33dc2bcbbac".into(),
             1322
         ),
         "hanchan"
