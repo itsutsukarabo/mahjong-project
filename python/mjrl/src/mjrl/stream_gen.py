@@ -47,6 +47,11 @@ ACTION_INDEX = {nm: i for i, nm in enumerate(mj_py.action_names())}
 STAGE_LABEL = {"1a": "①-a", "1b": "①-b", "2": "②", "3": "③"}
 
 
+def stage_label(reward) -> str:
+    """画面に出す段の名前：設定の stage_name（新①〜⑨、CURRICULUM_V2）があればそれ、なければ stage から（旧の実験）"""
+    return reward.stage_name or STAGE_LABEL.get(reward.stage, reward.stage)
+
+
 def wall_seed(counter: int) -> int:
     return int(mj_py.game_seed(STREAM_SEED, int(counter)))
 
@@ -206,7 +211,7 @@ class Generator:
                 "model": players[0].label if players[0].spec != "rulebot" else self.st.model_label,
                 "run": self.run_name, "model_update": self.latest[1], "model_file": self.latest[2],
                 "players": [p.label for p in players], "stage": self.cfg.reward.stage,
-                "stage_label": STAGE_LABEL.get(self.cfg.reward.stage, self.cfg.reward.stage),
+                "stage_label": stage_label(self.cfg.reward),
                 "created_at": now_iso(), "seconds": round(secs, 3), "served_at": None}
         (self.games / f"{stem}.mjlog.jsonl").write_text(log, encoding="utf-8")
         (self.games / f"{stem}.annot.jsonl").write_text("".join(json.dumps(a, ensure_ascii=False) + "\n" for a in annots), encoding="utf-8")
@@ -286,7 +291,7 @@ class Generator:
         with self.lock:
             s = self.st
             return {"model": s.model_label or None, "model_update": s.model_update, "stage": self.cfg.reward.stage,
-                    "stage_label": STAGE_LABEL.get(self.cfg.reward.stage, self.cfg.reward.stage), "run": self.run_name,
+                    "stage_label": stage_label(self.cfg.reward), "run": self.run_name,
                     "ready": len(u["ready"]), "excluded": len(u["other_run"]) + len(u["old_model"]),
                     "excluded_other_run": len(u["other_run"]), "excluded_old_model": len(u["old_model"]), "max_lag": self.max_lag,
                     "generated": s.generated, "last_generated_at": s.last_generated_at, "last_error": s.last_error,

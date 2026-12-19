@@ -182,6 +182,9 @@ class PredictLossCfg:
 class RewardCfg:
     # 1a：和了 = +1（D-051）。1b：局収支（±打点 ÷ score_scale を log1p で縮める）。2・3 は次の段で作る
     stage: str = "1a"
+    # 段の名前（CURRICULUM_V2 の新①〜⑨。オーナー 2026-12-19 の案 S1）：画面・記録に出す名前。stage（報酬の段の鍵）とは別。
+    # 空なら書かない（旧の実験。配信は stage から今の stageLabel で出す）。stats.jsonl・curriculum.jsonl・eval.jsonl・チェックポイントに入る
+    stage_name: str = ""
     # ポテンシャル Φ = −シャンテン数 × shanten_coef（γ は ppo.gamma と同じ、D-051）
     shanten_coef: float = 0.1
     # 1b：局収支のもと（D-073 で既定は "score_delta"）。"hora_delta"（和了の精算 hora.deltas の和：和了者 ＋、放銃者・ツモの支払い −。本場・供託を含み、

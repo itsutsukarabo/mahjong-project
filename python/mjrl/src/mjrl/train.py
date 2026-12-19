@@ -284,6 +284,7 @@ class Trainer:
             "overflow_total": self.overflow_total,
             "elapsed": self.elapsed,
             "stage": self.stage,
+            **({"stage_name": self.cfg.reward.stage_name} if self.cfg.reward.stage_name else {}),
             "config": self.cfg.to_dict(),
             "git": checkpoint.git_commit(),
             # ③：着順の予測の仕組みの今の版（再開したら、これから始まる対局はこの版。学ばせるデータは持ち越さない）
@@ -406,6 +407,7 @@ class Trainer:
             "time": time.time(),
             "elapsed": self.elapsed,
             "stage": self.stage,
+            **({"stage_name": self.cfg.reward.stage_name} if self.cfg.reward.stage_name else {}),
             "totals": dict(self.totals),
             "next_game_index": col.env.next_game_index,
             "events_overflow_total": self.overflow_total,

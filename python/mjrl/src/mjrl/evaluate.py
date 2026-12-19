@@ -416,6 +416,7 @@ class Evaluator:
             "walls": cfg.eval.walls,
             "best_before": best["name"] if best else None,
             "became_best": became_best,
+            **({"stage_name": cfg.reward.stage_name} if cfg.reward.stage_name else {}),
             "mode": self.primary,
             "results": res,
             "results_by_mode": {m: r for m, r in by_mode.items() if m != self.primary},
@@ -613,7 +614,8 @@ class Evaluator:
             cond["deal_in_within_rulebot_plus_3pt"] = rb["deal_in_rate"]["a"] <= rb["deal_in_rate"]["b"] + 0.03
             reached = cond["beats_rulebot"] and cond["deal_in_within_rulebot_plus_3pt"] and plateau and not flags
             target = "3"
-        out = {"update": row["update"], "stage": stage, "target": target, "reached": reached, "conditions": cond, "time": time.time()}
+        out = {"update": row["update"], "stage": stage, "target": target, "reached": reached, "conditions": cond, "time": time.time(),
+               **({"stage_name": self.cfg.reward.stage_name} if self.cfg.reward.stage_name else {})}
         self.cur_log.append(out)
         if reached and self.cfg.eval.stop_training_on_gate and not (self.run / "STOP").exists():
             # D-072：目安に達したら学習を止める（段の切り替えはしない、D-056）

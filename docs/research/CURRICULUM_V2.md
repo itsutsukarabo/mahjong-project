@@ -257,6 +257,16 @@
   s1a6 は u50・u75・u100 がそれぞれ 25 更新前に有意に勝ち（和了率の差 0.085・0.019・0.014）、u125・u150・u175 は勝てず → **u175 で終わり、最良は u100**（実際は 236 まで回した）。
   s1b5 は u900 が u850 に勝った（0.0114、区間 0.0003〜0.0224）後、u925〜u975 は勝てず → **u975 で終わり**（実際は 1,057）
 
+
+### 9.4 段の名前と門の記録の形（決まったこと。オーナー 2026-12-19。配信がこの形で読む）
+
+- **段の名前 `stage_name`**（作った所：`config.py` の `RewardCfg.stage_name`）：`"新①"`〜`"⑨"`。設定の `reward.stage_name` に書き、`stats.jsonl`・`curriculum.jsonl`・`eval.jsonl` の行とチェックポイントに同じ値が入る。空（旧の実験）なら欄を書かない。
+  `stage`（`"1a"` など）は今のまま、報酬と目安を選ぶ鍵。牌譜を作るサーバーの `/api/next`・`/api/status` の `stage_label` は、`stage_name` があればそれ、なければ今の `STAGE_LABEL`（`stream_gen.stage_label`）。配信は「`stage_name` があれば使い、なければ今の `stageLabel(stage)`」で読む
+- **門の結果**（§9.3。新①・新② の門を作るときにこの形で書く。まだ作っていない）：
+  - `eval.jsonl` の行に `gate: {kind: "vs_past_best", metric, best, diff, ci95, won}`。`metric` は §9.3 の段ごとの量：新① は `"hora_rate"`（和了率）、新② は `"reward_1b"`（② の報酬、局の収支を log で圧縮）。`best` は比べた前の最良の名前、`diff` は 候補 − 前の最良、`ci95` はその 95% 区間 [下, 上]、`won` は区間の下が 0 より上か
+  - `curriculum.jsonl` の `conditions` に `no_win_streak`（続けて勝てなかった回数）・`min_updates_done`（§9.3 の最短の更新数が済んだか）。`reached` は「3 回続けて勝てず、最短の更新も済んだ」
+  - **`became_best` の意味は `gate` の欄があるかで読み分ける**：`gate` がある行は「門で前の最良に有意に勝って置き換えた」（＝ `gate.won`）。`gate` がない行（旧の実験）は今までの意味（①-a は有意に勝った、①-b 以降は非劣性で置き換えた、D-114）。配信の「最良のモデルが更新された」の出来事は、どちらの行でも `became_best` を見ればよい（意味の違いは見出しの説明で分ける）
+
 ---
 
 ## 10. ほかのセッションへの依頼（決まったこと）
@@ -371,6 +381,7 @@
 - d. **配信の環境が新しい**：
   - `.venv-stream` の mj-py を、版 3 の観測が入った main から作り直してあること（`/api/status` の `mj_py_built_at` がその main より後）。作り直す前に、`.venv-stream` を使っているプロセス（8793 番の牌譜を作るサーバーなど）がないことを確かめる。使っていれば作り直さずにオーナーに報告する（配信を止めることになるため）
   - 本番の配信の写し（`C:\Users\tetsu\mahjong-screen`、5180 番）は 2026-12-19 に df92ed2 の main で作り直した。始める前に、`git log df92ed2..origin/main -- web/ crates/mj-wasm crates/mj-core crates/mj-log rules/` で、その後に画面・WASM の元の直しが入っていないかを見る。入っていれば、作り直し（`pnpm build:wasm`・`pnpm --filter @mj/replay build`・`pnpm --filter @mj/stream build`）が要るとオーナーに報告する（起動し直すのはオーナー）
+- e. **門が動く**：新① の設定で、門（§9.3）を評価 2 回分だけ小さい牌山の数で回し、`eval.jsonl` に `gate`（§9.4）、`curriculum.jsonl` に `no_win_streak`・`min_updates_done`・`stage_name` が書かれ、前の最良の置き換えと `became_best` が `gate.won` と合うことを確かめる（重みは捨てる）
 - 本番の牌譜を作るサーバーを新① に切り替える（`--run` を新① のフォルダ、`--rules` なし）かと、その時刻は、オーナーが決める
 
 ## 13. 案（2026-12-18 の調べ。数字はオーナーが決める）
