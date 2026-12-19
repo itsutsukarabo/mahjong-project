@@ -129,8 +129,9 @@ for (const layout of ["", "&layout=fixed"]) {
         await expect.poll(async () => (await shouts()).map((s) => [s.seat, s.text]), { timeout: 10_000 }).toEqual([[e.actor, "抜き"], [e.actor, word]]);
         const got = await shouts(true);
         expect(outside(got)).toEqual([]);
-        // 重ならない：2 つ目が出た時に 1 つ目はもう消えている
-        await expect(page.locator(`[data-shout="${e.actor}"] .shout`)).toHaveCount(1);
+        // 重ならない：2 つ目が出た瞬間に、同じ置き場に 1 つ目はもう無い。出た瞬間に控えた数で確かめる
+        // （後から DOM を数えると、2 つ目も約 0.84 秒で消えるので、遅い機械では数える前に消えていた。CI 50446051847・50447255987）
+        expect(got.map((s) => s.alongside)).toEqual([0, 0]);
         kitas++;
       }
       // 局が続くツモ和了：和了の行から手は表（hand_open）、次のツモ切りの牌に赤い枠、局の終わりまで残る

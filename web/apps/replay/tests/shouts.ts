@@ -10,6 +10,8 @@ export interface Shout {
   /** 見えてよい範囲：卓（固定レイアウトは卓の層）。配信の固定レイアウトは横のカードの内側 */
   room: { left: number; right: number; top: number; bottom: number };
   font: number;
+  /** 出た瞬間に、同じ席の置き場にほかの掛け声がいくつあったか（重なりの確かめ。消えた後に数えると、掛け声の短い時間と競争になる） */
+  alongside: number;
 }
 /** ページを開く前に呼ぶ */
 export async function watchShouts(page: Page): Promise<(clear?: boolean) => Promise<Shout[]>> {
@@ -38,6 +40,7 @@ export async function watchShouts(page: Page): Promise<(clear?: boolean) => Prom
           bottom: frame.bottom,
         },
         font: Number.parseFloat(getComputedStyle(sh).fontSize) * zoom,
+        alongside: anchor.querySelectorAll(".shout").length - 1,
       });
     };
     new MutationObserver((ms) => {

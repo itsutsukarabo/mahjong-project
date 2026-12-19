@@ -7,6 +7,11 @@ import { wasmSourcesCommit } from "../../../scripts/wasm-sources.mjs";
 import { hourTicks } from "../src/charts";
 import { checkRemoteMain, checkWasm, compareWasm, remoteMain } from "../server/wasm-check";
 
+// 一時のフォルダに git のリポジトリを作り、git を十数回（clone・fetch・merge を含む）起動するテストの、テストごとの上限。
+// 混んでいない時でも 1.3〜3.6 秒かかり、ほかの検査と重なると 5 秒を超えた（フィーバーの push の検査、2026-12-19 13:04〜13:32）。
+// 全体の testTimeout（5 秒）は変えない：ほかのテストの遅れは 5 秒で見つける（フィーバーの依頼 2026-12-19）
+const GIT_MS = 30_000;
+
 describe("WASM build check at startup", () => {
   const info = { sources_commit: "aaaaaaa1111", dirty: false };
   it("is quiet when the WASM was built from the current sources", () => {
@@ -74,7 +79,7 @@ describe("WASM build check follows the same sources as build:wasm", () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  });
+  }, GIT_MS);
 });
 
 // 「main にもっと新しい」は、main にあって手元に入っていないときだけ（2026-12-17。学習の起動で、もう入っている 5eaf026 を「新しい」と出した）
@@ -118,7 +123,7 @@ describe("WASM build check against main", () => {
     const s = setup();
     s.built(s.core(s.root, "v2")); // 作業フォルダの方が進んでいて、WASM もそこから作った。手元の origin/main は v1 のまま
     expect(s.check()).toEqual([]);
-  });
+  }, GIT_MS);
   it("says so when main has a source commit the folder lacks, and not for a commit of documents", () => {
     const s = setup();
     s.doc(s.hub, "doc");
@@ -132,7 +137,7 @@ describe("WASM build check against main", () => {
     git(s.root, "merge", "-q", "--ff-only", "origin/main");
     expect(isNewer(s.check())).toEqual([]);
     expect(s.check()[0]).toContain("WASM が古い可能性があります");
-  });
+  }, GIT_MS);
   it("asks the main of the remote without moving the local one; unfetched commits are not called a newer mj-core", async () => {
     const s = setup();
     const local = git(s.root, "rev-parse", "origin/main");
@@ -150,7 +155,7 @@ describe("WASM build check against main", () => {
     git(s.root, "fetch", "-q");
     expect(isNewer(s.check())).toHaveLength(1);
     expect(checkRemoteMain(s.root, s.pkg, tip)).toEqual([]);
-  });
+  }, GIT_MS);
   it("offline: compares with the local origin/main only and says so", async () => {
     const s = setup();
     git(s.root, "remote", "set-url", "origin", join(s.top, "nowhere"));
@@ -159,7 +164,7 @@ describe("WASM build check against main", () => {
     const got = checkRemoteMain(s.root, s.pkg, tip);
     expect(got).toHaveLength(1);
     expect(got[0]).toContain("確かめられませんでした");
-  });
+  }, GIT_MS);
 });
 
 describe("hour ticks", () => {
