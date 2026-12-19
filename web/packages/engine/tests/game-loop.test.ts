@@ -92,6 +92,8 @@ async function play(o: Opts): Promise<{ posts: Post[]; log: string; human: numbe
   const pick = rng(o.seed + 1);
   await runGame(s as Engine, () => opponent, human, pacer, {
     post: (m: GameMessage) => {
+      // 結果の窓の知らせ（どのルールでも和了・流局の後。win-wait.test.ts で見る）は、ここでは数えない
+      if (m.type === "win_wait") return;
       if (m.type !== "update") throw new Error(`unexpected ${m.type}`);
       const { type: _, ...u } = m;
       expect(u.from).toBe(total);
@@ -110,7 +112,7 @@ async function play(o: Opts): Promise<{ posts: Post[]; log: string; human: numbe
       actions.push(a);
       return a;
     },
-    nextKyoku: async () => {},
+    winOk: async () => {},
     alive: () => true,
   });
   const log = s.finished_log();
@@ -442,7 +444,7 @@ async function playTimed(o: Timed) {
       if (at > clock.now()) await clock.sleep(at - clock.now());
       return at;
     },
-    nextKyoku: async () => {},
+    winOk: async () => {},
     alive: () => true,
     record: (l) => records.push(l),
   };

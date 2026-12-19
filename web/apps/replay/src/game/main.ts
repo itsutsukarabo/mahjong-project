@@ -16,7 +16,7 @@ import { type OnlineMessage, OnlineClient, type PublicSeat, type RoomForm, type 
 import { DEFAULT_PACING, type Pacing } from "@mj/engine/pacing";
 import type { CrashRecord, CrashReply, ErrorCause, FeverReaches, GameConfig, GameLength, GameMessage, GameRules, GameUpdate, ModelCheck, OpponentSpec, TimeSetting } from "@mj/engine/game-protocol";
 import type { GameEnd, ReplayMeta, TableView } from "@mj/log-types";
-import { ALICE_MIN_HOLD_MS, AliceFlip, Flashes, ResultShow, type FlashUse, WIND_JA, captureRects, applyStates, css, ensureTileSprite, fixedAnchors, playCues, prepareTiles, readScoring, renderFixed, seatPosOf, tableKindNow, type FixedScreen, type TileStates, useTableRules } from "@mj/render-2d";
+import { Flashes, ResultShow, type FlashUse, WIND_JA, captureRects, applyStates, css, ensureTileSprite, fixedAnchors, playCues, prepareTiles, readScoring, renderFixed, seatPosOf, tableKindNow, type FixedScreen, type TileStates, useTableRules } from "@mj/render-2d";
 import { type DrawnUse, type LogRules, cuesBetween } from "@mj/table-model";
 import { type GameAuto, gameAuto } from "./auto";
 import { placeOverlays } from "@mj/table-overlay";
@@ -46,9 +46,16 @@ const MODEL_BASE = new URL("models/", location.href).href;
 const MOVE_MS = 240;
 const botDelay = params.get("botdelay");
 const fixedWait: [number, number] = [Number(botDelay), Number(botDelay)];
-/** 確かめ用：和了のたびの結果の窓の待ち（ミリ秒。GAME_UI §10.1.11）。なければ決まった 2 秒で、botdelay を決めたときは待たない（窓も出ない） */
+/**
+ * 確かめ用：結果の窓（GAME_UI §10.1.11）。winwait は局が続く和了・同時のロンの 1 人目の、演出の後の長さ（ミリ秒。なければ 2 秒。0 で窓を出さない。
+ * botdelay を決めたときは窓を出さない）。winanim=0 は局を進める側の演出の待ちを 0 にする（画面の演出は anim のまま）
+ */
 const winMs = params.get("winwait");
-const pacing: Pacing = { ...(botDelay === null ? DEFAULT_PACING : { afterDiscard: fixedWait, turn: fixedWait, replacement: fixedWait }), ...(winMs === null ? {} : { win: Number(winMs) }) };
+const pacing: Pacing = {
+  ...(botDelay === null ? DEFAULT_PACING : { afterDiscard: fixedWait, turn: fixedWait, replacement: fixedWait }),
+  ...(winMs === null ? {} : { win: Number(winMs) }),
+  ...(params.get("winanim") === "0" ? { anim: false } : {}),
+};
 /** この PC に覚える設定の読み書き（使えない環境でも落ちない：その場だけの設定になる） */
 const store = {
   get(k: string): string | null {
@@ -386,9 +393,12 @@ function draw(animate: boolean): void {
   const host = $("table");
   const before = animate && animOn ? captureRects(host) : null;
   const m = meta();
-  // オンラインの卓（友人戦の F2）は、どのルールでも、サーバーが結果の窓を開けている間だけ出す（「次の局へ」はない）
-  const showResult = online || hasFever(v) ? winAtNow(v) : !!v.result && !closedResult;
-  const stage = online ? show.before(v, showResult, animOn) : undefined;
+  // 結果の窓は、どのルールでも、局を進める側（オンラインはサーバー、1 人の対局は Worker）が窓を開けている間だけ出す（「次の局へ」はない。
+  // 1 人の対局もオンラインと同じ窓・演出：GAME_FRIEND_FLOW §8 第4版）。窓のない 1 人の対局（テストの botdelay・winwait=0）だけは、
+  // 天鳳三麻の局の結果を「閉じる」まで出す（局の間では止めない。フィーバーの局は今までどおり窓なし）
+  const windows = !!online || !!pacing.win;
+  const showResult = windows || hasFever(v) ? winAtNow(v) : !!v.result && !closedResult;
+  const stage = show.before(v, showResult, animOn);
   painted = renderFixed(
     host,
     v,
@@ -396,14 +406,14 @@ function draw(animate: boolean): void {
       devMode: false,
       viewSeat: human(),
       meta: m,
-      // フィーバーの局は和了のたびに、局を進める側が待っている間だけ出す。局の終わりは「局のまとめ」の窓（paintFeverNow）
+      // 和了・流局のたびに、局を進める側が待っている間だけ出す。フィーバーの局の終わりは「局のまとめ」の窓（paintFeverNow）
       showResult,
-      aliceShown: online ? undefined : flip.before(v, showResult, animOn && !win?.pressed && (win?.left ?? 0) * 1000 >= ALICE_MIN_HOLD_MS),
-      // オンラインの窓の演出（裏ドラ・アリス・点。共通の部品の ResultShow、時間割は @mj/table-model の式。GAME_FRIEND_FLOW §7.1）
+      // 窓の演出（裏ドラ・アリス・点。共通の部品の ResultShow、時間割は @mj/table-model の式。GAME_FRIEND_FLOW §7.1）。「牌の動き」を切ると全部を最初から
       resultStage: stage,
       resultNote: online && showResult && win?.ok && win.pressed ? "ほかの人を待っています" : undefined,
       // 対局の終わり（局の結果の窓を閉じた後）：順位・点数・精算（ウマ・オカを含む。牌譜の game_end のまま）
-      showGameEnd: over && shown === states.length - 1 && (online ? !showResult : closedResult || !v.result),
+      // フィーバーの 1 人の対局は、局のまとめを閉じてから
+      showGameEnd: over && shown === states.length - 1 && !showResult && (!!online || (windows && !hasFever(v)) || closedResult || !v.result),
       // 段位はまだないので、どの席にも「段位 —」を出さない
       rankless: [0, 1, 2],
       ankanDrawn: ankanDrawn(v),
@@ -413,8 +423,8 @@ function draw(animate: boolean): void {
         closedResult = true;
         draw(false);
       },
-      // 結果の窓のボタン（render-2d の口、配信のセッションの 3e44c07。REPLAY_UI §3.6・§5.3）：半荘の局の間は「次の局へ」、対局の終わりは「タイトルへ」
-      resultButtons: online ? tableButtons() : hasFever(v) ? [{ label: winText(), id: "winOk", onClick: pressWin }] : waitingNext !== null && v.kyoku_idx === waitingNext ? [{ label: "次の局へ", id: "nextKyoku", onClick: nextKyoku }] : undefined,
+      // 結果の窓のボタン（render-2d の口、配信のセッションの 3e44c07。REPLAY_UI §3.6・§5.3）：OK（局の間の「次の局へ」もこれ）
+      resultButtons: windows ? tableButtons() : undefined,
       // 対局の終わりのボタンは全部この窓に（GAME_UI §9.22、オーナーの決定 2026-12-14：前の手牌の上の段 #end はなくした）
       gameEndButtons: [
         ...(online
@@ -430,8 +440,7 @@ function draw(animate: boolean): void {
     },
     hasFever(v) ? [...gameRows(), ...FEVER_ROWS_2D] : gameRows(),
   );
-  if (online) show.after(host);
-  else flip.after(host);
+  show.after(host);
   paintFeverNow(v);
   if (before) {
     const prev = states[shown - 1];
@@ -471,58 +480,45 @@ function setKind(rules: LogRules | null): void {
 /** フィーバーのある卓（局のまとめ・帯・札の印を出すか）：卓の状態の欄の有無（GAME_UI §10.1.6）。tableKind の 2 つとは別の問い */
 const hasFever = (v: TableView) => v.horas_in_kyoku !== undefined;
 // ---- 和了のたびの結果の窓（GAME_UI §10.1.11、GAME_PROTOCOL §5.8） ----
-/** 局を進める側が待っている和了（win_wait のまま）と、残りの秒数・自分が「確認」を押したか。待っていなければ null。画面では数えない */
-let win: { kyoku_idx: number; event_idx: number; left: number | null; pressed: boolean; ok?: boolean } | null = null;
-/** 窓の中のアリスのめくり（共通の部品。1 人の対局） */
-const flip = new AliceFlip();
-/** オンラインの窓の演出の進み（共通の部品。同じ窓なら描き直しても続く） */
+/**
+ * 局を進める側が開けている窓（win_wait のまま）：残りの秒数（オンラインだけ）・OK を付けるか・演出が終わったか（1 人の対局だけ）・自分が押したか。
+ * 開けていなければ null。画面では数えない
+ */
+let win: { kyoku_idx: number; event_idx: number; left: number | null; pressed: boolean; ok: boolean; open: boolean } | null = null;
+/** 窓の演出の進み（共通の部品。同じ窓なら描き直しても続く） */
 const show = new ResultShow();
 /** 描く時点が、今待っている和了か（＝窓を出すか） */
 const winAtNow = (v: TableView) => win !== null && v.kyoku_idx === win.kyoku_idx && v.event_idx === win.event_idx;
-const winText = () => (win?.pressed ? `確認しました（${win.left}）` : `確認（${win?.left ?? 0}）`);
-
-/** 残りの知らせ：窓を出す・秒数の字だけ替える・閉じる。描くのが遅れてまだその和了に来ていなければ、来た時に draw が出す */
-function onWinWait(m: Extract<GameMessage, { type: "win_wait"; left: number }>): void {
-  winWaits.push(m);
-  const cur = states[shown];
-  const same = win !== null && win.kyoku_idx === m.kyoku_idx && win.event_idx === m.event_idx;
-  const open = !!cur && winAtNow(cur);
-  win = m.left === 0 ? null : { kyoku_idx: m.kyoku_idx, event_idx: m.event_idx, left: m.left, pressed: same && win!.pressed };
-  if (win && same) {
-    const b = document.getElementById("winOk");
-    if (b) b.textContent = winText();
-  } else if (open || (cur && winAtNow(cur))) draw(false);
-}
+/** OK を押せるか：オンラインは演出の後（サーバーが残りの秒を送り始めてから）、1 人の対局は演出の後（Worker の open） */
+const canPress = (w: NonNullable<typeof win>) => w.ok && !w.pressed && (online ? w.left !== null : w.open);
 
 /**
- * オンラインの卓の窓の残り（友人戦の F2、GAME_PROTOCOL §5.9）：left が null の間は演出（OK は押せない）、その後はサーバーの数えを字に出す。
- * OK のある窓は 0 で自分から押す。閉じたことは次の update で分かる（窓の行より後を描けば窓は出ない）
+ * 窓の知らせ（GAME_PROTOCOL §5.8・§5.9）：演出の間は OK を押せない。オンラインはその後サーバーの数えを字に出し、OK のある窓は 0 で自分から押す。
+ * 1 人の対局は数えを出さず、open で押せるようになる。閉じたことは次の update で分かる（窓の行より後を描けば窓は出ない）
  */
-function onTableWait(m: Extract<GameMessage, { type: "win_wait"; show_ms: number }>): void {
+function onTableWait(m: Extract<GameMessage, { type: "win_wait" }>): void {
   winWaits.push(m);
   const cur = states[shown];
   const same = win !== null && win.kyoku_idx === m.kyoku_idx && win.event_idx === m.event_idx;
-  win = { kyoku_idx: m.kyoku_idx, event_idx: m.event_idx, left: m.left, pressed: same && win!.pressed, ok: m.ok };
+  win = { kyoku_idx: m.kyoku_idx, event_idx: m.event_idx, left: m.left, pressed: same && win!.pressed, ok: m.ok, open: m.open === true || (same && win!.open) };
   const b = document.getElementById("winOk") as HTMLButtonElement | null;
   if (same && b) {
-    if (!win.pressed) [b.textContent, b.disabled] = [m.left === null ? "OK" : `OK（${m.left}）`, m.left === null];
+    if (!win.pressed) [b.textContent, b.disabled] = [m.left === null ? "OK" : `OK（${m.left}）`, !canPress(win)];
   } else if (cur && winAtNow(cur)) draw(false);
-  if (m.ok && m.left === 0 && !win.pressed) pressWin();
+  if (online && m.ok && m.left === 0 && !win.pressed) pressWin();
 }
 
-/** オンラインの窓のボタン：OK のない窓は無し。OK は演出の間は押せず、押した後は「待っています」 */
+/** 窓のボタン：OK のない窓（オンラインだけ）は無し。OK は演出の間は押せず、押した後はオンラインなら「待っています」 */
 const tableButtons = () =>
-  !win?.ok ? [] : [win.pressed ? { label: "待っています", id: "winOk", disabled: true, onClick: () => {} } : { label: "OK", id: "winOk", count: win.left ?? undefined, disabled: win.left === null, onClick: pressWin }];
+  !win?.ok
+    ? []
+    : [win.pressed ? { label: online ? "待っています" : "OK", id: "winOk", disabled: true, onClick: () => {} } : { label: "OK", id: "winOk", count: win.left ?? undefined, disabled: !canPress(win), onClick: pressWin }];
 
-/** 「確認」・OK：1 人ならすぐ進む。オンラインでは全員が押すか時間が過ぎるまで、窓のまま待つ（ほかの人が押したかは分からない） */
+/** OK：1 人ならすぐ進む。オンラインでは全員が押すか時間が過ぎるまで、窓のまま待つ（ほかの人が押したかは分からない） */
 function pressWin(): void {
-  if (!win || win.pressed || paused) return;
-  // オンラインの卓：OK のない窓と演出の間は押せない
-  if (online && (!win.ok || win.left === null)) return;
+  if (!win || paused || !canPress(win)) return;
   win.pressed = true;
   const { kyoku_idx, event_idx } = win;
-  const v = states[shown]!;
-  if (!online) flip.before(v, false, false);
   draw(false);
   link().winOk({ kyoku_idx, event_idx });
 }
@@ -576,14 +572,9 @@ async function drain(): Promise<void> {
   drawing = true;
   try {
     while (shown < states.length - 1) {
-      // 半荘の局の間：その局の結果を見せたまま止め、「次の局へ」を押したら次の局を描く（局を進める側も、それまで相手を打たせない）
+      // 局の間でも止めない（結果の窓は局を進める側が開けて閉じる。1 人の対局も：GAME_FRIEND_FLOW §8 第4版）
       const cur = states[shown];
       const next = states[shown + 1]!;
-      // オンラインの卓は止めない（結果の窓はサーバーが開けて閉じる。友人戦の F2）
-      if (!online && cur && cur.result && next.kyoku_idx !== cur.kyoku_idx && !nextPressed.has(cur.kyoku_idx)) {
-        waitingNext = cur.kyoku_idx;
-        break;
-      }
       if (cur && next.kyoku_idx !== cur.kyoku_idx) closedResult = false;
       shown++;
       flashFor(states[shown]!);
@@ -684,7 +675,7 @@ function handTiles(): HandTile[] {
 function wireBand(): void {
   const marks: TileStates = {};
   // 局の間（「次の局へ」を待っている間）は、次の局の選択肢が来ていても押させない
-  const turn = !!choices && !drawing && waitingNext === null;
+  const turn = !!choices && !drawing;
   document.body.dataset.turn = turn ? "1" : "0";
   const hand = handTiles();
   const routes = turn && mode ? routesOf(choices!, mode, feverMarks) : [];
@@ -780,17 +771,12 @@ function onKey(e: KeyboardEvent): void {
     $(AUTO[Number(a.slice(4)) - 1]!).click();
     return handled();
   }
-  // 和了のたびの窓：決定のキーで「確認」
+  // 結果の窓：決定のキーで OK（局の間の「次の局へ」と同じキー）
   if (a === "decide" && win !== null) {
     $("table").querySelector<HTMLButtonElement>("#winOk")?.click();
     return handled();
   }
-  // 局の間：決定のキーで「次の局へ」
-  if (a === "decide" && waitingNext !== null && !drawing) {
-    $("table").querySelector<HTMLButtonElement>("#nextKyoku")?.click();
-    return handled();
-  }
-  const turn = !!choices && !drawing && waitingNext === null;
+  const turn = !!choices && !drawing;
   if (!turn) return;
   const btn = (kind: string) => $("controls").querySelector<HTMLButtonElement>(`button[data-kind="${kind}"]:not([data-over])`);
   const kinds = ACTION_KINDS[a];
@@ -854,14 +840,6 @@ const button = (label: string, onclick: () => void, data: Record<string, string>
 };
 
 function showControls(): void {
-  if (waitingNext !== null) {
-    // 局の間：結果の窓（点数の移動・今の点数）を見せ、窓の「次の局へ」で進む（決定キーでも）
-    status("局の終わり");
-    if (!$("table").querySelector("#nextKyoku")) draw(false);
-    showActions([]);
-    wireBand();
-    return;
-  }
   if (over) {
     status("終局");
     showActions([]);
@@ -934,19 +912,6 @@ function showPicking(m: PickMode): void {
   $("controls").prepend(b);
 }
 
-/** 局の間で止まっているときの局の番号（なければ null）と、「次の局へ」を押した局 */
-let waitingNext: number | null = null;
-const nextPressed = new Set<number>();
-
-function nextKyoku(): void {
-  if (waitingNext === null) return;
-  nextPressed.add(waitingNext);
-  waitingNext = null;
-  closedResult = false;
-  client.nextKyoku();
-  void drain();
-}
-
 /** 牌譜を保存：全情報版（同じ種と同じ行動の列から同じ局を再現できる） */
 async function saveLog(): Promise<void> {
   try {
@@ -1002,7 +967,6 @@ function onUpdate(u: GameUpdate): void {
   endPick();
   if (jump) {
     jump = false;
-    for (const s of states) if (s.kyoku_idx !== states.at(-1)!.kyoku_idx) nextPressed.add(s.kyoku_idx);
     shown = states.length - 1;
     draw(false);
   }
@@ -1017,7 +981,7 @@ function connect(): GameClient {
   c.onMessage((m: GameMessage) => {
     if (m.type === "update") onUpdate(m);
     else if (m.type === "clock") onClock(m);
-    else if (m.type === "win_wait" && !("show_ms" in m)) onWinWait(m);
+    else if (m.type === "win_wait") onTableWait(m);
     else if (m.type === "rejected") {
       rejected.push(m.action);
       showError(`送れませんでした：${m.message}`);
@@ -1834,8 +1798,6 @@ function reset(): void {
   $("standin").hidden = true;
   closedResult = false;
   win = null;
-  waitingNext = null;
-  nextPressed.clear();
   winWaits = [];
   sent = [];
   replies = [];
@@ -2084,17 +2046,15 @@ declare global {
       start(): void;
       /** 線が切れたのと同じにする（オンラインの受け口を閉じる） */
       dropLine(): void;
-      /** 局の間で止まっている局（なければ null） */
-      waitingNext(): number | null;
+      /** 今描いている結果の窓（局を進める側が開けていて、その時点を描いている。なければ null） */
+      resultWindow(): { kyoku_idx: number; event_idx: number; ok: boolean; open: boolean; pressed: boolean; left: number | null } | null;
       /** 一時停止しているか・今のキーの割り当て・音の設定と鳴らした数（§9.21） */
       paused(): boolean;
       keys(): Bindings;
       sound(): { prefs: ReturnType<AudioSettings["get"]>; se: { state: string; volume: number; played: Record<string, number> } | null; bgm: { state: string; volume: number } | null };
-      nextKyoku(): void;
-      /** 和了のたびの結果の窓の残り（届いたまま）と、その「確認」 */
-      winWaits(): { kyoku_idx: number; event_idx: number; left: number }[];
-      /** オンラインの卓の結果の窓の残り（友人戦の F2。left は演出の間 null） */
-      tableWaits(): { kyoku_idx: number; event_idx: number; left: number | null; show_ms: number; ok: boolean }[];
+      /** 届いた結果の窓の知らせ（届いたまま。left はオンラインだけ、演出の間は null。open は 1 人の対局で演出が終わった知らせ）。2 つは同じもの */
+      winWaits(): { kyoku_idx: number; event_idx: number; left: number | null; show_ms: number; ok: boolean; open?: boolean }[];
+      tableWaits(): { kyoku_idx: number; event_idx: number; left: number | null; show_ms: number; ok: boolean; open?: boolean }[];
       winOk(at: { kyoku_idx: number; event_idx: number }): void;
       modelBase: string;
       flashes: Flashes;
@@ -2149,22 +2109,22 @@ const ready = (async () => {
 if (__TEST_HOOKS__ && navigator.webdriver) window.__game = {
   ready,
   config: () => config,
-  choices: () => (choices && !drawing && waitingNext === null ? choices : null),
+  choices: () => (choices && !drawing ? choices : null),
   over: () => over && !drawing,
   view: () => states[shown] ?? null,
   lines: () => lines,
   sent: () => sent,
   rejected: () => rejected,
   autos: () => autos,
-  nukiAll: () => (choices && !drawing && waitingNext === null ? nukiAll : 0),
-  nukiStopped: () => !!choices && !drawing && waitingNext === null && nukiStopped,
-  feverReaches: () => (choices && !drawing && waitingNext === null ? (feverMarks ?? null) : null),
+  nukiAll: () => (choices && !drawing ? nukiAll : 0),
+  nukiStopped: () => !!choices && !drawing && nukiStopped,
+  feverReaches: () => (choices && !drawing ? (feverMarks ?? null) : null),
   mode: () => mode,
   picked: () => picked,
   cursor: () => cursor,
   rawAct: (a, d) => (online ? online.act(a, { decision: d ?? decision ?? 0 }) : client.act(a, d === undefined ? {} : { decision: d })),
   act: (a) => {
-    if (!choices || drawing || waitingNext !== null || !choices.includes(a)) return false;
+    if (!choices || drawing || !choices.includes(a)) return false;
     send(a);
     return true;
   },
@@ -2180,13 +2140,15 @@ if (__TEST_HOOKS__ && navigator.webdriver) window.__game = {
   testClock: (by) => client.testClock(by),
   start: startGame,
   dropLine: () => online?.close(),
-  waitingNext: () => (drawing ? null : waitingNext),
+  resultWindow: () => {
+    const v = states[shown];
+    return drawing || !win || !v || !winAtNow(v) ? null : { ...win };
+  },
   paused: () => paused,
   keys: () => keys,
   sound: () => ({ prefs: audio.get(), se: sound.se ? { ...sound.se.info } : null, bgm: sound.bgm ? { state: sound.bgm.info.state, volume: sound.bgm.info.volume } : null }),
-  nextKyoku,
-  winWaits: () => winWaits.filter((w): w is Extract<GameMessage, { type: "win_wait"; left: number }> => !("show_ms" in w)),
-  tableWaits: () => winWaits.filter((w): w is Extract<GameMessage, { type: "win_wait"; show_ms: number }> => "show_ms" in w),
+  winWaits: () => [...winWaits],
+  tableWaits: () => [...winWaits],
   winOk: (at) => link().winOk(at),
   modelBase: MODEL_BASE,
   flashes,

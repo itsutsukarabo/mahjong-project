@@ -8,7 +8,7 @@ import type { GameMessage, GameRules, GameUpdate } from "../src/game-protocol";
 import { DEFAULT_PACING, NO_PACING, Pacer, type Pacing, PausableClock, WIN_MS } from "../src/pacing";
 import { runTable, type TableEngine } from "../src/table-loop";
 import { RESULT_WAIT, resultWaitMs, showInputOf, showMs } from "@mj/table-model";
-import { waitWin, WINDOW_WAITS, waitWindow, windowOf, type WinAt } from "../src/win-wait";
+import { soloWindowOf, waitSoloWindow, WINDOW_WAITS, waitWindow, windowOf, type WinAt } from "../src/win-wait";
 import { VirtualClock } from "./virtual-clock";
 
 beforeAll(async () => {
@@ -61,7 +61,7 @@ async function play(o: Opts): Promise<{ got: Map<number, Got[]>; log: string; cl
   };
   if (seats.length === 1) {
     const s = new GameSession(JSON.stringify(cfg));
-    await base.run(runGame(s as Engine, () => ({ name: "t", choose: async (i) => s.rulebot(i.seat) }), seats[0]!, pacer, { post: (m) => post(seats[0]!, m), human: () => answer(s, seats[0]!), shown: async () => clock.now(), nextKyoku: async () => {}, winOk, alive: () => true }, clock));
+    await base.run(runGame(s as Engine, () => ({ name: "t", choose: async (i) => s.rulebot(i.seat) }), seats[0]!, pacer, { post: (m) => post(seats[0]!, m), human: () => answer(s, seats[0]!), shown: async () => clock.now(), winOk, alive: () => true }, clock));
     const log = s.finished_log();
     s.free();
     return { got, log, closed, opened };
@@ -97,86 +97,108 @@ const GOING_ON = [8, 18, 41];
 /** 最後の和了で局が終わる局：2 人が同じ牌でロンする */
 const DOUBLE_RON = 218;
 
-// 1 人の対局の輪（Worker）：フィーバーのルールの和了だけ、2 秒と「確認」（今のまま。友人戦の F2 の Q1）
-describe("the window after every win", () => {
-  it("nobody presses: 2, 1 and the end after 2 s, for every win, also the last; then the game goes on at once", async () => {
-    for (const seed of [...GOING_ON, DOUBLE_RON])
-      for (const seats of [[0]]) {
-        const { got } = await play({ seed, win: WIN_MS, seats });
-        for (const x of seats) {
-          const w = windowsOf(got.get(x)!);
-          expect(w.length).toBeGreaterThanOrEqual(2);
-          expect(w.at(-1)!.continues).toBe(seed !== DOUBLE_RON);
-          for (const k of w) expect(k).toMatchObject({ ticks: [[0, 2], [1000, 1], [2000, 0]], next: 2000 });
+// 1 人の対局の輪（Worker。オーナー 2026-12-19、GAME_FRIEND_FLOW §8 第4版）：どのルールでも和了・流局のたびに、オンラインと同じ演出の窓。
+// 局を終える窓は OK まで（上限なし）、局が続くフィーバーの和了と同時のロンの 1 人目は 演出 ＋ 2 秒（OK で早く閉じる）。残りの秒は送らない
+const PRESS_LATE = 30_000;
+
+describe("the windows of a game alone", () => {
+  it("nobody presses: a fever win that goes on closes 2 s after the show; the win or the draw that ends the kyoku waits for OK (still open after 30 s)", async () => {
+    for (const seed of [...GOING_ON, DOUBLE_RON]) {
+      const { got } = await play({ seed, win: WIN_MS, press: () => PRESS_LATE });
+      const w = windowsOf(got.get(0)!);
+      expect(w.length).toBeGreaterThanOrEqual(2);
+      for (const [i, k] of w.entries()) {
+        const last = i === w.length - 1;
+        // 窓の始め（演出の間：open なし）と演出の後（open）の 2 つだけ。残りの秒は来ない
+        expect(k.ticks).toEqual([
+          [0, null],
+          [k.show, null],
+        ]);
+        expect(k.ok).toBe(true);
+        expect(k.show).toBe(showMs(showInputOf(k.line)));
+        if (k.continues || (seed === DOUBLE_RON && i === w.length - 2)) expect(k.next, `${seed} ${i}`).toBe(k.show + 2000);
+        else {
+          expect(last).toBe(true);
+          expect(k.next, `${seed} ${i}`).toBe(PRESS_LATE);
         }
-        // 窓の残りは、どの席にも同じ時に同じものが届く
-        const all = seats.map((x) => got.get(x)!.filter((g) => g.m.type === "win_wait"));
-        for (const a of all) expect(a).toEqual(all[0]);
       }
+      const opens = got.get(0)!.filter((g) => g.m.type === "win_wait").map((g) => (g.m as { open?: boolean }).open === true);
+      expect(opens).toEqual(w.flatMap(() => [false, true]));
+    }
   });
 
-  it("the press ends it at once, and the next window is whole again", async () => {
-    const w = windowsOf((await play({ seed: 18, win: WIN_MS, press: (_, n) => (n === 0 ? 300 : n === 1 ? 1500 : null) })).got.get(0)!);
-    expect(w.slice(0, 3).map((x) => [x.ticks, x.next])).toEqual([
-      [[[0, 2], [300, 0]], 300],
-      [[[0, 2], [1000, 1], [1500, 0]], 1500],
-      [[[0, 2], [1000, 1], [2000, 0]], 2000],
-    ]);
+  it("OK ends a window at once, also one that goes on by itself, and the next window is whole again", async () => {
+    const { got } = await play({ seed: 18, win: WIN_MS, press: (_, n) => (n === 0 ? 1500 + 300 : n === 1 ? 10_000 : PRESS_LATE) });
+    const w = windowsOf(got.get(0)!);
+    // 0：演出の後に押す。1：押す前に 演出 ＋ 2 秒 で閉じる
+    expect(w[0]!.next).toBe(Math.max(1800, w[0]!.show));
+    expect(w[1]!.next).toBe(w[1]!.show + 2000);
+    expect(w[2]!.next).toBe(w[2]!.continues ? w[2]!.show + 2000 : PRESS_LATE);
   });
 
-  it("two people win on one tile: one window for each, with its own whole wait; in the first one nothing about the second has come", async () => {
+  it("two people win on one tile: the first window goes on after the show and 2 s, the last waits for OK; in the first nothing about the second has come", async () => {
     type U = GameUpdate & { type: "update" };
-    for (const seats of [[0]])
-      for (const press of [undefined, (_: WinAt, n: number) => (n === 0 ? 300 : null)]) {
-        const { got } = await play({ seed: DOUBLE_RON, win: WIN_MS, seats, press });
-        for (const x of seats) {
-          const [one, two] = got.get(x)!.filter(isWin).slice(-2).map((g) => g.m as U) as [U, U];
-          expect([one, two].map((u) => u.events.filter((e) => e.type === "hora").length)).toEqual([1, 1]);
-          const [h1, h2] = [one, two].map((u) => u.events.at(-1)!) as [Record<string, unknown>, Record<string, unknown>];
-          expect([h2.event_idx, h2.target, h2.pai]).toEqual([Number(h1.event_idx) + 1, h1.target, h1.pai]);
-          expect(h2.actor).not.toBe(h1.actor);
-          // 1 人目の窓の卓の状態には和了が 1 つだけ。選択肢も終わりの印もない
-          expect([one, two].map((u) => u.states.at(-1)!.result!.horas.length)).toEqual([1, 2]);
-          expect([one.choices, one.over]).toEqual([null, false]);
-          const w = windowsOf(got.get(x)!).slice(-2);
-          expect(w[0]).toMatchObject(press && seats.length === 1 ? { ticks: [[0, 2], [300, 0]], next: 300 } : { next: press ? 300 : 2000 });
-          expect(w[1]).toMatchObject({ ticks: [[0, 2], [1000, 1], [2000, 0]], next: 2000 });
-        }
-      }
+    const { got } = await play({ seed: DOUBLE_RON, win: WIN_MS, press: () => PRESS_LATE });
+    const [one, two] = got.get(0)!.filter(isWin).slice(-2).map((g) => g.m as U) as [U, U];
+    expect([one, two].map((u) => u.states.at(-1)!.result!.horas.length)).toEqual([1, 2]);
+    expect([one.choices, one.over]).toEqual([null, false]);
+    const w = windowsOf(got.get(0)!).slice(-2);
+    expect(w[0]!.next).toBe(w[0]!.show + 2000);
+    expect(w[1]!.next).toBe(PRESS_LATE);
   });
 
   it("a pause stops it, and the rest comes after", async () => {
-    const w = windowsOf((await play({ seed: 8, win: WIN_MS, pause: { window: 0, after: 400, ms: 5000 } })).got.get(0)!);
-    expect(w[0]).toMatchObject({ ticks: [[0, 2], [6000, 1], [7000, 0]], next: 7000 });
+    const w = windowsOf((await play({ seed: 8, win: WIN_MS, press: () => PRESS_LATE, pause: { window: 0, after: 400, ms: 5000 } })).got.get(0)!);
+    expect(w[0]!.continues).toBe(true);
+    expect(w[0]!.ticks).toEqual([
+      [0, null],
+      [w[0]!.show + 5000, null],
+    ]);
+    expect(w[0]!.next).toBe(w[0]!.show + 5000 + 2000);
   });
 
-  it("changes nothing but the time: the same lines, choices, clocks and log with and without it; tenhou games have no window at all", async () => {
+  it("changes nothing but the time: the same lines, choices, clocks and log with and without the windows, in both rules", async () => {
     const time = { enabled: true, per_action: 1, reserve: 3 };
+    const kinds = new Set<string>();
     for (const rules of ["fever-sanma", "tenhou-sanma"] as const)
-      for (const seed of rules === "fever-sanma" ? GOING_ON : [1, 2, 3])
-        for (const seats of [[0]]) {
-          const o = { seed, rules, seats, time, think: 1250 };
-          const [off, on] = [await play(o), await play({ ...o, win: WIN_MS })];
-          expect(on.log).toBe(off.log);
-          for (const x of seats) {
-            expect(off.got.get(x)!.some((g) => g.m.type === "win_wait")).toBe(false);
-            expect(plain(on.got.get(x)!)).toEqual(plain(off.got.get(x)!));
-            if (rules === "tenhou-sanma") expect(on.got.get(x)).toEqual(off.got.get(x));
-          }
+      for (const seed of rules === "fever-sanma" ? GOING_ON : [1, 2, 5, 11]) {
+        const o = { seed, rules, time, think: 1250 };
+        const [off, on] = [await play(o), await play({ ...o, win: WIN_MS, press: () => PRESS_LATE })];
+        expect(on.log).toBe(off.log);
+        expect(off.got.get(0)!.some((g) => g.m.type === "win_wait")).toBe(false);
+        expect(plain(on.got.get(0)!)).toEqual(plain(off.got.get(0)!));
+        // 天鳳三麻も、局を終える和了・流局で OK まで待つ窓（1 局戦なので 1 つ。どちらかは牌譜の行で決まる）
+        if (rules === "tenhou-sanma") {
+          const w = windowsOf(on.got.get(0)!);
+          const ends = off.log.trim().split("\n").map((l) => (JSON.parse(l) as { type: string }).type).filter((t) => t === "hora" || t === "ryukyoku");
+          expect(w.length).toBe(1);
+          expect(w[0]!.next).toBe(PRESS_LATE);
+          expect([w[0]!.type, ends.length]).toEqual([ends[0], 1]);
+          kinds.add(w[0]!.type);
         }
+      }
+    // 天鳳三麻の種は、和了と流局の両方を含む
+    expect([...kinds].sort()).toEqual(["hora", "ryukyoku"]);
   });
 
-  it("a clock that wakes a little early: no second is sent twice", async () => {
+  it("a clock that wakes a little early: the window sends its two notices once each and closes on time", async () => {
     const c = new VirtualClock();
-    // 本物の時計と同じで、頼んだ時間よりわずかに早く起きる（残りが 1 ms より多いときだけ）
     const early = { now: c.now, sleep: (ms: number) => c.sleep(ms > 1 ? ms - 0.4 : ms) };
-    const lefts: number[] = [];
-    await c.run(waitWin({ kyoku_idx: 0, event_idx: 9 }, 3000, new Promise<void>(() => {}), early, (m) => void lefts.push((m as { left: number }).left), () => true));
-    expect(lefts).toEqual([3, 2, 1, 0]);
-    expect(c.t).toBe(3000);
+    const got: [number, boolean][] = [];
+    await c.run(waitSoloWindow({ kyoku_idx: 0, event_idx: 9 }, { showMs: 1500, closeMs: 2000 }, new Promise<void>(() => {}), early, (m) => void got.push([c.t, (m as { open?: boolean }).open === true]), () => true));
+    expect(got.map(([, o]) => o)).toEqual([false, true]);
+    expect(Math.round(c.t)).toBe(3500);
   });
 
-  it("the default pacing has the window of 2 seconds; no pacing has none", () => {
+  it("the plan of a window alone: the same show as online; the kyoku's end waits for OK; a fever win that goes on and the first of two rons have 2 s", () => {
+    const fever = { type: "hora", continues: true, ura_indicators: ["1p"], alice_flipped: [] };
+    const end = { type: "hora", continues: false, ura_indicators: [] };
+    expect(soloWindowOf(fever, false)).toEqual({ showMs: showMs(showInputOf(fever)), closeMs: 2000 });
+    expect(soloWindowOf(end, true)).toEqual({ showMs: 600, closeMs: 2000 });
+    expect(soloWindowOf(end, false)).toEqual({ showMs: 600, closeMs: null });
+    expect(soloWindowOf({ type: "ryukyoku" }, false)).toEqual({ showMs: 0, closeMs: null });
+    expect(soloWindowOf(fever, false, { anim: false, gapMs: 600000 })).toEqual({ showMs: 0, closeMs: 600000 });
+    expect(windowOf(fever, false).showMs).toBe(soloWindowOf(fever, false).showMs);
     expect(NO_PACING.win ?? 0).toBe(0);
     expect(DEFAULT_PACING.win).toBe(2000);
   });

@@ -1,20 +1,12 @@
-// 和了の窓の残りの秒（`win_wait` の left）の見方。テストが窓を何秒見ているかは、PC や CI の速さで変わるので、
-// 秒の値そのものは決めず、並びの決まり（GAME_PROTOCOL §5.8）だけを見る
-import { expect } from "./guard";
+// 1 人の対局の結果の窓の知らせ（GAME_PROTOCOL §5.8、オーナー 2026-12-19）：窓ごとに、演出の間の 1 つと演出の後の 1 つ（open）だけ。残りの秒は来ない
+import { expect } from "@playwright/test";
 
-/** 窓ごとに：始めは full、同じ秒は 2 度来ずに減る一方、0 は終わりに 1 度だけ */
-export function expectWindows(lefts: readonly number[], windows: number, full: number): void {
-  const all: number[][] = [];
-  let open = false;
-  for (const l of lefts) {
-    if (!open) all.push([]);
-    all.at(-1)!.push(l);
-    open = l !== 0;
-  }
-  const text = JSON.stringify(all);
-  expect(all.length, text).toBe(windows);
-  for (const w of all) {
-    expect([w[0], w.at(-1)], text).toEqual([full, 0]);
-    expect(w.every((l, i) => i === 0 || l < w[i - 1]!), text).toBe(true);
+export function expectWindows(waits: readonly { event_idx: number; left: number | null; ok: boolean; open?: boolean }[], windows: number): void {
+  const text = JSON.stringify(waits);
+  expect(waits.length, text).toBe(2 * windows);
+  for (let i = 0; i < waits.length; i += 2) {
+    const [a, b] = [waits[i]!, waits[i + 1]!];
+    expect([a.event_idx, a.ok, a.left, a.open === true], text).toEqual([b.event_idx, true, null, false]);
+    expect([b.left, b.open], text).toEqual([null, true]);
   }
 }

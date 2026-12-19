@@ -88,7 +88,7 @@ function draw(): void {
   screen.style.setProperty("zoom", String(fit.scale));
   screen.style.left = `${fit.left / fit.scale}px`;
   screen.style.top = `${fit.top / fit.scale}px`;
-  painted = renderFixed(screen, view, { devMode: false, viewSeat, meta, showResult: sceneName === "win", resultButtons: [{ label: "確認（2）", id: "winOk", onClick: () => {} }], showGameEnd: false, scale: fit.scale, rankless: [0, 1, 2] }, rows);
+  painted = renderFixed(screen, view, { devMode: false, viewSeat, meta, showResult: sceneName === "win", resultButtons: [{ label: "OK", id: "winOk", onClick: () => {} }], showGameEnd: false, scale: fit.scale, rankless: [0, 1, 2] }, rows);
   const table = readFever(view);
   screen.querySelector(":scope > .fv-layer")?.remove();
   if (!table) return;

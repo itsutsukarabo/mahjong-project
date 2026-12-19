@@ -2,7 +2,7 @@
 // 乱数は牌山の種とも抽選の相手の乱数とも別（既定は crypto.getRandomValues）。待ちは送る時刻だけを変え、行動・牌譜は変えない。
 
 /** 待ちの種類（エンジンの GameSession.send_plan の wait）：discard = 打牌の後、turn = 相手の手番（ツモ・ポンの後）、
- * replacement = 人の抜き・暗槓・加槓の後（嶺上のツモか相手のロンまで）、win = フィーバーのルールの和了の後（結果の窓。win-wait.ts が待つ） */
+ * replacement = 人の抜き・暗槓・加槓の後（嶺上のツモか相手のロンまで）、win = 和了・流局の後（結果の窓。win-wait.ts が待つ） */
 export type WaitKind = "discard" | "turn" | "replacement" | "win";
 
 /** 待ちの長さの範囲 [最短, 最長]（ms） */
@@ -11,16 +11,21 @@ export interface Pacing {
   turn: [number, number];
   /** ほかの 2 つと違い、決まった長さ（最短 ＝ 最長）：相手がロンできたかが、考えた時間から分からないようにするだけの間 */
   replacement: [number, number];
-  /** 和了のたびの結果の窓の長さ（GAME_PROTOCOL §5.8）。乱数ではない。省くか 0 なら待たず、画面も窓を出さない（テスト用） */
+  /**
+   * 結果の窓（GAME_PROTOCOL §5.8）。省くか 0 なら待たず、画面も窓を出さない（テスト用）。1 人の対局では、局が続く和了と同時のロンの
+   * 1 人目の、演出の後の長さ（局を終える窓は OK まで待つ）。人の席が複数の卓では、窓を出すかだけを見る（長さは win-wait.ts の式）
+   */
   win?: number;
+  /** false なら窓の演出を 0 にする（テストだけ。1 人の対局の既定は演出あり：GAME_FRIEND_FLOW §7.2） */
+  anim?: boolean;
 }
 
-/** 和了のたびの結果の窓の長さ（オーナーの決定 2026-12-17） */
+/** 局が続くフィーバーの和了の窓の、演出の後の長さ（オーナーの決定 2026-12-17・2026-12-19。FEVER_WIN_WAIT と同じ） */
 export const WIN_MS = 2000;
 
 /** 人の抜き・暗槓・加槓の後の間（GAME_PROTOCOL §5.1、2026-12-13 オーナー）。決め方と実測は §5.1 */
 export const REPLACEMENT_MS = 250;
-/** 決定（2026-12-12、GAME_UI §9.7）：打牌の後 0.4〜1.0 秒、相手の手番 0.3〜0.7 秒。和了のたびの窓は 2 秒（フィーバーのルールだけ。GAME_UI §10.1.11） */
+/** 決定（2026-12-12、GAME_UI §9.7）：打牌の後 0.4〜1.0 秒、相手の手番 0.3〜0.7 秒。結果の窓は和了・流局のたび（2026-12-19。GAME_UI §10.1.11） */
 export const DEFAULT_PACING: Pacing = { afterDiscard: [400, 1000], turn: [300, 700], replacement: [REPLACEMENT_MS, REPLACEMENT_MS], win: WIN_MS };
 /** 待ちなし（テスト用） */
 export const NO_PACING: Pacing = { afterDiscard: [0, 0], turn: [0, 0], replacement: [0, 0] };

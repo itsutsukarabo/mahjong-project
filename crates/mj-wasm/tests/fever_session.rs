@@ -673,7 +673,7 @@ fn the_scenarios_of_the_screen_test_still_play_out() {
 }
 
 /// 和了の後は必ず切る（和了のたびの結果の窓。GAME_PROTOCOL §5.8）：同時のロンも 1 人ずつ。1 人の対局と人が複数の対局で同じ。
-/// 1 人の対局の天鳳三麻では切らない（送り方は今までのまま）。人の席が複数の卓は、天鳳三麻でも和了と流局の後で切る（友人戦の F2、GAME_PROTOCOL §5.9）
+/// どのルールでも和了と流局の後で切る（人の席が複数の卓は友人戦の F2、GAME_PROTOCOL §5.9。1 人の対局もオーナー 2026-12-19 から同じ）
 #[test]
 fn every_win_of_a_fever_game_ends_its_update() {
     use mj_wasm::game::Wait;
@@ -694,15 +694,8 @@ fn every_win_of_a_fever_game_ends_its_update() {
                 } else {
                     s.send_plan_table(from)
                 };
-                let table = seats.len() > 1;
-                // 窓を出す行：卓はどのルールでも和了と流局、1 人の対局はフィーバーのルールの和了だけ
-                let cut = |k: Option<&str>| {
-                    if table {
-                        matches!(k, Some("hora" | "ryukyoku"))
-                    } else {
-                        preset == Preset::Fever && k == Some("hora")
-                    }
-                };
+                // 窓を出す行：どのルールでも和了と流局
+                let cut = |k: Option<&str>| matches!(k, Some("hora" | "ryukyoku"));
                 for st in steps {
                     // 途中に、窓を出す行が入っていない
                     for i in from..st.to - 1 {

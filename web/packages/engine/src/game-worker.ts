@@ -24,9 +24,7 @@ const shownAt = new Map<number, number>();
 const shownWait = new Map<number, (t: number) => void>();
 /** 考えた時間の記録（GAME_UI §9.18。対局が終わってから timing_log で渡す） */
 let timingLines: TimingLine[] = [];
-/** 局が終わった後、画面が「次の局へ」を押すのを待っている間の受け口（半荘） */
-let nextWait: (() => void) | null = null;
-/** 和了のたびの結果の窓で「確認」を待っている間の、その和了と受け口（GAME_PROTOCOL §5.8） */
+/** 結果の窓で OK を待っている間の、その窓と受け口（GAME_PROTOCOL §5.8） */
 let winWait: { at: WinAt; ok: () => void } | null = null;
 /** 読み込んだモデル（id → モデル。対局をまたいで使い回す） */
 const models = new Map<string, Promise<OnnxModel>>();
@@ -113,10 +111,6 @@ async function run(config: GameConfig, opponents: Record<string, OpponentSpec>, 
     record: (line) => {
       if (my === gen) timingLines.push(line);
     },
-    nextKyoku: () =>
-      new Promise((resolve) => {
-        nextWait = resolve;
-      }),
     winOk: (at) => new Promise((ok) => (winWait = { at, ok })),
     alive: () => my === gen,
   }, clock);
@@ -267,7 +261,6 @@ self.onmessage = async (ev: MessageEvent<GameRequest>) => {
       case "start": {
         const my = ++gen;
         humanWait = null;
-        nextWait = null;
         winWait = null;
         // 対局の途中で落ちた（モデルを読めない・エンジンの例外）：その対局は続けられない
         run(req.config, req.opponents, req.pacing, req.modelBase, my).catch((e: unknown) => {
@@ -277,12 +270,8 @@ self.onmessage = async (ev: MessageEvent<GameRequest>) => {
         });
         break;
       }
-      case "next_kyoku":
-        nextWait?.();
-        nextWait = null;
-        break;
       case "win_ok":
-        // 前の和了への遅れた確認は捨てる（次の窓を飛ばさない）
+        // 前の窓への遅れた OK は捨てる（次の窓を飛ばさない）
         if (winWait?.at.kyoku_idx !== req.kyoku_idx || winWait.at.event_idx !== req.event_idx) break;
         winWait.ok();
         winWait = null;

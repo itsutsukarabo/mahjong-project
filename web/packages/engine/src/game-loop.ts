@@ -4,7 +4,7 @@
 import type { GameMessage, GameUpdate, HumanReply, TimingLine } from "./game-protocol";
 import type { Observation, Opponent } from "./policy";
 import { type Clock, type Pacer, type WaitKind, realClock } from "./pacing";
-import { type WinAt, waitWin, winAt } from "./win-wait";
+import { type WinAt, soloWindowOf, waitSoloWindow, winAt } from "./win-wait";
 
 /** 使うエンジンの口（mj-wasm の GameSession） */
 export interface Engine {
@@ -33,9 +33,7 @@ export interface LoopIo {
   cancelHuman?(): void;
   /** 持ち時間：画面がその判断の選択肢を描いた時刻（clock の時刻）。この時から数える */
   shown?(decision: number): Promise<number>;
-  /** 半荘の局の間：画面の「次の局へ」を待つ（結果を送る前に呼ぶ） */
-  nextKyoku(): Promise<void>;
-  /** 和了のたびの結果の窓：画面の「確認」を待つ（窓の残りを送る前に呼ぶ。GAME_PROTOCOL §5.8） */
+  /** 結果の窓（和了・流局のたび）：画面の OK を待つ（窓を送る前に呼ぶ。GAME_PROTOCOL §5.8）。局の間の「次の局へ」は、局を終える窓の OK になった */
   winOk?(at: WinAt): Promise<void>;
   /** この対局がまだ今の対局か（新しい対局が始まったら false） */
   alive(): boolean;
@@ -105,7 +103,8 @@ export async function runGame(s: Engine, opponent: (seat: number) => Opponent, h
   }
   for (;;) {
     let human: Promise<string | HumanReply> | null = null;
-    for (const step of JSON.parse(s.send_plan(sent)) as { to: number; wait: WaitKind | null }[]) {
+    const plan = JSON.parse(s.send_plan(sent)) as { to: number; wait: WaitKind | null }[];
+    for (const [i, step] of plan.entries()) {
       await pacer.wait(byHuman);
       byHuman = false;
       if (!io.alive()) return;
@@ -122,8 +121,6 @@ export async function runGame(s: Engine, opponent: (seat: number) => Opponent, h
         decision = u.decision!;
         choices = u.choices;
       }
-      // 局が終わった（半荘の局の間）：画面がその局の結果を見せ終えて「次の局へ」を送るまで、次の局の相手を打たせない
-      const next = !u.over && u.events.some((e) => e.type === "kyoku_end") ? io.nextKyoku() : null;
       if (u.choices !== null) {
         postedAt = clock.now();
         pausedAtPost = pausedMs();
@@ -131,16 +128,17 @@ export async function runGame(s: Engine, opponent: (seat: number) => Opponent, h
       }
       io.post({ type: "update", ...u });
       if (u.over) return;
-      if (next) {
-        await next;
-        if (!io.alive()) return;
-        // 局の間は数えない：次の局の選択肢は「次の局へ」の後から
-        if (u.choices !== null) capAt = clock.now() + SHOWN_SLACK_MS;
-      }
       if (step.wait === "win" && pacer.pacing.win) {
-        const w = winAt(u.events);
-        await waitWin(w, pacer.pacing.win, io.winOk?.(w) ?? new Promise(() => {}), clock, io.post, io.alive);
+        // 結果の窓（和了・流局のたび。オンラインと同じ窓：GAME_FRIEND_FLOW §8 第4版）。局を終える窓は OK まで、局が続く和了と
+        // 同時のロンの 1 人目は演出 ＋ pacing.win。同時のロンの 1 人目：次に送る所がすぐ次の 1 行で、それも窓（table-loop.ts と同じ見分け方）
+        const line = u.events.at(-1)!;
+        const at = winAt(u.events);
+        const next = plan[i + 1];
+        const w = soloWindowOf(line, line.type === "hora" && next?.to === step.to + 1 && next.wait === "win", { gapMs: pacer.pacing.win, anim: pacer.pacing.anim });
+        await waitSoloWindow(at, w, io.winOk?.(at) ?? new Promise(() => {}), clock, io.post, io.alive);
         if (!io.alive()) return;
+        // 窓の間は数えない：次の選択肢は窓の後から
+        if (u.choices !== null) capAt = clock.now() + SHOWN_SLACK_MS;
       }
       pacer.sent(step.wait);
     }

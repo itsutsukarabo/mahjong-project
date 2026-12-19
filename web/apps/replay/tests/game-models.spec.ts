@@ -336,19 +336,19 @@ test("a whole hanchan against two ③ models on the game screen", async ({ page 
   const s3 = hanchanModels();
   test.skip(s3.length < 2, "半荘のモデルの写しが 2 つない（pnpm models）");
   test.setTimeout(hang(900_000));
-  // 人の手は自動の切り替え（自動和了・鳴きなし・ツモ切り）で打ち、局の間は「次の局へ」を押す
+  // 人の手は自動の切り替え（自動和了・鳴きなし・ツモ切り）で打ち、結果の窓が出れば OK を押す（botdelay を決めると窓は出ない）
   await page.addInitScript(() => {
     for (const k of ["autoWin", "noCalls", "autoDiscard"]) localStorage.setItem(`game.${k}`, "1");
   });
-  const errors = await open(page, `seed=0x33&seat=0&botdelay=0&anim=0&length=hanchan&opp1=${s3[0]!.id}&opp2=${s3[1]!.id}&autostart=1`);
+  const errors = await open(page, `seed=0x33&seat=0&botdelay=0&anim=0&winwait=2000&winanim=0&length=hanchan&opp1=${s3[0]!.id}&opp2=${s3[1]!.id}&autostart=1`);
   await expect(page.locator("#opponents")).toHaveText(`下家 ${shown(s3[0]!.name)}・上家 ${shown(s3[1]!.name)}`);
-  let betweens = 0;
+  const betweens = new Set<number>();
   for (let i = 0; i < 2000; i++) {
-    const st = await page.evaluate(() => (window.__game.over() ? "over" : window.__game.waitingNext() !== null ? "between" : window.__game.choices() ? "choices" : "wait"));
+    const st = await page.evaluate(() => (!!window.__game.resultWindow()?.open ? "between" : window.__game.over() ? "over" : window.__game.choices() ? "choices" : "wait"));
     if (st === "over") break;
     if (st === "between") {
-      betweens++;
-      await page.locator("#nextKyoku").click();
+      betweens.add((await page.evaluate(() => window.__game.resultWindow()?.kyoku_idx ?? -1)));
+      await page.locator("#winOk:not([disabled])").click();
     } else if (st === "choices") {
       // 自動の切り替えで決まらない判断（まれ）は、選択肢の先頭のツモ切り・打牌・見送りを送る
       const ch = (await page.evaluate(() => window.__game.choices()))!;
@@ -359,8 +359,9 @@ test("a whole hanchan against two ③ models on the game screen", async ({ page 
   }
   await expect.poll(() => page.evaluate(() => window.__game.over()), { timeout: hang(60_000) }).toBe(true);
   const lines = (await page.evaluate(() => window.__game.lines())) as { type: string }[];
-  expect(lines.filter((l) => l.type === "kyoku_start").length).toBe(betweens + 1);
+  // 結果の窓は局ごとに（最後の局も）
+  expect(lines.filter((l) => l.type === "kyoku_start").length).toBe(betweens.size);
   expect(lines.at(-1)?.type).toBe("game_end");
-  console.log(`hanchan vs ③ on the screen: ${betweens + 1} kyoku`);
+  console.log(`hanchan vs ③ on the screen: ${betweens.size} kyoku`);
   expect(errors).toEqual([]);
 });

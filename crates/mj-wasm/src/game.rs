@@ -249,8 +249,7 @@ pub enum Wait {
     Turn,
     /// 人の抜き・暗槓・加槓の後（嶺上のツモか、相手のロンを見せるまで）
     Replacement,
-    /// 結果の窓の後：1 人の対局はフィーバーのルールの和了の後（GAME_UI §10.1.11）、人の席が複数の卓はどのルールでも和了と流局の後
-    /// （GAME_PROTOCOL §5.9）。同時の和了は 1 人ずつ
+    /// 結果の窓の後：どのルールでも和了と流局の後（1 人の対局も人の席が複数の卓も。GAME_PROTOCOL §5.8・§5.9）。同時の和了は 1 人ずつ
     Win,
 }
 
@@ -771,7 +770,8 @@ impl Session {
     /// - 打牌で必ず切る（反応できる席がなくて、次のツモまで続けて進んでいても）。相手のツモ・ポンの後も必ず切る
     ///   （立直中のツモ切りのように、選ぶことなく進んでいても）
     /// - 人の抜き・暗槓・加槓の後も必ず切る（ロンできる相手がいてもいなくても。すぐ見せて、いつも同じ間を置く）
-    /// - フィーバーのルールでは、和了の後も必ず切る（[`Session::cuts_after_win`]）
+    /// - 和了（同時のロンは 1 人ずつ）と流局の後も、どのルールでも必ず切る（結果の窓。窓は 1 人ずつ順に出し、1 人目の窓の間は
+    ///   2 人目のことは届かない。オーナー 2026-12-17。1 人の対局もオンラインと同じ窓：オーナー 2026-12-19、GAME_FRIEND_FLOW §8 第4版）
     /// - 残りの行があって、今の判断が相手だけのとき（相手の抜き・槓へのロンを別の相手が選んでいる）は送らない。
     ///   相手の返事が決まってから、嶺上のツモ（またはロン）と一緒に送る
     pub fn send_plan(&self, from: usize) -> Result<Vec<SendStep>, String> {
@@ -783,7 +783,7 @@ impl Session {
                 Some("dahai") => Some(Wait::Discard),
                 Some("tsumo" | "pon" | "chi") if e["actor"] != me => Some(Wait::Turn),
                 Some("kita" | "ankan" | "kakan") if e["actor"] == me => Some(Wait::Replacement),
-                Some("hora") if self.cuts_after_win() => Some(Wait::Win),
+                Some("hora" | "ryukyoku") => Some(Wait::Win),
                 _ => None,
             };
             if wait.is_some() {
@@ -801,16 +801,10 @@ impl Session {
         Ok(out)
     }
 
-    /// 和了（`hora`）の後で切るか：フィーバーのルールだけ。同時のロンも 1 人ずつ切る
-    /// （窓は 1 人ずつ順に出す。オーナー 2026-12-17。1 人目の窓の間は、2 人目のことは届かない）
-    fn cuts_after_win(&self) -> bool {
-        self.game.rules().fever.enabled()
-    }
-
     /// 人の席が複数ある対局の送り方（GAME_PROTOCOL §5.6）。どの席にも同じ所で切って同じ待ちを置く：
     /// - 打牌・ツモ・ポン・チー・抜き・暗槓・加槓の後は、だれの行動でも必ず切る（人か AI か、反応できる席があるかによらない）
     /// - 和了（同時のロンは 1 人ずつ）と流局の後も、どのルールでも必ず切る（結果の窓。友人戦の F2、GAME_FRIEND_FLOW ③-3・③-4、
-    ///   GAME_PROTOCOL §5.9。1 人の対局の [`Session::send_plan`] はフィーバーのルールの和了だけのまま）
+    ///   GAME_PROTOCOL §5.9。1 人の対局の [`Session::send_plan`] も同じ）
     /// - 切る所の後ろに行が残るのは、局か対局が終わったときだけ（残りを 1 つで送る）
     pub fn send_plan_table(&self, from: usize) -> Vec<SendStep> {
         let lines = self.full_events();

@@ -119,7 +119,7 @@ async function hook(page: Page): Promise<void> {
   });
 }
 
-/** 人の行動の列を最後まで送る（局の間は「次の局へ」） */
+/** 人の行動の列を最後まで送る（結果の窓が出れば OK） */
 async function play(page: Page, s: Scenario): Promise<void> {
   let i = 0;
   for (;;) {
@@ -127,7 +127,7 @@ async function play(page: Page, s: Scenario): Promise<void> {
     await expect
       .poll(
         async () => {
-          r = await page.evaluate(() => (window.__game.over() ? "over" : window.__game.waitingNext() !== null ? "between" : window.__game.choices() ? "choices" : null));
+          r = await page.evaluate(() => (window.__game.over() ? "over" : !!window.__game.resultWindow()?.open ? "between" : window.__game.choices() ? "choices" : null));
           return r;
         },
         { timeout: hang(30_000) },
@@ -135,8 +135,7 @@ async function play(page: Page, s: Scenario): Promise<void> {
       .not.toBeNull();
     if (r === "over") break;
     if (r === "between") {
-      await page.locator("#nextKyoku").click();
-      await expect.poll(() => page.evaluate(() => window.__game.waitingNext())).toBeNull();
+      await page.locator("#winOk:not([disabled])").click();
       continue;
     }
     const a = s.actions[i++];

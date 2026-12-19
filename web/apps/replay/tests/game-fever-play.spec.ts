@@ -273,18 +273,17 @@ test("without a fever reach there is no such button, and F does nothing", async 
   expect(await page.evaluate(() => [window.__game.mode(), window.__game.sent().length])).toEqual([null, 0]);
 });
 
-/** 局を進める側が待っている和了の窓が出るまで、台本のとおりに打つ。出たらその和了、終われば null */
+/** 局を進める側が開けた結果の窓が出て OK を押せるようになるまで、台本のとおりに打つ。出たらその和了、終われば null */
 async function toWin(page: Page, actions: string[]): Promise<{ kyoku_idx: number; event_idx: number } | null> {
   for (;;) {
     const x = await page
       .waitForFunction(
         () => {
           const g = window.__game;
-          const w = g.winWaits().at(-1);
-          const v = g.view();
+          const w = g.resultWindow();
+          // 窓は、その和了まで描いてから出る。演出が終わって OK を押せるようになるまで待つ
+          if (w) return w.open && document.querySelector("#winOk:not([disabled])") ? { kind: "win" as const, w } : null;
           if (g.over()) return { kind: "over" as const };
-          // 窓は、待ちが来ていて、その和了まで描いてから出る
-          if (w && w.left > 0) return v && v.event_idx === w.event_idx && document.querySelector("#winOk") ? { kind: "win" as const, w } : null;
           return g.choices() ? { kind: "choose" as const } : null;
         },
         null,
@@ -313,29 +312,32 @@ test("with the moves on, the alice tiles are flipped one by one in the window of
       if (!box) return;
       const shown = [...box.querySelectorAll<HTMLElement>(".alice-cell")].map((e) => e.dataset.shown).join("");
       const points = box.querySelector<HTMLElement>(".result-value")!.checkVisibility({ visibilityProperty: true });
-      if (seen.at(-1)?.shown !== shown) seen.push({ shown, points });
+      if (seen.at(-1)?.shown !== shown || seen.at(-1)?.points !== points) seen.push({ shown, points });
     }).observe(document, { subtree: true, childList: true, attributes: true });
   });
-  // 待ちを 10 分にして、「確認」でだけ進む（めくりが終わるまで待てる）
-  await openFever(page, s, "anim=1&winwait=600000");
+  // 局を終える和了の窓は OK でだけ進む（めくりが終わるまで待てる）
+  await openFever(page, s, "anim=1&winwait=2000");
   const actions = [...s.actions];
   expect(await toWin(page, actions)).not.toBeNull();
   await expect(page.locator("#table .result")).toHaveAttribute("data-alice", "done");
   const seen = await page.evaluate(() => (window as unknown as { __alice: { shown: string; points: boolean }[] }).__alice);
   const n = seen[0]!.shown.length;
   expect(n).toBeGreaterThanOrEqual(2);
-  expect(seen.map((x) => x.shown)).toEqual(Array.from({ length: n + 1 }, (_, i) => "1".repeat(i) + "0".repeat(n - i)));
-  expect(seen.map((x) => x.points)).toEqual([...Array<boolean>(n).fill(false), true]);
-  // 決定のキー（Enter）で「確認」
+  // 1 枚ずつめくれ、点はめくり終わった後に出る（めくりの後に裏ドラなどの段があれば、その間は点がまだない）
+  expect(seen.map((x) => x.shown).filter((x, i, a) => i === 0 || x !== a[i - 1])).toEqual(Array.from({ length: n + 1 }, (_, i) => "1".repeat(i) + "0".repeat(n - i)));
+  expect(seen.filter((x) => x.points).every((x) => x.shown === "1".repeat(n))).toBe(true);
+  expect(seen.at(-1)).toEqual({ shown: "1".repeat(n), points: true });
+  // 決定のキー（Enter）で OK
   await page.keyboard.press("Enter");
   await expect(page.locator("#fever-summary")).toBeVisible();
   await expect(page.locator("#table .result")).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
-test("the window closes by itself when the time of the game side is over; the seconds are only the ones that came", async ({ page }) => {
+test("a fever win that goes on closes 2 s after the show by itself; the window that ends the kyoku waits for OK, also after 30 s; no seconds are shown", async ({ page }) => {
+  test.setTimeout(hang(120_000));
   const errors = watch(page);
-  const s = scenario("plain_win");
+  const s = scenario("own_fever");
   await page.addInitScript(() => {
     const seen: string[] = [];
     (window as unknown as { __labels: string[] }).__labels = seen;
@@ -344,26 +346,45 @@ test("the window closes by itself when the time of the game side is over; the se
       if (t !== (seen.at(-1) ?? "")) seen.push(t);
     }).observe(document, { subtree: true, childList: true, characterData: true });
   });
-  await openFever(page, s, "anim=0&winwait=2000&testclock=1");
-  for (const a of s.actions) {
-    await toAsked(page);
-    await perform(page, a);
+  // 局を進める側の時計はテストが進める。演出の待ちは 0（winanim=0）にして、演出の後の長さだけを測る（botdelay を決めたので、winwait で窓を出す）
+  await openFever(page, s, "anim=0&winanim=0&winwait=2000&testclock=1");
+  const actions = [...s.actions];
+  const box = page.locator("#table .result");
+  // 時計はテストが進めるので、窓が開くまで・選択肢が出るまで、待ちを 1 つずつ飛ばす（開いた窓の閉じる時刻へは飛ばさない）
+  const toWindow = async () => {
+    for (;;) {
+      const st = await page.evaluate(() => (window.__game.resultWindow()?.open ? "win" : window.__game.choices() ? "choose" : window.__game.over() ? "over" : "wait"));
+      if (st === "win") return;
+      expect(st).not.toBe("over");
+      if (st === "choose") await perform(page, actions.shift()!);
+      else await advance(page, "next");
+    }
+  };
+  let goingOn = 0;
+  for (;;) {
+    await toWindow();
+    const hora = (await page.evaluate(() => window.__game.lines().at(-1)!)) as { type: string; continues?: boolean };
+    await expect(page.locator("#winOk")).toHaveText("OK");
+    if (hora.type !== "hora" || hora.continues !== true) break;
+    goingOn++;
+    // 局が続く和了：2 秒の手前までは出たまま、ちょうど 2 秒で閉じる
+    const at = await page.evaluate(() => window.__game.resultWindow()!.event_idx);
+    await advance(page, 1999);
+    await expect(box).toHaveCount(1);
+    expect(await page.evaluate(() => window.__game.resultWindow()?.event_idx)).toBe(at);
+    await advance(page, 1);
+    await expect.poll(() => page.evaluate(() => window.__game.resultWindow()?.event_idx ?? null)).not.toBe(at);
   }
-  // 局を進める側の時計はテストが進める：2 秒の手前までは出たまま、ちょうど 2 秒で閉じる
-  const ok = page.locator("#winOk");
-  await expect(ok).toHaveText("確認（2）");
-  await advance(page, 999);
-  await expect(ok).toHaveText("確認（2）");
-  await advance(page, 1);
-  await expect(ok).toHaveText("確認（1）");
-  await advance(page, 999);
-  await expect(ok).toHaveText("確認（1）");
+  expect(goingOn).toBeGreaterThanOrEqual(1);
+  // 局を終える和了・流局：30 秒たっても閉じない。OK で閉じる
+  await advance(page, 30_000);
+  await expect(box).toHaveCount(1);
   await expect(page.locator("#fever-summary")).toBeHidden();
-  await advance(page, 1);
+  await page.locator("#winOk").click();
   await expect(page.locator("#fever-summary")).toBeVisible();
-  expect((await page.evaluate(() => window.__game.winWaits())).map((w) => w.left)).toEqual([2, 1, 0]);
-  // 出た字は、来た残りだけ（0 で閉じる）
-  expect(await page.evaluate(() => (window as unknown as { __labels: string[] }).__labels)).toEqual(["確認（2）", "確認（1）", ""]);
+  // 出た字は「OK」だけ（数えはない）
+  expect(new Set(await page.evaluate(() => (window as unknown as { __labels: string[] }).__labels.filter((x) => x !== "")))).toEqual(new Set(["OK"]));
+  expect(actions).toEqual([]);
   expect(errors).toEqual([]);
 });
 
@@ -412,9 +433,9 @@ test("RuleBot games of fever in the worker all finish and pass the log check", a
   expect(r.games).toBe(50);
 });
 
-// 和了のたびの結果の窓（GAME_UI §10.1.11、GAME_PROTOCOL §5.8）：Worker の中で待ち、「確認」で進む。
-// 待ちを 10 分にして、時間切れでは進まない形で見る（PC の忙しさに頼らない：GAME_UI §8.5）
-test("a window after every win, over the band and the marks; only its own confirmation goes on, then the summary", async ({ page }, info) => {
+// 和了のたびの結果の窓（GAME_UI §10.1.11、GAME_PROTOCOL §5.8）：Worker の中で待ち、OK で進む。
+// 局が続く和了の待ちを 10 分にして、時間切れでは進まない形で見る（PC の忙しさに頼らない：GAME_UI §8.5）
+test("a window after every win, over the band and the marks; only its own OK goes on, then the summary", async ({ page }, info) => {
   test.setTimeout(hang(120_000));
   const errors = watch(page);
   const s = scenario("own_fever");
@@ -424,13 +445,22 @@ test("a window after every win, over the band and the marks; only its own confir
   for (let at = await toWin(page, actions); at; at = await toWin(page, actions)) {
     const lines = await page.evaluate(() => window.__game.lines().length);
     const hora = (await page.evaluate(() => window.__game.lines().at(-1)!)) as { type: string; kyoku_idx: number; event_idx: number; actor: number; points: number };
-    expect([hora.type, hora.kyoku_idx, hora.event_idx]).toEqual(["hora", at.kyoku_idx, at.event_idx]);
     const box = page.locator("#table .result");
     await expect(box).toHaveCount(1);
+    // フィーバーの局は、和了の後も続いて流局で終わることがある：その窓も OK まで
+    if (hora.type === "ryukyoku") {
+      expect([hora.kyoku_idx, hora.event_idx]).toEqual([at.kyoku_idx, at.event_idx]);
+      await expect(box).toHaveAttribute("data-kind", "ryukyoku");
+      await page.locator("#winOk").click();
+      await page.waitForFunction((n) => window.__game.lines().length > n, lines);
+      won.push(at.event_idx);
+      continue;
+    }
+    expect([hora.type, hora.kyoku_idx, hora.event_idx]).toEqual(["hora", at.kyoku_idx, at.event_idx]);
     await expect(box.locator(".result-hora").last()).toHaveAttribute("data-actor", String(hora.actor));
     await expect(box.locator(".result-value").last()).toContainText(`＝ ${hora.points} 点`);
     await expect(box).not.toContainText("符");
-    await expect(box.locator("button")).toHaveText([/^確認（\d+）$/]);
+    await expect(box.locator("button")).toHaveText(["OK"]);
     await page.screenshot({ path: info.outputPath(`win-${won.length}.png`) });
     await expectUnder(page, "#table .result", { parts: 4, overlaps: 0 });
     // 窓の間は、選択肢も押せる牌もない
@@ -444,7 +474,7 @@ test("a window after every win, over the band and the marks; only its own confir
     await page.waitForFunction((n) => window.__game.rejected().length > n, refused);
     expect(await page.evaluate(() => window.__game.lines().length)).toBe(lines);
     await expect(box).toHaveCount(1);
-    // 「確認」は、ボタンでも決定のキーでも
+    // OK は、ボタンでも決定のキーでも
     if (won.length % 2 === 0) await page.locator("#winOk").click();
     else await page.keyboard.press("Enter");
     await page.waitForFunction((n) => window.__game.lines().length > n, lines);
@@ -452,13 +482,13 @@ test("a window after every win, over the band and the marks; only its own confir
   }
   expect(actions).toEqual([]);
   expect(won.length).toBeGreaterThanOrEqual(2);
-  expectWindows((await page.evaluate(() => window.__game.winWaits())).map((w) => w.left), won.length, 600);
+  expectWindows(await page.evaluate(() => window.__game.winWaits()), won.length);
   await expect(page.locator("#fever-summary")).toBeVisible();
   await expect(page.locator("#table .result")).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
-test("two people win on one tile at a fever table: one window for each, in order, each with its own confirmation", async ({ page }, info) => {
+test("two people win on one tile at a fever table: one window for each, in order, each with its own OK", async ({ page }, info) => {
   test.setTimeout(hang(120_000));
   const errors = watch(page);
   const s = scenario("double_ron");
@@ -477,19 +507,19 @@ test("two people win on one tile at a fever table: one window for each, in order
   await expect(shown).toHaveCount(1);
   await expect(shown).toHaveAttribute("data-actor", String(one!.actor));
   await expect(value).toContainText(`＝ ${one!.points} 点`);
-  await expect(page.locator("#winOk")).toHaveText(/^確認（\d+）$/);
+  await expect(page.locator("#winOk")).toHaveText("OK");
   await page.screenshot({ path: info.outputPath("win-0.png") });
   const first = (await box.locator(".result-deltas").innerText()).replace(/\s+/g, " ");
   await page.locator("#winOk").click();
 
-  // 2 人目：1 人目は名前と点だけの行、2 人目が全部。点の移動は 2 人の合計。「確認」は押していない形に戻る
-  await page.waitForFunction((n) => window.__game.winWaits().some((w) => w.event_idx === n && w.left > 0) && document.querySelectorAll("#table .result .result-hora").length === 2, one!.event_idx + 1);
+  // 2 人目：1 人目は名前と点だけの行、2 人目が全部。点の移動は 2 人の合計。OK は押していない形に戻る
+  await page.waitForFunction((n) => window.__game.winWaits().some((w) => w.event_idx === n && w.open) && document.querySelectorAll("#table .result .result-hora").length === 2 && !!document.querySelector("#winOk:not([disabled])"), one!.event_idx + 1);
   const two = (await horas())[1]!;
   expect([two.target, two.actor === one!.actor]).toEqual([one!.target, false]);
   await expect(shown.last()).toHaveAttribute("data-actor", String(two.actor));
   await expect(value).toHaveCount(1);
   await expect(value).toContainText(`＝ ${two.points} 点`);
-  await expect(page.locator("#winOk")).toHaveText(/^確認（\d+）$/);
+  await expect(page.locator("#winOk")).toHaveText("OK");
   await page.screenshot({ path: info.outputPath("win-1.png") });
   expect((await box.locator(".result-deltas").innerText()).replace(/\s+/g, " ")).not.toBe(first);
   const paid = Math.abs(one!.deltas[one!.target]! + two.deltas[one!.target]!);
@@ -497,7 +527,7 @@ test("two people win on one tile at a fever table: one window for each, in order
   await page.locator("#winOk").click();
   await expect(page.locator("#fever-summary")).toBeVisible();
   expect(actions).toEqual([]);
-  expectWindows((await page.evaluate(() => window.__game.winWaits())).map((w) => w.left), 2, 600);
+  expectWindows(await page.evaluate(() => window.__game.winWaits()), 2);
   expect(errors).toEqual([]);
 });
 
@@ -513,7 +543,7 @@ test("a pause during the window stops the wait too; back to the same window", as
   await page.keyboard.press("Enter");
   await page.keyboard.press("Escape");
   await expect(page.locator("#pauseCover")).toBeHidden();
-  await expect(page.locator("#winOk")).toHaveText(/^確認（\d+）$/);
+  await expect(page.locator("#winOk")).toHaveText("OK");
   await page.locator("#winOk").click();
   await expect(page.locator("#fever-summary")).toBeVisible();
 });
@@ -599,7 +629,7 @@ test("after a riichi, a tile to pull is pulled without asking: no 抜き nor 全
   expect(errors).toEqual([]);
 });
 
-test("after a riichi, the win is not asked: it comes by itself and the window of the win is shown; the game goes on after 確認", async ({ page }) => {
+test("after a riichi, the win is not asked: it comes by itself and the window of the win is shown; the game goes on after OK", async ({ page }) => {
   test.setTimeout(hang(120_000));
   const errors = watch(page);
   const s = scenario("plain_win");
@@ -742,11 +772,20 @@ async function watchV09(page: Page): Promise<{ seen: () => Promise<Seen[]>; call
 async function playPaced(page: Page, s: Scenario): Promise<LogLine[]> {
   await page.goto(`/game.html?rules=fever-sanma&seed=${s.seed}&seat=${s.seat}&botdelay=300&winwait=2000&hideseed=1&time=none&autostart=1&anim=1`);
   await page.evaluate(() => window.__game.ready);
+  // 結果の窓は OK を押して進める（局を終える窓は OK まで待つ）
+  const ok = async (until: () => boolean) => {
+    for (;;) {
+      const st = await page.waitForFunction((u) => (window.__game.resultWindow()?.open && document.querySelector("#winOk:not([disabled])") ? "ok" : new Function(`return (${u})()`)() ? "go" : null), until.toString(), { timeout: hang(120_000) }).then((h) => h.jsonValue());
+      if (st === "go") return;
+      await page.locator("#winOk").click();
+      await page.waitForFunction(() => !window.__game.resultWindow()?.open);
+    }
+  };
   for (const a of s.actions) {
-    await page.waitForFunction(() => window.__game.choices() !== null, null, { timeout: hang(60_000) });
+    await ok(() => window.__game.choices() !== null);
     await perform(page, a);
   }
-  await page.waitForFunction(() => window.__game.over(), null, { timeout: hang(120_000) });
+  await ok(() => window.__game.over() && !window.__game.resultWindow());
   expect(await page.evaluate(() => window.__game.sent())).toEqual(s.actions);
   return (await page.evaluate(() => window.__game.lines())) as LogLine[];
 }

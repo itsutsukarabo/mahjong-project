@@ -93,9 +93,7 @@ export type GameRequest =
   | { op: "log" }
   /** manifest.json（本文）が対局に合うか */
   | { op: "check_models"; manifests: Record<string, string>; length: GameLength; rules?: GameRules }
-  /** 半荘で、局の結果を見終えて次の局へ進む（局を進める側は、局が終わったらこれを待ってから相手を打たせる） */
-  | { op: "next_kyoku" }
-  /** 和了のたびの結果の窓の「確認」（§5.8）。番号は win_wait のまま。今の窓のものでなければ捨てる */
+  /** 結果の窓の OK（§5.8）。番号は win_wait のまま。今の窓のものでなければ捨てる */
   | { op: "win_ok"; kyoku_idx: number; event_idx: number }
   /** テスト用：Worker の中で n 対局回す。seats：3 席の打ち手（人の席も打ち手が打つ。省略すると全部 RuleBot） */
   | { op: "selfplay"; games: number; seed: number; seats?: OpponentSpec[]; modelBase?: string; length?: GameLength; rules?: GameRules }
@@ -227,16 +225,14 @@ export type GameMessage =
   /** 持ち時間の残り（0.1 秒の整数）。decision が null なら人の判断の外（予備だけを出す）。持ち時間なしなら来ない */
   | { type: "clock"; decision: number | null; move: number | null; reserve: number; timed_out: boolean }
   /**
-   * 和了のたびの結果の窓の残り（§5.8）。番号はその和了（同時の和了なら最後の）`hora` の行、left は残りの秒数（切り上げ）で、0 なら窓の終わり。
-   * 送った時・1 秒ごと・終わった時に届く。オンラインでは全員に同じものが届き、だれが・何人押したかは入らない
+   * 結果の窓（GAME_PROTOCOL §5.8・§5.9）。番号は窓の行（和了か流局）。show_ms は演出の長さ（ms）、ok は OK を付けるか。閉じたことは次の update で分かる。
+   * - オンラインの卓（友人戦の F2）：left は演出が終わってからの残りの秒（OK のある窓は画面が自分から押すまで、OK のない窓は閉じるまで）。
+   *   演出の間は null（窓の始めの 1 つ）。OK のある窓は left が 0 の後も、余りの間は OK を待つ
+   * - 1 人の対局（Worker。オーナー 2026-12-19）：どの窓も OK を付け、残りの秒は出さない（left はいつも null）。演出の間は open がなく、
+   *   演出が終わると open: true がもう 1 つ届く（ここから OK を押せる）。局を終える窓は OK まで待ち、局が続く和了・同時のロンの 1 人目は
+   *   演出 ＋ 2 秒で閉じる（OK で早く閉じる）
    */
-  | { type: "win_wait"; kyoku_idx: number; event_idx: number; left: number }
-  /**
-   * オンラインの卓の結果の窓（GAME_PROTOCOL §5.9、友人戦の F2）。番号は窓の行（和了か流局）。show_ms は演出の長さ（ms）、ok は OK を付けるか。
-   * left は演出が終わってからの残りの秒（OK のある窓は画面が自分から押すまで、OK のない窓は閉じるまで）。演出の間は null（窓の始めの 1 つ）。
-   * OK のある窓は left が 0 の後も、余りの間は OK を待つ（閉じたことは次の update で分かる）
-   */
-  | { type: "win_wait"; kyoku_idx: number; event_idx: number; show_ms: number; ok: boolean; left: number | null }
+  | { type: "win_wait"; kyoku_idx: number; event_idx: number; show_ms: number; ok: boolean; left: number | null; open?: boolean }
   /** 考えた時間の記録（JSONL） */
   | { type: "timing_log"; text: string }
   /**

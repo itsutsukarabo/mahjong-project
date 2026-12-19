@@ -88,12 +88,7 @@ export class GameClient {
     return { now, asked };
   }
 
-  /** 半荘：局の結果を見終えて次の局へ */
-  nextKyoku(): void {
-    this.send({ op: "next_kyoku" });
-  }
-
-  /** 和了のたびの結果の窓の「確認」（番号は win_wait のまま） */
+  /** 結果の窓の OK（番号は win_wait のまま） */
   winOk(at: WinAt): void {
     this.send({ op: "win_ok", kyoku_idx: at.kyoku_idx, event_idx: at.event_idx });
   }

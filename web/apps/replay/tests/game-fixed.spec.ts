@@ -82,7 +82,7 @@ const measure = (page: Page) =>
 const hit = (a: R, b: R) => Math.min(a[0] + a[2], b[0] + b[2]) - Math.max(a[0], b[0]) > 0.75 && Math.min(a[1] + a[3], b[1] + b[3]) - Math.max(a[1], b[1]) > 0.75;
 
 /** 選択肢が出るか、局が終わるまで待つ */
-const settle = (page: Page) => page.waitForFunction(() => window.__game.over() || window.__game.waitingNext() !== null || window.__game.choices() !== null);
+const settle = (page: Page) => page.waitForFunction(() => window.__game.over() || !!window.__game.resultWindow()?.open || window.__game.choices() !== null);
 
 /** 今の選択肢を、画面の操作で 1 つ送る（ツモ切りか、見送りか、最初の押せる牌） */
 async function step(page: Page): Promise<void> {

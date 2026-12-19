@@ -1,5 +1,5 @@
 // 和了のたびの結果の窓の待ち（GAME_PROTOCOL §5.8、GAME_UI §10.1.11）：時間を決めるのは局を進める側で、画面の秒数は見せるだけ。
-// 1 人の対局の輪（game-loop.ts）と、人の席が複数の輪（table-loop.ts）で同じ決まり
+// 1 人の対局の輪（game-loop.ts）と、人の席が複数の輪（table-loop.ts）で、同じ窓・同じ演出の長さ（待ち方だけが違う）
 import { FEVER_WIN_WAIT, RESULT_WAIT, showInputOf, showMs as showMs_, type WaitOptions } from "@mj/table-model";
 import type { GameMessage } from "./game-protocol";
 import type { Clock } from "./pacing";
@@ -16,28 +16,52 @@ export function winAt(events: readonly Record<string, unknown>[]): WinAt {
   return { kyoku_idx: Number(e.kyoku_idx), event_idx: Number(e.event_idx) };
 }
 
-/**
- * 全員が「確認」を押す（ok）か、ms が過ぎるまで待つ。残りの秒数（切り上げ）を始めと減るたびに送り、終わったら 0 を 1 度だけ送る
- * （時計は少し早く起こすことがある：PausableClock。そのときに同じ秒を 2 度送らない）。
- * だれが・何人押したかは、ここにも来ない
- */
-export async function waitWin(at: WinAt, ms: number, ok: Promise<void>, clock: Clock, post: (m: GameMessage) => void, alive: () => boolean): Promise<void> {
-  const end = clock.now() + ms;
-  let pressed = false;
-  let sent: number | null = null;
-  const done = ok.then(() => void (pressed = true));
-  for (;;) {
-    // 一時停止の間は送らない
+/** until まで待つ（一時停止の間は数えない時計なら、止まっている間も待つ）。押されるか、輪が止まれば早く返る */
+async function sleepUntil(end: number, pressed: () => boolean, done: Promise<void>, clock: Clock, alive: () => boolean): Promise<void> {
+  while (!pressed() && alive() && clock.now() < end) {
     const g = clock.running?.() ?? null;
     if (g) await g;
-    if (!alive()) return;
-    const rest = pressed ? 0 : Math.max(0, end - clock.now());
-    const left = Math.ceil(rest / 1000);
-    if (left !== sent) post({ type: "win_wait", ...at, left });
-    sent = left;
-    if (left === 0) return;
-    await Promise.race([done, clock.sleep(rest - (left - 1) * 1000)]);
+    await Promise.race([done, clock.sleep(end - clock.now())]);
   }
+}
+
+// ---- 1 人の対局の結果の窓（オーナー 2026-12-19、GAME_FRIEND_FLOW §8 第4版）：オンラインと同じ窓・同じ演出の長さで、待ち方だけが違う ----
+
+/** 1 人の対局の窓 1 つ：演出の長さと、演出の後に閉じるまでの長さ（null は OK まで待つ） */
+export interface SoloWindow {
+  showMs: number;
+  closeMs: number | null;
+}
+
+/**
+ * 窓の行（和了か流局）から、1 人の対局の窓の長さ。following は同時のロンの 1 人目か（windowOf と同じ）。gapMs は局が続く和了・同時のロンの
+ * 1 人目の、演出の後の長さ（既定 2 秒：FEVER_WIN_WAIT・RESULT_WAIT と同じ）。anim: false は演出を 0 にする（テストだけ）
+ * - 局を終える和了・流局：演出の後、OK まで待つ（上限なし）
+ * - 局が続くフィーバーの和了・同時のロンの 1 人目：演出 ＋ gapMs で閉じる
+ */
+export function soloWindowOf(line: Readonly<Record<string, unknown>>, following: boolean, o: { gapMs?: number; anim?: boolean } = {}): SoloWindow {
+  const showMs = showMs_(showInputOf(line), { anim: o.anim });
+  const goesOn = following || line.continues === true;
+  return { showMs, closeMs: goesOn ? (o.gapMs ?? (following ? RESULT_WAIT.gapMs : FEVER_WIN_WAIT.okMs)) : null };
+}
+
+/**
+ * 1 人の対局の窓 1 つを待つ：始めに open なし（演出の間）、演出が終わったら open: true。OK（ok）が来たら、どこでもすぐ終わる。
+ * 残りの秒は送らない（left はいつも null）
+ */
+export async function waitSoloWindow(at: WinAt, w: SoloWindow, ok: Promise<void>, clock: Clock, post: (m: GameMessage) => void, alive: () => boolean): Promise<void> {
+  let pressed = false;
+  const done = ok.then(() => void (pressed = true));
+  const tell = (open: boolean) => post({ type: "win_wait", ...at, show_ms: w.showMs, ok: true, left: null, ...(open && { open: true }) });
+  tell(false);
+  await sleepUntil(clock.now() + w.showMs, () => pressed, done, clock, alive);
+  if (pressed || !alive()) return;
+  const g = clock.running?.() ?? null;
+  if (g) await g;
+  if (!alive()) return;
+  tell(true);
+  if (w.closeMs === null) await done;
+  else await sleepUntil(clock.now() + w.closeMs, () => pressed, done, clock, alive);
 }
 
 // ---- オンラインの卓の結果の窓（友人戦の F2、GAME_FRIEND_FLOW ③-3・③-4、GAME_PROTOCOL §5.9） ----
@@ -83,14 +107,7 @@ export async function waitWindow(at: WinAt, w: WindowPlan, ok: Promise<void>, cl
   let pressed = false;
   const done = ok.then(() => void (pressed = true));
   const tell = (left: number | null) => post({ type: "win_wait", ...at, show_ms: w.showMs, ok: w.ok, left });
-  /** until まで待つ（一時停止の間は数えない時計なら、止まっている間も待つ）。全員が押すか、輪が止まれば早く返る */
-  const until = async (end: number): Promise<void> => {
-    while (!pressed && alive() && clock.now() < end) {
-      const g = clock.running?.() ?? null;
-      if (g) await g;
-      await Promise.race([done, clock.sleep(end - clock.now())]);
-    }
-  };
+  const until = (end: number) => sleepUntil(end, () => pressed, done, clock, alive);
   tell(null);
   await until(clock.now() + w.showMs);
   if (pressed || !alive()) return true;
