@@ -75,6 +75,10 @@ class ModelCfg:
     # 答えは mj-py の label_han_step（VecEnv(label_han_step=True)、Kyoku::deal_in_by の本物の値）。入力は段 B と同じものを止めて通す（幹・段 A・方策に流さない。
     # まず測るだけ）。predict_v2 が要る。既定 false（今までのモデル・チェックポイントはそのまま）
     han_step_head: bool = False
+    # OBS_V3_DESIGN §D.3・§J.11（オーナー 2026-12-18 の決定、2026-12-20 に新① の前に入れる）：鳴き・槓・北抜きの枠の行動の項（act_x3 の枠ごとの MLP）の入力に、
+    # 段 A の牌ごとの放銃の確率 p（deal_in_kind、勾配を止める）から (a) 切れる牌の印の中の p の最小・(b) 形を保つ牌の印の p の 2 つを足す（印が全部 0 の枠は 0）。
+    # obs_v3 と predict_v2 が要る。既定 false
+    call_terms_v3: bool = False
     # pred_policy3 の局の後の計算に使うルール（Config を読むときに env から入れる）と、着順の予測の仕組みの大きさ・配給原点
     rank_rules: str = ""
     rank_overrides: str = ""

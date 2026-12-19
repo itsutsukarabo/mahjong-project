@@ -225,6 +225,9 @@ class MjModel(nn.Module):
             self.register_buffer("x_is_pass", torch.from_numpy(pass_act), persistent=False)
             self.register_buffer("x_slot_eye", torch.eye(dims.act_x_slots), persistent=False)
         self.obs_v3 = bool(getattr(cfg, "obs_v3", False))
+        self.call_terms_v3 = False
+        if getattr(cfg, "call_terms_v3", False) and not self.obs_v3:
+            raise ValueError("model.call_terms_v3 needs obs_v3 (OBS_V3_DESIGN §D.3)")
         if self.obs_v3:
             if self.obs_v2:
                 raise ValueError("obs_v3 and obs_v2 cannot be used together")
@@ -237,7 +240,13 @@ class MjModel(nn.Module):
             self.x_event = nn.Embedding(X_EVENT_VALUES, d)
             self.x_tile = mlp(dims.tile_x3_per, h, 1)
             self.x_tile_riichi = mlp(dims.tile_x3_per, h, 1)
-            self.x_act = mlp(dims.act_x3_per + dims.act_x3_slots, h, 1)
+            # §D.3（call_terms_v3）：枠ごとの MLP の入力に (a)・(b) の 2 欄を足す（印と段 A の p から。call_terms で作る）
+            self.call_terms_v3 = bool(getattr(cfg, "call_terms_v3", False))
+            if self.call_terms_v3 and self.predict2 is None:
+                raise ValueError("model.call_terms_v3 needs predict_v2 (OBS_V3_DESIGN §D.3)")
+            if self.call_terms_v3 and dims.act_x3_per < X_ACT_X3_MARKS + 2 * NUM_KINDS:
+                raise ValueError(f"model.call_terms_v3 needs the §D.3 marks in act_x3 (got act_x3_per={dims.act_x3_per})")
+            self.x_act = mlp(dims.act_x3_per + dims.act_x3_slots + (CALL_TERMS if self.call_terms_v3 else 0), h, 1)
             act_slot, pass_act = act_x_tables()
             self.register_buffer("x_act_slot", torch.from_numpy(act_slot), persistent=False)
             self.register_buffer("x_is_pass", torch.from_numpy(pass_act), persistent=False)
@@ -294,9 +303,10 @@ class MjModel(nn.Module):
             out = out + torch.where(ks >= 0, kt[:, ks.clamp(min=0)], zero)
         return out
 
-    def x_logits(self, x: dict[str, torch.Tensor]) -> torch.Tensor:
+    def x_logits(self, x: dict[str, torch.Tensor], deal_in_kind: torch.Tensor | None = None) -> torch.Tensor:
         """OBS_V2：tile_x（打牌・立直の打牌の候補ごと）と act_x（枠ごと）の項（B, 325）。できない枠・候補でない牌は 0。
-        OBS_V3：tile_x3 の行ごとの項を tile_ids3 の牌の番号で 37 種に置き（−1 の行は捨てる）、act_x3 は版 2 と同じ"""
+        OBS_V3：tile_x3 の行ごとの項を tile_ids3 の牌の番号で 37 種に置き（−1 の行は捨てる）、act_x3 は版 2 と同じ。
+        call_terms_v3 なら、枠ごとの入力に §D.3 の (a)・(b)（`call_terms`。`deal_in_kind` は段 A の牌ごとの放銃の確率 (B, 34)、止めて使う）"""
         s = self.cand_slot
         if self.obs_v3:
             tx = x["tile_x3"].float()  # (B, R, P)
@@ -321,6 +331,10 @@ class MjModel(nn.Module):
         # ax：(B, 12, Q)。各枠の先頭は「その枠がある」
         b = ax.shape[0]
         a_in = torch.cat([ax, self.x_slot_eye.unsqueeze(0).expand(b, -1, -1)], -1)
+        if self.obs_v3 and self.call_terms_v3:
+            if deal_in_kind is None:
+                raise ValueError("call_terms_v3 needs deal_in_kind (stage A of predict_v2)")
+            a_in = torch.cat([a_in, call_terms(ax, deal_in_kind.detach().float())], -1)
         z = self.x_act(a_in).squeeze(-1).float() * ax[..., 0]  # (B, 12)
         sl = self.x_act_slot
         out = out + torch.where(sl >= 0, z[:, sl.clamp(min=0)], zero)
@@ -392,7 +406,9 @@ class MjModel(nn.Module):
         logits = self.policy_head(h).float()
         if self.cand_head is not None:
             logits = logits + self.cand_logits(policy, cand_x)
-        if self.obs_v2 or self.obs_v3:
+        # §D.3（call_terms_v3）の枠の項は段 A の p が要るので、予測の頭の後で足す
+        late_x = self.obs_v3 and self.call_terms_v3
+        if (self.obs_v2 or self.obs_v3) and not late_x:
             logits = logits + self.x_logits(obs_x)
         pred = None
         if self.predict is not None:
@@ -406,6 +422,8 @@ class MjModel(nn.Module):
                 opp_facts = torch.cat([opp_facts, opp_facts_ext.to(opp_facts.dtype)], -1)
             pred = self.predict_terms_v2(h, y, pad, policy, mask, cand_x, cand_waits, opp_facts, table_facts)
             logits = logits.index_put((pred["rows"], pred["acts"]), pred["term"], accumulate=True)
+        if late_x:
+            logits = logits + self.x_logits(obs_x, pred["a"]["deal_in_kind"])
         logits = logits.masked_fill(~mask, -1e9)
         b = h.shape[0]
         if critic is None:
@@ -499,6 +517,21 @@ X_KEYS = ("state_x", "events_x", "tile_x", "act_x")
 X3_KEYS = ("state_x3", "events_x", "tile_ids3", "tile_x3", "act_x3")
 # act_x・act_x3 の枠の数（チーのない卓。広い卓の枠はまだ読まない）
 X_ACT_SLOTS = 12
+# act_x3 の枠ごとの欄：版 2 の 14、§D.3 の切れる牌の印 34・形を保つ牌の印 34・待ちの残り 1（mj-features obs/x3.rs）
+X_ACT_X3_MARKS = 14
+CALL_TERMS = 2
+
+
+def call_terms(ax: torch.Tensor, deal_in_kind: torch.Tensor) -> torch.Tensor:
+    """OBS_V3_DESIGN §D.3：枠ごとの (a) 切れる牌の印の中の p の最小・(b) 形を保つ牌の印の p（(B, 枠, 2)）。印が全部 0 なら 0。
+    ax は act_x3 (B, 枠, Q)、deal_in_kind は牌ごとの放銃の確率 (B, 34)（呼ぶ側で止める）"""
+    cut = ax[..., X_ACT_X3_MARKS : X_ACT_X3_MARKS + NUM_KINDS] > 0.5
+    keep = ax[..., X_ACT_X3_MARKS + NUM_KINDS : X_ACT_X3_MARKS + 2 * NUM_KINDS].float()
+    p = deal_in_kind.unsqueeze(1).expand_as(keep)
+    a = torch.where(cut, p, torch.full_like(p, 2.0)).min(-1).values
+    a = torch.where(cut.any(-1), a, torch.zeros_like(a))
+    b = (keep * p).sum(-1)
+    return torch.stack([a, b], -1)
 X_EVENT_VALUES = 4  # 手から出した赤の枚数 0〜3
 X_SLOT_PASS_WIN = 2
 X_SLOT_PASS_CALL = 3
