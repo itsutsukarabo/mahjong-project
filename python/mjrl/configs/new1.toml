@@ -146,7 +146,10 @@ coef = 1.0
 max_per_step = 16
 
 [gpu]
-# 本番の値（オーナー 2026-12-19。D-138：配信・評価も含めて 13 GB 以下）。num_ooms が 1 回でも、1 更新が 20% 以上遅ければ止めて報告
+# 本番の値（オーナー 2026-12-19。D-138：配信・評価も含めて 13 GB 以下）。止めて報告する時：num_ooms が 1 回でも、1 更新が 20% 以上遅い、
+# 見張りの GPU の記録（学習の間も回し続ける）で GPU 全体が 13 GB を越えた（オーナー 2026-12-20）。
+# eval_memory_fraction 0.1 は今のまま、ほかのセッションとの申し合わせは作らない（外の最大 2,641 MB ＋ 学習 6,464 MB ＋ 評価 約 1,630 MB ＋ CUDA の土台で 約 11 GB。
+# CURRICULUM_V2_S11_MATERIALS の GPU の記録の分析）
 memory_fraction = 0.39
 eval_memory_fraction = 0.1
 alloc_conf = "expandable_segments:True"
