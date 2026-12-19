@@ -162,6 +162,7 @@ fn check(rules: Rules, games: u64, leak_every: usize) -> (usize, usize, usize, u
     let mut fact_ones = [0usize; 8];
     let mut haitei: Vec<(Event, usize, u8, bool)> = Vec::new();
     let (mut haitei_checked, mut ura_rows, mut doubles) = (0usize, 0usize, 0usize);
+    let mut fever_riichi_points = 0usize;
     for seed in 0..games {
         let mut g = Game::new(rules.clone(), WallSource::Seed(0x0b3_0000 + seed));
         while !g.is_over() {
@@ -188,6 +189,17 @@ fn check(rules: Rules, games: u64, leak_every: usize) -> (usize, usize, usize, u
                 let double = truth.riichi[0] == RiichiKind::Double
                     || truth.riichi_if_declared == RiichiKind::Double;
                 doubles += usize::from(double);
+                // フィーバー三麻の一発（§J.10 の 6）：立直した人はツモ・ロンが自動（`riichi.auto_win_after_riichi`）で、鳴けもしないので、
+                // 判断は自分の手番（引いた後の暗槓・ツモ切り）だけ。だから一発の欄（次に引くまでの回数）が 1 になる判断はない。それを全部の判断で確かめる
+                if rules.fever.enabled() && riichi_now {
+                    let tiles: u32 = (0..NUM_KINDS)
+                        .map(|i| u32::from(k.seat_view(d.seat).hand[i]))
+                        .sum();
+                    assert_eq!(tiles % 3, 2, "fever riichi decision off turn");
+                    assert!(!d.choices.contains(&Action::Ron));
+                    assert_eq!(fx[6], 0.0);
+                    fever_riichi_points += 1;
+                }
                 let (o2, x2) = obs.observe_with_x(events, d.seat, &d.choices, &reward);
                 // 3：今の観測は同じ
                 assert_eq!(o3, o2);
@@ -415,7 +427,7 @@ fn check(rules: Rules, games: u64, leak_every: usize) -> (usize, usize, usize, u
     }
     eprintln!("kan/kita slots {kans} tenpai after {kan_waits_nonzero}");
     eprintln!(
-        "facts ones (nagashi 0/1/2, first turn, ippatsu, haitei, yaku ron/tsumo) {fact_ones:?} haitei checked {haitei_checked} ura rows {ura_rows} double riichi (now or if declared) points {doubles}"
+        "facts ones (nagashi 0/1/2, first turn, ippatsu, haitei, yaku ron/tsumo) {fact_ones:?} haitei checked {haitei_checked} ura rows {ura_rows} double riichi (now or if declared) points {doubles} fever riichi points {fever_riichi_points}"
     );
     if !rules.fever.enabled() && games >= 2 {
         assert!(haitei_checked > 0 && ura_rows > 0 && fact_ones[3] > 0);
@@ -445,5 +457,52 @@ fn version_3_arrays_keep_version_2_fields_and_do_not_leak() {
         } else {
             assert!(rev * 2 > points, "{rev} / {points}");
         }
+    }
+}
+
+/// 事実の欄の一発（§J.10 の 6、手で組んだ場面。オーナー 2026-12-19）：天鳳三麻・雀魂三麻で、席 0 が配牌の後のツモで立直し
+/// （宣言牌は東、待ちは 9s の単騎）、次の席 1 が 9s を切った時の席 0 のロンの判断では 1。見送って、席 0 が次に引いた後の判断では 0
+#[test]
+fn ippatsu_fact_is_one_until_the_next_own_draw() {
+    use mj_core::scenario::{Scenario, act, auto_until_seat};
+    let s0 = "1p 2p 3p 4p 5p 6p 7p 8p 9p 1s 2s 3s 9s";
+    let s1 = "9s 9s 1m 9m 2p 6p 3s 7s P F C 1s 2s";
+    let s2 = "W N 1p 5p 7p 3s 4s 8s P F C 6s 8p";
+    let at = 13 + YAKU3 + EST3 + 1 + 6;
+    for rules in [presets::tenhou_sanma(), presets::mjsoul_sanma()] {
+        let obs = Observer::new(&rules);
+        let reward = RewardInput::default();
+        let fact = |k: &mj_core::kyoku::Kyoku, seat: u8| {
+            let d = k
+                .decisions()
+                .iter()
+                .find(|d| d.seat == seat)
+                .expect("decision")
+                .clone();
+            let (_, x) = obs.observe_with_x3(k.events(), seat, &d.choices, &reward);
+            (x.state_x[at], d.choices)
+        };
+        let mut k = Scenario::new(rules.clone(), &[s0, s1, s2])
+            .draws("E 8s 7p 4s")
+            .kyoku();
+        assert!(auto_until_seat(&mut k, 0));
+        assert_eq!(fact(&k, 0).0, 0.0, "立直の前");
+        act(&mut k, 0, "reach:E:tsumogiri");
+        assert!(auto_until_seat(&mut k, 1));
+        act(&mut k, 1, "dahai:9s");
+        // 席 1 の 9s へのロンの判断：一発の巡のうちに自分がまだ引いていない
+        let (x, choices) = fact(&k, 0);
+        assert!(choices.contains(&Action::Ron), "{choices:?}");
+        assert_eq!(x, 1.0, "立直の後、次に引く前");
+        assert_eq!(k.seen_facts_engine(0).ippatsu_draws, 1);
+        act(&mut k, 0, "pass");
+        // 席 0 が次に引いた後（自分の手番）：もう引いたので 0
+        assert!(auto_until_seat(&mut k, 0));
+        let (x, choices) = fact(&k, 0);
+        assert!(
+            choices.iter().any(|a| matches!(a, Action::Dahai { .. })),
+            "{choices:?}"
+        );
+        assert_eq!(x, 0.0, "引いた後");
     }
 }
