@@ -5,11 +5,15 @@
 //! 4. 漏れの検査：隠れた牌（他家の手牌・他家のツモ・山・めくっていない表示牌・裏ドラ）を書き換えても版 3 の配列が同じ
 //! 5. §D.3（OBS_V3_DESIGN §J.11 の検査 3）：大明槓・暗槓・加槓・北抜きの枠の待ちの残りが、エンジンの手・待ち・見えない枚数から数えた値と同じ。
 //!    ポン・ほかの枠の待ちの残りは 0。切れる牌の印・形を保つ牌の印（§J.11 の (a)・(b)）は 0／1 で、形を保つ牌はポンの枠だけ・切れる牌の中に 1 つ
+//! 6. 打点の見込み（§B.1 の検査を直した形）：ロンした判断の `state_x3` の見込みのロンの段が、牌譜の和了（`hora`）に付いた役の欄では、
+//!    本物の翻の段（`han_step_of(han, limit)`）以下。役が付いたのに見込みが 0（届かない）の数・段の差の分布も出す。フィーバーは 0
 //! 9. §D.3 の印とエンジンの合法手（§J.11 の検査 1・2、`call_marks_match_the_engine_legal_discards`）：ポンの枠の切れる牌の印は、ポンが通った直後の
 //!    合法の打牌の種類と同じ。槓・北抜きの枠の印は、嶺上牌を引いた直後の合法の手出しの打牌の種類と同じ（打牌のある場面）。
 //!    例外［フィーバーの推測］：嶺上牌を除いた手が抜きドラの牌だけで抜けない時は、嶺上牌がそれ以外ならエンジンは抜きドラの牌を切らせない。数えて出す
-//! 6. 打点の見込み（§B.1 の検査を直した形）：ロンした判断の `state_x3` の見込みのロンの段が、牌譜の和了（`hora`）に付いた役の欄では、
-//!    本物の翻の段（`han_step_of(han, limit)`）以下。役が付いたのに見込みが 0（届かない）の数・段の差の分布も出す。フィーバーは 0
+//! 10. 和了の判断の枠（§J.11b）：全部の判断で観測の側の和了の状況がエンジンと同じ。和了を選べば必ず和了する自己対戦
+//!     （`win_slots_match_the_actual_wins`）で、ロン・ツモの枠の点（win_now_v3）が牌譜の和了の点・区分・役満・終わるかと同じ（裏ドラの付いた和了と
+//!     ダブロンは点を比べない）。海底・河底・嶺上・槍槓・一発・ダブル立直・天和地和の付いた和了の数を出す。隠れた牌を書き換えても同じ。
+//!     フィーバー三麻は、版 2 の `win_now` と同じく点が牌譜と違うことがあるので、違った数を版 2 と並べて出す
 
 use mj_bots::RuleBot;
 use mj_core::action::Action;
@@ -282,12 +286,21 @@ fn check(rules: Rules, games: u64, leak_every: usize) -> (usize, usize, usize, u
                 let rv = &x3.state_x[rev_at..];
                 assert!(rv.iter().all(|&x| (0.0..=1.0).contains(&x)));
                 rev += usize::from(rv.iter().any(|&x| x != 0.0));
+                // ロン・ツモの枠（0・1）は版 3 で win_now_v3 の値に書き直す（§J.11b、10 で確かめる）。始めの「その枠がある」は同じ
                 for sl in 0..slots {
-                    assert_eq!(
-                        x3.act_x[sl * ACT_X3_PER..sl * ACT_X3_PER + ACT_X_PER],
-                        x2.act_x[sl * ACT_X_PER..(sl + 1) * ACT_X_PER]
-                    );
+                    let (a3, a2) = (sl * ACT_X3_PER, sl * ACT_X_PER);
+                    if sl < 2 {
+                        assert_eq!(x3.act_x[a3], x2.act_x[a2]);
+                        continue;
+                    }
+                    assert_eq!(x3.act_x[a3..a3 + ACT_X_PER], x2.act_x[a2..a2 + ACT_X_PER]);
                 }
+                // 10：観測の側の和了の状況（`seen_win_situation`）がエンジンの本物（`Kyoku::win_situation`）と同じ（全部の判断）
+                assert_eq!(
+                    mj_core::kyoku::seen_win_situation(&rules, events, d.seat),
+                    k.win_situation(d.seat),
+                    "win situation game {seed}"
+                );
                 // 6：打点の見込み（フィーバーは 0）
                 let est = &x3.state_x[est_at..est_at + EST3];
                 if rules.fever.enabled() {
@@ -701,5 +714,192 @@ fn call_marks_match_the_engine_legal_discards() {
         let c = check_calls(rules, games);
         assert!(c.pon >= 30 && c.kan >= 20, "{c:?}");
         assert_eq!(c.nuki_only_differ, 0, "例外が起きた：{c:?}");
+    }
+}
+
+#[derive(Default, Debug)]
+struct WinCount {
+    decisions: usize,
+    compared: usize,
+    skipped_ura: usize,
+    skipped_double: usize,
+    no_yaku: usize,
+    /// フィーバー三麻だけ：点が牌譜と違った回数（版 3・版 2）と、違い（牌譜 − 版 3）の分布
+    fever_differ: usize,
+    fever_differ_v2: usize,
+    fever_diff: std::collections::BTreeMap<i32, usize>,
+    yaku: std::collections::BTreeMap<&'static str, usize>,
+}
+
+/// 上の 10。和了を選べれば必ず選ぶ。鳴き・槓・北抜きは選べれば半分選び（嶺上・槍槓を増やす）、ほかの 1/4 は無作為
+fn check_wins(rules: Rules, games: u64) -> WinCount {
+    let bot = RuleBot::new(&rules);
+    let obs = Observer::new(&rules);
+    let reward = RewardInput::default();
+    let scale = mj_features::obs::points_scale(&rules);
+    let mut c = WinCount::default();
+    for seed in 0..games {
+        let mut g = Game::new(rules.clone(), WallSource::Seed(0x0b_3a00 + seed));
+        let mut rng = ChaCha8Rng::seed_from_u64(0x3a ^ seed);
+        while !g.is_over() {
+            let k = g.current_kyoku();
+            let events = k.events();
+            let mut acts = Vec::new();
+            // 和了を選んだ席ごとの、枠の 14 欄（版 3・版 2）
+            let mut want: Vec<(u8, Vec<f32>, Vec<f32>)> = Vec::new();
+            for d in g.decisions() {
+                let win = d
+                    .choices
+                    .iter()
+                    .find(|a| matches!(a, Action::Ron | Action::Tsumo))
+                    .copied();
+                let a = if let Some(w) = win {
+                    let (_, x3) = obs.observe_with_x3(events, d.seat, &d.choices, &reward);
+                    let (_, x2) = obs.observe_with_x(events, d.seat, &d.choices, &reward);
+                    let sl = usize::from(w == Action::Tsumo);
+                    want.push((
+                        d.seat,
+                        x3.act_x[sl * ACT_X3_PER..sl * ACT_X3_PER + ACT_X_PER].to_vec(),
+                        x2.act_x[sl * ACT_X_PER..(sl + 1) * ACT_X_PER].to_vec(),
+                    ));
+                    c.decisions += 1;
+                    let hidden = hide_shuffled(events, d.seat, &rules, &mut rng);
+                    let (_, xh) = obs.observe_with_x3(&hidden, d.seat, &d.choices, &reward);
+                    assert_eq!(x3, xh, "leak at game {seed}");
+                    w
+                } else {
+                    let special = d.choices.iter().find(|a| {
+                        matches!(
+                            a,
+                            Action::Pon(..)
+                                | Action::Daiminkan
+                                | Action::Ankan(_)
+                                | Action::Kakan(_)
+                                | Action::Kita
+                                | Action::KitaTile(_)
+                        )
+                    });
+                    match special {
+                        Some(a) if uniform_below(&mut rng, 2) == 0 => *a,
+                        _ if uniform_below(&mut rng, 4) == 0 => {
+                            d.choices[uniform_below(&mut rng, d.choices.len() as u32) as usize]
+                        }
+                        _ => bot.choose(k, d),
+                    }
+                };
+                acts.push((d.seat, a));
+            }
+            let before = events.len();
+            g.step(&acts).expect("legal");
+            if want.is_empty() {
+                continue;
+            }
+            let done = g.recently_finished();
+            let kk = done.last().unwrap_or_else(|| g.current_kyoku());
+            let horas: Vec<_> = kk.events()[before..]
+                .iter()
+                .filter_map(|e| match e {
+                    Event::Hora(h) => Some(h.clone()),
+                    _ => None,
+                })
+                .collect();
+            let Some(h) = horas.first() else { continue };
+            let has = |y: Yaku| h.yaku.iter().any(|i| i.yaku == y);
+            for (y, name) in [
+                (Yaku::Ippatsu, "ippatsu"),
+                (Yaku::Haitei, "haitei"),
+                (Yaku::Houtei, "houtei"),
+                (Yaku::Rinshan, "rinshan"),
+                (Yaku::Chankan, "chankan"),
+                (Yaku::Tenhou, "tenhou"),
+                (Yaku::Chiihou, "chiihou"),
+                (Yaku::DoubleRiichi, "double_riichi"),
+            ] {
+                if has(y) {
+                    *c.yaku.entry(name).or_insert(0) += 1;
+                }
+            }
+            if horas.len() > 1 {
+                c.skipped_double += 1;
+                continue;
+            }
+            if has(Yaku::Ura) {
+                c.skipped_ura += 1;
+                continue;
+            }
+            let (_, f, f2) = want
+                .iter()
+                .find(|w| w.0 == h.actor)
+                .expect("the winner chose to win");
+            if f[1..].iter().all(|&x| x == 0.0) {
+                // 役がない（点の欄が空）のに和了した：版 2 の「点が空」の場面。版 3 では起きないはず
+                c.no_yaku += 1;
+                continue;
+            }
+            let s = usize::from(h.actor);
+            if rules.fever.enabled() {
+                let got = (f[1] * scale).round() as i32;
+                if got != h.deltas[s] {
+                    c.fever_differ += 1;
+                    *c.fever_diff.entry(h.deltas[s] - got).or_insert(0) += 1;
+                }
+                c.fever_differ_v2 += usize::from((f2[1] * scale).round() as i32 != h.deltas[s]);
+                c.compared += 1;
+                continue;
+            }
+            assert_eq!(
+                (f[1] * scale).round() as i32,
+                h.deltas[s],
+                "points game {seed}: {:?} han {} fu {}",
+                h.yaku,
+                h.han,
+                h.fu
+            );
+            let lc = mj_core::kyoku::limit_class(h.limit);
+            for cl in 0..6u8 {
+                assert_eq!(
+                    f[3 + usize::from(cl)],
+                    f32::from(u8::from(cl == lc)),
+                    "limit game {seed}"
+                );
+            }
+            assert_eq!(
+                f[2],
+                f32::from(u8::from(h.yakuman > 0)),
+                "yakuman game {seed}"
+            );
+            let ended = g.is_over();
+            assert_eq!(f[9], f32::from(u8::from(ended)), "ends game {seed}");
+            c.compared += 1;
+        }
+    }
+    eprintln!("{c:?}");
+    c
+}
+
+#[test]
+fn win_slots_match_the_actual_wins() {
+    let full = std::env::var_os("MJ_FULL").is_some();
+    for (rules, games) in [
+        (presets::tenhou_sanma(), 40),
+        (presets::mjsoul_sanma(), 40),
+        (presets::fever_sanma(), 40),
+    ] {
+        let fever = rules.fever.enabled();
+        let games = if full { games * 20 } else { games };
+        let c = check_wins(rules, games);
+        assert_eq!(c.no_yaku, 0, "{c:?}");
+        if fever {
+            // フィーバー三麻：立直の人の和了は自動（判断がない）ので和了の判断は少ない。点は版 2 の win_now と同じく牌譜と違うことがある
+            // （2026-12-20：40 対局の 8 回すべてで 1〜2 点。版 2 も同じ 8 回。フィーバーに報告）。版 3 が版 2 より多く違わないことだけ確かめる
+            assert!(
+                c.decisions > 0 && c.fever_differ <= c.fever_differ_v2,
+                "{c:?}"
+            );
+        } else {
+            assert!(c.compared >= 100, "{c:?}");
+            let seen = |y| c.yaku.get(y).copied().unwrap_or(0);
+            assert!(seen("ippatsu") > 0 && seen("rinshan") > 0, "{c:?}");
+        }
     }
 }

@@ -376,22 +376,7 @@ impl Observer {
                 f[..vals.len()].copy_from_slice(vals);
             }
         };
-        let win_fields = |w: Option<mj_core::kyoku::WinNow>| -> Vec<f32> {
-            let mut f = vec![1.0];
-            if let Some(w) = w {
-                f.push(w.gain as f32 / self.scale);
-                f.push(f32::from(u8::from(w.yakuman)));
-                for c in 0..6 {
-                    f.push(f32::from(u8::from(w.limit_class == c)));
-                }
-                f.push(f32::from(u8::from(w.ends)));
-                f.push(f32::from(w.rank_after) / 4.0);
-                f.push(f32::from(w.rank_change) / 3.0);
-                f.push(w.gap_above as f32 / self.scale);
-                f.push(w.gap_below as f32 / self.scale);
-            }
-            f
-        };
+        let win_fields = |w: Option<mj_core::kyoku::WinNow>| self.win_fields(w);
         let can_win = choices
             .iter()
             .any(|a| matches!(a, Action::Ron | Action::Tsumo));
@@ -520,6 +505,25 @@ impl Observer {
 }
 
 impl Observer {
+    /// ロン・ツモの枠の欄（和了できる 1・点・役満・区分 6・終わるか・着順・着順の変わり・上下の点差）。版 2 は `win_now`、
+    /// 版 3 は `win_now_v3`（OBS_V3_DESIGN §J.11b）の値で同じ形に並べる。役がなければ始めの 1 だけ
+    pub(super) fn win_fields(&self, w: Option<mj_core::kyoku::WinNow>) -> Vec<f32> {
+        let mut f = vec![1.0];
+        if let Some(w) = w {
+            f.push(w.gain as f32 / self.scale);
+            f.push(f32::from(u8::from(w.yakuman)));
+            for c in 0..6 {
+                f.push(f32::from(u8::from(w.limit_class == c)));
+            }
+            f.push(f32::from(u8::from(w.ends)));
+            f.push(f32::from(w.rank_after) / 4.0);
+            f.push(f32::from(w.rank_change) / 3.0);
+            f.push(w.gap_above as f32 / self.scale);
+            f.push(w.gap_below as f32 / self.scale);
+        }
+        f
+    }
+
     /// ポン（手から出す 2 枚 `x`・`y`）の `act_x` の枠。版 2 と版 3（§D.3 の印）で同じ枠に置くため
     pub(super) fn pon_slot(&self, x: Tile, y: Tile) -> usize {
         let has = |v: Variant| x.variant() == v || y.variant() == v;

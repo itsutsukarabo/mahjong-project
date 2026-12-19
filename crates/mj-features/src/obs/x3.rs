@@ -20,7 +20,7 @@ use crate::yaku_dist::YAKU_IMPOSSIBLE;
 use crate::yaku_dist::{DistInput, FAMILIES, Shared, YakuDist};
 use mj_core::kyoku::{
     RANK_STATS, STEP_NONE, SeenFacts, WIN_WAYS, han_step_of, han_step_of_step, kuikae_forbidden,
-    reversal_table, seen_facts,
+    reversal_table, seen_facts, seen_win_situation,
 };
 use mj_core::rules::Scoring;
 use mj_core::wall::kind_in_use;
@@ -145,7 +145,7 @@ impl Observer {
             events_x: st.token_red.clone(),
             tile_ids,
             tile_x,
-            act_x: self.act_x3(st, &v, seat, choices),
+            act_x: self.act_x3(st, events, &v, seat, choices),
         }
     }
 
@@ -456,13 +456,46 @@ impl Observer {
         (ids, out)
     }
 
-    fn act_x3(&self, st: &State, v: &SeatView, seat: u8, choices: &[Action]) -> Vec<f32> {
+    fn act_x3(
+        &self,
+        st: &State,
+        events: &[Event],
+        v: &SeatView,
+        seat: u8,
+        choices: &[Action],
+    ) -> Vec<f32> {
         let v2 = self.act_x(st, v, seat, choices);
         let slots = self.act_x3_slots();
         let mut out = vec![0f32; slots * ACT_X3_PER];
         for sl in 0..slots {
             out[sl * ACT_X3_PER..sl * ACT_X3_PER + ACT_X_PER]
                 .copy_from_slice(&v2[sl * ACT_X_PER..(sl + 1) * ACT_X_PER]);
+        }
+        // §J.11b（§D.1 の 4a）：ロン・ツモの枠の点は、和了の状況（海底・河底・嶺上・槍槓・天和地和・一発・ダブル立直・包）を入れた
+        // `win_now_v3` の値で書き直す（版 2 は状況のない `win_now` のまま、D-147）。状況はエンジンの `seen_win_situation`（イベント列だけから）
+        let ron = choices.contains(&Action::Ron);
+        let tsumo = choices.contains(&Action::Tsumo);
+        if (ron || tsumo)
+            && let Some(sit) = seen_win_situation(&self.rules, events, seat)
+        {
+            let rules = &self.rules;
+            let table = self.table_view(st, seat);
+            let mut put = |sl: usize, w| {
+                let f = self.win_fields(w);
+                let row = &mut out[sl * ACT_X3_PER..sl * ACT_X3_PER + ACT_X_PER];
+                row.fill(0.0);
+                row[..f.len()].copy_from_slice(&f);
+            };
+            if ron && let (Some(t), Some(l)) = (st.last_tile, st.last_actor) {
+                let w = v.win_now_v3(rules, &table, &st.own, t.kind(), Some(l), t.is_red(), &sit);
+                put(super::x::slot::RON, w);
+            }
+            if tsumo && let Some(t) = st.drawn {
+                let mut h = st.own;
+                h[t.kind().index()] -= 1;
+                let w = v.win_now_v3(rules, &table, &h, t.kind(), None, false, &sit);
+                put(super::x::slot::TSUMO, w);
+            }
         }
         // §D.3（§J.11）：枠ごとに［切れる牌の印 34・形を保つ牌の印 34・待ちの残り 1］。同じ枠の行動が 2 つ以上なら、版 2 と同じく先の行動の値
         // - ポン：切れる牌の印は `discard_kinds_after_pon`（喰い替えは `kuikae_forbidden`、抜けるかは今の山の `can_rinshan_on_turn`）、
