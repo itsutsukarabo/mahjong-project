@@ -2,6 +2,7 @@
 // 対戦の画面（web/apps/replay/src/game/fever の fields.ts・text.ts・paint.ts）から、中身を変えずに移した。
 // 点は牌譜の hora.points をそのまま出し、画面で掛け算・足し算をして点を出さない（原則 1）。翻・ヒット・1 翻の点・1 ヒットの点は並べて見せるだけ
 import type { Hora, TableView, YakuEntry } from "@mj/log-types";
+import { ALICE_ALL_MAX, ALICE_ENDS, ALICE_MIN_HOLD_MS, aliceStepMs } from "@mj/table-model";
 
 /** 欄の名前の対応表（左：画面の側の呼び名、右：牌譜・卓の状態の欄の名前） */
 export const FEVER_FIELDS = {
@@ -213,13 +214,9 @@ export function playAlice(count: number, stepMs: number, show: (n: number) => vo
 // 8 枚以上は「最初の 3 枚 ＋ …ほか N 枚… ＋ 最後の 3 枚」。めくりは「こま」で数える：7 枚までは 1 枚が 1 こま、8 枚以上は 7 こま
 // （途中の「…ほか N 枚…」も 1 こま）。1 こまの間は 0.35 秒と「1.2 秒 ÷ こまの数」の短い方なので、何枚でも合わせて 1.2 秒に収まる
 
-/** 並びに全部を出す枚数の上限 */
-export const ALICE_ALL_MAX = 7;
-const ALICE_ENDS = 3;
-const ALICE_STEP_MS = 350;
-const ALICE_TOTAL_MS = 1200;
-/** 窓を出している時間がこれより短いとき（ms）は、めくらずに最初から全部見せる */
-export const ALICE_MIN_HOLD_MS = 2000;
+// 数（ALICE_ALL_MAX・ALICE_ENDS・ALICE_STEP_MS・ALICE_TOTAL_MS・ALICE_MIN_HOLD_MS・aliceStepMs）は @mj/table-model の result-show.ts にある
+// （対戦のサーバーも同じ式を使うため。GAME_FRIEND_FLOW §7.2）。値は変えていない。ここでは今までの名前で出し直す
+export { ALICE_ALL_MAX, ALICE_MIN_HOLD_MS, aliceStepMs };
 
 export type AliceCell = { step: AliceStep } | { more: number };
 
@@ -229,9 +226,6 @@ export function aliceCells(steps: readonly AliceStep[]): AliceCell[] {
   const cell = (step: AliceStep) => ({ step });
   return [...steps.slice(0, ALICE_ENDS).map(cell), { more: steps.length - 2 * ALICE_ENDS }, ...steps.slice(-ALICE_ENDS).map(cell)];
 }
-
-/** 1 こまの間（ms） */
-export const aliceStepMs = (cells: number): number => (cells > 0 ? Math.min(ALICE_STEP_MS, ALICE_TOTAL_MS / cells) : 0);
 
 /** 転落の数（牌譜の fall の印を数えるだけ）。1 枚でも印がなければ null */
 export const aliceFalls = (steps: readonly AliceStep[]): number | null => (steps.some((s) => s.fall === null) ? null : steps.filter((s) => s.fall).length);
