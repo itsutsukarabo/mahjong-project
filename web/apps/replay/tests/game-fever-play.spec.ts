@@ -122,16 +122,22 @@ for (const name of ["own_fever", "other_fever", "plain_win"]) {
 }
 
 for (const name of ["own_fever", "other_fever"]) {
-  test(`the band and the seat marks stay under the summary window and the end window: ${name}`, async ({ page }, info) => {
+  test(`the end is one screen (③-5): the summary is inside the end window with the ranks; the band and the seat marks stay under it: ${name}`, async ({ page }, info) => {
     test.setTimeout(hang(120_000));
     const errors = watch(page);
     await play(page, scenario(name));
+    // 局のまとめは終わりの窓の中（見出し → まとめ → 順位の表 → ボタン）。別の窓・「閉じる」はない（GAME_FRIEND_FLOW §4 第5版）
+    const end = page.locator("#table [data-part=game-end]");
+    await expect(end).toBeVisible();
+    await expect(end).toHaveClass(/result-final-parts/);
+    await expect(end.locator("#fever-summary")).toBeVisible();
+    await expect(page.locator("#fever-summary")).toHaveCount(1);
+    await expect(page.locator("#fever-summary-close, .fv-summary")).toHaveCount(0);
+    expect(await end.evaluate((e) => [...e.children].map((c) => (c as HTMLElement).dataset.part ?? c.className))).toEqual(["result-head", "fever-summary", expect.stringMatching(/^final-table/), "result-buttons"]);
+    // 1 人用のボタンは今のまま。オンラインの通算成績の場所はない
+    expect(await end.locator(".result-buttons button").evaluateAll((es) => es.map((e) => e.id))).toEqual(["again", "rechoose", "save", "openReplay", "endTitle"]);
+    await expect(end.locator("#endStats")).toHaveCount(0);
     // 帯 1 つと 3 席の印は、窓が出ても消さずに残り、窓の下に隠れる
-    await expect(page.locator("#fever-summary")).toBeVisible();
-    await expectUnder(page, "#fever-summary", { parts: 4, overlaps: 1 });
-    await page.screenshot({ path: info.outputPath("summary.png") });
-    await page.locator("#fever-summary-close").click();
-    await expect(page.locator("#table [data-part=game-end]")).toBeVisible();
     await expectUnder(page, "#table [data-part=game-end]", { parts: 4, overlaps: 1 });
     await page.screenshot({ path: info.outputPath("end.png") });
     expect(errors).toEqual([]);
@@ -330,7 +336,9 @@ test("with the moves on, the alice tiles are flipped one by one in the window of
   // 決定のキー（Enter）で OK
   await page.keyboard.press("Enter");
   await expect(page.locator("#fever-summary")).toBeVisible();
-  await expect(page.locator("#table .result")).toHaveCount(0);
+  // 和了の窓は閉じ、残るのは終わりの画面（局のまとめはその中）だけ
+  await expect(page.locator("#table .result:not([data-part=game-end])")).toHaveCount(0);
+  await expect(page.locator("#table [data-part=game-end] #fever-summary")).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -484,7 +492,8 @@ test("a window after every win, over the band and the marks; only its own OK goe
   expect(won.length).toBeGreaterThanOrEqual(2);
   expectWindows(await page.evaluate(() => window.__game.winWaits()), won.length);
   await expect(page.locator("#fever-summary")).toBeVisible();
-  await expect(page.locator("#table .result")).toHaveCount(0);
+  // 和了の窓は残らない（残るのは終わりの画面だけ）
+  await expect(page.locator("#table .result:not([data-part=game-end])")).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 

@@ -37,6 +37,13 @@ export const FEVER_CSS = `
 .fv-summary li[data-kind="rake"] { color: #ffd2c4; }
 .fv-summary li[data-kind="score"] { color: #cfe3f5; }
 .fv-summary button { margin-top: 12px; font-size: 20px; padding: 6px 18px; }
+/* 終わりの画面（③-5）の中の局のまとめ：共通の部品の対局の終わりの窓（明るい地）に入れる。窓は縦の flex なので縮ませない（配信の注意 1） */
+.fv-summary-in { flex-shrink: 0; margin: 0 0 10px; padding: 0 0 10px; border-bottom: 1px solid #c9c2b0; }
+.fv-summary-in h3 { margin: 0 0 6px; font-size: 1.05em; }
+.fv-summary-in ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.fv-summary-in li { white-space: normal; overflow-wrap: anywhere; padding-left: 1.4em; text-indent: -1.4em; }
+.fv-summary-in li[data-kind="rake"] { color: #9a3412; }
+.fv-summary-in li[data-kind="score"] { color: #1d4e89; }
 `;
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string): HTMLElementTagNameMap[K] => {
@@ -134,9 +141,8 @@ export function paintFever(host: HTMLElement, rects: Readonly<Record<string, Rec
   return layer;
 }
 
-function summaryBox(p: FeverPaint, s: NonNullable<FeverPaint["summary"]>, r: Rect | undefined): HTMLElement {
-  const box = put(el("div", "fv-summary"), r, false);
-  box.id = "fever-summary";
+/** まとめの見出しと行（窓の形に関わらず同じ中身） */
+function summaryList(box: HTMLElement, p: Pick<FeverPaint, "table" | "names" | "scoring" | "reaches">, s: { start: readonly number[]; end: readonly number[]; draw?: DrawInfo | null }): void {
   box.append(el("h3", "", "局のまとめ"));
   const ol = el("ol", "");
   for (const row of summaryRows(p.table, p.names, p.scoring, s.start, s.end, s.draw, p.reaches)) {
@@ -146,6 +152,25 @@ function summaryBox(p: FeverPaint, s: NonNullable<FeverPaint["summary"]>, r: Rec
     ol.append(li);
   }
   box.append(ol);
+}
+
+/**
+ * 終わりの画面（③-5、GAME_FRIEND_FLOW §4 第5版「1 つの画面」）に入れる局のまとめ：共通の部品の対局の終わりの窓の gameEndParts.before に渡す。
+ * 窓は持たない（閉じるボタンもない）。id と行の形は、前の別の窓（summaryBox）と同じ
+ */
+export function summaryEl(p: Pick<FeverPaint, "table" | "names" | "scoring" | "reaches">, s: { start: readonly number[]; end: readonly number[]; draw?: DrawInfo | null }): HTMLElement {
+  const box = el("section", "fv-summary-in");
+  box.id = "fever-summary";
+  box.dataset.part = "fever-summary";
+  summaryList(box, p, s);
+  return box;
+}
+
+/** 別の窓のまとめ（フィーバーの部品の見本の頁 fever-gallery だけが使う。対戦の画面は summaryEl を終わりの窓に入れる） */
+function summaryBox(p: FeverPaint, s: NonNullable<FeverPaint["summary"]>, r: Rect | undefined): HTMLElement {
+  const box = put(el("div", "fv-summary"), r, false);
+  box.id = "fever-summary";
+  summaryList(box, p, s);
   if (s.onClose) {
     const b = el("button", "", "閉じる");
     b.type = "button";

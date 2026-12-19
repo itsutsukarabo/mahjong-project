@@ -287,9 +287,14 @@ test("the end screen (③-5): both press もう 1 ゲーム！ and the next game
     await expect(s.page.locator("#again")).toHaveCount(0);
   }
   const first = await a.page.evaluate(() => window.__game.fullLog());
+  // 通算成績の場所（中身は F4）と、ボタンの横の字はまだない
+  await expect(a.page.locator("#table [data-part=game-end] #endStats [role=tab]")).toHaveText(["天鳳三麻・1 局戦"]);
+  await expect(a.page.locator("#table [data-part=result-note]")).toHaveCount(0);
   await a.page.locator("#onAgain").click();
-  await expect(a.page.locator("#onAgain")).toHaveText("待っています");
+  // 押した後は押せず、数えは 0 まで続く。ボタンの列の左に「ほかの人を待っています」
   await expect(a.page.locator("#onAgain")).toBeDisabled();
+  await expect(a.page.locator("#onAgain")).toHaveText(/^もう 1 ゲーム！（\d+）$/);
+  await expect(a.page.locator("#table [data-part=result-note]")).toHaveText("ほかの人を待っています");
   await b.page.locator("#onAgain").click();
   // 2 回目の ③-1：OK のない窓で、2 秒で始まる
   for (const s of [a, b]) {
@@ -308,7 +313,8 @@ test("the end screen (③-5): both press もう 1 ゲーム！ and the next game
   await expect(b.page.locator("#onAgain")).toHaveText(/^もう 1 ゲーム！（\d+）$/);
   await b.page.locator("#toLobby").click();
   await expect(b.page.locator("#lobby")).toBeVisible();
-  await expect(a.page.locator("#onAgain")).toHaveText("そろいませんでした");
+  await expect(a.page.locator("#table [data-part=result-note]")).toHaveText("そろいませんでした");
+  await expect(a.page.locator("#onAgain")).toHaveText("もう 1 ゲーム！");
   await expect(a.page.locator("#onAgain")).toBeDisabled();
   await a.page.locator("#toLobby").click();
   await expect(a.page.locator("#lobby")).toBeVisible();
@@ -598,13 +604,20 @@ test("fever for 2 people and RuleBot: the rules are chosen when the room is made
   }
   // どちらの画面にも、同じ席に同じ印
   expect(seats[1]).toEqual(seats[0]);
-  // 局のまとめが出ている間は、対局の終わりの窓は出ない（まとめの下に隠れない）。閉じると出る（オーナー 2026-12-19）
+  // ③-5 は 1 つの画面（GAME_FRIEND_FLOW §4 第5版）：局のまとめ・順位と精算・通算成績の場所・ボタンが 1 つの窓に。別の窓・「閉じる」はない
   for (const s of [a, b]) {
-    await expect(s.page.locator("#fever-summary")).toBeVisible();
-    await expect(s.page.locator("#table [data-part=game-end]")).toHaveCount(0);
-    await s.page.locator("#fever-summary-close").click();
-    await expect(s.page.locator("#fever-summary")).toHaveCount(0);
-    await expect(s.page.locator("#table [data-part=game-end]")).toBeVisible();
+    const end = s.page.locator("#table [data-part=game-end]");
+    await expect(end).toBeVisible();
+    await expect(end.locator("#fever-summary")).toBeVisible();
+    await expect(s.page.locator("#fever-summary-close, .fv-summary, #table .result:not([data-part=game-end])")).toHaveCount(0);
+    expect(await end.evaluate((e) => [...e.children].map((c) => (c as HTMLElement).dataset.part ?? c.className))).toEqual(["result-head", "fever-summary", expect.stringMatching(/^final-table/), "end-stats", "result-buttons"]);
+    await expect(end.locator("#endStats [role=tab]")).toHaveText(["フィーバー三麻・1 局戦"]);
+    expect(await end.locator(".result-buttons button").evaluateAll((es) => es.map((e) => e.id))).toEqual(["onAgain", "toLobby", "save", "openReplay", "endTitle"]);
+    // 窓は画面の中に収まり、まとめ・成績の場所は縮んでいない（縦の flex の中で flex-shrink: 0）
+    const box = (await end.boundingBox())!;
+    const vp = s.page.viewportSize()!;
+    expect(box.y >= 0 && box.y + box.height <= vp.height).toBe(true);
+    for (const id of ["#fever-summary", "#endStats"]) expect(await end.locator(id).evaluate((e) => e.scrollHeight <= e.clientHeight + 1)).toBe(true);
   }
   await Promise.all([a, b].map((s) => s.ctx.close()));
 });

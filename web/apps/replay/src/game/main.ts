@@ -16,7 +16,7 @@ import { type OnlineMessage, OnlineClient, type PublicSeat, type RoomForm, type 
 import { DEFAULT_PACING, type Pacing } from "@mj/engine/pacing";
 import type { CrashRecord, CrashReply, ErrorCause, FeverReaches, GameConfig, GameLength, GameMessage, GameRules, GameUpdate, ModelCheck, OpponentSpec, TimeSetting } from "@mj/engine/game-protocol";
 import type { GameEnd, ReplayMeta, TableView } from "@mj/log-types";
-import { Flashes, ResultShow, type FlashUse, WIND_JA, captureRects, applyStates, css, ensureTileSprite, fixedAnchors, playCues, prepareTiles, readScoring, renderFixed, seatPosOf, tableKindNow, type FixedScreen, type TileStates, useTableRules } from "@mj/render-2d";
+import { Flashes, type GameEndParts, ResultShow, type FlashUse, WIND_JA, captureRects, applyStates, css, ensureTileSprite, fixedAnchors, playCues, prepareTiles, readScoring, renderFixed, seatPosOf, tableKindNow, type FixedScreen, type TileStates, useTableRules } from "@mj/render-2d";
 import { type DrawnUse, type LogRules, cuesBetween } from "@mj/table-model";
 import { type GameAuto, gameAuto } from "./auto";
 import { placeOverlays } from "@mj/table-overlay";
@@ -28,7 +28,7 @@ import { versionText } from "./version";
 import { useBundledFont } from "@mj/fonts";
 import { activeCredits, creditText } from "@mj/credits";
 import { type FeverTable, feverReachesOf, readFever } from "./fever/fields";
-import { FEVER_CSS, paintFever } from "./fever/paint";
+import { FEVER_CSS, paintFever, summaryEl } from "./fever/paint";
 import { FEVER_ROWS_2D } from "./fever/rows";
 import { type BootItem, type BootState, BOOT_ITEMS, crashText, soundRow } from "./boot";
 import { crashFileName, crashRecord } from "./crash-record";
@@ -424,6 +424,7 @@ function draw(animate: boolean): void {
   const windows = !!online || !!pacing.win;
   const showResult = windows || hasFever(v) ? winAtNow(v) : !!v.result && !closedResult;
   const stage = show.before(v, showResult, animOn);
+  const endNow = over && shown === states.length - 1 && !showResult && (windows || hasFever(v) || closedResult || !v.result);
   setup3d();
   const paint = (h: HTMLElement, x: TableView, o: Parameters<typeof renderFixed>[2], rows: Parameters<typeof renderFixed>[3]) => {
     if (!gl3d) return renderFixed(h, x, o, rows);
@@ -442,9 +443,12 @@ function draw(animate: boolean): void {
       // 窓の演出（裏ドラ・アリス・点。共通の部品の ResultShow、時間割は @mj/table-model の式。GAME_FRIEND_FLOW §7.1）。「牌の動き」を切ると全部を最初から
       resultStage: stage,
       resultNote: online && showResult && win?.ok && win.pressed ? "ほかの人を待っています" : undefined,
-      // 対局の終わり（局の結果の窓を閉じた後）：順位・点数・精算（ウマ・オカを含む。牌譜の game_end のまま）
-      // フィーバーの対局は、1 人でもオンラインでも、局のまとめを閉じてから（まとめの下に隠れないように。オーナー 2026-12-19。F3 で 1 つの画面にする時に置き換わる）
-      showGameEnd: over && shown === states.length - 1 && !showResult && ((windows && !hasFever(v)) || closedResult || !v.result),
+      // 対局の終わり（最後の結果の窓が閉じた後）：③-5 の 1 つの画面（GAME_FRIEND_FLOW §4 第5版。オンラインも 1 人用も同じ形）。
+      // 順位・点数・精算（牌譜の game_end のまま）に、フィーバーの局のまとめ（before）と通算成績の場所（after、オンラインだけ）を同じ窓に入れる。
+      // 窓のない 1 人の対局（テストの botdelay）の天鳳三麻だけは、局の結果を「閉じる」まで出さない
+      showGameEnd: endNow,
+      gameEndParts: endNow ? endParts(v) : undefined,
+      gameEndNote: endNow && online ? againNote() : undefined,
       // 段位はまだないので、どの席にも「段位 —」を出さない
       rankless: [0, 1, 2],
       ankanDrawn: ankanDrawn(v),
@@ -550,23 +554,70 @@ const tableButtons = () =>
 let again: { left: number | null; pressed: boolean; off: "left" | "standin" | "timeout" | null } = { left: null, pressed: false, off: null };
 /** 「もう 1 ゲーム！」を押せるか：数えが届いていて、0 でなく、そろわないと決まっていない */
 const canAgain = () => !again.pressed && again.off === null && again.left !== null && again.left > 0;
-/** 「もう 1 ゲーム！」の字：押した後は「待っています」、そろわなかったら「そろいませんでした」 */
-const againLabel = () => (again.off !== null ? "そろいませんでした" : again.pressed ? "待っています" : "もう 1 ゲーム！");
+/** 数えを出すか（押した後も 0 まで出す。そろわないと決まったら出さない） */
+const againCount = () => (again.off === null && again.left !== null && again.left > 0 ? again.left : undefined);
+/** ボタンの列の左の字（共通の部品の gameEndNote）：押した後は「ほかの人を待っています」、そろわなかったら「そろいませんでした」 */
+const againNote = () => (again.off !== null ? "そろいませんでした" : again.pressed ? "ほかの人を待っています" : undefined);
 const againButtons = () => [
-  { label: againLabel(), id: "onAgain", count: canAgain() ? (again.left ?? undefined) : undefined, disabled: !canAgain(), onClick: pressAgain },
+  { label: "もう 1 ゲーム！", id: "onAgain", count: againCount(), disabled: !canAgain(), onClick: pressAgain },
   { label: "待機場所に戻る", id: "toLobby", onClick: () => backToLobby() },
 ];
-/** 届いた数え・知らせを、描き直さずにボタンの字に出す（窓の演出を作り直さない） */
+/** 届いた数えを、描き直さずにボタンの字に出す（字を替えるのは外から、ボタンの id で：GAME_FRIEND_FLOW §7.1） */
 function showAgain(): void {
   const b = document.getElementById("onAgain") as HTMLButtonElement | null;
   if (!b) return;
-  [b.textContent, b.disabled] = [canAgain() ? `${againLabel()}（${again.left}）` : againLabel(), !canAgain()];
+  const n = againCount();
+  [b.textContent, b.disabled] = [n === undefined ? "もう 1 ゲーム！" : `もう 1 ゲーム！（${n}）`, !canAgain()];
 }
 function pressAgain(): void {
   if (!canAgain()) return;
   again.pressed = true;
   online?.again();
-  showAgain();
+  // 字（gameEndNote）が替わるので描き直す（終わりの窓に演出はない）
+  draw(false);
+}
+
+/**
+ * 終わりの画面に入れる要素（共通の部品の gameEndParts）。同じ対局の間は同じ要素を使い回す（描くたびに窓は作り直されるが、
+ * 要素は新しい窓へ移る：通算成績のタブの選んだ状態などを要素の側に持つ。配信の注意 2）。入れるものがなければ undefined（今の窓のまま）
+ */
+let endCache: { key: string; parts: GameEndParts | undefined } | null = null;
+function endParts(v: TableView): GameEndParts | undefined {
+  const key = `${meta().game_id}:${lines.length}`;
+  if (endCache?.key === key) return endCache.parts;
+  const summary = hasFever(v) ? feverSummary(v) : null;
+  const before = summary ? [summary] : [];
+  const after = online ? [statsPlace()] : [];
+  const parts = before.length || after.length ? { before, after } : undefined;
+  endCache = { key, parts };
+  return parts;
+}
+/** フィーバーの局のまとめ（和了の一覧・レーキ・点の動き）。局の終わりの時点の欄から作る（欄が読めなければ null） */
+function feverSummary(v: TableView): HTMLElement | null {
+  const end = [...states].reverse().find((x) => x.kyoku_idx === v.kyoku_idx && x.event_type === "kyoku_end") ?? v;
+  const table = readFever(end) ?? readFever(v);
+  if (!table) return null;
+  const gs = lines.find((l) => l.type === "game_start");
+  const start = lines.find((l) => l.type === "kyoku_start" && Number(l.kyoku_idx) === v.kyoku_idx) as { scores?: number[] } | undefined;
+  return summaryEl(
+    { table, names: end.seats.map((x) => screenName(x.name)), scoring: readScoring(gs?.rules), reaches: feverReachesOf(lines, end.kyoku_idx, end.event_idx) },
+    { start: start?.scores ?? [], end: end.seats.map((x) => x.score), draw: end.result?.ryukyoku ?? [...states].reverse().find((x) => x.kyoku_idx === v.kyoku_idx && x.result)?.result?.ryukyoku ?? null },
+  );
+}
+/** 通算成績のタブの場所（F4 で中身を入れる。今の対局のルールと形のタブだけ） */
+function statsPlace(): HTMLElement {
+  const box = document.createElement("section");
+  box.className = "end-stats";
+  box.id = "endStats";
+  box.dataset.part = "end-stats";
+  const tabs = Object.assign(document.createElement("div"), { className: "end-stats-tabs" });
+  tabs.setAttribute("role", "tablist");
+  const tab = Object.assign(document.createElement("button"), { type: "button", textContent: config ? formText(config) : "" });
+  tab.setAttribute("role", "tab");
+  tab.setAttribute("aria-selected", "true");
+  tabs.append(tab);
+  box.append(Object.assign(document.createElement("h3"), { textContent: "通算成績" }), tabs, Object.assign(document.createElement("p"), { className: "end-stats-note", textContent: "この部屋の通算成績は、次の版で出します" }));
+  return box;
 }
 /**
  * 「待機場所に戻る」：押せる 10 秒の間なら、サーバーがほかの人にそろわないと知らせる。この画面は卓を閉じて ② に替える（部屋のつながりは残す）
@@ -611,17 +662,8 @@ function paintFeverNow(v: TableView): void {
     notices: ended ? 0 : 3,
     reaches: feverReachesOf(lines, v.kyoku_idx, v.event_idx),
     scale,
-    summary: ended && !closedResult
-      ? {
-          start: start?.scores ?? [],
-          end: v.seats.map((s) => s.score),
-          draw: v.result?.ryukyoku ?? null,
-          onClose: () => {
-            closedResult = true;
-            draw(false);
-          },
-        }
-      : null,
+    // 局のまとめは別の窓にしない：終わりの画面（③-5）の中に入れる（endParts）
+    summary: null,
   });
 }
 
@@ -1421,7 +1463,8 @@ function wireOnline(c: OnlineClient): void {
         break;
       case "again_off":
         again.off = m.why;
-        showAgain();
+        // 字（gameEndNote）が替わるので描き直す
+        if (config) draw(false);
         break;
       case "log":
         // ② の一覧から頼んだ牌譜（今の対局のものは、終わった時の onlineLog が受ける）
@@ -1905,6 +1948,7 @@ function reset(): void {
   closedResult = false;
   win = null;
   again = { left: null, pressed: false, off: null };
+  endCache = null;
   winWaits = [];
   sent = [];
   replies = [];

@@ -85,6 +85,13 @@
       #lobbySeats li button, #lobbyMembers li button, #lobbyGames li button, #onRooms li button, #lobbyRulesRow button { height: 46px; margin: 0; padding: 0 20px; }
       /* 対局の一覧は 20 局まで（GAME_PROTOCOL §5.9）。窓が伸びすぎないよう、4 行ほどで中を送る */
       #lobbyGames { max-height: 270px; overflow-y: auto; }
+      /* ③-5 の終わりの画面の通算成績の場所（共通の部品の窓の中、明るい地。窓は縦の flex なので縮ませない） */
+      .end-stats { flex-shrink: 0; margin: 10px 0 0; padding: 10px 0 0; border-top: 1px solid #c9c2b0; }
+      .end-stats h3 { margin: 0 0 6px; font-size: 1.05em; }
+      .end-stats-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+      .end-stats-tabs button { font: inherit; padding: 2px 12px; border: 1px solid #8d8775; border-radius: 6px; background: #fffdf6; color: inherit; }
+      .end-stats-tabs button[aria-selected="true"] { background: #1c2430; color: #f6f3ea; }
+      .end-stats-note { margin: 6px 0 0; color: #5c5a52; }
       #lobbyRulesRow select:disabled { opacity: 1; }
       #online .note:empty, #lobby .note:empty { display: none; }
       #loading { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 70; background: #162130; border: 2px solid #3a4a5e; border-radius: 10px; padding: 16px 28px; font-size: max(22px, var(--mj-min-font, 0px)); }
