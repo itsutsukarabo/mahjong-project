@@ -262,6 +262,7 @@ export const css = `
 .ryu-name { min-width: 90px; }
 .ryu-state { color: #7a808a; }
 .ryu-tenpai .ryu-state { color: #1d8f50; font-weight: 700; }
+.result-final-parts { width: min(960px, calc(100% - 16px)); }
 .final-table { display: flex; flex-direction: column; gap: 4px; font-size: ${minFont("14px")}; font-variant-numeric: tabular-nums; }
 .final-row { display: grid; grid-template-columns: 40px minmax(0, 1fr) 76px 84px; gap: 6px; align-items: center; }
 .final-chips-on .final-row { grid-template-columns: 40px minmax(0, 1fr) 76px 84px 56px; }

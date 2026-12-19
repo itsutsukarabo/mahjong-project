@@ -67,7 +67,7 @@ const POS: readonly SeatPos[] = SEAT_POSITIONS;
 /** 席の画面の場所（4 人の卓の 4 つの場所。三麻は北の席が空く） */
 export const seatPosOf = (seat: number, viewSeat: number, n: number): SeatPos => POS[relPos(seat, viewSeat, n, "four")]!;
 
-export interface FixedOptions extends Pick<RenderOptions, "devMode" | "viewSeat" | "meta" | "showResult" | "showGameEnd" | "tiles" | "onCloseResult" | "resultButtons" | "aliceShown" | "resultHora" | "resultStage" | "aliceAll" | "resultNote" | "gameEndButtons" | "rankless" | "ranks" | "ankanDrawn" | "tsumogiriDim" | "states" | "scale"> {
+export interface FixedOptions extends Pick<RenderOptions, "devMode" | "viewSeat" | "meta" | "showResult" | "showGameEnd" | "tiles" | "onCloseResult" | "resultButtons" | "aliceShown" | "resultHora" | "resultStage" | "aliceAll" | "resultNote" | "gameEndButtons" | "gameEndParts" | "gameEndNote" | "rankless" | "ranks" | "ankanDrawn" | "tsumogiriDim" | "states" | "scale"> {
   /**
    * 自分の手牌（ツモ牌・副露・北も）をどの層に描くか（GAME_UI §9.19-4）：screen は卓の手前の層（既定）、table は卓の板の上。
    * 2D では見た目は同じ。3D の卓を描く側は screen で、この 2D の手牌（paintSelfHand）を重ねる
@@ -300,7 +300,7 @@ export function paintOverlay(host: HTMLElement, view: TableView, rects: Record<s
   if (rects.result) {
     const w =
       opts.showGameEnd && opts.meta.game_end
-        ? gameEndEl(opts.meta, opts.onCloseResult, opts.gameEndButtons)
+        ? gameEndEl(opts.meta, opts.onCloseResult, opts.gameEndButtons, { parts: opts.gameEndParts, note: opts.gameEndNote })
         : opts.showResult && view.result
           ? resultEl(view, tiles, opts.onCloseResult, (x) => !opts.devMode && x !== opts.viewSeat, seatPlaces(n, "four"), opts.resultButtons, opts.aliceShown, opts.resultHora, { stage: opts.resultStage, aliceAll: opts.aliceAll, note: opts.resultNote })
           : null;

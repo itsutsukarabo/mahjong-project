@@ -347,13 +347,26 @@ function tenpaiBonusEl(view: TableView, bonus: number[]): HTMLElement {
   return row;
 }
 
-/** 対局の終わりの窓：順位・点数・精算 */
-export function gameEndEl(meta: ReplayMeta, onClose?: () => void, buttons?: ResultButton[]): HTMLElement {
+/** 対局の終わりの窓に外から足す要素（RenderOptions.gameEndParts。対戦の ③-5、GAME_FRIEND_FLOW §4） */
+export interface GameEndParts {
+  /** 見出し「対局終了」の後、順位の表の前（対戦は局のまとめ） */
+  before?: HTMLElement[];
+  /** 順位の表の後、ボタンの列の前（対戦は通算成績のタブ） */
+  after?: HTMLElement[];
+}
+
+/**
+ * 対局の終わりの窓：順位・点数・精算。more.parts を渡した時だけ、その要素をそのまま入れて窓を広くする（class result-final-parts）。
+ * more.note はボタンの列の左に小さく出す字（resultNote と同じ見た目）。どちらも渡さなければ今までと 1 字も同じ DOM
+ */
+export function gameEndEl(meta: ReplayMeta, onClose?: () => void, buttons?: ResultButton[], more: { parts?: GameEndParts; note?: string } = {}): HTMLElement {
   const g = meta.game_end;
   const box = el("div", "result result-final");
+  if (more.parts) box.classList.add("result-final-parts");
   box.dataset.part = "game-end";
   box.append(el("div", "result-head", "対局終了"));
   if (!g) return box;
+  box.append(...(more.parts?.before ?? []));
   const table = el("div", g.chips_total.some((c) => c !== 0) ? "final-table final-chips-on" : "final-table");
   // 飛びの席があるときだけ、順位の列を「1位 飛び」が 1 行に入る幅にする（ないときは今までの 40px のまま）
   if (g.tobi.some(Boolean)) table.classList.add("final-tobi-on");
@@ -378,6 +391,7 @@ export function gameEndEl(meta: ReplayMeta, onClose?: () => void, buttons?: Resu
     table.append(row);
   }
   box.append(table);
-  box.append(footer(onClose, buttons));
+  box.append(...(more.parts?.after ?? []));
+  box.append(footer(onClose, buttons, more.note));
   return box;
 }

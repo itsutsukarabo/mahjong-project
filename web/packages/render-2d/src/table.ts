@@ -7,7 +7,7 @@ import { tableKindNow } from "./table-kind";
 import { WIND_JA, actionLabel, pct } from "./labels";
 import { DIR, type HandBlock, type MeldFit, type Metrics, ROT, type Seating, relPos, slotMeldGap, slotMeldW, tileH } from "./layout";
 import { el, meldEl } from "./dom";
-import { type ResultButton, gameEndEl, resultEl } from "./result";
+import { type GameEndParts, type ResultButton, gameEndEl, resultEl } from "./result";
 import { type TileStates, applyStates } from "./states";
 import { type TileRenderer, tilesNow } from "./tiles";
 
@@ -46,6 +46,10 @@ export interface RenderOptions {
   resultHora?: number;
   /** 対局の終わりの窓の下のボタン。渡さなければ今までの「閉じる」 */
   gameEndButtons?: ResultButton[];
+  /** 対局の終わりの窓に入れる要素（before は見出しと順位の表の間、after は表とボタンの列の間。渡すと窓が広くなる。対戦の ③-5）。中の見た目は渡す側が持つ */
+  gameEndParts?: GameEndParts;
+  /** 対局の終わりの窓のボタンの列の左に小さく出す字（resultNote と同じ見た目） */
+  gameEndNote?: string;
   /** 結果の窓の演出の進み（GAME_FRIEND_FLOW §7.1、対戦の窓。ResultShow の before() の値）。渡すと裏ドラ・アリスをこの形にし、点は done まで見せない。aliceShown より先 */
   resultStage?: ResultStage;
   /** アリスを 15 枚まで全部、8 枚ずつの段で見せる（resultStage を渡した時の既定は true。配信は今の 7 こまのまま） */
@@ -702,7 +706,7 @@ export function render(container: HTMLElement, view: TableView, opts: RenderOpti
   }
   stage.append(selfEl(view, opts, tiles, turn));
   if (opts.showGameEnd && opts.meta.game_end) {
-    stage.append(gameEndEl(opts.meta, opts.onCloseResult, opts.gameEndButtons));
+    stage.append(gameEndEl(opts.meta, opts.onCloseResult, opts.gameEndButtons, { parts: opts.gameEndParts, note: opts.gameEndNote }));
   } else if (opts.showResult && view.result) {
     stage.append(resultEl(view, tiles, opts.onCloseResult, (x) => !opts.devMode && x !== opts.viewSeat, view.seats.length, opts.resultButtons, opts.aliceShown, opts.resultHora, { stage: opts.resultStage, aliceAll: opts.aliceAll, note: opts.resultNote }));
   }

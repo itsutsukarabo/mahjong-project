@@ -14,7 +14,7 @@ export { tileArt, ALL_TILES, TILE_STYLE, type TileStyle } from "./tile-art";
 export { YAKU_JA, REASON_JA, WIND_JA, actionLabel, limitName, pct, shoutLabel } from "./labels";
 export { tableKindNow } from "./table-kind";
 export { MIN_FONT_VAR, css } from "./style";
-export { type ResultButton, type ResultMore, feverDouble, resultKey } from "./result";
+export { type GameEndParts, type ResultButton, type ResultMore, feverDouble, resultKey } from "./result";
 export { ResultShow, showStage } from "./result-stage";
 export { PLATE_FONT_MAX, PLATE_FONT_MIN, PLATE_INNER, plateNameSize, textEm } from "./plate-fit";
 export { type Payments, horaPayments } from "./payments";
