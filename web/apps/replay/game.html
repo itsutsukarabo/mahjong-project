@@ -78,11 +78,13 @@
       .window input[type="text"], .window input[type="password"] { flex: 1; min-width: 0; height: 42px; font: inherit; background: #1d2938; color: inherit; border: 1px solid #3a4a5e; border-radius: 8px; padding: 0 10px; user-select: text; }
       #online .row button, #lobby .row button { height: 46px; margin: 0; padding: 0 24px; }
       #lobbyRoom { font-size: max(26px, var(--mj-min-font, 0px)); letter-spacing: .08em; user-select: text; }
-      #lobbySeats, #lobbyMembers, #onRooms, #startSeats { list-style: none; margin: 14px 0; padding: 0; }
-      #lobbySeats li, #lobbyMembers li, #onRooms li, #startSeats li { display: flex; align-items: center; gap: 24px; padding: 10px 0; border-bottom: 1px solid #26354a; }
-      #lobbySeats li > span:first-child, #lobbyMembers li > span:first-child, #onRooms li > span:first-child, #startSeats li > span:first-child { flex: 1; }
-      #lobbySeats li .state, #lobbyMembers li .state { color: #8d9bad; }
-      #lobbySeats li button, #lobbyMembers li button, #onRooms li button, #lobbyRulesRow button { height: 46px; margin: 0; padding: 0 20px; }
+      #lobbySeats, #lobbyMembers, #lobbyGames, #onRooms, #startSeats { list-style: none; margin: 14px 0; padding: 0; }
+      #lobbySeats li, #lobbyMembers li, #lobbyGames li, #onRooms li, #startSeats li { display: flex; align-items: center; gap: 24px; padding: 10px 0; border-bottom: 1px solid #26354a; }
+      #lobbySeats li > span:first-child, #lobbyMembers li > span:first-child, #lobbyGames li > span:first-child, #onRooms li > span:first-child, #startSeats li > span:first-child { flex: 1; }
+      #lobbySeats li .state, #lobbyMembers li .state, #lobbyGames li .state { color: #8d9bad; }
+      #lobbySeats li button, #lobbyMembers li button, #lobbyGames li button, #onRooms li button, #lobbyRulesRow button { height: 46px; margin: 0; padding: 0 20px; }
+      /* 対局の一覧は 20 局まで（GAME_PROTOCOL §5.9）。窓が伸びすぎないよう、4 行ほどで中を送る */
+      #lobbyGames { max-height: 270px; overflow-y: auto; }
       #lobbyRulesRow select:disabled { opacity: 1; }
       #online .note:empty, #lobby .note:empty { display: none; }
       #loading { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 70; background: #162130; border: 2px solid #3a4a5e; border-radius: 10px; padding: 16px 28px; font-size: max(22px, var(--mj-min-font, 0px)); }
@@ -235,6 +237,7 @@
         <p class="note">席の順（東・南・西）は、始める時にくじで決まります。</p>
         <h3>メンバー</h3>
         <ul id="lobbyMembers"></ul>
+        <div id="lobbyGamesRow" hidden><h3>この部屋で打った対局</h3><ul id="lobbyGames"></ul></div>
         <p class="note" id="lobbyNote" role="status"></p>
         <button id="lobbyStart" hidden>開始</button>
         <button id="lobbyLeave" style="font-weight:400">部屋を出る</button>

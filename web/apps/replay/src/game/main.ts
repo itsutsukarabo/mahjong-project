@@ -459,7 +459,7 @@ function draw(animate: boolean): void {
       // 対局の終わりのボタンは全部この窓に（GAME_UI §9.22、オーナーの決定 2026-12-14：前の手牌の上の段 #end はなくした）
       gameEndButtons: [
         ...(online
-          ? []
+          ? againButtons()
           : [
               { label: "もう 1 局", id: "again", onClick: () => void startGame() },
               { label: "相手を選び直す", id: "rechoose", onClick: () => showSetup() },
@@ -544,6 +544,48 @@ const tableButtons = () =>
   !win?.ok
     ? []
     : [win.pressed ? { label: online ? "待っています" : "OK", id: "winOk", disabled: true, onClick: () => {} } : { label: "OK", id: "winOk", count: win.left ?? undefined, disabled: !canPress(win), onClick: pressWin }];
+
+// ---- ③-5 終わりの画面の「もう 1 ゲーム！」と「待機場所に戻る」（オンラインだけ。GAME_FRIEND_FLOW ③-5、GAME_PROTOCOL §5.9） ----
+/** 残りの秒（サーバーの again_wait のまま。届く前は null）・押したか・そろわなかったわけ。画面では数えない */
+let again: { left: number | null; pressed: boolean; off: "left" | "standin" | "timeout" | null } = { left: null, pressed: false, off: null };
+/** 「もう 1 ゲーム！」を押せるか：数えが届いていて、0 でなく、そろわないと決まっていない */
+const canAgain = () => !again.pressed && again.off === null && again.left !== null && again.left > 0;
+/** 「もう 1 ゲーム！」の字：押した後は「待っています」、そろわなかったら「そろいませんでした」 */
+const againLabel = () => (again.off !== null ? "そろいませんでした" : again.pressed ? "待っています" : "もう 1 ゲーム！");
+const againButtons = () => [
+  { label: againLabel(), id: "onAgain", count: canAgain() ? (again.left ?? undefined) : undefined, disabled: !canAgain(), onClick: pressAgain },
+  { label: "待機場所に戻る", id: "toLobby", onClick: () => backToLobby() },
+];
+/** 届いた数え・知らせを、描き直さずにボタンの字に出す（窓の演出を作り直さない） */
+function showAgain(): void {
+  const b = document.getElementById("onAgain") as HTMLButtonElement | null;
+  if (!b) return;
+  [b.textContent, b.disabled] = [canAgain() ? `${againLabel()}（${again.left}）` : againLabel(), !canAgain()];
+}
+function pressAgain(): void {
+  if (!canAgain()) return;
+  again.pressed = true;
+  online?.again();
+  showAgain();
+}
+/**
+ * 「待機場所に戻る」：押せる 10 秒の間なら、サーバーがほかの人にそろわないと知らせる。この画面は卓を閉じて ② に替える（部屋のつながりは残す）
+ */
+function backToLobby(): void {
+  const c = online;
+  if (!c) return;
+  c.toLobby();
+  reset();
+  config = null;
+  painted = null;
+  last3d = null;
+  $("table").replaceChildren();
+  showActions([]);
+  showTitle();
+  if (roomNow) showRoom(roomNow);
+  $("lobby").hidden = false;
+  $("lobbyCopy").focus();
+}
 
 /** OK：1 人ならすぐ進む。オンラインでは全員が押すか時間が過ぎるまで、窓のまま待つ（ほかの人が押したかは分からない） */
 function pressWin(): void {
@@ -1224,6 +1266,26 @@ function showRoom(r: RoomView): void {
       return li;
     }),
   );
+  // この部屋で打った対局（新しいものを上に。牌譜は部屋のメンバーならだれでも取れる）
+  $("lobbyGamesRow").hidden = r.games.length === 0;
+  $("lobbyGames").replaceChildren(
+    ...[...r.games].reverse().map((g) => {
+      const li = document.createElement("li");
+      li.dataset.game = g.game_id;
+      const at = new Date(g.ended_at);
+      const when = Number.isNaN(at.getTime()) ? "" : `${at.getMonth() + 1}/${at.getDate()} ${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
+      li.append(
+        Object.assign(document.createElement("span"), { textContent: `${when}　${formText(g)}` }),
+        Object.assign(document.createElement("span"), { className: "state", textContent: g.end === "finished" ? "終局" : "途中で止まった" }),
+      );
+      if (g.log) {
+        const b = Object.assign(document.createElement("button"), { textContent: "牌譜を保存", className: "gameLog" });
+        b.onclick = () => c.log(g.game_id);
+        li.append(b);
+      }
+      return li;
+    }),
+  );
   const full = r.seats.every((s) => s.kind !== "open");
   const start = $<HTMLButtonElement>("lobbyStart");
   start.hidden = !host;
@@ -1353,12 +1415,24 @@ function wireOnline(c: OnlineClient): void {
         beginOnline(m.seat, m);
         jump = true;
         break;
+      case "again_wait":
+        again.left = m.left;
+        showAgain();
+        break;
+      case "again_off":
+        again.off = m.why;
+        showAgain();
+        break;
+      case "log":
+        // ② の一覧から頼んだ牌譜（今の対局のものは、終わった時の onlineLog が受ける）
+        if (m.game_id !== undefined) saveText(m.text, `${m.game_id}.mjlog.jsonl`);
+        break;
       case "update":
         onUpdate(m);
         // 全情報版は終わったらすぐ受け取っておく（後でサーバーから切れても保存できる）
         if (m.over) {
           onlineLog = new Promise((resolve, reject) => {
-            c.onMessage((x) => x.type === "log" && resolve(x.text));
+            c.onMessage((x) => x.type === "log" && x.game_id === undefined && resolve(x.text));
             c.onClose(() => reject(new Error("サーバーから切れたので、牌譜を受け取れませんでした")));
           });
           onlineLog.catch(() => {});
@@ -1830,6 +1904,7 @@ function reset(): void {
   $("standin").hidden = true;
   closedResult = false;
   win = null;
+  again = { left: null, pressed: false, off: null };
   winWaits = [];
   sent = [];
   replies = [];

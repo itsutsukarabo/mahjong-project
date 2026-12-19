@@ -199,12 +199,16 @@ function checkFrames(all: Screen[]): void {
     const raw = s.frames.filter((_, i) => ms[i]!.type !== "log").join("\n");
     for (const bad of ['"pile"', "wall_salt", "game_seed", '"pacing"', "afterDiscard"]) expect(raw).not.toContain(bad);
     for (const o of all) if (o !== s) for (const key of [mine(o).seat_key, mine(o).member_key]) expect(raw).not.toContain(key);
-    const ls = lines(s);
-    expect(ls[0]!.visibility).toBe(`seat:${me.seat}`);
-    for (const e of ls) {
+    // 対局ごとに、その時のくじの後の席で見る（③-5 の「もう 1 ゲーム！」で 2 局目があれば席が替わる）
+    const seats = ms.flatMap((m) => (m.type === "started" || m.type === "resumed" ? [m.seat as number] : []));
+    let game = -1;
+    for (const e of lines(s)) {
+      if (e.type === "game_start") game++;
+      const seat = seats[game] ?? me.seat;
+      if (e.type === "game_start") expect(e.visibility).toBe(`seat:${seat}`);
       expect(e).not.toHaveProperty("wall");
-      if (e.type === "kyoku_start") (e.tehais as string[][]).forEach((h, x) => expect(h.every((t) => t === "?")).toBe(x !== me.seat));
-      if (e.type === "tsumo") expect(e.pai === "?").toBe(e.actor !== me.seat);
+      if (e.type === "kyoku_start") (e.tehais as string[][]).forEach((h, x) => expect(h.every((t) => t === "?")).toBe(x !== seat));
+      if (e.type === "tsumo") expect(e.pai === "?").toBe(e.actor !== seat);
     }
     expect(s.errors).toEqual([]);
   }
@@ -266,6 +270,59 @@ test("2 people and RuleBot on the real game screen: make a room, open the invite
     expect(JSON.parse(full.split("\n")[0]!).seed.game_seed).toMatch(/^0x/);
   }
   await expect(a.page.locator("#again")).toHaveCount(0);
+  await Promise.all([a, b].map((s) => s.ctx.close()));
+});
+
+test("the end screen (③-5): both press もう 1 ゲーム！ and the next game starts with the quiet window; then one goes back to the room, the other is told, and the room lists both games with their logs", async ({ browser }) => {
+  test.setTimeout(hang(150_000));
+  const a = await host(browser, "主");
+  const b = await guest(browser, a.url, "友");
+  await begin(a, b);
+  await Promise.all([started(a), started(b)]);
+  await Promise.all([playOn(a), playOn(b)]);
+  // 終わりの画面に「もう 1 ゲーム！」（サーバーの数え）と「待機場所に戻る」。1 人用の「もう 1 局」はない
+  for (const s of [a, b]) {
+    await expect(s.page.locator("#onAgain")).toHaveText(/^もう 1 ゲーム！（\d+）$/);
+    await expect(s.page.locator("#toLobby")).toBeEnabled();
+    await expect(s.page.locator("#again")).toHaveCount(0);
+  }
+  const first = await a.page.evaluate(() => window.__game.fullLog());
+  await a.page.locator("#onAgain").click();
+  await expect(a.page.locator("#onAgain")).toHaveText("待っています");
+  await expect(a.page.locator("#onAgain")).toBeDisabled();
+  await b.page.locator("#onAgain").click();
+  // 2 回目の ③-1：OK のない窓で、2 秒で始まる
+  for (const s of [a, b]) {
+    await expect(s.page.locator("#startNote")).toHaveText("まもなく始まります");
+    await expect(s.page.locator("#startOk")).toBeHidden();
+  }
+  const starts = (s: Screen) => parse(s).filter((m) => m.type === "started").length;
+  await expect.poll(() => starts(a), { timeout: hang(10_000) }).toBe(2);
+  await expect.poll(() => starts(b), { timeout: hang(10_000) }).toBe(2);
+  await Promise.all([started(a), started(b)]);
+  expect(await a.page.evaluate(() => window.__game.over())).toBe(false);
+  await Promise.all([playOn(a), playOn(b)]);
+  const second = await a.page.evaluate(() => window.__game.fullLog());
+  expect(JSON.parse(second.split("\n")[0]!).game_id).not.toBe(JSON.parse(first.split("\n")[0]!).game_id);
+  // 片方が待機場所に戻る：その人は ② に、もう片方は待たずに「そろいませんでした」（そこから ② に戻れる）
+  await expect(b.page.locator("#onAgain")).toHaveText(/^もう 1 ゲーム！（\d+）$/);
+  await b.page.locator("#toLobby").click();
+  await expect(b.page.locator("#lobby")).toBeVisible();
+  await expect(a.page.locator("#onAgain")).toHaveText("そろいませんでした");
+  await expect(a.page.locator("#onAgain")).toBeDisabled();
+  await a.page.locator("#toLobby").click();
+  await expect(a.page.locator("#lobby")).toBeVisible();
+  expect(await a.page.evaluate(() => window.__game.config())).toBeNull();
+  // 「この部屋で打った対局」：新しいものが上。牌譜は終わった時に受け取ったものと同じ
+  for (const s of [a, b]) await expect(s.page.locator("#lobbyGames li")).toHaveCount(2);
+  const ids = [first, second].map((t) => String(JSON.parse(t.split("\n")[0]!).game_id));
+  expect(await b.page.locator("#lobbyGames li").evaluateAll((li) => li.map((x) => (x as HTMLElement).dataset.game))).toEqual([ids[1], ids[0]]);
+  const [download] = await Promise.all([b.page.waitForEvent("download"), b.page.locator("#lobbyGames li").nth(1).locator("button.gameLog").click()]);
+  expect(download.suggestedFilename()).toBe(`${ids[0]}.mjlog.jsonl`);
+  expect(readFileSync(await download.path(), "utf8")).toBe(first);
+  // ② からまた始められる（席は座ったまま）
+  await expect(a.page.locator("#lobbyStart")).toBeEnabled();
+  checkFrames([a, b]);
   await Promise.all([a, b].map((s) => s.ctx.close()));
 });
 
