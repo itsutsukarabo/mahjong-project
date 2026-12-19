@@ -38,6 +38,8 @@ tenpai_bce = true
 # §6・OBS_V3_DESIGN §J.13（案 M1）：版 3 の観測。版 2 とは一緒に使えない
 obs_v2 = false
 obs_v3 = true
+# §9.2：放銃の打点の翻の段の頭（新① から、まず測るだけ。幹・方策に流さない。オーナー 2026-12-19）
+han_step_head = true
 
 [ppo]
 steps_per_update = 128
@@ -119,6 +121,8 @@ outcome_every = 8
 outcome_buffer_updates = 4
 outcome_rows_per_update = 16000
 branch_per_update = 0.05
+# §9.2 の翻の段の頭の重み（オーナー 2026-12-19。頭だけに効く）
+han_step = 0.05
 
 [recheck]
 # §7：網羅型の打ち比べ（同じ確率で選ぶ・合法手を全部・ポンの組・強さは 1 つの K・4 回）。1 更新に約 250 判断（§13.3 の見積もりの前提）
