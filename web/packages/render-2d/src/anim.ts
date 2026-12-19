@@ -59,11 +59,14 @@ export function playCues(root: HTMLElement, before: Rects, cues: Cues, opts: Pla
   let count = 0;
   const d = Math.max(40, opts.duration);
   const scale = opts.scale ?? 1;
-  for (const mv of cues.moves) {
+  // 先に全部の行き先の矩形を読み、後でまとめて書く（読みと書きを交互にすると、牌ごとにレイアウトをやり直す。STREAM_UI §3.10 の案 A）
+  const measured = cues.moves.map((mv) => {
     const from = before.get(placeKey(mv.from));
     const target = root.querySelector<HTMLElement>(`[data-key="${placeKey(mv.to)}"]`);
-    if (!from || !target) continue;
-    const to = target.getBoundingClientRect();
+    return { mv, from, target, to: from && target ? target.getBoundingClientRect() : null };
+  });
+  for (const { mv, from, target, to } of measured) {
+    if (!from || !target || !to) continue;
     if (to.width === 0 || to.height === 0) continue;
     const dx = (from.left + from.width / 2 - (to.left + to.width / 2)) / scale;
     const dy = (from.top + from.height / 2 - (to.top + to.height / 2)) / scale;

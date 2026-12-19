@@ -471,6 +471,24 @@ function outlookEl(a: Annotation, pred: PredictEntry | undefined, view: TableVie
 const built = new WeakMap<Element, string>();
 /** 字の大きさの調整をしたときの、帯の大きさ */
 const fittedAt = new WeakMap<HTMLElement, string>();
+/**
+ * 帯の今の大きさ（ResizeObserver が、大きさが変わった時だけ書く。STREAM_UI §3.10 の案 A）。前は 1 手ごとに clientWidth を読み、
+ * 直前に書いた変更のレイアウトをその場でさせていた。大きさが変わったら、その時に（描く前のコマのうちに）全部の席を測り直す
+ */
+const sizeNow = new WeakMap<HTMLElement, string>();
+const sizeText = (host: HTMLElement) => `${host.clientWidth}x${host.clientHeight}`;
+const resizes = typeof ResizeObserver === "undefined" ? null : new ResizeObserver((entries) => {
+  for (const { target } of entries) {
+    const host = target as HTMLElement;
+    const size = sizeText(host);
+    sizeNow.set(host, size);
+    if (!host.isConnected || fittedAt.get(host) === undefined || fittedAt.get(host) === size) continue;
+    fittedAt.set(host, size);
+    fitCards(host);
+  }
+});
+/** 書いた後にまとめて測る席（fitSeatCards で。読みと書きを交互にしない） */
+let pending: { host: HTMLElement; fresh: HTMLElement[] }[] = [];
 
 /**
  * 帯の中身を next に替える。**作った中身が今と 1 文字も違わない席は、今の要素をそのまま残す**（STREAM_UI §3.10）：
@@ -491,11 +509,25 @@ function replacePanels(host: HTMLElement, next: HTMLElement[]): number {
   });
   if (!same) host.replaceChildren(...next);
   host.style.setProperty("--cols", String(next.length));
-  const size = `${host.clientWidth}x${host.clientHeight}`;
-  const resized = fittedAt.get(host) !== size;
-  fittedAt.set(host, size);
-  for (const e of resized ? [host] : fresh) fitCards(e);
+  pending.push({ host, fresh });
   return fresh.length;
+}
+
+/**
+ * 描いた席の字の大きさを測って直す（renderSeatBand・renderSeatCards の後、画面のほかの書き替えも終えてから 1 回呼ぶ）。
+ * 帯の大きさが前に測った時と違えば、残した席も測り直す。大きさは ResizeObserver が知っている値（初めての帯だけ読む）
+ */
+export function fitSeatCards(): void {
+  const list = pending;
+  pending = [];
+  for (const { host, fresh } of list) {
+    if (resizes && !sizeNow.has(host)) resizes.observe(host);
+    const size = (resizes && sizeNow.get(host)) || sizeText(host);
+    sizeNow.set(host, size);
+    const resized = fittedAt.get(host) !== size;
+    fittedAt.set(host, size);
+    for (const e of resized ? [host] : fresh) fitCards(e);
+  }
 }
 
 /** 1 つの席の札（矢印・風・親・名前）と判断カード */
@@ -536,7 +568,7 @@ function seatPanel(s: TableView["seats"][number], p: number, view: TableView, la
   return panel;
 }
 
-/** 席の帯を描く（中身の変わった席だけ描き直し、その数を返す）。reads を渡すと AI の読み（予測）も出す（?reads=0 で渡さない） */
+/** 席の帯を描く（中身の変わった席だけ描き直し、その数を返す。字の大きさは後で fitSeatCards）。reads を渡すと AI の読み（予測）も出す（?reads=0 で渡さない） */
 export function renderSeatBand(host: HTMLElement, view: TableView, all: Annotation[], viewSeat: number, run: RunNames | null, reads: StreamReads | null = null): number {
   const n = view.seats.length;
   const last = lastDecisions(all, view);
@@ -582,7 +614,8 @@ function fitHead(h: HTMLElement): void {
   const label = h.querySelector<HTMLElement>(".dcard-label");
   if (label) {
     label.dataset.full ??= label.textContent ?? "";
-    label.textContent = label.dataset.full;
+    // 同じ字なら書かない（書くとレイアウトをやり直す）
+    if (label.textContent !== label.dataset.full) label.textContent = label.dataset.full;
   }
   const steps: (() => void)[] = [
     () => {

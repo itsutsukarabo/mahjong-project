@@ -102,8 +102,11 @@ async function machineBench(page: Page): Promise<number> {
   });
 }
 
-/** CI の機械のふだんの machineBench（ms）。記録が集まるまでは null（倍率を書かない）。§3.10「CI の見張り」 */
-export const CI_BENCH_MS: number | null = null;
+/**
+ * CI の機械のふだんの machineBench（ms。記録だけ、判定には使わない）。§3.10「CI の見張り」。
+ * CI の perf の組の 145 回（run 50069…〜50512277291、2026-12-15〜12-20）の、回ごとの中央値の中央値 44.25ms（行の全部 580 行では 43.85ms、範囲 31.1〜57.6ms）
+ */
+export const CI_BENCH_MS: number | null = 44;
 
 const benchText = (ms: number) => (CI_BENCH_MS ? `${ms}ms = x${(ms / CI_BENCH_MS).toFixed(2)} of the usual CI machine (${CI_BENCH_MS}ms)` : `${ms}ms`);
 
@@ -113,8 +116,11 @@ interface Measured {
   /** 測っている間に、この browser context で開いていたページの数の最大（測り直しで前のページが残っていないこと） */
   pages: number;
   bench: number;
-  /** 1 手あたりの処理時間（ms、記録だけ）：main はメインスレッドの仕事の全部（CDP の TaskDuration）、draw は卓と席の帯を描き直す関数 */
-  perMove: { moves: number; main: number; draw: number };
+  /**
+   * 1 手あたりの処理時間（ms、記録だけ）：main はメインスレッドの仕事の全部（CDP の TaskDuration）、draw は卓と席の帯を描き直す関数。
+   * layouts・styles はレイアウト・スタイルの計算の回数（CDP の LayoutCount・RecalcStyleCount）、layoutMs・styleMs はその時間（記録だけ。§3.10 の案 B）
+   */
+  perMove: { moves: number; main: number; draw: number; layouts: number; styles: number; layoutMs: number; styleMs: number };
 }
 
 /** 画面を流して seconds 秒測る（最初の warmup 秒は除く）。10 秒ごとのまとめを返す */
@@ -145,7 +151,7 @@ async function measure(page: Page, seconds: number, throttle = 1, slow: Slow = {
   }
   const cdp = await ctx.newCDPSession(page);
   await cdp.send("Performance.enable");
-  const taskMs = async () => (await cdp.send("Performance.getMetrics")).metrics.find((m) => m.name === "TaskDuration")!.value * 1000;
+  const metrics = async () => Object.fromEntries((await cdp.send("Performance.getMetrics")).metrics.map((m) => [m.name, m.value]));
   if (throttle > 1) {
     await cdp.send("Emulation.setCPUThrottlingRate", { rate: throttle });
   }
@@ -154,7 +160,7 @@ async function measure(page: Page, seconds: number, throttle = 1, slow: Slow = {
   await expect.poll(() => page.evaluate(() => window.__stream?.current() ?? null), { timeout: 30_000 }).not.toBeNull();
   await page.waitForTimeout(5000);
   await page.evaluate(() => (window as unknown as { __perf: { flush(): void } }).__perf.flush());
-  const task0 = await taskMs();
+  const m0 = await metrics();
   const pos = () => page.evaluate(() => `${window.__stream.current()}#${window.__stream.event()}`);
   // 10 秒ごとの位置が、毎回その前と違う（止まった画面を測っていない）。牌譜は 2 つしかなく繰り返すので、
   // 「全部が違う」ではなく「続けて同じでない」で確かめる（同じ位置に 10 秒いたら止まっている）
@@ -173,7 +179,8 @@ async function measure(page: Page, seconds: number, throttle = 1, slow: Slow = {
   }
   expect(same, "playback advanced during every 10 seconds of the measurement").toBe(0);
   if (checkReads) expect(readsSeen, "a log with the AI's reads was played during the measurement").toBeGreaterThan(0);
-  const task1 = await taskMs();
+  const m1 = await metrics();
+  const delta = (k: string) => (m1[k] ?? 0) - (m0[k] ?? 0);
   const windows = await page.evaluate(() => {
     const p = (window as unknown as { __perf: { flush(): PerfSummary; history: PerfSummary[] } }).__perf;
     p.flush();
@@ -183,7 +190,15 @@ async function measure(page: Page, seconds: number, throttle = 1, slow: Slow = {
   const moves = windows.reduce((a, w) => a + w.moves, 0);
   expect(moves, "moves were counted").toBeGreaterThan(0);
   const per = (ms: number) => Math.round((ms / moves) * 10) / 10;
-  const perMove = { moves, main: per(task1 - task0), draw: per(windows.reduce((a, w) => a + w.drawTotal, 0)) };
+  const perMove = {
+    moves,
+    main: per(delta("TaskDuration") * 1000),
+    draw: per(windows.reduce((a, w) => a + w.drawTotal, 0)),
+    layouts: per(delta("LayoutCount")),
+    styles: per(delta("RecalcStyleCount")),
+    layoutMs: per(delta("LayoutDuration") * 1000),
+    styleMs: per(delta("RecalcStyleDuration") * 1000),
+  };
   expect(perMove.draw, "the time to draw one move was measured").toBeGreaterThan(0);
   expect(perMove.main, "the main thread did at least the drawing").toBeGreaterThan(perMove.draw);
   return { windows: windows.filter((w) => !w.hidden && w.frames > 0), minutes: seconds / 60, pages, bench, perMove };
@@ -196,7 +211,7 @@ function problems(name: string, r: Measured, b: (typeof BUDGET)["normal"]): stri
   const over50 = w.reduce((a, x) => a + x.over50, 0);
   const longs = w.reduce((a, x) => a + x.longTasks, 0);
   const longMax = Math.max(0, ...w.map((x) => x.longMax));
-  console.log(`${name}: windows ${w.length}, worst p95 ${p95}ms, over50 ${over50}, long tasks ${longs} (max ${longMax}ms), heap ${w[0]?.heapMB}→${w.at(-1)?.heapMB}MB, dom ${w[0]?.nodes}→${w.at(-1)?.nodes}, per move: main thread ${r.perMove.main}ms, draw ${r.perMove.draw}ms (${r.perMove.moves} moves), machine bench ${benchText(r.bench)}`);
+  console.log(`${name}: windows ${w.length}, worst p95 ${p95}ms, over50 ${over50}, long tasks ${longs} (max ${longMax}ms), heap ${w[0]?.heapMB}→${w.at(-1)?.heapMB}MB, dom ${w[0]?.nodes}→${w.at(-1)?.nodes}, per move: main thread ${r.perMove.main}ms, draw ${r.perMove.draw}ms (${r.perMove.moves} moves), layout ${r.perMove.layouts} (${r.perMove.layoutMs}ms), style ${r.perMove.styles} (${r.perMove.styleMs}ms), machine bench ${benchText(r.bench)}`);
   const out: string[] = [];
   if (w.length === 0) out.push("no windows");
   if (p95 > b.p95) out.push(`worst 10s-window p95 frame time ${p95} > ${b.p95}`);

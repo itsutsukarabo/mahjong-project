@@ -20,7 +20,7 @@ import {
 import type { TableView } from "@mj/log-types";
 import { PerfMonitor, countMove, perfLog, perfOverlay, timed } from "./perf";
 import { renderBehavior, renderStage3 } from "./behavior";
-import { StreamReads, displayName, renderSeatBand, renderSeatCards, setDealByLayout, setSeating } from "./cards";
+import { StreamReads, displayName, fitSeatCards, renderSeatBand, renderSeatCards, setDealByLayout, setSeating } from "./cards";
 import { CARD_BOXES, type FixedStage, cardOrder, createFixedStage, drawFixed, drawProbs, fit, statusAiEl } from "./fixed";
 import { type Area, type ControlState, type Controls, createControls, kyokuName } from "./controls";
 import { type PlayingInfo, chooseFallback, playingInfo } from "./fallback";
@@ -1020,6 +1020,23 @@ function drawNow(animate = false): void {
     // ツモった牌でした暗槓は表の 1 枚をツモった牌に（REPLAY_UI §5.4）
     ankanDrawn: model.ankanDrawn(),
   });
+  // ここからは書くだけ（読みは下でまとめて。読みと書きを交互にすると、そのたびにレイアウトをやり直す。STREAM_UI §3.10 の案 A）
+  bandRedrawn = renderSeatBand($("seatband"), raw, model.allAnnotations, seat, cur(), reads);
+  const c = current;
+  setHtml(
+    $("now"),
+    !c
+      ? ""
+      : c.live
+        ? `再生中：<b>最新のモデルで今打った局</b>（${MODE_JA[c.mode] ?? c.mode}）　${model.meta.game_id}`
+        : `再生中：<b>更新 ${c.update.toLocaleString("ja-JP")}</b> の自己対戦（${MODE_JA[c.mode] ?? c.mode}）　${model.meta.game_id}`,
+  );
+  document.body.dataset.sample = c?.id ?? "";
+  document.body.dataset.event = String(raw.event_idx);
+  document.body.dataset.kyoku = String(model.kyokuPos);
+  drawMode();
+  // 読む：席のカードの字の大きさ → 牌の動きの行き先 → 操作の部品・「今打った局」の置き場
+  fitSeatCards();
   if (before) {
     const use = model.drawnUse;
     playCues(host, before, cuesBetween(model.previous, raw, { use }), { duration: Math.min(240, Math.round(speed * 0.6)) });
@@ -1027,19 +1044,16 @@ function drawNow(animate = false): void {
   }
   flashes.apply(host, raw);
   flip.after(host);
-  bandRedrawn = renderSeatBand($("seatband"), raw, model.allAnnotations, seat, cur(), reads);
-  const c = current;
-  $("now").innerHTML = !c
-    ? ""
-    : c.live
-      ? `再生中：<b>最新のモデルで今打った局</b>（${MODE_JA[c.mode] ?? c.mode}）　${model.meta.game_id}`
-      : `再生中：<b>更新 ${c.update.toLocaleString("ja-JP")}</b> の自己対戦（${MODE_JA[c.mode] ?? c.mode}）　${model.meta.game_id}`;
-  document.body.dataset.sample = c?.id ?? "";
-  document.body.dataset.event = String(raw.event_idx);
-  document.body.dataset.kyoku = String(model.kyokuPos);
-  drawMode();
   controls?.place(controlsArea());
   placeLiveBadge();
+}
+
+/** 前に書いた HTML と同じなら書かない（同じでも書くとレイアウトをやり直す） */
+const shownHtml = new WeakMap<HTMLElement, string>();
+function setHtml(e: HTMLElement, html: string): void {
+  if (shownHtml.get(e) === html && e.innerHTML !== "") return;
+  e.innerHTML = html;
+  shownHtml.set(e, html);
 }
 
 /**
@@ -1065,6 +1079,19 @@ function drawNowFixed(stage: FixedStage, animate: boolean): void {
     rankless: raw.seats.filter((x) => isAiName(x.name)).map((x) => x.seat),
     ankanDrawn: model.ankanDrawn(),
   });
+  // ここからは書くだけ（読みは下でまとめて。読みと書きを交互にすると、そのたびにレイアウトをやり直す。STREAM_UI §3.10 の案 A）
+  const order = cardOrder(seat, model.meta.num_players);
+  bandRedrawn = renderSeatCards(stage.boxes, order, raw, model.allAnnotations, seat, cur(), reads);
+  for (const id of CARD_BOXES) stage.boxes[id]!.dataset.seat = order[id] === null ? "" : String(order[id]);
+  const c = current;
+  $("now").innerHTML = !c ? "" : `${c.live ? "今打った局" : `更新 ${c.update.toLocaleString("ja-JP")}`}　${model.meta.game_id}`;
+  document.body.dataset.sample = c?.id ?? "";
+  document.body.dataset.event = String(raw.event_idx);
+  document.body.dataset.kyoku = String(model.kyokuPos);
+  drawMode();
+  // 読む：席のカードの字の大きさ → 牌の動きの行き先。この後の順（手牌ごとの確率・状況の行）は前のまま
+  // （手牌ごとの確率は、牌の動きを付けた後の位置で置いていたので、それより前にしない）
+  fitSeatCards();
   if (before) {
     const use = model.drawnUse;
     playCues(stage.screen, before, cuesBetween(model.previous, raw, { use }), { duration: Math.min(240, Math.round(speed * 0.6)), scale: stage.scale });
@@ -1081,16 +1108,7 @@ function drawNowFixed(stage: FixedStage, animate: boolean): void {
   }
   const lay = drawProbs(stage, raw.seats[seat], mine);
   $("fxStatusAi").replaceChildren(statusAiEl(lay, selection, model.annotations.length > 0 || model.allAnnotations.length > 0));
-  const order = cardOrder(seat, model.meta.num_players);
-  bandRedrawn = renderSeatCards(stage.boxes, order, raw, model.allAnnotations, seat, cur(), reads);
-  for (const id of CARD_BOXES) stage.boxes[id]!.dataset.seat = order[id] === null ? "" : String(order[id]);
-  const c = current;
-  $("now").innerHTML = !c ? "" : `${c.live ? "今打った局" : `更新 ${c.update.toLocaleString("ja-JP")}`}　${model.meta.game_id}`;
   fitStatus();
-  document.body.dataset.sample = c?.id ?? "";
-  document.body.dataset.event = String(raw.event_idx);
-  document.body.dataset.kyoku = String(model.kyokuPos);
-  drawMode();
   const learn = stage.last?.rects.learn;
   controls?.place(learn ? { left: learn.x, top: learn.y, width: learn.w, height: learn.h } : null);
 }
