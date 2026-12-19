@@ -10,5 +10,19 @@ GPU でしか確かめられないテスト（test_mjrl.py の test_resume_on_gp
 
 import os
 
+import pytest
+
 if os.environ.get("MJ_TEST_GPU") != "1":
     os.environ["CUDA_VISIBLE_DEVICES"] = "-1"
+
+
+@pytest.fixture(autouse=True)
+def _keep_torch_threads():
+    """テストの中で torch.set_num_threads を変える道具（predict_audit.audit_play・predict_monitor など）を呼んでも、後のテストの
+    スレッドの数を変えない（2026-12-20：test_predict_v2 の audit_play の後だけ、D-147 の固定の値のテストが 1 スレッドの計算で落ちていた）"""
+    import torch
+
+    n = torch.get_num_threads()
+    yield
+    if torch.get_num_threads() != n:
+        torch.set_num_threads(n)
