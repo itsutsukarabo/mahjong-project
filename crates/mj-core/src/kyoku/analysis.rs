@@ -107,6 +107,8 @@ pub struct SeatView {
     pub closed: bool,
     /// 見えている牌（自分の手を含む）
     pub seen: KindCounts,
+    /// 種類ごとの牌の枚数（ルールの牌の決まり、[`crate::wall::kind_copies`]。見えない枚数は `copies − seen`。2026-12-20）
+    pub copies: KindCounts,
     /// めくれたドラ表示牌
     pub dora_indicators: Vec<TileKind>,
     pub bakaze: TileKind,
@@ -168,16 +170,17 @@ pub(super) struct Marks {
     pub rainbow_sevens: u8,
 }
 
-/// 印付きの牌の枚数 `marked`（m・p・s）が、印のある種類では使う 4 枚の全部か（1 種類もなければ false）。
+/// 印付きの牌の枚数 `marked`（m・p・s）が、印のある種類ではその種類の牌の全部（ふつうは 4 枚、[`crate::wall::kind_copies`]）か
+/// （1 種類もなければ false）。
 /// フィーバーの 5p・5s は 4 枚とも赤 5、7m・7p・7s は赤 3 ＋ 虹 1（RULES_SOURCE_FEVER §2.1・§2.1b、
 /// `tiles.red_fives`・`red_sevens`・`rainbow_sevens`）。天鳳三麻・雀魂三麻の 5 は 4 枚のうち 1 枚だけ赤なので false
 fn all_marked(rules: &Rules, marked: [u8; 3], kinds: [usize; 3]) -> bool {
     let mut any = false;
+    let all = crate::wall::kind_copies(&rules.tiles);
     for (n, k) in marked.into_iter().zip(kinds) {
-        let copies =
-            crate::wall::copies_of(rules.tiles.manzu, TileKind::new(k as u8).expect("kind"));
-        if n > 0 && copies == 4 {
-            if n < 4 {
+        let copies = all[k];
+        if n > 0 && copies > 0 {
+            if n < copies {
                 return false;
             }
             any = true;
@@ -189,13 +192,23 @@ fn all_marked(rules: &Rules, marked: [u8; 3], kinds: [usize; 3]) -> bool {
 /// 5m・5p・5s
 const FIVE_KINDS: [usize; 3] = [4, 13, 22];
 
-/// ルールで使う牌か（牌山の牌の集合と同じ判定：[`crate::wall::kind_in_use`]。D-171）
+/// ルールで使う牌か（牌山の牌の集合と同じ判定：その種類の牌が 1 枚以上ある、[`crate::wall::kind_copies`]。D-171）
 fn kind_exists(rules: &Rules, k: usize) -> bool {
-    crate::wall::kind_in_use(rules.tiles.manzu, TileKind::new(k as u8).expect("kind"))
+    if rules.tiles.copies.is_empty() {
+        // 上書きのないルールは `tiles.manzu` だけで決まる（同じ答え。表を作らない）
+        return crate::wall::kind_in_use(rules.tiles.manzu, TileKind::new(k as u8).expect("kind"));
+    }
+    crate::wall::kind_copies(&rules.tiles)[k] > 0
 }
 
 impl SeatView {
-    pub fn unseen(&self) -> KindCounts {
+    /// 版 2 のための凍結の数え方の見えない枚数：4 − 見えた枚数。使わない種類（2m〜8m）も 4 枚と数える。
+    /// 版 2 は D-147 で凍結のため前の数え方のまま。版 3 からは wall::kind_copies の数え方（オーナー 2026-12-20）。
+    ///
+    /// 使うのは受け入れ・良い形の数え方（[`Self::shape_of`] に渡す枚数と [`Self::good_shape_count`]）だけ。
+    /// 版 2 の候補の項（`cand_x`）を版 3 も同じ配列で使い、版 3 の行動の欄は版 2 の行動の欄を写すので、天鳳三麻・雀魂三麻の版 3 も
+    /// 新①の間はこの数え方を通る（OBS_V3_DESIGN、替えるのは段の切れ目）。待ちの残り・裏ドラ・役の距離は [`Self::unseen`]
+    pub fn unseen_v2_frozen(&self) -> KindCounts {
         let mut out = [0u8; NUM_KINDS];
         for k in 0..NUM_KINDS {
             out[k] = 4u8.saturating_sub(self.seen[k]);
@@ -203,12 +216,11 @@ impl SeatView {
         out
     }
 
-    /// 見えない枚数を、種類ごとの牌の枚数（ルールの牌の決まり、[`crate::wall::copies_of`]）から数える。ルールで使わない種類は 0
-    pub fn unseen_in(&self, rules: &Rules) -> KindCounts {
+    /// 見えない枚数（種類ごとの牌の枚数 `copies` − 見えた枚数。ルールで使わない種類は 0）
+    pub fn unseen(&self) -> KindCounts {
         let mut out = [0u8; NUM_KINDS];
         for k in 0..NUM_KINDS {
-            let kind = TileKind::new(k as u8).expect("kind");
-            out[k] = crate::wall::copies_of(rules.tiles.manzu, kind).saturating_sub(self.seen[k]);
+            out[k] = self.copies[k].saturating_sub(self.seen[k]);
         }
         out
     }
@@ -258,10 +270,13 @@ impl SeatView {
             red_sevens: self.ext.red_sevens.iter().sum(),
             rainbow_sevens: self.ext.rainbow_sevens.iter().sum(),
         };
+        let copies = crate::wall::kind_copies(t);
+        // その色の牌が全部印付き（印の枚数 ＝ その種類の枚数）
+        let full = |marked: u8, k: usize| marked > 0 && marked == copies[k];
         let fives = [t.red_fives.m, t.red_fives.p, t.red_fives.s];
         if all_marked(rules, fives, FIVE_KINDS) {
             out.aka = (0..3)
-                .filter(|&s| fives[s] == 4)
+                .filter(|&s| full(fives[s], FIVE_KINDS[s]))
                 .map(|s| count(FIVE_KINDS[s]))
                 .sum();
         }
@@ -272,7 +287,7 @@ impl SeatView {
         ];
         if all_marked(rules, sevens, SEVEN_KINDS) {
             (out.red_sevens, out.rainbow_sevens) = (0, 0);
-            for s in (0..3).filter(|&s| sevens[s] == 4) {
+            for s in (0..3).filter(|&s| full(sevens[s], SEVEN_KINDS[s])) {
                 let n = count(SEVEN_KINDS[s]);
                 let rainbow = self.ext.rainbow_sevens[s].min(n);
                 out.rainbow_sevens += rainbow;
@@ -470,12 +485,13 @@ impl SeatView {
         }
         let unseen = self.unseen();
         let melds = sets.len() as u8;
-        let sh = Self::shape_of(calc, &h, melds, &unseen);
+        let sh = Self::shape_of(calc, &h, melds, &self.unseen_v2_frozen());
         let wait = self.wait_info_sets(rules, &h, &sets, closed, &unseen);
         let mask = |hand: &KindCounts, m: u8| -> u64 {
             let mut out = 0u64;
             for x in 0..NUM_KINDS {
-                if hand[x] >= 4 || !kind_exists(rules, x) {
+                // 引けない種類（手にその種類の全部がある、使わない種類）は数えない
+                if hand[x] >= self.copies[x] || !kind_exists(rules, x) {
                     continue;
                 }
                 let mut hh = *hand;
@@ -508,7 +524,7 @@ impl SeatView {
         let m = self.melds();
         let mut out = 0u64;
         for x in 0..NUM_KINDS {
-            if h[x] >= 4 || !kind_exists(rules, x) {
+            if h[x] >= self.copies[x] || !kind_exists(rules, x) {
                 continue;
             }
             let mut hh = h;
@@ -573,7 +589,8 @@ impl SeatView {
         let sh = calc.shanten(hand, melds);
         let mut uk = 0u8;
         for k in 0..NUM_KINDS {
-            if unseen[k] == 0 || hand[k] >= 4 {
+            // 見えない枚数が 0 の種類（手にその種類の全部がある種類を含む：見えた牌は自分の手を含む）
+            if unseen[k] == 0 {
                 continue;
             }
             let mut h = *hand;
@@ -589,8 +606,9 @@ impl SeatView {
     }
 
     /// 手の今の形（13枚形ならそのまま、3n+2 枚形なら一番良い打牌の後）
+    /// 受け入れは版 2 のための凍結の数え方（[`Self::unseen_v2_frozen`]）
     pub fn current_shape(&self, calc: &ShantenCalc) -> Shape {
-        let unseen = self.unseen();
+        let unseen = self.unseen_v2_frozen();
         let total: u32 = self.hand.iter().map(|&x| u32::from(x)).sum();
         if total % 3 == 1 {
             return Self::shape_of(calc, &self.hand, self.melds(), &unseen);
@@ -613,12 +631,13 @@ impl SeatView {
     }
 
     /// 1シャンテンの 13枚形 `hand` で、引くと良い形の聴牌（待ちの残り `GOOD_WAIT_REMAINING` 枚以上）を取れる牌の見えない枚数。
-    /// 1シャンテンでなければ 0
+    /// 1シャンテンでなければ 0。
+    /// 枚数と待ちは版 2 のための凍結の数え方（[`Self::unseen_v2_frozen`]、[`ShantenCalc::waits_v2_frozen`]）
     pub fn good_shape_count(&self, calc: &ShantenCalc, hand: &KindCounts) -> u8 {
         if calc.shanten(hand, self.melds()) != 1 {
             return 0;
         }
-        let unseen = self.unseen();
+        let unseen = self.unseen_v2_frozen();
         let mut out = 0u8;
         for k in 0..NUM_KINDS {
             if unseen[k] == 0 || hand[k] >= 4 {
@@ -635,7 +654,7 @@ impl SeatView {
                 }
                 let mut h2 = h;
                 h2[d] -= 1;
-                let w = calc.waits(&h2, self.closed);
+                let w = calc.waits_v2_frozen(&h2, self.closed);
                 if w == 0 {
                     continue;
                 }
@@ -673,6 +692,8 @@ impl SeatView {
         h[kind.index()] -= 2;
         let melds = self.melds() + 1;
         let unseen = self.unseen();
+        // 受け入れは版 2 のための凍結の数え方
+        let frozen = self.unseen_v2_frozen();
         let mut sets = self.sets.clone();
         sets.push(OpenSet {
             kind: OpenKind::Pon,
@@ -691,7 +712,7 @@ impl SeatView {
             let mut h2 = h;
             h2[k] -= 1;
             tanyao_shape |= sets_simple && (0..NUM_KINDS).all(|i| h2[i] == 0 || simple(i));
-            let s = Self::shape_of(calc, &h2, melds, &unseen);
+            let s = Self::shape_of(calc, &h2, melds, &frozen);
             let info = if s.shanten == 0 {
                 self.wait_info_sets(rules, &h2, &sets, false, &unseen)
             } else {
@@ -809,6 +830,7 @@ impl Kyoku {
             sets: p.sets(),
             closed: p.closed(),
             seen,
+            copies: crate::wall::kind_copies(&self.rules.tiles),
             dora_indicators: self.dora_kinds(),
             bakaze: self.bakaze_kind(),
             jikaze: self.jikaze(seat),
@@ -1252,6 +1274,7 @@ mod tests {
             closed: sets.iter().all(|x| x.kind == OpenKind::Ankan),
             sets,
             seen,
+            copies: crate::wall::kind_copies(&presets::tenhou_sanma().tiles),
             dora_indicators: vec![k("E")],
             bakaze: k("E"),
             jikaze: k("S"),
@@ -1429,6 +1452,21 @@ mod tests {
         // 13 枚形が聴牌なら 0（1シャンテンだけを数える）
         let t = kyoku("2p 3p 4p 6p 7p 8p 3s 4s 5s 7s 8s 9p 9p", "E").seat_view(1);
         assert_eq!(t.good_shape_count(&calc, &t.hand), 0);
+    }
+
+    /// 受け入れの数え方は、版 2 のための凍結の見えない枚数（使わない 2m〜8m も 4 枚）を通る（版 2 は D-147 で凍結、
+    /// 天鳳三麻・雀魂三麻の版 3 も新①の間は同じ。オーナー 2026-12-20）。待ちの残りは新しい数え方（使わない種類は 0）
+    #[test]
+    fn shape_counts_use_the_v2_frozen_unseen() {
+        // 五対子 ＋ 暗刻（6 種類 13 枚）：七対子で 1 シャンテン。手にない種類を引けば、どれでも進む
+        let v = view("E E S S W W P P F F C C C", Vec::new());
+        let calc = ShantenCalc::new(presets::tenhou_sanma().tiles.manzu);
+        assert_eq!(calc.shanten(&v.hand, 0), 1);
+        let m5 = k("5m").index();
+        assert_eq!((v.unseen()[m5], v.unseen_v2_frozen()[m5]), (0, 4));
+        let new = SeatView::shape_of(&calc, &v.hand, 0, &v.unseen()).ukeire;
+        // 凍結の数え方は、使わない 7 種類 × 4 枚 ＝ 28 枚も数える（2026-12-20 に版 2 の cand_x の 5 場面で出た差と同じ）
+        assert_eq!(v.current_shape(&calc).ukeire, new + 28);
     }
 
     /// 台本どおりに進める（台本にない判断は見送り・ツモ切り）

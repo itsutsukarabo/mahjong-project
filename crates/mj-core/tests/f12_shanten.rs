@@ -197,6 +197,7 @@ fn view(hand: KindCounts) -> SeatView {
         sets: Vec::new(),
         closed: true,
         seen: hand,
+        copies: mj_core::wall::kind_copies(&presets::fever_sanma().tiles),
         dora_indicators: Vec::new(),
         bakaze: east,
         jikaze: east,
@@ -235,7 +236,8 @@ fn the_seat_view_waits_follow_the_winning_shapes() {
         }
         seen += 1;
         let v = view(h);
-        let unseen = v.unseen();
+        // `good_shape_count` は版 2 のための凍結の数え方（使わない種類も 4 枚。D-147、オーナー 2026-12-20）
+        let unseen = v.unseen_v2_frozen();
         let by = |waits: &dyn Fn(&KindCounts) -> u64| -> u8 {
             (0..NUM_KINDS)
                 .filter(|&k| unseen[k] > 0 && h[k] < 4)

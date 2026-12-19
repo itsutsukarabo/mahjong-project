@@ -385,8 +385,8 @@ pub fn decompose(c: &KindCounts) -> Vec<Decomp> {
 /// どれも使わないルール（天鳳三麻・雀魂三麻など）では、どの関数も上の [`is_agari`]・[`waits`]・[`is_tenpai`]・
 /// [`standard_waits`] をそのまま呼ぶ（答えも速さも今と同じ）。使うルールでは、7 の読み替えを 1 枚ごとに全部試し
 /// （RULES_QUESTIONS_FEVER Q-A7）、どれかの読み方で和了形なら和了形とする。待ちは「使う牌の種類のうち、1 枚足すと
-/// 和了形になるもの」（手の中に 4 枚ある種類は含めない、D-018）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// 和了形になるもの」（手の中にその種類の全部〔ふつうは 4 枚、`wall::kind_copies`〕がある種類は含めない、D-018）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Forms {
     /// 形に使えない牌（34 種のビット。`tiles.dead`）
     dead: u64,
@@ -396,13 +396,29 @@ pub struct Forms {
     sevens: u64,
     /// 同じ種類 4 枚を七対子の 2 組に数える（`yaku.chiitoi_quads > 0`）
     chiitoi_quads: bool,
-    /// 使う牌の種類（待ちの候補）
+    /// 使う牌の種類（待ちの候補。牌が 1 枚以上ある種類）
     in_use: u64,
+    /// 種類ごとの牌の枚数（[`crate::wall::kind_copies`]。2026-12-20）
+    copies: KindCounts,
+}
+
+impl Default for Forms {
+    fn default() -> Self {
+        Forms {
+            dead: 0,
+            kokushi_only: 0,
+            sevens: 0,
+            chiitoi_quads: false,
+            in_use: 0,
+            copies: [4; NUM_KINDS],
+        }
+    }
 }
 
 impl Forms {
     pub fn of(rules: &crate::rules::Rules) -> Self {
         let t = &rules.tiles;
+        let copies = crate::wall::kind_copies(t);
         let bits =
             |ks: &mut dyn Iterator<Item = TileKind>| ks.fold(0u64, |m, k| m | 1 << k.index());
         Forms {
@@ -410,8 +426,16 @@ impl Forms {
             kokushi_only: bits(&mut t.kokushi_only.iter().map(|x| x.kind())),
             sevens: bits(&mut t.seven_as_nine.iter().map(|x| x.seven())),
             chiitoi_quads: rules.yaku.chiitoi_quads > 0,
-            in_use: bits(&mut TileKind::all().filter(|&k| crate::wall::kind_in_use(t.manzu, k))),
+            in_use: bits(&mut TileKind::all().filter(|&k| copies[k.index()] > 0)),
+            copies,
         }
+    }
+
+    /// 手 `c` にもう 1 枚引ける種類（使う種類で、手の中の枚数がその種類の枚数より少ない）
+    fn drawable(&self, c: &KindCounts) -> u64 {
+        mask_kinds(self.in_use)
+            .filter(|k| c[k.index()] < self.copies[k.index()])
+            .fold(0, |m, k| m | 1 << k.index())
     }
 
     /// 今の関数と同じ答えになるルールか
@@ -514,7 +538,8 @@ impl Forms {
     /// 待ち（[`waits`] のルール版）。`c` は 3n+1 枚
     pub fn waits(&self, c: &KindCounts, closed: bool) -> u64 {
         if self.is_plain() {
-            return waits(c, closed);
+            // 1 種類 4 枚で全部の種類を使うルールでは、`waits` の答えのまま（引けない種類はもう含まない）
+            return waits(c, closed) & self.drawable(c);
         }
         self.waits_by(c, |d| self.is_agari(d, closed))
     }
@@ -522,7 +547,7 @@ impl Forms {
     /// 一般形の待ち（[`standard_waits`] のルール版）
     pub fn standard_waits(&self, c: &KindCounts) -> u64 {
         if self.is_plain() {
-            return standard_waits(c);
+            return standard_waits(c) & self.drawable(c);
         }
         self.waits_by(c, |d| self.is_standard_agari(d))
     }
@@ -531,7 +556,7 @@ impl Forms {
         let mut w = 0u64;
         for k in mask_kinds(self.in_use) {
             let i = k.index();
-            if c[i] < 4 {
+            if c[i] < self.copies[i] {
                 let mut d = *c;
                 d[i] += 1;
                 if agari(&d) {

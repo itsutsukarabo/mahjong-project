@@ -173,6 +173,7 @@ fn view(hand: KindCounts, ext: SeatExt) -> SeatView {
         sets: Vec::new(),
         closed: true,
         seen: hand,
+        copies: mj_core::wall::kind_copies(&mj_core::rules::presets::fever_sanma().tiles),
         dora_indicators: Vec::new(),
         bakaze: kind("E"),
         jikaze: kind("S"),

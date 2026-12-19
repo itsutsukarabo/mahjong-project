@@ -2586,9 +2586,10 @@ impl Kyoku {
             KeishikiTenpai::NoPureKaraten => return p.waits != 0,
             KeishikiTenpai::YakuRequired => {}
         }
-        // 役のある聴牌で、待ちの牌が残っている（自分で4枚使っていない）
+        // 役のある聴牌で、待ちの牌が残っている（自分でその種類の全部〔ふつうは 4 枚、`wall::kind_copies`〕を使っていない）
+        let copies = crate::wall::kind_copies(&self.rules.tiles);
         agari::mask_kinds(p.waits).any(|w| {
-            if p.held(w.index()) >= 4 {
+            if p.held(w.index()) >= copies[w.index()] {
                 return false;
             }
             let mut h = p.c;

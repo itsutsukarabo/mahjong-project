@@ -601,6 +601,7 @@ impl Observer {
             sets: st.own_sets.clone(),
             closed: st.own_sets.iter().all(|x| x.kind == OpenKind::Ankan),
             seen,
+            copies: mj_core::wall::kind_copies(&self.rules.tiles),
             dora_indicators: st.indicators.iter().map(|t| t.kind()).collect(),
             bakaze: TileKind::new(st.bakaze as u8).expect("wind"),
             jikaze: TileKind::new(27 + jikaze as u8).expect("wind"),

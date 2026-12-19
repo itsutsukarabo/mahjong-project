@@ -34,6 +34,9 @@ pub struct ShantenCalc {
     /// 順子を作れない種類（字牌、三麻の 1m・9m）
     honor_like: [bool; NUM_KINDS],
     in_use: [bool; NUM_KINDS],
+    /// 種類ごとの牌の枚数（`new` は `tiles.manzu` から〔[`crate::wall::copies_of`]〕、`for_rules` はルールの牌の決まりから
+    /// 〔[`crate::wall::kind_copies`]〕）。受け入れで「もう 1 枚引けるか」に使う
+    copies: KindCounts,
     /// 和了の形のルール（今の形のままのルールでは `None` で、数え方は変わらない）
     forms: Option<Forms>,
     /// 1色の枚数（5進数の符号）→ 分解の候補（パレート最小）
@@ -147,14 +150,17 @@ impl ShantenCalc {
     pub fn new(manzu: Manzu) -> Self {
         let mut honor_like = [false; NUM_KINDS];
         let mut in_use = [false; NUM_KINDS];
+        let mut copies = [0u8; NUM_KINDS];
         for k in TileKind::all() {
             in_use[k.index()] = kind_in_use(manzu, k);
+            copies[k.index()] = crate::wall::copies_of(manzu, k);
             honor_like[k.index()] =
                 k.is_honor() || (manzu == Manzu::TerminalsOnly && k.suit() == Some(Suit::Man));
         }
         Self {
             honor_like,
             in_use,
+            copies,
             forms: None,
             cache: RefCell::new(HashMap::new()),
         }
@@ -163,6 +169,11 @@ impl ShantenCalc {
     /// ルールの和了の形（[`Forms`]）に合わせた数え方。今の形のままのルール（天鳳三麻・雀魂三麻など）では [`Self::new`] と同じ
     pub fn for_rules(rules: &Rules) -> Self {
         let mut calc = Self::new(rules.tiles.manzu);
+        // 枚数・使う種類は、ルールの牌の決まり（`tiles.copies` の上書きを含む）から
+        calc.copies = crate::wall::kind_copies(&rules.tiles);
+        for k in 0..NUM_KINDS {
+            calc.in_use[k] = calc.copies[k] > 0;
+        }
         let forms = Forms::of(rules);
         if forms.is_plain() {
             return calc;
@@ -179,6 +190,22 @@ impl ShantenCalc {
 
     /// 待ち（34 種のビット）。シャンテン数と同じ和了の形で数える
     pub fn waits(&self, hand: &KindCounts, closed: bool) -> u64 {
+        match &self.forms {
+            // 引けない種類（使わない種類・手にその種類の全部がある種類）は待ちにしない（1 種類 4 枚のルールでは `agari::waits` のまま）
+            None => {
+                agari::waits(hand, closed)
+                    & (0..NUM_KINDS)
+                        .filter(|&k| self.in_use[k] && hand[k] < self.copies[k])
+                        .fold(0u64, |m, k| m | 1 << k)
+            }
+            Some(f) => f.waits(hand, closed),
+        }
+    }
+
+    /// 版 2 のための凍結の数え方の待ち：和了の形の決まりのないルールでは、引けない種類も落とさない（[`agari::waits`] のまま）。
+    /// 版 2 は D-147 で凍結のため前の数え方のまま。版 3 からは wall::kind_copies の数え方（オーナー 2026-12-20）。
+    /// 使うのは [`crate::kyoku::SeatView::good_shape_count`] だけ（凍結の見えない枚数で、使わない種類を引いた手の待ちを数える）
+    pub fn waits_v2_frozen(&self, hand: &KindCounts, closed: bool) -> u64 {
         match &self.forms {
             None => agari::waits(hand, closed),
             Some(f) => f.waits(hand, closed),
@@ -335,7 +362,7 @@ impl ShantenCalc {
         let mut out = Vec::new();
         for k in TileKind::all() {
             let i = k.index();
-            if !self.in_use[i] || c[i] >= 4 {
+            if !self.in_use[i] || c[i] >= self.copies[i] {
                 continue;
             }
             let near = c[i] > 0
@@ -365,7 +392,7 @@ impl ShantenCalc {
         let mut out = Vec::new();
         for k in TileKind::all() {
             let i = k.index();
-            if !self.in_use[i] || c[i] >= 4 {
+            if !self.in_use[i] || c[i] >= self.copies[i] {
                 continue;
             }
             c[i] += 1;

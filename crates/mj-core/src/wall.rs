@@ -53,7 +53,23 @@ pub fn kind_in_use(manzu: Manzu, k: TileKind) -> bool {
     }
 }
 
-/// その種類の牌の枚数（ふつうは 4。フィ萬・バ萬は 2）
+/// 種類ごとの牌の枚数（牌山の枚数。ルールの牌の決まり：`tiles.manzu` で決まる枚数を `tiles.copies` で置き替えたもの）。
+/// mj-core の中で種類ごとの枚数を使う所は、全部これを通す（1 種類 4 枚と決め打ちしない。オーナー 2026-12-20）
+pub fn kind_copies(tiles: &TileRules) -> crate::tile::KindCounts {
+    let mut out = [0u8; crate::tile::NUM_KINDS];
+    for k in TileKind::all() {
+        out[k.index()] = copies_of(tiles.manzu, k);
+    }
+    for (name, &c) in &tiles.copies {
+        if let Ok(t) = name.parse::<Tile>() {
+            out[t.kind().index()] = c;
+        }
+    }
+    out
+}
+
+/// その種類の牌の枚数を、`tiles.manzu` だけから（ふつうは 4。フィ萬・バ萬は 2）。`tiles.copies` の上書きを見ないので、
+/// mj-core の中では使わない（[`kind_copies`] を使う）。外のクレートのために残す
 pub fn copies_of(manzu: Manzu, k: TileKind) -> u8 {
     match (manzu, k.suit(), k.num()) {
         (Manzu::OnesSevensFiBa, Some(Suit::Man), Some(3 | 5)) => 2,
@@ -70,7 +86,8 @@ pub fn tile_multiset(tiles: &TileRules) -> Vec<Tile> {
         Suit::Pin => c.p,
         Suit::Sou => c.s,
     };
-    for k in TileKind::all().filter(|&k| kind_in_use(tiles.manzu, k)) {
+    let copies = kind_copies(tiles);
+    for k in TileKind::all().filter(|&k| copies[k.index()] > 0) {
         // 別の牌の印の枚数（赤・虹・白ポッチ。並びの先から）
         let (red, rainbow, pocchi) = match (k.suit(), k.num()) {
             (Some(s), Some(5)) if !(tiles.manzu == Manzu::OnesSevensFiBa && s == Suit::Man) => {
@@ -84,7 +101,7 @@ pub fn tile_multiset(tiles: &TileRules) -> Vec<Tile> {
             (None, _) if k.index() == 31 => (0, 0, tiles.pocchi),
             _ => (0, 0, 0),
         };
-        for i in 0..copies_of(tiles.manzu, k) {
+        for i in 0..copies[k.index()] {
             let v = if tiles.manzu == Manzu::OnesSevensFiBa && matches!(k.index(), 2 | 4) {
                 // フィ萬・バ萬（3m・5m の枠。表記 `Fm`・`Bm`）
                 Tile::nuki(k).variant()
@@ -259,6 +276,7 @@ mod tests {
                 dead: Vec::new(),
                 kokushi_only: Vec::new(),
                 seven_as_nine: Vec::new(),
+                copies: Default::default(),
             },
             dora_indicator_slots: 5,
             layout: WallLayout::DeadWallConstant,
@@ -278,6 +296,7 @@ mod tests {
                 dead: Vec::new(),
                 kokushi_only: Vec::new(),
                 seven_as_nine: Vec::new(),
+                copies: Default::default(),
             },
             dora_indicator_slots: 5,
             layout: WallLayout::DeadWallConstant,
@@ -296,6 +315,7 @@ mod tests {
             dead: Vec::new(),
             kokushi_only: Vec::new(),
             seven_as_nine: Vec::new(),
+            copies: Default::default(),
         }
     }
 
@@ -357,6 +377,7 @@ mod tests {
                 dead: Vec::new(),
                 kokushi_only: Vec::new(),
                 seven_as_nine: Vec::new(),
+                copies: Default::default(),
             };
             let set = tile_multiset(&tiles);
             assert_eq!(set.len(), 136);
@@ -494,6 +515,7 @@ mod tests {
                 dead: Vec::new(),
                 kokushi_only: Vec::new(),
                 seven_as_nine: Vec::new(),
+                copies: Default::default(),
             };
             let set = tile_multiset(&tiles);
             let reds = |suit: &str| {

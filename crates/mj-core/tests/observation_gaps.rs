@@ -24,6 +24,7 @@ fn view(hand: &str, dora_indicator: &str) -> SeatView {
         sets: vec![],
         closed: true,
         seen,
+        copies: mj_core::wall::kind_copies(&mj_core::rules::presets::tenhou_sanma().tiles),
         dora_indicators: vec![k(dora_indicator)],
         bakaze: k("E"),
         jikaze: k("S"),

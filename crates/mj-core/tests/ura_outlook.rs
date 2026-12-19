@@ -194,13 +194,17 @@ struct Truth<'a> {
 
 impl<'a> Truth<'a> {
     fn new(rules: &'a Rules, c: &'a Case) -> Self {
+        // 山の牌を 1 枚ずつ数えた枚数（種類ごとの枚数を決め打ちしない）
+        let mut set = [0u8; NUM_KINDS];
+        for t in tile_multiset(&rules.tiles) {
+            set[t.kind().index()] += 1;
+        }
         let waits = (0..NUM_KINDS)
             .map(|k| TileKind::new(k as u8).unwrap())
             .filter(|&w| {
                 let mut h = c.hand;
                 h[w.index()] += 1;
-                kind_in_use(rules.tiles.manzu, w)
-                    && h[w.index()] <= 4
+                h[w.index()] <= set[w.index()]
                     && c.v
                         .win_result_with_ura(rules, &c.hand, w, true, c.kind(), &[])
                         .is_some()
@@ -559,6 +563,7 @@ fn ura_outlook_counts_ron_apart_from_a_yakuman_tsumo() {
             sets: Vec::new(),
             closed: true,
             seen,
+            copies: mj_core::wall::kind_copies(&rules.tiles),
             dora_indicators: vec![TileKind::new(26).unwrap()],
             bakaze: TileKind::new(27).unwrap(),
             jikaze: TileKind::new(29).unwrap(),
@@ -594,5 +599,29 @@ fn ura_outlook_counts_ron_apart_from_a_yakuman_tsumo() {
             [1e-4, 1e-4],
             "suuankou shanpon",
         );
+    }
+}
+
+/// 種類ごとの枚数を決め打ちしない守り（オーナー 2026-12-20、`kind_copies.rs` と同じ試しのルール：1p を 3 枚、2p を 1 枚、3p を 0 枚、
+/// 使わない種類を 4 枚ずつ 2 種類足す）。配り直しの側は山の牌を 1 枚ずつ数える
+#[test]
+fn ura_outlook_matches_redeals_with_uneven_tile_counts() {
+    for (base, added) in [
+        (presets::tenhou_sanma(), ["2m", "8m"]),
+        (presets::fever_sanma(), ["2m", "4m"]),
+    ] {
+        let fever = base.fever.enabled();
+        let mut r = base;
+        for (k, c) in [
+            ("1p", 3),
+            ("2p", 1),
+            ("3p", 0),
+            (added[0], 4),
+            (added[1], 4),
+        ] {
+            r.tiles.copies.insert(k.to_string(), c);
+        }
+        r.validate().expect("valid test rules");
+        run("uneven tile counts", r, fever);
     }
 }

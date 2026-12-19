@@ -411,9 +411,7 @@ impl SeatView {
     ) -> [i8; YAKU_DIST] {
         let mut out = [YAKU_IMPOSSIBLE; YAKU_DIST];
         let melds = self.sets.len() as u8;
-        let exists = |k: usize| {
-            crate::wall::kind_in_use(rules.tiles.manzu, TileKind::new(k as u8).expect("kind"))
-        };
+        let exists = |k: usize| self.copies[k] > 0;
         let filtered = |keep: &dyn Fn(usize) -> bool| -> i8 {
             let mut h = *hand;
             for (k, x) in h.iter_mut().enumerate() {
@@ -745,7 +743,7 @@ impl SeatView {
     /// 立直の棒を出す）。いない席の道と、待ちの牌がもう見えない所にないときは 0。聴牌でない・門前でなく立直していない・
     /// 裏ドラのないルールなら None。
     ///
-    /// - 表示牌：見えない牌（自分から見て。和了牌の 1 枚を除く。種類ごとの枚数はルールから：[`Self::unseen_in`]、フィ萬・バ萬は 2 枚。
+    /// - 表示牌：見えない牌（自分から見て。和了牌の 1 枚を除く。種類ごとの枚数はルールから：[`Self::unseen`]、フィ萬・バ萬は 2 枚。
     ///   オーナー 2026-12-20）から、戻さずにめくる。枚数は `dora.kan_ura` なら今のドラ表示牌と同じ、
     ///   ほかは 1。めくれた表示牌の次の牌の種類が裏ドラ（[`crate::wall::dora_kinds_from_indicator`]）
     /// - 乗る翻はエンジンの数え方（手・副露の牌と、抜いた牌。`yaku.rs` の `dora_items`。オーナー 2026-12-19）
@@ -777,7 +775,7 @@ impl SeatView {
         };
         let n = t.scores.len() as u8;
         let me = usize::from(t.seat);
-        let unseen = self.unseen_in(rules);
+        let unseen = self.unseen();
         let rake_wins = self.rake_wins(rules, hand, &self.sets, declare);
         let ura_han = |r: &WinResult| -> u8 {
             r.yaku
@@ -833,7 +831,7 @@ impl SeatView {
                 let mut total = 0u32;
                 for k in 0..NUM_KINDS {
                     let kk = TileKind::new(k as u8).expect("kind");
-                    if pool[k] == 0 || !crate::wall::kind_in_use(rules.tiles.manzu, kk) {
+                    if pool[k] == 0 {
                         continue;
                     }
                     let Some(r) = self.win_eval_in(rules, hand, w, tsumo, kind, 0, None, &[kk])
@@ -1247,6 +1245,8 @@ impl SeatView {
         });
         after.closed = false;
         let unseen = self.unseen();
+        // 受け入れ（形を保つ打牌の比べ）は版 2 のための凍結の数え方
+        let frozen = self.unseen_v2_frozen();
         let melds = after.sets.len() as u8;
         let yakuhai_set = after.open_yakuhai();
         let sets_simple = after.sets.iter().all(|s| simple(s.tile.index()));
@@ -1264,7 +1264,7 @@ impl SeatView {
             let tanyao =
                 rules.calls.kuitan && sets_simple && (0..NUM_KINDS).all(|i| h[i] == 0 || simple(i));
             let anko = (27..NUM_KINDS).any(|i| h[i] >= 3 && after.yakuhai_kind(i));
-            let s = Self::shape_of(calc, &h, melds, &unseen);
+            let s = Self::shape_of(calc, &h, melds, &frozen);
             let info = if s.shanten == 0 {
                 after.wait_info_sets(rules, &h, &after.sets, false, &unseen)
             } else {
@@ -1516,6 +1516,7 @@ mod tests {
             sets: Vec::new(),
             closed: true,
             seen: h,
+            copies: crate::wall::kind_copies(&presets::tenhou_sanma().tiles),
             dora_indicators: vec![TileKind::new(0).expect("1m")],
             bakaze: TileKind::new(27).expect("east"),
             jikaze: TileKind::new(28).expect("south"),

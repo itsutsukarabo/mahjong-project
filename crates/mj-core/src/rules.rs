@@ -10,7 +10,7 @@
 use crate::catalog;
 use crate::tile::TileKind;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 /// ルールの列挙型を定義する。値の名前（TOML・牌譜での表記）と意味をここに一緒に書き、
@@ -245,6 +245,11 @@ pub struct TileRules {
     /// 7 を 9 としても読める色（和了の判定で 1 枚ごとに、点数の高い方。フィーバーの三麻は萬子）。足す前の動作は空
     #[serde(default)]
     pub seven_as_nine: Vec<SevenSuit>,
+    /// 2026-12-20：種類ごとの枚数の上書き（牌の表記 → 0〜4 枚。`tiles.manzu` で決まる枚数を置き替える）。
+    /// 今のプリセットは使わない（空）。種類ごとの枚数を決め打ちしない守りのテストの試しのルールのためにある（オーナー 2026-12-20）。
+    /// 足す前の動作は空（牌譜には、空なら書かない：[`ADDED_KEYS`]）。枚数は [`crate::wall::kind_copies`] だけが読む
+    #[serde(default)]
+    pub copies: BTreeMap<String, u8>,
 }
 
 rule_enum! {
@@ -696,6 +701,8 @@ pub const ADDED_KEYS: &[(&str, &str)] = &[
     // 白ポッチの和了牌・四暗刻単騎（2026-12-19、オーナーの決定。RULES_SOURCE_FEVER の元の文）
     ("pocchi.win_tile", "\"max_with_alice\""),
     ("yakuman.suuankou_han_tanki", "false"),
+    // 2026-12-20：種類ごとの枚数の上書き（試しのルールだけ。空なら書き出さない）
+    ("tiles.copies", "{}"),
 ];
 
 rule_enum! {
@@ -1201,6 +1208,58 @@ impl Rules {
         }
         if t.manzu == Manzu::OnesSevensFiBa && t.red_fives.m != 0 {
             errs.push("tiles.red_fives.m must be 0 with ones_sevens_fi_ba (no 5m)".into());
+        }
+        // 種類ごとの枚数の上書き（2026-12-20）：牌の表記で、0〜4 枚（5 枚以上は和了の判定の表が数えられない：agari.rs の 5 進の表）。
+        // 牌の合計は上書きの前と同じ（山の並べ方の枚数が変わらないように）。赤・虹・白ポッチは、その種類の枚数まで
+        if !t.copies.is_empty() {
+            let mut plain = t.clone();
+            plain.copies.clear();
+            let before: u32 = crate::wall::kind_copies(&plain)
+                .iter()
+                .map(|&x| u32::from(x))
+                .sum();
+            for (name, &c) in &t.copies {
+                match name.parse::<crate::tile::Tile>() {
+                    Ok(x) if x.to_string() == *name => {}
+                    _ => errs.push(format!("tiles.copies: {name} is not a tile kind")),
+                }
+                if c > 4 {
+                    errs.push(format!("tiles.copies.{name} must be <= 4"));
+                }
+            }
+            let copies = crate::wall::kind_copies(t);
+            let after: u32 = copies.iter().map(|&x| u32::from(x)).sum();
+            if after != before {
+                errs.push(format!(
+                    "tiles.copies must keep the number of tiles ({after}, without it {before})"
+                ));
+            }
+            let k = |i: usize| copies[i];
+            for (name, kind, marked) in [
+                ("tiles.red_fives.m", 4, t.red_fives.m),
+                ("tiles.red_fives.p", 13, t.red_fives.p),
+                ("tiles.red_fives.s", 22, t.red_fives.s),
+                (
+                    "tiles.red_sevens.m + rainbow_sevens.m",
+                    6,
+                    t.red_sevens.m + t.rainbow_sevens.m,
+                ),
+                (
+                    "tiles.red_sevens.p + rainbow_sevens.p",
+                    15,
+                    t.red_sevens.p + t.rainbow_sevens.p,
+                ),
+                (
+                    "tiles.red_sevens.s + rainbow_sevens.s",
+                    24,
+                    t.red_sevens.s + t.rainbow_sevens.s,
+                ),
+                ("tiles.pocchi", 31, t.pocchi),
+            ] {
+                if marked > k(kind) {
+                    errs.push(format!("{name} must be <= tiles.copies of that kind"));
+                }
+            }
         }
         // 段 F1-2：形に使えない牌・国士無双だけの牌・7 の読み替え
         for x in &t.dead {
