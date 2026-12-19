@@ -107,7 +107,8 @@ it("wasmSourcesCommit moves on a commit that changes only mj-bots (or only an in
   put("crates/mj-core/tests/a.rs", "// t\n");
   commitAll("unrelated");
   expect(wasmSourcesCommit(root)).toEqual({ commit: c3, dirty: false });
-});
+  // git を 20 回ほど呼ぶ。push の検査で pytest 3 組と並ぶと既定の 5 秒を超えた（o43、2026-12-20）ので、上限だけ延ばす（確かめる中身は同じ）
+}, 30_000);
 
 it("wasmSourcesCommit is null without git", () => {
   expect(wasmSourcesCommit(root)).toEqual({ commit: null, dirty: false });
