@@ -115,7 +115,7 @@ export function table(seats: SeatSpec[], o: Partial<MatchOptions> & { rules?: Ga
 
 /** 全情報版を取り、牌譜の検査に通して、standins を返す */
 export function standinsOfLog(p: Player): unknown[] | undefined {
-  p.say({ type: "log", seat_key: p.key });
+  p.lobby({ type: "log" });
   const text = p.of("log").at(-1)!.text;
   expect(() => check_full_log(text)).not.toThrow();
   return JSON.parse(text.split("\n")[0]!).standins;

@@ -4,8 +4,8 @@ import type { GameLength, GameMessage, GameRules, TimeSetting } from "./game-pro
 import type { ReplyMeta } from "./game";
 import type { WinAt } from "./win-wait";
 
-/** やり取りの版（GAME_PROTOCOL の版）。サーバーと違えば始めない（第19版：友人戦の流れ、第20版：結果の窓 F2。§5.9） */
-export const ONLINE_PROTOCOL = 20;
+/** やり取りの版（GAME_PROTOCOL の版）。サーバーと違えば始めない（第19版：友人戦の流れ、第20版：結果の窓 F2、第22版：終わりの画面 F3。§5.9） */
+export const ONLINE_PROTOCOL = 22;
 
 /** ホストが席に置くもの（②-4）：AI（model が null なら RuleBot）か、空き（人を席から外す・AI を退かす） */
 export type SeatSet = { kind: "ai"; model: string | null } | { kind: "open" };
@@ -44,6 +44,23 @@ export interface ServerModel {
   forms: { rules: GameRules; length: GameLength }[];
 }
 
+/** この部屋で打った対局（② の一覧。新しいものが後ろ。部屋が残る間、1 部屋 ROOM_GAMES_MAX 局まで） */
+export interface RoomGame {
+  game_id: string;
+  rules: GameRules;
+  length: GameLength;
+  /** 終わった時刻（ISO 8601） */
+  ended_at: string;
+  /** finished は最後まで。ほかは途中で止まった（全員が切れた・サーバーを止めた・続けられなかった） */
+  end: string;
+  /** 牌譜を取れるか（止まった対局でエンジンが出せなかった時は false） */
+  log: boolean;
+}
+/** 1 部屋に覚える対局の数（古いものから忘れる） */
+export const ROOM_GAMES_MAX = 20;
+/** ③-5「もう 1 ゲーム！」を押せる秒（GAME_FRIEND_FLOW ③-5、Q6） */
+export const AGAIN_SECONDS = 10;
+
 /** 部屋の様子（② の画面はこれだけで描く。変わるたびに部屋の全員に届く） */
 export interface RoomView extends RoomForm {
   type: "room";
@@ -53,6 +70,7 @@ export interface RoomView extends RoomForm {
   members: PublicMember[];
   seats: PublicSeat[];
   state: "waiting" | "playing";
+  games: RoomGame[];
 }
 
 /** サーバー → 画面 */
@@ -73,8 +91,14 @@ export type OnlineMessage =
   | ({ type: "started"; seat: number } & RoomForm)
   /** 打っている対局に入室の鍵で戻った。続けて、それまでの行の update（from は 0）が来る */
   | ({ type: "resumed"; room: string; seat: number; over: boolean } & RoomForm)
+  /** ③-5「もう 1 ゲーム！」の残りの秒（10・9…0。サーバーが数える。対局に座っていた人だけに） */
+  | { type: "again_wait"; left: number }
+  /** ③-5 でそろわないと決まった（だれかが待機場所に戻った・切れた／代わりの打ち手がいた／10 秒が過ぎた。だれが押さなかったかは入れない） */
+  | { type: "again_off"; why: "left" | "standin" | "timeout" }
   | { type: "rejected"; message: string; action?: string }
-  | Extract<GameMessage, { type: "update" | "clock" | "win_wait" | "log" | "error" }>;
+  | Extract<GameMessage, { type: "update" | "clock" | "win_wait" | "error" }>
+  /** 全情報版の牌譜。game_id はどの対局か（② の一覧から頼んだ時と同じ） */
+  | { type: "log"; text: string; game_id?: string };
 
 /** 部屋に戻るための券（入室の鍵。この人だけのもの：ほかの人に見せない） */
 export interface Ticket {
@@ -240,8 +264,17 @@ export class OnlineClient {
   winOk(at: WinAt): void {
     this.mine({ type: "win_ok", kyoku_idx: at.kyoku_idx, event_idx: at.event_idx });
   }
-  log(): void {
-    this.mine({ type: "log" });
+  /** 全情報版の牌譜：game_id なしは今の部屋の最後の対局（終わってから）、ありは ② の一覧の対局 */
+  log(gameId?: string): void {
+    this.asMember(gameId === undefined ? { type: "log" } : { type: "log", game_id: gameId });
+  }
+  /** ③-5「もう 1 ゲーム！」 */
+  again(): void {
+    this.asMember({ type: "again" });
+  }
+  /** ③-5「待機場所に戻る」（押せる 10 秒の間なら、ほかの人にそろわないと知らせる） */
+  toLobby(): void {
+    this.asMember({ type: "to_lobby" });
   }
   /**
    * 対局の途中で自分からやめる：席をすぐ代わりの打ち手に渡してもらい、閉じる（送った順に届くので、閉じる前に届く）。券で戻れる。

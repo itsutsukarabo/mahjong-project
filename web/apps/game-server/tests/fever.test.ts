@@ -71,7 +71,7 @@ function play(seats: SeatSpec[], g: Found, o: Parameters<typeof table>[1] = {}) 
 /** 全情報版（対局が片付いてから取り、牌譜の検査に通す） */
 async function full(p: Player): Promise<Line[]> {
   await until(() => p.over(), "the game is closed");
-  p.say({ type: "log", seat_key: p.key });
+  p.lobby({ type: "log" });
   const text = p.of("log").at(-1)!.text;
   expect(() => check_full_log(text)).not.toThrow();
   return text.trim().split("\n").map((l) => JSON.parse(l) as Line);
@@ -326,8 +326,8 @@ describe("the waits of a fever game (GAME_PROTOCOL 5.6)", () => {
       const all = await full(ps[0]!);
       others.forEach((p, i) => {
         (p.lines() as Line[]).forEach((g, k) => hiddenParts(p.seat, g, all[k]!));
-        // 終わった後に部屋が待機に戻った知らせ（room）は数えない
-        const tail = p.got.slice(before[i]).filter((m) => m.type !== "log" && !(m.type === "room" && m.state === "waiting"));
+        // 終わった後に部屋が待機に戻った知らせ（room）と、③-5「もう 1 ゲーム！」の数え（again_wait・again_off）は数えない
+        const tail = p.got.slice(before[i]).filter((m) => m.type !== "log" && m.type !== "again_wait" && m.type !== "again_off" && !(m.type === "room" && m.state === "waiting"));
         expect(new Set(tail.map((m) => m.type)).size, tail.map((m) => m.type).join()).toBeLessThanOrEqual(2);
         expect(tail.every((m) => m.type === "update" || m.type === "clock")).toBe(true);
       });

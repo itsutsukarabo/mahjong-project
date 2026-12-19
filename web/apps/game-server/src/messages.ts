@@ -37,8 +37,12 @@ export type ClientMessage =
   | ({ type: "act"; seat_key: string; action: string; decision: number } & Times)
   | ({ type: "nuki"; seat_key: string; tiles: "all" | string[]; decision: number } & Times)
   | { type: "shown"; seat_key: string; decision: number }
-  /** 全情報版の牌譜（終わってからだけ） */
-  | { type: "log"; seat_key: string }
+  /** 全情報版の牌譜：game_id なしは部屋の最後の対局（終わってから）、ありは ② の一覧の対局（部屋のメンバーならだれでも） */
+  | { type: "log"; member_key: string; game_id?: string }
+  /** ③-5「もう 1 ゲーム！」（対局に座っていた人だけ、押せる 10 秒の間だけ） */
+  | { type: "again"; member_key: string }
+  /** ③-5「待機場所に戻る」 */
+  | { type: "to_lobby"; member_key: string }
   /** 結果の窓の OK（③-3。GAME_PROTOCOL §5.9）。OK のない窓・前の窓のものは捨てる */
   | { type: "win_ok"; seat_key: string; kyoku_idx: number; event_idx: number }
   /** 続けて時間切れで代わりの打ち手になった席を、次の判断から自分に戻す */
@@ -74,7 +78,9 @@ const FIELDS: Record<ClientMessage["type"], { need: string[]; may?: string[] }> 
   act: { need: ["seat_key", "action", "decision"], may: ["screen_ms", "mode_ms", "by"] },
   nuki: { need: ["seat_key", "tiles", "decision"], may: ["screen_ms", "mode_ms", "by"] },
   shown: { need: ["seat_key", "decision"] },
-  log: { need: ["seat_key"] },
+  log: { need: ["member_key"], may: ["game_id"] },
+  again: { need: ["member_key"] },
+  to_lobby: { need: ["member_key"] },
   win_ok: { need: ["seat_key", "kyoku_idx", "event_idx"] },
   back: { need: ["seat_key"] },
   leave: { need: ["seat_key"] },
@@ -143,7 +149,13 @@ export function parseClient(raw: string | Buffer): Parsed {
       break;
     case "stand":
     case "start":
+    case "again":
+    case "to_lobby":
       if (!str(v.member_key, 64)) return bad("member_key");
+      break;
+    case "log":
+      if (!str(v.member_key, 64)) return bad("member_key");
+      if (v.game_id !== undefined && !str(v.game_id, 64)) return bad("game_id");
       break;
     case "act":
     case "nuki":
@@ -163,7 +175,6 @@ export function parseClient(raw: string | Buffer): Parsed {
       for (const k of ["kyoku_idx", "event_idx"]) if (!int(v[k])) return bad(k);
       break;
     case "start_ok":
-    case "log":
     case "back":
     case "leave":
       if (!str(v.seat_key, 64)) return bad("seat_key");

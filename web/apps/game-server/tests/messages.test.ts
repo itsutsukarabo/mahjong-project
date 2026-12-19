@@ -30,7 +30,10 @@ describe("parseClient", () => {
       { type: "nuki", seat_key: KEY, tiles: "all", decision: 4 },
       { type: "nuki", seat_key: KEY, tiles: ["kita:tsumogiri", "kita"], decision: 4 },
       { type: "shown", seat_key: KEY, decision: 4 },
-      { type: "log", seat_key: KEY },
+      { type: "log", member_key: KEY },
+      { type: "log", member_key: KEY, game_id: "online-20261220-abcd" },
+      { type: "again", member_key: KEY },
+      { type: "to_lobby", member_key: KEY },
       { type: "win_ok", seat_key: KEY, kyoku_idx: 0, event_idx: 83 },
       { type: "back", seat_key: KEY },
       { type: "leave", seat_key: KEY },
@@ -54,6 +57,10 @@ describe("parseClient", () => {
     expect(ok({ type: "sit", member_key: KEY, seat: -1 }).ok).toBe(false);
     // 席の鍵で部屋の操作はできない（欄の名前から違う）
     expect(ok({ type: "start", seat_key: KEY })).toEqual({ ok: false, error: "unknown field seat_key" });
+    // 牌譜も入室の鍵で（F3：② の一覧から、座っていなかった人も取れる）。席の鍵では取れない
+    expect(ok({ type: "log", seat_key: KEY })).toEqual({ ok: false, error: "unknown field seat_key" });
+    expect(ok({ type: "log", member_key: KEY, game_id: "" })).toEqual({ ok: false, error: "bad game_id" });
+    expect(ok({ type: "again", member_key: KEY, seat: 0 })).toEqual({ ok: false, error: "unknown field seat" });
   });
   it("takes no waiting range from a screen: pacing is refused in every kind (one person could speed up or slow down the others)", () => {
     const pacing = { afterDiscard: [0, 0], turn: [0, 0], replacement: [0, 0] };

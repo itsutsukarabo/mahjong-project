@@ -28,7 +28,7 @@ describe("a game over the connections", () => {
         for (const e of p.lines()) if (e.type === "tsumo") expect(e.pai === "?").toBe(e.actor !== p.seat);
         expect(p.of("error")).toEqual([]);
         // 全情報版は終わってから
-        p.say({ type: "log", seat_key: p.key });
+        p.lobby({ type: "log" });
         const full = p.of("log")[0]!.text.trim().split("\n");
         expect(full).toHaveLength(p.lines().length);
         expect(full[0]).not.toContain("standin");
@@ -77,7 +77,7 @@ describe("a game over the connections", () => {
     start();
     start();
     expect(ps[0]!.of("rejected").at(-1)!.message).toBe("started");
-    ps[0]!.say({ type: "log", seat_key: ps[0]!.key });
+    ps[0]!.lobby({ type: "log" });
     expect(ps[0]!.of("rejected").at(-1)!.message).toMatch(/only after the game ends/);
     const late = new Player(hub);
     // 打っている間も部屋には入れる（見ているだけ：席には座れない）

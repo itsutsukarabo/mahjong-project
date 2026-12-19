@@ -7,7 +7,7 @@
 // - 送るのは、その人から見てよいものだけ。部屋の様子は名前・人か AI か・つながっているかだけ（鍵・プレイヤーの番号は出さない）。
 //   局の行は match.ts が、guard.ts の確かめを通ったものだけを、その席の受け口にだけ渡す。座っていない人には局の行を送らない
 import { createHash, randomInt, timingSafeEqual } from "node:crypto";
-import { ONLINE_PROTOCOL, type OnlineMessage } from "@mj/engine/online";
+import { AGAIN_SECONDS, ONLINE_PROTOCOL, type OnlineMessage, ROOM_GAMES_MAX, type RoomGame } from "@mj/engine/online";
 import { type Clock, realClock } from "@mj/engine/pacing";
 import { noSuchForm } from "./engine.ts";
 import { Match, type MatchOptions } from "./match.ts";
@@ -30,6 +30,8 @@ export interface HubOptions {
   lots?: (n: number) => number[];
   /** ③-1 の窓の時計（既定は実時間。局を進める時計とは分ける：テストが局の時計を替えても、窓は OK が届くまで待つ） */
   startClock?: Clock;
+  /** 1 部屋に覚える対局の数（既定は ROOM_GAMES_MAX。テストだけが替える） */
+  roomGames?: number;
   match: MatchOptions;
 }
 
@@ -129,8 +131,20 @@ export class Connection {
       case "set_rules":
       case "set_seat":
       case "pass_host":
-      case "start": {
+      case "start":
+      case "log":
+      case "again":
+      case "to_lobby": {
         if (!this.room || !this.member || !this.memberKeyHash || !keyMatches(m.member_key, this.memberKeyHash)) return this.reject("not your room");
+        if (m.type === "log") {
+          const g = this.hub.gameLog(this.room, m.game_id);
+          return typeof g === "string" ? this.reject(g) : this.send({ type: "log", text: g.text, ...(m.game_id !== undefined && { game_id: m.game_id }) });
+        }
+        if (m.type === "again") {
+          const why = this.hub.again(this.room, this.member);
+          return why ? this.reject(why) : undefined;
+        }
+        if (m.type === "to_lobby") return this.hub.toLobby(this.room);
         const why = this.hub.lobby(this, m);
         return why ? this.reject(why) : undefined;
       }
@@ -153,10 +167,6 @@ export class Connection {
           case "leave":
             match.quit(this.seat);
             return this.shut("left");
-          case "log": {
-            const text = match.log();
-            return text === null ? this.reject("the full log is given only after the game ends") : this.send({ type: "log", text });
-          }
         }
       }
     }
@@ -229,6 +239,13 @@ export class Connection {
 
 const rooms = (h: Hub) => h.rooms;
 
+/** ③-5「もう 1 ゲーム！」の待ち：押した席と、終える時に呼ぶもの（why が null ならそろった） */
+interface AgainWait {
+  /** 押すのを待っている人の席（AI の席は初めから押したものに数える） */
+  waiting: Set<number>;
+  end: (why: "left" | "standin" | "timeout" | null) => void;
+}
+
 /** ③-1 の窓：OK を待っている席と、そろった時に呼ぶもの */
 interface StartCheck {
   waiting: Set<number>;
@@ -244,6 +261,9 @@ export class Hub {
   /** 走っている対局（③-1 の窓の間は入らない） */
   private live = new WeakSet<Room>();
   private checks = new WeakMap<Room, StartCheck>();
+  private agains = new WeakMap<Room, AgainWait>();
+  /** この部屋で打った対局と牌譜（部屋が残る間。古いものから忘れる：ROOM_GAMES_MAX） */
+  private games = new WeakMap<Room, (RoomGame & { text: string | null })[]>();
   private running = new Set<Match>();
   readonly rooms: Rooms;
   readonly opts: HubOptions;
@@ -278,6 +298,8 @@ export class Hub {
       if (c.seat >= 0 && this.inMatch(room)) this.matches.get(room)?.leave(c.seat);
       // ③-1 の窓の間に切れた人の OK は待たない（配牌から切れた席として扱う）
       if (c.seat >= 0) this.startOk(room, c.seat);
+      // ③-5 の待ちの間に切れた人は戻らないものとして、そろわないと知らせる（待機場所に戻ったのと同じ）
+      if (c.seat >= 0) this.agains.get(room)?.end("left");
     }
     this.broadcastRoom(room);
   }
@@ -315,6 +337,8 @@ export class Hub {
     const me = c.member!;
     if (room.state !== "waiting") return "started";
     const host = me.id === room.host;
+    // ③-5 の待ちの間に席・ルールを変えた・始めた：その人は待機場所に戻っている。もう 1 ゲームはそろわない
+    if (m.type !== "pass_host") this.agains.get(room)?.end("left");
     /** 部屋の様子の後に送るもの（画面は部屋の様子で知らせの字を描き直すので、その後に） */
     let after = () => {};
     switch (m.type) {
@@ -436,9 +460,82 @@ export class Hub {
     await match.run();
     this.running.delete(match);
     this.live.delete(room);
+    this.keepGame(room, match);
     // 待機部屋に戻る（座っていた人は座ったまま。部屋の寿命は最後の入室から数えたまま：GAME_FRIEND_FLOW §1.1）
     room.state = "waiting";
     this.broadcastRoom(room);
+    if (match.over) await this.waitAgain(room, match);
+  }
+
+  /** 終わった・止まった対局を部屋の一覧に入れる（新しいものが後ろ。ROOM_GAMES_MAX を超えたら古いものから忘れる） */
+  private keepGame(room: Room, match: Match): void {
+    const r = match.result;
+    if (!r) return;
+    const list = this.games.get(room) ?? [];
+    list.push({ game_id: r.game_id, rules: r.rules, length: r.length, ended_at: r.ended_at, end: r.end, log: r.log !== null, text: r.log });
+    this.games.set(room, list.slice(-(this.opts.roomGames ?? ROOM_GAMES_MAX)));
+  }
+
+  /** 牌譜：game_id なしは部屋の最後の対局（終わってから）、ありは一覧の対局。なければ断る理由 */
+  gameLog(room: Room, gameId: string | undefined): { text: string } | string {
+    const list = this.games.get(room) ?? [];
+    if (gameId === undefined) {
+      const m = this.matches.get(room);
+      const text = m?.log() ?? null;
+      return text === null ? "the full log is given only after the game ends" : { text };
+    }
+    const g = list.find((x) => x.game_id === gameId);
+    if (!g) return "no such game";
+    return g.text === null ? "no log for this game" : { text: g.text };
+  }
+
+  /**
+   * ③-5「もう 1 ゲーム！」の待ち（GAME_FRIEND_FLOW ③-5、GAME_PROTOCOL §5.9）。終局の update を送った時から 10 秒、残りを again_wait で送る。
+   * 人の席の全員が押せば（AI の席は押したものに数える）、くじを引き直して OK のない ③-1（start_check {ok: false}）。ルールは前のまま。
+   * 終局の時に代わりの打ち手か切れた人がいれば、待たずに again_off {why: "standin"}。だれかが戻った・切れた・席やルールを変えたら "left"、10 秒で "timeout"
+   */
+  private async waitAgain(room: Room, match: Match): Promise<void> {
+    const people = room.seats.flatMap((s, i) => (s.kind === "human" ? [i] : []));
+    if (match.anyAway() || people.some((i) => !(room.seats[i] as { connected: boolean }).connected)) return this.toSeated(room, { type: "again_off", why: "standin" });
+    let why: "left" | "standin" | "timeout" | null | undefined;
+    let wake!: () => void;
+    const settled = new Promise<void>((r) => (wake = r));
+    const w: AgainWait = {
+      waiting: new Set(people),
+      // そろわない知らせは決まったその場で送る（ホストが ② から始めた時に、新しい ③-1 の窓より後に届かないように）
+      end: (x) => {
+        if (why !== undefined) return;
+        why = x;
+        this.agains.delete(room);
+        if (x !== null) this.toSeated(room, { type: "again_off", why: x });
+        wake();
+      },
+    };
+    this.agains.set(room, w);
+    const t0 = this.clock.now();
+    for (let left = AGAIN_SECONDS; left >= 0 && why === undefined; left--) {
+      this.toSeated(room, { type: "again_wait", left });
+      if (left > 0) await Promise.race([settled, this.clock.sleep(t0 + (AGAIN_SECONDS - left + 1) * 1000 - this.clock.now())]);
+    }
+    w.end("timeout");
+    // そろった：くじを引き直して OK のない ③-1。エンジンが断った時（起きない見込み）は、そろわないと知らせる
+    if (why === null && this.start(room, false)) this.toSeated(room, { type: "again_off", why: "left" });
+  }
+
+  /** 「もう 1 ゲーム！」：対局に座っていた人だけ、待ちの間だけ。できなければ理由 */
+  again(room: Room, member: Member): string | null {
+    const w = this.agains.get(room);
+    if (!w) return "the time to play again is over";
+    const seat = this.rooms.seatOfMember(room, member);
+    if (seat < 0) return "you did not play this game";
+    w.waiting.delete(seat);
+    if (!w.waiting.size) w.end(null);
+    return null;
+  }
+
+  /** 「待機場所に戻る」：待ちの間なら、そろわないと全員に知らせる（押した人の画面は自分で ② に替える） */
+  toLobby(room: Room): void {
+    this.agains.get(room)?.end("left");
   }
 
   /** ③-1 の窓の間に戻った人に、窓を送り直す */
@@ -483,6 +580,7 @@ export class Hub {
         seats: pub.seats.map((s) => ({ ...s, standin: match?.standingIn(s.seat, c.seat) ?? false })),
         state: room.state,
         ...form(room),
+        games: (this.games.get(room) ?? []).map(({ text: _, ...g }) => g),
       });
   }
 }

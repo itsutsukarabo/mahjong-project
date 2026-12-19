@@ -117,9 +117,9 @@ describe("making a room", () => {
   });
 });
 
-/** 時刻・乱数の塩に関わる欄を除いた、届いた中身（持ち時間の clock は時刻そのものなので除く） */
+/** 時刻・乱数の塩に関わる欄を除いた、届いた中身（持ち時間の clock と、終わった後の ③-5 の数え〔実時間〕は時刻そのものなので除く） */
 const content = (p: Player) =>
-  p.got.filter((m) => m.type !== "clock" && m.type !== "log").map((m) => JSON.stringify(m).replace(/"(game_id|seat_key|member_key|room|code|wall_commit|wall_salt)":"[^"]*"/g, '"$1":""'));
+  p.got.filter((m) => m.type !== "clock" && m.type !== "log" && m.type !== "again_wait" && m.type !== "again_off").map((m) => JSON.stringify(m).replace(/"(game_id|seat_key|member_key|room|code|wall_commit|wall_salt|ended_at)":"[^"]*"/g, '"$1":""'));
 /** 打ち手だけを包む */
 const wrapped = (choose: (o: Opponent, i: Parameters<Opponent["choose"]>[0]) => Promise<string>, waits = new AiWaits()): Served => ({
   list: models.list,
@@ -138,7 +138,7 @@ describe("games with a learned model", () => {
     await Promise.all(ps.map((p) => p.ended));
     await until(() => ps[0]!.over(), "closed");
     expect(logs).toEqual([]);
-    ps[0]!.say({ type: "log", seat_key: ps[0]!.key });
+    ps[0]!.lobby({ type: "log" });
     const text = ps[0]!.of("log")[0]!.text;
     expect(() => check_full_log(text)).not.toThrow();
     const start0 = JSON.parse(text.split("\n")[0]!) as { players: { name: string }[]; standins?: unknown };
@@ -187,7 +187,7 @@ describe("games with a learned model", () => {
       thinking!();
       await a.ended;
       await until(() => a.over(), "closed");
-      a.say({ type: "log", seat_key: a.key });
+      a.lobby({ type: "log" });
       const standins = (JSON.parse(a.of("log")[0]!.text.split("\n")[0]!) as { standins: { seat: number; by: string }[] }).standins;
       expect(standins.map((s) => [s.seat, s.by])).toEqual([[1, "RuleBot"]]);
     }
@@ -209,7 +209,7 @@ describe("when the model cannot answer", () => {
     }
     expect(t.logs.join()).toContain("boom");
     // 途中で止まった対局の牌譜は渡さない
-    t.ps[0]!.say({ type: "log", seat_key: t.ps[0]!.key });
+    t.ps[0]!.lobby({ type: "log" });
     expect(t.ps[0]!.of("log")).toEqual([]);
     await Promise.all(fine.ps.map((p) => p.ended));
     expect(fine.logs).toEqual([]);

@@ -205,7 +205,6 @@ export class Match {
 
   /** 記録に残す。log がなければ、今の時点までの牌譜をエンジンに出させる（エンジンが壊れていれば、牌譜なしで残す） */
   private keep(end: GameEnd, log: string | null = null): void {
-    if (!this.opts.record) return;
     if (log === null)
       try {
         log = this.session.server_log(this.standinRows());
@@ -213,7 +212,17 @@ export class Match {
         this.opts.log?.(`match ${this.gameId}: no log (${e instanceof Error ? e.message : String(e)})`);
       }
     const { rules, length } = this.room;
-    this.opts.record({ game_id: this.gameId, rules, length, started_at: this.startedAt, ended_at: new Date().toISOString(), end, log, timing: `${this.timing.map((l) => JSON.stringify(l)).join("\n")}\n` });
+    const ended_at = new Date().toISOString();
+    this.result = { game_id: this.gameId, rules, length, ended_at, end, log };
+    this.opts.record?.({ game_id: this.gameId, rules, length, started_at: this.startedAt, ended_at, end, log, timing: `${this.timing.map((l) => JSON.stringify(l)).join("\n")}\n` });
+  }
+
+  /** 終わった・止まった対局（② の「この部屋で打った対局」に入れる。牌譜は全情報版）。走っている間は null */
+  result: { game_id: string; rules: Room["rules"]; length: Room["length"]; ended_at: string; end: GameEnd; log: string | null } | null = null;
+
+  /** 終局の時に、代わりの打ち手が打っている人の席か、切れている人の席があるか（③-5 の「もう 1 ゲーム！」をすぐ「そろわない」にする） */
+  anyAway(): boolean {
+    return this.seats.some((x) => this.gone.has(x) || this.away.has(x));
   }
 
   /** 途中で止めて、そこまでを残す */

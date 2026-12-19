@@ -204,7 +204,7 @@ describe("the games", () => {
       await Promise.all(ps.map((p) => p.ended));
       await until(() => got.length === 1, "recorded");
       const g = got[0]!;
-      ps[0]!.say({ type: "log", seat_key: ps[0]!.key });
+      ps[0]!.lobby({ type: "log" });
       expect(g).toMatchObject({ rules, length, end: "finished", log: ps[0]!.of("log")[0]!.text });
       expect(() => check_full_log(g.log!)).not.toThrow();
       const [head, ...lines] = rows(g.timing) as unknown as [Record<string, unknown>, ...{ decision: number; kyoku_idx: number | null; event_idx: number | null; seat: number; by: string; action: string; side_ms?: number; infer_ms?: number }[]];
@@ -281,7 +281,7 @@ describe("the games", () => {
       expect(told.join(), end).toContain(`match ${got[0]!.game_id} stopped`);
       for (const p of ps as Player[]) {
         expect(JSON.stringify(p.got)).not.toMatch(/wall_salt|mj-timing/);
-        p.say({ type: "log", seat_key: p.key });
+        p.lobby({ type: "log" });
         expect(p.of("log")).toEqual([]);
       }
     }

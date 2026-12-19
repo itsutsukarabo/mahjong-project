@@ -3,10 +3,10 @@
 // ③-1 開始の知らせの窓（OK を待つ・15 秒・OK のない席は始めから代わりの打ち手）、対局の後は待機部屋に戻る、合言葉、拒み続けたら切る
 import { randomBytes } from "node:crypto";
 import { ManualClock } from "@mj/engine/manual-clock";
-import { ONLINE_PROTOCOL } from "@mj/engine/online";
+import { AGAIN_SECONDS, ONLINE_PROTOCOL, ROOM_GAMES_MAX } from "@mj/engine/online";
 import { NO_PACING } from "@mj/engine/pacing";
 import { describe, expect, it } from "vitest";
-import { Hub, type HubOptions, START_OK_SECONDS, type ServerMessage } from "../src/hub.ts";
+import { Hub, type HubOptions, START_OK_SECONDS, START_QUIET_SECONDS, type ServerMessage } from "../src/hub.ts";
 import { Budget } from "../src/messages.ts";
 import { Rooms } from "../src/rooms.ts";
 import { Player, tick, until } from "./player.ts";
@@ -77,6 +77,7 @@ describe("hub: entering and the room", () => {
       rules: "tenhou-sanma",
       length: "single",
       time: { enabled: true, per_action: 3, reserve: 20 },
+      games: [],
     });
     expect(friend.last()).toEqual(host.last());
     for (const secret of [friend.me.key, friend.me.player]) expect(JSON.stringify(host.got)).not.toContain(secret);
@@ -330,11 +331,195 @@ describe("hub: the start window (③-1) and back to the room", () => {
     expect(b2.of("update")[0]!.from).toBe(0);
     await Promise.all([a.ended, b2.ended]);
     await until(() => a.of("room").at(-1)!.state === "waiting", "back to the room");
-    // 牌譜は、終わった後も席の鍵で取れる
-    b2.say({ type: "log", seat_key: b2.key });
+    // 牌譜は、終わった後も入室の鍵で取れる
+    b2.lobby({ type: "log" });
     expect(b2.of("log")).toHaveLength(1);
     const before = a.of("start_check").length;
     a.lobby({ type: "start" });
     expect(a.of("start_check")).toHaveLength(before + 1);
+  });
+});
+
+describe("hub: the end screen (③-5): play again, back to the room, the games of this room", () => {
+  /** 人 2 人と AI 1 席の部屋（主が席 0、友人が席 1）。③-5 の待ちは startClock で進める。続けて打つので受け口の数の上限は外す（上限は上のテスト） */
+  const seated = (opts: Partial<HubOptions> = {}) => {
+    const clock = new ManualClock();
+    const s = setup({ startClock: clock, budget: () => new Budget(1e6, 1e6), ...opts });
+    const a = new Player(s.hub);
+    const b = new Player(s.hub);
+    a.say({ type: "create", name: "主", player: a.player });
+    a.lobby({ type: "set_rules", rules: "tenhou-sanma", length: "single", time: TIME });
+    b.say({ type: "enter", room: a.room, name: "友人", player: b.player });
+    a.lobby({ type: "sit", seat: 0 });
+    b.lobby({ type: "sit", seat: 1 });
+    a.lobby({ type: "set_seat", seat: 2, spec: { kind: "ai", model: null } });
+    return { hub: s.hub, clock, a, b };
+  };
+  const overs = (p: Player) => p.of("update").filter((u) => u.over).length;
+  /** 1 局目を最後まで打ち、③-5 の待ちが始まるまで */
+  const firstGame = async (x: ReturnType<typeof seated>) => {
+    x.a.lobby({ type: "start" });
+    await Promise.all([x.a.ended, x.b.ended]);
+    await until(() => x.a.of("again_wait").length === 1 && x.b.of("again_wait").length === 1, "the play-again wait");
+  };
+
+  it("when everyone presses, the seats are drawn again and the next game starts with the quiet window (no OK, 2 seconds); the rules stay", async () => {
+    let draws = 0;
+    const x = seated({ lots: (n) => (draws++ === 0 ? Array.from({ length: n }, (_, i) => i) : [1, 0, 2]) });
+    const { a, b, clock } = x;
+    await firstGame(x);
+    expect(a.of("again_wait")).toEqual([{ type: "again_wait", left: AGAIN_SECONDS }]);
+    expect(a.of("room").at(-1)!.state).toBe("waiting");
+    a.lobby({ type: "again" });
+    await tick(5);
+    expect(a.of("start_check")).toHaveLength(1);
+    b.lobby({ type: "again" });
+    await until(() => a.of("start_check").length === 2, "the second window");
+    // 2 回目の ③-1：OK なし・くじの後の席
+    expect(a.of("start_check")[1]).toEqual({ type: "start_check", ok: false, seats: [{ seat: 0, kind: "human", member: 1, name: "友人" }, { seat: 1, kind: "human", member: 0, name: "主" }, { seat: 2, kind: "ai", member: null, name: null }] });
+    expect(a.of("again_off")).toEqual([]);
+    expect(a.of("start_wait").map((m) => m.left).slice(-1)).toEqual([START_QUIET_SECONDS]);
+    for (let i = 0; i < START_QUIET_SECONDS; i++) await clock.advance(1000);
+    await until(() => a.of("started").length === 2, "the second game started");
+    expect(a.of("started")[1]).toMatchObject({ seat: 1, rules: "tenhou-sanma", length: "single", time: TIME });
+    expect(b.of("started")[1]!.seat).toBe(0);
+    await until(() => overs(a) === 2 && overs(b) === 2, "the second game ended");
+    // 一覧は 2 局。どちらの牌譜も game_id で取れる
+    await until(() => a.of("room").at(-1)!.games.length === 2, "two games in the room");
+    const games = a.of("room").at(-1)!.games;
+    expect(games.map((g) => [g.rules, g.length, g.end, g.log])).toEqual([["tenhou-sanma", "single", "finished", true], ["tenhou-sanma", "single", "finished", true]]);
+    expect(new Set(games.map((g) => g.game_id)).size).toBe(2);
+    for (const g of games) {
+      b.lobby({ type: "log", game_id: g.game_id });
+      expect(b.of("log").at(-1)).toMatchObject({ type: "log", game_id: g.game_id });
+      expect(JSON.parse(b.of("log").at(-1)!.text.split("\n")[0]!).game_id).toBe(g.game_id);
+    }
+  });
+
+  it("an AI seat counts as pressed: one person and two AIs start again with one press", async () => {
+    const clock = new ManualClock();
+    const s = setup({ startClock: clock, budget: () => new Budget(1e6, 1e6) });
+    const a = new Player(s.hub);
+    a.say({ type: "create", name: "主", player: a.player });
+    a.lobby({ type: "set_rules", rules: "tenhou-sanma", length: "single", time: TIME });
+    a.lobby({ type: "sit", seat: 0 });
+    for (const seat of [1, 2]) a.lobby({ type: "set_seat", seat, spec: { kind: "ai", model: null } });
+    a.lobby({ type: "start" });
+    await a.ended;
+    await until(() => a.of("again_wait").length === 1, "the play-again wait");
+    a.lobby({ type: "again" });
+    await until(() => a.of("start_check").length === 2, "the second window");
+    expect(a.of("start_check").map((m) => m.ok)).toEqual([true, false]);
+  });
+
+  it("in 10 seconds without everyone: the seconds come from the server, then again_off timeout; a late press is refused", async () => {
+    const x = seated();
+    const { a, b, clock } = x;
+    await firstGame(x);
+    a.lobby({ type: "again" });
+    for (let i = 0; i < AGAIN_SECONDS; i++) await clock.advance(1000);
+    for (const p of [a, b]) {
+      expect(p.of("again_wait").map((m) => m.left)).toEqual([10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0]);
+      expect(p.of("again_off")).toEqual([{ type: "again_off", why: "timeout" }]);
+    }
+    b.lobby({ type: "again" });
+    expect(b.of("rejected").at(-1)!.message).toBe("the time to play again is over");
+    expect(a.of("start_check")).toHaveLength(1);
+    // そろわなかった後も ② から始められる
+    a.lobby({ type: "start" });
+    expect(a.of("start_check")).toHaveLength(2);
+  });
+
+  it("back to the room (to_lobby) tells everyone at once, without waiting for 10 seconds; so does a person who goes", async () => {
+    const x = seated();
+    const { a, b } = x;
+    await firstGame(x);
+    a.lobby({ type: "again" });
+    b.lobby({ type: "to_lobby" });
+    for (const p of [a, b]) expect(p.of("again_off")).toEqual([{ type: "again_off", why: "left" }]);
+    expect(a.of("again_wait")).toHaveLength(1);
+    // 待ちの外の to_lobby は何もしない
+    b.lobby({ type: "to_lobby" });
+    expect(a.of("again_off")).toHaveLength(1);
+    expect(b.of("rejected")).toEqual([]);
+
+    const y = seated();
+    await firstGame(y);
+    y.b.conn.gone();
+    expect(y.a.of("again_off")).toEqual([{ type: "again_off", why: "left" }]);
+  });
+
+  it("a game that ended with a stand-in playing for a person: again_off standin at once, no seconds", async () => {
+    const x = seated();
+    const { hub, a, b, clock } = x;
+    b.autoStart = false;
+    a.lobby({ type: "start" });
+    await tick(5);
+    for (let i = 0; i < START_OK_SECONDS; i++) await clock.advance(1000);
+    await clock.advance(5000);
+    await Promise.all([a.ended, b.ended]);
+    await until(() => a.of("again_off").length === 1, "told");
+    for (const p of [a, b]) {
+      expect(p.of("again_off")).toEqual([{ type: "again_off", why: "standin" }]);
+      expect(p.of("again_wait")).toEqual([]);
+    }
+    a.lobby({ type: "again" });
+    expect(a.of("rejected").at(-1)!.message).toBe("the time to play again is over");
+    void hub;
+  });
+
+  it("the host starting from the room during the wait: everyone hears again_off before the new window", async () => {
+    const x = seated();
+    const { a, b } = x;
+    await firstGame(x);
+    a.lobby({ type: "start" });
+    const order = b.got.filter((m) => m.type === "again_off" || m.type === "start_check").map((m) => m.type);
+    expect(order).toEqual(["start_check", "again_off", "start_check"]);
+    expect(b.of("start_check")[1]!.ok).toBe(true);
+  });
+
+  it("logs: a member who did not sit can take any game of the room; a made-up game_id and the log before the end are refused", async () => {
+    const x = seated();
+    const { hub, a, b } = x;
+    const watcher = new Player(hub);
+    watcher.say({ type: "enter", room: a.room, name: "見る人", player: watcher.player });
+    a.lobby({ type: "start" });
+    await until(() => a.of("update").length > 0, "playing");
+    watcher.lobby({ type: "log" });
+    expect(watcher.of("rejected").at(-1)!.message).toBe("the full log is given only after the game ends");
+    await Promise.all([a.ended, b.ended]);
+    await until(() => watcher.of("room").at(-1)!.games.length === 1, "the game in the list");
+    const [g] = watcher.of("room").at(-1)!.games;
+    watcher.lobby({ type: "log", game_id: g!.game_id });
+    watcher.lobby({ type: "log" });
+    const [byId, last] = watcher.of("log");
+    expect(byId!.text).toBe(last!.text);
+    watcher.lobby({ type: "log", game_id: "online-00000000000000-00000000" });
+    expect(watcher.of("rejected").at(-1)!.message).toBe("no such game");
+    // ほかの部屋の人は、game_id を知っていても取れない（入室の鍵が違う）
+    const other = seated();
+    other.a.lobby({ type: "log", game_id: g!.game_id });
+    expect(other.a.of("rejected").at(-1)!.message).toBe("no such game");
+  });
+
+  it(`the room keeps the last games (${ROOM_GAMES_MAX} on the server; 3 here), the newest at the end`, async () => {
+    const clock = new ManualClock();
+    const s = setup({ startClock: clock, roomGames: 3, budget: () => new Budget(1e6, 1e6) });
+    const a = new Player(s.hub);
+    a.say({ type: "create", name: "主", player: a.player });
+    a.lobby({ type: "set_rules", rules: "tenhou-sanma", length: "single", time: TIME });
+    a.lobby({ type: "sit", seat: 0 });
+    for (const seat of [1, 2]) a.lobby({ type: "set_seat", seat, spec: { kind: "ai", model: null } });
+    const ids: string[] = [];
+    for (let k = 1; k <= 4; k++) {
+      a.lobby({ type: "start" });
+      await until(() => overs(a) === k && a.of("again_wait").length === k, `game ${k}`);
+      a.lobby({ type: "to_lobby" });
+      a.lobby({ type: "log" });
+      ids.push(JSON.parse(a.of("log").at(-1)!.text.split("\n")[0]!).game_id);
+    }
+    expect(a.of("room").at(-1)!.games.map((g) => g.game_id)).toEqual(ids.slice(1));
+    a.lobby({ type: "log", game_id: ids[0] });
+    expect(a.of("rejected").at(-1)!.message).toBe("no such game");
   });
 });
