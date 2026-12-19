@@ -71,7 +71,9 @@ class Repos:
             self.env["PATH"] = str(Path(BASH).parent) + os.pathsep + self.env["PATH"]
         self.env |= {
             "MJ_PUSH_LOCK": self.lock.as_posix(),
-            "MJ_PUSH_POLL": "1",
+            # 待つ間隔は短く（本物は 15 秒・2 秒。テストの時間の大半が待ちだった。2026-12-19）
+            "MJ_PUSH_POLL": "0.3",
+            "MJ_PUSH_CHECK_POLL": "0.3",
             "MJ_PUSH_WT_ROOT": self.wt_root.as_posix(),
             "MJ_PUSH_DISK_MIN_GB": "0",
             "MJ_PUSH_FREE_MB_FILE": self.free.as_posix(),

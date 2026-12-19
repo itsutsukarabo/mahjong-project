@@ -25,6 +25,7 @@ MAX_CHECKS="${MJ_PUSH_MAX_CHECKS:-2}"        # 鍵の外で同時に回す検査
 MEM_KEEP_GB=8                                # 検査の間も残す空きメモリ（D-167）
 CHECK_PEAK_GB=11                             # 検査 1 つの一番大きいときのメモリ（実測 11.00 GB。check.sh の回し方を変えたら測り直す。DEV_SETUP §6.2.5）
 MEM_STOP_MB=9728                             # 検査の間に空きがこれ（9.5 GB ＝ 8 GB ＋ 余裕 1.5 GB）を割ったら、検査を止める
+CHECK_POLL="${MJ_PUSH_CHECK_POLL:-2}"       # 検査の間に空きのメモリを見る間隔（秒。テストは短くする）
 MEM_GRACE="${MJ_PUSH_MEM_GRACE:-15}"         # 後から始めた検査がほかにあるとき、先の検査はその検査が止まり空きが戻るのを、空きが減ってからこの秒数だけ待つ（8 GB を割ったら待たない）
 MEM_STOPS_MAX=5                              # 空きメモリのために止めてやり直す回数の上限
 DISK_MIN_GB="${MJ_PUSH_DISK_MIN_GB:-12}"     # push 用の作業フォルダのある所の空き。足りなければ止まる（target と .venv で 8 GB くらい）
@@ -280,7 +281,7 @@ run_check() {
   MJ_CHECK_LOGS="$LOGS" nice -n "$up" bash -c 'cd "$1" && exec bash tools/check.sh > >(tee "$MJ_CHECK_LOGS/check.log") 2>&1' _ "$WT" &
   CHILD=$!
   while kill -0 "$CHILD" 2>/dev/null; do
-    sleep 2
+    sleep "$CHECK_POLL"
     f="$(free_mb_fast)"
     if [ -z "$f" ] || [ "$f" -ge "$MEM_STOP_MB" ]; then
       since="" newer=""
