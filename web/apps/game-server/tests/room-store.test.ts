@@ -1,0 +1,237 @@
+// 待機中の部屋と成績をファイルに残す（src/room-store.ts、GAME_UI §10.2.21 の F4）：書いて読むと同じ、鍵そのもの・プレイヤーの番号そのものは入らない、
+// 中身が同じなら書かない、書いている途中で落ちても前のものが読める、24 時間を過ぎた部屋は起動の時に消える、消すのは自分の形のフォルダだけ、
+// 読めない room.json は残して部屋を作らない、成績の行の壊れた行は飛ばす、配る画面のフォルダと重なれば起動しない
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { RoomStore, type StatLine } from "../src/room-store.ts";
+import { type Room, Rooms } from "../src/rooms.ts";
+
+const DAY = 86_400_000;
+let top: string;
+let dir: string;
+let said: string[];
+let now: number;
+beforeEach(() => {
+  top = mkdtempSync(join(tmpdir(), "mj-room-store-"));
+  dir = join(top, "rooms");
+  said = [];
+  now = Date.parse("2026-12-20T00:00:00Z");
+});
+afterEach(() => rmSync(top, { recursive: true, force: true }));
+
+const store = (o: { pages?: string | null; idleMs?: number } = {}) => new RoomStore(dir, { pages: o.pages ?? null, log: (l) => said.push(l), clock: () => now, idleMs: o.idleMs ?? DAY });
+
+/** 部屋を作る：ホスト（席 0）・友人（席 1）・AI（席 2、モデル x）。鍵とプレイヤーの番号も返す */
+function makeRoom(): { rooms: Rooms; room: Room; keys: string[]; players: string[] } {
+  const rooms = new Rooms(() => now);
+  const players = ["a".repeat(32), "b".repeat(32)];
+  const made = rooms.create("主", players[0]!);
+  if (!made.ok) throw new Error(made.reason);
+  const room = made.value.room;
+  const entered = rooms.enter(room.code, "友人", players[1]!);
+  if (!entered.ok) throw new Error(entered.reason);
+  room.rules = "fever-sanma";
+  room.time = { enabled: true, per_action: 5, reserve: 30 };
+  rooms.sit(room, made.value.member, 0);
+  rooms.sit(room, entered.value.member, 1);
+  rooms.setSeat(room, 2, { kind: "ai", model: "x" });
+  room.host = 1;
+  return { rooms, room, keys: [made.value.memberKey, entered.value.memberKey], players };
+}
+const GAMES = [{ game_id: "online-20261220000000-0123abcd", rules: "fever-sanma" as const, length: "single" as const, ended_at: "2026-12-20T00:00:00.000Z", end: "finished" as const }];
+const LINE: StatLine = { game_id: GAMES[0]!.game_id, rules: "fever-sanma", length: "single", ended_at: GAMES[0]!.ended_at, seats: [{ seat: 0, member: 0, name: "主", score: 30, rank: 1, standin: false }, { seat: 1, member: 1, name: "友人", score: -10, rank: 2, standin: true }] };
+
+describe("room-store", () => {
+  it("writes and reads back the same room: members with the hashes, host, rules, time, seats and games; no key or player number itself in the file", async () => {
+    const { room, keys, players } = makeRoom();
+    const s = store();
+    s.save(room, GAMES);
+    s.addStats(room, LINE);
+    await s.idle();
+    const text = readFileSync(join(dir, room.code, "room.json"), "utf8");
+    for (const secret of [...keys, ...players]) expect(text).not.toContain(secret);
+    expect(readdirSync(join(dir, room.code)).sort()).toEqual(["room.json", "stats.jsonl"]);
+    const back = store().loaded;
+    expect(back).toHaveLength(1);
+    const r = back[0]!;
+    expect(r.games).toEqual(GAMES);
+    expect(r.stats).toEqual([LINE]);
+    expect({ ...r.room, members: r.room.members.map((m) => ({ ...m, key: m.key.toString("hex"), player: m.player.toString("hex") })) }).toEqual({
+      ...room,
+      // 戻るまでは、だれもつながっていない。席の鍵は戻った時に渡し直す（それまでは、どの鍵でも打てない）
+      members: room.members.map((m) => ({ ...m, key: m.key.toString("hex"), player: m.player.toString("hex"), connected: false })),
+      seats: room.seats.map((x) => (x.kind === "human" ? { ...x, key: null, connected: false } : x)),
+      state: "waiting",
+    });
+    expect(s.summary()).toEqual({ rooms: 1, saved: 2, failed: 0 });
+  });
+
+  it("a room that was playing is written as waiting (after a restart the games do not go on: GAME_FRIEND_FLOW §6.1 the 5)", async () => {
+    const { room } = makeRoom();
+    room.state = "playing";
+    const s = store();
+    s.save(room, []);
+    await s.idle();
+    expect(store().loaded[0]!.room.state).toBe("waiting");
+  });
+
+  it("does not write again when nothing it keeps has changed (someone came or went)", async () => {
+    const { room } = makeRoom();
+    const s = store();
+    s.save(room, []);
+    await s.idle();
+    const at = join(dir, room.code, "room.json");
+    writeFileSync(at, readFileSync(at, "utf8").replace('"主"', '"主"  '));
+    room.members[0]!.connected = true;
+    if (room.seats[0]!.kind === "human") room.seats[0]!.connected = true;
+    s.save(room, []);
+    await s.idle();
+    expect(readFileSync(at, "utf8")).toContain('"主"  ');
+    expect(s.summary().saved).toBe(1);
+    room.members[0]!.name = "主2";
+    s.save(room, []);
+    await s.idle();
+    expect(readFileSync(at, "utf8")).toContain('"主2"');
+  });
+
+  it("a crash while writing leaves the last room.json readable (the half-written file is the temporary one)", async () => {
+    const { room } = makeRoom();
+    const s = store();
+    s.save(room, GAMES);
+    await s.idle();
+    writeFileSync(join(dir, room.code, "room.json.tmp"), '{"format":"mj-room/1","co');
+    const back = store().loaded;
+    expect(back.map((r) => [r.room.code, r.games])).toEqual([[room.code, GAMES]]);
+    expect(said).toEqual([]);
+  });
+
+  it("a folder with only the temporary file (a crash before the first room.json) is removed at start", () => {
+    const code = "0123456789ABCDEF";
+    mkdirSync(join(dir, code), { recursive: true });
+    writeFileSync(join(dir, code, "room.json.tmp"), "{");
+    const s = store();
+    expect(s.loaded).toEqual([]);
+    return s.idle().then(() => expect(existsSync(join(dir, code))).toBe(false));
+  });
+
+  it("rooms past 24 hours since the last entry are removed at start; the others are loaded", async () => {
+    const old = makeRoom().room;
+    const fresh = makeRoom().room;
+    const s = store();
+    s.save(old, []);
+    s.addStats(old, LINE);
+    now += DAY / 2;
+    fresh.touchedAt = now;
+    s.save(fresh, []);
+    await s.idle();
+    now += DAY / 2;
+    const t = store();
+    expect(t.loaded.map((r) => r.room.code)).toEqual([fresh.code]);
+    await t.idle();
+    expect(readdirSync(dir)).toEqual([fresh.code]);
+  });
+
+  it("removes only folders of its own shape: a folder with an unknown file, an odd name, or another format is left alone and told", async () => {
+    const { room } = makeRoom();
+    const s = store();
+    s.save(room, []);
+    await s.idle();
+    writeFileSync(join(dir, room.code, "notes.txt"), "mine");
+    const odd = join(dir, "not-a-room");
+    mkdirSync(odd);
+    const other = "ABCDEFGHJKMNPQRS";
+    mkdirSync(join(dir, other));
+    writeFileSync(join(dir, other, "room.json"), JSON.stringify({ format: "something-else/1", code: other }));
+    now += 2 * DAY;
+    const t = store();
+    expect(t.loaded).toEqual([]);
+    t.drop(room.code);
+    t.drop(other);
+    await t.idle();
+    expect(readdirSync(dir).sort()).toEqual([room.code, other, "not-a-room"].sort());
+    expect(readFileSync(join(dir, room.code, "notes.txt"), "utf8")).toBe("mine");
+    expect(said.filter((l) => l.includes("left alone"))).toHaveLength(5);
+  });
+
+  it("a room.json that cannot be read is left alone and no room is made from it", async () => {
+    const { room } = makeRoom();
+    const s = store();
+    s.save(room, []);
+    await s.idle();
+    const at = join(dir, room.code, "room.json");
+    const good = JSON.parse(readFileSync(at, "utf8")) as Record<string, unknown>;
+    for (const bad of [{ ...good, host: 9 }, { ...good, seats: [] }, { ...good, members: [{ id: 0, name: "主", key_sha256: "00", player_sha256: "00" }] }, { ...good, code: "ZZZZZZZZZZZZZZZZ" }, { ...good, rules: "mahjong" }]) {
+      writeFileSync(at, JSON.stringify(bad));
+      said = [];
+      expect(store().loaded).toEqual([]);
+      expect(said).toHaveLength(1);
+      expect(existsSync(at)).toBe(true);
+    }
+  });
+
+  it("a broken last line of the stats (a crash while adding it) is skipped and told; the other lines are read", async () => {
+    const { room } = makeRoom();
+    const s = store();
+    s.save(room, []);
+    s.addStats(room, LINE);
+    await s.idle();
+    writeFileSync(join(dir, room.code, "stats.jsonl"), `${readFileSync(join(dir, room.code, "stats.jsonl"), "utf8")}{"game_id":"x","ru`);
+    expect(store().loaded[0]!.stats).toEqual([LINE]);
+    expect(said).toEqual([`rooms: ${room.code}/stats.jsonl has 1 line(s) that cannot be read: skipped`]);
+  });
+
+  it("drop removes the folder of a room that went away (24 hours after the last entry)", async () => {
+    const { rooms, room } = makeRoom();
+    const s = store();
+    rooms.onDrop = (r) => s.drop(r.code);
+    s.save(room, GAMES);
+    s.addStats(room, LINE);
+    await s.idle();
+    now += DAY;
+    rooms.sweep();
+    await s.idle();
+    expect(existsSync(join(dir, room.code))).toBe(false);
+    expect(s.summary().rooms).toBe(0);
+  });
+
+  it("a failed write is counted and told, and the room goes on; the next save tries again", async () => {
+    const { room } = makeRoom();
+    const s = store();
+    // 部屋のフォルダの所にファイルを置いて、書けなくする
+    writeFileSync(join(dir, room.code), "in the way");
+    s.save(room, []);
+    await s.idle();
+    expect(s.summary()).toMatchObject({ saved: 0, failed: 1 });
+    expect(said).toHaveLength(1);
+    rmSync(join(dir, room.code));
+    s.save(room, []);
+    await s.idle();
+    expect(s.summary()).toMatchObject({ saved: 1, failed: 1 });
+  });
+
+  it("does not start when the folder overlaps the folder that is served", () => {
+    const pages = join(top, "pages");
+    mkdirSync(pages);
+    expect(() => new RoomStore(join(pages, "rooms"), { pages, log: () => {} })).toThrow(/overlaps MJ_GS_PAGES/);
+    expect(() => new RoomStore(top, { pages, log: () => {} })).toThrow(/overlaps MJ_GS_PAGES/);
+  });
+
+  it("loads at most 50 rooms, the newest ones; the rest are left alone", async () => {
+    const s = store();
+    const made: Room[] = [];
+    for (let i = 0; i < 52; i++) {
+      const { room } = makeRoom();
+      room.touchedAt = now - (52 - i) * 1000;
+      s.save(room, []);
+      made.push(room);
+    }
+    await s.idle();
+    said = [];
+    const t = store();
+    expect(t.loaded.map((r) => r.room.code).sort()).toEqual(made.slice(2).map((r) => r.code).sort());
+    expect(said).toHaveLength(2);
+    expect(readdirSync(dir)).toHaveLength(52);
+  });
+});

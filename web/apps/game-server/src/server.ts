@@ -9,6 +9,7 @@ import { MESSAGE_MAX_BYTES } from "./messages.ts";
 import { originOk } from "./origin.ts";
 import { listPages, servePages } from "./pages.ts";
 import { Records } from "./records.ts";
+import { RoomStore } from "./room-store.ts";
 import { Rooms } from "./rooms.ts";
 
 /** 生きているか：答えのない受け口（線が切れたまま）は切る。席は代わりの打ち手になる */
@@ -36,7 +37,9 @@ export async function startServer(cfg: ServerConfig, o: ServerOptions): Promise<
   const rooms = new Rooms(Date.now, { maxRooms: 50, idleMs: cfg.roomIdleMs });
   const log = o.hub.match.log ?? (() => {});
   const records = cfg.logs !== null ? new Records(cfg.logs, { release: o.release, pages: cfg.pages, log }) : null;
-  const hub = new Hub(rooms, { ...o.hub, match: { ...o.hub.match, record: records ? (g) => records.save(g) : undefined }, hostPassword: cfg.hostPassword, screen: o.release });
+  // 待機中の部屋と成績（GAME_UI §10.2.21 の F4）：起動の時に読み、24 時間を過ぎたものは消す
+  const store = cfg.rooms !== null ? new RoomStore(cfg.rooms, { pages: cfg.pages, log, idleMs: cfg.roomIdleMs }) : null;
+  const hub = new Hub(rooms, { ...o.hub, store: store ?? undefined, records: records ?? undefined, match: { ...o.hub.match, record: records ? (g) => records.save(g) : undefined }, hostPassword: cfg.hostPassword, screen: o.release });
   const pages = cfg.pages ? listPages(cfg.pages) : null;
   /** 同じ機械からのつなぎか（自分の住所へは、出どころの住所も同じになる） */
   const same = (x: Socket) => x.remoteAddress === x.localAddress;
@@ -50,7 +53,7 @@ export async function startServer(cfg: ServerConfig, o: ServerOptions): Promise<
     };
     if (req.url === "/health") return text(200, "ok\n");
     // 対局の数はサーバーの中の台本だけが見る
-    if (req.url === "/status" && !fromOutside(req)) return text(200, JSON.stringify({ release: o.release, playing: rooms.playing, sockets: wss.clients.size, rss_mb: Math.round(process.memoryUsage.rss() / 1048576), ai_waits: o.hub.match.models?.waits.summary() ?? null, records: records?.summary() ?? null }), "application/json; charset=utf-8");
+    if (req.url === "/status" && !fromOutside(req)) return text(200, JSON.stringify({ release: o.release, playing: rooms.playing, sockets: wss.clients.size, rss_mb: Math.round(process.memoryUsage.rss() / 1048576), ai_waits: o.hub.match.models?.waits.summary() ?? null, records: records?.summary() ?? null, rooms: store?.summary() ?? null }), "application/json; charset=utf-8");
     if (pages) return servePages(pages, req, res);
     res.writeHead(404);
     res.end();
@@ -94,7 +97,8 @@ export async function startServer(cfg: ServerConfig, o: ServerOptions): Promise<
     http.once("error", reject);
     http.listen(cfg.port, cfg.host, () => resolve());
   });
-  const sweep = setInterval(() => records?.sweep(), SWEEP_MS);
+  // 古い記録と、最後の入室から時間がたった部屋（とそのファイル）を片付ける
+  const sweep = setInterval(() => (records?.sweep(), rooms.sweep()), SWEEP_MS);
   const a = http.address();
   return {
     port: typeof a === "object" && a ? a.port : cfg.port,
@@ -117,6 +121,7 @@ export async function startServer(cfg: ServerConfig, o: ServerOptions): Promise<
       await closed;
       clearTimeout(kill);
       await records?.idle();
+      await store?.idle();
     },
   };
 }

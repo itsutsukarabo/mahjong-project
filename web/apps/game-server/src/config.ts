@@ -19,6 +19,8 @@ export interface ServerConfig {
   models: string | null;
   /** 対局の記録を残すフォルダ（null なら決めていない：手元では main.ts が既定の所にする。src/records.ts） */
   logs: string | null;
+  /** 待機中の部屋と通算成績を残すフォルダ（null なら決めていない：手元では main.ts が既定の所にする。src/room-store.ts） */
+  rooms: string | null;
   /** この PC からのつなぎだけを受ける（家の LAN の住所での確かめ用。ほかの機械は中身を読む前に切る） */
   selfOnly: boolean;
 }
@@ -61,5 +63,5 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     if (hostPassword.length < 16) throw new Error("MJ_GS_ORIGIN is set (open to the internet): set MJ_GS_HOST_PASSWORD (16 characters or more) so that only the host can create rooms");
   }
   const idle = Number(get("MJ_GS_ROOM_IDLE_MIN") || 1440);
-  return { host, port, hostPassword, roomIdleMs: idle * 60_000, origin, pages: get("MJ_GS_PAGES") || null, models: get("MJ_GS_MODELS") || null, logs: get("MJ_GS_LOGS") || null, selfOnly: get("MJ_GS_SELF_ONLY") === "1" };
+  return { host, port, hostPassword, roomIdleMs: idle * 60_000, origin, pages: get("MJ_GS_PAGES") || null, models: get("MJ_GS_MODELS") || null, logs: get("MJ_GS_LOGS") || null, rooms: get("MJ_GS_ROOMS") || null, selfOnly: get("MJ_GS_SELF_ONLY") === "1" };
 }

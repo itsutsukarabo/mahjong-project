@@ -7,11 +7,12 @@
 // - 送るのは、その人から見てよいものだけ。部屋の様子は名前・人か AI か・つながっているかだけ（鍵・プレイヤーの番号は出さない）。
 //   局の行は match.ts が、guard.ts の確かめを通ったものだけを、その席の受け口にだけ渡す。座っていない人には局の行を送らない
 import { createHash, randomInt, timingSafeEqual } from "node:crypto";
-import { AGAIN_SECONDS, ONLINE_PROTOCOL, type OnlineMessage, ROOM_GAMES_MAX, type RoomGame } from "@mj/engine/online";
+import { AGAIN_SECONDS, ONLINE_PROTOCOL, type OnlineMessage, ROOM_GAMES_MAX, type StatsRow, type StatsTab } from "@mj/engine/online";
 import { type Clock, realClock } from "@mj/engine/pacing";
 import { noSuchForm } from "./engine.ts";
 import { Match, type MatchOptions } from "./match.ts";
 import { Budget, type ClientMessage, parseClient } from "./messages.ts";
+import type { RoomStore, StatLine, StoredGame } from "./room-store.ts";
 import type { Member, Room, Rooms } from "./rooms.ts";
 import { keyHash, keyMatches, newSeatKey } from "./secrets.ts";
 
@@ -32,6 +33,10 @@ export interface HubOptions {
   startClock?: Clock;
   /** 1 部屋に覚える対局の数（既定は ROOM_GAMES_MAX。テストだけが替える） */
   roomGames?: number;
+  /** 待機中の部屋と成績を残す所（room-store.ts。なければメモリだけ） */
+  store?: RoomStore;
+  /** ② の一覧の牌譜を読む所（対局の記録 records.ts。なければ一覧の牌譜は「牌譜なし」） */
+  records?: { has(id: string): boolean; read(id: string): Promise<string | null> };
   match: MatchOptions;
 }
 
@@ -134,12 +139,24 @@ export class Connection {
       case "start":
       case "log":
       case "again":
-      case "to_lobby": {
+      case "to_lobby":
+      case "stats": {
         if (!this.room || !this.member || !this.memberKeyHash || !keyMatches(m.member_key, this.memberKeyHash)) return this.reject("not your room");
-        if (m.type === "log") {
-          const g = this.hub.gameLog(this.room, m.game_id);
-          return typeof g === "string" ? this.reject(g) : this.send({ type: "log", text: g.text, ...(m.game_id !== undefined && { game_id: m.game_id }) });
+        if (m.type === "log" && m.game_id === undefined) {
+          const g = this.hub.lastLog(this.room);
+          return typeof g === "string" ? this.reject(g) : this.send({ type: "log", text: g.text });
         }
+        if (m.type === "log") {
+          const id = m.game_id!;
+          // 一覧の対局は記録から読む（書いている途中なら書き終わるまで待つ）
+          void this.hub.gameLog(this.room, id).then((g) => {
+            if (this.closed) return;
+            if (typeof g === "string") this.reject(g);
+            else this.send({ type: "log", text: g.text, game_id: id });
+          });
+          return;
+        }
+        if (m.type === "stats") return this.send({ type: "stats", tabs: this.hub.statsOf(this.room) });
         if (m.type === "again") {
           const why = this.hub.again(this.room, this.member);
           return why ? this.reject(why) : undefined;
@@ -262,8 +279,10 @@ export class Hub {
   private live = new WeakSet<Room>();
   private checks = new WeakMap<Room, StartCheck>();
   private agains = new WeakMap<Room, AgainWait>();
-  /** この部屋で打った対局と牌譜（部屋が残る間。古いものから忘れる：ROOM_GAMES_MAX） */
-  private games = new WeakMap<Room, (RoomGame & { text: string | null })[]>();
+  /** この部屋で打った対局（部屋が残る間。古いものから忘れる：ROOM_GAMES_MAX）。牌譜は持たない：頼まれた時に記録から読む（案 B） */
+  private games = new WeakMap<Room, StoredGame[]>();
+  /** 成績の行（最後まで終わった対局。部屋が残る間、全部） */
+  private stats = new WeakMap<Room, StatLine[]>();
   private running = new Set<Match>();
   readonly rooms: Rooms;
   readonly opts: HubOptions;
@@ -272,6 +291,19 @@ export class Hub {
     this.rooms = rooms;
     this.opts = opts;
     this.clock = opts.startClock ?? realClock;
+    // 残した部屋を読む（だれもつながっていない待機中の部屋）。部屋が消えたらファイルも消す
+    const store = opts.store;
+    if (store) {
+      for (const r of store.loaded) {
+        if (!rooms.restore(r.room)) {
+          opts.match.log?.(`rooms: ${r.room.code} not restored (too many rooms)`);
+          continue;
+        }
+        this.games.set(r.room, r.games);
+        this.stats.set(r.room, r.stats);
+      }
+      rooms.onDrop = (room) => store.drop(room.code);
+    }
   }
 
   connect(send: (m: ServerMessage) => void, close: (why: string) => void = () => {}): Connection {
@@ -467,26 +499,63 @@ export class Hub {
     if (match.over) await this.waitAgain(room, match);
   }
 
-  /** 終わった・止まった対局を部屋の一覧に入れる（新しいものが後ろ。ROOM_GAMES_MAX を超えたら古いものから忘れる） */
+  /**
+   * 終わった・止まった対局を部屋の一覧に入れる（新しいものが後ろ。ROOM_GAMES_MAX を超えたら古いものから忘れる）。
+   * 最後まで終わった対局は、成績の行も足す（人の席だけ。点と着順は牌譜の game_end のまま：エンジンが決めた値）
+   */
   private keepGame(room: Room, match: Match): void {
     const r = match.result;
     if (!r) return;
     const list = this.games.get(room) ?? [];
-    list.push({ game_id: r.game_id, rules: r.rules, length: r.length, ended_at: r.ended_at, end: r.end, log: r.log !== null, text: r.log });
+    list.push({ game_id: r.game_id, rules: r.rules, length: r.length, ended_at: r.ended_at, end: r.end });
     this.games.set(room, list.slice(-(this.opts.roomGames ?? ROOM_GAMES_MAX)));
+    const line = r.end === "finished" && r.log !== null ? statLineOf(room, r, r.log) : null;
+    if (!line) return;
+    this.stats.set(room, [...(this.stats.get(room) ?? []), line]);
+    this.opts.store?.addStats(room, line);
   }
 
-  /** 牌譜：game_id なしは部屋の最後の対局（終わってから）、ありは一覧の対局。なければ断る理由 */
-  gameLog(room: Room, gameId: string | undefined): { text: string } | string {
-    const list = this.games.get(room) ?? [];
-    if (gameId === undefined) {
-      const m = this.matches.get(room);
-      const text = m?.log() ?? null;
-      return text === null ? "the full log is given only after the game ends" : { text };
+  /** 部屋の最後の対局の牌譜（終わってから。メモリにある、次の開始までの対局）。なければ断る理由 */
+  lastLog(room: Room): { text: string } | string {
+    const text = this.matches.get(room)?.log() ?? null;
+    return text === null ? "the full log is given only after the game ends" : { text };
+  }
+
+  /**
+   * 一覧の対局の牌譜（記録から読む：GAME_UI §10.2.21 の案 B）。なければ断る理由。
+   * その部屋の一覧にある番号だけ（ほかの部屋の番号・一覧にない番号は no such game）。記録のフォルダの外を読まないことは records.ts の read も見る
+   */
+  async gameLog(room: Room, gameId: string): Promise<{ text: string } | string> {
+    if (!(this.games.get(room) ?? []).some((x) => x.game_id === gameId)) return "no such game";
+    const text = (await this.opts.records?.read(gameId)) ?? null;
+    return text === null ? "no log for this game" : { text };
+  }
+
+  /** 通算成績のタブ（ルール × 対局の形。打った形だけ、初めて打った順。行はメンバーの番号の順、名前は今の名前） */
+  statsOf(room: Room): StatsTab[] {
+    const tabs = new Map<string, StatsTab & { sums: Map<number, { score: number; rank: number }> }>();
+    for (const line of this.stats.get(room) ?? []) {
+      const k = `${line.rules}:${line.length}`;
+      const tab = tabs.get(k) ?? { rules: line.rules, length: line.length, rows: [] as StatsRow[], sums: new Map() };
+      tabs.set(k, tab);
+      for (const s of line.seats) {
+        let row = tab.rows.find((x) => x.member === s.member);
+        if (!row) tab.rows.push((row = { member: s.member, name: "", games: 0, ranks: [0, 0, 0], mean_rank: 0, mean_score: 0, standin_games: 0 }));
+        const sum = tab.sums.get(s.member) ?? { score: 0, rank: 0 };
+        tab.sums.set(s.member, sum);
+        row.games++;
+        row.ranks[s.rank - 1]!++;
+        if (s.standin) row.standin_games++;
+        sum.score += s.score;
+        sum.rank += s.rank;
+      }
     }
-    const g = list.find((x) => x.game_id === gameId);
-    if (!g) return "no such game";
-    return g.text === null ? "no log for this game" : { text: g.text };
+    return [...tabs.values()].map(({ sums, ...tab }) => ({
+      ...tab,
+      rows: tab.rows
+        .sort((a, b) => a.member - b.member)
+        .map((r) => ({ ...r, name: room.members[r.member]?.name ?? "", mean_rank: round(sums.get(r.member)!.rank / r.games), mean_score: round(sums.get(r.member)!.score / r.games) })),
+    }));
   }
 
   /**
@@ -571,6 +640,9 @@ export class Hub {
   broadcastRoom(room: Room): void {
     const pub = this.rooms.publicRoom(room);
     const match = this.inMatch(room) ? this.matches.get(room) : undefined;
+    // 牌譜があるか：記録に残っている（か書いている途中の）ものだけ。30 日・300 MB で消えたもの・書けなかったものは「牌譜なし」
+    const records = this.opts.records;
+    const games = (this.games.get(room) ?? []).map((g) => ({ ...g, log: records?.has(g.game_id) ?? false }));
     for (const c of this.byRoom.get(room) ?? [])
       c.send({
         type: "room",
@@ -580,7 +652,27 @@ export class Hub {
         seats: pub.seats.map((s) => ({ ...s, standin: match?.standingIn(s.seat, c.seat) ?? false })),
         state: room.state,
         ...form(room),
-        games: (this.games.get(room) ?? []).map(({ text: _, ...g }) => g),
+        games,
       });
+    // 部屋の様子をファイルに（中身が前と同じなら書かない：つながった・切れただけの時）
+    this.opts.store?.save(room, this.games.get(room) ?? []);
   }
+}
+
+/** 平均を小数 2 桁に（表に出す値） */
+const round = (x: number) => Math.round(x * 100) / 100;
+
+/** 最後まで終わった対局の成績の行（人の席だけ）。牌譜の game_end の点と着順、game_start の standins（代わりの打ち手が打った席）から */
+export function statLineOf(room: Room, r: { game_id: string; rules: Room["rules"]; length: Room["length"]; ended_at: string }, log: string): StatLine | null {
+  let end: { scores?: number[]; ranks?: number[] } | undefined;
+  const away = new Set<number>();
+  for (const text of log.split("\n")) {
+    if (!text.trim()) continue;
+    const e = JSON.parse(text) as { type?: string; scores?: number[]; ranks?: number[]; standins?: { seat: number }[]; standin?: { seat: number } };
+    if (e.type === "game_start") for (const x of [...(e.standins ?? []), ...(e.standin ? [e.standin] : [])]) away.add(x.seat);
+    if (e.type === "game_end") end = e;
+  }
+  if (!end?.scores || !end.ranks) return null;
+  const seats = room.seats.flatMap((s, seat) => (s.kind === "human" && s.member !== null ? [{ seat, member: s.member, name: s.name ?? room.members[s.member]!.name, score: end!.scores![seat]!, rank: end!.ranks![seat]!, standin: away.has(seat) }] : []));
+  return { game_id: r.game_id, rules: r.rules, length: r.length, ended_at: r.ended_at, seats };
 }

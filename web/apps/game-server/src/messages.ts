@@ -43,6 +43,8 @@ export type ClientMessage =
   | { type: "again"; member_key: string }
   /** ③-5「待機場所に戻る」 */
   | { type: "to_lobby"; member_key: string }
+  /** 通算成績（部屋のメンバーならだれでも） */
+  | { type: "stats"; member_key: string }
   /** 結果の窓の OK（③-3。GAME_PROTOCOL §5.9）。OK のない窓・前の窓のものは捨てる */
   | { type: "win_ok"; seat_key: string; kyoku_idx: number; event_idx: number }
   /** 続けて時間切れで代わりの打ち手になった席を、次の判断から自分に戻す */
@@ -81,6 +83,7 @@ const FIELDS: Record<ClientMessage["type"], { need: string[]; may?: string[] }> 
   log: { need: ["member_key"], may: ["game_id"] },
   again: { need: ["member_key"] },
   to_lobby: { need: ["member_key"] },
+  stats: { need: ["member_key"] },
   win_ok: { need: ["seat_key", "kyoku_idx", "event_idx"] },
   back: { need: ["seat_key"] },
   leave: { need: ["seat_key"] },
@@ -151,6 +154,7 @@ export function parseClient(raw: string | Buffer): Parsed {
     case "start":
     case "again":
     case "to_lobby":
+    case "stats":
       if (!str(v.member_key, 64)) return bad("member_key");
       break;
     case "log":

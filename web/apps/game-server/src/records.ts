@@ -4,7 +4,7 @@
 // - 消すのは、自分が書いた形のものだけ（名前の形・info.json の番号・中のファイルの名前を見る）。知らないものは残して知らせる
 // - 書けなくても対局は止めない（知らせて、/status の数に出す）
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { mkdir, open, rename, rmdir, unlink } from "node:fs/promises";
+import { mkdir, open, readFile, rename, rmdir, unlink } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { GameRules } from "@mj/engine/game-protocol";
 import type { Length } from "./rooms.ts";
@@ -32,13 +32,14 @@ export interface GameRecord {
   timing: string;
 }
 
-const ID = /^online-\d{14}-[0-9a-f]{8}$/;
+/** 記録の名前の形（これに合う番号のほかは、道を作らない） */
+export const ID = /^online-\d{14}-[0-9a-f]{8}$/;
 const TMP = ".tmp-";
 const INFO = "info.json";
 const names = (id: string) => ({ log: `${id}.mjlog.jsonl`, timing: `${id}.timing.jsonl` });
 
 /** まだない道でも、ある所までの記号リンクをたどった本当の道 */
-function real(p: string): string {
+export function real(p: string): string {
   const up: string[] = [];
   let at = resolve(p);
   while (!existsSync(at) && dirname(at) !== at) {
@@ -49,7 +50,7 @@ function real(p: string): string {
 }
 
 /** b が a と同じか、a の中か */
-function within(a: string, b: string): boolean {
+export function within(a: string, b: string): boolean {
   const r = relative(a, b);
   return r === "" || (!isAbsolute(r) && r !== ".." && !r.startsWith(`..${sep}`));
 }
@@ -66,6 +67,8 @@ export interface RecordsOptions {
 export class Records {
   /** 置いてあるもの：番号 → 終わった時刻と大きさ */
   private readonly kept = new Map<string, { at: number; bytes: number }>();
+  /** 書いている途中の対局（牌譜があるもの） */
+  private readonly pending = new Set<string>();
   private queue: Promise<void> = Promise.resolve();
   private saved = 0;
   private failed = 0;
@@ -106,6 +109,7 @@ export class Records {
   }
 
   save(g: GameRecord): void {
+    if (g.log !== null && ID.test(g.game_id)) this.pending.add(g.game_id);
     this.add(async () => {
       try {
         await this.write(g);
@@ -114,9 +118,35 @@ export class Records {
         this.failed++;
         this.o.log(`record of ${g.game_id} not saved: ${code(e)}`);
         await this.empty(TMP + g.game_id, g.game_id).catch(() => {});
+      } finally {
+        this.pending.delete(g.game_id);
       }
     });
     this.sweep();
+  }
+
+  /** 全情報版の牌譜が残っている（か、書いている途中）か。② の一覧の「牌譜なし」に使う */
+  has(id: string): boolean {
+    if (!ID.test(id)) return false;
+    return this.pending.has(id) || (this.kept.has(id) && existsSync(join(this.dir, id, names(id).log)));
+  }
+
+  /**
+   * 全情報版の牌譜を読む（② の一覧の対局：GAME_UI §10.2.21 の案 B）。書いている途中なら書き終わるまで待つ。
+   * 番号が記録の名前の形でなければ道を作らずに null（記録のフォルダの外は読まない）。なければ null。
+   * だれに渡してよいか（その部屋のメンバーが、その部屋の一覧にある番号を頼んだか）は、呼ぶ側（hub.ts）が決める
+   */
+  async read(id: string): Promise<string | null> {
+    if (!ID.test(id)) return null;
+    await this.idle();
+    if (!this.kept.has(id)) return null;
+    const at = join(this.dir, id, names(id).log);
+    if (!within(this.dir, at)) return null;
+    try {
+      return await readFile(at, "utf8");
+    } catch {
+      return null;
+    }
   }
 
   /** 日数を過ぎたものと、上限を超えた分を、古い順に消す */

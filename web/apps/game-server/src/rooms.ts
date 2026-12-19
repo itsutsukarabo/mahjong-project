@@ -88,6 +88,8 @@ const openSeat = (): HumanSeat => ({ kind: "human", member: null, name: null, ke
 /** 部屋と席の帳面。clock は ms を返す */
 export class Rooms {
   private rooms = new Map<string, Room>();
+  /** 部屋が消えた時に呼ぶ（ファイルに残した部屋を消す：room-store.ts） */
+  onDrop: (room: Room) => void = () => {};
   private readonly clock: () => number;
   private readonly limits: { maxRooms: number; idleMs: number };
   constructor(clock: () => number = Date.now, limits = { maxRooms: 50, idleMs: ROOM_LIFE_MS }) {
@@ -200,12 +202,18 @@ export class Rooms {
   /** 最後の入室から決めた時間がたった部屋を消す（打っている部屋は消さない） */
   sweep(): void {
     const now = this.clock();
-    for (const [code, r] of this.rooms) if (r.state !== "playing" && now - r.touchedAt >= this.limits.idleMs) this.rooms.delete(code);
+    for (const [code, r] of this.rooms)
+      if (r.state !== "playing" && now - r.touchedAt >= this.limits.idleMs) {
+        this.rooms.delete(code);
+        this.onDrop(r);
+      }
   }
 
-  /** 部屋を消す（対局の途中で人が全員いなくなった） */
-  remove(room: Room): void {
-    this.rooms.delete(room.code);
+  /** ファイルから読んだ部屋を入れる（起動の時：room-store.ts。だれもつながっていない待機中の部屋）。上限・同じ符号なら入れない */
+  restore(room: Room): boolean {
+    if (this.rooms.size >= this.limits.maxRooms || this.rooms.has(room.code)) return false;
+    this.rooms.set(room.code, room);
+    return true;
   }
 
   /** 名前を替える（待っている間は、座っている席の名前も。その部屋で最後に使った名前を出す：§6.1 の 4） */

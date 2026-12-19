@@ -115,6 +115,8 @@ describe("check, start, status, stop with a real server", () => {
     const games = join(m.dir, "games");
     expect(text()).toContain(`対局の記録：${games}`);
     expect(existsSync(games)).toBe(true);
+    // 待機中の部屋と成績は記録の隣（止めて起動し直しても部屋に戻れる：GAME_UI §10.2.21 の F4）
+    expect(existsSync(join(m.dir, "rooms"))).toBe(true);
     const pass = text().match(/合言葉：(\S+)/)![1]!;
     const ws = new WebSocket(`${url.replace("http", "ws")}ws`, { origin: new URL(url).origin });
     const started = new Promise<void>((resolve) =>
@@ -152,6 +154,11 @@ describe("check, start, status, stop with a real server", () => {
     const p = spawnSync(process.execPath, [join(top, "app", "main.js")], { env: { ...process.env, MJ_GS_HOST: "127.0.0.1", MJ_GS_PORT: "0", MJ_GS_LOGS: "" }, encoding: "utf8", timeout: 20_000 });
     expect(p.status).toBe(1);
     expect(p.stderr).toContain("MJ_GS_LOGS is not set");
+    // 部屋のフォルダも同じ（版のフォルダの中に書くと、入れ替えで消える）
+    const q = spawnSync(process.execPath, [join(top, "app", "main.js")], { env: { ...process.env, MJ_GS_HOST: "127.0.0.1", MJ_GS_PORT: "0", MJ_GS_LOGS: join(top, "games-x"), MJ_GS_ROOMS: "" }, encoding: "utf8", timeout: 20_000 });
+    expect(q.status).toBe(1);
+    expect(q.stderr).toContain("MJ_GS_ROOMS is not set");
+    expect(existsSync(join(top, "games-x"))).toBe(false);
   });
 
   it("stop does not touch another process that has the recorded number", async () => {

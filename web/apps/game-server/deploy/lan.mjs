@@ -113,6 +113,8 @@ export async function lan(cmd, m, force = false) {
   const logFile = join(m.dir, "server.log");
   // 対局の記録（GAME_UI §10.2.20）。app/ の外なので、build しても残る
   const games = join(m.dir, "games");
+  // 待機中の部屋と通算成績（記録の隣。止めて起動し直しても部屋に戻れる）
+  const roomsDir = join(m.dir, "rooms");
   // 学習した AI（GAME_UI §10.2.19）：下にモデルのフォルダを置けば使う。なければ RuleBot だけ。これも app/ の外
   const models = join(m.dir, "models");
   const hasAi = existsSync(models) && readdirSync(models).length > 0;
@@ -163,7 +165,7 @@ export async function lan(cmd, m, force = false) {
       detached: true,
       windowsHide: true,
       stdio: ["ignore", log, log],
-      env: { ...process.env, MJ_GS_HOST: host, MJ_GS_PORT: String(m.port), MJ_GS_ORIGIN: "", MJ_GS_HOST_PASSWORD: password, MJ_GS_PAGES: join(a.to, "pages"), MJ_GS_LOGS: games, MJ_GS_MODELS: hasAi ? models : "", MJ_GS_SELF_ONLY: selfOnly ? "1" : "", MJ_GS_TEST_NO_WAIT: "", MJ_GS_TEST_SEED: "" },
+      env: { ...process.env, MJ_GS_HOST: host, MJ_GS_PORT: String(m.port), MJ_GS_ORIGIN: "", MJ_GS_HOST_PASSWORD: password, MJ_GS_PAGES: join(a.to, "pages"), MJ_GS_LOGS: games, MJ_GS_ROOMS: roomsDir, MJ_GS_MODELS: hasAi ? models : "", MJ_GS_SELF_ONLY: selfOnly ? "1" : "", MJ_GS_TEST_NO_WAIT: "", MJ_GS_TEST_SEED: "" },
     });
     closeSync(log);
     child.unref();

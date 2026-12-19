@@ -4,8 +4,8 @@ import type { GameLength, GameMessage, GameRules, TimeSetting } from "./game-pro
 import type { ReplyMeta } from "./game";
 import type { WinAt } from "./win-wait";
 
-/** やり取りの版（GAME_PROTOCOL の版）。サーバーと違えば始めない（第19版：友人戦の流れ、第20版：結果の窓 F2、第22版：終わりの画面 F3。§5.9） */
-export const ONLINE_PROTOCOL = 22;
+/** やり取りの版（GAME_PROTOCOL の版）。サーバーと違えば始めない（第19版：友人戦の流れ、第20版：結果の窓 F2、第22版：終わりの画面 F3、第23版：通算成績 F4。§5.9） */
+export const ONLINE_PROTOCOL = 23;
 
 /** ホストが席に置くもの（②-4）：AI（model が null なら RuleBot）か、空き（人を席から外す・AI を退かす） */
 export type SeatSet = { kind: "ai"; model: string | null } | { kind: "open" };
@@ -56,6 +56,26 @@ export interface RoomGame {
   /** 牌譜を取れるか（止まった対局でエンジンが出せなかった時は false） */
   log: boolean;
 }
+/** 通算成績の表の 1 行（メンバーごと。GAME_FRIEND_FLOW §5） */
+export interface StatsRow {
+  /** メンバーの番号 */
+  member: number;
+  /** 今の名前（その部屋で最後に使ったもの） */
+  name: string;
+  games: number;
+  /** 1 位・2 位・3 位の数 */
+  ranks: number[];
+  mean_rank: number;
+  mean_score: number;
+  /** その席を代わりの打ち手が 1 度でも打った対局の数（games に入っている） */
+  standin_games: number;
+}
+/** 通算成績のタブ（ルール × 対局の形。打った形だけ） */
+export interface StatsTab {
+  rules: GameRules;
+  length: GameLength;
+  rows: StatsRow[];
+}
 /** 1 部屋に覚える対局の数（古いものから忘れる） */
 export const ROOM_GAMES_MAX = 20;
 /** ③-5「もう 1 ゲーム！」を押せる秒（GAME_FRIEND_FLOW ③-5、Q6） */
@@ -98,7 +118,9 @@ export type OnlineMessage =
   | { type: "rejected"; message: string; action?: string }
   | Extract<GameMessage, { type: "update" | "clock" | "win_wait" | "error" }>
   /** 全情報版の牌譜。game_id はどの対局か（② の一覧から頼んだ時と同じ） */
-  | { type: "log"; text: string; game_id?: string };
+  | { type: "log"; text: string; game_id?: string }
+  /** 通算成績（stats の返事） */
+  | { type: "stats"; tabs: StatsTab[] };
 
 /** 部屋に戻るための券（入室の鍵。この人だけのもの：ほかの人に見せない） */
 export interface Ticket {
@@ -267,6 +289,10 @@ export class OnlineClient {
   /** 全情報版の牌譜：game_id なしは今の部屋の最後の対局（終わってから）、ありは ② の一覧の対局 */
   log(gameId?: string): void {
     this.asMember(gameId === undefined ? { type: "log" } : { type: "log", game_id: gameId });
+  }
+  /** 通算成績（② を開いた時・一覧が増えた時・③-5） */
+  stats(): void {
+    this.asMember({ type: "stats" });
   }
   /** ③-5「もう 1 ゲーム！」 */
   again(): void {

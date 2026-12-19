@@ -22,6 +22,11 @@ if (cfg.logs === null) {
   if (packed) throw new Error("MJ_GS_LOGS is not set: name a folder for the records of the games, outside the release");
   cfg.logs = join(here, "..", "data", "games");
 }
+// 待機中の部屋と通算成績の置き場所：記録と同じ決まり（置いた版では必ず渡す）。手元では data/rooms（.gitignore に入っている）
+if (cfg.rooms === null) {
+  if (packed) throw new Error("MJ_GS_ROOMS is not set: name a folder for the rooms and their stats, outside the release");
+  cfg.rooms = join(here, "..", "data", "rooms");
+}
 // 待ちなし・受け口ごとの数の上限なし（Playwright のテスト用。待ちなしの対局は人よりずっと速く、上限に当たる）：外に出さないときにだけ効く。画面からは変えられない
 const noWait = process.env.MJ_GS_TEST_NO_WAIT === "1" && cfg.origin === null;
 // 学習したモデル：1 つでも使えなければ、ここで止まる

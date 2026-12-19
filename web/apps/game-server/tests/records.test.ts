@@ -51,6 +51,36 @@ describe("the files", () => {
     expect(logs).toEqual([]);
   });
 
+  it("read gives the full log of a kept game, waiting for one that is being written; has says whether it is there (GAME_UI §10.2.21, the list of the room)", async () => {
+    const r = open();
+    r.save(game(1, T0, { log: "the log\n" }));
+    // 書いている途中でも、あると答え、読むのは書き終わってから
+    expect(r.has(id(1))).toBe(true);
+    expect(await r.read(id(1))).toBe("the log\n");
+    r.save(game(2, T0, { log: null, end: "error" }));
+    await r.idle();
+    expect([r.has(id(2)), await r.read(id(2))]).toEqual([false, null]);
+    expect([r.has(id(3)), await r.read(id(3))]).toEqual([false, null]);
+    // オーナーが消した記録は、ないと答える
+    rmSync(join(dir, id(1)), { recursive: true });
+    expect([r.has(id(1)), await r.read(id(1))]).toEqual([false, null]);
+  });
+
+  it("read never makes a path outside the records: a game_id not of the records' shape is refused before any file is looked at (owner 2026-12-20)", async () => {
+    const r = open();
+    r.save(game(1, T0, { log: "the log\n" }));
+    await r.idle();
+    // 記録のフォルダの外に、読まれてはいけないファイルを置く
+    writeFileSync(join(top, "secret.mjlog.jsonl"), "secret\n");
+    mkdirSync(join(top, "x"));
+    writeFileSync(join(top, "x", "x.mjlog.jsonl"), "secret\n");
+    for (const bad of ["..", "../secret", "../x", `../${id(1)}`, `${id(1)}/..`, `${id(1)}/../${id(1)}`, `..\\${id(1)}`, join(top, "x"), `${id(1)}\0`, ` ${id(1)}`, id(1).toUpperCase(), "online-2026121600000-00000001", "online-20261216000000-0000001g"]) {
+      expect(r.has(bad), bad).toBe(false);
+      expect(await r.read(bad), bad).toBeNull();
+    }
+    expect(await r.read(id(1))).toBe("the log\n");
+  });
+
   it("goes after 30 days, oldest first, also while the server runs and at the next start", async () => {
     let now = T0;
     const r = open({ now: () => now });
@@ -299,7 +329,7 @@ describe("the games", () => {
 
 describe("through the server", () => {
   const PASS = "a-long-host-password-0123";
-  const cfg = (o: Partial<ServerConfig> = {}): ServerConfig => ({ host: "127.0.0.1", port: 0, hostPassword: PASS, roomIdleMs: 60_000, origin: null, pages: join(top, "pages"), models: null, logs: dir, selfOnly: false, ...o });
+  const cfg = (o: Partial<ServerConfig> = {}): ServerConfig => ({ host: "127.0.0.1", port: 0, hostPassword: PASS, roomIdleMs: 60_000, origin: null, pages: join(top, "pages"), models: null, logs: dir, rooms: null, selfOnly: false, ...o });
   const boot = () => {
     mkdirSync(join(top, "pages"), { recursive: true });
     writeFileSync(join(top, "pages", "game.html"), "game");

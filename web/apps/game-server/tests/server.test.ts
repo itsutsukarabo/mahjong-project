@@ -15,8 +15,8 @@ const SITE = "https://mj.example";
 const top = mkdtempSync(join(tmpdir(), "mj-gs-"));
 const dir = join(top, "pages");
 let s: RunningServer;
-const boot = (o: { origin?: string | null; maxSockets?: number; selfOnly?: boolean; seed?: string; lots?: (n: number) => number[] } = {}) =>
-  startServer({ host: "127.0.0.1", port: 0, hostPassword: "", roomIdleMs: 60_000, origin: o.origin === undefined ? SITE : o.origin, pages: dir, models: null, logs: null, selfOnly: o.selfOnly ?? false }, { release: "r1", maxSockets: o.maxSockets, hub: { lots: o.lots, match: { pacing: NO_PACING, seed: o.seed, engineGit: "test", log: () => {} } } });
+const boot = (o: { origin?: string | null; maxSockets?: number; selfOnly?: boolean; seed?: string; lots?: (n: number) => number[]; rooms?: string; logs?: string } = {}) =>
+  startServer({ host: "127.0.0.1", port: 0, hostPassword: "", roomIdleMs: 60_000, origin: o.origin === undefined ? SITE : o.origin, pages: dir, models: null, logs: o.logs ?? null, rooms: o.rooms ?? null, selfOnly: o.selfOnly ?? false }, { release: "r1", maxSockets: o.maxSockets, hub: { lots: o.lots, match: { pacing: NO_PACING, seed: o.seed, engineGit: "test", log: () => {} } } });
 
 beforeAll(async () => {
   mkdirSync(join(dir, "assets"), { recursive: true });
@@ -77,11 +77,11 @@ describe("pages", () => {
     expect((await get("/game.html", { method: "POST" })).status).toBe(405);
   });
   it("shows the number of games only inside the server, not through Caddy", async () => {
-    expect(JSON.parse((await get("/status")).body)).toEqual({ release: "r1", playing: 0, sockets: 0, rss_mb: expect.any(Number), ai_waits: null, records: null });
+    expect(JSON.parse((await get("/status")).body)).toEqual({ release: "r1", playing: 0, sockets: 0, rss_mb: expect.any(Number), ai_waits: null, records: null, rooms: null });
     expect((await get("/status", { headers: { "x-forwarded-for": "203.0.113.5" } })).status).toBe(404);
   });
   it("refuses a folder without the screen", async () => {
-    await expect(startServer({ host: "127.0.0.1", port: 0, hostPassword: "", roomIdleMs: 1, origin: null, pages: join(dir, "assets"), models: null, logs: null, selfOnly: false }, { release: "r", hub: { match: { pacing: NO_PACING, engineGit: "t", log: () => {} } } })).rejects.toThrow(/game.html/);
+    await expect(startServer({ host: "127.0.0.1", port: 0, hostPassword: "", roomIdleMs: 1, origin: null, pages: join(dir, "assets"), models: null, logs: null, rooms: null, selfOnly: false }, { release: "r", hub: { match: { pacing: NO_PACING, engineGit: "t", log: () => {} } } })).rejects.toThrow(/game.html/);
   });
 });
 
@@ -144,4 +144,49 @@ it("stopping tells every screen and ends, with a game going on and a socket that
   await until("error");
   expect(got.at(-1)).toEqual({ type: "error", message: STOPPING, fatal: true });
   dead.terminate();
+});
+
+it("a waiting room is still there after the server is stopped and started again on the same folder: rejoin with the member key (GAME_UI §10.2.21, F4)", async () => {
+  const folders = { rooms: join(top, "rooms-restart"), logs: join(top, "games-restart") };
+  /** つないで、届いたものを集める */
+  const client = async (port: number) => {
+    const ws = (await open(SITE, port)) as WebSocket;
+    const got: Record<string, unknown>[] = [];
+    ws.on("message", (d) => got.push(JSON.parse(String(d))));
+    const send = (m: object) => ws.send(JSON.stringify(m));
+    const wait = async (f: (m: Record<string, unknown>) => boolean, what: string) => {
+      for (let i = 0; i < 2000 && !got.some(f); i++) await new Promise((r) => setTimeout(r, 5));
+      expect(got.some(f), what).toBe(true);
+      return got.filter(f).at(-1)!;
+    };
+    send({ type: "hello", protocol: ONLINE_PROTOCOL, screen: "t" });
+    await wait((m) => m.type === "hello", "hello");
+    return { ws, got, send, wait };
+  };
+  const t1 = await boot({ ...folders, origin: SITE });
+  const a = await client(t1.port);
+  a.send({ type: "create", name: "主", player: "a".repeat(32) });
+  const entered = (await a.wait((m) => m.type === "entered", "entered")) as { room: string; member_key: string };
+  a.send({ type: "set_rules", member_key: entered.member_key, rules: "tenhou-sanma", length: "hanchan", time: { enabled: true, per_action: 4, reserve: 25 } });
+  a.send({ type: "sit", member_key: entered.member_key, seat: 2 });
+  await a.wait((m) => m.type === "room" && m.length === "hanchan" && (m.seats as { member: number | null }[])[2]!.member === 0, "the room as set");
+  const status = JSON.parse((await get("/status", {}, t1.port)).body) as { rooms: { rooms: number } };
+  expect(status.rooms).toMatchObject({ rooms: 1, failed: 0 });
+  await t1.stop();
+  a.ws.terminate();
+
+  const t2 = await boot({ ...folders, origin: SITE });
+  const b = await client(t2.port);
+  b.send({ type: "rejoin", room: entered.room, member_key: entered.member_key });
+  await b.wait((m) => m.type === "entered", "entered again");
+  await b.wait((m) => m.type === "seated" && m.seat === 2, "seated again");
+  const room = await b.wait((m) => m.type === "room", "the room");
+  expect(room).toMatchObject({ code: entered.room, host: 0, rules: "tenhou-sanma", length: "hanchan", time: { enabled: true, per_action: 4, reserve: 25 }, state: "waiting", games: [] });
+  // 違う鍵では戻れない（部屋がない・鍵が違うは言い分けない）
+  const c = await client(t2.port);
+  c.send({ type: "rejoin", room: entered.room, member_key: "x".repeat(43) });
+  expect(await c.wait((m) => m.type === "rejected", "refused")).toEqual({ type: "rejected", message: "no_room" });
+  await t2.stop();
+  b.ws.terminate();
+  c.ws.terminate();
 });

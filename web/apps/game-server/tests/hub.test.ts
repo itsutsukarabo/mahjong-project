@@ -2,19 +2,36 @@
 // ほかの人の鍵・でたらめな鍵は同じ言葉で拒む、部屋の様子に鍵は出ない、ホストだけの操作、ホストがいなくても部屋は残る、
 // ③-1 開始の知らせの窓（OK を待つ・15 秒・OK のない席は始めから代わりの打ち手）、対局の後は待機部屋に戻る、合言葉、拒み続けたら切る
 import { randomBytes } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { ManualClock } from "@mj/engine/manual-clock";
 import { AGAIN_SECONDS, ONLINE_PROTOCOL, ROOM_GAMES_MAX } from "@mj/engine/online";
 import { NO_PACING } from "@mj/engine/pacing";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import { Hub, type HubOptions, START_OK_SECONDS, START_QUIET_SECONDS, type ServerMessage } from "../src/hub.ts";
 import { Budget } from "../src/messages.ts";
+import { Records } from "../src/records.ts";
 import { Rooms } from "../src/rooms.ts";
 import { Player, tick, until } from "./player.ts";
 
 type Kind<T extends ServerMessage["type"]> = Extract<ServerMessage, { type: T }>;
 const TIME = { enabled: true, per_action: 10, reserve: 20 };
+const MATCH: HubOptions["match"] = { engineGit: "test", pacing: NO_PACING, seed: "0x5", log: () => {} };
+/** このファイルが作った一時のフォルダ（終わったら消す） */
+const made: string[] = [];
+afterAll(() => {
+  for (const d of made) rmSync(d, { recursive: true, force: true });
+});
+/** 対局の記録（records.ts）を一時のフォルダに置き、② の一覧の牌譜をそこから読む（GAME_UI §10.2.21 の案 B） */
+function withRecords(): { records: Records; match: HubOptions["match"] } {
+  const dir = mkdtempSync(join(tmpdir(), "mj-hub-records-"));
+  made.push(dir);
+  const records = new Records(dir, { release: "test", pages: null, log: () => {} });
+  return { records, match: { ...MATCH, record: (g) => records.save(g) } };
+}
 function setup(opts: Partial<HubOptions> = {}) {
-  const hub = new Hub(new Rooms(() => 0), { hostPassword: "", screen: "test", lots: (n) => Array.from({ length: n }, (_, i) => i), match: { engineGit: "test", pacing: NO_PACING, seed: "0x5", log: () => {} }, ...opts });
+  const hub = new Hub(new Rooms(() => 0), { hostPassword: "", screen: "test", lots: (n) => Array.from({ length: n }, (_, i) => i), match: MATCH, ...opts });
   const open = () => {
     const got: ServerMessage[] = [];
     const closed: string[] = [];
@@ -344,7 +361,7 @@ describe("hub: the end screen (③-5): play again, back to the room, the games o
   /** 人 2 人と AI 1 席の部屋（主が席 0、友人が席 1）。③-5 の待ちは startClock で進める。続けて打つので受け口の数の上限は外す（上限は上のテスト） */
   const seated = (opts: Partial<HubOptions> = {}) => {
     const clock = new ManualClock();
-    const s = setup({ startClock: clock, budget: () => new Budget(1e6, 1e6), ...opts });
+    const s = setup({ startClock: clock, budget: () => new Budget(1e6, 1e6), ...withRecords(), ...opts });
     const a = new Player(s.hub);
     const b = new Player(s.hub);
     a.say({ type: "create", name: "主", player: a.player });
@@ -389,8 +406,10 @@ describe("hub: the end screen (③-5): play again, back to the room, the games o
     const games = a.of("room").at(-1)!.games;
     expect(games.map((g) => [g.rules, g.length, g.end, g.log])).toEqual([["tenhou-sanma", "single", "finished", true], ["tenhou-sanma", "single", "finished", true]]);
     expect(new Set(games.map((g) => g.game_id)).size).toBe(2);
-    for (const g of games) {
+    for (const [i, g] of games.entries()) {
       b.lobby({ type: "log", game_id: g.game_id });
+      // 一覧の牌譜は記録から読む（書き終わるまで待つ）ので、返事は後から届く
+      await until(() => b.of("log").filter((m) => m.game_id !== undefined).length === i + 1, "the log by game_id");
       expect(b.of("log").at(-1)).toMatchObject({ type: "log", game_id: g.game_id });
       expect(JSON.parse(b.of("log").at(-1)!.text.split("\n")[0]!).game_id).toBe(g.game_id);
     }
@@ -490,21 +509,60 @@ describe("hub: the end screen (③-5): play again, back to the room, the games o
     await Promise.all([a.ended, b.ended]);
     await until(() => watcher.of("room").at(-1)!.games.length === 1, "the game in the list");
     const [g] = watcher.of("room").at(-1)!.games;
-    watcher.lobby({ type: "log", game_id: g!.game_id });
+    expect(g!.log).toBe(true);
     watcher.lobby({ type: "log" });
-    const [byId, last] = watcher.of("log");
+    watcher.lobby({ type: "log", game_id: g!.game_id });
+    await until(() => watcher.of("log").length === 2, "both logs");
+    const [last, byId] = watcher.of("log");
     expect(byId!.text).toBe(last!.text);
-    watcher.lobby({ type: "log", game_id: "online-00000000000000-00000000" });
-    expect(watcher.of("rejected").at(-1)!.message).toBe("no such game");
-    // ほかの部屋の人は、game_id を知っていても取れない（入室の鍵が違う）
+    const refused = async (p: Player, id: string) => {
+      const n = p.of("rejected").length;
+      p.lobby({ type: "log", game_id: id });
+      await until(() => p.of("rejected").length === n + 1, `refused ${id}`);
+      return p.of("rejected").at(-1)!.message;
+    };
+    // 一覧にない番号（記録の名前の形でも）・記録のフォルダの外を指す番号は、記録を見ずに断る（オーナー 2026-12-20）
+    expect(await refused(watcher, "online-00000000000000-00000000")).toBe("no such game");
+    for (const id of ["../x", `../${g!.game_id}`, `${g!.game_id}/../${g!.game_id}`, "..\\x", "/etc/passwd", "C:\\x"]) expect(await refused(watcher, id)).toBe("no such game");
+    // ほかの部屋の人は、game_id を知っていても取れない（入室の鍵が違う。記録は同じ所でも、その部屋の一覧にない）
     const other = seated();
-    other.a.lobby({ type: "log", game_id: g!.game_id });
-    expect(other.a.of("rejected").at(-1)!.message).toBe("no such game");
+    expect(await refused(other.a, g!.game_id)).toBe("no such game");
+    // 部屋のメンバーでない受け口は、鍵が合わずに断られる
+    const stranger = new Player(hub);
+    stranger.say({ type: "log", member_key: a.key, game_id: g!.game_id });
+    expect(stranger.of("rejected").at(-1)!.message).toBe("not your room");
+    expect(stranger.of("log")).toEqual([]);
+  });
+
+  it("a game whose record is gone (30 days, 300 MB, or not written) shows no log in the list and is refused with no log for this game", async () => {
+    const r = withRecords();
+    let gone = false;
+    const x = seated({ records: { has: (id) => !gone && r.records.has(id), read: async (id) => (gone ? null : r.records.read(id)) }, match: r.match });
+    const { a, b } = x;
+    await firstGame(x);
+    gone = true;
+    a.lobby({ type: "to_lobby" });
+    b.lobby({ type: "stand" });
+    await until(() => a.of("room").at(-1)!.games.length === 1 && a.of("room").at(-1)!.games[0]!.log === false, "no log in the list");
+    a.lobby({ type: "log", game_id: a.of("room").at(-1)!.games[0]!.game_id });
+    await until(() => a.of("rejected").at(-1)?.message === "no log for this game", "refused");
+    // 今の対局の牌譜（メモリにある、次の開始まで）は、記録と関わりなく取れる
+    a.lobby({ type: "log" });
+    expect(a.of("log")).toHaveLength(1);
+  });
+
+  it("without records (a server that keeps none) the list says no log for every game", async () => {
+    const x = seated({ match: MATCH, records: undefined });
+    await firstGame(x);
+    x.a.lobby({ type: "to_lobby" });
+    x.b.lobby({ type: "stand" });
+    await until(() => x.a.of("room").at(-1)!.games.length === 1, "the game in the list");
+    expect(x.a.of("room").at(-1)!.games[0]!.log).toBe(false);
   });
 
   it(`the room keeps the last games (${ROOM_GAMES_MAX} on the server; 3 here), the newest at the end`, async () => {
     const clock = new ManualClock();
-    const s = setup({ startClock: clock, roomGames: 3, budget: () => new Budget(1e6, 1e6) });
+    const s = setup({ startClock: clock, roomGames: 3, budget: () => new Budget(1e6, 1e6), ...withRecords() });
     const a = new Player(s.hub);
     a.say({ type: "create", name: "主", player: a.player });
     a.lobby({ type: "set_rules", rules: "tenhou-sanma", length: "single", time: TIME });
@@ -519,7 +577,8 @@ describe("hub: the end screen (③-5): play again, back to the room, the games o
       ids.push(JSON.parse(a.of("log").at(-1)!.text.split("\n")[0]!).game_id);
     }
     expect(a.of("room").at(-1)!.games.map((g) => g.game_id)).toEqual(ids.slice(1));
+    // 一覧から落ちた対局は、記録に残っていても取れない（その部屋の一覧にある番号だけ）
     a.lobby({ type: "log", game_id: ids[0] });
-    expect(a.of("rejected").at(-1)!.message).toBe("no such game");
+    await until(() => a.of("rejected").at(-1)?.message === "no such game", "refused");
   });
 });
