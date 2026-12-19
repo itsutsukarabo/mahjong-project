@@ -5,14 +5,19 @@
 3. mj-features のテストの、rules_ext に足したキーの一覧（crates/mj-features/tests/f10_rules_v1.rs の
    `every_play_item_is_in_rules_or_rules_ext_but_not_both` の `want`。列挙・集合は値ごと・牌ごとに同じキーが並ぶ）
 
+4. 版 3 の rules_x3 の列の固定の一覧 `RULES_EXT_COLUMNS`（crates/mj-features/src/obs/rules_x3.rs。学習の持ち物で、ここは比べるだけ。
+   オーナー 2026-12-19。列の名前は キー・キー[i]・キー=値）
+
 確かめること：1 と 2 のキーと値が同じ順で同じ。1 のうちカタログ（crates/mj-core/src/catalog.rs）で play のキーが 3 に全部あり、
-3 のキーは全部 1 にある。値の中身（rules_ext の次元・既定の値）は cargo test が確かめる（ここは写しの書き忘れを早く見つけるだけ）。
+3 のキーは全部 1 にある。3 と 4 で、キーごとの列の数が同じ（4 に足し忘れると、cargo test の
+obs_rules_x3 の the_list_covers_the_catalog_and_nothing_else が落ちる。その前にここで知らせる）。値の中身（rules_ext の次元・既定の値）は cargo test が確かめる（ここは写しの書き忘れを早く見つけるだけ）。
 tools/check.sh が最初の方で回す。使い方：python -I tools/check_key_lists.py
 """
 import ast
 import json
 import re
 import sys
+from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -46,6 +51,47 @@ def features_want(src: str) -> list[str]:
     return [k.split("=")[0] for k in re.findall(r'"([^"]+)"', body)]
 
 
+def features_want_counts(src: str) -> Counter:
+    """3 の want のキーごとの数（列挙・集合は値ごとに同じキーが並ぶので、rules_ext の列の数と同じ）"""
+    return Counter(features_want(src))
+
+
+def ext_columns(src: str) -> list[tuple[str, str]]:
+    m = re.search(r"pub const RULES_EXT_COLUMNS: &\[\(&str, f32\)\] = &\[(.*?)\n\];", src, re.S)
+    if not m:
+        raise SystemExit("rules_x3.rs: RULES_EXT_COLUMNS が見つからない")
+    body = re.sub(r"//[^\n]*", "", m.group(1))
+    return re.findall(r'\(\s*"([^"]+)",\s*([0-9.]+)\s*,?\s*\)', body)
+
+
+def column_key(name: str) -> str:
+    return re.split(r"[=\[]", name, maxsplit=1)[0]
+
+
+def compare_ext_columns(want: Counter, cols: list[tuple[str, str]]) -> list[str]:
+    bad = []
+    names = [n for n, _ in cols]
+    for n, c in Counter(names).items():
+        if c > 1:
+            bad.append(f"RULES_EXT_COLUMNS の {n} が {c} 回ある（名前は重ならない）")
+    have = Counter(column_key(n) for n in names)
+    where = "RULES_EXT_COLUMNS（crates/mj-features/src/obs/rules_x3.rs）"
+    for k in sorted(set(want) | set(have)):
+        w, h = want[k], have[k]
+        if w == h:
+            continue
+        if h == 0:
+            form = f"名前「{k}」" if w == 1 else f"名前「{k}=値」を {w} 列（値・牌ごと）"
+            bad.append(f"{where} の末尾に、{form} と割る数を足す（真偽・列挙は 1、点は 10、点でない整数は 10。学習の持ち物なので学習に頼む）")
+        elif w > h:
+            bad.append(f"{where} の末尾に、{k} の足りない {w - h} 列（名前「{k}=値」と割る数）を足す（f10 の want は {w} 列、一覧は {h} 列）")
+        elif w == 0:
+            bad.append(f"{where} の {k} の列（{h} 列）が、f10_rules_v1.rs の want にない（ADDED_KEYS のキーか確かめる）")
+        else:
+            bad.append(f"{k} の列の数が違う：f10_rules_v1.rs の want は {w}、{where} は {h}（want の書き足し忘れか、一覧の余分な列。始まりの 95 列は書き換えない）")
+    return bad
+
+
 def catalog_play(src: str) -> set[str]:
     out = set()
     for blk in re.findall(r"Item \{(.*?)\n    \}", src, re.S):
@@ -58,7 +104,8 @@ def catalog_play(src: str) -> set[str]:
 def main() -> int:
     rs = rust_added_keys((ROOT / "crates/mj-core/src/rules.rs").read_text(encoding="utf-8"))
     py = python_added_keys((ROOT / "docs/spec/samples/make_sample_log.py").read_text(encoding="utf-8"))
-    want = set(features_want((ROOT / "crates/mj-features/tests/f10_rules_v1.rs").read_text(encoding="utf-8")))
+    f10 = (ROOT / "crates/mj-features/tests/f10_rules_v1.rs").read_text(encoding="utf-8")
+    want = set(features_want(f10))
     play = catalog_play((ROOT / "crates/mj-core/src/catalog.rs").read_text(encoding="utf-8"))
     bad = []
     if rs != py:
@@ -84,12 +131,17 @@ def main() -> int:
         bad.append(f"f10_rules_v1.rs の want に {k} がない（ADDED_KEYS のキーで、カタログで play）")
     for k in sorted(i for i in want if not added(i) and i not in NEW_VALUES):
         bad.append(f"f10_rules_v1.rs の want の {k} が rules.rs の ADDED_KEYS にない")
+    x3 = ROOT / "crates/mj-features/src/obs/rules_x3.rs"
+    cols = ext_columns(x3.read_text(encoding="utf-8")) if x3.exists() else None
+    if cols is not None:
+        bad += compare_ext_columns(features_want_counts(f10), cols)
     if bad:
         print("キーの一覧の写しがそろっていない（DEV_SETUP §6.2.3）：")
         for b in bad:
             print("  - " + b)
         return 1
-    print(f"key lists OK: ADDED_KEYS {len(rs)} keys (rules.rs = make_sample_log.py), rules_ext want {len(want)} keys")
+    x3msg = f", RULES_EXT_COLUMNS {len(cols)} columns" if cols is not None else ", RULES_EXT_COLUMNS not in this tree"
+    print(f"key lists OK: ADDED_KEYS {len(rs)} keys (rules.rs = make_sample_log.py), rules_ext want {len(want)} keys{x3msg}")
     return 0
 
 
