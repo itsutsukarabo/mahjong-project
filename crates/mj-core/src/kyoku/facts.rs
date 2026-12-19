@@ -11,8 +11,14 @@
 //!   フィーバーが始まった局は流しなし（Q-A24 (2) の B）
 //! - 包：`yakuman.pao`（大三元・大四喜・四槓子のどれを包にするか。決まるのは鳴いた時）。点の分け方の
 //!   `yakuman.pao_ron_split`・`pao_scope`・`pao_honba`・`pao_tsumo_honba` は和了の時のもので、ここでは見ない
+//!
+//! 同じなぞり方で、和了の状況 [`seen_win_situation`]（OBS_V3_DESIGN §J.11b、オーナー 2026-12-20）も作る。足して見るルールのキー
+//! - 嶺上の扱い：槓の嶺上牌はいつも、北抜きの補充は `kita.replacement_draw`（`rinshan` か、`inherit` なら元の引きの扱いを引き継ぐ）
+//! - 海底：山の残りが 0 のツモ（`wall.haitei_on_last_rinshan` なら嶺上の扱いのツモも）。山の残りは [`WallTracker`]（エンジンと同じ数え方）
+//! - 河底：山の残りが 0 の時の打牌へのロン。槍槓：加槓・暗槓へのロン、北抜きへのロンは `kita.ron_counts_as_chankan`
 
 use super::*;
+use crate::wall_layout::WallTracker;
 
 /// 席 `seat` から見えている事実（相対の席 0〜3。0 が自分。いない席は false・None・`RiichiKind::None`）
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,12 +52,37 @@ struct SeatFacts {
     /// 刻子・槓子の種類（チーでない副露と暗槓）
     triplets: Vec<usize>,
     kans: u8,
-    pao: Vec<u8>,
+    pao: Vec<(PaoYaku, u8)>,
 }
 
-/// イベント列（局の始めから。前の局を含んでいてもよい：`KyokuStart` で始め直す）をなぞって、席 `seat` から見えている事実を作る。
-/// 隠れた牌（他家の手・山・めくっていない表示牌）は見ない
-pub fn seen_facts(rules: &Rules, events: &[Event], seat: u8) -> SeenFacts {
+/// なぞった後の、和了を選べる場面（エンジンの `Phase::Turn { after_call: None }`・`Phase::Respond`）
+#[derive(Debug, Clone, Copy)]
+enum Scene {
+    /// 和了を選ぶ場面でない（鳴いた後の手番・局の終わりなど）
+    None,
+    /// ツモの後の手番。`rinshan` は嶺上の扱い（エンジンの `Phase::Turn { rinshan }`）
+    Turn { actor: u8, rinshan: bool },
+    /// 打牌・加槓・暗槓・北抜きへの応答
+    Respond {
+        actor: u8,
+        chankan: bool,
+        houtei: bool,
+    },
+}
+
+/// イベント列をなぞった状態（[`seen_facts`]・[`seen_win_situation`] の共通）
+struct Walk {
+    n: u8,
+    ps: Vec<SeatFacts>,
+    uninterrupted: bool,
+    fever: bool,
+    scene: Scene,
+    /// 通常のツモの残り（エンジンの `live()`）
+    live: usize,
+}
+
+/// イベント列（局の始めから）をなぞる。隠れた牌は見ない
+fn walk(rules: &Rules, events: &[Event]) -> Walk {
     let forms = agari::Forms::of(rules);
     let mut n = 0u8;
     let mut ps: Vec<SeatFacts> = Vec::new();
@@ -62,6 +93,11 @@ pub fn seen_facts(rules: &Rules, events: &[Event], seat: u8) -> SeenFacts {
     let mut break_on_pass = false;
     // 通ったらフィーバーに入る北抜き
     let mut kita_fever = false;
+    // 山の残り（海底・河底）、今の手番の引きの嶺上の扱い、北抜きの補充をこれから引くか
+    let mut wall = WallTracker::new(rules);
+    let mut turn_rinshan = false;
+    let mut kita_draw = false;
+    let mut scene = Scene::None;
     let break_all = |ps: &mut Vec<SeatFacts>| ps.iter_mut().for_each(|p| p.ippatsu = false);
     for e in events {
         // 加槓・北抜きが通った（ロンされなかった）
@@ -86,9 +122,28 @@ pub fn seen_facts(rules: &Rules, events: &[Event], seat: u8) -> SeenFacts {
                 uninterrupted = true;
                 fever = false;
                 reach = None;
+                wall = WallTracker::new(rules);
+                turn_rinshan = false;
+                kita_draw = false;
+                scene = Scene::None;
             }
-            Event::Tsumo { actor, .. } => ps[usize::from(*actor)].drew = true,
+            Event::Tsumo { actor, rinshan, .. } => {
+                ps[usize::from(*actor)].drew = true;
+                wall.draw(*rinshan);
+                // 嶺上の扱い：通常のツモは違う。北抜きの補充は `kita.replacement_draw`、槓の嶺上牌はいつも
+                turn_rinshan = *rinshan
+                    && (!std::mem::take(&mut kita_draw)
+                        || match rules.kita.replacement_draw {
+                            ReplacementDraw::Rinshan => true,
+                            ReplacementDraw::Inherit => turn_rinshan,
+                        });
+                scene = Scene::Turn {
+                    actor: *actor,
+                    rinshan: turn_rinshan,
+                };
+            }
             Event::Reach { actor, .. } => {
+                scene = Scene::None;
                 let p = &mut ps[usize::from(*actor)];
                 p.riichi = Some(if uninterrupted && !p.first_discard_done {
                     RiichiKind::Double
@@ -105,6 +160,11 @@ pub fn seen_facts(rules: &Rules, events: &[Event], seat: u8) -> SeenFacts {
                 }
                 p.first_discard_done = true;
                 p.drew = false;
+                scene = Scene::Respond {
+                    actor: *actor,
+                    chankan: false,
+                    houtei: wall.live_remaining() == 0,
+                };
             }
             Event::ReachAccepted { fever: f, .. } => fever |= f.is_some(),
             Event::Chi {
@@ -116,14 +176,20 @@ pub fn seen_facts(rules: &Rules, events: &[Event], seat: u8) -> SeenFacts {
             | Event::Daiminkan {
                 actor, target, pai, ..
             } => {
+                let kan = matches!(e, Event::Daiminkan { .. });
                 uninterrupted = false;
                 break_all(&mut ps);
+                // 鳴いた後の手番は和了を選ばない（大明槓は嶺上牌のツモで手番になる）
+                turn_rinshan = false;
+                scene = Scene::None;
+                if kan {
+                    wall.kan();
+                }
                 ps[usize::from(*target)].nagashi = false;
                 if !rules.draws.nagashi_with_own_calls {
                     ps[usize::from(*actor)].nagashi = false;
                 }
                 let k = pai.kind().index();
-                let kan = matches!(e, Event::Daiminkan { .. });
                 let p = &mut ps[usize::from(*actor)];
                 if !matches!(e, Event::Chi { .. }) {
                     p.triplets.push(k);
@@ -134,16 +200,16 @@ pub fn seen_facts(rules: &Rules, events: &[Event], seat: u8) -> SeenFacts {
                     && pao.contains(&PaoYaku::Daisangen)
                     && (31..34).all(|d| p.triplets.contains(&d))
                 {
-                    p.pao.push(*target);
+                    p.pao.push((PaoYaku::Daisangen, *target));
                 }
                 if (27..31).contains(&k)
                     && pao.contains(&PaoYaku::Daisuushii)
                     && (27..31).all(|d| p.triplets.contains(&d))
                 {
-                    p.pao.push(*target);
+                    p.pao.push((PaoYaku::Daisuushii, *target));
                 }
                 if kan && pao.contains(&PaoYaku::Suukantsu) && p.kans == 4 {
-                    p.pao.push(*target);
+                    p.pao.push((PaoYaku::Suukantsu, *target));
                 }
             }
             Event::Ankan {
@@ -154,12 +220,24 @@ pub fn seen_facts(rules: &Rules, events: &[Event], seat: u8) -> SeenFacts {
                 p.kans += 1;
                 uninterrupted = false;
                 break_all(&mut ps);
+                wall.kan();
+                scene = Scene::Respond {
+                    actor: *actor,
+                    chankan: true,
+                    houtei: false,
+                };
             }
             Event::Kakan { actor, .. } => {
                 // 補充の嶺上牌をこれから引く（一発の権利が残っていれば、それも一発の巡のツモ）
                 ps[usize::from(*actor)].drew = false;
                 ps[usize::from(*actor)].kans += 1;
                 uninterrupted = false;
+                wall.kan();
+                scene = Scene::Respond {
+                    actor: *actor,
+                    chankan: true,
+                    houtei: false,
+                };
                 if rules.dora.ippatsu_on_chankan {
                     break_on_pass = true;
                 } else {
@@ -181,15 +259,43 @@ pub fn seen_facts(rules: &Rules, events: &[Event], seat: u8) -> SeenFacts {
                     }
                 }
                 kita_fever = f.is_some();
+                kita_draw = true;
+                scene = Scene::Respond {
+                    actor: *actor,
+                    chankan: rules.kita.ron_counts_as_chankan,
+                    houtei: false,
+                };
             }
             // 加槓・北抜きへのロン：通った時の一発の消し・フィーバーへの昇格はない（フィーバーの人の和了で局が続いても）
             Event::Hora(_) => {
                 break_on_pass = false;
                 kita_fever = false;
+                scene = Scene::None;
             }
-            Event::Dora { .. } | Event::Ryukyoku(_) | Event::KyokuEnd(_) => {}
+            Event::Ryukyoku(_) | Event::KyokuEnd(_) => scene = Scene::None,
+            Event::Dora { .. } => {}
         }
     }
+    Walk {
+        n,
+        ps,
+        uninterrupted,
+        fever,
+        scene,
+        live: wall.live_remaining(),
+    }
+}
+
+/// イベント列（局の始めから。前の局を含んでいてもよい：`KyokuStart` で始め直す）をなぞって、席 `seat` から見えている事実を作る。
+/// 隠れた牌（他家の手・山・めくっていない表示牌）は見ない
+pub fn seen_facts(rules: &Rules, events: &[Event], seat: u8) -> SeenFacts {
+    let Walk {
+        n,
+        ps,
+        uninterrupted,
+        fever,
+        ..
+    } = walk(rules, events);
     let mut out = SeenFacts {
         nagashi: [false; 4],
         first_turn: false,
@@ -206,7 +312,7 @@ pub fn seen_facts(rules: &Rules, events: &[Event], seat: u8) -> SeenFacts {
         let p = &ps[abs(r)];
         out.nagashi[usize::from(r)] = rules.draws.nagashi_mangan && !fever && p.nagashi;
         out.riichi[usize::from(r)] = p.riichi.unwrap_or(RiichiKind::None);
-        out.pao[usize::from(r)] = p.pao.first().map(|&s| (s + n - seat) % n);
+        out.pao[usize::from(r)] = p.pao.first().map(|&(_, s)| (s + n - seat) % n);
     }
     let me = &ps[usize::from(seat)];
     out.first_turn = uninterrupted && !me.first_discard_done;
@@ -217,6 +323,35 @@ pub fn seen_facts(rules: &Rules, events: &[Event], seat: u8) -> SeenFacts {
         RiichiKind::Single
     };
     out
+}
+
+/// 席 `seat` が今和了を選ぶとしたときの和了の状況（OBS_V3_DESIGN §J.11b、オーナー 2026-12-20）。[`Kyoku::win_situation`] と同じ値を、
+/// イベント列（局の始めから）だけから作る。和了を選ぶ場面（`seat` のツモの後の手番、ほかの人の打牌・加槓・暗槓・北抜きへの応答）
+/// でなければ None。包の席（`pao` の 2 つ目）は絶対の席（エンジンと同じ）。隠れた牌は見ない
+pub fn seen_win_situation(rules: &Rules, events: &[Event], seat: u8) -> Option<WinSituation> {
+    let w = walk(rules, events);
+    let me = w.ps.get(usize::from(seat))?;
+    let (tsumo, rinshan, chankan, houtei) = match w.scene {
+        Scene::Turn { actor, rinshan } if actor == seat => (true, rinshan, false, false),
+        Scene::Respond {
+            actor,
+            chankan,
+            houtei,
+        } if actor != seat => (false, false, chankan, houtei),
+        _ => return None,
+    };
+    // 海底は山の残りが 0 のツモ（嶺上の扱いのツモは `wall.haitei_on_last_rinshan` のときだけ）
+    let haitei = tsumo && w.live == 0 && (!rinshan || rules.wall.haitei_on_last_rinshan);
+    Some(WinSituation {
+        haitei,
+        houtei,
+        rinshan,
+        chankan,
+        first_draw: tsumo && !rinshan && w.uninterrupted && !me.first_discard_done,
+        ippatsu: me.ippatsu,
+        riichi: me.riichi.unwrap_or(RiichiKind::None),
+        pao: me.pao.clone(),
+    })
 }
 
 impl Kyoku {
