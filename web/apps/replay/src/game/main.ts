@@ -20,7 +20,8 @@ import { Flashes, ResultShow, type FlashUse, WIND_JA, captureRects, applyStates,
 import { type DrawnUse, type LogRules, cuesBetween } from "@mj/table-model";
 import { type GameAuto, gameAuto } from "./auto";
 import { placeOverlays } from "@mj/table-overlay";
-import { actionRects, fitScreen, gameRows, overPickedRect, placeAtRect, screenName } from "./layout";
+import { actionRects, fitScreen, gameRows, overPickedRect, placeAtRect, screenName, useView3d } from "./layout";
+import { type GL3D, type Screen3D, mountGL, render3D, rows3d } from "@mj/render-3d";
 import { type Bindings, DEFAULT_KEYS, FIXED_KEYS, KEY_ACTIONS, type KeyAction, actionOf, assign, keyFromEvent, keyLabel, loadKeys, saveKeys } from "./keys";
 import { HINT, HINT_NUKI_FEVER, type HandTile, type PickMode, actionButtons, calledKey, matched, multiPick, pickable, pickedActions, routesOf, sendsAtOnce, toggle } from "./pick";
 import { versionText } from "./version";
@@ -51,6 +52,30 @@ const fixedWait: [number, number] = [Number(botDelay), Number(botDelay)];
  * botdelay を決めたときは窓を出さない）。winanim=0 は局を進める側の演出の待ちを 0 にする（画面の演出は anim のまま）
  */
 const winMs = params.get("winwait");
+/**
+ * 3D の卓（GAME_UI §10.3.7 の D1b。まだ箱と単色だけ）：view=3d で、WebGL が使えれば Three.js の卓に、2D と同じ自分の手牌と重ねる表示を重ねる。
+ * WebGL が使えなければ（文脈が作れなければ）2D の卓に戻す（打ち方は同じ）
+ */
+const view3dAsked = params.get("view") === "3d";
+let gl3d: { gl: GL3D; canvas: HTMLCanvasElement } | null = null;
+let view3dReason: string | null = null;
+let last3d: Screen3D | null = null;
+function setup3d(): void {
+  if (!view3dAsked || gl3d || view3dReason) return;
+  const canvas = document.createElement("canvas");
+  canvas.className = "fx-gl";
+  canvas.width = 1920;
+  canvas.height = 1080;
+  Object.assign(canvas.style, { position: "absolute", left: "0", top: "0", width: "1920px", height: "1080px" });
+  const gl = mountGL(canvas, { pixelRatio: Math.min(2, window.devicePixelRatio || 1) });
+  if (!gl) {
+    view3dReason = "webgl";
+    console.warn("3D の卓：WebGL が使えないので 2D で描きます");
+    return;
+  }
+  gl3d = { gl, canvas };
+  useView3d(true);
+}
 const pacing: Pacing = {
   ...(botDelay === null ? DEFAULT_PACING : { afterDiscard: fixedWait, turn: fixedWait, replacement: fixedWait }),
   ...(winMs === null ? {} : { win: Number(winMs) }),
@@ -399,7 +424,13 @@ function draw(animate: boolean): void {
   const windows = !!online || !!pacing.win;
   const showResult = windows || hasFever(v) ? winAtNow(v) : !!v.result && !closedResult;
   const stage = show.before(v, showResult, animOn);
-  painted = renderFixed(
+  setup3d();
+  const paint = (h: HTMLElement, x: TableView, o: Parameters<typeof renderFixed>[2], rows: Parameters<typeof renderFixed>[3]) => {
+    if (!gl3d) return renderFixed(h, x, o, rows);
+    last3d = render3D(h, x, o, rows!, gl3d.gl, gl3d.canvas);
+    return last3d;
+  };
+  painted = paint(
     host,
     v,
     {
@@ -412,8 +443,8 @@ function draw(animate: boolean): void {
       resultStage: stage,
       resultNote: online && showResult && win?.ok && win.pressed ? "ほかの人を待っています" : undefined,
       // 対局の終わり（局の結果の窓を閉じた後）：順位・点数・精算（ウマ・オカを含む。牌譜の game_end のまま）
-      // フィーバーの 1 人の対局は、局のまとめを閉じてから
-      showGameEnd: over && shown === states.length - 1 && !showResult && (!!online || (windows && !hasFever(v)) || closedResult || !v.result),
+      // フィーバーの対局は、1 人でもオンラインでも、局のまとめを閉じてから（まとめの下に隠れないように。オーナー 2026-12-19。F3 で 1 つの画面にする時に置き換わる）
+      showGameEnd: over && shown === states.length - 1 && !showResult && ((windows && !hasFever(v)) || closedResult || !v.result),
       // 段位はまだないので、どの席にも「段位 —」を出さない
       rankless: [0, 1, 2],
       ankanDrawn: ankanDrawn(v),
@@ -438,7 +469,7 @@ function draw(animate: boolean): void {
         { label: "タイトルへ", id: "endTitle", onClick: () => void leave() },
       ],
     },
-    hasFever(v) ? [...gameRows(), ...FEVER_ROWS_2D] : gameRows(),
+    hasFever(v) ? [...gameRows(), ...(gl3d ? rows3d(FEVER_ROWS_2D) : FEVER_ROWS_2D)] : gameRows(),
   );
   show.after(host);
   paintFeverNow(v);
@@ -1004,6 +1035,7 @@ async function leave(): Promise<void> {
   reset();
   config = null;
   painted = null;
+  last3d = null;
   $("table").replaceChildren();
   $("loading").hidden = true;
   showActions([]);
@@ -2062,6 +2094,10 @@ declare global {
       /** 全体の倍率と、今描いている画面（1920×1080 の座標の矩形・手がかりの点） */
       scale(): number;
       screen(): FixedScreen | null;
+      /** 3D の卓（view=3d）：頼んだか・今どちらで描いているか・2D に戻した訳 */
+      view3d(): { asked: boolean; mode: "2d" | "3d"; reason: string | null };
+      /** 3D の卓の牌の一覧（描いた順）。見えない牌・伏せた牌は pai が null（名前を出さない） */
+      screen3d(): { id: string; seat: number; pos: string; pai: string | null; stand: boolean; faceDown: boolean; sideways: boolean }[] | null;
       /** テストが置く：1 つの時点を描き終えるたびに呼ばれる（anim=0 では続けて描くので、時点ごとの位置はここで測る） */
       onDraw?: (v: TableView) => void;
     };
@@ -2155,4 +2191,6 @@ if (__TEST_HOOKS__ && navigator.webdriver) window.__game = {
   hideSeed: () => hideSeed,
   scale: () => scale,
   screen: () => painted,
+  view3d: () => ({ asked: view3dAsked, mode: gl3d ? "3d" : "2d", reason: view3dReason }),
+  screen3d: () => last3d?.layout.tiles.map((t) => ({ id: t.id, seat: t.seat, pos: t.pos, pai: t.faceDown ? null : t.pai, stand: t.stand, faceDown: t.faceDown, sideways: t.sideways })) ?? null,
 };

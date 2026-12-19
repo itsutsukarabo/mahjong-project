@@ -541,6 +541,14 @@ test("fever for 2 people and RuleBot: the rules are chosen when the room is made
   }
   // どちらの画面にも、同じ席に同じ印
   expect(seats[1]).toEqual(seats[0]);
+  // 局のまとめが出ている間は、対局の終わりの窓は出ない（まとめの下に隠れない）。閉じると出る（オーナー 2026-12-19）
+  for (const s of [a, b]) {
+    await expect(s.page.locator("#fever-summary")).toBeVisible();
+    await expect(s.page.locator("#table [data-part=game-end]")).toHaveCount(0);
+    await s.page.locator("#fever-summary-close").click();
+    await expect(s.page.locator("#fever-summary")).toHaveCount(0);
+    await expect(s.page.locator("#table [data-part=game-end]")).toBeVisible();
+  }
   await Promise.all([a, b].map((s) => s.ctx.close()));
 });
 

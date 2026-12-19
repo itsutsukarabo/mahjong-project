@@ -25,6 +25,9 @@ const apply = (r: PlaceRow): PlaceRow => {
   return { ...r, ...CHANGES[r.id] };
 };
 
+/** 2D の表の行を 3D の行に（同じ id・同じ大きさで、結び付ける点とずらしだけを替える。画面の側の行など、替えない行はそのまま） */
+export const rows3d = (rows: readonly PlaceRow[]): readonly PlaceRow[] => rows.map(apply);
+
 /** 対戦と配信の両方で使う行（3D） */
 export const SHARED_ROWS_3D: readonly PlaceRow[] = SHARED_ROWS_2D.map(apply);
 /** 対戦だけの行（3D）。持ち時間（とその左のボタンの段）は 2D と同じ点 */

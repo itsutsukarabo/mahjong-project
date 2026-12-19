@@ -77,6 +77,9 @@ importers:
       '@mj/render-2d':
         specifier: workspace:*
         version: link:../../packages/render-2d
+      '@mj/render-3d':
+        specifier: workspace:*
+        version: link:../../packages/render-3d
       '@mj/table-model':
         specifier: workspace:*
         version: link:../../packages/table-model

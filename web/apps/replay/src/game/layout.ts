@@ -1,6 +1,7 @@
 // 対戦の画面の固定レイアウト（GAME_UI §9.3・§9.8・§9.10・§9.19）：全体の倍率と、対戦だけの部品（アクションのボタン・自動の設定・設定・退出）を、
 // 置き場所の表（@mj/table-overlay）から出た矩形に置く。矩形の数字はここに書かない。卓の DOM の class も読まない。
 import { tableKindNow } from "@mj/render-2d";
+import { rows3d } from "@mj/render-3d";
 import { modelLabel } from "@mj/table-model";
 import { GAME_LOCAL_ROWS_2D, NARROW_WHEN_FULL, WIDE_BUTTON } from "./rows";
 import { type Anchors, BUTTON, GAME_ROWS_2D, type PlaceRow, type Quad, type Rect, SCREEN, SHARED_ROWS_2D, actionRows2D, nukiRows, overTileRow2D, placeOverlays, plateId, quadOf, screenFit } from "@mj/table-overlay";
@@ -9,8 +10,13 @@ import { type Anchors, BUTTON, GAME_ROWS_2D, type PlaceRow, type Quad, type Rect
 const ROWS: readonly PlaceRow[] = [...SHARED_ROWS_2D, ...GAME_ROWS_2D, ...GAME_LOCAL_ROWS_2D];
 /** 北以外も抜く卓（抜いた牌の 8 枚の欄、REPLAY_UI §3.1.1）の表：左の札・持ち時間が、欄に当たらない所へ動く */
 const NUKI_ROWS: readonly PlaceRow[] = nukiRows(ROWS);
+const ROWS_3D = rows3d(ROWS);
+const NUKI_ROWS_3D = rows3d(NUKI_ROWS);
+/** 3D の卓を描いているか（GAME_UI §10.3.7 の D1b。game.html?view=3d で WebGL が使えた時だけ。置き場所の表が 3D の行になる） */
+let view3d = false;
+export const useView3d = (on: boolean): void => void (view3d = on);
 /** 今の卓（useTableRules に渡したルール）の表 */
-export const gameRows = (): readonly PlaceRow[] => (tableKindNow().nukiMany ? NUKI_ROWS : ROWS);
+export const gameRows = (): readonly PlaceRow[] => (tableKindNow().nukiMany ? (view3d ? NUKI_ROWS_3D : NUKI_ROWS) : view3d ? ROWS_3D : ROWS);
 /** ボタンを出せる数の上限（自分の札に当たらない数） */
 export const MAX_ACTIONS = 7;
 

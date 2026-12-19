@@ -2,5 +2,6 @@
 export { CAMERA_3D, type Camera, type CameraSpec, makeCamera } from "./camera";
 export { FRAMES_3D, type Frame, TILE, type Vec3, centerFrame, nukiFrame, riverFrame, stripFrame, toWorld, yawOf } from "./frames";
 export { type Layout3D, type Tile3D, anchors3d, frameQuad, layoutTable, tileQuad } from "./layout";
-export { GAME_ROWS_3D, SHARED_ROWS_3D } from "./rows";
+export { GAME_ROWS_3D, SHARED_ROWS_3D, rows3d } from "./rows";
+export { type Screen3D, render3D } from "./screen";
 export { COLORS_3D, type GL3D, type Scene3D, type TileMeta, buildScene, canUseWebGL, mountGL, projectThree, threeCamera } from "./gl";

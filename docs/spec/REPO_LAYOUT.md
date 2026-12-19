@@ -23,7 +23,7 @@
 | `python/mjrl/` | RL の学習（D-057）：`model.py`（D-048〜D-050）・`rollout.py`（自己対戦のデータ集め・GAE）・`ppo.py`・`pool.py`（D-052・D-053）・`checkpoint.py`（D-058）・`train.py`・`evaluate.py`（デュプリケート・レーティング・カリキュラムの目安）・`rating.py`（D-054）・`samples.py`（牌譜と注釈）・`plot.py`・`timing.py`・`bench.py`・`gpu_check.py`。`configs/`（1実験1ファイル）、`tests/` |
 | `.github/workflows/` | `ci.yml`（main への push、Ubuntu/Windows の check と、ubuntu の web・mjrl）、`nightly.yml`（差分テスト大規模版）、`web-snapshots.yml`（牌譜再生画面のスナップショットを撮り直す、手で起動） |
 
-それ以外（mj-sim, apps/game など）はまだ作っていない（render-3d は D1a の計算と D1b の箱の描き方〔Three.js〕だけで、まだ画面から使っていない：GAME_UI §10.3.7）。mj-sim の役割（推論待ちの受け渡し口）は今は mj-py の `VecEnv` が持つ（RL_TRAINING §4.1）。
+それ以外（mj-sim, apps/game など）はまだ作っていない（render-3d は D1 の箱の卓〔Three.js〕だけで、対戦の画面の `game.html?view=3d` から使う：GAME_UI §10.3.7）。mj-sim の役割（推論待ちの受け渡し口）は今は mj-py の `VecEnv` が持つ（RL_TRAINING §4.1）。
 
 ## 1. 全体像
 
