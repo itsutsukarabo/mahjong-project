@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "3D の卓（GAME_UI §10.3）。D1a：卓の上の枠・カメラ・牌の場所・置き場所の表（計算だけ。Three.js はまだ使わない）。自分の手牌と重ねる表示は @mj/render-2d の DOM をそのまま使う",
+  "description": "3D の卓（GAME_UI §10.3）。D1a：卓の上の枠・カメラ・牌の場所・置き場所の表（計算だけ）。D1b：Three.js で箱と単色を描く（gl.ts）。自分の手牌と重ねる表示は @mj/render-2d の DOM をそのまま使う",
   "exports": {
     ".": "./src/index.ts"
   },
@@ -15,10 +15,12 @@
     "@mj/log-types": "workspace:*",
     "@mj/render-2d": "workspace:*",
     "@mj/table-model": "workspace:*",
-    "@mj/table-overlay": "workspace:*"
+    "@mj/table-overlay": "workspace:*",
+    "three": "0.187.0"
   },
   "devDependencies": {
     "@mj/engine": "workspace:*",
+    "@types/three": "0.187.0",
     "typescript": "5.9.3",
     "vitest": "3.2.7"
   }
