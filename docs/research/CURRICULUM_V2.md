@@ -362,6 +362,17 @@
 
 ---
 
+### 12.6 新① を始める前に、配信に流せることを確かめる（オーナー 2026-12-19。始めてから配信が止まっていた、を防ぐ）
+新① の学習を始める直前に、学習のセッションが次を順に行い、結果を報告してから始める。ポートは決まりどおり（5180・8790〜8793・4190〜4193 は使わない）。確かめに起動したプロセスは `tools/launch_hidden.py` で起動し、記録した PID で木ごと止める。
+
+- a. **牌譜を作れる**：学ぶ前の版 3 のモデル（新① の u0。`model.obs_v3`）で、`stream_gen.py child` を `--rules` なし（または `--rules tenhou-sanma`。**`tenhou-sanma-v1` を付けない**、STREAM_UI §2.3）で起動し、1 局作る
+- b. **牌譜と注釈が正しい**：その牌譜と注釈を `mj_py.validate_annotations` で検査する。注釈に予測の頭の欄（`winner`・`deal_in`・`deal_in_by`・読み）が今と同じ形で入っていること
+- c. **配信の画面へ渡せる**：牌譜を作るサーバー（`serve`）を使ってよい別のポートで立て、`/api/status`（モデルの名前・段の名前・`python_env`・`mj_py_built_at`）と `/api/next` から 1 局取れることを確かめる。版 3 のモデルを `load_any` で読み、`x_env_kw` で `obs_x=3` の VecEnv が作られて打てること
+- d. **配信の環境が新しい**：
+  - `.venv-stream` の mj-py を、版 3 の観測が入った main から作り直してあること（`/api/status` の `mj_py_built_at` がその main より後）。作り直す前に、`.venv-stream` を使っているプロセス（8793 番の牌譜を作るサーバーなど）がないことを確かめる。使っていれば作り直さずにオーナーに報告する（配信を止めることになるため）
+  - 本番の配信の写し（`C:\Users\tetsu\mahjong-screen`、5180 番）は 2026-12-19 に df92ed2 の main で作り直した。始める前に、`git log df92ed2..origin/main -- web/ crates/mj-wasm crates/mj-core crates/mj-log rules/` で、その後に画面・WASM の元の直しが入っていないかを見る。入っていれば、作り直し（`pnpm build:wasm`・`pnpm --filter @mj/replay build`・`pnpm --filter @mj/stream build`）が要るとオーナーに報告する（起動し直すのはオーナー）
+- 本番の牌譜を作るサーバーを新① に切り替える（`--run` を新① のフォルダ、`--rules` なし）かと、その時刻は、オーナーが決める
+
 ## 13. 案（2026-12-18 の調べ。数字はオーナーが決める）
 
 ### 13.1 価値の頭：幹を共有するか、別の幹にするか（決まったこと：共有のまま。オーナー 2026-12-18 の 3 回目）
