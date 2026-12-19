@@ -1108,10 +1108,10 @@ RuleBot をこれ以上強くしない。フィーバーの卓の強い打ち手
 | `obs.rs` → `discard_wait_info`・`wait_info`・`pon_lookahead`・`kan_lookahead` → `wait_info_sets` | `cand_x`：打牌の候補の 0〜5（聴牌か・待ちの種類・見えない枚数・ダマの枚数・ダマの点・立直の点）、ポンの 3・見送りの 3・槓の 3（待ちの枚数） | 変わる |
 | `obs/x.rs` → `wait_info` | `tile_x` の 2・3（ダマの点・立直の点）、`act_x` の槓の 2・北抜きの 1（点） | 変わる（`act_x` は下の実測では出なかった） |
 | `obs/x.rs` → `pon_yaku_lookahead`（`outlook.rs`）→ `wait_info_sets` | `act_x` のポンの枠（役があるか・役の付く待ちの枚数・点） | 変わりうる（実測では出なかった） |
-| `obs.rs` → `good_shape_count` | `cand_x` の打牌の 6（良い形になる枚数） | まだ（観測の計算器が `ShantenCalc::new` のまま） |
-| `obs.rs` → `discard_waits`・`kan_lookahead` の待ちの印 | `cand_waits` | まだ（同じ理由） |
+| `obs.rs` → `good_shape_count` | `cand_x` の打牌の 6（良い形になる枚数） | 直した（§20.5、8724520 の 2026-12-17。`Observer` の計算器は `ShantenCalc::for_rules`） |
+| `obs.rs` → `discard_waits`・`kan_lookahead` の待ちの印 | `cand_waits` | 直した（同じ） |
 | `obs/x.rs` → `win_outlook`（`outlook.rs` 486 行）・`has_yaku_now`（602 行） | `tile_x` の点差の条件 40 欄、`act_x` の見送り・槓の「役があるか」 | 変わる（§18.3 で直した。実測では `tile_x` だけ） |
-| `obs.rs` 904・1127・1231 行、`obs/x.rs` 233 行 → `agari::waits` を直に | フリテン（`policy` の `self`・`state_x`・`tile_x` の 0）、補助ラベル・価値関数の入力の待ち | まだ（観測は触らない決まり） |
+| `obs.rs` 904・1127・1231 行、`obs/x.rs` 233 行 → `agari::waits` を直に | フリテン（`policy` の `self`・`state_x`・`tile_x` の 0）、補助ラベル・価値関数の入力の待ち | 直した（§20.5、8724520。`Forms::of(rules).waits`。版 3 も同じ `Observer` を使う。2026-12-20 に `mj-features/src` に `agari::waits`・`ShantenCalc::new` の呼び出しが残っていないことを確かめた） |
 
 - **フィーバーの観測の実測**（500 局・判断 24,561 回、打ち手は `greedy_choice`、直す前と後の比べ）：変わったのは `cand_x`（303 回：打牌の 0〜5、ポン・見送り・槓の待ちの枚数）と `tile_x` の 2・3（7 回）だけ
 - この比べは番号のある選択肢だけを渡した。**そのままではフィーバーの観測は作れない**：60 局の 3,176 回のうち 2,532 回が、番号のない行動（`kita:1m`・`kita:Fm`・`dahai:7mr` など）で止まる（`legal_mask`）。番号は F1-5b
