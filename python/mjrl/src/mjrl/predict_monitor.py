@@ -78,14 +78,14 @@ def collect(model, behavior, cfg, games: int, seed: int, mode: str, dev, ranker_
     from .stage3 import KState, Preset, rule_ranks
     from .rank_contrib import batch_value
 
-    from .model import obs_x_of
+    from .model import x_env_kw
 
     e = cfg.env
     # OBS_V2：足した配列を読むモデル（予測するモデルか打つモデル）があれば、足した配列も作る（今のモデルは読まない）
-    want_x = any(bool(getattr(m_, "obs_v2", False)) for m_ in (model, behavior)) or obs_x_of(cfg)
+    want_x = x_env_kw(model, behavior, cfg).get("obs_x", False)
     env = mj_py.VecEnv(rules=e.rules, num_tables=min(64, games), seed=e.seed, threads=2, reward=e.reward, max_events=e.max_events,
                        overrides=e.overrides(), schedule=[(g, mj_py.game_seed(seed, g), [False] * N) for g in range(games)],
-                       **({"obs_x": True} if want_x else {}))
+                       **({"obs_x": want_x} if want_x else {}))
     rng = np.random.default_rng(seed)
     # 抽選は種を決める（同じモデルなら同じ対局。出発点と比べるときの揺れを減らす）
     gen = torch.Generator(device=dev).manual_seed(int(seed))

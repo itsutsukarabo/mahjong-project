@@ -67,6 +67,10 @@ class ModelCfg:
     # OBS_V2（OBS_V2_PLAN、D-170・2026-12-13 のオーナーの決定）：観測の新しい版の足した配列（mj-py の obs_x）を読む。足した層の最後は 0 で始める
     # （始めた直後の方策は同じ）。cand_v2 が要る。学習・評価・見張り・配信の VecEnv は obs_x=True で作る（mjrl.model.obs_x_of）
     obs_v2: bool = False
+    # OBS_V3（OBS_V3_DESIGN §J、オーナー 2026-12-19 の案 M1）：観測の版 3 の配列（mj-py の obs_x=3：state_x3・events_x・tile_ids3・tile_x3・act_x3）を読む。
+    # 入れ方は版 2 と同じ（state_x3 は MLP で状態トークンに足す、tile_x3 は行ごとの MLP を tile_ids3 で 37 種の候補に置く、act_x3 は枠ごとの MLP）。
+    # rules_x3 は読まない（新①）。新① はゼロから始めるので、足した層もふつうの初め方（最後の層を 0 にしない）。obs_v2 と一緒には使わない。cand_v2 が要る
+    obs_v3: bool = False
     # pred_policy3 の局の後の計算に使うルール（Config を読むときに env から入れる）と、着順の予測の仕組みの大きさ・配給原点
     rank_rules: str = ""
     rank_overrides: str = ""

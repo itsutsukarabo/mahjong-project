@@ -18,7 +18,7 @@ import numpy as np
 import torch
 
 from .config import Config
-from .model import X_KEYS, MjModel, obs_x_of
+from .model import X3_KEYS, X_KEYS, MjModel, obs_ver_of, obs_x_of
 from .pool import LATEST, Pool
 from .stats import Accum, DiscardStats, finished_arrays
 from .timing import GpuSampler, Timer
@@ -33,7 +33,9 @@ TENSOR_KEYS = ("policy", "events", "events_len", "mask", "critic", "aux", "cand_
                # 2026-12-11（s3b）：局の始まりの状態・判断のときの供託・席・報酬の設定。model.pred_policy3 のモデルだけが読む（局の後の計算）
                "seat", "kyoku_start_scores", "kyoku_start_info", "kyotaku_now", "reward_rank_points", "reward_coef", "reward_base",
                # OBS_V2（観測の新しい版の足した配列）。model.obs_v2 のモデルだけが読む（mj-py は obs_x=True のときだけ返す）
-               "state_x", "events_x", "tile_x", "act_x")
+               "state_x", "events_x", "tile_x", "act_x",
+               # OBS_V3（版 3 の配列）。model.obs_v3 のモデルだけが読む（mj-py は obs_x=3 のときだけ返す）
+               "state_x3", "tile_ids3", "tile_x3", "act_x3")
 RANK_KEYS = ("seat", "kyoku_start_scores", "kyoku_start_info", "kyotaku_now", "reward_rank_points", "reward_coef", "reward_base")
 
 # 答えだけの欄（モデルの入力でない。予測の頭の損失が読む）。recheck の行には持たない
@@ -71,8 +73,9 @@ def row_keys(cfg) -> tuple[str, ...]:
     keys = TENSOR_KEYS if reads_fact_ext(cfg) else tuple(k for k in TENSOR_KEYS if k != "opp_facts_ext")
     if not getattr(cfg.model, "pred_policy3", False):
         keys = tuple(k for k in keys if k not in RANK_KEYS)
-    if not getattr(cfg.model, "obs_v2", False):
-        keys = tuple(k for k in keys if k not in X_KEYS)
+    ver = obs_ver_of(cfg)
+    keep = set(X_KEYS if ver == 2 else X3_KEYS if ver == 3 else ())
+    keys = tuple(k for k in keys if k not in (*X_KEYS, *X3_KEYS) or k in keep)
     return keys
 
 
@@ -126,6 +129,9 @@ def forward(model: MjModel, t: dict[str, torch.Tensor], bf16: bool, critic: bool
     kw = {}
     if getattr(model, "obs_v2", False):
         kw["obs_x"] = {"state_x": t["state_x"], "events_x": t["events_x"][:, :ml], "tile_x": t["tile_x"], "act_x": t["act_x"]}
+    elif getattr(model, "obs_v3", False):
+        kw["obs_x"] = {k: t[k] for k in X3_KEYS}
+        kw["obs_x"]["events_x"] = t["events_x"][:, :ml]
     with torch.autocast(t["policy"].device.type, dtype=torch.bfloat16, enabled=bf16):
         out = model(
             t["policy"], t["events"][:, :ml], t["events_len"], t["mask"], t["critic"] if critic else None,
@@ -156,7 +162,7 @@ class Collector:
             max_events=e.max_events,
             overrides=e.overrides(),
             first_game_index=first_game_index,
-            **({"obs_x": True} if obs_x_of(cfg) else {}),
+            **({"obs_x": obs_x_of(cfg)} if obs_x_of(cfg) else {}),
             # recheck.record_push：押しの大きい判断の対局の牌譜を残す
             **({"record_logs": True} if cfg.recheck.enabled and cfg.recheck.record_picks and cfg.recheck.record_push > 0 else {}),
         )

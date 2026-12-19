@@ -37,9 +37,9 @@ ILLEGAL = -1e9
 
 def policy_inputs(model) -> list[str]:
     """方策の計算に要る観測の名前（ONNX の入力の順番）"""
-    if getattr(model, "obs_v2", False):
-        # OBS_V2：足した配列（state_x・events_x・tile_x・act_x）の書き出しと、配信・ブラウザ（WASM）の観測の口はまだない
-        raise NotImplementedError("ONNX export of obs_v2 models (OBS_V2 arrays) is not implemented yet")
+    if getattr(model, "obs_v2", False) or getattr(model, "obs_v3", False):
+        # OBS_V2・OBS_V3：足した配列（state_x・events_x・tile_x・act_x、版 3 の配列）の書き出しと、配信・ブラウザ（WASM）の観測の口はまだない
+        raise NotImplementedError("ONNX export of obs_v2/obs_v3 models (OBS_V2/OBS_V3 arrays) is not implemented yet")
     keys = ["policy", "events", "events_len", "mask"]
     if model.cand_head is not None:
         keys.append("cand_x")
