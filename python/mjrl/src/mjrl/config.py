@@ -71,6 +71,10 @@ class ModelCfg:
     # 入れ方は版 2 と同じ（state_x3 は MLP で状態トークンに足す、tile_x3 は行ごとの MLP を tile_ids3 で 37 種の候補に置く、act_x3 は枠ごとの MLP）。
     # rules_x3 は読まない（新①）。新① はゼロから始めるので、足した層もふつうの初め方（最後の層を 0 にしない）。obs_v2 と一緒には使わない。cand_v2 が要る
     obs_v3: bool = False
+    # CURRICULUM_V2 §9.2（オーナー 2026-12-19）：放銃の打点の翻の段の頭（打牌の候補ごと × 相手ごとに、当たらない・1〜4 翻・満貫〜役満の 10 区分）。
+    # 答えは mj-py の label_han_step（VecEnv(label_han_step=True)、Kyoku::deal_in_by の本物の値）。入力は段 B と同じものを止めて通す（幹・段 A・方策に流さない。
+    # まず測るだけ）。predict_v2 が要る。既定 false（今までのモデル・チェックポイントはそのまま）
+    han_step_head: bool = False
     # pred_policy3 の局の後の計算に使うルール（Config を読むときに env から入れる）と、着順の予測の仕組みの大きさ・配給原点
     rank_rules: str = ""
     rank_overrides: str = ""
@@ -180,6 +184,8 @@ class PredictLossCfg:
     draw_tenpai: float = 0.05
     # OBS_V2 §4（B6 の 2）：打点の区分の頭（model.obs_v2 のモデルだけが持つ。幹と段 A には流さない）
     win_class: float = 0.05
+    # CURRICULUM_V2 §9.2：放銃の打点の翻の段の頭（model.han_step_head のときだけ。幹と段 A には流さない）
+    han_step: float = 0.05
 
 
 @dataclass

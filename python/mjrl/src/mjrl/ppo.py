@@ -195,6 +195,7 @@ def update(
     gacc: dict[str, torch.Tensor] = {}
     gcount = 0
     acc: dict[str, torch.Tensor] = {}
+    hs_acc: dict[str, torch.Tensor] = {}
     skipped = 0
     count = 0
     stopped_epoch = p.epochs
@@ -274,7 +275,14 @@ def update(
                 if out.pred.get("v2"):
                     from .predict_v2 import predict_losses_v2
 
-                    pl = predict_losses_v2(out.pred, t, num_players, keys=("yaku", "deal_in", "ron_by"))
+                    pl = predict_losses_v2(out.pred, t, num_players, keys=("yaku", "deal_in", "ron_by", "han_step"))
+                    if epoch == 0 and "han_step" in out.pred["b"]:
+                        # CURRICULUM_V2 §9.2 の測り：1 更新の学習の行の、学ぶ前（このミニバッチで初めて見る）の候補
+                        from .predict_v2 import han_step_sums
+
+                        with torch.no_grad():
+                            for k, v in han_step_sums(out.pred, t, num_players).items():
+                                hs_acc[k] = hs_acc[k] + v if k in hs_acc else v
                 else:
                     pl = predict_losses(out.pred, t, num_players, keys=("yaku", "deal_in"))
                 aux_total = aux_total + sum(getattr(cfg.predict_loss, k) * v for k, v in pl.items())
@@ -463,6 +471,10 @@ def update(
         out |= flat("fresh", heads_pre) | flat("post", heads_post)
     out |= {"nonfinite_skipped": skipped, "lr": lr, "ent_coef": ent_coef, "epochs_run": stopped_epoch, "minibatches": count, "train_rows": len(idx_all), "grad_share_minibatches": gcount,
             "branch_weight_sum": branch_sum, "outcome_delta_weight_sum": outcome_sum}
+    if hs_acc:
+        from .predict_v2 import han_step_summary
+
+        out["predict_han_step"] = han_step_summary(hs_acc)
     if move is not None:
         from .recheck_train import move_kl, policy_logp
 

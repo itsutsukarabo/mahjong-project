@@ -173,12 +173,18 @@ class MjModel(nn.Module):
             del self.pred_policy
             self.predict2 = PredictV2(d, n, hidden=cfg.predict_hidden, fact_width=int(getattr(cfg, "opp_fact_width", 36)),
                                       yakuhai_fixed=bool(getattr(cfg, "yakuhai_fixed", False)), tenpai_bce=bool(getattr(cfg, "tenpai_bce", False)),
-                                      win_class=bool(getattr(cfg, "obs_v2", False)))
+                                      win_class=bool(getattr(cfg, "obs_v2", False)), han_step=bool(getattr(cfg, "han_step_head", False)))
             self.pred_policy2 = mlp(1 + (n + 1) + n + 2, 32, 1)
             nn.init.zeros_(self.pred_policy2[-1].weight)
             nn.init.zeros_(self.pred_policy2[-1].bias)
             self.register_buffer("discard_kind_t", torch.from_numpy(discard_kind()), persistent=False)
             self.register_buffer("cf_index_t", torch.from_numpy(cand_feature_index()), persistent=False)
+            if getattr(cfg, "han_step_head", False):
+                from .predict import discard_tile37
+
+                self.register_buffer("act_tile37", torch.from_numpy(discard_tile37()), persistent=False)
+        elif getattr(cfg, "han_step_head", False):
+            raise ValueError("model.han_step_head needs predict_v2 (CURRICULUM_V2 §9.2)")
         self.pred_policy3 = None
         if getattr(cfg, "pred_policy3", False):
             # 2026-12-11（s3b）：予測の材料を全部読む候補ごとの項（mjrl.rank_contrib）。前の項（pred_policy2：入力 10・隠れ 32・1 層）より強く、
@@ -444,7 +450,7 @@ class MjModel(nn.Module):
         x = torch.cat([bb["deal_in_prob"].unsqueeze(-1), bb["winner_prob"], bb["delta_log"], w_wall.unsqueeze(-1), w_vis.unsqueeze(-1)], -1).detach()
         term = self.pred_policy2(x).squeeze(-1).float()
         return {"rows": rows, "acts": acts, "a": a, "b": bb, "term": term, "wait_wall": w_wall, "wait_visible": w_vis, "h": h, "v2": True,
-                "unseen": unseen}
+                "unseen": unseen, **({"act_tile37": self.act_tile37} if "han_step" in bb else {})}
 
     def predict_terms(self, h, policy, mask, cand_x, cand_waits) -> dict:
         """D-100・D-105：合法な候補ごとに段 B の予測を出し、方策の項を作る（予測は止めた勾配で方策の項の入力にする）"""

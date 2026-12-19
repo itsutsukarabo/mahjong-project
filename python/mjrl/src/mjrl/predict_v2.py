@@ -68,11 +68,14 @@ def noten_expectation(t: torch.Tensor, total: torch.Tensor, n: int) -> torch.Ten
 
 # OBS_V2 §4：打点の区分（mj-core の limit_class：満貫未満・満貫・跳満・倍満・三倍満・役満）
 WIN_CLASSES = 6
+# CURRICULUM_V2 §9.2：放銃の打点の翻の段（0 当たらない・1〜4 翻〔満貫未満〕・5 満貫・6 跳満・7 倍満・8 三倍満・9 役満）
+HAN_STEPS = 10
 
 
 class PredictV2(nn.Module):
     def __init__(self, d: int, num_players: int, hidden: int = 128, u_dim: int = 128, act_emb: int = 32, heads: int = 4,
-                 fact_width: int = OPP_FACT_WIDTH, yakuhai_fixed: bool = False, tenpai_bce: bool = False, win_class: bool = False):
+                 fact_width: int = OPP_FACT_WIDTH, yakuhai_fixed: bool = False, tenpai_bce: bool = False, win_class: bool = False,
+                 han_step: bool = False):
         super().__init__()
         if fact_width not in (OPP_FACT_WIDTH, OPP_FACT_FULL):
             raise ValueError(f"opp_fact_width must be {OPP_FACT_WIDTH} or {OPP_FACT_FULL}")
@@ -112,6 +115,9 @@ class PredictV2(nn.Module):
         # OBS_V2 §4（B6 の 2）：打点の区分の頭。候補ごと × 和了する人（相対の席）× 区分 6 の「その人が和了したとき」の条件つきの確率（ロジット）。
         # 入力は段 B と同じものを全部止めて、別の小さなネットワークを通す（幹・段 A・b_out・行動の埋め込みに流さない。§5 ①：方策には渡さない）
         self.win_class = mlp(b_in, hidden, num_players * WIN_CLASSES) if win_class else None
+        # CURRICULUM_V2 §9.2（オーナー 2026-12-19）：放銃の打点の翻の段の頭。候補ごと × 相手（相対の席 1〜n−1）× 10 区分のロジット。
+        # 入力は段 B と同じものを全部止めて別の小さなネットワークを通す（win_class と同じ。幹・段 A・b_out・方策に流さない。まず測るだけ）
+        self.han_step = mlp(b_in, hidden, (num_players - 1) * HAN_STEPS) if han_step else None
 
     # ---- 段 A
     def stage_a(self, h: torch.Tensor, y: torch.Tensor, pad: torch.Tensor, opp_facts: torch.Tensor, unseen: torch.Tensor) -> dict:
@@ -173,6 +179,7 @@ class PredictV2(nn.Module):
                        tf], -1)
         z = self.b_out(x)
         wc = self.win_class(x.detach()).view(-1, n, WIN_CLASSES) if self.win_class is not None else None
+        hs = self.han_step(x.detach()).view(-1, n - 1, HAN_STEPS) if self.han_step is not None else None
         # 和了する人（相対の席：自分 0・相手 1〜n−1・流局 n）
         later = torch.softmax(self.later(z), -1)
         now = torch.zeros(len(rows), n + 1, device=z.device)
@@ -207,6 +214,7 @@ class PredictV2(nn.Module):
             "draw_delta": draw_delta,
             "later": later,
             **({"win_class": wc} if wc is not None else {}),
+            **({"han_step": hs} if hs is not None else {}),
         }
 
 
@@ -286,8 +294,69 @@ def predict_losses_v2(pred: dict, t: dict, n: int, keys: tuple[str, ...]) -> dic
             won = y >= 0
             if won.any():
                 out["win_class"] = F.cross_entropy(b["win_class"][m][won].float(), y[won])
+    if "han_step" in keys and "han_step" in b and "label_han_step" in t:
+        y, m = han_step_target(pred, t, n)
+        if m.any():
+            out["han_step"] = F.cross_entropy(b["han_step"][m].float(), y[m].long())
     if "draw_tenpai" in keys and "draw_ok" in t:
         ok = t["draw_ok"].bool()
         if ok.any():
             out["draw_tenpai"] = _bce(a["draw_tenpai"][ok], t["draw_tenpai_rel"][ok])
     return out
+
+
+def han_step_target(pred: dict, t: dict, n: int) -> tuple[torch.Tensor, torch.Tensor]:
+    """CURRICULUM_V2 §9.2：段 B の候補（打牌・立直の宣言牌）ごと × 相手（n−1）の翻の段の答えと、答えのある所の印（候補 P × n−1）"""
+    tile = pred["act_tile37"][pred["acts"]]
+    rows = pred["rows"]
+    lab = t["label_han_step"][rows, : n - 1, tile.clamp(min=0)]
+    return lab, (tile >= 0).unsqueeze(-1) & (lab >= 0)
+
+
+def han_step_sums(pred: dict, t: dict, n: int) -> dict[str, torch.Tensor]:
+    """§9.2 の測り（1 更新の学習の行の、学ぶ前の候補）：Brier・区分ごとの数と予測の和・「当たる」確率の較正（10 区切り）・当たったときの区分の
+    予測（当たる確率で割った条件つき）と本当の数。和で返し、更新の終わりに han_step_summary でまとめる"""
+    y, m = han_step_target(pred, t, n)
+    p = torch.softmax(pred["b"]["han_step"].float(), -1)[m]
+    y = y[m].long()
+    oh = torch.nn.functional.one_hot(y, HAN_STEPS).float()
+    hit_p = 1.0 - p[:, 0]
+    hit_y = (y > 0).float()
+    bins = (hit_p * 10).long().clamp(max=9)
+    z = torch.zeros(10, device=p.device)
+    hm = y > 0
+    cond = p[hm, 1:] / hit_p[hm].clamp(min=1e-12).unsqueeze(-1)
+    return {
+        "n": torch.tensor(float(len(y)), device=p.device),
+        "brier": ((p - oh) ** 2).sum(-1).sum(),
+        "count": oh.sum(0),
+        "p_sum": p.sum(0),
+        "cal_n": z.index_add(0, bins, torch.ones_like(hit_p)),
+        "cal_p": z.index_add(0, bins, hit_p),
+        "cal_y": z.index_add(0, bins, hit_y),
+        "hit_cond_p": cond.sum(0),
+        "hit_count": oh[hm, 1:].sum(0),
+    }
+
+
+def han_step_summary(s: dict[str, torch.Tensor]) -> dict:
+    """han_step_sums の和 → stats の predict_han_step。brier_base はその更新の区分の割合をそのまま予測にしたときの Brier（1 − Σ f²）"""
+    n = float(s["n"])
+    if n == 0:
+        return {"n": 0}
+    f = (s["count"] / n).tolist()
+    cal_n = s["cal_n"].tolist()
+    ece = sum(abs(float(cp) - float(cy)) for cp, cy in zip(s["cal_p"], s["cal_y"])) / n
+    hits = float(s["hit_count"].sum())
+    return {
+        "n": int(n),
+        "brier": float(s["brier"]) / n,
+        "brier_base": 1.0 - sum(x * x for x in f),
+        "freq": f,
+        "pred_mean": (s["p_sum"] / n).tolist(),
+        "hit_ece": ece,
+        "hit_calib": [[int(c), float(cp) / c if c else None, float(cy) / c if c else None] for c, cp, cy in zip(cal_n, s["cal_p"], s["cal_y"])],
+        "hits": int(hits),
+        "given_hit_pred": (s["hit_cond_p"] / max(hits, 1.0)).tolist() if hits else None,
+        "given_hit_freq": (s["hit_count"] / max(hits, 1.0)).tolist() if hits else None,
+    }

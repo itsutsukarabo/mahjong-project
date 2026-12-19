@@ -75,6 +75,21 @@ def discard_kind() -> np.ndarray:
     return np.where(slot >= 0, kind[np.maximum(slot, 0)], -1)
 
 
+def discard_tile37() -> np.ndarray:
+    """CURRICULUM_V2 §9.2：行動の番号 → 打牌・立直の宣言牌なら牌の番号（0〜36、赤を区別。mj-py の label_han_step の最後の軸）、ほかは -1。
+    牌の番号の順は打牌の行動（ツモ切りでない方）の並び"""
+    import mj_py
+
+    names = mj_py.action_names()
+    tiles = [x.split(":")[1] for x in names if x.startswith("dahai:") and not x.endswith("tsumogiri")]
+    out = np.full(len(names), -1, np.int64)
+    for i, x in enumerate(names):
+        q = x.split(":")
+        if q[0] in ("dahai", "reach"):
+            out[i] = tiles.index(q[1])
+    return out
+
+
 def mlp(i: int, h: int, o: int) -> nn.Sequential:
     return nn.Sequential(nn.Linear(i, h), nn.GELU(), nn.Linear(h, h), nn.GELU(), nn.Linear(h, o))
 

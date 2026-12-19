@@ -27,7 +27,7 @@ from .timing import GpuSampler, Timer
 LABEL_KEYS = ("outcome_ok", "winner_rel", "delta_rel", "yaku", "yaku_has", "draw_ok", "draw_tenpai_rel", "win_class_rel")
 TENSOR_KEYS = ("policy", "events", "events_len", "mask", "critic", "aux", "cand_x", "cand_waits", "label_deal_in",
                # D-151・D-152：予測の頭（predict_v2）の入力と答え。mj-py の古い版にはない（to_device が飛ばす）
-               "opp_facts", "table_facts", "label_ron_by", "label_tenpai_rule",
+               "opp_facts", "table_facts", "label_ron_by", "label_tenpai_rule", "label_han_step",
                # 2026-12-10：相手ごとの足した事実（通った牌・役牌の副露）。model.opp_fact_width = 76 のモデルだけが読む
                "opp_facts_ext",
                # 2026-12-11（s3b）：局の始まりの状態・判断のときの供託・席・報酬の設定。model.pred_policy3 のモデルだけが読む（局の後の計算）
@@ -39,7 +39,7 @@ TENSOR_KEYS = ("policy", "events", "events_len", "mask", "critic", "aux", "cand_
 RANK_KEYS = ("seat", "kyoku_start_scores", "kyoku_start_info", "kyotaku_now", "reward_rank_points", "reward_coef", "reward_base")
 
 # 答えだけの欄（モデルの入力でない。予測の頭の損失が読む）。recheck の行には持たない
-ANSWER_KEYS = ("label_deal_in", "label_ron_by", "label_tenpai_rule")
+ANSWER_KEYS = ("label_deal_in", "label_ron_by", "label_tenpai_rule", "label_han_step")
 
 
 @dataclass
@@ -76,6 +76,9 @@ def row_keys(cfg) -> tuple[str, ...]:
     ver = obs_ver_of(cfg)
     keep = set(X_KEYS if ver == 2 else X3_KEYS if ver == 3 else ())
     keys = tuple(k for k in keys if k not in (*X_KEYS, *X3_KEYS) or k in keep)
+    # CURRICULUM_V2 §9.2：翻の段の答えは、その頭を持つモデルのときだけ（mj-py も VecEnv(label_han_step=True) のときだけ返す）
+    if not getattr(cfg.model, "han_step_head", False):
+        keys = tuple(k for k in keys if k != "label_han_step")
     return keys
 
 
@@ -163,6 +166,8 @@ class Collector:
             overrides=e.overrides(),
             first_game_index=first_game_index,
             **({"obs_x": obs_x_of(cfg)} if obs_x_of(cfg) else {}),
+            # CURRICULUM_V2 §9.2：翻の段の頭の答え（隠れた情報。損失と測りだけ）
+            **({"label_han_step": True} if getattr(cfg.model, "han_step_head", False) else {}),
             # recheck.record_push：押しの大きい判断の対局の牌譜を残す
             **({"record_logs": True} if cfg.recheck.enabled and cfg.recheck.record_picks and cfg.recheck.record_push > 0 else {}),
         )

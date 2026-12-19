@@ -11,6 +11,8 @@
 //! - `schedule`：`[(game_id, game_seed, [席ごとに RuleBot か]), ...]`（評価。尽きたら `env.is_done`）
 //! - `obs_x`：観測の足した配列の版。`True`／`2` は OBS_V2（`state_x`・`events_x`・`tile_x`・`act_x`）、`3` は版 3（`state_x3`・`events_x`・
 //!   `tile_ids3`・`tile_x3`・`act_x3`・`obs_ver`、OBS_V3_DESIGN §J）。`obs_x_seats` は決めた対局ごとの席ごとの版（`[[3, 2, 2], ...]`、0 はなし）
+//! - `label_han_step`：放銃の打点の翻の段の答え `label_han_step`（行 × 3 × 37 の int8、CURRICULUM_V2 §9.2。D-100 の答えのデータで入力ではない）も返す。
+//!   `debug_obs` も立てると、前に絞らずに作った `debug_han_step_full` も返す（絞りの確かめ用）
 //! - 終わった対局（`b["finished"]`）の `stats` は席ごとの打ち方の統計（`mj_bots::stats::SeatStats` の欄の名前の dict）
 //!
 //! 卓の進行と観測づくりの間は GIL を手放す。
@@ -122,6 +124,24 @@ fn to_py<'py>(
             .map_err(err)?
             .into_pyarray(py),
     )?;
+    // CURRICULUM_V2 §9.2 の答え（隠れた情報。損失と測りだけに使う）：`label_han_step` のときだけ（ほかはキーを出さない：今までの行の欄の一覧を変えない）
+    if inner.label_han_step() {
+        let nt = mj_features::NUM_TILES;
+        d.set_item(
+            "label_han_step",
+            Array3::from_shape_vec((n, 3, nt), b.han_step)
+                .map_err(err)?
+                .into_pyarray(py),
+        )?;
+        if inner.debug_obs() {
+            d.set_item(
+                "debug_han_step_full",
+                Array3::from_shape_vec((n, 3, nt), b.debug_han_step_full)
+                    .map_err(err)?
+                    .into_pyarray(py),
+            )?;
+        }
+    }
     d.set_item(
         "policy",
         Array2::from_shape_vec((n, inner.policy_dim()), b.policy)
@@ -444,7 +464,7 @@ fn kyoku_end_dict<'py>(
 #[pymethods]
 impl VecEnv {
     #[new]
-    #[pyo3(signature = (rules="tenhou-sanma", num_tables=64, seed=0, threads=0, reward="tenhou-sanma-7dan+", record_logs=false, max_events=192, overrides="", first_game_index=0, schedule=None, debug_obs=false, player_names=None, reshuffles=None, obs_x=None, obs_x_f32=false, obs_x_seats=None))]
+    #[pyo3(signature = (rules="tenhou-sanma", num_tables=64, seed=0, threads=0, reward="tenhou-sanma-7dan+", record_logs=false, max_events=192, overrides="", first_game_index=0, schedule=None, debug_obs=false, player_names=None, reshuffles=None, obs_x=None, obs_x_f32=false, obs_x_seats=None, label_han_step=false))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         rules: &str,
@@ -463,6 +483,7 @@ impl VecEnv {
         obs_x: Option<&Bound<'_, PyAny>>,
         obs_x_f32: bool,
         obs_x_seats: Option<Vec<Vec<u8>>>,
+        label_han_step: bool,
     ) -> PyResult<Self> {
         let rules = build_rules(rules, overrides)?;
         // obs_x：None・False は なし、True・2 は版 2、3 は版 3
@@ -570,6 +591,7 @@ impl VecEnv {
                 debug_obs,
                 obs_x: ver == 2,
                 obs_x3: ver == 3,
+                label_han_step,
                 ..EnvConfig::new(rules, num_tables, seed, reward)
             }),
             obs_x_f32,

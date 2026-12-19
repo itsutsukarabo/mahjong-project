@@ -118,6 +118,8 @@ pub struct EnvConfig {
     /// 観測の版 3 の足した配列（`state_x3`・`tile_ids3`・`tile_x3`・`act_x3`、`Observer::observe_with_x3`。OBS_V3_DESIGN §J）を全部の席で作る。
     /// `obs_x` と両方は立てない（席ごとに分けるときは `GameSpec::obs_x`）
     pub obs_x3: bool,
+    /// 放銃の打点の翻の段の答え（CURRICULUM_V2 §9.2、D-100 の答えのデータ。入力には入れない）を作る（`Batch::han_step`）。false なら作らない（今まで）
+    pub label_han_step: bool,
 }
 
 impl EnvConfig {
@@ -135,6 +137,7 @@ impl EnvConfig {
             debug_obs: false,
             obs_x: false,
             obs_x3: false,
+            label_han_step: false,
         }
     }
 }
@@ -201,6 +204,12 @@ pub struct Batch {
     pub ron_by: Vec<f32>,
     /// D-152 の答えのデータ（隠れた情報）：行 × 3（相対の席 1〜3）、ルールの聴牌か（`Kyoku::tenpai_by_rule`。いない席は 0）
     pub tenpai_rule: Vec<f32>,
+    /// CURRICULUM_V2 §9.2 の答えのデータ（隠れた情報。`label_han_step` のときだけ、ほかは空）：行 × 3（相対の席 1〜3）× 37（牌の番号、赤を区別）。
+    /// その牌（打牌・立直の宣言牌の選択肢にある牌）を今切ったら、その相手がロンしたときの翻の段（`Kyoku::deal_in_by` の `han_step`、1〜9）。
+    /// 当たらないなら 0、答えのない所（選択肢にない牌・いない席・打牌の判断でない行）は −1
+    pub han_step: Vec<i8>,
+    /// `debug_obs` と `label_han_step` のときだけ：`han_step` と同じものを、`ron_kinds_by` で前に絞らずに全部の所で `deal_in_by` を呼んで作ったもの（絞りの確かめ用）
+    pub debug_han_step_full: Vec<i8>,
     /// `debug_obs` のときだけ：行 × 34 のエンジンの手の中の牌（`Kyoku::concealed_counts`）
     pub debug_hand: Vec<u8>,
     /// `debug_obs` のときだけ：副露・暗槓の数（`Kyoku::melds` の長さ）
@@ -604,6 +613,10 @@ struct Row {
     x3: Option<mj_features::obs::ObservationX3>,
     ron_by: [u64; 3],
     tenpai_rule: [bool; 3],
+    /// `label_han_step` のときだけ（3 × 37）。ほかは空
+    han_step: Vec<i8>,
+    /// `debug_obs` と `label_han_step` のときだけ
+    han_step_full: Vec<i8>,
     /// その局の始まりの状態（③、2026-12-10）
     kyoku_start: KyokuState,
     /// その席の報酬のプリセット（正規化した順位点 4・持ち点の係数・基準点。REWARD_CONFIG §5。③ の V に使う）
@@ -862,6 +875,16 @@ impl VecEnv {
     /// 版 3 の足した配列を作るか（版 3 の席があるか）
     pub fn obs_x3(&self) -> bool {
         self.vers[1]
+    }
+
+    /// 放銃の打点の翻の段の答えを作るか（`EnvConfig::label_han_step`）
+    pub fn label_han_step(&self) -> bool {
+        self.cfg.label_han_step
+    }
+
+    /// 観測の確かめ用の値を返すか（`EnvConfig::debug_obs`）
+    pub fn debug_obs(&self) -> bool {
+        self.cfg.debug_obs
     }
 
     /// 版 3 の `tile_x3` の行の欄の数・`act_x3` の枠の数
@@ -1568,6 +1591,8 @@ impl VecEnv {
             }
             b.tenpai_rule
                 .extend(r.tenpai_rule.iter().map(|&t| f32::from(u8::from(t))));
+            b.han_step.extend(&r.han_step);
+            b.debug_han_step_full.extend(&r.han_step_full);
             if let Some((h, m, c, cs, an)) = &r.debug {
                 b.debug_hand.extend(h);
                 b.debug_melds.push(*m);
@@ -1782,6 +1807,37 @@ fn finish(cfg: &EnvConfig, t: &Table) -> Finished {
     }
 }
 
+/// CURRICULUM_V2 §9.2 の放銃の打点の答え（3 × 37、`Batch::han_step`）。`seat` の選択肢の打牌・立直の宣言牌の牌ごとに、相手（相対の席 1〜n−1）が
+/// ロンしたときの翻の段（`Kyoku::deal_in_by`：本物の応答の選択肢と同じロンの判定、本物の和了と同じ点の数え方〔裏ドラ・槓裏・一発・河底・包・切る牌の赤〕）。
+/// `ron_by`（`Kyoku::ron_kinds_by`）を渡したら、その相手がその種類でロンできない所は呼ばずに 0（重さを抑える前の絞り。全部呼んだものと同じことはテストで確かめる）
+fn han_step_label(
+    k: &mj_core::kyoku::Kyoku,
+    seat: u8,
+    choices: &[Action],
+    n: u8,
+    ron_by: Option<&[u64; 3]>,
+) -> Vec<i8> {
+    let nt = mj_features::NUM_TILES;
+    let mut out = vec![-1i8; 3 * nt];
+    for a in choices {
+        let t = match a {
+            Action::Dahai { tile, .. } | Action::Reach { tile, .. } => *tile,
+            _ => continue,
+        };
+        let ti = mj_features::tile_index(t);
+        for i in 0..usize::from(n - 1) {
+            let o = (seat + i as u8 + 1) % n;
+            let skip = ron_by.is_some_and(|r| r[i] & (1u64 << t.kind().index()) == 0);
+            out[i * nt + ti] = if skip {
+                0
+            } else {
+                k.deal_in_by(seat, o, t).map_or(0, |d| d.han_step as i8)
+            };
+        }
+    }
+    out
+}
+
 /// 牌譜の `game_id`（注釈のキーにも使う）
 pub fn log_game_id(seed: u64, game_id: i64) -> String {
     format!("mjpy-{seed}-{game_id}")
@@ -1823,6 +1879,14 @@ fn rows_of(cfg: &EnvConfig, key: &str, t: &Table, pos: usize) -> Vec<Row> {
                     .debug_obs
                     .then(|| debug_row(&cfg.rules, k, p.seat, &p.choices));
                 debug_assert!(p.choices.iter().all(|a| action_to_id(a).is_some()));
+                let ron_by: [u64; 3] = std::array::from_fn(|i| {
+                    let o = i as u8 + 1;
+                    if o < n {
+                        k.ron_kinds_by(p.seat, (p.seat + o) % n)
+                    } else {
+                        0
+                    }
+                });
                 Row {
                     decision_id: p.decision_id,
                     table: t.idx as i64,
@@ -1849,14 +1913,17 @@ fn rows_of(cfg: &EnvConfig, key: &str, t: &Table, pos: usize) -> Vec<Row> {
                     table_facts: o.table_facts,
                     x,
                     x3,
-                    ron_by: std::array::from_fn(|i| {
-                        let o = i as u8 + 1;
-                        if o < n {
-                            k.ron_kinds_by(p.seat, (p.seat + o) % n)
-                        } else {
-                            0
-                        }
-                    }),
+                    ron_by,
+                    han_step: if cfg.label_han_step {
+                        han_step_label(k, p.seat, &p.choices, n, Some(&ron_by))
+                    } else {
+                        Vec::new()
+                    },
+                    han_step_full: if cfg.label_han_step && cfg.debug_obs {
+                        han_step_label(k, p.seat, &p.choices, n, None)
+                    } else {
+                        Vec::new()
+                    },
                     tenpai_rule: std::array::from_fn(|i| {
                         let o = i as u8 + 1;
                         o < n && k.tenpai_by_rule((p.seat + o) % n)
