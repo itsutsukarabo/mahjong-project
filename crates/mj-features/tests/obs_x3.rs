@@ -17,7 +17,7 @@ use mj_core::kyoku::{YAKU_DIST, han_step_of};
 use mj_core::rules::{Rules, presets};
 use mj_core::tile::{NUM_KINDS, Tile};
 use mj_core::wall::uniform_below;
-use mj_core::yaku::Yaku;
+use mj_core::yaku::{RiichiKind, Yaku};
 use mj_features::obs::{
     ACT_X_PER, ACT_X3_PER, EST3, Observer, REV3, RewardInput, STATE_X, STATE_X3, TILE_HEAD,
     TILE_X_PER, TILE_X_PER_WIDE, TILE_X3_ROWS, YAKU3,
@@ -150,6 +150,18 @@ fn check(rules: Rules, games: u64, leak_every: usize) -> (usize, usize, usize, u
     let mut est_tsumo = 0usize;
     // 逆転条件の始まり（state_x3 の後ろの 45）
     let rev_at = STATE_X3 - REV3;
+    // 7：事実の欄（§J.10）の始まりと、値が 1 の場面の数（流し満貫 3・第 1 巡・一発・海底）。海底の確かめの記録
+    let facts_at = 13 + YAKU3 + EST3 + 1;
+    let tix = |t: Tile| {
+        if wide {
+            mj_features::wide::wide_tile_index(t)
+        } else {
+            mj_features::tile_index(t)
+        }
+    };
+    let mut fact_ones = [0usize; 8];
+    let mut haitei: Vec<(Event, usize, u8, bool)> = Vec::new();
+    let (mut haitei_checked, mut ura_rows, mut doubles) = (0usize, 0usize, 0usize);
     for seed in 0..games {
         let mut g = Game::new(rules.clone(), WallSource::Seed(0x0b3_0000 + seed));
         while !g.is_over() {
@@ -159,6 +171,23 @@ fn check(rules: Rules, games: u64, leak_every: usize) -> (usize, usize, usize, u
                 points += 1;
                 let events = k.events();
                 let (o3, x3) = obs.observe_with_x3(events, d.seat, &d.choices, &reward);
+                // 7：事実の欄がエンジンの本物の値（`seen_facts_engine`）と同じ
+                let truth = k.seen_facts_engine(d.seat);
+                let fx = &x3.state_x[facts_at..facts_at + 10];
+                for r in 0..3 {
+                    assert_eq!(fx[r], f32::from(u8::from(truth.nagashi[r])), "nagashi {r}");
+                }
+                assert_eq!(fx[5], f32::from(u8::from(truth.first_turn)), "first turn");
+                assert_eq!(fx[6], f32::from(truth.ippatsu_draws), "ippatsu");
+                for (j, c) in fact_ones.iter_mut().enumerate() {
+                    let at = [0, 1, 2, 5, 6, 7, 8, 9][j];
+                    *c += usize::from(fx[at] == 1.0);
+                }
+                haitei.push((events[0].clone(), events.len(), d.seat, fx[7] == 1.0));
+                let riichi_now = truth.riichi[0] != RiichiKind::None;
+                let double = truth.riichi[0] == RiichiKind::Double
+                    || truth.riichi_if_declared == RiichiKind::Double;
+                doubles += usize::from(double);
                 let (o2, x2) = obs.observe_with_x(events, d.seat, &d.choices, &reward);
                 // 3：今の観測は同じ
                 assert_eq!(o3, o2);
@@ -212,15 +241,28 @@ fn check(rules: Rules, games: u64, leak_every: usize) -> (usize, usize, usize, u
                     }
                     let y = &x3.tile_x[r * per + TILE_HEAD..r * per + TILE_HEAD + 19];
                     rows += usize::from(y.iter().any(|&x| x != 0.0));
-                    // 点差の条件 40：ダブル立直を見ない間は、版 2 の tile_x の同じ 40 欄と同じ（OBS_V3_DESIGN §J.9）
+                    // 点差の条件 40：ダブル立直の場面のほかは、版 2 の tile_x の同じ 40 欄と同じ（OBS_V3_DESIGN §J.9）
                     let o3 = r * per + TILE_HEAD + YAKU3 + EST3;
                     let o2 = i * per2 + TILE_HEAD + YAKU_DIST;
-                    assert_eq!(
-                        x3.tile_x[o3..o3 + 40],
-                        x2.tile_x[o2..o2 + 40],
-                        "outlook row {i}"
-                    );
+                    if !double {
+                        assert_eq!(
+                            x3.tile_x[o3..o3 + 40],
+                            x2.tile_x[o2..o2 + 40],
+                            "outlook row {i}"
+                        );
+                    }
                     outlook += usize::from(x3.tile_x[o3..o3 + 40].iter().any(|&x| x != 0.0));
+                    // 8：裏ドラ 8（§J.8）：0〜1。立直していない・この牌で立直を宣言できない行は 0
+                    let ura = &x3.tile_x[o3 + 40..o3 + 48];
+                    assert!(ura.iter().all(|&x| (0.0..=1.0).contains(&x)));
+                    let reach_row = d
+                        .choices
+                        .iter()
+                        .any(|a| matches!(a, Action::Reach { tile, .. } if tix(*tile) == i));
+                    if !(riichi_now || reach_row) || !rules.dora.ura {
+                        assert!(ura.iter().all(|&x| x == 0.0), "ura row {i}");
+                    }
+                    ura_rows += usize::from(ura.iter().any(|&x| x != 0.0));
                 }
                 let rv = &x3.state_x[rev_at..];
                 assert!(rv.iter().all(|&x| (0.0..=1.0).contains(&x)));
@@ -296,6 +338,44 @@ fn check(rules: Rules, games: u64, leak_every: usize) -> (usize, usize, usize, u
             }
             g.step(&acts).expect("legal");
         }
+        // 7：海底：荒牌流局で終わった局で、判断の後に鳴き・槓・北抜きがなかったなら、山の最後のツモ（嶺上でない）が自分かどうかと同じ
+        for ev in g.kyokus() {
+            let exhaustive = ev.iter().any(|e| {
+                matches!(e, Event::Ryukyoku(r) if r.reason == mj_core::event::RyukyokuReason::Exhaustive)
+            });
+            if !exhaustive {
+                continue;
+            }
+            // 山の最後のツモ（その行の位置・引いた人）。判断がそのツモより後（引いた後）なら、もう引く番はないので見ない
+            let last = ev.iter().enumerate().rev().find_map(|(at, e)| match e {
+                Event::Tsumo { actor, rinshan, .. } => Some((at, *actor, *rinshan)),
+                _ => None,
+            });
+            let Some((last_at, last_actor, false)) = last else {
+                continue;
+            };
+            for (start, len, seat, flag) in haitei.iter() {
+                if ev.first() != Some(start) || *len > last_at {
+                    continue;
+                }
+                let calls = ev[*len..].iter().any(|e| {
+                    matches!(
+                        e,
+                        Event::Chi { .. }
+                            | Event::Pon { .. }
+                            | Event::Daiminkan { .. }
+                            | Event::Ankan { .. }
+                            | Event::Kakan { .. }
+                            | Event::Kita { .. }
+                    )
+                });
+                if !calls {
+                    assert_eq!(*flag, last_actor == *seat, "haitei game {seed}");
+                    haitei_checked += 1;
+                }
+            }
+        }
+        haitei.clear();
         // 6：ロンした判断の見込みと、牌譜の和了
         for ev in g.kyokus() {
             for (start, len, seat, tsumo, est) in rons.iter() {
@@ -334,6 +414,12 @@ fn check(rules: Rules, games: u64, leak_every: usize) -> (usize, usize, usize, u
         assert!(est_checked > 0, "no win to check the estimate");
     }
     eprintln!("kan/kita slots {kans} tenpai after {kan_waits_nonzero}");
+    eprintln!(
+        "facts ones (nagashi 0/1/2, first turn, ippatsu, haitei, yaku ron/tsumo) {fact_ones:?} haitei checked {haitei_checked} ura rows {ura_rows} double riichi (now or if declared) points {doubles}"
+    );
+    if !rules.fever.enabled() && games >= 2 {
+        assert!(haitei_checked > 0 && ura_rows > 0 && fact_ones[3] > 0);
+    }
     (points, rows, outlook, rev)
 }
 

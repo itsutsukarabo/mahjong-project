@@ -10,15 +10,17 @@
 //!   行は 版 2 の始めの 7 欄（[`Observer::tile_head`]）／役の距離 19 ＋ 役牌の数／打点の見込み 38（切った後の手）／点差の条件 40／裏ドラ 8
 //! - `act_x`（枠 × [`ACT_X3_PER`]）：版 2 の 14 欄 ＋ 鳴き・槓・北抜きの後の打牌の項 69（§D.3）
 //!
-//! **まだ 0 の欄**（エンジンの口・決めることを待つ。OBS_V3_DESIGN §J.9）：事実の欄のうち第 1 巡・一発・海底・流し満貫（§J.10）、
-//! 裏ドラ（§J.8）、§D.3 の切れる牌・形を保つ牌（§J.11）、フィーバーの打点の見込みと逆転条件（CURRICULUM_V2 §16 の 4）
+//! **まだ 0 の欄**（エンジンの口・決めることを待つ。OBS_V3_DESIGN §J.9）：§D.3 の切れる牌・形を保つ牌（§J.11。抜きドラの牌を切れない
+//! 決まりの口を決める）、フィーバーの打点の見込みと逆転条件（CURRICULUM_V2 §16 の 4）。事実の欄・ダブル立直・包は `seen_facts`（§J.10）、
+//! 裏ドラは `ura_outlook`（§J.8）
 
 use super::x::yd;
 use super::*;
 use crate::yaku_dist::YAKU_IMPOSSIBLE;
 use crate::yaku_dist::{DistInput, FAMILIES, Shared, YakuDist};
 use mj_core::kyoku::{
-    RANK_STATS, STEP_NONE, WIN_WAYS, han_step_of, han_step_of_step, reversal_table,
+    RANK_STATS, STEP_NONE, SeenFacts, WIN_WAYS, han_step_of, han_step_of_step, reversal_table,
+    seen_facts,
 };
 use mj_core::rules::Scoring;
 use mj_core::wall::kind_in_use;
@@ -93,7 +95,7 @@ impl Observer {
         reward: &RewardInput,
     ) -> (Observation, ObservationX3) {
         let (o, st) = self.observe_state(events, seat, choices, reward);
-        let x = self.x3_from_state(&st, seat, choices);
+        let x = self.x3_from_state(&st, events, seat, choices);
         (o, x)
     }
 
@@ -115,11 +117,29 @@ impl Observer {
         }
     }
 
-    fn x3_from_state(&self, st: &State, seat: u8, choices: &[Action]) -> ObservationX3 {
+    fn x3_from_state(
+        &self,
+        st: &State,
+        events: &[Event],
+        seat: u8,
+        choices: &[Action],
+    ) -> ObservationX3 {
         let v = self.view_of(st, seat);
         let shared = Shared::default();
-        let (state_x, now) = self.state_x3(st, &v, seat, &shared);
-        let (tile_ids, tile_x) = self.tile_x3(st, &v, seat, choices, &shared, &now);
+        // 見えている事実（§J.10。エンジンの `seen_facts`、イベント列だけから）
+        let sf = seen_facts(&self.rules, events, seat);
+        let (state_x, now) = self.state_x3(st, &v, seat, &shared, &sf);
+        let (tile_ids, tile_x) = self.tile_x3(
+            st,
+            &v,
+            seat,
+            choices,
+            &shared,
+            Now {
+                dist: &now,
+                sf: &sf,
+            },
+        );
         ObservationX3 {
             state_x,
             events_x: st.token_red.clone(),
@@ -181,6 +201,7 @@ impl Observer {
         v: &SeatView,
         seat: u8,
         shared: &Shared,
+        sf: &SeenFacts,
     ) -> (Vec<f32>, [i8; FAMILIES]) {
         let mut f = Vec::with_capacity(STATE_X3);
         self.state_head(st, seat, &mut f);
@@ -192,11 +213,27 @@ impl Observer {
         let s = usize::from(seat);
         let dora = self.dora_of(st);
         let dh = self.dora_han(v, &st.own, &dora, self.meld_dora(st, &dora, s));
-        self.est3(v.closed, st.riichi[s], dh, &now, &mut est);
+        self.est3(
+            v.closed,
+            sf.riichi[0],
+            sf.riichi_if_declared,
+            dh,
+            &now,
+            &mut est,
+        );
         f.extend(est);
         f.push(self.draws_left(st, seat));
         // 事実の欄
         let mut facts = [0f32; FACTS3];
+        // 流し満貫がまだ可能か（自分、相対の席 1・2）・第 1 巡か・一発の巡のうちに自分が引く回数（§J.10、エンジンの `seen_facts`）
+        for (i, &x) in sf.nagashi.iter().take(3).enumerate() {
+            facts[i] = f32::from(u8::from(x));
+        }
+        facts[5] = f32::from(u8::from(sf.first_turn));
+        facts[6] = f32::from(sf.ippatsu_draws);
+        // 自分が海底を引く順番か：あと何回ツモれるかと同じ数え方（鳴き・槓は見ない）で、これから引く山の最後の牌が自分に当たるか（引いた後は 0）
+        let (n, live, d) = self.draw_order(st, seat);
+        facts[7] = f32::from(u8::from(live > d && (live - 1 - d) % n == 0));
         // 槓の数と、槓にできる組の数（手の中の 4 枚・暗刻、4 枚目が見えていないポン）/ 4
         let kans = v
             .sets
@@ -218,8 +255,8 @@ impl Observer {
             facts[9] = f32::from(u8::from(y.tsumo));
         }
         f.extend(facts);
-        // 逆転条件（§A）：三麻の符と翻のルールだけ（ほかは 0）。包は見えている事実の関数（§J.10）を待つ間なし
-        f.extend(self.reversal3(st, seat));
+        // 逆転条件（§A）：三麻の符と翻のルールだけ（ほかは 0）。包は見えている事実（§J.10）の相対の席ごとの包の人
+        f.extend(self.reversal3(st, seat, [sf.pao[0], sf.pao[1], sf.pao[2]]));
         debug_assert_eq!(f.len(), STATE_X3);
         (f, now)
     }
@@ -243,18 +280,24 @@ impl Observer {
     }
 
     /// 打点の見込み 38（OBS_V3_DESIGN §B.1）：役の距離 `dist` の欄ごとに［ロンの翻の段 ÷ 9、ツモの翻の段 ÷ 9］。
-    /// 翻 ＝ その役の翻（`form_yaku_han`。門前か副露か）＋ ドラ `dora_han` ＋ 立直していれば 1 ＋（ツモの列で門前なら門前ツモ 1）。
+    /// 翻 ＝ その役の翻（`form_yaku_han`。門前か副露か）＋ ドラ `dora_han` ＋ 立直していれば 1（ダブル立直は 2）＋（ツモの列で門前なら門前ツモ 1）。
     /// 一般形は門前なら「立直して和了」（立直 1）、副露していれば届かない。役満の 2 欄は 9。
     /// 符は 30 符とみなす（七対子 25、平和のツモ 20）。区分は `base_and_limit`、段は `han_step_of`。届かない欄は 0。
     /// 一緒に付きやすい役は足さない（見込みは下限の形）。三麻の符と翻のルールだけ（`han_linear` は 0）
     fn est3(
         &self,
         closed: bool,
-        riichi: bool,
+        riichi_now: RiichiKind,
+        if_declared: RiichiKind,
         dora_han: u32,
         dist: &[i8; FAMILIES],
         f: &mut [f32],
     ) {
+        let han_of = |k: RiichiKind| match k {
+            RiichiKind::None => 0u32,
+            RiichiKind::Single => 1,
+            RiichiKind::Double => 2,
+        };
         if self.rules.points.scoring != Scoring::FuHan {
             return;
         }
@@ -272,8 +315,14 @@ impl Observer {
                 None if closed => 0,
                 None => continue,
             };
-            // 立直：一般形は「立直して和了」なのでいつも、ほかは今立直していれば
-            let riichi_han = u32::from(riichi || EST_YAKU[i].is_none());
+            // 立直（ダブル立直は 2 翻。§J.10）：今立直していればその種類。していなければ、一般形だけ「今立直して和了」（`if_declared`）
+            let riichi_han = if riichi_now != RiichiKind::None {
+                han_of(riichi_now)
+            } else if EST_YAKU[i].is_none() {
+                han_of(if_declared).max(1)
+            } else {
+                0
+            };
             if yaku_han + riichi_han == 0 {
                 continue;
             }
@@ -292,10 +341,10 @@ impl Observer {
     }
 
     /// 逆転条件 45：抜くのに要る段 ÷ 16（18。[和了する席][抜く相手][道]）、その翻の段 ÷ 9（18。届かないは 0）、終わる段 ÷ 16（9）
-    fn reversal3(&self, st: &State, seat: u8) -> [f32; REV3] {
+    fn reversal3(&self, st: &State, seat: u8, pao: [Option<u8>; 3]) -> [f32; REV3] {
         let mut out = [0f32; REV3];
         let t = self.table_view(st, seat);
-        let Some(r) = reversal_table(&self.rules, &t, [None; 3]) else {
+        let Some(r) = reversal_table(&self.rules, &t, pao) else {
             return out;
         };
         let mut i = 0;
@@ -321,19 +370,17 @@ impl Observer {
         seat: u8,
         choices: &[Action],
         shared: &Shared,
-        now: &[i8; FAMILIES],
+        now: Now,
     ) -> (Vec<u8>, Vec<f32>) {
+        let Now { dist: now, sf } = now;
         let per = self.tile_x3_per();
         let s = usize::from(seat);
         let dora = self.dora_of(st);
         let meld_dora = self.meld_dora(st, &dora, s);
         let table = self.table_view(st, seat);
-        // 今の立直・立直したときの種類：ダブル立直は見えている事実の関数（§J.10）を待つ間、ふつうの立直とみなす
-        let riichi_now = if st.riichi[s] {
-            RiichiKind::Single
-        } else {
-            RiichiKind::None
-        };
+        // 今の立直の種類・今立直したときの種類（ダブル立直か。§J.10 の見えている事実）
+        let riichi_now = sf.riichi[0];
+        let if_declared = sf.riichi_if_declared;
         // 候補の牌の番号と、その牌（同じ番号の牌は同じ）。立直の宣言の牌も
         let mut cands: Vec<(usize, Tile, bool)> = Vec::new();
         for a in choices {
@@ -363,20 +410,17 @@ impl Observer {
             let dh = self.dora_han(&after, &after.hand, &dora, meld_dora);
             self.est3(
                 v.closed,
-                st.riichi[s],
+                riichi_now,
+                if_declared,
                 dh,
                 &d,
                 &mut f[o + YAKU3..o + YAKU3 + EST3],
             );
-            // 裏ドラ 8：口を待つ間は 0。点差の条件 40（版 2 と同じ値の直し）
+            // 点差の条件 40（版 2 と同じ値の直し。ダブル立直を入れた版）
             let ro = o + YAKU3 + EST3;
-            if let Some(w) = after.win_outlook_v3(
-                &self.rules,
-                &table,
-                &after.hand,
-                riichi_now,
-                RiichiKind::Single,
-            ) {
+            if let Some(w) =
+                after.win_outlook_v3(&self.rules, &table, &after.hand, riichi_now, if_declared)
+            {
                 for (way, cols) in w.iter().enumerate() {
                     for (c, x) in cols.iter().enumerate() {
                         let b = ro + (way * 2 + c) * RANK_STATS;
@@ -385,6 +429,19 @@ impl Observer {
                         // 点差は mj-core（`RankStats::gap_above`）が 10000 で割っている
                         vals[4] *= 10000.0 / self.scale;
                         f[b..b + RANK_STATS].copy_from_slice(&vals);
+                    }
+                }
+            }
+            // 裏ドラ 8（§J.8）：立直の列だけ。すでに立直しているか、この牌で立直を宣言できる行（合法手に立直がある）だけ。
+            // 道ごとに［裏の期待翻 ÷ 4、裏で順位が上がる割合］
+            if riichi_now != RiichiKind::None || reach {
+                let uo = ro + WIN_WAYS * 2 * RANK_STATS;
+                if let Some(u) =
+                    after.ura_outlook(&self.rules, &table, &after.hand, riichi_now, if_declared)
+                {
+                    for (way, x) in u.iter().enumerate() {
+                        f[uo + 2 * way] = x.han;
+                        f[uo + 2 * way + 1] = x.up;
                     }
                 }
             }
@@ -426,6 +483,13 @@ impl Observer {
         }
         out
     }
+}
+
+/// 今の手の役の距離（打牌の候補の省き方に使う）と見えている事実（§J.10）
+#[derive(Clone, Copy)]
+struct Now<'a> {
+    dist: &'a [i8; FAMILIES],
+    sf: &'a SeenFacts,
 }
 
 /// 役牌の種類（三元牌・場風・自風、`kita.north_as_meld = "yakuhai"` なら北）。版 2 の `act_x` のポンの「役牌か」と同じ

@@ -236,10 +236,16 @@ impl Observer {
 
     /// 自分があと何回ツモれるか / 24（版 2・版 3 で同じ）
     pub(super) fn draws_left(&self, st: &State, seat: u8) -> f32 {
+        let (n, live, d) = self.draw_order(st, seat);
+        let mine = if live > d { (live - d - 1) / n + 1 } else { 0 };
+        mine as f32 / 24.0
+    }
+
+    /// あと何回ツモれるかの数え方：次にツモる人から順に山を引くとして（鳴き・槓は見ない）、（人数, ツモ山の残り, 自分が最初に引くのは何枚目〔0 始まり〕）
+    pub(super) fn draw_order(&self, st: &State, seat: u8) -> (usize, usize, usize) {
         let n = st.riichi.len();
         let s = usize::from(seat);
         let total: u32 = st.own.iter().map(|&x| u32::from(x)).sum();
-        // あと何回ツモれるか：次にツモる人から順に山を引くとして（鳴き・槓は見ない）
         let live = st.wall.live_remaining();
         let d = if total % 3 == 2 {
             n - 1
@@ -247,8 +253,7 @@ impl Observer {
             st.last_actor
                 .map_or(0, |a| (s + n - (usize::from(a) + 1) % n) % n)
         };
-        let mine = if live > d { (live - d - 1) / n + 1 } else { 0 };
-        mine as f32 / 24.0
+        (n, live, d)
     }
 
     fn tile_x(&self, st: &State, v: &SeatView, seat: u8, choices: &[Action]) -> Vec<f32> {
