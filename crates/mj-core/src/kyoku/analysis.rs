@@ -203,6 +203,16 @@ impl SeatView {
         out
     }
 
+    /// 見えない枚数を、種類ごとの牌の枚数（ルールの牌の決まり、[`crate::wall::copies_of`]）から数える。ルールで使わない種類は 0
+    pub fn unseen_in(&self, rules: &Rules) -> KindCounts {
+        let mut out = [0u8; NUM_KINDS];
+        for k in 0..NUM_KINDS {
+            let kind = TileKind::new(k as u8).expect("kind");
+            out[k] = crate::wall::copies_of(rules.tiles.manzu, kind).saturating_sub(self.seen[k]);
+        }
+        out
+    }
+
     fn melds(&self) -> u8 {
         self.sets.len() as u8
     }

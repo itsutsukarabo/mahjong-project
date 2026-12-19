@@ -745,7 +745,8 @@ impl SeatView {
     /// 立直の棒を出す）。いない席の道と、待ちの牌がもう見えない所にないときは 0。聴牌でない・門前でなく立直していない・
     /// 裏ドラのないルールなら None。
     ///
-    /// - 表示牌：見えない牌（自分から見て。和了牌の 1 枚を除く）から、戻さずにめくる。枚数は `dora.kan_ura` なら今のドラ表示牌と同じ、
+    /// - 表示牌：見えない牌（自分から見て。和了牌の 1 枚を除く。種類ごとの枚数はルールから：[`Self::unseen_in`]、フィ萬・バ萬は 2 枚。
+    ///   オーナー 2026-12-20）から、戻さずにめくる。枚数は `dora.kan_ura` なら今のドラ表示牌と同じ、
     ///   ほかは 1。めくれた表示牌の次の牌の種類が裏ドラ（[`crate::wall::dora_kinds_from_indicator`]）
     /// - 乗る翻はエンジンの数え方（手・副露の牌と、抜いた牌。`yaku.rs` の `dora_items`。オーナー 2026-12-19）
     /// - 順位が上がる割合は、乗る翻の数で種類を組に分けて多変量超幾何で正確に数える。点は本物の和了の点（`hora_deltas`、本場・供託を含む）。
@@ -774,7 +775,7 @@ impl SeatView {
         };
         let n = t.scores.len() as u8;
         let me = usize::from(t.seat);
-        let unseen = self.unseen();
+        let unseen = self.unseen_in(rules);
         let rake_wins = self.rake_wins(rules, hand, &self.sets, declare);
         let ura_han = |r: &WinResult| -> u8 {
             r.yaku

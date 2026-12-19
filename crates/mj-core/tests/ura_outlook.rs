@@ -8,6 +8,10 @@
 //! - 表示牌が 3 枚（表示牌を足した場面）：無作為に配り直した平均と、標準誤差の 4.5 倍以内
 //! - 和了牌・表示牌は自分から見えない牌から戻さずに取る。翻と順位はエンジンの和了の評価（`win_result_with_ura`）と
 //!   本物の点（`win_now_with_ura`）で数える（`ura_outlook` の中の計算とは別の道）
+//! - 見えない牌は山の牌を 1 枚ずつ数える（フィ萬・バ萬は 2 枚。`ura_outlook` は `SeatView::unseen_in`、オーナー 2026-12-20）。
+//!   宣言するとフィーバーになる立直の和了は、フィーバーの人のレーキで数える。純カラの立直（フィーバー三麻の `pure_karaten_riichi`）は None。
+//!   どちらも 300 個ずつ集めると出る場面（30 個では出ない）。300 個では、ツモで四暗刻になる形のロンの `up` が合わない
+//!   （`ura_outlook` は乗る翻をツモの評価で組に分けるので、役満で裏の乗らないツモの組にロンの道も入る。2026-12-20 に報告、直すのは待ち）
 //! - 天鳳三麻・雀魂三麻・フィーバー三麻。順位が上がる場面（`up` > 0）が、どのルールでも 1 つ以上ある。フィーバー三麻の自己対戦は
 //!   全員 0 点の最初の局で終わることが多く、和了すれば裏によらず 1 位なので、自分を 4〜24 点（フィーバーの点の単位。和了 1 回で 9〜24 点ほど動く）下げた卓で数える
 
@@ -15,12 +19,12 @@
 
 use mj_core::action::Action;
 use mj_core::game::{Game, WallSource};
-use mj_core::kyoku::{SeatView, TableView, UraStats, WIN_WAYS, WinSituation};
+use mj_core::kyoku::{FeverSeen, SeatView, TableView, UraStats, WIN_WAYS, WinSituation};
 use mj_core::policy::greedy_choice;
 use mj_core::rules::{Rules, presets};
 use mj_core::shanten::ShantenCalc;
 use mj_core::tile::{KindCounts, NUM_KINDS, TileKind};
-use mj_core::wall::{kind_in_use, uniform_below};
+use mj_core::wall::{kind_in_use, tile_multiset, uniform_below};
 use mj_core::yaku::{RiichiKind, Yaku};
 use rand_chacha::ChaCha8Rng;
 use rand_core::SeedableRng;
@@ -243,16 +247,26 @@ impl<'a> Truth<'a> {
                 riichi: c.kind(),
                 pao: Vec::new(),
             };
-            c.v.win_now_with_ura(rules, t, &c.hand, w, loser, false, &sit, ura)
+            // 宣言するとフィーバーになる立直なら、和了はフィーバーの人の 1 回目（レーキはフィーバーの数え方。エンジンと同じ）
+            let mut v = c.v.clone();
+            if c.declare() && v.fever_if_riichi(rules, &c.hand, &v.sets).is_some() {
+                v.ext.fever = Some(FeverSeen {
+                    mine: true,
+                    wins: 0,
+                });
+            }
+            v.win_now_with_ura(rules, t, &c.hand, w, loser, false, &sit, ura)
                 .map(|x| x.rank_after)
         })
     }
+    /// 見えない牌：山の牌を 1 枚ずつ数えた枚数（`tile_multiset`）− 見えた枚数（フィ萬・バ萬は 2 枚）
     fn pool(&self) -> KindCounts {
-        let mut p = self.c.v.unseen();
+        let mut p = [0u8; NUM_KINDS];
+        for t in tile_multiset(&self.rules.tiles) {
+            p[t.kind().index()] += 1;
+        }
         for k in 0..NUM_KINDS {
-            if !kind_in_use(self.rules.tiles.manzu, TileKind::new(k as u8).unwrap()) {
-                p[k] = 0;
-            }
+            p[k] = p[k].saturating_sub(self.c.v.seen[k]);
         }
         p
     }
@@ -404,8 +418,18 @@ fn close(a: &[UraStats; WIN_WAYS], b: &[UraStats; WIN_WAYS], tol: [f32; 2], what
 fn run(name: &str, rules: Rules, uneven: bool) {
     let all = cases(&rules, 30, uneven);
     let mut rng = ChaCha8Rng::seed_from_u64(20261219);
-    let (mut ups, mut hans) = (0usize, 0usize);
+    let (mut ups, mut hans, mut karaten) = (0usize, 0usize, 0usize);
     for (i, c) in all.iter().enumerate() {
+        // 純カラの立直（`riichi.pure_karaten_riichi`、フィーバー三麻）：待ちの牌が手に全部あるので和了できず、None
+        if mj_core::agari::Forms::of(&rules).waits(&c.hand, c.v.closed) == 0 {
+            assert!(
+                c.v.ura_outlook(&rules, &c.t, &c.hand, c.riichi_now, c.if_declared)
+                    .is_none(),
+                "case {i}: no waits"
+            );
+            karaten += 1;
+            continue;
+        }
         let n0 = c.v.dora_indicators.len();
         // 表示牌がいまの枚数（1 か 2）
         if n0 <= 2 {
@@ -443,11 +467,11 @@ fn run(name: &str, rules: Rules, uneven: bool) {
     // 1 回の呼び出しの時間（目安。観測の時間の見積もりに）
     let t0 = std::time::Instant::now();
     for c in &all {
-        std::hint::black_box(got(&rules, c));
+        std::hint::black_box(c.v.ura_outlook(&rules, &c.t, &c.hand, c.riichi_now, c.if_declared));
     }
     let us = t0.elapsed().as_secs_f64() * 1e6 / all.len() as f64;
     eprintln!(
-        "{}: {} cases, han > 0 in {hans}, up > 0 in {ups}, {us:.0} us a call",
+        "{}: {} cases ({karaten} pure karaten), han > 0 in {hans}, up > 0 in {ups}, {us:.0} us a call",
         name,
         all.len()
     );
