@@ -128,8 +128,8 @@ export function stopAt(p: Player, n: number): () => boolean {
  * 受け口を直に使うテスト（WebSocket）：1 人 ＋ AI 2 席の部屋を作って始める手順。届いたものごとに呼ぶ。
  * 部屋を作る → 形を決める・席 0 に座る・ほかの席に RuleBot を置く・始める → ③-1 の窓に OK
  */
-export function soloFlow(m: { type: string; [k: string]: unknown }, send: (x: object) => void, o: { time: unknown; length?: "single" | "hanchan"; password?: string }, st: { memberKey?: string; seatKey?: string } = {}): void {
-  if (m.type === "hello") send({ type: "create", name: "a", player: randomBytes(16).toString("hex"), ...(o.password && { password: o.password }) });
+export function soloFlow(m: { type: string; [k: string]: unknown }, send: (x: object) => void, o: { time: unknown; length?: "single" | "hanchan"; password?: string; name?: string }, st: { memberKey?: string; seatKey?: string } = {}): void {
+  if (m.type === "hello") send({ type: "create", name: o.name ?? "a", player: randomBytes(16).toString("hex"), ...(o.password && { password: o.password }) });
   if (m.type === "entered") {
     st.memberKey = m.member_key as string;
     const ai = { kind: "ai", model: null };

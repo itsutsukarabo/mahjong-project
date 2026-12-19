@@ -82,7 +82,7 @@ describe("making a room", () => {
     expect(JSON.stringify(p.got)).not.toContain("mj-models-");
     const other = table([H, H, ai(null)], {}).ps[0]!;
     expect(other.of("hello")[0]!.models).toEqual([]);
-    const q = new (p.constructor as typeof Player)(table([H, H, ai(null)], { models }).hub);
+    const hub = table([H, H, ai(null)], { models }).hub;
     for (const [model, rules, length, why] of [
       ["s3@u560", "tenhou-sanma", "hanchan", /no such model/],
       [SINGLE, "tenhou-sanma", "hanchan", /does not play this game/],
@@ -90,13 +90,13 @@ describe("making a room", () => {
       [SINGLE, "fever-sanma", "single", /does not play this game/],
     ] as const) {
       // ② でホストが形を選び、その形で使えないモデルを席に置こうとすると断る（黙って RuleBot にしない）
+      const q = new (p.constructor as typeof Player)(hub);
       q.say({ type: "create", name: "主", player: q.player });
       q.lobby({ type: "set_rules", rules, length, time: TIME });
       q.lobby({ type: "set_seat", seat: 2, spec: ai(model) });
       expect(q.of("rejected").at(-1)!.message).toMatch(why);
       expect(q.of("room").at(-1)!.seats[2]).toMatchObject({ kind: "open" });
       q.conn.gone();
-      q.conn.room = null;
     }
   });
 

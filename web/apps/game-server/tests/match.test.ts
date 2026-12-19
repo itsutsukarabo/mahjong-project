@@ -225,7 +225,8 @@ describe("a connection that goes, and comes back (GAME_PROTOCOL 5.6)", () => {
     await until(() => b2.of("clock").some((c) => c.decision === asked.decision), "the clock of the decision");
     expect(b2.of("clock").find((c) => c.decision === asked.decision)!.reserve).toBeLessThan(100);
     b2.pick = new Player(hub).pick;
-    b2.say({ type: "act", seat_key: b.key, action: b2.pick(again), decision: asked.decision });
+    // 戻った時に新しい席の鍵が渡る（前の鍵は使えない）
+    b2.say({ type: "act", seat_key: b2.key, action: b2.pick(again), decision: asked.decision });
     await Promise.all([a.ended, b2.ended]);
     expect(b2.of("rejected")).toEqual([]);
     expect(told(a, 1)).toEqual([false]);
@@ -370,27 +371,30 @@ describe("a connection that goes, and comes back (GAME_PROTOCOL 5.6)", () => {
     expect(standinsOfLog(a)).toBeUndefined();
   });
 
-  it("a wrong key and a wrong room get the same words; after the end the seat key still gives the log", async () => {
+  it("a wrong key and a wrong room get the same words; after the end the person is back in the waiting room, and the new seat key gives the log", async () => {
     const { hub, ps, room, start } = table([H, H, AI]);
     const [a, b] = ps as [Player, Player];
     start();
     const x = new Player(hub);
-    x.say({ type: "resume", room, seat_key: "x".repeat(43) });
-    x.say({ type: "resume", room: "0".repeat(16), seat_key: b.key });
-    expect(x.of("rejected").map((m) => m.message)).toEqual(["no_seat", "no_seat"]);
+    x.say({ type: "rejoin", room, member_key: "x".repeat(43) });
+    x.say({ type: "rejoin", room: "0".repeat(16), member_key: b.memberKey });
+    // 席の鍵は入室の鍵にならない
+    x.say({ type: "rejoin", room, member_key: b.key });
+    expect(x.of("rejected").map((m) => m.message)).toEqual(["no_room", "no_room", "no_room"]);
     await Promise.all([a.ended, b.ended]);
     a.conn.gone();
     b.conn.gone();
     await tick(5);
     const b2 = new Player(hub);
-    b2.key = b.key;
     b2.rejoinAs(b);
-    expect(b2.of("resumed")[0]).toMatchObject({ seat: 1, over: true });
+    expect(b2.of("resumed")).toEqual([]);
     expect(b2.of("update")).toEqual([]);
+    expect(b2.of("room").at(-1)).toMatchObject({ state: "waiting" });
+    expect(b2.of("seated")[0]!.seat).toBe(1);
     expect(standinsOfLog(b2)).toBeUndefined();
   });
 
-  it("every person gone: a stand-in game for a while, then it stops and the room is forgotten; someone back in time keeps it", async () => {
+  it("every person gone: a stand-in game for a while, then it stops and the room goes back to waiting (it is kept); someone back in time keeps the game", async () => {
     for (const back of [false, true]) {
       const { hub, ps, room, start } = table([H, H, AI], { length: "hanchan", time: { enabled: true, per_action: 0.1, reserve: 0 }, allGoneMs: 60, pacing: { ...NO_PACING, afterDiscard: [0.01, 0.01], turn: [0.01, 0.01] } });
       const [a, b] = ps as [Player, Player];
@@ -406,10 +410,12 @@ describe("a connection that goes, and comes back (GAME_PROTOCOL 5.6)", () => {
         a2.rejoinAs(a);
         expect(a2.of("resumed")).toHaveLength(1);
         await new Promise((r) => setTimeout(r, 200));
-        expect(hub.rooms.size).toBe(1);
+        expect(a2.conn.room!.state).toBe("playing");
         a2.conn.gone();
       }
-      await until(() => hub.rooms.size === 0, "the room is forgotten");
+      const r = a.conn.room!;
+      await until(() => r.state === "waiting", "the game stops");
+      expect(hub.rooms.size).toBe(1);
     }
   });
 });

@@ -313,7 +313,8 @@ describe("the waits of a fever game (GAME_PROTOCOL 5.6)", () => {
       const all = await full(ps[0]!);
       others.forEach((p, i) => {
         (p.lines() as Line[]).forEach((g, k) => hiddenParts(p.seat, g, all[k]!));
-        const tail = p.got.slice(before[i]).filter((m) => m.type !== "log");
+        // 終わった後に部屋が待機に戻った知らせ（room）は数えない
+        const tail = p.got.slice(before[i]).filter((m) => m.type !== "log" && !(m.type === "room" && m.state === "waiting"));
         expect(new Set(tail.map((m) => m.type)).size, tail.map((m) => m.type).join()).toBeLessThanOrEqual(2);
         expect(tail.every((m) => m.type === "update" || m.type === "clock")).toBe(true);
       });
@@ -436,7 +437,7 @@ describe("the window after every win (GAME_PROTOCOL 5.8)", () => {
       let n = -1;
       p.on = (m) => {
         // 違ってよいのは、対局ごとに変わる名前と塩だけ
-        if (m.type === "update" || m.type === "win_wait" || m.type === "room" || m.type === "clock") got[p.seat]!.push({ t: clock.now(), m: JSON.stringify(m).replace(/"(game_id|wall_commit)":"[^"]*"/g, "") });
+        if (m.type === "update" || m.type === "win_wait" || m.type === "room" || m.type === "clock") got[p.seat]!.push({ t: clock.now(), m: JSON.stringify(m).replace(/"(game_id|wall_commit|code)":"[^"]*"/g, "") });
         if (m.type !== "win_wait" || m.left !== 2) return;
         const at = press(p.seat, ++n, m);
         if (at) setImmediate(() => p.say({ type: "win_ok", seat_key: p.key, kyoku_idx: at.kyoku_idx, event_idx: at.event_idx }));

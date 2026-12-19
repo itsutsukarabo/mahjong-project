@@ -314,7 +314,7 @@ describe("through the server", () => {
     ws.on("open", () => say({ type: "hello", protocol: ONLINE_PROTOCOL, screen: "t" }));
     ws.on("message", (d) => {
       const m = JSON.parse(String(d));
-      soloFlow(m, say, { password: PASS, time: { enabled: true, per_action: 30, reserve: 0 } }, keys);
+      soloFlow(m, say, { name: "友人", password: PASS, time: { enabled: true, per_action: 30, reserve: 0 } }, keys);
       if (m.type === "entered") st.room = m.room;
       if (m.type === "seated") st.key = m.seat_key;
       if (m.type !== "update") return;
