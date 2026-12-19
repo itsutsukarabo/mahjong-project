@@ -1,30 +1,49 @@
-// 部屋・席・招待（GAME_UI §10.2.3）。部屋を作る人（主）が席の形（人か AI か）を決め、招待の符号を友人に送る。
-// 入る人は名前だけで座り、席の鍵を受け取る（アカウントは作らない）。どの席の人かは、いつも席の鍵だけで決める（画面が言う席の番号は信じない）。
-// 時計は外から渡す（偽の時計で試す）。局を進めるのはここではない（O1 の 1 段目で、人の席が複数ある GameSession をつなぐ）
+// 部屋・メンバー・席・招待（GAME_UI §10.2.3・§10.2.21、GAME_FRIEND_FLOW §1〜§3）。
+// - 部屋を作る人（ホスト）は席に座らなくてよい。入る人は「メンバー」になり（入室の鍵）、打ちたい人が自分で席に座る（席の鍵）
+// - 入室の鍵と席の鍵は分ける（GAME_FRIEND_FLOW §1、Q10）。どちらもサーバーはハッシュだけを持つ（secrets.ts）
+// - どのメンバー・どの席の人かは、いつも鍵だけで決める（画面が言う番号は信じない）
+// - プレイヤーの番号（ブラウザに覚えた乱数）はハッシュだけを持ち、だれにも送らない（成績の見分けにだけ使う：GAME_PROTOCOL §5.9）
+// 時計は外から渡す（偽の時計で試す）。局を進めるのはここではない（match.ts）
 import type { GameRules } from "@mj/engine/game-protocol";
 import { keyHash, keyMatches, newInviteCode, newSeatKey, normalizeInvite } from "./secrets.ts";
 
 export type Length = "single" | "hanchan";
 export type SeatSpec = { kind: "human" } | { kind: "ai"; model: string | null };
+/** ホストが席に置くもの：AI（model が null なら RuleBot）か、空き（人を席から外す・AI を退かす） */
+export type SeatSet = { kind: "ai"; model: string | null } | { kind: "open" };
 /** 持ち時間（秒、0.1 刻み。範囲はエンジンが確かめる。オンラインの対局には必ずある） */
 export interface TimeSetting {
   enabled: boolean;
   per_action: number;
   reserve: number;
 }
-export interface RoomOptions {
+export interface RoomForm {
   rules: GameRules;
   length: Length;
   time: TimeSetting;
-  /** 席の形（絶対席番号の順、3 つ）。人の席は 1 つ以上 */
-  seats: SeatSpec[];
-  /** 主の名前（主は人の席の最初に座る） */
+}
+
+/** 作った時の対局の形（② でホストが変える）と、オンラインの持ち時間の既定（GAME_UI §10.2.14） */
+export const DEFAULT_FORM: RoomForm = { rules: "tenhou-sanma", length: "single", time: { enabled: true, per_action: 3, reserve: 20 } };
+
+export interface Member {
+  /** 部屋の中の番号（0 から。ほかの人に見せる見分け） */
+  id: number;
   name: string;
+  /** 入室の鍵のハッシュ */
+  key: Buffer;
+  /** プレイヤーの番号のハッシュ（だれにも送らない） */
+  player: Buffer;
+  connected: boolean;
 }
 
 interface HumanSeat {
   kind: "human";
+  /** 座っているメンバー（空きなら null） */
+  member: number | null;
+  /** 座っている人の名前（対局の札・牌譜の名前。空きなら null） */
   name: string | null;
+  /** 席の鍵のハッシュ（空きなら null） */
   key: Buffer | null;
   connected: boolean;
 }
@@ -34,24 +53,25 @@ interface AiSeat {
 }
 export type Seat = HumanSeat | AiSeat;
 
-export interface Room {
+export interface Room extends RoomForm {
   code: string;
-  rules: GameRules;
-  length: Length;
-  time: TimeSetting;
   seats: Seat[];
+  members: Member[];
+  /** ホストのメンバーの番号 */
   host: number;
-  state: "waiting" | "playing" | "over";
+  state: "waiting" | "playing";
   createdAt: number;
-  /** 最後に誰かが何かをした時刻（誰もいない部屋を消す） */
+  /** 最後の入室（入室か戻る）の時刻。ここから 24 時間で消す（打っている間は消さない） */
   touchedAt: number;
 }
 
-export type Refusal = "no_room" | "full" | "started" | "bad_name" | "bad_seats" | "too_many_rooms";
+export type Refusal = "no_room" | "full" | "started" | "bad_name" | "bad_seats" | "too_many_rooms" | "taken";
 export type Result<T> = { ok: true; value: T } | { ok: false; reason: Refusal };
 
 export const NAME_MAX = 16;
 export const SEATS = 3;
+/** 部屋の寿命の既定（最後の入室から 24 時間。GAME_FRIEND_FLOW §1.1） */
+export const ROOM_LIFE_MS = 24 * 60 * 60_000;
 
 /** 名前：前後の空白を落として 1〜16 字。制御文字・書式の字（向きを変える字など）は拒む */
 export function cleanName(name: unknown): string | null {
@@ -63,12 +83,14 @@ export function cleanName(name: unknown): string | null {
   return s;
 }
 
+const openSeat = (): HumanSeat => ({ kind: "human", member: null, name: null, key: null, connected: false });
+
 /** 部屋と席の帳面。clock は ms を返す */
 export class Rooms {
   private rooms = new Map<string, Room>();
   private readonly clock: () => number;
   private readonly limits: { maxRooms: number; idleMs: number };
-  constructor(clock: () => number = Date.now, limits = { maxRooms: 50, idleMs: 30 * 60_000 }) {
+  constructor(clock: () => number = Date.now, limits = { maxRooms: 50, idleMs: ROOM_LIFE_MS }) {
     this.clock = clock;
     this.limits = limits;
   }
@@ -81,68 +103,104 @@ export class Rooms {
     return this.rooms.size;
   }
 
-  create(opts: RoomOptions): Result<{ room: Room; seat: number; seatKey: string }> {
+  /** 部屋を作り、作った人をホストのメンバーにする（席には座らない）。上限に当たれば断る（古い部屋は消さない：Q8） */
+  create(name: unknown, player: string): Result<{ room: Room; member: Member; memberKey: string }> {
     this.sweep();
     if (this.rooms.size >= this.limits.maxRooms) return { ok: false, reason: "too_many_rooms" };
-    const name = cleanName(opts.name);
-    if (!name) return { ok: false, reason: "bad_name" };
-    if (!Array.isArray(opts.seats) || opts.seats.length !== SEATS) return { ok: false, reason: "bad_seats" };
-    const seats: Seat[] = [];
-    for (const s of opts.seats) {
-      if (s?.kind === "human") seats.push({ kind: "human", name: null, key: null, connected: false });
-      else if (s?.kind === "ai") seats.push({ kind: "ai", model: typeof s.model === "string" ? s.model : null });
-      else return { ok: false, reason: "bad_seats" };
-    }
-    const host = seats.findIndex((s) => s.kind === "human");
-    if (host < 0) return { ok: false, reason: "bad_seats" };
+    const n = cleanName(name);
+    if (!n) return { ok: false, reason: "bad_name" };
     let code = newInviteCode();
     while (this.rooms.has(code)) code = newInviteCode();
     const now = this.clock();
-    const room: Room = { code, rules: opts.rules, length: opts.length, time: opts.time, seats, host, state: "waiting", createdAt: now, touchedAt: now };
+    const room: Room = { code, ...structuredClone(DEFAULT_FORM), seats: [openSeat(), openSeat(), openSeat()], members: [], host: 0, state: "waiting", createdAt: now, touchedAt: now };
     this.rooms.set(code, room);
-    const seatKey = this.sit(room, host, name);
-    return { ok: true, value: { room, seat: host, seatKey } };
+    const { member, memberKey } = this.addMember(room, n, player);
+    room.host = member.id;
+    return { ok: true, value: { room, member, memberKey } };
   }
 
-  /** 招待の符号で空いた人の席に座る */
-  join(invite: unknown, name: unknown): Result<{ room: Room; seat: number; seatKey: string }> {
+  /** 招待で入る（②-1）。同じプレイヤーの番号の人は同じメンバーのまま、入室の鍵だけ新しくする（前の鍵は使えなくなる） */
+  enter(invite: unknown, name: unknown, player: string): Result<{ room: Room; member: Member; memberKey: string }> {
     const room = this.find(invite);
     if (!room) return { ok: false, reason: "no_room" };
-    if (room.state !== "waiting") return { ok: false, reason: "started" };
     const n = cleanName(name);
     if (!n) return { ok: false, reason: "bad_name" };
-    const seat = room.seats.findIndex((s) => s.kind === "human" && s.key === null);
-    if (seat < 0) return { ok: false, reason: "full" };
-    return { ok: true, value: { room, seat, seatKey: this.sit(room, seat, n) } };
+    const p = keyHash(player);
+    const same = room.members.find((m) => m.player.equals(p));
+    room.touchedAt = this.clock();
+    if (same) {
+      const memberKey = newSeatKey();
+      same.key = keyHash(memberKey);
+      this.rename(room, same, n);
+      return { ok: true, value: { room, member: same, memberKey } };
+    }
+    return { ok: true, value: { room, ...this.addMember(room, n, player) } };
   }
 
-  /** 席の鍵から席を決める（合わなければ null。どの席とも同じ手間で比べる） */
-  seatOf(invite: unknown, seatKey: unknown): { room: Room; seat: number } | null {
+  /** 入室の鍵で戻る（①-2・つなぎ直し）。最後の入室の時刻も数え直す */
+  rejoin(invite: unknown, memberKey: unknown): { room: Room; member: Member } | null {
     const room = this.find(invite);
     if (!room) return null;
+    const member = this.memberOf(room, memberKey);
+    if (!member) return null;
+    room.touchedAt = this.clock();
+    return { room, member };
+  }
+
+  /** 入室の鍵からメンバーを決める（どのメンバーとも同じ手間で比べる） */
+  memberOf(room: Room, memberKey: unknown): Member | null {
+    let found: Member | null = null;
+    for (const m of room.members) if (keyMatches(memberKey, m.key) && !found) found = m;
+    return found;
+  }
+
+  /** 席に座る（②-2）。ほかの席に座っていれば立ってから。席の鍵を返す */
+  sit(room: Room, member: Member, seat: unknown): Result<{ seat: number; seatKey: string }> {
+    if (room.state !== "waiting") return { ok: false, reason: "started" };
+    if (typeof seat !== "number" || !Number.isInteger(seat) || seat < 0 || seat >= SEATS) return { ok: false, reason: "bad_seats" };
+    const s = room.seats[seat]!;
+    if (s.kind !== "human" || (s.member !== null && s.member !== member.id)) return { ok: false, reason: "taken" };
+    this.stand(room, member);
+    const seatKey = newSeatKey();
+    room.seats[seat] = { kind: "human", member: member.id, name: member.name, key: keyHash(seatKey), connected: member.connected };
+    return { ok: true, value: { seat, seatKey } };
+  }
+
+  /** 席から立つ（座っていなければ何もしない）。席の鍵は使えなくなる */
+  stand(room: Room, member: Member): void {
+    room.seats.forEach((s, i) => {
+      if (s.kind === "human" && s.member === member.id) room.seats[i] = openSeat();
+    });
+  }
+
+  /** ホストが席に AI を置く・席を空ける（②-4）。人を外しても、部屋のメンバーのまま */
+  setSeat(room: Room, seat: number, spec: SeatSet): void {
+    room.seats[seat] = spec.kind === "ai" ? { kind: "ai", model: spec.model } : openSeat();
+  }
+
+  /** メンバーが座っている席（なければ -1） */
+  seatOfMember(room: Room, member: Member): number {
+    return room.seats.findIndex((s) => s.kind === "human" && s.member === member.id);
+  }
+
+  /** 席の鍵から席を決める（合わなければ -1。どの席とも同じ手間で比べる） */
+  seatOfKey(room: Room, seatKey: unknown): number {
     let found = -1;
     room.seats.forEach((s, i) => {
       if (s.kind === "human" && s.key && keyMatches(seatKey, s.key) && found < 0) found = i;
     });
-    if (found < 0) return null;
-    room.touchedAt = this.clock();
-    return { room, seat: found };
+    return found;
   }
 
-  /** 全員がそろったか（人の席が全部埋まった） */
+  /** 全員がそろったか（席が全部、人か AI で埋まった） */
   full(room: Room): boolean {
-    return room.seats.every((s) => s.kind === "ai" || s.key !== null);
+    return room.seats.every((s) => s.kind === "ai" || s.member !== null);
   }
 
-  /** 誰もいない部屋・終わった部屋を、決めた時間の後に消す */
+  /** 最後の入室から決めた時間がたった部屋を消す（打っている部屋は消さない） */
   sweep(): void {
     const now = this.clock();
     for (const [code, r] of this.rooms) if (r.state !== "playing" && now - r.touchedAt >= this.limits.idleMs) this.rooms.delete(code);
-  }
-
-  /** 誰もいない部屋を消すまでの時間を、今から数え直す */
-  touch(room: Room): void {
-    room.touchedAt = this.clock();
   }
 
   /** 部屋を消す（対局の途中で人が全員いなくなった） */
@@ -150,14 +208,20 @@ export class Rooms {
     this.rooms.delete(room.code);
   }
 
-  /** 対局の前に出た人の席を空ける（鍵も忘れる） */
-  vacate(room: Room, seat: number): void {
-    if (room.seats[seat]?.kind === "human") room.seats[seat] = { kind: "human", name: null, key: null, connected: false };
+  /** 名前を替える（待っている間は、座っている席の名前も。その部屋で最後に使った名前を出す：§6.1 の 4） */
+  private rename(room: Room, member: Member, name: string): void {
+    member.name = name;
+    for (const s of room.seats) if (s.kind === "human" && s.member === member.id && room.state === "waiting") s.name = name;
   }
 
-  /** 席の名前と人か AI か（ほかの人に見せてよいものだけ。鍵は出さない） */
-  publicSeats(room: Room): { seat: number; kind: "human" | "ai"; name: string | null; connected: boolean }[] {
-    return room.seats.map((s, seat) => (s.kind === "human" ? { seat, kind: "human", name: s.name, connected: s.connected } : { seat, kind: "ai", name: s.model, connected: true }));
+  /** 部屋の様子（ほかの人に見せてよいものだけ。鍵・プレイヤーの番号は出さない） */
+  publicRoom(room: Room): { members: PublicMember[]; seats: PublicRoomSeat[] } {
+    return {
+      members: room.members.map((m) => ({ member: m.id, name: m.name, connected: m.connected })),
+      seats: room.seats.map((s, seat): PublicRoomSeat =>
+        s.kind === "ai" ? { seat, kind: "ai", member: null, name: s.model, connected: true } : s.member === null ? { seat, kind: "open", member: null, name: null, connected: false } : { seat, kind: "human", member: s.member, name: s.name, connected: s.connected },
+      ),
+    };
   }
 
   private find(invite: unknown): Room | undefined {
@@ -166,12 +230,26 @@ export class Rooms {
     return code ? this.rooms.get(code) : undefined;
   }
 
-  private sit(room: Room, seat: number, name: string): string {
-    const key = newSeatKey();
-    const s = room.seats[seat] as HumanSeat;
-    s.name = name;
-    s.key = keyHash(key);
+  private addMember(room: Room, name: string, player: string): { member: Member; memberKey: string } {
+    const memberKey = newSeatKey();
+    const member: Member = { id: room.members.length, name, key: keyHash(memberKey), player: keyHash(player), connected: false };
+    room.members.push(member);
     room.touchedAt = this.clock();
-    return key;
+    return { member, memberKey };
   }
+}
+
+export interface PublicMember {
+  member: number;
+  name: string;
+  connected: boolean;
+}
+export interface PublicRoomSeat {
+  seat: number;
+  kind: "human" | "ai" | "open";
+  /** 座っているメンバーの番号（人の席だけ） */
+  member: number | null;
+  /** 人の名前。AI の席は学習したモデルの id（RuleBot なら null） */
+  name: string | null;
+  connected: boolean;
 }

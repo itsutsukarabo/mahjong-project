@@ -209,16 +209,16 @@ describe("fever games over the connections", () => {
     expect(seen["hidden draw after a win"]).toBeGreaterThan(100);
   });
 
-  it("a hanchan of fever is refused when the room is made, in the engine's words; the room's rules are told on the way in", () => {
-    const { hub, ps, room } = table([H, H, AI], FEVER);
+  it("a hanchan of fever is refused when the host picks it, in the engine's words; the room's rules are told to everyone in the room", () => {
+    const { hub, ps } = table([H, H, AI], FEVER);
     const x = new Player(hub);
-    x.say({ type: "create", rules: "fever-sanma", length: "hanchan", seats: [H, H, AI], name: "a", time: QUICK });
-    expect(x.of("created")).toEqual([]);
+    x.say({ type: "create", name: "a", player: x.player });
+    x.lobby({ type: "set_rules", rules: "fever-sanma", length: "hanchan", time: QUICK });
     expect(x.of("rejected").at(-1)!.message).toContain("only the single length");
-    x.say({ type: "create", rules: "mahjong", length: "single", seats: [H, H, AI], name: "a", time: QUICK });
-    expect(x.of("created")).toEqual([]);
-    expect(ps[0]!.of("created")[0]).toMatchObject({ rules: "fever-sanma", length: "single" });
-    expect(ps[1]!.of("joined")[0]).toMatchObject({ room, rules: "fever-sanma", length: "single" });
+    x.lobby({ type: "set_rules", rules: "mahjong", length: "single", time: QUICK });
+    expect(x.of("rejected")).toHaveLength(2);
+    expect(x.of("room").at(-1)).toMatchObject({ rules: "tenhou-sanma", length: "single" });
+    for (const p of ps) expect(p.of("room").at(-1)).toMatchObject({ rules: "fever-sanma", length: "single" });
   });
 });
 
@@ -345,7 +345,7 @@ describe("a fever game goes on to the end whatever happens on the way", () => {
     const b2 = new Player(hub);
     b2.key = b.key;
     b2.pick = b.pick;
-    b2.say({ type: "resume", room, seat_key: b.key });
+    b2.rejoinAs(b);
     expect(b2.of("resumed")[0]).toMatchObject({ rules: "fever-sanma", length: "single" });
     b2.seat = 1;
     await Promise.all([a.ended, b2.ended]);
@@ -372,7 +372,7 @@ describe("a fever game goes on to the end whatever happens on the way", () => {
         const b2 = new Player(t.hub);
         [b2.key, b2.seat] = [b.key, 1];
         b2.pick = () => null;
-        b2.say({ type: "resume", room: t.room, seat_key: b.key });
+        b2.rejoinAs(b, t.room);
         return { b2, u: b2.of("update")[0] as Update };
       };
       return { a, b, asked: asked as unknown as Update, back };
@@ -436,7 +436,7 @@ describe("the window after every win (GAME_PROTOCOL 5.8)", () => {
       let n = -1;
       p.on = (m) => {
         // 違ってよいのは、対局ごとに変わる名前と塩だけ
-        if (m.type === "update" || m.type === "win_wait" || m.type === "seats" || m.type === "clock") got[p.seat]!.push({ t: clock.now(), m: JSON.stringify(m).replace(/"(game_id|wall_commit)":"[^"]*"/g, "") });
+        if (m.type === "update" || m.type === "win_wait" || m.type === "room" || m.type === "clock") got[p.seat]!.push({ t: clock.now(), m: JSON.stringify(m).replace(/"(game_id|wall_commit)":"[^"]*"/g, "") });
         if (m.type !== "win_wait" || m.left !== 2) return;
         const at = press(p.seat, ++n, m);
         if (at) setImmediate(() => p.say({ type: "win_ok", seat_key: p.key, kyoku_idx: at.kyoku_idx, event_idx: at.event_idx }));
@@ -515,7 +515,7 @@ describe("the window after every win (GAME_PROTOCOL 5.8)", () => {
     const b2 = new Player(t.hub);
     b2.key = b.key;
     b2.pick = b.pick;
-    b2.say({ type: "resume", room: t.room, seat_key: b.key });
+    b2.rejoinAs(b, t.room);
     expect(b2.of("win_wait")).toEqual([(a.of("win_wait") as Window[]).at(-1)]);
     press(a, open(a, 1)!);
     await tick(20);
@@ -547,7 +547,7 @@ describe("coming back after the fields of v0.9 (LOG_FORMAT 4.7, GAME_PROTOCOL 5.
     b.conn.gone();
     const b2 = new Player(t.hub);
     [b2.key, b2.seat, b2.pick] = [b.key, 1, b.pick];
-    b2.say({ type: "resume", room: t.room, seat_key: b.key });
+    b2.rejoinAs(b, t.room);
     const back = states(b2);
     // 残りの窓は 2 人とも押して、最後まで
     for (const p of [a, b2]) p.on = (m) => void (m.type === "win_wait" && m.left === 600 && press(p, m as Window));

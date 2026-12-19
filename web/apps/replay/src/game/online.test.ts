@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanName, inviteUrl, onlineNote, onlineTime, roomFromHash, seatNews, serverUrl } from "./online";
+import { ROOM_KEEP_MAX, ROOM_KEEP_MS, type RoomEntry, cleanName, dropRoom, inviteUrl, onlineNote, onlineTime, playerId, putRoom, readRooms, roomFromHash, roomLine, seatNews, serverUrl } from "./online";
 
 const at = (url: string) => new URL(url);
 
@@ -47,5 +47,45 @@ describe("the time limit of an online game", () => {
     const own = { enabled: true, per_action: 5, reserve: 10 };
     expect(onlineTime(own)).toBe(own);
     for (const t of [undefined, { enabled: false, per_action: 0, reserve: 0 }]) expect(onlineTime(t)).toEqual({ enabled: true, per_action: 3, reserve: 20 });
+  });
+});
+
+describe("the player number and the rooms this PC entered (GAME_FRIEND_FLOW 1, ①-2)", () => {
+  const KEY = "k".repeat(43);
+  const entry = (room: string, at: number, rules: RoomEntry["rules"] = "tenhou-sanma"): RoomEntry => ({ room, member_key: KEY, at, rules });
+  it("keeps a saved player number, and makes a new one when it is missing or broken", () => {
+    const made = "0123456789abcdef0123456789abcdef";
+    expect(playerId(made.replace("0", "f"), () => "x")).toEqual({ id: made.replace("0", "f"), fresh: false });
+    for (const saved of [null, "", "ABCDEF0123456789abcdef0123456789", "0".repeat(31), `${made} `]) expect(playerId(saved, () => made), String(saved)).toEqual({ id: made, fresh: true });
+  });
+  it("reads the list newest first; drops broken entries, rooms older than 24 hours and entries from the future", () => {
+    const now = 10 * ROOM_KEEP_MS;
+    const a = entry("A".repeat(16), now - 1000);
+    const b = entry("B".repeat(16), now - 10, "fever-sanma");
+    const old = entry("C".repeat(16), now - ROOM_KEEP_MS);
+    const future = entry("D".repeat(16), now + ROOM_KEEP_MS);
+    const broken = [{ ...a, room: "a".repeat(16) }, { ...a, member_key: "short" }, { ...a, at: "1" }, { ...a, rules: "mahjong" }, null, 5, "x"];
+    expect(readRooms(JSON.stringify([a, old, b, future, ...broken]), now)).toEqual([b, a]);
+    // 余計な欄は落とす（覚えたものを書き戻すときに増えない）
+    expect(readRooms(JSON.stringify([{ ...a, extra: 1 }]), now)).toEqual([a]);
+    for (const text of [null, "", "{", "{}", "null"]) expect(readRooms(text, now), String(text)).toEqual([]);
+  });
+  it("puts the same room once, newest first, and keeps at most the limit; drop forgets one room", () => {
+    let list: RoomEntry[] = [];
+    for (let i = 0; i < ROOM_KEEP_MAX + 3; i++) list = putRoom(list, entry(String(i).padStart(16, "0"), i));
+    expect(list).toHaveLength(ROOM_KEEP_MAX);
+    expect(list[0]!.at).toBe(ROOM_KEEP_MAX + 2);
+    list = putRoom(list, entry(list[5]!.room, 999));
+    expect(list).toHaveLength(ROOM_KEEP_MAX);
+    expect(list[0]).toMatchObject({ at: 999 });
+    expect(list.filter((e) => e.room === list[0]!.room)).toHaveLength(1);
+    expect(dropRoom(list, list[0]!.room)).toHaveLength(ROOM_KEEP_MAX - 1);
+  });
+  it("shows only the first 4 characters of the room, the rules and the time (the member key is never shown)", () => {
+    const e = entry("ABCD0123456789XY", 0, "fever-sanma");
+    const text = roomLine(e, new Date(2026, 11, 19, 9, 5));
+    expect(text).toBe("ABCD…・フィーバー三麻・12/19 09:05");
+    expect(text).not.toContain(KEY);
+    expect(text).not.toContain("0123");
   });
 });

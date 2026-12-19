@@ -81,22 +81,58 @@ async function openPage(browser: Browser, url: string, before: (p: Page) => Prom
   return { ctx, page, frames, errors };
 }
 
-/** タイトルの「友人と打つ」から部屋を作る */
-async function host(browser: Browser, name: string, o: { people?: "2" | "3"; length?: "single" | "hanchan"; at?: number; time?: string } = {}): Promise<Screen & { url: string }> {
-  const s = await openPage(browser, `/game.html?port=${o.at ?? port}&anim=0${o.time ? `&time=${o.time}` : ""}`);
+/** ② の席（data-seat はサーバーの席の番号。始める時のくじの前） */
+const seatRow = (s: Screen, seat: number) => s.page.locator(`#lobbySeats li[data-seat="${seat}"]`);
+/** 空いた席の「座る」（席を決めなければ、空いた最初の席） */
+async function sit(s: Screen, seat?: number): Promise<void> {
+  const b = seat === undefined ? s.page.locator('#lobbySeats li[data-kind="open"] button.sit').first() : seatRow(s, seat).locator("button.sit");
+  await b.click();
+  await expect(s.page.locator("#lobbySeats li", { hasText: "（あなた）" })).toHaveCount(1);
+}
+/** ホストが空いた席に AI を置く（model を決めなければ RuleBot） */
+async function putAi(s: Screen, seat: number, model = ""): Promise<void> {
+  await seatRow(s, seat).locator("select.seatSpec").selectOption(`ai:${model}`);
+  await expect(seatRow(s, seat)).toHaveAttribute("data-kind", "ai");
+}
+/** 読み直した画面から部屋に戻る：招待の URL なら窓の「入る」（同じプレイヤーの番号なので同じメンバー）、そうでなければ「入った部屋」の一覧から */
+async function comeBack(s: Screen): Promise<void> {
+  await s.page.reload();
+  await s.page.evaluate(() => window.__game.ready);
+  if (new URL(s.page.url()).hash) {
+    await expect(s.page.locator("#online")).toBeVisible();
+    await expect(s.page.locator("#onRoomsBox")).toBeHidden();
+    await s.page.locator("#onJoin").click({ timeout: hang(5_000) });
+  } else {
+    await s.page.locator("#titleOnline").click();
+    await s.page.locator("#onRooms button").first().click({ timeout: hang(5_000) });
+  }
+}
+/** ホストが「開始」を押し、③-1 の窓で全員が OK を押す */
+async function begin(a: Screen, ...others: Screen[]): Promise<void> {
+  await a.page.locator("#lobbyStart").click();
+  for (const s of [a, ...others]) await s.page.locator("#startOk").click();
+}
+
+/** タイトルの「友人と打つ」から部屋を作り、② でルールを選び、席 0 に座る。人 2 人なら席 2 に AI を置く */
+async function host(browser: Browser, name: string, o: { people?: "2" | "3"; length?: "single" | "hanchan"; rules?: "tenhou-sanma" | "fever-sanma"; at?: number; time?: string; ai?: string; before?: (p: Page) => Promise<void> } = {}): Promise<Screen & { url: string }> {
+  const s = await openPage(browser, `/game.html?port=${o.at ?? port}&anim=0${o.time ? `&time=${o.time}` : ""}`, o.before);
   await s.page.locator("#titleOnline").click();
   await s.page.locator("#onName").fill(name);
-  await s.page.locator("#onPeople").selectOption(o.people ?? "2");
-  await s.page.locator("#onLength").selectOption(o.length ?? "single");
   // 記録を残すことの知らせは、「部屋を作る」の上に
   await expect(s.page.locator("#onCreateBox .recordNote")).toBeInViewport({ ratio: 1 });
   await s.page.locator("#onCreate").click();
   await expect(s.page.locator("#lobby")).toBeVisible();
+  await expect(s.page.locator("#lobbySeats li")).toHaveCount(3);
+  if (o.rules) await s.page.locator("#lobbyRules").selectOption(o.rules);
+  if (o.length) await s.page.locator("#lobbyLength").selectOption(o.length);
+  await expect(s.page.locator("#lobbyForm")).toContainText(`${o.rules === "fever-sanma" ? "フィーバー三麻" : "天鳳三麻"}・${o.length === "hanchan" ? "半荘" : "1 局戦"}`);
+  await sit(s, 0);
+  if (o.people !== "3") await putAi(s, 2, o.ai);
   return { ...s, url: await s.page.locator("#lobbyUrl").inputValue() };
 }
 
-/** 招待の URL を開いて入る */
-async function guest(browser: Browser, url: string, name: string): Promise<Screen> {
+/** 招待の URL を開いて入り、空いた席に座る */
+async function guest(browser: Browser, url: string, name: string, o: { sit?: boolean } = {}): Promise<Screen> {
   const s = await openPage(browser, url.replace("#", "&anim=0#"));
   await expect(s.page.locator("#online")).toBeVisible();
   await expect(s.page.locator("#onCreateBox")).toBeHidden();
@@ -105,6 +141,7 @@ async function guest(browser: Browser, url: string, name: string): Promise<Scree
   await expect(s.page.locator("#onJoinBox .recordNote")).toBeInViewport({ ratio: 1 });
   await s.page.locator("#onJoin").click();
   await expect(s.page.locator("#lobby")).toBeVisible();
+  if (o.sit !== false) await sit(s);
   return s;
 }
 
@@ -147,8 +184,14 @@ async function playOn(s: Screen): Promise<number> {
 
 const parse = (s: Screen) => s.frames.map((f) => JSON.parse(f) as Record<string, unknown>);
 const lines = (s: Screen) => parse(s).flatMap((m) => (m.type === "update" ? (m.events as Record<string, unknown>[]) : []));
-/** 自分の鍵（座った時）と席（始まった時のくじの後） */
-const mine = (s: Screen) => ({ ...parse(s).find((m) => m.type === "created" || m.type === "joined"), seat: parse(s).find((m) => m.type === "started")?.seat }) as { room: string; seat: number; seat_key: string };
+/** 自分の部屋・入室の鍵（入った時）・席の鍵（最後に座った時）・席（始まった時のくじの後） */
+const mine = (s: Screen) => {
+  const ms = parse(s);
+  const e = ms.find((m) => m.type === "entered") as { room: string; member_key: string };
+  return { room: e.room, member_key: e.member_key, seat_key: (ms.filter((m) => m.type === "seated").at(-1) as { seat_key: string } | undefined)?.seat_key ?? "", seat: ms.find((m) => m.type === "started" || m.type === "resumed")?.seat as number };
+};
+/** 対局の間の席の知らせ（部屋の様子の、打っている間のもの） */
+const playingSeats = (s: Screen) => parse(s).flatMap((m) => (m.type === "room" && m.state === "playing" ? [m.seats as { seat: number; connected: boolean; standin: boolean }[]] : []));
 
 function checkFrames(all: Screen[]): void {
   for (const s of all) {
@@ -160,7 +203,7 @@ function checkFrames(all: Screen[]): void {
     if (log >= 0) expect(end >= 0 && log > end).toBe(true);
     const raw = s.frames.filter((_, i) => ms[i]!.type !== "log").join("\n");
     for (const bad of ['"pile"', "wall_salt", "game_seed", '"pacing"', "afterDiscard"]) expect(raw).not.toContain(bad);
-    for (const o of all) if (o !== s) expect(raw).not.toContain(mine(o).seat_key);
+    for (const o of all) if (o !== s) for (const key of [mine(o).seat_key, mine(o).member_key]) expect(raw).not.toContain(key);
     const ls = lines(s);
     expect(ls[0]!.visibility).toBe(`seat:${me.seat}`);
     for (const e of ls) {
@@ -178,13 +221,28 @@ test("2 people and RuleBot on the real game screen: make a room, open the invite
   expect(new URL(a.url).hash).toBe(`#room=${mine(a).room}`);
   expect(new URL(a.url).search).not.toContain(mine(a).room);
   await expect(a.page.locator("#lobbyStart")).toBeDisabled();
-  // ほかの人の名前は字としてだけ出す
-  const b = await guest(browser, a.url, "<b>友</b>");
+  // ほかの人の名前は字としてだけ出す。入っただけでは席は埋まらない（座ってから）
+  const b = await guest(browser, a.url, "<b>友</b>", { sit: false });
+  await expect(a.page.locator("#lobbyMembers")).toContainText("<b>友</b>");
+  await expect(a.page.locator("#lobbyStart")).toBeDisabled();
+  await sit(b);
   await expect(a.page.locator("#lobbySeats li")).toHaveCount(3);
   await expect(a.page.locator("#lobbySeats")).toContainText("<b>友</b>");
-  await expect(a.page.locator("#lobbySeats b")).toHaveCount(0);
+  await expect(a.page.locator("#lobbySeats b, #lobbyMembers b")).toHaveCount(0);
   await expect(b.page.locator("#lobbyStart")).toBeHidden();
+  // ほかの人の席・ルールは、ホストでなければ変えられない
+  await expect(b.page.locator("#lobbyRules")).toBeDisabled();
+  await expect(b.page.locator("#lobbySeats select, #lobbySeats button.kick")).toHaveCount(0);
   await a.page.locator("#lobbyStart").click();
+  // ③-1 の窓：くじの後の席と名前。OK を押した人は、ほかの人を待つ
+  for (const s of [a, b]) await expect(s.page.locator("#startSeats li")).toHaveCount(3);
+  await expect(a.page.locator("#startSeats")).toContainText("主（あなた）");
+  await expect(a.page.locator("#startSeats")).toContainText("<b>友</b>");
+  await expect(a.page.locator("#startOk")).toHaveText(/^OK（\d+）$/);
+  await a.page.locator("#startOk").click();
+  await expect(a.page.locator("#startNote")).toHaveText("ほかの人を待っています");
+  await expect(a.page.locator("#startOk")).toBeDisabled();
+  await b.page.locator("#startOk").click();
   await Promise.all([started(a), started(b)]);
   await expect(b.page.locator("#table")).toContainText("主");
   await expect(a.page.locator("#table b", { hasText: "友" })).toHaveCount(0);
@@ -220,7 +278,7 @@ test("a hanchan on two screens: the next kyoku comes after both press, and both 
   test.setTimeout(hang(180_000));
   const a = await host(browser, "A", { length: "hanchan" });
   const b = await guest(browser, a.url, "B");
-  await a.page.locator("#lobbyStart").click();
+  await begin(a, b);
   await Promise.all([playOn(a), playOn(b)]);
   expect(lines(a).filter((e) => e.type === "kyoku_end").length).toBeGreaterThan(1);
   expect(lines(a).length).toBe(lines(b).length);
@@ -233,7 +291,7 @@ test("3 people: one leaves in the middle; the others are told and play to the en
   const a = await host(browser, "A", { people: "3", time: "600,3600" });
   const b = await guest(browser, a.url, "B");
   const c = await guest(browser, a.url, "C");
-  await a.page.locator("#lobbyStart").click();
+  await begin(a, b, c);
   await Promise.all([a, b, c].map(started));
   // 親の判断で止まっている間に、親でない 1 人が「退出」でやめる
   const all = [a, b, c];
@@ -249,7 +307,7 @@ test("3 people: one leaves in the middle; the others are told and play to the en
   await Promise.all(stay.map(playOn));
   // 対局が始まってからの知らせだけ（待つ部屋の、まだ空いている席は数えない）
   const all0 = parse(stay[0]!);
-  const told = all0.slice(all0.findIndex((m) => m.type === "started")).flatMap((m) => (m.type === "seats" ? [(m.seats as { connected: boolean; standin: boolean }[])[1]!] : []));
+  const told = all0.slice(all0.findIndex((m) => m.type === "started")).flatMap((m) => (m.type === "room" && m.state === "playing" ? [(m.seats as { connected: boolean; standin: boolean }[])[1]!] : []));
   expect(told.filter((x) => !x.connected).map((x) => x.standin)).toEqual([true]);
   expect(lines(stay[0]!).length).toBe(lines(stay[1]!).length);
   checkFrames(all);
@@ -284,7 +342,7 @@ test("a lost line comes back by itself with the same lines; after a reload the t
   test.setTimeout(hang(120_000));
   const a = await host(browser, "A", { length: "hanchan", at: await serve({ MJ_GS_TEST_SEED: calmSeed() }) });
   const b = await guest(browser, a.url, "B");
-  await a.page.locator("#lobbyStart").click();
+  await begin(a, b);
   await Promise.all([a, b].map(started));
   // 始めの判断で止まっている間（聞かれているのが B なら、戻ったときに同じ選択肢がまた来る）
   await expect.poll(async () => (await Promise.all([a, b].map((s) => s.page.evaluate(() => window.__game.choices() !== null)))).some(Boolean)).toBe(true);
@@ -308,22 +366,20 @@ test("a lost line comes back by itself with the same lines; after a reload the t
   const before = parse(b).slice(0, back).flatMap((m) => (m.type === "update" ? (m.events as object[]) : []));
   expect((again.events as object[]).slice(0, before.length)).toEqual(before);
   await expect(a.page.locator("#crash")).toBeHidden();
-  // 読み直しても、このタブなら戻れる
-  await b.page.reload();
-  await b.page.evaluate(() => window.__game.ready);
-  await expect(b.page.locator("#title")).toBeVisible();
-  // 招待の URL のままでも、入る窓は「さっきの対局に戻る」に重ならない
-  await expect(b.page.locator("#online")).toBeHidden();
-  await b.page.locator("#titleResume").click({ timeout: hang(5_000) });
+  // 読み直しても、招待の URL の窓で「入る」と、同じ人（プレイヤーの番号）として同じ席に戻る
+  await comeBack(b);
+  await expect(b.page.locator("#onName")).toHaveValue("B");
   await started(b);
   await Promise.all([go, playOn(b)]);
-  const tell = parse(a).flatMap((m) => (m.type === "seats" ? [(m.seats as { seat: number; standin: boolean }[]).find((x) => x.seat === mine(b).seat)!.standin] : []));
+  const tell = playingSeats(a).map((seats) => seats.find((x) => x.seat === mine(b).seat)!.standin);
   // どちらも持ち時間の中で戻ったので、代わりは一度も打っていない
   expect(tell.length).toBeGreaterThan(3);
   expect(tell).not.toContain(true);
   expect(await b.page.evaluate(() => window.__game.lines().length)).toBe(await a.page.evaluate(() => window.__game.lines().length));
-  // 終わったら券は消える
-  expect(await b.page.evaluate(() => sessionStorage.getItem("game.ticket"))).toBeNull();
+  // 部屋は「入った部屋」の一覧に残る（対局の後も待機部屋に戻れる）。席の鍵は覚えない
+  const kept = await b.page.evaluate(() => localStorage.getItem("game.rooms") ?? "");
+  expect(kept).toContain(mine(b).room);
+  expect(kept).not.toContain(mine(b).seat_key);
   expect([...a.errors, ...b.errors]).toEqual([]);
   await Promise.all([a, b].map((s) => s.ctx.close()));
 });
@@ -363,7 +419,8 @@ test("a line that dies without a word (a phone that slept, Wi-Fi off): the scree
   await b.page.locator("#onName").fill("B");
   await b.page.locator("#onJoin").click();
   await expect(b.page.locator("#lobby")).toBeVisible();
-  await a.page.locator("#lobbyStart").click();
+  await sit(b);
+  await begin(a, b);
   await Promise.all([a, b].map(started));
   // 時計を止める。止める時に 10 秒ごとの確かめが 1 度動くので、その返事まで届いてから線を殺す
   await b.page.clock.pauseAt(new Date(T0.getTime() + 3_600_000));
@@ -393,15 +450,11 @@ test("a line that dies without a word (a phone that slept, Wi-Fi off): the scree
 
 test("three timeouts in a row: the person sees that RuleBot plays and takes the seat back; the others are told in words", async ({ browser }) => {
   test.setTimeout(hang(120_000));
-  const a = await openPage(browser, `/game.html?port=${await serve({ MJ_GS_TEST_SEED: calmSeed() })}&anim=0&time=0.3,0`);
-  await a.page.locator("#titleOnline").click();
-  await a.page.locator("#onName").fill("A");
-  await a.page.locator("#onLength").selectOption("hanchan");
-  await expect(a.page.locator("#onTime")).toContainText("1 手 0.3 秒");
-  await a.page.locator("#onCreate").click();
-  await expect(a.page.locator("#lobby")).toBeVisible();
-  const b = await guest(browser, await a.page.locator("#lobbyUrl").inputValue(), "B");
-  await a.page.locator("#lobbyStart").click();
+  // 持ち時間はホストの設定（ここでは URL）から
+  const a = await host(browser, "A", { length: "hanchan", at: await serve({ MJ_GS_TEST_SEED: calmSeed() }), time: "0.3,0" });
+  await expect(a.page.locator("#lobbyForm")).toContainText("1 手 0.3 秒");
+  const b = await guest(browser, a.url, "B");
+  await begin(a, b);
   await Promise.all([a, b].map(started));
   const go = playOn(a).catch(() => 0);
   await expect(b.page.locator("#standin")).toBeVisible({ timeout: hang(30_000) });
@@ -443,25 +496,21 @@ test("fever for 2 people and RuleBot: the rules are chosen when the room is made
   const at = await serve({ MJ_GS_TEST_SEED: seed });
   const drawn: (() => Promise<Drawn[]>)[] = [];
   const before = async (p: Page) => void drawn.push(await watchFever(p));
-  const a = await openPage(browser, `/game.html?port=${at}&anim=0`, before);
-  await a.page.locator("#titleOnline").click();
-  await a.page.locator("#onName").fill("主");
-  // 半荘を選んであっても、フィーバーにすると 1 局戦だけ。天鳳三麻に戻せば、また選べる
-  await a.page.locator("#onLength").selectOption("hanchan");
-  await a.page.locator("#onRules").selectOption("fever-sanma");
-  await expect(a.page.locator("#onLength")).toBeDisabled();
-  await a.page.locator("#onRules").selectOption("tenhou-sanma");
-  await expect(a.page.locator("#onLength")).toBeEnabled();
-  await expect(a.page.locator("#onLength")).toHaveValue("hanchan");
-  await a.page.locator("#onRules").selectOption("fever-sanma");
-  await a.page.locator("#onCreate").click();
-  await expect(a.page.locator("#lobby")).toBeVisible();
-  const b = await openPage(browser, (await a.page.locator("#lobbyUrl").inputValue()).replace("#", "&anim=0#"), before);
+  // ② でルールを選ぶ。半荘を選んであっても、フィーバーにすると 1 局戦だけ。天鳳三麻に戻せば、また選べる
+  const a = await host(browser, "主", { at, length: "hanchan", before });
+  await a.page.locator("#lobbyRules").selectOption("fever-sanma");
+  await expect(a.page.locator("#lobbyLength")).toBeDisabled();
+  await expect(a.page.locator("#lobbyForm")).toContainText("フィーバー三麻・1 局戦");
+  await a.page.locator("#lobbyRules").selectOption("tenhou-sanma");
+  await expect(a.page.locator("#lobbyLength")).toBeEnabled();
+  await a.page.locator("#lobbyRules").selectOption("fever-sanma");
+  const b = await openPage(browser, a.url.replace("#", "&anim=0#"), before);
   await b.page.locator("#onName").fill("友");
   await b.page.locator("#onJoin").click();
+  await sit(b);
   for (const s of [a, b]) await expect(s.page.locator("#lobbyForm")).toHaveText("フィーバー三麻・1 局戦・持ち時間 1 手 3.0 秒 ＋ 予備 20.0 秒");
   await b.page.screenshot({ path: test.info().outputPath("lobby.png") });
-  await a.page.locator("#lobbyStart").click();
+  await begin(a, b);
   await Promise.all([a, b].map(started));
   await Promise.all(
     [a, b].map(async ({ page }) => {
@@ -495,17 +544,9 @@ test("the window of a win for 2 people: pressing changes only the presser's own 
   test.setTimeout(hang(120_000));
   const { seed, script } = feverGame();
   const at = await serve({ MJ_GS_TEST_SEED: seed, MJ_GS_TEST_WIN: "600000" });
-  const a = await openPage(browser, `/game.html?port=${at}&anim=0`);
-  await a.page.locator("#titleOnline").click();
-  await a.page.locator("#onName").fill("主");
-  await a.page.locator("#onRules").selectOption("fever-sanma");
-  await a.page.locator("#onCreate").click();
-  await expect(a.page.locator("#lobby")).toBeVisible();
-  const b = await openPage(browser, (await a.page.locator("#lobbyUrl").inputValue()).replace("#", "&anim=0#"));
-  await b.page.locator("#onName").fill("友");
-  await b.page.locator("#onJoin").click();
-  await expect(b.page.locator("#lobby")).toBeVisible();
-  await a.page.locator("#lobbyStart").click();
+  const a = await host(browser, "主", { at, rules: "fever-sanma" });
+  const b = await guest(browser, a.url, "友");
+  await begin(a, b);
   await Promise.all([a, b].map(started));
   const left = await Promise.all([a, b].map(async ({ page }) => [...script[await page.evaluate(() => window.__game.config()!.human_seat)]!]));
   /** 両方の画面に和了の窓が出るまで打つ。終われば false */
@@ -595,17 +636,9 @@ test("coming back after a continuing tsumo win: the open hand and the red frame 
   test.setTimeout(hang(180_000));
   const { seed, script, winner } = openHandGame();
   const at = await serve({ MJ_GS_TEST_SEED: seed, MJ_GS_TEST_WIN: "600000" });
-  const a = await openPage(browser, `/game.html?port=${at}&anim=0`);
-  await a.page.locator("#titleOnline").click();
-  await a.page.locator("#onName").fill("主");
-  await a.page.locator("#onRules").selectOption("fever-sanma");
-  await a.page.locator("#onCreate").click();
-  await expect(a.page.locator("#lobby")).toBeVisible();
-  const b = await openPage(browser, (await a.page.locator("#lobbyUrl").inputValue()).replace("#", "&anim=0#"));
-  await b.page.locator("#onName").fill("友");
-  await b.page.locator("#onJoin").click();
-  await expect(b.page.locator("#lobby")).toBeVisible();
-  await a.page.locator("#lobbyStart").click();
+  const a = await host(browser, "主", { at, rules: "fever-sanma" });
+  const b = await guest(browser, a.url, "友");
+  await begin(a, b);
   await Promise.all([a, b].map(started));
   const seats = await Promise.all([a, b].map((s) => s.page.evaluate(() => window.__game.config()!.human_seat)));
   const left = seats.map((x) => [...script[x]!]);
@@ -657,10 +690,8 @@ test("coming back after a continuing tsumo win: the open hand and the red frame 
     expect(before.hand.length).toBeGreaterThan(0);
     expect(before.hand).not.toContain("?");
     expect(before.frames).toEqual(before.marked);
-    // 読み直して、タイトルから同じ席に戻る。和了の窓は待ちの知らせ（win_wait）でまた出る
-    await x.page.reload();
-    await x.page.evaluate(() => window.__game.ready);
-    await x.page.locator("#titleResume").click({ timeout: hang(5_000) });
+    // 読み直して、招待の URL の窓の「入る」で同じ席に戻る。和了の窓は待ちの知らせ（win_wait）でまた出る
+    await comeBack(x);
     await started(x);
     await expect(x.page.locator("#winOk")).toBeVisible({ timeout: hang(10_000) });
     await expect.poll(() => look(x)).toEqual(before);
@@ -684,32 +715,30 @@ test("a learned model on the server: chosen when the room is made, only where it
     writeFakeModel(dir, "single", 12);
     writeFakeModel(dir, "hanchan", 3);
     const at = await serve({ MJ_GS_MODELS: dir });
-    const a = await openPage(browser, `/game.html?port=${at}&anim=0`);
-    await a.page.locator("#titleOnline").click();
-    await a.page.locator("#onName").fill("主");
-    const option = (id: string) => a.page.locator(`#onAi option[value="${id}"]`);
-    await expect(a.page.locator("#onAi option")).toHaveCount(3);
+    const a = await host(browser, "主", { at });
+    // 席に置くものは、ホストが ② で選ぶ。今の形（天鳳三麻・1 局戦）で使えないモデルは選べない
+    const picker = a.page.locator('#lobbySeats li[data-seat="2"] select.seatSpec');
+    const option = (id: string) => picker.locator(`option[value="ai:${id}"]`);
+    await expect(picker.locator("option")).toHaveCount(4);
     await expect(option("fake-single@u12")).toBeEnabled();
     await expect(option("fake-hanchan@u3")).toBeDisabled();
-    await a.page.locator("#onAi").selectOption("fake-single@u12");
-    // 半荘にすると使えないので、RuleBot に戻る。フィーバーではどちらも使えない。人 3 人なら欄を出さない
-    await a.page.locator("#onLength").selectOption("hanchan");
-    await expect(a.page.locator("#onAi")).toHaveValue("");
+    await putAi(a, 2, "fake-single@u12");
+    await expect(a.page.locator('#lobbySeats li[data-seat="2"]')).toContainText("AI（fake-single u12）");
+    // 半荘にすると使えないので、サーバーが RuleBot に戻してホストに知らせる。フィーバーではどちらも使えない
+    await a.page.locator("#lobbyLength").selectOption("hanchan");
+    await expect(a.page.locator("#lobbyNote")).toHaveText("席 3 のモデルはこのルールで使えないので、RuleBot にしました");
+    await expect(picker).toHaveValue("ai:");
     await expect(option("fake-hanchan@u3")).toBeEnabled();
-    await a.page.locator("#onRules").selectOption("fever-sanma");
-    await expect(a.page.locator("#onAi option:enabled")).toHaveCount(1);
-    await a.page.locator("#onRules").selectOption("tenhou-sanma");
-    await a.page.locator("#onPeople").selectOption("3");
-    await expect(a.page.locator("#onAiRow")).toBeHidden();
-    await a.page.locator("#onPeople").selectOption("2");
-    await a.page.locator("#onLength").selectOption("single");
-    await a.page.locator("#onAi").selectOption("fake-single@u12");
+    await a.page.locator("#lobbyRules").selectOption("fever-sanma");
+    await expect(picker.locator("option:enabled")).toHaveCount(2);
+    await a.page.locator("#lobbyRules").selectOption("tenhou-sanma");
+    await a.page.locator("#lobbyLength").selectOption("single");
+    await expect(a.page.locator("#lobbyForm")).toContainText("天鳳三麻・1 局戦");
+    await putAi(a, 2, "fake-single@u12");
     await a.page.screenshot({ path: test.info().outputPath("window.png") });
-    await a.page.locator("#onCreate").click();
-    await expect(a.page.locator("#lobby")).toBeVisible();
-    const b = await guest(browser, await a.page.locator("#lobbyUrl").inputValue(), "友");
+    const b = await guest(browser, a.url, "友");
     for (const s of [a, b]) await expect(s.page.locator("#lobbySeats")).toContainText("AI（fake-single u12）");
-    await a.page.locator("#lobbyStart").click();
+    await begin(a, b);
     await Promise.all([a, b].map(started));
     for (const s of [a, b]) await expect(s.page.locator("#table")).toContainText("AI（fake-single u12）");
     await Promise.all([playOn(a), playOn(b)]);
@@ -726,23 +755,42 @@ test("a learned model on the server: chosen when the room is made, only where it
   }
 });
 
-test("a wrong invite, a full room and a lost server are told in words; the entrance is not shown without a server", async ({ browser }) => {
+test("a wrong invite, a full table and a lost server are told in words; the room stays without its host; the entrance is not shown without a server", async ({ browser }) => {
   const a = await host(browser, "主");
   const b = await guest(browser, a.url, "B");
+  // 席が埋まった部屋にも入れる（メンバーになるだけ。座る所はない）
   const x = await openPage(browser, a.url);
   await x.page.locator("#onName").fill("x");
   await x.page.locator("#onJoin").click();
-  await expect(x.page.locator("#onNote")).toContainText("満席");
+  await expect(x.page.locator("#lobby")).toBeVisible();
+  await expect(x.page.locator("#lobbyMembers li")).toHaveCount(3);
+  await expect(x.page.locator("#lobbySeats button.sit")).toHaveCount(0);
+  await expect(x.page.locator("#lobbyNote")).toHaveText("打つなら、空いた席の「座る」を押してください");
+  await x.page.locator("#lobbyLeave").click();
   await x.page.locator("#onRoom").fill("0000000000000000");
   await x.page.locator("#onJoin").click();
-  await expect(x.page.locator("#onNote")).toContainText("その招待の部屋はありません");
-  // 待つ部屋で読み直した人は入り直せる。主が出たら、待っている人に知らせる
+  await expect(x.page.locator("#onNote")).toContainText("その部屋はありません");
+  // 待機部屋で読み直した人は、同じメンバーのまま、席も残っている
   await b.page.reload();
-  await expect(a.page.locator("#lobbySeats")).toContainText("（空き）");
+  await expect(a.page.locator("#lobbyMembers")).toContainText("B（");
   await b.page.locator("#onJoin").click();
   await expect(b.page.locator("#lobby")).toBeVisible();
+  await expect(b.page.locator("#lobbySeats")).toContainText("B（あなた）");
+  // ホストが出ても部屋は残る。ほかの人は始められず、そのことを知らされる。ホストは「入った部屋」から戻れる
   await a.page.locator("#lobbyLeave").click();
-  await expect(b.page.locator("#onNote")).toContainText("部屋を作った人が出た");
+  await expect(b.page.locator("#lobbyNote")).toHaveText("ホストがいません。ホストが戻るまで始められません");
+  await expect(b.page.locator("#lobbyStart")).toBeHidden();
+  await a.page.locator("#onBack").click();
+  await a.page.locator("#titleOnline").click();
+  await expect(a.page.locator("#onRooms li")).toHaveCount(1);
+  await expect(a.page.locator("#onRooms li")).toContainText(`${mine(a).room.slice(0, 4)}…・天鳳三麻・`);
+  await a.page.locator("#onRooms button").click();
+  await expect(a.page.locator("#lobbyStart")).toBeEnabled();
+  await expect(b.page.locator("#lobbyNote")).toHaveText("ホストが始めるのを待っています");
+  // ホストを渡すと、渡された人が始められる
+  await a.page.locator("#lobbyMembers li", { hasText: "B" }).locator("button.pass").click();
+  await expect(b.page.locator("#lobbyStart")).toBeEnabled();
+  await expect(a.page.locator("#lobbyStart")).toBeHidden();
   // だれも待っていない番号
   await x.page.goto("/game.html?port=1");
   await x.page.evaluate(() => window.__game.ready);
@@ -783,7 +831,7 @@ test("the passphrase and the invite are typed with the keyboard: letters go in, 
   await expect(b.page.locator("#onRoom")).toHaveValue(room);
   await b.page.locator("#onRoom").press("Enter");
   await expect(b.page.locator("#lobby")).toBeVisible();
-  await expect(a.page.locator("#lobbySeats")).toContainText("友");
+  await expect(a.page.locator("#lobbyMembers")).toContainText("友");
   await Promise.all([a, b].map((s) => s.ctx.close()));
 });
 
@@ -809,13 +857,16 @@ test("the server gives the screen too: from its own address, 2 people play to th
   await a.page.locator("#onName").fill("A");
   await a.page.locator("#onCreate").click();
   await expect(a.page.locator("#lobby")).toBeVisible();
+  await expect(a.page.locator("#lobbySeats li")).toHaveCount(3);
+  await sit(a, 0);
+  await putAi(a, 2);
   const url = await a.page.locator("#lobbyUrl").inputValue();
   expect(url).toBe(`${site}/game.html?online=1#room=${mine(a).room}`);
   await a.page.locator("#lobbyCopy").click();
   await expect(a.page.locator("#lobbyNote")).toHaveText("URL を写しました");
   const b = await guest(browser, url, "B");
   watch(b);
-  await a.page.locator("#lobbyStart").click();
+  await begin(a, b);
   await Promise.all([playOn(a), playOn(b)]);
   checkFrames([a, b]);
   // 同じ所から、1 人の対局（Worker と WASM）も動く

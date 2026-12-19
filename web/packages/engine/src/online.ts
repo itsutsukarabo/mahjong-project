@@ -4,22 +4,32 @@ import type { GameLength, GameMessage, GameRules, TimeSetting } from "./game-pro
 import type { ReplyMeta } from "./game";
 import type { WinAt } from "./win-wait";
 
-/** やり取りの版（GAME_PROTOCOL の版）。サーバーと違えば始めない */
-export const ONLINE_PROTOCOL = 18;
+/** やり取りの版（GAME_PROTOCOL の版）。サーバーと違えば始めない（第19版：友人戦の流れ、§5.9） */
+export const ONLINE_PROTOCOL = 19;
 
-export type OnlineSeat = { kind: "human" } | { kind: "ai"; model?: string | null };
+/** ホストが席に置くもの（②-4）：AI（model が null なら RuleBot）か、空き（人を席から外す・AI を退かす） */
+export type SeatSet = { kind: "ai"; model: string | null } | { kind: "open" };
 /** 席の一覧（ほかの人に見せてよいものだけ） */
 export interface PublicSeat {
   seat: number;
-  kind: "human" | "ai";
+  /** open は空いた人の席（だれも座っていない） */
+  kind: "human" | "ai" | "open";
+  /** 座っているメンバーの番号（人の席だけ） */
+  member: number | null;
   /** 人の名前（空きなら null）。AI の席は学習したモデルの id（RuleBot なら null） */
   name: string | null;
   connected: boolean;
   /** 代わりの打ち手（RuleBot）が打っているか（GAME_PROTOCOL §5.6。理由は入らない） */
   standin: boolean;
 }
+/** 部屋のメンバー（鍵・プレイヤーの番号は入らない） */
+export interface PublicMember {
+  member: number;
+  name: string;
+  connected: boolean;
+}
 
-/** 部屋の対局の形（主が作るときに決める。待つ部屋にいる人・始まった人・戻った人に知らせる） */
+/** 部屋の対局の形（② でホストが決める。「開始」の時に決まる） */
 export interface RoomForm {
   rules: GameRules;
   length: GameLength;
@@ -34,22 +44,42 @@ export interface ServerModel {
   forms: { rules: GameRules; length: GameLength }[];
 }
 
+/** 部屋の様子（② の画面はこれだけで描く。変わるたびに部屋の全員に届く） */
+export interface RoomView extends RoomForm {
+  type: "room";
+  code: string;
+  /** ホストのメンバーの番号 */
+  host: number;
+  members: PublicMember[];
+  seats: PublicSeat[];
+  state: "waiting" | "playing";
+}
+
 /** サーバー → 画面 */
 export type OnlineMessage =
   | { type: "hello"; protocol: number; screen: string; models: ServerModel[] }
-  | ({ type: "created"; room: string; seat: number; seat_key: string } & RoomForm)
-  | ({ type: "joined"; room: string; seat: number; seat_key: string } & RoomForm)
-  /** 席の鍵で戻った。続けて、それまでの行の update（from は 0）が来る。over なら対局は終わっていて、牌譜（log）だけ取れる */
-  | ({ type: "resumed"; room: string; seat: number; over: boolean } & RoomForm)
-  | { type: "seats"; seats: PublicSeat[] }
-  /** 対局が始まった。席はサーバーのくじで決まる（待つ部屋の席から変わる）。待ちの範囲・種・塩は入れない */
+  /** 部屋に入った（作った・招待で入った・入室の鍵で戻った）。member は自分の番号 */
+  | { type: "entered"; room: string; member: number; member_key: string }
+  /** 席に座った（入室の鍵で戻った時、座っていればもう 1 度） */
+  | { type: "seated"; seat: number; seat_key: string }
+  | RoomView
+  /** ホストだけへの知らせ（ルールを変えて、使えないモデルの席を RuleBot に戻した：Q5） */
+  | { type: "notice"; message: string; seats: number[] }
+  /** ③-1 開始の知らせの窓：くじの後の席。ok が false なら OK のない 2 秒の窓（2 回目） */
+  | { type: "start_check"; seats: { seat: number; name: string | null; kind: "human" | "ai" }[]; ok: boolean }
+  /** ③-1 の残りの秒（サーバーが数える。画面は 0 が届いたら自分から start_ok を送る） */
+  | { type: "start_wait"; left: number }
+  /** 対局が始まった。待ちの範囲・種・塩は入れない */
   | ({ type: "started"; seat: number } & RoomForm)
+  /** 打っている対局に入室の鍵で戻った。続けて、それまでの行の update（from は 0）が来る */
+  | ({ type: "resumed"; room: string; seat: number; over: boolean } & RoomForm)
   | { type: "rejected"; message: string; action?: string }
   | Extract<GameMessage, { type: "update" | "clock" | "win_wait" | "log" | "error" }>;
 
+/** 部屋に戻るための券（入室の鍵。この人だけのもの：ほかの人に見せない） */
 export interface Ticket {
   room: string;
-  seat_key: string;
+  member_key: string;
 }
 
 /** 線が生きているかを確かめる間と、返事・つながるのを待つ長さ（ミリ秒） */
@@ -59,9 +89,13 @@ const CONNECT_MS = 8_000;
 
 export class OnlineClient {
   private readonly ws: WebSocket;
-  private key: string | null = null;
+  /** 入室の鍵と席の鍵 */
+  private memberKey: string | null = null;
+  private seatKey: string | null = null;
   private room: string | null = null;
-  /** 自分の席（座るまで null） */
+  /** 部屋の中の自分の番号（入るまで null） */
+  member: number | null = null;
+  /** 自分の席（座るまで null。対局の間は、くじの後の席） */
   seat: number | null = null;
   private readonly listeners: ((m: OnlineMessage) => void)[] = [];
   /** サーバーの hello が届いたら解ける（切れたら断る） */
@@ -95,8 +129,11 @@ export class OnlineClient {
       if (this.closed) return;
       this.answered();
       const m = JSON.parse(String(ev.data)) as OnlineMessage;
-      if (m.type === "created" || m.type === "joined") [this.key, this.seat, this.room] = [m.seat_key, m.seat, m.room];
+      if (m.type === "entered") [this.memberKey, this.member, this.room] = [m.member_key, m.member, m.room];
+      if (m.type === "seated") [this.seatKey, this.seat] = [m.seat_key, m.seat];
       if (m.type === "started" || m.type === "resumed") this.seat = m.seat;
+      // 立った・席から外された：席の鍵は使えなくなっている
+      if (m.type === "room" && this.member !== null && m.state === "waiting" && !m.seats.some((x) => x.kind === "human" && x.member === this.member)) [this.seatKey, this.seat] = [null, null];
       for (const l of [...this.listeners]) l(m);
     });
   }
@@ -136,30 +173,59 @@ export class OnlineClient {
   }
   /** 席の鍵を付けて送る（座る前は何もしない） */
   private mine(m: object): void {
-    if (this.key !== null) this.send({ ...m, seat_key: this.key });
+    if (this.seatKey !== null) this.send({ ...m, seat_key: this.seatKey });
+  }
+  /** 入室の鍵を付けて送る（入る前は何もしない） */
+  private asMember(m: object): void {
+    if (this.memberKey !== null) this.send({ ...m, member_key: this.memberKey });
   }
 
-  create(o: { seats: OnlineSeat[]; name: string; password?: string } & RoomForm): void {
+  /** 部屋を作る（①-1）。player はブラウザに覚えたプレイヤーの番号 */
+  create(o: { name: string; player: string; password?: string }): void {
     this.send({ type: "create", ...o });
   }
-  join(room: string, name: string): void {
-    this.send({ type: "join", room, name });
+  /** 招待で入る（②-1。席には座らない） */
+  enter(room: string, name: string, player: string): void {
+    this.send({ type: "enter", room, name, player });
   }
-  /** 切れた後に戻るための券（座る前は null）。この席の人だけのもの：ほかの人に見せない */
+  /** 部屋に戻るための券（入る前は null）。この人だけのもの：ほかの人に見せない */
   get ticket(): Ticket | null {
-    return this.key !== null && this.room !== null ? { room: this.room, seat_key: this.key } : null;
+    return this.memberKey !== null && this.room !== null ? { room: this.room, member_key: this.memberKey } : null;
   }
-  /** 券で自分の席に戻る */
-  resume(t: Ticket): void {
-    [this.key, this.room] = [t.seat_key, t.room];
-    this.send({ type: "resume", room: t.room, seat_key: t.seat_key });
+  /** 券で部屋に戻る（①-2・つなぎ直し）。対局の途中なら、サーバーは行・時計・窓を送り直す */
+  rejoin(t: Ticket): void {
+    [this.memberKey, this.room] = [t.member_key, t.room];
+    this.send({ type: "rejoin", room: t.room, member_key: t.member_key });
+  }
+  sit(seat: number): void {
+    this.asMember({ type: "sit", seat });
+  }
+  stand(): void {
+    this.asMember({ type: "stand" });
+  }
+  /** ホストだけ：ルール・対局の形・持ち時間（②-3） */
+  setRules(f: RoomForm): void {
+    this.asMember({ type: "set_rules", ...f });
+  }
+  /** ホストだけ：席に AI を置く・席を空ける（②-4） */
+  setSeat(seat: number, spec: SeatSet): void {
+    this.asMember({ type: "set_seat", seat, spec });
+  }
+  /** ホストだけ：ほかのメンバーにホストを渡す */
+  passHost(to: number): void {
+    this.asMember({ type: "pass_host", to });
+  }
+  /** ③-1 の OK */
+  startOk(): void {
+    this.mine({ type: "start_ok" });
   }
   /** 続けて時間切れで代わりの打ち手になった後、次の判断から自分で打つ */
   back(): void {
     this.mine({ type: "back" });
   }
+  /** ホストだけ：開始（②-5） */
   start(): void {
-    this.mine({ type: "start" });
+    this.asMember({ type: "start" });
   }
   act(action: string, meta: ReplyMeta & { decision: number }): void {
     this.mine({ type: "act", action, ...meta });

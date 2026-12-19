@@ -16,7 +16,7 @@ import { InferError } from "../src/models.ts";
 import type { MatchOptions } from "../src/match.ts";
 import { type GameRecord, KEEP_DAYS, MAX_BYTES, Records } from "../src/records.ts";
 import { startServer } from "../src/server.ts";
-import { AI, H, type Player, stopAt, table, until } from "./player.ts";
+import { AI, H, type Player, soloFlow, stopAt, table, until } from "./player.ts";
 
 let top: string;
 let dir: string;
@@ -309,12 +309,14 @@ describe("through the server", () => {
   async function person(port: number, stopAfter = Infinity) {
     const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
     const st = { ws, room: "", key: "", over: false, asked: false, answers: 0 };
+    const keys: { seatKey?: string } = {};
     const say = (m: object) => ws.send(JSON.stringify({ ...m, ...(st.key ? { seat_key: st.key } : {}) }));
     ws.on("open", () => say({ type: "hello", protocol: ONLINE_PROTOCOL, screen: "t" }));
     ws.on("message", (d) => {
       const m = JSON.parse(String(d));
-      if (m.type === "hello") say({ type: "create", rules: "tenhou-sanma", name: "友人", length: "single", password: PASS, seats: [{ kind: "human" }, { kind: "ai" }, { kind: "ai" }], time: { enabled: true, per_action: 30, reserve: 0 } });
-      if (m.type === "created") ([st.room, st.key] = [m.room, m.seat_key], say({ type: "start" }));
+      soloFlow(m, say, { password: PASS, time: { enabled: true, per_action: 30, reserve: 0 } }, keys);
+      if (m.type === "entered") st.room = m.room;
+      if (m.type === "seated") st.key = m.seat_key;
       if (m.type !== "update") return;
       st.over = m.over;
       st.asked ||= m.choices !== null;

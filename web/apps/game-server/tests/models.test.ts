@@ -89,16 +89,37 @@ describe("making a room", () => {
       [HANCHAN, "tenhou-sanma", "single", /does not play this game/],
       [SINGLE, "fever-sanma", "single", /does not play this game/],
     ] as const) {
-      q.say({ type: "create", rules, length, seats: [H, H, ai(model)], name: "主", time: TIME });
+      // ② でホストが形を選び、その形で使えないモデルを席に置こうとすると断る（黙って RuleBot にしない）
+      q.say({ type: "create", name: "主", player: q.player });
+      q.lobby({ type: "set_rules", rules, length, time: TIME });
+      q.lobby({ type: "set_seat", seat: 2, spec: ai(model) });
       expect(q.of("rejected").at(-1)!.message).toMatch(why);
+      expect(q.of("room").at(-1)!.seats[2]).toMatchObject({ kind: "open" });
+      q.conn.gone();
+      q.conn.room = null;
     }
-    expect(q.of("created")).toEqual([]);
+  });
+
+  it("changing the rules puts RuleBot on a seat whose model cannot play them, and tells only the host, after the room", () => {
+    const { ps } = table([H, H, ai(null)], { models });
+    const [host, friend] = ps as [Player, Player];
+    host.lobby({ type: "set_seat", seat: 2, spec: ai(SINGLE) });
+    expect(friend.of("room").at(-1)!.seats[2]).toMatchObject({ kind: "ai", name: SINGLE });
+    const seen = friend.got.length;
+    host.lobby({ type: "set_rules", rules: "tenhou-sanma", length: "hanchan", time: TIME });
+    expect(host.got.at(-1)).toEqual({ type: "notice", message: "model_reset", seats: [2] });
+    expect(host.got.at(-2)).toMatchObject({ type: "room", length: "hanchan", seats: [{}, {}, { kind: "ai", name: null }] });
+    expect(friend.got.slice(seen).map((m) => m.type)).toEqual(["room"]);
+    // 使えるモデルは、そのまま
+    host.lobby({ type: "set_seat", seat: 2, spec: ai(HANCHAN) });
+    host.lobby({ type: "set_rules", rules: "tenhou-sanma", length: "hanchan", time: TIME });
+    expect(host.got.at(-1)).toMatchObject({ type: "room", seats: [{}, {}, { kind: "ai", name: HANCHAN }] });
   });
 });
 
 /** 時刻・乱数の塩に関わる欄を除いた、届いた中身（持ち時間の clock は時刻そのものなので除く） */
 const content = (p: Player) =>
-  p.got.filter((m) => m.type !== "clock" && m.type !== "log").map((m) => JSON.stringify(m).replace(/"(game_id|seat_key|room|wall_commit|wall_salt)":"[^"]*"/g, '"$1":""'));
+  p.got.filter((m) => m.type !== "clock" && m.type !== "log").map((m) => JSON.stringify(m).replace(/"(game_id|seat_key|member_key|room|code|wall_commit|wall_salt)":"[^"]*"/g, '"$1":""'));
 /** 打ち手だけを包む */
 const wrapped = (choose: (o: Opponent, i: Parameters<Opponent["choose"]>[0]) => Promise<string>, waits = new AiWaits()): Served => ({
   list: models.list,
@@ -123,7 +144,7 @@ describe("games with a learned model", () => {
     const start0 = JSON.parse(text.split("\n")[0]!) as { players: { name: string }[]; standins?: unknown };
     expect(start0.players.map((x) => x.name === id)).toEqual(seats.map((s) => s.kind === "ai"));
     expect(start0.standins).toBeUndefined();
-    expect(ps[0]!.of("seats").at(-1)!.seats.map((s) => s.name === id)).toEqual(seats.map((s) => s.kind === "ai"));
+    expect(ps[0]!.of("room").at(-1)!.seats.map((s) => s.name === id)).toEqual(seats.map((s) => s.kind === "ai"));
   });
 
   it("nothing about the AI's thinking is sent: the same game with a slow and a fast AI gives every seat the same content", async () => {

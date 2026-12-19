@@ -12,7 +12,7 @@
 import { AudioSettings, type ChannelSettings, Sound } from "@mj/audio";
 import buildInfo from "@mj/engine/build-info";
 import { GameClient, newGameConfig, randomHex } from "@mj/engine/game";
-import { OnlineClient, type PublicSeat, type RoomForm, type ServerModel, type Ticket } from "@mj/engine/online";
+import { type OnlineMessage, OnlineClient, type PublicSeat, type RoomForm, type RoomView, type ServerModel, type Ticket } from "@mj/engine/online";
 import { DEFAULT_PACING, type Pacing } from "@mj/engine/pacing";
 import type { CrashRecord, CrashReply, ErrorCause, FeverReaches, GameConfig, GameLength, GameMessage, GameRules, GameUpdate, ModelCheck, OpponentSpec, TimeSetting } from "@mj/engine/game-protocol";
 import type { GameEnd, ReplayMeta, TableView } from "@mj/log-types";
@@ -31,7 +31,7 @@ import { FEVER_CSS, paintFever } from "./fever/paint";
 import { FEVER_ROWS_2D } from "./fever/rows";
 import { type BootItem, type BootState, BOOT_ITEMS, crashText, soundRow } from "./boot";
 import { crashFileName, crashRecord } from "./crash-record";
-import { RELINK_MS, cleanName, inviteUrl, onlineNote, onlineTime, roomFromHash, seatNews, serverUrl } from "./online";
+import { RELINK_MS, type RoomEntry, cleanName, dropRoom, inviteUrl, onlineNote, onlineTime, playerId, putRoom, readRooms, roomFromHash, roomLine, seatNews, serverUrl } from "./online";
 
 /** 作ったときの画面のソースのコミット（vite.config.ts の define、screen-commit.ts） */
 declare const __SCREEN_COMMIT__: string | null;
@@ -111,23 +111,6 @@ let seatsNow: PublicSeat[] = [];
 let onlineLog: Promise<string> | null = null;
 /** つなぎ直した後の最初の update（それまでの行の全部）：動きを見せずに今の時点まで進める */
 let jump = false;
-/** 自分の席に戻るための券（部屋と席の鍵）。このタブの中だけに置く（閉じれば消える。ほかのタブ・次に開いた人には渡らない） */
-const ticket = {
-  get(): Ticket | null {
-    try {
-      return JSON.parse(sessionStorage.getItem("game.ticket") ?? "null") as Ticket | null;
-    } catch {
-      return null;
-    }
-  },
-  set(t: Ticket | null): void {
-    try {
-      t ? sessionStorage.setItem("game.ticket", JSON.stringify(t)) : sessionStorage.removeItem("game.ticket");
-    } catch {
-      // 置けない環境では、読み直した後に戻れないだけ
-    }
-  },
-};
 const link = () => online ?? client;
 /** オンラインで、局の結果を見ている上限（サーバーは 30 秒で次の局へ進む：その前に画面も進める。画面だけ止まって、ほかの人を待たせない） */
 const NEXT_AUTO_MS = 25_000;
@@ -713,7 +696,7 @@ const ACTION_KINDS: Partial<Record<KeyAction, string[]>> = { win: ["tsumo", "ron
 const label = (a: KeyAction, short = true) => keyLabel(keys[a], short, layoutMap);
 
 /** 開いている窓（上にあるものから） */
-const WINDOWS = ["crash", "closeAsk", "leave", "prefs", "credits", "setup", "online", "lobby", "relink", "menu"] as const;
+const WINDOWS = ["crash", "closeAsk", "leave", "prefs", "credits", "setup", "online", "lobby", "startCheck", "relink", "menu"] as const;
 const openWindow = () => WINDOWS.find((id) => !$(id).hidden) ?? null;
 
 /** ↑↓ で、窓・タイトルの中のボタンの間を動く（Enter は押しているボタンがそのまま受ける） */
@@ -733,7 +716,7 @@ function escape(): void {
   if (w === "prefs") return closePrefs();
   if (w === "closeAsk") return void ($("closeAsk").hidden = true);
   if (w === "leave") return $("stay").click();
-  if (w === "setup" || w === "online" || w === "lobby" || w === "relink") return;
+  if (w === "setup" || w === "online" || w === "lobby" || w === "startCheck" || w === "relink") return;
   if (paused) return resume();
   if (mode) return void $("controls").querySelector<HTMLButtonElement>("button[data-cancel]")?.click();
   // オンラインの対局は止められない（ほかの人を待たせる）：設定の窓だけ開く
@@ -1026,7 +1009,7 @@ function connect(): GameClient {
 /** 対局をやめて（終わった対局も）タイトルへ：局を進める側（Worker）を作り直す（前の対局の続きは届かない） */
 async function leave(): Promise<void> {
   $("crash").hidden = true;
-  // 対局の途中なら、持ち時間を待たずに代わってもらう（ほかの人を待たせない）。券は残るので「さっきの対局に戻る」で戻れる
+  // 対局の途中なら、持ち時間を待たずに代わってもらう（ほかの人を待たせない）。入室の鍵は残るので「友人と打つ」の「入った部屋」から戻れる
   if (config && !over) online?.leave();
   dropOnline();
   client.terminate();
@@ -1041,56 +1024,64 @@ async function leave(): Promise<void> {
   await loadModels();
 }
 
-// ---- オンライン（GAME_UI §10.2.13、GAME_PROTOCOL §5.6） ----
-/** 「友人と打つ」の窓。招待の URL で開いたときは、入る所だけを出す */
+// ---- オンライン（GAME_UI §10.2.13・§10.2.21、GAME_PROTOCOL §5.6・§5.9） ----
+/** プレイヤーの番号（端末ごと、GAME_FRIEND_FLOW §1）。この PC に覚える */
+function myPlayer(): string {
+  const p = playerId(store.get("game.player"), () => randomHex(16));
+  if (p.fresh) store.set("game.player", p.id);
+  return p.id;
+}
+/** 入った部屋の一覧（①-2）。この PC に覚える（入室の鍵が入るので、ほかの人には見せない） */
+const book = {
+  list: (): RoomEntry[] => readRooms(store.get("game.rooms"), Date.now()),
+  save: (l: RoomEntry[]) => store.set("game.rooms", JSON.stringify(l)),
+  put(t: Ticket, rules: RoomEntry["rules"]): void {
+    book.save(putRoom(book.list(), { ...t, at: Date.now(), rules }));
+  },
+  drop(room: string): void {
+    book.save(dropRoom(book.list(), room));
+  },
+};
+
+/** 「友人と打つ」の窓（①）。招待の URL で開いたときは、入る所だけを出す */
 function showOnline(note = ""): void {
   const room = roomFromHash(location.hash);
   $<HTMLInputElement>("onName").value ||= store.get("game.onName") ?? "";
   if (room) $<HTMLInputElement>("onRoom").value = room;
   $("onCreateBox").hidden = room !== null;
-  $("onTime").textContent = `${timeText(chosenTime())}（必ずあります。タイトルの「設定」で変えられます）`;
+  showBook(room !== null);
   $("onNote").textContent = note;
   for (const id of ["onJoin", "onCreate"]) $<HTMLButtonElement>(id).disabled = false;
+  for (const b of $("onRooms").querySelectorAll("button")) b.disabled = false;
   $("lobby").hidden = true;
+  $("startCheck").hidden = true;
   $("online").hidden = false;
-  if (!room) void askModels();
   $($<HTMLInputElement>("onName").value ? (room ? "onJoin" : "onCreate") : "onName").focus();
 }
 
-/** サーバーで選べる学習したモデル（窓を開くたびに聞く。つながらなければ RuleBot だけ：部屋を作る時に、つながらないと分かる） */
-let serverModels: ServerModel[] = [];
-async function askModels(): Promise<void> {
-  const c = new OnlineClient(SERVER!, __SCREEN_COMMIT__ ?? "dev");
-  serverModels = await c.ready.then(() => c.models, () => []);
-  c.close();
-  showAi();
-}
-
-/** 窓で選んでいる対局の形（フィーバー三麻は 1 局戦だけ） */
-function chosenForm(): { rules: GameRules; length: GameLength } {
-  const rules: GameRules = $<HTMLSelectElement>("onRules").value === "fever-sanma" ? "fever-sanma" : "tenhou-sanma";
-  return { rules, length: rules === "tenhou-sanma" && $<HTMLSelectElement>("onLength").value === "hanchan" ? "hanchan" : "single" };
-}
-
-/** AI の席の打ち手の欄：選んだ形で使えないモデルは選べない（選んであれば RuleBot に戻す） */
-function showAi(): void {
-  const e = $<HTMLSelectElement>("onAi");
-  const was = e.value;
-  const form = chosenForm();
-  e.replaceChildren(
-    new Option("RuleBot", ""),
-    ...serverModels.map((m) => {
-      const o = new Option(screenName(m.id), m.id);
-      o.disabled = !m.forms.some((f) => f.rules === form.rules && f.length === form.length);
-      if (o.disabled) o.textContent += `　${formText(form)}では使えません`;
-      return o;
+/** ①-2 入った部屋の一覧（押すと入室の鍵で戻る）。招待の URL で開いた時は出さない */
+function showBook(invited: boolean): void {
+  const list = invited ? [] : book.list();
+  $("onRoomsBox").hidden = list.length === 0;
+  $("onRooms").replaceChildren(
+    ...list.map((e) => {
+      const li = document.createElement("li");
+      const go = Object.assign(document.createElement("button"), { textContent: "入る" });
+      go.onclick = () => void goOnline((c) => c.rejoin({ room: e.room, member_key: e.member_key }));
+      li.append(Object.assign(document.createElement("span"), { textContent: roomLine(e) }), go);
+      return li;
     }),
   );
-  e.value = [...e.options].some((o) => o.value === was && !o.disabled) ? was : "";
-  $("onAiRow").hidden = $<HTMLSelectElement>("onPeople").value !== "2";
 }
 
-/** オンラインの対局に使う持ち時間 */
+/** 部屋を作った：最初の room が届いたら、前に選んだルールを送る */
+let justMade = false;
+/** サーバーで選べる学習したモデル（つないだ時の hello で届く） */
+let serverModels: ServerModel[] = [];
+/** 部屋の様子（サーバーの知らせのまま。画面は自分で持たない）と、その部屋の中の自分の番号 */
+let roomNow: RoomView | null = null;
+
+/** オンラインの対局に使う持ち時間（ホストの設定から） */
 function chosenTime(): TimeSetting | "invalid" {
   const t = timeSetting(false);
   return t === "invalid" ? t : onlineTime(t);
@@ -1102,19 +1093,21 @@ function dropOnline(): void {
   online = null;
   onlineLog = null;
   seatsNow = [];
+  roomNow = null;
   o?.close();
 }
 
-/** つないで、部屋を作るか入る */
-async function goOnline(then: (c: OnlineClient, name: string) => void): Promise<void> {
+/** つないで、部屋を作るか入るか戻る */
+async function goOnline(then: (c: OnlineClient, name: string) => void, needName = false): Promise<void> {
   const name = cleanName($<HTMLInputElement>("onName").value);
-  if (!name) {
+  if (needName && !name) {
     $("onNote").textContent = "名前を入れてください";
     $("onName").focus();
     return;
   }
-  store.set("game.onName", name);
+  if (name) store.set("game.onName", name);
   for (const id of ["onJoin", "onCreate"]) $<HTMLButtonElement>(id).disabled = true;
+  for (const b of $("onRooms").querySelectorAll("button")) b.disabled = true;
   $("onNote").textContent = "サーバーにつないでいます…";
   dropOnline();
   const c = new OnlineClient(SERVER!, __SCREEN_COMMIT__ ?? "dev");
@@ -1126,7 +1119,160 @@ async function goOnline(then: (c: OnlineClient, name: string) => void): Promise<
     // 切れた知らせ（onClose）が窓に出す
     return;
   }
+  serverModels = c.models;
   if (online === c) then(c, name);
+}
+
+/** ホストがルール・対局の形・持ち時間を送る（フィーバー三麻は 1 局戦だけ。選んであった形は覚えたままにする） */
+function sendRules(): void {
+  const c = online;
+  if (!c || !roomNow || roomNow.host !== c.member) return;
+  const time = chosenTime();
+  if (time === "invalid") return void ($("lobbyNote").textContent = "持ち時間の値が正しくありません。「持ち時間」で直してください");
+  const rules: GameRules = $<HTMLSelectElement>("lobbyRules").value === "fever-sanma" ? "fever-sanma" : "tenhou-sanma";
+  const length: GameLength = rules === "tenhou-sanma" && $<HTMLSelectElement>("lobbyLength").value === "hanchan" ? "hanchan" : "single";
+  store.set("game.onForm", JSON.stringify({ rules, length: $<HTMLSelectElement>("lobbyLength").value }));
+  c.setRules({ rules, length, time });
+}
+
+/** 前に選んだルール・対局の形（ホストが部屋を作った時の初めの値） */
+function lastForm(): void {
+  try {
+    const f = JSON.parse(store.get("game.onForm") ?? "{}") as { rules?: string; length?: string };
+    if (f.rules === "tenhou-sanma" || f.rules === "fever-sanma") $<HTMLSelectElement>("lobbyRules").value = f.rules;
+    if (f.length === "single" || f.length === "hanchan") $<HTMLSelectElement>("lobbyLength").value = f.length;
+  } catch {
+    // 覚えたものが壊れていれば、既定のまま
+  }
+}
+
+/** ② 待機部屋を描く（届いた room だけで描く） */
+function showRoom(r: RoomView): void {
+  const c = online;
+  if (!c) return;
+  const me = c.member;
+  const host = r.host === me;
+  const mySeat = r.seats.find((s) => s.kind === "human" && s.member === me)?.seat ?? null;
+  $("lobbyRoom").textContent = r.code;
+  $<HTMLInputElement>("lobbyUrl").value = inviteUrl(location, r.code);
+  $("lobbyForm").textContent = `${formText(r)}・持ち時間 ${timeText(r.time)}`;
+  const rules = $<HTMLSelectElement>("lobbyRules");
+  const length = $<HTMLSelectElement>("lobbyLength");
+  // 選ぶ欄も、届いた値のまま（ホストが選んだ値は、サーバーから戻った room で決まる）
+  rules.value = r.rules;
+  length.value = r.length;
+  const waiting = r.state === "waiting";
+  rules.disabled = !host || !waiting;
+  length.disabled = !host || !waiting || rules.value === "fever-sanma";
+  length.title = rules.value === "fever-sanma" ? "フィーバー三麻は 1 局戦だけです" : "";
+  $("lobbyTime").hidden = !host;
+  $<HTMLButtonElement>("lobbyTime").disabled = !waiting;
+  // フィーバーの牌の絵は、待っている間に読んでおく
+  void tiles(r.rules === "fever-sanma");
+  const button = (text: string, go: () => void, cls: string) => {
+    const b = Object.assign(document.createElement("button"), { textContent: text, className: cls, disabled: !waiting });
+    b.onclick = go;
+    return b;
+  };
+  $("lobbySeats").replaceChildren(
+    ...r.seats.map((s) => {
+      const li = document.createElement("li");
+      li.dataset.seat = String(s.seat);
+      li.dataset.kind = s.kind;
+      // 名前はほかの人が決めた字なので、いつも textContent で入れる
+      const who = s.kind === "ai" ? `AI（${screenName(s.name ?? "RuleBot")}）` : s.kind === "open" ? "（空き）" : s.member === me ? `${s.name}（あなた）` : (s.name ?? "");
+      li.append(
+        Object.assign(document.createElement("span"), { textContent: who }),
+        Object.assign(document.createElement("span"), { className: "state", textContent: s.kind === "ai" ? "AI" : s.kind === "open" ? "空き" : s.connected ? "います" : "切断中" }),
+      );
+      if (s.kind === "open") li.append(button("座る", () => c.sit(s.seat), "sit"));
+      if (s.kind === "human" && s.member === me) li.append(button("立つ", () => c.stand(), "stand"));
+      if (host && s.kind === "human" && s.member !== me) li.append(button("席から外す", () => c.setSeat(s.seat, { kind: "open" }), "kick"));
+      if (host && s.kind !== "human") li.append(seatPicker(s, r, waiting));
+      return li;
+    }),
+  );
+  $("lobbyMembers").replaceChildren(
+    ...r.members.map((m) => {
+      const li = document.createElement("li");
+      const seat = r.seats.find((s) => s.kind === "human" && s.member === m.member);
+      const tags = [m.member === r.host ? "ホスト" : "", m.member === me ? "あなた" : ""].filter(Boolean).join("・");
+      li.append(
+        Object.assign(document.createElement("span"), { textContent: tags ? `${m.name}（${tags}）` : m.name }),
+        Object.assign(document.createElement("span"), { className: "state", textContent: `${m.connected ? "います" : "いません"}${seat ? `・席 ${seat.seat + 1}` : ""}` }),
+      );
+      if (host && m.member !== me) li.append(button("ホストを渡す", () => c.passHost(m.member), "pass"));
+      return li;
+    }),
+  );
+  const full = r.seats.every((s) => s.kind !== "open");
+  const start = $<HTMLButtonElement>("lobbyStart");
+  start.hidden = !host;
+  start.disabled = !full || !waiting;
+  $("lobbyNote").textContent = !waiting
+    ? `対局中です（${r.seats.map((s) => (s.kind === "ai" ? screenName(s.name ?? "RuleBot") : (s.name ?? ""))).join("・")}）。終わるまで待ってください`
+    : host
+      ? full
+        ? "全員がそろいました。「開始」で始めます"
+        : "URL を友人に送ってください。打つ人は「座る」を押します。空いた席には AI を置けます"
+      : r.members.some((m) => m.member === r.host && m.connected)
+        ? mySeat === null
+          ? "打つなら、空いた席の「座る」を押してください"
+          : "ホストが始めるのを待っています"
+        : "ホストがいません。ホストが戻るまで始められません";
+}
+
+/** ホストが AI の席・空いた席に置くものを選ぶ（その形で使えないモデルは選べない） */
+function seatPicker(s: PublicSeat, r: RoomView, waiting: boolean): HTMLSelectElement {
+  const e = document.createElement("select");
+  e.className = "seatSpec";
+  e.setAttribute("aria-label", `席 ${s.seat + 1} に置くもの`);
+  e.disabled = !waiting;
+  e.append(
+    new Option("人の席（空き）", "open"),
+    new Option("RuleBot", "ai:"),
+    ...serverModels.map((m) => {
+      const o = new Option(screenName(m.id), `ai:${m.id}`);
+      o.disabled = !m.forms.some((f) => f.rules === r.rules && f.length === r.length);
+      if (o.disabled) o.textContent += `　${formText(r)}では使えません`;
+      return o;
+    }),
+  );
+  e.value = s.kind === "open" ? "open" : `ai:${s.name ?? ""}`;
+  e.onchange = () => online?.setSeat(s.seat, e.value === "open" ? { kind: "open" } : { kind: "ai", model: e.value.slice(3) || null });
+  return e;
+}
+
+/** ③-1 開始の知らせの窓：くじの後の席。OK を押すか、サーバーの数えが 0 になったら自分から送る */
+let startAsked = false;
+function showStartCheck(m: Extract<OnlineMessage, { type: "start_check" }>): void {
+  const c = online;
+  if (!c) return;
+  startAsked = m.ok;
+  $("startSeats").replaceChildren(
+    ...m.seats.map((s) => {
+      const li = document.createElement("li");
+      const who = s.kind === "ai" ? `AI（${screenName(s.name ?? "RuleBot")}）` : s.seat === c.seat ? `${s.name}（あなた）` : (s.name ?? "");
+      li.append(Object.assign(document.createElement("span"), { textContent: `${["東", "南", "西"][s.seat]}　${who}` }));
+      return li;
+    }),
+  );
+  const ok = $<HTMLButtonElement>("startOk");
+  ok.hidden = !m.ok;
+  ok.disabled = false;
+  ok.textContent = "OK";
+  $("startNote").textContent = m.ok ? "" : "まもなく始まります";
+  $("lobby").hidden = true;
+  $("startCheck").hidden = false;
+  if (m.ok) ok.focus();
+}
+function pressStart(): void {
+  if (!startAsked) return;
+  startAsked = false;
+  online?.startOk();
+  const ok = $<HTMLButtonElement>("startOk");
+  ok.disabled = true;
+  $("startNote").textContent = "ほかの人を待っています";
 }
 
 function wireOnline(c: OnlineClient): void {
@@ -1138,41 +1284,53 @@ function wireOnline(c: OnlineClient): void {
   };
   c.onClose(() => {
     if (online !== c) return;
-    if (!config) back(reason || "サーバーにつながりません（切れました）");
+    if (!config && $("startCheck").hidden) back(reason || "サーバーにつながりません（切れました）");
     else if (!over && !reason) void relink();
     else if (!over) crash("connection", reason || "the connection closed");
   });
   c.onMessage((m) => {
     if (online !== c) return;
     switch (m.type) {
-      case "created":
-      case "joined": {
+      case "entered": {
+        book.put({ room: m.room, member_key: m.member_key }, book.list().find((e) => e.room === m.room)?.rules ?? "tenhou-sanma");
+        // 対局の途中のつなぎ直し：続けて resumed と行が届く
+        if (config) break;
         $("online").hidden = true;
         $("lobby").hidden = false;
-        $("lobbyRoom").textContent = m.room;
-        $("lobbyForm").textContent = `${formText(m)}・持ち時間 ${timeText(m.time)}`;
-        // フィーバーの牌の絵は、待っている間に読んでおく
-        void tiles(m.rules === "fever-sanma");
-        $<HTMLInputElement>("lobbyUrl").value = inviteUrl(location, m.room);
-        $("lobbyStart").hidden = m.type !== "created";
-        $("lobbyNote").textContent = m.type === "created" ? "URL を友人に送ってください。全員がそろったら始められます。" : "主が始めるのを待っています。";
-        $(m.type === "created" ? "lobbyCopy" : "lobbyLeave").focus();
+        $("lobbyCopy").focus();
         break;
       }
-      case "seats":
+      case "room": {
+        roomNow = m;
+        const t = c.ticket;
+        if (t) book.put(t, m.rules);
         showSeats(m.seats);
+        showRoom(m);
+        // 作ったばかりの部屋：前に選んだルール・この PC の持ち時間を送る
+        if (justMade) {
+          justMade = false;
+          lastForm();
+          sendRules();
+        }
+        break;
+      }
+      case "notice":
+        if (m.message === "model_reset") $("lobbyNote").textContent = `席 ${m.seats.map((s) => s + 1).join("・")} のモデルはこのルールで使えないので、RuleBot にしました`;
+        break;
+      case "start_check":
+        showStartCheck(m);
+        break;
+      case "start_wait":
+        if (startAsked) $("startOk").textContent = `OK（${m.left}）`;
+        if (m.left === 0) pressStart();
         break;
       case "started":
-        ticket.set(c.ticket);
+        $("startCheck").hidden = true;
+        startAsked = false;
         beginOnline(m.seat, m);
         break;
       case "resumed":
-        if (m.over) {
-          // 終わった対局：牌譜だけ取って、タイトルに戻る
-          c.onMessage((x) => x.type === "log" && x.text && (saveText(x.text, "mj-online.jsonl"), ticket.set(null), dropOnline(), showTitle(), showError("対局は終わっていました。牌譜を保存しました")));
-          c.log();
-          break;
-        }
+        $("startCheck").hidden = true;
         beginOnline(m.seat, m);
         jump = true;
         break;
@@ -1180,7 +1338,6 @@ function wireOnline(c: OnlineClient): void {
         onUpdate(m);
         // 全情報版は終わったらすぐ受け取っておく（後でサーバーから切れても保存できる）
         if (m.over) {
-          ticket.set(null);
           onlineLog = new Promise((resolve, reject) => {
             c.onMessage((x) => x.type === "log" && resolve(x.text));
             c.onClose(() => reject(new Error("サーバーから切れたので、牌譜を受け取れませんでした")));
@@ -1200,7 +1357,12 @@ function wireOnline(c: OnlineClient): void {
           rejected.push(m.action ?? "");
           showError(`送れませんでした：${m.message}`);
         } else if (!$("lobby").hidden) $("lobbyNote").textContent = onlineNote(m.message);
-        else back(onlineNote(m.message));
+        else {
+          // 戻ろうとした部屋がもうない：一覧から消す
+          const t = c.ticket;
+          if (m.message === "no_room" && t) book.drop(t.room);
+          back(onlineNote(m.message));
+        }
         break;
       case "error":
         reason = m.message;
@@ -1210,8 +1372,6 @@ function wireOnline(c: OnlineClient): void {
     }
   });
 }
-
-/** つなぎ直しの待ちを、今すぐ終わらせる */
 let wake = () => {};
 /** 画面に戻った（スマホの画面を付けた・ほかのアプリから戻った）・回線が戻った：線が生きているかをすぐ確かめる */
 function checkLine(): void {
@@ -1223,15 +1383,16 @@ document.addEventListener("visibilitychange", checkLine);
 window.addEventListener("pageshow", checkLine);
 window.addEventListener("online", checkLine);
 
-/** 対局の途中で切れた：間を空けながらつなぎ直して、券で自分の席に戻る。サーバーは、判断の持ち時間の間は待ち、過ぎたら RuleBot が打つ */
+/** 対局の途中で切れた：間を空けながらつなぎ直して、入室の鍵で部屋に戻る（座っていた席の行・時計が届く）。サーバーは、判断の持ち時間の間は待ち、過ぎたら RuleBot が打つ */
 async function relink(): Promise<void> {
-  const t = ticket.get();
+  const t = online?.ticket ?? null;
   const of = config;
   if (!t) return crash("connection", "the connection closed");
   choices = null;
   endPick();
   showActions([]);
   $("standin").hidden = true;
+  $("startCheck").hidden = true;
   $("relink").hidden = false;
   $("relinkLeave").focus();
   for (const ms of RELINK_MS) {
@@ -1242,15 +1403,15 @@ async function relink(): Promise<void> {
       setTimeout(r, ms);
     });
     if (config !== of) return;
-    if (await resumeWith(t)) return;
+    if (await rejoinWith(t)) return;
     if (config !== of) return;
   }
   $("relink").hidden = true;
   crash("connection", "the connection closed");
 }
 
-/** 券で席に戻る。つながらなければ false（断られたら、その理由を出して true） */
-async function resumeWith(t: Ticket): Promise<boolean> {
+/** 入室の鍵で部屋に戻る。つながらなければ false（断られたら、その理由を出して true） */
+async function rejoinWith(t: Ticket): Promise<boolean> {
   const was = online;
   const c = new OnlineClient(SERVER!, __SCREEN_COMMIT__ ?? "dev");
   try {
@@ -1264,21 +1425,25 @@ async function resumeWith(t: Ticket): Promise<boolean> {
   was?.close();
   let answered = false;
   c.onMessage((m) => {
-    if (answered || online !== c || (m.type !== "resumed" && m.type !== "rejected" && m.type !== "error")) return;
+    if (answered || online !== c || (m.type !== "entered" && m.type !== "rejected" && m.type !== "error")) return;
     answered = true;
     $("relink").hidden = true;
-    if (m.type === "resumed") return;
-    ticket.set(null);
+    if (m.type === "entered") return;
+    if (m.message === "no_room") book.drop(t.room);
     dropOnline();
     if (config) crash("connection", onlineNote(m.message));
     else (showTitle(), showError(onlineNote(m.message)));
   });
+  // 対局は終わっていた（部屋は待機に戻った）：ここまでの画面のまま、つなぎ直しの窓だけ閉じる
+  c.onMessage((m) => {
+    if (online === c && m.type === "room" && m.state === "waiting" && config && !over) crash("connection", "対局は終わっていました。部屋には「友人と打つ」の「入った部屋」から戻れます");
+  });
   wireOnline(c);
-  c.resume(t);
+  c.rejoin(t);
   return true;
 }
 
-/** 席の一覧（名前はほかの人が決めた字なので、いつも textContent で入れる）。対局の途中で切れた人は知らせる */
+/** 対局の間の席の様子（ほかの人が切れた・戻った・代わりが打つ）を知らせる */
 function showSeats(seats: PublicSeat[]): void {
   if (config && !over)
     for (const s of seats)
@@ -1290,19 +1455,6 @@ function showSeats(seats: PublicSeat[]): void {
       }
   seatsNow = seats;
   $("standin").hidden = !config || over || !seats.some((s) => s.seat === config!.human_seat && s.standin);
-  $("lobbySeats").replaceChildren(
-    ...seats.map((s) => {
-      const li = document.createElement("li");
-      const who = s.kind === "ai" ? screenName(s.name ?? "RuleBot") : (s.name ?? "（空き）");
-      li.append(
-        Object.assign(document.createElement("span"), { textContent: s.seat === online?.seat ? `${who}（あなた）` : who }),
-        Object.assign(document.createElement("span"), { className: "state", textContent: s.kind === "ai" ? "AI" : s.name === null ? "待っています" : s.connected ? "います" : "切断中" }),
-      );
-      return li;
-    }),
-  );
-  const full = seats.every((s) => s.kind === "ai" || s.name !== null);
-  $<HTMLButtonElement>("lobbyStart").disabled = !full;
 }
 
 /** 対局が始まった：1 人の対局と同じ画面に入る。種・塩は持たない（サーバーだけ）。相手も待ちも画面は決めない */
@@ -1325,7 +1477,6 @@ function showTitle(): void {
   // 落ちたときの窓は残す（「タイトルへ」でだけ閉じる。読み込みの間に落ちたときも、タイトルの上に出したまま）
   for (const id of WINDOWS) if (id !== "crash") $(id).hidden = true;
   $("title").hidden = false;
-  $("titleResume").hidden = SERVER === null || ticket.get() === null;
   (!$("crash").hidden ? $("crashTitle") : $("titleStart")).focus();
 }
 
@@ -1500,8 +1651,9 @@ function closePrefs(): void {
     return;
   }
   $("prefs").hidden = true;
-  // 開いた所へ戻る：一時停止のメニュー・相手を選ぶ窓・タイトル
-  if (!$("setup").hidden) showSetup();
+  // 開いた所へ戻る：一時停止のメニュー・相手を選ぶ窓・待機部屋（ホストは持ち時間を送る）・タイトル
+  if (!$("lobby").hidden) (sendRules(), $("lobbyTime").focus());
+  else if (!$("setup").hidden) showSetup();
   else (paused ? $("openPrefs") : $("titlePrefs")).focus();
 }
 
@@ -1722,7 +1874,7 @@ function setup(): void {
     // オンラインは止めない（持ち時間も進む）
     pause();
     leaveFromExit = true;
-    $("leaveNote").textContent = online && !over ? "対局は止まりません。やめると、あなたの席はすぐ RuleBot が打ちます。このタブを閉じるまでは、タイトルの「さっきの対局に戻る」で戻れます。" : "この対局の続きはできません。牌譜も残りません。";
+    $("leaveNote").textContent = online && !over ? "対局は止まりません。やめると、あなたの席はすぐ RuleBot が打ちます。このタブを閉じるまでは、タイトルの「友人と打つ」の「入った部屋」から戻れます。" : "この対局の続きはできません。牌譜も残りません。";
     $("leave").hidden = false;
     $("stay").focus();
   };
@@ -1751,12 +1903,6 @@ function setup(): void {
   $("titleStart").onclick = () => showSetup();
   $("titlePrefs").onclick = () => openPrefs();
   $("titleOnline").hidden = SERVER === null;
-  $("titleResume").onclick = () => {
-    const t = ticket.get();
-    if (!t) return;
-    showError(null);
-    void resumeWith(t).then((ok) => !ok && showError("サーバーにつながりません"));
-  };
   $("relinkLeave").onclick = () => void leave();
   $("standinBack").onclick = () => online?.back();
   $("titleOnline").onclick = () => showOnline();
@@ -1764,33 +1910,23 @@ function setup(): void {
     dropOnline();
     showTitle();
   };
-  $("onJoin").onclick = () => void goOnline((c, name) => c.join($<HTMLInputElement>("onRoom").value, name));
-  const onRules = $<HTMLSelectElement>("onRules");
-  // フィーバー三麻は 1 局戦だけ（半荘はサーバーも断る）。選んであった形は覚えたままにする
-  const onRulesChanged = () => {
-    const e = $<HTMLSelectElement>("onLength");
-    e.disabled = onRules.value === "fever-sanma";
-    e.title = e.disabled ? "フィーバー三麻は 1 局戦だけです" : "";
-    showAi();
-  };
-  $("onLength").onchange = showAi;
-  $("onPeople").onchange = showAi;
-  onRules.onchange = onRulesChanged;
-  onRulesChanged();
-  $("onCreate").onclick = () => {
-    const time = chosenTime();
-    if (time === "invalid") return void ($("onNote").textContent = "持ち時間の値が正しくありません。設定で直してください");
-    const ai = $<HTMLSelectElement>("onPeople").value === "2";
-    const form = chosenForm();
-    const model = $<HTMLSelectElement>("onAi").value || null;
-    void goOnline((c, name) => c.create({ ...form, name, seats: [{ kind: "human" }, { kind: "human" }, ai ? { kind: "ai", model } : { kind: "human" }], password: $<HTMLInputElement>("onPass").value || undefined, time }));
-  };
+  $("onJoin").onclick = () => void goOnline((c, name) => c.enter($<HTMLInputElement>("onRoom").value, name, myPlayer()), true);
+  $("onCreate").onclick = () =>
+    void goOnline((c, name) => {
+      justMade = true;
+      c.create({ name, player: myPlayer(), password: $<HTMLInputElement>("onPass").value || undefined });
+    }, true);
   // 本体を { } で囲む：on〜 の受け手が false を返すと、キーの既定の動き（字を入れる）が取り消される
   for (const [id, go] of [["onRoom", "onJoin"], ["onPass", "onCreate"]] as const)
     $(id).onkeydown = (e) => {
       if (e.key === "Enter" && !e.isComposing) $(go).click();
     };
+  // ② のルール（ホストだけ押せる）：変えたらすぐ送る。持ち時間は設定の窓で変え、閉じた時に送る
+  $("lobbyRules").onchange = () => sendRules();
+  $("lobbyLength").onchange = () => sendRules();
+  $("lobbyTime").onclick = () => openPrefs();
   $("lobbyStart").onclick = () => online?.start();
+  $("startOk").onclick = () => pressStart();
   $("lobbyCopy").onclick = () => {
     const url = $<HTMLInputElement>("lobbyUrl");
     url.select();
@@ -1974,10 +2110,9 @@ const ready = (async () => {
   if (params.get("autostart") === "1") startGame();
   else {
     showTitle();
-    // 招待の URL で開いた：名前を入れて入る所から
-    // 招待の URL を読み直した人が、その部屋の席の券を持っていれば、窓でタイトルの「さっきの対局に戻る」を隠さない
+    // 招待の URL で開いた：名前を入れて入る所から（同じ端末で前に入った部屋なら、同じメンバーとして入り直す）
     const room = SERVER === null ? null : roomFromHash(location.hash);
-    if (room && ticket.get()?.room !== room) showOnline();
+    if (room) showOnline();
   }
 })();
 /**

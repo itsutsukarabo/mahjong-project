@@ -4,6 +4,7 @@ import { Budget, MESSAGE_MAX_BYTES, parseClient } from "../src/messages.ts";
 
 const ok = (m: unknown) => parseClient(JSON.stringify(m));
 const KEY = "k".repeat(43);
+const P = "0123456789abcdef0123456789abcdef";
 
 const TIME = { enabled: true, per_action: 10, reserve: 20 };
 
@@ -11,22 +12,29 @@ describe("parseClient", () => {
   it("accepts every kind in its shape", () => {
     for (const m of [
       { type: "hello", protocol: 12, screen: "abc1234" },
-      { type: "create", rules: "tenhou-sanma", length: "hanchan", seats: [{ kind: "human" }, { kind: "human" }, { kind: "ai", model: "s3c@u150" }], name: "主", time: TIME },
-      { type: "create", rules: "tenhou-sanma", length: "single", seats: [{ kind: "human" }, { kind: "ai" }, { kind: "ai", model: null }], name: "主", password: "p", time: TIME },
-      { type: "join", room: "ABCD", name: "友人" },
-      { type: "resume", room: "ABCD", seat_key: KEY },
+      { type: "create", name: "主", player: P },
+      { type: "create", name: "主", player: P, password: "p" },
+      { type: "enter", room: "ABCD", name: "友人", player: P },
+      { type: "rejoin", room: "ABCD", member_key: KEY },
+      { type: "sit", member_key: KEY, seat: 2 },
+      { type: "stand", member_key: KEY },
+      { type: "set_rules", member_key: KEY, rules: "fever-sanma", length: "single", time: TIME },
+      { type: "set_seat", member_key: KEY, seat: 1, spec: { kind: "ai", model: "s3c@u150" } },
+      { type: "set_seat", member_key: KEY, seat: 1, spec: { kind: "ai", model: null } },
+      { type: "set_seat", member_key: KEY, seat: 0, spec: { kind: "open" } },
+      { type: "pass_host", member_key: KEY, to: 1 },
+      { type: "start", member_key: KEY },
+      { type: "start_ok", seat_key: KEY },
       { type: "act", seat_key: KEY, action: "5p", decision: 3 },
       { type: "act", seat_key: KEY, action: "pass", decision: 3, screen_ms: 812.5, mode_ms: 0, by: "auto" },
       { type: "nuki", seat_key: KEY, tiles: "all", decision: 4 },
       { type: "nuki", seat_key: KEY, tiles: ["kita:tsumogiri", "kita"], decision: 4 },
       { type: "shown", seat_key: KEY, decision: 4 },
-      { type: "start", seat_key: KEY },
       { type: "log", seat_key: KEY },
       { type: "next_kyoku", seat_key: KEY },
       { type: "win_ok", seat_key: KEY, kyoku_idx: 0, event_idx: 83 },
       { type: "back", seat_key: KEY },
       { type: "leave", seat_key: KEY },
-      { type: "create", rules: "tenhou-sanma", length: "single", seats: [{ kind: "human" }, { kind: "human" }, { kind: "ai" }], name: "主", time: { enabled: true, per_action: 5, reserve: 20 } },
     ])
       expect(ok(m)).toEqual({ ok: true, msg: m });
   });
@@ -38,16 +46,24 @@ describe("parseClient", () => {
   });
   it("refuses fields that are not in the shape — a seat number from the screen above all", () => {
     expect(ok({ type: "act", seat_key: KEY, action: "5p", decision: 3, seat: 1 })).toEqual({ ok: false, error: "unknown field seat" });
-    expect(ok({ type: "join", room: "A", name: "a", seat: 0 }).ok).toBe(false);
-    expect(ok({ type: "create", rules: "tenhou-sanma", length: "single", seats: [{ kind: "human", seat_key: KEY }, { kind: "human" }, { kind: "ai" }], name: "a", time: TIME }).ok).toBe(false);
+    expect(ok({ type: "enter", room: "A", name: "a", player: P, seat: 0 }).ok).toBe(false);
+    // 作る時に席・ルールは受けない（② で決める）
+    expect(ok({ type: "create", name: "a", player: P, rules: "tenhou-sanma" })).toEqual({ ok: false, error: "unknown field rules" });
+    expect(ok({ type: "set_seat", member_key: KEY, seat: 1, spec: { kind: "human" } }).ok).toBe(false);
+    expect(ok({ type: "set_seat", member_key: KEY, seat: 1, spec: { kind: "open", model: null } }).ok).toBe(false);
+    expect(ok({ type: "set_seat", member_key: KEY, seat: 3, spec: { kind: "open" } }).ok).toBe(false);
+    expect(ok({ type: "sit", member_key: KEY, seat: -1 }).ok).toBe(false);
+    // 席の鍵で部屋の操作はできない（欄の名前から違う）
+    expect(ok({ type: "start", seat_key: KEY })).toEqual({ ok: false, error: "unknown field seat_key" });
   });
   it("takes no waiting range from a screen: pacing is refused in every kind (one person could speed up or slow down the others)", () => {
     const pacing = { afterDiscard: [0, 0], turn: [0, 0], replacement: [0, 0] };
     for (const m of [
       { type: "hello", protocol: 12, screen: "x" },
-      { type: "create", rules: "tenhou-sanma", length: "single", seats: [{ kind: "human" }, { kind: "human" }, { kind: "ai" }], name: "a", time: TIME },
-      { type: "join", room: "A", name: "a" },
-      { type: "start", seat_key: KEY },
+      { type: "create", name: "a", player: P },
+      { type: "enter", room: "A", name: "a", player: P },
+      { type: "start", member_key: KEY },
+      { type: "set_rules", member_key: KEY, rules: "tenhou-sanma", length: "single", time: TIME },
       { type: "act", seat_key: KEY, action: "5p", decision: 0 },
       { type: "next_kyoku", seat_key: KEY },
     ]) {
@@ -64,15 +80,17 @@ describe("parseClient", () => {
     expect(ok({ type: "act", seat_key: KEY, action: "", decision: 1 }).ok).toBe(false);
     expect(ok({ type: "act", seat_key: 5, action: "5p", decision: 1 }).ok).toBe(false);
     expect(ok({ type: "hello", protocol: "12", screen: "x" }).ok).toBe(false);
-    expect(ok({ type: "create", rules: "tenhou-sanma", length: "tonpu", seats: [], name: "a", time: TIME }).ok).toBe(false);
+    expect(ok({ type: "set_rules", member_key: KEY, rules: "tenhou-sanma", length: "tonpu", time: TIME }).ok).toBe(false);
+    // プレイヤーの番号は 16 進 32 字だけ
+    for (const player of ["0".repeat(31), "0".repeat(33), "G".repeat(32), "A".repeat(32), 5]) expect(ok({ type: "create", name: "a", player }).ok).toBe(false);
     expect(ok({ type: "act", seat_key: KEY, action: "5p", decision: 1, screen_ms: -1 }).ok).toBe(false);
     expect(ok({ type: "act", seat_key: KEY, action: "5p", decision: 1, by: "nuki" }).ok).toBe(false);
     for (const tiles of ["some", [], ["kita"], Array(15).fill("kita"), [1, 2]]) expect(ok({ type: "nuki", seat_key: KEY, tiles, decision: 1 }).ok).toBe(false);
     // なし・省略も断る（オンラインには必ずある）
     for (const time of [undefined, null, 5, {}, { enabled: false, per_action: 5, reserve: 20 }, { enabled: true, per_action: -1, reserve: 0 }, { enabled: true, per_action: 1, reserve: 1, x: 1 }])
-      expect(ok({ type: "create", rules: "tenhou-sanma", length: "single", seats: [{ kind: "human" }, { kind: "human" }, { kind: "ai" }], name: "a", time }).ok).toBe(false);
+      expect(ok({ type: "set_rules", member_key: KEY, rules: "tenhou-sanma", length: "single", time }).ok).toBe(false);
     expect(parseClient("{").ok).toBe(false);
-    const big = JSON.stringify({ type: "join", room: "A", name: "x".repeat(MESSAGE_MAX_BYTES) });
+    const big = JSON.stringify({ type: "enter", room: "A", player: "0".repeat(32), name: "x".repeat(MESSAGE_MAX_BYTES) });
     expect(parseClient(big)).toEqual({ ok: false, error: `too large (${Buffer.byteLength(big)} > ${MESSAGE_MAX_BYTES} bytes)` });
     expect(parseClient(Buffer.from(big)).ok).toBe(false);
   });

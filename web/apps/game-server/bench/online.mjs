@@ -3,6 +3,7 @@
 // 使い方（web/apps/game-server で）：node bench/online.mjs --port 8800 --model s3@u560 --length hanchan --tables 5 --seconds 180
 // 合言葉は MJ_GS_HOST_PASSWORD から。サーバーは起動し直してから測る（数は起動してからの合計）
 import { WebSocket } from "ws";
+import { randomBytes } from "node:crypto";
 
 const arg = (k, d) => {
   const i = process.argv.indexOf(`--${k}`);
@@ -30,9 +31,13 @@ async function table() {
       ws.on("message", (raw) => {
         const m = JSON.parse(String(raw));
         const ai = { kind: "ai", model: model || null };
-        if (m.type === "hello") say({ type: "create", rules: "tenhou-sanma", length, seats: [{ kind: "human" }, ai, ai], name: "bench", password: process.env.MJ_GS_HOST_PASSWORD || undefined, time: { enabled: true, per_action: 5, reserve: 10 } });
+        // 部屋を作り、② で形を決めて席 0 に座り、ほかの席に AI を置いて始める。③-1 の窓には OK（GAME_PROTOCOL §5.9）
+        if (m.type === "hello") say({ type: "create", name: "bench", player: randomBytes(16).toString("hex"), password: process.env.MJ_GS_HOST_PASSWORD || undefined });
         if (m.type === "rejected" || m.type === "error") (errors.push(m.message), ws.close());
-        if (m.type === "created") ((key = m.seat_key), say({ type: "start" }));
+        if (m.type === "entered")
+          for (const x of [{ type: "set_rules", rules: "tenhou-sanma", length, time: { enabled: true, per_action: 5, reserve: 10 } }, { type: "sit", seat: 0 }, { type: "set_seat", seat: 1, spec: ai }, { type: "set_seat", seat: 2, spec: ai }, { type: "start" }]) say({ ...x, member_key: m.member_key });
+        if (m.type === "seated") key = m.seat_key;
+        if (m.type === "start_check") say({ type: "start_ok" });
         if (m.type !== "update") return;
         if (m.over) return (games++, ws.close());
         if (m.events.some((e) => e.type === "kyoku_end")) say({ type: "next_kyoku" });

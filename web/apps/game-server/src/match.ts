@@ -187,7 +187,7 @@ export class Match {
       // 理由は送らない（中身から、ほかの席のことが分かるかもしれない）。AI が打てなくなったことだけは分ける（黙って RuleBot に替えない。GAME_UI §10.2.19）
       for (const seat of this.seats) if (!this.gone.has(seat)) this.post(seat, { type: "error", message: "the game cannot go on", fatal: true, cause: e instanceof InferError ? "model" : "game" });
     } finally {
-      this.room.state = "over";
+      // 部屋の状態（待機に戻す）は hub が決める
       try {
         s.free();
       } catch (e) {
@@ -362,6 +362,16 @@ export class Match {
     this.waiting.delete(seat);
     this.standinPlays(seat, this.asked.get(seat)!);
     w.resolve({ standin: true });
+  }
+
+  /**
+   * ③-1 の窓で OK が届かなかった席：始めから代わりの打ち手（GAME_FRIEND_FLOW ③-1）。始める時のことなので、ほかの人にもすぐ知らせる。
+   * 牌譜の standins の行は、その席の最初の判断の時に書く（standinPlays）。戻れば次の判断から本人
+   */
+  standinFromStart(seat: number): void {
+    if (!this.seats.includes(seat)) return;
+    this.away.set(seat, "disconnected");
+    this.untold.delete(seat);
   }
 
   /** つながったまま代わりになった人が戻る：次の判断から。代わりの打ち手が打っていなければ false */

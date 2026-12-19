@@ -6,6 +6,7 @@ import { createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { soloFlow } from "./player.ts";
 import { ONLINE_PROTOCOL } from "@mj/engine/online";
 import { WebSocket } from "ws";
 import { lan, problems, windows } from "../deploy/lan.mjs";
@@ -119,8 +120,7 @@ describe("check, start, status, stop with a real server", () => {
     const started = new Promise<void>((resolve) =>
       ws.on("message", (d) => {
         const r = JSON.parse(String(d));
-        if (r.type === "hello") ws.send(JSON.stringify({ type: "create", rules: "tenhou-sanma", name: "a", length: "hanchan", password: pass, seats: [{ kind: "human" }, { kind: "ai" }, { kind: "ai" }], time: { enabled: true, per_action: 30, reserve: 0 } }));
-        if (r.type === "created") ws.send(JSON.stringify({ type: "start", seat_key: r.seat_key }));
+        soloFlow(r, (x) => ws.send(JSON.stringify(x)), { length: "hanchan", password: pass, time: { enabled: true, per_action: 30, reserve: 0 } });
         if (r.type === "started") resolve();
       }),
     );

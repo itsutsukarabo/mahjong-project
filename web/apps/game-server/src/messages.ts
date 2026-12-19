@@ -3,7 +3,7 @@
 // 行動は「今その席に判断があるか」（match.ts）・「判断の番号が今のものか・選択肢にあるか」（@mj/engine の runTable とエンジン）を見る。
 // サーバーでは受けない種類：selfplay・rebuild・verify_model（GAME_UI §9.24。手元の Worker だけのもの）
 import type { GameRules } from "@mj/engine/game-protocol";
-import type { Length, SeatSpec, TimeSetting } from "./rooms.ts";
+import type { Length, SeatSet, TimeSetting } from "./rooms.ts";
 
 /** 1 つの中身の大きさの上限（バイト） */
 export const MESSAGE_MAX_BYTES = 4096;
@@ -17,11 +17,23 @@ interface Times {
 
 export type ClientMessage =
   | { type: "hello"; protocol: number; screen: string }
-  | { type: "create"; rules: GameRules; length: Length; seats: SeatSpec[]; name: string; password?: string; time: TimeSetting }
-  | { type: "join"; room: string; name: string }
-  | { type: "resume"; room: string; seat_key: string }
-  /** 主が始める（人の席が全部埋まってから） */
-  | { type: "start"; seat_key: string }
+  /** 部屋を作る（①-1）。ルール・席・持ち時間は ② で決める（GAME_PROTOCOL §5.9） */
+  | { type: "create"; name: string; player: string; password?: string }
+  /** 招待で入る（②-1。席には座らない） */
+  | { type: "enter"; room: string; name: string; player: string }
+  /** 入室の鍵で戻る（①-2・つなぎ直し） */
+  | { type: "rejoin"; room: string; member_key: string }
+  | { type: "sit"; member_key: string; seat: number }
+  | { type: "stand"; member_key: string }
+  /** ホストだけ（②-3） */
+  | { type: "set_rules"; member_key: string; rules: GameRules; length: Length; time: TimeSetting }
+  /** ホストだけ（②-4） */
+  | { type: "set_seat"; member_key: string; seat: number; spec: SeatSet }
+  | { type: "pass_host"; member_key: string; to: number }
+  /** ホストが始める（席が全部埋まってから） */
+  | { type: "start"; member_key: string }
+  /** ③-1 の OK */
+  | { type: "start_ok"; seat_key: string }
   | ({ type: "act"; seat_key: string; action: string; decision: number } & Times)
   | ({ type: "nuki"; seat_key: string; tiles: "all" | string[]; decision: number } & Times)
   | { type: "shown"; seat_key: string; decision: number }
@@ -32,7 +44,7 @@ export type ClientMessage =
   | { type: "win_ok"; seat_key: string; kyoku_idx: number; event_idx: number }
   /** 続けて時間切れで代わりの打ち手になった席を、次の判断から自分に戻す */
   | { type: "back"; seat_key: string }
-  /** 対局の途中で自分からやめる：持ち時間を待たずに、すぐ代わりの打ち手に渡す（この後に resume で戻れる） */
+  /** 対局の途中で自分からやめる：持ち時間を待たずに、すぐ代わりの打ち手に渡す（この後に rejoin で戻れる） */
   | { type: "leave"; seat_key: string };
 
 export type Parsed = { ok: true; msg: ClientMessage } | { ok: false; error: string };
@@ -41,6 +53,8 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object
 const str = (v: unknown, max: number) => typeof v === "string" && v.length >= 1 && v.length <= max;
 const ms = (v: unknown) => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 1e9;
 const int = (v: unknown) => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+/** プレイヤーの番号：画面が作る 128 ビットの乱数（16 進 32 字） */
+const player = (v: unknown) => typeof v === "string" && /^[0-9a-f]{32}$/.test(v);
 
 /**
  * 種類ごとの欄（要る欄・省ける欄）。ここにない欄があれば拒む。
@@ -48,10 +62,16 @@ const int = (v: unknown) => typeof v === "number" && Number.isSafeInteger(v) && 
  */
 const FIELDS: Record<ClientMessage["type"], { need: string[]; may?: string[] }> = {
   hello: { need: ["protocol", "screen"] },
-  create: { need: ["rules", "length", "seats", "name", "time"], may: ["password"] },
-  join: { need: ["room", "name"] },
-  resume: { need: ["room", "seat_key"] },
-  start: { need: ["seat_key"] },
+  create: { need: ["name", "player"], may: ["password"] },
+  enter: { need: ["room", "name", "player"] },
+  rejoin: { need: ["room", "member_key"] },
+  sit: { need: ["member_key", "seat"] },
+  stand: { need: ["member_key"] },
+  set_rules: { need: ["member_key", "rules", "length", "time"] },
+  set_seat: { need: ["member_key", "seat", "spec"] },
+  pass_host: { need: ["member_key", "to"] },
+  start: { need: ["member_key"] },
+  start_ok: { need: ["seat_key"] },
   act: { need: ["seat_key", "action", "decision"], may: ["screen_ms", "mode_ms", "by"] },
   nuki: { need: ["seat_key", "tiles", "decision"], may: ["screen_ms", "mode_ms", "by"] },
   shown: { need: ["seat_key", "decision"] },
@@ -83,30 +103,49 @@ export function parseClient(raw: string | Buffer): Parsed {
       if (!str(v.screen, 64)) return bad("screen");
       break;
     case "create":
+      if (!str(v.name, 64)) return bad("name");
+      if (!player(v.player)) return bad("player");
+      if (v.password !== undefined && !str(v.password, 256)) return bad("password");
+      break;
+    case "enter":
+      if (!str(v.room, 32)) return bad("room");
+      if (!str(v.name, 64)) return bad("name");
+      if (!player(v.player)) return bad("player");
+      break;
+    case "rejoin":
+      if (!str(v.room, 32)) return bad("room");
+      if (!str(v.member_key, 64)) return bad("member_key");
+      break;
+    case "sit":
+      if (!str(v.member_key, 64)) return bad("member_key");
+      if (!int(v.seat) || (v.seat as number) > 2) return bad("seat");
+      break;
+    case "set_rules":
+      if (!str(v.member_key, 64)) return bad("member_key");
       if (v.rules !== "tenhou-sanma" && v.rules !== "fever-sanma") return bad("rules");
       if (v.length !== "single" && v.length !== "hanchan") return bad("length");
-      if (!Array.isArray(v.seats) || v.seats.length !== 3) return bad("seats");
-      for (const s of v.seats) {
-        if (!isObj(s)) return bad("seats");
-        if (s.kind === "human" && Object.keys(s).length === 1) continue;
-        if (s.kind === "ai" && Object.keys(s).every((k) => k === "kind" || k === "model") && (s.model === undefined || s.model === null || str(s.model, 64))) continue;
-        return bad("seats");
-      }
-      if (!str(v.name, 64)) return bad("name");
-      if (v.password !== undefined && !str(v.password, 256)) return bad("password");
       {
         // 持ち時間は必ずある（オーナーの決定 2026-12-16：1 人が考え続けて、ほかの人を待たせないため）
         const t = v.time;
         if (!isObj(t) || Object.keys(t).sort().join() !== "enabled,per_action,reserve" || t.enabled !== true || !ms(t.per_action) || !ms(t.reserve)) return bad("time");
       }
       break;
-    case "join":
-      if (!str(v.room, 32)) return bad("room");
-      if (!str(v.name, 64)) return bad("name");
+    case "set_seat": {
+      if (!str(v.member_key, 64)) return bad("member_key");
+      if (!int(v.seat) || (v.seat as number) > 2) return bad("seat");
+      const s = v.spec;
+      if (!isObj(s)) return bad("spec");
+      if (s.kind === "open" && Object.keys(s).length === 1) break;
+      if (s.kind === "ai" && Object.keys(s).sort().join() === "kind,model" && (s.model === null || str(s.model, 64))) break;
+      return bad("spec");
+    }
+    case "pass_host":
+      if (!str(v.member_key, 64)) return bad("member_key");
+      if (!int(v.to) || (v.to as number) > 1000) return bad("to");
       break;
-    case "resume":
-      if (!str(v.room, 32)) return bad("room");
-      if (!str(v.seat_key, 64)) return bad("seat_key");
+    case "stand":
+    case "start":
+      if (!str(v.member_key, 64)) return bad("member_key");
       break;
     case "act":
     case "nuki":
@@ -125,7 +164,7 @@ export function parseClient(raw: string | Buffer): Parsed {
       if (!str(v.seat_key, 64)) return bad("seat_key");
       for (const k of ["kyoku_idx", "event_idx"]) if (!int(v[k])) return bad(k);
       break;
-    case "start":
+    case "start_ok":
     case "log":
     case "next_kyoku":
     case "back":
