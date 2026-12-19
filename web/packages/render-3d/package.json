@@ -1,0 +1,25 @@
+{
+  "name": "@mj/render-3d",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "3D の卓（GAME_UI §10.3）。D1a：卓の上の枠・カメラ・牌の場所・置き場所の表（計算だけ。Three.js はまだ使わない）。自分の手牌と重ねる表示は @mj/render-2d の DOM をそのまま使う",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@mj/log-types": "workspace:*",
+    "@mj/render-2d": "workspace:*",
+    "@mj/table-model": "workspace:*",
+    "@mj/table-overlay": "workspace:*"
+  },
+  "devDependencies": {
+    "@mj/engine": "workspace:*",
+    "typescript": "5.9.3",
+    "vitest": "3.2.7"
+  }
+}

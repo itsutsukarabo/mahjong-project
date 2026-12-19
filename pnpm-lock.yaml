@@ -248,6 +248,31 @@ importers:
         specifier: 3.2.7
         version: 3.2.7(@types/node@24.19.4)
 
+  web/packages/render-3d:
+    dependencies:
+      '@mj/log-types':
+        specifier: workspace:*
+        version: link:../log-types
+      '@mj/render-2d':
+        specifier: workspace:*
+        version: link:../render-2d
+      '@mj/table-model':
+        specifier: workspace:*
+        version: link:../table-model
+      '@mj/table-overlay':
+        specifier: workspace:*
+        version: link:../table-overlay
+    devDependencies:
+      '@mj/engine':
+        specifier: workspace:*
+        version: link:../engine
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
+      vitest:
+        specifier: 3.2.7
+        version: 3.2.7(@types/node@24.19.4)
+
   web/packages/table-model:
     dependencies:
       '@mj/log-types':

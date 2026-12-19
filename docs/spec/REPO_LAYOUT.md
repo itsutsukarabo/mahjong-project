@@ -23,7 +23,7 @@
 | `python/mjrl/` | RL の学習（D-057）：`model.py`（D-048〜D-050）・`rollout.py`（自己対戦のデータ集め・GAE）・`ppo.py`・`pool.py`（D-052・D-053）・`checkpoint.py`（D-058）・`train.py`・`evaluate.py`（デュプリケート・レーティング・カリキュラムの目安）・`rating.py`（D-054）・`samples.py`（牌譜と注釈）・`plot.py`・`timing.py`・`bench.py`・`gpu_check.py`。`configs/`（1実験1ファイル）、`tests/` |
 | `.github/workflows/` | `ci.yml`（main への push、Ubuntu/Windows の check と、ubuntu の web・mjrl）、`nightly.yml`（差分テスト大規模版）、`web-snapshots.yml`（牌譜再生画面のスナップショットを撮り直す、手で起動） |
 
-それ以外（mj-sim, render-3d, apps/game など）はまだ作っていない。mj-sim の役割（推論待ちの受け渡し口）は今は mj-py の `VecEnv` が持つ（RL_TRAINING §4.1）。
+それ以外（mj-sim, apps/game など）はまだ作っていない（render-3d は D1a の計算だけ：GAME_UI §10.3.7）。mj-sim の役割（推論待ちの受け渡し口）は今は mj-py の `VecEnv` が持つ（RL_TRAINING §4.1）。
 
 ## 1. 全体像
 
@@ -63,7 +63,7 @@ mahjong-project/
 │  │  ├─ credits/             # 画面に出す素材の出どころ（ASSETS.md と突き合わせる）
 │  │  ├─ fonts/               # 同梱の字体（Noto Sans JP、OFL。files/ に字体・使用許諾・出どころ）
 │  │  ├─ render-2d/           # 2D レンダラー（開発者向け：全員の手牌表示）
-│  │  └─ render-3d/           # 3D レンダラー（Three.js）
+│  │  └─ render-3d/           # 3D の卓（GAME_UI §10.3）。D1a は枠・カメラ・牌の場所・置き場所の表の計算だけ。Three.js は D1b から
 │  └─ apps/
 │     ├─ replay/              # 牌譜再生画面（Vite）
 │     ├─ stream/              # 配信画面（OBS ブラウザソース）
