@@ -410,6 +410,7 @@ bash tools/realign.sh [--wip]                               # push の後に、�
 **O4：長いテストの知らせ**：`check.yml` の test の段は出力を `nextest.log` に写し、`python -I -X utf8 tools/ci_groups.py slow-tests nextest.log 60` が 60 秒を超えたテストを長い順に run の要約（Summary）に表で出す。**落とさない**（知らせるだけ）。手元でも `target/check-logs/rust.log` に同じものが使える
 
 **MJ_FULL の nightly**（`nightly.yml` の `mj-full`、ubuntu-24.04、上限 150 分）：`MJ_FULL=1 cargo nextest run --workspace --locked --no-fail-fast --release`。速さのため release で組むが、`CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS`・`CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS` で debug の確かめは付けたまま。組み立ての置き場は check と分ける（`shared-key: mj-full`）。60 秒を超えたテストは要約に出す。MJ_FULL を読まないテストも全部一緒に回る。それまでは MJ_FULL はどこでも回っていなかった（push ごとの CI・check.sh・nightly のどれにも設定がない）
+- 初めての回の時間（nightly 50536086754、2026-12-20 05:29〜06:07 JST、headSha 21f0add）：仕事の全体 37.6 分（上限 150 分の 25%）、そのうちテストの段 37.2 分（nextest の要約 2,158 秒、656 本：655 通過・1 落ち・6 飛ばし、60 秒を超えたもの 11 本）。組み立てを含む前の段は 19 秒。長いテスト：`yaku_dist_oracle` の天鳳三麻 1,567 秒・`yaku_dist_fast_matches_reference` 1,341 秒・`yaku_dist_oracle` の雀魂三麻 870 秒・`f15_obs_values` のフィーバー 630 秒・`obs_x3` 303 秒・`f15_outlook_points` のフィーバー 258 秒（どれも学習・フィーバーの持ち物。4 本ずつ並べるので、全体は最も長い 1 本と合計 ÷ 4 で決まる）。落ちたのは `action_space_wide::every_fever_choice_has_an_id`（MJ_FULL で回ったのはこの回が初めて。原因は 4c5a06e の後で出ない行動が 1 つ増えたこと、2026-12-21 の報告）
 
 MJ_FULL を読むテスト（2026-12-19。足したら行を足す）：
 
