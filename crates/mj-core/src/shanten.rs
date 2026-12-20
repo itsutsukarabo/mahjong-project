@@ -205,6 +205,8 @@ impl ShantenCalc {
     /// 版 2 のための凍結の数え方の待ち：和了の形の決まりのないルールでは、引けない種類も落とさない（[`agari::waits`] のまま）。
     /// 版 2 は D-147 で凍結のため前の数え方のまま。版 3 からは wall::kind_copies の数え方（オーナー 2026-12-20）。
     /// 使うのは [`crate::kyoku::SeatView::good_shape_count`] だけ（凍結の見えない枚数で、使わない種類を引いた手の待ちを数える）
+    /// 学習が動いている間（新②・この後の段も）は、天鳳三麻・雀魂三麻の版 3 の値を変えない。替えるのは段の切れ目で、オーナーが決める
+    /// （OBS_V3_DESIGN §J.6、オーナー 2026-12-21）
     pub fn waits_v2_frozen(&self, hand: &KindCounts, closed: bool) -> u64 {
         match &self.forms {
             None => agari::waits(hand, closed),

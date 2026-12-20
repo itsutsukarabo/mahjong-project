@@ -101,6 +101,10 @@ fn main() {
                     for i in &x3.tile_ids {
                         digest_x3 = fnv(digest_x3, u64::from(*i));
                     }
+                    // 版 3 のモデルも候補の項（cand_x）を読むので、版 3 の指紋にも入れる（版 3 だけ違う道になった時の見張り。オーナー 2026-12-21）
+                    for x in &o3.cand_x {
+                        digest_x3 = fnv(digest_x3, u64::from(x.to_bits()));
+                    }
                 }
                 acts.push((d.seat, bot.choose(k, d)));
             }
