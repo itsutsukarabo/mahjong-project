@@ -1,0 +1,174 @@
+# 新②（CURRICULUM_V2 §2 の表の 2 行目）の設定（オーナー 2026-12-20）。
+# 新① と違う所だけ：出発点（新① の最良、門で置き換わった EMA の重み。Adam は捨てる）、報酬（旧 ①-b と同じ。シャンテンの形の報酬を外す）、
+# 相手（最新 50%・過去 50% のプール、§2）、価値だけの期間（§8.1 の 4）、学習率 1e-4 → 1e-5、エントロピー 0.001 一定、門の量と数（§9.3）、
+# 学習のぶれの帯（§8.1 の 1e-4 の行）、予測の項の効きの見張り（§9.2）。打ち比べ・予測の頭・モデルの形は新① と同じ
+name = "new2"
+purpose = """
+新②：全員 35000 からの 1 局戦（東 1 局、旧 ①-b と同じ）。報酬は局の収支を log で圧縮（旧 ①-b と同じ、reward.stage "1b"）。シャンテンの形の報酬は外す。
+相手は最新 50%・過去 50% のプール。新① の最良（u100 の EMA の重み）から。最初の 20 更新は価値の頭だけ。
+門（§9.3）：25 更新ごとに前の最良（EMA の重み）と 2,200 牌山 × 6 席の並びで ② の報酬（reward_1b）を比べ、3 回続けて有意に勝てなければ終わる（最短 200 更新、最長 1,050 更新）
+"""
+# 最長（オーナー 2026-12-20）
+stop_at_update = 1050
+device = "cuda"
+# 旧のどの実験の種とも重ならない値（新① は 11）
+seed = 12
+# §2：新① の最良（門で置き換わった最良。best.json は u0000100。評価に使った EMA の重みで、models/snap_u0000100.pt と同じ重み）。
+# 最適化器・プール・統計は新しく始める（ppo.init_optimizer_from は使わない：§8.1 の 3、Adam を捨てる）
+init_from = "runs/new1/best.pt"
+
+[env]
+rules = "tenhou-sanma"
+length = "single"
+tables = 512
+# 旧のどの実験の牌山の種とも重ならない値（新① は 20261220）
+seed = 20261221
+reward = "tenhou-sanma-7dan+"
+
+[model]
+# 新① と同じ形（出発点の重みと同じでないと読めない）
+layers = 4
+d_model = 256
+heads = 8
+ff = 1024
+cand_head = true
+cand_hidden = 64
+cand_v2 = true
+cand_kan = true
+predict = true
+predict_v2 = true
+opp_fact_width = 76
+yakuhai_fixed = true
+tenpai_bce = true
+obs_v2 = false
+obs_v3 = true
+han_step_head = true
+call_terms_v3 = true
+
+[ppo]
+steps_per_update = 128
+minibatch = 512
+epochs = 2
+length_grouped = true
+adv_norm = "batch"
+gamma = 0.995
+lam = 0.95
+clip = 0.2
+call_ent_coef = 0.0
+# §8.1 の 4：報酬が変わる段なので、最初の 20 更新は幹と方策の頭を止めて価値の頭だけを学ぶ（u1〜u20）
+value_only_updates = 20
+# §8.1：前の重みから 1e-4。価値だけの期間の後、10 更新でウォームアップ（u21〜u30）、u200 で 1e-5 まで下げきり、以後は下限のまま（最長 1,050 まで）。
+# total_updates は価値だけの期間を含めない方策の更新の数（config.py の PpoCfg、ppo.schedule）。3/4 ＝ 180 方策の更新 ＝ 価値だけの 20 を足して u200。
+# 下げきる所（u200）を門の最短 gate_min_updates 200 にそろえた（新① と同じ決め方。オーナー 2026-12-20）
+schedule_form = "warmup_floor"
+lr = 1e-4
+lr_final = 1e-5
+warmup_updates = 10
+total_updates = 240
+decay_frac = 0.75
+# エントロピー 0.001 一定（オーナー 2026-12-20。ent_decay_end 0 で ent_coef のまま）
+ent_coef = 0.001
+ent_coef_final = 0.001
+ent_hold = 0
+ent_decay_end = 0
+# §8.1 の表の 1e-4 の帯。判定は価値だけの期間とウォームアップの後の更新 30〜70 の中央値（オーナー 2026-12-20）。
+# band_from・band_to は方策の更新の番号（価値だけの期間を除いて 0 から）で数える：10〜50 ＝ stats の update 31〜71（ウォームアップの最後の u30 の次から）
+kl_band = [0.0004, 0.0048]
+clip_band = [0.0035, 0.042]
+band_from = 10
+band_to = 50
+
+[reward]
+# 旧 ①-b と同じ：局の収支（局の始めと終わりの持ち点の差）÷ 1 万点を log1p で縮める
+stage = "1b"
+stage_name = "新②"
+b_source = "score_delta"
+score_scale = 10000.0
+# シャンテンの形の報酬を外す（§2）
+shanten_coef = 0.0
+
+[pool]
+# §2：最新 50%・過去 50% のプール（旧 ①-b の s1b5 と同じ形）
+self_only = false
+latest_frac = 0.5
+n = 10
+save_every = 50
+decay = 0.8
+
+[ckpt]
+every = 10
+keep = 3
+# 評価ごとの EMA の重みの写し（門の 25 更新ごと。立直の内訳の回し直しなどの見張りに使う。1 つ約 19 MB）
+model_snapshots = [25, 50, 75, 100, 125, 150, 175, 200, 225, 250, 275, 300, 325, 350, 375, 400, 425, 450, 475, 500,
+  525, 550, 575, 600, 625, 650, 675, 700, 725, 750, 775, 800, 825, 850, 875, 900, 925, 950, 975, 1000, 1025, 1050]
+
+[samples]
+every = 10
+fresh_half = true
+games = 2
+games_sample = 2
+games_greedy = 4
+
+[eval]
+every = 25
+# §9.3：2,200 牌山 × 6 席の並び（δ 0.015、② の報酬の sd 0.25）
+walls = 2200
+duplicate = true
+memorials = 0
+gate = "vs_past_best"
+adopt = "significant"
+gate_streak = 3
+# §9.3：② は最短 200 更新（学習率の下げきる u200 にそろえた）
+gate_min_updates = 200
+stop_training_on_gate = true
+# §8.2・§13.6：評価だけ EMA、①② は 0.9
+ema_decay = 0.9
+light_every = 0
+predict_games = 400
+behavior_games = 600
+
+[predict_loss]
+# 新① と同じ
+winner = 0.05
+delta = 0.05
+outcome_every = 8
+outcome_buffer_updates = 4
+outcome_rows_per_update = 16000
+branch_per_update = 0.05
+win_class = 0.05
+han_step = 0.05
+
+[recheck]
+# 新① と同じ（§7）
+enabled = true
+selection = "uniform"
+per_update = 250
+frac = 0.001
+cands = "all"
+call_pairs = true
+strength = "single"
+reps = 4
+target_center = "now"
+weight_once = true
+target_form = "linear"
+spread = true
+rows_per_minibatch = 32
+coef = 1.0
+max_per_step = 16
+
+[watch]
+# §9.2：予測の項の効き（毎更新 stats.jsonl の watch.term_effect。u50 ごとに集める。新② の終わりに 2% 以上が目安、オーナー 2026-12-20）。測るだけ
+term_effect = true
+
+[gpu]
+# 新① と同じ（D-138）
+memory_fraction = 0.39
+eval_memory_fraction = 0.1
+alloc_conf = "expandable_segments:True"
+grad_checkpoint = true
+
+[aux]
+opp_hand = 0.3
+opp_shanten = 0.3
+opp_tenpai = 0.3
+opp_waits = 0.3
