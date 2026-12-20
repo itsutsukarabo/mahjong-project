@@ -19,6 +19,7 @@ use mj_core::game::{Game, TableState, WallSource};
 use mj_core::rules::Rules;
 use mj_features::obs::{EVENT_FIELDS, Observer};
 use mj_features::reward::{Preset, RewardSpec};
+use mj_features::wide::{is_wide, wide_action_to_id, wide_id_to_action};
 use mj_features::{ActionId, NUM_ACTIONS, action_to_id, id_to_action};
 use rayon::prelude::*;
 use std::cell::RefCell;
@@ -174,7 +175,7 @@ pub struct Batch {
     pub events_len: Vec<i32>,
     /// イベント列が上限を超えた行（D-045）
     pub events_overflow: Vec<bool>,
-    /// 行 × 325
+    /// 行 × 行動の数（[`VecEnv::num_actions`]：ふつうのルールは 325、広い卓〔フィーバー〕は 370）
     pub mask: Vec<bool>,
     /// 行 × critic の次元
     pub critic: Vec<f32>,
@@ -198,6 +199,8 @@ pub struct Batch {
     pub opp_facts_ext: Vec<f32>,
     /// D-151：行 × `TABLE_FACTS`（卓の見えている事実）
     pub table_facts: Vec<f32>,
+    /// F1-5b：行 × `FEVER_X`（広い卓だけ。ほかは空）
+    pub fever_x: Vec<f32>,
     /// OBS_V2（`obs_x` のときだけ）：行 × `STATE_X`・行 × max_events（`events` と同じ位置、足りない分は 0）・行 × `TILE_X`・行 × `ACT_X`
     pub state_x: Vec<f32>,
     pub events_x: Vec<i16>,
@@ -621,6 +624,8 @@ struct Row {
     opp_facts: Vec<f32>,
     opp_facts_ext: Vec<f32>,
     table_facts: Vec<f32>,
+    /// F1-5b：広い卓だけ（ほかは空）
+    fever_x: Vec<f32>,
     /// OBS_V2（`obs_x` のときだけ。ほかは None）
     x: Option<mj_features::obs::ObservationX>,
     /// 版 3（その席が版 3 のときだけ）
@@ -750,6 +755,9 @@ pub struct VecEnv {
     vers: [bool; 2],
     /// 版 3 の `tile_x3` の行の欄の数・`act_x3` の枠の数
     x3_shape: (usize, usize),
+    /// 広い卓（フィーバーなど、`mj_features::wide`）か：行動の番号は 370（325〜369 は ACTION_SPACE §7）、`cand_x`・`cand_waits` は広い幅、
+    /// `fever_x` を返す。CURRICULUM_V2 §17.2、オーナー 2026-12-21（ふつうのルールは今までと 1 ビットも変えない）
+    wide: bool,
 }
 
 /// 席ごとの版がないときの足した配列の版
@@ -881,6 +889,7 @@ impl VecEnv {
             timing: Timing::default(),
             vers: [has_ver(&cfg, 2), has_ver(&cfg, 3)],
             x3_shape: (obs.tile_x3_per(), obs.act_x3_slots()),
+            wide: is_wide(&cfg.rules),
             cfg,
         };
         let mut fin = Vec::new();
@@ -891,6 +900,63 @@ impl VecEnv {
 
     pub fn policy_dim(&self) -> usize {
         self.policy_dim
+    }
+
+    /// 広い卓か（[`is_wide`]）
+    pub fn wide(&self) -> bool {
+        self.wide
+    }
+
+    /// 行動の数（合法手マスクの幅・方策の出力の幅）：ふつうのルールは 325、広い卓は 370（`mj_features::wide::num_actions`）
+    pub fn num_actions(&self) -> usize {
+        mj_features::wide::num_actions(&self.cfg.rules)
+    }
+
+    /// `cand_x` の幅（広い卓は `CAND_X_WIDE`）
+    pub fn cand_x_dim(&self) -> usize {
+        if self.wide {
+            mj_features::obs::CAND_X_WIDE
+        } else {
+            mj_features::obs::CAND_X
+        }
+    }
+
+    /// `cand_waits` の幅（広い卓は `CAND_WAIT_SLOTS_WIDE`）
+    pub fn cand_wait_slots(&self) -> usize {
+        if self.wide {
+            mj_features::obs::CAND_WAIT_SLOTS_WIDE
+        } else {
+            mj_features::obs::CAND_WAIT_SLOTS
+        }
+    }
+
+    /// 行動の番号 → 行動（この卓の番号の表。範囲の外は None）
+    pub fn decode_action(&self, a: i64) -> Option<Action> {
+        if !(0..self.num_actions() as i64).contains(&a) {
+            return None;
+        }
+        let id = ActionId(a as u16);
+        Some(if self.wide {
+            wide_id_to_action(id)
+        } else {
+            id_to_action(id)
+        })
+    }
+
+    /// 行動 → 行動の番号（この卓の番号の表）
+    pub fn encode_action(&self, a: &Action) -> Option<ActionId> {
+        if self.wide {
+            wide_action_to_id(a)
+        } else {
+            action_to_id(a)
+        }
+    }
+
+    /// 行動の名前（番号の順。この卓の番号の表）
+    pub fn action_names(&self) -> Vec<String> {
+        (0..self.num_actions() as i64)
+            .map(|i| self.decode_action(i).expect("in range").to_string())
+            .collect()
     }
 
     pub fn rules_ext(&self) -> &[f32] {
@@ -1023,13 +1089,12 @@ impl VecEnv {
             .ok_or(EnvError::UnknownDecision(decision_id))?;
         let mut forced = Vec::with_capacity(actions.len());
         for &a in actions {
-            if !(0..NUM_ACTIONS as i64).contains(&a) {
+            let Some(act) = self.decode_action(a) else {
                 return Err(EnvError::BadAction {
                     decision_id,
                     action: a,
                 });
-            }
-            let act = id_to_action(ActionId(a as u16));
+            };
             if !self.tables[ti].pending[pi].choices.contains(&act) {
                 return Err(EnvError::IllegalAction {
                     decision_id,
@@ -1044,13 +1109,14 @@ impl VecEnv {
                 if a < 0 {
                     continue;
                 }
-                if a >= NUM_ACTIONS as i64 || !matches!(forced[ci], Action::Pon(..)) {
+                let then = self.decode_action(a);
+                if then.is_none() || !matches!(forced[ci], Action::Pon(..)) {
                     return Err(EnvError::BadAction {
                         decision_id,
                         action: a,
                     });
                 }
-                follow[ci] = Some(id_to_action(ActionId(a as u16)));
+                follow[ci] = then;
             }
         }
         let seat = self.tables[ti].pending[pi].seat;
@@ -1140,13 +1206,12 @@ impl VecEnv {
                     .map(|pi| (ti, pi))
             })
             .ok_or(EnvError::UnknownDecision(decision_id))?;
-        if !(0..NUM_ACTIONS as i64).contains(&action) {
+        let Some(act) = self.decode_action(action) else {
             return Err(EnvError::BadAction {
                 decision_id,
                 action,
             });
-        }
-        let act = id_to_action(ActionId(action as u16));
+        };
         let parent = &self.tables[ti];
         let seat = parent.pending[pi].seat;
         if !parent.pending[pi].choices.contains(&act) {
@@ -1268,7 +1333,7 @@ impl VecEnv {
                     .map_or(0, |l| l.waits),
                 _ => continue,
             };
-            let id = i64::from(action_to_id(a).expect("id").0);
+            let id = i64::from(self.encode_action(a).expect("id").0);
             out.push((
                 id,
                 waits,
@@ -1309,7 +1374,9 @@ impl VecEnv {
             let a = with_worker(&self.cfg.rules, &self.rules_key, |_, bot| {
                 bot.choose(k, &dec)
             });
-            out.push(i64::from(action_to_id(&a).expect("bot action has an id").0));
+            out.push(i64::from(
+                self.encode_action(&a).expect("bot action has an id").0,
+            ));
         }
         Ok(out)
     }
@@ -1330,13 +1397,12 @@ impl VecEnv {
             .collect();
         for (&d, &a) in decision_ids.iter().zip(actions) {
             let &(ti, pi) = by_id.get(&d).ok_or(EnvError::UnknownDecision(d))?;
-            if !(0..NUM_ACTIONS as i64).contains(&a) {
+            let Some(act) = self.decode_action(a) else {
                 return Err(EnvError::BadAction {
                     decision_id: d,
                     action: a,
                 });
-            }
-            let act = id_to_action(ActionId(a as u16));
+            };
             if !self.tables[ti].pending[pi].choices.contains(&act) {
                 return Err(EnvError::IllegalAction {
                     decision_id: d,
@@ -1582,6 +1648,7 @@ impl VecEnv {
             b.opp_facts.extend(&r.opp_facts);
             b.opp_facts_ext.extend(&r.opp_facts_ext);
             b.table_facts.extend(&r.table_facts);
+            b.fever_x.extend(&r.fever_x);
             let [v2, v3] = self.vers;
             if v2 {
                 match &r.x {
@@ -1990,7 +2057,11 @@ fn rows_of(cfg: &EnvConfig, key: &str, t: &Table, pos: usize) -> Vec<Row> {
                 let debug = cfg
                     .debug_obs
                     .then(|| debug_row(&cfg.rules, k, p.seat, &p.choices));
-                debug_assert!(p.choices.iter().all(|a| action_to_id(a).is_some()));
+                debug_assert!(p.choices.iter().all(|a| if is_wide(&cfg.rules) {
+                    wide_action_to_id(a).is_some()
+                } else {
+                    action_to_id(a).is_some()
+                }));
                 let ron_by: [u64; 3] = std::array::from_fn(|i| {
                     let o = i as u8 + 1;
                     if o < n {
@@ -2023,6 +2094,7 @@ fn rows_of(cfg: &EnvConfig, key: &str, t: &Table, pos: usize) -> Vec<Row> {
                     opp_facts: o.opp_facts,
                     opp_facts_ext: o.opp_facts_ext,
                     table_facts: o.table_facts,
+                    fever_x: o.fever_x,
                     x,
                     x3,
                     ron_by,
@@ -2614,5 +2686,94 @@ mod tests {
             assert_eq!(f.bots, spec.bots);
             assert_eq!(f.stats.iter().map(|s| s.kyokus).sum::<u32>(), 3);
         }
+    }
+
+    /// CURRICULUM_V2 §17.2（オーナー 2026-12-21）：広い卓（フィーバー三麻、1 局戦）の環境。行動の数は 370、合法手マスクの幅・
+    /// 番号の行き来（番号 → 行動 → 番号）・`fever_x`・`cand_x`・`cand_waits` の幅、足した番号（325〜）の行動を実際に打てること、
+    /// フィーバーの① の報酬のもと（`hora` ＋ `exhaustive_tenpai`）が牌譜のイベントから数えた値と同じこと
+    #[test]
+    fn fever_tables_use_the_wide_action_ids() {
+        let mut env = VecEnv::new(EnvConfig {
+            threads: 2,
+            record_logs: true,
+            obs_x3: true,
+            ..EnvConfig::new(
+                presets::fever_sanma(),
+                6,
+                41,
+                RewardSpec::parse("tenhou-sanma-7dan+").unwrap(),
+            )
+        });
+        assert!(env.wide());
+        let na = env.num_actions();
+        assert_eq!(na, mj_features::wide::NUM_ACTIONS_WIDE);
+        assert_eq!(na, 370);
+        let names = env.action_names();
+        assert_eq!(names.len(), 370);
+        for i in 0..na as i64 {
+            let a = env.decode_action(i).unwrap();
+            assert_eq!(i64::from(env.encode_action(&a).unwrap().0), i, "{a}");
+        }
+        assert!(env.decode_action(na as i64).is_none());
+        let mut b = env.observe();
+        let (mut wide_chosen, mut finished, mut rng) = (0usize, Vec::new(), 12345u64);
+        for _ in 0..4000 {
+            let n = b.decision_id.len();
+            assert_eq!(b.mask.len(), n * na);
+            assert_eq!(b.fever_x.len(), n * mj_features::obs::FEVER_X);
+            assert_eq!(b.cand_x.len(), n * mj_features::obs::CAND_X_WIDE);
+            assert_eq!(
+                b.cand_waits.len(),
+                n * mj_features::obs::CAND_WAIT_SLOTS_WIDE
+            );
+            let acts: Vec<i64> = (0..n)
+                .map(|i| {
+                    let legal: Vec<usize> = (0..na).filter(|&a| b.mask[i * na + a]).collect();
+                    rng = rng
+                        .wrapping_mul(6364136223846793005)
+                        .wrapping_add(1442695040888963407);
+                    legal[(rng >> 33) as usize % legal.len()] as i64
+                })
+                .collect();
+            wide_chosen += acts.iter().filter(|&&a| a >= NUM_ACTIONS as i64).count();
+            b = env.step(&b.decision_id.clone(), &acts).unwrap();
+            finished.extend(b.finished.iter().cloned());
+        }
+        assert!(wide_chosen > 0, "no action with a wide id was played");
+        assert!(finished.len() >= 20, "{} games", finished.len());
+        let mut saw_fever_win = false;
+        for f in &finished {
+            let (mut hora, mut tenpai) = (vec![0u32; 3], vec![0u32; 3]);
+            for line in f.log_jsonl.as_deref().unwrap().lines() {
+                let e: serde_json::Value = serde_json::from_str(line).unwrap();
+                match e["type"].as_str() {
+                    Some("hora") => hora[e["actor"].as_u64().unwrap() as usize] += 1,
+                    Some("ryukyoku")
+                        if matches!(
+                            e["reason"].as_str(),
+                            Some("exhaustive" | "nagashi_mangan" | "nagashi_yakuman")
+                        ) =>
+                    {
+                        for (s, t) in e["tenpai"].as_array().unwrap().iter().enumerate() {
+                            tenpai[s] += u32::from(t.as_bool().unwrap());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            saw_fever_win |= hora.iter().any(|&h| h >= 2);
+            for s in 0..3 {
+                assert_eq!(f.stats[s].hora, hora[s], "game {} seat {s}", f.game_id);
+                assert_eq!(
+                    f.stats[s].exhaustive_tenpai, tenpai[s],
+                    "game {} seat {s}",
+                    f.game_id
+                );
+            }
+        }
+        eprintln!(
+            "fever tables: {} games, wide ids chosen {wide_chosen}, fever multi-win seen {saw_fever_win}",
+            finished.len()
+        );
     }
 }

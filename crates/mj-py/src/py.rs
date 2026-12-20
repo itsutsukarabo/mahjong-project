@@ -82,7 +82,7 @@ fn to_py<'py>(
     d.set_item("branch_of", Array1::from(b.branch_of).into_pyarray(py))?;
     d.set_item(
         "cand_waits",
-        Array2::from_shape_vec((n, mj_features::obs::CAND_WAIT_SLOTS), b.cand_waits)
+        Array2::from_shape_vec((n, inner.cand_wait_slots()), b.cand_waits)
             .map_err(err)?
             .into_pyarray(py),
     )?;
@@ -118,6 +118,15 @@ fn to_py<'py>(
             .map_err(err)?
             .into_pyarray(py),
     )?;
+    // F1-5b：広い卓（フィーバー）だけ `fever_x`（ほかはキーを出さない：今までの行の欄の一覧を変えない）
+    if inner.wide() {
+        d.set_item(
+            "fever_x",
+            Array2::from_shape_vec((n, mj_features::obs::FEVER_X), b.fever_x)
+                .map_err(err)?
+                .into_pyarray(py),
+        )?;
+    }
     d.set_item(
         "label_ron_by",
         Array3::from_shape_vec((n, 3, 34), b.ron_by)
@@ -167,7 +176,7 @@ fn to_py<'py>(
     )?;
     d.set_item(
         "mask",
-        Array2::from_shape_vec((n, NUM_ACTIONS), b.mask)
+        Array2::from_shape_vec((n, inner.num_actions()), b.mask)
             .map_err(err)?
             .into_pyarray(py),
     )?;
@@ -185,7 +194,7 @@ fn to_py<'py>(
     )?;
     d.set_item(
         "cand_x",
-        Array2::from_shape_vec((n, mj_features::obs::CAND_X), b.cand_x)
+        Array2::from_shape_vec((n, inner.cand_x_dim()), b.cand_x)
             .map_err(err)?
             .into_pyarray(py),
     )?;
@@ -551,9 +560,11 @@ impl VecEnv {
                 _ => return Err(PyValueError::new_err("obs_x must be a bool, 2 or 3")),
             },
         };
-        if rules.fever.enabled() {
+        // 広い卓（フィーバーなど）は、行動の番号 370・`fever_x`・版 3 の広い形で返す（CURRICULUM_V2 §17.2、オーナー 2026-12-21）。
+        // 版 2 の足した配列は広い卓の形を返さない（版 3 を使う）
+        if mj_features::wide::is_wide(&rules) && ver == 2 {
             return Err(PyValueError::new_err(
-                "fever rules are not supported by the environment yet (no observation and action ids; FEVER_RULES_PLAN §15.3)",
+                "obs_x version 2 does not support wide tables (fever); use obs_x=3",
             ));
         }
         let reward = RewardSpec::parse(reward)
@@ -767,7 +778,7 @@ impl VecEnv {
     /// 打牌・ポン・見送りの候補ごとの特徴の次元（`cand_x`、D-083・D-084・D-087）
     #[getter]
     fn cand_x_dim(&self) -> usize {
-        mj_features::obs::CAND_X
+        self.inner.cand_x_dim()
     }
 
     /// OBS_V2：足した配列の形（`obs_x` のとき `observe`・`step` が返す）：(state_x, tile_x の牌の番号の数, 牌ごとの欄, act_x の枠, 枠ごとの欄)
@@ -838,9 +849,21 @@ impl VecEnv {
         self.inner.is_done()
     }
 
+    /// 行動の数（ふつうのルールは 325、広い卓〔フィーバー〕は 370）
     #[getter]
     fn num_actions(&self) -> usize {
-        NUM_ACTIONS
+        self.inner.num_actions()
+    }
+
+    /// 広い卓か（`mj_features::wide::is_wide`）
+    #[getter]
+    fn wide(&self) -> bool {
+        self.inner.wide()
+    }
+
+    /// この環境の行動の名前（番号の順。広い卓は 370 個。ふつうのルールは `action_names()` と同じ）
+    fn env_action_names(&self) -> Vec<String> {
+        self.inner.action_names()
     }
 
     fn observe<'py>(&mut self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
