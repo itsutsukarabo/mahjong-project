@@ -562,6 +562,12 @@ impl VecEnv {
         };
         // 広い卓（フィーバーなど）は、行動の番号 370・`fever_x`・版 3 の広い形で返す（CURRICULUM_V2 §17.2、オーナー 2026-12-21）。
         // 版 2 の足した配列は広い卓の形を返さない（版 3 を使う）
+        if rules.fever.enabled() && !mj_features::wide::is_wide(&rules) {
+            // フィーバーの情報（`fever_x`）は広い卓の観測だけにある
+            return Err(PyValueError::new_err(
+                "fever rules without the wide tile set are not supported by the environment (no fever_x)",
+            ));
+        }
         if mj_features::wide::is_wide(&rules) && ver == 2 {
             return Err(PyValueError::new_err(
                 "obs_x version 2 does not support wide tables (fever); use obs_x=3",
