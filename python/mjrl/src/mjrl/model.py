@@ -66,6 +66,9 @@ class Dims:
     tile_x3_per: int = 0
     act_x3_slots: int = 0
     act_x3_per: int = 0
+    # 行動の数（方策の出力・合法手マスクの幅。mj-py の VecEnv.num_actions：ふつうのルールは 325、広い卓〔フィーバー〕は 370。
+    # CURRICULUM_V2 §17.2、オーナー 2026-12-21）。チェックポイントの dims に残る（この欄のない古いチェックポイントは 325）
+    num_actions: int = NUM_ACTIONS
 
 
 @dataclass
@@ -112,7 +115,10 @@ class MjModel(nn.Module):
         )
         self.encoder = nn.TransformerEncoder(layer, cfg.layers, enable_nested_tensor=False)
         self.norm = nn.LayerNorm(d)
-        self.policy_head = mlp(d, d, NUM_ACTIONS)
+        if dims.num_actions != NUM_ACTIONS:
+            # 広い卓の番号表（370）で使う候補・枠の表（cand_tables など）はまだ広い形にしていない（作業中、CURRICULUM_V2 §17.2）
+            raise NotImplementedError(f"num_actions {dims.num_actions}: wide action tables are not wired in the model yet")
+        self.policy_head = mlp(d, d, dims.num_actions)
         self.critic_in = mlp(dims.critic, cfg.critic_hidden, cfg.critic_hidden)
         self.value_head = mlp(d + cfg.critic_hidden, d, 1)
         self.hand_head = nn.Linear(d, 3 * NUM_KINDS * 5)
@@ -700,6 +706,7 @@ def dims_of(env) -> Dims:
     return Dims(
         policy=env.policy_dim, critic=env.critic_dim, max_events=env.max_events,
         cand_offset=off["discard_candidates"], hand_offset=off["hand"], cand_x=env.cand_x_dim,
+        num_actions=getattr(env, "num_actions", NUM_ACTIONS),
         **({"state_x": xd[0], "tile_x_tiles": xd[1], "tile_x_per": xd[2], "act_x_slots": xd[3], "act_x_per": xd[4]} if xd else {}),
         **({"state_x3": x3[0], "tile_x3_rows": x3[1], "tile_x3_per": x3[2], "act_x3_slots": x3[3], "act_x3_per": x3[4]} if x3 else {}),
     )
