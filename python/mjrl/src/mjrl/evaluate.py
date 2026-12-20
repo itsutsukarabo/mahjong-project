@@ -52,6 +52,8 @@ METRICS = (
     "reward_1b",
     # D-128：② の報酬（①-b の報酬の形 ＋ 席の段位のプリセットの順位点を正規化したもの）
     "reward_2",
+    # CURRICULUM_V2 §17.2：フィーバーの① の報酬（和了の回数 ＋ 荒牌流局で聴牌なら 1）の局あたり
+    "fever_reward",
 )
 # D-055 の「極端な値」：この範囲の外なら報酬の抜け道の兆候
 EXTREME = {"deal_in_rate": (0.005, 0.6), "call_rate": (0.005, 0.95), "riichi_rate": (0.005, 0.9)}
@@ -157,6 +159,7 @@ def summarize(fins: list[dict], opps: list[Player], walls: int, arr, nseat: int)
                     acc["reward"][side].append(f["rewards_normalized"][s])
                     acc["reward_1b"][side].append(math.copysign(math.log1p(abs(st["score_delta"][s]) / 10000.0), st["score_delta"][s]))
                     acc["reward_2"][side].append(f["rewards_normalized"][s])  # D-135：② の報酬（reward と同じ値。D-132 の鍵の名前として残す）
+                    acc["fever_reward"][side].append((st["hora"][s] + st["exhaustive_tenpai"][s]) / k)
                     sd = "a" if pat[s] else "b"
                     for c in COUNTS:
                         counts[sd][c] += st[c][s]
@@ -213,7 +216,7 @@ def significant(m: dict) -> bool:
 
 
 # CURRICULUM_V2 §9.3：門で比べる量（段ごと）。新① は和了率、新② は ② の報酬（局の収支を log で圧縮、評価の reward_1b）
-GATE_METRIC = {"1a": "hora_rate", "1b": "reward_1b"}
+GATE_METRIC = {"1a": "hora_rate", "1b": "reward_1b", "f1": "fever_reward"}
 
 
 def gate_of(best_name: str | None, metric: str, res: dict) -> dict:
@@ -322,7 +325,7 @@ class Evaluator:
             if cfg.eval.gate != "vs_past_best" or cfg.reward.stage not in GATE_METRIC or cfg.eval.adopt != "significant":
                 raise ValueError(f"eval.gate = {cfg.eval.gate!r} needs 'vs_past_best', reward.stage in {sorted(GATE_METRIC)} and eval.adopt = 'significant'")
             self.key = GATE_METRIC[cfg.reward.stage]
-        self.growth_key = {"1a": "hora_rate", "1b": "reward_1b", "2": "reward_2"}.get(cfg.reward.stage, "reward")
+        self.growth_key = {"1a": "hora_rate", "1b": "reward_1b", "2": "reward_2", "f1": "fever_reward"}.get(cfg.reward.stage, "reward")
         self.modes = list(cfg.eval.modes)
         self.primary = cfg.eval.rating_mode
         if self.primary not in self.modes:
@@ -605,7 +608,7 @@ class Evaluator:
             cond["min_updates_done"] = row["update"] >= ev.gate_min_updates
             cond["gate_streak_needed"] = ev.gate_streak
             reached = cond["no_win_streak"] >= ev.gate_streak and cond["min_updates_done"]
-            target = {"1a": "1b", "1b": "2"}[stage]
+            target = {"1a": "1b", "1b": "2", "f1": "f2"}[stage]
         elif stage == "1a":
             # D-060：RuleBot の和了率を上回ることは目安から外した（参考として記録だけする）
             cond["hora_above_rulebot"] = significant(rb["hora_rate"])

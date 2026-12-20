@@ -194,7 +194,8 @@ class PredictLossCfg:
 
 @dataclass
 class RewardCfg:
-    # 1a：和了 = +1（D-051）。1b：局収支（±打点 ÷ score_scale を log1p で縮める）。2・3 は次の段で作る
+    # 1a：和了 = +1（D-051）。1b：局収支（±打点 ÷ score_scale を log1p で縮める）。2・3 は次の段で作る。
+    # f1：フィーバーの①（和了の回数 ＋ 荒牌流局で聴牌なら 1。CURRICULUM_V2 §17.2）
     stage: str = "1a"
     # 段の名前（CURRICULUM_V2 の新①〜⑨。オーナー 2026-12-19 の案 S1）：画面・記録に出す名前。stage（報酬の段の鍵）とは別。
     # 空なら書かない（旧の実験。配信は stage から今の stageLabel で出す）。stats.jsonl・curriculum.jsonl・eval.jsonl・チェックポイントに入る

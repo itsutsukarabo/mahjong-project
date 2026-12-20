@@ -734,6 +734,11 @@ def terminal_reward(rc, fa: dict[str, np.ndarray]) -> np.ndarray:
     if rc.stage == "1a":
         # 和了 = +1（ダブロンの両者もそれぞれ +1。D-051）
         return fa["hora"].astype(np.float64)
+    if rc.stage == "f1":
+        # フィーバーの①（CURRICULUM_V2 §17.2、オーナー 2026-12-21）：局の報酬 ＝ 和了の回数 ＋（荒牌流局で聴牌なら 1）。1 局戦なので対局 = 局。
+        # hora はフィーバーで続く和了も 1 回ずつ数える（mj-bots の SeatStats）。exhaustive_tenpai は荒牌流局（流しを含む）で聴牌の席。途中流局は 0。
+        # 放銃・点数・フィーバー立直そのものは入れない。シャンテンの形の報酬は reward.shanten_coef（新① と同じ）
+        return (fa["hora"] + fa["exhaustive_tenpai"]).astype(np.float64)
     if rc.stage == "1b":
         # 局収支：sign(v) · log1p(|v| / score_scale)（02_RL_DESIGN ①-b、RL_TRAINING §2.3）。1局戦なので対局 = 局
         if rc.b_source not in ("hora_delta", "score_delta"):

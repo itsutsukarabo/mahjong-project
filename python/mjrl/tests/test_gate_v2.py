@@ -13,7 +13,8 @@ from mjrl.stats import JsonlLog, read_jsonl
 
 
 def test_metric_per_stage_follows_section_9_3():
-    assert GATE_METRIC == {"1a": "hora_rate", "1b": "reward_1b"}
+    # f1：フィーバーの①（CURRICULUM_V2 §17.2、オーナー 2026-12-21）
+    assert GATE_METRIC == {"1a": "hora_rate", "1b": "reward_1b", "f1": "fever_reward"}
 
 
 def test_gate_of():
