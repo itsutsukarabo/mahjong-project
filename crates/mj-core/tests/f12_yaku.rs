@@ -373,3 +373,33 @@ fn the_engine_wins_kokushi_with_7m_as_9m() {
         "{y:?}"
     );
 }
+
+/// 牌の種類だけで決まる役満（字一色・清老頭・緑一色）は、4 枚使いの七対子の形でも認める（オーナー 2026-12-21、FEVER_RULES_PLAN §27.4）。
+/// 面子の形で決まる役満（四暗刻など）は、今までどおり七対子の形では認めない
+#[test]
+fn chiitoi_with_quads_can_be_ryuuiisou_or_chinroutou() {
+    let f = fever();
+    // 緑一色：22 33 44 6666 88s 發發
+    let g = Win::new(&f, "2s 2s 3s 3s 4s 4s 6s 6s 6s 6s 8s 8s F F", "F")
+        .eval()
+        .unwrap();
+    assert_eq!(yakuman(&g), vec![Yaku::Ryuuiisou], "{:?}", g.yaku);
+    // 清老頭：7m の 4 枚を 9m と読む（1p1p 9p9p 1s1s1s1s 9s9s 7m7m7m7m）
+    let c = Win::new(&f, "1p 1p 9p 9p 1s 1s 1s 1s 9s 9s 7m 7m 7m 7m", "9s")
+        .eval()
+        .unwrap();
+    assert_eq!(yakuman(&c), vec![Yaku::Chinroutou], "{:?}", c.yaku);
+    // 7m の対子を 9m と読む清老頭（1p1p1p1p 9p9p9p9p 1s1s 9s9s 7m7m）
+    let c2 = Win::new(&f, "1p 1p 1p 1p 9p 9p 9p 9p 1s 1s 9s 9s 7m 7m", "7m")
+        .eval()
+        .unwrap();
+    assert_eq!(yakuman(&c2), vec![Yaku::Chinroutou], "{:?}", c2.yaku);
+    // 4 枚使いの七対子のないルールでは、同じ手は和了の形でない（緑一色も生まれない）
+    let r0 = fever_with("[yaku]\nchiitoi_quads = 0\nextra_yakuman = []");
+    assert!(
+        Win::new(&r0, "2s 2s 3s 3s 4s 4s 6s 6s 6s 6s 8s 8s F F", "F")
+            .eval()
+            .is_none(),
+        "4 枚使いの七対子のないルールでは和了の形でない"
+    );
+}

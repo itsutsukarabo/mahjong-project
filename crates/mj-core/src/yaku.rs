@@ -1090,11 +1090,26 @@ impl<'a, 'b> Ctx<'a, 'b> {
         {
             found.push(ym(Yaku::ManzuHonitsu, 1));
         }
-        if !agari::is_standard_agari(&w.hand) {
-            // 七対子形（字一色だけがありうる）
+        // 牌の種類だけで決まる役満（字一色・清老頭・緑一色）。七対子の形でも認める
+        // （清老頭・緑一色の七対子は、4 枚使いの七対子のあるルールでだけ生まれる。オーナー 2026-12-21、FEVER_RULES_PLAN §27.4）
+        const GREEN: [usize; 6] = [19, 20, 21, 23, 25, HATSU]; // 2s 3s 4s 6s 8s 發
+        let by_kinds = |found: &mut Vec<YakuItem>| {
             if kinds.iter().all(|&k| k >= 27) {
                 found.push(ym(Yaku::Tsuuiisou, 1));
             }
+            if kinds
+                .iter()
+                .all(|&k| k < 27 && (k.is_multiple_of(9) || k % 9 == 8))
+            {
+                found.push(ym(Yaku::Chinroutou, 1));
+            }
+            if kinds.iter().all(|k| GREEN.contains(k)) {
+                found.push(ym(Yaku::Ryuuiisou, 1));
+            }
+        };
+        if !agari::is_standard_agari(&w.hand) {
+            // 七対子形（面子の形で決まる役満はない）
+            by_kinds(&mut found);
             return found;
         }
         // 7 の三色同刻（分解ごと。副露の刻子・槓子も、Q-B8）
@@ -1117,19 +1132,7 @@ impl<'a, 'b> Ctx<'a, 'b> {
             }
         }
         // 形によらない役満
-        if kinds.iter().all(|&k| k >= 27) {
-            found.push(ym(Yaku::Tsuuiisou, 1));
-        }
-        if kinds
-            .iter()
-            .all(|&k| k < 27 && (k.is_multiple_of(9) || k % 9 == 8))
-        {
-            found.push(ym(Yaku::Chinroutou, 1));
-        }
-        const GREEN: [usize; 6] = [19, 20, 21, 23, 25, HATSU]; // 2s 3s 4s 6s 8s 發
-        if kinds.iter().all(|k| GREEN.contains(k)) {
-            found.push(ym(Yaku::Ryuuiisou, 1));
-        }
+        by_kinds(&mut found);
         if w.sets.iter().filter(|s| s.is_kan()).count() == 4 {
             found.push(ym(Yaku::Suukantsu, 1));
         }
