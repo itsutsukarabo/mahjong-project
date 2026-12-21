@@ -431,6 +431,8 @@ MJ_FULL を読むテスト（2026-12-19。足したら行を足す）：
 | `crates/mj-features/tests/obs_x3.rs`（学習） | `version_3_arrays_keep_version_2_fields_and_do_not_leak` | 2 対局（ルールごとの倍数をかける） | 40 対局 |
 | `crates/mj-features/tests/yaku_dist_fast.rs`（学習） | `yaku_dist_fast_matches_reference` | debug 500・release 20,000 手 | 200,000 手 |
 | `crates/mj-features/tests/yaku_dist_oracle.rs`（学習） | 天鳳・雀魂の 2 本 | debug 20・10 手、release 60・30 手（入れ替え 2 回まで） | 600・300 手（入れ替え 3 回まで） |
+| `crates/mj-features/tests/yaku_dist_oracle.rs`（学習。フィーバーが直す、オーナーの許し 2026-12-21） | `yaku_distance_matches_brute_force_fever_quads_chiitoi`（4 枚使いの七対子の形の緑一色・清老頭、FEVER_RULES_PLAN §27.4） | debug 10 手、release 40 手（入れ替え 2 回まで） | 200 手（入れ替え 3 回まで） |
+| `crates/mj-features/tests/fever_dist_oracle.rs`（フィーバー。置き場は mj-features、オーナー 2026-12-21） | `fever_distance_matches_brute_force_fever_sanma`（フィーバーの道のり、FEVER_RULES_PLAN §28） | debug 12 手、release 60 手（入れ替え 2 回まで） | 300 手（入れ替え 3 回まで。手元 350 秒） |
 
 **O1：テストの組み立ての最適化（オーナー 2026-12-19 に決めて、入れた）**：根の `Cargo.toml` に `[profile.test] opt-level = 1`。debug-assertions・overflow-checks は dev から受け継ぐ（付いたまま）。clippy・`cargo build`・mj_py（maturin、release）・WASM は変わらない。O3・O2 は今は作らない。
 測り（2026-12-19 10:48〜11:22、手元、nice 10、組み立て 4 ジョブ・テスト 8 本ずつ。`Cargo.toml` は変えず、同じ意味の `CARGO_PROFILE_TEST_OPT_LEVEL` で）：
