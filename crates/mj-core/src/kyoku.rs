@@ -486,6 +486,28 @@ pub fn fever_by_counts(rules: &Rules, sevens: &[u8; 3], nuki: &KindCounts) -> Op
     )
 }
 
+/// 立直が成り立った人の、抜いた後の昇格（RULES_SOURCE_FEVER §6、オーナー 2026-12-18）を枚数から数える：手の中と暗槓の 7 の枚数 `sevens`、
+/// 抜いた後の種類ごとの枚数 `nuki`、この局のフィーバー `fever`（`Some((自分のか, ダブルか))`）。昇格するなら `Some(ダブルか)`。
+/// フィーバーのない局ではフィーバー（またはダブル）に、自分のフィーバー（ダブルでない）はダブルの条件を満たした時だけ `Some(true)`。
+/// エンジン（`Kyoku::fever_by_kita`）とフィーバーの道のりの検査が、この関数で数える
+pub fn fever_promotion(
+    rules: &Rules,
+    sevens: &[u8; 3],
+    nuki: &KindCounts,
+    fever: Option<(bool, bool)>,
+) -> Option<bool> {
+    let f = &rules.fever;
+    if !f.enabled() || !f.promote_on_kita {
+        return None;
+    }
+    let now = fever_by_counts(rules, sevens, nuki);
+    match fever {
+        None => now,
+        Some((true, false)) => now.filter(|&d| d),
+        Some(_) => None,
+    }
+}
+
 /// 局の状態。
 #[derive(Debug, Clone)]
 pub struct Kyoku {
@@ -2171,21 +2193,16 @@ impl Kyoku {
     /// 抜いた後に、フィーバーに昇格するなら `Some(ダブルか)`。立直が成り立った、フィーバーのない局の人はフィーバー（またはダブル）に、
     /// フィーバーの人（ダブルでない）はダブルの条件を満たした時だけ `Some(true)`。それ以外は None
     fn fever_by_kita(&self, seat: u8, extra: Option<TileKind>) -> Option<bool> {
-        let f = &self.rules.fever;
         let p = &self.players[usize::from(seat)];
-        if !f.enabled() || !f.promote_on_kita || !p.riichi_accepted {
+        if !p.riichi_accepted {
             return None;
         }
         let mut nuki = p.nuki;
         if let Some(k) = extra {
             nuki[k.index()] += 1;
         }
-        let now = fever_by_counts(&self.rules, &self.sevens_of(seat, None), &nuki);
-        match self.fever {
-            None => now,
-            Some(x) if x.seat == seat && !x.double => now.filter(|&d| d),
-            Some(_) => None,
-        }
+        let fever = self.fever.map(|x| (x.seat == seat, x.double));
+        fever_promotion(&self.rules, &self.sevens_of(seat, None), &nuki, fever)
     }
 
     /// 立直の成立。`fever` は、この立直でフィーバーに入ったら `Some(ダブルか)`
