@@ -18,7 +18,7 @@ fn distance(rules: &Rules, calc: &ShantenCalc, hand: &KindCounts) -> [i8; YAKU_D
         closed: true,
         seen: *hand,
         copies: mj_core::wall::kind_copies(&rules.tiles),
-        shape_frozen: mj_core::wall::shape_counts_frozen(&rules),
+        shape_frozen: mj_core::wall::shape_counts_frozen(rules),
         dora_indicators: Vec::new(),
         bakaze: east,
         jikaze: east,

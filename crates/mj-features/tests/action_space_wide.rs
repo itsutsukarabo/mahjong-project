@@ -288,17 +288,17 @@ fn run_scene(rules: &Rules, sc: &Scene, want: Action) -> (Kyoku, Vec<Action>) {
         {
             return (k, d.choices.clone());
         }
-        if !called {
-            if let Some(p) = ds.iter().find(|d| d.seat == 1).and_then(|d| {
+        if !called
+            && let Some(p) = ds.iter().find(|d| d.seat == 1).and_then(|d| {
                 d.choices
                     .iter()
                     .find(|a| matches!(a, Action::Pon(..)))
                     .copied()
-            }) {
-                act(&mut k, 1, &p.to_string());
-                called = true;
-                continue;
-            }
+            })
+        {
+            act(&mut k, 1, &p.to_string());
+            called = true;
+            continue;
         }
         assert!(!k.is_done(), "{want}: the kyoku ended");
         auto(&mut k);

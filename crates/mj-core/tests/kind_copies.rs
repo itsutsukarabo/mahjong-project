@@ -193,18 +193,18 @@ fn check_shapes(
             seen.shapes[2] += 1;
         }
         // ポンの先読み（ポンの後に切る一番良い形。同じ種類は切らない）
-        if total % 3 == 1 {
-            if let Some(look) = v.pon_lookahead(rules, calc, kind) {
-                let mut h = v.hand;
-                h[k] -= 2;
-                let want = best_cut(calc, &h, melds + 1, unseen, Some(k));
-                assert_eq!(
-                    Some((look.shanten, look.ukeire)),
-                    want,
-                    "seed {seed}: pon_lookahead {k}"
-                );
-                seen.shapes[3] += 1;
-            }
+        if total % 3 == 1
+            && let Some(look) = v.pon_lookahead(rules, calc, kind)
+        {
+            let mut h = v.hand;
+            h[k] -= 2;
+            let want = best_cut(calc, &h, melds + 1, unseen, Some(k));
+            assert_eq!(
+                Some((look.shanten, look.ukeire)),
+                want,
+                "seed {seed}: pon_lookahead {k}"
+            );
+            seen.shapes[3] += 1;
         }
     }
 }
