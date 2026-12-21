@@ -12,6 +12,7 @@
 
 #![allow(clippy::needless_range_loop)] // 役・距離の番号で複数の配列を引く
 
+use mj_core::agari::Forms;
 use mj_core::rules::{NorthAsMeld, Rules, presets};
 use mj_core::shanten::ShantenCalc;
 use mj_core::tile::{KindCounts, NUM_KINDS, TileKind};
@@ -75,7 +76,8 @@ fn masks(f: usize) -> &'static [Yaku] {
     match f {
         4 => &[Sanankou, Toitoi, Chiitoitsu, Chanta, Junchan],
         5 => &[Sanankou, Toitoi, Chiitoitsu],
-        6 => &[],
+        // 4 枚使いの七対子（フィーバー三麻、1 つごとに ＋4 翻）は、同じ手の二盃口より点数が高い（その役のないルールでは出ない）
+        6 => &[ChiitoiQuads],
         7 | 8 => &[Sanankou, Toitoi, Honroutou, Chiitoitsu, Ittsu],
         9 => &[Sanankou, Toitoi, Chiitoitsu, Chanta, Junchan],
         11 => &[
@@ -84,6 +86,9 @@ fn masks(f: usize) -> &'static [Yaku] {
         12 => &[
             Pinfu, Iipeikou, Ryanpeikou, Ittsu, Chanta, Junchan, Chiitoitsu,
         ],
+        // 足した役満（フィーバー三麻の特殊役満）。役満を重ねないルール（yakuman.composite = false）では、翻の高い方だけが出る
+        // （四暗刻 30 翻より特殊役満 40 翻が高い）。足した役満のないルールでは出ない
+        18 => &[ChiitoiThreeQuads, SevensDoukou, Daisharin, ManzuHonitsu],
         _ => &[],
     }
 }
@@ -215,6 +220,12 @@ fn brute(
     (best, masked_at)
 }
 
+/// 么九牌の種類か（7 を 9 とも読む色の 7 を含む。フィーバー三麻の 7m。ほかのルールでは么九牌だけ）
+fn yaochu_of(rules: &Rules) -> impl Fn(usize) -> bool {
+    let forms = Forms::of(rules);
+    move |k| forms.is_yaochu_tile(TileKind::new(k as u8).unwrap())
+}
+
 /// 手の作り方：完成した形から数枚を入れ替える（近い距離を多く試すため）か、種類を絞った手
 fn make_case(
     rng: &mut ChaCha8Rng,
@@ -225,6 +236,7 @@ fn make_case(
         .filter(|&k| kind_in_use(rules.tiles.manzu, TileKind::new(k as u8).unwrap()))
         .collect();
     let pick = |rng: &mut ChaCha8Rng, pool: &[usize]| pool[(rng.next_u32() as usize) % pool.len()];
+    let yaochu = yaochu_of(rules);
     // 種類の絞り方：全部・一色＋字牌・么九牌・字牌の多い手
     let pool: Vec<usize> = match i % 4 {
         0 => exists.clone(),
@@ -236,11 +248,7 @@ fn make_case(
                 .filter(|&k| k >= 27 || k / 9 == s)
                 .collect()
         }
-        2 => exists
-            .iter()
-            .copied()
-            .filter(|&k| k >= 27 || k % 9 == 0 || k % 9 == 8)
-            .collect(),
+        2 => exists.iter().copied().filter(|&k| yaochu(k)).collect(),
         _ => exists
             .iter()
             .copied()
@@ -255,9 +263,12 @@ fn make_case(
         1 | 2 => 1,
         _ => 0,
     };
+    // 形に使えない牌・国士無双だけの牌（フィーバー三麻の 1m・フィ萬・バ萬。抜きドラで、切れず・鳴けない）は副露にしない
+    let forms = Forms::of(rules);
+    let unusable = forms.dead_kinds() | forms.kokushi_only_kinds();
     for _ in 0..n_melds {
         let k = pick(rng, &pool);
-        if all[k] > 0 {
+        if all[k] > 0 || unusable >> k & 1 != 0 {
             continue;
         }
         let kind = match rng.next_u32() % 4 {
@@ -312,6 +323,7 @@ fn make_near(
         .filter(|&k| kind_in_use(rules.tiles.manzu, TileKind::new(k as u8).unwrap()))
         .collect();
     let r = |rng: &mut ChaCha8Rng, n: usize| (rng.next_u32() as usize) % n;
+    let yaochu = yaochu_of(rules);
     let suit = 1 + r(rng, 2);
     // 形の種類：0 一色の順子の多い手（清一色・一気通貫・平和）、1 断么九、2 一盃口・二盃口、3 国士、4 七対子、5 么九の順子（全帯）、6 自由
     let shape = (i / 2) % 7;
@@ -321,10 +333,7 @@ fn make_near(
         hand = [0u8; NUM_KINDS];
         match shape {
             3 => {
-                for &k in exists
-                    .iter()
-                    .filter(|&&k| k >= 27 || k % 9 == 0 || k % 9 == 8)
-                {
+                for &k in exists.iter().filter(|&&k| yaochu(k)) {
                     hand[k] = 1;
                 }
                 let y: Vec<usize> = exists.iter().copied().filter(|&k| hand[k] == 1).collect();
@@ -357,11 +366,7 @@ fn make_near(
                         .copied()
                         .filter(|&k| k < 27 && k % 9 != 0 && k % 9 != 8)
                         .collect(),
-                    5 => exists
-                        .iter()
-                        .copied()
-                        .filter(|&k| k >= 27 || k % 9 == 0 || k % 9 == 8)
-                        .collect(),
+                    5 => exists.iter().copied().filter(|&k| yaochu(k)).collect(),
                     _ => exists.clone(),
                 };
                 if shape == 2 {
@@ -452,6 +457,7 @@ fn run(rules: &Rules, cases: u64, depth: usize, seed: u64) {
             exists,
             yakuhai,
             kuitan: rules.calls.kuitan,
+            forms: Forms::of(rules),
         };
         let t0 = std::time::Instant::now();
         let dp = YakuDist::new(&inp).all();
@@ -545,4 +551,18 @@ fn yaku_distance_matches_brute_force_mjsoul_sanma() {
         (30, 2)
     };
     run(&presets::mjsoul_sanma(), cases, depth, 0x5017);
+}
+
+/// フィーバー三麻の和了の形（フィ萬・バ萬は使えない、1m は国士無双だけ、7m は 9m とも読む、4 枚使いの七対子。2026-12-21）
+#[test]
+fn yaku_distance_matches_brute_force_fever_sanma() {
+    let full = std::env::var_os("MJ_FULL").is_some();
+    let (cases, depth) = if full {
+        (600, 3)
+    } else if cfg!(debug_assertions) {
+        (20, 2)
+    } else {
+        (60, 2)
+    };
+    run(&presets::fever_sanma(), cases, depth, 0xfe7e);
 }

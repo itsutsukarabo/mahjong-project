@@ -2,6 +2,7 @@
 //! 素朴な形は総当たりの検査（`yaku_dist_oracle.rs`）で `yaku::evaluate` と突き合わせてあるので、速い形もそれに従う。
 //! 速い形は総当たりの検査でも直接確かめる（`yaku_dist_oracle.rs` は `YakuDist::new` を使う）。
 
+use mj_core::agari::Forms;
 use mj_core::rules::presets;
 use mj_core::tile::{NUM_KINDS, TileKind};
 use mj_core::wall::kind_in_use;
@@ -96,6 +97,7 @@ fn yaku_dist_fast_matches_reference() {
             exists,
             yakuhai,
             kuitan: true,
+            forms: Forms::default(),
         };
         let shared = Shared::default();
         let fast = YakuDist::with_shared(&inp, &shared).all();
@@ -124,6 +126,7 @@ fn yaku_dist_fast_matches_reference() {
                     exists,
                     yakuhai,
                     kuitan: true,
+                    forms: Forms::default(),
                 };
                 let fast2 = YakuDist::with_shared(&inp2, &shared).all_after_discard(&fast);
                 let slow2 = YakuDist::new_reference(&inp2).all();

@@ -167,6 +167,7 @@ impl Observer {
             }),
             yakuhai: std::array::from_fn(|k| yakuhai_kind(v, k)),
             kuitan: self.rules.calls.kuitan,
+            forms: mj_core::agari::Forms::of(&self.rules),
         }
     }
 

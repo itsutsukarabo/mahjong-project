@@ -38,6 +38,7 @@ fn inputs<'a>(rules: &Rules, v: &'a SeatView, hand: KindCounts) -> DistInput<'a>
         exists,
         yakuhai,
         kuitan: rules.calls.kuitan,
+        forms: mj_core::agari::Forms::of(rules),
     }
 }
 

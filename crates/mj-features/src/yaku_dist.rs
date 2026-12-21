@@ -11,11 +11,19 @@
 //! 役の条件をここに書くので、**mj-core の役の判定（`yaku::evaluate`）との総当たりの一致の検査（`tests/yaku_dist_oracle.rs`）を
 //! 必ず通す**（CLAUDE.md の原則 1 を守るため。OBS_V3_DESIGN §C.3 の 1）。
 //!
-//! まだ入れていないもの：四麻の三色同順（三麻だけを先に作る）、フィーバーの和了の形（使えない牌・7 の 9 読み）、
+//! フィーバーの和了の形（[`DistInput::forms`]、エンジンの `agari::Forms::of(rules)` と同じ決まり。2026-12-21）：
+//! 形に使えない牌（フィ萬・バ萬）はどの欄にも使わない。国士無双にだけ使える牌（1m）は国士無双の欄だけで使う。
+//! 7 を 9 とも読む色では、7 の牌（手・引く牌・副露の刻子）の読み方を分けた手（`YakuDist::views`）ごとに数えて一番近いものを取る。
+//! 4 枚使いの七対子（`yaku.chiitoi_quads`）は、その決まりのあるルールだけで 4 枚を 2 組の対子に数える。
+//! 決まりのないルール（天鳳三麻・雀魂三麻など、`Forms::is_plain`）では、前と同じ計算の道だけを通る（値は変わらない）。
+//!
+//! まだ入れていないもの：四麻の三色同順（三麻だけを先に作る）、
 //! 平和の聴牌での両面の確かめ（§C.2。聴牌の評価は呼ぶ側が本物の和了の評価で行う）。
 
+use mj_core::agari::Forms;
 use mj_core::tile::{KindCounts, NUM_KINDS};
 use mj_core::yaku::{OpenKind, OpenSet};
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
@@ -74,6 +82,8 @@ pub struct DistInput<'a> {
     pub yakuhai: [bool; NUM_KINDS],
     /// 喰いタン
     pub kuitan: bool,
+    /// 和了の形の決まり（`Forms::of(rules)`。決まりのないルール〔天鳳三麻・雀魂三麻など〕は `Forms::default()` と同じ）
+    pub forms: Forms,
 }
 
 fn is_yaochu(k: usize) -> bool {
@@ -318,12 +328,25 @@ fn go(
     best
 }
 
-/// 七対子の形（種類の違う 7 つの対子）。`allow` の種類だけ
-fn chiitoi_need(hand: &KindCounts, cap: &KindCounts, allow: &[bool; NUM_KINDS]) -> i32 {
+/// 七対子の形（種類の違う 7 つの対子。`quads` なら同じ種類 4 枚を 2 組に数える）。`allow` の種類だけ
+fn chiitoi_need(
+    hand: &KindCounts,
+    cap: &KindCounts,
+    allow: &[bool; NUM_KINDS],
+    quads: bool,
+) -> i32 {
     let mut costs: Vec<i32> = (0..NUM_KINDS)
         .filter(|&k| allow[k] && cap[k] >= 2)
         .map(|k| i32::from(2u8.saturating_sub(hand[k])))
         .collect();
+    if quads {
+        // 2 組目の対子（同じ種類の 3・4 枚目）。1 組目より安くならないので、安い順に 7 つ取れば 1 組目も入る
+        costs.extend(
+            (0..NUM_KINDS)
+                .filter(|&k| allow[k] && cap[k] >= 4)
+                .map(|k| i32::from(4u8.saturating_sub(hand[k].max(2)))),
+        );
+    }
     if costs.len() < 7 {
         return INF;
     }
@@ -343,7 +366,19 @@ pub fn to_value(n: i32) -> i8 {
 /// 計算の本体
 pub struct YakuDist<'a> {
     inp: &'a DistInput<'a>,
+    /// 手（7 の読み方を分けた手では、読んだ 9 の分を 9 の種類に移したもの。形に使えない牌は 0）
+    hand: KindCounts,
     cap: KindCounts,
+    /// 面子・雀頭・七対子に使える種類（決まりのないルールでは `inp.exists`）
+    exists_shape: [bool; NUM_KINDS],
+    /// 国士無双に使える種類
+    exists_kokushi: [bool; NUM_KINDS],
+    /// 副露（7 の刻子を 9 と読んだもの）
+    sets_read: Cow<'a, [OpenSet]>,
+    /// 4 枚使いの七対子
+    quads: bool,
+    /// 7 の読み方を分けた手（決まりのないルールでは空。あれば欄の値はこの手どうしの一番近いもの）
+    views: Vec<YakuDist<'a>>,
     /// 手の中で作る面子の数
     sets: u8,
     /// 副露がない（暗槓もない）
@@ -364,41 +399,138 @@ pub struct YakuDist<'a> {
 
 impl<'a> YakuDist<'a> {
     pub fn new(inp: &'a DistInput<'a>) -> Self {
+        Self::build(inp, false, None)
+    }
+
+    /// 組の表を `shared` で共有する（1 回の判断の、今の手と打牌の候補ごとの手。どの手にも正しい：表は手・上限の違う組だけ作り直す。
+    /// 速いのは、手どうしが少しの組しか違わないとき）
+    pub fn with_shared(inp: &'a DistInput<'a>, shared: &'a Shared) -> Self {
+        Self::build(inp, false, Some(shared))
+    }
+
+    /// 答え合わせ用：同じ役の条件を、素朴な動的計画（[`dp_reference`]）で計算する。速い形との突き合わせのテストだけに使う
+    pub fn new_reference(inp: &'a DistInput<'a>) -> Self {
+        Self::build(inp, true, None)
+    }
+
+    fn build(inp: &'a DistInput<'a>, reference: bool, shared: Option<&'a Shared>) -> Self {
         let mut cap = [0u8; NUM_KINDS];
         for k in 0..NUM_KINDS {
             if inp.exists[k] {
                 cap[k] = 4u8.saturating_sub(inp.seen[k]);
             }
         }
-        YakuDist {
+        let mut d = YakuDist {
             inp,
+            hand: inp.hand,
             cap,
+            exists_shape: inp.exists,
+            exists_kokushi: inp.exists,
+            sets_read: Cow::Borrowed(inp.sets),
+            quads: false,
+            views: Vec::new(),
             sets: 4u8.saturating_sub(inp.sets.len() as u8),
             no_melds: inp.sets.is_empty(),
             menzen: inp.sets.iter().all(|s| s.kind == OpenKind::Ankan),
-            reference: false,
+            reference,
             prep: RefCell::new(Vec::new()),
-            shared: None,
+            shared,
             std_need: Cell::new(None),
             iipeikou_need: Cell::new(None),
+        };
+        if !inp.forms.is_plain() {
+            d.views = d.views();
         }
+        d
     }
 
-    /// 組の表を `shared` で共有する（1 回の判断の、今の手と打牌の候補ごとの手。どの手にも正しい：表は手・上限の違う組だけ作り直す。
-    /// 速いのは、手どうしが少しの組しか違わないとき）
-    pub fn with_shared(inp: &'a DistInput<'a>, shared: &'a Shared) -> Self {
-        YakuDist {
-            shared: Some(shared),
-            ..Self::new(inp)
+    /// 和了の形の決まりのあるルールの、7 の読み方を分けた手（`agari::Forms` の `readings`・`set_readings` と同じ読み方）。
+    ///
+    /// 形に使えない牌は手・上限から除き、国士無双にだけ使える牌は国士無双の欄だけで使う。7 を 9 とも読む色では、9 の種類を使う種類に足し、
+    /// 7 の牌（手の牌と引ける枚数）を「7 として使う分」と「9 として使う分」に分ける。分け方は 7 として使う枚数 `c` を決めて、
+    /// 手の 7 は `min(手の枚数, c)` 枚を 7 に、残りを 9 に、引ける枚数は `c` と残りに分ける（7 として `c` 枚・9 として残りを使う和了の形は、
+    /// この分け方で足りない枚数がいちばん少なくなる）。`c` は「全部 9（0）」「全部 7」と、七対子の 7 と 9 の対子を 1 組ずつ作る「2」（引ける枚数が 4 の時）。
+    /// 一般形の面子・雀頭に 7 と 9 を両方使うと 5 枚以上が要るので、ほかの分け方は要らない（総当たりの検査 `yaku_dist_oracle.rs` で確かめる）。
+    /// 副露の 7 の刻子・槓子は、7 と 9 の両方の読み方を試す
+    fn views(&self) -> Vec<YakuDist<'a>> {
+        let f = &self.inp.forms;
+        let bit = |m: u64, k: usize| m >> k & 1 != 0;
+        let mut hand = self.hand;
+        let mut cap = self.cap;
+        let mut shape = self.exists_shape;
+        for k in 0..NUM_KINDS {
+            if bit(f.dead_kinds(), k) {
+                hand[k] = 0;
+                cap[k] = 0;
+                shape[k] = false;
+            }
         }
+        let mut kokushi = shape;
+        for (k, x) in shape.iter_mut().enumerate() {
+            if bit(f.kokushi_only_kinds(), k) {
+                *x = false;
+            }
+        }
+        // 7 の種類ごとの分け方（手, 上限）の候補
+        let mut splits: Vec<(KindCounts, KindCounts)> = vec![(hand, cap)];
+        let sevens: Vec<usize> = (0..NUM_KINDS)
+            .filter(|&k| bit(f.seven_kinds(), k) && shape[k])
+            .collect();
+        for s in sevens {
+            let n = s + 2;
+            shape[n] = true;
+            kokushi[n] = true;
+            let total = cap[s];
+            let mut cs = vec![0, total];
+            if total >= 4 {
+                cs.push(2);
+            }
+            cs.dedup();
+            splits = splits
+                .into_iter()
+                .flat_map(|(h, c)| {
+                    cs.iter().map(move |&c7| {
+                        let (mut h2, mut c2) = (h, c);
+                        let h7 = h[s].min(c7);
+                        h2[n] += h[s] - h7;
+                        h2[s] = h7;
+                        c2[n] += total - c7;
+                        c2[s] = c7;
+                        (h2, c2)
+                    })
+                })
+                .collect();
+        }
+        let readings = f.set_readings(self.inp.sets);
+        let mut out = Vec::with_capacity(splits.len() * readings.len());
+        for sets in &readings {
+            for &(h, c) in &splits {
+                out.push(YakuDist {
+                    inp: self.inp,
+                    hand: h,
+                    cap: c,
+                    exists_shape: shape,
+                    exists_kokushi: kokushi,
+                    sets_read: Cow::Owned(sets.clone()),
+                    quads: f.chiitoi_quads(),
+                    views: Vec::new(),
+                    sets: self.sets,
+                    no_melds: self.no_melds,
+                    menzen: self.menzen,
+                    reference: self.reference,
+                    prep: RefCell::new(Vec::new()),
+                    shared: self.shared,
+                    std_need: Cell::new(None),
+                    iipeikou_need: Cell::new(None),
+                });
+            }
+        }
+        out
     }
 
-    /// 答え合わせ用：同じ役の条件を、素朴な動的計画（[`dp_reference`]）で計算する。速い形との突き合わせのテストだけに使う
-    pub fn new_reference(inp: &'a DistInput<'a>) -> Self {
-        YakuDist {
-            reference: true,
-            ..Self::new(inp)
-        }
+    /// 7 の読み方を分けた手があれば、その手どうしの一番近いもの（なければ `None`：この手で数える）
+    fn over_views(&self, f: impl Fn(&Self) -> i32) -> Option<i32> {
+        (!self.views.is_empty()).then(|| self.views.iter().map(f).min().expect("a view"))
     }
 
     /// `forced`：決まった牌を取った手（その役でしか使わないので、ほかの役と共有するための大きい組の表を作らない）
@@ -425,7 +557,7 @@ impl<'a> YakuDist<'a> {
         let i = match prep.iter().position(|(s, _)| s == spec) {
             Some(i) => i,
             None => {
-                let p = fast::Prepared::new(&self.inp.hand, &self.cap, spec);
+                let p = fast::Prepared::new(&self.hand, &self.cap, spec);
                 prep.push((spec.clone(), p));
                 prep.len() - 1
             }
@@ -444,11 +576,11 @@ impl<'a> YakuDist<'a> {
     }
 
     fn exists(&self) -> [bool; NUM_KINDS] {
-        self.inp.exists
+        self.exists_shape
     }
 
     fn only(&self, f: impl Fn(usize) -> bool) -> [bool; NUM_KINDS] {
-        let mut a = self.inp.exists;
+        let mut a = self.exists_shape;
         for (k, x) in a.iter_mut().enumerate() {
             *x = *x && f(k);
         }
@@ -456,7 +588,7 @@ impl<'a> YakuDist<'a> {
     }
 
     fn run(&self, spec: &Spec) -> i32 {
-        self.solve(&self.inp.hand, &self.cap, spec, self.sets, 1, false)
+        self.solve(&self.hand, &self.cap, spec, self.sets, 1, false)
     }
 
     /// 決まった牌（`need`、面子 `n_sets` 個・雀頭 `n_pairs` 個分）を先に取り、残りを `spec` で
@@ -472,7 +604,7 @@ impl<'a> YakuDist<'a> {
         if n_sets > self.sets || n_pairs > 1 {
             return INF;
         }
-        match take_forced(&self.inp.hand, &self.cap, need) {
+        match take_forced(&self.hand, &self.cap, need) {
             None => INF,
             Some(f)
                 if f.cost + quick_lb(&f.hand, spec, self.sets - n_sets, 1 - n_pairs) >= bound =>
@@ -491,7 +623,7 @@ impl<'a> YakuDist<'a> {
     }
 
     fn melds_all(&self, f: impl Fn(&OpenSet) -> bool) -> bool {
-        self.inp.sets.iter().all(f)
+        self.sets_read.iter().all(f)
     }
 
     /// 全部の欄（足りない枚数 − 1、届かなければ [`YAKU_IMPOSSIBLE`]）
@@ -541,17 +673,26 @@ impl<'a> YakuDist<'a> {
     }
 
     pub fn standard(&self) -> i32 {
+        if let Some(v) = self.over_views(Self::standard) {
+            return v;
+        }
         self.run(&Spec::new(self.exists()))
     }
 
     pub fn chiitoi(&self) -> i32 {
+        if let Some(v) = self.over_views(Self::chiitoi) {
+            return v;
+        }
         if !self.no_melds {
             return INF;
         }
-        chiitoi_need(&self.inp.hand, &self.cap, &self.exists())
+        chiitoi_need(&self.hand, &self.cap, &self.exists(), self.quads)
     }
 
     pub fn tanyao(&self) -> i32 {
+        if let Some(v) = self.over_views(Self::tanyao) {
+            return v;
+        }
         let melds_ok = self.melds_all(|s| set_kinds(s).iter().all(|&k| is_simple(k)));
         if !melds_ok || !(self.menzen || self.inp.kuitan) {
             return INF;
@@ -560,15 +701,17 @@ impl<'a> YakuDist<'a> {
         let spec = Spec::new(allow);
         let mut n = self.run(&spec);
         if self.no_melds {
-            n = n.min(chiitoi_need(&self.inp.hand, &self.cap, &allow));
+            n = n.min(chiitoi_need(&self.hand, &self.cap, &allow, self.quads));
         }
         n
     }
 
     pub fn yakuhai(&self) -> i32 {
+        if let Some(v) = self.over_views(Self::yakuhai) {
+            return v;
+        }
         if self
-            .inp
-            .sets
+            .sets_read
             .iter()
             .any(|s| is_triplet(s) && self.inp.yakuhai[s.tile.index()])
         {
@@ -581,6 +724,9 @@ impl<'a> YakuDist<'a> {
     }
 
     pub fn pinfu(&self) -> i32 {
+        if let Some(v) = self.over_views(Self::pinfu) {
+            return v;
+        }
         if !self.no_melds {
             return INF;
         }
@@ -595,6 +741,9 @@ impl<'a> YakuDist<'a> {
     }
 
     pub fn iipeikou(&self) -> i32 {
+        if let Some(v) = self.over_views(Self::iipeikou) {
+            return v;
+        }
         if let Some(v) = self.iipeikou_need.get() {
             return v;
         }
@@ -636,7 +785,7 @@ impl<'a> YakuDist<'a> {
             .filter(|&s| (0..3).all(|d| self.cap[s + d] >= 2))
             .map(|s| {
                 let c = (0..3)
-                    .map(|d| i32::from(2u8.saturating_sub(self.inp.hand[s + d])))
+                    .map(|d| i32::from(2u8.saturating_sub(self.hand[s + d])))
                     .sum();
                 (c, s)
             })
@@ -646,6 +795,9 @@ impl<'a> YakuDist<'a> {
     }
 
     pub fn ryanpeikou(&self) -> i32 {
+        if let Some(v) = self.over_views(Self::ryanpeikou) {
+            return v;
+        }
         if !self.no_melds {
             return INF;
         }
@@ -679,6 +831,9 @@ impl<'a> YakuDist<'a> {
 
     /// 混全帯么九（`pure` なら純全帯么九）：全部の面子・雀頭に么九牌、順子が 1 つ以上
     pub fn chanta(&self, pure: bool) -> i32 {
+        if let Some(v) = self.over_views(|y| y.chanta(pure)) {
+            return v;
+        }
         let ok = |k: usize| if pure { is_terminal(k) } else { is_yaochu(k) };
         let melds_ok = self.melds_all(|s| {
             let k = s.tile.index();
@@ -701,17 +856,20 @@ impl<'a> YakuDist<'a> {
         let ok_kinds = kinds_where(ok);
         spec.trip &= ok_kinds;
         spec.pair &= ok_kinds;
-        let chi = self.inp.sets.iter().any(|s| s.kind == OpenKind::Chi);
+        let chi = self.sets_read.iter().any(|s| s.kind == OpenKind::Chi);
         spec.min_seqs = if chi { 0 } else { 1 };
         self.run(&spec)
     }
 
     pub fn ittsu(&self) -> i32 {
+        if let Some(v) = self.over_views(Self::ittsu) {
+            return v;
+        }
         let lb = self.std_lb();
         let spec = Spec::new(self.exists());
         let mut best = INF;
         for s in 0..3usize {
-            if !(s * 9..s * 9 + 9).all(|k| self.inp.exists[k]) {
+            if !(s * 9..s * 9 + 9).all(|k| self.exists_shape[k]) {
                 continue;
             }
             let mut need = [0u8; NUM_KINDS];
@@ -719,8 +877,7 @@ impl<'a> YakuDist<'a> {
             for start in [0usize, 3, 6] {
                 let k = s * 9 + start;
                 if self
-                    .inp
-                    .sets
+                    .sets_read
                     .iter()
                     .any(|x| x.kind == OpenKind::Chi && x.tile.index() == k)
                 {
@@ -740,11 +897,14 @@ impl<'a> YakuDist<'a> {
     }
 
     pub fn sanshoku_doukou(&self) -> i32 {
+        if let Some(v) = self.over_views(Self::sanshoku_doukou) {
+            return v;
+        }
         let lb = self.std_lb();
         let spec = Spec::new(self.exists());
         let mut best = INF;
         for r in 0..9usize {
-            if !(0..3).all(|s| self.inp.exists[s * 9 + r]) {
+            if !(0..3).all(|s| self.exists_shape[s * 9 + r]) {
                 continue;
             }
             let mut need = [0u8; NUM_KINDS];
@@ -752,8 +912,7 @@ impl<'a> YakuDist<'a> {
             for s in 0..3 {
                 let k = s * 9 + r;
                 if self
-                    .inp
-                    .sets
+                    .sets_read
                     .iter()
                     .any(|x| is_triplet(x) && x.tile.index() == k)
                 {
@@ -771,6 +930,9 @@ impl<'a> YakuDist<'a> {
     }
 
     pub fn toitoi(&self) -> i32 {
+        if let Some(v) = self.over_views(Self::toitoi) {
+            return v;
+        }
         if !self.melds_all(is_triplet) {
             return INF;
         }
@@ -778,9 +940,11 @@ impl<'a> YakuDist<'a> {
     }
 
     pub fn sanankou(&self) -> i32 {
+        if let Some(v) = self.over_views(Self::sanankou) {
+            return v;
+        }
         let ankan = self
-            .inp
-            .sets
+            .sets_read
             .iter()
             .filter(|s| s.kind == OpenKind::Ankan)
             .count() as u8;
@@ -795,8 +959,7 @@ impl<'a> YakuDist<'a> {
         let mut n = 0u8;
         for &k in trips {
             if self
-                .inp
-                .sets
+                .sets_read
                 .iter()
                 .any(|x| is_triplet(x) && x.tile.index() == k)
             {
@@ -807,7 +970,7 @@ impl<'a> YakuDist<'a> {
         }
         let mut np = 0;
         if let Some(k) = pair {
-            if self.inp.sets.iter().any(|x| x.tile.index() == k) {
+            if self.sets_read.iter().any(|x| x.tile.index() == k) {
                 return INF;
             }
             need[k] += 2;
@@ -817,7 +980,10 @@ impl<'a> YakuDist<'a> {
     }
 
     pub fn shousangen(&self) -> i32 {
-        if !DRAGONS.iter().all(|&k| self.inp.exists[k]) {
+        if let Some(v) = self.over_views(Self::shousangen) {
+            return v;
+        }
+        if !DRAGONS.iter().all(|&k| self.exists_shape[k]) {
             return INF;
         }
         let spec = Spec::new(self.exists());
@@ -830,23 +996,29 @@ impl<'a> YakuDist<'a> {
     }
 
     pub fn honroutou(&self) -> i32 {
+        if let Some(v) = self.over_views(Self::honroutou) {
+            return v;
+        }
         if !self.melds_all(|s| is_triplet(s) && is_yaochu(s.tile.index())) {
             return INF;
         }
         let allow = self.only(is_yaochu);
         let mut n = self.run(&Spec::new(allow).no_seq());
         if self.no_melds {
-            n = n.min(chiitoi_need(&self.inp.hand, &self.cap, &allow));
+            n = n.min(chiitoi_need(&self.hand, &self.cap, &allow, self.quads));
         }
         n
     }
 
     /// 混一色（`pure` なら清一色）。色ごとの一番近いもの
     pub fn honitsu(&self, pure: bool) -> i32 {
+        if let Some(v) = self.over_views(|y| y.honitsu(pure)) {
+            return v;
+        }
         let mut best = INF;
         for s in 0..3usize {
             let in_suit = |k: usize| k < HONOR && k / 9 == s;
-            if !(s * 9..s * 9 + 9).any(|k| self.inp.exists[k]) {
+            if !(s * 9..s * 9 + 9).any(|k| self.exists_shape[k]) {
                 continue;
             }
             let ok = |k: usize| in_suit(k) || (!pure && k >= HONOR);
@@ -856,7 +1028,7 @@ impl<'a> YakuDist<'a> {
             let allow = self.only(ok);
             let mut n = self.run(&Spec::new(allow));
             if self.no_melds {
-                n = n.min(chiitoi_need(&self.inp.hand, &self.cap, &allow));
+                n = n.min(chiitoi_need(&self.hand, &self.cap, &allow, self.quads));
             }
             best = best.min(n);
         }
@@ -864,20 +1036,23 @@ impl<'a> YakuDist<'a> {
     }
 
     pub fn kokushi(&self) -> i32 {
+        if let Some(v) = self.over_views(Self::kokushi) {
+            return v;
+        }
         if !self.no_melds {
             return INF;
         }
         let kinds: Vec<usize> = (0..NUM_KINDS)
-            .filter(|&k| is_yaochu(k) && self.inp.exists[k])
+            .filter(|&k| is_yaochu(k) && self.exists_kokushi[k])
             .collect();
         if kinds.iter().any(|&k| self.cap[k] == 0) {
             return INF;
         }
         let missing: i32 = kinds
             .iter()
-            .map(|&k| i32::from(1u8.saturating_sub(self.inp.hand[k])))
+            .map(|&k| i32::from(1u8.saturating_sub(self.hand[k])))
             .sum();
-        let extra = if kinds.iter().any(|&k| self.inp.hand[k] >= 2) {
+        let extra = if kinds.iter().any(|&k| self.hand[k] >= 2) {
             0
         } else if kinds.iter().any(|&k| self.cap[k] >= 2) {
             1
@@ -889,6 +1064,9 @@ impl<'a> YakuDist<'a> {
 
     /// 役満のまとめ（国士無双は別の欄）：大三元・四暗刻・小四喜・大四喜・字一色・清老頭・緑一色・九蓮宝燈の一番近いもの
     pub fn yakuman(&self) -> i32 {
+        if let Some(v) = self.over_views(Self::yakuman) {
+            return v;
+        }
         let ex = self.exists();
         let free = Spec::new(ex);
         let mut best = INF;
@@ -913,7 +1091,7 @@ impl<'a> YakuDist<'a> {
             let allow = self.only(|k| k >= HONOR);
             best = best.min(self.run(&Spec::new(allow).no_seq()));
             if self.no_melds {
-                best = best.min(chiitoi_need(&self.inp.hand, &self.cap, &allow));
+                best = best.min(chiitoi_need(&self.hand, &self.cap, &allow, self.quads));
             }
         }
         // 清老頭
@@ -925,8 +1103,10 @@ impl<'a> YakuDist<'a> {
         if self.melds_all(|s| set_kinds(s).iter().all(|&k| green(k))) {
             let allow = self.only(green);
             best = best.min(self.run(&Spec::new(allow)));
+            // 七対子の形の緑一色は、4 枚使いの七対子のルールでも数えない（エンジンの yaku.rs：七対子の形の役満は字一色だけ。
+            // 4 枚使いのないルールでは、緑の 6 種類で 7 つの対子は作れないので、もともと届かない）
             if self.no_melds {
-                best = best.min(chiitoi_need(&self.inp.hand, &self.cap, &allow));
+                best = best.min(chiitoi_need(&self.hand, &self.cap, &allow, false));
             }
         }
         // 九蓮宝燈（門前・副露なし）：1112345678999 ＋ 同じ色の 1 枚
@@ -945,8 +1125,8 @@ impl<'a> YakuDist<'a> {
                     if need > self.cap[k] {
                         ok = false;
                     }
-                    miss += i32::from(need.saturating_sub(self.inp.hand[k]));
-                    surplus |= self.inp.hand[k] > need;
+                    miss += i32::from(need.saturating_sub(self.hand[k]));
+                    surplus |= self.hand[k] > need;
                     room |= self.cap[k] > need;
                 }
                 if !ok {
@@ -963,5 +1143,123 @@ impl<'a> YakuDist<'a> {
             }
         }
         best
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mj_core::rules::{Rules, presets};
+    use mj_core::shanten::ShantenCalc;
+    use mj_core::tile::{Tile, TileKind};
+    use mj_core::wall::kind_in_use;
+
+    fn counts(s: &str) -> KindCounts {
+        let mut c = [0u8; NUM_KINDS];
+        for t in s.split_whitespace() {
+            c[t.parse::<Tile>().expect("tile").kind().index()] += 1;
+        }
+        c
+    }
+
+    fn input<'a>(rules: &Rules, hand: &str, sets: &'a [OpenSet]) -> DistInput<'a> {
+        let hand = counts(hand);
+        let mut seen = [0u8; NUM_KINDS];
+        for s in sets {
+            seen[s.tile.index()] += if s.kind == OpenKind::Pon { 3 } else { 4 };
+        }
+        DistInput {
+            hand,
+            sets,
+            seen,
+            exists: std::array::from_fn(|k| {
+                kind_in_use(rules.tiles.manzu, TileKind::new(k as u8).expect("kind"))
+            }),
+            yakuhai: std::array::from_fn(|k| (31..34).contains(&k) || k == 27),
+            kuitan: rules.calls.kuitan,
+            forms: Forms::of(rules),
+        }
+    }
+
+    /// 一般形・七対子・国士無双が、エンジンのシャンテン数（`ShantenCalc::for_rules`）と同じ（見えている牌がない手）
+    fn same_as_engine(rules: &Rules, hand: &str) -> [i8; FAMILIES] {
+        let inp = input(rules, hand, &[]);
+        let d = YakuDist::new(&inp).all();
+        let calc = ShantenCalc::for_rules(rules);
+        let h = inp.hand;
+        assert_eq!(d[0], calc.shanten_standard(&h, 0).min(9), "standard {hand}");
+        assert_eq!(d[1], calc.shanten_chiitoi(&h).min(9), "chiitoi {hand}");
+        assert_eq!(d[17], calc.shanten_kokushi(&h).min(9), "kokushi {hand}");
+        d
+    }
+
+    #[test]
+    fn fever_kokushi_reads_seven_as_nine_and_uses_one_man() {
+        let f = presets::fever_sanma();
+        // 1m（国士無双だけ）・7m（9m と読む）で 13 面待ち
+        let d = same_as_engine(&f, "1m 7m 1p 9p 1s 9s E S W N P F C");
+        assert_eq!(d[17], 0);
+        // 1m は面子・雀頭に使えない：1m の刻子は一般形に使わず、面子 1 つと雀頭の 4 枚が足りない
+        let d = same_as_engine(&f, "1m 1m 1m 2p 3p 4p 5p 6p 7p 2s 3s 4s E");
+        assert_eq!(d[0], 3);
+    }
+
+    #[test]
+    fn fever_dead_tiles_are_never_used() {
+        let f = presets::fever_sanma();
+        // フィ萬の対子は雀頭にも面子の一部にもならない：面子 3 つと E E の雀頭のほかに、面子 1 つの 3 枚が足りない
+        let d = same_as_engine(&f, "Fm Fm 2p 3p 4p 5p 6p 7p 2s 3s 4s E E");
+        assert_eq!(d[0], 2);
+        let d = same_as_engine(&f, "Fm Bm 2p 3p 4p 5p 6p 7p 2s 3s 4s E E");
+        assert_eq!(d[0], 2);
+        // ふつうの牌なら 1 枚足りないだけ（フィ萬の所を 5s 5s に）
+        let d = same_as_engine(&f, "5s 5s 2p 3p 4p 5p 6p 7p 2s 3s 4s E E");
+        assert_eq!(d[0], 0);
+    }
+
+    #[test]
+    fn fever_sevens_read_as_nines_for_terminal_yaku() {
+        let f = presets::fever_sanma();
+        // 7m の刻子を 9m と読むと混老頭・対々和の聴牌。7m のままでは断么九の牌
+        let d = same_as_engine(&f, "7m 7m 7m 1p 1p 1p 9s 9s 9s E E S S");
+        assert_eq!(d[14], 0, "honroutou");
+        assert_eq!(d[11], 0, "toitoi");
+        // 鳴いた 7m の刻子も 9m と読む
+        let sets = [OpenSet {
+            kind: OpenKind::Pon,
+            tile: TileKind::new(6).expect("7m"),
+        }];
+        let inp = input(&f, "1p 1p 1p 9s 9s 9s E E S S", &sets);
+        let d = YakuDist::new(&inp).all();
+        assert_eq!(d[14], 0, "honroutou with a 7m pon");
+        assert_eq!(d[11], 0, "toitoi with a 7m pon");
+        // 7m を 7 と読む刻子の断么九（喰いタンあり）
+        let inp = input(&f, "2p 3p 4p 5s 6s 7s 3s 3s 4p 4p", &sets);
+        let d = YakuDist::new(&inp).all();
+        assert_eq!(d[2], 0, "tanyao with a 7m pon");
+    }
+
+    #[test]
+    fn fever_chiitoi_counts_four_of_a_kind_as_two_pairs() {
+        let f = presets::fever_sanma();
+        let hand = "1p 1p 1p 1p 2s 2s 3s 3s 4s 4s 5s 5s E";
+        let d = same_as_engine(&f, hand);
+        assert_eq!(d[1], 0);
+        // 4 枚使いのない天鳳三麻では 1p の 4 枚は 1 組だけ：E の対子と、もう 1 種類の対子の 3 枚が足りない
+        let d = same_as_engine(&presets::tenhou_sanma(), hand);
+        assert_eq!(d[1], 2);
+    }
+
+    #[test]
+    fn plain_rules_take_the_old_path() {
+        let t = presets::tenhou_sanma();
+        let a = input(&t, "1m 9m 1p 2p 3p 9p 1s 1s 5s E E P C", &[]);
+        assert!(YakuDist::new(&a).views.is_empty());
+        let mut b = a.clone();
+        b.forms = Forms::default();
+        assert_eq!(YakuDist::new(&a).all(), YakuDist::new(&b).all());
+        let f = presets::fever_sanma();
+        let c = input(&f, "1m 7m 1p 2p 3p 9p 1s 1s 5s E E P C", &[]);
+        assert!(!YakuDist::new(&c).views.is_empty());
     }
 }
