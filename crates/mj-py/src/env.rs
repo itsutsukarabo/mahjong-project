@@ -20,7 +20,7 @@ use mj_core::rules::Rules;
 use mj_features::obs::{EVENT_FIELDS, Observer};
 use mj_features::reward::{Preset, RewardSpec};
 use mj_features::wide::{is_wide, wide_action_to_id, wide_id_to_action};
-use mj_features::{ActionId, NUM_ACTIONS, action_to_id, id_to_action};
+use mj_features::{ActionId, action_to_id, id_to_action};
 use rayon::prelude::*;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -2133,6 +2133,7 @@ fn rows_of(cfg: &EnvConfig, key: &str, t: &Table, pos: usize) -> Vec<Row> {
 mod tests {
     use super::*;
     use mj_core::rules::presets;
+    use mj_features::NUM_ACTIONS;
 
     fn cfg(seed: u64, threads: usize) -> EnvConfig {
         EnvConfig {
