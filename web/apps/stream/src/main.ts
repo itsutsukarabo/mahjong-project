@@ -19,6 +19,7 @@ import {
 } from "../shared/protocol";
 import type { TableView } from "@mj/log-types";
 import { PerfMonitor, countMove, perfLog, perfOverlay, timed } from "./perf";
+import { LightJudge } from "./autolight";
 import { renderBehavior, renderStage3 } from "./behavior";
 import { StreamReads, displayName, fitSeatCards, renderSeatBand, renderSeatCards, setDealByLayout, setSeating } from "./cards";
 import { CARD_BOXES, type FixedStage, cardOrder, createFixedStage, drawFixed, drawProbs, fit, statusAiEl } from "./fixed";
@@ -1896,12 +1897,12 @@ const perf = new PerfMonitor(num("perfsec", 10) * 1000);
 if (params.get("perf") === "1") perfOverlay(perf);
 if (params.get("perflog") === "1") perfLog(perf, params.get("perflabel") ?? "");
 (window as unknown as { __perf: PerfMonitor }).__perf = perf;
-// 重いとき：10 秒のまとめが 2 回続けて悪い（p95 が 25ms 超、または 50ms 超のコマが 3 つ以上）なら軽くする。
-// 3 回続けて良い（p95 が 18ms 以下で 50ms 超のコマがない）なら戻す。画面が隠れていた区間は数えない
-let badRun = 0;
-let goodRun = 0;
+// 重いとき：10 秒のまとめが 2 回続けて悪いなら軽くし、3 回続けて良いなら戻す。悪い・良いの基準は、そのページのふだんのコマの間隔
+// （60 fps か 30 fps）に合わせる（src/autolight.ts。60 fps では前と同じ p95 25ms・18ms・50ms 超のコマ 3 つ）。画面が隠れていた区間は数えない
+const lightJudge = new LightJudge();
 const setLight = (on: boolean) => {
   lightMode = on;
+  lightJudge.light = on;
   perf.degraded = on;
   sound?.bgm?.setLight(on);
   document.body.dataset.light = on ? "1" : "";
@@ -1909,14 +1910,8 @@ const setLight = (on: boolean) => {
 if (AUTOLIGHT) {
   const prevSummary = perf.onSummary;
   perf.onSummary = (s) => {
-    if (!s.hidden && s.frames > 0) {
-      const bad = s.p95 > 25 || s.over50 >= 3;
-      const good = s.p95 <= 18 && s.over50 === 0;
-      badRun = bad ? badRun + 1 : 0;
-      goodRun = good ? goodRun + 1 : 0;
-      if (!lightMode && badRun >= 2) setLight(true);
-      else if (lightMode && goodRun >= 3) setLight(false);
-    }
+    const change = lightJudge.next(s);
+    if (change !== null) setLight(change);
     prevSummary(s);
   };
 }

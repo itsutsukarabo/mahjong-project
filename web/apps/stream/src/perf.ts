@@ -15,9 +15,10 @@ export interface PerfSummary {
   p95: number;
   p99: number;
   max: number;
-  /** 間隔が 25ms を超えたコマ（60 fps で1コマ以上落ちた）・50ms を超えたコマの数 */
+  /** 間隔が 25ms を超えたコマ（60 fps で1コマ以上落ちた）・50ms を超えたコマ・100ms を超えたコマ（30 fps で描くページの長いコマ。重いときの手当ての判断に使う、src/autolight.ts）の数 */
   over25: number;
   over50: number;
+  over100: number;
   /** long task の数・合計の時間・一番長いもの（ms） */
   longTasks: number;
   longTotal: number;
@@ -117,6 +118,7 @@ export class PerfMonitor {
       max: r1(sorted[sorted.length - 1] ?? 0),
       over25: iv.filter((x) => x > 25).length,
       over50: iv.filter((x) => x > 50).length,
+      over100: iv.filter((x) => x > 100).length,
       longTasks: lg.length,
       longTotal: Math.round(lg.reduce((a, b) => a + b, 0)),
       longMax: Math.round(Math.max(0, ...lg)),
