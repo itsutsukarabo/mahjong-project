@@ -18,7 +18,8 @@
 //! 読める（7m は順子を作れないので、一般形・七対子では 7 と読んでも 9 と読んでも同じ枚数の形）。4 枚使いの七対子は `yaku.chiitoi_quads` のときだけ。
 //! 聴牌はエンジンの `Forms::is_tenpai` と同じく、手の中に 4 枚ある種類の 5 枚目の待ち（純カラ）も聴牌（`riichi.pure_karaten_riichi` のとき）。
 //!
-//! 決まりの値（オーナー 2026-12-21）：暗槓のほかの副露がある手・もう立直した手・フィーバーが始まった後の局では、フィーバーの条件の 7 欄は 9。
+//! 決まりの値（オーナー 2026-12-21）：暗槓のほかの副露がある手・フィーバーが始まった後の局では、フィーバーの条件の 7 欄は 9。
+//! もう立直した手は、エンジンの抜きでの昇格（`kyoku::fever_promotion`）の道だけを数える（A・ダブル〔7 を 2 種類〕は 9、抜きの欄は山から引いて抜く牌の数。2026-12-22）。
 //! 特殊役満のうち 7 の三色同刻・萬子の混一色は鳴いた後も数え、4 枚使いが 3 種類の七対子・大車輪は門前だけ（暗槓があっても 9）。
 //! フリテンの立直の禁止（`riichi.furiten_riichi = false`）は形の距離に入れない。
 //!
@@ -26,7 +27,7 @@
 //! 色の表は手・引ける枚数・要る枚数が同じなら使い回す（[`FeverCache`]。打牌の候補では切った牌の色だけを作り直す）。七対子・国士無双は全部の種類で数える。
 
 use mj_core::agari::Forms;
-use mj_core::rules::{ExtraYakuman, Rules};
+use mj_core::rules::{ExtraYakuman, KitaAfterRiichi, Rules};
 use mj_core::tile::{KindCounts, NUM_KINDS, TileKind};
 use mj_core::wall::kind_copies;
 use mj_core::yaku::{OpenKind, OpenSet};
@@ -181,6 +182,9 @@ impl<'a> FeverDist<'a> {
 
     /// 欄 `f` の値（フィーバーの条件の欄は引く牌の数、特殊役満の欄は足りない枚数。届かないときは大きな数）
     pub fn field(&self, f: usize) -> i32 {
+        if f < FEVER_TRIGGER_FIELDS && self.inp.riichi {
+            return self.after_riichi(f);
+        }
         match f {
             0..=2 => self.a(&[SEVENS[f]]),
             3 => {
@@ -217,6 +221,62 @@ impl<'a> FeverDist<'a> {
             && self.riichi_closed
             && !self.inp.riichi
             && !self.inp.fever_started
+    }
+
+    /// もう立直した手（オーナー 2026-12-22）：エンジンの昇格（`kyoku::fever_promotion`。立直の後にツモった抜きの牌を抜いた時）の道だけを数える。
+    /// 手は聴牌のまま変わらないので、値は「まだ山から引いて抜く牌の数」。A・ダブル（7 を 2 種類）は 9。ダブル（A と B）は、今の手の中と暗槓の 7 が
+    /// 条件を満たす時だけ（14 枚の手は、7 でない牌を切った 13 枚で数える）。立直の後は手の中の抜きの牌を抜けない（`kita.after_riichi = "drawn_only"`）
+    fn after_riichi(&self, f: usize) -> i32 {
+        let fv = &self.inp.rules.fever;
+        if !fv.enabled()
+            || self.inp.fever_started
+            || !fv.promote_on_kita
+            || self.inp.rules.kita.after_riichi != KitaAfterRiichi::DrawnOnly
+            || fv.trigger_nuki.is_empty()
+        {
+            return INF;
+        }
+        let mut trigger = [0u8; NUM_KINDS];
+        for x in &fv.trigger_nuki {
+            trigger[x.kind().index()] += 1;
+        }
+        match f {
+            4 => self.draw_to_nuki(&trigger),
+            5 => {
+                let t = fv.trigger_sevens;
+                let a = t > 0
+                    && self
+                        .seven_need(&SEVENS)
+                        .is_some_and(|need| SEVENS.iter().any(|&s| self.inp.hand[s] >= need[s]));
+                if fv.double_both && a {
+                    self.draw_to_nuki(&trigger)
+                } else {
+                    INF
+                }
+            }
+            6 if fv.double_all_nuki => {
+                let mut target = trigger;
+                for x in &self.inp.rules.kita.tiles {
+                    let k = x.kind().index();
+                    target[k] = target[k].max(self.copies[k]);
+                }
+                self.draw_to_nuki(&target)
+            }
+            _ => INF,
+        }
+    }
+
+    /// 種類ごとに `target` 枚まで、山から引いて抜く牌の数（手の中と見えている牌は引けない）
+    fn draw_to_nuki(&self, target: &KindCounts) -> i32 {
+        let mut n = 0;
+        for k in 0..NUM_KINDS {
+            let req = target[k].saturating_sub(self.inp.nuki[k]);
+            if req > self.cap[k].saturating_sub(self.inp.hand[k]) {
+                return INF;
+            }
+            n += i32::from(req);
+        }
+        n
     }
 
     /// 7 の種類 `kinds` がどれも `trigger_sevens` 枚以上の聴牌まで
@@ -983,19 +1043,51 @@ mod tests {
     }
 
     #[test]
-    fn riichi_hands_and_a_started_fever_have_no_trigger_fields() {
+    fn a_started_fever_and_plain_rules_have_no_trigger_fields() {
         let f = presets::fever_sanma();
         let mut inp = input(&f, "7p 7p 7p 1s 2s 3s 4s 5s 6s E E S S", &[], "");
         assert_eq!(dist(&inp)[1], 0);
-        inp.riichi = true;
-        assert!(dist(&inp)[..FEVER_TRIGGER_FIELDS].iter().all(|&v| v == 9));
-        inp.riichi = false;
         inp.fever_started = true;
         assert!(dist(&inp)[..FEVER_TRIGGER_FIELDS].iter().all(|&v| v == 9));
         // フィーバーのないルールでは全部 9
         let t = presets::tenhou_sanma();
         let inp = input(&t, "7p 7p 7p 1s 2s 3s 4s 5s 6s E E S S", &[], "");
         assert!(dist(&inp)[..FEVER_TRIGGER_FIELDS].iter().all(|&v| v == 9));
+    }
+
+    /// もう立直した手：エンジンの昇格（抜き）の道だけ。A・ダブル（7 を 2 種類）は 9、抜きの欄は山から引いて抜く牌の数（オーナー 2026-12-22）
+    #[test]
+    fn after_riichi_only_nuki_promotion_counts() {
+        let f = presets::fever_sanma();
+        let hand = "2p 3p 4p 5p 6p 7p 2s 3s 4s 5s 6s E E";
+        // 抜きが 1 枚（バ萬）足りない立直の手
+        let mut inp = input(&f, hand, &[], "1m 1m Fm");
+        inp.riichi = true;
+        let d = dist(&inp);
+        assert!(d[..4].iter().all(|&v| v == 9), "{d:?}");
+        assert_eq!(d[4], 1, "{d:?}");
+        // 7 が条件を満たさないので、ダブル（A と B）は 9。全部の抜きは 1m 2・フィ萬 1・バ萬 2 の 5 枚
+        assert_eq!(d[5], 9);
+        assert_eq!(d[6], 5);
+        // 残りのバ萬が見えている、または手の中にある（立直の後は、ツモった牌しか抜けない）と届かない
+        let mut seen = inp.clone();
+        seen.seen[4] = 2;
+        assert_eq!(dist(&seen)[4], 9);
+        let mut held = input(&f, "2p 3p 4p 5p 6p 7p 2s 3s 4s 5s 6s E Bm", &[], "1m 1m Fm");
+        held.riichi = true;
+        held.seen[4] += 1;
+        assert_eq!(dist(&held)[4], 9);
+        // 立直の時の 7（暗槓を含む）が条件を満たす手のダブル（A と B）は、抜く牌の数
+        let sets = [set(OpenKind::Ankan, "7s")];
+        let mut seven = input(&f, "2p 3p 4p 5p 6p 7p 2s 3s 4s E", &sets, "1m 1m Fm");
+        seven.riichi = true;
+        assert_eq!(dist(&seven)[5], 1);
+        // 全部そろった時（昇格する抜きの手番）は 0、昇格してフィーバーが始まった後は 9
+        let mut done = input(&f, hand, &[], "1m 1m Fm Bm");
+        done.riichi = true;
+        assert_eq!(dist(&done)[4], 0);
+        done.fever_started = true;
+        assert!(dist(&done)[..FEVER_TRIGGER_FIELDS].iter().all(|&v| v == 9));
     }
 
     #[test]

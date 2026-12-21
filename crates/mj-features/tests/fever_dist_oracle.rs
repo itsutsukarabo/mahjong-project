@@ -3,6 +3,7 @@
 //! フィーバーの条件の 7 欄：手の牌を 1 枚ずつ入れ替えた 13 枚 T のうち、エンジンの聴牌の判定（`Forms::is_tenpai`）が聴牌で、
 //! エンジンの発動の関数（`kyoku::fever_by_counts`。T と暗槓の 7 の枚数、抜いた牌の枚数）がその条件を満たすものを探す。
 //! 抜きドラの欄は、手の中の抜きの牌を抜く枚数と、山から引いて抜く枚数を全部試す（引いて抜く牌は 1 枚ずつ数える。抜いた所は空き）。
+//! もう立直した手（4 手に 1 つ）は、手を変えずに山から引いた抜きの牌を抜き、エンジンの昇格の関数（`kyoku::fever_promotion`）で判定する。
 //! 値はちょうど一致すること（隠れる役がないので、許す差はない）。
 //!
 //! 特殊役満の 4 欄：役の距離の検査（`yaku_dist_oracle.rs`）と同じく、L 回入れ替えた手に 1 枚足した和了の形を `yaku::evaluate` にかけ、
@@ -14,7 +15,7 @@
 #![allow(clippy::needless_range_loop)]
 
 use mj_core::agari::Forms;
-use mj_core::kyoku::fever_by_counts;
+use mj_core::kyoku::{fever_by_counts, fever_promotion};
 use mj_core::rules::{Rules, presets};
 use mj_core::tile::{KindCounts, NUM_KINDS, TileKind};
 use mj_core::wall::kind_copies;
@@ -213,6 +214,66 @@ fn brute_trigger(rules: &Rules, c: &Case, depth: usize) -> [Option<usize>; FEVER
                         best[f] = Some(cost);
                     }
                 }
+            }
+        }
+    }
+    best
+}
+
+/// もう立直した手の、フィーバーの条件の 7 欄の総当たり：手は変えず、山から引いた抜きの牌を抜くたびに、エンジンの昇格の関数
+/// （`kyoku::fever_promotion`。`Kyoku::fever_by_kita` が使う）で昇格するかを見る。7 の枚数は今の手の中と暗槓（14 枚の手は全部の牌で数える。
+/// 7 でない牌を切った 13 枚と同じ）
+fn brute_after_riichi(
+    rules: &Rules,
+    c: &Case,
+    depth: usize,
+) -> [Option<usize>; FEVER_TRIGGER_FIELDS] {
+    let mut best = [None; FEVER_TRIGGER_FIELDS];
+    let copies = kind_copies(&rules.tiles);
+    let kita: Vec<usize> = rules.kita.tiles.iter().map(|x| x.kind().index()).collect();
+    let zero_nuki = [0u8; NUM_KINDS];
+    let sv = sevens_of(&c.hand, &c.sets);
+    let a = (0..3).any(|i| {
+        let only: [u8; 3] = std::array::from_fn(|j| if j == i { sv[j] } else { 0 });
+        fever_by_counts(rules, &only, &zero_nuki).is_some()
+    });
+    // 種類ごとに山から引いて抜く枚数（見えていない枚数まで）を全部試す
+    let mut variants: Vec<KindCounts> = vec![[0; NUM_KINDS]];
+    for &k in &kita {
+        let unseen = copies[k]
+            .saturating_sub(c.seen[k])
+            .saturating_sub(c.hand[k]);
+        let mut next = Vec::new();
+        for r in &variants {
+            for n in 0..=unseen.min(depth as u8) {
+                let mut r2 = *r;
+                r2[k] = n;
+                next.push(r2);
+            }
+        }
+        variants = next;
+    }
+    for r in &variants {
+        let cost: usize = r.iter().map(|&n| usize::from(n)).sum();
+        if cost > depth {
+            continue;
+        }
+        let nuki: KindCounts = std::array::from_fn(|k| c.nuki[k] + r[k]);
+        let p = fever_promotion(rules, &sv, &nuki, None);
+        let b = fever_by_counts(rules, &[0; 3], &nuki).is_some();
+        let all = fever_by_counts(rules, &[0; 3], &nuki) == Some(true);
+        let got = [
+            false,
+            false,
+            false,
+            false,
+            b && p.is_some(),
+            a && b && p == Some(true),
+            all && p == Some(true),
+        ];
+        for f in 0..FEVER_TRIGGER_FIELDS {
+            if got[f] && best[f].is_none_or(|v| cost < v) {
+                best[f] = Some(cost);
             }
         }
     }
@@ -433,16 +494,30 @@ fn run(rules: &Rules, cases: u64, depth: usize, seed: u64) {
     let mut exact = [0u32; FEVER_FIELDS];
     let mut far = [0u32; FEVER_FIELDS];
     let mut allowed = [0u32; FEVER_FIELDS];
+    let mut riichi_exact = [0u32; FEVER_TRIGGER_FIELDS];
+    let mut riichi_cases = 0u32;
     let mut dp_time = std::time::Duration::ZERO;
     for i in 0..cases {
-        let c = make_case(&mut rng, rules, i);
+        let mut c = make_case(&mut rng, rules, i);
+        // 3 手に 1 つは、もう立直した手（副露が暗槓だけの手）。抜きの欄が届く距離になるよう、抜いた牌を足す
+        let riichi = i % 3 == 2 && c.sets.iter().all(|s| s.kind == OpenKind::Ankan);
+        if riichi {
+            let copies = kind_copies(&rules.tiles);
+            for x in &rules.kita.tiles {
+                let k = x.kind().index();
+                let room = copies[k].saturating_sub(c.hand[k] + c.seen[k]);
+                let add = ((rng.next_u32() % 4) as u8).min(room);
+                c.nuki[k] += add;
+                c.seen[k] += add;
+            }
+        }
         let inp = FeverInput {
             rules,
             hand: c.hand,
             sets: &c.sets,
             seen: c.seen,
             nuki: c.nuki,
-            riichi: false,
+            riichi,
             fever_started: false,
         };
         let t0 = std::time::Instant::now();
@@ -450,11 +525,16 @@ fn run(rules: &Rules, cases: u64, depth: usize, seed: u64) {
         dp_time += t0.elapsed();
         let ctx = |f: usize, truth: String| {
             format!(
-                "{} hand={:?} sets={:?} seen={:?} nuki={:?} dp={} brute={}",
+                "{} riichi={riichi} hand={:?} sets={:?} seen={:?} nuki={:?} dp={} brute={}",
                 FEVER_FIELD_NAMES[f], c.hand, c.sets, c.seen, c.nuki, dp[f], truth
             )
         };
-        let trig = brute_trigger(rules, &c, depth);
+        riichi_cases += u32::from(riichi);
+        let trig = if riichi {
+            brute_after_riichi(rules, &c, depth)
+        } else {
+            brute_trigger(rules, &c, depth)
+        };
         for f in 0..FEVER_TRIGGER_FIELDS {
             match trig[f] {
                 Some(t) => {
@@ -465,6 +545,7 @@ fn run(rules: &Rules, cases: u64, depth: usize, seed: u64) {
                         ctx(f, t.to_string())
                     );
                     exact[f] += 1;
+                    riichi_exact[f] += u32::from(riichi);
                 }
                 None => {
                     assert!(
@@ -517,6 +598,7 @@ fn run(rules: &Rules, cases: u64, depth: usize, seed: u64) {
         "cases={cases} depth={depth} 動的計画 1 回 {:.1} µs（11 欄。release なら参考）",
         dp_time.as_secs_f64() * 1e6 / cases as f64
     );
+    eprintln!("もう立直した手 {riichi_cases}：条件の欄の一致（届く値） {riichi_exact:?}");
     for f in 0..FEVER_FIELDS {
         eprintln!(
             "{:>20}: exact {} farther-than-depth {} allowed-by-other-yakuman {}",
