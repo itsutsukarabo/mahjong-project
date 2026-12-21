@@ -148,6 +148,17 @@ def forward(model: MjModel, t: dict[str, torch.Tensor], bf16: bool, critic: bool
     return out
 
 
+def start_bag_of(cfg: Config) -> list[dict]:
+    """学習の卓の始まりの状態の袋（CURRICULUM_V2 §14・§17.4）。袋の作り方のルールと学習のルールが違えば落ちる"""
+    from .start_bag import as_env_bag, load
+
+    head, rows = load(cfg.env.start_bag)
+    if head["rules"] != cfg.env.rules or head["overrides"] != cfg.env.overrides():
+        raise ValueError(f"env.start_bag {cfg.env.start_bag}: built for rules {head['rules']!r} overrides {head['overrides']!r}, "
+                         f"but env is {cfg.env.rules!r} {cfg.env.overrides()!r}")
+    return as_env_bag(rows)
+
+
 class Collector:
     """学習の環境を持ち、PPO の1回の更新に使うデータを集める"""
 
@@ -165,6 +176,7 @@ class Collector:
             max_events=e.max_events,
             overrides=e.overrides(),
             first_game_index=first_game_index,
+            **({"start_bag": start_bag_of(cfg)} if e.start_bag else {}),
             **({"obs_x": obs_x_of(cfg)} if obs_x_of(cfg) else {}),
             # CURRICULUM_V2 §9.2：翻の段の頭の答え（隠れた情報。損失と測りだけ）
             **({"label_han_step": True} if getattr(cfg.model, "han_step_head", False) else {}),

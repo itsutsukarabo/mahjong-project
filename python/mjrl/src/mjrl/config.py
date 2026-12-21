@@ -22,6 +22,9 @@ class EnvCfg:
     seed: int = 1
     reward: str = "tenhou-sanma-7dan+"
     max_events: int = 192
+    # CURRICULUM_V2 §14・§17.4：学習の卓の始まりの状態の袋（mjrl.start_bag のファイル、jsonl.gz）。空なら東 1 局から（今までと同じ）。
+    # 学習の卓（Collector）だけに使う。評価の始まりの状態は評価の設定で決める
+    start_bag: str = ""
 
     def overrides(self) -> str:
         return "" if self.length == "hanchan" else f"[table]\nlength = '{self.length}'"
