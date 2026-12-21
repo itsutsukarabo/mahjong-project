@@ -68,6 +68,23 @@ pub fn kind_copies(tiles: &TileRules) -> crate::tile::KindCounts {
     out
 }
 
+/// 受け入れ・良い形の数え方を、版 2 のための凍結の数え方（4 − 見えた枚数、[`crate::kyoku::SeatView::unseen_v2_frozen`]）にするルールか。
+/// 凍結にするのは「`tiles.copies` の上書きがなく、広い卓でもない」時だけ。広い卓は、赤 7・虹 7・白ポッチの牌を使うか、
+/// 北以外の抜きドラがある卓（mj-features の `is_wide` と同じ中身。ずれないことは mj-features のテストで確かめる）。
+/// ルールの名前では分けない。エンジン（`Kyoku::seat_view`）と観測（mj-features の `view_of`）の両方がこれで決める
+/// （フィーバー三麻は正しい数え方にする。オーナー 2026-12-21）
+pub fn shape_counts_frozen(rules: &Rules) -> bool {
+    const NORTH: usize = 30;
+    let nuki = rules.kita.mode == crate::rules::KitaMode::Nukidora
+        && rules.kita.tiles.iter().any(|t| t.kind().index() != NORTH);
+    let new_tile = |t: &Tile| match t.variant() {
+        Variant::Red | Variant::Rainbow => t.kind().suit().is_some() && t.kind().num() == Some(7),
+        Variant::Pocchi => true,
+        _ => false,
+    };
+    rules.tiles.copies.is_empty() && !nuki && !tile_multiset(&rules.tiles).iter().any(new_tile)
+}
+
 /// その種類の牌の枚数を、`tiles.manzu` だけから（ふつうは 4。フィ萬・バ萬は 2）。`tiles.copies` の上書きを見ないので、
 /// mj-core の中では使わない（[`kind_copies`] を使う）。外のクレートのために残す
 pub fn copies_of(manzu: Manzu, k: TileKind) -> u8 {

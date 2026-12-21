@@ -1245,8 +1245,8 @@ impl SeatView {
         });
         after.closed = false;
         let unseen = self.unseen();
-        // 受け入れ（形を保つ打牌の比べ）は版 2 のための凍結の数え方
-        let frozen = self.unseen_v2_frozen();
+        // 受け入れ（形を保つ打牌の比べ）は shape_unseen（凍結の卓では版 2 のための凍結の数え方）
+        let frozen = self.shape_unseen();
         let melds = after.sets.len() as u8;
         let yakuhai_set = after.open_yakuhai();
         let sets_simple = after.sets.iter().all(|s| simple(s.tile.index()));
@@ -1517,6 +1517,7 @@ mod tests {
             closed: true,
             seen: h,
             copies: crate::wall::kind_copies(&presets::tenhou_sanma().tiles),
+            shape_frozen: crate::wall::shape_counts_frozen(&presets::tenhou_sanma()),
             dora_indicators: vec![TileKind::new(0).expect("1m")],
             bakaze: TileKind::new(27).expect("east"),
             jikaze: TileKind::new(28).expect("south"),

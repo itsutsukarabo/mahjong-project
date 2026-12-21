@@ -109,6 +109,9 @@ pub struct SeatView {
     pub seen: KindCounts,
     /// 種類ごとの牌の枚数（ルールの牌の決まり、[`crate::wall::kind_copies`]。見えない枚数は `copies − seen`。2026-12-20）
     pub copies: KindCounts,
+    /// 受け入れ・良い形を版 2 のための凍結の数え方で数えるか（[`crate::wall::shape_counts_frozen`] で決める。
+    /// 天鳳三麻・雀魂三麻は凍結、フィーバー三麻などの広い卓と `tiles.copies` の上書きのある卓は `copies − seen`。オーナー 2026-12-21）
+    pub shape_frozen: bool,
     /// めくれたドラ表示牌
     pub dora_indicators: Vec<TileKind>,
     pub bakaze: TileKind,
@@ -209,12 +212,24 @@ impl SeatView {
     /// 版 2 の候補の項（`cand_x`）を版 3 も同じ配列で使い、版 3 の行動の欄は版 2 の行動の欄を写すので、天鳳三麻・雀魂三麻の版 3 も
     /// この数え方を通る。学習が動いている間（新②・この後の段も）は、天鳳三麻・雀魂三麻の版 3 の値を変えない。替えるのは段の切れ目で、
     /// オーナーが決める（OBS_V3_DESIGN §J.6、オーナー 2026-12-21）。待ちの残り・裏ドラ・役の距離は [`Self::unseen`]
+    ///
+    /// 凍結にするのは [`Self::shape_frozen`] の卓だけ（天鳳三麻・雀魂三麻）。受け入れの数え方は [`Self::shape_unseen`] を通す
     pub fn unseen_v2_frozen(&self) -> KindCounts {
         let mut out = [0u8; NUM_KINDS];
         for k in 0..NUM_KINDS {
             out[k] = 4u8.saturating_sub(self.seen[k]);
         }
         out
+    }
+
+    /// 受け入れ・良い形の数え方の見えない枚数：凍結の卓（[`Self::shape_frozen`]）では [`Self::unseen_v2_frozen`]、
+    /// ほか（フィーバー三麻などの広い卓・`tiles.copies` の上書きのある卓）では [`Self::unseen`]（オーナー 2026-12-21）
+    pub fn shape_unseen(&self) -> KindCounts {
+        if self.shape_frozen {
+            self.unseen_v2_frozen()
+        } else {
+            self.unseen()
+        }
     }
 
     /// 見えない枚数（種類ごとの牌の枚数 `copies` − 見えた枚数。ルールで使わない種類は 0）
@@ -486,7 +501,7 @@ impl SeatView {
         }
         let unseen = self.unseen();
         let melds = sets.len() as u8;
-        let sh = Self::shape_of(calc, &h, melds, &self.unseen_v2_frozen());
+        let sh = Self::shape_of(calc, &h, melds, &self.shape_unseen());
         let wait = self.wait_info_sets(rules, &h, &sets, closed, &unseen);
         let mask = |hand: &KindCounts, m: u8| -> u64 {
             let mut out = 0u64;
@@ -607,9 +622,9 @@ impl SeatView {
     }
 
     /// 手の今の形（13枚形ならそのまま、3n+2 枚形なら一番良い打牌の後）
-    /// 受け入れは版 2 のための凍結の数え方（[`Self::unseen_v2_frozen`]）
+    /// 受け入れは [`Self::shape_unseen`]（凍結の卓では版 2 のための凍結の数え方）
     pub fn current_shape(&self, calc: &ShantenCalc) -> Shape {
-        let unseen = self.unseen_v2_frozen();
+        let unseen = self.shape_unseen();
         let total: u32 = self.hand.iter().map(|&x| u32::from(x)).sum();
         if total % 3 == 1 {
             return Self::shape_of(calc, &self.hand, self.melds(), &unseen);
@@ -633,12 +648,12 @@ impl SeatView {
 
     /// 1シャンテンの 13枚形 `hand` で、引くと良い形の聴牌（待ちの残り `GOOD_WAIT_REMAINING` 枚以上）を取れる牌の見えない枚数。
     /// 1シャンテンでなければ 0。
-    /// 枚数と待ちは版 2 のための凍結の数え方（[`Self::unseen_v2_frozen`]、[`ShantenCalc::waits_v2_frozen`]）
+    /// 枚数と待ちは [`Self::shape_unseen`]。凍結の卓では待ちも版 2 のための凍結の数え方（[`ShantenCalc::waits_v2_frozen`]）
     pub fn good_shape_count(&self, calc: &ShantenCalc, hand: &KindCounts) -> u8 {
         if calc.shanten(hand, self.melds()) != 1 {
             return 0;
         }
-        let unseen = self.unseen_v2_frozen();
+        let unseen = self.shape_unseen();
         let mut out = 0u8;
         for k in 0..NUM_KINDS {
             if unseen[k] == 0 || hand[k] >= 4 {
@@ -655,7 +670,11 @@ impl SeatView {
                 }
                 let mut h2 = h;
                 h2[d] -= 1;
-                let w = calc.waits_v2_frozen(&h2, self.closed);
+                let w = if self.shape_frozen {
+                    calc.waits_v2_frozen(&h2, self.closed)
+                } else {
+                    calc.waits(&h2, self.closed)
+                };
                 if w == 0 {
                     continue;
                 }
@@ -693,8 +712,8 @@ impl SeatView {
         h[kind.index()] -= 2;
         let melds = self.melds() + 1;
         let unseen = self.unseen();
-        // 受け入れは版 2 のための凍結の数え方
-        let frozen = self.unseen_v2_frozen();
+        // 受け入れは shape_unseen（凍結の卓では版 2 のための凍結の数え方）
+        let frozen = self.shape_unseen();
         let mut sets = self.sets.clone();
         sets.push(OpenSet {
             kind: OpenKind::Pon,
@@ -832,6 +851,7 @@ impl Kyoku {
             closed: p.closed(),
             seen,
             copies: crate::wall::kind_copies(&self.rules.tiles),
+            shape_frozen: crate::wall::shape_counts_frozen(&self.rules),
             dora_indicators: self.dora_kinds(),
             bakaze: self.bakaze_kind(),
             jikaze: self.jikaze(seat),
@@ -1276,6 +1296,7 @@ mod tests {
             sets,
             seen,
             copies: crate::wall::kind_copies(&presets::tenhou_sanma().tiles),
+            shape_frozen: crate::wall::shape_counts_frozen(&presets::tenhou_sanma()),
             dora_indicators: vec![k("E")],
             bakaze: k("E"),
             jikaze: k("S"),
@@ -1468,6 +1489,13 @@ mod tests {
         let new = SeatView::shape_of(&calc, &v.hand, 0, &v.unseen()).ukeire;
         // 凍結の数え方は、使わない 7 種類 × 4 枚 ＝ 28 枚も数える（2026-12-20 に版 2 の cand_x の 5 場面で出た差と同じ）
         assert_eq!(v.current_shape(&calc).ukeire, new + 28);
+        // 凍結でない卓（フィーバー三麻などの広い卓・tiles.copies の上書き）では、種類ごとの牌の枚数で数える（オーナー 2026-12-21）
+        assert!(v.shape_frozen);
+        let wide = SeatView {
+            shape_frozen: false,
+            ..v.clone()
+        };
+        assert_eq!(wide.current_shape(&calc).ukeire, new);
     }
 
     /// 台本どおりに進める（台本にない判断は見送り・ツモ切り）

@@ -198,6 +198,7 @@ fn view(hand: KindCounts) -> SeatView {
         closed: true,
         seen: hand,
         copies: mj_core::wall::kind_copies(&presets::fever_sanma().tiles),
+        shape_frozen: mj_core::wall::shape_counts_frozen(&presets::fever_sanma()),
         dora_indicators: Vec::new(),
         bakaze: east,
         jikaze: east,
@@ -236,8 +237,9 @@ fn the_seat_view_waits_follow_the_winning_shapes() {
         }
         seen += 1;
         let v = view(h);
-        // `good_shape_count` は版 2 のための凍結の数え方（使わない種類も 4 枚。D-147、オーナー 2026-12-20）
-        let unseen = v.unseen_v2_frozen();
+        // フィーバー三麻は広い卓なので、`good_shape_count` は種類ごとの牌の枚数で数える（凍結は天鳳三麻・雀魂三麻だけ。オーナー 2026-12-21）
+        assert!(!v.shape_frozen);
+        let unseen = v.unseen();
         let by = |waits: &dyn Fn(&KindCounts) -> u64| -> u8 {
             (0..NUM_KINDS)
                 .filter(|&k| unseen[k] > 0 && h[k] < 4)

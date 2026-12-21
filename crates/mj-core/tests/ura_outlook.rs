@@ -564,6 +564,7 @@ fn ura_outlook_counts_ron_apart_from_a_yakuman_tsumo() {
             closed: true,
             seen,
             copies: mj_core::wall::kind_copies(&rules.tiles),
+            shape_frozen: mj_core::wall::shape_counts_frozen(&rules),
             dora_indicators: vec![TileKind::new(26).unwrap()],
             bakaze: TileKind::new(27).unwrap(),
             jikaze: TileKind::new(29).unwrap(),
