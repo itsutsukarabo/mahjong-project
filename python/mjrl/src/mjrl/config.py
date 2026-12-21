@@ -372,6 +372,30 @@ class EvalCfg:
     predict_card_reps: int = 16
     # D-112・D-113：model.predict のとき、評価のたびに放銃の予測の較正・順番の正しさを測る自己対戦の局の数（0 で測らない）
     predict_games: int = 0
+    # CURRICULUM_V2 §17.8（オーナー 2026-12-21）：評価の新しい形（柱 1〜3、mjrl.pillars）。"pillars" なら門（gate）の代わりに使う（gate は空にする）。空なら今まで
+    scheme: str = ""
+    # 柱 1（採用）：何更新ごとか・牌山の数・牌山の名前空間（＋ 更新の番号で毎回新しい組）・相手 X に選ぶ snap の間隔
+    p1_every: int = 25
+    p1_walls: int = 3200
+    p1_seed: int = 40_900_001
+    p1_versions_every: int = 25
+    # 最初の「前に採用したモデル」：モデルのファイル（評価用、EMA の重み）・更新の番号・完全なチェックポイント（後戻り用）
+    p1_start: str = ""
+    p1_start_update: int = 0
+    p1_start_ckpt: str = ""
+    # 柱 2（伸びと忘れの見張り、止め時）：何更新ごとか・相手ごとの牌山の数・牌山の名前空間（毎回同じ組）・相手（"名前=モデルのファイル"）と RuleBot
+    p2_every: int = 50
+    p2_walls: int = 2000
+    p2_seed: int = 45_900_001
+    p2_opponents: tuple[str, ...] = ()
+    p2_rulebot: bool = True
+    # 止め時：過去の自分の相手の平均の線の、直近 p2_points 点の傾き（p2_span 更新あたり）の 95% 区間（ブートストラップ p2_boot 回）の上端が p2_eps より下
+    p2_points: int = 6
+    p2_span: int = 200
+    p2_eps: float = 0.0123
+    p2_boot: int = 2000
+    # 柱 3（後戻り）：柱 1 で何回続けて有意に弱いと出たら、最後に採用したチェックポイントに戻すか
+    p3_after: int = 2
 
 
 @dataclass

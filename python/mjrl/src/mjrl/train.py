@@ -253,6 +253,25 @@ class Trainer:
             self.ema = {k: v.to(self.dev) for k, v in s["ema"].items()}
         self.events_log.append({"event": "resume", "update": self.update_idx, "from": str(path), "time": time.time()})
 
+    def _rollback(self) -> None:
+        """CURRICULUM_V2 §17.8 の柱 3：評価のプロセスが書いた ROLLBACK（JSON）の、最後に採用した更新の完全なチェックポイントから、重み・Adam・EMA だけを戻す。
+        更新の番号・乱数・プール・記録の行は続きのまま（記録を更新の番号で突き合わせられるように）"""
+        p = self.run / "ROLLBACK"
+        rb = json.loads(p.read_text(encoding="utf-8"))
+        s = checkpoint.load(Path(rb["ckpt"]), self.dev)
+        if int(s["update"]) != int(rb["to_update"]):
+            raise ValueError(f"ROLLBACK: checkpoint {rb['ckpt']} is u{s['update']}, expected u{rb['to_update']}")
+        self.model.load_state_dict(s["model"])
+        self.opt.load_state_dict(s["optimizer"])
+        if self.ema is not None:
+            if s.get("ema") is None:
+                raise ValueError(f"ROLLBACK: checkpoint {rb['ckpt']} has no EMA")
+            self.ema = {k: v.to(self.dev) for k, v in s["ema"].items()}
+        self.events_log.append({"event": "rollback", "update": self.update_idx, "to_update": int(rb["to_update"]), "ckpt": rb["ckpt"],
+                                "at_eval": rb.get("at_eval"), "time": time.time()})
+        p.replace(self.run / f"ROLLBACK.done_u{self.update_idx:07d}.json")
+        print(f"rollback at u{self.update_idx}: weights, Adam and EMA from u{rb['to_update']}", flush=True)
+
     def _extend(self, path: Path) -> None:
         """実験の長さを変えて再開したとき、config.json の stop_at_update だけを書き直す（見張り・評価は config.json を読んで、学習が終わったかを決める）。
         学習率の下げ方が変わらないよう、total_updates を決めてある実験だけ"""
@@ -324,6 +343,10 @@ class Trainer:
             if due and self.ema is not None:
                 # CURRICULUM_V2 §8.2：評価に出すのは EMA の重み（プール・記念の写しは今の重みのまま）
                 checkpoint.atomic_save(model_file(self.model, c, u, self.ema), mf)
+            if due and c.eval.scheme == "pillars" and u % c.eval.p1_every == 0:
+                # CURRICULUM_V2 §17.8 の柱 3：採用したら戻れるよう、評価に出す更新の完全なチェックポイントを残す（評価のプロセスが、採用しなければ消す）。
+                # 待ち行列に入れる前に書く（評価が採用を決めたときに必ずある）
+                checkpoint.atomic_save(self.state_dict(), self.run / "ckpt_eval" / f"u{u:07d}.pt")
             if not due:
                 mf.unlink()
             else:
@@ -521,6 +544,8 @@ class Trainer:
                     break
                 if self.stop_requested or (self.run / "STOP").exists():
                     break
+                if (self.run / "ROLLBACK").exists():
+                    self._rollback()
                 if self.cfg.stop_at_update and self.update_idx >= self.cfg.stop_at_update:
                     self.events_log.append({"event": "stop_at_update", "update": self.update_idx, "time": time.time()})
                     break

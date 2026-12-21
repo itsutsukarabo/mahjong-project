@@ -326,6 +326,11 @@ class Evaluator:
                 raise ValueError(f"eval.gate = {cfg.eval.gate!r} needs 'vs_past_best', reward.stage in {sorted(GATE_METRIC)} and eval.adopt = 'significant'")
             self.key = GATE_METRIC[cfg.reward.stage]
         self.growth_key = {"1a": "hora_rate", "1b": "reward_1b", "2": "reward_2", "f1": "fever_reward"}.get(cfg.reward.stage, "reward")
+        self.pillars = None
+        if cfg.eval.scheme not in ("", "pillars"):
+            raise ValueError(f"eval.scheme = {cfg.eval.scheme!r} (expected '' or 'pillars')")
+        if cfg.eval.scheme == "pillars" and (cfg.eval.gate or cfg.eval.every != cfg.eval.p1_every or cfg.eval.p2_every % cfg.eval.p1_every):
+            raise ValueError("eval.scheme = 'pillars' needs eval.gate = '', eval.every = eval.p1_every and eval.p2_every a multiple of it")
         self.modes = list(cfg.eval.modes)
         self.primary = cfg.eval.rating_mode
         if self.primary not in self.modes:
@@ -392,6 +397,17 @@ class Evaluator:
             self.light(cand, upd)
         if upd % cfg.eval.every != 0:
             # 軽い評価だけの版
+            path.unlink()
+            return None
+        if cfg.eval.scheme == "pillars":
+            # CURRICULUM_V2 §17.8：柱 1〜3（門・レーティング・カリキュラムの目安の代わり）。行動の指標（behavior.jsonl）は今までどおり
+            if self.pillars is None:
+                from .pillars import Pillars
+
+                self.pillars = Pillars(self)
+            self.pillars.evaluate(cand.model, path, upd)
+            if cfg.eval.behavior_games:
+                self.behavior(cand, upd, name)
             path.unlink()
             return None
         opps: list[Player] = []

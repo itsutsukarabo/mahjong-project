@@ -1,0 +1,115 @@
+"""評価の新しい形（柱 1〜3、CURRICULUM_V2 §17.8、オーナー 2026-12-21）：傾きの区間、柱 1 の採用・続けて弱い・後戻り、柱 2 の記録と止め時、学習の後戻り"""
+
+from __future__ import annotations
+
+import json
+
+import numpy as np
+import pytest
+import torch
+
+from mjrl import checkpoint, pillars
+from mjrl.evaluate import Evaluator
+from mjrl.stats import read_jsonl
+
+
+def test_slope_boot_recovers_a_known_slope():
+    rng = np.random.default_rng(0)
+    ups = [100, 150, 200, 250, 300, 350]
+    walls = 4000
+    true = 0.01  # 200 更新あたり
+    lines = np.array([true * u / 200 + rng.normal(0, 0.25, walls) for u in ups])
+    r = pillars.slope_boot(ups, lines, 200, 1000, 1)
+    assert abs(r["slope"] - true) < 0.004
+    assert r["ci95"][0] < true < r["ci95"][1]
+    # 同じ牌山の運（牌山ごとの一定の値）は傾きに入らない
+    lines2 = lines + rng.normal(0, 1.0, walls)[None, :]
+    assert abs(pillars.slope_boot(ups, lines2, 200, 200, 1)["slope"] - r["slope"]) < 1e-9
+
+
+def _cfg(tmp_path):
+    from mjrl.config import load
+    from test_obs_v3_model import CONFIGS
+
+    cfg = load(CONFIGS / "tiny-test.toml")
+    e = cfg.eval
+    e.scheme, e.gate, e.every, e.modes, e.rating_mode = "pillars", "", 2, ("greedy",), "greedy"
+    e.ema_decay = 0.9
+    e.p1_every, e.p1_walls, e.p1_versions_every = 2, 3, 2
+    e.p2_every, e.p2_walls, e.p2_points, e.p2_boot = 4, 2, 2, 50
+    run = tmp_path / "r"
+    e.p1_start = str(run / "models" / "snap_u0000002.pt")
+    e.p1_start_update = 2
+    e.p1_start_ckpt = str(run / "ckpt_eval" / "u0000002.pt")
+    e.p2_opponents = (f"u2={e.p1_start}",)
+    cfg.ckpt.model_snapshots = (2, 4, 6, 8)
+    return cfg, run
+
+
+def test_pillars_adopt_streak_rollback_and_trainer_restores(tmp_path, monkeypatch):
+    from test_mjrl import run_updates
+
+    cfg, run = _cfg(tmp_path)
+    run_updates(run, cfg, 8)
+    assert sorted(p.name for p in (run / "ckpt_eval").glob("u*.pt")) == [f"u{u:07d}.pt" for u in (0, 2, 4, 6, 8)]
+    ev = Evaluator(run)
+    real = pillars.play_three
+    calls = []
+
+    def fake(cfg_, latest, adopted, xs, xw, base, dev):
+        r = real(cfg_, latest, adopted, xs, xw, base, dev)
+        calls.append((base, sorted(xs)))
+        if len(calls) >= 2:
+            r[:, 0] -= 10.0  # u6・u8 は有意に弱い
+        else:
+            r[:, 0] += 10.0  # u4 は採用
+        return r
+
+    monkeypatch.setattr(pillars, "play_three", fake)
+    for p in ev.pending():
+        assert ev.evaluate(p) is None
+    p1 = read_jsonl(run / "pillar1.jsonl")
+    assert [r["update"] for r in p1] == [4, 6, 8]
+    assert [r["adopted"] for r in p1] == [True, False, False]
+    assert [r["weak_streak"] for r in p1] == [0, 1, 0]
+    assert p1[0]["adopted_before"] == "u0000002" and p1[1]["adopted_before"] == "u0000004"
+    assert calls[0] == (cfg.eval.p1_seed + 4, [2]) and calls[1] == (cfg.eval.p1_seed + 6, [2, 4])
+    assert all(r["walls"] == 3 and r["mode"] == "greedy" for r in p1)
+    assert sum(p1[1]["x_counts"].values()) == 3
+    # 採用した u4 の完全なチェックポイントは残り、前の採用 u2 と採用しなかった u6・u8 は消える
+    assert sorted(p.name for p in (run / "ckpt_eval").glob("u*.pt")) == ["u0000004.pt"]
+    assert json.loads((run / "best.json").read_text(encoding="utf-8"))["name"] == "u0000004"
+    rb = json.loads((run / "ROLLBACK").read_text(encoding="utf-8"))
+    assert rb["to_update"] == 4 and rb["at_eval"] == 8 and p1[2]["rollback"] == rb
+    # 柱 2：u4・u8 の 2 回。2 点目で傾きを出す（相手は u2 と RuleBot。平均は過去の自分だけ）
+    p2 = read_jsonl(run / "pillar2.jsonl")
+    assert [r["update"] for r in p2] == [4, 8]
+    assert set(p2[0]["opponents"]) == {"u2", "rulebot"} and p2[0]["self_avg"]["opponents"] == ["u2"]
+    assert "slope" not in p2[0] and p2[1]["slope"]["points"] == [4, 8] and set(p2[1]["slope_by_opponent"]) == {"u2", "rulebot"}
+    assert (run / "STOP").exists() == p2[1]["slope"]["stop"]
+    (run / "STOP").unlink(missing_ok=True)
+    # 学習の後戻り：重み・Adam・EMA を u4 の完全なチェックポイントから戻し、更新の番号はそのまま
+    from mjrl.train import Trainer
+
+    tr = Trainer(cfg, run)
+    assert tr.update_idx == 8
+    tr._rollback()
+    s = checkpoint.load(run / "ckpt_eval" / "u0000004.pt", tr.dev)
+    for k, v in tr.model.state_dict().items():
+        assert torch.equal(v, s["model"][k].to(v.device)), k
+    for k, v in tr.ema.items():
+        assert torch.equal(v, s["ema"][k].to(v.device)), k
+    assert tr.update_idx == 8 and not (run / "ROLLBACK").exists() and (run / "ROLLBACK.done_u0000008.json").exists()
+    ev_rows = read_jsonl(run / "events.jsonl")
+    assert ev_rows[-1]["event"] == "rollback" and ev_rows[-1]["to_update"] == 4
+
+
+def test_scheme_needs_the_gate_off(tmp_path):
+    from test_mjrl import run_updates
+
+    cfg, run = _cfg(tmp_path)
+    cfg.eval.gate = "vs_past_best"
+    cfg.eval.p1_every = 2
+    run_updates(run, cfg, 2)
+    with pytest.raises(ValueError, match="pillars"):
+        Evaluator(run)
