@@ -8,6 +8,7 @@
 //! 番号は一度付けたら変えない背番号（D-038）。行動を足すときは末尾に足す。
 //! 初版の 325 個の対応は `fixtures/features/action_ids.txt` に固定し、テストで確かめる。
 
+pub mod fever_dist;
 pub mod obs;
 pub mod reward;
 pub mod wide;
