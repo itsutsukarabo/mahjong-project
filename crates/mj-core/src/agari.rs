@@ -443,8 +443,24 @@ impl Forms {
         self.dead == 0 && self.kokushi_only == 0 && self.sevens == 0 && !self.chiitoi_quads
     }
 
-    pub(crate) fn chiitoi_quads(&self) -> bool {
+    /// 同じ種類 4 枚を七対子の 2 組に数えるか（`yaku.chiitoi_quads > 0`）
+    pub fn chiitoi_quads(&self) -> bool {
         self.chiitoi_quads
+    }
+
+    /// 形に使えない牌の種類（34 種のビット。`tiles.dead`。mj-features の役の距離が同じ決まりで数えるため）
+    pub fn dead_kinds(&self) -> u64 {
+        self.dead
+    }
+
+    /// 国士無双にだけ使える牌の種類（34 種のビット。`tiles.kokushi_only`）
+    pub fn kokushi_only_kinds(&self) -> u64 {
+        self.kokushi_only
+    }
+
+    /// 9 として読める 7 の種類（34 種のビット。`tiles.seven_as_nine`。読んだ 9 は種類の番号 ＋ 2）
+    pub fn seven_kinds(&self) -> u64 {
+        self.sevens
     }
 
     /// 面子・雀頭・七対子に使える牌の種類（読み替えた 9 を含む）
