@@ -427,7 +427,74 @@ fn make_near(
     (hand, Vec::new(), seen)
 }
 
+/// 4 枚使いの七対子の形の、牌の種類だけで決まる役満（緑一色・清老頭。オーナー 2026-12-21、FEVER_RULES_PLAN §27.4）に近い手。
+/// 緑の牌か老頭牌（7m は 9m とも読む）だけで、4 枚使いを 1〜3 種類含む七対子を作り、1 枚抜いてから 0〜2 回入れ替える。副露なし
+fn make_quads_chiitoi(
+    rng: &mut ChaCha8Rng,
+    rules: &Rules,
+    i: u64,
+) -> (KindCounts, Vec<OpenSet>, KindCounts) {
+    let exists: Vec<usize> = (0..NUM_KINDS)
+        .filter(|&k| kind_in_use(rules.tiles.manzu, TileKind::new(k as u8).unwrap()))
+        .collect();
+    let r = |rng: &mut ChaCha8Rng, n: usize| (rng.next_u32() as usize) % n;
+    let green = [19usize, 20, 21, 23, 25, 32];
+    let terminal = [6usize, 9, 17, 18, 26]; // 7m（9m と読む）・1p・9p・1s・9s
+    let mut pool: Vec<usize> = if i.is_multiple_of(2) {
+        green.to_vec()
+    } else {
+        terminal.to_vec()
+    };
+    // 4 枚使いの数：14 = 4q + 2p、種類は q + p 個
+    let quads = loop {
+        let q = 1 + r(rng, 3);
+        if q + (14 - 4 * q) / 2 <= pool.len() {
+            break q;
+        }
+    };
+    let mut hand = [0u8; NUM_KINDS];
+    for j in 0..(quads + (14 - 4 * quads) / 2) {
+        let k = pool.remove(r(rng, pool.len()));
+        hand[k] = if j < quads { 4 } else { 2 };
+    }
+    let held: Vec<usize> = (0..NUM_KINDS).filter(|&k| hand[k] > 0).collect();
+    hand[held[r(rng, held.len())]] -= 1;
+    for _ in 0..r(rng, 3) {
+        let held: Vec<usize> = (0..NUM_KINDS).filter(|&k| hand[k] > 0).collect();
+        let out = held[r(rng, held.len())];
+        let inn = exists[r(rng, exists.len())];
+        if inn != out && hand[inn] < 4 {
+            hand[out] -= 1;
+            hand[inn] += 1;
+        }
+    }
+    let mut seen = [0u8; NUM_KINDS];
+    for _ in 0..r(rng, 12) {
+        let k = exists[r(rng, exists.len())];
+        if hand[k] + seen[k] < 4 {
+            seen[k] += 1;
+        }
+    }
+    (hand, Vec::new(), seen)
+}
+
 fn run(rules: &Rules, cases: u64, depth: usize, seed: u64) {
+    run_with(rules, cases, depth, seed, |rng, i| {
+        if i % 2 == 0 {
+            make_case(rng, rules, i / 2)
+        } else {
+            make_near(rng, rules, i)
+        }
+    });
+}
+
+fn run_with(
+    rules: &Rules,
+    cases: u64,
+    depth: usize,
+    seed: u64,
+    mut make: impl FnMut(&mut ChaCha8Rng, u64) -> (KindCounts, Vec<OpenSet>, KindCounts),
+) {
     let calc = ShantenCalc::for_rules(rules);
     let mut rng = ChaCha8Rng::seed_from_u64(seed);
     let mut allowed = [0u32; FAMILIES];
@@ -435,11 +502,7 @@ fn run(rules: &Rules, cases: u64, depth: usize, seed: u64) {
     let mut exact = [0u32; FAMILIES];
     let mut dp_time = std::time::Duration::ZERO;
     for i in 0..cases {
-        let (hand, sets, seen) = if i % 2 == 0 {
-            make_case(&mut rng, rules, i / 2)
-        } else {
-            make_near(&mut rng, rules, i)
-        };
+        let (hand, sets, seen) = make(&mut rng, i);
         let exists: [bool; NUM_KINDS] = std::array::from_fn(|k| {
             kind_in_use(rules.tiles.manzu, TileKind::new(k as u8).unwrap())
         });
@@ -565,4 +628,21 @@ fn yaku_distance_matches_brute_force_fever_sanma() {
         (60, 2)
     };
     run(&presets::fever_sanma(), cases, depth, 0xfe7e);
+}
+
+/// フィーバー三麻の、4 枚使いの七対子の形の緑一色・清老頭に近い手（オーナー 2026-12-21、FEVER_RULES_PLAN §27.4）
+#[test]
+fn yaku_distance_matches_brute_force_fever_quads_chiitoi() {
+    let full = std::env::var_os("MJ_FULL").is_some();
+    let (cases, depth) = if full {
+        (200, 3)
+    } else if cfg!(debug_assertions) {
+        (10, 2)
+    } else {
+        (40, 2)
+    };
+    let rules = presets::fever_sanma();
+    run_with(&rules, cases, depth, 0x7a11, |rng, i| {
+        make_quads_chiitoi(rng, &rules, i)
+    });
 }

@@ -1096,17 +1096,23 @@ impl<'a> YakuDist<'a> {
         }
         // 清老頭
         if self.melds_all(|s| is_triplet(s) && is_terminal(s.tile.index())) {
-            best = best.min(self.run(&Spec::new(self.only(is_terminal)).no_seq()));
+            let allow = self.only(is_terminal);
+            best = best.min(self.run(&Spec::new(allow).no_seq()));
+            // 七対子の形の清老頭（字一色・緑一色と同じく牌の種類だけで決まる役満。オーナー 2026-12-21、FEVER_RULES_PLAN §27.4）。
+            // 4 枚使いのないルールでは、老頭牌の 6 種類で 7 つの対子は作れないので、もともと届かない
+            if self.no_melds {
+                best = best.min(chiitoi_need(&self.hand, &self.cap, &allow, self.quads));
+            }
         }
         // 緑一色（2・3・4・6・8 索と發）
         let green = |k: usize| matches!(k, 19 | 20 | 21 | 23 | 25 | 32);
         if self.melds_all(|s| set_kinds(s).iter().all(|&k| green(k))) {
             let allow = self.only(green);
             best = best.min(self.run(&Spec::new(allow)));
-            // 七対子の形の緑一色は、4 枚使いの七対子のルールでも数えない（エンジンの yaku.rs：七対子の形の役満は字一色だけ。
-            // 4 枚使いのないルールでは、緑の 6 種類で 7 つの対子は作れないので、もともと届かない）
+            // 七対子の形の緑一色も数える（オーナー 2026-12-21、FEVER_RULES_PLAN §27.4）。
+            // 4 枚使いのないルールでは、緑の 6 種類で 7 つの対子は作れないので、もともと届かない
             if self.no_melds {
-                best = best.min(chiitoi_need(&self.hand, &self.cap, &allow, false));
+                best = best.min(chiitoi_need(&self.hand, &self.cap, &allow, self.quads));
             }
         }
         // 九蓮宝燈（門前・副露なし）：1112345678999 ＋ 同じ色の 1 枚
@@ -1248,6 +1254,25 @@ mod tests {
         // 4 枚使いのない天鳳三麻では 1p の 4 枚は 1 組だけ：E の対子と、もう 1 種類の対子の 3 枚が足りない
         let d = same_as_engine(&presets::tenhou_sanma(), hand);
         assert_eq!(d[1], 2);
+    }
+
+    /// 七対子の形の緑一色・清老頭も役満の欄に数える（オーナー 2026-12-21、FEVER_RULES_PLAN §27.4）
+    #[test]
+    fn fever_chiitoi_with_quads_counts_for_ryuuiisou_and_chinroutou() {
+        let f = presets::fever_sanma();
+        // 緑一色の聴牌（22 33 44 6666 88s 發 の 13 枚。發待ち）
+        let d = same_as_engine(&f, "2s 2s 3s 3s 4s 4s 6s 6s 6s 6s 8s 8s F");
+        assert_eq!(d[18], 0, "ryuuiisou chiitoi");
+        // 清老頭の聴牌（1p1p 9p9p 1s1s1s1s 9s 7m7m7m7m。7m を 9m と読む、9s 待ち）
+        let d = same_as_engine(&f, "1p 1p 9p 9p 1s 1s 1s 1s 9s 7m 7m 7m 7m");
+        assert_eq!(d[18], 0, "chinroutou chiitoi, 7m read as 9m");
+        // 7m の対子を 9m と読む清老頭（1p1p1p1p 9p9p9p9p 1s1s 9s 7m7m）
+        let d = same_as_engine(&f, "1p 1p 1p 1p 9p 9p 9p 9p 1s 1s 9s 7m 7m");
+        assert_eq!(d[18], 0, "chinroutou chiitoi with a 7m pair");
+        // 4 枚使いのない天鳳三麻では、同じ緑の手は役満に届かない形のまま（4 枚を 1 組に数える）
+        let t = presets::tenhou_sanma();
+        let inp = input(&t, "2s 2s 3s 3s 4s 4s 6s 6s 6s 6s 8s 8s F", &[]);
+        assert!(YakuDist::new(&inp).all()[18] > 0);
     }
 
     #[test]
