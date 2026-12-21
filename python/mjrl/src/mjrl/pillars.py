@@ -10,6 +10,7 @@
   最大確率で、毎回同じ牌山の組（`eval_seed(p2_seed, w)`）で打たせる。過去の自分の相手（RuleBot 以外）の平均の線の、直近 `p2_points` 点の傾き
   （`p2_span` 更新あたり）の 95% 区間（牌山を選び直すブートストラップ。同じ牌山の組なので相手どうし・評価どうしの相関も入る）の上端が `p2_eps` より
   下になったら STOP を置く。柱 2 は採用には使わない
+- 後戻りを決めた評価より後で、学習が戻す前に書いた候補（捨てた流れ）は評価せず、`pillars/skipped.jsonl` に残す（続けて弱いの数に入れない）
 記録：`pillar1.jsonl`・`pillar2.jsonl`（1 行 1 評価）、`pillars/state.json`（今の採用・続けて弱いの回数）、`pillars/p1_u*.npz`・`pillars/p2_u*.npz`（牌山ごとの値）
 """
 
@@ -324,6 +325,21 @@ class Pillars:
             return []
         return [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
 
+    def before_rollback(self, upd: int) -> dict | None:
+        """候補 u{upd} が、後戻りを決めた評価（at_eval）より後で、学習が戻す（ROLLBACK.done_u{N}.json の N）までに書かれたものなら、その後戻りを返す。
+        ROLLBACK がまだ残っている（学習が読む前）なら、at_eval より後の候補はどれも捨てた流れ"""
+        p = self.run / "ROLLBACK"
+        if p.exists():
+            rb = json.loads(p.read_text(encoding="utf-8"))
+            if upd > int(rb["at_eval"]):
+                return {"at_eval": int(rb["at_eval"]), "applied_at": None}
+        for d in self.run.glob("ROLLBACK.done_u*.json"):
+            n = int(d.stem.split("_u")[1])
+            rb = json.loads(d.read_text(encoding="utf-8"))
+            if int(rb["at_eval"]) < upd <= n:
+                return {"at_eval": int(rb["at_eval"]), "applied_at": n}
+        return None
+
     # ---- まとめ
     def evaluate(self, cand_model, cand_path: Path, upd: int) -> None:
         e = self.cfg.eval
@@ -331,6 +347,13 @@ class Pillars:
             # 出発点（最初の採用）とそれより前の版は評価しない。出発点より前の完全なチェックポイントは要らない
             if upd < e.p1_start_update:
                 (self.run / "ckpt_eval" / f"u{upd:07d}.pt").unlink(missing_ok=True)
+            return
+        why = self.before_rollback(upd)
+        if why is not None:
+            # 後戻りを決めた後、学習が戻す前に書いた候補（捨てた流れのモデル）は評価しない。続けて弱いの数にも入れない（§17.8 の柱 3 の確かめ、2026-12-22）
+            (self.run / "ckpt_eval" / f"u{upd:07d}.pt").unlink(missing_ok=True)
+            self._append(self.dir / "skipped.jsonl", {"update": upd, "reason": "before_rollback", **why, "time": time.time()})
+            print(f"pillars u{upd}: skipped (written before the rollback of eval u{why['at_eval']} was applied)", flush=True)
             return
         if upd % e.p1_every == 0 and not self._done(self.p1_log, upd):
             r = self.pillar1(cand_model, cand_path, upd)

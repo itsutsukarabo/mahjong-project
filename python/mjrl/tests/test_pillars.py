@@ -113,3 +113,31 @@ def test_scheme_needs_the_gate_off(tmp_path):
     run_updates(run, cfg, 2)
     with pytest.raises(ValueError, match="pillars"):
         Evaluator(run)
+
+
+def test_candidates_written_before_the_rollback_is_applied_are_skipped(tmp_path):
+    """本番の流れの確かめ（runs/p3check、2026-12-22）：u910 の評価で後戻りを決め、学習が戻したのは u915 の後。u915 の候補は捨てた流れのモデルで、
+    評価すると続けて弱いの数が 1 になった。後戻りを決めた評価より後で、戻すまでに書いた候補は評価しない"""
+    from types import SimpleNamespace
+
+    run = tmp_path / "r"
+    (run / "pillars").mkdir(parents=True)
+    (run / "ckpt_eval").mkdir()
+    pl = pillars.Pillars.__new__(pillars.Pillars)
+    pl.run, pl.dir = run, run / "pillars"
+    pl.cfg = SimpleNamespace(eval=SimpleNamespace(p1_start_update=900, p1_every=5, p2_every=1000))
+    pl.p1_log, pl.p2_log = run / "pillar1.jsonl", run / "pillar2.jsonl"
+    assert pl.before_rollback(915) is None
+    (run / "ROLLBACK").write_text(json.dumps({"to_update": 900, "ckpt": "x", "at_eval": 910}), encoding="utf-8")
+    assert pl.before_rollback(910) is None  # 決めた評価そのもの（もう評価が済んでいる）
+    assert pl.before_rollback(915) == {"at_eval": 910, "applied_at": None}
+    (run / "ROLLBACK").replace(run / "ROLLBACK.done_u0000915.json")
+    assert pl.before_rollback(915) == {"at_eval": 910, "applied_at": 915}
+    assert pl.before_rollback(920) is None  # 戻した後の候補は評価する
+    # evaluate：評価せず、完全なチェックポイントを消し、skipped.jsonl に残す（柱 1 の記録・続けて弱いの数は変えない）
+    (run / "ckpt_eval" / "u0000915.pt").write_bytes(b"x")
+    pl.pillar1 = pl.pillar2 = lambda *a, **k: pytest.fail("must not evaluate")
+    pl.evaluate(None, run / "c.pt", 915)
+    assert not (run / "ckpt_eval" / "u0000915.pt").exists() and not (run / "pillar1.jsonl").exists()
+    sk = read_jsonl(run / "pillars" / "skipped.jsonl")
+    assert [(r["update"], r["reason"], r["at_eval"], r["applied_at"]) for r in sk] == [(915, "before_rollback", 910, 915)]
