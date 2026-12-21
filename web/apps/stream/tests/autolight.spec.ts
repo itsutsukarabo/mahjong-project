@@ -2,7 +2,7 @@
 // - 30 fps で描くページ（OBS のブラウザソースの「カスタムフレームレート 30」の代わりに、requestAnimationFrame を 1 コマ遅らせて 30 fps にする）
 //   では、重くなければ入らない（2026-12-20 の OBS では、前の決め打ちが 2 区間目から入って戻らなかった）
 // - 30 fps で本当に重くする（500ms ごとに 150ms 止める）と入る
-// - 60 fps で重くする（コマごとに 30ms）と入り、重さを外すと戻る
+// - 60 fps で描けているページを重くする（コマごとに 30ms）と入り、重さを外すと戻る
 // 重くする処理はテストの側から差し込む（画面のコードは変えない）。まとめの区間は 5 秒（perfsec=5。本番は 10 秒。2 秒では 60 コマの中の 3 コマで
 // p95 が決まり、PC が混んでいる時に重くないページも重いと判断した：2026-12-21 の手元）。わざと CPU を回すテストと重ならないように、このファイルは 1 本ずつ
 import { type ChildProcess, execSync, spawn } from "node:child_process";
@@ -164,8 +164,14 @@ test("a page drawn at 30 fps that is really heavy turns light", async ({ page })
 });
 
 test("a page drawn at 60 fps turns light when heavy and back when the weight is taken off", async ({ page }) => {
-  test.setTimeout(180_000);
-  await open(page, false, { burn: 30 });
+  test.setTimeout(240_000);
+  // ふだん 60 fps で描けているページが、後で重くなる（本番の起き方）。最初から重いと、一度も 60 fps で描けず 30 fps の基準で
+  // 判断する（src/autolight.ts の「弱いところ」。2026-12-21 に、最初から重くした形でこのテストが落ちて分かった）
+  await open(page, false);
+  await expect.poll(async () => (await state(page)).h.slice(1).some((s) => s.p50 <= 25), { timeout: 60_000 }).toBe(true);
+  await page.evaluate(() => {
+    (window as unknown as { __slow: Slow }).__slow.burn = 30;
+  });
   await expect.poll(() => light(page), { timeout: 60_000 }).toBe(true);
   await page.evaluate(() => {
     (window as unknown as { __slow: Slow }).__slow.burn = 0;
