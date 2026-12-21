@@ -461,7 +461,7 @@ pub(crate) const SEVEN_KINDS: [usize; 3] = [6, 15, 24];
 /// 枚数から数えたフィーバーの条件（FS §6、Q-A9）：手の中と暗槓の 7m・7p・7s の枚数 `sevens`（宣言牌を切った後）と、
 /// 種類ごとの抜いた枚数 `nuki`。発動するなら `Some(ダブルか)`。局の状態（もう始まっているか）は見ない。
 /// エンジン（`Kyoku::fever_reach` など）と席から見た見積もり（`SeatView`）の両方が、この関数で数える
-pub(crate) fn fever_by_counts(rules: &Rules, sevens: &[u8; 3], nuki: &KindCounts) -> Option<bool> {
+pub fn fever_by_counts(rules: &Rules, sevens: &[u8; 3], nuki: &KindCounts) -> Option<bool> {
     let f = &rules.fever;
     let a = f.trigger_sevens > 0 && sevens.iter().any(|&n| n >= f.trigger_sevens);
     let b = !f.trigger_nuki.is_empty()
