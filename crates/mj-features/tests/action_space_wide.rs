@@ -1,19 +1,27 @@
 //! 広い卓の番号（ACTION_SPACE §7、FEVER_RULES_PLAN §21 の区切り 1）。
 //! 1. 325〜369 と牌 37〜43 の対応の固定・表記の往復・0〜324 は今の表と同じ
-//! 2. フィーバーの自己対戦の全部の判断で、どの選択肢にも番号があり、重ならず、マスクの数が合う。45 個のどれが出たか
-//! 3. 広い卓かの判定と、番号のないルールを見つけること
+//! 2. 45 個の番号のそれぞれに、その行動が選択肢に出る場面を手で組み、番号・合法手の印・行動への戻しを確かめる。
+//!    どの番号にも場面があることも確かめる（番号が増えたら落ちる）
+//! 3. フィーバーの自己対戦の全部の判断で、どの選択肢にも番号があり、重ならず、マスクの数が合う。45 個のどれが出たかは表示するだけ
+//!    （出るかどうかは 2 万局でも 1 回前後の運で決まる行動があり、合否に使うと落ち方がぶれる。2026-12-20 の nightly。オーナー 2026-12-21）
+//! 4. 広い卓かの判定と、番号のないルールを見つけること
 
 use mj_bots::RuleBot;
 use mj_core::action::Action;
 use mj_core::game::{Game, WallSource};
+use mj_core::kyoku::{Kyoku, KyokuSetup};
 use mj_core::policy::uniform_choice;
 use mj_core::rules::{Rules, presets};
+use mj_core::scenario::{act, auto, tiles};
+use mj_core::tile::Tile;
+use mj_core::wall::Wall;
 use mj_core::wall::tile_multiset;
 use mj_features::wide::*;
 use mj_features::{ActionId, NUM_ACTIONS, NUM_TILES, action_to_id, id_to_action, tile_index};
 use rand_chacha::ChaCha8Rng;
 use rand_core::SeedableRng;
 use std::collections::{BTreeSet, HashSet};
+use std::sync::Arc;
 
 /// 固定した対応（番号・表記）。牌の番号も同じファイルの後ろに書く（`tile 37\t7mr`）
 const FIXTURE: &str = include_str!("../../../fixtures/features/action_ids_wide.txt");
@@ -141,14 +149,210 @@ fn every_fever_choice_has_an_id() {
         .filter(|i| !seen.contains(i))
         .map(|i| wide_id_to_action(ActionId(i)).to_string())
         .collect();
-    eprintln!("not seen among 325..370: {missing:?}");
-    // 立直・加槓は珍しいので、少ない局数では種類ごとに出たことだけを見る
-    for (from, to) in [(332, 339), (353, 367), (367, 370)] {
-        assert!((from..to).all(|i| seen.contains(&i)), "{missing:?}");
+    // 出なかった行動は表示するだけ（合否は `every_wide_id_has_a_scene` の場面で見る）。`reach:Pp:tsumogiri` のような、
+    // 1 枚しかない牌を聴牌でツモって切る立直は、2 万局で 0〜3 回しか選択肢に出ない（2026-12-20 に乱数の種 3 つで数えた）
+    eprintln!("not seen among 325..370 ({n} games): {missing:?}");
+}
+
+// ---------------------------------------------------------------- 番号ごとの場面（オーナー 2026-12-21）
+
+/// 場面の手の残り（席 0・席 1 は 12 枚、席 2 は 13 枚）。足した牌・抜きドラの牌（1m・フィ萬・バ萬）・7 を持たない。
+/// 席 0 が切る牌は、ほかの席が対子で持たない（場面の外のポン・ロンが出ない）
+const S0: &str = "1p 2p 3p 2s 3s 4s 8p 8s E S W C";
+const S1: &str = "4p 6p 9p 9p 4s 6s 9s 9s N N F F";
+const S2: &str = "1p 6p 9p 1s 6s 9s E S W N F C 4p";
+/// 立直の場面の席 0 の 12 枚（ここに 1 枚足すと、S の単騎で聴牌）
+const TENPAI12: &str = "1p 2p 3p 2p 3p 4p 2s 3s 4s E E E";
+
+/// 番号 1 つの場面：手（席 0・1・2）とツモの順、選択肢に出るまでに席 1 がする行動（ポン）
+struct Scene {
+    hands: [String; 3],
+    draws: String,
+    /// 席 1 が先にする行動（加槓の前のポン）
+    before: Option<&'static str>,
+    seat: u8,
+}
+
+fn scene(h0: String, h1: String, draws: &str) -> Scene {
+    Scene {
+        hands: [h0, h1, S2.to_string()],
+        draws: draws.to_string(),
+        before: None,
+        seat: 0,
     }
-    // `reach:Pp:tsumogiri` のように、1 枚しかない牌を聴牌でツモって切る立直は、2 万局でも出ないことがある（選択肢には出る）
-    if full {
-        assert!(missing.len() <= 2, "{missing:?}");
+}
+
+/// 番号 → その行動が選択肢に出る場面
+fn scene_of(id: u16) -> Option<Scene> {
+    let a = wide_id_to_action(ActionId(id));
+    let with = |base: &str, t: &str| format!("{base} {t}");
+    // 席 1 の 11 枚（S1 から F を 1 枚除く）＋ 2 枚
+    let s1_with = |pair: &str| format!("4p 6p 9p 9p 4s 6s 9s 9s N N F {pair}");
+    Some(match a {
+        // 手から切る・ツモ切り
+        Action::Dahai {
+            tile,
+            tsumogiri: false,
+        } => scene(with(S0, &tile.to_string()), with(S1, "C"), "S"),
+        Action::Dahai {
+            tile,
+            tsumogiri: true,
+        } => scene(with(S0, "S"), with(S1, "C"), &tile.to_string()),
+        // 立直：切った後の 13 枚が S の単騎
+        Action::Reach {
+            tile,
+            tsumogiri: false,
+        } => scene(with(TENPAI12, &tile.to_string()), with(S1, "C"), "S"),
+        Action::Reach {
+            tile,
+            tsumogiri: true,
+        } => scene(with(TENPAI12, "S"), with(S1, "C"), &tile.to_string()),
+        // ポン：席 0 がツモ切りする牌を、席 1 が手の 2 枚で鳴く（赤 7 が 2 枚なら虹 7 を、赤と虹なら赤を、白ポッチと白なら白を鳴く）
+        Action::Pon(x, y) => {
+            let called = if x == y {
+                format!("{}n", &x.to_string()[..2])
+            } else if x.to_string() == "Pp" {
+                "P".to_string()
+            } else {
+                x.to_string()
+            };
+            Scene {
+                seat: 1,
+                ..scene(with(S0, "S"), s1_with(&format!("{x} {y}")), &called)
+            }
+        }
+        // 加槓：席 1 がポンしてから、3 巡目のツモで 4 枚目を引く（席 2・席 0 のツモは W）
+        Action::Kakan(t) => {
+            let ts = t.to_string();
+            let (pair, called) = match ts.as_str() {
+                "Pp" => ("P P".to_string(), "P".to_string()),
+                _ if ts.ends_with('n') => {
+                    let r = format!("{}r", &ts[..2]);
+                    (format!("{r} {r}"), r)
+                }
+                _ => (format!("{ts} {}n", &ts[..2]), ts.clone()),
+            };
+            Scene {
+                before: Some("pon"),
+                seat: 1,
+                ..scene(with(S0, "S"), s1_with(&pair), &format!("{called} W W {ts}"))
+            }
+        }
+        // 抜きドラ：手にある 1m・フィ萬・バ萬
+        Action::KitaTile(k) => {
+            // 種類の 3m・5m の枠の牌は、フィ萬・バ萬
+            let t = ["1m", "", "Fm", "", "Bm"][k.index()];
+            scene(with(S0, t), with(S1, "C"), "S")
+        }
+        _ => return None,
+    })
+}
+
+/// 場面を進め、席 `sc.seat` の選択肢に `want` が出たところの選択肢を返す
+fn run_scene(rules: &Rules, sc: &Scene, want: Action) -> (Kyoku, Vec<Action>) {
+    // フィーバー三麻の山（`fixed_rinshan`）を組む：手とツモの先頭を決め、残りは牌の順の後ろから詰める（`f15_obs_missed.rs` と同じ形）
+    let mut pool = tile_multiset(&rules.tiles);
+    let mut take = |t: Tile| -> Tile {
+        let i = pool
+            .iter()
+            .position(|x| *x == t)
+            .unwrap_or_else(|| panic!("{want}: no {t} left"));
+        pool.remove(i)
+    };
+    let hands: Vec<Vec<Tile>> = sc
+        .hands
+        .iter()
+        .map(|h| tiles(h).into_iter().map(&mut take).collect())
+        .collect();
+    let draws: Vec<Tile> = tiles(&sc.draws).into_iter().map(&mut take).collect();
+    let mut rest = pool.into_iter().rev();
+    let mut more = |v: Vec<Tile>, n: usize| -> Vec<Tile> {
+        let short = n - v.len();
+        v.into_iter().chain(rest.by_ref().take(short)).collect()
+    };
+    let (dora, ura) = (more(vec![], 1), more(vec![], 1));
+    let rinshan = more(vec![], usize::from(rules.wall.rinshan_tiles));
+    let pile = more(draws, 59);
+    assert!(rest.next().is_none(), "every tile is in the wall");
+    let wall = Wall::new(hands, pile, dora, ura).with_rinshan(rinshan);
+    let mut k = Kyoku::new(
+        Arc::new(rules.clone()),
+        KyokuSetup::new(0, 0, 0, 0, 0, vec![rules.points.starting; 3], wall),
+    );
+    let mut called = sc.before.is_none();
+    for _ in 0..12 {
+        let ds = k.decisions().to_vec();
+        if let Some(d) = ds
+            .iter()
+            .find(|d| d.seat == sc.seat && d.choices.contains(&want))
+        {
+            return (k, d.choices.clone());
+        }
+        if !called {
+            if let Some(p) = ds.iter().find(|d| d.seat == 1).and_then(|d| {
+                d.choices
+                    .iter()
+                    .find(|a| matches!(a, Action::Pon(..)))
+                    .copied()
+            }) {
+                act(&mut k, 1, &p.to_string());
+                called = true;
+                continue;
+            }
+        }
+        assert!(!k.is_done(), "{want}: the kyoku ended");
+        auto(&mut k);
+    }
+    panic!("{want}: not among the choices of seat {}", sc.seat);
+}
+
+#[test]
+fn every_wide_id_has_a_scene() {
+    let rules = presets::fever_sanma();
+    let ids: Vec<u16> = (NUM_ACTIONS as u16..NUM_ACTIONS_WIDE as u16).collect();
+    // どの番号にも場面がある（番号を足したら、ここで場面を足すまで落ちる）
+    let without: Vec<String> = ids
+        .iter()
+        .filter(|&&i| scene_of(i).is_none())
+        .map(|&i| format!("{i} {}", wide_id_to_action(ActionId(i))))
+        .collect();
+    assert!(without.is_empty(), "ids without a scene: {without:?}");
+    assert_eq!(ids.len(), 45);
+    for &i in &ids {
+        let id = ActionId(i);
+        let want = wide_id_to_action(id);
+        let sc = scene_of(i).expect("scene");
+        let (mut k, choices) = run_scene(&rules, &sc, want);
+        // 番号：選択肢の行動 → 番号、番号 → 行動（戻し）
+        assert_eq!(wide_action_to_id(&want), Some(id), "{want}");
+        assert_eq!(
+            action_to_id(&want),
+            None,
+            "{want} is outside the current 325"
+        );
+        // 合法手の印：選択肢の全部に番号があり、重ならず、印の数が選択肢の数と同じ
+        let m = wide_legal_mask(&choices);
+        assert!(m[usize::from(i)], "{want}: mask");
+        let got: HashSet<u16> = choices
+            .iter()
+            .map(|a| {
+                wide_action_to_id(a)
+                    .unwrap_or_else(|| panic!("{a} has no id"))
+                    .0
+            })
+            .collect();
+        assert_eq!(got.len(), choices.len(), "{want}: {choices:?}");
+        assert_eq!(m.iter().filter(|&&x| x).count(), choices.len(), "{want}");
+        for (j, &on) in m.iter().enumerate() {
+            if on {
+                assert!(
+                    choices.contains(&wide_id_to_action(ActionId(j as u16))),
+                    "{want}: {j}"
+                );
+            }
+        }
+        // 番号から戻した行動で、局が進む
+        act(&mut k, sc.seat, &wide_id_to_action(id).to_string());
     }
 }
 
