@@ -88,7 +88,8 @@ pub struct UraStats {
 /// 1 つの和了の結果（本物の点数・本物の道。ロン・ツモの判断の `act_x`）
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WinNow {
-    /// 和了者が受け取る点（本場・供託を含む）
+    /// 和了者が受け取る点（本場・供託を含む）。レーキのあるルールでは、この和了で増える分のレーキを引いた後（前の和了の分のレーキは
+    /// 引かない。牌譜の `Hora.deltas` はレーキの前で、局の終わりの `KyokuEnd.rake` に分けて書く。案 (i)、オーナー 2026-12-20）
     pub gain: i32,
     pub yakuman: bool,
     /// 点数の区分（`yaku::Limit` の順の番号 0〜5：満貫未満・満貫・跳満・倍満・三倍満・役満）
@@ -620,7 +621,7 @@ impl SeatView {
 
     /// [`Self::win_eval`] の、立直の種類・和了の状況（`sit`、なければ一発・海底などなし）・裏ドラの表示牌（`ura`）を渡す版
     #[allow(clippy::too_many_arguments)]
-    fn win_eval_in(
+    pub(super) fn win_eval_in(
         &self,
         rules: &Rules,
         hand: &KindCounts,
@@ -920,6 +921,52 @@ impl SeatView {
             };
         }
         Some(out)
+    }
+
+    /// 和了牌 `w` で、道 `tsumo`（ツモかロンか）で和了したときの裏ドラの期待翻（[`Self::ura_outlook`] と同じ式：見えない牌
+    /// 〔[`Self::unseen`]〕から和了牌の 1 枚を除き、表示牌 1 枚ごとに 4 翻で切った期待値 × 表示牌の枚数。道ごとの評価で数える〔ツモだけ
+    /// 役満になる形ではツモの道は 0 翻〕。[`Self::ura_outlook`] は待ちで平均して ÷ 4 で 1 を超えたら 1 にするが、こちらは切らない）。
+    /// 表示牌が足りなければ 0。フィーバーの見込み（[`Self::fever_outlook`]）が使う
+    pub(super) fn ura_han_expected(
+        &self,
+        rules: &Rules,
+        hand: &KindCounts,
+        w: TileKind,
+        tsumo: bool,
+        kind: RiichiKind,
+    ) -> f64 {
+        let n_ind = if rules.dora.kan_ura {
+            self.dora_indicators.len().max(1)
+        } else {
+            1
+        };
+        let mut pool = self.unseen();
+        if pool[w.index()] == 0 {
+            return 0.0;
+        }
+        pool[w.index()] -= 1;
+        let (mut acc, mut total) = (0f64, 0u32);
+        for k in 0..NUM_KINDS {
+            if pool[k] == 0 {
+                continue;
+            }
+            let kk = TileKind::new(k as u8).expect("kind");
+            let Some(r) = self.win_eval_in(rules, hand, w, tsumo, kind, 0, None, &[kk]) else {
+                continue;
+            };
+            let h: u8 = r
+                .yaku
+                .iter()
+                .filter(|y| y.yaku == Yaku::Ura)
+                .map(|y| y.han)
+                .sum();
+            total += u32::from(pool[k]);
+            acc += f64::from(h.min(4)) * f64::from(pool[k]);
+        }
+        if total == 0 || (total as usize) < n_ind {
+            return 0.0;
+        }
+        acc / f64::from(total) * n_ind as f64
     }
 
     /// テストだけに使う：和了の評価（13 枚形の手 `hand` ＋ 和了牌 `w`、立直の種類 `riichi`、裏ドラの表示牌 `ura`。一発・海底などなし）。

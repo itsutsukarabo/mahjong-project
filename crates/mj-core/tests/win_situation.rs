@@ -4,6 +4,7 @@
 //!   和了（一発・海底・河底・嶺上・槍槓・天和・地和・ダブル立直・裏ドラ・包を含む）の点の移動・点数の区分・局の後の順位が、
 //!   エンジンの牌譜と同じ（`outlook_win.rs` の `win_now` は、これらの付いた和了を比べない）。ダブロンは 2 人目の本場・供託の扱いが
 //!   違うので、1 人目だけを比べる
+//! - レーキのあるルール（フィーバー三麻）では `gain` ＋ この和了の分のレーキ（局の終わりの `rake`）＝ 牌譜の `deltas`
 //! - `win_now_v3` は、裏ドラの付かない和了では、裏ドラを足した版と同じ
 //! - 状況の立直がダブル立直なのは、和了の役にダブル立直があるときだけ
 //! - `yaku_now`：`ron` は `has_yaku_now` と同じ。立直・河底・槍槓のないロンの選択肢があれば `ron`、
@@ -31,6 +32,10 @@ struct Seen {
     yaku: BTreeMap<&'static str, usize>,
     pao: usize,
     yaku_now: usize,
+    /// レーキを払った和了（gain ＋ レーキ ＝ deltas で比べた数）
+    raked: usize,
+    /// 自動の和了が先に起きて比べなかった手番（フィーバー三麻だけ）
+    auto_first: usize,
 }
 
 fn check(rules: Rules, games: u64) -> Seen {
@@ -125,10 +130,15 @@ fn check(rules: Rules, games: u64) -> Seen {
             seen.wins += horas.len();
             // ダブロンの 2 人目からは本場・供託の扱いが違う（win_now は 1 人で和了したとして数える）ので、1 人目だけ
             let Some(h) = horas.first() else { continue };
-            let (seat, v, t, sit) = want
-                .iter()
-                .find(|w| w.0 == h.actor)
-                .expect("the winner chose to win");
+            // フィーバー三麻では、自動の和了（フィーバーの人）が判断の和了より先に起きる手番がある。その手番は比べない（数える）
+            let Some((seat, v, t, sit)) = want.iter().find(|w| w.0 == h.actor) else {
+                assert!(
+                    rules.fever.enabled(),
+                    "seed {seed}: the winner chose to win"
+                );
+                seen.auto_first += 1;
+                continue;
+            };
             let s = usize::from(*seat);
             let loser = (h.target != h.actor).then_some(h.target);
             let w = h.pai.kind();
@@ -143,10 +153,23 @@ fn check(rules: Rules, games: u64) -> Seen {
                 .unwrap_or_else(|| panic!("seed {seed}: engine won but win_now_v3 has no yaku"));
             let has = |y: Yaku| h.yaku.iter().any(|i| i.yaku == y);
             if horas.len() == 1 {
+                // レーキのあるルール（フィーバー三麻）：`gain` はこの和了の分のレーキを引いた後、牌譜の `deltas` はレーキの前。
+                // 和了の判断（自動でない和了）は局を終わらせるので、その分は局の終わりの `rake`（席ごと）
+                let rake = kk.events()[before..]
+                    .iter()
+                    .find_map(|e| match e {
+                        Event::KyokuEnd(end) => Some(end.rake.as_ref().map_or(0, |r| r[s])),
+                        _ => None,
+                    })
+                    .expect("a win by decision ends the kyoku");
+                seen.raked += usize::from(rake != 0);
                 assert_eq!(
-                    got.gain, h.deltas[s],
+                    got.gain + rake,
+                    h.deltas[s],
                     "seed {seed}: points moved {:?} han {} fu {} loser {loser:?} sit {sit:?} got {got:?}",
-                    h.yaku, h.han, h.fu
+                    h.yaku,
+                    h.han,
+                    h.fu
                 );
                 let (ended, rk) = if g.is_over() {
                     (true, g.end().expect("end").ranks.clone())
@@ -231,6 +254,15 @@ fn win_now_v3_matches_every_win_mjsoul_sanma() {
 fn win_now_v3_matches_every_win_frozen_presets() {
     run(presets::tenhou_sanma_v1(), 400);
     run(presets::mjsoul_sanma_v1(), 400);
+}
+
+/// フィーバー三麻（レーキあり。`gain` ＋ この和了の分のレーキ ＝ 牌譜の `deltas`、オーナー 2026-12-20 の案 (i)）。
+/// 立直の和了は自動（フィーバー）で判断がないので、状況の役（一発など）の数は求めない
+#[test]
+fn win_now_v3_matches_every_win_fever_sanma() {
+    let seen = check(presets::fever_sanma(), 1500);
+    println!("{seen:?}");
+    assert!(seen.compared > 200 && seen.raked > 200, "{seen:?}");
 }
 
 #[test]
