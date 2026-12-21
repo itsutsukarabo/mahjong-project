@@ -25,7 +25,7 @@ import numpy as np
 import torch
 
 from . import checkpoint
-from .config import Config, from_dict, load
+from .config import Config, apply_sets, from_dict, load
 from .model import Dims, MjModel, dims_of, num_params, upgrade_state_dict
 from .pool import Pool
 from .ppo import update as ppo_update
@@ -597,17 +597,7 @@ def main() -> None:
     a = ap.parse_args()
     cfg = load(a.config)
     if a.set:
-        import tomllib
-
-        d = cfg.to_dict()
-        for kv in a.set:
-            k, v = kv.split("=", 1)
-            *path, last = k.split(".")
-            cur = d
-            for p in path:
-                cur = cur[p]
-            cur[last] = tomllib.loads(f"x = {v}")["x"]
-        cfg = from_dict(d)
+        cfg = from_dict(apply_sets(cfg.to_dict(), a.set))
     run = Path(a.run_dir or f"runs/{cfg.name}")
     tr = Trainer(cfg, run, resume=not a.no_resume)
     print(f"run={run} device={tr.dev} params={num_params(tr.model)} update={tr.update_idx}", flush=True)

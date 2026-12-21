@@ -12,6 +12,10 @@ uv run python -m mjrl.watchdog --config python/mjrl/configs/s1a.toml --run-dir r
   配信の牌譜を作るサーバーなど、見張り役が起動していないプロセスには触らない
 - 2026-12-19（D-138 の調べ）：`--gpu-log-s` 秒ごとに、GPU 全体・学習と評価のプロセスの木の使用量・学習の外（全体 − 学習の側）・ほかの大きい順のプロセスを
   runs/<name>/gpu_procs.jsonl に残す（`mjrl.gpu_procs`。Windows で取れる値・取れない値はそのファイルの説明）。0 なら残さない
+- 2026-12-22（CURRICULUM_V2 §17.8、オーナー）：再開の時（run-dir に config.json がある時）は、`--set` の上書きを config.json にも書いてから
+  学習と評価を起動する（評価のプロセスは config.json を読むので、学習だけに渡すと評価に届かなかった）。変わった値は watchdog.jsonl の
+  `config_set` に、前の config.json は config.json.before_set_<日時> に残す。`stop_at_update` だけは今までどおり学習の `_extend` が書く
+  （学習率の下げ方の確かめをそこでするため）
 - 止め方：runs/<name>/STOP を置く（学習がチェックポイントを書いて終わり、評価の残りを済ませてから終わる）
 """
 
@@ -26,6 +30,7 @@ import time
 from collections import deque
 from pathlib import Path
 
+from .config import apply_sets, from_dict
 from .gpu_procs import snapshot as gpu_snapshot
 from .hostmem import free_gb
 
@@ -118,6 +123,42 @@ def stats_lines(run: Path) -> int:
         return sum(1 for _ in f)
 
 
+def _get(d: dict, key: str):
+    cur = d
+    for p in key.split("."):
+        if not isinstance(cur, dict) or p not in cur:
+            return None
+        cur = cur[p]
+    return cur
+
+
+def set_config_json(run: Path, sets: list[str], log: "Log") -> dict:
+    """再開の時に、`--set` の上書きを run/config.json に書く（評価のプロセスにも届くように）。変わった値を返す（{key: [前, 後]}）。
+    config.json がなければ（新しい実験）何もしない：学習が toml と --set から書く"""
+    p = run / "config.json"
+    sets = [s for s in sets if s.split("=", 1)[0].strip() != "stop_at_update"]
+    if not p.exists() or not sets:
+        return {}
+    old = json.loads(p.read_text(encoding="utf-8"))
+    new = apply_sets(old, sets)
+    from_dict(new)  # 知らない名前・型の違いはここで落ちる（起動の前に）
+    changed = {}
+    for kv in sets:
+        k = kv.split("=", 1)[0].strip()
+        a, b = _get(old, k), _get(new, k)
+        if a != b:
+            changed[k] = [a, b]
+    if changed:
+        bak = run / f"config.json.before_set_{time.strftime('%Y%m%d_%H%M%S')}"
+        bak.write_bytes(p.read_bytes())
+        tmp = p.with_suffix(".json.tmp")
+        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+            f.write(json.dumps(new, ensure_ascii=False, indent=1))
+        tmp.replace(p)
+        log.write({"event": "config_set", "changed": changed, "backup": bak.name})
+    return changed
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", required=True)
@@ -152,6 +193,7 @@ def main() -> None:
             args += ["--set", s]
         return args
 
+    set_config_json(run, a.set, log)
     train = Child("train", run, log)
     ev = Child("eval", run, log)
     train.start(train_args())

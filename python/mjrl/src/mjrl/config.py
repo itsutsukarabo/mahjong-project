@@ -573,6 +573,22 @@ def from_dict(d: dict[str, Any]) -> Config:
     return cfg
 
 
+def apply_sets(d: dict[str, Any], sets: list[str]) -> dict[str, Any]:
+    """`--set section.key=value`（値は TOML）を設定の辞書に入れた写しを返す。学習（mjrl.train）と見張り役（mjrl.watchdog が再開の時に
+    config.json へ書く）で同じ読み方にする（CURRICULUM_V2 §17.8、オーナー 2026-12-22）。ない節は作る。知らない名前は from_dict で落ちる"""
+    import copy
+
+    out = copy.deepcopy(d)
+    for kv in sets:
+        k, v = kv.split("=", 1)
+        *path, last = k.strip().split(".")
+        cur = out
+        for p in path:
+            cur = cur.setdefault(p, {})
+        cur[last] = tomllib.loads(f"x = {v}")["x"]
+    return out
+
+
 def load(path: str | Path) -> Config:
     with open(path, "rb") as f:
         return from_dict(tomllib.load(f))
