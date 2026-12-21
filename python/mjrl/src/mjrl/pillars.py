@@ -53,7 +53,9 @@ def _greedy(m, t, idx, cfg, dev) -> np.ndarray:
 def play_three(cfg, latest, adopted, xs: dict[int, torch.nn.Module], xw: np.ndarray, base: int, dev) -> np.ndarray:
     """柱 1：牌山ごとの 3 人（最新・前の採用・相手 X）の reward_1b の平均（6 通りの席の並び）。形 (牌山, 3)"""
     walls = len(xw)
-    sched = [(w * 6 + pi, eval_seed(base, w), [False] * 3) for w in range(walls) for pi in range(6)]
+    # 相手 X の版の順に並べて打つ（同時に打つ卓の X がそろい、1 手あたりの推論の回数が減る。対局の ID は牌山の番号のまま）
+    order = sorted(range(walls), key=lambda w: (int(xw[w]), w))
+    sched = [(w * 6 + pi, eval_seed(base, w), [False] * 3) for w in order for pi in range(6)]
     env = _env(cfg, sched, [latest])
     P = np.array(PERMS3)
     fins: list[dict] = []
