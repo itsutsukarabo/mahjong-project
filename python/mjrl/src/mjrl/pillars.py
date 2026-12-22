@@ -40,10 +40,27 @@ def r1b(v: float) -> float:
     return math.copysign(math.log1p(abs(v) / 10000.0), v)
 
 
-def _env(cfg, sched, models):
+def metric_name(cfg) -> str:
+    """柱の物差し：①② は局の収支の log 圧縮（reward_1b）、③ 以降は本物の最終 pt（評価の reward と同じ rewards_normalized）"""
+    return "reward_1b" if cfg.reward.stage == "1b" else "reward"
+
+
+def seat_value(cfg, f: dict, s: int) -> float:
+    if cfg.reward.stage == "1b":
+        return r1b(f["stats"]["score_delta"][s])
+    return float(f["rewards_normalized"][s])
+
+
+def start_indices(n_bag: int, base: int, walls: int) -> np.ndarray:
+    """牌山ごとの始まりの状態の番号（牌山の種の名前空間から。同じ base なら同じ組）"""
+    return np.random.default_rng([base, 0x57A7]).integers(0, n_bag, size=walls)
+
+
+def _env(cfg, sched, models, starts=None):
     e = cfg.env
+    kw = {"starts": starts} if starts is not None else {}
     return mj_py.VecEnv(rules=e.rules, num_tables=cfg.eval.tables, seed=cfg.eval.seed, threads=e.threads, reward=e.reward,
-                        max_events=e.max_events, overrides=e.overrides(), schedule=sched, **x_env_kw(cfg, *models))
+                        max_events=e.max_events, overrides=e.overrides(), schedule=sched, **kw, **x_env_kw(cfg, *models))
 
 
 def _greedy(m, t, idx, cfg, dev) -> np.ndarray:
@@ -51,13 +68,14 @@ def _greedy(m, t, idx, cfg, dev) -> np.ndarray:
     return o.logits.float().argmax(-1).cpu().numpy()
 
 
-def play_three(cfg, latest, adopted, xs: dict[int, torch.nn.Module], xw: np.ndarray, base: int, dev) -> np.ndarray:
-    """柱 1：牌山ごとの 3 人（最新・前の採用・相手 X）の reward_1b の平均（6 通りの席の並び）。形 (牌山, 3)"""
+def play_three(cfg, latest, adopted, xs: dict[int, torch.nn.Module], xw: np.ndarray, base: int, dev, starts: list | None = None) -> np.ndarray:
+    """柱 1：牌山ごとの 3 人（最新・前の採用・相手 X）の物差し（metric_name）の平均（6 通りの席の並び）。形 (牌山, 3)。
+    starts は牌山ごとの始まりの状態（None なら東 1 局から）"""
     walls = len(xw)
     # 相手 X の版の順に並べて打つ（同時に打つ卓の X がそろい、1 手あたりの推論の回数が減る。対局の ID は牌山の番号のまま）
     order = sorted(range(walls), key=lambda w: (int(xw[w]), w))
     sched = [(w * 6 + pi, eval_seed(base, w), [False] * 3) for w in order for pi in range(6)]
-    env = _env(cfg, sched, [latest])
+    env = _env(cfg, sched, [latest], None if starts is None else [starts[g // 6] for g, _, _ in sched])
     P = np.array(PERMS3)
     fins: list[dict] = []
     b = env.observe()
@@ -86,14 +104,14 @@ def play_three(cfg, latest, adopted, xs: dict[int, torch.nn.Module], xw: np.ndar
             f = by[w * 6 + pi]
             assert f["game_id"] == w * 6 + pi
             for s in range(3):
-                r[w, p[s]] += r1b(f["stats"]["score_delta"][s]) / 6
+                r[w, p[s]] += seat_value(cfg, f, s) / 6
     return r
 
 
-def play_h2h(cfg, cand, opp, base: int, walls: int, dev) -> tuple[np.ndarray, np.ndarray]:
+def play_h2h(cfg, cand, opp, base: int, walls: int, dev, starts: list | None = None) -> tuple[np.ndarray, np.ndarray]:
     """柱 2：1 対 1（opp が None なら RuleBot）、6 通りの席、最大確率。牌山ごとの (候補の席の平均, 相手の席の平均)"""
     sched = [(w * 6 + ai, eval_seed(base, w), [(not x) and opp is None for x in pat]) for w in range(walls) for ai, pat in enumerate(ARR_H2H)]
-    env = _env(cfg, sched, [cand] + ([opp] if opp is not None else []))
+    env = _env(cfg, sched, [cand] + ([opp] if opp is not None else []), None if starts is None else [starts[g // 6] for g, _, _ in sched])
     A = np.array(ARR_H2H)
     fins: list[dict] = []
     b = env.observe()
@@ -118,7 +136,7 @@ def play_h2h(cfg, cand, opp, base: int, walls: int, dev) -> tuple[np.ndarray, np
         for ai, pat in enumerate(ARR_H2H):
             f = by[w * 6 + ai]
             for s in range(3):
-                (pa if pat[s] else pb).append(r1b(f["stats"]["score_delta"][s]))
+                (pa if pat[s] else pb).append(seat_value(cfg, f, s))
         a_w[w], b_w[w] = np.mean(pa), np.mean(pb)
     return a_w, b_w
 
@@ -155,6 +173,15 @@ class Pillars:
         self.p1_log = self.run / "pillar1.jsonl"
         self.p2_log = self.run / "pillar2.jsonl"
         self._x: dict[int, torch.nn.Module] = {}
+        # 柱の対局の始まりの状態の袋（新③）。なければ東 1 局から
+        self.bag: list[dict] | None = None
+        bag_path = self.cfg.eval.start_bag or self.cfg.env.start_bag
+        if bag_path:
+            from .start_bag import as_env_bag, load
+
+            self.bag_head, rows = load(bag_path)
+            self.bag = as_env_bag(rows)
+        self.extra = [s.split("=", 1) for s in self.cfg.eval.p1_x_extra]
         self._p2: dict[str, torch.nn.Module] = {}
         if not self.state_path.exists():
             e = self.cfg.eval
@@ -187,18 +214,28 @@ class Pillars:
         return any(json.loads(x)["update"] == upd for x in path.read_text(encoding="utf-8").splitlines() if x.strip())
 
     def x_versions(self, upd: int) -> list[int]:
-        """相手 X の候補：snap（models/snap_u*.pt）のうち、p1_versions_every の倍数で、更新が候補より前"""
+        """相手 X の候補：snap（models/snap_u*.pt）のうち、p1_versions_every の倍数で、更新が候補より前。
+        その数が p1_x_extra_until 個になるまでは、p1_x_extra のモデルも入れる（番号 -1, -2, …）"""
         out = []
         for p in sorted((self.run / "models").glob("snap_u*.pt")):
             v = int(p.stem[6:])
             if v < upd and v % self.cfg.eval.p1_versions_every == 0:
                 out.append(v)
+        if len(out) < self.cfg.eval.p1_x_extra_until:
+            out = [-(i + 1) for i in range(len(self.extra))] + out
         return out
 
     def _xmodel(self, v: int):
         if v not in self._x:
-            self._x[v] = load_model(self.run / "models" / f"snap_u{v:07d}.pt", self.ev.dev)
+            path = Path(self.extra[-v - 1][1]) if v < 0 else self.run / "models" / f"snap_u{v:07d}.pt"
+            self._x[v] = load_model(path, self.ev.dev)
         return self._x[v]
+
+    def starts(self, base: int, walls: int) -> tuple[list | None, np.ndarray | None]:
+        if self.bag is None:
+            return None, None
+        idx = start_indices(len(self.bag), base, walls)
+        return [self.bag[int(i)] for i in idx], idx
 
     # ---- 柱 1・柱 3
     def pillar1(self, cand_model, cand_path: Path, upd: int) -> dict:
@@ -216,8 +253,9 @@ class Pillars:
         xs = {int(v): self._xmodel(int(v)) for v in np.unique(xw)}
         if self.ev.dev.type == "cuda":
             torch.cuda.reset_peak_memory_stats(self.ev.dev)
-        r = play_three(self.cfg, cand_model, adopted, xs, xw, base, self.ev.dev)
-        np.savez(self.dir / f"p1_u{upd:07d}.npz", r=r, xw=xw)
+        st_w, st_i = self.starts(base, e.p1_walls)
+        r = play_three(self.cfg, cand_model, adopted, xs, xw, base, self.ev.dev, starts=st_w)
+        np.savez(self.dir / f"p1_u{upd:07d}.npz", r=r, xw=xw, **({"start_idx": st_i} if st_i is not None else {}))
         m, lo, hi, sd = ci95(r[:, 0] - r[:, 1])
         weaker = hi < 0
         adopt = not weaker
@@ -246,10 +284,12 @@ class Pillars:
         cnt = {int(v): int((xw == v).sum()) for v in np.unique(xw)}
         row = {
             "update": upd, "candidate": name, "adopted_before": ad["name"], "time": time.time(), "seconds": round(time.time() - t0, 1),
-            "walls": int(e.p1_walls), "wall_base": int(base), "mode": "greedy", "metric": "reward_1b",
+            "walls": int(e.p1_walls), "wall_base": int(base), "mode": "greedy", "metric": metric_name(self.cfg),
             "diff": m, "ci95": [lo, hi], "sd_per_wall": sd, "weaker": bool(weaker), "adopted": bool(adopt), "weak_streak": streak,
             "rollback": rollback, "means": {"latest": float(r[:, 0].mean()), "adopted": float(r[:, 1].mean()), "x": float(r[:, 2].mean())},
             "x_versions": vers, "x_counts": cnt,
+            **({"x_extra": {str(-(i + 1)): n for i, (n, _) in enumerate(self.extra)}} if any(v < 0 for v in vers) else {}),
+            **({"start_bag": self.cfg.eval.start_bag or self.cfg.env.start_bag} if self.bag is not None else {}),
             **({"peak_gpu_mb": round(torch.cuda.max_memory_allocated(self.ev.dev) / 2**20)} if self.ev.dev.type == "cuda" else {}),
             **({"stage_name": self.cfg.reward.stage_name} if self.cfg.reward.stage_name else {}),
         }
@@ -276,9 +316,12 @@ class Pillars:
         t0 = time.time()
         res: dict = {}
         arrs: dict[str, np.ndarray] = {}
+        st_w, st_i = self.starts(e.p2_seed, e.p2_walls)
+        if st_i is not None:
+            arrs["start_idx"] = st_i
         for n, p in self.opponents2():
             opp = None if p is None else self._p2model(n, p)
-            a, b = play_h2h(self.cfg, cand_model, opp, e.p2_seed, e.p2_walls, self.ev.dev)
+            a, b = play_h2h(self.cfg, cand_model, opp, e.p2_seed, e.p2_walls, self.ev.dev, starts=st_w)
             arrs[f"{n}_a"], arrs[f"{n}_b"] = a, b
             m, lo, hi, sd = ci95(a - b)
             res[n] = {"diff": m, "ci95": [lo, hi], "sd_per_wall": sd, "a": float(a.mean()), "b": float(b.mean())}
@@ -287,7 +330,8 @@ class Pillars:
         avg = np.mean([arrs[f"{n}_a"] - arrs[f"{n}_b"] for n in selfs], axis=0)
         m, lo, hi, sd = ci95(avg)
         row: dict = {"update": upd, "time": time.time(), "walls": int(e.p2_walls), "wall_base": int(e.p2_seed), "mode": "greedy",
-                     "metric": "reward_1b", "opponents": res, "self_avg": {"opponents": selfs, "diff": m, "ci95": [lo, hi], "sd_per_wall": sd}}
+                     "metric": metric_name(self.cfg), "opponents": res, "self_avg": {"opponents": selfs, "diff": m, "ci95": [lo, hi], "sd_per_wall": sd},
+                     **({"start_bag": self.cfg.eval.start_bag or self.cfg.env.start_bag} if self.bag is not None else {})}
         # 直近 p2_points 点の傾き（今の点を含む。前の点は記録の牌山ごとの値から）
         ups = [int(r["update"]) for r in self._rows(self.p2_log)] + [upd]
         ups = sorted(set(ups))[-e.p2_points:]

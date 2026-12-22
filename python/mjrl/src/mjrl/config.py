@@ -402,6 +402,13 @@ class EvalCfg:
     p2_boot: int = 2000
     # 柱 3（後戻り）：柱 1 で何回続けて有意に弱いと出たら、最後に採用したチェックポイントに戻すか
     p3_after: int = 2
+    # 新③（CURRICULUM_V2 §17.8.4・§17.9、オーナー 2026-12-22）：柱 1・柱 2 の対局の始まりの状態の袋（mjrl.start_bag のファイル）。
+    # 牌山ごとに 1 つ、牌山の種（柱 1 は p1_seed ＋ 更新、柱 2 は p2_seed）から決まる番号で引く。空なら env.start_bag、それも空なら東 1 局から
+    start_bag: str = ""
+    # 柱 1 の相手 X に、この run の snap のほかに入れるモデル（"名前=パス"。新③ の最初のうちの新② の snap）。
+    # この run の snap が p1_x_extra_until 個になるまで入れる（記録の x_versions では -1, -2, … の番号）
+    p1_x_extra: tuple[str, ...] = ()
+    p1_x_extra_until: int = 4
 
 
 @dataclass

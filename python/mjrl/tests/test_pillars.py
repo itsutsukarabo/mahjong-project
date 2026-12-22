@@ -56,8 +56,8 @@ def test_pillars_adopt_streak_rollback_and_trainer_restores(tmp_path, monkeypatc
     real = pillars.play_three
     calls = []
 
-    def fake(cfg_, latest, adopted, xs, xw, base, dev):
-        r = real(cfg_, latest, adopted, xs, xw, base, dev)
+    def fake(cfg_, latest, adopted, xs, xw, base, dev, **kw):
+        r = real(cfg_, latest, adopted, xs, xw, base, dev, **kw)
         calls.append((base, sorted(xs)))
         if len(calls) >= 2:
             r[:, 0] -= 10.0  # u6・u8 は有意に弱い
@@ -141,3 +141,53 @@ def test_candidates_written_before_the_rollback_is_applied_are_skipped(tmp_path)
     assert not (run / "ckpt_eval" / "u0000915.pt").exists() and not (run / "pillar1.jsonl").exists()
     sk = read_jsonl(run / "pillars" / "skipped.jsonl")
     assert [(r["update"], r["reason"], r["at_eval"], r["applied_at"]) for r in sk] == [(915, "before_rollback", 910, 915)]
+
+
+def test_stage3_pillars_use_start_states_and_the_final_pt(tmp_path, monkeypatch):
+    """新③（§17.8.4・§17.9）：柱の対局は袋の始まりの状態から（牌山の種で決まる番号）、物差しは本物の最終 pt（rewards_normalized）"""
+    import mj_py
+
+    from mjrl.model import dims_of
+    from mjrl.train import build_model
+
+    cfg, run = _cfg(tmp_path)
+    cfg.env.rules, cfg.env.length, cfg.reward.stage = "tenhou-sanma", "hanchan", "3"
+    assert pillars.metric_name(cfg) == "reward"
+    probe = mj_py.VecEnv(rules=cfg.env.rules, num_tables=1, seed=0, overrides=cfg.env.overrides())
+    m = build_model(cfg, dims_of(probe), torch.device("cpu")).eval()
+    st = {"scores": [10000, 47500, 47500], "bakaze": 1, "kyoku": 3, "honba": 0, "kyotaku": 0, "oya": 2}
+    seen = {}
+    real = pillars._env
+
+    def spy(cfg_, sched, models, starts=None):
+        seen["starts"], seen["sched"] = starts, sched
+        return real(cfg_, sched, models, starts)
+
+    monkeypatch.setattr(pillars, "_env", spy)
+    r = pillars.play_three(cfg, m, m, {0: m}, np.zeros(2, np.int64), 7, torch.device("cpu"), starts=[st, st])
+    assert r.shape == (2, 3) and np.all(np.abs(r) <= 1.0)
+    assert seen["starts"] == [st] * 12 and len(seen["sched"]) == 12
+    a, b = pillars.play_h2h(cfg, m, None, 7, 2, torch.device("cpu"), starts=[st, st])
+    assert a.shape == b.shape == (2,) and seen["starts"] == [st] * 12
+    # 同じ種なら同じ始まりの番号、違う種なら違う組
+    i1, i2 = pillars.start_indices(1000, 5, 50), pillars.start_indices(1000, 5, 50)
+    assert np.array_equal(i1, i2) and not np.array_equal(i1, pillars.start_indices(1000, 6, 50))
+    # 東 1 局から（starts なし）の 1 局戦は今までどおり reward_1b
+    cfg.reward.stage = "1b"
+    assert pillars.metric_name(cfg) == "reward_1b"
+
+
+def test_x_versions_add_the_extra_models_until_the_run_has_enough_snaps(tmp_path):
+    from types import SimpleNamespace
+
+    run = tmp_path / "r"
+    (run / "models").mkdir(parents=True)
+    pl = pillars.Pillars.__new__(pillars.Pillars)
+    pl.run = run
+    pl.cfg = SimpleNamespace(eval=SimpleNamespace(p1_versions_every=25, p1_x_extra_until=2))
+    pl.extra = [["new2_u900", "a.pt"], ["new2_u600", "b.pt"]]
+    assert pl.x_versions(25) == [-1, -2]
+    (run / "models" / "snap_u0000025.pt").write_bytes(b"")
+    assert pl.x_versions(50) == [-1, -2, 25]
+    (run / "models" / "snap_u0000050.pt").write_bytes(b"")
+    assert pl.x_versions(75) == [25, 50]
