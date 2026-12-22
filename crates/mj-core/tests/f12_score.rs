@@ -20,7 +20,7 @@ fn kind(s: &str) -> TileKind {
     s.parse::<Tile>().unwrap().kind()
 }
 
-/// 和了（和了牌は `hand` に含める）。子（南家）、東場、本場 0
+/// 和了（和了牌は `hand` に含める）。子（南家。`oya()` なら親の東家）、東場、本場 0
 struct Win<'a> {
     rules: &'a Rules,
     hand: &'a str,
@@ -28,6 +28,8 @@ struct Win<'a> {
     sets: Vec<OpenSet>,
     dora: &'a str,
     riichi: bool,
+    double: bool,
+    oya: bool,
     tsumo: bool,
 }
 
@@ -40,6 +42,8 @@ impl<'a> Win<'a> {
             sets: Vec::new(),
             dora: "",
             riichi: false,
+            double: false,
+            oya: false,
             tsumo: false,
         }
     }
@@ -49,6 +53,17 @@ impl<'a> Win<'a> {
     }
     fn riichi(mut self) -> Self {
         self.riichi = true;
+        self
+    }
+    /// ダブル立直（第 1 巡の立直）
+    fn double_riichi(mut self) -> Self {
+        self.riichi = true;
+        self.double = true;
+        self
+    }
+    /// 和了者が親（自風は東）
+    fn oya(mut self) -> Self {
+        self.oya = true;
         self
     }
     fn tsumo(mut self) -> Self {
@@ -89,7 +104,9 @@ impl<'a> Win<'a> {
             win_tile: kind(self.win),
             sets: &self.sets,
             tsumo: self.tsumo,
-            riichi: if self.riichi {
+            riichi: if self.double {
+                RiichiKind::Double
+            } else if self.riichi {
                 RiichiKind::Single
             } else {
                 RiichiKind::None
@@ -100,9 +117,9 @@ impl<'a> Win<'a> {
             rinshan: false,
             chankan: false,
             first_draw: false,
-            oya: false,
+            oya: self.oya,
             bakaze: kind("E"),
-            jikaze: kind("S"),
+            jikaze: kind(if self.oya { "E" } else { "S" }),
             dora_indicators: &inds,
             ura_indicators: &[],
             aka: tiles.iter().filter(|t| t.is_red()).count() as u8,
@@ -115,7 +132,7 @@ impl<'a> Win<'a> {
         let r = self.result();
         let ctx = PayCtx {
             n: 3,
-            oya: 0,
+            oya: if self.oya { 1 } else { 0 },
             honba: 0,
         };
         let loser = (!self.tsumo).then_some(2);
@@ -480,4 +497,90 @@ fn north_triplet_is_yakuhai_for_every_seat() {
         vec![Yaku::YakuhaiNorth]
     );
     assert_eq!((w.han, d[1]), (1, 20));
+}
+
+/// 親の東は連風牌で 2 翻（場風 1 ＋ 自風 1）。1 翻の昇格（`points.one_han_promote_to`）は 1 翻の和了だけなので、昇格しない
+/// （Q-A21 の A、オーナー 2026-12-14。FEVER_RULES_PLAN §12.1d）。点の親の差はない（`han_linear`）。子の南家なら東は場風の 1 翻で、昇格する
+#[test]
+fn double_east_of_the_dealer_is_two_han_and_not_promoted() {
+    let r = fever();
+    let hand = "E E E 2p 3p 4p 2s 3s 4s 6s 6s 8s 8s 8s";
+    let (w, d) = Win::new(&r, hand, "8s").oya().points();
+    let mut y: Vec<_> = w.yaku.iter().map(|y| (y.yaku, y.han)).collect();
+    y.sort_by_key(|x| x.0 as u8);
+    assert_eq!(y, vec![(Yaku::YakuhaiBakaze, 1), (Yaku::YakuhaiJikaze, 1)]);
+    assert_eq!((w.han, d[1]), (2, 4), "2 翻 × ロン 2 点、昇格なし");
+    // 同じ手の子（南家）：場風の東 1 翻だけ → 10 翻に昇格 → 20 点
+    let (w, d) = Win::new(&r, hand, "8s").points();
+    assert_eq!(
+        w.yaku.iter().map(|y| y.yaku).collect::<Vec<_>>(),
+        vec![Yaku::YakuhaiBakaze]
+    );
+    assert_eq!((w.han, d[1]), (1, 20));
+}
+
+/// ダブル立直だけの出和了は「リーチのみ」（`yaku.riichi_only_ron_yakuman`）ではなく、ダブル立直の 2 翻のまま（Q-A22 の A、
+/// オーナー 2026-12-14。FEVER_RULES_PLAN §12.1d）。2 翻なので 1 翻の昇格もしない
+#[test]
+fn double_riichi_only_ron_stays_two_han() {
+    let r = fever();
+    assert!(r.yaku.riichi_only_ron_yakuman);
+    let no_yaku = "1p 2p 3p 1s 2s 3s 2s 3s 4s W W W 6s 6s";
+    let (w, d) = Win::new(&r, no_yaku, "6s").double_riichi().points();
+    assert_eq!(
+        w.yaku.iter().map(|y| (y.yaku, y.han)).collect::<Vec<_>>(),
+        vec![(Yaku::DoubleRiichi, 2)]
+    );
+    assert_eq!((w.han, d[1]), (2, 4), "2 翻 × ロン 2 点");
+    // ふつうの立直だけなら「リーチのみ」（`riichi_only_ron_and_promotion_follow_the_keys`）
+    let (w, _) = Win::new(&r, no_yaku, "6s").riichi().points();
+    assert_eq!(
+        w.yaku.iter().map(|y| y.yaku).collect::<Vec<_>>(),
+        [Yaku::RiichiOnly]
+    );
+}
+
+/// 本場 ≠ 0 から始めても（`KyokuSetup::new` の `honba`）、フィーバーの値（`points.honba_ron = 0`・`honba_tsumo_each = 0`）では
+/// 本場の点が出ない（Q-A20 の C、オーナー 2026-12-14。FEVER_RULES_PLAN §12.1d）。本場の値を入れたルールなら同じ局で点が増えるので、
+/// 本場が点の計算まで届いていることも確かめる
+#[test]
+fn honba_at_the_start_gives_no_points_under_fever_values() {
+    // 親（席 0）：北の暗刻（全員の役牌）＋ 東の単騎。ロンは席 1 の東、ツモは 2 巡目の東
+    let hand = "N N N 2p 3p 4p 2s 3s 4s 6s 6s 6s E";
+    let ron = |rules: Rules, honba: u32| -> Vec<i32> {
+        let mut k = Setup::new(rules, [hand, J1, J2])
+            .draws("8p E")
+            .honba(honba)
+            .kyoku();
+        act(&mut k, 0, "dahai:8p:tsumogiri");
+        act(&mut k, 1, "dahai:E:tsumogiri");
+        act(&mut k, 0, "ron");
+        hora(&k).deltas.clone()
+    };
+    let tsumo = |rules: Rules, honba: u32| -> Vec<i32> {
+        let mut k = Setup::new(rules, [hand, J1, J2])
+            .draws("8p 8p 8p E")
+            .honba(honba)
+            .kyoku();
+        act(&mut k, 0, "dahai:8p:tsumogiri");
+        act(&mut k, 1, "dahai:8p:tsumogiri");
+        act(&mut k, 2, "dahai:8p:tsumogiri");
+        act(&mut k, 0, "tsumo");
+        hora(&k).deltas.clone()
+    };
+    let f = fever();
+    assert_eq!((f.points.honba_ron, f.points.honba_tsumo_each), (0, 0));
+    let (r0, t0) = (ron(f.clone(), 0), tsumo(f.clone(), 0));
+    assert_eq!(r0, vec![20, -20, 0], "北 1 翻 → 10 翻に昇格、ロン 20 点");
+    for honba in [1, 3, 7] {
+        assert_eq!(ron(f.clone(), honba), r0, "ロン、本場 {honba}");
+        assert_eq!(tsumo(f.clone(), honba), t0, "ツモ、本場 {honba}");
+    }
+    let with = fever_with("[points]\nhonba_ron = 1\nhonba_tsumo_each = 1");
+    assert_eq!(
+        ron(with.clone(), 3)[0],
+        r0[0] + 3,
+        "本場の値を入れたルールのロン"
+    );
+    assert!(tsumo(with, 3)[0] > t0[0], "本場の値を入れたルールのツモ");
 }

@@ -190,6 +190,7 @@ pub struct Setup<'a> {
     pile_at: Vec<(usize, &'a str)>,
     dora: &'a str,
     ura: Option<&'a str>,
+    honba: u32,
 }
 
 impl<'a> Setup<'a> {
@@ -202,6 +203,7 @@ impl<'a> Setup<'a> {
             pile_at: Vec::new(),
             dora: "F",
             ura: None,
+            honba: 0,
         }
     }
     /// 通常のツモの先頭から
@@ -222,6 +224,11 @@ impl<'a> Setup<'a> {
     /// 最初のドラ表示牌
     pub fn dora(mut self, t: &'a str) -> Self {
         self.dora = t;
+        self
+    }
+    /// 局の始めの本場（`KyokuSetup::new` の `honba`。既定は 0）
+    pub fn honba(mut self, n: u32) -> Self {
+        self.honba = n;
         self
     }
     /// 最初の裏ドラ表示牌
@@ -295,7 +302,7 @@ impl<'a> Setup<'a> {
         let w = Wall::new(haipai, pile, dora, ura).with_rinshan(rinshan);
         Kyoku::new(
             Arc::new(r.clone()),
-            KyokuSetup::new(0, 0, 0, 0, 0, vec![r.points.starting; 3], w),
+            KyokuSetup::new(0, 0, self.honba, 0, 0, vec![r.points.starting; 3], w),
         )
     }
 }
