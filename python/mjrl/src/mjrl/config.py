@@ -155,6 +155,9 @@ class PpoCfg:
     ent_decay_end: int = 0
     # 報酬が変わる段の初めに、幹も方策の頭も止めて価値の頭（value_head・critic_in）だけを学ぶ更新の数（§8.1 の 4）。0 なら使わない
     value_only_updates: int = 0
+    # CURRICULUM_V2 §17.8.7 の案 2（2026-12-22）：価値だけの期間に、方策の頭（とほかの頭）は止めたまま、幹も価値の損失で学ぶ。
+    # 幹が動くので方策も動く：その期間の近似 KL（方策の期間と同じ式）を stats の train.approx_kl に残す。既定 false（今までの設定は何も変わらない）
+    value_only_trunk: bool = False
     # 設定の誤りの見張り（§8.1 の表）：方策を学ぶ更新の band_from〜band_to の近似 KL・クリップの割合の中央値が帯 [下, 上] の外なら、
     # 自動で直さず STOP を置いて止まり、events.jsonl に書く。空なら見ない
     kl_band: list = field(default_factory=list)

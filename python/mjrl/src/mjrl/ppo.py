@@ -508,7 +508,12 @@ def value_only_update(cfg: Config, model: MjModel, opt: torch.optim.Optimizer, r
     dev = rows.t["policy"].device
     lr, _ = schedule(cfg, update_idx)
     vp = value_parameters(model)
+    trunk = bool(getattr(p, "value_only_trunk", False))
+    if trunk:
+        # §17.8.7 の案 2：幹も価値の損失で学ぶ（方策の頭・予測などの頭は止めたまま）
+        vp = vp + list(model.trunk_parameters())
     keep = {id(x) for x in vp}
+    kls: list[torch.Tensor] = []
     for g in opt.param_groups:
         g["lr"] = lr
     idx_all = torch.from_numpy(np.nonzero(train)[0]).to(dev)
@@ -520,6 +525,12 @@ def value_only_update(cfg: Config, model: MjModel, opt: torch.optim.Optimizer, r
         for mb in minibatches(idx_all, lens, p.minibatch, p.length_grouped, gen):
             t = {k: v[mb] for k, v in rows.t.items()}
             out = forward(model, t, p.bf16)
+            if trunk:
+                # 学ぶ前の方策（集めたときの確率）との近似 KL。方策の期間と同じ式（ppo_update の kl）
+                with torch.no_grad():
+                    logp = torch.log_softmax(out.logits.float(), dim=-1).gather(1, t["action"].unsqueeze(1)).squeeze(1)
+                    ratio = torch.exp(logp - t["logp"])
+                    kls.append(((ratio - 1) - torch.log(ratio)).mean())
             v_old = t["value"]
             v_clip = v_old + (out.value - v_old).clamp(-p.value_clip, p.value_clip)
             r = ret_t[mb]
@@ -542,8 +553,12 @@ def value_only_update(cfg: Config, model: MjModel, opt: torch.optim.Optimizer, r
         v = rows.t["value"][idx_all].float()
         r = ret_t[idx_all]
         ev = float(1 - (r - v).var() / (r.var() + 1e-8))
-    return {"phase": "value_only", "loss_value": tot / max(count, 1), "explained_variance": ev, "lr": lr, "ent_coef": 0.0,
-            "minibatches": count, "train_rows": len(idx_all), "nonfinite_skipped": skipped, "epochs_run": p.epochs}
+    out = {"phase": "value_only", "loss_value": tot / max(count, 1), "explained_variance": ev, "lr": lr, "ent_coef": 0.0,
+           "minibatches": count, "train_rows": len(idx_all), "nonfinite_skipped": skipped, "epochs_run": p.epochs}
+    if trunk:
+        out["value_only_trunk"] = True
+        out["approx_kl"] = float(torch.stack(kls).mean()) if kls else float("nan")
+    return out
 
 
 def _heads_check(model, rows: Rows, idx_all: torch.Tensor, ret_t: torch.Tensor, pred_new: dict | None, n: int, p, update_idx: int) -> dict:

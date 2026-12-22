@@ -97,6 +97,36 @@ def test_value_only_moves_only_the_value_head(tmp_path):
     assert any(not torch.equal(mid[k], after[k]) for k in after if k.startswith(("encoder.", "policy_head.")))
 
 
+def test_value_only_trunk_moves_the_trunk_but_not_the_heads(tmp_path):
+    """CURRICULUM_V2 §17.8.7 の案 2：価値だけの期間に幹（埋め込み・状態トークン・Transformer・LayerNorm）も動き、方策の頭・補助の頭は 1 ビットも変わらない。
+    幹が動いて方策も動くので、その期間の近似 KL を stats に残す（帯の判定は価値だけの期間の行を数えない）"""
+    from mjrl.stats import read_jsonl
+    from mjrl.train import Trainer
+
+    cfg = cfg_v2(value_only_updates=2, total_updates=10, value_only_trunk=True)
+    cfg.samples.every = 0
+    tr = Trainer(cfg, tmp_path / "run")
+    before = _params(tr.model)
+    trunk = {id(p) for p in tr.model.trunk_parameters()}
+    trunk_names = {k for k, p in tr.model.named_parameters() if id(p) in trunk}
+    tr.train(max_updates=2, log_every=0)
+    mid = _params(tr.model)
+    moved = {k for k in before if not torch.equal(before[k], mid[k])}
+    allowed = trunk_names | {k for k in before if k.startswith(("value_head.", "critic_in."))}
+    assert moved <= allowed, moved - allowed
+    assert any(k.startswith("value_head.") for k in moved) and moved & trunk_names
+    assert not any(k.startswith("policy_head.") for k in moved)
+    st = read_jsonl(tmp_path / "run" / "stats.jsonl")
+    assert all(r["train"]["phase"] == "value_only" and r["train"]["value_only_trunk"] for r in st)
+    assert all(np.isfinite(r["train"]["approx_kl"]) and r["train"]["approx_kl"] >= 0 for r in st)
+    # 既定（案 2 でない）の価値だけの期間の行には KL を書かない（今までの記録と同じ）
+    cfg0 = cfg_v2(value_only_updates=1, total_updates=10)
+    cfg0.samples.every = 0
+    Trainer(cfg0, tmp_path / "run0").train(max_updates=1, log_every=0)
+    r0 = read_jsonl(tmp_path / "run0" / "stats.jsonl")[0]["train"]
+    assert "approx_kl" not in r0 and "value_only_trunk" not in r0
+
+
 def test_band_check_stops_and_reports(tmp_path):
     """帯の外なら STOP を置き、events.jsonl に band_check を書く（自動で直さない）。帯の中なら止めない"""
     from mjrl.stats import read_jsonl
