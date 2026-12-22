@@ -27,8 +27,11 @@ W = 5  # 牌の種類ごとの分析の数
 
 
 class Acts:
-    def __init__(self) -> None:
-        names = mj_py.action_names()
+    def __init__(self, n: int = 325) -> None:
+        """n：行動の数（325、広い卓は 370。CURRICULUM_V2 §17.2）。足した牌（7mr・Pp など）の打牌・立直はその牌の種類（7m・白など）に数える"""
+        from .model import action_names_for, tile_kind_of
+
+        names = action_names_for(n)
         kind = np.array([n.split(":")[0] for n in names])
         self.is_reach = kind == "reach"
         self.is_dahai = kind == "dahai"
@@ -45,7 +48,7 @@ class Acts:
         for a, n in enumerate(names):
             p = n.split(":")
             if p[0] in ("dahai", "reach"):
-                self.tile_kind[a] = SLOT_KIND[idx[p[1]]]
+                self.tile_kind[a] = SLOT_KIND[idx[p[1]]] if p[1] in idx else tile_kind_of(p[1])
 
 
 def wait_bucket(r: float) -> str:
@@ -284,7 +287,7 @@ def main() -> None:
     run_dir = Path(a.run)
     cfg = from_dict(json.loads((run_dir / "config.json").read_text(encoding="utf-8")))
     probe = mj_py.VecEnv(rules=cfg.env.rules, num_tables=1, seed=0, reward=cfg.env.reward, overrides=cfg.env.overrides())
-    acts = Acts()
+    acts = Acts(getattr(probe, "num_actions", 325))
     res = {}
     for item in a.models.split(","):
         name, path = item.split("=")

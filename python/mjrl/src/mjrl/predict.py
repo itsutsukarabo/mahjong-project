@@ -307,7 +307,7 @@ def deal_in_eval(model, cfg, games: int, seed: int, dev) -> dict:
     sched = [(i, mj_py.game_seed(seed, i), [False] * n) for i in range(games)]
     env = mj_py.VecEnv(rules=e.rules, num_tables=min(256, games), seed=seed, threads=0, reward=e.reward,
                        max_events=e.max_events, overrides=e.overrides(), schedule=sched, **x_env_kw(cfg, model))
-    dk = discard_kind()
+    dk = discard_kind(getattr(env, "num_actions", NUM_ACTIONS))
     rng = np.random.default_rng(seed)
     P, Y, D, G = [], [], [], []  # 組ごとの予測・答え・判断の番号・危ない局面か
     wins, gids, kidx, seats = [], [], [], []

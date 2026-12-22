@@ -67,9 +67,13 @@ def collect(model, cfg, games: int, seed: int, per_kind: int, reps: int, dev, rn
     sched = [(i, mj_py.game_seed(seed, i), [False] * n) for i in range(games)]
     env = mj_py.VecEnv(rules=e.rules, num_tables=min(256, games), seed=seed, threads=0, reward=e.reward,
                        max_events=e.max_events, overrides=e.overrides(), schedule=sched, **x_env_kw(cfg, model))
-    names = mj_py.action_names()
+    from .model import action_names_for
+
+    # 行動の数は卓から（325、広い卓は 370。CURRICULUM_V2 §17.2）
+    na = getattr(env, "num_actions", 325)
+    names = action_names_for(na)
     head = np.array([x.split(":")[0] for x in names])
-    tables = strata_tables()
+    tables = strata_tables(na)
     want = np.array([kinds is None or s in kinds for s in STRATA])
     if kita_skip is not None:
         from .stats import dahai_tiles

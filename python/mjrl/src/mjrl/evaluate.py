@@ -558,7 +558,7 @@ class Evaluator:
         cfg = self.cfg
         t0 = time.time()
         probe = mj_py.VecEnv(rules=cfg.env.rules, num_tables=1, seed=0, reward=cfg.env.reward, overrides=cfg.env.overrides())
-        m = measure_run(cand.model, cfg, cfg.eval.behavior_games, cfg.eval.seed + 7_000_000, (), Acts(), probe.policy_layout, self.dev)
+        m = measure_run(cand.model, cfg, cfg.eval.behavior_games, cfg.eval.seed + 7_000_000, (), Acts(getattr(probe, "num_actions", 325)), probe.policy_layout, self.dev)
         self.behavior_log.append(
             {"update": upd, "candidate": name, "time": time.time(), "seconds": time.time() - t0,
              "games": m["games"], "mode": "sample", **behavior_row(m)}
