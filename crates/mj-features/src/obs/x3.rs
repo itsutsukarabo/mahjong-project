@@ -4,18 +4,20 @@
 //! 版 3 では版 2 の今の 13 種の役の距離・古い点差の条件などは計算しない。どれも見えている情報だけから。
 //!
 //! - `state_x`（[`STATE_X3`]）：版 2 の始めの 13 欄（[`Observer::state_head`]）／役の距離 19（[`crate::yaku_dist`]）＋ 役牌の対子以上の種類の数 / 4／
-//!   打点の見込み 19 × 2（§B.1。役ごとに［ロン・ツモの翻の段 ÷ 9］。三麻の符と翻のルールだけ、フィーバーは §16 の 4 で決めるまで 0）／
-//!   あと何回ツモれるか／事実の欄 10／逆転条件 45
+//!   打点の見込み 19 × 2（§B.1。役ごとに［ロン・ツモの翻の段 ÷ 9］。フィーバー〔`han_linear`〕は翻 ÷ 10・役満 4・40 翻で切る、CURRICULUM_V2 §16 の 4）／
+//!   あと何回ツモれるか／事実の欄 10／逆転条件 45／（広い卓だけ）今の手のフィーバーの道のり 11（[`crate::fever_dist`]、(d ＋ 1) ÷ 10）
 //! - `tile_ids`・`tile_x`：打牌・立直の候補の牌の番号（`policy` の牌の番号、重なりなし、小さい順）と、その行（[`TILE_X3_PER`] 欄）だけ（案 (b)）。
-//!   行は 版 2 の始めの 7 欄（[`Observer::tile_head`]）／役の距離 19 ＋ 役牌の数／打点の見込み 38（切った後の手）／点差の条件 40／裏ドラ 8
+//!   行は 版 2 の始めの 7 欄（[`Observer::tile_head`]）／役の距離 19 ＋ 役牌の数／打点の見込み 38（切った後の手）／点差の条件 40／裏ドラ 8／
+//!   （広い卓だけ）立直するとフィーバーか・ダブルか 2 ＋ 切った後の手のフィーバーの道のり 11
 //! - `act_x`（枠 × [`ACT_X3_PER`]）：版 2 の 14 欄 ＋ 鳴き・槓・北抜きの後の打牌の項 69（§D.3）
 //!
 //! **まだ 0 の欄**（エンジンの口・決めることを待つ。OBS_V3_DESIGN §J.9）：§D.3 の切れる牌・形を保つ牌（§J.11。抜きドラの牌を切れない
-//! 決まりの口を決める）、フィーバーの打点の見込みと逆転条件（CURRICULUM_V2 §16 の 4）。事実の欄・ダブル立直・包は `seen_facts`（§J.10）、
+//! 決まりの口を決める）、フィーバーの逆転条件。事実の欄・ダブル立直・包は `seen_facts`（§J.10）、
 //! 裏ドラは `ura_outlook`（§J.8）
 
 use super::x::yd;
 use super::*;
+use crate::fever_dist::{FEVER_FIELDS, FeverCache, FeverDist, FeverInput};
 use crate::yaku_dist::YAKU_IMPOSSIBLE;
 use crate::yaku_dist::{DistInput, FAMILIES, Shared, YakuDist};
 use mj_core::kyoku::{
@@ -63,8 +65,11 @@ pub const STATE_X3: usize = 13 + YAKU3 + EST3 + 1 + FACTS3 + REV3;
 pub const URA3: usize = WIN_WAYS * 2;
 /// `tile_x`（版 3）の行の欄の数
 pub const TILE_X3_PER: usize = TILE_HEAD + YAKU3 + EST3 + WIN_WAYS * 2 * RANK_STATS + URA3;
-/// 広い卓の行の欄の数（末尾に、その牌を切って立直するとフィーバーになるか・ダブルか。版 2 と同じ）
-pub const TILE_X3_PER_WIDE: usize = TILE_X3_PER + 2;
+/// 広い卓の行の欄の数（末尾に、その牌を切って立直するとフィーバーになるか・ダブルか〔版 2 と同じ〕と、
+/// 切った後の手のフィーバーの道のり 11〔[`crate::fever_dist`]、(d ＋ 1) ÷ 10。CURRICULUM_V2 §16・オーナー 2026-12-22〕）
+pub const TILE_X3_PER_WIDE: usize = TILE_X3_PER + 2 + FEVER_FIELDS;
+/// 広い卓の `state_x` の長さ（末尾に、今の手のフィーバーの道のり 11。(d ＋ 1) ÷ 10）
+pub const STATE_X3_WIDE: usize = STATE_X3 + FEVER_FIELDS;
 /// 1 つの判断の打牌・立直の候補の牌の番号の数の上限（手の中の牌は 14 枚まで。案 (b) の行の数）
 pub const TILE_X3_ROWS: usize = 14;
 /// §D.3 の欄（その後に切れる牌の印 34、形を保つ牌の印 34、その牌を切った後の待ちの残り 1）
@@ -108,6 +113,11 @@ impl Observer {
         }
     }
 
+    /// 版 3 の `state_x` の長さ（広い卓は道のりの 11 欄が多い）
+    pub fn state_x3_len(&self) -> usize {
+        if self.wide { STATE_X3_WIDE } else { STATE_X3 }
+    }
+
     /// 版 3 の `act_x` の枠の数（版 2 と同じ）
     pub fn act_x3_slots(&self) -> usize {
         if self.wide {
@@ -128,7 +138,15 @@ impl Observer {
         let shared = Shared::default();
         // 見えている事実（§J.10。エンジンの `seen_facts`、イベント列だけから）
         let sf = seen_facts(&self.rules, events, seat);
-        let (state_x, now) = self.state_x3(st, &v, seat, &shared, &sf);
+        let (mut state_x, now) = self.state_x3(st, &v, seat, &shared, &sf);
+        // フィーバーの道のり（広い卓だけ。今の手と、打牌・立直の候補の行の切った後の手。色の表は同じ判断で使い回す）
+        let fcache = FeverCache::new();
+        let fnow = self.wide.then(|| {
+            let d = FeverDist::with_cache(&self.fever_input(st, &v, seat, st.own), &fcache).all();
+            state_x.extend(d.iter().map(|&x| fever_value(x)));
+            d
+        });
+        debug_assert_eq!(state_x.len(), self.state_x3_len());
         let (tile_ids, tile_x) = self.tile_x3(
             st,
             &v,
@@ -138,6 +156,7 @@ impl Observer {
             Now {
                 dist: &now,
                 sf: &sf,
+                fever: fnow.as_ref().map(|d| (d, &fcache)),
             },
         );
         ObservationX3 {
@@ -146,6 +165,26 @@ impl Observer {
             tile_ids,
             tile_x,
             act_x: self.act_x3(st, events, &v, seat, choices),
+        }
+    }
+
+    /// フィーバーの道のりの入力（手 `hand`、見えている枚数は席から見える枚数 − 手。役の距離と同じ）
+    fn fever_input<'a>(
+        &'a self,
+        st: &State,
+        v: &'a SeatView,
+        seat: u8,
+        hand: KindCounts,
+    ) -> FeverInput<'a> {
+        let s = usize::from(seat);
+        FeverInput {
+            rules: &self.rules,
+            hand,
+            sets: &v.sets,
+            seen: std::array::from_fn(|k| v.seen[k].saturating_sub(hand[k])),
+            nuki: st.nuki[s],
+            riichi: st.riichi[s],
+            fever_started: st.fever.is_some(),
         }
     }
 
@@ -284,7 +323,7 @@ impl Observer {
     /// 翻 ＝ その役の翻（`form_yaku_han`。門前か副露か）＋ ドラ `dora_han` ＋ 立直していれば 1（ダブル立直は 2）＋（ツモの列で門前なら門前ツモ 1）。
     /// 一般形は門前なら「立直して和了」（立直 1）、副露していれば届かない。役満の 2 欄は 9。
     /// 符は 30 符とみなす（七対子 25、平和のツモ 20）。区分は `base_and_limit`、段は `han_step_of`。届かない欄は 0。
-    /// 一緒に付きやすい役は足さない（見込みは下限の形）。三麻の符と翻のルールだけ（`han_linear` は 0）
+    /// 一緒に付きやすい役は足さない（見込みは下限の形）。`han_linear`（フィーバー）は段ではなく翻 ÷ 10（40 翻で切る）、役満の 2 欄は 4、アリスは入れない
     fn est3(
         &self,
         closed: bool,
@@ -299,7 +338,9 @@ impl Observer {
             RiichiKind::Single => 1,
             RiichiKind::Double => 2,
         };
-        if self.rules.points.scoring != Scoring::FuHan {
+        // フィーバー（`han_linear`）：翻 ÷ 10、役満は 4、40 翻を超えたら 4 で切る、アリスは入れない（CURRICULUM_V2 §16 の 4、オーナー 2026-12-22）
+        let linear = self.rules.points.scoring == Scoring::HanLinear;
+        if !linear && self.rules.points.scoring != Scoring::FuHan {
             return;
         }
         for (i, &d) in dist.iter().enumerate() {
@@ -307,8 +348,9 @@ impl Observer {
                 continue;
             }
             if i >= FAMILIES - 2 {
-                f[2 * i] = 1.0;
-                f[2 * i + 1] = 1.0;
+                let v = if linear { 4.0 } else { 1.0 };
+                f[2 * i] = v;
+                f[2 * i + 1] = v;
                 continue;
             }
             let yaku_han = match EST_YAKU[i] {
@@ -329,6 +371,10 @@ impl Observer {
             }
             for tsumo in [false, true] {
                 let han = yaku_han + riichi_han + dora_han + u32::from(tsumo && closed);
+                if linear {
+                    f[2 * i + usize::from(tsumo)] = han.min(40) as f32 / 10.0;
+                    continue;
+                }
                 let fu = match EST_YAKU[i] {
                     Some(Yaku::Chiitoitsu) => 25,
                     Some(Yaku::Pinfu) if tsumo => 20,
@@ -373,7 +419,11 @@ impl Observer {
         shared: &Shared,
         now: Now,
     ) -> (Vec<u8>, Vec<f32>) {
-        let Now { dist: now, sf } = now;
+        let Now {
+            dist: now,
+            sf,
+            fever,
+        } = now;
         let per = self.tile_x3_per();
         let s = usize::from(seat);
         let dora = self.dora_of(st);
@@ -451,6 +501,15 @@ impl Observer {
                 if let Some(double) = v.fever_if_riichi(&self.rules, &after.hand, &v.sets) {
                     f[base] = 1.0;
                     f[base + 1] = f32::from(u8::from(double));
+                }
+            }
+            // 切った後の手のフィーバーの道のり 11（候補の行は全部。切る前に届かない欄は切った後も届かない、`all_after_discard`）
+            if let Some((before, cache)) = fever {
+                let d = FeverDist::with_cache(&self.fever_input(st, v, seat, after.hand), cache)
+                    .all_after_discard(before);
+                let base = TILE_X3_PER + 2;
+                for (j, &x) in d.iter().enumerate() {
+                    f[base + j] = fever_value(x);
                 }
             }
         }
@@ -567,6 +626,13 @@ fn put_bits(f: &mut [f32], bits: u64) {
 struct Now<'a> {
     dist: &'a [i8; FAMILIES],
     sf: &'a SeenFacts,
+    /// 広い卓：今の手のフィーバーの道のりと、色の表の使い回し
+    fever: Option<(&'a [i8; FEVER_FIELDS], &'a FeverCache)>,
+}
+
+/// フィーバーの道のりの欄の値：(d ＋ 1) ÷ 10（条件の欄は 0〜9 → 0.1〜1、特殊役満の欄は −1〜9 → 0〜1。届かない 9 は 1）
+fn fever_value(d: i8) -> f32 {
+    (f32::from(d) + 1.0) / 10.0
 }
 
 /// 役牌の種類（三元牌・場風・自風、`kita.north_as_meld = "yakuhai"` なら北）。版 2 の `act_x` のポンの「役牌か」と同じ

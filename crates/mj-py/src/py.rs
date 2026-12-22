@@ -249,8 +249,9 @@ fn to_py<'py>(
     }
     // 版 3（版 3 の席があるときだけ）
     if inner.obs_x3() {
-        use mj_features::obs::{ACT_X3_PER, STATE_X3, TILE_X3_ROWS};
+        use mj_features::obs::{ACT_X3_PER, TILE_X3_ROWS};
         let (per, slots) = inner.x3_dims();
+        let state_len = inner.x3_state_len();
         let half = |a: Bound<'py, PyAny>| -> PyResult<Bound<'py, PyAny>> {
             if x_f32 {
                 Ok(a)
@@ -268,7 +269,7 @@ fn to_py<'py>(
         }
         d.set_item(
             "state_x3",
-            Array2::from_shape_vec((n, STATE_X3), b.state_x3)
+            Array2::from_shape_vec((n, state_len), b.state_x3)
                 .map_err(err)?
                 .into_pyarray(py),
         )?;
@@ -823,9 +824,15 @@ impl VecEnv {
     /// 版 3 の配列の形：(state_x3, tile_x3 の行の数, 行ごとの欄, act_x3 の枠, 枠ごとの欄)
     #[getter]
     fn obs_x3_dims(&self) -> (usize, usize, usize, usize, usize) {
-        use mj_features::obs::{ACT_X3_PER, STATE_X3, TILE_X3_ROWS};
+        use mj_features::obs::{ACT_X3_PER, TILE_X3_ROWS};
         let (per, slots) = self.inner.x3_dims();
-        (STATE_X3, TILE_X3_ROWS, per, slots, ACT_X3_PER)
+        (
+            self.inner.x3_state_len(),
+            TILE_X3_ROWS,
+            per,
+            slots,
+            ACT_X3_PER,
+        )
     }
 
     #[getter]
@@ -1281,6 +1288,32 @@ fn action_names() -> Vec<String> {
         .collect()
 }
 
+/// 広い卓（フィーバー）の行動の名前（番号 0〜369 の順。0〜324 は `action_names()` と同じ。表は mj_features::wide、ACTION_SPACE §7）
+#[pyfunction]
+fn wide_action_names() -> Vec<String> {
+    (0..mj_features::wide::NUM_ACTIONS_WIDE)
+        .map(|i| mj_features::wide::wide_id_to_action(ActionId(i as u16)).to_string())
+        .collect()
+}
+
+/// 広い卓の `fever_x` の区画（名前, 幅）の並び（mj_features::obs::FEVER_X_SECTIONS。モデルが区画の位置を読む）
+#[pyfunction]
+fn fever_x_sections() -> Vec<(String, usize)> {
+    mj_features::obs::FEVER_X_SECTIONS
+        .iter()
+        .map(|(n, w)| (n.to_string(), *w))
+        .collect()
+}
+
+/// 広い卓の足した牌の名前（牌の番号 37〜43 の順）
+#[pyfunction]
+fn wide_new_tile_names() -> Vec<String> {
+    mj_features::wide::new_tiles()
+        .iter()
+        .map(|t| t.to_string())
+        .collect()
+}
+
 /// 牌譜の `game_id`（環境のシードと対局の番号から。注釈のキー）
 #[pyfunction]
 fn log_game_id(seed: u64, game_id: i64) -> String {
@@ -1349,6 +1382,9 @@ fn mj_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<VecEnv>()?;
     m.add("NUM_ACTIONS", NUM_ACTIONS)?;
     m.add_function(wrap_pyfunction!(action_names, m)?)?;
+    m.add_function(wrap_pyfunction!(wide_action_names, m)?)?;
+    m.add_function(wrap_pyfunction!(wide_new_tile_names, m)?)?;
+    m.add_function(wrap_pyfunction!(fever_x_sections, m)?)?;
     m.add_function(wrap_pyfunction!(after_kyoku, m)?)?;
     m.add_function(wrap_pyfunction!(reward_presets, m)?)?;
     m.add_function(wrap_pyfunction!(after_kyoku_batch, m)?)?;

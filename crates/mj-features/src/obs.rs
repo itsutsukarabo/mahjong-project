@@ -40,8 +40,8 @@ pub use x::{
     TILE_X_PER_WIDE,
 };
 pub use x3::{
-    ACT_X3_PER, CALL3, EST3, FACTS3, ObservationX3, REV3, STATE_X3, TILE_X3_PER, TILE_X3_PER_WIDE,
-    TILE_X3_ROWS, URA3, YAKU3,
+    ACT_X3_PER, CALL3, EST3, FACTS3, ObservationX3, REV3, STATE_X3, STATE_X3_WIDE, TILE_X3_PER,
+    TILE_X3_PER_WIDE, TILE_X3_ROWS, URA3, YAKU3,
 };
 
 const NORTH: usize = 30;
@@ -154,6 +154,8 @@ pub enum ViewEvent {
     Kita {
         actor: u8,
         tile: Tile,
+        /// 牌譜の `kita.fever`（立直の後の抜きでフィーバーに入る・ダブルに上がる。`Some(ダブルか)`）。フィーバーのないルールではいつも None
+        fever: Option<bool>,
     },
     Dora {
         indicator: Tile,
@@ -237,9 +239,12 @@ pub fn seat_view(rules: &Rules, events: &[Event], seat: u8) -> Vec<ViewEvent> {
                 actor: *actor,
                 tile: *pai,
             },
-            Event::Kita { actor, pai, .. } => ViewEvent::Kita {
+            Event::Kita {
+                actor, pai, fever, ..
+            } => ViewEvent::Kita {
                 actor: *actor,
                 tile: *pai,
+                fever: *fever,
             },
             Event::Dora { dora_indicator } => ViewEvent::Dora {
                 indicator: *dora_indicator,
@@ -758,7 +763,24 @@ impl Observer {
             (if i < NUM_TILES { i } else { i + 2 }) as i16
         };
         let mark = |fever: &Option<bool>| fever.map_or(0, |double| 1 + i16::from(double));
+        // 抜きでの昇格（`kita.fever`、CURRICULUM_V2 §16 の 2・オーナー 2026-12-22）：次の行が局の続く和了（抜いた北へのロン）でなければ、
+        // 次の行からフィーバーの状態に入れる（LOG_FORMAT §4.7 の卓の状態と同じ。ロンで局が終わる時は、その後に判断はない）
+        let mut promote: Option<(u8, bool)> = None;
         for v in view {
+            if let Some((p, double)) = promote.take()
+                && !matches!(v, ViewEvent::FeverWin { .. })
+            {
+                match &mut st.fever {
+                    Some(f) if f.seat == p => f.double = true,
+                    _ => {
+                        st.fever = Some(FeverState {
+                            seat: p,
+                            double,
+                            wins: 0,
+                        })
+                    }
+                }
+            }
             if let ViewEvent::FeverWin {
                 scores,
                 ura,
@@ -1020,7 +1042,8 @@ impl Observer {
                     st.see(*tile);
                     push([ev::KAKAN, rel(*actor), ti(*tile), 0, 0], &mut tokens);
                 }
-                ViewEvent::Kita { actor, tile } => {
+                ViewEvent::Kita { actor, tile, fever } => {
+                    promote = fever.map(|d| (*actor, d));
                     st.tsumo_only[usize::from(*actor)] = 0;
                     if *actor == seat {
                         st.remove_own(*tile);
@@ -1076,7 +1099,7 @@ impl Observer {
             ViewEvent::Discard { actor, tile, .. } | ViewEvent::Kakan { actor, tile } => {
                 (*actor, tile.kind(), false)
             }
-            ViewEvent::Kita { actor, tile } if self.rules.kita.ron_on_kita => (
+            ViewEvent::Kita { actor, tile, .. } if self.rules.kita.ron_on_kita => (
                 *actor,
                 tile.kind(),
                 self.rules.kita.ron_on_kita_hands == RonOnKitaHands::KokushiOnly,
@@ -1613,7 +1636,7 @@ impl State {
                     count_seven(&mut self.meld_sevens[a], *t);
                 }
             }
-            ViewEvent::Kakan { actor, tile } | ViewEvent::Kita { actor, tile } => {
+            ViewEvent::Kakan { actor, tile } | ViewEvent::Kita { actor, tile, .. } => {
                 let a = usize::from(*actor);
                 self.meld_tiles[a][tile.kind().index()] += 1;
                 self.meld_red[a] += u8::from(tile.is_red());

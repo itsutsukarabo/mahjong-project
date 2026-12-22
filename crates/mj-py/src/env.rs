@@ -764,6 +764,8 @@ pub struct VecEnv {
     vers: [bool; 2],
     /// 版 3 の `tile_x3` の行の欄の数・`act_x3` の枠の数
     x3_shape: (usize, usize),
+    /// 版 3 の `state_x3` の長さ（広い卓はフィーバーの道のりの 11 欄が多い）
+    x3_state: usize,
     /// 広い卓（フィーバーなど、`mj_features::wide`）か：行動の番号は 370（325〜369 は ACTION_SPACE §7）、`cand_x`・`cand_waits` は広い幅、
     /// `fever_x` を返す。CURRICULUM_V2 §17.2、オーナー 2026-12-21（ふつうのルールは今までと 1 ビットも変えない）
     wide: bool,
@@ -898,6 +900,7 @@ impl VecEnv {
             timing: Timing::default(),
             vers: [has_ver(&cfg, 2), has_ver(&cfg, 3)],
             x3_shape: (obs.tile_x3_per(), obs.act_x3_slots()),
+            x3_state: obs.state_x3_len(),
             wide: is_wide(&cfg.rules),
             cfg,
         };
@@ -1016,6 +1019,11 @@ impl VecEnv {
     /// 版 3 の `tile_x3` の行の欄の数・`act_x3` の枠の数
     pub fn x3_dims(&self) -> (usize, usize) {
         self.x3_shape
+    }
+
+    /// 版 3 の `state_x3` の長さ
+    pub fn x3_state_len(&self) -> usize {
+        self.x3_state
     }
 
     /// これまでの時間の内訳（秒の累計。壁時計）
@@ -1693,7 +1701,7 @@ impl VecEnv {
                         b.act_x3.extend(&x.act_x);
                     }
                     None => {
-                        b.state_x3.extend([0.0; mj_features::obs::STATE_X3]);
+                        b.state_x3.extend(std::iter::repeat_n(0f32, self.x3_state));
                         b.tile_ids3.extend(std::iter::repeat_n(-1i8, rows));
                         b.tile_x3.extend(std::iter::repeat_n(0f32, rows * per));
                         b.act_x3.extend(std::iter::repeat_n(

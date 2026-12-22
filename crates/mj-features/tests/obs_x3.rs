@@ -170,6 +170,7 @@ fn check(rules: Rules, games: u64, leak_every: usize) -> (usize, usize, usize, u
     let mut haitei: Vec<(Event, usize, u8, bool)> = Vec::new();
     let (mut haitei_checked, mut ura_rows, mut doubles) = (0usize, 0usize, 0usize);
     let mut fever_riichi_points = 0usize;
+    let mut fever_est_nonzero = 0usize;
     for seed in 0..games {
         let mut g = Game::new(rules.clone(), WallSource::Seed(0x0b3_0000 + seed));
         while !g.is_over() {
@@ -212,7 +213,7 @@ fn check(rules: Rules, games: u64, leak_every: usize) -> (usize, usize, usize, u
                 assert_eq!(o3, o2);
                 assert_eq!(o3, obs.observe(events, d.seat, &d.choices, &reward));
                 // 1：長さ・有限
-                assert_eq!(x3.state_x.len(), STATE_X3);
+                assert_eq!(x3.state_x.len(), obs.state_x3_len());
                 assert_eq!(x3.tile_x.len(), x3.tile_ids.len() * per);
                 assert_eq!(x3.act_x.len(), slots * ACT_X3_PER);
                 assert!(
@@ -253,8 +254,10 @@ fn check(rules: Rules, games: u64, leak_every: usize) -> (usize, usize, usize, u
                         "tile row {i}"
                     );
                     if wide {
+                        // 立直するとフィーバーになるか・ダブルか（版 2 の行の末尾 2 欄と同じ）は、版 3 では道のりの 11 欄の前
+                        let fb = r * per + per - 2 - mj_features::fever_dist::FEVER_FIELDS;
                         assert_eq!(
-                            x3.tile_x[r * per + per - 2..(r + 1) * per],
+                            x3.tile_x[fb..fb + 2],
                             x2.tile_x[(i + 1) * per2 - 2..(i + 1) * per2]
                         );
                     }
@@ -283,7 +286,14 @@ fn check(rules: Rules, games: u64, leak_every: usize) -> (usize, usize, usize, u
                     }
                     ura_rows += usize::from(ura.iter().any(|&x| x != 0.0));
                 }
-                let rv = &x3.state_x[rev_at..];
+                let rv = &x3.state_x[rev_at..rev_at + REV3];
+                // 広い卓：末尾の道のり 11 欄（(d ＋ 1) ÷ 10）は 0〜1 の 0.1 刻み
+                for &x in &x3.state_x[STATE_X3..] {
+                    assert!(
+                        (0.0..=1.0).contains(&x) && ((x * 10.0).round() - x * 10.0).abs() < 1e-5,
+                        "fever dist {x}"
+                    );
+                }
                 assert!(rv.iter().all(|&x| (0.0..=1.0).contains(&x)));
                 rev += usize::from(rv.iter().any(|&x| x != 0.0));
                 // ロン・ツモの枠（0・1）は版 3 で win_now_v3 の値に書き直す（§J.11b、10 で確かめる）。始めの「その枠がある」は同じ
@@ -301,10 +311,12 @@ fn check(rules: Rules, games: u64, leak_every: usize) -> (usize, usize, usize, u
                     k.win_situation(d.seat),
                     "win situation game {seed}"
                 );
-                // 6：打点の見込み（フィーバーは 0）
+                // 6：打点の見込み（フィーバーは翻 ÷ 10・役満 4・40 翻で切る〔CURRICULUM_V2 §16 の 4〕ので 0〜4 の 0.1 刻み）
                 let est = &x3.state_x[est_at..est_at + EST3];
                 if rules.fever.enabled() {
-                    assert!(est.iter().all(|&x| x == 0.0));
+                    assert!(est.iter().all(|&x| (0.0..=4.0).contains(&x)
+                        && ((x * 10.0).round() - x * 10.0).abs() < 1e-5));
+                    fever_est_nonzero += usize::from(est.iter().any(|&x| x != 0.0));
                 } else {
                     assert!(est.iter().all(|&x| (0.0..=1.0).contains(&x)));
                 }
@@ -461,7 +473,7 @@ fn check(rules: Rules, games: u64, leak_every: usize) -> (usize, usize, usize, u
     }
     eprintln!("kan/kita slots {kans} tenpai after {kan_waits_nonzero}");
     eprintln!(
-        "facts ones (nagashi 0/1/2, first turn, ippatsu, haitei, yaku ron/tsumo) {fact_ones:?} haitei checked {haitei_checked} ura rows {ura_rows} double riichi (now or if declared) points {doubles} fever riichi points {fever_riichi_points}"
+        "facts ones (nagashi 0/1/2, first turn, ippatsu, haitei, yaku ron/tsumo) {fact_ones:?} haitei checked {haitei_checked} ura rows {ura_rows} double riichi (now or if declared) points {doubles} fever riichi points {fever_riichi_points} fever est nonzero {fever_est_nonzero}"
     );
     if !rules.fever.enabled() && games >= 2 {
         assert!(haitei_checked > 0 && ura_rows > 0 && fact_ones[3] > 0);

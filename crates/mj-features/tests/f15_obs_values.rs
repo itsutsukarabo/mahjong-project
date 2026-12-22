@@ -63,6 +63,41 @@ struct Seen {
     flipped_points: usize,
     flipped_drawn: usize,
     flipped_waits: usize,
+    // 本物のプリセット（CURRICULUM_V2 §16 の 2 の 1・2）：自動の和了・抜きでの昇格・フィーバーの人の自動の暗槓と抜きの後の判断、
+    // 判断の外で観測した立直の席（フリテンの欄を比べた所）と、そのうち河のフリテンの所
+    end_points: usize,
+    after_auto_win: usize,
+    after_promotion: usize,
+    after_auto_kan: usize,
+    riichi_points: usize,
+    riichi_river_furiten: usize,
+}
+
+/// `events[..i]` の時点でフィーバーに入っている席（立直の受け入れか抜きでの昇格の印のある最後の席。局の中でフィーバーの席は 1 人）
+fn fever_seat_before(events: &[Event], i: usize) -> Option<u8> {
+    events[..i].iter().rev().find_map(|e| match e {
+        Event::ReachAccepted {
+            actor,
+            fever: Some(_),
+            ..
+        }
+        | Event::Kita {
+            actor,
+            fever: Some(_),
+            ..
+        } => Some(*actor),
+        _ => None,
+    })
+}
+
+fn riichi_seats(events: &[Event]) -> Vec<u8> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            Event::ReachAccepted { actor, .. } => Some(*actor),
+            _ => None,
+        })
+        .collect()
 }
 
 fn table(rules: &Rules, k: &Kyoku, seat: u8) -> TableView {
@@ -358,6 +393,68 @@ fn compare(
     seen.after_fever_win += usize::from(wins > 0);
     seen.red_sevens += usize::from(v.ext.red_sevens != [0; 3]);
     seen.rainbow_sevens += usize::from(v.ext.rainbow_sevens != [0; 3]);
+}
+
+/// 本物のプリセットで局が終わった時点の観測：全部の席で、席から見える情報（抜いた枚数・フィーバーの席・ダブルか）と持ち点の欄がエンジンと同じ。
+/// フィーバー中はだれにも判断ポイントがない（ほかの席はツモ切りだけ、和了・暗槓・抜きは自動。FEVER_RULES_PLAN §2 の表の 33・Q-A10〜A12）ので、
+/// 自動の和了・抜きでの昇格・自動の暗槓と抜きの後をエンジンと比べられるのは局の終わり（と次の判断ポイント）
+fn compare_at_end(rules: &Rules, obs: &Observer, k: &Kyoku, seen: &mut Seen, at: &str) {
+    let events = k.events();
+    let (n, scale) = (rules.table.num_players, points_scale(rules));
+    let r = RewardInput::default();
+    // 観測は局を終えるイベント（続かない和了・流局・局の終わり）を読まない（obs.rs の `replay`）。持ち点の答えは、局を終える最初のイベントの前の点
+    // （そのイベントの scores − deltas。続く和了〔フィーバー〕の点の移動・立直の棒は入っている）
+    let before_end: Vec<i32> = events
+        .iter()
+        .find_map(|e| match e {
+            Event::Hora(h) if h.continues != Some(true) => {
+                Some((h.scores.clone(), h.deltas.clone()))
+            }
+            Event::Ryukyoku(r) => Some((r.scores.clone(), r.deltas.clone())),
+            _ => None,
+        })
+        .map(|(s, d)| s.iter().zip(&d).map(|(s, d)| s - d).collect())
+        .expect("a kyoku end");
+    for seat in 0..n {
+        assert_eq!(
+            obs.seat_view(events, seat),
+            k.seat_view(seat),
+            "{at} seat {seat}: seat_view at the end"
+        );
+        let o = obs.observe(events, seat, &[], &r);
+        let seats = section(obs, &o, "seats");
+        for rel in 0..n {
+            let p = usize::from((seat + rel) % n);
+            assert_eq!(
+                seats[usize::from(rel) * 7],
+                before_end[p] as f32 / scale,
+                "{at} seat {seat}: score {rel}"
+            );
+        }
+    }
+    let riichi = riichi_seats(events);
+    let auto_win = events.iter().any(
+        |e| matches!(e, Event::Hora(h) if riichi.contains(&h.actor) || h.continues == Some(true)),
+    );
+    let promotion = events
+        .iter()
+        .any(|e| matches!(e, Event::Kita { fever: Some(_), .. }));
+    let auto_kan = events.iter().enumerate().any(|(i, e)| match e {
+        Event::Ankan { actor, .. } | Event::Kita { actor, .. } => {
+            fever_seat_before(events, i) == Some(*actor)
+        }
+        _ => false,
+    });
+    seen.end_points += 1;
+    seen.after_auto_win += usize::from(auto_win);
+    seen.after_promotion += usize::from(promotion);
+    seen.after_auto_kan += usize::from(auto_kan);
+    seen.in_fever += usize::from(k.fever().is_some());
+    seen.after_fever_win += usize::from(
+        events
+            .iter()
+            .any(|e| matches!(e, Event::Hora(h) if h.continues == Some(true))),
+    );
 }
 
 /// `fever_x` の区画
@@ -799,6 +896,103 @@ fn run(rules: &Rules, seeds: impl Iterator<Item = u64>, eager: bool, seen: &mut 
             check_flipped(rules, &obs, events, seen, &format!("seed {seed}"));
         }
     }
+}
+
+/// CURRICULUM_V2 §16 の 2 の 1・2：本物のプリセット（3 つのキーが true）。判断ポイントでは `compare` の全部を、判断の外では立直している席の
+/// フリテンの欄（`state_x` の 0〜2）をエンジンの `furiten_flags` と比べる。立直の人は和了を見送れないので、見逃しの 2 つはいつも false。
+/// あわせて、フィーバーの人の判断ポイントがないことと、立直している人の選択肢にツモ・ロン・抜きがないことを確かめる
+fn run_real(rules: &Rules, seeds: impl Iterator<Item = u64>, seen: &mut Seen) {
+    let (obs, calc) = (Observer::new(rules), ShantenCalc::for_rules(rules));
+    let bot = RuleBot::new(rules);
+    for seed in seeds {
+        let mut g = Game::new(rules.clone(), WallSource::Seed(0x16c_0000 + seed));
+        while !g.is_over() {
+            let k = g.current_kyoku();
+            let events = k.events();
+            let riichi = riichi_seats(events);
+            for seat in 0..rules.table.num_players {
+                if !riichi.contains(&seat) || k.fever().is_some_and(|f| f.seat == seat) {
+                    continue;
+                }
+                let hand = k.concealed_counts(seat);
+                let own_draw =
+                    matches!(events.last(), Some(Event::Tsumo { actor, .. }) if *actor == seat);
+                if total(&hand) % 3 != 1 && !own_draw {
+                    continue;
+                }
+                let at = format!("seed {seed} seat {seat} event {}", events.len());
+                let x = obs.observe_x(events, seat, &[]);
+                let flags = k.furiten_flags(seat);
+                for i in 0..3 {
+                    assert_eq!(x.state_x[i] == 1.0, flags[i], "{at}: riichi furiten {i}");
+                }
+                assert!(!flags[1] && !flags[2], "{at}: a riichi seat passed a win");
+                seen.riichi_points += 1;
+                seen.riichi_river_furiten += usize::from(flags[0]);
+            }
+            let mut acts = Vec::new();
+            for d in g.decisions() {
+                let at = format!("seed {seed} seat {} event {}", d.seat, events.len());
+                assert!(
+                    k.fever().is_none_or(|f| f.seat != d.seat),
+                    "{at}: a decision for the fever seat"
+                );
+                if riichi.contains(&d.seat) {
+                    assert!(
+                        !d.choices.iter().any(|a| matches!(
+                            a,
+                            Action::Tsumo | Action::Ron | Action::KitaTile(_)
+                        )),
+                        "{at}: riichi choices {:?}",
+                        d.choices
+                    );
+                }
+                if d.choices.len() > 1 {
+                    compare(rules, &obs, &calc, k, d.seat, &d.choices, seen, &at);
+                }
+                acts.push((d.seat, bot.choose(k, d)));
+            }
+            let before = g.kyokus().count();
+            g.step(&acts).expect("legal");
+            let k = g.current_kyoku();
+            if k.is_done() {
+                compare_at_end(rules, &obs, k, seen, &format!("seed {seed} kyoku {before}"));
+            }
+        }
+        for events in g.kyokus() {
+            check_flipped(rules, &obs, events, seen, &format!("seed {seed}"));
+        }
+    }
+}
+
+#[test]
+fn fields_match_the_engine_in_random_kyoku_on_the_real_fever_preset() {
+    let rules = presets::fever_sanma();
+    assert!(
+        rules.riichi.auto_win_after_riichi
+            && rules.fever.promote_on_kita
+            && rules.fever.auto_kan_kita
+    );
+    let mut seen = Seen::default();
+    let n = if std::env::var_os("MJ_FULL").is_some() {
+        1000
+    } else {
+        60
+    };
+    run_real(&rules, 0..n, &mut seen);
+    eprintln!("{seen:?}");
+    assert!(
+        seen.points > 0
+            && seen.end_points > 0
+            && seen.after_auto_win > 0
+            && seen.after_promotion > 0
+            && seen.after_auto_kan > 0
+            && seen.in_fever > 0
+            && seen.after_fever_win > 0
+            && seen.riichi_points > 0
+            && seen.flipped_points > 0,
+        "{seen:?}"
+    );
 }
 
 /// フィーバー三麻の、2026-12-18 の 3 つのキー（立直の後の和了の強制・抜きでの昇格・フィーバーの人の自動の暗槓と抜き）を入れる前のルール。
@@ -1244,4 +1438,99 @@ fn points_are_scaled_by_the_scoring() {
         }
     }
     assert!(gaps > 0);
+}
+
+/// CURRICULUM_V2 §16 の 2 の 3（オーナー 2026-12-22）：抜きでの昇格（牌譜の `kita.fever`）の後の観測。本物のフィーバー三麻のプリセットで、
+/// 抜きが通った後（次の行が局の続く和了でない）の全部の時点で、全員の観測のフィーバーの状態（`SeatView::ext.fever`）がエンジンと同じで、
+/// `fever_x` の席ごとの欄（フィーバーに入った・そのダブル）が `kita.fever` の印のとおり。昇格の前に作っていた観測は昇格を知らない
+#[test]
+fn promotion_by_kita_reaches_the_observation() {
+    let rules = presets::fever_sanma();
+    let obs = Observer::new(&rules);
+    let bot = RuleBot::new(&rules);
+    let r = RewardInput::default();
+    let at = FEVER_X_SECTIONS
+        .iter()
+        .take_while(|(n, _)| *n != "seats")
+        .map(|(_, w)| w)
+        .sum::<usize>();
+    let (mut promotions, mut doubles, mut checked, mut fever_wins) = (0, 0, 0, 0);
+    let want = if std::env::var("MJ_FULL").is_ok() {
+        40
+    } else {
+        6
+    };
+    for seed in 0..4000u64 {
+        let mut g = Game::new(rules.clone(), WallSource::Seed(0x16b_0000 + seed));
+        let mut counted: Option<(usize, usize)> = None;
+        while !g.is_over() {
+            let k = g.current_kyoku();
+            let acts: Vec<_> = g
+                .decisions()
+                .iter()
+                .map(|d| (d.seat, bot.choose(k, d)))
+                .collect();
+            g.step(&acts).expect("legal");
+            let k = g.current_kyoku();
+            let ev = k.events();
+            // 通った昇格（次の行が続く和了でない）の最後のもの
+            let last = (0..ev.len().saturating_sub(1))
+                .rev()
+                .find_map(|i| match &ev[i] {
+                    Event::Kita {
+                        actor,
+                        fever: Some(d),
+                        ..
+                    } if !matches!(&ev[i + 1], Event::Hora(h) if h.continues == Some(true)) => {
+                        Some((i, *actor, *d))
+                    }
+                    _ => None,
+                });
+            let Some((i, actor, double)) = last else {
+                continue;
+            };
+            for seat in 0..3u8 {
+                assert_eq!(
+                    obs.seat_view(ev, seat).ext.fever,
+                    k.seat_view(seat).ext.fever,
+                    "seed {seed} seat {seat}"
+                );
+                let rel = usize::from((actor + 3 - seat) % 3);
+                let fx = &obs.observe(ev, seat, &[], &r).fever_x[at + rel * 11..at + rel * 11 + 5];
+                assert_eq!(fx[2], 1.0, "entered fever, seed {seed}");
+                if double {
+                    assert_eq!(fx[3], 1.0, "double, seed {seed}");
+                }
+                // 和了の回数 ÷ 5：昇格の後の続く和了（局を終える和了は観測が読まない）
+                let wins = ev[i..]
+                    .iter()
+                    .filter(|e| matches!(e, Event::Hora(h) if h.actor == actor && h.continues == Some(true)))
+                    .count();
+                assert_eq!(fx[4], wins as f32 / 5.0, "wins, seed {seed}");
+                fever_wins += usize::from(wins > 0);
+                // 昇格の行の前までの観測（抜きの判断の時点）は、その抜きの昇格を知らない
+                let before =
+                    &obs.observe(&ev[..i], seat, &[], &r).fever_x[at + rel * 11..at + rel * 11 + 4];
+                if !ev[..i].iter().any(|e| matches!(e, Event::ReachAccepted { actor: a, fever: Some(_), .. } if *a == actor)
+                    || matches!(e, Event::Kita { actor: a, fever: Some(_), .. } if *a == actor))
+                {
+                    assert_eq!(before[2], 0.0, "seed {seed}");
+                }
+                checked += 1;
+            }
+            // 1 つの昇格を 1 回だけ数える（局が変わると行の数が減る）
+            if counted.is_none_or(|(len, j)| ev.len() < len || j != i) {
+                promotions += 1;
+                doubles += usize::from(double);
+            }
+            counted = Some((ev.len(), i));
+        }
+        if promotions >= want {
+            break;
+        }
+    }
+    eprintln!(
+        "promotions by kita {promotions} (double {doubles}) checked {checked} with fever wins {fever_wins}"
+    );
+    assert!(promotions >= want, "only {promotions} promotions by kita");
 }
