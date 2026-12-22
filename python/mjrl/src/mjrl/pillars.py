@@ -293,9 +293,36 @@ class Pillars:
             **({"start_bag": self.cfg.eval.start_bag or self.cfg.env.start_bag} if self.bag is not None else {}),
             **({"peak_gpu_mb": round(torch.cuda.max_memory_allocated(self.ev.dev) / 2**20)} if self.ev.dev.type == "cuda" else {}),
             **({"stage_name": self.cfg.reward.stage_name} if self.cfg.reward.stage_name else {}),
+            **({"watch": w} if (w := self.watch(upd)) else {}),
         }
         self._append(self.p1_log, row)
         return row
+
+    def watch(self, upd: int) -> dict:
+        """CURRICULUM_V2 §17.8.7 の 3（オーナー 2026-12-22）：評価ごとに並べて残す見張り（判定には使わない）。stats.jsonl の update ≤ upd の行から、
+        価値の頭の説明できた分散（その更新と直近 25 更新の平均）と、着順の予測の最後の学び直しの当たり・Brier（今の持ち点の順位で決めるだけのものと並べて）"""
+        path = self.run / "stats.jsonl"
+        if not path.exists():
+            return {}
+        rows = []
+        for line in path.read_text(encoding="utf-8").splitlines():
+            try:
+                r = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if r.get("update", 0) <= upd:
+                rows.append(r)
+        if not rows:
+            return {}
+        out: dict = {"stats_update": rows[-1]["update"]}
+        ev = [r["train"]["explained_variance"] for r in rows[-25:] if "explained_variance" in r.get("train", {})]
+        if ev:
+            out["explained_variance"] = rows[-1].get("train", {}).get("explained_variance")
+            out["explained_variance_mean25"] = float(np.mean(ev))
+        lr = rows[-1].get("stage3", {}).get("last_retrain") or {}
+        if lr:
+            out["rank_predictor"] = {k: lr[k] for k in ("update", "version", "val_accuracy", "rule_accuracy", "val_brier", "rule_brier") if k in lr}
+        return out
 
     # ---- 柱 2
     def _p2model(self, name: str, path: str):

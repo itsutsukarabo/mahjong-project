@@ -211,3 +211,17 @@ def test_fresh_stage_writes_the_u0_checkpoint_for_pillar3(tmp_path):
     (run / "config.json").write_text(json.dumps(cfg.to_dict()), encoding="utf-8")
     pl = pillars.Pillars(Evaluator(run))
     assert pl.state()["adopted"] == {"name": "u0000000", "update": 0, "ckpt": str(run / "ckpt_eval" / "u0000000.pt")}
+
+
+def test_watch_puts_explained_variance_and_rank_predictor_side_by_side(tmp_path):
+    """§17.8.7 の 3：評価ごとの行に、価値の頭の説明できた分散と、着順の予測の当たり（今の持ち点の順位と並べて）を残す"""
+    from types import SimpleNamespace
+
+    lr = {"update": 25, "version": 1, "val_accuracy": 0.61, "rule_accuracy": 0.616, "val_brier": 0.498, "rule_brier": 0.767, "train_states": 9}
+    lines = [{"update": u, "train": {"explained_variance": 0.1 * u}, "stage3": {"last_retrain": lr if u >= 26 else {}}} for u in range(1, 31)]
+    (tmp_path / "stats.jsonl").write_text("\n".join(json.dumps(x) for x in lines) + "\n", encoding="utf-8")
+    w = pillars.Pillars.watch(SimpleNamespace(run=tmp_path), 27)
+    assert w["stats_update"] == 27 and w["explained_variance"] == pytest.approx(2.7)
+    assert w["explained_variance_mean25"] == pytest.approx(np.mean([0.1 * u for u in range(3, 28)]))
+    assert w["rank_predictor"] == {k: lr[k] for k in ("update", "version", "val_accuracy", "rule_accuracy", "val_brier", "rule_brier")}
+    assert pillars.Pillars.watch(SimpleNamespace(run=tmp_path / "none"), 27) == {}
