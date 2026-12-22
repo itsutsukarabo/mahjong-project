@@ -35,7 +35,11 @@ TENSOR_KEYS = ("policy", "events", "events_len", "mask", "critic", "aux", "cand_
                # OBS_V2（観測の新しい版の足した配列）。model.obs_v2 のモデルだけが読む（mj-py は obs_x=True のときだけ返す）
                "state_x", "events_x", "tile_x", "act_x",
                # OBS_V3（版 3 の配列）。model.obs_v3 のモデルだけが読む（mj-py は obs_x=3 のときだけ返す）
-               "state_x3", "tile_ids3", "tile_x3", "act_x3")
+               "state_x3", "tile_ids3", "tile_x3", "act_x3",
+               # CURRICULUM_V2 §5：3 着確定の和了の印（mj-py は skip_win=True のときだけ返す。forward が方策の確率から外す）
+               "skip_win")
+# 和了の行動の番号（mj_py.action_names() の 0・1。tests/test_skip_win.py で確かめる）
+ACT_TSUMO, ACT_RON = 0, 1
 RANK_KEYS = ("seat", "kyoku_start_scores", "kyoku_start_info", "kyotaku_now", "reward_rank_points", "reward_coef", "reward_base")
 
 # 答えだけの欄（モデルの入力でない。予測の頭の損失が読む）。recheck の行には持たない
@@ -145,7 +149,26 @@ def forward(model: MjModel, t: dict[str, torch.Tensor], bf16: bool, critic: bool
         from .rank_contrib import add_policy3
 
         out = add_policy3(model, out, t)
+    if "skip_win" in t:
+        out = skip_wins(out, t["skip_win"])
     return out
+
+
+def skip_wins(out, code: torch.Tensor):
+    """CURRICULUM_V2 §5：3 着確定の和了（mj-py の skip_win：1 ツモ、2〜4 ロン〔ロン・北へのロン・槍槓〕）の行動を、方策の確率から外す。
+    合法手（mask）とモデルの入力は変えない（予測の頭の候補もそのまま）。外す前にその行動に置いていた確率を out.skip_p に残す"""
+    import dataclasses
+
+    code = code.to(out.logits.device).long()
+    rows = torch.nonzero(code > 0, as_tuple=True)[0]
+    p = torch.full((code.shape[0],), float("nan"), device=out.logits.device)
+    if len(rows) == 0:
+        return dataclasses.replace(out, skip_p=p)
+    act = torch.where(code[rows] == 1, ACT_TSUMO, ACT_RON)
+    logits = out.logits.float()
+    p[rows] = torch.softmax(logits[rows], -1).gather(1, act[:, None]).squeeze(1)
+    logits = logits.index_put((rows, act), torch.tensor(-1e9, device=logits.device))
+    return dataclasses.replace(out, logits=logits.to(out.logits.dtype), skip_p=p)
 
 
 def start_bag_of(cfg: Config) -> list[dict]:
@@ -177,6 +200,7 @@ class Collector:
             overrides=e.overrides(),
             first_game_index=first_game_index,
             **({"start_bag": start_bag_of(cfg)} if e.start_bag else {}),
+            **({"skip_win": True} if e.skip_win else {}),
             **({"obs_x": obs_x_of(cfg)} if obs_x_of(cfg) else {}),
             # CURRICULUM_V2 §9.2：翻の段の頭の答え（隠れた情報。損失と測りだけ）
             **({"label_han_step": True} if getattr(cfg.model, "han_step_head", False) else {}),
@@ -214,6 +238,8 @@ class Collector:
         self.update_idx = 0
         # CURRICULUM_V2 §9.2：予測の項の効き（watch.term_effect）
         self.term_watch = None
+        # CURRICULUM_V2 §5・§9 の「3 着の規則の記録」：学習する席で外した和了の数と、外す前の確率の和（種類 1 ツモ・2 ロン・3 北へのロン・4 槍槓）
+        self.skip_watch = np.zeros((5, 2), np.float64)
         # D-100：終わった対局の答え（和了した席・全員の点数の移動・席ごとのあがり役）。行には game_id で付ける
         self.game_outcome: dict[int, tuple] = {}
         self.pred_pending: list[dict] = []
@@ -260,6 +286,21 @@ class Collector:
         np.add.at(self.term_watch[:, 0], kind[multi], 1)
         np.add.at(self.term_watch[:, 1], kind[multi & changed], 1)
 
+
+    def _watch_skips(self, code: torch.Tensor, p: torch.Tensor) -> None:
+        c = code.cpu().numpy().astype(np.int64)
+        pv = p.float().cpu().numpy()
+        sel = c > 0
+        np.add.at(self.skip_watch[:, 0], c[sel], 1)
+        np.add.at(self.skip_watch[:, 1], c[sel], pv[sel])
+
+    def take_skip_watch(self) -> dict:
+        """この更新で外した和了（学習する席）の数と、外す前に方策がその和了に置いていた確率の平均。取ったら 0 に戻す"""
+        w = self.skip_watch
+        names = {1: "tsumo", 2: "ron", 3: "kita_ron", 4: "chankan"}
+        out = {n: {"count": int(w[i, 0]), "p_mean": float(w[i, 1] / w[i, 0]) if w[i, 0] else None} for i, n in names.items()}
+        self.skip_watch = np.zeros_like(w)
+        return out
 
     def take_term_watch(self) -> dict | None:
         """この更新の予測の項の効き（種類ごとの [判断の数, 一番の手が変わった数] と全体の割合）。取ったら 0 に戻す"""
@@ -340,6 +381,8 @@ class Collector:
                 if len(li):
                     lt = take(t, torch.from_numpy(li).to(self.dev))
                     out = forward(model, lt, cfg.ppo.bf16)
+                    if out.skip_p is not None:
+                        self._watch_skips(lt["skip_win"], out.skip_p)
                     if cfg.watch.term_effect and out.pred is not None and "term" in out.pred:
                         self._watch_terms(out, b["mask"][li])
                     dist = torch.distributions.Categorical(logits=out.logits)

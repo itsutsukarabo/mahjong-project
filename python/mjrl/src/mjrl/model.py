@@ -83,6 +83,8 @@ class Output:
     pred: dict | None = None
     # 相手の所持牌の期待値 (B, 3, 34)（predict_v2 は段 A の配り方、それ以外は hand の 5 クラスの期待値）
     hand_exp: torch.Tensor | None = None
+    # CURRICULUM_V2 §5：外した和了の行動に、外す前の方策が置いていた確率 (B,)（外した行だけ。ほかは NaN）。skip_win のある入力のときだけ
+    skip_p: torch.Tensor | None = None
 
 
 def mlp(i: int, h: int, o: int) -> nn.Sequential:
@@ -568,11 +570,15 @@ def x_env_kw(*objs) -> dict:
     vers = {obs_ver_of(o) for o in objs if o is not None} - {0}
     if vers == {2, 3}:
         raise NotImplementedError("OBS_V2 and OBS_V3 models on the same VecEnv need obs_x_seats (not wired yet)")
+    out: dict = {}
     if 3 in vers:
-        return {"obs_x": 3}
-    if 2 in vers:
-        return {"obs_x": True}
-    return {}
+        out["obs_x"] = 3
+    elif 2 in vers:
+        out["obs_x"] = True
+    # CURRICULUM_V2 §5：設定（Config）が 3 着確定の和了を外す（env.skip_win）なら、mj-py に印を作らせ、RuleBot の席もその和了をしない
+    if any(getattr(getattr(o, "env", None), "skip_win", False) for o in objs if o is not None):
+        out["skip_win"] = True
+    return out
 
 
 def act_x_tables():

@@ -25,6 +25,9 @@ class EnvCfg:
     # CURRICULUM_V2 §14・§17.4：学習の卓の始まりの状態の袋（mjrl.start_bag のファイル、jsonl.gz）。空なら東 1 局から（今までと同じ）。
     # 学習の卓（Collector）だけに使う。評価の始まりの状態は評価の設定で決める
     start_bag: str = ""
+    # CURRICULUM_V2 §5：3 着確定の和了を AI の手から外す（mj-py の skip_win の印。学習・評価・配信の方策と RuleBot の席）。
+    # §5 の条件 1（天鳳の報酬で学んでいる：点数の係数 0）を満たす段（新③ 以降）だけで立てる。合法手（mask）・牌譜は変えない
+    skip_win: bool = False
 
     def overrides(self) -> str:
         return "" if self.length == "hanchan" else f"[table]\nlength = '{self.length}'"

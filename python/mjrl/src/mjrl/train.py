@@ -452,6 +452,8 @@ class Trainer:
             **({"watch": {"term_effect": col.take_term_watch()}} if c.watch.term_effect else {}),
             **({"adv_split": split} if split is not None else {}),
             **({"stage3": col.s3_stats()} if col.s3 is not None else {}),
+            # CURRICULUM_V2 §5：外した 3 着確定の和了（env.skip_win）
+            **({"skip_win": col.take_skip_watch()} if c.env.skip_win else {}),
             "timing": timing,
             "gpu": self.sampler.take(),
             "throughput": {

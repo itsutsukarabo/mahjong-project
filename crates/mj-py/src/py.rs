@@ -11,6 +11,8 @@
 //! - `schedule`：`[(game_id, game_seed, [席ごとに RuleBot か]), ...]`（評価。尽きたら `env.is_done`）
 //! - `obs_x`：観測の足した配列の版。`True`／`2` は OBS_V2（`state_x`・`events_x`・`tile_x`・`act_x`）、`3` は版 3（`state_x3`・`events_x`・
 //!   `tile_ids3`・`tile_x3`・`act_x3`・`obs_ver`、OBS_V3_DESIGN §J）。`obs_x_seats` は決めた対局ごとの席ごとの版（`[[3, 2, 2], ...]`、0 はなし）
+//! - `skip_win`：3 着確定の和了の印 `skip_win`（行ごとの int8、0 外さない・1 ツモ・2 ロン・3 北へのロン・4 槍槓。CURRICULUM_V2 §5）も返し、
+//!   RuleBot の席はその和了をしない。`mask`・牌譜は変えない。呼ぶ側が天鳳の報酬で学んでいるときだけ立てる
 //! - `label_han_step`：放銃の打点の翻の段の答え `label_han_step`（行 × 3 × 37 の int8、CURRICULUM_V2 §9.2。D-100 の答えのデータで入力ではない）も返す。
 //!   `debug_obs` も立てると、前に絞らずに作った `debug_han_step_full` も返す（絞りの確かめ用）
 //! - `starts`・`start_bag`・`stop_at`（CURRICULUM_V2 §14、`Game::from_state`）：`starts` は `schedule` と同じ長さの、局の始まりの状態の dict
@@ -139,6 +141,10 @@ fn to_py<'py>(
             .map_err(err)?
             .into_pyarray(py),
     )?;
+    // CURRICULUM_V2 §5：3 着確定の和了の印（`skip_win` のときだけ。ほかはキーを出さない）。0 外さない、1 ツモ、2 ロン、3 北へのロン、4 槍槓
+    if inner.skip_win() {
+        d.set_item("skip_win", Array1::from_vec(b.skip_win).into_pyarray(py))?;
+    }
     // CURRICULUM_V2 §9.2 の答え（隠れた情報。損失と測りだけに使う）：`label_han_step` のときだけ（ほかはキーを出さない：今までの行の欄の一覧を変えない）
     if inner.label_han_step() {
         let nt = mj_features::NUM_TILES;
@@ -526,7 +532,7 @@ fn kyoku_end_dict<'py>(
 #[pymethods]
 impl VecEnv {
     #[new]
-    #[pyo3(signature = (rules="tenhou-sanma", num_tables=64, seed=0, threads=0, reward="tenhou-sanma-7dan+", record_logs=false, max_events=192, overrides="", first_game_index=0, schedule=None, debug_obs=false, player_names=None, reshuffles=None, obs_x=None, obs_x_f32=false, obs_x_seats=None, label_han_step=false, starts=None, start_bag=None, stop_at=None))]
+    #[pyo3(signature = (rules="tenhou-sanma", num_tables=64, seed=0, threads=0, reward="tenhou-sanma-7dan+", record_logs=false, max_events=192, overrides="", first_game_index=0, schedule=None, debug_obs=false, player_names=None, reshuffles=None, obs_x=None, obs_x_f32=false, obs_x_seats=None, label_han_step=false, starts=None, start_bag=None, stop_at=None, skip_win=false))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         rules: &str,
@@ -549,6 +555,7 @@ impl VecEnv {
         starts: Option<Vec<Option<Bound<'_, PyDict>>>>,
         start_bag: Option<Vec<Bound<'_, PyDict>>>,
         stop_at: Option<(u8, u8)>,
+        skip_win: bool,
     ) -> PyResult<Self> {
         let rules = build_rules(rules, overrides)?;
         // obs_x：None・False は なし、True・2 は版 2、3 は版 3
@@ -742,6 +749,7 @@ impl VecEnv {
                 obs_x: ver == 2,
                 obs_x3: ver == 3,
                 label_han_step,
+                skip_win,
                 start_bag,
                 stop_at,
                 ..EnvConfig::new(rules, num_tables, seed, reward)

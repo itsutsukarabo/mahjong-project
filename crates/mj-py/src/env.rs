@@ -124,6 +124,9 @@ pub struct EnvConfig {
     pub obs_x3: bool,
     /// 放銃の打点の翻の段の答え（CURRICULUM_V2 §9.2、D-100 の答えのデータ。入力には入れない）を作る（`Batch::han_step`）。false なら作らない（今まで）
     pub label_han_step: bool,
+    /// CURRICULUM_V2 §5：3 着確定の和了の印（`Batch::skip_win`、`Kyoku::ai_skip_win`）を作り、RuleBot の席はその和了をしない。
+    /// 呼ぶ側が「天鳳の報酬で学んでいる」（§5 の条件 1）ときだけ立てる。`mask`・牌譜は変えない。false なら今まで
+    pub skip_win: bool,
     /// CURRICULUM_V2 §14 の 2：始まりの状態の袋（`schedule` がないとき）。対局の通し番号 g ごとに `splitmix64(seed ^ g)` で 1 つ引く
     /// （同じ番号ならいつも同じ状態。再開しても変わらない）。`None` なら東 1 局から（今まで）
     pub start_bag: Option<Vec<TableState>>,
@@ -148,6 +151,7 @@ impl EnvConfig {
             obs_x: false,
             obs_x3: false,
             label_han_step: false,
+            skip_win: false,
             start_bag: None,
             stop_at: None,
         }
@@ -222,6 +226,9 @@ pub struct Batch {
     /// その牌（打牌・立直の宣言牌の選択肢にある牌）を今切ったら、その相手がロンしたときの翻の段（`Kyoku::deal_in_by` の `han_step`、1〜9）。
     /// 当たらないなら 0、答えのない所（選択肢にない牌・いない席・打牌の判断でない行）は −1
     pub han_step: Vec<i8>,
+    /// CURRICULUM_V2 §5（`skip_win` のときだけ、ほかは空）：行ごとに、この判断の和了（ツモ・ロン）を AI の手から外すか。
+    /// 0 外さない（和了の選択肢がない行も）、1 ツモ、2 ロン、3 北へのロン、4 槍槓（`SkipKind`）
+    pub skip_win: Vec<i8>,
     /// `debug_obs` と `label_han_step` のときだけ：`han_step` と同じものを、`ron_kinds_by` で前に絞らずに全部の所で `deal_in_by` を呼んで作ったもの（絞りの確かめ用）
     pub debug_han_step_full: Vec<i8>,
     /// `debug_obs` のときだけ：行 × 34 のエンジンの手の中の牌（`Kyoku::concealed_counts`）
@@ -636,6 +643,8 @@ struct Row {
     han_step: Vec<i8>,
     /// `debug_obs` と `label_han_step` のときだけ
     han_step_full: Vec<i8>,
+    /// `skip_win` の値（`skip_win` のときだけ意味がある）
+    skip_win: i8,
     /// その局の始まりの状態（③、2026-12-10）
     kyoku_start: KyokuState,
     /// その席の報酬のプリセット（正規化した順位点 4・持ち点の係数・基準点。REWARD_CONFIG §5。③ の V に使う）
@@ -987,6 +996,11 @@ impl VecEnv {
     /// 版 3 の足した配列を作るか（版 3 の席があるか）
     pub fn obs_x3(&self) -> bool {
         self.vers[1]
+    }
+
+    /// 3 着確定の和了の印を作るか（`EnvConfig::skip_win`）
+    pub fn skip_win(&self) -> bool {
+        self.cfg.skip_win
     }
 
     /// 放銃の打点の翻の段の答えを作るか（`EnvConfig::label_han_step`）
@@ -1715,6 +1729,9 @@ impl VecEnv {
             b.tenpai_rule
                 .extend(r.tenpai_rule.iter().map(|&t| f32::from(u8::from(t))));
             b.han_step.extend(&r.han_step);
+            if self.cfg.skip_win {
+                b.skip_win.push(r.skip_win);
+            }
             b.debug_han_step_full.extend(&r.han_step_full);
             if let Some((h, m, c, cs, an)) = &r.debug {
                 b.debug_hand.extend(h);
@@ -1819,7 +1836,7 @@ fn settle(cfg: &EnvConfig, key: &str, t: &mut Table) -> Option<Finished> {
                 continue;
             }
             if t.bots[usize::from(d.seat)] {
-                let a = with_worker(&cfg.rules, key, |_, bot| bot.choose(k, d));
+                let a = bot_choose(cfg, key, &t.game, k, d);
                 if cfg.record_logs {
                     t.bot_decisions.push(BotDecision {
                         kyoku_idx: t.game.kyokus().count() as i32 - 1,
@@ -2017,6 +2034,53 @@ fn han_step_label(
     out
 }
 
+/// CURRICULUM_V2 §5：この判断の和了（ツモ・ロン）を AI の手から外すか（`Kyoku::ai_skip_win`）。0 外さない、1 ツモ、2 ロン、3 北へのロン、4 槍槓
+fn skip_win_code(
+    g: &mj_core::game::Game,
+    k: &mj_core::kyoku::Kyoku,
+    seat: u8,
+    choices: &[Action],
+) -> i8 {
+    let t = mj_core::kyoku::TableView {
+        start: g.state().clone(),
+        scores: k.scores().to_vec(),
+        kyotaku: k.kyotaku(),
+        seat,
+    };
+    choices
+        .iter()
+        .filter(|a| matches!(a, Action::Tsumo | Action::Ron))
+        .find_map(|a| k.ai_skip_win(&t, seat, a))
+        .map_or(0, |s| match s {
+            mj_core::kyoku::SkipKind::Tsumo => 1,
+            mj_core::kyoku::SkipKind::Ron => 2,
+            mj_core::kyoku::SkipKind::KitaRon => 3,
+            mj_core::kyoku::SkipKind::Chankan => 4,
+        })
+}
+
+/// CURRICULUM_V2 §5：RuleBot の席も 3 着確定の和了をしない（評価の比べが偏らないように）。外す和了を選択肢から除いて選ぶ
+fn bot_choose(
+    cfg: &EnvConfig,
+    key: &str,
+    g: &mj_core::game::Game,
+    k: &mj_core::kyoku::Kyoku,
+    d: &mj_core::kyoku::Decision,
+) -> Action {
+    let a = with_worker(&cfg.rules, key, |_, bot| bot.choose(k, d));
+    if !cfg.skip_win
+        || !matches!(a, Action::Tsumo | Action::Ron)
+        || skip_win_code(g, k, d.seat, std::slice::from_ref(&a)) == 0
+    {
+        return a;
+    }
+    let rest = mj_core::kyoku::Decision {
+        seat: d.seat,
+        choices: d.choices.iter().filter(|c| **c != a).copied().collect(),
+    };
+    with_worker(&cfg.rules, key, |_, bot| bot.choose(k, &rest))
+}
+
 /// 牌譜の `game_id`（注釈のキーにも使う）
 pub fn log_game_id(seed: u64, game_id: i64) -> String {
     format!("mjpy-{seed}-{game_id}")
@@ -2102,6 +2166,11 @@ fn rows_of(cfg: &EnvConfig, key: &str, t: &Table, pos: usize) -> Vec<Row> {
                         han_step_label(k, p.seat, &p.choices, n, Some(&ron_by))
                     } else {
                         Vec::new()
+                    },
+                    skip_win: if cfg.skip_win {
+                        skip_win_code(&t.game, k, p.seat, &p.choices)
+                    } else {
+                        0
                     },
                     han_step_full: if cfg.label_han_step && cfg.debug_obs {
                         han_step_label(k, p.seat, &p.choices, n, None)
