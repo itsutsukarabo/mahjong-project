@@ -235,7 +235,7 @@ class Collector:
         # シャンテン数を悪化させる打牌の割合（最新のモデルの席。抽選・一番確率の高い行動）
         from .model import action_names_for
 
-        self.discard = DiscardStats(self.env.policy_layout, action_names_for(int(self.env.num_actions)), self.num_players)
+        self.discard = DiscardStats(self.env.policy_layout, action_names_for(int(getattr(self.env, "num_actions", 325))), self.num_players)
         # D-099：抜き取り再検証（枝分かれの卓は学習の行に入れない）
         self.recheck = None
         if cfg.recheck.enabled:

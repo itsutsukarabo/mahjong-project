@@ -412,7 +412,7 @@ class Rechecker:
         self.tau_log: list[tuple[int, float, float, float, float]] = []
         self.pass_id = mj_py_action_index("pass")
         # D-106：種類ごとの判断の数（1 回の更新あたりの移動平均）と、この更新の数・抜き取った数
-        self.strata = strata_tables(int(env.num_actions))
+        self.strata = strata_tables(int(getattr(env, "num_actions", 325)))  # テストの代わりの環境は行動の数を持たない（ふつうの卓）
         self.kind_rows_ema = np.zeros(len(STRATA))
         self.kind_rows_cur = np.zeros(len(STRATA))
         self.kind_branched = np.zeros(len(STRATA), np.int64)

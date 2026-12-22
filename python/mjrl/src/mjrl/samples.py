@@ -125,7 +125,7 @@ def play_mode(
     )
     from .model import action_names_for
 
-    an = np.array(action_names_for(int(env.num_actions)), dtype=object)
+    an = np.array(action_names_for(int(getattr(env, "num_actions", 325))), dtype=object)
     annots: dict[int, list[dict]] = {}
     logs: dict[int, str] = {}
     gen = torch.Generator(device=dev).manual_seed(s.seed + round_idx)
