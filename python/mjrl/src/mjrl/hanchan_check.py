@@ -73,6 +73,9 @@ def check(fins: list[dict], max_events: int) -> dict:
         evs = [json.loads(x) for x in f["log_jsonl"].splitlines()]
         start = next(e for e in evs if e["type"] == "game_start")
         starting = start["rules"]["points"]["starting"]
+        # LOG_FORMAT §4（113〜114 行）：scores の合計 ＋ 供託 × points.riichi_deposit ＋ それまでの局の rake の合計 ＝ starting × 人数
+        # （レーキはフィーバーのルールの牌譜にだけある。ない牌譜では前の式と同じ。フィーバー三麻の供託は 0 点）
+        deposit = start["rules"]["points"].get("riichi_deposit", 1000)
         n = len(f["scores"])
         per_kyoku: Counter = Counter(e["kyoku_idx"] for e in evs if e["kyoku_idx"] >= 0)
         ks = [e for e in evs if e["type"] == "kyoku_start"]
@@ -90,17 +93,19 @@ def check(fins: list[dict], max_events: int) -> dict:
         c["max_events_per_kyoku"] = max(c["max_events_per_kyoku"], max(per_kyoku.values()))
         if max(per_kyoku.values()) > max_events:
             bad("events_over_max", n=max(per_kyoku.values()))
+        raked = 0
         for i, (s, e) in enumerate(zip(ks, ke)):
-            if sum(e["scores"]) + e["kyotaku"] * 1000 != starting * n:
-                bad("points_not_conserved", kyoku=i, scores=e["scores"], kyotaku=e["kyotaku"])
+            raked += sum(e.get("rake") or [])
+            if sum(e["scores"]) + e["kyotaku"] * deposit + raked != starting * n:
+                bad("points_not_conserved", kyoku=i, scores=e["scores"], kyotaku=e["kyotaku"], rake_total=raked)
             if i + 1 < len(ks):
                 nx = ks[i + 1]
                 if nx["scores"] != e["scores"] or nx["honba"] != e["honba_next"] or nx["kyotaku"] != e["kyotaku"]:
                     bad("next_start", kyoku=i, end=e, next={k: nx[k] for k in ("scores", "honba", "kyotaku")})
         if list(end["ranks"]) != ranks_of(list(end["scores"])):
             bad("ranks", scores=end["scores"], ranks=end["ranks"])
-        if sum(end["scores"]) != starting * n:
-            bad("final_points", scores=end["scores"])
+        if sum(end["scores"]) + raked != starting * n:
+            bad("final_points", scores=end["scores"], rake_total=raked)
         last = ks[-1]
         wind = last["bakaze"]
         kyokus[len(ks)] += 1
