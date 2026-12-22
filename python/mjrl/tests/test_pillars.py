@@ -191,3 +191,23 @@ def test_x_versions_add_the_extra_models_until_the_run_has_enough_snaps(tmp_path
     assert pl.x_versions(50) == [-1, -2, 25]
     (run / "models" / "snap_u0000050.pt").write_bytes(b"")
     assert pl.x_versions(75) == [25, 50]
+
+
+def test_fresh_stage_writes_the_u0_checkpoint_for_pillar3(tmp_path):
+    """新③（出発点 u0 を最初の採用にする）：学習が始めに ckpt_eval/u0000000.pt（出発点の重み・空の Adam・EMA）を書き、柱がそれを後戻りの先にする"""
+    from mjrl.train import Trainer
+
+    cfg, run = _cfg(tmp_path)
+    cfg.eval.p1_start_update, cfg.eval.p1_start_ckpt = 0, ""
+    tr = Trainer(cfg, run)
+    s = checkpoint.load(run / "ckpt_eval" / "u0000000.pt", tr.dev)
+    assert s["update"] == 0 and s["optimizer"]["state"] == {} and s["ema"] is not None
+    # p1_start（採用のモデルのファイル）は u0 の EMA の重み
+    from mjrl.train import model_file
+
+    (run / "models").mkdir(exist_ok=True)
+    checkpoint.atomic_save(model_file(tr.model, cfg, 0, tr.ema), run / "start.pt")
+    cfg.eval.p1_start = str(run / "start.pt")
+    (run / "config.json").write_text(json.dumps(cfg.to_dict()), encoding="utf-8")
+    pl = pillars.Pillars(Evaluator(run))
+    assert pl.state()["adopted"] == {"name": "u0000000", "update": 0, "ckpt": str(run / "ckpt_eval" / "u0000000.pt")}

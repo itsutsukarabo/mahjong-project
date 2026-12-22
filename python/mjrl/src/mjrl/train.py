@@ -231,6 +231,12 @@ class Trainer:
         self.stop_requested = False
         # 直近の1更新の時間（秒）。直近の平均の SLOW_FACTOR 倍を超えたら警告を記録する（VRAM のあふれなどに気づくため）
         self.recent: deque[float] = deque(maxlen=SLOW_WINDOW)
+        e = cfg.eval
+        if self.state is None and e.scheme == "pillars" and e.p1_start_update == 0 and not e.p1_start_ckpt:
+            # CURRICULUM_V2 §17.8.4（新③）：新しい段の出発点（u0）を最初の「前の採用」にするとき、柱 3 の後戻りの先になる完全なチェックポイント
+            # （出発点の重み・まだ空の Adam・EMA）。評価のプロセスの Pillars がこれを使う
+            (self.run / "ckpt_eval").mkdir(exist_ok=True)
+            checkpoint.atomic_save(self.state_dict(), self.run / "ckpt_eval" / "u0000000.pt")
 
     def _restore(self, s: dict, path: Path) -> None:
         self.model.load_state_dict(s["model"])

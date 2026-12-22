@@ -185,9 +185,10 @@ class Pillars:
         self._p2: dict[str, torch.nn.Module] = {}
         if not self.state_path.exists():
             e = self.cfg.eval
-            if not e.p1_start or not e.p1_start_ckpt:
-                raise ValueError("eval.scheme = 'pillars' needs eval.p1_start (model file) and eval.p1_start_ckpt (full checkpoint) for the first adopted model")
             ck = self.run / "ckpt_eval" / f"u{e.p1_start_update:07d}.pt"
+            # 新しい段（p1_start_update 0）で p1_start_ckpt が空なら、学習が始めに書いた ckpt_eval/u0000000.pt を使う
+            if not e.p1_start or not (e.p1_start_ckpt or (e.p1_start_update == 0 and ck.exists())):
+                raise ValueError("eval.scheme = 'pillars' needs eval.p1_start (model file) and eval.p1_start_ckpt (full checkpoint) for the first adopted model")
             ck.parent.mkdir(exist_ok=True)
             if not ck.exists():
                 shutil.copyfile(e.p1_start_ckpt, ck)
