@@ -32,11 +32,11 @@ ALWAYS_SLACK = 1.15
 STRATA = ("ankan", "kakan", "daiminkan", "kita", "riichi", "pon", "discard", "other")
 
 
-def strata_tables() -> dict[str, np.ndarray]:
-    """行動の番号 → その種類の行動か（D-106 の判断の種類を合法手で決める）"""
-    import mj_py
+def strata_tables(n: int = 325) -> dict[str, np.ndarray]:
+    """行動の番号 → その種類の行動か（D-106 の判断の種類を合法手で決める）。n は卓の行動の数（325、広い卓は 370）"""
+    from .model import action_names_for
 
-    head = np.array([n.split(":")[0] for n in mj_py.action_names()])
+    head = np.array([x.split(":")[0] for x in action_names_for(n)])
     return {"ankan": head == "ankan", "kakan": head == "kakan", "daiminkan": head == "daiminkan", "kita": head == "kita",
             "riichi": head == "reach", "pon": head == "pon", "discard": head == "dahai"}
 
@@ -412,7 +412,7 @@ class Rechecker:
         self.tau_log: list[tuple[int, float, float, float, float]] = []
         self.pass_id = mj_py_action_index("pass")
         # D-106：種類ごとの判断の数（1 回の更新あたりの移動平均）と、この更新の数・抜き取った数
-        self.strata = strata_tables()
+        self.strata = strata_tables(int(env.num_actions))
         self.kind_rows_ema = np.zeros(len(STRATA))
         self.kind_rows_cur = np.zeros(len(STRATA))
         self.kind_branched = np.zeros(len(STRATA), np.int64)
@@ -925,7 +925,10 @@ class Rechecker:
             if names is None:
                 import mj_py
 
-                names = mj_py.action_names()
+                from .model import NUM_ACTIONS_WIDE, action_names_for
+
+                # 広い卓の名前（0〜324 はふつうの名前と同じ）
+                names = action_names_for(NUM_ACTIONS_WIDE)
             g, k, e, s = d.ids
             push = None if pushes is None else float(pushes[i])
             self.picks.append({"update": update, "made_update": d.update, "game_id": g, "kyoku_idx": k, "event_idx": e, "seat": s,

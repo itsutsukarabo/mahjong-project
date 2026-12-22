@@ -397,7 +397,8 @@ class Trainer:
                 # CURRICULUM_V2 §9.2 の G：q は種類ごとの打ち比べの平均[A²]（最後の 1 つは全体で、種類のない行に）
                 from .recheck_train import stratum_of, strata_tables
 
-                kind = stratum_of(rows.t["mask"].cpu().numpy(), strata_tables())
+                m = rows.t["mask"].cpu().numpy()
+                kind = stratum_of(m, strata_tables(m.shape[1]))
                 split = adv_split(rows, adv, train, kind, np.asarray(col.recheck.kvar[: len(col.recheck.kvar) - 1]), c.ppo.gamma, c.ppo.lam)
             if rb is not None and c.watch.recheck:
                 # CURRICULUM_V2 §9.2 の E：この更新で初めて使う判断の選ばなかった候補の段 B の当たり（学ぶ前の予測で。測るだけ）

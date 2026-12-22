@@ -75,7 +75,7 @@ HAN_STEPS = 10
 class PredictV2(nn.Module):
     def __init__(self, d: int, num_players: int, hidden: int = 128, u_dim: int = 128, act_emb: int = 32, heads: int = 4,
                  fact_width: int = OPP_FACT_WIDTH, yakuhai_fixed: bool = False, tenpai_bce: bool = False, win_class: bool = False,
-                 han_step: bool = False):
+                 han_step: bool = False, num_actions: int = 325):
         super().__init__()
         if fact_width not in (OPP_FACT_WIDTH, OPP_FACT_FULL):
             raise ValueError(f"opp_fact_width must be {OPP_FACT_WIDTH} or {OPP_FACT_FULL}")
@@ -104,7 +104,8 @@ class PredictV2(nn.Module):
         self.draw_opp = nn.Linear(u_dim, 1)
         self.draw_self = mlp(d, hidden, 1)
         # 結果の予測（止めた入力）
-        self.act = nn.Embedding(325, act_emb)
+        # 行動の番号の数（広い卓は 370。CURRICULUM_V2 §17.2）
+        self.act = nn.Embedding(num_actions, act_emb)
         # 入力：h・行動の埋め込み・候補の特徴・相手ごとの読みの要約（聴牌・今この牌でロンされる確率）・今ロンされる確率・卓の事実
         b_in = d + act_emb + CF + 2 * MAX_OPP + 1 + TABLE_FACTS
         self.b_out = mlp(b_in, hidden, hidden)

@@ -123,7 +123,9 @@ def play_mode(
         player_names=names,
         **x_env_kw(cfg, model, *opponents.values()),
     )
-    an = np.array(action_names(), dtype=object)
+    from .model import action_names_for
+
+    an = np.array(action_names_for(int(env.num_actions)), dtype=object)
     annots: dict[int, list[dict]] = {}
     logs: dict[int, str] = {}
     gen = torch.Generator(device=dev).manual_seed(s.seed + round_idx)

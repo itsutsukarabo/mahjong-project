@@ -28,14 +28,17 @@ def kind_masks() -> torch.Tensor:
     if _KIND_MASKS is None:
         import mj_py
 
-        head = [n.split(":")[0] for n in mj_py.action_names()]
+        from .model import NUM_ACTIONS_WIDE, action_names_for
+
+        # 広い卓の名前（370）で作り、使う所で行動の数に切る（0〜324 はふつうの名前と同じ）
+        head = [n.split(":")[0] for n in action_names_for(NUM_ACTIONS_WIDE)]
         _KIND_MASKS = torch.tensor([[h in hs for h in head] for hs in _KIND_HEADS])
     return _KIND_MASKS
 
 
 def row_kinds(mask: torch.Tensor) -> torch.Tensor:
     """行ごとの種類の番号（ENT_KINDS の位置）。合法手が 2 つ未満の行は −1"""
-    km = kind_masks().to(mask.device)
+    km = kind_masks()[:, : mask.shape[1]].to(mask.device)
     hit = (mask.unsqueeze(1) & km.unsqueeze(0)).any(-1)
     k = torch.where(hit.any(1), hit.float().argmax(1), torch.full_like(hit[:, 0], len(ENT_KINDS) - 1, dtype=torch.long))
     return torch.where(mask.sum(1) >= 2, k, torch.full_like(k, -1))
@@ -47,7 +50,10 @@ def call_ids() -> torch.Tensor:
     if _CALL_IDS is None:
         import mj_py
 
-        names = mj_py.action_names()
+        from .model import NUM_ACTIONS_WIDE, action_names_for
+
+        # 広い卓の名前（370）で作る。使う所で行動の数より小さい番号だけを使う
+        names = action_names_for(NUM_ACTIONS_WIDE)
         _CALL_IDS = torch.tensor([i for i, n in enumerate(names) if n.split(":")[0] in ("pon", "daiminkan")])
     return _CALL_IDS
 
@@ -191,7 +197,8 @@ def update(
     # D-151：段 A の相手ごとの理解（注意・u の MLP）にかかる勾配の項ごとの大きさ（読みの頭どうしの取り合いの見張り）
     shared_a = [*model.predict2.attn.parameters(), model.predict2.query, *model.predict2.u.parameters()] if getattr(model, "predict2", None) is not None else []
     gacc_a: dict[str, torch.Tensor] = {}
-    cids = call_ids().to(dev)
+    cids = call_ids()
+    cids = cids[cids < int(model.dims.num_actions)].to(dev)
     gacc: dict[str, torch.Tensor] = {}
     gcount = 0
     acc: dict[str, torch.Tensor] = {}

@@ -90,6 +90,15 @@ class ModelCfg:
     rank_overrides: str = ""
     rank_hidden: int = 64
     rank_start_points: int = 35000
+    # CURRICULUM_V2 §17.2（フィーバーの①、2026-12-22）：広い卓の足した配列 `fever_x`（128）を状態トークンに足す（MLP）。広い卓（行動 370）の卓だけ
+    fever_x: bool = False
+    # CURRICULUM_V2 §16 の 1・3：ルールの配列 `rules_x3`（rules 129 ＋ rules_ext の固定の一覧）を状態トークンに足す（MLP）。値はルールで決まる定数
+    # （`rules_x3_rules`・`rules_x3_overrides`。Config を読むときに env から入れる）。列の名前の一覧はモデルのファイルに残り（`rules_x3_keys`）、
+    # 読み込むときに今の一覧の始まりと同じかを確かめる（mjrl.checkpoint.check_rules_x3）
+    rules_x3: bool = False
+    rules_x3_rules: str = ""
+    rules_x3_overrides: str = ""
+    rules_x3_keys: list = field(default_factory=list)
 
 
 @dataclass
@@ -577,6 +586,9 @@ def _merge(obj: Any, d: dict[str, Any], path: str = "") -> Any:
 def from_dict(d: dict[str, Any]) -> Config:
     cfg = _merge(Config(), d)
     m = cfg.model
+    if m.rules_x3 and not m.rules_x3_rules:
+        m.rules_x3_rules = cfg.env.rules
+        m.rules_x3_overrides = cfg.env.overrides()
     if m.pred_policy3 and not m.rank_rules:
         # s3b：局の後の計算は学習の対局と同じルールで
         m.rank_rules = cfg.env.rules

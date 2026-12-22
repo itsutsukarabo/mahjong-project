@@ -22,7 +22,8 @@ import numpy as np
 import torch
 from torch import nn
 
-from .model import CAND_CALL, CAND_KAN, CAND_KAN_SLOTS, CAND_PER_TILE, NUM_KINDS, cand_tables, kan_tables
+from .model import (CAND_CALL, CAND_KAN, CAND_KAN_SLOTS, CAND_PER_TILE, NUM_ACTIONS, NUM_ACTIONS_WIDE, NUM_KINDS, action_names_for, cand_tables,
+                    kan_tables, tile_names_for)
 
 YAKU_LABELS = 46
 # 方策の入力の tiles 区画の「見えている枚数（自分の手を含む）÷4」の位置（OBSERVATION の区画：tiles は 238 から、後ろの 34）
@@ -32,61 +33,75 @@ MAX_OPP = 3
 CF = CAND_PER_TILE
 
 
-def action_kind_names() -> np.ndarray:
-    import mj_py
-
-    return np.array([n.split(":")[0] for n in mj_py.action_names()])
+def action_kind_names(n: int = NUM_ACTIONS) -> np.ndarray:
+    return np.array([x.split(":")[0] for x in action_names_for(n)])
 
 
-def cand_feature_index() -> np.ndarray:
-    """行動の番号 → cand_x の中の位置（CF 個、使わない所は -1）"""
-    import mj_py
+# cand_x・cand_waits の広い卓の末尾（mj-features obs の CAND_X_WIDE・CAND_WAIT_SLOTS_WIDE）：足した牌の打牌 7、続いて北以外の抜きドラ 3
+_CAND_X_NARROW = 37 * CAND_PER_TILE + 2 * CAND_CALL + CAND_KAN_SLOTS * CAND_KAN
+_WAIT_NARROW = 37 + CAND_KAN_SLOTS
 
-    names = mj_py.action_names()
-    slot, _ = cand_tables()
-    kan = kan_tables()
+
+def cand_feature_index(n: int = NUM_ACTIONS) -> np.ndarray:
+    """行動の番号 → cand_x の中の位置（CF 個、使わない所は -1）。広い卓（n ＝ 370）の足した牌の打牌は cand_x の末尾の 7 × 11、
+    北以外の抜きドラはその後ろの 3 × 6"""
+    names = action_names_for(n)
+    slot, _ = cand_tables(n)
+    kan = kan_tables(n)
     out = np.full((len(names), CF), -1, np.int64)
     o_pon = 37 * CAND_PER_TILE
     o_pass = o_pon + CAND_CALL
     o_kan = o_pass + CAND_CALL
-    for a, n in enumerate(names):
-        h = n.split(":")[0]
-        if slot[a] >= 0:
+    o_new = _CAND_X_NARROW
+    o_nuki = o_new + 7 * CAND_PER_TILE
+    for a, nm in enumerate(names):
+        h = nm.split(":")[0]
+        if slot[a] >= 37:
+            out[a] = o_new + (slot[a] - 37) * CAND_PER_TILE + np.arange(CAND_PER_TILE)
+        elif slot[a] >= 0:
             out[a] = slot[a] * CAND_PER_TILE + np.arange(CAND_PER_TILE)
         elif h == "pon":
             out[a, :CAND_CALL] = o_pon + np.arange(CAND_CALL)
-        elif n == "pass":
+        elif nm == "pass":
             out[a, :CAND_CALL] = o_pass + np.arange(CAND_CALL)
+        elif kan[a] >= CAND_KAN_SLOTS:
+            out[a, :CAND_KAN] = o_nuki + (kan[a] - CAND_KAN_SLOTS) * CAND_KAN + np.arange(CAND_KAN)
         elif kan[a] >= 0:
             out[a, :CAND_KAN] = o_kan + kan[a] * CAND_KAN + np.arange(CAND_KAN)
     return out
 
 
-def wait_slot_table() -> np.ndarray:
-    """行動の番号 → cand_waits の位置（打牌・立直の打牌は牌の番号 0〜36、北抜き 37、大明槓 38、暗槓 39 ＋ 種類、加槓 73 ＋ 種類。ほかは -1）"""
-    slot, _ = cand_tables()
-    kan = kan_tables()
-    return np.where(slot >= 0, slot, np.where(kan >= 0, 37 + kan, -1))
+def wait_slot_table(n: int = NUM_ACTIONS) -> np.ndarray:
+    """行動の番号 → cand_waits の位置（打牌・立直の打牌は牌の番号 0〜36、北抜き 37、大明槓 38、暗槓 39 ＋ 種類、加槓 73 ＋ 種類。ほかは -1）。
+    広い卓：足した牌の打牌は 107〜113、北以外の抜きドラは 114〜116（cand_waits の末尾）"""
+    slot, _ = cand_tables(n)
+    kan = kan_tables(n)
+    narrow = np.where(slot >= 0, np.where(slot >= 37, _WAIT_NARROW + slot - 37, slot), np.where(kan >= 0, 37 + kan, -1))
+    return np.where(kan >= CAND_KAN_SLOTS, _WAIT_NARROW + 7 + kan - CAND_KAN_SLOTS, narrow)
 
 
-def discard_kind() -> np.ndarray:
+def discard_kind(n: int = NUM_ACTIONS) -> np.ndarray:
     """行動の番号 → 打牌（立直の打牌を含む）なら牌の種類（0〜33）、ほかは -1"""
-    slot, kind = cand_tables()
+    slot, kind = cand_tables(n)
     return np.where(slot >= 0, kind[np.maximum(slot, 0)], -1)
 
 
-def discard_tile37() -> np.ndarray:
+def discard_tile37(n: int = NUM_ACTIONS) -> np.ndarray:
     """CURRICULUM_V2 §9.2：行動の番号 → 打牌・立直の宣言牌なら牌の番号（0〜36、赤を区別。mj-py の label_han_step の最後の軸）、ほかは -1。
-    牌の番号の順は打牌の行動（ツモ切りでない方）の並び"""
+    牌の番号の順は打牌の行動（ツモ切りでない方）の並び。広い卓の足した牌は、mj-py の答えと同じくその牌の種類のふつうの牌の番号
+    （`tile_index` は赤 5 のほかの色違いを区別しない：7m 赤・虹 → 7m、白ポッチ → 白）"""
     import mj_py
 
-    names = mj_py.action_names()
-    tiles = [x.split(":")[1] for x in names if x.startswith("dahai:") and not x.endswith("tsumogiri")]
-    out = np.full(len(names), -1, np.int64)
-    for i, x in enumerate(names):
+    from .model import tile_kind_of
+
+    base = mj_py.action_names()
+    tiles = [x.split(":")[1] for x in base if x.startswith("dahai:") and not x.endswith("tsumogiri")]
+    plain = {tile_kind_of(t): t for t in tiles if not t.endswith("r")}
+    out = np.full(n, -1, np.int64)
+    for i, x in enumerate(action_names_for(n)):
         q = x.split(":")
         if q[0] in ("dahai", "reach"):
-            out[i] = tiles.index(q[1])
+            out[i] = tiles.index(q[1]) if q[1] in tiles else tiles.index(plain[tile_kind_of(q[1])])
     return out
 
 
@@ -188,7 +203,8 @@ DISCARD_KIND = torch.zeros(0, dtype=torch.long)
 def _init_discard_kind() -> None:
     global DISCARD_KIND
     if len(DISCARD_KIND) == 0:
-        DISCARD_KIND = torch.from_numpy(discard_kind())
+        # 広い卓の表（370）で作る。0〜324 はふつうの表と同じなので、325 のモデルも同じ値を読む
+        DISCARD_KIND = torch.from_numpy(discard_kind(NUM_ACTIONS_WIDE))
 
 
 def wall_remaining(unseen: torch.Tensor, hand_exp: torch.Tensor, num_players: int) -> torch.Tensor:

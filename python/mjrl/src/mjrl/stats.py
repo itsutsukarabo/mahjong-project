@@ -174,13 +174,13 @@ TILE_NAMES = (
 
 
 def dahai_tiles(action_names: list[str]) -> np.ndarray:
-    """行動の番号 → 打牌（手出し・ツモ切り）なら牌の番号、ほかは -1"""
+    """行動の番号 → 打牌（手出し・ツモ切り）なら牌の番号、ほかは -1。広い卓の足した牌（7mr など。打牌の候補の 37 の外）も -1"""
     idx = {n: i for i, n in enumerate(TILE_NAMES)}
     out = np.full(len(action_names), -1, np.int64)
     for a, name in enumerate(action_names):
         p = name.split(":")
         if p[0] == "dahai":
-            out[a] = idx[p[1]]
+            out[a] = idx.get(p[1], -1)
     return out
 
 

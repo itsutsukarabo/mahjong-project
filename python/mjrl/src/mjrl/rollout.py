@@ -37,7 +37,9 @@ TENSOR_KEYS = ("policy", "events", "events_len", "mask", "critic", "aux", "cand_
                # OBS_V3（版 3 の配列）。model.obs_v3 のモデルだけが読む（mj-py は obs_x=3 のときだけ返す）
                "state_x3", "tile_ids3", "tile_x3", "act_x3",
                # CURRICULUM_V2 §5：3 着確定の和了の印（mj-py は skip_win=True のときだけ返す。forward が方策の確率から外す）
-               "skip_win")
+               "skip_win",
+               # CURRICULUM_V2 §17.2：広い卓（フィーバー）の足した配列（mj-py は広い卓のときだけ返す。ほかの卓の行には入らない）
+               "fever_x")
 # 和了の行動の番号（mj_py.action_names() の 0・1。tests/test_skip_win.py で確かめる）
 ACT_TSUMO, ACT_RON = 0, 1
 RANK_KEYS = ("seat", "kyoku_start_scores", "kyoku_start_info", "kyotaku_now", "reward_rank_points", "reward_coef", "reward_base")
@@ -139,6 +141,9 @@ def forward(model: MjModel, t: dict[str, torch.Tensor], bf16: bool, critic: bool
     elif getattr(model, "obs_v3", False):
         kw["obs_x"] = {k: t[k] for k in X3_KEYS}
         kw["obs_x"]["events_x"] = t["events_x"][:, :ml]
+    if getattr(model, "wide", False):
+        # 広い卓のモデル：足した牌の打牌の候補（cand_logits）と model.fever_x が読む
+        kw.setdefault("obs_x", {})["fever_x"] = t["fever_x"]
     with torch.autocast(t["policy"].device.type, dtype=torch.bfloat16, enabled=bf16):
         out = model(
             t["policy"], t["events"][:, :ml], t["events_len"], t["mask"], t["critic"] if critic else None,
@@ -228,7 +233,9 @@ class Collector:
         # 局の終わりの報酬の和と数を、和了・放銃・それ以外に分けて（最新のモデルの席）
         self.term_cat = {c: [0.0, 0] for c in ("hora", "deal_in", "other")}
         # シャンテン数を悪化させる打牌の割合（最新のモデルの席。抽選・一番確率の高い行動）
-        self.discard = DiscardStats(self.env.policy_layout, mj_py.action_names(), self.num_players)
+        from .model import action_names_for
+
+        self.discard = DiscardStats(self.env.policy_layout, action_names_for(int(self.env.num_actions)), self.num_players)
         # D-099：抜き取り再検証（枝分かれの卓は学習の行に入れない）
         self.recheck = None
         if cfg.recheck.enabled:
@@ -276,7 +283,7 @@ class Collector:
         from .recheck_train import STRATA, strata_tables, stratum_of
 
         if self.term_watch is None:
-            self.term_strata = strata_tables()
+            self.term_strata = strata_tables(int(mask.shape[1]))
             self.term_watch = np.zeros((len(STRATA), 2), np.int64)
         p = out.pred
         lg0 = out.logits.index_put((p["rows"], p["acts"]), -p["term"].to(out.logits.dtype), accumulate=True)

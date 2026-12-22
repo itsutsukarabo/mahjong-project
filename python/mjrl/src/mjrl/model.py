@@ -21,6 +21,7 @@
 
 from __future__ import annotations
 
+import functools
 from dataclasses import dataclass
 
 import torch
@@ -108,7 +109,14 @@ class MjModel(nn.Module):
         super().__init__()
         d = cfg.d_model
         self.dims = dims
-        self.field_emb = nn.ModuleList(nn.Embedding(n, d) for n in FIELD_SIZES)
+        na = int(dims.num_actions)
+        if na not in (NUM_ACTIONS, NUM_ACTIONS_WIDE):
+            raise ValueError(f"num_actions {na}")
+        # 広い卓（フィーバー、370）：牌の番号は 44（足した牌 37〜43）、トークンの牌の欄は 39〜45 まで（mj-features obs の `ti`）
+        self.wide = na == NUM_ACTIONS_WIDE
+        self.num_tiles = num_tiles_for(na)
+        sizes = FIELD_SIZES if not self.wide else (FIELD_SIZES[0], FIELD_SIZES[1], 46 + 1, FIELD_SIZES[3], FIELD_SIZES[4])
+        self.field_emb = nn.ModuleList(nn.Embedding(n, d) for n in sizes)
         self.pos_emb = nn.Embedding(dims.max_events + 1, d)
         self.state = mlp(dims.policy, d, d)
         self.state_type = nn.Parameter(torch.zeros(d))
@@ -117,10 +125,7 @@ class MjModel(nn.Module):
         )
         self.encoder = nn.TransformerEncoder(layer, cfg.layers, enable_nested_tensor=False)
         self.norm = nn.LayerNorm(d)
-        if dims.num_actions != NUM_ACTIONS:
-            # 広い卓の番号表（370）で使う候補・枠の表（cand_tables など）はまだ広い形にしていない（作業中、CURRICULUM_V2 §17.2）
-            raise NotImplementedError(f"num_actions {dims.num_actions}: wide action tables are not wired in the model yet")
-        self.policy_head = mlp(d, d, dims.num_actions)
+        self.policy_head = mlp(d, d, na)
         self.critic_in = mlp(dims.critic, cfg.critic_hidden, cfg.critic_hidden)
         self.value_head = mlp(d + cfg.critic_hidden, d, 1)
         self.hand_head = nn.Linear(d, 3 * NUM_KINDS * 5)
@@ -135,7 +140,7 @@ class MjModel(nn.Module):
             self.cand_head = mlp(CAND_FEATURES, cfg.cand_hidden, 1)
             nn.init.zeros_(self.cand_head[-1].weight)
             nn.init.zeros_(self.cand_head[-1].bias)
-            slot, kind = cand_tables()
+            slot, kind = cand_tables(na)
             self.register_buffer("cand_slot", torch.from_numpy(slot), persistent=False)
             self.register_buffer("slot_kind", torch.from_numpy(kind), persistent=False)
         self.cand_v2 = bool(cfg.cand_v2)
@@ -151,7 +156,7 @@ class MjModel(nn.Module):
             for h in (self.cand_head, self.riichi_head, self.pon_head, self.pass_head):
                 nn.init.zeros_(h[-1].weight)
                 nn.init.zeros_(h[-1].bias)
-            reach, pon, pas = call_tables()
+            reach, pon, pas = call_tables(na)
             self.register_buffer("is_reach", torch.from_numpy(reach), persistent=False)
             self.register_buffer("is_pon", torch.from_numpy(pon), persistent=False)
             self.register_buffer("is_pass", torch.from_numpy(pas), persistent=False)
@@ -165,7 +170,7 @@ class MjModel(nn.Module):
             self.pred_policy = mlp(1 + (n + 1) + n + 2, 32, 1)
             nn.init.zeros_(self.pred_policy[-1].weight)
             nn.init.zeros_(self.pred_policy[-1].bias)
-            self.register_buffer("wait_slot", torch.from_numpy(wait_slot_table()), persistent=False)
+            self.register_buffer("wait_slot", torch.from_numpy(wait_slot_table(na)), persistent=False)
             # 枝分かれの候補ごとの結果の損失の重み（cfg.predict_loss.branch を学習の始めに入れる）
             self.predict_branch_coef = 0.1
         self.predict2 = None
@@ -182,16 +187,17 @@ class MjModel(nn.Module):
             del self.pred_policy
             self.predict2 = PredictV2(d, n, hidden=cfg.predict_hidden, fact_width=int(getattr(cfg, "opp_fact_width", 36)),
                                       yakuhai_fixed=bool(getattr(cfg, "yakuhai_fixed", False)), tenpai_bce=bool(getattr(cfg, "tenpai_bce", False)),
-                                      win_class=bool(getattr(cfg, "obs_v2", False) or getattr(cfg, "obs_v3", False)), han_step=bool(getattr(cfg, "han_step_head", False)))
+                                      win_class=bool(getattr(cfg, "obs_v2", False) or getattr(cfg, "obs_v3", False)), han_step=bool(getattr(cfg, "han_step_head", False)),
+                                      num_actions=na)
             self.pred_policy2 = mlp(1 + (n + 1) + n + 2, 32, 1)
             nn.init.zeros_(self.pred_policy2[-1].weight)
             nn.init.zeros_(self.pred_policy2[-1].bias)
-            self.register_buffer("discard_kind_t", torch.from_numpy(discard_kind()), persistent=False)
-            self.register_buffer("cf_index_t", torch.from_numpy(cand_feature_index()), persistent=False)
+            self.register_buffer("discard_kind_t", torch.from_numpy(discard_kind(na)), persistent=False)
+            self.register_buffer("cf_index_t", torch.from_numpy(cand_feature_index(na)), persistent=False)
             if getattr(cfg, "han_step_head", False):
                 from .predict import discard_tile37
 
-                self.register_buffer("act_tile37", torch.from_numpy(discard_tile37()), persistent=False)
+                self.register_buffer("act_tile37", torch.from_numpy(discard_tile37(na)), persistent=False)
         elif getattr(cfg, "han_step_head", False):
             raise ValueError("model.han_step_head needs predict_v2 (CURRICULUM_V2 §9.2)")
         self.pred_policy3 = None
@@ -228,7 +234,7 @@ class MjModel(nn.Module):
             for m in (self.x_state, self.x_tile, self.x_tile_riichi, self.x_act):
                 nn.init.zeros_(m[-1].weight)
                 nn.init.zeros_(m[-1].bias)
-            act_slot, pass_act = act_x_tables()
+            act_slot, pass_act = act_x_tables(na)
             self.register_buffer("x_act_slot", torch.from_numpy(act_slot), persistent=False)
             self.register_buffer("x_is_pass", torch.from_numpy(pass_act), persistent=False)
             self.register_buffer("x_slot_eye", torch.eye(dims.act_x_slots), persistent=False)
@@ -239,7 +245,7 @@ class MjModel(nn.Module):
         if self.obs_v3:
             if self.obs_v2:
                 raise ValueError("obs_v3 and obs_v2 cannot be used together")
-            if not self.cand_v2 or dims.state_x3 <= 0 or dims.tile_x3_rows <= 0 or dims.act_x3_slots != X_ACT_SLOTS:
+            if not self.cand_v2 or dims.state_x3 <= 0 or dims.tile_x3_rows <= 0 or dims.act_x3_slots != (X_ACT_SLOTS_WIDE if self.wide else X_ACT_SLOTS):
                 raise ValueError(f"obs_v3 needs cand_v2 and Dims from mj_py obs_x3_dims on a sanma/yonma table without chi "
                                  f"(got state_x3={dims.state_x3}, rows={dims.tile_x3_rows}, slots={dims.act_x3_slots})")
             h = cfg.cand_hidden
@@ -255,10 +261,34 @@ class MjModel(nn.Module):
             if self.call_terms_v3 and dims.act_x3_per < X_ACT_X3_MARKS + 2 * NUM_KINDS:
                 raise ValueError(f"model.call_terms_v3 needs the §D.3 marks in act_x3 (got act_x3_per={dims.act_x3_per})")
             self.x_act = mlp(dims.act_x3_per + dims.act_x3_slots + (CALL_TERMS if self.call_terms_v3 else 0), h, 1)
-            act_slot, pass_act = act_x_tables()
+            act_slot, pass_act = act_x_tables(na)
             self.register_buffer("x_act_slot", torch.from_numpy(act_slot), persistent=False)
             self.register_buffer("x_is_pass", torch.from_numpy(pass_act), persistent=False)
             self.register_buffer("x_slot_eye", torch.eye(dims.act_x3_slots), persistent=False)
+        # CURRICULUM_V2 §17.2・§16 の 1・3（フィーバーの①）：fever_x と rules_x3 を状態トークンに足す
+        self.x_fever = None
+        if getattr(cfg, "fever_x", False):
+            if not self.wide:
+                raise ValueError("model.fever_x needs a wide table (num_actions 370)")
+            import mj_py
+
+            self.x_fever = mlp(sum(w for _, w in mj_py.fever_x_sections()), d, d)
+        self.x_rules = None
+        if getattr(cfg, "rules_x3", False):
+            import mj_py
+
+            from .checkpoint import check_rules_x3
+
+            now = list(mj_py.rules_x3_keys())
+            saved = list(cfg.rules_x3_keys) or now
+            k = check_rules_x3(saved, now)
+            # モデルのファイルに残す一覧（新しく作るときは今の一覧。読み込んだときは保存した一覧のまま）
+            cfg.rules_x3_keys = saved
+            if not cfg.rules_x3_rules:
+                raise ValueError("model.rules_x3 needs model.rules_x3_rules (filled from env.rules when the Config is read)")
+            vec = torch.tensor(mj_py.rules_x3(cfg.rules_x3_rules, cfg.rules_x3_overrides)[:k], dtype=torch.float32)
+            self.register_buffer("rules_x3_vec", vec, persistent=False)
+            self.x_rules = mlp(k, d, d)
         self.cand_kan = bool(getattr(cfg, "cand_kan", False))
         if self.cand_kan:
             if not self.cand_v2 or dims.cand_x < CAND_X_KAN:
@@ -266,21 +296,32 @@ class MjModel(nn.Module):
             self.kan_head = mlp(CAND_KAN, cfg.cand_hidden // 2, 1)
             nn.init.zeros_(self.kan_head[-1].weight)
             nn.init.zeros_(self.kan_head[-1].bias)
-            self.register_buffer("kan_slot", torch.from_numpy(kan_tables()), persistent=False)
+            self.register_buffer("kan_slot", torch.from_numpy(kan_tables(na)), persistent=False)
 
-    def cand_logits(self, policy: torch.Tensor, cand_x: torch.Tensor | None = None) -> torch.Tensor:
-        """D-071：打牌の候補ごとの項（B, 325）。打牌でない行動は 0。cand_v2 なら D-083・D-084・D-087 の項も足す"""
+    def cand_logits(self, policy: torch.Tensor, cand_x: torch.Tensor | None = None, fever_x: torch.Tensor | None = None) -> torch.Tensor:
+        """D-071：打牌の候補ごとの項（B, 325）。打牌でない行動は 0。cand_v2 なら D-083・D-084・D-087 の項も足す。
+        広い卓（370）：足した牌 7 の打牌の候補は、候補か・シャンテン数・受け入れ・ツモった牌かを `fever_x` から、候補ごとの特徴を cand_x の末尾から読む
+        （牌の番号 37〜43。同じ小さな MLP を使う）"""
         c0, h0 = self.dims.cand_offset, self.dims.hand_offset
         p = policy.float()
         cand = p[:, c0 : c0 + 37]
         sh = p[:, c0 + 37 : c0 + 74]
         uk = p[:, c0 + 74 : c0 + 111]
+        drawn = p[:, h0 + NUM_KINDS + 3 : h0 + NUM_KINDS + 3 + 37]
+        if self.wide:
+            if fever_x is None:
+                raise ValueError("a wide-table model needs fever_x (mj_py VecEnv on a fever table)")
+            fx = fever_x.float()
+            o_dr, o_dc = fever_x_offset("drawn"), fever_x_offset("discard_candidates")
+            cand = torch.cat([cand, fx[:, o_dc : o_dc + 7]], 1)
+            sh = torch.cat([sh, fx[:, o_dc + 7 : o_dc + 14]], 1)
+            uk = torch.cat([uk, fx[:, o_dc + 14 : o_dc + 21]], 1)
+            drawn = torch.cat([drawn, fx[:, o_dr : o_dr + 7]], 1)
         is_c = cand > 0.5
         best = torch.where(is_c, sh, torch.full_like(sh, 1e3)).min(dim=1, keepdim=True).values
         gap = torch.where(is_c, sh - best, torch.zeros_like(sh))
         count = p[:, h0 : h0 + NUM_KINDS][:, self.slot_kind]
-        drawn = p[:, h0 + NUM_KINDS + 3 : h0 + NUM_KINDS + 3 + 37]
-        x = torch.stack([cand, sh, uk, gap, count, drawn], dim=-1)  # (B, 37, 6)
+        x = torch.stack([cand, sh, uk, gap, count, drawn], dim=-1)  # (B, 37, 6)。広い卓は (B, 44, 6)
         s = self.cand_slot
         zero = torch.zeros((), device=x.device)
         if not self.cand_v2:
@@ -291,7 +332,9 @@ class MjModel(nn.Module):
         cx = cand_x.float()
         b = cx.shape[0]
         per = cx[:, : 37 * CAND_PER_TILE].view(b, 37, CAND_PER_TILE)
-        x = torch.cat([x, per], dim=-1)  # (B, 37, 17)
+        if self.wide:
+            per = torch.cat([per, cx[:, CAND_X_KAN : CAND_X_KAN + 7 * CAND_PER_TILE].view(b, 7, CAND_PER_TILE)], 1)
+        x = torch.cat([x, per], dim=-1)  # (B, 37, 17)。広い卓は (B, 44, 17)
         g = self.cand_head(x).squeeze(-1).float()
         r = self.riichi_head(x).squeeze(-1).float()
         out = torch.where(s >= 0, g[:, s.clamp(min=0)], zero)
@@ -306,6 +349,10 @@ class MjModel(nn.Module):
             # D-101：北抜き・槓の候補ごとの項（できる候補だけ）
             q = 37 * CAND_PER_TILE + 2 * CAND_CALL
             kx = cx[:, q : q + CAND_KAN_SLOTS * CAND_KAN].view(b, CAND_KAN_SLOTS, CAND_KAN)
+            if self.wide:
+                # 北以外の抜きドラ 3（cand_x の末尾、足した牌の打牌の後ろ）
+                o = CAND_X_KAN + 7 * CAND_PER_TILE
+                kx = torch.cat([kx, cx[:, o : o + 3 * CAND_KAN].view(b, 3, CAND_KAN)], 1)
             kt = self.kan_head(kx).squeeze(-1).float() * kx[..., 0]
             ks = self.kan_slot
             out = out + torch.where(ks >= 0, kt[:, ks.clamp(min=0)], zero)
@@ -321,11 +368,12 @@ class MjModel(nn.Module):
             ids = x["tile_ids3"].long()  # (B, R)。−1 は行がない
             ok = (ids >= 0).float()
             b = tx.shape[0]
-            put = torch.where(ids >= 0, ids, torch.full_like(ids, 37))
+            nt = self.num_tiles
+            put = torch.where(ids >= 0, ids, torch.full_like(ids, nt))
             gr = self.x_tile(tx).squeeze(-1).float() * ok
             rr = self.x_tile_riichi(tx).squeeze(-1).float() * ok
-            g = torch.zeros(b, 38, device=tx.device).scatter(1, put, gr)[:, :37]
-            r = torch.zeros(b, 38, device=tx.device).scatter(1, put, rr)[:, :37]
+            g = torch.zeros(b, nt + 1, device=tx.device).scatter(1, put, gr)[:, :nt]
+            r = torch.zeros(b, nt + 1, device=tx.device).scatter(1, put, rr)[:, :nt]
             ax = x["act_x3"].float()
         else:
             tx = x["tile_x"].float()  # (B, 37, P)
@@ -378,6 +426,12 @@ class MjModel(nn.Module):
         for i, emb in enumerate(self.field_emb):
             x = x + emb(ev[..., i].clamp(0, emb.num_embeddings - 1))
         st = self.state(policy) + self.state_type
+        if self.x_fever is not None:
+            if xs is None or "fever_x" not in xs:
+                raise ValueError("model.fever_x needs fever_x (mj_py VecEnv on a fever table)")
+            st = st + self.x_fever(xs["fever_x"].float())
+        if self.x_rules is not None:
+            st = st + self.x_rules(self.rules_x3_vec).unsqueeze(0)
         if self.obs_v2 or self.obs_v3:
             if xs is None:
                 raise ValueError("obs_v2/obs_v3 needs the obs_x arrays (mj_py VecEnv(obs_x=True / 3))")
@@ -413,7 +467,7 @@ class MjModel(nn.Module):
         h = h.float()
         logits = self.policy_head(h).float()
         if self.cand_head is not None:
-            logits = logits + self.cand_logits(policy, cand_x)
+            logits = logits + self.cand_logits(policy, cand_x, obs_x.get("fever_x") if obs_x else None)
         # §D.3（call_terms_v3）の枠の項は段 A の p が要るので、予測の頭の後で足す
         late_x = self.obs_v3 and self.call_terms_v3
         if (self.obs_v2 or self.obs_v3) and not late_x:
@@ -525,6 +579,8 @@ X_KEYS = ("state_x", "events_x", "tile_x", "act_x")
 X3_KEYS = ("state_x3", "events_x", "tile_ids3", "tile_x3", "act_x3")
 # act_x・act_x3 の枠の数（チーのない卓。広い卓の枠はまだ読まない）
 X_ACT_SLOTS = 12
+# 広い卓の act_x の枠の数（mj-features obs::x の ACT_X_SLOTS_WIDE）
+X_ACT_SLOTS_WIDE = 18
 # act_x3 の枠ごとの欄：版 2 の 14、§D.3 の切れる牌の印 34・形を保つ牌の印 34・待ちの残り 1（mj-features obs/x3.rs）
 X_ACT_X3_MARKS = 14
 CALL_TERMS = 2
@@ -581,39 +637,89 @@ def x_env_kw(*objs) -> dict:
     return out
 
 
-def act_x_tables():
-    """行動の番号 → act_x の枠（ロン 0・ツモ 1・ポン 4〜6〔手から出す赤の数〕・大明槓 7・暗槓 8・加槓 9・北抜き 10・九種九牌 11。ほかは -1）と、
-    見送り（pass）か（見送りは和了できるときの枠 2 と鳴けるときの枠 3 の両方を足す）"""
+NUM_ACTIONS_WIDE = 370
+# 広い卓（フィーバー）の act_x の枠（mj-features obs::x の slot::PON_NEW・NUKI_NEW）
+X_SLOT_PON_NEW, X_SLOT_NUKI_NEW = 12, 15
+
+
+def action_names_for(n: int = NUM_ACTIONS) -> list[str]:
+    """行動の番号 → 名前。325（ふつうのルール）か 370（広い卓。0〜324 は 325 のものと同じ。CURRICULUM_V2 §17.2）"""
     import mj_py
-    import numpy as np
 
-    names = mj_py.action_names()
-    slot = np.full(len(names), -1, np.int64)
-    fixed = {"ron": 0, "tsumo": 1, "daiminkan": 7, "ankan": 8, "kakan": 9, "kita": 10, "kyushu": 11}
-    for a, n in enumerate(names):
-        p = n.split(":")
-        if p[0] in fixed:
-            slot[a] = fixed[p[0]]
-        elif p[0] == "pon":
-            slot[a] = 4 + sum(t.endswith("r") for t in p[1].split(","))
-    return slot, np.array([n == "pass" for n in names])
+    if n == NUM_ACTIONS:
+        return list(mj_py.action_names())
+    if n == NUM_ACTIONS_WIDE:
+        return list(mj_py.wide_action_names())
+    raise ValueError(f"num_actions {n}")
 
 
-def kan_tables():
-    """行動の番号 → 北抜き・槓の候補の位置（北抜き 0、大明槓 1、暗槓 2 ＋ 牌の種類、加槓 36 ＋ 牌の種類。ほかは -1）"""
+@functools.lru_cache(maxsize=None)
+def fever_x_offset(name: str) -> int:
+    """`fever_x` の区画の始まり（mj_py.fever_x_sections の並び）"""
     import mj_py
-    import numpy as np
 
-    slot_tile, kind = cand_tables()
+    o = 0
+    for n, w in mj_py.fever_x_sections():
+        if n == name:
+            return o
+        o += w
+    raise KeyError(name)
+
+
+def tile_names_for(n: int = NUM_ACTIONS) -> tuple[str, ...]:
+    """牌の番号 → 名前（37、広い卓は 44：足した牌 7m 赤・虹、7p 赤・虹、7s 赤・虹、白ポッチ）"""
+    import mj_py
+
     from .stats import TILE_NAMES
 
-    idx = {n: i for i, n in enumerate(TILE_NAMES)}
-    names = mj_py.action_names()
+    return TILE_NAMES if n == NUM_ACTIONS else (*TILE_NAMES, *mj_py.wide_new_tile_names())
+
+
+def num_tiles_for(n: int = NUM_ACTIONS) -> int:
+    return len(tile_names_for(n))
+
+
+def act_x_tables(n: int = NUM_ACTIONS):
+    """行動の番号 → act_x の枠（ロン 0・ツモ 1・ポン 4〜6〔手から出す赤の数〕・大明槓 7・暗槓 8・加槓 9・北抜き 10・九種九牌 11。ほかは -1）と、
+    見送り（pass）か（見送りは和了できるときの枠 2 と鳴けるときの枠 3 の両方を足す）。
+    広い卓（n ＝ 370）：足した牌のポンは 12〜14（赤 7 が 2 枚・赤 7 と虹 7・白ポッチと白）、北以外の抜きドラは 15〜17（1m・フィ萬・バ萬）"""
+    import numpy as np
+
+    names = action_names_for(n)
+    new = set(tile_names_for(n)[37:])
+    slot = np.full(len(names), -1, np.int64)
+    fixed = {"ron": 0, "tsumo": 1, "daiminkan": 7, "ankan": 8, "kakan": 9, "kyushu": 11}
+    nuki_new = {"1m": 0, "Fm": 1, "Bm": 2}
+    for a, nm in enumerate(names):
+        p = nm.split(":")
+        if p[0] in fixed:
+            slot[a] = fixed[p[0]]
+        elif p[0] == "kita":
+            slot[a] = 10 if len(p) == 1 else X_SLOT_NUKI_NEW + nuki_new[p[1]]
+        elif p[0] == "pon":
+            ts = p[1].split(",")
+            if any(t in new for t in ts):
+                # 赤 7 が 2 枚 0、赤 7 と虹 7 1、白ポッチと白 2
+                slot[a] = X_SLOT_PON_NEW + (2 if ts[0] == "Pp" else int(ts[0] != ts[1]))
+            else:
+                slot[a] = 4 + sum(t.endswith("r") for t in ts)
+    return slot, np.array([nm == "pass" for nm in names])
+
+
+def kan_tables(n: int = NUM_ACTIONS):
+    """行動の番号 → 北抜き・槓の候補の位置（北抜き 0、大明槓 1、暗槓 2 ＋ 牌の種類、加槓 36 ＋ 牌の種類。ほかは -1）。
+    広い卓（n ＝ 370）：北以外の抜きドラは 70〜72（1m・フィ萬・バ萬。cand_x の末尾の 3 × 6）、足した牌の加槓はその牌の種類の加槓"""
+    import numpy as np
+
+    slot_tile, kind = cand_tables(n)
+    idx = {t: i for i, t in enumerate(tile_names_for(n))}
+    names = action_names_for(n)
+    nuki_new = {"1m": 0, "Fm": 1, "Bm": 2}
     out = np.full(len(names), -1, np.int64)
-    for a, n in enumerate(names):
-        p = n.split(":")
+    for a, nm in enumerate(names):
+        p = nm.split(":")
         if p[0] == "kita":
-            out[a] = 0
+            out[a] = 0 if len(p) == 1 else CAND_KAN_SLOTS + nuki_new[p[1]]
         elif p[0] == "daiminkan":
             out[a] = 1
         elif p[0] == "ankan":
@@ -623,32 +729,38 @@ def kan_tables():
     return out
 
 
-def call_tables():
+def call_tables(n: int = NUM_ACTIONS):
     """行動の番号 → 立直の打牌か・ポンか・見送り（pass）か"""
-    import mj_py
     import numpy as np
 
-    kinds = np.array([n.split(":")[0] for n in mj_py.action_names()])
-    names = np.array(mj_py.action_names())
+    names = np.array(action_names_for(n))
+    kinds = np.array([x.split(":")[0] for x in names])
     return kinds == "reach", kinds == "pon", names == "pass"
 
 
-def cand_tables():
-    """行動の番号 → 打牌する牌の番号（0〜36。打牌・立直の打牌のほかは -1）と、牌の番号 → 牌の種類（0〜33）"""
-    import mj_py
+def tile_kind_of(name: str) -> int:
+    """牌の名前 → 牌の種類（0〜33）。足した牌（7mr・7mn・…・Pp）はその種類（7m・7p・7s・白）"""
+    honors = ("E", "S", "W", "N", "P", "F", "C")
+    if name in honors:
+        return 27 + honors.index(name)
+    if name == "Pp":
+        return 31
+    return {"m": 0, "p": 9, "s": 18}[name[1]] + int(name[0]) - 1
+
+
+def cand_tables(n: int = NUM_ACTIONS):
+    """行動の番号 → 打牌する牌の番号（0〜36、広い卓は 0〜43。打牌・立直の打牌のほかは -1）と、牌の番号 → 牌の種類（0〜33）"""
     import numpy as np
 
-    from .stats import TILE_NAMES
-
-    idx = {n: i for i, n in enumerate(TILE_NAMES)}
-    names = mj_py.action_names()
+    tiles = tile_names_for(n)
+    idx = {t: i for i, t in enumerate(tiles)}
+    names = action_names_for(n)
     slot = np.full(len(names), -1, np.int64)
-    for a, n in enumerate(names):
-        p = n.split(":")
+    for a, nm in enumerate(names):
+        p = nm.split(":")
         if p[0] in ("dahai", "reach"):
             slot[a] = idx[p[1]]
-    honors = ("E", "S", "W", "N", "P", "F", "C")
-    kind = np.array([27 + honors.index(n) if n in honors else {"m": 0, "p": 9, "s": 18}[n[1]] + int(n[0]) - 1 for n in TILE_NAMES])
+    kind = np.array([tile_kind_of(t) for t in tiles])
     return slot, kind
 
 
