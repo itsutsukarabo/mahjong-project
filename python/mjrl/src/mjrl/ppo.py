@@ -464,6 +464,9 @@ def update(
         v = rows.t["value"][idx_all].float()
         r = ret_t[idx_all]
         out["explained_variance"] = float(1 - (r - v).var() / (r.var() + 1e-8))
+        # 新③ の試しの KL の切り分け（オーナー 2026-12-22）：正規化する前の利得と収益の大きさ（学ぶ行の標準偏差）
+        out["adv_std_raw"] = float(adv_t[idx_all].std(correction=0))
+        out["return_std"] = float(r.std(correction=0))
     if p.heads_check_rows:
         from .heads_check import flat
 
