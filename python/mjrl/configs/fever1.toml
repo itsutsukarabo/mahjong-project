@@ -1,0 +1,150 @@
+# フィーバーの①（CURRICULUM_V2 §17.2、オーナー 2026-12-21・12-22）の設定の案（2026-12-22。この設定ではまだ学習を回さない。始めるのはオーナーが決める）
+# 新①（configs/new1.toml）と同じ形にして、違う所だけ §17.2 のとおりに替えた：卓（フィーバー三麻・0 点から）、報酬（f1）、続けて負けの数 4、
+# 広い卓のモデル（行動 370・fever_x・rules_x3）。モデルの大きさ・予測の頭・打ち比べ・学習率・エントロピーは新① と同じ
+name = "fever1"
+purpose = """
+フィーバーの①：フィーバー三麻の 1 局戦（0 点から）を、ゼロから自分自身だけと打つ（案 A：専用のモデル）。
+報酬は 和了の回数 ＋（荒牌流局で聴牌なら 1）、シャンテンの形の報酬 Φ ＝ −0.1 × シャンテン数、γ 0.995。観測は版 3 の広い形（行動 370・fever_x・rules_x3）。
+門（§17.2）：25 更新ごとに前の最良（EMA の重み）と 2,000 牌山 × 6 席の並びで報酬の平均を比べ、4 回続けて有意に勝てなければ終わる（最短 100 更新、最長 240 更新）。
+RuleBot との比べは記録だけ。最初の評価の牌山 1 つあたりの sd（eval.jsonl の gate の sd_per_wall）を記録に残す
+"""
+stop_at_update = 240
+device = "cuda"
+# 新①（11）・新②（12）・新③（13）と重ならない値
+seed = 21
+
+[env]
+# 本物のプリセット（牌譜 v0.9 の 3 つのキーが true）。持ち点は 0 から（rules/fever-sanma.toml の points.starting）
+rules = "fever-sanma"
+length = "single"
+tables = 512
+# 新①〜③ の牌山の種と重ならない値
+seed = 20261223
+# 観測の reward 区画（順位点・持ち点の係数）はフィーバーの報酬に使わない。席ごとに抽選しない 1 つの値で、入力を定数にする（仮。オーナーの決定待ち）
+reward = "tenhou-sanma-7dan-tonnan"
+
+[model]
+layers = 4
+d_model = 256
+heads = 8
+ff = 1024
+cand_head = true
+cand_hidden = 64
+cand_v2 = true
+cand_kan = true
+predict = true
+predict_v2 = true
+opp_fact_width = 76
+yakuhai_fixed = true
+tenpai_bce = true
+obs_v2 = false
+obs_v3 = true
+han_step_head = true
+call_terms_v3 = true
+# §17.2・§16 の 1・3：広い卓の足した配列とルールの配列を状態トークンに足す（行動 370 は卓から決まる）
+fever_x = true
+rules_x3 = true
+
+[ppo]
+steps_per_update = 128
+minibatch = 512
+epochs = 2
+length_grouped = true
+adv_norm = "batch"
+gamma = 0.995
+lam = 0.95
+clip = 0.2
+call_ent_coef = 0.0
+# 新① と同じ（§8.1：ゼロから 3e-4、10 更新のウォームアップ、予定 134 の 3/4 の u100 で 3e-5 に下げきる）
+schedule_form = "warmup_floor"
+lr = 3e-4
+lr_final = 3e-5
+warmup_updates = 10
+total_updates = 134
+decay_frac = 0.75
+ent_coef = 0.01
+ent_coef_final = 0.001
+ent_hold = 50
+ent_decay_end = 150
+value_only_updates = 0
+# 新① と同じ帯（§8.1 の表の 3e-4、ゼロから）。広げない（D-169）
+kl_band = [0.0024, 0.042]
+clip_band = [0.027, 0.54]
+band_from = 10
+band_to = 50
+
+[reward]
+stage = "f1"
+stage_name = "フィーバーの①"
+shanten_coef = 0.1
+
+[pool]
+self_only = true
+
+[ckpt]
+every = 10
+keep = 3
+model_snapshots = [25, 50, 75, 100, 125, 134, 150, 175, 200, 225, 240]
+
+[samples]
+every = 10
+fresh_half = true
+games = 2
+games_sample = 2
+games_greedy = 4
+
+[eval]
+every = 25
+# §17.2：2,000 牌山（δ ＝ sd × 0.065 の見分けの強さ。牌山の数は sd に依らず約 1,855）
+walls = 2000
+duplicate = true
+memorials = 0
+gate = "vs_past_best"
+adopt = "significant"
+# §17.1：フィーバーの① は 4 回
+gate_streak = 4
+gate_min_updates = 100
+stop_training_on_gate = true
+ema_decay = 0.9
+light_every = 0
+predict_games = 400
+behavior_games = 600
+
+[predict_loss]
+winner = 0.05
+delta = 0.05
+outcome_every = 8
+outcome_buffer_updates = 4
+outcome_rows_per_update = 16000
+branch_per_update = 0.05
+win_class = 0.05
+han_step = 0.05
+
+[recheck]
+enabled = true
+selection = "uniform"
+per_update = 250
+frac = 0.001
+cands = "all"
+call_pairs = true
+strength = "single"
+reps = 4
+target_center = "now"
+weight_once = true
+target_form = "linear"
+spread = true
+rows_per_minibatch = 32
+coef = 1.0
+max_per_step = 16
+
+[gpu]
+memory_fraction = 0.39
+eval_memory_fraction = 0.1
+alloc_conf = "expandable_segments:True"
+grad_checkpoint = true
+
+[aux]
+opp_hand = 0.3
+opp_shanten = 0.3
+opp_tenpai = 0.3
+opp_waits = 0.3

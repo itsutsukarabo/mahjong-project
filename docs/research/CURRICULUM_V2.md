@@ -671,6 +671,16 @@
 - **段の長さ**：新① と同じ形（予定 134・最短 100・最長 240）
 - 作るもの（学習）：mj-py がフィーバーのルールを受け付ける・広い卓の行動の番号（325 → 370。番号は重なる所なので直す前に報告）・`fever_x`・`rules_x3` を読む・打点の見込み（§16 の 4）・観測と `mask` のテスト（§16 の 2）・報酬・評価の量と門・RuleBot との比べ。
   始める前にそろっている必要があるフィーバーの持ち物：`fever_outlook`（版 3 の wide の 2 欄）、nightly の赤（`action_space_wide::every_fever_choice_has_an_id`）。そろったかはレビュー役から知らせる
+- **作った所（2026-12-22、自走の B。学習はまだ始めない）**：
+  - 観測（版 3 の広い形）：道のり（fever_dist の 11 欄、(d + 1) ÷ 10）を `state_x3` の末尾と、`tile_x3` の打牌・立直の行の末尾に置いた（`STATE_X3_WIDE`・`TILE_X3_PER_WIDE`）。打点の見込みは §16 の 4 の決まった形。
+    抜きでの昇格（`kita.fever`）を観測が読む（広い形だけ。`f15_obs_values.rs` の `promotion_by_kita_reaches_the_observation`）。天鳳三麻・雀魂三麻（とその v1）の観測の指紋は変わらない（`obs_bench --games 300 --seed 1 --x --x3`）
+  - モデル：行動 370 をつないだ（番号の表は変えていない。0〜324 の表の値はふつうの卓と同じことを `test_wide_model.py` が確かめる）。足した牌 7 の打牌の候補は `fever_x` の `discard_candidates`・`drawn` と cand_x の末尾から、
+    北以外の抜きドラ 3 は槓・抜きの候補の 70〜72、act_x の枠は 18（ポン 12〜14・抜き 15〜17）。`model.fever_x`・`model.rules_x3` で 2 つの配列を状態トークンに足す。
+    `rules_x3` の列の名前の一覧はモデルのファイル（`model_cfg.rules_x3_keys`）に残り、読み込むときに `check_rules_x3` で確かめる
+  - §16 の 2 の 1〜4 のテスト：本物のプリセットの局で、判断ポイントでの比べ一式・判断の外の立直の席のフリテンの欄・局の終わりの席の見え方と持ち点（フィーバー中はだれにも判断ポイントがないので、自動の和了・昇格・自動の暗槓の後は局の終わりで比べる）
+    （`fields_match_the_engine_in_random_kyoku_on_the_real_fever_preset`）、昇格の後の `fever_x` の席・ダブル・和了の回数（`promotion_by_kita_reaches_the_observation`。手で組んだ局ではなく RuleBot の局から探す形）、
+    mj-py の `mask`（`test_fever_real_mask.py`）
+  - 設定の案 `configs/fever1.toml`（`test_fever1_config.py`：決めた値と、CPU で 3 更新・門の評価 2 回）。観測の `reward` 区画の値は `tenhou-sanma-7dan-tonnan` に仮に決めた（フィーバーの報酬には使わない。オーナーの決定待ち）
 
 ### 17.3 予測（段 B）の当たり
 - 「予測の誤差を幹に流す」案（§7）は **③ の前には入れない**。§7 の条件（予測の当たりが良い）に当たらないため：新② の最良 u225 で、選ばなかった候補の段 B の自分の和了の確率は、どの区間でも本当より高い（候補 11,318 個、Brier 0.669、ECE 0.048。段 A の和了者の予測は ECE 0.0077）
