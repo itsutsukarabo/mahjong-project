@@ -566,7 +566,7 @@ D-171 のとおり。考え方：抜き牌はなかった牌とみなし、補�
 - `rules_ext`：43 → 56 次元（`points` の 5〔先頭〕、`yaku.riichi_only_ron_yakuman` 1、`yakuman` の 2、`rake` の 5）。今の卓でも 0 でない値がある（使わないキーの既定：1 翻あたりの点・役満の翻・レーキの数）
 - まだ：流し役満（`ryukyoku.reason = nagashi_yakuman`、7m を 9m として数える）は 4 つ目の区切り。終局の精算（`game_end.settlement`。レーキで合計が始めの合計より少なくなる）とフィーバーの返し点・順位点は段 F1-4・F1-5
 
-### 12.1d 本場なし（Q-A20 の C、オーナー 2026-12-14）に伴う確かめ（まだ作らない）
+### 12.1d 本場なし（Q-A20 の C、オーナー 2026-12-14）に伴う確かめ（済み、2026-12-22）
 カタログの今のキー・天鳳三麻のプリセットの値と、このルールでの扱い。出典の行は `docs/spec/RULES_SOURCE_FEVER.md` の行番号。答えのない所は質問 Q-A21〜Q-A23（`docs/spec/RULES_QUESTIONS_FEVER.md` の A'''）。
 
 | 所 | 今のキー（天鳳三麻の値） | このルール | 出典・根拠 |
@@ -595,6 +595,39 @@ D-171 のとおり。考え方：抜き牌はなかった牌とみなし、補�
   - **案 H1（推奨。オーナーの決定 2026-12-14、LOG_FORMAT §4.1 に 1 行書いた）**：今のまま書く。LOG_FORMAT に「1 局戦（`table.length = "single"`）では `kyoku_start.honba` は常に 0、`kyoku_end.honba_next`・`renchan` は次の局がないので使わない」と注を書く。フィーバーに限らない 1 局戦の注なので、「フィーバーの牌譜にだけ出る欄・値」の注とは別の行にする。天鳳三麻・雀魂三麻の牌譜は 1 バイトも変わらない
   - 案 H2：1 局戦では `honba_next = 0`・`renchan = false` を書く。今の天鳳三麻の値の 1 局戦の牌譜（学習・配信）が変わる
   - 案 H3：フィーバーの牌譜では欄を省く。必須の欄なので形式が変わる（0.7 の判断）
+
+- **確かめた所（2026-12-22、オーナーの依頼）**：表の値は `rules/fever-sanma.toml` の値と全部同じ（15・23〜25・28〜35・111・130・134・137・163 行）。テストで確かめた所：
+  - 本場の点：`f12_score.rs` の `honba_at_the_start_gives_no_points_under_fever_values`（本場 1・3・7 から始めた局のロン・ツモの点が本場 0 と同じ。
+    `honba_ron = 1`・`honba_tsumo_each = 1` を入れたルールでは点が増えるので、本場が点の計算まで届いている）
+  - 自風・連風牌：`f12_score.rs` の `double_east_of_the_dealer_is_two_han_and_not_promoted`（親の東は場風 1 ＋ 自風 1 の 2 翻・ロン 4 点で昇格しない。子なら 1 翻 → 20 点）
+  - ダブル立直だけの出和了：`f12_score.rs` の `double_riichi_only_ron_stays_two_han`（ダブル立直 2 翻・ロン 4 点。ふつうの立直だけなら「リーチのみ」）
+  - 北：`f12_score.rs` の `north_triplet_is_yakuhai_for_every_seat`。天和・地和と抜き：`f11c_nuki.rs` の `first_turn_survives_pulling_for_tenhou_and_chiihou`
+  - 終局の精算：`f14_settle.rs` の `the_settlement_is_the_score_after_the_rake`（§14.13）。牌譜の本場の欄：LOG_FORMAT §4.1 の注（案 H1）
+  - 合計が 0 でない `game_end`・局の終わりの読み手の扱い：§12.1f（読むだけの調べ）
+
+### 12.1f 合計が 0 でない `game_end`・局の終わりの読み手（読むだけの調べ、2026-12-22。直すのはそれぞれの持ち主）
+フィーバー三麻はレーキで持ち点の合計が始めの合計（0 × 3）より少なくなる（LOG_FORMAT §4.1 の注：`hora.deltas`・`ryukyoku.deltas` の合計は 0 のまま、
+`kyoku_end.rake` が別にあり、`kyoku_end.scores`・`game_end.scores`・`settlement` はレーキの後）。合計 0（または 始めの点 × 人数）を前提にした所を探した
+（main 8382983 の上、grep と読み）。
+
+| 読み手 | 所 | 前提にしているか | 持ち主 |
+|---|---|---|---|
+| mj-log の検査 | `validate_full`（`lib.rs` 323 行）・`replay_strict`（`replay.rs` 121 行） | していない。点の合計は見ない（ID・牌山・ツモの位置だけ）。`replay_strict` はエンジンの出す行と比べるので、レーキもエンジンと同じ | フィーバー |
+| mj-log の卓の状態 | `view.rs` 413〜562 行 | していない。持ち点は牌譜の `scores` をそのまま使い、レーキは `TableView.rake` | フィーバー |
+| エンジンの始まりの状態 | `game.rs` 92〜108 行（`TableState::check`） | していない。レーキのあるルールは「合計 ≦ 始めの合計」 | フィーバー |
+| 配信・牌譜の再生 | `render-2d/src/result.ts` 285〜292 行（局の結果の点）・382 行（終局の精算） | していない。局の結果は `hora.deltas` の和と `hora.scores`、終局は `settlement` をそのまま出す | 配信 |
+| 配信・牌譜の再生 | `render-2d/src/payments.ts` 23 行（供託 ＝ `hora.deltas` の合計） | していない（`hora.deltas` の合計は 0 のまま。レーキは入らない） | 配信 |
+| 配信 | `web/apps/stream`・`table-model` | 見つからなかった（点の合計・始めの点を使う所なし） | 配信 |
+| ゲーム | `web/apps/replay/src/game`・`game-server/src/hub.ts` 549 行（平均の点） | していない（平均は合計 0 に頼らない） | 対戦 |
+| ゲーム | `mj-wasm/src/truth.rs` 259 行（テストの中） | していない。「局の点の動きの合計 ≦ 0」 | 対戦 |
+| 学習 | `python/mjrl/src/mjrl/hanchan_check.py` 94 行・102 行 | **している**：局ごとに「`scores` の合計 ＋ 供託 × 1000 ＝ 始めの点 × 人数」、終局に「`scores` の合計 ＝ 始めの点 × 人数」。レーキを足さず、供託の点も 1000 の決め打ち（フィーバーは `points.riichi_deposit = 0` で、供託の本数は 0 でないことがある）。フィーバーの牌譜では `points_not_conserved`・`final_points` を出す［推測：今は半荘の牌譜だけに使う］ | 学習 |
+| 学習 | `config.py` 86・226 行（`rank_start_points`・`start_points` が 35000） | 合計の前提ではないが、始めの点を 35000 と決め打ち（フィーバーは 0）。フィーバーで着順の予測の入力に使うなら合わない［推測］ | 学習 |
+| 学習 | `evaluate.py`・`stream_gen.py`・`stage3.py` | 見つからなかった（順位は点の大小、点の動きは差） | 学習 |
+
+テストでフィーバー三麻の局が通っている所：mj-log の `f15_fever_log.rs` の `fever_logs_are_v09_and_replay_strictly`（`presets::fever_sanma` の 63 対局を
+`validate_full`・`replay_strict`）と `the_sample_logs_play_to_the_end`（`docs/spec/samples/fever_*.jsonl`）。見本の `fever_full.jsonl` は 1 局（流局）で、
+`kyoku_end.rake = [6, 0, 0]`、`game_end.scores`・`settlement` は [90, −32, −64]（合計 −6）。この見本の局の結果・終局の窓は、牌譜の再生の
+`web/apps/replay/tests/result-dom.spec.ts`（24・25 行）で描いている。学習の `hanchan_check.py` にフィーバーの牌譜を通すテストは見つからなかった。
 
 ### 12.1e 4 つ目の区切り：流し役満（済み、2026-12-14）
 - キー（ADDED_KEYS、既定は今の動作）：`draws.nagashi_value`（`mangan`／`yakuman`。フィーバー `yakuman`）。§2 の #26 の案「`draws.nagashi_mangan` を 3 択に」は、今のキーの型（真偽値）を変えると今の牌譜の `rules` が変わるので、別のキーにした。`nagashi_mangan = true` のときだけ効く
