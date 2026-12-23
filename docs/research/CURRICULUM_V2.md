@@ -956,3 +956,11 @@
   - 学習を回す回数（`train.epochs_run`）が変わった時も、プールの版が増えた時と同じく、変わった後の最初の 6 更新（評価・push の検査・牌譜の例・再開の直後と重ならないもの）で基準を取り直す。10% の守りは前の基準と比べる（期間の印は「一番新しい版」と `epochs_run` の組）
   - 再開の直後の **1 更新**は、基準にも判定にも使わない（`restart_row` として秒数と印だけを記録する）。1 の根拠：再開の直後の行（u68・u72）は枝分かれの卓が 1,924・2,228 で、いつも（u40〜u67 で 6,812〜13,904）より少ない。次の行（u69：9,552、u73：9,744）ではいつもの幅に戻っている。再開は events.jsonl の `resume`（update U）で見分け、U+1 の行を外す
   - 注［推測］：学習の回数が 1 回から 2 回に増えると、学習の時間がおよそ倍になる（§17.8.10 の測り）。そのため、取り直しの間の 20% 遅れか 10% の守りで止まる見込みが大きい。今の KL（u72〜u74 で 0.0166〜0.0171）は `target_kl` 0.02 より下で、学習率も下がっていくので、1 回に戻ることは少ない［推測］
+
+#### 17.8.11 配信が柱の評価を出すための記録（オーナー 2026-12-23）
+- 配信は runs/<run> の pillar1.jsonl・pillar2.jsonl・pillars/state.json・events.jsonl を読むだけ（右の欄に柱 1・柱 2・後戻り・段の終わり）
+- ③ の間（動いているコードは変えない）：runs/new3/pillars/meta.json を外から 1 回書いた（2026-12-23 14:59。span 200・p3_after 2・eps 0.0128、runs/new3/config.json の --set の後の値から）。configs/new3.toml の p2_eps 0.0133 は測る前の見込みで、本番は最初の柱 2（u50）の sd 0.2563 × 0.05 ＝ 0.0128 を `--set` で入れた（toml の注と runs/new3/CODE_VERSION.md）
+- 次の段（フィーバーの①）から、記録に欄を足す（柱のコードに入れた。フィーバーの① は門の形だが、② で柱の形を使う）：
+  - pillar2.jsonl の `slope` に `span`（傾きの単位の更新数、`eval.p2_span`）
+  - pillar1.jsonl の行に `p3_after`（何回続けて弱いと後戻りするか、`eval.p3_after`）
+  - events.jsonl の `stop` に `reason`（`pillar2_plateau` 柱 2 の止め時・`manual` 手で止めた・`length_end` 長さの終わり・`stop_rule` 止める決まり・`gate` 門に届いた・`error`）と `by`（`STOP`・`stop_at_update`・`max_updates`・`max_seconds`・`sigint`）。STOP で止まった時は `stop_text`（STOP の 1 行目）も。分け方は STOP の 1 行目の書き出し（`mjrl.train.stop_reason_of`。帯・`*_stopwatch`・D-117・recheck の見張りは止める決まり、watchdog の中断・中身のない STOP・知らない書き出しは手で止めた）

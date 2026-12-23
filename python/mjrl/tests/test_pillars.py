@@ -72,6 +72,7 @@ def test_pillars_adopt_streak_rollback_and_trainer_restores(tmp_path, monkeypatc
     assert [r["update"] for r in p1] == [4, 6, 8]
     assert [r["adopted"] for r in p1] == [True, False, False]
     assert [r["weak_streak"] for r in p1] == [0, 1, 0]
+    assert all(r["p3_after"] == cfg.eval.p3_after for r in p1)  # オーナー 2026-12-23：配信が読む
     assert p1[0]["adopted_before"] == "u0000002" and p1[1]["adopted_before"] == "u0000004"
     assert calls[0] == (cfg.eval.p1_seed + 4, [2]) and calls[1] == (cfg.eval.p1_seed + 6, [2, 4])
     assert all(r["walls"] == 3 and r["mode"] == "greedy" for r in p1)
@@ -86,6 +87,7 @@ def test_pillars_adopt_streak_rollback_and_trainer_restores(tmp_path, monkeypatc
     assert [r["update"] for r in p2] == [4, 8]
     assert set(p2[0]["opponents"]) == {"u2", "rulebot"} and p2[0]["self_avg"]["opponents"] == ["u2"]
     assert "slope" not in p2[0] and p2[1]["slope"]["points"] == [4, 8] and set(p2[1]["slope_by_opponent"]) == {"u2", "rulebot"}
+    assert p2[1]["slope"]["span"] == cfg.eval.p2_span and p2[1]["slope"]["eps"] == cfg.eval.p2_eps  # オーナー 2026-12-23：配信が読む
     assert (run / "STOP").exists() == p2[1]["slope"]["stop"]
     (run / "STOP").unlink(missing_ok=True)
     # 学習の後戻り：重み・Adam・EMA を u4 の完全なチェックポイントから戻し、更新の番号はそのまま

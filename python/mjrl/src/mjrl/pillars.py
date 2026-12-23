@@ -287,6 +287,7 @@ class Pillars:
             "update": upd, "candidate": name, "adopted_before": ad["name"], "time": time.time(), "seconds": round(time.time() - t0, 1),
             "walls": int(e.p1_walls), "wall_base": int(base), "mode": "greedy", "metric": metric_name(self.cfg),
             "diff": m, "ci95": [lo, hi], "sd_per_wall": sd, "weaker": bool(weaker), "adopted": bool(adopt), "weak_streak": streak,
+            "p3_after": int(e.p3_after),  # オーナー 2026-12-23：何回続けて弱いと後戻りするか（配信が読む）
             "rollback": rollback, "means": {"latest": float(r[:, 0].mean()), "adopted": float(r[:, 1].mean()), "x": float(r[:, 2].mean())},
             "x_versions": vers, "x_counts": cnt,
             **({"x_extra": {str(-(i + 1)): n for i, (n, _) in enumerate(self.extra)}} if any(v < 0 for v in vers) else {}),
@@ -370,6 +371,8 @@ class Pillars:
                 lines.append(np.mean([z[f"{n}_a"] - z[f"{n}_b"] for n in selfs], axis=0))
             sl = slope_boot(ups, np.array(lines), e.p2_span, e.p2_boot, e.p2_seed + upd)
             sl["eps"] = e.p2_eps
+            # オーナー 2026-12-23：傾きの単位（何更新あたりか）も残す（配信が読む）
+            sl["span"] = int(e.p2_span)
             sl["stop"] = sl["ci95"][1] < e.p2_eps
             row["slope"] = sl
             # 相手ごとの線（忘れの見張り。記録だけ）

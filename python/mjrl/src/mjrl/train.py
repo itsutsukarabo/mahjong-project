@@ -545,18 +545,31 @@ class Trainer:
             self.events_log.append({"event": "start", "update": 0, "time": time.time(), "params": num_params(self.model)})
             self.periodic()
         prev = signal.signal(signal.SIGINT, self._on_sigint)
+        # 止めた理由（events.jsonl の stop の reason。length_end〔長さの終わり〕・manual・stop_rule・pillar2_plateau・gate・error）
+        why: dict = {"reason": "error"}
         try:
             while True:
                 if max_updates is not None and done >= max_updates:
+                    why = {"reason": "length_end", "by": "max_updates"}
                     break
                 if max_seconds is not None and time.perf_counter() - start >= max_seconds:
+                    why = {"reason": "length_end", "by": "max_seconds"}
                     break
-                if self.stop_requested or (self.run / "STOP").exists():
+                if self.stop_requested:
+                    why = {"reason": "manual", "by": "sigint"}
+                    break
+                if (self.run / "STOP").exists():
+                    try:
+                        text = (self.run / "STOP").read_text(encoding="utf-8")
+                    except OSError:
+                        text = ""
+                    why = {"reason": stop_reason_of(text), "by": "STOP", "stop_text": text.strip().splitlines()[0][:300] if text.strip() else ""}
                     break
                 if (self.run / "ROLLBACK").exists():
                     self._rollback()
                 if self.cfg.stop_at_update and self.update_idx >= self.cfg.stop_at_update:
                     self.events_log.append({"event": "stop_at_update", "update": self.update_idx, "time": time.time()})
+                    why = {"reason": "length_end", "by": "stop_at_update"}
                     break
                 row = self.step()
                 done += 1
@@ -580,10 +593,27 @@ class Trainer:
                 with self.timer("samples"):
                     play_and_write(c, self.model, self.dev, self.run / "samples" / f"u{u:07d}", 10_000 + u, f"{c.name}@u{u}", self.pool, self.opponents)
             p = self.save()
-            self.events_log.append({"event": "stop", "update": self.update_idx, "checkpoint": str(p), "time": time.time()})
+            self.events_log.append({"event": "stop", "update": self.update_idx, "checkpoint": str(p), "time": time.time(), **why})
 
     def _on_sigint(self, *_):
         self.stop_requested = True
+
+
+# オーナー 2026-12-23：events.jsonl の stop に止めた理由を書く（配信が段の様子を出す）。STOP の 1 行目の書き出しで分ける
+STOP_RULE_PREFIXES = ("ppo band", "D-117", "recheck.push_watch", "new1_stopwatch", "new2_stopwatch", "new3_stopwatch")
+
+
+def stop_reason_of(text: str) -> str:
+    """STOP のファイルの中身 → 止めた理由。pillar2_plateau（柱 2 の止め時）・gate（門に届いた、段の終わり）・stop_rule（止める決まり：
+    学習のぶれの帯・見張り〔*_stopwatch〕・D-117・recheck の見張り）・manual（手で止めた：watchdog の中断・中身のない STOP・知らない書き出し）"""
+    t = text.strip()
+    if t.startswith("pillar 2 plateau"):
+        return "pillar2_plateau"
+    if t.startswith("gate reached"):
+        return "gate"
+    if t.startswith(STOP_RULE_PREFIXES) or t.split(":", 1)[0].endswith("_stopwatch"):
+        return "stop_rule"
+    return "manual"
 
 
 SLOW_WINDOW = 20

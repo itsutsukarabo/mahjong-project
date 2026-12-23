@@ -137,7 +137,9 @@ p2_opponents = ["new2_u900=runs/new2/models/snap_u0000900.pt", "new2_u600=runs/n
 p2_rulebot = true
 p2_points = 6
 p2_span = 200
-# ε は ③ の最初の評価で測った sd × 0.05 に置き替えて記録する（§17.8.4）。この値は仮（南 3 局の sd 0.266 × 0.05）
+# ε は ③ の最初の評価で測った sd × 0.05 に置き替えて記録する（§17.8.4）。この値は測る前の見込み（南 3 局の sd 0.266 × 0.05）。
+# 本番の runs/new3 は、最初の柱 2（u50）の sd 0.2563（相手 4 つの sd_per_wall の平均）× 0.05 ＝ 0.0128 を `--set eval.p2_eps=0.0128` で入れた
+# （2026-12-22 13:31:48 から。runs/new3/CODE_VERSION.md）。このファイルの値は変えない（試しの runs/new3_trial はこの値で回した）
 p2_eps = 0.0133
 p3_after = 2
 light_every = 0
