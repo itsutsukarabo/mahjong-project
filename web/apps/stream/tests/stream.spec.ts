@@ -537,9 +537,24 @@ test("BGM: off with bgm=0 (neither the library nor the recordings are loaded); o
   await expect(page.locator("#bgmBox input")).toHaveValue("20");
   await page.locator("#bgmBox input").fill("50");
   expect(await page.evaluate(() => (window as unknown as { __bgm: { info: { volume: number } } }).__bgm.info.volume)).toBe(0.5);
-  // 楽器の組み直し（STREAM_UI §3.10）：4 小節ごとに組み直しても、鳴り続ける
+  // 楽器の組み直し（STREAM_UI §3.10）：4 小節ごとに組み直しても、鳴り続ける。新しい組の部品は小節の予約の外で 1 つずつ作る
+  // （measure の名前 bgm-build。2026-12-23 から。前は組み直す小節の bgm-bar の中で一度に作っていた）
+  await page.evaluate(() => {
+    const b = (window as unknown as { __bgm: { measure: <T>(n: string, f: () => T) => T }; __names: string[] }).__bgm;
+    const w = window as unknown as { __names: string[] };
+    w.__names = [];
+    const m = b.measure;
+    b.measure = <T,>(n: string, f: () => T): T => {
+      w.__names.push(n);
+      return m.call(b, n, f) as T;
+    };
+  });
   await expect.poll(() => page.evaluate(() => (window as unknown as { __bgm: { info: { bar: number } } }).__bgm.info.bar), { timeout: 40_000 }).toBeGreaterThan(5);
-  expect(await page.evaluate(() => (window as unknown as { __bgm: { rebuilds: number; info: { state: string } } }).__bgm.rebuilds)).toBeGreaterThanOrEqual(1);
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __bgm: { rebuilds: number } }).__bgm.rebuilds), { timeout: 40_000 }).toBeGreaterThanOrEqual(1);
+  // 録音の組の部品は 15 個（作る手は 1 つ以上ずつ。最後の 1 回で組を返す）
+  await expect
+    .poll(async () => (await page.evaluate(() => (window as unknown as { __names: string[] }).__names)).filter((n) => n === "bgm-build").length, { timeout: 60_000 })
+    .toBeGreaterThanOrEqual(15);
   expect(await page.evaluate(() => (window as unknown as { __bgm: { info: { state: string } } }).__bgm.info.state)).toBe("playing");
   expect(errors).toEqual([]);
 });

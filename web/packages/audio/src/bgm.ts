@@ -31,21 +31,53 @@ export interface BgmVoice {
 const ORGAN = ["C3", "D#3", "F#3", "A3", "C4", "D#4", "F#4", "A4", "C5"];
 const organFile = (note: string) => `bgm/organ/organ_${note.replace("#", "s")}.ogg`;
 
+/** 楽器と効果の 1 組（組み直しのたびに新しく作る） */
+interface Graph {
+  play: (b: Bar, time: number) => void;
+  dispose: () => void;
+  /** 残響の濃さを変える（軽い音色の切り替え） */
+  setWet: (v: number) => void;
+  /** 作ったときの軽い音色（残響の濃さはこのときの値で作る） */
+  light: boolean;
+}
+
 type Buffers = { piano: Map<string, AudioBuffer>; glock: Map<string, AudioBuffer>; kick: AudioBuffer; snare: AudioBuffer; hat: AudioBuffer; organ: Map<string, AudioBuffer> | null };
 
+
+/** 入れ替える何小節前から次の組を作り始めるか（1 小節は約 2〜5 秒。部品 15 個は空いた時に 1 つずつで、ふつうは 1 秒もかからない［推測］） */
+const PREPARE_BARS = 2;
+
+/** 作り終えるまで続けて回す（最初の組） */
+function drain<T>(g: Generator<void, T, void>): T {
+  for (;;) {
+    const r = g.next();
+    if (r.done) return r.value;
+  }
+}
+
+/** 空いた時に回す（requestIdleCallback がなければ setTimeout）。待ち続けないように 1 秒で回す */
+function idle(f: () => void): void {
+  if (typeof requestIdleCallback === "function") requestIdleCallback(() => f(), { timeout: 1000 });
+  else setTimeout(f, 0);
+}
 
 export class Bgm {
   private tone: ToneNs | null = null;
   private composer: Composer;
   private master: import("tone").Volume | null = null;
-  private graph: { play: (b: Bar, time: number) => void; dispose: () => void } | null = null;
+  private graph: Graph | null = null;
+  /** 次の組み直しで入れ替える組（空いた時に部品を 1 つずつ作る。STREAM_UI §3.10） */
+  private next: Graph | null = null;
+  /** 作っている途中の組（作り終えたら next へ） */
+  private making: Generator<void, Graph, void> | null = null;
+  /** 入れ替える小節が来たが、次の組がまだできていない（できた後の最初の小節で入れ替える） */
+  private swapDue = false;
   private barsPlayed = 0;
   /** 組み直した回数（テスト・確かめる用） */
   rebuilds = 0;
   readonly info: BgmState;
   /** 軽い音色（重いときの手当て、STREAM_UI §3.10）：鐘・ハイハット・持続音を鳴らさず、和音は 3 音、残響を弱く */
   private light = false;
-  private reverbWet: ((v: number) => void) | null = null;
   onChange: (s: BgmState) => void = () => {};
   /** 1 小節を組み立てる仕事を測る口（配信の画面は perf.ts の timed を渡す。既定は測らない） */
   measure: <T>(name: string, f: () => T) => T = (_, f) => f();
@@ -125,7 +157,7 @@ export class Bgm {
   setLight(on: boolean): void {
     if (this.light === on) return;
     this.light = on;
-    this.reverbWet?.(on ? 0.12 : 0.32);
+    this.graph?.setWet(on ? 0.12 : 0.32);
   }
 
   get isLight(): boolean {
@@ -141,38 +173,53 @@ export class Bgm {
    * 楽器と効果をそろえて作る（主の音量 master の手前まで）。組み直し（rebuild）のときは新しくそろえ、古い方は
    * 鳴り終わってから捨てる（Tone.js の音の部品は捨てるまで予約の記録を持ち続けるので、長く流すと少しずつ増える。STREAM_UI §3.10）
    */
-  private build(Tone: ToneNs, master: import("tone").Volume): { play: (b: Bar, time: number) => void; dispose: () => void } {
-    return this.buffers ? this.buildSampled(Tone, master, this.buffers) : this.buildSynth(Tone, master);
+  private *build(Tone: ToneNs, master: import("tone").Volume): Generator<void, Graph, void> {
+    return this.buffers ? yield* this.buildSampled(Tone, master, this.buffers) : yield* this.buildSynth(Tone, master);
   }
 
   /**
    * 楽器の録音（VCSL）で鳴らす組。旋律はピアノ、ベースは同じピアノの低い音（高い音を削る）、鐘はグロッケンシュピール、
    * 太鼓はバスドラム・スネア・ハイハットの録音。和音は合成音（既定）かパイプオルガンの録音（?bgmpad=organ）。持続音は合成音のまま
    */
-  private buildSampled(Tone: ToneNs, master: import("tone").Volume, buf: Buffers): { play: (b: Bar, time: number) => void; dispose: () => void } {
+  private *buildSampled(Tone: ToneNs, master: import("tone").Volume, buf: Buffers): Generator<void, Graph, void> {
     // 録音の組は合成音より平均の音の大きさが 2〜3 dB 小さかった（30 秒の録音の RMS、雰囲気 3 つ）ので、出口で 2.5 dB 上げてそろえる
     const trim = new Tone.Volume(2.5).connect(master);
+    yield;
     const comp = new Tone.Compressor(-18, 3).connect(trim);
-    const reverb = new Tone.Reverb({ decay: 3, wet: this.light ? 0.12 : 0.3 }).connect(comp);
-    this.reverbWet = (v) => reverb.wet.rampTo(v, 1);
+    yield;
+    const light = this.light;
+    const reverb = new Tone.Reverb({ decay: 3, wet: light ? 0.12 : 0.3 }).connect(comp);
+    yield;
     const delay = new Tone.FeedbackDelay({ delayTime: "8n.", feedback: 0.22, wet: 0.12 }).connect(reverb);
+    yield;
     const urls = (m: Map<string, AudioBuffer>) => Object.fromEntries(m);
     const padFilter = new Tone.Filter(1800, "lowpass").connect(reverb);
+    yield;
     const pad = buf.organ
       ? new Tone.Sampler({ urls: urls(buf.organ), attack: 0.6, release: 2.2, volume: -20 }).connect(padFilter)
       : new Tone.PolySynth(Tone.Synth, { oscillator: { type: "triangle" }, envelope: { attack: 1.2, decay: 0.5, sustain: 0.7, release: 2.5 }, volume: -23 }).connect(padFilter);
     if (pad instanceof Tone.PolySynth) pad.maxPolyphony = 8;
+    yield;
     const lead = new Tone.Sampler({ urls: urls(buf.piano), release: 1.2, volume: -8 }).connect(delay);
+    yield;
     // 案 c（?bgmtone=c）はグロッケンシュピールを少し増やす：音量 +3 dB、2 拍以上の旋律の音と 1 拍目の音にも重ねる
     const moreBell = this.composer.brightness === "c";
     const bell = new Tone.Sampler({ urls: urls(buf.glock), release: 1.5, volume: moreBell ? -17 : -20 }).connect(reverb);
+    yield;
     const bassFilter = new Tone.Filter(700, "lowpass").connect(comp);
+    yield;
     const bass = new Tone.Sampler({ urls: urls(buf.piano), release: 0.5, volume: -6 }).connect(bassFilter);
+    yield;
     const drumBus = new Tone.Filter(9000, "lowpass").connect(comp);
+    yield;
     const kick = new Tone.Sampler({ urls: { C2: buf.kick }, release: 0.2, volume: -8 }).connect(drumBus);
+    yield;
     const snare = new Tone.Sampler({ urls: { C2: buf.snare }, release: 0.15, volume: -18 }).connect(drumBus);
+    yield;
     const hat = new Tone.Sampler({ urls: { C2: buf.hat }, release: 0.08, volume: -24 }).connect(drumBus);
+    yield;
     const drone = new Tone.Synth({ oscillator: { type: "sine" }, envelope: { attack: 1.5, decay: 0, sustain: 1, release: 2 }, volume: -28 }).connect(reverb);
+    yield;
     const f = (m: number) => Tone.Frequency(m, "midi").toFrequency();
     const play = (b: Bar, time: number) => {
       const t = Tone.Transport;
@@ -208,32 +255,45 @@ export class Bgm {
       if (b.cadence) safe(() => bell.triggerAttackRelease(f(b.chord[0]! + 24), barLen, at(time + e * 2), 0.5));
     };
     const parts = [trim, comp, reverb, delay, padFilter, pad, lead, bell, bassFilter, bass, drumBus, kick, snare, hat, drone];
-    return { play, dispose: () => parts.forEach((x) => x.dispose()) };
+    return { play, dispose: () => parts.forEach((x) => x.dispose()), setWet: (v) => reverb.wet.rampTo(v, 1), light };
   }
 
   /** 合成音の組（?bgm=synth、録音が読めないとき） */
-  private buildSynth(Tone: ToneNs, master: import("tone").Volume): { play: (b: Bar, time: number) => void; dispose: () => void } {
+  private *buildSynth(Tone: ToneNs, master: import("tone").Volume): Generator<void, Graph, void> {
     const comp = new Tone.Compressor(-18, 3).connect(master);
+    yield;
     // 残響（ConvolverNode。作るのは組み直しのときだけで、鳴らしている間の計算は軽い）
-    const reverb = new Tone.Reverb({ decay: 3, wet: this.light ? 0.12 : 0.32 }).connect(comp);
-    this.reverbWet = (v) => reverb.wet.rampTo(v, 1);
+    const light = this.light;
+    const reverb = new Tone.Reverb({ decay: 3, wet: light ? 0.12 : 0.32 }).connect(comp);
+    yield;
     const delay = new Tone.FeedbackDelay({ delayTime: "8n.", feedback: 0.28, wet: 0.18 }).connect(reverb);
+    yield;
     const padFilter = new Tone.Filter(1400, "lowpass").connect(reverb);
+    yield;
     const pad = new Tone.PolySynth(Tone.Synth, {
       // 配信の PC の負荷を軽くするため、発振器は1つずつ（fat 系は声ごとに倍になる）
       oscillator: { type: "triangle" },
       envelope: { attack: 1.2, decay: 0.5, sustain: 0.7, release: 2.5 },
       volume: -21,
     }).connect(padFilter);
+    yield;
     pad.maxPolyphony = 8;
     const lead = new Tone.Synth({ oscillator: { type: "triangle" }, envelope: { attack: 0.01, decay: 0.35, sustain: 0.25, release: 1.1 }, volume: -15 }).connect(delay);
+    yield;
     const bell = new Tone.FMSynth({ harmonicity: 3.01, modulationIndex: 6, envelope: { attack: 0.005, decay: 1.4, sustain: 0, release: 1.4 }, volume: -27 }).connect(reverb);
+    yield;
     const bass = new Tone.MonoSynth({ oscillator: { type: "sine" }, filter: { Q: 1, type: "lowpass" }, envelope: { attack: 0.02, decay: 0.4, sustain: 0.5, release: 0.6 }, filterEnvelope: { attack: 0.01, decay: 0.2, sustain: 0.4, baseFrequency: 120, octaves: 2 }, volume: -13 }).connect(comp);
+    yield;
     const drumBus = new Tone.Filter(7000, "lowpass").connect(comp);
+    yield;
     const kick = new Tone.MembraneSynth({ pitchDecay: 0.04, octaves: 5, envelope: { attack: 0.001, decay: 0.35, sustain: 0 }, volume: -15 }).connect(drumBus);
+    yield;
     const snare = new Tone.NoiseSynth({ noise: { type: "pink" }, envelope: { attack: 0.002, decay: 0.16, sustain: 0 }, volume: -28 }).connect(new Tone.Filter(1800, "bandpass").connect(drumBus));
+    yield;
     const hat = new Tone.NoiseSynth({ noise: { type: "white" }, envelope: { attack: 0.001, decay: 0.04, sustain: 0 }, volume: -34 }).connect(new Tone.Filter(8000, "highpass").connect(drumBus));
+    yield;
     const drone = new Tone.Synth({ oscillator: { type: "sine" }, envelope: { attack: 1.5, decay: 0, sustain: 1, release: 2 }, volume: -26 }).connect(reverb);
+    yield;
 
     const f = (m: number) => Tone.Frequency(m, "midi").toFrequency();
     /** 楽器ごとの最後に鳴らした時刻（この組の楽器の中で） */
@@ -282,7 +342,33 @@ export class Bgm {
       if (b.cadence) safe(() => bell.triggerAttackRelease(f(b.chord[0]! + 24), barLen, after("bell", time + e * 2), 0.5));
     };
     const parts = [comp, reverb, delay, padFilter, pad, lead, bell, bass, drumBus, kick, snare, hat, drone];
-    return { play, dispose: () => parts.forEach((x) => x.dispose()) };
+    return { play, dispose: () => parts.forEach((x) => x.dispose()), setWet: (v) => reverb.wet.rampTo(v, 1), light };
+  }
+
+  /** 次の組を、空いた時に部品を 1 つずつ作る（1 つずつを measure で測る：bgm-build） */
+  private prepare(Tone: ToneNs, master: import("tone").Volume): void {
+    const gen = (this.making = this.build(Tone, master));
+    const step = () => {
+      if (this.making !== gen) return;
+      const r = this.measure("bgm-build", () => gen.next());
+      if (r.done) {
+        this.next = r.value;
+        this.making = null;
+      } else idle(step);
+    };
+    idle(step);
+  }
+
+  /** 作っておいた組と入れ替える。作った後で軽い音色が切り替わっていたら、残響の濃さを今に合わせる（setLight と同じ値） */
+  private swap(): void {
+    const old = this.graph;
+    const g = this.next!;
+    this.graph = g;
+    this.next = null;
+    this.swapDue = false;
+    if (g.light !== this.light) g.setWet(this.light ? 0.12 : 0.32);
+    this.rebuilds++;
+    window.setTimeout(() => old?.dispose(), 6000);
   }
 
   async init(): Promise<void> {
@@ -293,18 +379,19 @@ export class Bgm {
       this.buffers = await this.loadBuffers(Tone);
       if (!this.buffers) this.info.voice = "synth";
     }
-    this.graph = this.build(Tone, master);
+    // 最初の組は鳴らし始める前にまとめて作る（小節の予約の外）
+    this.graph = drain(this.build(Tone, master));
     Tone.Transport.bpm.value = this.composer.tempo;
     Tone.Transport.scheduleRepeat((time) => {
       // 1 小節を組み立てて音を予約する（画面の処理を止めていないかを measure で測る、STREAM_UI §3.10）
       const b = this.measure("bgm-bar", () => {
-        // rebuildBars 小節ごとに楽器を組み直す（古い方は 6 秒後、鳴り終わってから捨てる）
-        if (this.barsPlayed > 0 && this.barsPlayed % this.rebuildBars === 0 && this.master) {
-          const old = this.graph;
-          this.graph = this.build(Tone, this.master);
-          this.rebuilds++;
-          window.setTimeout(() => old?.dispose(), 6000);
-        }
+        // rebuildBars 小節ごとに楽器を組み直す（古い方は 6 秒後、鳴り終わってから捨てる）。新しい組は PREPARE_BARS 小節前から、
+        // 空いた時に部品を 1 つずつ作っておき、ここでは入れ替えるだけ（ここで 15 の部品を一度に作ると、組み直した小節は
+        // 手元で最長 80ms・OBS の中で一度 753ms 画面を止めた。2026-12-23 オーナー）。まだできていなければ、ここでは作らず、できた後の小節で入れ替える
+        const k = this.barsPlayed % this.rebuildBars;
+        if (this.barsPlayed > 0 && k === this.rebuildBars - PREPARE_BARS && !this.making && !this.next && this.master) this.prepare(Tone, this.master);
+        if (this.barsPlayed > 0 && k === 0) this.swapDue = true;
+        if (this.swapDue && this.next) this.swap();
         this.barsPlayed++;
         const bar = this.composer.next();
         this.graph?.play(bar, time);
