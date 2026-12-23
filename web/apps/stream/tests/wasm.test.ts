@@ -1,8 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { wasmSourcesCommit } from "../../../scripts/wasm-sources.mjs";
 import { hourTicks } from "../src/charts";
 import { checkRemoteMain, checkWasm, compareWasm, remoteMain } from "../server/wasm-check";
@@ -89,35 +89,69 @@ describe("WASM build check against main", () => {
   const dirs: string[] = [];
   afterEach(() => dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true })));
 
-  /** GitHub の代わりの器と、その写し（作業フォルダ） */
-  function setup() {
-    const top = mkdtempSync(join(tmpdir(), "mj-wasm-main-"));
-    dirs.push(top);
-    const hub = join(top, "hub");
-    const root = join(top, "work");
-    const write = (where: string, path: string, text: string) => {
-      mkdirSync(join(where, path, ".."), { recursive: true });
-      writeFileSync(join(where, path), text);
-    };
-    const commit = (where: string, path: string, text: string) => {
-      write(where, path, text);
-      git(where, "add", "-A");
-      git(where, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", text);
-      return git(where, "rev-parse", "HEAD");
-    };
+  const write = (where: string, path: string, text: string) => {
+    mkdirSync(join(where, path, ".."), { recursive: true });
+    writeFileSync(join(where, path), text);
+  };
+  const commit = (where: string, path: string, text: string) => {
+    write(where, path, text);
+    git(where, "add", "-A");
+    git(where, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", text);
+    return git(where, "rev-parse", "HEAD");
+  };
+
+  // GitHub の代わりの器（hub）・その写し（work）・作った WASM の印（pkg）の元は、1 回だけ git で作る（init・2 回の commit・clone）。
+  // 各テストにはフォルダごとの写しを渡す（git を起動しない）。push の検査で、混んだ中で git の起動が遅くなり、テストごとに作り直すと
+  // 30 秒を超えた（学習の push の検査 2026-12-23 14:01。同じ形で手元は 1.4〜2.9 秒）。work の origin は「../hub」で、写しの中の器を指す
+  let base = "";
+  let first = "";
+  beforeAll(() => {
+    base = mkdtempSync(join(tmpdir(), "mj-wasm-base-"));
+    const hub = join(base, "hub");
     mkdirSync(hub);
     git(hub, "init", "-q", "-b", "main");
     write(hub, "Cargo.toml", "[workspace]\n");
     write(hub, "Cargo.lock", "# lock\n");
     write(hub, "crates/mj-wasm/Cargo.toml", '[package]\nname = "mj-wasm"\n');
-    const first = commit(hub, "crates/mj-wasm/src/lib.rs", "v1");
-    git(top, "clone", "-q", hub, root);
+    first = commit(hub, "crates/mj-wasm/src/lib.rs", "v1");
+    git(base, "clone", "-q", hub, join(base, "work"));
+    git(join(base, "work"), "remote", "set-url", "origin", "../hub");
+    mkdirSync(join(base, "pkg"));
+    writeFileSync(join(base, "pkg", "build-info.json"), JSON.stringify({ sources_commit: first, dirty: false }));
+  }, GIT_MS);
+  afterAll(() => {
+    if (base) rmSync(base, { recursive: true, force: true });
+  });
+
+  /** GitHub の代わりの器と、その写し（作業フォルダ）。元（base）をフォルダごと写す */
+  function setup() {
+    const top = mkdtempSync(join(tmpdir(), "mj-wasm-main-"));
+    dirs.push(top);
+    cpSync(base, top, { recursive: true });
+    const hub = join(top, "hub");
+    const root = join(top, "work");
     const pkg = join(top, "pkg");
-    mkdirSync(pkg);
     const built = (c: string) => writeFileSync(join(pkg, "build-info.json"), JSON.stringify({ sources_commit: c, dirty: false }));
-    built(first);
     return { top, hub, root, pkg, built, core: (w: string, t: string) => commit(w, "crates/mj-wasm/src/lib.rs", t), doc: (w: string, t: string) => commit(w, "docs/x.md", t), check: () => checkWasm(root, pkg, join(top, "dist")) };
   }
+
+  it("gives every test its own copy: a commit in one copy does not reach another copy or the base", () => {
+    const a = setup();
+    const b = setup();
+    expect(a.top).not.toBe(b.top);
+    const tip = a.core(a.hub, "v2");
+    a.built(tip);
+    git(a.root, "fetch", "-q");
+    // a の作業フォルダの origin は a の器（写しの中の ../hub）を指す
+    expect(git(a.root, "rev-parse", "origin/main")).toBe(tip);
+    // b と元は v1 のまま（器・作業フォルダ・WASM の印のどれも）
+    for (const top of [b.top, base]) {
+      expect(git(join(top, "hub"), "rev-parse", "HEAD")).toBe(first);
+      expect(git(join(top, "work"), "rev-parse", "origin/main")).toBe(first);
+      expect(git(join(top, "work"), "ls-remote", "origin", "refs/heads/main").slice(0, 40)).toBe(first);
+    }
+    expect(b.check()).toEqual([]);
+  }, GIT_MS);
 
   it("says nothing when the local origin/main is the older one (the false notice of 2026-12-17)", () => {
     const s = setup();
