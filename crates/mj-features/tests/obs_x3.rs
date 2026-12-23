@@ -24,7 +24,7 @@ use mj_core::kyoku::{YAKU_DIST, han_step_of};
 use mj_core::rules::{Rules, presets};
 use mj_core::tile::{NUM_KINDS, Tile};
 use mj_core::wall::uniform_below;
-use mj_core::yaku::{RiichiKind, Yaku};
+use mj_core::yaku::{Limit, RiichiKind, Yaku};
 use mj_features::obs::{
     ACT_X_PER, ACT_X3_PER, EST3, Observer, REV3, RewardInput, STATE_X, STATE_X3, TILE_HEAD,
     TILE_X_PER, TILE_X_PER_WIDE, TILE_X3_ROWS, YAKU3,
@@ -445,12 +445,24 @@ fn check(rules: Rules, games: u64, leak_every: usize) -> (usize, usize, usize, u
                     if h.actor != *seat || (h.target == *seat) != *tsumo {
                         continue;
                     }
-                    let real = han_step_of(h.han, h.limit);
+                    // 見込みの物差し：ふつうは翻の段 ÷ 9、フィーバー（han_linear）は翻 ÷ 10（役満 4、40 翻で切る。CURRICULUM_V2 §16 の 4）。
+                    // どちらも見込みは下限の形なので、本物の和了の値以下（nightly 51186065384：フィーバーの見込みを段 ÷ 9 で読んでいた）
+                    let linear = rules.points.scoring == mj_core::rules::Scoring::HanLinear;
+                    let (real, scale) = if linear {
+                        let r = if h.limit == Limit::Yakuman {
+                            40
+                        } else {
+                            h.han.min(40)
+                        };
+                        (r, 10.0)
+                    } else {
+                        (han_step_of(h.han, h.limit), 9.0)
+                    };
                     for (f, &x) in est.iter().enumerate() {
                         if !h.yaku.iter().any(|y| est_family_has(f, y.yaku)) {
                             continue;
                         }
-                        let e = (x * 9.0).round() as u8;
+                        let e = (x * scale).round() as u8;
                         est_checked += 1;
                         est_tsumo += usize::from(*tsumo);
                         if e == 0 {

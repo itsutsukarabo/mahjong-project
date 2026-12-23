@@ -1501,8 +1501,16 @@ fn promotion_by_kita_reaches_the_observation() {
                 if double {
                     assert_eq!(fx[3], 1.0, "double, seed {seed}");
                 }
-                // 和了の回数 ÷ 5：昇格の後の続く和了（局を終える和了は観測が読まない）
-                let wins = ev[i..]
+                // 和了の回数 ÷ 5：その席がフィーバーに入ってから（立直で入って和了した後に抜きで二重に昇格した時は、昇格の前の和了も数える。
+                // nightly 51186065384 の seed 635）の続く和了（局を終える和了は観測が読まない）
+                let entered = ev[..=i]
+                    .iter()
+                    .position(|e| {
+                        matches!(e, Event::ReachAccepted { actor: a, fever: Some(_), .. } if *a == actor)
+                            || matches!(e, Event::Kita { actor: a, fever: Some(_), .. } if *a == actor)
+                    })
+                    .expect("the promotion itself");
+                let wins = ev[entered..]
                     .iter()
                     .filter(|e| matches!(e, Event::Hora(h) if h.actor == actor && h.continues == Some(true)))
                     .count();
