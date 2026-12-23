@@ -2,7 +2,7 @@
 // fs.watch は Windows で追記を取りこぼすことがあるので、一定の間隔でファイルの大きさを見て、増えた分だけ読む。
 import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import type { BehaviorRow, Stage3Row, CurriculumState, EvalGate, EvalRow, LineageSnapshot, EvalVs, Mode, ModelOrigin, PlayRates, RatingSnapshot, SampleEntry, ServerMessage, StatsRow, TrainingEvent } from "../shared/protocol.ts";
+import type { BehaviorRow, DiffCi, Pillar1Row, Pillar2Row, PillarMeta, Stage3Row, CurriculumState, EvalGate, EvalRow, LineageSnapshot, EvalVs, Mode, ModelOrigin, PlayRates, RatingSnapshot, SampleEntry, ServerMessage, StatsRow, TrainingEvent } from "../shared/protocol.ts";
 import { resolveOrigin } from "./origin.ts";
 
 type Json = Record<string, unknown>;
@@ -258,6 +258,74 @@ export function slimStage3(r: Json): Stage3Row | null {
   };
 }
 
+const pair = (v: unknown): [number, number] | null => {
+  if (!Array.isArray(v) || v.length !== 2) return null;
+  const a = num(v[0]);
+  const b = num(v[1]);
+  return a === null || b === null ? null : [a, b];
+};
+const diffCi = (v: unknown): DiffCi => {
+  const o = obj(v);
+  return { diff: num(o.diff), ci95: pair(o.ci95) };
+};
+const bool = (v: unknown): boolean | null => (typeof v === "boolean" ? v : null);
+
+/** pillar1.jsonl の1行から（CURRICULUM_V2 §17.8 の柱 1。値はそのまま） */
+export function slimPillar1(r: Json): Pillar1Row | null {
+  const update = num(r.update);
+  if (update === null) return null;
+  const rb = r.rollback ? obj(r.rollback) : null;
+  return {
+    update,
+    time: num(r.time),
+    candidate: str(r.candidate),
+    adoptedBefore: str(r.adopted_before),
+    metric: str(r.metric),
+    mode: str(r.mode),
+    walls: num(r.walls),
+    ...diffCi(r),
+    adopted: bool(r.adopted),
+    weakStreak: num(r.weak_streak),
+    rollbackTo: rb ? num(rb.to_update) : null,
+    p3After: num(r.p3_after),
+    ...stageName(r),
+  };
+}
+
+/** pillar2.jsonl の1行から（柱 2。slope は点がそろってから書かれる） */
+export function slimPillar2(r: Json): Pillar2Row | null {
+  const update = num(r.update);
+  if (update === null) return null;
+  const sa = r.self_avg ? obj(r.self_avg) : null;
+  const rbt = obj(r.opponents).rulebot;
+  const sl = r.slope ? obj(r.slope) : null;
+  return {
+    update,
+    time: num(r.time),
+    metric: str(r.metric),
+    walls: num(r.walls),
+    selfAvg: sa && { ...diffCi(sa), opponents: Array.isArray(sa.opponents) ? sa.opponents.filter((x): x is string => typeof x === "string") : [] },
+    rulebot: rbt ? diffCi(rbt) : null,
+    slope: sl && {
+      points: Array.isArray(sl.points) ? sl.points.map(num).filter((x): x is number => x !== null) : [],
+      slope: num(sl.slope),
+      ci95: pair(sl.ci95),
+      eps: num(sl.eps),
+      stop: sl.stop === true,
+      span: num(sl.span),
+    },
+    ...stageName(r),
+  };
+}
+
+/** pillars/meta.json（③ の間だけ学習が書く span・p3_after・eps）。傾きの点の数は meta になければ config.json の eval.p2_points */
+export function slimPillarMeta(meta: Json | null, config: Json | null): PillarMeta | null {
+  const ev = obj(config?.eval);
+  const points = num(meta?.points) ?? num(meta?.p2_points) ?? num(ev.p2_points);
+  if (!meta && points === null) return null;
+  return { span: num(meta?.span), p3After: num(meta?.p3_after), eps: num(meta?.eps), points };
+}
+
 /** rating_lineage.jsonl の1行から（RL_TRAINING §12.1 の欄） */
 export function slimLineage(r: Json): LineageSnapshot | null {
   const update = num(r.update);
@@ -301,6 +369,14 @@ export class RunWatcher {
   private stage3: JsonlTail;
   private stage3Rows = new Map<number, Stage3Row>();
   private lineageLatest: LineageSnapshot | null = null;
+  private pillar1: JsonlTail;
+  private pillar2: JsonlTail;
+  private pillar1Rows = new Map<number, Pillar1Row>();
+  private pillar2Rows = new Map<number, Pillar2Row>();
+  private pillarMeta: PillarMeta | null = null;
+  /** pillars/meta.json の最後に読んだ時刻（変わったら読み直す） */
+  private metaMtime = -1;
+  private config: Json | null = null;
   private eventRows: TrainingEvent[] = [];
   private statsRows = new Map<number, StatsRow>();
   private evalRows = new Map<number, EvalRow>();
@@ -326,6 +402,8 @@ export class RunWatcher {
     this.behavior = new JsonlTail(join(dir, "behavior.jsonl"));
     this.stage3 = new JsonlTail(join(dir, "stage3_watch.jsonl"));
     this.lineage = new JsonlTail(join(dir, "rating_lineage.jsonl"));
+    this.pillar1 = new JsonlTail(join(dir, "pillar1.jsonl"));
+    this.pillar2 = new JsonlTail(join(dir, "pillar2.jsonl"));
   }
 
   /** 1回見回る。変わった分のメッセージを返す */
@@ -333,7 +411,8 @@ export class RunWatcher {
     const out: ServerMessage[] = [];
     if (this.name === null) {
       try {
-        this.name = str(obj(JSON.parse(readFileSync(join(this.dir, "config.json"), "utf8"))).name);
+        this.config = obj(JSON.parse(readFileSync(join(this.dir, "config.json"), "utf8")));
+        this.name = str(this.config.name);
       } catch {
         // まだない・書きかけ：次の見回りで読む
       }
@@ -391,7 +470,8 @@ export class RunWatcher {
       if (reset) this.eventRows = [];
       const fresh = rows.flatMap((r) => {
         const event = str(r.event);
-        return event ? [{ event, update: num(r.update), time: num(r.time) }] : [];
+        const to = num(r.to_update);
+        return event ? [{ event, update: num(r.update), time: num(r.time), ...(event === "rollback" && to !== null ? { to_update: to } : {}) }] : [];
       });
       this.eventRows.push(...fresh);
       if (reset || fresh.length > 0) out.push({ type: "events", run: this.index, reset, rows: reset ? this.eventRows : fresh });
@@ -426,6 +506,47 @@ export class RunWatcher {
       if (reset || fresh.length > 0) out.push({ type: "stage3", run: this.index, reset, rows: reset ? [...this.stage3Rows.values()] : fresh });
     }
     {
+      // 柱の形の評価（CURRICULUM_V2 §17.8。pillar1.jsonl がある実験だけ）
+      const pillar = <T extends { update: number }>(tail: JsonlTail, map: Map<number, T>, slim: (r: Json) => T | null, type: "pillar1" | "pillar2") => {
+        const { reset, rows } = tail.poll();
+        if (reset) map.clear();
+        const fresh: T[] = [];
+        for (const r of rows) {
+          const s = slim(r);
+          if (!s) continue;
+          map.set(s.update, s);
+          fresh.push(s);
+        }
+        if (reset || fresh.length > 0) out.push({ type, run: this.index, reset, rows: reset ? [...map.values()] : fresh } as unknown as ServerMessage);
+      };
+      pillar(this.pillar1, this.pillar1Rows, slimPillar1, "pillar1");
+      pillar(this.pillar2, this.pillar2Rows, slimPillar2, "pillar2");
+      if (this.pillar1Rows.size > 0 || this.pillar2Rows.size > 0) {
+        const path = join(this.dir, "pillars", "meta.json");
+        let mtime = 0;
+        try {
+          mtime = statSync(path).mtimeMs;
+        } catch {
+          // まだない：行の欄と config.json だけで
+        }
+        if (mtime !== this.metaMtime) {
+          let meta: Json | null = null;
+          try {
+            if (mtime) meta = obj(JSON.parse(readFileSync(path, "utf8")));
+          } catch {
+            // 書きかけ：次の見回りで読み直す
+            mtime = -1;
+          }
+          this.metaMtime = mtime;
+          const next = slimPillarMeta(meta, this.config);
+          if (JSON.stringify(next) !== JSON.stringify(this.pillarMeta)) {
+            this.pillarMeta = next;
+            out.push({ type: "pillarMeta", run: this.index, meta: this.pillarMeta });
+          }
+        }
+      }
+    }
+    {
       const { reset, rows } = this.lineage.poll();
       const last = rows.length > 0 ? slimLineage(rows[rows.length - 1]!) : null;
       if (reset) this.lineageLatest = null;
@@ -447,6 +568,9 @@ export class RunWatcher {
       { type: "events", run: i, reset: true, rows: this.eventRows },
       { type: "behavior", run: i, reset: true, rows: [...this.behaviorRows.values()] },
       { type: "stage3", run: i, reset: true, rows: [...this.stage3Rows.values()] },
+      { type: "pillar1", run: i, reset: true, rows: [...this.pillar1Rows.values()] },
+      { type: "pillar2", run: i, reset: true, rows: [...this.pillar2Rows.values()] },
+      { type: "pillarMeta", run: i, meta: this.pillarMeta },
       { type: "lineage", run: i, latest: this.lineageLatest },
       { type: "origin", run: i, origin: this.origin ?? null },
       ...(this.withSamples ? [{ type: "samples", list: this.sampleList() } as ServerMessage] : []),

@@ -24,7 +24,7 @@ export const METRICS: Metric[] = [
 const pct = (v: number | null) => (v === null ? "—" : `${(v * 100).toFixed(0)}%`);
 
 /** 推移の小さな線（SVG）。点が 2 つ未満なら空 */
-function spark(values: (number | null)[], w: number, h: number): string {
+export function spark(values: (number | null)[], w: number, h: number): string {
   const pts = values.map((v, i) => [i, v] as const).filter((p): p is readonly [number, number] => p[1] !== null);
   if (pts.length < 2) return `<svg width="${w}" height="${h}"></svg>`;
   const ys = pts.map((p) => p[1]);
@@ -47,7 +47,7 @@ function spark(values: (number | null)[], w: number, h: number): string {
  * 前回の評価との差。望ましい向きなら良い色、逆なら悪い色。unit "pt"：割合の差（パーセントポイント、0.5pt 未満は「→」）、
  * "raw"：値の差（小数 3 桁、0.0005 未満は「→」）。表示のための引き算で、指標の計算ではない
  */
-function diffCell(now: number | null, prev: number | null, good: Metric["good"], unit: "pt" | "raw" = "pt"): string {
+export function diffCell(now: number | null, prev: number | null, good: Metric["good"], unit: "pt" | "raw" = "pt"): string {
   if (now === null || prev === null) return `<span class="bd bd-none">—</span>`;
   const d = unit === "pt" ? (now - prev) * 100 : now - prev;
   if (Math.abs(d) < (unit === "pt" ? 0.5 : 0.0005)) return `<span class="bd bd-flat">→ ±0</span>`;

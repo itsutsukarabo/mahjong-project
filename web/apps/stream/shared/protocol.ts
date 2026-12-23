@@ -92,6 +92,8 @@ export interface TrainingEvent {
   event: string;
   update: number | null;
   time: number | null;
+  /** 後戻り（rollback）の戻した先の更新 */
+  to_update?: number;
 }
 
 /** curriculum.jsonl の最後の行と、その段で初めて目安に達した行（出来事の表示に使う） */
@@ -125,6 +127,58 @@ export interface Stage3Row {
    * split のない古い記録は null（0 ではない）
    */
   honorTriplet: { n: number | null; pon: number | null; daiminkan: number | null; pass: number | null } | null;
+}
+
+/** 差と 95% の区間（値は記録のまま） */
+export interface DiffCi {
+  diff: number | null;
+  ci95: [number, number] | null;
+}
+
+/**
+ * pillar1.jsonl の1行（柱 1：採用の比べ。CURRICULUM_V2 §17.8）。最新（candidate）と前に採用したモデル（adoptedBefore）と相手 X を同じ卓で打たせた差。
+ * 値は書かれたまま、ない欄は null
+ */
+export interface Pillar1Row extends DiffCi {
+  update: number;
+  time: number | null;
+  candidate: string | null;
+  adoptedBefore: string | null;
+  /** 比べた量の名前（"reward" など） */
+  metric: string | null;
+  mode: string | null;
+  walls: number | null;
+  adopted: boolean | null;
+  /** 有意に弱いが続いた回数（この行を含む） */
+  weakStreak: number | null;
+  /** 後戻りを決めた行：戻す先の更新 */
+  rollbackTo: number | null;
+  /** 何回続けて弱いと後戻りするか（行にあれば。③ の記録にはなく、pillars/meta.json の p3_after から読む） */
+  p3After: number | null;
+  stage_name?: string;
+}
+
+/** pillar2.jsonl の1行（柱 2：伸びと忘れの見張り）。過去の自分の相手の平均との差・RuleBot との差・直近の点の傾き */
+export interface Pillar2Row {
+  update: number;
+  time: number | null;
+  metric: string | null;
+  walls: number | null;
+  /** 過去の自分の相手（RuleBot 以外）の平均との差。opponents は相手の名前 */
+  selfAvg: (DiffCi & { opponents: string[] }) | null;
+  rulebot: DiffCi | null;
+  /** 直近の点の傾き（点がそろってから）。span：何更新あたりの傾きか、eps：止まったとみなす上の端の線（行になければ null） */
+  slope: { points: number[]; slope: number | null; ci95: [number, number] | null; eps: number | null; stop: boolean; span: number | null } | null;
+  stage_name?: string;
+}
+
+/** pillars/meta.json（③ の間だけ学習が 1 回書く。行に欄がないときに使う） */
+export interface PillarMeta {
+  span: number | null;
+  p3After: number | null;
+  eps: number | null;
+  /** 傾きを出すのに要る点の数 */
+  points: number | null;
 }
 
 /** behavior.jsonl の1行（評価のたびの打ち方の指標。RL_TRAINING §14.1）。値が null はその判断が1回もなかった */
@@ -198,6 +252,10 @@ export type ServerMessage =
   | { type: "events"; run: number; reset: boolean; rows: TrainingEvent[] }
   | { type: "behavior"; run: number; reset: boolean; rows: BehaviorRow[] }
   | { type: "stage3"; run: number; reset: boolean; rows: Stage3Row[] }
+  /** 柱の形の評価（CURRICULUM_V2 §17.8）。pillar1.jsonl がある実験は柱の形 */
+  | { type: "pillar1"; run: number; reset: boolean; rows: Pillar1Row[] }
+  | { type: "pillar2"; run: number; reset: boolean; rows: Pillar2Row[] }
+  | { type: "pillarMeta"; run: number; meta: PillarMeta | null }
   | { type: "lineage"; run: number; latest: LineageSnapshot | null }
   /** origin：始まりのモデルの元（たどれなければ null）。実験ごとに 1 回だけたどる */
   | { type: "origin"; run: number; origin: ModelOrigin | null };

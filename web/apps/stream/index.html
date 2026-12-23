@@ -254,10 +254,11 @@
       #pagetabs span { padding: 0.02rem 0.5rem; border-radius: 0.3rem; color: #c3c2b7; border: 1px solid #45453f; cursor: pointer; }
       #pagetabs span[aria-selected="true"] { background: #2d4a6e; color: #f0efec; border-color: #2d4a6e; font-weight: 700; }
       #behavior { display: none; overflow: hidden; }
-      body[data-page="behavior"] #charts, body[data-page="stage3"] #charts { display: none; }
-      body[data-page="behavior"] #behavior, body[data-page="stage3"] #behavior { display: block; }
-      #pagetabs span[data-page="stage3"], #pagetabs span[data-page="charts2"], #pagetabs span[data-page="eval"] { display: none; }
+      body[data-page="behavior"] #charts, body[data-page="stage3"] #charts, body[data-page="growth"] #charts { display: none; }
+      body[data-page="behavior"] #behavior, body[data-page="stage3"] #behavior, body[data-page="growth"] #behavior { display: block; }
+      #pagetabs span[data-page="stage3"], #pagetabs span[data-page="growth"], #pagetabs span[data-page="charts2"], #pagetabs span[data-page="eval"] { display: none; }
       body[data-stage3] #pagetabs span[data-page="stage3"] { display: inline; }
+      body[data-growth] #pagetabs span[data-page="growth"] { display: inline; }
       .bh-head { display: flex; justify-content: space-between; gap: 0.5rem; font-size: max(0.64rem, var(--mj-min-font, 0px)); color: #c3c2b7; white-space: nowrap; }
       .bh-head b { color: #f0efec; font-size: max(0.74rem, var(--mj-min-font, 0px)); }
       .bh-grid { display: grid; grid-template-columns: 1fr auto auto auto; align-items: center; column-gap: 0.6rem; row-gap: 0.02rem; font-size: max(0.66rem, var(--mj-min-font, 0px)); margin-top: 0.05rem; line-height: 1.25; }
@@ -266,6 +267,8 @@
       .bh-v { font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; font-size: max(0.74rem, var(--mj-min-font, 0px)); }
       .bh-missing { grid-column: span 2; font-weight: 400; color: #c3c2b7; font-size: max(0.6rem, var(--mj-min-font, 0px)); }
       .bh-sub { grid-column: 1 / -1; font-size: max(0.56rem, var(--mj-min-font, 0px)); color: #c3c2b7; padding-left: 0.8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.15; }
+      /* 伸びの見張りの傾きの行は、数字を切らないように折り返す（STREAM_UI §3.2.3 の数字を切らない決まり） */
+      .bh-sub.bh-wrap { white-space: normal; overflow: visible; }
       .bh-s svg { display: block; }
       #eval .rankdiff { font-size: max(0.6rem, var(--mj-min-font, 0px)); color: #c3c2b7; margin-top: 0.1rem; line-height: 1.25; }
       #eval .rankdiff b { color: #f0efec; font-variant-numeric: tabular-nums; }
@@ -291,6 +294,8 @@
       body:not([data-layout="fixed"]) #eval :is(th, td) { white-space: nowrap; }
       #eval td { text-align: right; padding: 0 0.3rem; font-size: max(0.72rem, var(--mj-min-font, 0px)); }
       #eval .best { color: #c3c2b7; }
+      /* 柱の形の評価の区間（src/pillars.ts）：括弧の中で折り返さない */
+      .nw { white-space: nowrap; }
       #eval .best b { color: #f0efec; }
       #ticker { flex: none; overflow: hidden; display: flex; flex-direction: column; gap: 0.1rem; font-size: max(0.64rem, var(--mj-min-font, 0px)); }
       #ticker[hidden] { display: none; }
@@ -448,7 +453,7 @@
           <div class="stat"><span class="k">最新の評価</span><span class="v" id="sEvalTime">—</span></div>
           <div class="stat"><span class="k">次の段へ</span><span class="v" id="sCurriculum">—</span></div>
         </div>
-        <div id="ctrl"><div id="pagetabs" role="tablist"><span data-page="charts" role="tab">打ち方のグラフ</span><span data-page="charts2" role="tab">グラフ 2</span><span data-page="eval" role="tab">最新の評価</span><span data-page="behavior" role="tab">打ち方の指標</span><span data-page="stage3" role="tab">③ の見張り</span></div><span id="range"></span></div>
+        <div id="ctrl"><div id="pagetabs" role="tablist"><span data-page="charts" role="tab">打ち方のグラフ</span><span data-page="charts2" role="tab">グラフ 2</span><span data-page="eval" role="tab">最新の評価</span><span data-page="behavior" role="tab">打ち方の指標</span><span data-page="stage3" role="tab">③ の見張り</span><span data-page="growth" role="tab">伸びの見張り</span></div><span id="range"></span></div>
         <div id="legend"><span><i></i>学習の対局</span><span><i class="dot"></i>評価での AI</span><span><i class="base"></i>ルールベースのボット（評価・レーティング 1000）</span></div>
         <div id="charts"></div>
         <div id="behavior"></div>

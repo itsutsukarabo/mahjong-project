@@ -14,13 +14,14 @@ import { type Bgm, AudioSettings, DEFAULT_PREFS, type Se, Sound, bgmTone } from 
 import { activeCredits, renderCredits } from "@mj/credits";
 import { ReplayModel, type SelectionMode, cuesBetween, detectSelectionMode, layoutAnnotation, logRules, parsePredictEntries, tableKind } from "@mj/table-model";
 import {
-  type BehaviorRow, type Stage3Row, type EvalVs, type GenGame, type LineageSnapshot, type ModelOrigin, type CurriculumState, type EvalGate, type EvalRow, type Mode, type PlayRates, type RatingSnapshot, type SampleEntry, type ServerMessage, type StatsRow,
+  type BehaviorRow, type Pillar1Row, type Pillar2Row, type PillarMeta, type Stage3Row, type EvalVs, type GenGame, type LineageSnapshot, type ModelOrigin, type CurriculumState, type EvalGate, type EvalRow, type Mode, type PlayRates, type RatingSnapshot, type SampleEntry, type ServerMessage, type StatsRow,
   type TrainingEvent, stageLabel, stageText,
 } from "../shared/protocol";
 import type { TableView } from "@mj/log-types";
 import { PerfMonitor, countMove, perfLog, perfOverlay, timed } from "./perf";
 import { LightJudge } from "./autolight";
 import { renderBehavior, renderStage3 } from "./behavior";
+import { growthHtml, pillar1Html, pillarHappenings } from "./pillars";
 import { StreamReads, displayName, fitSeatCards, renderSeatBand, renderSeatCards, setDealByLayout, setSeating } from "./cards";
 import { CARD_BOXES, type FixedStage, cardOrder, createFixedStage, drawFixed, drawProbs, fit, statusAiEl } from "./fixed";
 import { type Area, type ControlState, type Controls, createControls, kyokuName } from "./controls";
@@ -49,10 +50,10 @@ const flashes = new Flashes();
 /** 下に置く席。URL で指定がなければ、牌譜ごとに学習している席（players の name が「<今の実験>@u…」の席）、なければ席 0 */
 setDealByLayout(params.get("dealby"));
 const SEAT: number | null = params.has("seat") ? num("seat", 0) : null;
-type Page = "charts" | "charts2" | "eval" | "behavior" | "stage3";
+type Page = "charts" | "charts2" | "eval" | "behavior" | "stage3" | "growth";
 /** 固定レイアウト（?layout=fixed、GAME_UI §9.20）。既定は今の形 */
 const FIXED = params.get("layout") === "fixed";
-const PAGE: Page | "rotate" = params.get("page") === "charts" || params.get("page") === "behavior" || params.get("page") === "stage3" ? (params.get("page") as Page) : "rotate";
+const PAGE: Page | "rotate" = ["charts", "behavior", "stage3", "growth"].includes(params.get("page") ?? "") ? (params.get("page") as Page) : "rotate";
 const PAGESEC = num("pagesec", 20);
 const CONTROLS = params.get("controls") !== "0";
 /** AI の読み（STREAM_UI §3.2.1）：注釈の predict（聴牌・和了・放銃の確率）を席の帯に出す。reads=0 で出さない */
@@ -130,8 +131,12 @@ interface RunState {
   lineage: LineageSnapshot | null;
   /** 始まりのモデルの元（pool@u0 の名前に使う。server/origin.ts） */
   origin: ModelOrigin | null;
+  /** 柱の形の評価（CURRICULUM_V2 §17.8）。pillar1 に行があれば柱の形の段 */
+  pillar1: Map<number, Pillar1Row>;
+  pillar2: Map<number, Pillar2Row>;
+  pillarMeta: PillarMeta | null;
 }
-const newRun = (name: string | null = null): RunState => ({ name, stats: new Map(), evals: new Map(), rating: null, curriculum: null, events: [], behavior: new Map(), stage3: new Map(), lineage: null, origin: null });
+const newRun = (name: string | null = null): RunState => ({ name, stats: new Map(), evals: new Map(), rating: null, curriculum: null, events: [], behavior: new Map(), stage3: new Map(), lineage: null, origin: null, pillar1: new Map(), pillar2: new Map(), pillarMeta: null });
 const state = {
   /** 配信用の牌譜を作るサーバーがあるか（配信のサーバーの --gen） */
   gen: false,
@@ -501,6 +506,12 @@ function drawStatus(): void {
   if (idle) document.body.dataset.idle = "1";
   else delete document.body.dataset.idle;
   $("idleFor").textContent = idle && lastAny ? `最後の更新から ${span(idleFor!)}（${clock(lastAny.time)}）` : "";
+  // 柱の形の段（pillar1.jsonl がある実験）：「最新の評価」は柱 1 の最新の行（CURRICULUM_V2 §17.8、オーナー 2026-12-23）
+  const p1 = [...run.pillar1.values()].sort((a, b) => a.update - b.update).at(-1);
+  if (p1) {
+    $("sEvalTime").innerHTML = `${clock(p1.time)}<small>${since(p1.time)}</small>`;
+    $("eval").innerHTML = pillar1Html(p1, run.pillarMeta, (n) => playerName(run, n), clock(p1.time));
+  }
   // 評価：今の実験の最新（なければ前の実験の最新）
   let evalRun = run;
   let e = sortedEvals(run).at(-1);
@@ -508,12 +519,12 @@ function drawStatus(): void {
     evalRun = state.runs[i]!;
     e = sortedEvals(evalRun).at(-1);
   }
-  $("sEvalTime").innerHTML = e ? `${clock(e.time)}<small>${since(e.time)}</small>` : "—";
+  if (!p1) $("sEvalTime").innerHTML = e ? `${clock(e.time)}<small>${since(e.time)}</small>` : "—";
   const c = curriculum;
   $("sCurriculum").innerHTML = c ? (c.reached ? `達した<small>→ ${targetText(c)}</small>` : `まだ<small>→ ${targetText(c)}</small>`) : "—";
   // 固定レイアウトの欄は狭いので、通算の回数は指を合わせたときだけ（数字を途中で切らない）
   if (fx) $("sUpdate").title = multi() ? `通算 ${T.totalUpdates.toLocaleString("ja-JP")} 回` : "";
-  drawEval(e, evalRun, stage);
+  if (!p1) drawEval(e, evalRun, stage);
 }
 
 /**
@@ -616,6 +627,8 @@ const EVENT_JA: Record<string, (e: TrainingEvent) => string | null> = {
   resume: (e) => `学習を再開した${e.update !== null ? `（更新 ${e.update.toLocaleString("ja-JP")} から）` : ""}`,
   stop: (e) => `学習を止めた${e.update !== null ? `（更新 ${e.update.toLocaleString("ja-JP")}）` : ""}`,
   memorial: (e) => (e.update ? `節目のモデルを保存した（u${e.update}）` : null),
+  // 柱 3 の後戻り（CURRICULUM_V2 §17.8）：学習が戻した時の行（update：戻した時の更新、to_update：戻した先）
+  rollback: (e) => (e.update !== null && e.to_update !== undefined ? `後戻りした（u${e.update} で u${e.to_update} に戻した）` : null),
 };
 
 /** 最良の更新の出来事：門のある行（新①・新②）は「門を通った」、段の始めは最良にしたこと、門のない行（旧の実験）は今までどおり */
@@ -634,7 +647,9 @@ function happenings(): Happening[] {
       const t = EVENT_JA[e.event]?.(e);
       if (t && e.time !== null) out.push({ time: e.time, text: pre + t });
     }
-    for (const e of r.evals.values()) if (e.became_best && e.time !== null) out.push({ time: e.time, text: bestText(r, e) });
+    // 柱の形の段では「門を通った」などの最良の出来事は出さず、採用した・採用しなかった・伸びが止まった（src/pillars.ts）
+    if (r.pillar1.size > 0) for (const h of pillarHappenings(r.pillar1.values(), r.pillar2.values(), (n) => playerName(r, n))) out.push({ time: h.time, text: pre + h.text });
+    else for (const e of r.evals.values()) if (e.became_best && e.time !== null) out.push({ time: e.time, text: bestText(r, e) });
     const c = r.curriculum;
     if (c?.reached_at && c.reached_at.time !== null) out.push({ time: c.reached_at.time, text: `${pre}${c.stage_name ? "次の段へ進む" : `次の段（${stageLabel(c.target)}）の`}目安に達した` });
     for (const s of stageChanges(sortedStats(r))) if (s.time !== null) out.push({ time: s.time, text: `${pre}段が ${s.label} に切り替わった` });
@@ -721,13 +736,27 @@ function stage3Rows(): Stage3Row[] {
     .map((v) => v.b);
 }
 
+/** 伸びの見張りの行（柱 2。実験をまたいで時間の順）と、その最後の実験の meta */
+function growthRows(): { rows: Pillar2Row[]; meta: PillarMeta | null } {
+  const T = timeline();
+  const rows = state.runs
+    .flatMap((r, i) => [...r.pillar2.values()].map((b) => ({ b, x: T.x(i, b.update) ?? i * 1e6 + b.update })))
+    .sort((a, b) => a.x - b.x)
+    .map((v) => v.b);
+  const metaRun = [...state.runs].reverse().find((r) => r.pillar2.size > 0);
+  return { rows, meta: metaRun?.pillarMeta ?? null };
+}
+
 function drawBehavior(): void {
   const rows = behaviorRows();
   const last = rows[rows.length - 1];
   const title = last ? `評価のたびに測る・${last.candidate ? shortName(last.candidate) : `更新 ${last.update}`}・${clock(last.time)}` : "";
   const host = $("behavior");
   if (page === "stage3") renderStage3(host, stage3Rows(), Math.max(40, Math.round(host.clientWidth * 0.16)));
-  else renderBehavior(host, rows, title, Math.max(40, Math.round(host.clientWidth * 0.16)));
+  else if (page === "growth") {
+    const g = growthRows();
+    host.innerHTML = growthHtml(g.rows, g.meta, Math.max(40, Math.round(host.clientWidth * 0.16)));
+  } else renderBehavior(host, rows, title, Math.max(40, Math.round(host.clientWidth * 0.16)));
   document.body.dataset.behavior = String(rows.length);
 }
 
@@ -741,7 +770,7 @@ function showPage(p: Page): void {
   page = p;
   document.body.dataset.page = p;
   for (const t of document.querySelectorAll<HTMLElement>("#pagetabs [data-page]")) t.setAttribute("aria-selected", String(t.dataset.page === p));
-  if (p === "behavior" || p === "stage3") drawBehavior();
+  if (p === "behavior" || p === "stage3" || p === "growth") drawBehavior();
   else if (p !== "eval" && (chartsDirty || [...document.querySelectorAll("#charts .plot svg")].some((s) => !(Number(s.getAttribute("width")) > 0)))) drawCharts();
   // ページを替えると欄の中身の高さが変わるが、欄そのものの大きさは変わらないことがある（ResizeObserver が呼ばれない）。
   // 替えたその場で出来事の行を削る（CI 49314400980：固定の形のグラフ 2 で欄から 12px はみ出した）
@@ -752,9 +781,10 @@ window.setInterval(() => {
   // グラフ → 打ち方の指標 → ③ の見張り（あれば）→ グラフ
   const hasB = state.runs.some((r) => r.behavior.size > 0);
   const has3 = state.runs.some((r) => r.stage3.size > 0);
+  const hasG = state.runs.some((r) => r.pillar2.size > 0);
   // 固定レイアウト（GAME_UI §9.20）：学習の欄が小さいので、グラフ 1（和了率・放銃率・立直率）→ グラフ 2（副露率・平均打点・レーティング）→
   // 最新の評価 → 打ち方の指標 → ③ の見張り を 1 つずつ
-  const order: Page[] = [...(fx ? (["charts", "charts2", "eval"] as Page[]) : (["charts"] as Page[])), ...(hasB ? (["behavior"] as Page[]) : []), ...(has3 ? (["stage3"] as Page[]) : [])];
+  const order: Page[] = [...(fx ? (["charts", "charts2", "eval"] as Page[]) : (["charts"] as Page[])), ...(hasB ? (["behavior"] as Page[]) : []), ...(has3 ? (["stage3"] as Page[]) : []), ...(hasG ? (["growth"] as Page[]) : [])];
   showPage(order[(order.indexOf(page) + 1) % order.length] ?? "charts");
 }, PAGESEC * 1000);
 
@@ -1603,6 +1633,20 @@ function handle(msg: ServerMessage): void {
       if (page === "stage3") drawBehavior();
       break;
     }
+    case "pillar1":
+    case "pillar2": {
+      const r = runOf(msg.run);
+      const map = (msg.type === "pillar1" ? r.pillar1 : r.pillar2) as Map<number, Pillar1Row | Pillar2Row>;
+      if (msg.reset) map.clear();
+      for (const row of msg.rows) map.set(row.update, row);
+      if (state.runs.some((x) => x.pillar2.size > 0)) document.body.dataset.growth = "1";
+      if (page === "growth") drawBehavior();
+      break;
+    }
+    case "pillarMeta":
+      runOf(msg.run).pillarMeta = msg.meta;
+      if (page === "growth") drawBehavior();
+      break;
     case "lineage":
       runOf(msg.run).lineage = msg.latest;
       break;
@@ -1810,7 +1854,7 @@ drawBehavior();
 drawTicker();
 drawTip();
 for (const t of document.querySelectorAll<HTMLElement>("#pagetabs [data-page]"))
-  t.onclick = () => showPage((["charts2", "eval", "behavior", "stage3"] as const).find((x) => x === t.dataset.page) ?? "charts");
+  t.onclick = () => showPage((["charts2", "eval", "behavior", "stage3", "growth"] as const).find((x) => x === t.dataset.page) ?? "charts");
 showPage(page);
 connect();
 schedule(300);
