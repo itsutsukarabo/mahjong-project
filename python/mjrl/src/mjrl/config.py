@@ -214,6 +214,8 @@ class PredictLossCfg:
 class RewardCfg:
     # 1a：和了 = +1（D-051）。1b：局収支（±打点 ÷ score_scale を log1p で縮める）。2・3 は次の段で作る。
     # f1：フィーバーの①（和了の回数 ＋ 荒牌流局で聴牌なら 1。CURRICULUM_V2 §17.2）
+    # f2：フィーバーの②（局の報酬 ＝ レーキの後の点の差 ÷ score_scale。log をかけない。CURRICULUM_V2 §17.7 の 1）。
+    #     score_scale と shanten_coef は設定に書いた値だけを使う（既定の値では動かさない：from_dict が落ちる。F2_EXPLICIT）
     stage: str = "1a"
     # 段の名前（CURRICULUM_V2 の新①〜⑨。オーナー 2026-12-19 の案 S1）：画面・記録に出す名前。stage（報酬の段の鍵）とは別。
     # 空なら書かない（旧の実験。配信は stage から今の stageLabel で出す）。stats.jsonl・curriculum.jsonl・eval.jsonl・チェックポイントに入る
@@ -586,8 +588,33 @@ def _merge(obj: Any, d: dict[str, Any], path: str = "") -> Any:
     return obj
 
 
+# フィーバーの② の報酬（CURRICULUM_V2 §17.7）：割る数とシャンテンの形の報酬の係数は、オーナーが決めた値を設定に書くまで学習を始めない
+F2_EXPLICIT = ("score_scale", "shanten_coef")
+
+
+UNDECIDED = "未決"
+
+
+def undecided_keys(d: Any, path: str = "") -> list[str]:
+    """設定の下書きで、オーナーが数を決めていない所（値が「未決」、または並びに「未決」がある）の鍵の名前"""
+    if isinstance(d, dict):
+        return [k for key, v in d.items() for k in undecided_keys(v, f"{path}{key}.")]
+    if d == UNDECIDED or (isinstance(d, list) and UNDECIDED in d):
+        return [path[:-1]]
+    return []
+
+
 def from_dict(d: dict[str, Any]) -> Config:
+    und = undecided_keys(d)
+    if und:
+        raise ValueError(f"config has undecided values ({UNDECIDED}): {', '.join(und)}")
     cfg = _merge(Config(), d)
+    if cfg.reward.stage == "f2":
+        miss = [k for k in F2_EXPLICIT if k not in (d.get("reward") or {})]
+        if miss:
+            raise ValueError(f"reward.stage = 'f2' needs reward.{' and reward.'.join(miss)} written in the config (CURRICULUM_V2 §17.7: 未決 until the owner decides)")
+        if cfg.reward.score_scale <= 0:
+            raise ValueError(f"reward.score_scale = {cfg.reward.score_scale} must be > 0")
     m = cfg.model
     if m.rules_x3 and not m.rules_x3_rules:
         m.rules_x3_rules = cfg.env.rules

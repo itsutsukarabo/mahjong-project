@@ -41,11 +41,16 @@ def r1b(v: float) -> float:
 
 
 def metric_name(cfg) -> str:
-    """柱の物差し：①② は局の収支の log 圧縮（reward_1b）、③ 以降は本物の最終 pt（評価の reward と同じ rewards_normalized）"""
+    """柱の物差し：①② は局の収支の log 圧縮（reward_1b）、③ 以降は本物の最終 pt（評価の reward と同じ rewards_normalized）、
+    フィーバーの② は学習の報酬と同じ レーキの後の点の差 ÷ score_scale（fever_score、CURRICULUM_V2 §17.7）"""
+    if cfg.reward.stage == "f2":
+        return "fever_score"
     return "reward_1b" if cfg.reward.stage == "1b" else "reward"
 
 
 def seat_value(cfg, f: dict, s: int) -> float:
+    if cfg.reward.stage == "f2":
+        return float(f["stats"]["score_delta"][s]) / cfg.reward.score_scale
     if cfg.reward.stage == "1b":
         return r1b(f["stats"]["score_delta"][s])
     return float(f["rewards_normalized"][s])

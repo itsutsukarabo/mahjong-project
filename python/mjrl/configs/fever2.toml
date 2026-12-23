@@ -1,0 +1,180 @@
+# フィーバーの②（CURRICULUM_V2 §17.7、オーナー 2026-12-21・12-23）の設定の下書き（2026-12-23、学習のセッション。この設定ではまだ学習を回さない）。
+# 数が決まっていない所は "未決"（文字のまま）。"未決" が 1 つでも残っていると、読み込み（mjrl.config.from_dict）が鍵の名前を挙げて落ちる。
+# 決まっている所：卓は フィーバー三麻・1 局戦・0 点から（フィーバーの① と同じ）、報酬は reward.stage "f2"（レーキの後の点の差 ÷ score_scale、log をかけない。§17.7 の 1）、
+# 卓の env.reward は "none"（§17.7 の 3）、プールは最初から active_k 3（§17.7）、評価は柱の形（§17.8）。
+# ［案］の所は、オーナーが決めていない値を前の段と同じ形にしたもの（始める前にオーナーが決める）
+name = "fever2"
+purpose = """
+フィーバーの②：フィーバー三麻の 1 局戦（0 点から）を、フィーバーの① の最良のモデルから、最新とプールの相手と打つ。
+報酬は 局の報酬 ＝ レーキの後の点の差 ÷ score_scale（reward.stage "f2"、log1p をかけない。CURRICULUM_V2 §17.7 の 1）。卓の env.reward は "none"。
+評価は柱 1・柱 2（§17.8 の形。柱の物差しは学習の報酬と同じ fever_score）。数（割る数・牌山の数・柱の点の数・ε・長さ・学習率の下限・価値だけの期間）は未決
+"""
+# 長さ（最長の更新）：未決（§17.7「学習率の下限、段の長さ」）
+stop_at_update = "未決"
+device = "cuda"
+# 新①（11）・新②（12）・新③（13）・フィーバーの①（21）と重ならない値
+seed = 22
+# 出発点：フィーバーの① の最良（EMA の重み、runs/fever1 の門の最良）。① が終わってから入れる（未決）
+init_from = "未決"
+
+[env]
+# フィーバーの① と同じ卓（本物のプリセット、持ち点は 0 から、1 局戦）
+rules = "fever-sanma"
+length = "single"
+tables = 512
+# 新①〜③・フィーバーの①（20261223）の牌山の種と重ならない値
+seed = 20261224
+# §17.7 の 3：報酬なし（観測の reward 区画は 0、終わりの rewards・rewards_normalized の値は持たない）。フィーバーの② の報酬は [reward] の f2
+reward = "none"
+
+[model]
+# フィーバーの① と同じ形（出発点の重みと同じでないと読めない）
+layers = 4
+d_model = 256
+heads = 8
+ff = 1024
+cand_head = true
+cand_hidden = 64
+cand_v2 = true
+cand_kan = true
+predict = true
+predict_v2 = true
+opp_fact_width = 76
+yakuhai_fixed = true
+tenpai_bce = true
+obs_v2 = false
+obs_v3 = true
+han_step_head = true
+call_terms_v3 = true
+fever_x = true
+rules_x3 = true
+
+[ppo]
+steps_per_update = 128
+minibatch = 512
+epochs = 2
+length_grouped = true
+adv_norm = "batch"
+gamma = 0.995
+lam = 0.95
+clip = 0.2
+call_ent_coef = 0.0
+# 価値だけの期間（§8.1 の 4：報酬が変わる段。フィーバーの① の f1 から f2 に変わる）：未決（§17.7）
+value_only_updates = "未決"
+# §8.1 の 1：前の重みから 1e-4。下限と、下げきる所（予定の長さ）は未決（§17.7）
+schedule_form = "warmup_floor"
+lr = 1e-4
+lr_final = "未決"
+warmup_updates = 10
+total_updates = "未決"
+decay_frac = 0.75
+# ［案］§13.5（③ 以降は 0.0003 一定）と同じ。フィーバーの② に当てるかはオーナーが決める
+ent_coef = 0.0003
+ent_coef_final = 0.0003
+ent_hold = 0
+ent_decay_end = 0
+# §8.1：新しい段の設定（報酬・相手）が前と違うので、最初の 1 本の値で帯を見直す。今はない（未決）
+kl_band = "未決"
+clip_band = "未決"
+band_from = 10
+band_to = 50
+
+[reward]
+stage = "f2"
+stage_name = "フィーバーの②"
+# §17.7 の 2：割る数は FEVER_RULES_PLAN §4.4 の案 R1（フィーバーの① の最良の自己対戦で、和了した局のレーキの後の点の差の中央値など）で、① の後に測って決める
+score_scale = "未決"
+# シャンテンの形の報酬：未決（新② は外した。§17.7 の一覧にはない。from_dict は f2 でこの鍵を書くことを求める）
+shanten_coef = "未決"
+
+[pool]
+# §17.7：プールは最初から active_k 3。［案］ほかは新③ と同じ形（最新 50%・過去 50%、§13.2）
+self_only = false
+latest_frac = 0.5
+n = 10
+save_every = 50
+decay = 0.8
+active_k = 3
+
+[ckpt]
+every = 10
+keep = 3
+# 柱 1 の相手 X（25 更新ごとの EMA の写し）。長さが決まったら最長まで並べる
+model_snapshots = [25, 50, 75, 100, 125, 150, 175, 200, 225, 250, 275, 300]
+
+[samples]
+every = 10
+fresh_half = true
+games = 2
+games_sample = 2
+games_greedy = 4
+
+[eval]
+every = 25
+# ［案］§13.6（③ 以降 0.95）と同じ
+ema_decay = 0.95
+memorials = 0
+gate = ""
+scheme = "pillars"
+stop_training_on_gate = false
+# 柱 1：25 更新ごと、前の採用と最新と相手 X。牌山の数は未決（最初の評価の sd で決める形、§17.8.4）
+p1_every = 25
+p1_walls = "未決"
+# 種の名前空間（新③ の 50,900,001・55,900,001 と重ならない）
+p1_seed = 60_900_001
+p1_versions_every = 25
+# 最初の採用は出発点（フィーバーの① の最良）。未決（init_from と同じ）
+p1_start = "未決"
+p1_start_update = 0
+# 柱 2：相手（フィーバーの① の snap のどれか）・牌山の数・点の数・ε は未決。span は今の 200 のまま
+p2_every = 50
+p2_walls = "未決"
+p2_seed = 65_900_001
+p2_opponents = ["未決"]
+p2_rulebot = true
+p2_points = "未決"
+p2_span = 200
+p2_eps = "未決"
+p3_after = 2
+light_every = 0
+predict_games = 400
+behavior_games = 600
+
+[predict_loss]
+winner = 0.05
+delta = 0.05
+outcome_every = 8
+outcome_buffer_updates = 4
+outcome_rows_per_update = 16000
+branch_per_update = 0.05
+win_class = 0.05
+han_step = 0.05
+
+[recheck]
+enabled = true
+selection = "uniform"
+per_update = 250
+frac = 0.001
+cands = "all"
+call_pairs = true
+strength = "single"
+reps = 4
+target_center = "now"
+weight_once = true
+target_form = "linear"
+spread = true
+rows_per_minibatch = 32
+coef = 1.0
+max_per_step = 16
+
+[gpu]
+memory_fraction = 0.39
+eval_memory_fraction = 0.1
+alloc_conf = "expandable_segments:True"
+grad_checkpoint = true
+
+[aux]
+opp_hand = 0.3
+opp_shanten = 0.3
+opp_tenpai = 0.3
+opp_waits = 0.3

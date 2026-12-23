@@ -801,6 +801,11 @@ def terminal_reward(rc, fa: dict[str, np.ndarray]) -> np.ndarray:
         # hora はフィーバーで続く和了も 1 回ずつ数える（mj-bots の SeatStats）。exhaustive_tenpai は荒牌流局（流しを含む）で聴牌の席。途中流局は 0。
         # 放銃・点数・フィーバー立直そのものは入れない。シャンテンの形の報酬は reward.shanten_coef（新① と同じ）
         return (fa["hora"] + fa["exhaustive_tenpai"]).astype(np.float64)
+    if rc.stage == "f2":
+        # フィーバーの②（CURRICULUM_V2 §17.7 の 1、オーナー 2026-12-21）：局の報酬 ＝ レーキの後の点の差 ÷ score_scale。符号はそのまま、log1p をかけない。
+        # score_delta は 局の終わりの持ち点（kyoku_end.scores、レーキの後）− 局の始めの持ち点（mj-bots の SeatStats）。1 局戦なので対局 = 局。
+        # フィーバーで続く和了・放銃・立直棒・ノーテン罰符・テンパイ賞も持ち点の動きとして入る。終わりの報酬のプリセット（env.reward）は読まない
+        return fa["score_delta"].astype(np.float64) / rc.score_scale
     if rc.stage == "1b":
         # 局収支：sign(v) · log1p(|v| / score_scale)（02_RL_DESIGN ①-b、RL_TRAINING §2.3）。1局戦なので対局 = 局
         if rc.b_source not in ("hora_delta", "score_delta"):
