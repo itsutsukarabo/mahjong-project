@@ -163,6 +163,7 @@ scale ＝ (rank_points[0] − rank_points[人数−1]) ÷ 2   （設定で上書
 | `mjsoul-sanma-jansei+` | `mjsoul-sanma-jansei1-ouza-tonnan` | **71.95%** | （雀聖1 12,903 ＋ 魂天 1,722）÷ 20,328 |
 | | `mjsoul-sanma-jansei2-ouza-tonnan` | **20.81%** | 4,231 ÷ 20,328 |
 | | `mjsoul-sanma-jansei3-ouza-tonnan` | **7.24%** | 1,472 ÷ 20,328 |
+| `none` | —（プリセットなし。抽選しない） | — | 観測の reward 区画は 0、局・対局の終わりの報酬の値を持たない（mj-py の終わりの dict に `rewards`・`rewards_normalized` のキーがなく、読むと KeyError）。フィーバーの①・②で使う（CURRICULUM_V2 §17.2・§17.7。オーナー 2026-12-23） |
 
 - 計算：`python` で上の人数を割った（小数第3位を四捨五入）。人数の出典・取得日は §6
 - 抽選の対象外：天鳳位・魂天のプリセット（D-036）、雀魂の3人東風・玉の間（D-037）、天鳳の東風戦（東南戦だけで学習するため）

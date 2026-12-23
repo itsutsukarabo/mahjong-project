@@ -180,6 +180,7 @@ python -m uv run python -m mjrl.vram_check      # VRAM があふれたらエラ�
 - 確認（2026-11-29、`mjrl.vram_check`）：空き 14,985MB に対して 16.5GB を確保しようとすると、空きを 375MB 超えたところで `torch.OutOfMemoryError`（9.7 秒）。空きの範囲内の確保（11GB）は書き込み 264GB/秒。試運転（設定の前）はバッチ 2,048 でエラーにならずに遅くなった
 - 止め方：Ctrl+C か `runs/<name>/STOP` を置く（チェックポイントを書いてから終わる）。同じ `--run-dir` で起動し直すと再開する。評価は `runs/<name>/STOP_EVAL`
 - Windows で長い処理をバックグラウンドで止めるときは、子の python.exe も止まったかを確かめる（親だけ止まって GPU を握ったまま残ったことがある）。見張り役はプロセスを木ごと落とす（`taskkill /T /F`）
+- **学習が動いている間のビルドとテストは Idle の優先度で回す**（cargo は `-j 4`。自分の作業フォルダのパスで絞った自分のプロセスにだけ掛ける。オーナー 2026-12-23）
 - 見張り役の記録：`runs/<name>/watchdog.jsonl`（起動・終了のコードと理由・再開）、`events.jsonl` の `slow_update`（1更新の時間が直近の平均の2倍を超えた）
 
 ### 牌譜再生画面（web/、TypeScript・Vite・pnpm）
