@@ -4,7 +4,11 @@
 // - 30 fps で本当に重くする（500ms ごとに 150ms 止める）と入る
 // - 60 fps で描けているページを重くする（コマごとに 30ms）と入り、重さを外すと戻る
 // 重くする処理はテストの側から差し込む（画面のコードは変えない）。まとめの区間は 5 秒（perfsec=5。本番は 10 秒。2 秒では 60 コマの中の 3 コマで
-// p95 が決まり、PC が混んでいる時に重くないページも重いと判断した：2026-12-21 の手元）。わざと CPU を回すテストと重ならないように、このファイルは 1 本ずつ
+// p95 が決まり、PC が混んでいる時に重くないページも重いと判断した：2026-12-21 の手元）。わざと CPU を回すテストと重ならないように、このファイルは 1 本ずつ。
+// このファイルは project「stream-light」で、project「stream」のテストが終わってから一人で回す（playwright.project.ts、オーナー 2026-12-23 の案 1-1）。
+// 前は stream の中でほかのテストと 2 並びで回り、CI 50958928735（2026-12-22 11:59 JST）・50976206568（同 13:55 JST）で、同時に動いた
+// cards.spec.ts のために 30 fps のページが 20 fps（3 区間目の p50 50ms）に落ち、下の 30 fps のテストの前提の確かめで落ちた。
+// 判断そのものは正しかった（30 fps の基準で悪い区間が 2 つ続いて入った。STREAM_UI §3.10）
 import { type ChildProcess, execSync, spawn } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

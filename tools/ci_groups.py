@@ -30,7 +30,7 @@ PLAYWRIGHT = {
     "pc-1": ["--project", "pc", "--shard=1/2"],
     "pc-2": ["--project", "pc", "--shard=2/2"],
     "phone-stream-720": ["--project", "phone", "--project", "stream-720"],
-    "stream": ["--project", "stream"],
+    "stream": ["--project", "stream", "--project", "stream-light"],  # stream-light（autolight.spec）は stream の後に一人で（オーナー 2026-12-23）
     "perf": ["--project", "stream-perf", "--no-deps"],
 }
 PYTEST_GROUPS = 3

@@ -22,11 +22,18 @@ export const streamProjects = (here: "replay" | "stream", others: string[] = [])
       ["stream", 1920, 1080],
       ["stream-720", 1280, 720],
     ] as const
-  ).map(([name, width, height]) => ({ ...base(name, width, height), testIgnore: "perf.spec.ts" }));
-  // 重さのテスト（tests/perf.spec.ts）は、ほかの project のテストが全部終わってから一人で回す（STREAM_UI §3.10「CI の見張り」。
+  ).map(([name, width, height]) => ({ ...base(name, width, height), testIgnore: ["perf.spec.ts", "autolight.spec.ts"] }));
+  // 重いときの手当てのテスト（tests/autolight.spec.ts）は、project「stream」のテストが終わってから一人で回す（オーナー 2026-12-23 の案 1-1）。
+  // 本物のコマの間隔で判断を確かめるので、同時に動くほかのテストに重くされると前提（30 fps で描けている）が崩れる：CI 50958928735（12/22 11:59 JST）・
+  // 50976206568（12/22 13:55 JST）で、同時に動いた cards.spec.ts のために 30 fps のページが 20 fps に落ちて落ちた（判断そのものは正しかった。STREAM_UI §3.10）。
+  // わざと CPU を回すので、ほかのテストを重くしないためでもある。CI では配信の組（tools/ci_groups.py の stream）の中で stream の後に回る。
+  // trace は重さを測る間も記録を取るので、stream-perf と同じく使わない
+  const lightBase = base("stream-light", 1920, 1080);
+  const light: Project = { ...lightBase, use: { ...lightBase.use, trace: "off" }, testMatch: "autolight.spec.ts", dependencies: ["stream"] };
+  // 重さのテスト（tests/perf.spec.ts）は、ほかの project のテスト（stream-light を含む）が全部終わってから一人で回す（STREAM_UI §3.10「CI の見張り」。
   // 2026-12-06 オーナーの判断：案 B。同時に動くほかのテストと CPU を取り合わないため）。ほかのテストが失敗したときは回らない
   // trace は重さを測る間も記録を取るので、ここでは使わない（落ちたときの画面の写し・枠の値・測った値は残る）
   const one = base("stream-perf", 1920, 1080);
-  const perf: Project = { ...one, use: { ...one.use, trace: "off" }, testMatch: "perf.spec.ts", dependencies: [...others, ...screens.map((p) => p.name!)] };
-  return [...screens, perf];
+  const perf: Project = { ...one, use: { ...one.use, trace: "off" }, testMatch: "perf.spec.ts", dependencies: [...others, ...screens.map((p) => p.name!), light.name!] };
+  return [...screens, light, perf];
 };

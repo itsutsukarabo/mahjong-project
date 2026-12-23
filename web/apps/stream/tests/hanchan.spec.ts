@@ -105,7 +105,13 @@ test("plays a whole hanchan: a result window at every kyoku end, the final stand
   expect(await page.evaluate(() => window.__stream.current())).toBe(HANCHAN);
   expect(await page.evaluate(() => window.__stream.kyokus())).toBe(kyokuStarts.length);
   // 半荘が終わって次の牌譜（1 局戦）に切り替わるまで
-  await expect.poll(() => page.evaluate(() => window.__stream.current()), { timeout: 200_000, intervals: [500] }).toBe(SINGLE);
+  // 待つのは、テストの記録（__seen.logs）に 1 局戦の牌譜が入ること。前は __stream.current() が 1 局戦に変わるのを待ち、すぐに記録を読んでいた。
+  // 記録はコマごと（requestAnimationFrame）に current() を書き足すので、current() が変われば記録も済んでいると考えていたが、
+  // 切り替わってから次のコマが来るまでの間に読むと、まだ入っていない（CI 50700340770、12/21 09:21 JST：記録は半荘の牌譜だけだった）。
+  // 上限は前と同じ 200 秒・0.5 秒ごと。並び（半荘の次が 1 局戦）は下の確かめで見る
+  await expect
+    .poll(() => page.evaluate((single) => (window as unknown as { __seen: { logs: string[] } }).__seen.logs.includes(single), SINGLE), { timeout: 200_000, intervals: [500] })
+    .toBe(true);
   const seen = await page.evaluate(() => (window as unknown as { __seen: { results: string[]; final: string | null; kyokus: number[]; logs: string[] } }).__seen);
   // 局は 0 から順に全部
   expect(seen.kyokus).toEqual(kyokuStarts.map((_, i) => i));
