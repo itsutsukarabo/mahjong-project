@@ -23,6 +23,8 @@ def cfg():
 
 def test_decided_values(cfg):
     assert (cfg.env.rules, cfg.env.length, cfg.env.start_bag) == ("fever-sanma", "single", "")
+    # 報酬なし（オーナー 2026-12-23）
+    assert cfg.env.reward == "none"
     assert cfg.init_from == ""  # §17.2 案 A：ゼロから
     assert (cfg.reward.stage, cfg.reward.shanten_coef) == ("f1", 0.1)
     assert cfg.pool.self_only

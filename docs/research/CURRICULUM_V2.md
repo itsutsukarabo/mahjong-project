@@ -685,12 +685,17 @@
   - §16 の 2 の 1〜4 のテスト：本物のプリセットの局で、判断ポイントでの比べ一式・判断の外の立直の席のフリテンの欄・局の終わりの席の見え方と持ち点（フィーバー中はだれにも判断ポイントがないので、自動の和了・昇格・自動の暗槓の後は局の終わりで比べる）
     （`fields_match_the_engine_in_random_kyoku_on_the_real_fever_preset`）、昇格の後の `fever_x` の席・ダブル・和了の回数（`promotion_by_kita_reaches_the_observation`。手で組んだ局ではなく RuleBot の局から探す形）、
     mj-py の `mask`（`test_fever_real_mask.py`）
-  - 設定の案 `configs/fever1.toml`（`test_fever1_config.py`：決めた値と、CPU で 3 更新・門の評価 2 回）。観測の `reward` 区画の値は `tenhou-sanma-7dan-tonnan` に仮に決めた（フィーバーの報酬には使わない。オーナーの決定待ち）
+  - 設定の案 `configs/fever1.toml`（`test_fever1_config.py`：決めた値と、CPU で 3 更新・門の評価 2 回）。観測の `reward` 区画の値は `tenhou-sanma-7dan-tonnan` に仮に決めた（フィーバーの報酬には使わない。オーナーの決定待ち）→ 下の「報酬なし」で `"none"` にした
 - **始める前の確かめ（オーナー 2026-12-22）**：
-  - `env.reward` は**読まれる**（値を持たない形にはしていない。オーナーの決定待ち）。mj-py の `VecEnv(reward=…)` が受け取り（`crates/mj-py/src/env.rs` の `TableCfg.reward`）、エンジンの側で 2 つに使う：
+  - `env.reward` は**読まれる**（2026-12-22 の確かめ。→ 2026-12-23 に下の「報酬なし」を作った）。mj-py の `VecEnv(reward=…)` が受け取り（`crates/mj-py/src/env.rs` の `TableCfg.reward`）、エンジンの側で 2 つに使う：
     1. 観測の `policy` の `reward` 区画（6 欄、REWARD_CONFIG §5、`Preset::input`：順位点 ÷ scale の 3 つと持ち点の係数 ÷ scale）。**モデルの入力**。1 つのプリセットの名前なので全部の行で同じ定数（`RewardSpec::Fixed`）
     2. 対局の終わりの `rewards`・`rewards_normalized`（`Preset::reward`：順位点 ＋ 係数 ×（持ち点 − 基準））。フィーバーの① の学習の報酬（`rollout.py` の `stage == "f1"`：和了の回数 ＋ 荒牌の聴牌）は読まない。
        評価の行の `reward`・`reward_2` の量（`evaluate.py` の `play_duplicate`、記録だけ。門の量は `fever_reward`）はこれを読む
+  - **報酬なし `env.reward = "none"`（オーナー 2026-12-23 の案 ア。fever1.toml はこれ）**：mj-features の `RewardSpec::None`（`reward::NONE`。`PRESETS` には入れないので `mj_py.reward_presets` の並びは変わらず、この席の preset_ids は −1）。
+    観測の `reward` 区画は 0（`Preset::input` が `RewardInput::default`）。終わりの `rewards`・`rewards_normalized` の値は持たない（mj-py の `Finished` で None、Python の dict に鍵を置かない。読むと KeyError）。
+    評価は `evaluate.metrics_for("none")` で `reward`・`reward_2` を記録しない（門の量 `fever_reward`・`reward_1b` などは記録する）。
+    テスト：`tests/test_reward_none.py`（区画が 0・鍵がない・② と ③ の報酬〔`rollout.terminal_reward`〕と評価の `reward` は KeyError で落ちる・固定のプリセットは前と同じ）、
+    `reward.rs` の `none_has_no_values_and_a_zero_input`、`test_fever1_config.py`（`"none"` で CPU の 3 更新と門の評価 2 回）。天鳳三麻・雀魂三麻と v1 の観測の指紋は前と同じ
   - 325 の表のままの道具：フィーバーの① の学習・評価・記録で回るもの（`eval.behavior_games` 600 の `measure.run`・`behavior_row`、`eval.predict_games` 400 の `predict.deal_in_eval`）を広い表に対応させた。
     どちらも直す前は広い卓で落ちていた（`IndexError`・形の合わない `ValueError`。最初の門の評価 u25 で止まっていた）。足した牌（7mr・Pp など）の打牌・立直はその牌の種類（7m・白）に数える。
     回らないが同じく対応させた：`quality.collect`（`eval.quality_per_kind` 0・軽い評価なしなので回らない）。テストは `tests/test_fever_eval_tools.py`（ふつうの表の値は前と同じ）。
@@ -786,7 +791,8 @@
 2. **割る数（`score_scale`）は FEVER_RULES_PLAN §4.4 の案 R1 で決める**：フィーバーの① の最良のモデルの自己対戦で、和了した局のレーキの後の点の差の中央値
    （など分布の代表の値）を測り、割る数の案としてオーナーに報告する。天鳳と同じ 10000 にはしない（フィーバーの点は 1〜数十点で、報酬がほぼ 0 になるため）
    - 測るのはフィーバーの① が終わった後。分布の表（区分ごとの数・中央値・上の端）も一緒に出す
-3. 作り：`reward.stage` の新しい値（例 `"f2"`）と、手で組んだ局のテスト（ふつうの和了・フィーバーで何回か和了・放銃・レーキのある局・流局）で、値が 1 の式と同じことを
+3. **卓の `env.reward` は `"none"`（報酬なし）を使う形にする予定**（オーナー 2026-12-23。フィーバーの① と同じ、§17.2）。フィーバーの② の報酬は `reward.stage` の式で作り、エンジンの終わりの報酬（順位点のプリセット）は使わない
+4. 作り：`reward.stage` の新しい値（例 `"f2"`）と、手で組んだ局のテスト（ふつうの和了・フィーバーで何回か和了・放銃・レーキのある局・流局）で、値が 1 の式と同じことを
    確かめる。作るのはフィーバーの② の準備の時
 
 ### 17.8 評価の新しい形を新② の続きで試す（オーナー 2026-12-21。再開の前に決めた。結果を見てから変えない）

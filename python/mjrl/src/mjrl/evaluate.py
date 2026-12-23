@@ -55,6 +55,15 @@ METRICS = (
     # CURRICULUM_V2 §17.2：フィーバーの① の報酬（和了の回数 ＋ 荒牌流局で聴牌なら 1）の局あたり
     "fever_reward",
 )
+# 終わりの報酬（エンジンの rewards_normalized）から作る量。env.reward ＝ "none"（報酬なし。フィーバーの①・②、CURRICULUM_V2 §17.2・§17.7）では記録しない
+REWARD_METRICS = ("reward", "reward_2")
+
+
+def metrics_for(reward: str) -> tuple[str, ...]:
+    """評価で記録する量（env.reward が "none" なら終わりの報酬から作る量を外す）"""
+    return tuple(m for m in METRICS if m not in REWARD_METRICS) if reward == "none" else METRICS
+
+
 # D-055 の「極端な値」：この範囲の外なら報酬の抜け道の兆候
 EXTREME = {"deal_in_rate": (0.005, 0.6), "call_rate": (0.005, 0.95), "riichi_rate": (0.005, 0.9)}
 
@@ -129,21 +138,23 @@ def play_duplicate(
                     actions[idx] = torch.multinomial(pr, 1, generator=gen).squeeze(1).cpu().numpy()
         b_ = env.step(b_["decision_id"], actions)
         fins += b_["finished"]
-    return summarize(fins, opps, walls, arr, nseat)
+    return summarize(fins, opps, walls, arr, nseat, metrics_for(e.reward))
 
 
-def summarize(fins: list[dict], opps: list[Player], walls: int, arr, nseat: int) -> dict:
+def summarize(fins: list[dict], opps: list[Player], walls: int, arr, nseat: int, metrics: tuple[str, ...] = METRICS) -> dict:
+    """metrics に reward・reward_2 があれば、終わりの報酬（rewards_normalized）を読む（報酬なしの卓の結果では KeyError で落ちる）"""
     out = {}
+    has_reward = any(m in metrics for m in REWARD_METRICS)
     na = len(arr)
     by_gid = {f["game_id"]: f for f in fins}
     assert len(by_gid) == len(opps) * walls * na, (len(by_gid), len(opps) * walls * na)
     for oi, b in enumerate(opps):
-        per_wall = {m: np.zeros((walls, 2)) for m in METRICS}
+        per_wall = {m: np.zeros((walls, 2)) for m in metrics}
         counts = {"a": {k: 0.0 for k in COUNTS}, "b": {k: 0.0 for k in COUNTS}}
         ranks = {"a": [], "b": []}
         wins_a = wins_b = draws = 0
         for w in range(walls):
-            acc = {m: [[], []] for m in METRICS}
+            acc = {m: [[], []] for m in metrics}
             for ai, pat in enumerate(arr):
                 f = by_gid[(oi * walls + w) * na + ai]
                 st = f["stats"]
@@ -156,9 +167,10 @@ def summarize(fins: list[dict], opps: list[Player], walls: int, arr, nseat: int)
                     acc["call_rate"][side].append(st["call"][s] / k)
                     acc["avg_rank"][side].append(f["ranks"][s])
                     acc["score_delta"][side].append(st["score_delta"][s] / k)
-                    acc["reward"][side].append(f["rewards_normalized"][s])
+                    if has_reward:
+                        acc["reward"][side].append(f["rewards_normalized"][s])
+                        acc["reward_2"][side].append(f["rewards_normalized"][s])  # D-135：② の報酬（reward と同じ値。D-132 の鍵の名前として残す）
                     acc["reward_1b"][side].append(math.copysign(math.log1p(abs(st["score_delta"][s]) / 10000.0), st["score_delta"][s]))
-                    acc["reward_2"][side].append(f["rewards_normalized"][s])  # D-135：② の報酬（reward と同じ値。D-132 の鍵の名前として残す）
                     acc["fever_reward"][side].append((st["hora"][s] + st["exhaustive_tenpai"][s]) / k)
                     sd = "a" if pat[s] else "b"
                     for c in COUNTS:
@@ -176,10 +188,10 @@ def summarize(fins: list[dict], opps: list[Player], walls: int, arr, nseat: int)
                             wins_b += 1
                         else:
                             draws += 1
-            for m in METRICS:
+            for m in metrics:
                 per_wall[m][w] = [np.mean(acc[m][0]), np.mean(acc[m][1])]
         res = {"walls": walls, "games": walls * na, "metrics": {}, "pairs": {"wins_a": wins_a, "wins_b": wins_b, "draws": draws}}
-        for m in METRICS:
+        for m in metrics:
             d = per_wall[m][:, 0] - per_wall[m][:, 1]
             sd = float(d.std(ddof=1)) if walls > 1 else float("nan")
             half = 1.96 * sd / math.sqrt(walls) if walls > 1 else float("nan")

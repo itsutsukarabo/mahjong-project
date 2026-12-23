@@ -20,8 +20,9 @@ length = "single"
 tables = 512
 # 新①〜③ の牌山の種と重ならない値
 seed = 20261223
-# 観測の reward 区画（順位点・持ち点の係数）はフィーバーの報酬に使わない。席ごとに抽選しない 1 つの値で、入力を定数にする（仮。オーナーの決定待ち）
-reward = "tenhou-sanma-7dan-tonnan"
+# 報酬なし（オーナー 2026-12-23、CURRICULUM_V2 §17.2）：観測の reward 区画は 0、終わりの報酬（rewards・rewards_normalized）の値は持たない
+# （mj-py の dict に鍵を置かないので、読む所があれば KeyError で落ちる）。評価の reward・reward_2 は記録しない。フィーバーの報酬は [reward] の f1
+reward = "none"
 
 [model]
 layers = 4

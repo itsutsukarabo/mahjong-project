@@ -416,8 +416,9 @@ pub struct Finished {
     pub table: i64,
     pub scores: Vec<i32>,
     pub ranks: Vec<u8>,
-    pub rewards: Vec<f32>,
-    pub rewards_normalized: Vec<f32>,
+    /// 報酬なし（`reward = "none"`）は None（Python の dict にも鍵を置かない。読むと KeyError）
+    pub rewards: Option<Vec<f32>>,
+    pub rewards_normalized: Option<Vec<f32>>,
     /// 報酬の抽選の記録（席ごとのプリセット id。牌譜には書かない。REWARD_CONFIG §5）
     pub presets: Vec<&'static str>,
     pub kyokus: u32,
@@ -1900,8 +1901,8 @@ fn finish_stopped(cfg: &EnvConfig, t: &Table) -> Finished {
         table: t.idx as i64,
         scores: st.scores.clone(),
         ranks: vec![0; usize::from(n)],
-        rewards: vec![0.0; usize::from(n)],
-        rewards_normalized: vec![0.0; usize::from(n)],
+        rewards: cfg.reward.has_values().then(|| vec![0.0; usize::from(n)]),
+        rewards_normalized: cfg.reward.has_values().then(|| vec![0.0; usize::from(n)]),
         presets: t.presets.iter().map(|p| p.id).collect(),
         kyokus: done as u32,
         stats: game_seat_stats(t.game.kyokus().take(done), n),
@@ -1937,8 +1938,8 @@ fn finish_branch_kyoku(cfg: &EnvConfig, t: &Table, kyoku_idx: i32) -> Finished {
         table: t.idx as i64,
         scores: rec.scores_after.clone(),
         ranks: vec![0; usize::from(n)],
-        rewards: vec![0.0; usize::from(n)],
-        rewards_normalized: vec![0.0; usize::from(n)],
+        rewards: cfg.reward.has_values().then(|| vec![0.0; usize::from(n)]),
+        rewards_normalized: cfg.reward.has_values().then(|| vec![0.0; usize::from(n)]),
         presets: t.presets.iter().map(|p| p.id).collect(),
         kyokus: 1,
         stats: game_seat_stats(std::iter::once(ev), n),
@@ -1957,12 +1958,17 @@ fn finish_branch_kyoku(cfg: &EnvConfig, t: &Table, kyoku_idx: i32) -> Finished {
 fn finish(cfg: &EnvConfig, t: &Table) -> Finished {
     let end = t.game.end().expect("game end").clone();
     let n = cfg.rules.table.num_players;
-    let rewards: Vec<f32> = (0..usize::from(n))
-        .map(|s| t.presets[s].reward(end.ranks[s], end.scores[s]))
-        .collect();
-    let norm: Vec<f32> = (0..usize::from(n))
-        .map(|s| rewards[s] / t.presets[s].scale(n))
-        .collect();
+    let (rewards, norm) = if cfg.reward.has_values() {
+        let rewards: Vec<f32> = (0..usize::from(n))
+            .map(|s| t.presets[s].reward(end.ranks[s], end.scores[s]))
+            .collect();
+        let norm: Vec<f32> = (0..usize::from(n))
+            .map(|s| rewards[s] / t.presets[s].scale(n))
+            .collect();
+        (Some(rewards), Some(norm))
+    } else {
+        (None, None)
+    };
     // 枝分かれの卓（D-099）は牌譜を書かない：全情報版の牌譜の牌山は対局の始めの牌山で、混ぜ直した牌山と合わないため
     let log_jsonl = (cfg.record_logs && t.branch.is_none()).then(|| {
         let meta = mj_log::write::GameMeta::new(
@@ -2289,7 +2295,11 @@ mod tests {
             b = env.step(&b.decision_id.clone(), &a).unwrap();
             for f in &b.finished {
                 assert!(f.log_jsonl.as_ref().unwrap().contains("game_end"));
-                fin.push((f.game_id, f.rewards.clone(), f.presets.clone()));
+                fin.push((
+                    f.game_id,
+                    f.rewards.clone().expect("rewards"),
+                    f.presets.clone(),
+                ));
             }
         }
         (sig, fin)

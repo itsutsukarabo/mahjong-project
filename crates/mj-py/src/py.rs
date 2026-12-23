@@ -338,8 +338,13 @@ fn to_py<'py>(
             "ranks",
             f.ranks.iter().map(|&r| i64::from(r)).collect::<Vec<_>>(),
         )?;
-        x.set_item("rewards", f.rewards)?;
-        x.set_item("rewards_normalized", f.rewards_normalized)?;
+        // 報酬なし（reward = "none"）は鍵を置かない（読む所があれば KeyError で落ちる。CURRICULUM_V2 §17.2）
+        if let Some(r) = f.rewards {
+            x.set_item("rewards", r)?;
+        }
+        if let Some(r) = f.rewards_normalized {
+            x.set_item("rewards_normalized", r)?;
+        }
         x.set_item("presets", f.presets)?;
         x.set_item("kyokus", f.kyokus)?;
         x.set_item("stats", stats_dict(py, &f.stats)?)?;

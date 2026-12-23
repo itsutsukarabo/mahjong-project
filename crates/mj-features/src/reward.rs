@@ -30,8 +30,11 @@ impl Preset {
             + self.score_coef * (final_score - self.score_base) as f32
     }
 
-    /// 観測に入れる形（REWARD_CONFIG §5）
+    /// 観測に入れる形（REWARD_CONFIG §5）。報酬なし（`NONE`）は 0（`RewardInput::default`）
     pub fn input(&self, num_players: u8) -> RewardInput {
+        if std::ptr::eq(self, &NONE) {
+            return RewardInput::default();
+        }
         let s = self.scale(num_players);
         let mut rp = [0f32; 4];
         for (i, x) in rp.iter_mut().enumerate().take(usize::from(num_players)) {
@@ -100,6 +103,10 @@ pub const PRESETS: &[Preset] = &[
     ),
 ];
 
+/// 報酬なし（`reward = "none"`。CURRICULUM_V2 §17.2・§17.7、オーナー 2026-12-23）：観測の reward 区画は 0、終わりの報酬の値は持たない。
+/// `PRESETS` には入れない（`mj_py.reward_presets` の並びと、観測の preset_ids を変えない。この席の preset_ids は −1）
+pub static NONE: Preset = p("none", [0.0; 4], 0.0, 0);
+
 pub fn preset(id: &str) -> Option<&'static Preset> {
     PRESETS.iter().find(|p| p.id == id)
 }
@@ -123,24 +130,34 @@ pub fn distribution(name: &str) -> Option<Vec<(&'static Preset, u32)>> {
     }
 }
 
-/// 報酬の設定：固定のプリセットか、分布からの抽選
+/// 報酬の設定：固定のプリセットか、分布からの抽選か、報酬なし（`"none"`）
 #[derive(Debug, Clone)]
 pub enum RewardSpec {
     Fixed(&'static Preset),
     Sampled(Vec<(&'static Preset, u32)>),
+    None,
 }
 
 impl RewardSpec {
-    /// `"tenhou-sanma-7dan+"` などの分布の名前、または固定のプリセットの id
+    /// `"tenhou-sanma-7dan+"` などの分布の名前、固定のプリセットの id、または `"none"`
     pub fn parse(s: &str) -> Option<Self> {
+        if s == "none" {
+            return Some(RewardSpec::None);
+        }
         distribution(s)
             .map(RewardSpec::Sampled)
             .or_else(|| preset(s).map(RewardSpec::Fixed))
     }
 
+    /// 終わりの報酬の値を持つか（`"none"` は持たない）
+    pub fn has_values(&self) -> bool {
+        !matches!(self, RewardSpec::None)
+    }
+
     /// 対局 `game_seed` の席 `seat` のプリセット（牌山の乱数とは別の系列。同じシードなら同じ）
     pub fn pick(&self, game_seed: u64, seat: u8) -> &'static Preset {
         match self {
+            RewardSpec::None => &NONE,
             RewardSpec::Fixed(p) => p,
             RewardSpec::Sampled(v) => {
                 let total: u32 = v.iter().map(|x| x.1).sum();
@@ -171,6 +188,24 @@ mod tests {
         assert_eq!(p7.reward(1, 50000), 135.0);
         let j1 = preset("mjsoul-sanma-jansei1-ouza-tonnan").unwrap();
         assert_eq!(j1.reward(3, 25000), -255.0 - 10.0);
+    }
+
+    #[test]
+    fn none_has_no_values_and_a_zero_input() {
+        let s = RewardSpec::parse("none").unwrap();
+        assert!(!s.has_values());
+        assert!(
+            RewardSpec::parse("tenhou-sanma-7dan-tonnan")
+                .unwrap()
+                .has_values()
+        );
+        let p = s.pick(42, 1);
+        assert_eq!(p.id, "none");
+        let i = p.input(3);
+        assert_eq!(i.rank_points, [0.0; 4]);
+        assert_eq!(i.score_coef, 0.0);
+        assert_eq!(i.score_base, 0);
+        assert!(PRESETS.iter().all(|q| q.id != "none"));
     }
 
     #[test]
