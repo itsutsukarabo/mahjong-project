@@ -869,18 +869,35 @@ def test_low_memory_while_holding_the_lock_returns_the_lock(repos):
     assert not repos.lock.exists() and slots(repos) == []
 
 
+# Windows の優先度の組の、低い順（Idle・BelowNormal・Normal・AboveNormal・High・Realtime）
+WIN_PRIORITY_ORDER = [0x40, 0x4000, 0x20, 0x8000, 0x80, 0x100]
+
+
+def lower_priority(x, y):
+    if sys.platform == "win32":
+        return min(x, y, key=WIN_PRIORITY_ORDER.index)
+    return max(x, y)  # nice は大きいほど低い
+
+
 def test_the_check_and_its_children_run_at_a_lower_priority(repos):
-    """検査と、検査が起動した子は BelowNormal（Linux は nice 10）。もう下がっている所から push.sh を起動しても、それより下げない"""
+    """検査と、検査が起動した子は BelowNormal（Linux は nice 10）。もう下がっている所から push.sh を起動しても、それより下げない。
+    期待する値は、push.sh を起動した所の優先度と BelowNormal の低い方（テストを Idle の中で回しても通る。2026-12-23、学習のセッションが Idle で回して落ちた）"""
     script = repos.tmp / "priority.py"
     script.write_text(PRIORITY, encoding="utf-8")
-    env = {"CHECK_PRIORITY": script.as_posix(), "CHECK_PYTHON": Path(sys.executable).as_posix()}
+    start = repos.tmp / "start"
+    env = {"CHECK_PRIORITY": script.as_posix(), "CHECK_PYTHON": Path(sys.executable).as_posix(), "START_LOG": start.as_posix()}
+    # push.sh を起動する所の優先度を、起動の直前に同じ道具で測る（子は起こさない）
+    measure = 'CHECK_LOG="$START_LOG" "$CHECK_PYTHON" -I "$CHECK_PRIORITY" child && bash tools/push.sh'
     a = repos.clone("a")
-    for i, code in enumerate(("bash tools/push.sh", "nice -n $((10 - $(nice))) bash tools/push.sh")):
+    for i, code in enumerate((measure, f"nice -n $((10 - $(nice))) bash -c '{measure}'")):
         repos.commit(a, f"f{i}")
         out = repos.shell(a, f'{code}; echo "rc=$?"', **env)
         assert "rc=0" in out, out
-    got = Path(f"{repos.check_log}.priority").read_text().split()
-    assert got == [str(0x4000 if sys.platform == "win32" else 10)] * 4
+    below = 0x4000 if sys.platform == "win32" else 10
+    starts = [int(v) for v in Path(f"{start}.priority").read_text().split()]
+    assert len(starts) == 2, starts
+    got = [int(v) for v in Path(f"{repos.check_log}.priority").read_text().split()]
+    assert got == [lower_priority(below, starts[0])] * 2 + [lower_priority(below, starts[1])] * 2, (got, starts)
 
 
 def test_each_check_leaves_its_own_logs_and_only_old_ones_of_push_sh_are_removed(repos):
