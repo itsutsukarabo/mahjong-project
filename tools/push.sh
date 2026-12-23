@@ -270,7 +270,7 @@ new_logs() {
 # 検査を回し、空きメモリを見張る。足りなくなったら検査だけを木ごと止めて LOW に空き（MB）を入れ、1 を返す。
 # 2 つ同時のときは後から始めた方が先に止まる（両方が一度に止まらないように）
 run_check() {
-  local f since="" newer="" up
+  local f since="" newer="" seen="" up
   LOW=""
   new_logs
   # nice は今の値に足すので、もう下がっている所から起動しても Idle まで下がらないよう、差だけ足す
@@ -283,13 +283,17 @@ run_check() {
   while kill -0 "$CHILD" 2>/dev/null; do
     sleep "$CHECK_POLL"
     f="$(free_mb_fast)"
+    # 後の検査が最後に見えた時刻。空きが減っていない時も毎回見る（後の検査が先に減りを見て止まり、枠を返した後に、
+    # こちらが初めて減りを見ることがある。CI 50976206568、2026-12-22 に両方が止まった）
+    ! newer_check || seen="$(date +%s)"
     if [ -z "$f" ] || [ "$f" -ge "$MEM_STOP_MB" ]; then
       since="" newer=""
       continue
     fi
     since="${since:-$(date +%s)}"
     # 後の検査が止まって枠を返した後も、同じ空きの減りの間は待つ（止めた検査の分の空きが戻るまで。2026-12-18、両方が止まった）
-    [ -n "$newer" ] || ! newer_check || newer=1
+    # 減りを見た時に、後の検査が MEM_GRACE 秒の内に見えていれば「後の検査がいる」とみなす
+    [ -n "$newer" ] || [ -z "$seen" ] || [ $(($(date +%s) - seen)) -ge "$MEM_GRACE" ] || newer=1
     if [ "$f" -ge $((MEM_KEEP_GB * 1024)) ] && [ -n "$newer" ] && [ $(($(date +%s) - since)) -lt "$MEM_GRACE" ]; then continue; fi
     kill -0 "$CHILD" 2>/dev/null || break # もう終わっている
     LOW="$f"

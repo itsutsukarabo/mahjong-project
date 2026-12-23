@@ -817,6 +817,33 @@ def test_the_newer_of_two_checks_stops_first(repos):
     assert {"fa", "fb"} <= repos.files() and slots(repos) == []
 
 
+def test_the_older_check_waits_even_if_it_first_sees_low_memory_after_the_newer_one_stopped(repos):
+    """先の検査の見張りが遅く、空きの減りを初めて見た時に後の検査がもう止まって枠を返していても、先の検査は止まらない
+    （CI 50976206568、2026-12-22 13:55 JST の 1 回目で両方が止まった。先の見張りを 4 秒にして必ずその順にする）"""
+    a, b = repos.clone("a"), repos.clone("b")
+    repos.commit(a, "fa")
+    repos.commit(b, "fb")
+    ps = [repos.gated(a, MJ_PUSH_MEM_GRACE="600", MJ_PUSH_CHECK_POLL="4")]
+    try:
+        until(lambda: ["start", "a"] in repos.checks(), "a starts")
+        ps.append(repos.gated(b, MJ_PUSH_MEM_GRACE="600"))
+        until(lambda: ["start", "b"] in repos.checks(), "b starts")
+        time.sleep(5)  # 空きが減る前に、a の見張りが b の枠を一度は見る
+        repos.free.write_text("9000", encoding="utf-8")
+        until(lambda: has(ps[1], "検査を止めました（1 回目）"), "b stops")
+        time.sleep(9)  # b が枠を返した後に、a の見張りが 2 回は減りを見る
+        assert not has(ps[0], "検査を止めました"), ps[0].out.read_text(encoding="utf-8")
+        repos.free.write_text("100000", encoding="utf-8")
+        # a の見張りは 4 秒ごとなので、検査の終わりに気づくのも遅れ、先に b が push することがある。そのときの取り込み直しの 2 回目も開けておく
+        repos.open("a", 1, 2)
+        repos.open("b", 2, 3)
+        outs = [repos.finish(p) for p in ps]
+    finally:
+        stop_all(ps)
+    assert [rc for rc, _ in outs] == [0, 0], outs
+    assert "検査を止めました" not in outs[0][1], outs[0]
+    assert {"fa", "fb"} <= repos.files() and slots(repos) == []
+
 def test_low_memory_while_holding_the_lock_returns_the_lock(repos):
     """鍵を持ったままの 3 回目でも、空きが 8 GB を割ったら鍵も返して待つ（ほかの push を止めない）"""
     a, b = repos.clone("a"), repos.clone("b")
