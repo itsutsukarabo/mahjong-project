@@ -95,12 +95,15 @@ test.beforeEach(({}, info) => {
   test.skip(info.project.name !== "stream", "画面の大きさはテストの中で決める（4 つの形を 1 本で）");
 });
 
-/** 見る形：今の形の 3 つの大きさと固定レイアウト。root と字の下限は no-cut.spec.ts と同じ */
+/** 切れ・小さい字を見る所：この表示で作った部分だけ（最新の評価・打ち方のページの格子〔伸びの見張り〕・学習の出来事）。
+ * 欄のほかの所（グラフの凡例など）は no-cut.spec.ts が見る（CI 51285522201 で、凡例の 1280×720 の 0.8px の切れがここで見つかった。オーナー 2026-12-23 の案 A） */
+const MINE = ["#eval", "#behavior", "#ticker"];
+/** 見る形：今の形の 3 つの大きさと固定レイアウト。字の下限は no-cut.spec.ts と同じ */
 const VIEWS = [
-  { name: "1920×1080", w: 1920, h: 1080, q: "", root: "#stage", min: 0 },
-  { name: "2560×1440", w: 2560, h: 1440, q: "", root: "#stage", min: 0 },
-  { name: "1280×720", w: 1280, h: 720, q: "", root: "#stage", min: 0 },
-  { name: "fixed", w: 1920, h: 1080, q: "&layout=fixed", root: "#fx", min: 12 },
+  { name: "1920×1080", w: 1920, h: 1080, q: "", min: 0 },
+  { name: "2560×1440", w: 2560, h: 1440, q: "", min: 0 },
+  { name: "1280×720", w: 1280, h: 720, q: "", min: 0 },
+  { name: "fixed", w: 1920, h: 1080, q: "&layout=fixed", min: 12 },
 ] as const;
 
 test("pillar stages: the latest evaluation, the growth watch page and the training events, in all four forms without cut numbers", async ({ browser }) => {
@@ -129,15 +132,19 @@ test("pillar stages: the latest evaluation, the growth watch page and the traini
       for (const e of events) await expect(p.locator("[data-part=happening]").filter({ hasText: e }), `${v.name} ${state} ${e}`).toHaveCount(1);
       await expect(p.locator("[data-part=happening]").filter({ hasText: "門を通った" })).toHaveCount(0);
       if (process.env.MJ_CUT_SHOTS) await p.locator("#panel").screenshot({ path: join(process.env.MJ_CUT_SHOTS, `pillars-${state}-${v.name}-eval.png`) });
-      let x = await look(p, v.root, v.min);
-      bad.push(...[...x.small, ...x.cut].map((s) => `${v.name} ${state} 評価：${s}`));
+      for (const part of MINE) {
+        const x = await look(p, part, v.min);
+        bad.push(...[...x.small, ...x.cut].map((s) => `${v.name} ${state} 評価 ${part}：${s}`));
+      }
       await p.evaluate(() => window.__stream.page("growth"));
       await expect(p.locator("#behavior [data-part=growth-slope]"), `${v.name} ${state}`).toHaveText(slope);
       // タブ：今の形は並びの中に、固定レイアウトは今のページの名前だけを出す（index.html）。どちらも見えている
       await expect(p.locator("#pagetabs [data-page=growth]")).toBeVisible();
       if (process.env.MJ_CUT_SHOTS) await p.locator("#panel").screenshot({ path: join(process.env.MJ_CUT_SHOTS, `pillars-${state}-${v.name}-growth.png`) });
-      x = await look(p, v.root, v.min);
-      bad.push(...[...x.small, ...x.cut].map((s) => `${v.name} ${state} 伸びの見張り：${s}`));
+      for (const part of MINE) {
+        const x = await look(p, part, v.min);
+        bad.push(...[...x.small, ...x.cut].map((s) => `${v.name} ${state} 伸びの見張り ${part}：${s}`));
+      }
       // 固定レイアウトは学習の欄の中に収まる（素材の出どころの行まで）
       if (v.q) {
         const over = await p.evaluate(() => {
