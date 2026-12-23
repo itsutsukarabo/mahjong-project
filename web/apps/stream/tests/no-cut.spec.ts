@@ -173,9 +173,14 @@ for (const [name, query, root, min] of [
       const at = [...new Map(rowsOf(fx).map((r) => [`${r.kyoku_idx}:${r.event_idx}`, r])).values()];
       for (const [w, h] of [[2560, 1440], [1280, 720]] as const) {
         await page.setViewportSize({ width: w, height: h });
+        // 大きさを変えた後のグラフの描き直しを待つ（src/main.ts の resize → scheduleRedraw は 50ms 後。待たないと、前の大きさで描いたグラフの
+        // 目盛りを「切れている」と見る。#stage の全体を見るようにして分かった。2026-12-23）
+        await page.evaluate(() => new Promise<void>((r) => setTimeout(() => requestAnimationFrame(() => r()), 150)));
         for (const r of at) {
           await page.evaluate(([e, k]) => window.__stream.hold(e!, k), [r.event_idx, r.kyoku_idx]);
-          for (const n of (await look(page, min ? "#fx" : "#seatband", 0)).cut) bad.add(`${w} ${fx} ${r.kyoku_idx}:${r.event_idx} ${n}`);
+          // 今の形は #stage の全体（卓の下の帯のほか、右の欄のグラフの凡例など。CI 51285522201 で、凡例の最後の項目が 1280×720 の Ubuntu の字で 0.8px
+          // 切れていたのに、帯だけを見ていて見落としていた。オーナー 2026-12-23）
+          for (const n of (await look(page, min ? "#fx" : "#stage", 0)).cut) bad.add(`${w} ${fx} ${r.kyoku_idx}:${r.event_idx} ${n}`);
           if (min) continue;
           const [room, text] = await page.evaluate(() =>
             [...document.querySelectorAll<HTMLElement>("#seatband .drow3:not([hidden]) .drow3-deal")]

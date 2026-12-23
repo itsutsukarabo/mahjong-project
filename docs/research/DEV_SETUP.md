@@ -207,6 +207,7 @@ pnpm --filter @mj/replay dev                                # http://localhost:5
 - 検査：`pnpm typecheck`・`pnpm test`（table-model）・`pnpm build`・`cd web/apps/replay && npx playwright install chromium && npx playwright test`
 - 牌譜の TS の型は `web/packages/log-types/src/generated`（mj-log から生成。手書きしない）。mj-log の型を変えたら `MJ_UPDATE_TS=1 cargo test -p mj-log --features ts --test ts_types`
 - 画面のスナップショット：CI（ubuntu-24.04）で撮ったものだけを正とする（フォントで画素が変わる）。撮り直しは GitHub Actions の `web-snapshots` を手で起動 → 成果物 `replay-snapshots` を `web/apps/replay/tests/__screenshots__/` に置いてコミット（`gh workflow run web-snapshots.yml` → `gh run download <id> -n replay-snapshots -D web/apps/replay/tests/__screenshots__`）
+- 見た目を変える直しで、写しも撮り直すとき（main を赤にしないため。オーナー 2026-12-23）：直しのコミットだけを仮のブランチ（例 `stream-legend-snap`）に push し（`git push origin <commit>:refs/heads/<ブランチ>`。pre-push の検査は飛ばさない。ci.yml は main への push でだけ動く）、そのブランチで `gh workflow run web-snapshots.yml --ref <ブランチ>` → `gh run download <id> -n replay-snapshots` で別の場所に落とす。今の写しとバイトで比べ、変わるはずの画像だけが変わり、その中でも変わるはずの所だけが変わっていることを確かめてから、その画像だけを直しのコミットと一緒にして `tools/push.sh` で main へ push する。終わったら仮のブランチを消す（`git push origin --delete <ブランチ>`。自分が作ったものと確かめてから）
 - 試験用の牌譜（`web/apps/replay/public/fixtures`）の作り直し：`cargo run --release -p mj-py --example replay_fixtures -- web/apps/replay/public/fixtures`（mj-py の自己対戦・RuleBot 同士・その公開情報版・注釈）
 
 ### 自己対戦の速さ
