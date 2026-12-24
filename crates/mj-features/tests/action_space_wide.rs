@@ -6,6 +6,9 @@
 //!    （出るかどうかは 2 万局でも 1 回前後の運で決まる行動があり、合否に使うと落ち方がぶれる。2026-12-20 の nightly。オーナー 2026-12-21）
 //! 4. 広い卓かの判定と、番号のないルールを見つけること
 
+#[path = "../../mj-core/tests/common/fever.rs"]
+mod fever;
+
 use mj_bots::RuleBot;
 use mj_core::action::Action;
 use mj_core::game::{Game, WallSource};
@@ -408,4 +411,81 @@ fn rules_with_actions_outside_the_table_are_found() {
         "[tiles.red_sevens]\nm = 0\np = 1\ns = 0",
     );
     assert!(v.contains(&"chi:6p,7pr".to_string()) && v.contains(&"pon:7pr,7p".to_string()));
+}
+
+/// フィーバーの卓で、4 回ポンした後の手が抜きドラの牌だけになる局（オーナー 2026-12-25 の panic の再現）。
+/// 席 1 は 2p・4p・6s・東をポンし、残りが `last`（2 枚）。フィーバーは `kita.after_pon = false` なので抜けず、ほかに切れる牌がないので、
+/// エンジン（kyoku.rs の `nuki_discard_filter`）は切れない抜きドラの牌の手出しを許す
+fn four_pons_then_only_nuki(last: &str) -> Kyoku {
+    // 本物のプリセットの決まり（抜きドラの牌は切れない・ポンの後に抜けない）が、手で組む山（mj-core の tests/common/fever.rs）でも同じこと
+    let real = presets::fever_sanma();
+    assert!(!real.kita.discardable && !real.kita.after_pon);
+    let rules = fever::fever_preset();
+    assert!(!rules.kita.discardable && !rules.kita.after_pon);
+    let hand1 = format!("2p 2p 4p 4p 6s 6s E E {last} 9s 9s 9s");
+    let mut k = fever::Setup::new(
+        rules,
+        [
+            "2p 3p 3p 6p 8p 1s 2s 3s 4s S S W W",
+            hand1.as_str(),
+            "4p 6s E 1p 1p 9p 2s 3s 4s 8s 8s F F",
+        ],
+    )
+    .draws("9p 1s 1s 8p")
+    .kyoku();
+    act(&mut k, 0, "dahai:2p");
+    act(&mut k, 1, "pon:2p,2p");
+    act(&mut k, 1, "dahai:9s");
+    for t in ["4p", "6s", "E"] {
+        act(&mut k, 2, &format!("dahai:{t}"));
+        act(&mut k, 1, &format!("pon:{t},{t}"));
+        if t != "E" {
+            act(&mut k, 1, "dahai:9s");
+        }
+    }
+    k
+}
+
+fn seat1_choices(k: &Kyoku) -> Vec<Action> {
+    k.decisions()
+        .iter()
+        .find(|d| d.seat == 1)
+        .expect("seat 1 decides")
+        .choices
+        .clone()
+}
+
+/// panic の再現（2026-12-24 22:40 の runs/fever1 の `dahai:Fm is not in the action table`）：鳴いた後のフィ萬の手出しには番号がなく、
+/// 選択肢をそのまま合法手マスクにすると落ちる。学習の環境（mj-py の `drop_idless`）は、番号のない手をマスクの前に外す
+#[test]
+fn after_four_pons_fi_discard_has_no_id_and_the_raw_mask_panics() {
+    let k = four_pons_then_only_nuki("Fm 1m");
+    let ch = seat1_choices(&k);
+    let names: Vec<String> = ch.iter().map(|a| a.to_string()).collect();
+    assert_eq!(names, ["dahai:1m", "dahai:Fm"], "{names:?}");
+    assert!(wide_action_to_id(&ch[0]).is_some());
+    assert!(wide_action_to_id(&ch[1]).is_none());
+    let raw = std::panic::catch_unwind(|| wide_legal_mask(&ch));
+    assert!(raw.is_err(), "the raw mask should panic on dahai:Fm");
+    // 番号のある手だけなら落ちない
+    let keep: Vec<Action> = ch
+        .iter()
+        .copied()
+        .filter(|a| wide_action_to_id(a).is_some())
+        .collect();
+    let m = wide_legal_mask(&keep);
+    assert_eq!(m.iter().filter(|&&x| x).count(), 1);
+    // 全部が番号のない手の局（フィ萬・バ萬）
+    let k2 = four_pons_then_only_nuki("Fm Bm");
+    let ch2 = seat1_choices(&k2);
+    let names2: Vec<String> = ch2.iter().map(|a| a.to_string()).collect();
+    assert_eq!(names2.len(), 2, "{names2:?}");
+    assert!(
+        names2.contains(&"dahai:Fm".to_string()) && names2.contains(&"dahai:Bm".to_string()),
+        "{names2:?}"
+    );
+    assert!(
+        ch2.iter().all(|a| wide_action_to_id(a).is_none()),
+        "{names2:?}"
+    );
 }

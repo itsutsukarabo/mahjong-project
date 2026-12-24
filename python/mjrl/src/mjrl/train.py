@@ -46,6 +46,10 @@ from .stats import Accum, JsonlLog, read_jsonl
 from .timing import Gpu, GpuSampler, Timer
 
 
+# 広い卓の番号のない合法手の数え（mj_py.VecEnv.idless_totals の順。オーナー 2026-12-25、案 2）
+IDLESS_KEYS = ("dropped_decisions", "dropped_actions", "auto_played")
+
+
 def build_model(cfg: Config, dims: Dims, dev: torch.device) -> MjModel:
     return MjModel(cfg.model, dims).to(dev)
 
@@ -188,6 +192,9 @@ class Trainer:
         self.elapsed = 0.0
         self.totals = {"games": 0, "kyokus": 0, "decisions": 0, "train_rows": 0}
         self.overflow_total = 0
+        # 広い卓の番号のない合法手（オーナー 2026-12-25、案 2。mj_py.VecEnv.idless_totals）：累計（再開をまたぐ）と、env の前に読んだ値
+        self.idless_total = dict.fromkeys(IDLESS_KEYS, 0)
+        self.idless_seen = (0, 0, 0)
         self.stage = cfg.reward.stage
         first_game_index = 0
         ck = checkpoint.latest(run_dir / "ckpt") if resume else None
@@ -248,6 +255,7 @@ class Trainer:
         self.elapsed = s["elapsed"]
         self.totals = s["totals"]
         self.overflow_total = s["overflow_total"]
+        self.idless_total = {k: int(s.get("idless_total", {}).get(k, 0)) for k in IDLESS_KEYS}
         self.stage = s["stage"]
         self.stats_log.truncate(s["stats_lines"])
         self.events_log.truncate(s["events_lines"])
@@ -307,6 +315,7 @@ class Trainer:
             **({"picks_lines": self.picks_log.lines()} if self.cfg.recheck.record_picks else {}),
             "totals": self.totals,
             "overflow_total": self.overflow_total,
+            "idless_total": self.idless_total,
             "elapsed": self.elapsed,
             "stage": self.stage,
             **({"stage_name": self.cfg.reward.stage_name} if self.cfg.reward.stage_name else {}),
@@ -373,6 +382,17 @@ class Trainer:
         if u % c.ckpt.every == 0:
             self.save()
 
+    def take_idless(self, env) -> dict:
+        """この更新の間に、番号のない手を外した判断・外した手・方策に渡さずに打った判断の数と、その累計（stats.jsonl の `idless`）"""
+        now = tuple(int(x) for x in getattr(env, "idless_totals", (0, 0, 0)))
+        if any(a < b for a, b in zip(now, self.idless_seen)):
+            self.idless_seen = (0, 0, 0)  # 集めの env を作り直した（累計が 0 から）
+        d = {k: n - p for k, n, p in zip(IDLESS_KEYS, now, self.idless_seen)}
+        self.idless_seen = now
+        for k in IDLESS_KEYS:
+            self.idless_total[k] += d[k]
+        return {**d, "total": dict(self.idless_total)}
+
     def step(self) -> dict:
         c = self.cfg
         t0 = time.perf_counter()
@@ -429,6 +449,7 @@ class Trainer:
         self.totals["decisions"] += decs
         self.totals["train_rows"] += int(train.sum())
         self.overflow_total = col.env.overflow_total
+        idless = self.take_idless(col.env)
         play = self.accum.take()
         timing = self.timer.take()
         timing["total"] = el
@@ -442,6 +463,7 @@ class Trainer:
             "next_game_index": col.env.next_game_index,
             "events_overflow_total": self.overflow_total,
             "events_overflow_finished_rows": col.overflow_rows,
+            "idless": idless,
             "reward": {
                 "terminal_mean_latest": take_terminal(col),
                 "terminal_by_outcome": take_terminal_by_cat(col),

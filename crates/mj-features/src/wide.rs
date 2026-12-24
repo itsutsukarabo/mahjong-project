@@ -165,6 +165,9 @@ pub fn wide_legal_mask(choices: &[Action]) -> Vec<bool> {
 /// このルールで選択肢に出うるのに、番号のない行動（空なら学習の環境で使える）。
 /// 例：赤 7 がふつうの 7 と混ざる（`pon:7pr,7p`）、虹 7 が 2 枚以上、赤 7 のあるチー、フィ萬を切れる。
 /// 断るのは mj-py だけ：画面の対局は番号を使わず、全部のルールで遊べる（FEVER_RULES_PLAN §21.1）
+/// 数えない例外（2026-12-25）：`kita.discardable = false` でも、鳴いた後に抜けず、ほかに切れる牌がなければエンジンは抜きドラの牌の手出しを許す
+/// （mj-core の `nuki_discard_filter`）。フィーバーではフィ萬・バ萬の手出しがそれで、番号がない（runs/fever1 の 2026-12-24 22:40 の panic）。
+/// 学習の環境（mj-py の `env::drop_idless`）が判断の選択肢から外して数える。ここでは数えない（このルールを断らないため）
 pub fn actions_without_id(rules: &Rules) -> Vec<Action> {
     let all = tile_multiset(&rules.tiles);
     let nukidora = rules.kita.mode == KitaMode::Nukidora;

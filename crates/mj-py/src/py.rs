@@ -856,6 +856,13 @@ impl VecEnv {
         self.inner.overflow_total()
     }
 
+    /// 広い卓の番号のない合法手の累計（オーナー 2026-12-25、案 2。`env::IdlessCounts`）：
+    /// (外した判断の数, 外した手の数, 方策に渡さずに一番小さい手を打った判断の数)。広くない卓は (0, 0, 0)
+    #[getter]
+    fn idless_totals(&self) -> (u64, u64, u64) {
+        self.inner.idless_totals()
+    }
+
     /// 次に始める対局の通し番号（チェックポイントに保存し、再開のとき `first_game_index` に渡す）
     #[getter]
     fn next_game_index(&self) -> u64 {

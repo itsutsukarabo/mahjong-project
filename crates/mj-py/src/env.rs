@@ -24,6 +24,7 @@ use mj_features::{ActionId, action_to_id, id_to_action};
 use rayon::prelude::*;
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// 時間の内訳（秒の累計、壁時計）：局の進行（行動の検査・`Game::step`・ボット・新しい対局）、観測づくり、行列への詰め直し
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -751,6 +752,8 @@ pub struct VecEnv {
     schedule_pos: usize,
     /// これまでにイベント列が上限を超えた行の数（D-045：学習の統計に残す）
     overflow_total: u64,
+    /// 広い卓の番号のない合法手の数え（[`IdlessCounts`]）
+    idless: IdlessCounts,
     /// 時間の内訳（秒の累計）
     timing: Timing,
     /// 作った時点でボットだけで終わった対局（最初の `observe` で返す）
@@ -894,6 +897,7 @@ impl VecEnv {
             next_game_index: cfg.first_game_index,
             schedule_pos: 0,
             overflow_total: 0,
+            idless: IdlessCounts::default(),
             startup_finished: Vec::new(),
             branches_made: 0,
             branch_finished: Vec::new(),
@@ -1034,6 +1038,16 @@ impl VecEnv {
 
     pub fn overflow_total(&self) -> u64 {
         self.overflow_total
+    }
+
+    /// 広い卓の番号のない合法手の累計（[`IdlessCounts`]）：(外した判断の数, 外した手の数, 方策に渡さずに先頭を打った判断の数)
+    pub fn idless_totals(&self) -> (u64, u64, u64) {
+        let c = &self.idless;
+        (
+            c.dropped_decisions.load(Ordering::Relaxed),
+            c.dropped_actions.load(Ordering::Relaxed),
+            c.auto_played.load(Ordering::Relaxed),
+        )
     }
 
     /// 次に始める対局の通し番号（チェックポイントに保存し、再開のとき `first_game_index` に渡す）
@@ -1201,7 +1215,12 @@ impl VecEnv {
                     acts.sort_by_key(|a| a.0);
                     t.game.step(&acts).expect("checked legal");
                     record_kyoku_ends(&mut t, false, self.cfg.rules.table.num_players);
-                    if let Some(f) = settle(&self.cfg, &self.rules_key, &mut t) {
+                    if let Some(f) = settle(
+                        &self.cfg,
+                        &self.rules_key,
+                        self.wide.then_some(&self.idless),
+                        &mut t,
+                    ) {
                         self.branch_finished.push(f);
                         made += 1;
                         continue;
@@ -1448,6 +1467,7 @@ impl VecEnv {
         }
         let cfg = &self.cfg;
         let key = &self.rules_key;
+        let idless = self.wide.then_some(&self.idless);
         let mut finished: Vec<Finished> = self.pool.install(|| {
             self.tables
                 .par_iter_mut()
@@ -1466,7 +1486,7 @@ impl VecEnv {
                     acts.sort_by_key(|a| a.0);
                     t.game.step(&acts).expect("checked legal");
                     record_kyoku_ends(t, false, cfg.rules.table.num_players);
-                    settle(cfg, key, t)
+                    settle(cfg, key, idless, t)
                 })
                 .collect()
         });
@@ -1554,13 +1574,14 @@ impl VecEnv {
             }
             let cfg = &self.cfg;
             let key = &self.rules_key;
+            let idless = self.wide.then_some(&self.idless);
             let fin: Vec<Finished> = self.pool.install(|| {
                 self.tables
                     .par_iter_mut()
                     .filter(|t| t.fresh)
                     .filter_map(|t| {
                         t.fresh = false;
-                        settle(cfg, key, t)
+                        settle(cfg, key, idless, t)
                     })
                     .collect()
             });
@@ -1779,7 +1800,48 @@ impl VecEnv {
 
 /// 対局を Python の判断が要るところまで進める：ボットの席だけの場はその場で進め、ボットとそれ以外が混じる場は
 /// ボットの行動を取っておく。対局が終わったら結果を返し、新しい対局を待つ印を付ける
-fn settle(cfg: &EnvConfig, key: &str, t: &mut Table) -> Option<Finished> {
+/// 広い卓（フィーバー）の、行動の番号の表にない合法手の数え（オーナー 2026-12-25、案 2）。エンジンの `nuki_discard_filter`
+/// （kyoku.rs）は、鳴いた後に抜けず、ほかに切れる牌がないとき、切れない抜きドラの牌（フィ萬・バ萬）の手出しを許す。その手には番号がない
+/// （`mj_features::wide` の表）。番号のない手は判断の選択肢から外し、番号のある手がなければ方策に渡さずに一番小さい手（`Action` の順）を打つ。
+/// 天鳳三麻・雀魂三麻（広くない卓）は数えない・外さない（`None` を渡す）
+#[derive(Debug, Default)]
+pub struct IdlessCounts {
+    /// 番号のない手を外した判断の数（外した後も番号のある手が残り、方策に渡した）
+    pub dropped_decisions: AtomicU64,
+    /// 外した手の数（上の判断の中の、番号のない手の数）
+    pub dropped_actions: AtomicU64,
+    /// 選択肢が全部番号のない手で、方策に渡さずに一番小さい手を打った判断の数
+    pub auto_played: AtomicU64,
+}
+
+/// 判断の選択肢から番号のない手を外す（[`IdlessCounts`]）。`None` なら外さない。全部が番号のない手なら `Err(打つ手)`
+fn drop_idless(idless: Option<&IdlessCounts>, choices: &[Action]) -> Result<Vec<Action>, Action> {
+    let Some(c) = idless else {
+        return Ok(choices.to_vec());
+    };
+    let keep: Vec<Action> = choices
+        .iter()
+        .filter(|a| wide_action_to_id(a).is_some())
+        .copied()
+        .collect();
+    if keep.is_empty() {
+        c.auto_played.fetch_add(1, Ordering::Relaxed);
+        return Err(*choices.iter().min().expect("a decision has choices"));
+    }
+    if keep.len() < choices.len() {
+        c.dropped_decisions.fetch_add(1, Ordering::Relaxed);
+        c.dropped_actions
+            .fetch_add((choices.len() - keep.len()) as u64, Ordering::Relaxed);
+    }
+    Ok(keep)
+}
+
+fn settle(
+    cfg: &EnvConfig,
+    key: &str,
+    idless: Option<&IdlessCounts>,
+    t: &mut Table,
+) -> Option<Finished> {
     loop {
         // 半荘の枝分かれの卓（③）：枝分かれした局が終わったら、対局が続いていてもそこで終える（1 局戦は終局と同じ）
         if let Some(br) = t.branch
@@ -1857,11 +1919,14 @@ fn settle(cfg: &EnvConfig, key: &str, t: &mut Table) -> Option<Finished> {
                 }
                 bot_actions.push((d.seat, a));
             } else {
-                pending.push(Pending {
-                    decision_id: 0,
-                    seat: d.seat,
-                    choices: d.choices.clone(),
-                });
+                match drop_idless(idless, &d.choices) {
+                    Ok(choices) => pending.push(Pending {
+                        decision_id: 0,
+                        seat: d.seat,
+                        choices,
+                    }),
+                    Err(a) => bot_actions.push((d.seat, a)),
+                }
             }
         }
         if pending.is_empty() {
@@ -2863,5 +2928,75 @@ mod tests {
             "fever tables: {} games, wide ids chosen {wide_chosen}, fever multi-win seen {saw_fever_win}",
             finished.len()
         );
+    }
+
+    /// 番号のない手の外し（オーナー 2026-12-25、案 2）：4 回ポンした後の手が抜きドラの牌だけになる局（mj-features の
+    /// tests/action_space_wide.rs の `four_pons_then_only_nuki` と同じ山）。1m とフィ萬なら 1m だけを残し、フィ萬とバ萬なら方策に渡さずに
+    /// 一番小さい手を打つ。広くない卓（`None`）は何も変えない
+    #[test]
+    fn idless_choices_are_dropped_or_auto_played_and_counted() {
+        #[path = "../../../../mj-core/tests/common/fever.rs"]
+        mod fever;
+        use mj_core::scenario::act;
+        use mj_features::wide::wide_legal_mask;
+        let scene = |last: &str| -> Vec<Action> {
+            let hand1 = format!("2p 2p 4p 4p 6s 6s E E {last} 9s 9s 9s");
+            let mut k = fever::Setup::new(
+                fever::fever_preset(),
+                [
+                    "2p 3p 3p 6p 8p 1s 2s 3s 4s S S W W",
+                    hand1.as_str(),
+                    "4p 6s E 1p 1p 9p 2s 3s 4s 8s 8s F F",
+                ],
+            )
+            .draws("9p 1s 1s 8p")
+            .kyoku();
+            act(&mut k, 0, "dahai:2p");
+            act(&mut k, 1, "pon:2p,2p");
+            act(&mut k, 1, "dahai:9s");
+            for t in ["4p", "6s", "E"] {
+                act(&mut k, 2, &format!("dahai:{t}"));
+                act(&mut k, 1, &format!("pon:{t},{t}"));
+                if t != "E" {
+                    act(&mut k, 1, "dahai:9s");
+                }
+            }
+            let d = k
+                .decisions()
+                .iter()
+                .find(|d| d.seat == 1)
+                .expect("seat 1")
+                .clone();
+            d.choices
+        };
+        let a: Action = "dahai:1m".parse().unwrap();
+        let fi: Action = "dahai:Fm".parse().unwrap();
+        let ba: Action = "dahai:Bm".parse().unwrap();
+        let c = IdlessCounts::default();
+        let mixed = scene("Fm 1m");
+        assert_eq!(mixed, vec![a, fi]);
+        // 広くない卓の形（None）：そのまま
+        assert_eq!(drop_idless(None, &mixed), Ok(mixed.clone()));
+        let kept = drop_idless(Some(&c), &mixed).expect("1m has an id");
+        assert_eq!(kept, vec![a]);
+        let m = wide_legal_mask(&kept);
+        assert_eq!(m.iter().filter(|&&x| x).count(), 1);
+        let only = scene("Fm Bm");
+        assert_eq!(only.len(), 2);
+        assert!(only.contains(&fi) && only.contains(&ba));
+        let first = *only.iter().min().unwrap();
+        assert_eq!(drop_idless(Some(&c), &only), Err(first));
+        let got = |x: &AtomicU64| x.load(Ordering::Relaxed);
+        assert_eq!(
+            (
+                got(&c.dropped_decisions),
+                got(&c.dropped_actions),
+                got(&c.auto_played)
+            ),
+            (1, 1, 1)
+        );
+        // 番号のある手だけの判断は数えない
+        assert_eq!(drop_idless(Some(&c), &kept), Ok(kept.clone()));
+        assert_eq!(got(&c.dropped_decisions), 1);
     }
 }
