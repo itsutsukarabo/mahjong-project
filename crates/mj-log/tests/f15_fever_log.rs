@@ -108,6 +108,7 @@ struct Seen {
     declared: u32,
     plain_reach: u32,
     ronned: u32,
+    sticks_without_points: u32,
 }
 
 #[test]
@@ -135,6 +136,7 @@ fn fever_logs_are_v09_and_replay_strictly() {
         check_fields(&log, seed, &mut seen);
         check_views(&log, seed);
         check_drawn(&log, &format!("seed {seed}"), &mut seen);
+        check_points(&log, seed, &mut seen);
     }
     eprintln!("{seen:?}");
     let s = &seen;
@@ -157,6 +159,7 @@ fn fever_logs_are_v09_and_replay_strictly() {
         s.declared,
         s.plain_reach,
         s.ronned,
+        s.sticks_without_points,
     ] {
         assert!(n > 0, "{s:?}");
     }
@@ -342,6 +345,43 @@ fn check_fields(log: &[Value], seed: u64, seen: &mut Seen) {
                         seen.paid_bonus += 1;
                     }
                 }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// 牌譜だけから点を追う（LOG_FORMAT §4.7：`kyotaku` は供託の棒の本数で、点は 本数 × `points.riichi_deposit`）。
+/// フィーバー三麻は供託 0 点なので、立直で本数が増えても点は動かない（案 B、オーナー 2026-12-25、FEVER_RULES_PLAN §12.1g）
+fn check_points(log: &[Value], seed: u64, seen: &mut Seen) {
+    let points = &log[0]["rules"]["points"];
+    let dep = points["riichi_deposit"].as_i64().unwrap();
+    let starting = points["starting"].as_i64().unwrap();
+    let (mut scores, mut raked) = (Vec::new(), 0i64);
+    for (i, e) in log.iter().enumerate() {
+        let at = format!("seed {seed} line {i}");
+        match e["type"].as_str().unwrap() {
+            "kyoku_start" => scores = ints(&e["scores"]),
+            "reach_accepted" => {
+                scores[e["actor"].as_u64().unwrap() as usize] -= dep;
+                assert_eq!(ints(&e["scores"]), scores, "{at}");
+            }
+            "hora" | "ryukyoku" => {
+                for (s, d) in scores.iter_mut().zip(ints(&e["deltas"])) {
+                    *s += d;
+                }
+            }
+            "kyoku_end" => {
+                let rake = e.get("rake").map_or_else(Vec::new, ints);
+                for (s, r) in scores.iter_mut().zip(&rake) {
+                    *s -= r;
+                }
+                raked += rake.iter().sum::<i64>();
+                assert_eq!(ints(&e["scores"]), scores, "{at}");
+                let sticks = e["kyotaku"].as_i64().unwrap();
+                let total: i64 = scores.iter().sum::<i64>() + sticks * dep + raked;
+                assert_eq!(total, starting * scores.len() as i64, "{at}");
+                seen.sticks_without_points += u32::from(sticks > 0 && dep == 0);
             }
             _ => {}
         }

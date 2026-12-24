@@ -100,7 +100,8 @@ fn han_linear_logs_have_rake_and_fu_zero() {
                         .iter()
                         .map(|x| x.as_i64().unwrap())
                         .sum();
-                    let kyotaku = e["kyotaku"].as_i64().unwrap() * 1000;
+                    let kyotaku =
+                        e["kyotaku"].as_i64().unwrap() * i64::from(rules.points.riichi_deposit);
                     assert_eq!(scores + kyotaku + paid, i64::from(total), "seed {seed}");
                 }
                 _ => {}

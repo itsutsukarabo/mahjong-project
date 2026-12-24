@@ -81,6 +81,12 @@ fn the_settlement_is_the_score_after_the_rake() {
         let (mut sum, mut n, mut last) = ([0i32; 3], 0, None);
         for e in kyokus[0] {
             let deltas = match e {
+                // 供託は 0 点：立直が成り立っても、点は動かない（本数は増える。案 B、オーナー 2026-12-25、FEVER_RULES_PLAN §12.1g）
+                Event::ReachAccepted { scores, .. } => {
+                    let now: Vec<i32> = sum.iter().map(|d| rules.points.starting + d).collect();
+                    assert_eq!(scores, &now, "seed {seed}: 立直で点が動いた");
+                    continue;
+                }
                 Event::Hora(h) => {
                     n += 1;
                     &h.deltas
@@ -105,6 +111,14 @@ fn the_settlement_is_the_score_after_the_rake() {
         assert_eq!(end.settlement, k.scores, "seed {seed}");
         assert_eq!(end.scores, k.scores, "seed {seed}");
         assert_eq!(k.scores, sum, "seed {seed}");
+        // 点数の合計の式（LOG_FORMAT §4）：scores の合計 ＋ 本数 × riichi_deposit ＋ レーキ ＝ 持ち点 × 人数
+        assert_eq!(
+            k.scores.iter().sum::<i32>()
+                + k.kyotaku as i32 * rules.points.riichi_deposit
+                + rake.iter().sum::<i32>(),
+            rules.points.starting * 3,
+            "seed {seed}"
+        );
         assert_eq!(
             end.settlement.iter().sum::<i32>(),
             -rake.iter().sum::<i32>(),
