@@ -1,27 +1,24 @@
-# フィーバーの②（CURRICULUM_V2 §17.7、オーナー 2026-12-21・12-23）の設定の下書き（2026-12-23、学習のセッション。この設定ではまだ学習を回さない）。
-# 数が決まっていない所は "未決"（文字のまま）。"未決" が 1 つでも残っていると、読み込み（mjrl.config.from_dict）が鍵の名前を挙げて落ちる。
+# フィーバーの②（CURRICULUM_V2 §17.7、オーナー 2026-12-21・12-23）の設定（2026-12-23 の下書きに、オーナー 2026-12-25 の決定を入れた。始めるのはオーナーが 12-25 の報告を見てから）。
+# 数が決まっていない所は "未決"（文字のまま）と書き、"未決" が 1 つでも残っていると、読み込み（mjrl.config.from_dict）が鍵の名前を挙げて落ちる形だった。
 # 決まっている所：卓は フィーバー三麻・1 局戦・0 点から（フィーバーの① と同じ）、報酬は reward.stage "f2"（レーキの後の点の差 ÷ score_scale、log をかけない。§17.7 の 1）、
 # 卓の env.reward は "none"（§17.7 の 3）、プールは最初から active_k 3（§17.7）、評価は柱の形（§17.8）。
-# ［案あり］の所は、オーナーが決めていない値を前の段と同じ形にしたもの（フィーバーの② を始める前にオーナーが決める。オーナー 2026-12-24）。
-# 未決の一覧（値は "未決"、読み込みで落ちる）：stop_at_update・init_from・ppo.value_only_updates・ppo.lr_final・ppo.total_updates・ppo.kl_band・ppo.clip_band・
-#   reward.score_scale・eval.p1_walls・eval.p1_start・eval.p2_walls・eval.p2_opponents・eval.p2_points・eval.p2_eps（14 か所）
-# 案ありの一覧（値は入っている。読み込みでは落ちない）：ppo.ent_coef・ppo.ent_coef_final（0.0003 一定、§13.5）・eval.ema_decay（0.95、§13.6）・pool.latest_frac（0.5、§13.2）・model.delta_scale（20、§17.8.16）
+# 未決の一覧：なし（オーナー 2026-12-25 に全部決まった。値と根拠はそれぞれの鍵の上の注。KL・クリップの帯だけは u71 の後に --set で入れ直す）
+# 案ありだったもの（ppo.ent_coef・ppo.ent_coef_final 0.0003・eval.ema_decay 0.95・pool.latest_frac 0.5・model.delta_scale 20）：オーナー 2026-12-25 にそのままで決まり
 # 決まった：reward.shanten_coef = 0.0（外す。オーナー 2026-12-24、新② と同じ理由：点そのものが結果の段）
 # 供託の本数（オーナー 2026-12-25、案 B）：エンジンは変えず、本数は今までどおり立直で増える。点は 本数 × riichi_deposit（フィーバーは 0）。観測は ① と同じ
-# ［案あり］model.delta_scale = 20（CURRICULUM_V2 §17.8.16：① の最良の delta の頭はこの単位で学んだ。変えるなら頭の学び直しが要る）
 name = "fever2"
 purpose = """
 フィーバーの②：フィーバー三麻の 1 局戦（0 点から）を、フィーバーの① の最良のモデルから、最新とプールの相手と打つ。
 報酬は 局の報酬 ＝ レーキの後の点の差 ÷ score_scale（reward.stage "f2"、log1p をかけない。CURRICULUM_V2 §17.7 の 1）。卓の env.reward は "none"。
-評価は柱 1・柱 2（§17.8 の形。柱の物差しは学習の報酬と同じ fever_score）。数（割る数・牌山の数・柱の点の数・ε・長さ・学習率の下限・価値だけの期間）は未決
+評価は柱 1・柱 2（§17.8 の形。柱の物差しは学習の報酬と同じ fever_score）。数（割る数 20・柱 1 は 2,000 牌山・柱 2 は 8 点 × 4,000 牌山・ε は sd × 0.02・長さ 1050・学習率 1e-4 → 1e-5・価値だけの 20 更新）はオーナー 2026-12-25
 """
-# 長さ（最長の更新）：未決（§17.7「学習率の下限、段の長さ」）
-stop_at_update = "未決"
+# 長さ（最長の更新）：1050（オーナー 2026-12-25。柱 2 の止め時が先に来ればそこで終わる。③ と同じ形）
+stop_at_update = 1050
 device = "cuda"
 # 新①（11）・新②（12）・新③（13）・フィーバーの①（21）と重ならない値
 seed = 22
-# 出発点：フィーバーの① の最良（EMA の重み、runs/fever1 の門の最良）。① が終わってから入れる（未決）
-init_from = "未決"
+# 出発点：フィーバーの① の最良（u150 の EMA の重み、runs/fever1/best.pt、sha256 4cdad633…5407b。オーナー 2026-12-25）
+init_from = "runs/fever1/best.pt"
 
 [env]
 # フィーバーの① と同じ卓（本物のプリセット、持ち点は 0 から、1 局戦）
@@ -35,8 +32,9 @@ reward = "none"
 
 [model]
 # フィーバーの① と同じ形（出発点の重みと同じでないと読めない）
-# ［案あり］局の点の移動の予測の単位（CURRICULUM_V2 §17.8.16、① の u83 から 20）
+# 局の点の移動の予測の単位（CURRICULUM_V2 §17.8.16、① の u83 から 20。オーナー 2026-12-25 に決まり）。delta_rules は割る数の読み方のルール（env.rules と同じ）
 delta_scale = 20.0
+delta_rules = "fever-sanma"
 layers = 4
 d_model = 256
 heads = 8
@@ -69,36 +67,38 @@ gamma = 0.995
 lam = 0.95
 clip = 0.2
 call_ent_coef = 0.0
-# 価値だけの期間（§8.1 の 4：報酬が変わる段。フィーバーの① の f1 から f2 に変わる）：未決（§17.7）
-value_only_updates = "未決"
-# §8.1 の 1：前の重みから 1e-4。下限と、下げきる所（予定の長さ）は未決（§17.7）
+# 価値だけの期間（§8.1 の 4：報酬が変わる段。フィーバーの① の f1 から f2 に変わる）：20（オーナー 2026-12-25）
+value_only_updates = 20
+# §8.1 の 1：前の重みから 1e-4 → 1e-5（オーナー 2026-12-25）。予定の長さ 240 は価値だけの期間を含めない方策の更新の数（3/4 の 180 ＋ 価値だけの 20 ＝ u200 で下げきる。新③ と同じ形）
 schedule_form = "warmup_floor"
 lr = 1e-4
-lr_final = "未決"
+lr_final = 1e-5
 warmup_updates = 10
-total_updates = "未決"
+total_updates = 240
 decay_frac = 0.75
-# ［案あり］§13.5（③ 以降は 0.0003 一定）と同じ。フィーバーの② に当てるかはオーナーが始める前に決める
+# §13.5（③ 以降は 0.0003 一定）と同じ（オーナー 2026-12-25 に決まり。エントロピーは更新ごとに stats の train.entropy に残る）
 ent_coef = 0.0003
 ent_coef_final = 0.0003
 ent_hold = 0
 ent_decay_end = 0
-# §8.1：新しい段の設定（報酬・相手）が前と違うので、最初の 1 本の値で帯を見直す。今はない（未決）
-kl_band = "未決"
-clip_band = "未決"
+# §8.1：新しい段の設定（報酬・相手）が前と違うので、最初の 1 本の値で帯を見直す（オーナー 2026-12-25）。u71 までは仮の広い値。
+# 方策の更新の 10〜50（価値だけの 20 の後 ＝ stats の update 31〜71）の実測の 最小の 1/2〜最大の 2 倍 で作り直し、--set で入れ直す（式は変えない）
+kl_band = [0.0, 1.0]
+clip_band = [0.0, 1.0]
 band_from = 10
 band_to = 50
 
 [reward]
 stage = "f2"
 stage_name = "フィーバーの②"
-# §17.7 の 2：割る数は FEVER_RULES_PLAN §4.4 の案 R1（フィーバーの① の最良の自己対戦で、和了した局のレーキの後の点の差の中央値など）で、① の後に測って決める
-score_scale = "未決"
+# §17.7 の 2：割る数は FEVER_RULES_PLAN §4.4 の案 R1。① の最良（u150 の EMA）の自己対戦 6,000 局で、和了者のレーキの後の点の差の中央値 17・p90 46・p99 132
+# （runs/fever1/fever2_r1.json、2026-12-25）。20（オーナー 2026-12-25）
+score_scale = 20.0
 # シャンテンの形の報酬：外す（オーナー 2026-12-24。新② と同じ理由：点そのものが結果の段。from_dict は f2 でこの鍵を書くことを求める）
 shanten_coef = 0.0
 
 [pool]
-# §17.7：プールは最初から active_k 3。［案あり］ほかは新③ と同じ形（最新 50%・過去 50%、§13.2）
+# §17.7：プールは最初から active_k 3。最新 50%・過去 50%（§13.2、オーナー 2026-12-25 に決まり）
 self_only = false
 latest_frac = 0.5
 n = 10
@@ -133,30 +133,36 @@ consecutive = 2
 
 [eval]
 every = 25
-# ［案あり］§13.6（③ 以降 0.95）と同じ。オーナーが始める前に決める
+# §13.6（③ 以降 0.95）と同じ（オーナー 2026-12-25 に決まり）
 ema_decay = 0.95
+# D-117 の頭ごとの数え始め（オーナー 2026-12-25）：価値の頭は報酬が f1 から f2 に変わるので u50 から数える（ほかの頭は今までどおり始めから）
+heads_start = { value = 50 }
 memorials = 0
 gate = ""
 scheme = "pillars"
 stop_training_on_gate = false
-# 柱 1：25 更新ごと、前の採用と最新と相手 X。牌山の数は未決（最初の評価の sd で決める形、§17.8.4）
+# 柱 1：25 更新ごと、前の採用と最新と相手 X。2,000 牌山（オーナー 2026-12-25。① の門と同じ見分けの強さ δ ＝ sd × 0.065 で約 1,855）。最初の評価の sd を報告する
 p1_every = 25
-p1_walls = "未決"
+p1_walls = 2000
 # 種の名前空間（新③ の 50,900,001・55,900,001 と重ならない）
 p1_seed = 60_900_001
 p1_versions_every = 25
-# 最初の採用は出発点（フィーバーの① の最良）。未決（init_from と同じ）
-p1_start = "未決"
+# 最初の採用は出発点（フィーバーの① の最良、init_from と同じ）
+p1_start = "runs/fever1/best.pt"
 p1_start_update = 0
-# 柱 2：相手（フィーバーの① の snap のどれか）・牌山の数・点の数・ε は未決。span は今の 200 のまま
+# 柱 2（オーナー 2026-12-25：粘る形。最後の段なので最強を狙う、§17.7）：50 更新ごと、相手ごとに 4,000 牌山、点の数 8（最初に判断できるのは u400）、span は今の 200 のまま。
+# 相手は ① の u150（出発点と同じ重み：best.pt と snap_u0000150.pt は全部の重みが同じ）・u100・u200・u240 と RuleBot
 p2_every = 50
-p2_walls = "未決"
+p2_walls = 4000
 p2_seed = 65_900_001
-p2_opponents = ["未決"]
+p2_opponents = ["f1_u150=runs/fever1/models/snap_u0000150.pt", "f1_u100=runs/fever1/models/snap_u0000100.pt",
+  "f1_u200=runs/fever1/models/snap_u0000200.pt", "f1_u240=runs/fever1/models/snap_u0000240.pt"]
 p2_rulebot = true
-p2_points = "未決"
+p2_points = 8
 p2_span = 200
-p2_eps = "未決"
+# ε ＝ sd × 0.02 ÷ score_scale（オーナー 2026-12-25）。sd は combos の 9.82 点（① の u150 の EMA を u100・u125・u175・u200 と 1,000 牌山で比べた、
+# 相手 4 つの sd_per_wall の平均 9.8232。runs/fever1/fever2_combos.json）：9.8232 × 0.02 ÷ 20 ＝ 0.009823。最初の柱 2 で sd を測り直して報告する（ε は変えない）
+p2_eps = 0.009823
 p3_after = 2
 light_every = 0
 predict_games = 400
@@ -190,7 +196,8 @@ coef = 1.0
 max_per_step = 16
 
 [gpu]
-memory_fraction = 0.39
+# ① は 0.39 で落ち、0.45 で続けた（runs/fever1、オーナー 2026-12-25）。② でもメモリの見張り（90% の線）を回す
+memory_fraction = 0.45
 eval_memory_fraction = 0.1
 alloc_conf = "expandable_segments:True"
 grad_checkpoint = true
