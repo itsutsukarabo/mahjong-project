@@ -315,8 +315,8 @@ def audit_model(model, cfg, games: int, seed: int, dev, mode: str) -> dict:
         rows, aa = pd["rows"].cpu().numpy(), pd["acts"].cpu().numpy()
         di = torch.sigmoid(pd["b"]["deal_in"].float()).cpu().numpy()
         wn = torch.softmax(pd["b"]["winner"].float(), -1).cpu().numpy()
-        dl = pd["b"]["delta"].float().cpu().numpy() * 10000.0
-        dg = pd["b"]["delta_given_winner"].float().cpu().numpy() * 10000.0
+        dl = pd["b"]["delta"].float().cpu().numpy() * pd.get("delta_scale", 10000.0)
+        dg = pd["b"]["delta_given_winner"].float().cpu().numpy() * pd.get("delta_scale", 10000.0)
         k = n - 1
         sh = torch.softmax(out_.shanten[:, :k].float(), -1).cpu().numpy()
         tp = torch.sigmoid(out_.tenpai[:, :k].float()).cpu().numpy()

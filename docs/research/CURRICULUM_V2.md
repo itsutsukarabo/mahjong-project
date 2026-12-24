@@ -976,6 +976,27 @@
   - GPU で区切ると値が変わる（4,096 行で 1,024 行ずつ：logits が違う行 4,018、引いた手が変わる行 1・一番の手 5）。区切らない形でも並ぶ行の数で同じくらい変わる（4,096 → 4,000 行で 3,697 行・5・6）。fp32 なら行動は変わらない（2026-12-24、runs/fever1 の u40 の EMA の重み）
   - フィーバーの② の最初の数更新で、メモリの最大と 1 更新の時間を、① の同じくらいの更新と比べて報告する
 
+#### 17.8.16 局の点の移動の予測の単位（model.delta_scale）と、フィーバーの① の u83 からの再開（オーナー 2026-12-24）
+- **元**：フィーバーの① は u83 で D-117 に止められた（STOP「D-117: heads worse than base rate twice at u0000075: ['delta']」、15:27）。段 B の点の移動の予測（delta・delta_log・
+  delta_given_winner・draw_delta）が天鳳の点に合わせて作ってあった：答えを 10000 で割る、供託 1 本を 0.1（1,000 点）とする（predict_v2.py の k0・sticks）、聴牌料は観測の
+  `table_facts[2]`（合計 ÷ points_scale。フィーバーは points_scale 100）をそのまま使う。フィーバーは供託なし（riichi_deposit 0）・聴牌料の合計 10 点なので、決まった分が答えの sd（約 23 点）の 40 倍くらいずれていた
+- **直し**：`model.delta_scale`（既定 10000）を 1 か所に置き、学ぶ値（predict_v2・predict の損失、枝分かれの損失 recheck_train.branch_loss）・D-117 の見張り（heads_check）・注釈（predict.annotation、
+  配信が読む `delta`・`delta_given_winner` は点のまま）・分析（predict_card・predict_monitor・predict_audit・predict_analyze・rank_forecast・rank_contrib）の全部が予測の `delta_scale` を読む。
+  供託 1 本 ＝ ルールの riichi_deposit ÷ delta_scale、聴牌料 ＝ table_facts[2] × points_scale ÷ delta_scale（`predict_v2.delta_units`。ルールは `model.delta_rules`、Config を読む時に env から入れる。
+  欄のない前のモデルのファイルは前の決まった値）。天鳳・雀魂は 0.1・掛けない・10000 で、前のコードと 1 ビットも同じ（テスト test_delta_scale.py、③ の u314 で前のコードと比べて 1,200 行の
+  logits・value・段 B の予測・注釈・損失が 1 ビットも同じ）。フィーバーは 0・5・20
+- **フィーバーの① の値**：u75 の heads_eval の delta の base（答えの分散）5.206e-6 → sd 22.82 点 → 上 1 桁に丸めて **20**（結果を見る前に固定、runs/fever1/CODE_VERSION.md 2026-12-24 18:11）
+- **再開**：u83 の完全なチェックポイントで、方策の項（pred_policy2）の最初の Linear の delta_log の列 5〜7 を、学習の重み・Adam（exp_avg・exp_avg_sq）・EMA の 3 つとも 0 にする（`mjrl.delta_fix`）。
+  ほかの重み・Adam・EMA・プール・乱数・記録は u83 のまま。価値の頭は段 B を読まないので触らない。0 にした後の方策の出力は直す前の u83 と bf16 の揺れの内（1,200 行、logits の差の最大は fp32 で 0.0075・
+  同じコードの fp32 と bf16 の差 0.089、value は同じ、一番の手は全部同じ。学習の重みと EMA の両方）
+  - 設定：`--set model.delta_scale=20 --set "eval.heads_start={delta = 125}"`、ほかは変えない（eval.heads_stop は true のまま）
+  - D-117：delta の頭は直した後の 2 回目の評価（u125）から数える（u125・u150 の 2 回続けて base より悪ければ止める。u100 は記録だけ。`eval.heads_start`）。ほかの頭は今までどおり
+  - 止める決まり（見張り v6・メモリの 90% の線・num_ooms・GPU 13 GB・PC の空き 8 GB）は今までどおり。v6 は基準を取り直す（係数はそのまま）
+  - プールの古いモデル（u83 より前に書いたモデルのファイル）は、保存した設定に delta_rules がないので前の単位で打つ（diagnose.model_from_dict）
+- **フィーバーで点の単位が合わない、学習に効かない所（フィーバーの② の未決の表に足す）**：判断の質（quality.py 139 行）・ばらつき（variance.py 77 行）・再検証の記録（recheck.py 246 行）・
+  立直の枝分かれ（riichi_branch.py 201 行）の 10000 で割る log1p の値、候補のダマ・立直の点の表示（predict_card・yardsticks.py 135 行・comeback_q1.py 355 行、観測の点は ÷ points_scale なのに × 10000 で表示）。
+  どれも学習のプロセス（train・rollout・ppo）からは読まれず、フィーバーの① の評価でも回らない（quality_per_kind 0・predict_card_games 0）。配信の画面にも出ない
+
 #### 17.8.14 ③ の終わり：u300 の柱 2 の止め時、最後の採用 u300（2026-12-23。記録は mahjong-project の runs/new3）
 - 止まり方：u300 の柱 2 で止め時。評価が 22:33:57 に STOP を書いた（`pillar 2 plateau at u300: slope upper 0.0091 < eps 0.0128`）。学習は u314 の終わりで止まった（`ckpt/u0000314.pt`、22:35:31 に終了コード 0）。評価は 22:35:51 に終了コード 0 で終わった。watchdog は `watchdog_end status=done`、学習・評価の入れ直しはともに 0 回。
   見張り v5 は守りに 1 回も当たらず、`end: STOP exists`（22:34:01）で終わった。オーナーの判断（2026-12-23）は、柱 2 の止め時による本当の終わり

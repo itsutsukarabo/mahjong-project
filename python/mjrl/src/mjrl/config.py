@@ -99,6 +99,13 @@ class ModelCfg:
     rules_x3_rules: str = ""
     rules_x3_overrides: str = ""
     rules_x3_keys: list = field(default_factory=list)
+    # CURRICULUM_V2 §17.8.16（オーナー 2026-12-24）：局の点の移動の予測（段 B の delta・delta_log・delta_given_winner・draw_delta）の単位。
+    # 点 ÷ delta_scale で学び、注釈・分析は × delta_scale で点に戻す。供託 1 本の値（riichi_deposit ÷ delta_scale）と聴牌料（観測の
+    # 点 ÷ points_scale → 点 ÷ delta_scale）はルール（delta_rules・delta_overrides。Config を読むときに env から入れる）から決める。
+    # delta_rules が空（この欄の前のモデルのファイル）なら前の決まった値（供託 0.1・聴牌料はそのまま、割る数 10000）
+    delta_scale: float = 10000.0
+    delta_rules: str = ""
+    delta_overrides: str = ""
 
 
 @dataclass
@@ -404,6 +411,9 @@ class EvalCfg:
     heads_stop: bool = True
     # この更新より前の評価は数えない（学び始めの頭は割合だけの予測より悪いのが当たり前）
     heads_stop_from: int = 50
+    # 頭ごとの数え始め（その頭だけ、この更新より前の評価は数えない。記録はする）。CURRICULUM_V2 §17.8.16：フィーバーの① で delta の割り方を
+    # u83 で直したので、delta は直した後の 2 回目の評価（u125）から数える（{delta = 125}）。ない頭は heads_stop_from
+    heads_start: dict = field(default_factory=dict)
     # D-134：評価のたびに予測の通信簿（mjrl.predict_card）を predict_card.jsonl に書く自己対戦の局の数（0 で書かない）と、選ばなかった候補を
     # 複製して打つ判断の数（種類ごと）・繰り返し
     predict_card_games: int = 0
@@ -638,6 +648,11 @@ def from_dict(d: dict[str, Any]) -> Config:
         if cfg.reward.score_scale <= 0:
             raise ValueError(f"reward.score_scale = {cfg.reward.score_scale} must be > 0")
     m = cfg.model
+    if m.delta_scale <= 0:
+        raise ValueError(f"model.delta_scale = {m.delta_scale} must be > 0")
+    if not m.delta_rules:
+        m.delta_rules = cfg.env.rules
+        m.delta_overrides = cfg.env.overrides()
     if m.rules_x3 and not m.rules_x3_rules:
         m.rules_x3_rules = cfg.env.rules
         m.rules_x3_overrides = cfg.env.overrides()

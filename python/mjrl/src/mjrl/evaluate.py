@@ -556,7 +556,7 @@ class Evaluator:
         if not j["heads"]:
             return
         row = {"update": upd, "time": time.time(), **j}
-        bad = should_stop([*hist, row], self.cfg.eval.heads_stop_from)
+        bad = should_stop([*hist, row], self.cfg.eval.heads_stop_from, self.cfg.eval.heads_start)
         row["stop_heads"] = bad
         self.heads_log.append(row)
         if bad and self.cfg.eval.heads_stop and not (self.run / "STOP").exists():

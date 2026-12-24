@@ -31,7 +31,7 @@ def rank_marginals(p_perm: np.ndarray, perm_list: list[tuple[int, ...]], n: int)
 
 
 def forecast_cases(rules: str, overrides: str, start: KState, seat: int, kyotaku_now: int, winner_prob: np.ndarray, dgw: np.ndarray,
-                   draw_delta: np.ndarray, draw_tenpai: np.ndarray, n: int) -> list[tuple[float, dict]]:
+                   draw_delta: np.ndarray, draw_tenpai: np.ndarray, n: int, delta_scale: float = 10000.0) -> list[tuple[float, dict]]:
     """1 つの候補の場合分け：[(確率, mj_py.after_kyoku の結果)]。予測の値は相対の席の順（自分 0）、点数の移動は 1 万点単位"""
     sd = {"scores": list(start.scores[:n]), "bakaze": start.bakaze, "kyoku": start.kyoku, "honba": start.honba, "kyotaku": start.kyotaku,
           "oya": start.oya}
@@ -42,13 +42,13 @@ def forecast_cases(rules: str, overrides: str, start: KState, seat: int, kyotaku
         p = float(winner_prob[w])
         if p <= 0:
             continue
-        d = absolute(np.rint(dgw[w] * 10000.0).astype(np.int64))
+        d = absolute(np.rint(dgw[w] * delta_scale).astype(np.int64))
         winner_abs = (seat + w) % n
         res = mj_py.after_kyoku(rules, overrides, sd, [int(x) for x in base + np.array(d)], 0, True, winner_abs == start.oya)
         out.append((p, res))
     p_draw = float(winner_prob[n])
     if p_draw > 0:
-        d = absolute(np.rint(draw_delta * 10000.0).astype(np.int64))
+        d = absolute(np.rint(draw_delta * delta_scale).astype(np.int64))
         after = [int(x) for x in base + np.array(d)]
         q = float(draw_tenpai[(start.oya - seat) % n])
         for flag, pq in ((True, q), (False, 1.0 - q)):
@@ -172,7 +172,8 @@ def rank_annotation(out, li: int, start: KState, seat: int, kyotaku_now: int, ru
     cases = []
     for j in js:
         cases.append(forecast_cases(rules, overrides, start, seat, kyotaku_now, b["winner_prob"][j].float().cpu().numpy(),
-                                    b["delta_given_winner"][j].float().cpu().numpy(), b["draw_delta"][j].float().cpu().numpy(), draw_t, n))
+                                    b["delta_given_winner"][j].float().cpu().numpy(), b["draw_delta"][j].float().cpu().numpy(), draw_t, n,
+                                    pd.get("delta_scale", 10000.0)))
     v_start = float(value(predictor, [start], [seat], [preset])[0]) if preset is not None else None
     # 2026-12-11（オーナーの依頼 2）：全員の想定ポイント。preset_ids は席の番号の順の、mj_py.reward_presets の添え字（行の reward_preset_ids）
     table = _presets(n)
@@ -197,6 +198,6 @@ def rank_annotation(out, li: int, start: KState, seat: int, kyotaku_now: int, ru
                 r["value"]["seats_expected_pt"] = [round(v * q["scale"], 1) for v, q in zip(seats_v, rel)]
                 r["value"]["seats_preset"] = [q["id"] for q in rel]
     for j, r in zip(js, res):
-        d = b["delta"][j].float().cpu().numpy() * 10000.0
+        d = b["delta"][j].float().cpu().numpy() * pd.get("delta_scale", 10000.0)
         r["gap"] = [int(round(float(d[0] - d[o]))) for o in range(1, n)]
     return {int(pd["acts"][j]): r for j, r in zip(js, res)}

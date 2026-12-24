@@ -64,7 +64,7 @@ def batch_value(net, info: np.ndarray, scores: np.ndarray, seats: np.ndarray, ra
 
 
 def contributions(rows: np.ndarray, winner_prob: np.ndarray, dgw: np.ndarray, draw_delta: np.ndarray, draw_tenpai: np.ndarray, b: dict,
-                  rules: str, overrides: str, net, n: int, start_points: int, dev) -> dict[str, np.ndarray]:
+                  rules: str, overrides: str, net, n: int, start_points: int, dev, delta_scale: float = 10000.0) -> dict[str, np.ndarray]:
     """候補 j（行 rows[j]）ごとの {"value": 局の後の V の見込み, "change": − 局の始まりの V}。
     winner_prob (P, n+1)、dgw (P, n, n)（相対の席、1 万点単位）、draw_delta (P, n)、draw_tenpai (P, n)（その候補の行の、相対の席ごとの流局の聴牌）"""
     P = len(rows)
@@ -86,12 +86,12 @@ def contributions(rows: np.ndarray, winner_prob: np.ndarray, dgw: np.ndarray, dr
     flag = np.zeros((P, K), np.int32)
     kt = np.zeros((P, K), np.int32)
     for w in range(n):
-        after[:, w] = start + to_abs(np.rint(dgw[:, w] * 10000.0).astype(np.int64))
+        after[:, w] = start + to_abs(np.rint(dgw[:, w] * delta_scale).astype(np.int64))
         prob[:, w] = winner_prob[:, w]
         hora[:, w] = 1
         flag[:, w] = ((seat + w) % n == oya).astype(np.int32)
     q_oya = draw_tenpai[np.arange(P), (oya - seat) % n]
-    da = start + to_abs(np.rint(draw_delta * 10000.0).astype(np.int64))
+    da = start + to_abs(np.rint(draw_delta * delta_scale).astype(np.int64))
     for k, (f, pq) in enumerate(((1, q_oya), (0, 1.0 - q_oya))):
         after[:, n + k] = da
         prob[:, n + k] = winner_prob[:, n] * pq
@@ -151,7 +151,8 @@ def policy3_features(model, out, t: dict) -> torch.Tensor:
     dgw = bb["delta_given_winner"].detach().float()
     delta = bb["delta"].detach().float()
     c = contributions(rows_np, wp.cpu().numpy(), dgw.cpu().numpy(), bb["draw_delta"].detach().float().cpu().numpy(),
-                      pd["a"]["draw_tenpai"][rows].detach().float().cpu().numpy(), b, rules, overrides, net, n, start_points, wp.device)
+                      pd["a"]["draw_tenpai"][rows].detach().float().cpu().numpy(), b, rules, overrides, net, n, start_points, wp.device,
+                      pd.get("delta_scale", 10000.0))
     dev = wp.device
     rp = torch.as_tensor(c["rank_probs"], dtype=torch.float32, device=dev)  # (P, n, n)
     exp_rank = (rp * torch.arange(1, n + 1, device=dev).float()).sum(-1) / n

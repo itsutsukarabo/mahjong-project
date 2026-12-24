@@ -189,6 +189,8 @@ class MjModel(nn.Module):
                                       yakuhai_fixed=bool(getattr(cfg, "yakuhai_fixed", False)), tenpai_bce=bool(getattr(cfg, "tenpai_bce", False)),
                                       win_class=bool(getattr(cfg, "obs_v2", False) or getattr(cfg, "obs_v3", False)), han_step=bool(getattr(cfg, "han_step_head", False)),
                                       num_actions=na)
+            self.predict2.set_delta_units(str(getattr(cfg, "delta_rules", "")), str(getattr(cfg, "delta_overrides", "")),
+                                          float(getattr(cfg, "delta_scale", 10000.0)))
             self.pred_policy2 = mlp(1 + (n + 1) + n + 2, 32, 1)
             nn.init.zeros_(self.pred_policy2[-1].weight)
             nn.init.zeros_(self.pred_policy2[-1].bias)
@@ -531,6 +533,7 @@ class MjModel(nn.Module):
         x = torch.cat([bb["deal_in_prob"].unsqueeze(-1), bb["winner_prob"], bb["delta_log"], w_wall.unsqueeze(-1), w_vis.unsqueeze(-1)], -1).detach()
         term = self.pred_policy2(x).squeeze(-1).float()
         return {"rows": rows, "acts": acts, "a": a, "b": bb, "term": term, "wait_wall": w_wall, "wait_visible": w_vis, "h": h, "v2": True,
+                "delta_scale": self.predict2.delta_scale,
                 "unseen": unseen, **({"act_tile37": self.act_tile37} if "han_step" in bb else {})}
 
     def predict_terms(self, h, policy, mask, cand_x, cand_waits) -> dict:
@@ -556,7 +559,8 @@ class MjModel(nn.Module):
         x = torch.cat([torch.sigmoid(bb["deal_in"]).unsqueeze(-1), torch.softmax(bb["winner"], -1), bb["delta_log"],
                        w_wall.unsqueeze(-1), w_vis.unsqueeze(-1)], -1).detach()
         term = self.pred_policy(x).squeeze(-1).float()
-        return {"rows": rows, "acts": acts, "a": a, "b": bb, "term": term, "wait_wall": w_wall, "wait_visible": w_vis, "h": h}
+        return {"rows": rows, "acts": acts, "a": a, "b": bb, "term": term, "wait_wall": w_wall, "wait_visible": w_vis, "h": h,
+                "delta_scale": float(getattr(self, "delta_scale", 10000.0))}
 
 
 def _logit(p: torch.Tensor) -> torch.Tensor:

@@ -189,10 +189,11 @@ def predict_losses(pred: dict, t: dict, n: int, keys: tuple[str, ...] = ("yaku",
             w = t["winner_rel"][r]
             dl = t["delta_rel"][r].float()
             out["winner"] = F.cross_entropy(b["winner"][m], w)
-            d = F.mse_loss(b["delta"][m], dl / 10000.0) + F.mse_loss(b["delta_log"][m], torch.sign(dl) * torch.log1p(dl.abs() / 10000.0))
+            sc = pred.get("delta_scale", 10000.0)
+            d = F.mse_loss(b["delta"][m], dl / sc) + F.mse_loss(b["delta_log"][m], torch.sign(dl) * torch.log1p(dl.abs() / sc))
             won = w < n
             if won.any():
-                d = d + F.mse_loss(b["delta_given_winner"][m][won, w[won]], dl[won] / 10000.0)
+                d = d + F.mse_loss(b["delta_given_winner"][m][won, w[won]], dl[won] / sc)
             out["delta"] = d
     return out
 
@@ -420,6 +421,7 @@ def annotation(out, li: int, chosen: int, n: int, names: list[str], full: bool =
     if not js:
         return None
     b = pd["b"]
+    sc = pd.get("delta_scale", 10000.0)
     r: dict = {}
     cands = []
     for j in js:
@@ -439,8 +441,9 @@ def annotation(out, li: int, chosen: int, n: int, names: list[str], full: bool =
                 if "deal_in_by" in b:
                     c["deal_in_by"] = [round(float(x), 4) for x in b["deal_in_by"][j].float()]
             c["winner"] = w
-            c["delta"] = [int(round(float(x) * 10000)) for x in b["delta"][j].float()]
-            c["delta_given_winner"] = [[int(round(float(x) * 10000)) for x in row] for row in b["delta_given_winner"][j].float()]
+            # 点に戻す（CURRICULUM_V2 §17.8.16：割る数は model.delta_scale）
+            c["delta"] = [int(round(float(x) * sc)) for x in b["delta"][j].float()]
+            c["delta_given_winner"] = [[int(round(float(x) * sc)) for x in row] for row in b["delta_given_winner"][j].float()]
             cands.append(c)
     if full:
         r["candidates"] = cands

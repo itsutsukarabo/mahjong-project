@@ -42,8 +42,8 @@ def predict_rows(heads, model, r, dev):
             out["deal"].append(torch.sigmoid(b["deal_in"]).cpu().numpy())
             out["deal_logit"].append(b["deal_in"].cpu().numpy())
             out["winner"].append(torch.softmax(b["winner"], -1).cpu().numpy())
-            out["delta"].append(b["delta"].cpu().numpy() * 10000.0)
-            out["dgw"].append(b["delta_given_winner"].cpu().numpy() * 10000.0)
+            out["delta"].append(b["delta"].cpu().numpy() * float(getattr(model, "delta_scale", 10000.0)))
+            out["dgw"].append(b["delta_given_winner"].cpu().numpy() * float(getattr(model, "delta_scale", 10000.0)))
     return {k: np.concatenate(v) for k, v in out.items()}
 
 

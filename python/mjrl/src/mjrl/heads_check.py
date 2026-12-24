@@ -98,7 +98,7 @@ def head_report(out, t: dict, ret: torch.Tensor | None, n: int) -> dict[str, dic
         if m.any():
             rr = rows[m]
             w = t["winner_rel"][rr]
-            dl = t["delta_rel"][rr].float() / 10000.0
+            dl = t["delta_rel"][rr].float() / pd.get("delta_scale", 10000.0)
             lw = bb["winner"][m].float()
             pw = torch.softmax(lw, -1)
             r["winner"] = {"loss": float(F.cross_entropy(lw, w)), "base": float(_ce_base(w, n + 1)),
@@ -131,10 +131,15 @@ def judge(stats_rows: list[dict], lo: int, hi: int) -> dict:
     return out
 
 
-def should_stop(history: list[dict], start: int = 0) -> list[str]:
-    """直近 2 回の評価で続けて割合だけの予測より悪い頭（start より前の評価は数えない：学び始めの頭はまだ割合より悪い）"""
-    history = [h for h in history if h["update"] >= start]
-    if len(history) < 2:
-        return []
-    a, b = history[-2]["heads"], history[-1]["heads"]
-    return sorted(h for h in b if b[h]["worse_than_base"] and h in a and a[h]["worse_than_base"])
+def should_stop(history: list[dict], start: int = 0, per_head: dict | None = None) -> list[str]:
+    """直近 2 回の評価で続けて割合だけの予測より悪い頭（start より前の評価は数えない：学び始めの頭はまだ割合より悪い）。
+    per_head（頭 → 更新）があれば、その頭だけはその更新より前の評価を数えない（CURRICULUM_V2 §17.8.16）"""
+    per_head = per_head or {}
+    out = []
+    names = set(history[-1]["heads"]) if history else set()
+    for h in names:
+        hs = [x for x in history if x["update"] >= max(start, int(per_head.get(h, start)))]
+        if (len(hs) >= 2 and hs[-1] is history[-1] and h in hs[-2]["heads"]
+                and hs[-1]["heads"][h]["worse_than_base"] and hs[-2]["heads"][h]["worse_than_base"]):
+            out.append(h)
+    return sorted(out)

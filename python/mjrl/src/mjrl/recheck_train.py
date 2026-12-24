@@ -1226,7 +1226,8 @@ def branch_loss(model, out, rt: dict) -> torch.Tensor:
                        model.discard_kind_t, model.cf_index_t)
         reps = rt["cand_winner"].shape[1]
         lw = -torch.log(b["winner_prob"].repeat_interleave(reps, 0).gather(1, rt["cand_winner"].reshape(-1, 1)).clamp(min=1e-12)).mean()
-        ld = F.mse_loss(b["delta"], rt["cand_deltas"].float().mean(1) / 10000.0)
+        # CURRICULUM_V2 §17.8.16：割る数は model.delta_scale（out.pred の delta_scale）
+        ld = F.mse_loss(b["delta"], rt["cand_deltas"].float().mean(1) / out.pred.get("delta_scale", 10000.0))
         return lw + ld
     import torch.nn.functional as F
 
@@ -1236,5 +1237,5 @@ def branch_loss(model, out, rt: dict) -> torch.Tensor:
     reps = rt["cand_winner"].shape[1]
     lw = F.cross_entropy(b["winner"].repeat_interleave(reps, 0), rt["cand_winner"].reshape(-1))
     dl = rt["cand_deltas"].float().mean(1)
-    ld = F.mse_loss(b["delta"], dl / 10000.0)
+    ld = F.mse_loss(b["delta"], dl / out.pred.get("delta_scale", 10000.0))
     return lw + ld

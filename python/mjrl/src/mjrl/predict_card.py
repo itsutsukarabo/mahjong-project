@@ -140,8 +140,8 @@ def collect(model, cfg, games: int, seed: int, dev, branch_per_kind: int, reps: 
             bp = {kk: v.float().cpu() for kk, v in pd["b"].items()}
             dl = torch.sigmoid(bp["deal_in"]).numpy()
             wn = torch.softmax(bp["winner"], -1).numpy()
-            dgw = bp["delta_given_winner"].numpy() * 10000.0
-            dlt = bp["delta"].numpy() * 10000.0
+            dgw = bp["delta_given_winner"].numpy() * pd.get("delta_scale", 10000.0)
+            dlt = bp["delta"].numpy() * pd.get("delta_scale", 10000.0)
             kinds = stratum_of(sub["mask"], tables)
             for li in nb:
                 i = s0 + li

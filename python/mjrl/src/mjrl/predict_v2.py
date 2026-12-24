@@ -66,6 +66,31 @@ def noten_expectation(t: torch.Tensor, total: torch.Tensor, n: int) -> torch.Ten
     return out
 
 
+def delta_units(rules: str, overrides: str, scale: float) -> tuple[float, float]:
+    """CURRICULUM_V2 §17.8.16：段 B の点の移動の単位（点 ÷ scale）での (供託 1 本の値, 聴牌料の掛ける数)。
+    供託 1 本 ＝ ルールの points.riichi_deposit ÷ scale。聴牌料：観測の table_facts[2] は 聴牌料の合計 ÷ points_scale（mj-features obs.rs
+    points_scale：fu_han 10000・han_linear 100）なので、× points_scale ÷ scale で段 B の単位にする。
+    rules が空（この欄の前のモデルのファイル）なら前の決まった値 (0.1, 1.0)（割る数 10000 のときだけ）"""
+    if not rules:
+        if scale != 10000.0:
+            raise ValueError(f"model.delta_scale = {scale} needs model.delta_rules (the rules of the games)")
+        return 0.1, 1.0
+    import mj_py
+
+    keys = mj_py.rules_x3_keys()
+    v = mj_py.rules_x3(rules, overrides)
+    # rules_x3 の点の項目は決まった 10000 で割ってある（±4 で切る）。聴牌料の合計で、割る数が 10000 であることを確かめる
+    noten = max(mj_py.noten_deltas(rules, overrides, [True] + [False] * 2))
+    got = round(v[keys.index("points.noten_penalty_total")] * 10000)
+    if got != noten:
+        raise ValueError(f"delta_units: rules_x3 noten_penalty_total {got} != noten_deltas {noten} ({rules})")
+    dep = round(v[keys.index("points.riichi_deposit")] * 10000)
+    if not 0 <= dep < 40000:
+        raise ValueError(f"delta_units: riichi_deposit {dep} out of the readable range ({rules})")
+    points_scale = 100.0 if v[keys.index("points.scoring=han_linear")] > 0.5 else 10000.0
+    return dep / scale, points_scale / scale
+
+
 # OBS_V2 §4：打点の区分（mj-core の limit_class：満貫未満・満貫・跳満・倍満・三倍満・役満）
 WIN_CLASSES = 6
 # CURRICULUM_V2 §9.2：放銃の打点の翻の段（0 当たらない・1〜4 翻〔満貫未満〕・5 満貫・6 跳満・7 倍満・8 三倍満・9 役満）
@@ -83,6 +108,8 @@ class PredictV2(nn.Module):
             raise ValueError("yakuhai_fixed needs opp_fact_width = 76 (the yakuhai meld facts)")
         self.n = num_players
         self.fact_width = fact_width
+        # CURRICULUM_V2 §17.8.16：点の移動の単位（set_delta_units で入れる。重みではないのでモデルのファイルには入らない）
+        self.delta_scale, self.stick, self.noten_mul = 10000.0, 0.1, 1.0
         self.yakuhai_fixed = yakuhai_fixed
         if yakuhai_fixed:
             from .predict import YAKU_NAMES
@@ -163,6 +190,10 @@ class PredictV2(nn.Module):
                 "yaku_logit": yaku_logit, "yaku": yaku, "draw_tenpai": draw_t[:, : self.n], "present": present,
                 "riichi": riichi, "safe": safe}
 
+    def set_delta_units(self, rules: str, overrides: str, scale: float) -> None:
+        self.stick, self.noten_mul = delta_units(rules, overrides, float(scale))
+        self.delta_scale = float(scale)
+
     # ---- 段 B
     def stage_b(self, h: torch.Tensor, a: dict, cand_x: torch.Tensor, table_facts: torch.Tensor, rows: torch.Tensor, acts: torch.Tensor,
                 discard_kind: torch.Tensor, cf_index: torch.Tensor) -> dict:
@@ -187,8 +218,8 @@ class PredictV2(nn.Module):
         tot = p_now[:, : n - 1].detach().sum(-1, keepdim=True).clamp(min=1e-12)
         now[:, 1:n] = deal_in.detach().unsqueeze(-1) * p_now[:, : n - 1].detach() / tot
         winner = now + (1.0 - deal_in.detach()).unsqueeze(-1) * later
-        # 和了した人ごとの点数の移動（点 ÷ 10000）：和了した人 ＝ 局の始めの供託 ＋ 打点、ほかの人が打点を分けて払う
-        k0 = tf[:, 3] * 0.1
+        # 和了した人ごとの点数の移動（点 ÷ delta_scale）：和了した人 ＝ 局の始めの供託 ＋ 打点、ほかの人が打点を分けて払う
+        k0 = tf[:, 3] * self.stick
         gain = nn.functional.softplus(self.gain(z))  # (P, n)
         pay = self.payer(z).view(-1, n, n)
         eye = torch.eye(n, device=z.device, dtype=torch.bool)
@@ -197,8 +228,8 @@ class PredictV2(nn.Module):
         dgw = dgw + torch.diag_embed(gain + k0.unsqueeze(-1))
         # 流局したときの移動：聴牌料の期待値 − 払った立直棒（自分と立直している相手。相対の席の順）
         draw_t = a["draw_tenpai"][rows]
-        noten = noten_expectation(draw_t, tf[:, 2], n)
-        sticks = torch.cat([tf[:, 1:2], a["riichi"][rows, : n - 1]], -1) * 0.1
+        noten = noten_expectation(draw_t, tf[:, 2] if self.noten_mul == 1.0 else tf[:, 2] * self.noten_mul, n)
+        sticks = torch.cat([tf[:, 1:2], a["riichi"][rows, : n - 1]], -1) * self.stick
         draw_delta = noten - sticks
         delta = (winner[:, :n].unsqueeze(-1) * dgw).sum(1) + winner[:, n:] * draw_delta
         logit = lambda p: torch.log(p.clamp(1e-7, 1 - 1e-7)) - torch.log1p(-p.clamp(1e-7, 1 - 1e-7))  # noqa: E731
@@ -282,10 +313,11 @@ def predict_losses_v2(pred: dict, t: dict, n: int, keys: tuple[str, ...]) -> dic
             if "winner" in keys:
                 out["winner"] = -torch.log(b["winner_prob"][m].gather(1, w.unsqueeze(1)).clamp(min=1e-12)).mean()
             if "delta" in keys:
-                d = F.mse_loss(b["delta"][m], dl / 10000.0) + F.mse_loss(b["delta_log"][m], torch.sign(dl) * torch.log1p(dl.abs() / 10000.0))
+                sc = pred.get("delta_scale", 10000.0)
+                d = F.mse_loss(b["delta"][m], dl / sc) + F.mse_loss(b["delta_log"][m], torch.sign(dl) * torch.log1p(dl.abs() / sc))
                 won = w < n
                 if won.any():
-                    d = d + F.mse_loss(b["delta_given_winner"][m][won, w[won]], dl[won] / 10000.0)
+                    d = d + F.mse_loss(b["delta_given_winner"][m][won, w[won]], dl[won] / sc)
                 out["delta"] = d
     if "win_class" in keys and "win_class" in b and "win_class_rel" in t and "outcome_ok" in t and "action" in t:
         # OBS_V2 §4：和了した人ごとの区分（ダブロンは両方）。答えのない行・和了のない人は入れない

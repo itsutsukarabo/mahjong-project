@@ -156,10 +156,10 @@ def collect(model, behavior, cfg, games: int, seed: int, mode: str, dev, ranker_
             bnp = {k: b[k] for k in ("seat", "kyoku_start_scores", "kyoku_start_info", "kyotaku_now", "reward_rank_points", "reward_coef", "reward_base")}
             c = contributions(ii, bb["winner_prob"].float().cpu().numpy()[jj], bb["delta_given_winner"].float().cpu().numpy()[jj],
                               bb["draw_delta"].float().cpu().numpy()[jj], pd["a"]["draw_tenpai"][torch.as_tensor(ii, device=dev)].float().cpu().numpy(),
-                              bnp, e.rules, e.overrides(), ranker_net, N, cfg.stage3.start_points, dev)
+                              bnp, e.rules, e.overrides(), ranker_net, N, cfg.stage3.start_points, dev, pd.get("delta_scale", 10000.0))
             wp = bb["winner_prob"].float().cpu().numpy()[jj]
             wcp = torch.softmax(bb["win_class"].float(), -1).cpu().numpy()[jj] if "win_class" in bb else None
-            dl = bb["delta"].float().cpu().numpy()[jj] * 10000.0
+            dl = bb["delta"].float().cpu().numpy()[jj] * pd.get("delta_scale", 10000.0)
             for q, (i, j, scene) in enumerate(chosen_j):
                 seat = int(b["seat"][i])
                 rec = {**scene, "seat": seat, "winner": wp[q], "delta": dl[q], "v_change": float(c["change"][q]), "v_start": float(c["value"][q] - c["change"][q]),
