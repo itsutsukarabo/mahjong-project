@@ -35,7 +35,7 @@ import torch
 
 from . import checkpoint
 from .config import Config, from_dict
-from .diagnose import load_any
+from .diagnose import load_any, model_from_dict
 from .model import dims_of, x_env_kw
 from .rollout import TENSOR_KEYS, forward, to_device
 
@@ -88,6 +88,8 @@ class GenState:
     last_generated_at: str | None = None
     last_error: dict | None = None
     seconds_recent: list = field(default_factory=list)
+    model_weights: str = ""  # "ema"（評価・採用と同じ重み）・"model"（EMA のないチェックポイントの学習中の重み）
+    ranker_from: str | None = None  # 着順の予測を読んだファイル（③ の半荘でなく予測を使わない時は None）
 
 
 class Generator:
@@ -123,6 +125,10 @@ class Generator:
         self.cv = threading.Condition(self.lock)
         self.counter = self._load_counter()
         self.latest = None  # (model, update, file name)
+        # 版を決めて流す（オーナー 2026-12-24）：モデルの席が全部同じ snap:<N> なら、着順の予測と meta もその版（ckpt/u<N>.pt）から取り、
+        # 最新のチェックポイントには読み替えない。作り置きもその版の局だけを渡す
+        specs = {s.spec for s in self.seats if s.spec != "rulebot"}
+        self.pin = int(next(iter(specs))[5:]) if len(specs) == 1 and next(iter(specs)).startswith("snap:") else None
         # ③ の着順の予測（チェックポイントの stage3 の版。注釈の rank に使う。半荘で ③ の実験だけ、2026-12-10）
         self.ranker = None
 
@@ -147,8 +153,38 @@ class Generator:
         return c
 
     # ---- モデル
+    def load_pinned(self) -> None:
+        """snap:<N> の版を読む：席の重みは models/snap_u<N>.pt（学習が EMA の重みを書く）、着順の予測は ckpt/u<N>.pt（なければ ckpt_eval/u<N>.pt）"""
+        n = self.pin
+        snap = self.run / "models" / f"snap_u{n:07d}.pt"
+        m, upd = load_any(snap, self.cfg, self.dims)
+        m.eval()
+        ck = next((p for p in (self.run / "ckpt" / f"u{n:07d}.pt", self.run / "ckpt_eval" / f"u{n:07d}.pt") if p.exists()), None)
+        if ck is None:
+            if needs_ranker(self.cfg):
+                raise FileNotFoundError(f"snap:{n}: ckpt/u{n:07d}.pt も ckpt_eval/u{n:07d}.pt もない（着順の予測をその版から取れない）")
+            self.ranker = None
+        else:
+            self.ranker = load_ranker_from(torch.load(ck, map_location="cpu", weights_only=False), self.cfg, self.n)
+        upd = n if upd is None else upd
+        for s in self.seats:
+            if s.spec == f"snap:{n}":
+                s.model, s.update, s.label = m, upd, f"{self.run_name}@u{upd}"
+        self.latest = (m, upd, snap.name)
+        with self.lock:
+            self.st.model_label = f"{self.run_name}@u{upd}"
+            self.st.model_update = upd
+            self.st.model_file = snap.name
+            self.st.model_weights = "ema"
+            self.st.ranker_from = None if self.ranker is None else ck.name
+
     def refresh_model(self) -> None:
-        """実験の最新のチェックポイント（書き終わったもの）に読み替える。読めなければ前のモデルのまま"""
+        """実験の最新のチェックポイント（書き終わったもの）に読み替える。読めなければ前のモデルのまま。
+        版を決めている時（snap:<N>）は、最初に 1 回その版を読むだけ"""
+        if self.pin is not None:
+            if self.latest is None:
+                self.load_pinned()
+            return
         ck = checkpoint.latest(self.run / "ckpt")
         if ck is None:
             if self.latest is None:
@@ -160,14 +196,19 @@ class Generator:
         if self.min_ckpt_age > 0 and time.time() - ck.stat().st_mtime < self.min_ckpt_age:
             return
         try:
-            m, upd = load_any(ck, self.cfg, self.dims)
+            d = torch.load(ck, map_location="cpu", weights_only=False)
+            # latest も EMA の重みで打つ（評価・採用と同じ重み。オーナー 2026-12-24）。EMA のないチェックポイントは学習中の重み
+            dw, weights = stream_weights(d)
+            m, upd = model_from_dict(dw, self.cfg, self.dims)
             m.eval()
-            self.ranker = load_ranker(ck, self.cfg, self.n)
+            self.ranker = load_ranker_from(d, self.cfg, self.n)
             self.latest = (m, upd, ck.name)
             with self.lock:
                 self.st.model_label = f"{self.run_name}@u{upd}"
                 self.st.model_update = upd
                 self.st.model_file = ck.name
+                self.st.model_weights = weights
+                self.st.ranker_from = None if self.ranker is None else ck.name
         except Exception as ex:  # noqa: BLE001
             self.error(f"checkpoint {ck.name} not loaded, keeping previous model: {ex!r}")
             if self.latest is None:
@@ -210,6 +251,7 @@ class Generator:
         meta = {"game_id": gid, "counter": counter, "wall_seed": f"{seed:#x}", "selection": mode,
                 "model": players[0].label if players[0].spec != "rulebot" else self.st.model_label,
                 "run": self.run_name, "model_update": self.latest[1], "model_file": self.latest[2],
+                "model_weights": self.st.model_weights, "ranker_from": self.st.ranker_from,
                 "players": [p.label for p in players], "stage": self.cfg.reward.stage,
                 "stage_label": stage_label(self.cfg.reward),
                 "created_at": now_iso(), "seconds": round(secs, 3), "served_at": None}
@@ -243,6 +285,9 @@ class Generator:
         cur = self.latest
         if cur is None:
             return "old_model"
+        if self.pin is not None:
+            # 版を決めている時は、その版・そのファイルの局だけ
+            return "ready" if upd == cur[1] and m.get("model_file") == cur[2] else "old_model"
         if upd is None or cur[1] is None:
             return "ready" if m.get("model_file") == cur[2] else "old_model"
         return "ready" if upd >= cur[1] - self.max_lag else "old_model"
@@ -352,14 +397,32 @@ def runtime_info(ranker: bool) -> dict:
             "annotation_extras": ["rank", "value_outlook", "gap"] if ranker and has else []}
 
 
+def stream_weights(d: dict) -> tuple[dict, str]:
+    """配信で打つ重み：チェックポイントに EMA があれば EMA を d["model"] に置いた写しと "ema"、なければそのままと "model"（学習中の重み）"""
+    if d.get("ema") is not None:
+        return {**d, "model": d["ema"]}, "ema"
+    return d, "model"
+
+
+def needs_ranker(cfg: Config) -> bool:
+    return cfg.reward.stage == "3" and cfg.env.length != "single"
+
+
 def load_ranker(ck: Path, cfg: Config, n: int):
+    """チェックポイントのファイルから（load_ranker_from）"""
+    if not needs_ranker(cfg):
+        return None
+    return load_ranker_from(torch.load(ck, map_location="cpu", weights_only=False), cfg, n)
+
+
+def load_ranker_from(d: dict, cfg: Config, n: int):
     """チェックポイントの ③ の着順の予測（stage3 の版）。③ の半荘の実験でなければ None（注釈に rank を出さない）。
     学ばせた版がまだなければ版 0（今の持ち点の順位）"""
     if cfg.reward.stage != "3" or cfg.env.length == "single":
         return None
     from .stage3 import NetRankPredictor, RankNet, RuleRankPredictor
 
-    st = torch.load(ck, map_location="cpu", weights_only=False).get("stage3")
+    st = d.get("stage3")
     if not st or st.get("net") is None:
         return RuleRankPredictor(n)
     net = RankNet(n, st["hidden"])

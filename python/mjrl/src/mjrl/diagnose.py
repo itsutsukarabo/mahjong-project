@@ -68,7 +68,11 @@ def shape_of(hand: np.ndarray, k: int) -> str:
 
 
 def load_any(path: Path, run_cfg, dims: Dims) -> tuple[MjModel, int | None]:
-    d = torch.load(path, map_location="cpu", weights_only=False)
+    return model_from_dict(torch.load(path, map_location="cpu", weights_only=False), run_cfg, dims)
+
+
+def model_from_dict(d: dict, run_cfg, dims: Dims) -> tuple[MjModel, int | None]:
+    """読み込んだチェックポイント・モデルのファイルの中身（d["model"] の重み）からモデルを作る"""
     mcfg = ModelCfg(**d["model_cfg"]) if "model_cfg" in d else run_cfg.model
     m = MjModel(mcfg, Dims(**d["dims"]) if "dims" in d else dims)
     m.load_state_dict(upgrade_state_dict(d["model"]))
