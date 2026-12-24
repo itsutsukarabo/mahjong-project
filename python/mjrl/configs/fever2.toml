@@ -5,8 +5,14 @@
 # ［案あり］の所は、オーナーが決めていない値を前の段と同じ形にしたもの（フィーバーの② を始める前にオーナーが決める。オーナー 2026-12-24）。
 # 未決の一覧（値は "未決"、読み込みで落ちる）：stop_at_update・init_from・ppo.value_only_updates・ppo.lr_final・ppo.total_updates・ppo.kl_band・ppo.clip_band・
 #   reward.score_scale・eval.p1_walls・eval.p1_start・eval.p2_walls・eval.p2_opponents・eval.p2_points・eval.p2_eps（14 か所）
-# 案ありの一覧（値は入っている。読み込みでは落ちない）：ppo.ent_coef・ppo.ent_coef_final（0.0003 一定、§13.5）・eval.ema_decay（0.95、§13.6）・pool.latest_frac（0.5、§13.2）
+# 案ありの一覧（値は入っている。読み込みでは落ちない）：ppo.ent_coef・ppo.ent_coef_final（0.0003 一定、§13.5）・eval.ema_decay（0.95、§13.6）・pool.latest_frac（0.5、§13.2）・model.delta_scale（20、§17.8.16）
 # 決まった：reward.shanten_coef = 0.0（外す。オーナー 2026-12-24、新② と同じ理由：点そのものが結果の段）
+# 観測の変わり目（オーナー 2026-12-24、案 A：riichi_deposit = 0 のルールでは立直しても供託の本数を増やさない。エンジンの直しはフィーバーのセッションが ① と ② の間に入れる）：
+#   ① の最良から続けるので、① で立直の後に 0 でなかった供託の列がフィーバーでは 0 になる：mj-features obs.rs 1213 行（状態の kyotaku ÷ 10）・
+#   obs.rs 1696・1699 行（table_facts の 0 列目〔供託の本数〕・3 列目〔局の始めの供託の本数〕、段 B の入力）・obs/x.rs 174・179 行（版 3 の卓の見え方の供託）。
+#   ［案］② の始めの価値だけの期間（ppo.value_only_updates、報酬が f1 から f2 に変わるので置く）で一緒に受ける。方策の入力の変わり目は価値だけの期間では直らないので、
+#   ② の前に ① の最良の自己対戦の行で、供託の列を本当の値と 0 にした時の方策の KL・一番の手の変わる割合を測って報告する（bf16 の揺れくらいなら何もしない、大きければ決め直す）
+# ［案あり］model.delta_scale = 20（CURRICULUM_V2 §17.8.16：① の最良の delta の頭はこの単位で学んだ。変えるなら頭の学び直しが要る）
 name = "fever2"
 purpose = """
 フィーバーの②：フィーバー三麻の 1 局戦（0 点から）を、フィーバーの① の最良のモデルから、最新とプールの相手と打つ。
@@ -33,6 +39,8 @@ reward = "none"
 
 [model]
 # フィーバーの① と同じ形（出発点の重みと同じでないと読めない）
+# ［案あり］局の点の移動の予測の単位（CURRICULUM_V2 §17.8.16、① の u83 から 20）
+delta_scale = 20.0
 layers = 4
 d_model = 256
 heads = 8
