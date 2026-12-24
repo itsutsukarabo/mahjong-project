@@ -22,7 +22,7 @@ CFG = Path(__file__).resolve().parents[1] / "configs" / "fever2.toml"
 UNDECIDED_KEYS = {
     "stop_at_update", "init_from",  # 長さ・出発点（フィーバーの① の最良）
     "ppo.value_only_updates", "ppo.lr_final", "ppo.total_updates", "ppo.kl_band", "ppo.clip_band",  # 価値だけの期間・学習率の下限・帯
-    "reward.score_scale", "reward.shanten_coef",  # 割る数・シャンテンの形の報酬
+    "reward.score_scale",  # 割る数（shanten_coef は 0.0 に決まった、オーナー 2026-12-24）
     "eval.p1_walls", "eval.p1_start", "eval.p2_walls", "eval.p2_opponents", "eval.p2_points", "eval.p2_eps",  # 牌山の数・柱の点の数・ε・相手
 }
 
@@ -37,7 +37,7 @@ def filled(tmp_path: Path) -> dict:
     d = raw()
     d.update(stop_at_update=4, init_from="")
     d["ppo"].update(value_only_updates=1, lr_final=1e-5, total_updates=4, kl_band=[0.0, 1.0], clip_band=[0.0, 1.0])
-    d["reward"].update(score_scale=20.0, shanten_coef=0.0)
+    d["reward"].update(score_scale=20.0)
     d["eval"].update(p1_walls=2, p1_start=str(tmp_path / "unused.pt"), p2_walls=2, p2_opponents=[], p2_points=6, p2_eps=0.01)
     return d
 
@@ -95,3 +95,14 @@ def test_two_updates_and_the_pillar_games_on_cpu(tmp_path):
     assert r.shape == (2, 3) and np.isfinite(r).all()
     a, b = pillars.play_h2h(cfg, m, None, 7, 2, torch.device("cpu"))
     assert a.shape == b.shape == (2,) and np.isfinite(a).all() and np.isfinite(b).all()
+
+
+def test_decided_and_proposed_values():
+    """オーナー 2026-12-24：shanten_coef は 0（外す）に決まった。［案あり］の値は入っているが、始める前にオーナーが決める（一覧が頭の注にある）"""
+    d = raw()
+    assert d["reward"]["shanten_coef"] == 0.0
+    assert (d["ppo"]["ent_coef"], d["ppo"]["ent_coef_final"], d["eval"]["ema_decay"], d["pool"]["latest_frac"]) == (0.0003, 0.0003, 0.95, 0.5)
+    head = CFG.read_text(encoding="utf-8").split("name = ", 1)[0]
+    for k in ("ppo.ent_coef", "eval.ema_decay", "pool.latest_frac"):
+        assert k in head.split("案ありの一覧", 1)[1].split("\n", 1)[0]
+    assert len(UNDECIDED_KEYS) == 14

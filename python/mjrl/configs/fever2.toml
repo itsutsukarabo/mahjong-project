@@ -2,7 +2,11 @@
 # 数が決まっていない所は "未決"（文字のまま）。"未決" が 1 つでも残っていると、読み込み（mjrl.config.from_dict）が鍵の名前を挙げて落ちる。
 # 決まっている所：卓は フィーバー三麻・1 局戦・0 点から（フィーバーの① と同じ）、報酬は reward.stage "f2"（レーキの後の点の差 ÷ score_scale、log をかけない。§17.7 の 1）、
 # 卓の env.reward は "none"（§17.7 の 3）、プールは最初から active_k 3（§17.7）、評価は柱の形（§17.8）。
-# ［案］の所は、オーナーが決めていない値を前の段と同じ形にしたもの（始める前にオーナーが決める）
+# ［案あり］の所は、オーナーが決めていない値を前の段と同じ形にしたもの（フィーバーの② を始める前にオーナーが決める。オーナー 2026-12-24）。
+# 未決の一覧（値は "未決"、読み込みで落ちる）：stop_at_update・init_from・ppo.value_only_updates・ppo.lr_final・ppo.total_updates・ppo.kl_band・ppo.clip_band・
+#   reward.score_scale・eval.p1_walls・eval.p1_start・eval.p2_walls・eval.p2_opponents・eval.p2_points・eval.p2_eps（14 か所）
+# 案ありの一覧（値は入っている。読み込みでは落ちない）：ppo.ent_coef・ppo.ent_coef_final（0.0003 一定、§13.5）・eval.ema_decay（0.95、§13.6）・pool.latest_frac（0.5、§13.2）
+# 決まった：reward.shanten_coef = 0.0（外す。オーナー 2026-12-24、新② と同じ理由：点そのものが結果の段）
 name = "fever2"
 purpose = """
 フィーバーの②：フィーバー三麻の 1 局戦（0 点から）を、フィーバーの① の最良のモデルから、最新とプールの相手と打つ。
@@ -68,7 +72,7 @@ lr_final = "未決"
 warmup_updates = 10
 total_updates = "未決"
 decay_frac = 0.75
-# ［案］§13.5（③ 以降は 0.0003 一定）と同じ。フィーバーの② に当てるかはオーナーが決める
+# ［案あり］§13.5（③ 以降は 0.0003 一定）と同じ。フィーバーの② に当てるかはオーナーが始める前に決める
 ent_coef = 0.0003
 ent_coef_final = 0.0003
 ent_hold = 0
@@ -84,11 +88,11 @@ stage = "f2"
 stage_name = "フィーバーの②"
 # §17.7 の 2：割る数は FEVER_RULES_PLAN §4.4 の案 R1（フィーバーの① の最良の自己対戦で、和了した局のレーキの後の点の差の中央値など）で、① の後に測って決める
 score_scale = "未決"
-# シャンテンの形の報酬：未決（新② は外した。§17.7 の一覧にはない。from_dict は f2 でこの鍵を書くことを求める）
-shanten_coef = "未決"
+# シャンテンの形の報酬：外す（オーナー 2026-12-24。新② と同じ理由：点そのものが結果の段。from_dict は f2 でこの鍵を書くことを求める）
+shanten_coef = 0.0
 
 [pool]
-# §17.7：プールは最初から active_k 3。［案］ほかは新③ と同じ形（最新 50%・過去 50%、§13.2）
+# §17.7：プールは最初から active_k 3。［案あり］ほかは新③ と同じ形（最新 50%・過去 50%、§13.2）
 self_only = false
 latest_frac = 0.5
 n = 10
@@ -111,7 +115,7 @@ games_greedy = 4
 
 [eval]
 every = 25
-# ［案］§13.6（③ 以降 0.95）と同じ
+# ［案あり］§13.6（③ 以降 0.95）と同じ。オーナーが始める前に決める
 ema_decay = 0.95
 memorials = 0
 gate = ""

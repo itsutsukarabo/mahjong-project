@@ -12,6 +12,9 @@ def test_stop_reason_of_the_stop_file_texts():
     assert stop_reason_of("ppo band: approx_kl out of band\n") == "stop_rule"
     assert stop_reason_of('new3_stopwatch: [{"rule": "slow_20pct"}]\n') == "stop_rule"
     assert stop_reason_of('fever1_stopwatch: [{"rule": "num_ooms"}]\n') == "stop_rule"
+    # 2026-12-24：見張り v5 の書き出し（_stopwatch で終わらないが、STOP_RULE_PREFIXES の "new3_stopwatch" に前から一致する）と、フィーバー① のメモリの見張り
+    assert stop_reason_of('new3_stopwatch_v5: [{"rule": "slow_20pct"}]\n') == "stop_rule"
+    assert stop_reason_of('fever1_mem_stopwatch: [{"rule": "collect_90pct"}]\n') == "stop_rule"
     assert stop_reason_of("D-117: heads worse than base rate twice at u0000050: x\n") == "stop_rule"
     assert stop_reason_of("recheck.push_watch\n") == "stop_rule"
     assert stop_reason_of("watchdog\n") == "manual"
