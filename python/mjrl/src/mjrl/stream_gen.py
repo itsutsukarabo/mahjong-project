@@ -443,7 +443,11 @@ def play_game(cfg: Config, players: list[Seat], mode: str, counter: int, seed: i
     env = mj_py.VecEnv(rules=e.rules, num_tables=1, seed=STREAM_LABEL, threads=1, reward=e.reward, record_logs=True,
                        max_events=e.max_events, overrides=e.overrides(), schedule=[(int(counter), int(seed), bots)],
                        player_names=[[p.label for p in players]], **x_env_kw(cfg))
-    an = np.array(mj_py.action_names(), dtype=object)
+    # 卓の行動の数に合わせた名前（フィーバーの広い行動 370 個。先頭の 325 個は今の名前と同じ。samples.py と同じ形、オーナー 2026-12-24）
+    from .model import action_names_for
+
+    an = np.array(action_names_for(int(getattr(env, "num_actions", len(ACTION_INDEX)))), dtype=object)
+    index = {nm: i for i, nm in enumerate(an)}
     gen = torch.Generator().manual_seed(int(seed) & 0x7FFF_FFFF_FFFF_FFFF)
     annots: list[dict] = []
     log = None
@@ -477,7 +481,7 @@ def play_game(cfg: Config, players: list[Seat], mode: str, counter: int, seed: i
                 # LOG_FORMAT §6.1：rank（着順の予測）・value（V の見込みと変化）・gap（各相手との点差の変化の期待値）
                 # 2026-12-12（D-166 の 4）：候補の value_outlook に選んだ手との差 vs_chosen_pt（選んだ行動の pt がない行では書かない）
                 diff = vs_chosen(fc, a)
-                for tgt, j in [(pr, a)] + [(c, ACTION_INDEX[c["action"]]) for c in pr.get("candidates", [])]:
+                for tgt, j in [(pr, a)] + [(c, index[c["action"]]) for c in pr.get("candidates", [])]:
                     if j in fc:
                         tgt["rank"] = fc[j]["rank"]
                         tgt["value_outlook"] = fc[j]["value"]
