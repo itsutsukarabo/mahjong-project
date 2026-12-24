@@ -573,6 +573,13 @@ class Trainer:
                     break
                 row = self.step()
                 done += 1
+                if self.cfg.probe.every:
+                    # §17.8.15：決まった仕事を短く回す見張り（更新の秒の外で測る。学習の乱数・状態には触らない）
+                    if getattr(self, "probe", None) is None:
+                        from .probe import Probe
+
+                        self.probe = Probe(self.cfg, self.run, self.model, self.dev)
+                    self.probe.maybe(self.update_idx)
                 if log_every and self.update_idx % log_every == 0:
                     lat = row["play"].get("latest", {})
                     print(

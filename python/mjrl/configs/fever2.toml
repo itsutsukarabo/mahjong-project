@@ -54,6 +54,8 @@ fever_x = true
 rules_x3 = true
 
 [ppo]
+# 案 2（オーナー 2026-12-24 の決定）：集めの推論を 4,096 行ずつ区切る（行がそれより多い step だけ。フィーバーの① には入れない）
+infer_chunk = 4096
 steps_per_update = 128
 minibatch = 512
 epochs = 2
@@ -112,6 +114,18 @@ fresh_half = true
 games = 2
 games_sample = 2
 games_greedy = 4
+
+[probe]
+# CURRICULUM_V2 §17.8.15（オーナー 2026-12-24、固定）：決まった仕事（64 卓 × 40 step・256 行 × 8 ミニバッチ）を 5 更新ごとに回す。
+# 基準は重ならない最初の 5 回の中央値、1.2 倍を 2 回続けて超えたら止める。重なった回は判定しない
+every = 5
+tables = 64
+steps = 40
+train_minibatches = 8
+minibatch = 256
+base_n = 5
+slow = 1.2
+consecutive = 2
 
 [eval]
 every = 25

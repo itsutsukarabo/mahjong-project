@@ -129,6 +129,33 @@ LEN_BUCKET = 16
 BRANCH_CHUNK = 4096
 
 
+def infer_spans(n: int, chunk: int) -> list[tuple[int, int]]:
+    """案 2（ppo.infer_chunk）：n 行を chunk 行ずつの区間に。chunk が 0 か n 以下なら [(0, n)]（区切らない）"""
+    if chunk <= 0 or n <= chunk:
+        return [(0, n)]
+    return [(s, min(s + chunk, n)) for s in range(0, n, chunk)]
+
+
+def chunked_forward(model: MjModel, t: dict[str, torch.Tensor], bf16: bool, chunk: int, critic: bool = True, on_out=None):
+    """案 2：forward を infer_spans の区間ごとに回し、(logits, value) をつなぐ（critic=False なら value は None）。
+    区間が 1 つ（行が chunk 以下か chunk が 0）なら、t をそのまま 1 回 forward に渡す（今までと同じ呼び方）。
+    on_out(out, s0, s1, part) は区間ごとの出力を見る（見張りの足し算。pred の組の行の番号は区間の中の番号）"""
+    n = len(t["events_len"])
+    lgs, vs = [], []
+    for s0, s1 in infer_spans(n, chunk):
+        part = t if (s0, s1) == (0, n) else {k: x[s0:s1] for k, x in t.items()}
+        out = forward(model, part, bf16, critic=critic)
+        if on_out is not None:
+            on_out(out, s0, s1, part)
+        lgs.append(out.logits)
+        vs.append(out.value)
+        del out
+    lg = lgs[0] if len(lgs) == 1 else torch.cat(lgs)
+    if not critic:
+        return lg, None
+    return lg, (vs[0] if len(vs) == 1 else torch.cat(vs))
+
+
 def forward(model: MjModel, t: dict[str, torch.Tensor], bf16: bool, critic: bool = True):
     ml = max(int(t["events_len"].max()), 1) if len(t["events_len"]) else 1
     ml = min(-(-ml // LEN_BUCKET) * LEN_BUCKET, t["events"].shape[1])
@@ -387,23 +414,27 @@ class Collector:
                 li = np.nonzero(learner)[0]
                 if len(li):
                     lt = take(t, torch.from_numpy(li).to(self.dev))
-                    out = forward(model, lt, cfg.ppo.bf16)
-                    if out.skip_p is not None:
-                        self._watch_skips(lt["skip_win"], out.skip_p)
-                    if cfg.watch.term_effect and out.pred is not None and "term" in out.pred:
-                        self._watch_terms(out, b["mask"][li])
-                    dist = torch.distributions.Categorical(logits=out.logits)
+                    lmask = b["mask"][li]
+
+                    def watch(out, s0, s1, part):
+                        if out.skip_p is not None:
+                            self._watch_skips(part["skip_win"], out.skip_p)
+                        if cfg.watch.term_effect and out.pred is not None and "term" in out.pred:
+                            self._watch_terms(out, lmask[s0:s1])
+
+                    logits, value = chunked_forward(model, lt, cfg.ppo.bf16, cfg.ppo.infer_chunk, critic=True, on_out=watch)
+                    dist = torch.distributions.Categorical(logits=logits)
                     a = dist.sample()
                     lt["action"] = a
                     lt["logp"] = dist.log_prob(a)
-                    lt["value"] = out.value
+                    lt["value"] = value
                     actions[li] = a.cpu().numpy()
-                    greedy = out.logits.argmax(-1).cpu().numpy()
+                    greedy = logits.argmax(-1).cpu().numpy()
                 for v in np.unique(who[~learner & nb]):
                     oi = np.nonzero((who == v) & nb)[0]
                     ot = take(t, torch.from_numpy(oi).to(self.dev))
-                    o = forward(opponents[int(v)], ot, cfg.ppo.bf16, critic=False)
-                    actions[oi] = torch.distributions.Categorical(logits=o.logits).sample().cpu().numpy()
+                    olg, _ = chunked_forward(opponents[int(v)], ot, cfg.ppo.bf16, cfg.ppo.infer_chunk, critic=False)
+                    actions[oi] = torch.distributions.Categorical(logits=olg).sample().cpu().numpy()
                 # 枝分かれの卓の行：打ち手ごとにまとめて推論し、共通乱数で選ぶ（D-093・D-099）
                 for v in np.unique(who[bi]) if len(bi) else ():
                     oi = bi[who[bi] == v]
@@ -415,7 +446,7 @@ class Collector:
                     actions[oi] = self.recheck.branch_actions(b, oi, pr)
                 # 抜き取り（枝分かれの卓は step の前に作る：判断ポイントが待っている間だけ複製できる）
                 if self.recheck is not None and len(li):
-                    self.recheck.select(b, li, torch.softmax(out.logits.float(), -1), actions, self.seat_model[table[li]], self.update_idx)
+                    self.recheck.select(b, li, torch.softmax(logits.float(), -1), actions, self.seat_model[table[li]], self.update_idx)
             gpu.sample()
             with timer("bookkeeping"):
                 k = len(li)

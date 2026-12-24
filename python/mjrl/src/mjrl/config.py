@@ -130,6 +130,10 @@ class PpoCfg:
     total_updates: int = 0
     # BF16 の自動混合精度（Transformer の部分）
     bf16: bool = True
+    # 案 2（オーナー 2026-12-24、フィーバーの② から）：集めの推論（学ぶ席・相手の席）を、1 回に並ぶ行がこれより多い step だけ、この行の数ずつ区切って回す。
+    # 0 なら区切らない（今までの設定と 1 ビットも同じ）。この数以下の step は区切らない形と同じ呼び方。CPU では区切っても 1 ビットも同じ。
+    # GPU では区切ると値が変わる（bf16 の行列の積が行の数で変わる。区切らない形でも並ぶ行の数で変わるのと同じ大きさ、2026-12-24 の測り）
+    infer_chunk: int = 0
     # D-063 案1：イベント列の長さの近い行でミニバッチを作る（ミニバッチの順番は乱数で混ぜる）
     length_grouped: bool = False
     # アドバンテージの正規化："minibatch"（ミニバッチごと）か "batch"（1回の更新のデータ全体で1回）。
@@ -164,6 +168,23 @@ class PpoCfg:
     clip_band: list = field(default_factory=list)
     band_from: int = 10
     band_to: int = 50
+
+
+@dataclass
+class ProbeCfg:
+    """止める決まりの見張り：決まった仕事を短く回して、その秒を基準と比べる（オーナー 2026-12-24、フィーバーの② から。CURRICULUM_V2 §17.8.15）。
+    仕事の中身（枝分かれの卓・半荘の数）によらず、機械と学習のプロセスの遅れだけを測る。every 0 なら回さない（今までの設定は変わらない）。
+    数（基準の回数・倍率・続けて超える回数）は始める前に固定する（§17.8.15）"""
+
+    every: int = 0  # この更新ごとに回す（0 は回さない）
+    tables: int = 64  # 決まった卓の数（牌山の種は seed から固定）
+    steps: int = 40  # 集めの step の数
+    train_minibatches: int = 8  # 学びの前向き・逆向き（重みは更新しない）のミニバッチの数
+    minibatch: int = 256
+    seed: int = 0x5EED_2412
+    base_n: int = 5  # 基準：始めと再開の後、重ならない最初の 5 回の中央値
+    slow: float = 1.2  # 基準の 1.2 倍を超えたら遅い
+    consecutive: int = 2  # 遅いが 2 回続いたら止める（重なった回は判定しない・数えない）
 
 
 @dataclass
@@ -568,6 +589,7 @@ class Config:
     stage3: Stage3Cfg = field(default_factory=Stage3Cfg)
     predict_loss: PredictLossCfg = field(default_factory=PredictLossCfg)
     watch: WatchCfg = field(default_factory=WatchCfg)
+    probe: ProbeCfg = field(default_factory=ProbeCfg)
 
     def to_dict(self) -> dict[str, Any]:
         return dataclasses.asdict(self)
