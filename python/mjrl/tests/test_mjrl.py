@@ -1385,7 +1385,9 @@ def test_d126_stream_walls_never_repeat(tmp_path):
     g2 = Generator(run, out, ["latest"] * 3, ["greedy", "sample"], 1, 10_000, min_ckpt_age=0)
     metas += [g2.play_one() for _ in range(30)]
     counters = [m["counter"] for m in metas]
-    assert counters == list(range(90))
+    # 案 B（2026-12-25）：新しい出力の場所の始まりは乱数（state.json の counter_base）、そこから続けて数える
+    base = counters[0]
+    assert counters == list(range(base, base + 90))
     seeds = [m["wall_seed"] for m in metas]
     assert len(set(seeds)) == 90
     walls = [_wall_key((g.games / f"{m['game_id']}.{m['selection']}.mjlog.jsonl").read_text(encoding="utf-8")) for m in metas]
@@ -1398,6 +1400,43 @@ def test_d126_stream_walls_never_repeat(tmp_path):
     for base in (900001, 900001 + 500, 7_100_001, 7_100_001 + 500, 4_200_001, 5_300_001, 8_300_001):
         others |= {eval_seed(base, i) for i in range(20_000)}
     assert len(mine) == 20_000 and not mine & others
+
+
+def test_d126_stream_outputs_do_not_share_walls(tmp_path, monkeypatch):
+    """案 B（オーナー 2026-12-25）：別の出力の場所（段ごとの stream_<名前>）は、通し番号の始まりを乱数で決めて state.json に残すので、
+    同じ実験・同じルールでも牌山の種と game_id が重ならない。起動し直しは state.json から続ける。前からある場所（counter_base のない
+    state.json）は今までどおり続きから"""
+    from mjrl import stream_gen
+    from mjrl.stream_gen import Generator
+
+    run = _stream_run(tmp_path)
+    metas = {}
+    for name in ("stream_a", "stream_b"):
+        out = tmp_path / name
+        g = Generator(run, out, ["latest"] * 3, ["greedy", "sample"], 1, 10_000, min_ckpt_age=0)
+        st = json.loads((out / "state.json").read_text(encoding="utf-8"))
+        assert st["next_counter"] == st["counter_base"] == g.counter
+        assert stream_gen.COUNTER_BASE_LO <= st["counter_base"] < stream_gen.COUNTER_BASE_HI
+        metas[name] = [g.play_one() for _ in range(6)]
+        # 起動し直す：state.json の続きから（始まりは引き直さない）
+        g2 = Generator(run, out, ["latest"] * 3, ["greedy", "sample"], 1, 10_000, min_ckpt_age=0)
+        assert g2.counter == st["counter_base"] + 6 and g2.counter_base == st["counter_base"]
+        metas[name] += [g2.play_one() for _ in range(3)]
+        assert [m["counter"] for m in metas[name]] == list(range(st["counter_base"], st["counter_base"] + 9))
+    a, b = metas["stream_a"], metas["stream_b"]
+    assert not {m["wall_seed"] for m in a} & {m["wall_seed"] for m in b}
+    assert not {m["game_id"] for m in a} & {m["game_id"] for m in b}
+    # 前からある場所：counter_base のない state.json は、その続きから
+    old = tmp_path / "stream_old"
+    old.mkdir()
+    (old / "state.json").write_text(json.dumps({"next_counter": 148}), encoding="utf-8")
+    g = Generator(run, old, ["latest"] * 3, ["greedy", "sample"], 1, 10_000, min_ckpt_age=0)
+    assert g.counter == 148 and g.play_one()["counter"] == 148
+    assert json.loads((old / "state.json").read_text(encoding="utf-8")) == {"next_counter": 149, "counter_base": None}
+    # 乱数の始まりは決まった値ではない（同じ乱数を返すと 2 つの場所が重なる）
+    monkeypatch.setattr(stream_gen, "new_counter_base", lambda: 5_000_000)
+    g = Generator(run, tmp_path / "stream_c", ["latest"] * 3, ["greedy", "sample"], 1, 10_000, min_ckpt_age=0)
+    assert g.counter == 5_000_000
 
 
 def test_d143_stream_serves_only_the_current_run_and_model(tmp_path):

@@ -52,6 +52,18 @@ def stage_label(reward) -> str:
     return reward.stage_name or STAGE_LABEL.get(reward.stage, reward.stage)
 
 
+# 新しい出力の場所の通し番号の始まり（案 B）：[COUNTER_BASE_LO, COUNTER_BASE_HI) から一様に。1 つの場所は 1 日 1 万局でも 2^20 局は何百年も先なので、
+# 2 つの場所の通し番号の範囲が重なる確率は、ほぼ（場所の数の 2 乗）× 2^21 ÷ 2^40 で無視できる
+COUNTER_BASE_LO = 1 << 20
+COUNTER_BASE_HI = 1 << 40
+
+
+def new_counter_base() -> int:
+    import secrets
+
+    return COUNTER_BASE_LO + secrets.randbelow(COUNTER_BASE_HI - COUNTER_BASE_LO)
+
+
 def wall_seed(counter: int) -> int:
     return int(mj_py.game_seed(STREAM_SEED, int(counter)))
 
@@ -134,22 +146,31 @@ class Generator:
 
     # ---- 通し番号（牌山の種）
     def _load_counter(self) -> int:
-        c = 0
+        """続きの通し番号。出力の場所を初めて作る時（state.json も保存した局もない）は、始まりを乱数で決めて state.json に残す
+        （counter_base、2026-12-25 オーナーの案 B：別の出力の場所〔段ごとの stream_<名前>〕が同じ牌山の並びを繰り返さない）。
+        前からある場所（counter_base のない state.json）は今までどおり続きから"""
+        c = None
+        self.counter_base = None
         sp = self.out / "state.json"
         if sp.exists():
-            c = int(json.loads(sp.read_text(encoding="utf-8"))["next_counter"])
+            st = json.loads(sp.read_text(encoding="utf-8"))
+            c = int(st["next_counter"])
+            self.counter_base = st.get("counter_base")
         # state.json が古くても、保存済みの局より後から数える
         for p in self.games.glob("*.meta.json"):
             try:
-                c = max(c, int(json.loads(p.read_text(encoding="utf-8"))["counter"]) + 1)
+                c = max(c or 0, int(json.loads(p.read_text(encoding="utf-8"))["counter"]) + 1)
             except (ValueError, KeyError, OSError):
                 continue
+        if c is None:
+            c = self.counter_base = new_counter_base()
+            atomic_write(sp, json.dumps({"next_counter": c, "counter_base": c}))
         return c
 
     def _reserve(self) -> int:
         c = self.counter
         self.counter += 1
-        atomic_write(self.out / "state.json", json.dumps({"next_counter": self.counter}))
+        atomic_write(self.out / "state.json", json.dumps({"next_counter": self.counter, "counter_base": self.counter_base}))
         return c
 
     # ---- モデル
