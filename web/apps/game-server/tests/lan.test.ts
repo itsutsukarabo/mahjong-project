@@ -35,7 +35,15 @@ describe("check, start, status, stop with a real server", () => {
   let n: ReturnType<typeof net>;
   const text = () => said.join("\n");
   const record = () => JSON.parse(readFileSync(join(m.dir, "running.json"), "utf8")) as { pid: number; started: string; url: string };
-  const answers = (url: string) => fetch(`${url}health`).then((r) => r.ok, () => false);
+  // 答えるか。つながらなければ 250 ms おきに 3 回まで聞き直す（検査で重い処理が並ぶと、1 回目のつながりだけが切れることがある：
+  // push.sh の検査 2026-12-26 06:37 JST、起動を確かめた直後の 1 回が false）。止めたサーバーは何度聞いても答えない
+  const answers = async (url: string) => {
+    for (let i = 0; ; i++) {
+      if (await fetch(`${url}health`).then((r) => r.ok, () => false)) return true;
+      if (i >= 2) return false;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  };
 
   beforeAll(() => {
     // まとめたサーバー（ws は、この下からたどって見つかる）。画面は小さな頁で代える
