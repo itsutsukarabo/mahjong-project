@@ -171,6 +171,9 @@ def main() -> None:
     ap.add_argument("--hang-minutes", type=float, default=20.0)
     ap.add_argument("--restart-delay", type=float, default=15.0)
     ap.add_argument("--eval-drain-minutes", type=float, default=30.0)
+    # 2026-12-25（オーナー、runs/fever2_trial で評価が u25 の柱 1 で落ち続け、学習だけが u71 まで進んだ）：評価を立ち上げ直すのを
+    # やめた時（学習と同じ --max-crashes・--crash-window-min を超えた時）、"stop" なら STOP を書いて学習も止める（"continue" は前の形）
+    ap.add_argument("--eval-give-up", choices=("stop", "continue"), default="stop")
     # 2026-12-10：③ の始めに学習のプロセスが 5 更新で 34GB になり、PC 全体の空きが 3.8GB（全体 61.7GB）まで減った。空きがこれを下回ったら止める
     ap.add_argument("--min-free-gb", type=float, default=8.0)
     # 2026-12-19（D-138 の調べ、オーナー）：GPU のプロセスごとの記録の間隔（秒）。1 回に 3 秒ほど（PowerShell の性能カウンタ）
@@ -287,10 +290,18 @@ def main() -> None:
                     while ev.crashes and now - ev.crashes[0] > a.crash_window_min * 60:
                         ev.crashes.popleft()
                     if len(ev.crashes) > a.max_crashes:
-                        log.write({"event": "give_up", "proc": "eval", "crashes_in_window": len(ev.crashes)})
+                        log.write({"event": "give_up", "proc": "eval", "crashes_in_window": len(ev.crashes), "window_min": a.crash_window_min})
                         if train_done:
                             break
                         a.no_eval = True
+                        if a.eval_give_up == "stop":
+                            # 評価のない学習を続けない：学習は次の更新の前に STOP を読み、チェックポイントを書いて終わる。
+                            # 書き出しの名前が _stopwatch で終わるので、学習の stop_reason_of は stop_rule（止める決まり）に分ける
+                            why = {"crashes_in_window": len(ev.crashes), "window_min": a.crash_window_min, "reason": reason_of(lines)}
+                            if not (run / "STOP").exists():
+                                (run / "STOP").write_text("watchdog_eval_stopwatch: " + json.dumps(why, ensure_ascii=False) + "\n", encoding="utf-8")
+                            log.write({"event": "stop_training", "reason": "eval_gave_up", "stats_lines": stats_lines(run)})
+                            status = "eval_gave_up"
                     else:
                         time.sleep(a.restart_delay)
                         ev.restarts += 1
