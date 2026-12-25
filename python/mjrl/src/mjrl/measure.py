@@ -37,6 +37,8 @@ class Acts:
         self.is_dahai = kind == "dahai"
         self.is_pon = kind == "pon"
         self.is_pass = kind == "pass"
+        # 抜き（広い卓だけ：kita〔北〕・kita:1m・kita:Fm・kita:Bm）。抜く牌の名前 → 行動の番号
+        self.kita = {("N" if n == "kita" else n.split(":", 1)[1]): i for i, n in enumerate(names) if n.split(":")[0] == "kita"}
         self.discard = self.is_reach | self.is_dahai
         from .stats import TILE_NAMES
 
@@ -71,6 +73,10 @@ def run(model, cfg, games: int, seed: int, bots: tuple[int, ...], acts: Acts, la
     gen = torch.Generator().manual_seed(seed)
     dama_kyokus = 0
     R = defaultdict(lambda: [0, 0.0, 0])  # 立直の判断：(分け方) → [判断の数, 立直の確率の和, 抽選で立直した数]
+    # フィーバーのルールの時だけ（オーナー 2026-12-25、配信の打ち方の指標のフィーバー向け）。天鳳・雀魂の結果には足さない
+    fever = is_fever(cfg)
+    FR = defaultdict(lambda: [0, 0.0, 0])  # フィーバーの立直の分け方 → [判断の数, 立直の確率の和, 抽選で立直した数]
+    FK = defaultdict(lambda: [0, 0.0])  # 抜ける牌 → [判断の数, 抜く確率の和]
     first_ready: dict[tuple[int, int], tuple] = {}  # (対局, 席) → 最初の立直できる判断の分け方
     empty_riichi = [0, 0]  # [抽選で立直した数, そのうち待ちの残り 0]
     T = defaultdict(lambda: [0, 0.0, 0.0])  # 聴牌の取り方
@@ -113,10 +119,29 @@ def run(model, cfg, games: int, seed: int, bots: tuple[int, ...], acts: Acts, la
                     R[kk][0] += 1
                     R[kk][1] += pr_r
                     R[kk][2] += int(chose)
+                if fever:
+                    # 1a〜1c：一番良い立直の打牌の待ちの、ダマのロンの翻（ドラ込み・昇格の前。debug_analysis の [218, 252)）
+                    one = an[i, 218 + k]
+                    dr = an[i, k * W + 2]
+                    han = "no_yaku" if dr <= 0 else ("one_han" if 2 * one >= dr else "two_plus")
+                    opp = "opp_riichi" if an[i, 178] >= 1 else "no_opp_riichi"
+                    for kk in (("dama_han", han), ("opp", opp), ("all", "all")):
+                        FR[kk][0] += 1
+                        FR[kk][1] += pr_r
+                        FR[kk][2] += int(chose)
                 if chose:
                     empty_riichi[0] += 1
                     empty_riichi[1] += int(an[i, acts.tile_kind[a[i]] * W] == 0)
                 first_ready.setdefault(key, (wait_bucket(rem), dama, mangan, turn))
+            # ---- 1b. 抜ける時に抜く確率（フィーバーのルールだけ。牌ごとと全部）
+            if fever:
+                legal = [(t, j) for t, j in acts.kita.items() if m[j]]
+                for t, j in legal:
+                    FK[t][0] += 1
+                    FK[t][1] += float(p[j])
+                if legal:
+                    FK["all"][0] += 1
+                    FK["all"][1] += float(sum(p[j] for _, j in legal))
             # ---- 2. 聴牌の取り方（打牌の候補の種類ごとの待ちの残り）
             disc = m & acts.discard
             if disc.any():
@@ -211,7 +236,75 @@ def run(model, cfg, games: int, seed: int, bots: tuple[int, ...], acts: Acts, la
         "games": len(fins),
         "dama_kyokus": dama_kyokus,
     }
+    if fever:
+        out["fever"] = fever_summary(FR, FK, [f["log_jsonl"] for f in fins])
     return out
+
+
+def is_fever(cfg) -> bool:
+    """フィーバーのルールの卓か（フィーバー向けの欄を書くか）"""
+    return str(cfg.env.rules).startswith("fever")
+
+
+def _rate(v: list) -> dict:
+    n = v[0]
+    return {"n": n, "p": v[1] / n if n else None, **({"sampled_rate": v[2] / n if n else None} if len(v) > 2 else {})}
+
+
+def fever_logs(logs: list[str], n: int = 3) -> dict:
+    """牌譜（LOG_FORMAT）から局ごとに数える：フィーバーの発動（reach_accepted.fever か kita.fever、v0.7・v0.9）・和了・放銃・点（レーキの後）。
+    和了 1 回あたりの点 ＝（和了者の hora.deltas の和 − その局の和了者の kyoku_end.rake）÷ 和了の回数。放銃 1 回あたりの失点 ＝ −hora.deltas[放銃者]"""
+    c = {"kyokus": 0, "fever_kyokus": 0, "fever_entries": 0, "hora_in_fever_kyokus": 0, "seat_kyokus": 0, "hora": 0, "deal_in": 0,
+         "won_points": 0.0, "deal_in_points": 0.0}
+    for log in logs:
+        k = None
+        for line in log.splitlines():
+            ev = json.loads(line)
+            t = ev["type"]
+            if t == "kyoku_start":
+                k = {"fever": set(), "hora": 0, "won": [0] * n, "winner": set()}
+            elif k is None:
+                continue
+            elif t in ("reach_accepted", "kita") and ev.get("fever") is not None:
+                if ev["actor"] not in k["fever"]:
+                    k["fever"].add(ev["actor"])
+                    c["fever_entries"] += 1
+            elif t == "hora":
+                k["hora"] += 1
+                c["hora"] += 1
+                a_, tg = ev["actor"], ev["target"]
+                k["won"][a_] += ev["deltas"][a_]
+                k["winner"].add(a_)
+                if tg != a_:
+                    c["deal_in"] += 1
+                    c["deal_in_points"] += -ev["deltas"][tg]
+            elif t == "kyoku_end":
+                rake = ev.get("rake") or [0] * n
+                c["won_points"] += sum(k["won"][s] - rake[s] for s in k["winner"])
+                c["kyokus"] += 1
+                c["seat_kyokus"] += n
+                if k["fever"]:
+                    c["fever_kyokus"] += 1
+                    c["hora_in_fever_kyokus"] += k["hora"]
+                k = None
+    return c
+
+
+def fever_summary(FR, FK, logs: list[str]) -> dict:
+    c = fever_logs(logs)
+    div = lambda a, b: a / b if b else None  # noqa: E731
+    return {
+        "riichi_by_dama_han": {h: _rate(FR[("dama_han", h)]) for h in ("no_yaku", "one_han", "two_plus")},
+        "riichi_opp_riichi": {h: _rate(FR[("opp", h)]) for h in ("opp_riichi", "no_opp_riichi")},
+        "riichi_all": _rate(FR[("all", "all")]),
+        "nuki": {t: _rate(FK[t]) for t in ("1m", "Fm", "Bm", "N", "all")},
+        "fever_rate": {"n": c["kyokus"], "fever_kyokus": c["fever_kyokus"], "p": div(c["fever_kyokus"], c["kyokus"]), "fever_entries": c["fever_entries"]},
+        "wins_per_fever_kyoku": {"n": c["fever_kyokus"], "hora": c["hora_in_fever_kyokus"], "mean": div(c["hora_in_fever_kyokus"], c["fever_kyokus"])},
+        "hora_rate": {"n": c["seat_kyokus"], "hora": c["hora"], "p": div(c["hora"], c["seat_kyokus"])},
+        "deal_in_rate": {"n": c["seat_kyokus"], "deal_in": c["deal_in"], "p": div(c["deal_in"], c["seat_kyokus"])},
+        "points_per_hora": {"n": c["hora"], "mean": div(c["won_points"], c["hora"])},
+        "loss_per_deal_in": {"n": c["deal_in"], "mean": div(c["deal_in_points"], c["deal_in"])},
+    }
 
 
 def deal_in_to_riichi_counts(log_jsonl: str, bots, n: int = 3) -> dict[str, list[int]]:
@@ -273,6 +366,8 @@ def behavior_row(m: dict) -> dict:
             "p_not_genbutsu": m["defense"]["p_not_genbutsu"],
             "deal_in_to_riichi": m["deal_in_to_riichi"]["ai"]["rate"],
         },
+        # フィーバーのルールの時だけ（天鳳・雀魂の行は前と同じ）
+        **({"fever": m["fever"]} if "fever" in m else {}),
     }
 
 

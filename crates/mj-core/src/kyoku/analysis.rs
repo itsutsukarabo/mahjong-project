@@ -27,6 +27,10 @@ pub struct WaitInfo {
     pub dama_points: f32,
     /// 立直してロンしたときの点数（一発・裏ドラを除く、同じ平均。門前でなければ 0）
     pub riichi_points: f32,
+    /// `dama_remaining` のうち、ダマのロンの翻の合計（ドラ・赤 7・虹 7・抜きを含む、`points.one_han_promote_to` の昇格の前、役満でない）が
+    /// ちょうど 1 の待ちの見えない枚数（2026-12-25、オーナー：配信の打ち方の指標のフィーバーの立直の分け方。観測には入れない：
+    /// mj-py の `debug_obs` だけ）。翻は和了の評価と同じ `yaku::evaluate_ext` の `WinResult::han`
+    pub dama_remaining_one_han: u8,
 }
 
 /// ポンの先読み（ポンした後、切れる牌の中で一番良いもの（シャンテン数が小さく、同じなら受け入れが多い）を切ったとき）
@@ -392,38 +396,43 @@ impl SeatView {
             return None;
         }
         // その牌のロンの点（その和了の分のレーキを引いた後）。役がなければ None
-        let points = |w: TileKind, riichi: RiichiKind, rake_wins: Option<u8>| -> Option<i64> {
-            let mut h = *hand;
-            h[w.index()] += 1;
-            let marks = self.marks(rules, &h, sets, 0);
-            let input = WinInput {
-                rules,
-                hand: h,
-                win_tile: w,
-                sets,
-                tsumo: false,
-                riichi,
-                ippatsu: false,
-                haitei: false,
-                houtei: false,
-                rinshan: false,
-                chankan: false,
-                first_draw: false,
-                oya: self.oya,
-                bakaze: self.bakaze,
-                jikaze: self.jikaze,
-                dora_indicators: &self.dora_indicators,
-                ura_indicators: &[],
-                aka: marks.aka,
-                kita: self.kita,
+        // 点（レーキの後）と、ちょうど 1 翻（役満でない、昇格の前）か
+        let points =
+            |w: TileKind, riichi: RiichiKind, rake_wins: Option<u8>| -> Option<(i64, bool)> {
+                let mut h = *hand;
+                h[w.index()] += 1;
+                let marks = self.marks(rules, &h, sets, 0);
+                let input = WinInput {
+                    rules,
+                    hand: h,
+                    win_tile: w,
+                    sets,
+                    tsumo: false,
+                    riichi,
+                    ippatsu: false,
+                    haitei: false,
+                    houtei: false,
+                    rinshan: false,
+                    chankan: false,
+                    first_draw: false,
+                    oya: self.oya,
+                    bakaze: self.bakaze,
+                    jikaze: self.jikaze,
+                    dora_indicators: &self.dora_indicators,
+                    ura_indicators: &[],
+                    aka: marks.aka,
+                    kita: self.kita,
+                };
+                yaku::evaluate_ext(&input, &self.win_extra(marks))
+                    .filter(|r| r.yakuman > 0 || r.yaku_han() > 0)
+                    .map(|r| {
+                        let p = score::ron_points(rules, self.oya, r.base);
+                        (
+                            score::points_after_rake(rules, p, rake_wins),
+                            r.yakuman == 0 && r.han == 1,
+                        )
+                    })
             };
-            yaku::evaluate_ext(&input, &self.win_extra(marks))
-                .filter(|r| r.yakuman > 0 || r.yaku_han() > 0)
-                .map(|r| {
-                    let p = score::ron_points(rules, self.oya, r.base);
-                    score::points_after_rake(rules, p, rake_wins)
-                })
-        };
         let dama_rake = self.rake_wins(rules, hand, sets, false);
         let riichi_rake = self.rake_wins(rules, hand, sets, closed);
         let mut info = WaitInfo::default();
@@ -432,12 +441,15 @@ impl SeatView {
             let n = unseen[w.index()];
             info.kinds += 1;
             info.remaining += n;
-            if let Some(d) = points(w, RiichiKind::None, dama_rake) {
+            if let Some((d, one_han)) = points(w, RiichiKind::None, dama_rake) {
                 info.dama_remaining += n;
+                if one_han {
+                    info.dama_remaining_one_han += n;
+                }
                 dama_sum += d * i64::from(n);
             }
             if closed {
-                let r = points(w, riichi_kind, riichi_rake).unwrap_or(0);
+                let r = points(w, riichi_kind, riichi_rake).map_or(0, |(p, _)| p);
                 riichi_sum += r * i64::from(n);
             }
         }

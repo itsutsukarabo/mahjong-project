@@ -74,7 +74,8 @@ def test_behavior_runs_on_the_wide_table(wide):
     r = measure_run(m, cfg, 8, 456, (), Acts(probe.num_actions), probe.policy_layout, torch.device("cpu"))
     assert r["games"] == 8
     row = behavior_row(r)
-    assert set(row) == {"riichi", "tenpai_max_wait", "tenpai_max_wait_given_tenpai", "pon", "defense"}
+    # フィーバーのルールの卓には "fever" の欄が足される（2026-12-25。天鳳・雀魂の行は前と同じ 5 つ）
+    assert set(row) == {"riichi", "tenpai_max_wait", "tenpai_max_wait_given_tenpai", "pon", "defense", "fever"}
 
 
 def test_deal_in_eval_runs_on_the_wide_table(wide):
