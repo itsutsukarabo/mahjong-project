@@ -53,7 +53,8 @@ interface Opts {
   /** ルール（なければ天鳳三麻） */
   rules?: "fever-sanma";
 }
-type Policy = (s: GameSession, seat: number, choices: string[]) => string;
+/** shown：選択肢が来た update（画面が描いたもの。nuki_all などはここから読む：エンジンに始めから update を作り直させない） */
+type Policy = (s: GameSession, seat: number, choices: string[], shown?: GameUpdate) => string;
 
 /** 先に選ぶ行動の種類（あれば）、ほかは RuleBot。crates/mj-wasm の game.rs の a_nuki_… の打ち方（bot・eager）と同じ */
 const prefer =
@@ -88,6 +89,7 @@ async function play(o: Opts): Promise<{ posts: Post[]; log: string; human: numbe
   const posts: Post[] = [];
   const actions: string[] = [];
   let choices: string[] = [];
+  let shown: GameUpdate | undefined;
   let total = 0;
   const pick = rng(o.seed + 1);
   await runGame(s as Engine, () => opponent, human, pacer, {
@@ -99,6 +101,7 @@ async function play(o: Opts): Promise<{ posts: Post[]; log: string; human: numbe
       expect(u.from).toBe(total);
       total += u.events.length;
       choices = u.choices ?? [];
+      shown = u;
       // 打牌・人の抜きと槓で止まっている（後ろの行がまだない）ときだけ、その行動への判断
       const own = OWN_CALLS.includes(last(u).type) && last(u).actor === human;
       const stopped = (last(u).type === "dahai" || own) && s.send_plan(total) === "[]";
@@ -108,7 +111,7 @@ async function play(o: Opts): Promise<{ posts: Post[]; log: string; human: numbe
       // 選択肢は post の後に見える（Worker と同じ順）
       await Promise.resolve();
       clock.t += o.humanThink ?? 0;
-      const a = o.human ? o.human(s, human, choices) : choices[Math.floor(pick() * choices.length)]!;
+      const a = o.human ? o.human(s, human, choices, shown!) : choices[Math.floor(pick() * choices.length)]!;
       actions.push(a);
       return a;
     },
@@ -282,7 +285,7 @@ describe("the waits (GAME_UI 9.7)", () => {
 
   it("nuki all (GAME_PROTOCOL 5.2): one north at a time, each shown at once with the same pause before its replacement draw", async () => {
     // 人：北が 2 枚以上抜けるなら全抜き（Worker の nuki と同じく、エンジンが最初の 1 枚を返す）。ほかは RuleBot
-    const all: Policy = (s, seat, ch) => (JSON.parse(s.update(0)).nuki_all >= 2 ? s.nuki_all() : prefer()(s, seat, ch));
+    const all: Policy = (s, seat, ch, shown) => (shown!.nuki_all >= 2 ? s.nuki_all() : prefer()(s, seat, ch, shown));
     let [presses, runs, longest] = [0, 0, 0];
     for (let seed = 1; seed <= 150; seed++) {
       const r = await play({ seed, human: all, humanThink: 300 });

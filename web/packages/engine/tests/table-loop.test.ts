@@ -306,7 +306,11 @@ describe("answers", () => {
 
   it("taking out all norths at once works for any seat; the choices stay hidden on the way", async () => {
     let used = 0;
-    for (let seed = 1; seed <= 60 && used < 4; seed++) {
+    // 全抜きが出る種（席 0 と 1。2026-12-25 に 1〜60 を探した結果）を先に打つ。エンジンが変わって出なくなっても、残りの種を前のとおり探す
+    const FOUND = [1, 17, 29, 35];
+    const seeds = [...FOUND, ...Array.from({ length: 60 }, (_, i) => i + 1).filter((x) => !FOUND.includes(x))];
+    for (const seed of seeds) {
+      if (used >= 4) break;
       const before = used;
       const r = await play({
         seed,

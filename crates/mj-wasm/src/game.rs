@@ -9,7 +9,9 @@
 //! - 同じ種・同じ塩・同じ行動の列からは同じ牌譜になる（決定論。原則：牌譜が全工程の契約）
 
 use mj_bots::RuleBot;
+use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::rc::Rc;
 
 use mj_core::action::Action;
 use mj_core::event::Event;
@@ -186,6 +188,16 @@ pub struct Session {
     observer: Observer,
     reward: RewardInput,
     reward_preset: String,
+    /// 今の局面の牌譜の写し（全情報版と席視点版）。卓が進むとき（[`Session::act`] の `game.step` の前）に捨てる。
+    /// 1 つの局面で `update`・`send_plan`・`position` が何度も呼ばれ、そのたびに半荘の始めから作り直すと重いため
+    logs: RefCell<LogCache>,
+}
+
+/// [`Session`] の牌譜の写し。中身は今の局面から決まる（`game`・`meta`・`salt` だけから作る）
+#[derive(Default)]
+struct LogCache {
+    full: Option<Rc<Vec<Value>>>,
+    seats: Vec<(u8, Rc<Vec<Value>>)>,
 }
 
 /// 人の席 1 つの値（時計・全抜き・判断の番号）
@@ -342,6 +354,7 @@ impl Session {
             observer,
             reward,
             reward_preset,
+            logs: RefCell::default(),
         })
     }
 
@@ -378,8 +391,28 @@ impl Session {
 
     /// 全情報版の牌譜（中で使うだけ。画面へは [`Session::finished_log`] で、終わってから）
     fn full_events(&self) -> Vec<Value> {
+        self.full_lines().as_ref().clone()
+    }
+
+    /// [`Session::full_events`] の写し（今の局面で 1 度だけ作る）
+    fn full_lines(&self) -> Rc<Vec<Value>> {
+        if let Some(x) = &self.logs.borrow().full {
+            return x.clone();
+        }
         let salt = self.salt.clone();
-        game_log(&self.game, &self.meta, &mut |_| salt.clone())
+        let x = Rc::new(game_log(&self.game, &self.meta, &mut |_| salt.clone()));
+        self.logs.borrow_mut().full = Some(x.clone());
+        x
+    }
+
+    /// 席 `seat` の席視点版の写し（今の局面で席ごとに 1 度だけ作る。人の席かは呼ぶ側で確かめる）
+    fn seat_lines(&self, seat: u8) -> Result<Rc<Vec<Value>>, String> {
+        if let Some((_, x)) = self.logs.borrow().seats.iter().find(|(s, _)| *s == seat) {
+            return Ok(x.clone());
+        }
+        let x = Rc::new(redact(&self.full_lines(), Viewer::Seat(seat)).map_err(|e| e.0)?);
+        self.logs.borrow_mut().seats.push((seat, x.clone()));
+        Ok(x)
     }
 
     /// 人の席の席視点版の牌譜
@@ -390,7 +423,7 @@ impl Session {
     /// 人の席 `seat` の席視点版の牌譜（人でない席のものは渡さない）
     pub fn seat_events_of(&self, seat: u8) -> Result<Vec<Value>, String> {
         self.human(seat)?;
-        redact(&self.full_events(), Viewer::Seat(seat)).map_err(|e| e.0)
+        Ok(self.seat_lines(seat)?.as_ref().clone())
     }
 
     /// 今の判断ポイント（人の席が 1 つの形）
@@ -522,6 +555,7 @@ impl Session {
             };
             out.push((*seat, a));
         }
+        *self.logs.get_mut() = LogCache::default();
         self.game.step(&out).map_err(|e| e.0)?;
         self.steps += 1;
         for h in &mut self.humans {
@@ -636,8 +670,9 @@ impl Session {
 
     /// 今の局の位置：最後のイベントの (kyoku_idx, event_idx)（考えた時間の記録の、牌譜との対応。GAME_UI §9.18）
     pub fn position(&self) -> Result<Option<(u64, u64)>, String> {
+        self.human(self.human_seat())?;
         Ok(self
-            .seat_events()?
+            .seat_lines(self.human_seat())?
             .iter()
             .rev()
             .find_map(|e| Some((e.get("kyoku_idx")?.as_u64()?, e.get("event_idx")?.as_u64()?))))
@@ -775,8 +810,9 @@ impl Session {
     /// - 残りの行があって、今の判断が相手だけのとき（相手の抜き・槓へのロンを別の相手が選んでいる）は送らない。
     ///   相手の返事が決まってから、嶺上のツモ（またはロン）と一緒に送る
     pub fn send_plan(&self, from: usize) -> Result<Vec<SendStep>, String> {
-        let lines = self.seat_events()?;
         let me = self.human_seat();
+        self.human(me)?;
+        let lines = self.seat_lines(me)?;
         let mut out = Vec::new();
         for (i, e) in lines.iter().enumerate().skip(from) {
             let wait = match e["type"].as_str() {
@@ -807,7 +843,7 @@ impl Session {
     ///   GAME_PROTOCOL §5.9。1 人の対局の [`Session::send_plan`] も同じ）
     /// - 切る所の後ろに行が残るのは、局か対局が終わったときだけ（残りを 1 つで送る）
     pub fn send_plan_table(&self, from: usize) -> Vec<SendStep> {
-        let lines = self.full_events();
+        let lines = self.full_lines();
         let mut out = Vec::new();
         for (i, e) in lines.iter().enumerate().skip(from) {
             let wait = match e["type"].as_str() {
@@ -843,16 +879,13 @@ impl Session {
     /// 人の席 `seat` の [`Session::update`]。ほかの人の席に判断があるかは、どこにも入れない
     pub fn update_of(&self, seat: u8, from: usize, to: Option<usize>) -> Result<Value, String> {
         let me = self.human(seat)?;
-        let mut lines = self.seat_events_of(seat)?;
-        let to = to.unwrap_or(lines.len());
-        if to > lines.len() || from > to {
-            return Err(format!("update {from}..{to} of {} lines", lines.len()));
+        let all = self.seat_lines(seat)?;
+        let to = to.unwrap_or(all.len());
+        if to > all.len() || from > to {
+            return Err(format!("update {from}..{to} of {} lines", all.len()));
         }
-        let last = to == lines.len();
-        lines.truncate(to);
-        let text = mj_log::to_jsonl(&lines);
-        let replay = Replay::from_jsonl(&text)?;
-        let fields = drawn::Fields::from_jsonl(&text)?;
+        let last = to == all.len();
+        let lines = &all[..to];
         let new_lines = lines.get(from..).unwrap_or_default();
         // 新しい行が触れる局ごとに、その局の最初の新しいイベントから後ろの卓の状態（半荘は局をまたぐ。局の順）
         let mut first: std::collections::BTreeMap<i64, u64> = std::collections::BTreeMap::new();
@@ -866,6 +899,22 @@ impl Session {
         }
         let mut new_states: Vec<mj_log::view::TableView> = Vec::new();
         let mut new_uses: Vec<Value> = Vec::new();
+        // 再生するのは game_start と、新しい行が触れる局の行だけ（卓の状態・ツモった牌を使ったかは局ごとに決まる：
+        // Replay::kyoku_states・tsumogiri::derive は局の始めから数える）。半荘で前の局まで毎回読み直さない
+        let kept: Vec<Value> = lines
+            .iter()
+            .enumerate()
+            .filter(|(i, e)| {
+                *i == 0
+                    || e["kyoku_idx"]
+                        .as_i64()
+                        .is_some_and(|k| first.contains_key(&k))
+            })
+            .map(|(_, e)| e.clone())
+            .collect();
+        let text = mj_log::to_jsonl(&kept);
+        let replay = Replay::from_jsonl(&text)?;
+        let fields = drawn::Fields::from_jsonl(&text)?;
         for (&k, &e0) in &first {
             let states = replay.kyoku_states(k as i32)?;
             new_states.extend(states.into_iter().skip(e0 as usize));
@@ -931,7 +980,7 @@ impl Session {
     /// サーバーが自分のファイルに残すためだけのもの（GAME_UI §10.2.20）。終わっていなければ、最後の局が途中で切れ、`game_end` がない
     pub fn log_so_far(&self, standins: Option<&str>) -> Result<String, String> {
         let Some(standins) = standins else {
-            return Ok(mj_log::to_jsonl(&self.full_events()));
+            return Ok(mj_log::to_jsonl(&self.full_lines()));
         };
         let rows: Vec<Standin> =
             serde_json::from_str(standins).map_err(|e| format!("standins: {e}"))?;
@@ -2522,6 +2571,139 @@ mod tests {
     }
 
     /// 途中までの `update` は、後ろの行の中身も、後ろに行があることも入れない
+    /// 前の作りの update（牌譜の始めから全部を読み直す）。今の作り（触れる局だけ読む）と同じ値になるかを比べるためだけに残す
+    /// 写しを使わずに、今の局面から作り直した全情報版の牌譜
+    fn fresh_full(s: &Session) -> Vec<Value> {
+        let salt = s.salt.clone();
+        game_log(&s.game, &s.meta, &mut |_| salt.clone())
+    }
+
+    /// 写しを使わずに作り直した席視点版の牌譜
+    fn fresh_seat(s: &Session, seat: u8) -> Vec<Value> {
+        redact(&fresh_full(s), Viewer::Seat(seat)).unwrap()
+    }
+
+    fn update_whole(s: &Session, seat: u8, from: usize, to: Option<usize>) -> Value {
+        let mut lines = fresh_seat(s, seat);
+        let to = to.unwrap_or(lines.len());
+        lines.truncate(to);
+        let text = mj_log::to_jsonl(&lines);
+        let replay = Replay::from_jsonl(&text).unwrap();
+        let fields = drawn::Fields::from_jsonl(&text).unwrap();
+        let mut first: std::collections::BTreeMap<i64, u64> = std::collections::BTreeMap::new();
+        for e in &lines[from..] {
+            if let (Some(k), Some(i)) = (e["kyoku_idx"].as_i64(), e["event_idx"].as_u64())
+                && k >= 0
+            {
+                let x = first.entry(k).or_insert(i);
+                *x = (*x).min(i);
+            }
+        }
+        let (mut states, mut uses) = (Vec::new(), Vec::new());
+        for (&k, &e0) in &first {
+            states.extend(
+                replay
+                    .kyoku_states(k as i32)
+                    .unwrap()
+                    .into_iter()
+                    .skip(e0 as usize),
+            );
+            uses.extend(
+                drawn::drawn_uses(&replay, &fields, k as i32)
+                    .unwrap()
+                    .into_iter()
+                    .filter(|u| u["event_idx"].as_u64().is_some_and(|x| x >= e0)),
+            );
+        }
+        json!({ "states": serde_json::to_value(&states).unwrap(), "uses": uses })
+    }
+
+    /// update が読み直すのは game_start と触れる局の行だけ：半荘（局をまたぐ差分・前の局の途中まで）と、フィーバー三麻（抜き・暗槓の
+    /// 「ツモった牌を使ったか」）で、判断のたびの差分と、始めからの差分と、途中で切った差分の卓の状態が、全部を読み直した値と同じ
+    #[test]
+    fn an_update_reads_only_the_kyoku_it_touches_and_gives_what_the_whole_log_gives_even_from_the_kept_copy()
+     {
+        let mut uses = 0;
+        let mut kyokus = 0;
+        for (seed, length, rules) in [
+            (7, Length::Hanchan, Preset::Tenhou),
+            (3, Length::Single, Preset::Fever),
+            (12, Length::Single, Preset::Fever),
+        ] {
+            let mut s = Session::new(Config {
+                length,
+                rules,
+                ..cfg(seed, 0)
+            })
+            .unwrap();
+            let mut pick = chooser(seed);
+            let mut sent = 0;
+            let mut guard = 0;
+            let check = |s: &Session, from: usize, to: Option<usize>| {
+                let (now, whole) = (
+                    s.update_of(0, from, to).unwrap(),
+                    update_whole(s, 0, from, to),
+                );
+                assert_eq!(
+                    now["states"], whole["states"],
+                    "seed {seed}: states {from}..{to:?}"
+                );
+                assert_eq!(
+                    now["uses"], whole["uses"],
+                    "seed {seed}: uses {from}..{to:?}"
+                );
+                now["uses"].as_array().unwrap().len()
+            };
+            while !s.is_over() {
+                guard += 1;
+                assert!(guard < 5000, "the game did not end");
+                // 牌譜の写しは、卓が進んだら作り直した物と同じ（前の局面の物が残らない）
+                let fresh = fresh_seat(&s, 0);
+                assert_eq!(
+                    s.seat_events_of(0).unwrap(),
+                    fresh,
+                    "seed {seed}: seat log at {guard}"
+                );
+                assert_eq!(
+                    s.full_events(),
+                    fresh_full(&s),
+                    "seed {seed}: full log at {guard}"
+                );
+                let n = fresh.len();
+                // 比べるのは 3 回の判断に 1 回（ほかの回の差分は、次に比べる差分に含まれる）
+                if guard % 3 == 0 {
+                    uses += check(&s, sent, None);
+                    // 前の局の行から（局をまたぐ）、途中で切った所まで
+                    check(
+                        &s,
+                        sent.saturating_sub(40),
+                        Some(n.saturating_sub(1).max(sent.saturating_sub(40))),
+                    );
+                    sent = n;
+                }
+                let p = s.pending();
+                let mut acts = Vec::new();
+                if let Some(ch) = &p.human {
+                    acts.push((0, pick(ch)));
+                }
+                for (seat, _) in &p.bots {
+                    acts.push((*seat, s.rulebot(*seat).unwrap()));
+                }
+                s.act(&acts).unwrap();
+            }
+            check(&s, 0, None);
+            kyokus += s
+                .seat_events_of(0)
+                .unwrap()
+                .iter()
+                .filter(|e| e["type"] == "kyoku_start")
+                .count();
+        }
+        // 半荘は局をまたぎ、抜きの「使ったか」も比べた
+        assert!(kyokus > 4, "{kyokus} kyoku");
+        assert!(uses > 0, "no nuki or kan was compared");
+    }
+
     #[test]
     fn a_partial_update_says_nothing_about_the_rest() {
         let mut s = Session::new(cfg(5, 1)).unwrap();
