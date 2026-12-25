@@ -18,6 +18,9 @@ uv run python -m mjrl.riichi_branch --run runs/s1b --model runs/s1a2/best.pt --n
    `--reshuffle` で、繰り返しのたびにまだ誰も見ていない山の牌（ツモ山の残り・めくれていない表示牌・裏ドラ表示牌）を混ぜ直す
    （他家の手牌はそのまま。同じ繰り返しの中では全部の枝で同じ混ぜ方と同じ行動の乱数。mj-py の `reshuffles`・`wall_progress`）。
    RuleBot が立直に対して降りた割合：R の枝で、立直の後の RuleBot の打牌のうち、現物を切れるときに現物を切った割合と、立直者への放銃率
+6. フィーバーの② の P0（オーナー 2026-12-26）：広い卓（行動 370 の表は `VecEnv.num_actions` から）で動く。報酬 f2 の実験では物差しに
+   `fever_score`（レーキの後の点の差 ÷ score_scale、柱と同じ pillars.seat_value の形）を足し、分け方にダマの翻（役なし・1 翻・2 翻以上、
+   debug_analysis の [218, 252)）× フィーバーの条件の有無（[252, 286)）を足す。天鳳・雀魂の実験の表は前と同じ
 4. 比べる：その席の ①-a の報酬（和了）、①-b の報酬（点数の移動 Δ と 符号(Δ)·log(1+|Δ|/10000)）、和了率・放銃率・和了の平均打点。
    局面ごとに 8 回の平均を取り、差（R − D1、R − D2）の平均と 95% の信頼区間（局面について正規近似）を分け方ごとに出す
 """
@@ -123,6 +126,10 @@ def collect(model, cfg, games: int, seed: int, acts: Acts, layout, opponents: st
                     "dama_points": float(an[i, k * W + 3]), "riichi_points": float(an[i, k * W + 4]),
                     "dama_mangan": bool(an[i, k * W + 3] >= (12000 if oya else 8000)),
                     "turn": int(an[i, 213]), "oya": oya,
+                    # P0（2026-12-26）：ダマのロンでちょうど 1 翻の待ちの残りと、その牌で立直するとフィーバーが発動するか（mj-py が足した列。古い mj_py にはない）
+                    "dama_one_han": float(an[i, 218 + k]) if an.shape[1] > 218 else None,
+                    "dama_rem": float(an[i, k * W + 2]),
+                    "fever_ready": bool(an[i, 252 + k] > 0) if an.shape[1] > 252 else None,
                 })
             history[g].append((key, int(a[i])))
         b = env.step(b["decision_id"], a.astype(np.int64))
@@ -196,7 +203,8 @@ def branch(model, cfg, states: list[dict], seed: int, reps: int, acts: Acts, var
             if logs and v == "R":
                 bot_fold(f, s, fold)
             d = stt["score_delta"][s]
-            results[(si, v, r)] = {
+            fever_score = {"fever_score": float(d) / cfg.reward.score_scale} if is_f2(cfg) else {}
+            results[(si, v, r)] = {**fever_score,
                 "hora": int(stt["hora"][s] > 0), "tsumo": int(stt["tsumo"][s] > 0), "deal_in": int(stt["deal_in"][s] > 0),
                 "delta": d, "reward_1b": math.copysign(math.log1p(abs(d) / 10000), d) if d else 0.0,
                 "hora_points": stt["hora_points"][s], "riichi": int(stt["riichi"][s] > 0),
@@ -240,8 +248,24 @@ def bot_fold(f: dict, riichi_seat: int, acc: dict) -> None:
     acc["seat_kyokus_facing_riichi"] += len(faced)
 
 
-def summarize(states, results, reps, variants=VARIANTS) -> dict:
-    metrics = ("hora", "reward_1b", "delta", "deal_in")
+# P0 の 12 の比べの Bonferroni（両側 1 − 0.05／12、標準正規の 0.99792 の点）
+Z_P0 = 2.865
+
+
+def is_f2(cfg) -> bool:
+    """報酬 f2（フィーバーの②）の実験か"""
+    return cfg.reward.stage == "f2"
+
+
+def dama_han(st: dict) -> str:
+    """ダマの翻の分け方（measure の "fever" と同じ：待ちの多い方）"""
+    if st["dama_rem"] <= 0:
+        return "no_yaku"
+    return "one_han" if st["dama_one_han"] is not None and 2 * st["dama_one_han"] >= st["dama_rem"] else "two_plus"
+
+
+def summarize(states, results, reps, variants=VARIANTS, fever: bool = False) -> dict:
+    metrics = ("hora", "reward_1b", "delta", "deal_in") + (("fever_score",) if fever else ())
     per = []  # 局面ごとの 8 回の平均
     for si, st in enumerate(states):
         m = {}
@@ -261,6 +285,11 @@ def summarize(states, results, reps, variants=VARIANTS) -> dict:
         yield "dama_points", "mangan+" if st["dama_mangan"] else "below"
         yield "turn", "early" if st["turn"] <= 8 else "late"
         yield "dama_yaku×wait", f"{'yes' if st['dama_yaku'] else 'no'}|{wait_bucket(st['wait'])}"
+        if fever:
+            fr = "fever_ready" if st["fever_ready"] else "no_fever"
+            yield "dama_han", dama_han(st)
+            yield "fever", fr
+            yield "fever×dama_han", f"{fr}|{dama_han(st)}"
 
     out: dict = {}
     for si, st in enumerate(states):
@@ -276,6 +305,10 @@ def summarize(states, results, reps, variants=VARIANTS) -> dict:
                 d = np.array([per[s]["R"][k] - per[s][other][k] for s in sis])
                 half = 1.96 * d.std(ddof=1) / math.sqrt(len(d)) if len(d) > 1 else float("nan")
                 row[f"{k}_R-{other}"] = [float(d.mean()), float(d.mean() - half), float(d.mean() + half)]
+                if fever and k == "fever_score":
+                    # P0 の判断の決まり（CURRICULUM_V2 §17.8.19）：6 つの分け方 × 2 つの比べ（R−D1・R−D2）＝ 12 の比べの Bonferroni（両側 99.58%、z ＝ 2.865）
+                    h2 = Z_P0 * d.std(ddof=1) / math.sqrt(len(d)) if len(d) > 1 else float("nan")
+                    row[f"{k}_R-{other}_p0"] = [float(d.mean()), float(d.mean() - h2), float(d.mean() + h2)]
         for v in variants:
             hp = [per[s][v]["hora_points"] for s in sis if per[s][v]["hora_points"] is not None]
             row[f"hora_points_{v}"] = float(np.mean(hp)) if hp else None
@@ -284,6 +317,11 @@ def summarize(states, results, reps, variants=VARIANTS) -> dict:
         row["D1_riichi_later_frac"] = float(np.mean([per[s]["D1"]["riichi_later"] / reps for s in sis]))
         table[gk] = row
     return table
+
+
+def acts_for(probe) -> Acts:
+    """行動の表：卓の行動の数（ふつう 325・広い卓 370）から作る（P0、2026-12-26。前は Acts() の 325 だけ）"""
+    return Acts(probe.num_actions)
 
 
 def main() -> None:
@@ -309,7 +347,7 @@ def main() -> None:
     cfg = from_dict(json.loads((Path(a.run) / "config.json").read_text(encoding="utf-8")))
     probe = mj_py.VecEnv(rules=cfg.env.rules, num_tables=1, seed=0, reward=cfg.env.reward, overrides=cfg.env.overrides())
     model, upd = load_any(Path(a.model), cfg, dims_of(probe))
-    acts = Acts()
+    acts = acts_for(probe)
     states = collect(model, cfg, a.games, a.seed, acts, probe.policy_layout, a.opponents)
     rng = np.random.default_rng(a.seed)
     yaku = [s for s in states if s["dama_yaku"]]
@@ -318,7 +356,7 @@ def main() -> None:
     pick = [yaku[i] for i in rng.permutation(len(yaku))[:n_y]] + [no[i] for i in rng.permutation(len(no))[: a.states - n_y]]
     print(f"{a.name}: collected {len(states)} states ({len(yaku)} with dama yaku); using {len(pick)} ({n_y} with yaku)", flush=True)
     br = branch(model, cfg, pick, a.seed, a.reps, acts, variants, a.opponents, a.reshuffle)
-    table = summarize(pick, br["results"], a.reps, variants)
+    table = summarize(pick, br["results"], a.reps, variants, fever=is_f2(cfg))
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     res = {"name": a.name, "model": a.model, "update": upd, "states": len(pick), "with_yaku": n_y, "reps": a.reps, "variants": list(variants),
