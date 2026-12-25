@@ -105,17 +105,25 @@ export function renderBehavior(host: HTMLElement, rows: BehaviorRow[], title: st
   const sh = 14;
   const out: string[] = [`<div class="bh-head"><b>打ち方の指標</b><span>${title}</span></div><div class="bh-grid">`];
   out.push(`<span class="bh-h"></span><span class="bh-h">今</span><span class="bh-h">前回から</span><span class="bh-h">推移</span>`);
+  /** 待ちの残り枚数別・役あり／なし別は、立直の行の下に小さく1行ずつ */
+  function subRiichi(): void {
+    const w = last.riichi.byWait;
+    if (shown("riichi_wait")) out.push(`<span class="bh-sub" data-metric="riichi_wait">待ちの残り 0〜2 枚 ${pct(w["0-2"] ?? null)}・3〜4 枚 ${pct(w["3-4"] ?? null)}・5〜8 枚 ${pct(w["5-8"] ?? null)}・9 枚以上 ${pct(w["9+"] ?? null)}</span>`);
+    if (shown("riichi_yaku")) out.push(`<span class="bh-sub" data-metric="riichi_yaku">ダマでも役がある ${pct(last.riichi.byDamaYaku.yes)}・役がない ${pct(last.riichi.byDamaYaku.no)}</span>`);
+  }
+  // 出す指標（設定の behavior_metrics。最後の行の実験のルールの一覧のうち、その行に欄があるもの）。一覧がなければ全部（今まで）
+  const shown = (k: string) => !last.show || last.show.includes(k);
   for (const m of METRICS) {
+    if (!shown(m.key)) {
+      // 立直の行を出さなくても、その下の 2 行は一覧にあれば出す
+      if (m.key === "riichi") subRiichi();
+      continue;
+    }
     const v = m.get(last);
     out.push(
       `<span class="bh-l" data-metric="${m.key}">${m.label}</span><span class="bh-v">${pct(v)}</span>${diffCell(v, prev ? m.get(prev) : null, m.good)}<span class="bh-s">${spark(rows.slice(-12).map(m.get), sparkW, sh)}</span>`,
     );
-    if (m.key === "riichi") {
-      // 待ちの残り枚数別・役あり／なし別は、立直の行の下に小さく1行ずつ
-      const w = last.riichi.byWait;
-      out.push(`<span class="bh-sub" data-metric="riichi_wait">待ちの残り 0〜2 枚 ${pct(w["0-2"] ?? null)}・3〜4 枚 ${pct(w["3-4"] ?? null)}・5〜8 枚 ${pct(w["5-8"] ?? null)}・9 枚以上 ${pct(w["9+"] ?? null)}</span>`);
-      out.push(`<span class="bh-sub" data-metric="riichi_yaku">ダマでも役がある ${pct(last.riichi.byDamaYaku.yes)}・役がない ${pct(last.riichi.byDamaYaku.no)}</span>`);
-    }
+    if (m.key === "riichi") subRiichi();
   }
   out.push("</div>");
   host.innerHTML = out.join("");

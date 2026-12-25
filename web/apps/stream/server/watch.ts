@@ -219,8 +219,44 @@ export function slimRating(r: Json): RatingSnapshot | null {
   return { update, time: num(r.time), mode, by_mode };
 }
 
-/** behavior.jsonl の1行から（RL_TRAINING §14.1 の欄） */
-export function slimBehavior(r: Json): BehaviorRow | null {
+/** 打ち方の指標の key と、behavior.jsonl の行のその欄（入れ子の名前）。欄があるか（値が null でも欄はある）を見る */
+export const BEHAVIOR_FIELDS: Record<string, string[]> = {
+  riichi: ["riichi", "p_riichi"],
+  riichi_wait: ["riichi", "by_wait"],
+  riichi_yaku: ["riichi", "by_dama_yaku"],
+  max_wait: ["tenpai_max_wait"],
+  pon_fixed: ["pon", "p_pon_yaku_fixed"],
+  pon_unfixed: ["pon", "p_pon_no_yaku_fixed"],
+  after_pon: ["pon", "after_pon_best_discard"],
+  yakuless: ["pon", "yakuless_end_other"],
+  not_genbutsu: ["defense", "p_not_genbutsu"],
+  deal_in_riichi: ["defense", "deal_in_to_riichi"],
+};
+const hasField = (r: Json, path: string[]): boolean => {
+  let x: unknown = r;
+  for (const k of path) {
+    if (typeof x !== "object" || x === null || Array.isArray(x) || !(k in x)) return false;
+    x = (x as Json)[k];
+  }
+  return true;
+};
+
+/** 設定の behavior_metrics（ルール → 出す指標の key の一覧）。形が違えば error。知らない key は unknown に（出さないだけ） */
+export function parseBehaviorMetrics(v: unknown): { map: Record<string, string[]> | null; unknown: string[] } | { error: string } {
+  if (v === undefined) return { map: null, unknown: [] };
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return { error: "behavior_metrics must be an object: {\"<rules>\": [\"riichi\", ...]}" };
+  const map: Record<string, string[]> = {};
+  const unknown = new Set<string>();
+  for (const [rules, list] of Object.entries(v)) {
+    if (!Array.isArray(list) || !list.every((k) => typeof k === "string")) return { error: `behavior_metrics.${rules} must be a list of metric names` };
+    map[rules] = list as string[];
+    for (const k of list as string[]) if (!(k in BEHAVIOR_FIELDS)) unknown.add(k);
+  }
+  return { map, unknown: [...unknown] };
+}
+
+/** behavior.jsonl の1行から（RL_TRAINING §14.1 の欄）。list：この実験のルールの出す指標の一覧（なければ null：全部出す） */
+export function slimBehavior(r: Json, list: readonly string[] | null = null): BehaviorRow | null {
   const update = num(r.update);
   if (update === null) return null;
   const ri = obj(r.riichi);
@@ -228,6 +264,7 @@ export function slimBehavior(r: Json): BehaviorRow | null {
   const dy = obj(ri.by_dama_yaku);
   const pon = obj(r.pon);
   const df = obj(r.defense);
+  const show = list ? { show: list.filter((k) => k in BEHAVIOR_FIELDS && hasField(r, BEHAVIOR_FIELDS[k]!)) } : {};
   return {
     update,
     time: num(r.time),
@@ -236,6 +273,7 @@ export function slimBehavior(r: Json): BehaviorRow | null {
     tenpaiMaxWait: num(r.tenpai_max_wait),
     pon: { yakuFixed: num(pon.p_pon_yaku_fixed), noYakuFixed: num(pon.p_pon_no_yaku_fixed), afterPonBest: num(pon.after_pon_best_discard), yakulessEnd: num(pon.yakuless_end_other) },
     defense: { notGenbutsu: num(df.p_not_genbutsu), dealInToRiichi: num(df.deal_in_to_riichi) },
+    ...show,
   };
 }
 
@@ -390,10 +428,13 @@ export class RunWatcher {
   /** index：実験の番号（指定の順）。withSamples：牌譜を見張るか（今の実験＝最後に指定したものだけ） */
   readonly index: number;
   readonly withSamples: boolean;
-  constructor(dir: string, index = 0, withSamples = true) {
+  /** 設定の behavior_metrics（ルール → 出す指標）。null なら全部出す */
+  readonly behaviorMetrics: Record<string, string[]> | null;
+  constructor(dir: string, index = 0, withSamples = true, behaviorMetrics: Record<string, string[]> | null = null) {
     this.dir = dir;
     this.index = index;
     this.withSamples = withSamples;
+    this.behaviorMetrics = behaviorMetrics;
     this.stats = new JsonlTail(join(dir, "stats.jsonl"));
     this.evals = new JsonlTail(join(dir, "eval.jsonl"));
     this.rating = new JsonlTail(join(dir, "rating.jsonl"));
@@ -404,6 +445,13 @@ export class RunWatcher {
     this.lineage = new JsonlTail(join(dir, "rating_lineage.jsonl"));
     this.pillar1 = new JsonlTail(join(dir, "pillar1.jsonl"));
     this.pillar2 = new JsonlTail(join(dir, "pillar2.jsonl"));
+  }
+
+  /** 設定の behavior_metrics と config.json の env.rules：一覧があるルールなら一覧、なければ null（全部出す） */
+  private behaviorList(): string[] | null {
+    if (!this.behaviorMetrics) return null;
+    const rules = str(obj(this.config?.env).rules);
+    return rules !== null && Object.hasOwn(this.behaviorMetrics, rules) ? this.behaviorMetrics[rules]! : null;
   }
 
   /** 1回見回る。変わった分のメッセージを返す */
@@ -480,12 +528,13 @@ export class RunWatcher {
         out.push({ type: "origin", run: this.index, origin: this.origin });
       }
     }
-    {
+    // 出す指標を選ぶ設定があるときは、ルール（config.json の env.rules）が読めるまで behavior.jsonl を読まない（読めた後に全部の行に一覧を付ける）
+    if (!this.behaviorMetrics || this.config) {
       const { reset, rows } = this.behavior.poll();
       if (reset) this.behaviorRows.clear();
       const fresh: BehaviorRow[] = [];
       for (const r of rows) {
-        const b = slimBehavior(r);
+        const b = slimBehavior(r, this.behaviorList());
         if (!b) continue;
         this.behaviorRows.set(b.update, b);
         fresh.push(b);

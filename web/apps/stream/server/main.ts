@@ -17,10 +17,12 @@ import { DEFAULT_GEN, NotReady, fetchJson, resolveGen, slimGame, slimStatus } fr
 import { playingLine } from "./playing.ts";
 
 import { checkRemoteMain, checkWasm, remoteMain } from "./wasm-check.ts";
-import { RunWatcher } from "./watch.ts";
+import { RunWatcher, parseBehaviorMetrics } from "./watch.ts";
 
 interface Options {
   runs: string[];
+  /** 打ち方の指標で出す指標（設定ファイルの behavior_metrics：ルール → key の一覧。オーナー 2026-12-25）。null なら全部出す */
+  behaviorMetrics: Record<string, string[]> | null;
   port: number;
   mode: Mode;
   poll: number;
@@ -88,7 +90,12 @@ function parseArgs(argv: string[]): Options {
   const genTimeout = Number(pick("gen-timeout") ?? 10000);
   if (!(genTimeout >= 100)) usage(`bad --gen-timeout (ms): ${genTimeout}`);
   const perfLog = pick("perf-log") ?? null;
-  return { perfLog: perfLog ? resolve(perfLog) : null, gen, genSource, genTimeout, runs, port, mode, poll, dist: resolve(pick("dist") ?? join(here, "..", "dist")), replay: resolve(pick("replay") ?? join(here, "..", "..", "replay", "dist")) };
+  // 打ち方の指標で出す指標（設定ファイルだけ。起動し直すと読み直す）。知らない名前は出さないだけで、起動は止めない
+  const bm = parseBehaviorMetrics(cfg.behavior_metrics);
+  if ("error" in bm) usage(`bad config file: ${bm.error}`);
+  if (bm.unknown.length > 0) console.warn(`behavior_metrics: unknown metric names (not shown): ${bm.unknown.join(", ")}`);
+  if (bm.map) console.log(`behavior_metrics: ${Object.entries(bm.map).map(([k, v]) => `${k} → ${v.join(", ") || "(none)"}`).join(" / ")}`);
+  return { behaviorMetrics: bm.map, perfLog: perfLog ? resolve(perfLog) : null, gen, genSource, genTimeout, runs, port, mode, poll, dist: resolve(pick("dist") ?? join(here, "..", "dist")), replay: resolve(pick("replay") ?? join(here, "..", "..", "replay", "dist")) };
 }
 
 const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
@@ -133,7 +140,7 @@ function main(): void {
     if (opt.gen !== null) void remoteMain(root).then((tip) => warn(checkRemoteMain(root, pkg, tip)));
   }
   // 実験ごとに見張る。牌譜は今の実験（最後）からだけ
-  const watchers = opt.runs.map((r, i) => new RunWatcher(r, i, i === opt.runs.length - 1));
+  const watchers = opt.runs.map((r, i) => new RunWatcher(r, i, i === opt.runs.length - 1, opt.behaviorMetrics));
   const watcher = watchers[watchers.length - 1]!;
   // 牌譜を作るサーバーから受け取った局を、直近 30 局だけ覚える（牌譜再生画面のリンク・局面の写しで、もう一度読めるように）
   const live = new Map<string, { log: string; annot: string }>();

@@ -190,6 +190,11 @@ export interface BehaviorRow {
   tenpaiMaxWait: number | null;
   pon: { yakuFixed: number | null; noYakuFixed: number | null; afterPonBest: number | null; yakulessEnd: number | null };
   defense: { notGenbutsu: number | null; dealInToRiichi: number | null };
+  /**
+   * 出す指標の key（src/behavior.ts の METRICS と立直の下の riichi_wait・riichi_yaku）。設定の behavior_metrics にこの実験のルール
+   * （config.json の env.rules）の一覧があるときだけ付く：一覧にあって、この行に欄があるもの（オーナー 2026-12-25）。ないときは全部出す（今まで）
+   */
+  show?: string[];
 }
 
 /** rating_lineage.jsonl の最後の行（実験をつないだレーティング。RL_TRAINING §12.1）。名前は「<実験>/u<7桁>」と rulebot */
