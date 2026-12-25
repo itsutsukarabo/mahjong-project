@@ -57,7 +57,8 @@ def test_the_owners_values_of_2026_12_25():
     assert (cfg.stop_at_update, cfg.init_from) == (1050, "runs/fever1/best.pt")
     p = cfg.ppo
     assert (p.value_only_updates, p.lr, p.lr_final, p.total_updates) == (20, pytest.approx(1e-4), pytest.approx(1e-5), 240)
-    assert (p.kl_band, p.clip_band, p.band_from, p.band_to) == ([0.0, 1.0], [0.0, 1.0], 10, 50)  # u71 まで仮の広い値
+    # §8.1 の帯：runs/fever2_trial の update 31〜71 の 最小の 1/2〜最大の 2 倍（2026-12-25 14:10 JST に出した）
+    assert (p.kl_band, p.clip_band, p.band_from, p.band_to) == ([0.003221, 0.01910], [0.03254, 0.1733], 10, 50)
     assert (p.infer_chunk, p.ent_coef, p.ent_coef_final) == (4096, 0.0003, 0.0003)
     assert cfg.reward.score_scale == 20.0 and cfg.reward.shanten_coef == 0.0
     # 局の点の移動の予測の単位：既定の 10000 に戻らない（§17.8.16）。割る数の読み方のルールはフィーバー
@@ -69,6 +70,8 @@ def test_the_owners_values_of_2026_12_25():
     assert (e.p2_walls, e.p2_points, e.p2_span, e.p2_rulebot) == (4000, 8, 200, True)
     assert e.p2_eps == pytest.approx(9.8232 * 0.02 / 20, abs=1e-6)
     assert [o.split("=")[0] for o in e.p2_opponents] == ["f1_u150", "f1_u100", "f1_u200", "f1_u240"]
+    # 柱 1 の最初のうちの相手 X（新③ と同じ形）：柱 2 の相手と同じ ① の 4 本、この run の snap が 4 個〔u100〕になるまで
+    assert list(e.p1_x_extra) == list(e.p2_opponents) and e.p1_x_extra_until == 4
     assert cfg.eval.heads_start == {"value": 50}
     assert cfg.probe.every == 5
 
@@ -149,3 +152,72 @@ def test_the_header_lists_nothing_undecided():
     for k in ("ppo.ent_coef", "eval.ema_decay", "pool.latest_frac", "model.delta_scale"):
         assert k in head.split("案ありだったもの", 1)[1].split("\n", 1)[0]
     assert len(WAS_UNDECIDED) == 14
+
+
+def test_pillar1_has_an_opponent_x_at_u25_u50_u75_and_drops_the_extras_at_u125(tmp_path):
+    """runs/fever2_trial の 12-25 10:38 の落ち（u25 の柱 1 に相手 X がない）が起きない：読み込んだ設定で u25・u50・u75 に相手 X が選べる。
+    ① の 4 本は、この run の snap が 4 個（u25〜u100）になるまで入り、u125 からはこの run の snap だけ"""
+    cfg = from_dict(raw())
+    run = tmp_path / "r"
+    (run / "models").mkdir(parents=True)
+    pl = pillars.Pillars.__new__(pillars.Pillars)
+    pl.run, pl.cfg = run, cfg
+    pl.extra = [s.split("=", 1) for s in cfg.eval.p1_x_extra]
+    assert [n for n, _ in pl.extra] == ["f1_u150", "f1_u100", "f1_u200", "f1_u240"]
+    ex = [-1, -2, -3, -4]
+    assert pl.x_versions(25) == ex
+    for u, want in ((50, ex + [25]), (75, ex + [25, 50]), (100, ex + [25, 50, 75])):
+        (run / "models" / f"snap_u{u - 25:07d}.pt").write_bytes(b"")
+        assert pl.x_versions(u) == want
+    (run / "models" / "snap_u0000100.pt").write_bytes(b"")
+    assert pl.x_versions(125) == [25, 50, 75, 100]
+    # 手元に ① の実験があれば、4 本のファイルがある（CI には runs/ がない）
+    root = Path(__file__).resolve().parents[3]
+    if (root / "runs" / "fever1" / "models").exists():
+        assert all((root / p_).exists() for _, p_ in pl.extra)
+
+
+def test_pillar1_passes_at_the_first_evaluation_on_cpu(tmp_path):
+    """CPU の小さいフィーバーの② で、最初の柱 1（この run の snap が候補自身しかない所）が、p1_x_extra があれば通り、なければ前と同じく落ちる"""
+    from mjrl.evaluate import Evaluator
+    from mjrl.stats import read_jsonl
+    from mjrl.train import Trainer, model_file
+    from mjrl import checkpoint
+    from test_mjrl import tiny
+
+    def make(run: Path, extra: bool):
+        d = filled(tmp_path)
+        small = tiny().to_dict()
+        for k in ("layers", "d_model", "heads", "ff", "cand_hidden", "predict_hidden"):
+            d["model"][k] = small["model"][k]
+        d["gpu"] = small["gpu"]
+        d["device"] = "cpu"
+        d["env"].update(tables=8)
+        d["ppo"].update(steps_per_update=16, minibatch=64)
+        d["recheck"].update(per_update=8, max_per_step=4)
+        d["predict_loss"] = small["predict_loss"]
+        d["ckpt"]["model_snapshots"] = [2]
+        start = run / "start.pt"
+        d["eval"].update(behavior_games=0, predict_games=0, every=2, light_every=0, p1_every=2, p1_versions_every=2, p1_walls=2,
+                         p2_every=100, p1_start=str(start), p1_start_update=0, p1_start_ckpt="",
+                         p1_x_extra=[f"x{i}={start}" for i in range(4)] if extra else [], p1_x_extra_until=4, heads_start={})
+        cfg = from_dict(d)
+        tr = Trainer(cfg, run)
+        checkpoint.atomic_save(model_file(tr.model, cfg, 0, tr.ema), start)
+        tr.train(max_updates=2, log_every=0)
+        assert (run / "models" / "snap_u0000002.pt").exists()
+        return Evaluator(run)
+
+    ev = make(tmp_path / "with", True)
+    for p in ev.pending():
+        ev.evaluate(p)
+    p1 = read_jsonl(tmp_path / "with" / "pillar1.jsonl")
+    assert [r["update"] for r in p1] == [2] and r_ok(p1[0])
+    ev = make(tmp_path / "without", False)
+    with pytest.raises(ValueError, match="no past snapshot for the opponent X"):
+        for p in ev.pending():
+            ev.evaluate(p)
+
+
+def r_ok(r: dict) -> bool:
+    return r["walls"] == 2 and np.isfinite(r["diff"]) and sum(r["x_counts"].values()) == 2

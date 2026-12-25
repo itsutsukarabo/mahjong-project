@@ -81,10 +81,13 @@ ent_coef = 0.0003
 ent_coef_final = 0.0003
 ent_hold = 0
 ent_decay_end = 0
-# §8.1：新しい段の設定（報酬・相手）が前と違うので、最初の 1 本の値で帯を見直す（オーナー 2026-12-25）。u71 までは仮の広い値。
-# 方策の更新の 10〜50（価値だけの 20 の後 ＝ stats の update 31〜71）の実測の 最小の 1/2〜最大の 2 倍 で作り直し、--set で入れ直す（式は変えない）
-kl_band = [0.0, 1.0]
-clip_band = [0.0, 1.0]
+# §8.1：新しい段の設定（報酬・相手）が前と違うので、最初の 1 本の値で帯を見直した（オーナー 2026-12-25）。式は変えていない：
+# 帯 ＝ runs/fever2_trial（この設定のまま stop_at_update 71、出発点 runs/fever1/best.pt）の方策の更新の 10〜50
+# （価値だけの 20 の後 ＝ stats.jsonl の update 31〜71、41 行、train.approx_kl・train.clip_frac）の 最小の 1/2 〜 最大の 2 倍（4 桁に丸め）。
+# KL：最小 0.006441（u71）・最大 0.009552（u31）・中央値 0.007437。クリップ：最小 0.06509（u50）・最大 0.08665（u33）・中央値 0.07370。
+# 出したのは 2026-12-25 14:10 JST（試しの 1 本は 12:46:26 に u71 で終わった）。本番の runs/fever2 の値を見る前
+kl_band = [0.003221, 0.01910]
+clip_band = [0.03254, 0.1733]
 band_from = 10
 band_to = 50
 
@@ -150,6 +153,11 @@ p1_versions_every = 25
 # 最初の採用は出発点（フィーバーの① の最良、init_from と同じ）
 p1_start = "runs/fever1/best.pt"
 p1_start_update = 0
+# 最初のうちの相手 X：フィーバーの① の snap（この run の snap が 4 個〔u100〕になるまで。新③ の new3.toml と同じ形、オーナー 2026-12-25）。
+# これがないと u25 の柱 1 で相手 X がなく評価が落ちる（runs/fever2_trial の 12-25 10:38〜10:39、ValueError: no past snapshot for the opponent X）
+p1_x_extra = ["f1_u150=runs/fever1/models/snap_u0000150.pt", "f1_u100=runs/fever1/models/snap_u0000100.pt",
+  "f1_u200=runs/fever1/models/snap_u0000200.pt", "f1_u240=runs/fever1/models/snap_u0000240.pt"]
+p1_x_extra_until = 4
 # 柱 2（オーナー 2026-12-25：粘る形。最後の段なので最強を狙う、§17.7）：50 更新ごと、相手ごとに 4,000 牌山、点の数 8（最初に判断できるのは u400）、span は今の 200 のまま。
 # 相手は ① の u150（出発点と同じ重み：best.pt と snap_u0000150.pt は全部の重みが同じ）・u100・u200・u240 と RuleBot
 p2_every = 50
