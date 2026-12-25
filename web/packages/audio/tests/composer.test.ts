@@ -32,17 +32,18 @@ describe("BGM composer (STREAM_UI 3.9)", () => {
   });
 
   it("keeps notes in a comfortable range and steps of eighth notes", () => {
-    for (const b of run(new Composer(9), 2000)) {
+    // 音符ごとに expect を呼ぶと 1 万回を超え、混んだ PC で 5 秒の上限を超えた（push の検査 2026-12-25）。
+    // 確かめる中身は同じまま、外れた所を集めて最後に 1 回だけ確かめる（上限は変えない。D-169）
+    const bad: string[] = [];
+    run(new Composer(9), 2000).forEach((b, i) => {
       for (const m of b.melody) {
-        expect(m.midi).toBeGreaterThanOrEqual(57);
-        expect(m.midi).toBeLessThanOrEqual(84);
-        expect(m.step).toBeGreaterThanOrEqual(0);
-        expect(m.step).toBeLessThan(8);
+        if (!(m.midi >= 57 && m.midi <= 84)) bad.push(`bar ${i} melody midi ${m.midi}`);
+        if (!(m.step >= 0 && m.step < 8)) bad.push(`bar ${i} melody step ${m.step}`);
       }
-      for (const n of b.chord) expect(n).toBeGreaterThan(40);
-      expect(b.bpm).toBeGreaterThanOrEqual(60);
-      expect(b.bpm).toBeLessThanOrEqual(90);
-    }
+      for (const n of b.chord) if (!(n > 40)) bad.push(`bar ${i} chord ${n}`);
+      if (!(b.bpm >= 60 && b.bpm <= 90)) bad.push(`bar ${i} bpm ${b.bpm}`);
+    });
+    expect(bad).toEqual([]);
   });
 
   it("reacts to game events: riichi adds tension, hora closes on the tonic", () => {

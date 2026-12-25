@@ -33,6 +33,9 @@ describe("sounds of the table", () => {
   it("every step of every fixture log sounds the same as before", () => {
     initSync({ module: readFileSync(join(web, "packages", "engine", "pkg", "mj_wasm_bg.wasm")) });
     const count: Record<string, number> = {};
+    // 1 手ごとに expect を呼ぶと約 2.2 万回になり、混んだ PC で 5 秒の上限を超えた（2026-12-25）。
+    // 確かめる中身は同じまま、違った所を集めて最後に 1 回だけ確かめる（上限は変えない。D-169）
+    const diff: string[] = [];
     for (const f of readdirSync(fixtures).filter((x) => x.endsWith(".mjlog.jsonl"))) {
       const r = new Replay(readFileSync(join(fixtures, f), "utf8"));
       const meta = JSON.parse(r.meta()) as ReplayMeta;
@@ -40,14 +43,18 @@ describe("sounds of the table", () => {
         const states = JSON.parse(r.kyoku_states(k.kyoku_idx)) as TableView[];
         for (let i = 1; i < states.length; i++) {
           const s = soundsBetween(states[i - 1]!, states[i]!);
-          expect(s, `${f} kyoku ${k.kyoku_idx} event ${i}`).toEqual(before(states[i - 1]!, states[i]!));
+          const b = before(states[i - 1]!, states[i]!);
+          if (Object.keys(s).sort().join() !== "bgm,se" || s.se !== b.se || s.bgm !== b.bgm)
+            diff.push(`${f} kyoku ${k.kyoku_idx} event ${i}: ${JSON.stringify(s)} != ${JSON.stringify(b)}`);
           for (const x of [`se:${s.se}`, `bgm:${s.bgm}`]) count[x] = (count[x] ?? 0) + 1;
         }
         // 2 手以上飛んだときは打牌の音を出さない
-        for (let i = 2; i < states.length; i++) expect(soundsBetween(states[i - 2]!, states[i]!).se).not.toBe("dahai");
+        for (let i = 2; i < states.length; i++)
+          if (soundsBetween(states[i - 2]!, states[i]!).se === "dahai") diff.push(`${f} kyoku ${k.kyoku_idx} event ${i}: dahai after a jump of 2`);
       }
       r.free();
     }
+    expect(diff).toEqual([]);
     // どの音も一度は出ている（確かめが空振りでない）
     for (const x of ["se:dahai", "se:naki", "se:riichi", "se:kita", "se:hora", "se:ryukyoku", "bgm:riichi", "bgm:hora", "bgm:ryukyoku"]) expect(count[x] ?? 0, x).toBeGreaterThan(0);
   });
