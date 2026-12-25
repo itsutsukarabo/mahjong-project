@@ -125,7 +125,9 @@ def run(model, cfg, games: int, seed: int, bots: tuple[int, ...], acts: Acts, la
                     dr = an[i, k * W + 2]
                     han = "no_yaku" if dr <= 0 else ("one_han" if 2 * one >= dr else "two_plus")
                     opp = "opp_riichi" if an[i, 178] >= 1 else "no_opp_riichi"
-                    for kk in (("dama_han", han), ("opp", opp), ("all", "all")):
+                    # 4（オーナー 2026-12-26）：その打牌で立直するとフィーバーが発動する手か（debug_analysis の [252, 286)、エンジンの fever_reach）
+                    fr = "fever_ready" if an[i, 252 + k] > 0 else "no_fever"
+                    for kk in (("dama_han", han), ("opp", opp), ("fever", fr), ("fever_x_han", f"{fr}/{han}"), ("all", "all")):
                         FR[kk][0] += 1
                         FR[kk][1] += pr_r
                         FR[kk][2] += int(chose)
@@ -296,6 +298,9 @@ def fever_summary(FR, FK, logs: list[str]) -> dict:
     return {
         "riichi_by_dama_han": {h: _rate(FR[("dama_han", h)]) for h in ("no_yaku", "one_han", "two_plus")},
         "riichi_opp_riichi": {h: _rate(FR[("opp", h)]) for h in ("opp_riichi", "no_opp_riichi")},
+        "riichi_fever_ready": {h: _rate(FR[("fever", h)]) for h in ("fever_ready", "no_fever")},
+        "riichi_fever_x_dama_han": {f"{f}/{h}": _rate(FR[("fever_x_han", f"{f}/{h}")]) for f in ("fever_ready", "no_fever")
+                                    for h in ("no_yaku", "one_han", "two_plus")},
         "riichi_all": _rate(FR[("all", "all")]),
         "nuki": {t: _rate(FK[t]) for t in ("1m", "Fm", "Bm", "N", "all")},
         "fever_rate": {"n": c["kyokus"], "fever_kyokus": c["fever_kyokus"], "p": div(c["fever_kyokus"], c["kyokus"]), "fever_entries": c["fever_entries"]},
