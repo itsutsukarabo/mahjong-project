@@ -2930,50 +2930,19 @@ mod tests {
         );
     }
 
-    /// 番号のない手の外し（オーナー 2026-12-25、案 2）：4 回ポンした後の手が抜きドラの牌だけになる局（mj-features の
-    /// tests/action_space_wide.rs の `four_pons_then_only_nuki` と同じ山）。1m とフィ萬なら 1m だけを残し、フィ萬とバ萬なら方策に渡さずに
-    /// 一番小さい手を打つ。広くない卓（`None`）は何も変えない
+    /// 番号のない手の外し（オーナー 2026-12-25、案 2）：4 回ポンした後の手が抜きドラの牌だけになる局の選択肢（mj-features の
+    /// tests/action_space_wide.rs の `four_pons_then_only_nuki` が手で組んだ局で確かめた選択肢と同じ）。1m とフィ萬なら 1m だけを残し、
+    /// フィ萬とバ萬なら方策に渡さずに一番小さい手を打つ。広くない卓（`None`）は何も変えない
     #[test]
     fn idless_choices_are_dropped_or_auto_played_and_counted() {
-        #[path = "../../../../mj-core/tests/common/fever.rs"]
-        mod fever;
-        use mj_core::scenario::act;
         use mj_features::wide::wide_legal_mask;
-        let scene = |last: &str| -> Vec<Action> {
-            let hand1 = format!("2p 2p 4p 4p 6s 6s E E {last} 9s 9s 9s");
-            let mut k = fever::Setup::new(
-                fever::fever_preset(),
-                [
-                    "2p 3p 3p 6p 8p 1s 2s 3s 4s S S W W",
-                    hand1.as_str(),
-                    "4p 6s E 1p 1p 9p 2s 3s 4s 8s 8s F F",
-                ],
-            )
-            .draws("9p 1s 1s 8p")
-            .kyoku();
-            act(&mut k, 0, "dahai:2p");
-            act(&mut k, 1, "pon:2p,2p");
-            act(&mut k, 1, "dahai:9s");
-            for t in ["4p", "6s", "E"] {
-                act(&mut k, 2, &format!("dahai:{t}"));
-                act(&mut k, 1, &format!("pon:{t},{t}"));
-                if t != "E" {
-                    act(&mut k, 1, "dahai:9s");
-                }
-            }
-            let d = k
-                .decisions()
-                .iter()
-                .find(|d| d.seat == 1)
-                .expect("seat 1")
-                .clone();
-            d.choices
-        };
+        let scene =
+            |names: &[&str]| -> Vec<Action> { names.iter().map(|s| s.parse().unwrap()).collect() };
         let a: Action = "dahai:1m".parse().unwrap();
         let fi: Action = "dahai:Fm".parse().unwrap();
         let ba: Action = "dahai:Bm".parse().unwrap();
         let c = IdlessCounts::default();
-        let mixed = scene("Fm 1m");
+        let mixed = scene(&["dahai:1m", "dahai:Fm"]);
         assert_eq!(mixed, vec![a, fi]);
         // 広くない卓の形（None）：そのまま
         assert_eq!(drop_idless(None, &mixed), Ok(mixed.clone()));
@@ -2981,7 +2950,7 @@ mod tests {
         assert_eq!(kept, vec![a]);
         let m = wide_legal_mask(&kept);
         assert_eq!(m.iter().filter(|&&x| x).count(), 1);
-        let only = scene("Fm Bm");
+        let only = scene(&["dahai:Fm", "dahai:Bm"]);
         assert_eq!(only.len(), 2);
         assert!(only.contains(&fi) && only.contains(&ba));
         let first = *only.iter().min().unwrap();
