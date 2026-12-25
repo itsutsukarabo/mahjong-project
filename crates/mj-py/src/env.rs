@@ -247,6 +247,8 @@ pub struct Batch {
     pub finished: Vec<Finished>,
     /// 行 × 4（いない席は 0）：その局の始まりの持ち点（③、2026-12-10）
     pub kyoku_start_scores: Vec<i32>,
+    /// 行 × 4（いない席は 0）：判断の時点の持ち点（2026-12-25、配信の注釈の「これからの見込み」：見込み − この局で今までに動いた点）
+    pub scores_now: Vec<i32>,
     /// 行 × 5：その局の始まりの [場風（0 = 東）, 何局目（1 始まり）, 本場, 供託, 親]
     pub kyoku_start_info: Vec<i32>,
     /// この呼び出しの間に終わった局（ふつうの卓。枝分かれの卓は `Finished::kyoku_end`）
@@ -618,6 +620,7 @@ struct Row {
     event_idx: i32,
     shanten: i8,
     kyotaku_now: u32,
+    scores_now: [i32; 4],
     policy: Vec<f32>,
     events: Vec<[i16; EVENT_FIELDS]>,
     mask: Vec<bool>,
@@ -1665,6 +1668,7 @@ impl VecEnv {
                 b.kyoku_start_scores
                     .push(r.kyoku_start.scores.get(i).copied().unwrap_or(0));
             }
+            b.scores_now.extend(r.scores_now);
             b.reward_rank_points.extend(r.reward_in.rank_points);
             b.reward_coef.push(r.reward_in.score_coef);
             b.reward_base.push(r.reward_in.score_base);
@@ -2222,6 +2226,7 @@ fn rows_of(cfg: &EnvConfig, key: &str, t: &Table, pos: usize) -> Vec<Row> {
                     event_idx,
                     shanten: o.shanten,
                     kyotaku_now: k.kyotaku(),
+                    scores_now: std::array::from_fn(|i| k.scores().get(i).copied().unwrap_or(0)),
                     policy: o.policy,
                     events: o.events,
                     mask: o.mask,

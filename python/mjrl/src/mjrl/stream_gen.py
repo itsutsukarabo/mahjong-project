@@ -341,7 +341,7 @@ class Generator:
                     "excluded_other_run": len(u["other_run"]), "excluded_old_model": len(u["old_model"]), "max_lag": self.max_lag,
                     "generated": s.generated, "last_generated_at": s.last_generated_at, "last_error": s.last_error,
                     "seconds_per_game_recent": round(float(np.mean(s.seconds_recent)), 3) if s.seconds_recent else None,
-                    "selection_cycle": self.modes, "seats": [x.spec for x in self.seats], **runtime_info(self.ranker is not None)}
+                    "selection_cycle": self.modes, "seats": [x.spec for x in self.seats], **runtime_info(self.ranker is not None, points_outlook(self.cfg))}
 
     def fill_once(self, prefill: int) -> str:
         """作り置きが prefill より少なければ 1 局作る。例外は記録する。返り値："made"・"full"・"error\""""
@@ -389,12 +389,13 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def runtime_info(ranker: bool) -> dict:
+def runtime_info(ranker: bool, points: bool = False) -> dict:
     """どの Python の環境（と mj-py）で動いているか（2026-12-10：配信のサーバーは専用の環境 .venv-stream で動かす。パスは出さず名前だけ）"""
     built = datetime.fromtimestamp(Path(mj_py.__file__).stat().st_mtime, tz=timezone.utc).isoformat(timespec="seconds")
     has = hasattr(mj_py, "after_kyoku")
     return {"python_env": Path(sys.prefix).name, "mj_py_built_at": built,
-            "annotation_extras": ["rank", "value_outlook", "gap"] if ranker and has else []}
+            # 2026-12-25（オーナー）：フィーバーの② は点の見込み（value_outlook の unit "points"、着順の予測なし）
+            "annotation_extras": ["rank", "value_outlook", "gap"] if ranker and has else (["value_outlook_points", "gap"] if points else [])}
 
 
 def stream_weights(d: dict) -> tuple[dict, str]:
@@ -402,6 +403,11 @@ def stream_weights(d: dict) -> tuple[dict, str]:
     if d.get("ema") is not None:
         return {**d, "model": d["ema"]}, "ema"
     return d, "model"
+
+
+def points_outlook(cfg: Config) -> bool:
+    """フィーバーの②（報酬 f2 ＝ レーキの後の点 ÷ score_scale、1 局戦）：注釈に点の見込み（rank_forecast.points_annotation）を作る"""
+    return cfg.reward.stage == "f2" and cfg.env.length == "single"
 
 
 def needs_ranker(cfg: Config) -> bool:
@@ -435,7 +441,7 @@ def play_game(cfg: Config, players: list[Seat], mode: str, counter: int, seed: i
     """1 局を打つ（CPU）。注釈は samples と同じ形（モデルの席は確率・価値と、予測の頭があれば `predict`。predict_detail なら全部の候補の
     予測と切る前の読みも、LOG_FORMAT §6.1、D-134）。ranker（③ の着順の予測）があれば候補ごとの半荘の最後の着順の予測 `rank` も"""
     from .predict import annotation
-    from .rank_forecast import rank_annotation, vs_chosen
+    from .rank_forecast import points_annotation, rank_annotation, vs_chosen
     from .stage3 import KState, Preset
 
     e = cfg.env
@@ -488,6 +494,21 @@ def play_game(cfg: Config, players: list[Seat], mode: str, counter: int, seed: i
                         tgt["gap"] = fc[j]["gap"]
                         if tgt is not pr and j in diff and fc[j]["value"] is not None:
                             tgt["value_outlook"] = {**fc[j]["value"], "vs_chosen_pt": diff[j]}
+            elif pr and points_outlook(cfg):
+                si = int(b["seat"][i])
+                # 古い mj-py には scores_now がない：change_pt は書かない（None）
+                moved = float(b["scores_now"][i][si] - b["kyoku_start_scores"][i][si]) if "scores_now" in b else None
+                fc = points_annotation(out, 0, n, moved)
+                diff = vs_chosen(fc, a)
+                for tgt, j in [(pr, a)] + [(c, index[c["action"]]) for c in pr.get("candidates", [])]:
+                    if j in fc:
+                        tgt["value_outlook"] = dict(fc[j]["value"])
+                        tgt["gap"] = fc[j]["gap"]
+                        if tgt is not pr and j in diff:
+                            tgt["value_outlook"]["vs_chosen_pt"] = diff[j]
+                if "value_outlook" in pr:
+                    # 確かめの欄：選んだ行の価値 × score_scale（局の点の見込み。候補ごとには出ない）
+                    pr["value_outlook"]["value_points"] = round(float(out.value.float()[0]) * float(cfg.reward.score_scale), 1) + 0.0
             if pr:
                 row["predict"] = pr
             annots.append(row)

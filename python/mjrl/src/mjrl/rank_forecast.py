@@ -132,6 +132,27 @@ def vs_chosen(fc: dict[int, dict], chosen: int) -> dict[int, float]:
     return {j: round(r["_expected_pt_raw"] - base, 1) + 0.0 for j, r in fc.items() if r.get("_expected_pt_raw") is not None}
 
 
+def points_annotation(out, li: int, n: int, moved: float | None) -> dict[int, dict]:
+    """フィーバーの②（オーナー 2026-12-25）：着順の予測を通さず、点のまま value_outlook と同じ形の注釈（行動の番号 → {"value", "gap"}）。
+    予測の頭の段 B の候補ごとの局の点の移動 delta（1 局戦では局の終わりの持ち点 − 局の始め、レーキの後。② の報酬 × score_scale と同じもの）×
+    delta_scale の自分の分を expected_pt に、change_pt は「これからの見込み」＝ expected_pt − moved（この局で今までに動いた点）。
+    単位は点（value.unit = "points"。③ の行は unit を書かないので pt）。gap は rank_annotation と同じ式。予測の頭（predict_v2）がなければ空。
+    丸める前の値 `_expected_pt_raw` も返す（vs_chosen が選んだ手との差に使う。注釈には書かない）"""
+    pd = getattr(out, "pred", None)
+    if pd is None or not pd.get("v2"):
+        return {}
+    b = pd["b"]
+    js = [int(j) for j in np.nonzero(pd["rows"].cpu().numpy() == li)[0]]
+    sc = float(pd.get("delta_scale", 10000.0))
+    res: dict[int, dict] = {}
+    for j in js:
+        d = b["delta"][j].float().cpu().numpy().astype(np.float64) * sc
+        raw = float(d[0])
+        res[int(pd["acts"][j])] = {"value": {"unit": "points", "expected_pt": round(raw, 1) + 0.0, "change_pt": round(raw - float(moved), 1) + 0.0 if moved is not None else None},
+                                   "gap": [int(round(float(d[0] - d[o]))) for o in range(1, n)], "_expected_pt_raw": raw}
+    return res
+
+
 def preset_of(p: dict, n: int) -> Preset:
     """mj_py.reward_presets の 1 つ（割ってそろえる前の pt）から、正規化した Preset（③ の V の式に使う形）"""
     s = p["scale"]

@@ -416,6 +416,13 @@ fn to_py<'py>(
             .map_err(err)?
             .into_pyarray(py),
     )?;
+    // 2026-12-25：行ごとの判断の時点の持ち点（配信の注釈の change_pt。学習の入力ではない）
+    d.set_item(
+        "scores_now",
+        Array2::from_shape_vec((n, 4), b.scores_now)
+            .map_err(err)?
+            .into_pyarray(py),
+    )?;
     d.set_item(
         "kyoku_start_info",
         Array2::from_shape_vec((n, 5), b.kyoku_start_info)
