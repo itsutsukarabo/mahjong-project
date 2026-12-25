@@ -1688,6 +1688,8 @@ pub mod presets {
     pub const MJSOUL_SANMA_V1: &str = include_str!("../../../rules/mjsoul-sanma-v1.toml");
     /// フィーバー三麻（1 局戦。段 F1-4 の終わりに置いた、D-162）
     pub const FEVER_SANMA: &str = include_str!("../../../rules/fever-sanma.toml");
+    /// 天鳳四麻相当（段位戦 4 人打ち・東南戦。下書き：答えを待つ値は `meta.provisional`。YONMA_PLAN、2026-12-26）
+    pub const TENHOU_YONMA: &str = include_str!("../../../rules/tenhou-yonma.toml");
     /// テスト専用の四麻（majiang-core との差分テストに合わせた値）
     pub const TEST_YONMA: &str = include_str!("../../../fixtures/rules/test-yonma.toml");
 
@@ -1723,6 +1725,7 @@ pub mod presets {
             "tenhou-sanma-v1" => tenhou_sanma_v1(),
             "mjsoul-sanma-v1" => mjsoul_sanma_v1(),
             "fever-sanma" => fever_sanma(),
+            "tenhou-yonma" => tenhou_yonma(),
             "test-yonma" => test_yonma(),
             _ => return None,
         })
@@ -1732,6 +1735,12 @@ pub mod presets {
         PresetFile::parse(FEVER_SANMA)
             .and_then(|p| p.resolve(&[]))
             .expect("rules/fever-sanma.toml is complete")
+    }
+
+    pub fn tenhou_yonma() -> Rules {
+        PresetFile::parse(TENHOU_YONMA)
+            .and_then(|p| p.resolve(&[]))
+            .expect("rules/tenhou-yonma.toml is complete")
     }
 
     pub fn test_yonma() -> Rules {
@@ -1762,6 +1771,7 @@ mod tests {
             TENHOU_SANMA_V1,
             MJSOUL_SANMA_V1,
             FEVER_SANMA,
+            TENHOU_YONMA,
             TEST_YONMA,
         ] {
             let p = PresetFile::parse(text).unwrap();
@@ -1795,9 +1805,55 @@ mod tests {
     }
 
     #[test]
+    fn tenhou_yonma_preset_is_four_players_with_the_open_questions_marked() {
+        // YONMA_PLAN §3・§6：答えを待つ値（Q-Y1〜Q-Y3）だけが provisional
+        let p = PresetFile::parse(TENHOU_YONMA).unwrap();
+        assert_eq!(p.meta.id, "tenhou-yonma");
+        let mut prov = p.meta.provisional.clone();
+        prov.sort();
+        let mut want = vec![
+            "points.honba_ron",
+            "points.honba_tsumo_each",
+            "points.noten_penalty_total",
+            "tiles.red_fives.m",
+            "tiles.red_fives.p",
+            "tiles.red_fives.s",
+            "calls.kuitan",
+            "calls.furiten_on_yakuless_pass",
+            "riichi.pure_karaten_riichi",
+            "dora.kan_dora_timing",
+            "dora.chankan_precedes_pending_kan_dora",
+            "draws.suukaikan_ron_only",
+            "draws.nagashi_payment",
+            "draws.nagashi_pays_honba",
+            "draws.nagashi_takes_kyotaku",
+            "yakuman.pao_scope",
+            "yakuman.pao_honba",
+            "yakuman.tenhou_win_tile",
+        ];
+        want.sort();
+        assert_eq!(prov, want);
+        let r = tenhou_yonma();
+        assert_eq!(r, by_name("tenhou-yonma").unwrap());
+        assert_eq!(r.table.num_players, 4);
+        assert_eq!(r.table.length, GameLength::Hanchan);
+        assert_eq!(r.table.extension_threshold, 30000);
+        assert_eq!((r.points.starting, r.points.returning), (25000, 30000));
+        assert_eq!(r.points.uma, vec![20000, 10000, -10000, -20000]);
+        assert_eq!(r.points.tsumo_payment, TsumoPayment::Standard);
+        assert_eq!(r.tiles.manzu, Manzu::All);
+        assert!(r.calls.chi);
+        assert_eq!(r.kita.mode, KitaMode::None);
+        assert_eq!(r.wall.rinshan_max, 4);
+        assert_eq!(r.wall.reserve(), 4);
+        assert!(r.draws.all_riichi && r.draws.same_wind_discards && r.draws.all_ron);
+        assert!(!r.chips.enabled);
+    }
+
+    #[test]
     fn serialized_keys_equal_catalog_keys() {
         // 構造体の葉のキー ＝ カタログのキー
-        for r in [tenhou_sanma(), mjsoul_sanma(), test_yonma()] {
+        for r in [tenhou_sanma(), mjsoul_sanma(), tenhou_yonma(), test_yonma()] {
             let got: BTreeSet<String> = leaf_keys(&rules_to_table(&r)).into_iter().collect();
             let want: BTreeSet<String> = required_keys().map(String::from).collect();
             assert_eq!(got, want);
@@ -1883,7 +1939,7 @@ mod tests {
         // TOML の木にして戻しても同じ
         assert_eq!(rules_from_table(rules_to_table(&r)).unwrap(), r);
         // プリセットは持ち時間なし
-        for r in [tenhou_sanma(), mjsoul_sanma(), test_yonma()] {
+        for r in [tenhou_sanma(), mjsoul_sanma(), tenhou_yonma(), test_yonma()] {
             assert_eq!(r.time, TimeRules::default());
             assert!(!r.time.enabled);
         }
