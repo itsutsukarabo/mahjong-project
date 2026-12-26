@@ -1,7 +1,7 @@
 // 対戦モードの画面の側の受け口（GAME_PROTOCOL）。局を進める側（game-worker.ts）に start・act・log を送り、update などを受け取る。
 // Phase 3 で対戦サーバーに置き換えるときは、同じ形のメッセージを WebSocket でやり取りする別の実装に替える。
 import { DEFAULT_PACING, type Pacing, type PacingStats } from "./pacing";
-import type { CrashRecord, GameConfig, GameLength, GameMessage, GameRequest, GameRules, HumanReply, ModelCheck, OpponentSpec, RebuildResult, SelfplayResult, TimeSetting, TimingSummary, VerifyReport } from "./game-protocol";
+import type { CrashRecord, GameConfig, GameLength, GameMessage, GameRequest, GameRules, HumanReply, ModelCheck, OpponentSpec, RebuildResult, RulesShape, SelfplayResult, TimeSetting, TimingSummary, VerifyReport } from "./game-protocol";
 import type { WinAt } from "./win-wait";
 
 /** 行動に付けて送る、判断の番号と画面の側の時間（GAME_UI §9.16-6・§9.18） */
@@ -57,12 +57,12 @@ export class GameClient {
     this.send({ op: "start", config, opponents: Object.fromEntries(Object.entries(opponents)), pacing, modelBase });
   }
 
-  /** manifest.json（本文）ごとに、この対局で使えるか（エンジンが確かめる）と、そのルールの持ち時間 */
-  async checkModels(manifests: Record<string, string>, length: GameLength = "single", rules?: GameRules): Promise<{ results: Record<string, ModelCheck>; time: TimeSetting }> {
+  /** manifest.json（本文）ごとに、この対局で使えるか（エンジンが確かめる）と、そのルールの持ち時間・卓の形（人数・チー・北抜き） */
+  async checkModels(manifests: Record<string, string>, length: GameLength = "single", rules?: GameRules): Promise<{ results: Record<string, ModelCheck>; time: TimeSetting; shape: RulesShape }> {
     const p = this.once("models");
     this.send({ op: "check_models", manifests, length, rules });
-    const { results, time } = await p;
-    return { results, time };
+    const { results, time, shape } = await p;
+    return { results, time, shape };
   }
 
   /** テスト用：モデルの fixture で、観測と推論が書き出しのときと同じか */
@@ -157,11 +157,12 @@ export function randomHex(bytes: number): string {
 }
 
 /** 新しい対局の設定：種・塩・人の席は crypto.getRandomValues（GAME_PROTOCOL §3）。テストでは種と席を決められる */
-export function newGameConfig(opts: { seed?: string | null; humanSeat?: number | null; names: { human: string; opponent: string }; engineGit: string }): GameConfig {
+export function newGameConfig(opts: { seed?: string | null; humanSeat?: number | null; names: { human: string; opponent: string }; engineGit: string; seats: number }): GameConfig {
   const seed = opts.seed ?? `0x${randomHex(8)}`;
   const seatByte = new Uint8Array(1);
   crypto.getRandomValues(seatByte);
-  const human = opts.humanSeat ?? seatByte[0]! % 3;
-  const players = [0, 1, 2].map((s) => (s === human ? opts.names.human : opts.names.opponent));
+  // 席の数はルールの人数（rules_shape の num_players）。256 は 3 でも 4 でも割り切れないが、偏りは 1 % 未満（三麻は前と同じ値）
+  const human = opts.humanSeat ?? seatByte[0]! % opts.seats;
+  const players = Array.from({ length: opts.seats }, (_, s) => (s === human ? opts.names.human : opts.names.opponent));
   return { seed, human_seat: human, salt: randomHex(16), game_id: `game-${new Date().toISOString().replace(/[-:.TZ]/g, "").slice(0, 14)}-${randomHex(4)}`, players, engine_git: opts.engineGit };
 }

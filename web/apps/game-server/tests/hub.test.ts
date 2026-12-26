@@ -13,7 +13,7 @@ import { Hub, type HubOptions, START_OK_SECONDS, START_QUIET_SECONDS, type Serve
 import { Budget } from "../src/messages.ts";
 import { Records } from "../src/records.ts";
 import { Rooms } from "../src/rooms.ts";
-import { Player, tick, until } from "./player.ts";
+import { AI, H, Player, table, tick, until } from "./player.ts";
 
 type Kind<T extends ServerMessage["type"]> = Extract<ServerMessage, { type: T }>;
 const TIME = { enabled: true, per_action: 10, reserve: 20 };
@@ -157,6 +157,27 @@ describe("hub: entering and the room", () => {
     expect(friend.last()).toEqual({ type: "rejected", message: "no such member" });
   });
 
+  it("tenhou-yonma (4 players, hanchan only) gives four seats; going back to sanma stands up the person on the fourth seat, whose seat key stops working", () => {
+    const { host, friend } = room();
+    host.lobby({ type: "set_rules", rules: "tenhou-yonma", length: "single", time: TIME });
+    expect(host.last()).toMatchObject({ type: "rejected", message: expect.stringContaining("not a game form") });
+    host.lobby({ type: "set_rules", rules: "tenhou-yonma", length: "hanchan", time: TIME });
+    expect(friend.of("room").at(-1)).toMatchObject({ rules: "tenhou-yonma", length: "hanchan" });
+    expect(friend.of("room").at(-1)!.seats.map((s) => s.kind)).toEqual(["open", "open", "open", "open"]);
+    friend.lobby({ type: "sit", seat: 3 });
+    const key = friend.of("seated").at(-1)!.seat_key;
+    expect(friend.of("room").at(-1)!.seats[3]).toMatchObject({ kind: "human", member: 1 });
+    friend.lobby({ type: "sit", seat: 4 });
+    expect(friend.last()).toMatchObject({ type: "rejected", message: "bad_seats" });
+    host.lobby({ type: "set_seat", seat: 4, spec: { kind: "ai", model: null } });
+    expect(host.last()).toMatchObject({ type: "rejected", message: "bad_seats" });
+    host.lobby({ type: "set_rules", rules: "tenhou-sanma", length: "single", time: TIME });
+    expect(friend.of("room").at(-1)!.seats.map((s) => s.kind)).toEqual(["open", "open", "open"]);
+    expect(friend.of("room").at(-1)!.members).toHaveLength(2);
+    friend.say({ type: "start_ok", seat_key: key });
+    expect(friend.last()).toEqual({ type: "rejected", message: "not your seat" });
+  });
+
   it("the room stays when the host goes; rejoin with the member key gives back the same member, the seat and a new seat key", () => {
     const { open, host, friend, code } = room();
     friend.lobby({ type: "sit", seat: 1 });
@@ -244,6 +265,28 @@ describe("hub: the start window (③-1) and back to the room", () => {
     a.lobby({ type: "set_seat", seat: 2, spec: { kind: "ai", model: null } });
     return { hub, clock, a, b };
   };
+
+  it("a tenhou-yonma hanchan: two people and two RuleBots play it to the end; the log has four players and chi is offered by the rules; the stats count four places", async () => {
+    const { ps, start } = table([H, AI, H, AI], { rules: "tenhou-yonma", length: "hanchan" });
+    const [a, b] = ps as [Player, Player];
+    start();
+    expect(a.of("start_check")[0]!.seats).toHaveLength(4);
+    await Promise.all([a.ended, b.ended]);
+    const lines = a.lines();
+    const head = lines.find((l) => l.type === "game_start") as { players: unknown[]; rules: { calls: { chi: boolean } } };
+    expect([head.players.length, head.rules.calls.chi]).toEqual([4, true]);
+    const end = lines.find((l) => l.type === "game_end") as { scores: number[]; ranks: number[] };
+    expect([end.scores.length, [...end.ranks].sort()]).toEqual([4, [1, 2, 3, 4]]);
+    expect(lines.filter((l) => l.type === "kyoku_start").length).toBeGreaterThanOrEqual(8);
+    await until(() => a.of("room").at(-1)!.state === "waiting", "back to the room");
+    expect(a.of("room").at(-1)!.seats.map((s) => s.kind)).toEqual(["human", "ai", "human", "ai"]);
+    a.lobby({ type: "stats" });
+    await until(() => a.of("stats").length > 0, "stats");
+    const tab = a.of("stats").at(-1)!.tabs.find((t) => t.rules === "tenhou-yonma")!;
+    expect(tab.length).toBe("hanchan");
+    expect(tab.rows.map((r) => r.ranks.length)).toEqual([4, 4]);
+    expect(tab.rows.map((r) => r.ranks.reduce((x, y) => x + y, 0))).toEqual([1, 1]);
+  });
 
   it("start needs every seat; then everyone seated gets the window, the seconds left from the server, and the deal comes when all said OK", async () => {
     const { hub, a, b } = seated();

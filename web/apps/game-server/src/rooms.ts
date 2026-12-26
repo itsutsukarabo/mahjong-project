@@ -5,6 +5,7 @@
 // - プレイヤーの番号（ブラウザに覚えた乱数）はハッシュだけを持ち、だれにも送らない（成績の見分けにだけ使う：GAME_PROTOCOL §5.9）
 // 時計は外から渡す（偽の時計で試す）。局を進めるのはここではない（match.ts）
 import type { GameRules } from "@mj/engine/game-protocol";
+import { shapeOf } from "./engine.ts";
 import { keyHash, keyMatches, newInviteCode, newSeatKey, normalizeInvite } from "./secrets.ts";
 
 export type Length = "single" | "hanchan";
@@ -69,7 +70,8 @@ export type Refusal = "no_room" | "full" | "started" | "bad_name" | "bad_seats" 
 export type Result<T> = { ok: true; value: T } | { ok: false; reason: Refusal };
 
 export const NAME_MAX = 16;
-export const SEATS = 3;
+/** その対局の形の席の数（ルールの人数：エンジンの rules_shape。天鳳三麻・フィーバー三麻は 3、天鳳四麻は 4） */
+export const seatsOf = (form: Pick<RoomForm, "rules" | "length">): number => shapeOf(form.rules, form.length).num_players;
 /** 部屋の寿命の既定（最後の入室から 24 時間。GAME_FRIEND_FLOW §1.1） */
 export const ROOM_LIFE_MS = 24 * 60 * 60_000;
 
@@ -114,7 +116,7 @@ export class Rooms {
     let code = newInviteCode();
     while (this.rooms.has(code)) code = newInviteCode();
     const now = this.clock();
-    const room: Room = { code, ...structuredClone(DEFAULT_FORM), seats: [openSeat(), openSeat(), openSeat()], members: [], host: 0, state: "waiting", createdAt: now, touchedAt: now };
+    const room: Room = { code, ...structuredClone(DEFAULT_FORM), seats: Array.from({ length: seatsOf(DEFAULT_FORM) }, openSeat), members: [], host: 0, state: "waiting", createdAt: now, touchedAt: now };
     this.rooms.set(code, room);
     const { member, memberKey } = this.addMember(room, n, player);
     room.host = member.id;
@@ -159,7 +161,7 @@ export class Rooms {
   /** 席に座る（②-2）。ほかの席に座っていれば立ってから。席の鍵を返す */
   sit(room: Room, member: Member, seat: unknown): Result<{ seat: number; seatKey: string }> {
     if (room.state !== "waiting") return { ok: false, reason: "started" };
-    if (typeof seat !== "number" || !Number.isInteger(seat) || seat < 0 || seat >= SEATS) return { ok: false, reason: "bad_seats" };
+    if (typeof seat !== "number" || !Number.isInteger(seat) || seat < 0 || seat >= room.seats.length) return { ok: false, reason: "bad_seats" };
     const s = room.seats[seat]!;
     if (s.kind !== "human" || (s.member !== null && s.member !== member.id)) return { ok: false, reason: "taken" };
     this.stand(room, member);
@@ -173,6 +175,18 @@ export class Rooms {
     room.seats.forEach((s, i) => {
       if (s.kind === "human" && s.member === member.id) room.seats[i] = openSeat();
     });
+  }
+
+  /**
+   * ホストが対局の形を変える（②-3）。席の数はその形のルールの人数：増えれば後ろに空き席を足し、減れば後ろの席をなくす。
+   * なくした席に座っていた人はメンバーのまま席を立つ（席の鍵は使えなくなる）。その人のメンバーの番号を返す
+   */
+  setForm(room: Room, form: RoomForm): number[] {
+    [room.rules, room.length, room.time] = [form.rules, form.length, form.time];
+    const n = seatsOf(form);
+    const gone = room.seats.splice(n).flatMap((s) => (s.kind === "human" && s.member !== null ? [s.member] : []));
+    while (room.seats.length < n) room.seats.push(openSeat());
+    return gone;
   }
 
   /** ホストが席に AI を置く・席を空ける（②-4）。人を外しても、部屋のメンバーのまま */

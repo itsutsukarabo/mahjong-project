@@ -13,7 +13,7 @@ import { noSuchForm } from "./engine.ts";
 import { Match, type MatchOptions } from "./match.ts";
 import { Budget, type ClientMessage, parseClient } from "./messages.ts";
 import type { RoomStore, StatLine, StoredGame } from "./room-store.ts";
-import type { Member, Room, Rooms } from "./rooms.ts";
+import { type Member, type Room, type Rooms, seatsOf } from "./rooms.ts";
 import { keyHash, keyMatches, newSeatKey } from "./secrets.ts";
 
 export type ServerMessage = OnlineMessage;
@@ -388,7 +388,9 @@ export class Hub {
         if (!host) return "only the host does this";
         const no = noSuchForm(m.rules, m.length);
         if (no) return no;
-        [room.rules, room.length, room.time] = [m.rules, m.length, m.time];
+        // 席の数はルールの人数（三麻 3・四麻 4）。なくなった席に座っていた人は席を立つ（席の鍵は使えない）
+        const gone = this.rooms.setForm(room, { rules: m.rules, length: m.length, time: m.time });
+        for (const x of this.byRoom.get(room) ?? []) if (x.member && gone.includes(x.member.id)) x.unseat();
         // そのルールで使えないモデルの席は RuleBot に戻し、ホストに知らせる（Q5）
         const models = this.opts.match.models;
         const reset: number[] = [];
@@ -400,6 +402,7 @@ export class Hub {
       }
       case "set_seat": {
         if (!host) return "only the host does this";
+        if (m.seat >= room.seats.length) return "bad_seats";
         if (m.spec.kind === "ai" && m.spec.model !== null) {
           // 使えないモデルは、黙って RuleBot にせず断る
           const { models } = this.opts.match;
@@ -540,7 +543,7 @@ export class Hub {
       tabs.set(k, tab);
       for (const s of line.seats) {
         let row = tab.rows.find((x) => x.member === s.member);
-        if (!row) tab.rows.push((row = { member: s.member, name: "", games: 0, ranks: [0, 0, 0], mean_rank: 0, mean_score: 0, standin_games: 0 }));
+        if (!row) tab.rows.push((row = { member: s.member, name: "", games: 0, ranks: Array<number>(seatsOf(line)).fill(0), mean_rank: 0, mean_score: 0, standin_games: 0 }));
         const sum = tab.sums.get(s.member) ?? { score: 0, rank: 0 };
         tab.sums.set(s.member, sum);
         row.games++;

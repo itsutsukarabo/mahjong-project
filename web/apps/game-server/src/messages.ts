@@ -2,7 +2,7 @@
 // 大きさ・形・欄の名前と型を決まりどおりに見て、知らない種類・知らない欄は拒む。どの席の人かは席の鍵で決め（rooms.ts）、
 // 行動は「今その席に判断があるか」（match.ts）・「判断の番号が今のものか・選択肢にあるか」（@mj/engine の runTable とエンジン）を見る。
 // サーバーでは受けない種類：selfplay・rebuild・verify_model（GAME_UI §9.24。手元の Worker だけのもの）
-import type { GameRules } from "@mj/engine/game-protocol";
+import { GAME_RULES, type GameRules } from "@mj/engine/game-protocol";
 import type { Length, SeatSet, TimeSetting } from "./rooms.ts";
 
 /** 1 つの中身の大きさの上限（バイト） */
@@ -125,11 +125,12 @@ export function parseClient(raw: string | Buffer): Parsed {
       break;
     case "sit":
       if (!str(v.member_key, 64)) return bad("member_key");
-      if (!int(v.seat) || (v.seat as number) > 2) return bad("seat");
+      // 席の数は部屋のルールで決まる（席の番号の上限は rooms.ts・hub.ts が部屋の席で確かめる）
+      if (!int(v.seat)) return bad("seat");
       break;
     case "set_rules":
       if (!str(v.member_key, 64)) return bad("member_key");
-      if (v.rules !== "tenhou-sanma" && v.rules !== "fever-sanma") return bad("rules");
+      if (!GAME_RULES.includes(v.rules as GameRules)) return bad("rules");
       if (v.length !== "single" && v.length !== "hanchan") return bad("length");
       {
         // 持ち時間は必ずある（オーナーの決定 2026-12-16：1 人が考え続けて、ほかの人を待たせないため）
@@ -139,7 +140,8 @@ export function parseClient(raw: string | Buffer): Parsed {
       break;
     case "set_seat": {
       if (!str(v.member_key, 64)) return bad("member_key");
-      if (!int(v.seat) || (v.seat as number) > 2) return bad("seat");
+      // 席の数は部屋のルールで決まる（席の番号の上限は rooms.ts・hub.ts が部屋の席で確かめる）
+      if (!int(v.seat)) return bad("seat");
       const s = v.spec;
       if (!isObj(s)) return bad("spec");
       if (s.kind === "open" && Object.keys(s).length === 1) break;

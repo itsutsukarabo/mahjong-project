@@ -63,7 +63,31 @@ export type TimingLine =
     };
 
 export type GameLength = "single" | "hanchan";
-export type GameRules = "tenhou-sanma" | "fever-sanma";
+export type GameRules = "tenhou-sanma" | "fever-sanma" | "tenhou-yonma";
+
+/** 卓の形（mj-wasm の rules_shape、GAME_PROTOCOL §2）：人数・チーがあるか・北抜きがあるか。席の数・チーのキー・北抜きのボタンはこれで決める */
+export interface RulesShape {
+  num_players: number;
+  chi: boolean;
+  kita: boolean;
+}
+
+/**
+ * 対戦で出す対局の形（ルール × 長さ。GAME_PROTOCOL §2）。並びは画面の選択肢の順。エンジンが選べても、ここにない形は出さない・受けない：
+ * フィーバー三麻は 1 局戦だけ（`rules/fever-sanma.toml`）、天鳳四麻は半荘だけ（オーナー 2026-12-26、YONMA_PLAN）
+ */
+export const GAME_FORMS: readonly { rules: GameRules; length: GameLength }[] = [
+  { rules: "tenhou-sanma", length: "single" },
+  { rules: "tenhou-sanma", length: "hanchan" },
+  { rules: "fever-sanma", length: "single" },
+  { rules: "tenhou-yonma", length: "hanchan" },
+];
+/** 対戦で出すルール（GAME_FORMS の順） */
+export const GAME_RULES: readonly GameRules[] = [...new Set(GAME_FORMS.map((f) => f.rules))];
+/** そのルールで出す長さ（GAME_FORMS の順） */
+export const lengthsOf = (rules: GameRules): GameLength[] => GAME_FORMS.filter((f) => f.rules === rules).map((f) => f.length);
+/** 対戦で出す形か */
+export const isGameForm = (rules: unknown, length: unknown): boolean => GAME_FORMS.some((f) => f.rules === rules && f.length === length);
 
 /** 相手の打ち手（GAME_PROTOCOL §6）：RuleBot か、学習したモデル（ONNX。model は public/models/ のフォルダ名 = index.json の id） */
 export type OpponentSpec = { kind: "rulebot" } | { kind: "onnx"; model: string; selection: "greedy" | "sample" };
@@ -243,7 +267,7 @@ export type GameMessage =
   | { type: "error"; message: string; fatal?: boolean; cause?: ErrorCause; model?: string }
   | { type: "selfplay"; result: SelfplayResult }
   /** time：そのルールの持ち時間（「ルールのまま」の値。画面には書かない） */
-  | { type: "models"; results: Record<string, ModelCheck>; time: TimeSetting }
+  | { type: "models"; results: Record<string, ModelCheck>; time: TimeSetting; shape: RulesShape }
   | { type: "verify"; report: VerifyReport }
   | { type: "rebuilt"; result: RebuildResult }
   /** テスト用：test_clock の答え（進めて、その続きが済んだ後）。asked：人の行動を待っているか */

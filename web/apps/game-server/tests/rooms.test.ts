@@ -56,6 +56,31 @@ describe("rooms", () => {
     expect(rooms.seatOfMember(room, member)).toBe(-1);
   });
 
+  it("the seats are the players of the rules (3 for sanma, 4 for tenhou-yonma); a form with fewer seats takes the last ones away and stands the people there up", () => {
+    const { rooms, room, member } = make();
+    const f = ok(rooms.enter(room.code, "友人", player()));
+    const time = { enabled: true, per_action: 3, reserve: 20 };
+    expect(rooms.setForm(room, { rules: "tenhou-yonma", length: "hanchan", time })).toEqual([]);
+    expect(rooms.publicRoom(room).seats.map((s) => s.kind)).toEqual(["open", "open", "open", "open"]);
+    ok(rooms.sit(room, member, 0));
+    const fk = ok(rooms.sit(room, f.member, 3));
+    expect(rooms.sit(room, member, 4)).toEqual({ ok: false, reason: "bad_seats" });
+    rooms.setSeat(room, 1, { kind: "ai", model: null });
+    expect(rooms.full(room)).toBe(false);
+    rooms.setSeat(room, 2, { kind: "ai", model: null });
+    expect(rooms.full(room)).toBe(true);
+    // 三麻に戻す：席 3 がなくなり、座っていた友人はメンバーのまま席を立つ（席の鍵は使えない）
+    expect(rooms.setForm(room, { rules: "fever-sanma", length: "single", time })).toEqual([f.member.id]);
+    expect([room.rules, room.length]).toEqual(["fever-sanma", "single"]);
+    expect(rooms.publicRoom(room).seats.map((s) => [s.kind, s.member])).toEqual([["human", 0], ["ai", null], ["ai", null]]);
+    expect(rooms.seatOfKey(room, fk.seatKey)).toBe(-1);
+    expect(rooms.seatOfMember(room, f.member)).toBe(-1);
+    expect(room.members).toHaveLength(2);
+    // 同じ人数の形どうしでは席はそのまま
+    expect(rooms.setForm(room, { rules: "tenhou-sanma", length: "hanchan", time })).toEqual([]);
+    expect(rooms.publicRoom(room).seats.map((s) => s.kind)).toEqual(["human", "ai", "ai"]);
+  });
+
   it("the same player number is the same member: the name is updated, an old member key stops working, the seat stays", () => {
     const { rooms, room } = make();
     const me = player();

@@ -155,6 +155,36 @@ describe("room-store", () => {
     expect(said.filter((l) => l.includes("left alone"))).toHaveLength(5);
   });
 
+  it("a tenhou-yonma room keeps its four seats and its four-place stats; seats or places that do not match the rules are refused", async () => {
+    const { rooms, room } = makeRoom();
+    rooms.setForm(room, { rules: "tenhou-yonma", length: "hanchan", time: room.time });
+    rooms.setSeat(room, 3, { kind: "ai", model: null });
+    const line: StatLine = { ...LINE, rules: "tenhou-yonma", length: "hanchan", seats: [{ ...LINE.seats[0]!, seat: 3, rank: 4 }, LINE.seats[1]!] };
+    const s = store();
+    s.save(room, []);
+    s.addStats(room, line);
+    await s.idle();
+    const r = store().loaded[0]!;
+    expect(r.room.seats.map((x) => x.kind)).toEqual(["human", "human", "ai", "ai"]);
+    expect([r.room.rules, r.room.length]).toEqual(["tenhou-yonma", "hanchan"]);
+    expect(r.stats).toEqual([line]);
+    const at = join(dir, room.code, "room.json");
+    const good = JSON.parse(readFileSync(at, "utf8")) as { seats: unknown[] };
+    // 四麻の部屋に 3 席・三麻の部屋に 4 席・出さない形（四麻の 1 局戦）は読まない
+    for (const bad of [{ ...good, seats: good.seats.slice(0, 3) }, { ...good, rules: "tenhou-sanma", length: "single" }, { ...good, length: "single" }]) {
+      writeFileSync(at, JSON.stringify(bad));
+      said = [];
+      expect(store().loaded).toEqual([]);
+      expect(said).toHaveLength(1);
+    }
+    // 成績の行：三麻の行に席 3・着順 4 は読まない（飛ばして知らせる）
+    writeFileSync(at, JSON.stringify(good));
+    writeFileSync(join(dir, room.code, "stats.jsonl"), `${JSON.stringify(line)}\n${JSON.stringify({ ...line, rules: "tenhou-sanma" })}\n`);
+    said = [];
+    expect(store().loaded[0]!.stats).toEqual([line]);
+    expect(said).toHaveLength(1);
+  });
+
   it("a room.json that cannot be read is left alone and no room is made from it", async () => {
     const { room } = makeRoom();
     const s = store();

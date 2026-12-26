@@ -8,10 +8,10 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { appendFile, mkdir, open, rename, rmdir, unlink } from "node:fs/promises";
 import { join } from "node:path";
-import type { GameRules } from "@mj/engine/game-protocol";
+import { GAME_RULES, type GameRules, isGameForm } from "@mj/engine/game-protocol";
 import type { RoomGame } from "@mj/engine/online";
 import { real, within } from "./records.ts";
-import { cleanName, type Length, type Member, ROOM_LIFE_MS, type Room, SEATS, type Seat } from "./rooms.ts";
+import { cleanName, type Length, type Member, ROOM_LIFE_MS, type Room, type Seat, seatsOf } from "./rooms.ts";
 import { INVITE_ALPHABET, INVITE_LENGTH } from "./secrets.ts";
 
 const FORMAT = "mj-room/1";
@@ -21,7 +21,7 @@ const TMP = "room.json.tmp";
 const FILES = new Set([ROOM, STATS, TMP]);
 const CODE = new RegExp(`^[${INVITE_ALPHABET}]{${INVITE_LENGTH}}$`);
 const HEX = /^[0-9a-f]{64}$/;
-const RULES: readonly GameRules[] = ["tenhou-sanma", "fever-sanma"];
+const RULES: readonly GameRules[] = GAME_RULES;
 const LENGTHS: readonly Length[] = ["single", "hanchan"];
 /** 部屋の数の上限（rooms.ts の既定と同じ。書かれている部屋がこれを超えていれば、新しい方だけ読む） */
 const MAX_ROOMS = 50;
@@ -102,7 +102,9 @@ export function fromJson(text: string, code: string): StoredRoom | string {
     members.push({ id: i, name: m.name as string, key: Buffer.from(m.key_sha256, "hex"), player: Buffer.from(m.player_sha256, "hex"), connected: false });
   }
   if (!isInt(j.host, 0, members.length)) return "bad host";
-  if (!Array.isArray(j.seats) || j.seats.length !== SEATS) return "bad seats";
+  if (!isGameForm(j.rules, j.length)) return "bad rules";
+  // 席の数はその形のルールの人数
+  if (!Array.isArray(j.seats) || j.seats.length !== seatsOf({ rules: j.rules as GameRules, length: j.length as Length })) return "bad seats";
   const seats: Seat[] = [];
   const sitting = new Set<number>();
   for (const s of j.seats) {
@@ -146,8 +148,9 @@ function statOf(line: string, members: number): StatLine | null {
   }
   if (!isObj(j) || typeof j.game_id !== "string" || !RULES.includes(j.rules as GameRules) || !LENGTHS.includes(j.length as Length) || !isTime(j.ended_at) || !Array.isArray(j.seats)) return null;
   const seats: StatSeat[] = [];
+  const n = seatsOf({ rules: j.rules as GameRules, length: j.length as Length });
   for (const s of j.seats) {
-    if (!isObj(s) || !isInt(s.seat, 0, SEATS) || !isInt(s.member, 0, members) || typeof s.name !== "string" || typeof s.score !== "number" || !isInt(s.rank, 1, SEATS + 1) || typeof s.standin !== "boolean") return null;
+    if (!isObj(s) || !isInt(s.seat, 0, n) || !isInt(s.member, 0, members) || typeof s.name !== "string" || typeof s.score !== "number" || !isInt(s.rank, 1, n + 1) || typeof s.standin !== "boolean") return null;
     seats.push({ seat: s.seat, member: s.member, name: s.name, score: s.score, rank: s.rank, standin: s.standin });
   }
   return { game_id: j.game_id, rules: j.rules as GameRules, length: j.length as Length, ended_at: j.ended_at, seats };

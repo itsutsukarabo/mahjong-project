@@ -53,7 +53,9 @@ describe("parseClient", () => {
     expect(ok({ type: "create", name: "a", player: P, rules: "tenhou-sanma" })).toEqual({ ok: false, error: "unknown field rules" });
     expect(ok({ type: "set_seat", member_key: KEY, seat: 1, spec: { kind: "human" } }).ok).toBe(false);
     expect(ok({ type: "set_seat", member_key: KEY, seat: 1, spec: { kind: "open", model: null } }).ok).toBe(false);
-    expect(ok({ type: "set_seat", member_key: KEY, seat: 3, spec: { kind: "open" } }).ok).toBe(false);
+    // 席の番号の上限は部屋のルールの人数で決まる（rooms.ts・hub.ts が確かめる：四麻なら席 3 もある）。形の確かめは 0 以上の整数だけ
+    expect(ok({ type: "set_seat", member_key: KEY, seat: 3, spec: { kind: "open" } }).ok).toBe(true);
+    expect(ok({ type: "set_seat", member_key: KEY, seat: 1.5, spec: { kind: "open" } }).ok).toBe(false);
     expect(ok({ type: "sit", member_key: KEY, seat: -1 }).ok).toBe(false);
     // 席の鍵で部屋の操作はできない（欄の名前から違う）
     expect(ok({ type: "start", seat_key: KEY })).toEqual({ ok: false, error: "unknown field seat_key" });
