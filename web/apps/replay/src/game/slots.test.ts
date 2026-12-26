@@ -21,7 +21,11 @@ const WAYS: Record<string, Way> = {
   hold: (c, bot) => (first(c, "reach", "tsumo") ? cut(c)! : /^(dahai|pass)/.test(bot) ? bot : (first(c, "pass") ?? cut(c) ?? bot)),
 };
 
-it("in fever games the buttons of every decision fit in the slots, with the engine's marks", () => {
+// 局と局の間で event loop に手を戻す。戻さずに長く回すと、vitest の worker が連絡（onTaskUpdate）の答えを読めず、
+// 60 秒（birpc の既定）を越えた時に答えが届いていても時間切れになる（PC が重い時。2026-12-26 フィーバーの push の検査で起きた）
+const yieldToLoop = () => new Promise<void>((r) => setImmediate(r));
+
+it("in fever games the buttons of every decision fit in the slots, with the engine's marks", async () => {
   initSync({ module: readFileSync(createRequire(import.meta.url).resolve("@mj/engine/wasm-file")) });
   const sets = new Map<string, number>();
   const marks = { decisions: 0, fever: 0, double: 0, plainToo: 0 };
@@ -51,6 +55,7 @@ it("in fever games the buttons of every decision fit in the slots, with the engi
         s.act(JSON.stringify(acts));
       }
       s.free();
+      await yieldToLoop();
     }
   }
   const size = (k: string) => (k === "（なし）" ? 0 : k.split("+").length);
