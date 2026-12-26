@@ -1,4 +1,5 @@
 //! 手牌の層：三麻の手牌のシャンテン数と待ち（`calculate_shanten_3p`・`HandEvaluator3P.get_waits`）。
+//! `--rule tenhou-yonma` では 4 人の手牌（全部の種類、`calculate_shanten`・`HandEvaluator.get_waits`）
 
 use mj_core::agari;
 use mj_core::rules::Manzu;
@@ -13,6 +14,15 @@ pub fn sanma_kinds() -> Vec<usize> {
     let mut v = vec![0, 8];
     v.extend(9..NUM_KINDS);
     v
+}
+
+/// 手を作る牌の種類（三麻は [`sanma_kinds`]、4 人は全部）
+pub fn kinds() -> Vec<usize> {
+    if crate::yonma() {
+        (0..NUM_KINDS).collect()
+    } else {
+        sanma_kinds()
+    }
 }
 
 pub fn tile_str(k: usize, red: bool) -> String {
@@ -75,7 +85,7 @@ impl Gen {
 
     /// 13枚か14枚の手牌と、作り方の名前
     pub fn hand(&mut self) -> (KindCounts, &'static str) {
-        let kinds = sanma_kinds();
+        let kinds = kinds();
         let mut c = [0u8; NUM_KINDS];
         let strategy = match self.below(10) {
             0..=2 => "random",
@@ -126,7 +136,13 @@ impl Gen {
 
     pub fn reds(&mut self, c: &KindCounts) -> [bool; NUM_KINDS] {
         let mut red = [false; NUM_KINDS];
-        for k in [13usize, 22] {
+        // 4 人は 5m も（赤は 5m・5p・5s 各 1 枚）
+        let fives: &[usize] = if crate::yonma() {
+            &[4, 13, 22]
+        } else {
+            &[13, 22]
+        };
+        for &k in fives {
             // 4枚あれば1枚は赤（赤は 5p・5s 各1枚。4枚とも赤でない手は作れない）
             red[k] = c[k] == 4 || (c[k] > 0 && self.below(2) == 0);
         }
@@ -147,9 +163,13 @@ pub fn ours(calc: &ShantenCalc, c: &KindCounts) -> (i8, Option<Vec<String>>) {
 }
 
 pub fn calc() -> ShantenCalc {
-    ShantenCalc::new(Manzu::TerminalsOnly)
+    ShantenCalc::new(if crate::yonma() {
+        Manzu::All
+    } else {
+        Manzu::TerminalsOnly
+    })
 }
 
 pub fn request(c: &KindCounts, red: &[bool; NUM_KINDS]) -> Value {
-    json!({"op": "shanten", "tiles": tiles_of(c, red)})
+    json!({"op": "shanten", "tiles": tiles_of(c, red), "players": crate::players()})
 }

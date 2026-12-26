@@ -1,8 +1,8 @@
-//! mj-core と RiichiEnv 0.4.12 の三麻の差分テスト。
+//! mj-core と RiichiEnv 0.4.12 の三麻（と、2026-12-26 から天鳳四麻の下書き `tenhou-yonma`）の差分テスト。
 //!
 //! ```text
 //! difftest-riichienv [--cases 20000] [--hora-cases N] [--game-cases N] [--hanchan-cases N] [--seed S | --random-seed] [--kan-heavy]
-//!     [--rule tenhou|mjsoul] [--python PATH] [--harness PATH] [--out DIR] [--inject-fault]
+//!     [--rule tenhou|mjsoul|tenhou-yonma] [--python PATH] [--harness PATH] [--out DIR] [--inject-fault]
 //! ```
 //! - 層：手牌（シャンテン数・待ち）、和了・点数、局進行（北抜きを含む、`game.rs`）、半荘（局をまたぐ進行・終局、`hanchan.rs`。
 //!   `--hanchan-cases`、既定 0）
@@ -14,6 +14,9 @@
 //! - ルールは `--rule`（既定 tenhou）：天鳳の設定（`GameRule.default_tenhou()` と `tenhou-sanma`）か、雀魂の設定
 //!   （`GameRule.default_mjsoul()` と `mjsoul-sanma`）。どちらにも `fixtures/rules/riichienv-sanma.toml`（1 局戦にするだけの上書き）を重ねる
 //!   （2026-12-18、D-173：本場・後めくりのドラ・4 枚使いの単騎の立直の上書きは、プリセットを直したので消した）
+//! - `--rule tenhou-yonma`（YONMA_PLAN の Y2、2026-12-26）：`GameRule.default_tenhou()` の 4 人（`4p-red-single`・`4p-red-half`）と
+//!   `tenhou-yonma` に同じ上書きを重ねる。層は手牌（`calculate_shanten`・`HandEvaluator.get_waits`）・局進行・半荘。
+//!   和了・点数の層（`hora.rs` は三麻の形）と狙った局面（三麻の牌山）はまだ回さない（`--hora-cases` は 0 だけ）
 //! - シャンテン数の定義の違い（D-018）は、下の [`convert_shanten`] の変換表で吸収する
 
 mod game;
@@ -37,6 +40,31 @@ pub const OVERRIDES: &str = include_str!("../../../fixtures/rules/riichienv-sanm
 
 /// 比べるルールの設定（`--rule`）：false ＝ 天鳳、true ＝ 雀魂
 pub static MJSOUL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// `--rule tenhou-yonma`：天鳳四麻の下書きと RiichiEnv の 4 人（YONMA_PLAN の Y2）
+pub static YONMA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn yonma() -> bool {
+    YONMA.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// 人数（RiichiEnv の形と、牌山の写し方を決める）
+pub fn players() -> usize {
+    if yonma() { 4 } else { 3 }
+}
+
+/// RiichiEnv の 1 局戦の形
+pub fn single_mode() -> &'static str {
+    if yonma() {
+        "4p-red-single"
+    } else {
+        "3p-red-single"
+    }
+}
+
+/// 記録に書くルールの名前（`--rule` の値）
+pub fn rule_label() -> &'static str {
+    if yonma() { "tenhou-yonma" } else { rule_name() }
+}
 
 /// RiichiEnv の `GameRule` の名前（ハーネスに渡す）
 pub fn rule_name() -> &'static str {
@@ -48,7 +76,9 @@ pub fn rule_name() -> &'static str {
 }
 
 pub fn rules() -> Rules {
-    let base = if MJSOUL.load(std::sync::atomic::Ordering::Relaxed) {
+    let base = if yonma() {
+        presets::tenhou_yonma()
+    } else if MJSOUL.load(std::sync::atomic::Ordering::Relaxed) {
         presets::mjsoul_sanma()
     } else {
         presets::tenhou_sanma()
@@ -107,7 +137,7 @@ fn convert_shanten(ours: i8, theirs: i64, c: &mj_core::tile::KindCounts) -> Opti
 /// `limit` 回まで探す（引く牌は三麻で使う種類のうち、手の中に4枚ないもの）
 fn count_aware_shanten(c: &mj_core::tile::KindCounts, limit: i8) -> Option<i8> {
     use mj_core::agari::waits;
-    let kinds = hand::sanma_kinds();
+    let kinds = hand::kinds();
     fn go(c: &mut mj_core::tile::KindCounts, depth: i8, kinds: &[usize]) -> bool {
         if mj_core::agari::waits(c, true) != 0 {
             return true;
@@ -186,7 +216,8 @@ fn main() {
             "--rule" => match val().as_str() {
                 "tenhou" => MJSOUL.store(false, std::sync::atomic::Ordering::Relaxed),
                 "mjsoul" => MJSOUL.store(true, std::sync::atomic::Ordering::Relaxed),
-                other => panic!("--rule {other}: tenhou or mjsoul"),
+                "tenhou-yonma" => YONMA.store(true, std::sync::atomic::Ordering::Relaxed),
+                other => panic!("--rule {other}: tenhou, mjsoul or tenhou-yonma"),
             },
             "--inject-fault" => INJECT_FAULT.store(true, std::sync::atomic::Ordering::Relaxed),
             _ => panic!("unknown argument {a}"),
@@ -198,11 +229,16 @@ fn main() {
             .unwrap()
             .as_nanos() as u64;
     }
-    let hora_n = hora_n.unwrap_or(cases);
+    // 和了・点数の層は三麻の形だけ（4 人はまだ。YONMA_PLAN §4.1）
+    let hora_n = hora_n.unwrap_or(if yonma() { 0 } else { cases });
+    assert!(
+        !(yonma() && hora_n > 0),
+        "--rule tenhou-yonma: the hora layer is sanma only (use --hora-cases 0)"
+    );
     let game_n = game_n.unwrap_or(cases / 100);
     eprintln!(
         "difftest-riichienv: rule={} seed={seed} cases={cases} hora={hora_n} games={game_n}",
-        rule_name()
+        rule_label()
     );
     let rules = rules();
     // 和了・点数の層だけ：RiichiEnv の HandEvaluator3P.calc は GameRule を受け取らず、四暗刻単騎・国士無双十三面を
@@ -551,7 +587,10 @@ length = 'hanchan'",
     let defs =
         mj_scenarios::load_dir(&mj_scenarios::fixtures_dir()).unwrap_or_else(|e| panic!("{e}"));
     for d in defs.iter().filter(|d| {
-        d.status == mj_scenarios::Status::Ready && d.difftest.iter().any(|x| x == "riichienv")
+        // 狙った局面の牌山は三麻だけ（4 人はまだ）
+        !yonma()
+            && d.status == mj_scenarios::Status::Ready
+            && d.difftest.iter().any(|x| x == "riichienv")
     }) {
         // こちらで比較用のルールで回し、台本が通るかと、嶺上ツモ・カンドラの数（牌山の写し方）を得る
         let sc = d
@@ -605,7 +644,11 @@ length = 'hanchan'",
     let mut summary = json!({
         "seed": seed,
         "riichienv": "0.4.12",
-        "rules": format!("fixtures/rules/riichienv-sanma.toml（{}-sanma への上書き）", rule_name()),
+        "rules": if yonma() {
+            "fixtures/rules/riichienv-sanma.toml（tenhou-yonma への上書き）".to_string()
+        } else {
+            format!("fixtures/rules/riichienv-sanma.toml（{}-sanma への上書き）", rule_name())
+        },
         "shanten": shanten,
         "shanten_converted": converted,
         "waits": waits,
@@ -627,7 +670,7 @@ length = 'hanchan'",
         "games_by_player": by_player,
         "game_player_note": "rule＝RuleBot だけ、mixed＝RuleBot と探索用ボット（mj_bots::explore）を席ごとに混ぜた局（乱数の局の奇数番）",
         "hanchan": hanchan,
-        "hanchan_mode": hanchan::MODE,
+        "hanchan_mode": hanchan::mode(),
         "hanchan_rules": "比較用のルール ＋ [table] length = 'hanchan'",
         "hanchan_mismatch_items": hanchan_items,
         "hanchan_kyokus": hanchan_kyokus,
@@ -645,7 +688,7 @@ length = 'hanchan'",
         "game_failures": game_failures.len(),
         "hanchan_failures": hanchan_failures.len(),
     });
-    summary["rule"] = json!(rule_name());
+    summary["rule"] = json!(rule_label());
     println!("{}", serde_json::to_string_pretty(&summary).unwrap());
     if let Some(dir) = out_dir {
         std::fs::create_dir_all(&dir).unwrap();

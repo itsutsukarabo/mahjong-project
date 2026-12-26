@@ -20,7 +20,14 @@ use mj_core::rules::Rules;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-pub const MODE: &str = "3p-red-half";
+/// RiichiEnv の半荘の形（三麻 `3p-red-half`、`--rule tenhou-yonma` は `4p-red-half`）
+pub fn mode() -> &'static str {
+    if crate::yonma() {
+        "4p-red-half"
+    } else {
+        "3p-red-half"
+    }
+}
 
 /// 半荘の結果（比べた局の数と、終わり方の記録）
 #[derive(Debug, Default, Clone, serde::Serialize)]
@@ -69,7 +76,7 @@ fn run(
 ) -> (HanchanOutcome, Retry) {
     let mut player = make();
     let mut res = HanchanOutcome::default();
-    let mut st = h.ask(json!({"op": "game_new", "game": gid, "seed": seed, "mode": MODE, "rule": crate::rule_name()}));
+    let mut st = h.ask(json!({"op": "game_new", "game": gid, "seed": seed, "mode": mode(), "rule": crate::rule_name()}));
     if let Some(e) = st.get("error") {
         panic!("harness error: {e}");
     }

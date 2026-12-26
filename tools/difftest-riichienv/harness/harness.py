@@ -3,12 +3,14 @@
 本体の依存には入れない（D-010）。隔離した venv で動かす（docs/research/DEV_SETUP.md §4）。
 
 op:
-  shanten  {"tiles": [mjai...]}                         -> {"shanten", "waits": [mjai 種類] | null}
+  shanten  {"tiles": [mjai...], "players"?: 3|4}        -> {"shanten", "waits": [mjai 種類] | null}
+           players 4（2026-12-26、YONMA_PLAN の Y2）は calculate_shanten・HandEvaluator。既定は三麻の _3p
   hora     {"tiles": [...], "melds": [...], "win", "dora", "ura", "cond": {...}}
                                                         -> {"is_win", "han", "fu", "yaku": [名前], "yakuman",
                                                             "ron", "tsumo_oya", "tsumo_ko"}
   game_new {"seed", "mode", "wall"?, "oya"?}            -> 局の状態（牌山 "wall"・配牌 "hands" を含む）
-           "wall" を渡すと手で組んだ牌山（RiichiEnv の reset(wall=...) の 108 枚の並び）で始める
+           "wall" を渡すと手で組んだ牌山（RiichiEnv の reset(wall=...) の 108 枚〔4 人は 136 枚〕の並び）で始める
+           mode は 3p-red-single（既定）・3p-red-half・4p-red-single・4p-red-half
   game_step {"actions": {席: 行動}}                       -> 局の状態
 局の状態：{"done", "seats": {席: [合法手の正規形]}, "drawn", "events": [新しい MJAI イベント], "scores"}
 合法手の正規形：dahai:<牌>（手出し・ツモ切りは区別しない）, reach, pon:<牌>,<牌>, chi:<牌>,<牌>, daiminkan,
@@ -19,7 +21,7 @@ import json
 import sys
 
 import riichienv as r
-from riichienv.hand import Conditions, HandEvaluator3P
+from riichienv.hand import Conditions, HandEvaluator, HandEvaluator3P
 
 AT = r.ActionType
 HONORS = ["E", "S", "W", "N", "P", "F", "C"]
@@ -72,10 +74,12 @@ class Ids:
 def shanten(c):
     ids = Ids()
     tiles = [ids.get(t) for t in c["tiles"]]
-    sh = r.calculate_shanten_3p(tiles)
+    four = c.get("players", 3) == 4
+    sh = r.calculate_shanten(tiles) if four else r.calculate_shanten_3p(tiles)
     waits = None
     if len(tiles) % 3 == 1:
-        waits = [kind_mjai(k) for k in HandEvaluator3P(tiles, []).get_waits()]
+        ev = HandEvaluator(tiles, []) if four else HandEvaluator3P(tiles, [])
+        waits = [kind_mjai(k) for k in ev.get_waits()]
     return {"shanten": sh, "waits": waits}
 
 

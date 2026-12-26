@@ -29,7 +29,19 @@ pub(crate) fn tile_of_id(id: u64) -> Tile {
     Tile::new(TileKind::new((id / 4) as u8).expect("kind"), red).expect("tile")
 }
 
+/// 人数ごとの RiichiEnv の牌山の形：（配牌後の枚数 L、嶺上牌の枠 S）。ドラ表示牌の山は `T[S..S+10]`、通常のツモは末尾から
+/// L − 14 回。三麻は (69, 8)（`state_3p/wall.rs`）、4 人は (84, 4)（2026-12-26 の実測：`4p-red-single` の `env.wall` は 83 枚 ＋ 親の
+/// 第1ツモ、`start_kyoku` の `dora_marker` が `T[4]`）
+pub fn layout(n: usize) -> (usize, usize) {
+    match n {
+        3 => (69, 8),
+        4 => (84, 4),
+        _ => panic!("{n} players"),
+    }
+}
+
 /// RiichiEnv の牌山（`env.wall` ＋ 親の第1ツモ ＝ 配牌後の 69 枚 `T[0..69]`）→ mj-core の正規化した牌山（LOG_FORMAT §4.2）
+/// （4 人は 84 枚、嶺上牌の枠 4。[`layout`]。下の式の 69・8・55・59 は L・S・L − 14・L − 10 に読み替える）
 ///
 /// RiichiEnv の 69 枚の並び（`state_3p/wall.rs`）：`T[0..8]` 嶺上牌（先頭から取る）、`T[8..18]` ドラ表示牌の山
 /// （D_i の表 `T[8+2i]`・裏 `T[9+2i]`）、通常のツモは末尾 `T[68]` から取る。通常のツモの回数は 55 − R
@@ -42,31 +54,32 @@ pub(crate) fn tile_of_id(id: u64) -> Tile {
 ///
 /// R ≥ K なので、使う牌（`T[14+R..69]`・`T[0..R]`・`T[8..10+2K]`）は重ならない。
 pub fn our_wall(t: &[Tile], hands: Vec<Vec<Tile>>, r: usize, k: usize) -> Wall {
-    assert_eq!(t.len(), 69, "wall after the deal");
-    assert!(r <= 8 && k <= 4, "rinshan {r} / kan dora {k}");
-    let mut used = [false; 69];
-    let mut pile: Vec<Option<Tile>> = vec![None; 59];
-    for i in 0..55 - r {
-        pile[i] = Some(t[68 - i]);
-        used[68 - i] = true;
+    let (l, s) = layout(hands.len());
+    assert_eq!(t.len(), l, "wall after the deal");
+    assert!(r <= s && k <= 4, "rinshan {r} / kan dora {k}");
+    let mut used = vec![false; l];
+    let mut pile: Vec<Option<Tile>> = vec![None; l - 10];
+    for i in 0..l - 14 - r {
+        pile[i] = Some(t[l - 1 - i]);
+        used[l - 1 - i] = true;
     }
     for j in 0..r {
-        pile[58 - j] = Some(t[j]);
+        pile[l - 11 - j] = Some(t[j]);
         used[j] = true;
     }
     let mut dora: Vec<Option<Tile>> = vec![None; 5];
     let mut ura: Vec<Option<Tile>> = vec![None; 5];
     for i in 0..=k {
         assert!(
-            !used[8 + 2 * i] && !used[9 + 2 * i],
+            !used[s + 2 * i] && !used[s + 1 + 2 * i],
             "indicator overlaps a draw"
         );
-        dora[i] = Some(t[8 + 2 * i]);
-        ura[i] = Some(t[9 + 2 * i]);
-        used[8 + 2 * i] = true;
-        used[9 + 2 * i] = true;
+        dora[i] = Some(t[s + 2 * i]);
+        ura[i] = Some(t[s + 1 + 2 * i]);
+        used[s + 2 * i] = true;
+        used[s + 1 + 2 * i] = true;
     }
-    let mut rest = (0..69).filter(|&i| !used[i]).map(|i| t[i]);
+    let mut rest = (0..l).filter(|&i| !used[i]).map(|i| t[i]);
     let mut fill = |v: &mut Vec<Option<Tile>>| {
         for x in v.iter_mut() {
             if x.is_none() {
@@ -133,24 +146,27 @@ fn ids_for(tiles: &[Tile]) -> Vec<u64> {
 
 /// こちらの牌山（手で組んだもの）と、こちらで回したときの R・K から、RiichiEnv の 108 枚の並びを作る（[`our_wall`] の逆）。
 /// RiichiEnv は `reset(wall)` で並びを逆にしてから末尾から配る：親から 4 枚ずつ 3 周、1 枚ずつ 1 周、親の第1ツモ
+/// （4 人は 136 枚。人数は配牌の数から。[`layout`]）
 pub fn riichienv_wall(w: &Wall, oya: u8, r: usize, k: usize) -> Vec<u64> {
-    assert!(r <= 8 && k <= 4 && r >= k);
-    assert_eq!(w.pile.len(), 59);
-    let mut t: Vec<Option<Tile>> = vec![None; 69];
-    let mut used_pile = [false; 59];
-    for i in 0..55 - r {
-        t[68 - i] = Some(w.pile[i]);
+    let n = w.haipai.len();
+    let (l, s) = layout(n);
+    assert!(r <= s && k <= 4 && r >= k);
+    assert_eq!(w.pile.len(), l - 10);
+    let mut t: Vec<Option<Tile>> = vec![None; l];
+    let mut used_pile = vec![false; l - 10];
+    for i in 0..l - 14 - r {
+        t[l - 1 - i] = Some(w.pile[i]);
         used_pile[i] = true;
     }
     for j in 0..r {
-        t[j] = Some(w.pile[58 - j]);
-        used_pile[58 - j] = true;
+        t[j] = Some(w.pile[l - 11 - j]);
+        used_pile[l - 11 - j] = true;
     }
     for i in 0..=k {
-        t[8 + 2 * i] = Some(w.dora_indicators[i]);
-        t[9 + 2 * i] = Some(w.ura_indicators[i]);
+        t[s + 2 * i] = Some(w.dora_indicators[i]);
+        t[s + 1 + 2 * i] = Some(w.ura_indicators[i]);
     }
-    let mut rest = (0..59)
+    let mut rest = (0..l - 10)
         .filter(|&i| !used_pile[i])
         .map(|i| w.pile[i])
         .chain(w.dora_indicators[k + 1..].iter().copied())
@@ -162,24 +178,25 @@ pub fn riichienv_wall(w: &Wall, oya: u8, r: usize, k: usize) -> Vec<u64> {
     }
     assert!(rest.next().is_none());
     // 内部の並び（末尾から配る）：internal[107 - n] が n 番目に配られる牌
+    let all = l + 13 * n;
     let mut internal: Vec<Option<Tile>> = t;
-    internal.resize(108, None);
-    let mut n = 0usize;
-    let mut taken = [0usize; 3];
+    internal.resize(all, None);
+    let mut dealt = 0usize;
+    let mut taken = vec![0usize; n];
     let mut put = |seat: usize, cnt: usize, internal: &mut Vec<Option<Tile>>| {
         for _ in 0..cnt {
-            internal[107 - n] = Some(w.haipai[seat][taken[seat]]);
+            internal[all - 1 - dealt] = Some(w.haipai[seat][taken[seat]]);
             taken[seat] += 1;
-            n += 1;
+            dealt += 1;
         }
     };
     for _ in 0..3 {
-        for idx in 0..3 {
-            put((idx + usize::from(oya)) % 3, 4, &mut internal);
+        for idx in 0..n {
+            put((idx + usize::from(oya)) % n, 4, &mut internal);
         }
     }
-    for idx in 0..3 {
-        put((idx + usize::from(oya)) % 3, 1, &mut internal);
+    for idx in 0..n {
+        put((idx + usize::from(oya)) % n, 1, &mut internal);
     }
     let tiles: Vec<Tile> = internal.into_iter().map(|x| x.expect("placed")).collect();
     let mut ids = ids_for(&tiles);
@@ -388,7 +405,7 @@ fn run(
 ) -> (GameOutcome, (usize, usize)) {
     let mut player = make();
     let mut out = GameOutcome::default();
-    let mut req = json!({"op": "game_new", "game": gid, "seed": seed, "rule": crate::rule_name()});
+    let mut req = json!({"op": "game_new", "game": gid, "seed": seed, "mode": crate::single_mode(), "rule": crate::rule_name()});
     if let Some(m) = manual {
         req["wall"] = json!(m.ids);
         req["oya"] = json!(m.oya);
@@ -404,7 +421,7 @@ fn run(
         0,
         0,
         oya,
-        vec![rules.points.starting; 3],
+        vec![rules.points.starting; usize::from(rules.table.num_players)],
         our_wall(&wall, hands, rk.0, rk.1),
     );
     let mut k = Kyoku::new(Arc::new(rules.clone()), setup);
@@ -670,7 +687,7 @@ pub(crate) fn lockstep(
     }
 }
 
-/// RiichiEnv の局の始まりの状態から、配牌後の 69 枚（親の第1ツモを末尾に足したもの）・各席の配牌（親の第1ツモを除く）・親
+/// RiichiEnv の局の始まりの状態から、配牌後の 69 枚（4 人は 84 枚。親の第1ツモを末尾に足したもの）・各席の配牌（親の第1ツモを除く）・親
 pub(crate) fn start_info(st: &Value) -> (Vec<Tile>, Vec<Vec<Tile>>, u8) {
     let mut wall: Vec<Tile> = st["wall"]
         .as_array()
@@ -704,4 +721,68 @@ pub(crate) fn start_info(st: &Value) -> (Vec<Tile>, Vec<Vec<Tile>>, u8) {
         })
         .collect();
     (wall, hands, oya)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mj_core::rules::presets;
+    use mj_core::wall::{tile_multiset, uniform_below};
+    use rand_chacha::ChaCha8Rng;
+    use rand_core::SeedableRng;
+
+    /// [`our_wall`] と [`riichienv_wall`] が逆どうし：RiichiEnv の並び `T`（配牌後）から作った牌山を RiichiEnv の 108 枚・136 枚に
+    /// 戻すと、引かれる位置（通常のツモ・嶺上ツモ・めくる表示牌）の牌と配牌が元と同じ（三麻と 4 人、YONMA_PLAN の Y2）
+    #[test]
+    fn the_wall_round_trips_for_three_and_four_players() {
+        for (rules, n) in [
+            (presets::tenhou_sanma(), 3usize),
+            (presets::tenhou_yonma(), 4),
+        ] {
+            let (l, s) = layout(n);
+            for seed in 0..20u64 {
+                let mut tiles = tile_multiset(&rules.tiles);
+                assert_eq!(tiles.len(), l + 13 * n);
+                let mut rng = ChaCha8Rng::seed_from_u64(seed);
+                for i in (1..tiles.len()).rev() {
+                    let j = uniform_below(&mut rng, (i + 1) as u32) as usize;
+                    tiles.swap(i, j);
+                }
+                let hands: Vec<Vec<Tile>> =
+                    tiles[..13 * n].chunks(13).map(|c| c.to_vec()).collect();
+                let t = &tiles[13 * n..];
+                let oya = (seed % n as u64) as u8;
+                for (r, k) in [(0, 0), (1, 0), (1, 1), (s, 4.min(s))] {
+                    let w = our_wall(t, hands.clone(), r, k);
+                    let mut ids = riichienv_wall(&w, oya, r, k);
+                    assert_eq!(ids.len(), l + 13 * n);
+                    ids.reverse();
+                    let internal: Vec<Tile> = ids.into_iter().map(tile_of_id).collect();
+                    for i in 0..l - 14 - r {
+                        assert_eq!(internal[l - 1 - i], t[l - 1 - i], "n {n} draw {i}");
+                    }
+                    for j in 0..r {
+                        assert_eq!(internal[j], t[j], "n {n} rinshan {j}");
+                    }
+                    for i in 0..=k {
+                        assert_eq!(internal[s + 2 * i], t[s + 2 * i], "n {n} dora {i}");
+                        assert_eq!(internal[s + 1 + 2 * i], t[s + 1 + 2 * i], "n {n} ura {i}");
+                    }
+                    // 配る順（親から 4 枚ずつ 3 周、1 枚ずつ 1 周）
+                    let mut got = vec![Vec::new(); n];
+                    let mut d = 0usize;
+                    for cnt in [4, 4, 4, 1] {
+                        for idx in 0..n {
+                            for _ in 0..cnt {
+                                got[(idx + usize::from(oya)) % n]
+                                    .push(internal[l + 13 * n - 1 - d]);
+                                d += 1;
+                            }
+                        }
+                    }
+                    assert_eq!(got, hands, "n {n} hands");
+                }
+            }
+        }
+    }
 }
