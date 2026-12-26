@@ -307,6 +307,10 @@ test("the end screen (③-5): both press もう 1 ゲーム！ and the next game
   await expect.poll(() => starts(b), { timeout: hang(10_000) }).toBe(2);
   await Promise.all([started(a), started(b)]);
   expect(await a.page.evaluate(() => window.__game.over())).toBe(false);
+  // 天鳳三麻（順位点がある）の真ん中は、2 局目も持ち点のまま（通算にしない。GAME_UI §10.2.22）
+  const plain = await center(a);
+  expect(plain.mark).toBe(0);
+  for (const [seat, text] of plain.shown) expect(text).toBe(plain.seats.find((x) => x.seat === seat)!.score.toLocaleString("ja-JP"));
   await Promise.all([playOn(a), playOn(b)]);
   const second = await a.page.evaluate(() => window.__game.fullLog());
   expect(JSON.parse(second.split("\n")[0]!).game_id).not.toBe(JSON.parse(first.split("\n")[0]!).game_id);
@@ -329,6 +333,58 @@ test("the end screen (③-5): both press もう 1 ゲーム！ and the next game
   expect(readFileSync(await download.path(), "utf8")).toBe(first);
   // ② からまた始められる（席は座ったまま）
   await expect(a.page.locator("#lobbyStart")).toBeEnabled();
+  checkFrames([a, b]);
+  await Promise.all([a, b].map((s) => s.ctx.close()));
+});
+
+/** 卓の真ん中の各辺の点（字）と、今の卓の状態の点・名前（同じ時点）、「点は通算」の字の数 */
+const center = (s: Screen) =>
+  s.page.evaluate(() => {
+    const v = window.__game.view()!;
+    return {
+      seats: v.seats.map((x) => ({ seat: x.seat, name: x.name, score: x.score })),
+      shown: [...document.querySelectorAll<HTMLElement>("#table .edge")].map((e) => [Number(e.dataset.seat), e.querySelector(".edge-score")!.textContent] as [number, string]),
+      mark: document.querySelectorAll("#table .center-total").length,
+    };
+  });
+
+test("fever in a room (all uma 0): the center of the table shows the room's finished games of the form plus the points now, marked 通算; the end window keeps the game's own points (GAME_UI §10.2.22)", async ({ browser }) => {
+  test.setTimeout(hang(240_000));
+  const a = await host(browser, "主", { rules: "fever-sanma" });
+  const b = await guest(browser, a.url, "友");
+  await begin(a, b);
+  await Promise.all([started(a), started(b)]);
+  // 1 局目：前の対局はないので、通算 ＝ 今の点。「点は通算」の字が出る
+  const one = await center(a);
+  expect(one.mark).toBe(1);
+  expect(one.shown).toHaveLength(3);
+  for (const [seat, text] of one.shown) expect(text).toBe(one.seats.find((x) => x.seat === seat)!.score.toLocaleString("ja-JP"));
+  await Promise.all([playOn(a), playOn(b)]);
+  // 1 局目の点（人の席のメンバーごと。名前は牌譜の game_start、点は game_end）
+  const log = (await a.page.evaluate(() => window.__game.fullLog())).trim().split("\n").map((l) => JSON.parse(l) as { type: string; players?: { seat: number; name: string }[]; scores?: number[] });
+  const gs = log.find((l) => l.type === "game_start")!;
+  const ge = log.find((l) => l.type === "game_end")!;
+  const before: Record<string, number> = {};
+  for (const p of gs.players!) if (p.name === "主" || p.name === "友") before[p.name] = ge.scores![p.seat]!;
+  // 対局の終わりの窓の点数は、その対局の点（通算でない）
+  for (const p of gs.players!) await expect(a.page.locator(`#table [data-part=game-end] .final-row[data-seat="${p.seat}"] .final-score`)).toHaveText(ge.scores![p.seat]!.toLocaleString("ja-JP"));
+  await a.page.locator("#onAgain").click();
+  await b.page.locator("#onAgain").click();
+  const starts = (s: Screen) => parse(s).filter((m) => m.type === "started").length;
+  await expect.poll(() => starts(a), { timeout: hang(10_000) }).toBe(2);
+  await Promise.all([started(a), started(b)]);
+  // 2 局目：人の席は 1 局目の点 ＋ 今の点。AI の席（表に行がない）は今の点だけ。席はくじで替わるので、名前で合わせる
+  await expect
+    .poll(async () => {
+      const two = await center(a);
+      return two.mark === 1 && two.shown.length === 3 && two.shown.every(([seat, text]) => {
+        const x = two.seats.find((y) => y.seat === seat)!;
+        return text === ((before[x.name] ?? 0) + x.score).toLocaleString("ja-JP");
+      });
+    })
+    .toBe(true);
+  expect(Object.keys(before).sort()).toEqual(["主", "友"]);
+  await a.page.screenshot({ path: test.info().outputPath("fever-center-total.png") });
   checkFrames([a, b]);
   await Promise.all([a, b].map((s) => s.ctx.close()));
 });

@@ -415,6 +415,36 @@ function fit(): void {
   placeAtRect($("formTag"), rects["form-tag"]!);
 }
 
+/**
+ * 真ん中の通算（GAME_UI §10.2.22、オーナー 2026-12-26）：順位点（points.uma）が全部 0 のルールの友人戦だけ、卓の真ん中の点を
+ * 「この部屋の同じ形の、終わった対局の点の合計（通算成績の total_score）＋ 今の対局の今の点」にする。数え方は通算成績の表と同じ
+ * （人の席のメンバーごと。代わりが打った席も本人の行。AI の席は表にないので、今の対局の点だけ）。
+ * 前の対局までの合計は、対局が終わる前に描くたびに取り直し、終わった後は止める（終わった後に届く成績には今の対局が入っているので、足すと二重になる）。
+ * 結果の窓・対局の終わりの窓の点は、その対局のまま（ここは真ん中の板に渡す view だけを替える）
+ */
+let totalBase: number[] | null = null;
+function totalsOn(): boolean {
+  if (!online || !roomNow || !config) return false;
+  const gs = lines.find((l) => l.type === "game_start") as { rules?: { points?: { uma?: number[] } } } | undefined;
+  const uma = gs?.rules?.points?.uma;
+  return Array.isArray(uma) && uma.length > 0 && uma.every((x) => x === 0);
+}
+function withTotals(v: TableView): TableView {
+  if (!totalsOn()) return v;
+  if (!over) {
+    const tab = statsNow.find((t) => t.rules === config!.rules && t.length === config!.length);
+    totalBase = roomNow!.seats.map((s) => (s.kind === "human" && s.member !== null ? (tab?.rows.find((r) => r.member === s.member)?.total_score ?? 0) : 0));
+  }
+  const base = totalBase;
+  if (!base) return v;
+  return { ...v, seats: v.seats.map((s) => ({ ...s, score: (base[s.seat] ?? 0) + s.score })) };
+}
+/** 真ん中の板に「通算」の字（局の名前・残りの下） */
+function markTotals(host: HTMLElement): void {
+  const mid = host.querySelector(".center-mid");
+  if (mid && !mid.querySelector(".center-total")) mid.append(Object.assign(document.createElement("div"), { className: "center-remain center-total", textContent: "点は通算" }));
+}
+
 /** 画面に出す名前にした卓の状態 */
 const named = (v: TableView): TableView => ({ ...v, seats: v.seats.map((s) => ({ ...s, name: screenName(s.name) })) });
 
@@ -439,9 +469,10 @@ function draw(animate: boolean): void {
     last3d = render3D(h, x, o, rows!, gl3d.gl, gl3d.canvas);
     return last3d;
   };
+  const board = withTotals(v);
   painted = paint(
     host,
-    v,
+    board,
     {
       devMode: false,
       viewSeat: human(),
@@ -484,6 +515,7 @@ function draw(animate: boolean): void {
     hasFever(v) ? [...gameRows(), ...(gl3d ? rows3d(FEVER_ROWS_2D) : FEVER_ROWS_2D)] : gameRows(),
   );
   show.after(host);
+  if (board !== v) markTotals(host);
   paintFeverNow(v);
   if (before) {
     const prev = states[shown - 1];
@@ -655,13 +687,13 @@ function paintStats(view: HTMLElement, tabs: StatsTab[], only?: Pick<StatsTab, "
     const head = table.createTHead().insertRow();
     // 着順の列は席の数だけ（三麻 3・四麻 4。成績の行の ranks の長さ）
     const places = chosen.rows[0]!.ranks.map((_, i) => `${i + 1} 位`);
-    for (const h of ["名前", "対局", ...places, "平均着順", "平均点", "代わり"]) head.append(Object.assign(document.createElement("th"), { textContent: h }));
+    for (const h of ["名前", "対局", ...places, "平均着順", "平均点", "通算", "代わり"]) head.append(Object.assign(document.createElement("th"), { textContent: h }));
     const body = table.createTBody();
     for (const r of chosen.rows) {
       const tr = body.insertRow();
       tr.dataset.member = String(r.member);
       if (r.member === online?.member) tr.className = "me";
-      for (const v of [r.name, String(r.games), ...r.ranks.map(String), r.mean_rank.toFixed(2), Number.isInteger(r.mean_score) ? String(r.mean_score) : r.mean_score.toFixed(1), String(r.standin_games)]) tr.insertCell().textContent = v;
+      for (const v of [r.name, String(r.games), ...r.ranks.map(String), r.mean_rank.toFixed(2), Number.isInteger(r.mean_score) ? String(r.mean_score) : r.mean_score.toFixed(1), String(r.total_score), String(r.standin_games)]) tr.insertCell().textContent = v;
     }
     parts.push(table);
   }
@@ -2058,6 +2090,7 @@ function reset(): void {
   shown = -1;
   choices = null;
   over = false;
+  totalBase = null;
   jump = false;
   $("standin").hidden = true;
   closedResult = false;
