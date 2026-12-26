@@ -121,3 +121,33 @@ fn tenhou_yonma_hanchan_keeps_the_points_and_the_settlement() {
         assert!(seen.get(k).copied().unwrap_or(0) > 0, "{k}: {seen:?}");
     }
 }
+
+/// Q-Y9（オーナー 2026-12-26）：半荘と 1 局戦を `table.length` で選べる。天鳳四麻の値に 1 局戦の上書きをした卓でも、
+/// 1 局で終わり、点の合計と精算（合計 0、トップにオカ）が保たれる
+#[test]
+fn tenhou_yonma_single_kyoku_ends_after_one_kyoku() {
+    let rules = presets::with(&presets::tenhou_yonma(), "[table]\nlength = \"single\"");
+    let total = rules.points.starting * 4;
+    let calc = ShantenCalc::new(rules.tiles.manzu);
+    for seed in 0..20u64 {
+        let mut g = Game::new(rules.clone(), WallSource::Seed(seed));
+        while !g.is_over() {
+            let acts: Vec<_> = g
+                .decisions()
+                .iter()
+                .map(|d| (d.seat, choose(&g, &calc, d, seed % 2 == 1)))
+                .collect();
+            g.step(&acts).expect("legal step");
+        }
+        assert_eq!(g.kyokus().count(), 1, "seed {seed}");
+        let end = g.end().expect("game_end");
+        assert_eq!(end.scores.iter().sum::<i32>(), total, "seed {seed}");
+        assert_eq!(end.settlement.iter().sum::<i32>(), 0, "seed {seed}");
+        let top = (0..4).find(|&s| end.ranks[s] == 1).unwrap();
+        assert_eq!(
+            end.settlement[top],
+            end.scores[top] - 30000 + 20000 + 20000,
+            "seed {seed}"
+        );
+    }
+}

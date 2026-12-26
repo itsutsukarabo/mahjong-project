@@ -74,6 +74,7 @@ kan_on_haitei = false                    # オーナー確認（2026-12-10）Q-A
 max_ron = 2                              # FA（ダブロンあり）
 multi_ron_deposit = "upstream"           # 天鳳三麻と同じ（オーナー確認（2026-12-06）Q-B14）
 furiten_on_yakuless_pass = true          # 天鳳三麻と同じ（オーナー確認（2026-12-06）Q-B14）
+daiminkan_rinshan_pao = false            # 本PJ（今の動作のまま。2026-12-26 に足したキー）
 
 [riichi]
 min_points = 0                           # FS §1（持ち点なし）、オーナー確認（2026-12-15）

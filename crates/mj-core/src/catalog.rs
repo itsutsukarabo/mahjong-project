@@ -761,6 +761,18 @@ pub const CATALOG: &[Item] = &[
         play: true,
     },
     Item {
+        key: "calls.daiminkan_rinshan_pao",
+        title: "大明槓の嶺上開花の責任払い",
+        kind: b(
+            "大明槓の直後の嶺上牌でツモ和了したら、大明槓させた人（槓材を切った人）がツモの支払いの合計を 1 人で払う",
+            "大明槓の後の嶺上開花もふつうのツモの払い",
+        ),
+        desc: "YONMA_PLAN Q-Y4、オーナー 2026-12-26（あり・なしの両方を作り、天鳳四麻の値は根拠が分からないまま「なし」で仮）。責任払いになるのは大明槓の補充のツモの和了だけで、その後に暗槓・加槓・抜きをしてから引いた嶺上牌の和了はふつうのツモ。額はふつうのツモの支払いの合計（ロンの額ではない）、積み棒はツモの合計を払う人が全部（額は `yakuman.pao_tsumo_honba`）。役満の包（`yakuman.pao`）があればそちらが先。牌譜の `hora.pao` に払った人が入る。観測には入れていない（`play = false`：今の観測を変えないため。4 人のモデルを学ぶ時に考え直す）。2026-12-26 に足した。足す前の動作は `false`",
+        default: "false",
+        related: &["yakuman.pao", "yakuman.pao_tsumo_honba"],
+        play: false,
+    },
+    Item {
         key: "calls.furiten_on_yakuless_pass",
         title: "役のない和了牌の見逃し",
         kind: b(

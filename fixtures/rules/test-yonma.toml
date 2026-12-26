@@ -74,6 +74,7 @@ kan_on_haitei = false                    # 今の動作のまま
 max_ron = 2
 multi_ron_deposit = "upstream"
 furiten_on_yakuless_pass = true
+daiminkan_rinshan_pao = false
 
 [riichi]
 min_points = 1000

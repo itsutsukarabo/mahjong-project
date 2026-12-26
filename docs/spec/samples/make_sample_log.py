@@ -93,7 +93,9 @@ ADDED_KEYS = [("calls.kan_on_haitei", False), ("kita.on_haitei", False), ("kita.
               # 2026-12-19（フィーバー、オーナーの決定）：白ポッチの和了牌の決め方、四暗刻単騎の翻
               ("pocchi.win_tile", "max_with_alice"), ("yakuman.suuankou_han_tanki", False),
               # 2026-12-20：種類ごとの枚数の上書き（試しのルールだけ。空なら書き出さない）
-              ("tiles.copies", {})]
+              ("tiles.copies", {}),
+              # 2026-12-26：大明槓の嶺上開花の責任払い（YONMA_PLAN Q-Y4）
+              ("calls.daiminkan_rinshan_pao", False)]
 
 
 def tile_multiset(rules):

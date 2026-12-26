@@ -442,6 +442,11 @@ pub struct CallRules {
     pub max_ron: u8,
     pub multi_ron_deposit: MultiRonDeposit,
     pub furiten_on_yakuless_pass: bool,
+    /// 2026-12-26 に足した（YONMA_PLAN Q-Y4、オーナー）：大明槓の直後の嶺上牌でツモ和了したら、大明槓させた人（槓材を切った人）が
+    /// ツモの支払いの合計を 1 人で払う（責任払い。積み棒は `yakuman.pao_tsumo_honba`）。役満の包があればそちらが先。
+    /// false は払いを変えない（足す前の動作、[`ADDED_KEYS`]）
+    #[serde(default)]
+    pub daiminkan_rinshan_pao: bool,
 }
 
 rule_enum! {
@@ -703,6 +708,8 @@ pub const ADDED_KEYS: &[(&str, &str)] = &[
     ("yakuman.suuankou_han_tanki", "false"),
     // 2026-12-20：種類ごとの枚数の上書き（試しのルールだけ。空なら書き出さない）
     ("tiles.copies", "{}"),
+    // 2026-12-26：大明槓の嶺上開花の責任払い（YONMA_PLAN Q-Y4、オーナー。今のプリセットはどれも false）
+    ("calls.daiminkan_rinshan_pao", "false"),
 ];
 
 rule_enum! {
@@ -1806,33 +1813,10 @@ mod tests {
 
     #[test]
     fn tenhou_yonma_preset_is_four_players_with_the_open_questions_marked() {
-        // YONMA_PLAN §3・§6：答えを待つ値（Q-Y1〜Q-Y3）だけが provisional
+        // YONMA_PLAN §3・§6：Q-Y1〜Q-Y3 はオーナーが答えた（2026-12-26）。根拠が分からない Q-Y4 の値だけが provisional
         let p = PresetFile::parse(TENHOU_YONMA).unwrap();
         assert_eq!(p.meta.id, "tenhou-yonma");
-        let mut prov = p.meta.provisional.clone();
-        prov.sort();
-        let mut want = vec![
-            "points.honba_ron",
-            "points.honba_tsumo_each",
-            "points.noten_penalty_total",
-            "tiles.red_fives.m",
-            "tiles.red_fives.p",
-            "tiles.red_fives.s",
-            "calls.kuitan",
-            "calls.furiten_on_yakuless_pass",
-            "riichi.pure_karaten_riichi",
-            "dora.kan_dora_timing",
-            "dora.chankan_precedes_pending_kan_dora",
-            "draws.suukaikan_ron_only",
-            "draws.nagashi_payment",
-            "draws.nagashi_pays_honba",
-            "draws.nagashi_takes_kyotaku",
-            "yakuman.pao_scope",
-            "yakuman.pao_honba",
-            "yakuman.tenhou_win_tile",
-        ];
-        want.sort();
-        assert_eq!(prov, want);
+        assert_eq!(p.meta.provisional, vec!["calls.daiminkan_rinshan_pao"]);
         let r = tenhou_yonma();
         assert_eq!(r, by_name("tenhou-yonma").unwrap());
         assert_eq!(r.table.num_players, 4);
@@ -1843,6 +1827,7 @@ mod tests {
         assert_eq!(r.points.tsumo_payment, TsumoPayment::Standard);
         assert_eq!(r.tiles.manzu, Manzu::All);
         assert!(r.calls.chi);
+        assert!(!r.calls.daiminkan_rinshan_pao);
         assert_eq!(r.kita.mode, KitaMode::None);
         assert_eq!(r.wall.rinshan_max, 4);
         assert_eq!(r.wall.reserve(), 4);

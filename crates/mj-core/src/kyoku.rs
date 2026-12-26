@@ -538,6 +538,8 @@ pub struct Kyoku {
     drawn: Option<Tile>,
     /// 抜きドラを抜いた手番の引きが槓の嶺上牌か（`kita.replacement_draw = "inherit"` の補充のツモが引き継ぐ。D-171）
     kita_after_rinshan: bool,
+    /// 大明槓させた人（`calls.daiminkan_rinshan_pao`）。大明槓の補充のツモの手番の間だけ。ほかの手番の行動で消す
+    daiminkan_liable: Option<u8>,
     /// 第1巡に鳴き・暗槓・（ルールにより）北抜きがまだない
     uninterrupted: bool,
     discard_total: usize,
@@ -602,6 +604,7 @@ impl Kyoku {
             players,
             drawn: None,
             kita_after_rinshan: false,
+            daiminkan_liable: None,
             uninterrupted: true,
             discard_total: 0,
             first_winds: Vec::new(),
@@ -1739,6 +1742,10 @@ impl Kyoku {
     // ------------------------------------------------------------ 遷移：手番
 
     fn apply_turn(&mut self, actor: u8, a: Action, rinshan: bool) {
+        // 大明槓の責任払いは、その補充のツモでの和了だけ（暗槓・加槓・抜き・打牌の後は消す）
+        if a != Action::Tsumo {
+            self.daiminkan_liable = None;
+        }
         match a {
             Action::Tsumo => {
                 let t = self.tsumo_win_tile(actor, rinshan);
@@ -2276,6 +2283,7 @@ impl Kyoku {
             self.kans[usize::from(s)] += 1;
             self.note_kan();
             self.after_kan_dora(MeldKind::Daiminkan);
+            self.daiminkan_liable = Some(target);
             self.draw(s, true, true);
             return;
         }
@@ -2483,8 +2491,13 @@ impl Kyoku {
         } else {
             r
         };
-        // 包
-        let pao = self.pao_for(w, &r);
+        // 包（役満の包が先。なければ大明槓の嶺上開花の責任払い：ツモの全額）
+        let pao = self.pao_for(w, &r).or_else(|| {
+            (tsumo && rinshan && self.rules.calls.daiminkan_rinshan_pao)
+                .then_some(self.daiminkan_liable)
+                .flatten()
+                .map(|s| (s, r.base))
+        });
         let (deltas, points) = self.hora_gain(w, loser, &r, pao, honba_on, hits);
         Some((r, alice, pao, deltas, points))
     }

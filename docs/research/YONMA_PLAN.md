@@ -70,7 +70,7 @@
 - **T4**：天鳳マニュアル「ルール / 段位戦4人打ち」（https://tenhou.net/man/#RULE）。`rules/tenhou-sanma.toml` の注に引いた文（2026-11-22 取得）と、2026-12-26 に読んだ本文の要約（下の表の「」は前者の引用、それ以外は要約）
 - **TY**：同「役一覧」（https://tenhou.net/man/#YAKU）
 - **TJ**：同「雀荘戦」（「段位戦と異なる部分のみ」なので、そこにだけある決まりは段位戦にはないと読む。RULES_PRESETS の原則と同じ）
-- **三麻の答え**：天鳳三麻でオーナーが答えた値（RULES_PRESETS・SANMA_RULES_FIX_PLAN）。4 人にも同じかは Q-Y3 で確かめる
+- **三麻の答え**：天鳳三麻でオーナーが答えた値（RULES_PRESETS・SANMA_RULES_FIX_PLAN）。4 人にも同じ値を使う（Q-Y3、オーナー 2026-12-26）
 - 「キー」の欄：**ある**＝今のキーで表せる／**要るかも**＝足すキーが要るかもしれない
 
 ### 3.1 対局の形（`table`）
@@ -81,7 +81,7 @@
 | 延長 | 西入、以降サドンデス | `extension = "sudden_death"`、`extension_last_wind = "west"` | T4「東南戦の西入あり、以降サドンデスルールで終了」「最大局数」（4 人の東南は西場まで） | ある |
 | 延長の終わり | 30000 点以上の人が出たら終わり。供託は含めない | `extension_threshold = 30000`、`extension_threshold_counts_kyotaku = false` | T4 | ある |
 | 延長中の親の連荘 | 連荘が優先 | `extension_renchan = "continue"` | T4（三麻の I-2 と同じ） | ある |
-| 和了り止め・聴牌止め | ラス親トップの自動の和了り止め・聴牌止め | `oorasu_stop = "auto"` | T4「ラス親トップの自動和了り止め、自動聴牌止めあり」 | ある（条件の細部は Q-Y7） |
+| 和了り止め・聴牌止め | ラス親トップの自動の和了り止め・聴牌止め | `oorasu_stop = "auto"` | T4「ラス親トップの自動和了り止め、自動聴牌止めあり」 | ある（条件の細部は Q-Y7 で決まり：トップかつ 30000 点以上、西入の後も同じ） |
 | 飛び | 0 点未満で終わり、0 点は続ける | `tobi = "below_zero"`、`tobi_single_kyoku = "none"` | T4「点数がマイナスで飛び終了…0点は続行」 | ある |
 | 同点 | 東 1 局の風の順 | `tie_break = "seat_order"` | T4 | ある |
 | 終局の供託 | トップ取り | `leftover_kyotaku = "top"` | T4 | ある |
@@ -93,8 +93,8 @@
 | ウマ | 10-20 | `uma = [20000, 10000, -10000, -20000]` | T4 | ある |
 | 終局の丸め | 1000 点単位の丸めをやめた（2022-01-21 の改定） | キーなし（`settle` は丸めない） | T4 の改定の記録 | ある |
 | ツモの支払い | ふつう | `tsumo_payment = "standard"` | 4 人（validate） | ある |
-| 本場 | ロン 300・ツモ 1 人 100 | `honba_ron = 300`、`honba_tsumo_each = 100` | 段位戦の節に数がない。TJ は東風の雀荘戦だけ 1500 → 段位戦はふつうの 300 と読んだ | ある（**Q-Y2**） |
-| 聴牌料 | 場に 3000 | `noten_penalty_total = 3000` | 段位戦の節に数がない | ある（**Q-Y2**） |
+| 本場 | ロン 300・ツモ 1 人 100 | `honba_ron = 300`、`honba_tsumo_each = 100` | 段位戦の節に数がない。TJ は東風の雀荘戦だけ 1500 → 段位戦はふつうの 300 と読んだ | ある（Q-Y2 で決まり） |
+| 聴牌料 | 場に 3000 | `noten_penalty_total = 3000` | 段位戦の節に数がない | ある（Q-Y2 で決まり） |
 | 立直の供託 | 1000 | `riichi_deposit = 1000` | T4 | ある |
 | 切り上げ満貫 | なし | `kiriage_mangan = false` | TJ にだけある | ある |
 | 数え役満 | 13 翻以上 | `kazoe_yakuman = true` | TY | ある |
@@ -107,7 +107,7 @@
 | 項目 | 天鳳 4 人 | キーと値（案） | 出典 | キー |
 |---|---|---|---|---|
 | 萬子 | 全部 | `manzu = "all"` | 4 人 | ある |
-| 赤 | 赤あり：5m・5p・5s 各 1 枚 | `red_fives = { m = 1, p = 1, s = 1 }` | T4「赤ありルールでの枚数：各1枚」 | ある（卓は **Q-Y1**） |
+| 赤 | 赤あり：5m・5p・5s 各 1 枚 | `red_fives = { m = 1, p = 1, s = 1 }` | T4「赤ありルールでの枚数：各1枚」 | ある（卓は Q-Y1 で決まり） |
 | 王牌 | 14 枚 | `dead_wall = 14`、`layout = "dead_wall_constant"` | 一般の形（三麻のオーナーの答えと同じ形） | ある |
 | 嶺上牌 | 4 枚 | `rinshan_max = 4` | 4 人（三麻は 8） | ある |
 | 表示牌の枠 | 5 | `dora_indicator_slots = 5` | カンドラあり・四槓散了 | ある |
@@ -117,13 +117,13 @@
 | 項目 | 天鳳 4 人 | キーと値（案） | 出典 | キー |
 |---|---|---|---|---|
 | チー | あり | `chi = true` | 4 人 | ある |
-| 喰いタン | 卓で選ぶ（あり・なし） | `kuitan = true`（喰赤の卓） | T4 | ある（**Q-Y1**） |
+| 喰いタン | 卓で選ぶ（あり・なし） | `kuitan = true`（喰赤の卓） | T4 | ある（Q-Y1 で決まり） |
 | 後付け | あり | `atozuke = true` | T4 | ある |
 | 喰い替え | なし（2007-11-29 の改定で筋も） | `kuikae = "forbidden"` | T4 | ある |
 | 海底牌の鳴き | できない | `haitei_call = false`、`kan_on_haitei = false` | T4 | ある |
 | ダブロン・トリロン | ダブロンあり。三家和了は途中流局 | `max_ron = 2`、`draws.all_ron = true` | T4 | ある |
 | 積み棒・供託（ダブロン） | 上家取り | `multi_ron_deposit = "upstream"` | T4 | ある |
-| 見逃しの振聴 | 同巡内は振聴（槍槓の見逃しも） | キーなし（今の動作）＋`furiten_on_yakuless_pass = true`（三麻の答え） | T4、三麻の答え | ある（**Q-Y3**） |
+| 見逃しの振聴 | 同巡内は振聴（槍槓の見逃しも） | キーなし（今の動作）＋`furiten_on_yakuless_pass = true`（三麻の答え） | T4、三麻の答え | ある（Q-Y3 で決まり） |
 
 ### 3.5 立直（`riichi`）
 | 項目 | 天鳳 4 人 | キーと値（案） | 出典 | キー |
@@ -132,14 +132,14 @@
 | 振聴立直 | あり | `furiten_riichi = true` | T4 | ある |
 | 立直後の暗槓 | 待ちが変わらない時だけ。送り槓は不可 | `ankan_after_riichi = "wait_unchanged"` | T4 | ある |
 | 宣言牌での放銃 | 供託は出ない | `no_deposit_on_deal_in = true` | T4 | ある |
-| 4 枚使いの単騎の立直 | 三麻は不可（RiichiEnv に合わせた） | `pure_karaten_riichi = false` | 三麻の答え（SANMA_RULES_FIX_PLAN §1 の 5） | ある（**Q-Y3**） |
+| 4 枚使いの単騎の立直 | 三麻は不可（RiichiEnv に合わせた） | `pure_karaten_riichi = false` | 三麻の答え（SANMA_RULES_FIX_PLAN §1 の 5） | ある（Q-Y3 で決まり） |
 | 立直後の自動の和了 | なし | `auto_win_after_riichi = false` | 本PJ | ある |
 
 ### 3.6 ドラ（`dora`）
 | 項目 | 天鳳 4 人 | キーと値（案） | 出典 | キー |
 |---|---|---|---|---|
 | 一発・裏・カンドラ・カン裏 | あり | `ippatsu`・`ura`・`kan_dora`・`kan_ura = true` | T4・TY | ある |
-| カンドラをめくる時 | 暗槓は即、明槓・加槓は後めくり（打牌か続く嶺上の前） | `kan_dora_timing = "ankan_immediate"`、`chankan_precedes_pending_kan_dora = true` | T4、三麻の答え（SANMA_RULES_FIX_PLAN §1 の 3・8） | ある（**Q-Y3**） |
+| カンドラをめくる時 | 暗槓は即、明槓・加槓は後めくり（打牌か続く嶺上の前） | `kan_dora_timing = "ankan_immediate"`、`chankan_precedes_pending_kan_dora = true` | T4、三麻の答え（SANMA_RULES_FIX_PLAN §1 の 3・8） | ある（Q-Y3 で決まり） |
 | 一発と槍槓 | 複合する | `ippatsu_on_chankan = true` | TY、三麻の答え（D-090） | ある |
 | 北抜き | なし | `kan_dora_on_kita`・`kita_ron_precedes_pending_kan_dora` は使わない（値は三麻と同じを入れる） | — | ある |
 
@@ -148,9 +148,9 @@
 |---|---|---|---|---|
 | 途中流局 | 九種九牌・四家立直・三家和了・四槓散了・四風連打。すべて連荘 | `kyushu_kyuhai`・`all_riichi`・`all_ron`・`suukaikan`・`same_wind_discards`・`abortive_renchan = true` | T4 | ある |
 | 九種九牌の条件 | 鳴きのない第 1 ツモで、么九牌が 9 種以上 | キーなし（今の動作） | T4 | ある |
-| 四槓散了の時の鳴き | 三麻はロンだけを聞く | `suukaikan_ron_only = true` | 三麻の答え（D-095） | ある（**Q-Y3**） |
+| 四槓散了の時の鳴き | 三麻はロンだけを聞く | `suukaikan_ron_only = true` | 三麻の答え（D-095） | ある（Q-Y3 で決まり） |
 | 流し満貫 | あり。聴牌料の清算を満貫の清算に代え、連荘は親の聴牌で決める。鳴いていても成立 | `nagashi_mangan = true`、`nagashi_with_own_calls = true` | T4 | ある |
-| 流し満貫の本場・供託・払い方 | 三麻は本場なし・供託は場に残す・ツモと同じ払い | `nagashi_pays_honba = false`、`nagashi_takes_kyotaku = false`、`nagashi_payment = "as_tsumo"` | 三麻の答え（D-033 B2・B3） | ある（**Q-Y3**） |
+| 流し満貫の本場・供託・払い方 | 三麻は本場なし・供託は場に残す・ツモと同じ払い | `nagashi_pays_honba = false`、`nagashi_takes_kyotaku = false`、`nagashi_payment = "as_tsumo"` | 三麻の答え（D-033 B2・B3） | ある（Q-Y3 で決まり） |
 | 連荘 | ノーテン親流れ、聴牌連荘 | `renchan = "tenpai"` | T4 | ある |
 | 形式聴牌 | あり。5 枚目を待つ聴牌も（純手牌で 4 枚使っていなければ） | `keishiki_tenpai = "no_pure_karaten"` | T4（三麻の §1 の 7 と同じ文） | ある |
 | ノーテン宣言 | なし | `noten_declaration = false` | 三麻の答え | ある |
@@ -162,10 +162,10 @@
 | 役満の複合 | あり | `composite = true` | TY | ある |
 | 2 倍の役満 | なし（四暗刻単騎・国士十三面などもシングル） | `double_special = false` | TY | ある |
 | 包 | 大三元・大四喜。四槓子はなし。ツモは全額・ロンは折半 | `pao = ["daisangen", "daisuushii"]`、`pao_ron_split = true` | T4 | ある |
-| 包の範囲・積み棒 | 三麻は複合役満の全額・積み棒は包の人 | `pao_scope = "full"`、`pao_honba = "pao"`、`pao_tsumo_honba = "tsumo_total"` | T4（積み棒は包の人）、三麻の答え（I-3） | ある（**Q-Y3**） |
-| 大明槓の責任払い（嶺上開花） | マニュアルに記載が見当たらない | 今のエンジンにキーはない（大明槓の後の嶺上開花はふつうのツモの払い） | — | **要るかも（Q-Y4）** |
+| 包の範囲・積み棒 | 三麻は複合役満の全額・積み棒は包の人 | `pao_scope = "full"`、`pao_honba = "pao"`、`pao_tsumo_honba = "tsumo_total"` | T4（積み棒は包の人）、三麻の答え（I-3） | ある（Q-Y3 で決まり） |
+| 大明槓の責任払い（嶺上開花） | マニュアルに記載が見当たらない | `calls.daiminkan_rinshan_pao = false`（2026-12-26 に足したキー。あり・なしの両方。**仮**） | — | ある（**Q-Y4 は開いたまま**、§6.1） |
 | 暗槓への国士のロン | できない | `kokushi_ron_on_ankan = false` | TY | ある |
-| 天和の和了牌 | 三麻は最も高い点になる牌 | `tenhou_win_tile = "best"` | 三麻の答え（I-4） | ある（**Q-Y3**） |
+| 天和の和了牌 | 三麻は最も高い点になる牌 | `tenhou_win_tile = "best"` | 三麻の答え（I-4） | ある（Q-Y3 で決まり） |
 | 七対子 | 25 符 2 翻。字一色の七対子あり | キーなし（今の動作）、`chiitoi_quads = 0` | TY | ある |
 | 緑一色 | 發なしでも成立 | キーなし（今の動作を打ち比べで確かめる） | TY | ある |
 | 平和ツモ | 20 符 | キーなし（今の動作） | TY | ある |
@@ -192,6 +192,17 @@
 - 先に分かっている違いの候補（打ち比べの前に読んだもの。［読解］）：
   - `GameRule.default_tenhou()` の `heavenly_hand_picks_best_win_tile = False`（本PJの案は `best`。三麻でも変換で扱っている）
   - 半荘の終わり方：RiichiEnv の `HanchanGameMode` はラス親の連荘で「トップかつ 30000 以上」で終わる（Q-Y7 と突き合わせる）
+- **Y2 の 1 回目（2026-12-26、フィーバー）**：`difftest-riichienv --rule tenhou-yonma` を足した
+  - 4 人の牌山の並びを実測した：`4p-red-single` の `env.wall` は 83 枚 ＋ 親の第 1 ツモ、嶺上牌の枠は `T[0..4]`、ドラ表示牌の山は
+    `T[4..14]`（`start_kyoku` の `dora_marker` が `T[4]`）、通常のツモは末尾から 70 回。`game.rs` の `layout(n)`（三麻 (69, 8)・4 人 (84, 4)）で
+    `our_wall`・`riichienv_wall` を人数で分けた。行き来で元に戻るかの単体テスト `the_wall_round_trips_for_three_and_four_players`（三麻と 4 人）
+  - 層：手牌（`calculate_shanten`・`HandEvaluator.get_waits`）・局進行（`4p-red-single`、`tenhou-yonma` を 1 局戦に上書き）・半荘（`4p-red-half`）。
+    和了・点数の層（`hora.rs` は三麻の形）と狙った局面（三麻の牌山）はまだ（`--hora-cases` は 0 だけ）
+  - 結果（`--cases 2000 --game-cases 200 --hanchan-cases 20`、既定の seed 20261128、2 分 16 秒）：**食い違い 0**。手牌 2000（変換表
+    count_aware_13 に当たった 3 件）、待ち 1800、局 200（判断 12305、和了 145・荒牌 50・四風連打 3・九種九牌 2）、半荘 20（8〜16 局、
+    和了り止め・聴牌止め 3、西入 0）
+  - 三麻（`--rule tenhou`、同じ道具の変えた後）：手牌 2000・和了 1584・局 100・半荘 6・狙った局面 15 で食い違い 0（三麻の動きは変えていない）
+  - まだ見ていないもの：西入（20 半荘で 0 回）、大明槓の責任払いの場面（RiichiEnv の払い方は未実測）。件数を増やして回すのは次
 
 ### 4.2 majiang-core（1.4.1）
 - 今の局進行の層は `test-yonma` ＋ `majiang-yonma-game.toml`。天鳳の値（`tenhou-yonma`）で回す組み合わせを足す（Y2）：
@@ -232,6 +243,36 @@
 - **Q-Y10 AI の相手**：当面は RuleBot だけでよいですか。4 人のモデルを学ぶかどうか・いつか
 - **Q-Y11 配信**：4 人を配信の画面に出しますか（出すなら配信の画面の四麻の形が要る）。牌譜再生で見られれば十分ですか
 
+### 6.1 答え（オーナー 2026-12-26）
+
+- **Q-Y1〜Q-Y3・Q-Y5〜Q-Y8**：計画の案のとおり。Q-Y3 の 7 つ（a〜g）は天鳳三麻と同じ値を使う
+  - `rules/tenhou-yonma.toml` の `meta.provisional` の 18 個（本場 2・聴牌料・赤 3・喰いタン・Q-Y3 の 11 個のキー）は**印を外した**（2026-12-26）。
+    値は変えていない（下書きの案のまま）。各行の注は「オーナー 2026-12-26（Q-Y…）」に書き替えた
+- **Q-Y4 大明槓の責任払い**：**オーナーも分からない（開いたまま）**。天鳳の説明では確かめられなかった。ほかの団体のルールに
+  「適用しない」と書いたものはあるが、天鳳の答えではない
+  - キー `calls.daiminkan_rinshan_pao`（真偽）を足した（あり・なしの両方。カタログ・`ADDED_KEYS`・LOG_FORMAT §4.3 の一覧・牌譜の見本の写し）。
+    `true`：大明槓の直後の嶺上牌でツモ和了したら、大明槓させた人がツモの支払いの合計を 1 人で払う（積み棒もその人が、額は
+    `yakuman.pao_tsumo_honba`）。その後に暗槓・加槓をしてから引いた嶺上牌の和了はふつうのツモ。役満の包が先。牌譜の `hora.pao` に払った人が入る
+  - 今のプリセット（三麻の 5 つ・test-yonma）は `false`（今の動作のまま）。`tenhou-yonma` も `false` で、**この 1 つだけ `meta.provisional` に残す**
+  - 額の決め方は 1 つだけ作った（ツモの合計）。責任払いを「ロンと同じ額」とするルールもある［推測、どの団体かは確かめていない］。あり
+    になった時に額の形も決める
+  - カタログでは `play = false`（観測のルールの欄に入れない）。`play = true` にすると `rules_ext` の列が増え、天鳳三麻・雀魂三麻・
+    フィーバー三麻の観測が変わるため。4 人のモデルを学ぶ時（Q-Y10）に、学習と一緒に考え直す
+  - テスト `crates/mj-core/tests/y1_daiminkan_rinshan_pao.rs`：手で組んだ局（親の 2s に大明槓 → 嶺上開花 1 翻 40 符）で、ありは親が 1500
+    （2 本場で 2100）を 1 人で、なしは 700・400・400（2 本場で 900・600・600）。暗槓の後の嶺上開花はキーがあってもふつうの払い。今のプリセットは全部 `false`
+  - 打ち比べの道具がどう扱うか（**天鳳の答えとしては扱わない**）：
+    - majiang-core 1.4.1：**なし**。ルールにキーがなく、ツモの和了では払う人を付けない（`lib/game.js` 497 行目 `baojia: rongpai ? model.lunban : null`）。
+      包は大三元・大四喜だけ（`lib/hule.js` 460〜474 行目、`役満パオあり`）
+    - RiichiEnv 0.4.12：`GameRule` にこのキーはない（`_riichienv.pyi` の欄は包が `yakuman_pao_is_liability_only` だけ）。払い方は**未実測**
+      （中身は組み立て済みの拡張なので、Y2 の道具で手で組んだ牌山を打たせて確かめる）
+- **Q-Y9〜Q-Y11**（アドバイザーの読み。違えばオーナーが直す）
+  - Q-Y9：半荘と 1 局戦の両方を `table.length` で選べる形にする（今のエンジンで選べる。テスト `tenhou_yonma_single_kyoku_ends_after_one_kyoku`）。対戦で出すのは対戦が決める
+  - Q-Y10：当面は RuleBot だけ。4 人のモデルは今は学ばない
+  - Q-Y11：当面は牌譜再生で見られれば十分。配信の画面に 4 人の形は作らない
+- **実装の決まり**（オーナー 2026-12-26）：天鳳の 4 人の決まりは、どれもルールのキーで切り替える。コードの中で「4 人なら」と決め打ちにしない。
+  新しいキーはカタログと、今のプリセット（三麻の 5 つ）での値を一緒に決め、三麻の動きが変わらないことをテストで守る
+- §5 の頼みの文は、Y2 の打ち比べが通ってからオーナーが送る
+
 ## 7. 守りのテスト（どの段でも）
 
 ### 7.1 触ったファイルの分だけ
@@ -254,7 +295,7 @@
 | Y0 | この計画 | フィーバー | — |
 | Y1 | `rules/tenhou-yonma.toml` の下書き（Q-Y1〜Q-Y3 の値は案のまま `meta.provisional` に入れる）、`presets` に足す、そろっているかのテスト | フィーバー | 待たない（仮の印で進める） |
 | Y2 | 打ち比べの道具の 4 人の準備（RiichiEnv の 4 人の形、majiang-core の天鳳の値の組み合わせ）と、最初の実行。違いは §6 に質問として足す | フィーバー | 待たない |
-| Y3 | エンジンの直し（答えの後）・Q-Y4 のキー・RULES_PRESETS の節・`provisional` を外す | フィーバー | 待つ |
+| Y3 | エンジンの直し（答えの後）・Q-Y4 のキー・RULES_PRESETS の節・`provisional` を外す。2026-12-26：`provisional` を外し（Q-Y4 の 1 つを除く）、Q-Y4 のキーを足した。残りは RULES_PRESETS の節と、Y2 で見つかった違いの直し | フィーバー | 答えた所から |
 | Y4 | 対戦（mj-wasm・game-server・画面） | 対戦 | Y3 の後、頼み（§5） |
 | Y5 | 配信（牌譜再生の確かめ、配信の形は Q-Y11） | 配信 | Y3 の後 |
 | Y6 | AI の相手（RuleBot のまま／4 人のモデル） | 学習 | Q-Y10 |

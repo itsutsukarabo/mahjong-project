@@ -1580,3 +1580,13 @@ tests = ["mj-core::suuankou_tanki_follows_its_key"]
 key = "yakuman.suuankou_han_tanki"
 value = "false"
 tests = ["mj-core::suuankou_tanki_follows_its_key", "mj-core::hand_counted_points_of_han_linear"]
+
+[[case]]
+key = "calls.daiminkan_rinshan_pao"
+value = "true"
+tests = ["mj-core::the_daiminkan_discarder_pays_the_whole_rinshan_tsumo"]
+
+[[case]]
+key = "calls.daiminkan_rinshan_pao"
+value = "false"
+tests = ["mj-core::without_the_key_the_rinshan_tsumo_after_a_daiminkan_is_a_plain_tsumo"]
