@@ -543,6 +543,22 @@ class RecheckCfg:
     record_picks: bool = False
     # record_picks のとき、押しがこの値を超えた判断は、モデルの入力（npz）と、その対局の牌譜（対局が終わったとき）も recheck_picks/ に残す。0 なら残さない
     record_push: float = 0.0
+    # RECHECK_CORRECT_PLAN §5.1（オーナー 2026-12-26）：record_picks のとき、record_push によらず全部の判断で入力（npz）と牌譜も残す。False は今まで
+    record_all: bool = False
+    # RECHECK_CORRECT_PLAN §3（オーナー 2026-12-26）：繰り返しを S（偶数番）と E（奇数番）に分ける。S の同じ回の対の差（候補 − 今の方策の見込み Σ p v）の
+    # t が se_gate_k を超える候補だけを動かし、押す量は E の値だけで出す（S と E の向きが逆なら動かさない）。strength = "single"・"kind"・"logit" と一緒に、
+    # reps は 4 以上の偶数。False は今まで（全部の繰り返しで答えを出す）
+    se_split: bool = False
+    se_gate_k: float = 2.0
+    # se_split のとき、S と E の向きが逆の候補も動かさない（RECHECK_CORRECT_PLAN §3.2 の前の書き方）。E の向きで選び直すので、本当の差が 0 でも
+    # 押しの平均が正に偏る（§7 の (iv)）。既定の False は、門は S だけ・向きと量は E だけで、偏らない
+    se_sign_agree: bool = False
+    # RECHECK_CORRECT_PLAN §2.1（strength = "logit"）：打ち直した候補の中で平均を引いたロジットに、η × Â（Â ＝ E の差 ÷ sigma_ref を ±logit_a_max で切る、
+    # 候補の中で平均 0 にそろえて ±logit_delta_max で切る）を足すロジットの回帰。sigma_ref は打ち直し 1 回の対の差の標準偏差（報酬の単位、走らせる前に測って固定）
+    logit_eta: float = 0.09
+    logit_delta_max: float = 0.18
+    logit_a_max: float = 2.0
+    sigma_ref: float = 0.0
     # strength = "info" の見張り（オーナー 2026-12-15）：1 つの判断の押し（強さ × 動き の全変動距離 × rows_per_minibatch、§11.5 の s×TV）が
     # この値を超えたら、その判断の中身を runs/<name>/recheck_watch.jsonl に書き、その更新は recheck を使わずに STOP を置く。0 なら見ない
     push_watch: float = 0.0

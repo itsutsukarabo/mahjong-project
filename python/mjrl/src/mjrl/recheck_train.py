@@ -246,6 +246,86 @@ def kind_answer(p: np.ndarray, vals: np.ndarray) -> tuple[np.ndarray, float, flo
     return p * (1.0 + a / tau), tau, float((a**2).mean())
 
 
+def se_parts(p: np.ndarray, vals: np.ndarray, k: float, agree: bool = False) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """RECHECK_CORRECT_PLAN §3.2（recheck.se_split）。p は候補の π_old（和 1）、vals は（候補, 繰り返し）。繰り返しの偶数番を S、奇数番を E にする。
+    S：同じ回の対の差 d_r ＝ v_c,r − Σ p v_r（今の方策の見込みとの差）の t。|t| ＞ k の候補だけを動かす（標準偏差 0 で平均が 0 でなければ、どの k も越える）。
+    E：A^E_c ＝ 平均^E_c − Σ p 平均^E（向きも量も E だけで決める）。agree（recheck.se_sign_agree）なら S と E の向きが逆の候補も動かさないが、
+    その形は E の向きで選び直すので、本当の差が 0 でも押しの平均が正に偏る（§7 の (iv) のテスト）。既定の False は偏らない
+    戻り値は（門を通らない候補を 0 にした A^E、動かす候補、S の t、門をかけない A^E）"""
+    s, e = vals[:, 0::2], vals[:, 1::2]
+    ds = s - p @ s
+    n = s.shape[1]
+    mu = ds.mean(1)
+    sd = ds.std(1, ddof=1) if n >= 2 else np.zeros(len(p))
+    with np.errstate(divide="ignore", invalid="ignore"):
+        t = np.where(sd > 0, mu / (sd / np.sqrt(n)), np.where(mu != 0, np.sign(mu) * np.inf, 0.0))
+    me = e.mean(1)
+    a_raw = me - p @ me
+    move = np.abs(t) > k
+    if agree:
+        move &= np.sign(a_raw) == np.sign(t)
+    return np.where(move, a_raw, 0.0), move, t, a_raw
+
+
+def se_kind_answer(p: np.ndarray, vals: np.ndarray, k: float, agree: bool = False) -> tuple[np.ndarray, float, float]:
+    """RECHECK_CORRECT_PLAN §8.1 の 6a の「今の式の側」：今の式（kind_answer の q ＝ p ⊙ (1 ＋ A／τ)、τ ＝ max(1, max|A|)）に S/E の分けを入れたもの。
+    A は E の値で、S の門を通らない候補は 0。e2（全体の平均[A²]、強さ v の見積もり）は門をかけない E の A で出す（門で 0 にした分で v が小さくならないように）"""
+    a, _, _, a_raw = se_parts(p, vals, k, agree)
+    tau = max(1.0, float(np.abs(a).max()))
+    return p * (1.0 + a / tau), tau, float((a_raw**2).mean())
+
+
+def logit_shift(p: np.ndarray, vals: np.ndarray, rc) -> tuple[np.ndarray, np.ndarray]:
+    """RECHECK_CORRECT_PLAN §2.1 の案 L（recheck.strength = "logit"）：候補の中のロジットに足す動き（候補の中で平均 0、|動き| ≤ logit_delta_max）。
+    Â ＝ A^E ／ sigma_ref を ±logit_a_max で切る（S の門を通らない候補は 0）、動き ＝ η × (Â − 候補の平均 Â)。|動き| の一番が logit_delta_max を
+    越える時は、全部の候補を同じ割合で縮める（平均 0 と向きの並びを保ったまま上限を守る）。
+    確率 p は動きに掛からない（今の式は p ⊙ A に比例する）。戻り値は（動き、動かす候補）"""
+    if rc.sigma_ref <= 0:
+        raise ValueError("recheck.strength = 'logit' needs recheck.sigma_ref > 0 (measure it before the run)")
+    a, move, _, _ = se_parts(p, vals, rc.se_gate_k, rc.se_sign_agree)
+    if not move.any():
+        return np.zeros(len(p)), move
+    ah = np.clip(a / rc.sigma_ref, -rc.logit_a_max, rc.logit_a_max)
+    z = rc.logit_eta * (ah - ah.mean())
+    top = float(np.abs(z).max())
+    if top > rc.logit_delta_max:
+        z = z * (rc.logit_delta_max / top)
+    return z, move
+
+
+def cpi_target(p: np.ndarray, vals: np.ndarray, k: float, alpha: float) -> np.ndarray:
+    """RECHECK_CORRECT_PLAN §2.2 の案 M（Conservative Policy Iteration に近い形）。§7 の単体テストで案 L と比べるだけで、学習の道には入れない（オーナー 2026-12-26）。
+    S の門を通り E でも今の方策の見込みより良い候補のうち、E の A が一番大きい手 b へ、確率を alpha だけ混ぜる：(1 − alpha) p ＋ alpha × 1[b]。なければ p"""
+    a, move, _, _ = se_parts(p, vals, k)
+    good = move & (a > 0)
+    if not good.any():
+        return p.copy()
+    b = int(np.argmax(np.where(good, a, -np.inf)))
+    q = (1 - alpha) * p
+    q[b] += alpha
+    return q
+
+
+def sigma_ref_of(ps: list[np.ndarray], valss: list[np.ndarray]) -> float:
+    """RECHECK_CORRECT_PLAN §2.3・§4.2 の σ_ref：判断ごと・候補ごとの、同じ回の対の差（v_c,r − Σ p v_r）の標準偏差の中央値（0 のものは除く。報酬の単位）"""
+    sds = []
+    for p, v in zip(ps, valss):
+        if v.shape[1] < 2:
+            continue
+        sd = (v - p @ v).std(1, ddof=1)
+        sds.extend(float(x) for x in sd if x > 0)
+    if not sds:
+        raise ValueError("sigma_ref_of: no pair difference with spread")
+    return float(np.median(sds))
+
+
+def beta_of(sigma_ref: float, sig_adv: float, n_e: int) -> float:
+    """RECHECK_CORRECT_PLAN §4.2：エントロピーの重み β ＝ SE_E ／ σ_adv、SE_E ＝ σ_ref ／ √n_E（学習が押しに使う E の平均の差の標準誤差）"""
+    if sig_adv <= 0 or n_e < 1:
+        raise ValueError("beta_of needs sig_adv > 0 and n_e >= 1")
+    return sigma_ref / np.sqrt(n_e) / sig_adv
+
+
 def kind_vars(kinds: np.ndarray, e2: np.ndarray, v0: float, n0: float, num: int) -> np.ndarray:
     """種類ごとの 平均[(答え − 今の予測)²]。全体の平均を v0 へ、種類の平均を全体へ、それぞれ n0 個分だけ寄せる。最後の 1 つは全体（種類 −1 が引く）"""
     va = (float(e2.sum()) + n0 * v0) / (len(e2) + n0)
@@ -392,6 +472,9 @@ class Done:
     ids: tuple[int, int, int, int] | None = None
     pick: dict | None = None
     chosen: int = 0
+    # recheck.strength = "logit"（RECHECK_CORRECT_PLAN §2.1）：候補のロジットに足す動き（全行動、候補でない行動は 0）と、候補の印
+    logit_shift: np.ndarray | None = None
+    logit_mask: np.ndarray | None = None
 
 
 class Rechecker:
@@ -750,9 +833,21 @@ class Rechecker:
         info = None
         kind_a = None
         if rc.strength in ("kind", "single") and mass > 0:
-            z, tau, e2 = kind_answer(base / mass, p.vals)
+            # RECHECK_CORRECT_PLAN §3（recheck.se_split）：S で選び E で押す。False は今まで（全部の繰り返しで）
+            z, tau, e2 = se_kind_answer(base / mass, p.vals, rc.se_gate_k, rc.se_sign_agree) if rc.se_split else kind_answer(base / mass, p.vals)
             kind_a = {"e2": e2, "tau": tau, "mass": float(mass), "kind": p.kind,
                       "diag": {"cands": list(p.cands), "vals": p.vals.round(5).tolist(), "e2": e2, "tau": tau}}
+        elif rc.strength == "logit" and mass > 0:
+            # RECHECK_CORRECT_PLAN §2.1 の案 L：目標の分布は π_old のまま（z ＝ base）、学ぶのはロジットの動き（recheck_loss の logit の項）
+            zs, move = logit_shift(base / mass, p.vals, rc)
+            shift = np.zeros(len(po), np.float32)
+            shift[c] = zs
+            cmask = np.zeros(len(po), bool)
+            cmask[c] = True
+            self.stats["se_moved"] = self.stats.get("se_moved", 0) + int(move.any())  # S の門を通った判断の数（更新ごとに 0 に戻る）
+            kind_a = {"kind": p.kind, "mass": float(mass), "logit_shift": shift, "logit_mask": cmask,
+                      "diag": {"cands": list(p.cands), "vals": p.vals.round(5).tolist(), "shift": zs.round(5).tolist(), "moved": move.tolist()}}
+            z = base
         elif (rc.target_form != "exp" or rc.target_gate or rc.target_floor_split) and mass > 0:
             # §11.5：新しい形（既定の形はこの下の今までの計算のまま）
             if rc.strength == "info":
@@ -792,7 +887,7 @@ class Rechecker:
                      "sel_d": info["sel_d"], "diag": {"cands": list(p.cands), "vals": p.vals.round(5).tolist(), "s2": info["s2"], "s2_pooled": info["s2p"],
                                                     "var_a": info["var_a"], "lambda_js": info["ljs"], "tau": info["tau"], "lifted": info["lifted"].tolist(),
                                                     "var_prior": list(self.vpri), "sel_prior": list(self.spri), "sel_s2": info["sel_s2"].tolist()}}
-        if rc.strength in ("kind", "single"):
+        if rc.strength in ("kind", "single", "logit"):
             # 持ち上げはない（info_parts の「持ち上げだけの目標」＝ π_old）
             extra = (kind_a or {"kind": p.kind}) | {"target_lift": (po / po.sum()).astype(np.float32)}
         if rc.record_picks:
@@ -816,6 +911,17 @@ class Rechecker:
             return
         row[1] += 1
         ti = p.cands.index(top)
+        if self.rc.se_split:
+            # RECHECK_CORRECT_PLAN §5 の a：一番を選ぶのは S の平均、逆かどうかと 2 SE の比べは E の同じ回の対の差（勝者の呪いを入れない）
+            s, e = p.vals[:, 0::2], p.vals[:, 1::2]
+            bi = int(np.argmax(s.mean(1)))
+            if bi == ti:
+                return
+            row[2] += 1
+            d = e[bi] - e[ti]
+            se = d.std(ddof=1) / np.sqrt(len(d)) if len(d) >= 2 else np.inf
+            row[3] += int(d.mean() > 2 * se)
+            return
         bi = int(np.argmax(mean))
         if bi == ti:
             return
@@ -934,7 +1040,7 @@ class Rechecker:
             self.picks.append({"update": update, "made_update": d.update, "game_id": g, "kyoku_idx": k, "event_idx": e, "seat": s,
                                "kind": STRATA[d.kind] if d.kind >= 0 else None, "acts": [names[a] for a in d.cands], **(d.pick or {}), "weight": d.weight,
                                "strength_lift": None if sl is None else float(sl[i]), "strength_tilt": None if st is None else float(st[i]), "push": push})
-            big = push is not None and 0 < self.rc.record_push < push
+            big = self.rc.record_all or (push is not None and 0 < self.rc.record_push < push)
             if big:
                 self.pick_files[f"{g}-{k}-{e}-{s}.npz"] = {n: v.numpy() for n, v in d.t.items()}
                 if g in self.pick_logs:
@@ -982,8 +1088,14 @@ class Rechecker:
             if rc.target_floor > 0 or rc.target_gate or rc.target_floor_split or rc.target_form != "linear":
                 raise ValueError(f"recheck.strength = {rc.strength!r} needs target_floor = 0, target_gate = false, target_floor_split = false, target_form = 'linear'")
             self.set_kind_strength()
+        elif self.rc.strength == "logit":
+            rc = self.rc
+            if not rc.se_split or rc.target_floor > 0 or rc.target_gate or rc.target_floor_split or rc.sigma_ref <= 0:
+                raise ValueError("recheck.strength = 'logit' needs se_split = true, sigma_ref > 0, target_floor = 0, target_gate = false, target_floor_split = false")
         elif self.rc.strength != "coef":
             raise ValueError(f"recheck.strength = {self.rc.strength!r}")
+        if self.rc.se_split and (self.rc.reps < 4 or self.rc.reps % 2 or self.rc.strength not in ("kind", "single", "logit")):
+            raise ValueError("recheck.se_split needs reps >= 4 (even) and strength = 'kind', 'single' or 'logit'")
         if not self.done:
             self.check_cands = None
             return None
@@ -1011,7 +1123,14 @@ class Rechecker:
             # 押しは目標に着いても止まらないので、使い回しの分だけ押しすぎないよう weight_once と必ず一緒に（オーナー 2026-12-14）
             if not self.rc.weight_once:
                 raise ValueError("recheck.target_center = 'now' needs recheck.weight_once = true")
-            if self.rc.strength in ("info", "kind", "single"):
+            if self.rc.strength == "logit":
+                # RECHECK_CORRECT_PLAN §2.1：判断ごとのロジットの動き（押しの大きさの記録は |動き| の一番）
+                sh = np.stack([d.logit_shift for d in self.done])
+                extra |= {"logit_shift": torch.from_numpy(sh).float().to(dev),
+                          "logit_mask": torch.from_numpy(np.stack([d.logit_mask for d in self.done])).to(dev)}
+                if self.rc.record_picks:
+                    self.record(update, np.abs(sh).max(1), None, None)
+            elif self.rc.strength in ("info", "kind", "single"):
                 if sig_adv is None:
                     raise ValueError(f"recheck.strength = {self.rc.strength!r} needs sig_adv")
                 if self.rc.strength == "info" and (self.rc.target_form != "shrink_linear" or not self.rc.target_floor_split):
@@ -1023,7 +1142,7 @@ class Rechecker:
                           "s_lift": torch.from_numpy(sl).float().to(dev), "s_tilt": torch.from_numpy(st).float().to(dev)}
             else:
                 extra["shift"] = torch.from_numpy(np.stack([d.target - d.p_old for d in self.done])).float().to(dev)
-        elif self.rc.strength in ("info", "kind", "single"):
+        elif self.rc.strength in ("info", "kind", "single", "logit"):
             raise ValueError(f"recheck.strength = {self.rc.strength!r} needs recheck.target_center = 'now'")
         elif self.rc.target_center != "old":
             raise ValueError(f"recheck.target_center = {self.rc.target_center!r}")
@@ -1138,7 +1257,7 @@ def take_batch(rt: dict, ix: torch.Tensor, scale: float) -> dict:
     n, dev = len(rt["weight"]), rt["weight"].device
     ix = ix.to(dev)
     sub = {"t": {k: v[ix] for k, v in rt["t"].items()}, "target": rt["target"][ix], "weight": rt["weight"][ix], "weight_sum": rt["weight"].sum() / scale, "ix": ix}
-    for k in ("shift", "shift_lift", "shift_tilt", "s_lift", "s_tilt"):
+    for k in ("shift", "shift_lift", "shift_tilt", "s_lift", "s_tilt", "logit_shift", "logit_mask"):
         if k in rt:
             sub[k] = rt[k][ix]
     if "cand_rows" in rt:
@@ -1196,6 +1315,17 @@ def recheck_loss(model, rt: dict, bf16: bool, branch: bool = True) -> torch.Tens
         kl_l = kl_of(center_now(logp, rt["shift_lift"]))
         kl_t = kl_of(center_now(logp, rt["shift_tilt"]))
         loss = (w * (rt["s_lift"] * kl_l + rt["s_tilt"] * kl_t)).sum()
+    elif "logit_shift" in rt:
+        # RECHECK_CORRECT_PLAN §2.1 の案 L：打ち直した候補の中で平均を引いたロジットの回帰。½ Σ_c (z̃_c − sg(z̃_c) − 動き_c)²。
+        # 候補の中の平均を引くので、全部の候補に同じ数を足す向きの勾配は 0。始めの 1 歩の勾配はちょうど −重み × 動き（確率 p が掛からない）。
+        # 候補でない行動は損失に入らない。weight_once の重みは一生で足して 1 回分なので、分母で割らない（info・kind と同じ）
+        m = rt["logit_mask"]
+        mf = m.float()
+        z = torch.where(m, out.logits.float(), torch.zeros_like(logp))
+        zc = (z - (z * mf).sum(-1, keepdim=True) / mf.sum(-1, keepdim=True).clamp(min=1.0)) * mf
+        s = rt["logit_shift"] * mf
+        s = (s - s.sum(-1, keepdim=True) / mf.sum(-1, keepdim=True).clamp(min=1.0)) * mf
+        loss = (w * 0.5 * ((zc - zc.detach() - s) ** 2 * mf).sum(-1)).sum()
     else:
         kl = kl_of(center_now(logp, rt["shift"]) if "shift" in rt else rt["target"])
         loss = (w * kl).sum() / rt.get("weight_sum", w.sum())

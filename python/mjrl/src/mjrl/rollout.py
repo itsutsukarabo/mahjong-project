@@ -236,8 +236,8 @@ class Collector:
             **({"obs_x": obs_x_of(cfg)} if obs_x_of(cfg) else {}),
             # CURRICULUM_V2 §9.2：翻の段の頭の答え（隠れた情報。損失と測りだけ）
             **({"label_han_step": True} if getattr(cfg.model, "han_step_head", False) else {}),
-            # recheck.record_push：押しの大きい判断の対局の牌譜を残す
-            **({"record_logs": True} if cfg.recheck.enabled and cfg.recheck.record_picks and cfg.recheck.record_push > 0 else {}),
+            # recheck.record_push：押しの大きい判断の対局の牌譜を残す（record_all なら全部の判断の対局、RECHECK_CORRECT_PLAN §5.1）
+            **({"record_logs": True} if cfg.recheck.enabled and cfg.recheck.record_picks and (cfg.recheck.record_push > 0 or cfg.recheck.record_all) else {}),
         )
         self.seats = 4
         self.num_players = 3 if "sanma" in e.rules else 4
