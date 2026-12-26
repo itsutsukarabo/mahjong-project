@@ -179,6 +179,8 @@ export interface PillarMeta {
   eps: number | null;
   /** 傾きを出すのに要る点の数 */
   points: number | null;
+  /** config.json の reward.score_scale（fever_score ＝ レーキの後の点の差 ÷ score_scale の割る数。CURRICULUM_V2 §17.8.19）。読めなければ null */
+  scoreScale: number | null;
 }
 
 /** behavior.jsonl の1行（評価のたびの打ち方の指標。RL_TRAINING §14.1）。値が null はその判断が1回もなかった */

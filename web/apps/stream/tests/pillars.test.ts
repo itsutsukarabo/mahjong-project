@@ -45,7 +45,7 @@ const P2 = {
 const short = (n: string) => (/^u\d+$/.test(n) ? `u${Number(n.slice(1))}` : n);
 const p1 = (o: Record<string, unknown> = {}) => slimPillar1({ ...P1, ...o })!;
 const p2 = (o: Record<string, unknown> = {}) => slimPillar2({ ...P2, ...o })!;
-const META: PillarMeta = { span: 200, p3After: 2, eps: 0.0128, points: 6 };
+const META: PillarMeta = { span: 200, p3After: 2, eps: 0.0128, points: 6, scoreScale: null };
 
 describe("records of the pillar evaluation (pillar1.jsonl, pillar2.jsonl, pillars/meta.json)", () => {
   it("reads the fields of pillar 1 as written", () => {
@@ -80,8 +80,13 @@ describe("records of the pillar evaluation (pillar1.jsonl, pillar2.jsonl, pillar
 
   it("meta.json fills span, p3_after and eps; the number of points comes from meta or config.json", () => {
     expect(slimPillarMeta({ span: 200, p3_after: 2, eps: 0.0128 }, { eval: { p2_points: 6 } })).toEqual(META);
-    expect(slimPillarMeta(null, { eval: { p2_points: 6 } })).toEqual({ span: null, p3After: null, eps: null, points: 6 });
+    expect(slimPillarMeta(null, { eval: { p2_points: 6 } })).toEqual({ span: null, p3After: null, eps: null, points: 6, scoreScale: null });
     expect(slimPillarMeta(null, null)).toBeNull();
+    // score_scale は config.json の reward.score_scale から（決め打ちにしない。0 以下・数でないものは読めない扱い）
+    expect(slimPillarMeta(null, { reward: { score_scale: 20 } })?.scoreScale).toBe(20);
+    expect(slimPillarMeta(null, { reward: { score_scale: 10000 } })?.scoreScale).toBe(10000);
+    expect(slimPillarMeta(null, { reward: { score_scale: 0 } })).toBeNull();
+    expect(slimPillarMeta(null, { reward: { score_scale: "20" } })).toBeNull();
   });
 });
 
@@ -99,6 +104,20 @@ describe("the latest evaluation (pillar 1)", () => {
   });
   it("only says 報酬 for the reward measures (no rule names)", () => {
     for (const m of ["reward", "reward_1b", "fever_reward"]) expect(html(p1({ metric: m }))).toContain("の報酬の差");
+  });
+  it("fever_score (point difference after the rake ÷ score_scale) is shown in points: the written value times score_scale of config.json, never the English name", () => {
+    const row = p1({ metric: "fever_score", diff: 0.0513, ci95: [0.0369, 0.0657] });
+    const at = (scale: number | null) => pillar1Html(row, { ...META, scoreScale: scale }, short, "14:05").replace(/<[^>]+>/g, "");
+    expect(at(20)).toContain("u75 と前の採用 u50 の点の差 +1.03 点［+0.74, +1.31］ → 採用した");
+    // 決め打ちでなく config の score_scale を掛ける（フィーバーの① は 10000）
+    expect(at(10)).toContain("の点の差 +0.51 点［+0.37, +0.66］");
+    expect(at(10000)).toContain("の点の差 +513.00 点");
+    expect(at(20)).not.toContain("fever_score");
+    expect(at(20)).not.toContain("点を 1");
+    // score_scale が読めないときは記録の名前のまま（サーバーが知らせを出す）
+    expect(at(null)).toContain("のfever_scoreの差 +0.051［+0.037, +0.066］");
+    // 報酬の行は前と同じ（score_scale があっても掛けない）
+    expect(pillar1Html(p1(), { ...META, scoreScale: 20 }, short, "14:05").replace(/<[^>]+>/g, "")).toBe("最新の評価（採用の比べ・最大確率・3,300 牌山）14:05u75 と前の採用 u50 の報酬の差 +0.005［−0.006, +0.016］ → 採用した");
   });
 });
 
@@ -125,6 +144,25 @@ describe("the growth watch page (pillar 2)", () => {
     expect(h).toContain('data-part="growth-slope"');
     expect(growthHtml([], META, 60)).toContain("まだありません");
   });
+  it("fever_score on the growth page is in points too (values, the change, intervals, slope and ε times score_scale); reward rows are as before", () => {
+    const f = (o: Record<string, unknown> = {}) => p2({ metric: "fever_score", ...o });
+    const plain = (x: string) => x.replace(/<[^>]+>/g, "");
+    const h = plain(growthHtml([f({ update: 250 }), f()], { ...META, scoreScale: 20 }, 60));
+    // 過去の自分の平均 0.0054［−0.0013, +0.0122］、RuleBot 0.0207［0.009, 0.0324］、傾き 0.0101［−0.0021, 0.0213］、ε 0.0128 を 20 倍
+    expect(h).toContain("+0.11 点");
+    expect(h).toContain("［−0.03, +0.24］");
+    expect(h).toContain("+0.41 点");
+    expect(h).toContain("［+0.18, +0.65］");
+    expect(h).toContain("直近 6 点の傾き +0.20 点（200 更新あたり）［−0.04, +0.43］・ε 0.26 点 → まだ伸びている");
+    expect(h).not.toContain("fever_score");
+    // 同じ値の行どうしなので前回からの差は「→」（点の単位）
+    expect(h).toContain("→");
+    // 読めないときは記録のまま、報酬の行は前と同じ
+    expect(plain(growthHtml([f()], META, 60))).toContain("+0.005");
+    expect(plain(growthHtml([p2()], { ...META, scoreScale: 20 }, 60))).toContain("+0.021");
+    expect(plain(growthHtml([p2()], { ...META, scoreScale: 20 }, 60))).toContain("・ε 0.0128 →");
+    expect(plain(growthHtml([p2()], { ...META, scoreScale: 20 }, 60))).not.toMatch(/[0-9]\.[0-9]+ 点/);
+  });
 });
 
 describe("training events of the pillar stages", () => {
@@ -150,7 +188,7 @@ describe("RunWatcher with pillar records", () => {
     const of = (ms: ServerMessage[], t: string) => ms.find((m) => m.type === t) as Extract<ServerMessage, { type: "pillar1" | "pillar2" | "pillarMeta" }> | undefined;
     expect((of(first, "pillar1") as { rows: Pillar1Row[] }).rows.map((r) => r.update)).toEqual([75]);
     expect((of(first, "pillar2") as { rows: Pillar2Row[] }).rows[0]!.slope).toBeNull();
-    expect((of(first, "pillarMeta") as { meta: PillarMeta }).meta).toEqual({ span: null, p3After: null, eps: null, points: 6 });
+    expect((of(first, "pillarMeta") as { meta: PillarMeta }).meta).toEqual({ span: null, p3After: null, eps: null, points: 6, scoreScale: null });
     // 学習が meta.json を書いたら読み直して送る
     mkdirSync(join(dir, "pillars"));
     writeFileSync(join(dir, "pillars", "meta.json"), JSON.stringify({ span: 200, p3_after: 2, eps: 0.0128 }));

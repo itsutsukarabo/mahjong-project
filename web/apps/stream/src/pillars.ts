@@ -18,6 +18,20 @@ export function metricLabel(m: string | null): string {
   return m;
 }
 
+/**
+ * fever_score（レーキの後の点の差 ÷ score_scale、CURRICULUM_V2 §17.8.19。フィーバーの② は 20、フィーバーの① は 10000）は、
+ * 書いてある値に config.json の reward.score_scale を掛けるだけにして「点」で出す（2026-12-26 オーナー：b。実験ごとに score_scale が違っても同じ「点」で並ぶ。画面で数えない）。
+ * 掛ける数（読めない・fever_score でないときは null：記録のまま出し、サーバーが知らせる）
+ */
+export function scoreScaleOf(metric: string | null, meta: PillarMeta | null): number | null {
+  return metric === "fever_score" ? (meta?.scoreScale ?? null) : null;
+}
+/** 点の数字（小数 2 桁、符号つき） */
+const f2s = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : "±"}${Math.abs(v).toFixed(2)}`;
+/** 差の数字：点で出すとき（k が数）は「+1.03 点」、ほかは小数 3 桁 */
+const fmt = (v: number, k: number | null) => (k !== null ? `${f2s(v * k)} 点` : f3s(v));
+const ciK = (c: [number, number] | null, k: number | null) => (!c ? "" : k === null ? ci(c) : `<span class="nw">［${f2s(c[0] * k)}, ${f2s(c[1] * k)}］</span>`);
+
 const MODE_SHORT: Record<string, string> = { greedy: "最大確率", sample: "抽選" };
 
 /** 「最新の評価」の欄（柱 1 の最新の行）。name は打ち手の名前の見せ方（u0000075 → u75）、when は時刻の字 */
@@ -26,7 +40,9 @@ export function pillar1Html(r: Pillar1Row, meta: PillarMeta | null, name: (s: st
   const head = `<div class="ehead"><b>最新の評価（${parts.join("・")}）</b><span>${when}</span></div>`;
   const who = r.candidate ? name(r.candidate) : `u${r.update}`;
   const vs = r.adoptedBefore ? `${who} と前の採用 ${name(r.adoptedBefore)} の` : `${who} の`;
-  const line = `${vs}${metricLabel(r.metric)}の差 <b>${r.diff !== null ? f3s(r.diff) : "—"}</b>${ci(r.ci95)} → <b>${verdict1(r, meta)}</b>`;
+  const k = scoreScaleOf(r.metric, meta);
+  const val = `${k !== null ? "点" : metricLabel(r.metric)}の差 <b>${r.diff !== null ? fmt(r.diff, k) : "—"}</b>${ciK(r.ci95, k)}`;
+  const line = `${vs}${val} → <b>${verdict1(r, meta)}</b>`;
   return `${head}<div class="best" data-part="pillar1">${line}</div>`;
 }
 
@@ -57,13 +73,15 @@ export function growthHtml(rows: Pillar2Row[], meta: PillarMeta | null, sparkW: 
     { key: "growth_self", label: `過去の自分${n > 0 ? ` ${n} つ` : ""}の平均との差`, get: (r) => r.selfAvg },
     { key: "growth_rulebot", label: "RuleBot との差", get: (r) => r.rulebot },
   ];
+  const k = scoreScaleOf(last.metric, meta);
+  const sc = (v: number | null) => (v !== null && k !== null ? v * k : v);
   for (const m of lines) {
     const v = diffOf(m.get(last));
     out.push(
-      `<span class="bh-l" data-metric="${m.key}">${m.label}</span><span class="bh-v">${v !== null ? f3s(v) : "—"}</span>${diffCell(v, prev ? diffOf(m.get(prev)) : null, "up", "raw")}<span class="bh-s">${spark(rows.slice(-12).map((r) => diffOf(m.get(r))), sparkW, sh)}</span>`,
+      `<span class="bh-l" data-metric="${m.key}">${m.label}</span><span class="bh-v">${v !== null ? fmt(v, k) : "—"}</span>${diffCell(sc(v), prev ? sc(diffOf(m.get(prev))) : null, "up", k !== null ? "points" : "raw")}<span class="bh-s">${spark(rows.slice(-12).map((r) => diffOf(m.get(r))), sparkW, sh)}</span>`,
     );
     const c = m.get(last)?.ci95 ?? null;
-    out.push(`<span class="bh-sub" data-metric="${m.key}_sub">${c ? `95% の区間${ci(c)}` : ""}</span>`);
+    out.push(`<span class="bh-sub" data-metric="${m.key}_sub">${c ? `95% の区間${ciK(c, k)}` : ""}</span>`);
   }
   out.push(`<span class="bh-sub bh-wrap" data-part="growth-slope">${slopeText(last, rows.length, meta)}</span>`);
   out.push("</div>");
@@ -76,8 +94,9 @@ export function slopeText(last: Pillar2Row, count: number, meta: PillarMeta | nu
   if (!s) return meta?.points ? `傾きは ${meta.points} 点そろってから（今 ${count} 点）` : `傾きは点がそろってから（今 ${count} 点）`;
   const span = s.span ?? meta?.span ?? null;
   const eps = s.eps ?? meta?.eps ?? null;
+  const sk = scoreScaleOf(last.metric, meta);
   const k = s.points.length > 0 ? `直近 ${s.points.length} 点の傾き` : "傾き";
-  return `${k} <b>${s.slope !== null ? f3s(s.slope) : "—"}</b>${span !== null ? `（${span} 更新あたり）` : ""}${ci(s.ci95)}${eps !== null ? `・ε ${eps}` : ""} → <b>${s.stop ? "伸びが止まった" : "まだ伸びている"}</b>`;
+  return `${k} <b>${s.slope !== null ? fmt(s.slope, sk) : "—"}</b>${span !== null ? `（${span} 更新あたり）` : ""}${ciK(s.ci95, sk)}${eps !== null ? `・ε ${sk !== null ? `${(eps * sk).toFixed(2)} 点` : eps}` : ""} → <b>${s.stop ? "伸びが止まった" : "まだ伸びている"}</b>`;
 }
 
 /** 柱の出来事（採用した・採用しなかった・伸びが止まって段を終えた）。後戻りは events.jsonl から（main.ts の EVENT_JA） */

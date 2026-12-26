@@ -415,8 +415,10 @@ export function slimPillar2(r: Json): Pillar2Row | null {
 export function slimPillarMeta(meta: Json | null, config: Json | null): PillarMeta | null {
   const ev = obj(config?.eval);
   const points = num(meta?.points) ?? num(meta?.p2_points) ?? num(ev.p2_points);
-  if (!meta && points === null) return null;
-  return { span: num(meta?.span), p3After: num(meta?.p3_after), eps: num(meta?.eps), points };
+  const scale = num(obj(config?.reward).score_scale);
+  const scoreScale = scale !== null && scale > 0 ? scale : null;
+  if (!meta && points === null && scoreScale === null) return null;
+  return { span: num(meta?.span), p3After: num(meta?.p3_after), eps: num(meta?.eps), points, scoreScale };
 }
 
 /** rating_lineage.jsonl の1行から（RL_TRAINING §12.1 の欄） */
@@ -469,6 +471,8 @@ export class RunWatcher {
   private pillar1Rows = new Map<number, Pillar1Row>();
   private pillar2Rows = new Map<number, Pillar2Row>();
   private pillarMeta: PillarMeta | null = null;
+  /** score_scale が読めない知らせを出したか（1 回だけ） */
+  private warnedScale = false;
   /** pillars/meta.json の最後に読んだ時刻（変わったら読み直す） */
   private metaMtime = -1;
   private config: Json | null = null;
@@ -660,6 +664,11 @@ export class RunWatcher {
           if (JSON.stringify(next) !== JSON.stringify(this.pillarMeta)) {
             this.pillarMeta = next;
             out.push({ type: "pillarMeta", run: this.index, meta: this.pillarMeta });
+          }
+          // fever_score の行があるのに score_scale が読めない：画面は記録の名前のまま出すので、知らせる（2026-12-26 オーナー）
+          if (!this.warnedScale && !this.pillarMeta?.scoreScale && [...this.pillar1Rows.values()].some((r) => r.metric === "fever_score")) {
+            this.warnedScale = true;
+            console.warn(`注意：${this.dir} の config.json に reward.score_scale がないので、評価の fever_score を記録の名前のまま出します`);
           }
         }
       }
