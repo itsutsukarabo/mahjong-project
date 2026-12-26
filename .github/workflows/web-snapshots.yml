@@ -4,6 +4,20 @@ name: web-snapshots
 
 on:
   workflow_dispatch:
+    # 引数（オーナー 2026-12-26）。どちらも既定のままなら、撮り方は前と同じ 1 行（-g screenshot --update-snapshots）。
+    # わざと見た目を変えた写しは、名前を決めて「all」で撮り直す（違いが maxDiffPixelRatio の幅に収まると「changed」では書き替わらない）
+    inputs:
+      grep:
+        description: "撮り直す写しのテストの名前（playwright の -g。例：screenshot reads）"
+        type: string
+        default: screenshot
+      update:
+        description: "書き替えの形：changed＝違いが幅を超えたものだけ（今までどおり）・all＝選んだ写しを全部"
+        type: choice
+        options:
+          - changed
+          - all
+        default: changed
 
 permissions:
   contents: read
@@ -37,11 +51,24 @@ jobs:
         working-directory: web/apps/replay
         env:
           UPDATE_SNAPSHOTS: "1"
+          # 引数は環境変数で渡し、シェルの文に埋めない（文字の入れ込みでほかのコマンドが動かないように）
+          SNAP_GREP: ${{ inputs.grep }}
+          SNAP_UPDATE: ${{ inputs.update }}
         run: |
           # chromium に要らない Microsoft の apt の置き場を外す（403 を返すと apt-get update ごと落ちる。CI 49590439582）
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* /etc/apt/sources.list.d/azure-cli.*
           npx playwright install --with-deps chromium
-          npx playwright test -g screenshot --update-snapshots
+          # 引数なし・既定のままなら前と同じ 1 行
+          if [ -z "$SNAP_GREP$SNAP_UPDATE" ] || { [ "$SNAP_GREP" = screenshot ] && [ "$SNAP_UPDATE" = changed ]; }; then
+            npx playwright test -g screenshot --update-snapshots
+          else
+            case "$SNAP_UPDATE" in
+              changed | all) ;;
+              *) echo "update は changed か all：$SNAP_UPDATE" >&2; exit 1 ;;
+            esac
+            [ -n "$SNAP_GREP" ] || { echo "grep が空です" >&2; exit 1; }
+            npx playwright test --grep="$SNAP_GREP" --update-snapshots="$SNAP_UPDATE"
+          fi
       - uses: actions/upload-artifact@v5
         with:
           name: replay-snapshots
