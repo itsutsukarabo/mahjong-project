@@ -201,6 +201,8 @@ def update(
     cids = cids[cids < int(model.dims.num_actions)].to(dev)
     gacc: dict[str, torch.Tensor] = {}
     gcount = 0
+    # ppo.grad_share_all：幹の全体の勾配（クリップの前）と、打ち比べの項 ÷ 全体（ミニバッチごとの比の和）
+    gall_sum, gall_ratio_sum, gall_ratio_n = 0.0, 0.0, 0
     acc: dict[str, torch.Tensor] = {}
     hs_acc: dict[str, torch.Tensor] = {}
     skipped = 0
@@ -369,6 +371,13 @@ def update(
                 opt.zero_grad(set_to_none=True)
                 skipped += 1
                 continue
+            if measure and p.grad_share_all:
+                gsq = [q.grad.float().pow(2).sum() for q in trunk if q.grad is not None]
+                gall = float(torch.stack(gsq).sum().sqrt()) if gsq else 0.0
+                gall_sum += gall
+                if "recheck" in gshare and gall > 0:
+                    gall_ratio_sum += float(gshare["recheck"]) / gall
+                    gall_ratio_n += 1
             if measure:
                 for k, v in gshare.items():
                     gacc[k] = gacc[k] + v.detach() if k in gacc else v.detach()
@@ -461,6 +470,9 @@ def update(
         for k, v in gn.items():
             out[f"grad_trunk_{k}"] = v
             out[f"grad_share_{k}"] = v / gtot
+        if p.grad_share_all:
+            out["grad_trunk_all"] = gall_sum / gcount
+            out["grad_trunk_recheck_over_all"] = gall_ratio_sum / gall_ratio_n if gall_ratio_n else None
         if gacc_a:
             ga = {k: float(v) / gcount for k, v in gacc_a.items()}
             atot = sum(ga.values()) or 1.0

@@ -1,0 +1,280 @@
+"""確かめの局面の組（RECHECK_CORRECT_PLAN §8.1、0 の測り。学習には使わない）。
+
+uv run python -m mjrl.recheck_probe --run runs/fever2 --model runs/fever2/best.pt --name probe_u300 --states 3000 --games 20000 --reps 16 \
+    --seed 778001 --threads 12 --out runs/recheck0/probe
+
+1. 集める：モデル同士の自己対戦（学習の牌山と別の種 --seed）で、席・局ごとに最初の「立直できる判断」（立直とダマの両方が合法）。
+   立直の打牌はそのモデルの立直の中で一番確率の高い牌、ダマは同じ牌を立直せずに切る（riichi_branch の R と D1 と同じ）。
+   局面の方策の入力と、その時の立直・ダマの log 確率も残す（6a で後の重みのロジットを同じ入力で測る）。
+2. 打ち直す：学習の打ち比べと同じ VecEnv.branch（D-099）で、R と D1 を 16 回ずつ局の終わりまで。繰り返しごとに、まだ誰も見ていない牌を
+   混ぜ直す（D-093、Kyoku::reshuffle_unseen。同じ回の R と D1 は同じ混ぜ方）。続きは出発点の重みで抽選し、同じ回の R と D1 は同じ乱数
+   （共通乱数）。物差しは学習の打ち比べと同じ局の終わりの報酬（rollout.terminal_reward、その席）。fever_score（点の差 ÷ score_scale）も残す。
+   P0（riichi_branch）は対局の始めから打ち直す形で、フィーバーの山の形では混ぜ直しができない（16 回とも同じ山）ので、こちらにした。
+   枝分かれの卓が --max-tables を越える間は、新しい局面を取らない（取るかどうかは結果に依らない）。
+3. 印：同じ回の対の差 d_r ＝ D1 − R。偶数番の 8 回を S、奇数番の 8 回を E にして、S の t（自由度 7）が ＋k_S を超え E の平均も正なら D
+   （ダマが有意に良い）、−k_S を下回り E も負なら R、|t| ≤ k_S なら N、S で有意だが E が逆向きなら X（どれでもない）。
+4. 6a を始める条件（§8.1、測る前に固定）：D ≥ MIN_N 20、かつ二項分布 B(n, p₀ ＝ 0.04283 ／ 2) で P(X ≥ D) ＜ 0.05（片側）。
+   D・R・N・X の数を、待ちの区分（measure の wait_bucket）とフィーバーの条件の有無ごとにも出す（見るだけ）
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import time
+from pathlib import Path
+
+import mj_py
+import numpy as np
+import torch
+
+from . import riichi_branch as rb
+from .config import from_dict
+from .diagnose import load_any
+from .measure import W, wait_bucket
+from .model import dims_of
+from .rollout import TENSOR_KEYS, forward, terminal_reward, to_device
+from .hostmem import free_gb
+from .stats import finished_arrays
+
+K_S = 2.0
+MIN_N = 20
+# 偶然で D が付く割合：P(t_7 ＞ 2.0) ＝ 0.04283 の半分（§8.1）。丸めた 0.0214 では n ＝ 3,000 の線が 78 になる（P(X ≥ 78) ＝ 0.04996）ので丸めない
+P0_NULL = 0.04283 / 2
+ALPHA = 0.05
+
+
+def binom_sf(d: int, n: int, p: float) -> float:
+    """P(X ≥ d)、X ~ B(n, p)（対数で足す）"""
+    if d <= 0:
+        return 1.0
+    lp, lq = math.log(p), math.log1p(-p)
+    terms = [math.lgamma(n + 1) - math.lgamma(k + 1) - math.lgamma(n - k + 1) + k * lp + (n - k) * lq for k in range(d, n + 1)]
+    m = max(terms)
+    return float(math.exp(m) * sum(math.exp(x - m) for x in terms))
+
+
+def need_d(n: int, p: float = P0_NULL, alpha: float = ALPHA) -> int:
+    """P(X ≥ d) ＜ alpha になる一番小さい d"""
+    d = int(n * p)
+    while binom_sf(d, n, p) >= alpha:
+        d += 1
+    return d
+
+
+def mark_of(d: np.ndarray, k: float = K_S) -> tuple[str, float]:
+    """d は同じ回の対の差（D1 − R、回の順）。偶数番 S・奇数番 E。戻り値は（印、S の t）"""
+    s, e = d[0::2], d[1::2]
+    mu, sd = float(s.mean()), float(s.std(ddof=1))
+    t = mu / (sd / math.sqrt(len(s))) if sd > 0 else (math.copysign(math.inf, mu) if mu != 0 else 0.0)
+    me = float(e.mean())
+    if abs(t) <= k:
+        return "N", t
+    if t > 0:
+        return ("D" if me > 0 else "X"), t
+    return ("R" if me < 0 else "X"), t
+
+
+def probs(model, b: dict, dev: torch.device, chunk: int = 1024) -> np.ndarray:
+    t = to_device(b, TENSOR_KEYS, dev)
+    n = len(b["decision_id"])
+    out = []
+    with torch.no_grad():
+        for s in range(0, n, chunk):
+            sub = {k: v[s : s + chunk] for k, v in t.items()}
+            out.append(torch.softmax(forward(model, sub, False, critic=False).logits.float(), -1).cpu().numpy())
+    return np.concatenate(out) if out else np.zeros((0, 0))
+
+
+def collect_branch(model, cfg, games: int, seed: int, acts, layout, n_states: int, reps: int, dev: torch.device, max_tables: int, log=print) -> tuple[list[dict], dict]:
+    """自己対戦で局面を取り、その場で VecEnv.branch（R と D1、reps 回）を作って局の終わりまで打つ。戻り値は（局面、(局面, "R"|"D1", 回) → 結果）"""
+    off = {nm: o for nm, o, _ in layout}
+    to = off["table"]
+    sched = [(i, mj_py.game_seed(seed, i), [False] * 3) for i in range(games)]
+    env = rb.make_env(cfg, sched, debug=True)
+    states: list[dict] = []
+    taken: set[tuple[int, int]] = set()
+    parent: dict[int, int] = {}
+    results: dict[tuple[int, str, int], dict] = {}
+    active = 0
+    skipped_load = 0
+    steps = 0
+    t0 = time.time()
+    b = env.observe()
+    while not env.is_done:
+        if len(states) >= n_states and active == 0:
+            # 局面がそろい、打ち直しも全部終わった：残りの対局は打たない
+            break
+        n = len(b["decision_id"])
+        p = probs(model, b, dev)
+        isb = b["branch_of"] >= 0
+        a = np.zeros(n, np.int64)
+        an = b["debug_analysis"]
+        for i in range(n):
+            kk, ev, s = int(b["kyoku_idx"][i]), int(b["event_idx"][i]), int(b["seat"][i])
+            if isb[i]:
+                # 同じ回の R と D1 は同じ乱数（親の判断・回・局・イベント・席から）
+                u = rb.crn_uniform(seed, 1, int(b["branch_of"][i]), int(b["branch_rep"][i]), kk, ev, s)
+                a[i] = rb.sample_crn(p[i], u)
+                continue
+            g = int(b["game_id"][i])
+            a[i] = rb.sample_crn(p[i], rb.crn_uniform(seed, g, kk, ev, s))
+            reach = b["mask"][i] & acts.is_reach
+            if not reach.any() or (g, s) in taken or len(states) >= n_states:
+                continue
+            taken.add((g, s))
+            if active >= max_tables:
+                skipped_load += 1
+                continue
+            ra = np.nonzero(reach)[0]
+            r_act = int(ra[np.argmax(p[i][ra])])
+            d_act = int(acts.dahai_of_reach[r_act])
+            if not b["mask"][i][d_act]:
+                continue
+            k = acts.tile_kind[r_act]
+            oya = bool(b["policy"][i, to + 8] > 0.5)
+            did = int(b["decision_id"][i])
+            made = env.branch(did, [r_act, d_act], reps, int(rb.crn_uniform(seed, g, s, 99) * 2**62))
+            active += made
+            parent[did] = len(states)
+            states.append({
+                "game": g, "seat": s, "key": [kk, ev, s], "reach_action": r_act, "dahai_action": d_act,
+                "wait": float(an[i, k * W]), "dama_yaku": bool(an[i, k * W + 2] > 0), "dama_rem": float(an[i, k * W + 2]),
+                "dama_points": float(an[i, k * W + 3]), "riichi_points": float(an[i, k * W + 4]),
+                "turn": int(an[i, 213]), "oya": oya, "dama_one_han": float(an[i, 218 + k]), "fever_ready": bool(an[i, 252 + k] > 0),
+                "p_riichi": float(p[i][r_act]), "p_dama": float(p[i][d_act]),
+                "logp_riichi": float(np.log(max(p[i][r_act], 1e-30))), "logp_dama": float(np.log(max(p[i][d_act], 1e-30))),
+                "inputs": {kk2: np.array(b[kk2][i]) for kk2 in TENSOR_KEYS if kk2 in b},
+            })
+        b = env.step(b["decision_id"], a)
+        fbr = [f for f in b["finished"] if f.get("branch") is not None]
+        if fbr:
+            term = terminal_reward(cfg.reward, finished_arrays(fbr))
+            for f, tr in zip(fbr, term):
+                par, seat, cand, r = f["branch"]
+                si = parent[int(par)]
+                results[(si, ("R", "D1")[int(cand)], int(r))] = {"reward": float(tr[seat]),
+                                                                  "fever_score": float(f["stats"]["score_delta"][seat]) / cfg.reward.score_scale}
+                active -= 1
+        steps += 1
+        if steps % 200 == 0:
+            fg = free_gb()
+            if fg < 8.0:
+                # D-167：PC の空き 8 GB を守る
+                raise SystemExit(f"recheck_probe stopped: free memory {fg:.2f} GB < 8 GB")
+        if steps % 2000 == 0:
+            log(f"steps {steps}: states {len(states)}, results {len(results)}, active {active}, free {free_gb():.1f} GB, {time.time() - t0:.0f}s")
+    return states, {"results": results, "skipped_load": skipped_load, "steps": steps}
+
+
+def marks(states: list[dict], results: dict, reps: int) -> list[dict]:
+    out = []
+    for si, st in enumerate(states):
+        r = np.array([results[(si, "R", j)]["reward"] for j in range(reps)])
+        d1 = np.array([results[(si, "D1", j)]["reward"] for j in range(reps)])
+        fr = np.array([results[(si, "R", j)]["fever_score"] for j in range(reps)])
+        fd = np.array([results[(si, "D1", j)]["fever_score"] for j in range(reps)])
+        m, t = mark_of(d1 - r)
+        out.append({"i": si, "game": st["game"], "seat": st["seat"], "key": st["key"], "mark": m, "t_s": t,
+                    "mean_s": float((d1 - r)[0::2].mean()), "mean_e": float((d1 - r)[1::2].mean()),
+                    "wait": wait_bucket(st["wait"]), "fever": "fever_ready" if st["fever_ready"] else "no_fever",
+                    "dama_han": rb.dama_han(st), "logp_riichi": st["logp_riichi"], "logp_dama": st["logp_dama"],
+                    "mark_fever_score": mark_of(fd - fr)[0], "r": r.round(6).tolist(), "d1": d1.round(6).tolist()})
+    return out
+
+
+def count_table(ms: list[dict]) -> dict:
+    def cnt(sub):
+        c = {k: 0 for k in "DRNX"}
+        for x in sub:
+            c[x["mark"]] += 1
+        return c | {"n": len(sub)}
+
+    tab = {"all": cnt(ms)}
+    for g in ("wait", "fever", "dama_han"):
+        for v in sorted({x[g] for x in ms}):
+            tab[f"{g}={v}"] = cnt([x for x in ms if x[g] == v])
+    for f in sorted({x["fever"] for x in ms}):
+        for w in sorted({x["wait"] for x in ms}):
+            sub = [x for x in ms if x["fever"] == f and x["wait"] == w]
+            if sub:
+                tab[f"fever×wait={f}|{w}"] = cnt(sub)
+    return tab
+
+
+def judge(ms: list[dict]) -> dict:
+    n = len(ms)
+    d = sum(x["mark"] == "D" for x in ms)
+    p = binom_sf(d, n, P0_NULL)
+    return {"n": n, "D": d, "null_expected": n * P0_NULL, "binom_p_ge_D": p, "need_D_for_binom": need_d(n),
+            "cond1_D_ge_min_n": d >= MIN_N, "cond2_D_above_null": p < ALPHA, "start_6a_ok": d >= MIN_N and p < ALPHA,
+            "k_s": K_S, "min_n": MIN_N, "p0_null": P0_NULL, "alpha": ALPHA}
+
+
+def save_inputs(states: list[dict], path: Path) -> None:
+    """方策の入力（TENSOR_KEYS の名前のまま）と、局面の印（meta_ の名前）"""
+    keys = sorted(states[0]["inputs"])
+    np.savez_compressed(path, **{k: np.stack([s["inputs"][k] for s in states]) for k in keys},
+                        meta_game=np.array([s["game"] for s in states]), meta_seat=np.array([s["seat"] for s in states]),
+                        meta_key=np.array([s["key"] for s in states]), meta_reach_action=np.array([s["reach_action"] for s in states]),
+                        meta_dahai_action=np.array([s["dahai_action"] for s in states]))
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--run", required=True)
+    ap.add_argument("--model", required=True)
+    ap.add_argument("--name", required=True)
+    ap.add_argument("--states", type=int, default=3000)
+    ap.add_argument("--games", type=int, default=20000, help="対局の数の上限（局面がそろって打ち直しが終われば、その前に終える）")
+    ap.add_argument("--reps", type=int, default=16)
+    ap.add_argument("--seed", type=int, default=778001)
+    ap.add_argument("--threads", type=int, default=12)
+    ap.add_argument("--max-tables", type=int, default=8192, help="同時に打つ枝分かれの卓の上限（メモリ）")
+    ap.add_argument("--device", default="cuda")
+    ap.add_argument("--out", required=True)
+    a = ap.parse_args()
+    if a.reps % 2 or a.reps < 4:
+        raise SystemExit("--reps must be even and >= 4")
+    torch.set_num_threads(a.threads)
+    rb.THREADS = a.threads
+    out = Path(a.out)
+    if (out / f"{a.name}.json").exists():
+        raise SystemExit(f"{out / a.name}.json exists")
+    out.mkdir(parents=True, exist_ok=True)
+    t0 = time.time()
+    cfg = from_dict(json.loads((Path(a.run) / "config.json").read_text(encoding="utf-8")))
+    if not rb.is_f2(cfg):
+        raise SystemExit("recheck_probe is for the reward stage f2 (fever)")
+    dev = torch.device(a.device if a.device != "cuda" or torch.cuda.is_available() else "cpu")
+    if dev.type == "cuda":
+        torch.cuda.set_per_process_memory_fraction(0.2)
+    probe = mj_py.VecEnv(rules=cfg.env.rules, num_tables=1, seed=0, reward=cfg.env.reward, overrides=cfg.env.overrides())
+    model, upd = load_any(Path(a.model), cfg, dims_of(probe))
+    model = model.to(dev).eval()
+    acts = rb.acts_for(probe)
+
+    def log(s):
+        print(f"{a.name}: {s}", flush=True)
+
+    states, br = collect_branch(model, cfg, a.games, a.seed, acts, probe.policy_layout, a.states, a.reps, dev, a.max_tables, log)
+    t1 = time.time()
+    if len(states) < a.states:
+        raise SystemExit(f"collected only {len(states)} states < {a.states} (skipped for load {br['skipped_load']})")
+    save_inputs(states, out / f"{a.name}_inputs.npz")
+    ms = marks(states, br["results"], a.reps)
+    res = {"name": a.name, "model": a.model, "update": upd, "seed": a.seed, "reps": a.reps, "threads": a.threads, "games": a.games,
+           "device": str(dev), "skipped_for_load": br["skipped_load"], "steps": br["steps"], "seconds": t1 - t0,
+           "gpu_max_allocated_mb": torch.cuda.max_memory_allocated() / 2**20 if dev.type == "cuda" else None,
+           "judge": judge(ms), "judge_fever_score": judge([m | {"mark": m["mark_fever_score"]} for m in ms]),
+           "table": count_table(ms)}
+    (out / f"{a.name}.json").write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
+    with open(out / f"{a.name}_states.jsonl", "w", encoding="utf-8") as f:
+        for st, m in zip(states, ms):
+            f.write(json.dumps({k: v for k, v in st.items() if k != "inputs"} | {"mark": m}, ensure_ascii=False) + "\n")
+    log(f"judge {json.dumps(res['judge'])}; {t1 - t0:.0f}s")
+
+
+if __name__ == "__main__":
+    main()
