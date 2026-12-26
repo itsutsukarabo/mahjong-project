@@ -38,6 +38,7 @@ from .probes.common import NAMES, policy, tile_index_of_action
 from .probes.pon import DAIMINKAN, HEAD, N, PASS, scene_of, yakuhai_kinds
 from .stage3 import KState, rule_ranks
 from .model import x_env_kw
+from .units import points_scale
 
 WIN = [i for i, h in enumerate(HEAD) if h in ("ron", "tsumo")]
 REACH = HEAD == "reach"
@@ -106,6 +107,8 @@ def cheap_wins(log_jsonl: str, rules: str, ov: str, last_discard: dict | None = 
 def measure(model, cfg: Config, games: int, seed: int, tables: int = 64, threads: int = 2, ref: dict | None = None) -> dict:
     e = cfg.env
     ov = e.overrides()
+    # G7：観測の点の欄は ÷ points_scale なので × points_scale で点に戻す（天鳳・雀魂は × 10000 のまま）
+    ps = points_scale(e.rules, ov)
     sched = [(g, mj_py.game_seed(seed, g), [False] * N) for g in range(games)]
     env = mj_py.VecEnv(rules=e.rules, num_tables=min(tables, games), seed=e.seed, threads=threads, reward=e.reward, max_events=e.max_events,
                        overrides=ov, schedule=sched, debug_obs=True, record_logs=True, **x_env_kw(cfg, model))
@@ -132,7 +135,7 @@ def measure(model, cfg: Config, games: int, seed: int, tables: int = 64, threads
             if ti is not None:
                 c = b["cand_x"][i][ti * CAND_PER_TILE:(ti + 1) * CAND_PER_TILE]
                 last[int(b["game_id"][i])][(int(b["kyoku_idx"][i]), seat)] = {
-                    "tenpai": bool(c[0] > 0.5), "dama": float(c[4]) * 10000, "riichi": float(c[5]) * 10000, "reach": bool(REACH[int(act)])}
+                    "tenpai": bool(c[0] > 0.5), "dama": float(c[4]) * ps, "riichi": float(c[5]) * ps, "reach": bool(REACH[int(act)])}
             kyokus.add((int(b["game_id"][i]), int(b["kyoku_idx"][i])))
             k = riichi_key(mask, b["kyoku_start_scores"][i], b["kyoku_start_info"][i], seat)
             hits = [(k, np.nonzero(REACH & mask)[0])] if k else []

@@ -30,9 +30,10 @@ import numpy as np
 from ..stage3 import rule_ranks
 from .common import REACH, load, mean_ci, policy, tile_index_of_action
 from ..model import x_env_kw
+from ..units import points_scale
 
 N = 3
-CAND_PER_TILE = 11  # mj_features::obs::CAND_PER_TILE（聴牌の印 0、ダマの点数 4、立直の点数 5。点数は 1 万で割った値）
+CAND_PER_TILE = 11  # mj_features::obs::CAND_PER_TILE（聴牌の印 0、ダマの点数 4、立直の点数 5。点数は ÷ points_scale〔天鳳・雀魂は 1 万、フィーバーは 100〕。units.points_scale）
 TIERS = ["below_mangan", "mangan", "haneman", "baiman", "sanbaiman", "yakuman", "unreachable"]
 LIMIT_TIER = {"none": "below_mangan", "mangan": "mangan", "haneman": "haneman", "baiman": "baiman", "sanbaiman": "sanbaiman",
               "yakuman": "yakuman", "kazoe_yakuman": "yakuman"}
@@ -324,6 +325,8 @@ def run(a) -> None:
     torch.set_num_threads(a.threads)
     cfg, model, upd, _ = load(Path(a.run), Path(a.ckpt), "cpu")
     e = cfg.env
+    # G7：観測の点の欄は ÷ points_scale（天鳳・雀魂は × 10000 のまま）
+    ps = points_scale(e.rules, e.overrides())
     sched = [(g, mj_py.game_seed(a.seed, g), [False] * N) for g in range(a.games)]
     env = mj_py.VecEnv(rules=e.rules, num_tables=a.tables, seed=e.seed, threads=a.threads, reward=e.reward, max_events=e.max_events,
                        overrides=e.overrides(), schedule=sched, record_logs=True, **x_env_kw(cfg, model))
@@ -352,7 +355,7 @@ def run(a) -> None:
                 continue
             c = b["cand_x"][i][ti * CAND_PER_TILE:(ti + 1) * CAND_PER_TILE]
             last[int(b["game_id"][i])][(int(b["kyoku_idx"][i]), int(b["seat"][i]))] = {
-                "tenpai": bool(c[0] > 0.5), "dama": float(c[4]) * 10000, "riichi": float(c[5]) * 10000, "reach": bool(REACH[int(act)])}
+                "tenpai": bool(c[0] > 0.5), "dama": float(c[4]) * ps, "riichi": float(c[5]) * ps, "reach": bool(REACH[int(act)])}
         b = env.step(b["decision_id"], acts.astype(np.int64))
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)

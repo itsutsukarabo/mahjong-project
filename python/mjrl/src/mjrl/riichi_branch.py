@@ -43,6 +43,7 @@ from .diagnose import load_any
 from .measure import W, Acts, wait_bucket
 from .model import dims_of, x_env_kw
 from .rollout import TENSOR_KEYS, forward, to_device
+from .units import mangan_line, points_scale
 
 VARIANTS = ("R", "D1", "D2")
 # 環境のスレッド数（0 は全部。学習と並べて回すときは少なくする）
@@ -96,6 +97,8 @@ def collect(model, cfg, games: int, seed: int, acts: Acts, layout, opponents: st
     to = off["table"]
     sched = [(i, mj_py.game_seed(seed, i), bots_for(i, opponents)) for i in range(games)]
     env = make_env(cfg, sched, debug=True)
+    # G7：ダマの打点の満貫の線はルールの points_scale から
+    ps = points_scale(cfg.env.rules, cfg.env.overrides())
     history: dict[int, list] = defaultdict(list)  # 対局 → [(キー, 行動)]（判断の順）
     states: list[dict] = []
     taken: set[tuple[int, int]] = set()
@@ -124,7 +127,7 @@ def collect(model, cfg, games: int, seed: int, acts: Acts, layout, opponents: st
                     "reach_action": r_act, "dahai_action": int(d_act), "digest": obs_digest(b, i),
                     "wait": float(an[i, k * W]), "dama_yaku": bool(an[i, k * W + 2] > 0),
                     "dama_points": float(an[i, k * W + 3]), "riichi_points": float(an[i, k * W + 4]),
-                    "dama_mangan": bool(an[i, k * W + 3] >= (12000 if oya else 8000)),
+                    "dama_mangan": bool(an[i, k * W + 3] >= mangan_line(ps, bool(oya))),
                     "turn": int(an[i, 213]), "oya": oya,
                     # P0（2026-12-26）：ダマのロンでちょうど 1 翻の待ちの残りと、その牌で立直するとフィーバーが発動するか（mj-py が足した列。古い mj_py にはない）
                     "dama_one_han": float(an[i, 218 + k]) if an.shape[1] > 218 else None,

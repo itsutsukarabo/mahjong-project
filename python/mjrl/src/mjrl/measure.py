@@ -23,6 +23,7 @@ from .diagnose import SLOT_KIND, load_any
 from .extreme_watch import kyoku_rates
 from .model import dims_of, x_env_kw
 from .rollout import TENSOR_KEYS, forward, to_device
+from .units import mangan_line, points_scale
 
 W = 5  # 牌の種類ごとの分析の数
 
@@ -66,6 +67,8 @@ def wait_bucket(r: float) -> str:
 
 def run(model, cfg, games: int, seed: int, bots: tuple[int, ...], acts: Acts, layout, dev: torch.device | None = None) -> dict:
     e = cfg.env
+    # G7（RECHECK_CORRECT_PLAN §8）：ダマの打点の満貫の線はルールの points_scale から（天鳳・雀魂は 8,000・12,000 のまま）
+    ps = points_scale(e.rules, e.overrides())
     sched = [(i, mj_py.game_seed(seed, i), [s in bots for s in range(3)]) for i in range(games)]
     env = mj_py.VecEnv(rules=e.rules, num_tables=min(256, games), seed=seed, threads=0, reward=e.reward, max_events=e.max_events,
                        overrides=e.overrides(), schedule=sched, debug_obs=True, record_logs=True, **x_env_kw(cfg, model))
@@ -112,7 +115,7 @@ def run(model, cfg, games: int, seed: int, bots: tuple[int, ...], acts: Acts, la
                 k = acts.tile_kind[best]
                 rem = an[i, k * W]
                 dama = "dama_yaku" if an[i, k * W + 2] > 0 else "no_dama_yaku"
-                mangan = "dama_mangan+" if an[i, k * W + 3] >= (12000 if oya[i] else 8000) else "dama_below_mangan"
+                mangan = "dama_mangan+" if an[i, k * W + 3] >= mangan_line(ps, bool(oya[i])) else "dama_below_mangan"
                 turn = "early" if an[i, 213] <= 8 else "late"
                 pr_r = float(p[reach].sum())
                 chose = bool(acts.is_reach[a[i]])
