@@ -4,8 +4,10 @@
 // 届くか：要素ごとに、送れる所（overflow が auto・scroll）だけを送って見えるようにし、画面の中にあって、その点の一番上がその要素であること。
 // 送れない所（#screen の overflow: hidden など）が送られたら、人は届かないので落とす。
 // 中身が一番多い形：友人戦の窓はテストがサーバーの役をして（routeWebSocket）、席 4・メンバー 12（サーバーに上限がない）・一覧 20 局（ROOM_GAMES_MAX）・
-// 成績のタブ 4 つ（GAME_FORMS の全部）・覚えた部屋 20（ROOM_KEEP_MAX）・名前 16 字（NAME_MAX）を送る
-import type { Page, WebSocketRoute } from "@playwright/test";
+// 成績のタブ 4 つ（GAME_FORMS の全部）・覚えた部屋 20（ROOM_KEEP_MAX）・名前 16 字（NAME_MAX）を送る。
+// 友人戦の対局の終わりの窓（成績の場所つき）は、エンジンで最後まで打った四麻の半荘を、サーバーの役が 1 つの update で送って開く
+import type { Page } from "@playwright/test";
+import { fakeServer, finishedYonma, LONG } from "./fake-room";
 import { expect, hang, test } from "./guard";
 import { onFailure, perform } from "./game-actions";
 
@@ -19,16 +21,6 @@ const SIZES = [
   [1280, 600],
   [1920, 1080],
 ] as const;
-const LONG = "とても長い名前のメンバーさん１２"; // 16 字
-const FORMS = [
-  ["tenhou-sanma", "single"],
-  ["tenhou-sanma", "hanchan"],
-  ["fever-sanma", "single"],
-  ["tenhou-yonma", "hanchan"],
-] as const;
-const ROOM = "ABCDEFGHJKLMNPQR";
-const KEY = "k".repeat(43);
-
 /** root の中の押せる要素が、すべて人に届くか。届かないものの説明を返す（空なら全部届く） */
 async function unreachable(page: Page, root: string): Promise<string[]> {
   return page.evaluate((sel) => {
@@ -70,38 +62,6 @@ async function unreachable(page: Page, root: string): Promise<string[]> {
     }
     return bad;
   }, root);
-}
-
-/** テストがサーバーの役をする：hello に答え、部屋を作る・入るに entered・room を返し、stats に成績を返す */
-async function fakeServer(page: Page): Promise<{ ws: () => WebSocketRoute }> {
-  let route: WebSocketRoute | null = null;
-  const members = Array.from({ length: 12 }, (_, i) => ({ member: i, name: i === 0 ? "あなた" : `${LONG.slice(0, 14)}${String(i).padStart(2, "0")}`, connected: i % 3 !== 2 }));
-  const seats = [
-    { seat: 0, kind: "human", member: 0, name: "あなた", connected: true, standin: false },
-    { seat: 1, kind: "human", member: 1, name: members[1]!.name, connected: true, standin: false },
-    { seat: 2, kind: "ai", member: null, name: null, connected: true, standin: false },
-    { seat: 3, kind: "open", member: null, name: null, connected: false, standin: false },
-  ];
-  const games = Array.from({ length: 20 }, (_, i) => ({ game_id: `g${String(i).padStart(4, "0")}-0123456789abcdef`, rules: FORMS[i % 4]![0], length: FORMS[i % 4]![1], ended_at: new Date(Date.UTC(2026, 11, 26, 3, i)).toISOString(), end: i % 5 === 4 ? "stopped" : "finished", log: i % 7 !== 6 }));
-  const room = { type: "room", code: ROOM, host: 0, members, seats, state: "waiting", games, rules: "tenhou-yonma", length: "hanchan", time: { enabled: true, per_action: 5, reserve: 10 } };
-  const tabs = FORMS.map(([rules, length]) => ({
-    rules,
-    length,
-    rows: members.map((m) => ({ member: m.member, name: m.name, games: 120, ranks: Array.from({ length: rules === "tenhou-yonma" ? 4 : 3 }, () => 30), mean_rank: 2.5, mean_score: -12345.5, total_score: -1481460, standin_games: 3 })),
-  }));
-  await page.routeWebSocket(/\/ws$/, (ws) => {
-    route = ws;
-    ws.onMessage((raw) => {
-      const m = JSON.parse(String(raw)) as { type: string; protocol?: number; screen?: string };
-      if (m.type === "hello") ws.send(JSON.stringify({ type: "hello", protocol: m.protocol, screen: m.screen, models: [] }));
-      else if (m.type === "create" || m.type === "enter" || m.type === "rejoin") {
-        ws.send(JSON.stringify({ type: "entered", room: ROOM, member: 0, member_key: KEY }));
-        ws.send(JSON.stringify({ type: "seated", seat: 0, seat_key: KEY }));
-        ws.send(JSON.stringify(room));
-      } else if (m.type === "stats") ws.send(JSON.stringify({ type: "stats", tabs }));
-    });
-  });
-  return { ws: () => route! };
 }
 
 /** 覚えた部屋を 20（ROOM_KEEP_MAX） */
@@ -214,6 +174,23 @@ for (const [w, h] of SIZES) {
       expect(await unreachable(page, root)).toEqual([]);
     });
   }
+
+  test(`${w}×${h}: the end of a game in a room (its stats with the most rows and the longest names) can be reached and pressed`, async ({ page }) => {
+    await page.setViewportSize({ width: w, height: h });
+    const s = await fakeServer(page);
+    await title(page, "&online=1");
+    await page.locator("#titleOnline").click();
+    await page.locator("#onName").fill("あなた");
+    await page.locator("#onCreate").click();
+    await expect(page.locator("#lobbyStats [role=tab]")).toHaveCount(4);
+    s.ws().send(JSON.stringify({ type: "started", seat: 0, rules: "tenhou-yonma", length: "hanchan", time: null }));
+    s.ws().send(JSON.stringify({ type: "update", ...finishedYonma() }));
+    await expect(page.locator("#table [data-part=game-end] #endStats")).toBeVisible();
+    // 対局の終わりの成績は、今の対局のルールと形のタブだけ（main.ts の paintStats の only）。行は 12 人、名前は 16 字
+    await expect(page.locator("#endStats [role=tab]")).toHaveText(["天鳳四麻・半荘"]);
+    await expect(page.locator("#endStats .stats-table tbody tr")).toHaveCount(12);
+    expect(await unreachable(page, "#screen")).toEqual([]);
+  });
 
   test(`${w}×${h}: the windows on the table (results of wins and draws, the end of the game) of a tenhou-yonma hanchan`, async ({ page }) => {
     test.setTimeout(hang(300_000));
