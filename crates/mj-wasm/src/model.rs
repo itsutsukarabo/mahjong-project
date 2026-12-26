@@ -701,6 +701,24 @@ mod tests {
         assert_eq!(check_manifest("{")["ok"], false);
     }
 
+    /// 学習したモデルはどれも三麻なので、天鳳四麻（4 人）の対局には使えない（相手は RuleBot だけ：YONMA_PLAN §2.4）
+    #[test]
+    fn a_sanma_model_does_not_fit_a_yonma_game() {
+        let m = sample_manifest().to_string();
+        for length in [crate::game::Length::Hanchan, crate::game::Length::Single] {
+            let yonma = crate::game::Preset::Yonma.rules(length).unwrap();
+            let c = check_manifest_rules(&m, &yonma);
+            assert_eq!(c["ok"], false, "{c}");
+            assert!(
+                c["problems"][0]
+                    .as_str()
+                    .unwrap()
+                    .contains("table.num_players"),
+                "{c}"
+            );
+        }
+    }
+
     /// 打ち方に効く項目だけを比べる（MODEL_CHECK_PLAN §4 の 4）：持ち時間を変えても選べ、効く項目が違えばキーの名前が理由に出る
     #[test]
     fn only_rules_that_affect_play_decide_whether_a_model_fits() {

@@ -61,11 +61,14 @@ pub fn game_rules_for(length: Length) -> Rules {
 }
 
 /// 対局のルールのプリセット（GAME_PROTOCOL §2 の `config.rules`）。名前はプリセットの `meta.id`。
-/// ただし `tenhou-sanma` は、当面は凍結の `tenhou-sanma-v1` の値で打つ（`game_rules_for`。やり取りの名前は変えない）
+/// ただし `tenhou-sanma` は、当面は凍結の `tenhou-sanma-v1` の値で打つ（`game_rules_for`。やり取りの名前は変えない）。
+/// `tenhou-yonma` は天鳳の段位戦 4 人打ち（`rules/tenhou-yonma.toml`、YONMA_PLAN。半荘はプリセットのまま、1 局戦は長さだけ替える。
+/// 対戦の画面に出す形は画面の側の表で決める：GAME_PROTOCOL §2）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Preset {
     Tenhou,
     Fever,
+    Yonma,
 }
 
 impl Preset {
@@ -73,7 +76,10 @@ impl Preset {
         match s {
             "tenhou-sanma" => Ok(Preset::Tenhou),
             "fever-sanma" => Ok(Preset::Fever),
-            _ => Err(format!("rules {s:?} is not tenhou-sanma or fever-sanma")),
+            "tenhou-yonma" => Ok(Preset::Yonma),
+            _ => Err(format!(
+                "rules {s:?} is not tenhou-sanma, fever-sanma or tenhou-yonma"
+            )),
         }
     }
 
@@ -85,11 +91,22 @@ impl Preset {
             (Preset::Fever, Length::Hanchan) => {
                 Err("rules fever-sanma has only the single length".into())
             }
+            (Preset::Yonma, Length::Hanchan) => Ok(presets::tenhou_yonma()),
+            (Preset::Yonma, Length::Single) => Ok(presets::with(&presets::tenhou_yonma(), SINGLE)),
         }
     }
 }
 
 const SINGLE: &str = "[table]\nlength = 'single'";
+
+/// ルールの卓の形（`rules_shape` の中身）：人数・チーがあるか・北抜きがあるか
+pub fn rules_shape(r: &Rules) -> Value {
+    json!({
+        "num_players": r.table.num_players,
+        "chi": r.calls.chi,
+        "kita": r.kita.mode != mj_core::rules::KitaMode::None,
+    })
+}
 
 /// 対局を始めるときの設定（GAME_PROTOCOL §3 の `start`）。種と塩は画面の側が `crypto.getRandomValues` で作って渡す
 #[derive(Debug, Clone)]
@@ -1333,6 +1350,153 @@ mod tests {
         assert!(s.finished_log().is_err());
         play(&mut s, &mut chooser(3));
         assert!(s.finished_log().is_ok());
+    }
+
+    /// 天鳳四麻（`tenhou-yonma`、YONMA_PLAN）：半荘はプリセットのまま・1 局戦は長さだけ替える。卓の形（`rules_shape`）は人数・チー・北抜きを
+    /// ルールの値から出す（三麻の 2 つは前と同じ 3 人・チーなし・北抜きあり）。名前は 4 つ要る
+    #[test]
+    fn tenhou_yonma_is_the_four_player_preset_and_its_shape_comes_from_the_rules() {
+        assert_eq!(Preset::parse("tenhou-yonma").unwrap(), Preset::Yonma);
+        assert!(Preset::parse("tenhou-yonma-x").is_err());
+        assert_eq!(
+            Preset::Yonma.rules(Length::Hanchan).unwrap(),
+            presets::tenhou_yonma()
+        );
+        assert_eq!(
+            Preset::Yonma.rules(Length::Single).unwrap(),
+            presets::with(&presets::tenhou_yonma(), SINGLE)
+        );
+        let shape = |p: Preset, l: Length| rules_shape(&p.rules(l).unwrap());
+        assert_eq!(
+            shape(Preset::Yonma, Length::Hanchan),
+            json!({"num_players": 4, "chi": true, "kita": false})
+        );
+        for (p, l) in [
+            (Preset::Tenhou, Length::Single),
+            (Preset::Tenhou, Length::Hanchan),
+            (Preset::Fever, Length::Single),
+        ] {
+            assert_eq!(
+                shape(p, l),
+                json!({"num_players": 3, "chi": false, "kita": true}),
+                "{p:?} {l:?}"
+            );
+        }
+        let four = Config {
+            rules: Preset::Yonma,
+            length: Length::Hanchan,
+            ..cfg(1, 0)
+        };
+        assert_eq!(
+            Session::new(four.clone()).err().unwrap(),
+            "players must have 4 names"
+        );
+        assert!(
+            Session::new(Config {
+                human_seat: 4,
+                players: vec!["a".into(); 4],
+                ..four.clone()
+            })
+            .is_err()
+        );
+        assert!(
+            Session::new(Config {
+                human_seat: 3,
+                players: vec!["a".into(); 4],
+                ..four
+            })
+            .is_ok()
+        );
+    }
+
+    /// 天鳳四麻の半荘を、人の席（4 つのどれか）と RuleBot 3 人で最後まで打つ：人にチーの選択肢が出て、選ぶと牌譜にチーが残る。
+    /// 終局は 4 人の点・着順・精算（ウマ・オカの合計は 0）
+    #[test]
+    fn a_tenhou_yonma_hanchan_plays_to_the_end_with_chi_for_the_human() {
+        let mut chis = 0;
+        let mut offered = 0;
+        for seed in 1..=4u64 {
+            let human = (seed % 4) as u8;
+            let players = (0..4)
+                .map(|i| {
+                    if i == human {
+                        "you".into()
+                    } else {
+                        "RuleBot".into()
+                    }
+                })
+                .collect();
+            let mut s = Session::new(Config {
+                rules: Preset::Yonma,
+                length: Length::Hanchan,
+                players,
+                ..cfg(seed, human)
+            })
+            .unwrap();
+            let mut pick = chooser(seed);
+            let mut guard = 0;
+            while !s.is_over() {
+                guard += 1;
+                assert!(guard < 20_000, "seed {seed}: the game did not end");
+                let p = s.pending();
+                let mut acts = Vec::new();
+                if let Some(ch) = &p.human {
+                    // チーがあれば選ぶ（ないときは、和了とポン・カンを選ばない、でたらめな手）
+                    let a = match ch.iter().find(|c| c.starts_with("chi:")) {
+                        Some(c) => (offered += 1, c.clone()).1,
+                        None => {
+                            let quiet: Vec<String> = ch
+                                .iter()
+                                .filter(|c| !c.starts_with("pon:") && !c.contains("kan"))
+                                .cloned()
+                                .collect();
+                            pick(if quiet.is_empty() { ch } else { &quiet })
+                        }
+                    };
+                    acts.push((human, a));
+                }
+                for (seat, _) in &p.bots {
+                    acts.push((*seat, s.rulebot(*seat).unwrap()));
+                }
+                s.act(&acts).unwrap();
+            }
+            let log = s.finished_log().unwrap();
+            let lines: Vec<Value> = log
+                .lines()
+                .map(|l| serde_json::from_str(l).unwrap())
+                .collect();
+            assert_eq!(lines[0]["rules"]["table"]["num_players"], 4);
+            chis += lines
+                .iter()
+                .filter(|e| e["type"] == "chi" && e["actor"] == human)
+                .count();
+            let end = lines.last().unwrap();
+            assert_eq!(end["type"], "game_end");
+            assert_eq!(end["scores"].as_array().unwrap().len(), 4, "seed {seed}");
+            let mut ranks: Vec<u64> = end["ranks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| r.as_u64().unwrap())
+                .collect();
+            ranks.sort();
+            assert_eq!(ranks, [1, 2, 3, 4], "seed {seed}");
+            let settled: Vec<f64> = end["settlement"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|x| x.as_f64().unwrap())
+                .collect();
+            assert_eq!(settled.len(), 4, "seed {seed}");
+            assert!(
+                settled.iter().sum::<f64>().abs() < 1e-6,
+                "seed {seed}: settlement {settled:?}"
+            );
+        }
+        assert!(
+            offered > 0 && chis == offered,
+            "chi offered {offered}, made {chis}"
+        );
     }
 
     /// 天鳳三麻の対局は、当面は凍結の `tenhou-sanma-v1`（直す前の本場 ロン 1000・ツモ 1 人 500 など）で打つ。

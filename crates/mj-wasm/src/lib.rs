@@ -375,6 +375,13 @@ pub fn model_check(
     Ok(model::check_manifest_rules(manifest_json, &r).to_string())
 }
 
+/// そのルールの卓の形（GAME_PROTOCOL §2）：`{num_players, chi, kita}`（人数・チーがあるか・北抜きがあるか）。
+/// 画面と対戦のサーバーは、席の数・チーのキー・北抜きのボタンをこの値で決める（人数をコードに書かない）
+#[wasm_bindgen]
+pub fn rules_shape(length: &str, rules: Option<String>) -> Result<String, JsError> {
+    Ok(game::rules_shape(&rules_of(length, rules)?).to_string())
+}
+
 /// そのルールの持ち時間（`rules.time` の JSON。相手を選ぶ窓の「ルールのまま」の値を画面に書かないため）
 #[wasm_bindgen]
 pub fn rules_time(length: &str, rules: Option<String>) -> Result<String, JsError> {
