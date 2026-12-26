@@ -382,8 +382,10 @@
       body[data-layout="fixed"] #idle { gap: 0.35rem; padding: 0 0.35rem; font-size: max(0.62rem, var(--mj-min-font, 0px)); line-height: 1.3; white-space: nowrap; }
       body[data-layout="fixed"] #idle small { font-size: max(0.56rem, var(--mj-min-font, 0px)); }
       /* 1 列の幅は中身で決める（「12,345 386時間前」を切らない。12px の下限で字が大きくなったため、2026-12-16） */
-      body[data-layout="fixed"] #status { display: flex; flex-wrap: wrap; gap: 0.2rem; }
-      body[data-layout="fixed"] .stat { flex: 1 1 25%; box-sizing: border-box; white-space: nowrap; } /* 25% と間：4 つは並ばない（いつも 3 つずつ 2 行） */
+      /* 3 列の格子（いつも 3 つずつ 2 行）。見出しが長い（run が 2 つで「フィーバーの② の更新の回数」）ときは欄の中で折り返し、欄を広げない（2026-12-26 オーナー。前は折り返しの flex で 3 行になり、グラフが下で切れた） */
+      body[data-layout="fixed"] #status { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.2rem; }
+      body[data-layout="fixed"] .stat { min-width: 0; box-sizing: border-box; white-space: nowrap; }
+      body[data-layout="fixed"] .stat .k { white-space: normal; overflow-wrap: anywhere; }
       body[data-layout="fixed"] .stat { padding: 0.12rem 0.25rem; }
       body[data-layout="fixed"] .stat .v { font-size: max(0.76rem, var(--mj-min-font, 0px)); }
       body[data-layout="fixed"] .stat .v small { font-size: max(0.52rem, var(--mj-min-font, 0px)); margin-left: 0.15rem; }

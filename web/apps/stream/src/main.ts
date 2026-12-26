@@ -494,7 +494,8 @@ function drawStatus(): void {
   const names = state.runs.map((r) => r.name).filter((x): x is string => !!x);
   $("runName").textContent = names.length > 0 ? `実験 ${names.join(" → ")}` : "";
   // 更新の回数：実験ごとに 0 から数え直すので、今の段の回数と通算を分ける（実験が1つなら今までどおり）
-  $("sUpdateK").textContent = multi() ? `${stageName} の更新の回数` : "更新の回数";
+  // 決まった配置では「更新の回数」だけ（段の名前は札に出ている。長い名前で状態の欄が高くなり、グラフが下で切れた。2026-12-26 オーナー：案 i）
+  $("sUpdateK").textContent = multi() && !FIXED ? `${stageName} の更新の回数` : "更新の回数";
   const n = last ? last.update : 0;
   $("sUpdate").innerHTML = lastAny
     ? `${n.toLocaleString("ja-JP")}<small>${multi() && !fx ? `通算 ${T.totalUpdates.toLocaleString("ja-JP")} 回・` : ""}${since(lastAny.time)}</small>`

@@ -303,3 +303,79 @@ for (const [name, query, root, min] of [
     expect(errors).toEqual([]);
   });
 }
+
+// run が 2 つで段の名前が長い（「フィーバーの②」、2026-12-26 の 5180）：決まった配置の右の欄で、状態の欄が 3 行になり、3 つ目のグラフ（立直率）が
+// 目盛りの字ごと下で切れていた。状態の欄を 3 列の格子にし、決まった配置では 1 つ目の見出しを「更新の回数」だけにした（オーナー 2026-12-26：案 i）。
+// 今の形の配置（決まった配置でない方）は前と同じ「フィーバーの② の更新の回数」
+test.describe("two runs with the long stage name フィーバーの②", () => {
+  let runs: string[] = [];
+  let srv: ChildProcess | null = null;
+  let url = "";
+  test.beforeAll(async ({}, info) => {
+    if (info.project.name !== "stream") return;
+    const fdist = join(app, `dist-test-cut-${info.workerIndex}`); // 上の beforeAll が作ったもの
+    const stage = (i: number, st: string, name: string) => JSON.stringify({ ...JSON.parse(stats(i)), stage: st, stage_name: name });
+    const mk = (name: string, st: string, sname: string, from: number) => {
+      const d = mkdtempSync(join(tmpdir(), "mj-stream-cut2-"));
+      writeFileSync(join(d, "config.json"), JSON.stringify({ name, env: { rules: "fever-sanma" }, reward: { score_scale: 20 } }));
+      writeFileSync(join(d, "stats.jsonl"), Array.from({ length: N / 2 }, (_, i) => stage(from + i, st, sname)).join(NL) + NL);
+      return d;
+    };
+    runs = [mk("fever1", "f1", "フィーバーの①", 1), mk("fever2", "f2", "フィーバーの②", N / 2 + 1)];
+    const [u, name] = ["u0000323", "mjpy-9090-790843493151.greedy"];
+    mkdirSync(join(runs[1]!, "samples", u), { recursive: true });
+    for (const k of ["mjlog", "annot"]) copyFileSync(join(here, "logs", `fever2-points.${k}.jsonl`), join(runs[1]!, "samples", u, `${name}.${k}.jsonl`));
+    const port = testPort(7560, info.workerIndex);
+    url = `http://127.0.0.1:${port}`;
+    srv = spawn(process.execPath, [join(app, "server", "main.ts"), "--gen", "none", "--run", runs[0]!, "--run", runs[1]!, "--port", String(port), "--poll", "150", "--dist", fdist], { stdio: ["ignore", "pipe", "pipe"] });
+    await new Promise<void>((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error("server did not start")), 20_000);
+      srv!.stdout!.on("data", (b: Buffer) => {
+        if (String(b).includes("stream: http")) {
+          clearTimeout(t);
+          resolve();
+        }
+      });
+      srv!.on("exit", (c) => reject(new Error(`server exited ${c}`)));
+    });
+  });
+  test.afterAll(() => {
+    srv?.kill();
+    for (const d of runs) rmSync(d, { recursive: true, force: true });
+  });
+  for (const [label, query, key] of [["the fixed layout", "&layout=fixed", "更新の回数"], ["the current layout", "", "フィーバーの② の更新の回数"]] as const) {
+    test(`${label}: the status has two rows, its first label is ${key}, and the last chart is inside the panel with its tick labels`, async ({ page }) => {
+      const errors: string[] = [];
+      page.on("pageerror", (e) => errors.push(String(e)));
+      await page.setViewportSize({ width: 1920, height: 1080 });
+      await page.clock.setFixedTime(new Date((T0 + N * 3000 + 3600) * 1000));
+      await page.goto(`${url}/?x=1${query}&bgm=0&se=0&speed=100000&hold=100000&anim=0&page=charts`);
+      const id = "u0000323/mjpy-9090-790843493151.greedy";
+      await expect.poll(() => page.evaluate(() => window.__stream.current()), { timeout: 30_000 }).not.toBeNull();
+      await page.evaluate((i) => window.__stream.pick(i), id);
+      await expect.poll(() => page.evaluate(() => window.__stream.current())).toBe(id);
+      await expect(page.locator("body")).toHaveAttribute("data-stats", String(N), { timeout: 30_000 });
+      await page.evaluate(async () => {
+        await document.fonts.ready;
+      });
+      // 卓が描けて、決まった配置なら右の欄が卓の右に置かれてから測る
+      if (query) await expect.poll(() => page.evaluate(() => document.getElementById("panel")!.getBoundingClientRect().left)).toBeGreaterThan(1500);
+      await expect(page.locator("#sUpdateK")).toHaveText(key);
+      const m = await page.evaluate(() => {
+        const panel = document.getElementById("panel")!.getBoundingClientRect();
+        const rows = new Set([...document.querySelectorAll("#status .stat")].map((e) => Math.round(e.getBoundingClientRect().top))).size;
+        const svgs = [...document.querySelectorAll<SVGSVGElement>("#panel svg")].filter((e) => e.getBoundingClientRect().height > 0);
+        const last = svgs.at(-1)!;
+        // 目盛りの字まで含めた下の端
+        const bottom = Math.max(last.getBoundingClientRect().bottom, ...[...last.querySelectorAll("text")].map((t) => t.getBoundingClientRect().bottom));
+        return { rows, charts: svgs.length, bottom, panelBottom: Math.min(panel.bottom, innerHeight) };
+      });
+      expect(m.rows).toBe(2);
+      expect(m.charts).toBeGreaterThanOrEqual(3);
+      expect(m.bottom, JSON.stringify(m)).toBeLessThanOrEqual(m.panelBottom + 0.5);
+      const x = await look(page, "#panel", query ? 12 : 0);
+      expect([...x.small, ...x.cut]).toEqual([]);
+      expect(errors).toEqual([]);
+    });
+  }
+});
