@@ -4,16 +4,14 @@
 #       （T4 の「」の文は rules/tenhou-sanma.toml の注と同じ引用。2026-12-26 にも読んだ）
 # 雀荘戦の節は「段位戦と異なる部分のみ」なので、そこにだけある規則（祝儀・切り上げ満貫など）は段位戦にはないと読んだ。
 # マニュアルに書かれていない値は、オーナーの答え（2026-12-26、YONMA_PLAN §6 の Q-Y1〜Q-Y3：喰赤・本場 300/100・聴牌料 3000・
-# 天鳳三麻と同じ値）。meta.provisional に残るのは、根拠が分からない大明槓の責任払い（Q-Y4）だけ。
+# 天鳳三麻と同じ値）と、大明槓の嶺上開花の責任払いはなし（Q-Y4）。仮の値（meta.provisional）はない。
 # 項目ごとの出典と根拠は YONMA_PLAN §3。項目の意味は docs/spec/RULES_CATALOG.md。全項目に値を書く（D-025）。
 # 天鳳の牌譜・データは参照していない（ルール説明のページのみ）。
 
 [meta]
 id = "tenhou-yonma"
 name = "天鳳四麻相当（段位戦4人打ち）"
-provisional = [
-  "calls.daiminkan_rinshan_pao",
-]
+provisional = []
 
 [table]
 num_players = 4                          # 4人打ち
@@ -79,7 +77,7 @@ kan_on_haitei = false                    # 本PJ（今の動作のまま。2026-
 max_ron = 2                              # T4「ダブロンあり」（三家和了は途中流局 draws.all_ron）
 multi_ron_deposit = "upstream"           # 「積み棒/供託は上家取り」
 furiten_on_yakuless_pass = true          # オーナー 2026-12-26（Q-Y3：天鳳三麻と同じ値）
-daiminkan_rinshan_pao = false            # 仮（天鳳の説明で確かめられない。オーナー 2026-12-26、YONMA_PLAN Q-Y4）
+daiminkan_rinshan_pao = false            # オーナー 2026-12-26（Q-Y4）：大明槓の後の嶺上開花はふつうのツモの払い
 
 [riichi]
 min_points = 1000                        # 「リーチ宣言は得点が1000点以上でツモ巡がある場合に可能」

@@ -1695,7 +1695,7 @@ pub mod presets {
     pub const MJSOUL_SANMA_V1: &str = include_str!("../../../rules/mjsoul-sanma-v1.toml");
     /// フィーバー三麻（1 局戦。段 F1-4 の終わりに置いた、D-162）
     pub const FEVER_SANMA: &str = include_str!("../../../rules/fever-sanma.toml");
-    /// 天鳳四麻相当（段位戦 4 人打ち・東南戦。下書き：答えを待つ値は `meta.provisional`。YONMA_PLAN、2026-12-26）
+    /// 天鳳四麻相当（段位戦 4 人打ち・東南戦。値はオーナーの答え〔2026-12-26、YONMA_PLAN §6.1〕で、仮の値はない）
     pub const TENHOU_YONMA: &str = include_str!("../../../rules/tenhou-yonma.toml");
     /// テスト専用の四麻（majiang-core との差分テストに合わせた値）
     pub const TEST_YONMA: &str = include_str!("../../../fixtures/rules/test-yonma.toml");
@@ -1812,11 +1812,11 @@ mod tests {
     }
 
     #[test]
-    fn tenhou_yonma_preset_is_four_players_with_the_open_questions_marked() {
-        // YONMA_PLAN §3・§6：Q-Y1〜Q-Y3 はオーナーが答えた（2026-12-26）。根拠が分からない Q-Y4 の値だけが provisional
+    fn tenhou_yonma_preset_is_four_players_with_no_provisional_values() {
+        // YONMA_PLAN §3・§6.1：Q-Y1〜Q-Y4 はオーナーが答えた（2026-12-26）。仮の値はない
         let p = PresetFile::parse(TENHOU_YONMA).unwrap();
         assert_eq!(p.meta.id, "tenhou-yonma");
-        assert_eq!(p.meta.provisional, vec!["calls.daiminkan_rinshan_pao"]);
+        assert!(p.meta.provisional.is_empty());
         let r = tenhou_yonma();
         assert_eq!(r, by_name("tenhou-yonma").unwrap());
         assert_eq!(r.table.num_players, 4);
