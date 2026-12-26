@@ -129,6 +129,15 @@ LEN_BUCKET = 16
 BRANCH_CHUNK = 4096
 
 
+def branch_probs(m: MjModel, t: dict[str, torch.Tensor], oi: np.ndarray, bf16: bool, dev: torch.device, chunk: int) -> np.ndarray:
+    """枝分かれの卓の行 oi を chunk 行ずつ推論し、方策の確率をつなぐ（行の順は oi のまま）。
+    RECHECK_CORRECT_PLAN §3.3（オーナー 2026-12-26）：集めの GPU の最大はこの推論 1 回の活性（u0 で 4,096 行・長さ 140 の 1 回が 4,680 MiB）。
+    chunk は recheck.branch_chunk（0 なら BRANCH_CHUNK）"""
+    return np.concatenate([
+        torch.softmax(forward(m, take(t, torch.from_numpy(oi[s:s + chunk]).to(dev)), bf16, critic=False).logits.float(), -1).cpu().numpy()
+        for s in range(0, len(oi), chunk)])
+
+
 def infer_spans(n: int, chunk: int) -> list[tuple[int, int]]:
     """案 2（ppo.infer_chunk）：n 行を chunk 行ずつの区間に。chunk が 0 か n 以下なら [(0, n)]（区切らない）"""
     if chunk <= 0 or n <= chunk:
@@ -439,10 +448,7 @@ class Collector:
                 for v in np.unique(who[bi]) if len(bi) else ():
                     oi = bi[who[bi] == v]
                     m = model if int(v) == LATEST else opponents[int(v)]
-                    pr = np.concatenate([
-                        torch.softmax(forward(m, take(t, torch.from_numpy(oi[s:s + BRANCH_CHUNK]).to(self.dev)), cfg.ppo.bf16, critic=False)
-                                      .logits.float(), -1).cpu().numpy()
-                        for s in range(0, len(oi), BRANCH_CHUNK)])
+                    pr = branch_probs(m, t, oi, cfg.ppo.bf16, self.dev, cfg.recheck.branch_chunk or BRANCH_CHUNK)
                     actions[oi] = self.recheck.branch_actions(b, oi, pr)
                 # 抜き取り（枝分かれの卓は step の前に作る：判断ポイントが待っている間だけ複製できる）
                 if self.recheck is not None and len(li):
