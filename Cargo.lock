@@ -242,6 +242,7 @@ version = "0.1.0"
 dependencies = [
  "getrandom",
  "hex",
+ "mj-bots",
  "mj-core",
  "rand_chacha",
  "rand_core",

@@ -23,6 +23,7 @@ getrandom = { workspace = true, optional = true }
 ts-rs = { workspace = true, optional = true }
 
 [dev-dependencies]
+mj-bots.workspace = true
 toml.workspace = true
 rand_chacha.workspace = true
 rand_core.workspace = true
