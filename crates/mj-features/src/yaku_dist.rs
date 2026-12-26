@@ -1067,6 +1067,19 @@ impl<'a> YakuDist<'a> {
         if let Some(v) = self.over_views(Self::yakuman) {
             return v;
         }
+        self.yakuman_of(true)
+    }
+
+    /// 四暗刻を除いた役満のまとめ（フィーバーの打点の見込みで、四暗刻だけで届く手〔`yakuman.suuankou_han` 翻〕とほかの役満
+    /// 〔`yakuman.han_value` 翻〕を分ける。オーナー 2026-12-26）
+    pub fn yakuman_but_suuankou(&self) -> i32 {
+        if let Some(v) = self.over_views(Self::yakuman_but_suuankou) {
+            return v;
+        }
+        self.yakuman_of(false)
+    }
+
+    fn yakuman_of(&self, suuankou: bool) -> i32 {
         let ex = self.exists();
         let free = Spec::new(ex);
         let mut best = INF;
@@ -1075,7 +1088,7 @@ impl<'a> YakuDist<'a> {
             best = best.min(self.honor_forced(&DRAGONS, None, &free, best));
         }
         // 四暗刻（副露は暗槓だけ）
-        if self.menzen {
+        if suuankou && self.menzen {
             best = best.min(self.run(&Spec::new(ex).no_seq()));
         }
         // 小四喜・大四喜

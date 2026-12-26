@@ -141,6 +141,13 @@ fn est_family_has(f: usize, y: Yaku) -> bool {
 fn check(rules: Rules, games: u64, leak_every: usize) -> (usize, usize, usize, usize) {
     let bot = RuleBot::new(&rules);
     let obs = Observer::new(&rules);
+    // フィーバー（han_linear）：1 翻の昇格とリーチのみの出和了の役満を外したルールの観測（局はもとのルールのまま）。
+    // 見込みの下限の確かめは、こちらの見込み（昇格の前の翻）で例外なしに行い、もとの見込みとの違いは昇格・役満の所だけと確かめる（オーナー 2026-12-26）
+    let linear = rules.points.scoring == mj_core::rules::Scoring::HanLinear;
+    let mut plain_rules = rules.clone();
+    plain_rules.points.one_han_promote_to = 0;
+    plain_rules.yaku.riichi_only_ron_yakuman = false;
+    let plain = Observer::new(&plain_rules);
     let reward = RewardInput::default();
     let wide = is_wide(&rules);
     let per = obs.tile_x3_per();
@@ -152,10 +159,12 @@ fn check(rules: Rules, games: u64, leak_every: usize) -> (usize, usize, usize, u
     let (mut kans, mut kan_waits_nonzero) = (0, 0);
     // 6：ロン・ツモの判断の見込み（局の始めの行・判断の時の行の数・席・ツモか・見込みのその道の段 19）と、段の差（本物 − 見込み）の数え
     let est_at = 13 + mj_features::obs::YAKU3;
-    let mut rons: Vec<(Event, usize, u8, bool, Vec<f32>)> = Vec::new();
+    // （局の始め、判断の時の行の数、席、ツモか、見込み、昇格を外したルールの見込み）
+    #[allow(clippy::type_complexity)]
+    let mut rons: Vec<(Event, usize, u8, bool, Vec<f32>, Vec<f32>)> = Vec::new();
     let (mut est_checked, mut est_zero, mut est_diff) = (0usize, 0usize, [0usize; 10]);
     let mut est_tsumo = 0usize;
-    let mut est_nonmono = 0usize;
+    let (mut est_nonmono, mut est_changed) = (0usize, 0usize);
     // 逆転条件の始まり（state_x3 の後ろの 45）
     let rev_at = STATE_X3 - REV3;
     // 7：事実の欄（§J.10）の始まりと、値が 1 の場面の数（流し満貫 3・第 1 巡・一発・海底）。海底の確かめの記録
@@ -321,16 +330,26 @@ fn check(rules: Rules, games: u64, leak_every: usize) -> (usize, usize, usize, u
                 } else {
                     assert!(est.iter().all(|&x| (0.0..=1.0).contains(&x)));
                 }
+                let plain_est = (linear
+                    && (d.choices.contains(&Action::Ron) || d.choices.contains(&Action::Tsumo)))
+                .then(|| {
+                    let (_, xp) = plain.observe_with_x3(events, d.seat, &d.choices, &reward);
+                    xp.state_x[est_at..est_at + EST3].to_vec()
+                });
                 for (tsumo, way) in [(false, Action::Ron), (true, Action::Tsumo)] {
                     if d.choices.contains(&way) {
+                        let col = |e: &[f32]| -> Vec<f32> {
+                            (0..YAKU_FAMILIES)
+                                .map(|f| e[2 * f + usize::from(tsumo)])
+                                .collect()
+                        };
                         rons.push((
                             events[0].clone(),
                             events.len(),
                             d.seat,
                             tsumo,
-                            (0..YAKU_FAMILIES)
-                                .map(|f| est[2 * f + usize::from(tsumo)])
-                                .collect(),
+                            col(est),
+                            plain_est.as_deref().map(col).unwrap_or_default(),
                         ));
                     }
                 }
@@ -393,7 +412,19 @@ fn check(rules: Rules, games: u64, leak_every: usize) -> (usize, usize, usize, u
                     let (_, xh) = obs.observe_with_x3(&hidden, d.seat, &d.choices, &reward);
                     assert_eq!(x3, xh, "leak at game {seed}");
                 }
-                acts.push((d.seat, bot.choose(k, d)));
+                let mut a = bot.choose(k, d);
+                // フィーバーの奇数の対局は立直しない（同じ牌のダマにする）：フィーバー立直の後の和了はエンジンが自動で行い判断が出ないので、
+                // ロン・ツモの判断の見込み（6）を確かめる場面を作る（オーナー 2026-12-26。偶数の対局は RuleBot のまま）
+                if linear
+                    && seed % 2 == 1
+                    && let Action::Reach { tile, tsumogiri } = a
+                {
+                    let dama = Action::Dahai { tile, tsumogiri };
+                    if d.choices.contains(&dama) {
+                        a = dama;
+                    }
+                }
+                acts.push((d.seat, a));
             }
             g.step(&acts).expect("legal");
         }
@@ -437,7 +468,7 @@ fn check(rules: Rules, games: u64, leak_every: usize) -> (usize, usize, usize, u
         haitei.clear();
         // 6：ロンした判断の見込みと、牌譜の和了
         for ev in g.kyokus() {
-            for (start, len, seat, tsumo, est) in rons.iter() {
+            for (start, len, seat, tsumo, est, plain_est) in rons.iter() {
                 if ev.first() != Some(start) {
                     continue;
                 }
@@ -449,14 +480,25 @@ fn check(rules: Rules, games: u64, leak_every: usize) -> (usize, usize, usize, u
                     // 見込みの物差し：ふつうは翻の段 ÷ 9、フィーバー（han_linear）は翻 ÷ 10（役満 4、40 翻で切る。CURRICULUM_V2 §16 の 4）。
                     // どちらも見込みは下限の形なので、本物の和了の値以下（nightly 51186065384：フィーバーの見込みを段 ÷ 9 で読んでいた）
                     let linear = rules.points.scoring == mj_core::rules::Scoring::HanLinear;
-                    // フィーバーの本物は 1 翻の昇格（`points.one_han_promote_to`、リーチのみは昇格しない）の後の翻（エンジンの `linear_han`）
+                    // フィーバーの本物は 1 翻の昇格（`points.one_han_promote_to`、リーチのみは昇格しない）・役満の翻（`yakuman_base`）の後の翻。
+                    // real_raw は昇格・リーチのみの役満の前の翻（リーチのみの出和了は 1 翻）
                     let promote = rules.points.one_han_promote_to;
+                    let han_value = rules.yakuman.han_value.min(40);
+                    let riichi_only_ron = h.yaku.iter().any(|y| y.yaku == Yaku::RiichiOnly);
+                    let mut real_raw = 0u8;
                     let (real, scale) = if linear {
                         let riichi_only = h.yaku.len() == 1 && h.yaku[0].yaku == Yaku::Riichi;
                         let r = if h.limit == Limit::Yakuman {
-                            40
+                            mj_core::yaku::yakuman_base(&rules, &h.yaku).clamp(0, 40) as u8
                         } else if h.han == 1 && promote > 0 && !riichi_only {
                             promote.min(40)
+                        } else {
+                            h.han.min(40)
+                        };
+                        real_raw = if riichi_only_ron {
+                            1
+                        } else if h.limit == Limit::Yakuman {
+                            r
                         } else {
                             h.han.min(40)
                         };
@@ -475,11 +517,26 @@ fn check(rules: Rules, games: u64, leak_every: usize) -> (usize, usize, usize, u
                             est_zero += 1;
                             continue;
                         }
-                        // 昇格（1 翻 → `promote`）とリーチのみの出和了の役満（40）は、翻が増えると下がるので下限の形でない
-                        // （一発・裏ドラ・ほかの役が付くと本物の方が小さい。x3.rs の `linear_est`）。その 2 つの値だけは数えて通す
-                        if linear && e > real && (e == promote || e == 40) {
-                            est_nonmono += 1;
-                            continue;
+                        if linear {
+                            // 昇格の前の見込み（plain）は、例外なしに本物の昇格の前の翻以下（下限）
+                            let ep = (plain_est[f] * 10.0).round() as u8;
+                            assert!(
+                                ep <= real_raw,
+                                "family {f} plain est {ep} real raw {real_raw} game {seed}"
+                            );
+                            if e != ep {
+                                // もとの見込みが違ってよいのは、昇格（1 翻 → `promote`）とリーチのみの出和了の役満（一般形の欄、1 翻 → han_value）だけ
+                                assert!(
+                                    ep == 1 && (e == promote || (f == 0 && e == han_value)),
+                                    "family {f} est {e} plain {ep}: only promotion / riichi-only may differ (game {seed})"
+                                );
+                                est_changed += 1;
+                                // 昇格と役満は翻が増えると下がるので下限の形でない（一発・裏ドラ・ほかの役が付くと本物の方が小さい。x3.rs の `linear_est`）
+                                if e > real {
+                                    est_nonmono += 1;
+                                    continue;
+                                }
+                            }
                         }
                         assert!(e <= real, "family {f} est {e} real {real} game {seed}");
                         est_diff[usize::from(real - e).min(9)] += 1;
@@ -490,9 +547,9 @@ fn check(rules: Rules, games: u64, leak_every: usize) -> (usize, usize, usize, u
         rons.clear();
     }
     eprintln!(
-        "estimate: checked {est_checked} (tsumo {est_tsumo}) unreachable {est_zero} real-est {est_diff:?} promoted/riichi-only above real {est_nonmono}"
+        "estimate: checked {est_checked} (tsumo {est_tsumo}) unreachable {est_zero} real-est {est_diff:?} promoted/riichi-only changed {est_changed} above real {est_nonmono}"
     );
-    if !rules.fever.enabled() && games >= 2 {
+    if games >= 2 {
         assert!(est_checked > 0, "no win to check the estimate");
     }
     eprintln!("kan/kita slots {kans} tenpai after {kan_waits_nonzero}");

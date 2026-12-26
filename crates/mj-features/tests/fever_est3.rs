@@ -20,13 +20,23 @@ struct Case {
     what: &'static str,
     hand0: &'static str,
     wait: &'static str,
-    /// ダマのロンの、エンジンの翻（昇格の後。役満は `None`）
+    /// ダマのロンの、エンジンの翻（昇格・役満の翻の後。ロンできなければ `None`）
     dama_han: Option<u32>,
     /// ダマのロンの見込みを読む役の欄（2 タンヤオ、`FAMILIES - 1` 役満（その前は国士）。役がなければ `None`）
     family: Option<usize>,
 }
 
 /// 席 0 は 2 巡目に 9p をツモって 9p を切る（ダマ）か立直する
+/// 見込みが本物を超える場面（昇格は翻が増えると下がる）：タンヤオ ＋ 一盃口のロンは本物 2 翻（4 点）だが、タンヤオの欄・一盃口の欄の
+/// 見込みはそれぞれ 1 翻 → 昇格 10 翻（一緒に付く役は足さない下限の形のため）
+const OVER: &[Case] = &[Case {
+    what: "タンヤオ ＋ 一盃口",
+    hand0: "2p 2p 3p 3p 4p 4p 2s 3s 4s 6s 6s 8s 8s",
+    wait: "8s",
+    dama_han: Some(2),
+    family: Some(2),
+}];
+
 const CASES: &[Case] = &[
     Case {
         what: "タンヤオのみ",
@@ -60,7 +70,16 @@ const CASES: &[Case] = &[
         what: "四暗刻単騎",
         hand0: "2p 2p 2p 3p 3p 3p 6p 6p 6p 8s 8s 8s 6s",
         wait: "6s",
-        dama_han: None,
+        // フィーバーの四暗刻（単騎も）は yakuman.suuankou_han の 30 翻（D-174）
+        dama_han: Some(30),
+        family: Some(FAMILIES - 1),
+    },
+    Case {
+        what: "緑一色",
+        hand0: "2s 3s 4s 2s 3s 4s 6s 6s 6s 8s 8s F F",
+        wait: "8s",
+        // 四暗刻でない役満は yakuman.han_value の 40 翻
+        dama_han: Some(40),
         family: Some(FAMILIES - 1),
     },
     Case {
@@ -183,12 +202,11 @@ fn fever_estimate_follows_promotion_and_riichi_only_yakuman() {
                 assert_eq!(dama_pts, i64::from(h) * per_han, "{}: engine", c.what);
                 assert_eq!(dama, h, "{}: est dama", c.what);
             }
-            None if dama_pts == 0 => assert_eq!(dama, 0, "{}: no yaku", c.what),
-            None => assert_eq!(dama, 40, "{}: yakuman", c.what),
+            None => assert_eq!((dama, dama_pts), (0, 0), "{}: no yaku", c.what),
         }
         // 立直のロンの見込み（一般形の欄）は、エンジンの翻以下（ほかの役は足さない下限）。リーチのみの役満は 40 でちょうど
         if let Some(rp) = riichi_pts.filter(|&p| p > 0) {
-            if dama == 40 {
+            if c.family == Some(FAMILIES - 1) {
                 continue;
             }
             assert!(
@@ -222,7 +240,7 @@ fn fever_estimate_follows_promotion_and_riichi_only_yakuman() {
     assert_eq!(est_dama_riichi(&plain, &CASES[1]).1, 1);
     assert_eq!(ron_points(&CASES[1], true), Some(40 * per_han));
     // 7p の暗刻は、この牌で立直すればフィーバーが発動する（発動の欄は est3 と別。`fever_reach`）
-    let k = setup(&CASES[5]);
+    let k = setup(CASES.iter().find(|c| c.what.starts_with("7p")).unwrap());
     let t: Tile = "9p".parse().unwrap();
     assert!(
         k.fever_reach(
@@ -233,5 +251,124 @@ fn fever_estimate_follows_promotion_and_riichi_only_yakuman() {
             }
         )
         .is_some()
+    );
+}
+
+/// 牌譜の和了の役 → 見込みの欄（obs_x3.rs の est_family_has のうち、ここの局面に出るもの）
+fn families_of(y: mj_core::yaku::Yaku) -> Option<usize> {
+    use mj_core::yaku::Yaku::*;
+    Some(match y {
+        Riichi | DoubleRiichi => 0,
+        Chiitoitsu => 1,
+        Tanyao => 2,
+        Pinfu => 4,
+        Iipeikou => 5,
+        Toitoi => 11,
+        Sanankou => 12,
+        Honitsu => 15,
+        Chinitsu => 16,
+        _ => return None,
+    })
+}
+
+/// 見込みが本物を超えてよいのは昇格とリーチのみの役満の所だけ（オーナー 2026-12-26）：席 0 のダマのロンの判断の見込み（state の est3）を、
+/// 昇格・役満を外したルールの見込み（plain）と比べる。plain は例外なしに本物の昇格の前の翻以下。もとの見込みが plain と違うのは
+/// plain が 1 翻で、もとが昇格（10）か一般形のリーチのみの役満のときだけ。本物を超えた欄の一覧を返す
+fn over_real(obs_rules: &Rules, plain_rules: &Rules, c: &Case) -> Vec<(&'static str, usize)> {
+    let mut k = setup(c);
+    let a = choose(&k, 0, |s| s == "dahai:9p" || s == "dahai:9p:tsumogiri").unwrap();
+    act(&mut k, 0, &a);
+    act(&mut k, 1, "dahai:C:tsumogiri");
+    act(&mut k, 2, "dahai:C:tsumogiri");
+    if let Some(a) = choose(&k, 0, |s| {
+        s.starts_with("dahai:5s") && s.ends_with("tsumogiri")
+    }) {
+        act(&mut k, 0, &a);
+    }
+    let d1 = choose(&k, 1, |s| {
+        s == format!("dahai:{}", c.wait) || s == format!("dahai:{}:tsumogiri", c.wait)
+    })
+    .unwrap();
+    act(&mut k, 1, &d1);
+    let d = k
+        .decisions()
+        .iter()
+        .find(|d| d.seat == 0)
+        .expect("ron decision")
+        .clone();
+    assert!(d.choices.contains(&Action::Ron), "{}: dama ron", c.what);
+    let est_at = 13 + YAKU3;
+    let est = |r: &Rules| {
+        let (_, x) =
+            Observer::new(r).observe_with_x3(k.events(), 0, &d.choices, &RewardInput::default());
+        x.state_x[est_at..est_at + EST3].to_vec()
+    };
+    let (e1, e0) = (est(obs_rules), est(plain_rules));
+    act(&mut k, 0, "ron");
+    let h = k
+        .events()
+        .iter()
+        .find_map(|e| match e {
+            Event::Hora(h) => Some(h.clone()),
+            _ => None,
+        })
+        .unwrap();
+    let promote = obs_rules.points.one_han_promote_to;
+    let limit = h.limit == mj_core::yaku::Limit::Yakuman;
+    let real_raw = if limit {
+        mj_core::yaku::yakuman_base(obs_rules, &h.yaku).clamp(0, 40) as u8
+    } else {
+        h.han.min(40)
+    };
+    let real = if !limit && h.han == 1 && promote > 0 {
+        promote
+    } else {
+        real_raw
+    };
+    let mut over = Vec::new();
+    for f in h.yaku.iter().filter_map(|y| families_of(y.yaku)) {
+        let (e, ep) = (
+            (e1[2 * f] * 10.0).round() as u8,
+            (e0[2 * f] * 10.0).round() as u8,
+        );
+        assert!(
+            ep <= real_raw,
+            "{} family {f}: plain est {ep} real raw {real_raw}",
+            c.what
+        );
+        if e != ep {
+            assert!(
+                ep == 1 && (e == promote || (f == 0 && e == obs_rules.yakuman.han_value.min(40))),
+                "{} family {f}: est {e} plain {ep}: only promotion / riichi-only may differ",
+                c.what
+            );
+        }
+        if e > real {
+            over.push((c.what, f));
+        } else {
+            assert!(e <= real, "{} family {f}: est {e} real {real}", c.what);
+        }
+    }
+    over
+}
+
+#[test]
+fn fever_estimate_exceeds_the_real_win_only_by_promotion() {
+    let rules = fever::fever_preset();
+    let mut plain = rules.clone();
+    plain.points.one_han_promote_to = 0;
+    plain.yaku.riichi_only_ron_yakuman = false;
+    let mut over = Vec::new();
+    for c in CASES.iter().chain(OVER).filter(|c| c.dama_han.is_some()) {
+        over.extend(over_real(&rules, &plain, c));
+    }
+    // 本物を超えたのは、タンヤオ ＋ 一盃口（本物 2 翻）のタンヤオの欄・一盃口の欄の昇格（1 → 10）だけ
+    assert_eq!(
+        over,
+        vec![("タンヤオ ＋ 一盃口", 2), ("タンヤオ ＋ 一盃口", 5)]
+    );
+    assert_eq!(
+        ron_points(&OVER[0], false),
+        Some(2 * i64::from(rules.points.ron_per_han))
     );
 }

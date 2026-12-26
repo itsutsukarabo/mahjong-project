@@ -4,7 +4,7 @@
 //! 版 3 では版 2 の今の 13 種の役の距離・古い点差の条件などは計算しない。どれも見えている情報だけから。
 //!
 //! - `state_x`（[`STATE_X3`]）：版 2 の始めの 13 欄（[`Observer::state_head`]）／役の距離 19（[`crate::yaku_dist`]）＋ 役牌の対子以上の種類の数 / 4／
-//!   打点の見込み 19 × 2（§B.1。役ごとに［ロン・ツモの翻の段 ÷ 9］。フィーバー〔`han_linear`〕は翻 ÷ 10・役満 4・40 翻で切る、CURRICULUM_V2 §16 の 4）／
+//!   打点の見込み 19 × 2（§B.1。役ごとに［ロン・ツモの翻の段 ÷ 9］。フィーバー〔`han_linear`〕は翻 ÷ 10・役満はルールの翻（四暗刻だけなら suuankou_han）・40 翻で切る、CURRICULUM_V2 §16 の 4・オーナー 2026-12-26）／
 //!   あと何回ツモれるか／事実の欄 10／逆転条件 45／（広い卓だけ）今の手のフィーバーの道のり 11（[`crate::fever_dist`]、(d ＋ 1) ÷ 10）
 //! - `tile_ids`・`tile_x`：打牌・立直の候補の牌の番号（`policy` の牌の番号、重なりなし、小さい順）と、その行（[`TILE_X3_PER`] 欄）だけ（案 (b)）。
 //!   行は 版 2 の始めの 7 欄（[`Observer::tile_head`]）／役の距離 19 ＋ 役牌の数／打点の見込み 38（切った後の手）／点差の条件 40／裏ドラ 8／
@@ -19,7 +19,7 @@ use super::x::yd;
 use super::*;
 use crate::fever_dist::{FEVER_FIELDS, FeverCache, FeverDist, FeverInput};
 use crate::yaku_dist::YAKU_IMPOSSIBLE;
-use crate::yaku_dist::{DistInput, FAMILIES, Shared, YakuDist};
+use crate::yaku_dist::{DistInput, FAMILIES, Shared, YakuDist, to_value};
 use mj_core::kyoku::{
     RANK_STATS, STEP_NONE, SeenFacts, WIN_WAYS, han_step_of, han_step_of_step, kuikae_forbidden,
     reversal_table, seen_facts, seen_win_situation,
@@ -220,13 +220,18 @@ impl Observer {
         shared: &Shared,
         before: Option<&[i8; FAMILIES]>,
         f: &mut [f32],
-    ) -> [i8; FAMILIES] {
+    ) -> ([i8; FAMILIES], bool) {
         let inp = self.dist_input(v, hand);
         let y = YakuDist::with_shared(&inp, shared);
         let d = match before {
             Some(b) => y.all_after_discard(b),
             None => y.all(),
         };
+        // フィーバー（han_linear）だけ：役満のまとめの欄が四暗刻だけで届くか（ほかの役満がそれより遠い）。打点の見込みの翻を
+        // `yakuman.suuankou_han` と `yakuman.han_value` で分ける（オーナー 2026-12-26）。天鳳三麻・雀魂三麻では数えない
+        let suuankou_only = self.rules.points.scoring == Scoring::HanLinear
+            && d[FAMILIES - 1] < YAKU_IMPOSSIBLE
+            && to_value(y.yakuman_but_suuankou()) > d[FAMILIES - 1];
         for (i, x) in d.iter().enumerate() {
             f[i] = yd(*x);
         }
@@ -234,7 +239,7 @@ impl Observer {
             .filter(|&k| inp.exists[k] && inp.yakuhai[k] && hand[k] >= 2)
             .count();
         f[FAMILIES] = pairs as f32 / 4.0;
-        d
+        (d, suuankou_only)
     }
 
     fn state_x3(
@@ -248,7 +253,7 @@ impl Observer {
         let mut f = Vec::with_capacity(STATE_X3);
         self.state_head(st, seat, &mut f);
         let mut y = [0f32; YAKU3];
-        let now = self.yaku3(v, st.own, shared, None, &mut y);
+        let (now, suuankou_only) = self.yaku3(v, st.own, shared, None, &mut y);
         f.extend(y);
         // 打点の見込み（§B.1）
         let mut est = [0f32; EST3];
@@ -261,6 +266,7 @@ impl Observer {
             sf.riichi_if_declared,
             dh,
             &now,
+            suuankou_only,
             &mut est,
         );
         f.extend(est);
@@ -323,10 +329,11 @@ impl Observer {
 
     /// 打点の見込み 38（OBS_V3_DESIGN §B.1）：役の距離 `dist` の欄ごとに［ロンの翻の段 ÷ 9、ツモの翻の段 ÷ 9］。
     /// 翻 ＝ その役の翻（`form_yaku_han`。門前か副露か）＋ ドラ `dora_han` ＋ 立直していれば 1（ダブル立直は 2）＋（ツモの列で門前なら門前ツモ 1）。
-    /// 一般形は門前なら「立直して和了」（立直 1）、副露していれば届かない。役満の 2 欄は 9。
+    /// 一般形は門前なら「立直して和了」（立直 1）、副露していれば届かない。役満の 2 欄は 9（フィーバーは下の翻）。
     /// 符は 30 符とみなす（七対子 25、平和のツモ 20）。区分は `base_and_limit`、段は `han_step_of`。届かない欄は 0。
-    /// 一緒に付きやすい役は足さない（見込みは下限の形）。`han_linear`（フィーバー）は段ではなく翻 ÷ 10（40 翻で切る）、役満の 2 欄は 4、アリスは入れない。
+    /// 一緒に付きやすい役は足さない（見込みは下限の形）。`han_linear`（フィーバー）は段ではなく翻 ÷ 10（40 翻で切る）、役満の 2 欄はルールの役満の翻 ÷ 10（四暗刻だけで届くなら `suuankou_han`）、アリスは入れない。
     /// フィーバーの 1 翻の昇格とリーチのみの出和了の役満は `linear_est`（エンジンと同じ決め方）
+    #[allow(clippy::too_many_arguments)]
     fn est3(
         &self,
         closed: bool,
@@ -334,6 +341,7 @@ impl Observer {
         if_declared: RiichiKind,
         dora_han: u32,
         dist: &[i8; FAMILIES],
+        suuankou_only: bool,
         f: &mut [f32],
     ) {
         let han_of = |k: RiichiKind| match k {
@@ -341,7 +349,7 @@ impl Observer {
             RiichiKind::Single => 1,
             RiichiKind::Double => 2,
         };
-        // フィーバー（`han_linear`）：翻 ÷ 10、役満は 4、40 翻を超えたら 4 で切る、アリスは入れない（CURRICULUM_V2 §16 の 4、オーナー 2026-12-22）
+        // フィーバー（`han_linear`）：翻 ÷ 10、役満はルールの翻（2026-12-26 の前は 4 に決め打ち）、40 翻を超えたら 4 で切る、アリスは入れない（CURRICULUM_V2 §16 の 4、オーナー 2026-12-22）
         let linear = self.rules.points.scoring == Scoring::HanLinear;
         if !linear && self.rules.points.scoring != Scoring::FuHan {
             return;
@@ -351,7 +359,19 @@ impl Observer {
                 continue;
             }
             if i >= FAMILIES - 2 {
-                let v = if linear { 4.0 } else { 1.0 };
+                // フィーバーの役満の翻はルールの値（`yakuman.han_value`。まとめの欄が四暗刻だけで届くなら `yakuman.suuankou_han`、
+                // エンジンの `yakuman_base` と同じ。単騎の扱い〔`suuankou_han_tanki`〕は待ちが決まるまで分からないので、四暗刻の翻を下限にする）
+                let v = if linear {
+                    let y = &self.rules.yakuman;
+                    let han = if i == FAMILIES - 1 && suuankou_only {
+                        y.suuankou_han
+                    } else {
+                        y.han_value
+                    };
+                    (u32::from(han).min(40)) as f32 / 10.0
+                } else {
+                    1.0
+                };
                 f[2 * i] = v;
                 f[2 * i + 1] = v;
                 continue;
@@ -526,7 +546,8 @@ impl Observer {
             let f = &mut out[r * per..(r + 1) * per];
             let after = self.tile_head(st, v, seat, tile, &dora, meld_dora, f);
             let o = TILE_HEAD;
-            let d = self.yaku3(v, after.hand, shared, Some(now), &mut f[o..o + YAKU3]);
+            let (d, suuankou_only) =
+                self.yaku3(v, after.hand, shared, Some(now), &mut f[o..o + YAKU3]);
             // 打点の見込み 38（§B.1。切った後の手。立直の宣言牌の行も、今立直していなければ立直は数えない：一般形の欄が立直を含む）
             let dh = self.dora_han(&after, &after.hand, &dora, meld_dora);
             self.est3(
@@ -535,6 +556,7 @@ impl Observer {
                 if_declared,
                 dh,
                 &d,
+                suuankou_only,
                 &mut f[o + YAKU3..o + YAKU3 + EST3],
             );
             // 点差の条件 40（版 2 と同じ値の直し。ダブル立直を入れた版）
