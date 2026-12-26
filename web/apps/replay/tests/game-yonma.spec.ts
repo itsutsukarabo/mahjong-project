@@ -32,6 +32,25 @@ async function next(page: Page): Promise<"choices" | "between" | "over"> {
   return r!;
 }
 
+test("the setup window: two quick changes of the rules ask the engine twice at once, and each answer goes to its own question (the time is the one of the rules now)", async ({ page }) => {
+  await page.goto("/game.html");
+  await page.evaluate(() => window.__game.ready);
+  await page.evaluate(() => (document.querySelector("#setup") as HTMLElement).hidden = false);
+  // フィーバー三麻 → 天鳳三麻を同じ一瞬に（返事を待たずに 2 つ聞く）。重い時に人が続けて替えたのと同じ（2026-12-26、game-yonma.spec の落ち）
+  await page.evaluate(() => {
+    const e = document.querySelector<HTMLSelectElement>("#rules")!;
+    for (const x of ["fever-sanma", "tenhou-sanma"]) {
+      e.value = x;
+      e.dispatchEvent(new Event("change"));
+    }
+  });
+  // 直す前は、両方の問い合わせが先に着いたフィーバー三麻の返事を受け、天鳳三麻の窓にフィーバー三麻の持ち時間が出た
+  await expect(page.locator("#timeNow")).toContainText("ルールのまま（天鳳三麻はなし）");
+  await page.waitForTimeout(1_000);
+  await expect(page.locator("#timeNow")).toContainText("ルールのまま（天鳳三麻はなし）");
+  await expect(page.locator("#length")).toBeEnabled();
+});
+
 test("the setup window: tenhou-yonma is hanchan only and adds the opposite seat; the sanma rules keep their rows", async ({ page }) => {
   await page.goto("/game.html");
   await page.evaluate(() => window.__game.ready);

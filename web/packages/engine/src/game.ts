@@ -10,6 +10,8 @@ export type ReplyMeta = Omit<HumanReply, "action" | "at">;
 export class GameClient {
   private worker: Worker;
   private listeners: ((m: GameMessage) => void)[] = [];
+  /** check_models の問い合わせの番号（返事と突き合わせる） */
+  private modelsAsked = 0;
   /** 局を進める側が止まった理由（止まった後の頼みは答えが来ないので、すぐ断る） */
   private stopped: string | null = null;
 
@@ -38,11 +40,11 @@ export class GameClient {
     this.listeners.push(f);
   }
 
-  private once<T extends GameMessage["type"]>(type: T): Promise<Extract<GameMessage, { type: T }>> {
+  private once<T extends GameMessage["type"]>(type: T, mine: (m: Extract<GameMessage, { type: T }>) => boolean = () => true): Promise<Extract<GameMessage, { type: T }>> {
     return new Promise((resolve, reject) => {
       if (this.stopped !== null) return reject(new Error(this.stopped));
       const f = (m: GameMessage) => {
-        if (m.type === type || m.type === "error") {
+        if ((m.type === type && mine(m as Extract<GameMessage, { type: T }>)) || m.type === "error") {
           this.listeners = this.listeners.filter((x) => x !== f);
           if (m.type === "error") reject(new Error(m.message));
           else resolve(m as Extract<GameMessage, { type: T }>);
@@ -59,8 +61,10 @@ export class GameClient {
 
   /** manifest.json（本文）ごとに、この対局で使えるか（エンジンが確かめる）と、そのルールの持ち時間・卓の形（人数・チー・北抜き） */
   async checkModels(manifests: Record<string, string>, length: GameLength = "single", rules?: GameRules): Promise<{ results: Record<string, ModelCheck>; time: TimeSetting; shape: RulesShape }> {
-    const p = this.once("models");
-    this.send({ op: "check_models", manifests, length, rules });
+    // 番号で返事と突き合わせる（ルールを続けて替えると問い合わせが重なり、種類だけで受けると先に着いた返事を両方が受けた。2026-12-26）
+    const id = ++this.modelsAsked;
+    const p = this.once("models", (m) => m.id === id);
+    this.send({ op: "check_models", manifests, length, rules, id });
     const { results, time, shape } = await p;
     return { results, time, shape };
   }

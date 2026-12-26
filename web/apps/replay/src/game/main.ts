@@ -1915,11 +1915,17 @@ const unreadable = new Map<string, string>();
 
 async function loadModels(): Promise<void> {
   // ルールの持ち時間は、モデルの一覧がなくても要る
+  // ルールを続けて替えると、前のルールの答えが後から届くことがある（重い時。2026-12-26 の game-yonma.spec で、天鳳三麻の窓に
+  // フィーバー三麻の持ち時間が出た）。答えが届いた時にルールか長さが替わっていたら、その答えは捨てる（新しい方の呼び出しが描く）
+  const key = `${gameRules()}:${gameLength()}`;
+  const stale = () => key !== `${gameRules()}:${gameLength()}`;
   try {
-    const key = `${gameRules()}:${gameLength()}`;
-    ({ time: ruleTime, shape: shapeNow } = await client.checkModels({}, gameLength(), gameRules()));
+    const got = await client.checkModels({}, gameLength(), gameRules());
+    if (stale()) return;
+    ({ time: ruleTime, shape: shapeNow } = got);
     shapeFor = key;
   } catch {
+    if (stale()) return;
     [ruleTime, shapeNow, shapeFor] = [null, null, ""];
   }
   // 相手の席の行：下家・（4 人なら）対面・上家。席の数はルールの人数
@@ -1932,12 +1938,14 @@ async function loadModels(): Promise<void> {
     const manifests: Record<string, string> = {};
     for (const m of index.models) manifests[m.id] = await (await fetch(new URL(`${m.id}/manifest.json`, MODEL_BASE))).text();
     const { results: checks } = await client.checkModels(manifests, gameLength(), gameRules());
+    if (stale()) return;
     models = index.models.map((m) => {
       const bad = unreadable.get(m.id);
       const problems = [...(checks[m.id]?.problems ?? ["not checked"]), ...(bad ? [`読み込めませんでした：${bad}`] : [])];
       return { id: m.id, name: m.name, role: m.role, ok: checks[m.id]?.ok === true && !bad, problems };
     });
   } catch {
+    if (stale()) return;
     models = [];
   }
   $("modelsNote").textContent = UNTRAINED.includes(gameRules()) ? `${RULES_JA[gameRules()]}の AI はまだ学習していません（相手は RuleBot です）` : models.length === 0 ? "学習したモデルがありません（pnpm models で写すと選べます）。今は RuleBot だけ" : "";

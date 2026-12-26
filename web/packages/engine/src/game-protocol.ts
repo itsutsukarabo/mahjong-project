@@ -116,7 +116,7 @@ export type GameRequest =
   | { op: "timing_log" }
   | { op: "log" }
   /** manifest.json（本文）が対局に合うか */
-  | { op: "check_models"; manifests: Record<string, string>; length: GameLength; rules?: GameRules }
+  | { op: "check_models"; manifests: Record<string, string>; length: GameLength; rules?: GameRules; /** 問い合わせの番号（返事の models に同じ番号。問い合わせが重なっても取り違えない） */ id?: number }
   /** 結果の窓の OK（§5.8）。番号は win_wait のまま。今の窓のものでなければ捨てる */
   | { op: "win_ok"; kyoku_idx: number; event_idx: number }
   /** テスト用：Worker の中で n 対局回す。seats：3 席の打ち手（人の席も打ち手が打つ。省略すると全部 RuleBot） */
@@ -267,7 +267,7 @@ export type GameMessage =
   | { type: "error"; message: string; fatal?: boolean; cause?: ErrorCause; model?: string }
   | { type: "selfplay"; result: SelfplayResult }
   /** time：そのルールの持ち時間（「ルールのまま」の値。画面には書かない） */
-  | { type: "models"; results: Record<string, ModelCheck>; time: TimeSetting; shape: RulesShape }
+  | { type: "models"; results: Record<string, ModelCheck>; time: TimeSetting; shape: RulesShape; /** 問い合わせ（check_models）の番号 */ id?: number }
   | { type: "verify"; report: VerifyReport }
   | { type: "rebuilt"; result: RebuildResult }
   /** テスト用：test_clock の答え（進めて、その続きが済んだ後）。asked：人の行動を待っているか */

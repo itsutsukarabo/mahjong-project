@@ -330,7 +330,7 @@ self.onmessage = async (ev: MessageEvent<GameRequest>) => {
       case "check_models": {
         const results: Record<string, ModelCheck> = {};
         for (const [id, text] of Object.entries(req.manifests)) results[id] = JSON.parse(model_check(text, req.length, req.rules)) as ModelCheck;
-        post({ type: "models", results, time: JSON.parse(rules_time(req.length, req.rules)) as TimeSetting, shape: JSON.parse(rules_shape(req.length, req.rules)) as RulesShape });
+        post({ type: "models", results, time: JSON.parse(rules_time(req.length, req.rules)) as TimeSetting, shape: JSON.parse(rules_shape(req.length, req.rules)) as RulesShape, id: req.id });
         break;
       }
       case "selfplay":
