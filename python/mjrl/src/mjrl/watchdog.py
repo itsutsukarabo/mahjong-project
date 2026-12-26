@@ -132,6 +132,63 @@ def _get(d: dict, key: str):
     return cur
 
 
+HOURS_MARGIN = 1.3
+HOURS_RECENT = 20
+
+
+def hours_needed(run: Path, stop_at: int, eval_every: int) -> dict | None:
+    """G6（RECHECK_CORRECT_PLAN §8、オーナー 2026-12-26）：止める更新までに要る時間の見込み（時間）。
+    残りの更新の数 × 直近 HOURS_RECENT 更新の秒の中央値 × HOURS_MARGIN ＋ 残りの評価の回数 × 評価 1 回の秒の中央値（pillar1・pillar2 の seconds の和）。
+    stats.jsonl の行が 2 つより少ない（秒が測れない）か、止める更新がない時は None"""
+    import statistics
+
+    sp = run / "stats.jsonl"
+    rows = [json.loads(x) for x in sp.read_text(encoding="utf-8").splitlines() if x.strip()] if sp.exists() else []
+    if stop_at <= 0 or len(rows) < 2:
+        return None
+    cur = int(rows[-1]["update"])
+    secs = [b["time"] - a["time"] for a, b in zip(rows, rows[1:])][-HOURS_RECENT:]
+    med = statistics.median(secs)
+    left = max(stop_at - cur, 0)
+    ev_s = 0.0
+    per: dict[int, float] = {}
+    for name in ("pillar1.jsonl", "pillar2.jsonl"):
+        f = run / name
+        if f.exists():
+            for x in f.read_text(encoding="utf-8").splitlines():
+                if x.strip():
+                    r = json.loads(x)
+                    per[int(r["update"])] = per.get(int(r["update"]), 0.0) + float(r.get("seconds", 0.0))
+    n_eval = len([u for u in range(cur + 1, stop_at + 1) if eval_every > 0 and u % eval_every == 0])
+    if per:
+        ev_s = statistics.median(per.values()) * n_eval
+    need = (left * med * HOURS_MARGIN + ev_s) / 3600
+    return {"update": cur, "stop_at_update": stop_at, "updates_left": left, "median_update_s": round(med, 1), "evals_left": n_eval,
+            "eval_s_median": round(statistics.median(per.values()), 1) if per else None, "hours_needed": round(need, 2)}
+
+
+def check_hours(run: Path, config: str, sets: list[str], hours: float, log: "Log") -> dict | None:
+    """G6：手で渡した --hours が見込みより短い時だけ警告する（watchdog.jsonl の hours_short と標準エラー）。勝手に延ばさない"""
+    from .config import load
+
+    p = run / "config.json"
+    cfg = from_dict(json.loads(p.read_text(encoding="utf-8"))) if p.exists() else load(config)
+    if sets:
+        cfg = from_dict(apply_sets(cfg.to_dict(), sets))
+    est = hours_needed(run, int(cfg.stop_at_update or 0), int(cfg.eval.every or 0))
+    if est is None:
+        log.write({"event": "hours_check", "result": "unknown (no stats yet or no stop_at_update)", "hours": hours})
+        return None
+    est["hours"] = hours
+    if hours < est["hours_needed"]:
+        log.write({"event": "hours_short", **est})
+        print(f"*** watchdog: --hours {hours} is shorter than the estimate {est['hours_needed']} h "
+              f"({est['updates_left']} updates x {est['median_update_s']} s x {HOURS_MARGIN} + evals); not extended ***", file=sys.stderr, flush=True)
+    else:
+        log.write({"event": "hours_check", "result": "ok", **est})
+    return est
+
+
 def set_config_json(run: Path, sets: list[str], log: "Log") -> dict:
     """再開の時に、`--set` の上書きを run/config.json に書く（評価のプロセスにも届くように）。変わった値を返す（{key: [前, 後]}）。
     config.json がなければ（新しい実験）何もしない：学習が toml と --set から書く"""
@@ -197,6 +254,7 @@ def main() -> None:
         return args
 
     set_config_json(run, a.set, log)
+    check_hours(run, a.config, a.set, a.hours, log)
     train = Child("train", run, log)
     ev = Child("eval", run, log)
     train.start(train_args())
