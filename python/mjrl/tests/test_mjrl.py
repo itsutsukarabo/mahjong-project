@@ -810,7 +810,7 @@ def test_final_check_walls_are_disjoint_from_selection_walls():
     from mjrl.evaluate import eval_seed
     from mjrl.final_check import check_disjoint
 
-    for cfg in (Config(), load("python/mjrl/configs/s1a3.toml")):
+    for cfg in (Config(), load(str(Path(__file__).resolve().parents[1] / "configs" / "s1a3.toml"))):
         check_disjoint(cfg)
         sel = {eval_seed(cfg.eval.seed, w) for w in range(max(cfg.eval.walls, 2000))}
         fin = {eval_seed(cfg.eval.final_seed, w) for w in range(cfg.eval.final_walls)}
