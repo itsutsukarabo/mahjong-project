@@ -1,4 +1,5 @@
 // オンラインの入口の、画面の部品を持たない部分（GAME_UI §10.2.13・§10.2.21）：つなぎ先・招待の URL・名前・プレイヤーの番号・入った部屋の一覧・断られた理由の文
+import { GAME_RULES, type GameRules } from "@mj/engine/game-protocol";
 
 interface Place {
   protocol: string;
@@ -49,8 +50,11 @@ export interface RoomEntry {
   room: string;
   member_key: string;
   at: number;
-  rules: "tenhou-sanma" | "fever-sanma";
+  rules: GameRules;
 }
+
+/** ルールの短い名前（画面の字。並びは GAME_RULES） */
+export const RULES_JA: Record<GameRules, string> = { "tenhou-sanma": "天鳳三麻", "fever-sanma": "フィーバー三麻", "tenhou-yonma": "天鳳四麻" };
 /** 覚えておく長さ（サーバーは最後の入室から 24 時間で部屋を消す：GAME_FRIEND_FLOW §1.1）と、覚える数の上限 */
 export const ROOM_KEEP_MS = 24 * 60 * 60_000;
 export const ROOM_KEEP_MAX = 20;
@@ -67,7 +71,7 @@ export function readRooms(text: string | null, now: number): RoomEntry[] {
   const ok = (e: unknown): e is RoomEntry => {
     if (typeof e !== "object" || e === null) return false;
     const r = e as Record<string, unknown>;
-    return typeof r.room === "string" && /^[0-9A-Z]{16}$/.test(r.room) && typeof r.member_key === "string" && /^[A-Za-z0-9_-]{43}$/.test(r.member_key) && typeof r.at === "number" && Number.isFinite(r.at) && (r.rules === "tenhou-sanma" || r.rules === "fever-sanma");
+    return typeof r.room === "string" && /^[0-9A-Z]{16}$/.test(r.room) && typeof r.member_key === "string" && /^[A-Za-z0-9_-]{43}$/.test(r.member_key) && typeof r.at === "number" && Number.isFinite(r.at) && GAME_RULES.includes(r.rules as GameRules);
   };
   return v
     .filter(ok)
@@ -88,7 +92,7 @@ export function dropRoom(list: RoomEntry[], room: string): RoomEntry[] {
 /** 一覧の 1 行：部屋の符号の頭 4 字・ルール・最後に入った日時（その端末の時刻） */
 export function roomLine(e: RoomEntry, at: Date = new Date(e.at)): string {
   const two = (n: number) => String(n).padStart(2, "0");
-  return `${e.room.slice(0, 4)}…・${e.rules === "fever-sanma" ? "フィーバー三麻" : "天鳳三麻"}・${at.getMonth() + 1}/${at.getDate()} ${two(at.getHours())}:${two(at.getMinutes())}`;
+  return `${e.room.slice(0, 4)}…・${RULES_JA[e.rules]}・${at.getMonth() + 1}/${at.getDate()} ${two(at.getHours())}:${two(at.getMinutes())}`;
 }
 
 /** 切れた後に、つなぎ直すまでの間（ミリ秒）。使い切ったらあきらめる（人が全員切れた対局はサーバーが 60 秒で止める） */

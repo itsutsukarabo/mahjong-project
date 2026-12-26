@@ -14,7 +14,7 @@ import buildInfo from "@mj/engine/build-info";
 import { GameClient, newGameConfig, randomHex } from "@mj/engine/game";
 import { type OnlineMessage, OnlineClient, type PublicSeat, type RoomForm, type RoomView, type ServerModel, type StatsTab, type Ticket } from "@mj/engine/online";
 import { DEFAULT_PACING, type Pacing } from "@mj/engine/pacing";
-import type { CrashRecord, CrashReply, ErrorCause, FeverReaches, GameConfig, GameLength, GameMessage, GameRules, GameUpdate, ModelCheck, OpponentSpec, TimeSetting } from "@mj/engine/game-protocol";
+import { type CrashRecord, type CrashReply, type ErrorCause, type FeverReaches, GAME_RULES, type GameConfig, type GameLength, type GameMessage, type GameRules, type GameUpdate, lengthsOf, type ModelCheck, type OpponentSpec, type RulesShape, type TimeSetting } from "@mj/engine/game-protocol";
 import type { GameEnd, ReplayMeta, TableView } from "@mj/log-types";
 import { Flashes, type GameEndParts, ResultShow, type FlashUse, WIND_JA, captureRects, applyStates, css, ensureTileSprite, fixedAnchors, playCues, prepareTiles, readScoring, renderFixed, seatPosOf, tableKindNow, type FixedScreen, type TileStates, useTableRules } from "@mj/render-2d";
 import { type DrawnUse, type LogRules, cuesBetween } from "@mj/table-model";
@@ -32,7 +32,7 @@ import { FEVER_CSS, paintFever, summaryEl } from "./fever/paint";
 import { FEVER_ROWS_2D } from "./fever/rows";
 import { type BootItem, type BootState, BOOT_ITEMS, crashText, soundRow } from "./boot";
 import { crashFileName, crashRecord } from "./crash-record";
-import { RELINK_MS, type RoomEntry, cleanName, dropRoom, inviteUrl, onlineNote, onlineTime, playerId, putRoom, readRooms, roomFromHash, roomLine, seatNews, serverUrl } from "./online";
+import { RELINK_MS, RULES_JA, type RoomEntry, cleanName, dropRoom, inviteUrl, onlineNote, onlineTime, playerId, putRoom, readRooms, roomFromHash, roomLine, seatNews, serverUrl } from "./online";
 
 /** 作ったときの画面のソースのコミット（vite.config.ts の define、screen-commit.ts） */
 declare const __SCREEN_COMMIT__: string | null;
@@ -60,8 +60,15 @@ const view3dAsked = params.get("view") === "3d";
 let gl3d: { gl: GL3D; canvas: HTMLCanvasElement } | null = null;
 let view3dReason: string | null = null;
 let last3d: Screen3D | null = null;
-function setup3d(): void {
+/** 3D の卓で確かめた席の数（4 席の 3D は後の作業：GAME_UI §10.3）。ほかの人数の卓は 2D で描く */
+const SEATS_3D: readonly number[] = [3];
+function setup3d(seats: number): void {
   if (!view3dAsked || gl3d || view3dReason) return;
+  if (!SEATS_3D.includes(seats)) {
+    view3dReason = "seats";
+    console.warn(`3D の卓：${seats} 人の卓はまだ 3D で描けないので 2D で描きます`);
+    return;
+  }
   const canvas = document.createElement("canvas");
   canvas.className = "fx-gl";
   canvas.width = 1920;
@@ -367,7 +374,8 @@ function meta(): ReplayMeta {
   return {
     game_id: gs?.game_id ?? config?.game_id ?? "",
     visibility: gs?.visibility ?? "",
-    num_players: 3,
+    // 人数は牌譜の席の数（ルールの table.num_players と同じ）
+    num_players: gs?.players?.length ?? 0,
     players: (gs?.players ?? []).map((p) => screenName(p.name)),
     kyokus,
     game_end: ge ?? null,
@@ -425,7 +433,7 @@ function draw(animate: boolean): void {
   const showResult = windows || hasFever(v) ? winAtNow(v) : !!v.result && !closedResult;
   const stage = show.before(v, showResult, animOn);
   const endNow = over && shown === states.length - 1 && !showResult && (windows || hasFever(v) || closedResult || !v.result);
-  setup3d();
+  setup3d(v.seats.length);
   const paint = (h: HTMLElement, x: TableView, o: Parameters<typeof renderFixed>[2], rows: Parameters<typeof renderFixed>[3]) => {
     if (!gl3d) return renderFixed(h, x, o, rows);
     last3d = render3D(h, x, o, rows!, gl3d.gl, gl3d.canvas);
@@ -450,7 +458,7 @@ function draw(animate: boolean): void {
       gameEndParts: endNow ? endParts(v) : undefined,
       gameEndNote: endNow && online ? againNote() : undefined,
       // 段位はまだないので、どの席にも「段位 —」を出さない
-      rankless: [0, 1, 2],
+      rankless: v.seats.map((_, i) => i),
       ankanDrawn: ankanDrawn(v),
       tsumogiriDim: "flash",
       scale,
@@ -505,6 +513,8 @@ function setKind(rules: LogRules | null): void {
   feverSeen ||= kind.feverTiles;
   fit();
   const b = $("autoNuki");
+  // 北抜きのないルール（kita.mode = "none"。天鳳四麻）には、自動北抜きのボタンを出さない
+  b.hidden = rules?.kita?.mode === "none";
   b.lastChild!.textContent = kind.nukiMany ? "自動抜き" : "自動北抜き";
   // 説明の文（GAME_UI §9.8）。抜きドラの牌を切れない卓（kita.discardable = false、フィーバー三麻）は、立直の後に引いた抜ける牌は
   // 抜くしかなく、エンジンが聞かずに抜く（選択肢が 1 つ）。その時は設定に関わらないことを書く。後ろのキーの字（（Shift+4））はそのまま
@@ -643,7 +653,9 @@ function paintStats(view: HTMLElement, tabs: StatsTab[], only?: Pick<StatsTab, "
   else {
     const table = Object.assign(document.createElement("table"), { className: "stats-table" });
     const head = table.createTHead().insertRow();
-    for (const h of ["名前", "対局", "1 位", "2 位", "3 位", "平均着順", "平均点", "代わり"]) head.append(Object.assign(document.createElement("th"), { textContent: h }));
+    // 着順の列は席の数だけ（三麻 3・四麻 4。成績の行の ranks の長さ）
+    const places = chosen.rows[0]!.ranks.map((_, i) => `${i + 1} 位`);
+    for (const h of ["名前", "対局", ...places, "平均着順", "平均点", "代わり"]) head.append(Object.assign(document.createElement("th"), { textContent: h }));
     const body = table.createTBody();
     for (const r of chosen.rows) {
       const tr = body.insertRow();
@@ -1273,8 +1285,8 @@ function sendRules(): void {
   if (!c || !roomNow || roomNow.host !== c.member) return;
   const time = chosenTime();
   if (time === "invalid") return void ($("lobbyNote").textContent = "持ち時間の値が正しくありません。「持ち時間」で直してください");
-  const rules: GameRules = $<HTMLSelectElement>("lobbyRules").value === "fever-sanma" ? "fever-sanma" : "tenhou-sanma";
-  const length: GameLength = rules === "tenhou-sanma" && $<HTMLSelectElement>("lobbyLength").value === "hanchan" ? "hanchan" : "single";
+  const rules = pickRules($<HTMLSelectElement>("lobbyRules").value);
+  const length = pickLength(rules, $<HTMLSelectElement>("lobbyLength").value);
   store.set("game.onForm", JSON.stringify({ rules, length: $<HTMLSelectElement>("lobbyLength").value }));
   c.setRules({ rules, length, time });
 }
@@ -1283,7 +1295,7 @@ function sendRules(): void {
 function lastForm(): void {
   try {
     const f = JSON.parse(store.get("game.onForm") ?? "{}") as { rules?: string; length?: string };
-    if (f.rules === "tenhou-sanma" || f.rules === "fever-sanma") $<HTMLSelectElement>("lobbyRules").value = f.rules;
+    if (GAME_RULES.includes(f.rules as GameRules)) $<HTMLSelectElement>("lobbyRules").value = f.rules!;
     if (f.length === "single" || f.length === "hanchan") $<HTMLSelectElement>("lobbyLength").value = f.length;
   } catch {
     // 覚えたものが壊れていれば、既定のまま
@@ -1300,6 +1312,8 @@ function showRoom(r: RoomView): void {
   $("lobbyRoom").textContent = r.code;
   $<HTMLInputElement>("lobbyUrl").value = inviteUrl(location, r.code);
   $("lobbyForm").textContent = `${formText(r)}・持ち時間 ${timeText(r.time)}`;
+  // 席の順の風は席の数だけ（三麻は東・南・西、四麻は東・南・西・北）
+  $("lobbySeatNote").textContent = `席の順（${WINDS.slice(0, r.seats.length).join("・")}）は、始める時にくじで決まります。`;
   const rules = $<HTMLSelectElement>("lobbyRules");
   const length = $<HTMLSelectElement>("lobbyLength");
   // 選ぶ欄も、届いた値のまま（ホストが選んだ値は、サーバーから戻った room で決まる）
@@ -1307,8 +1321,8 @@ function showRoom(r: RoomView): void {
   length.value = r.length;
   const waiting = r.state === "waiting";
   rules.disabled = !host || !waiting;
-  length.disabled = !host || !waiting || rules.value === "fever-sanma";
-  length.title = rules.value === "fever-sanma" ? "フィーバー三麻は 1 局戦だけです" : "";
+  length.disabled = !host || !waiting || onlyLength(r.rules) !== null;
+  length.title = onlyLength(r.rules) ?? "";
   $("lobbyTime").hidden = !host;
   $<HTMLButtonElement>("lobbyTime").disabled = !waiting;
   // フィーバーの牌の絵は、待っている間に読んでおく
@@ -1417,7 +1431,7 @@ function showStartCheck(m: Extract<OnlineMessage, { type: "start_check" }>): voi
     ...m.seats.map((s) => {
       const li = document.createElement("li");
       const who = s.kind === "ai" ? `AI（${screenName(s.name ?? "RuleBot")}）` : s.member === c.member ? `${s.name}（あなた）` : (s.name ?? "");
-      li.append(Object.assign(document.createElement("span"), { textContent: `${["東", "南", "西"][s.seat]}　${who}` }));
+      li.append(Object.assign(document.createElement("span"), { textContent: `${WINDS[s.seat]}　${who}` }));
       return li;
     }),
   );
@@ -1679,8 +1693,10 @@ function showSetup(): void {
 }
 
 /** 対局の形の短い字（卓の左の列・始めるときの 1 行） */
-const RULES_JA: Record<GameRules, string> = { "tenhou-sanma": "天鳳三麻", "fever-sanma": "フィーバー三麻" };
-const formText = (c: Pick<GameConfig, "rules" | "length">): string => `${RULES_JA[c.rules ?? "tenhou-sanma"]}・${c.length === "hanchan" ? "半荘" : "1 局戦"}`;
+const LENGTH_JA: Record<GameLength, string> = { single: "1 局戦", hanchan: "半荘" };
+/** 起家からの風（席の番号の順。席の数だけ使う） */
+const WINDS = ["東", "南", "西", "北"];
+const formText = (c: Pick<GameConfig, "rules" | "length">): string => `${RULES_JA[c.rules ?? "tenhou-sanma"]}・${LENGTH_JA[c.length ?? "single"]}`;
 
 /** 卓の左の列：対局の形の字 */
 function showForm(c: GameConfig): void {
@@ -1693,7 +1709,7 @@ let ruleTime: TimeSetting | null = null;
 /** 持ち時間の 1 行の文 */
 function timeText(t: TimeSetting | undefined | "invalid"): string {
   if (t === "invalid") return "（設定の値が正しくありません）";
-  if (t === undefined) return gameRules() === "fever-sanma" && ruleTime?.enabled ? `ルールのまま（${timeText(ruleTime)}）` : "ルールのまま（天鳳三麻はなし）";
+  if (t === undefined) return ruleTime?.enabled ? `ルールのまま（${timeText(ruleTime)}）` : `ルールのまま（${RULES_JA[gameRules()]}はなし）`;
   return t.enabled ? `1 手 ${t.per_action.toFixed(1)} 秒 ＋ 予備 ${t.reserve.toFixed(1)} 秒` : "なし";
 }
 
@@ -1745,7 +1761,11 @@ function syncPrefs(): void {
   $("fullMode").setAttribute("aria-pressed", String(full));
   $("animYes").setAttribute("aria-pressed", String(animOn));
   $("animNo").setAttribute("aria-pressed", String(!animOn));
-  for (const b of $("prefsAutos").querySelectorAll<HTMLElement>("button")) b.setAttribute("aria-checked", String(isOn(b.dataset.auto as (typeof AUTO)[number])));
+  for (const b of $("prefsAutos").querySelectorAll<HTMLElement>("button")) {
+    b.setAttribute("aria-checked", String(isOn(b.dataset.auto as (typeof AUTO)[number])));
+    // 卓の左で出していないもの（北抜きのないルールの自動北抜き）は、設定の窓にも出さない
+    b.hidden = $(b.dataset.auto!).hidden;
+  }
   // 持ち時間は次の対局から：対局中は薄くして、この対局の値を出す
   const playing = !!config && !over && $("title").hidden;
   $<HTMLFieldSetElement>("timeBox").disabled = playing;
@@ -1756,7 +1776,8 @@ function syncPrefs(): void {
 
 /** キーの一覧（行動・今のキー。押すと次に押したキーを割り当てる）。チーはルールにチーがあるときだけ（三麻では出さない） */
 function renderKeys(): void {
-  const players = (lines.find((l) => l.type === "game_start") as { players?: unknown[] } | undefined)?.players?.length ?? 3;
+  // チーがあるか：対局中はその対局のルール（calls.chi）、対局の前は選んでいるルールの卓の形（rules_shape）
+  const chi = (lines.find((l) => l.type === "game_start") as { rules?: { calls?: { chi?: boolean } } } | undefined)?.rules?.calls?.chi ?? shapeNow?.chi ?? false;
   const rows: HTMLElement[] = [];
   const row = (cls: string, ...kids: (HTMLElement | string)[]) => {
     const r = Object.assign(document.createElement("div"), { className: cls });
@@ -1765,7 +1786,7 @@ function renderKeys(): void {
     return r;
   };
   for (const { action, label: name } of KEY_ACTIONS) {
-    if (action === "chi" && players !== 4) continue;
+    if (action === "chi" && !chi) continue;
     const b = button(listening === action ? "キーを押してください" : keyLabel(keys[action], false, layoutMap), () => listen(action), { keyAction: action });
     if (listening === action) b.dataset.listening = "1";
     b.setAttribute("aria-label", `${name}のキー：${keyLabel(keys[action], false, layoutMap)}。押すと変えられます`);
@@ -1862,10 +1883,14 @@ const unreadable = new Map<string, string>();
 async function loadModels(): Promise<void> {
   // ルールの持ち時間は、モデルの一覧がなくても要る
   try {
-    ruleTime = (await client.checkModels({}, gameLength(), gameRules())).time;
+    const key = `${gameRules()}:${gameLength()}`;
+    ({ time: ruleTime, shape: shapeNow } = await client.checkModels({}, gameLength(), gameRules()));
+    shapeFor = key;
   } catch {
-    ruleTime = null;
+    [ruleTime, shapeNow, shapeFor] = [null, null, ""];
   }
+  // 相手の席の行：下家・（4 人なら）対面・上家。席の数はルールの人数
+  for (const [i] of OPPONENTS) $(`oppRow${i}`).hidden = !seatOf(0, i, shapeNow?.num_players ?? 3).used;
   if (!$("setup").hidden) $("timeNow").textContent = timeText(timeSetting(false));
   try {
     const res = await fetch(new URL("index.json", MODEL_BASE));
@@ -1882,8 +1907,9 @@ async function loadModels(): Promise<void> {
   } catch {
     models = [];
   }
-  $("modelsNote").textContent = gameRules() === "fever-sanma" ? "フィーバー三麻の AI はまだ学習していません（相手は RuleBot です）" : models.length === 0 ? "学習したモデルがありません（pnpm models で写すと選べます）。今は RuleBot だけ" : "";
-  for (const [sel, i] of [["opp1", 1], ["opp2", 2]] as const) {
+  $("modelsNote").textContent = UNTRAINED.includes(gameRules()) ? `${RULES_JA[gameRules()]}の AI はまだ学習していません（相手は RuleBot です）` : models.length === 0 ? "学習したモデルがありません（pnpm models で写すと選べます）。今は RuleBot だけ" : "";
+  for (const [i] of OPPONENTS) {
+    const sel = `opp${i}`;
     const e = $<HTMLSelectElement>(sel);
     const opts = [new Option("RuleBot", "rulebot")];
     for (const m of models) {
@@ -1902,20 +1928,51 @@ async function loadModels(): Promise<void> {
   }
 }
 
+/** 選んだルール（知らない値は天鳳三麻） */
+const pickRules = (v: string): GameRules => (GAME_RULES.includes(v as GameRules) ? (v as GameRules) : "tenhou-sanma");
+/** そのルールで選んだ長さ。そのルールにない長さなら、そのルールの最初の長さ（GAME_FORMS：フィーバー三麻は 1 局戦だけ・天鳳四麻は半荘だけ） */
+const pickLength = (rules: GameRules, v: string): GameLength => {
+  const ls = lengthsOf(rules);
+  return ls.includes(v as GameLength) ? (v as GameLength) : ls[0]!;
+};
+/** 長さが 1 つだけのルールなら、その説明（選ぶ欄の title）。選べるなら null */
+const onlyLength = (rules: GameRules): string | null => {
+  const ls = lengthsOf(rules);
+  const one = LENGTH_JA[ls[0]!];
+  // 数字の前だけ空ける（「フィーバー三麻は 1 局戦だけです」「天鳳四麻は半荘だけです」）
+  return ls.length === 1 ? `${RULES_JA[rules]}は${/^\d/.test(one) ? " " : ""}${one}だけです` : null;
+};
+/** 学習したモデルがまだないルール（相手を選ぶ窓に、相手は RuleBot と書く） */
+const UNTRAINED: readonly GameRules[] = ["fever-sanma", "tenhou-yonma"];
+/** 選んでいるルールの卓の形（モデルの確かめと一緒に受け取る。席の数・チーのキー）と、どの形のものか（`ルール:長さ`） */
+let shapeNow: RulesShape | null = null;
+let shapeFor = "";
+/** 相手の席の行（番号は game.html の opp・sel の番号と覚えるキー）と、人の席からの数え方：下家は次、上家は人数 − 1 先、対面はその間 */
+const OPPONENTS = [
+  [1, "下家"],
+  [3, "対面"],
+  [2, "上家"],
+] as const;
+/** 人の席 h から見た相手の行 i の席。used は、その人数の卓にその場所があるか */
+const seatOf = (h: number, i: 1 | 2 | 3, n: number): { seat: number; used: boolean } => {
+  const step = i === 1 ? 1 : i === 2 ? n - 1 : 2;
+  return { seat: (h + step) % n, used: i !== 3 || n - 1 > 2 };
+};
 /** 選んだ対局の形（1 局戦・半荘） */
-const gameRules = (): GameRules => ($<HTMLSelectElement>("rules").value === "fever-sanma" ? "fever-sanma" : "tenhou-sanma");
-/** フィーバー三麻は 1 局戦だけ（`rules/fever-sanma.toml`）。選んであった形は覚えたままにする */
-const gameLength = (): GameLength => (gameRules() === "tenhou-sanma" && $<HTMLSelectElement>("length").value === "hanchan" ? "hanchan" : "single");
+const gameRules = (): GameRules => pickRules($<HTMLSelectElement>("rules").value);
+/** そのルールにない長さを選んであっても、選んであった形は覚えたままにする */
+const gameLength = (): GameLength => pickLength(gameRules(), $<HTMLSelectElement>("length").value);
 /** ルールを替えたとき：対局の形の欄を合わせ、使えるモデルを確かめ直す */
 function rulesChanged(): Promise<void> {
   const e = $<HTMLSelectElement>("length");
-  e.disabled = gameRules() === "fever-sanma";
-  e.title = e.disabled ? "フィーバー三麻は 1 局戦だけです" : "";
+  const only = onlyLength(gameRules());
+  e.disabled = only !== null;
+  e.title = only ?? "";
   return loadModels();
 }
 
-/** 選んだ打ち手（下家・上家） */
-function chosen(i: 1 | 2): { spec: OpponentSpec; name: string } {
+/** 選んだ打ち手（下家・対面・上家） */
+function chosen(i: 1 | 2 | 3): { spec: OpponentSpec; name: string } {
   const id = $<HTMLSelectElement>(`opp${i}`).value;
   const sel = $<HTMLSelectElement>(`sel${i}`).value === "sample" ? "sample" : "greedy";
   const m = models.find((x) => x.id === id && x.ok);
@@ -1933,23 +1990,27 @@ function startGame(): void {
     openPrefs();
     return;
   }
+  // 席の数は選んだルールの人数。まだ確かめていない形なら、確かめてから始める
+  if (!shapeNow || shapeFor !== `${gameRules()}:${gameLength()}`) return void rulesChanged().then(() => shapeNow && startGame());
   $("setup").hidden = true;
   $("title").hidden = true;
-  for (const k of ["opp1", "opp2", "sel1", "sel2", "length", "rules"]) localStorage.setItem(`game.${k}`, $<HTMLSelectElement>(k).value);
-  config = newGameConfig({ seed: params.get("seed"), humanSeat: params.has("seat") ? Number(params.get("seat")) : null, names: NAMES, engineGit: buildInfo.sources_commit ?? "unknown" });
+  const n = shapeNow.num_players;
+  const rows = OPPONENTS.filter(([i]) => seatOf(0, i, n).used);
+  for (const k of [...rows.flatMap(([i]) => [`opp${i}`, `sel${i}`]), "length", "rules"]) localStorage.setItem(`game.${k}`, $<HTMLSelectElement>(k).value);
+  config = newGameConfig({ seed: params.get("seed"), humanSeat: params.has("seat") ? Number(params.get("seat")) : null, names: NAMES, engineGit: buildInfo.sources_commit ?? "unknown", seats: n });
   config.length = gameLength();
   config.rules = gameRules();
   if (time) config.time = time;
-  // 相手の席：下家 = 人の次の席、上家 = その次（三麻）。席の名前にモデルの名前（例 s2d@u410）を出す
+  // 相手の席：下家 = 人の次の席、上家 = 人の前の席、対面（4 人）= その間。席の名前にモデルの名前（例 s2d@u410）を出す
   const h = config.human_seat;
   const opponents: Record<number, OpponentSpec> = {};
   const names: string[] = [];
-  for (const i of [1, 2] as const) {
-    const seat = (h + i) % 3;
+  for (const [i, where] of rows) {
+    const seat = seatOf(h, i, n).seat;
     const c = chosen(i);
     opponents[seat] = c.spec;
     config.players[seat] = c.name;
-    names.push(`${i === 1 ? "下家" : "上家"} ${screenName(c.name)}`);
+    names.push(`${where} ${screenName(c.name)}`);
   }
   $("opponents").textContent = names.join("・");
   // 初めてモデルと打つとき、局を進める側が「読み込み中」を知らせる（GAME_PROTOCOL の loading）。読むモデルの名前はここで出す

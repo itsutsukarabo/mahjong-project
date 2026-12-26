@@ -209,12 +209,13 @@
       </div>
       <div id="setup" class="window" hidden>
         <h2>相手を選ぶ</h2>
-        <div class="row"><span>ルール</span><select id="rules" aria-label="ルール"><option value="tenhou-sanma">天鳳三麻</option><option value="fever-sanma">フィーバー三麻</option></select></div>
+        <div class="row"><span>ルール</span><select id="rules" aria-label="ルール"><option value="tenhou-sanma">天鳳三麻</option><option value="fever-sanma">フィーバー三麻</option><option value="tenhou-yonma">天鳳四麻</option></select></div>
         <div class="row"><span>対局</span><select id="length" aria-label="対局の形"><option value="single">1 局戦</option><option value="hanchan">半荘（東南戦）</option></select></div>
         <div class="row"><span>持ち時間</span><span id="timeNow"></span><button id="timeChange" style="height:42px;margin:0;font-size: max(18px, var(--mj-min-font, 0px));font-weight:400;padding:0 14px">設定で変える</button></div>
         <p class="note" id="setupNote"></p>
-        <div class="row"><span>下家</span><select id="opp1" aria-label="下家の打ち手"></select><select id="sel1" aria-label="下家の行動の選び方"><option value="greedy">最大確率</option><option value="sample">抽選</option></select></div>
-        <div class="row"><span>上家</span><select id="opp2" aria-label="上家の打ち手"></select><select id="sel2" aria-label="上家の行動の選び方"><option value="greedy">最大確率</option><option value="sample">抽選</option></select></div>
+        <div class="row" id="oppRow1"><span>下家</span><select id="opp1" aria-label="下家の打ち手"></select><select id="sel1" aria-label="下家の行動の選び方"><option value="greedy">最大確率</option><option value="sample">抽選</option></select></div>
+        <div class="row" id="oppRow3" hidden><span>対面</span><select id="opp3" aria-label="対面の打ち手"></select><select id="sel3" aria-label="対面の行動の選び方"><option value="greedy">最大確率</option><option value="sample">抽選</option></select></div>
+        <div class="row" id="oppRow2"><span>上家</span><select id="opp2" aria-label="上家の打ち手"></select><select id="sel2" aria-label="上家の行動の選び方"><option value="greedy">最大確率</option><option value="sample">抽選</option></select></div>
         <p class="note">最大確率：モデルが一番よいとした行動を選ぶ（既定）。抽選：モデルの確率どおりに選ぶ。RuleBot はどちらでも同じ。<br />ルール・行動の番号表が対局と合わないモデルは選べません。</p>
         <p class="note" id="modelsNote"></p>
         <button id="startBtn">始める</button>
@@ -245,11 +246,11 @@
         <h2>待機部屋</h2>
         <div class="row"><span>招待</span><code id="lobbyRoom"></code></div>
         <div class="row" id="lobbyUrlRow"><span>URL</span><input id="lobbyUrl" type="text" readonly aria-label="友人に送る URL" /><button id="lobbyCopy">写す</button></div>
-        <div class="row" id="lobbyRulesRow"><span>ルール</span><select id="lobbyRules" aria-label="オンラインの対局のルール"><option value="tenhou-sanma">天鳳三麻</option><option value="fever-sanma">フィーバー三麻</option></select><select id="lobbyLength" aria-label="オンラインの対局の形"><option value="single">1 局戦</option><option value="hanchan">半荘（東南戦）</option></select><button id="lobbyTime">持ち時間</button></div>
+        <div class="row" id="lobbyRulesRow"><span>ルール</span><select id="lobbyRules" aria-label="オンラインの対局のルール"><option value="tenhou-sanma">天鳳三麻</option><option value="fever-sanma">フィーバー三麻</option><option value="tenhou-yonma">天鳳四麻</option></select><select id="lobbyLength" aria-label="オンラインの対局の形"><option value="single">1 局戦</option><option value="hanchan">半荘（東南戦）</option></select><button id="lobbyTime">持ち時間</button></div>
         <div class="row"><span>対局</span><span id="lobbyForm"></span></div>
         <h3>席</h3>
         <ul id="lobbySeats"></ul>
-        <p class="note">席の順（東・南・西）は、始める時にくじで決まります。</p>
+        <p class="note" id="lobbySeatNote">席の順（東・南・西）は、始める時にくじで決まります。</p>
         <h3>メンバー</h3>
         <ul id="lobbyMembers"></ul>
         <div id="lobbyGamesRow" hidden><h3>この部屋で打った対局</h3><ul id="lobbyGames"></ul></div>
