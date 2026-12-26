@@ -167,6 +167,13 @@ class Generator:
             atomic_write(sp, json.dumps({"next_counter": c, "counter_base": c}))
         return c
 
+    def mode_of(self, counter: int) -> str:
+        """その局の打ち方：(通し番号 − counter_base) % 打ち方の数（オーナー 2026-12-26）。出力の場所ごとに打ち方の一覧の 1 つ目
+        （最大確率）から始まり、起動し直しても続きの並びが途切れない。counter_base のない前からの場所は今までどおり通し番号で選ぶ。
+        前は通し番号だけで選んでいたので、案 B の乱数の始まりが奇数だと確率どおりの打ち方から始まった（牌山の種は変えない）"""
+        base = 0 if self.counter_base is None else int(self.counter_base)
+        return self.modes[(int(counter) - base) % len(self.modes)]
+
     def _reserve(self) -> int:
         c = self.counter
         self.counter += 1
@@ -262,7 +269,7 @@ class Generator:
         self.refresh_model()
         players = self.seat_players()
         counter = self._reserve()
-        mode = self.modes[counter % len(self.modes)]
+        mode = self.mode_of(counter)
         seed = wall_seed(counter)
         t0 = time.time()
         log, annots = play_game(self.cfg, players, mode, counter, seed, self.n, self.predict_detail, self.ranker)

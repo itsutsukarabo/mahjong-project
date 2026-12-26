@@ -1260,16 +1260,19 @@ def _wall_key(log: str) -> str:
     return json.dumps([[k["tehais"], k["wall"]] for k in ks])
 
 
-def test_d125_stream_games_replay_and_have_the_samples_shape(tmp_path):
+@pytest.mark.parametrize("base", [(1 << 20) + 1, (1 << 20) + 2])
+def test_d125_stream_games_replay_and_have_the_samples_shape(tmp_path, monkeypatch, base):
     """D-125：配信用の牌譜はエンジンで最初から再生して同じイベント列になり、注釈が判断ポイントと一致する。全情報版で、イベントの
-    欄は samples の牌譜と同じ。返す内容にパスが入らない"""
+    欄は samples の牌譜と同じ。返す内容にパスが入らない。打ち方の並びは counter_base の偶奇によらず最大確率から（オーナー 2026-12-26）"""
     import urllib.request
     from http.server import ThreadingHTTPServer
     import threading
 
+    from mjrl import stream_gen
     from mjrl.samples import play_mode
     from mjrl.stream_gen import Generator, make_handler
 
+    monkeypatch.setattr(stream_gen, "new_counter_base", lambda: base)
     run = _stream_run(tmp_path)
     g = Generator(run, tmp_path / "stream", ["latest", "latest", "rulebot"], ["greedy", "sample"], 1, 50, min_ckpt_age=0)
     metas = [g.play_one() for _ in range(4)]
@@ -1368,6 +1371,34 @@ def test_d125_stream_reloads_only_finished_checkpoints_and_recovers(tmp_path):
         stream_gen.play_game = real
     shutil.rmtree(run / "ckpt")
     g.play_one()  # チェックポイントが消えても前のモデルで続ける
+
+
+@pytest.mark.parametrize("base", [(1 << 20) + 1, (1 << 20) + 2])
+def test_stream_modes_start_from_the_first_and_continue_after_restart(tmp_path, monkeypatch, base):
+    """オーナー 2026-12-26：打ち方は (通し番号 − counter_base) % 打ち方の数。新しい出力の場所は偶奇によらず一覧の 1 つ目から始まり、
+    state.json から起動し直しても続きの並びが途切れない。counter_base のない前からの場所は通し番号のまま選ぶ。牌山の種は通し番号のまま"""
+    from mjrl import stream_gen
+    from mjrl.stream_gen import Generator, wall_seed
+
+    monkeypatch.setattr(stream_gen, "new_counter_base", lambda: base)
+    run = _stream_run(tmp_path)
+    out = tmp_path / "stream"
+    modes = ["greedy", "sample"]
+    g = Generator(run, out, ["latest"] * 3, modes, 1, 10_000, min_ckpt_age=0)
+    assert g.counter == g.counter_base == base
+    metas = [g.play_one() for _ in range(3)]
+    g2 = Generator(run, out, ["latest"] * 3, modes, 1, 10_000, min_ckpt_age=0)
+    assert g2.counter_base == base and g2.counter == base + 3
+    metas += [g2.play_one() for _ in range(3)]
+    assert [m["selection"] for m in metas] == ["greedy", "sample"] * 3
+    assert [m["counter"] for m in metas] == list(range(base, base + 6))
+    assert [m["wall_seed"] for m in metas] == [f"{wall_seed(base + i):#x}" for i in range(6)]
+    # counter_base のない前からの場所：通し番号のまま（奇数なら確率どおりから）
+    old = tmp_path / "old"
+    old.mkdir()
+    (old / "state.json").write_text(json.dumps({"next_counter": base}), encoding="utf-8")
+    g3 = Generator(run, old, ["latest"] * 3, modes, 1, 10_000, min_ckpt_age=0)
+    assert g3.counter_base is None and g3.mode_of(base) == modes[base % 2]
 
 
 def test_d126_stream_walls_never_repeat(tmp_path):
