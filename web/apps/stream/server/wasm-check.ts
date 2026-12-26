@@ -69,10 +69,16 @@ function newerOn(root: string, tip: string, info: BuildInfo | null, sources: rea
   return git(root, ["log", "-1", "--format=%H", tip, "--not", ...have, "--", ...sources]);
 }
 
+/** `git ls-remote origin refs/heads/main` の出力から main の先頭を読む（「<40 桁>\trefs/heads/main」の行）。main がない・形が違うときは null。
+ * 問い合わせ（remoteMain）と分けて、テストは本物の ls-remote を呼ばずに確かめる（混んだ PC で 5 秒を超えて null になったため。案 a、オーナー 2026-12-23） */
+export function parseLsRemote(out: string): string | null {
+  return /^([0-9a-f]{40})\trefs\/heads\/main\r?$/m.exec(out)?.[1] ?? null;
+}
+
 /** GitHub の main の今の先頭（読むだけ。手元の origin/main は動かさない）。5 秒で答えがない・ネットに出られないときは null */
 export const remoteMain = (root: string): Promise<string | null> =>
   new Promise((resolve) => {
-    execFile("git", ["ls-remote", "origin", "refs/heads/main"], { cwd: root, encoding: "utf8", timeout: 5000, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } }, (e, out) => resolve(e ? null : (/^[0-9a-f]{40}/.exec(out)?.[0] ?? null)));
+    execFile("git", ["ls-remote", "origin", "refs/heads/main"], { cwd: root, encoding: "utf8", timeout: 5000, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } }, (e, out) => resolve(e ? null : parseLsRemote(out)));
   });
 
 /** 起動の後の確かめ：手元の origin/main が古いときの穴をふさぐ。tip は remoteMain の答え。checkWasm がもう知らせたものは出さない */

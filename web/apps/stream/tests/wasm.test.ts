@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { wasmSourcesCommit } from "../../../scripts/wasm-sources.mjs";
 import { hourTicks } from "../src/charts";
-import { checkRemoteMain, checkWasm, compareWasm, remoteMain } from "../server/wasm-check";
+import { checkRemoteMain, checkWasm, compareWasm, parseLsRemote, remoteMain } from "../server/wasm-check";
 
 // 一時のフォルダに git のリポジトリを作り、git を十数回（clone・fetch・merge を含む）起動するテストの、テストごとの上限。
 // 混んでいない時でも 1.3〜3.6 秒かかり、ほかの検査と重なると 5 秒を超えた（フィーバーの push の検査、2026-12-19 13:04〜13:32）。
@@ -172,12 +172,14 @@ describe("WASM build check against main", () => {
     expect(isNewer(s.check())).toEqual([]);
     expect(s.check()[0]).toContain("WASM が古い可能性があります");
   }, GIT_MS);
-  it("asks the main of the remote without moving the local one; unfetched commits are not called a newer mj-core", async () => {
+  it("asks the main of the remote without moving the local one; unfetched commits are not called a newer mj-core", () => {
     const s = setup();
     const local = git(s.root, "rev-parse", "origin/main");
-    expect(checkRemoteMain(s.root, s.pkg, await remoteMain(s.root))).toEqual([]);
+    // GitHub の main の先頭は、本物の ls-remote を呼ばずに hub の main から取る（読み方は parseLsRemote のテスト。案 a）
+    expect(checkRemoteMain(s.root, s.pkg, git(s.hub, "rev-parse", "main"))).toEqual([]);
     const tip = s.core(s.hub, "v2");
-    const got = checkRemoteMain(s.root, s.pkg, await remoteMain(s.root));
+    expect(git(s.hub, "rev-parse", "main")).toBe(tip);
+    const got = checkRemoteMain(s.root, s.pkg, tip);
     expect(got).toHaveLength(1);
     expect(got[0]).toContain(`取ってきていないコミットがあります（${tip.slice(0, 7)}）`);
     expect(git(s.root, "rev-parse", "origin/main")).toBe(local);
@@ -190,6 +192,21 @@ describe("WASM build check against main", () => {
     expect(isNewer(s.check())).toHaveLength(1);
     expect(checkRemoteMain(s.root, s.pkg, tip)).toEqual([]);
   }, GIT_MS);
+  it("reads the tip of main from the ls-remote output", () => {
+    const a = "0123456789abcdef0123456789abcdef01234567";
+    // main の先頭がある（Windows の改行でも）
+    expect(parseLsRemote(`${a}\trefs/heads/main\n`)).toBe(a);
+    expect(parseLsRemote(`${a}\trefs/heads/main\r\n`)).toBe(a);
+    // main がない（空の出力、ほかの枝だけ）
+    expect(parseLsRemote("")).toBeNull();
+    expect(parseLsRemote(`${a}\trefs/heads/mainline\n${a}\trefs/heads/dev\n`)).toBeNull();
+    // 形が違う（桁が足りない・多い、大文字、区切りが空白、エラーの文）
+    expect(parseLsRemote(`${a.slice(1)}\trefs/heads/main\n`)).toBeNull();
+    expect(parseLsRemote(`${a}abcd\trefs/heads/main\n`)).toBeNull();
+    expect(parseLsRemote(`${a.toUpperCase()}\trefs/heads/main\n`)).toBeNull();
+    expect(parseLsRemote(`${a} refs/heads/main\n`)).toBeNull();
+    expect(parseLsRemote("fatal: 'origin' does not appear to be a git repository\n")).toBeNull();
+  });
   it("offline: compares with the local origin/main only and says so", async () => {
     const s = setup();
     git(s.root, "remote", "set-url", "origin", join(s.top, "nowhere"));
