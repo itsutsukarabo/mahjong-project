@@ -1033,3 +1033,92 @@ def test_the_real_sampler_writes_a_line(repos):
     (log,) = repos.load_logs(a)
     lines = log.read_text(encoding="utf-8").splitlines()
     assert lines and all(LOAD_LINE.fullmatch(x) for x in lines), lines
+    # 上から 5 つは「名前(PID,%,優先度,作業フォルダの名前)」。優先度・名前が読めなければ ?。空の欄はない（2026-12-26 に空の優先度が出た）
+    for x in lines:
+        top = x.split(" top=", 1)[1]
+        if top.startswith("?"):
+            continue
+        assert TOP_LINE.fullmatch(top), x
+
+
+ENTRY = r".+?\(\d+,\d+%,[^,()]*[^,() ][^,()]*,[^,()\s]+\)"
+TOP_LINE = re.compile(rf"(?:{ENTRY}(?: {ENTRY})*)?")
+
+
+def load_funcs():
+    """push.sh の PowerShell の関数の塊（PS_LOAD_FUNCS）"""
+    m = re.search(r"^PS_LOAD_FUNCS='\n(.*?)\n'\n", (ROOT / "tools/push.sh").read_text(encoding="utf-8"), re.S | re.M)
+    assert m, "PS_LOAD_FUNCS not found"
+    return m.group(1)
+
+
+def run_ps(tmp, body):
+    p = tmp / "funcs.ps1"
+    p.write_text(load_funcs() + "\n" + body + "\n", encoding="utf-8-sig")
+    r = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(p)], capture_output=True, text=True, encoding="utf-8")
+    assert r.returncode == 0, r.stderr
+    return r.stdout.strip()
+
+
+def fake_work(tmp):
+    wf = tmp / "wf-load-name"
+    (wf / ".git").mkdir(parents=True)
+    (wf / "sub").mkdir()
+    return wf
+
+
+def stop_tree(p):
+    """自分が起動した Popen だけを、木ごと止める"""
+    if sys.platform == "win32":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True)
+    else:
+        p.kill()
+    p.wait(30)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows の PowerShell の記録")
+def test_a_blank_priority_is_written_as_a_question_mark(tmp_path):
+    """優先度が空・読めない時は ?（空の欄を残さない）"""
+    out = run_ps(tmp_path, '"[{0}][{1}][{2}][{3}]" -f (Prio ([pscustomobject]@{ PriorityClass = $null })), (Prio ([pscustomobject]@{ PriorityClass = "" })), (Prio ([pscustomobject]@{ PriorityClass = " " })), (Prio ([pscustomobject]@{ PriorityClass = "Idle" }))')
+    assert out == "[?][?][?][Idle]"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows の PowerShell の記録")
+def test_the_work_folder_name_is_found_or_a_question_mark(tmp_path):
+    """コマンドの行の道から .git のあるフォルダの名前が付く。道のない子は親から。取れなければ ?（System・もうない PID）"""
+    wf = fake_work(tmp_path)
+    arg = str(wf / "sub" / "x.txt")
+    direct = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)", arg])
+    # 子（ping。exe も引数も作業フォルダの外）を起動して待つ親。親の引数に作業フォルダの道
+    parent = subprocess.Popen([sys.executable, "-c", "import subprocess, sys; subprocess.run(['ping', '-n', '120', '127.0.0.1'], stdout=subprocess.DEVNULL)", arg])
+    try:
+        child = None
+        for _ in range(100):
+            # venv の python.exe は本物の python を子として起動するので、孫まで見る
+            ids = run_ps(
+                tmp_path,
+                f'$all = Get-CimInstance Win32_Process; $mid = @({parent.pid}) + @($all | Where-Object {{ $_.ParentProcessId -eq {parent.pid} }} | ForEach-Object {{ $_.ProcessId }}); '
+                '($all | Where-Object { $_.Name -eq "PING.EXE" -and $mid -contains $_.ParentProcessId }).ProcessId',
+            )
+            if ids:
+                child = int(ids.split()[0])
+                break
+            time.sleep(0.3)
+        assert child, "ping did not start"
+        gone = subprocess.Popen([sys.executable, "-c", "pass"])
+        gone.wait(30)
+        out = run_ps(tmp_path, f'"[{{0}}][{{1}}][{{2}}][{{3}}]" -f (Folder {direct.pid}), (Folder {child}), (Folder 4), (Folder {gone.pid})')
+        assert out == "[wf-load-name][wf-load-name][?][?]", out
+    finally:
+        stop_tree(direct)
+        stop_tree(parent)
+
+
+def test_the_linux_work_folder_name_is_found_or_a_question_mark(tmp_path):
+    """Linux（CI）の記録：プロセスの今のフォルダから .git のあるフォルダの名前。取れなければ ?"""
+    wf = fake_work(tmp_path)
+    fn = re.search(r"^work_folder\(\) \{\n.*?\n\}\n", (ROOT / "tools/push.sh").read_text(encoding="utf-8"), re.S | re.M)
+    assert fn
+    script = fn.group(0) + 'cd "$1/sub"; sleep 60 & p=$!; a=$(work_folder "$p"); kill "$p"; wait "$p" 2>/dev/null; echo "[$a][$(work_folder "$p")]"'
+    r = subprocess.run([BASH, "-c", script, "x", wf.as_posix()], capture_output=True, text=True, timeout=60)
+    assert r.stdout.strip() == "[wf-load-name][?]", (r.stdout, r.stderr)

@@ -273,13 +273,57 @@ new_logs() {
 }
 
 # ---- 検査の間の負荷の記録（案 D、オーナー 2026-12-26）。待ちは増やさない・検査は止めない（取れなくても「取れませんでした」と書くだけ）
-# 1 回 1 行：「日時 cpu=PC 全体の % free=空きメモリ MB top=2 秒の間に CPU を多く使った順に 5 つ〔名前(PID,1 コアを 100 とした %,優先度)〕」
+# 1 回 1 行：「日時 cpu=PC 全体の % free=空きメモリ MB top=2 秒の間に CPU を多く使った順に 5 つ〔名前(PID,1 コアを 100 とした %,優先度,作業フォルダの名前)〕」
+# 優先度・作業フォルダの名前が読めなければ ?（2026-12-26 の追い足し）。作業フォルダの名前は、コマンドの行と exe の道（なければ親、4 代まで）の
+# 中の道を上にたどって、.git のある一番近いフォルダの名前だけ（コマンドの行は記録に写さない）
 # Windows は PowerShell の 1 つのプロセスの中で繰り返す（bash で繰り返すと、止める合図が fork の途中に当たったとき、できかけの子が
 # 残る。2026-12-26 のテストで残った）。止めるのは、その 1 つを、記録した PID と起動した時刻で確かめてから木ごと
-PS_WATCH='$ErrorActionPreference = "Stop"
-$enc = New-Object System.Text.UTF8Encoding($false)
-# 自分の PID と起動した時刻（止める人が、同じプロセスかを確かめる）
-try { [IO.File]::WriteAllText($env:MJ_LOAD_ID, "$PID $((Get-Process -Id $PID).StartTime.Ticks)", $enc) } catch {}
+# 関数の塊（PS_LOAD_FUNCS）はテスト（test_push_queue.py）が切り出して直に呼ぶ。終わりは「'」だけの行
+PS_LOAD_FUNCS='
+# 優先度。読めない・空なら ?
+function Prio($p) {
+  $v = ""
+  try { $v = [string]$p.PriorityClass } catch {}
+  if ([string]::IsNullOrWhiteSpace($v)) { return "?" }
+  return $v
+}
+$script:procs = $null
+$script:gitc = @{}
+# 道 p を上にたどって、.git のある一番近いフォルダの名前。なければ空
+function Work([string]$p) {
+  try { $d = [IO.Path]::GetFullPath(($p -replace "/", "\")) } catch { return "" }
+  for ($i = 0; $i -lt 20 -and $d; $i++) {
+    if ($script:gitc.ContainsKey($d)) { $r = $script:gitc[$d] }
+    else { $r = [IO.Directory]::Exists($d) -and (Test-Path -LiteralPath (Join-Path $d ".git")); $script:gitc[$d] = $r }
+    if ($r) { return (Split-Path -Leaf $d) }
+    $d = [IO.Path]::GetDirectoryName($d)
+  }
+  return ""
+}
+# プロセスの作業フォルダの名前。コマンドの行の引数の道、exe の道の順に見て、なければ親へ（4 代まで）。取れなければ ?
+function Folder($id) {
+  try {
+    if ($null -eq $script:procs) {
+      $script:procs = @{}
+      foreach ($q in Get-CimInstance Win32_Process) { $script:procs[[int]$q.ProcessId] = $q }
+    }
+    $id = [int]$id
+    for ($k = 0; $k -lt 4 -and $id -gt 4 -and $script:procs.ContainsKey($id); $k++) {
+      $q = $script:procs[$id]
+      $cl = [string]$q.CommandLine
+      $args1 = $cl -replace "^\s*(`"[^`"]*`"|\S+)", ""
+      foreach ($t in @($args1, [string]$q.ExecutablePath)) {
+        foreach ($m in [regex]::Matches($t, "(?i)([a-z]:[\\/][^\s`"<>|*?]*)|(?<![\w.])/([a-z])/([^\s`"<>|*?]*)")) {
+          if ($m.Groups[1].Success) { $p = $m.Groups[1].Value } else { $p = $m.Groups[2].Value + ":/" + $m.Groups[3].Value }
+          $n = Work $p
+          if ($n) { return $n }
+        }
+      }
+      $id = [int]$q.ParentProcessId
+    }
+  } catch {}
+  return "?"
+}
 function Free {
   try {
     if ($env:MJ_PUSH_FREE_MB_FILE) { return ([string](Get-Content -Raw $env:MJ_PUSH_FREE_MB_FILE)).Trim() }
@@ -299,17 +343,21 @@ function Sample {
   foreach ($p in Get-Process) {
     if ($null -ne $p.CPU -and $a.ContainsKey($p.Id) -and $p.Id -ne 0) {
       $d = $p.CPU - $a[$p.Id]
-      if ($d -gt 0) {
-        $pc = "?"
-        try { $pc = [string]$p.PriorityClass } catch {}
-        $rows += [pscustomobject]@{ N = $p.ProcessName; I = $p.Id; D = $d; P = $pc }
-      }
+      if ($d -gt 0) { $rows += [pscustomobject]@{ N = $p.ProcessName; I = $p.Id; D = $d; P = (Prio $p) } }
     }
   }
   $cpu = (Get-CimInstance Win32_Processor | Measure-Object -Property LoadPercentage -Average).Average
-  $top = ($rows | Sort-Object D -Descending | Select-Object -First 5 | ForEach-Object { "{0}({1},{2}%,{3})" -f $_.N, $_.I, [math]::Round(100 * $_.D / 2), $_.P }) -join " "
+  $script:procs = $null
+  $script:gitc = @{}
+  $top = ($rows | Sort-Object D -Descending | Select-Object -First 5 | ForEach-Object { "{0}({1},{2}%,{3},{4})" -f $_.N, $_.I, [math]::Round(100 * $_.D / 2), $_.P, (Folder $_.I) }) -join " "
   return "cpu=$([math]::Round($cpu))% top=$top"
 }
+'
+PS_WATCH='$ErrorActionPreference = "Stop"
+$enc = New-Object System.Text.UTF8Encoding($false)
+# 自分の PID と起動した時刻（止める人が、同じプロセスかを確かめる）
+try { [IO.File]::WriteAllText($env:MJ_LOAD_ID, "$PID $((Get-Process -Id $PID).StartTime.Ticks)", $enc) } catch {}
+'"$PS_LOAD_FUNCS"'
 while ($true) {
   $t = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
   try {
@@ -327,6 +375,17 @@ while ($true) {
 }'
 
 # Linux（PowerShell のない所）：1 回分の「cpu=… top=…」を出す。取れなければ 1 を返す（テストは MJ_PUSH_LOAD_SAMPLE で置き換える）
+# Linux：プロセスの今のフォルダから上にたどって、.git のある一番近いフォルダの名前。取れなければ ?
+work_folder() {
+  local d
+  d="$(readlink "/proc/$1/cwd" 2>/dev/null)" || d=""
+  while [ -n "$d" ] && [ "$d" != / ]; do
+    [ -e "$d/.git" ] && { echo "${d##*/}"; return; }
+    d="${d%/*}"
+  done
+  echo "?"
+}
+
 load_sample() {
   local a b c d
   if [ -n "${MJ_PUSH_LOAD_SAMPLE:-}" ]; then
@@ -339,7 +398,11 @@ load_sample() {
     read -r _ a b c d _ </proc/stat
     busy=$((a + b + c - busy)) all=$((a + b + c + d - all))
     [ "$all" -gt 0 ] || return 1
-    echo "cpu=$((100 * busy / all))% top=$(ps -eo pid=,comm=,pcpu=,ni= --sort=-pcpu 2>/dev/null | head -5 | awk '{ printf "%s%s(%s,%s%%,nice %s)", (NR > 1 ? " " : ""), $2, $1, $3, $4 }')"
+    local top="" pid comm pc ni
+    while read -r pid comm pc ni; do
+      top+="${top:+ }$comm($pid,${pc%%.*}%,nice $ni,$(work_folder "$pid"))"
+    done < <(ps -eo pid=,comm=,pcpu=,ni= --sort=-pcpu 2>/dev/null | head -5)
+    echo "cpu=$((100 * busy / all))% top=$top"
   else
     return 1
   fi
