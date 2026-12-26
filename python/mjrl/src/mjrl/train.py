@@ -145,6 +145,10 @@ def continue_optimizer(opt: torch.optim.Optimizer, model: MjModel, ckpt: Path) -
     return {"copied": copied, "skipped": skipped, "new_without_state": sum(1 for g in opt.param_groups for p in g["params"]) - copied}
 
 
+# G4：band_to の後に帯を確かめる間隔（方策の更新の数。柱の 25 更新と同じ）
+BAND_WATCH_EVERY = 25
+
+
 def load_model_file(path: Path, dev: torch.device) -> MjModel:
     from .config import ModelCfg
 
@@ -507,6 +511,9 @@ class Trainer:
         pm = process_gb()
         row["host_mem"] = {"process_gb": round(pm["rss"], 2), "process_peak_gb": round(pm["peak"], 2), "free_gb": round(free_gb(), 2)}
         row["slow_update"] = self._check_slow(el, timing)
+        # G4（RECHECK_CORRECT_PLAN §8、オーナー 2026-12-26）：target_kl で 1 更新の途中で止めたか（epochs_run ＜ ppo.epochs）。記録だけ
+        if isinstance(losses, dict) and losses.get("epochs_run") is not None:
+            losses["kl_early_stop"] = bool(int(losses["epochs_run"]) < int(self.cfg.ppo.epochs))
         self.stats_log.append(row)
         self._check_band()
         self.periodic()
@@ -521,7 +528,11 @@ class Trainer:
         from .ppo import policy_update_index
 
         # stats の update は学んだ後の番号（1 から）。方策の更新の番号は学んだ更新の番号（0 から）で数える
-        if policy_update_index(self.cfg, self.update_idx - 1) != p.band_to:
+        pu = policy_update_index(self.cfg, self.update_idx - 1)
+        if pu > p.band_to and (pu - p.band_to) % BAND_WATCH_EVERY == 0:
+            self._watch_band(pu)
+            return
+        if pu != p.band_to:
             return
         rows = [r for r in read_jsonl(self.run / "stats.jsonl")
                 if r.get("train", {}).get("phase") != "value_only" and p.band_from <= policy_update_index(self.cfg, int(r["update"]) - 1) <= p.band_to]
@@ -537,6 +548,29 @@ class Trainer:
         if bad:
             (self.run / "STOP").write_text(f"ppo band: {', '.join(bad)} out of band\n", encoding="utf-8")
             print(f"STOP u{self.update_idx}: {', '.join(bad)} out of band {out}", flush=True)
+
+    def _watch_band(self, pu: int) -> None:
+        """G4（RECHECK_CORRECT_PLAN §8、オーナー 2026-12-26）：band_to の後も BAND_WATCH_EVERY 更新ごとに、直近 BAND_WATCH_EVERY 回の方策の更新の
+        近似 KL・クリップの割合の中央値が帯の中かを確かめ、外れたら知らせるだけ（events.jsonl の band_watch と標準出力。STOP は置かない。学習率の決め方は変えない）。
+        その窓で target_kl によって途中で止めた回数（train.kl_early_stop）も書く"""
+        from .ppo import policy_update_index
+
+        p = self.cfg.ppo
+        rows = [r for r in read_jsonl(self.run / "stats.jsonl")
+                if r.get("train", {}).get("phase") != "value_only" and pu - BAND_WATCH_EVERY < policy_update_index(self.cfg, int(r["update"]) - 1) <= pu]
+        out = {}
+        for key, band in (("approx_kl", p.kl_band), ("clip_frac", p.clip_band)):
+            xs = [r["train"][key] for r in rows if r.get("train", {}).get(key) is not None]
+            if not band or not xs:
+                continue
+            med = float(np.median(xs))
+            out[key] = {"median": med, "band": list(band), "rows": len(xs), "ok": band[0] <= med <= band[1]}
+        early = sum(1 for r in rows if r.get("train", {}).get("kl_early_stop"))
+        bad = [k for k, v in out.items() if not v["ok"]]
+        self.events_log.append({"event": "band_watch", "update": self.update_idx, "policy_update": pu, "result": out, "kl_early_stops": early,
+                                "rows": len(rows), "out_of_band": bad, "time": time.time()})
+        if bad:
+            print(f"WARNING band watch u{self.update_idx}: {', '.join(bad)} out of band {out} (no STOP; G4)", flush=True)
 
     def _check_slow(self, el: float, timing: dict) -> bool:
         """1更新の時間が直近の平均の SLOW_FACTOR 倍を超えたら events.jsonl に警告を書く（その更新は平均に入れない）"""

@@ -306,6 +306,10 @@
   - G5 価値と方策の勾配の割合と、説明された分散の記録：0 の測りと 6a の 2 本で（§2.4 の勾配の割合の記録と一緒）。CURRICULUM_V2 509 行の決まり（説明された分散 0.15 を割ったら別の幹）だけで足りるかは、記録を見てオーナーが決める。
   - G6 --hours の警告（止める更新の数 × 直近 20 更新の秒の中央値 × 1.3 に評価の秒を足した値より、手で渡した --hours が短い時だけ警告。勝手に延ばさない）：6c の前。
   - G7 点の決め打ちの直し（predict_card・yardsticks・comeback_q1 の表示の × 10000、measure.py 119・209 行・riichi_branch.py 285 行のダマの打点の線 8,000・12,000 を、ルールの points_scale から出す。天鳳の値が変わらないことをテストで固める）：6c の前（和了する人の答えの直しと同じ時期）。
+- **G7・G6・G4 を入れた形**（2026-12-27、6b の間に mahjong-learn で。6b の run〔w2〕のコードは変えていない）：
+  - G7：`mjrl.units.points_scale(rules, overrides)`（mj-features obs.rs の `points_scale` と同じ式：han_linear なら 100、fu_han なら 10000）と `mangan_line(scale, oya)`（0.8・1.2 × scale）。measure.py・riichi_branch.py のダマの打点の満貫の線、yardsticks.py・comeback_q1.py の点の表示の × 10000 をこれに替えた。predict_card は前から model.delta_scale で戻している（直していない）。テスト test_units.py：天鳳三麻・雀魂三麻・天鳳四麻は 10000・8,000・12,000（前と同じ）、フィーバーは 100・80・120。measure・riichi_branch・yardsticks・comeback_q1 の今までのテスト 35 本も通った
+  - G6：見張り役（watchdog.py）の起動の時に `check_hours`：見込み ＝ 残りの更新 × 直近 20 更新の秒の中央値 × 1.3 ＋ 残りの評価の回数 × 評価 1 回の秒の中央値（pillar1・pillar2 の seconds の和）。--hours が見込みより短い時だけ watchdog.jsonl の `hours_short` と標準エラーで知らせる。延ばさない。stats が 2 行より少ない時は `hours_check` に unknown と書く。テスト test_watchdog_hours.py
+  - G4：`train._watch_band`：band_to の後も 25 更新（`BAND_WATCH_EVERY`）ごとに、直近 25 回の方策の更新の近似 KL・clip の割合の中央値が帯の中かを確かめ、events.jsonl の `band_watch` に書く。外れたら標準出力に WARNING を出すだけで STOP は置かない（band_to の 1 回の `band_check` の STOP は今までどおり）。stats の train に `kl_early_stop`（target_kl で途中で止めたか、epochs_run ＜ ppo.epochs）を足し、band_watch にその窓の回数 `kl_early_stops` を書く。テスト test_band_watch.py。**学習のプロセスが読むコードなので、6b の間は push しない**
 - 順番（オーナー 2026-12-26）：本文の直し → 実装と §7 のテスト → 報告（オーナーの 2 回目の了解）→ 0 の測り（G5 の記録を含む）→ 6a → 6b → 和了する人の割合を数える・G7・G6・G4 → オーナーが W を決めて直す → 6c。和了する人の割合を数える自己対戦と G4・G6・G7 は、6a・6b の GPU の試しと重ならない時に先に進めてよい。
 - GPU は 1 本ずつ使う（D-138）。順は 0 → 6a → 6b → 6d（6d は 6a・6b と GPU を分けられれば並べられるが、案では重ねない）。
 - 6a の観測の版：est3 を直したので、② の u300 の重みは古い est3 の値で学んでいる。観測の形（欄の数）は同じなので、重みはそのまま読める。変わるのは、昇格・リーチのみの役満の局面の est3 の値だけで、2,014 局面中その局面は 0〜2［§1.1 の数からの推測］。6a は新しい観測で回し、両方の本数で同じ観測を使うので比べには響かない。
