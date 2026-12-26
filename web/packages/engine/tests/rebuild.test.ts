@@ -5,7 +5,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import init, { GameSession, check_full_log } from "../pkg/mj_wasm.js";
 import { chooseAll } from "../src/game-loop";
 import type { CrashRecord, CrashReply, GameConfig, GameUpdate } from "../src/game-protocol";
-import { RuleBotOpponent } from "../src/opponent";
+import { type Opponent, RuleBotOpponent } from "../src/opponent";
 import { rebuild } from "../src/rebuild";
 import { standinsOf } from "../src/standins";
 
@@ -34,6 +34,19 @@ function rng(seed: number): () => number {
   };
 }
 
+/**
+ * 局ごとに event loop に手を戻す（半荘は 1 対局が 1 つの塊になり、CI で 1.6 秒止まった〔run 51929596802〕。GAME_UI §8.5 S1-0e）。
+ * 返す関数に今の局の番号を渡すと、前と違う局の時だけ手を戻す。RuleBot の答えはすぐ解決するので、await だけでは手が戻らない
+ */
+function kyokuTurn(): (kyoku: unknown) => Promise<void> {
+  let last: unknown;
+  return async (kyoku) => {
+    if (kyoku === undefined || kyoku === last) return;
+    last = kyoku;
+    await new Promise<void>((r) => setImmediate(r));
+  };
+}
+
 interface Played {
   log: string;
   record: CrashRecord;
@@ -53,11 +66,13 @@ async function play(cfg: GameConfig, opts: { timeoutAt?: (k: number) => boolean;
   const replies: CrashReply[] = [];
   const lines: Record<string, unknown>[] = [];
   const linesBefore: number[] = [];
+  const turn = kyokuTurn();
   try {
     for (let steps = 0; steps < 20_000; steps++) {
       const u = JSON.parse(s.update(lines.length)) as GameUpdate;
       lines.push(...u.events);
       if (u.over) break;
+      await turn(u.events.at(-1)?.kyoku_idx);
       const bots = await chooseAll(s, () => bot);
       if (u.choices === null) {
         const next = s.nuki_next();
@@ -101,7 +116,10 @@ async function play(cfg: GameConfig, opts: { timeoutAt?: (k: number) => boolean;
 async function rebuilt(record: CrashRecord, check: (t: string) => string = check_full_log) {
   const s = new GameSession(JSON.stringify(record.config));
   try {
-    const bot = new RuleBotOpponent((seat) => s.rulebot(seat));
+    const rulebot = new RuleBotOpponent((seat) => s.rulebot(seat));
+    // 局が替わった最初の相手の判断で、event loop に手を戻す（作り直しの中身は変えない。s.position() は読むだけ）
+    const turn = kyokuTurn();
+    const bot: Opponent = { name: rulebot.name, choose: async (input) => (await turn((JSON.parse(s.position()) as [number, number] | null)?.[0]), rulebot.choose(input)) };
     return await rebuild(record, s, () => bot, check);
   } finally {
     s.free();
