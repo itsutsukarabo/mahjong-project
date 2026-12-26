@@ -65,6 +65,8 @@ class Repos:
         self.queue = tmp / "lock.queue"
         self.wt_root, self.free = tmp / "wt", tmp / "free_mb"
         self.free.write_text("100000", encoding="utf-8")
+        # 検査の間の負荷の記録（案 D）：ふだんは数字をすぐ返す偽物（本物の PowerShell は 1 回 3 秒ほどかかる）。本物は 1 つのテストだけ
+        self.load_sample = self.script("load_sample.sh", 'echo "cpu=42% top=x(1,5%,Normal)"')
         # pre-push フックの中から回ると GIT_DIR などが渡ってくる。残すと本物のリポジトリに触るので、必ず外す。
         # 本物の push の検査の中で回ると MJ_CHECK_LOGS（その回の記録のフォルダ）も渡ってくる。残すと、偽の検査が本物の pytest-2.log を
         # 上書きする（o41 で起きた。オーナー 2026-12-20）ので、MJ_CHECK_ で始まるものも外す
@@ -79,6 +81,8 @@ class Repos:
             "MJ_PUSH_WT_ROOT": self.wt_root.as_posix(),
             "MJ_PUSH_DISK_MIN_GB": "0",
             "MJ_PUSH_FREE_MB_FILE": self.free.as_posix(),
+            "MJ_PUSH_LOAD_SAMPLE": self.load_sample.as_posix(),
+            "MJ_PUSH_LOAD_POLL": "0.3",
             "CHECK_LOG": self.check_log.as_posix(),
             "GIT_CONFIG_GLOBAL": os.devnull,
             "GIT_CONFIG_NOSYSTEM": "1",
@@ -97,6 +101,16 @@ class Repos:
         self.git(seed, "add", "-A")
         self.git(seed, "commit", "-q", "-m", "seed")
         self.git(seed, "push", "-q", "--no-verify", "origin", "HEAD:main")
+
+    def script(self, name, body):
+        p = self.tmp / name
+        p.write_text("#!/usr/bin/env bash\n" + body + "\n", encoding="utf-8", newline="\n")
+        p.chmod(0o755)
+        return p
+
+    def load_logs(self, repo):
+        # その写しの検査の記録のフォルダごとの load.log（新しい順）
+        return [d / "load.log" for d in sorted(self.wt_root.glob(f"{repo.name}-*.logs/*"), reverse=True) if d.is_dir()]
 
     def git(self, cwd, *a):
         return subprocess.run(["git", *a], cwd=cwd, env=self.env, check=True, capture_output=True, text=True, encoding="utf-8").stdout
@@ -926,3 +940,96 @@ def test_each_check_leaves_its_own_logs_and_only_old_ones_of_push_sh_are_removed
         assert bad.exists() == (i < 2)
     assert foreign.exists() and other.exists()
     assert len(list(root.iterdir())) == 3 + 2
+
+
+# ---- 検査の間の負荷の記録（案 D、オーナー 2026-12-26。DEV_SETUP §6.1）
+LOAD_LINE = re.compile(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d cpu=(\d+%|\?) free=\d*MB top=.*")
+
+
+def pid_alive(pid):
+    if sys.platform == "win32":
+        out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], capture_output=True, text=True).stdout
+        return f'"{pid}"' in out
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
+def with_arg(text):
+    """コマンドの行に text のあるプロセスの PID（自分の問い合わせは除く）"""
+    if sys.platform == "win32":
+        code = f"Get-CimInstance Win32_Process | Where-Object {{ $_.CommandLine -like '*{text}*' -and $_.ProcessId -ne $PID }} | ForEach-Object {{ $_.ProcessId }}"
+        out = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", code], capture_output=True, text=True).stdout
+    else:
+        out = subprocess.run(["pgrep", "-f", text], capture_output=True, text=True).stdout
+    return [int(x) for x in out.split()]
+
+
+def test_load_lines_are_written_during_the_check(repos):
+    a = repos.clone("a")
+    repos.commit(a, "fa")
+    rc, out = repos.finish(repos.start(a, CHECK_SECONDS="2"))
+    assert rc == 0 and "fa" in repos.files(), out
+    (log,) = repos.load_logs(a)
+    lines = log.read_text(encoding="utf-8").splitlines()
+    assert len(lines) >= 2, lines
+    for line in lines:
+        assert re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d cpu=42% free=100000MB top=x\(1,5%,Normal\)", line), line
+    mark = (log.parent / "mj-push-log").read_text(encoding="utf-8")
+    assert re.search(r"^load_pid=\d+ (load_id=load\.id|load_start=\d+)$", mark, re.M), mark
+    if sys.platform == "win32":
+        assert re.search(r"^load_stopped=\d+$", mark, re.M), mark
+
+
+def test_the_check_goes_on_when_the_load_cannot_be_read(repos):
+    a = repos.clone("a")
+    repos.commit(a, "fa")
+    bad = repos.script("bad_sample.sh", "echo broken; exit 1")
+    rc, out = repos.finish(repos.start(a, CHECK_SECONDS="2", MJ_PUSH_LOAD_SAMPLE=bad.as_posix()))
+    assert rc == 0 and "fa" in repos.files(), out
+    (log,) = repos.load_logs(a)
+    lines = log.read_text(encoding="utf-8").splitlines()
+    assert lines and all(LOAD_LINE.fullmatch(x) and "cpu=?" in x and "取れませんでした（broken）" in x for x in lines), lines
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_the_load_recorder_does_not_outlive_the_check(repos, fail):
+    """記録の 1 回分が返ってこない（PowerShell が固まったなど）ときも、検査の終わり（落ちた時を含む）に木ごと止まり、残らない。
+    固まる 1 回分は、印の付いた sleep に exec する（bash を間に残さない。印で、その sleep が残っていないかまで見る）"""
+    a = repos.clone("a")
+    repos.commit(a, "fa")
+    pids = repos.tmp / "sampler.pid"
+    mark = f"600.{os.getpid()}{int(time.time() * 1000) % 100000:05d}"
+    hang = repos.script(
+        "hang_sample.sh", f'read -r w </proc/$$/winpid 2>/dev/null || w=$$; echo "$w" >>"{pids.as_posix()}"; exec sleep {mark}'
+    )
+    rc, out = repos.finish(repos.start(a, CHECK_SECONDS="2", MJ_PUSH_LOAD_SAMPLE=hang.as_posix(), **({"CHECK_FAIL": "1"} if fail else {})))
+    assert (rc != 0) == fail, out
+    got = [int(x) for x in pids.read_text().split()]
+    assert got, "the sampler never started"
+    until(lambda: not any(pid_alive(p) for p in got) and not with_arg(mark), f"sampler left: {got} {with_arg(mark)}", 20)
+    if fail:
+        assert "検査の間の負荷：記録がありません" in out, out
+
+
+def test_a_failed_check_reports_the_load(repos):
+    a = repos.clone("a")
+    repos.commit(a, "fa")
+    rc, out = repos.finish(repos.start(a, CHECK_SECONDS="2", CHECK_FAIL="1"))
+    assert rc == 1, out
+    assert "検査の間の負荷（" in out and "終わりの前の 3 回：" in out and "CPU が一番高かった回：" in out, out
+    assert re.search(r"^    \d{4}-\d\d-\d\d \d\d:\d\d:\d\d cpu=42% free=100000MB top=x\(1,5%,Normal\)$", out, re.M), out
+    _last_line_is_the_end(out, 1)
+
+
+def test_the_real_sampler_writes_a_line(repos):
+    """置き換えない本物（Windows は PowerShell、Linux は /proc/stat と ps）。数字が取れても取れなくても、形のとおりの行が書かれる"""
+    a = repos.clone("a")
+    repos.commit(a, "fa")
+    rc, out = repos.finish(repos.start(a, CHECK_SECONDS="12", MJ_PUSH_LOAD_SAMPLE="", MJ_PUSH_LOAD_POLL="1"))
+    assert rc == 0, out
+    (log,) = repos.load_logs(a)
+    lines = log.read_text(encoding="utf-8").splitlines()
+    assert lines and all(LOAD_LINE.fullmatch(x) for x in lines), lines

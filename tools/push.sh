@@ -28,6 +28,9 @@ MEM_STOP_MB=9728                             # 検査の間に空きがこれ（
 CHECK_POLL="${MJ_PUSH_CHECK_POLL:-2}"       # 検査の間に空きのメモリを見る間隔（秒。テストは短くする）
 MEM_GRACE="${MJ_PUSH_MEM_GRACE:-15}"         # 後から始めた検査がほかにあるとき、先の検査はその検査が止まり空きが戻るのを、空きが減ってからこの秒数だけ待つ（8 GB を割ったら待たない）
 MEM_STOPS_MAX=5                              # 空きメモリのために止めてやり直す回数の上限
+LOAD_POLL="${MJ_PUSH_LOAD_POLL:-30}"         # 検査の間に PC 全体の負荷を記録する間隔（秒。案 D、オーナー 2026-12-26。DEV_SETUP §6.1）
+LOAD_FILE="load.log"                         # 負荷の記録（検査の記録のフォルダの中。1 回 1 行）
+LOAD_ID="load.id"                            # Windows の記録のプロセスが書く「PID 起動した時刻」（止める前に確かめる）
 DISK_MIN_GB="${MJ_PUSH_DISK_MIN_GB:-12}"     # push 用の作業フォルダのある所の空き。足りなければ止まる（target と .venv で 8 GB くらい）
 WT_ROOT="${MJ_PUSH_WT_ROOT:-$HOME/.mj-push-wt}" # push 用の作業フォルダの置き場（セッションの作業フォルダごとに 1 つ、使い回す）
 # push 用の作業フォルダの target を 1 回だけ空にする印の値（clean_once）。Cargo.toml の [profile.*] を変えて古い成果物が大きく残るときだけ上げる
@@ -35,7 +38,7 @@ CLEAN_EPOCH="o1-2026-12-19"                  # [profile.test] opt-level = 1（DE
 CHECK_NICE=10                                # 検査の優先度（nice の値。Windows では 5〜14 が BelowNormal、15 以上が Idle）
 KEEP_LOGS="${MJ_PUSH_KEEP_LOGS:-20}"         # 残す検査の記録の数（セッションの作業フォルダごと）
 LOG_MARK="mj-push-log"                       # push.sh が書いた記録の印（このファイルのあるフォルダだけを消す）
-TOKEN="" CHILD="" RC=0 TICKET="" SLOT="" SLOT_SINCE="" WT="" LOW="" LOGS=""
+TOKEN="" CHILD="" RC=0 TICKET="" SLOT="" SLOT_SINCE="" WT="" LOW="" LOGS="" LOAD="" LOAD_START=""
 
 say() { echo "[push $(date +%T)] $*"; }
 die() { say "止まります：$*"; exit 1; }
@@ -58,6 +61,7 @@ alive() {
 # やり直しの前にも出るので合図にならない。DEV_SETUP §6.1、2026-12-18）
 on_exit() {
   local rc=$?
+  stop_load
   release
   say "終わりました（終了コード $rc）"
 }
@@ -146,6 +150,7 @@ kill_child() {
 
 stop() {
   trap '' INT TERM HUP
+  stop_load
   kill_child
   say "途中で止められました"
   exit "$1"
@@ -267,6 +272,167 @@ new_logs() {
   done < <(ls "$root" | LC_ALL=C sort -r)
 }
 
+# ---- 検査の間の負荷の記録（案 D、オーナー 2026-12-26）。待ちは増やさない・検査は止めない（取れなくても「取れませんでした」と書くだけ）
+# 1 回 1 行：「日時 cpu=PC 全体の % free=空きメモリ MB top=2 秒の間に CPU を多く使った順に 5 つ〔名前(PID,1 コアを 100 とした %,優先度)〕」
+# Windows は PowerShell の 1 つのプロセスの中で繰り返す（bash で繰り返すと、止める合図が fork の途中に当たったとき、できかけの子が
+# 残る。2026-12-26 のテストで残った）。止めるのは、その 1 つを、記録した PID と起動した時刻で確かめてから木ごと
+PS_WATCH='$ErrorActionPreference = "Stop"
+$enc = New-Object System.Text.UTF8Encoding($false)
+# 自分の PID と起動した時刻（止める人が、同じプロセスかを確かめる）
+try { [IO.File]::WriteAllText($env:MJ_LOAD_ID, "$PID $((Get-Process -Id $PID).StartTime.Ticks)", $enc) } catch {}
+function Free {
+  try {
+    if ($env:MJ_PUSH_FREE_MB_FILE) { return ([string](Get-Content -Raw $env:MJ_PUSH_FREE_MB_FILE)).Trim() }
+    return [math]::Round((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1KB)
+  } catch { return "" }
+}
+function Sample {
+  if ($env:MJ_LOAD_SAMPLE) {
+    $o = (& $env:MJ_LOAD_BASH $env:MJ_LOAD_SAMPLE 2>$null) -join " "
+    if ($LASTEXITCODE -ne 0) { throw $o }
+    return $o
+  }
+  $a = @{}
+  foreach ($p in Get-Process) { if ($null -ne $p.CPU) { $a[$p.Id] = $p.CPU } }
+  Start-Sleep -Seconds 2
+  $rows = @()
+  foreach ($p in Get-Process) {
+    if ($null -ne $p.CPU -and $a.ContainsKey($p.Id) -and $p.Id -ne 0) {
+      $d = $p.CPU - $a[$p.Id]
+      if ($d -gt 0) {
+        $pc = "?"
+        try { $pc = [string]$p.PriorityClass } catch {}
+        $rows += [pscustomobject]@{ N = $p.ProcessName; I = $p.Id; D = $d; P = $pc }
+      }
+    }
+  }
+  $cpu = (Get-CimInstance Win32_Processor | Measure-Object -Property LoadPercentage -Average).Average
+  $top = ($rows | Sort-Object D -Descending | Select-Object -First 5 | ForEach-Object { "{0}({1},{2}%,{3})" -f $_.N, $_.I, [math]::Round(100 * $_.D / 2), $_.P }) -join " "
+  return "cpu=$([math]::Round($cpu))% top=$top"
+}
+while ($true) {
+  $t = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
+  try {
+    $s = [string](Sample)
+    if ($s -notmatch "^cpu=\S+ top=") { throw $s }
+    $line = $s -replace "^(cpu=\S+) top=", "`$1 free=$(Free)MB top="
+  } catch {
+    $m = ([string]$_).Trim()
+    if (-not $m) { $m = "出力なし" }
+    if ($m.Length -gt 120) { $m = $m.Substring(0, 120) }
+    $line = "cpu=? free=$(Free)MB top=? 取れませんでした（$m）"
+  }
+  try { [IO.File]::AppendAllText($env:MJ_LOAD_OUT, "$t $line`n", $enc) } catch {}
+  Start-Sleep -Milliseconds ([int]([double]$env:MJ_LOAD_POLL * 1000))
+}'
+
+# Linux（PowerShell のない所）：1 回分の「cpu=… top=…」を出す。取れなければ 1 を返す（テストは MJ_PUSH_LOAD_SAMPLE で置き換える）
+load_sample() {
+  local a b c d
+  if [ -n "${MJ_PUSH_LOAD_SAMPLE:-}" ]; then
+    "$MJ_PUSH_LOAD_SAMPLE"
+  elif [ -r /proc/stat ]; then
+    # /proc/stat を 2 秒あけて 2 回読む。プロセスは ps の %CPU（起動からの平均）と nice
+    read -r _ a b c d _ </proc/stat
+    local busy=$((a + b + c)) all=$((a + b + c + d))
+    sleep 2
+    read -r _ a b c d _ </proc/stat
+    busy=$((a + b + c - busy)) all=$((a + b + c + d - all))
+    [ "$all" -gt 0 ] || return 1
+    echo "cpu=$((100 * busy / all))% top=$(ps -eo pid=,comm=,pcpu=,ni= --sort=-pcpu 2>/dev/null | head -5 | awk '{ printf "%s%s(%s,%s%%,nice %s)", (NR > 1 ? " " : ""), $2, $1, $3, $4 }')"
+  else
+    return 1
+  fi
+}
+
+load_watch() {
+  local line
+  while :; do
+    if line="$(load_sample 2>/dev/null)" && [[ "$line" =~ ^cpu=[^\ ]+\ top= ]]; then
+      line="${line%% top=*} free=$(free_mb_fast)MB top=${line#* top=}"
+    else
+      line="cpu=? free=$(free_mb_fast)MB top=? 取れませんでした（$(printf '%s' "${line:-出力なし}" | tr '\n' ' ' | cut -c1-120)）"
+    fi
+    echo "$(date '+%F %T') $line" >>"$LOGS/$LOAD_FILE"
+    sleep "$LOAD_POLL"
+  done
+}
+
+# 起動した時刻（/proc/<PID>/stat の 22 番目の欄。Linux の bash の記録で使う）
+start_time() { cut -d' ' -f22 "/proc/$1/stat" 2>/dev/null; }
+
+# Windows のプロセスの起動した時刻（Ticks）。分からなければ空
+win_start_ticks() {
+  powershell.exe -NoProfile -NonInteractive -Command "try { (Get-Process -Id $1).StartTime.Ticks } catch { '' }" 2>/dev/null | tr -d '\r\n '
+}
+
+LOAD_WIN=""
+start_load() {
+  rm -f "$LOGS/$LOAD_ID"
+  if command -v powershell.exe >/dev/null 2>&1 && command -v cygpath >/dev/null 2>&1; then
+    LOAD_WIN=1
+    MJ_LOAD_OUT="$(cygpath -w "$LOGS/$LOAD_FILE")" MJ_LOAD_ID="$(cygpath -w "$LOGS/$LOAD_ID")" MJ_LOAD_POLL="$LOAD_POLL" \
+      MJ_LOAD_SAMPLE="${MJ_PUSH_LOAD_SAMPLE:+$(cygpath -w "$MJ_PUSH_LOAD_SAMPLE")}" MJ_LOAD_BASH="$(cygpath -w "$BASH")" \
+      powershell.exe -NoProfile -NonInteractive -Command "$PS_WATCH" </dev/null >/dev/null 2>&1 &
+    LOAD=$!
+    # PID と起動した時刻は、PowerShell が起動してから自分で load.id に書く（bash の $! の起動した時刻は、起動の後で変わるので使わない）
+    echo "load_pid=$LOAD load_id=$LOAD_ID" >>"$LOGS/$LOG_MARK"
+  else
+    LOAD_WIN=""
+    load_watch &
+    LOAD=$!
+    LOAD_START="$(start_time "$LOAD")"
+    if [ -n "$LOAD_START" ]; then
+      echo "load_pid=$LOAD load_start=$LOAD_START" >>"$LOGS/$LOG_MARK"
+    else
+      echo "$(date '+%F %T') 取れませんでした（負荷の記録の起動した時刻が読めません。この回の記録は止めます）" >>"$LOGS/$LOAD_FILE"
+      kill -TERM "$LOAD" 2>/dev/null
+      wait "$LOAD" 2>/dev/null
+      LOAD=""
+    fi
+  fi
+}
+
+# 自分が起動した記録のプロセスだけを、記録した PID と起動した時刻で確かめてから、木ごと止める
+stop_load() {
+  local w t now n=0
+  [ -n "$LOAD" ] || return 0
+  if [ -n "$LOAD_WIN" ]; then
+    # PowerShell がまだ load.id を書いていなければ、少し待つ（起動に 1〜2 秒かかる）
+    while [ ! -s "$LOGS/$LOAD_ID" ] && [ "$n" -lt 50 ] && kill -0 "$LOAD" 2>/dev/null; do
+      sleep 0.2
+      n=$((n + 1))
+    done
+    read -r w t <"$LOGS/$LOAD_ID" 2>/dev/null
+    if [ -n "$w" ] && [ -n "$t" ] && [ "$(win_start_ticks "$w")" = "$t" ]; then
+      MSYS_NO_PATHCONV=1 taskkill /T /F /PID "$w" >/dev/null 2>&1
+      echo "load_stopped=$w" >>"$LOGS/$LOG_MARK"
+    elif kill -0 "$LOAD" 2>/dev/null; then
+      say "注意：負荷の記録のプロセス（PID ${w:-?}）を、記録した PID と起動した時刻で確かめられなかったので、止めませんでした（$LOGS/$LOAD_ID）"
+    fi
+  else
+    now="$(start_time "$LOAD")"
+    if [ -n "$now" ] && [ "$now" = "$LOAD_START" ]; then
+      kill -TERM $(tree_of "$LOAD") 2>/dev/null
+    elif [ -n "$now" ]; then
+      say "注意：負荷の記録のプロセス（PID $LOAD）の起動した時刻が記録と違うので、止めませんでした"
+    fi
+  fi
+  wait "$LOAD" 2>/dev/null
+  LOAD="" LOAD_START=""
+}
+
+# 検査が落ちたときの報告：終わりの前の 3 回と、CPU が一番高かった回
+load_report() {
+  local f="$LOGS/$LOAD_FILE"
+  [ -s "$f" ] || { say "検査の間の負荷：記録がありません（$f）"; return 0; }
+  say "検査の間の負荷（$f、${LOAD_POLL} 秒ごと。CPU は PC 全体、top は 2 秒の間に CPU を多く使ったプロセス〔名前(PID,1 コアを 100 とした %,優先度)〕）："
+  say "  終わりの前の 3 回："
+  tail -n 3 "$f" | sed 's/^/    /'
+  say "  CPU が一番高かった回："
+  awk 'match($0, / cpu=[0-9]+%/) { v = substr($0, RSTART + 5, RLENGTH - 6) + 0; if (best == "" || v > max) { max = v; best = $0 } } END { if (best != "") print "    " best; else print "    （数字の取れた回がありません）" }' "$f"
+}
+
 # 検査を回し、空きメモリを見張る。足りなくなったら検査だけを木ごと止めて LOW に空き（MB）を入れ、1 を返す。
 # 2 つ同時のときは後から始めた方が先に止まる（両方が一度に止まらないように）
 run_check() {
@@ -280,6 +446,7 @@ run_check() {
   # 画面に出す分は check.log にも写す（パイプでつなぐと、残った子がパイプを持っている間ずっと待つので、プロセス置換で）
   MJ_CHECK_LOGS="$LOGS" nice -n "$up" bash -c 'cd "$1" && exec bash tools/check.sh > >(tee "$MJ_CHECK_LOGS/check.log") 2>&1' _ "$WT" &
   CHILD=$!
+  start_load
   while kill -0 "$CHILD" 2>/dev/null; do
     sleep "$CHECK_POLL"
     f="$(free_mb_fast)"
@@ -298,12 +465,14 @@ run_check() {
     kill -0 "$CHILD" 2>/dev/null || break # もう終わっている
     LOW="$f"
     kill_child
+    stop_load
     echo "end=$(date '+%F %T') stopped (free $f MB)" >>"$LOGS/$LOG_MARK"
     return 1
   done
   wait "$CHILD"
   RC=$?
   CHILD=""
+  stop_load
   echo "end=$(date '+%F %T') rc=$RC" >>"$LOGS/$LOG_MARK"
   return "$RC"
 }
@@ -487,7 +656,7 @@ main() {
     checked="$(git -C "$WT" rev-parse "HEAD^{tree}")"
     [ -z "$(git -C "$WT" status --porcelain)" ] || checked=""
     if ! run_check; then
-      [ -n "$LOW" ] || die "検査が通りませんでした（記録：$LOGS）"
+      [ -n "$LOW" ] || { load_report; die "検査が通りませんでした（記録：$LOGS）"; }
       stops=$((stops + 1))
       [ "$stops" -le "$MEM_STOPS_MAX" ] || die "空きメモリが足りず、検査を $stops 回止めました（空き ${LOW} MB）"
       say "空きメモリが ${LOW} MB に減ったので、検査を止めました（$stops 回目）。枠と鍵を返し、空くのを待って検査し直します"
