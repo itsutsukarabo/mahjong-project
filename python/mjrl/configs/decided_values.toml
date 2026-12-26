@@ -1,0 +1,72 @@
+# 文書で決めた値と段の設定の突き合わせ（学習の穴の洗い出し G3、オーナー 2026-12-26。tests/test_stage_configs.py が読む）
+#
+# 1 行が 1 つの決め：configs（当てはまる段の設定の名前）・key（Config の点つきの名前）・op（eq ちょうど同じ / gt より大きい）・value・source（根拠の文書と節）。
+# known_deviation：文書の決めと設定が違うと分かっていて、まだ直していないもの（オーナーが直し方を決める）。テストは、その段が本当に違っていることを確かめる
+# （設定を直したら、この印を外さないとテストが落ちる。新しく違いが出たら、印がないので落ちる）。
+# 新しい段の設定を作ったら configs に名前を足す。決めを変えたら、文書と一緒にここも直す
+
+[[decided]]
+configs = ["new1", "new2", "new3", "fever1", "fever2"]
+key = "eval.behavior_games"
+op = "gt"
+value = 0
+source = "DECISIONS D-088（評価のたびに打ち方の指標を behavior.jsonl に記録する）"
+
+[[decided]]
+configs = ["new1", "new2", "new3", "fever1", "fever2"]
+key = "eval.heads_stop"
+op = "eq"
+value = true
+source = "DECISIONS D-117（予測の頭が 2 回続けて割合だけの予測より悪ければ止める）・RL_TRAINING D-117"
+
+[[decided]]
+configs = ["new1", "new2", "new3", "fever1", "fever2"]
+key = "eval.predict_games"
+op = "gt"
+value = 0
+source = "DECISIONS D-117（評価のたびに新しい対局での損失と較正を測る。predict_eval.jsonl）・CURRICULUM_V2 §17.8.20（柱の形でも回す）"
+
+[[decided]]
+configs = ["new1", "new2", "new3", "fever1", "fever2"]
+key = "ppo.target_kl"
+op = "eq"
+value = 0.02
+source = "RL_TRAINING §2.2 の表（目標 KL 0.02 を超えたらそのエポックで止める）"
+
+[[decided]]
+configs = ["new3"]
+key = "watch.recheck"
+op = "eq"
+value = true
+source = "CURRICULUM_V2 §17.3（③ では watch.recheck = true にして段 B の当たりを u50 ごとに記録する）"
+known_deviation = "new3 は false で回った（G2、CURRICULUM_V2 §17.8.20 の記録）"
+
+[[decided]]
+configs = ["new1", "new2", "new3"]
+key = "eval.quality_per_kind"
+op = "gt"
+value = 0
+source = "DECISIONS D-107・D-109（判断の質を 50 更新ごとに種類あたり 100 局面で記録する）。フィーバーは点の単位が合わないので外す（CURRICULUM_V2 §17.8.16 の「点の単位が合わない所」）"
+known_deviation = "新①〜③ はどれも 0（G2。わざとかの記録は見つかっていない）"
+
+[[decided]]
+configs = ["new1", "new2", "new3", "fever1", "fever2"]
+key = "eval.predict_audit_games"
+op = "gt"
+value = 0
+source = "DECISIONS D-156（検品を重い評価のたびに記録する）"
+known_deviation = "新①〜③・フィーバーの①② はどれも 0（G2。フィーバーは CURRICULUM_V2 §17.2 の『出す前に直すもの』に predict_audit がある）"
+
+[[decided]]
+configs = ["fever2"]
+key = "eval.scheme"
+op = "eq"
+value = "pillars"
+source = "CURRICULUM_V2 §17.8（柱 1〜3）"
+
+[[decided]]
+configs = ["fever2"]
+key = "eval.every"
+op = "eq"
+value = 25
+source = "CURRICULUM_V2 §17.8.20（見張り・記録は柱 1 と同じ 25 更新ごと）"
