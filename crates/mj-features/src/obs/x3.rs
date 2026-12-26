@@ -26,7 +26,9 @@ use mj_core::kyoku::{
 };
 use mj_core::rules::Scoring;
 use mj_core::wall::kind_in_use;
-use mj_core::yaku::{RiichiKind, Yaku, base_and_limit, form_yaku_han};
+use mj_core::yaku::{
+    RiichiKind, Yaku, YakuItem, base_and_limit, form_yaku_han, linear_han, yakuman_base,
+};
 
 /// 打点の見込みの欄（[`crate::yaku_dist::FAMILY_NAMES`] の順）の役。`None` は一般形（立直して和了）、役満の 2 欄は別に扱う
 const EST_YAKU: [Option<Yaku>; FAMILIES] = [
@@ -323,7 +325,8 @@ impl Observer {
     /// 翻 ＝ その役の翻（`form_yaku_han`。門前か副露か）＋ ドラ `dora_han` ＋ 立直していれば 1（ダブル立直は 2）＋（ツモの列で門前なら門前ツモ 1）。
     /// 一般形は門前なら「立直して和了」（立直 1）、副露していれば届かない。役満の 2 欄は 9。
     /// 符は 30 符とみなす（七対子 25、平和のツモ 20）。区分は `base_and_limit`、段は `han_step_of`。届かない欄は 0。
-    /// 一緒に付きやすい役は足さない（見込みは下限の形）。`han_linear`（フィーバー）は段ではなく翻 ÷ 10（40 翻で切る）、役満の 2 欄は 4、アリスは入れない
+    /// 一緒に付きやすい役は足さない（見込みは下限の形）。`han_linear`（フィーバー）は段ではなく翻 ÷ 10（40 翻で切る）、役満の 2 欄は 4、アリスは入れない。
+    /// フィーバーの 1 翻の昇格とリーチのみの出和了の役満は `linear_est`（エンジンと同じ決め方）
     fn est3(
         &self,
         closed: bool,
@@ -372,7 +375,18 @@ impl Observer {
             for tsumo in [false, true] {
                 let han = yaku_han + riichi_han + dora_han + u32::from(tsumo && closed);
                 if linear {
-                    f[2 * i + usize::from(tsumo)] = han.min(40) as f32 / 10.0;
+                    f[2 * i + usize::from(tsumo)] = self
+                        .linear_est(
+                            i,
+                            yaku_han,
+                            riichi_han,
+                            dora_han,
+                            tsumo && closed,
+                            tsumo,
+                            dist,
+                        )
+                        .min(40) as f32
+                        / 10.0;
                     continue;
                 }
                 let fu = match EST_YAKU[i] {
@@ -385,6 +399,62 @@ impl Observer {
                 f[2 * i + usize::from(tsumo)] = f32::from(han_step_of(han, limit)) / 9.0;
             }
         }
+    }
+
+    /// フィーバー（`han_linear`）の見込みの翻：エンジンと同じ決め方（`yaku::linear_han`・`yakuman_base`）で、
+    /// 翻の合計が 1 なら `points.one_han_promote_to` に昇格（立直だけの形は昇格しない）、
+    /// 一般形（`i == 0`）の立直のロンで立直 1 翻だけ（役・ドラ・門前ツモなし）なら、リーチのみの出和了の役満（`yaku.riichi_only_ron_yakuman`）。
+    /// 一般形の「立直だけ」は、ほかの役の欄（役満の 2 欄を除く）がこの欄より遠いときだけ（近い役があれば、その役が付く読み方が先：Q-A26）。
+    /// 昇格・役満は翻が増えると下がるので、この 2 つの場合だけ見込みは下限の形でない（一発・裏ドラ・海底などが付くと外れる。オーナー 2026-12-26）
+    #[allow(clippy::too_many_arguments)]
+    fn linear_est(
+        &self,
+        i: usize,
+        yaku_han: u32,
+        riichi_han: u32,
+        dora_han: u32,
+        menzen_tsumo: bool,
+        tsumo: bool,
+        dist: &[i8; FAMILIES],
+    ) -> u32 {
+        let mut items = Vec::with_capacity(4);
+        let mut add = |yaku, han: u32| {
+            if han > 0 {
+                items.push(YakuItem {
+                    yaku,
+                    han: han.min(u32::from(u8::MAX)) as u8,
+                    yakuman: 0,
+                });
+            }
+        };
+        if let Some(y) = EST_YAKU[i] {
+            add(y, yaku_han);
+        }
+        add(
+            if riichi_han >= 2 {
+                Yaku::DoubleRiichi
+            } else {
+                Yaku::Riichi
+            },
+            riichi_han,
+        );
+        add(Yaku::Dora, dora_han);
+        add(Yaku::MenzenTsumo, u32::from(menzen_tsumo));
+        let han = yaku_han + riichi_han + dora_han + u32::from(menzen_tsumo);
+        let riichi_only = items.len() == 1 && items[0].yaku == Yaku::Riichi;
+        if riichi_only && EST_YAKU[i].is_none() {
+            let other_near =
+                (1..FAMILIES - 2).any(|j| dist[j] < YAKU_IMPOSSIBLE && dist[j] <= dist[i]);
+            if !other_near && !tsumo && self.rules.yaku.riichi_only_ron_yakuman {
+                let ron = [YakuItem {
+                    yaku: Yaku::RiichiOnly,
+                    han: 0,
+                    yakuman: 1,
+                }];
+                return yakuman_base(&self.rules, &ron).max(0) as u32;
+            }
+        }
+        linear_han(&self.rules, &items, han.min(u32::from(u8::MAX)) as u8).max(0) as u32
     }
 
     /// 逆転条件 45：抜くのに要る段 ÷ 16（18。[和了する席][抜く相手][道]）、その翻の段 ÷ 9（18。届かないは 0）、終わる段 ÷ 16（9）

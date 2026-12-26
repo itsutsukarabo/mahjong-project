@@ -155,6 +155,7 @@ fn check(rules: Rules, games: u64, leak_every: usize) -> (usize, usize, usize, u
     let mut rons: Vec<(Event, usize, u8, bool, Vec<f32>)> = Vec::new();
     let (mut est_checked, mut est_zero, mut est_diff) = (0usize, 0usize, [0usize; 10]);
     let mut est_tsumo = 0usize;
+    let mut est_nonmono = 0usize;
     // 逆転条件の始まり（state_x3 の後ろの 45）
     let rev_at = STATE_X3 - REV3;
     // 7：事実の欄（§J.10）の始まりと、値が 1 の場面の数（流し満貫 3・第 1 巡・一発・海底）。海底の確かめの記録
@@ -448,9 +449,14 @@ fn check(rules: Rules, games: u64, leak_every: usize) -> (usize, usize, usize, u
                     // 見込みの物差し：ふつうは翻の段 ÷ 9、フィーバー（han_linear）は翻 ÷ 10（役満 4、40 翻で切る。CURRICULUM_V2 §16 の 4）。
                     // どちらも見込みは下限の形なので、本物の和了の値以下（nightly 51186065384：フィーバーの見込みを段 ÷ 9 で読んでいた）
                     let linear = rules.points.scoring == mj_core::rules::Scoring::HanLinear;
+                    // フィーバーの本物は 1 翻の昇格（`points.one_han_promote_to`、リーチのみは昇格しない）の後の翻（エンジンの `linear_han`）
+                    let promote = rules.points.one_han_promote_to;
                     let (real, scale) = if linear {
+                        let riichi_only = h.yaku.len() == 1 && h.yaku[0].yaku == Yaku::Riichi;
                         let r = if h.limit == Limit::Yakuman {
                             40
+                        } else if h.han == 1 && promote > 0 && !riichi_only {
+                            promote.min(40)
                         } else {
                             h.han.min(40)
                         };
@@ -469,6 +475,12 @@ fn check(rules: Rules, games: u64, leak_every: usize) -> (usize, usize, usize, u
                             est_zero += 1;
                             continue;
                         }
+                        // 昇格（1 翻 → `promote`）とリーチのみの出和了の役満（40）は、翻が増えると下がるので下限の形でない
+                        // （一発・裏ドラ・ほかの役が付くと本物の方が小さい。x3.rs の `linear_est`）。その 2 つの値だけは数えて通す
+                        if linear && e > real && (e == promote || e == 40) {
+                            est_nonmono += 1;
+                            continue;
+                        }
                         assert!(e <= real, "family {f} est {e} real {real} game {seed}");
                         est_diff[usize::from(real - e).min(9)] += 1;
                     }
@@ -478,7 +490,7 @@ fn check(rules: Rules, games: u64, leak_every: usize) -> (usize, usize, usize, u
         rons.clear();
     }
     eprintln!(
-        "estimate: checked {est_checked} (tsumo {est_tsumo}) unreachable {est_zero} real-est {est_diff:?}"
+        "estimate: checked {est_checked} (tsumo {est_tsumo}) unreachable {est_zero} real-est {est_diff:?} promoted/riichi-only above real {est_nonmono}"
     );
     if !rules.fever.enabled() && games >= 2 {
         assert!(est_checked > 0, "no win to check the estimate");
