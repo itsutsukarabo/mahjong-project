@@ -263,6 +263,10 @@ def main(argv: list[str] | None = None) -> None:
                 result["sweep_ref"] = sweep(tr, rows, adv, ret, train, rbt, coefs, band, "adam_from_ref", log)
         col.split_carry(rows)
         tr.update_idx += 1
+        # 学習の Trainer.step と同じく、この更新の行（GPU の上）を次の集めの前に手放す（持ったままだと集めの GPU が 2 倍になる）
+        del rows, adv, ret, train, rbt, value
+        if tr.dev.type == "cuda":
+            torch.cuda.empty_cache()
     sb_all = [(pp, v) for pp, v, _ in samples]
     result["sigma_ref_all_phases"] = sigma_ref_of([x[0] for x in sb_all], [x[1] for x in sb_all])
     result["sig_adv"] = {"median": float(np.median(sig_list)), "all": sig_list}
