@@ -103,6 +103,9 @@ async function play(o: Opts): Promise<Play> {
         const n = (tries.get(seat) ?? 0) + 1;
         tries.set(seat, n);
         await Promise.resolve();
+        // 人の判断ごとに event loop に手を戻す。待ちのない時（NO_PACING）は時計を通らず、半荘が 1 つの塊になる（GAME_UI §8.5 S1-0e）。
+        // じかに setImmediate で戻すと、時計の「だれも待っていない」の見張りと競るので、時計の 0 ms の待ちで戻す（時刻は進まない）
+        await clock.sleep(0);
         const u = lastUpdate(seat);
         const ms = o.think?.(seat, u) ?? 0;
         if (ms > 0) await clock.sleep(ms);

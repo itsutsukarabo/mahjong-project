@@ -110,6 +110,8 @@ async function play(o: Opts): Promise<{ posts: Post[]; log: string; human: numbe
     human: async () => {
       // 選択肢は post の後に見える（Worker と同じ順）
       await Promise.resolve();
+      // 人の判断ごとに event loop に手を戻す（相手の答えも時計もすぐ解決するので、await だけでは半荘が 1 つの塊になる。GAME_UI §8.5 S1-0e）
+      await new Promise<void>((r) => setImmediate(r));
       clock.t += o.humanThink ?? 0;
       const a = o.human ? o.human(s, human, choices, shown!) : choices[Math.floor(pick() * choices.length)]!;
       actions.push(a);

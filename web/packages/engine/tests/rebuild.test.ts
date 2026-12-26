@@ -93,6 +93,8 @@ async function play(cfg: GameConfig, opts: { timeoutAt?: (k: number) => boolean;
     return { log: s.finished_log(), record, linesBefore };
   } finally {
     s.free();
+    // 1 対局ごとに event loop に手を戻す（RuleBot の答えはすぐ解決する約束なので、await だけでは手が戻らず、ファイルの全部の対局が 1 つの塊になる。GAME_UI §8.5 S1-0e）
+    await new Promise<void>((r) => setImmediate(r));
   }
 }
 
@@ -103,6 +105,8 @@ async function rebuilt(record: CrashRecord, check: (t: string) => string = check
     return await rebuild(record, s, () => bot, check);
   } finally {
     s.free();
+    // 1 対局ごとに event loop に手を戻す（RuleBot の答えはすぐ解決する約束なので、await だけでは手が戻らず、ファイルの全部の対局が 1 つの塊になる。GAME_UI §8.5 S1-0e）
+    await new Promise<void>((r) => setImmediate(r));
   }
 }
 
