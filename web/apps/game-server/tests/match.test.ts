@@ -573,7 +573,7 @@ describe("the check before sending (guard.ts)", () => {
       for (const p of ps) expect(p.of("error")).toEqual([]);
     }
   });
-  it("fever games: every update of every seat passes, also while the kyoku goes on after a win; a draw or a tile not shown at the win is refused", () => {
+  it("fever games: every update of every seat passes, also while the kyoku goes on after a win; a draw or a tile not shown at the win is refused", async () => {
     let after = 0;
     let caught = 0;
     for (let seed = 0; seed < 30; seed++) {
@@ -604,6 +604,8 @@ describe("the check before sending (guard.ts)", () => {
         s.act(JSON.stringify([...asked].map(([seat, c]) => [seat, c.find((a) => a === "tsumo" || a.startsWith("ron")) ?? c.find((a) => a.startsWith("kita")) ?? c.find((a) => a.startsWith("reach")) ?? s.rulebot(seat)])));
       }
       s.free();
+      // 局と局の間で event loop に手を戻す（戻さずに 30 局を打つと vitest の worker が止まったままになる。slots.test.ts と同じ形、2026-12-26）
+      await new Promise<void>((r) => setImmediate(r));
     }
     expect(after).toBeGreaterThan(20);
     expect(caught).toBe(after * 2);

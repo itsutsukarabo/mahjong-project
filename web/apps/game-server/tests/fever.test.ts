@@ -32,7 +32,9 @@ interface Found {
  * （検査で cargo・pytest と並べると、何百局を何度も探すと vitest の "Timeout calling onTaskUpdate" になった。push の検査 2026-12-19 13:05）
  */
 const played = new Map<string, Found[]>();
-function* games(seats: SeatSpec[], want: (g: Found) => boolean = () => true, max = 600): Generator<Found> {
+// 局を探すのは async の generator：探しながら 1 局ごとに event loop に手を戻す。戻さずに数千の種を打つと、
+// PC が重い時に vitest の worker が連絡（onTaskUpdate）の答えを 60 秒（birpc の既定）読めず時間切れになる（slots.test.ts と同じ形、2026-12-26）
+async function* games(seats: SeatSpec[], want: (g: Found) => boolean = () => true, max = 600): AsyncGenerator<Found> {
   const people = seats.flatMap((x, i) => (x.kind === "human" ? [i] : []));
   const done = played.get(people.join()) ?? [];
   played.set(people.join(), done);
@@ -57,10 +59,16 @@ function* games(seats: SeatSpec[], want: (g: Found) => boolean = () => true, max
     const all = s.finished_log().trim().split("\n").map((l) => JSON.parse(l) as Line);
     const fever = (JSON.parse(s.update(people[0]!, 0)) as GameUpdate).states.at(-1)!.seats.findIndex((x) => x.fever);
     s.free();
+    await new Promise<void>((r) => setImmediate(r));
     const g = { seed, all, fever, script };
     done.push(g);
     if (want(g)) yield g;
   }
+}
+/** 探した局の最初の 1 つ（前の分割代入 `const [g] = games(…)` と同じ） */
+async function first(found: AsyncGenerator<Found>): Promise<Found> {
+  for await (const g of found) return g;
+  return undefined as unknown as Found;
 }
 /** その局を受け口から打つ部屋（席は待つ部屋の順のまま） */
 function play(seats: SeatSpec[], g: Found, o: Parameters<typeof table>[1] = {}) {
@@ -154,7 +162,9 @@ describe("fever games over the connections", () => {
     for (const seats of [[H, H, AI], [AI, H, H], [H, AI, H], [H, H, H]]) {
       // フィーバーで 2 回以上和了する局を 5 つと、宣言牌にロンした局を 1 つ
       const wins = games(seats, (g) => g.fever >= 0 && g.all.filter((e) => e.type === "hora").length >= 2);
-      const list = [...Array.from({ length: 5 }, () => wins.next().value as Found), games(seats, ({ all }) => all.some((e, i) => e.type === "reach" && all[i + 2]?.type === "hora")).next().value as Found];
+      const list: Found[] = [];
+      for (let i = 0; i < 5; i++) list.push((await wins.next()).value as Found);
+      list.push((await games(seats, ({ all }) => all.some((e, i) => e.type === "reach" && all[i + 2]?.type === "hora")).next()).value as Found);
       for (const g of list) {
       const { ps, start, logs } = play(seats, g);
       start();
@@ -244,7 +254,7 @@ describe("the waits of a fever game (GAME_PROTOCOL 5.6)", () => {
     let wins = 0;
     let declared = 0;
     let n = 0;
-    for (const g of games([H, H, H], (x) => x.fever >= 0 && x.all.filter((e) => e.type === "hora").length >= 2)) {
+    for await (const g of games([H, H, H], (x) => x.fever >= 0 && x.all.filter((e) => e.type === "hora").length >= 2)) {
       if (++n > 6) break;
       const clock = jumpClock();
       const { ps, start } = play([H, H, H], g, { pacing: FIXED, clock });
@@ -297,7 +307,7 @@ describe("the waits of a fever game (GAME_PROTOCOL 5.6)", () => {
     const ronned = ({ all, script }: Found) =>
       all.some((e, i) => e.type === "reach" && all[i + 2]?.type === "hora" && script[Number(all[i + 2]!.actor)]?.at(-1) === "ron");
     // 人が選ぶロンは、立直していない人だけで少ない（600 の種で 1 局）ので、3,000 の種まで探す
-    for (const g of games([H, H, H], ronned, 3000)) {
+    for await (const g of games([H, H, H], ronned, 3000)) {
       if (found === 3) break;
       const { ps, start } = play([H, H, H], g, { time: { enabled: true, per_action: 30, reserve: 0 } });
       let thinking: { p: Player; u: Update } | null = null;
@@ -339,7 +349,7 @@ describe("the waits of a fever game (GAME_PROTOCOL 5.6)", () => {
 describe("a fever game goes on to the end whatever happens on the way", () => {
   /** フィーバーの局（人 2 ＋ RuleBot）で、だれかがフィーバーになるまで進め、人の席 1 で what をする。発動した席と、その時の行の数 */
   async function inFever(want: (fever: number) => boolean, o: object = {}) {
-    const [g] = games([H, H, AI], (x) => x.fever >= 0 && want(x.fever) && x.all.findIndex((e) => e.type === "reach_accepted" && e.actor === x.fever) < x.all.length - 12);
+    const g = await first(games([H, H, AI], (x) => x.fever >= 0 && want(x.fever) && x.all.findIndex((e) => e.type === "reach_accepted" && e.actor === x.fever) < x.all.length - 12));
     const t = play([H, H, AI], g!, { pacing: { ...NO_PACING, turn: [3, 3], afterDiscard: [3, 3] }, ...o });
     const [a, b] = t.ps as [Player, Player];
     let fever = -1;
@@ -374,7 +384,7 @@ describe("a fever game goes on to the end whatever happens on the way", () => {
     const marked = (u: Update) => Object.keys(u.fever_reaches ?? {}).length > 0;
     /** 席 1 が「フィーバーリーチ」を選べる判断まで進めて、そこで止める */
     const stopped = async () => {
-      const [g] = games([H, H, AI], (x) => x.all.some((e) => e.type === "reach" && e.actor === 1 && e.fever));
+      const g = await first(games([H, H, AI], (x) => x.all.some((e) => e.type === "reach" && e.actor === 1 && e.fever)));
       const t = play([H, H, AI], g!, { time: { enabled: true, per_action: 30, reserve: 0 } });
       const [a, b] = t.ps as [Player, Player];
       const usual = b.pick;
@@ -445,7 +455,7 @@ describe("the windows of a fever game (GAME_PROTOCOL 5.9, the friend flow F2)", 
    */
   async function windows(press: (seat: number, n: number, w: Window) => { kyoku_idx: number; event_idx: number } | null, double = false) {
     const ron2 = (all: { type?: unknown }[]) => all.some((e, i) => e.type === "hora" && all[i + 1]?.type === "hora");
-    const [g] = games([H, H, H], (x) => ron2(x.all) === double && x.all.filter((e) => e.type === "hora").length >= 2);
+    const g = await first(games([H, H, H], (x) => ron2(x.all) === double && x.all.filter((e) => e.type === "hora").length >= 2));
     const clock = jumpClock();
     const t = play([H, H, H], g!, { pacing: WIN, clock });
     const got = t.ps.map(() => [] as { t: number; m: string }[]);
@@ -543,7 +553,7 @@ describe("the windows of a fever game (GAME_PROTOCOL 5.9, the friend flow F2)", 
   });
 
   it("a seat whose person has gone counts as pressed; coming back, the window is shown again and that person's OK is needed", async () => {
-    const [g] = games([H, H, AI], (x) => x.fever === 0 && x.all.filter((e) => e.type === "hora").length >= 2);
+    const g = await first(games([H, H, AI], (x) => x.fever === 0 && x.all.filter((e) => e.type === "hora").length >= 2));
     const waits = { result: { okMs: 600_000, gapMs: 0, spareMs: 0 }, fever: { okMs: 0, gapMs: 0, spareMs: 0 }, anim: false };
     const t = play([H, H, AI], g!, { pacing: WIN, waits });
     const [a, b] = t.ps as [Player, Player];
@@ -622,7 +632,7 @@ describe("coming back after the fields of v0.9 (LOG_FORMAT 4.7, GAME_PROTOCOL 5.
   }
 
   it("in the window of a win that goes on: the winner's hand is open, the same as it was", async () => {
-    const [g] = games([H, H, AI], (x) => x.all.some((e) => e.type === "hora" && e.continues === true));
+    const g = await first(games([H, H, AI], (x) => x.all.some((e) => e.type === "hora" && e.continues === true)));
     const k = horas(g!.all).findIndex((i) => g!.all[i]!.continues === true);
     const { live, back } = await backIn(g!, k);
     const last = expectSame(live, back);
@@ -632,10 +642,10 @@ describe("coming back after the fields of v0.9 (LOG_FORMAT 4.7, GAME_PROTOCOL 5.
   });
 
   it("after a tsumo win that goes on: the tile it went on with is marked tsumo_hora in the river, the same as it was", async () => {
-    const [g] = games([H, H, AI], (x) => {
+    const g = await first(games([H, H, AI], (x) => {
       const hs = horas(x.all);
       return hs.some((i, n) => x.all[i]!.continues === true && x.all[i]!.target === x.all[i]!.actor && n + 1 < hs.length);
-    });
+    }));
     const hs = horas(g!.all);
     const n = hs.findIndex((i) => g!.all[i]!.continues === true && g!.all[i]!.target === g!.all[i]!.actor);
     const { live, back } = await backIn(g!, n + 1);
@@ -647,10 +657,10 @@ describe("coming back after the fields of v0.9 (LOG_FORMAT 4.7, GAME_PROTOCOL 5.
   });
 
   it("after a pull that starts the fever: fever_reach, the fever and the others' tsumogiri only, the same as they were", async () => {
-    const [g] = games([H, H, AI], (x) => {
+    const g = await first(games([H, H, AI], (x) => {
       const p = x.all.findIndex((e) => e.type === "kita" && e.fever !== undefined);
       return p >= 0 && x.all[p + 1]?.type !== "hora" && horas(x.all).some((i) => i > p);
-    }, 3000);
+    }, 3000));
     expect(g, "a game with a pull that starts the fever, and a win after it").toBeDefined();
     const p = g!.all.findIndex((e) => e.type === "kita" && e.fever !== undefined);
     const k = horas(g!.all).findIndex((i) => i > p);
