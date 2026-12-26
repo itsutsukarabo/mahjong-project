@@ -67,6 +67,8 @@ export interface StatsRow {
   ranks: number[];
   mean_rank: number;
   mean_score: number;
+  /** 通算：その形の、終わった対局の点の合計（平均点 × 対局。丸めない。GAME_PROTOCOL 第25版） */
+  total_score: number;
   /** その席を代わりの打ち手が 1 度でも打った対局の数（games に入っている） */
   standin_games: number;
 }

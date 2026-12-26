@@ -90,7 +90,7 @@ describe("rooms kept in files: back after a restart", () => {
       {
         rules: FORM.rules,
         length: FORM.length,
-        rows: [0, 1].map((seat) => ({ member: seat, name: ["主", "友人"][seat], games: 1, ranks: [1, 2, 3].map((r) => (end.ranks![seat] === r ? 1 : 0)), mean_rank: end.ranks![seat], mean_score: end.scores![seat], standin_games: 0 })),
+        rows: [0, 1].map((seat) => ({ member: seat, name: ["主", "友人"][seat], games: 1, ranks: [1, 2, 3].map((r) => (end.ranks![seat] === r ? 1 : 0)), mean_rank: end.ranks![seat], mean_score: end.scores![seat], total_score: end.scores![seat], standin_games: 0 })),
       },
     ]);
     // 一覧の牌譜は記録から取れる（前の起動の対局）
@@ -162,16 +162,17 @@ describe("the stats: tabs by rules and length, rows by member", () => {
     const p = new Player(B.hub);
     p.say({ type: "rejoin", room: room.code, member_key: made.value.memberKey });
     p.lobby({ type: "stats" });
+    // 通算（total_score）は送る時に成績の行から足す：前の版のファイル（total_score の欄はない）から読んでも、点の合計（40 − 10 ＝ 30 など）
     expect(p.of("stats").at(-1)!.tabs).toEqual([
       {
         rules: "tenhou-sanma",
         length: "single",
         rows: [
-          { member: 0, name: "主", games: 2, ranks: [1, 1, 0], mean_rank: 1.5, mean_score: 15, standin_games: 0 },
-          { member: 1, name: "友人", games: 2, ranks: [1, 0, 1], mean_rank: 2, mean_score: 5, standin_games: 1 },
+          { member: 0, name: "主", games: 2, ranks: [1, 1, 0], mean_rank: 1.5, mean_score: 15, total_score: 30, standin_games: 0 },
+          { member: 1, name: "友人", games: 2, ranks: [1, 0, 1], mean_rank: 2, mean_score: 5, total_score: 10, standin_games: 1 },
         ],
       },
-      { rules: "fever-sanma", length: "single", rows: [{ member: 1, name: "友人", games: 1, ranks: [0, 1, 0], mean_rank: 2, mean_score: 5, standin_games: 0 }] },
+      { rules: "fever-sanma", length: "single", rows: [{ member: 1, name: "友人", games: 1, ranks: [0, 1, 0], mean_rank: 2, mean_score: 5, total_score: 5, standin_games: 0 }] },
     ]);
     expect(said, said.join(' | ')).toEqual([]);
   });

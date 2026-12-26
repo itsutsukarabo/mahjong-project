@@ -543,7 +543,7 @@ export class Hub {
       tabs.set(k, tab);
       for (const s of line.seats) {
         let row = tab.rows.find((x) => x.member === s.member);
-        if (!row) tab.rows.push((row = { member: s.member, name: "", games: 0, ranks: Array<number>(seatsOf(line)).fill(0), mean_rank: 0, mean_score: 0, standin_games: 0 }));
+        if (!row) tab.rows.push((row = { member: s.member, name: "", games: 0, ranks: Array<number>(seatsOf(line)).fill(0), mean_rank: 0, mean_score: 0, total_score: 0, standin_games: 0 }));
         const sum = tab.sums.get(s.member) ?? { score: 0, rank: 0 };
         tab.sums.set(s.member, sum);
         row.games++;
@@ -557,7 +557,7 @@ export class Hub {
       ...tab,
       rows: tab.rows
         .sort((a, b) => a.member - b.member)
-        .map((r) => ({ ...r, name: room.members[r.member]?.name ?? "", mean_rank: round(sums.get(r.member)!.rank / r.games), mean_score: round(sums.get(r.member)!.score / r.games) })),
+        .map((r) => ({ ...r, name: room.members[r.member]?.name ?? "", mean_rank: round(sums.get(r.member)!.rank / r.games), mean_score: round(sums.get(r.member)!.score / r.games), total_score: sums.get(r.member)!.score })),
     }));
   }
 
