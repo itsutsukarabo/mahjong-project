@@ -1,6 +1,6 @@
 """RECHECK_CORRECT_PLAN §3.3（オーナー 2026-12-26、案 a）：枝分かれの卓の行を recheck.branch_chunk 行ずつ推論する。
 集めの GPU の最大は枝分かれの推論 1 回の活性（u0 の測り、runs/recheck0/memprobe_u0）なので、組を小さくして順に流す。
-CPU の小さい設定（bf16）で 2 更新：分けない（chunk 10⁹）と、2 通りの分け方（13・6）で、
+CPU の小さい設定（bf16）で 2 更新：分けない（chunk 10⁹）と、2 通りの分け方（64・17）で、
 打ち直しの値（各候補・各回の和了した人と点数の移動）・学習の答え（目標・ロジットの動き・候補の印）・重み・学習の記録が 1 ビットも同じ。
 わざと壊した形（組の境の 1 行の推論を落とし、合法手の中で同じ確率にする）では違いが出る（このテストが見分けられる）。
 既定（0 ＝ BRANCH_CHUNK）で BRANCH_CHUNK 行ずつに分けることは test_stage3_rollout.test_branch_rows_are_inferred_in_chunks が見る"""
@@ -50,7 +50,7 @@ def strip(p):
 
 def run(tmp_path, name, chunk):
     torch.manual_seed(7)
-    return run_updates(tmp_path / name, cfg_branch(chunk), 2)
+    return run_updates(tmp_path / name, cfg_branch(chunk), UPDATES)
 
 
 def spy_sizes(monkeypatch):
@@ -66,6 +66,7 @@ def spy_sizes(monkeypatch):
 
 
 UNSPLIT = 10**9
+UPDATES = 2
 
 
 @pytest.fixture(scope="module")
@@ -79,7 +80,7 @@ def test_branch_chunk_does_not_change_results(tmp_path, monkeypatch, ref):
     pa, fa, sa = ref
     assert len(fa) > 0
     seen = spy_sizes(monkeypatch)
-    for chunk in (13, 6):
+    for chunk in (64, 17):
         seen.clear()
         b = run(tmp_path, f"b{chunk}", chunk)
         assert {c for _, c in seen} == {chunk}
@@ -106,7 +107,7 @@ def test_broken_split_is_detected(tmp_path, monkeypatch, ref):
         return pr
 
     monkeypatch.setattr(rollout, "branch_probs", broken)
-    b = run(tmp_path, "b", 13)
+    b = run(tmp_path, "b", 64)
     assert sum(hit) > 0
     sb = b.model.state_dict()
     same = fingerprint(b) == fa and all(torch.equal(sa[k], sb[k]) for k in sa)
