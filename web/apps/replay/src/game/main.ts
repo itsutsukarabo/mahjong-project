@@ -33,6 +33,7 @@ import { FEVER_ROWS_2D } from "./fever/rows";
 import { type BootItem, type BootState, BOOT_ITEMS, crashText, soundRow } from "./boot";
 import { crashFileName, crashRecord } from "./crash-record";
 import { RELINK_MS, RULES_JA, type RoomEntry, cleanName, dropRoom, inviteUrl, onlineNote, onlineTime, playerId, putRoom, readRooms, roomFromHash, roomLine, seatNews, serverUrl } from "./online";
+import { watchTall } from "./tall";
 
 /** 作ったときの画面のソースのコミット（vite.config.ts の define、screen-commit.ts） */
 declare const __SCREEN_COMMIT__: string | null;
@@ -2286,6 +2287,8 @@ function setup(): void {
     }, { once: true });
   };
   watchDpr();
+  // 画面より高くなった窓だけを、窓の中で送る（GAME_UI §9.25）
+  watchTall($("screen"));
   let t: number | null = null;
   window.addEventListener("resize", () => {
     if (t !== null) clearTimeout(t);

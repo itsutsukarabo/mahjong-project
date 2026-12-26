@@ -61,8 +61,9 @@
       body[data-turn="1"] #table .slot[data-enabled="1"]:hover .tile { transform: translateY(-8px); }
       /* 結果の窓は共通の部品（字 13px ほど）のまま 1.4 倍。中央の板の真ん中に、左上を基準に拡大して置く。高さは画面の上下の空き（896px）÷ 1.4 まで */
       #table .result { transform-origin: 0 0; scale: 1.4; max-height: 640px !important; }
-      .window { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 80; background: #162130; border: 2px solid #3a4a5e; border-radius: 14px; padding: 24px 32px; min-width: 640px; box-sizing: border-box; box-shadow: 0 12px 36px rgba(0,0,0,.5); max-height: calc(100% - 40px); overflow-y: auto; }
-      /* 窓が画面（#screen 1920×1080、overflow: hidden）より高くなったら、窓の中を縦に送る（収まる窓は見た目が変わらない。GAME_UI §9.25） */
+      .window { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 80; background: #162130; border: 2px solid #3a4a5e; border-radius: 14px; padding: 24px 32px; min-width: 640px; box-sizing: border-box; box-shadow: 0 12px 36px rgba(0,0,0,.5); max-height: calc(100% - 40px); }
+      /* 窓が画面（#screen 1920×1080、overflow: hidden）より高くなったら、窓の中を縦に送る。送りは越えた窓にだけ（src/game/tall.ts が tall を付ける。収まる窓は写しも 1 バイトも変わらない。GAME_UI §9.25） */
+      .window.tall { overflow-y: auto; }
       .window h2 { margin: 0 0 14px; font-size: max(26px, var(--mj-min-font, 0px)); }
       .window .row { display: flex; gap: 12px; align-items: center; margin: 12px 0; }
       .window .row > span:first-child { width: 4em; flex: none; color: #8d9bad; }
@@ -170,7 +171,8 @@
       #keyList button { height: 32px; min-width: 104px; font-size: max(16px, var(--mj-min-font, 0px)); font-weight: 400; margin: 0; padding: 0 8px; }
       #keyList button[data-listening] { border: 3px solid #ffd166; background: #2a2a1c; min-width: 200px; }
       /* 中身の段は、三麻の今の高さ（752px）まで。越えたら段の中を送る（四麻はキーの一覧にチーの行が増える。GAME_UI §9.25） */
-      #prefs .cols { max-height: 752px; overflow-y: auto; }
+      #prefs .cols { max-height: 752px; }
+      #prefs .cols.tall { overflow-y: auto; }
       #prefs .foot { position: absolute; left: 0; right: 0; bottom: 24px; display: flex; justify-content: center; pointer-events: none; }
       #prefs .foot button { pointer-events: auto; }
       #prefs .foot button { width: 300px; height: 64px; }
