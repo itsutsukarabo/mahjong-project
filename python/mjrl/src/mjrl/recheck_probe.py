@@ -272,8 +272,9 @@ def main() -> None:
     out.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
     cfg = from_dict(json.loads((Path(a.run) / "config.json").read_text(encoding="utf-8")))
-    if not rb.is_f2(cfg):
-        raise SystemExit("recheck_probe is for the reward stage f2 (fever)")
+    # 6b（RECHECK_CORRECT_PLAN §8.1）はフィーバーの①（報酬 f1）の run で作る。物差しはどちらも学習の打ち比べと同じ局の終わりの報酬（terminal_reward）
+    if cfg.reward.stage not in ("f1", "f2"):
+        raise SystemExit("recheck_probe is for the fever reward stages f1 and f2")
     dev = torch.device(a.device if a.device != "cuda" or torch.cuda.is_available() else "cpu")
     if dev.type == "cuda":
         torch.cuda.set_per_process_memory_fraction(0.2)
