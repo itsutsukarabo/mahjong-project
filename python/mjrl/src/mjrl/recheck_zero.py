@@ -122,15 +122,20 @@ def sweep(tr: Trainer, rows, adv, ret, train, rb: dict, coefs, band, label: str,
     return out
 
 
+RHO_MAX = 1.0
+
+
 def pick_coef(recs: list[dict]) -> float | None:
-    ok = [r["coef"] for r in recs if r["coef"] > 0 and r["in_band"]]
+    """§2.4 の決まり（オーナー 2026-12-26 に直した形）：a. KL と clip_frac がどちらも帯の上の端を越えない、b. ρ の中央値が 1 を越えない
+    （1 更新で目標の動きより多くは動かさない。δ_max の「1 回でこれ以上は動かさない」の意味を守る）。両方を満たす一番大きい coef（0 は除く）"""
+    ok = [r["coef"] for r in recs if r["coef"] > 0 and r["in_band"] and r["rho"].get("n", 0) > 0 and r["rho"]["median"] <= RHO_MAX]
     return max(ok) if ok else None
 
 
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--src-run", required=True)
-    ap.add_argument("--model", required=True)
+    ap.add_argument("--model", required=True, help="重みのファイル。fresh なら設定の種（seed）から作った始めの重み（init_from のない段の u0）")
     ap.add_argument("--run", required=True, help="新しいフォルダ（あるとやめる）")
     ap.add_argument("--optimizer-ref", default="", help="参考に Adam の状態を引き継ぐチェックポイント")
     ap.add_argument("--updates-a", type=int, default=4)
@@ -140,21 +145,27 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--seed", type=int, default=779001)
     ap.add_argument("--grad-minibatches", type=int, default=8)
     ap.add_argument("--frac", type=float, default=0.0005, help="R1 の frac（テストの小さな卓では大きくする）")
+    ap.add_argument("--lr", type=float, default=1e-5, help="coef を比べる 1 更新の学習率（一定）")
+    ap.add_argument("--ref-lr", type=float, default=0.0, help="0 でなければ、空の Adam でこの学習率でも参考に比べる")
     a = ap.parse_args(argv)
     torch.set_num_threads(a.threads)
     run = Path(a.run)
     if run.exists():
         raise SystemExit(f"{run} exists; use a new folder")
     cfg = from_dict(json.loads((Path(a.src_run) / "config.json").read_text(encoding="utf-8")))
-    cfg.init_from = a.model
-    cfg.seed = a.seed
+    if a.model == "fresh":
+        # 始めの重みは設定の種から作る（学習と同じ重みにするため cfg.seed は変えない）。卓の牌山だけ別の種
+        cfg.init_from = ""
+    else:
+        cfg.init_from = a.model
+        cfg.seed = a.seed
     cfg.env.seed = a.seed
     cfg.env.threads = a.threads
     r = cfg.recheck
     r.reps, r.frac, r.se_split, r.strength, r.record_picks, r.record_all = 8, a.frac, True, "single", True, True
     cfg.watch.recheck = True
     p = cfg.ppo
-    p.lr = p.lr_final = 1e-5
+    p.lr = p.lr_final = a.lr
     p.warmup_updates = 0
     p.value_only_updates = 0
     p.init_optimizer_from = ""
@@ -256,11 +267,17 @@ def main(argv: list[str] | None = None) -> None:
                 raise SystemExit("no logit decisions in the last update")
             result["sweep_rows"] = {"train_rows": int(train.sum()), "recheck_decisions": int(len(rbt["weight"])),
                                     "moved_decisions": int((rbt["logit_shift"].abs().sum(1) > 0).sum())}
+            fresh_opt = copy.deepcopy(tr.opt.state_dict())
             result["sweep"] = sweep(tr, rows, adv, ret, train, rbt, coefs, band, "fresh_adam", log)
             if a.optimizer_ref:
                 info = continue_optimizer(tr.opt, tr.model, Path(a.optimizer_ref))
                 log({"event": "optimizer_ref", **{k: v for k, v in info.items() if isinstance(v, (int, float, str))}})
                 result["sweep_ref"] = sweep(tr, rows, adv, ret, train, rbt, coefs, band, "adam_from_ref", log)
+            if a.ref_lr > 0:
+                tr.opt.load_state_dict(copy.deepcopy(fresh_opt))
+                p.lr = p.lr_final = a.ref_lr
+                result["sweep_ref_lr"] = sweep(tr, rows, adv, ret, train, rbt, coefs, band, f"fresh_adam_lr{a.ref_lr:g}", log)
+                p.lr = p.lr_final = a.lr
         col.split_carry(rows)
         tr.update_idx += 1
         # 学習の Trainer.step と同じく、この更新の行（GPU の上）を次の集めの前に手放す（持ったままだと集めの GPU が 2 倍になる）
@@ -274,6 +291,8 @@ def main(argv: list[str] | None = None) -> None:
     result["coef_pick"] = pick_coef(result["sweep"])
     if "sweep_ref" in result:
         result["coef_pick_ref"] = pick_coef(result["sweep_ref"])
+    if "sweep_ref_lr" in result:
+        result["coef_pick_ref_lr"] = pick_coef(result["sweep_ref_lr"])
     (run / "recheck_zero.json").write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
     log({"event": "done", "time": time.time(), "sigma_ref": result["sigma_ref"], "beta": result["beta"], "coef_pick": result["coef_pick"]})
     print(json.dumps({k: result[k] for k in ("sigma_ref", "beta", "coef_pick")}), flush=True)
