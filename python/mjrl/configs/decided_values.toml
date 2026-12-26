@@ -42,12 +42,11 @@ source = "CURRICULUM_V2 §17.3（③ では watch.recheck = true にして段 B 
 known_deviation = "new3 は false で回った（G2、CURRICULUM_V2 §17.8.20 の記録）"
 
 [[decided]]
-configs = ["new1", "new2", "new3"]
+configs = ["new1", "new2", "new3", "fever1", "fever2"]
 key = "eval.quality_per_kind"
-op = "gt"
+op = "eq"
 value = 0
-source = "DECISIONS D-107・D-109（判断の質を 50 更新ごとに種類あたり 100 局面で記録する）。フィーバーは点の単位が合わないので外す（CURRICULUM_V2 §17.8.16 の「点の単位が合わない所」）"
-known_deviation = "新①〜③ はどれも 0（G2。わざとかの記録は見つかっていない）"
+source = "オーナーが使わないと決めた（2026-12-26。判断の質の割合に合わせにいくと物差しが目標になり、蓋のような方策になるため。DECISIONS D-107・D-109 の追記、RECHECK_CORRECT_PLAN §9 の 8）"
 
 [[decided]]
 configs = ["new1", "new2", "new3", "fever1", "fever2"]
@@ -55,7 +54,7 @@ key = "eval.predict_audit_games"
 op = "gt"
 value = 0
 source = "DECISIONS D-156（検品を重い評価のたびに記録する）"
-known_deviation = "新①〜③・フィーバーの①② はどれも 0（G2。フィーバーは CURRICULUM_V2 §17.2 の『出す前に直すもの』に predict_audit がある）"
+known_deviation = "新①〜③・フィーバーの①② はどれも 0（G2。フィーバーは CURRICULUM_V2 §17.2 の『出す前に直すもの』に predict_audit がある）。新しいフィーバー① でもまだ戻さない（オーナー 2026-12-26：方策の寄りきりとは別の物〔予測の頭の検品〕で、フィーバーの形にまだ直っていない。CURRICULUM_V2 716〜717 行）"
 
 [[decided]]
 configs = ["fever2"]
