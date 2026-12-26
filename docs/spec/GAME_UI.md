@@ -283,6 +283,13 @@
   - 対戦の持ち物でない：§9.14・§9.20（配信の形。配信のセッション）
   - まだ作っていない：§9.19 の見出しの「形は【案】」のうち 3D の部分と、3D の手牌の層の既定 `"screen"`（3D の段で決める）
 
+- **S1-0e：単体テスト（vitest）で worker を長く止めない（2026-12-26 オーナー）**。vitest の worker は、テストの間も親と連絡（`onTaskUpdate` など、birpc）を取り、答えを 60 秒（birpc の既定、`vitest/dist/chunks/index.*.js` の `DEFAULT_TIMEOUT = 6e4`）待つ。テストが await なしに 60 秒より長く回ると、答えが届いていても読めないまま時間切れになり、テストが通っていても vitest が失敗で終わる（2026-12-26：フィーバーの push の検査で slots.test.ts が 14 → 83 秒、配信の pnpm test で wasm-sources.test.ts が 1 → 102 秒）。
+  - 重い時に遅くなる元は、優先度による CPU の取り合い（2026-12-26 に測った）：ふつうの優先度の計算 24 本（CPU 100%）の中では、BelowNormal のプロセス（push の検査）の git の立ち上がり 1 回が 4.8〜22 秒の回があった（ふつうの優先度なら 36〜128 ms、静かな時 11〜49 ms）
+  - 書き方：長く回すテストは、局・種の間で `await new Promise((r) => setImmediate(r))`。プロセスは非同期で立ち上げる（`execFile` を promisify）か、テストでは偽のものを渡す（wasm-sources.test.ts の偽の git）
+  - **止まりの測り**（`web/scripts/vitest-loop-lag.ts`、engine・game-server・replay の `src/game/` の vitest の setup）：20 ms ごとの計りの間が一番開いた所を、テストごとに測り、ファイルの終わりに「`loop-lag: <ファイル> 最大 N ms（テストの名前）`」を出す。
+    **落とす線は 2,000 ms で、CI の時だけ**（環境の変数 `CI` が `true`：GitHub Actions が付ける。手元で確かめる時は `MJ_LOOP_LAG_FAIL=1`）。線の根拠：vitest の 60 秒 ÷ 重い時の計算の伸び 6 倍（slots.test.ts の 14 → 83 秒）÷ 余裕 5 倍 ＝ 2 秒。手元（push の検査）は重い中で回るので、静かな時の 2 秒が 12 秒にもなり、手元で落とすとそれ自体が揺れになるので、記録に出すだけ。beforeAll などテストの外の止まりは出すだけで落とさない
+  - **同期の立ち上げの一覧**（`web/apps/game-server/tests/sync-spawn.test.ts`）：`execFileSync`・`execSync`・`spawnSync` を、対戦の vitest のテストとそれが読み込むフォルダ（game-server の src・tests・deploy、engine の src・tests、replay の src/game、`web/scripts/wasm-sources.mjs`）で数え、決まった一覧（ファイルごとの数）と違えば落ちる（増えた・減った、どちらも）。静かな時は短いので、時間の線では捕まらないため
+
 ### 8.6 オーナーに決めてほしいこと（おすすめは先頭。2026-12-13 に 7 つとも決まった）
 **【配信にも効く】** ＝ 決めると配信の見た目も変わる。**【部品だけ配信にも】** ＝ 配信の見た目は変わらないが、共通の部品か配信のファイルを直す。印なし ＝ 対戦だけ（第10版で足した。根拠は §9.14）
 

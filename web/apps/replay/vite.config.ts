@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import { defineConfig } from "vite";
 import { screenCommit } from "./screen-commit";
 import { sourcePrint } from "./source-print";
@@ -23,5 +24,7 @@ export default defineConfig({
   server: { fs: { allow: ["../.."] } },
   // 対戦の画面の版（GAME_UI §9.23）：作ったときの画面のソースのコミット
   // テスト用の入口（対戦の画面の window.__game・道具の __rebuild、GAME_UI §9.24）：MJ_TEST_HOOKS=0 で作ると中身ごと外す。配る版はこれで作る
+  // 単体テスト（vitest run src）：event loop の止まりを測る（GAME_UI §8.5 S1-0e）。測る・落とすのは対戦の src/game/ のファイルだけ（ほかは配信のテスト）
+  test: { setupFiles: ["../../scripts/vitest-loop-lag.ts"], env: { MJ_LOOP_LAG_ONLY: "/src/game/" } },
   define: { __SCREEN_COMMIT__: JSON.stringify(screenCommit()), __TEST_HOOKS__: JSON.stringify(process.env.MJ_TEST_HOOKS !== "0") },
 });
