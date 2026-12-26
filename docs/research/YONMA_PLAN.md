@@ -289,13 +289,31 @@
       包は大三元・大四喜だけ（`lib/hule.js` 460〜474 行目、`役満パオあり`）
     - RiichiEnv 0.4.12：`GameRule` にこのキーはない（`_riichienv.pyi` の欄は包が `yakuman_pao_is_liability_only` だけ）。払い方は**未実測**
       （中身は組み立て済みの拡張なので、Y2 の道具で手で組んだ牌山を打たせて確かめる）
-- **Q-Y9〜Q-Y11**（アドバイザーの読み。違えばオーナーが直す）
-  - Q-Y9：半荘と 1 局戦の両方を `table.length` で選べる形にする（今のエンジンで選べる。テスト `tenhou_yonma_single_kyoku_ends_after_one_kyoku`）。対戦で出すのは対戦が決める
+- **Q-Y9〜Q-Y11**（オーナーの決め、2026-12-26）
+  - Q-Y9：対戦で出すのは半荘（東南戦）だけ。1 局戦は対戦の画面に出さない。エンジンで `table.length` を選べる形と、
+    テスト `tenhou_yonma_single_kyoku_ends_after_one_kyoku` はそのまま残す
   - Q-Y10：当面は RuleBot だけ。4 人のモデルは今は学ばない
-  - Q-Y11：当面は牌譜再生で見られれば十分。配信の画面に 4 人の形は作らない
+  - Q-Y11：当面は牌譜再生で見られれば十分。配信の画面の 4 人の形は作らない
+  - 3D の卓（`@mj/render-3d`）の 4 席は後にする。今は 2D の卓だけ（§2.3 の S-3）
 - **実装の決まり**（オーナー 2026-12-26）：天鳳の 4 人の決まりは、どれもルールのキーで切り替える。コードの中で「4 人なら」と決め打ちにしない。
   新しいキーはカタログと、今のプリセット（三麻の 5 つ）での値を一緒に決め、三麻の動きが変わらないことをテストで守る
-- §5 の頼みの文は、Y2 の打ち比べが通ってからオーナーが送る
+- §5 の頼みの文は、Y2 の打ち比べが通ってからオーナーが送る → オーナーが送った（2026-12-26。対戦：G-1〜G-4、配信：S-1 の牌譜再生の確かめだけ）
+- **配信に渡す 4 人の牌譜**（オーナーの頼み 2026-12-26。Y5 の S-1 の確かめ用）：`fixtures/logs/tenhou-yonma/<名前>.mjlog.jsonl`（全情報版、`format_version` "0.6"、LOG_FORMAT の形）
+  - `tenhou-yonma` の半荘を、うちのエンジンで決まった牌山の種（`WallSource::Seed`）から打ったもの。天鳳の牌譜・データは使っていない。`wall_salt` はテスト用の固定値
+  - RuleBot は役牌のポンしか鳴かない（`mj-bots` の `respond`）ので、チーと大明槓の局は、打ち比べと同じ `MixedBots`（RuleBot と探索用ボットを席ごとに混ぜる。
+    牌譜の `players` の名前が `rulebot-<席>`・`explore-<席>`）で作った。RuleBot の打ち方は変えていない
+
+    | ファイル | 種 | 打ち手 | 局 | 場面 |
+    |---|---|---|---|---|
+    | `rulebot-west-1` | 1 | RuleBot 4 席 | 11 | 西入・加槓 |
+    | `rulebot-tobi-3` | 3 | RuleBot 4 席 | 10 | 飛びで終わる・加槓・暗槓 |
+    | `rulebot-double-ron-21` | 21 | RuleBot 4 席 | 7 | 飛びで終わる・ダブロン・暗槓 |
+    | `rulebot-hanchan-2` | 2 | RuleBot 4 席 | 14 | 南 4 局まで・暗槓 |
+    | `mixed-chi-daiminkan-5` | 5 | MixedBots | 9 | チーと大明槓が同じ局にある・暗槓 |
+    | `mixed-west-chi-daiminkan-35` | 35 | MixedBots | 13 | 西入・チーと大明槓が同じ局にある・暗槓 |
+
+  - 確かめ（`cargo test -p mj-log --test y5_tenhou_yonma_logs`）：全情報版が `validate_full` を通る、牌譜だけから再生して判断ポイントの数が同じ、
+    公開情報版・席視点版に変換できる、ファイルとバイトまで同じ、表の場面が牌譜にある。作り直しは `MJ_UPDATE_YONMA_LOGS=1`、種を探すのは `MJ_FIND_YONMA_LOGS=<数>`
 
 ## 7. 守りのテスト（どの段でも）
 
@@ -321,5 +339,5 @@
 | Y2 | 打ち比べの道具の 4 人の準備（RiichiEnv の 4 人の形、majiang-core の天鳳の値の組み合わせ）と、最初の実行。違いは §6 に質問として足す | フィーバー | 待たない |
 | Y3 | エンジンの直し（答えの後）・Q-Y4 のキー・RULES_PRESETS の節・`provisional` を外す。2026-12-26：`provisional` を外し、Q-Y4 のキーを足した（Q-Y4 は「なし」で印も外した）。残りは RULES_PRESETS の節と、Y2 で見つかった違いの直し | フィーバー | 答えた所から |
 | Y4 | 対戦（mj-wasm・game-server・画面） | 対戦 | Y3 の後、頼み（§5） |
-| Y5 | 配信（牌譜再生の確かめ、配信の形は Q-Y11） | 配信 | Y3 の後 |
+| Y5 | 配信（牌譜再生の確かめ、配信の形は Q-Y11）。渡す牌譜はフィーバーが作った（2026-12-26）：`fixtures/logs/tenhou-yonma/` の 6 つ（全情報版。作り方・確かめ方は `crates/mj-log/tests/y5_tenhou_yonma_logs.rs`） | 配信 | Y3 の後 |
 | Y6 | AI の相手（RuleBot のまま／4 人のモデル） | 学習 | Q-Y10 |

@@ -1,6 +1,6 @@
 # RULES PRESETS — 天鳳三麻相当・雀魂三麻相当の値と出典
 
-状態：D-011・D-025・D-026 に基づくプリセットの値の記録。データファイルは `rules/tenhou-sanma.toml`（メイン）と `rules/mjsoul-sanma.toml`（次点）。フィーバー三麻 `rules/fever-sanma.toml`（2026-12-15、D-162）の出典は TOML の注と `RULES_SOURCE_FEVER.md`・`RULES_QUESTIONS_FEVER.md` に書いた。
+状態：D-011・D-025・D-026 に基づくプリセットの値の記録。データファイルは `rules/tenhou-sanma.toml`（メイン）と `rules/mjsoul-sanma.toml`（次点）。フィーバー三麻 `rules/fever-sanma.toml`（2026-12-15、D-162）の出典は TOML の注と `RULES_SOURCE_FEVER.md`・`RULES_QUESTIONS_FEVER.md` に書いた。天鳳四麻相当 `rules/tenhou-yonma.toml`（2026-12-26）は下の「天鳳四麻相当」の節。
 項目の意味・取りうる値は `docs/spec/RULES_CATALOG.md`（Rust の定義から生成）。
 
 ## 原則
@@ -318,6 +318,37 @@
 - `rules/tenhou-sanma-v1.toml`・`rules/mjsoul-sanma-v1.toml`（`presets::tenhou_sanma_v1()`・`mjsoul_sanma_v1()`）は、2026-12-18 の直しの前の値の写し。足したキー 3 つは足す前の動作の値（`chankan_precedes_pending_kan_dora = false`・`kita_ron_precedes_pending_kan_dora = true`・`kita_after_fourth_kan_aborts = false`）
 - 足す前の値のキーは牌譜に書かないので、凍結の名前で打った牌譜は直しの前と同じ（LOG_FORMAT §4.3）。D-147 の A テスト・前の指紋・金の牌譜・対戦（s3@u560 が直しの前の本場で学んだため。切り替えはオーナーが決める）は凍結の名前で回す
 - 上の表の値は直した後の値。直す前の値は各行の「v1 は」の注と、凍結のファイルにある
+
+## 天鳳四麻相当（`tenhou-yonma`、2026-12-26、YONMA_PLAN）
+- データファイルは `rules/tenhou-yonma.toml`（`presets::tenhou_yonma()`・`by_name("tenhou-yonma")`）。段位戦 4 人打ちの喰赤・東南戦。
+  全項目（176）に値を書いた（`presets_are_complete_and_valid`）。対戦で出すのは半荘だけ（Q-Y9）。`table.length` で 1 局戦にもできる（テスト `tenhou_yonma_single_kyoku_ends_after_one_kyoku`）
+- 出典：T4・TY・TJ（上の表、2026-12-26 にも読んだ）と、オーナーの答え（2026-12-26、YONMA_PLAN §6.1 の Q-Y1〜Q-Y4）。項目ごとの出典は TOML の各行の注と YONMA_PLAN §3
+- **仮の値はない**（`meta.provisional = []`、テスト `tenhou_yonma_preset_is_four_players_with_no_provisional_values`）。マニュアルに数のない値（本場 300/100・聴牌料 3000・
+  喰赤）と、三麻で決めた値をそのまま使う項目（Q-Y3、`kan_dora_timing = "ankan_immediate"`・`chankan_precedes_pending_kan_dora = true`・`pao_honba = "pao"`・`tenhou_win_tile = "best"` など）はオーナーの答え
+- 大明槓の嶺上開花の責任払い（`calls.daiminkan_rinshan_pao`、2026-12-26 に足したキー）は「なし」（Q-Y4、オーナー 2026-12-26）。今のプリセットはどれも `false`
+- 天鳳三麻（`tenhou-sanma`）と値が違うキー（`rules/*.toml` を比べた値。ほかの 160 キーは同じ）：
+
+| キー | 天鳳三麻 | 天鳳四麻 | 天鳳四麻の出典 |
+|---|---|---|---|
+| `table.num_players` | `3` | `4` | 4人打ち |
+| `table.extension_threshold` | `40000` | `30000` | T4「30000点以上」 |
+| `points.starting` | `35000` | `25000` | T4「25000点開始の30000点返し」 |
+| `points.returning` | `40000` | `30000` | T4 |
+| `points.uma` | `[20000, 0, -20000]` | `[20000, 10000, -10000, -20000]` | T4「順位ウマ 10-20」 |
+| `points.tsumo_payment` | `loss` | `standard` | 4人打ち（ツモ損なし） |
+| `points.honba_ron` | `200` | `300` | オーナー 2026-12-26（Q-Y2） |
+| `points.noten_penalty_total` | `2000` | `3000` | オーナー 2026-12-26（Q-Y2） |
+| `tiles.manzu` | `terminals_only` | `all` | 4人打ち |
+| `tiles.red_fives.m` | `0` | `1` | オーナー 2026-12-26（Q-Y1）、T4「赤ありルールでの枚数：各1枚」 |
+| `wall.rinshan_max` | `8` | `4` | 4人打ち（嶺上牌は 4 枚） |
+| `calls.chi` | `false` | `true` | 4人打ち |
+| `kita.mode` | `nukidora` | `none` | 4人打ち（北抜きなし） |
+| `draws.all_riichi` | `false` | `true` | T4 途中流局「四家立直」 |
+| `draws.same_wind_discards` | `false` | `true` | T4 途中流局「四風連打」 |
+| `draws.all_ron` | `false` | `true` | T4 途中流局「三家和了」 |
+
+- 打ち比べ（2026-12-26、YONMA_PLAN §4.1・§4.2）：RiichiEnv 0.4.12（`difftest-riichienv --rule tenhou-yonma`：手牌・和了と点数・局・半荘〔西入を含む〕・狙った局面）と
+  majiang-core 1.4.1（`difftest-majiang --rule tenhou-yonma`：包の範囲と積み棒だけ majiang-core に合わせる上書き）で、どちらも食い違い 0
 
 ## 両プリセットの差分（確認済みの値どうし）
 `rules/*.toml` を比べた値（雀魂の仮の値と、使わない祝儀の値を除く）。出典は上の表。
