@@ -2,7 +2,7 @@
 // fs.watch は Windows で追記を取りこぼすことがあるので、一定の間隔でファイルの大きさを見て、増えた分だけ読む。
 import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import type { BehaviorRow, DiffCi, Pillar1Row, Pillar2Row, PillarMeta, Stage3Row, CurriculumState, EvalGate, EvalRow, LineageSnapshot, EvalVs, Mode, ModelOrigin, PlayRates, RatingSnapshot, SampleEntry, ServerMessage, StatsRow, TrainingEvent } from "../shared/protocol.ts";
+import type { BehaviorRow, FeverBehavior, FeverRow, DiffCi, Pillar1Row, Pillar2Row, PillarMeta, Stage3Row, CurriculumState, EvalGate, EvalRow, LineageSnapshot, EvalVs, Mode, ModelOrigin, PlayRates, RatingSnapshot, SampleEntry, ServerMessage, StatsRow, TrainingEvent } from "../shared/protocol.ts";
 import { resolveOrigin } from "./origin.ts";
 
 type Json = Record<string, unknown>;
@@ -231,6 +231,17 @@ export const BEHAVIOR_FIELDS: Record<string, string[]> = {
   yakuless: ["pon", "yakuless_end_other"],
   not_genbutsu: ["defense", "p_not_genbutsu"],
   deal_in_riichi: ["defense", "deal_in_to_riichi"],
+  // フィーバーのルールの卓だけの欄（behavior.jsonl の fever、学習の 91d6d9ed・2bac32d5。オーナー 2026-12-26）。riichi_fever_x_dama_han は出さない
+  riichi_by_dama_han: ["fever", "riichi_by_dama_han"],
+  riichi_opp_riichi: ["fever", "riichi_opp_riichi"],
+  riichi_fever_ready: ["fever", "riichi_fever_ready"],
+  nuki: ["fever", "nuki"],
+  fever_rate: ["fever", "fever_rate"],
+  wins_per_fever_kyoku: ["fever", "wins_per_fever_kyoku"],
+  hora_rate: ["fever", "hora_rate"],
+  deal_in_rate: ["fever", "deal_in_rate"],
+  points_per_hora: ["fever", "points_per_hora"],
+  loss_per_deal_in: ["fever", "loss_per_deal_in"],
 };
 const hasField = (r: Json, path: string[]): boolean => {
   let x: unknown = r;
@@ -255,6 +266,39 @@ export function parseBehaviorMetrics(v: unknown): { map: Record<string, string[]
   return { map, unknown: [...unknown] };
 }
 
+/** fever の欄（{n, p} か {n, mean} が並ぶ）から。欄がなければ undefined、欄があれば値（数でなければ null） */
+function slimFever(f: unknown): FeverBehavior | undefined {
+  if (!f || typeof f !== "object" || Array.isArray(f)) return undefined;
+  const o = f as Json;
+  const has = (k: string) => Object.hasOwn(o, k);
+  const p = (v: unknown) => num(obj(v).p);
+  const mean = (v: unknown) => num(obj(v).mean);
+  const out: FeverBehavior = {};
+  if (has("riichi_by_dama_han")) {
+    const x = obj(o.riichi_by_dama_han);
+    out.byDamaHan = { noYaku: p(x.no_yaku), oneHan: p(x.one_han), twoPlus: p(x.two_plus) };
+  }
+  if (has("riichi_opp_riichi")) {
+    const x = obj(o.riichi_opp_riichi);
+    out.oppRiichi = { opp: p(x.opp_riichi), none: p(x.no_opp_riichi) };
+  }
+  if (has("riichi_fever_ready")) {
+    const x = obj(o.riichi_fever_ready);
+    out.feverReady = { ready: p(x.fever_ready), none: p(x.no_fever) };
+  }
+  if (has("nuki")) {
+    const x = obj(o.nuki);
+    out.nuki = { "1m": p(x["1m"]), Fm: p(x.Fm), Bm: p(x.Bm), N: p(x.N), all: p(x.all) };
+  }
+  if (has("fever_rate")) out.feverRate = p(o.fever_rate);
+  if (has("wins_per_fever_kyoku")) out.winsPerFeverKyoku = mean(o.wins_per_fever_kyoku);
+  if (has("hora_rate")) out.horaRate = p(o.hora_rate);
+  if (has("deal_in_rate")) out.dealInRate = p(o.deal_in_rate);
+  if (has("points_per_hora")) out.pointsPerHora = mean(o.points_per_hora);
+  if (has("loss_per_deal_in")) out.lossPerDealIn = mean(o.loss_per_deal_in);
+  return out;
+}
+
 /** behavior.jsonl の1行から（RL_TRAINING §14.1 の欄）。list：この実験のルールの出す指標の一覧（なければ null：全部出す） */
 export function slimBehavior(r: Json, list: readonly string[] | null = null): BehaviorRow | null {
   const update = num(r.update);
@@ -273,8 +317,19 @@ export function slimBehavior(r: Json, list: readonly string[] | null = null): Be
     tenpaiMaxWait: num(r.tenpai_max_wait),
     pon: { yakuFixed: num(pon.p_pon_yaku_fixed), noYakuFixed: num(pon.p_pon_no_yaku_fixed), afterPonBest: num(pon.after_pon_best_discard), yakulessEnd: num(pon.yakuless_end_other) },
     defense: { notGenbutsu: num(df.p_not_genbutsu), dealInToRiichi: num(df.deal_in_to_riichi) },
+    // フィーバーの卓の行だけ（天鳳・雀魂の行は前と同じ形）
+    ...(slimFever(r.fever) ? { fever: slimFever(r.fever)! } : {}),
     ...show,
   };
+}
+
+/** behavior_fever.jsonl の1行から（behavior.jsonl と同じ形の update・candidate・time・fever。fever の欄がなければ null） */
+export function slimFeverRow(r: Json, list: readonly string[] | null = null): FeverRow | null {
+  const update = num(r.update);
+  const fever = slimFever(r.fever);
+  if (update === null || !fever) return null;
+  const show = list ? { show: list.filter((k) => k in BEHAVIOR_FIELDS && hasField(r, BEHAVIOR_FIELDS[k]!)) } : {};
+  return { update, time: num(r.time), candidate: str(r.candidate), fever, ...show };
 }
 
 /** stage3_watch.jsonl の1行から（STAGE3_PLAN §6.4 の欄。値はそのまま） */
@@ -404,6 +459,8 @@ export class RunWatcher {
   private behavior: JsonlTail;
   private lineage: JsonlTail;
   private behaviorRows = new Map<number, BehaviorRow>();
+  private behaviorFever: JsonlTail;
+  private feverRows = new Map<number, FeverRow>();
   private stage3: JsonlTail;
   private stage3Rows = new Map<number, Stage3Row>();
   private lineageLatest: LineageSnapshot | null = null;
@@ -441,6 +498,7 @@ export class RunWatcher {
     this.curriculum = new JsonlTail(join(dir, "curriculum.jsonl"));
     this.events = new JsonlTail(join(dir, "events.jsonl"));
     this.behavior = new JsonlTail(join(dir, "behavior.jsonl"));
+    this.behaviorFever = new JsonlTail(join(dir, "behavior_fever.jsonl"));
     this.stage3 = new JsonlTail(join(dir, "stage3_watch.jsonl"));
     this.lineage = new JsonlTail(join(dir, "rating_lineage.jsonl"));
     this.pillar1 = new JsonlTail(join(dir, "pillar1.jsonl"));
@@ -540,6 +598,17 @@ export class RunWatcher {
         fresh.push(b);
       }
       if (reset || fresh.length > 0) out.push({ type: "behavior", run: this.index, reset, rows: reset ? [...this.behaviorRows.values()] : fresh });
+      // ② の behavior_fever.jsonl（オーナー 2026-12-26。ないフィーバーの実験・天鳳の実験では何も出ない）
+      const fv = this.behaviorFever.poll();
+      if (fv.reset) this.feverRows.clear();
+      const ff: FeverRow[] = [];
+      for (const r of fv.rows) {
+        const f = slimFeverRow(r, this.behaviorList());
+        if (!f) continue;
+        this.feverRows.set(f.update, f);
+        ff.push(f);
+      }
+      if ((fv.reset && this.feverRows.size + ff.length > 0) || ff.length > 0) out.push({ type: "behaviorFever", run: this.index, reset: fv.reset, rows: fv.reset ? [...this.feverRows.values()] : ff });
     }
     {
       // ③ の見張り（stage3_watch.jsonl。③ の実験だけにある）
@@ -616,6 +685,7 @@ export class RunWatcher {
       { type: "curriculum", run: i, latest: this.curriculumLatest },
       { type: "events", run: i, reset: true, rows: this.eventRows },
       { type: "behavior", run: i, reset: true, rows: [...this.behaviorRows.values()] },
+      ...(this.feverRows.size > 0 ? [{ type: "behaviorFever", run: i, reset: true, rows: [...this.feverRows.values()] } as ServerMessage] : []),
       { type: "stage3", run: i, reset: true, rows: [...this.stage3Rows.values()] },
       { type: "pillar1", run: i, reset: true, rows: [...this.pillar1Rows.values()] },
       { type: "pillar2", run: i, reset: true, rows: [...this.pillar2Rows.values()] },

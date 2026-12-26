@@ -191,10 +191,46 @@ export interface BehaviorRow {
   pon: { yakuFixed: number | null; noYakuFixed: number | null; afterPonBest: number | null; yakulessEnd: number | null };
   defense: { notGenbutsu: number | null; dealInToRiichi: number | null };
   /**
+   * フィーバーのルールの卓だけ（behavior.jsonl の fever の欄、学習の 91d6d9ed・2bac32d5。オーナー 2026-12-26）。値は割合（p）か平均（mean）のまま。
+   * 行にない欄は undefined（画面に出さない）、欄があって値が null は「—」
+   */
+  fever?: FeverBehavior;
+  /**
    * 出す指標の key（src/behavior.ts の METRICS と立直の下の riichi_wait・riichi_yaku）。設定の behavior_metrics にこの実験のルール
    * （config.json の env.rules）の一覧があるときだけ付く：一覧にあって、この行に欄があるもの（オーナー 2026-12-25）。ないときは全部出す（今まで）
    */
   show?: string[];
+}
+
+/**
+ * フィーバーの指標の 1 行（behavior.jsonl の fever の欄のある行、または ② の behavior_fever.jsonl の行〔behavior.jsonl と同じ形：update・candidate・time・fever〕）。
+ * show は BehaviorRow と同じ（設定の一覧のうち、この行に欄があるもの）
+ */
+export interface FeverRow {
+  update: number;
+  time: number | null;
+  candidate: string | null;
+  fever: FeverBehavior;
+  show?: string[];
+}
+
+/** behavior.jsonl の fever の欄（measure.py の fever_summary）から画面に出すもの。riichi_fever_x_dama_han は細かすぎるので読まない（オーナー 2026-12-26） */
+export interface FeverBehavior {
+  /** 立直の確率をダマの翻で：役なし・1 翻（昇格して 10 翻）・2 翻以上 */
+  byDamaHan?: { noYaku: number | null; oneHan: number | null; twoPlus: number | null };
+  /** 相手の立直がある時・ない時の立直の確率 */
+  oppRiichi?: { opp: number | null; none: number | null };
+  /** フィーバーの条件がそろう手・そろわない手の立直の確率 */
+  feverReady?: { ready: number | null; none: number | null };
+  /** 抜ける時に抜く確率（1m・Fm・Bm・N・all） */
+  nuki?: Record<"1m" | "Fm" | "Bm" | "N" | "all", number | null>;
+  feverRate?: number | null;
+  winsPerFeverKyoku?: number | null;
+  horaRate?: number | null;
+  dealInRate?: number | null;
+  /** 和了 1 回あたりの点・放銃 1 回あたりの失点（レーキの後） */
+  pointsPerHora?: number | null;
+  lossPerDealIn?: number | null;
 }
 
 /** rating_lineage.jsonl の最後の行（実験をつないだレーティング。RL_TRAINING §12.1）。名前は「<実験>/u<7桁>」と rulebot */
@@ -257,6 +293,8 @@ export type ServerMessage =
   | { type: "events"; run: number; reset: boolean; rows: TrainingEvent[] }
   | { type: "behavior"; run: number; reset: boolean; rows: BehaviorRow[] }
   | { type: "stage3"; run: number; reset: boolean; rows: Stage3Row[] }
+  /** ② の behavior_fever.jsonl（評価の行とは別に snap の更新ごと。ファイルがなければ行なし） */
+  | { type: "behaviorFever"; run: number; reset: boolean; rows: FeverRow[] }
   /** 柱の形の評価（CURRICULUM_V2 §17.8）。pillar1.jsonl がある実験は柱の形 */
   | { type: "pillar1"; run: number; reset: boolean; rows: Pillar1Row[] }
   | { type: "pillar2"; run: number; reset: boolean; rows: Pillar2Row[] }

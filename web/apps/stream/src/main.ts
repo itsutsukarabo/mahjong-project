@@ -14,13 +14,13 @@ import { type Bgm, AudioSettings, DEFAULT_PREFS, type Se, Sound, bgmTone } from 
 import { activeCredits, renderCredits } from "@mj/credits";
 import { ReplayModel, type SelectionMode, cuesBetween, detectSelectionMode, layoutAnnotation, logRules, parsePredictEntries, tableKind } from "@mj/table-model";
 import {
-  type BehaviorRow, type Pillar1Row, type Pillar2Row, type PillarMeta, type Stage3Row, type EvalVs, type GenGame, type LineageSnapshot, type ModelOrigin, type CurriculumState, type EvalGate, type EvalRow, type Mode, type PlayRates, type RatingSnapshot, type SampleEntry, type ServerMessage, type StatsRow,
+  type BehaviorRow, type FeverRow, type Pillar1Row, type Pillar2Row, type PillarMeta, type Stage3Row, type EvalVs, type GenGame, type LineageSnapshot, type ModelOrigin, type CurriculumState, type EvalGate, type EvalRow, type Mode, type PlayRates, type RatingSnapshot, type SampleEntry, type ServerMessage, type StatsRow,
   type TrainingEvent, stageLabel, stageText,
 } from "../shared/protocol";
 import type { TableView } from "@mj/log-types";
 import { PerfMonitor, countMove, perfLog, perfOverlay, timed } from "./perf";
 import { LightJudge } from "./autolight";
-import { renderBehavior, renderStage3 } from "./behavior";
+import { hasFeverPage, renderBehavior, renderFever, renderStage3 } from "./behavior";
 import { growthHtml, pillar1Html, pillarHappenings } from "./pillars";
 import { StreamReads, displayName, fitSeatCards, renderSeatBand, renderSeatCards, setDealByLayout, setSeating } from "./cards";
 import { CARD_BOXES, type FixedStage, cardOrder, createFixedStage, drawFixed, drawProbs, fit, statusAiEl } from "./fixed";
@@ -50,10 +50,10 @@ const flashes = new Flashes();
 /** 下に置く席。URL で指定がなければ、牌譜ごとに学習している席（players の name が「<今の実験>@u…」の席）、なければ席 0 */
 setDealByLayout(params.get("dealby"));
 const SEAT: number | null = params.has("seat") ? num("seat", 0) : null;
-type Page = "charts" | "charts2" | "eval" | "behavior" | "stage3" | "growth";
+type Page = "charts" | "charts2" | "eval" | "behavior" | "fever" | "stage3" | "growth";
 /** 固定レイアウト（?layout=fixed、GAME_UI §9.20）。既定は今の形 */
 const FIXED = params.get("layout") === "fixed";
-const PAGE: Page | "rotate" = ["charts", "behavior", "stage3", "growth"].includes(params.get("page") ?? "") ? (params.get("page") as Page) : "rotate";
+const PAGE: Page | "rotate" = ["charts", "behavior", "fever", "stage3", "growth"].includes(params.get("page") ?? "") ? (params.get("page") as Page) : "rotate";
 const PAGESEC = num("pagesec", 20);
 const CONTROLS = params.get("controls") !== "0";
 /** AI の読み（STREAM_UI §3.2.1）：注釈の predict（聴牌・和了・放銃の確率）を席の帯に出す。reads=0 で出さない */
@@ -126,6 +126,8 @@ interface RunState {
   curriculum: CurriculumState | null;
   events: TrainingEvent[];
   behavior: Map<number, BehaviorRow>;
+  /** ② の behavior_fever.jsonl（フィーバーの指標。評価の行と別に snap の更新ごと） */
+  behaviorFever: Map<number, FeverRow>;
   /** ③ の見張り（stage3_watch.jsonl） */
   stage3: Map<number, Stage3Row>;
   lineage: LineageSnapshot | null;
@@ -136,7 +138,7 @@ interface RunState {
   pillar2: Map<number, Pillar2Row>;
   pillarMeta: PillarMeta | null;
 }
-const newRun = (name: string | null = null): RunState => ({ name, stats: new Map(), evals: new Map(), rating: null, curriculum: null, events: [], behavior: new Map(), stage3: new Map(), lineage: null, origin: null, pillar1: new Map(), pillar2: new Map(), pillarMeta: null });
+const newRun = (name: string | null = null): RunState => ({ name, stats: new Map(), evals: new Map(), rating: null, curriculum: null, events: [], behavior: new Map(), behaviorFever: new Map(), stage3: new Map(), lineage: null, origin: null, pillar1: new Map(), pillar2: new Map(), pillarMeta: null });
 const state = {
   /** 配信用の牌譜を作るサーバーがあるか（配信のサーバーの --gen） */
   gen: false,
@@ -722,9 +724,36 @@ void document.fonts.ready.then(() => drawTicker());
 function behaviorRows(): BehaviorRow[] {
   const T = timeline();
   return state.runs
-    .flatMap((r, i) => [...r.behavior.values()].map((b) => ({ b, x: T.x(i, b.update) ?? i * 1e6 + b.update })))
+    .flatMap((r, i) => [...r.behavior.values()].map((b) => ({ b: withFever(r, b), x: T.x(i, b.update) ?? i * 1e6 + b.update })))
     .sort((a, b) => a.x - b.x)
     .map((v) => v.b);
+}
+/** 評価の行に fever の欄がなく、同じ更新の behavior_fever.jsonl の行があれば、その fever の欄を足す（出す指標の一覧も合わせる。オーナー 2026-12-26） */
+function withFever(r: RunState, b: BehaviorRow): BehaviorRow {
+  const f = b.fever ? undefined : r.behaviorFever.get(b.update);
+  if (!f) return b;
+  return { ...b, fever: f.fever, ...(b.show && f.show ? { show: [...b.show, ...f.show.filter((k) => !b.show!.includes(k))] } : {}) };
+}
+/**
+ * フィーバーの指標の行（実験をまたいで時間の順）：評価の行（behavior.jsonl）の fever の欄と、behavior_fever.jsonl の行。
+ * 同じ更新の番号なら評価の行に足したもの、合わなければ behavior_fever.jsonl の行だけで並べる（オーナー 2026-12-26）
+ */
+function feverRows(): FeverRow[] {
+  const T = timeline();
+  return state.runs
+    .flatMap((r, i) => {
+      const fromEval = [...r.behavior.values()].map((b) => withFever(r, b)).filter((b) => b.fever);
+      const seen = new Set(fromEval.map((b) => b.update));
+      const own = [...r.behaviorFever.values()].filter((f) => !seen.has(f.update));
+      return [...fromEval.map((b): FeverRow => ({ update: b.update, time: b.time, candidate: b.candidate, fever: b.fever!, ...(b.show ? { show: b.show } : {}) })), ...own].map((f) => ({ f, x: T.x(i, f.update) ?? i * 1e6 + f.update }));
+    })
+    .sort((a, b) => a.x - b.x)
+    .map((v) => v.f);
+}
+/** フィーバーの指標のページがあるか（タブを出し、ページの回りに入れる） */
+function markFever(): void {
+  if (hasFeverPage(feverRows())) document.body.dataset.fever = "1";
+  else delete document.body.dataset.fever;
 }
 
 /** ③ の見張りの行（実験をまたいで時間の順） */
@@ -753,6 +782,11 @@ function drawBehavior(): void {
   const title = last ? `評価のたびに測る・${last.candidate ? shortName(last.candidate) : `更新 ${last.update}`}・${clock(last.time)}` : "";
   const host = $("behavior");
   if (page === "stage3") renderStage3(host, stage3Rows(), Math.max(40, Math.round(host.clientWidth * 0.16)));
+  else if (page === "fever") {
+    const fr = feverRows();
+    const fl = fr[fr.length - 1];
+    renderFever(host, fr, fl ? `評価のたびに測る・${fl.candidate ? shortName(fl.candidate) : `更新 ${fl.update}`}・${clock(fl.time)}` : "", Math.max(40, Math.round(host.clientWidth * 0.16)));
+  }
   else if (page === "growth") {
     const g = growthRows();
     host.innerHTML = growthHtml(g.rows, g.meta, Math.max(40, Math.round(host.clientWidth * 0.16)));
@@ -770,7 +804,7 @@ function showPage(p: Page): void {
   page = p;
   document.body.dataset.page = p;
   for (const t of document.querySelectorAll<HTMLElement>("#pagetabs [data-page]")) t.setAttribute("aria-selected", String(t.dataset.page === p));
-  if (p === "behavior" || p === "stage3" || p === "growth") drawBehavior();
+  if (p === "behavior" || p === "fever" || p === "stage3" || p === "growth") drawBehavior();
   else if (p !== "eval" && (chartsDirty || [...document.querySelectorAll("#charts .plot svg")].some((s) => !(Number(s.getAttribute("width")) > 0)))) drawCharts();
   // ページを替えると欄の中身の高さが変わるが、欄そのものの大きさは変わらないことがある（ResizeObserver が呼ばれない）。
   // 替えたその場で出来事の行を削る（CI 49314400980：固定の形のグラフ 2 で欄から 12px はみ出した）
@@ -781,10 +815,11 @@ window.setInterval(() => {
   // グラフ → 打ち方の指標 → ③ の見張り（あれば）→ グラフ
   const hasB = state.runs.some((r) => r.behavior.size > 0);
   const has3 = state.runs.some((r) => r.stage3.size > 0);
+  const hasF = hasFeverPage(feverRows());
   const hasG = state.runs.some((r) => r.pillar2.size > 0);
   // 固定レイアウト（GAME_UI §9.20）：学習の欄が小さいので、グラフ 1（和了率・放銃率・立直率）→ グラフ 2（副露率・平均打点・レーティング）→
   // 最新の評価 → 打ち方の指標 → ③ の見張り を 1 つずつ
-  const order: Page[] = [...(fx ? (["charts", "charts2", "eval"] as Page[]) : (["charts"] as Page[])), ...(hasB ? (["behavior"] as Page[]) : []), ...(has3 ? (["stage3"] as Page[]) : []), ...(hasG ? (["growth"] as Page[]) : [])];
+  const order: Page[] = [...(fx ? (["charts", "charts2", "eval"] as Page[]) : (["charts"] as Page[])), ...(hasB ? (["behavior"] as Page[]) : []), ...(hasF ? (["fever"] as Page[]) : []), ...(has3 ? (["stage3"] as Page[]) : []), ...(hasG ? (["growth"] as Page[]) : [])];
   showPage(order[(order.indexOf(page) + 1) % order.length] ?? "charts");
 }, PAGESEC * 1000);
 
@@ -812,15 +847,17 @@ const TIPS: [string, string][] = [
   // AI の読み（§3.2.1）
   ["AI の読み", "見えている情報だけで読んだ確率"],
   ["放銃", "切ったら振り込むと AI が読んだ確率"],
-  // 第23版（2026-12-12 オーナー）
+  // 第23版（2026-12-12 オーナー）。点の見込みの牌譜（フィーバーの②）では「想定点差」に替える（drawTip、2026-12-26 オーナー）
   ["想定pt差", "選んだ手との想定ptの差"],
   // 判断カードの点差の欄（§3.2.3）。見る人は欄に指を合わせられないので（オーナー 2026-12-18）
   ["点差", "相手との差の動き。得・損は自分から見て"],
 ];
+/** 判断カードが点の見込み（value_outlook.unit "points"）のときの「想定pt差」の代わり（2026-12-26 オーナー） */
+const POINTS_TIP: [string, string] = ["想定点差", "その手を選んだ時の、この局の点の見込みと、選んだ手との差（点）"];
 let tipIndex = 0;
 function drawTip(): void {
   const i = tipIndex % TIPS.length;
-  const [k, v] = TIPS[i]!;
+  const [k, v] = TIPS[i]![0] === "想定pt差" && reads?.points ? POINTS_TIP : TIPS[i]!;
   $("tip").innerHTML = `<b>${k}</b>：${v}`;
   $("tip").dataset.tip = String(i);
   // 外している間は ResizeObserver が呼ばれないので、短い説明に替わったらここで戻す
@@ -1623,6 +1660,16 @@ function handle(msg: ServerMessage): void {
       const r = runOf(msg.run);
       if (msg.reset) r.behavior.clear();
       for (const row of msg.rows) r.behavior.set(row.update, row);
+      markFever();
+      if (page === "fever") drawBehavior();
+      break;
+    }
+    case "behaviorFever": {
+      const r = runOf(msg.run);
+      if (msg.reset) r.behaviorFever.clear();
+      for (const row of msg.rows) r.behaviorFever.set(row.update, row);
+      markFever();
+      if (page === "behavior" || page === "fever") drawBehavior();
       break;
     }
     case "stage3": {
@@ -1854,7 +1901,7 @@ drawBehavior();
 drawTicker();
 drawTip();
 for (const t of document.querySelectorAll<HTMLElement>("#pagetabs [data-page]"))
-  t.onclick = () => showPage((["charts2", "eval", "behavior", "stage3", "growth"] as const).find((x) => x === t.dataset.page) ?? "charts");
+  t.onclick = () => showPage((["charts2", "eval", "behavior", "fever", "stage3", "growth"] as const).find((x) => x === t.dataset.page) ?? "charts");
 showPage(page);
 connect();
 schedule(300);

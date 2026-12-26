@@ -77,6 +77,25 @@ describe("predict entries", () => {
     expect(c.map((x) => x.value_outlook?.vs_chosen_pt)).toEqual([0, 1.3, undefined]);
   });
 
+  it("reads the points form of value_outlook (unit points, the fever stage 2, 2026-12-25): no expected/change, and value_points is left out", () => {
+    const text = [row(10, 0, { candidates: [
+      { ...cand("dahai:5p", 0.01), value_outlook: { unit: "points", expected_pt: -3.6, change_pt: -3.6, vs_chosen_pt: 0 } },
+      { ...cand("dahai:E", 0.02), value_outlook: { unit: "points", expected_pt: -2.9, change_pt: null, vs_chosen_pt: 0.7, value_points: -4.7 } },
+      // 点の行なのに見込みがない・単位の印がない ③ の形でない：読まない
+      { ...cand("dahai:S", 0.03), value_outlook: { unit: "points", change_pt: 1 } },
+      { ...cand("dahai:W", 0.04), value_outlook: { expected_pt: -2.9, change_pt: 1 } },
+      { ...cand("dahai:N", 0.05), value_outlook: { unit: "pt", expected: 0.1, change: 0.02 } },
+    ] })].join(String.fromCharCode(10));
+    const c = parsePredictEntries(text)[0]!.predict.candidates!;
+    expect(c.map((x) => x.value_outlook)).toEqual([
+      { unit: "points", expected_pt: -3.6, change_pt: -3.6, vs_chosen_pt: 0 },
+      { unit: "points", expected_pt: -2.9, vs_chosen_pt: 0.7 },
+      undefined,
+      undefined,
+      { expected: 0.1, change: 0.02 },
+    ]);
+  });
+
   it("reads the discarded kind without the red mark", () => {
     expect(discardKind("dahai:5pr:tsumogiri")).toBe("5p");
     expect(discardKind("reach:E")).toBe("E");

@@ -119,8 +119,14 @@ const pairs = (x: unknown): [string, number][] | undefined =>
   Array.isArray(x) && x.every((p) => Array.isArray(p) && typeof p[0] === "string" && isNum(p[1])) ? (x as [string, number][]) : undefined;
 
 export interface ValueOutlook {
-  expected: number;
-  change: number;
+  /** ③ の行（単位 pt）だけ。単位が点の行（unit "points"）にはない */
+  expected?: number;
+  change?: number;
+  /**
+   * 単位の印（2026-12-25、フィーバーの②。学習の 30b4cd48）："points" なら expected_pt・change_pt・vs_chosen_pt は点（局の点の移動の見込み、レーキの後）で、
+   * change_pt は「これからの見込み」（見込み − この局で今までに動いた点）。ない行（③）は pt で、change_pt は局の始まりとの差
+   */
+  unit?: "points";
   preset?: string;
   expected_pt?: number;
   change_pt?: number;
@@ -128,12 +134,16 @@ export interface ValueOutlook {
   vs_chosen_pt?: number;
 }
 
-/** value_outlook = {expected, change}（どちらも数）でなければ undefined。preset・expected_pt・change_pt・vs_chosen_pt は型が合うときだけ */
+/**
+ * value_outlook = {expected, change}（どちらも数。③ の pt の行）か、{unit: "points", expected_pt: 数}（フィーバーの② の点の行）でなければ undefined。
+ * preset・expected_pt・change_pt・vs_chosen_pt は型が合うときだけ。点の行の value_points（選んだ行の確かめの欄）は読まない（画面に出さない）
+ */
 function valueOutlook(v: unknown): ValueOutlook | undefined {
   if (!v || typeof v !== "object") return undefined;
   const o = v as Record<string, unknown>;
-  if (typeof o.expected !== "number" || typeof o.change !== "number") return undefined;
-  const out: ValueOutlook = { expected: o.expected, change: o.change };
+  const points = o.unit === "points";
+  if (points ? !isNum(o.expected_pt) : typeof o.expected !== "number" || typeof o.change !== "number") return undefined;
+  const out: ValueOutlook = points ? { unit: "points" } : { expected: o.expected as number, change: o.change as number };
   if (typeof o.preset === "string") out.preset = o.preset;
   if (typeof o.expected_pt === "number") out.expected_pt = o.expected_pt;
   if (typeof o.change_pt === "number") out.change_pt = o.change_pt;

@@ -256,8 +256,11 @@
       #pagetabs span { padding: 0.02rem 0.5rem; border-radius: 0.3rem; color: #c3c2b7; border: 1px solid #45453f; cursor: pointer; }
       #pagetabs span[aria-selected="true"] { background: #2d4a6e; color: #f0efec; border-color: #2d4a6e; font-weight: 700; }
       #behavior { display: none; overflow: hidden; }
-      body[data-page="behavior"] #charts, body[data-page="stage3"] #charts, body[data-page="growth"] #charts { display: none; }
-      body[data-page="behavior"] #behavior, body[data-page="stage3"] #behavior, body[data-page="growth"] #behavior { display: block; }
+      body[data-page="behavior"] #charts, body[data-page="fever"] #charts, body[data-page="stage3"] #charts, body[data-page="growth"] #charts { display: none; }
+      body[data-page="behavior"] #behavior, body[data-page="fever"] #behavior, body[data-page="stage3"] #behavior, body[data-page="growth"] #behavior { display: block; }
+      /* フィーバーの指標（2026-12-26）：fever の欄のある実験だけ */
+      #pagetabs span[data-page="fever"] { display: none; }
+      body[data-fever] #pagetabs span[data-page="fever"] { display: inline; }
       #pagetabs span[data-page="stage3"], #pagetabs span[data-page="growth"], #pagetabs span[data-page="charts2"], #pagetabs span[data-page="eval"] { display: none; }
       body[data-stage3] #pagetabs span[data-page="stage3"] { display: inline; }
       body[data-growth] #pagetabs span[data-page="growth"] { display: inline; }
@@ -455,7 +458,7 @@
           <div class="stat"><span class="k">最新の評価</span><span class="v" id="sEvalTime">—</span></div>
           <div class="stat"><span class="k">次の段へ</span><span class="v" id="sCurriculum">—</span></div>
         </div>
-        <div id="ctrl"><div id="pagetabs" role="tablist"><span data-page="charts" role="tab">打ち方のグラフ</span><span data-page="charts2" role="tab">グラフ 2</span><span data-page="eval" role="tab">最新の評価</span><span data-page="behavior" role="tab">打ち方の指標</span><span data-page="stage3" role="tab">③ の見張り</span><span data-page="growth" role="tab">伸びの見張り</span></div><span id="range"></span></div>
+        <div id="ctrl"><div id="pagetabs" role="tablist"><span data-page="charts" role="tab">打ち方のグラフ</span><span data-page="charts2" role="tab">グラフ 2</span><span data-page="eval" role="tab">最新の評価</span><span data-page="behavior" role="tab">打ち方の指標</span><span data-page="fever" role="tab">フィーバーの指標</span><span data-page="stage3" role="tab">③ の見張り</span><span data-page="growth" role="tab">伸びの見張り</span></div><span id="range"></span></div>
         <div id="legend"><span><i></i>学習の対局</span><span><i class="dot"></i>評価での AI</span><span><i class="base"></i>ルールベースのボット（評価・レーティング 1000）</span></div>
         <div id="charts"></div>
         <div id="behavior"></div>

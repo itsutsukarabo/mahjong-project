@@ -4,6 +4,7 @@
   "mode": "greedy",
   "poll": 1000,
   "behavior_metrics": {
+    "fever-sanma": ["riichi", "riichi_by_dama_han", "riichi_opp_riichi", "riichi_fever_ready", "nuki", "fever_rate", "wins_per_fever_kyoku", "hora_rate", "deal_in_rate", "points_per_hora", "loss_per_deal_in"],
     "tenhou-sanma": ["riichi"],
     "mjsoul-sanma": ["riichi"]
   }

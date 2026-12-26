@@ -14,7 +14,10 @@ import type { ModelOrigin } from "../shared/protocol";
 export class StreamReads {
   private readonly byKey = new Map<string, PredictEntry>();
   private readonly presets = new Map<number, string>();
+  /** 点の見込み（value_outlook.unit "points"、フィーバーの②）の行がある牌譜か。言葉の説明の「想定点差」に使う（2026-12-26 オーナー） */
+  readonly points: boolean;
   constructor(readonly entries: PredictEntry[]) {
+    this.points = entries.some((e) => e.predict.candidates?.some((c) => c.value_outlook?.unit === "points"));
     for (const e of entries) {
       this.byKey.set(`${e.kyoku_idx}:${e.event_idx}:${e.seat}`, e);
       const preset = this.presets.has(e.seat) ? undefined : e.predict.candidates?.find((c) => c.value_outlook?.preset)?.value_outlook?.preset;
@@ -244,9 +247,12 @@ export function presetRankName(id: string): string {
  */
 export const vsChosenText = (v: number): string => (Math.abs(v) < 0.05 ? "0.0" : `${v > 0 ? "+" : "−"}${Math.abs(v).toFixed(1)}`);
 
-/** 想定ポイントの表記（小数 1 桁、符号つき）：+12.0pt・−8.1pt・±0.0pt。sign=false は負だけ符号（見込みの値） */
-export const ptText = (v: number, sign = true): string =>
-  Math.abs(v) < 0.05 ? (sign ? "±0.0pt" : "0.0pt") : `${v > 0 ? (sign ? "+" : "") : "−"}${Math.abs(v).toFixed(1)}pt`;
+/**
+ * 想定ポイントの表記（小数 1 桁、符号つき）：+12.0pt・−8.1pt・±0.0pt。sign=false は負だけ符号（見込みの値）。
+ * unit "点"：フィーバーの② の点の見込み（value_outlook.unit "points"、2026-12-26 オーナー）：+3.6点・−3.6点・±0.0点
+ */
+export const ptText = (v: number, sign = true, unit: "pt" | "点" = "pt"): string =>
+  Math.abs(v) < 0.05 ? (sign ? `±0.0${unit}` : `0.0${unit}`) : `${v > 0 ? (sign ? "+" : "") : "−"}${Math.abs(v).toFixed(1)}${unit}`;
 
 /**
  * 判断カード（STREAM_UI §3.2.3。2026-12-12 オーナー：どのカードも同じ列の表。詳しい形・簡易の形の切り替えはしない）。
@@ -287,12 +293,15 @@ function decisionCardEl(a: Annotation, fresh: boolean, pred: PredictEntry | unde
   }
   // 想定ポイント（その席の 1 つだけ。選んだ行動の value_outlook。欄がなければ空欄）。段位は名前の行（seatPanel）
   const vo = cands?.find((c) => c.action === a.decision)?.value_outlook;
+  // 点の見込み（フィーバーの②、value_outlook.unit "points"。2026-12-26 オーナー）：見出しは「想定 ±○点」、最後の列は「想定点差」。③ の行（unit なし）は pt のまま
+  const points = cands?.some((c) => c.value_outlook?.unit === "points") ?? false;
+  const unit = points ? "点" : "pt";
   const ept = document.createElement("span");
   ept.className = "dcard-pt";
   if (typeof vo?.expected_pt === "number") {
     ept.dataset.part = "expected-pt";
-    ept.textContent = `想定 ${ptText(vo.expected_pt, false)}`;
-    ept.title = "この席の想定ポイント（報酬の段位ポイントの期待値の見込み。この局の後、選んだ手で）";
+    ept.textContent = `想定 ${ptText(vo.expected_pt, false, unit)}`;
+    ept.title = points ? "この席のこの局の点の見込み（局の始まりからの点の動き、レーキの後。選んだ手で）" : "この席の想定ポイント（報酬の段位ポイントの期待値の見込み。この局の後、選んだ手で）";
   }
   head.append(ept);
   const p = document.createElement("span");
@@ -309,7 +318,7 @@ function decisionCardEl(a: Annotation, fresh: boolean, pred: PredictEntry | unde
   list.className = "dcard-list";
   const cols = document.createElement("div");
   cols.className = "drow3 drow3-cols";
-  cols.innerHTML = `<span></span><span></span><span></span><span>放銃</span><span title="${GAP_TITLE}">点差</span><span title="${VS_CHOSEN_TITLE}">想定pt差</span>`;
+  cols.innerHTML = `<span></span><span></span><span></span><span>放銃</span><span title="${GAP_TITLE}">点差</span><span title="${points ? VS_CHOSEN_TITLE_POINTS : VS_CHOSEN_TITLE}">${points ? "想定点差" : "想定pt差"}</span>`;
   list.append(cols);
   // 確率のない打ち手（ルールベースのボット）は選択肢を並べる（選んだ行動が先頭。棒・放銃・点差は空欄）
   const bot = policy.length === 0 && (a.choices?.length ?? 0) > 0;
@@ -373,8 +382,9 @@ function decisionCardEl(a: Annotation, fresh: boolean, pred: PredictEntry | unde
       g.dataset.sign = vs > 0.05 ? "plus" : vs < -0.05 ? "minus" : "zero";
       g.textContent = vsChosenText(vs);
     }
-    const aux = [typeof cp === "number" ? `局の始まりとの差 ${ptText(cp)}` : "", typeof e0 === "number" ? `期待の着順 ${e0.toFixed(2)}` : ""].filter((x) => x);
-    if (aux.length > 0) g.title = `${typeof vs === "number" ? "想定pt（選んだ手との差）。" : ""}${aux.join("・")}`;
+    // 点の行の change_pt は「これからの見込み」（見込み − この局で今までに動いた点）で、③ の「局の始まりとの差」とは違う。着順の予測はない
+    const aux = [typeof cp === "number" ? (points ? `これからの見込み ${ptText(cp, true, "点")}` : `局の始まりとの差 ${ptText(cp)}`) : "", typeof e0 === "number" ? `期待の着順 ${e0.toFixed(2)}` : ""].filter((x) => x);
+    if (aux.length > 0) g.title = `${typeof vs === "number" ? (points ? "想定点（選んだ手との差）。" : "想定pt（選んだ手との差）。") : ""}${aux.join("・")}`;
     row.append(rank, actionEl(act, a.fever_reaches?.[act]), bar, d, m, g);
     list.append(row);
   }
@@ -385,6 +395,8 @@ function decisionCardEl(a: Annotation, fresh: boolean, pred: PredictEntry | unde
 /** 候補の表の最後の欄の見出しの説明（見出しは短く「想定pt差」。STREAM_UI §3.2.3・§3.4） */
 const GAP_TITLE = "相手との差の動き（AI の予測）。得 は自分に得（緑）、損 は自分に損（赤）。詰まるか開くかは、値に指を合わせると出る";
 const VS_CHOSEN_TITLE = "想定pt（選んだ手との差）：その候補を選んだときの想定ポイント − 選んだ手の想定ポイント（AI の予測）。＋ は AI の予測で選んだ手より良いと見ている手";
+/** フィーバーの② の点の見込みのとき（value_outlook.unit "points"、2026-12-26 オーナー） */
+const VS_CHOSEN_TITLE_POINTS = "想定点（選んだ手との差）：その候補を選んだときのこの局の点の見込み − 選んだ手の点の見込み（AI の予測、レーキの後）。＋ は AI の予測で選んだ手より良いと見ている手";
 
 /** 候補の表の行の数（全部のカードで同じ。画面の高さで決める：高さ 800px より大きい画面は 3、低い画面は 2） */
 const candidateRows = (): number => (seating === "four" || window.innerHeight > 800 ? 3 : 2); // 固定レイアウトは画面の大きさによらず 3（全体を zoom で縮めるだけ）
