@@ -130,6 +130,14 @@ test("fever stage 2 cards show the points outlook: the head in 点, the last col
   // 読みの表に着順の確率は出ない（予測がない）。ページのどこにも pt の見出し・想定pt差は出ない
   await expect(page.locator("[data-part=rank-prob]")).toHaveCount(0);
   await expect(page.locator(".drow3-cols", { hasText: "想定pt差" })).toHaveCount(0);
+  // 着順の予測（rank）が 1 つもない牌譜なので、読みの表に 1位〜3位の列の見出しも出ない（2026-12-26 オーナー）。聴牌・和了の列は出る
+  expect(rows.some((r) => r.predict?.candidates?.some((c) => "rank" in c))).toBe(false);
+  for (const card of await page.locator("[data-part=decision-card]").all()) {
+    await expect(card.locator(".vw-head .vw-r")).toHaveCount(0);
+    await expect(card.locator(".vw-head .vw-t")).toHaveText("聴牌");
+    await expect(card.locator(".vw-head .vw-w")).toHaveText("和了");
+    expect(await card.locator("[data-part=seat-outlook]").evaluate((e) => getComputedStyle(e).gridTemplateColumns.split(" ").length)).toBe(3);
+  }
   expect(errors).toEqual([]);
 });
 

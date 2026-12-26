@@ -16,8 +16,11 @@ export class StreamReads {
   private readonly presets = new Map<number, string>();
   /** 点の見込み（value_outlook.unit "points"、フィーバーの②）の行がある牌譜か。言葉の説明の「想定点差」に使う（2026-12-26 オーナー） */
   readonly points: boolean;
+  /** 着順の予測（候補の rank）の行がある牌譜か。ない牌譜（フィーバーの②）は、読みの表に 1位〜n位の列を出さない（2026-12-26 オーナー）。ルールの名前では分けない */
+  readonly ranks: boolean;
   constructor(readonly entries: PredictEntry[]) {
     this.points = entries.some((e) => e.predict.candidates?.some((c) => c.value_outlook?.unit === "points"));
+    this.ranks = entries.some((e) => e.predict.candidates?.some((c) => Array.isArray(c.rank)));
     for (const e of entries) {
       this.byKey.set(`${e.kyoku_idx}:${e.event_idx}:${e.seat}`, e);
       const preset = this.presets.has(e.seat) ? undefined : e.predict.candidates?.find((c) => c.value_outlook?.preset)?.value_outlook?.preset;
@@ -263,7 +266,7 @@ export const ptText = (v: number, sign = true, unit: "pt" | "点" = "pt"): strin
  * データがない所は行・列ごと省かずに空欄（北抜き・鳴き・見送りの放銃、③ より前の注釈の点差・想定pt差、ボットの棒など）。
  * 候補の数は全部のカードで同じ（candidateRows：画面の高さで決める）
  */
-function decisionCardEl(a: Annotation, fresh: boolean, pred: PredictEntry | undefined, view: TableView, viewSeat: number, run: RunNames | null, withReads: boolean): HTMLElement {
+function decisionCardEl(a: Annotation, fresh: boolean, pred: PredictEntry | undefined, view: TableView, viewSeat: number, run: RunNames | null, withReads: boolean, ranks = true): HTMLElement {
   const card = document.createElement("div");
   card.className = fresh ? "dcard dcard-fresh" : "dcard";
   card.dataset.part = "decision-card";
@@ -312,7 +315,7 @@ function decisionCardEl(a: Annotation, fresh: boolean, pred: PredictEntry | unde
   head.append(p);
   card.append(head);
   // 読みと見立ての表
-  if (withReads) card.append(outlookEl(a, pred, view, viewSeat));
+  if (withReads) card.append(outlookEl(a, pred, view, viewSeat, ranks));
   // 候補の表
   const list = document.createElement("div");
   list.className = "dcard-list";
@@ -403,13 +406,14 @@ const candidateRows = (): number => (seating === "four" || window.innerHeight > 
 
 /**
  * その席の AI の読みの表（2026-12-11・12 オーナー：ある席の AI が推測した情報は、すべてその席のカードの中に。
- * どのカードも同じ列「札・聴牌・和了・1位〜n位」、データがない所は空欄）。値はすべて、そのカードの判断の注釈の predict のまま：
+ * どのカードも同じ列「札・聴牌・和了・1位〜n位」、データがない所は空欄。着順の予測〔rank〕が 1 つもない牌譜は 1位〜n位の列を出さない、2026-12-26）。値はすべて、そのカードの判断の注釈の predict のまま：
  * 聴牌（相手ごと、reads[].tenpai）・和了（winner）・流局（winner の最後、左上）・着順の確率（選んだ候補の rank）。
  * 「見立て」の列（相手との点差の言い方・自分の段位と想定ポイント）は第23版でやめた（点差は候補の表の選んだ行と同じ値、段位と想定ポイントはカードの見出し）。
  * 席は自分を先に、相手は席の帯と同じ並び（← ↓ →）。札は画面の席の札と同じ矢印と風
  */
-function outlookEl(a: Annotation, pred: PredictEntry | undefined, view: TableView, viewSeat: number): HTMLElement {
+function outlookEl(a: Annotation, pred: PredictEntry | undefined, view: TableView, viewSeat: number, ranks: boolean): HTMLElement {
   const n = view.seats.length;
+  const rk = ranks ? n : 0; // 着順の列の数（着順の予測がない牌譜は 0）
   const me = a.seat;
   const win = pred?.predict.winner && pred.predict.winner.length === n + 1 ? pred.predict.winner : undefined;
   const reads = pred?.predict.reads;
@@ -420,7 +424,7 @@ function outlookEl(a: Annotation, pred: PredictEntry | undefined, view: TableVie
   box.dataset.part = "seat-outlook";
   box.dataset.seat = String(me);
   box.title = "この席の AI が、見えている情報だけから出した読み（このカードの判断の注釈の値）";
-  box.style.gridTemplateColumns = `var(--vw-tag) var(--vw-num) var(--vw-num)${" var(--vw-rk)".repeat(n)}`;
+  box.style.gridTemplateColumns = `var(--vw-tag) var(--vw-num) var(--vw-num)${" var(--vw-rk)".repeat(rk)}`;
   const cell = (cls: string, text = ""): HTMLElement => {
     const x = document.createElement("span");
     x.className = cls;
@@ -435,7 +439,7 @@ function outlookEl(a: Annotation, pred: PredictEntry | undefined, view: TableVie
     ryu.textContent = `流局 ${pc(win[n]!)}`;
   }
   head.append(ryu, cell("vw-t", "聴牌"), cell("vw-w", "和了"));
-  for (let k = 1; k <= n; k++) head.append(cell("vw-r", `${k}位`));
+  for (let k = 1; k <= rk; k++) head.append(cell("vw-r", `${k}位`));
   box.append(head);
   const others = view.seats
     .map((x) => x.seat)
@@ -464,7 +468,7 @@ function outlookEl(a: Annotation, pred: PredictEntry | undefined, view: TableVie
     }
     row.append(tag, t, w);
     const probs = rank?.[rel];
-    for (let k = 0; k < n; k++) {
+    for (let k = 0; k < rk; k++) {
       const x = cell("vw-r");
       if (probs && typeof probs[k] === "number") {
         x.dataset.part = "rank-prob";
@@ -570,7 +574,7 @@ function seatPanel(s: TableView["seats"][number], p: number, view: TableView, la
   panel.append(head);
   const a = last.get(s.seat);
   let card: HTMLElement;
-  if (a) card = decisionCardEl(a, a.event_idx === view.event_idx, reads?.at(a), view, viewSeat, run, !!reads);
+  if (a) card = decisionCardEl(a, a.event_idx === view.event_idx, reads?.at(a), view, viewSeat, run, !!reads, reads?.ranks ?? true);
   else {
     card = document.createElement("div");
     card.className = "dcard dcard-none";
