@@ -7,22 +7,12 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
+import { KNOWN, loopLagExempt } from "../../../scripts/sync-spawn-known";
 
 const web = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const SCOPE = ["apps/game-server/src", "apps/game-server/tests", "apps/game-server/deploy", "packages/engine/src", "packages/engine/tests", "apps/replay/src/game", "scripts/wasm-sources.mjs"];
 const CALL = /\b(?:execFileSync|execSync|spawnSync)\(/g;
 
-/** 決まった一覧（ファイル → 呼ぶ所の数）。2026-12-26 の数。残りは直さない（オーナー 2026-12-26：誰が CPU を埋めていたかが分かってから決める） */
-const KNOWN: Record<string, number> = {
-  "apps/game-server/deploy/lan.mjs": 2, // 30 powershell、105 taskkill（lan.test が呼ぶ）
-  "apps/game-server/deploy/pack.mjs": 3, // 19 git、38 vite build、65 tar（試しの版を作る道具）
-  "apps/game-server/deploy/release.mjs": 3, // 113 tar、119 chmod、149 systemctl（release.test が呼ぶ）
-  "apps/game-server/tests/config.test.ts": 1, // 54 git ls-files
-  "apps/game-server/tests/lan.test.ts": 4, // 52 vite build、72 ps、162・166 サーバーを 1 回立ち上げる
-  "apps/game-server/tests/records.test.ts": 1, // 160 書きかけで落ちるプロセス
-  "apps/game-server/tests/release.test.ts": 1, // 32 tar
-  "scripts/wasm-sources.mjs": 1, // 100 本物の git（テストは偽の git を渡す。build-wasm.mjs と配信の wasm.test.ts が使う）
-};
 
 const files = (p: string): string[] => {
   const full = join(web, p);
@@ -58,4 +48,14 @@ it("a new synchronous start in a file of the scope is caught, and so is one that
   const less = countSyncSpawns((p) => (p === "apps/game-server/tests/config.test.ts" ? real(p).replace(/execFileSync\(/g, "run(") : real(p)));
   expect(less).not.toEqual(KNOWN);
   expect(less["apps/game-server/tests/config.test.ts"]).toBeUndefined();
+});
+
+it("a test file on the list is not failed by the loop-lag line, and gets the line back by itself when it leaves the list", () => {
+  expect(loopLagExempt("apps/game-server/tests/lan.test.ts")).toBe(true);
+  expect(loopLagExempt("apps/game-server/tests/release.test.ts")).toBe(true);
+  // 一覧にあっても、テストでないファイル（道具）は線の話にならない。一覧にないテストは線で落ちる
+  expect(loopLagExempt("apps/game-server/deploy/lan.mjs")).toBe(false);
+  expect(loopLagExempt("packages/engine/tests/rebuild.test.ts")).toBe(false);
+  const { "apps/game-server/tests/lan.test.ts": _, ...without } = KNOWN;
+  expect(loopLagExempt("apps/game-server/tests/lan.test.ts", without)).toBe(false);
 });
