@@ -15,8 +15,8 @@
 //!   （`GameRule.default_mjsoul()` と `mjsoul-sanma`）。どちらにも `fixtures/rules/riichienv-sanma.toml`（1 局戦にするだけの上書き）を重ねる
 //!   （2026-12-18、D-173：本場・後めくりのドラ・4 枚使いの単騎の立直の上書きは、プリセットを直したので消した）
 //! - `--rule tenhou-yonma`（YONMA_PLAN の Y2、2026-12-26）：`GameRule.default_tenhou()` の 4 人（`4p-red-single`・`4p-red-half`）と
-//!   `tenhou-yonma` に同じ上書きを重ねる。層は手牌（`calculate_shanten`・`HandEvaluator.get_waits`）・局進行・半荘。
-//!   和了・点数の層（`hora.rs` は三麻の形）と狙った局面（三麻の牌山）はまだ回さない（`--hora-cases` は 0 だけ）
+//!   `tenhou-yonma` に同じ上書きを重ねる。層は手牌（`calculate_shanten`・`HandEvaluator.get_waits`）・和了・点数（`HandEvaluator`。
+//!   副露はポン・チー・槓、北抜きなし）・局進行・半荘・狙った局面（手牌が 4 つの局面を tenhou-yonma のルールで）
 //! - シャンテン数の定義の違い（D-018）は、下の [`convert_shanten`] の変換表で吸収する
 
 mod game;
@@ -229,12 +229,7 @@ fn main() {
             .unwrap()
             .as_nanos() as u64;
     }
-    // 和了・点数の層は三麻の形だけ（4 人はまだ。YONMA_PLAN §4.1）
-    let hora_n = hora_n.unwrap_or(if yonma() { 0 } else { cases });
-    assert!(
-        !(yonma() && hora_n > 0),
-        "--rule tenhou-yonma: the hora layer is sanma only (use --hora-cases 0)"
-    );
+    let hora_n = hora_n.unwrap_or(cases);
     let game_n = game_n.unwrap_or(cases / 100);
     eprintln!(
         "difftest-riichienv: rule={} seed={seed} cases={cases} hora={hora_n} games={game_n}",
@@ -337,6 +332,8 @@ tenhou_win_tile = 'drawn'",
     };
     let mut hora_counts = Counts::default();
     let mut hora_forms: BTreeMap<&str, u64> = BTreeMap::new();
+    // 副露の種類ごとの数（ケースの全部。4 人はチーも作る）
+    let mut hora_melds: BTreeMap<String, u64> = BTreeMap::new();
     let mut hora_yaku: BTreeMap<String, u64> = BTreeMap::new();
     let mut hora_failures: Vec<Value> = Vec::new();
     let mut hora_converted: BTreeMap<&str, u64> = BTreeMap::new();
@@ -349,6 +346,9 @@ tenhou_win_tile = 'drawn'",
         let answers = h.ask_many(&reqs);
         for (c, a) in batch.iter().zip(&answers) {
             *hora_forms.entry(c.form).or_default() += 1;
+            for s in &c.sets {
+                *hora_melds.entry(format!("{:?}", s.kind)).or_default() += 1;
+            }
             let theirs = hora::theirs(c, a).unwrap_or_else(|e| panic!("{e}"));
             let mut ours = c.ours(&hora_rules);
             if INJECT_FAULT.load(std::sync::atomic::Ordering::Relaxed)
@@ -587,10 +587,18 @@ length = 'hanchan'",
     let defs =
         mj_scenarios::load_dir(&mj_scenarios::fixtures_dir()).unwrap_or_else(|e| panic!("{e}"));
     for d in defs.iter().filter(|d| {
-        // 狙った局面の牌山は三麻だけ（4 人はまだ）
-        !yonma()
-            && d.status == mj_scenarios::Status::Ready
-            && d.difftest.iter().any(|x| x == "riichienv")
+        // 4 人（--rule tenhou-yonma）：手牌が 4 つの局面（今は majiang-core と比べている四麻の局面）を、局面のファイルは
+        // そのままで tenhou-yonma のルールで回す。三麻は `difftest` に riichienv があるもの
+        let hands = d.setup.as_ref().map_or(0, |s| s.hands.len());
+        d.status == mj_scenarios::Status::Ready
+            && if yonma() {
+                hands == 4
+                    && d.difftest
+                        .iter()
+                        .any(|x| x == "riichienv" || x == "majiang")
+            } else {
+                hands == 3 && d.difftest.iter().any(|x| x == "riichienv")
+            }
     }) {
         // こちらで比較用のルールで回し、台本が通るかと、嶺上ツモ・カンドラの数（牌山の写し方）を得る
         let sc = d
@@ -689,6 +697,7 @@ length = 'hanchan'",
         "hanchan_failures": hanchan_failures.len(),
     });
     summary["rule"] = json!(rule_label());
+    summary["hora_melds"] = json!(hora_melds);
     println!("{}", serde_json::to_string_pretty(&summary).unwrap());
     if let Some(dir) = out_dir {
         std::fs::create_dir_all(&dir).unwrap();

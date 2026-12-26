@@ -12,6 +12,8 @@
 //!
 //! ルールは `fixtures/rules/majiang-yonma-game.toml`（`test-yonma.toml` を majiang-core に合わせた上書き）。
 //! 延長戦の親の連荘は2通り（`end_if_reached` ↔ majiang-core 延長戦方式 1、`continue` ↔ 延長戦方式 2）を半分ずつ回す。
+//! `--rule tenhou-yonma` では天鳳四麻相当（`rules/tenhou-yonma.toml` に `fixtures/rules/majiang-tenhou-yonma-game.toml` を
+//! 重ねたもの、延長戦方式 2・ダブル役満なし）の 1 通りだけ（YONMA_PLAN の Y2）。
 
 use mj_bots::{Player, RuleBot};
 use mj_core::event::{Event, Ryukyoku, RyukyokuReason};
@@ -21,9 +23,19 @@ use mj_core::tile::Tile;
 use serde_json::{Value, json};
 
 pub const OVERRIDES: &str = include_str!("../../../fixtures/rules/majiang-yonma-game.toml");
+/// 天鳳四麻相当を majiang-core に合わせる上書き（`--rule tenhou-yonma`）
+pub const TENHOU_OVERRIDES: &str =
+    include_str!("../../../fixtures/rules/majiang-tenhou-yonma-game.toml");
 
 /// 比べる組み合わせ：（名前, こちらのルールの上書き, majiang-core の rule の上書き）
-pub fn variants() -> Vec<(&'static str, Rules, Value)> {
+pub fn variants(tenhou: bool) -> Vec<(&'static str, Rules, Value)> {
+    if tenhou {
+        return vec![(
+            "tenhou-yonma",
+            crate::hora::rules(true),
+            json!({"延長戦方式": 2, "ダブル役満あり": false}),
+        )];
+    }
     let base = presets::with(&presets::test_yonma(), OVERRIDES);
     vec![
         ("end_if_reached", base.clone(), json!({"延長戦方式": 1})),

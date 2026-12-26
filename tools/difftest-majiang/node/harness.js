@@ -7,7 +7,7 @@
 //   14枚形（ツモ後）では majiang が null を返すので null のまま返す。
 // 和了・点数（op = "hule"）:
 //   入力 {"case_id": "...", "op": "hule", "shoupai": "...", "rongpai": "m5=" | null, "param": {...}}
-//   param は Majiang.Util.hule_param の引数（rule は既定の Majiang.rule()）
+//   param は Majiang.Util.hule_param の引数（rule は Majiang.rule() に入力の "rule"〔あれば〕を重ねたもの）
 //   出力 {"case_id": "...", "hule": {hupai, fu, fanshu, damanguan, defen} | null}
 // 対局（op = "game"）:
 //   入力 {"case_id": "...", "op": "game", "script": {title, player, qijia, log}, "rule": {...}}
@@ -30,7 +30,7 @@ function toMjai(p) {
 
 function hule(c) {
   const shoupai = Majiang.Shoupai.fromString(c.shoupai);
-  const param = Majiang.Util.hule_param(Object.assign({ rule: Majiang.rule() }, c.param));
+  const param = Majiang.Util.hule_param(Object.assign({ rule: Majiang.rule(c.rule || {}) }, c.param));
   const r = Majiang.Util.hule(shoupai, c.rongpai || null, param);
   if (!r) return null;
   return {

@@ -8,7 +8,7 @@
 //! 4. 不一致は最小化して `failures.jsonl` に書く
 //!
 //! 使い方：
-//! `difftest-majiang --cases 20000 [--hora-cases N] --seed 20261122 [--random-seed] [--out DIR] [--node node] [--harness PATH]`
+//! `difftest-majiang --cases 20000 [--hora-cases N] --seed 20261122 [--random-seed] [--rule test-yonma|tenhou-yonma] [--out DIR] [--node node] [--harness PATH]`
 //! （`--hora-cases` の既定は `--cases` と同じ）
 //! 不一致が1件でもあれば終了コード 1。
 
@@ -108,6 +108,8 @@ struct Verdict {
 /// 最小化の仕組みを確かめるための故障注入（`--inject-fault`）：1m を2枚以上持つ手のシャンテン数を1ずらす。
 /// 和了・点数の層では混一色の符を 10 ずらす（[`hora`]）。
 static INJECT_FAULT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// `--rule tenhou-yonma`：天鳳四麻相当で回す（YONMA_PLAN の Y2。既定は test-yonma）
+static TENHOU: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn judge(calc: &ShantenCalc, c: &Case, a: &Answer) -> Result<Verdict, String> {
     if let Some(e) = &a.error {
@@ -180,11 +182,12 @@ impl Harness {
     }
 
     fn ask_hora(&mut self, cases: &[hora::HoraCase]) -> Vec<hora::HoraAnswer> {
+        let rule = hora::majiang_rule(TENHOU.load(std::sync::atomic::Ordering::Relaxed));
         let reqs: Vec<serde_json::Value> = cases
             .iter()
             .map(|c| {
                 serde_json::json!({"case_id": c.case_id, "op": "hule", "shoupai": c.shoupai,
-                                   "rongpai": c.rongpai, "param": c.param})
+                                   "rongpai": c.rongpai, "param": c.param, "rule": rule})
             })
             .collect();
         self.request(&reqs)
@@ -493,6 +496,11 @@ fn main() {
             "--harness" => harness_path = PathBuf::from(val()),
             "--max-shrink-queries" => max_shrink_queries = val().parse().unwrap(),
             "--inject-fault" => INJECT_FAULT.store(true, std::sync::atomic::Ordering::Relaxed),
+            "--rule" => match val().as_str() {
+                "test-yonma" => {}
+                "tenhou-yonma" => TENHOU.store(true, std::sync::atomic::Ordering::Relaxed),
+                r => panic!("unknown --rule {r} (test-yonma | tenhou-yonma)"),
+            },
             _ => panic!("unknown argument {a}"),
         }
     }
@@ -502,7 +510,9 @@ fn main() {
             .unwrap();
         seed = t.as_nanos() as u64;
     }
-    eprintln!("difftest-majiang: seed={seed} cases={cases_n}");
+    let tenhou = TENHOU.load(std::sync::atomic::Ordering::Relaxed);
+    let rule_label = if tenhou { "tenhou-yonma" } else { "test-yonma" };
+    eprintln!("difftest-majiang: rule={rule_label} seed={seed} cases={cases_n}");
 
     let calc = ShantenCalc::new(Manzu::All);
     let mut gen_ = Gen {
@@ -557,7 +567,7 @@ fn main() {
 
     // ---- 和了・点数
     let hora_n = hora_n.unwrap_or(cases_n);
-    let hora_rules = hora::rules();
+    let hora_rules = hora::rules(tenhou);
     let mut hgen = hora::HoraGen::new(ChaCha8Rng::seed_from_u64(seed ^ 0x686f7261));
     let mut hora_counts = Counts::default();
     let mut hora_by_palette: BTreeMap<&str, u64> = BTreeMap::new();
@@ -634,7 +644,7 @@ fn main() {
 
     // ---- 四麻の局単位（ボット同士の半荘を majiang-core の Dev.Game で再生して突き合わせる）
     let game_n = game_n.unwrap_or(cases_n / 500);
-    let variants = game::variants();
+    let variants = game::variants(tenhou);
     let mut games = Counts::default();
     let mut game_kyokus = Counts::default();
     let mut game_by_variant: BTreeMap<&str, u64> = BTreeMap::new();
@@ -755,6 +765,7 @@ fn main() {
 
     let summary = serde_json::json!({
         "seed": seed,
+        "rule": rule_label,
         "cases": cases_n,
         "by_strategy": by_strategy,
         "shanten": shanten,
@@ -776,7 +787,7 @@ fn main() {
         "scenarios": scen,
         "scenario_rare_events": scen_rare,
         "scenario_results": scen_rows,
-        "game_note": "games：半荘ごと（compared＝比べた半荘、mismatched＝どこかで食い違った半荘）。game_kyokus：最初の食い違いまでに一致した局（compared）と、食い違った局（mismatched）。ルールは fixtures/rules/majiang-yonma-game.toml、打ち手は偶数番が mj-bots の RuleBot、奇数番が RuleBot と探索用ボット（mj_bots::explore）を席ごとに混ぜたもの（games_by_player）",
+        "game_note": "games：半荘ごと（compared＝比べた半荘、mismatched＝どこかで食い違った半荘）。game_kyokus：最初の食い違いまでに一致した局（compared）と、食い違った局（mismatched）。ルールは fixtures/rules/majiang-yonma-game.toml（--rule tenhou-yonma では rules/tenhou-yonma.toml ＋ fixtures/rules/majiang-tenhou-yonma-game.toml）、打ち手は偶数番が mj-bots の RuleBot、奇数番が RuleBot と探索用ボット（mj_bots::explore）を席ごとに混ぜたもの（games_by_player）",
         "failures": failures.len(),
         "hora_failures": hora_failures.len(),
         "game_failures": game_failures.len(),

@@ -596,6 +596,20 @@ pub fn theirs_score(a: &HoraAnswer) -> Result<Option<Score>, String> {
     }))
 }
 
-pub fn rules() -> Rules {
-    presets::test_yonma()
+/// 和了・点数の層のルール（`tenhou`：天鳳四麻相当に majiang-core に合わせる上書きを重ねたもの〔`--rule tenhou-yonma`〕）
+pub fn rules(tenhou: bool) -> Rules {
+    if tenhou {
+        presets::with(&presets::tenhou_yonma(), crate::game::TENHOU_OVERRIDES)
+    } else {
+        presets::test_yonma()
+    }
+}
+
+/// majiang-core の `Majiang.rule()` への上書き（和了・点数の層。天鳳四麻はダブル役満なし）
+pub fn majiang_rule(tenhou: bool) -> Value {
+    if tenhou {
+        json!({"ダブル役満あり": false})
+    } else {
+        json!({})
+    }
 }

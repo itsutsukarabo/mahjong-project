@@ -70,7 +70,12 @@ impl Gen {
                     return true;
                 }
             } else {
-                let suit = 1 + self.below(2); // 筒子・索子
+                // 筒子・索子（4 人は萬子も）
+                let suit = if crate::yonma() {
+                    self.below(3)
+                } else {
+                    1 + self.below(2)
+                };
                 let start = suit * 9 + self.below(7);
                 if (0..3).all(|d| c[start + d] < 4) {
                     for d in 0..3 {

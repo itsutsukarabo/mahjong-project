@@ -5,7 +5,7 @@
 op:
   shanten  {"tiles": [mjai...], "players"?: 3|4}        -> {"shanten", "waits": [mjai 種類] | null}
            players 4（2026-12-26、YONMA_PLAN の Y2）は calculate_shanten・HandEvaluator。既定は三麻の _3p
-  hora     {"tiles": [...], "melds": [...], "win", "dora", "ura", "cond": {...}}
+  hora     {"tiles": [...], "melds": [...], "win", "dora", "ura", "cond": {...}, "players"?: 3|4}（4 は HandEvaluator）
                                                         -> {"is_win", "han", "fu", "yaku": [名前], "yakuman",
                                                             "ron", "tsumo_oya", "tsumo_ko"}
   game_new {"seed", "mode", "wall"?, "oya"?}            -> 局の状態（牌山 "wall"・配牌 "hands" を含む）
@@ -104,7 +104,8 @@ def hora(c):
     dora = [kind_of(t) * 4 + 3 if t not in RED else RED[t] for t in c["dora"]]
     ura = [kind_of(t) * 4 + 3 if t not in RED else RED[t] for t in c["ura"]]
     cond = Conditions(**c["cond"])
-    res = HandEvaluator3P(tiles, melds).calc(win, dora_indicators=dora, conditions=cond, ura_indicators=ura)
+    ev = HandEvaluator if c.get("players", 3) == 4 else HandEvaluator3P
+    res = ev(tiles, melds).calc(win, dora_indicators=dora, conditions=cond, ura_indicators=ura)
     if not res.is_win:
         return {"is_win": False}
     return {

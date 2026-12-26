@@ -1,0 +1,11 @@
+# 四麻の差分テスト（tools/difftest-majiang の --rule tenhou-yonma）で使うルール。
+# rules/tenhou-yonma.toml（天鳳四麻相当、YONMA_PLAN の Y2）に、majiang-core（@kobalab/majiang-core 1.4.1）では表せない項目を
+# majiang-core に合わせる上書きだけを書く（プリセットではない）。ほかの値（返し点 30000・順位点 20/10/-10/-20・延長戦の連荘優先・
+# 包は大三元と大四喜・形式聴牌・4 枚使いの単騎で立直不可）は、天鳳四麻の値のままで majiang-core と同じ。
+# majiang-core の rule に渡す上書き（延長戦方式 2・ダブル役満なし）は src/game.rs の variants と src/hora.rs の majiang_rule。
+
+[yakuman]
+# majiang-core の包は、包の役満の分だけを包の人が払い（lib/hule.js 629〜648 行の defen2・baojia2）、残りはふつうの和了の払い。
+# 積み棒もふつう（ロンは放銃者、ツモは各家）。天鳳四麻の値は full・pao
+pao_scope = "pao_yaku_only"
+pao_honba = "normal"
