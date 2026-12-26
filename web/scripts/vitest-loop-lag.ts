@@ -4,8 +4,8 @@
 // - 測り方：20 ms ごとの計りを回し、計りと計りの間が一番開いた所。計りは読み込んだ時の本物の setTimeout と performance.now を使う
 //   （vi.useFakeTimers の偽の時計に替わっても測れる）。テストの終わりには、最後の計りから今までも足す（同期のまま終わるテストの塊も入る）
 // - 出すもの：ファイルごとの最大（どのテストか）を、ファイルの終わりに 1 行。MJ_LOOP_LAG_ONLY があれば、パスにその文字を含むファイルだけ
-// - 落とす線：CI の時だけ（環境の変数 CI が "true"。GitHub Actions が付ける）か、MJ_LOOP_LAG_FAIL=1 の時。手元の push の検査は重い中で
-//   回るので、記録に出すだけにする（手元で落とすと、それ自体が新しい揺れになる）
+// - 落とす線：MJ_LOOP_LAG_FAIL=1 の時だけ（手元で確かめる時）。CI で落とすのは、今の線を越える 5 本を直してから（GAME_UI §8.5 S1-0e の (1)）。
+//   それまでは CI でも記録に出すだけ（仮。次の 1 回の push まで）。手元の push の検査は重い中で回るので、手元ではずっと記録に出すだけ
 import { afterAll, afterEach, beforeEach } from "vitest";
 
 /** 落とす線（ms）。vitest の 60 秒 ÷ 重い時の計算の伸び 6 倍（slots.test.ts の 14 → 83 秒）÷ 余裕 5 倍（GAME_UI §8.5 S1-0e） */
@@ -16,7 +16,8 @@ const realSetTimeout = globalThis.setTimeout;
 const realClearTimeout = globalThis.clearTimeout;
 const now = performance.now.bind(performance);
 const only = process.env.MJ_LOOP_LAG_ONLY;
-const enforce = process.env.CI === "true" || process.env.MJ_LOOP_LAG_FAIL === "1";
+// 仮（オーナー 2026-12-26 の (2)）：CI でも落とさない。(1) が済んだら `process.env.CI === "true" ||` を戻す
+const enforce = process.env.MJ_LOOP_LAG_FAIL === "1";
 
 let last = now();
 let worst = 0;

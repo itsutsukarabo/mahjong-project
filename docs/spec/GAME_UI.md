@@ -287,7 +287,9 @@
   - 重い時に遅くなる元は、優先度による CPU の取り合い（2026-12-26 に測った）：ふつうの優先度の計算 24 本（CPU 100%）の中では、BelowNormal のプロセス（push の検査）の git の立ち上がり 1 回が 4.8〜22 秒の回があった（ふつうの優先度なら 36〜128 ms、静かな時 11〜49 ms）
   - 書き方：長く回すテストは、局・種の間で `await new Promise((r) => setImmediate(r))`。プロセスは非同期で立ち上げる（`execFile` を promisify）か、テストでは偽のものを渡す（wasm-sources.test.ts の偽の git）
   - **止まりの測り**（`web/scripts/vitest-loop-lag.ts`、engine・game-server・replay の `src/game/` の vitest の setup）：20 ms ごとの計りの間が一番開いた所を、テストごとに測り、ファイルの終わりに「`loop-lag: <ファイル> 最大 N ms（テストの名前）`」を出す。
-    **落とす線は 2,000 ms で、CI の時だけ**（環境の変数 `CI` が `true`：GitHub Actions が付ける。手元で確かめる時は `MJ_LOOP_LAG_FAIL=1`）。線の根拠：vitest の 60 秒 ÷ 重い時の計算の伸び 6 倍（slots.test.ts の 14 → 83 秒）÷ 余裕 5 倍 ＝ 2 秒。手元（push の検査）は重い中で回るので、静かな時の 2 秒が 12 秒にもなり、手元で落とすとそれ自体が揺れになるので、記録に出すだけ。beforeAll などテストの外の止まりは出すだけで落とさない
+    **落とす線は 2,000 ms で、CI の時だけ**（環境の変数 `CI` が `true`：GitHub Actions が付ける。手元で確かめる時は `MJ_LOOP_LAG_FAIL=1`）。
+    **仮（2026-12-26 オーナーの (2)、次の 1 回の push まで）：CI でも記録に出すだけで、落とさない**。理由：入れる時に測ると、今のテストの 5 本が線を越えた（engine の rebuild 4,920 ms・table-loop 3,308 ms・game-loop 3,199 ms、game-server の lan 4,756 ms・release 2,170 ms）。この数は手元の重い中（BelowNormal）の測りで、CI の機械での数が分かっていない。
+    (1)：CI の数を見てから、線を越えたテストの方を直し（手を戻す形。線は 2,000 ms のまま動かさない）、CI で落とす形に戻す。lan・release を線から外すなら、外すかは同期の立ち上げの一覧から決まる形にする（手で書く外しの一覧は作らない）。線の根拠：vitest の 60 秒 ÷ 重い時の計算の伸び 6 倍（slots.test.ts の 14 → 83 秒）÷ 余裕 5 倍 ＝ 2 秒。手元（push の検査）は重い中で回るので、静かな時の 2 秒が 12 秒にもなり、手元で落とすとそれ自体が揺れになるので、記録に出すだけ。beforeAll などテストの外の止まりは出すだけで落とさない
   - **同期の立ち上げの一覧**（`web/apps/game-server/tests/sync-spawn.test.ts`）：`execFileSync`・`execSync`・`spawnSync` を、対戦の vitest のテストとそれが読み込むフォルダ（game-server の src・tests・deploy、engine の src・tests、replay の src/game、`web/scripts/wasm-sources.mjs`）で数え、決まった一覧（ファイルごとの数）と違えば落ちる（増えた・減った、どちらも）。静かな時は短いので、時間の線では捕まらないため
 
 ### 8.6 オーナーに決めてほしいこと（おすすめは先頭。2026-12-13 に 7 つとも決まった）
