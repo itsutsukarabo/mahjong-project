@@ -1,11 +1,10 @@
 // WASM の中身を決めるソースの指紋（GAME_UI §8.5 S1-0c、web/scripts/wasm-sources.mjs）：依存をたどる・取り込むファイルも入る・テストは入らない
-import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { promisify } from "node:util";
+import { dirname, join, relative } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { wasmCrates, wasmSourcePaths, wasmSourcesCommit, wasmSourcesPrint } from "../../../../scripts/wasm-sources.mjs";
+import { type GitRun, wasmCrates, wasmSourcePaths, wasmSourcesCommit, wasmSourcesPrint } from "../../../../scripts/wasm-sources.mjs";
 
 let root = "";
 const put = (p: string, body: string) => {
@@ -81,51 +80,79 @@ it("wasmSourcePaths returns repo-relative, '/'-separated, sorted paths: each use
   ]);
 });
 
-// git は非同期で呼ぶ：同期で呼ぶと、git が終わるまで vitest の worker が止まる。PC が重いと git の立ち上がり 1 回が数秒かかり、
-// 60 秒（birpc の既定）を越えると、答えが届いていても連絡（onTaskUpdate）が時間切れになる（2026-12-26 配信の pnpm test で起きた）
-const run = promisify(execFile);
-const git = async (...args: string[]) => (await run("git", args, { cwd: root, encoding: "utf8" })).stdout.trim();
-/** 今のコミット：git を呼ばずに .git の参照のファイルから読む（作ったばかりの倉庫の参照はばらのファイル。なければ git に聞く） */
-const head = async () => {
-  const h = readFileSync(join(root, ".git", "HEAD"), "utf8").trim();
-  if (!h.startsWith("ref: ")) return h;
-  const ref = join(root, ".git", h.slice(5));
-  return existsSync(ref) ? readFileSync(ref, "utf8").trim() : git("rev-parse", "HEAD");
+// 偽の git（オーナー 2026-12-26 の (イ)）：本物の git を立ち上げない。前は 1 つの it で git を 25 回立ち上げ、PC が重いと（BelowNormal の
+// プロセスがふつうの優先度の仕事に押されて）1 回が数秒かかり、worker の連絡（onTaskUpdate）とテストの上限の 30 秒を越えた。
+// 本物の git での動きは、CI の web-setup の `pnpm build:wasm`（.github/actions/web-setup/action.yml）と配信の apps/stream/tests/wasm.test.ts が通す。
+//
+// 合わせた根拠：wasmSourcesCommit（web/scripts/wasm-sources.mjs）が呼ぶのは次の 2 つだけで、答えの受け方は wasm-sources.mjs の git()
+// （出力の前後の空白を除く。終了コードが 0 でなければ null）。ほかの呼び方が来たら、偽の git は投げる（関数の呼び方が変わったら、ここを合わせ直す）
+// - `log -1 --format=%H -- <paths>`：<paths>（ファイルかフォルダ）の下のどれかを変えた一番新しいコミットの 40 字の番号。どのコミットも変えていなければ空
+// - `status --porcelain -- <paths>`：<paths> の下で、今のコミットと作業の木で違う・新しいファイルごとに 1 行。同じなら空
+// - 倉庫がない（init の前）：本物の git は「not a git repository」で終了コード 128 → null
+type Snap = Map<string, string>;
+const snap = (): Snap => {
+  const out: Snap = new Map();
+  const walk = (d: string) => {
+    for (const e of readdirSync(d, { withFileTypes: true })) {
+      const p = join(d, e.name);
+      if (e.isDirectory()) walk(p);
+      else out.set(relative(root, p).replaceAll("\\", "/"), readFileSync(p, "utf8"));
+    }
+  };
+  walk(root);
+  return out;
 };
-const commitAll = async (msg: string) => {
-  await git("add", "-A");
-  await git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", msg);
-  return head();
+const under = (file: string, paths: string[]) => paths.some((p) => file === p || file.startsWith(`${p}/`));
+const changed = (a: Snap, b: Snap) => [...new Set([...a.keys(), ...b.keys()])].filter((f) => a.get(f) !== b.get(f));
+let repo: { commits: { id: string; snap: Snap }[] } | null = null;
+const fakeGit: GitRun = (_root, args) => {
+  if (!repo) return null;
+  const [cmd, ...rest] = args;
+  const dash = rest.indexOf("--");
+  const opts = rest.slice(0, dash).join(" ");
+  const paths = rest.slice(dash + 1);
+  if (cmd === "log" && opts === "-1 --format=%H") {
+    const hits = repo.commits.filter((c, i) => changed(repo!.commits[i - 1]?.snap ?? new Map(), c.snap).some((f) => under(f, paths)));
+    return hits.at(-1)?.id ?? "";
+  }
+  if (cmd === "status" && opts === "--porcelain") return changed(repo.commits.at(-1)?.snap ?? new Map(), snap()).filter((f) => under(f, paths)).map((f) => ` M ${f}`).join("\n");
+  throw new Error(`偽の git が知らない呼び方：${args.join(" ")}`);
 };
-/** 確かめる関数は同期（配信の wasm-check.ts と対戦の build-wasm.mjs が使う形のまま）。呼ぶ前に event loop に手を戻す */
-const commitOf = async () => {
-  await new Promise<void>((r) => setImmediate(r));
-  return wasmSourcesCommit(root);
+const init = () => (repo = { commits: [] });
+const commitAll = (msg: string) => {
+  const id = createHash("sha1").update(`${repo!.commits.length}:${msg}`).digest("hex");
+  repo!.commits.push({ id, snap: snap() });
+  return id;
 };
+beforeEach(() => (repo = null));
 
-it("wasmSourcesCommit moves on a commit that changes only mj-bots (or only an included rules file), and not on other commits", async () => {
+it("wasmSourcesCommit moves on a commit that changes only mj-bots (or only an included rules file), and not on other commits", () => {
   put("crates/mj-wasm/Cargo.toml", "[dependencies]\nmj-log.workspace = true\nmj-bots.workspace = true\n");
   put("crates/mj-bots/Cargo.toml", "[dependencies]\nmj-core.workspace = true\n");
   put("crates/mj-bots/src/lib.rs", "// bot 1\n");
-  await git("init", "-q");
-  const c1 = await commitAll("first");
-  expect(await commitOf()).toEqual({ commit: c1, dirty: false });
+  init();
+  const c1 = commitAll("first");
+  expect(wasmSourcesCommit(root, fakeGit)).toEqual({ commit: c1, dirty: false });
   put("crates/mj-bots/src/lib.rs", "// bot 2\n");
-  expect(await commitOf()).toEqual({ commit: c1, dirty: true });
-  const c2 = await commitAll("only mj-bots");
-  expect((await commitOf()).commit).toBe(c2);
+  expect(wasmSourcesCommit(root, fakeGit)).toEqual({ commit: c1, dirty: true });
+  const c2 = commitAll("only mj-bots");
+  expect(wasmSourcesCommit(root, fakeGit).commit).toBe(c2);
   put("rules/t.toml", "a = 3\n");
-  const c3 = await commitAll("only an included rules file");
-  expect((await commitOf()).commit).toBe(c3);
+  const c3 = commitAll("only an included rules file");
+  expect(wasmSourcesCommit(root, fakeGit).commit).toBe(c3);
   // 使っていないクレート・取り込まないファイル・テストだけのコミットでは進まない
   put("crates/mj-py/src/lib.rs", "// py 2\n");
   put("rules/other.toml", "b = 3\n");
   put("crates/mj-core/tests/a.rs", "// t\n");
-  await commitAll("unrelated");
-  expect(await commitOf()).toEqual({ commit: c3, dirty: false });
-  // git を 21 回呼ぶ（前は 25 回）。push の検査で pytest 3 組と並ぶと既定の 5 秒を超えた（o43、2026-12-20）ので、上限を延ばした（確かめる中身は同じ）
-}, 30_000);
+  commitAll("unrelated");
+  expect(wasmSourcesCommit(root, fakeGit)).toEqual({ commit: c3, dirty: false });
+});
 
 it("wasmSourcesCommit is null without git", () => {
-  expect(wasmSourcesCommit(root)).toEqual({ commit: null, dirty: false });
+  expect(wasmSourcesCommit(root, fakeGit)).toEqual({ commit: null, dirty: false });
+});
+
+it("the fake git refuses a call wasmSourcesCommit does not make (so a change in the calls shows here)", () => {
+  init();
+  expect(() => fakeGit(root, ["rev-parse", "HEAD"])).toThrow("偽の git が知らない呼び方");
 });

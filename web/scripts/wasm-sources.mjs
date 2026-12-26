@@ -103,8 +103,11 @@ const git = (root, args) => {
   }
 };
 
-/** そのソースを最後に変えたコミット（ほかの場所のコミットが進んでも同じ）と、未コミットの変更があるか。git が使えなければ null・false */
-export function wasmSourcesCommit(root) {
+/**
+ * そのソースを最後に変えたコミット（ほかの場所のコミットが進んでも同じ）と、未コミットの変更があるか。git が使えなければ null・false。
+ * run：git を呼ぶ関数 (root, args) → 出力（前後の空白を除く）か、失敗なら null。渡さなければ本物の git（テストが偽の git を渡すため。2026-12-26 オーナー）
+ */
+export function wasmSourcesCommit(root, run = git) {
   const paths = wasmSourcePaths(root);
-  return { commit: git(root, ["log", "-1", "--format=%H", "--", ...paths]) || null, dirty: (git(root, ["status", "--porcelain", "--", ...paths]) ?? "") !== "" };
+  return { commit: run(root, ["log", "-1", "--format=%H", "--", ...paths]) || null, dirty: (run(root, ["status", "--porcelain", "--", ...paths]) ?? "") !== "" };
 }
