@@ -227,3 +227,47 @@ def test_watch_puts_explained_variance_and_rank_predictor_side_by_side(tmp_path)
     assert w["explained_variance_mean25"] == pytest.approx(np.mean([0.1 * u for u in range(3, 28)]))
     assert w["rank_predictor"] == {k: lr[k] for k in ("update", "version", "val_accuracy", "rule_accuracy", "val_brier", "rule_brier")}
     assert pillars.Pillars.watch(SimpleNamespace(run=tmp_path / "none"), 27) == {}
+
+
+def test_pillars_run_the_gate_side_watches_and_the_extreme_watch(tmp_path, monkeypatch):
+    """学習の穴の洗い出し G1（オーナー 2026-12-26）：柱の形でも、門の形の記録（予測の評価など）と D-117 の頭の見張りを回し、
+    打ち方の指標（behavior.jsonl）の後に極端な値の見張り（extreme.jsonl、知らせるだけ）を書く"""
+    from test_mjrl import run_updates
+
+    cfg, run = _cfg(tmp_path)
+    cfg.eval.behavior_games = 6
+    run_updates(run, cfg, 4)
+    ev = Evaluator(run)
+    called = {"side": [], "heads": []}
+    side, heads = Evaluator.side_evals, Evaluator.heads
+    monkeypatch.setattr(Evaluator, "side_evals", lambda self, c, u, n, **k: (called["side"].append(u), side(self, c, u, n, **k))[1])
+    monkeypatch.setattr(Evaluator, "heads", lambda self, u: (called["heads"].append(u), heads(self, u))[1])
+    for p in ev.pending():
+        assert ev.evaluate(p) is None
+    beh = read_jsonl(run / "behavior.jsonl")
+    ex = read_jsonl(run / "extreme.jsonl")
+    assert beh and [r["update"] for r in ex] == [r["update"] for r in beh]
+    assert called["side"] == called["heads"] == [r["update"] for r in beh]
+    r = ex[-1]
+    assert set(r["kyoku_rates"]) == {"riichi_rate", "call_rate", "deal_in_rate"} and r["games"] == 6
+    assert any(k.startswith("riichi:") for k in r["decision_probs"]) and r["thresholds"]["decision"] == [0.01, 0.99]
+    assert not (run / "STOP").exists()
+
+
+def test_extreme_watch_flags_only_extreme_and_large_enough_splits():
+    """判断ごとの確率は 0.01 未満・0.99 超で、判断が MIN_N 以上の分け方だけ知らせる。局あたりの率は D-055 の線"""
+    from mjrl import extreme_watch as xw
+    from mjrl.evaluate import EXTREME
+
+    m = {"riichi_decisions": {"all|all": {"n": 50, "p_riichi": 0.995}, "wait|0-2": {"n": xw.MIN_N - 1, "p_riichi": 1.0},
+                              "dama|dama_yaku": {"n": 40, "p_riichi": 0.5}},
+         "pon": {"all|yaku_fixed": {"n": 30, "p_pon": 0.004}},
+         "fever": {"riichi_all": {"n": 25, "p": 0.999}, "nuki": {"N": {"n": 30, "p": 0.6}, "all": {"n": 0, "p": None}}},
+         "kyoku_rates": {"riichi_rate": 0.95, "call_rate": 0.3, "deal_in_rate": 0.1}}
+    r = xw.check(m, EXTREME)
+    assert r["kyoku_flags"] == ["riichi_rate=0.9500 outside [0.005, 0.9]"]
+    assert r["decision_flags"] == ["fever.riichi_all:all: p=0.9990 (n=25)", "pon:all|yaku_fixed: p=0.0040 (n=30)",
+                                   "riichi:all|all: p=0.9950 (n=50)"]
+    assert r["decision_probs"]["riichi:wait|0-2"] == {"n": xw.MIN_N - 1, "p": 1.0}
+    fins = [{"stats": {"kyokus": [2, 2, 2], "riichi": [1, 0, 2], "call": [0, 0, 0], "deal_in": [0, 1, 0]}, "bots": [False, True, False]}]
+    assert xw.kyoku_rates(fins) == {"riichi_rate": 0.75, "call_rate": 0.0, "deal_in_rate": 0.0}

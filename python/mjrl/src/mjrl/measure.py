@@ -20,6 +20,7 @@ import torch
 
 from .config import from_dict
 from .diagnose import SLOT_KIND, load_any
+from .extreme_watch import kyoku_rates
 from .model import dims_of, x_env_kw
 from .rollout import TENSOR_KEYS, forward, to_device
 
@@ -237,6 +238,8 @@ def run(model, cfg, games: int, seed: int, bots: tuple[int, ...], acts: Acts, la
         "deal_in_to_riichi": {k: {"seat_kyokus_with_opp_riichi": v[0], "deal_in_to_riichi": v[1], "rate": v[1] / max(v[0], 1)} for k, v in rin.items()},
         "games": len(fins),
         "dama_kyokus": dama_kyokus,
+        # 局あたりの立直・鳴き・放銃の率（G1、柱の形の D-055 の見張り。behavior.jsonl の行には入れない）
+        "kyoku_rates": kyoku_rates(fins),
     }
     if fever:
         out["fever"] = fever_summary(FR, FK, [f["log_jsonl"] for f in fins])

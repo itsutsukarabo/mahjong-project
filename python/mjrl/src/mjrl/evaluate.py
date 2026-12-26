@@ -418,8 +418,14 @@ class Evaluator:
 
                 self.pillars = Pillars(self)
             self.pillars.evaluate(cand.model, path, upd)
-            if cfg.eval.behavior_games:
-                self.behavior(cand, upd, name)
+            m = self.behavior(cand, upd, name) if cfg.eval.behavior_games else None
+            # 学習の穴の洗い出し G1（オーナー 2026-12-26）：柱の形でも、門の形の見張り・記録（予測の評価・通信簿・検品・判断の質、
+            # D-117 の頭の見張り）を回す。柱を入れた時（§17.8）に写し落としていた。極端な値（D-055 の線と判断ごとの確率）は自己対戦の率で見て、
+            # 知らせるだけ（門の形でも extreme.jsonl を書く。門の形の D-055 の判定〔curriculum〕は今までどおり）
+            self.side_evals(cand, upd, name)
+            self.heads(upd)
+            if m is not None:
+                self.extreme(m, upd, name)
             path.unlink()
             return None
         opps: list[Player] = []
@@ -515,6 +521,16 @@ class Evaluator:
                     "by_mode": lin,
                 }
             )
+        self.side_evals(cand, upd, name, behavior=True)
+        self.heads(upd)
+        self.curriculum(row)
+        path.unlink()
+        return row
+
+    def side_evals(self, cand: Player, upd: int, name: str, behavior: bool = False) -> None:
+        """門の形と柱の形の両方で回す記録：判断の質（D-107）・予測の評価（deal_in_eval）・打ち方の指標（D-088）と極端な値の見張り（G1。
+        門の形だけここで、柱の形は呼ぶ側で）・予測の通信簿（D-134）・予測の検品（D-156）。どれも設定の数が 0 なら回さない"""
+        cfg = self.cfg
         if cfg.eval.quality_per_kind and upd % cfg.eval.quality_every == 0:
             self.quality(cand, upd, name)
         has_pred = getattr(cand.model, "predict", None) is not None or getattr(cand.model, "predict2", None) is not None
@@ -524,8 +540,8 @@ class Evaluator:
             t0 = time.time()
             r = deal_in_eval(cand.model, cfg, cfg.eval.predict_games, cfg.eval.seed + 11_000_000, self.dev)
             self.predict_log.append({"update": upd, "candidate": name, "time": time.time(), "seconds": time.time() - t0, **r})
-        if cfg.eval.behavior_games:
-            self.behavior(cand, upd, name)
+        if behavior and cfg.eval.behavior_games:
+            self.extreme(self.behavior(cand, upd, name), upd, name)
         if cfg.eval.predict_card_games and has_pred:
             # D-134：予測の通信簿
             from .predict_card import card
@@ -541,9 +557,15 @@ class Evaluator:
             r = audit_model(cand.model, cfg, cfg.eval.predict_audit_games, cfg.eval.seed + 14_000_000 + upd, self.dev, "sample")
             JsonlLog(self.run / "predict_audit.jsonl").append({"update": upd, "candidate": name, "time": time.time(),
                                                                "seconds": round(time.time() - t0, 1), **r})
-        self.heads(upd)
-        self.curriculum(row)
-        path.unlink()
+
+    def extreme(self, m: dict, upd: int, name: str) -> dict:
+        """G1（オーナー 2026-12-26）：門・柱の形の極端な値の見張り（extreme.jsonl）。知らせるだけ（STOP は書かない）"""
+        from .extreme_watch import check
+
+        row = {"update": upd, "candidate": name, "time": time.time(), "games": m["games"], **check(m, EXTREME)}
+        JsonlLog(self.run / "extreme.jsonl").append(row)
+        if row["kyoku_flags"] or row["decision_flags"]:
+            print(f"*** extreme u{upd}: {'; '.join(row['kyoku_flags'] + row['decision_flags'])} (notice only) ***", flush=True)
         return row
 
     def heads(self, upd: int) -> None:
@@ -563,7 +585,7 @@ class Evaluator:
             (self.run / "STOP").write_text(f"D-117: heads worse than base rate twice at u{upd:07d}: {bad}\n", encoding="utf-8")
             print(f"*** D-117: wrote STOP ({bad} worse than the base-rate prediction twice) ***", flush=True)
 
-    def behavior(self, cand: Player, upd: int, name: str) -> None:
+    def behavior(self, cand: Player, upd: int, name: str) -> dict:
         """D-088：候補同士の自己対戦（抽選、評価の牌山の名前空間）で、立直・聴牌の取り方・ポン・守りの指標を測る"""
         from .measure import Acts, behavior_row, run as measure_run
 
@@ -575,6 +597,7 @@ class Evaluator:
             {"update": upd, "candidate": name, "time": time.time(), "seconds": time.time() - t0,
              "games": m["games"], "mode": "sample", **behavior_row(m)}
         )
+        return m
 
     def kita_watch(self, cand: Player, upd: int) -> dict:
         """D-124：北抜きの見送りの割合（立直中・聴牌・聴牌でない）と、北抜きの判断だけの判断の質（D-107 と同じ測り方）。自己対戦（抽選）"""
