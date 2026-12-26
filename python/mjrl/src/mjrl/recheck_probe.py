@@ -203,6 +203,33 @@ def count_table(ms: list[dict]) -> dict:
     return tab
 
 
+PERM_N = 10000
+PERM_SEED = 20261226
+
+
+def perm_null(ds: np.ndarray, n_perm: int = PERM_N, seed: int = PERM_SEED, k: float = K_S) -> dict:
+    """6b の線 A の偶然の線（RECHECK_CORRECT_PLAN §8.1、オーナー 2026-12-26）。ds は（局面, 回）の同じ回の対の差 D1 − R。
+    入れ替え 1 回ごとに、局面ごと・回ごとに独り立ちに確率 1/2 で差の符号を替える（その回の R と D1 を入れ替えるのと同じ。回の番号は動かさないので、
+    S〔偶数番〕と E〔奇数番〕の分け方と、同じ回の対は崩れない）。印は mark_of と同じ。戻り値は D の数の分布の要約と、実際の D 以上になった割合の p
+    （p ＝ (1 ＋ 入れ替えの D ≥ 実際の D の回数) ／ (1 ＋ n_perm)）"""
+    rng = np.random.default_rng(seed)
+    n, reps = ds.shape
+
+    def count_d(x: np.ndarray) -> int:
+        s, e = x[:, 0::2], x[:, 1::2]
+        mu, sd = s.mean(1), s.std(1, ddof=1)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            tt = np.where(sd > 0, mu / (sd / math.sqrt(s.shape[1])), np.where(mu != 0, np.sign(mu) * np.inf, 0.0))
+        return int(((tt > k) & (e.mean(1) > 0)).sum())
+
+    obs = count_d(ds)
+    null = np.empty(n_perm, np.int64)
+    for i in range(n_perm):
+        null[i] = count_d(ds * rng.choice((-1.0, 1.0), size=(n, reps)))
+    return {"D": obs, "p": float((1 + (null >= obs).sum()) / (1 + n_perm)), "null_mean": float(null.mean()), "null_q95": float(np.quantile(null, 0.95)),
+            "n_perm": n_perm, "seed": seed}
+
+
 def judge(ms: list[dict]) -> dict:
     n = len(ms)
     d = sum(x["mark"] == "D" for x in ms)
@@ -268,6 +295,8 @@ def main() -> None:
            "device": str(dev), "skipped_for_load": br["skipped_load"], "steps": br["steps"], "seconds": t1 - t0,
            "gpu_max_allocated_mb": torch.cuda.max_memory_allocated() / 2**20 if dev.type == "cuda" else None,
            "judge": judge(ms), "judge_fever_score": judge([m | {"mark": m["mark_fever_score"]} for m in ms]),
+           # 6b の線 A の偶然の線（符号の入れ替え。§8.1）
+           "perm_null": perm_null(np.array([np.array(m["d1"]) - np.array(m["r"]) for m in ms])),
            "table": count_table(ms)}
     (out / f"{a.name}.json").write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
     with open(out / f"{a.name}_states.jsonl", "w", encoding="utf-8") as f:

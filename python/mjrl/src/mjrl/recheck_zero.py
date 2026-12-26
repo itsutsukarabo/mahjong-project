@@ -147,6 +147,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--frac", type=float, default=0.0005, help="R1 の frac（テストの小さな卓では大きくする）")
     ap.add_argument("--lr", type=float, default=1e-5, help="coef を比べる 1 更新の学習率（一定）")
     ap.add_argument("--ref-lr", type=float, default=0.0, help="0 でなければ、空の Adam でこの学習率でも参考に比べる")
+    ap.add_argument("--max-per-step", type=int, default=0, help="0 でなければ recheck.max_per_step（同時に枝分かれさせる判断の数）をこの値に")
     a = ap.parse_args(argv)
     torch.set_num_threads(a.threads)
     run = Path(a.run)
@@ -163,6 +164,8 @@ def main(argv: list[str] | None = None) -> None:
     cfg.env.threads = a.threads
     r = cfg.recheck
     r.reps, r.frac, r.se_split, r.strength, r.record_picks, r.record_all = 8, a.frac, True, "single", True, True
+    if a.max_per_step > 0:
+        r.max_per_step = a.max_per_step
     cfg.watch.recheck = True
     p = cfg.ppo
     p.lr = p.lr_final = a.lr

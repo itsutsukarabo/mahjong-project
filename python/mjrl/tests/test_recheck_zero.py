@@ -109,3 +109,20 @@ def test_fresh_model_uses_the_config_seed(tmp_path):
 
     again = Trainer(from_dict(zcfg), tmp_path / "z3").model.state_dict()
     assert all(torch.equal(u0[k], again[k]) for k in u0)
+
+
+def test_perm_null_keeps_pairs_and_finds_real_signal():
+    from mjrl.recheck_probe import perm_null
+
+    rng = np.random.default_rng(0)
+    # 本当の差が 0（同じ回の結果が半分同じ）：p は小さくならない
+    zero = rng.normal(size=(600, 16)) * (rng.random((600, 16)) < 0.5)
+    r0 = perm_null(zero, n_perm=300)
+    assert r0["p"] > 0.05
+    # 60 局面でダマがはっきり良い：D が入れ替えの分布より有意に多い
+    sig = zero.copy()
+    sig[:60] = np.abs(rng.normal(1.0, 0.2, size=(60, 16)))
+    r1 = perm_null(sig, n_perm=300)
+    assert r1["D"] >= 50 and r1["p"] < 0.01 and r1["null_q95"] < r1["D"]
+    # 同じ種なら同じ答え
+    assert perm_null(sig, n_perm=50) == perm_null(sig, n_perm=50)
