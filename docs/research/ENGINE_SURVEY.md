@@ -269,5 +269,22 @@ LOG_FORMAT のサンプル和了（親・中ポン・ドラ2・ロン）を `Uti
 
 ---
 
+### 6.3 天鳳四麻（`tenhou-yonma`）：RiichiEnv と majiang-core（2026-12-26 追記、YONMA_PLAN の Y2）
+- 道具の形：どちらも `--rule tenhou-yonma`（既定の形は前と同じ）。詳しい作りと全部の数は YONMA_PLAN §4.1・§4.2
+- **RiichiEnv 0.4.12**（`GameRule.default_tenhou()`、`4p-red-single`・`4p-red-half`）［実測］
+  - 4 人の牌山の並び：`env.wall` は配牌の後 83 枚 ＋ 親の第 1 ツモ（84 枚）。嶺上牌の枠 `T[0..4]`、ドラ表示牌の山 `T[4..14]`（表 `T[4+2i]`・裏 `T[5+2i]`）、
+    通常のツモは末尾から 70 回。`reset(wall=...)` は 136 枚。§6.2 の三麻の表（69 枚、嶺上牌の枠 8）を `game.rs` の `layout(n)` で人数に分けた
+  - 層：手牌（`calculate_shanten`・`HandEvaluator.get_waits`）、和了・点数（`HandEvaluator.calc`。34 種類・赤 5m・北抜きなし・チーも作る）、
+    局進行、半荘、狙った局面（手牌が 4 つの局面 7 つを `tenhou-yonma` のルールで）
+  - 結果：手牌 20000・局 2000・半荘 300（西入 12）・和了 12341・局面 7 で**食い違い 0**。変換は三麻と同じもの
+    （シャンテン数の定義 count_aware 77 件、天和の和了牌 1 件）だけで、4 人で新しく足した変換はない
+  - 大明槓 → 嶺上開花：手で組んだ牌山で、ふつうのツモの払い（`[-700, 1500, -400, -400]`、`pao` なし）。`tenhou-yonma`（`calls.daiminkan_rinshan_pao = false`）と同じ
+- **majiang-core 1.4.1**（`Majiang.Dev.Game`、§6.1 の局進行と同じ作り）［実測］
+  - ルール：`rules/tenhou-yonma.toml` ＋ `fixtures/rules/majiang-tenhou-yonma-game.toml`。§6.1 の表のうち、天鳳四麻の値で majiang-core と違うのは
+    包の範囲・積み棒（`full`・`pao` ↔ 包の役満の分だけ・ふつう）だけで、そこだけこちらを合わせた。rule には `延長戦方式: 2`・`ダブル役満あり: false`
+  - 天鳳四麻の値のままで majiang-core と同じ所：返し点 30000、順位点、形式聴牌（`no_pure_karaten`）、4 枚使いの単騎で立直不可、包の対象（大三元・大四喜）。
+    後めくりのカンドラ・暗槓のカンドラの位置は §6.1 と同じく並びだけを比べ、天和の和了牌（`best`）は上書きしていない（違いは出なかった）
+  - 結果：手牌 200000・和了 185134・半荘 3000（局 32668、西入の局 175）・局面 7 で**食い違い 0**
+
 ## 7. 片付け
 - `docs/research/DEV_SETUP.md` §5 を参照（ベンチのソースは `docs/research/bench/` に保存済み）

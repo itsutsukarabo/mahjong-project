@@ -45,7 +45,7 @@
 - F-1 `rules/tenhou-yonma.toml`：天鳳の段位戦 4 人打ちの値のプリセット（§3 の一覧から。答えを待つ所は `meta.provisional` に入れる）。`presets` に `TENHOU_YONMA`・`tenhou_yonma()`・`by_name("tenhou-yonma")` を足し、`presets_are_complete_and_valid` の対象にする
 - F-2 エンジンの足りない所：今わかっているのは §3 の「キー」の欄が「要るかも」の行だけ（大明槓の責任払い Q-Y4）。ほかは、天鳳の値の組み合わせ（`ankan_immediate` ＋ `chankan_precedes_pending_kan_dora`、`pao_honba = "pao"`、`tenhou_win_tile = "best"`、`returning = 30000` とオカ など）を 4 人で回すのが初めてなので、打ち比べ（§4）で見つける
 - F-3 打ち比べの道具の 4 人の準備：RiichiEnv の 4 人（§4.1）、majiang-core の天鳳の値での組み合わせ（§4.2）
-- F-4 文書：RULES_PRESETS に天鳳四麻の節（値と出典）。ENGINE_SURVEY §6 に 4 人の打ち比べの結果
+- F-4 文書：RULES_PRESETS に天鳳四麻の節（値と出典）。ENGINE_SURVEY §6 に 4 人の打ち比べの結果 → 2026-12-26 に書いた（RULES_PRESETS「天鳳四麻相当」の節、ENGINE_SURVEY §6.3）
 - F-5 RuleBot（mj-bots）：4 人・チーで打てる（majiang-core の L3 で使っている）。打ち方は変えない
 
 ### 2.2 対戦
