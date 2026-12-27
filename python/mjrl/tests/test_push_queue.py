@@ -1037,11 +1037,15 @@ def test_the_check_in_a_pre_push_hook_does_not_touch_the_repository(tmp_path, cl
     # 検査の形：check.sh と同じく作業の木の一番上から、外す所を回し、仮のフォルダで git init・add・commit
     body = (check_sh_env_block() if cleared else "") + f'\ncd "{scratch.as_posix()}" && git init -q -b main h && cd h && echo x > f && git add f && git commit -q -m v1\n'
     (hooks / "pre-push").write_text("#!/usr/bin/env bash\nset -euo pipefail\n" + body, encoding="utf-8", newline="\n")
+    # Linux の git は、実行の権限のないフックを飛ばす（Windows は見ない。CI 52036526194 の mjrl 1 で、フックが動かず落ちた）
+    (hooks / "pre-push").chmod(0o755)
     git(main, "config", "core.hooksPath", hooks.as_posix())
     git_dir, wt_git_dir = main / ".git", main / ".git" / "worktrees" / "wt"
     before = tree_state(git_dir, wt_git_dir)
     r = subprocess.run(["git", "push", "-q", "origin", "side:refs/heads/side"], cwd=wt, env=env, capture_output=True, text=True)
     after = tree_state(git_dir, wt_git_dir)
+    # フックが本当に動いたこと（仮のフォルダに commit ができた。動かなければ、この確かめは何も見ていない）
+    assert (scratch / "h" / "f").exists(), (r.returncode, r.stderr)
     if cleared:
         assert r.returncode == 0, r.stderr
         assert after == before, [k for k in set(before) | set(after) if before.get(k) != after.get(k)]
