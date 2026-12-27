@@ -148,6 +148,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--lr", type=float, default=1e-5, help="coef を比べる 1 更新の学習率（一定）")
     ap.add_argument("--ref-lr", type=float, default=0.0, help="0 でなければ、空の Adam でこの学習率でも参考に比べる")
     ap.add_argument("--branch-chunk", type=int, default=0, help="0 でなければ recheck.branch_chunk（枝分かれの卓を一度に推論する行の数）をこの値に")
+    ap.add_argument("--logit-stop", action="store_true", help="段 B の案 L を H（recheck.logit_stop、RECHECK_CORRECT_PLAN §2.1、オーナー 2026-12-27）で")
     ap.add_argument("--max-per-step", type=int, default=0, help="0 でなければ recheck.max_per_step（同時に枝分かれさせる判断の数）をこの値に")
     a = ap.parse_args(argv)
     torch.set_num_threads(a.threads)
@@ -220,10 +221,11 @@ def main(argv: list[str] | None = None) -> None:
             sigma_ref = sigma_ref_of([x[0] for x in sa], [x[1] for x in sa])
             result["sigma_ref"] = sigma_ref
             result["sigma_ref_decisions"] = len(sa)
-            r.strength, r.sigma_ref = "logit", sigma_ref
+            r.strength, r.sigma_ref, r.logit_stop = "logit", sigma_ref, a.logit_stop
+            result["logit_stop"] = a.logit_stop
             rc.done.clear()
             phase["name"] = "B"
-            log({"event": "switch_to_logit", "sigma_ref": sigma_ref, "decisions": len(sa)})
+            log({"event": "switch_to_logit", "sigma_ref": sigma_ref, "decisions": len(sa), "logit_stop": a.logit_stop})
         t0 = time.perf_counter()
         wsec["contrary"] = 0.0
         if tr.dev.type == "cuda":

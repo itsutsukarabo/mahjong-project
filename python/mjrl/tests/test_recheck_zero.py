@@ -98,7 +98,10 @@ def test_fresh_model_uses_the_config_seed(tmp_path):
         setattr(cfg.recheck, k, v)
     u0 = Trainer(cfg, src).model.state_dict()
     main(["--src-run", str(src), "--model", "fresh", "--run", str(tmp_path / "z"), "--updates-a", "2", "--updates-b", "2", "--coefs", "0",
-          "--threads", "2", "--frac", "0.05", "--grad-minibatches", "1"])
+          "--threads", "2", "--frac", "0.05", "--grad-minibatches", "1", "--logit-stop"])
+    # H（--logit-stop）：段 B に替える時に recheck.logit_stop が入る
+    zl = [json.loads(x) for x in (tmp_path / "z" / "recheck_zero.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
+    assert [e["logit_stop"] for e in zl if e.get("event") == "switch_to_logit"] == [True]
     evf = tmp_path / "z" / "events.jsonl"
     ev = [json.loads(x) for x in evf.read_text(encoding="utf-8").splitlines()] if evf.exists() else []
     assert not any(e.get("event") == "init_from" for e in ev)
