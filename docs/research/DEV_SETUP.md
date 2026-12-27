@@ -267,8 +267,9 @@ bash tools/realign.sh [--wip]                               # push の後に、�
    - **検査の記録は `~/.mj-push-wt/<作業フォルダの名前>-<印>.logs/` に回ごとに残る**（20 回ぶん）。落ちたら、そこの `check.log` と `pytest-*.log`・`rust.log` を見る
    - **検査の間の負荷の記録 `load.log`**（案 D、オーナー 2026-12-26。**待ちは増やさず、検査も止めない**）：検査の間、**30 秒ごと**（`MJ_PUSH_LOAD_POLL`）に PC 全体の負荷を 1 行書く。
      検査の始まりにすぐ 1 回目を書く。1 回分を取るのに 2 秒の間をはかるので、行の間は 30 秒より少し長い（PowerShell の起動を含め 1 回 3〜4 秒）
-     - 形：`2026-12-26 15:11:27 cpu=100% free=20584MB top=python(63192,2017%,BelowNormal,mahjong-learn-w2) python(58512,109%,BelowNormal,mahjong-fever-f12-e90c9066) obs64(2840,10%,Normal,?) …`（名前は形の例）
+     - 形：`2026-12-26 15:11:27 cpu=100% free=20584MB commit=41236MB top=python(63192,2017%,BelowNormal,mahjong-learn-w2) python(58512,109%,BelowNormal,mahjong-fever-f12-e90c9066) obs64(2840,10%,Normal,?) … mem=python(62688,8.37GB,mahjong-learn) …`（名前は形の例）
        - `cpu`：PC 全体の CPU の使用率（Windows は `Win32_Processor.LoadPercentage` の平均、Linux は `/proc/stat`）。`free`：空きメモリ（MB。push.sh の見張りと同じ値）
+       - `commit`：OS のコミット済み（MB。Windows は `Win32_OperatingSystem` の `TotalVirtualMemorySize − FreeVirtualMemory`、Linux は `/proc/meminfo` の `Committed_AS`）。`mem`：作業セット（Linux は RSS）の大きいプロセスの上から 5 つ、`名前(PID,GB,作業フォルダの名前)`。どちらも取れなければ `?`（オーナー 2026-12-27。空きが少ないのに、プロセスの作業セットの合計で説明できない分の手がかり）
        - `top`：その 2 秒の間に CPU を多く使ったプロセスの上から 5 つ。`名前(PID,1 コアを 100 とした %,優先度,作業フォルダの名前)`（論理 24 個の PC なら、全部を使うと 2400%）。
          優先度は Windows の `PriorityClass`（`Normal`・`BelowNormal`・`Idle` など。読めない・空なら `?`。2026-12-26 の追い足しの前は空の欄が出た）。
          **作業フォルダの名前**（2026-12-26 の追い足し、オーナー）：どのセッションのプロセスかを見るため。コマンドの行の引数の道、exe の道の順に見て、道を上にたどり `.git` のある一番近いフォルダの名前だけを書く
