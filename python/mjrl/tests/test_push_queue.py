@@ -1223,3 +1223,88 @@ def test_the_linux_work_folder_name_is_found_or_a_question_mark(tmp_path):
     script = fn.group(0) + 'cd "$1/sub"; sleep 60 & p=$!; a=$(work_folder "$p"); kill "$p"; wait "$p" 2>/dev/null; echo "[$a][$(work_folder "$p")]"'
     r = subprocess.run([BASH, "-c", script, "x", wf.as_posix()], capture_output=True, text=True, timeout=60)
     assert r.stdout.strip() == "[wf-load-name][?]", (r.stdout, r.stderr)
+
+
+# ---- tools/wait_checks.sh（d1、オーナー 2026-12-27）：push の検査の枠が空くまで待つ。見るだけで枠を書き替えない
+WAIT = ROOT / "tools" / "wait_checks.sh"
+
+
+def wait_checks(tmp, *args, poll="0.2", **kw):
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "MJ_PUSH_", "MJ_CHECK_", "MJ_WAIT_"))}
+    if sys.platform == "win32":
+        env["PATH"] = str(Path(BASH).parent) + os.pathsep + env["PATH"]
+    env |= {"MJ_PUSH_LOCK": (tmp / "lock").as_posix(), "MJ_WAIT_CHECKS_POLL": poll}
+    return subprocess.Popen([BASH, WAIT.as_posix(), *args], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            text=True, encoding="utf-8", **kw)
+
+
+def put_slot(tmp, n, pid, name="other"):
+    slot = tmp / "lock.checks" / str(n)
+    slot.mkdir(parents=True)
+    (slot / "owner").write_text(f"name={name}\n", encoding="utf-8", newline="\n")
+    if pid is not None:
+        (slot / "pid").write_text(f"{pid}\n", encoding="utf-8", newline="\n")
+    return slot
+
+
+def snapshot(d):
+    return sorted((p.relative_to(d).as_posix(), p.read_bytes() if p.is_file() else b"") for p in d.rglob("*"))
+
+
+def test_wait_checks_returns_at_once_without_a_live_check(tmp_path):
+    # 枠の場所がない・持ち主の死んだ枠だけ、のどちらも空とみなす（死んだ枠は外さない：外すのは push.sh）
+    p = wait_checks(tmp_path, "--once")
+    assert p.wait(60) == 0, p.stdout.read()
+    put_slot(tmp_path, 1, dead_pid())
+    before = snapshot(tmp_path)
+    p = wait_checks(tmp_path)
+    out = p.communicate(timeout=60)[0]
+    assert p.returncode == 0 and "push の検査はありません" in out, out
+    assert snapshot(tmp_path) == before
+
+
+def test_wait_checks_once_reports_who_is_checking(tmp_path):
+    owner = live_owner()
+    try:
+        put_slot(tmp_path, 2, owner.pid, name="対戦")
+        put_slot(tmp_path, 1, None, name="配信")  # 書きかけ（pid がまだない）は検査中とみなす
+        before = snapshot(tmp_path)
+        p = wait_checks(tmp_path, "--once")
+        out = p.communicate(timeout=60)[0]
+        assert p.returncode == 1, out
+        assert f"対戦（PID {owner.pid}）" in out and "配信（PID ?）" in out, out
+        assert snapshot(tmp_path) == before
+    finally:
+        stop_all([owner])
+
+
+def test_wait_checks_waits_until_the_slot_is_free_then_runs_the_command(tmp_path):
+    owner = live_owner()
+    mark = tmp_path / "ran"
+    try:
+        slot = put_slot(tmp_path, 1, owner.pid)
+        p = wait_checks(tmp_path, "--", BASH, "-c", f'echo yes >"{mark.as_posix()}"; exit 7')
+        time.sleep(1.5)
+        assert p.poll() is None and not mark.exists(), "検査中なのに待たなかった"
+        shutil.rmtree(slot)  # 検査が終わって枠が返された
+        out = p.communicate(timeout=60)[0]
+        assert p.returncode == 7, out  # 続けて回したコマンドの終了コード
+        assert mark.read_text(encoding="utf-8").strip() == "yes"
+        assert "待っています" in out, out
+    finally:
+        stop_all([owner])
+
+
+def test_wait_checks_gives_up_after_the_timeout(tmp_path):
+    owner = live_owner()
+    try:
+        put_slot(tmp_path, 1, owner.pid)
+        t = time.time()
+        p = wait_checks(tmp_path, "--timeout", "1")
+        out = p.communicate(timeout=60)[0]
+        assert p.returncode == 2 and "1 秒待っても" in out, out
+        assert time.time() - t < 30
+        p = wait_checks(tmp_path, "--timeout", "x")
+        assert p.wait(60) == 64
+    finally:
+        stop_all([owner])
