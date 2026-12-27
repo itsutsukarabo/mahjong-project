@@ -355,7 +355,8 @@ function Sample {
 '
 PS_WATCH='$ErrorActionPreference = "Stop"
 $enc = New-Object System.Text.UTF8Encoding($false)
-# 自分の PID と起動した時刻（止める人が、同じプロセスかを確かめる）
+# 自分の PID と起動した時刻（止める人が、同じプロセスかを確かめる）。MJ_LOAD_ID_DELAY（秒）はテスト用：混んだ PC で起動が遅れた形をまねる
+if ($env:MJ_LOAD_ID_DELAY) { Start-Sleep -Milliseconds ([int]([double]$env:MJ_LOAD_ID_DELAY * 1000)) }
 try { [IO.File]::WriteAllText($env:MJ_LOAD_ID, "$PID $((Get-Process -Id $PID).StartTime.Ticks)", $enc) } catch {}
 '"$PS_LOAD_FUNCS"'
 while ($true) {
@@ -434,7 +435,7 @@ start_load() {
   rm -f "$LOGS/$LOAD_ID"
   if command -v powershell.exe >/dev/null 2>&1 && command -v cygpath >/dev/null 2>&1; then
     LOAD_WIN=1
-    MJ_LOAD_OUT="$(cygpath -w "$LOGS/$LOAD_FILE")" MJ_LOAD_ID="$(cygpath -w "$LOGS/$LOAD_ID")" MJ_LOAD_POLL="$LOAD_POLL" \
+    MJ_LOAD_OUT="$(cygpath -w "$LOGS/$LOAD_FILE")" MJ_LOAD_ID="$(cygpath -w "$LOGS/$LOAD_ID")" MJ_LOAD_POLL="$LOAD_POLL" MJ_LOAD_ID_DELAY="${MJ_PUSH_LOAD_ID_DELAY:-}" \
       MJ_LOAD_SAMPLE="${MJ_PUSH_LOAD_SAMPLE:+$(cygpath -w "$MJ_PUSH_LOAD_SAMPLE")}" MJ_LOAD_BASH="$(cygpath -w "$BASH")" \
       powershell.exe -NoProfile -NonInteractive -Command "$PS_WATCH" </dev/null >/dev/null 2>&1 &
     LOAD=$!
@@ -457,21 +458,34 @@ start_load() {
 }
 
 # 自分が起動した記録のプロセスだけを、記録した PID と起動した時刻で確かめてから、木ごと止める
+# 終わりを待つのは LOAD_STOP_WAIT 秒まで（出口のない wait にしない。2026-12-27：Idle の PowerShell の起動が遅れて load.id が
+# まだない時に、止めないまま wait で待ち続け、push.sh のテスト test_low_memory_while_holding_the_lock_returns_the_lock が 180 秒を越えた。対戦の o53）
+LOAD_STOP_WAIT="${MJ_PUSH_LOAD_STOP_WAIT:-20}"
 stop_load() {
-  local w t now n=0
+  local w="" t="" now kw="" end
   [ -n "$LOAD" ] || return 0
   if [ -n "$LOAD_WIN" ]; then
-    # PowerShell がまだ load.id を書いていなければ、少し待つ（起動に 1〜2 秒かかる）
-    while [ ! -s "$LOGS/$LOAD_ID" ] && [ "$n" -lt 50 ] && kill -0 "$LOAD" 2>/dev/null; do
+    # PowerShell がまだ load.id を書いていなければ、10 秒まで待つ（起動に 1〜2 秒、混んだ PC の Idle では、もっとかかる）。
+    # 回数ではなく時刻で区切る（Idle では sleep 0.2 の 1 回が 0.2 秒より長い）
+    end=$((SECONDS + 10))
+    while [ ! -s "$LOGS/$LOAD_ID" ] && [ "$SECONDS" -lt "$end" ] && kill -0 "$LOAD" 2>/dev/null; do
       sleep 0.2
-      n=$((n + 1))
     done
     read -r w t <"$LOGS/$LOAD_ID" 2>/dev/null
     if [ -n "$w" ] && [ -n "$t" ] && [ "$(win_start_ticks "$w")" = "$t" ]; then
       MSYS_NO_PATHCONV=1 taskkill /T /F /PID "$w" >/dev/null 2>&1
       echo "load_stopped=$w" >>"$LOGS/$LOG_MARK"
     elif kill -0 "$LOAD" 2>/dev/null; then
-      say "注意：負荷の記録のプロセス（PID ${w:-?}）を、記録した PID と起動した時刻で確かめられなかったので、止めませんでした（$LOGS/$LOAD_ID）"
+      # load.id がまだない・合わない：$LOAD は自分が起動して、まだ wait していない子なので、その番号はほかのプロセスに使い回されていない。
+      # その子の Windows の PID（/proc/<PID>/winpid）で木ごと止める
+      kw="$(cat "/proc/$LOAD/winpid" 2>/dev/null)"
+      if [ -n "$kw" ]; then
+        MSYS_NO_PATHCONV=1 taskkill /T /F /PID "$kw" >/dev/null 2>&1
+        echo "load_stopped=$kw by=child" >>"$LOGS/$LOG_MARK"
+      else
+        kill -KILL "$LOAD" 2>/dev/null
+        echo "load_stopped=$LOAD by=kill" >>"$LOGS/$LOG_MARK"
+      fi
     fi
   else
     now="$(start_time "$LOAD")"
@@ -481,7 +495,16 @@ stop_load() {
       say "注意：負荷の記録のプロセス（PID $LOAD）の起動した時刻が記録と違うので、止めませんでした"
     fi
   fi
-  wait "$LOAD" 2>/dev/null
+  # 終わるのを、区切りを付けて待つ（終わった子は kill -0 で「ない」になる。Git Bash・Linux とも）
+  end=$((SECONDS + LOAD_STOP_WAIT))
+  while kill -0 "$LOAD" 2>/dev/null && [ "$SECONDS" -lt "$end" ]; do
+    sleep 0.2
+  done
+  if kill -0 "$LOAD" 2>/dev/null; then
+    say "注意：負荷の記録のプロセス（PID $LOAD）が ${LOAD_STOP_WAIT} 秒で終わらないので、待たずに進みます（$LOGS/$LOAD_ID）"
+  else
+    wait "$LOAD" 2>/dev/null
+  fi
   LOAD="" LOAD_START=""
 }
 
