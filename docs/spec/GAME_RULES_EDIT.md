@@ -1,0 +1,292 @@
+# GAME RULES EDIT — 対戦のルールの詳細設定：段 1 の作り方の案
+
+状態：**案**（2026-12-28、対戦。オーナーが読んで決める前。コードはまだ書いていない）。要件は [CUSTOM_RULES_PLAN.md](CUSTOM_RULES_PLAN.md)（確定の版、以下「PLAN」）。この文書は、その §8 の段 1（今ある項目の詳細設定）を、どう作るかの案。
+
+- 根拠は、読んだファイルと行で書く。推測は［推測］、測っていない数は「未実測」と書く
+- 決めの中で PLAN に書いていないことは、各節の「問い」と §10 にまとめる（勝手に決めない）
+- 段 2（牌の色・枚数・効果。フィーバーが案を作る）に頼みたいことは §11
+
+## 0. 読んで分かった今の作り（案の前提）
+
+| 所 | 今 | 根拠 |
+|---|---|---|
+| 項目 | `CATALOG` は 176 項目。型は真偽値 71・列挙 39・列挙の集合 7・整数 56・整数の配列 1・秒 2。打ち方に効くかは `Item::play` | `crates/mj-core/src/catalog.rs` 58〜70 行、`docs/spec/RULES_CATALOG.md` |
+| 対局のルールの作り方 | プリセットの名前（`tenhou-sanma`・`fever-sanma`・`tenhou-yonma`）× 長さ（`single`・`hanchan` だけ）から作る。持ち時間は `start.config.time` で上書き | `crates/mj-wasm/src/game.rs` 36〜100 行（`Length`・`Preset`）、315〜323 行 |
+| 天鳳三麻の値 | 凍結の `tenhou-sanma-v1`（s3@u560 が学んだ値）。名前は `tenhou-sanma` のまま | `game.rs` 53〜61 行 |
+| 出す形 | `GAME_FORMS`（天鳳三麻の 1 局戦・半荘、フィーバー三麻の 1 局戦、天鳳四麻の半荘）。型 `GameLength` は `single`・`hanchan` だけ | `web/packages/engine/src/game-protocol.ts` 81〜104 行 |
+| モデルの確かめ | `check_manifest_rules(text, &Rules)` は**ルールの全体**を受け、打ち方に効く項目の違いを `problems`、効かない項目の違いを `notes` に分ける。wasm の口 `model_check(manifest, length, rules)` はプリセットの名前と長さしか受けない | `crates/mj-wasm/src/model.rs` 157〜196 行、`lib.rs` 369〜399 行 |
+| 友人戦のルール | `set_rules {rules, length, time}`。部屋は `RoomForm {rules, length, time}` を持つ。ルールを変えて使えなくなったモデルの席は **RuleBot に戻し**、ホストに `notice model_reset`（GAME_UI §10.2.21 の Q5 の答え） | `web/apps/game-server/src/hub.ts` 387〜401 行、`web/packages/engine/src/online.ts` 33〜38 行、GAME_PROTOCOL 287 行 |
+| 成績のタブ | `${rules}:${length}` で分ける（持ち時間は鍵に入っていない） | `hub.ts` 536〜541 行 |
+| 持ち時間 | PC ごとの設定（設定の窓の「対局」：ルールのまま／なし／自分で決める）。フィーバー三麻にも効く | `web/apps/replay/src/game/main.ts` 1740〜1748 行、GAME_UI §9.16 |
+| 祝儀 | 牌譜は `kyoku_end.chips.deltas`・`chips.items`、`game_end.chips_total`（枚数だけ）。点数への換算は表示の側。今の対戦の画面は祝儀を出していない | LOG_FORMAT §4.5（176〜185 行） |
+| validate | 関係の確かめは `Rules::validate` の 1 か所（下の §2 で全部を拾った） | `crates/mj-core/src/rules.rs` 1160〜1458 行 |
+
+## 1. 出し方の表（PLAN §3.1）
+
+### 1.1 置き場所と形
+
+- 置き場所：`rules/edit/table.toml`［案］。理由：ルールのキーで書く表で、画面（TS）・サーバー（TS）・Rust のテストの 3 つが読むため、プリセットと同じ `rules/` の下。`rules/` はフィーバーの持ち物なので、置き場所は問い Q1
+  - 代わりの案：`web/packages/engine/src/rules-edit.toml`（対戦の持ち物）。Rust のテストからは道で読む
+- 形（TOML。基本ごとに状態、まとまり、部品）：
+
+```toml
+# 対戦のルールの詳細設定：項目の出し方（GAME_RULES_EDIT §1）。キーは CATALOG と同じ。並びはこのファイルの順
+version = 1
+
+[[group]]
+title = "対局の形"
+items = [
+  { key = "table.length", widget = "select", values = ["single", "tonpuu", "hanchan"] },
+  { key = "table.num_players", widget = "fixed" },
+  { key = "points.starting", widget = "number", step = 1000 },
+]
+
+[base.tenhou-sanma]            # 基本の名前 = start.config.rules の名前
+preset = "tenhou-sanma-v1"     # 値の元（凍結の版）
+edit = "yes"                   # fever-sanma は "no"（入口を出さない。PLAN §2.1）
+fixed = ["table.num_players", "tiles.manzu", "table.tobi_single_kyoku"]
+hidden = ["points.scoring", "rake.*", "fever.*"]   # 末尾の * はその区画の全部
+# 値の一部だけを出す（列挙・集合の値のうち、フィーバー由来の値を出さない）
+values = { "kita.tiles" = ["N"], "yaku.extra_yakuman" = ["daisharin"] }
+```
+
+- 「変えられる」は、`fixed` にも `hidden` にもない項目（書き漏れが「変えられる」になるのを避けたいなら、逆に `editable` を書く形にする：問い Q2）
+- 部品（`widget`）：`toggle`（真偽値）・`select`（列挙）・`multi`（列挙の集合）・`number`（整数。`step` は任意）・`seconds`（0.1 秒）・`per_rank`（ウマ：人数分の整数）・`fixed`（見せるが押せない）。型はカタログの `Kind` から決め、表には型を書かない（ずれないように）
+
+### 1.2 落ちるテスト（CATALOG とずれた時）
+
+Rust（`crates/mj-wasm/tests/rules_edit_table.rs`［案。mj-wasm は対戦の持ち物］）で：
+
+1. 表の項目（`group.items` の全部）と `CATALOG` のキーが**ちょうど同じ集合**（表にない項目・カタログにない項目のどちらでも落ちる。名前を出す）
+2. 1 つの項目は 1 つのまとまりにだけ
+3. `fixed`・`hidden`・`values` のキー（`*` を広げた後）がカタログにある。`values` の値がその列挙の値にある
+4. `widget` が `Kind` と合う（`toggle` は `Bool` だけ、など）
+5. 基本ごとに、プリセットの値が「出す値」に入っている（出さない値が既定になっていない）
+6. `hidden` の項目は、どの値にも変えられないので、プリセットの値のまま牌譜に残る（§2 の直しでも動かさない）
+
+カタログに項目が足されると 1 で落ちる → 足したセッション（多くはフィーバー）が表に 1 行足す。これを DEV_SETUP か CLAUDE.md の「同じコミットで直してよい」に入れるかは問い Q3（重なる所）。
+
+### 1.3 天鳳の基本の分け方の下書き
+
+PLAN §2.5 のとおり、フィーバー由来の項目は出さない（アリス系とリーチのみの役満は段 2 の後。§1.4）。
+
+**出さない（50 項目、両方の基本）**：`points.scoring`、`points.ron_per_han`、`points.tsumo_each_per_han`、`points.ron_per_hit`、`points.tsumo_each_per_hit`、`points.one_han_promote_to`、`tiles.red_sevens.*`（3）、`tiles.rainbow_sevens.*`（3）、`tiles.pocchi`、`tiles.dead`、`tiles.kokushi_only`、`tiles.seven_as_nine`、`wall.layout`、`wall.rinshan_tiles`、`wall.haitei_on_last_rinshan`、`dora.red_seven_han`、`dora.rainbow_seven_han`、`kita.replacement_draw`、`kita.ron_on_kita_hands`、`yakuman.kokushi_ron_on_ankan`（Q4）、`yakuman.han_value`、`yakuman.suuankou_han`、`yakuman.suuankou_han_tanki`、`rake.*`（6）、`alice.*`（6）、`fever.*`（9）、`pocchi.*`（2）
+
+- `yakuman.han_value`・`suuankou_han*` は han_linear のための翻なので、`points.scoring` を出さないなら効かない［推測：`catalog.rs` の desc で han_linear と書いてある］
+- 牌の項目（赤 7・虹 7・白ポッチ・`tiles.dead` など）は、段 2 で牌の設定の形にまとまるので、段 1 では出さない
+
+**固定（見せるが押せない）**：`table.num_players`（基本で決まる）、`tiles.manzu`（段 2 の枚数の設定で表す。§2 の問い Q6）、`table.tobi_single_kyoku`（D-012：1 局戦は飛びなし）
+
+**変えられる（123 項目）**：上の残りの全部。`table.*`（長さを含む）・`points.*` の fu_han の項目・`tiles.red_fives.*`・`wall.dora_indicator_slots`・`dead_wall`・`rinshan_max`・`kan_dora_column_drawn`・`calls.*`・`riichi.*`・`dora.*`（赤 7・虹 7 の翻を除く）・`kita.*`（2 つを除く）・`draws.*`・`yaku.*`・`yakuman.*`（han_linear の 3 つ・国士の暗槓ロンを除く）・`chips.*`・`log_visibility.*`・`time.*`
+
+値の一部だけを出す項目（`values`）：
+
+| 項目 | 出す値［案］ | 出さない値（フィーバー由来） |
+|---|---|---|
+| `kita.tiles` | `N` | `1m`・`Fm`・`Bm` |
+| `tiles.manzu`（固定） | — | `ones_sevens_fi_ba` |
+| `yaku.extra_yakuman` | 問い Q4 | `chiitoi_three_quads`・`sevens_doukou`・`manzu_honitsu` はフィーバーの役か、`daisharin` は一般の役か |
+| `riichi.auto_win_after_riichi` | 問い Q4 | フィーバーの「立直の後の自動の和了」か［推測］ |
+
+**天鳳四麻だけの違い**：`kita.*` は `kita.mode = none` から動かせない（validate 1391 行）。表で「固定」にするのではなく、§2 の関係（`kita.mode` が `none` なら `kita.*` は効かない）として、画面が薄く出す形にしたい（問い Q5：効かない項目を隠すか薄く出すか）。
+
+### 1.4 アリス系とリーチのみの役満（PLAN §2.5）
+
+- **今のアリス（`alice.*`）は天鳳の基本の上では通らない**：validate が `wall.layout = fixed_rinshan` と `points.scoring = han_linear` を求める（`rules.rs` 1323〜1328 行）。どちらも天鳳では出さない項目。PLAN §4.4 のとおり新しいアリスは新しいキー（段 2）なので、**段 1 ではアリス系を出さない**［案］
+- **リーチのみの役満（`yaku.riichi_only_ron_yakuman`）は今のままで出せる**：fu_han でも役満の点で数える（`yaku.rs` 376〜395 行、`yakuman_base`）。validate に関係はない。段 1 で「変えられる」にする［案］
+  - 「ヒットがあっても役満のまま」（PLAN §2.5）は、今の `alice.hits_on_yakuman` の決まりの外（今のアリスが出ないので段 1 では起きない）。段 2 の新しいアリスで確かめる
+
+## 2. つられて変わる項目を自動で直す（PLAN §3.2）
+
+### 2.1 関係（今の validate から拾ったもの、全部）
+
+`Rules::validate`（`rules.rs` 1160〜1458 行）の確かめを、(A) 1 つの項目の範囲、(B) 項目どうしの関係、に分けた。(A) は `catalog::range_errors`（部品が範囲の外の値を作らないので、直すことはない）。(B) は下の 25 個。
+
+| # | 関係（validate の行） | 直し方の案 | 段 1 で起きるか |
+|---|---|---|---|
+| R1 | `points.uma` の長さ ＝ 人数（1163） | 人数は固定なので起きない。基本を替える時だけプリセットの値 | いいえ |
+| R2 | `points.uma` の和 ＝ 0（1166） | 直さない（入力の時に断る：どの順位を直すか決められない） | はい |
+| R3 | 3 人なら `tsumo_payment ≠ standard`、4 人なら `= standard`（1169〜1174） | 値を出す時に除く（直さない） | 値で除く |
+| R4 | 4 人なら `tiles.manzu = all`（1175） | 固定 | いいえ |
+| R5 | `manzu = terminals_only` なら `red_fives.m = 0`（1178） | 値で除く：天鳳三麻（`terminals_only` で固定）では `red_fives.m` が 0 しか取れないので、押せない形（固定に見える）にする。四麻（`all`）では 0〜4 | 値で除く |
+| R6 | 赤 5 は 4 枚まで（1182） | 範囲 | いいえ |
+| R7 | 赤 7 ＋ 虹 7 ≦ 4、`terminals_only` に 7m の赤・虹なし、白ポッチ ≦ 4、`ones_sevens_fi_ba` は 3 人・5m の赤なし、`tiles.copies`（1193〜1270） | 段 1 では出さない項目だけ | いいえ |
+| R8 | `tiles.dead`・`kokushi_only`・`seven_as_nine` の関係（1272〜1312、1386） | 出さない | いいえ |
+| R9 | 流し満貫の満貫は fu_han だけ（1313） | `points.scoring` を出さないので起きない | いいえ |
+| R10 | アリスは `fixed_rinshan` と han_linear（1323〜1328） | 出さない（§1.4） | いいえ |
+| R11 | `fever.*` の関係（1330〜1373） | 出さない | いいえ |
+| R12 | `pocchi.auto_tsumo_after_riichi` は白ポッチが要る（1374） | 出さない | いいえ |
+| R13 | `yaku.extra_yakuman` の重なりなし（1378） | 部品が重ならない | いいえ |
+| R14 | `extra_yakuman` に `chiitoi_three_quads` なら `yaku.chiitoi_quads ≧ 1`（1381） | 足した側を見て `chiitoi_quads` を 1 に（Q4 で出すなら） | Q4 次第 |
+| R15 | 4 人なら `kita.mode = none`（1391） | 四麻では `kita.mode` を固定 | いいえ |
+| R16 | 北抜きなら `kita.tiles` は空でない（1396） | `kita.tiles` を空にしたら、プリセットの値に戻す［案］か、`kita.mode` を `none` に：問い Q7 | はい |
+| R17 | `kita.tiles` の重なりなし、フィ萬・バ萬は `ones_sevens_fi_ba`（1399〜1410） | 部品と `values` で起きない | いいえ |
+| R18 | `wall.dead_wall ≧ 2 × wall.dora_indicator_slots`（1413） | 変えた側でない方を直す（表示牌の枠を増やしたら王牌を増やす・王牌を減らしたら枠を減らす） | はい |
+| R19 | `fixed_rinshan` でなければ `rinshan_tiles = 0`（1419） | 出さない | いいえ |
+| R20 | `calls.max_ron < 人数`（1436） | 範囲を人数 − 1 までにする（三麻 2・四麻 3） | 値で除く |
+| R21 | 持ち時間ありなら `per_action` か `reserve` が 0 より大きい（1439） | 両方 0 にしたら `time.enabled` を切る［案］ | はい |
+| R22 | 聴牌料は 1〜人数−1 で割り切れる（1446） | 直さない（入力の時に断る。三麻は 2 の倍数、四麻は 6 の倍数） | はい |
+| R23 | 長さ（`table.length`）と延長戦・飛びの関係 | validate にはない（エンジンはどの組でも打てる）。関係にしない | — |
+| R24 | 祝儀の項目は `chips.enabled` が切れていれば効かない | validate にはない（効かないだけ）。関係にせず、画面で薄く出す（Q5） | — |
+| R25 | 範囲（`range_errors`） | 部品が範囲の外を作らない | — |
+
+- **思い込みを関係にしない**（PLAN §3.2）：validate にない関係は作らない。R3・R4・R15 は「人数で決まる」関係で、PLAN の例（「三麻に 5m は入れられない」）と同じ形をしている。本当にエンジンができないことか（4 人の北抜き・4 人の `terminals_only`・3 人の `standard` 払い）は、mj-core を読む・試すまで分からない［推測：R3 の 3 人の `standard` は払いの人数の式、R15 は北抜きの席の数え方の前提かもしれない］。**フィーバーに確かめを頼む**（§11 の 1）。段 1 では validate の今のままに従う（validate を通らない形は作らない：PLAN §3.2）
+- 段 1 で人が出会う関係は R2・R16・R18・R20・R21・R22 と、値で除く R3・R5（とたぶん Q4 の R14）
+
+### 2.2 置き場所と作り方
+
+PLAN §3.2・§8 のとおり、エンジンと同じ所に置いて、画面・1 人の対局・サーバーで同じに働くようにする。
+
+- **案 A（推奨）：関係の直し方を mj-wasm に置く**（対戦の持ち物。`crates/mj-wasm/src/rules_edit.rs`）。口は 1 つ：
+  - `rules_edit(base, current_json, key, value) → {rules, fixed: [{key, from, to, because}], refused?: string}`
+  - 中で：今のルールに 1 つの値を入れ、上の表の直しを順に当て、最後に `Rules::validate` を通す。通らなければ `refused`（何も変えない。理由は validate の言葉）
+  - 画面（Worker の WASM）とサーバー（Node の WASM）が同じ口を呼ぶ
+  - mj-core に要るもの：**なし**（`Rules` の値を読み書きし、`validate` を呼ぶだけ）。ただし、validate に関係が足された時に、直し方の表に足し忘れないよう、テストで「validate の失敗の言葉がどれも直し方の表のどれかに当たる」ことを確かめたい（言葉で突き合わせるのは弱い：問い Q8）
+- 案 B：mj-core に `Rules::repair(changed_key)` を置く（フィーバーの持ち物）。validate と同じ所に書けるので、関係を足す人が直し方も足せる。フィーバーとの分け方が要る
+- どちらでも、直した項目は全部 `fixed` に入れて返し、画面が知らせの窓に全部出す（PLAN §3.2）
+- `RulesError::Invalid` は今、言葉の並び（`Vec<String>`）。直し方と突き合わせるには、関係ごとの番号（`R16` のような）があると強い。足すなら mj-core（案 B か §11 の 2）
+
+### 2.3 ルールを丸ごと受ける口
+
+今の wasm の口（`model_check`・`rules_shape`・`rules_time`・`Config::from_json`）は、どれもプリセットの名前と長さしか受けない（`lib.rs` 393〜399 行、`game.rs` 166〜172 行）。段 1 では次を足す：
+
+- `rules_full(base, length?, edits_json) → Rules の JSON`：基本のプリセットに、変えた項目だけを重ねる（TOML の上書きと同じ：`presets::with`）。`validate` を通す
+- `start.config.rules` に、名前の代わりに `{base, edits}` を受ける形（§4）
+- `model_check_rules(manifest, rules_json)`：`check_manifest_rules` をそのまま呼ぶ（§3）
+
+## 3. AI を外す（PLAN §2.3）
+
+- 確かめは今の `check_manifest_rules(text, &Rules)`（`model.rs` 157 行）をそのまま使う。全体のルールを受け、打ち方に効く項目の違いを `problems` に出すので、詳細設定のルールにもそのまま効く。**値で比べる**（元の値に戻せば `problems` は空。PLAN §2.3 の「値で比べる」と同じ）
+  - 長さは `table.length`（打ち方に効く）で、モデルの manifest の上書き（`[table] length = 'single'` など）と比べられる。天鳳三麻の 1 局戦（s2d@u1087）・半荘（s3@u560）が残る
+  - 持ち時間・祝儀・牌譜の公開範囲は `play = false`（RULES_CATALOG の「打ち方」の欄）なので `notes` に出るだけで、モデルは使える
+- 詳細設定を 1 つ変えるたびに、座っている AI のモデル全部に `model_check_rules` をかける（画面：Worker、サーバー：Node の WASM）
+- **1 人の対局**：使えなくなった席は RuleBot にし、知らせの窓に「下家（s3@u560）は、このルールでは使えません。RuleBot にしました」＋ `problems` のキー（今の相手を選ぶ窓の「合わない」の出し方、GAME_UI §10.5 と同じ言葉）
+- **友人戦**：使えなくなった席は**空き席**（PLAN §2.3）。**これは今の決まり（Q5：RuleBot に戻してホストに知らせる。GAME_UI 2019 行・GAME_PROTOCOL 287 行の `model_reset`）と違う**。PLAN が新しい決めなので、空き席に変え、`notice model_reset` を `seat_cleared`（空けた席の番号と、使えない理由のキー）に変える案。プリセットを替えた時（今の `set_rules`）も空き席にそろえるか：問い Q9
+- 知らせの窓は、ホストだけでなく全員に出す（ほかの人も席の変化が見える）か：問い Q10（今の `model_reset` はホストだけ）
+
+## 4. 長さと持ち時間の移動（PLAN §2.2）
+
+### 4.1 長さ
+
+- 今：長さはルールの外の欄（`GAME_FORMS`、`start.config.length`、`RoomForm.length`、mj-wasm の `Length` は `single`・`hanchan` だけ）
+- 案：長さは詳細設定の 1 項目 `table.length` にし、`GAME_FORMS` の表をやめる。基本ごとの出す長さは出し方の表の `values` で決める：
+  - 天鳳三麻：`single`・`tonpuu`・`hanchan`（**東風戦は今の対戦にない**。mj-wasm の `Length` と TS の `GameLength` に `tonpuu` を足す。エンジン〔mj-core〕は `GameLength::Tonpuu` を持つ：RULES_CATALOG の `table.length`）
+  - 天鳳四麻：今は半荘だけ（オーナー 2026-12-26）。詳細設定で 1 局戦・東風戦を出すか：問い Q11
+  - フィーバー三麻：1 局戦だけ（変えられない）
+- 1 人の対局の「対局の長さ」の欄（今の `#length`、GAME_UI §10.5）は、詳細設定の中へ移すか、基本設定の窓に残して詳細設定と同じ値を見せるか：問い Q12
+- モデルは長さを含めて値で比べる（§3）ので、`tonpuu` を選べば今のモデルは全部外れる（RuleBot だけ）
+
+### 4.2 持ち時間
+
+- 今：PC ごとの設定（設定の窓の「対局」）で、`start.config.time` で上書き（`game.rs` 315〜323 行、D-168）。フィーバー三麻にも効く
+- 案：`time.*` は詳細設定の項目。`start.config.time` はなくし、ルールの値（§2.3 の `edits`）に入れる。D-168 の「ルールのキー」とそのまま合う
+- **フィーバー三麻は持ち時間も変えられない**（PLAN §2.1）：今は PC の設定でフィーバーの持ち時間も変えられるので、これは**今の動きの変更**。設定の窓の「対局」の行は、天鳳の基本で使う「次の対局の持ち時間の初めの値」として残すか、なくすか：問い Q13
+- AI は持ち時間を守らなくてよい（PLAN §2.2。今も AI の席には時計がない：GAME_UI §9.16）
+
+### 4.3 GAME_PROTOCOL の版を上げる所（重なる所。直さずに案だけ）
+
+| 所 | 今 | 案 |
+|---|---|---|
+| §2 対局の形 | `start.config.rules`（名前）・`length`・`time` | `start.config.rules` は `"tenhou-sanma"`（今のまま）か `{base, edits}`。`length`・`time` は `edits` の中へ（古い形の `length`・`time` も読む：移る間） |
+| §2 `check_models` | `length`・`rules`（名前） | `rules`（名前か `{base, edits}`）。返事の `time` は要らなくなる |
+| §5.9 `set_rules` | `{rules, length, time}` | `{base, edits}`（全部の値）。サーバーは `rules_full` と `validate` で確かめる（PLAN §6）。返事として、直した項目（`fixed`）を全員に |
+| §5.9 `created`・`joined`・`resumed`・`started` の `rules`・`length`・`time` | 名前と 2 つの欄 | `{base, edits}` と、まとめた値（画面が見るだけの人に全部の値を出すため） |
+| §5.9 `notice model_reset` | ホストだけ、RuleBot に戻した | `seat_cleared`（§3） |
+| `ONLINE_PROTOCOL` | 23 | 24（`online.ts` 8 行） |
+| 版 | 第28版 | 第29版 |
+
+## 5. 文字列（PLAN §6）
+
+- 中身：`{v: 1, base: "tenhou-sanma-v1", edits: {"table.length": "hanchan", "points.starting": 30000, …}}`。`base` はプリセットの**凍結の版の名前**（`meta.id`。`tenhou-sanma-v1` など）で、プリセットが後で変わっても前の文字列が同じルールになる（PLAN §8.1）。`edits` はプリセットと違う値だけ（値で比べる）
+  - 凍結の版がない基本（`tenhou-yonma`）は、版の名前を付けた写し（`tenhou-yonma-v1`）を `rules/` に置く必要がある（フィーバーの持ち物：§11 の 3）
+- 形：上の JSON を UTF-8 にして deflate し、base64url にし、頭に `mjr1.` を付ける［案］。deflate は画面に `CompressionStream`（今のブラウザにある）、Node に `zlib`
+- 長さの目安（未実測、［推測］）：何も変えない時 30 字ほど、10 項目変えて 150〜250 字、段 2 の牌の設定が入ると数百〜千字
+- 壊れた文字列を取り込んだ時：何も変えずに、知らせの窓に理由を 1 つ出す（「文字列の頭が違います」「読めません（途中で切れているかもしれません）」「この版のルール（tenhou-sanma-v9）はありません」「次の項目の値が正しくありません：…」〔validate の言葉〕）。PLAN §5 の CSV と同じく、1 つでも間違いがあれば何も変えない
+- 知らないキー（新しい版で足した項目を、古い画面で読んだ）：断る［案］。理由：黙って捨てると別のルールで打つことになる
+
+## 6. 成績のタブと祝儀（PLAN §6・§7）
+
+### 6.1 成績のタブ
+
+- 今：`${rules}:${length}`（`hub.ts` 540 行）
+- 案：タブの鍵 ＝ 基本の名前 ＋ 「打ち方に効く項目と、祝儀など点数・成績に効く項目」の値の指紋（sha256 の頭）。**持ち時間（`time.*`）と `log_visibility.*` だけは鍵に入れない**（PLAN §6：持ち時間だけの違いは分けない）
+  - 祝儀の値は打ち方に効かない（`play = false`）が、成績の祝儀の欄が変わるので、鍵に入れる［案］：問い Q14
+- 表記：「4麻①」「4麻②」…（PLAN §6）。番号は部屋の中でそのルールを初めて打った順。基本の短い名前（「3麻」「4麻」）は表で持つ。今のタブの名前（天鳳三麻・1 局戦 など）との移り方：既にあるタブは今の名前のまま、新しいタブから番号［案］
+- 成績の行（`stats.jsonl`）に、そのルールの値の全部（`{base, edits}`）を残す。タブを開いた時に、そのルールの違いの一覧を出せるように
+
+### 6.2 祝儀の表示（PLAN §7）
+
+- 祝儀のあるルール（`chips.enabled = true`）だけ、結果の窓・対局の終わりの窓・通算成績に、祝儀の枚数と点数に直した値（`chips.values.point_value` × 枚数）を、点数とは別の欄で出す（LOG_FORMAT §4.5 のとおり、牌譜は枚数だけ）
+- 局の結果の窓：和了者の行に `chips.items` の内訳（一発・赤・裏・役満）、全員の行にその局の移動（`chips.deltas`）
+- 対局の終わり：`chips_total` と点数に直した値。成績の表に「祝儀」の列（祝儀のあるタブだけ）
+- これは `@mj/table-overlay`（配信の持ち物）の結果の窓の部品に欄を足すことになるか、対戦の側だけで足すか：問い Q15（共通の部品は対戦から直さない）
+
+## 7. RuleBot のテスト（PLAN §3.3）
+
+- 回し方：基本ごとに、変えられる項目の 1 つずつについて、値を全部（真偽値 2・列挙の全部・集合は 1 つずつと空と全部・数は最小・既定・最大）入れ、§2 の直しを当てて validate を通ったルールで、RuleBot だけの対局を回す。確かめ：落ちない・`check_full_log`（validate_full と replay_strict）を通る・同じ種で同じ牌譜
+- 数（カタログ全体で数えた上限）：真偽値 71 × 2 ＋ 列挙と集合の値 139 ＋ 数 59 × 3 ＝ **434 のルール**。天鳳の 2 つの基本の「変えられる」123 項目では、およそ 300 のルール × 2 基本 ＝ **600 ほど**［推測：項目ごとの値の数で数え直す］
+- 時間（未実測）：1 局戦 1 対局を 1 つの種で回すとして、RuleBot の 1 対局が Rust で数十 ms なら 600 × 数十 ms ＝ 数十秒［推測］。半荘にすると 8〜10 倍。**作る前に測る**（段 1 の最初の区切り：§8 の S1-a）
+- 置き場所：Rust の結合テスト（`crates/mj-wasm/tests/rules_edit_rulebot.rs`［案］。RuleBot は `crates/mj-bots`〔フィーバーの持ち物〕を使うだけ）。重ければ、普段は種 1 つ・nightly で種を増やす（nightly はフィーバーの持ち物：§11 の 4）
+- 値の組み合わせ（2 つ以上の項目を同時に変える）は全部は回せない。関係のある組（§2 の R16・R18・R21）だけ組で回す［案］
+
+## 8. 段 1 の区切り（push の単位）
+
+| 区切り | 中身 | テスト |
+|---|---|---|
+| S1-a | 出し方の表（§1）とずれのテスト、RuleBot の 1 対局の時間を測る | 表のテスト 6 本 |
+| S1-b | mj-wasm：`rules_full`・`rules_edit`（直し方と知らせの中身）・`model_check_rules` | 直し方の表の全部（R2・R16・R18・R20・R21・R22）、validate を通らない形を作らない |
+| S1-c | RuleBot の全部の値のテスト（§7） | 600 ほどのルール |
+| S1-d | 1 人の対局：詳細設定の窓（スクロールのまとまり）、長さ・持ち時間の移動、`start.config` の新しい形（GAME_PROTOCOL 第29版の 1 人の対局の分）、AI を RuleBot にする知らせ | Playwright（窓・直した項目の知らせ・AI が外れる・元に戻すと AI が戻せる・フィーバーには入口がない） |
+| S1-e | 文字列の書き出し・取り込み（§5） | 往復・壊れた文字列・知らないキー・古い版 |
+| S1-f | 友人戦：`set_rules` の新しい形、サーバーの validate、見るだけの画面、空き席にする（§3）、部屋のファイルに残す | サーバーの単体・Playwright（ホストだけが変えられる・全員にすぐ出る） |
+| S1-g | 対局中のルールの画面（PLAN §2.4。段 1 では項目の一覧。牌の効果は段 3） | Playwright |
+| S1-h | 成績のタブ（§6.1）と祝儀の表示（§6.2） | サーバーの単体・Playwright・写し |
+
+- S1-d と S1-f は GAME_PROTOCOL を変える（重なる所）。直す前に報告し、ほかのセッションが読む文書なので、ためずに push する
+- 写しのテスト（`@game-shot`）は、窓を足す区切りごとに写しを足す
+
+## 9. DECISIONS の案（重なる所。直さずに案だけ）
+
+載せる案。文：
+
+> **D-175：対戦のルールの詳細設定（2026-12-28、オーナー）**。対戦では基本のルール（天鳳三麻〔凍結の `tenhou-sanma-v1`〕・天鳳四麻・フィーバー三麻）を選び、天鳳の 2 つは詳細設定で項目を変えられる（フィーバー三麻は持ち時間も含めて変えない）。項目の出し方は 1 つの表のファイルで持ち、`CATALOG` とずれたらテストで落とす。項目どうしの関係は `Rules::validate` にあるもの（エンジンが本当にできないこと）だけで、1 つを変えるとつられて変わる項目を自動で直して知らせる。学習したモデルは、打ち方に効く項目が値で 1 つでも違えば使わない（友人戦は空き席、1 人の対局は RuleBot）。詳細設定の牌譜は学習に使わない。要件は `docs/spec/CUSTOM_RULES_PLAN.md`、作り方は `docs/spec/GAME_RULES_EDIT.md`
+
+- 番号は今の最後（D-174）の次［推測：DECISIONS の中の番号を数えた］
+
+## 10. 問い（オーナーに決めてもらうこと）
+
+| 番号 | 問い | 案 |
+|---|---|---|
+| Q1 | 出し方の表の置き場所：`rules/edit/table.toml`（フィーバーの持ち物の下）か、`web/packages/engine/`（対戦） | `rules/edit/`（プリセットと並ぶ）。持ち物を対戦にする |
+| Q2 | 表は「固定・出さない」を書くか、「変えられる」を書くか | 「変えられる」を書く（書き漏れは出さない側に倒れる） |
+| Q3 | カタログに項目を足したセッションが、同じコミットで表に 1 行足してよいか（CLAUDE.md・DEV_SETUP の決まり） | よい（D-159・LOG_FORMAT の一覧と同じ形） |
+| Q4 | `yaku.extra_yakuman` の値・`riichi.auto_win_after_riichi`・`yakuman.kokushi_ron_on_ankan`（暗槓への国士のロン。今は「出さない」に入れた）は、フィーバー由来か、一般の決まりか（天鳳の基本で出すか） | フィーバーに聞く。分かるまで出さない |
+| Q5 | 効かない項目（北抜きなしの時の `kita.*`、祝儀なしの時の `chips.values.*`）を隠すか、薄く出すか | 薄く出す（押せない。「北抜きなしでは使いません」） |
+| Q6 | `tiles.manzu` を段 1 で固定にするか（段 2 の枚数の設定で表す） | 固定 |
+| Q7 | 北抜きで `kita.tiles` を空にした時：プリセットに戻すか、北抜きを切るか | 部品が空にさせない（最後の 1 つは外せない） |
+| Q8 | 直し方の表と validate の関係の足し忘れを、どう落とすか（validate の言葉で突き合わせるか、mj-core に関係の番号を足すか） | mj-core に関係の番号（§11 の 2） |
+| Q9 | 友人戦でプリセットを替えた時も、使えないモデルの席を空き席にするか（今は RuleBot） | 空き席にそろえる |
+| Q10 | AI を外した知らせを全員に出すか、ホストだけか | 全員（見るだけの人も席の変化が分かる） |
+| Q11 | 天鳳四麻で、1 局戦・東風戦を出すか（今は半荘だけ） | 詳細設定では出す（RuleBot だけ） |
+| Q12 | 1 人の対局の「対局の長さ」の欄を、基本設定の窓に残すか | 残して、詳細設定の `table.length` と同じ値を見せる |
+| Q13 | 設定の窓の「対局」の持ち時間（PC ごと）を残すか | なくす（持ち時間はルールの値。文字列で持ち運ぶ） |
+| Q14 | 成績のタブの鍵に、祝儀の値を入れるか | 入れる |
+| Q15 | 祝儀の欄を結果の窓に足すのは、共通の部品（`@mj/table-overlay`、配信）への依頼か、対戦の側だけか | 配信に依頼として書く |
+| Q16 | 1 人の対局の詳細設定を PC に覚えるか（PLAN §6 は「名前を付けて保存する一覧は作らない」） | 最後に使ったものを 1 つだけ覚える（今の相手・長さと同じ） |
+
+## 11. 段 2（フィーバー）に頼みたいこと
+
+1. validate の人数の関係（R3：3 人の `standard` 払い、R4：4 人の `terminals_only`、R15：4 人の北抜き）が、エンジンが本当にできないことか、今までの習いかを確かめてほしい（PLAN §3.2）
+2. `RulesError::Invalid` に、関係ごとの番号（キーの組）を付けてほしい（直し方の表との突き合わせのため。Q8）
+3. 文字列の `base` に使う凍結の版：`tenhou-yonma-v1` のような版の名前の付いた写しを `rules/` に（今は `tenhou-sanma-v1` と `mjsoul-sanma-v1` だけ）
+4. RuleBot の全部の値のテストを nightly で種を増やして回すなら、nightly（`.github/workflows/`）に組を足してほしい
+5. 新しいアリス（PLAN §4.4）は、天鳳の山の形（`dead_wall_constant`）と fu_han で通るようにしてほしい（今の validate 1323〜1328 行が求める `fixed_rinshan`・han_linear を外した新しいキー）
+6. 段 2 で牌の項目（`tiles.*`・赤 7・虹 7・白ポッチ）が牌の設定の形にまとまる時、出し方の表のキーも変わる。カタログのキーを消す・名前を変えるなら、表のテスト（§1.2）が落ちるので、同じコミットで表を直すか、対戦に知らせてほしい
+
+## 12. PLAN と今のコードの違い（PLAN は直さずに、オーナーへの報告）
+
+1. **PLAN §2.5・§4.4「アリス系は天鳳の基本の上でも設定できる」**：今のアリス（`alice.*`）は validate が `fixed_rinshan` と han_linear を求めるので、天鳳の基本の上では通らない（`rules.rs` 1323〜1328 行）。PLAN §4.4 は山の形（`fixed_rinshan`）だけを書いていて、点数の方式（han_linear）は書いていない。新しいアリスは段 2 の新しいキーなので、段 1 では出さない案（§1.4）
+2. **PLAN §2.3「友人戦は空き席」**：今の決まり（GAME_UI §10.2.21 の Q5、GAME_PROTOCOL 287 行）は RuleBot に戻す。PLAN の方が新しいので空き席にする案（§3、Q9）
+3. **PLAN §2.1「フィーバー三麻は持ち時間も変えられない」**：今はフィーバーにも PC の持ち時間の設定が効く（GAME_UI §9.16）。動きが変わる（§4.2、Q13）
+4. **PLAN §2.2「長さ（1 局戦・東風戦・半荘）」**：東風戦は今の対戦にない（mj-wasm の `Length`・TS の `GameLength` は `single`・`hanchan` だけ）。エンジン（mj-core）は持つので、mj-wasm と TS に足す（対戦の持ち物）
+5. PLAN §2.1 の天鳳三麻のプリセット `rules/tenhou-sanma-v1.toml`、§3.1 の `CATALOG` の 176 項目、§7 の LOG_FORMAT 155 行の `ADDED_KEYS`、§2.3 の `Item::play`・GAME_PROTOCOL §6.2 の `model_check`、§4.1 の `web/packages/render-2d/assets/tiles/colors/` は、今のコードと合っていた
