@@ -28,13 +28,14 @@ PYTEST_TIMES = ROOT / ".github/pytest-times.json"
 # perf は重さのテストなので一人で回す。--no-deps がないと、依存の project（ほかの全部）が先に回る（web/apps/stream/playwright.project.ts）
 PLAYWRIGHT = {
     # 対戦の写し（@game-shot の印のテスト）は 1 つの組に（対戦の案、オーナー 2026-12-27）。pc-1・pc-2 からは外す（playwright-check の
-    # 「どのテストもちょうど 1 つの組」のため）。印のテストがまだ 0 本でも組が通るよう --pass-with-no-tests（ないと「No tests found」で落ちる）
+    # 「どのテストもちょうど 1 つの組」のため）。印のテスト（web/apps/replay/tests/game-shots.spec.ts、45e7ef13）が main に入ったので
+    # --pass-with-no-tests は外した（オーナー 2026-12-27）。印の書き間違いなどで 0 本になると、組も playwright-check も落ちる
     "pc-1": ["--project", "pc", "--shard=1/2", "--grep-invert", "@game-shot"],
     "pc-2": ["--project", "pc", "--shard=2/2", "--grep-invert", "@game-shot"],
     "phone-stream-720": ["--project", "phone", "--project", "stream-720"],
     "stream": ["--project", "stream", "--project", "stream-light"],  # stream-light（autolight.spec）は stream の後に一人で（オーナー 2026-12-23）
     "perf": ["--project", "stream-perf", "--no-deps"],
-    "game-shots": ["--project", "pc", "--grep", "@game-shot", "--pass-with-no-tests"],
+    "game-shots": ["--project", "pc", "--grep", "@game-shot"],
 }
 PYTEST_GROUPS = 3
 
@@ -91,9 +92,13 @@ def check():
           f"({', '.join(f'{t:.0f}s' for t in total)}), not in the record: {new or 'none'}; playwright {len(PLAYWRIGHT)} groups")
 
 
-def playwright_list(args):
+def playwright_list(args, name="（全部）"):
     npx = "npx.cmd" if sys.platform == "win32" else "npx"
     r = subprocess.run([npx, "playwright", "test", "--list", *args], cwd=REPLAY, capture_output=True, text=True, encoding="utf-8")
+    # どの組もテストが 1 本以上（0 本の組は、印や project の名前の書き間違いで黙って何も回さない。オーナー 2026-12-27）。
+    # --pass-with-no-tests がないと 0 本で「No tests found」・終了コード 1、あると「Total: 0 tests」・0（Playwright 1.65.1）。どちらも落とす
+    if "No tests found" in r.stdout + r.stderr or re.search(r"^Total: 0 tests", r.stdout, re.M):
+        die(f"組 {name} のテストが 0 本です（playwright test --list {' '.join(args)}）。印・project の名前が合っているか見てください")
     if r.returncode:
         die(f"playwright test --list {' '.join(args)}：{r.stdout[-2000:]}{r.stderr[-2000:]}")
     tests = [line.strip() for line in r.stdout.splitlines() if re.match(r"\s*\[[^\]]+\] › ", line)]
@@ -105,7 +110,7 @@ def playwright_list(args):
 
 def playwright_check():
     whole = playwright_list([])
-    parts = {name: playwright_list(args) for name, args in PLAYWRIGHT.items()}
+    parts = {name: playwright_list(args, name) for name, args in PLAYWRIGHT.items()}
     got = sum(parts.values(), Counter())
     if got != whole:
         die(f"どの組にも入らない：{list((whole - got))[:5]}、重なって入る：{list((got - whole))[:5]}")
