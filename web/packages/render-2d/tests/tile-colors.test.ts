@@ -11,7 +11,7 @@ import { FLUFFY_URLS } from "../src/tiles-fluffy";
 const here = dirname(fileURLToPath(import.meta.url));
 const tiles = join(here, "..", "assets", "tiles");
 const colors = join(tiles, "colors");
-const index = JSON.parse(readFileSync(join(colors, "index.json"), "utf8")) as { haku: string; tiles: Record<string, Record<string, string>> };
+const index = JSON.parse(readFileSync(join(colors, "index.json"), "utf8")) as { set: string; tiles: Record<string, Record<string, string>> };
 const KINDS = [...["Man", "Pin", "Sou"].flatMap((s) => [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `${s}${n}`)), "Ton", "Nan", "Shaa", "Pei", "Haku", "Hatsu", "Chun"];
 const COLORS = ["red", "silver", "gold", "rainbow"];
 const sha = (p: string) => createHash("sha256").update(readFileSync(join(tiles, p))).digest("hex");
@@ -40,7 +40,7 @@ describe("coloured tiles prepared ahead (red, silver, gold, rainbow)", () => {
     expect(names).toHaveLength(135);
     expect(names).not.toContain("Chun-red");
     for (const k of KINDS) expect(Object.keys(index.tiles[k]!), k).toEqual(k === "Chun" ? ["silver", "gold", "rainbow"] : COLORS);
-    expect(["A", "B", "C"]).toContain(index.haku);
+    expect(index.set).toBe("fluffy");
   });
 
   it("uses the present red 5, red 7 and rainbow 7 as they are, and does not change a byte of them or of the fever tiles", () => {
@@ -54,7 +54,7 @@ describe("coloured tiles prepared ahead (red, silver, gold, rainbow)", () => {
   it("keeps in the folder exactly the 126 made tiles, each listed in SOURCE.md and made by the script from its FluffyStuff picture", () => {
     const made = KINDS.flatMap((k) => Object.values(index.tiles[k]!)).filter((p) => p.startsWith("colors/")).map((p) => p.slice(7));
     expect(made).toHaveLength(126);
-    expect(readdirSync(colors).sort()).toEqual([...made, "LICENSE.md", "SOURCE.md", "index.json"].sort());
+    expect(readdirSync(colors).sort()).toEqual([...made, "LICENSE.md", "README.md", "SOURCE.md", "index.json"].sort());
     const source = readFileSync(join(colors, "SOURCE.md"), "utf8");
     for (const f of made) {
       expect(source, f).toContain(`| \`${f}\` |`);
@@ -62,6 +62,9 @@ describe("coloured tiles prepared ahead (red, silver, gold, rainbow)", () => {
       const kind = f.split("-")[0]!;
       expect(svg, f).toContain(`の ${kind}.svg に手を加えたもの`);
       expect(svg, f).toContain("scripts/gen-color-tiles.mjs が作る。手で直さない");
+      // 白は二重の枠（オーナー 2026-12-27 に案 C と決めた）だけ。ほかの案のファイルは置かない
+      if (kind === "Haku") expect(svg, f).toContain("白の二重の枠を足し、");
+      expect(svg, f).not.toMatch(/白の案 [ABC]/);
       // 絵の本体に、色の部分の元の色は残らない（赤は #d71e1e に、ほかは消して型の上に塗る）。地の白は残る
       const left = bodyColors(svg);
       expect(left.filter((c) => BODY.includes(c)), f).toEqual([]);

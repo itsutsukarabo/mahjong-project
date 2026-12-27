@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" standalone="no"?>
-<!-- Haku-Red：FluffyStuff の riichi-mahjong-tiles（CC0 1.0）の Haku.svg に手を加えたもの（白の案 A の形を足し、色の部分を #d71e1e に置き換えた。scripts/gen-color-tiles.mjs が作る。手で直さない） -->
+<!-- Haku-Red：FluffyStuff の riichi-mahjong-tiles（CC0 1.0）の Haku.svg に手を加えたもの（白の二重の枠を足し、色の部分を #d71e1e に置き換えた。scripts/gen-color-tiles.mjs が作る。手で直さない） -->
 <svg xmlns:osb="http://www.openswatchbook.org/uri/2009/osb" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:svg="http://www.w3.org/2000/svg" xmlns="http://www.w3.org/2000/svg" xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" width="300" height="400" viewBox="0 0 300 400" id="svg2" version="1.1" inkscape:version="0.91 r13725" sodipodi:docname="Haku.svg" inkscape:export-filename="C:\Users\Fluffy\Documents\Projects\ExtraRiichi\Haku.png" inkscape:export-xdpi="180" inkscape:export-ydpi="180">
   <defs id="defs4">
     <inkscape:path-effect effect="skeletal" id="path-effect7963" is_visible="true" pattern="m -90.825902,-314.06958 23.03016,41.38503 13.798268,-41.38503 z" copytype="repeated_stretched" prop_scale="1" scale_y_rel="false" spacing="0" normal_offset="0" tang_offset="0" prop_units="false" vertical_pattern="false" fuse_tolerance="0" pattern-nodetypes="cccc"/>
@@ -45,4 +45,4 @@
     </rdf:RDF>
   </metadata>
   <g inkscape:label="Layer 1" inkscape:groupmode="layer" id="layer1" transform="translate(0,-652.36216)"/>
-<path d="M68,52H232A26,26 0 0 1 258,78V322A26,26 0 0 1 232,348H68A26,26 0 0 1 42,322V78A26,26 0 0 1 68,52ZM72,70H228A12,12 0 0 1 240,82V318A12,12 0 0 1 228,330H72A12,12 0 0 1 60,318V82A12,12 0 0 1 72,70Z" style="fill:#d71e1e;fill-rule:evenodd;stroke:none" id="mj-haku-mark"/></svg>
+<path d="M66,48H234A28,28 0 0 1 262,76V324A28,28 0 0 1 234,352H66A28,28 0 0 1 38,324V76A28,28 0 0 1 66,48ZM70,62H230A18,18 0 0 1 248,80V320A18,18 0 0 1 230,338H70A18,18 0 0 1 52,320V80A18,18 0 0 1 70,62ZM78,76H222A12,12 0 0 1 234,88V312A12,12 0 0 1 222,324H78A12,12 0 0 1 66,312V88A12,12 0 0 1 78,76ZM82,84H218A8,8 0 0 1 226,92V308A8,8 0 0 1 218,316H82A8,8 0 0 1 74,308V92A8,8 0 0 1 82,84Z" style="fill:#d71e1e;fill-rule:evenodd;stroke:none" id="mj-haku-mark"/></svg>

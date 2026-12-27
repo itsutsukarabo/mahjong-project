@@ -1,0 +1,28 @@
+{
+  "fluffy": {
+    "note": "FluffyStuff の riichi-mahjong-tiles（CC0 1.0）。tiles-fluffy（docs/spec/ASSETS.md）。1 つ目の絵の組（オーナー 2026-12-27）。道はこのファイルのフォルダから",
+    "credit": "FluffyStuff の riichi-mahjong-tiles（CC0 1.0）",
+    "root": "../../assets/tiles",
+    "src": "fluffy",
+    "out": "colors",
+    "file": "{kind}.svg",
+    "name": "{kind}-{Color}.svg",
+    "body": ["#000000", "#000037", "#004900", "#b93c3c", "#19328c", "#142896"],
+    "keep": ["#ffffff"],
+    "frame": ["Haku"],
+    "skip": ["Chun-Red"],
+    "reuse": {
+      "Man5-Red": "fluffy/Man5-Dora.svg",
+      "Pin5-Red": "fluffy/Pin5-Dora.svg",
+      "Sou5-Red": "fluffy/Sou5-Dora.svg",
+      "Man7-Red": "fever/Man7-Red.svg",
+      "Pin7-Red": "fever/Pin7-Red.svg",
+      "Sou7-Red": "fever/Sou7-Red.svg",
+      "Man7-Rainbow": "fever/Man7-Rainbow.svg",
+      "Pin7-Rainbow": "fever/Pin7-Rainbow.svg",
+      "Sou7-Rainbow": "fever/Sou7-Rainbow.svg"
+    },
+    "face": "fluffy/Front.svg",
+    "faceColor": "#f5f0eb"
+  }
+}
