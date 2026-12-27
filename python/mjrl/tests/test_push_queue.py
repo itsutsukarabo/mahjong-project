@@ -638,6 +638,27 @@ def test_two_worktrees_of_one_repo_push_and_realign_at_the_same_time(repos):
     assert repos.stashes(base) == ""
 
 
+def test_push_worktree_is_made_again_while_another_worktree_is_half_made(repos):
+    # ほかの作業の木が同時に作業フォルダを作っている途中（中身がまだ空の commondir）だと git worktree add が落ちる（2026-12-27 18:43）。
+    # その作りかけが消えるまで作り直し、push まで進む
+    a = repos.clone("a")
+    repos.commit(a, "fa")
+    half = a / ".git" / "worktrees" / "half"
+    half.mkdir(parents=True)
+    (half / "locked").write_text("initializing\n", encoding="utf-8")
+    (half / "gitdir").write_text((repos.tmp / "half" / ".git").as_posix() + "\n", encoding="utf-8")
+    (half / "commondir").write_text("", encoding="utf-8")
+    p = repos.start(a)
+    try:
+        until(lambda: "1 回目" in p.out.read_text(encoding="utf-8", errors="replace"), "first retry")
+        shutil.rmtree(half)
+        rc, out = repos.finish(p)
+    finally:
+        stop_all([p])
+    assert rc == 0 and "push 用の作業フォルダを作りました" in out, out
+    assert "failed to read" in out and "fa" in repos.files(), out
+
+
 def test_third_try_checks_while_holding_the_lock_and_always_gets_in(repos):
     # 検査の間に 2 回続けて main が進んでも、3 回目は鍵を持ったまま検査するので、後から来た push は待ち、必ず入る（オーナー 2026-12-16）
     a, b, c = repos.clone("a"), repos.clone("b"), repos.clone("c")

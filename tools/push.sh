@@ -620,7 +620,16 @@ wt_prepare() {
     say "push 用の作業フォルダを使います：$WT"
   else
     git worktree prune
-    run git worktree add -q --detach "$WT" HEAD || die "push 用の作業フォルダを作れません：$WT"
+    # 同じリポジトリのほかの作業の木が同時に作業フォルダを作っていると、その作りかけの記録（.git/worktrees/<名前>/ の中身がまだ空の
+    # commondir）を読んで add が落ちる（fatal: failed to read ...commondir。2026-12-27 18:43 の検査の test_two_worktrees_...）。
+    # 自分の作業フォルダがまだできていない時だけ、少し待って作り直す。できかけで残っていたら、自分が作ったと確かめられないので止まる
+    local try
+    for try in 1 2 3 4 5; do
+      run git worktree add -q --detach "$WT" HEAD && break
+      [ ! -e "$WT" ] && [ "$try" -lt 5 ] || die "push 用の作業フォルダを作れません：$WT"
+      say "push 用の作業フォルダを作れませんでした（${try} 回目。同じリポジトリのほかの作業の木が、同時に作業フォルダを作っているところかもしれません）。1 秒後にもう一度作ります"
+      sleep 1
+    done
     say "push 用の作業フォルダを作りました：$WT（次からも使います）"
   fi
 }
