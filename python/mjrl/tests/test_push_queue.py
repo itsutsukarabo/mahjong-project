@@ -65,6 +65,8 @@ class Repos:
         self.queue = tmp / "lock.queue"
         self.wt_root, self.free = tmp / "wt", tmp / "free_mb"
         self.free.write_text("100000", encoding="utf-8")
+        self.commit_mb = tmp / "commit_mb"  # OS のコミット済み（load.log の commit=。オーナー 2026-12-27）
+        self.commit_mb.write_text("50000", encoding="utf-8")
         # 検査の間の負荷の記録（案 D）：ふだんは数字をすぐ返す偽物（本物の PowerShell は 1 回 3 秒ほどかかる）。本物は 1 つのテストだけ
         self.load_sample = self.script("load_sample.sh", 'echo "cpu=42% top=x(1,5%,Normal)"')
         # pre-push フックの中から回ると GIT_DIR などが渡ってくる。残すと本物のリポジトリに触るので、必ず外す。
@@ -81,6 +83,7 @@ class Repos:
             "MJ_PUSH_WT_ROOT": self.wt_root.as_posix(),
             "MJ_PUSH_DISK_MIN_GB": "0",
             "MJ_PUSH_FREE_MB_FILE": self.free.as_posix(),
+            "MJ_PUSH_COMMIT_MB_FILE": self.commit_mb.as_posix(),
             "MJ_PUSH_LOAD_SAMPLE": self.load_sample.as_posix(),
             "MJ_PUSH_LOAD_POLL": "0.3",
             "CHECK_LOG": self.check_log.as_posix(),
@@ -943,7 +946,7 @@ def test_each_check_leaves_its_own_logs_and_only_old_ones_of_push_sh_are_removed
 
 
 # ---- 検査の間の負荷の記録（案 D、オーナー 2026-12-26。DEV_SETUP §6.1）
-LOAD_LINE = re.compile(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d cpu=(\d+%|\?) free=\d*MB top=.*")
+LOAD_LINE = re.compile(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d cpu=(\d+%|\?) free=\d*MB commit=(\d+|\?)MB top=.*")
 
 
 def pid_alive(pid):
@@ -1077,7 +1080,7 @@ def test_load_lines_are_written_during_the_check(repos):
     lines = log.read_text(encoding="utf-8").splitlines()
     assert len(lines) >= 2, lines
     for line in lines:
-        assert re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d cpu=42% free=100000MB top=x\(1,5%,Normal\)", line), line
+        assert re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d cpu=42% free=100000MB commit=50000MB top=x\(1,5%,Normal\)", line), line
     mark = (log.parent / "mj-push-log").read_text(encoding="utf-8")
     assert re.search(r"^load_pid=\d+ (load_id=load\.id|load_start=\d+)$", mark, re.M), mark
     if sys.platform == "win32":
@@ -1121,7 +1124,7 @@ def test_a_failed_check_reports_the_load(repos):
     rc, out = repos.finish(repos.start(a, CHECK_SECONDS="2", CHECK_FAIL="1"))
     assert rc == 1, out
     assert "検査の間の負荷（" in out and "終わりの前の 3 回：" in out and "CPU が一番高かった回：" in out, out
-    assert re.search(r"^    \d{4}-\d\d-\d\d \d\d:\d\d:\d\d cpu=42% free=100000MB top=x\(1,5%,Normal\)$", out, re.M), out
+    assert re.search(r"^    \d{4}-\d\d-\d\d \d\d:\d\d:\d\d cpu=42% free=100000MB commit=50000MB top=x\(1,5%,Normal\)$", out, re.M), out
     _last_line_is_the_end(out, 1)
 
 
@@ -1129,21 +1132,30 @@ def test_the_real_sampler_writes_a_line(repos):
     """置き換えない本物（Windows は PowerShell、Linux は /proc/stat と ps）。数字が取れても取れなくても、形のとおりの行が書かれる"""
     a = repos.clone("a")
     repos.commit(a, "fa")
-    rc, out = repos.finish(repos.start(a, CHECK_SECONDS="12", MJ_PUSH_LOAD_SAMPLE="", MJ_PUSH_LOAD_POLL="1"))
+    rc, out = repos.finish(repos.start(a, CHECK_SECONDS="12", MJ_PUSH_LOAD_SAMPLE="", MJ_PUSH_LOAD_POLL="1", MJ_PUSH_COMMIT_MB_FILE=""))
     assert rc == 0, out
     (log,) = repos.load_logs(a)
     lines = log.read_text(encoding="utf-8").splitlines()
     assert lines and all(LOAD_LINE.fullmatch(x) for x in lines), lines
     # 上から 5 つは「名前(PID,%,優先度,作業フォルダの名前)」。優先度・名前が読めなければ ?。空の欄はない（2026-12-26 に空の優先度が出た）
+    # その後に、作業セット（Linux は RSS）の大きい順に 5 つ「mem=名前(PID,GB,作業フォルダの名前)」と、本物の OS のコミット済み（オーナー 2026-12-27）
+    got = 0
     for x in lines:
+        assert re.search(r" commit=\d+MB ", x), x  # 本物の OS からは数が取れる
         top = x.split(" top=", 1)[1]
         if top.startswith("?"):
             continue
+        top, mem = top.split(" mem=", 1)
         assert TOP_LINE.fullmatch(top), x
+        assert mem == "?" or MEM_LINE.fullmatch(mem), x
+        got += mem != "?"
+    assert got, lines
 
 
 ENTRY = r".+?\(\d+,\d+%,[^,()]*[^,() ][^,()]*,[^,()\s]+\)"
 TOP_LINE = re.compile(rf"(?:{ENTRY}(?: {ENTRY})*)?")
+MEM_ENTRY = r".+?\(\d+,\d+\.\d\dGB,[^,()\s]+\)"
+MEM_LINE = re.compile(rf"{MEM_ENTRY}(?: {MEM_ENTRY}){{0,4}}")
 
 
 def load_funcs():
@@ -1175,6 +1187,27 @@ def stop_tree(p):
     else:
         p.kill()
     p.wait(30)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows の PowerShell の記録")
+def test_memory_top_and_commit_are_written_or_a_question_mark(tmp_path):
+    """メモリの上から 5 つ（作業セット）とコミット済み（オーナー 2026-12-27）。読めない時は ?（検査は止めない）"""
+    wf = fake_work(tmp_path)
+    # 作業フォルダの道を引数に持ち、200 MB ほど抱えるプロセス。上から 5 つに入らなくてもよいが、入ったら名前が付く
+    big = subprocess.Popen([sys.executable, "-c", "import time; b = bytearray(200 << 20); time.sleep(120)", str(wf / "sub" / "x.txt")])
+    try:
+        time.sleep(2)
+        out = run_ps(tmp_path, '"[" + (MemTop) + "][" + (Commit) + "]"')
+        mem, commit = re.fullmatch(r"\[(.*)\]\[(.*)\]", out).groups()
+        assert MEM_LINE.fullmatch(mem) and len(mem.split(") ")) == 5, out
+        sizes = [float(x) for x in re.findall(r",(\d+\.\d\d)GB,", mem)]
+        assert sizes == sorted(sizes, reverse=True) and sizes[0] > 0, out
+        assert re.fullmatch(r"\d+", commit) and int(commit) > 0, out
+        # 読めない時：Get-Process・Get-CimInstance が投げる形（関数は同じ名前のコマンドより先に呼ばれる）
+        out = run_ps(tmp_path, 'function Get-Process { throw "x" }; function Get-CimInstance { throw "x" }; "[" + (MemTop) + "][" + (Commit) + "]"')
+        assert out == "[?][?]", out
+    finally:
+        stop_tree(big)
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows の PowerShell の記録")

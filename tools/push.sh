@@ -247,6 +247,17 @@ free_mb_fast() {
   fi
 }
 
+# Linux：コミット済み（/proc/meminfo の Committed_AS、MB）。取れなければ ?（テストは MJ_PUSH_COMMIT_MB_FILE で置き換える）
+commit_mb_fast() {
+  local v=""
+  if [ -n "${MJ_PUSH_COMMIT_MB_FILE:-}" ]; then
+    v="$(cat "$MJ_PUSH_COMMIT_MB_FILE" 2>/dev/null)"
+  else
+    v="$(awk '/^Committed_AS:/ { print int($2 / 1024) }' /proc/meminfo 2>/dev/null)"
+  fi
+  echo "${v:-?}"
+}
+
 # 自分より後に始めた検査がほかにあるか。since のない枠（古い push.sh）は見張りをしないので、後とはみなさない
 newer_check() {
   local d t
@@ -273,7 +284,8 @@ new_logs() {
 }
 
 # ---- 検査の間の負荷の記録（案 D、オーナー 2026-12-26）。待ちは増やさない・検査は止めない（取れなくても「取れませんでした」と書くだけ）
-# 1 回 1 行：「日時 cpu=PC 全体の % free=空きメモリ MB top=2 秒の間に CPU を多く使った順に 5 つ〔名前(PID,1 コアを 100 とした %,優先度,作業フォルダの名前)〕」
+# 1 回 1 行：「日時 cpu=PC 全体の % free=空きメモリ MB commit=コミット済み MB top=2 秒の間に CPU を多く使った順に 5 つ〔名前(PID,1 コアを 100 とした %,優先度,作業フォルダの名前)〕
+#   mem=作業セットの大きい順に 5 つ〔名前(PID,GB,作業フォルダの名前)〕」（commit・mem はオーナー 2026-12-27。取れなければ ?）
 # 優先度・作業フォルダの名前が読めなければ ?（2026-12-26 の追い足し）。作業フォルダの名前は、コマンドの行と exe の道（なければ親、4 代まで）の
 # 中の道を上にたどって、.git のある一番近いフォルダの名前だけ（コマンドの行は記録に写さない）
 # Windows は PowerShell の 1 つのプロセスの中で繰り返す（bash で繰り返すと、止める合図が fork の途中に当たったとき、できかけの子が
@@ -330,6 +342,22 @@ function Free {
     return [math]::Round((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1KB)
   } catch { return "" }
 }
+# OS の「コミット済み」（MB）＝ TotalVirtualMemorySize − FreeVirtualMemory（どちらも KB）。取れなければ ?（オーナー 2026-12-27）
+function Commit {
+  try {
+    if ($env:MJ_PUSH_COMMIT_MB_FILE) { return ([string](Get-Content -Raw $env:MJ_PUSH_COMMIT_MB_FILE)).Trim() }
+    $o = Get-CimInstance Win32_OperatingSystem
+    return [math]::Round(($o.TotalVirtualMemorySize - $o.FreeVirtualMemory) / 1KB)
+  } catch { return "?" }
+}
+# 作業セット（WorkingSet64）の大きい順に 5 つ：「名前(PID,GB,作業フォルダの名前)」。取れなければ ?（オーナー 2026-12-27）
+function MemTop {
+  try {
+    $l = (Get-Process | Where-Object { $_.Id -ne 0 } | Sort-Object WorkingSet64 -Descending | Select-Object -First 5 | ForEach-Object { "{0}({1},{2:0.00}GB,{3})" -f $_.ProcessName, $_.Id, ($_.WorkingSet64 / 1GB), (Folder $_.Id) }) -join " "
+    if ($l) { return $l }
+  } catch {}
+  return "?"
+}
 function Sample {
   if ($env:MJ_LOAD_SAMPLE) {
     $o = (& $env:MJ_LOAD_BASH $env:MJ_LOAD_SAMPLE 2>$null) -join " "
@@ -350,7 +378,8 @@ function Sample {
   $script:procs = $null
   $script:gitc = @{}
   $top = ($rows | Sort-Object D -Descending | Select-Object -First 5 | ForEach-Object { "{0}({1},{2}%,{3},{4})" -f $_.N, $_.I, [math]::Round(100 * $_.D / 2), $_.P, (Folder $_.I) }) -join " "
-  return "cpu=$([math]::Round($cpu))% top=$top"
+  $mem = MemTop
+  return "cpu=$([math]::Round($cpu))% top=$top mem=$mem"
 }
 '
 PS_WATCH='$ErrorActionPreference = "Stop"
@@ -364,12 +393,12 @@ while ($true) {
   try {
     $s = [string](Sample)
     if ($s -notmatch "^cpu=\S+ top=") { throw $s }
-    $line = $s -replace "^(cpu=\S+) top=", "`$1 free=$(Free)MB top="
+    $line = $s -replace "^(cpu=\S+) top=", "`$1 free=$(Free)MB commit=$(Commit)MB top="
   } catch {
     $m = ([string]$_).Trim()
     if (-not $m) { $m = "出力なし" }
     if ($m.Length -gt 120) { $m = $m.Substring(0, 120) }
-    $line = "cpu=? free=$(Free)MB top=? 取れませんでした（$m）"
+    $line = "cpu=? free=$(Free)MB commit=$(Commit)MB top=? 取れませんでした（$m）"
   }
   try { [IO.File]::AppendAllText($env:MJ_LOAD_OUT, "$t $line`n", $enc) } catch {}
   Start-Sleep -Milliseconds ([int]([double]$env:MJ_LOAD_POLL * 1000))
@@ -403,7 +432,12 @@ load_sample() {
     while read -r pid comm pc ni; do
       top+="${top:+ }$comm($pid,${pc%%.*}%,nice $ni,$(work_folder "$pid"))"
     done < <(ps -eo pid=,comm=,pcpu=,ni= --sort=-pcpu 2>/dev/null | head -5)
-    echo "cpu=$((100 * busy / all))% top=$top"
+    # 作業セットの代わりに RSS（KB）の大きい順に 5 つ：「名前(PID,GB,作業フォルダの名前)」
+    local mem="" rss
+    while read -r pid comm rss; do
+      mem+="${mem:+ }$comm($pid,$(awk -v k="$rss" 'BEGIN { printf "%.2f", k / 1048576 }')GB,$(work_folder "$pid"))"
+    done < <(ps -eo pid=,comm=,rss= --sort=-rss 2>/dev/null | head -5)
+    echo "cpu=$((100 * busy / all))% top=$top mem=${mem:-?}"
   else
     return 1
   fi
@@ -413,9 +447,9 @@ load_watch() {
   local line
   while :; do
     if line="$(load_sample 2>/dev/null)" && [[ "$line" =~ ^cpu=[^\ ]+\ top= ]]; then
-      line="${line%% top=*} free=$(free_mb_fast)MB top=${line#* top=}"
+      line="${line%% top=*} free=$(free_mb_fast)MB commit=$(commit_mb_fast)MB top=${line#* top=}"
     else
-      line="cpu=? free=$(free_mb_fast)MB top=? 取れませんでした（$(printf '%s' "${line:-出力なし}" | tr '\n' ' ' | cut -c1-120)）"
+      line="cpu=? free=$(free_mb_fast)MB commit=$(commit_mb_fast)MB top=? 取れませんでした（$(printf '%s' "${line:-出力なし}" | tr '\n' ' ' | cut -c1-120)）"
     fi
     echo "$(date '+%F %T') $line" >>"$LOGS/$LOAD_FILE"
     sleep "$LOAD_POLL"
@@ -512,7 +546,7 @@ stop_load() {
 load_report() {
   local f="$LOGS/$LOAD_FILE"
   [ -s "$f" ] || { say "検査の間の負荷：記録がありません（$f）"; return 0; }
-  say "検査の間の負荷（$f、${LOAD_POLL} 秒ごと。CPU は PC 全体、top は 2 秒の間に CPU を多く使ったプロセス〔名前(PID,1 コアを 100 とした %,優先度)〕）："
+  say "検査の間の負荷（$f、${LOAD_POLL} 秒ごと。CPU は PC 全体、top は 2 秒の間に CPU を多く使ったプロセス〔名前(PID,1 コアを 100 とした %,優先度,作業フォルダの名前)〕、commit は OS のコミット済み、mem は作業セットの大きいプロセス〔名前(PID,GB,作業フォルダの名前)〕）："
   say "  終わりの前の 3 回："
   tail -n 3 "$f" | sed 's/^/    /'
   say "  CPU が一番高かった回："
