@@ -221,6 +221,7 @@ export const css = `
 .result[data-alice="flipping"] .result-hora:last-of-type .after-flip, .result[data-alice="flipping"] > .after-flip { visibility: hidden; }
 .result-brief { flex-wrap: wrap; gap: 0 10px; }
 .result-brief .result-linear { font-size: ${minFont("15px")}; }
+.result-brief .result-brief-points { font-size: ${minFont("15px")}; font-weight: 800; font-variant-numeric: tabular-nums; }
 .result-alice { display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; border: 1px solid #cfc8b5; border-radius: 6px; }
 .alice-head { display: flex; flex-wrap: wrap; gap: 2px 12px; align-items: baseline; }
 .alice-mode { font-size: ${minFont("13px")}; font-weight: 700; }

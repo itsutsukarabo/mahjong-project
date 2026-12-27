@@ -5,7 +5,7 @@ import { DORA_IDS, REASON_JA, WIND_JA, YAKU_JA, limitName, signed } from "./labe
 import { el, meldEl } from "./dom";
 import { ALICE_MODE_JA, type AliceCell, type FeverHora, aliceCells, aliceFalls, aliceStepText, hanLinearText, horasUpTo, readHora, showAlice } from "./fever-win";
 import { horaPayments } from "./payments";
-import { scoringNow } from "./table-kind";
+import { scoringNow, tableKindNow } from "./table-kind";
 import type { TileRenderer } from "./tiles";
 
 /**
@@ -135,7 +135,8 @@ function yakuEls(h: Hora, stage?: ResultStage): [HTMLElement, HTMLElement] {
     yaku.append(row);
   }
   const dora = el("div", "result-dora");
-  for (const id of DORA_IDS) {
+  // 抜きドラのない卓（天鳳四麻：kita.mode = "none"）では、抜きドラの行を出さない（table-model の tableKind の nukiDora）
+  for (const id of DORA_IDS.filter((x) => x !== "kita" || tableKindNow().nukiDora)) {
     const y = h.yaku.find((x) => x.id === id);
     const item = el("span", y ? "dora-item" : "dora-item dora-zero", `${YAKU_JA[id]} ${y?.han ?? 0}`);
     // 演出の窓：「裏ドラ N 翻」は表示牌を全部返してから明るくする（showStage が data-lit を替える）
@@ -269,6 +270,39 @@ function horaEl(view: TableView, h: Hora, tiles: TileRenderer, places: number, b
 }
 
 /**
+ * 符のあるルールの同時のロン（天鳳四麻など）：前の方の和了も全部並べ、窓に入りきらない時だけ、前の方の和了を 1 行（人・点）にする（S-1、オーナー 2026-12-27 の案 A）。
+ * 決めるのはルールの名前ではなく、窓に入りきるか（.result の max-height に対して、中身が高さ・幅からはみ出すか）。入りきる時は今のまま（DOM も同じ）。
+ * 符のないルール（フィーバー）の前の方の和了は、今までどおりいつも 1 行（linearHoraEl の brief。全部を 2 つ並べると配信の画面で切れるため）なので、ここでは触らない。
+ * 窓が画面に置かれて大きさが決まった時（ResizeObserver の最初の知らせ。描く前に届く）に 1 回だけ見る。ResizeObserver のない所（単体テスト）では何もしない
+ */
+function fitEarlierHoras(view: TableView, box: HTMLElement, horas: readonly Hora[]): void {
+  if (typeof ResizeObserver === "undefined") return;
+  const full = [...box.querySelectorAll<HTMLElement>(":scope > .result-hora")].slice(0, -1);
+  const pairs = full.flatMap((e, i) => (e.querySelector(".result-linear") ? [] : [[e, horas[i]!] as const]));
+  if (pairs.length === 0) return;
+  const ro = new ResizeObserver(() => {
+    if (!box.isConnected || box.clientHeight === 0) return;
+    ro.disconnect();
+    if (box.scrollHeight - box.clientHeight <= 1 && box.scrollWidth - box.clientWidth <= 1) return;
+    for (const [e, h] of pairs) e.replaceWith(briefHoraEl(view, h));
+  });
+  ro.observe(box);
+}
+
+/** 符のあるルールの和了の 1 行：和了した人・ロン（← 放銃した人）かツモ・満貫などの名前と点（点は牌譜の値） */
+function briefHoraEl(view: TableView, h: Hora): HTMLElement {
+  const box = el("section", "result-hora");
+  box.dataset.actor = String(h.actor);
+  box.dataset.brief = "fit";
+  const head = el("div", "result-head result-brief");
+  head.append(el("span", "result-who", seatName(view, h.actor)), el("span", "result-how", h.actor === h.target ? "ツモ" : `ロン ← ${seatName(view, h.target)}`));
+  const name = limitName(h);
+  head.append(el("span", "result-brief-points", `${name ? `${name} ` : ""}${h.points.toLocaleString("ja-JP")}点`));
+  box.append(head);
+  return box;
+}
+
+/**
  * 局の結果の窓。aliceShown は、最後の和了のアリスを何こま目まで見せるか（fever-win.ts。省けば全部。めくり終わるまで点は出さない）。
  * hora は、同時のロンの何人目の和了を全部出すか（0 から）：その和了までの窓を出す。前の和了は人と点の 1 行、後の和了は次の窓に残し、
  * 点の移動もその和了までの合計（1 人ずつ順に出す画面のため。2026-12-17 オーナー）。省けば全部の和了（最後の和了を全部出す）
@@ -286,6 +320,7 @@ export function resultEl(view: TableView, tiles: TileRenderer, onClose?: () => v
     const horas = horasUpTo(r.horas, hora);
     // 演出（stage・aliceAll）は、全部出す和了（最後）にだけ
     horas.forEach((h, i) => box.append(horaEl(view, h, tiles, places, i < horas.length - 1, i === horas.length - 1 ? more : {})));
+    fitEarlierHoras(view, box, horas);
     const total = new Array<number>(n).fill(0);
     for (const h of horas) h.deltas.forEach((d, i) => (total[i] = (total[i] ?? 0) + d));
     const last = horas[horas.length - 1]!;

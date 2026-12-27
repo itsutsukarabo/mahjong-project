@@ -1,0 +1,134 @@
+// 天鳳四麻の牌譜を配信の画面で流す（S-1、オーナー 2026-12-27）。牌譜は tests/logs/tenhou-yonma/ の 6 つ（RuleBot・混ぜた打ち手の半荘。西入・飛び・同時のロン・チー・大明槓）。
+// ・同時のロンの窓（rulebot-double-ron-21 の 3 局目、112 番目の出来事）：1280×720・1920×1080・2560×1440・決まった配置のどれでも窓に入りきる。
+//   入りきらない時だけ、前の方の和了を 1 行（人・点）にする（render-2d の result.ts の fitEarlierHoras。オーナーの案 A）
+// ・抜きドラのない卓（kita.mode = "none"）の和了の窓に「抜きドラ」の行が出ない（table-model の tableKind の nukiDora）。天鳳三麻・フィーバー三麻では今までどおり出る
+import { type ChildProcess, execSync, spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { expect, test } from "./fixture";
+import { testPort } from "./ports";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const app = join(here, "..");
+const repo = join(app, "..", "..", "..");
+const NL = String.fromCharCode(10);
+type Ev = Record<string, unknown> & { type: string; game_id: string; kyoku_idx: number; event_idx: number; actor: number; pai: string };
+const YONMA = ["rulebot-west-1", "rulebot-tobi-3", "rulebot-double-ron-21", "rulebot-hanchan-2", "mixed-chi-daiminkan-5", "mixed-west-chi-daiminkan-35"];
+const LOGS: Record<string, string> = {
+  ...Object.fromEntries(YONMA.map((n) => [n, join(here, "logs", "tenhou-yonma", `${n}.mjlog.jsonl`)])),
+  // 抜きドラのある卓：天鳳三麻（牌譜再生の見本）・フィーバー三麻（LOG_FORMAT の見本）
+  sanma: join(repo, "web", "apps", "replay", "public", "fixtures", "rulebot.mjlog.jsonl"),
+  fever: join(repo, "docs", "spec", "samples", "fever_full.jsonl"),
+};
+const NAMES = Object.keys(LOGS);
+const idOf = (name: string) => `u0000010/mjpy-1-${NAMES.indexOf(name) + 1}.fresh.sample`;
+const events = (name: string) => readFileSync(LOGS[name]!, "utf8").trim().split(NL).map((l) => JSON.parse(l) as Ev);
+const DOUBLE = { log: "rulebot-double-ron-21", kyoku: 3, event: 112 };
+
+let run = "";
+let dist = "";
+let server: ChildProcess | null = null;
+let base = "";
+
+test.beforeAll(async ({}, info) => {
+  dist = join(app, `dist-test-yonma-${info.workerIndex}`);
+  execSync(`pnpm exec vite build --outDir ${dist} --emptyOutDir`, { cwd: app, stdio: "ignore" });
+  run = mkdtempSync(join(tmpdir(), "mj-stream-yonma-"));
+  writeFileSync(join(run, "config.json"), JSON.stringify({ name: "s3" }));
+  writeFileSync(join(run, "stats.jsonl"), `${JSON.stringify({ update: 10, time: 1795860000, elapsed: 600, stage: "3", totals: { kyokus: 1000 }, play: { latest: { hora_rate: 0.2 } } })}${NL}`);
+  for (const name of NAMES) {
+    const p = join(run, "samples", idOf(name));
+    mkdirSync(dirname(p), { recursive: true });
+    const evs = events(name);
+    writeFileSync(`${p}.mjlog.jsonl`, `${evs.map((e) => JSON.stringify(e)).join(NL)}${NL}`);
+    // 配信は注釈のある牌譜だけを流す。最初の打牌に 1 行付ける
+    const cut = evs.find((e) => e.type === "dahai")!;
+    const act = `dahai:${cut.pai}`;
+    writeFileSync(`${p}.annot.jsonl`, JSON.stringify({ game_id: cut.game_id, kyoku_idx: cut.kyoku_idx, event_idx: cut.event_idx - 1, seat: cut.actor, decision: act, choices: [act], policy: [[act, 1]], model: "s3@u10" }) + NL);
+  }
+  const port = testPort(7600, info.workerIndex);
+  base = `http://127.0.0.1:${port}`;
+  server = spawn(process.execPath, [join(app, "server", "main.ts"), "--gen", "none", "--run", run, "--port", String(port), "--poll", "150", "--dist", dist], { stdio: ["ignore", "pipe", "pipe"] });
+  await new Promise<void>((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error("server did not start")), 20_000);
+    server!.stdout!.on("data", (b: Buffer) => {
+      if (String(b).includes("stream: http")) {
+        clearTimeout(t);
+        resolve();
+      }
+    });
+    server!.on("exit", (c) => reject(new Error(`server exited ${c}`)));
+  });
+});
+
+test.afterAll(() => {
+  server?.kill();
+  if (run) rmSync(run, { recursive: true, force: true });
+  if (dist) rmSync(dist, { recursive: true, force: true });
+});
+
+const open = async (page: import("@playwright/test").Page, w: number, h: number, layout = "") => {
+  await page.setViewportSize({ width: w, height: h });
+  await page.goto(`${base}/?bgm=0&se=0&speed=2000&hold=100000&anim=0&credits=0${layout}`);
+  await expect.poll(() => page.evaluate(() => window.__stream.current()), { timeout: 30_000 }).not.toBeNull();
+};
+const pick = async (page: import("@playwright/test").Page, name: string) => {
+  await page.evaluate((id) => window.__stream.pick(id), idOf(name));
+  await expect.poll(() => page.evaluate(() => window.__stream.current())).toBe(idOf(name));
+};
+
+for (const [w, h, layout] of [[1280, 720, ""], [1920, 1080, ""], [2560, 1440, ""], [1920, 1080, "&layout=fixed"]] as const)
+  test(`two wins at once in tenhou yonma fit in the window at ${w}×${h}${layout ? " (fixed layout)" : ""}`, async ({ page }, info) => {
+    test.skip(info.project.name !== "stream", "大きさはこのテストの中で変える");
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(String(e)));
+    await open(page, w, h, layout);
+    await pick(page, DOUBLE.log);
+    await page.evaluate(({ n, k }) => window.__stream.stepTo(n, k), { n: DOUBLE.event, k: DOUBLE.kyoku });
+    const win = page.locator("[data-part=result]");
+    await expect(win.locator(".result-hora")).toHaveCount(2);
+    // 後の和了（112）は全部、前の和了（111）は入りきれば全部、入りきらなければ 1 行
+    await expect(win.locator(".result-hora").last()).toHaveAttribute("data-actor", "0");
+    await expect(win.locator(".result-hora").last().locator(".result-points")).toHaveText("1,500点");
+    const got = await win.evaluate((r) => {
+      const b = r.getBoundingClientRect();
+      const first = r.querySelector(".result-hora")!;
+      return { over: [r.scrollWidth - r.clientWidth, r.scrollHeight - r.clientHeight], screen: b.top >= 0 && b.left >= 0 && b.bottom <= innerHeight && b.right <= innerWidth, brief: first.getAttribute("data-brief"), firstText: first.textContent };
+    });
+    expect(got.over.every((x) => x <= 1), JSON.stringify(got)).toBe(true);
+    expect(got.screen, JSON.stringify(got)).toBe(true);
+    // 1280×720 は前の和了も全部並べると 49px はみ出した（2026-12-27 の S-1）ので、1 行になる
+    if (w === 1280) {
+      expect(got.brief).toBe("fit");
+      expect(got.firstText).toContain("2,600点");
+      expect(got.firstText).toContain("ロン ←");
+    }
+    expect(errors).toEqual([]);
+  });
+
+test("no 抜きドラ row in the win windows of tenhou yonma, which has no north; tenhou sanma and fever sanma keep it", async ({ page }, info) => {
+  test.skip(info.project.name !== "stream", "大きさはこのテストの中で変える");
+  test.setTimeout(240_000);
+  await open(page, 1920, 1080);
+  const rows: Record<string, string[][]> = {};
+  for (const name of NAMES) {
+    await pick(page, name);
+    const wins = events(name).filter((e) => e.type === "hora");
+    expect(wins.length, name).toBeGreaterThan(0);
+    rows[name] = [];
+    for (const e of name === "sanma" || name === "fever" ? wins.slice(0, 2) : wins) {
+      await page.evaluate(({ n, k }) => window.__stream.stepTo(n, k), { n: e.event_idx, k: e.kyoku_idx });
+      await expect(page.locator("[data-part=result] .result-hora").first()).toBeVisible();
+      rows[name].push(await page.locator("[data-part=result] .result-hora:last-of-type .dora-item").allTextContents());
+    }
+  }
+  for (const name of YONMA) {
+    expect(rows[name]!.length, name).toBeGreaterThan(3);
+    for (const r of rows[name]!) {
+      expect(r.map((x) => x.split(" ")[0]), name).toEqual(["ドラ", "赤ドラ", "裏ドラ"]);
+    }
+  }
+  for (const name of ["sanma", "fever"]) for (const r of rows[name]!) expect(r.map((x) => x.split(" ")[0]), name).toEqual(["ドラ", "赤ドラ", "裏ドラ", "抜きドラ"]);
+});
