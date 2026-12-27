@@ -4,7 +4,7 @@
 // - 比べ方：配信の写しと同じく ubuntu の CI でだけ（手元の Windows は字の描き方が違う）。許す幅は playwright.config.ts の maxDiffPixelRatio
 //   （0.002）。写しの PNG がまだない間は比べを飛ばす（撮り直しの CI の UPDATE_SNAPSHOTS の時は撮る）
 // - 毎回同じ絵に：ページの時刻は止める（page.clock.setFixedTime：覚えた部屋の時刻・牌譜の番号。動きの時計は止めない）、版の字（#version、
-//   commit ごとに変わる）は隠す（mask）、種と席は URL、持ち時間はなし（time=none：持ち時間の帯を出さない）、待ちと動きは 0（botdelay=0・anim=0・winanim=0）、
+//   commit ごとに変わる）は決まった字に置き換えてから隠す（mask。帯の幅も変わらない）、種と席は URL、持ち時間はなし（time=none：持ち時間の帯を出さない）、待ちと動きは 0（botdelay=0・anim=0・winanim=0）、
 //   種の字は隠す（hideseed=1）。相手を選ぶ窓はモデルの一覧の確かめが終わる（「始める」が押せる）まで待つ。友人戦の窓はテストがサーバーの役（fake-room.ts）
 // - 手元で同じ絵になるかを確かめる時：MJ_SHOT_DIR にフォルダを渡すと、比べの代わりに PNG をそこへ書く（2 回回してバイトで比べる）
 // テストの名前には「screenshot」と印 @game-shot（CI の組 game-shots が --grep で拾う。web-snapshots.yml の -g screenshot でも撮れる）
@@ -26,6 +26,10 @@ const compare = (info: TestInfo, name: string): boolean => process.platform === 
 
 /** 写しを比べる（手元で MJ_SHOT_DIR があれば、比べずに PNG を書く） */
 async function shoot(page: Page, info: TestInfo, name: string): Promise<void> {
+  // 版の字は commit ごとに中身も幅も変わる（CI は浅い取り出しなので、どの commit でも HEAD の番号になる）。隠す帯の幅が字の幅で
+  // 変わらないよう、撮る前に決まった字（同じ形・同じ桁）に置き換えてから隠す（2026-12-27：帯の右の端の 2 画素の列が commit ごとに違った）。
+  // 版の字そのものの確かめは game-menu.spec.ts
+  await page.locator("#version").evaluate((e) => (e.textContent = "画面 0000000・エンジン 0000000"));
   const mask: Locator[] = [page.locator("#version")];
   const dir = process.env.MJ_SHOT_DIR;
   if (dir) {
