@@ -32,6 +32,7 @@
 - 手の加え方：元の `Man7`・`Pin7`・`Sou7`・`Haku` の SVG から `web/packages/render-2d/scripts/gen-fever-tiles.mjs` が作る（手で直さない）。赤 7 は元の赤 5 と同じ色の置き換え（色の部分を `#d71e1e`）、虹 7 は色の部分を型にして虹の流れ（左上 → 右下）で塗る、白ポッチは白の真ん中に金の小さな丸、フィ萬・バ萬は 7 萬の数字「七」を字「フィ」「バ」（黒）に替える。ファイルごとの表は置き場の `SOURCE.md`
 - 牌の表記 → 絵：`web/packages/render-2d/src/tile-faces.ts` の `tileFace`（1 か所。2D の一枚絵と 3D の面が同じ表を引く）。フィーバーの牌の表記は `web/packages/table-model/src/tile-notation.ts` の `FEVER_NOTATION`（LOG_FORMAT §3 の v0.7：フィ萬 `Fm`・バ萬 `Bm`・虹 7 `7mn`）
 - 置き場：`web/packages/render-2d/assets/tiles/fever/`（`LICENSE.md`・`SOURCE.md`）。REPLAY_UI §7
+- **前もって用意した赤・銀・金・虹の牌（2026-12-27 オーナー。まだどの画面でも使わない：`tileFace`・`FEVER_NOTATION`・一枚絵につないでいないので、画面の表記にも出ない）**：全部の種類の牌（萬・筒・索 1〜9、東南西北白發中の 34 種）× 赤・銀・金・虹 − 中の赤 ＝ 135 枚。元は tiles-fluffy の SVG だけ（CC0 1.0。字体などほかの素材は使っていない）。`web/packages/render-2d/scripts/gen-color-tiles.mjs` が作る（手で直さない）。赤は色の部分を `#d71e1e`（今の赤 5・赤 7 と同じ置き換え）、虹は今の虹 7 と同じ流れ（左上 → 右下）、銀・金は同じ型に金属の明るさの流れ（配信が決めた色の値は置き場の `SOURCE.md`）、白は色の部分がないので枠などの形を足してから同じ塗り方（3 つの案からオーナーが決める。仮は案 A）。今の赤 5（tiles-fluffy の `*5-Dora`）・赤 7・虹 7 の 9 枚は作らずにそのまま使い（1 バイトも変えない）、残りの 126 枚を `web/packages/render-2d/assets/tiles/colors/` に置く（`LICENSE.md`・`SOURCE.md`〔ファイルごとの表〕・`index.json`〔元の絵 → 色 → ファイル〕）。画面で使うときは、この節の表記の文と使い道を直す
 - 表記の文：フィーバーの牌の絵：riichi-mahjong-tiles に手を加えたもの（フィ・バの字：Noto Serif JP）（FluffyStuff・Adobe、CC0 1.0・SIL Open Font License 1.1）
 - 分けた表記の文（配信の画面。1 つでは欄に入らず切れるので、2 つに分けて出す。`parts`、STREAM_UI §3.12）：「フィーバーの牌の絵：riichi-mahjong-tiles に手を加えたもの（FluffyStuff、CC0 1.0）」「フィーバーの牌のフィ・バの字：Noto Serif JP（Adobe、SIL Open Font License 1.1）」
 

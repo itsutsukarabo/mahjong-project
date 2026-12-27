@@ -1,0 +1,208 @@
+{
+  "haku": "A",
+  "tiles": {
+    "Man1": {
+      "red": "colors/Man1-Red.svg",
+      "silver": "colors/Man1-Silver.svg",
+      "gold": "colors/Man1-Gold.svg",
+      "rainbow": "colors/Man1-Rainbow.svg"
+    },
+    "Man2": {
+      "red": "colors/Man2-Red.svg",
+      "silver": "colors/Man2-Silver.svg",
+      "gold": "colors/Man2-Gold.svg",
+      "rainbow": "colors/Man2-Rainbow.svg"
+    },
+    "Man3": {
+      "red": "colors/Man3-Red.svg",
+      "silver": "colors/Man3-Silver.svg",
+      "gold": "colors/Man3-Gold.svg",
+      "rainbow": "colors/Man3-Rainbow.svg"
+    },
+    "Man4": {
+      "red": "colors/Man4-Red.svg",
+      "silver": "colors/Man4-Silver.svg",
+      "gold": "colors/Man4-Gold.svg",
+      "rainbow": "colors/Man4-Rainbow.svg"
+    },
+    "Man5": {
+      "red": "fluffy/Man5-Dora.svg",
+      "silver": "colors/Man5-Silver.svg",
+      "gold": "colors/Man5-Gold.svg",
+      "rainbow": "colors/Man5-Rainbow.svg"
+    },
+    "Man6": {
+      "red": "colors/Man6-Red.svg",
+      "silver": "colors/Man6-Silver.svg",
+      "gold": "colors/Man6-Gold.svg",
+      "rainbow": "colors/Man6-Rainbow.svg"
+    },
+    "Man7": {
+      "red": "fever/Man7-Red.svg",
+      "silver": "colors/Man7-Silver.svg",
+      "gold": "colors/Man7-Gold.svg",
+      "rainbow": "fever/Man7-Rainbow.svg"
+    },
+    "Man8": {
+      "red": "colors/Man8-Red.svg",
+      "silver": "colors/Man8-Silver.svg",
+      "gold": "colors/Man8-Gold.svg",
+      "rainbow": "colors/Man8-Rainbow.svg"
+    },
+    "Man9": {
+      "red": "colors/Man9-Red.svg",
+      "silver": "colors/Man9-Silver.svg",
+      "gold": "colors/Man9-Gold.svg",
+      "rainbow": "colors/Man9-Rainbow.svg"
+    },
+    "Pin1": {
+      "red": "colors/Pin1-Red.svg",
+      "silver": "colors/Pin1-Silver.svg",
+      "gold": "colors/Pin1-Gold.svg",
+      "rainbow": "colors/Pin1-Rainbow.svg"
+    },
+    "Pin2": {
+      "red": "colors/Pin2-Red.svg",
+      "silver": "colors/Pin2-Silver.svg",
+      "gold": "colors/Pin2-Gold.svg",
+      "rainbow": "colors/Pin2-Rainbow.svg"
+    },
+    "Pin3": {
+      "red": "colors/Pin3-Red.svg",
+      "silver": "colors/Pin3-Silver.svg",
+      "gold": "colors/Pin3-Gold.svg",
+      "rainbow": "colors/Pin3-Rainbow.svg"
+    },
+    "Pin4": {
+      "red": "colors/Pin4-Red.svg",
+      "silver": "colors/Pin4-Silver.svg",
+      "gold": "colors/Pin4-Gold.svg",
+      "rainbow": "colors/Pin4-Rainbow.svg"
+    },
+    "Pin5": {
+      "red": "fluffy/Pin5-Dora.svg",
+      "silver": "colors/Pin5-Silver.svg",
+      "gold": "colors/Pin5-Gold.svg",
+      "rainbow": "colors/Pin5-Rainbow.svg"
+    },
+    "Pin6": {
+      "red": "colors/Pin6-Red.svg",
+      "silver": "colors/Pin6-Silver.svg",
+      "gold": "colors/Pin6-Gold.svg",
+      "rainbow": "colors/Pin6-Rainbow.svg"
+    },
+    "Pin7": {
+      "red": "fever/Pin7-Red.svg",
+      "silver": "colors/Pin7-Silver.svg",
+      "gold": "colors/Pin7-Gold.svg",
+      "rainbow": "fever/Pin7-Rainbow.svg"
+    },
+    "Pin8": {
+      "red": "colors/Pin8-Red.svg",
+      "silver": "colors/Pin8-Silver.svg",
+      "gold": "colors/Pin8-Gold.svg",
+      "rainbow": "colors/Pin8-Rainbow.svg"
+    },
+    "Pin9": {
+      "red": "colors/Pin9-Red.svg",
+      "silver": "colors/Pin9-Silver.svg",
+      "gold": "colors/Pin9-Gold.svg",
+      "rainbow": "colors/Pin9-Rainbow.svg"
+    },
+    "Sou1": {
+      "red": "colors/Sou1-Red.svg",
+      "silver": "colors/Sou1-Silver.svg",
+      "gold": "colors/Sou1-Gold.svg",
+      "rainbow": "colors/Sou1-Rainbow.svg"
+    },
+    "Sou2": {
+      "red": "colors/Sou2-Red.svg",
+      "silver": "colors/Sou2-Silver.svg",
+      "gold": "colors/Sou2-Gold.svg",
+      "rainbow": "colors/Sou2-Rainbow.svg"
+    },
+    "Sou3": {
+      "red": "colors/Sou3-Red.svg",
+      "silver": "colors/Sou3-Silver.svg",
+      "gold": "colors/Sou3-Gold.svg",
+      "rainbow": "colors/Sou3-Rainbow.svg"
+    },
+    "Sou4": {
+      "red": "colors/Sou4-Red.svg",
+      "silver": "colors/Sou4-Silver.svg",
+      "gold": "colors/Sou4-Gold.svg",
+      "rainbow": "colors/Sou4-Rainbow.svg"
+    },
+    "Sou5": {
+      "red": "fluffy/Sou5-Dora.svg",
+      "silver": "colors/Sou5-Silver.svg",
+      "gold": "colors/Sou5-Gold.svg",
+      "rainbow": "colors/Sou5-Rainbow.svg"
+    },
+    "Sou6": {
+      "red": "colors/Sou6-Red.svg",
+      "silver": "colors/Sou6-Silver.svg",
+      "gold": "colors/Sou6-Gold.svg",
+      "rainbow": "colors/Sou6-Rainbow.svg"
+    },
+    "Sou7": {
+      "red": "fever/Sou7-Red.svg",
+      "silver": "colors/Sou7-Silver.svg",
+      "gold": "colors/Sou7-Gold.svg",
+      "rainbow": "fever/Sou7-Rainbow.svg"
+    },
+    "Sou8": {
+      "red": "colors/Sou8-Red.svg",
+      "silver": "colors/Sou8-Silver.svg",
+      "gold": "colors/Sou8-Gold.svg",
+      "rainbow": "colors/Sou8-Rainbow.svg"
+    },
+    "Sou9": {
+      "red": "colors/Sou9-Red.svg",
+      "silver": "colors/Sou9-Silver.svg",
+      "gold": "colors/Sou9-Gold.svg",
+      "rainbow": "colors/Sou9-Rainbow.svg"
+    },
+    "Ton": {
+      "red": "colors/Ton-Red.svg",
+      "silver": "colors/Ton-Silver.svg",
+      "gold": "colors/Ton-Gold.svg",
+      "rainbow": "colors/Ton-Rainbow.svg"
+    },
+    "Nan": {
+      "red": "colors/Nan-Red.svg",
+      "silver": "colors/Nan-Silver.svg",
+      "gold": "colors/Nan-Gold.svg",
+      "rainbow": "colors/Nan-Rainbow.svg"
+    },
+    "Shaa": {
+      "red": "colors/Shaa-Red.svg",
+      "silver": "colors/Shaa-Silver.svg",
+      "gold": "colors/Shaa-Gold.svg",
+      "rainbow": "colors/Shaa-Rainbow.svg"
+    },
+    "Pei": {
+      "red": "colors/Pei-Red.svg",
+      "silver": "colors/Pei-Silver.svg",
+      "gold": "colors/Pei-Gold.svg",
+      "rainbow": "colors/Pei-Rainbow.svg"
+    },
+    "Haku": {
+      "red": "colors/Haku-Red.svg",
+      "silver": "colors/Haku-Silver.svg",
+      "gold": "colors/Haku-Gold.svg",
+      "rainbow": "colors/Haku-Rainbow.svg"
+    },
+    "Hatsu": {
+      "red": "colors/Hatsu-Red.svg",
+      "silver": "colors/Hatsu-Silver.svg",
+      "gold": "colors/Hatsu-Gold.svg",
+      "rainbow": "colors/Hatsu-Rainbow.svg"
+    },
+    "Chun": {
+      "silver": "colors/Chun-Silver.svg",
+      "gold": "colors/Chun-Gold.svg",
+      "rainbow": "colors/Chun-Rainbow.svg"
+    }
+  }
+}

@@ -1,0 +1,78 @@
+// 前もって用意した赤・銀・金・虹の牌の絵（オーナー 2026-12-27、assets/tiles/colors/SOURCE.md）：ブラウザの要らない確かめ。
+// 絵を描いて画素で比べる確かめと、スクリプトを 2 回回して同じになる確かめは、牌譜再生の Playwright（apps/replay/tests/tile-colors.spec.ts）
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { FEVER_URLS } from "../src/tiles-fever";
+import { FLUFFY_URLS } from "../src/tiles-fluffy";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const tiles = join(here, "..", "assets", "tiles");
+const colors = join(tiles, "colors");
+const index = JSON.parse(readFileSync(join(colors, "index.json"), "utf8")) as { haku: string; tiles: Record<string, Record<string, string>> };
+const KINDS = [...["Man", "Pin", "Sou"].flatMap((s) => [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `${s}${n}`)), "Ton", "Nan", "Shaa", "Pei", "Haku", "Hatsu", "Chun"];
+const COLORS = ["red", "silver", "gold", "rainbow"];
+const sha = (p: string) => createHash("sha256").update(readFileSync(join(tiles, p))).digest("hex");
+// 今のファイル（作らずに使うもの・フィーバーの絵）の中身。1 バイトでも変わると赤（2026-12-27 に取った値）
+const KEEP: Record<string, string> = {
+  "fluffy/Man5-Dora.svg": "8fbe07ba977dbaf7644b13514d89084a41fab9ad828a9b9d7be73066fb84a5be",
+  "fluffy/Pin5-Dora.svg": "39808d4a76fd303b55bf77bdffca8b57049dc4dbea67ca374a1399397544da21",
+  "fluffy/Sou5-Dora.svg": "b39b163d23b4bbf14ecad232bee7fd09947913a136989b004e44203dfd39b023",
+  "fever/Haku-Pocchi.svg": "72da2e60046819f315436f762329004e3de483cb1f299382b261c13de8e3b73b",
+  "fever/Man-Ba.svg": "ef203277dd63098fbdd530a6ec78bf61023a1922f5cd710064cd537184cc2b70",
+  "fever/Man-Fi.svg": "cb1754344f08ef782a56b96d570a0aba8890376a4016b287f5dc41161b83454b",
+  "fever/Man7-Rainbow.svg": "0a44195b6a0affdf6614e7dfda3f7223bce6d0bbe72d519e82aa41eb6207a323",
+  "fever/Man7-Red.svg": "6e7f4da792b3eca160163ca113c0c26b0a45093489dd576a3506343d91f5e181",
+  "fever/Pin7-Rainbow.svg": "d2742fe52b4d6630c5f88f0a7237f0ce681adb5a98c39a99582076b9fe38a8e4",
+  "fever/Pin7-Red.svg": "1d21e920fb36722a399032133d3de98b04c4527d3fb49135a50062703ada31ac",
+  "fever/Sou7-Rainbow.svg": "d7016b7bc0716492c1f61dc885dec02a0480f20c94cd0d674587a7446abb1368",
+  "fever/Sou7-Red.svg": "f3f95008d689c7b1950c2dc8b3a4767842635f8f0b22675a58b2ed529a71bf63",
+};
+const BODY = ["#000000", "#000037", "#004900", "#b93c3c", "#19328c", "#142896"];
+const bodyColors = (svg: string) => [...svg.replace(/<defs[\s\S]*?<\/defs>/g, "").matchAll(/(?:fill|stroke):(#[0-9a-f]{6})/gi)].map((m) => m[1]!.toLowerCase());
+
+describe("coloured tiles prepared ahead (red, silver, gold, rainbow)", () => {
+  it("has 135 tiles: 34 kinds × 4 colours, without a red 中", () => {
+    expect(Object.keys(index.tiles)).toEqual(KINDS);
+    const names = KINDS.flatMap((k) => COLORS.filter((c) => index.tiles[k]![c]).map((c) => `${k}-${c}`));
+    expect(names).toHaveLength(135);
+    expect(names).not.toContain("Chun-red");
+    for (const k of KINDS) expect(Object.keys(index.tiles[k]!), k).toEqual(k === "Chun" ? ["silver", "gold", "rainbow"] : COLORS);
+    expect(["A", "B", "C"]).toContain(index.haku);
+  });
+
+  it("uses the present red 5, red 7 and rainbow 7 as they are, and does not change a byte of them or of the fever tiles", () => {
+    const reused = KINDS.flatMap((k) => Object.values(index.tiles[k]!)).filter((p) => !p.startsWith("colors/"));
+    expect(reused.sort()).toEqual(["fever/Man7-Rainbow.svg", "fever/Man7-Red.svg", "fever/Pin7-Rainbow.svg", "fever/Pin7-Red.svg", "fever/Sou7-Rainbow.svg", "fever/Sou7-Red.svg", "fluffy/Man5-Dora.svg", "fluffy/Pin5-Dora.svg", "fluffy/Sou5-Dora.svg"]);
+    for (const [p, h] of Object.entries(KEEP)) expect(sha(p), p).toBe(h);
+    // このフォルダに、今のファイルと同じ名前の絵は置かない
+    for (const f of readdirSync(colors).filter((x) => x.endsWith(".svg"))) expect(existsSync(join(tiles, "fever", f)) || existsSync(join(tiles, "fluffy", f.replace("-Red", "-Dora"))), f).toBe(false);
+  });
+
+  it("keeps in the folder exactly the 126 made tiles, each listed in SOURCE.md and made by the script from its FluffyStuff picture", () => {
+    const made = KINDS.flatMap((k) => Object.values(index.tiles[k]!)).filter((p) => p.startsWith("colors/")).map((p) => p.slice(7));
+    expect(made).toHaveLength(126);
+    expect(readdirSync(colors).sort()).toEqual([...made, "LICENSE.md", "SOURCE.md", "index.json"].sort());
+    const source = readFileSync(join(colors, "SOURCE.md"), "utf8");
+    for (const f of made) {
+      expect(source, f).toContain(`| \`${f}\` |`);
+      const svg = readFileSync(join(colors, f), "utf8");
+      const kind = f.split("-")[0]!;
+      expect(svg, f).toContain(`の ${kind}.svg に手を加えたもの`);
+      expect(svg, f).toContain("scripts/gen-color-tiles.mjs が作る。手で直さない");
+      // 絵の本体に、色の部分の元の色は残らない（赤は #d71e1e に、ほかは消して型の上に塗る）。地の白は残る
+      const left = bodyColors(svg);
+      expect(left.filter((c) => BODY.includes(c)), f).toEqual([]);
+      if (f.includes("-Red")) expect(new Set(left.filter((c) => c !== "#ffffff")), f).toEqual(new Set(["#d71e1e"]));
+      else expect(svg, f).toMatch(/<rect[^>]*fill="url\(#mj-(silver|gold|rainbow)\)"[^>]*mask="url\(#mj-(silver|gold|rainbow)-mask\)"/);
+      expect(left.filter((c) => c === "#ffffff").length, f).toBe(bodyColors(readFileSync(join(tiles, "fluffy", `${kind}.svg`), "utf8")).filter((c) => c === "#ffffff").length);
+    }
+  });
+
+  it("is not wired to any screen yet: the tile tables, the fever URLs and the atlas do not name the folder", () => {
+    for (const u of [...Object.values(FLUFFY_URLS), ...Object.values(FEVER_URLS)]) expect(u).not.toContain("/colors/");
+    for (const f of ["tile-faces.ts", "atlas.ts", "tiles-fever.ts", "tiles-fluffy.ts", "index.ts"]) expect(readFileSync(join(here, "..", "src", f), "utf8"), f).not.toContain("tiles/colors");
+  });
+});
