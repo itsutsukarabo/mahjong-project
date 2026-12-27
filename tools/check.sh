@@ -93,7 +93,9 @@ py_tests() {
   local files
   files="$("$PY" -I -X utf8 tools/ci_groups.py pytest "$1" | tr -d '\r')" && [ -n "$files" ] || return 1
   # shellcheck disable=SC2086 # ファイルの名前に空白はない
-  MJ_CHECK_MJ_PY="$CHECK_MJ_PY" PYTHONPATH="$CHECK_MJ_PY" "$PY" -m uv run --frozen pytest $files -q -p no:cacheprovider --durations=5
+  # テストごとの結果を $LOGS/pytest-<組>.xml にも書く（回ごとに、通る・落ちる・飛ばされる・xfail をテストの名前で比べるため。オーナー 2026-12-27）
+  MJ_CHECK_MJ_PY="$CHECK_MJ_PY" PYTHONPATH="$CHECK_MJ_PY" "$PY" -m uv run --frozen pytest $files -q -p no:cacheprovider --durations=5 \
+    --junitxml="$LOGS/pytest-$1.xml"
 }
 web_tests() {
   # 色の印を付けない（下の結果の行を読むため）
