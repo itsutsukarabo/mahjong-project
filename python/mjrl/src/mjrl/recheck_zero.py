@@ -238,7 +238,7 @@ def main(argv: list[str] | None = None) -> None:
         adv, ret, train = gae(rows, value, cfg.ppo.gamma, cfg.ppo.lam)
         sig = float(adv[train].std()) + 1e-8 if train.any() else None
         sig_list.append(sig)
-        rbt = rc.batch(tr.update_idx, tr.dev, sig_adv=sig)
+        rbt = rc.batch(tr.update_idx, tr.dev, sig_adv=sig, model=tr.model)
         sb = 0.0
         sb_peak = None
         if rbt is not None:

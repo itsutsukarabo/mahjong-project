@@ -415,7 +415,7 @@ class Trainer:
         with self.timer("train"):
             # recheck.strength = "info"：判断ごとの強さに、この更新の利得の標準偏差（ppo の adv_norm = "batch" と同じ数え方）を掛ける
             sig = float(adv[train].std()) + 1e-8 if train.any() else None
-            rb = col.recheck.batch(self.update_idx, self.dev, sig_adv=sig) if col.recheck is not None else None
+            rb = col.recheck.batch(self.update_idx, self.dev, sig_adv=sig, model=self.model) if col.recheck is not None else None
             split = None
             if c.watch.adv_split_at and self.update_idx == c.watch.adv_split_at and col.recheck is not None and getattr(col.recheck, "kvar", None) is not None:
                 # CURRICULUM_V2 §9.2 の G：q は種類ごとの打ち比べの平均[A²]（最後の 1 つは全体で、種類のない行に）

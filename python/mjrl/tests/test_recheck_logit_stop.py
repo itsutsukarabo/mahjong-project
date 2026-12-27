@@ -208,3 +208,33 @@ def test_logit_spread_watch_in_stats(tmp_path, monkeypatch):
             assert sum(v["n"] for k, v in ls.items() if k not in ("all", "seconds")) == ls["all"]["n"]
         else:
             assert "logit_spread" not in t
+
+
+def _done_for_overshoot():
+    lg_old = torch.tensor([[1.0, 0.0, -1.0, 0.5]])
+    p_old = torch.softmax(lg_old, -1)[0].numpy().astype(np.float32)
+    d = R.Done(t={"x": torch.zeros(1, 8)}, target=p_old, weight=1.0, update=0, first=1, p_old=p_old,
+               logit_shift=np.array([0.18, -0.12, -0.06, 0.0], np.float32), logit_mask=np.array([True, True, True, False]))
+    now = SimpleNamespace(logits=lambda x: torch.tensor([[1.3, -0.2, -1.1, 0.5]]).expand(len(x), -1))
+    return d, now
+
+
+def test_end_overshoot_matches_hand_values():
+    """2（オーナー 2026-12-27）：一生を終えた判断の越える量。候補の中で平均を引くと 作った時 [1, 0, −1]・今 [1.3, −0.2, −1.1]、
+    動き [0.3, −0.2, −0.1]、s の向きに [0.3, 0.2, 0.1]、越える量 ＝ − |s| で [0.12, 0.08, 0.04]"""
+    d, now = _done_for_overshoot()
+    o = R.end_overshoot(now, [d], torch.device("cpu"))
+    assert o["decisions"] == 1 and o["cands"] == 3
+    assert abs(o["max"] - 0.12) < 1e-4 and abs(o["p50"] - 0.08) < 1e-4
+    assert abs(o["p90"] - float(np.percentile([0.04, 0.08, 0.12], 90))) < 1e-4
+    assert o["reached_frac"] == 1.0 and o["seconds"] >= 0
+
+
+def test_batch_writes_overshoot_for_decisions_leaving_the_buffer():
+    d, now = _done_for_overshoot()
+    rk = R.Rechecker.__new__(R.Rechecker)
+    rk.rc = SimpleNamespace(keep_updates=4, logit_stop=True, strength="logit", se_split=True, target_floor=0, target_gate=False,
+                            target_floor_split=False, sigma_ref=0.05, reps=8)
+    rk.done, rk.stats, rk.watch = [d], {}, False
+    R.Rechecker.batch(rk, update=5, dev=torch.device("cpu"), model=now)  # 外れる（5 − 0 ＞ 4）
+    assert abs(rk.stats["overshoot"]["max"] - 0.12) < 1e-4 and rk.done == []

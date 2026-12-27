@@ -293,6 +293,40 @@ def logit_shift(p: np.ndarray, vals: np.ndarray, rc) -> tuple[np.ndarray, np.nda
     return z, move
 
 
+def logit_old_of(p_old: np.ndarray, lm: np.ndarray) -> np.ndarray:
+    """§2.1 の H：判断を作った時の、候補の中で平均を引いたロジット z̃_old ＝ log π_old を候補 lm の中で平均を引いたもの（合法手全部の logsumexp は
+    候補の中の平均で消える）。π_old が float32 で 0 の候補は log を float32 の一番小さい正規の数で読む"""
+    po = np.asarray(p_old, np.float64)
+    lo = np.where(lm, np.log(np.maximum(po, float(np.finfo(np.float32).tiny))), 0.0)
+    cnt = np.maximum(lm.sum(-1, keepdims=True), 1)
+    return np.where(lm, lo - lo.sum(-1, keepdims=True) / cnt, 0.0)
+
+
+def end_overshoot(model, done: list, dev: torch.device, chunk: int = 512) -> dict:
+    """§8.7 の見張り（オーナー 2026-12-27、知らせるだけ）：一生を終えた判断（持っておく判断から外れる時。最後に使ったのは前の更新）の、
+    候補ごとの越える量 ＝ s の向きに動いた量 − |s|（動いた量 ＝ 今の重みの候補の中で平均を引いたロジット − z̃_old）。s ≠ 0 の候補の最大・90%・中央値"""
+    import time
+
+    from .rollout import forward
+
+    t0 = time.time()
+    t = {k: torch.cat([d.t[k] for d in done]) for k in done[0].t}
+    lm = np.stack([d.logit_mask for d in done])
+    s = np.stack([d.logit_shift for d in done]).astype(np.float64)
+    with torch.no_grad():
+        lg = torch.cat([forward(model, {k: v[i : i + chunk].to(dev) for k, v in t.items()}, False, critic=False).logits.float().cpu()
+                        for i in range(0, len(done), chunk)]).numpy().astype(np.float64)
+    cnt = np.maximum(lm.sum(1, keepdims=True), 1)
+    zc = np.where(lm, lg - np.where(lm, lg, 0.0).sum(1, keepdims=True) / cnt, 0.0)
+    move = np.sign(s) * (zc - logit_old_of(np.stack([d.p_old for d in done]), lm))
+    over = (move - np.abs(s))[(s != 0) & lm]
+    if not len(over):
+        return {"decisions": len(done), "cands": 0, "seconds": round(time.time() - t0, 3)}
+    q = np.percentile(over, [50, 90])
+    return {"decisions": len(done), "cands": int(len(over)), "max": round(float(over.max()), 4), "p90": round(float(q[1]), 4),
+            "p50": round(float(q[0]), 4), "reached_frac": round(float((over >= 0).mean()), 4), "seconds": round(time.time() - t0, 3)}
+
+
 def cpi_target(p: np.ndarray, vals: np.ndarray, k: float, alpha: float) -> np.ndarray:
     """RECHECK_CORRECT_PLAN §2.2 の案 M（Conservative Policy Iteration に近い形）。§7 の単体テストで案 L と比べるだけで、学習の道には入れない（オーナー 2026-12-26）。
     S の門を通り E でも今の方策の見込みより良い候補のうち、E の A が一番大きい手 b へ、確率を alpha だけ混ぜる：(1 − alpha) p ＋ alpha × 1[b]。なければ p"""
@@ -1077,10 +1111,16 @@ class Rechecker:
             self.record(update, push, sl, st)
         return tl - po, tg - tl, sl, st
 
-    def batch(self, update: int, dev: torch.device, sig_adv: float | None = None) -> dict | None:
+    def batch(self, update: int, dev: torch.device, sig_adv: float | None = None, model=None) -> dict | None:
         """学習に使う完了した判断（古いものは捨てる）。weight は平均 1 に割り直す。
-        strength = "info" では sig_adv（この更新の GAE の利得の標準偏差、ppo の adv_norm = "batch" と同じ）が要る。見張りに当たったら None"""
+        strength = "info" では sig_adv（この更新の GAE の利得の標準偏差、ppo の adv_norm = "batch" と同じ）が要る。見張りに当たったら None。
+        model（今の重み ＝ 前の更新で学んだ後）を渡し recheck.logit_stop なら、この更新で持っておく判断から外れる判断の越える量を stats の overshoot に書く"""
+        gone = [d for d in self.done if update - d.update > self.rc.keep_updates]
         self.done = [d for d in self.done if update - d.update <= self.rc.keep_updates]
+        if model is not None and self.rc.logit_stop and self.rc.strength == "logit":
+            used = [d for d in gone if d.first >= 0 and d.logit_shift is not None]
+            if used:
+                self.stats["overshoot"] = end_overshoot(model, used, dev)
         if self.rc.strength == "info":
             self.refit_priors()
         elif self.rc.strength in ("kind", "single"):
@@ -1131,15 +1171,10 @@ class Rechecker:
                 lm = np.stack([d.logit_mask for d in self.done])
                 extra |= {"logit_shift": torch.from_numpy(sh).float().to(dev), "logit_mask": torch.from_numpy(lm).to(dev)}
                 if self.rc.logit_stop:
-                    # §2.1 の H：判断を作った時の、候補の中で平均を引いたロジット z̃_old（＝ log π_old を候補の中で平均を引いたもの。全部の合法手の
-                    # logsumexp は候補の中の平均で消える）。π_old が float32 で 0 の候補は log を float32 の一番小さい正規の数で読む（数え：logit_old_clamped）
-                    po = np.stack([d.p_old for d in self.done]).astype(np.float64)
-                    tiny = float(np.finfo(np.float32).tiny)
-                    self.stats["logit_old_clamped"] = self.stats.get("logit_old_clamped", 0) + int((lm & (po < tiny)).sum())
-                    lo = np.where(lm, np.log(np.maximum(po, tiny)), 0.0)
-                    cnt = np.maximum(lm.sum(1, keepdims=True), 1)
-                    lo = np.where(lm, lo - lo.sum(1, keepdims=True) / cnt, 0.0)
-                    extra["logit_old"] = torch.from_numpy(lo).float().to(dev)
+                    # §2.1 の H：判断を作った時の、候補の中で平均を引いたロジット z̃_old（logit_old_of）
+                    po = np.stack([d.p_old for d in self.done])
+                    self.stats["logit_old_clamped"] = self.stats.get("logit_old_clamped", 0) + int((lm & (po < np.finfo(np.float32).tiny)).sum())
+                    extra["logit_old"] = torch.from_numpy(logit_old_of(po, lm)).float().to(dev)
                 if self.rc.record_picks:
                     self.record(update, np.abs(sh).max(1), None, None)
             elif self.rc.strength in ("info", "kind", "single"):
@@ -1225,6 +1260,7 @@ class Rechecker:
         self.kind_floor_cands[:] = 0
         self.kind_completed[:] = 0
         self.tau_log = []
+        self.stats.pop("overshoot", None)  # §8.7 の見張り：その更新で一生を終えた判断がある時だけ書く（数ではないので 0 に戻さない）
         for k in self.stats:
             self.stats[k] = 0
         self.kind_branched[:] = 0
