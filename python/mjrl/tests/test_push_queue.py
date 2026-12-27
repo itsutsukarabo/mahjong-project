@@ -957,6 +957,103 @@ def pid_alive(pid):
     return True
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows の PowerShell の記録")
+@pytest.mark.parametrize("stopped", [False, True])
+def test_a_slow_recorder_does_not_hold_the_check(repos, stopped):
+    """記録の PowerShell の起動が遅れて load.id がまだない時（混んだ PC の Idle）も、検査の終わり・メモリで止める時に待ち続けず、
+    記録のプロセスも木ごと止まる（2026-12-27、対戦の o53 で test_low_memory_while_holding_the_lock_returns_the_lock が 180 秒を越えた。
+    直す前の形では、このテストも落ちる）"""
+    a = repos.clone("a")
+    repos.commit(a, "fa")
+    env = dict(MJ_PUSH_LOAD_ID_DELAY="30", MJ_PUSH_LOAD_POLL="0.3")
+    t0 = time.time()
+    if stopped:
+        # 1 回目の検査の間に空きを減らして止め、戻して 2 回目を通す
+        p = repos.start(a, CHECK_SECONDS="6", **env)
+        until(lambda: repos.started("a") >= 1, "check 1", 60)
+        repos.free.write_text("5000", encoding="utf-8")
+        until(lambda: has(p, "検査を止めました（1 回目）"), "stops", 60)
+        repos.free.write_text("100000", encoding="utf-8")
+        rc, out = repos.finish(p)
+    else:
+        rc, out = repos.finish(repos.start(a, CHECK_SECONDS="2", **env))
+    assert rc == 0 and "fa" in repos.files(), out
+    assert time.time() - t0 < 120, out
+    logs = repos.load_logs(a)
+    assert len(logs) == (2 if stopped else 1), logs
+    marks = [(x.parent / "mj-push-log").read_text(encoding="utf-8") for x in logs]
+    got = [re.search(r"^load_stopped=(\d+)( by=child)?$", m, re.M) for m in marks]
+    assert all(got), marks
+    # load.id を書く前（30 秒の遅れの中）に止めたので、子の Windows の PID で止めた。その PID はもう生きていない
+    assert all(g.group(2) for g in got), marks
+    assert not [g.group(1) for g in got if pid_alive(int(g.group(1)))], marks
+    sizes = [x.stat().st_size if x.exists() else 0 for x in logs]
+    time.sleep(2)
+    assert sizes == [x.stat().st_size if x.exists() else 0 for x in logs]
+
+
+def check_sh_env_block():
+    """tools/check.sh の「git の環境変数を外す」の所"""
+    s = (ROOT / "tools/check.sh").read_text(encoding="utf-8")
+    m = re.search(r"^# ---- git の環境変数を外す（ここから.*?^# ---- git の環境変数を外す（ここまで）$", s, re.S | re.M)
+    assert m, "the block is missing in check.sh"
+    return m.group(0)
+
+
+def tree_state(git_dir: Path, worktree_git_dir: Path):
+    """使い捨てのリポジトリの config・ブランチ（refs/heads・refs/tags と packed-refs）・worktree の index と HEAD のバイト。
+    refs/remotes は push そのものが書くので見ない"""
+    files = [git_dir / "config", git_dir / "packed-refs", worktree_git_dir / "index", worktree_git_dir / "HEAD"]
+    files += sorted((git_dir / "refs" / "heads").rglob("*")) + sorted((git_dir / "refs" / "tags").rglob("*"))
+    return {str(p): p.read_bytes() for p in files if p.is_file()}
+
+
+@pytest.mark.parametrize("cleared", [True, False])
+def test_the_check_in_a_pre_push_hook_does_not_touch_the_repository(tmp_path, cleared):
+    """pre-push フックの中の検査で、仮のフォルダに git init・commit をするテスト（配信の wasm.test.ts の形）が、
+    リポジトリ（ここでは使い捨て：本物のリポジトリとは別）の config・ブランチ・index に触らない（check.sh の始めで git の環境変数を外す）。
+    外さない形（cleared=False）では、触ることも確かめる（2026-12-26 20:22 に、共有の .git/config が core.bare = true になった形）"""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(tmp_path / "gitconfig"), GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
+
+    def git(cwd, *a):
+        return subprocess.run(["git", *a], cwd=cwd, env=env, capture_output=True, text=True, check=True).stdout.strip()
+
+    main, remote, scratch = tmp_path / "main", tmp_path / "remote.git", tmp_path / "scratch"
+    scratch.mkdir()
+    git(tmp_path, "init", "-q", "--bare", "-b", "main", str(remote))
+    git(tmp_path, "init", "-q", "-b", "main", str(main))
+    (main / "a.txt").write_text("a\n", encoding="utf-8")
+    git(main, "add", "a.txt")
+    git(main, "commit", "-q", "-m", "a")
+    git(main, "remote", "add", "origin", remote.as_posix())
+    wt = tmp_path / "wt"
+    git(main, "worktree", "add", "-q", "-b", "side", str(wt))
+    (wt / "b.txt").write_text("b\n", encoding="utf-8")
+    git(wt, "add", "b.txt")
+    git(wt, "commit", "-q", "-m", "b")
+    hooks = tmp_path / "hooks"
+    hooks.mkdir()
+    # 検査の形：check.sh と同じく作業の木の一番上から、外す所を回し、仮のフォルダで git init・add・commit
+    body = (check_sh_env_block() if cleared else "") + f'\ncd "{scratch.as_posix()}" && git init -q -b main h && cd h && echo x > f && git add f && git commit -q -m v1\n'
+    (hooks / "pre-push").write_text("#!/usr/bin/env bash\nset -euo pipefail\n" + body, encoding="utf-8", newline="\n")
+    git(main, "config", "core.hooksPath", hooks.as_posix())
+    git_dir, wt_git_dir = main / ".git", main / ".git" / "worktrees" / "wt"
+    before = tree_state(git_dir, wt_git_dir)
+    r = subprocess.run(["git", "push", "-q", "origin", "side:refs/heads/side"], cwd=wt, env=env, capture_output=True, text=True)
+    after = tree_state(git_dir, wt_git_dir)
+    if cleared:
+        assert r.returncode == 0, r.stderr
+        assert after == before, [k for k in set(before) | set(after) if before.get(k) != after.get(k)]
+        assert git(scratch / "h", "log", "--format=%s") == "v1"
+        assert git(main, "rev-parse", "--is-bare-repository") == "false"
+    else:
+        # 外さないと、リポジトリの config・ブランチ・index が書き替わる（直す前の形で落ちることの確かめ）
+        changed = sorted(Path(k).relative_to(main).as_posix() for k in set(before) | set(after) if before.get(k) != after.get(k))
+        print("changed without clearing:", changed)
+        assert changed
+
+
 def with_arg(text):
     """コマンドの行に text のあるプロセスの PID（自分の問い合わせは除く）"""
     if sys.platform == "win32":

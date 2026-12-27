@@ -8,6 +8,19 @@
 set -euo pipefail
 export PATH="$HOME/.cargo/bin:$PATH"
 cd "$(dirname "$0")/.."
+# ---- git の環境変数を外す（ここから。test_push_queue.py が切り出して回す）
+# pre-push フックから呼ばれると、git はリポジトリを指す環境変数（GIT_DIR など）を付けてフックを起動する（git の文書 githooks の始め：
+# 「Environment variables, such as GIT_DIR, GIT_WORK_TREE, etc., are exported so that Git commands run by the hook can correctly
+# locate the repository」）。そのまま検査を回すと、仮のフォルダで git init・commit をするテスト（配信の wasm.test.ts など）が、
+# 仮のフォルダではなくこのリポジトリの git を相手に動く（2026-12-26 20:22、仮のブランチへの push の検査で、共有の .git/config が
+# core.bare = true になり、作業フォルダのブランチに 4 つの commit が載った）。外す一覧は、git の文書 git-rev-parse の --local-env-vars
+# （「List the GIT_* environment variables that are local to the repository」）を git 2.55 で出したものと、今の git が出すもの。
+# 外した後も、この検査は作業の木の一番上（上の cd）で回るので、git は .git から同じリポジトリを見つける
+# shellcheck disable=SC2046 # 名前に空白はない
+unset GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_DIR GIT_WORK_TREE \
+  GIT_IMPLICIT_WORK_TREE GIT_GRAFT_FILE GIT_INDEX_FILE GIT_NO_REPLACE_OBJECTS GIT_REPLACE_REF_BASE GIT_PREFIX GIT_SHALLOW_FILE \
+  GIT_COMMON_DIR $(git rev-parse --local-env-vars 2>/dev/null || true)
+# ---- git の環境変数を外す（ここまで）
 step() { echo "== $* ($(date +%T))"; }
 step "cargo fmt --check"
 cargo fmt --all -- --check
