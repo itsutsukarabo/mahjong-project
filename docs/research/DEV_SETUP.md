@@ -181,6 +181,7 @@ python -m uv run python -m mjrl.vram_check      # VRAM があふれたらエラ�
 - 止め方：Ctrl+C か `runs/<name>/STOP` を置く（チェックポイントを書いてから終わる）。同じ `--run-dir` で起動し直すと再開する。評価は `runs/<name>/STOP_EVAL`
 - Windows で長い処理をバックグラウンドで止めるときは、子の python.exe も止まったかを確かめる（親だけ止まって GPU を握ったまま残ったことがある）。見張り役はプロセスを木ごと落とす（`taskkill /T /F`）
 - **学習が動いている間のビルドとテストは Idle の優先度で回す**（cargo は `-j 4`。自分の作業フォルダのパスで絞った自分のプロセスにだけ掛ける。オーナー 2026-12-23）
+- **push の検査が動いている間（`~/.mj-push-lock.checks/` に枠がある間）は、手元で全体のテストを回さない。自分の触ったファイルのテストだけにする**（d1、オーナー 2026-12-27）。検査の pytest 3 組（BelowNormal）が CPU を埋めると、Idle の手元のテストに順番が回らず、時間を測るテストが落ちる（12/26 15:08 の配信・12/27 11:19 のフィーバー。load.log）。全体のテストを回す前に `bash tools/wait_checks.sh` で枠が空くまで待つ（`--once` は見るだけで、検査中なら終了コード 1。`--timeout 秒`。`-- コマンド` で、空いたら続けて回す）。空いた直後に別の検査が始まることはある（枠を取っておく仕組みではない）
 - 注：Idle で回すと、子のプロセスも Idle を受け継ぐ。`python/mjrl/tests/test_push_queue.py` の `test_the_check_and_its_children_run_at_a_lower_priority` は、push.sh の検査とその子が BelowNormal になることを確かめるテストなので、Idle の中で回すと落ちる（2026-12-23、子が Idle の 64 になった）。直した（commit 710f60aa）。どの優先度で回しても通る
 - 見張り役の記録：`runs/<name>/watchdog.jsonl`（起動・終了のコードと理由・再開）、`events.jsonl` の `slow_update`（1更新の時間が直近の平均の2倍を超えた）
 
