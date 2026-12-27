@@ -2001,12 +2001,17 @@ const seatOf = (h: number, i: 1 | 2 | 3, n: number): { seat: number; used: boole
 };
 /** 選んだ対局の形（1 局戦・半荘） */
 const gameRules = (): GameRules => pickRules($<HTMLSelectElement>("rules").value);
-/** そのルールにない長さを選んであっても、選んであった形は覚えたままにする */
 const gameLength = (): GameLength => pickLength(gameRules(), $<HTMLSelectElement>("length").value);
+/**
+ * 人が選んだ長さ（覚えるのもこれ）。長さが 1 つだけのルールの間も覚えたままにして、長さを選べるルールに戻すと戻す。
+ * 欄に出すのは、そのルールで実際に打つ長さ（pickLength：GAME_FORMS の長さの一覧。オーナー 2026-12-27、GAME_UI §10.5）
+ */
+let lengthPicked = "single";
 /** ルールを替えたとき：対局の形の欄を合わせ、使えるモデルを確かめ直す */
 function rulesChanged(): Promise<void> {
   const e = $<HTMLSelectElement>("length");
   const only = onlyLength(gameRules());
+  e.value = pickLength(gameRules(), lengthPicked);
   e.disabled = only !== null;
   e.title = only ?? "";
   return loadModels();
@@ -2037,7 +2042,9 @@ function startGame(): void {
   $("title").hidden = true;
   const n = shapeNow.num_players;
   const rows = OPPONENTS.filter(([i]) => seatOf(0, i, n).used);
-  for (const k of [...rows.flatMap(([i]) => [`opp${i}`, `sel${i}`]), "length", "rules"]) localStorage.setItem(`game.${k}`, $<HTMLSelectElement>(k).value);
+  for (const k of [...rows.flatMap(([i]) => [`opp${i}`, `sel${i}`]), "rules"]) localStorage.setItem(`game.${k}`, $<HTMLSelectElement>(k).value);
+  // 長さは人が選んだもの（長さが 1 つだけのルールで始めても、選んであった長さを覚えたままにする。前と同じ）
+  localStorage.setItem("game.length", lengthPicked);
   config = newGameConfig({ seed: params.get("seed"), humanSeat: params.has("seat") ? Number(params.get("seat")) : null, names: NAMES, engineGit: buildInfo.sources_commit ?? "unknown", seats: n });
   config.length = gameLength();
   config.rules = gameRules();
@@ -2269,7 +2276,11 @@ function setup(): void {
   };
   // 対局の形を替えたら、使えるモデルを確かめ直す（今のモデルは 1 局戦で学んだので、半荘では選べない）
   $<HTMLSelectElement>("length").value = params.get("length") ?? (params.get("autostart") === "1" ? "single" : (localStorage.getItem("game.length") ?? "single"));
-  $("length").onchange = () => void loadModels();
+  lengthPicked = $<HTMLSelectElement>("length").value;
+  $("length").onchange = () => {
+    lengthPicked = $<HTMLSelectElement>("length").value;
+    void loadModels();
+  };
   $<HTMLSelectElement>("rules").value = params.get("rules") ?? (params.get("autostart") === "1" ? "tenhou-sanma" : (store.get("game.rules") ?? "tenhou-sanma"));
   if (!$<HTMLSelectElement>("rules").value) $<HTMLSelectElement>("rules").value = "tenhou-sanma";
   $("rules").onchange = () => void rulesChanged();

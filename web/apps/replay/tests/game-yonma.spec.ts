@@ -90,6 +90,47 @@ test("the setup window: tenhou-yonma is hanchan only and adds the opposite seat;
   expect(await keyNames()).toContain("チー");
 });
 
+test("the setup window: a rule with one length shows that length in the field, and a rule with a choice gets back the length chosen before (owner 2026-12-27)", async ({ page }) => {
+  await page.goto("/game.html");
+  await page.evaluate(() => window.__game.ready);
+  await page.evaluate(() => (document.querySelector("#setup") as HTMLElement).hidden = false);
+  const set = (id: string, v: string) =>
+    page.evaluate(([i, x]) => {
+      const e = document.querySelector<HTMLSelectElement>(`#${i}`)!;
+      e.value = x!;
+      e.dispatchEvent(new Event("change"));
+    }, [id, v]);
+  const field = () => page.locator("#length option:checked");
+  // 1 局戦を選んだ後に天鳳四麻（半荘だけ）：欄は「半荘」。直す前は「1 局戦」のまま残った
+  await set("rules", "tenhou-sanma");
+  await set("length", "single");
+  await set("rules", "tenhou-yonma");
+  await expect(page.locator("#length")).toBeDisabled();
+  await expect(field()).toHaveText("半荘（東南戦）");
+  await set("rules", "tenhou-sanma");
+  await expect(page.locator("#length")).toBeEnabled();
+  await expect(field()).toHaveText("1 局戦");
+  // 半荘を選んだ後にフィーバー三麻（1 局戦だけ）：欄は「1 局戦」。天鳳三麻に戻すと半荘が戻る
+  await set("length", "hanchan");
+  await set("rules", "fever-sanma");
+  await expect(page.locator("#length")).toBeDisabled();
+  await expect(field()).toHaveText("1 局戦");
+  await set("rules", "tenhou-sanma");
+  await expect(page.locator("#length")).toBeEnabled();
+  await expect(field()).toHaveText("半荘（東南戦）");
+  // 天鳳四麻 → フィーバー三麻（どちらも長さは 1 つ）→ 天鳳三麻でも、選んであった半荘のまま
+  await set("rules", "tenhou-yonma");
+  await expect(field()).toHaveText("半荘（東南戦）");
+  await set("rules", "fever-sanma");
+  await expect(field()).toHaveText("1 局戦");
+  await set("rules", "tenhou-sanma");
+  await expect(field()).toHaveText("半荘（東南戦）");
+  // 覚えるのも選んだ長さ：フィーバー三麻で始めても、覚えた長さは半荘のまま（前と同じ）
+  await set("rules", "fever-sanma");
+  await page.locator("#startBtn").click();
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("game.length"))).toBe("hanchan");
+});
+
 test("play a tenhou-yonma hanchan on the screen: four seats, chi offered and taken, no north button, four rows in the results and the final standings", async ({ page }, info) => {
   test.setTimeout(hang(300_000));
   const errors: string[] = [];
