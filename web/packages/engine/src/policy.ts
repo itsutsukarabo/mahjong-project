@@ -30,9 +30,17 @@ export interface OpponentInput {
   random(): number;
 }
 
+/** 推論の内わけ（サーバーの推論の糸の中で測る。run_ms：推論、queue_ms：前の頼みの推論を待った時間。GAME_PROTOCOL §5.4） */
+export interface InferStats {
+  run_ms: number;
+  queue_ms: number;
+}
+
 export interface Opponent {
   readonly name: string;
   choose(input: OpponentInput): Promise<string>;
+  /** 直前の choose の推論の内わけ（測れる打ち手だけ：サーバーの推論の糸を使う打ち手。1 人の対局の打ち手にはない） */
+  lastStats?(): InferStats | null;
 }
 
 /** エンジンの中の RuleBot（mj-bots）。観測は使わない */

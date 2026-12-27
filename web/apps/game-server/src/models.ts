@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 import type { GameRules } from "@mj/engine/game-protocol";
 import type { ServerModel } from "@mj/engine/online";
-import { type ModelManifest, OnnxOpponent, type Opponent, type Row, Timing, toInputs } from "@mj/engine/policy";
+import { type InferStats, type ModelManifest, OnnxOpponent, type Opponent, type Row, Timing, toInputs } from "@mj/engine/policy";
 import type { AiDone } from "@mj/engine/table-loop";
 import { action_name } from "@mj/engine/wasm";
 import { modelForms } from "./engine.ts";
@@ -22,6 +22,8 @@ const INFER_MAX_MS = 10_000;
 
 /** 推論できなかった（対局は止める） */
 export class InferError extends Error {}
+/** 推論の糸の 1 つの答え（logits と、糸の中で測った内わけ） */
+type Inferred = { logits: Float32Array } & InferStats;
 
 interface Loaded {
   id: string;
@@ -83,7 +85,7 @@ export class Models {
   readonly waits = new AiWaits();
   private readonly loaded: Loaded[];
   private readonly worker: Worker;
-  private readonly pending = new Map<number, { resolve: (x: Float32Array) => void; reject: (e: Error) => void }>();
+  private readonly pending = new Map<number, { resolve: (x: Inferred) => void; reject: (e: Error) => void }>();
   private n = 0;
   private broken: InferError | null = null;
 
@@ -95,7 +97,7 @@ export class Models {
       const p = this.pending.get(m.n);
       this.pending.delete(m.n);
       if ("error" in m) p?.reject(new InferError(m.error));
-      else p?.resolve(m.logits);
+      else p?.resolve({ logits: m.logits, run_ms: m.run_ms, queue_ms: m.queue_ms });
     });
     worker.on("error", (e) => this.fail(e instanceof Error ? e : new Error(String(e))));
     worker.on("exit", (c) => this.fail(new Error(`the inference thread ended (${c})`)));
@@ -136,10 +138,17 @@ export class Models {
   opponent(id: string): Opponent {
     const model = this.loaded.findIndex((x) => x.id === id);
     const { manifest } = this.loaded[model]!;
-    return new OnnxOpponent({ manifest, logits: (row) => this.infer(model, toInputs(manifest, row) as InferJob["inputs"]) }, "greedy", action_name, new Timing());
+    // 直前の判断の推論の内わけ（推論の糸の中の推論の時間と順番待ち）。記録の decision の行の run_ms・queue_ms（GAME_PROTOCOL §5.4）
+    let last: InferStats | null = null;
+    const logits = async (row: Row) => {
+      const r = await this.infer(model, toInputs(manifest, row) as InferJob["inputs"]);
+      last = { run_ms: r.run_ms, queue_ms: r.queue_ms };
+      return r.logits;
+    };
+    return Object.assign(new OnnxOpponent({ manifest, logits }, "greedy", action_name, new Timing()), { lastStats: () => last });
   }
 
-  private infer(model: number, inputs: InferJob["inputs"]): Promise<Float32Array> {
+  private infer(model: number, inputs: InferJob["inputs"]): Promise<Inferred> {
     if (this.broken) return Promise.reject(this.broken);
     const n = ++this.n;
     return new Promise((resolve, reject) => {

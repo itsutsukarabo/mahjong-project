@@ -3,7 +3,8 @@
 import { readFileSync } from "node:fs";
 import { beforeAll, describe, expect, it } from "vitest";
 import init, { TableSession } from "../pkg/mj_wasm.js";
-import type { GameMessage, GameUpdate } from "../src/game-protocol";
+import { type GameMessage, type GameUpdate, inferParts } from "../src/game-protocol";
+import type { InferStats } from "../src/policy";
 import { DEFAULT_PACING, NO_PACING, Pacer, type Pacing } from "../src/pacing";
 import { VirtualClock } from "./virtual-clock";
 import { type AiDone, runTable, type TableEngine, type TableReply } from "../src/table-loop";
@@ -40,6 +41,8 @@ interface Opts {
   aiThinks?: (call: boolean) => number;
   /** AI の判断の所で、人も選んでいる最中なら失敗する */
   aiFails?: boolean;
+  /** AI の打ち手が推論の内わけ（lastStats）を返す（サーバーの推論の糸の打ち手と同じ口） */
+  aiStats?: InferStats;
   reply?: (seat: number, u: GameUpdate, s: TableSession, tries: number) => TableReply;
 }
 interface Play {
@@ -96,7 +99,7 @@ async function play(o: Opts): Promise<Play> {
       if (ms > 0) await clock.sleep(ms);
       if (o.aiFails && i.choices.includes("pass") && (JSON.parse(s.humans()) as unknown[]).length > 0) throw new Error("the AI failed");
       return s.rulebot(i.seat);
-    } }), pacer, {
+    }, ...(o.aiStats ? { lastStats: () => o.aiStats! } : {}) }), pacer, {
       aiDone: (x) => ai.push({ ...x, t: clock.t }),
       post: (seat, m) => got.get(seat)!.push({ t: clock.t, m }),
       human: async (seat) => {
@@ -355,6 +358,25 @@ describe("the AI's thinking and the waits (GAME_UI 10.2.19)", () => {
       expect(times(late).at(-1)!).toBeGreaterThan(times(none).at(-1)!);
       expect(JSON.stringify([...late.got.values()])).not.toMatch(/over_ms|"scene"|infer/);
     }
+  }, 60_000);
+
+  it("the inference breakdown (run_ms, queue_ms) goes into the AI's decision lines only when the opponent can tell it; old lines without it still read (2026-12-27)", async () => {
+    const plain = await play({ seed: 3, seats: [0] });
+    const told = await play({ seed: 3, seats: [0], aiStats: { run_ms: 2.04, queue_ms: 0.46 } });
+    const ai = (r: Play) => r.records.filter((x) => x.by === "ai");
+    expect(ai(told).length).toBeGreaterThan(10);
+    // 測れない打ち手（1 人の対局・RuleBot）は今までの形のまま：欄がない
+    for (const l of ai(plain)) expect("run_ms" in l || "queue_ms" in l).toBe(false);
+    // 測れる打ち手は、全部の時間 infer_ms に加えて内わけ（0.1 ms に丸める）
+    for (const l of ai(told)) expect(l).toMatchObject({ infer_ms: expect.any(Number), run_ms: 2, queue_ms: 0.5 });
+    // 内わけはだれにも送らない（記録だけ）。牌譜と人に届くものは同じ
+    expect(told.log).toBe(plain.log);
+    expect(JSON.stringify([...told.got.values()])).not.toMatch(/run_ms|queue_ms/);
+    // 読み手：古い行（内わけなし）は内わけが null、新しい行は残り（観測・糸とのやり取り・選ぶ）を出す、AI でない行は null
+    expect(inferParts({ infer_ms: 30 })).toEqual({ infer_ms: 30, run_ms: null, queue_ms: null, other_ms: null });
+    expect(inferParts({ infer_ms: 30, run_ms: 21.5, queue_ms: 6.2 })).toEqual({ infer_ms: 30, run_ms: 21.5, queue_ms: 6.2, other_ms: 2.3 });
+    expect(inferParts({ screen_ms: 500 } as { infer_ms?: number })).toBeNull();
+    expect(inferParts(ai(plain)[0] as { infer_ms: number })!.run_ms).toBeNull();
   }, 60_000);
 
   it("the AI fails while a person is still choosing: the loop ends with that error, and the person's clock does not touch the closed game", async () => {

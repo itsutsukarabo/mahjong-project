@@ -2,7 +2,7 @@
 // 偽の時計で試せる（tests/game-loop.test.ts）。ルールは書かない（原則1）：どこで切って送るかもエンジンの send_plan が決める。
 // 持ち時間（GAME_UI §9.16）：時計を読むのはここ（Worker）、残りと時間切れの行動を決めるのはエンジン（GameSession.clock・spend・timeout_action）。
 import type { GameMessage, GameUpdate, HumanReply, TimingLine } from "./game-protocol";
-import type { Observation, Opponent } from "./policy";
+import type { InferStats, Observation, Opponent } from "./policy";
 import { type Clock, type Pacer, type WaitKind, realClock } from "./pacing";
 import { type WinAt, soloWindowOf, waitSoloWindow, winAt } from "./win-wait";
 
@@ -53,12 +53,13 @@ export function asHuman(action: string, choices: readonly string[]): string {
   return action.startsWith("kita") && choices.includes(drawn) ? drawn : action;
 }
 
-export async function chooseAll(s: Pick<Engine, "opponents" | "observation" | "sample_unit">, opponent: (seat: number) => Opponent, clock: Clock = realClock, onChoice?: (seat: number, action: string, ms: number) => void): Promise<Pair[]> {
+export async function chooseAll(s: Pick<Engine, "opponents" | "observation" | "sample_unit">, opponent: (seat: number) => Opponent, clock: Clock = realClock, onChoice?: (seat: number, action: string, ms: number, stats: InferStats | null) => void): Promise<Pair[]> {
   const out: Pair[] = [];
   for (const [seat, choices] of JSON.parse(s.opponents()) as [number, string[]][]) {
     const t = clock.now();
-    const a = await opponent(seat).choose({ seat, choices, observation: () => JSON.parse(s.observation(seat)) as Observation, random: () => s.sample_unit(seat) });
-    onChoice?.(seat, a, clock.now() - t);
+    const op = opponent(seat);
+    const a = await op.choose({ seat, choices, observation: () => JSON.parse(s.observation(seat)) as Observation, random: () => s.sample_unit(seat) });
+    onChoice?.(seat, a, clock.now() - t, op.lastStats?.() ?? null);
     out.push([seat, a]);
   }
   return out;

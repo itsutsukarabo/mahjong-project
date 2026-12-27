@@ -1,5 +1,5 @@
 // 学習した AI をサーバーで（GAME_UI §10.2.19）：置き場所の調べ方・部屋を作る時の決まり・対局・漏れ・推論の失敗。
-// モデルは小さな偽物（fake-model.ts。読み込みと推論の道は本物と同じ）。本物のモデルの確かめは最後の 1 本（写した PC だけ）
+// モデルは小さな偽物（fake-model.ts。読み込みと推論の道は本物と同じ）。本物のモデルの確かめは最後の 1 本（写した PC だけ。CI には写しがないので飛ぶ）
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { noSuchForm } from "../src/engine.ts";
 import { AiWaits, findModels, InferError, Models } from "../src/models.ts";
 import type { MatchOptions } from "../src/match.ts";
+import type { GameRecord } from "../src/records.ts";
 import type { SeatSpec } from "../src/rooms.ts";
 import { writeFakeModel } from "./fake-model.ts";
 import { H, type Player, table, TIME, until, type Update } from "./player.ts";
@@ -23,6 +24,24 @@ let top: string;
 let both: string;
 let models: Models;
 const fresh = () => mkdtempSync(join(top, "d-"));
+type AiLine = { seat: number; by: string; infer_ms: number; run_ms?: number; queue_ms?: number };
+/** 考えた時間の記録（mj-timing/2）のうち、AI の判断の行 */
+const aiLines = (g: GameRecord): AiLine[] => g.timing.trim().split("\n").map((l) => JSON.parse(l) as AiLine).filter((l) => l.by === "ai");
+/**
+ * AI の行に、全部の時間と推論の糸の中の内わけがそろい、内わけの和が全部の時間を越えない（どれも 0.1 ms に丸めるので、丸めの分 0.15 ms だけ許す）。
+ * 内わけの例（中央値）を返す
+ */
+function breakdown(g: GameRecord): { n: number; infer_ms: number; run_ms: number; queue_ms: number } {
+  const ls = aiLines(g);
+  expect(ls.length).toBeGreaterThan(10);
+  for (const l of ls) {
+    expect(l).toMatchObject({ infer_ms: expect.any(Number), run_ms: expect.any(Number), queue_ms: expect.any(Number) });
+    expect(l.run_ms! + l.queue_ms!).toBeLessThanOrEqual(l.infer_ms + 0.15);
+    expect(Math.min(l.run_ms!, l.queue_ms!)).toBeGreaterThanOrEqual(0);
+  }
+  const mid = (xs: number[]) => xs.sort((a, b) => a - b)[Math.floor(xs.length / 2)]!;
+  return { n: ls.length, infer_ms: mid(ls.map((l) => l.infer_ms)), run_ms: mid(ls.map((l) => l.run_ms!)), queue_ms: mid(ls.map((l) => l.queue_ms!)) };
+}
 
 beforeAll(async () => {
   noSuchForm("tenhou-sanma", "single"); // WASM を読む
@@ -147,6 +166,17 @@ describe("games with a learned model", () => {
     expect(ps[0]!.of("room").at(-1)!.seats.map((s) => s.name === id)).toEqual(seats.map((s) => s.kind === "ai"));
   });
 
+  it("the timing record of an AI seat has the whole time and its breakdown in the inference thread (run_ms, queue_ms) that does not add up to more (2026-12-27)", async () => {
+    const got: GameRecord[] = [];
+    const { ps, start } = table([H, H, ai(SINGLE)], { models, record: (g) => got.push(g) });
+    start();
+    await Promise.all(ps.map((p) => p.ended));
+    await until(() => got.length === 1, "recorded");
+    breakdown(got[0]!);
+    // 内わけはだれにも送らない（記録だけ）
+    for (const p of ps) expect(JSON.stringify(p.got)).not.toMatch(/run_ms|queue_ms|infer_ms/);
+  });
+
   it("nothing about the AI's thinking is sent: the same game with a slow and a fast AI gives every seat the same content", async () => {
     const run = async (ms: number) => {
       const waits = new AiWaits();
@@ -249,7 +279,7 @@ describe.skipIf(!["s3@u560", "s2d@u1087"].every((d) => existsSync(join(REAL, d))
         { id: "s2d@u1087", forms: [{ rules: "tenhou-sanma", length: "single" }] },
         { id: "s3@u560", forms: [{ rules: "tenhou-sanma", length: "hanchan" }] },
       ]);
-      const infer = (real as unknown as { infer(m: number, x: ReturnType<typeof toInputs>): Promise<Float32Array> }).infer.bind(real);
+      const infer = (m: number, x: ReturnType<typeof toInputs>) => (real as unknown as { infer(m: number, x: ReturnType<typeof toInputs>): Promise<{ logits: Float32Array }> }).infer(m, x).then((r) => r.logits);
       for (const [i, { manifest, id }] of findModels(d).entries()) {
         const at = join(REAL, id, "fixture");
         const index = JSON.parse(readFileSync(join(at, "index.json"), "utf8")) as Record<string, { file: string; dtype: string; shape: number[] }>;
@@ -272,11 +302,16 @@ describe.skipIf(!["s3@u560", "s2d@u1087"].every((d) => existsSync(join(REAL, d))
         }
       }
       for (const [id, length] of [["s2d@u1087", "single"], ["s3@u560", "hanchan"]] as const) {
-        const { ps, start, logs } = table([H, ai(id), ai(id)], { models: real, length });
+        const got: GameRecord[] = [];
+        const { ps, start, logs } = table([H, ai(id), ai(id)], { models: real, length, record: (g) => got.push(g) });
         start();
         await Promise.all(ps.map((p) => p.ended));
         expect(logs).toEqual([]);
         expect(ps[0]!.of("error")).toEqual([]);
+        // 本物のモデルでも、AI の席の行に infer_ms・run_ms・queue_ms がそろい、牌譜は検査を通る（2026-12-27）
+        await until(() => got.length === 1, "recorded");
+        expect(() => check_full_log(got[0]!.log!)).not.toThrow();
+        console.log(`real-model timing ${id} ${length}: ${JSON.stringify(breakdown(got[0]!))}`);
       }
     } finally {
       await real.close();

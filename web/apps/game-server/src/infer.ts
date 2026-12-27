@@ -18,8 +18,11 @@ export interface InferJob {
   model: number;
   inputs: Record<string, Input>;
 }
-/** ready（全部のモデルを読み、1 回ずつ動かした）か、1 つの頼みの答え */
-export type InferReply = { ready: true } | { n: number; logits: Float32Array } | { n: number; error: string };
+/**
+ * ready（全部のモデルを読み、1 回ずつ動かした）か、1 つの頼みの答え。run_ms：session.run の時間、queue_ms：頼みを受けてから推論を始めるまでの待ち
+ * （前の頼みの推論を待った時間。どちらもこの糸の中で測る。GAME_PROTOCOL §5.4 の run_ms・queue_ms）
+ */
+export type InferReply = { ready: true } | { n: number; logits: Float32Array; run_ms: number; queue_ms: number } | { n: number; error: string };
 
 const { wasm, models } = workerData as InferSetup;
 ort.env.wasm.numThreads = 1;
@@ -42,8 +45,13 @@ const reply = (m: InferReply) => port.postMessage(m);
 // 1 つずつ順に（session は同時に動かせない）
 let last: Promise<void> = Promise.resolve();
 port.on("message", ({ n, model, inputs }: InferJob) => {
-  last = last.then(() => run(model, inputs)).then(
-    (logits) => reply({ n, logits }),
+  const got = performance.now();
+  last = last.then(async () => {
+    const start = performance.now();
+    const logits = await run(model, inputs);
+    return { logits, run_ms: performance.now() - start, queue_ms: start - got };
+  }).then(
+    (r) => reply({ n, ...r }),
     (e: unknown) => reply({ n, error: e instanceof Error ? e.message : String(e) }),
   );
 });

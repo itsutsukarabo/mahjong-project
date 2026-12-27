@@ -180,7 +180,8 @@ export async function runTable(s: TableEngine, seats: number[], opponent: (seat:
     for (const a of answers) a.catch(() => {});
     const ai = JSON.parse(s.opponents()) as [number, string[]][];
     const t0 = clock.now();
-    const bots = chooseAll(s, opponent, clock, (seat, action, ms) => io.record?.({ type: "decision", decision: at, ...where, seat, by: "ai", action, infer_ms: round1(ms) }));
+    // 推論の内わけ（run_ms・queue_ms）は、測れる打ち手（サーバーの推論の糸）だけ。infer_ms は今までどおり全部の時間（GAME_PROTOCOL §5.4）
+    const bots = chooseAll(s, opponent, clock, (seat, action, ms, st) => io.record?.({ type: "decision", decision: at, ...where, seat, by: "ai", action, infer_ms: round1(ms), ...(st ? { run_ms: round1(st.run_ms), queue_ms: round1(st.queue_ms) } : {}) }));
     const chosen = await bots;
     if (ai.length) io.aiDone?.({ seats: ai.map(([x]) => x), scene: ai.some(([, c]) => c.includes("pass")) ? "call" : "turn", ms: clock.now() - t0, over_ms: Math.max(0, -(pacer.left() ?? 0)) });
     const acts = [...chosen, ...(await Promise.all(answers))];

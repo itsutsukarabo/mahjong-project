@@ -59,8 +59,22 @@ export type TimingLine =
       mode_ms?: number | null;
       /** 選択肢を送ってから答えが届くまでに、一時停止していた長さ（screen_ms・side_ms からは引いてある。§9.21） */
       pause_ms?: number;
+      /** AI の判断の全部の時間（観測を作る・推論・選ぶ。サーバーでは推論の糸とのやり取りと順番待ちも入る） */
       infer_ms?: number;
+      /** サーバーの推論の糸の中の、推論の時間（session.run）と、前の頼みの推論を待った時間。mj-timing/2 の任意の欄（2026-12-27。古い記録・1 人の対局にはない） */
+      run_ms?: number;
+      queue_ms?: number;
     };
+
+/**
+ * AI の判断の時間の内わけ（記録の decision の行から）。AI の行でなければ null。run_ms・queue_ms のない行（古い記録・1 人の対局）は、
+ * 内わけを null にする（全部の時間 infer_ms だけ）。other_ms：infer_ms − run_ms − queue_ms（観測を作る・糸とのやり取り・選ぶ）
+ */
+export function inferParts(l: { infer_ms?: number; run_ms?: number; queue_ms?: number }): { infer_ms: number; run_ms: number | null; queue_ms: number | null; other_ms: number | null } | null {
+  if (l.infer_ms === undefined) return null;
+  if (l.run_ms === undefined || l.queue_ms === undefined) return { infer_ms: l.infer_ms, run_ms: null, queue_ms: null, other_ms: null };
+  return { infer_ms: l.infer_ms, run_ms: l.run_ms, queue_ms: l.queue_ms, other_ms: Math.round((l.infer_ms - l.run_ms - l.queue_ms) * 10) / 10 };
+}
 
 export type GameLength = "single" | "hanchan";
 export type GameRules = "tenhou-sanma" | "fever-sanma" | "tenhou-yonma";
