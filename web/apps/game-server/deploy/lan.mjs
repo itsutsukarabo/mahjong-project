@@ -21,7 +21,10 @@ import { build, commitNow, out } from "./pack.mjs";
  * @typedef {{
  *   dir: string, port: number, network: () => Network | null, rules: () => Rule[], proc: (pid: number) => Proc | null, kill: (pid: number) => void,
  *   app: (dir: string, again: boolean, say: (s: string) => void) => { to: string, id: string }, say: (s: string) => void,
+ *   parent?: number,
  * }} Machine
+ * parent：テストだけが渡す。サーバーはこの PID を見ていて、いなくなったら自分で止まる（src/parent-watch.ts）。本物の start（windows）にはないので、
+ * オーナーが起動したサーバーは、今までどおりオーナーが止めるまで動く
  * @typedef {{ pid: number, started: string, url: string, release: string }} Running
  */
 
@@ -165,7 +168,7 @@ export async function lan(cmd, m, force = false) {
       detached: true,
       windowsHide: true,
       stdio: ["ignore", log, log],
-      env: { ...process.env, MJ_GS_HOST: host, MJ_GS_PORT: String(m.port), MJ_GS_ORIGIN: "", MJ_GS_HOST_PASSWORD: password, MJ_GS_PAGES: join(a.to, "pages"), MJ_GS_LOGS: games, MJ_GS_ROOMS: roomsDir, MJ_GS_MODELS: hasAi ? models : "", MJ_GS_SELF_ONLY: selfOnly ? "1" : "", MJ_GS_TEST_NO_WAIT: "", MJ_GS_TEST_SEED: "" },
+      env: { ...process.env, MJ_GS_HOST: host, MJ_GS_PORT: String(m.port), MJ_GS_ORIGIN: "", MJ_GS_HOST_PASSWORD: password, MJ_GS_PAGES: join(a.to, "pages"), MJ_GS_LOGS: games, MJ_GS_ROOMS: roomsDir, MJ_GS_MODELS: hasAi ? models : "", MJ_GS_SELF_ONLY: selfOnly ? "1" : "", MJ_GS_TEST_NO_WAIT: "", MJ_GS_TEST_SEED: "", MJ_GS_PARENT_PID: m.parent ? String(m.parent) : "" },
     });
     closeSync(log);
     child.unref();

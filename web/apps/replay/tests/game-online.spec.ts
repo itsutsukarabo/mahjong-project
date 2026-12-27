@@ -38,7 +38,7 @@ test.beforeAll(async ({}, info) => {
 /** サーバーを 1 つ起動して、番号を返す */
 async function serve(env: Record<string, string> = {}): Promise<number> {
   // 待ちなし（サーバーの側の設定。この PC だけで待ち受けるときにだけ効く）
-  const child = spawn(process.execPath, [join(out, "main.js")], { env: { ...process.env, MJ_GS_HOST: "127.0.0.1", MJ_GS_PORT: "0", MJ_GS_HOST_PASSWORD: "", MJ_GS_ORIGIN: "", MJ_GS_PAGES: join(server, "..", "replay", "dist"), MJ_GS_LOGS: join(out, "games"), MJ_GS_ROOMS: join(out, "rooms"), MJ_GS_TEST_NO_WAIT: "1", ...env }, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(process.execPath, [join(out, "main.js")], { env: { ...process.env, MJ_GS_HOST: "127.0.0.1", MJ_GS_PORT: "0", MJ_GS_HOST_PASSWORD: "", MJ_GS_ORIGIN: "", MJ_GS_PAGES: join(server, "..", "replay", "dist"), MJ_GS_LOGS: join(out, "games"), MJ_GS_ROOMS: join(out, "rooms"), MJ_GS_TEST_NO_WAIT: "1", MJ_GS_PARENT_PID: String(process.pid), ...env }, stdio: ["ignore", "pipe", "pipe"] });
   children.push(child);
   return new Promise<number>((resolve, reject) => {
     let err = "";

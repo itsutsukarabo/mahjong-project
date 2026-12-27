@@ -64,7 +64,8 @@ describe("check, start, status, stop with a real server", () => {
       });
     });
     [said, n] = [[], net("Private", "127.0.0.1")];
-    m = { ...windows, dir: join(top, "lan"), port, network: () => n, rules: () => [rule("Allow", "Private")], app: () => ({ to: join(top, "app"), id: "lan-test" }), say: (s) => void said.push(s) };
+    // parent：テストが途中で強く止められても、サーバーが自分で止まる（src/parent-watch.ts。本物の start にはない）
+    m = { ...windows, dir: join(top, "lan"), port, network: () => n, rules: () => [rule("Allow", "Private")], app: () => ({ to: join(top, "app"), id: "lan-test" }), say: (s) => void said.push(s), parent: process.pid };
     if (process.platform !== "win32") {
       // CI（Linux）では、プロセスを見る・止める口だけ替える
       m.proc = (pid) => {
@@ -159,11 +160,11 @@ describe("check, start, status, stop with a real server", () => {
   });
 
   it("a packed release without a folder for the records does not start", () => {
-    const p = spawnSync(process.execPath, [join(top, "app", "main.js")], { env: { ...process.env, MJ_GS_HOST: "127.0.0.1", MJ_GS_PORT: "0", MJ_GS_LOGS: "" }, encoding: "utf8", timeout: 20_000 });
+    const p = spawnSync(process.execPath, [join(top, "app", "main.js")], { env: { ...process.env, MJ_GS_HOST: "127.0.0.1", MJ_GS_PORT: "0", MJ_GS_LOGS: "", MJ_GS_PARENT_PID: String(process.pid) }, encoding: "utf8", timeout: 20_000 });
     expect(p.status).toBe(1);
     expect(p.stderr).toContain("MJ_GS_LOGS is not set");
     // 部屋のフォルダも同じ（版のフォルダの中に書くと、入れ替えで消える）
-    const q = spawnSync(process.execPath, [join(top, "app", "main.js")], { env: { ...process.env, MJ_GS_HOST: "127.0.0.1", MJ_GS_PORT: "0", MJ_GS_LOGS: join(top, "games-x"), MJ_GS_ROOMS: "" }, encoding: "utf8", timeout: 20_000 });
+    const q = spawnSync(process.execPath, [join(top, "app", "main.js")], { env: { ...process.env, MJ_GS_HOST: "127.0.0.1", MJ_GS_PORT: "0", MJ_GS_LOGS: join(top, "games-x"), MJ_GS_ROOMS: "", MJ_GS_PARENT_PID: String(process.pid) }, encoding: "utf8", timeout: 20_000 });
     expect(q.status).toBe(1);
     expect(q.stderr).toContain("MJ_GS_ROOMS is not set");
     expect(existsSync(join(top, "games-x"))).toBe(false);
@@ -179,6 +180,32 @@ describe("check, start, status, stop with a real server", () => {
       expect(m.proc(other.pid!)).not.toBeNull();
     } finally {
       other.kill();
+    }
+  });
+
+  it("a server started by a test stops by itself when the test's process is gone (killed before its clean-up); the real start does not watch (2026-12-27)", async () => {
+    // 本物の start（windows）は親を見ない：オーナーが起動したサーバーは、オーナーが止めるまで動く
+    expect(windows.parent).toBeUndefined();
+    // テストのプロセスの代わり：これが強く止められても、サーバーは残らない（前は残った：12/19 の 2 つ、手元の試しで worker だけを止めた時）
+    const parent = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+    try {
+      await lan("start", { ...m, parent: parent.pid });
+      const { url, pid } = record();
+      expect(await answers(url)).toBe(true);
+      // 親が生きている間は止まらない
+      await new Promise((r) => setTimeout(r, 2500));
+      expect(m.proc(pid)).not.toBeNull();
+      process.kill(parent.pid!, "SIGKILL");
+      for (let i = 0; m.proc(pid); i++) {
+        expect(i, "the server is still running 10 s after its parent was killed").toBeLessThan(40);
+        await new Promise((r) => setTimeout(r, 250));
+      }
+      expect(await answers(url)).toBe(false);
+      expect(readFileSync(join(m.dir, "server.log"), "utf8")).toContain(`the parent (pid ${parent.pid}) is gone, stopping`);
+      await lan("status", m);
+      expect(said.at(-1)).toBe("動いていません");
+    } finally {
+      parent.kill();
     }
   });
 

@@ -9,6 +9,7 @@ import { WINDOW_WAITS } from "@mj/engine/win-wait";
 import { loadConfig } from "./config.ts";
 import { Budget } from "./messages.ts";
 import { Models } from "./models.ts";
+import { watchParent } from "./parent-watch.ts";
 import { startServer } from "./server.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -40,9 +41,16 @@ const server = await startServer(cfg, {
 console.log(`game-server ${release}: http://${cfg.host}:${server.port}/health, ws://${cfg.host}:${server.port}/ws (pid ${process.pid})${models ? `, models ${models.list.map((m) => m.id).join(" ")}` : ""}`);
 
 let stopping = false;
-for (const s of ["SIGTERM", "SIGINT"] as const)
-  process.on(s, () => {
-    if (stopping) return;
-    stopping = true;
-    void server.stop().then(() => process.exit(0));
+const stop = () => {
+  if (stopping) return;
+  stopping = true;
+  void server.stop().then(() => process.exit(0));
+};
+for (const s of ["SIGTERM", "SIGINT"] as const) process.on(s, stop);
+// テストが起動した時だけ：親（テストのプロセス）がいなくなったら止まる（parent-watch.ts）
+const parent = Number(process.env.MJ_GS_PARENT_PID || 0);
+if (parent)
+  watchParent(parent, () => {
+    console.log(`game-server: the parent (pid ${parent}) is gone, stopping`);
+    stop();
   });
