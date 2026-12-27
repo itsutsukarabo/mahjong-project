@@ -87,8 +87,10 @@ def probs(model, b: dict, dev: torch.device, chunk: int = 1024) -> np.ndarray:
     return np.concatenate(out) if out else np.zeros((0, 0))
 
 
-def collect_branch(model, cfg, games: int, seed: int, acts, layout, n_states: int, reps: int, dev: torch.device, max_tables: int, log=print) -> tuple[list[dict], dict]:
-    """自己対戦で局面を取り、その場で VecEnv.branch（R と D1、reps 回）を作って局の終わりまで打つ。戻り値は（局面、(局面, "R"|"D1", 回) → 結果）"""
+def collect_branch(model, cfg, games: int, seed: int, acts, layout, n_states: int, reps: int, dev: torch.device, max_tables: int, log=print,
+                   infer_chunk: int = 1024) -> tuple[list[dict], dict]:
+    """自己対戦で局面を取り、その場で VecEnv.branch（R と D1、reps 回）を作って局の終わりまで打つ。戻り値は（局面、(局面, "R"|"D1", 回) → 結果）。
+    infer_chunk：1 回の推論を分ける行の数（RECHECK_CORRECT_PLAN §8.8、オーナー 2026-12-28。分け方で結果は変わらない。test_probe_infer_chunk）"""
     off = {nm: o for nm, o, _ in layout}
     to = off["table"]
     sched = [(i, mj_py.game_seed(seed, i), [False] * 3) for i in range(games)]
@@ -100,6 +102,7 @@ def collect_branch(model, cfg, games: int, seed: int, acts, layout, n_states: in
     active = 0
     skipped_load = 0
     steps = 0
+    games_done = 0
     t0 = time.time()
     b = env.observe()
     while not env.is_done:
@@ -107,7 +110,7 @@ def collect_branch(model, cfg, games: int, seed: int, acts, layout, n_states: in
             # 局面がそろい、打ち直しも全部終わった：残りの対局は打たない
             break
         n = len(b["decision_id"])
-        p = probs(model, b, dev)
+        p = probs(model, b, dev, infer_chunk)
         isb = b["branch_of"] >= 0
         a = np.zeros(n, np.int64)
         an = b["debug_analysis"]
@@ -149,6 +152,7 @@ def collect_branch(model, cfg, games: int, seed: int, acts, layout, n_states: in
             })
         b = env.step(b["decision_id"], a)
         fbr = [f for f in b["finished"] if f.get("branch") is not None]
+        games_done += sum(1 for f in b["finished"] if f.get("branch") is None)
         if fbr:
             term = terminal_reward(cfg.reward, finished_arrays(fbr))
             for f, tr in zip(fbr, term):
@@ -165,7 +169,9 @@ def collect_branch(model, cfg, games: int, seed: int, acts, layout, n_states: in
                 raise SystemExit(f"recheck_probe stopped: free memory {fg:.2f} GB < 8 GB")
         if steps % 2000 == 0:
             log(f"steps {steps}: states {len(states)}, results {len(results)}, active {active}, free {free_gb():.1f} GB, {time.time() - t0:.0f}s")
-    return states, {"results": results, "skipped_load": skipped_load, "steps": steps}
+    # 実際に打った対局の数（オーナー 2026-12-28 の 1a）：終わった元の対局の数と、3,000 個目の局面を取った対局の番号 ＋ 1
+    return states, {"results": results, "skipped_load": skipped_load, "steps": steps, "games_finished": games_done,
+                    "games_to_last_state": (states[-1]["game"] + 1) if states else 0}
 
 
 def marks(states: list[dict], results: dict, reps: int) -> list[dict]:
@@ -260,6 +266,7 @@ def main() -> None:
     ap.add_argument("--threads", type=int, default=12)
     ap.add_argument("--max-tables", type=int, default=8192, help="同時に打つ枝分かれの卓の上限（メモリ）")
     ap.add_argument("--device", default="cuda")
+    ap.add_argument("--infer-chunk", type=int, default=1024, help="1 回の推論を分ける行の数（§8.8。結果は変わらず、GPU の最大だけが下がる）")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
     if a.reps % 2 or a.reps < 4:
@@ -286,14 +293,15 @@ def main() -> None:
     def log(s):
         print(f"{a.name}: {s}", flush=True)
 
-    states, br = collect_branch(model, cfg, a.games, a.seed, acts, probe.policy_layout, a.states, a.reps, dev, a.max_tables, log)
+    states, br = collect_branch(model, cfg, a.games, a.seed, acts, probe.policy_layout, a.states, a.reps, dev, a.max_tables, log, a.infer_chunk)
     t1 = time.time()
     if len(states) < a.states:
-        raise SystemExit(f"collected only {len(states)} states < {a.states} (skipped for load {br['skipped_load']})")
+        raise SystemExit(f"collected only {len(states)} states < {a.states} (skipped for load {br['skipped_load']}, games finished {br['games_finished']} of {a.games})")
     save_inputs(states, out / f"{a.name}_inputs.npz")
     ms = marks(states, br["results"], a.reps)
     res = {"name": a.name, "model": a.model, "update": upd, "seed": a.seed, "reps": a.reps, "threads": a.threads, "games": a.games,
-           "device": str(dev), "skipped_for_load": br["skipped_load"], "steps": br["steps"], "seconds": t1 - t0,
+           "device": str(dev), "skipped_for_load": br["skipped_load"], "steps": br["steps"],
+           "infer_chunk": a.infer_chunk, "games_finished": br["games_finished"], "games_to_last_state": br["games_to_last_state"], "seconds": t1 - t0,
            "gpu_max_allocated_mb": torch.cuda.max_memory_allocated() / 2**20 if dev.type == "cuda" else None,
            "judge": judge(ms), "judge_fever_score": judge([m | {"mark": m["mark_fever_score"]} for m in ms]),
            # 6b の線 A の偶然の線（符号の入れ替え。§8.1）
