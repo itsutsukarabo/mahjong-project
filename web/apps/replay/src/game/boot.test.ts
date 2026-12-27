@@ -17,6 +17,8 @@ describe("boot", () => {
     expect(crashText("wasm").what).toContain("WASM");
     expect(crashText("model", "s3@u560").what).toContain("s3@u560");
     expect(crashText("model").what).toContain("サーバーの AI");
+    // ルールに合わないモデル（局を進める側が始める時に確かめ直した。2026-12-27）：始めていない、と書く
+    expect(crashText("model", "s3@u560", true)).toEqual({ head: "対局を始められません", what: "相手のモデル（s3@u560）は、この対局のルールに合いません。ほかの相手を選んでください。" });
     expect(crashText("worker").head).toBe("対局を続けられません");
     expect(crashText("game").what).toContain("続けられません");
   });

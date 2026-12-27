@@ -264,7 +264,8 @@ export type GameMessage =
    * cause：wasm（エンジンの WASM を読めない）・model（相手のモデルを読めない。model にその id）・game（対局の途中の例外）・
    * worker（局を進める側そのものが止まった。Worker の error を画面の側の GameClient が同じ形にして渡す）
    */
-  | { type: "error"; message: string; fatal?: boolean; cause?: ErrorCause; model?: string }
+  /** mismatch：相手のモデルが対局のルール・長さに合わないので始めなかった（cause は "model"。モデルは読めている。GAME_PROTOCOL §5） */
+  | { type: "error"; message: string; fatal?: boolean; cause?: ErrorCause; model?: string; mismatch?: true }
   | { type: "selfplay"; result: SelfplayResult }
   /** time：そのルールの持ち時間（「ルールのまま」の値。画面には書かない） */
   | { type: "models"; results: Record<string, ModelCheck>; time: TimeSetting; shape: RulesShape; /** 問い合わせ（check_models）の番号 */ id?: number }

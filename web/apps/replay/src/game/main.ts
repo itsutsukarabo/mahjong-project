@@ -243,13 +243,14 @@ function showError(e: unknown): void {
  * 落ちたとき（GAME_UI §9.23、S1-6）：何が起きたかと、細かい理由（そのまま）と「タイトルへ」。その対局は続けられない
  * （「タイトルへ」で局を進める側を作り直す。WASM が読めなかったときも、作り直した側がもう一度読みにいく）
  */
-function crash(cause: ErrorCause | "connection", message: string, model?: string): void {
-  const t = crashText(cause, model);
+function crash(cause: ErrorCause | "connection", message: string, model?: string, mismatch = false): void {
+  const t = crashText(cause, model, mismatch);
   $("crashHead").textContent = t.head;
   $("crashWhat").textContent = t.what;
   $("crashDetail").textContent = message;
   $("crash").dataset.cause = cause;
-  if (cause === "model" && model) unreadable.set(model, message);
+  // ルールに合わなかっただけのモデルは、読めないモデルとして覚えない（ほかのルールでは使える）
+  if (cause === "model" && model && !mismatch) unreadable.set(model, message);
   $("loading").hidden = true;
   showActions([]);
   keepCrash(cause, message, model);
@@ -1182,7 +1183,7 @@ function connect(): GameClient {
       rejected.push(m.action);
       showError(`送れませんでした：${m.message}`);
     } else if (m.type === "error") {
-      if (m.fatal) crash(m.cause ?? "game", m.message, m.model);
+      if (m.fatal) crash(m.cause ?? "game", m.message, m.model, m.mismatch === true);
       else showError(m.message);
     } else if (m.type === "loading") $("loading").hidden = m.done || !$("crash").hidden;
   });
@@ -1919,6 +1920,9 @@ async function loadModels(): Promise<void> {
   // フィーバー三麻の持ち時間が出た）。答えが届いた時にルールか長さが替わっていたら、その答えは捨てる（新しい方の呼び出しが描く）
   const key = `${gameRules()}:${gameLength()}`;
   const stale = () => key !== `${gameRules()}:${gameLength()}`;
+  // 一覧の確かめ直しが終わるまで「始める」を押せない（前のルールで「使える」と決めた一覧のまま始めない。2026-12-27、GAME_UI §10.5）
+  modelsFor = "";
+  $<HTMLButtonElement>("startBtn").disabled = true;
   try {
     const got = await client.checkModels({}, gameLength(), gameRules());
     if (stale()) return;
@@ -1967,6 +1971,8 @@ async function loadModels(): Promise<void> {
     const s = $<HTMLSelectElement>(`sel${i}`);
     s.value = params.get(`sel${i}`) ?? (params.get("autostart") === "1" ? "greedy" : (localStorage.getItem(`game.sel${i}`) ?? "greedy"));
   }
+  modelsFor = key;
+  $<HTMLButtonElement>("startBtn").disabled = false;
 }
 
 /** 選んだルール（知らない値は天鳳三麻） */
@@ -1988,6 +1994,8 @@ const UNTRAINED: readonly GameRules[] = ["fever-sanma", "tenhou-yonma"];
 /** 選んでいるルールの卓の形（モデルの確かめと一緒に受け取る。席の数・チーのキー）と、どの形のものか（`ルール:長さ`） */
 let shapeNow: RulesShape | null = null;
 let shapeFor = "";
+/** モデルの一覧（models）と相手の欄を、どの形（`ルール:長さ`）で確かめたか。確かめ直している間は "" */
+let modelsFor = "";
 /** 相手の席の行（番号は game.html の opp・sel の番号と覚えるキー）と、人の席からの数え方：下家は次、上家は人数 − 1 先、対面はその間 */
 const OPPONENTS = [
   [1, "下家"],
@@ -2037,11 +2045,22 @@ function startGame(): void {
     return;
   }
   // 席の数は選んだルールの人数。まだ確かめていない形なら、確かめてから始める
-  if (!shapeNow || shapeFor !== `${gameRules()}:${gameLength()}`) return void rulesChanged().then(() => shapeNow && startGame());
-  $("setup").hidden = true;
-  $("title").hidden = true;
+  const form = `${gameRules()}:${gameLength()}`;
+  if (!shapeNow || shapeFor !== form || modelsFor !== form) return void rulesChanged().then(() => shapeNow && startGame());
   const n = shapeNow.num_players;
   const rows = OPPONENTS.filter(([i]) => seatOf(0, i, n).used);
+  // 始める時に、選んだモデルがこのルール・長さで使えるかを確かめ直す（使えなければ始めずに知らせる。Worker の makeOpponent も確かめる）
+  const bad = rows.flatMap(([i, where]) => {
+    const id = $<HTMLSelectElement>(`opp${i}`).value;
+    return id === "rulebot" || models.some((m) => m.id === id && m.ok) ? [] : [`${where}（${id}）`];
+  });
+  if (bad.length > 0) {
+    showSetup();
+    $("setupNote").textContent = `${bad.join("・")}の相手は${formText({ rules: gameRules(), length: gameLength() })}では使えません。選び直してください`;
+    return;
+  }
+  $("setup").hidden = true;
+  $("title").hidden = true;
   for (const k of [...rows.flatMap(([i]) => [`opp${i}`, `sel${i}`]), "rules"]) localStorage.setItem(`game.${k}`, $<HTMLSelectElement>(k).value);
   // 長さは人が選んだもの（長さが 1 つだけのルールで始めても、選んであった長さを覚えたままにする。前と同じ）
   localStorage.setItem("game.length", lengthPicked);

@@ -274,6 +274,50 @@ test("a model whose rules or action table do not fit the game cannot be chosen",
   await expect(page.locator("#opponents")).toHaveText("下家 RuleBot・上家 RuleBot");
 });
 
+test("after a rule change, start waits for the models to be checked again; a model that does not fit is refused at the start by the screen and by the worker (2026-12-27)", async ({ page }) => {
+  // 写しがなくても回る：天鳳三麻・1 局戦に合うモデル 1 つ（フィーバー三麻には合わない）。manifest の返事を止められる
+  const ok = JSON.parse(readFileSync(join(here, "model-manifest-ok.json"), "utf8"));
+  let hold: Promise<void> | null = null;
+  let release = () => {};
+  await page.route("**/models/index.json", (r) => r.fulfill({ json: { models: [{ id: "fit@u1", name: "fit@u1", role: "合う" }] } }));
+  await page.route("**/models/fit@u1/manifest.json", async (r) => {
+    if (hold) await hold;
+    await r.fulfill({ json: ok });
+  });
+  await open(page, "botdelay=0&anim=0&seed=0x5&seat=0");
+  await page.locator("#titleStart").click();
+  await page.locator("#opp1").selectOption("fit@u1");
+  await expect(page.locator("#startBtn")).toBeEnabled();
+  // 天鳳三麻 → フィーバー三麻。ルールの形の返事（持ち時間）は届いたが、モデルの一覧の確かめ直しはまだ（manifest を止めている）
+  hold = new Promise<void>((r) => (release = r));
+  await page.locator("#rules").selectOption("fever-sanma");
+  await expect(page.locator("#timeNow")).toContainText("予備");
+  // 直す前は押せて、前のルール（天鳳三麻）で「使える」と決めた fit@u1 のまま始まった
+  await expect(page.locator("#startBtn")).toBeDisabled();
+  await page.evaluate(() => document.querySelector<HTMLButtonElement>("#startBtn")!.click());
+  await expect(page.locator("#setup")).toBeVisible();
+  release();
+  hold = null;
+  await expect(page.locator("#startBtn")).toBeEnabled();
+  await expect.poll(() => page.locator('#opp1 option[value="fit@u1"]').evaluate((o) => (o as HTMLOptionElement).disabled)).toBe(true);
+  await expect(page.locator("#opp1")).toHaveValue("rulebot");
+  // 画面の確かめ：欄に合わないモデルが残っていても（ここでは選べる形に戻して選ぶ）、始めずに知らせる。直す前は黙って RuleBot で始まった
+  await page.evaluate(() => {
+    const o = document.querySelector<HTMLOptionElement>('#opp1 option[value="fit@u1"]')!;
+    o.disabled = false;
+    document.querySelector<HTMLSelectElement>("#opp1")!.value = "fit@u1";
+  });
+  await page.locator("#startBtn").click();
+  await expect(page.locator("#setupNote")).toHaveText("下家（fit@u1）の相手はフィーバー三麻・1 局戦では使えません。選び直してください");
+  await expect(page.locator("#setup")).toBeVisible();
+  expect(await page.evaluate(() => window.__game.lines().length)).toBe(0);
+  // 局を進める側（Worker）の確かめ：読む前に manifest で確かめ、合わなければ始めない（直す前は、合わないまま ONNX を読みにいった）
+  const r = await page.evaluate(() => window.__game.selfplay(1, 1, [{ kind: "onnx", model: "fit@u1", selection: "greedy" }, { kind: "rulebot" }, { kind: "rulebot" }], "single", "fever-sanma"));
+  expect(r.games).toBe(0);
+  expect(r.errors).toHaveLength(1);
+  expect(r.errors[0]).toContain("fit@u1: この対局のルールに合いません：");
+});
+
 for (const list of ["none", "one"] as const) {
   test(`the list of models is ${list === "none" ? "not there (404): only RuleBot is offered, with a note" : "there: the model is offered next to RuleBot, no note"}; a game against RuleBot runs to the end`, async ({ page }) => {
     // PC に写しがあってもなくても（CI にはない）同じ形になるように、一覧はここで決める

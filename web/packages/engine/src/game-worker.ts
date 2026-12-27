@@ -48,16 +48,28 @@ function loadModel(id: string, base: string): Promise<OnnxModel> {
   return m;
 }
 
-/** 相手のモデルを読めなかった（§5 の error の cause: "model"） */
+/** 相手のモデルを読めなかった・対局のルールに合わなかった（§5 の error の cause: "model"。合わない時は mismatch） */
 class ModelLoadError extends Error {
-  constructor(readonly model: string, cause: unknown) {
+  constructor(readonly model: string, cause: unknown, readonly mismatch = false) {
     super(`${model}: ${cause instanceof Error ? cause.message : String(cause)}`);
   }
 }
 
 /** 打ち手を作る。RuleBot は今の session のエンジンを呼ぶ */
-async function makeOpponent(spec: OpponentSpec, base: string, rulebot: (seat: number) => string): Promise<Opponent> {
+async function makeOpponent(spec: OpponentSpec, base: string, rulebot: (seat: number) => string, config: Pick<GameConfig, "length" | "rules">): Promise<Opponent> {
   if (spec.kind === "rulebot") return new RuleBotOpponent(rulebot);
+  // 読む前に、モデルが対局のルール・長さに合うかを確かめ直す（相手を選ぶ窓の確かめと同じ model_check。画面の確かめを抜けても始めない。
+  // 合わないモデルは読み込まない。2026-12-27、GAME_PROTOCOL §5）
+  let manifest: string;
+  try {
+    const res = await fetch(new URL(`${spec.model}/manifest.json`, base));
+    if (!res.ok) throw new Error(`manifest.json: ${res.status}`);
+    manifest = await res.text();
+  } catch (e) {
+    throw new ModelLoadError(spec.model, e);
+  }
+  const check = JSON.parse(model_check(manifest, config.length ?? "single", config.rules)) as ModelCheck;
+  if (!check.ok) throw new ModelLoadError(spec.model, new Error(`この対局のルールに合いません：${check.problems.join("・")}`), true);
   let m: OnnxModel;
   try {
     m = await loadModel(spec.model, base);
@@ -86,7 +98,7 @@ async function run(config: GameConfig, opponents: Record<string, OpponentSpec>, 
   const needsLoad = Object.values(opponents).some((o) => o.kind === "onnx");
   if (needsLoad) post({ type: "loading", done: false });
   const opp = new Map<number, Opponent>();
-  for (const [seat, spec] of Object.entries(opponents)) opp.set(Number(seat), await makeOpponent(spec, modelBase, rulebot));
+  for (const [seat, spec] of Object.entries(opponents)) opp.set(Number(seat), await makeOpponent(spec, modelBase, rulebot, config));
   if (needsLoad) post({ type: "loading", done: true });
   if (my !== gen) return;
   shownAt.clear();
@@ -136,7 +148,7 @@ async function selfplay(games: number, seed0: number, given: OpponentSpec[] | un
     const s = new GameSession(JSON.stringify(cfg));
     const rulebot = (seat: number) => s.rulebot(seat);
     try {
-      const opp = await Promise.all(seats.map((sp) => makeOpponent(sp, base, rulebot)));
+      const opp = await Promise.all(seats.map((sp) => makeOpponent(sp, base, rulebot, cfg)));
       let sent = 0;
       for (let steps = 0; ; steps++) {
         if (steps > 2000) throw new Error("the game did not end in 2000 steps");
@@ -267,7 +279,7 @@ self.onmessage = async (ev: MessageEvent<GameRequest>) => {
         // 対局の途中で落ちた（モデルを読めない・エンジンの例外）：その対局は続けられない
         run(req.config, req.opponents, req.pacing, req.modelBase, my).catch((e: unknown) => {
           if (my !== gen) return;
-          if (e instanceof ModelLoadError) post({ type: "error", message: e.message, fatal: true, cause: "model", model: e.model });
+          if (e instanceof ModelLoadError) post({ type: "error", message: e.message, fatal: true, cause: "model", model: e.model, ...(e.mismatch ? { mismatch: true as const } : {}) });
           else post({ type: "error", message: String(e), fatal: true, cause: "game" });
         });
         break;
@@ -345,7 +357,7 @@ self.onmessage = async (ev: MessageEvent<GameRequest>) => {
         try {
           const rulebot = (seat: number) => s.rulebot(seat);
           const opp = new Map<number, Opponent>();
-          for (const [seat, spec] of Object.entries(req.record.opponents)) opp.set(Number(seat), await makeOpponent(spec, req.modelBase, rulebot));
+          for (const [seat, spec] of Object.entries(req.record.opponents)) opp.set(Number(seat), await makeOpponent(spec, req.modelBase, rulebot, req.record.config));
           post({ type: "rebuilt", result: await rebuild(req.record, s, (seat) => opp.get(seat) ?? new RuleBotOpponent(rulebot), check_full_log) });
         } finally {
           s.free();
