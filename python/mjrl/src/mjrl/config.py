@@ -201,6 +201,9 @@ class ProbeCfg:
 class WatchCfg:
     """CURRICULUM_V2 §9.2 の見張り（測るだけ。学習は変えない。オーナー 2026-12-18）。既定は全部 false（今までの記録のまま）"""
 
+    # RECHECK_CORRECT_PLAN §2.1 の H の見張り（オーナー 2026-12-27）：毎更新、学んだ後の重みで PPO の行からでたらめに 4,096 行の合法手のロジットの幅
+    # （最大 − 最小）・|ロジット| の最大を種類ごとに（中央値・90%）stats の watch.logit_spread に書く（runs/collapse6b の collapse_probe と同じ物差し）。知らせるだけ
+    logit_spread: bool = False
     # 予測の項の効き：学習する席の判断（合法手 2 つ以上）で、予測の項を 0 にすると一番の手が変わる割合（種類ごと、毎更新。u50 ごとは stats から集める）
     term_effect: bool = False
     # E：打ち比べの見張り。「確信しているのに打ち比べと逆」の割合（種類ごと）、種類ごとの完了の数、
@@ -562,6 +565,9 @@ class RecheckCfg:
     logit_eta: float = 0.09
     logit_delta_max: float = 0.18
     logit_a_max: float = 2.0
+    # RECHECK_CORRECT_PLAN §2.1 の H（オーナー 2026-12-27、6b の 1 本目の崩れの後）：候補ごとに、今の位置（候補の中で平均を引いたロジット − 判断を作った時の
+    # それ、z̃ − z̃_old）が動き s の向きに |s| まで届いていない間だけ押し、届いたら押さない（戻す力はかけない）。strength = "logit" の時だけ。既定の False は前の形
+    logit_stop: bool = False
     sigma_ref: float = 0.0
     # strength = "info" の見張り（オーナー 2026-12-15）：1 つの判断の押し（強さ × 動き の全変動距離 × rows_per_minibatch、§11.5 の s×TV）が
     # この値を超えたら、その判断の中身を runs/<name>/recheck_watch.jsonl に書き、その更新は recheck を使わずに STOP を置く。0 なら見ない

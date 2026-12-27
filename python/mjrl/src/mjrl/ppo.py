@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+import time
+
 import numpy as np
 import torch
 
@@ -504,6 +506,40 @@ def update(
         out["recheck_move_kl"] = k_rc
         out["ppo_rows_move_kl"] = k_ppo
         out["recheck_move_kl_ratio"] = k_rc / k_ppo if k_ppo > 0 else None
+    if cfg.watch.logit_spread:
+        t0 = time.time()
+        out["logit_spread"] = logit_spread(model, rows, idx_all, update_idx, p.bf16)
+        out["logit_spread"]["seconds"] = round(time.time() - t0, 3)
+    return out
+
+
+LOGIT_SPREAD_ROWS = 4096
+
+
+def logit_spread(model: MjModel, rows: Rows, idx_all: torch.Tensor, update_idx: int, bf16: bool) -> dict:
+    """RECHECK_CORRECT_PLAN §2.1 の H の見張り（watch.logit_spread、知らせるだけ）：学んだ後の重みで、この更新の PPO の行からでたらめに LOGIT_SPREAD_ROWS 行
+    （種は更新の番号）。合法手のロジットの幅（最大 − 最小）と |ロジット| の最大の、種類ごと（row_kinds、合法手 2 つ以上）の中央値・90%・行の数"""
+    from .rollout import forward
+
+    g = torch.Generator().manual_seed(2_000_003 + int(update_idx))
+    pick = idx_all[torch.randperm(len(idx_all), generator=g)[:LOGIT_SPREAD_ROWS].to(idx_all.device)]
+    t = {k: v[pick] for k, v in rows.t.items()}
+    with torch.no_grad():
+        lg = torch.cat([forward(model, {k: v[s : s + 512] for k, v in t.items()}, bf16, critic=False).logits.float()
+                        for s in range(0, len(pick), 512)])
+    m = t["mask"].bool()
+    rng = torch.where(m, lg, -torch.inf).amax(1) - torch.where(m, lg, torch.inf).amin(1)
+    am = torch.where(m, lg.abs(), torch.zeros_like(lg)).amax(1)
+    kinds = row_kinds(m)
+    out: dict = {}
+    for i, name in [(-2, "all"), *enumerate(ENT_KINDS)]:
+        sel = kinds >= 0 if i == -2 else kinds == i
+        n = int(sel.sum())
+        if n == 0:
+            continue
+        r, a = rng[sel], am[sel]
+        out[name] = {"n": n, "range_p50": round(float(r.median()), 4), "range_p90": round(float(torch.quantile(r, 0.9)), 4),
+                     "absmax_p50": round(float(a.median()), 4)}
     return out
 
 

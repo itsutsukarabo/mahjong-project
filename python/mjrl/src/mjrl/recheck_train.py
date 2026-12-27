@@ -1096,6 +1096,8 @@ class Rechecker:
             raise ValueError(f"recheck.strength = {self.rc.strength!r}")
         if self.rc.se_split and (self.rc.reps < 4 or self.rc.reps % 2 or self.rc.strength not in ("kind", "single", "logit")):
             raise ValueError("recheck.se_split needs reps >= 4 (even) and strength = 'kind', 'single' or 'logit'")
+        if self.rc.logit_stop and self.rc.strength != "logit":
+            raise ValueError("recheck.logit_stop needs recheck.strength = 'logit'")
         if not self.done:
             self.check_cands = None
             return None
@@ -1126,8 +1128,18 @@ class Rechecker:
             if self.rc.strength == "logit":
                 # RECHECK_CORRECT_PLAN §2.1：判断ごとのロジットの動き（押しの大きさの記録は |動き| の一番）
                 sh = np.stack([d.logit_shift for d in self.done])
-                extra |= {"logit_shift": torch.from_numpy(sh).float().to(dev),
-                          "logit_mask": torch.from_numpy(np.stack([d.logit_mask for d in self.done])).to(dev)}
+                lm = np.stack([d.logit_mask for d in self.done])
+                extra |= {"logit_shift": torch.from_numpy(sh).float().to(dev), "logit_mask": torch.from_numpy(lm).to(dev)}
+                if self.rc.logit_stop:
+                    # §2.1 の H：判断を作った時の、候補の中で平均を引いたロジット z̃_old（＝ log π_old を候補の中で平均を引いたもの。全部の合法手の
+                    # logsumexp は候補の中の平均で消える）。π_old が float32 で 0 の候補は log を float32 の一番小さい正規の数で読む（数え：logit_old_clamped）
+                    po = np.stack([d.p_old for d in self.done]).astype(np.float64)
+                    tiny = float(np.finfo(np.float32).tiny)
+                    self.stats["logit_old_clamped"] = self.stats.get("logit_old_clamped", 0) + int((lm & (po < tiny)).sum())
+                    lo = np.where(lm, np.log(np.maximum(po, tiny)), 0.0)
+                    cnt = np.maximum(lm.sum(1, keepdims=True), 1)
+                    lo = np.where(lm, lo - lo.sum(1, keepdims=True) / cnt, 0.0)
+                    extra["logit_old"] = torch.from_numpy(lo).float().to(dev)
                 if self.rc.record_picks:
                     self.record(update, np.abs(sh).max(1), None, None)
             elif self.rc.strength in ("info", "kind", "single"):
@@ -1257,7 +1269,7 @@ def take_batch(rt: dict, ix: torch.Tensor, scale: float) -> dict:
     n, dev = len(rt["weight"]), rt["weight"].device
     ix = ix.to(dev)
     sub = {"t": {k: v[ix] for k, v in rt["t"].items()}, "target": rt["target"][ix], "weight": rt["weight"][ix], "weight_sum": rt["weight"].sum() / scale, "ix": ix}
-    for k in ("shift", "shift_lift", "shift_tilt", "s_lift", "s_tilt", "logit_shift", "logit_mask"):
+    for k in ("shift", "shift_lift", "shift_tilt", "s_lift", "s_tilt", "logit_shift", "logit_mask", "logit_old"):
         if k in rt:
             sub[k] = rt[k][ix]
     if "cand_rows" in rt:
@@ -1324,6 +1336,10 @@ def recheck_loss(model, rt: dict, bf16: bool, branch: bool = True) -> torch.Tens
         z = torch.where(m, out.logits.float(), torch.zeros_like(logp))
         zc = (z - (z * mf).sum(-1, keepdim=True) / mf.sum(-1, keepdim=True).clamp(min=1.0)) * mf
         s = rt["logit_shift"] * mf
+        if "logit_old" in rt:
+            # §2.1 の H（recheck.logit_stop）：今の位置 z̃ − z̃_old が s の向きに |s| まで届いた候補は押さない（戻す力はかけない）
+            reached = torch.sign(s) * (zc.detach() - rt["logit_old"]) >= s.abs()
+            s = torch.where(reached, torch.zeros_like(s), s)
         s = (s - s.sum(-1, keepdim=True) / mf.sum(-1, keepdim=True).clamp(min=1.0)) * mf
         loss = (w * 0.5 * ((zc - zc.detach() - s) ** 2 * mf).sum(-1)).sum()
     else:
