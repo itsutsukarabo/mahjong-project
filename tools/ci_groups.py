@@ -27,11 +27,14 @@ PYTEST_TIMES = ROOT / ".github/pytest-times.json"
 # Playwright の組。長い pc を 2 つに分け、ほかの project はまるごと入れる（--shard=i/4 だけだと pc が 1 つの組に固まる）。
 # perf は重さのテストなので一人で回す。--no-deps がないと、依存の project（ほかの全部）が先に回る（web/apps/stream/playwright.project.ts）
 PLAYWRIGHT = {
-    "pc-1": ["--project", "pc", "--shard=1/2"],
-    "pc-2": ["--project", "pc", "--shard=2/2"],
+    # 対戦の写し（@game-shot の印のテスト）は 1 つの組に（対戦の案、オーナー 2026-12-27）。pc-1・pc-2 からは外す（playwright-check の
+    # 「どのテストもちょうど 1 つの組」のため）。印のテストがまだ 0 本でも組が通るよう --pass-with-no-tests（ないと「No tests found」で落ちる）
+    "pc-1": ["--project", "pc", "--shard=1/2", "--grep-invert", "@game-shot"],
+    "pc-2": ["--project", "pc", "--shard=2/2", "--grep-invert", "@game-shot"],
     "phone-stream-720": ["--project", "phone", "--project", "stream-720"],
     "stream": ["--project", "stream", "--project", "stream-light"],  # stream-light（autolight.spec）は stream の後に一人で（オーナー 2026-12-23）
     "perf": ["--project", "stream-perf", "--no-deps"],
+    "game-shots": ["--project", "pc", "--grep", "@game-shot", "--pass-with-no-tests"],
 }
 PYTEST_GROUPS = 3
 

@@ -92,14 +92,14 @@ jobs:
       - name: every Playwright test is in exactly one group
         run: python3 -I -X utf8 tools/ci_groups.py playwright-check
 
-  # Playwright（最後まで再生・対戦・配信・画面のスナップショット）を 5 組に分けて並べる（DEV_SETUP §6.2 の A。組は tools/ci_groups.py）
+  # Playwright（最後まで再生・対戦・配信・画面のスナップショット）を 6 組に分けて並べる（6 組目 game-shots は対戦の写し、2026-12-27）（DEV_SETUP §6.2 の A。組は tools/ci_groups.py）
   web-e2e:
     name: web e2e ${{ matrix.group }} (ubuntu-24.04)
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        group: [pc-1, pc-2, phone-stream-720, stream, perf]
+        group: [pc-1, pc-2, phone-stream-720, stream, perf, game-shots]
     steps:
       - uses: actions/checkout@v5
 
