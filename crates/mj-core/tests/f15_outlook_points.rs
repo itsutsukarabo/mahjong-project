@@ -326,9 +326,10 @@ fn oracle(
             red_sevens: red + seven,
             rainbow_sevens: rainbow,
         };
+        // 点と、翻の合計（ドラ・赤 7・虹 7・抜きを含む）がちょうど 1 か（WaitInfo::dama_remaining_one_han、2026-12-25 に足された欄）
         evaluate_ext(&input, &x)
             .filter(|r| r.yakuman > 0 || r.yaku_han() > 0)
-            .map(|r| 2 * r.base)
+            .map(|r| (2 * r.base, r.yakuman == 0 && r.han == 1))
     };
     // 規則の文から：フィーバーの人は和了の回数 × 2（上限 10）の増え、ほかは 収入 ÷ 10（1〜4）
     let after = |p: i64, wins: Option<u8>| {
@@ -356,11 +357,14 @@ fn oracle(
         let c = unseen[w.index()];
         info.kinds += 1;
         info.remaining += c;
-        if let Some(p) = points(w, RiichiKind::None) {
+        if let Some((p, one_han)) = points(w, RiichiKind::None) {
             info.dama_remaining += c;
+            if one_han {
+                info.dama_remaining_one_han += c;
+            }
             d += after(p, fever_wins) * i64::from(c);
         }
-        if closed && let Some(p) = points(w, RiichiKind::Single) {
+        if closed && let Some((p, _)) = points(w, RiichiKind::Single) {
             r += after(p, riichi_wins) * i64::from(c);
         }
     }
