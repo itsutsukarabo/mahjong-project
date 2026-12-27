@@ -7,7 +7,9 @@ use mj_core::action::Action;
 use mj_core::agari::{Forms, mask_kinds};
 use mj_core::event::Event;
 use mj_core::game::{Game, TableState, WallSource, ranks};
-use mj_core::kyoku::{FeverSeen, Kyoku, MeldKind, SeatExt, SeatView, TableView, WaitInfo};
+use mj_core::kyoku::{
+    FeverSeen, Kyoku, MeldKind, PonYakuLook, SeatExt, SeatView, TableView, WaitInfo,
+};
 use mj_core::policy::greedy_choice;
 use mj_core::rules::{Rules, presets};
 use mj_core::score::{PayCtx, hora_deltas, points_after_rake, rake_owed, ron_points};
@@ -351,16 +353,17 @@ fn oracle(
     let triggers = ['m', 'p', 's'].iter().any(|&c| sevens(c) >= 3)
         || (n("1m") >= 2 && n("Fm") >= 1 && n("Bm") >= 1);
     let riichi_wins = fever_wins.or(triggers.then_some(0));
-    let mut info = WaitInfo::default();
+    let (mut kinds, mut remaining, mut dama_remaining, mut dama_remaining_one_han) =
+        (0u8, 0u8, 0u8, 0u8);
     let (mut d, mut r) = (0i64, 0i64);
     for w in mask_kinds(waits) {
         let c = unseen[w.index()];
-        info.kinds += 1;
-        info.remaining += c;
+        kinds += 1;
+        remaining += c;
         if let Some((p, one_han)) = points(w, RiichiKind::None) {
-            info.dama_remaining += c;
+            dama_remaining += c;
             if one_han {
-                info.dama_remaining_one_han += c;
+                dama_remaining_one_han += c;
             }
             d += after(p, fever_wins) * i64::from(c);
         }
@@ -368,12 +371,53 @@ fn oracle(
             r += after(p, riichi_wins) * i64::from(c);
         }
     }
-    if info.remaining > 0 {
-        info.dama_points = d as f32 / f32::from(info.remaining);
-        info.riichi_points = r as f32 / f32::from(info.remaining);
-    }
-    Some(info)
+    let per = |x: i64| {
+        if remaining > 0 {
+            x as f32 / f32::from(remaining)
+        } else {
+            0.0
+        }
+    };
+    // 全部の欄を名前で並べる（`..Default::default()` にしない）：WaitInfo に欄が足されたら、ここがコンパイルで落ちて、
+    // 答え合わせの数え漏れに気づく（2026-12-25 の dama_remaining_one_han は、ここが 0 のままで nightly が赤になった。オーナー 2026-12-27 の案 1）
+    Some(WaitInfo {
+        kinds,
+        remaining,
+        dama_remaining,
+        dama_points: per(d),
+        riichi_points: per(r),
+        dama_remaining_one_han,
+    })
 }
+
+/// WaitInfo の欄ごとに、0 でないか（案 2：どの欄も、0 でない答えで少なくとも 1 回確かめる）。全部の欄を名前で取り出す（欄が足されたらコンパイルで落ちる）
+fn wait_fields_nonzero(w: &WaitInfo) -> [bool; WAIT_FIELDS] {
+    let WaitInfo {
+        kinds,
+        remaining,
+        dama_remaining,
+        dama_points,
+        riichi_points,
+        dama_remaining_one_han,
+    } = *w;
+    [
+        kinds > 0,
+        remaining > 0,
+        dama_remaining > 0,
+        dama_points != 0.0,
+        riichi_points != 0.0,
+        dama_remaining_one_han > 0,
+    ]
+}
+const WAIT_FIELDS: usize = 6;
+const WAIT_FIELD_NAMES: [&str; WAIT_FIELDS] = [
+    "kinds",
+    "remaining",
+    "dama_remaining",
+    "dama_points",
+    "riichi_points",
+    "dama_remaining_one_han",
+];
 
 #[derive(Debug, Default)]
 struct Seen {
@@ -387,6 +431,10 @@ struct Seen {
     /// ポンの先読み
     pon_look: u32,
     pon_look_seven: u32,
+    /// 答え（oracle）の WaitInfo の欄ごとに、0 でない答えに当たった回数（案 2）
+    wait_fields: [u32; WAIT_FIELDS],
+    /// ポンの先読みで比べる欄（dama_remaining・dama_points）が 0 でない答えに当たった回数
+    pon_look_fields: [u32; 2],
     fever_wins: u32,
     reaches: u32,
     marked: u32,
@@ -456,7 +504,10 @@ fn check(k: &Kyoku, seat: u8, choices: &[Action], calc: &ShantenCalc, seen: &mut
             .any(|m| m.kind == c && m.tiles[0].kind().num() == Some(7))
     };
     let mut note = |w: &Option<WaitInfo>| {
-        if w.is_some() {
+        if let Some(x) = w {
+            for (n, on) in seen.wait_fields.iter_mut().zip(wait_fields_nonzero(x)) {
+                *n += u32::from(on);
+            }
             seen.waits += 1;
             seen.pon_seven += u32::from(has(MeldKind::Pon));
             seen.ankan_seven += u32::from(has(MeldKind::Ankan));
@@ -505,7 +556,18 @@ fn check(k: &Kyoku, seat: u8, choices: &[Action], calc: &ShantenCalc, seen: &mut
             continue;
         };
         let look = v.pon_yaku_lookahead(rules, calc, x.kind()).expect("pair");
-        if look.shanten != 0 {
+        // 全部の欄を名前で取り出す（案 1：欄が足されたらコンパイルで落ちる）。答え合わせで比べるのは discard・dama_remaining・dama_points。
+        // shanten は聴牌（0）の時だけ比べるための選り分け。yaku・ukeire・safe_tiles は、ここでは比べない（ほかのテストの持ち分）
+        let PonYakuLook {
+            discard,
+            yaku: _,
+            shanten,
+            ukeire: _,
+            dama_remaining,
+            dama_points,
+            safe_tiles: _,
+        } = look;
+        if shanten != 0 {
             continue;
         }
         let mut rest = hand.clone();
@@ -530,10 +592,10 @@ fn check(k: &Kyoku, seat: u8, choices: &[Action], calc: &ShantenCalc, seen: &mut
             });
         assert!(same, "{at} {a} {hand:?} {look:?}");
         // 選んだ打牌（`discard`）：ポンした種類でなく手にあり、それを切った後の答えが先読みの値と同じ
-        assert_ne!(look.discard, x.kind(), "{at} {a} {look:?}");
+        assert_ne!(discard, x.kind(), "{at} {a} {look:?}");
         let i = rest
             .iter()
-            .position(|t| t.kind() == look.discard)
+            .position(|t| t.kind() == discard)
             .expect("the chosen discard is in the hand");
         let mut after = rest.clone();
         after.remove(i);
@@ -541,9 +603,11 @@ fn check(k: &Kyoku, seat: u8, choices: &[Action], calc: &ShantenCalc, seen: &mut
             .expect("tenpai after the discard");
         assert_eq!(
             (w.dama_remaining, w.dama_points),
-            (look.dama_remaining, look.dama_points),
+            (dama_remaining, dama_points),
             "{at} {a} {look:?}"
         );
+        seen.pon_look_fields[0] += u32::from(dama_remaining > 0);
+        seen.pon_look_fields[1] += u32::from(dama_points != 0.0);
         seen.pon_look += 1;
         seen.pon_look_seven += u32::from(x.kind().num() == Some(7));
     }
@@ -783,13 +847,16 @@ fn run(rules: &Rules, seeds: impl Iterator<Item = u64>) -> Seen {
 
 #[test]
 fn estimates_match_the_engine_in_random_fever_kyoku() {
-    // 足した種は、和了の後にフィーバーの人の判断がある局（334・335）と、7〜9 回和了する局（レーキの上限に届く。2 万局から探したもの）
+    // 足した種は、和了の後にフィーバーの人の判断がある局（334・335）と、7〜9 回和了する局（レーキの上限に届く。2 万局から探したもの）。
+    // 100 は、WaitInfo::dama_remaining_one_han が 0 でない待ちに当たる局（nightly 52008428932、2026-12-27 に答え合わせとずれた局面。
+    // ふだんの 0〜99 では 1 回も当たらなかった。オーナー 2026-12-27）。エンジンの変更で局の中身が変わって当たらなくなったら、下の欄ごとの
+    // 数え（案 2）でテストが落ちる。その時は、種を選び直すか、手で組んだ局面を足すかを、オーナーが決める
     let seen = if std::env::var_os("MJ_FULL").is_some() {
         run(&presets::fever_sanma(), 0..20_000)
     } else {
         run(
             &presets::fever_sanma(),
-            (0..100).chain([334, 335, 1474, 10_765, 11_650]),
+            (0..100).chain([100, 334, 335, 1474, 10_765, 11_650]),
         )
     };
     eprintln!("{seen:?}");
@@ -813,6 +880,17 @@ fn estimates_match_the_engine_in_random_fever_kyoku() {
         seen.wins_seven,
     ] {
         assert!(x > 0, "{seen:?}");
+    }
+    // 案 2：答えの欄ごとに、0 でない答えで少なくとも 1 回確かめた
+    for (n, name) in seen.wait_fields.iter().zip(WAIT_FIELD_NAMES) {
+        assert!(*n > 0, "WaitInfo::{name} was never non-zero: {seen:?}");
+    }
+    for (n, name) in seen
+        .pon_look_fields
+        .iter()
+        .zip(["dama_remaining", "dama_points"])
+    {
+        assert!(*n > 0, "PonYakuLook::{name} was never non-zero: {seen:?}");
     }
 }
 
