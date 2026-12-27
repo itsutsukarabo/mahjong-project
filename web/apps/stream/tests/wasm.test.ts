@@ -5,8 +5,10 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { wasmSourcesCommit } from "../../../scripts/wasm-sources.mjs";
 import { hourTicks } from "../src/charts";
+import { gitEnv } from "../server/git-env";
 import { checkRemoteMain, checkWasm, compareWasm, parseLsRemote, remoteMain } from "../server/wasm-check";
 
+// git はどれも gitEnv()（server/git-env.ts）の環境で打つ：pre-push のフックの中で回っても、GIT_DIR などで本物のリポジトリを相手にしない（オーナー 2026-12-27）
 // 一時のフォルダに git のリポジトリを作り、git を十数回（clone・fetch・merge を含む）起動するテストの、テストごとの上限。
 // 混んでいない時でも 1.3〜3.6 秒かかり、ほかの検査と重なると 5 秒を超えた（フィーバーの push の検査、2026-12-19 13:04〜13:32）。
 // 全体の testTimeout（5 秒）は変えない：ほかのテストの遅れは 5 秒で見つける（フィーバーの依頼 2026-12-19）
@@ -32,7 +34,7 @@ describe("WASM build check at startup", () => {
 // ソースの範囲は build:wasm と同じ（web/scripts/wasm-sources.mjs の wasmSourcePaths。2026-12-15 オーナー・対戦の ade6de7）：
 // mj-wasm の依存をたどった mj-features だけを直したコミットで、作り直した WASM なら「古い」と出ない・作り直していなければ出る
 describe("WASM build check follows the same sources as build:wasm", () => {
-  const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, env: gitEnv(), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
   const put = (root: string, path: string, text: string) => {
     mkdirSync(join(root, path, ".."), { recursive: true });
     writeFileSync(join(root, path), text);
@@ -43,6 +45,14 @@ describe("WASM build check follows the same sources as build:wasm", () => {
     return git(root, "rev-parse", "HEAD");
   };
   const stale = (msgs: string[]) => msgs.some((m) => m.includes("WASM が古い可能性があります"));
+  // wasmSourcesCommit の git も、外した環境で打つ（既定の git は受け継いだ環境のまま。web/scripts/wasm-sources.mjs は配信の持ち物の外）
+  const run = (cwd: string, args: string[]): string | null => {
+    try {
+      return git(cwd, ...args);
+    } catch {
+      return null;
+    }
+  };
 
   it("a commit that only changes mj-features: quiet after rebuilding, a warning without rebuilding", () => {
     const root = mkdtempSync(join(tmpdir(), "mj-wasm-check-"));
@@ -62,7 +72,7 @@ describe("WASM build check follows the same sources as build:wasm", () => {
       const built = (c: string) => writeFileSync(join(pkg, "build-info.json"), JSON.stringify({ sources_commit: c, dirty: false }));
       mkdirSync(pkg);
       // build:wasm と同じ決め方（wasmSourcesCommit）で、今のソースのコミットは a
-      expect(wasmSourcesCommit(root).commit).toBe(a);
+      expect(wasmSourcesCommit(root, run).commit).toBe(a);
       built(a);
       expect(stale(checkWasm(root, pkg, join(root, "dist")))).toBe(false);
       // ソースでないファイルだけを直したコミット：古くない
@@ -73,7 +83,7 @@ describe("WASM build check follows the same sources as build:wasm", () => {
       put(root, "crates/mj-features/src/lib.rs", "// features v2\n");
       const b = commit(root, "features only");
       expect(stale(checkWasm(root, pkg, join(root, "dist"))), "not rebuilt: warns").toBe(true);
-      expect(wasmSourcesCommit(root).commit).toBe(b);
+      expect(wasmSourcesCommit(root, run).commit).toBe(b);
       built(b);
       expect(stale(checkWasm(root, pkg, join(root, "dist"))), "rebuilt: quiet").toBe(false);
     } finally {
@@ -84,7 +94,7 @@ describe("WASM build check follows the same sources as build:wasm", () => {
 
 // 「main にもっと新しい」は、main にあって手元に入っていないときだけ（2026-12-17。学習の起動で、もう入っている 5eaf026 を「新しい」と出した）
 describe("WASM build check against main", () => {
-  const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, env: gitEnv(), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
   const isNewer = (m: string[]) => m.filter((x) => x.includes("main にもっと新しい"));
   const dirs: string[] = [];
   afterEach(() => dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true })));

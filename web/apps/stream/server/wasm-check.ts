@@ -10,6 +10,7 @@ import { execFile, execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { wasmSourcePaths } from "../../../scripts/wasm-sources.mjs";
+import { gitEnv } from "./git-env.ts";
 
 export interface BuildInfo {
   sources_commit: string | null;
@@ -40,7 +41,7 @@ export function compareWasm(info: BuildInfo | null, now: { head: string | null; 
 
 const git = (root: string, args: string[]): string | null => {
   try {
-    return execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || null;
+    return execFileSync("git", args, { cwd: root, env: gitEnv(), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || null;
   } catch {
     return null;
   }
@@ -78,7 +79,7 @@ export function parseLsRemote(out: string): string | null {
 /** GitHub の main の今の先頭（読むだけ。手元の origin/main は動かさない）。5 秒で答えがない・ネットに出られないときは null */
 export const remoteMain = (root: string): Promise<string | null> =>
   new Promise((resolve) => {
-    execFile("git", ["ls-remote", "origin", "refs/heads/main"], { cwd: root, encoding: "utf8", timeout: 5000, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } }, (e, out) => resolve(e ? null : parseLsRemote(out)));
+    execFile("git", ["ls-remote", "origin", "refs/heads/main"], { cwd: root, encoding: "utf8", timeout: 5000, windowsHide: true, env: { ...gitEnv(), GIT_TERMINAL_PROMPT: "0" } }, (e, out) => resolve(e ? null : parseLsRemote(out)));
   });
 
 /** 起動の後の確かめ：手元の origin/main が古いときの穴をふさぐ。tip は remoteMain の答え。checkWasm がもう知らせたものは出さない */
