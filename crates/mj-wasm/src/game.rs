@@ -3394,7 +3394,9 @@ mod tests {
         let h = crate::model::check_manifest_for(&m, Length::Hanchan);
         assert_eq!(h["ok"], false);
         assert!(h["problems"][0].as_str().unwrap().contains("table.length"));
-        assert!(Length::parse("tonpuu").is_err());
+        // 東風戦は第29版から受ける（GAME_PROTOCOL §2）。知らない値は断る
+        assert_eq!(Length::parse("tonpuu").unwrap(), Length::Tonpuu);
+        assert!(Length::parse("nanpuu").is_err());
     }
 
     /// 配信画面のテスト用の半荘の牌譜と注釈（web/apps/replay/public/fixtures/game-hanchan.{mjlog,annot}.jsonl）：
