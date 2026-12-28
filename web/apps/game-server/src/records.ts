@@ -1,3 +1,4 @@
+import type { RoomRules } from "@mj/engine/online";
 // 対局の記録をサーバーに残す（GAME_UI §10.2.20）：対局ごとに 1 つのフォルダ <game_id>/ に、全情報版の牌譜・考えた時間の記録・info.json。
 // - 牌山と全員の手牌が入るので、だれにも送らない・配るフォルダの外に置く（取り出すのは SSH で入ったオーナーだけ）
 // - .tmp- の付いたフォルダに書き切ってから名前を変える。途中で落ちても、正式な名前のフォルダには書きかけがない
@@ -6,8 +7,7 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, open, readFile, rename, rmdir, unlink } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import type { GameRules } from "@mj/engine/game-protocol";
-import type { Length } from "./rooms.ts";
+
 
 /** 保つ日数。友人への知らせの文（replay の game.html）にも同じ数がある */
 export const KEEP_DAYS = 30;
@@ -22,8 +22,8 @@ const DAY_MS = 86_400_000;
 export type GameEnd = "finished" | "abandoned" | "model_error" | "leak" | "error" | "server_stopped";
 export interface GameRecord {
   game_id: string;
-  rules: GameRules;
-  length: Length;
+  /** ルール（第24版：{base, edits}） */
+  rules: RoomRules;
   started_at: string;
   ended_at: string;
   end: GameEnd;

@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import { tableSession } from "../src/engine.ts";
 import { checkUpdate, LeakError } from "../src/guard.ts";
 import type { SeatSpec } from "../src/rooms.ts";
-import { AI, H, Player, standinsOfLog, stopAt, table, tick, told, type Update, until } from "./player.ts";
+import { AI, FEVER_TIME, H, Player, standinsOfLog, stopAt, table, tick, told, type Update, until } from "./player.ts";
 
 type TableView = GameUpdate["states"][number];
 type Line = Record<string, unknown> & { type: string; actor?: number };
@@ -177,7 +177,7 @@ describe("fever games over the connections", () => {
       const from = all.findIndex((e, i) => e.type === "reach_accepted" && states(ps[0]!)[i - 1]!.seats.some((x) => x.fever));
       for (const p of ps) {
         expect(p.of("error")).toEqual([]);
-        expect(p.of("started")[0]).toMatchObject({ rules: "fever-sanma", length: "single" });
+        expect(p.of("started")[0]).toMatchObject({ rules: { base: "fever-sanma", edits: {} } });
         const got = p.lines() as Line[];
         expect(got).toHaveLength(all.length);
         got.forEach((g, i) => {
@@ -236,12 +236,17 @@ describe("fever games over the connections", () => {
     const { hub, ps } = table([H, H, AI], FEVER);
     const x = new Player(hub);
     x.say({ type: "create", name: "a", player: x.player });
-    x.lobby({ type: "set_rules", rules: "fever-sanma", length: "hanchan", time: QUICK });
+    x.lobby({ type: "set_rules", rules: "fever-sanma", length: "hanchan", time: FEVER_TIME });
     expect(x.of("rejected").at(-1)!.message).toContain("only the single length");
-    x.lobby({ type: "set_rules", rules: "mahjong", length: "single", time: QUICK });
+    x.lobby({ type: "set_rules", rules: "mahjong", length: "single", time: FEVER_TIME });
     expect(x.of("rejected")).toHaveLength(2);
-    expect(x.of("room").at(-1)).toMatchObject({ rules: "tenhou-sanma", length: "single" });
-    for (const p of ps) expect(p.of("room").at(-1)).toMatchObject({ rules: "fever-sanma", length: "single" });
+    // フィーバー三麻には詳細設定がない：長さ・持ち時間も変えられない（CUSTOM_RULES_PLAN §2.1）
+    x.lobby({ type: "set_rules", rules: { base: "fever-sanma", edits: { "time.per_action": 5 } } });
+    expect(x.of("rejected").at(-1)!.message).toBe("fever-sanma has no detailed settings");
+    x.lobby({ type: "set_rules", rules: "fever-sanma", length: "single", time: QUICK });
+    expect(x.of("rejected").at(-1)!.message).toBe("fever-sanma has no detailed settings");
+    expect(x.of("room").at(-1)).toMatchObject({ rules: { base: "tenhou-sanma" } });
+    for (const p of ps) expect(p.of("room").at(-1)).toMatchObject({ rules: { base: "fever-sanma", edits: {} }, rules_full: { table: { length: "single" }, time: FEVER_TIME } });
   });
 });
 
@@ -309,7 +314,8 @@ describe("the waits of a fever game (GAME_PROTOCOL 5.6)", () => {
     // 人が選ぶロンは、立直していない人だけで少ない（600 の種で 1 局）ので、3,000 の種まで探す
     for await (const g of games([H, H, H], ronned, 3000)) {
       if (found === 3) break;
-      const { ps, start } = play([H, H, H], g, { time: { enabled: true, per_action: 30, reserve: 0 } });
+      // 持ち時間はフィーバーのプリセットのまま（1 手 3.0 秒 ＋ 予備 20.0 秒。考えている間の 0.3 秒より十分に長い）
+      const { ps, start } = play([H, H, H], g);
       let thinking: { p: Player; u: Update } | null = null;
       for (const p of ps) {
         const usual = p.pick;
@@ -370,7 +376,7 @@ describe("a fever game goes on to the end whatever happens on the way", () => {
     b2.key = b.key;
     b2.pick = b.pick;
     b2.rejoinAs(b);
-    expect(b2.of("resumed")[0]).toMatchObject({ rules: "fever-sanma", length: "single" });
+    expect(b2.of("resumed")[0]).toMatchObject({ rules: { base: "fever-sanma", edits: {} } });
     b2.seat = 1;
     await Promise.all([a.ended, b2.ended]);
     const all = await full(a);
@@ -385,7 +391,8 @@ describe("a fever game goes on to the end whatever happens on the way", () => {
     /** 席 1 が「フィーバーリーチ」を選べる判断まで進めて、そこで止める */
     const stopped = async () => {
       const g = await first(games([H, H, AI], (x) => x.all.some((e) => e.type === "reach" && e.actor === 1 && e.fever)));
-      const t = play([H, H, AI], g!, { time: { enabled: true, per_action: 30, reserve: 0 } });
+      // 持ち時間はフィーバーのプリセットのまま（3.0 ＋ 20.0。戻るまでの間より十分に長い）
+      const t = play([H, H, AI], g!);
       const [a, b] = t.ps as [Player, Player];
       const usual = b.pick;
       let asked: Update | null = null;
@@ -429,14 +436,15 @@ describe("a fever game goes on to the end whatever happens on the way", () => {
     expect(told(x.a, 1).at(-1)).toBe(true);
     expect((await full(x.a)).at(-1)!.type).toBe("game_end");
     // 初めから答えない人：3 回の時間切れの後は代わりが打ち、フィーバーの局も最後まで
-    const t = table([H, H, AI], { ...FEVER, seed: "0x0", time: { enabled: true, per_action: 0.1, reserve: 0 } });
+    // フィーバーの持ち時間はプリセットの 3.0 ＋ 20.0 のまま（変えられない）なので、時計を跳ばして待たない
+    const t = table([H, H, AI], { ...FEVER, seed: "0x0", clock: jumpClock() });
     const [a, b] = t.ps as [Player, Player];
     b.pick = (u) => (setImmediate(() => b.say({ type: "shown", seat_key: b.key, decision: u.decision })), null);
     t.start();
     await Promise.all([a.ended, b.ended]);
     expect(await standins(a)).toMatchObject([{ seat: 1, reason: "timeouts" }]);
     // 切れたまま持ち時間が過ぎる
-    const y = table([H, H, AI], { ...FEVER, seed: "0x1", time: QUICK });
+    const y = table([H, H, AI], { ...FEVER, seed: "0x1", clock: jumpClock() });
     const stopped = stopAt(y.ps[1]!, 3);
     y.start();
     await until(stopped, "the third decision");

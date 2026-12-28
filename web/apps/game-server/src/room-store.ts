@@ -8,10 +8,11 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { appendFile, mkdir, open, rename, rmdir, unlink } from "node:fs/promises";
 import { join } from "node:path";
-import { GAME_RULES, type GameRules, isGameForm } from "@mj/engine/game-protocol";
-import type { RoomGame } from "@mj/engine/online";
+import { GAME_RULES, type GameRules } from "@mj/engine/game-protocol";
+import type { RoomGame, RoomRules } from "@mj/engine/online";
 import { real, within } from "./records.ts";
-import { cleanName, type Length, type Member, ROOM_LIFE_MS, type Room, type Seat, seatsOf } from "./rooms.ts";
+import { detailOf, fullOf } from "./engine.ts";
+import { cleanName, derive, type Length, type Member, ROOM_LIFE_MS, type Room, type Seat, seatsOf, type TimeSetting } from "./rooms.ts";
 import { INVITE_ALPHABET, INVITE_LENGTH } from "./secrets.ts";
 
 const FORMAT = "mj-room/1";
@@ -22,6 +23,7 @@ const FILES = new Set([ROOM, STATS, TMP]);
 const CODE = new RegExp(`^[${INVITE_ALPHABET}]{${INVITE_LENGTH}}$`);
 const HEX = /^[0-9a-f]{64}$/;
 const RULES: readonly GameRules[] = GAME_RULES;
+/** 古い形（第23版まで）の長さ */
 const LENGTHS: readonly Length[] = ["single", "hanchan"];
 /** 部屋の数の上限（rooms.ts の既定と同じ。書かれている部屋がこれを超えていれば、新しい方だけ読む） */
 const MAX_ROOMS = 50;
@@ -40,8 +42,7 @@ export interface StatSeat {
 /** 成績の 1 行（最後まで終わった対局だけ） */
 export interface StatLine {
   game_id: string;
-  rules: GameRules;
-  length: Length;
+  rules: RoomRules;
   ended_at: string;
   seats: StatSeat[];
 }
@@ -69,17 +70,38 @@ function toJson(room: Room, games: StoredGame[]): string {
     touched_at: new Date(room.touchedAt).toISOString(),
     host: room.host,
     rules: room.rules,
-    length: room.length,
-    time: room.time,
     seats: room.seats.map((s) => (s.kind === "ai" ? { kind: "ai", model: s.model } : { kind: "human", member: s.member })),
     members: room.members.map((m) => ({ id: m.id, name: m.name, key_sha256: m.key.toString("hex"), player_sha256: m.player.toString("hex") })),
-    games: games.map((g) => ({ game_id: g.game_id, rules: g.rules, length: g.length, ended_at: g.ended_at, end: g.end })),
+    games: games.map((g) => ({ game_id: g.game_id, rules: g.rules, ended_at: g.ended_at, end: g.end })),
   })}\n`;
 }
 
 const isObj = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
 const isTime = (x: unknown): x is string => typeof x === "string" && Number.isFinite(Date.parse(x));
 const isInt = (x: unknown, lo: number, hi: number): x is number => Number.isInteger(x) && (x as number) >= lo && (x as number) < hi;
+
+/**
+ * ルールの欄を読む（GAME_PROTOCOL 第29版）。新しい形は {base, edits}。古い形（rules が名前・length・time）は {base, edits} に直す
+ * （length は table.length、time は time.*。プリセットと同じ値は edits に入れない）。どちらでもなければ理由
+ */
+function rulesIn(j: Record<string, unknown>): RoomRules | string {
+  if (typeof j.rules === "string") {
+    if (!RULES.includes(j.rules as GameRules) || !LENGTHS.includes(j.length as Length)) return "bad rules";
+    let time: TimeSetting | undefined;
+    if ("time" in j) {
+      const t = j.time;
+      if (!isObj(t) || typeof t.enabled !== "boolean" || typeof t.per_action !== "number" || typeof t.reserve !== "number") return "bad time";
+      time = { enabled: t.enabled, per_action: t.per_action, reserve: t.reserve };
+    }
+    const d = detailOf(j.rules as GameRules, j.length as string, time);
+    return typeof d === "string" ? `bad rules: ${d}` : d;
+  }
+  const x = j.rules;
+  if ("length" in j || "time" in j || !isObj(x) || Object.keys(x).sort().join() !== "base,edits" || !RULES.includes(x.base as GameRules) || !isObj(x.edits)) return "bad rules";
+  const d = { base: x.base as GameRules, edits: x.edits };
+  const f = fullOf(d);
+  return typeof f === "string" ? `bad rules: ${f}` : d;
+}
 
 /** room.json を読む。形が違えば理由（部屋は作らない） */
 export function fromJson(text: string, code: string): StoredRoom | string {
@@ -92,9 +114,12 @@ export function fromJson(text: string, code: string): StoredRoom | string {
   if (!isObj(j) || j.format !== FORMAT) return "not mj-room/1";
   if (j.code !== code) return "code differs from the folder";
   if (!isTime(j.created_at) || !isTime(j.touched_at)) return "bad times";
-  if (!RULES.includes(j.rules as GameRules) || !LENGTHS.includes(j.length as Length)) return "bad rules";
-  const t = j.time;
-  if (!isObj(t) || typeof t.enabled !== "boolean" || typeof t.per_action !== "number" || typeof t.reserve !== "number") return "bad time";
+  // 古い形の部屋（第23版まで）はどれも持ち時間がある（友人戦の決まり）。直した形が友人戦のルールとして通らなければ読まない
+  if (typeof j.rules === "string" && !isObj(j.time)) return "bad time";
+  const rules = rulesIn(j);
+  if (typeof rules === "string") return rules;
+  const derived = derive(rules);
+  if (typeof derived === "string") return `bad rules: ${derived}`;
   if (!Array.isArray(j.members) || !j.members.length) return "bad members";
   const members: Member[] = [];
   for (const [i, m] of j.members.entries()) {
@@ -102,9 +127,8 @@ export function fromJson(text: string, code: string): StoredRoom | string {
     members.push({ id: i, name: m.name as string, key: Buffer.from(m.key_sha256, "hex"), player: Buffer.from(m.player_sha256, "hex"), connected: false });
   }
   if (!isInt(j.host, 0, members.length)) return "bad host";
-  if (!isGameForm(j.rules, j.length)) return "bad rules";
-  // 席の数はその形のルールの人数
-  if (!Array.isArray(j.seats) || j.seats.length !== seatsOf({ rules: j.rules as GameRules, length: j.length as Length })) return "bad seats";
+  // 席の数はそのルールの人数
+  if (!Array.isArray(j.seats) || j.seats.length !== seatsOf({ rules })) return "bad seats";
   const seats: Seat[] = [];
   const sitting = new Set<number>();
   for (const s of j.seats) {
@@ -119,14 +143,15 @@ export function fromJson(text: string, code: string): StoredRoom | string {
   if (!Array.isArray(j.games)) return "bad games";
   const games: StoredGame[] = [];
   for (const g of j.games) {
-    if (!isObj(g) || typeof g.game_id !== "string" || !RULES.includes(g.rules as GameRules) || !LENGTHS.includes(g.length as Length) || !isTime(g.ended_at) || typeof g.end !== "string") return "bad games";
-    games.push({ game_id: g.game_id, rules: g.rules as GameRules, length: g.length as Length, ended_at: g.ended_at, end: g.end as StoredGame["end"] });
+    if (!isObj(g) || typeof g.game_id !== "string" || !isTime(g.ended_at) || typeof g.end !== "string") return "bad games";
+    const gr = rulesIn(g);
+    if (typeof gr === "string") return "bad games";
+    games.push({ game_id: g.game_id, rules: gr, ended_at: g.ended_at, end: g.end as StoredGame["end"] });
   }
   const room: Room = {
     code,
-    rules: j.rules as GameRules,
-    length: j.length as Length,
-    time: { enabled: t.enabled, per_action: t.per_action, reserve: t.reserve },
+    rules,
+    ...derived,
     seats,
     members,
     host: j.host,
@@ -146,14 +171,16 @@ function statOf(line: string, members: number): StatLine | null {
   } catch {
     return null;
   }
-  if (!isObj(j) || typeof j.game_id !== "string" || !RULES.includes(j.rules as GameRules) || !LENGTHS.includes(j.length as Length) || !isTime(j.ended_at) || !Array.isArray(j.seats)) return null;
+  if (!isObj(j) || typeof j.game_id !== "string" || !isTime(j.ended_at) || !Array.isArray(j.seats)) return null;
+  const rules = rulesIn(j);
+  if (typeof rules === "string") return null;
   const seats: StatSeat[] = [];
-  const n = seatsOf({ rules: j.rules as GameRules, length: j.length as Length });
+  const n = seatsOf({ rules });
   for (const s of j.seats) {
     if (!isObj(s) || !isInt(s.seat, 0, n) || !isInt(s.member, 0, members) || typeof s.name !== "string" || typeof s.score !== "number" || !isInt(s.rank, 1, n + 1) || typeof s.standin !== "boolean") return null;
     seats.push({ seat: s.seat, member: s.member, name: s.name, score: s.score, rank: s.rank, standin: s.standin });
   }
-  return { game_id: j.game_id, rules: j.rules as GameRules, length: j.length as Length, ended_at: j.ended_at, seats };
+  return { game_id: j.game_id, rules, ended_at: j.ended_at, seats };
 }
 
 export class RoomStore {

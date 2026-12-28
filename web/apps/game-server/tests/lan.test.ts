@@ -10,7 +10,7 @@ import { soloFlow } from "./player.ts";
 import { ONLINE_PROTOCOL } from "@mj/engine/online";
 import { WebSocket } from "ws";
 import { lan, problems, windows } from "../deploy/lan.mjs";
-import { noSuchForm } from "../src/engine.ts";
+import { fullOf } from "../src/engine.ts";
 import { writeFakeModel } from "./fake-model.ts";
 
 const net = (category: string, address = "192.168.0.5") => ({ address, alias: "Wi-Fi", category });
@@ -148,7 +148,7 @@ describe("check, start, status, stop with a real server", () => {
     await lan("check", m);
     expect(said.at(-2)).toBe(`AI：RuleBot だけ（学習した AI を使うなら ${join(m.dir, "models")} にモデルのフォルダを置く）`);
     // フォルダの名前ではなく、manifest の名前を出す（偽のモデルを書くのに WASM が要るので、先に読ませる）
-    noSuchForm("tenhou-sanma", "single");
+    fullOf({ base: "tenhou-sanma", edits: {} });
     const ids = [writeFakeModel(join(m.dir, "models"), "hanchan", 1, "x"), writeFakeModel(join(m.dir, "models"), "single", 2, "y")];
     await lan("start", m);
     expect(text()).toContain(`AI：${ids.join("・")} と RuleBot`);

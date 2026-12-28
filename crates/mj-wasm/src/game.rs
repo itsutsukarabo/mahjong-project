@@ -167,6 +167,29 @@ pub fn rules_for(
     Ok(rules)
 }
 
+/// 移る間の古い形（名前・長さ・持ち時間の JSON）を `{base, edits}` に直す（GAME_PROTOCOL 第29版。友人戦の部屋のファイルと古い `set_rules`）。
+/// `edits` はプリセットと違う値だけ。直した形がもう 1 度 `rules_full` を通ることも確かめる（通らなければ理由）
+pub fn detail_of(
+    rules: &str,
+    length: &str,
+    time: Option<&str>,
+) -> Result<(String, crate::rules_edit::Edits), String> {
+    let preset = Preset::parse(rules)?;
+    let time = time
+        .map(|t| serde_json::from_str::<TimeRules>(t).map_err(|e| format!("time: {e}")))
+        .transpose()?;
+    let r = rules_for(preset, None, Length::parse(length)?, time)?;
+    let t = crate::rules_edit::Table::repo();
+    let edits = t.edits_of(preset.name(), &r)?;
+    let back = t.rules_full(preset.name(), &edits)?;
+    if back != r {
+        return Err(format!(
+            "{rules} with these values cannot be written as {{base, edits}}"
+        ));
+    }
+    Ok((preset.name().to_string(), edits))
+}
+
 /// `rules`（名前か `{base, edits}` の JSON）を読む。名前は省くと天鳳三麻
 pub fn parse_rules_spec(
     v: Option<&Value>,

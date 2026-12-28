@@ -8,13 +8,13 @@ import { fileURLToPath } from "node:url";
 import { type Opponent, toInputs } from "@mj/engine/policy";
 import { check_full_log } from "@mj/engine/wasm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { noSuchForm } from "../src/engine.ts";
+import { fullOf } from "../src/engine.ts";
 import { AiWaits, findModels, InferError, Models } from "../src/models.ts";
 import type { MatchOptions } from "../src/match.ts";
 import type { GameRecord } from "../src/records.ts";
 import type { SeatSpec } from "../src/rooms.ts";
 import { writeFakeModel } from "./fake-model.ts";
-import { H, type Player, table, TIME, until, type Update } from "./player.ts";
+import { FEVER_TIME, H, type Player, table, TIME, until, type Update } from "./player.ts";
 
 type Served = NonNullable<MatchOptions["models"]>;
 const SINGLE = "fake-single@u1";
@@ -44,7 +44,7 @@ function breakdown(g: GameRecord): { n: number; infer_ms: number; run_ms: number
 }
 
 beforeAll(async () => {
-  noSuchForm("tenhou-sanma", "single"); // WASM を読む
+  fullOf({ base: "tenhou-sanma", edits: {} }); // WASM を読む
   top = mkdtempSync(join(tmpdir(), "mj-models-"));
   both = fresh();
   writeFakeModel(both, "single");
@@ -59,8 +59,8 @@ afterAll(async () => {
 describe("the folder of models", () => {
   it("takes what is there: the names and the games come from the manifests, not from the code or the folder names", () => {
     expect(models.list).toEqual([
-      { id: HANCHAN, forms: [{ rules: "tenhou-sanma", length: "hanchan" }] },
-      { id: SINGLE, forms: [{ rules: "tenhou-sanma", length: "single" }] },
+      { id: HANCHAN },
+      { id: SINGLE },
     ]);
     // 1 つ差し替える：フォルダの中身だけ
     const d = fresh();
@@ -104,14 +104,14 @@ describe("making a room", () => {
     const hub = table([H, H, ai(null)], { models }).hub;
     for (const [model, rules, length, why] of [
       ["s3@u560", "tenhou-sanma", "hanchan", /no such model/],
-      [SINGLE, "tenhou-sanma", "hanchan", /does not play this game/],
-      [HANCHAN, "tenhou-sanma", "single", /does not play this game/],
-      [SINGLE, "fever-sanma", "single", /does not play this game/],
+      [SINGLE, "tenhou-sanma", "hanchan", /does not play these rules/],
+      [HANCHAN, "tenhou-sanma", "single", /does not play these rules/],
+      [SINGLE, "fever-sanma", "single", /does not play these rules/],
     ] as const) {
       // ② でホストが形を選び、その形で使えないモデルを席に置こうとすると断る（黙って RuleBot にしない）
       const q = new (p.constructor as typeof Player)(hub);
       q.say({ type: "create", name: "主", player: q.player });
-      q.lobby({ type: "set_rules", rules, length, time: TIME });
+      q.lobby({ type: "set_rules", rules, length, time: rules === "fever-sanma" ? FEVER_TIME : TIME });
       q.lobby({ type: "set_seat", seat: 2, spec: ai(model) });
       expect(q.of("rejected").at(-1)!.message).toMatch(why);
       expect(q.of("room").at(-1)!.seats[2]).toMatchObject({ kind: "open" });
@@ -119,20 +119,35 @@ describe("making a room", () => {
     }
   });
 
-  it("changing the rules puts RuleBot on a seat whose model cannot play them, and tells only the host, after the room", () => {
+  it("changing the rules opens a seat whose model cannot play them, and tells everyone after the room (GAME_RULES_EDIT §3); RuleBot stays", () => {
     const { ps } = table([H, H, ai(null)], { models });
     const [host, friend] = ps as [Player, Player];
     host.lobby({ type: "set_seat", seat: 2, spec: ai(SINGLE) });
     expect(friend.of("room").at(-1)!.seats[2]).toMatchObject({ kind: "ai", name: SINGLE });
+    // 部屋の様子に、モデルごとに使えるか（1 局戦なので SINGLE だけ）
+    expect(friend.of("room").at(-1)!.models).toEqual([
+      { id: HANCHAN, problems: [expect.stringContaining("table.length")] },
+      { id: SINGLE, problems: [] },
+    ].sort((a, b) => a.id.localeCompare(b.id)));
     const seen = friend.got.length;
-    host.lobby({ type: "set_rules", rules: "tenhou-sanma", length: "hanchan", time: TIME });
-    expect(host.got.at(-1)).toEqual({ type: "notice", message: "model_reset", seats: [2] });
-    expect(host.got.at(-2)).toMatchObject({ type: "room", length: "hanchan", seats: [{}, {}, { kind: "ai", name: null }] });
-    expect(friend.got.slice(seen).map((m) => m.type)).toEqual(["room"]);
-    // 使えるモデルは、そのまま
+    const hanchan = { base: "tenhou-sanma" as const, edits: { "time.enabled": true, "time.per_action": 3, "time.reserve": 20 } };
+    host.lobby({ type: "set_rules", rules: hanchan });
+    for (const p of [host, friend]) {
+      expect(p.got.at(-1)).toEqual({ type: "seat_cleared", seats: [{ seat: 2, model: SINGLE, problems: [expect.stringContaining("table.length")] }] });
+      expect(p.got.at(-2)).toMatchObject({ type: "room", rules: hanchan, seats: [{}, {}, { kind: "open" }] });
+    }
+    expect(friend.got.slice(seen).map((m) => m.type)).toEqual(["room", "seat_cleared"]);
+    // 使えるモデルは、打ち方に効かない項目（祝儀）を変えてもそのまま（知らせもない）
     host.lobby({ type: "set_seat", seat: 2, spec: ai(HANCHAN) });
-    host.lobby({ type: "set_rules", rules: "tenhou-sanma", length: "hanchan", time: TIME });
+    host.lobby({ type: "set_rules", rules: { ...hanchan, edits: { ...hanchan.edits, "chips.enabled": true } } });
     expect(host.got.at(-1)).toMatchObject({ type: "room", seats: [{}, {}, { kind: "ai", name: HANCHAN }] });
+    // 打ち方に効く項目を変えれば、そのモデルも外れる
+    host.lobby({ type: "set_rules", rules: { ...hanchan, edits: { ...hanchan.edits, "calls.kuitan": false } } });
+    expect(host.got.at(-1)).toMatchObject({ type: "seat_cleared", seats: [{ seat: 2, model: HANCHAN }] });
+    // RuleBot の席はどのルールでもそのまま
+    host.lobby({ type: "set_seat", seat: 2, spec: ai(null) });
+    host.lobby({ type: "set_rules", rules: hanchan });
+    expect(host.got.at(-1)).toMatchObject({ type: "room", seats: [{}, {}, { kind: "ai", name: null }] });
   });
 });
 
@@ -143,6 +158,8 @@ const content = (p: Player) =>
 const wrapped = (choose: (o: Opponent, i: Parameters<Opponent["choose"]>[0]) => Promise<string>, waits = new AiWaits()): Served => ({
   list: models.list,
   refusal: (...a) => models.refusal(...a),
+  problems: (...a) => models.problems(...a),
+  fits: (...a) => models.fits(...a),
   waits,
   opponent: (id) => {
     const o = models.opponent(id);
@@ -260,7 +277,7 @@ describe("when the model cannot answer", () => {
     await Promise.all(q.ps.map((p) => p.ended));
     expect(q.ps[0]!.of("error")).toEqual([]);
     q.ps[0]!.say({ type: "hello", protocol: q.ps[0]!.of("hello")[0]!.protocol, screen: "x" });
-    expect(mine.refusal(SINGLE, "tenhou-sanma", "single")).toMatch(/stopped working/);
+    expect(mine.refusal(SINGLE, { base: "tenhou-sanma", edits: { "table.length": "single" } })).toMatch(/stopped working/);
   });
 });
 
@@ -276,8 +293,8 @@ describe.skipIf(!["s3@u560", "s2d@u1087"].every((d) => existsSync(join(REAL, d))
     const real = await Models.load(d);
     try {
       expect(real.list).toEqual([
-        { id: "s2d@u1087", forms: [{ rules: "tenhou-sanma", length: "single" }] },
-        { id: "s3@u560", forms: [{ rules: "tenhou-sanma", length: "hanchan" }] },
+        { id: "s2d@u1087" },
+        { id: "s3@u560" },
       ]);
       const infer = (m: number, x: ReturnType<typeof toInputs>) => (real as unknown as { infer(m: number, x: ReturnType<typeof toInputs>): Promise<{ logits: Float32Array }> }).infer(m, x).then((r) => r.logits);
       for (const [i, { manifest, id }] of findModels(d).entries()) {

@@ -390,6 +390,15 @@ pub fn rules_full(base: &str, edits: &str) -> Result<String, JsError> {
     ))?)
 }
 
+/// 移る間の古い形（プリセットの名前・長さ・持ち時間。友人戦の部屋のファイルと古い `set_rules`）を `{base, edits}` の JSON に直す
+/// （GAME_PROTOCOL 第29版）。`edits` はプリセットと違う値だけ。直した形が `rules_full` を通らなければ例外（フィーバー三麻の持ち時間を変えた形など）
+#[wasm_bindgen]
+pub fn rules_detail_of(rules: &str, length: &str, time: Option<String>) -> Result<String, JsError> {
+    let e = |e: String| JsError::new(&e);
+    let (base, edits) = game::detail_of(rules, length, time.as_deref()).map_err(e)?;
+    Ok(serde_json::json!({"base": base, "edits": rules_edit::edits_json(&edits)}).to_string())
+}
+
 /// ルールの文字列の中身（`rules_edit::Table::string_json`。圧縮と頭の字は画面の側）
 #[wasm_bindgen]
 pub fn rules_string_json(base: &str, edits: &str) -> Result<String, JsError> {

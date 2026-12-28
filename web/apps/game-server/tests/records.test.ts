@@ -31,7 +31,7 @@ afterEach(() => rmSync(top, { recursive: true, force: true }));
 const DAY = 86_400_000;
 const T0 = Date.parse("2026-12-16T00:00:00Z");
 const id = (n: number) => `online-20261216000000-${n.toString(16).padStart(8, "0")}`;
-const game = (n: number, at = T0, o: Partial<GameRecord> = {}): GameRecord => ({ game_id: id(n), rules: "tenhou-sanma", length: "single", started_at: new Date(at - 1000).toISOString(), ended_at: new Date(at).toISOString(), end: "finished", log: `${"x".repeat(500)}\n`, timing: "{}\n", ...o });
+const game = (n: number, at = T0, o: Partial<GameRecord> = {}): GameRecord => ({ game_id: id(n), rules: { base: "tenhou-sanma", edits: { "table.length": "single" } }, started_at: new Date(at - 1000).toISOString(), ended_at: new Date(at).toISOString(), end: "finished", log: `${"x".repeat(500)}\n`, timing: "{}\n", ...o });
 const open = (o: { now?: () => number; maxBytes?: number; pages?: string | null } = {}) => new Records(dir, { release: "r1", pages: o.pages ?? null, log: (l) => logs.push(l), clock: o.now ?? (() => T0), maxBytes: o.maxBytes });
 const there = () => readdirSync(dir).sort();
 
@@ -44,7 +44,7 @@ describe("the files", () => {
     expect(there()).toEqual([id(1), id(2)]);
     expect(readdirSync(join(dir, id(1))).sort()).toEqual(["info.json", `${id(1)}.mjlog.jsonl`, `${id(1)}.timing.jsonl`]);
     expect(readdirSync(join(dir, id(2))).sort()).toEqual(["info.json", `${id(2)}.timing.jsonl`]);
-    expect(JSON.parse(readFileSync(join(dir, id(1), "info.json"), "utf8"))).toEqual({ format: "mj-online-game/1", release: "r1", game_id: id(1), rules: "tenhou-sanma", length: "single", started_at: "2026-12-15T23:59:59.000Z", ended_at: "2026-12-16T00:00:00.000Z", end: "finished" });
+    expect(JSON.parse(readFileSync(join(dir, id(1), "info.json"), "utf8"))).toEqual({ format: "mj-online-game/1", release: "r1", game_id: id(1), rules: { base: "tenhou-sanma", edits: { "table.length": "single" } }, started_at: "2026-12-15T23:59:59.000Z", ended_at: "2026-12-16T00:00:00.000Z", end: "finished" });
     if (process.platform !== "win32") for (const f of [dir, join(dir, id(1)), join(dir, id(1), "info.json")]) expect(statSync(f).mode & 0o077, f).toBe(0);
     expect(r.summary()).toMatchObject({ games: 2, saved: 2, failed: 0 });
     expect(open().summary()).toMatchObject({ games: 2, saved: 0 });
@@ -235,7 +235,7 @@ describe("the games", () => {
       await until(() => got.length === 1, "recorded");
       const g = got[0]!;
       ps[0]!.lobby({ type: "log" });
-      expect(g).toMatchObject({ rules, length, end: "finished", log: ps[0]!.of("log")[0]!.text });
+      expect(g).toMatchObject({ rules: { base: rules }, end: "finished", log: ps[0]!.of("log")[0]!.text });
       expect(() => check_full_log(g.log!)).not.toThrow();
       const [head, ...lines] = rows(g.timing) as unknown as [Record<string, unknown>, ...{ decision: number; kyoku_idx: number | null; event_idx: number | null; seat: number; by: string; action: string; side_ms?: number; infer_ms?: number }[]];
       expect(head).toMatchObject({ type: "timing_start", format: "mj-timing/2", game_id: g.game_id, human_seats: [0, 1] });
@@ -278,7 +278,7 @@ describe("the games", () => {
 
   it("stopped by the check before sending, by a model that fails, and by another error: up to there, and told apart", async () => {
     let n = 0;
-    const failing = (e: () => Error): MatchOptions["models"] => ({ list: [], refusal: () => null, waits: { add() {} } as never, opponent: () => ({ name: "m", choose: () => (++n % 4 === 0 ? Promise.reject(e()) : Promise.resolve("")) }) });
+    const failing = (e: () => Error): MatchOptions["models"] => ({ list: [], refusal: () => null, problems: () => [], fits: () => [], waits: { add() {} } as never, opponent: () => ({ name: "m", choose: () => (++n % 4 === 0 ? Promise.reject(e()) : Promise.resolve("")) }) });
     const leak = (e: TableEngine): TableEngine =>
       new Proxy(e, {
         get: (t, k) => {
@@ -382,7 +382,7 @@ describe("through the server", () => {
       expect(secret.length).toBeGreaterThan(8);
       for (const bad of [secret, createHash("sha256").update(secret).digest("hex"), createHash("sha256").update(secret).digest("base64url")]) expect(all).not.toContain(bad);
     }
-    for (const x of there()) expect(Object.keys(JSON.parse(readFileSync(join(dir, x, "info.json"), "utf8"))).sort()).toEqual(["end", "ended_at", "format", "game_id", "length", "release", "rules", "started_at"]);
+    for (const x of there()) expect(Object.keys(JSON.parse(readFileSync(join(dir, x, "info.json"), "utf8"))).sort()).toEqual(["end", "ended_at", "format", "game_id", "release", "rules", "started_at"]);
     expect(logs).toEqual([]);
   });
 

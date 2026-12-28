@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { RoomRules as RulesDetail } from "@mj/engine/online";
 import { RoomStore, type StatLine } from "../src/room-store.ts";
 import { type Room, Rooms } from "../src/rooms.ts";
 
@@ -32,16 +33,18 @@ function makeRoom(): { rooms: Rooms; room: Room; keys: string[]; players: string
   const room = made.value.room;
   const entered = rooms.enter(room.code, "友人", players[1]!);
   if (!entered.ok) throw new Error(entered.reason);
-  room.rules = "fever-sanma";
-  room.time = { enabled: true, per_action: 5, reserve: 30 };
+  rooms.setForm(room, { rules: SANMA_5_30 });
   rooms.sit(room, made.value.member, 0);
   rooms.sit(room, entered.value.member, 1);
   rooms.setSeat(room, 2, { kind: "ai", model: "x" });
   room.host = 1;
   return { rooms, room, keys: [made.value.memberKey, entered.value.memberKey], players };
 }
-const GAMES = [{ game_id: "online-20261220000000-0123abcd", rules: "fever-sanma" as const, length: "single" as const, ended_at: "2026-12-20T00:00:00.000Z", end: "finished" as const }];
-const LINE: StatLine = { game_id: GAMES[0]!.game_id, rules: "fever-sanma", length: "single", ended_at: GAMES[0]!.ended_at, seats: [{ seat: 0, member: 0, name: "主", score: 30, rank: 1, standin: false }, { seat: 1, member: 1, name: "友人", score: -10, rank: 2, standin: true }] };
+/** 天鳳三麻の 1 局戦、持ち時間 5 秒 ＋ 30 秒 */
+const SANMA_5_30: RulesDetail = { base: "tenhou-sanma", edits: { "table.length": "single", "time.enabled": true, "time.per_action": 5, "time.reserve": 30 } };
+const FEVER: RulesDetail = { base: "fever-sanma", edits: {} };
+const GAMES = [{ game_id: "online-20261220000000-0123abcd", rules: FEVER, ended_at: "2026-12-20T00:00:00.000Z", end: "finished" as const }];
+const LINE: StatLine = { game_id: GAMES[0]!.game_id, rules: FEVER, ended_at: GAMES[0]!.ended_at, seats: [{ seat: 0, member: 0, name: "主", score: 30, rank: 1, standin: false }, { seat: 1, member: 1, name: "友人", score: -10, rank: 2, standin: true }] };
 
 describe("room-store", () => {
   it("writes and reads back the same room: members with the hashes, host, rules, time, seats and games; no key or player number itself in the file", async () => {
@@ -157,20 +160,21 @@ describe("room-store", () => {
 
   it("a tenhou-yonma room keeps its four seats and its four-place stats; seats or places that do not match the rules are refused", async () => {
     const { rooms, room } = makeRoom();
-    rooms.setForm(room, { rules: "tenhou-yonma", length: "hanchan", time: room.time });
+    const yonma: RulesDetail = { base: "tenhou-yonma", edits: { "time.enabled": true, "time.per_action": 5, "time.reserve": 30 } };
+    rooms.setForm(room, { rules: yonma });
     rooms.setSeat(room, 3, { kind: "ai", model: null });
-    const line: StatLine = { ...LINE, rules: "tenhou-yonma", length: "hanchan", seats: [{ ...LINE.seats[0]!, seat: 3, rank: 4 }, LINE.seats[1]!] };
+    const line: StatLine = { ...LINE, rules: yonma, seats: [{ ...LINE.seats[0]!, seat: 3, rank: 4 }, LINE.seats[1]!] };
     const s = store();
     s.save(room, []);
     s.addStats(room, line);
     await s.idle();
     const r = store().loaded[0]!;
     expect(r.room.seats.map((x) => x.kind)).toEqual(["human", "human", "ai", "ai"]);
-    expect([r.room.rules, r.room.length]).toEqual(["tenhou-yonma", "hanchan"]);
+    expect([r.room.rules, r.room.length]).toEqual([yonma, "hanchan"]);
     expect(r.stats).toEqual([line]);
     const at = join(dir, room.code, "room.json");
     const good = JSON.parse(readFileSync(at, "utf8")) as { seats: unknown[] };
-    // 四麻の部屋に 3 席・三麻の部屋に 4 席・出さない形（四麻の 1 局戦）は読まない
+    // 四麻の部屋に 3 席・持ち時間のない古い形・新しい形に古い欄（length）が残ったものは読まない
     for (const bad of [{ ...good, seats: good.seats.slice(0, 3) }, { ...good, rules: "tenhou-sanma", length: "single" }, { ...good, length: "single" }]) {
       writeFileSync(at, JSON.stringify(bad));
       said = [];
@@ -183,6 +187,52 @@ describe("room-store", () => {
     said = [];
     expect(store().loaded[0]!.stats).toEqual([line]);
     expect(said).toHaveLength(1);
+  });
+
+  it("an old room.json (rules as a name, length, time: before GAME_PROTOCOL 29) is read as {base, edits}, and written in the new form", async () => {
+    const { room } = makeRoom();
+    const s = store();
+    s.save(room, []);
+    await s.idle();
+    const at = join(dir, room.code, "room.json");
+    const good = JSON.parse(readFileSync(at, "utf8")) as Record<string, unknown>;
+    const old = (rules: string, length: string, time: object, seats = good.seats) => {
+      const { rules: _, ...rest } = good;
+      return { ...rest, rules, length, time, seats, games: [{ game_id: GAMES[0]!.game_id, rules, length, ended_at: GAMES[0]!.ended_at, end: "finished" }] };
+    };
+    const ai3 = [...(good.seats as unknown[]), { kind: "ai", model: null }];
+    for (const [file, want] of [
+      [old("tenhou-sanma", "single", { enabled: true, per_action: 5, reserve: 30 }), SANMA_5_30],
+      [old("tenhou-sanma", "hanchan", { enabled: true, per_action: 3, reserve: 20 }), { base: "tenhou-sanma", edits: { "time.enabled": true, "time.per_action": 3, "time.reserve": 20 } }],
+      [old("tenhou-yonma", "hanchan", { enabled: true, per_action: 3, reserve: 20 }, ai3), { base: "tenhou-yonma", edits: { "time.enabled": true, "time.per_action": 3, "time.reserve": 20 } }],
+      // フィーバー三麻の持ち時間は、もとからプリセットの 3.0 ＋ 20.0（変えた値はない）
+      [old("fever-sanma", "single", { enabled: true, per_action: 3, reserve: 20 }), FEVER],
+    ] as const) {
+      writeFileSync(at, JSON.stringify(file));
+      writeFileSync(join(dir, room.code, "stats.jsonl"), `${JSON.stringify({ ...LINE, rules: file.rules, length: file.length })}\n`);
+      said = [];
+      const r = store().loaded[0]!;
+      expect(said).toEqual([]);
+      expect(r.room.rules).toEqual(want);
+      expect([r.room.length, r.room.time]).toEqual([file.length, file.time]);
+      expect(r.games).toEqual([{ ...GAMES[0], rules: { ...want, edits: Object.fromEntries(Object.entries(want.edits as Record<string, unknown>).filter(([k]) => !k.startsWith("time."))) } }]);
+      expect(r.stats.map((l) => l.rules)).toEqual([r.games[0]!.rules]);
+      // 書き直すと新しい形（length・time の欄はない。読んだままなら書かないので、名前を 1 つ変える）
+      const t = store();
+      r.room.members[0]!.name = "主2";
+      t.save(r.room, r.games);
+      await t.idle();
+      const back = JSON.parse(readFileSync(at, "utf8")) as Record<string, unknown>;
+      expect(back.rules).toEqual(want);
+      expect(["length" in back, "time" in back]).toEqual([false, false]);
+    }
+    // 直せない古い形は読まない：フィーバー三麻の持ち時間を変えた部屋（フィーバーは持ち時間も変えない：PLAN §2.1）、持ち時間なし
+    for (const bad of [old("fever-sanma", "single", { enabled: true, per_action: 5, reserve: 20 }), old("tenhou-sanma", "single", { enabled: false, per_action: 0, reserve: 0 })]) {
+      writeFileSync(at, JSON.stringify(bad));
+      said = [];
+      expect(store().loaded).toEqual([]);
+      expect(said).toHaveLength(1);
+    }
   });
 
   it("a room.json that cannot be read is left alone and no room is made from it", async () => {

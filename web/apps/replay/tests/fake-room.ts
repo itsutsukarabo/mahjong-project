@@ -15,6 +15,12 @@ export const FORMS = [
   ["tenhou-yonma", "hanchan"],
 ] as const;
 export const ROOM = "ABCDEFGHJKLMNPQR";
+/** 部屋のルール（第24版の {base, edits}）と、room に載る全部の値の要る所だけ（長さ・持ち時間） */
+export const roomRules = (base: string, length: string, time: { enabled: boolean; per_action: number; reserve: number }) => ({
+  rules: { base, edits: { "table.length": length, "time.enabled": time.enabled, "time.per_action": time.per_action, "time.reserve": time.reserve } },
+  rules_full: { table: { length }, time },
+  models: [],
+});
 export const KEY = "k".repeat(43);
 
 /** テストがサーバーの役をする：hello に答え、部屋を作る・入るに entered・room を返し、stats に成績を返す（既定は中身が一番多い形。o で替える） */
@@ -27,8 +33,8 @@ export async function fakeServer(page: Page, o: { tabs?: StatsTab[]; room?: Reco
     { seat: 2, kind: "ai", member: null, name: null, connected: true, standin: false },
     { seat: 3, kind: "open", member: null, name: null, connected: false, standin: false },
   ];
-  const games = Array.from({ length: 20 }, (_, i) => ({ game_id: `g${String(i).padStart(4, "0")}-0123456789abcdef`, rules: FORMS[i % 4]![0], length: FORMS[i % 4]![1], ended_at: new Date(Date.UTC(2026, 11, 26, 3, i)).toISOString(), end: i % 5 === 4 ? "stopped" : "finished", log: i % 7 !== 6 }));
-  const room = { ...{ type: "room", code: ROOM, host: 0, members, seats, state: "waiting", games, rules: "tenhou-yonma", length: "hanchan", time: { enabled: true, per_action: 5, reserve: 10 } }, ...o.room };
+  const games = Array.from({ length: 20 }, (_, i) => ({ game_id: `g${String(i).padStart(4, "0")}-0123456789abcdef`, rules: { base: FORMS[i % 4]![0], edits: { "table.length": FORMS[i % 4]![1] } }, ended_at: new Date(Date.UTC(2026, 11, 26, 3, i)).toISOString(), end: i % 5 === 4 ? "stopped" : "finished", log: i % 7 !== 6 }));
+  const room = { ...{ type: "room", code: ROOM, host: 0, members, seats, state: "waiting", games, ...roomRules("tenhou-yonma", "hanchan", { enabled: true, per_action: 5, reserve: 10 }) }, ...o.room };
   const tabs: StatsTab[] = o.tabs ?? FORMS.map(([rules, length]) => ({
     rules,
     length,

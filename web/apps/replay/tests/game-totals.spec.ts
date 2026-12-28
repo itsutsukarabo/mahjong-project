@@ -9,7 +9,7 @@ import { initSync, TableSession } from "@mj/engine/wasm";
 import { createRequire } from "node:module";
 import { expect, test } from "./guard";
 import { onFailure } from "./game-actions";
-import { fakeServer, finishedYonma } from "./fake-room";
+import { fakeServer, finishedYonma, roomRules } from "./fake-room";
 
 test.use(onFailure);
 test.beforeEach(({}, info) => {
@@ -39,7 +39,7 @@ test("screenshot: the stats with the 通算 column, the most rows and the longes
   const at = (await page.locator("#lobbyStats thead th").allTextContents()).indexOf("通算");
   await expect(page.locator(`#lobbyStats tbody tr td:nth-child(${at + 1})`)).toHaveText(Array<string>(12).fill("-1481460"));
   if (shot(info, "game-totals-room")) await expect(page.locator("#lobbyStats")).toHaveScreenshot("game-totals-room.png");
-  s.ws().send(JSON.stringify({ type: "started", seat: 0, rules: "tenhou-yonma", length: "hanchan", time: null }));
+  s.ws().send(JSON.stringify({ type: "started", seat: 0, rules: roomRules("tenhou-yonma", "hanchan", { enabled: true, per_action: 5, reserve: 10 }).rules }));
   s.ws().send(JSON.stringify({ type: "update", ...finishedYonma() }));
   await expect(page.locator("#table [data-part=game-end] #endStats .stats-table tbody tr")).toHaveCount(12);
   await expect(page.locator("#endStats thead th")).toHaveText(["名前", "対局", "1 位", "2 位", "3 位", "4 位", "平均着順", "平均点", "通算", "代わり"]);
@@ -80,11 +80,11 @@ test("screenshot: the center of the table in the second game of a fever room sho
   ];
   const row = (member: number, name: string, total: number) => ({ member, name, games: 1, ranks: [1, 0, 0], mean_rank: 1, mean_score: total, total_score: total, standin_games: 0 });
   const s = await room(page, {
-    room: { members, seats, rules: "fever-sanma", length: "single", time: { enabled: false, per_action: 5, reserve: 10 }, games: [] },
+    room: { members, seats, ...roomRules("fever-sanma", "single", { enabled: true, per_action: 3, reserve: 20 }), games: [] },
     tabs: [{ rules: "fever-sanma", length: "single", rows: [row(0, "あなた", 12345), row(1, "友人", -6789)] }],
   });
   await expect(page.locator("#lobbyStats .stats-table tbody tr")).toHaveCount(2);
-  s.ws().send(JSON.stringify({ type: "started", seat: 0, rules: "fever-sanma", length: "single", time: null }));
+  s.ws().send(JSON.stringify({ type: "started", seat: 0, rules: roomRules("fever-sanma", "single", { enabled: true, per_action: 3, reserve: 20 }).rules }));
   s.ws().send(JSON.stringify({ type: "update", ...feverUntil(15) }));
   await expect(page.locator("#table .center-total")).toHaveText("点は通算");
   // 真ん中の点：人の席は通算 ＋ 今の点、AI の席は今の点だけ

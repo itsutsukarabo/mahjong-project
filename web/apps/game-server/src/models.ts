@@ -7,12 +7,12 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
-import type { GameRules } from "@mj/engine/game-protocol";
-import type { ServerModel } from "@mj/engine/online";
+import { GAME_RULES } from "@mj/engine/game-protocol";
+import type { ModelFit, ServerModel, RoomRules } from "@mj/engine/online";
 import { type InferStats, type ModelManifest, OnnxOpponent, type Opponent, type Row, Timing, toInputs } from "@mj/engine/policy";
 import type { AiDone } from "@mj/engine/table-loop";
 import { action_name } from "@mj/engine/wasm";
-import { modelForms } from "./engine.ts";
+import { detailOf, modelProblems } from "./engine.ts";
 import type { InferJob, InferReply, InferSetup } from "./infer.ts";
 
 /** 同時に載せる数の上限（メモリ：GAME_UI §10.2.19） */
@@ -27,7 +27,8 @@ type Inferred = { logits: Float32Array } & InferStats;
 
 interface Loaded {
   id: string;
-  forms: ServerModel["forms"];
+  /** manifest.json の本文（エンジンの model_check_rules に渡す） */
+  text: string;
   manifest: ModelManifest;
   file: string;
 }
@@ -38,6 +39,9 @@ const entry = existsSync(join(here, "infer.js")) ? join(here, "infer.js") : join
 const ORT_WASM = "ort-wasm-simd-threaded.wasm";
 const ortWasm = () => (existsSync(join(here, ORT_WASM)) ? join(here, ORT_WASM) : createRequire(import.meta.url).resolve(`onnxruntime-web/${ORT_WASM}`));
 
+/** 起動の時に確かめる形：基本ごとの、長さだけを変えたルール（持ち時間なしのまま。打ち方に効かない：GAME_RULES_EDIT §3） */
+const FORMS: RoomRules[] = GAME_RULES.flatMap((base) => ["single", "tonpuu", "hanchan"].map((l) => detailOf(base, l))).filter((x): x is RoomRules => typeof x !== "string");
+
 /** フォルダのモデルを調べる（まだ読み込まない）。使えないものがあれば例外 */
 export function findModels(dir: string): Loaded[] {
   const at = readdirSync(dir).filter((d) => existsSync(join(dir, d, "manifest.json"))).sort();
@@ -45,14 +49,15 @@ export function findModels(dir: string): Loaded[] {
   if (at.length > MODELS_MAX) throw new Error(`MJ_GS_MODELS has ${at.length} models (${at.join(", ")}): at most ${MODELS_MAX}`);
   const out = at.map((d): Loaded => {
     const text = readFileSync(join(dir, d, "manifest.json"), "utf8");
-    const { forms, problem } = modelForms(text);
-    if (forms.length === 0) throw new Error(`model ${d} cannot be used in any game: ${problem}`);
+    // どの基本・長さ（詳細設定なし）でも打てないモデルは、置き間違い
+    const tried = FORMS.map((f) => modelProblems(text, f));
+    if (tried.every((p) => p.length > 0)) throw new Error(`model ${d} cannot be used in any game: ${tried[0]!.join("; ")}`);
     const manifest = JSON.parse(text) as ModelManifest & { onnx?: { sha256?: string } };
     const file = join(dir, d, "model.onnx");
     const sha = createHash("sha256").update(readFileSync(file)).digest("hex");
     // 写し間違い（前の model.onnx が残っているなど）
     if (manifest.onnx?.sha256 !== sha) throw new Error(`model ${d}: model.onnx is not the file of its manifest.json`);
-    return { id: `${manifest.experiment}@u${manifest.update}`, forms, manifest, file };
+    return { id: `${manifest.experiment}@u${manifest.update}`, text, manifest, file };
   });
   if (new Set(out.map((m) => m.id)).size !== out.length) throw new Error(`MJ_GS_MODELS has ${out[0]!.id} twice`);
   return out;
@@ -87,6 +92,7 @@ export class Models {
   private readonly worker: Worker;
   private readonly pending = new Map<number, { resolve: (x: Inferred) => void; reject: (e: Error) => void }>();
   private n = 0;
+  private readonly checked = new Map<string, string[]>();
   private broken: InferError | null = null;
 
   private constructor(loaded: Loaded[], worker: Worker) {
@@ -123,15 +129,34 @@ export class Models {
 
   /** 部屋を作る人に見せる一覧（壊れた後は空） */
   get list(): ServerModel[] {
-    return this.broken ? [] : this.loaded.map(({ id, forms }) => ({ id, forms }));
+    return this.broken ? [] : this.loaded.map(({ id }) => ({ id }));
+  }
+
+  /** そのルールで、モデルごとに使えるか（部屋の様子の models。壊れた後は空） */
+  fits(rules: RoomRules): ModelFit[] {
+    return this.broken ? [] : this.loaded.map(({ id }) => ({ id, problems: this.problems(id, rules) }));
+  }
+
+  /** そのルールで使えない理由のキー（使えるなら空。同じルールは覚えておく：部屋の様子を送るたびに確かめ直さない） */
+  problems(id: string, rules: RoomRules): string[] {
+    const m = this.loaded.find((x) => x.id === id);
+    if (!m) return ["no such model on the server"];
+    const k = `${id}\n${JSON.stringify(rules)}`;
+    let p = this.checked.get(k);
+    if (!p) {
+      p = modelProblems(m.text, rules);
+      if (this.checked.size > 1000) this.checked.clear();
+      this.checked.set(k, p);
+    }
+    return p;
   }
 
   /** その対局で使えなければ理由 */
-  refusal(id: string, rules: GameRules, length: string): string | null {
-    const m = this.loaded.find((x) => x.id === id);
-    if (!m) return "no such model on the server";
+  refusal(id: string, rules: RoomRules): string | null {
+    if (!this.loaded.some((x) => x.id === id)) return "no such model on the server";
     if (this.broken) return "the models stopped working on the server";
-    return m.forms.some((f) => f.rules === rules && f.length === length) ? null : "this model does not play this game";
+    const p = this.problems(id, rules);
+    return p.length ? `this model does not play these rules: ${p.join(", ")}` : null;
   }
 
   /** その席の打ち手（確率の一番高い手）。推論できなければ choose が失敗し、対局は止まる（RuleBot に替えない） */

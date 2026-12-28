@@ -1,6 +1,6 @@
 // 画面 → サーバーの中身（src/messages.ts）：大きさ・形・知らない種類と欄を拒む、待ちの範囲（pacing）はどの種類でも受けない、数の上限（行動の番・番号・選択肢の確かめは match.test.ts）
 import { describe, expect, it } from "vitest";
-import { Budget, MESSAGE_MAX_BYTES, parseClient } from "../src/messages.ts";
+import { Budget, EDITS_MAX, MESSAGE_MAX_BYTES, parseClient } from "../src/messages.ts";
 
 const ok = (m: unknown) => parseClient(JSON.stringify(m));
 const KEY = "k".repeat(43);
@@ -19,6 +19,8 @@ describe("parseClient", () => {
       { type: "sit", member_key: KEY, seat: 2 },
       { type: "stand", member_key: KEY },
       { type: "set_rules", member_key: KEY, rules: "fever-sanma", length: "single", time: TIME },
+      { type: "set_rules", member_key: KEY, rules: { base: "tenhou-sanma", edits: { "time.enabled": true, "time.per_action": 5 } } },
+      { type: "set_rules", member_key: KEY, rules: { base: "tenhou-yonma", edits: {} }, length: "tonpuu", time: TIME },
       { type: "set_seat", member_key: KEY, seat: 1, spec: { kind: "ai", model: "s3c@u150" } },
       { type: "set_seat", member_key: KEY, seat: 1, spec: { kind: "ai", model: null } },
       { type: "set_seat", member_key: KEY, seat: 0, spec: { kind: "open" } },
@@ -100,6 +102,12 @@ describe("parseClient", () => {
     // なし・省略も断る（オンラインには必ずある）
     for (const time of [undefined, null, 5, {}, { enabled: false, per_action: 5, reserve: 20 }, { enabled: true, per_action: -1, reserve: 0 }, { enabled: true, per_action: 1, reserve: 1, x: 1 }])
       expect(ok({ type: "set_rules", member_key: KEY, rules: "tenhou-sanma", length: "single", time }).ok).toBe(false);
+    // 第24版の {base, edits}：欄は base と edits だけ、基本は知っている名前、edits は項目の数まで（値はエンジンが確かめる）
+    for (const rules of [{ base: "tenhou-sanma" }, { base: "mahjong", edits: {} }, { base: "tenhou-sanma", edits: [] }, { base: "tenhou-sanma", edits: {}, v: 1 }, { base: "tenhou-sanma", edits: { "": 1 } }, { base: "tenhou-sanma", edits: Object.fromEntries(Array.from({ length: EDITS_MAX + 1 }, (_, i) => [`k${i}`, 1])) }, null, 5])
+      expect(ok({ type: "set_rules", member_key: KEY, rules }).ok).toBe(false);
+    // 名前の形は、移る間の古い形なので長さも持ち時間も要る
+    expect(ok({ type: "set_rules", member_key: KEY, rules: "tenhou-sanma", time: TIME })).toEqual({ ok: false, error: "missing length" });
+    expect(ok({ type: "set_rules", member_key: KEY, rules: "tenhou-sanma", length: "single" })).toEqual({ ok: false, error: "missing time" });
     expect(parseClient("{").ok).toBe(false);
     const big = JSON.stringify({ type: "enter", room: "A", player: "0".repeat(32), name: "x".repeat(MESSAGE_MAX_BYTES) });
     expect(parseClient(big)).toEqual({ ok: false, error: `too large (${Buffer.byteLength(big)} > ${MESSAGE_MAX_BYTES} bytes)` });

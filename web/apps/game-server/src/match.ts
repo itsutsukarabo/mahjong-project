@@ -26,7 +26,7 @@ export const ALL_GONE_MS = 60_000;
 export interface MatchOptions {
   engineGit: string;
   /** 学習したモデル（AI の席に選べるもの。なければ RuleBot だけ） */
-  models?: Pick<Models, "list" | "refusal" | "opponent" | "waits">;
+  models?: Pick<Models, "list" | "refusal" | "problems" | "fits" | "opponent" | "waits">;
   /** 待ちの範囲（既定は 1 人の対局と同じ。テストだけが替える） */
   pacing?: Pacing;
   clock?: Clock;
@@ -106,9 +106,8 @@ export class Match {
         game_id: id,
         players: room.seats.map((s) => (s.kind === "human" ? (s.name ?? "?") : (s.model ?? "RuleBot"))),
         engine_git: opts.engineGit,
+        // 第29版の {base, edits}：長さ・持ち時間もルールの値（Worker の start.config と同じ形）
         rules: room.rules,
-        length: room.length,
-        time: room.time,
       },
       this.seats,
     );
@@ -211,14 +210,14 @@ export class Match {
       } catch (e) {
         this.opts.log?.(`match ${this.gameId}: no log (${e instanceof Error ? e.message : String(e)})`);
       }
-    const { rules, length } = this.room;
+    const { rules } = this.room;
     const ended_at = new Date().toISOString();
-    this.result = { game_id: this.gameId, rules, length, ended_at, end, log };
-    this.opts.record?.({ game_id: this.gameId, rules, length, started_at: this.startedAt, ended_at, end, log, timing: `${this.timing.map((l) => JSON.stringify(l)).join("\n")}\n` });
+    this.result = { game_id: this.gameId, rules, ended_at, end, log };
+    this.opts.record?.({ game_id: this.gameId, rules, started_at: this.startedAt, ended_at, end, log, timing: `${this.timing.map((l) => JSON.stringify(l)).join("\n")}\n` });
   }
 
   /** 終わった・止まった対局（② の「この部屋で打った対局」に入れる。牌譜は全情報版）。走っている間は null */
-  result: { game_id: string; rules: Room["rules"]; length: Room["length"]; ended_at: string; end: GameEnd; log: string | null } | null = null;
+  result: { game_id: string; rules: Room["rules"]; ended_at: string; end: GameEnd; log: string | null } | null = null;
 
   /** 終局の時に、代わりの打ち手が打っている人の席か、切れている人の席があるか（③-5 の「もう 1 ゲーム！」をすぐ「そろわない」にする） */
   anyAway(): boolean {

@@ -72,7 +72,9 @@
       .window input[type="number"] { width: 5.5em; height: 42px; font: inherit; background: #1d2938; color: inherit; border: 1px solid #3a4a5e; border-radius: 8px; padding: 0 8px; }
       .window label.custom { white-space: nowrap; }
       /* ルールの詳細設定（GAME_RULES_EDIT §1）：まとまりを縦に送る。変えられない・効かない項目は薄く、理由を添える */
-      #rulesEdit { width: 1100px; }
+      /* 待機部屋（友人戦の詳細設定）の上にも出す。知らせはその上 */
+      #rulesEdit { width: 1100px; z-index: 85; }
+      #rulesNotice { z-index: 88; }
       #rulesGroups { max-height: 640px; overflow-y: auto; padding-right: 12px; }
       #rulesGroups h3 { font-size: max(22px, var(--mj-min-font, 0px)); margin: 18px 0 4px; }
       #rulesGroups .row { margin: 6px 0; flex-wrap: wrap; }
@@ -278,7 +280,7 @@
         <h2>待機部屋</h2>
         <div class="row"><span>招待</span><code id="lobbyRoom"></code></div>
         <div class="row" id="lobbyUrlRow"><span>URL</span><input id="lobbyUrl" type="text" readonly aria-label="友人に送る URL" /><button id="lobbyCopy">写す</button></div>
-        <div class="row" id="lobbyRulesRow"><span>ルール</span><select id="lobbyRules" aria-label="オンラインの対局のルール"><option value="tenhou-sanma">天鳳三麻</option><option value="fever-sanma">フィーバー三麻</option><option value="tenhou-yonma">天鳳四麻</option></select><select id="lobbyLength" aria-label="オンラインの対局の形"><option value="single">1 局戦</option><option value="hanchan">半荘（東南戦）</option></select></div>
+        <div class="row" id="lobbyRulesRow"><span>ルール</span><select id="lobbyRules" aria-label="オンラインの対局のルール"><option value="tenhou-sanma">天鳳三麻</option><option value="fever-sanma">フィーバー三麻</option><option value="tenhou-yonma">天鳳四麻</option></select><select id="lobbyLength" aria-label="オンラインの対局の形"><option value="single">1 局戦</option><option value="hanchan">半荘（東南戦）</option></select><button id="lobbyDetail" class="small">詳細設定</button></div>
         <div class="row"><span>対局</span><span id="lobbyForm"></span></div>
         <h3>席</h3>
         <ul id="lobbySeats"></ul>

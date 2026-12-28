@@ -963,10 +963,11 @@ test("a learned model on the server: chosen when the room is made, only where it
     await expect(option("fake-hanchan@u3")).toBeDisabled();
     await putAi(a, 2, "fake-single@u12");
     await expect(a.page.locator('#lobbySeats li[data-seat="2"]')).toContainText("AI（fake-single u12）");
-    // 半荘にすると使えないので、サーバーが RuleBot に戻してホストに知らせる。フィーバーではどちらも使えない
+    // 半荘にすると使えないので、サーバーが席を空けて知らせる（GAME_RULES_EDIT §3）。フィーバーではどちらも使えない
     await a.page.locator("#lobbyLength").selectOption("hanchan");
-    await expect(a.page.locator("#lobbyNote")).toHaveText("席 3 のモデルはこのルールで使えないので、RuleBot にしました");
-    await expect(picker).toHaveValue("ai:");
+    await expect(a.page.locator("#rulesNoticeList li")).toHaveText(["席 3 の AI（fake-single u12）は、このルールでは使えません。席を空けました（rules differ from the game: table.length）"]);
+    await a.page.locator("#rulesNoticeOk").click();
+    await expect(picker).toHaveValue("open");
     await expect(option("fake-hanchan@u3")).toBeEnabled();
     await a.page.locator("#lobbyRules").selectOption("fever-sanma");
     await expect(picker.locator("option:enabled")).toHaveCount(2);
@@ -1130,4 +1131,76 @@ test("a phone held sideways: the whole screen fits in what is seen, and a tap hi
   await page.locator("#titleOnline").tap();
   await expect(page.locator("#online")).toBeVisible();
   await ctx.close();
+});
+
+/** 詳細設定の窓の項目の行 */
+const ruleRow = (p: Page, key: string) => p.locator(`#rulesGroups .row.rule[data-key="${key}"]`);
+
+test("the detailed rules of a room (S1-f): the host changes them, everyone sees them at once and can only look; time cannot be turned off", async ({ browser }) => {
+  const a = await host(browser, "主");
+  const b = await guest(browser, a.url, "友", { sit: false });
+  // 部屋を作った時のルール：天鳳三麻の 1 局戦に、友人戦の持ち時間（1 手 3.0 秒 ＋ 予備 20.0 秒）
+  for (const s of [a, b]) await expect(s.page.locator("#lobbyForm")).toHaveText("天鳳三麻・1 局戦・持ち時間 1 手 3.0 秒 ＋ 予備 20.0 秒");
+  await expect(a.page.locator("#lobbyDetail")).toHaveText("詳細設定");
+  await expect(b.page.locator("#lobbyDetail")).toHaveText("ルールを見る");
+  // ホストが変える：持ち時間の 1 手を 5 秒・祝儀あり
+  await a.page.locator("#lobbyDetail").click();
+  await expect(a.page.locator("#rulesEdit")).toBeVisible();
+  await ruleRow(a.page, "time.per_action").locator("input").fill("5");
+  await ruleRow(a.page, "time.per_action").locator("input").dispatchEvent("change");
+  for (const s of [a, b]) await expect(s.page.locator("#lobbyForm")).toHaveText("天鳳三麻・1 局戦・持ち時間 1 手 5.0 秒 ＋ 予備 20.0 秒");
+  await ruleRow(a.page, "chips.enabled").locator("button").click();
+  for (const s of [a, b]) await expect(s.page.locator("#lobbyForm")).toContainText("・詳細設定で 1 個の項目を変えています");
+  // 持ち時間を切る変更は、画面で断る（何も送らない）
+  await ruleRow(a.page, "time.enabled").locator("button").click();
+  await expect(a.page.locator("#rulesEditNote")).toHaveText("変えられませんでした：友人戦では持ち時間が要ります");
+  await expect(ruleRow(a.page, "time.enabled").locator("button")).toHaveAttribute("aria-checked", "true");
+  await expect(b.page.locator("#lobbyForm")).toContainText("持ち時間 1 手 5.0 秒");
+  // 持ち時間なしのルールの文字列も、取り込まずに理由を出す（天鳳三麻のプリセットは持ち時間なし）
+  const none = await a.page.evaluate(async () => {
+    const out = new Blob([new TextEncoder().encode(JSON.stringify({ v: 1, base: "tenhou-sanma-v1", edits: { "table.length": "single" } }))]).stream().pipeThrough(new CompressionStream("deflate-raw"));
+    const bytes = new Uint8Array(await new Response(out).arrayBuffer());
+    return "mjr1." + btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+  });
+  await a.page.locator("#rulesString").fill(none);
+  await a.page.locator("#rulesImport").click();
+  await expect(a.page.locator("#rulesNoticeList li")).toHaveText(["取り込めませんでした：友人戦では持ち時間が要ります"]);
+  await a.page.locator("#rulesNoticeOk").click();
+  await expect(b.page.locator("#lobbyForm")).toContainText("持ち時間 1 手 5.0 秒");
+  // 書き出した文字列は取り込める（同じルール）
+  await a.page.locator("#rulesExport").click();
+  await expect(a.page.locator("#rulesString")).toHaveValue(/^mjr1\./);
+  await a.page.locator("#rulesReset").click();
+  for (const s of [a, b]) await expect(s.page.locator("#lobbyForm")).toHaveText("天鳳三麻・半荘・持ち時間 1 手 5.0 秒 ＋ 予備 20.0 秒");
+  await a.page.locator("#rulesImport").click();
+  for (const s of [a, b]) await expect(s.page.locator("#lobbyForm")).toHaveText("天鳳三麻・1 局戦・持ち時間 1 手 5.0 秒 ＋ 予備 20.0 秒・詳細設定で 1 個の項目を変えています");
+  await a.page.locator("#rulesClose").click();
+  // ほかの人は見るだけ：同じ値が出て、どの欄も押せない。取り込み・基本の値に戻すはない（書き出しはできる）
+  await b.page.locator("#lobbyDetail").click();
+  await expect(b.page.locator("#rulesEditBase")).toHaveText("天鳳三麻・見るだけ");
+  await expect(ruleRow(b.page, "chips.enabled").locator("button")).toHaveAttribute("aria-checked", "true");
+  await expect(ruleRow(b.page, "chips.enabled").locator("button")).toBeDisabled();
+  await expect(ruleRow(b.page, "time.per_action").locator("input")).toHaveValue("5");
+  await expect(b.page.locator("#rulesGroups input:enabled, #rulesGroups select:enabled, #rulesGroups button:enabled")).toHaveCount(0);
+  for (const id of ["#rulesReset", "#rulesImport"]) await expect(b.page.locator(id)).toBeHidden();
+  await expect(b.page.locator("#rulesExport")).toBeVisible();
+  // 開いたまま、ホストが変えるとすぐに出る
+  await a.page.locator("#lobbyDetail").click();
+  await ruleRow(a.page, "chips.enabled").locator("button").click();
+  await expect(ruleRow(b.page, "chips.enabled").locator("button")).toHaveAttribute("aria-checked", "false");
+  // 天鳳四麻に替えても持ち時間は持ち越す（プリセットは持ち時間なし）。席は 4 つ
+  await a.page.locator("#rulesClose").click();
+  await a.page.locator("#lobbyRules").selectOption("tenhou-yonma");
+  for (const s of [a, b]) {
+    await expect(s.page.locator("#lobbyForm")).toHaveText("天鳳四麻・半荘・持ち時間 1 手 5.0 秒 ＋ 予備 20.0 秒");
+    await expect(s.page.locator("#lobbySeats li")).toHaveCount(4);
+  }
+  // フィーバー三麻には詳細設定がない（持ち時間もプリセットの 3.0 ＋ 20.0）
+  await a.page.locator("#lobbyRules").selectOption("fever-sanma");
+  for (const s of [a, b]) {
+    await expect(s.page.locator("#lobbyForm")).toHaveText("フィーバー三麻・1 局戦・持ち時間 1 手 3.0 秒 ＋ 予備 20.0 秒");
+    await expect(s.page.locator("#lobbyDetail")).toBeHidden();
+  }
+  expect([...a.errors, ...b.errors]).toEqual([]);
+  await Promise.all([a, b].map((s) => s.ctx.close()));
 });

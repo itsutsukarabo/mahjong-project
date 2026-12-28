@@ -17,6 +17,8 @@ export const AI: SeatSpec = { kind: "ai", model: null };
 
 /** 持ち時間（オンラインには必ずある）。答える人は待たせない長さ */
 export const TIME = { enabled: true, per_action: 10, reserve: 20 };
+/** フィーバー三麻の持ち時間（プリセットのまま。フィーバーは持ち時間も変えない：CUSTOM_RULES_PLAN §2.1） */
+export const FEVER_TIME = { enabled: true, per_action: 3, reserve: 20 };
 export const tick = (n = 1) => new Promise<void>((r) => { let i = 0; const f = () => (++i > n ? r() : void setImmediate(f)); f(); });
 export const until = async (f: () => boolean, what: string) => {
   for (let i = 0; i < 20_000 && !f(); i++) await new Promise((r) => setTimeout(r, 1));
@@ -98,7 +100,7 @@ export class Player {
 
 // 受け口の数の上限は外す：待ちなしの対局は人よりずっと速い（上限の動きは hub.test.ts）
 export function table(seats: SeatSpec[], o: Partial<MatchOptions> & { rules?: GameRules; length?: "single" | "hanchan"; time?: unknown; lots?: (n: number) => number[] } = {}) {
-  const { rules = "tenhou-sanma", length = "single", time = TIME, lots = (n) => Array.from({ length: n }, (_, i) => i), ...match } = o;
+  const { rules = "tenhou-sanma", length = "single", time = rules === "fever-sanma" ? FEVER_TIME : TIME, lots = (n) => Array.from({ length: n }, (_, i) => i), ...match } = o;
   const logs: string[] = [];
   const hub = new Hub(new Rooms(), { hostPassword: "", screen: "test", lots, budget: () => new Budget(1e6, 1e6), match: { engineGit: "test", pacing: NO_PACING, seed: "0x5", log: (l) => logs.push(l), ...match } });
   const ps = seats.filter((s) => s.kind === "human").map(() => new Player(hub));

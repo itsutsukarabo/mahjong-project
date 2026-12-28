@@ -3,10 +3,13 @@
 // 行動は「今その席に判断があるか」（match.ts）・「判断の番号が今のものか・選択肢にあるか」（@mj/engine の runTable とエンジン）を見る。
 // サーバーでは受けない種類：selfplay・rebuild・verify_model（GAME_UI §9.24。手元の Worker だけのもの）
 import { GAME_RULES, type GameRules } from "@mj/engine/game-protocol";
+import type { RoomRules } from "@mj/engine/online";
 import type { Length, SeatSet, TimeSetting } from "./rooms.ts";
 
 /** 1 つの中身の大きさの上限（バイト） */
-export const MESSAGE_MAX_BYTES = 4096;
+export const MESSAGE_MAX_BYTES = 16384;
+/** set_rules の edits の項目の数の上限（カタログの全部の項目より多い。中身の値はエンジンが確かめる） */
+export const EDITS_MAX = 400;
 
 /** 画面の側で測った時間（GAME_PROTOCOL §3。記録だけに使い、持ち時間には使わない） */
 interface Times {
@@ -25,8 +28,8 @@ export type ClientMessage =
   | { type: "rejoin"; room: string; member_key: string }
   | { type: "sit"; member_key: string; seat: number }
   | { type: "stand"; member_key: string }
-  /** ホストだけ（②-3） */
-  | { type: "set_rules"; member_key: string; rules: GameRules; length: Length; time: TimeSetting }
+  /** ホストだけ（②-3）。第24版は rules が {base, edits}。移る間は古い形（名前・length・time）も読む：hub.ts が {base, edits} に直す */
+  | { type: "set_rules"; member_key: string; rules: GameRules | RoomRules; length?: Length; time?: TimeSetting }
   /** ホストだけ（②-4） */
   | { type: "set_seat"; member_key: string; seat: number; spec: SeatSet }
   | { type: "pass_host"; member_key: string; to: number }
@@ -72,7 +75,7 @@ const FIELDS: Record<ClientMessage["type"], { need: string[]; may?: string[] }> 
   rejoin: { need: ["room", "member_key"] },
   sit: { need: ["member_key", "seat"] },
   stand: { need: ["member_key"] },
-  set_rules: { need: ["member_key", "rules", "length", "time"] },
+  set_rules: { need: ["member_key", "rules"], may: ["length", "time"] },
   set_seat: { need: ["member_key", "seat", "spec"] },
   pass_host: { need: ["member_key", "to"] },
   start: { need: ["member_key"] },
@@ -130,10 +133,20 @@ export function parseClient(raw: string | Buffer): Parsed {
       break;
     case "set_rules":
       if (!str(v.member_key, 64)) return bad("member_key");
-      if (!GAME_RULES.includes(v.rules as GameRules)) return bad("rules");
-      if (v.length !== "single" && v.length !== "hanchan") return bad("length");
-      {
-        // 持ち時間は必ずある（オーナーの決定 2026-12-16：1 人が考え続けて、ほかの人を待たせないため）
+      if (typeof v.rules === "string") {
+        // 移る間の古い形：名前・長さ・持ち時間が全部要る
+        if (!GAME_RULES.includes(v.rules as GameRules)) return bad("rules");
+        if (!("length" in v)) return { ok: false, error: "missing length" };
+        if (!("time" in v)) return { ok: false, error: "missing time" };
+      } else {
+        const r = v.rules;
+        if (!isObj(r) || Object.keys(r).sort().join() !== "base,edits" || !GAME_RULES.includes(r.base as GameRules) || !isObj(r.edits)) return bad("rules");
+        const keys = Object.keys(r.edits);
+        if (keys.length > EDITS_MAX || keys.some((k) => !str(k, 64))) return bad("rules");
+      }
+      if ("length" in v && v.length !== "single" && v.length !== "tonpuu" && v.length !== "hanchan") return bad("length");
+      if ("time" in v) {
+        // 持ち時間は必ずある（オーナーの決定 2026-12-16・2026-12-29：1 人が考え続けて、ほかの人を待たせないため）
         const t = v.time;
         if (!isObj(t) || Object.keys(t).sort().join() !== "enabled,per_action,reserve" || t.enabled !== true || !ms(t.per_action) || !ms(t.reserve)) return bad("time");
       }

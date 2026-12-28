@@ -12,11 +12,14 @@ import { afterAll, describe, expect, it } from "vitest";
 import { Hub, type HubOptions, START_OK_SECONDS, START_QUIET_SECONDS, type ServerMessage } from "../src/hub.ts";
 import { Budget } from "../src/messages.ts";
 import { Records } from "../src/records.ts";
-import { Rooms } from "../src/rooms.ts";
-import { AI, H, Player, table, tick, until } from "./player.ts";
+import { NEED_TIME } from "../src/engine.ts";
+import { DEFAULT_FORM, Rooms } from "../src/rooms.ts";
+import { AI, FEVER_TIME, H, Player, table, tick, until } from "./player.ts";
 
 type Kind<T extends ServerMessage["type"]> = Extract<ServerMessage, { type: T }>;
 const TIME = { enabled: true, per_action: 10, reserve: 20 };
+/** 古い形の set_rules（天鳳三麻・1 局戦・TIME）を直した {base, edits} */
+const TABLE_RULES = { base: "tenhou-sanma", edits: { "table.length": "single", "time.enabled": true, "time.per_action": 10, "time.reserve": 20 } };
 const MATCH: HubOptions["match"] = { engineGit: "test", pacing: NO_PACING, seed: "0x5", log: () => {} };
 /** このファイルが作った一時のフォルダ（終わったら消す） */
 const made: string[] = [];
@@ -91,9 +94,9 @@ describe("hub: entering and the room", () => {
       ],
       seats: [0, 1, 2].map((seat) => ({ seat, kind: "open", member: null, name: null, connected: false, standin: false })),
       state: "waiting",
-      rules: "tenhou-sanma",
-      length: "single",
-      time: { enabled: true, per_action: 3, reserve: 20 },
+      rules: DEFAULT_FORM.rules,
+      rules_full: expect.objectContaining({ table: expect.objectContaining({ length: "single" }), time: { enabled: true, per_action: 3, reserve: 20 } }),
+      models: [],
       games: [],
     });
     expect(friend.last()).toEqual(host.last());
@@ -136,13 +139,13 @@ describe("hub: entering and the room", () => {
   it("only the host sets the rules, the seats and the host; set_seat can take a person off a seat (the person stays in the room)", () => {
     const { host, friend } = room();
     friend.lobby({ type: "sit", seat: 0 });
-    for (const m of [{ type: "set_rules", rules: "fever-sanma", length: "single", time: TIME }, { type: "set_seat", seat: 1, spec: { kind: "ai", model: null } }, { type: "pass_host", to: 1 }, { type: "start" }]) {
+    for (const m of [{ type: "set_rules", rules: "fever-sanma", length: "single", time: FEVER_TIME }, { type: "set_seat", seat: 1, spec: { kind: "ai", model: null } }, { type: "pass_host", to: 1 }, { type: "start" }]) {
       friend.lobby(m);
       expect(friend.last()).toMatchObject({ type: "rejected", message: m.type === "start" ? "only the host starts the game" : "only the host does this" });
     }
-    host.lobby({ type: "set_rules", rules: "fever-sanma", length: "single", time: TIME });
+    host.lobby({ type: "set_rules", rules: "fever-sanma", length: "single", time: FEVER_TIME });
     host.lobby({ type: "set_seat", seat: 1, spec: { kind: "ai", model: null } });
-    expect(friend.of("room").at(-1)).toMatchObject({ rules: "fever-sanma", time: TIME, seats: [{ kind: "human" }, { kind: "ai", name: null }, { kind: "open" }] });
+    expect(friend.of("room").at(-1)).toMatchObject({ rules: { base: "fever-sanma", edits: {} }, rules_full: { time: FEVER_TIME }, seats: [{ kind: "human" }, { kind: "ai", name: null }, { kind: "open" }] });
     host.lobby({ type: "set_seat", seat: 0, spec: { kind: "open" } });
     expect(friend.of("room").at(-1)!.seats[0]).toMatchObject({ kind: "open" });
     expect(friend.of("room").at(-1)!.members).toHaveLength(2);
@@ -157,12 +160,41 @@ describe("hub: entering and the room", () => {
     expect(friend.last()).toEqual({ type: "rejected", message: "no such member" });
   });
 
-  it("tenhou-yonma (4 players, hanchan only) gives four seats; going back to sanma stands up the person on the fourth seat, whose seat key stops working", () => {
+  it("set_rules (GAME_PROTOCOL 29): the server checks {base, edits} and does not repair; the old form is read as {base, edits}; both forms that differ, and no time, are refused", () => {
     const { host, friend } = room();
-    host.lobby({ type: "set_rules", rules: "tenhou-yonma", length: "single", time: TIME });
-    expect(host.last()).toMatchObject({ type: "rejected", message: expect.stringContaining("not a game form") });
+    const rejected = (m: Record<string, unknown>) => {
+      const seen = friend.got.length;
+      host.lobby({ type: "set_rules", ...m });
+      expect(friend.got.length).toBe(seen);
+      return (host.last() as { type: string; message: string }).message;
+    };
+    const t = { "time.enabled": true, "time.per_action": 5, "time.reserve": 30 };
+    host.lobby({ type: "set_rules", rules: { base: "tenhou-sanma", edits: { ...t, "table.length": "tonpuu", "chips.enabled": true } } });
+    expect(friend.last()).toMatchObject({ type: "room", rules: { base: "tenhou-sanma", edits: { ...t, "table.length": "tonpuu", "chips.enabled": true } }, rules_full: { table: { length: "tonpuu" }, chips: { enabled: true }, time: { enabled: true, per_action: 5, reserve: 30 } } });
+    // 直さない：つられて変わる項目がそろわない形（両方 0 の持ち時間）・知らない項目・持ち時間なしは断り、部屋は変えない
+    expect(rejected({ rules: { base: "tenhou-sanma", edits: { ...t, "time.per_action": 0, "time.reserve": 0 } } })).toMatch(/per_action|reserve/);
+    expect(rejected({ rules: { base: "tenhou-sanma", edits: { ...t, "no.such": 1 } } })).toBe("no.such is not a rules key");
+    expect(rejected({ rules: { base: "tenhou-sanma", edits: { ...t, "time.enabled": false } } })).toBe(NEED_TIME);
+    expect(rejected({ rules: { base: "tenhou-sanma", edits: {} } })).toBe(NEED_TIME);
+    // 両方の形があって値が違えば断る。同じなら通る
+    expect(rejected({ rules: { base: "tenhou-sanma", edits: t }, length: "single", time: TIME })).toBe("length single differs from table.length hanchan of the rules");
+    expect(rejected({ rules: { base: "tenhou-sanma", edits: t }, length: "hanchan", time: TIME })).toBe("time differs from time.* of the rules");
+    host.lobby({ type: "set_rules", rules: { base: "tenhou-sanma", edits: t }, length: "hanchan", time: { enabled: true, per_action: 5, reserve: 30 } });
+    expect(friend.last()).toMatchObject({ type: "room", rules: { base: "tenhou-sanma", edits: t } });
+    // 古い形は {base, edits} に直る（プリセットと同じ値は入らない）
+    host.lobby({ type: "set_rules", rules: "tenhou-sanma", length: "single", time: TIME });
+    expect(friend.last()).toMatchObject({ type: "room", rules: TABLE_RULES });
+    host.lobby({ type: "set_rules", rules: "fever-sanma", length: "single", time: FEVER_TIME });
+    expect(friend.last()).toMatchObject({ type: "room", rules: { base: "fever-sanma", edits: {} } });
+  });
+
+  it("tenhou-yonma gives four seats; going back to sanma stands up the person on the fourth seat, whose seat key stops working", () => {
+    const { host, friend } = room();
+    // 天鳳四麻のプリセットは持ち時間なし：友人戦では断る（何も変えない）
+    host.lobby({ type: "set_rules", rules: { base: "tenhou-yonma", edits: {} } });
+    expect(host.last()).toEqual({ type: "rejected", message: NEED_TIME });
     host.lobby({ type: "set_rules", rules: "tenhou-yonma", length: "hanchan", time: TIME });
-    expect(friend.of("room").at(-1)).toMatchObject({ rules: "tenhou-yonma", length: "hanchan" });
+    expect(friend.of("room").at(-1)).toMatchObject({ rules: { base: "tenhou-yonma" }, rules_full: { table: { length: "hanchan" } } });
     expect(friend.of("room").at(-1)!.seats.map((s) => s.kind)).toEqual(["open", "open", "open", "open"]);
     friend.lobby({ type: "sit", seat: 3 });
     const key = friend.of("seated").at(-1)!.seat_key;
@@ -311,7 +343,7 @@ describe("hub: the start window (③-1) and back to the room", () => {
     expect(a.of("started")).toEqual([]);
     b.say({ type: "start_ok", seat_key: b.key });
     await until(() => a.of("started").length === 1 && b.of("started").length === 1, "started");
-    expect(a.of("started")[0]).toMatchObject({ seat: 0, rules: "tenhou-sanma", length: "single", time: TIME });
+    expect(a.of("started")[0]).toEqual({ type: "started", seat: 0, rules: TABLE_RULES });
     await Promise.all([a.ended, b.ended]);
     await until(() => a.of("room").at(-1)!.state === "waiting", "back to the room");
     expect(a.of("room").at(-1)!.seats.map((s) => s.kind)).toEqual(["human", "human", "ai"]);
@@ -387,7 +419,7 @@ describe("hub: the start window (③-1) and back to the room", () => {
     b.conn.gone();
     const b2 = new Player(hub);
     b2.rejoinAs(b);
-    expect(b2.of("resumed")).toEqual([{ type: "resumed", room: a.room, seat: 1, rules: "tenhou-sanma", length: "single", time: TIME, over: false }]);
+    expect(b2.of("resumed")).toEqual([{ type: "resumed", room: a.room, seat: 1, rules: TABLE_RULES, over: false }]);
     expect(b2.of("update")[0]!.from).toBe(0);
     await Promise.all([a.ended, b2.ended]);
     await until(() => a.of("room").at(-1)!.state === "waiting", "back to the room");
@@ -441,13 +473,13 @@ describe("hub: the end screen (③-5): play again, back to the room, the games o
     expect(a.of("start_wait").map((m) => m.left).slice(-1)).toEqual([START_QUIET_SECONDS]);
     for (let i = 0; i < START_QUIET_SECONDS; i++) await clock.advance(1000);
     await until(() => a.of("started").length === 2, "the second game started");
-    expect(a.of("started")[1]).toMatchObject({ seat: 1, rules: "tenhou-sanma", length: "single", time: TIME });
+    expect(a.of("started")[1]).toEqual({ type: "started", seat: 1, rules: TABLE_RULES });
     expect(b.of("started")[1]!.seat).toBe(0);
     await until(() => overs(a) === 2 && overs(b) === 2, "the second game ended");
     // 一覧は 2 局。どちらの牌譜も game_id で取れる
     await until(() => a.of("room").at(-1)!.games.length === 2, "two games in the room");
     const games = a.of("room").at(-1)!.games;
-    expect(games.map((g) => [g.rules, g.length, g.end, g.log])).toEqual([["tenhou-sanma", "single", "finished", true], ["tenhou-sanma", "single", "finished", true]]);
+    expect(games.map((g) => [g.rules, g.end, g.log])).toEqual([[TABLE_RULES, "finished", true], [TABLE_RULES, "finished", true]]);
     expect(new Set(games.map((g) => g.game_id)).size).toBe(2);
     for (const [i, g] of games.entries()) {
       b.lobby({ type: "log", game_id: g.game_id });

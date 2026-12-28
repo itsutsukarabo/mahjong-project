@@ -12,9 +12,9 @@
 import { AudioSettings, type ChannelSettings, Sound } from "@mj/audio";
 import buildInfo from "@mj/engine/build-info";
 import { GameClient, newGameConfig, randomHex } from "@mj/engine/game";
-import { type OnlineMessage, OnlineClient, type PublicSeat, type RoomForm, type RoomView, type ServerModel, type StatsTab, type Ticket } from "@mj/engine/online";
+import { NEED_TIME, type OnlineMessage, OnlineClient, type PublicSeat, type RoomForm, type RoomRules, type RoomView, type ServerModel, type StatsTab, type Ticket } from "@mj/engine/online";
 import { DEFAULT_PACING, type Pacing } from "@mj/engine/pacing";
-import { type BasicForm, baseOf, type CrashRecord, type CrashReply, type ErrorCause, type FeverReaches, GAME_RULES, type GameConfig, type GameLength, type GameMessage, type GameRules, type GameUpdate, lengthsOf, type ModelCheck, type OpponentSpec, type RulesEdited, type RulesRead, type RulesShape, type RulesSpec, type RulesView, type TimeSetting } from "@mj/engine/game-protocol";
+import { type BasicForm, baseOf, type CrashRecord, type CrashReply, type ErrorCause, type FeverReaches, GAME_RULES, type GameConfig, type GameLength, type GameMessage, type GameRules, type GameUpdate, type ModelCheck, type OpponentSpec, type RulesEdited, type RulesRead, type RulesShape, type RulesSpec, type RulesView, type TimeSetting } from "@mj/engine/game-protocol";
 import { itemTitle, renderRulesView, valueText } from "./rules-edit-ui";
 import type { GameEnd, ReplayMeta, TableView } from "@mj/log-types";
 import { Flashes, type GameEndParts, ResultShow, type FlashUse, WIND_JA, captureRects, applyStates, css, ensureTileSprite, fixedAnchors, playCues, prepareTiles, readScoring, renderFixed, seatPosOf, tableKindNow, type FixedScreen, type TileStates, useTableRules } from "@mj/render-2d";
@@ -1272,14 +1272,6 @@ let roomNow: RoomView | null = null;
 let statsNow: StatsTab[] = [];
 let statsAsked = -1;
 
-/**
- * オンラインの対局に使う持ち時間。第29版で PC ごとの持ち時間の設定をなくした（GAME_RULES_EDIT §4.2 の Q13）ので、
- * 友人戦の詳細設定（S1-f）までは、URL の time=（テスト用）か、友人戦の既定（onlineTime）
- */
-function chosenTime(): TimeSetting | "invalid" {
-  const t = timeParam();
-  return t === "invalid" ? t : onlineTime(t);
-}
 
 /** 受け口を閉じて忘れる（この後に届くもの・切れた知らせは見ない） */
 function dropOnline(): void {
@@ -1319,17 +1311,41 @@ async function goOnline(then: (c: OnlineClient, name: string) => void, needName 
   if (online === c) then(c, name);
 }
 
-/** ホストがルール・対局の形・持ち時間を送る（フィーバー三麻は 1 局戦だけ。選んであった形は覚えたままにする） */
-function sendRules(): void {
-  const c = online;
-  if (!c || !roomNow || roomNow.host !== c.member) return;
-  const time = chosenTime();
-  if (time === "invalid") return void ($("lobbyNote").textContent = "持ち時間の値が正しくありません");
-  const rules = pickRules($<HTMLSelectElement>("lobbyRules").value);
-  const length = pickLength(rules, $<HTMLSelectElement>("lobbyLength").value);
-  store.set("game.onForm", JSON.stringify({ rules, length: $<HTMLSelectElement>("lobbyLength").value }));
-  c.setRules({ rules, length, time });
+/**
+ * ホストが基本（ルールの欄）を替える・部屋を作った時：その基本のプリセットに、今の持ち時間（作った時は URL の time= か友人戦の既定）と、
+ * 選んだ長さ（その基本の基本設定の窓にあれば）を、1 項目ずつエンジンの rules_edit で重ねて送る（GAME_PROTOCOL 第29版）。
+ * 友人戦では持ち時間が要るので、プリセットが「持ち時間なし」の基本（天鳳の 2 つ）でも持ち時間を持ち越す（オーナー 2026-12-29、案 A）
+ */
+function sendRules(time?: TimeSetting): Promise<void> {
+  return queued(async () => {
+    const c = online;
+    if (!c || !roomNow || roomNow.host !== c.member) return;
+    if (forms.length === 0) await loadForms().catch(() => undefined);
+    const base = pickRules($<HTMLSelectElement>("lobbyRules").value);
+    const length = $<HTMLSelectElement>("lobbyLength").value;
+    store.set("game.onForm", JSON.stringify({ rules: base, length }));
+    const t = time ?? (roomNow.rules_full.time as unknown as TimeSetting);
+    c.setRules(await carried(base, t, basicLengths(base).some((l) => l.value === length) ? length : undefined));
+  });
 }
+
+/** 基本 base のプリセットに、持ち時間と長さを 1 項目ずつ重ねたルール（詳細設定のない基本は何も重ねない） */
+async function carried(base: GameRules, t: TimeSetting, length?: string): Promise<RoomRules> {
+  let edits: Record<string, unknown> = {};
+  if (!formOf(base)?.edit) return { base, edits };
+  const steps: [string, unknown][] = [["time.per_action", t.per_action], ["time.reserve", t.reserve], ["time.enabled", true]];
+  if (length !== undefined) steps.push(["table.length", length]);
+  for (const [k, v] of steps) {
+    const r = await client.rulesEdit(base, edits, k, v).catch(() => null);
+    if (r?.ok) edits = r.edits;
+  }
+  return { base, edits };
+}
+
+/** 友人戦の部屋のルールの長さ（table.length。変えていなければプリセットの長さ：loadForms で読んだもの） */
+const lengthOfRules = (r: RoomRules): GameLength => (r.edits["table.length"] as GameLength | undefined) ?? presetLength.get(r.base) ?? "single";
+/** 基本ごとのプリセットの長さ（loadForms で読む） */
+const presetLength = new Map<GameRules, GameLength>();
 
 /** 前に選んだルール・対局の形（ホストが部屋を作った時の初めの値） */
 function lastForm(): void {
@@ -1351,20 +1367,33 @@ function showRoom(r: RoomView): void {
   const mySeat = r.seats.find((s) => s.kind === "human" && s.member === me)?.seat ?? null;
   $("lobbyRoom").textContent = r.code;
   $<HTMLInputElement>("lobbyUrl").value = inviteUrl(location, r.code);
-  $("lobbyForm").textContent = `${formText(r)}・持ち時間 ${timeText(r.time)}`;
+  const rt = r.rules_full.time as unknown as TimeSetting;
+  const changed = Object.keys(r.rules.edits).filter((k) => k !== "table.length" && !k.startsWith("time.")).length;
+  $("lobbyForm").textContent = `${RULES_JA[r.rules.base]}・${LENGTH_JA[r.rules_full.table!.length as GameLength] ?? r.rules_full.table!.length}・持ち時間 ${timeText(rt)}${changed > 0 ? `・詳細設定で ${changed} 個の項目を変えています` : ""}`;
   // 席の順の風は席の数だけ（三麻は東・南・西、四麻は東・南・西・北）
   $("lobbySeatNote").textContent = `席の順（${WINDS.slice(0, r.seats.length).join("・")}）は、始める時にくじで決まります。`;
   const rules = $<HTMLSelectElement>("lobbyRules");
   const length = $<HTMLSelectElement>("lobbyLength");
-  // 選ぶ欄も、届いた値のまま（ホストが選んだ値は、サーバーから戻った room で決まる）
-  rules.value = r.rules;
-  length.value = r.length;
+  // 選ぶ欄も、届いた値のまま（ホストが選んだ値は、サーバーから戻った room で決まる）。長さは基本設定の窓と同じ出し方（表の basic）
+  const base = r.rules.base;
+  const now = r.rules_full.table!.length as string;
+  rules.value = base;
+  const ls = [...basicLengths(base)];
+  if (!ls.some((l) => l.value === now)) ls.push({ value: now, text: LENGTH_JA[now as GameLength] ?? now });
+  length.replaceChildren(...ls.map((l) => new Option(l.value === "hanchan" ? "半荘（東南戦）" : (LENGTH_JA[l.value as GameLength] ?? l.text), l.value)));
+  length.value = now;
   const waiting = r.state === "waiting";
+  const edit = formOf(base)?.edit ?? false;
   rules.disabled = !host || !waiting;
-  length.disabled = !host || !waiting || onlineOnlyLength(r.rules) !== null;
-  length.title = onlineOnlyLength(r.rules) ?? "";
+  length.disabled = !host || !waiting || !edit || ls.length === 1;
+  length.title = !edit || ls.length === 1 ? `${RULES_JA[base]}は${/^\d/.test(LENGTH_JA[now as GameLength] ?? "") ? " " : ""}${LENGTH_JA[now as GameLength] ?? now}だけです` : "";
+  // 詳細設定：ホストは変える、ほかの人は見るだけ（打っている間はホストも見るだけ）。詳細設定のない基本（フィーバー三麻）は入口がない
+  const detail = $<HTMLButtonElement>("lobbyDetail");
+  detail.hidden = !edit;
+  detail.textContent = host && waiting ? "詳細設定" : "ルールを見る";
+  void refreshOnlineRules(r);
   // フィーバーの牌の絵は、待っている間に読んでおく
-  void tiles(r.rules === "fever-sanma");
+  void tiles(base === "fever-sanma");
   const button = (text: string, go: () => void, cls: string) => {
     const b = Object.assign(document.createElement("button"), { textContent: text, className: cls, disabled: !waiting });
     b.onclick = go;
@@ -1410,7 +1439,7 @@ function showRoom(r: RoomView): void {
       const at = new Date(g.ended_at);
       const when = Number.isNaN(at.getTime()) ? "" : `${at.getMonth() + 1}/${at.getDate()} ${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
       li.append(
-        Object.assign(document.createElement("span"), { textContent: `${when}　${formText(g)}` }),
+        Object.assign(document.createElement("span"), { textContent: `${when}　${formText({ rules: g.rules, length: lengthOfRules(g.rules) })}` }),
         Object.assign(document.createElement("span"), { className: "state", textContent: g.end === "finished" ? "終局" : "途中で止まった" }),
       );
       if (g.log) {
@@ -1449,8 +1478,9 @@ function seatPicker(s: PublicSeat, r: RoomView, waiting: boolean): HTMLSelectEle
     new Option("RuleBot", "ai:"),
     ...serverModels.map((m) => {
       const o = new Option(screenName(m.id), `ai:${m.id}`);
-      o.disabled = !m.forms.some((f) => f.rules === r.rules && f.length === r.length);
-      if (o.disabled) o.textContent += `　${formText(r)}では使えません`;
+      const fit = r.models.find((x) => x.id === m.id);
+      o.disabled = !fit || fit.problems.length > 0;
+      if (o.disabled) o.textContent += "　このルールでは使えません";
       return o;
     }),
   );
@@ -1524,19 +1554,22 @@ function wireOnline(c: OnlineClient): void {
           c.stats();
         }
         const t = c.ticket;
-        if (t) book.put(t, m.rules);
+        if (t) book.put(t, m.rules.base);
         showSeats(m.seats);
         showRoom(m);
-        // 作ったばかりの部屋：前に選んだルール・この PC の持ち時間を送る
+        // 作ったばかりの部屋：前に選んだルールと長さに、友人戦の持ち時間（URL の time= か既定の 1 手 3.0 秒 ＋ 予備 20.0 秒）を重ねて送る
         if (justMade) {
           justMade = false;
           lastForm();
-          sendRules();
+          const t = timeParam();
+          if (t === "invalid") $("lobbyNote").textContent = "持ち時間の値が正しくありません";
+          else void sendRules(onlineTime(t));
         }
         break;
       }
-      case "notice":
-        if (m.message === "model_reset") $("lobbyNote").textContent = `席 ${m.seats.map((s) => s + 1).join("・")} のモデルはこのルールで使えないので、RuleBot にしました`;
+      case "seat_cleared":
+        // ルールが変わって使えなくなった AI の席を空けた（全員に。GAME_RULES_EDIT §3）
+        showRulesNotice(m.seats.map((s) => `席 ${s.seat + 1} の ${screenName(s.model)}は、このルールでは使えません。席を空けました${s.problems.length > 0 ? `（${s.problems.join("、")}）` : ""}`));
         break;
       case "start_check":
         showStartCheck(m);
@@ -1700,10 +1733,15 @@ function showSeats(seats: PublicSeat[]): void {
 }
 
 /** 対局が始まった：1 人の対局と同じ画面に入る。種・塩は持たない（サーバーだけ）。相手も待ちも画面は決めない */
-function beginOnline(seat: number, { rules, length, time }: RoomForm): void {
+function beginOnline(seat: number, { rules: detail }: RoomForm): void {
   for (const id of WINDOWS) $(id).hidden = true;
   $("title").hidden = true;
-  config = { seed: "", salt: "", engine_git: "", game_id: "", human_seat: seat, players: [], rules, length, time };
+  // 長さ・持ち時間はルールの値（部屋の様子の rules_full。同じルールの部屋の様子がまだなければ、変えた値かプリセットの長さ）
+  const same = roomNow && JSON.stringify(roomNow.rules) === JSON.stringify(detail) ? roomNow.rules_full : null;
+  const length = (same?.table?.length as GameLength | undefined) ?? lengthOfRules(detail);
+  const time = same?.time as unknown as TimeSetting | undefined;
+  const rules = detail.base;
+  config = { seed: "", salt: "", engine_git: "", game_id: "", human_seat: seat, players: [], rules: detail, length, time };
   hideSeed = parseInt(randomHex(4), 16);
   reset();
   opponentsNow = null;
@@ -1986,16 +2024,6 @@ const onlyLength = (rules: GameRules): string | null => {
   // 数字の前だけ空ける（「フィーバー三麻は 1 局戦だけです」「天鳳四麻は半荘だけです」）
   return ls.length === 1 && gameLength() === ls[0]!.value ? `${RULES_JA[rules]}は${/^\d/.test(one) ? " " : ""}${one}だけです` : null;
 };
-/** 友人戦の窓の長さ（S1-f で出し方の表に替えるまで GAME_FORMS：フィーバー三麻は 1 局戦だけ・天鳳四麻は半荘だけ） */
-const pickLength = (rules: GameRules, v: string): GameLength => {
-  const ls = lengthsOf(rules);
-  return ls.includes(v as GameLength) ? (v as GameLength) : ls[0]!;
-};
-const onlineOnlyLength = (rules: GameRules): string | null => {
-  const ls = lengthsOf(rules);
-  const one = LENGTH_JA[ls[0]!];
-  return ls.length === 1 ? `${RULES_JA[rules]}は${/^\d/.test(one) ? " " : ""}${one}だけです` : null;
-};
 /** 学習したモデルがまだないルール（相手を選ぶ窓に、相手は RuleBot と書く） */
 const UNTRAINED: readonly GameRules[] = ["fever-sanma", "tenhou-yonma"];
 /** 選んでいるルールの卓の形（モデルの確かめと一緒に受け取る。席の数・チーのキー）と、どの形のものか（`ルール:長さ`） */
@@ -2039,6 +2067,11 @@ const rulesKey = (): string => JSON.stringify(ruleSpec());
 /** 基本設定の窓の形を読み、ルールの欄を作る（表の order の順。GAME_PROTOCOL §2 第29版） */
 async function loadForms(): Promise<void> {
   forms = await client.rulesBasic();
+  // 友人戦の一覧の長さ（変えていない部屋はプリセットの長さ）
+  for (const f of forms) {
+    const v = await client.rulesView(f.base, {}).catch(() => null);
+    if (v?.full.table?.length) presetLength.set(f.base, v.full.table.length as GameLength);
+  }
   const e = $<HTMLSelectElement>("rules");
   e.replaceChildren(...forms.map((f) => new Option(f.title, f.base)));
   e.value = pickRules(ruleWant);
@@ -2097,14 +2130,74 @@ function effectiveTime(): TimeSetting | undefined | "invalid" {
   return r ? { enabled: r.enabled, per_action: r.per_action, reserve: r.reserve } : undefined;
 }
 
-/** 詳細設定の窓を描く */
+/** 詳細設定の窓を描く。友人戦の窓は部屋のルールで、ホストが待機中に変えるほかは見るだけ（GAME_RULES_EDIT §8 の S1-f） */
 function paintRulesEdit(): void {
-  if (!ruleView) return void ($("rulesEdit").hidden = true);
-  $("rulesEditBase").textContent = ruleView.title;
+  const view = rulesOnline ? onlineView : ruleView;
+  if (!view) return void ($("rulesEdit").hidden = true);
+  const look = rulesOnline && !onlineHost();
+  $("rulesEditBase").textContent = look ? `${view.title}・見るだけ` : view.title;
   const box = $("rulesGroups");
   const top = box.scrollTop;
-  renderRulesView(box, ruleView, (key, value) => void editRule(key, value));
+  renderRulesView(box, view, (key, value) => void editRule(key, value));
+  if (look) for (const e of box.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>("input, select, button")) e.disabled = true;
+  for (const id of ["rulesReset", "rulesImport"]) $(id).hidden = look;
+  $<HTMLInputElement>("rulesString").readOnly = look;
   box.scrollTop = top;
+}
+
+/** 詳細設定の窓が友人戦の部屋のものか（待機部屋の「詳細設定」「ルールを見る」から開いた） */
+let rulesOnline = false;
+/** 友人戦の部屋のルールの、詳細設定の窓の中身（部屋のルールが変わるたびに Worker で作り直す）と、どのルールのものか */
+let onlineView: RulesView | null = null;
+let onlineViewFor = "";
+/** 自分がホストで、部屋が待機中か（友人戦の詳細設定を変えられる） */
+const onlineHost = (): boolean => !!online && !!roomNow && roomNow.host === online.member && roomNow.state === "waiting";
+
+/** 届いた部屋のルールで、詳細設定の窓の中身を作り直す（開いていれば描き直す） */
+async function refreshOnlineRules(r: RoomView): Promise<void> {
+  const key = JSON.stringify(r.rules);
+  if (key === onlineViewFor) {
+    if (rulesOnline && !$("rulesEdit").hidden) paintRulesEdit();
+    return;
+  }
+  onlineViewFor = key;
+  const v = formOf(r.rules.base)?.edit ? await client.rulesView(r.rules.base, r.rules.edits).catch(() => null) : null;
+  if (key !== onlineViewFor) return;
+  onlineView = v?.view ?? null;
+  if (rulesOnline && !$("rulesEdit").hidden) paintRulesEdit();
+}
+
+/**
+ * 友人戦のホストが詳細設定を 1 つ変える：直すのはエンジン（rules_edit）、持ち時間なしは画面でも断る、全部の値を送る（サーバーは確かめるだけ）。
+ * 直した項目はホストの画面にだけ知らせる（ほかの人には部屋の値が変わるだけ：GAME_PROTOCOL 第29版）。使えなくなった AI の席はサーバーが空けて全員に知らせる
+ */
+async function doOnlineEdit(key: string, value: unknown, notify: boolean): Promise<void> {
+  const c = online;
+  if (!c || !roomNow || !onlineHost()) return;
+  const { base, edits } = roomNow.rules;
+  const before = onlineView;
+  let r: RulesEdited;
+  try {
+    r = await client.rulesEdit(base, edits, key, value);
+  } catch (e) {
+    r = { ok: false, refused: String(e) };
+  }
+  if (r.ok && !(await timed(base, r.edits))) r = { ok: false, refused: NEED_TIME };
+  $("rulesEditNote").textContent = r.ok ? "" : `変えられませんでした：${r.refused}`;
+  if (!r.ok) {
+    // 押した値のままの欄を、部屋の値に戻す
+    if (rulesOnline && !$("rulesEdit").hidden) paintRulesEdit();
+    if (key === "table.length") showRoom(roomNow);
+    return;
+  }
+  c.setRules({ base, edits: r.edits });
+  if (notify) showRulesNotice(r.fixed.map((f) => `${itemTitle(before, f.key)}を「${valueText(before, f.key, f.from)}」から「${valueText(before, f.key, f.to)}」に直しました（${f.text}）`));
+}
+
+/** そのルールに持ち時間があるか（友人戦の決まり：オーナー 2026-12-29、案 A） */
+async function timed(base: GameRules, edits: Record<string, unknown>): Promise<boolean> {
+  const v = await client.rulesView(base, edits).catch(() => null);
+  return v?.full.time?.enabled === true;
 }
 
 /** 知らせの窓（直した項目・外した AI。全部出す：CUSTOM_RULES_PLAN §2.3・§3.2） */
@@ -2120,6 +2213,7 @@ function showRulesNotice(lines: string[]): void {
  * notify：直した項目・外した AI を知らせの窓に出す（詳細設定の窓から。基本設定の窓の「対局」は今までどおり黙って相手の欄を合わせる：GAME_UI §10.5）
  */
 function editRule(key: string, value: unknown, notify = true): Promise<void> {
+  if (rulesOnline) return queued(() => doOnlineEdit(key, value, notify));
   // 押した時の基本に対して変える（答えを待つ間にルールの欄を替えても、その基本の詳細設定に入る）
   const base = gameRules();
   return queued(() => doEditRule(base, key, value, notify));
@@ -2174,9 +2268,9 @@ async function recheckSeats(): Promise<string[]> {
 
 /** 今のルールを文字列にして欄に出し、写す（GAME_RULES_EDIT §5） */
 function exportRules(): Promise<void> {
-  const base = gameRules();
+  const { base, edits } = rulesOnline && roomNow ? roomNow.rules : { base: gameRules(), edits: editsOf.get(gameRules()) ?? {} };
   return queued(async () => {
-    const text = await client.rulesStringOut(base, editsOf.get(base) ?? {});
+    const text = await client.rulesStringOut(base, edits);
     const e = $<HTMLInputElement>("rulesString");
     e.value = text;
     e.select();
@@ -2198,6 +2292,15 @@ function importRules(): Promise<void> {
       r = { ok: false, reason: String(e) };
     }
     if (!r.ok) return showRulesNotice([`取り込めませんでした：${r.reason}`]);
+    if (rulesOnline) {
+      // 友人戦：持ち時間なしのルールは断る（何も変えない）。通れば全部の値を送る（基本が違えば部屋の基本も替わる）
+      if (!online || !onlineHost()) return;
+      if (!(await timed(r.base, r.edits))) return showRulesNotice([`取り込めませんでした：${NEED_TIME}`]);
+      online.setRules({ base: r.base, edits: r.edits });
+      $("rulesEditNote").textContent = `文字列を取り込みました（${RULES_JA[r.base]}）`;
+      if (!formOf(r.base)?.edit) $("rulesEdit").hidden = true;
+      return;
+    }
     editsOf.set(r.base, r.edits);
     $<HTMLSelectElement>("rules").value = r.base;
     ruleWant = r.base;
@@ -2449,8 +2552,12 @@ function setup(): void {
       if (e.key === "Enter" && !e.isComposing) $(go).click();
     };
   // ② のルール（ホストだけ押せる）：変えたらすぐ送る。持ち時間は設定の窓で変え、閉じた時に送る
-  $("lobbyRules").onchange = () => sendRules();
-  $("lobbyLength").onchange = () => sendRules();
+  $("lobbyRules").onchange = () => void sendRules();
+  // 長さは詳細設定の table.length と同じ 1 つの値（Q12）。知らせの窓は出さない（基本設定の窓と同じ）
+  $("lobbyLength").onchange = () => {
+    store.set("game.onForm", JSON.stringify({ rules: $<HTMLSelectElement>("lobbyRules").value, length: $<HTMLSelectElement>("lobbyLength").value }));
+    void queued(() => doOnlineEdit("table.length", $<HTMLSelectElement>("lobbyLength").value, false));
+  };
   $("lobbyStart").onclick = () => online?.start();
   $("startOk").onclick = () => pressStart();
   $("lobbyCopy").onclick = () => {
@@ -2511,6 +2618,7 @@ function setup(): void {
   // 詳細設定の窓（フィーバー三麻には入口がない：CUSTOM_RULES_PLAN §2.1）
   $("rulesOpen").onclick = () => {
     if (!ruleView) return;
+    rulesOnline = false;
     $("rulesEditNote").textContent = "";
     $("rulesEdit").hidden = false;
     paintRulesEdit();
@@ -2518,10 +2626,26 @@ function setup(): void {
   };
   $("rulesClose").onclick = () => {
     $("rulesEdit").hidden = true;
-    $("rulesOpen").focus();
+    $(rulesOnline ? "lobbyDetail" : "rulesOpen").focus();
+  };
+  // 友人戦の部屋の詳細設定（ホストは変える、ほかの人は見るだけ）
+  $("lobbyDetail").onclick = () => {
+    if (!roomNow) return;
+    rulesOnline = true;
+    $("rulesEditNote").textContent = "";
+    $("rulesEdit").hidden = false;
+    paintRulesEdit();
+    $("rulesClose").focus();
   };
   $("rulesReset").onclick = () =>
     void queued(async () => {
+      if (rulesOnline) {
+        // 友人戦：基本の値に戻しても、持ち時間は今のまま（友人戦では持ち時間が要る）
+        if (!online || !roomNow || !onlineHost()) return;
+        online.setRules(await carried(roomNow.rules.base, roomNow.rules_full.time as unknown as TimeSetting));
+        $("rulesEditNote").textContent = "基本の値に戻しました（持ち時間はそのまま）";
+        return;
+      }
       editsOf.delete(gameRules());
       $("rulesEditNote").textContent = "基本の値に戻しました";
       await refreshRules();

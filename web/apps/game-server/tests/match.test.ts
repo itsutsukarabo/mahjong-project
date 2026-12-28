@@ -19,7 +19,7 @@ describe("a game over the connections", () => {
       start();
       await Promise.all(ps.map((p) => p.ended));
       for (const p of ps) {
-        expect(p.of("started")).toEqual([{ type: "started", seat: p.seat, rules: "tenhou-sanma", length: "single", time: TIME }]);
+        expect(p.of("started")).toEqual([{ type: "started", seat: p.seat, rules: { base: "tenhou-sanma", edits: { "table.length": "single", "time.enabled": true, "time.per_action": 10, "time.reserve": 20 } } }]);
         const during = p.got.slice(0, p.got.findIndex((m) => m.type === "update" && m.over) + 1);
         const text = JSON.stringify(during);
         for (const bad of ['"pile"', "wall_salt", "game_seed", "pacing", "afterDiscard"]) expect(text).not.toContain(bad);
@@ -106,11 +106,17 @@ describe("the seats are drawn by the server at the start", () => {
     }
   });
   it("a refused start puts the seats back, and drawLots gives every order", () => {
-    const { ps, start } = table([H, H, AI], { lots: () => [1, 2, 0], time: { enabled: true, per_action: 0, reserve: 0 } });
+    const { hub, ps, room: code, start } = table([H, H, AI], { lots: () => [1, 2, 0] });
+    // 確かめを通らないルール（set_rules では断る形）を、部屋に直に入れて、エンジンに始めるのを断らせる
+    const room = hub.rooms.rejoin(code, ps[0]!.memberKey)!.room;
+    room.rules = { base: "tenhou-sanma", edits: { "time.enabled": true, "time.per_action": 0, "time.reserve": 0 } };
     start();
     start();
     // 2 回目も「主だけ」ではなく同じ理由で断られる＝主の席が戻っている
-    expect(ps[0]!.of("rejected").map((m) => m.message.includes("cannot both be 0"))).toEqual([true, true]);
+    const why = ps[0]!.of("rejected").map((m) => m.message);
+    expect(why).toHaveLength(2);
+    expect(why[1]).toBe(why[0]);
+    expect(why[0]).toMatch(/per_action|reserve/);
     expect(new Set(Array.from({ length: 500 }, () => drawLots(3).join(""))).size).toBe(6);
   });
 });
@@ -327,7 +333,7 @@ describe("a connection that goes, and comes back (GAME_PROTOCOL 5.6)", () => {
     const b2 = new Player(hub);
     b2.key = b.key;
     b2.rejoinAs(b);
-    expect(b2.of("resumed")).toEqual([{ type: "resumed", room, seat: 1, rules: "tenhou-sanma", length: "hanchan", time: QUICK, over: false }]);
+    expect(b2.of("resumed")).toEqual([{ type: "resumed", room, seat: 1, rules: { base: "tenhou-sanma", edits: { "time.enabled": true, "time.per_action": 0.3 } }, over: false }]);
     b2.seat = 1;
     const first = b2.of("update")[0] as Update;
     expect([first.from, first.choices, first.decision]).toEqual([0, null, null]);

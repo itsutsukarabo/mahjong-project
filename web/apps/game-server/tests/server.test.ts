@@ -169,7 +169,7 @@ it("a waiting room is still there after the server is stopped and started again 
   const entered = (await a.wait((m) => m.type === "entered", "entered")) as { room: string; member_key: string };
   a.send({ type: "set_rules", member_key: entered.member_key, rules: "tenhou-sanma", length: "hanchan", time: { enabled: true, per_action: 4, reserve: 25 } });
   a.send({ type: "sit", member_key: entered.member_key, seat: 2 });
-  await a.wait((m) => m.type === "room" && m.length === "hanchan" && (m.seats as { member: number | null }[])[2]!.member === 0, "the room as set");
+  await a.wait((m) => m.type === "room" && (m.rules_full as { table: { length: string } }).table.length === "hanchan" && (m.seats as { member: number | null }[])[2]!.member === 0, "the room as set");
   const status = JSON.parse((await get("/status", {}, t1.port)).body) as { rooms: { rooms: number } };
   expect(status.rooms).toMatchObject({ rooms: 1, failed: 0 });
   await t1.stop();
@@ -181,7 +181,7 @@ it("a waiting room is still there after the server is stopped and started again 
   await b.wait((m) => m.type === "entered", "entered again");
   await b.wait((m) => m.type === "seated" && m.seat === 2, "seated again");
   const room = await b.wait((m) => m.type === "room", "the room");
-  expect(room).toMatchObject({ code: entered.room, host: 0, rules: "tenhou-sanma", length: "hanchan", time: { enabled: true, per_action: 4, reserve: 25 }, state: "waiting", games: [] });
+  expect(room).toMatchObject({ code: entered.room, host: 0, rules: { base: "tenhou-sanma", edits: { "time.enabled": true, "time.per_action": 4, "time.reserve": 25 } }, rules_full: { table: { length: "hanchan" }, time: { enabled: true, per_action: 4, reserve: 25 } }, state: "waiting", games: [] });
   // 違う鍵では戻れない（部屋がない・鍵が違うは言い分けない）
   const c = await client(t2.port);
   c.send({ type: "rejoin", room: entered.room, member_key: "x".repeat(43) });

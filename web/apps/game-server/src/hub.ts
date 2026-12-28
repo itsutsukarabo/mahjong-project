@@ -7,13 +7,14 @@
 // - 送るのは、その人から見てよいものだけ。部屋の様子は名前・人か AI か・つながっているかだけ（鍵・プレイヤーの番号は出さない）。
 //   局の行は match.ts が、guard.ts の確かめを通ったものだけを、その席の受け口にだけ渡す。座っていない人には局の行を送らない
 import { createHash, randomInt, timingSafeEqual } from "node:crypto";
-import { AGAIN_SECONDS, ONLINE_PROTOCOL, type OnlineMessage, ROOM_GAMES_MAX, type StatsRow, type StatsTab } from "@mj/engine/online";
+import { AGAIN_SECONDS, ONLINE_PROTOCOL, type OnlineMessage, ROOM_GAMES_MAX, type StatsRow, type StatsTab, type RoomRules } from "@mj/engine/online";
 import { type Clock, realClock } from "@mj/engine/pacing";
-import { noSuchForm } from "./engine.ts";
+import type { GameLength } from "@mj/engine/game-protocol";
+import { detailOf, fullOf } from "./engine.ts";
 import { Match, type MatchOptions } from "./match.ts";
 import { Budget, type ClientMessage, parseClient } from "./messages.ts";
 import type { RoomStore, StatLine, StoredGame } from "./room-store.ts";
-import { type Member, type Room, type Rooms, seatsOf } from "./rooms.ts";
+import { derive, type Member, type Room, type Rooms, seatsOf } from "./rooms.ts";
 import { keyHash, keyMatches, newSeatKey } from "./secrets.ts";
 
 export type ServerMessage = OnlineMessage;
@@ -48,7 +49,7 @@ export const START_QUIET_SECONDS = 2;
 
 const times = (m: { decision: number; screen_ms?: number; mode_ms?: number; by?: "human" | "auto" }) => ({ decision: m.decision, screen_ms: m.screen_ms, mode_ms: m.mode_ms, by: m.by });
 /** 部屋の対局の形（席の人に知らせるもの） */
-const form = (r: Room) => ({ rules: r.rules, length: r.length, time: r.time });
+const form = (r: Room) => ({ rules: r.rules });
 const sha = (s: string) => createHash("sha256").update(s, "utf8").digest();
 
 /** 席のくじ（Fisher–Yates、node:crypto の乱数） */
@@ -386,18 +387,25 @@ export class Hub {
         break;
       case "set_rules": {
         if (!host) return "only the host does this";
-        const no = noSuchForm(m.rules, m.length);
-        if (no) return no;
+        const rules = rulesOf(m);
+        if (typeof rules === "string") return rules;
+        // 確かめるだけで直さない（つられて変わる項目はホストの画面が直した：GAME_PROTOCOL 第29版）。持ち時間なしも断る
+        const ok = derive(rules);
+        if (typeof ok === "string") return ok;
         // 席の数はルールの人数（三麻 3・四麻 4）。なくなった席に座っていた人は席を立つ（席の鍵は使えない）
-        const gone = this.rooms.setForm(room, { rules: m.rules, length: m.length, time: m.time });
+        const gone = this.rooms.setForm(room, { rules });
         for (const x of this.byRoom.get(room) ?? []) if (x.member && gone.includes(x.member.id)) x.unseat();
-        // そのルールで使えないモデルの席は RuleBot に戻し、ホストに知らせる（Q5）
+        // そのルールで使えなくなった AI の席は空き席にし、全員に知らせる（GAME_RULES_EDIT §3、Q9・Q10。RuleBot の席はそのまま）
         const models = this.opts.match.models;
-        const reset: number[] = [];
+        const cleared: { seat: number; model: string; problems: string[] }[] = [];
         room.seats.forEach((s, i) => {
-          if (s.kind === "ai" && s.model !== null && (!models || models.refusal(s.model, m.rules, m.length))) (reset.push(i), (s.model = null));
+          if (s.kind !== "ai" || s.model === null) return;
+          const problems = models ? models.problems(s.model, rules) : ["no such model on the server"];
+          if (!problems.length) return;
+          cleared.push({ seat: i, model: s.model, problems });
+          this.rooms.setSeat(room, i, { kind: "open" });
         });
-        if (reset.length) after = () => c.send({ type: "notice", message: "model_reset", seats: reset });
+        if (cleared.length) after = () => this.sendRoom(room, { type: "seat_cleared", seats: cleared });
         break;
       }
       case "set_seat": {
@@ -406,7 +414,7 @@ export class Hub {
         if (m.spec.kind === "ai" && m.spec.model !== null) {
           // 使えないモデルは、黙って RuleBot にせず断る
           const { models } = this.opts.match;
-          const why = models ? models.refusal(m.spec.model, room.rules, room.length) : "no such model on the server";
+          const why = models ? models.refusal(m.spec.model, room.rules) : "no such model on the server";
           if (why) return why;
         }
         const was = room.seats[m.seat];
@@ -510,7 +518,7 @@ export class Hub {
     const r = match.result;
     if (!r) return;
     const list = this.games.get(room) ?? [];
-    list.push({ game_id: r.game_id, rules: r.rules, length: r.length, ended_at: r.ended_at, end: r.end });
+    list.push({ game_id: r.game_id, rules: r.rules, ended_at: r.ended_at, end: r.end });
     this.games.set(room, list.slice(-(this.opts.roomGames ?? ROOM_GAMES_MAX)));
     const line = r.end === "finished" && r.log !== null ? statLineOf(room, r, r.log) : null;
     if (!line) return;
@@ -538,8 +546,10 @@ export class Hub {
   statsOf(room: Room): StatsTab[] {
     const tabs = new Map<string, StatsTab & { sums: Map<number, { score: number; rank: number }> }>();
     for (const line of this.stats.get(room) ?? []) {
-      const k = `${line.rules}:${line.length}`;
-      const tab = tabs.get(k) ?? { rules: line.rules, length: line.length, rows: [] as StatsRow[], sums: new Map() };
+      // タブは基本の名前 × 長さのまま（ルールの値の指紋の鍵は S1-h）
+      const length = lengthOf(line.rules);
+      const k = `${line.rules.base}:${length}`;
+      const tab = tabs.get(k) ?? { rules: line.rules.base, length, rows: [] as StatsRow[], sums: new Map() };
       tabs.set(k, tab);
       for (const s of line.seats) {
         let row = tab.rows.find((x) => x.member === s.member);
@@ -640,6 +650,11 @@ export class Hub {
   }
 
   /** 部屋の全員に部屋の様子（メンバー・席・ルール・代わりの打ち手か）。代わりの打ち手かは、見る人ごとに見せてよい範囲で */
+  /** 部屋の全員に送る */
+  sendRoom(room: Room, m: OnlineMessage): void {
+    for (const c of this.byRoom.get(room) ?? []) c.send(m);
+  }
+
   broadcastRoom(room: Room): void {
     const pub = this.rooms.publicRoom(room);
     const match = this.inMatch(room) ? this.matches.get(room) : undefined;
@@ -655,6 +670,8 @@ export class Hub {
         seats: pub.seats.map((s) => ({ ...s, standin: match?.standingIn(s.seat, c.seat) ?? false })),
         state: room.state,
         ...form(room),
+        rules_full: room.full,
+        models: this.opts.match.models?.fits(room.rules) ?? [],
         games,
       });
     // 部屋の様子をファイルに（中身が前と同じなら書かない：つながった・切れただけの時）
@@ -666,7 +683,7 @@ export class Hub {
 const round = (x: number) => Math.round(x * 100) / 100;
 
 /** 最後まで終わった対局の成績の行（人の席だけ）。牌譜の game_end の点と着順、game_start の standins（代わりの打ち手が打った席）から */
-export function statLineOf(room: Room, r: { game_id: string; rules: Room["rules"]; length: Room["length"]; ended_at: string }, log: string): StatLine | null {
+export function statLineOf(room: Room, r: { game_id: string; rules: Room["rules"]; ended_at: string }, log: string): StatLine | null {
   let end: { scores?: number[]; ranks?: number[] } | undefined;
   const away = new Set<number>();
   for (const text of log.split("\n")) {
@@ -677,5 +694,21 @@ export function statLineOf(room: Room, r: { game_id: string; rules: Room["rules"
   }
   if (!end?.scores || !end.ranks) return null;
   const seats = room.seats.flatMap((s, seat) => (s.kind === "human" && s.member !== null ? [{ seat, member: s.member, name: s.name ?? room.members[s.member]!.name, score: end!.scores![seat]!, rank: end!.ranks![seat]!, standin: away.has(seat) }] : []));
-  return { game_id: r.game_id, rules: r.rules, length: r.length, ended_at: r.ended_at, seats };
+  return { game_id: r.game_id, rules: r.rules, ended_at: r.ended_at, seats };
+}
+
+/** set_rules のルール（第24版の {base, edits}。移る間の古い形〔名前・length・time〕は {base, edits} に直す。両方あって値が違えば断る） */
+export function rulesOf(m: Extract<ClientMessage, { type: "set_rules" }>): RoomRules | string {
+  if (typeof m.rules === "string") return detailOf(m.rules, m.length ?? "single", m.time);
+  const d = derive(m.rules);
+  if (typeof d === "string") return d;
+  if (m.length !== undefined && m.length !== d.length) return `length ${m.length} differs from table.length ${d.length} of the rules`;
+  if (m.time !== undefined && (m.time.per_action !== d.time.per_action || m.time.reserve !== d.time.reserve)) return "time differs from time.* of the rules";
+  return m.rules;
+}
+
+/** 終わった対局のルールの長さ（table.length。成績のタブ） */
+export function lengthOf(rules: RoomRules): GameLength {
+  const f = fullOf(rules);
+  return typeof f === "string" ? "single" : (f.table!.length as GameLength);
 }

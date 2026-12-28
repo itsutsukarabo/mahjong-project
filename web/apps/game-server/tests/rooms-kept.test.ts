@@ -24,6 +24,9 @@ afterEach(() => rmSync(top, { recursive: true, force: true }));
 
 const MATCH: HubOptions["match"] = { engineGit: "test", pacing: NO_PACING, seed: "0x5", log: (l) => said.push(l) };
 const FORM = { rules: "tenhou-sanma", length: "single", time: { ...TIME, per_action: 7 } } as const;
+/** FORM（古い形の set_rules）を直した {base, edits} */
+const FORM_RULES = { base: "tenhou-sanma", edits: { "table.length": "single", "time.enabled": true, "time.per_action": 7, "time.reserve": 20 } };
+const SANMA1 = { base: "tenhou-sanma" as const, edits: { "table.length": "single" } };
 
 /** 起動 1 回分：同じフォルダの部屋と記録を読む Hub */
 function boot() {
@@ -81,7 +84,7 @@ describe("rooms kept in files: back after a restart", () => {
     expect(a2.of("rejected").at(-1)!.message).toBe("not your seat");
     const roomB = b2.of("room").at(-1)!;
     expect(roomB).toEqual({ ...roomA, members: roomA.members.map((m) => ({ ...m, connected: true })), seats: roomA.seats.map((s) => ({ ...s, connected: true })) });
-    expect([roomB.host, roomB.rules, roomB.length, roomB.time, roomB.state]).toEqual([b.member, FORM.rules, FORM.length, FORM.time, "waiting"]);
+    expect([roomB.host, roomB.rules, roomB.state]).toEqual([b.member, FORM_RULES, "waiting"]);
     // 成績も同じ。人の席だけ（AI の席は入らない）。点と着順は牌譜の game_end のまま
     b2.lobby({ type: "stats" });
     const statsB = b2.of("stats").at(-1)!.tabs;
@@ -148,13 +151,13 @@ describe("the stats: tabs by rules and length, rows by member", () => {
     const friend = rooms.enter(room.code, "友人", "b".repeat(32));
     if (!friend.ok) throw new Error(friend.reason);
     const at = "2026-12-20T00:00:00.000Z";
-    const line = (rules: StatLine["rules"], seats: [number, number, number, boolean][]): StatLine => ({ game_id: `online-20261220000000-${Math.random().toString(16).slice(2, 10).padEnd(8, "0")}`, rules, length: "single", ended_at: at, seats: seats.map(([member, score, rank, standin], seat) => ({ seat, member, name: ["昔の主", "友人"][member]!, score, rank, standin })) });
+    const line = (rules: StatLine["rules"], seats: [number, number, number, boolean][]): StatLine => ({ game_id: `online-20261220000000-${Math.random().toString(16).slice(2, 10).padEnd(8, "0")}`, rules, ended_at: at, seats: seats.map(([member, score, rank, standin], seat) => ({ seat, member, name: ["昔の主", "友人"][member]!, score, rank, standin })) });
     const store = new RoomStore(join(top, "rooms"), { pages: null, log: (l) => said.push(l) });
     store.save(room, []);
     for (const l of [
-      line("tenhou-sanma", [[0, 40, 1, false], [1, -20, 3, true]]),
-      line("tenhou-sanma", [[1, 30, 1, false], [0, -10, 2, false]]),
-      line("fever-sanma", [[1, 5, 2, false]]),
+      line(SANMA1, [[0, 40, 1, false], [1, -20, 3, true]]),
+      line(SANMA1, [[1, 30, 1, false], [0, -10, 2, false]]),
+      line({ base: "fever-sanma", edits: {} }, [[1, 5, 2, false]]),
     ])
       store.addStats(room, l);
     await store.idle();

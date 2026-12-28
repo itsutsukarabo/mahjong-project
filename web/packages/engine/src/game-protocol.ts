@@ -136,23 +136,8 @@ export interface RulesShape {
   kita: boolean;
 }
 
-/**
- * 友人戦のサーバーが受ける対局の形（ルール × 長さ。GAME_PROTOCOL §2）。第29版で出し方の表（rules_edit_basic）に替えた。
- * 1 人の対局の画面はもう使わない。友人戦（S1-f）で替えるまでサーバーと友人戦の窓が使う。並びは画面の選択肢の順。エンジンが選べても、ここにない形は出さない・受けない：
- * フィーバー三麻は 1 局戦だけ（`rules/fever-sanma.toml`）、天鳳四麻は半荘だけ（オーナー 2026-12-26、YONMA_PLAN）
- */
-export const GAME_FORMS: readonly { rules: GameRules; length: GameLength }[] = [
-  { rules: "tenhou-sanma", length: "single" },
-  { rules: "tenhou-sanma", length: "hanchan" },
-  { rules: "fever-sanma", length: "single" },
-  { rules: "tenhou-yonma", length: "hanchan" },
-];
-/** 対戦で出すルール（GAME_FORMS の順） */
-export const GAME_RULES: readonly GameRules[] = [...new Set(GAME_FORMS.map((f) => f.rules))];
-/** そのルールで出す長さ（GAME_FORMS の順） */
-export const lengthsOf = (rules: GameRules): GameLength[] => GAME_FORMS.filter((f) => f.rules === rules).map((f) => f.length);
-/** 対戦で出す形か */
-export const isGameForm = (rules: unknown, length: unknown): boolean => GAME_FORMS.some((f) => f.rules === rules && f.length === length);
+/** 対戦の基本の名前（出し方の表 rules/edit/table.toml の order と同じ順。合うことは game-server の tests/rules.test.ts が見る） */
+export const GAME_RULES: readonly GameRules[] = ["tenhou-sanma", "fever-sanma", "tenhou-yonma"];
 
 /** 相手の打ち手（GAME_PROTOCOL §6）：RuleBot か、学習したモデル（ONNX。model は public/models/ のフォルダ名 = index.json の id） */
 export type OpponentSpec = { kind: "rulebot" } | { kind: "onnx"; model: string; selection: "greedy" | "sample" };

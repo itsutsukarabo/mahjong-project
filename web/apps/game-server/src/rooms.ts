@@ -4,28 +4,47 @@
 // - どのメンバー・どの席の人かは、いつも鍵だけで決める（画面が言う番号は信じない）
 // - プレイヤーの番号（ブラウザに覚えた乱数）はハッシュだけを持ち、だれにも送らない（成績の見分けにだけ使う：GAME_PROTOCOL §5.9）
 // 時計は外から渡す（偽の時計で試す）。局を進めるのはここではない（match.ts）
-import type { GameRules } from "@mj/engine/game-protocol";
-import { shapeOf } from "./engine.ts";
+import type { GameLength, TimeSetting } from "@mj/engine/game-protocol";
+import type { RoomRules } from "@mj/engine/online";
+import { onlineFull, type RulesFull, shapeOf } from "./engine.ts";
 import { keyHash, keyMatches, newInviteCode, newSeatKey, normalizeInvite } from "./secrets.ts";
 
-export type Length = "single" | "hanchan";
+export type Length = GameLength;
+export type { TimeSetting };
 export type SeatSpec = { kind: "human" } | { kind: "ai"; model: string | null };
 /** ホストが席に置くもの：AI（model が null なら RuleBot）か、空き（人を席から外す・AI を退かす） */
 export type SeatSet = { kind: "ai"; model: string | null } | { kind: "open" };
-/** 持ち時間（秒、0.1 刻み。範囲はエンジンが確かめる。オンラインの対局には必ずある） */
-export interface TimeSetting {
-  enabled: boolean;
-  per_action: number;
-  reserve: number;
-}
+/** 部屋のルール（第24版：{base, edits}。ホストが 1 項目ずつ直して全部の値を送り、サーバーは確かめるだけ） */
 export interface RoomForm {
-  rules: GameRules;
+  rules: RoomRules;
+}
+/** 部屋のルールから決まる値（rules を変えた時に作り直す。ファイルには残さない） */
+export interface RoomDerived {
+  /** ルールの全部の値（エンジンの rules_full） */
+  full: RulesFull;
+  /** table.length */
   length: Length;
+  /** time.*（友人戦では必ずある） */
   time: TimeSetting;
 }
 
-/** 作った時の対局の形（② でホストが変える）と、オンラインの持ち時間の既定（GAME_UI §10.2.14） */
-export const DEFAULT_FORM: RoomForm = { rules: "tenhou-sanma", length: "single", time: { enabled: true, per_action: 3, reserve: 20 } };
+/** 作った時のルール（② でホストが変える）：天鳳三麻の 1 局戦に、オンラインの持ち時間の既定 1 手 3.0 秒 ＋ 予備 20.0 秒（GAME_UI §10.2.14、オーナー 2026-12-29 の案 A） */
+export const DEFAULT_FORM: RoomForm = {
+  rules: { base: "tenhou-sanma", edits: { "table.length": "single", "time.enabled": true, "time.per_action": 3, "time.reserve": 20 } },
+};
+
+/** ルールから決まる値。通らないルール（持ち時間なしも）は理由 */
+export function derive(rules: RoomRules): RoomDerived | string {
+  const full = onlineFull(rules);
+  if (typeof full === "string") return full;
+  const t = full.time!;
+  return { full, length: full.table!.length as Length, time: { enabled: true, per_action: t.per_action as number, reserve: t.reserve as number } };
+}
+const derived = (rules: RoomRules): RoomDerived => {
+  const d = derive(rules);
+  if (typeof d === "string") throw new Error(`the rules of the room do not pass: ${d}`);
+  return d;
+};
 
 export interface Member {
   /** 部屋の中の番号（0 から。ほかの人に見せる見分け） */
@@ -54,7 +73,7 @@ interface AiSeat {
 }
 export type Seat = HumanSeat | AiSeat;
 
-export interface Room extends RoomForm {
+export interface Room extends RoomForm, RoomDerived {
   code: string;
   seats: Seat[];
   members: Member[];
@@ -71,7 +90,7 @@ export type Result<T> = { ok: true; value: T } | { ok: false; reason: Refusal };
 
 export const NAME_MAX = 16;
 /** その対局の形の席の数（ルールの人数：エンジンの rules_shape。天鳳三麻・フィーバー三麻は 3、天鳳四麻は 4） */
-export const seatsOf = (form: Pick<RoomForm, "rules" | "length">): number => shapeOf(form.rules, form.length).num_players;
+export const seatsOf = (form: RoomForm): number => shapeOf(form.rules).num_players;
 /** 部屋の寿命の既定（最後の入室から 24 時間。GAME_FRIEND_FLOW §1.1） */
 export const ROOM_LIFE_MS = 24 * 60 * 60_000;
 
@@ -116,7 +135,7 @@ export class Rooms {
     let code = newInviteCode();
     while (this.rooms.has(code)) code = newInviteCode();
     const now = this.clock();
-    const room: Room = { code, ...structuredClone(DEFAULT_FORM), seats: Array.from({ length: seatsOf(DEFAULT_FORM) }, openSeat), members: [], host: 0, state: "waiting", createdAt: now, touchedAt: now };
+    const room: Room = { code, ...structuredClone(DEFAULT_FORM), ...derived(DEFAULT_FORM.rules), seats: Array.from({ length: seatsOf(DEFAULT_FORM) }, openSeat), members: [], host: 0, state: "waiting", createdAt: now, touchedAt: now };
     this.rooms.set(code, room);
     const { member, memberKey } = this.addMember(room, n, player);
     room.host = member.id;
@@ -178,11 +197,11 @@ export class Rooms {
   }
 
   /**
-   * ホストが対局の形を変える（②-3）。席の数はその形のルールの人数：増えれば後ろに空き席を足し、減れば後ろの席をなくす。
+   * ホストがルールを変える（②-3。確かめた後：derive が通ること）。席の数はそのルールの人数：増えれば後ろに空き席を足し、減れば後ろの席をなくす。
    * なくした席に座っていた人はメンバーのまま席を立つ（席の鍵は使えなくなる）。その人のメンバーの番号を返す
    */
   setForm(room: Room, form: RoomForm): number[] {
-    [room.rules, room.length, room.time] = [form.rules, form.length, form.time];
+    Object.assign(room, { rules: structuredClone(form.rules) }, derived(form.rules));
     const n = seatsOf(form);
     const gone = room.seats.splice(n).flatMap((s) => (s.kind === "human" && s.member !== null ? [s.member] : []));
     while (room.seats.length < n) room.seats.push(openSeat());

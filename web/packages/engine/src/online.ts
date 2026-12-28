@@ -1,11 +1,13 @@
 // オンライン対戦の、画面の側の受け口（GAME_PROTOCOL §5.6）。1 人の対局の GameClient（Worker）に当たるもので、サーバー（web/apps/game-server）と
 // WebSocket で話す。席の鍵はここが覚えて付けるので、画面は席の番号も鍵も送らない。待ちの範囲を送る口はない（サーバーが決める）
-import type { GameLength, GameMessage, GameRules, TimeSetting } from "./game-protocol";
+import type { GameLength, GameMessage, GameRules, RulesDetail } from "./game-protocol";
 import type { ReplyMeta } from "./game";
 import type { WinAt } from "./win-wait";
 
-/** やり取りの版（GAME_PROTOCOL の版）。サーバーと違えば始めない（第19版：友人戦の流れ、第20版：結果の窓 F2、第22版：終わりの画面 F3、第23版：通算成績 F4。§5.9） */
-export const ONLINE_PROTOCOL = 23;
+/** やり取りの版（GAME_PROTOCOL の版）。サーバーと違えば始めない（第19版：友人戦の流れ、第20版：結果の窓 F2、第22版：終わりの画面 F3、第23版：通算成績 F4、第24版：ルールの詳細設定 S1-f。§5.9） */
+export const ONLINE_PROTOCOL = 24;
+/** 友人戦では持ち時間が要る（オーナーの決め 2026-12-29、案 A）：持ち時間なしのルールを、画面もサーバーも断る言葉 */
+export const NEED_TIME = "友人戦では持ち時間が要ります";
 
 /** ホストが席に置くもの（②-4）：AI（model が null なら RuleBot）か、空き（人を席から外す・AI を退かす） */
 export type SeatSet = { kind: "ai"; model: string | null } | { kind: "open" };
@@ -29,26 +31,28 @@ export interface PublicMember {
   connected: boolean;
 }
 
-/** 部屋の対局の形（② でホストが決める。「開始」の時に決まる） */
+/** 部屋のルール（② でホストが決める。「開始」の時に決まる。第24版：基本の名前と、プリセットと違う値。長さ・持ち時間もルールの値で、持ち時間はいつもある） */
 export interface RoomForm {
-  rules: GameRules;
-  length: GameLength;
-  /** 持ち時間（いつもある） */
-  time: TimeSetting;
+  rules: RoomRules;
 }
+/** 友人戦のルール（edits はいつもある。空ならプリセットのまま） */
+export type RoomRules = Required<RulesDetail>;
 
-/** サーバーで選べる学習したモデルと、使える対局の形（GAME_UI §10.2.19。置き場所は入れない） */
+/** サーバーで選べる学習したモデル（GAME_UI §10.2.19。置き場所は入れない。使えるかは部屋のルールで決まる：RoomView.models） */
 export interface ServerModel {
   /** `s3@u560` の形（牌譜に残る名前と同じ） */
   id: string;
-  forms: { rules: GameRules; length: GameLength }[];
+}
+/** 部屋のルールで、そのモデルが使えるか（problems が空なら使える。中身はエンジンの確かめの言葉：キーの名前など） */
+export interface ModelFit {
+  id: string;
+  problems: string[];
 }
 
 /** この部屋で打った対局（② の一覧。新しいものが後ろ。部屋が残る間、1 部屋 ROOM_GAMES_MAX 局まで） */
 export interface RoomGame {
   game_id: string;
-  rules: GameRules;
-  length: GameLength;
+  rules: RoomRules;
   /** 終わった時刻（ISO 8601） */
   ended_at: string;
   /** finished は最後まで。ほかは途中で止まった（全員が切れた・サーバーを止めた・続けられなかった） */
@@ -93,6 +97,10 @@ export interface RoomView extends RoomForm {
   seats: PublicSeat[];
   state: "waiting" | "playing";
   games: RoomGame[];
+  /** ルールの全部の値（エンジンの rules_full：ルールの TOML と同じ入れ子。見るだけの人の窓・持ち時間の字に使う） */
+  rules_full: Record<string, Record<string, unknown>>;
+  /** サーバーのモデルが、このルールで使えるか（hello の models と同じ順） */
+  models: ModelFit[];
 }
 
 /** サーバー → 画面 */
@@ -103,8 +111,8 @@ export type OnlineMessage =
   /** 席に座った（入室の鍵で戻った時、座っていればもう 1 度） */
   | { type: "seated"; seat: number; seat_key: string }
   | RoomView
-  /** ホストだけへの知らせ（ルールを変えて、使えないモデルの席を RuleBot に戻した：Q5） */
-  | { type: "notice"; message: string; seats: number[] }
+  /** ルールが変わって使えなくなった AI の席を空けた（全員に。GAME_RULES_EDIT §3、Q9・Q10。problems はエンジンの確かめの言葉） */
+  | { type: "seat_cleared"; seats: { seat: number; model: string; problems: string[] }[] }
   /** ③-1 開始の知らせの窓：くじの後の席。ok が false なら OK のない 2 秒の窓（2 回目） */
   | { type: "start_check"; seats: { seat: number; member: number | null; name: string | null; kind: "human" | "ai" }[]; ok: boolean }
   /** ③-1 の残りの秒（サーバーが数える。画面は 0 が届いたら自分から start_ok を送る） */
@@ -251,9 +259,9 @@ export class OnlineClient {
   stand(): void {
     this.asMember({ type: "stand" });
   }
-  /** ホストだけ：ルール・対局の形・持ち時間（②-3） */
-  setRules(f: RoomForm): void {
-    this.asMember({ type: "set_rules", ...f });
+  /** ホストだけ：ルール（②-3。長さ・持ち時間もルールの値。全部の値を送り、サーバーは確かめるだけ：第24版） */
+  setRules(rules: RoomRules): void {
+    this.asMember({ type: "set_rules", rules });
   }
   /** ホストだけ：席に AI を置く・席を空ける（②-4） */
   setSeat(seat: number, spec: SeatSet): void {

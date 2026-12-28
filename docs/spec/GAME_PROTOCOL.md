@@ -197,12 +197,12 @@
   - 待ちの決まりは天鳳三麻と同じ。**自動の和了（フィーバーの人のツモ・ロン）とツモ切りだけの席の打牌は、だれの判断も待たずに、どの席にも同じ時刻に届く**。打牌の後の待ちは、次が和了でもツモでも同じ抽選
   - 宣言牌にロンできる人が考えている間は、ほかの人には何も届かない。答えた後も、だれが聞かれたかが分かる欄はない。**フィーバーになる立直の宣言には鳴きを聞かない**（kyoku.rs、Q-A27 の B）
 - **学習した AI の席**（第17版。GAME_UI §10.2.19）
-  - サーバーの `hello` に `models: [{id, forms: [{rules, length}]}]`：選べるモデルと、使える対局の形。`id` は `s3@u560` の形で、牌譜に残る名前と同じ。モデルを置いていないサーバーでは `[]`。ファイルの置き場所は入れない
+  - サーバーの `hello` に `models: [{id, forms: [{rules, length}]}]`（第29版の友人戦〔第24版〕からは `[{id}]` だけ。使えるかは `room.models`）：選べるモデルと、使える対局の形。`id` は `s3@u560` の形で、牌譜に残る名前と同じ。モデルを置いていないサーバーでは `[]`。ファイルの置き場所は入れない
   - `create` の `seats` の AI の席は `{kind: "ai", model}`。`model` はその `id`。`null` か省略なら RuleBot。使えない `id` は `rejected` で断り、部屋は残らない（黙って RuleBot にしない）：`no such model on the server`（知らない）・`this model does not play this game`（ルールか対局の形が違う）・`the models stopped working on the server`（推論のスレッドが終わった後）
   - 席の一覧 `seats` の AI の席の `name` はモデルの `id`、RuleBot なら `null`
   - 打ち手はいつも確率の一番高い手。推論に失敗したら対局を止め、全員に `error`（`the game cannot go on`、`fatal`、`cause: "model"`）。1 人の対局の `error` と違い、`model` の欄は付けない。代わりの打ち手（RuleBot）が入るのは人の席だけで、AI の席には入れない
   - 第16版までの画面は、`hello` の版が違うので断られる（読み直せば新しい画面になる）
-- **持ち時間は必ずある**：`create` の `time` は要る欄で、`enabled: true` だけを受ける（なし・省略は断る）
+- **持ち時間は必ずある**：`create` の `time` は要る欄で、`enabled: true` だけを受ける（なし・省略は断る）。第29版（友人戦の第24版）からは持ち時間もルールの値（`time.*`）で、持ち時間なしのルール（`time.enabled = false`）は `set_rules` で断る（`rejected {message: "友人戦では持ち時間が要ります"}`。画面も送る前に同じ言葉で断る。ルールの文字列の取り込みも同じ）。オーナーの決め 2026-12-29（案 A）：時間切れ 3 回で代わりの打ち手が打つ仕組み（§5.9）が持ち時間を前提にするため。1 人の対局は今までどおり「なし」も選べる
 
 ### 5.7 フィーバー三麻の卓の状態の欄（第13版、2026-12-16。GAME_UI §10.1.6・§10.1.9）
 `config.rules` が `fever-sanma` の対局の `update.states` には、`TableView`（`crates/mj-log/src/view.rs`）のフィーバーの欄がそのまま載る。mj-wasm は足しも直しもしない（同じ値を 2 か所で作らない）。天鳳三麻の対局には 1 つも付かない。
@@ -330,6 +330,16 @@
   - **使えなくなった AI の席は空き席**（CUSTOM_RULES_PLAN §2.3）：`set_rules` でルールが変わった時（プリセットを替えた時も：Q9）、座っている AI のモデルを `model_check_rules` で確かめ、使えない席を空き席にして、`room` の後に**全員に** `seat_cleared {seats: [{seat, model, problems}]}`（`problems` はモデルの確かめの言葉：キーの名前。Q10）。RuleBot の席はそのまま。`notice model_reset` はなくした
   - **部屋のファイル**（第23版、`MJ_GS_ROOMS`）：新しく書くのは `{base, edits}` の形。古い形（`rules` が名前・`length`・`time`）は読む時に `{base, edits}` に直す（`length` は `table.length`、`time` は `time.*`。プリセットと同じ値は `edits` に入れない）。直せない形（`rules_full` を通らない）は今の「読まない」と同じ
   - 画面の 1 人の対局（Worker）も同じ形：`start.config.rules` を `{base, edits}` で送る（S1-d）。`check_models` も `rules` で
+  - **友人戦で作った形（S1-f、2026-12-29。やり取りの版 `ONLINE_PROTOCOL` は 24）**：
+    - 部屋を作った時のルールは、天鳳三麻の 1 局戦に持ち時間 1 手 3.0 秒 ＋ 予備 20.0 秒（`{base: "tenhou-sanma", edits: {"table.length": "single", "time.enabled": true, "time.per_action": 3, "time.reserve": 20}}`。サーバーの `DEFAULT_FORM`）。画面は作った直後に、前に選んだ基本・長さに持ち時間（URL の `time=` か既定）を重ねて送る
+    - 持ち時間なしは断る（§5.6 の持ち時間の決まり、オーナー 2026-12-29 の案 A）。ホストが基本を替える時は、今の持ち時間を新しい基本に持ち越す（天鳳の 2 つのプリセットは持ち時間なしなので）。「基本の値に戻す」も持ち時間は今のまま。フィーバー三麻は詳細設定がないので、持ち時間もプリセットの 1 手 3.0 秒 ＋ 予備 20.0 秒のまま（変えた `edits` は `fever-sanma has no detailed settings` で断る）
+    - `room.rules_full` は mj-wasm の `rules_full` の JSON のまま（ルールの TOML と同じ入れ子：`{table: {length, …}, time: {enabled, per_action, reserve}, …}`。Worker の `rules_view` の `full` と同じ形）
+    - `room.models: [{id, problems}]`：サーバーのモデルが、部屋の今のルールで使えるか（`model_check_rules`。`problems` が空なら使える。`hello.models` と同じ順）。ホストの画面は使えないモデルを席の欄で選べなくする。`hello.models` は `[{id}]` だけになった（`forms` をなくした：使えるかはルールの値で決まるので、形の一覧では書けない）
+    - `seat_cleared` は `room` の後に、部屋の全員に。画面は知らせの窓に「席 3 の AI（s3 u560）は、このルールでは使えません。席を空けました（problems）」
+    - 古い形の `set_rules {rules: 名前, length, time}` は、名前・長さ・持ち時間が全部要る（どれかがなければ `missing length`・`missing time`）。`{base, edits}` に `length`・`time` も付けた時は、ルールの値と違えば断る（`length single differs from table.length hanchan of the rules`・`time differs from time.* of the rules`）
+    - 画面 → サーバーの 1 つの中身の上限は 16384 バイト（前は 4096。`edits` を全部の項目まで送れるように。`edits` の項目は 400 まで、キーは 64 字まで。値はエンジンが確かめる）
+    - 対局の記録の `info.json` の `rules` も `{base, edits}`（`length` の欄はなくした）。`room.games` の `rules` も同じ
+    - **まだ S1-h の所**：`stats` のタブは今までどおり基本の名前 × 長さ（`tabs: [{rules: 基本の名前, length, rows}]`）。成績の行（`stats.jsonl`）は新しく書くものから `rules: {base, edits}`（`length` の欄はなくした。古い行は読む時に直す）。上の指紋の鍵は S1-h で入れる
   - 作る順（GAME_RULES_EDIT §8）：1 人の対局の分は S1-d、友人戦の分は S1-f。`web/packages/engine/src/online.ts` の `ONLINE_PROTOCOL` は、友人戦の新しい形を作る S1-f のコミットで 24 に上げる（それまでのサーバーと画面は第28版の形のまま）
 
 ## 6. 相手の打ち手

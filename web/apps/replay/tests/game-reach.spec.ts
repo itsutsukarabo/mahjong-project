@@ -7,7 +7,7 @@
 // 成績のタブ 4 つ（GAME_FORMS の全部）・覚えた部屋 20（ROOM_KEEP_MAX）・名前 16 字（NAME_MAX）を送る。
 // 友人戦の対局の終わりの窓（成績の場所つき）は、エンジンで最後まで打った四麻の半荘を、サーバーの役が 1 つの update で送って開く
 import type { Page } from "@playwright/test";
-import { fakeServer, finishedYonma } from "./fake-room";
+import { fakeServer, finishedYonma, roomRules } from "./fake-room";
 import { OPEN, SIZES, title } from "./game-windows";
 import { expect, hang, test } from "./guard";
 import { onFailure, perform } from "./game-actions";
@@ -85,7 +85,7 @@ for (const [w, h] of SIZES) {
     await page.locator("#onName").fill("あなた");
     await page.locator("#onCreate").click();
     await expect(page.locator("#lobbyStats [role=tab]")).toHaveCount(4);
-    s.ws().send(JSON.stringify({ type: "started", seat: 0, rules: "tenhou-yonma", length: "hanchan", time: null }));
+    s.ws().send(JSON.stringify({ type: "started", seat: 0, rules: roomRules("tenhou-yonma", "hanchan", { enabled: true, per_action: 5, reserve: 10 }).rules }));
     s.ws().send(JSON.stringify({ type: "update", ...finishedYonma() }));
     await expect(page.locator("#table [data-part=game-end] #endStats")).toBeVisible();
     // 対局の終わりの成績は、今の対局のルールと形のタブだけ（main.ts の paintStats の only）。行は 12 人、名前は 16 字
