@@ -6,7 +6,8 @@
 //! 関係のある組（持ち時間：1 手の時間か持ち時間を入れてから入れる。山の形：fixed_rinshan にしてからその形の項目）も回す。
 //! 確かめ：落ちない・`validate_full` と `replay_strict` を通る・同じ種で同じ牌譜。
 //! 断られた値は数えて、基本ごとに回した数の下限で見張る（表やカタログが変わって黙って減らないように）。
-//! push の検査の時間を見て 8 本に分けた（nextest が並べて回す）。牌山の種を増やす・東風戦・半荘戦は nightly（依頼）
+//! push の検査の時間を見て 8 本に分けた（nextest が並べて回す）。牌山の種を増やす・東風戦・半荘戦は nightly（依頼）で、
+//! 環境の変数 `MJ_RULES_EDIT_SEEDS`・`MJ_RULES_EDIT_LENGTHS` で増やす（[`seeds`]・[`lengths`]）
 
 use mj_bots::RuleBot;
 use mj_core::catalog::{self, Kind};
@@ -61,9 +62,45 @@ fn pairs(base: &'static str) -> Vec<Variant> {
 }
 
 fn single() -> Edits {
+    with_length("single")
+}
+
+fn with_length(length: &str) -> Edits {
     let mut e = Edits::new();
-    e.insert("table.length".into(), toml::Value::String("single".into()));
+    e.insert("table.length".into(), toml::Value::String(length.into()));
     e
+}
+
+/// nightly で増やす（オーナー 2026-12-28 の 1 の d。nightly はフィーバーの持ち物で、組は依頼）：
+/// `MJ_RULES_EDIT_SEEDS`（牌山の種の数、既定 1）と `MJ_RULES_EDIT_LENGTHS`（`single,tonpuu,hanchan` のように、既定 `single`）。
+/// 変数がない時は push の検査の形（種 1 つ・1 局戦）
+fn seeds() -> u64 {
+    std::env::var("MJ_RULES_EDIT_SEEDS")
+        .ok()
+        .map(|v| {
+            v.trim()
+                .parse::<u64>()
+                .expect("MJ_RULES_EDIT_SEEDS is a number")
+        })
+        .unwrap_or(1)
+        .max(1)
+}
+
+fn lengths() -> Vec<String> {
+    let v = std::env::var("MJ_RULES_EDIT_LENGTHS").unwrap_or_else(|_| "single".into());
+    let out: Vec<String> = v
+        .split(',')
+        .map(|x| x.trim().to_string())
+        .filter(|x| !x.is_empty())
+        .collect();
+    for l in &out {
+        assert!(
+            ["single", "tonpuu", "hanchan"].contains(&l.as_str()),
+            "MJ_RULES_EDIT_LENGTHS: {l} is not a length"
+        );
+    }
+    assert!(!out.is_empty(), "MJ_RULES_EDIT_LENGTHS is empty");
+    out
 }
 
 /// 項目 `key` に入れる値（今の値と同じものは除く）
@@ -157,7 +194,11 @@ fn variants(t: &Table) -> Vec<Variant> {
 
 /// 先の値を入れてから `v` を入れる（§2 の直しと validate を通す）
 fn edit(t: &Table, v: &Variant) -> Result<mj_wasm::rules_edit::Edited, String> {
-    let mut e = single();
+    edit_in(t, v, "single")
+}
+
+fn edit_in(t: &Table, v: &Variant, length: &str) -> Result<mj_wasm::rules_edit::Edited, String> {
+    let mut e = with_length(length);
     for (k, x) in &v.pre {
         e = t.edit(v.base, &e, k, x.clone())?.edits;
     }
@@ -195,30 +236,38 @@ fn run_shard(shard: usize) -> (usize, usize) {
     let t = Table::repo();
     let all = variants(&t);
     let (mut refused, mut played) = (0, 0);
+    let (lengths, seeds) = (lengths(), seeds());
     for (_, v) in all.iter().enumerate().filter(|(i, _)| i % SHARDS == shard) {
-        let pre: String = v.pre.iter().map(|(k, x)| format!("{k}={x},")).collect();
-        let id = format!("{}:{pre}{}={}", v.base, v.key, v.value);
-        let edited = match edit(&t, v) {
-            Ok(e) => e,
-            Err(why) => {
-                eprintln!("refused {id}: {why}");
-                refused += 1;
-                continue;
+        for length in &lengths {
+            let pre: String = v.pre.iter().map(|(k, x)| format!("{k}={x},")).collect();
+            let id = format!("{}:{length}:{pre}{}={}", v.base, v.key, v.value);
+            let edited = match edit_in(&t, v, length) {
+                Ok(e) => e,
+                Err(why) => {
+                    eprintln!("refused {id}: {why}");
+                    refused += 1;
+                    continue;
+                }
+            };
+            let got = rules_to_table(&edited.rules);
+            for (k, x) in &v.pre {
+                assert_eq!(lookup(&got, k), Some(x), "{id}: the pair is kept");
             }
-        };
-        let log = play(&edited.rules, SEED, &id);
-        validate_full(&log).unwrap_or_else(|e| panic!("{id}: validate_full: {e}"));
-        replay_strict(&log).unwrap_or_else(|e| panic!("{id}: replay_strict: {e}"));
-        assert_eq!(
-            play(&edited.rules, SEED, &id),
-            log,
-            "{id}: not deterministic"
-        );
-        let got = rules_to_table(&edited.rules);
-        for (k, x) in &v.pre {
-            assert_eq!(lookup(&got, k), Some(x), "{id}: the pair is kept");
+            for n in 0..seeds {
+                let id = format!("{id}#{n}");
+                let log = play(&edited.rules, SEED + n, &id);
+                validate_full(&log).unwrap_or_else(|e| panic!("{id}: validate_full: {e}"));
+                replay_strict(&log).unwrap_or_else(|e| panic!("{id}: replay_strict: {e}"));
+                if n == 0 {
+                    assert_eq!(
+                        play(&edited.rules, SEED, &id),
+                        log,
+                        "{id}: not deterministic"
+                    );
+                }
+                played += 1;
+            }
         }
-        played += 1;
     }
     (refused, played)
 }
