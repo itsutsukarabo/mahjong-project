@@ -230,6 +230,7 @@ PLAN §3.2・§8 のとおり、エンジンと同じ所に置いて、画面・
 - 長さの目安（未実測、［推測］）：何も変えない時 30 字ほど、10 項目変えて 150〜250 字、段 2 の牌の設定が入ると数百〜千字
 - 壊れた文字列を取り込んだ時：何も変えずに、知らせの窓に理由を 1 つ出す（「文字列の頭が違います」「読めません（途中で切れているかもしれません）」「この版のルール（tenhou-sanma-v9）はありません」「次の項目の値が正しくありません：…」〔validate の言葉〕）。PLAN §5 の CSV と同じく、1 つでも間違いがあれば何も変えない
 - 知らないキー（新しい版で足した項目を、古い画面で読んだ）：断る［案］。理由：黙って捨てると別のルールで打つことになる
+- **作った形（S1-e、2026-12-28）**：上の案のとおり。中身を作る・確かめるのは mj-wasm（`rules_edit.rs` の `string_json`・`read_string_json`、wasm の `rules_string_json`・`rules_string_read`）、包み（deflate-raw・base64url・`mjr1.`）は `web/packages/engine/src/rules-string.ts`（`CompressionStream`。ブラウザと Node の両方にあるので、友人戦のサーバーも同じものを使える）。版の名前は表の `order` の順に、基本の `preset` と同じものを探す（今は凍結の版 1 つずつ。基本のプリセットを次の版にした時は、前の版の名前も読めるようにする〔その時に決める〕）。読んだ `edits` もプリセットと同じ値は落とす。知らない欄（`v`・`base`・`edits` のほか）も断る。言葉は §5 の 4 つと「知らない項目です」「知らない欄です」「この形の文字列（版 n）は読めません」。テスト：Rust `crates/mj-wasm/tests/rules_edit_string.rs`（往復・同じ値を落とす・壊れた中身 12 通り）、vitest `web/packages/engine/tests/rules-string.test.ts`（包みの往復・頭・切れた文字列・知らない字）、Playwright `tests/game-rules-edit.spec.ts`。長さ（実測、node 24 の CompressionStream で同じ包み）：何も変えない時 65 字、10 項目変えた時 231 字（table.length・points.starting・points.returning・chips.enabled・chips.values.ippatsu・time.* の 3 つ・calls.kuitan・riichi.min_points）
 
 ## 6. 成績のタブと祝儀（PLAN §6・§7）
 

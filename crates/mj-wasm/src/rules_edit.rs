@@ -991,7 +991,69 @@ fn inactive(key: &str, t: &toml::Table) -> Option<&'static str> {
     None
 }
 
+/// ルールの文字列の中身の版（GAME_RULES_EDIT §5。`{v, base, edits}` の `v`）
+pub const STRING_VERSION: u64 = 1;
+
 impl Table {
+    /// 文字列にするルールの中身（GAME_RULES_EDIT §5）：`{v: 1, base: プリセットの凍結の版の名前, edits: プリセットと違う値だけ}`。
+    /// `base` を版の名前にするので、基本のプリセットが後で変わっても、前の文字列は同じルールのまま（PLAN §8.1）。
+    /// 圧縮と頭の字（`mjr1.`）は画面の側（ブラウザと Node の CompressionStream）
+    pub fn string_json(&self, base: &str, edits: &Edits) -> Result<serde_json::Value, String> {
+        let rules = self.rules_full(base, edits)?;
+        let b = self.base_of(base)?;
+        Ok(
+            serde_json::json!({"v": STRING_VERSION, "base": b.preset, "edits": edits_json(&self.edits_of(base, &rules)?)}),
+        )
+    }
+
+    /// 文字列の中身を読む（GAME_RULES_EDIT §5）：基本の名前と edits。1 つでも間違いがあれば `Err(理由)`（画面は何も変えずに理由を出す）。
+    /// 知らないキーは断る（黙って捨てると別のルールで打つことになる）
+    pub fn read_string_json(&self, text: &str) -> Result<(String, Edits), String> {
+        let unreadable = || "読めません（途中で切れているかもしれません）".to_string();
+        let v: serde_json::Value = serde_json::from_str(text).map_err(|_| unreadable())?;
+        let o = v.as_object().ok_or_else(unreadable)?;
+        if let Some(k) = o
+            .keys()
+            .find(|k| !matches!(k.as_str(), "v" | "base" | "edits"))
+        {
+            return Err(format!("知らない欄です：{k}"));
+        }
+        match o.get("v").and_then(serde_json::Value::as_u64) {
+            Some(STRING_VERSION) => {}
+            Some(n) => {
+                return Err(format!(
+                    "この形の文字列（版 {n}）は読めません。画面を新しくしてください"
+                ));
+            }
+            None => return Err(unreadable()),
+        }
+        let id = o
+            .get("base")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(unreadable)?;
+        // 版の名前から基本を探す（表の order の順）
+        let base = self
+            .order
+            .iter()
+            .find(|b| self.base.get(*b).is_some_and(|x| x.preset == id))
+            .ok_or_else(|| format!("この版のルール（{id}）はありません"))?
+            .clone();
+        let raw = o
+            .get("edits")
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!({}));
+        let edits = edits_from_json(&raw.to_string()).map_err(|_| unreadable())?;
+        if let Some(k) = edits.keys().find(|k| catalog::item(k).is_none()) {
+            return Err(format!("知らない項目です：{k}"));
+        }
+        let rules = self
+            .rules_full(&base, &edits)
+            .map_err(|e| format!("次の項目の値が正しくありません：{e}"))?;
+        // プリセットと同じ値は落とす（値で比べる：GAME_RULES_EDIT §5）
+        let edits = self.edits_of(&base, &rules)?;
+        Ok((base, edits))
+    }
+
     /// 詳細設定の窓の中身（GAME_RULES_EDIT §1。画面はこれだけを見て窓を作る）：
     /// `{base, title, groups: [{title, items: [{key, title, kind, value, state, inactive?}]}], edits}`
     pub fn view(&self, base: &str, edits: &Edits) -> Result<serde_json::Value, String> {

@@ -42,6 +42,10 @@
 | `nuki` | `tiles`：`"all"`（全抜き）か、人の表記の並び（`["kita:tsumogiri", "kita"]`。GAME_UI §9.1 B の選んだ牌） | まとめて抜く（§5.2）。今抜ける牌が 2 枚以上ない・選んだ牌が今抜けないときは `rejected`（`action` は `"nuki"`）で、何も変わらない。行動の表記・番号表・牌譜は 1 回 1 枚のまま（`act` の表記に全抜きはない） |
 | `log` | なし | 全情報版の牌譜をもらう（終わってからだけ。途中なら `error`） |
 | `check_models` | `manifests`：モデルの id → manifest.json の本文、`rules`（名前か `{base, edits}`。第29版。`length`〔対局の形〕は移る間だけ読み、名前の形の `rules` と組にする）、`id`（問い合わせの番号。返事の `models` に同じ `id` が付く：問い合わせが重なっても、返事を番号で突き合わせて取り違えない。第26版） | モデルがその形の対局で使えるか（§6.2）。`models` が返る |
+| `rules_basic` | `id` | 第29版（S1-d）。基本設定の窓の形（mj-wasm の `rules_edit_basic`：表の `order` の順に `{base, title, edit, basic}`）。`rules_basic {forms, id}` が返る |
+| `rules_view` | `base`・`edits`・`id` | 第29版（S1-d）。詳細設定の窓の中身（`rules_edit_view`。詳細設定のない基本は `null`）と全部の値（`rules_full`）。`rules_view {view, full, id}` が返る |
+| `rules_edit` | `base`・`edits`・`key`・`value`・`id` | 第29版（S1-d）。詳細設定の 1 つの項目を変える（`rules_edit`：つられて変わる項目を直す）。`rules_edited {result: {ok: true, edits, fixed} か {ok: false, refused}, id}` が返る |
+| `rules_string_out`・`rules_string_in` | `base`・`edits`・`id`／`text`・`id` | 第29版（S1-e、GAME_RULES_EDIT §5）。ルールの文字列を作る・読む。中身（`{v: 1, base: 凍結の版の名前, edits}`）を作り確かめるのは mj-wasm の `rules_string_json`・`rules_string_read`、包み（UTF-8 → deflate-raw → base64url、頭に `mjr1.`）は `@mj/engine/rules-string`。`rules_string {text, id}`・`rules_string_read {result: {ok: true, base, edits} か {ok: false, reason}, id}` が返る（読めなければ理由を 1 つ。何も変えない） |
 | ~~`next_kyoku`~~ | — | 第21版でなくした（局を終える窓の `win_ok` が代わり。§5.8。オンラインの卓は第20版でなくした：§5.9） |
 | `win_ok` | `kyoku_idx`・`event_idx`（`win_wait` のまま） | 第18版。和了のたびの結果の窓の「確認」（§5.8）。今の窓のものでなければ、何も返さずに捨てる |
 | `rebuild` | `record`：落ちたときの記録（§5.5 の `CrashRecord`）、`modelBase` | 第11版。記録から全情報版の牌譜を作り直す（§5.5）。**作り直す道具（`web/apps/replay/rebuild.html`）だけが送り、対戦の画面は送らない**。今の対局には触らない（別の `GameSession` で進める）。`rebuilt` が返る |

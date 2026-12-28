@@ -390,6 +390,31 @@ pub fn rules_full(base: &str, edits: &str) -> Result<String, JsError> {
     ))?)
 }
 
+/// ルールの文字列の中身（`rules_edit::Table::string_json`。圧縮と頭の字は画面の側）
+#[wasm_bindgen]
+pub fn rules_string_json(base: &str, edits: &str) -> Result<String, JsError> {
+    let e = |e: String| JsError::new(&e);
+    let t = rules_edit::Table::repo();
+    Ok(
+        t.string_json(base, &rules_edit::edits_from_json(edits).map_err(e)?)
+            .map_err(e)?
+            .to_string(),
+    )
+}
+
+/// ルールの文字列の中身を読む：`{ok: true, base, edits}` か `{ok: false, reason}`（何も変えない。理由は画面に出す言葉）
+#[wasm_bindgen]
+pub fn rules_string_read(json: &str) -> String {
+    use serde_json::json;
+    match rules_edit::Table::repo().read_string_json(json) {
+        Ok((base, edits)) => {
+            json!({"ok": true, "base": base, "edits": rules_edit::edits_json(&edits)})
+        }
+        Err(reason) => json!({"ok": false, "reason": reason}),
+    }
+    .to_string()
+}
+
 /// 詳細設定の窓の中身（`rules_edit::Table::view`）
 #[wasm_bindgen]
 pub fn rules_edit_view(base: &str, edits: &str) -> Result<String, JsError> {

@@ -1,7 +1,7 @@
 // 対戦モードの画面の側の受け口（GAME_PROTOCOL）。局を進める側（game-worker.ts）に start・act・log を送り、update などを受け取る。
 // Phase 3 で対戦サーバーに置き換えるときは、同じ形のメッセージを WebSocket でやり取りする別の実装に替える。
 import { DEFAULT_PACING, type Pacing, type PacingStats } from "./pacing";
-import type { BasicForm, CrashRecord, GameConfig, GameLength, GameMessage, GameRequest, GameRules, HumanReply, ModelCheck, OpponentSpec, RebuildResult, RulesEdited, RulesShape, RulesSpec, RulesView, SelfplayResult, TimingSummary, VerifyReport } from "./game-protocol";
+import type { BasicForm, CrashRecord, GameConfig, GameLength, GameMessage, GameRequest, GameRules, HumanReply, ModelCheck, OpponentSpec, RebuildResult, RulesEdited, RulesRead, RulesShape, RulesSpec, RulesView, SelfplayResult, TimingSummary, VerifyReport } from "./game-protocol";
 import type { WinAt } from "./win-wait";
 
 /** 行動に付けて送る、判断の番号と画面の側の時間（GAME_UI §9.16-6・§9.18） */
@@ -87,6 +87,22 @@ export class GameClient {
     this.send({ op: "rules_view", base, edits, id });
     const { view, full } = await p;
     return { view, full };
+  }
+
+  /** ルールの文字列を作る（GAME_RULES_EDIT §5） */
+  async rulesStringOut(base: GameRules, edits: Record<string, unknown>): Promise<string> {
+    const id = ++this.modelsAsked;
+    const p = this.once("rules_string", (m) => m.id === id);
+    this.send({ op: "rules_string_out", base, edits, id });
+    return (await p).text;
+  }
+
+  /** ルールの文字列を読む（読めなければ理由。何も変えない） */
+  async rulesStringIn(text: string): Promise<RulesRead> {
+    const id = ++this.modelsAsked;
+    const p = this.once("rules_string_read", (m) => m.id === id);
+    this.send({ op: "rules_string_in", text, id });
+    return (await p).result;
   }
 
   /** 詳細設定の 1 つの項目を変える（直した項目は fixed、断りは refused） */

@@ -2,8 +2,9 @@
 // 画面へ送るのは GameSession.update の中身（人の席から見てよいものだけ）と、終わった後の全情報版の牌譜だけ。
 // ルールは書かない（原則1）：選択肢も行動の確かめも、エンジン（mj-core）が行う。
 // 相手の打ち手は RuleBot（mj-bots）か、学習したモデル（ONNX、onnxruntime-web。G3）。推論もこの Worker の中で行う。
-import init, { FixtureCheck, GameSession, action_name, check_full_log, model_check, rules_edit, rules_edit_basic, rules_edit_view, rules_full, rules_shape } from "../pkg/mj_wasm.js";
-import { type BasicForm, type GameConfig, type GameMessage, type GameRequest, type GameUpdate, type HumanReply, type ModelCheck, type OpponentSpec, type RulesEdited, type RulesShape, type RulesView, type SelfplayResult, type TimeSetting, type TimingLine, type VerifyReport, rulesArg } from "./game-protocol";
+import init, { FixtureCheck, GameSession, action_name, check_full_log, model_check, rules_edit, rules_edit_basic, rules_edit_view, rules_full, rules_shape, rules_string_json, rules_string_read } from "../pkg/mj_wasm.js";
+import { type BasicForm, type GameConfig, type GameMessage, type GameRequest, type GameUpdate, type HumanReply, type ModelCheck, type OpponentSpec, type RulesEdited, type RulesRead, type RulesShape, type RulesView, type SelfplayResult, type TimeSetting, type TimingLine, type VerifyReport, rulesArg } from "./game-protocol";
+import { packRules, unpackRules } from "./rules-string";
 import { asHuman, chooseAll, runGame } from "./game-loop";
 import { OnnxModel, OnnxOpponent, type Opponent, RuleBotOpponent, type Row, Timing } from "./opponent";
 import { ManualClock } from "./manual-clock";
@@ -357,6 +358,14 @@ self.onmessage = async (ev: MessageEvent<GameRequest>) => {
         // 詳細設定のない基本（フィーバー三麻）は窓がない（入口を出さない：CUSTOM_RULES_PLAN §2.1）
         if ((JSON.parse(rules_edit_basic()) as BasicForm[]).find((f) => f.base === req.base)?.edit) view = JSON.parse(rules_edit_view(req.base, e)) as RulesView;
         post({ type: "rules_view", view, full, id: req.id });
+        break;
+      }
+      case "rules_string_out":
+        post({ type: "rules_string", text: await packRules(rules_string_json(req.base, JSON.stringify(req.edits))), id: req.id });
+        break;
+      case "rules_string_in": {
+        const u = await unpackRules(req.text);
+        post({ type: "rules_string_read", result: u.ok ? (JSON.parse(rules_string_read(u.json)) as RulesRead) : { ok: false, reason: u.reason }, id: req.id });
         break;
       }
       case "rules_edit":

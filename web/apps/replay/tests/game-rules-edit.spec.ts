@@ -140,3 +140,72 @@ test("a game with detailed settings: the worker gets {base, edits} and the log h
   await expect(page.locator("#formTag")).toHaveText("天鳳三麻・東風戦");
   expect(errors).toEqual([]);
 });
+
+/** ページの中で、中身の JSON を文字列に包む（rules-string.ts と同じ包み：deflate-raw と base64url と mjr1.） */
+const pack = (page: Page, json: unknown) =>
+  page.evaluate(async (j) => {
+    const out = new Blob([new TextEncoder().encode(JSON.stringify(j))]).stream().pipeThrough(new CompressionStream("deflate-raw"));
+    const b = new Uint8Array(await new Response(out).arrayBuffer());
+    return "mjr1." + btoa(String.fromCharCode(...b)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+  }, json);
+
+test("the rules string (S1-e): export and import give the same rules; a string of another base switches the base", async ({ page }) => {
+  await page.route("**/models/index.json", (r) => r.fulfill({ json: { models: [] } }));
+  const errors = await open(page, "&length=single");
+  await page.locator("#rulesOpen").click();
+  await row(page, "points.starting").locator("input").fill("40000");
+  await row(page, "points.starting").locator("input").dispatchEvent("change");
+  await expect(page.locator("#rulesNow")).toHaveText("詳細設定で 1 個の項目を基本の値から変えています");
+  await page.locator("#rulesExport").click();
+  await expect(page.locator("#rulesString")).toHaveValue(/^mjr1\.[A-Za-z0-9_-]+$/);
+  await expect(page.locator("#rulesEditNote")).toContainText("文字列に");
+  const text = await page.locator("#rulesString").inputValue();
+  // 基本の値に戻してから取り込む：同じルール（長さも 1 局戦のまま）
+  await page.locator("#rulesReset").click();
+  await expect(page.locator("#rulesNow")).toHaveText("");
+  await page.locator("#rulesString").fill(text);
+  await page.locator("#rulesImport").click();
+  await expect(page.locator("#rulesEditNote")).toHaveText("文字列を取り込みました（天鳳三麻）");
+  await expect(row(page, "points.starting").locator("input")).toHaveValue("40000");
+  await expect(row(page, "table.length").locator("select")).toHaveValue("single");
+  await expect(page.locator("#rulesNotice")).toBeHidden();
+  // 天鳳四麻の文字列：ルールの欄も天鳳四麻に替わり、対面の行が出る
+  const yonma = await pack(page, { v: 1, base: "tenhou-yonma-v1", edits: { "table.length": "tonpuu" } });
+  await page.locator("#rulesString").fill(yonma);
+  await page.locator("#rulesString").press("Enter");
+  await expect(page.locator("#rulesEditBase")).toHaveText("天鳳四麻");
+  await expect(page.locator("#rules")).toHaveValue("tenhou-yonma");
+  await expect(row(page, "table.length").locator("select")).toHaveValue("tonpuu");
+  await page.locator("#rulesClose").click();
+  await expect(page.locator("#oppRow3")).toBeVisible();
+  await expect(page.locator("#length option:checked")).toHaveText("東風戦");
+  expect(errors).toEqual([]);
+});
+
+test("the rules string (S1-e): a broken string, an unknown key and a newer version change nothing and give one reason", async ({ page }) => {
+  await page.route("**/models/index.json", (r) => r.fulfill({ json: { models: [] } }));
+  const errors = await open(page, "&length=single");
+  await page.locator("#rulesOpen").click();
+  await row(page, "chips.enabled").locator("button").click();
+  await expect(page.locator("#rulesNow")).toHaveText("詳細設定で 1 個の項目を基本の値から変えています");
+  await page.locator("#rulesExport").click();
+  await expect(page.locator("#rulesString")).toHaveValue(/^mjr1\./);
+  const good = await page.locator("#rulesString").inputValue();
+  for (const [text, why] of [
+    ["abc", "取り込めませんでした：文字列の頭が違います（mjr1. で始まる文字列を貼ってください）"],
+    [good.slice(0, good.length - 5), "取り込めませんでした：読めません（途中で切れているかもしれません）"],
+    [await pack(page, { v: 1, base: "tenhou-sanma-v1", edits: { "calls.no_such_key": true } }), "取り込めませんでした：知らない項目です：calls.no_such_key"],
+    [await pack(page, { v: 2, base: "tenhou-sanma-v1", edits: {} }), "取り込めませんでした：この形の文字列（版 2）は読めません。画面を新しくしてください"],
+    [await pack(page, { v: 1, base: "tenhou-sanma-v9", edits: {} }), "取り込めませんでした：この版のルール（tenhou-sanma-v9）はありません"],
+    [await pack(page, { v: 1, base: "tenhou-sanma-v1", edits: { "calls.max_ron": 3 } }), "取り込めませんでした：次の項目の値が正しくありません：invalid rules: calls.max_ron must be < num_players"],
+  ] as const) {
+    await page.locator("#rulesString").fill(text);
+    await page.locator("#rulesImport").click();
+    await expect(page.locator("#rulesNoticeList li")).toHaveText([why]);
+    await page.locator("#rulesNoticeOk").click();
+    // 何も変えない
+    await expect(row(page, "chips.enabled").locator("button")).toHaveAttribute("aria-checked", "true");
+    await expect(page.locator("#rulesNow")).toHaveText("詳細設定で 1 個の項目を基本の値から変えています");
+  }
+  expect(errors).toEqual([]);
+});

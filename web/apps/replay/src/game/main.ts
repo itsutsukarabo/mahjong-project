@@ -14,7 +14,7 @@ import buildInfo from "@mj/engine/build-info";
 import { GameClient, newGameConfig, randomHex } from "@mj/engine/game";
 import { type OnlineMessage, OnlineClient, type PublicSeat, type RoomForm, type RoomView, type ServerModel, type StatsTab, type Ticket } from "@mj/engine/online";
 import { DEFAULT_PACING, type Pacing } from "@mj/engine/pacing";
-import { type BasicForm, baseOf, type CrashRecord, type CrashReply, type ErrorCause, type FeverReaches, GAME_RULES, type GameConfig, type GameLength, type GameMessage, type GameRules, type GameUpdate, lengthsOf, type ModelCheck, type OpponentSpec, type RulesEdited, type RulesShape, type RulesSpec, type RulesView, type TimeSetting } from "@mj/engine/game-protocol";
+import { type BasicForm, baseOf, type CrashRecord, type CrashReply, type ErrorCause, type FeverReaches, GAME_RULES, type GameConfig, type GameLength, type GameMessage, type GameRules, type GameUpdate, lengthsOf, type ModelCheck, type OpponentSpec, type RulesEdited, type RulesRead, type RulesShape, type RulesSpec, type RulesView, type TimeSetting } from "@mj/engine/game-protocol";
 import { itemTitle, renderRulesView, valueText } from "./rules-edit-ui";
 import type { GameEnd, ReplayMeta, TableView } from "@mj/log-types";
 import { Flashes, type GameEndParts, ResultShow, type FlashUse, WIND_JA, captureRects, applyStates, css, ensureTileSprite, fixedAnchors, playCues, prepareTiles, readScoring, renderFixed, seatPosOf, tableKindNow, type FixedScreen, type TileStates, useTableRules } from "@mj/render-2d";
@@ -2155,14 +2155,59 @@ async function doEditRule(base: GameRules, key: string, value: unknown, notify: 
     for (const f of r.fixed) notices.push(`${itemTitle(before, f.key)}を「${valueText(before, f.key, f.from)}」から「${valueText(before, f.key, f.to)}」に直しました（${f.text}）`);
   }
   await refreshRules();
+  notices.push(...(await recheckSeats()));
+  if (notify) showRulesNotice(notices);
+}
+
+/** ルールを変えた後：相手の欄を確かめ直し（今の選びは残す）、使えなくなった AI の席を RuleBot にした知らせの文（GAME_RULES_EDIT §3） */
+async function recheckSeats(): Promise<string[]> {
   const seated = OPPONENTS.filter(([i]) => !$(`oppRow${i}`).hidden).map(([i, where]) => [i, where, $<HTMLSelectElement>(`opp${i}`).value] as const);
   await loadModels(true);
+  const out: string[] = [];
   for (const [i, where, id] of seated) {
     if (id === "rulebot" || $<HTMLSelectElement>(`opp${i}`).value !== "rulebot") continue;
     const m = models.find((x) => x.id === id);
-    notices.push(`${where}（${m?.name ?? id}）は、このルールでは使えません。RuleBot にしました${m && m.problems.length > 0 ? `（${m.problems.join("、")}）` : ""}`);
+    out.push(`${where}（${m?.name ?? id}）は、このルールでは使えません。RuleBot にしました${m && m.problems.length > 0 ? `（${m.problems.join("、")}）` : ""}`);
   }
-  if (notify) showRulesNotice(notices);
+  return out;
+}
+
+/** 今のルールを文字列にして欄に出し、写す（GAME_RULES_EDIT §5） */
+function exportRules(): Promise<void> {
+  const base = gameRules();
+  return queued(async () => {
+    const text = await client.rulesStringOut(base, editsOf.get(base) ?? {});
+    const e = $<HTMLInputElement>("rulesString");
+    e.value = text;
+    e.select();
+    const note = (ok: boolean) => ($("rulesEditNote").textContent = ok ? `文字列にして写しました（${text.length} 字）` : "文字列にしました。選んである文字列を手で写してください");
+    // 暗号なしの頁（家の LAN で試すとき）には navigator.clipboard がない
+    if (navigator.clipboard) await navigator.clipboard.writeText(text).then(() => note(true), () => note(document.execCommand("copy")));
+    else note(document.execCommand("copy"));
+  });
+}
+
+/** 文字列を取り込む：1 つでも間違いがあれば何も変えず、知らせの窓に理由を 1 つ（GAME_RULES_EDIT §5）。基本が違えばルールの欄も替える */
+function importRules(): Promise<void> {
+  const text = $<HTMLInputElement>("rulesString").value;
+  return queued(async () => {
+    let r: RulesRead;
+    try {
+      r = await client.rulesStringIn(text);
+    } catch (e) {
+      r = { ok: false, reason: String(e) };
+    }
+    if (!r.ok) return showRulesNotice([`取り込めませんでした：${r.reason}`]);
+    editsOf.set(r.base, r.edits);
+    $<HTMLSelectElement>("rules").value = r.base;
+    ruleWant = r.base;
+    await refreshRules();
+    lengthPicked = gameLength();
+    $("rulesEditNote").textContent = `文字列を取り込みました（${RULES_JA[r.base]}）`;
+    // 詳細設定のない基本（フィーバー三麻）なら窓は閉じる（入口がない）
+    if (!ruleView) $("rulesEdit").hidden = true;
+    showRulesNotice(await recheckSeats());
+  });
 }
 
 /** ルールの欄を替えたとき：その基本の詳細設定と長さに合わせ、使えるモデルを確かめ直す */
@@ -2483,6 +2528,11 @@ function setup(): void {
       lengthPicked = gameLength();
       await loadModels(true);
     });
+  $("rulesExport").onclick = () => void exportRules();
+  $("rulesImport").onclick = () => void importRules();
+  $("rulesString").onkeydown = (e) => {
+    if (e.key === "Enter" && !e.isComposing) void importRules();
+  };
   $("rulesNoticeOk").onclick = () => {
     $("rulesNotice").hidden = true;
     (!$("rulesEdit").hidden ? $("rulesClose") : $("startBtn")).focus();

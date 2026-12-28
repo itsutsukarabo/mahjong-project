@@ -124,6 +124,8 @@ export interface RulesView {
   groups: { title: string; items: RuleItem[] }[];
   edits: Record<string, unknown>;
 }
+/** ルールの文字列を読んだ結果：基本と edits か、何も変えない理由（画面に出す言葉） */
+export type RulesRead = { ok: true; base: GameRules; edits: Record<string, unknown> } | { ok: false; reason: string };
 /** 1 つの項目を変えた結果（mj-wasm の rules_edit）。fixed：つられて直した項目（知らせの窓に全部出す） */
 export type RulesEdited = { ok: true; edits: Record<string, unknown>; fixed: { key: string; from: unknown; to: unknown; because: string; text: string }[] } | { ok: false; refused: string };
 
@@ -186,6 +188,10 @@ export type GameRequest =
   | { op: "rules_view"; base: GameRules; edits: Record<string, unknown>; id: number }
   /** 詳細設定の 1 つの項目を変える（rules_edit） */
   | { op: "rules_edit"; base: GameRules; edits: Record<string, unknown>; key: string; value: unknown; id: number }
+  /** ルールの文字列を作る（GAME_RULES_EDIT §5：rules_string_json を包む） */
+  | { op: "rules_string_out"; base: GameRules; edits: Record<string, unknown>; id: number }
+  /** ルールの文字列を読む（包みを外して rules_string_read） */
+  | { op: "rules_string_in"; text: string; id: number }
   /** 結果の窓の OK（§5.8）。番号は win_wait のまま。今の窓のものでなければ捨てる */
   | { op: "win_ok"; kyoku_idx: number; event_idx: number }
   /** テスト用：Worker の中で n 対局回す。seats：3 席の打ち手（人の席も打ち手が打つ。省略すると全部 RuleBot） */
@@ -342,6 +348,8 @@ export type GameMessage =
   /** view：詳細設定の窓（フィーバー三麻は null）。full：全部の値（table.length・time など） */
   | { type: "rules_view"; view: RulesView | null; full: Record<string, Record<string, unknown>>; id: number }
   | { type: "rules_edited"; result: RulesEdited; id: number }
+  | { type: "rules_string"; text: string; id: number }
+  | { type: "rules_string_read"; result: RulesRead; id: number }
   | { type: "verify"; report: VerifyReport }
   | { type: "rebuilt"; result: RebuildResult }
   /** テスト用：test_clock の答え（進めて、その続きが済んだ後）。asked：人の行動を待っているか */

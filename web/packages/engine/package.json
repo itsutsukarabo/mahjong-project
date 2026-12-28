@@ -16,6 +16,7 @@
     "./standins": "./src/standins.ts",
     "./table-loop": "./src/table-loop.ts",
     "./win-wait": "./src/win-wait.ts",
+    "./rules-string": "./src/rules-string.ts",
     "./wasm": "./pkg/mj_wasm.js",
     "./wasm-file": "./pkg/mj_wasm_bg.wasm",
     "./build-info": "./pkg/build-info.json"
