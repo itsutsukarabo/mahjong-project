@@ -662,6 +662,29 @@ test("three timeouts in a row: the person sees that RuleBot plays and takes the 
   await go;
 });
 
+test("the host changes the rules again before the server answers: the earlier change (the time of the URL) is kept", async ({ browser }) => {
+  // 部屋の最初の room の後のサーバー → 画面の中身を遅らせ、作った直後に送る持ち時間の返事より先に長さを替える
+  // （CI の遅い時に起きた競合を、いつも起こす。前は返事の前の古いルールから長さの変更を作り、持ち時間を消していた）
+  const slow = async (p: Page) => {
+    await p.routeWebSocket(/\/ws/, (ws) => {
+      const server = ws.connectToServer();
+      let rooms = 0;
+      server.onMessage((m) => {
+        if (String(m).includes('"type":"room"') && rooms++ === 0) ws.send(m);
+        else if (rooms === 0) ws.send(m);
+        else void new Promise((r) => setTimeout(r, 1500)).then(() => ws.send(m));
+      });
+    });
+  };
+  const a = await host(browser, "A", { length: "hanchan", time: "0.3,0", before: slow });
+  await expect(a.page.locator("#lobbyForm")).toHaveText("天鳳三麻・半荘・持ち時間 1 手 0.3 秒 ＋ 予備 0.0 秒");
+  // 遅れて届く room が全部来た後も同じ
+  await a.page.waitForTimeout(3000);
+  await expect(a.page.locator("#lobbyForm")).toHaveText("天鳳三麻・半荘・持ち時間 1 手 0.3 秒 ＋ 予備 0.0 秒");
+  expect(a.errors).toEqual([]);
+  await a.ctx.close();
+});
+
 /** だれが打っても同じ局になる（全部の席が RuleBot の手）、フィーバーで 2 回以上和了する局の種と、席ごとの行動。抜きの牌も出る */
 function feverGame(): { seed: string; script: string[][] } {
   initSync({ module: readFileSync(createRequire(import.meta.url).resolve("@mj/engine/wasm-file")) });

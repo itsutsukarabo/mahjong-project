@@ -1324,8 +1324,8 @@ function sendRules(time?: TimeSetting): Promise<void> {
     const base = pickRules($<HTMLSelectElement>("lobbyRules").value);
     const length = $<HTMLSelectElement>("lobbyLength").value;
     store.set("game.onForm", JSON.stringify({ rules: base, length }));
-    const t = time ?? (roomNow.rules_full.time as unknown as TimeSetting);
-    c.setRules(await carried(base, t, basicLengths(base).some((l) => l.value === length) ? length : undefined));
+    const t = time ?? hostTime();
+    sendRoomRules(await carried(base, t, basicLengths(base).some((l) => l.value === length) ? length : undefined));
   });
 }
 
@@ -1346,6 +1346,24 @@ async function carried(base: GameRules, t: TimeSetting, length?: string): Promis
 const lengthOfRules = (r: RoomRules): GameLength => (r.edits["table.length"] as GameLength | undefined) ?? presetLength.get(r.base) ?? "single";
 /** 基本ごとのプリセットの長さ（loadForms で読む） */
 const presetLength = new Map<GameRules, GameLength>();
+
+/**
+ * ホストが最後に送ったルール（サーバーの room が返るまで）。続けて変えた時（作った直後に持ち時間を重ねて送り、すぐ長さを替えた時など）に、
+ * 返事の前の古い room のルールから次の変更を作って、先に送った変更を消さないため。同じルールの room か rejected が来たら捨てる
+ */
+let sentRules: RoomRules | null = null;
+function sendRoomRules(rules: RoomRules): void {
+  sentRules = rules;
+  online?.setRules(rules);
+}
+/** 次の変更のもとにする部屋のルール（送って返事を待っている分があれば、それ） */
+const hostRules = (): RoomRules => sentRules ?? roomNow!.rules;
+/** その持ち時間（送ったルールの time.*。なければ部屋の全部の値の持ち時間） */
+function hostTime(): TimeSetting {
+  const e = sentRules?.edits;
+  if (e && e["time.enabled"] === true && typeof e["time.per_action"] === "number" && typeof e["time.reserve"] === "number") return { enabled: true, per_action: e["time.per_action"], reserve: e["time.reserve"] };
+  return roomNow!.rules_full.time as unknown as TimeSetting;
+}
 
 /** 前に選んだルール・対局の形（ホストが部屋を作った時の初めの値） */
 function lastForm(): void {
@@ -1548,6 +1566,7 @@ function wireOnline(c: OnlineClient): void {
       }
       case "room": {
         roomNow = m;
+        if (m.host !== c.member || (sentRules && JSON.stringify(sentRules) === JSON.stringify(m.rules))) sentRules = null;
         // 通算成績は ② を開いた時と、一覧の局数が増えた時（対局が終わった時：③-5 にも使う）に頼む
         if (m.games.length !== statsAsked) {
           statsAsked = m.games.length;
@@ -1628,6 +1647,7 @@ function wireOnline(c: OnlineClient): void {
         if ("show_ms" in m) onTableWait(m);
         break;
       case "rejected":
+        sentRules = null;
         if (config) {
           rejected.push(m.action ?? "");
           showError(`送れませんでした：${m.message}`);
@@ -2174,7 +2194,7 @@ async function refreshOnlineRules(r: RoomView): Promise<void> {
 async function doOnlineEdit(key: string, value: unknown, notify: boolean): Promise<void> {
   const c = online;
   if (!c || !roomNow || !onlineHost()) return;
-  const { base, edits } = roomNow.rules;
+  const { base, edits } = hostRules();
   const before = onlineView;
   let r: RulesEdited;
   try {
@@ -2190,7 +2210,7 @@ async function doOnlineEdit(key: string, value: unknown, notify: boolean): Promi
     if (key === "table.length") showRoom(roomNow);
     return;
   }
-  c.setRules({ base, edits: r.edits });
+  sendRoomRules({ base, edits: r.edits });
   if (notify) showRulesNotice(r.fixed.map((f) => `${itemTitle(before, f.key)}を「${valueText(before, f.key, f.from)}」から「${valueText(before, f.key, f.to)}」に直しました（${f.text}）`));
 }
 
@@ -2296,7 +2316,7 @@ function importRules(): Promise<void> {
       // 友人戦：持ち時間なしのルールは断る（何も変えない）。通れば全部の値を送る（基本が違えば部屋の基本も替わる）
       if (!online || !onlineHost()) return;
       if (!(await timed(r.base, r.edits))) return showRulesNotice([`取り込めませんでした：${NEED_TIME}`]);
-      online.setRules({ base: r.base, edits: r.edits });
+      sendRoomRules({ base: r.base, edits: r.edits });
       $("rulesEditNote").textContent = `文字列を取り込みました（${RULES_JA[r.base]}）`;
       if (!formOf(r.base)?.edit) $("rulesEdit").hidden = true;
       return;
@@ -2642,7 +2662,7 @@ function setup(): void {
       if (rulesOnline) {
         // 友人戦：基本の値に戻しても、持ち時間は今のまま（友人戦では持ち時間が要る）
         if (!online || !roomNow || !onlineHost()) return;
-        online.setRules(await carried(roomNow.rules.base, roomNow.rules_full.time as unknown as TimeSetting));
+        sendRoomRules(await carried(hostRules().base, hostTime()));
         $("rulesEditNote").textContent = "基本の値に戻しました（持ち時間はそのまま）";
         return;
       }
