@@ -20,6 +20,9 @@ uv run python -m mjrl.watchdog --config python/mjrl/configs/s1a.toml --run-dir r
   枠（config.json の gpu.memory_fraction × GPU の全部 vram_total_mb_max）の `--collect-mem-line`（既定 0.90）を越えたら STOP を書く
   （書き出し "watchdog_mem_stopwatch: "、stop_reason_of は stop_rule）。更新ごとの行は runs/<name>/memwatch.jsonl。前の runs/fever1_memwatch.py・
   fever2_memwatch.py と同じ線（0.45 × 16,303 の 90% ＝ 6,603 MiB）で、run ごとに手で起動しなくてよい。PC の空きは前から `--min-free-gb`
+- 2026-12-29（オーナー、評価の遅れ）：学習が評価を待っている間（eval.wait_lag_updates。学習が runs/<name>/EVAL_WAIT に見回りの時刻を書く）は
+  stats.jsonl が増えないが、EVAL_WAIT が `--hang-minutes` 分より新しい間は止まったとみなさない（eval_waiting）。memwatch は新しい stats の行だけを読むので
+  待ちを読み違えない。PC の空きの見張り（`--min-free-gb`）は待つ間も今までどおり
 - 止め方：runs/<name>/STOP を置く（学習がチェックポイントを書いて終わり、評価の残りを済ませてから終わる）
 """
 
@@ -220,6 +223,15 @@ def set_config_json(run: Path, sets: list[str], log: "Log") -> dict:
     return changed
 
 
+def eval_waiting(run: Path, within_s: float, now: float | None = None) -> bool:
+    """学習が評価を待っている（runs/<name>/EVAL_WAIT が within_s 秒より新しい）。古い EVAL_WAIT（落ちた学習の残り）は数えない"""
+    p = run / "EVAL_WAIT"
+    try:
+        return (time.time() if now is None else now) - p.stat().st_mtime < within_s
+    except OSError:
+        return False
+
+
 def mem_check(run: Path, line: float, told: set) -> tuple[list[dict], dict | None]:
     """集めの GPU の最大の見張り：まだ見ていない更新の行（memwatch.jsonl に書く）と、線を越えた最初の行（なければ None）"""
     cp, sp = run / "config.json", run / "stats.jsonl"
@@ -342,6 +354,13 @@ def main() -> None:
                 n = stats_lines(run)
                 if n != last_lines:
                     last_lines, last_progress = n, now
+                    train.told_wait = False
+                elif code is None and eval_waiting(run, a.hang_minutes * 60, now):
+                    # 学習が評価を待っている（2026-12-29）：止まったとみなさない
+                    if not getattr(train, "told_wait", False):
+                        log.write({"event": "train_waiting_for_eval", "stats_lines": n})
+                        train.told_wait = True
+                    last_progress = now
                 hung = code is None and now - last_progress > a.hang_minutes * 60
                 if hung:
                     log.write({"event": "hang", "proc": "train", "minutes_without_stats": round((now - last_progress) / 60, 1)})

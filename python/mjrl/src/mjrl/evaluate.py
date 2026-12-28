@@ -210,6 +210,48 @@ def summarize(fins: list[dict], opps: list[Player], walls: int, arr, nseat: int,
     return out
 
 
+def apply_eval_threads(cfg: Config) -> dict | None:
+    """新しい ② の評価のプロセスのスレッド（オーナー 2026-12-29 04:40、案 (b) ＋ Idle）。eval.torch_threads・eval.env_threads が 0 なら何もしない（前の形）。
+    1 以上なら torch と卓（rayon）を cpu_threads.apply_split で決め、この評価のプロセスの設定の写しの env.threads を env_threads にする
+    （柱・行動の指標などの卓は env.threads か cpu_threads.env_threads() を使う。config.json は書き替えない）。
+    priority = "idle" のない形は使わない（学習の 12 と合わせて 12 を越えるのは、評価が Idle で譲る時だけの例外）"""
+    e = cfg.eval
+    if e.priority not in ("", "idle"):
+        raise ValueError(f"eval.priority = {e.priority!r} (expected '' or 'idle')")
+    if e.torch_threads <= 0 and e.env_threads <= 0:
+        return None
+    if e.torch_threads <= 0 or e.env_threads <= 0:
+        raise ValueError(f"eval.torch_threads と eval.env_threads は両方 1 以上：{e.torch_threads}, {e.env_threads}")
+    if e.priority != "idle":
+        raise ValueError("eval.torch_threads・eval.env_threads を使う時は eval.priority = 'idle'（オーナー 2026-12-29）")
+    from . import cpu_threads
+
+    ct = cpu_threads.apply_split(e.torch_threads, e.env_threads)
+    cfg.env.threads = e.env_threads
+    return ct
+
+
+def set_idle_priority() -> str:
+    """このプロセス自身を Idle の優先度にする（ほかのプロセスの番号を探して変えない。Windows は SetPriorityClass、ほかは nice 19）。今の優先度の名前を返す"""
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.GetCurrentProcess.restype = wintypes.HANDLE
+        k.SetPriorityClass.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        k.SetPriorityClass.restype = wintypes.BOOL
+        k.GetPriorityClass.argtypes = [wintypes.HANDLE]
+        k.GetPriorityClass.restype = wintypes.DWORD
+        h = k.GetCurrentProcess()
+        if not k.SetPriorityClass(h, 0x40):
+            raise OSError(ctypes.get_last_error(), "SetPriorityClass(IDLE_PRIORITY_CLASS) failed")
+        got = k.GetPriorityClass(h)
+        return {0x40: "idle", 0x4000: "below_normal", 0x20: "normal"}.get(got, hex(got))
+    os.nice(19 - os.nice(0))
+    return f"nice{os.nice(0)}"
+
+
 def required_walls(sd: float, delta: float) -> float | None:
     """差 delta を両側 5%・検出力 80% で見分けるのに要る牌山の数（1牌山 = 6対局）"""
     if not sd or not math.isfinite(sd) or delta <= 0:
@@ -311,6 +353,8 @@ class Evaluator:
         if walls:
             cfg.eval.walls = walls
         self.cfg = cfg
+        # オーナー 2026-12-29：評価のスレッド（0 なら前のまま）。牌山・柱の数は変えない
+        self.threads = apply_eval_threads(cfg)
         if cfg.gpu.alloc_conf:
             # D-129：GPU のメモリを最初に確保するより前に
             os.environ["PYTORCH_CUDA_ALLOC_CONF"] = cfg.gpu.alloc_conf
@@ -728,6 +772,12 @@ def main() -> None:
     while not (Path(a.run) / "config.json").exists():
         time.sleep(2)
     ev = Evaluator(Path(a.run), a.walls)
+    # オーナー 2026-12-29：評価のプロセスは自分を Idle にする（学習・ほかのセッションの push の検査に譲る）。記録は eval_proc.jsonl と標準出力
+    prio = set_idle_priority() if ev.cfg.eval.priority == "idle" else "unchanged"
+    info = {"event": "eval_process", "pid": os.getpid(), "priority": prio, "threads": ev.threads, "env_threads": ev.cfg.env.threads,
+            "torch_threads": torch.get_num_threads(), "time": time.time()}
+    JsonlLog(Path(a.run) / "eval_proc.jsonl").append(info)
+    print(json.dumps(info, ensure_ascii=False), flush=True)
     while True:
         p = ev.pending()
         if not p:

@@ -464,6 +464,15 @@ class EvalCfg:
     # この run の snap が p1_x_extra_until 個になるまで入れる（記録の x_versions では -1, -2, … の番号）
     p1_x_extra: tuple[str, ...] = ()
     p1_x_extra_until: int = 4
+    # 新しい ② の評価のプロセス（オーナー 2026-12-29 04:40）：torch と卓のスレッドの数（0 は前のまま：torch は既定、卓は env.threads）。
+    # 1 以上なら evaluate.py の Evaluator が cpu_threads.apply_split で決め、評価の中の卓（柱・行動の指標など）を env_threads にする。
+    # どちらかが 1 以上なら priority = "idle" が要る（評価のプロセスが自分を Idle にする。学習の 12 と合わせて 12 を越えるのは Idle の時だけの例外）
+    torch_threads: int = 0
+    env_threads: int = 0
+    priority: str = ""
+    # 学習が待つ（オーナー 2026-12-29 04:40）：学習の更新の番号が、最後に終わった柱 2 の点（pillar2.jsonl・後戻りで飛ばした pillars/skipped.jsonl）より
+    # この数以上先なら、次の更新の前に、評価が追いつくまで待つ（0 は待たない。前の形）。scheme = "pillars" の時だけ
+    wait_lag_updates: int = 0
 
 
 @dataclass

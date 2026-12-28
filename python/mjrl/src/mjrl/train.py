@@ -242,6 +242,9 @@ class Trainer:
         self.stop_requested = False
         # 直近の1更新の時間（秒）。直近の平均の SLOW_FACTOR 倍を超えたら警告を記録する（VRAM のあふれなどに気づくため）
         self.recent: deque[float] = deque(maxlen=SLOW_WINDOW)
+        # オーナー 2026-12-29：評価を待っている間の記録（eval.wait_lag_updates。0 なら使わない）
+        self.eval_wait: dict | None = None
+        self.eval_wait_pending = 0.0
         e = cfg.eval
         if self.state is None and e.scheme == "pillars" and e.p1_start_update == 0 and not e.p1_start_ckpt:
             # CURRICULUM_V2 §17.8.4（新③）：新しい段の出発点（u0）を最初の「前の採用」にするとき、柱 3 の後戻りの先になる完全なチェックポイント
@@ -514,6 +517,10 @@ class Trainer:
         # G4（RECHECK_CORRECT_PLAN §8、オーナー 2026-12-26）：target_kl で 1 更新の途中で止めたか（epochs_run ＜ ppo.epochs）。記録だけ
         if isinstance(losses, dict) and losses.get("epochs_run") is not None:
             losses["kl_early_stop"] = bool(int(losses["epochs_run"]) < int(self.cfg.ppo.epochs))
+        if self.cfg.eval.wait_lag_updates > 0:
+            # この更新の前に評価を待った秒（更新の秒 timing.total・slow_update の外。オーナー 2026-12-29）
+            row["eval_wait_s"] = round(self.eval_wait_pending, 1)
+            self.eval_wait_pending = 0.0
         self.stats_log.append(row)
         self._check_band()
         self.periodic()
@@ -594,6 +601,62 @@ class Trainer:
             self.recent.append(el)
         return slow
 
+    def last_pillar2(self) -> int:
+        """最後に終わった柱 2 の点の更新（pillar2.jsonl と、後戻りで飛ばした柱 2 の更新 pillars/skipped.jsonl。どちらもなければ 0）"""
+        e = self.cfg.eval
+        done = [0]
+        for path, only_p2 in ((self.run / "pillar2.jsonl", False), (self.run / "pillars" / "skipped.jsonl", True)):
+            try:
+                rows = read_jsonl(path)
+            except (OSError, ValueError):
+                rows = []  # 評価のプロセスが書いている途中の行：次の見回りで読み直す
+            done += [int(r["update"]) for r in rows if not only_p2 or int(r["update"]) % e.p2_every == 0]
+        return max(done)
+
+    def _eval_behind(self) -> bool:
+        """オーナー 2026-12-29（評価の遅れ）：今の更新の番号が、最後に終わった柱 2 の点より eval.wait_lag_updates 以上先なら、
+        EVAL_WAIT_POLL_S 秒待って True を返す（呼ぶ側は STOP・ROLLBACK・時間を見直してからまた呼ぶ）。追いついたら False。
+        待つ間：GPU の掴んでいるだけのメモリを返し（empty_cache）、runs/<name>/EVAL_WAIT に見回りの時刻を書く（watchdog が止まったと読まない）、
+        events.jsonl に eval_wait_start・eval_wait_end、待った秒は次の stats の eval_wait_s"""
+        e = self.cfg.eval
+        if e.wait_lag_updates <= 0 or e.scheme != "pillars":
+            return False
+        last = self.last_pillar2()
+        beat = self.run / "EVAL_WAIT"
+        if self.update_idx - last < e.wait_lag_updates:
+            if self.eval_wait is not None:
+                sec = time.time() - self.eval_wait["since"]
+                self.eval_wait_pending += sec
+                self.events_log.append({"event": "eval_wait_end", "update": self.update_idx, "last_pillar2": last, "seconds": round(sec, 1),
+                                        "time": time.time()})
+                print(f"eval caught up (u{last}) after {sec:.0f}s, continuing at u{self.update_idx}", flush=True)
+                self.eval_wait = None
+                _retry_fs(lambda: beat.unlink(missing_ok=True))
+            return False
+        now = time.time()
+        if self.eval_wait is None:
+            mem = {}
+            if self.dev.type == "cuda":
+                before = torch.cuda.memory_reserved() / 2**20
+                torch.cuda.empty_cache()
+                mem = {"gpu_allocated_mb": round(torch.cuda.memory_allocated() / 2**20, 1), "gpu_reserved_before_mb": round(before, 1),
+                       "gpu_reserved_after_mb": round(torch.cuda.memory_reserved() / 2**20, 1)}
+            self.eval_wait = {"since": now, "update": self.update_idx, "last_pillar2": last}
+            self.events_log.append({"event": "eval_wait_start", "update": self.update_idx, "last_pillar2": last, "lag": self.update_idx - last,
+                                    "wait_lag_updates": e.wait_lag_updates, **mem, "time": now})
+            print(f"waiting for the evaluation: u{self.update_idx}, last pillar 2 at u{last} (lag >= {e.wait_lag_updates})", flush=True)
+        tmp = beat.with_suffix(".tmp")
+
+        def put():
+            tmp.write_text(json.dumps({**self.eval_wait, "beat": now, "last_pillar2_now": last}), encoding="utf-8")
+            os.replace(tmp, beat)
+
+        _retry_fs(put)
+        time.sleep(self.EVAL_WAIT_POLL_S)
+        return True
+
+    EVAL_WAIT_POLL_S = 20.0
+
     def train(self, max_updates: int | None = None, max_seconds: float | None = None, log_every: int = 1) -> None:
         start = time.perf_counter()
         done = 0
@@ -627,6 +690,8 @@ class Trainer:
                     self.events_log.append({"event": "stop_at_update", "update": self.update_idx, "time": time.time()})
                     why = {"reason": "length_end", "by": "stop_at_update"}
                     break
+                if self._eval_behind():
+                    continue
                 row = self.step()
                 done += 1
                 if self.cfg.probe.every:
@@ -648,6 +713,13 @@ class Trainer:
                     )
         finally:
             signal.signal(signal.SIGINT, prev)
+            if self.eval_wait is not None:
+                # 待っている間に止まった（STOP・時間・Ctrl+C）：待った秒を残す
+                sec = time.time() - self.eval_wait["since"]
+                self.events_log.append({"event": "eval_wait_end", "update": self.update_idx, "last_pillar2": self.last_pillar2(),
+                                        "seconds": round(sec, 1), "stopped": True, "time": time.time()})
+                self.eval_wait = None
+            _retry_fs(lambda: (self.run / "EVAL_WAIT").unlink(missing_ok=True))
             c = self.cfg
             if done and c.samples.every and self.update_idx % c.samples.every != 0:
                 # 終わりの時点の自己対戦の牌譜も残す（途中の分は periodic が書く）
@@ -682,6 +754,18 @@ def stop_reason_of(text: str) -> str:
 SLOW_WINDOW = 20
 SLOW_MIN = 5
 SLOW_FACTOR = 2.0
+
+
+def _retry_fs(fn, tries: int = 20, wait_s: float = 0.1) -> None:
+    """EVAL_WAIT を書く・消す（Windows ではほかのプロセスが開いている間は置き換え・消しができない：少し待ってやり直す）"""
+    for i in range(tries):
+        try:
+            fn()
+            return
+        except PermissionError:
+            if i == tries - 1:
+                raise
+            time.sleep(wait_s)
 
 
 def fmt(x) -> str:

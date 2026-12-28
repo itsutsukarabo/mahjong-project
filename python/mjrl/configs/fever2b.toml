@@ -175,6 +175,12 @@ p2_span = 200
 # 相手 4 つの sd_per_wall の平均 9.8232。runs/fever1/fever2_combos.json）：9.8232 × 0.02 ÷ 20 ＝ 0.009823。最初の柱 2 で sd を測り直して報告する（ε は変えない）
 p2_eps = 0.009823
 p3_after = 2
+# 評価のプロセス（オーナー 2026-12-29 04:40）：torch 2・卓 4、Idle（学習の 12 と合わせて 18 になるのは Idle の時だけの例外）。
+# 学習は最後に終わった柱 2 の点より 100 更新以上先なら、評価が追いつくまで待つ（牌山の数・柱・止め時の決まりは変えない）
+torch_threads = 2
+env_threads = 4
+priority = "idle"
+wait_lag_updates = 100
 light_every = 0
 predict_games = 400
 behavior_games = 600

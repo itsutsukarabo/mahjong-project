@@ -1202,6 +1202,22 @@
 - **u100 で 1 回止めて測る**（RECHECK_CORRECT_PLAN §8.15）：u100 の柱 2 が終わったら、チェックポイントを残して `launch_hidden.py --stop` で止め、§8.15 の測りを回し、
   線を満たさなければ u100 から再開する（GPU を 2 本にしないため）。線を満たしたら再開せずに報告して止まる
 - **配信**：最初の重みの写し（u25）ができたら、8793 の配信用の牌譜を作るサーバーを新しい run に切り替える（写しのコードと .venv-stream の mj_py を、run と同じ commit にそろえてから）
+- **学習のスレッドの試し**（runs/fever2b_trial、2026-12-28 20:36〜20:47、検査の枠が空いてから 3 更新ずつ。価値だけの期間）：1 更新は T1 が 93.1・86.2・87.3 秒、
+  T2 が 76.5・68.8・70.2 秒（u3 の内訳：観測 67.4 → 51.4 秒、推論 7.1 → 7.0、学習 9.0 → 8.6）。**T2 にした**（`env.torch_threads = 4`・`env.threads = 8`）
+- **評価のプロセス**（オーナー 2026-12-29 04:40、案 (b) ＋ Idle）：新しい鍵 `eval.torch_threads = 2`・`eval.env_threads = 4`・`eval.priority = "idle"`。
+  評価のプロセス（watchdog が起こす `mjrl.evaluate`）が始めに自分の torch と卓のスレッドを決め（`evaluate.apply_eval_threads`。評価の中の卓は全部 env_threads）、
+  自分を Idle にする（`evaluate.set_idle_priority`。ほかのプロセスの番号は探さない。記録は runs/<name>/eval_proc.jsonl）。
+  評価が動く間は学習の 12 と合わせて 18 になり「合わせて 12 以下」を越えるが、**評価が Idle の時だけのオーナーの例外**。スレッドの鍵は priority = "idle" がないと使えない（ValueError）。
+  柱の数はスレッドの数で変わらない（`tests/test_eval_threads_wait.py`：CPU の推論で torch 1・卓 1 と torch 3・卓 4 の柱 1・柱 2 の行と牌山ごとの値が一致。
+  GPU の推論も CPU のスレッドで変わらない〔cpu_threads.py の注〕）。前の ② の評価は torch が既定の 12、柱の卓が env.threads（8）だった
+- **評価の遅れ**（オーナー 2026-12-29 04:40）：新しい鍵 `eval.wait_lag_updates = 100`（既定 0 は待たない）。学習は、次の更新の前に、今の更新の番号が
+  最後に終わった柱 2 の点（pillar2.jsonl と、後戻りで飛ばした柱 2 の点 pillars/skipped.jsonl）より 100 以上先なら（終わっていない柱 2 が 1 つより多い）、
+  20 秒ごとに見直して待つ。待つ間も STOP・ROLLBACK・時間の終わり・Ctrl+C を見る。待ち始めに GPU の掴んでいるだけのメモリを返し（`torch.cuda.empty_cache`。
+  返す前後の reserved と allocated を events.jsonl の eval_wait_start に残す）、runs/<name>/EVAL_WAIT に見回りの時刻を書く。
+  記録：events.jsonl の eval_wait_start・eval_wait_end（待った秒）、stats.jsonl の `eval_wait_s`（その更新の前に待った秒。1 更新の秒 timing.total と slow_update の外）。
+  見張りとの関わり：watchdog の止まりの見張り（`--hang-minutes`）は EVAL_WAIT が新しい間は止まったとみなさない（古い EVAL_WAIT は数えない）。
+  memwatch は新しい stats の行だけを読むので待ちを読み違えない。PC の空きの見張りは待つ間も今までどおり。学習の 1 更新の秒の見張り（2 割）は timing.total で見るので待ちを入れない。
+  柱 1〜3・止め時（直近 8 点・ε 0.009823・最長 u1050）・帯の確かめ・評価の牌山の数は変えない
 
 #### 17.8.11 配信が柱の評価を出すための記録（オーナー 2026-12-23）
 - 配信は runs/<run> の pillar1.jsonl・pillar2.jsonl・pillars/state.json・events.jsonl を読むだけ（右の欄に柱 1・柱 2・後戻り・段の終わり）
