@@ -2119,24 +2119,42 @@ function showRulesNotice(lines: string[]): void {
  * 詳細設定の 1 つの項目を変える（直すのも断るのもエンジン）。変えたら、座っている AI を確かめ直し、使えなくなった席は RuleBot にする。
  * notify：直した項目・外した AI を知らせの窓に出す（詳細設定の窓から。基本設定の窓の「対局」は今までどおり黙って相手の欄を合わせる：GAME_UI §10.5）
  */
-async function editRule(key: string, value: unknown, notify = true): Promise<void> {
+function editRule(key: string, value: unknown, notify = true): Promise<void> {
+  // 押した時の基本に対して変える（答えを待つ間にルールの欄を替えても、その基本の詳細設定に入る）
   const base = gameRules();
+  return queued(() => doEditRule(base, key, value, notify));
+}
+
+/**
+ * ルールの頼み（基本の切り替え・項目の変更・基本の値に戻す）は 1 列に並べて、1 つずつ進める。重なると、答えの届く順で
+ * 前の詳細設定に戻ることがあった（CI 52304874053 の game-yonma.spec：長さを替えた直後にルールを替えると、選んだ長さが入らなかった）
+ */
+let ruleOps: Promise<unknown> = Promise.resolve();
+function queued<T>(f: () => Promise<T>): Promise<T> {
+  const p = ruleOps.then(f);
+  ruleOps = p.catch(() => undefined);
+  return p;
+}
+
+async function doEditRule(base: GameRules, key: string, value: unknown, notify: boolean): Promise<void> {
   const before = ruleView;
   let r: RulesEdited;
   try {
-    r = await client.rulesEdit(base, ruleEdits(), key, value);
+    r = await client.rulesEdit(base, editsOf.get(base) ?? {}, key, value);
   } catch (e) {
     r = { ok: false, refused: String(e) };
   }
+  if (r.ok) editsOf.set(base, r.edits);
+  // 人が選んだ長さは、エンジンが受けた値そのもの（窓を描き直す前の古い値から読まない：待つ間にルールの欄を替えると描き直しは捨てるため）
+  if (key === "table.length" && r.ok) lengthPicked = String(value);
+  // 待つ間にルールの欄を替えた：その基本の詳細設定には入れた。窓は今の基本のもの（替えた時の rulesChanged が描く）
   if (base !== gameRules()) return;
   $("rulesEditNote").textContent = r.ok ? "" : `変えられませんでした：${r.refused}`;
   const notices: string[] = [];
   if (r.ok) {
-    editsOf.set(base, r.edits);
     for (const f of r.fixed) notices.push(`${itemTitle(before, f.key)}を「${valueText(before, f.key, f.from)}」から「${valueText(before, f.key, f.to)}」に直しました（${f.text}）`);
   }
   await refreshRules();
-  if (key === "table.length" && r.ok) lengthPicked = gameLength();
   const seated = OPPONENTS.filter(([i]) => !$(`oppRow${i}`).hidden).map(([i, where]) => [i, where, $<HTMLSelectElement>(`opp${i}`).value] as const);
   await loadModels(true);
   for (const [i, where, id] of seated) {
@@ -2148,7 +2166,11 @@ async function editRule(key: string, value: unknown, notify = true): Promise<voi
 }
 
 /** ルールの欄を替えたとき：その基本の詳細設定と長さに合わせ、使えるモデルを確かめ直す */
-async function rulesChanged(): Promise<void> {
+function rulesChanged(): Promise<void> {
+  return queued(changeRules);
+}
+
+async function changeRules(): Promise<void> {
   // エンジンが読めない間は形を読めない（起動は止めない。読めるようになった後の呼び出しで読む：GAME_UI §9.23）
   if (forms.length === 0) await loadForms().catch(() => undefined);
   const base = gameRules();
@@ -2453,14 +2475,14 @@ function setup(): void {
     $("rulesEdit").hidden = true;
     $("rulesOpen").focus();
   };
-  $("rulesReset").onclick = () => {
-    editsOf.delete(gameRules());
-    $("rulesEditNote").textContent = "基本の値に戻しました";
-    void refreshRules().then(() => {
+  $("rulesReset").onclick = () =>
+    void queued(async () => {
+      editsOf.delete(gameRules());
+      $("rulesEditNote").textContent = "基本の値に戻しました";
+      await refreshRules();
       lengthPicked = gameLength();
-      return loadModels(true);
+      await loadModels(true);
     });
-  };
   $("rulesNoticeOk").onclick = () => {
     $("rulesNotice").hidden = true;
     (!$("rulesEdit").hidden ? $("rulesClose") : $("startBtn")).focus();
