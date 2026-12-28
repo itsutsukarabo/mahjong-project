@@ -603,7 +603,7 @@ def test_a_recheck_keeps_the_place_in_line(repos):
     assert [rc for rc, _ in outs] == [0, 0, 0], outs
     assert repos.main_log()[:3] == ["fb", "fa", "fc"], (repos.main_log(), outs)
     out_a = outs[1][1]
-    assert "鍵の順番の場所は持ったままです" in out_a, out_a
+    assert "鍵の順番の場所は残してあります" in out_a, out_a
     assert tickets(repos) == [] and not repos.lock.exists()
 
 
@@ -630,7 +630,7 @@ def test_the_place_in_line_is_returned_when_stopped(repos):
         out_a = repos.tmp / "a_push.out"
         code = (
             f'bash tools/push.sh --name session-a >"{out_a.as_posix()}" 2>&1 & p=$!; '
-            f'until grep -q "鍵の順番の場所は持ったままです" "{out_a.as_posix()}" 2>/dev/null; do sleep 0.2; done; '
+            f'until grep -q "鍵の順番の場所は残してあります" "{out_a.as_posix()}" 2>/dev/null; do sleep 0.2; done; '
             f'ls "{repos.queue.as_posix()}" | wc -l | sed "s/^ */held=/"; kill -TERM $p; wait $p; echo "rc=$?"'
         )
         out = repos.shell(a, code, CHECK_SECONDS="3")

@@ -844,8 +844,8 @@ main() {
     [ -n "$TOKEN" ] || acquire
     fetch_main || die "fetch に失敗しました"
     if [ "$(git rev-parse origin/main)" != "$base" ]; then
-      say "検査の間に main が進みました。鍵を返して、取り込み直して検査し直します（$i/$TRIES）。鍵の順番の場所は持ったままです"
-      keep_place
+      keep_place # 札を置いてから言う（言葉が出た時には札がある）
+      say "検査の間に main が進みました。鍵を返して、取り込み直して検査し直します（$i/$TRIES）。鍵の順番の場所は残してあります"
       release
       continue
     fi
@@ -856,8 +856,8 @@ main() {
       return 0
     fi
     grep -qE '^ ! \[(remote )?rejected\]' "$log" || die "検査か push が通りませんでした"
-    say "ほかの push に先を越されました。鍵を返して、取り込み直します（$i/$TRIES）。鍵の順番の場所は持ったままです"
-    keep_place
+    keep_place # 札を置いてから言う（言葉が出た時には札がある）
+    say "ほかの push に先を越されました。鍵を返して、取り込み直します（$i/$TRIES）。鍵の順番の場所は残してあります"
     release
   done
   die "$TRIES 回とも main が進みました（または先を越されました）"
