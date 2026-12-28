@@ -120,6 +120,8 @@ def collect_branch(model, cfg, games: int, seed: int, acts, layout, n_states: in
     skipped_load = 0
     steps = 0
     games_done = 0
+    # §8.14 の f：元の対局の判断の数・立直のできる判断（立直とその牌のダマの打牌が両方合法）・組の条件に合う判断（局面を取る前も後も、全部数える）
+    cnt = {"decisions": 0, "riichi_able": 0, "group_cond": 0}
     t0 = time.time()
     b = env.observe()
     while not env.is_done:
@@ -140,12 +142,19 @@ def collect_branch(model, cfg, games: int, seed: int, acts, layout, n_states: in
                 continue
             g = int(b["game_id"][i])
             a[i] = rb.sample_crn(p[i], rb.crn_uniform(seed, g, kk, ev, s))
+            cnt["decisions"] += 1
             reach = b["mask"][i] & acts.is_reach
-            if not reach.any() or (g, s) in taken or len(states) >= n_states:
+            if not reach.any():
                 continue
             ra = np.nonzero(reach)[0]
+            able = [r for r in ra if b["mask"][i][int(acts.dahai_of_reach[r])]]
+            cnt["riichi_able"] += bool(able)
             if group != "any":
-                ra = np.array([r for r in ra if b["mask"][i][int(acts.dahai_of_reach[r])] and group_ok(group, an[i], int(acts.tile_kind[r]))], np.int64)
+                ra = np.array([r for r in able if group_ok(group, an[i], int(acts.tile_kind[r]))], np.int64)
+                cnt["group_cond"] += bool(len(ra))
+            if (g, s) in taken or len(states) >= n_states:
+                continue
+            if group != "any":
                 if len(ra) == 0:
                     continue
             taken.add((g, s))
@@ -167,7 +176,8 @@ def collect_branch(model, cfg, games: int, seed: int, acts, layout, n_states: in
                 "wait": float(an[i, k * W]), "dama_yaku": bool(an[i, k * W + 2] > 0), "dama_rem": float(an[i, k * W + 2]),
                 "dama_points": float(an[i, k * W + 3]), "riichi_points": float(an[i, k * W + 4]),
                 "turn": int(an[i, 213]), "oya": oya, "dama_one_han": float(an[i, 218 + k]), "fever_ready": bool(an[i, 252 + k] > 0),
-                **({"group": group, "wait_remaining": float(an[i, k * W]), "fever_reach": int(an[i, 252 + k])} if group != "any" else {}),
+                **({"group": group, "wait_remaining": float(an[i, k * W]), "fever_reach": int(an[i, 252 + k]),
+                    "b_nuki": int(an[i, B_NUKI + k]) if an.shape[1] > B_NUKI else None} if group != "any" else {}),
                 "p_riichi": float(p[i][r_act]), "p_dama": float(p[i][d_act]),
                 "logp_riichi": float(np.log(max(p[i][r_act], 1e-30))), "logp_dama": float(np.log(max(p[i][d_act], 1e-30))),
                 "inputs": {kk2: np.array(b[kk2][i]) for kk2 in TENSOR_KEYS if kk2 in b},
@@ -192,7 +202,7 @@ def collect_branch(model, cfg, games: int, seed: int, acts, layout, n_states: in
         if steps % 2000 == 0:
             log(f"steps {steps}: states {len(states)}, results {len(results)}, active {active}, free {free_gb():.1f} GB, {time.time() - t0:.0f}s")
     # 実際に打った対局の数（オーナー 2026-12-28 の 1a）：終わった元の対局の数と、3,000 個目の局面を取った対局の番号 ＋ 1
-    return states, {"results": results, "skipped_load": skipped_load, "steps": steps, "games_finished": games_done,
+    return states, {"results": results, "skipped_load": skipped_load, "steps": steps, "games_finished": games_done, "counts": cnt,
                     "games_to_last_state": (states[-1]["game"] + 1) if states else 0}
 
 
@@ -364,24 +374,32 @@ def split_table(ms: list[dict], bn: dict[int, int]) -> dict:
         pd, pr = perm_null(ds), perm_null(-ds)
         sm = diff_summary(sub)
         out[gname] = {"n": len(sub), **{c: sum(m["mark"] == c for m in sub) for c in "DRNX"}, "p_D": pd["p"], "p_R": pr["p"],
-                      "perm_D_obs": pd["D"], "perm_R_obs": pr["D"], "mean_dama_minus_riichi": sm["mean_dama_minus_riichi"], "ci95": sm["ci95"]}
+                      "perm_D_obs": pd["D"], "perm_R_obs": pr["D"], "mean_dama_minus_riichi": sm["mean_dama_minus_riichi"], "ci95": sm["ci95"],
+                      "sigma_median": sm["sigma_per_state"]["median"], "reps_needed_group": sm["reps_needed"]["from_group_mean_and_median_sigma"],
+                      "reps_needed_per_state_median": sm["reps_needed"]["per_state_median"]}
     return out
 
 
-def marks(states: list[dict], results: dict, reps: int) -> list[dict]:
+def marks(states: list[dict], results: dict, reps: int, metric: str = "reward") -> list[dict]:
+    """metric：印・r・d1 に使う物差し。reward は局の終わりの報酬（terminal_reward、前の形）、fever_score はレーキの後の点の差 ÷ score_scale（§8.14）。
+    もう一方の物差しの印は mark_reward・mark_fever_score に残す"""
+    assert metric in ("reward", "fever_score"), metric
     out = []
     for si, st in enumerate(states):
-        r = np.array([results[(si, "R", j)]["reward"] for j in range(reps)])
-        d1 = np.array([results[(si, "D1", j)]["reward"] for j in range(reps)])
+        rw = np.array([results[(si, "R", j)]["reward"] for j in range(reps)])
+        dw = np.array([results[(si, "D1", j)]["reward"] for j in range(reps)])
         fr = np.array([results[(si, "R", j)]["fever_score"] for j in range(reps)])
         fd = np.array([results[(si, "D1", j)]["fever_score"] for j in range(reps)])
+        r, d1 = (rw, dw) if metric == "reward" else (fr, fd)
         m, t = mark_of(d1 - r)
         out.append({"i": si, "game": st["game"], "seat": st["seat"], "key": st["key"], "mark": m, "t_s": t,
                     "mean_s": float((d1 - r)[0::2].mean()), "mean_e": float((d1 - r)[1::2].mean()),
                     "wait": wait_bucket(st["wait"]), "fever": "fever_ready" if st["fever_ready"] else "no_fever",
                     "dama_han": rb.dama_han(st), "logp_riichi": st["logp_riichi"], "logp_dama": st["logp_dama"],
-                    "mark_fever_score": mark_of(fd - fr)[0], "r": r.round(6).tolist(), "d1": d1.round(6).tolist(),
-                    **({"fever_reach": st["fever_reach"], "wait_remaining": st["wait_remaining"]} if "fever_reach" in st else {})})
+                    "mark_fever_score": mark_of(fd - fr)[0], "mark_reward": mark_of(dw - rw)[0], "metric": metric,
+                    "r": r.round(6).tolist(), "d1": d1.round(6).tolist(),
+                    **({"fever_reach": st["fever_reach"], "wait_remaining": st["wait_remaining"]} if "fever_reach" in st else {}),
+                    **({"b_nuki": st["b_nuki"]} if st.get("b_nuki") is not None else {})})
     return out
 
 
@@ -494,6 +512,7 @@ def main() -> None:
     ap.add_argument("--infer-chunk", type=int, default=1024, help="1 回の推論を分ける行の数（§8.8。結果は変わらず、GPU の最大だけが下がる）")
     ap.add_argument("--out", required=True)
     ap.add_argument("--group", choices=GROUPS, default="any", help="局面の組（RECHECK_CORRECT_PLAN §8.11）。any は前の取り方")
+    ap.add_argument("--metric", choices=("reward", "fever_score"), default="reward", help="印と差の物差し（§8.14 は fever_score）")
     ap.add_argument("--recollect", default=None,
                     help="§8.13：保存した局面（*_states.jsonl）と同じ判断を、打ち直しなしで取り直して debug_analysis の [286, 320) を読み、G-a・G-b・G-c に分ける")
     a = ap.parse_args()
@@ -530,7 +549,7 @@ def main() -> None:
     if len(states) < a.states:
         raise SystemExit(f"collected only {len(states)} states < {a.states} (skipped for load {br['skipped_load']}, games finished {br['games_finished']} of {a.games})")
     save_inputs(states, out / f"{a.name}_inputs.npz")
-    ms = marks(states, br["results"], a.reps)
+    ms = marks(states, br["results"], a.reps, a.metric)
     res = {"name": a.name, "model": a.model, "update": upd, "seed": a.seed, "reps": a.reps, "threads": a.threads, "cpu_threads": ct, "games": a.games,
            "device": str(dev), "skipped_for_load": br["skipped_load"], "steps": br["steps"],
            "infer_chunk": a.infer_chunk, "games_finished": br["games_finished"], "games_to_last_state": br["games_to_last_state"], "seconds": t1 - t0,
@@ -540,7 +559,12 @@ def main() -> None:
            # 6b の線 A の偶然の線（符号の入れ替え。§8.1）
            "perm_null": perm_null(np.array([np.array(m["d1"]) - np.array(m["r"]) for m in ms])),
            "table": count_table(ms),
+           "metric": a.metric, "counts": br["counts"],
            **({"group": a.group, "summary": diff_summary(ms)} if a.group != "any" else {})}
+    if a.group != "any" and all(st.get("b_nuki") is not None for st in states):
+        # §8.14：G-a・G-b・G-c の表・線・少なさの見込み
+        tab = split_table(ms, {i: st["b_nuki"] for i, st in enumerate(states)})
+        res |= {"table_814": tab, "judge_814": judge_814(tab), "hits": hits_per_update(br["counts"])}
     (out / f"{a.name}.json").write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
     with open(out / f"{a.name}_states.jsonl", "w", encoding="utf-8") as f:
         for st, m in zip(states, ms):
@@ -562,6 +586,24 @@ def judge_813(tab: dict, n_saved: int, n_bad: int) -> dict:
     c1 = ga["p_R"] >= ALPHA
     c2 = ga["ci95"][1] >= 0
     return {"judged": True, "cond_R_not_above_null": c1, "cond_ci_upper_ge_0": c2, "riichi_not_significantly_better": bool(c1 and c2)}
+
+
+def judge_814(tab: dict) -> dict:
+    """§8.14 の d の線（組 2 の G-a と G-b）：100 局面以上の区分のどちらかで、ダマ − 立直の 95% の区間の下の端が 0 より上"""
+    use = {g: tab[g] for g in ("G-a", "G-b") if tab[g]["n"] >= MIN_GA}
+    if not use:
+        return {"judged": False, "why": f"G-a n {tab['G-a']['n']}, G-b n {tab['G-b']['n']} < {MIN_GA}"}
+    hit = {g: bool(x["ci95"][0] > 0) for g, x in use.items()}
+    return {"judged": True, "used": sorted(use), "ci_low_above_0": hit, "dama_better_somewhere": any(hit.values())}
+
+
+def hits_per_update(counts: dict, branched: float = 246.0, decisions: float = 42448.8) -> dict:
+    """§8.14 の f：1 更新に打ち比べ（むらのない取り方）が組の条件の判断に当たる数の見込み ＝ branched × 組の条件 ÷ 全部の判断。
+    既定は前の ② の stats（recheck.branched の中央値 246・eligible_ema の最後 42,448.8）"""
+    q = counts["group_cond"] / counts["decisions"] if counts["decisions"] else float("nan")
+    return {"branched_per_update": branched, "decisions_per_update": decisions, "group_cond_per_decision": q,
+            "group_cond_per_riichi_able": counts["group_cond"] / counts["riichi_able"] if counts["riichi_able"] else float("nan"),
+            "hits_per_update": branched * q, "group_cond_per_update": decisions * q}
 
 
 def main_recollect(a) -> None:

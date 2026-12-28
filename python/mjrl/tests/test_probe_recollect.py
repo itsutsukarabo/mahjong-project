@@ -120,3 +120,55 @@ def test_seen_from_log_counts_the_nuki_tiles():
     assert rp.nuki_reachable(s2, 0)  # 1m は手に 2 枚、フィ萬は抜いた、バ萬は 1 枚残り
     s3 = dict(s2, hand={"1m": 1, "Fm": 0, "Bm": 0})
     assert not rp.nuki_reachable(s3, 0)  # 1m は手に 1 枚・残り 0
+
+
+# §8.14（オーナー 2026-12-28 20:00）：② の報酬の物差し・集めの時の b_nuki・数え・線
+
+def test_collect_keeps_b_nuki_and_counts(setup):
+    cfg, model, acts, saved, ms = setup
+    assert all(0 <= s["b_nuki"] <= rp.UNREACHABLE for s in saved)
+    # 取り直しで読んだ値と同じ
+    rc = rp.recollect(model, cfg, GAMES, SEED, acts, torch.device("cpu"), saved, 256, "dama_yaku", log=lambda s: None)
+    assert [x["b_nuki"] for x in rc["got"]] == [s["b_nuki"] for s in saved]
+    assert all(m["b_nuki"] == s["b_nuki"] for m, s in zip(ms, saved))
+
+
+def test_counts_and_hits():
+    cfg = load(CONFIGS / "r6b_cur_h.toml")
+    m = cfg.model
+    m.layers, m.d_model, m.heads, m.ff, m.cand_hidden = 1, 32, 2, 64, 16
+    probe = mj_py.VecEnv(rules=cfg.env.rules, num_tables=1, seed=0, reward=cfg.env.reward, overrides=cfg.env.overrides())
+    torch.manual_seed(3)
+    model = MjModel(cfg.model, dims_of(probe)).eval()
+    acts = rb.acts_for(probe)
+    _, br = rp.collect_branch(model, cfg, 60, SEED, acts, probe.policy_layout, 2, REPS, torch.device("cpu"), 8192, lambda s: None, 256, group="dama_yaku")
+    c = br["counts"]
+    assert c["decisions"] >= c["riichi_able"] >= c["group_cond"] >= 2
+    h = rp.hits_per_update(c, 200.0, 40000.0)
+    assert abs(h["hits_per_update"] - 200.0 * c["group_cond"] / c["decisions"]) < 1e-9
+    assert abs(h["group_cond_per_update"] - 40000.0 * c["group_cond"] / c["decisions"]) < 1e-6
+
+
+def test_metric_fever_score_uses_the_score_arrays():
+    states = [{"game": 0, "seat": 0, "key": [0, 1, 0], "wait": 1.0, "fever_ready": False, "dama_yaku": True, "dama_one_han": 0.0,
+               "logp_riichi": 0.0, "logp_dama": -1.0, "dama_rem": 2.0}]
+    res = {}
+    for j in range(4):
+        res[(0, "R", j)] = {"reward": 1.0, "fever_score": 0.0 + 0.01 * j}
+        res[(0, "D1", j)] = {"reward": 0.0, "fever_score": 1.0 + 0.01 * j}
+    a = rp.marks(states, res, 4, "reward")[0]
+    b = rp.marks(states, res, 4, "fever_score")[0]
+    assert a["r"] == [1.0] * 4 and b["r"] == [0.0, 0.01, 0.02, 0.03]
+    assert a["mark"] == b["mark_reward"] and b["mark"] == a["mark_fever_score"] and b["metric"] == "fever_score"
+
+
+def test_judge_814():
+    def tab(na, lo_a, nb, lo_b):
+        return {"G-a": {"n": na, "ci95": [lo_a, lo_a + 0.1]}, "G-b": {"n": nb, "ci95": [lo_b, lo_b + 0.1]}}
+
+    assert rp.judge_814(tab(110, 0.01, 150, -0.02)) == {"judged": True, "used": ["G-a", "G-b"], "ci_low_above_0": {"G-a": True, "G-b": False},
+                                                        "dama_better_somewhere": True}
+    assert not rp.judge_814(tab(110, -0.01, 150, 0.0))["dama_better_somewhere"]  # 下の端がちょうど 0 は上ではない
+    j = rp.judge_814(tab(99, 0.5, 150, -0.1))
+    assert j["used"] == ["G-b"] and not j["dama_better_somewhere"]
+    assert not rp.judge_814(tab(99, 0.5, 80, 0.5))["judged"]
