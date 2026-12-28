@@ -7,7 +7,7 @@
   （子のプロセスと、あとから作られる池にも効かせるため）
 - 卓の結果は rayon の数で変わらない（mj-py の env.rs の deterministic_across_threads）。GPU の推論も CPU のスレッドの数で変わらない。
   CPU の推論・学習の計算は torch のスレッドの数で浮動小数点が変わる（D-147 のテストの実測：12 → 503c3276・4 → 4ec85e6d）
-- 学習（train.py・rollout）と配信（stream_gen・stage3_watch）はこれを使わない（学習の数は報告だけ。オーナー 2026-12-28）
+- 配信（stream_gen・stage3_watch）はこれを使わない。学習（train.py）は env.torch_threads が 1 以上の時だけ apply_split を呼ぶ（新しい ② の T1・T2、オーナー 2026-12-28 20:30。0 なら前のまま）
 - CPU の使う量：`CpuMeter` が、そのプロセスの全部のスレッドの CPU 時間 ÷ 経過時間（100% ＝ 1 コア）を出す
 """
 
@@ -43,6 +43,24 @@ def apply(total: int = TOTAL) -> dict:
     except RuntimeError:
         pass  # interop の池がもう動いている（同じプロセスで 2 回目）：今の数のまま。記録の interop で分かる
     _state.update(total=total, torch=torch.get_num_threads(), interop=torch.get_num_interop_threads(), rayon=r)
+    return dict(_state)
+
+
+def apply_split(torch_n: int, rayon_n: int) -> dict:
+    """torch と卓の数を別々に決める（学習の run の T1 6・6、T2 4・8。2026-12-28）。中身は apply と同じ（interop 1、環境の変数）"""
+    if torch_n < 1 or rayon_n < 1:
+        raise ValueError(f"torch と卓はどちらも 1 以上：{torch_n}, {rayon_n}")
+    os.environ["OMP_NUM_THREADS"] = str(torch_n)
+    os.environ["MKL_NUM_THREADS"] = str(torch_n)
+    os.environ["RAYON_NUM_THREADS"] = str(rayon_n)
+    import torch
+
+    torch.set_num_threads(torch_n)
+    try:
+        torch.set_num_interop_threads(1)
+    except RuntimeError:
+        pass
+    _state.update(total=torch_n + rayon_n, torch=torch.get_num_threads(), interop=torch.get_num_interop_threads(), rayon=rayon_n)
     return dict(_state)
 
 

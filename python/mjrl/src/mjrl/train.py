@@ -701,6 +701,12 @@ def main() -> None:
     if a.set:
         cfg = from_dict(apply_sets(cfg.to_dict(), a.set))
     run = Path(a.run_dir or f"runs/{cfg.name}")
+    if cfg.env.torch_threads > 0:
+        # 新しい ② の T1・T2（オーナー 2026-12-28 20:30）：torch と卓のスレッドを決める。env.threads が 0 なら卓も torch と同じ数
+        from . import cpu_threads
+
+        ct = cpu_threads.apply_split(cfg.env.torch_threads, cfg.env.threads or cfg.env.torch_threads)
+        print(f"cpu_threads {ct}", flush=True)
     tr = Trainer(cfg, run, resume=not a.no_resume)
     print(f"run={run} device={tr.dev} params={num_params(tr.model)} update={tr.update_idx}", flush=True)
     tr.train(max_updates=a.max_updates, max_seconds=a.max_minutes * 60 if a.max_minutes else None)

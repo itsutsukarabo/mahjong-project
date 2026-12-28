@@ -18,7 +18,11 @@ class EnvCfg:
     # 1局戦（①・②）は single、③は hanchan
     length: str = "single"
     tables: int = 512
+    # 卓（mj-py の rayon の池）のスレッドの数。0 は rayon の既定（RAYON_NUM_THREADS か論理コアの数）
     threads: int = 0
+    # 学習のプロセスの torch（OpenMP・MKL）のスレッドの数（2026-12-28、オーナー：新しい ② の T1・T2）。0 は今までどおり決めない（torch の既定）。
+    # 1 以上なら train.py の始めに cpu_threads.apply_split(torch_threads, threads) で決める（interop 1・OMP/MKL/RAYON の環境の変数も）
+    torch_threads: int = 0
     seed: int = 1
     reward: str = "tenhou-sanma-7dan+"
     max_events: int = 192

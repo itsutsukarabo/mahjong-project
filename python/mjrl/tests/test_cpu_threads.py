@@ -102,3 +102,21 @@ def test_watchdog_runs_the_mem_check_by_default():
     from mjrl.train import stop_reason_of
 
     assert stop_reason_of("watchdog_mem_stopwatch: [{}]") == "stop_rule"
+
+
+def test_apply_split_for_the_training_run():
+    """新しい ② の T2（torch 4・卓 8）：別々の数を決める（2026-12-28 20:30）"""
+    got = _child("import json,os,torch\nfrom mjrl import cpu_threads\nct=cpu_threads.apply_split(4, 8)\n"
+                 "print(json.dumps({'ct': ct, 'torch': torch.get_num_threads(), 'env': [os.environ[k] for k in ('OMP_NUM_THREADS','MKL_NUM_THREADS','RAYON_NUM_THREADS')],"
+                 "'vec': cpu_threads.env_threads()}))")
+    assert got["ct"] == {"total": 12, "torch": 4, "interop": 1, "rayon": 8}
+    assert got["torch"] == 4 and got["env"] == ["4", "4", "8"] and got["vec"] == 8
+
+
+def test_train_applies_the_threads_only_when_set():
+    """train.py は env.torch_threads が 1 以上の時だけ決める（0 は前のまま。D-147 の学習の hash の数は 12 で固定されたまま）"""
+    src = (Path(__file__).resolve().parents[1] / "src" / "mjrl" / "train.py").read_text(encoding="utf-8")
+    assert "if cfg.env.torch_threads > 0:" in src and "apply_split(cfg.env.torch_threads, cfg.env.threads or cfg.env.torch_threads)" in src
+    from mjrl.config import EnvCfg
+
+    assert EnvCfg().torch_threads == 0

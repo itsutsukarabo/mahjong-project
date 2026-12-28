@@ -1185,6 +1185,24 @@
   **取り直した基準が 85.64 秒以上なら遅れは本物**（新② の u362 と同じ）として止め、版が 1 つ増えた分の測り直しと合わせて報告する。線の下ならそのまま続ける
 - **③ が動いている間は、python/mjrl の全部のテストを回さない**。push に要る検査は push.sh の中でだけ回す（オーナー 2026-12-23）
 
+#### 17.8.21 新しいフィーバーの②（runs/fever2b、オーナー 2026-12-28 20:30 の決め）
+- **決め**：前の ②（runs/fever2、u323 で止めた）は前の打ち比べの式（recheck の linear・single）で育ったので続けない。① の最良（runs/fever1 の u150、`runs/fever1/best.pt`、
+  sha256 4cdad63358131ba8…）から、**打ち比べなし**で始め直す。今のコード（§17.8.20 の est3 の直し〔52b1cc1b・aadb2f9e〕の後の観測）で回す。
+  重みは直す前の観測で学んだものだが、② の学びの中で慣れていく（オーナー）。
+- **設定**：`python/mjrl/configs/fever2b.toml`。fever2.toml から変えたのは次だけ（`tests/test_fever2b_config.py` で、ほかの鍵が全部同じことを確かめる）
+  - `name`・`purpose`。run のフォルダは `runs/fever2b`（8793 の配信のサーバーが runs/fever2 を読んでいるため別にする）
+  - `[recheck]` を外した（既定の enabled = false。H・β・S/E の分けなど打ち比べのための鍵は fever2.toml にもない）
+  - `env.torch_threads`・`env.threads`：学習のプロセスの torch と卓のスレッド（新しい鍵 `env.torch_threads`。1 以上の時だけ train.py が `cpu_threads.apply_split` で決める。0 は前のまま）。
+    始めに T1（torch 6・卓 6）と T2（torch 4・卓 8）を 3 更新ずつ回して時間を測り、速い方にする（試しの重みは捨て、本番は u0 から）
+  - `ckpt.model_snapshots`：25 更新ごとに u1050 まで（柱 2 の点〔50 更新ごと〕の重みを全部残す）
+  - 同じもの：学習率（1e-4 → 1e-5、warmup_floor）・エントロピーの重み（0.0003 一定）・相手（プール、active_k 3・latest_frac 0.5）・
+    終わり方（柱 2 の止め時、直近 8 点、ε 0.009823、最長 u1050）・帯の確かめ（KL・クリップの帯、band_from 10・band_to 50）・価値だけの 20 更新・種
+- **見張り**：watchdog の memwatch（`--collect-mem-line` 既定 0.90、RL_TRAINING の memwatch の行。D-167）を回す。GPU 全体 13 GB 以下（D-138）、PC の空き 8 GB 以上。止める線は変えない
+- **run の間は mahjong-learn のコードを変えない**。フィーバーのフリテンアガリ禁止の commit が途中で main に入っても、run の作業フォルダには取り込まない
+- **u100 で 1 回止めて測る**（RECHECK_CORRECT_PLAN §8.15）：u100 の柱 2 が終わったら、チェックポイントを残して `launch_hidden.py --stop` で止め、§8.15 の測りを回し、
+  線を満たさなければ u100 から再開する（GPU を 2 本にしないため）。線を満たしたら再開せずに報告して止まる
+- **配信**：最初の重みの写し（u25）ができたら、8793 の配信用の牌譜を作るサーバーを新しい run に切り替える（写しのコードと .venv-stream の mj_py を、run と同じ commit にそろえてから）
+
 #### 17.8.11 配信が柱の評価を出すための記録（オーナー 2026-12-23）
 - 配信は runs/<run> の pillar1.jsonl・pillar2.jsonl・pillars/state.json・events.jsonl を読むだけ（右の欄に柱 1・柱 2・後戻り・段の終わり）
 - ③ の間（動いているコードは変えない）：runs/new3/pillars/meta.json を外から 1 回書いた（2026-12-23 14:59。span 200・p3_after 2・eps 0.0128、runs/new3/config.json の --set の後の値から）。configs/new3.toml の p2_eps 0.0133 は測る前の見込みで、本番は最初の柱 2（u50）の sd 0.2563 × 0.05 ＝ 0.0128 を `--set` で入れた（toml の注と runs/new3/CODE_VERSION.md）
