@@ -163,3 +163,26 @@ def test_a_reused_pid_of_another_live_process_is_not_touched(tmp_path):
     finally:
         assert lh.stop("live", pids)[0]
         assert lh.created_at(kid) is None
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows のプロセス")
+def test_stop_also_stops_children_born_while_stopping(tmp_path):
+    """子が終わるたびに次の子を起こす親（測りの台本の形）を止めても、何も残らない（2026-12-28 20:28、葉から止めて親が次の子を起こした件）"""
+    mark = f"lh_respawn_{time.time_ns()}"
+    loop = ("import subprocess, sys\n"
+            f"while True: subprocess.run([sys.executable, '-c', 'import time; time.sleep(60)', '{mark}'])\n")
+    pids = tmp_path / "pids.jsonl"
+    rec = lh.launch("loop", [sys.executable, "-c", loop], tmp_path / "loop", pids, cwd=tmp_path, cpu=True)
+    end = time.time() + 30
+    while time.time() < end and not any(nm == "python.exe" and pp != rec["pid"] for _, pp, nm in lh.processes() if pp in {rec["pid"]}):
+        time.sleep(0.1)
+    time.sleep(2)
+    ok, msg = lh.stop("loop", pids)
+    assert ok, msg
+    time.sleep(2)
+    import subprocess
+
+    left = subprocess.run(["powershell", "-NoProfile", "-Command",
+                           f"(Get-CimInstance Win32_Process | Where-Object {{ $_.CommandLine -match '{mark}' }}).Count"],
+                          capture_output=True, text=True).stdout.strip()
+    assert left in ("", "0"), left

@@ -174,7 +174,7 @@ def launch(name: str, cmd: list[str], log: Path, pids: Path, cwd: Path | None = 
 
 def stop(name: str, pids: Path, allow: frozenset[str] = ALLOWED_NAMES) -> tuple[bool, str]:
     """`name` のいちばん新しい記録のプロセスを、照合が通ったときだけ木ごと止める。（止めたか, 説明）。
-    木は `tree`（作られた時刻が親より後の子だけ）で、葉から 1 つずつ taskkill /F（/T は使わない。親の番号だけでたどるため）"""
+    木は `tree`（作られた時刻が親より後の子だけ）で、親から先に 1 つずつ taskkill /F（/T は使わない。親の番号だけでたどるため）。止める間に生まれた子も見回して止める"""
     rec = latest(name, pids)
     if rec is None:
         return False, f"止めていない：{name} の記録がない"
@@ -184,13 +184,30 @@ def stop(name: str, pids: Path, allow: frozenset[str] = ALLOWED_NAMES) -> tuple[
     bad = check_names(t, allow)
     if bad:
         return False, f"止めていない：木の中に決まった名前以外のプロセスがある：{bad}"
+    # 親から先に止める（2026-12-28 20:28：葉から止めたら、まだ生きていた親が、その間に次の子を起こした）。止めた後も、止めた木の PID を親に持ち、
+    # 作られた時刻がその親より後のプロセスが残っていれば（止める間に生まれた子）、見回して止める
     codes = []
-    for pid, cc, _ in reversed(t):
+    known = {pid: cc for pid, cc, _ in t}
+    for pid, cc, _ in t:
         if (c := created_at(pid)) is not None and abs(c - cc) < 0.01:
             codes.append(subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True, check=False).returncode)
+    for _ in range(20):
+        late = []
+        for pid, ppid, nm in processes():
+            if ppid in known and pid not in known and (c := created_at(pid)) is not None and c >= known[ppid]:
+                late.append((pid, c, nm))
+        if not late:
+            break
+        bad = [f"{pid} {nm}" for pid, _, nm in late if nm not in allow]
+        if bad:
+            return False, f"止めている途中で、決まった名前以外の子が生まれた（止めていない）：{bad}"
+        for pid, c, _ in late:
+            known[pid] = c
+            codes.append(subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True, check=False).returncode)
+        time.sleep(0.2)
     for _ in range(50):
-        if not same_process(rec):
-            return True, f"止めた：{name} PID {rec['pid']}（{rec['at']} 起動、照合 OK、木の {len(t)} 個）"
+        if not same_process(rec) and all((c := created_at(pid)) is None or abs(c - cc) >= 0.01 for pid, cc in known.items()):
+            return True, f"止めた：{name} PID {rec['pid']}（{rec['at']} 起動、照合 OK、木の {len(known)} 個）"
         time.sleep(0.1)
     return False, f"止まっていない：PID {rec['pid']}（taskkill の終了コード {codes}）"
 
