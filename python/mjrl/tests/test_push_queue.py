@@ -582,6 +582,68 @@ def test_three_staggered_push_in_arrival_order(repos):
     assert tickets(repos) == [] and not repos.lock.exists()
 
 
+def test_a_recheck_keeps_the_place_in_line(repos):
+    """検査し直しの間も鍵の順番の場所を持つ（オーナー 2026-12-28、CI 52236600981 の test_three_staggered_push_in_arrival_order）。
+    c・a・b の順に着き、c の push で main が進むので a・b とも検査し直す。a の検査は長く（4 秒）、b は短い（0.3 秒）。
+    前は鍵を返す時に札も手放したので、検査し直しの早く終わった b が a を抜いた（来た順に push できない）。今は a の場所の後ろで b が待つ"""
+    owner, ps = live_owner(), []
+    try:
+        repos.put_lock(owner.pid, age=60)
+        for name, sec in [("c", "0.3"), ("a", "4"), ("b", "0.3")]:
+            r = repos.clone(name)
+            repos.commit(r, f"f{name}")
+            ps.append(repos.start(r, "--name", f"session-{name}", CHECK_SECONDS=sec))
+            until(lambda: len(tickets(repos)) == len(ps), f"ticket of {name}")
+            time.sleep(1.5)  # 前の人の札と時刻がはっきり違う
+        shutil.rmtree(repos.lock)  # 持ち主が返した
+        outs = [repos.finish(p) for p in ps]
+    finally:
+        owner.communicate(b"\n")
+        stop_all(ps)
+    assert [rc for rc, _ in outs] == [0, 0, 0], outs
+    assert repos.main_log()[:3] == ["fb", "fa", "fc"], (repos.main_log(), outs)
+    out_a = outs[1][1]
+    assert "鍵の順番の場所は持ったままです" in out_a, out_a
+    assert tickets(repos) == [] and not repos.lock.exists()
+
+
+def test_the_place_in_line_is_returned_when_stopped(repos):
+    """検査し直しの間（鍵の順番の場所だけを持つ間）に止められても、その札は残らない（TERM で止める。終わりの処理が札を消す）"""
+    import threading
+
+    owner, ps = live_owner(), []
+    c, a = repos.clone("c"), repos.clone("a")
+    repos.commit(c, "fc")
+    repos.commit(a, "fa")
+    try:
+        repos.put_lock(owner.pid, age=60)
+        ps.append(repos.start(c, "--name", "session-c", CHECK_SECONDS="0.3"))
+        until(lambda: len(tickets(repos)) == 1, "ticket of c")
+        time.sleep(1.5)
+
+        def let_go():  # a が札を取ったら持ち主が鍵を返す（c が push して main が進み、a は検査し直す）
+            until(lambda: len(tickets(repos)) == 2, "ticket of a")
+            shutil.rmtree(repos.lock)
+
+        th = threading.Thread(target=let_go)
+        th.start()
+        out_a = repos.tmp / "a_push.out"
+        code = (
+            f'bash tools/push.sh --name session-a >"{out_a.as_posix()}" 2>&1 & p=$!; '
+            f'until grep -q "鍵の順番の場所は持ったままです" "{out_a.as_posix()}" 2>/dev/null; do sleep 0.2; done; '
+            f'ls "{repos.queue.as_posix()}" | wc -l | sed "s/^ */held=/"; kill -TERM $p; wait $p; echo "rc=$?"'
+        )
+        out = repos.shell(a, code, CHECK_SECONDS="3")
+        th.join()
+        assert "held=1" in out and "rc=143" in out, (out, out_a.read_text(encoding="utf-8"))
+        assert repos.finish(ps[0])[0] == 0
+    finally:
+        owner.communicate(b"\n")
+        stop_all(ps)
+    assert tickets(repos) == [], tickets(repos)
+    assert repos.main_log()[:1] == ["fc"], repos.main_log()
+
+
 def test_stopped_while_waiting_leaves_no_ticket(repos):
     a = repos.clone("a")
     repos.commit(a, "fa")

@@ -38,7 +38,7 @@ CLEAN_EPOCH="o1-2026-12-19"                  # [profile.test] opt-level = 1（DE
 CHECK_NICE=10                                # 検査の優先度（nice の値。Windows では 5〜14 が BelowNormal、15 以上が Idle）
 KEEP_LOGS="${MJ_PUSH_KEEP_LOGS:-20}"         # 残す検査の記録の数（セッションの作業フォルダごと）
 LOG_MARK="mj-push-log"                       # push.sh が書いた記録の印（このファイルのあるフォルダだけを消す）
-TOKEN="" CHILD="" RC=0 TICKET="" SLOT="" SLOT_SINCE="" WT="" LOW="" LOGS="" LOAD="" LOAD_START=""
+TOKEN="" CHILD="" RC=0 TICKET="" PLACE="" PLACE_ID="" SLOT="" SLOT_SINCE="" WT="" LOW="" LOGS="" LOAD="" LOAD_START=""
 
 say() { echo "[push $(date +%T)] $*"; }
 die() { say "止まります：$*"; exit 1; }
@@ -63,6 +63,7 @@ on_exit() {
   local rc=$?
   stop_load
   release
+  drop_place
   say "終わりました（終了コード $rc）"
 }
 
@@ -87,6 +88,24 @@ take_ticket() {
 drop_ticket() {
   [ -n "$TICKET" ] && rm -f "$TICKET"
   TICKET=""
+}
+
+# 鍵の順番の場所（オーナー 2026-12-28。CI 52236600981〔12/28 15:05 JST〕の test_three_staggered_push_in_arrival_order）：
+# 鍵を取った後に main が進んでいて検査し直す時・先を越された時・空きメモリで検査を止めた時は、鍵は返すが、最初の鍵の札と
+# 同じ名前の札を置き直して、検査し直しの間も持つ。前は札を手放して、検査し直しが終わってから新しい札を取ったので、同じく
+# 検査し直す後の人が、検査し直しの早く終わった順に抜いた（着いた順にならなかった）。後の人は、この札の前で待つ
+keep_place() {
+  local q="$QUEUE"
+  [ -n "$PLACE_ID" ] || return 0
+  mkdir "$q" 2>/dev/null || [ -d "$q" ] || die "番号札の場所を作れません：$q"
+  printf 'pid=%s\nname=%s\ndir=%s\ntime=%s\n' "$(my_pid)" "$NAME" "$PWD" "$(date '+%F %T')" >"$q/.$PLACE_ID" &&
+    mv -f "$q/.$PLACE_ID" "$q/$PLACE_ID" || die "番号札を置けません：$q"
+  PLACE="$q/$PLACE_ID"
+}
+
+drop_place() {
+  [ -n "$PLACE" ] && rm -f "$PLACE"
+  PLACE=""
 }
 
 # 自分の札のある置き場の札を着いた順に（名前の時刻は桁が同じなので、文字の順＝時刻の順）
@@ -678,7 +697,14 @@ break_stale() {
 
 acquire() {
   local t0 last="" token pid since age who state
-  take_ticket "$QUEUE"
+  if [ -n "$PLACE" ] && [ -e "$PLACE" ]; then
+    TICKET="$PLACE" # 検査し直しの間も持っていた場所で待つ（keep_place）
+    PLACE=""
+  else
+    PLACE=""
+    take_ticket "$QUEUE"
+  fi
+  PLACE_ID="${PLACE_ID:-${TICKET##*/}}" # 最初の鍵の札の名前（着いた時刻）
   wait_turn "鍵の"
   t0=$(date +%s)
   while ! mkdir "$LOCK" 2>/dev/null; do
@@ -805,6 +831,7 @@ main() {
       stops=$((stops + 1))
       [ "$stops" -le "$MEM_STOPS_MAX" ] || die "空きメモリが足りず、検査を $stops 回止めました（空き ${LOW} MB）"
       say "空きメモリが ${LOW} MB に減ったので、検査を止めました（$stops 回目）。枠と鍵を返し、空くのを待って検査し直します"
+      [ -z "$TOKEN" ] || keep_place
       release
       i=$((i - 1)) # main が進んだ回数には数えない
       continue
@@ -817,7 +844,8 @@ main() {
     [ -n "$TOKEN" ] || acquire
     fetch_main || die "fetch に失敗しました"
     if [ "$(git rev-parse origin/main)" != "$base" ]; then
-      say "検査の間に main が進みました。鍵を返して、取り込み直して検査し直します（$i/$TRIES）"
+      say "検査の間に main が進みました。鍵を返して、取り込み直して検査し直します（$i/$TRIES）。鍵の順番の場所は持ったままです"
+      keep_place
       release
       continue
     fi
@@ -828,7 +856,8 @@ main() {
       return 0
     fi
     grep -qE '^ ! \[(remote )?rejected\]' "$log" || die "検査か push が通りませんでした"
-    say "ほかの push に先を越されました。鍵を返して、取り込み直します（$i/$TRIES）"
+    say "ほかの push に先を越されました。鍵を返して、取り込み直します（$i/$TRIES）。鍵の順番の場所は持ったままです"
+    keep_place
     release
   done
   die "$TRIES 回とも main が進みました（または先を越されました）"
