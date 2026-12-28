@@ -128,14 +128,14 @@ p1_start_update = 0
 p1_x_extra = ["new2_u900=runs/new2/models/snap_u0000900.pt", "new2_u750=runs/new2/models/snap_u0000750.pt",
   "new2_u600=runs/new2/models/snap_u0000600.pt", "new2_u450=runs/new2/models/snap_u0000450.pt"]
 p1_x_extra_until = 4
-# 柱 2：新② の u900・u600・u400・u225 と RuleBot（3 着の決まりをかける：env.skip_win）、相手ごとに 2,000 の始まり、毎回同じ組、50 更新ごと、直近 6 点
+# 柱 2：新② の u900・u600・u400・u225 と RuleBot（3 着の決まりをかける：env.skip_win）、相手ごとに 2,000 の始まり、毎回同じ組、50 更新ごと、直近 8 点（オーナー 2026-12-28。前の runs/new3 は 6 点で回した。8 点がそろうのは u400 から）
 p2_every = 50
 p2_walls = 2000
 p2_seed = 55_900_001
 p2_opponents = ["new2_u900=runs/new2/models/snap_u0000900.pt", "new2_u600=runs/new2/models/snap_u0000600.pt",
   "new2_u400=runs/new2/models/snap_u0000400.pt", "new2_u225=runs/new2/models/snap_u0000225.pt"]
 p2_rulebot = true
-p2_points = 6
+p2_points = 8
 p2_span = 200
 # ε は ③ の最初の評価で測った sd × 0.05 に置き替えて記録する（§17.8.4）。この値は測る前の見込み（南 3 局の sd 0.266 × 0.05）。
 # 本番の runs/new3 は、最初の柱 2（u50）の sd 0.2563（相手 4 つの sd_per_wall の平均）× 0.05 ＝ 0.0128 を `--set eval.p2_eps=0.0128` で入れた

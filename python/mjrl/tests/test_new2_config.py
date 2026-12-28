@@ -54,9 +54,19 @@ def test_reward_pool_gate(cfg):
     assert not cfg.pool.self_only and cfg.pool.latest_frac == 0.5
     assert cfg.init_from == "runs/new1/best.pt" and not cfg.ppo.init_optimizer_from
     e = cfg.eval
-    assert (e.gate, e.adopt, e.walls, e.gate_streak, e.every, e.ema_decay) == ("vs_past_best", "significant", 2200, 3, 25, 0.9)
+    assert (e.gate, e.adopt, e.walls, e.gate_streak, e.every, e.ema_decay) == ("vs_past_best", "significant", 2200, 4, 25, 0.9)
     assert cfg.watch.term_effect
     assert set(range(25, 1051, 25)) <= set(cfg.ckpt.model_snapshots)
+
+
+def test_gate_four_losses_new1_new2(cfg):
+    """門は 4 回続けて勝てなければ終わり（オーナー 2026-12-28。前の runs/new1・runs/new2 は 3 回で回した）。
+    最短（gate_min_updates）・最長（stop_at_update）・評価の間かく（25 更新ごと）は変えない"""
+    new1 = load(CFG.parent / "new1.toml")
+    for c, min_upd, stop in ((new1, 100, 240), (cfg, 200, 1050)):
+        e = c.eval
+        assert e.gate_streak == 4 and e.gate_streak != 3
+        assert (e.gate_min_updates, c.stop_at_update, e.every, e.gate) == (min_upd, stop, 25, "vs_past_best")
 
 
 def test_same_model_as_new1(cfg):

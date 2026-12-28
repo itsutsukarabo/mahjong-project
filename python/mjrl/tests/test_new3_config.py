@@ -34,7 +34,9 @@ def test_decided_values(cfg):
     e = cfg.eval
     assert (e.scheme, e.gate, e.every) == ("pillars", "", 25)
     assert (e.p1_every, e.p1_walls, e.p1_start_update, e.p1_start_ckpt) == (25, 3300, 0, "")
-    assert e.p2_every == 50 and e.p2_walls == 2000 and e.p2_rulebot and e.p2_points == 6
+    # 止め時は直近 8 点の傾き（オーナー 2026-12-28。前の runs/new3 は 6 点で回した）。span・ε・間かく・相手・牌山の数は変えない
+    assert e.p2_every == 50 and e.p2_walls == 2000 and e.p2_rulebot and e.p2_points == 8 and e.p2_points != 6
+    assert e.p2_span == 200 and e.p2_eps == pytest.approx(0.0133)
     assert [s.split("=")[0] for s in e.p2_opponents] == ["new2_u900", "new2_u600", "new2_u400", "new2_u225"]
     assert e.p3_after == 2
     # 種の名前空間は新② の柱と重ならない
