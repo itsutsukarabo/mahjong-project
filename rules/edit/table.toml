@@ -12,7 +12,7 @@
 # テスト：crates/mj-wasm/tests/rules_edit_table.rs（カタログとずれたら落ちる）
 version = 1
 
-# どの基本でも出さない（49 項目）。フィーバー由来（PLAN §2.5）と、段 2 で牌の設定にまとまる牌の項目
+# どの基本でも出さない（46 項目）。フィーバー由来（PLAN §2.5）と、段 2 で牌の設定にまとまる牌の項目
 hidden = [
   # 点数の方式 han_linear とその点・1 翻の昇格
   "points.scoring",
@@ -37,10 +37,6 @@ hidden = [
   "tiles.seven_as_nine",
   "dora.red_seven_han",
   "dora.rainbow_seven_han",
-  # 山の形（fixed_rinshan）
-  "wall.layout",
-  "wall.rinshan_tiles",
-  "wall.haitei_on_last_rinshan",
   # 抜き牌（フィーバー）
   "kita.replacement_draw",
   "kita.ron_on_kita_hands",
@@ -115,7 +111,11 @@ items = [
   "wall.dora_indicator_slots",
   "wall.dead_wall",
   "wall.rinshan_max",
+  # 山の形（PLAN 4 版 §2.5、オーナー 2026-12-28）：fixed_rinshan の時だけ下の 3 つを使う（ほかの形では薄く出す）
+  "wall.layout",
+  "wall.rinshan_tiles",
   "wall.kan_dora_column_drawn",
+  "wall.haitei_on_last_rinshan",
 ]
 
 [[group]]

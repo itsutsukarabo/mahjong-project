@@ -484,17 +484,17 @@ pub const RELATIONS: &[Relation] = {
         rel(
             "R19",
             "wall.rinshan_tiles must be 0 unless wall.layout = fixed_rinshan",
-            NotReachable,
+            Repair,
         ),
         rel(
             "R19",
             "wall.rinshan_tiles must be >= 1 with wall.layout = fixed_rinshan",
-            NotReachable,
+            Repair,
         ),
         rel(
             "R19",
             "wall.rinshan_max must be <= wall.rinshan_tiles with wall.layout = fixed_rinshan",
-            NotReachable,
+            Repair,
         ),
         rel("R20", "calls.max_ron must be < num_players", Refuse),
         rel(
@@ -534,6 +534,9 @@ pub fn because_text(id: &str) -> &'static str {
     match id {
         "R18" => "王牌の枚数は、ドラ表示牌の枠の 2 倍より少なくできません",
         "R21" => "1 手の時間も予備の時間も 0 なので、持ち時間をなしにしました",
+        "R19" => {
+            "嶺上牌の別の列は、山の形が fixed_rinshan の時だけ使い、嶺上ツモの上限はその枚数までです"
+        }
         _ => "",
     }
 }
@@ -710,6 +713,40 @@ impl Table {
                 );
             }
         }
+        // R19：嶺上牌の別の列は fixed_rinshan の時だけ（1 枚以上・上限 ≦ 枚数）、ほかの形では 0。変えた側でない方を直す
+        let fixed_rinshan =
+            lookup(&t, "wall.layout").and_then(toml::Value::as_str) == Some("fixed_rinshan");
+        let (tiles, max) = (int(&t, "wall.rinshan_tiles"), int(&t, "wall.rinshan_max"));
+        if !fixed_rinshan && tiles != 0 && key == "wall.layout" {
+            fix(&mut t, "wall.rinshan_tiles", toml::Value::Integer(0), "R19");
+        }
+        if fixed_rinshan {
+            if tiles == 0 && key == "wall.layout" {
+                // 今の嶺上ツモの上限の数だけ用意する（天鳳三麻 8・四麻 4）
+                fix(
+                    &mut t,
+                    "wall.rinshan_tiles",
+                    toml::Value::Integer(max.max(1)),
+                    "R19",
+                );
+            } else if tiles >= 1 && max > tiles {
+                if key == "wall.rinshan_max" {
+                    fix(
+                        &mut t,
+                        "wall.rinshan_tiles",
+                        toml::Value::Integer(max),
+                        "R19",
+                    );
+                } else {
+                    fix(
+                        &mut t,
+                        "wall.rinshan_max",
+                        toml::Value::Integer(tiles),
+                        "R19",
+                    );
+                }
+            }
+        }
         // R21：持ち時間ありで 1 手も予備も 0 になったら、持ち時間をなしに（入れた時に両方 0 なら断る：値を作らない）
         let on = lookup(&t, "time.enabled").and_then(toml::Value::as_bool) == Some(true);
         if on
@@ -788,6 +825,13 @@ fn inactive(key: &str, t: &toml::Table) -> Option<&'static str> {
     let b = |k: &str| lookup(t, k).and_then(toml::Value::as_bool);
     if key.starts_with("kita.") && key != "kita.mode" && s("kita.mode").as_deref() == Some("none") {
         return Some("北抜きなしでは使いません");
+    }
+    if matches!(
+        key,
+        "wall.rinshan_tiles" | "wall.kan_dora_column_drawn" | "wall.haitei_on_last_rinshan"
+    ) && s("wall.layout").as_deref() != Some("fixed_rinshan")
+    {
+        return Some("王牌を残す山の形では使いません");
     }
     if key.starts_with("chips.values.") && b("chips.enabled") == Some(false) {
         return Some("祝儀なしでは使いません");

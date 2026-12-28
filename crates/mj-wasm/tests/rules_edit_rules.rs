@@ -64,7 +64,7 @@ fn every_validate_message_is_in_relations() {
         .filter(|r| r.handling == Handling::Repair)
         .map(|r| r.id)
         .collect();
-    assert_eq!(repaired, ["R18", "R21"]);
+    assert_eq!(repaired, ["R18", "R19", "R19", "R19", "R21"]);
 }
 
 #[test]
@@ -259,6 +259,92 @@ fn r18_the_dead_wall_and_the_indicator_slots_follow_each_other() {
 }
 
 #[test]
+fn r19_the_rinshan_column_follows_the_wall_layout() {
+    let t = Table::repo();
+    let fix =
+        |e: &mj_wasm::rules_edit::Edited| -> Vec<(String, toml::Value, toml::Value, &'static str)> {
+            e.fixed
+                .iter()
+                .map(|f| (f.key.clone(), f.from.clone(), f.to.clone(), f.because))
+                .collect()
+        };
+    // fixed_rinshan にすると、嶺上牌の列を今の嶺上ツモの上限だけ用意する（三麻 8・四麻 4）
+    for (base, max) in [("tenhou-sanma", 8), ("tenhou-yonma", 4)] {
+        let a = t
+            .edit(base, &Edits::new(), "wall.layout", s("fixed_rinshan"))
+            .unwrap();
+        assert_eq!(
+            fix(&a),
+            [("wall.rinshan_tiles".to_string(), int(0), int(max), "R19")],
+            "{base}"
+        );
+        assert_eq!(a.rules.wall.rinshan_tiles, max as u8);
+        // 戻すと 0 に戻り、edits は空
+        let b = t
+            .edit(base, &a.edits, "wall.layout", s("dead_wall_constant"))
+            .unwrap();
+        assert_eq!(
+            fix(&b),
+            [("wall.rinshan_tiles".to_string(), int(max), int(0), "R19")]
+        );
+        assert!(b.edits.is_empty(), "{base}: {:?}", b.edits);
+    }
+    let fr = t
+        .edit(
+            "tenhou-sanma",
+            &Edits::new(),
+            "wall.layout",
+            s("fixed_rinshan"),
+        )
+        .unwrap()
+        .edits;
+    // 列を上限より少なくすると上限が下がる、上限を列より多くすると列が増える
+    let c = t
+        .edit("tenhou-sanma", &fr, "wall.rinshan_tiles", int(5))
+        .unwrap();
+    assert_eq!(
+        fix(&c),
+        [("wall.rinshan_max".to_string(), int(8), int(5), "R19")]
+    );
+    let d = t
+        .edit("tenhou-sanma", &fr, "wall.rinshan_max", int(12))
+        .unwrap();
+    assert_eq!(
+        fix(&d),
+        [("wall.rinshan_tiles".to_string(), int(8), int(12), "R19")]
+    );
+    // fixed_rinshan で列を 0 にはできない：断る
+    let r = t.edit("tenhou-sanma", &fr, "wall.rinshan_tiles", int(0));
+    assert!(r.is_err_and(|m| m.contains("wall.rinshan_tiles must be >= 1")));
+    // 王牌を残す形では列の項目を薄く出し、fixed_rinshan では出す
+    let inactive = |edits: &Edits, key: &str| {
+        let v = t.view("tenhou-sanma", edits).unwrap();
+        v["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|g| g["items"].as_array().unwrap().clone())
+            .find(|i| i["key"] == key)
+            .unwrap()
+            .get("inactive")
+            .cloned()
+    };
+    for k in [
+        "wall.rinshan_tiles",
+        "wall.kan_dora_column_drawn",
+        "wall.haitei_on_last_rinshan",
+    ] {
+        assert_eq!(
+            inactive(&Edits::new(), k),
+            Some(Value::from("王牌を残す山の形では使いません")),
+            "{k}"
+        );
+        assert_eq!(inactive(&fr, k), None, "{k}");
+    }
+    assert_eq!(inactive(&Edits::new(), "wall.layout"), None);
+}
+
+#[test]
 fn r21_time_with_no_seconds_is_turned_off() {
     let t = Table::repo();
     // 両方 0 のまま入れるのは断る（値を作らない）
@@ -389,7 +475,7 @@ fn the_view_lists_every_shown_item_with_its_state() {
         .iter()
         .flat_map(|g| g["items"].as_array().unwrap())
         .collect();
-    assert_eq!(items.len(), 126);
+    assert_eq!(items.len(), 129);
     let item = |k: &str| *items.iter().find(|i| i["key"] == k).unwrap();
     assert_eq!(item("tiles.manzu")["state"], "fixed");
     assert_eq!(item("table.length")["state"], "editable");
@@ -426,7 +512,7 @@ fn the_view_lists_every_shown_item_with_its_state() {
     assert_eq!(k("kita.mandatory")["inactive"], "北抜きなしでは使いません");
     assert_eq!(k("kita.mode")["state"], "fixed");
     // 萬子の混一色は三麻だけ：四麻の窓に出さず、変えるのも断る（オーナー 2026-12-28）
-    assert_eq!(ky.len(), 125);
+    assert_eq!(ky.len(), 128);
     assert!(ky.iter().all(|i| i["key"] != "yaku.extra_yakuman"));
     assert_eq!(
         item("yaku.extra_yakuman")["kind"]["values"][0]["value"],

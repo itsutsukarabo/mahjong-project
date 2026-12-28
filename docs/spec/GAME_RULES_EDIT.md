@@ -30,7 +30,7 @@
 
 ```toml
 version = 1
-# どの基本でも出さない項目（49）
+# どの基本でも出さない項目（46）
 hidden = ["points.scoring", "…", "pocchi.win_tile"]
 
 [[group]]                      # 出す項目のまとまり。並びは画面の並び
@@ -57,7 +57,7 @@ hidden = ["yaku.extra_yakuman"]   # この基本では出さない（書かな�
 
 - **「変えられる」を書く**（Q2 の答え）：`[[group]]` の `items` が出す項目の一覧で、基本の `fixed` になければ「変えられる」。出さない項目は `hidden` に書く。カタログのキーはどれも `items`・`hidden`・組の項目のどれか 1 か所にだけ出る（書き漏れは「出さない」にも「変えられる」にもならず、テストで落ちる）
 - 部品の型（トグル・選ぶ・数・秒・ウマ）は、カタログの `Kind` から決め、表には書かない（ずれないように）
-- 天鳳四麻は、4 人の関係（validate の R3・R4・R15）で `points.tsumo_payment` と `kita.mode` も固定。萬子の混一色の役満（`yaku.extra_yakuman` の `manzu_honitsu`）は三麻の決まり（四麻ではふつうの混一色）なので、四麻では基本の `hidden` で出さない（オーナー 2026-12-28）。四麻は出さない 50・固定 5・変えられる 121
+- 天鳳四麻は、4 人の関係（validate の R3・R4・R15）で `points.tsumo_payment` と `kita.mode` も固定。萬子の混一色の役満（`yaku.extra_yakuman` の `manzu_honitsu`）は三麻の決まり（四麻ではふつうの混一色）なので、四麻では基本の `hidden` で出さない（オーナー 2026-12-28）。四麻は出さない 47・固定 5・変えられる 124（山の形を出した後）
   - フィーバーが R15（4 人なら北抜きなし）を外したら、四麻でも `kita.mode` と `kita.*` を出す（オーナー 2026-12-28 の知らせ。main に入るまでは今の validate のとおり）
 - 読む所：`crates/mj-wasm/src/rules_edit.rs`（`Table::parse`・`Table::repo`・`shown`・`combo_state`・`problems`）。画面とサーバーは S1-b からこの口を WASM で使う
 
@@ -82,14 +82,14 @@ hidden = ["yaku.extra_yakuman"]   # この基本では出さない（書かな�
 
 PLAN §2.5（3 版）のとおり、フィーバー由来の項目は、アリス系（段 2 の後。§1.4）・リーチのみの役満・萬子の混一色・フリテンリーチ禁止のほかは出さない。
 
-**出さない（49 項目、両方の基本）**：`points.scoring`、`points.ron_per_han`、`points.tsumo_each_per_han`、`points.ron_per_hit`、`points.tsumo_each_per_hit`、`points.one_han_promote_to`、`tiles.red_sevens.*`（3）、`tiles.rainbow_sevens.*`（3）、`tiles.pocchi`、`tiles.dead`、`tiles.kokushi_only`、`tiles.seven_as_nine`、`wall.layout`、`wall.rinshan_tiles`、`wall.haitei_on_last_rinshan`、`dora.red_seven_han`、`dora.rainbow_seven_han`、`kita.replacement_draw`、`kita.ron_on_kita_hands`、`yakuman.han_value`、`yakuman.suuankou_han`、`yakuman.suuankou_han_tanki`、`rake.*`（6）、`alice.*`（6）、`fever.*`（9）、`pocchi.*`（2）
+**出さない（46 項目、両方の基本。PLAN 4 版で山の形の 3 つを出す方へ移した）**：`points.scoring`、`points.ron_per_han`、`points.tsumo_each_per_han`、`points.ron_per_hit`、`points.tsumo_each_per_hit`、`points.one_han_promote_to`、`tiles.red_sevens.*`（3）、`tiles.rainbow_sevens.*`（3）、`tiles.pocchi`、`tiles.dead`、`tiles.kokushi_only`、`tiles.seven_as_nine`、`dora.red_seven_han`、`dora.rainbow_seven_han`、`kita.replacement_draw`、`kita.ron_on_kita_hands`、`yakuman.han_value`、`yakuman.suuankou_han`、`yakuman.suuankou_han_tanki`、`rake.*`（6）、`alice.*`（6）、`fever.*`（9）、`pocchi.*`（2）
 
 - `yakuman.han_value`・`suuankou_han*` は han_linear のための翻なので、`points.scoring` を出さないなら効かない［推測：`catalog.rs` の desc で han_linear と書いてある］
 - 牌の項目（赤 7・虹 7・白ポッチ・`tiles.dead` など）は、段 2 で牌の設定の形にまとまるので、段 1 では出さない
 
 **固定（見せるが押せない）**：`table.num_players`（基本で決まる）、`tiles.manzu`（段 2 の枚数の設定で表す。§2 の問い Q6）、`table.tobi_single_kyoku`（D-012：1 局戦は飛びなし）
 
-**変えられる（124 項目。そのうち 2 つのキーは「フリテンリーチ禁止」の 1 つの項目で動かす：§1.5）**：上の残りの全部。`table.*`（長さを含む）・`points.*` の fu_han の項目・`tiles.red_fives.*`・`wall.dora_indicator_slots`・`dead_wall`・`rinshan_max`・`kan_dora_column_drawn`・`calls.*`・`riichi.*`・`dora.*`（赤 7・虹 7 の翻を除く）・`kita.*`（2 つを除く）・`draws.*`・`yaku.*`・`yakuman.*`（han_linear の 3 つを除く。国士の暗槓ロンは一般の決まりなので出す：Q4 の答え）・`chips.*`・`log_visibility.*`・`time.*`
+**変えられる（127 項目。山の形 `wall.layout`・`wall.rinshan_tiles`・`wall.haitei_on_last_rinshan` を含む〔PLAN 4 版 §2.5、オーナー 2026-12-28。`fixed_rinshan` でだけ使う 3 つ〔`kan_dora_column_drawn` を含む〕は、ほかの形では薄く出す：Q5〕。そのうち 2 つのキーは「フリテンリーチ禁止」の 1 つの項目で動かす：§1.5）**：上の残りの全部。`table.*`（長さを含む）・`points.*` の fu_han の項目・`tiles.red_fives.*`・`wall.dora_indicator_slots`・`dead_wall`・`rinshan_max`・`kan_dora_column_drawn`・`calls.*`・`riichi.*`・`dora.*`（赤 7・虹 7 の翻を除く）・`kita.*`（2 つを除く）・`draws.*`・`yaku.*`・`yakuman.*`（han_linear の 3 つを除く。国士の暗槓ロンは一般の決まりなので出す：Q4 の答え）・`chips.*`・`log_visibility.*`・`time.*`
 
 値の一部だけを出す項目（`values`）：
 
@@ -103,7 +103,7 @@ PLAN §2.5（3 版）のとおり、フィーバー由来の項目は、アリ�
 
 ### 1.4 アリス系とリーチのみの役満（PLAN §2.5）
 
-- **今のアリス（`alice.*`）は天鳳の基本の上では通らない**：validate が `wall.layout = fixed_rinshan` と `points.scoring = han_linear` を求める（`rules.rs` 1323〜1328 行）。どちらも天鳳では出さない項目。PLAN §4.4 のとおり新しいアリスは新しいキー（段 2）なので、**段 1 ではアリス系を出さない**［案］
+- **今のアリス（`alice.*`）は天鳳の基本の上では通らない**：validate が `wall.layout = fixed_rinshan` と `points.scoring = han_linear` を求める（`rules.rs` 1323〜1328 行）。han_linear は天鳳では出さない項目（`wall.layout` は PLAN 4 版で出す方へ）。PLAN §4.4 のとおり新しいアリスは新しいキー（段 2）なので、**段 1 ではアリス系を出さない**［案］
 - **リーチのみの役満（`yaku.riichi_only_ron_yakuman`）は今のままで出せる**：fu_han でも役満の点で数える（`yaku.rs` 376〜395 行、`yakuman_base`）。validate に関係はない。段 1 で「変えられる」にする［案］
   - 「ヒットがあっても役満のまま」（PLAN §2.5）は、今の `alice.hits_on_yakuman` の決まりの外（今のアリスが出ないので段 1 では起きない）。段 2 の新しいアリスで確かめる
 
@@ -141,7 +141,7 @@ PLAN §2.5（3 版）のとおり、フィーバー由来の項目は、アリ�
 | R16 | 北抜きなら `kita.tiles` は空でない（1396） | 部品が空にさせない（最後の 1 つは外せない。Q7 の答え）。天鳳では出す値が `N` だけなので、`kita.tiles` は実際には動かない | 部品で起きない |
 | R17 | `kita.tiles` の重なりなし、フィ萬・バ萬は `ones_sevens_fi_ba`（1399〜1410） | 部品と `values` で起きない | いいえ |
 | R18 | `wall.dead_wall ≧ 2 × wall.dora_indicator_slots`（1413） | 変えた側でない方を直す（表示牌の枠を増やしたら王牌を増やす・王牌を減らしたら枠を減らす） | はい |
-| R19 | `fixed_rinshan` でなければ `rinshan_tiles = 0`（1419） | 出さない | いいえ |
+| R19 | `fixed_rinshan` でなければ `rinshan_tiles = 0`、`fixed_rinshan` なら 1 以上で `rinshan_max` 以下（1417〜1434） | 直す（PLAN 4 版 §2.5 で山の形を出したため）：山の形を `fixed_rinshan` にすると列を今の `rinshan_max` だけ（三麻 8・四麻 4）、戻すと 0。列を上限より少なくすると上限を下げ、上限を列より多くすると列を増やす。`fixed_rinshan` で列を 0 にするのは断る | はい |
 | R20 | `calls.max_ron < 人数`（1436） | 範囲を人数 − 1 までにする（三麻 2・四麻 3） | 値で除く |
 | R21 | 持ち時間ありなら `per_action` か `reserve` が 0 より大きい（1439） | 両方 0 にしたら `time.enabled` を切る［案］ | はい |
 | R22 | 聴牌料は 1〜人数−1 で割り切れる（1446） | 直さない（入力の時に断る。三麻は 2 の倍数、四麻は 6 の倍数） | はい |
@@ -267,7 +267,8 @@ PLAN §3.2・§8 のとおり、エンジンと同じ所に置いて、画面・
 - 置き場所：`crates/mj-wasm/tests/rules_edit_rulebot.rs`（S1-c で作った。RuleBot は `crates/mj-bots`〔フィーバーの持ち物〕を使うだけ）。push の検査では種 1 つ・1 局戦、8 本（`shard_0`〜`shard_7`）に分ける（オーナー 2026-12-28、4 の a）。種を増やす・東風戦・半荘戦は nightly（フィーバーの持ち物。依頼：§11）
 - 入れる値（作った形）：窓の「変えられる」項目ごとに、真偽値・組の項目は反対、列挙は出す値の全部、集合は 1 つずつと空と全部、数は最小と最大、秒は 0 と最大、順位ごとの数（ウマ）は和を変えない 2 つの形（逆の順、1 位と最下位を 1000 点ずつ広げる）。今の値と同じものは除く。`Table::edit`（§2 の直しと validate）を通す
 - 関係のある組：持ち時間（R21）だけ。0 のままの `time.enabled = true` は断る（R21 の決め）ので、`time.per_action = 5` か `time.reserve = 20` を入れてから入れる 2 つの組を足した。R18 は直しが `edit` の中で当たる。R16 は起きない（§2.1）
-- 数（S1-c で数えた。`the_variants_cover_every_editable_item`）：天鳳三麻 167 の値のうち 162 を回し、5 を断る。天鳳四麻 165 のうち 161 を回し、4 を断る。合わせて **323 局**。断るのは、三麻の 5m の赤 4、ダブロンの人数 3（三麻）、王牌 0（両方）、北抜きの牌を空（両方、Q7）、持ち時間を 0 のまま入れる（両方）、四麻の聴牌料の合計 100000（3 で割れない）
+- 数（S1-c で数えた。`the_variants_cover_every_editable_item`。山の形を出した後）：天鳳三麻 175 の値のうち 169 を回し、6 を断る。天鳳四麻 173 のうち 168 を回し、5 を断る。合わせて **337 局**。断るのは、三麻の 5m の赤 4、ダブロンの人数 3（三麻）、王牌 0（両方）、北抜きの牌を空（両方、Q7）、持ち時間を 0 のまま入れる（両方）、王牌を残す形で嶺上牌の列 16（両方。薄く出す項目）、四麻の聴牌料の合計 100000（3 で割れない）
+- 山の形の組（R19）：`wall.layout = fixed_rinshan` にしてから、嶺上牌の列 1・16、最後の嶺上の後の海底、カンドラの列の値の全部を入れる組を足した。手元で 3.73 秒（2026-12-28 18:40 JST ごろ、o61 の検査と同時）
 - 時間（手元、2026-12-28 18:00 JST ごろ、配信の push の検査と同時、Idle の優先度・`--test-threads 8`）：8 本と数えるテストで 1.67 秒（同じ種で 2 回打って同じ牌譜かも全部で確かめる）。S1-a の 1 局 0.3 秒は重い時の測りで、見積りの約 2 分より大きく短い
 
 ## 8. 段 1 の区切り（push の単位）
@@ -276,7 +277,7 @@ PLAN §3.2・§8 のとおり、エンジンと同じ所に置いて、画面・
 |---|---|---|
 | S1-a | 出し方の表（§1）とずれのテスト、RuleBot の 1 対局の時間を測る | 表のテスト 6 本 |
 | S1-b | mj-wasm：`rules_full`・`rules_edit`（直し方と知らせの中身）・`model_check_rules` | 直し方の表の全部（R2・R16・R18・R20・R21・R22）、validate を通らない形を作らない |
-| S1-c | RuleBot の全部の値のテスト（§7） | 323 局（8 本に分ける） |
+| S1-c | RuleBot の全部の値のテスト（§7） | 337 局（8 本に分ける） |
 | S1-d | 1 人の対局：詳細設定の窓（スクロールのまとまり）、長さ・持ち時間の移動、`start.config` の新しい形（GAME_PROTOCOL 第29版の 1 人の対局の分）、AI を RuleBot にする知らせ | Playwright（窓・直した項目の知らせ・AI が外れる・元に戻すと AI が戻せる・フィーバーには入口がない） |
 | S1-e | 文字列の書き出し・取り込み（§5） | 往復・壊れた文字列・知らないキー・古い版 |
 | S1-f | 友人戦：`set_rules` の新しい形、サーバーの validate、見るだけの画面、空き席にする（§3）、部屋のファイルに残す | サーバーの単体・Playwright（ホストだけが変えられる・全員にすぐ出る） |

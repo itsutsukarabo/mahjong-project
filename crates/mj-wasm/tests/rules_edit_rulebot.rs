@@ -3,7 +3,7 @@
 //! 天鳳三麻・天鳳四麻の基本ごとに、窓に出す「変えられる」項目の 1 つずつについて値を入れ（真偽値・組の項目は
 //! 反対、列挙は出す値の全部、集合は 1 つずつと空と全部、数は最小・最大、秒は 0・最大、順位ごとの数は和を変えない
 //! 2 つの形）、`Table::edit`（§2 の直しと validate）を通ったルールで、RuleBot だけの 1 局戦を牌山の種 1 つで回す。
-//! 関係のある組（持ち時間：1 手の時間か持ち時間を入れてから入れる）も回す。
+//! 関係のある組（持ち時間：1 手の時間か持ち時間を入れてから入れる。山の形：fixed_rinshan にしてからその形の項目）も回す。
 //! 確かめ：落ちない・`validate_full` と `replay_strict` を通る・同じ種で同じ牌譜。
 //! 断られた値は数えて、基本ごとに回した数の下限で見張る（表やカタログが変わって黙って減らないように）。
 //! push の検査の時間を見て 8 本に分けた（nextest が並べて回す）。牌山の種を増やす・東風戦・半荘戦は nightly（依頼）
@@ -29,16 +29,35 @@ struct Variant {
     value: toml::Value,
 }
 
-/// 関係のある組（GAME_RULES_EDIT §7）：持ち時間（R21）は、1 手の時間か持ち時間を入れてから入れる。
-/// 0 のままの `time.enabled=true` は断る（R21 の決め）ので、組にしないと持ち時間ありの対局が回らない
+/// 関係のある組（GAME_RULES_EDIT §7）。
+/// - 持ち時間（R21）：1 手の時間か持ち時間を入れてから入れる。0 のままの `time.enabled=true` は断る（R21 の決め）ので、
+///   組にしないと持ち時間ありの対局が回らない
+/// - 山の形（R19、PLAN 4 版 §2.5）：`fixed_rinshan` にしてから、その形でだけ使う項目（嶺上牌の列・カンドラの列・
+///   最後の嶺上の後の海底）の値を入れる。王牌を残す形では薄く出す項目なので、1 つずつの値では回らない
 fn pairs(base: &'static str) -> Vec<Variant> {
-    let v = |pre: &'static str, x: f64| Variant {
+    use toml::Value as V;
+    let time = |pre: &'static str, x: f64| Variant {
         base,
-        pre: vec![(pre, toml::Value::Float(x))],
+        pre: vec![(pre, V::Float(x))],
         key: "time.enabled".into(),
-        value: toml::Value::Boolean(true),
+        value: V::Boolean(true),
     };
-    vec![v("time.per_action", 5.0), v("time.reserve", 20.0)]
+    let fr = |key: &str, value: V| Variant {
+        base,
+        pre: vec![("wall.layout", V::String("fixed_rinshan".into()))],
+        key: key.into(),
+        value,
+    };
+    let mut out = vec![time("time.per_action", 5.0), time("time.reserve", 20.0)];
+    out.extend([1, 16].map(|n| fr("wall.rinshan_tiles", V::Integer(n))));
+    out.push(fr("wall.haitei_on_last_rinshan", V::Boolean(true)));
+    if let Some(Kind::Enum(vs)) = catalog::item("wall.kan_dora_column_drawn").map(|i| i.kind) {
+        out.extend(
+            vs.iter()
+                .map(|(v, _)| fr("wall.kan_dora_column_drawn", V::String(v.to_string()))),
+        );
+    }
+    out
 }
 
 fn single() -> Edits {
@@ -195,8 +214,9 @@ fn run_shard(shard: usize) -> (usize, usize) {
             log,
             "{id}: not deterministic"
         );
-        if !v.pre.is_empty() {
-            assert!(edited.rules.time.enabled, "{id}: the pair is kept");
+        let got = rules_to_table(&edited.rules);
+        for (k, x) in &v.pre {
+            assert_eq!(lookup(&got, k), Some(x), "{id}: the pair is kept");
         }
         played += 1;
     }
