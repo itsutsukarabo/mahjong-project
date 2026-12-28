@@ -126,6 +126,12 @@ export function sized(e: HTMLElement, w: number): HTMLElement {
  * 手牌は「13 − 3 × 副露の数」枚とツモ牌 1 枚の形で数える（ツモ・鳴いた直後で牌の大きさが変わらないように。
  * 変わるのは副露・北抜きが増えたときだけ）
  */
+/**
+ * 北の置き場を前もって取っておく卓か：北抜きのある卓（table-model の tableKind の nukiDora、kita.mode が "none" でない）。
+ * 三麻か四麻かでは決めない（オーナー 2026-12-28。四麻の北抜きでも、北を抜いて副露が動かないように）。天鳳三麻は取り、天鳳四麻は取らない（前と同じ）
+ */
+export const keepsNorth = (): boolean => tableKindNow().nukiDora;
+
 export function stripLength(s: SeatView, n: number, w: number, block: HandBlock = "ends", fit: MeldFit = "kan"): number {
   if (block === "center") {
     // 1 つのかたまり：手牌 13 枚分とツモ牌の置き場（副露 1 つで手牌 3 枚分が副露の枠になるので、合わせた長さは変わらない）。
@@ -135,7 +141,7 @@ export function stripLength(s: SeatView, n: number, w: number, block: HandBlock 
     const gap = slotMeldGap(slot, fit);
     let len = 13 * (w + 1) - 1 + w * 1.35 + w * 0.3;
     for (const m of s.melds) len += Math.max(0, meldWidth(m, s.seat, n, mw) + gap - slot);
-    if (s.kita.length > 0 || n === 3) len += mw + 29;
+    if (s.kita.length > 0 || keepsNorth()) len += mw + 29;
     return len;
   }
   const h = tileH(w);
@@ -147,8 +153,8 @@ export function stripLength(s: SeatView, n: number, w: number, block: HandBlock 
     if (i > 0) len += 4;
     for (const slot of meldLayout(m, s.seat, n)) len += slot.some((t) => t.sideways) ? h : w;
   });
-  // 北 1 枚と「×枚数」。三麻は北を抜く前から置き場を取っておく（抜いたときに副露が動かないように。kitaSlot）
-  if (s.kita.length > 0 || n === 3) len += w * 0.3 + w + 2 + 3 + 24;
+  // 北 1 枚と「×枚数」。北抜きのある卓は北を抜く前から置き場を取っておく（抜いたときに副露が動かないように。kitaSlot）
+  if (s.kita.length > 0 || keepsNorth()) len += w * 0.3 + w + 2 + 3 + 24;
   return len;
 }
 
@@ -227,7 +233,7 @@ function nukiSlot(s: SeatView, tiles: TileRenderer, spot: NukiSpot): HTMLElement
  */
 export function nukiBeside(s: SeatView, n: number, tiles: TileRenderer, spot: NukiSpot, w: number, rest: number): HTMLElement | null {
   const p = nukiPlace(spot);
-  if (n !== 3 || !tableKindNow().nukiMany || !p.at.startsWith("beside")) return null;
+  if (!tableKindNow().nukiMany || !p.at.startsWith("beside")) return null;
   const grid = sized(nukiGrid(s, tiles, p.cols), w);
   grid.classList.add("nuki-beside");
   grid.style.right = `${p.end ?? rest}px`;
@@ -236,13 +242,14 @@ export function nukiBeside(s: SeatView, n: number, tiles: TileRenderer, spot: Nu
 }
 
 /**
- * 抜いた北の置き場：北があれば kitaEl、三麻で北がまだなければ同じ幅の空きを取っておく（2026-12-10 オーナー：北を抜いても、
- * 今ある副露・晒した牌が動かないように）。四麻は北を抜かないので置かない
+ * 抜いた北の置き場：北があれば kitaEl、北抜きのある卓（keepsNorth）で北がまだなければ同じ幅の空きを取っておく（2026-12-10 オーナー：
+ * 北を抜いても、今ある副露・晒した牌が動かないように）。北抜きのない卓（天鳳四麻）は置かない。北以外も抜く卓（nukiMany）は、
+ * 三麻・四麻とも置き場の表（table-overlay の nukiPlace）の欄（オーナー 2026-12-28）。n は呼ぶ側との形をそろえるために残す
  */
 export function kitaSlot(s: SeatView, n: number, tiles: TileRenderer, spot?: NukiSpot): HTMLElement | null {
-  if (n === 3 && spot && tableKindNow().nukiMany) return nukiSlot(s, tiles, spot);
+  if (spot && tableKindNow().nukiMany) return nukiSlot(s, tiles, spot);
   const k = kitaEl(s, tiles);
-  if (k || n !== 3) return k;
+  if (k || !keepsNorth()) return k;
   const empty = el("span", "kita kita-empty");
   empty.setAttribute("aria-hidden", "true");
   return empty;
@@ -452,11 +459,13 @@ function boardEl(view: TableView, opts: RenderOptions, tiles: TileRenderer, turn
         const strip = sized(place(el("div", "strip"), x, y, len, m.od, ROT[p]), stripW);
         strip.dataset.seat = String(s.seat);
         strip.classList.add("seat");
-        strip.append(handGroup(s, n, opts.devMode || s.seat === opts.viewSeat, tiles, m.handBlock === "center" ? { w: stripW, fit: m.meldFit } : undefined, n, "today-opponent"));
+        // 四麻の上の席（三麻にはない）の抜いた牌の欄は、帯の続き（盤の高さを変えない。today-opponent-top）
+        const spot: NukiSpot = p === 2 ? "today-opponent-top" : "today-opponent";
+        strip.append(handGroup(s, n, opts.devMode || s.seat === opts.viewSeat, tiles, m.handBlock === "center" ? { w: stripW, fit: m.meldFit } : undefined, n, spot));
         // 抜いた牌の欄（北以外も抜く卓だけ）：帯の外の側。副露のない帯の中身の端にそろえる。牌の大きさは今の北と同じ（副露の牌と同じ幅）
         const mw = m.handBlock === "center" ? slotMeldW(3 * (stripW + 1), m.meldFit) : stripW;
         const spare = m.handBlock === "center" ? (len - stripLength({ ...s, hand: [], drawn: null, melds: [], kita: [] }, n, m.ow, "center", m.meldFit)) / 2 : 0;
-        const nuki = nukiBeside(s, n, tiles, "today-opponent", mw, Math.max(0, Math.round(spare)));
+        const nuki = nukiBeside(s, n, tiles, spot, mw, Math.max(0, Math.round(spare)));
         if (nuki) strip.append(nuki);
         board.append(strip);
       }

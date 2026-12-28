@@ -7,7 +7,7 @@ import type { PlaceRow } from "./place";
 export const NUKI_CELLS = 8;
 
 /** 抜いた牌の欄を置く所：固定レイアウトの 4 つの席の場所と、今の形（横画面）の他家・自分（スマホの縦画面は、まだ今の三麻と同じ 1 枚と枚数） */
-export type NukiSpot = "fixed-self" | "fixed-left" | "fixed-right" | "fixed-top" | "today-opponent" | "today-self" | "today-self-above";
+export type NukiSpot = "fixed-self" | "fixed-left" | "fixed-right" | "fixed-top" | "today-opponent" | "today-opponent-top" | "today-self" | "today-self-above";
 
 export interface NukiPlace {
   /** 1 段に並べる枚数 */
@@ -32,6 +32,8 @@ const PLACES: Record<NukiSpot, NukiPlace> = {
   // 上の席は、帯と河の間が 8px しかないので、帯の続きに
   "fixed-top": { cols: 8, at: "row" },
   "today-opponent": { cols: 8, at: "beside-outer", end: null, gap: 8 },
+  // 四麻の上の席（三麻にはない。オーナー 2026-12-28）：帯の外の側は盤の上の端なので、固定レイアウトの上の席と同じく帯の続きに
+  "today-opponent-top": { cols: 8, at: "row" },
   "today-self": { cols: 4, at: "block-down" },
   // 副露を手牌の上の段に置く形（?selfmelds=above）：段の高さが決まっているので 1 段
   "today-self-above": { cols: 8, at: "block-up" },

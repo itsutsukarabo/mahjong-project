@@ -7,7 +7,7 @@
 //   yonma-b … 四麻：加槓（対面）・暗槓（赤5を含む）・ポン（下家）・大明槓（下家、赤5を含む）
 // ?layout=portrait でスマホの縦画面の配置
 import type { Meld, ReplayMeta, SeatView, TableView } from "@mj/log-types";
-import { chooseLayout, computeMetrics, css, ensureTileSprite, prepareTiles, type LayoutKind, render } from "@mj/render-2d";
+import { chooseLayout, computeMetrics, css, ensureTileSprite, prepareTiles, type LayoutKind, render, useTableRules } from "@mj/render-2d";
 
 const params = new URLSearchParams(location.search);
 const set = params.get("set") ?? "sanma-a";
@@ -69,6 +69,8 @@ document.head.append(style);
 ensureTileSprite();
 // 牌の描き方（REPLAY_UI §7）：既定は FluffyStuff の CC0 の素材の一枚絵。?tiles=own で自前の SVG、?tiles=svg で前の描き方
 await prepareTiles(new URLSearchParams(location.search).get("tiles"));
+// 四麻の見本は天鳳四麻と同じく北抜きのない卓（kita.mode = "none"）。北の置き場は北抜きのある卓だけが取る（render-2d の keepsNorth、オーナー 2026-12-28）
+if (n === 4) await useTableRules({ kita: { mode: "none" } });
 const host = document.getElementById("table")!;
 const lay = params.get("layout");
 const kind: LayoutKind = lay === "landscape" || lay === "portrait" ? lay : chooseLayout(window.innerWidth, window.innerHeight);
