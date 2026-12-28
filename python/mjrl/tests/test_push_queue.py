@@ -67,6 +67,8 @@ class Repos:
         self.free.write_text("100000", encoding="utf-8")
         self.commit_mb = tmp / "commit_mb"  # OS のコミット済み（load.log の commit=。オーナー 2026-12-27）
         self.commit_mb.write_text("50000", encoding="utf-8")
+        self.npool_mb = tmp / "npool_mb"  # nonpaged pool（load.log の npool=。オーナー 2026-12-28）
+        self.npool_mb.write_text("835", encoding="utf-8")
         # 検査の間の負荷の記録（案 D）：ふだんは数字をすぐ返す偽物（本物の PowerShell は 1 回 3 秒ほどかかる）。本物は 1 つのテストだけ
         self.load_sample = self.script("load_sample.sh", 'echo "cpu=42% top=x(1,5%,Normal)"')
         # pre-push フックの中から回ると GIT_DIR などが渡ってくる。残すと本物のリポジトリに触るので、必ず外す。
@@ -84,6 +86,7 @@ class Repos:
             "MJ_PUSH_DISK_MIN_GB": "0",
             "MJ_PUSH_FREE_MB_FILE": self.free.as_posix(),
             "MJ_PUSH_COMMIT_MB_FILE": self.commit_mb.as_posix(),
+            "MJ_PUSH_NPOOL_MB_FILE": self.npool_mb.as_posix(),
             "MJ_PUSH_LOAD_SAMPLE": self.load_sample.as_posix(),
             "MJ_PUSH_LOAD_POLL": "0.3",
             "CHECK_LOG": self.check_log.as_posix(),
@@ -967,7 +970,7 @@ def test_each_check_leaves_its_own_logs_and_only_old_ones_of_push_sh_are_removed
 
 
 # ---- 検査の間の負荷の記録（案 D、オーナー 2026-12-26。DEV_SETUP §6.1）
-LOAD_LINE = re.compile(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d cpu=(\d+%|\?) free=\d*MB commit=(\d+|\?)MB top=.*")
+LOAD_LINE = re.compile(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d cpu=(\d+%|\?) free=\d*MB commit=(\d+|\?)MB npool=(\d+|\?)MB top=.*")
 
 
 def pid_alive(pid):
@@ -1101,11 +1104,30 @@ def test_load_lines_are_written_during_the_check(repos):
     lines = log.read_text(encoding="utf-8").splitlines()
     assert len(lines) >= 2, lines
     for line in lines:
-        assert re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d cpu=42% free=100000MB commit=50000MB top=x\(1,5%,Normal\)", line), line
+        assert re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d cpu=42% free=100000MB commit=50000MB npool=835MB top=x\(1,5%,Normal\)", line), line
     mark = (log.parent / "mj-push-log").read_text(encoding="utf-8")
     assert re.search(r"^load_pid=\d+ (load_id=load\.id|load_start=\d+)$", mark, re.M), mark
     if sys.platform == "win32":
         assert re.search(r"^load_stopped=\d+$", mark, re.M), mark
+
+
+def test_npool_is_written_and_is_a_question_mark_when_it_cannot_be_read(repos):
+    """nonpaged pool の欄（オーナー 2026-12-28）：commit の後ろに MB で書く。読めなければ ?（検査は止めない）"""
+    a = repos.clone("a")
+    repos.commit(a, "fa")
+    repos.npool_mb.write_text("25600", encoding="utf-8")
+    rc, out = repos.finish(repos.start(a, CHECK_SECONDS="2"))
+    assert rc == 0, out
+    (log,) = repos.load_logs(a)
+    lines = log.read_text(encoding="utf-8").splitlines()
+    assert lines and all(LOAD_LINE.fullmatch(x) and " commit=50000MB npool=25600MB top=" in x for x in lines), lines
+    b = repos.clone("b")
+    repos.commit(b, "fb")
+    rc, out = repos.finish(repos.start(b, CHECK_SECONDS="2", MJ_PUSH_NPOOL_MB_FILE=(repos.tmp / "no_such_file").as_posix()))
+    assert rc == 0 and "fb" in repos.files(), out
+    (log,) = repos.load_logs(b)
+    lines = log.read_text(encoding="utf-8").splitlines()
+    assert lines and all(LOAD_LINE.fullmatch(x) and " npool=?MB " in x for x in lines), lines
 
 
 def test_the_check_goes_on_when_the_load_cannot_be_read(repos):
@@ -1145,7 +1167,7 @@ def test_a_failed_check_reports_the_load(repos):
     rc, out = repos.finish(repos.start(a, CHECK_SECONDS="2", CHECK_FAIL="1"))
     assert rc == 1, out
     assert "検査の間の負荷（" in out and "終わりの前の 3 回：" in out and "CPU が一番高かった回：" in out, out
-    assert re.search(r"^    \d{4}-\d\d-\d\d \d\d:\d\d:\d\d cpu=42% free=100000MB commit=50000MB top=x\(1,5%,Normal\)$", out, re.M), out
+    assert re.search(r"^    \d{4}-\d\d-\d\d \d\d:\d\d:\d\d cpu=42% free=100000MB commit=50000MB npool=835MB top=x\(1,5%,Normal\)$", out, re.M), out
     _last_line_is_the_end(out, 1)
 
 
@@ -1153,7 +1175,7 @@ def test_the_real_sampler_writes_a_line(repos):
     """置き換えない本物（Windows は PowerShell、Linux は /proc/stat と ps）。数字が取れても取れなくても、形のとおりの行が書かれる"""
     a = repos.clone("a")
     repos.commit(a, "fa")
-    rc, out = repos.finish(repos.start(a, CHECK_SECONDS="12", MJ_PUSH_LOAD_SAMPLE="", MJ_PUSH_LOAD_POLL="1", MJ_PUSH_COMMIT_MB_FILE=""))
+    rc, out = repos.finish(repos.start(a, CHECK_SECONDS="12", MJ_PUSH_LOAD_SAMPLE="", MJ_PUSH_LOAD_POLL="1", MJ_PUSH_COMMIT_MB_FILE="", MJ_PUSH_NPOOL_MB_FILE=""))
     assert rc == 0, out
     (log,) = repos.load_logs(a)
     lines = log.read_text(encoding="utf-8").splitlines()
@@ -1163,6 +1185,8 @@ def test_the_real_sampler_writes_a_line(repos):
     got = 0
     for x in lines:
         assert re.search(r" commit=\d+MB ", x), x  # 本物の OS からは数が取れる
+        # nonpaged pool は Windows では数が取れる。Linux には同じものがないので ?（オーナー 2026-12-28）
+        assert re.search(r" npool=\d+MB " if sys.platform == "win32" else r" npool=\?MB ", x), x
         top = x.split(" top=", 1)[1]
         if top.startswith("?"):
             continue

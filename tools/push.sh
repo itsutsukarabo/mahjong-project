@@ -258,6 +258,13 @@ commit_mb_fast() {
   echo "${v:-?}"
 }
 
+# Linux：nonpaged pool に当たるものがないので ?（テストは MJ_PUSH_NPOOL_MB_FILE で置き換える。オーナー 2026-12-28）
+npool_mb_fast() {
+  local v=""
+  [ -z "${MJ_PUSH_NPOOL_MB_FILE:-}" ] || v="$(cat "$MJ_PUSH_NPOOL_MB_FILE" 2>/dev/null)"
+  echo "${v:-?}"
+}
+
 # 自分より後に始めた検査がほかにあるか。since のない枠（古い push.sh）は見張りをしないので、後とはみなさない
 newer_check() {
   local d t
@@ -284,8 +291,10 @@ new_logs() {
 }
 
 # ---- 検査の間の負荷の記録（案 D、オーナー 2026-12-26）。待ちは増やさない・検査は止めない（取れなくても「取れませんでした」と書くだけ）
-# 1 回 1 行：「日時 cpu=PC 全体の % free=空きメモリ MB commit=コミット済み MB top=2 秒の間に CPU を多く使った順に 5 つ〔名前(PID,1 コアを 100 とした %,優先度,作業フォルダの名前)〕
+# 1 回 1 行：「日時 cpu=PC 全体の % free=空きメモリ MB commit=コミット済み MB npool=nonpaged pool MB top=2 秒の間に CPU を多く使った順に 5 つ〔名前(PID,1 コアを 100 とした %,優先度,作業フォルダの名前)〕
 #   mem=作業セットの大きい順に 5 つ〔名前(PID,GB,作業フォルダの名前)〕」（commit・mem はオーナー 2026-12-27。取れなければ ?）
+# npool は Windows の nonpaged pool（Win32_PerfRawData_PerfOS_Memory の PoolNonpagedBytes、MB）。ドライバーがメモリを返さず空きが減る時に
+#   早く気づくため（2026-12-28 に 25 GB を越えて push の検査が空きを待ったまま進まず、再起動した。オーナー 2026-12-28）。Linux には同じものがないので ?
 # 優先度・作業フォルダの名前が読めなければ ?（2026-12-26 の追い足し）。作業フォルダの名前は、コマンドの行と exe の道（なければ親、4 代まで）の
 # 中の道を上にたどって、.git のある一番近いフォルダの名前だけ（コマンドの行は記録に写さない）
 # Windows は PowerShell の 1 つのプロセスの中で繰り返す（bash で繰り返すと、止める合図が fork の途中に当たったとき、できかけの子が
@@ -350,6 +359,13 @@ function Commit {
     return [math]::Round(($o.TotalVirtualMemorySize - $o.FreeVirtualMemory) / 1KB)
   } catch { return "?" }
 }
+# nonpaged pool（MB）。取れなければ ?（オーナー 2026-12-28）
+function NPool {
+  try {
+    if ($env:MJ_PUSH_NPOOL_MB_FILE) { return ([string](Get-Content -Raw $env:MJ_PUSH_NPOOL_MB_FILE)).Trim() }
+    return [math]::Round((Get-CimInstance Win32_PerfRawData_PerfOS_Memory).PoolNonpagedBytes / 1MB)
+  } catch { return "?" }
+}
 # 作業セット（WorkingSet64）の大きい順に 5 つ：「名前(PID,GB,作業フォルダの名前)」。取れなければ ?（オーナー 2026-12-27）
 function MemTop {
   try {
@@ -393,12 +409,12 @@ while ($true) {
   try {
     $s = [string](Sample)
     if ($s -notmatch "^cpu=\S+ top=") { throw $s }
-    $line = $s -replace "^(cpu=\S+) top=", "`$1 free=$(Free)MB commit=$(Commit)MB top="
+    $line = $s -replace "^(cpu=\S+) top=", "`$1 free=$(Free)MB commit=$(Commit)MB npool=$(NPool)MB top="
   } catch {
     $m = ([string]$_).Trim()
     if (-not $m) { $m = "出力なし" }
     if ($m.Length -gt 120) { $m = $m.Substring(0, 120) }
-    $line = "cpu=? free=$(Free)MB commit=$(Commit)MB top=? 取れませんでした（$m）"
+    $line = "cpu=? free=$(Free)MB commit=$(Commit)MB npool=$(NPool)MB top=? 取れませんでした（$m）"
   }
   try { [IO.File]::AppendAllText($env:MJ_LOAD_OUT, "$t $line`n", $enc) } catch {}
   Start-Sleep -Milliseconds ([int]([double]$env:MJ_LOAD_POLL * 1000))
@@ -447,9 +463,9 @@ load_watch() {
   local line
   while :; do
     if line="$(load_sample 2>/dev/null)" && [[ "$line" =~ ^cpu=[^\ ]+\ top= ]]; then
-      line="${line%% top=*} free=$(free_mb_fast)MB commit=$(commit_mb_fast)MB top=${line#* top=}"
+      line="${line%% top=*} free=$(free_mb_fast)MB commit=$(commit_mb_fast)MB npool=$(npool_mb_fast)MB top=${line#* top=}"
     else
-      line="cpu=? free=$(free_mb_fast)MB commit=$(commit_mb_fast)MB top=? 取れませんでした（$(printf '%s' "${line:-出力なし}" | tr '\n' ' ' | cut -c1-120)）"
+      line="cpu=? free=$(free_mb_fast)MB commit=$(commit_mb_fast)MB npool=$(npool_mb_fast)MB top=? 取れませんでした（$(printf '%s' "${line:-出力なし}" | tr '\n' ' ' | cut -c1-120)）"
     fi
     echo "$(date '+%F %T') $line" >>"$LOGS/$LOAD_FILE"
     sleep "$LOAD_POLL"
