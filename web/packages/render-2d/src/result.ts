@@ -1,5 +1,5 @@
 // 局の結果（和了・流局）と対局の終わりの窓。表示する値はすべて牌譜（hora・ryukyoku・game_end）に書かれたもの。
-import type { Hora, ReplayMeta, TableView } from "@mj/log-types";
+import type { Chips, Hora, ReplayMeta, TableView } from "@mj/log-types";
 import { ALICE_FULL_ROW, type ResultStage } from "@mj/table-model";
 import { DORA_IDS, REASON_JA, WIND_JA, YAKU_JA, limitName, signed } from "./labels";
 import { el, meldEl } from "./dom";
@@ -58,6 +58,11 @@ export interface ResultMore {
   aliceAll?: boolean;
   /** ボタンの列の左に小さく出す字（「ほかの人を待っています」） */
   note?: string;
+  /**
+   * その局の祝儀（kyoku_end の chips。table-model の endChips）。窓は和了・流局の行で出て、chips は kyoku_end の卓にだけあるので、外から渡す。
+   * 省けば卓の chips（kyoku_end の行の窓）。出すのは祝儀のあるルール（tableKind の chips）で、枚数が動いた局だけ（オーナー 2026-12-28 の案 B）
+   */
+  chips?: Chips | null;
 }
 
 /** 窓の下のボタン：渡されなければ今までの「閉じる」1 つ（配信・牌譜再生画面）。渡されたら右下に並べる。note があれば列の左に字 */
@@ -326,13 +331,19 @@ export function resultEl(view: TableView, tiles: TileRenderer, onClose?: () => v
     const last = horas[horas.length - 1]!;
     const deltas = deltasEl(view, total, last.scores);
     box.append(deltas);
+    // 祝儀は局の全部の和了の分なので、同時のロンの途中の窓（前の人まで）には出さない
+    const chips = more.chips === undefined ? view.chips : more.chips;
+    const chipsBox = horas.length === r.horas.length && chipsShown(chips) ? chipsEl(view, chips) : null;
+    if (chipsBox) box.append(chipsBox);
     if (more.stage) {
       // 演出の窓：形は stage だけで決める（aliceShown は見ない）
       deltas.classList.add("after-flip");
+      chipsBox?.classList.add("after-flip");
       box.dataset.stage = "1";
       box.dataset.alice = more.stage.done ? "done" : "flipping";
     } else if (scoringNow().hanLinear) {
       deltas.classList.add("after-flip");
+      chipsBox?.classList.add("after-flip");
       box.dataset.alice = "done";
       const outer = document.createDocumentFragment();
       outer.append(box);
@@ -361,10 +372,43 @@ export function resultEl(view: TableView, tiles: TileRenderer, onClose?: () => v
     // フィーバーに入った局の流局の聴牌賞（ryukyoku.tenpai_bonus。欄のある牌譜だけ。増減に含まれている。オーナー 2026-12-19）
     if (k.tenpai_bonus) box.append(list, tenpaiBonusEl(view, k.tenpai_bonus), deltasEl(view, k.deltas, k.scores));
     else box.append(list, deltasEl(view, k.deltas, k.scores));
+    const chips = more.chips === undefined ? view.chips : more.chips;
+    if (chipsShown(chips)) box.append(chipsEl(view, chips));
     if (more.stage) box.dataset.stage = "1";
   }
   box.append(footer(onClose, buttons, more.note));
   return box;
+}
+
+const CHIP_JA: Record<string, string> = { ippatsu: "一発", aka: "赤", ura: "裏", yakuman: "役満" };
+
+/**
+ * 祝儀の欄（CUSTOM_RULES_PLAN §7、オーナー 2026-12-28）：席ごとの枚数の増減（点の増減と同じ色の決まり）と、和了した人ごとの内訳
+ * （chips.items の count は 1 人あたり。LOG_FORMAT §4.5）。点には直さない。点の増減の表には混ぜない
+ */
+function chipsEl(view: TableView, chips: Chips): HTMLElement {
+  const box = el("div", "result-chips");
+  box.dataset.part = "chips";
+  box.append(el("div", "chips-head", "祝儀"));
+  chips.deltas.forEach((d, i) => {
+    const row = el("div", "chips-row");
+    row.dataset.seat = String(i);
+    row.append(el("span", "delta-name", seatName(view, i)), el("span", d > 0 ? "delta delta-plus" : d < 0 ? "delta delta-minus" : "delta", d === 0 ? "±0枚" : `${signed(d)}枚`));
+    box.append(row);
+  });
+  const bySeat = new Map<number, string[]>();
+  for (const it of chips.items) bySeat.set(it.seat, [...(bySeat.get(it.seat) ?? []), `${CHIP_JA[it.kind] ?? it.kind} ${it.count}`]);
+  for (const [seat, list] of bySeat) {
+    const row = el("div", "chips-items", `${seatName(view, seat)}：${list.join("・")}（1 人あたりの枚数）`);
+    row.dataset.seat = String(seat);
+    box.append(row);
+  }
+  return box;
+}
+
+/** 祝儀の欄を出すか：祝儀のあるルールで、枚数が動いた局だけ（動きがない局は出さない。案 B） */
+function chipsShown(c: Chips | null | undefined): c is Chips {
+  return tableKindNow().chips && !!c && c.deltas.some((d) => d !== 0);
 }
 
 /** 聴牌賞の 1 行：動いた席と点。動きがなければ「動きなし」（フィーバーの人が和了した局など、LOG_FORMAT §4.7） */
@@ -402,13 +446,14 @@ export function gameEndEl(meta: ReplayMeta, onClose?: () => void, buttons?: Resu
   box.append(el("div", "result-head", "対局終了"));
   if (!g) return box;
   box.append(...(more.parts?.before ?? []));
-  const table = el("div", g.chips_total.some((c) => c !== 0) ? "final-table final-chips-on" : "final-table");
+  // 祝儀の列は、祝儀のあるルール（tableKind の chips）なら、枚数が全員 0 でも出す（オーナー 2026-12-28。前は 0 でない時だけ）
+  const chips = tableKindNow().chips;
+  const table = el("div", chips ? "final-table final-chips-on" : "final-table");
   // 飛びの席があるときだけ、順位の列を「1位 飛び」が 1 行に入る幅にする（ないときは今までの 40px のまま）
   if (g.tobi.some(Boolean)) table.classList.add("final-tobi-on");
   const head = el("div", "final-row final-headrow");
   head.append(el("span", "", "順位"), el("span", "", "名前"), el("span", "", "点数"), el("span", "", "精算"));
-  const chips = g.chips_total.some((c) => c !== 0);
-  if (chips) head.append(el("span", "", "祝儀"));
+  if (chips) head.append(el("span", "", "祝儀（枚）"));
   table.append(head);
   const order = g.ranks.map((r, i) => ({ r, i })).sort((a, b) => a.r - b.r);
   for (const { r, i } of order) {

@@ -230,7 +230,11 @@ playCues(screen, before, cuesBetween(prev, view, …), { duration, scale });
   - テスト：`stream/tests/yonma.spec.ts`（4 つの大きさで窓に入りきる、1280×720 では前の和了が 1 行。直す前の形で落ちることを確かめた）
 - 流局：種類、各席の聴牌・ノーテンと公開された手牌（`ryukyoku.hands`、非公開は「手牌は非公開」）、点数の増減。他家の手牌を伏せているとき（§5.5）は、伏せた席のノーテンの手を出さない（全情報版の牌譜には書かれているが、公開情報版にはない）
 - **聴牌賞**（2026-12-19 オーナー、GAME_FRIEND_FLOW §7.1）：フィーバーに入った局の流局（牌譜に `ryukyoku.tenpai_bonus` がある時だけ）は、点数の増減の上に「聴牌賞」の 1 行（動いた席と点、動きがなければ「動きなし」、「（下の増減に含む）」）。点は `deltas` に含まれているので足し直さない（LOG_FORMAT §4.7）。配信・牌譜再生・対戦の全部の窓に出る
-- 対局の終わり（最後の時点）：順位・名前・点数・精算（`game_end.settlement`）、祝儀（0 以外があるときだけ）、飛び
+- **祝儀**（2026-12-28 オーナー、CUSTOM_RULES_PLAN §7「祝儀を見せる」）：祝儀のあるルール（`tableKind` の `chips`、`chips.enabled`）の局の結果の窓に、点の増減の下に祝儀の欄（`data-part="chips"`。見出し「祝儀」、席ごとの枚数の増減「+4枚」「-2枚」〔色は点の増減と同じ `delta-plus`・`delta-minus`〕、和了した人ごとの内訳「一発 1・赤 2・裏 1（1 人あたりの枚数）」）。順は 和了の欄 → 点の増減 → 祝儀の欄 → ボタンの列。点には直さない（`chips.values.point_value` は使わない）、点の増減の表には混ぜない（LOG_FORMAT §4.5）
+  - 出すのは枚数が動いた局だけ（動きのない局・流局は出さない。オーナーの案 B）。同時のロンの途中の窓（前の人まで）には出さない（祝儀は局の全部の和了の分）
+  - 値は牌譜の `kyoku_end.chips`。卓の状態（`TableView`）の `chips` は祝儀のあるルールの `kyoku_end` の行の卓にだけある（mj-log の `view.rs`、祝儀のないルールの卓の JSON は前と 1 バイトも同じ）。窓は和了・流局の行で出て `kyoku_end` の行では閉じたまま進むので、画面は同じ局の `kyoku_end` の卓から取って渡す（@mj/table-model の `endChips`・`ReplayModel.endChips` → `RenderOptions`・`FixedOptions` の `resultChips`。省けば窓の卓の `chips`）。フィーバーの局の途中の和了の窓には渡さない
+  - テスト：`stream/tests/chips.spec.ts`・`replay/tests/chips.spec.ts`（エンジンの自己対戦で作った祝儀ありの見本 2 つ〔天鳳三麻・天鳳四麻のプリセットの `chips.enabled` だけを true、`crates/mj-log/tests/f19_chips_view.rs`、`stream/tests/logs/chips/`〕で、動いた局だけに欄・値と色と内訳・終わりの窓の列。祝儀のない天鳳三麻・天鳳四麻・フィーバー三麻では出ない）、`table-model/tests/chips.test.ts`（`endChips`）
+- 対局の終わり（最後の時点）：順位・名前・点数・精算（`game_end.settlement`）、祝儀の列「祝儀（枚）」（祝儀のあるルールだけ。枚数が全員 0 でも出す。2026-12-28 オーナー：前は 0 以外があるときだけ）、飛び
 - 閉じるボタン（Esc でも閉じる）。閉じたら同じ局の同じ結果では出さない。見分ける鍵は局・今出ている和了の数・流局で、フィーバーの局ではその局で何回目の和了か（`horas_in_kyoku` の数）も足す（render-2d の `resultKey`。牌譜再生・配信で同じもの）ので、和了のたびに出る（2026-12-17。前は 2 回目からの窓が出なかった）
 - **画面ごとのボタンを渡す口**（2026-12-14、GAME_UI §8.4-12・§9.14-8）：`RenderOptions`・`FixedOptions` の `resultButtons`（局の結果の窓）・`gameEndButtons`（対局の終わりの窓）に `{ label, onClick, id? }` の列を渡すと、「閉じる」の代わりに窓の右下に並べる（対戦は「次の局へ」）。渡さなければ今までの「閉じる」（`onCloseResult`）。牌譜再生・配信の画面は渡さない
 - **対局の終わりの窓に中身を足す口**（2026-12-20、対戦の依頼。GAME_FRIEND_FLOW §4 の ③-5「1 つの画面」）：`RenderOptions`・`FixedOptions` の `gameEndParts?: { before?: HTMLElement[]; after?: HTMLElement[] }`（型 `GameEndParts`）と `gameEndNote?: string`。`before` は見出し「対局終了」と順位の表の間、`after` は表とボタンの列の間に、渡された要素をそのまま入れる（中の見た目は渡す側が持つ）。`gameEndParts` を渡した時だけ窓に class `result-final-parts` を付けて幅を `min(960px, calc(100% - 16px))` にする（高さは今の `max-height`・`overflow: auto` のまま）。窓は縦の flex なので、中身のない要素に高さだけ付けると縮む。`gameEndNote` はボタンの列の左に小さく出す字（`resultNote` と同じ `.result-note`）。どちらも渡さなければ DOM は前と 1 字も同じ（`web/apps/replay/tests/end-window-parts.spec.ts` が、足す前のコードで撮った outerHTML `end-window-before.json` と突き合わせる）。牌譜再生・配信の画面は渡さない
@@ -340,6 +344,7 @@ playCues(screen, before, cuesBetween(prev, view, …), { duration, scale });
   | `nukiMany`（北以外も抜くか） | `kita.tiles` に `N` 以外がある | 「キタ」「北抜き」→「抜き」（`labels.ts` の `NUKI_JA`）、抜いた牌の置き場 | いいえ | いいえ | はい | いいえ |
   | `feverTiles`（フィーバーの牌が山に入るか） | `tiles.manzu = "ones_sevens_fi_ba"`、`tiles.red_sevens`・`tiles.rainbow_sevens`・`tiles.pocchi` が 1 枚以上 | 牌の一枚絵に 9 枚足す、絵の出どころの表記 | いいえ | はい | はい | いいえ |
   | `nukiDora`（抜きドラがあるか。S-1、2026-12-27 オーナー） | `kita.mode` が `"none"` でない（天鳳四麻は `"none"`、天鳳三麻・フィーバー三麻は `"nukidora"`。ないキーは今の三麻と同じで「ある」） | 和了の窓のドラの欄の「抜きドラ」の行（ないときは出さない）。北の置き場は前から、三麻か抜いた牌があるときだけ（`table.ts`）なので従わせない | はい | はい | はい | はい |
+  | `chips`（祝儀があるか。2026-12-28 オーナー、CUSTOM_RULES_PLAN §7） | `chips.enabled` が true（`chipsEnabled`。ないキーは祝儀なし。今のプリセットはどれも false） | 局の結果の窓の祝儀の欄、対局の終わりの窓の祝儀の列（§5.3） | いいえ | いいえ | いいえ | いいえ |
   | 牌譜が v0.7 か | 画面では決めない（`mj_log` の `format_version_for`、LOG_FORMAT §3.1） | — | はい | はい | はい | いいえ |
 
 - 見本：`tiles.html?fever=1`（下に 9 枚を大・横向きで、表記と印を添えて並べる）

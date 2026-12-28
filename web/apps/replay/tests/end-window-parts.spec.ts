@@ -1,5 +1,7 @@
 // 対局の終わりの窓（@mj/render-2d の gameEndEl）の口 gameEndParts・gameEndNote（対戦の ③-5、GAME_FRIEND_FLOW §4・§7.3。対戦の依頼 2026-12-20）。
 // 渡さなければ、配信・牌譜再生の窓の DOM は口を足す前と 1 字も同じ（end-window-before.json は、足す前のコード〔c03c2fc〕で同じ 4 通りを撮った outerHTML）。
+// 2026-12-28（オーナー）：祝儀の列はルール（chips.enabled）で出し、列の名前に単位を書く（「祝儀」→「祝儀（枚）」）。そのため祝儀のある 2 通り
+// （Buttons）は祝儀のあるルールで描き、end-window-before.json のその 2 つの列の名前だけを替えた（ほかの字は c03c2fc で撮ったまま）。
 // 渡せば、見出し → before → 順位の表 → after → 字とボタン の順に入り、窓が広くなる（高さは今の max-height と overflow: auto のまま）
 import { readFileSync } from "node:fs";
 import type { Page } from "@playwright/test";
@@ -22,7 +24,7 @@ async function open(page: Page): Promise<string[]> {
 
 /** 4 通り（固定の配置・今までの配置 × 閉じるだけ・ボタンと祝儀と飛び）を、more を足して描いた outerHTML */
 const drawAll = (page: Page, more: "none" | "undefined" | "parts") =>
-  page.evaluate((more) => {
+  page.evaluate(async (more) => {
     const meta = (chips: number[], tobi: boolean[]) => ({ game_id: "fixed", visibility: "full", num_players: 3, players: ["あなた", "AI（s3c u301）", "AI（s3c u302）"], kyokus: [], game_end: { scores: [60000, 46000, -1000], ranks: [1, 2, 3], settlement: [40, 6, -46], tobi, chips_total: chips } });
     const btns = [{ label: "牌譜を保存", onClick: () => {} }, { label: "もう 1 ゲーム！", id: "again", count: 10, disabled: true, onClick: () => {} }];
     const extra =
@@ -35,16 +37,20 @@ const drawAll = (page: Page, more: "none" | "undefined" | "parts") =>
     const win = () => document.querySelector("[data-part=game-end]")!.outerHTML;
     window.__fixed.draw({ showGameEnd: true, meta: meta([0, 0, 0], [false, false, false]) as never, ...extra });
     out.fixedPlain = win();
+    await window.__fixed.rules({ chips: { enabled: true } });
     window.__fixed.draw({ showGameEnd: true, meta: meta([5, 0, -5], [false, false, true]) as never, gameEndButtons: btns, ...extra });
     out.fixedButtons = win();
+    await window.__fixed.rules({});
     window.__fixed.draw();
     const host = document.createElement("div");
     host.style.cssText = "position:fixed;left:0;top:0;width:1440px;height:900px";
     document.body.append(host);
     window.__fixed.classic(host, 1440, 900, { showGameEnd: true, meta: meta([0, 0, 0], [false, false, false]) as never, ...extra });
     out.classicPlain = host.querySelector("[data-part=game-end]")!.outerHTML;
+    await window.__fixed.rules({ chips: { enabled: true } });
     window.__fixed.classic(host, 1440, 900, { showGameEnd: true, meta: meta([5, 0, -5], [false, false, true]) as never, gameEndButtons: btns, ...extra });
     out.classicButtons = host.querySelector("[data-part=game-end]")!.outerHTML;
+    await window.__fixed.rules({});
     host.remove();
     return out;
   }, more);

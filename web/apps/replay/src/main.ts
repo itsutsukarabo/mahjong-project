@@ -126,6 +126,8 @@ function draw(animate = false): void {
       otherSeats: shown.filter((a) => a.seat !== seat).map((a) => a.seat),
     },
     showResult: resultVisible(),
+    // その局の祝儀（祝儀のあるルールだけ。窓は和了・流局の行で出るが、祝儀は kyoku_end の卓にある。オーナー 2026-12-28）
+    resultChips: model.endChips,
     aliceShown,
     showGameEnd: gameEndVisible(),
     // ツモった牌でした暗槓は表の 1 枚をツモった牌に（伏せている席は公開版と同じく、ツモった牌が赤かを使わない）

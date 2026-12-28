@@ -120,6 +120,11 @@ pub struct TableView {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub rake: Option<Vec<i32>>,
+    /// 局の終わりの祝儀（`kyoku_end.chips`：席ごとの枚数の移動と内訳、LOG_FORMAT §4.5）。祝儀のあるルール（`rules.chips.enabled`）の
+    /// `kyoku_end` の後の卓にだけある（動きが 0 でもある）。祝儀のないルールの卓の JSON は、足す前と 1 バイトも同じ（オーナー 2026-12-28）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub chips: Option<schema::Chips>,
 }
 
 /// 局の見出し（局の一覧）
@@ -337,6 +342,7 @@ impl Replay {
         let mut result: Option<ResultView> = None;
         let mut horas_in_kyoku = self.rules.fever.enabled().then(Vec::new);
         let mut rake = None;
+        let mut chips = None;
         let mut out = Vec::with_capacity(events.len());
         // ツモった牌を手に入れる（打牌・槓・北抜きの前）
         fn merge_drawn(s: &mut SeatView) {
@@ -562,6 +568,7 @@ impl Replay {
                         .rake
                         .clone()
                         .or_else(|| self.rules.fever.enabled().then(|| vec![0; n]));
+                    chips = self.rules.chips.enabled.then(|| k.chips.clone());
                 }
                 Body::GameStart(_) | Body::GameEnd(_) => {
                     return Err(ctx("game event inside a kyoku".into()));
@@ -584,6 +591,7 @@ impl Replay {
                 result: result.clone(),
                 horas_in_kyoku: horas_in_kyoku.clone(),
                 rake: rake.clone(),
+                chips: chips.clone(),
             });
         }
         Ok(out)

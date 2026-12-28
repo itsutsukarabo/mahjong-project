@@ -1,6 +1,6 @@
 // 牌譜の再生の位置を持つ（どの局の何番目のイベントか）。卓の状態（TableView）は WASM が作ったものを受け取るだけで、
 // ここでは和了判定・点数計算・合法手の判定をしない（原則1）。注釈は (kyoku_idx, event_idx, seat) で突き合わせる（CLAUDE.md）。
-import type { Annotation, KyokuSummary, ReplayMeta, TableView } from "@mj/log-types";
+import type { Annotation, Chips, KyokuSummary, ReplayMeta, TableView } from "@mj/log-types";
 import { type DrawnUse, checkDrawnUses } from "./drawn";
 
 export * from "./band";
@@ -18,6 +18,18 @@ export * from "./tile-notation";
 export type StatesLoader = (kyokuIdx: number) => Promise<TableView[]>;
 /** 1局の北抜き・暗槓・加槓で、ツモった牌を使ったか（実際は Engine.drawnUses） */
 export type UsesLoader = (kyokuIdx: number) => Promise<unknown[]>;
+
+/**
+ * 局を終える結果（和了・流局）の卓から見た、その局の祝儀（`kyoku_end` の卓の chips。祝儀のあるルールだけ、mj-log の view.rs）。
+ * 結果の窓は和了・流局の行で出て、`kyoku_end` の行では同じ窓のまま閉じて進む（配信・牌譜の再生）ので、窓の卓には chips がない。
+ * idx の卓に結果があり、その後が和了（同時のロンの 2 人目）と最後の `kyoku_end` だけの時だけ返す。フィーバーの局の途中の和了には返さない
+ */
+export function endChips(states: readonly TableView[], idx: number): Chips | null {
+  const last = states[states.length - 1];
+  if (!states[idx]?.result || !last || last.event_type !== "kyoku_end" || !last.chips) return null;
+  for (let i = idx + 1; i < states.length - 1; i++) if (states[i]!.event_type !== "hora") return null;
+  return last.chips;
+}
 
 export const annotationKey = (kyokuIdx: number, eventIdx: number, seat: number): string =>
   `${kyokuIdx}:${eventIdx}:${seat}`;
@@ -73,6 +85,11 @@ export class ReplayModel {
     const v = this.states[this.eventIdx];
     if (!v) throw new Error("no state");
     return v;
+  }
+
+  /** 今の結果の窓に出す、その局の祝儀（endChips。祝儀のないルール・局の途中の和了では null） */
+  get endChips(): Chips | null {
+    return endChips(this.states, this.eventIdx);
   }
 
   /** 1つ前のイベントの直後の卓（局の始めなら null）。アニメーションの差を取るのに使う */

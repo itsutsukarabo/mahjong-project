@@ -258,6 +258,11 @@ export const css = `
 .delta-before { color: #7a808a; }
 .delta-plus { color: #1d8f50; font-weight: 700; }
 .delta-minus { color: #c62f28; font-weight: 700; }
+/* 祝儀の欄（点の増減の下。点の増減の表には混ぜない。オーナー 2026-12-28） */
+.result-chips { display: grid; gap: 2px; font-size: ${minFont("13px")}; font-variant-numeric: tabular-nums; padding-top: 4px; border-top: 1px solid #e3e5e9; }
+.chips-head { font-size: ${minFont("11px")}; color: #7a808a; }
+.chips-row { display: grid; grid-template-columns: minmax(0, 1fr) 72px; text-align: right; gap: 4px; }
+.chips-items { font-size: ${minFont("11px")}; color: #5a6270; }
 .ryukyoku-hands { display: flex; flex-direction: column; gap: 6px; }
 .ryu-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: ${minFont("13px")}; }
 .ryu-name { min-width: 90px; }
@@ -266,9 +271,9 @@ export const css = `
 .result-final-parts { width: min(960px, calc(100% - 16px)); }
 .final-table { display: flex; flex-direction: column; gap: 4px; font-size: ${minFont("14px")}; font-variant-numeric: tabular-nums; }
 .final-row { display: grid; grid-template-columns: 40px minmax(0, 1fr) 76px 84px; gap: 6px; align-items: center; }
-.final-chips-on .final-row { grid-template-columns: 40px minmax(0, 1fr) 76px 84px 56px; }
+.final-chips-on .final-row { grid-template-columns: 40px minmax(0, 1fr) 76px 84px 64px; }
 .final-tobi-on .final-row { grid-template-columns: 76px minmax(0, 1fr) 76px 84px; }
-.final-tobi-on.final-chips-on .final-row { grid-template-columns: 76px minmax(0, 1fr) 76px 84px 56px; }
+.final-tobi-on.final-chips-on .final-row { grid-template-columns: 76px minmax(0, 1fr) 76px 84px 64px; }
 .final-rank { white-space: nowrap; }
 .final-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .final-row > .delta, .final-score, .final-chips { text-align: right; }

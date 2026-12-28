@@ -1081,6 +1081,8 @@ function drawNow(animate = false): void {
     meta: { ...model.meta, players: model.meta.players.map((p) => displayName(p, cur()).short) },
     ai: { show: true, loaded: true, annotation: mine && s ? layoutAnnotation(mine, s) : null, mode: selection, otherSeats: [] },
     showResult: rk !== null && rk !== closedResult,
+    // その局の祝儀（祝儀のあるルールだけ。窓は和了・流局の行で出るが、祝儀は kyoku_end の卓にある。オーナー 2026-12-28）
+    resultChips: model.endChips,
     aliceShown,
     // 手で操作しているときは、牌譜の最後にいれば対局の終わりの窓を出す
     showGameEnd: model.atEnd && !!model.meta.game_end && (gameEndShown || manual),
@@ -1143,6 +1145,8 @@ function drawNowFixed(stage: FixedStage, animate: boolean): void {
     viewSeat: seat,
     meta: { ...model.meta, players: model.meta.players.map((p) => displayName(p, cur()).short) },
     showResult: rk !== null && rk !== closedResult,
+    // その局の祝儀（祝儀のあるルールだけ。窓は和了・流局の行で出るが、祝儀は kyoku_end の卓にある。オーナー 2026-12-28）
+    resultChips: model.endChips,
     aliceShown,
     showGameEnd: model.atEnd && !!model.meta.game_end && (gameEndShown || manual),
     rankless: raw.seats.filter((x) => isAiName(x.name)).map((x) => x.seat),
