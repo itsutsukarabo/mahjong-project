@@ -1,0 +1,286 @@
+# 対戦のルールの詳細設定：項目の出し方の表（docs/spec/GAME_RULES_EDIT.md §1、CUSTOM_RULES_PLAN §3.1、D-175）。
+# 持ち物は対戦（オーナー 2026-12-28、Q1）。カタログ（crates/mj-core/src/catalog.rs の CATALOG）に項目を足したセッションは、
+# 同じコミットでこの表に 1 行足してよい（Q3）：出すなら [[group]] の items に、出さないなら hidden に。
+#
+# 書き方：
+# - [[group]] の items：詳細設定で出す項目（画面の並びはこの順）。基本ごとの fixed に入っていなければ「変えられる」（Q2）。
+#   部品の型（トグル・選ぶ・数など）はカタログの Kind から決めるので、ここには書かない
+# - "combo.<名前>"：1 つの項目で 2 つ以上のキーを動かす（§1.5、Q4、PLAN §2.6）。中身は [combo.<名前>]
+# - hidden：どの基本でも出さない項目（プリセットの値のまま）。カタログのキーはどれも、items・hidden・combo のどれか 1 か所にだけ出る
+# - [base.<名前>]：基本（start.config.rules の名前）ごとの決まり。preset は値の元（凍結の版の meta.id）
+# テスト：crates/mj-wasm/tests/rules_edit_table.rs（カタログとずれたら落ちる）
+version = 1
+
+# どの基本でも出さない（49 項目）。フィーバー由来（PLAN §2.5）と、段 2 で牌の設定にまとまる牌の項目
+hidden = [
+  # 点数の方式 han_linear とその点・1 翻の昇格
+  "points.scoring",
+  "points.ron_per_han",
+  "points.tsumo_each_per_han",
+  "points.ron_per_hit",
+  "points.tsumo_each_per_hit",
+  "points.one_han_promote_to",
+  "yakuman.han_value",
+  "yakuman.suuankou_han",
+  "yakuman.suuankou_han_tanki",
+  # 牌（段 2 で牌の設定の形にまとまる）
+  "tiles.red_sevens.m",
+  "tiles.red_sevens.p",
+  "tiles.red_sevens.s",
+  "tiles.rainbow_sevens.m",
+  "tiles.rainbow_sevens.p",
+  "tiles.rainbow_sevens.s",
+  "tiles.pocchi",
+  "tiles.dead",
+  "tiles.kokushi_only",
+  "tiles.seven_as_nine",
+  "dora.red_seven_han",
+  "dora.rainbow_seven_han",
+  # 山の形（fixed_rinshan）
+  "wall.layout",
+  "wall.rinshan_tiles",
+  "wall.haitei_on_last_rinshan",
+  # 抜き牌（フィーバー）
+  "kita.replacement_draw",
+  "kita.ron_on_kita_hands",
+  # レーキ・アリス（今のアリスは fixed_rinshan と han_linear が要る：GAME_RULES_EDIT §1.4）・フィーバー・白ポッチ
+  "rake.mode",
+  "rake.min",
+  "rake.unit",
+  "rake.max",
+  "rake.fever_per_win",
+  "rake.fever_max",
+  "alice.enabled",
+  "alice.mode_pocchi_ippatsu_tsumo",
+  "alice.mode_ippatsu_tsumo",
+  "alice.mode_other",
+  "alice.fall_start",
+  "alice.hits_on_yakuman",
+  "fever.trigger_sevens",
+  "fever.trigger_nuki",
+  "fever.double_both",
+  "fever.double_two_sevens",
+  "fever.double_all_nuki",
+  "fever.tenpai_bonus_each",
+  "fever.double_sangen_as_pocchi",
+  "fever.promote_on_kita",
+  "fever.auto_kan_kita",
+  "pocchi.auto_tsumo_after_riichi",
+  "pocchi.win_tile",
+]
+
+[[group]]
+title = "対局の形"
+items = [
+  "table.num_players",
+  "table.length",
+  "table.extension",
+  "table.extension_threshold",
+  "table.extension_threshold_counts_kyotaku",
+  "table.extension_last_wind",
+  "table.extension_renchan",
+  "table.oorasu_stop",
+  "table.tobi",
+  "table.tobi_single_kyoku",
+  "table.tie_break",
+  "table.leftover_kyotaku",
+]
+
+[[group]]
+title = "点数"
+items = [
+  "points.starting",
+  "points.returning",
+  "points.uma",
+  "points.tsumo_payment",
+  "points.honba_ron",
+  "points.honba_tsumo_each",
+  "points.noten_penalty_total",
+  "points.riichi_deposit",
+  "points.kiriage_mangan",
+  "points.kazoe_yakuman",
+  "points.min_han",
+  "points.double_wind_pair_fu",
+  "points.rinshan_tsumo_fu",
+]
+
+[[group]]
+title = "牌と王牌"
+items = [
+  "tiles.manzu",
+  "tiles.red_fives.m",
+  "tiles.red_fives.p",
+  "tiles.red_fives.s",
+  "wall.dora_indicator_slots",
+  "wall.dead_wall",
+  "wall.rinshan_max",
+  "wall.kan_dora_column_drawn",
+]
+
+[[group]]
+title = "鳴き・和了"
+items = [
+  "calls.chi",
+  "calls.kuitan",
+  "calls.atozuke",
+  "calls.kuikae",
+  "calls.haitei_call",
+  "calls.kan_on_haitei",
+  "calls.max_ron",
+  "calls.multi_ron_deposit",
+  "calls.daiminkan_rinshan_pao",
+  "calls.furiten_on_yakuless_pass",
+]
+
+[[group]]
+title = "立直"
+items = [
+  "riichi.min_points",
+  "riichi.requires_draw",
+  "combo.no_furiten_riichi",
+  "riichi.ankan_after_riichi",
+  "riichi.no_deposit_on_deal_in",
+  "riichi.pure_karaten_riichi",
+]
+
+[[group]]
+title = "ドラ・一発"
+items = [
+  "dora.ippatsu",
+  "dora.ura",
+  "dora.kan_dora",
+  "dora.kan_ura",
+  "dora.kan_dora_timing",
+  "dora.kan_dora_on_kita",
+  "dora.ippatsu_on_chankan",
+  "dora.chankan_precedes_pending_kan_dora",
+  "dora.kita_ron_precedes_pending_kan_dora",
+]
+
+[[group]]
+title = "北"
+items = [
+  "kita.mode",
+  "kita.mandatory",
+  "kita.after_pon",
+  "kita.after_riichi",
+  "kita.ron_on_kita",
+  "kita.ron_on_discard",
+  "kita.ron_counts_as_chankan",
+  "kita.breaks_ippatsu",
+  "kita.ippatsu_on_kita_ron",
+  "kita.breaks_first_turn",
+  "kita.north_as_meld",
+  "kita.dora_per_kita",
+  "kita.furiten",
+  "kita.pon_north",
+  "kita.daiminkan_north",
+  "kita.ankan_north",
+  "kita.on_haitei",
+  "kita.discardable",
+  "kita.tiles",
+]
+
+[[group]]
+title = "流局"
+items = [
+  "draws.kyushu_kyuhai",
+  "draws.suukaikan",
+  "draws.suukaikan_ron_only",
+  "draws.kita_after_fourth_kan_aborts",
+  "draws.all_riichi",
+  "draws.same_wind_discards",
+  "draws.all_ron",
+  "draws.abortive_renchan",
+  "draws.nagashi_mangan",
+  "draws.nagashi_value",
+  "draws.nagashi_payment",
+  "draws.nagashi_pays_honba",
+  "draws.nagashi_takes_kyotaku",
+  "draws.nagashi_with_own_calls",
+  "draws.renchan",
+  "draws.keishiki_tenpai",
+  "draws.noten_declaration",
+]
+
+[[group]]
+title = "役"
+items = [
+  "yaku.chiitoi_quads",
+  "yaku.han.chanta_closed",
+  "yaku.han.chanta_open",
+  "yaku.han.junchan_closed",
+  "yaku.han.junchan_open",
+  "yaku.han.honroutou_closed",
+  "yaku.han.honroutou_open",
+  "yaku.extra_yakuman",
+  "yaku.riichi_only_ron_yakuman",
+]
+
+[[group]]
+title = "役満"
+items = [
+  "yakuman.composite",
+  "yakuman.double_special",
+  "yakuman.pao",
+  "yakuman.pao_ron_split",
+  "yakuman.pao_scope",
+  "yakuman.pao_honba",
+  "yakuman.pao_tsumo_honba",
+  "yakuman.kokushi_ron_on_ankan",
+  "yakuman.tenhou_win_tile",
+]
+
+[[group]]
+title = "祝儀"
+items = [
+  "chips.enabled",
+  "chips.values.ippatsu",
+  "chips.values.aka",
+  "chips.values.ura",
+  "chips.values.aka_when_open",
+  "chips.values.yakuman_ron",
+  "chips.values.yakuman_tsumo_each",
+  "chips.values.kazoe_yakuman_counts",
+  "chips.values.point_value",
+]
+
+[[group]]
+title = "牌譜の公開と持ち時間"
+items = [
+  "log_visibility.ankan",
+  "log_visibility.ryukyoku_reveal",
+  "time.enabled",
+  "time.per_action",
+  "time.reserve",
+]
+
+# 1 つの項目で 2 つのキーを動かす。on と off のキーは同じ集合。基本のプリセットの値は on か off のどちらかにそろう（テスト）
+[combo.no_furiten_riichi]
+title = "フリテンリーチ禁止"
+on = { "riichi.furiten_riichi" = false, "riichi.auto_win_after_riichi" = true }
+off = { "riichi.furiten_riichi" = true, "riichi.auto_win_after_riichi" = false }
+
+[base.tenhou-sanma]
+title = "天鳳三麻"
+preset = "tenhou-sanma-v1"   # 凍結の版（D-173：対戦は当面これで打つ）
+edit = true
+# 見せるが押せない。tiles.manzu は段 1 では固定（Q6）、1 局戦の飛びは D-012
+fixed = ["table.num_players", "tiles.manzu", "table.tobi_single_kyoku"]
+# 列挙・集合の値のうち出すものだけ（書かない項目は全部の値）
+values = { "points.tsumo_payment" = ["loss", "split"], "kita.tiles" = ["N"], "yaku.extra_yakuman" = ["manzu_honitsu"] }
+
+[base.tenhou-yonma]
+title = "天鳳四麻"
+preset = "tenhou-yonma"
+edit = true
+# 4 人では払いは standard・萬子は全部・北抜きなし（validate：rules.rs 1169〜1175・1391 行）
+fixed = ["table.num_players", "tiles.manzu", "table.tobi_single_kyoku", "points.tsumo_payment", "kita.mode"]
+values = { "kita.tiles" = ["N"], "yaku.extra_yakuman" = ["manzu_honitsu"] }
+
+[base.fever-sanma]
+title = "フィーバー三麻"
+preset = "fever-sanma"
+edit = false                 # 詳細設定の入口を出さない（持ち時間も変えない。PLAN §2.1）
+fixed = []
+values = {}

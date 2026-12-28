@@ -26,58 +26,50 @@
 ### 1.1 置き場所と形
 
 - 置き場所：`rules/edit/table.toml`。**持ち物は対戦**（Q1 の答え）。理由：ルールのキーで書く表で、画面（TS）・サーバー（TS）・Rust のテストの 3 つが読むため、プリセットと同じ `rules/` の下
-- 形（TOML。基本ごとに状態、まとまり、部品）：
+- 形（TOML。S1-a で作った形。全部は `rules/edit/table.toml`）：
 
 ```toml
-# 対戦のルールの詳細設定：項目の出し方（GAME_RULES_EDIT §1）。キーは CATALOG と同じ。並びはこのファイルの順
 version = 1
+# どの基本でも出さない項目（49）
+hidden = ["points.scoring", "…", "pocchi.win_tile"]
 
-[[group]]
-title = "対局の形"
-items = [
-  { key = "table.length", widget = "select", values = ["single", "tonpuu", "hanchan"] },
-  { key = "table.num_players", widget = "fixed" },
-  { key = "points.starting", widget = "number", step = 1000 },
-]
-
-[[group]]
+[[group]]                      # 出す項目のまとまり。並びは画面の並び
 title = "立直"
-items = [
-  # 1 つの項目で 2 つのキーを動かす（§1.5）。key は表の中の名前で、カタログのキーではない
-  { key = "combo.no_furiten_riichi", widget = "toggle", label = "フリテンリーチ禁止" },
-  { key = "riichi.ankan_after_riichi", widget = "toggle" },
-]
+items = ["riichi.min_points", "riichi.requires_draw", "combo.no_furiten_riichi", "…"]
 
 # 1 つの項目で 2 つ以上のキーを動かす（§1.5、Q4 の答え、PLAN §2.6）
 [combo.no_furiten_riichi]
+title = "フリテンリーチ禁止"
 on  = { "riichi.furiten_riichi" = false, "riichi.auto_win_after_riichi" = true }
 off = { "riichi.furiten_riichi" = true,  "riichi.auto_win_after_riichi" = false }   # 天鳳の値
 
 [base.tenhou-sanma]            # 基本の名前 = start.config.rules の名前
+title = "天鳳三麻"
 preset = "tenhou-sanma-v1"     # 値の元（凍結の版）
-edit = "yes"                   # fever-sanma は "no"（入口を出さない。PLAN §2.1）
-# 変えられる項目を書く（Q2 の答え。書き漏れは「出さない」に倒れる）。末尾の * はその区画の全部
-editable = ["table.length", "points.starting", "riichi.ankan_after_riichi", "combo.no_furiten_riichi", "…"]
+edit = true                    # fever-sanma は false（入口を出さない。PLAN §2.1）
 fixed = ["table.num_players", "tiles.manzu", "table.tobi_single_kyoku"]   # 見せるが押せない
-# 値の一部だけを出す（列挙・集合の値のうち、フィーバー由来の値を出さない）
-values = { "kita.tiles" = ["N"], "yaku.extra_yakuman" = ["manzu_honitsu"] }
+values = { "points.tsumo_payment" = ["loss", "split"], "kita.tiles" = ["N"], "yaku.extra_yakuman" = ["manzu_honitsu"] }
 ```
 
-- 「変えられる」は `editable` に書いた項目、「固定」は `fixed`、どちらにもない項目は「出さない」（Q2 の答え）。`combo.*` に入るキー（上の 2 つ）は、`editable` に直に書かない（2 つの道で同じキーを動かさない。テスト 7）
-- 部品（`widget`）：`toggle`（真偽値）・`select`（列挙）・`multi`（列挙の集合）・`number`（整数。`step` は任意）・`seconds`（0.1 秒）・`per_rank`（ウマ：人数分の整数）・`fixed`（見せるが押せない）。型はカタログの `Kind` から決め、表には型を書かない（ずれないように）
+- **「変えられる」を書く**（Q2 の答え）：`[[group]]` の `items` が出す項目の一覧で、基本の `fixed` になければ「変えられる」。出さない項目は `hidden` に書く。カタログのキーはどれも `items`・`hidden`・組の項目のどれか 1 か所にだけ出る（書き漏れは「出さない」にも「変えられる」にもならず、テストで落ちる）
+- 部品の型（トグル・選ぶ・数・秒・ウマ）は、カタログの `Kind` から決め、表には書かない（ずれないように）
+- 天鳳四麻は、4 人の関係（validate の R3・R4・R15）で `points.tsumo_payment` と `kita.mode` も固定（固定 5、変えられる 122）
+- 読む所：`crates/mj-wasm/src/rules_edit.rs`（`Table::parse`・`Table::repo`・`shown`・`combo_state`・`problems`）。画面とサーバーは S1-b からこの口を WASM で使う
 
 ### 1.2 落ちるテスト（CATALOG とずれた時）
 
-Rust（`crates/mj-wasm/tests/rules_edit_table.rs`［案。mj-wasm は対戦の持ち物］）で：
+`crates/mj-wasm/tests/rules_edit_table.rs`（9 本）。確かめの中身は `Table::problems`：
 
-1. 表の項目（`group.items` の全部）と `CATALOG` のキーが**ちょうど同じ集合**（表にない項目・カタログにない項目のどちらでも落ちる。名前を出す）
-2. 1 つの項目は 1 つのまとまりにだけ
-3. `fixed`・`hidden`・`values` のキー（`*` を広げた後）がカタログにある。`values` の値がその列挙の値にある
-4. `widget` が `Kind` と合う（`toggle` は `Bool` だけ、など）
-5. 基本ごとに、プリセットの値が「出す値」に入っている（出さない値が既定になっていない）
-6. 出さない項目（`editable` にも `fixed` にもない）は、どの値にも変えられないので、プリセットの値のまま牌譜に残る（§2 の直しでも動かさない）
-7. `combo.*`：`on` と `off` のキーが同じ集合でカタログにあり、値がそのキーの型に合う。中のキーは `editable` に直に書かれていない。**基本ごとに、プリセットのそのキーの値が `on` か `off` のどちらかにそろっている**（そろっていなければ落ちる。天鳳の 2 つは `off`、フィーバーは `on`）
-8. テスト 1 の「表の項目」には、`combo.*` の中のキーも数える（`riichi.furiten_riichi` と `riichi.auto_win_after_riichi` は表に 1 回ずつ出ている扱い）
+1. カタログのキーがどれも表にあり、表のキーがどれもカタログにある（名前を出して落ちる）
+2. 1 つのキーは 1 か所にだけ（`items`・`hidden`・組の項目のどれか）
+3. `fixed`・`values` のキーは出す項目。`values` は列挙・列挙の集合だけで、値はその項目の値
+4. 基本の `preset` がプリセットにある
+5. 基本ごとに、プリセットの値が `values` に入っている（出さない値が既定になっていない）
+6. 出さない項目は、どの値にも変えられないので、プリセットの値のまま牌譜に残る（§2 の直しでも動かさない。S1-b で確かめる）
+7. 組の項目：`on` と `off` のキーが同じで 2 つ以上、`on` と `off` が違い、どのまとまりかに 1 回だけ出る。**基本ごとに、プリセットの値が `on` か `off` のどちらかにそろっている**（天鳳の 2 つは `off`、フィーバーは `on`）。`on`・`off` のどちらにしても validate を通る
+8. 表に知らない欄があれば読まない（`deny_unknown_fields`）
+
+壊した表（キーを 1 つ消す・知らないキー・2 か所・組の切の値をずらす・列挙にない値・出さない項目を固定に・ない基本）で、それぞれの言葉で落ちることも確かめる。
 
 カタログに項目が足されると 1 で落ちる → 足したセッション（多くはフィーバー）が、同じコミットで表に 1 行足してよい（Q3 の答え）。DEV_SETUP・CLAUDE.md への書き足しは重なる所なので、文の案を報告してから直す。
 
@@ -247,7 +239,18 @@ PLAN §3.2・§8 のとおり、エンジンと同じ所に置いて、画面・
 
 - 回し方：基本ごとに、変えられる項目の 1 つずつについて、値を全部（真偽値 2・列挙の全部・集合は 1 つずつと空と全部・数は最小・既定・最大）入れ、§2 の直しを当てて validate を通ったルールで、RuleBot だけの対局を回す。確かめ：落ちない・`check_full_log`（validate_full と replay_strict）を通る・同じ種で同じ牌譜
 - 数（カタログ全体で数えた上限）：真偽値 71 × 2 ＋ 列挙と集合の値 139 ＋ 数 59 × 3 ＝ **434 のルール**。天鳳の 2 つの基本の「変えられる」123 項目では、およそ 300 のルール × 2 基本 ＝ **600 ほど**［推測：項目ごとの値の数で数え直す］
-- 時間（未実測）：1 局戦 1 対局を 1 つの種で回すとして、RuleBot の 1 対局が Rust で数十 ms なら 600 × 数十 ms ＝ 数十秒［推測］。半荘にすると 8〜10 倍。**作る前に測る**（段 1 の最初の区切り：§8 の S1-a）
+- 時間（S1-a で測った。2026-12-28 10:30〜10:47 JST、手元。ほかのセッションの push の検査が動いていて CPU の使用率 100%、空きメモリ 14.9 GB、自分は Idle の優先度・`-j 8`・1 本ずつ。重さで長めに出ている見込み）。RuleBot だけで 1 対局（30 種の平均。対局・全情報版の牌譜を作る・`validate_full` と `replay_strict`）：
+
+  | 基本 | 長さ | 局の数 | release | テストの形（`profile.test`、opt-level 1。push の検査と CI はこちら） |
+  |---|---|---|---|---|
+  | 天鳳三麻 | 1 局戦 | 1.0 | 26.6 ms | 314.6 ms（いちばん遅い 3010 ms） |
+  | 天鳳三麻 | 東風戦 | 5.3 | 333.6 ms | 862.8 ms |
+  | 天鳳三麻 | 半荘 | 9.4 | 373.3 ms | 921.0 ms |
+  | 天鳳四麻 | 1 局戦 | 1.0 | 48.0 ms | 298.6 ms |
+  | 天鳳四麻 | 東風戦 | 5.7 | 233.5 ms | 1570.4 ms |
+  | 天鳳四麻 | 半荘 | 10.9 | 436.7 ms | 3797.7 ms |
+
+  測りの道具は手元の仮のテスト（commit していない。`Game` を RuleBot で回し、`mj_log::write::game_log` と `validate_full`・`replay_strict`）
 - 置き場所：Rust の結合テスト（`crates/mj-wasm/tests/rules_edit_rulebot.rs`［案］。RuleBot は `crates/mj-bots`〔フィーバーの持ち物〕を使うだけ）。重ければ、普段は種 1 つ・nightly で種を増やす（nightly はフィーバーの持ち物：§11 の 4）
 - 値の組み合わせ（2 つ以上の項目を同時に変える）は全部は回せない。関係のある組（§2 の R16・R18・R21）だけ組で回す［案］
 

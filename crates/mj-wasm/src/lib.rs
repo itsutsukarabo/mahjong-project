@@ -13,6 +13,7 @@ use wasm_bindgen::prelude::*;
 pub mod drawn;
 pub mod game;
 pub mod model;
+pub mod rules_edit;
 pub mod truth;
 
 #[wasm_bindgen]

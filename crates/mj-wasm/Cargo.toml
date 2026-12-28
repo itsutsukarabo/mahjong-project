@@ -20,6 +20,8 @@ mj-features.workspace = true
 sha2.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# 詳細設定の出し方の表（rules/edit/table.toml、rules_edit.rs）を読む
+toml.workspace = true
 wasm-bindgen = "=0.2.130"
 
 [dev-dependencies]
