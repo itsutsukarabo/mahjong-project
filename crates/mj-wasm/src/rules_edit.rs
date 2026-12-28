@@ -1,11 +1,15 @@
 //! 対戦のルールの詳細設定：項目の出し方の表（`rules/edit/table.toml`、GAME_RULES_EDIT §1、D-175）。
 //!
-//! ここは表を読むことと、表がカタログ（`mj_core::catalog::CATALOG`）・基本のプリセットと合うかの確かめだけ。
-//! 値を変える・つられて変わる項目を直す口（`rules_edit`、GAME_RULES_EDIT §2.2）は区切り S1-b で足す。
+//! - 表を読み、表がカタログ（`mj_core::catalog::CATALOG`）・基本のプリセットと合うかを確かめる（S1-a）
+//! - 基本に変えた項目だけを重ねたルール（[`Table::rules_full`]）と、1 つの項目を変えてつられて変わる項目を直す口
+//!   （[`Table::edit`]、GAME_RULES_EDIT §2.2 の案 A）。項目どうしの関係は `Rules::validate` にあるものだけ（[`RELATIONS`]、S1-b）
 use mj_core::catalog::{self, Kind};
 use mj_core::rules::{Rules, lookup, presets, rules_from_table, rules_to_table, set_key};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
+
+/// 変えた項目（カタログのキー → 値）。基本のプリセットと違う値だけ
+pub type Edits = BTreeMap<String, toml::Value>;
 
 /// リポジトリの表（ビルドに埋め込む）
 pub const TABLE_TOML: &str = include_str!("../../../rules/edit/table.toml");
@@ -275,6 +279,558 @@ impl Table {
             }
         }
         p
+    }
+}
+
+/// `Rules::validate` の関係の 1 つ（GAME_RULES_EDIT §2.1）。`message` は validate の言葉（`{…}` は値で替わる所）
+#[derive(Debug, Clone, Copy)]
+pub struct Relation {
+    pub id: &'static str,
+    pub message: &'static str,
+    pub handling: Handling,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Handling {
+    /// 変えた側でない項目を直して知らせる（[`Table::edit`]）
+    Repair,
+    /// 直さずに断る（どれを直すか決められない。画面は理由を出す）
+    Refuse,
+    /// 表（出さない・固定・出す値）と部品の範囲で、詳細設定からは起きない
+    NotReachable,
+}
+
+const fn rel(id: &'static str, message: &'static str, handling: Handling) -> Relation {
+    Relation {
+        id,
+        message,
+        handling,
+    }
+}
+
+/// `Rules::validate`（`crates/mj-core/src/rules.rs`）の確かめの全部。並びは validate の順。
+/// validate に確かめが足されると、テスト `every_validate_message_is_in_relations` が落ちる（Q8：mj-core に関係の番号が入るまでは、言葉で突き合わせる）
+pub const RELATIONS: &[Relation] = {
+    use Handling::*;
+    &[
+        rel("R1", "points.uma must have {n} entries", NotReachable),
+        rel("R2", "points.uma must sum to 0", Refuse),
+        rel(
+            "R3",
+            "points.tsumo_payment = standard is only for 4 players",
+            NotReachable,
+        ),
+        rel(
+            "R3",
+            "points.tsumo_payment must be standard for 4 players",
+            NotReachable,
+        ),
+        rel("R4", "tiles.manzu must be all for 4 players", NotReachable),
+        rel(
+            "R5",
+            "tiles.red_fives.m must be 0 when 5m is not used",
+            Refuse,
+        ),
+        rel("R6", "tiles.red_fives.{suit} must be <= 4", NotReachable),
+        rel(
+            "R7",
+            "tiles.red_sevens.{suit} + tiles.rainbow_sevens.{suit} must be <= 4",
+            NotReachable,
+        ),
+        rel(
+            "R7",
+            "tiles.red_sevens.m / rainbow_sevens.m need 7m (manzu all or ones_sevens_fi_ba)",
+            NotReachable,
+        ),
+        rel("R7", "tiles.pocchi must be <= 4", NotReachable),
+        rel(
+            "R7",
+            "tiles.manzu = ones_sevens_fi_ba is for 3 players",
+            NotReachable,
+        ),
+        rel(
+            "R7",
+            "tiles.red_fives.m must be 0 with ones_sevens_fi_ba (no 5m)",
+            NotReachable,
+        ),
+        rel(
+            "R7",
+            "tiles.copies: {name} is not a tile kind",
+            NotReachable,
+        ),
+        rel("R7", "tiles.copies.{name} must be <= 4", NotReachable),
+        rel(
+            "R7",
+            "tiles.copies must keep the number of tiles ({after}, without it {before})",
+            NotReachable,
+        ),
+        rel(
+            "R8",
+            "{name} must be <= tiles.copies of that kind",
+            NotReachable,
+        ),
+        rel(
+            "R8",
+            "tiles.dead {} needs tiles.manzu = ones_sevens_fi_ba",
+            NotReachable,
+        ),
+        rel("R8", "{name} has a value twice", NotReachable),
+        rel(
+            "R8",
+            "tiles.dead and tiles.kokushi_only must not share a tile",
+            NotReachable,
+        ),
+        rel(
+            "R9",
+            "draws.nagashi_value mangan needs points.scoring fu_han (han_linear has no mangan)",
+            NotReachable,
+        ),
+        rel(
+            "R10",
+            "alice.enabled needs wall.layout fixed_rinshan",
+            NotReachable,
+        ),
+        rel(
+            "R10",
+            "alice.enabled needs points.scoring han_linear",
+            NotReachable,
+        ),
+        rel(
+            "R11",
+            "fever.trigger_nuki needs kita.mode nukidora",
+            NotReachable,
+        ),
+        rel(
+            "R11",
+            "fever.trigger_nuki {} must be in kita.tiles",
+            NotReachable,
+        ),
+        rel(
+            "R11",
+            "fever.trigger_nuki has more {} than the tile set",
+            NotReachable,
+        ),
+        rel(
+            "R11",
+            "fever.double_* needs fever.trigger_sevens or fever.trigger_nuki",
+            NotReachable,
+        ),
+        rel(
+            "R11",
+            "fever.double_both needs both fever.trigger_sevens and fever.trigger_nuki",
+            NotReachable,
+        ),
+        rel(
+            "R11",
+            "fever.double_two_sevens needs fever.trigger_sevens",
+            NotReachable,
+        ),
+        rel(
+            "R11",
+            "fever.double_all_nuki needs fever.trigger_nuki",
+            NotReachable,
+        ),
+        rel(
+            "R11",
+            "fever.double_sangen_as_pocchi needs a double fever (fever.double_both, double_two_sevens or double_all_nuki)",
+            NotReachable,
+        ),
+        rel(
+            "R12",
+            "pocchi.auto_tsumo_after_riichi needs tiles.pocchi",
+            NotReachable,
+        ),
+        rel("R13", "yaku.extra_yakuman has a value twice", Refuse),
+        rel(
+            "R14",
+            "yaku.extra_yakuman chiitoi_three_quads needs yaku.chiitoi_quads >= 1",
+            NotReachable,
+        ),
+        rel(
+            "R8",
+            "tiles.seven_as_nine needs tiles.manzu = ones_sevens_fi_ba (no 8m, 9m)",
+            NotReachable,
+        ),
+        rel("R15", "kita.mode must be none for 4 players", NotReachable),
+        rel(
+            "R16",
+            "kita.tiles must not be empty with kita.mode = nukidora",
+            NotReachable,
+        ),
+        rel("R17", "kita.tiles has {} twice", Refuse),
+        rel(
+            "R17",
+            "kita.tiles {} needs tiles.manzu = ones_sevens_fi_ba",
+            NotReachable,
+        ),
+        rel(
+            "R18",
+            "wall.dead_wall must be >= 2 * wall.dora_indicator_slots",
+            Repair,
+        ),
+        rel(
+            "R19",
+            "wall.rinshan_tiles must be 0 unless wall.layout = fixed_rinshan",
+            NotReachable,
+        ),
+        rel(
+            "R19",
+            "wall.rinshan_tiles must be >= 1 with wall.layout = fixed_rinshan",
+            NotReachable,
+        ),
+        rel(
+            "R19",
+            "wall.rinshan_max must be <= wall.rinshan_tiles with wall.layout = fixed_rinshan",
+            NotReachable,
+        ),
+        rel("R20", "calls.max_ron must be < num_players", Refuse),
+        rel(
+            "R21",
+            "time.per_action or time.reserve must be > 0 with time.enabled",
+            Repair,
+        ),
+        rel(
+            "R22",
+            "points.noten_penalty_total must be divisible by {k}",
+            Refuse,
+        ),
+    ]
+};
+
+/// つられて直した項目（GAME_RULES_EDIT §2.2。画面は知らせの窓に全部出す）
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fixed {
+    pub key: String,
+    pub from: toml::Value,
+    pub to: toml::Value,
+    /// どの関係で直したか（[`RELATIONS`] の id）
+    pub because: &'static str,
+}
+
+/// [`Table::edit`] の結果
+#[derive(Debug, Clone)]
+pub struct Edited {
+    pub rules: Rules,
+    /// 基本のプリセットと違う値だけ（文字列・部屋のファイル・`start.config` に入れる形）
+    pub edits: Edits,
+    pub fixed: Vec<Fixed>,
+}
+
+/// 画面の言葉：持ち時間の 2 つの値を 0 にしたので持ち時間を切った、など（[`Fixed::because`] ごと）
+pub fn because_text(id: &str) -> &'static str {
+    match id {
+        "R18" => "王牌の枚数は、ドラ表示牌の枠の 2 倍より少なくできません",
+        "R21" => "1 手の時間も予備の時間も 0 なので、持ち時間をなしにしました",
+        _ => "",
+    }
+}
+
+impl Table {
+    fn base_of(&self, base: &str) -> Result<&Base, String> {
+        self.base
+            .get(base)
+            .ok_or_else(|| format!("{base} is not a base of the rules table"))
+    }
+
+    /// 基本 `base` のプリセットの値
+    pub fn preset(&self, base: &str) -> Result<Rules, String> {
+        let b = self.base_of(base)?;
+        presets::by_name(&b.preset).ok_or_else(|| format!("{} is not a preset", b.preset))
+    }
+
+    /// 組の項目のうち、キー `key` を動かすもの
+    fn combo_with(&self, key: &str) -> Option<(&str, &Combo)> {
+        self.combo
+            .iter()
+            .find(|(_, c)| c.on.contains_key(key))
+            .map(|(n, c)| (n.as_str(), c))
+    }
+
+    /// 基本 `base` で、キー `key` を値 `v` にしてよいか（表で変えられる・出す値の中・北抜きの牌の最後の 1 つ）
+    fn allowed(&self, base: &str, key: &str, v: &toml::Value) -> Result<(), String> {
+        let b = self.base_of(base)?;
+        let editable = match self.combo_with(key) {
+            Some((name, _)) => self.shown(base, &format!("{COMBO_PREFIX}{name}")),
+            None => self.shown(base, key),
+        };
+        match editable {
+            Some(Shown::Editable) => {}
+            Some(Shown::Fixed) => return Err(format!("{key} cannot be changed in {base} (fixed)")),
+            _ => return Err(format!("{key} cannot be changed in {base}")),
+        }
+        if let Some(vs) = b.values.get(key) {
+            let ok = match v {
+                toml::Value::String(s) => vs.contains(s),
+                toml::Value::Array(a) => a
+                    .iter()
+                    .all(|x| x.as_str().is_some_and(|s| vs.iter().any(|w| w == s))),
+                _ => false,
+            };
+            if !ok {
+                return Err(format!("{key} = {v} is not one of {vs:?} in {base}"));
+            }
+        }
+        // Q7：北抜きの牌の最後の 1 つは外せない
+        if key == "kita.tiles" && v.as_array().is_some_and(|a| a.is_empty()) {
+            return Err("kita.tiles must keep at least one tile".into());
+        }
+        Ok(())
+    }
+
+    /// 基本 `base` に `edits` を重ねたルール。変えられない項目・出さない値・組の項目のそろわない形・validate を通らない形は断る
+    pub fn rules_full(&self, base: &str, edits: &Edits) -> Result<Rules, String> {
+        let b = self.base_of(base)?;
+        if !b.edit && !edits.is_empty() {
+            return Err(format!("{base} has no detailed settings"));
+        }
+        let mut t = rules_to_table(&self.preset(base)?);
+        for (k, v) in edits {
+            if catalog::item(k).is_none() {
+                return Err(format!("{k} is not a rules key"));
+            }
+            self.allowed(base, k, v)?;
+            set_key(&mut t, k, v.clone());
+        }
+        let rules = rules_from_table(t).map_err(|e| e.to_string())?;
+        for name in self.combo.keys() {
+            if self.combo_state(name, &rules) == Some(ComboState::Mixed) {
+                return Err(format!(
+                    "the keys of {} ({COMBO_PREFIX}{name}) are not set together",
+                    self.combo[name].title
+                ));
+            }
+        }
+        Ok(rules)
+    }
+
+    /// `rules` の、基本 `base` のプリセットと違う値だけ
+    pub fn edits_of(&self, base: &str, rules: &Rules) -> Result<Edits, String> {
+        let p = rules_to_table(&self.preset(base)?);
+        let t = rules_to_table(rules);
+        Ok(catalog::CATALOG
+            .iter()
+            .filter_map(|i| {
+                let v = lookup(&t, i.key)?;
+                (lookup(&p, i.key) != Some(v)).then(|| (i.key.to_string(), v.clone()))
+            })
+            .collect())
+    }
+
+    /// 基本 `base` の `edits` のルールで、項目 `key`（カタログのキーか `combo.<名前>`）を `value` にする。
+    /// つられて変わる項目は直して `fixed` に入れる。直せない・変えられないなら `Err(理由)` で、何も変えない
+    pub fn edit(
+        &self,
+        base: &str,
+        edits: &Edits,
+        key: &str,
+        value: toml::Value,
+    ) -> Result<Edited, String> {
+        let before = self.rules_full(base, edits)?;
+        let mut t = rules_to_table(&before);
+        // 組の項目は、入・切の形のキーを全部入れる（GAME_RULES_EDIT §1.5）
+        let sets: Vec<(String, toml::Value)> = match key.strip_prefix(COMBO_PREFIX) {
+            Some(name) => {
+                let c = self
+                    .combo
+                    .get(name)
+                    .ok_or_else(|| format!("{key} is not in the rules table"))?;
+                let side = match value.as_bool() {
+                    Some(true) => &c.on,
+                    Some(false) => &c.off,
+                    None => return Err(format!("{key} needs true or false")),
+                };
+                side.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+            }
+            None => {
+                if self.combo_with(key).is_some() {
+                    return Err(format!("{key} is changed with its combined item"));
+                }
+                vec![(key.to_string(), value)]
+            }
+        };
+        for (k, v) in &sets {
+            if catalog::item(k).is_none() {
+                return Err(format!("{k} is not a rules key"));
+            }
+            self.allowed(base, k, v)?;
+            set_key(&mut t, k, v.clone());
+        }
+        let mut fixed = Vec::new();
+        let mut fix = |t: &mut toml::Table, k: &str, to: toml::Value, because: &'static str| {
+            let from = lookup(t, k).cloned().expect("a rules key");
+            set_key(t, k, to.clone());
+            fixed.push(Fixed {
+                key: k.to_string(),
+                from,
+                to,
+                because,
+            });
+        };
+        let int =
+            |t: &toml::Table, k: &str| lookup(t, k).and_then(toml::Value::as_integer).unwrap_or(0);
+        let float = |t: &toml::Table, k: &str| match lookup(t, k) {
+            Some(toml::Value::Float(x)) => *x,
+            Some(toml::Value::Integer(x)) => *x as f64,
+            _ => 0.0,
+        };
+        // R18：王牌 ≧ 2 × 表示牌の枠。変えた側でない方を直す
+        let (dead, slots) = (
+            int(&t, "wall.dead_wall"),
+            int(&t, "wall.dora_indicator_slots"),
+        );
+        if dead < 2 * slots {
+            if key == "wall.dead_wall" {
+                if dead / 2 >= 1 {
+                    fix(
+                        &mut t,
+                        "wall.dora_indicator_slots",
+                        toml::Value::Integer(dead / 2),
+                        "R18",
+                    );
+                }
+            } else {
+                fix(
+                    &mut t,
+                    "wall.dead_wall",
+                    toml::Value::Integer(2 * slots),
+                    "R18",
+                );
+            }
+        }
+        // R21：持ち時間ありで 1 手も予備も 0 になったら、持ち時間をなしに（入れた時に両方 0 なら断る：値を作らない）
+        let on = lookup(&t, "time.enabled").and_then(toml::Value::as_bool) == Some(true);
+        if on
+            && float(&t, "time.per_action") == 0.0
+            && float(&t, "time.reserve") == 0.0
+            && key != "time.enabled"
+        {
+            fix(&mut t, "time.enabled", toml::Value::Boolean(false), "R21");
+        }
+        let rules = rules_from_table(t).map_err(|e| e.to_string())?;
+        let edits = self.edits_of(base, &rules)?;
+        // 直した形も、表で変えられる値の中（出さない項目・固定の項目を直しで動かさない）
+        for f in &fixed {
+            self.allowed(base, &f.key, &f.to)?;
+        }
+        Ok(Edited {
+            rules,
+            edits,
+            fixed,
+        })
+    }
+}
+
+/// toml の値を JSON に
+pub fn json_of(v: &toml::Value) -> serde_json::Value {
+    serde_json::to_value(v).expect("a toml value is JSON")
+}
+
+/// JSON の `{キー: 値}` を [`Edits`] に
+pub fn edits_from_json(text: &str) -> Result<Edits, String> {
+    let v: serde_json::Value = serde_json::from_str(text).map_err(|e| format!("edits: {e}"))?;
+    let o = v.as_object().ok_or("edits must be an object")?;
+    o.iter()
+        .map(|(k, v)| {
+            toml::Value::try_from(v)
+                .map(|t| (k.clone(), t))
+                .map_err(|e| format!("edits {k}: {e}"))
+        })
+        .collect()
+}
+
+pub fn edits_json(e: &Edits) -> serde_json::Value {
+    serde_json::Value::Object(e.iter().map(|(k, v)| (k.clone(), json_of(v))).collect())
+}
+
+/// 部品の型（カタログの `Kind`。列挙・集合は基本の出す値だけ）
+fn kind_json(kind: Kind, only: Option<&Vec<String>>) -> serde_json::Value {
+    use serde_json::json;
+    let pick = |v: &[(&str, &str)]| -> Vec<serde_json::Value> {
+        v.iter()
+            .filter(|(s, _)| only.is_none_or(|o| o.iter().any(|x| x == s)))
+            .map(|(s, t)| json!({"value": s, "text": t}))
+            .collect()
+    };
+    match kind {
+        Kind::Bool { on, off } => json!({"type": "bool", "on": on, "off": off}),
+        Kind::Int { min, max, unit } => {
+            json!({"type": "int", "min": min, "max": max, "unit": unit})
+        }
+        Kind::Seconds { max } => json!({"type": "seconds", "max": f64::from(max) / 10.0}),
+        Kind::IntPerRank { min, max, unit } => {
+            json!({"type": "per_rank", "min": min, "max": max, "unit": unit})
+        }
+        Kind::Enum(v) => json!({"type": "enum", "values": pick(v)}),
+        Kind::EnumSet(v) => json!({"type": "set", "values": pick(v)}),
+    }
+}
+
+/// 効かない項目（Q5：薄く出す。押せない、理由を添える）。validate の関係ではなく、効かないだけの項目
+fn inactive(key: &str, t: &toml::Table) -> Option<&'static str> {
+    let s = |k: &str| {
+        lookup(t, k)
+            .and_then(toml::Value::as_str)
+            .map(str::to_owned)
+    };
+    let b = |k: &str| lookup(t, k).and_then(toml::Value::as_bool);
+    if key.starts_with("kita.") && key != "kita.mode" && s("kita.mode").as_deref() == Some("none") {
+        return Some("北抜きなしでは使いません");
+    }
+    if key.starts_with("chips.values.") && b("chips.enabled") == Some(false) {
+        return Some("祝儀なしでは使いません");
+    }
+    None
+}
+
+impl Table {
+    /// 詳細設定の窓の中身（GAME_RULES_EDIT §1。画面はこれだけを見て窓を作る）：
+    /// `{base, title, groups: [{title, items: [{key, title, kind, value, state, inactive?}]}], edits}`
+    pub fn view(&self, base: &str, edits: &Edits) -> Result<serde_json::Value, String> {
+        use serde_json::json;
+        let b = self.base_of(base)?;
+        if !b.edit {
+            return Err(format!("{base} has no detailed settings"));
+        }
+        let rules = self.rules_full(base, edits)?;
+        let t = rules_to_table(&rules);
+        let groups: Vec<serde_json::Value> = self
+            .group
+            .iter()
+            .map(|g| {
+                let items: Vec<serde_json::Value> = g
+                    .items
+                    .iter()
+                    .map(|key| {
+                        let state = match self.shown(base, key) {
+                            Some(Shown::Fixed) => "fixed",
+                            _ => "editable",
+                        };
+                        let mut it = match key.strip_prefix(COMBO_PREFIX) {
+                            Some(name) => {
+                                let c = &self.combo[name];
+                                json!({"key": key, "title": c.title, "kind": {"type": "bool"},
+                                       "value": self.combo_state(name, &rules) == Some(ComboState::On),
+                                       "keys": c.on.keys().collect::<Vec<_>>()})
+                            }
+                            None => {
+                                let i = catalog::item(key).expect("checked by problems()");
+                                json!({"key": key, "title": i.title, "kind": kind_json(i.kind, b.values.get(key)),
+                                       "value": lookup(&t, key).map(json_of)})
+                            }
+                        };
+                        it["state"] = json!(state);
+                        if let Some(r) = inactive(key, &t) {
+                            it["inactive"] = json!(r);
+                        }
+                        it
+                    })
+                    .collect();
+                json!({"title": g.title, "items": items})
+            })
+            .collect();
+        Ok(
+            json!({"base": base, "title": b.title, "groups": groups, "edits": edits_json(&self.edits_of(base, &rules)?)}),
+        )
     }
 }
 

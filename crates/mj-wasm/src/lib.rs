@@ -376,6 +376,67 @@ pub fn model_check(
     Ok(model::check_manifest_rules(manifest_json, &r).to_string())
 }
 
+/// 詳細設定（GAME_RULES_EDIT §2.3、D-175）：基本 `base` に変えた項目 `edits`（JSON の `{キー: 値}`）を重ねたルールの全部の値（JSON）。
+/// 変えられない項目・validate を通らない形は例外
+#[wasm_bindgen]
+pub fn rules_full(base: &str, edits: &str) -> Result<String, JsError> {
+    let e = |e: String| JsError::new(&e);
+    let t = rules_edit::Table::repo();
+    let r = t
+        .rules_full(base, &rules_edit::edits_from_json(edits).map_err(e)?)
+        .map_err(e)?;
+    Ok(serde_json::to_string(&rules_edit::json_of(
+        &toml::Value::Table(mj_core::rules::rules_to_table(&r)),
+    ))?)
+}
+
+/// 詳細設定の窓の中身（`rules_edit::Table::view`）
+#[wasm_bindgen]
+pub fn rules_edit_view(base: &str, edits: &str) -> Result<String, JsError> {
+    let e = |e: String| JsError::new(&e);
+    let t = rules_edit::Table::repo();
+    Ok(
+        t.view(base, &rules_edit::edits_from_json(edits).map_err(e)?)
+            .map_err(e)?
+            .to_string(),
+    )
+}
+
+/// 詳細設定の 1 つの項目を変える（`rules_edit::Table::edit`）。
+/// `{ok: true, edits, fixed: [{key, from, to, because, text}]}` か `{ok: false, refused}`（何も変えない。理由は validate などの言葉）
+#[wasm_bindgen]
+pub fn rules_edit(base: &str, edits: &str, key: &str, value: &str) -> Result<String, JsError> {
+    use serde_json::json;
+    let e = |e: String| JsError::new(&e);
+    let t = rules_edit::Table::repo();
+    let edits = rules_edit::edits_from_json(edits).map_err(e)?;
+    let v: serde_json::Value = serde_json::from_str(value)?;
+    let v = toml::Value::try_from(v).map_err(|x| JsError::new(&x.to_string()))?;
+    Ok(match t.edit(base, &edits, key, v) {
+        Ok(x) => json!({
+            "ok": true,
+            "edits": rules_edit::edits_json(&x.edits),
+            "fixed": x.fixed.iter().map(|f| json!({
+                "key": f.key, "from": rules_edit::json_of(&f.from), "to": rules_edit::json_of(&f.to),
+                "because": f.because, "text": rules_edit::because_text(f.because),
+            })).collect::<Vec<_>>(),
+        }),
+        Err(r) => json!({"ok": false, "refused": r}),
+    }
+    .to_string())
+}
+
+/// 学習したモデルが詳細設定のルールで使えるか（`model::check_manifest_rules` をそのまま。GAME_RULES_EDIT §3）
+#[wasm_bindgen]
+pub fn model_check_rules(manifest_json: &str, base: &str, edits: &str) -> Result<String, JsError> {
+    let e = |e: String| JsError::new(&e);
+    let t = rules_edit::Table::repo();
+    let r = t
+        .rules_full(base, &rules_edit::edits_from_json(edits).map_err(e)?)
+        .map_err(e)?;
+    Ok(model::check_manifest_rules(manifest_json, &r).to_string())
+}
+
 /// そのルールの卓の形（GAME_PROTOCOL §2）：`{num_players, chi, kita}`（人数・チーがあるか・北抜きがあるか）。
 /// 画面と対戦のサーバーは、席の数・チーのキー・北抜きのボタンをこの値で決める（人数をコードに書かない）
 #[wasm_bindgen]

@@ -1,0 +1,467 @@
+//! 詳細設定のルールを作る口（`rules_edit::Table::rules_full`・`edit`・`view`、GAME_RULES_EDIT §2・S1-b）。
+//! - 項目どうしの関係は `Rules::validate` にあるものだけ（validate の言葉を全部 `RELATIONS` に持つ。Q8）
+//! - つられて変わる項目は直して知らせ、直せない形・変えられない項目は断って何も変えない
+//! - 学習したモデルは、詳細設定のルールを値で比べる（`check_manifest_rules` をそのまま、§3）
+use mj_core::rules::{presets, rules_to_table};
+use mj_wasm::game::{Length, Preset};
+use mj_wasm::model::check_manifest_rules;
+use mj_wasm::rules_edit::{Edits, Handling, RELATIONS, Table};
+use serde_json::Value;
+
+fn ed(pairs: &[(&str, toml::Value)]) -> Edits {
+    pairs
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.clone()))
+        .collect()
+}
+
+fn int(x: i64) -> toml::Value {
+    toml::Value::Integer(x)
+}
+
+fn b(x: bool) -> toml::Value {
+    toml::Value::Boolean(x)
+}
+
+fn s(x: &str) -> toml::Value {
+    toml::Value::String(x.into())
+}
+
+/// validate（`crates/mj-core/src/rules.rs` の `Rules::validate`）の `errs.push(` の言葉を、書いてある順に拾う
+fn validate_messages() -> Vec<String> {
+    let src = include_str!("../../mj-core/src/rules.rs");
+    let a = src
+        .find("    pub fn validate(&self)")
+        .expect("Rules::validate");
+    let body = &src[a..a + src[a..]
+        .find("Err(RulesError::Invalid(errs))")
+        .expect("the end of validate")];
+    let mut out = Vec::new();
+    let mut rest = body;
+    while let Some(i) = rest.find("errs.push(") {
+        let mut t = rest[i + "errs.push(".len()..].trim_start();
+        if let Some(x) = t.strip_prefix("format!(") {
+            t = x.trim_start();
+        }
+        let t = t.strip_prefix('"').expect("a message literal");
+        out.push(t[..t.find('"').expect("the end of the literal")].to_string());
+        rest = &rest[i + 1..];
+    }
+    out
+}
+
+#[test]
+fn every_validate_message_is_in_relations() {
+    let got = validate_messages();
+    let want: Vec<&str> = RELATIONS.iter().map(|r| r.message).collect();
+    assert_eq!(
+        got, want,
+        "Rules::validate changed: add the relation to RELATIONS (rules_edit.rs) and decide how the detailed settings handle it"
+    );
+    assert_eq!(got.len(), 45);
+    let repaired: Vec<&str> = RELATIONS
+        .iter()
+        .filter(|r| r.handling == Handling::Repair)
+        .map(|r| r.id)
+        .collect();
+    assert_eq!(repaired, ["R18", "R21"]);
+}
+
+#[test]
+fn no_edits_is_the_preset_and_length_matches_the_game() {
+    let t = Table::repo();
+    let same = |a: &mj_core::rules::Rules, b: &mj_core::rules::Rules| {
+        rules_to_table(a) == rules_to_table(b)
+    };
+    assert!(same(
+        &t.rules_full("tenhou-sanma", &Edits::new()).unwrap(),
+        &presets::tenhou_sanma_v1()
+    ));
+    // 今の対局の形（プリセット × 長さ）と同じルール
+    for (base, p) in [
+        ("tenhou-sanma", Preset::Tenhou),
+        ("tenhou-yonma", Preset::Yonma),
+    ] {
+        for (len, l) in [("single", Length::Single), ("hanchan", Length::Hanchan)] {
+            let r = t
+                .rules_full(base, &ed(&[("table.length", s(len))]))
+                .unwrap();
+            assert!(same(&r, &p.rules(l).unwrap()), "{base} {len}");
+        }
+    }
+    assert!(same(
+        &t.rules_full("fever-sanma", &Edits::new()).unwrap(),
+        &presets::fever_sanma()
+    ));
+    // 東風戦も作れる（今の対局の形にはない、PLAN §2.2）
+    let r = t
+        .rules_full("tenhou-yonma", &ed(&[("table.length", s("tonpuu"))]))
+        .unwrap();
+    assert_eq!(
+        rules_to_table(&r)["table"]["length"].as_str(),
+        Some("tonpuu")
+    );
+}
+
+#[test]
+fn keys_the_table_does_not_allow_are_refused() {
+    let t = Table::repo();
+    let refused = |base: &str, e: Edits, needle: &str| {
+        let r = t.rules_full(base, &e);
+        assert!(
+            r.as_ref().is_err_and(|m| m.contains(needle)),
+            "{base} {e:?}: {:?}",
+            r.err()
+        );
+    };
+    refused(
+        "tenhou-sanma",
+        ed(&[("fever.trigger_sevens", b(true))]),
+        "cannot be changed in tenhou-sanma",
+    );
+    refused("tenhou-sanma", ed(&[("tiles.manzu", s("all"))]), "(fixed)");
+    refused(
+        "tenhou-yonma",
+        ed(&[("kita.mode", s("nukidora"))]),
+        "(fixed)",
+    );
+    refused(
+        "tenhou-sanma",
+        ed(&[("table.no_such", b(true))]),
+        "is not a rules key",
+    );
+    refused(
+        "tenhou-sanma",
+        ed(&[("points.tsumo_payment", s("standard"))]),
+        "is not one of",
+    );
+    refused(
+        "tenhou-sanma",
+        ed(&[(
+            "yaku.extra_yakuman",
+            toml::Value::Array(vec![s("daisharin")]),
+        )]),
+        "is not one of",
+    );
+    refused(
+        "tenhou-sanma",
+        ed(&[("kita.tiles", toml::Value::Array(vec![]))]),
+        "at least one tile",
+    );
+    refused(
+        "fever-sanma",
+        ed(&[("table.length", s("single"))]),
+        "no detailed settings",
+    );
+    refused("no-such", Edits::new(), "is not a base");
+    // フリテンリーチ禁止の 2 つのキーは、そろえてだけ変えられる
+    refused(
+        "tenhou-sanma",
+        ed(&[("riichi.furiten_riichi", b(false))]),
+        "are not set together",
+    );
+    let both = ed(&[
+        ("riichi.furiten_riichi", b(false)),
+        ("riichi.auto_win_after_riichi", b(true)),
+    ]);
+    assert!(t.rules_full("tenhou-sanma", &both).is_ok());
+}
+
+#[test]
+fn the_combined_item_moves_both_keys_and_back() {
+    let t = Table::repo();
+    let on = t
+        .edit(
+            "tenhou-sanma",
+            &Edits::new(),
+            "combo.no_furiten_riichi",
+            b(true),
+        )
+        .unwrap();
+    assert_eq!(
+        on.edits,
+        ed(&[
+            ("riichi.auto_win_after_riichi", b(true)),
+            ("riichi.furiten_riichi", b(false))
+        ])
+    );
+    assert!(on.fixed.is_empty());
+    assert!(!on.rules.riichi.furiten_riichi && on.rules.riichi.auto_win_after_riichi);
+    let off = t
+        .edit(
+            "tenhou-sanma",
+            &on.edits,
+            "combo.no_furiten_riichi",
+            b(false),
+        )
+        .unwrap();
+    assert!(off.edits.is_empty());
+    // 中のキーを直には変えない
+    let r = t.edit(
+        "tenhou-sanma",
+        &Edits::new(),
+        "riichi.furiten_riichi",
+        b(false),
+    );
+    assert!(r.is_err_and(|m| m.contains("combined item")));
+    assert!(
+        t.edit(
+            "tenhou-sanma",
+            &Edits::new(),
+            "combo.no_furiten_riichi",
+            int(1)
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn r18_the_dead_wall_and_the_indicator_slots_follow_each_other() {
+    let t = Table::repo();
+    // 天鳳三麻：王牌 14・表示牌の枠 5
+    let a = t
+        .edit("tenhou-sanma", &Edits::new(), "wall.dead_wall", int(8))
+        .unwrap();
+    assert_eq!(a.fixed.len(), 1);
+    let f = &a.fixed[0];
+    assert_eq!(
+        (f.key.as_str(), &f.from, &f.to, f.because),
+        ("wall.dora_indicator_slots", &int(5), &int(4), "R18")
+    );
+    assert_eq!(
+        a.edits,
+        ed(&[
+            ("wall.dead_wall", int(8)),
+            ("wall.dora_indicator_slots", int(4))
+        ])
+    );
+    // 枠を戻すと王牌が増える
+    let c = t
+        .edit(
+            "tenhou-sanma",
+            &a.edits,
+            "wall.dora_indicator_slots",
+            int(5),
+        )
+        .unwrap();
+    assert_eq!(c.fixed[0].key, "wall.dead_wall");
+    assert_eq!(c.fixed[0].to, int(10));
+    // 王牌 1 枚では枠を 1 にもできない：断る
+    let r = t.edit("tenhou-sanma", &Edits::new(), "wall.dead_wall", int(1));
+    assert!(
+        r.is_err_and(|m| m.contains("wall.dead_wall must be >= 2 * wall.dora_indicator_slots"))
+    );
+    // 関係に当たらない変更は何も直さない
+    let d = t
+        .edit("tenhou-sanma", &Edits::new(), "wall.dead_wall", int(12))
+        .unwrap();
+    assert!(d.fixed.is_empty());
+}
+
+#[test]
+fn r21_time_with_no_seconds_is_turned_off() {
+    let t = Table::repo();
+    // 両方 0 のまま入れるのは断る（値を作らない）
+    let r = t.edit("tenhou-sanma", &Edits::new(), "time.enabled", b(true));
+    assert!(r.is_err_and(|m| m.contains("time.per_action or time.reserve must be > 0")));
+    // 先に 1 手の時間を決めてから入れる
+    let a = t
+        .edit(
+            "tenhou-sanma",
+            &Edits::new(),
+            "time.per_action",
+            toml::Value::Float(5.0),
+        )
+        .unwrap();
+    let a = t
+        .edit("tenhou-sanma", &a.edits, "time.enabled", b(true))
+        .unwrap();
+    assert!(a.fixed.is_empty() && a.rules.time.enabled);
+    // 1 手の時間を 0 にすると（予備も 0）持ち時間を切る
+    let z = t
+        .edit(
+            "tenhou-sanma",
+            &a.edits,
+            "time.per_action",
+            toml::Value::Float(0.0),
+        )
+        .unwrap();
+    assert_eq!(z.fixed.len(), 1);
+    assert_eq!(
+        (z.fixed[0].key.as_str(), z.fixed[0].because),
+        ("time.enabled", "R21")
+    );
+    assert!(!z.rules.time.enabled);
+    assert!(z.edits.is_empty());
+}
+
+#[test]
+fn relations_that_cannot_be_repaired_are_refused_without_changes() {
+    let t = Table::repo();
+    let refused = |base: &str, key: &str, v: toml::Value, needle: &str| {
+        let r = t.edit(base, &Edits::new(), key, v.clone());
+        assert!(
+            r.as_ref().is_err_and(|m| m.contains(needle)),
+            "{base} {key}={v}: {:?}",
+            r.err()
+        );
+    };
+    let uma = |xs: &[i64]| toml::Value::Array(xs.iter().map(|x| int(*x)).collect());
+    refused(
+        "tenhou-sanma",
+        "points.uma",
+        uma(&[20000, 0, -10000]),
+        "points.uma must sum to 0",
+    );
+    refused(
+        "tenhou-sanma",
+        "points.noten_penalty_total",
+        int(1001),
+        "must be divisible by 2",
+    );
+    refused(
+        "tenhou-yonma",
+        "points.noten_penalty_total",
+        int(1000),
+        "must be divisible by 3",
+    );
+    refused(
+        "tenhou-sanma",
+        "calls.max_ron",
+        int(3),
+        "calls.max_ron must be < num_players",
+    );
+    refused(
+        "tenhou-sanma",
+        "tiles.red_fives.m",
+        int(1),
+        "tiles.red_fives.m must be 0 when 5m is not used",
+    );
+    // 四麻では 5m の赤を入れられる
+    assert!(
+        t.edit("tenhou-yonma", &Edits::new(), "tiles.red_fives.m", int(2))
+            .is_ok()
+    );
+    assert!(
+        t.edit(
+            "tenhou-sanma",
+            &Edits::new(),
+            "points.uma",
+            uma(&[30000, 0, -30000])
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn edits_round_trip_through_rules_full() {
+    let t = Table::repo();
+    let mut e = Edits::new();
+    for (k, v) in [
+        ("table.length", s("single")),
+        ("points.starting", int(40000)),
+        ("calls.kuitan", b(false)),
+        ("combo.no_furiten_riichi", b(true)),
+        (
+            "yaku.extra_yakuman",
+            toml::Value::Array(vec![s("manzu_honitsu")]),
+        ),
+        ("yakuman.kokushi_ron_on_ankan", b(true)),
+        ("wall.dead_wall", int(8)),
+    ] {
+        let x = t.edit("tenhou-sanma", &e, k, v).unwrap();
+        let again = t.rules_full("tenhou-sanma", &x.edits).unwrap();
+        assert_eq!(rules_to_table(&again), rules_to_table(&x.rules), "{k}");
+        assert_eq!(t.edits_of("tenhou-sanma", &again).unwrap(), x.edits);
+        e = x.edits;
+    }
+    // 長さ・持ち点・喰いタン・2 つのキー・役満・国士・王牌と枠
+    assert_eq!(e.len(), 9, "{e:?}");
+}
+
+#[test]
+fn the_view_lists_every_shown_item_with_its_state() {
+    let t = Table::repo();
+    let v = t.view("tenhou-sanma", &Edits::new()).unwrap();
+    let items: Vec<&Value> = v["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|g| g["items"].as_array().unwrap())
+        .collect();
+    assert_eq!(items.len(), 126);
+    let item = |k: &str| *items.iter().find(|i| i["key"] == k).unwrap();
+    assert_eq!(item("tiles.manzu")["state"], "fixed");
+    assert_eq!(item("table.length")["state"], "editable");
+    assert_eq!(item("table.length")["value"], "hanchan");
+    let c = item("combo.no_furiten_riichi");
+    assert_eq!(
+        (c["title"].as_str(), &c["value"]),
+        (Some("フリテンリーチ禁止"), &Value::Bool(false))
+    );
+    // 出す値だけ（ツモ損・折半。四麻の払いは出さない）
+    let pay: Vec<&str> = item("points.tsumo_payment")["kind"]["values"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["value"].as_str().unwrap())
+        .collect();
+    assert_eq!(pay, ["loss", "split"]);
+    // 祝儀なしでは祝儀の値を薄く出す（Q5）
+    assert_eq!(
+        item("chips.values.aka")["inactive"],
+        "祝儀なしでは使いません"
+    );
+    assert!(item("chips.enabled").get("inactive").is_none());
+    assert!(item("kita.mandatory").get("inactive").is_none());
+    // 四麻は北抜きなし：北の項目を薄く出す
+    let y = t.view("tenhou-yonma", &Edits::new()).unwrap();
+    let ky: Vec<&Value> = y["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|g| g["items"].as_array().unwrap())
+        .collect();
+    let k = |key: &str| *ky.iter().find(|i| i["key"] == key).unwrap();
+    assert_eq!(k("kita.mandatory")["inactive"], "北抜きなしでは使いません");
+    assert_eq!(k("kita.mode")["state"], "fixed");
+    assert!(t.view("fever-sanma", &Edits::new()).is_err());
+}
+
+#[test]
+fn models_are_checked_against_the_detailed_rules_by_value() {
+    let t = Table::repo();
+    let m = include_str!("../../../web/apps/replay/tests/model-manifest-ok.json");
+    let check = |e: Edits| check_manifest_rules(m, &t.rules_full("tenhou-sanma", &e).unwrap());
+    let single = ed(&[("table.length", s("single"))]);
+    assert_eq!(
+        check(single.clone())["ok"],
+        true,
+        "{}",
+        check(single.clone())
+    );
+    // 打ち方に効く項目を変えると使えない
+    let x = t
+        .edit("tenhou-sanma", &single, "calls.kuitan", b(false))
+        .unwrap();
+    let c = check(x.edits.clone());
+    assert_eq!(c["ok"], false);
+    assert!(c["problems"].to_string().contains("calls.kuitan"), "{c}");
+    // 元の値に戻すと使える（値で比べる。PLAN §2.3）
+    let back = t
+        .edit("tenhou-sanma", &x.edits, "calls.kuitan", b(true))
+        .unwrap();
+    assert_eq!(check(back.edits)["ok"], true);
+    // 持ち時間は打ち方に効かない：使えるまま、notes に出る
+    let tm = t
+        .edit(
+            "tenhou-sanma",
+            &single,
+            "time.per_action",
+            toml::Value::Float(5.0),
+        )
+        .unwrap();
+    let c = check(tm.edits);
+    assert_eq!(c["ok"], true);
+    assert!(c["notes"].to_string().contains("time.per_action"), "{c}");
+}
