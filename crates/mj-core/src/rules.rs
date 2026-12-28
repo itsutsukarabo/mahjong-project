@@ -1181,6 +1181,9 @@ impl Rules {
         if self.points.uma.iter().sum::<i32>() != 0 {
             errs.push(&["points.uma"], "points.uma must sum to 0".into());
         }
+        // R3（オーナー 2026-12-28、GAME_RULES_EDIT §11 の 1）：エンジンはどの組でも打てる（払いは `score.rs` の、いない席の数
+        // 〔4 − 人数〕だけで分かれる。3 人の standard は loss と、4 人の loss・split は standard と牌譜まで同じ）。それでも残すのは、
+        // 同じ動きになる書き方を 1 つにそろえるため（外すと、ルールの文字列や成績のタブで、同じルールが別のものとして扱われる）
         if n == 3 && self.points.tsumo_payment == TsumoPayment::Standard {
             errs.push(
                 &["table.num_players", "points.tsumo_payment"],
@@ -1193,12 +1196,8 @@ impl Rules {
                 "points.tsumo_payment must be standard for 4 players".into(),
             );
         }
-        if n == 4 && self.tiles.manzu != Manzu::All {
-            errs.push(
-                &["table.num_players", "tiles.manzu"],
-                "tiles.manzu must be all for 4 players".into(),
-            );
-        }
+        // R4（4 人なら萬子は全部）は外した（オーナー 2026-12-28）：エンジンの限りではない（4 人の terminals_only で打てる。
+        // テスト `crates/mj-core/tests/people_relations.rs`）
         if self.tiles.manzu == Manzu::TerminalsOnly && self.tiles.red_fives.m != 0 {
             errs.push(
                 &["tiles.manzu", "tiles.red_fives.m"],
@@ -1540,12 +1539,8 @@ impl Rules {
                 "tiles.seven_as_nine needs tiles.manzu = ones_sevens_fi_ba (no 8m, 9m)".into(),
             );
         }
-        if n == 4 && self.kita.mode != KitaMode::None {
-            errs.push(
-                &["table.num_players", "kita.mode"],
-                "kita.mode must be none for 4 players".into(),
-            );
-        }
+        // R15（4 人なら北抜きなし）は外した（オーナー 2026-12-28）：4 人の北抜きで打てる。北の役は `kita.north_as_meld` のとおり
+        // （手牌の北の刻子は、自風・場風なら役牌。抜いた北には何枚でも役がない。テスト `crates/mj-core/tests/people_relations.rs`）
         // 段 F1-1c：抜きドラの牌
         if self.kita.mode == KitaMode::Nukidora {
             if self.kita.tiles.is_empty() {
@@ -2211,7 +2206,6 @@ mod tests {
             (&sanma, "[points]\ntsumo_payment = 'standard'"),
             (&yonma, "[points]\ntsumo_payment = 'split'"),
             (&yonma, "[tiles]\nmanzu = 'terminals_only'"),
-            (&yonma, "[kita]\nmode = 'nukidora'"),
             (&sanma, "[points]\nnoten_penalty_total = 1001"),
             (&sanma, "[tiles]\nred_fives = { m = 1, p = 5, s = 1 }"),
             (&sanma, "[tiles]\nred_sevens = { m = 0, p = 3, s = 0 }\nrainbow_sevens = { m = 0, p = 2, s = 0 }"),
@@ -2251,16 +2245,21 @@ mod tests {
         };
         assert!(e.len() >= 3, "{e:?}");
         assert!(e.iter().all(|v| v.id() == "tiles.copies"), "{e:?}");
-        // 人数の関係（R3・R4・R15）は table.num_players を含む
-        for (o, id) in [
-            (
-                "[tiles]\nmanzu = 'terminals_only'",
-                "table.num_players+tiles.manzu",
-            ),
-            ("[kita]\nmode = 'nukidora'", "kita.mode+table.num_players"),
-        ] {
-            assert!(invalid(&yonma, o).iter().any(|v| v.id() == id), "{o}");
-        }
+        // 人数の関係：R3 は残る（3 人の standard・4 人の standard 以外。上で確かめた番号）。R4・R15 は外した（オーナー 2026-12-28）
+        assert!(
+            try_(
+                &yonma,
+                "[tiles]\nmanzu = 'terminals_only'\nred_fives = { m = 0, p = 1, s = 1 }"
+            )
+            .is_ok()
+        );
+        assert!(try_(&yonma, "[kita]\nmode = 'nukidora'").is_ok());
+        // 4 人の terminals_only でも、5m のない山に赤 5m は書けない（R5 は人数によらない）
+        assert!(
+            invalid(&yonma, "[tiles]\nmanzu = 'terminals_only'")
+                .iter()
+                .any(|v| v.id() == "tiles.manzu+tiles.red_fives.m")
+        );
     }
 
     fn with_time(o: &str) -> Result<Rules, RulesError> {

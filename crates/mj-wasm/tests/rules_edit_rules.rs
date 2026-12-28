@@ -95,7 +95,7 @@ fn every_validate_message_is_in_relations() {
         got, want,
         "Rules::validate changed: add the relation (keys and message) to RELATIONS (rules_edit.rs) and decide how the detailed settings handle it"
     );
-    assert_eq!(got.len(), 45);
+    assert_eq!(got.len(), 43);
     let repaired: Vec<&str> = RELATIONS
         .iter()
         .filter(|r| r.handling == Handling::Repair)
@@ -124,7 +124,6 @@ fn each_violation_id_has_one_handling() {
         shared,
         [
             "points.tsumo_payment+table.num_players",
-            "table.num_players+tiles.manzu",
             "tiles.copies",
             "tiles.manzu+tiles.red_fives.m",
             "wall.layout+wall.rinshan_tiles",

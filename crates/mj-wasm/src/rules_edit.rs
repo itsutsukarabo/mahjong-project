@@ -429,12 +429,6 @@ pub const RELATIONS: &[Relation] = {
             NotReachable,
         ),
         rel(
-            "R4",
-            "table.num_players+tiles.manzu",
-            "tiles.manzu must be all for 4 players",
-            NotReachable,
-        ),
-        rel(
             "R5",
             "tiles.manzu+tiles.red_fives.m",
             "tiles.red_fives.m must be 0 when 5m is not used",
@@ -596,12 +590,6 @@ pub const RELATIONS: &[Relation] = {
             "R8",
             "tiles.manzu+tiles.seven_as_nine",
             "tiles.seven_as_nine needs tiles.manzu = ones_sevens_fi_ba (no 8m, 9m)",
-            NotReachable,
-        ),
-        rel(
-            "R15",
-            "kita.mode+table.num_players",
-            "kita.mode must be none for 4 players",
             NotReachable,
         ),
         rel(
