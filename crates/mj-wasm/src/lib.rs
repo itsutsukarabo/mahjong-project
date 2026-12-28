@@ -451,12 +451,33 @@ pub fn rules_time(length: &str, rules: Option<String>) -> Result<String, JsError
     Ok(serde_json::to_string(&t)?)
 }
 
-/// 対局の形とプリセットの名前（省くと天鳳三麻）のルール
+/// 対局のルール（GAME_PROTOCOL §2、第29版）。`rules` はプリセットの名前（省くと天鳳三麻）か、`{base, edits}` の JSON の文字。
+/// `length` は名前の形の長さ（空なら 1 局戦）。`{base, edits}` の形では移る間だけ読み、空でなくてルールの `table.length` と違えば例外
 fn rules_of(length: &str, rules: Option<String>) -> Result<mj_core::rules::Rules, JsError> {
     let e = |e: String| JsError::new(&e);
-    let l = game::Length::parse(length).map_err(e)?;
-    let p = game::Preset::parse(rules.as_deref().unwrap_or("tenhou-sanma")).map_err(e)?;
-    p.rules(l).map_err(e)
+    let spec = match rules.as_deref().map(str::trim) {
+        None => None,
+        Some(r) if r.starts_with('{') => Some(serde_json::from_str::<serde_json::Value>(r)?),
+        Some(r) => Some(serde_json::Value::String(r.to_string())),
+    };
+    let (preset, edits) = game::parse_rules_spec(spec.as_ref()).map_err(e)?;
+    let l = if length.is_empty() {
+        game::Length::Single
+    } else {
+        game::Length::parse(length).map_err(e)?
+    };
+    let detail = edits.map(|edits| game::Detail {
+        edits,
+        length_given: !length.is_empty(),
+    });
+    game::rules_for(preset, detail.as_ref(), l, None).map_err(e)
+}
+
+/// 基本設定の窓の中身（GAME_PROTOCOL §2 第29版、出し方の表の `order`・`basic`。`GAME_FORMS` の代わり）：
+/// `[{base, title, edit, basic: [{key, title, values: [{value, text}]}]}]`（基本の並びは画面の選択肢の順）
+#[wasm_bindgen]
+pub fn rules_edit_basic() -> String {
+    rules_edit::Table::repo().basic_json().to_string()
 }
 
 /// 行動の番号（ACTION_SPACE）→ 表記（AI・ボットの表記）

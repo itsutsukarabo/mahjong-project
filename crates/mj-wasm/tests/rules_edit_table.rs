@@ -259,3 +259,44 @@ fn unknown_fields_in_the_table_are_refused() {
     assert!(Table::parse(&edited("version = 1\n", "version = 1\nextra = 2\n")).is_err());
     assert!(Table::parse(&edited("edit = false", "edit = false\nfoo = 1")).is_err());
 }
+
+/// 基本の並び（order）と基本設定の窓の項目（basic）：GAME_PROTOCOL §2 第29版
+#[test]
+fn order_and_basic_must_match_the_bases_and_the_catalog() {
+    assert!(Table::repo().problems().is_empty());
+    let order = "order = [\"tenhou-sanma\", \"fever-sanma\", \"tenhou-yonma\"]";
+    for to in [
+        "order = [\"tenhou-sanma\", \"fever-sanma\"]",
+        "order = [\"tenhou-sanma\", \"fever-sanma\", \"tenhou-yonma\", \"tenhou-sanma\"]",
+        "order = [\"tenhou-sanma\", \"fever-sanma\", \"no-such\"]",
+    ] {
+        let p = problems_of(&edited(order, to));
+        assert!(has(&p, "must name every base once"), "{to}: {p:?}");
+    }
+    let basic = "basic = { \"table.length\" = [\"single\", \"hanchan\"] }";
+    for (to, want) in [
+        (
+            "basic = { \"table.length\" = [\"single\", \"x\"] }",
+            "base.tenhou-sanma.basic table.length has x",
+        ),
+        (
+            "basic = { \"table.length\" = [\"single\"] }",
+            "the preset value of table.length is not in basic",
+        ),
+        (
+            "basic = { \"points.starting\" = [\"1\"] }",
+            "base.tenhou-sanma.basic points.starting is not an enum item",
+        ),
+        (
+            "basic = { \"fever.trigger_nuki\" = [\"N\"] }",
+            "base.tenhou-sanma.basic fever.trigger_nuki is not an enum item",
+        ),
+        (
+            "basic = { \"table.length\" = [] }",
+            "base.tenhou-sanma.basic table.length is empty",
+        ),
+    ] {
+        let p = problems_of(&edited(basic, to));
+        assert!(has(&p, want), "{to}: {p:?}");
+    }
+}

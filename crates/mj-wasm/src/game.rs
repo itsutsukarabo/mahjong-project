@@ -33,10 +33,11 @@ pub fn game_rules() -> Rules {
     game_rules_for(Length::Single)
 }
 
-/// 対局の形（GAME_PROTOCOL §2）：1 局戦か半荘（東南戦）
+/// 対局の形（GAME_PROTOCOL §2）：1 局戦・東風戦・半荘（東南戦）。東風戦は第29版（詳細設定）から
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Length {
     Single,
+    Tonpuu,
     Hanchan,
 }
 
@@ -44,8 +45,17 @@ impl Length {
     pub fn parse(s: &str) -> Result<Length, String> {
         match s {
             "single" => Ok(Length::Single),
+            "tonpuu" => Ok(Length::Tonpuu),
             "hanchan" => Ok(Length::Hanchan),
-            _ => Err(format!("length {s:?} is not single or hanchan")),
+            _ => Err(format!("length {s:?} is not single, tonpuu or hanchan")),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Length::Single => "single",
+            Length::Tonpuu => "tonpuu",
+            Length::Hanchan => "hanchan",
         }
     }
 }
@@ -56,6 +66,7 @@ impl Length {
 pub fn game_rules_for(length: Length) -> Rules {
     match length {
         Length::Single => presets::with(&presets::tenhou_sanma_v1(), SINGLE),
+        Length::Tonpuu => presets::with(&presets::tenhou_sanma_v1(), TONPUU),
         Length::Hanchan => presets::tenhou_sanma_v1(),
     }
 }
@@ -83,21 +94,103 @@ impl Preset {
         }
     }
 
+    /// やり取りの名前（出し方の表の基本の名前と同じ）
+    pub fn name(self) -> &'static str {
+        match self {
+            Preset::Tenhou => "tenhou-sanma",
+            Preset::Fever => "fever-sanma",
+            Preset::Yonma => "tenhou-yonma",
+        }
+    }
+
     /// このプリセットと対局の形のルール。フィーバーは 1 局戦だけ（`rules/fever-sanma.toml` の `table.length`）
     pub fn rules(self, length: Length) -> Result<Rules, String> {
         match (self, length) {
             (Preset::Tenhou, _) => Ok(game_rules_for(length)),
             (Preset::Fever, Length::Single) => Ok(presets::fever_sanma()),
-            (Preset::Fever, Length::Hanchan) => {
+            (Preset::Fever, Length::Hanchan | Length::Tonpuu) => {
                 Err("rules fever-sanma has only the single length".into())
             }
             (Preset::Yonma, Length::Hanchan) => Ok(presets::tenhou_yonma()),
             (Preset::Yonma, Length::Single) => Ok(presets::with(&presets::tenhou_yonma(), SINGLE)),
+            (Preset::Yonma, Length::Tonpuu) => Ok(presets::with(&presets::tenhou_yonma(), TONPUU)),
         }
     }
 }
 
 const SINGLE: &str = "[table]\nlength = 'single'";
+const TONPUU: &str = "[table]\nlength = 'tonpuu'";
+
+/// 詳細設定のルール（GAME_PROTOCOL 第29版の `start.config.rules` の `{base, edits}`。基本は [`Config::rules`]）
+#[derive(Debug, Clone, PartialEq)]
+pub struct Detail {
+    /// 基本のプリセットと違う値だけ（[`crate::rules_edit::Edits`]）
+    pub edits: crate::rules_edit::Edits,
+    /// 古い `start.config.length` も書いてあったか（移る間だけ読む。ルールの `table.length` と違えば断る）
+    pub length_given: bool,
+}
+
+/// 対局のルール（GAME_PROTOCOL §2・§5.3、第29版）。名前の形は今までどおり（長さを替え、持ち時間を上書き。テストの口
+/// 〔画面の URL の time=〕もこれを使う。フィーバー三麻の持ち時間を変えさせないのは画面と友人戦のサーバー：CUSTOM_RULES_PLAN §2.1）。`{base, edits}` の形は出し方の表の `rules_full` で作り、
+/// 古い長さ・持ち時間の欄があってルールの値と違えば断る
+pub fn rules_for(
+    preset: Preset,
+    detail: Option<&Detail>,
+    length: Length,
+    time: Option<TimeRules>,
+) -> Result<Rules, String> {
+    let Some(d) = detail else {
+        let mut rules = preset.rules(length)?;
+        if let Some(t) = time {
+            // 対局の前の設定で上書きする（牌譜の game_start.rules に実際の値が残る）。範囲はエンジンの確かめのまま（D-168）
+            if t.enabled && t.per_action.0 == 0 && t.reserve.0 == 0 {
+                return Err("time: per_action and reserve cannot both be 0".into());
+            }
+            rules.time = t;
+            rules.validate().map_err(|e| format!("time: {e}"))?;
+        }
+        return Ok(rules);
+    };
+    let rules = crate::rules_edit::Table::repo().rules_full(preset.name(), &d.edits)?;
+    if d.length_given && rules.table.length.as_str() != length.as_str() {
+        return Err(format!(
+            "length {} differs from table.length {} of the rules",
+            length.as_str(),
+            rules.table.length.as_str()
+        ));
+    }
+    if let Some(t) = time
+        && t != rules.time
+    {
+        return Err("time differs from time.* of the rules".into());
+    }
+    Ok(rules)
+}
+
+/// `rules`（名前か `{base, edits}` の JSON）を読む。名前は省くと天鳳三麻
+pub fn parse_rules_spec(
+    v: Option<&Value>,
+) -> Result<(Preset, Option<crate::rules_edit::Edits>), String> {
+    match v {
+        None | Some(Value::Null) => Ok((Preset::Tenhou, None)),
+        Some(Value::String(s)) => Ok((Preset::parse(s)?, None)),
+        Some(Value::Object(o)) => {
+            if let Some(k) = o.keys().find(|k| !matches!(k.as_str(), "base" | "edits")) {
+                return Err(format!("rules: unknown field {k}"));
+            }
+            let base = o
+                .get("base")
+                .and_then(Value::as_str)
+                .ok_or("rules.base (a name) is missing")?;
+            let edits = match o.get("edits") {
+                None | Some(Value::Null) => crate::rules_edit::Edits::new(),
+                Some(e) => crate::rules_edit::edits_from_json(&e.to_string())?,
+            };
+            Ok((Preset::parse(base)?, Some(edits)))
+        }
+        Some(_) => Err("rules: not a name or {base, edits}".into()),
+    }
+}
 
 /// ルールの卓の形（`rules_shape` の中身）：人数・チーがあるか・北抜きがあるか
 pub fn rules_shape(r: &Rules) -> Value {
@@ -128,8 +221,10 @@ pub struct Config {
     pub length: Length,
     /// ルールのプリセット（既定は天鳳三麻）
     pub rules: Preset,
-    /// 持ち時間（`start.config.time`。None ならルールのまま。GAME_UI §9.16）
+    /// 持ち時間（`start.config.time`。None ならルールのまま。GAME_UI §9.16。第29版からは移る間だけ）
     pub time: Option<TimeRules>,
+    /// 詳細設定の形（第29版の `rules: {base, edits}`）。None なら名前の形
+    pub detail: Option<Detail>,
 }
 
 impl Config {
@@ -163,11 +258,13 @@ impl Config {
             .collect::<Result<Vec<_>, _>>()?;
         let engine_git = v["engine_git"].as_str().unwrap_or("unknown").to_string();
         let reward_preset = v["reward_preset"].as_str().map(str::to_string);
+        let length_given = !matches!(v.get("length"), None | Some(Value::Null));
         let length = Length::parse(v["length"].as_str().unwrap_or("single"))?;
-        let rules = match v.get("rules") {
-            None | Some(Value::Null) => Preset::Tenhou,
-            Some(r) => Preset::parse(r.as_str().ok_or("start.rules: not a string")?)?,
-        };
+        let (rules, edits) = parse_rules_spec(v.get("rules")).map_err(|e| format!("start.{e}"))?;
+        let detail = edits.map(|edits| Detail {
+            edits,
+            length_given,
+        });
         let time = match v.get("time") {
             None | Some(Value::Null) => None,
             Some(t) => Some(
@@ -180,6 +277,7 @@ impl Config {
             length,
             rules,
             time,
+            detail,
             seed,
             human_seat,
             salt,
@@ -312,15 +410,7 @@ impl Session {
 
     /// 人の席が複数ある対局（オンライン対戦のサーバー）。`cfg.human_seat` は使わない
     pub fn with_humans(cfg: Config, seats: &[u8]) -> Result<Session, String> {
-        let mut rules = cfg.rules.rules(cfg.length)?;
-        if let Some(t) = cfg.time {
-            // 対局の前の設定で上書きする（牌譜の game_start.rules に実際の値が残る）。範囲はエンジンの確かめのまま（D-168）
-            if t.enabled && t.per_action.0 == 0 && t.reserve.0 == 0 {
-                return Err("time: per_action and reserve cannot both be 0".into());
-            }
-            rules.time = t;
-            rules.validate().map_err(|e| format!("time: {e}"))?;
-        }
+        let rules = rules_for(cfg.rules, cfg.detail.as_ref(), cfg.length, cfg.time)?;
         let reserve = rules.time.reserve.0;
         let n = rules.table.num_players;
         if let Some(x) = seats.iter().find(|x| **x >= n) {
@@ -1076,6 +1166,7 @@ mod tests {
             length: Length::Single,
             rules: Preset::Tenhou,
             time: None,
+            detail: None,
         }
     }
 

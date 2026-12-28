@@ -18,6 +18,7 @@ fn cfg(seed: u64, human: u8, length: Length) -> Config {
         length,
         rules: Preset::Fever,
         time: None,
+        detail: None,
     }
 }
 

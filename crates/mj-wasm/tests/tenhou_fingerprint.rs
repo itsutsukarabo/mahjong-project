@@ -25,6 +25,7 @@ fn cfg(seed: u64, length: Length, time: Option<TimeRules>) -> Config {
         length,
         rules: Preset::Tenhou,
         time,
+        detail: None,
     }
 }
 

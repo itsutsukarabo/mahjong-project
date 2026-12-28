@@ -12,6 +12,10 @@
 # テスト：crates/mj-wasm/tests/rules_edit_table.rs（カタログとずれたら落ちる）
 version = 1
 
+# 基本の並び（画面の選択肢の順）。基本ごとの basic は「基本設定の窓にも出す項目」とそこで出す値
+# （GAME_PROTOCOL §2 第29版：前の GAME_FORMS の代わり。オーナー 2026-12-28、1 つのことを 2 か所に書かない）
+order = ["tenhou-sanma", "fever-sanma", "tenhou-yonma"]
+
 # どの基本でも出さない（46 項目）。フィーバー由来（PLAN §2.5）と、段 2 で牌の設定にまとまる牌の項目
 hidden = [
   # 点数の方式 han_linear とその点・1 翻の昇格
@@ -270,6 +274,7 @@ edit = true
 fixed = ["table.num_players", "tiles.manzu", "table.tobi_single_kyoku"]
 # 列挙・集合の値のうち出すものだけ（書かない項目は全部の値）
 values = { "points.tsumo_payment" = ["loss", "split"], "kita.tiles" = ["N"], "yaku.extra_yakuman" = ["manzu_honitsu"] }
+basic = { "table.length" = ["single", "hanchan"] }
 
 [base.tenhou-yonma]
 title = "天鳳四麻"
@@ -280,6 +285,7 @@ fixed = ["table.num_players", "tiles.manzu", "table.tobi_single_kyoku", "points.
 values = { "kita.tiles" = ["N"] }
 # この基本では出さない。萬子の混一色の役満は三麻の決まり（四麻ではふつうの混一色。オーナー 2026-12-28）
 hidden = ["yaku.extra_yakuman"]
+basic = { "table.length" = ["hanchan"] }
 
 [base.fever-sanma]
 title = "フィーバー三麻"
@@ -287,3 +293,4 @@ preset = "fever-sanma"
 edit = false                 # 詳細設定の入口を出さない（持ち時間も変えない。PLAN §2.1）
 fixed = []
 values = {}
+basic = { "table.length" = ["single"] }

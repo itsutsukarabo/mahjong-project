@@ -124,7 +124,7 @@
 
 ### 5.3 持ち時間と考えた時間の記録（第8版、2026-12-13。GAME_UI §9.16・§9.18）
 - `start.config.time`：`{ enabled, per_action, reserve }`（秒、0.1 刻み。D-168 のキーと同じ形）。省くとルールのまま（天鳳三麻はなし）。両方 0・範囲の外・0.1 の倍数でない値は始めない。値は対局の `Rules` を上書きし、牌譜の `game_start.rules.time` に残る
-  - **第29版から**、持ち時間はルールの `time.enabled`・`time.per_action`・`time.reserve`（D-168 のキー）で、`start.config.rules` の `edits` に入れる。`start.config.time` は移る間だけ読み、名前の形の `rules` と組にした時は今までどおり上書きする。`{base, edits}` と組にして、`edits` の値（書いてなければプリセットの値）と違えば断る。フィーバー三麻は持ち時間も変えられない（CUSTOM_RULES_PLAN §2.1）ので、プリセットと違う `start.config.time` は断る。持ち時間ありで 1 手も予備も 0 の形は、詳細設定（mj-wasm の `rules_edit`）が作らない（R21：入れる時に断る・0 にしたら持ち時間をなしにして知らせる）
+  - **第29版から**、持ち時間はルールの `time.enabled`・`time.per_action`・`time.reserve`（D-168 のキー）で、`start.config.rules` の `edits` に入れる。`start.config.time` は移る間だけ読み、名前の形の `rules` と組にした時は今までどおり上書きする。`{base, edits}` と組にして、`edits` の値（書いてなければプリセットの値）と違えば断る。フィーバー三麻は持ち時間も変えられない（CUSTOM_RULES_PLAN §2.1）：画面は持ち時間を変える欄を出さず、`{base, edits}` の形では `edits` もプリセットと違う古い `time` も断る（名前の形の `start.config.time` は今までどおり上書きする：画面の URL の `time=` のテストの口が使う）。持ち時間ありで 1 手も予備も 0 の形は、詳細設定（mj-wasm の `rules_edit`）が作らない（R21：入れる時に断る・0 にしたら持ち時間をなしにして知らせる）
 - **数える側**：時計を読むのは Worker（`web/packages/engine/src/game-loop.ts` の `runGame`）、残り・時間切れ・時間切れの行動はエンジン（`GameSession.clock`・`spend`・`timeout_action`）。使った時間は 0.1 秒に切り捨て（99 ms は 0）、1 手を先に使い、超えた分を予備から引く。予備は対局の始めに満タン、局をまたいで持ち越す
 - **数え始め**：`shown` が届いた時。来なければ `update` を送ってから「状態の数 × 0.24 秒 ＋ 0.5 秒」。局の間は「次の局へ」の後から。打牌の後の待ち・相手の手番・全抜きの途中は数えない（人の判断がない）
 - **時計は相手の推論と並べて動かす**：推論の後から数え始めると、時計の出だしの遅れで、相手が同じ打牌に判断したことが分かる。残る差：推論が Worker のスレッドを止めている間は 0.1 秒の刻みが遅れうる［推測。未実測］。数える長さは届いた時刻の差なので変わらない

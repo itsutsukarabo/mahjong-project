@@ -29,6 +29,8 @@ pub struct Table {
     pub combo: BTreeMap<String, Combo>,
     /// 基本（`start.config.rules` の名前）ごとの決まり
     pub base: BTreeMap<String, Base>,
+    /// 基本の並び（画面の選択肢の順。GAME_PROTOCOL §2 第29版：`GAME_FORMS` の代わり）
+    pub order: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -64,6 +66,9 @@ pub struct Base {
     pub hidden: Vec<String>,
     /// 列挙・集合の値のうち、出す値だけ（書かない項目は全部の値）
     pub values: BTreeMap<String, Vec<String>>,
+    /// 基本設定の窓にも出す項目と、そこで出す値（GAME_PROTOCOL §2 第29版。詳細設定の同じキーと 1 つの値：Q12）
+    #[serde(default)]
+    pub basic: BTreeMap<String, Vec<String>>,
 }
 
 /// 項目の状態（基本ごと）
@@ -246,9 +251,76 @@ impl Table {
                     }
                 }
             }
+            // 基本設定の窓の項目：列挙の項目で、値は項目の値・プリセットの値を含む。詳細設定のある基本では窓に出す項目
+            let preset = presets::by_name(&b.preset).map(|r| rules_to_table(&r));
+            for (k, vs) in &b.basic {
+                let Some(Kind::Enum(all)) = catalog::item(k).map(|i| i.kind) else {
+                    p.push(format!("base.{bname}.basic {k} is not an enum item"));
+                    continue;
+                };
+                if b.edit && self.shown(bname, k).is_none_or(|s| s == Shown::Hidden) {
+                    p.push(format!(
+                        "base.{bname}.basic {k} is not shown in the detailed settings"
+                    ));
+                }
+                if vs.is_empty() {
+                    p.push(format!("base.{bname}.basic {k} is empty"));
+                }
+                for v in vs {
+                    if !all.iter().any(|(x, _)| x == v) {
+                        p.push(format!(
+                            "base.{bname}.basic {k} has {v}, not a value of the item"
+                        ));
+                    }
+                }
+                if let Some(t) = &preset
+                    && !lookup(t, k)
+                        .and_then(toml::Value::as_str)
+                        .is_some_and(|x| vs.iter().any(|v| v == x))
+                {
+                    p.push(format!(
+                        "base.{bname}: the preset value of {k} is not in basic {vs:?}"
+                    ));
+                }
+            }
             p.extend(self.base_problems(bname, b));
         }
+        // 基本の並び：どの基本も 1 度ずつ
+        let order: BTreeSet<&String> = self.order.iter().collect();
+        if order.len() != self.order.len() || order != self.base.keys().collect() {
+            p.push(format!(
+                "order {:?} must name every base once ({:?})",
+                self.order,
+                self.base.keys().collect::<Vec<_>>()
+            ));
+        }
         p
+    }
+
+    /// 基本設定の窓の中身（`rules_edit_basic`）：`[{base, title, edit, basic: [{key, title, values: [{value, text}]}]}]`
+    pub fn basic_json(&self) -> serde_json::Value {
+        use serde_json::json;
+        self.order
+            .iter()
+            .filter_map(|name| self.base.get(name).map(|b| (name, b)))
+            .map(|(name, b)| {
+                let items: Vec<serde_json::Value> = b
+                    .basic
+                    .iter()
+                    .filter_map(|(k, vs)| {
+                        let i = catalog::item(k)?;
+                        let Kind::Enum(all) = i.kind else { return None };
+                        let values: Vec<serde_json::Value> = vs
+                            .iter()
+                            .filter_map(|v| all.iter().find(|(x, _)| x == v))
+                            .map(|(v, t)| json!({"value": v, "text": t}))
+                            .collect();
+                        Some(json!({"key": k, "title": i.title, "values": values}))
+                    })
+                    .collect();
+                json!({"base": name, "title": b.title, "edit": b.edit, "basic": items})
+            })
+            .collect()
     }
 
     /// 5・6・7：基本のプリセットが読め、出す値に入り、組の項目の入か切にそろい、入・切のどちらにしても validate を通る
