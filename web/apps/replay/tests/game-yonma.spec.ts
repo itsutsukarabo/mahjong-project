@@ -32,7 +32,7 @@ async function next(page: Page): Promise<"choices" | "between" | "over"> {
   return r!;
 }
 
-test("the setup window: two quick changes of the rules ask the engine twice at once, and each answer goes to its own question (the time is the one of the rules now)", async ({ page }) => {
+test("the setup window: two quick changes of the rules ask the engine twice at once, and each answer goes to its own question (the time is the one of the rules now: none for tenhou-sanma)", async ({ page }) => {
   await page.goto("/game.html");
   await page.evaluate(() => window.__game.ready);
   await page.evaluate(() => (document.querySelector("#setup") as HTMLElement).hidden = false);
@@ -45,9 +45,9 @@ test("the setup window: two quick changes of the rules ask the engine twice at o
     }
   });
   // 直す前は、両方の問い合わせが先に着いたフィーバー三麻の返事を受け、天鳳三麻の窓にフィーバー三麻の持ち時間が出た
-  await expect(page.locator("#timeNow")).toContainText("ルールのまま（天鳳三麻はなし）");
+  await expect(page.locator("#timeNow")).toHaveText("なし");
   await page.waitForTimeout(1_000);
-  await expect(page.locator("#timeNow")).toContainText("ルールのまま（天鳳三麻はなし）");
+  await expect(page.locator("#timeNow")).toHaveText("なし");
   await expect(page.locator("#length")).toBeEnabled();
 });
 
@@ -66,7 +66,7 @@ test("the setup window: tenhou-yonma is hanchan only and adds the opposite seat;
   await expect(page.locator("#length")).toHaveAttribute("title", "天鳳四麻は半荘だけです");
   await expect(page.locator("#oppRow3")).toBeVisible();
   await expect(page.locator("#modelsNote")).toContainText("天鳳四麻の AI はまだ学習していません");
-  await expect(page.locator("#timeNow")).toContainText("ルールのまま（天鳳四麻はなし）");
+  await expect(page.locator("#timeNow")).toHaveText("なし");
   for (const r of ["tenhou-sanma", "fever-sanma"]) {
     await pick(r);
     await expect(page.locator("#oppRow3")).toBeHidden();
@@ -76,10 +76,10 @@ test("the setup window: tenhou-yonma is hanchan only and adds the opposite seat;
   await expect(page.locator("#length")).toHaveAttribute("title", "フィーバー三麻は 1 局戦だけです");
   await pick("tenhou-sanma");
   await expect(page.locator("#length")).toBeEnabled();
-  await expect(page.locator("#timeNow")).toContainText("ルールのまま（天鳳三麻はなし）");
+  await expect(page.locator("#timeNow")).toHaveText("なし");
   // 設定の窓のキーの一覧：「チー」は選んでいるルールにチーがあるときだけ（GAME_UI 1014 行）
   const keyNames = async () => {
-    await page.locator("#timeChange").click();
+    await page.evaluate(() => document.querySelector<HTMLElement>("#titlePrefs")!.click());
     const names = await page.locator("#keyList .krow > span:first-child").allTextContents();
     await page.locator("#prefsClose").click();
     return names;
@@ -140,7 +140,7 @@ test("play a tenhou-yonma hanchan on the screen: four seats, chi offered and tak
   });
   await page.goto("/game.html?seed=0x7&seat=1&botdelay=0&anim=0&winwait=2000&winanim=0&hideseed=1&rules=tenhou-yonma&length=hanchan&autostart=1");
   await page.evaluate(() => window.__game.ready);
-  await expect.poll(() => page.evaluate(() => window.__game.config()?.rules)).toBe("tenhou-yonma");
+  await expect.poll(() => page.evaluate(() => window.__game.config()?.rules)).toEqual({ base: "tenhou-yonma", edits: {} });
   expect(await page.evaluate(() => [window.__game.config()!.length, window.__game.config()!.players.length])).toEqual(["hanchan", 4]);
   // 相手の行は下家・対面・上家
   await expect(page.locator("#opponents")).toHaveText("下家 RuleBot・対面 RuleBot・上家 RuleBot");

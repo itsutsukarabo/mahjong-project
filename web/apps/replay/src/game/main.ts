@@ -14,7 +14,8 @@ import buildInfo from "@mj/engine/build-info";
 import { GameClient, newGameConfig, randomHex } from "@mj/engine/game";
 import { type OnlineMessage, OnlineClient, type PublicSeat, type RoomForm, type RoomView, type ServerModel, type StatsTab, type Ticket } from "@mj/engine/online";
 import { DEFAULT_PACING, type Pacing } from "@mj/engine/pacing";
-import { type CrashRecord, type CrashReply, type ErrorCause, type FeverReaches, GAME_RULES, type GameConfig, type GameLength, type GameMessage, type GameRules, type GameUpdate, lengthsOf, type ModelCheck, type OpponentSpec, type RulesShape, type TimeSetting } from "@mj/engine/game-protocol";
+import { type BasicForm, baseOf, type CrashRecord, type CrashReply, type ErrorCause, type FeverReaches, GAME_RULES, type GameConfig, type GameLength, type GameMessage, type GameRules, type GameUpdate, lengthsOf, type ModelCheck, type OpponentSpec, type RulesEdited, type RulesShape, type RulesSpec, type RulesView, type TimeSetting } from "@mj/engine/game-protocol";
+import { itemTitle, renderRulesView, valueText } from "./rules-edit-ui";
 import type { GameEnd, ReplayMeta, TableView } from "@mj/log-types";
 import { Flashes, type GameEndParts, ResultShow, type FlashUse, WIND_JA, captureRects, applyStates, css, ensureTileSprite, fixedAnchors, playCues, prepareTiles, readScoring, renderFixed, seatPosOf, tableKindNow, type FixedScreen, type TileStates, useTableRules } from "@mj/render-2d";
 import { type DrawnUse, type LogRules, cuesBetween } from "@mj/table-model";
@@ -434,7 +435,7 @@ function totalsOn(): boolean {
 function withTotals(v: TableView): TableView {
   if (!totalsOn()) return v;
   if (!over) {
-    const tab = statsNow.find((t) => t.rules === config!.rules && t.length === config!.length);
+    const tab = statsNow.find((t) => t.rules === baseOf(config!.rules) && t.length === config!.length);
     totalBase = roomNow!.seats.map((s) => (s.kind === "human" && s.member !== null ? (tab?.rows.find((r) => r.member === s.member)?.total_score ?? 0) : 0));
   }
   const base = totalBase;
@@ -656,7 +657,7 @@ function statsPlace(): HTMLElement {
   box.dataset.part = "end-stats";
   const view = Object.assign(document.createElement("div"), { className: "stats-view" });
   box.append(Object.assign(document.createElement("h3"), { textContent: "通算成績" }), view);
-  if (config) paintStats(view, statsNow, { rules: config.rules ?? "tenhou-sanma", length: config.length ?? "single" });
+  if (config) paintStats(view, statsNow, { rules: baseOf(config.rules), length: config.length ?? "single" });
   return box;
 }
 
@@ -909,7 +910,7 @@ const ACTION_KINDS: Partial<Record<KeyAction, string[]>> = { win: ["tsumo", "ron
 const label = (a: KeyAction, short = true) => keyLabel(keys[a], short, layoutMap);
 
 /** 開いている窓（上にあるものから） */
-const WINDOWS = ["crash", "closeAsk", "leave", "prefs", "credits", "setup", "online", "lobby", "startCheck", "relink", "menu"] as const;
+const WINDOWS = ["crash", "closeAsk", "leave", "prefs", "credits", "rulesNotice", "rulesEdit", "setup", "online", "lobby", "startCheck", "relink", "menu"] as const;
 const openWindow = () => WINDOWS.find((id) => !$(id).hidden) ?? null;
 
 /** ↑↓ で、窓・タイトルの中のボタンの間を動く（Enter は押しているボタンがそのまま受ける） */
@@ -928,6 +929,8 @@ function escape(): void {
   if (w === "credits") return closeCredits();
   if (w === "prefs") return closePrefs();
   if (w === "closeAsk") return void ($("closeAsk").hidden = true);
+  if (w === "rulesNotice") return $("rulesNoticeOk").click();
+  if (w === "rulesEdit") return $("rulesClose").click();
   if (w === "leave") return $("stay").click();
   if (w === "setup" || w === "online" || w === "lobby" || w === "startCheck" || w === "relink") return;
   if (paused) return resume();
@@ -1269,9 +1272,12 @@ let roomNow: RoomView | null = null;
 let statsNow: StatsTab[] = [];
 let statsAsked = -1;
 
-/** オンラインの対局に使う持ち時間（ホストの設定から） */
+/**
+ * オンラインの対局に使う持ち時間。第29版で PC ごとの持ち時間の設定をなくした（GAME_RULES_EDIT §4.2 の Q13）ので、
+ * 友人戦の詳細設定（S1-f）までは、URL の time=（テスト用）か、友人戦の既定（onlineTime）
+ */
 function chosenTime(): TimeSetting | "invalid" {
-  const t = timeSetting(false);
+  const t = timeParam();
   return t === "invalid" ? t : onlineTime(t);
 }
 
@@ -1318,7 +1324,7 @@ function sendRules(): void {
   const c = online;
   if (!c || !roomNow || roomNow.host !== c.member) return;
   const time = chosenTime();
-  if (time === "invalid") return void ($("lobbyNote").textContent = "持ち時間の値が正しくありません。「持ち時間」で直してください");
+  if (time === "invalid") return void ($("lobbyNote").textContent = "持ち時間の値が正しくありません");
   const rules = pickRules($<HTMLSelectElement>("lobbyRules").value);
   const length = pickLength(rules, $<HTMLSelectElement>("lobbyLength").value);
   store.set("game.onForm", JSON.stringify({ rules, length: $<HTMLSelectElement>("lobbyLength").value }));
@@ -1355,10 +1361,8 @@ function showRoom(r: RoomView): void {
   length.value = r.length;
   const waiting = r.state === "waiting";
   rules.disabled = !host || !waiting;
-  length.disabled = !host || !waiting || onlyLength(r.rules) !== null;
-  length.title = onlyLength(r.rules) ?? "";
-  $("lobbyTime").hidden = !host;
-  $<HTMLButtonElement>("lobbyTime").disabled = !waiting;
+  length.disabled = !host || !waiting || onlineOnlyLength(r.rules) !== null;
+  length.title = onlineOnlyLength(r.rules) ?? "";
   // フィーバーの牌の絵は、待っている間に読んでおく
   void tiles(r.rules === "fever-sanma");
   const button = (text: string, go: () => void, cls: string) => {
@@ -1566,7 +1570,7 @@ function wireOnline(c: OnlineClient): void {
         $("lobbyStatsRow").hidden = statsNow.length === 0;
         // ③-5 の成績の場所は、今の対局のルールと形のタブだけ（要素はそのまま：描き直しで消えない）
         const end = document.getElementById("endStats");
-        if (end && config) paintStats(end.querySelector<HTMLElement>(".stats-view")!, statsNow, { rules: config.rules ?? "tenhou-sanma", length: config.length ?? "single" });
+        if (end && config) paintStats(end.querySelector<HTMLElement>(".stats-view")!, statsNow, { rules: baseOf(config.rules), length: config.length ?? "single" });
         break;
       case "log":
         // ② の一覧から頼んだ牌譜（今の対局のものは、終わった時の onlineLog が受ける）
@@ -1718,32 +1722,29 @@ function showTitle(): void {
   (!$("crash").hidden ? $("crashTitle") : $("titleStart")).focus();
 }
 
-/** 相手を選ぶ窓（タイトルの上に開く）。持ち時間は設定の窓で変え、ここには今の値を 1 行で出す */
+/** 相手を選ぶ窓（タイトルの上に開く）。持ち時間はルールの値（詳細設定で変える）で、ここには今の値を 1 行で出す */
 function showSetup(): void {
-  $("timeNow").textContent = timeText(timeSetting(false));
+  paintRules();
   $("setupNote").textContent = "";
   $("setup").hidden = false;
   $("startBtn").focus();
 }
 
 /** 対局の形の短い字（卓の左の列・始めるときの 1 行） */
-const LENGTH_JA: Record<GameLength, string> = { single: "1 局戦", hanchan: "半荘" };
+const LENGTH_JA: Record<GameLength, string> = { single: "1 局戦", tonpuu: "東風戦", hanchan: "半荘" };
 /** 起家からの風（席の番号の順。席の数だけ使う） */
 const WINDS = ["東", "南", "西", "北"];
-const formText = (c: Pick<GameConfig, "rules" | "length">): string => `${RULES_JA[c.rules ?? "tenhou-sanma"]}・${LENGTH_JA[c.length ?? "single"]}`;
+const formText = (c: Pick<GameConfig, "rules" | "length">): string => `${RULES_JA[baseOf(c.rules)]}・${LENGTH_JA[c.length ?? "single"]}`;
 
 /** 卓の左の列：対局の形の字 */
 function showForm(c: GameConfig): void {
   $("formTag").textContent = formText(c);
 }
 
-/** 選んでいるルールの持ち時間（エンジンの値。モデルの確かめと一緒に受け取る） */
-let ruleTime: TimeSetting | null = null;
-
 /** 持ち時間の 1 行の文 */
 function timeText(t: TimeSetting | undefined | "invalid"): string {
-  if (t === "invalid") return "（設定の値が正しくありません）";
-  if (t === undefined) return ruleTime?.enabled ? `ルールのまま（${timeText(ruleTime)}）` : `ルールのまま（${RULES_JA[gameRules()]}はなし）`;
+  if (t === "invalid") return "（URL の time= の値が正しくありません）";
+  if (t === undefined) return "—";
   return t.enabled ? `1 手 ${t.per_action.toFixed(1)} 秒 ＋ 予備 ${t.reserve.toFixed(1)} 秒` : "なし";
 }
 
@@ -1800,11 +1801,6 @@ function syncPrefs(): void {
     // 卓の左で出していないもの（北抜きのないルールの自動北抜き）は、設定の窓にも出さない
     b.hidden = $(b.dataset.auto!).hidden;
   }
-  // 持ち時間は次の対局から：対局中は薄くして、この対局の値を出す
-  const playing = !!config && !over && $("title").hidden;
-  $<HTMLFieldSetElement>("timeBox").disabled = playing;
-  $("prefs").dataset.time = $<HTMLSelectElement>("time").value;
-  if (playing) $("timeNote").textContent = `この対局：${config?.time ? timeText(config.time) : "ルールのまま"}。変えると次の対局から`;
   renderKeys();
 }
 
@@ -1896,8 +1892,8 @@ function closePrefs(): void {
     return;
   }
   $("prefs").hidden = true;
-  // 開いた所へ戻る：一時停止のメニュー・相手を選ぶ窓・待機部屋（ホストは持ち時間を送る）・タイトル
-  if (!$("lobby").hidden) (sendRules(), $("lobbyTime").focus());
+  // 開いた所へ戻る：一時停止のメニュー・相手を選ぶ窓・待機部屋・タイトル
+  if (!$("lobby").hidden) $("lobbyStart").focus();
   else if (!$("setup").hidden) showSetup();
   else (paused ? $("openPrefs") : $("titlePrefs")).focus();
 }
@@ -1914,34 +1910,35 @@ let models: ModelInfo[] = [];
 /** 対局を始めようとして読めなかったモデル（この画面を開いている間は選べない。§9.23） */
 const unreadable = new Map<string, string>();
 
-async function loadModels(): Promise<void> {
-  // ルールの持ち時間は、モデルの一覧がなくても要る
+/** keep：相手の欄は今選んでいるものを残す（詳細設定を変えた時。使えなくなった席は RuleBot にする） */
+async function loadModels(keep = false): Promise<void> {
+  // 卓の形は、モデルの一覧がなくても要る
   // ルールを続けて替えると、前のルールの答えが後から届くことがある（重い時。2026-12-26 の game-yonma.spec で、天鳳三麻の窓に
-  // フィーバー三麻の持ち時間が出た）。答えが届いた時にルールか長さが替わっていたら、その答えは捨てる（新しい方の呼び出しが描く）
-  const key = `${gameRules()}:${gameLength()}`;
-  const stale = () => key !== `${gameRules()}:${gameLength()}`;
+  // フィーバー三麻の持ち時間が出た）。答えが届いた時にルールが替わっていたら、その答えは捨てる（新しい方の呼び出しが描く）
+  const key = rulesKey();
+  const stale = () => key !== rulesKey();
+  const picked = new Map(OPPONENTS.map(([i]) => [i, $<HTMLSelectElement>(`opp${i}`).value]));
   // 一覧の確かめ直しが終わるまで「始める」を押せない（前のルールで「使える」と決めた一覧のまま始めない。2026-12-27、GAME_UI §10.5）
   modelsFor = "";
   $<HTMLButtonElement>("startBtn").disabled = true;
   try {
-    const got = await client.checkModels({}, gameLength(), gameRules());
+    const got = await client.checkModels({}, gameLength(), ruleSpec());
     if (stale()) return;
-    ({ time: ruleTime, shape: shapeNow } = got);
+    shapeNow = got.shape;
     shapeFor = key;
   } catch {
     if (stale()) return;
-    [ruleTime, shapeNow, shapeFor] = [null, null, ""];
+    [shapeNow, shapeFor] = [null, ""];
   }
   // 相手の席の行：下家・（4 人なら）対面・上家。席の数はルールの人数
   for (const [i] of OPPONENTS) $(`oppRow${i}`).hidden = !seatOf(0, i, shapeNow?.num_players ?? 3).used;
-  if (!$("setup").hidden) $("timeNow").textContent = timeText(timeSetting(false));
   try {
     const res = await fetch(new URL("index.json", MODEL_BASE));
     if (!res.ok) throw new Error(String(res.status));
     const index = (await res.json()) as { models: { id: string; name: string; role: string }[] };
     const manifests: Record<string, string> = {};
     for (const m of index.models) manifests[m.id] = await (await fetch(new URL(`${m.id}/manifest.json`, MODEL_BASE))).text();
-    const { results: checks } = await client.checkModels(manifests, gameLength(), gameRules());
+    const { results: checks } = await client.checkModels(manifests, gameLength(), ruleSpec());
     if (stale()) return;
     models = index.models.map((m) => {
       const bad = unreadable.get(m.id);
@@ -1966,7 +1963,7 @@ async function loadModels(): Promise<void> {
     }
     e.replaceChildren(...opts);
     // 既定：URL → 前回選んだもの → 使える一番新しいモデル（autostart=1 で URL に指定がなければ RuleBot：テストの局面は RuleBot が相手）
-    const want = params.get(sel) ?? (params.get("autostart") === "1" ? "rulebot" : (localStorage.getItem(`game.${sel}`) ?? models.filter((m) => m.ok).at(-1)?.id ?? "rulebot"));
+    const want = keep ? picked.get(i)! : (params.get(sel) ?? (params.get("autostart") === "1" ? "rulebot" : (localStorage.getItem(`game.${sel}`) ?? models.filter((m) => m.ok).at(-1)?.id ?? "rulebot")));
     e.value = opts.some((o) => o.value === want && !o.disabled) ? want : "rulebot";
     const s = $<HTMLSelectElement>(`sel${i}`);
     s.value = params.get(`sel${i}`) ?? (params.get("autostart") === "1" ? "greedy" : (localStorage.getItem(`game.sel${i}`) ?? "greedy"));
@@ -1975,18 +1972,28 @@ async function loadModels(): Promise<void> {
   $<HTMLButtonElement>("startBtn").disabled = false;
 }
 
-/** 選んだルール（知らない値は天鳳三麻） */
-const pickRules = (v: string): GameRules => (GAME_RULES.includes(v as GameRules) ? (v as GameRules) : "tenhou-sanma");
-/** そのルールで選んだ長さ。そのルールにない長さなら、そのルールの最初の長さ（GAME_FORMS：フィーバー三麻は 1 局戦だけ・天鳳四麻は半荘だけ） */
+/** 選んだルール（知らない値は表の最初の基本） */
+const pickRules = (v: string): GameRules => (forms.some((f) => f.base === v) ? (v as GameRules) : (forms[0]?.base ?? "tenhou-sanma"));
+/** 基本設定の窓の形（出し方の表の order・basic：mj-wasm の rules_edit_basic。GAME_PROTOCOL §2 第29版）。読むまでは空 */
+let forms: BasicForm[] = [];
+const formOf = (base: GameRules): BasicForm | undefined => forms.find((f) => f.base === base);
+/** 基本設定の窓で出す長さ（表の basic の table.length） */
+const basicLengths = (base: GameRules): { value: string; text: string }[] => formOf(base)?.basic.find((b) => b.key === "table.length")?.values ?? [];
+/** 長さが 1 つだけの基本なら、その説明（選ぶ欄の title）。選べるなら null */
+const onlyLength = (rules: GameRules): string | null => {
+  const ls = basicLengths(rules);
+  const one = LENGTH_JA[ls[0]?.value as GameLength] ?? ls[0]?.text ?? "";
+  // 数字の前だけ空ける（「フィーバー三麻は 1 局戦だけです」「天鳳四麻は半荘だけです」）
+  return ls.length === 1 && gameLength() === ls[0]!.value ? `${RULES_JA[rules]}は${/^\d/.test(one) ? " " : ""}${one}だけです` : null;
+};
+/** 友人戦の窓の長さ（S1-f で出し方の表に替えるまで GAME_FORMS：フィーバー三麻は 1 局戦だけ・天鳳四麻は半荘だけ） */
 const pickLength = (rules: GameRules, v: string): GameLength => {
   const ls = lengthsOf(rules);
   return ls.includes(v as GameLength) ? (v as GameLength) : ls[0]!;
 };
-/** 長さが 1 つだけのルールなら、その説明（選ぶ欄の title）。選べるなら null */
-const onlyLength = (rules: GameRules): string | null => {
+const onlineOnlyLength = (rules: GameRules): string | null => {
   const ls = lengthsOf(rules);
   const one = LENGTH_JA[ls[0]!];
-  // 数字の前だけ空ける（「フィーバー三麻は 1 局戦だけです」「天鳳四麻は半荘だけです」）
   return ls.length === 1 ? `${RULES_JA[rules]}は${/^\d/.test(one) ? " " : ""}${one}だけです` : null;
 };
 /** 学習したモデルがまだないルール（相手を選ぶ窓に、相手は RuleBot と書く） */
@@ -2007,21 +2014,154 @@ const seatOf = (h: number, i: 1 | 2 | 3, n: number): { seat: number; used: boole
   const step = i === 1 ? 1 : i === 2 ? n - 1 : 2;
   return { seat: (h + step) % n, used: i !== 3 || n - 1 > 2 };
 };
-/** 選んだ対局の形（1 局戦・半荘） */
-const gameRules = (): GameRules => pickRules($<HTMLSelectElement>("rules").value);
-const gameLength = (): GameLength => pickLength(gameRules(), $<HTMLSelectElement>("length").value);
+/** 選んだ基本（ルールの欄）。表を読むまでは、URL・前回の値（ruleWant） */
+const gameRules = (): GameRules => (forms.length === 0 ? pickRuleWant() : pickRules($<HTMLSelectElement>("rules").value));
+let ruleWant = "tenhou-sanma";
+const pickRuleWant = (): GameRules => (GAME_RULES.includes(ruleWant as GameRules) ? (ruleWant as GameRules) : "tenhou-sanma");
+/** 選んだルールの長さ（ルールの table.length。基本設定の窓の「対局」と詳細設定は同じ 1 つの値：GAME_RULES_EDIT Q12） */
+const gameLength = (): GameLength => (ruleFull?.table?.length as GameLength | undefined) ?? "single";
 /**
- * 人が選んだ長さ（覚えるのもこれ）。長さが 1 つだけのルールの間も覚えたままにして、長さを選べるルールに戻すと戻す。
- * 欄に出すのは、そのルールで実際に打つ長さ（pickLength：GAME_FORMS の長さの一覧。オーナー 2026-12-27、GAME_UI §10.5）
+ * 人が選んだ長さ（覚えるのもこれ）。長さが 1 つだけの基本の間も覚えたままにして、長さを選べる基本に戻すと戻す
+ * （オーナー 2026-12-27、GAME_UI §10.5）
  */
 let lengthPicked = "single";
-/** ルールを替えたとき：対局の形の欄を合わせ、使えるモデルを確かめ直す */
-function rulesChanged(): Promise<void> {
+/** 詳細設定（基本ごと。プリセットと違う値だけ）。前に始めた対局のものを 1 つだけ PC に覚える（GAME_RULES_EDIT Q16） */
+const editsOf = new Map<GameRules, Record<string, unknown>>();
+/** 今のルールの全部の値（rules_full）と、詳細設定の窓の中身（詳細設定のない基本は null） */
+let ruleFull: Record<string, Record<string, unknown>> | null = null;
+let ruleView: RulesView | null = null;
+const ruleEdits = (): Record<string, unknown> => editsOf.get(gameRules()) ?? {};
+/** 対局に渡すルール：詳細設定のある基本は {base, edits}、ない基本（フィーバー三麻）は名前（GAME_PROTOCOL §2 第29版） */
+const ruleSpec = (): RulesSpec => (formOf(gameRules())?.edit ? { base: gameRules(), edits: ruleEdits() } : gameRules());
+/** 確かめた答えと突き合わせる、今のルールの字 */
+const rulesKey = (): string => JSON.stringify(ruleSpec());
+
+/** 基本設定の窓の形を読み、ルールの欄を作る（表の order の順。GAME_PROTOCOL §2 第29版） */
+async function loadForms(): Promise<void> {
+  forms = await client.rulesBasic();
+  const e = $<HTMLSelectElement>("rules");
+  e.replaceChildren(...forms.map((f) => new Option(f.title, f.base)));
+  e.value = pickRules(ruleWant);
+  try {
+    const last = JSON.parse(store.get("game.ruleEdits") ?? "null") as { base?: string; edits?: Record<string, unknown> } | null;
+    if (last && formOf(last.base as GameRules)?.edit && last.edits && typeof last.edits === "object") editsOf.set(last.base as GameRules, last.edits);
+  } catch {
+    // 覚えたものが壊れていれば、基本の値のまま
+  }
+}
+
+/** ルールの全部の値と詳細設定の窓の中身を読み直して描く（通らない詳細設定〔表が変わった〕は基本の値に戻す） */
+async function refreshRules(): Promise<void> {
+  const key = rulesKey();
+  try {
+    const { view, full } = await client.rulesView(gameRules(), ruleEdits());
+    if (key !== rulesKey()) return;
+    [ruleView, ruleFull] = [view, full];
+  } catch {
+    if (key !== rulesKey()) return;
+    if (Object.keys(ruleEdits()).length > 0) {
+      editsOf.delete(gameRules());
+      return refreshRules();
+    }
+    [ruleView, ruleFull] = [null, null];
+  }
+  paintRules();
+}
+
+/** ルールの欄・対局の欄・持ち時間の行・詳細設定の窓を、今のルールで描く */
+function paintRules(): void {
+  const base = gameRules();
   const e = $<HTMLSelectElement>("length");
-  const only = onlyLength(gameRules());
-  e.value = pickLength(gameRules(), lengthPicked);
-  e.disabled = only !== null;
+  // 基本設定の窓の長さ（表の basic）と、詳細設定で basic にない長さにした時はその長さも（選んだ形で見せる：GAME_PROTOCOL §2 第29版）
+  const ls = [...basicLengths(base)];
+  const now = gameLength();
+  if (!ls.some((l) => l.value === now)) ls.push({ value: now, text: valueText(ruleView, "table.length", now) });
+  // 字は今までの短い字（卓の左の列と同じ）。知らない長さはカタログの字
+  e.replaceChildren(...ls.map((l) => new Option(l.value === "hanchan" ? "半荘（東南戦）" : (LENGTH_JA[l.value as GameLength] ?? l.text), l.value)));
+  e.value = now;
+  const only = onlyLength(base);
+  e.disabled = only !== null || !formOf(base)?.edit;
   e.title = only ?? "";
+  $("rulesOpen").hidden = !formOf(base)?.edit;
+  $("timeNow").textContent = timeText(effectiveTime());
+  const n = Object.keys(ruleEdits()).filter((k) => k !== "table.length").length;
+  $("rulesNow").textContent = n > 0 ? `詳細設定で ${n} 個の項目を基本の値から変えています` : "";
+  if (!$("rulesEdit").hidden) paintRulesEdit();
+}
+
+/** 対局で使う持ち時間：URL の time=（テスト用）か、ルールの time.* */
+function effectiveTime(): TimeSetting | undefined | "invalid" {
+  const t = timeParam();
+  if (t !== undefined) return t;
+  const r = ruleFull?.time as TimeSetting | undefined;
+  return r ? { enabled: r.enabled, per_action: r.per_action, reserve: r.reserve } : undefined;
+}
+
+/** 詳細設定の窓を描く */
+function paintRulesEdit(): void {
+  if (!ruleView) return void ($("rulesEdit").hidden = true);
+  $("rulesEditBase").textContent = ruleView.title;
+  const box = $("rulesGroups");
+  const top = box.scrollTop;
+  renderRulesView(box, ruleView, (key, value) => void editRule(key, value));
+  box.scrollTop = top;
+}
+
+/** 知らせの窓（直した項目・外した AI。全部出す：CUSTOM_RULES_PLAN §2.3・§3.2） */
+function showRulesNotice(lines: string[]): void {
+  if (lines.length === 0) return;
+  $("rulesNoticeList").replaceChildren(...lines.map((l) => Object.assign(document.createElement("li"), { textContent: l })));
+  $("rulesNotice").hidden = false;
+  $("rulesNoticeOk").focus();
+}
+
+/**
+ * 詳細設定の 1 つの項目を変える（直すのも断るのもエンジン）。変えたら、座っている AI を確かめ直し、使えなくなった席は RuleBot にする。
+ * notify：直した項目・外した AI を知らせの窓に出す（詳細設定の窓から。基本設定の窓の「対局」は今までどおり黙って相手の欄を合わせる：GAME_UI §10.5）
+ */
+async function editRule(key: string, value: unknown, notify = true): Promise<void> {
+  const base = gameRules();
+  const before = ruleView;
+  let r: RulesEdited;
+  try {
+    r = await client.rulesEdit(base, ruleEdits(), key, value);
+  } catch (e) {
+    r = { ok: false, refused: String(e) };
+  }
+  if (base !== gameRules()) return;
+  $("rulesEditNote").textContent = r.ok ? "" : `変えられませんでした：${r.refused}`;
+  const notices: string[] = [];
+  if (r.ok) {
+    editsOf.set(base, r.edits);
+    for (const f of r.fixed) notices.push(`${itemTitle(before, f.key)}を「${valueText(before, f.key, f.from)}」から「${valueText(before, f.key, f.to)}」に直しました（${f.text}）`);
+  }
+  await refreshRules();
+  if (key === "table.length" && r.ok) lengthPicked = gameLength();
+  const seated = OPPONENTS.filter(([i]) => !$(`oppRow${i}`).hidden).map(([i, where]) => [i, where, $<HTMLSelectElement>(`opp${i}`).value] as const);
+  await loadModels(true);
+  for (const [i, where, id] of seated) {
+    if (id === "rulebot" || $<HTMLSelectElement>(`opp${i}`).value !== "rulebot") continue;
+    const m = models.find((x) => x.id === id);
+    notices.push(`${where}（${m?.name ?? id}）は、このルールでは使えません。RuleBot にしました${m && m.problems.length > 0 ? `（${m.problems.join("、")}）` : ""}`);
+  }
+  if (notify) showRulesNotice(notices);
+}
+
+/** ルールの欄を替えたとき：その基本の詳細設定と長さに合わせ、使えるモデルを確かめ直す */
+async function rulesChanged(): Promise<void> {
+  // エンジンが読めない間は形を読めない（起動は止めない。読めるようになった後の呼び出しで読む：GAME_UI §9.23）
+  if (forms.length === 0) await loadForms().catch(() => undefined);
+  const base = gameRules();
+  ruleWant = base;
+  await refreshRules();
+  // 人が選んだ長さ（覚えた長さ・URL）に合わせる：基本設定の窓の長さにあるもの（URL の length= は詳細設定の値でもよい）
+  if (formOf(base)?.edit && lengthPicked !== gameLength() && (basicLengths(base).some((l) => l.value === lengthPicked) || params.get("length") === lengthPicked)) {
+    const r = await client.rulesEdit(base, ruleEdits(), "table.length", lengthPicked).catch(() => null);
+    if (r?.ok && base === gameRules()) {
+      editsOf.set(base, r.edits);
+      await refreshRules();
+    }
+  }
   return loadModels();
 }
 
@@ -2035,17 +2175,16 @@ function chosen(i: 1 | 2 | 3): { spec: OpponentSpec; name: string } {
 }
 
 function startGame(): void {
-  const time = timeSetting();
+  const time = effectiveTime();
   if (time === "invalid") {
-    // 持ち時間の値が正しくない：設定の窓を開いて理由を見せる（始めない）
+    // URL の time= が正しくない（テスト用の口）：始めない
     showTitle();
     showSetup();
-    $("setupNote").textContent = "持ち時間の値が正しくありません。設定で直してください";
-    openPrefs();
+    $("setupNote").textContent = "URL の time= の値が正しくありません";
     return;
   }
   // 席の数は選んだルールの人数。まだ確かめていない形なら、確かめてから始める
-  const form = `${gameRules()}:${gameLength()}`;
+  const form = rulesKey();
   if (!shapeNow || shapeFor !== form || modelsFor !== form) return void rulesChanged().then(() => shapeNow && startGame());
   const n = shapeNow.num_players;
   const rows = OPPONENTS.filter(([i]) => seatOf(0, i, n).used);
@@ -2064,10 +2203,19 @@ function startGame(): void {
   for (const k of [...rows.flatMap(([i]) => [`opp${i}`, `sel${i}`]), "rules"]) localStorage.setItem(`game.${k}`, $<HTMLSelectElement>(k).value);
   // 長さは人が選んだもの（長さが 1 つだけのルールで始めても、選んであった長さを覚えたままにする。前と同じ）
   localStorage.setItem("game.length", lengthPicked);
+  // 詳細設定は最後に始めたものを 1 つだけ覚える（GAME_RULES_EDIT Q16）
+  if (formOf(gameRules())?.edit) store.set("game.ruleEdits", JSON.stringify({ base: gameRules(), edits: ruleEdits() }));
   config = newGameConfig({ seed: params.get("seed"), humanSeat: params.has("seat") ? Number(params.get("seat")) : null, names: NAMES, engineGit: buildInfo.sources_commit ?? "unknown", seats: n });
+  // 長さはルールの table.length と同じ値（移る間の欄。GAME_PROTOCOL §2 第29版）
   config.length = gameLength();
-  config.rules = gameRules();
-  if (time) config.time = time;
+  const spec = ruleSpec();
+  // URL の time=（テスト用）：{base, edits} なら edits に入れる、名前の形（フィーバー三麻）なら今までどおり上書き
+  const urlTime = timeParam();
+  if (typeof spec === "object" && urlTime && urlTime !== "invalid") config.rules = { base: spec.base, edits: { ...spec.edits, "time.enabled": urlTime.enabled, "time.per_action": urlTime.per_action, "time.reserve": urlTime.reserve } };
+  else {
+    config.rules = spec;
+    if (urlTime && urlTime !== "invalid") config.time = urlTime;
+  }
   // 相手の席：下家 = 人の次の席、上家 = 人の前の席、対面（4 人）= その間。席の名前にモデルの名前（例 s2d@u410）を出す
   const h = config.human_seat;
   const opponents: Record<number, OpponentSpec> = {};
@@ -2084,36 +2232,29 @@ function startGame(): void {
   $("loadingWhat").textContent = [...new Set(Object.values(opponents).flatMap((o) => (o.kind === "onnx" ? [o.model] : [])))].join("・");
   // 卓の左の列にも短い形で出す（GAME_UI §9.10「対局の形」、S1 の残り 3。持ち時間は持ち時間の箱にあるので入れない）
   showForm(config);
-  $("form").textContent = `${formText(config)}${config.length === "hanchan" ? "（東南戦）" : ""}${time === undefined ? "" : time.enabled ? `・持ち時間 1 手 ${time.per_action.toFixed(1)} 秒 ＋ 予備 ${time.reserve.toFixed(1)} 秒` : "・持ち時間なし"}`;
+  $("form").textContent = `${formText(config)}${config.length === "hanchan" ? "（東南戦）" : ""}${time?.enabled ? `・持ち時間 1 手 ${time.per_action.toFixed(1)} 秒 ＋ 予備 ${time.reserve.toFixed(1)} 秒` : timeParam() !== undefined ? "・持ち時間なし" : ""}`;
   hideSeed = params.has("hideseed") ? Number(params.get("hideseed")) : parseInt(randomHex(4), 16);
   reset();
   opponentsNow = { ...opponents };
   dropOnline();
   const c = config;
-  const fever = c.rules === "fever-sanma";
+  const fever = baseOf(c.rules) === "fever-sanma";
   // 牌の絵がそろってから始める（天鳳三麻を続けて打つときは、もうそろっているのですぐ）
   if (tilesFor?.fever === fever) client.start(c, opponents, pacing, MODEL_BASE);
   else void tiles(fever).then(() => config === c && client.start(c, opponents, pacing, MODEL_BASE));
 }
 
 /**
- * 対局の前の持ち時間の設定（§9.16）：ルールのまま（undefined）・なし・自分で決める（0.1 刻み、両方 0 は選べない）。この PC に覚える。
- * URL の time=none・time=3.0,20.0 が先（テスト用）。範囲の外・0.1 刻みでない値は "invalid"（理由を窓に出す。エンジンも確かめる）
+ * テスト用の持ち時間（URL の time=none・time=3.0,20.0）。なければ undefined（ルールの time.*）。範囲の外・0.1 刻みでない値は "invalid"。
+ * PC ごとの持ち時間の設定は第29版でなくした（持ち時間はルールの値で、詳細設定で変える：GAME_RULES_EDIT §4.2 の Q13）
  */
-function timeSetting(remember = true): TimeSetting | undefined | "invalid" {
+function timeParam(): TimeSetting | undefined | "invalid" {
   const q = params.get("time");
-  const kind = q === null ? $<HTMLSelectElement>("time").value : q === "none" ? "none" : "custom";
-  const [per, reserve] = q !== null && q !== "none" ? q.split(",").map(Number) : [Number($<HTMLInputElement>("timePer").value), Number($<HTMLInputElement>("timeReserve").value)];
-  if (remember) for (const k of ["time", "timePer", "timeReserve"]) store.set(`game.${k}`, $<HTMLInputElement>(k).value);
-  $("timeNote").textContent = "";
-  if (kind === "rules") return undefined;
-  if (kind === "none") return { enabled: false, per_action: 0, reserve: 0 };
-  const tenth = (x: number) => Number.isFinite(x) && Math.abs(x * 10 - Math.round(x * 10)) < 1e-9;
-  const bad = !tenth(per!) || !tenth(reserve!) ? "0.1 秒刻みで入れてください" : per! < 0 || per! > 600 || reserve! < 0 || reserve! > 3600 ? "1 手は 0.0〜600.0 秒、予備は 0.0〜3600.0 秒です" : per === 0 && reserve === 0 ? "1 手と予備の両方を 0 にはできません" : "";
-  if (bad) {
-    $("timeNote").textContent = bad;
-    return "invalid";
-  }
+  if (q === null) return undefined;
+  if (q === "none") return { enabled: false, per_action: 0, reserve: 0 };
+  const [per, reserve] = q.split(",").map(Number);
+  const tenth = (x: number | undefined) => x !== undefined && Number.isFinite(x) && Math.abs(x * 10 - Math.round(x * 10)) < 1e-9;
+  if (!tenth(per) || !tenth(reserve) || per! < 0 || per! > 600 || reserve! < 0 || reserve! > 3600 || (per === 0 && reserve === 0)) return "invalid";
   return { enabled: true, per_action: Math.round(per! * 10) / 10, reserve: Math.round(reserve! * 10) / 10 };
 }
 
@@ -2243,7 +2384,6 @@ function setup(): void {
   // ② のルール（ホストだけ押せる）：変えたらすぐ送る。持ち時間は設定の窓で変え、閉じた時に送る
   $("lobbyRules").onchange = () => sendRules();
   $("lobbyLength").onchange = () => sendRules();
-  $("lobbyTime").onclick = () => openPrefs();
   $("lobbyStart").onclick = () => online?.start();
   $("startOk").onclick = () => pressStart();
   $("lobbyCopy").onclick = () => {
@@ -2258,7 +2398,6 @@ function setup(): void {
     dropOnline();
     showOnline();
   };
-  $("timeChange").onclick = () => openPrefs();
   $("prefsClose").onclick = () => closePrefs();
   $("version").textContent = versionText(__SCREEN_COMMIT__, buildInfo);
   // 音：消す・戻す、音量（動かすとその場で効く。効果音は離したときに 1 回鳴らして聞かせる）
@@ -2293,29 +2432,39 @@ function setup(): void {
     renderKeys();
     keysChanged();
   };
-  // 対局の形を替えたら、使えるモデルを確かめ直す（今のモデルは 1 局戦で学んだので、半荘では選べない）
-  $<HTMLSelectElement>("length").value = params.get("length") ?? (params.get("autostart") === "1" ? "single" : (localStorage.getItem("game.length") ?? "single"));
-  lengthPicked = $<HTMLSelectElement>("length").value;
+  // 対局の形（長さ）：詳細設定の table.length と同じ 1 つの値（GAME_RULES_EDIT Q12）。変えたら、使えるモデルを確かめ直す
+  lengthPicked = params.get("length") ?? (params.get("autostart") === "1" ? "single" : (localStorage.getItem("game.length") ?? "single"));
   $("length").onchange = () => {
     lengthPicked = $<HTMLSelectElement>("length").value;
-    void loadModels();
+    void editRule("table.length", lengthPicked, false);
   };
-  $<HTMLSelectElement>("rules").value = params.get("rules") ?? (params.get("autostart") === "1" ? "tenhou-sanma" : (store.get("game.rules") ?? "tenhou-sanma"));
-  if (!$<HTMLSelectElement>("rules").value) $<HTMLSelectElement>("rules").value = "tenhou-sanma";
+  // ルール（基本）：選択肢は出し方の表から作る（loadForms）。それまでは URL・前回の値を持っておく
+  ruleWant = params.get("rules") ?? (params.get("autostart") === "1" ? "tenhou-sanma" : (store.get("game.rules") ?? "tenhou-sanma"));
   $("rules").onchange = () => void rulesChanged();
-  for (const k of ["time", "timePer", "timeReserve"]) {
-    const v = store.get(`game.${k}`);
-    if (v !== null) $<HTMLInputElement>(k).value = v;
-  }
-  // 持ち時間：変えたら確かめて覚える（正しくなければ理由を出し、覚えない）。相手を選ぶ窓の 1 行も直す
-  const onTime = () => {
-    $("prefs").dataset.time = $<HTMLSelectElement>("time").value;
-    const t = timeSetting(false);
-    if (t !== "invalid") timeSetting(true);
-    $("timeNow").textContent = timeText(t);
+  // 詳細設定の窓（フィーバー三麻には入口がない：CUSTOM_RULES_PLAN §2.1）
+  $("rulesOpen").onclick = () => {
+    if (!ruleView) return;
+    $("rulesEditNote").textContent = "";
+    $("rulesEdit").hidden = false;
+    paintRulesEdit();
+    $("rulesClose").focus();
   };
-  for (const k of ["time", "timePer", "timeReserve"]) $(k).onchange = onTime;
-  $("prefs").dataset.time = $<HTMLSelectElement>("time").value;
+  $("rulesClose").onclick = () => {
+    $("rulesEdit").hidden = true;
+    $("rulesOpen").focus();
+  };
+  $("rulesReset").onclick = () => {
+    editsOf.delete(gameRules());
+    $("rulesEditNote").textContent = "基本の値に戻しました";
+    void refreshRules().then(() => {
+      lengthPicked = gameLength();
+      return loadModels(true);
+    });
+  };
+  $("rulesNoticeOk").onclick = () => {
+    $("rulesNotice").hidden = true;
+    (!$("rulesEdit").hidden ? $("rulesClose") : $("startBtn")).focus();
+  };
   // 窓をほかの画面へ動かすと devicePixelRatio だけが変わることがある（字の下限が変わる：GAME_UI §9.22）
   const watchDpr = () => {
     const mq = matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);

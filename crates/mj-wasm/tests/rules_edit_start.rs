@@ -221,11 +221,6 @@ fn the_basic_window_comes_from_the_table() {
     );
     assert_eq!(b[0]["edit"], true);
     assert_eq!(b[1]["edit"], false);
-    assert_eq!(
-        b[0]["basic"][0]["values"][0]["text"]
-            .as_str()
-            .unwrap()
-            .starts_with("1局戦"),
-        true
-    );
+    let text = b[0]["basic"][0]["values"][0]["text"].as_str().unwrap();
+    assert!(text.starts_with("1局戦"), "{text}");
 }

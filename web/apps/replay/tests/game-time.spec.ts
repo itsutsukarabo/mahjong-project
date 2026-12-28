@@ -196,7 +196,7 @@ test("without time (the Tenhou rules), no clock comes and nothing is shown; the 
   expect(errors).toEqual([]);
 });
 
-test("the setting before the game (in the settings window since S1-5): as the rules, none, or own values in tenths; both zero and out of range are refused; kept on this PC", async ({ page }) => {
+test("the time is a rule (GAME_PROTOCOL 29, Q13): changed in the detailed settings; enabling with both zero and out of range are refused; the game and the log use it", async ({ page }) => {
   await spy(page);
   await page.setViewportSize({ width: 1920, height: 1080 });
   // 種・席・相手を決める：乱数の配牌だと、RuleBot の九種九牌で、人が 1 度も聞かれずに（時計が始まらずに）局が終わることがある（CI 49814785958）。
@@ -207,53 +207,47 @@ test("the setting before the game (in the settings window since S1-5): as the ru
   await page.locator("#titleStart").click();
   await expect(page.locator("#setup")).toBeVisible();
   for (const o of ["#opp1", "#opp2"]) await page.locator(o).selectOption("rulebot");
-  await expect(page.locator("#timeNow")).toHaveText("ルールのまま（天鳳三麻はなし）");
-  // 相手を選ぶ窓の「設定で変える」から、設定の窓の持ち時間の欄
-  await page.locator("#timeChange").click();
-  await expect(page.locator("#prefs")).toBeVisible();
-  await expect(page.locator("#time")).toHaveValue("rules");
-  await expect(page.locator("#timePer")).toBeHidden();
-  await page.locator("#time").selectOption("custom");
-  await expect(page.locator("#timePer")).toBeVisible();
-  for (const [per, reserve, why] of [
-    ["0", "0", "両方を 0"],
-    ["0.25", "20", "0.1 秒刻み"],
-    ["600.1", "0", "600.0"],
-  ]) {
-    await page.locator("#timePer").fill(per!);
-    await page.locator("#timeReserve").fill(reserve!);
-    await page.locator("#timeReserve").dispatchEvent("change");
-    await expect(page.locator("#timeNote")).toContainText(why!);
-  }
-  // 正しくない値のまま始めると、始めずに設定の窓へ戻る
-  await page.locator("#prefsClose").click();
-  await expect(page.locator("#timeNow")).toHaveText("（設定の値が正しくありません）");
-  await page.locator("#startBtn").click();
-  await expect(page.locator("#prefs")).toBeVisible();
-  await expect(page.locator("#timeNote")).toContainText("600.0");
-  expect(await page.evaluate(() => window.__game.config())).toBeNull();
-  await page.locator("#timePer").fill("2.5");
-  await page.locator("#timeReserve").fill("12.3");
-  await page.locator("#timeReserve").dispatchEvent("change");
-  await expect(page.locator("#timeNote")).toHaveText("");
+  await expect(page.locator("#timeNow")).toHaveText("なし");
+  // PC ごとの持ち時間の設定はない（設定の窓・待機部屋の「持ち時間」）
+  await expect(page.locator("#time, #timeBox, #timeChange, #lobbyTime")).toHaveCount(0);
+  await page.locator("#rulesOpen").click();
+  await expect(page.locator("#rulesEdit")).toBeVisible();
+  const row = (k: string) => page.locator(`#rulesGroups .row[data-key="${k}"]`);
+  const set = async (k: string, v: string) => {
+    await row(k).locator("input").fill(v);
+    await row(k).locator("input").dispatchEvent("change");
+  };
+  // 1 手も予備も 0 のまま持ち時間を入れる・範囲の外は、エンジンが断る（何も変えない）
+  await row("time.enabled").locator("button").click();
+  await expect(page.locator("#rulesEditNote")).toContainText("変えられませんでした");
+  await expect(row("time.enabled").locator("button")).toHaveAttribute("aria-checked", "false");
+  await set("time.per_action", "600.1");
+  await expect(page.locator("#rulesEditNote")).toContainText("変えられませんでした");
+  await expect(row("time.per_action").locator("input")).toHaveValue("0");
+  // 1 つ変えるごとに窓を描き直すので、エンジンの答えが窓に出てから次の欄へ
+  await set("time.per_action", "2.5");
+  await expect(row("time.per_action").locator("input")).toHaveValue("2.5");
+  await expect(page.locator("#rulesNow")).toHaveText("詳細設定で 1 個の項目を基本の値から変えています");
+  await set("time.reserve", "12.3");
+  await expect(page.locator("#rulesNow")).toHaveText("詳細設定で 2 個の項目を基本の値から変えています");
+  await expect(page.locator("#rulesEditNote")).toHaveText("");
+  await row("time.enabled").locator("button").click();
+  await expect(row("time.enabled").locator("button")).toHaveAttribute("aria-checked", "true");
   await page.keyboard.press("Escape");
-  await expect(page.locator("#prefs")).toBeHidden();
+  await expect(page.locator("#rulesEdit")).toBeHidden();
   await expect(page.locator("#timeNow")).toHaveText("1 手 2.5 秒 ＋ 予備 12.3 秒");
   await page.locator("#startBtn").click();
   await expect(page.locator("#setup")).toBeHidden();
   await ready(page);
   await expect.poll(async () => (await clocks(page)).find((x) => x.decision !== null)).toMatchObject({ move: 25, reserve: 123 });
   expect((await clocks(page))[0]).toMatchObject({ decision: null, reserve: 123 });
-  expect(await page.evaluate(() => window.__game.config()!.time)).toEqual({ enabled: true, per_action: 2.5, reserve: 12.3 });
+  // 対局に渡したのは {base, edits}（古い time の欄は使わない）。最後に始めた詳細設定を 1 つ覚える（Q16）
+  const c = await page.evaluate(() => window.__game.config()!);
+  expect(c.time).toBeUndefined();
+  expect(c.rules).toEqual({ base: "tenhou-sanma", edits: { "table.length": "single", "time.enabled": true, "time.per_action": 2.5, "time.reserve": 12.3 } });
+  expect(JSON.parse((await page.evaluate(() => localStorage.getItem("game.ruleEdits")))!)).toEqual(c.rules);
   await expect(page.locator("#form")).toContainText("1 手 2.5 秒 ＋ 予備 12.3 秒");
-  expect(await page.evaluate(() => [localStorage.getItem("game.time"), localStorage.getItem("game.timePer"), localStorage.getItem("game.timeReserve")])).toEqual(["custom", "2.5", "12.3"]);
   // 牌譜の game_start.rules に実際の値が残る
   const start = (await page.evaluate(() => window.__game.lines()))[0] as { rules: { time?: Record<string, unknown> } };
   expect(start.rules.time).toEqual({ enabled: true, per_action: 2.5, reserve: 12.3 });
-  // 対局中は、持ち時間の欄は薄くて変えられず、この対局の値を出す
-  await page.keyboard.press("Escape");
-  await page.locator("#openPrefs").click();
-  await expect(page.locator("#timeBox")).toHaveJSProperty("disabled", true);
-  await expect(page.locator("#time")).toBeDisabled();
-  await expect(page.locator("#timeNote")).toHaveText("この対局：1 手 2.5 秒 ＋ 予備 12.3 秒。変えると次の対局から");
 });

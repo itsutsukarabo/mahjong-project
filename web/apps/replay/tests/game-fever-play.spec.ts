@@ -419,7 +419,7 @@ test("choosing fever: one kyoku only, models are not offered, the note, the rule
   expect(await credits()).toContain("tiles-fever");
   await pickRules("tenhou-sanma");
   await expect(page.locator("#length")).toBeEnabled();
-  await expect(page.locator("#timeNow")).toContainText("天鳳三麻はなし");
+  await expect(page.locator("#timeNow")).toHaveText("なし");
   expect(await credits()).not.toContain("tiles-fever");
   expect(errors).toEqual([]);
 });

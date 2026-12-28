@@ -2,8 +2,8 @@
 // 画面へ送るのは GameSession.update の中身（人の席から見てよいものだけ）と、終わった後の全情報版の牌譜だけ。
 // ルールは書かない（原則1）：選択肢も行動の確かめも、エンジン（mj-core）が行う。
 // 相手の打ち手は RuleBot（mj-bots）か、学習したモデル（ONNX、onnxruntime-web。G3）。推論もこの Worker の中で行う。
-import init, { FixtureCheck, GameSession, action_name, check_full_log, model_check, rules_shape, rules_time } from "../pkg/mj_wasm.js";
-import type { GameConfig, GameMessage, GameRequest, GameUpdate, HumanReply, ModelCheck, OpponentSpec, RulesShape, SelfplayResult, TimeSetting, TimingLine, VerifyReport } from "./game-protocol";
+import init, { FixtureCheck, GameSession, action_name, check_full_log, model_check, rules_edit, rules_edit_basic, rules_edit_view, rules_full, rules_shape } from "../pkg/mj_wasm.js";
+import { type BasicForm, type GameConfig, type GameMessage, type GameRequest, type GameUpdate, type HumanReply, type ModelCheck, type OpponentSpec, type RulesEdited, type RulesShape, type RulesView, type SelfplayResult, type TimeSetting, type TimingLine, type VerifyReport, rulesArg } from "./game-protocol";
 import { asHuman, chooseAll, runGame } from "./game-loop";
 import { OnnxModel, OnnxOpponent, type Opponent, RuleBotOpponent, type Row, Timing } from "./opponent";
 import { ManualClock } from "./manual-clock";
@@ -68,7 +68,8 @@ async function makeOpponent(spec: OpponentSpec, base: string, rulebot: (seat: nu
   } catch (e) {
     throw new ModelLoadError(spec.model, e);
   }
-  const check = JSON.parse(model_check(manifest, config.length ?? "single", config.rules)) as ModelCheck;
+  // {base, edits} の形は長さをルールの table.length から読む（config.length は書いてあれば同じ値：GAME_PROTOCOL §2 第29版）
+  const check = JSON.parse(model_check(manifest, typeof config.rules === "object" ? (config.length ?? "") : (config.length ?? "single"), rulesArg(config.rules))) as ModelCheck;
   if (!check.ok) throw new ModelLoadError(spec.model, new Error(`この対局のルールに合いません：${check.problems.join("・")}`), true);
   let m: OnnxModel;
   try {
@@ -131,7 +132,7 @@ async function run(config: GameConfig, opponents: Record<string, OpponentSpec>, 
 /** テスト用：全部の席を打ち手が打つ（人の席も）。止まらない・例外が出ないことを確かめる。席の数はルールの人数（rules_shape）。seats を省くと全部 RuleBot */
 async function selfplay(games: number, seed0: number, given: OpponentSpec[] | undefined, base: string, length: GameConfig["length"] = "single", rules?: GameConfig["rules"]): Promise<SelfplayResult> {
   const out: SelfplayResult = { games: 0, events: 0, errors: [], ends: {}, wins: {} };
-  const n = (JSON.parse(rules_shape(length, rules)) as RulesShape).num_players;
+  const n = (JSON.parse(rules_shape(length, rulesArg(rules))) as RulesShape).num_players;
   const seats = given ?? Array.from({ length: n }, (): OpponentSpec => ({ kind: "rulebot" }));
   for (let g = 0; g < games; g++) {
     const human = g % n;
@@ -341,10 +342,26 @@ self.onmessage = async (ev: MessageEvent<GameRequest>) => {
         break;
       case "check_models": {
         const results: Record<string, ModelCheck> = {};
-        for (const [id, text] of Object.entries(req.manifests)) results[id] = JSON.parse(model_check(text, req.length, req.rules)) as ModelCheck;
-        post({ type: "models", results, time: JSON.parse(rules_time(req.length, req.rules)) as TimeSetting, shape: JSON.parse(rules_shape(req.length, req.rules)) as RulesShape, id: req.id });
+        const r = rulesArg(req.rules);
+        for (const [id, text] of Object.entries(req.manifests)) results[id] = JSON.parse(model_check(text, req.length, r)) as ModelCheck;
+        post({ type: "models", results, shape: JSON.parse(rules_shape(req.length, r)) as RulesShape, id: req.id });
         break;
       }
+      case "rules_basic":
+        post({ type: "rules_basic", forms: JSON.parse(rules_edit_basic()) as BasicForm[], id: req.id });
+        break;
+      case "rules_view": {
+        const e = JSON.stringify(req.edits);
+        const full = JSON.parse(rules_full(req.base, e)) as Record<string, Record<string, unknown>>;
+        let view: RulesView | null = null;
+        // 詳細設定のない基本（フィーバー三麻）は窓がない（入口を出さない：CUSTOM_RULES_PLAN §2.1）
+        if ((JSON.parse(rules_edit_basic()) as BasicForm[]).find((f) => f.base === req.base)?.edit) view = JSON.parse(rules_edit_view(req.base, e)) as RulesView;
+        post({ type: "rules_view", view, full, id: req.id });
+        break;
+      }
+      case "rules_edit":
+        post({ type: "rules_edited", result: JSON.parse(rules_edit(req.base, JSON.stringify(req.edits), req.key, JSON.stringify(req.value))) as RulesEdited, id: req.id });
+        break;
       case "selfplay":
         post({ type: "selfplay", result: await selfplay(req.games, req.seed, req.seats, req.modelBase ?? "", req.length, req.rules) });
         break;

@@ -1,5 +1,8 @@
 // 対戦の画面の窓の開き方（中身が一番多い形）と、確かめる画面の大きさ。届くかのテスト（game-reach.spec.ts）と写しの比べ（game-shots.spec.ts）が使う
 // （GAME_UI §9.25。新しい窓を足したら OPEN に開き方を足す：game-reach.spec の「every window … has a way to open it here」が落ちる）
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Page } from "@playwright/test";
 import { fakeServer, LONG } from "./fake-room";
 import { expect, hang } from "./guard";
@@ -53,6 +56,27 @@ export const OPEN: Record<string, (page: Page, q?: string) => Promise<string>> =
     await page.locator("#rules").selectOption("tenhou-yonma");
     await expect(page.locator("#oppRow3")).toBeVisible();
     return "#setup";
+  },
+  // ルールの詳細設定（GAME_RULES_EDIT §1）：項目の一番多い天鳳三麻
+  rulesEdit: async (page) => {
+    await title(page);
+    await page.locator("#titleStart").click();
+    await page.locator("#rulesOpen").click();
+    await expect(page.locator("#rulesGroups h3").first()).toBeVisible();
+    return "#rulesEdit";
+  },
+  // ルールの知らせ：直した項目と、外した AI の席 2 つ（モデルは決まったもの 1 つ。写しのある PC でも同じ中身）
+  rulesNotice: async (page) => {
+    const ok = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "model-manifest-ok.json"), "utf8"));
+    await page.route("**/models/index.json", (r) => r.fulfill({ json: { models: [{ id: "fit@u1", name: "fit@u1", role: "合う" }] } }));
+    await page.route("**/models/fit@u1/manifest.json", (r) => r.fulfill({ json: ok }));
+    await title(page, "&length=single");
+    await page.locator("#titleStart").click();
+    for (const o of ["#opp1", "#opp2"]) await page.locator(o).selectOption("fit@u1");
+    await page.locator("#rulesOpen").click();
+    await page.locator('#rulesGroups .row[data-key="wall.layout"] select').selectOption("fixed_rinshan");
+    await expect(page.locator("#rulesNoticeList li")).toHaveCount(3);
+    return "#rulesNotice";
   },
   online: async (page) => {
     await manyRooms(page);

@@ -1,7 +1,7 @@
 // 対戦モードの画面の側の受け口（GAME_PROTOCOL）。局を進める側（game-worker.ts）に start・act・log を送り、update などを受け取る。
 // Phase 3 で対戦サーバーに置き換えるときは、同じ形のメッセージを WebSocket でやり取りする別の実装に替える。
 import { DEFAULT_PACING, type Pacing, type PacingStats } from "./pacing";
-import type { CrashRecord, GameConfig, GameLength, GameMessage, GameRequest, GameRules, HumanReply, ModelCheck, OpponentSpec, RebuildResult, RulesShape, SelfplayResult, TimeSetting, TimingSummary, VerifyReport } from "./game-protocol";
+import type { BasicForm, CrashRecord, GameConfig, GameLength, GameMessage, GameRequest, GameRules, HumanReply, ModelCheck, OpponentSpec, RebuildResult, RulesEdited, RulesShape, RulesSpec, RulesView, SelfplayResult, TimingSummary, VerifyReport } from "./game-protocol";
 import type { WinAt } from "./win-wait";
 
 /** 行動に付けて送る、判断の番号と画面の側の時間（GAME_UI §9.16-6・§9.18） */
@@ -59,14 +59,42 @@ export class GameClient {
     this.send({ op: "start", config, opponents: Object.fromEntries(Object.entries(opponents)), pacing, modelBase });
   }
 
-  /** manifest.json（本文）ごとに、この対局で使えるか（エンジンが確かめる）と、そのルールの持ち時間・卓の形（人数・チー・北抜き） */
-  async checkModels(manifests: Record<string, string>, length: GameLength = "single", rules?: GameRules): Promise<{ results: Record<string, ModelCheck>; time: TimeSetting; shape: RulesShape }> {
+  /**
+   * manifest.json（本文）ごとに、この対局で使えるか（エンジンが確かめる）と、そのルールの卓の形（人数・チー・北抜き）。
+   * rules が `{base, edits}` なら長さはルールの table.length（length は渡さない：GAME_PROTOCOL §2 第29版）
+   */
+  async checkModels(manifests: Record<string, string>, length: GameLength = "single", rules?: RulesSpec): Promise<{ results: Record<string, ModelCheck>; shape: RulesShape }> {
     // 番号で返事と突き合わせる（ルールを続けて替えると問い合わせが重なり、種類だけで受けると先に着いた返事を両方が受けた。2026-12-26）
     const id = ++this.modelsAsked;
     const p = this.once("models", (m) => m.id === id);
-    this.send({ op: "check_models", manifests, length, rules, id });
-    const { results, time, shape } = await p;
-    return { results, time, shape };
+    this.send({ op: "check_models", manifests, length: typeof rules === "object" ? "" : length, rules, id });
+    const { results, shape } = await p;
+    return { results, shape };
+  }
+
+  /** 基本設定の窓の形（出し方の表の order と basic。GAME_PROTOCOL §2 第29版） */
+  async rulesBasic(): Promise<BasicForm[]> {
+    const id = ++this.modelsAsked;
+    const p = this.once("rules_basic", (m) => m.id === id);
+    this.send({ op: "rules_basic", id });
+    return (await p).forms;
+  }
+
+  /** 詳細設定の窓の中身（詳細設定のない基本は null）と、そのルールの全部の値 */
+  async rulesView(base: GameRules, edits: Record<string, unknown>): Promise<{ view: RulesView | null; full: Record<string, Record<string, unknown>> }> {
+    const id = ++this.modelsAsked;
+    const p = this.once("rules_view", (m) => m.id === id);
+    this.send({ op: "rules_view", base, edits, id });
+    const { view, full } = await p;
+    return { view, full };
+  }
+
+  /** 詳細設定の 1 つの項目を変える（直した項目は fixed、断りは refused） */
+  async rulesEdit(base: GameRules, edits: Record<string, unknown>, key: string, value: unknown): Promise<RulesEdited> {
+    const id = ++this.modelsAsked;
+    const p = this.once("rules_edited", (m) => m.id === id);
+    this.send({ op: "rules_edit", base, edits, key, value, id });
+    return (await p).result;
   }
 
   /** テスト用：モデルの fixture で、観測と推論が書き出しのときと同じか */

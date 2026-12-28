@@ -13,11 +13,11 @@ export interface GameConfig {
   /** 席の名前（絶対席番号の順） */
   players: string[];
   engine_git: string;
-  /** 対局の形：1 局戦（既定）か半荘（東南戦）。フィーバー三麻は 1 局戦だけ */
+  /** 対局の形（移る間だけ：GAME_PROTOCOL §2 第29版）。`{base, edits}` の形では、書くならルールの `table.length` と同じ値（違えば断られる） */
   length?: GameLength;
-  /** ルールのプリセット（GAME_PROTOCOL §2。既定は天鳳三麻） */
-  rules?: GameRules;
-  /** 持ち時間（秒、0.1 刻み）。省くとルールのまま（天鳳三麻はなし）。GAME_UI §9.16 */
+  /** ルール（GAME_PROTOCOL §2。既定は天鳳三麻）：名前か `{base, edits}`（第29版） */
+  rules?: RulesSpec;
+  /** 持ち時間（移る間だけ：GAME_PROTOCOL §5.3 第29版）。名前の形では上書き、`{base, edits}` の形ではルールの `time.*` と同じでなければ断られる */
   time?: TimeSetting | null;
 }
 export interface TimeSetting {
@@ -76,8 +76,56 @@ export function inferParts(l: { infer_ms?: number; run_ms?: number; queue_ms?: n
   return { infer_ms: l.infer_ms, run_ms: l.run_ms, queue_ms: l.queue_ms, other_ms: Math.round((l.infer_ms - l.run_ms - l.queue_ms) * 10) / 10 };
 }
 
-export type GameLength = "single" | "hanchan";
+export type GameLength = "single" | "tonpuu" | "hanchan";
 export type GameRules = "tenhou-sanma" | "fever-sanma" | "tenhou-yonma";
+/** 詳細設定のルール（GAME_PROTOCOL §2 第29版）：基本の名前と、そのプリセットと違う値だけ（カタログのキー → 値） */
+export interface RulesDetail {
+  base: GameRules;
+  edits?: Record<string, unknown>;
+}
+/** ルールの指定：名前（今までの形）か `{base, edits}` */
+export type RulesSpec = GameRules | RulesDetail;
+/** ルールの指定の基本の名前 */
+export const baseOf = (r: RulesSpec | undefined): GameRules => (r === undefined ? "tenhou-sanma" : typeof r === "string" ? r : r.base);
+/** mj-wasm に渡す字（名前か、`{base, edits}` の JSON） */
+export const rulesArg = (r: RulesSpec | undefined): string | undefined => (r === undefined || typeof r === "string" ? r : JSON.stringify(r));
+
+/** 基本設定の窓に出す形（mj-wasm の rules_edit_basic。出し方の表の order と basic：GAME_PROTOCOL §2 第29版） */
+export interface BasicForm {
+  base: GameRules;
+  title: string;
+  /** 詳細設定があるか（フィーバー三麻はない：入口を出さない） */
+  edit: boolean;
+  basic: { key: string; title: string; values: { value: string; text: string }[] }[];
+}
+
+/** 詳細設定の窓の項目の種類（mj-wasm の rules_edit_view） */
+export type RuleKind =
+  | { type: "bool"; on: string; off: string }
+  | { type: "int"; min: number; max: number; unit: string }
+  | { type: "seconds"; max: number }
+  | { type: "per_rank"; min: number; max: number; unit: string }
+  | { type: "enum"; values: { value: string; text: string }[] }
+  | { type: "set"; values: { value: string; text: string }[] };
+export interface RuleItem {
+  key: string;
+  title: string;
+  kind: RuleKind;
+  value: unknown;
+  /** fixed：変えられない（出すだけ） */
+  state: "editable" | "fixed";
+  /** 効かない項目の理由（薄く出す。押せない：GAME_RULES_EDIT Q5） */
+  inactive?: string;
+}
+/** 詳細設定の窓の中身（GAME_RULES_EDIT §1） */
+export interface RulesView {
+  base: GameRules;
+  title: string;
+  groups: { title: string; items: RuleItem[] }[];
+  edits: Record<string, unknown>;
+}
+/** 1 つの項目を変えた結果（mj-wasm の rules_edit）。fixed：つられて直した項目（知らせの窓に全部出す） */
+export type RulesEdited = { ok: true; edits: Record<string, unknown>; fixed: { key: string; from: unknown; to: unknown; because: string; text: string }[] } | { ok: false; refused: string };
 
 /** 卓の形（mj-wasm の rules_shape、GAME_PROTOCOL §2）：人数・チーがあるか・北抜きがあるか。席の数・チーのキー・北抜きのボタンはこれで決める */
 export interface RulesShape {
@@ -87,7 +135,8 @@ export interface RulesShape {
 }
 
 /**
- * 対戦で出す対局の形（ルール × 長さ。GAME_PROTOCOL §2）。並びは画面の選択肢の順。エンジンが選べても、ここにない形は出さない・受けない：
+ * 友人戦のサーバーが受ける対局の形（ルール × 長さ。GAME_PROTOCOL §2）。第29版で出し方の表（rules_edit_basic）に替えた。
+ * 1 人の対局の画面はもう使わない。友人戦（S1-f）で替えるまでサーバーと友人戦の窓が使う。並びは画面の選択肢の順。エンジンが選べても、ここにない形は出さない・受けない：
  * フィーバー三麻は 1 局戦だけ（`rules/fever-sanma.toml`）、天鳳四麻は半荘だけ（オーナー 2026-12-26、YONMA_PLAN）
  */
 export const GAME_FORMS: readonly { rules: GameRules; length: GameLength }[] = [
@@ -130,7 +179,13 @@ export type GameRequest =
   | { op: "timing_log" }
   | { op: "log" }
   /** manifest.json（本文）が対局に合うか */
-  | { op: "check_models"; manifests: Record<string, string>; length: GameLength; rules?: GameRules; /** 問い合わせの番号（返事の models に同じ番号。問い合わせが重なっても取り違えない） */ id?: number }
+  | { op: "check_models"; manifests: Record<string, string>; length: GameLength | ""; rules?: RulesSpec; /** 問い合わせの番号（返事の models に同じ番号。問い合わせが重なっても取り違えない） */ id?: number }
+  /** 基本設定の窓の形（rules_edit_basic） */
+  | { op: "rules_basic"; id: number }
+  /** 詳細設定の窓の中身（rules_edit_view）と、そのルールの全部の値（rules_full） */
+  | { op: "rules_view"; base: GameRules; edits: Record<string, unknown>; id: number }
+  /** 詳細設定の 1 つの項目を変える（rules_edit） */
+  | { op: "rules_edit"; base: GameRules; edits: Record<string, unknown>; key: string; value: unknown; id: number }
   /** 結果の窓の OK（§5.8）。番号は win_wait のまま。今の窓のものでなければ捨てる */
   | { op: "win_ok"; kyoku_idx: number; event_idx: number }
   /** テスト用：Worker の中で n 対局回す。seats：3 席の打ち手（人の席も打ち手が打つ。省略すると全部 RuleBot） */
@@ -281,8 +336,12 @@ export type GameMessage =
   /** mismatch：相手のモデルが対局のルール・長さに合わないので始めなかった（cause は "model"。モデルは読めている。GAME_PROTOCOL §5） */
   | { type: "error"; message: string; fatal?: boolean; cause?: ErrorCause; model?: string; mismatch?: true }
   | { type: "selfplay"; result: SelfplayResult }
-  /** time：そのルールの持ち時間（「ルールのまま」の値。画面には書かない） */
-  | { type: "models"; results: Record<string, ModelCheck>; time: TimeSetting; shape: RulesShape; /** 問い合わせ（check_models）の番号 */ id?: number }
+  /** shape：そのルールの卓の形（第29版で time をなくした：持ち時間は rules_view の full の time） */
+  | { type: "models"; results: Record<string, ModelCheck>; shape: RulesShape; /** 問い合わせ（check_models）の番号 */ id?: number }
+  | { type: "rules_basic"; forms: BasicForm[]; id: number }
+  /** view：詳細設定の窓（フィーバー三麻は null）。full：全部の値（table.length・time など） */
+  | { type: "rules_view"; view: RulesView | null; full: Record<string, Record<string, unknown>>; id: number }
+  | { type: "rules_edited"; result: RulesEdited; id: number }
   | { type: "verify"; report: VerifyReport }
   | { type: "rebuilt"; result: RebuildResult }
   /** テスト用：test_clock の答え（進めて、その続きが済んだ後）。asked：人の行動を待っているか */
