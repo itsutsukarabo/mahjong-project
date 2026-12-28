@@ -323,8 +323,8 @@ PLAN §3.2・§8 のとおり、エンジンと同じ所に置いて、画面・
 ## 11. 段 2（フィーバー）に頼みたいこと
 
 1. validate の人数の関係（R3：3 人の `standard` 払い、R4：4 人の `terminals_only`、R15：4 人の北抜き）が、エンジンが本当にできないことか、今までの習いかを確かめてほしい（PLAN §3.2）。オーナーより：抜きの処理は人数を見ていない（`rules.rs` 1374・1391 行）ので R15 は思い込みの見込み。validate が直るまでは段 1 は今の validate のとおり
-2. `RulesError::Invalid` に、関係ごとの番号（キーの組）を付けてほしい（直し方の表との突き合わせのため。Q8）
-3. 文字列の `base` に使う凍結の版：`tenhou-yonma-v1` のような版の名前の付いた写しを `rules/` に（今は `tenhou-sanma-v1` と `mjsoul-sanma-v1` だけ）
+2. ~~`RulesError::Invalid` に、関係ごとの番号（キーの組）を付けてほしい（直し方の表との突き合わせのため。Q8）~~ → フィーバーが作った（e8a610a1、`Violation::id()`）。対戦は `RELATIONS` の `keys` に番号を持ち、テスト `each_violation_id_has_one_handling` で番号ごとに直し方が 1 つかを確かめる。同じ番号の確かめが 2 つ以上あるのは 5 か所（`points.tsumo_payment+table.num_players`・`table.num_players+tiles.manzu`・`tiles.copies`・`tiles.manzu+tiles.red_fives.m`・`wall.layout+wall.rinshan_tiles`）。そろわなかったのは `tiles.manzu+tiles.red_fives.m` だけ（R5 は断る、R7 の「`ones_sevens_fi_ba` に 5m の赤なし」は起きない）で、どちらも断るにそろえた（四麻では萬子は固定なので起きない）。キーが値で替わる 4 つ（`{key} must be <= 4`・赤 7 ＋ 虹 7・`{name} must be <= tiles.copies`・`{name} has a value twice`）は言葉で突き合わせ、どれも詳細設定からは起きない
+3. ~~文字列の `base` に使う凍結の版：`tenhou-yonma-v1` のような版の名前の付いた写しを `rules/` に~~ → フィーバーが作った（e8a610a1）。出し方の表の `base.tenhou-yonma` の `preset` を `tenhou-yonma-v1` にした
 4. RuleBot の全部の値のテストを nightly で種を増やして回すなら、nightly（`.github/workflows/`）に組を足してほしい
 5. 新しいアリス（PLAN §4.4）は、天鳳の山の形（`dead_wall_constant`）と fu_han で通るようにしてほしい（今の validate 1323〜1328 行が求める `fixed_rinshan`・han_linear を外した新しいキー）
 6. 段 2 で牌の項目（`tiles.*`・赤 7・虹 7・白ポッチ）が牌の設定の形にまとまる時、出し方の表のキーも変わる。カタログのキーを消す・名前を変えるなら、表のテスト（§1.2）が落ちるので、同じコミットで表を直すか、対戦に知らせてほしい

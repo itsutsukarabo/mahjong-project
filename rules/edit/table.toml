@@ -273,7 +273,7 @@ values = { "points.tsumo_payment" = ["loss", "split"], "kita.tiles" = ["N"], "ya
 
 [base.tenhou-yonma]
 title = "天鳳四麻"
-preset = "tenhou-yonma"
+preset = "tenhou-yonma-v1"   # 凍結の版（フィーバー e8a610a1、GAME_RULES_EDIT §11 の 3）
 edit = true
 # 4 人では払いは standard・萬子は全部・北抜きなし（validate：rules.rs 1169〜1175・1391 行）
 fixed = ["table.num_players", "tiles.manzu", "table.tobi_single_kyoku", "points.tsumo_payment", "kita.mode"]

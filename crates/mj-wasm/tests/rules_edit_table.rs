@@ -159,7 +159,7 @@ fn a_combo_the_preset_does_not_match_fails() {
     assert!(
         has(
             &p,
-            "base.tenhou-yonma: the preset (tenhou-yonma) is neither on nor off"
+            "base.tenhou-yonma: the preset (tenhou-yonma-v1) is neither on nor off"
         ),
         "{p:?}"
     );
@@ -242,7 +242,7 @@ fn values_and_fixed_must_name_shown_items_and_real_values() {
     );
     // ない基本のプリセット
     let p = problems_of(&edited(
-        "preset = \"tenhou-yonma\"",
+        "preset = \"tenhou-yonma-v1\"",
         "preset = \"tenhou-yonma-v9\"",
     ));
     assert!(

@@ -299,6 +299,9 @@ impl Table {
 #[derive(Debug, Clone, Copy)]
 pub struct Relation {
     pub id: &'static str,
+    /// mj-core の関係の番号（`Violation::id()`：キーを名前の順に `+` でつないだもの）。
+    /// キーが値で替わる確かめ（`{key} must be <= 4` など）は空
+    pub keys: &'static str,
     pub message: &'static str,
     pub handling: Handling,
 }
@@ -313,197 +316,274 @@ pub enum Handling {
     NotReachable,
 }
 
-const fn rel(id: &'static str, message: &'static str, handling: Handling) -> Relation {
+const fn rel(
+    id: &'static str,
+    keys: &'static str,
+    message: &'static str,
+    handling: Handling,
+) -> Relation {
     Relation {
         id,
+        keys,
         message,
         handling,
     }
 }
 
 /// `Rules::validate`（`crates/mj-core/src/rules.rs`）の確かめの全部。並びは validate の順。
-/// validate に確かめが足されると、テスト `every_validate_message_is_in_relations` が落ちる（Q8：mj-core に関係の番号が入るまでは、言葉で突き合わせる）
+/// validate に確かめが足されると、テスト `every_validate_message_is_in_relations` が落ちる。
+/// mj-core の関係の番号（`Violation::id()`、2026-12-28 に main へ）も `keys` に持ち、番号ごとに直し方が 1 つに決まることをテストで確かめる
+/// （同じ番号の確かめが 2 つある所：萬子と赤 5m の 2 つは、どちらも断る）
 pub const RELATIONS: &[Relation] = {
     use Handling::*;
     &[
-        rel("R1", "points.uma must have {n} entries", NotReachable),
-        rel("R2", "points.uma must sum to 0", Refuse),
+        rel(
+            "R1",
+            "points.uma+table.num_players",
+            "points.uma must have {n} entries",
+            NotReachable,
+        ),
+        rel("R2", "points.uma", "points.uma must sum to 0", Refuse),
         rel(
             "R3",
+            "points.tsumo_payment+table.num_players",
             "points.tsumo_payment = standard is only for 4 players",
             NotReachable,
         ),
         rel(
             "R3",
+            "points.tsumo_payment+table.num_players",
             "points.tsumo_payment must be standard for 4 players",
             NotReachable,
         ),
-        rel("R4", "tiles.manzu must be all for 4 players", NotReachable),
+        rel(
+            "R4",
+            "table.num_players+tiles.manzu",
+            "tiles.manzu must be all for 4 players",
+            NotReachable,
+        ),
         rel(
             "R5",
+            "tiles.manzu+tiles.red_fives.m",
             "tiles.red_fives.m must be 0 when 5m is not used",
             Refuse,
         ),
-        rel("R6", "tiles.red_fives.{suit} must be <= 4", NotReachable),
+        rel("R6", "", "{key} must be <= 4", NotReachable),
         rel(
             "R7",
+            "",
             "tiles.red_sevens.{suit} + tiles.rainbow_sevens.{suit} must be <= 4",
             NotReachable,
         ),
         rel(
             "R7",
+            "tiles.manzu+tiles.rainbow_sevens.m+tiles.red_sevens.m",
             "tiles.red_sevens.m / rainbow_sevens.m need 7m (manzu all or ones_sevens_fi_ba)",
             NotReachable,
         ),
-        rel("R7", "tiles.pocchi must be <= 4", NotReachable),
         rel(
             "R7",
+            "tiles.pocchi",
+            "tiles.pocchi must be <= 4",
+            NotReachable,
+        ),
+        rel(
+            "R7",
+            "table.num_players+tiles.manzu",
             "tiles.manzu = ones_sevens_fi_ba is for 3 players",
             NotReachable,
         ),
         rel(
             "R7",
+            "tiles.manzu+tiles.red_fives.m",
             "tiles.red_fives.m must be 0 with ones_sevens_fi_ba (no 5m)",
-            NotReachable,
+            Refuse,
         ),
         rel(
             "R7",
+            "tiles.copies",
             "tiles.copies: {name} is not a tile kind",
             NotReachable,
         ),
-        rel("R7", "tiles.copies.{name} must be <= 4", NotReachable),
         rel(
             "R7",
+            "tiles.copies",
+            "tiles.copies.{name} must be <= 4",
+            NotReachable,
+        ),
+        rel(
+            "R7",
+            "tiles.copies",
             "tiles.copies must keep the number of tiles ({after}, without it {before})",
             NotReachable,
         ),
         rel(
             "R8",
+            "",
             "{name} must be <= tiles.copies of that kind",
             NotReachable,
         ),
         rel(
             "R8",
+            "tiles.dead+tiles.manzu",
             "tiles.dead {} needs tiles.manzu = ones_sevens_fi_ba",
             NotReachable,
         ),
-        rel("R8", "{name} has a value twice", NotReachable),
+        rel("R8", "", "{name} has a value twice", NotReachable),
         rel(
             "R8",
+            "tiles.dead+tiles.kokushi_only",
             "tiles.dead and tiles.kokushi_only must not share a tile",
             NotReachable,
         ),
         rel(
             "R9",
+            "draws.nagashi_mangan+draws.nagashi_value+points.scoring",
             "draws.nagashi_value mangan needs points.scoring fu_han (han_linear has no mangan)",
             NotReachable,
         ),
         rel(
             "R10",
+            "alice.enabled+wall.layout",
             "alice.enabled needs wall.layout fixed_rinshan",
             NotReachable,
         ),
         rel(
             "R10",
+            "alice.enabled+points.scoring",
             "alice.enabled needs points.scoring han_linear",
             NotReachable,
         ),
         rel(
             "R11",
+            "fever.trigger_nuki+kita.mode",
             "fever.trigger_nuki needs kita.mode nukidora",
             NotReachable,
         ),
         rel(
             "R11",
+            "fever.trigger_nuki+kita.tiles",
             "fever.trigger_nuki {} must be in kita.tiles",
             NotReachable,
         ),
         rel(
             "R11",
+            "fever.trigger_nuki+tiles.copies+tiles.manzu",
             "fever.trigger_nuki has more {} than the tile set",
             NotReachable,
         ),
         rel(
             "R11",
+            "fever.double_all_nuki+fever.double_both+fever.double_two_sevens+fever.trigger_nuki+fever.trigger_sevens",
             "fever.double_* needs fever.trigger_sevens or fever.trigger_nuki",
             NotReachable,
         ),
         rel(
             "R11",
+            "fever.double_both+fever.trigger_nuki+fever.trigger_sevens",
             "fever.double_both needs both fever.trigger_sevens and fever.trigger_nuki",
             NotReachable,
         ),
         rel(
             "R11",
+            "fever.double_two_sevens+fever.trigger_sevens",
             "fever.double_two_sevens needs fever.trigger_sevens",
             NotReachable,
         ),
         rel(
             "R11",
+            "fever.double_all_nuki+fever.trigger_nuki",
             "fever.double_all_nuki needs fever.trigger_nuki",
             NotReachable,
         ),
         rel(
             "R11",
+            "fever.double_all_nuki+fever.double_both+fever.double_sangen_as_pocchi+fever.double_two_sevens",
             "fever.double_sangen_as_pocchi needs a double fever (fever.double_both, double_two_sevens or double_all_nuki)",
             NotReachable,
         ),
         rel(
             "R12",
+            "pocchi.auto_tsumo_after_riichi+tiles.pocchi",
             "pocchi.auto_tsumo_after_riichi needs tiles.pocchi",
             NotReachable,
         ),
-        rel("R13", "yaku.extra_yakuman has a value twice", Refuse),
+        rel(
+            "R13",
+            "yaku.extra_yakuman",
+            "yaku.extra_yakuman has a value twice",
+            Refuse,
+        ),
         rel(
             "R14",
+            "yaku.chiitoi_quads+yaku.extra_yakuman",
             "yaku.extra_yakuman chiitoi_three_quads needs yaku.chiitoi_quads >= 1",
             NotReachable,
         ),
         rel(
             "R8",
+            "tiles.manzu+tiles.seven_as_nine",
             "tiles.seven_as_nine needs tiles.manzu = ones_sevens_fi_ba (no 8m, 9m)",
             NotReachable,
         ),
-        rel("R15", "kita.mode must be none for 4 players", NotReachable),
+        rel(
+            "R15",
+            "kita.mode+table.num_players",
+            "kita.mode must be none for 4 players",
+            NotReachable,
+        ),
         rel(
             "R16",
+            "kita.mode+kita.tiles",
             "kita.tiles must not be empty with kita.mode = nukidora",
             NotReachable,
         ),
-        rel("R17", "kita.tiles has {} twice", Refuse),
+        rel("R17", "kita.tiles", "kita.tiles has {} twice", Refuse),
         rel(
             "R17",
+            "kita.tiles+tiles.manzu",
             "kita.tiles {} needs tiles.manzu = ones_sevens_fi_ba",
             NotReachable,
         ),
         rel(
             "R18",
+            "wall.dead_wall+wall.dora_indicator_slots",
             "wall.dead_wall must be >= 2 * wall.dora_indicator_slots",
             Repair,
         ),
         rel(
             "R19",
+            "wall.layout+wall.rinshan_tiles",
             "wall.rinshan_tiles must be 0 unless wall.layout = fixed_rinshan",
             Repair,
         ),
         rel(
             "R19",
+            "wall.layout+wall.rinshan_tiles",
             "wall.rinshan_tiles must be >= 1 with wall.layout = fixed_rinshan",
             Repair,
         ),
         rel(
             "R19",
+            "wall.layout+wall.rinshan_max+wall.rinshan_tiles",
             "wall.rinshan_max must be <= wall.rinshan_tiles with wall.layout = fixed_rinshan",
             Repair,
         ),
-        rel("R20", "calls.max_ron must be < num_players", Refuse),
+        rel(
+            "R20",
+            "calls.max_ron+table.num_players",
+            "calls.max_ron must be < num_players",
+            Refuse,
+        ),
         rel(
             "R21",
+            "time.enabled+time.per_action+time.reserve",
             "time.per_action or time.reserve must be > 0 with time.enabled",
             Repair,
         ),
         rel(
             "R22",
+            "points.noten_penalty_total+table.num_players",
             "points.noten_penalty_total must be divisible by {k}",
             Refuse,
         ),

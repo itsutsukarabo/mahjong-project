@@ -27,24 +27,58 @@ fn s(x: &str) -> toml::Value {
     toml::Value::String(x.into())
 }
 
-/// validate（`crates/mj-core/src/rules.rs` の `Rules::validate`）の `errs.push(` の言葉を、書いてある順に拾う
-fn validate_messages() -> Vec<String> {
+/// validate（`crates/mj-core/src/rules.rs` の `Rules::validate`）の `errs.push(キー, 言葉)` を、書いてある順に拾う。
+/// キーが文字の並び（`&["a", "b"]`）なら関係の番号（`Violation::id()` の形）、値で替わるなら空
+fn validate_pushes() -> Vec<(String, String)> {
     let src = include_str!("../../mj-core/src/rules.rs");
     let a = src
         .find("    pub fn validate(&self)")
         .expect("Rules::validate");
     let body = &src[a..a + src[a..]
-        .find("Err(RulesError::Invalid(errs))")
+        .find("Err(RulesError::Invalid(errs.0))")
         .expect("the end of validate")];
     let mut out = Vec::new();
     let mut rest = body;
     while let Some(i) = rest.find("errs.push(") {
-        let mut t = rest[i + "errs.push(".len()..].trim_start();
-        if let Some(x) = t.strip_prefix("format!(") {
-            t = x.trim_start();
+        let t = &rest[i + "errs.push(".len()..];
+        // 1 つ目の引数（キー）の終わりの , を、かっこの深さで探す
+        let mut depth = 0i32;
+        let end = t
+            .char_indices()
+            .find(|&(_, c)| {
+                match c {
+                    '(' | '[' | '{' => depth += 1,
+                    ')' | ']' | '}' => depth -= 1,
+                    ',' if depth == 0 => return true,
+                    _ => {}
+                }
+                false
+            })
+            .expect("errs.push(keys, message)")
+            .0;
+        let keys_src = &t[..end];
+        let lits: Vec<&str> = keys_src.split('"').skip(1).step_by(2).collect();
+        let outside: String = keys_src.split('"').step_by(2).collect();
+        let literal = keys_src.trim_start().starts_with("&[")
+            && !lits.is_empty()
+            && !outside.chars().any(|c| c.is_ascii_alphabetic());
+        let id = if literal {
+            let mut k = lits.clone();
+            k.sort_unstable();
+            k.dedup();
+            k.join("+")
+        } else {
+            String::new()
+        };
+        let mut m = t[end + 1..].trim_start();
+        if let Some(x) = m.strip_prefix("format!(") {
+            m = x.trim_start();
         }
-        let t = t.strip_prefix('"').expect("a message literal");
-        out.push(t[..t.find('"').expect("the end of the literal")].to_string());
+        let m = m.strip_prefix('"').expect("a message literal");
+        out.push((
+            id,
+            m[..m.find('"').expect("the end of the literal")].to_string(),
+        ));
         rest = &rest[i + 1..];
     }
     out
@@ -52,11 +86,14 @@ fn validate_messages() -> Vec<String> {
 
 #[test]
 fn every_validate_message_is_in_relations() {
-    let got = validate_messages();
-    let want: Vec<&str> = RELATIONS.iter().map(|r| r.message).collect();
+    let got = validate_pushes();
+    let want: Vec<(String, String)> = RELATIONS
+        .iter()
+        .map(|r| (r.keys.to_string(), r.message.to_string()))
+        .collect();
     assert_eq!(
         got, want,
-        "Rules::validate changed: add the relation to RELATIONS (rules_edit.rs) and decide how the detailed settings handle it"
+        "Rules::validate changed: add the relation (keys and message) to RELATIONS (rules_edit.rs) and decide how the detailed settings handle it"
     );
     assert_eq!(got.len(), 45);
     let repaired: Vec<&str> = RELATIONS
@@ -65,6 +102,84 @@ fn every_validate_message_is_in_relations() {
         .map(|r| r.id)
         .collect();
     assert_eq!(repaired, ["R18", "R19", "R19", "R19", "R21"]);
+}
+
+/// mj-core の関係の番号（`Violation::id()`）ごとに、直し方が 1 つに決まる（オーナー 2026-12-28 の 5）
+#[test]
+fn each_violation_id_has_one_handling() {
+    let mut by_id: std::collections::BTreeMap<&str, Vec<(Handling, &str)>> = Default::default();
+    for r in RELATIONS.iter().filter(|r| !r.keys.is_empty()) {
+        by_id
+            .entry(r.keys)
+            .or_default()
+            .push((r.handling, r.message));
+    }
+    let shared: Vec<&str> = by_id
+        .iter()
+        .filter(|(_, v)| v.len() > 1)
+        .map(|(k, _)| *k)
+        .collect();
+    // 同じ番号の確かめが 2 つ以上ある所（どれも直し方はそろえた）
+    assert_eq!(
+        shared,
+        [
+            "points.tsumo_payment+table.num_players",
+            "table.num_players+tiles.manzu",
+            "tiles.copies",
+            "tiles.manzu+tiles.red_fives.m",
+            "wall.layout+wall.rinshan_tiles",
+        ]
+    );
+    for (id, v) in &by_id {
+        assert!(
+            v.iter().all(|(h, _)| *h == v[0].0),
+            "{id}: the handling is not one: {v:?}"
+        );
+    }
+    // 値で替わる番号（キーが値で決まる 4 つ）は、言葉で突き合わせ、どれも詳細設定からは起きない
+    let dynamic: Vec<&str> = RELATIONS
+        .iter()
+        .filter(|r| r.keys.is_empty())
+        .map(|r| r.message)
+        .collect();
+    assert_eq!(dynamic.len(), 4, "{dynamic:?}");
+    assert!(
+        RELATIONS
+            .iter()
+            .filter(|r| r.keys.is_empty())
+            .all(|r| r.handling == Handling::NotReachable)
+    );
+}
+
+/// 本当の誤りの番号が、表の keys と同じ（作った形で 3 つ。番号の作り方が変わったら落ちる）
+#[test]
+fn real_violations_carry_the_ids_in_relations() {
+    use mj_core::rules::RulesError;
+    let t = Table::repo();
+    let base = rules_to_table(&t.preset("tenhou-sanma").unwrap());
+    for (k, v, want) in [
+        (
+            "wall.dead_wall",
+            int(4),
+            "wall.dead_wall+wall.dora_indicator_slots",
+        ),
+        ("calls.max_ron", int(3), "calls.max_ron+table.num_players"),
+        ("tiles.red_fives.m", int(4), "tiles.manzu+tiles.red_fives.m"),
+    ] {
+        let mut tt = base.clone();
+        mj_core::rules::set_key(&mut tt, k, v);
+        let Err(RulesError::Invalid(e)) = mj_core::rules::rules_from_table(tt) else {
+            panic!("{k}: not refused");
+        };
+        assert_eq!(e.len(), 1, "{e:?}");
+        assert_eq!(e[0].id(), want);
+        assert!(RELATIONS.iter().any(|r| {
+            r.keys == want
+                && e[0]
+                    .message
+                    .starts_with(r.message.split('{').next().unwrap())
+        }));
+    }
 }
 
 #[test]
