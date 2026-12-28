@@ -318,6 +318,8 @@
 - `rules/tenhou-sanma-v1.toml`・`rules/mjsoul-sanma-v1.toml`（`presets::tenhou_sanma_v1()`・`mjsoul_sanma_v1()`）は、2026-12-18 の直しの前の値の写し。足したキー 3 つは足す前の動作の値（`chankan_precedes_pending_kan_dora = false`・`kita_ron_precedes_pending_kan_dora = true`・`kita_after_fourth_kan_aborts = false`）
 - 足す前の値のキーは牌譜に書かないので、凍結の名前で打った牌譜は直しの前と同じ（LOG_FORMAT §4.3）。D-147 の A テスト・前の指紋・金の牌譜・対戦（s3@u560 が直しの前の本場で学んだため。切り替えはオーナーが決める）は凍結の名前で回す
 - 上の表の値は直した後の値。直す前の値は各行の「v1 は」の注と、凍結のファイルにある
+- `rules/tenhou-yonma-v1.toml`（`presets::tenhou_yonma_v1()`・`by_name("tenhou-yonma-v1")`、2026-12-28、GAME_RULES_EDIT §11 の 3）は、`tenhou-yonma` の値の写し（対戦の詳細設定の `base` に使う版の名前）。
+  今は値が全部同じ（テスト `tenhou_yonma_v1_is_a_frozen_copy`：書いた木・カタログの全部のキーの値・`Rules` が同じ）。`tenhou-yonma` を直す時は、こちらは直さずにそのテストを「違うキーの一覧」に書き替える
 
 ## 天鳳四麻相当（`tenhou-yonma`、2026-12-26、YONMA_PLAN）
 - データファイルは `rules/tenhou-yonma.toml`（`presets::tenhou_yonma()`・`by_name("tenhou-yonma")`）。段位戦 4 人打ちの喰赤・東南戦。

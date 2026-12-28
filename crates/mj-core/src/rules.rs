@@ -1158,63 +1158,113 @@ impl Rules {
     /// 設定値どうしの整合を確かめる（型だけでは表せない制約）。
     /// 数値の範囲は [`catalog::CATALOG`] の `Int { min, max }` で一括して確かめる。
     pub fn validate(&self) -> Result<(), RulesError> {
-        let mut errs = catalog::range_errors(self);
+        let mut errs = Errs(
+            catalog::range_errors(self)
+                .into_iter()
+                .map(Violation::one_key)
+                .collect(),
+        );
         let n = self.table.num_players;
         if self.points.uma.len() != usize::from(n) {
-            errs.push(format!("points.uma must have {n} entries"));
+            errs.push(
+                &["table.num_players", "points.uma"],
+                format!("points.uma must have {n} entries"),
+            );
         }
         if self.points.uma.iter().sum::<i32>() != 0 {
-            errs.push("points.uma must sum to 0".into());
+            errs.push(&["points.uma"], "points.uma must sum to 0".into());
         }
         if n == 3 && self.points.tsumo_payment == TsumoPayment::Standard {
-            errs.push("points.tsumo_payment = standard is only for 4 players".into());
+            errs.push(
+                &["table.num_players", "points.tsumo_payment"],
+                "points.tsumo_payment = standard is only for 4 players".into(),
+            );
         }
         if n == 4 && self.points.tsumo_payment != TsumoPayment::Standard {
-            errs.push("points.tsumo_payment must be standard for 4 players".into());
+            errs.push(
+                &["table.num_players", "points.tsumo_payment"],
+                "points.tsumo_payment must be standard for 4 players".into(),
+            );
         }
         if n == 4 && self.tiles.manzu != Manzu::All {
-            errs.push("tiles.manzu must be all for 4 players".into());
+            errs.push(
+                &["table.num_players", "tiles.manzu"],
+                "tiles.manzu must be all for 4 players".into(),
+            );
         }
         if self.tiles.manzu == Manzu::TerminalsOnly && self.tiles.red_fives.m != 0 {
-            errs.push("tiles.red_fives.m must be 0 when 5m is not used".into());
+            errs.push(
+                &["tiles.manzu", "tiles.red_fives.m"],
+                "tiles.red_fives.m must be 0 when 5m is not used".into(),
+            );
         }
         // 赤 5 の枚数は種類の枚数（4）まで（RULES_CATALOG「0〜4（枚）」。フィーバーの 5p・5s は 4、オーナー 2026-12-15）
-        for (suit, r) in [
-            ("m", self.tiles.red_fives.m),
-            ("p", self.tiles.red_fives.p),
-            ("s", self.tiles.red_fives.s),
+        for (key, r) in [
+            ("tiles.red_fives.m", self.tiles.red_fives.m),
+            ("tiles.red_fives.p", self.tiles.red_fives.p),
+            ("tiles.red_fives.s", self.tiles.red_fives.s),
         ] {
             if r > 4 {
-                errs.push(format!("tiles.red_fives.{suit} must be <= 4"));
+                errs.push(&[key], format!("{key} must be <= 4"));
             }
         }
         // 段 F1-1a：赤 7・虹 7・白ポッチ
         let t = &self.tiles;
-        for (suit, r, rb) in [
-            ("m", t.red_sevens.m, t.rainbow_sevens.m),
-            ("p", t.red_sevens.p, t.rainbow_sevens.p),
-            ("s", t.red_sevens.s, t.rainbow_sevens.s),
+        for (suit, rk, rbk, r, rb) in [
+            (
+                "m",
+                "tiles.red_sevens.m",
+                "tiles.rainbow_sevens.m",
+                t.red_sevens.m,
+                t.rainbow_sevens.m,
+            ),
+            (
+                "p",
+                "tiles.red_sevens.p",
+                "tiles.rainbow_sevens.p",
+                t.red_sevens.p,
+                t.rainbow_sevens.p,
+            ),
+            (
+                "s",
+                "tiles.red_sevens.s",
+                "tiles.rainbow_sevens.s",
+                t.red_sevens.s,
+                t.rainbow_sevens.s,
+            ),
         ] {
             if u16::from(r) + u16::from(rb) > 4 {
-                errs.push(format!(
-                    "tiles.red_sevens.{suit} + tiles.rainbow_sevens.{suit} must be <= 4"
-                ));
+                errs.push(
+                    &[rk, rbk],
+                    format!("tiles.red_sevens.{suit} + tiles.rainbow_sevens.{suit} must be <= 4"),
+                );
             }
         }
         if t.manzu == Manzu::TerminalsOnly && (t.red_sevens.m != 0 || t.rainbow_sevens.m != 0) {
             errs.push(
+                &[
+                    "tiles.manzu",
+                    "tiles.red_sevens.m",
+                    "tiles.rainbow_sevens.m",
+                ],
                 "tiles.red_sevens.m / rainbow_sevens.m need 7m (manzu all or ones_sevens_fi_ba)"
                     .into(),
             );
         }
         if t.pocchi > 4 {
-            errs.push("tiles.pocchi must be <= 4".into());
+            errs.push(&["tiles.pocchi"], "tiles.pocchi must be <= 4".into());
         }
         if t.manzu == Manzu::OnesSevensFiBa && n != 3 {
-            errs.push("tiles.manzu = ones_sevens_fi_ba is for 3 players".into());
+            errs.push(
+                &["table.num_players", "tiles.manzu"],
+                "tiles.manzu = ones_sevens_fi_ba is for 3 players".into(),
+            );
         }
         if t.manzu == Manzu::OnesSevensFiBa && t.red_fives.m != 0 {
-            errs.push("tiles.red_fives.m must be 0 with ones_sevens_fi_ba (no 5m)".into());
+            errs.push(
+                &["tiles.manzu", "tiles.red_fives.m"],
+                "tiles.red_fives.m must be 0 with ones_sevens_fi_ba (no 5m)".into(),
+            );
         }
         // 種類ごとの枚数の上書き（2026-12-20）：牌の表記で、0〜4 枚（5 枚以上は和了の判定の表が数えられない：agari.rs の 5 進の表）。
         // 牌の合計は上書きの前と同じ（山の並べ方の枚数が変わらないように）。赤・虹・白ポッチは、その種類の枚数まで
@@ -1228,53 +1278,100 @@ impl Rules {
             for (name, &c) in &t.copies {
                 match name.parse::<crate::tile::Tile>() {
                     Ok(x) if x.to_string() == *name => {}
-                    _ => errs.push(format!("tiles.copies: {name} is not a tile kind")),
+                    _ => errs.push(
+                        &["tiles.copies"],
+                        format!("tiles.copies: {name} is not a tile kind"),
+                    ),
                 }
                 if c > 4 {
-                    errs.push(format!("tiles.copies.{name} must be <= 4"));
+                    errs.push(
+                        &["tiles.copies"],
+                        format!("tiles.copies.{name} must be <= 4"),
+                    );
                 }
             }
             let copies = crate::wall::kind_copies(t);
             let after: u32 = copies.iter().map(|&x| u32::from(x)).sum();
             if after != before {
-                errs.push(format!(
-                    "tiles.copies must keep the number of tiles ({after}, without it {before})"
-                ));
+                errs.push(
+                    &["tiles.copies"],
+                    format!(
+                        "tiles.copies must keep the number of tiles ({after}, without it {before})"
+                    ),
+                );
             }
             let k = |i: usize| copies[i];
-            for (name, kind, marked) in [
-                ("tiles.red_fives.m", 4, t.red_fives.m),
-                ("tiles.red_fives.p", 13, t.red_fives.p),
-                ("tiles.red_fives.s", 22, t.red_fives.s),
+            for (name, keys, kind, marked) in [
+                (
+                    "tiles.red_fives.m",
+                    &["tiles.red_fives.m", "tiles.copies"][..],
+                    4,
+                    t.red_fives.m,
+                ),
+                (
+                    "tiles.red_fives.p",
+                    &["tiles.red_fives.p", "tiles.copies"][..],
+                    13,
+                    t.red_fives.p,
+                ),
+                (
+                    "tiles.red_fives.s",
+                    &["tiles.red_fives.s", "tiles.copies"][..],
+                    22,
+                    t.red_fives.s,
+                ),
                 (
                     "tiles.red_sevens.m + rainbow_sevens.m",
+                    &[
+                        "tiles.red_sevens.m",
+                        "tiles.rainbow_sevens.m",
+                        "tiles.copies",
+                    ][..],
                     6,
                     t.red_sevens.m + t.rainbow_sevens.m,
                 ),
                 (
                     "tiles.red_sevens.p + rainbow_sevens.p",
+                    &[
+                        "tiles.red_sevens.p",
+                        "tiles.rainbow_sevens.p",
+                        "tiles.copies",
+                    ][..],
                     15,
                     t.red_sevens.p + t.rainbow_sevens.p,
                 ),
                 (
                     "tiles.red_sevens.s + rainbow_sevens.s",
+                    &[
+                        "tiles.red_sevens.s",
+                        "tiles.rainbow_sevens.s",
+                        "tiles.copies",
+                    ][..],
                     24,
                     t.red_sevens.s + t.rainbow_sevens.s,
                 ),
-                ("tiles.pocchi", 31, t.pocchi),
+                (
+                    "tiles.pocchi",
+                    &["tiles.pocchi", "tiles.copies"][..],
+                    31,
+                    t.pocchi,
+                ),
             ] {
                 if marked > k(kind) {
-                    errs.push(format!("{name} must be <= tiles.copies of that kind"));
+                    errs.push(keys, format!("{name} must be <= tiles.copies of that kind"));
                 }
             }
         }
         // 段 F1-2：形に使えない牌・国士無双だけの牌・7 の読み替え
         for x in &t.dead {
             if matches!(x, DeadTile::Fi | DeadTile::Ba) && t.manzu != Manzu::OnesSevensFiBa {
-                errs.push(format!(
-                    "tiles.dead {} needs tiles.manzu = ones_sevens_fi_ba",
-                    x.as_str()
-                ));
+                errs.push(
+                    &["tiles.dead", "tiles.manzu"],
+                    format!(
+                        "tiles.dead {} needs tiles.manzu = ones_sevens_fi_ba",
+                        x.as_str()
+                    ),
+                );
             }
         }
         for (name, dup) in [
@@ -1301,123 +1398,187 @@ impl Rules {
             ),
         ] {
             if dup {
-                errs.push(format!("{name} has a value twice"));
+                errs.push(&[name], format!("{name} has a value twice"));
             }
         }
         if t.kokushi_only
             .iter()
             .any(|x| t.dead.iter().any(|d| d.kind() == x.kind()))
         {
-            errs.push("tiles.dead and tiles.kokushi_only must not share a tile".into());
+            errs.push(
+                &["tiles.dead", "tiles.kokushi_only"],
+                "tiles.dead and tiles.kokushi_only must not share a tile".into(),
+            );
         }
         if self.draws.nagashi_mangan
             && self.draws.nagashi_value == NagashiValue::Mangan
             && self.points.scoring == Scoring::HanLinear
         {
             errs.push(
+                &[
+                    "draws.nagashi_mangan",
+                    "draws.nagashi_value",
+                    "points.scoring",
+                ],
                 "draws.nagashi_value mangan needs points.scoring fu_han (han_linear has no mangan)"
                     .into(),
             );
         }
         // 段 F1-3：アリスは、めくる位置の決まり（FEVER_RULES_PLAN §1.2）と点の式（FS §3）のあるルールだけ
         if self.alice.enabled && self.wall.layout != WallLayout::FixedRinshan {
-            errs.push("alice.enabled needs wall.layout fixed_rinshan".into());
+            errs.push(
+                &["alice.enabled", "wall.layout"],
+                "alice.enabled needs wall.layout fixed_rinshan".into(),
+            );
         }
         if self.alice.enabled && self.points.scoring != Scoring::HanLinear {
-            errs.push("alice.enabled needs points.scoring han_linear".into());
+            errs.push(
+                &["alice.enabled", "points.scoring"],
+                "alice.enabled needs points.scoring han_linear".into(),
+            );
         }
         // 段 F1-4：抜いた牌で発動するのは、抜きドラの牌（`kita.tiles`）を、山にある枚数までだけ
         let fv = &self.fever;
         if !fv.trigger_nuki.is_empty() {
             if self.kita.mode != KitaMode::Nukidora {
-                errs.push("fever.trigger_nuki needs kita.mode nukidora".into());
+                errs.push(
+                    &["fever.trigger_nuki", "kita.mode"],
+                    "fever.trigger_nuki needs kita.mode nukidora".into(),
+                );
             }
             let set = crate::wall::tile_multiset(t);
             for x in &fv.trigger_nuki {
                 if !self.kita.tiles.contains(x) {
-                    errs.push(format!(
-                        "fever.trigger_nuki {} must be in kita.tiles",
-                        x.as_str()
-                    ));
+                    errs.push(
+                        &["fever.trigger_nuki", "kita.tiles"],
+                        format!("fever.trigger_nuki {} must be in kita.tiles", x.as_str()),
+                    );
                 }
                 let want = fv.trigger_nuki.iter().filter(|y| *y == x).count();
                 if want > set.iter().filter(|u| u.kind() == x.kind()).count() {
-                    errs.push(format!(
-                        "fever.trigger_nuki has more {} than the tile set",
-                        x.as_str()
-                    ));
+                    errs.push(
+                        &["fever.trigger_nuki", "tiles.manzu", "tiles.copies"],
+                        format!(
+                            "fever.trigger_nuki has more {} than the tile set",
+                            x.as_str()
+                        ),
+                    );
                 }
             }
         }
         if !fv.enabled() && (fv.double_both || fv.double_two_sevens || fv.double_all_nuki) {
-            errs.push("fever.double_* needs fever.trigger_sevens or fever.trigger_nuki".into());
+            errs.push(
+                &[
+                    "fever.double_both",
+                    "fever.double_two_sevens",
+                    "fever.double_all_nuki",
+                    "fever.trigger_sevens",
+                    "fever.trigger_nuki",
+                ],
+                "fever.double_* needs fever.trigger_sevens or fever.trigger_nuki".into(),
+            );
         }
         if fv.double_both && (fv.trigger_sevens == 0 || fv.trigger_nuki.is_empty()) {
             errs.push(
+                &[
+                    "fever.double_both",
+                    "fever.trigger_sevens",
+                    "fever.trigger_nuki",
+                ],
                 "fever.double_both needs both fever.trigger_sevens and fever.trigger_nuki".into(),
             );
         }
         if fv.double_two_sevens && fv.trigger_sevens == 0 {
-            errs.push("fever.double_two_sevens needs fever.trigger_sevens".into());
+            errs.push(
+                &["fever.double_two_sevens", "fever.trigger_sevens"],
+                "fever.double_two_sevens needs fever.trigger_sevens".into(),
+            );
         }
         if fv.double_all_nuki && fv.trigger_nuki.is_empty() {
-            errs.push("fever.double_all_nuki needs fever.trigger_nuki".into());
+            errs.push(
+                &["fever.double_all_nuki", "fever.trigger_nuki"],
+                "fever.double_all_nuki needs fever.trigger_nuki".into(),
+            );
         }
         if fv.double_sangen_as_pocchi
             && !(fv.double_both || fv.double_two_sevens || fv.double_all_nuki)
         {
-            errs.push(
+            errs.push(&["fever.double_sangen_as_pocchi", "fever.double_both", "fever.double_two_sevens", "fever.double_all_nuki"], 
                 "fever.double_sangen_as_pocchi needs a double fever (fever.double_both, double_two_sevens or double_all_nuki)"
                     .into(),
             );
         }
         if self.pocchi.auto_tsumo_after_riichi && t.pocchi == 0 {
-            errs.push("pocchi.auto_tsumo_after_riichi needs tiles.pocchi".into());
+            errs.push(
+                &["pocchi.auto_tsumo_after_riichi", "tiles.pocchi"],
+                "pocchi.auto_tsumo_after_riichi needs tiles.pocchi".into(),
+            );
         }
         let ex = &self.yaku.extra_yakuman;
         if ex.iter().enumerate().any(|(i, x)| ex[..i].contains(x)) {
-            errs.push("yaku.extra_yakuman has a value twice".into());
+            errs.push(
+                &["yaku.extra_yakuman"],
+                "yaku.extra_yakuman has a value twice".into(),
+            );
         }
         if ex.contains(&ExtraYakuman::ChiitoiThreeQuads) && self.yaku.chiitoi_quads == 0 {
             errs.push(
+                &["yaku.extra_yakuman", "yaku.chiitoi_quads"],
                 "yaku.extra_yakuman chiitoi_three_quads needs yaku.chiitoi_quads >= 1".into(),
             );
         }
         if !t.seven_as_nine.is_empty() && t.manzu != Manzu::OnesSevensFiBa {
             errs.push(
+                &["tiles.seven_as_nine", "tiles.manzu"],
                 "tiles.seven_as_nine needs tiles.manzu = ones_sevens_fi_ba (no 8m, 9m)".into(),
             );
         }
         if n == 4 && self.kita.mode != KitaMode::None {
-            errs.push("kita.mode must be none for 4 players".into());
+            errs.push(
+                &["table.num_players", "kita.mode"],
+                "kita.mode must be none for 4 players".into(),
+            );
         }
         // 段 F1-1c：抜きドラの牌
         if self.kita.mode == KitaMode::Nukidora {
             if self.kita.tiles.is_empty() {
-                errs.push("kita.tiles must not be empty with kita.mode = nukidora".into());
+                errs.push(
+                    &["kita.mode", "kita.tiles"],
+                    "kita.tiles must not be empty with kita.mode = nukidora".into(),
+                );
             }
             for (i, x) in self.kita.tiles.iter().enumerate() {
                 if self.kita.tiles[..i].contains(x) {
-                    errs.push(format!("kita.tiles has {} twice", x.as_str()));
+                    errs.push(
+                        &["kita.tiles"],
+                        format!("kita.tiles has {} twice", x.as_str()),
+                    );
                 }
                 // フィ萬・バ萬は、その牌のある山だけ（ふつうの 3m・5m は抜きドラにできない）
                 let fi_ba = matches!(x, KitaTile::Fi | KitaTile::Ba);
                 if fi_ba && t.manzu != Manzu::OnesSevensFiBa {
-                    errs.push(format!(
-                        "kita.tiles {} needs tiles.manzu = ones_sevens_fi_ba",
-                        x.as_str()
-                    ));
+                    errs.push(
+                        &["kita.tiles", "tiles.manzu"],
+                        format!(
+                            "kita.tiles {} needs tiles.manzu = ones_sevens_fi_ba",
+                            x.as_str()
+                        ),
+                    );
                 }
             }
         }
         if usize::from(self.wall.dead_wall) < 2 * usize::from(self.wall.dora_indicator_slots) {
-            errs.push("wall.dead_wall must be >= 2 * wall.dora_indicator_slots".into());
+            errs.push(
+                &["wall.dead_wall", "wall.dora_indicator_slots"],
+                "wall.dead_wall must be >= 2 * wall.dora_indicator_slots".into(),
+            );
         }
         // 段 F1-1b：嶺上牌の別の列は `fixed_rinshan` のときだけ
         match self.wall.layout {
             WallLayout::DeadWallConstant => {
                 if self.wall.rinshan_tiles != 0 {
                     errs.push(
+                        &["wall.layout", "wall.rinshan_tiles"],
                         "wall.rinshan_tiles must be 0 unless wall.layout = fixed_rinshan".into(),
                     );
                 }
@@ -1425,35 +1586,43 @@ impl Rules {
             WallLayout::FixedRinshan => {
                 if self.wall.rinshan_tiles == 0 {
                     errs.push(
+                        &["wall.layout", "wall.rinshan_tiles"],
                         "wall.rinshan_tiles must be >= 1 with wall.layout = fixed_rinshan".into(),
                     );
                 }
                 if self.wall.rinshan_max > self.wall.rinshan_tiles {
-                    errs.push("wall.rinshan_max must be <= wall.rinshan_tiles with wall.layout = fixed_rinshan".into());
+                    errs.push(&["wall.layout", "wall.rinshan_max", "wall.rinshan_tiles"], "wall.rinshan_max must be <= wall.rinshan_tiles with wall.layout = fixed_rinshan".into());
                 }
             }
         }
         if self.calls.max_ron >= n {
-            errs.push("calls.max_ron must be < num_players".into());
+            errs.push(
+                &["calls.max_ron", "table.num_players"],
+                "calls.max_ron must be < num_players".into(),
+            );
         }
         if self.time.enabled
             && self.time.per_action == DeciSeconds(0)
             && self.time.reserve == DeciSeconds(0)
         {
-            errs.push("time.per_action or time.reserve must be > 0 with time.enabled".into());
+            errs.push(
+                &["time.enabled", "time.per_action", "time.reserve"],
+                "time.per_action or time.reserve must be > 0 with time.enabled".into(),
+            );
         }
         // 聴牌料は、聴牌者・ノーテン者が何人でも等分できること
         for k in 1..i32::from(n) {
             if self.points.noten_penalty_total % k != 0 {
-                errs.push(format!(
-                    "points.noten_penalty_total must be divisible by {k}"
-                ));
+                errs.push(
+                    &["points.noten_penalty_total", "table.num_players"],
+                    format!("points.noten_penalty_total must be divisible by {k}"),
+                );
             }
         }
         if errs.is_empty() {
             Ok(())
         } else {
-            Err(RulesError::Invalid(errs))
+            Err(RulesError::Invalid(errs.0))
         }
     }
 }
@@ -1470,7 +1639,65 @@ pub enum RulesError {
     Missing(Vec<String>),
     /// 定義にないキー
     Unknown(Vec<String>),
-    Invalid(Vec<String>),
+    /// 値どうしが合わない・範囲の外（`Rules::validate` と秒の確かめ）。言葉は [`Violation::message`]、関係の番号は [`Violation::id`]
+    Invalid(Vec<Violation>),
+}
+
+/// `Rules::validate` の誤りの 1 つ（GAME_RULES_EDIT §11 の 2、2026-12-28）：今までの言葉と、関係に出てくるキーの組。
+/// 対戦の直し方の表と、言葉ではなく番号で突き合わせるため
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Violation {
+    /// 関係に出てくるカタログのキー（`catalog::CATALOG` の `key`）。人数で決まる関係は `table.num_players` を含む
+    pub keys: Vec<&'static str>,
+    /// 今までの言葉（`RulesError` の表示はこれを `; ` でつないだもの。前と 1 文字も変わらない）
+    pub message: String,
+}
+
+impl Violation {
+    /// 関係の番号：キーを名前の順に並べて `+` でつないだもの（例 `table.num_players+points.tsumo_payment`）。
+    /// 同じキーの組の確かめ（3 人と 4 人の払いなど）は同じ番号
+    pub fn id(&self) -> String {
+        let mut k = self.keys.clone();
+        k.sort_unstable();
+        k.dedup();
+        k.join("+")
+    }
+
+    /// 範囲・秒の確かめ（`catalog::range_errors`・`seconds_errors`）の言葉は、どれもカタログのキーと ` = ` で始まる。その 1 つのキー
+    fn one_key(message: String) -> Self {
+        let keys = catalog::CATALOG
+            .iter()
+            .find(|it| {
+                message
+                    .strip_prefix(it.key)
+                    .is_some_and(|r| r.starts_with(" = "))
+            })
+            .map(|it| vec![it.key])
+            .unwrap_or_default();
+        Violation { keys, message }
+    }
+}
+
+impl fmt::Display for Violation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+/// validate の中で誤りを集める
+struct Errs(Vec<Violation>);
+
+impl Errs {
+    fn push(&mut self, keys: &[&'static str], message: String) {
+        self.0.push(Violation {
+            keys: keys.to_vec(),
+            message,
+        });
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
 }
 
 impl fmt::Display for RulesError {
@@ -1479,7 +1706,10 @@ impl fmt::Display for RulesError {
             RulesError::Parse(e) => write!(f, "rules parse error: {e}"),
             RulesError::Missing(k) => write!(f, "rules keys not set: {}", k.join(", ")),
             RulesError::Unknown(k) => write!(f, "unknown rules keys: {}", k.join(", ")),
-            RulesError::Invalid(e) => write!(f, "invalid rules: {}", e.join("; ")),
+            RulesError::Invalid(e) => {
+                let m: Vec<&str> = e.iter().map(|v| v.message.as_str()).collect();
+                write!(f, "invalid rules: {}", m.join("; "))
+            }
         }
     }
 }
@@ -1599,7 +1829,9 @@ pub fn rules_from_table(body: toml::Table) -> Result<Rules, RulesError> {
     // 0.1 秒の倍数でない値は `Rules` の型では持てないので、変える前の木で確かめる
     let errs = catalog::seconds_errors(&body);
     if !errs.is_empty() {
-        return Err(RulesError::Invalid(errs));
+        return Err(RulesError::Invalid(
+            errs.into_iter().map(Violation::one_key).collect(),
+        ));
     }
     let rules: Rules = toml::Value::Table(body)
         .try_into()
@@ -1697,6 +1929,9 @@ pub mod presets {
     pub const FEVER_SANMA: &str = include_str!("../../../rules/fever-sanma.toml");
     /// 天鳳四麻相当（段位戦 4 人打ち・東南戦。値はオーナーの答え〔2026-12-26、YONMA_PLAN §6.1〕で、仮の値はない）
     pub const TENHOU_YONMA: &str = include_str!("../../../rules/tenhou-yonma.toml");
+    /// 天鳳四麻の値の凍結（2026-12-28、GAME_RULES_EDIT §11 の 3）。対戦の詳細設定の `base` に使う版の名前。
+    /// `tenhou-yonma` を直しても、こちらは直さない（`tenhou-sanma-v1` と同じ扱い）
+    pub const TENHOU_YONMA_V1: &str = include_str!("../../../rules/tenhou-yonma-v1.toml");
     /// テスト専用の四麻（majiang-core との差分テストに合わせた値）
     pub const TEST_YONMA: &str = include_str!("../../../fixtures/rules/test-yonma.toml");
 
@@ -1733,6 +1968,7 @@ pub mod presets {
             "mjsoul-sanma-v1" => mjsoul_sanma_v1(),
             "fever-sanma" => fever_sanma(),
             "tenhou-yonma" => tenhou_yonma(),
+            "tenhou-yonma-v1" => tenhou_yonma_v1(),
             "test-yonma" => test_yonma(),
             _ => return None,
         })
@@ -1748,6 +1984,12 @@ pub mod presets {
         PresetFile::parse(TENHOU_YONMA)
             .and_then(|p| p.resolve(&[]))
             .expect("rules/tenhou-yonma.toml is complete")
+    }
+
+    pub fn tenhou_yonma_v1() -> Rules {
+        PresetFile::parse(TENHOU_YONMA_V1)
+            .and_then(|p| p.resolve(&[]))
+            .expect("rules/tenhou-yonma-v1.toml is complete")
     }
 
     pub fn test_yonma() -> Rules {
@@ -1779,6 +2021,7 @@ mod tests {
             MJSOUL_SANMA_V1,
             FEVER_SANMA,
             TENHOU_YONMA,
+            TENHOU_YONMA_V1,
             TEST_YONMA,
         ] {
             let p = PresetFile::parse(text).unwrap();
@@ -1809,6 +2052,27 @@ mod tests {
         assert_eq!(r.wall.rinshan_max, 8);
         assert_eq!(r.wall.reserve(), 4);
         assert_eq!(r.tiles.manzu, Manzu::TerminalsOnly);
+    }
+
+    /// 凍結の写し（GAME_RULES_EDIT §11 の 3）：値が全部 `tenhou-yonma` と同じで、違うのは `[meta]` の id・name だけ
+    /// （`tenhou-yonma` の値を直す時は、`tenhou-yonma-v1.toml` は直さずに、このテストを違うキーの一覧に書き替える）
+    #[test]
+    fn tenhou_yonma_v1_is_a_frozen_copy() {
+        let v1 = PresetFile::parse(TENHOU_YONMA_V1).unwrap();
+        let now = PresetFile::parse(TENHOU_YONMA).unwrap();
+        assert_eq!(v1.meta.id, "tenhou-yonma-v1");
+        assert!(v1.meta.provisional.is_empty());
+        // 書いた木が同じ（既定値で埋めた所もない）
+        assert_eq!(v1.body, now.body);
+        assert_eq!(v1.missing_keys(), Vec::<String>::new());
+        let r = tenhou_yonma_v1();
+        assert_eq!(r, tenhou_yonma());
+        assert_eq!(r, by_name("tenhou-yonma-v1").unwrap());
+        // 全部の項目の値が同じ（カタログのキーごと）
+        let (a, b) = (rules_to_table(&r), rules_to_table(&tenhou_yonma()));
+        for it in catalog::CATALOG {
+            assert_eq!(lookup(&a, it.key), lookup(&b, it.key), "{}", it.key);
+        }
     }
 
     #[test]
@@ -1894,6 +2158,104 @@ mod tests {
         }
     }
 
+    /// 関係の番号（GAME_RULES_EDIT §11 の 2）：言葉は前と同じ、どの誤りにもカタログのキーの組が付く
+    #[test]
+    fn violations_carry_catalog_keys_and_keep_the_words() {
+        let try_ = |base: &Rules, o: &str| {
+            let mut t = rules_to_table(base);
+            merge(&mut t, &o.parse().unwrap());
+            rules_from_table(t)
+        };
+        let invalid = |base: &Rules, o: &str| match try_(base, o) {
+            Err(RulesError::Invalid(e)) => e,
+            r => panic!("{o}: {r:?}"),
+        };
+        let sanma = tenhou_sanma();
+        let yonma = tenhou_yonma();
+        // 言葉（表示）は前と 1 文字も同じ
+        let e = invalid(&sanma, "[points]\numa = [10, 0]");
+        assert_eq!(
+            RulesError::Invalid(e.clone()).to_string(),
+            "invalid rules: points.uma must have 3 entries; points.uma must sum to 0"
+        );
+        assert_eq!(
+            e.iter().map(Violation::id).collect::<Vec<_>>(),
+            ["points.uma+table.num_players", "points.uma"]
+        );
+        // 3 人の standard と 4 人の standard 以外は、同じ関係の番号
+        let s3 = invalid(&sanma, "[points]\ntsumo_payment = 'standard'");
+        let s4 = invalid(&yonma, "[points]\ntsumo_payment = 'loss'");
+        assert_eq!(
+            s3[0].message,
+            "points.tsumo_payment = standard is only for 4 players"
+        );
+        assert_eq!(s3[0].id(), "points.tsumo_payment+table.num_players");
+        assert_eq!(s4[0].id(), s3[0].id());
+        // 範囲の外は、そのキー 1 つ
+        let r = invalid(&sanma, "[calls]\nmax_ron = 0");
+        assert!(
+            r.iter()
+                .any(|v| v.id() == "calls.max_ron" && v.message.contains("out of range")),
+            "{r:?}"
+        );
+        // いろいろな誤りで、どの誤りにもキーがあり、どのキーもカタログにある
+        let fixed = "[dora]\nkan_dora_on_kita = false\n[wall]\nlayout = 'fixed_rinshan'\nrinshan_max = 12\n";
+        let cases: Vec<(&Rules, String)> = [
+            (&sanma, "[points]\ntsumo_payment = 'standard'"),
+            (&yonma, "[points]\ntsumo_payment = 'split'"),
+            (&yonma, "[tiles]\nmanzu = 'terminals_only'"),
+            (&yonma, "[kita]\nmode = 'nukidora'"),
+            (&sanma, "[points]\nnoten_penalty_total = 1001"),
+            (&sanma, "[tiles]\nred_fives = { m = 1, p = 5, s = 1 }"),
+            (&sanma, "[tiles]\nred_sevens = { m = 0, p = 3, s = 0 }\nrainbow_sevens = { m = 0, p = 2, s = 0 }"),
+            (&sanma, "[tiles]\npocchi = 5"),
+            (&sanma, "[tiles]\ndead = ['Fm']"),
+            (&sanma, "[alice]\nenabled = true"),
+            (&sanma, "[fever]\ndouble_both = true"),
+            (&sanma, "[pocchi]\nauto_tsumo_after_riichi = true"),
+            (&sanma, "[kita]\ntiles = ['N', 'N']"),
+            (&sanma, "[kita]\ntiles = []"),
+            (&sanma, "[wall]\ndead_wall = 9"),
+            (&sanma, "[wall]\nrinshan_tiles = 12"),
+            (&sanma, "[calls]\nmax_ron = 3"),
+            (&sanma, "[time]\nenabled = true"),
+            (&sanma, "[time]\nper_action = 3.05"),
+        ]
+        .into_iter()
+        .map(|(b, o)| (b, o.to_string()))
+        .chain([(&sanma, format!("{fixed}rinshan_tiles = 8"))])
+        .collect();
+        for (base, o) in &cases {
+            let e = invalid(base, o);
+            assert!(!e.is_empty(), "{o}");
+            for v in &e {
+                assert!(!v.keys.is_empty(), "{o}: {v:?}");
+                for k in &v.keys {
+                    assert!(catalog::item(k).is_some(), "{o}: {k} はカタログにない");
+                }
+            }
+        }
+        // 種類ごとの枚数の上書き（TOML の木では書けないので `Rules` で）
+        let mut c = sanma.clone();
+        c.tiles.copies.insert("1p".into(), 3);
+        c.tiles.copies.insert("xx".into(), 5);
+        let Err(RulesError::Invalid(e)) = c.validate() else {
+            panic!("copies")
+        };
+        assert!(e.len() >= 3, "{e:?}");
+        assert!(e.iter().all(|v| v.id() == "tiles.copies"), "{e:?}");
+        // 人数の関係（R3・R4・R15）は table.num_players を含む
+        for (o, id) in [
+            (
+                "[tiles]\nmanzu = 'terminals_only'",
+                "table.num_players+tiles.manzu",
+            ),
+            ("[kita]\nmode = 'nukidora'", "kita.mode+table.num_players"),
+        ] {
+            assert!(invalid(&yonma, o).iter().any(|v| v.id() == id), "{o}");
+        }
+    }
+
     fn with_time(o: &str) -> Result<Rules, RulesError> {
         let over: toml::Table = format!("[time]\n{o}").parse().unwrap();
         PresetFile::parse(TENHOU_SANMA).unwrap().resolve(&[&over])
@@ -1947,7 +2309,9 @@ mod tests {
             ("enabled = true", "time.per_action"),
         ] {
             match with_time(o).unwrap_err() {
-                RulesError::Invalid(e) => assert!(e.join(";").contains(key), "{o}: {e:?}"),
+                RulesError::Invalid(e) => {
+                    assert!(e.iter().any(|v| v.keys.contains(&key)), "{o}: {e:?}")
+                }
                 e => panic!("{o}: {e:?}"),
             }
         }
