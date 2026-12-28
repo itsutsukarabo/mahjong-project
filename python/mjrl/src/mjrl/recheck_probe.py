@@ -88,10 +88,26 @@ def probs(model, b: dict, dev: torch.device, chunk: int = 1024) -> np.ndarray:
     return np.concatenate(out) if out else np.zeros((0, 0))
 
 
+GROUPS = ("any", "empty_wait", "dama_yaku")
+
+
+def group_ok(group: str, an_row: np.ndarray, k: int) -> bool:
+    """RECHECK_CORRECT_PLAN §8.11 の組の条件（k は立直で切る牌の種類、an_row は debug_analysis の行）。
+    empty_wait：k を切った後の待ちの見えない枚数が 0（聴牌で、和了牌が 1 枚も残っていない）。dama_yaku：立直しなくてもロンで役が付く待ちの見えない枚数が 1 以上"""
+    if group == "empty_wait":
+        return float(an_row[k * W]) == 0.0
+    if group == "dama_yaku":
+        return float(an_row[k * W + 2]) >= 1.0
+    return True
+
+
 def collect_branch(model, cfg, games: int, seed: int, acts, layout, n_states: int, reps: int, dev: torch.device, max_tables: int, log=print,
-                   infer_chunk: int = 1024) -> tuple[list[dict], dict]:
+                   infer_chunk: int = 1024, group: str = "any") -> tuple[list[dict], dict]:
     """自己対戦で局面を取り、その場で VecEnv.branch（R と D1、reps 回）を作って局の終わりまで打つ。戻り値は（局面、(局面, "R"|"D1", 回) → 結果）。
-    infer_chunk：1 回の推論を分ける行の数（RECHECK_CORRECT_PLAN §8.8、オーナー 2026-12-28。分け方で結果は変わらない。test_probe_infer_chunk）"""
+    infer_chunk：1 回の推論を分ける行の数（RECHECK_CORRECT_PLAN §8.8、オーナー 2026-12-28。分け方で結果は変わらない。test_probe_infer_chunk）
+    group：局面の組（§8.11、オーナー 2026-12-28）。any は前の取り方のまま。ほかは、立直の候補のうち group_ok を満たし、その牌のダマの打牌も合法な
+    ものが 1 つ以上ある判断だけを取り（合わない判断では、その対局と席をまだ取っていないものとして進む）、その中で確率が一番大きい立直を R にする"""
+    assert group in GROUPS, group
     off = {nm: o for nm, o, _ in layout}
     to = off["table"]
     sched = [(i, mj_py.game_seed(seed, i), [False] * 3) for i in range(games)]
@@ -127,11 +143,15 @@ def collect_branch(model, cfg, games: int, seed: int, acts, layout, n_states: in
             reach = b["mask"][i] & acts.is_reach
             if not reach.any() or (g, s) in taken or len(states) >= n_states:
                 continue
+            ra = np.nonzero(reach)[0]
+            if group != "any":
+                ra = np.array([r for r in ra if b["mask"][i][int(acts.dahai_of_reach[r])] and group_ok(group, an[i], int(acts.tile_kind[r]))], np.int64)
+                if len(ra) == 0:
+                    continue
             taken.add((g, s))
             if active >= max_tables:
                 skipped_load += 1
                 continue
-            ra = np.nonzero(reach)[0]
             r_act = int(ra[np.argmax(p[i][ra])])
             d_act = int(acts.dahai_of_reach[r_act])
             if not b["mask"][i][d_act]:
@@ -147,6 +167,7 @@ def collect_branch(model, cfg, games: int, seed: int, acts, layout, n_states: in
                 "wait": float(an[i, k * W]), "dama_yaku": bool(an[i, k * W + 2] > 0), "dama_rem": float(an[i, k * W + 2]),
                 "dama_points": float(an[i, k * W + 3]), "riichi_points": float(an[i, k * W + 4]),
                 "turn": int(an[i, 213]), "oya": oya, "dama_one_han": float(an[i, 218 + k]), "fever_ready": bool(an[i, 252 + k] > 0),
+                **({"group": group, "wait_remaining": float(an[i, k * W]), "fever_reach": int(an[i, 252 + k])} if group != "any" else {}),
                 "p_riichi": float(p[i][r_act]), "p_dama": float(p[i][d_act]),
                 "logp_riichi": float(np.log(max(p[i][r_act], 1e-30))), "logp_dama": float(np.log(max(p[i][d_act], 1e-30))),
                 "inputs": {kk2: np.array(b[kk2][i]) for kk2 in TENSOR_KEYS if kk2 in b},
@@ -187,7 +208,8 @@ def marks(states: list[dict], results: dict, reps: int) -> list[dict]:
                     "mean_s": float((d1 - r)[0::2].mean()), "mean_e": float((d1 - r)[1::2].mean()),
                     "wait": wait_bucket(st["wait"]), "fever": "fever_ready" if st["fever_ready"] else "no_fever",
                     "dama_han": rb.dama_han(st), "logp_riichi": st["logp_riichi"], "logp_dama": st["logp_dama"],
-                    "mark_fever_score": mark_of(fd - fr)[0], "r": r.round(6).tolist(), "d1": d1.round(6).tolist()})
+                    "mark_fever_score": mark_of(fd - fr)[0], "r": r.round(6).tolist(), "d1": d1.round(6).tolist(),
+                    **({"fever_reach": st["fever_reach"], "wait_remaining": st["wait_remaining"]} if "fever_reach" in st else {})})
     return out
 
 
@@ -202,6 +224,10 @@ def count_table(ms: list[dict]) -> dict:
     for g in ("wait", "fever", "dama_han"):
         for v in sorted({x[g] for x in ms}):
             tab[f"{g}={v}"] = cnt([x for x in ms if x[g] == v])
+    if ms and "fever_reach" in ms[0]:
+        # §8.11 の組：その立直でフィーバーが発動するか（0 なし・1 フィーバー・2 ダブル）
+        for v in sorted({x["fever_reach"] for x in ms}):
+            tab[f"fever_reach={v}"] = cnt([x for x in ms if x["fever_reach"] == v])
     for f in sorted({x["fever"] for x in ms}):
         for w in sorted({x["wait"] for x in ms}):
             sub = [x for x in ms if x["fever"] == f and x["wait"] == w]
@@ -246,6 +272,32 @@ def judge(ms: list[dict]) -> dict:
             "k_s": K_S, "min_n": MIN_N, "p0_null": P0_NULL, "alpha": ALPHA}
 
 
+def diff_summary(ms: list[dict], k: float = K_S) -> dict:
+    """§8.11 の出す数：局面ごとの差（ダマ − 立直、全部の回の平均）の局面にわたる平均と 95% の区間（正規の近似）、局面ごとのばらつき σ（回の対の差の
+    標準偏差）、印の数（物差しの報酬と fever_score）、1 局面の S の t が k を越えるのに要る回の数の見込み（S の回 (k σ ／ |差|)² の 2 倍 ＝ S ＋ E。計算だけ）"""
+    d = np.array([np.array(m["d1"]) - np.array(m["r"]) for m in ms])
+    per = d.mean(1)
+    sig = d.std(1, ddof=1)
+    n = len(per)
+    mu, se = float(per.mean()), float(per.std(ddof=1) / math.sqrt(n)) if n > 1 else float("nan")
+    sig_med = float(np.median(sig))
+
+    def need(m: float, sd: float) -> float | None:
+        return None if m == 0 else float(2 * math.ceil((k * sd / abs(m)) ** 2))
+
+    with np.errstate(divide="ignore", invalid="ignore"):
+        per_need = np.where(per != 0, 2 * np.ceil((k * sig / np.abs(per)) ** 2), np.inf)
+    marks_r = {c: sum(m["mark"] == c for m in ms) for c in "DRNX"}
+    marks_f = {c: sum(m["mark_fever_score"] == c for m in ms) for c in "DRNX"}
+    return {"n": n, "reps": int(d.shape[1]), "mean_dama_minus_riichi": mu, "ci95": [mu - 1.96 * se, mu + 1.96 * se], "se": se,
+            "sd_between_states": float(per.std(ddof=1)) if n > 1 else None,
+            "sigma_per_state": {"median": sig_med, "mean": float(sig.mean()), "q10": float(np.quantile(sig, 0.1)), "q90": float(np.quantile(sig, 0.9))},
+            "marks_reward": marks_r, "marks_fever_score": marks_f,
+            "reps_needed": {"from_group_mean_and_median_sigma": need(mu, sig_med), "per_state_median": float(np.median(per_need)),
+                            "per_state_frac_finite": float(np.isfinite(per_need).mean()), "k_s": k,
+                            "note": "S の回 (k σ ／ |差|)² の 2 倍（S ＋ E）。計算だけで、回し直さない"}}
+
+
 def save_inputs(states: list[dict], path: Path) -> None:
     """方策の入力（TENSOR_KEYS の名前のまま）と、局面の印（meta_ の名前）"""
     keys = sorted(states[0]["inputs"])
@@ -269,6 +321,7 @@ def main() -> None:
     ap.add_argument("--device", default="cuda")
     ap.add_argument("--infer-chunk", type=int, default=1024, help="1 回の推論を分ける行の数（§8.8。結果は変わらず、GPU の最大だけが下がる）")
     ap.add_argument("--out", required=True)
+    ap.add_argument("--group", choices=GROUPS, default="any", help="局面の組（RECHECK_CORRECT_PLAN §8.11）。any は前の取り方")
     a = ap.parse_args()
     if a.reps % 2 or a.reps < 4:
         raise SystemExit("--reps must be even and >= 4")
@@ -296,7 +349,7 @@ def main() -> None:
     def log(s):
         print(f"{a.name}: {s}", flush=True)
 
-    states, br = collect_branch(model, cfg, a.games, a.seed, acts, probe.policy_layout, a.states, a.reps, dev, a.max_tables, log, a.infer_chunk)
+    states, br = collect_branch(model, cfg, a.games, a.seed, acts, probe.policy_layout, a.states, a.reps, dev, a.max_tables, log, a.infer_chunk, a.group)
     t1 = time.time()
     if len(states) < a.states:
         raise SystemExit(f"collected only {len(states)} states < {a.states} (skipped for load {br['skipped_load']}, games finished {br['games_finished']} of {a.games})")
@@ -310,7 +363,8 @@ def main() -> None:
            "judge": judge(ms), "judge_fever_score": judge([m | {"mark": m["mark_fever_score"]} for m in ms]),
            # 6b の線 A の偶然の線（符号の入れ替え。§8.1）
            "perm_null": perm_null(np.array([np.array(m["d1"]) - np.array(m["r"]) for m in ms])),
-           "table": count_table(ms)}
+           "table": count_table(ms),
+           **({"group": a.group, "summary": diff_summary(ms)} if a.group != "any" else {})}
     (out / f"{a.name}.json").write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
     with open(out / f"{a.name}_states.jsonl", "w", encoding="utf-8") as f:
         for st, m in zip(states, ms):
