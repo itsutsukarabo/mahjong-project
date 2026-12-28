@@ -73,3 +73,93 @@ def test_stop_needs_a_matching_record(tmp_path):
     finally:
         if lh.same_process(rec):
             lh.stop("s", pids)
+
+
+# 木のたどり方（2026-12-28 19:13 の件：根が終わった後、その PID が古いプロセスの親の番号と重なり、親の番号でたどって系のプロセスを Idle にした）
+
+def _fake(created_map):
+    return lambda pid: created_map.get(pid)
+
+
+def test_tree_skips_children_older_than_the_parent():
+    rec = {"pid": 100, "created": 1000.0, "at": "t"}
+    procs = [(100, 4, "python.exe"), (101, 100, "python.exe"), (102, 101, "conhost.exe"), (200, 100, "csrss.exe"), (201, 200, "svchost.exe")]
+    t, why = lh.tree(rec, procs, _fake({100: 1000.0, 101: 1001.0, 102: 1002.0, 200: 500.0, 201: 501.0}))
+    assert why == "ok" and [x[0] for x in t] == [100, 101, 102]
+    calls = []
+    ok, _ = lh.set_priority(rec, "idle", procs=procs, created=_fake({100: 1000.0, 101: 1001.0, 102: 1002.0, 200: 500.0, 201: 501.0}),
+                            setter=lambda pid, c: calls.append(pid) or True)
+    assert ok and calls == [100, 101, 102]
+
+
+@pytest.mark.parametrize("now", [None, 2000.0])
+def test_nothing_changes_when_the_root_is_gone_or_reused(now):
+    """根が終わった（None）・同じ PID の別のプロセス（作られた時刻が違う）なら、何も変えない。古い子（csrss）もたどらない"""
+    rec = {"pid": 100, "created": 1000.0, "at": "t"}
+    procs = [(100, 4, "searchhost.exe"), (200, 100, "csrss.exe")] if now else [(200, 100, "csrss.exe")]
+    calls = []
+    ok, msg = lh.set_priority(rec, "idle", procs=procs, created=_fake({100: now, 200: 500.0}), setter=lambda pid, c: calls.append(pid) or True)
+    assert not ok and calls == [] and "変えていない" in msg
+
+
+def test_nothing_changes_when_a_foreign_name_is_in_the_tree():
+    rec = {"pid": 100, "created": 1000.0, "at": "t"}
+    procs = [(100, 4, "python.exe"), (101, 100, "searchhost.exe")]
+    calls = []
+    ok, msg = lh.set_priority(rec, "idle", procs=procs, created=_fake({100: 1000.0, 101: 1001.0}), setter=lambda pid, c: calls.append(pid) or True)
+    assert not ok and calls == [] and "searchhost.exe" in msg
+    ok, _ = lh.set_priority(rec, "idle", allow=lh.ALLOWED_NAMES | {"searchhost.exe"}, procs=procs, created=_fake({100: 1000.0, 101: 1001.0}),
+                            setter=lambda pid, c: calls.append(pid) or True)
+    assert ok and calls == [100, 101]
+
+
+def _prio(pid):
+    import ctypes
+
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.OpenProcess.restype = ctypes.c_void_p
+    k.GetPriorityClass.argtypes = [ctypes.c_void_p]
+    k.CloseHandle.argtypes = [ctypes.c_void_p]
+    h = k.OpenProcess(0x1000, False, pid)
+    try:
+        return k.GetPriorityClass(h)
+    finally:
+        k.CloseHandle(h)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows のプロセス")
+def test_a_reused_pid_of_another_live_process_is_not_touched(tmp_path):
+    """根が終わった後、記録の PID に同じ番号の別のプロセスがいる形をわざと作る（終わった根の記録に、生きている別のプロセスの PID を入れる）。
+    優先度も変えず、止めもしない。照合が通る本物の木は、根も子も変わる"""
+    import subprocess
+
+    pids = tmp_path / "pids.jsonl"
+    gone = lh.launch("gone", [sys.executable, "-c", "pass"], tmp_path / "g", pids, cwd=tmp_path, cpu=True)
+    end = time.time() + 30
+    while time.time() < end and lh.same_process(gone):
+        time.sleep(0.1)
+    assert not lh.same_process(gone)
+    other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        before = _prio(other.pid)
+        fake = {**gone, "name": "reused", "pid": other.pid}  # 作られた時刻は終わった根のまま
+        pids.write_text(pids.read_text(encoding="utf-8") + json.dumps(fake) + "\n", encoding="utf-8")
+        ok, msg = lh.set_priority(lh.latest("reused", pids), "idle")
+        assert not ok and "変えていない" in msg and _prio(other.pid) == before
+        assert not lh.stop("reused", pids)[0] and other.poll() is None
+    finally:
+        other.kill()
+    child = "import subprocess, sys; p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); print(p.pid, flush=True); p.wait()"
+    rec = lh.launch("live", [sys.executable, "-c", child], tmp_path / "l", pids, cwd=tmp_path, cpu=True)
+    try:
+        out = tmp_path / "l.out.log"
+        end = time.time() + 60
+        while time.time() < end and not out.read_text().strip():
+            time.sleep(0.1)
+        kid = int(out.read_text())
+        ok, msg = lh.set_priority(lh.latest("live", pids), "idle")
+        assert ok, msg
+        assert _prio(rec["pid"]) == 0x40 and _prio(kid) == 0x40
+    finally:
+        assert lh.stop("live", pids)[0]
+        assert lh.created_at(kid) is None
