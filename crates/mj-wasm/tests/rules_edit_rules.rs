@@ -425,6 +425,20 @@ fn the_view_lists_every_shown_item_with_its_state() {
     let k = |key: &str| *ky.iter().find(|i| i["key"] == key).unwrap();
     assert_eq!(k("kita.mandatory")["inactive"], "北抜きなしでは使いません");
     assert_eq!(k("kita.mode")["state"], "fixed");
+    // 萬子の混一色は三麻だけ：四麻の窓に出さず、変えるのも断る（オーナー 2026-12-28）
+    assert_eq!(ky.len(), 125);
+    assert!(ky.iter().all(|i| i["key"] != "yaku.extra_yakuman"));
+    assert_eq!(
+        item("yaku.extra_yakuman")["kind"]["values"][0]["value"],
+        "manzu_honitsu"
+    );
+    let mut e = Edits::new();
+    e.insert(
+        "yaku.extra_yakuman".into(),
+        toml::Value::Array(vec!["manzu_honitsu".into()]),
+    );
+    assert!(t.rules_full("tenhou-yonma", &e).is_err());
+    assert!(t.rules_full("tenhou-sanma", &e).is_ok());
     assert!(t.view("fever-sanma", &Edits::new()).is_err());
 }
 

@@ -29,7 +29,7 @@ fn the_table_matches_the_catalog() {
 }
 
 #[test]
-fn the_tenhou_split_is_49_hidden_3_fixed_124_editable() {
+fn the_tenhou_split_is_49_hidden_3_fixed_124_editable_and_yonma_hides_one_more() {
     let t = Table::repo();
     assert_eq!(t.hidden.len(), 49);
     let count = |base: &str, s: Shown| {
@@ -50,8 +50,18 @@ fn the_tenhou_split_is_49_hidden_3_fixed_124_editable() {
     assert_eq!(count("tenhou-sanma", Shown::Fixed), 3);
     assert_eq!(count("tenhou-sanma", Shown::Editable), 124);
     // 四麻は払い・北抜きも固定（validate の 4 人の関係）
+    // 萬子の混一色の役満（yaku.extra_yakuman）も出さない（三麻だけの決まり。オーナー 2026-12-28）
+    assert_eq!(count("tenhou-yonma", Shown::Hidden), 50);
     assert_eq!(count("tenhou-yonma", Shown::Fixed), 5);
-    assert_eq!(count("tenhou-yonma", Shown::Editable), 122);
+    assert_eq!(count("tenhou-yonma", Shown::Editable), 121);
+    assert_eq!(
+        t.shown("tenhou-yonma", "yaku.extra_yakuman"),
+        Some(Shown::Hidden)
+    );
+    assert_eq!(
+        t.shown("tenhou-sanma", "yaku.extra_yakuman"),
+        Some(Shown::Editable)
+    );
     // フィーバー三麻は入口を出さない（PLAN §2.1）
     assert!(!t.base["fever-sanma"].edit);
     assert_eq!(count("fever-sanma", Shown::Hidden), CATALOG.len());
@@ -209,6 +219,24 @@ fn values_and_fixed_must_name_shown_items_and_real_values() {
         has(
             &p,
             "base.tenhou-sanma.fixed fever.trigger_nuki is not a shown item"
+        ),
+        "{p:?}"
+    );
+    // 基本の hidden：出す項目でないキー・fixed と重なるキー
+    let yonma_hidden = "hidden = [\"yaku.extra_yakuman\"]";
+    let p = problems_of(&edited(yonma_hidden, "hidden = [\"fever.trigger_nuki\"]"));
+    assert!(
+        has(
+            &p,
+            "base.tenhou-yonma.hidden fever.trigger_nuki is not a shown item"
+        ),
+        "{p:?}"
+    );
+    let p = problems_of(&edited(yonma_hidden, "hidden = [\"kita.mode\"]"));
+    assert!(
+        has(
+            &p,
+            "base.tenhou-yonma.hidden kita.mode is also in fixed or values"
         ),
         "{p:?}"
     );

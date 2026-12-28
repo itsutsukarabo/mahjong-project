@@ -59,6 +59,9 @@ pub struct Base {
     pub edit: bool,
     /// 見せるが押せない項目
     pub fixed: Vec<String>,
+    /// この基本では出さない項目（プリセットの値のまま。書かなければ空）
+    #[serde(default)]
+    pub hidden: Vec<String>,
     /// 列挙・集合の値のうち、出す値だけ（書かない項目は全部の値）
     pub values: BTreeMap<String, Vec<String>>,
 }
@@ -107,7 +110,7 @@ impl Table {
     /// 基本 `base` での、カタログのキーか `combo.*` の状態
     pub fn shown(&self, base: &str, key: &str) -> Option<Shown> {
         let b = self.base.get(base)?;
-        if !b.edit || self.hidden.iter().any(|k| k == key) {
+        if !b.edit || self.hidden.iter().chain(&b.hidden).any(|k| k == key) {
             return Some(Shown::Hidden);
         }
         if !self.items().any(|k| k == key) {
@@ -200,9 +203,19 @@ impl Table {
                 p.push(format!("[combo.{name}] on and off are the same"));
             }
         }
-        // 3：fixed・values のキーは出す項目、values は列挙・集合の値
+        // 3：fixed・hidden・values のキーは出す項目、values は列挙・集合の値。基本の hidden は fixed・values と重ならない
         let shown: BTreeSet<&str> = self.items().collect();
         for (bname, b) in &self.base {
+            for k in &b.hidden {
+                if !shown.contains(k.as_str()) {
+                    p.push(format!("base.{bname}.hidden {k} is not a shown item"));
+                }
+                if b.fixed.contains(k) || b.values.contains_key(k) {
+                    p.push(format!(
+                        "base.{bname}.hidden {k} is also in fixed or values"
+                    ));
+                }
+            }
             for k in &b.fixed {
                 if !shown.contains(k.as_str()) {
                     p.push(format!("base.{bname}.fixed {k} is not a shown item"));
@@ -800,6 +813,7 @@ impl Table {
                 let items: Vec<serde_json::Value> = g
                     .items
                     .iter()
+                    .filter(|key| self.shown(base, key) != Some(Shown::Hidden))
                     .map(|key| {
                         let state = match self.shown(base, key) {
                             Some(Shown::Fixed) => "fixed",

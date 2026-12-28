@@ -7,7 +7,8 @@
 #   部品の型（トグル・選ぶ・数など）はカタログの Kind から決めるので、ここには書かない
 # - "combo.<名前>"：1 つの項目で 2 つ以上のキーを動かす（§1.5、Q4、PLAN §2.6）。中身は [combo.<名前>]
 # - hidden：どの基本でも出さない項目（プリセットの値のまま）。カタログのキーはどれも、items・hidden・combo のどれか 1 か所にだけ出る
-# - [base.<名前>]：基本（start.config.rules の名前）ごとの決まり。preset は値の元（凍結の版の meta.id）
+# - [base.<名前>]：基本（start.config.rules の名前）ごとの決まり。preset は値の元（凍結の版の meta.id）。
+#   fixed は見せるが押せない、hidden はこの基本では出さない（書かなければ空）、values は列挙・集合の出す値
 # テスト：crates/mj-wasm/tests/rules_edit_table.rs（カタログとずれたら落ちる）
 version = 1
 
@@ -276,7 +277,9 @@ preset = "tenhou-yonma"
 edit = true
 # 4 人では払いは standard・萬子は全部・北抜きなし（validate：rules.rs 1169〜1175・1391 行）
 fixed = ["table.num_players", "tiles.manzu", "table.tobi_single_kyoku", "points.tsumo_payment", "kita.mode"]
-values = { "kita.tiles" = ["N"], "yaku.extra_yakuman" = ["manzu_honitsu"] }
+values = { "kita.tiles" = ["N"] }
+# この基本では出さない。萬子の混一色の役満は三麻の決まり（四麻ではふつうの混一色。オーナー 2026-12-28）
+hidden = ["yaku.extra_yakuman"]
 
 [base.fever-sanma]
 title = "フィーバー三麻"
