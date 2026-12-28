@@ -16,6 +16,10 @@ uv run python -m mjrl.watchdog --config python/mjrl/configs/s1a.toml --run-dir r
   学習と評価を起動する（評価のプロセスは config.json を読むので、学習だけに渡すと評価に届かなかった）。変わった値は watchdog.jsonl の
   `config_set` に、前の config.json は config.json.before_set_<日時> に残す。`stop_at_update` だけは今までどおり学習の `_extend` が書く
   （学習率の下げ方の確かめをそこでするため）
+- 2026-12-28（オーナー、6b の 2 本の run で memwatch を起動し忘れた）：集めの GPU の最大（stats の gpu.torch_max_allocated_collect_mb）が
+  枠（config.json の gpu.memory_fraction × GPU の全部 vram_total_mb_max）の `--collect-mem-line`（既定 0.90）を越えたら STOP を書く
+  （書き出し "watchdog_mem_stopwatch: "、stop_reason_of は stop_rule）。更新ごとの行は runs/<name>/memwatch.jsonl。前の runs/fever1_memwatch.py・
+  fever2_memwatch.py と同じ線（0.45 × 16,303 の 90% ＝ 6,603 MiB）で、run ごとに手で起動しなくてよい。PC の空きは前から `--min-free-gb`
 - 止め方：runs/<name>/STOP を置く（学習がチェックポイントを書いて終わり、評価の残りを済ませてから終わる）
 """
 
@@ -216,6 +220,34 @@ def set_config_json(run: Path, sets: list[str], log: "Log") -> dict:
     return changed
 
 
+def mem_check(run: Path, line: float, told: set) -> tuple[list[dict], dict | None]:
+    """集めの GPU の最大の見張り：まだ見ていない更新の行（memwatch.jsonl に書く）と、線を越えた最初の行（なければ None）"""
+    cp, sp = run / "config.json", run / "stats.jsonl"
+    if line <= 0 or not cp.exists() or not sp.exists():
+        return [], None
+    frac = float((json.loads(cp.read_text(encoding="utf-8")).get("gpu") or {}).get("memory_fraction") or 0.0)
+    if frac <= 0:
+        return [], None
+    rows, hit = [], None
+    for ln in sp.read_text(encoding="utf-8").splitlines():
+        try:
+            r = json.loads(ln)
+        except ValueError:
+            continue
+        g = r.get("gpu") or {}
+        total = float(g.get("vram_total_mb_max") or 0.0)
+        if "update" not in r or "torch_max_allocated_collect_mb" not in g or total <= 0 or r["update"] in told:
+            continue
+        told.add(r["update"])
+        lim, mb = frac * total, float(g["torch_max_allocated_collect_mb"])
+        d = {"update": int(r["update"]), "collect_max_mib": round(mb, 1), "limit_mib": round(lim, 1), "line_mib": round(line * lim, 1),
+             "frac_of_limit": round(mb / lim, 4)}
+        rows.append(d)
+        if mb > line * lim and hit is None:
+            hit = {"rule": "collect_mem_line", "line": line, **d}
+    return rows, hit
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", required=True)
@@ -235,6 +267,8 @@ def main() -> None:
     ap.add_argument("--min-free-gb", type=float, default=8.0)
     # 2026-12-19（D-138 の調べ、オーナー）：GPU のプロセスごとの記録の間隔（秒）。1 回に 3 秒ほど（PowerShell の性能カウンタ）
     ap.add_argument("--gpu-log-s", type=float, default=60.0)
+    # 2026-12-28（オーナー）：集めの GPU の最大が枠のこの割合を越えたら STOP（memwatch。0 なら見ない）
+    ap.add_argument("--collect-mem-line", type=float, default=0.90)
     a = ap.parse_args()
     run = Path(a.run_dir)
     run.mkdir(parents=True, exist_ok=True)
@@ -263,6 +297,11 @@ def main() -> None:
     last_lines, last_progress = stats_lines(run), time.time()
     gpu_log = Log(run / "gpu_procs.jsonl")
     last_gpu = 0.0
+    mem_told: set = set()
+    mem_lines = -1
+    mem_log = Log(run / "memwatch.jsonl")
+    if a.collect_mem_line > 0:
+        mem_log.write({"event": "start", "line": a.collect_mem_line})
     train_done = False
     status = "done"
     try:
@@ -277,6 +316,18 @@ def main() -> None:
                 with open(gpu_log.path, "a", encoding="utf-8") as f:
                     f.write(json.dumps({"time": now, "at": time.strftime("%Y-%m-%d %H:%M:%S"), "stats_lines": stats_lines(run),
                                         **gpu_snapshot(own)}, ensure_ascii=False) + "\n")
+            # ---- 集めの GPU の最大の見張り（memwatch）
+            if not train_done and a.collect_mem_line > 0 and stats_lines(run) != mem_lines:
+                mem_lines = stats_lines(run)
+                rows, hit = mem_check(run, a.collect_mem_line, mem_told)
+                for d in rows:
+                    mem_log.write({"event": "row", **d})
+                if hit is not None:
+                    mem_log.write({"event": "stop", "hit": hit})
+                    if not (run / "STOP").exists():
+                        (run / "STOP").write_text("watchdog_mem_stopwatch: " + json.dumps([hit], ensure_ascii=False) + "\n", encoding="utf-8")
+                    log.write({"event": "stop_training", "reason": "collect_mem_line", "hit": hit, "stats_lines": mem_lines})
+                    a.collect_mem_line = 0.0
             # ---- 学習
             if not train_done and train.poll() is None:
                 free = free_gb()

@@ -38,6 +38,7 @@ import mj_py
 import numpy as np
 import torch
 
+from . import cpu_threads
 from .config import from_dict
 from .diagnose import load_any
 from .measure import W, Acts, wait_bucket
@@ -79,7 +80,7 @@ def policy_probs(model, b: dict, rows: np.ndarray) -> np.ndarray:
 
 def make_env(cfg, sched, debug: bool = False, reshuffles=None, logs: bool = False):
     e = cfg.env
-    return mj_py.VecEnv(rules=e.rules, num_tables=min(256, len(sched)), seed=cfg.env.seed, threads=THREADS, reward=e.reward,
+    return mj_py.VecEnv(rules=e.rules, num_tables=min(256, len(sched)), seed=cfg.env.seed, threads=THREADS or cpu_threads.env_threads(), reward=e.reward,
                         max_events=e.max_events, overrides=e.overrides(), schedule=sched, debug_obs=debug,
                         reshuffles=reshuffles, record_logs=logs, **x_env_kw(cfg))
 
@@ -341,10 +342,11 @@ def main() -> None:
     ap.add_argument("--variants", default="R,D1,D2", help="R,D1,D2 に参考の D2bot を足せる")
     ap.add_argument("--opponents", default="model", choices=["model", "rulebot"], help="相手の2席（作業 10、D-092）")
     ap.add_argument("--reshuffle", action="store_true", help="繰り返しのたびに見ていない山の牌を混ぜ直す（D-093）")
-    ap.add_argument("--threads", type=int, default=0)
+    ap.add_argument("--threads", type=int, default=cpu_threads.TOTAL, help="torch と卓の合わせての数（半分ずつ。cpu_threads）")
     a = ap.parse_args()
     global THREADS
-    THREADS = a.threads
+    ct = cpu_threads.apply(a.threads)
+    THREADS = ct["rayon"]
     variants = tuple(a.variants.split(","))
     assert set(variants) <= set(ALL_VARIANTS) and variants[0] == "R", variants
     cfg = from_dict(json.loads((Path(a.run) / "config.json").read_text(encoding="utf-8")))

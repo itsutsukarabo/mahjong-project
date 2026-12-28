@@ -22,6 +22,7 @@ import numpy as np
 import torch
 from torch import nn
 
+from . import cpu_threads
 from .model import (CAND_CALL, CAND_KAN, CAND_KAN_SLOTS, CAND_PER_TILE, NUM_ACTIONS, NUM_ACTIONS_WIDE, NUM_KINDS, action_names_for, cand_tables,
                     kan_tables, tile_names_for)
 
@@ -306,7 +307,7 @@ def deal_in_eval(model, cfg, games: int, seed: int, dev) -> dict:
     e = cfg.env
     n = 3 if "sanma" in e.rules else 4
     sched = [(i, mj_py.game_seed(seed, i), [False] * n) for i in range(games)]
-    env = mj_py.VecEnv(rules=e.rules, num_tables=min(256, games), seed=seed, threads=0, reward=e.reward,
+    env = mj_py.VecEnv(rules=e.rules, num_tables=min(256, games), seed=seed, threads=cpu_threads.env_threads(), reward=e.reward,
                        max_events=e.max_events, overrides=e.overrides(), schedule=sched, **x_env_kw(cfg, model))
     dk = discard_kind(getattr(env, "num_actions", NUM_ACTIONS))
     rng = np.random.default_rng(seed)

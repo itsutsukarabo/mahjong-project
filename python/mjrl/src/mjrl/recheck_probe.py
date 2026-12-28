@@ -29,6 +29,7 @@ import mj_py
 import numpy as np
 import torch
 
+from . import cpu_threads
 from . import riichi_branch as rb
 from .config import from_dict
 from .diagnose import load_any
@@ -271,8 +272,10 @@ def main() -> None:
     a = ap.parse_args()
     if a.reps % 2 or a.reps < 4:
         raise SystemExit("--reps must be even and >= 4")
-    torch.set_num_threads(a.threads)
-    rb.THREADS = a.threads
+    # 合わせて a.threads（torch と卓に半分ずつ、interop 1。cpu_threads、オーナー 2026-12-28。前は両方に a.threads で合わせて 24）
+    ct = cpu_threads.apply(a.threads)
+    meter = cpu_threads.CpuMeter()
+    rb.THREADS = ct["rayon"]
     out = Path(a.out)
     if (out / f"{a.name}.json").exists():
         raise SystemExit(f"{out / a.name}.json exists")
@@ -299,10 +302,11 @@ def main() -> None:
         raise SystemExit(f"collected only {len(states)} states < {a.states} (skipped for load {br['skipped_load']}, games finished {br['games_finished']} of {a.games})")
     save_inputs(states, out / f"{a.name}_inputs.npz")
     ms = marks(states, br["results"], a.reps)
-    res = {"name": a.name, "model": a.model, "update": upd, "seed": a.seed, "reps": a.reps, "threads": a.threads, "games": a.games,
+    res = {"name": a.name, "model": a.model, "update": upd, "seed": a.seed, "reps": a.reps, "threads": a.threads, "cpu_threads": ct, "games": a.games,
            "device": str(dev), "skipped_for_load": br["skipped_load"], "steps": br["steps"],
            "infer_chunk": a.infer_chunk, "games_finished": br["games_finished"], "games_to_last_state": br["games_to_last_state"], "seconds": t1 - t0,
            "gpu_max_allocated_mb": torch.cuda.max_memory_allocated() / 2**20 if dev.type == "cuda" else None,
+           "cpu": meter.result(),
            "judge": judge(ms), "judge_fever_score": judge([m | {"mark": m["mark_fever_score"]} for m in ms]),
            # 6b の線 A の偶然の線（符号の入れ替え。§8.1）
            "perm_null": perm_null(np.array([np.array(m["d1"]) - np.array(m["r"]) for m in ms])),

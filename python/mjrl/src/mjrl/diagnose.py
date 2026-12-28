@@ -25,6 +25,7 @@ import mj_py
 import numpy as np
 import torch
 
+from . import cpu_threads
 from .config import ModelCfg, from_dict
 from .model import Dims, MjModel, dims_of, upgrade_state_dict, x_env_kw
 from .rollout import TENSOR_KEYS, forward, to_device
@@ -127,7 +128,7 @@ def decision_type(mask: np.ndarray, nm: Names) -> np.ndarray:
 def run_model(model: MjModel, cfg, layout, games: int, seed: int, gamma: float, coef: float, nm: Names) -> dict:
     e = cfg.env
     env = mj_py.VecEnv(
-        rules=e.rules, num_tables=min(128, games), seed=seed, threads=0, reward=e.reward, max_events=e.max_events,
+        rules=e.rules, num_tables=min(128, games), seed=seed, threads=cpu_threads.env_threads(), reward=e.reward, max_events=e.max_events,
         overrides=e.overrides(), schedule=[(i, mj_py.game_seed(seed, i), [False] * 3) for i in range(games)], debug_obs=True,
         **x_env_kw(cfg, model),
     )

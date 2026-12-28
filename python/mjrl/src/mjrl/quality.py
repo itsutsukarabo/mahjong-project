@@ -26,6 +26,7 @@ import mj_py
 import numpy as np
 import torch
 
+from . import cpu_threads
 from .config import from_dict
 from .diagnose import load_any
 from .model import dims_of, x_env_kw
@@ -65,7 +66,7 @@ def collect(model, cfg, games: int, seed: int, per_kind: int, reps: int, dev, rn
     e = cfg.env
     n = 3 if "sanma" in e.rules else 4
     sched = [(i, mj_py.game_seed(seed, i), [False] * n) for i in range(games)]
-    env = mj_py.VecEnv(rules=e.rules, num_tables=min(256, games), seed=seed, threads=0, reward=e.reward,
+    env = mj_py.VecEnv(rules=e.rules, num_tables=min(256, games), seed=seed, threads=cpu_threads.env_threads(), reward=e.reward,
                        max_events=e.max_events, overrides=e.overrides(), schedule=sched, **x_env_kw(cfg, model))
     from .model import action_names_for
 

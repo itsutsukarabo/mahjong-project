@@ -27,6 +27,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
+from . import cpu_threads
 from .config import from_dict
 from .hostmem import free_gb, process_gb
 from .ppo import update as ppo_update
@@ -151,7 +152,8 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--logit-stop", action="store_true", help="段 B の案 L を H（recheck.logit_stop、RECHECK_CORRECT_PLAN §2.1、オーナー 2026-12-27）で")
     ap.add_argument("--max-per-step", type=int, default=0, help="0 でなければ recheck.max_per_step（同時に枝分かれさせる判断の数）をこの値に")
     a = ap.parse_args(argv)
-    torch.set_num_threads(a.threads)
+    # 合わせて a.threads（torch と卓に半分ずつ、interop 1。cpu_threads、オーナー 2026-12-28。前は両方に a.threads で合わせて 24）
+    ct = cpu_threads.apply(a.threads)
     run = Path(a.run)
     if run.exists():
         raise SystemExit(f"{run} exists; use a new folder")
@@ -163,7 +165,7 @@ def main(argv: list[str] | None = None) -> None:
         cfg.init_from = a.model
         cfg.seed = a.seed
     cfg.env.seed = a.seed
-    cfg.env.threads = a.threads
+    cfg.env.threads = ct["rayon"]
     r = cfg.recheck
     r.reps, r.frac, r.se_split, r.strength, r.record_picks, r.record_all = 8, a.frac, True, "single", True, True
     if a.max_per_step > 0:

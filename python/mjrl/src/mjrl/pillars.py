@@ -27,6 +27,7 @@ import mj_py
 import numpy as np
 import torch
 
+from . import cpu_threads
 from .evaluate import eval_seed, load_model
 from .model import x_env_kw
 from .rollout import TENSOR_KEYS, forward, take, to_device
@@ -64,7 +65,7 @@ def start_indices(n_bag: int, base: int, walls: int) -> np.ndarray:
 def _env(cfg, sched, models, starts=None):
     e = cfg.env
     kw = {"starts": starts} if starts is not None else {}
-    return mj_py.VecEnv(rules=e.rules, num_tables=cfg.eval.tables, seed=cfg.eval.seed, threads=e.threads, reward=e.reward,
+    return mj_py.VecEnv(rules=e.rules, num_tables=cfg.eval.tables, seed=cfg.eval.seed, threads=e.threads or cpu_threads.env_threads(), reward=e.reward,
                         max_events=e.max_events, overrides=e.overrides(), schedule=sched, **kw, **x_env_kw(cfg, *models))
 
 

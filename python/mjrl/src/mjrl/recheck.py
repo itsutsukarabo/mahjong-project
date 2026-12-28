@@ -40,6 +40,7 @@ from pathlib import Path
 import mj_py
 import numpy as np
 
+from . import cpu_threads
 from .config import from_dict
 from .diagnose import load_any
 from .model import dims_of, x_env_kw
@@ -63,7 +64,7 @@ def action_kinds() -> np.ndarray:
 
 def make_env(cfg, sched, reshuffles=None, logs: bool = False):
     e = cfg.env
-    return mj_py.VecEnv(rules=e.rules, num_tables=min(256, len(sched)), seed=cfg.env.seed, threads=THREADS, reward=e.reward,
+    return mj_py.VecEnv(rules=e.rules, num_tables=min(256, len(sched)), seed=cfg.env.seed, threads=THREADS or cpu_threads.env_threads(), reward=e.reward,
                         max_events=e.max_events, overrides=e.overrides(), schedule=sched, reshuffles=reshuffles, record_logs=logs,
                         **x_env_kw(cfg))
 
@@ -426,10 +427,11 @@ def main() -> None:
     ap.add_argument("--reps", type=int, default=8)
     ap.add_argument("--stability-decisions", type=int, default=200, help="32 回打つ判断の数（一番良い候補のぶれ）")
     ap.add_argument("--examples", type=int, default=3, help="種類ごとの後悔が大きい局面の例の数")
-    ap.add_argument("--threads", type=int, default=0)
+    ap.add_argument("--threads", type=int, default=cpu_threads.TOTAL, help="torch と卓の合わせての数（半分ずつ。cpu_threads）")
     a = ap.parse_args()
     global THREADS
-    THREADS = a.threads
+    ct = cpu_threads.apply(a.threads)
+    THREADS = ct["rayon"]
     cfg, model, upd = load(a.run, a.model)
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)

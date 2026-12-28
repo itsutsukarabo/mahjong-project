@@ -22,7 +22,19 @@ def _keep_torch_threads():
     スレッドの数を変えない（2026-12-20：test_predict_v2 の audit_play の後だけ、D-147 の固定の値のテストが 1 スレッドの計算で落ちていた）"""
     import torch
 
+    from mjrl import cpu_threads
+
     n = torch.get_num_threads()
+    # 2026-12-28：測りの道具の cpu_threads.apply（同じプロセスで main を呼ぶテスト）が決めた環境の変数と数も、後のテストに残さない
+    env = {k: os.environ.get(k) for k in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "RAYON_NUM_THREADS")}
+    st = dict(cpu_threads._state)
     yield
     if torch.get_num_threads() != n:
         torch.set_num_threads(n)
+    for k, v in env.items():
+        if v is None:
+            os.environ.pop(k, None)
+        else:
+            os.environ[k] = v
+    cpu_threads._state.clear()
+    cpu_threads._state.update(st)

@@ -16,6 +16,7 @@ import mj_py
 import numpy as np
 import torch
 
+from . import cpu_threads
 from .config import from_dict
 from .diagnose import load_any
 from .evaluate import ARRANGEMENTS_3, eval_seed
@@ -31,7 +32,7 @@ def play(cfg, model, walls: int, greedy: bool, seed: int) -> Counter:
         for ai, pat in enumerate(arr):
             sched.append((w * len(arr) + ai, gs, [not x for x in pat]))
     e = cfg.env
-    env = mj_py.VecEnv(rules=e.rules, num_tables=256, seed=cfg.eval.seed, threads=0, reward=e.reward, max_events=e.max_events,
+    env = mj_py.VecEnv(rules=e.rules, num_tables=256, seed=cfg.eval.seed, threads=cpu_threads.env_threads(), reward=e.reward, max_events=e.max_events,
                        overrides=e.overrides(), schedule=sched, record_logs=True, **x_env_kw(cfg, model))
     gen = torch.Generator().manual_seed(seed)
     c: Counter = Counter()

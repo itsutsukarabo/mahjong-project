@@ -27,6 +27,7 @@ import mj_py
 import numpy as np
 import torch
 
+from . import cpu_threads
 from .model import AUX_HAND, AUX_SHANTEN, AUX_TENPAI, AUX_WAITS, NUM_KINDS, SHANTEN_CLASSES, x_env_kw
 from .predict import POLICY_TILES_VISIBLE, YAKU_LABELS, ece
 from .recheck_train import STRATA, crn_u, sample_with, strata_tables, stratum_of
@@ -89,7 +90,7 @@ def collect(model, cfg, games: int, seed: int, dev, branch_per_kind: int, reps: 
     n = 3 if "sanma" in e.rules else 4
     k = n - 1
     sched = [(i, mj_py.game_seed(seed, i), [False] * n) for i in range(games)]
-    env = mj_py.VecEnv(rules=e.rules, num_tables=min(256, games), seed=seed, threads=0, reward=e.reward,
+    env = mj_py.VecEnv(rules=e.rules, num_tables=min(256, games), seed=seed, threads=cpu_threads.env_threads(), reward=e.reward,
                        max_events=e.max_events, overrides=e.overrides(), schedule=sched, **x_env_kw(cfg, model))
     from . import predict as P
 

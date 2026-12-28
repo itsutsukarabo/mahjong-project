@@ -18,6 +18,7 @@ import mj_py
 import numpy as np
 import torch
 
+from . import cpu_threads
 from .config import from_dict
 from .diagnose import SLOT_KIND, load_any
 from .extreme_watch import kyoku_rates
@@ -70,7 +71,7 @@ def run(model, cfg, games: int, seed: int, bots: tuple[int, ...], acts: Acts, la
     # G7（RECHECK_CORRECT_PLAN §8）：ダマの打点の満貫の線はルールの points_scale から（天鳳・雀魂は 8,000・12,000 のまま）
     ps = points_scale(e.rules, e.overrides())
     sched = [(i, mj_py.game_seed(seed, i), [s in bots for s in range(3)]) for i in range(games)]
-    env = mj_py.VecEnv(rules=e.rules, num_tables=min(256, games), seed=seed, threads=0, reward=e.reward, max_events=e.max_events,
+    env = mj_py.VecEnv(rules=e.rules, num_tables=min(256, games), seed=seed, threads=cpu_threads.env_threads(), reward=e.reward, max_events=e.max_events,
                        overrides=e.overrides(), schedule=sched, debug_obs=True, record_logs=True, **x_env_kw(cfg, model))
     off = {n: o for n, o, _ in layout}
     dc, to = off["discard_candidates"], off["table"]

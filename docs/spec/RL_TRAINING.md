@@ -164,6 +164,11 @@ policy (440) ─ MLP → 1トークン（先頭に置く「状態トークン」
 - 書き込みは一時ファイルに書いてから名前を変える（途中で落ちても壊れたチェックポイントを残さない）。直近 N 個とプール用の間引いたものを残す
 - テスト：短い学習を「止めずに回す」と「途中で止めて再開する」で、統計の履歴の行数と更新の回数が合い、プールの中身が同じこと
 - **見張り役**（D-064、`mjrl.watchdog`）：学習と評価のプロセスを起動し、0 以外で終わったら（VRAM 不足の CUDA のエラーなど）15 秒待って同じ run-dir で起動し直す（学習は最新のチェックポイントから再開）。stats.jsonl が 20 分増えなければ止まったとみなして落として再開する。30 分のうちに 3 回を超えて落ちたら再開をやめて止まる（`give_up`）。評価のプロセスも同じ数え方で立ち上げ直しをやめる。やめた時は、`runs/<実験名>/STOP`（書き出し `watchdog_eval_stopwatch: `、止めた理由は stop_rule）を書いて学習も止める（`--eval-give-up stop`、既定。前の形〔評価なしで学習を続ける〕は `continue`。オーナー 2026-12-25：runs/fever2_trial で評価が u25 の柱 1 で 4 回落ちてやめた後、学習だけが u71 まで進んだ）。記録は `runs/<実験名>/watchdog.jsonl`（起動・終了のコードと標準エラーの最後の行・再開の回数）。学習の時間（`--hours`）は再開をまたいで数える
+- **集めの GPU の見張り（memwatch）**（2026-12-28、オーナー）：見張り役が既定で回す（`--collect-mem-line 0.90`、0 で回さない）。更新ごとに、集めの最大（stats の `gpu.torch_max_allocated_collect_mb`）を
+  枠（config.json の `gpu.memory_fraction` × GPU の全部 `vram_total_mb_max`。0.45 × 16,303 MiB ＝ 7,336 MiB）と比べて `runs/<実験名>/memwatch.jsonl` に書き、線（90% ＝ 6,603 MiB）を越えたら
+  `runs/<実験名>/STOP`（書き出し `watchdog_mem_stopwatch: `、stop_reason_of は stop_rule）を置く。PC の空き 8 GB は前からの `--min-free-gb`。
+  前は run ごとの台本（`runs/fever1_memwatch.py`・`fever2_memwatch.py`）を手で起動していて、起動の手順に入っていなかったので、6b の 2 本（r6b_cur_h・r6b_beta_h）では起動し忘れた
+  （わざと外したのではない。2 本の集めの最大は 2,961・2,986 MiB で線の半分より下）。
 - **1更新の時間の警告**：1更新の時間が直近 20 更新の平均の 2 倍を超えたら `events.jsonl` に `slow_update`（時間・平均・時間の内訳の上位3つ）を書く（VRAM のあふれなどで遅くなったのに気づくため）
 - **再開で戻らないもの**（2026-12-12、オーナーの指示。s3c を u200 から再開したとき〔D-167〕に `train.py` の `_restore`・`state_dict` と `rollout.py` を読んで書いた）。
   チェックポイントに入らず、再開すると空から始まる：

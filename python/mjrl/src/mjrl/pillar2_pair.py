@@ -20,6 +20,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
+from . import cpu_threads
 from .config import from_dict
 from .evaluate import load_model
 from .pillars import ci95, metric_name, play_h2h
@@ -41,8 +42,10 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--threads", type=int, default=12)
     a = ap.parse_args(argv)
     cfg = from_dict(json.loads((Path(a.form_run) / "config.json").read_text(encoding="utf-8")))
-    cfg.env.threads = a.threads
-    torch.set_num_threads(a.threads)
+    # 合わせて a.threads（torch と卓に半分ずつ、interop 1。cpu_threads、オーナー 2026-12-28。前は両方に a.threads で合わせて 24）
+    ct = cpu_threads.apply(a.threads)
+    meter = cpu_threads.CpuMeter()
+    cfg.env.threads = ct["rayon"]
     dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -85,6 +88,7 @@ def main(argv: list[str] | None = None) -> None:
     (c0, _), (c1, _) = cands
     m, lo, hi, sd = ci95(lines[c1] - lines[c0])
     res["pair"] = {"name": f"{c1} - {c0}", "diff": m, "ci95": [lo, hi], "sd_per_wall": sd}
+    res["cpu_threads"], res["cpu"] = ct, meter.result()
     (out / f"pair_u{a.update:07d}.json").write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
     print(json.dumps(res["pair"]), flush=True)
 

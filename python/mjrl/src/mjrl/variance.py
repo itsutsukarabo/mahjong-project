@@ -22,6 +22,7 @@ import mj_py
 import numpy as np
 import torch
 
+from . import cpu_threads
 from .config import from_dict
 from .diagnose import load_any
 from .evaluate import ARRANGEMENTS_3, eval_seed
@@ -42,7 +43,7 @@ def play(model, cfg, walls: int, reps: int, base: int, dev, greedy: bool = False
             for r in range(reps):
                 gid = (w * len(arr) + ai) * reps + r
                 sched.append((gid, gs, [not x for x in pat]))  # pat の True がモデルの席、ほかは RuleBot
-    env = mj_py.VecEnv(rules=e.rules, num_tables=min(512, len(sched)), seed=base, threads=0, reward=e.reward,
+    env = mj_py.VecEnv(rules=e.rules, num_tables=min(512, len(sched)), seed=base, threads=cpu_threads.env_threads(), reward=e.reward,
                        max_events=e.max_events, overrides=e.overrides(), schedule=sched, **x_env_kw(cfg, model))
     out = np.full((walls, len(arr), reps, len(METRICS), 2), np.nan)
     gen = torch.Generator(device=dev).manual_seed(base)
