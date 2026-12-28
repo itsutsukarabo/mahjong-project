@@ -672,6 +672,12 @@ fn debug_row(rules: &Rules, k: &mj_core::kyoku::Kyoku, seat: u8, choices: &[Acti
     let mut cand = [-2i8; 34];
     let mut cand_std = [-2i8; 34];
     let mut ana = vec![0f32; DEBUG_ANALYSIS];
+    // 2026-12-28：後ろに足した [286, 320)（RECHECK_CORRECT_PLAN §8.13）。立直の候補にない牌・フィーバーのないルールは -1
+    for x in &mut ana[286..320] {
+        *x = -1.0;
+    }
+    let fever_view = rules.fever.enabled().then(|| k.seat_view(seat));
+    let fever_cache = mj_features::fever_dist::FeverCache::new();
     DEBUG_CALC.with(|c| {
         let mut c = c.borrow_mut();
         let calc = c.get_or_insert_with(|| mj_core::shanten::ShantenCalc::new(rules.tiles.manzu));
@@ -706,6 +712,17 @@ fn debug_row(rules: &Rules, k: &mj_core::kyoku::Kyoku, seat: u8, choices: &[Acti
                     Some(false) => 1.0,
                     Some(true) => 2.0,
                 };
+                // 2026-12-28：後ろに足した [286, 320)：その牌を切って立直した後の 13 枚の手で、フィーバーの道のり（mj_features::fever_dist）を
+                // もう立直している手（riichi = true）として数えた抜きの欄 b_nuki（9 ＝ 届かない）。入力は観測の版 3 の fever_input と同じ作り方
+                // （見えている枚数は席から見える枚数 − 手、副露・自分の抜いた牌・局のフィーバーが始まったか）
+                if let Some(v) = fever_view.as_ref() {
+                    ana[286 + tile.kind().index()] = f32::from(debug_b_nuki_after_reach(
+                        rules,
+                        v,
+                        tile.kind(),
+                        &fever_cache,
+                    ));
+                }
             }
             if let Action::Pon(t0, _) = a
                 && ana[170] == 0.0
@@ -739,14 +756,46 @@ fn debug_row(rules: &Rules, k: &mj_core::kyoku::Kyoku, seat: u8, choices: &[Acti
     (out, melds, cand, cand_std, ana)
 }
 
+/// 牌の種類 `kind` を切って立直した後の手の、フィーバーの道のりの抜きの欄（`b_nuki`、9 は届かない）。
+/// 観測の版 3（`mj_features::obs::x3` の `fever_input`）と同じ入力で、`riichi` だけを true にする（RECHECK_CORRECT_PLAN §8.13）
+pub(crate) fn debug_b_nuki_after_reach(
+    rules: &Rules,
+    v: &mj_core::kyoku::SeatView,
+    kind: mj_core::tile::TileKind,
+    cache: &mj_features::fever_dist::FeverCache,
+) -> i8 {
+    use mj_features::fever_dist::{FEVER_FIELD_NAMES, FeverDist, FeverInput};
+    let mut hand = v.hand;
+    hand[kind.index()] = hand[kind.index()].saturating_sub(1);
+    // 自分の抜いた牌（`SeatView::nuki` と同じ：北以外は ext.pulled、北は kita − その合計）
+    let mut nuki = v.ext.pulled;
+    nuki[30] = v.kita.saturating_sub(nuki.iter().sum());
+    let inp = FeverInput {
+        rules,
+        hand,
+        sets: &v.sets,
+        seen: std::array::from_fn(|i| v.seen[i].saturating_sub(hand[i])),
+        nuki,
+        riichi: true,
+        fever_started: v.ext.fever.is_some(),
+    };
+    let b = FEVER_FIELD_NAMES
+        .iter()
+        .position(|n| *n == "b_nuki")
+        .expect("b_nuki");
+    FeverDist::with_cache(&inp, cache).all()[b]
+}
+
 /// 局面の分析の次元。並び：[0, 170) 牌の種類 k ごとに 5 つ（k を切ったときの待ちの残り枚数（聴牌でなければ -1）・待ちの種類の数・
 /// ダマで和了できる残り枚数・ダマの点数・立直の点数）、[170, 176) ポンの先読み（ポンできるか・シャンテン数・受け入れ・待ちの残り・
 /// 役が確定・ポンの牌の種類）、[176, 178) 今の形（シャンテン数・受け入れ）、178 立直している他家の数、[179, 213) その全員の現物、
 /// 213 自分が切った牌の数、[214, 218) ポンの先読みの詳しい版（2026-12-12、無意味なポンの調べ：一番良い打牌の後の役の付く待ちの残り・
 /// 聴牌になる打牌のうち役の付く待ちの残りの最大・聴牌になる打牌の数・タンヤオの形か）、[218, 252) 牌の種類 k ごとに、k を切ったときの
 /// ダマで和了できる残りのうち、翻の合計（ドラ込み・昇格の前）がちょうど 1 の残り枚数（2026-12-25、フィーバーの立直の分け方。前の並びは変えない）、
-/// [252, 286) 牌の種類 k ごとに、k を切って立直するとフィーバーが発動するか（0 なし・1 フィーバー・2 ダブル。立直の候補にない牌は 0。2026-12-26）
-pub const DEBUG_ANALYSIS: usize = 286;
+/// [252, 286) 牌の種類 k ごとに、k を切って立直するとフィーバーが発動するか（0 なし・1 フィーバー・2 ダブル。立直の候補にない牌は 0。2026-12-26）、
+/// [286, 320) 牌の種類 k ごとに、k を切って立直した後の手のフィーバーの道のりの抜きの欄（`b_nuki`、riichi = true。9 は昇格が届かない。
+/// 立直の候補にない牌・フィーバーのないルールは -1。2026-12-28、RECHECK_CORRECT_PLAN §8.13）
+pub const DEBUG_ANALYSIS: usize = 320;
 
 /// 観測の確かめ用の行（手・副露の数・候補ごとの切った後のシャンテン数（最小・普通の手だけ）・局面の分析）
 type DebugRow = ([u8; 34], u8, [i8; 34], [i8; 34], Vec<f32>);
@@ -2311,6 +2360,72 @@ mod tests {
                 RewardSpec::parse("tenhou-sanma-7dan+").unwrap(),
             )
         }
+    }
+
+    /// 作った席の見え方：手 14 枚（2p3p4p 5p6p7p 2s3s4s 6s7s8s 9p 東）、東を切って 9p の単騎で立直した後の b_nuki（RECHECK_CORRECT_PLAN §8.13）。
+    /// `others`：他家が抜いた・河に出た牌（種類, 枚数）、`own_nuki`：自分の抜いた牌
+    fn b_nuki_case(others: &[(usize, u8)], own_nuki: &[(usize, u8)]) -> i8 {
+        use mj_core::kyoku::{SeatExt, SeatView};
+        use mj_core::tile::TileKind;
+        let rules = presets::fever_sanma();
+        let mut hand = [0u8; 34];
+        for k in [10, 11, 12, 13, 14, 15, 19, 20, 21, 23, 24, 25, 17, 27] {
+            hand[k] += 1;
+        }
+        let mut seen = hand;
+        let mut ext = SeatExt::default();
+        let mut kita = 0u8;
+        for &(k, n) in others {
+            seen[k] += n;
+        }
+        for &(k, n) in own_nuki {
+            seen[k] += n;
+            kita += n;
+            ext.pulled[k] += n;
+        }
+        let v = SeatView {
+            hand,
+            sets: vec![],
+            closed: true,
+            seen,
+            copies: mj_core::wall::kind_copies(&rules.tiles),
+            shape_frozen: false,
+            dora_indicators: vec![],
+            bakaze: TileKind::new(27).unwrap(),
+            jikaze: TileKind::new(28).unwrap(),
+            oya: false,
+            aka: 0,
+            kita,
+            riichi_genbutsu: vec![],
+            ext,
+        };
+        let cache = mj_features::fever_dist::FeverCache::new();
+        debug_b_nuki_after_reach(&rules, &v, TileKind::new(27).unwrap(), &cache)
+    }
+
+    #[test]
+    fn debug_b_nuki_is_unreachable_when_the_nuki_tiles_are_gone() {
+        // 牌の枚数（フィーバー三麻：1m 4 枚・フィ萬 2 枚・バ萬 2 枚）
+        let copies = mj_core::wall::kind_copies(&presets::fever_sanma().tiles);
+        assert_eq!((copies[0], copies[2], copies[4]), (4, 2, 2));
+        // 何も見えていない：1m 2 枚・フィ萬・バ萬を引いて抜けば届く
+        let open = b_nuki_case(&[], &[]);
+        assert!((0..9).contains(&open), "{open}");
+        // 見えている 1m が 3 枚以上 → 残り 1 枚で 2 枚にならない
+        assert_eq!(b_nuki_case(&[(0, 3)], &[]), 9);
+        assert_eq!(b_nuki_case(&[(0, 4)], &[]), 9);
+        // フィ萬・バ萬が 2 枚とも見えている
+        assert_eq!(b_nuki_case(&[(2, 2)], &[]), 9);
+        assert_eq!(b_nuki_case(&[(4, 2)], &[]), 9);
+        // 届く手：他家の 1m 2 枚（残り 2 枚）・フィ萬 1 枚・バ萬 1 枚は 9 にならない
+        let a = b_nuki_case(&[(0, 2), (2, 1), (4, 1)], &[]);
+        assert!((0..9).contains(&a), "{a}");
+        // 自分が 1m を 2 枚抜いていれば、他家の 1m 2 枚（全部見えた）でも届く。抜いた分だけ道のりは短い
+        let b = b_nuki_case(&[(0, 2)], &[(0, 2)]);
+        assert!((0..9).contains(&b) && b < open, "{b} {open}");
+        // 自分がフィ萬を抜いていれば、もう 1 枚のフィ萬が見えていても届く
+        let c = b_nuki_case(&[(2, 1)], &[(2, 1)]);
+        assert!((0..9).contains(&c), "{c}");
     }
 
     #[test]

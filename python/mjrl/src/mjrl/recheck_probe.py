@@ -196,6 +196,178 @@ def collect_branch(model, cfg, games: int, seed: int, acts, layout, n_states: in
                     "games_to_last_state": (states[-1]["game"] + 1) if states else 0}
 
 
+B_NUKI = 286  # debug_analysis の [286, 320)：その牌を切って立直した後の b_nuki（riichi = true、9 は昇格が届かない。mj-py env.rs、§8.13）
+UNREACHABLE = 9
+
+
+def recollect(model, cfg, games: int, seed: int, acts, dev: torch.device, saved: list[dict], infer_chunk: int = 1024, group: str = "any",
+              tol: float = 1e-4, log=print) -> dict:
+    """§8.13（オーナー 2026-12-28）：collect_branch と同じ種・重み・推論の分け方で、対局だけを打つ（打ち直しの比べはしない）。保存した局面と同じ
+    （対局, 局, イベント, 席）の判断で、debug_analysis の [286, 320) を読む。突き合わせは番号だけで行い、その判断が (1) 保存した局面と同じ番号で
+    その（対局, 席）の最初の組の条件を満たす判断であること、(2) 組の条件の立直のうち確率が一番大きいものが保存した宣言牌（reach_action）であること、
+    (3) その立直の確率が保存した p_riichi と tol 以内で一致すること、(4) fever_reach が保存した値と同じこと、を確かめる。一致しない局面は外す（穴埋めしない）。
+    戻り値：局面ごとの読んだ値（i は保存した並びの番号）、一致しなかった局面とその訳、牌譜から数えた見えている牌（§8.13 の e）"""
+    assert group in GROUPS and group != "any", group
+    want = {(int(st["game"]), int(st["key"][0]), int(st["key"][1]), int(st["key"][2])): i for i, st in enumerate(saved)}
+    first_of = {(int(st["game"]), int(st["seat"])): i for i, st in enumerate(saved)}
+    last_game = max(int(st["game"]) for st in saved)
+    sched = [(i, mj_py.game_seed(seed, i), [False] * 3) for i in range(min(games, last_game + 1))]
+    env = rb.make_env(cfg, sched, debug=True, logs=True)
+    taken: set[tuple[int, int]] = set()
+    got: dict[int, dict] = {}
+    bad: dict[int, str] = {}
+    logs: dict[int, str] = {}
+    games_of_saved = {int(st["game"]) for st in saved}
+    steps = 0
+    t0 = time.time()
+    b = env.observe()
+    while not env.is_done:
+        n = len(b["decision_id"])
+        p = probs(model, b, dev, infer_chunk)
+        a = np.zeros(n, np.int64)
+        an = b["debug_analysis"]
+        for i in range(n):
+            g, kk, ev, s = int(b["game_id"][i]), int(b["kyoku_idx"][i]), int(b["event_idx"][i]), int(b["seat"][i])
+            a[i] = rb.sample_crn(p[i], rb.crn_uniform(seed, g, kk, ev, s))
+            if (g, s) in taken:
+                continue
+            reach = b["mask"][i] & acts.is_reach
+            if not reach.any():
+                continue
+            ra = np.array([r for r in np.nonzero(reach)[0] if b["mask"][i][int(acts.dahai_of_reach[r])] and group_ok(group, an[i], int(acts.tile_kind[r]))],
+                          np.int64)
+            if len(ra) == 0:
+                continue
+            taken.add((g, s))
+            si = want.get((g, kk, ev, s))
+            fi = first_of.get((g, s))
+            if si is None:
+                if fi is not None and fi not in got and fi not in bad:
+                    bad[fi] = f"first qualifying decision moved to {[kk, ev, s]}"
+                continue
+            st = saved[si]
+            r_act = int(ra[np.argmax(p[i][ra])])
+            k = int(acts.tile_kind[r_act])
+            why = []
+            if r_act != int(st["reach_action"]):
+                why.append(f"reach_action {r_act} != {st['reach_action']}")
+            if abs(float(p[i][r_act]) - float(st["p_riichi"])) > tol:
+                why.append(f"p_riichi {float(p[i][r_act]):.6g} != {st['p_riichi']:.6g}")
+            if int(an[i, 252 + k]) != int(st["fever_reach"]):
+                why.append(f"fever_reach {int(an[i, 252 + k])} != {st['fever_reach']}")
+            if why:
+                bad[si] = "; ".join(why)
+                continue
+            got[si] = {"i": si, "b_nuki": int(an[i, B_NUKI + k]), "reach_kind": k, "p_riichi_now": float(p[i][r_act]),
+                       "p_riichi_diff": float(p[i][r_act]) - float(st["p_riichi"]), "hand": [int(x) for x in b["debug_hand"][i]],
+                       "melds": int(b["debug_melds"][i])}
+        b = env.step(b["decision_id"], a)
+        for f in b["finished"]:
+            if f.get("branch") is None and int(f["game_id"]) in games_of_saved:
+                logs[int(f["game_id"])] = f["log_jsonl"]
+        steps += 1
+        if steps % 200 == 0:
+            fg = free_gb()
+            if fg < 8.0:
+                raise SystemExit(f"recheck_probe stopped: free memory {fg:.2f} GB < 8 GB")
+        if steps % 2000 == 0:
+            log(f"recollect steps {steps}: got {len(got)}, bad {len(bad)}, logs {len(logs)}, free {free_gb():.1f} GB, {time.time() - t0:.0f}s")
+    for i in range(len(saved)):
+        if i not in got and i not in bad:
+            bad[i] = "not reached"
+    for si, x in got.items():
+        st = saved[si]
+        x["seen"] = seen_from_log(logs.get(int(st["game"])), int(st["key"][0]), int(st["key"][1]), int(st["seat"]))
+    return {"got": [got[i] for i in sorted(got)], "bad": {str(i): bad[i] for i in sorted(bad)}, "steps": steps, "seconds": time.time() - t0}
+
+
+NUKI_NAMES = {"1m": 0, "Fm": 2, "Bm": 4}
+
+
+def _nk(pai: str) -> str | None:
+    for nm in NUKI_NAMES:
+        if pai.startswith(nm):
+            return nm
+    return None
+
+
+def seen_from_log(log_jsonl: str | None, kyoku: int, event: int, seat: int) -> dict | None:
+    """§8.13 の e：牌譜（その局の event_idx が判断のイベントより前のもの）から数えた、席から見える 1m・フィ萬・バ萬の枚数と、席ごとの抜いた牌。
+    見えている ＝ 自分の配牌とツモ・全員の河・全員の抜き・鳴きの牌・ドラ表示牌（エンジンの seat_view を、人の目で確かめるための数え直し）"""
+    if log_jsonl is None:
+        return None
+    vis = {nm: 0 for nm in NUKI_NAMES}
+    nuki = [{nm: 0 for nm in NUKI_NAMES} for _ in range(3)]
+    own_in = {nm: 0 for nm in NUKI_NAMES}  # 自分の手に入った枚数（配牌・ツモ）
+    own_out = {nm: 0 for nm in NUKI_NAMES}  # 自分の手から出た枚数（打牌・抜き・鳴きに使った牌）
+    fever_started = False
+    for ln in log_jsonl.splitlines():
+        e = json.loads(ln)
+        if e.get("kyoku_idx") != kyoku or e.get("event_idx", 0) >= event:
+            continue
+        t = e["type"]
+        if t == "kyoku_start":
+            for pai in e["tehais"][seat]:
+                if (nm := _nk(pai)):
+                    own_in[nm] += 1
+            for pai in [e.get("dora_indicator")] if e.get("dora_indicator") else []:
+                if (nm := _nk(pai)):
+                    vis[nm] += 1
+        elif t == "tsumo" and e["actor"] == seat:
+            if (nm := _nk(e.get("pai", "?"))):
+                own_in[nm] += 1
+        elif t in ("dahai", "kita"):
+            if (nm := _nk(e["pai"])):
+                if e["actor"] == seat:
+                    own_out[nm] += 1
+                vis[nm] += 1
+                if t == "kita":
+                    nuki[e["actor"]][nm] += 1
+        elif t in ("pon", "chi", "daiminkan", "ankan", "kakan"):
+            # 鳴いた牌（pai）は河で数え済み。手から出た牌：ポン・チー・大明槓・暗槓は consumed、加槓は加えた牌 pai（consumed は元のポンの 3 枚）
+            for pai in ([e["pai"]] if t == "kakan" else e.get("consumed", [])):
+                if (nm := _nk(pai)):
+                    vis[nm] += 1
+                    if e["actor"] == seat:
+                        own_out[nm] += 1
+        elif t == "dora":
+            if (nm := _nk(e.get("dora_indicator", "?"))):
+                vis[nm] += 1
+        elif t == "reach_accepted" and e.get("fever"):
+            fever_started = True
+    hand = {nm: own_in[nm] - own_out[nm] for nm in NUKI_NAMES}
+    return {"visible_with_hand": {nm: vis[nm] + hand[nm] for nm in NUKI_NAMES}, "hand": hand, "nuki": nuki, "fever_started": fever_started}
+
+
+def nuki_reachable(seen: dict, seat: int, need: dict | None = None) -> bool:
+    """牌譜からの数え直しだけで「抜きの条件（1m 2 枚・フィ萬・バ萬）がまだそろい得るか」：自分の抜いた枚数 ＋ 手の中の枚数 ＋ 見えていない枚数 ≥ 要る枚数
+    （フィーバー三麻の牌の枚数 1m 4・フィ萬 2・バ萬 2）。立直した後の手の形は変わらないので、抜きの牌の数だけで決まる"""
+    need = need or {"1m": 2, "Fm": 1, "Bm": 1}
+    copies = {"1m": 4, "Fm": 2, "Bm": 2}
+    if seen["fever_started"]:
+        return False
+    return all(seen["nuki"][seat][nm] + seen["hand"][nm] + (copies[nm] - seen["visible_with_hand"][nm]) >= need[nm] for nm in need)
+
+
+def split_table(ms: list[dict], bn: dict[int, int]) -> dict:
+    """§8.13 の b・c：G-a（発動しない・昇格も届かない）・G-b（発動しない・届く）・G-c（発動する）ごとの局面の数・D・R・N・X・符号の入れ替えの p
+    （D の向き：perm_null〔D1 − R〕、R の向き：perm_null〔R − D1〕の D の数 ＝ R の数）・ダマ − 立直の差の平均と 95% の区間。bn：局面の番号 → b_nuki"""
+    out = {}
+    for gname, cond in (("G-a", lambda m, v: m["fever_reach"] == 0 and v == UNREACHABLE),
+                        ("G-b", lambda m, v: m["fever_reach"] == 0 and v != UNREACHABLE),
+                        ("G-c", lambda m, v: m["fever_reach"] > 0)):
+        sub = [m for m in ms if m["i"] in bn and cond(m, bn[m["i"]])]
+        if not sub:
+            out[gname] = {"n": 0}
+            continue
+        ds = np.array([np.array(m["d1"]) - np.array(m["r"]) for m in sub])
+        pd, pr = perm_null(ds), perm_null(-ds)
+        sm = diff_summary(sub)
+        out[gname] = {"n": len(sub), **{c: sum(m["mark"] == c for m in sub) for c in "DRNX"}, "p_D": pd["p"], "p_R": pr["p"],
+                      "perm_D_obs": pd["D"], "perm_R_obs": pr["D"], "mean_dama_minus_riichi": sm["mean_dama_minus_riichi"], "ci95": sm["ci95"]}
+    return out
+
+
 def marks(states: list[dict], results: dict, reps: int) -> list[dict]:
     out = []
     for si, st in enumerate(states):
@@ -322,7 +494,11 @@ def main() -> None:
     ap.add_argument("--infer-chunk", type=int, default=1024, help="1 回の推論を分ける行の数（§8.8。結果は変わらず、GPU の最大だけが下がる）")
     ap.add_argument("--out", required=True)
     ap.add_argument("--group", choices=GROUPS, default="any", help="局面の組（RECHECK_CORRECT_PLAN §8.11）。any は前の取り方")
+    ap.add_argument("--recollect", default=None,
+                    help="§8.13：保存した局面（*_states.jsonl）と同じ判断を、打ち直しなしで取り直して debug_analysis の [286, 320) を読み、G-a・G-b・G-c に分ける")
     a = ap.parse_args()
+    if a.recollect:
+        return main_recollect(a)
     if a.reps % 2 or a.reps < 4:
         raise SystemExit("--reps must be even and >= 4")
     # 合わせて a.threads（torch と卓に半分ずつ、interop 1。cpu_threads、オーナー 2026-12-28。前は両方に a.threads で合わせて 24）
@@ -370,6 +546,69 @@ def main() -> None:
         for st, m in zip(states, ms):
             f.write(json.dumps({k: v for k, v in st.items() if k != "inputs"} | {"mark": m}, ensure_ascii=False) + "\n")
     log(f"judge {json.dumps(res['judge'])}; {t1 - t0:.0f}s")
+
+
+MIN_GA = 100  # §8.13 の d：組 2 の G-a がこれに届かなければ線を判定しない
+MAX_BAD_FRAC = 0.1  # 同じ局面に戻らなかった局面が組ごとに 1 割を越えたら線を判定しない（オーナー 2026-12-28 17:50）
+
+
+def judge_813(tab: dict, n_saved: int, n_bad: int) -> dict:
+    """§8.13 の d の線（組 2 の G-a だけ）：R の向きの符号の入れ替えの片側 p ≥ .05、かつ差の平均の 95% の区間の上の端 ≥ 0"""
+    ga = tab["G-a"]
+    if n_bad > MAX_BAD_FRAC * n_saved:
+        return {"judged": False, "why": f"bad {n_bad} > {MAX_BAD_FRAC:.0%} of {n_saved}"}
+    if ga["n"] < MIN_GA:
+        return {"judged": False, "why": f"G-a n {ga['n']} < {MIN_GA}"}
+    c1 = ga["p_R"] >= ALPHA
+    c2 = ga["ci95"][1] >= 0
+    return {"judged": True, "cond_R_not_above_null": c1, "cond_ci_upper_ge_0": c2, "riichi_not_significantly_better": bool(c1 and c2)}
+
+
+def main_recollect(a) -> None:
+    ct = cpu_threads.apply(a.threads)
+    meter = cpu_threads.CpuMeter()
+    rb.THREADS = ct["rayon"]
+    out = Path(a.out)
+    if (out / f"{a.name}.json").exists():
+        raise SystemExit(f"{out / a.name}.json exists")
+    out.mkdir(parents=True, exist_ok=True)
+    rows = [json.loads(ln) for ln in Path(a.recollect).read_text(encoding="utf-8").splitlines() if ln.strip()]
+    saved = [{k: v for k, v in r.items() if k != "mark"} for r in rows]
+    ms = [r["mark"] for r in rows]
+    assert all(m["i"] == i for i, m in enumerate(ms)), "states の並びと印の番号が合わない"
+    group = saved[0]["group"]
+    cfg = from_dict(json.loads((Path(a.run) / "config.json").read_text(encoding="utf-8")))
+    dev = torch.device(a.device if a.device != "cuda" or torch.cuda.is_available() else "cpu")
+    if dev.type == "cuda":
+        torch.cuda.set_per_process_memory_fraction(0.2)
+    probe = mj_py.VecEnv(rules=cfg.env.rules, num_tables=1, seed=0, reward=cfg.env.reward, overrides=cfg.env.overrides())
+    model, upd = load_any(Path(a.model), cfg, dims_of(probe))
+    model = model.to(dev).eval()
+    acts = rb.acts_for(probe)
+    rc = recollect(model, cfg, a.games, a.seed, acts, dev, saved, a.infer_chunk, group,
+                   log=lambda s: print(f"{a.name}: {s}", flush=True))
+    bn = {x["i"]: x["b_nuki"] for x in rc["got"]}
+    tab = split_table(ms, bn)
+    # 牌譜からの数え直し（抜きの牌の数だけ）と b_nuki の 9 の突き合わせ（§8.13 の e を全部の局面で）
+    agree = {"n": 0, "agree": 0, "disagree": []}
+    for x in rc["got"]:
+        if x["seen"] is None:
+            continue
+        reach = nuki_reachable(x["seen"], int(saved[x["i"]]["seat"]))
+        agree["n"] += 1
+        if reach == (x["b_nuki"] != UNREACHABLE):
+            agree["agree"] += 1
+        else:
+            agree["disagree"].append(x["i"])
+    res = {"name": a.name, "recollect": a.recollect, "model": a.model, "update": upd, "seed": a.seed, "games": a.games, "group": group,
+           "infer_chunk": a.infer_chunk, "threads": a.threads, "cpu_threads": ct, "device": str(dev), "cpu": meter.result(),
+           "gpu_max_allocated_mb": torch.cuda.max_memory_allocated() / 2**20 if dev.type == "cuda" else None,
+           "n_saved": len(saved), "n_got": len(rc["got"]), "n_bad": len(rc["bad"]), "bad": rc["bad"], "steps": rc["steps"], "seconds": rc["seconds"],
+           "p_riichi_absdiff_max": max((abs(x["p_riichi_diff"]) for x in rc["got"]), default=None),
+           "b_nuki_counts": {str(v): sum(1 for x in rc["got"] if x["b_nuki"] == v) for v in sorted({x["b_nuki"] for x in rc["got"]})},
+           "table": tab, "judge_813": judge_813(tab, len(saved), len(rc["bad"])), "log_check": agree, "rows": rc["got"]}
+    (out / f"{a.name}.json").write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"{a.name}: got {len(rc['got'])} bad {len(rc['bad'])} table {json.dumps(tab)} judge {json.dumps(res['judge_813'])}", flush=True)
 
 
 if __name__ == "__main__":

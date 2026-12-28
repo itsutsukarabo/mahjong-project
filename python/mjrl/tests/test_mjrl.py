@@ -666,7 +666,7 @@ def test_measure_runs_and_debug_analysis_shape(tmp_path):
 
     env = mj_py.VecEnv(num_tables=4, seed=1, overrides="[table]\nlength = 'single'", debug_obs=True)
     b = env.observe()
-    assert b["debug_analysis"].shape == (len(b["decision_id"]), 286)
+    assert b["debug_analysis"].shape == (len(b["decision_id"]), 320)  # 2026-12-28：後ろに [286, 320)〔立直した後の b_nuki、RECHECK_CORRECT_PLAN §8.13〕
     cfg = tiny()
     from mjrl.model import dims_of
 
