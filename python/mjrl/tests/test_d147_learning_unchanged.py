@@ -30,6 +30,12 @@ ROW_KEYS = ("policy", "events_len", "events_overflow", "mask", "critic", "aux", 
             "branch_of", "branch_rep")
 SPECIAL = ("kita", "ankan", "kakan", "daiminkan")
 NAMES = mj_py.action_names()
+
+# rollout_tiny の重みの固定の値（d147_golden.json の "weights" 503c3276…）は、torch の既定の 12 スレッド（この PC の論理コア 24 の半分）
+# で作った（2026-12-06、db4db16d〜a205bd82。check.sh・push.sh はスレッドの数を決めていない）。重みは torch の CPU のスレッドの数で変わる
+# （2026-12-28 の実測：12 → 503c3276・6 → 71b7376e・4 → 4ec85e6d・2 → 04676842・1 → 3d674c1b。interop の数は効かない）ので、
+# テストの中で作った時の数に固定し、終わりに元に戻す（OMP_NUM_THREADS=4 などで pytest を回しても同じ値と比べる。オーナー 2026-12-28）
+GOLDEN_TORCH_THREADS = 12
 SPECIAL_IDX = np.array([i for i, n in enumerate(NAMES) if n.split(":")[0] in SPECIAL])
 
 
@@ -168,8 +174,13 @@ def test_d147_rollout_rows_unchanged(tmp_path, monkeypatch):
         return rows
 
     monkeypatch.setattr(rollout.Collector, "collect", wrapped)
-    tr = Trainer(tiny_cfg(), tmp_path / "run")
-    tr.train(max_updates=3, log_every=0)
+    before = torch.get_num_threads()
+    torch.set_num_threads(GOLDEN_TORCH_THREADS)
+    try:
+        tr = Trainer(tiny_cfg(), tmp_path / "run")
+        tr.train(max_updates=3, log_every=0)
+    finally:
+        torch.set_num_threads(before)
     w = sha(*(k.encode() + v.detach().cpu().contiguous().numpy().tobytes() for k, v in sorted(tr.model.state_dict().items())))
     assert len(seen) == 3
     # 小さなモデルの計算（PyTorch の CPU の浮動小数点）は計算機で結果が少し違う。固定の値は Windows（実装の前と後を手元で比べた）だけ。
