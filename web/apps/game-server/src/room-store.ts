@@ -104,7 +104,7 @@ function rulesIn(j: Record<string, unknown>): RoomRules | string {
 }
 
 /** room.json を読む。形が違えば理由（部屋は作らない） */
-export function fromJson(text: string, code: string): StoredRoom | string {
+export function fromJson(text: string, code: string, log: (s: string) => void = () => {}): StoredRoom | string {
   let j: unknown;
   try {
     j = JSON.parse(text);
@@ -116,6 +116,17 @@ export function fromJson(text: string, code: string): StoredRoom | string {
   if (!isTime(j.created_at) || !isTime(j.touched_at)) return "bad times";
   // 古い形の部屋（第23版まで）はどれも持ち時間がある（友人戦の決まり）。直した形が友人戦のルールとして通らなければ読まない
   if (typeof j.rules === "string" && !isObj(j.time)) return "bad time";
+  // 古いフィーバー三麻の部屋の持ち時間は、プリセットの値に直して読む（フィーバーは持ち時間も変えない：PLAN §2.1。持ち時間は打ち方の項目ではないので
+  // AI が使えるかには関わらない。対局の一覧・成績の行・終わった対局の記録は書き換えない。オーナー 2026-12-29）
+  if (j.rules === "fever-sanma" && isObj(j.time)) {
+    const preset = (fullOf({ base: "fever-sanma", edits: {} }) as unknown as { time: TimeSetting }).time;
+    const t = j.time;
+    if (t.enabled !== preset.enabled || t.per_action !== preset.per_action || t.reserve !== preset.reserve) {
+      log(`rooms: ${code}/${ROOM} is an old fever room with time ${JSON.stringify(t)}: read with the time of fever-sanma ${JSON.stringify(preset)}`);
+      // 読んだ中身（このサーバーが JSON から作ったもの）の欄だけを替える。ファイルは書き換えない
+      j.time = preset;
+    }
+  }
   const rules = rulesIn(j);
   if (typeof rules === "string") return rules;
   const derived = derive(rules);
@@ -225,7 +236,7 @@ export class RoomStore {
         this.drop(e.name);
         continue;
       }
-      const r = fromJson(readFileSync(join(at, e.name, ROOM), "utf8"), e.name);
+      const r = fromJson(readFileSync(join(at, e.name, ROOM), "utf8"), e.name, this.o.log);
       if (typeof r === "string") {
         this.o.log(`rooms: ${e.name}/${ROOM} cannot be read (${r}): left alone`);
         continue;

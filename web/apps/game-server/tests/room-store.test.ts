@@ -226,9 +226,9 @@ describe("room-store", () => {
       expect(back.rules).toEqual(want);
       expect(["length" in back, "time" in back]).toEqual([false, false]);
     }
-    // 直せない古い形は読まない：フィーバー三麻の持ち時間を変えた部屋（フィーバーは持ち時間も変えない：PLAN §2.1）、持ち時間なし
+    // 直せない古い形は読まない：持ち時間なし（友人戦は持ち時間が要る）
     // 読まない部屋のファイル（部屋・対局の一覧・成績の行）は消さず、1 バイトも変えない（過去の対局の記録を消さない。オーナー 2026-12-29）
-    for (const bad of [old("fever-sanma", "single", { enabled: true, per_action: 5, reserve: 20 }), old("tenhou-sanma", "single", { enabled: false, per_action: 0, reserve: 0 })]) {
+    for (const bad of [old("tenhou-sanma", "single", { enabled: false, per_action: 0, reserve: 0 })]) {
       writeFileSync(at, JSON.stringify(bad));
       const stats = join(dir, room.code, "stats.jsonl");
       writeFileSync(stats, `${JSON.stringify({ ...LINE, rules: bad.rules, length: bad.length })}\n`);
@@ -241,6 +241,33 @@ describe("room-store", () => {
       await t.idle();
       expect([readFileSync(at, "utf8"), readFileSync(stats, "utf8")]).toEqual(before);
     }
+  });
+
+  it("an old fever room with a changed time is read with the time of fever-sanma (3.0 + 20.0), told in one line; its games and stats are shown and no file is changed", async () => {
+    const { room } = makeRoom();
+    const s = store();
+    s.save(room, []);
+    await s.idle();
+    const at = join(dir, room.code, "room.json");
+    const stats = join(dir, room.code, "stats.jsonl");
+    const good = JSON.parse(readFileSync(at, "utf8")) as Record<string, unknown>;
+    const { rules: _, ...rest } = good;
+    // 第23版までのフィーバーの部屋：持ち時間を変えて作れた（対局の一覧・成績の行には持ち時間の欄はない）
+    const file = { ...rest, rules: "fever-sanma", length: "single", time: { enabled: true, per_action: 5, reserve: 10 }, games: [{ game_id: GAMES[0]!.game_id, rules: "fever-sanma", length: "single", ended_at: GAMES[0]!.ended_at, end: "finished" }] };
+    writeFileSync(at, JSON.stringify(file));
+    writeFileSync(stats, `${JSON.stringify({ ...LINE, rules: "fever-sanma", length: "single" })}\n`);
+    const before = [readFileSync(at), readFileSync(stats)];
+    said = [];
+    const t = store();
+    const r = t.loaded[0]!;
+    expect(r.room.rules).toEqual(FEVER);
+    expect(r.room.time).toEqual({ enabled: true, per_action: 3, reserve: 20 });
+    expect(r.games).toEqual([{ ...GAMES[0], rules: FEVER }]);
+    expect(r.stats.map((l) => [l.game_id, l.rules])).toEqual([[LINE.game_id, FEVER]]);
+    expect(said).toEqual([`rooms: ${room.code}/room.json is an old fever room with time {"enabled":true,"per_action":5,"reserve":10}: read with the time of fever-sanma {"enabled":true,"per_action":3,"reserve":20}`]);
+    // 読んだだけでは何も書かない（部屋の様子が変わって書く時だけ、新しい形で書く。成績の前の行は足すだけで書き換えない）
+    await t.idle();
+    expect([readFileSync(at), readFileSync(stats)]).toEqual(before);
   });
 
   it("a room.json that cannot be read is left alone and no room is made from it", async () => {
