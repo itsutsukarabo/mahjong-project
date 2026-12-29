@@ -110,8 +110,9 @@ fn values_match_the_current_sections_up_to_the_divisor() {
         }
         // rules_ext：今の並び（カタログの順）は始まりの 95 列と同じ。点の列だけ割る数が違う
         let e = rule_ext_features(&r);
-        assert_eq!(e.len(), RULES_EXT_START, "{name}");
-        for i in 0..RULES_EXT_START {
+        // 2026-12-28：カタログの末尾に calls.furiten_tsumo を足したので、rules_ext は始まりの 95 列 ＋ 末尾に足した列（一覧と同じ数）
+        assert_eq!(e.len(), RULES_EXT_COLUMNS.len(), "{name}");
+        for i in 0..RULES_EXT_COLUMNS.len() {
             let (col, div) = RULES_EXT_COLUMNS[i];
             assert_eq!(
                 col.split('=').next().unwrap(),

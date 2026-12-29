@@ -1590,3 +1590,13 @@ tests = ["mj-core::the_daiminkan_discarder_pays_the_whole_rinshan_tsumo"]
 key = "calls.daiminkan_rinshan_pao"
 value = "false"
 tests = ["mj-core::without_the_key_the_rinshan_tsumo_after_a_daiminkan_is_a_plain_tsumo"]
+
+[[case]]
+key = "calls.furiten_tsumo"
+value = "true"
+tests = ["mj-core::with_the_key_on_a_furiten_hand_can_still_win_by_tsumo"]
+
+[[case]]
+key = "calls.furiten_tsumo"
+value = "false"
+tests = ["mj-core::a_discard_furiten_hand_cannot_win_by_tsumo"]

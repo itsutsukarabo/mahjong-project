@@ -375,6 +375,18 @@ impl Player {
         self.furiten_temp || self.furiten_riichi || self.waits & self.discard_mask != 0
     }
 
+    /// ツモ和了を断るフリテン（`calls.furiten_tsumo = false` の時だけ見る。CUSTOM_TILES_PLAN §14）：捨て牌・立直の後の見逃し。
+    /// 同巡のフリテン（`furiten_temp`）は、ツモ和了については自分のツモの時点で解ける扱い（Q42、オーナー 2026-12-28）。
+    /// 待ちは、引いた牌 `drawn` を除いた今の手から数え直す（暗槓・抜きの後の嶺上牌では `waits` が前の打牌の時のままなので）
+    fn tsumo_furiten(&self, forms: &agari::Forms, drawn: Tile) -> bool {
+        if self.furiten_riichi {
+            return true;
+        }
+        let mut c = self.c;
+        c[drawn.kind().index()] -= 1;
+        forms.waits(&c, self.melds.is_empty()) & self.discard_mask != 0
+    }
+
     fn aka_total(&self) -> u8 {
         let in_melds = self
             .melds
@@ -1398,10 +1410,14 @@ impl Kyoku {
             return vec![Action::Tsumo];
         }
         let live = self.live();
-        // ツモ和了
-        if self
-            .evaluate_win(actor, &p.c, drawn, true, rinshan, false, false)
-            .is_some()
+        // ツモ和了。フリテンアガリ禁止（`calls.furiten_tsumo = false`）ならフリテンの間は出さない（フィーバーの人はフリテンにならない）
+        let tsumo_ok = rules.calls.furiten_tsumo
+            || self.fever.is_some()
+            || !p.tsumo_furiten(&self.forms, drawn);
+        if tsumo_ok
+            && self
+                .evaluate_win(actor, &p.c, drawn, true, rinshan, false, false)
+                .is_some()
         {
             // フィーバーの人の和了は自動（選択肢を 1 つにする。Q-A11 の A）。立直の後の和了は見送れない（`riichi.auto_win_after_riichi`）
             if self.fever.is_some() || (p.riichi.is_some() && rules.riichi.auto_win_after_riichi) {

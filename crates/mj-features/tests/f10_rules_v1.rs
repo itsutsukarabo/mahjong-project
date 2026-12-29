@@ -171,6 +171,8 @@ fn every_play_item_is_in_rules_or_rules_ext_but_not_both() {
         "yakuman.suuankou_han_tanki",
         "pocchi.win_tile",
         "pocchi.win_tile",
+        // 2026-12-29（フィーバー、オーナーの決定）：フリテンのツモ和了を認めるか（真偽、末尾）
+        "calls.furiten_tsumo",
     ]
     .iter()
     .map(|s| s.to_string())
@@ -219,6 +221,8 @@ fn presets_rules_section_is_unchanged_and_rules_ext_holds_the_added_keys() {
                 *n += 1;
                 match k.as_str() {
                     "kita.discardable" => 1.0,
+                    // 2026-12-29：フリテンのツモ和了は今までどおり認める（true）
+                    "calls.furiten_tsumo" => 1.0,
                     // 2026-12-18（D-173）：足す前の値は北へのロンが後めくりのカンドラより先（true）、ほかの 2 つは false
                     "dora.kita_ron_precedes_pending_kan_dora" => 1.0,
                     "wall.layout" | "wall.kan_dora_column_drawn" if first => 1.0,

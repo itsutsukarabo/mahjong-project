@@ -75,6 +75,7 @@ max_ron = 2
 multi_ron_deposit = "upstream"
 furiten_on_yakuless_pass = true
 daiminkan_rinshan_pao = false
+furiten_tsumo = true
 
 [riichi]
 min_points = 1000

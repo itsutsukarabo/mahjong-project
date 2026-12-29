@@ -57,9 +57,13 @@ def test_rules_ext_is_separate_from_policy():
                         "fever.promote_on_kita", "fever.auto_kan_kita",
                         "pocchi.auto_tsumo_after_riichi",
                         # 2026-12-19（フィーバー、オーナーの決定）：白ポッチの和了牌の決め方（max_with_alice・points_then_alice）が末尾に
-                        *["pocchi.win_tile"] * 2]
+                        *["pocchi.win_tile"] * 2,
+                        # 2026-12-28（フィーバー、オーナーの案 B）：フリテンアガリ禁止はカタログの末尾に足したので、前の 95 列の後ろの 96 列目
+                        "calls.furiten_tsumo"]
         ext = list(env.rules_ext)
-        assert len(ext) == len(keys) == 95
+        assert len(ext) == len(keys) == 96
+        # 足す前の動作（フリテンでもツモ和了できる）は 1
+        assert ext[95] == 1.0
         # 2026-12-19 の 2 つも足す前の値：四暗刻単騎 0（59 番）、白ポッチの和了牌は max_with_alice（one-hot の 1 つ目）
         assert ext[59] == 0.0 and ext[93:95] == [1.0, 0.0]
         # アリスなし。判定の種類の既定は tulip_tulip（3 つ目）・tulip_alice（2 つ目）・alice_alice（1 つ目）、転落は rainbow_count（1 つ目）
@@ -98,12 +102,14 @@ def test_rules_ext_new_keys_by_rule_name():
     """rules_ext の 95 列（2026-12-19 に四暗刻単騎の 59 番・白ポッチの和了牌の 93・94 番が入った）のうち D-173 で足した 3 列（28・29・42 番。2026-12-18 に 27 番へ立直の後の和了の強制が入る前は 27・28・41 番）の値を、直した名前・凍結の名前で（SANMA_RULES_FIX_PLAN §1 の 8・9、§8 の 2）。
     ほかの 92 列は 4 つの名前で同じ（直した値の違いは policy の rules 区画に出る）"""
     keys = list(mj_py.rule_ext_keys())
-    assert len(keys) == 95
+    # 2026-12-28：96 列目にフリテンアガリ禁止（calls.furiten_tsumo、どの名前でも足す前の値 1）。前の 95 列の位置は変わらない
+    assert len(keys) == 96 and keys[95] == "calls.furiten_tsumo"
     new = ["dora.chankan_precedes_pending_kan_dora", "dora.kita_ron_precedes_pending_kan_dora", "draws.kita_after_fourth_kan_aborts"]
     assert [keys.index(k) for k in new] == [28, 29, 42]
     want = {"tenhou-sanma": [1.0, 1.0, 1.0], "mjsoul-sanma": [0.0, 0.0, 0.0], "tenhou-sanma-v1": [0.0, 1.0, 0.0], "mjsoul-sanma-v1": [0.0, 1.0, 0.0]}
     ext = {r: list(mj_py.VecEnv(rules=r, num_tables=1, seed=0).rules_ext) for r in want}
     for r, w in want.items():
         assert [ext[r][i] for i in (28, 29, 42)] == w, r
-    rest = [i for i in range(95) if i not in (28, 29, 42)]
+    assert all(ext[r][95] == 1.0 for r in want)
+    rest = [i for i in range(96) if i not in (28, 29, 42)]
     assert len({tuple(ext[r][i] for i in rest) for r in want}) == 1

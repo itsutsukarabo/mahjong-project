@@ -590,7 +590,7 @@ fn the_view_lists_every_shown_item_with_its_state() {
         .iter()
         .flat_map(|g| g["items"].as_array().unwrap())
         .collect();
-    assert_eq!(items.len(), 129);
+    assert_eq!(items.len(), 130);
     let item = |k: &str| *items.iter().find(|i| i["key"] == k).unwrap();
     assert_eq!(item("tiles.manzu")["state"], "fixed");
     assert_eq!(item("table.length")["state"], "editable");
@@ -627,7 +627,7 @@ fn the_view_lists_every_shown_item_with_its_state() {
     assert_eq!(k("kita.mandatory")["inactive"], "北抜きなしでは使いません");
     assert_eq!(k("kita.mode")["state"], "fixed");
     // 萬子の混一色は三麻だけ：四麻の窓に出さず、変えるのも断る（オーナー 2026-12-28）
-    assert_eq!(ky.len(), 128);
+    assert_eq!(ky.len(), 129);
     assert!(ky.iter().all(|i| i["key"] != "yaku.extra_yakuman"));
     assert_eq!(
         item("yaku.extra_yakuman")["kind"]["values"][0]["value"],

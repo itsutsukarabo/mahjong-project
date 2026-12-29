@@ -128,6 +128,8 @@ pub const RULES_EXT_COLUMNS: &[(&str, f32)] = &[
     ("pocchi.win_tile=max_with_alice", 1.0),
     ("pocchi.win_tile=points_then_alice", 1.0),
     // ↑ 始まりの 95 列。新しい列はここから下に足す
+    // 2026-12-28：フリテンアガリ禁止（CUSTOM_TILES_PLAN §14、オーナーの案 B。カタログの末尾なので rules_ext でも 96 列目）
+    ("calls.furiten_tsumo", 1.0),
 ];
 
 /// `rules_x3` の列の名前（`rules` 129 列 ＋ [`RULES_EXT_COLUMNS`]）

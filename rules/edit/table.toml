@@ -143,6 +143,7 @@ items = [
   "riichi.min_points",
   "riichi.requires_draw",
   "combo.no_furiten_riichi",
+  "calls.furiten_tsumo",
   "riichi.ankan_after_riichi",
   "riichi.no_deposit_on_deal_in",
   "riichi.pure_karaten_riichi",

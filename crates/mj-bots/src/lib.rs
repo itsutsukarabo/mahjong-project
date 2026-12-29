@@ -190,6 +190,11 @@ impl Player for RuleBot {
 /// ルールベースのボット。
 pub struct RuleBot {
     calc: ShantenCalc,
+    /// フリテンアガリ禁止の卓（`calls.furiten_tsumo = false`）では、フリテンの立直をしない（Q44、オーナー 2026-12-28）。
+    /// 今のプリセットはどれも true なので、打ち方は変わらない
+    no_furiten_riichi: bool,
+    /// 抜いた牌を捨て牌とみなす（`kita.furiten`。フリテンの数え方をエンジンと同じにする）
+    nuki_furiten: bool,
     /// フィーバーの打ち方（発動の条件のあるルールだけ。ほかのルールは `None` で、打ち方は変わらない）
     fever: Option<FeverPlay>,
 }
@@ -198,6 +203,8 @@ impl RuleBot {
     pub fn new(rules: &Rules) -> Self {
         Self {
             calc: ShantenCalc::new(rules.tiles.manzu),
+            no_furiten_riichi: !rules.calls.furiten_tsumo,
+            nuki_furiten: rules.kita.furiten,
             fever: FeverPlay::of(rules),
         }
     }
@@ -396,7 +403,15 @@ impl RuleBot {
                 let mut c = *hand;
                 c[tile.kind().index()] -= 1;
                 let waits = self.calc.waits(&c, melds == 0);
-                if agari::mask_kinds(waits).any(|w| view.remaining(w.index()) > 0) {
+                // フリテンアガリ禁止の卓では、フリテン（待ちの種類を自分で切っている）の立直はしない（Q44）
+                let furiten = self.no_furiten_riichi
+                    && agari::mask_kinds(waits).any(|w| {
+                        let i = w.index();
+                        i == tile.kind().index()
+                            || view.discards[usize::from(view.seat)].contains(&i)
+                            || (self.nuki_furiten && view.my_nuki[i] > 0)
+                    });
+                if !furiten && agari::mask_kinds(waits).any(|w| view.remaining(w.index()) > 0) {
                     return reach;
                 }
             }

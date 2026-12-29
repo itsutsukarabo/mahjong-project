@@ -2022,6 +2022,24 @@ pub const CATALOG: &[Item] = &[
         related: &["time.enabled"],
         play: false,
     },
+    // 2026-12-28（CUSTOM_TILES_PLAN §14、オーナー）：カタログの末尾に置く（観測の rules_ext の今の 95 列の並びを変えず、96 列目にする。案 B）
+    Item {
+        key: "calls.furiten_tsumo",
+        title: "フリテンの時のツモ和了",
+        kind: b(
+            "フリテンでもツモ和了できる",
+            "フリテンアガリ禁止：捨て牌のフリテン・立直の後の見逃しのフリテンの間は、ツモ和了もできない（ロンは今までどおりできない）",
+        ),
+        desc: "要件 3 版 §2.6・CUSTOM_TILES_PLAN §14、オーナー 2026-12-28。同巡のフリテン（ロンできる牌を見送った）は、ツモ和了については自分のツモの時点で解ける（その後の自分のツモで和了できる。ロンについては自分の打牌まで続く今のまま。Q42）。捨て牌のフリテンや立直の後の見逃しが同時にあれば和了できない。フィーバーの人はフリテンにならないので和了できる。流局の聴牌は変えない。2026-12-28 に足した。足す前の動作は `true`",
+        default: "true",
+        related: &[
+            "riichi.furiten_riichi",
+            "riichi.auto_win_after_riichi",
+            "calls.furiten_on_yakuless_pass",
+            "kita.furiten",
+        ],
+        play: true,
+    },
 ];
 
 pub fn item(key: &str) -> Option<&'static Item> {

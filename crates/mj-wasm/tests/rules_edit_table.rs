@@ -29,7 +29,7 @@ fn the_table_matches_the_catalog() {
 }
 
 #[test]
-fn the_tenhou_split_is_46_hidden_3_fixed_127_editable_and_yonma_hides_one_more() {
+fn the_tenhou_split_is_46_hidden_3_fixed_128_editable_and_yonma_hides_one_more() {
     let t = Table::repo();
     assert_eq!(t.hidden.len(), 46);
     let count = |base: &str, s: Shown| {
@@ -48,12 +48,12 @@ fn the_tenhou_split_is_46_hidden_3_fixed_127_editable_and_yonma_hides_one_more()
     };
     assert_eq!(count("tenhou-sanma", Shown::Hidden), 46);
     assert_eq!(count("tenhou-sanma", Shown::Fixed), 3);
-    assert_eq!(count("tenhou-sanma", Shown::Editable), 127);
+    assert_eq!(count("tenhou-sanma", Shown::Editable), 128);
     // 四麻は払い・北抜きも固定（validate の 4 人の関係）
     // 萬子の混一色の役満（yaku.extra_yakuman）も出さない（三麻だけの決まり。オーナー 2026-12-28）
     assert_eq!(count("tenhou-yonma", Shown::Hidden), 47);
     assert_eq!(count("tenhou-yonma", Shown::Fixed), 5);
-    assert_eq!(count("tenhou-yonma", Shown::Editable), 124);
+    assert_eq!(count("tenhou-yonma", Shown::Editable), 125);
     assert_eq!(
         t.shown("tenhou-yonma", "yaku.extra_yakuman"),
         Some(Shown::Hidden)

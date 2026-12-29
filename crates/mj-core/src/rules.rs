@@ -447,6 +447,11 @@ pub struct CallRules {
     /// false は払いを変えない（足す前の動作、[`ADDED_KEYS`]）
     #[serde(default)]
     pub daiminkan_rinshan_pao: bool,
+    /// 2026-12-28 に足した（CUSTOM_TILES_PLAN §14、要件 3 版 §2.6、オーナー）：false はフリテンアガリ禁止（捨て牌のフリテン・
+    /// 立直の後の見逃しの間は、ツモ和了もできない。同巡のフリテンは、ツモ和了については自分のツモの時点で解ける〔Q42〕）。
+    /// true はフリテンでもツモ和了できる（足す前の動作、[`ADDED_KEYS`]）
+    #[serde(default = "yes")]
+    pub furiten_tsumo: bool,
 }
 
 rule_enum! {
@@ -710,6 +715,8 @@ pub const ADDED_KEYS: &[(&str, &str)] = &[
     ("tiles.copies", "{}"),
     // 2026-12-26：大明槓の嶺上開花の責任払い（YONMA_PLAN Q-Y4、オーナー。今のプリセットはどれも false）
     ("calls.daiminkan_rinshan_pao", "false"),
+    // 2026-12-28：フリテンアガリ禁止（CUSTOM_TILES_PLAN §14、オーナー。今のプリセットはどれも true）
+    ("calls.furiten_tsumo", "true"),
 ];
 
 rule_enum! {
