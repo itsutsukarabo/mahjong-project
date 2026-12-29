@@ -202,6 +202,12 @@ def collect_branch(model, cfg, games: int, seed: int, acts, layout, n_states: in
         if steps % 2000 == 0:
             log(f"steps {steps}: states {len(states)}, results {len(results)}, active {active}, free {free_gb():.1f} GB, {time.time() - t0:.0f}s")
     # 実際に打った対局の数（オーナー 2026-12-28 の 1a）：終わった元の対局の数と、3,000 個目の局面を取った対局の番号 ＋ 1
+    # - games_finished：ループを抜けるまでに終わった元の対局（枝分かれでない）の数。局面がそろい打ち直しが終わったら、打っている途中の対局を残して抜ける
+    # - games_to_last_state：最後に取った局面の対局の番号 ＋ 1。その対局はまだ終わっていないことがあるので、games_finished より大きいことがある
+    #   （§8.8 の β の u25：33,606 ＞ 33,594）
+    # - いつも成り立つ関係（2026-12-29、test_probe_infer_chunk）：元の対局は schedule の番号の順に、min(256, games) の卓で始まり、
+    #   元の卓の対局が終わるとその卓で次の番号を始める（mj-py env.rs の start_games・next_spec。枝分かれの卓は終わると消え、次の対局を始めない）。
+    #   なので、始めた対局の数 ＝ min(games, 卓の数 ＋ games_finished)、games_to_last_state ≦ それ
     return states, {"results": results, "skipped_load": skipped_load, "steps": steps, "games_finished": games_done, "counts": cnt,
                     "games_to_last_state": (states[-1]["game"] + 1) if states else 0}
 

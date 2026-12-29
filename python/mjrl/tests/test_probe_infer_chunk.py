@@ -62,10 +62,27 @@ def ref(setup):
     return fingerprint(states, br)
 
 
+def counts_ok(done: int, last: int, games: int = GAMES) -> bool:
+    """打った対局の数の 2 つ（recheck_probe.collect_branch の games_finished・games_to_last_state）の、いつも成り立つ関係。
+    元の対局は schedule の番号の順に min(256, games) の卓（riichi_branch.make_env）で始まり、終わった卓で次の番号を始めるので、
+    最後に局面を取った対局（番号 ＋ 1 ＝ last）は始めた対局（min(games, 卓 ＋ done)）の中にある。その対局はまだ終わっていないことがあるので、
+    last ≦ done とは限らない（2026-12-29：ルールの列が 224 → 225 になり、新しく作るモデルの重みが変わって 244 ＞ 239 で落ちた。§8.8 の β の u25 も 33,606 ＞ 33,594）"""
+    tables = min(256, games)
+    return 0 < last <= min(games, tables + done) and 0 <= done <= games
+
+
+def test_counts_relation():
+    """関係の形：途中の対局から最後の局面を取っても成り立ち、始めていない番号の局面は外れる"""
+    assert counts_ok(239, 244) and counts_ok(251, 244)
+    assert counts_ok(0, 256) and not counts_ok(0, 257)
+    assert not counts_ok(10, 0) and not counts_ok(GAMES + 1, 1) and not counts_ok(10, GAMES + 1)
+
+
 def test_infer_chunk_does_not_change_results(setup, ref, monkeypatch):
     st, res, ms, done, last = ref
     assert len(st) == N_STATES and len(res) == N_STATES * 2 * REPS
-    assert 0 < last <= done <= GAMES
+    # 守りたいこと：打った対局の数が、取った局面と食い違わない（数え違いで 0 や上限の外にならない）。分け方で変わらないことは下の got == ref で見る
+    assert counts_ok(done, last), (done, last)
     seen = spy(monkeypatch)
     for chunk in (64, 17):
         seen.clear()
