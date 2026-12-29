@@ -114,6 +114,20 @@ describe("the files", () => {
     expect(MAX_BYTES).toBe(300_000_000);
   });
 
+  it("a record written before GAME_PROTOCOL 29 (info.json with rules as a name, length, and a fever game with a changed time) is still found and served", async () => {
+    const r = open();
+    r.save(game(1));
+    await r.idle();
+    // 前の形の info.json（rules は名前、length の欄あり）。持ち時間は info.json には書いていなかった。フィーバーの持ち時間を変えた部屋の対局でも同じ
+    const info = join(dir, id(1), "info.json");
+    const old = { ...JSON.parse(readFileSync(info, "utf8")), rules: "fever-sanma", length: "single" };
+    writeFileSync(info, JSON.stringify(old));
+    const again = open();
+    expect(again.summary().games).toBe(1);
+    expect(again.has(id(1))).toBe(true);
+    expect(JSON.parse(readFileSync(info, "utf8"))).toEqual(old);
+  });
+
   it("removes only what this server wrote: other files, changed folders and links stay, and what a link points to", async () => {
     const r = open();
     for (const n of [1, 2, 3]) r.save(game(n));

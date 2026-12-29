@@ -227,11 +227,19 @@ describe("room-store", () => {
       expect(["length" in back, "time" in back]).toEqual([false, false]);
     }
     // 直せない古い形は読まない：フィーバー三麻の持ち時間を変えた部屋（フィーバーは持ち時間も変えない：PLAN §2.1）、持ち時間なし
+    // 読まない部屋のファイル（部屋・対局の一覧・成績の行）は消さず、1 バイトも変えない（過去の対局の記録を消さない。オーナー 2026-12-29）
     for (const bad of [old("fever-sanma", "single", { enabled: true, per_action: 5, reserve: 20 }), old("tenhou-sanma", "single", { enabled: false, per_action: 0, reserve: 0 })]) {
       writeFileSync(at, JSON.stringify(bad));
+      const stats = join(dir, room.code, "stats.jsonl");
+      writeFileSync(stats, `${JSON.stringify({ ...LINE, rules: bad.rules, length: bad.length })}\n`);
+      const before = [readFileSync(at, "utf8"), readFileSync(stats, "utf8")];
       said = [];
-      expect(store().loaded).toEqual([]);
+      const t = store();
+      expect(t.loaded).toEqual([]);
       expect(said).toHaveLength(1);
+      expect(said[0]).toContain("left alone");
+      await t.idle();
+      expect([readFileSync(at, "utf8"), readFileSync(stats, "utf8")]).toEqual(before);
     }
   });
 
