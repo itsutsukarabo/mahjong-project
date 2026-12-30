@@ -302,3 +302,39 @@ test("online, over the table: the panel closes when the choices of your turn com
   await page.waitForTimeout(300);
   await expect(page.locator("#rulesPanel")).toBeVisible();
 });
+
+// 右上の 3 つ（ルール・設定・退出、84px ずつ。オーナー 2026-12-30 16:40）：いちばん小さい大きさでも字が切れず、押せる大きさがある。
+// 押せる大きさの線は画面の px で 24×24（WCAG 2.5.8 の最小）。MJ_SHOT_DIR があれば右上の写しを置く（報告のため）
+for (const [w, h] of [[1024, 768], [1280, 720]] as const)
+  for (const view3d of [false, true])
+    test(`the three top buttons fit their words and are big enough to press at ${w}x${h} ${view3d ? "3D" : "2D"}`, async ({ page }) => {
+      await solo(page, w, h, `&rules=tenhou-sanma${view3d ? "&view=3d" : ""}`);
+      const got = await page.evaluate(() =>
+        ["rulesBtn", "settings", "exit"].map((id) => {
+          const b = document.getElementById(id)!;
+          const r = b.getBoundingClientRect();
+          const range = document.createRange();
+          range.selectNodeContents(b);
+          const t = range.getBoundingClientRect();
+          return { id, text: b.textContent!.trim(), r: { x: r.x, y: r.y, w: r.width, h: r.height }, t: { x: t.x, y: t.y, w: t.width, h: t.height }, clipX: b.scrollWidth > b.clientWidth, clipY: b.scrollHeight > b.clientHeight, font: getComputedStyle(b).fontSize };
+        }),
+      );
+      console.log(`top buttons ${w}x${h} ${view3d ? "3D" : "2D"}: ${got.map((g) => `${g.text} ${g.r.w.toFixed(1)}×${g.r.h.toFixed(1)} 字 ${g.t.w.toFixed(1)}×${g.t.h.toFixed(1)} (${g.font})`).join("・")}`);
+      expect(got.map((g) => g.text)).toEqual(["ルール", "設定", "退出"]);
+      for (const g of got) {
+        expect(g.clipX || g.clipY, `${g.id} の字があふれる`).toBe(false);
+        expect(g.t.x >= g.r.x && g.t.x + g.t.w <= g.r.x + g.r.w && g.t.y >= g.r.y && g.t.y + g.t.h <= g.r.y + g.r.h, `${g.id} の字がボタンの外に出る`).toBe(true);
+        expect(g.r.w >= 24 && g.r.h >= 24, `${g.id} が小さい`).toBe(true);
+        expect(g.r.x + g.r.w <= w && g.r.y >= 0).toBe(true);
+      }
+      for (let i = 0; i + 1 < got.length; i++) expect(hit(got[i].r, got[i + 1].r)).toBe(false);
+      await page.locator("#rulesBtn").click();
+      await expect(page.locator("#rulesPanel")).toBeVisible();
+      await page.locator("#rulesPanelClose").click();
+      const dir = process.env.MJ_SHOT_DIR;
+      if (dir) {
+        const x = got[0].r.x - 8;
+        await page.screenshot({ path: `${dir}/top-${w}x${h}-${view3d ? "3d" : "2d"}.png`, clip: { x, y: 0, width: w - x, height: got[0].r.y + got[0].r.h + 8 } });
+        await page.screenshot({ path: `${dir}/full-${w}x${h}-${view3d ? "3d" : "2d"}.png` });
+      }
+    });
