@@ -2,6 +2,9 @@
 // 窓に同じ局の kyoku_end の祝儀を出す（枚数が動いた局だけ）。窓の間、卓は和了・流局の時点のまま（kyoku_end の時点へ進めない）。祝儀のないルールは今までどおり
 import type { Page } from "@playwright/test";
 import { expect, hang, test } from "./guard";
+import { onFailure } from "./game-actions";
+
+test.use(onFailure);
 
 /** 1 人の対局（天鳳三麻の半荘、相手は RuleBot、窓あり）。edits は詳細設定 */
 async function open(page: Page, edits: Record<string, unknown>) {
