@@ -327,14 +327,14 @@ for (const [w, h] of [[1024, 768], [1280, 720]] as const)
         expect(g.r.w >= 24 && g.r.h >= 24, `${g.id} が小さい`).toBe(true);
         expect(g.r.x + g.r.w <= w && g.r.y >= 0).toBe(true);
       }
-      for (let i = 0; i + 1 < got.length; i++) expect(hit(got[i].r, got[i + 1].r)).toBe(false);
+      for (let i = 0; i + 1 < got.length; i++) expect(hit(got[i]!.r, got[i + 1]!.r)).toBe(false);
       await page.locator("#rulesBtn").click();
       await expect(page.locator("#rulesPanel")).toBeVisible();
       await page.locator("#rulesPanelClose").click();
       const dir = process.env.MJ_SHOT_DIR;
       if (dir) {
-        const x = got[0].r.x - 8;
-        await page.screenshot({ path: `${dir}/top-${w}x${h}-${view3d ? "3d" : "2d"}.png`, clip: { x, y: 0, width: w - x, height: got[0].r.y + got[0].r.h + 8 } });
+        const x = got[0]!.r.x - 8;
+        await page.screenshot({ path: `${dir}/top-${w}x${h}-${view3d ? "3d" : "2d"}.png`, clip: { x, y: 0, width: w - x, height: got[0]!.r.y + got[0]!.r.h + 8 } });
         await page.screenshot({ path: `${dir}/full-${w}x${h}-${view3d ? "3d" : "2d"}.png` });
       }
     });
