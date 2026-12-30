@@ -162,4 +162,4 @@
 - 問い：CLAUDE.md の「全部のセッションに共通の決まり」の「プロセス」は「プロセスの木ごと止める（Windows では `taskkill /T`）」と書く。SESSION_RULES §6 は「`taskkill /T` のように、親の番号だけでたどる止め方は使わない。`tools/launch_hidden.py --stop` で、起動した時刻で照合した木を親から 1 つずつ止める」と書く。配信の記憶（own-processes-only など）も前の形（`taskkill //PID x //T //F`）のまま。どちらに合わせるか
 - 案：a. SESSION_RULES §6 に合わせ、CLAUDE.md の「プロセス」の行をオーナーが直す（配信は記憶を直し、今後は launch_hidden.py --stop だけを使う）。b. CLAUDE.md のまま（taskkill /T も可）
 - すすめ：a（12/29 06:06 に、親の番号でたどる止め方でほかの木を巻き込んだ件があり、SESSION_RULES の方が新しい）。配信は答えを待つ間も、launch_hidden.py --stop だけを使う
-- 状態：待ち
+- 状態：Q-フィーバー-4 と同じ件。そちらで答え済み（オーナー 2026-12-31）
