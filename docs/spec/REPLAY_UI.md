@@ -345,9 +345,13 @@ playCues(screen, before, cuesBetween(prev, view, …), { duration, scale });
   |---|---|---|---|---|---|---|
   | `nukiMany`（北以外も抜くか） | `kita.tiles` に `N` 以外がある | 「キタ」「北抜き」→「抜き」（`labels.ts` の `NUKI_JA`）、抜いた牌の置き場 | いいえ | いいえ | はい | いいえ |
   | `feverTiles`（フィーバーの牌が山に入るか） | `tiles.manzu = "ones_sevens_fi_ba"`、`tiles.red_sevens`・`tiles.rainbow_sevens`・`tiles.pocchi` が 1 枚以上 | 牌の一枚絵に 9 枚足す、絵の出どころの表記 | いいえ | はい | はい | いいえ |
-  | `nukiDora`（抜きドラがあるか。S-1、2026-12-27 オーナー） | `kita.mode` が `"none"` でない（天鳳四麻は `"none"`、天鳳三麻・フィーバー三麻は `"nukidora"`。ないキーは今の三麻と同じで「ある」） | 和了の窓のドラの欄の「抜きドラ」の行（ないときは出さない）。北の置き場を北を抜く前から取っておくか（`table.ts` の `keepsNorth`。2026-12-28 オーナー：前は三麻なら取っていた。天鳳三麻は取り・天鳳四麻は取らないのは前と同じで、四麻の北抜きでも北を抜いて副露が動かない） | はい | はい | はい | はい |
+  | `nukiDora`（抜きドラがあるか。S-1、2026-12-27 オーナー） | `kita.mode` が `"none"` でない（天鳳四麻は `"none"`、天鳳三麻・フィーバー三麻は `"nukidora"`。ないキーは今の三麻と同じで「ある」） | 和了の窓のドラの欄の「抜きドラ」の行（ないときは出さない）。北の置き場を北を抜く前から取っておくか（`table.ts` の `keepsNorth`。2026-12-28 オーナー：前は三麻なら取っていた。天鳳三麻は取り・天鳳四麻は取らないのは前と同じで、四麻の北抜きでも北を抜いて副露が動かない。2026-12-30、R15 を外した f4b4743 の後に、四麻の北抜きの牌譜で確かめた：下の注） | はい | はい | はい | はい |
   | `chips`（祝儀があるか。2026-12-28 オーナー、CUSTOM_RULES_PLAN §7） | `chips.enabled` が true（`chipsEnabled`。ないキーは祝儀なし。今のプリセットはどれも false） | 局の結果の窓の祝儀の欄、対局の終わりの窓の祝儀の列（§5.3） | いいえ | いいえ | いいえ | いいえ |
   | 牌譜が v0.7 か | 画面では決めない（`mj_log` の `format_version_for`、LOG_FORMAT §3.1） | — | はい | はい | はい | いいえ |
+
+- **四麻の北抜きの確かめ**（2026-12-30 オーナー。R15〔4 人なら北抜きなし〕を外した f4b4743 の後）：天鳳四麻のプリセットに `kita.mode = "nukidora"` と `wall.rinshan_max = 8`（嶺上ツモの上限 ＝ 4 ＋ 抜ける北の 4 枚。天鳳三麻と同じ。フィーバーのテスト `crates/mj-core/tests/people_relations.rs` の `yonma_nukidora_8` と同じルール）を足したルールで、RuleBot の自己対戦の半荘を 1 本作った（`crates/mj-log/tests/f20_yonma_kita_logs.rs`、`stream/tests/logs/yonma-kita/tenhou-yonma-kita-9.mjlog.jsonl`。9 局・北抜き 31 回、1 人が 1 局に北を 4 枚、上の席の副露と北抜き、1 局の嶺上ツモ 6 回）
+  - テスト：`replay/tests/yonma-kita.spec.ts`（PC・スマホ）と `stream/tests/yonma-kita.spec.ts`（1920×1080・1280×720・固定レイアウト）が、全部の時点で、4 席とも北の置き場がある（天鳳四麻の牌譜ではない）・北を抜いても手牌の抜けた所より前の牌と副露と他の席の牌が動かない（中心で 1px まで。`layout-stable.spec.ts` と同じ測り方）・牌の幅が天鳳四麻と同じ・牌が画面からはみ出さないことを確かめる（測りは `stream/tests/kita-walk.ts`。`keepsNorth` を false にすると落ちる）。写しは `yonma-kita`（PC・スマホ）と配信の `fixed-yonma-kita`（局 8 の 80 番目）
+  - **スマホの縦画面の下の席**は、その局で最初の北を抜く時に手牌が 17.5px 動く（北の置き場の空きが、北 1 枚と枚数の幅より狭い）。天鳳三麻の今の牌譜（`rulebot`）でも同じで、前からある形（縦画面は帯の作りが違うので、`layout-stable.spec.ts` も PC でだけ比べている）。テストはスマホでは、この動きの他は動かないことを確かめる
 
 - 見本：`tiles.html?fever=1`（下に 9 枚を大・横向きで、表記と印を添えて並べる）
 - テスト：`render-2d/tests/tile-faces.test.ts`（今の 38 枚の絵の名前が前の決まりと同じ・9 枚の種類と印とファイル・ない印は絵なし・既定の一枚絵の並びが変わらない・絵ごとの出典の注）、`replay.spec.ts` の「fever tiles: added to the atlas only when asked…」（既定のページはフィーバーの絵を読まない・`?fever=1` で 47 マス・9 枚が別々のマス）と写し `tiles-fever`（ubuntu の CI、PC だけ。スマホの project はこのページを 708px 幅で組んで縮めるので、要素の写しが別の所を撮る）。
