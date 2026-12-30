@@ -34,7 +34,7 @@
 - commit・push の前に最新の main を取り込み、自分が触っていないファイルが差分に入っていないか確かめる。**テストなしで push しない**（D-145）
 - CI（GitHub Actions）は main への push ごとに動く。**push を始めたら待たずに報告して止まる**：`tools/push.sh` と、push の終わり・CI の結果の見張りを裏で回したまま報告する（push.sh の状態〔順番待ち・検査中・push 済み〕と CI の run の番号を書く）。**push.sh の検査は push 用の作業フォルダ（セッションごとに 1 つ、`~/.mj-push-wt/`）で回るので、push.sh が動いている間も自分の作業フォルダで作業を続けてよい**（push されるのは起動したときの HEAD のコミットだけ。push の後は `bash tools/realign.sh` で main に合わせる。案 B、オーナー 2026-12-15。古い push.sh〔取り込む前の写し〕は作業フォルダで検査するので、取り込むまでは今までどおり書き替えない）。push.sh が失敗したら直して push し直す。**CI が赤なら**、自分の持ち物（下の表）の所なら次の作業より先に直し、持ち物の外・どちらの変更のせいか分からないときは直さずに、落ちたテストの名前と run の番号を報告する。緑なら次の報告で一言書く（オーナー 2026-12-15）
 - **報告・説明・質問はすべて日本語で書く**（途中経過の一言も。コード・コマンド・ファイル名・ログやエラーの引用はそのままでよい。オーナー 2026-12-15）
-- push の前に `tools/check.sh`（CI と同じ検査）を通す。`git config core.hooksPath .githooks` で pre-push フックとして自動で回る（`docs/research/DEV_SETUP.md` §6）。**失敗する状態を main に push しない**。`--no-verify` は使わない
+- push の前に `tools/check.sh` を通す（変えた所に合わせた段。全部の段は CI と nightly で回る。`docs/research/DEV_SETUP.md` §6）。`git config core.hooksPath .githooks` で pre-push フックとして自動で回る（フックから回る時は全部の段）。**失敗する状態を main に push しない**。`--no-verify` は使わない
 
 ## 全部のセッションに共通の決まり
 

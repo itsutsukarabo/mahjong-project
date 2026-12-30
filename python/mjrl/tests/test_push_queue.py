@@ -1799,3 +1799,28 @@ def test_push_sh_gives_the_check_the_main_it_took_in(repos):
     assert rc == 0, out
     lines = log.read_text(encoding="utf-8").splitlines()
     assert lines and all(x.split()[0] == x.split()[1] for x in lines), lines  # 渡した番号 ＝ その写しの origin/main（取り込んだ main）
+
+
+def test_mj_check_all_goes_from_push_sh_to_the_check_and_every_stage_is_chosen(repos):
+    """MJ_CHECK_ALL=1 を付けて push.sh を回すと、push 用の作業フォルダの本物の check.sh に渡り、BASE があっても全部の段になる（オーナー 2026-12-31 の 3）。
+    比べ：付けない時は、web だけの変更で gen,web。check.sh は MJ_CHECK_SELECT_ONLY=1 で段を選んだら終わる（本物の検査は回さない）"""
+    seed = repos.clone("s")
+    for f in ("check.sh", "check_select.py"):
+        shutil.copy(ROOT / "tools" / f, seed / "tools" / f)
+    repos.git(seed, "add", "-A")
+    repos.git(seed, "commit", "-q", "-m", "real check")
+    repos.git(seed, "push", "-q", "--no-verify", "origin", "HEAD:main")
+    a = repos.clone("a")
+    (a / "web").mkdir()
+    path = os.pathsep.join([str(Path(sys.executable).parent), repos.env["PATH"]])
+    marks = []
+    for name, more in (("web/x.ts", {}), ("web/y.ts", {"MJ_CHECK_ALL": "1"})):
+        (a / name).write_text("x\n", encoding="utf-8")
+        repos.git(a, "add", name)
+        repos.git(a, "commit", "-q", "-m", name)
+        rc, out = repos.finish(repos.start(a, MJ_CHECK_SELECT_ONLY="1", PATH=path, **more))
+        assert rc == 0, out
+        m = push_mark(repos, a)
+        marks.append((m.get("stages"), m.get("reason")))
+    assert marks == [("gen,web", "gen: web/x.ts; web: web/x.ts"), (ALL_STAGES, "all (MJ_CHECK_ALL)")], marks
+    assert repos.main_log()[:2] == ["web/y.ts", "web/x.ts"]

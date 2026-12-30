@@ -245,6 +245,11 @@ git config core.hooksPath .githooks
 bash tools/check.sh
 ```
 - `tools/check.sh`：fmt → **速い確かめ**（キーの一覧の写しがそろっているか〔`tools/check_key_lists.py`、§6.2.3 の H2〕→ CI の組に漏れがないか〔`tools/ci_groups.py check`、§6.2.4〕→ 牌譜サンプルが最新か → ルールカタログが最新か → テスト対応表（`--strict`）→ 質問票の生成部分が最新か（`questions-check`）→ TS の型 → シナリオの一覧）→ clippy（`-D warnings`）→ `mj_py` を手元のコードから作る（下）→ テストを組み立てる → **cargo のテスト（cargo-nextest、8 本ずつ）と Python のテスト（`python/mjrl/tests`、CI と同じ 3 組）を同時に回す**（2026-12-16、§6.2.5。出力は `target/check-logs/`）。1つでも失敗したら止まり、push もされない。速い確かめを先にしたのは 2026-12-15（§6.2 の G）：そこで落ちるときに 1〜2 分で分かる（前は cargo test の後で約 11 分後）
+- **回す段は、変えた所で選ぶ**（案 A、オーナー 2026-12-30）：
+  - push.sh は、取り込んだ main の番号を `MJ_CHECK_BASE` で渡す。check.sh は、`tools/check_select.py` の表で、`BASE...HEAD` の変えた所から段（fmt・gen・ci・clippy・mjpy・rust・web・pytest・pydocs）を選ぶ。例：web だけなら gen・web、python だけなら gen・mjpy・pytest。Rust・rules・fixtures・tools と、表にない所は全部
+  - 全部を回すのは、BASE がない時（pre-push のフック・手で `bash tools/check.sh` を回す時）と `MJ_CHECK_ALL=1` の時（例：`MJ_CHECK_ALL=1 bash tools/push.sh …`）。全部の検査は、push の後の CI と nightly
+  - 選んだ段と理由は、check.log の `== stages:` の行と、mj-push-log の `stages=`・`reason=` に残る
+  - **手元で飛ばした段が CI か nightly で落ちたら、すぐ直し、その落ち方を捕まえる行を表に 1 本足す**（テストも付ける）
 - **`mj_py` は検査のたびに手元のコードから作る**（2026-12-13）：`target/check-mj-py/` に置き、Python のテストにだけ `PYTHONPATH` で使わせる。uv は `mj-core` などの変更では `.venv` の `mj_py` を作り直さないので、古いエンジンのまま D-147 の A テストが通ることがあった。`.venv` は入れ替えない（動いている学習が読み込んでいることがある）ので、手で `uv run` するときは今までどおり `uv sync --reinstall-package mj-py` が要る。変更がなければ 0.2 秒、`mj-core` を変えた後で 9 秒［実測：2026-12-13、CPU はほかの作業で混んだ状態］
 - CI にだけあるもの：majiang-core・RiichiEnv との差分テスト（Node・Python の環境が要るため。手元で回す手順は §4）。push ごとの CI は ubuntu だけで、同じ中身の Windows の check は nightly（§6.2.4）
 - 時間の目安：変更がなければ数十秒、全体の再ビルドが要るときは数分［実測：2026-11-28、Windows ネイティブ］
@@ -288,6 +293,7 @@ bash tools/realign.sh [--wip]                               # push の後に、�
        起動すると自分の PID と起動した時刻を `load.id` に書き、push.sh は検査の終わり（落ちた時・メモリで止めた時・Ctrl+C／TERM を含む）に、その PID の今の起動した時刻が同じかを
        確かめてから木ごと止める（`taskkill /T`。止めたら `mj-push-log` に `load_stopped=<PID>`）。確かめられなければ止めずに「注意：…」と出す。Linux は bash の繰り返しを `/proc/<PID>/stat` の起動した時刻で確かめて止める
      - CPU の重なりを待つ形（始める前に CPU を見る〔B〕・重い作業の名札〔C〕）は、この記録で数字が集まってからオーナーが決める
+     - **待った時間**（オーナー 2026-12-30）：`mj-push-log` には、`slot_wait`（枠を待った秒。順番と空きメモリ）・`mem_wait`（そのうち空きメモリを待った秒）・`lock_wait`（鍵を待った秒。検査の前に鍵を取った時は `lock_wait=N before_check`）も残る
      - **初めての重い時の数字**（フィーバーの push、533d3824、検査 12/26 15:01:26〜15:21:41 JST、`load.log` 37 行。作業フォルダの名前の欄の前の形）：
        37 行のうち 30 行が `cpu=96%` 以上、空きは 18543〜26970 MB。CPU を多く使っていたのはどれも BelowNormal の python（63192 が最大 2046%、47332 が最大 1846%、
        58512・60544・64500 が最大 900〜1100% ほど）と、BelowNormal の node・テストの exe。ふつうの優先度で目立ったのは chrome（46416、最大 34%）・obs64（2840、7〜17%）・claude（7836、最大 20%）だけ。
@@ -412,6 +418,12 @@ bash tools/realign.sh [--wip]                               # push の後に、�
 - 決め方：**8 GB ＋ 検査の一番大きいとき（11 GB）× 検査の数**。check.sh の回し方を変えたら測り直し、`CHECK_PEAK_GB` だけを直す
 - 始めた後の備え（オーナー 2026-12-16）：検査の間に空きが 9.5 GB を割ったら、学習ではなく検査の方を止めてやり直す（§6.1 の 4.）。空きは Git Bash の `/proc/meminfo` の MemFree で見る（PowerShell の FreePhysicalMemory との差は 40 MB 以内［実測 3 回］）
 - cargo-nextest が要る：`cargo install cargo-nextest --version 0.9.152 --locked`（CI と同じ版。入っていなければ `cargo test` で回す。遅い）
+- **手元の pytest の 3 組は、手元の時間の記録で分ける**（B1、オーナー 2026-12-30）：`~/.mj-push-wt/pytest-times-local.json`（全部のセッションで 1 つ。`MJ_PYTEST_TIMES_LOCAL` で替えられる）。その回に使った写しは、検査の記録のフォルダの `pytest-times-used.json`
+  - **いつ作り直すか**：check.sh の pytest の 3 組が全部通るたびに、その回の junit の XML から自動で書き直す（`tools/ci_groups.py local-times`、置き換えは一度に）。落ちた回・止まった回の時間は使わない
+  - **新しいファイル**：記録にないファイルは、CI の時間に「手元 ÷ CI」の中央の倍率を掛けた長さとみなす
+  - **作り直したい時**：そのファイルを消す。次に通った回から作り直す。記録がない・読めない時は、CI の時間で分ける（前の組と同じ）
+  - **CI の組**：今までどおり `.github/pytest-times.json`（CI の時間）で分ける（§6.2.4）
+  - **確かめ**：手元の組でも、どのファイルもちょうど 1 つの組に入ることを、`ci_groups.py check-local` が検査のたびに確かめる
 
 #### 6.2.6 push から結果が出るまでの時間：読みの確かめと案（2026-12-16。**作るのはオーナーが決めてから**）
 
