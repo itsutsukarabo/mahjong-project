@@ -1,20 +1,23 @@
 // 学習の run が止まった時の帯の言葉（オーナー 2026-12-31。STREAM_UI §3.4）。
 // stop の行は、手で STOP を置いた時（あとで再開することがある：② では u100・u401 で止めて再開し、u401 は再開まで 2 時間半）にも出るので、
 // 「最後が stop」だけでは決めない。stop の行の reason と、その後の watchdog.jsonl の watchdog_end の status で分ける：
-// - 終わりの条件・更新の上限で止まった（reason が length_end・pillar2_plateau・gate）で、見張りが done で終わった（または見張りの行がまだない）
+// - 本当の終わり（reason が length_end で by が stop_at_update、pillar2_plateau、gate）で、見張りが done で終わった（または見張りの行がまだない）
 //   → 「学習は終わりました（更新 N）」
-// - 手で止めた・止める決まりで止めた・落ちた（reason が manual・stop_rule・error）、または見張りが done 以外の知っている status で終わった
-//   → 「止めています（更新 N）」
+// - 時間の枠・手で渡した更新の数で止まった（length_end で by が max_seconds・max_updates：watchdog.py の train_args が --max-minutes を渡し、
+//   後で再開することがある）、手で止めた・止める決まりで止めた・落ちた（reason が manual・stop_rule・error）、または見張りが done 以外の
+//   知っている status で終わった → 「止めています（更新 N）」（オーナー 2026-12-31）
 // - stop の後に start・resume がある → 止めていない（今までどおり）
 // - 知らない reason・status、reason のない stop の行（前の版の学習） → 決めない（今までの「⏸ 学習は休止中」）
 // 値の一覧は学習のコードから読んだ：reason は python/mjrl/src/mjrl/train.py の train（667〜731 行）と stop_reason_of（741 行）、
 // status は python/mjrl/src/mjrl/watchdog.py の main（318〜458 行）
 import type { TrainingEvent } from "../shared/protocol.ts";
 
-/** 終わりの条件・更新の上限（length_end〔max_updates・max_seconds・stop_at_update〕・柱 2 の止め時・門に届いた） */
-export const END_REASONS: readonly string[] = ["length_end", "pillar2_plateau", "gate"];
+/** 本当の終わり：柱 2 の止め時・門に届いた。length_end は by で分ける（LENGTH_END_BY） */
+export const END_REASONS: readonly string[] = ["pillar2_plateau", "gate"];
 /** 手で止めた（manual）・止める決まり（stop_rule：ぶれの帯・見張り・D-117）・落ちた（error） */
 export const HALT_REASONS: readonly string[] = ["manual", "stop_rule", "error"];
+/** length_end の by（train.py の train）：stop_at_update は本当の終わり、max_seconds（時間の枠）・max_updates（手で渡した数）は止めている */
+export const LENGTH_END_BY: Readonly<Record<string, "ended" | "halted">> = { stop_at_update: "ended", max_seconds: "halted", max_updates: "halted" };
 /** 見張りの終わりの status。done だけが学習が自分で終わった形 */
 export const WATCHDOG_STATUSES: readonly string[] = ["done", "interrupted", "low_memory", "deadline_after_crash", "gave_up", "eval_gave_up"];
 
@@ -39,9 +42,14 @@ export function runEnd(events: readonly TrainingEvent[]): RunEnd {
   const wd = after.filter((e) => e.event === "watchdog_end").at(-1);
   if (wd && (wd.status === undefined || !WATCHDOG_STATUSES.includes(wd.status))) return null;
   const update = stop.update;
-  if (reason !== undefined && HALT_REASONS.includes(reason)) return { kind: "halted", update };
-  if (reason !== undefined && END_REASONS.includes(reason)) return { kind: wd && wd.status !== "done" ? "halted" : "ended", update };
-  return null;
+  const kind: "ended" | "halted" | null =
+    reason === undefined ? null
+    : HALT_REASONS.includes(reason) ? "halted"
+    : END_REASONS.includes(reason) ? "ended"
+    : reason === "length_end" && stop.by !== undefined ? (LENGTH_END_BY[stop.by] ?? null)
+    : null;
+  if (kind === null) return null;
+  return { kind: kind === "ended" && wd && wd.status !== "done" ? "halted" : kind, update };
 }
 
 /** 帯の言葉。null なら今までの「⏸ 学習は休止中」 */

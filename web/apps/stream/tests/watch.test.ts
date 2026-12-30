@@ -205,7 +205,7 @@ describe("RunWatcher events and the watchdog end (STREAM_UI §3.4)", () => {
     const rows = ev.flatMap((m) => (m.type === "events" ? m.rows : []));
     expect(rows).toEqual([
       { event: "start", update: 0, time: 1 },
-      { event: "stop", update: 9, time: 5, reason: "length_end" },
+      { event: "stop", update: 9, time: 5, reason: "length_end", by: "max_updates" },
       { event: "watchdog_end", update: null, time: 7, status: "done" },
     ]);
     // 後から来た行だけを送り、つなぎ直した時（snapshot）は両方のファイルの行を全部

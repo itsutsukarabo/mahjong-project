@@ -102,6 +102,8 @@ export interface TrainingEvent {
   to_update?: number;
   /** stop の行の止めた理由（length_end・pillar2_plateau・gate・stop_rule・manual・error。python/mjrl/src/mjrl/train.py の train） */
   reason?: string;
+  /** stop の行の by（length_end の時の max_updates・max_seconds・stop_at_update、manual の時の sigint・STOP） */
+  by?: string;
   /** watchdog_end の行（watchdog.jsonl から）の status（done・interrupted・low_memory・deadline_after_crash・gave_up・eval_gave_up） */
   status?: string;
 }

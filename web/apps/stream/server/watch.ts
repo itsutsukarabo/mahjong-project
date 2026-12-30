@@ -610,8 +610,9 @@ export class RunWatcher {
         const event = str(r.event);
         const to = num(r.to_update);
         const reason = str(r.reason);
+        const by = str(r.by);
         return event
-          ? [{ event, update: num(r.update), time: num(r.time), ...(event === "rollback" && to !== null ? { to_update: to } : {}), ...(event === "stop" && reason !== null ? { reason } : {}) }]
+          ? [{ event, update: num(r.update), time: num(r.time), ...(event === "rollback" && to !== null ? { to_update: to } : {}), ...(event === "stop" && reason !== null ? { reason } : {}), ...(event === "stop" && by !== null ? { by } : {}) }]
           : [];
       });
       this.eventFileRows.push(...freshEv);
