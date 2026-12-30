@@ -558,7 +558,25 @@ def slots(repos):
 
 
 def tickets(repos):
-    return sorted(p.name for p in repos.queue.iterdir()) if repos.queue.exists() else []
+    # push.sh と同じく（`ls` で読む）、書きかけの札（点で始まる仮の名前。書いてから名前を付ける）は数えない。前は数えたので、書きかけの札を
+    # 「着いた」とみなし、1.5 秒眠って隠していた（オーナー 2026-12-31 の 7 で見つけた）
+    return sorted(p.name for p in repos.queue.iterdir() if not p.name.startswith(".")) if repos.queue.exists() else []
+
+
+def ticket_names(repos):
+    """鍵の順番の札を並び順に、札に書いた名前で（札の名前は着いた時刻のナノ秒。push.sh は名前の順に並べる）"""
+    names = []
+    for t in tickets(repos):
+        f = repos.queue / t
+        text = f.read_text(encoding="utf-8") if f.exists() else ""
+        names.append(next((x[5:] for x in text.splitlines() if x.startswith("name=")), "?"))
+    return names
+
+
+def watch_lines(trace, low=None):
+    """検査の見張りが 1 回ごとに書いた行（MJ_PUSH_WATCH_TRACE）。low を渡すと、その空きを見た行だけ"""
+    lines = trace.read_text(encoding="utf-8").splitlines() if trace.exists() else []
+    return [x for x in lines if low is None or x.startswith(f"f={low} ")]
 
 
 def stop_all(ps):
@@ -586,7 +604,9 @@ def test_three_staggered_push_in_arrival_order(repos):
             repos.commit(r, f"f{name}")
             ps.append(repos.start(r, "--name", f"session-{name}"))
             until(lambda: len(tickets(repos)) == len(ps), f"ticket of {name}")
-            time.sleep(1.5)  # 前の人の札と時刻がはっきり違う
+            # 前は 1.5 秒眠って「札の時刻がはっきり違う」ことにしていた。札の名前はナノ秒なので、並びが着いた順かを確かめる（オーナー 2026-12-31 の 7）
+            until(lambda: "?" not in ticket_names(repos), f"ticket of {name} is written")
+            assert ticket_names(repos) == [f"session-{x}" for x in "cab"[: len(ps)]], (ticket_names(repos), tickets(repos))
         until(lambda: "順番を待っています" in ps[2].out.read_text(encoding="utf-8"), "b waits its turn")
         out_b = ps[2].out.read_text(encoding="utf-8")
         assert "前に 2 人" in out_b and "先頭：session-c" in out_b, out_b
@@ -614,7 +634,9 @@ def test_a_recheck_keeps_the_place_in_line(repos):
             repos.commit(r, f"f{name}")
             ps.append(repos.start(r, "--name", f"session-{name}", CHECK_SECONDS=sec))
             until(lambda: len(tickets(repos)) == len(ps), f"ticket of {name}")
-            time.sleep(1.5)  # 前の人の札と時刻がはっきり違う
+            # 前は 1.5 秒眠って「札の時刻がはっきり違う」ことにしていた。札の名前はナノ秒なので、並びが着いた順かを確かめる（オーナー 2026-12-31 の 7）
+            until(lambda: "?" not in ticket_names(repos), f"ticket of {name} is written")
+            assert ticket_names(repos) == [f"session-{x}" for x in "cab"[: len(ps)]], (ticket_names(repos), tickets(repos))
         shutil.rmtree(repos.lock)  # 持ち主が返した
         outs = [repos.finish(p) for p in ps]
     finally:
@@ -642,7 +664,6 @@ def test_the_place_in_line_is_returned_when_stopped(repos):
         repos.put_lock(owner.pid, age=60)
         ps.append(repos.start(c, "--name", "session-c", CHECK_SECONDS="0.3"))
         until(lambda: len(tickets(repos)) == 1, "ticket of c")
-        time.sleep(1.5)
 
         def let_go():  # a が札を取ったら持ち主が鍵を返す（c が push して main が進み、a は検査し直す）
             until(lambda: len(tickets(repos)) == 2, "ticket of a")
@@ -781,7 +802,7 @@ def test_third_try_checks_while_holding_the_lock_and_always_gets_in(repos):
 
 def slot_tickets(repos):
     d = repos.lock.parent / "lock.checks.queue"
-    return sorted(p.name for p in d.iterdir()) if d.exists() else []
+    return sorted(p.name for p in d.iterdir() if not p.name.startswith(".")) if d.exists() else []  # 書きかけの札は数えない（tickets と同じ）
 
 
 def hold_slot(repos, pid):
@@ -926,15 +947,18 @@ def test_the_newer_of_two_checks_stops_first(repos):
     a, b = repos.clone("a"), repos.clone("b")
     repos.commit(a, "fa")
     repos.commit(b, "fb")
-    ps = [repos.gated(a, MJ_PUSH_MEM_GRACE="600")]
+    trace = repos.tmp / "watch-a.log"
+    ps = [repos.gated(a, MJ_PUSH_MEM_GRACE="600", MJ_PUSH_WATCH_TRACE=trace.as_posix())]
     try:
         until(lambda: ["start", "a"] in repos.checks(), "a starts")
         ps.append(repos.gated(b, MJ_PUSH_MEM_GRACE="600"))
         until(lambda: ["start", "b"] in repos.checks(), "b starts")
         repos.free.write_text("9000", encoding="utf-8")
         until(lambda: has(ps[1], "検査を止めました（1 回目）"), "b stops")
-        # b が枠を返した後も、空きが戻るまで a は待つ（見張りの 2 秒より長く低いままにする。2026-12-18、混んだ PC で両方が止まった）
-        time.sleep(5)
+        # b が枠を返した後も、空きが戻るまで a は待つ（2026-12-18、混んだ PC で両方が止まった）。前は 5 秒眠るだけで、混むと a の見張りが
+        # 低い空きを一度も見ないまま戻すことがあった（確かめたいことが起きない）。b が止まった後に a の見張りが 2 回は低い空きを見るまで待つ
+        n = len(watch_lines(trace, 9000))
+        until(lambda: len(watch_lines(trace, 9000)) >= n + 2, "a sees the low memory twice after b stopped")
         repos.free.write_text("100000", encoding="utf-8")
         repos.open("a", 1)
         repos.open("b", 2, 3)
@@ -952,15 +976,19 @@ def test_the_older_check_waits_even_if_it_first_sees_low_memory_after_the_newer_
     a, b = repos.clone("a"), repos.clone("b")
     repos.commit(a, "fa")
     repos.commit(b, "fb")
-    ps = [repos.gated(a, MJ_PUSH_MEM_GRACE="600", MJ_PUSH_CHECK_POLL="4")]
+    trace = repos.tmp / "watch-a.log"
+    ps = [repos.gated(a, MJ_PUSH_MEM_GRACE="600", MJ_PUSH_CHECK_POLL="4", MJ_PUSH_WATCH_TRACE=trace.as_posix())]
     try:
         until(lambda: ["start", "a"] in repos.checks(), "a starts")
         ps.append(repos.gated(b, MJ_PUSH_MEM_GRACE="600"))
         until(lambda: ["start", "b"] in repos.checks(), "b starts")
-        time.sleep(5)  # 空きが減る前に、a の見張りが b の枠を一度は見る
+        # 空きが減る前に、a の見張りが b の枠を一度は見る（前は 5 秒眠るだけ。オーナー 2026-12-31 の 7：見張りの記録の行で待つ）
+        until(lambda: any(not x.endswith("seen=") for x in watch_lines(trace, 100000)), "a sees b's slot")
         repos.free.write_text("9000", encoding="utf-8")
         until(lambda: has(ps[1], "検査を止めました（1 回目）"), "b stops")
-        time.sleep(9)  # b が枠を返した後に、a の見張りが 2 回は減りを見る
+        # b が枠を返した後に、a の見張りが 2 回は減りを見る（前は 9 秒眠るだけ）
+        n = len(watch_lines(trace, 9000))
+        until(lambda: len(watch_lines(trace, 9000)) >= n + 2, "a sees the low memory twice after b stopped")
         assert not has(ps[0], "検査を止めました"), ps[0].out.read_text(encoding="utf-8")
         repos.free.write_text("100000", encoding="utf-8")
         # a の見張りは 4 秒ごとなので、検査の終わりに気づくのも遅れ、先に b が push することがある。そのときの取り込み直しの 2 回目も開けておく
@@ -1039,7 +1067,7 @@ def test_each_check_leaves_its_own_logs_and_only_old_ones_of_push_sh_are_removed
     (bad,) = root.iterdir()
     assert bad.name in out  # 落ちたときの知らせに、記録の場所が出る
     assert (bad / "pytest-2.log").read_text().strip() == "detail broken"
-    until(lambda: "said by a" in (bad / "check.log").read_text(), "check.log", 20)
+    until(lambda: "said by a" in (bad / "check.log").read_text(), "check.log")  # 止まった時の打ち切りだけ（前は 20 秒）
     mark = (bad / "mj-push-log").read_text(encoding="utf-8")
     assert "name=session-a" in mark and "rc=1" in mark
     # 印のないフォルダと、形の違う名前（どちらも一番古い）
@@ -1250,7 +1278,7 @@ def test_the_load_recorder_does_not_outlive_the_check(repos, fail):
     assert (rc != 0) == fail, out
     got = [int(x) for x in pids.read_text().split()]
     assert got, "the sampler never started"
-    until(lambda: not any(pid_alive(p) for p in got) and not with_arg(mark), f"sampler left: {got} {with_arg(mark)}", 20)
+    until(lambda: not any(pid_alive(p) for p in got) and not with_arg(mark), f"sampler left: {got} {with_arg(mark)}")  # 止まった時の打ち切りだけ（前は 20 秒）
     if fail:
         assert "検査の間の負荷：記録がありません" in out, out
 
