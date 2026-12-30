@@ -1,0 +1,8 @@
+# /etc/ssh/sshd_config.d/mj-game.conf の例（docs/spec/GAME_SERVER_GUIDE.md §2.5 の 2）。
+# 置く前に、別の窓で鍵で入れることを確かめる。置いたら sudo sshd -t で確かめてから sudo systemctl reload ssh
+# 鍵だけで入る（パスワードでは入らない）
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PubkeyAuthentication yes
+# root では入らない（入ってから sudo を使う）
+PermitRootLogin no
