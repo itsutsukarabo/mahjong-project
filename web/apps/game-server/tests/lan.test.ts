@@ -1,6 +1,7 @@
 // 家の LAN で試す台本（deploy/lan.mjs）：動かしてよいかの決め方と、check・start・status・stop を本物のサーバーのプロセスで。
 // ネットワークとファイアウォールの答えだけをにせものにし、127.0.0.1 で動かす（設定には触らない）
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
+import { promisify } from "node:util";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, join } from "node:path";
@@ -224,8 +225,9 @@ describe("check, start, status, stop with a real server", () => {
     await lan("start", m);
     const { pid } = record();
     // 起動した時に Windows が付ける conhost（画面のない console）のほかに、子はない
-    const kids = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `@(Get-CimInstance Win32_Process -Filter 'ParentProcessId=${pid}' | Where-Object { $_.Name -ne 'conhost.exe' } | ForEach-Object { $_.Name }) -join ','`], { encoding: "utf8", windowsHide: true }).trim();
-    expect(kids).toBe("");
+    // 非同期で聞く（同期で立ち上げると vitest の worker が止まる：sync-spawn.test.ts）
+    const { stdout } = await promisify(execFile)("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `@(Get-CimInstance Win32_Process -Filter 'ParentProcessId=${pid}' | Where-Object { $_.Name -ne 'conhost.exe' } | ForEach-Object { $_.Name }) -join ','`], { encoding: "utf8", windowsHide: true });
+    expect(stdout.trim()).toBe("");
   });
 
   it("a server started by a test stops by itself when the test's process is gone (killed before its clean-up); the real start does not watch (2026-12-27)", async () => {
