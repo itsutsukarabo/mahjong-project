@@ -452,7 +452,7 @@ pub fn rules_edit(base: &str, edits: &str, key: &str, value: &str) -> Result<Str
             "edits": rules_edit::edits_json(&x.edits),
             "fixed": x.fixed.iter().map(|f| json!({
                 "key": f.key, "from": rules_edit::json_of(&f.from), "to": rules_edit::json_of(&f.to),
-                "because": f.because, "text": rules_edit::because_text(f.because),
+                "because": f.because, "text": f.text,
             })).collect::<Vec<_>>(),
         }),
         Err(r) => json!({"ok": false, "refused": r}),

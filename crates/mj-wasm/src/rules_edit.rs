@@ -709,6 +709,8 @@ pub struct Fixed {
     pub to: toml::Value,
     /// どの関係で直したか（[`RELATIONS`] の id）
     pub because: &'static str,
+    /// 画面の言葉（直した向きごと。オーナー 2026-12-30：かっこを 2 重にせず、何をどうしたかが分かる文）
+    pub text: String,
 }
 
 /// [`Table::edit`] の結果
@@ -720,22 +722,26 @@ pub struct Edited {
     pub fixed: Vec<Fixed>,
 }
 
-/// 画面の言葉：持ち時間の 2 つの値を 0 にしたので持ち時間を切った、など（[`Fixed::because`] ごと）
-pub fn because_text(id: &str) -> &'static str {
-    match id {
-        "R18" => "王牌の枚数は、ドラ表示牌の枠の 2 倍より少なくできません",
-        "R21" => "1 手の時間も予備の時間も 0 なので、持ち時間をなしにしました",
-        "K1" => {
-            "北抜きの有無に合わせて、嶺上ツモの上限を 4 ＋ 抜ける牌の枚数（北抜きなしなら 4）にしました"
-        }
-        "R5" => {
-            "萬子に合わせて、赤 5m の枚数を直しました（5m のない萬子では 0 枚、5m を戻したら基本の枚数）"
-        }
-        "R19" => {
-            "嶺上牌の別の列は、山の形が fixed_rinshan の時だけ使い、嶺上ツモの上限はその枚数までです"
-        }
-        _ => "",
-    }
+/// 画面の言葉（[`Fixed::text`]。直した向きごと）
+mod say {
+    pub const R18_SLOTS: &str = "王牌を減らしたので、ドラ表示牌の枠を王牌の半分にしました";
+    pub const R18_DEAD: &str = "ドラ表示牌の枠を増やしたので、王牌を枠の 2 倍にしました";
+    pub const R5_OFF: &str = "5m のない萬子なので、赤 5m を 0 枚にしました";
+    pub const K1_ON: &str = "北抜きを入れたので、嶺上ツモの上限を 4 ＋ 抜ける牌の枚数にしました";
+    pub const K1_OFF: &str = "北抜きを外したので、嶺上ツモの上限を 4 に戻しました";
+    pub const R19_LAYOUT_OFF: &str =
+        "嶺上牌を別の列に持つ山の形でなくなったので、嶺上牌の列を 0 枚にしました";
+    pub const R19_LAYOUT_ON: &str =
+        "嶺上牌を別の列に持つ山の形にしたので、嶺上牌の列を嶺上ツモの上限と同じ枚数にしました";
+    pub const R19_MAX_UP: &str = "嶺上ツモの上限を上げたので、嶺上牌の列も同じ枚数にしました";
+    pub const R19_MAX_BACK: &str = "嶺上ツモの上限を戻したので、嶺上牌の列も同じ枚数に戻しました";
+    pub const R19_TILES_DOWN: &str = "嶺上牌の列を減らしたので、嶺上ツモの上限を列の枚数にしました";
+    pub const R21: &str = "1 手の時間も予備の時間も 0 なので、持ち時間をなしにしました";
+}
+
+/// 萬子を全部に戻した時の赤 5m の言葉（数は基本の値から）
+fn r5_back(n: i64) -> String {
+    format!("萬子を全部に戻したので、赤 5m を基本の枚数（{n} 枚）に戻しました")
 }
 
 impl Table {
@@ -869,16 +875,18 @@ impl Table {
             set_key(&mut t, k, v.clone());
         }
         let mut fixed = Vec::new();
-        let mut fix = |t: &mut toml::Table, k: &str, to: toml::Value, because: &'static str| {
-            let from = lookup(t, k).cloned().expect("a rules key");
-            set_key(t, k, to.clone());
-            fixed.push(Fixed {
-                key: k.to_string(),
-                from,
-                to,
-                because,
-            });
-        };
+        let mut fix =
+            |t: &mut toml::Table, k: &str, to: toml::Value, because: &'static str, text: &str| {
+                let from = lookup(t, k).cloned().expect("a rules key");
+                set_key(t, k, to.clone());
+                fixed.push(Fixed {
+                    key: k.to_string(),
+                    from,
+                    to,
+                    because,
+                    text: text.to_string(),
+                });
+            };
         let int =
             |t: &toml::Table, k: &str| lookup(t, k).and_then(toml::Value::as_integer).unwrap_or(0);
         let float = |t: &toml::Table, k: &str| match lookup(t, k) {
@@ -899,6 +907,7 @@ impl Table {
                         "wall.dora_indicator_slots",
                         toml::Value::Integer(dead / 2),
                         "R18",
+                        say::R18_SLOTS,
                     );
                 }
             } else {
@@ -907,6 +916,7 @@ impl Table {
                     "wall.dead_wall",
                     toml::Value::Integer(2 * slots),
                     "R18",
+                    say::R18_DEAD,
                 );
             }
         }
@@ -923,7 +933,13 @@ impl Table {
             );
             let red = int(&t, "tiles.red_fives.m");
             if !now && red != 0 {
-                fix(&mut t, "tiles.red_fives.m", toml::Value::Integer(0), "R5");
+                fix(
+                    &mut t,
+                    "tiles.red_fives.m",
+                    toml::Value::Integer(0),
+                    "R5",
+                    say::R5_OFF,
+                );
             } else if now && !was && red == 0 {
                 let base_red = self.preset(base)?.tiles.red_fives.m as i64;
                 if base_red != 0 {
@@ -932,6 +948,7 @@ impl Table {
                         "tiles.red_fives.m",
                         toml::Value::Integer(base_red),
                         "R5",
+                        &r5_back(base_red),
                     );
                 }
             }
@@ -961,14 +978,26 @@ impl Table {
         if key == "kita.mode" && before.kita.mode != KitaMode::Nukidora && nuki_now {
             let want = nuki_max(&t);
             if int(&t, "wall.rinshan_max") < want {
-                fix(&mut t, "wall.rinshan_max", toml::Value::Integer(want), "K1");
+                fix(
+                    &mut t,
+                    "wall.rinshan_max",
+                    toml::Value::Integer(want),
+                    "K1",
+                    say::K1_ON,
+                );
                 max_raised = true;
             }
         }
         if key == "kita.mode" && before.kita.mode == KitaMode::Nukidora && !nuki_now {
             let (was, max) = (nuki_max(&t), int(&t, "wall.rinshan_max"));
             if max == was && max > 4 {
-                fix(&mut t, "wall.rinshan_max", toml::Value::Integer(4), "K1");
+                fix(
+                    &mut t,
+                    "wall.rinshan_max",
+                    toml::Value::Integer(4),
+                    "K1",
+                    say::K1_OFF,
+                );
                 max_lowered_from = Some(max);
             }
         }
@@ -977,7 +1006,13 @@ impl Table {
             lookup(&t, "wall.layout").and_then(toml::Value::as_str) == Some("fixed_rinshan");
         let (tiles, max) = (int(&t, "wall.rinshan_tiles"), int(&t, "wall.rinshan_max"));
         if !fixed_rinshan && tiles != 0 && key == "wall.layout" {
-            fix(&mut t, "wall.rinshan_tiles", toml::Value::Integer(0), "R19");
+            fix(
+                &mut t,
+                "wall.rinshan_tiles",
+                toml::Value::Integer(0),
+                "R19",
+                say::R19_LAYOUT_OFF,
+            );
         }
         if fixed_rinshan {
             if tiles == 0 && key == "wall.layout" {
@@ -987,6 +1022,7 @@ impl Table {
                     "wall.rinshan_tiles",
                     toml::Value::Integer(max.max(1)),
                     "R19",
+                    say::R19_LAYOUT_ON,
                 );
             } else if max_lowered_from == Some(tiles) && tiles > max {
                 // K1 が上限を戻した時、列の枚数が上がった上限のままなら一緒に戻す（入れて外せば基本と同じ）
@@ -995,6 +1031,7 @@ impl Table {
                     "wall.rinshan_tiles",
                     toml::Value::Integer(max),
                     "R19",
+                    say::R19_MAX_BACK,
                 );
             } else if tiles >= 1 && max > tiles {
                 // 上限を上げた側（人が変えた・K1 が上げた）なら、列の枚数を上げる
@@ -1004,6 +1041,7 @@ impl Table {
                         "wall.rinshan_tiles",
                         toml::Value::Integer(max),
                         "R19",
+                        say::R19_MAX_UP,
                     );
                 } else {
                     fix(
@@ -1011,6 +1049,7 @@ impl Table {
                         "wall.rinshan_max",
                         toml::Value::Integer(tiles),
                         "R19",
+                        say::R19_TILES_DOWN,
                     );
                 }
             }
@@ -1022,7 +1061,13 @@ impl Table {
             && float(&t, "time.reserve") == 0.0
             && key != "time.enabled"
         {
-            fix(&mut t, "time.enabled", toml::Value::Boolean(false), "R21");
+            fix(
+                &mut t,
+                "time.enabled",
+                toml::Value::Boolean(false),
+                "R21",
+                say::R21,
+            );
         }
         let rules = rules_from_table(t).map_err(|e| e.to_string())?;
         let edits = self.edits_of(base, &rules)?;

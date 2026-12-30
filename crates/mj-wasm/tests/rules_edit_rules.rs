@@ -5,7 +5,7 @@
 use mj_core::rules::{presets, rules_to_table};
 use mj_wasm::game::{Length, Preset};
 use mj_wasm::model::check_manifest_rules;
-use mj_wasm::rules_edit::{Edits, Handling, RELATIONS, Table, because_text};
+use mj_wasm::rules_edit::{Edits, Handling, RELATIONS, Table};
 use serde_json::Value;
 
 fn ed(pairs: &[(&str, toml::Value)]) -> Edits {
@@ -739,8 +739,8 @@ fn yonma_can_take_terminals_only_manzu_and_kita() {
         ])
     );
     assert_eq!(
-        because_text("R5"),
-        "萬子に合わせて、赤 5m の枚数を直しました（5m のない萬子では 0 枚、5m を戻したら基本の枚数）"
+        m.fixed[0].text,
+        "5m のない萬子なので、赤 5m を 0 枚にしました"
     );
     // 先に赤 5m を 0 にしていれば、直すものはない
     let no_red = t
@@ -774,6 +774,10 @@ fn yonma_can_take_terminals_only_manzu_and_kita() {
         .map(|f| (f.key.as_str(), f.from.clone(), f.to.clone(), f.because))
         .collect();
     assert_eq!(fixed, [("tiles.red_fives.m", int(0), int(1), "R5")]);
+    assert_eq!(
+        back.fixed[0].text,
+        "萬子を全部に戻したので、赤 5m を基本の枚数（1 枚）に戻しました"
+    );
     assert!(back.edits.is_empty(), "{:?}", back.edits);
     // K1：北抜きを入れると、嶺上ツモの上限が 4 から 4 ＋ 北 4 枚 ＝ 8 に上がり、知らせる
     let k = t
@@ -790,8 +794,8 @@ fn yonma_can_take_terminals_only_manzu_and_kita() {
         ed(&[("kita.mode", s("nukidora")), ("wall.rinshan_max", int(8))])
     );
     assert_eq!(
-        because_text("K1"),
-        "北抜きの有無に合わせて、嶺上ツモの上限を 4 ＋ 抜ける牌の枚数（北抜きなしなら 4）にしました"
+        k.fixed[0].text,
+        "北抜きを入れたので、嶺上ツモの上限を 4 ＋ 抜ける牌の枚数にしました"
     );
     // 北の項目は薄く出さなくなる
     let v = t.view("tenhou-yonma", &k.edits).unwrap();
@@ -814,6 +818,10 @@ fn yonma_can_take_terminals_only_manzu_and_kita() {
         .map(|f| (f.key.as_str(), f.from.clone(), f.to.clone(), f.because))
         .collect();
     assert_eq!(fixed, [("wall.rinshan_max", int(8), int(4), "K1")]);
+    assert_eq!(
+        off.fixed[0].text,
+        "北抜きを外したので、嶺上ツモの上限を 4 に戻しました"
+    );
     assert!(off.edits.is_empty(), "{:?}", off.edits);
     assert!(same_rules(&off.rules, &t.preset("tenhou-yonma").unwrap()));
     // 人が上限を別の値（10）にしていたら、外しても変えない
@@ -901,4 +909,83 @@ fn yonma_can_take_terminals_only_manzu_and_kita() {
     let mut e = k.edits.clone();
     e.extend(m.edits.clone());
     assert!(t.rules_full("tenhou-yonma", &e).is_ok());
+}
+
+/// 直した知らせの言葉は、直した向きごとに 1 つ（オーナー 2026-12-30）：かっこを 2 重にしない・空にしない。
+/// 全部の向きを作って、言葉を突き合わせる
+#[test]
+fn every_repair_says_which_way_it_went() {
+    let t = Table::repo();
+    let y = "tenhou-yonma";
+    let none = Edits::new();
+    let go = |e: &Edits, k: &str, v: toml::Value| t.edit(y, e, k, v).unwrap();
+    let layout = go(&none, "wall.layout", s("fixed_rinshan"));
+    let kita = go(&layout.edits, "kita.mode", s("nukidora"));
+    let per = go(&none, "time.per_action", toml::Value::Float(5.0));
+    let time = go(&per.edits, "time.enabled", toml::Value::Boolean(true));
+    let dead8 = go(&none, "wall.dead_wall", int(8));
+    let cases: Vec<(mj_wasm::rules_edit::Edited, &str, &str)> = vec![
+        (
+            go(&none, "wall.dead_wall", int(4)),
+            "wall.dora_indicator_slots",
+            "王牌を減らしたので、ドラ表示牌の枠を王牌の半分にしました",
+        ),
+        (
+            go(&dead8.edits, "wall.dora_indicator_slots", int(5)),
+            "wall.dead_wall",
+            "ドラ表示牌の枠を増やしたので、王牌を枠の 2 倍にしました",
+        ),
+        (
+            go(&layout.edits, "wall.layout", s("dead_wall_constant")),
+            "wall.rinshan_tiles",
+            "嶺上牌を別の列に持つ山の形でなくなったので、嶺上牌の列を 0 枚にしました",
+        ),
+        (
+            layout.clone(),
+            "wall.rinshan_tiles",
+            "嶺上牌を別の列に持つ山の形にしたので、嶺上牌の列を嶺上ツモの上限と同じ枚数にしました",
+        ),
+        (
+            go(&layout.edits, "wall.rinshan_max", int(6)),
+            "wall.rinshan_tiles",
+            "嶺上ツモの上限を上げたので、嶺上牌の列も同じ枚数にしました",
+        ),
+        (
+            go(&layout.edits, "wall.rinshan_tiles", int(2)),
+            "wall.rinshan_max",
+            "嶺上牌の列を減らしたので、嶺上ツモの上限を列の枚数にしました",
+        ),
+        (
+            go(&kita.edits, "kita.mode", s("none")),
+            "wall.rinshan_tiles",
+            "嶺上ツモの上限を戻したので、嶺上牌の列も同じ枚数に戻しました",
+        ),
+        (
+            go(&time.edits, "time.per_action", toml::Value::Float(0.0)),
+            "time.enabled",
+            "1 手の時間も予備の時間も 0 なので、持ち時間をなしにしました",
+        ),
+    ];
+    for (e, key, want) in &cases {
+        let f = e
+            .fixed
+            .iter()
+            .find(|f| f.key == *key)
+            .unwrap_or_else(|| panic!("{key} not fixed: {:?}", e.fixed));
+        assert_eq!(f.text, *want, "{key}");
+    }
+    let all: Vec<String> = cases
+        .iter()
+        .flat_map(|(e, _, _)| e.fixed.iter().map(|f| f.text.clone()))
+        .chain(kita.fixed.iter().map(|f| f.text.clone()))
+        .collect();
+    for text in &all {
+        assert!(!text.is_empty());
+        let depth = text.chars().fold((0i32, 0i32), |(d, m), c| match c {
+            '（' | '(' => (d + 1, m.max(d + 1)),
+            '）' | ')' => (d - 1, m),
+            _ => (d, m),
+        });
+        assert!(depth.1 <= 1, "two levels of brackets: {text}");
+    }
 }
