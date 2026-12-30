@@ -729,7 +729,9 @@ run_check() {
   [ "$up" -ge 0 ] || up=0
   # 止められたときに子ごと止められるよう、$CHILD に直に置く（サブシェルにしない）
   # 画面に出す分は check.log にも写す（パイプでつなぐと、残った子がパイプを持っている間ずっと待つので、プロセス置換で）
-  MJ_CHECK_LOGS="$LOGS" nice -n "$up" bash -c 'cd "$1" && exec bash tools/check.sh > >(tee "$MJ_CHECK_LOGS/check.log") 2>&1' _ "$WT" &
+  # 取り込んだ main の番号を MJ_CHECK_BASE で渡す。check.sh は、それと HEAD の差分から回す段を選ぶ（案 A、オーナー 2026-12-30。tools/check_select.py）
+  MJ_CHECK_LOGS="$LOGS" MJ_CHECK_BASE="$(git -C "$WT" rev-parse origin/main)" nice -n "$up" \
+    bash -c 'cd "$1" && exec bash tools/check.sh > >(tee "$MJ_CHECK_LOGS/check.log") 2>&1' _ "$WT" &
   CHILD=$!
   start_load
   while kill -0 "$CHILD" 2>/dev/null; do

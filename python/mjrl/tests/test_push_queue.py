@@ -20,6 +20,8 @@ ROOT = Path(__file__).resolve().parents[3]
 CHECK = """#!/usr/bin/env bash
 w="$(basename "$PWD")"
 echo "start ${w%-*} $(date +%s%N)" >>"$CHECK_LOG"
+# push.sh が渡す MJ_CHECK_BASE（案 A）を書く
+if [ -n "${CHECK_BASE_LOG:-}" ]; then echo "${MJ_CHECK_BASE:-none} $(git rev-parse origin/main)" >>"$CHECK_BASE_LOG"; fi
 if [ -n "${CHECK_GATE:-}" ]; then
   n="$(grep -c "^start ${w%-*} " "$CHECK_LOG")"
   until [ -e "$CHECK_GATE.${w%-*}.$n" ]; do sleep 0.2; done
@@ -1682,3 +1684,118 @@ def test_the_local_times_are_written_from_the_junit_files(tmp_path):
     ci_groups("local-times", str(out), str(xml))
     assert json.loads(out.read_text(encoding="utf-8")) == {"test_a.py": 3.5, "test_b.py": 3.0}
     assert not list(out.parent.glob("*.tmp"))
+
+
+# ---- 案 A（オーナー 2026-12-30）：手元の検査で回す段を、変えた所から選ぶ（tools/check_select.py）。全部は CI と nightly
+ALL_STAGES = "fmt,gen,ci,clippy,mjpy,rust,web,pytest"
+
+
+def check_select(*files):
+    r = subprocess.run([sys.executable, "-I", "-X", "utf8", str(ROOT / "tools" / "check_select.py"), "--files", *files],
+                       capture_output=True, text=True, encoding="utf-8")
+    assert r.returncode == 0, r.stderr
+    lines = dict(x.split("=", 1) for x in r.stdout.splitlines())
+    return lines["stages"], lines["reason"]
+
+
+@pytest.mark.parametrize(("path", "stages"), [
+    # 表の行ごと（DEV_SETUP §6.2.5 の表）。Rust・ルール・道具は全部
+    ("crates/mj-core/src/lib.rs", ALL_STAGES),
+    ("Cargo.lock", ALL_STAGES),
+    ("rules/tenhou-sanma.toml", ALL_STAGES),
+    ("fixtures/x.json", ALL_STAGES),
+    ("tools/push.sh", ALL_STAGES),
+    ("tools/check_select.py", ALL_STAGES),
+    ("crates/mj-core/README.md", ALL_STAGES),  # crates の中の md は crates の行
+    ("python/mjrl/train.py", "gen,mjpy,pytest"),
+    ("uv.lock", "gen,mjpy,pytest"),
+    ("pyproject.toml", "gen,mjpy,pytest"),
+    ("web/apps/replay/src/x.ts", "gen,web"),
+    ("web/apps/stream/README.md", "gen,web"),  # web の中の md は web の行
+    ("pnpm-lock.yaml", "gen,web"),
+    ("package.json", "gen,web"),
+    ("docs/spec/LOG_FORMAT.md", "gen,mjpy,rust,web,pydocs"),
+    ("CLAUDE.md", "gen,mjpy,rust,web,pydocs"),
+    (".github/workflows/ci.yml", "ci"),
+    (".github/pytest-times.json", ALL_STAGES),  # .github のほかは全部
+    (".githooks/pre-push", ALL_STAGES),  # 表にない所は全部
+    ("stream_x/a.txt", ALL_STAGES),
+])
+def test_the_stages_follow_the_table(path, stages):
+    got, reason = check_select(path)
+    assert got == stages, (path, reason)
+
+
+def test_the_stages_of_a_mixed_diff_are_added_up():
+    # python と web：両方の段。pydocs は pytest があれば要らない。ci は gen に入る
+    assert check_select("python/mjrl/a.py", "web/x.ts")[0] == "gen,mjpy,web,pytest"
+    assert check_select("docs/a.md", "python/mjrl/a.py")[0] == "gen,mjpy,rust,web,pytest"
+    assert check_select(".github/workflows/ci.yml", "web/x.ts")[0] == "gen,web"
+    # 1 つでも全部の行・表にない所があれば全部
+    assert check_select("web/x.ts", "crates/a.rs")[0] == ALL_STAGES
+    stages, reason = check_select("web/x.ts", "odd/file")
+    assert stages == ALL_STAGES and reason == "all (not in the table: odd/file)"
+    # 理由は段ごとに元のファイルと、ほかの数
+    assert check_select("web/a.ts", "web/b.ts")[1] == "gen: web/a.ts +1; web: web/a.ts +1"
+
+
+def test_no_diff_or_no_base_means_every_stage():
+    assert check_select() == (ALL_STAGES, "all (no changed files)")
+    r = subprocess.run([sys.executable, "-I", "-X", "utf8", str(ROOT / "tools" / "check_select.py")], capture_output=True, text=True, encoding="utf-8")
+    assert r.stdout.splitlines() == [f"stages={ALL_STAGES}", "reason=all (no base)"]
+
+
+def select_repo(tmp_path):
+    """check.sh と check_select.py を写した使い捨てのリポジトリ（本物とは別）。main の上に web だけを変えた commit を 1 つ"""
+    repo = tmp_path / "r"
+    (repo / "tools").mkdir(parents=True)
+    for f in ("check.sh", "check_select.py"):
+        shutil.copy(ROOT / "tools" / f, repo / "tools" / f)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "MJ_CHECK_"))}
+    env |= {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+            "PATH": os.pathsep.join([str(Path(sys.executable).parent), str(Path(BASH).parent), env["PATH"]]),
+            **{f"GIT_{w}_{k}": v for w in ("AUTHOR", "COMMITTER") for k, v in (("NAME", "t"), ("EMAIL", "t@example.invalid"))}}
+    git = lambda *a: subprocess.run(["git", *a], cwd=repo, env=env, check=True, capture_output=True, text=True, encoding="utf-8").stdout.strip()
+    git("init", "-q", "-b", "main")
+    git("add", ".")
+    git("commit", "-q", "-m", "base")
+    base = git("rev-parse", "HEAD")
+    (repo / "web").mkdir()
+    (repo / "web" / "a.ts").write_text("x\n", encoding="utf-8")
+    git("add", ".")
+    git("commit", "-q", "-m", "web")
+    return repo, env, base
+
+
+def run_select_only(repo, env, **more):
+    r = subprocess.run([BASH, "tools/check.sh"], cwd=repo, env=env | {"MJ_CHECK_SELECT_ONLY": "1"} | more, capture_output=True, text=True, encoding="utf-8")
+    assert r.returncode == 0, r.stdout + r.stderr
+    return r.stdout
+
+
+def test_check_sh_writes_the_stages_and_the_reason_to_its_output_and_the_push_record(tmp_path):
+    repo, env, base = select_repo(tmp_path)
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    (logs / "mj-push-log").write_text("name=a\n", encoding="utf-8")
+    out = run_select_only(repo, env, MJ_CHECK_BASE=base, MJ_CHECK_LOGS=logs.as_posix())
+    assert "== stages: gen,web (" in out and "reason: gen: web/a.ts; web: web/a.ts" in out, out
+    assert (logs / "mj-push-log").read_text(encoding="utf-8").splitlines()[1:] == ["stages=gen,web", "reason=gen: web/a.ts; web: web/a.ts"]
+    # MJ_CHECK_ALL=1 なら、BASE があっても全部
+    out = run_select_only(repo, env, MJ_CHECK_BASE=base, MJ_CHECK_ALL="1")
+    assert f"== stages: {ALL_STAGES} (" in out and "reason: all (MJ_CHECK_ALL)" in out, out
+    # BASE がない（pre-push のフック・手で回す）・読めない時は全部
+    assert "reason: all (no base)" in run_select_only(repo, env)
+    assert "reason: all (cannot read the diff from nosuch)" in run_select_only(repo, env, MJ_CHECK_BASE="nosuch")
+
+
+def test_push_sh_gives_the_check_the_main_it_took_in(repos):
+    a, b = repos.clone("a"), repos.clone("b")
+    repos.commit(b, "fb")
+    repos.git(b, "push", "-q", "--no-verify", "origin", "HEAD:main")
+    repos.commit(a, "fa")
+    log = repos.tmp / "base.log"
+    rc, out = repos.finish(repos.start(a, CHECK_BASE_LOG=log.as_posix()))
+    assert rc == 0, out
+    lines = log.read_text(encoding="utf-8").splitlines()
+    assert lines and all(x.split()[0] == x.split()[1] for x in lines), lines  # 渡した番号 ＝ その写しの origin/main（取り込んだ main）
