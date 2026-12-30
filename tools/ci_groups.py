@@ -6,11 +6,15 @@
   python -I -X utf8 tools/ci_groups.py pytest <組>       # その組のテストのファイルを 1 行に 1 つ書く
   python -I -X utf8 tools/ci_groups.py check             # 組み立てなしの確かめ（pytest のファイルの漏れ・重なり、ci.yml の matrix と組の名前）
   python -I -X utf8 tools/ci_groups.py pytest-times a.xml b.xml ...   # 記録の時間（PYTEST_TIMES）を junit の XML から書き直す
+  python -I -X utf8 tools/ci_groups.py pytest-local <組> 手元の時間.json  # 手元の検査（check.sh）の組。手元の Windows の時間で分ける（B1、オーナー 2026-12-30）
+  python -I -X utf8 tools/ci_groups.py check-local 手元の時間.json       # 手元の組でも、どのファイルもちょうど 1 つの組に入るか
+  python -I -X utf8 tools/ci_groups.py local-times 手元の時間.json a.xml b.xml ...  # 手元の検査が通った時の XML から、手元の時間を書き直す
   python -I -X utf8 tools/ci_groups.py slow-tests nextest.log [秒]    # cargo nextest の出力から、秒（既定 60）を超えたテストを長い順に Markdown の表で書く（落とさない。DEV_SETUP §6.2 の O4）
 
 標準ライブラリだけ。テストのファイル・設定は変えない。
 """
 import json
+import os
 import re
 import subprocess
 import sys
@@ -68,6 +72,47 @@ def load_times():
     return json.loads(PYTEST_TIMES.read_text(encoding="utf-8"))
 
 
+def local_times(path):
+    """手元の検査の組に使う時間（B1、オーナー 2026-12-30）。手元の時間の記録（手元の検査が通った時の XML から作る）にあるファイルはその時間、
+    ないファイル（新しいもの）は CI の時間に「手元 ÷ CI」の中央の倍率を掛けたもの。手元の記録がない・読めない時は CI の時間のまま（今までの組）。
+    CI の組（pytest <組>）は今までどおり CI の時間だけで分ける"""
+    ci = load_times()
+    try:
+        loc = json.loads(Path(path).read_text(encoding="utf-8"))
+        loc = {k: float(v) for k, v in loc.items()}
+    except (OSError, ValueError, AttributeError):
+        return ci, "ci"
+    ratios = sorted(loc[f] / ci[f] for f in loc if ci.get(f, 0) > 0)
+    k = ratios[len(ratios) // 2] if ratios else 1.0
+    t = {f: v * k for f, v in ci.items()}
+    t.update(loc)
+    return t, f"local ({len(loc)} files, x{k:.2f} for the rest)"
+
+
+def check_groups(files, times, what):
+    groups, total = pytest_groups(files, times)
+    if not files or Counter(f for g in groups for f in g) != Counter(files):
+        die(f"pytest のファイルが、ちょうど 1 つの組に入っていません（{what}）")
+    if not all(groups):
+        die(f"空の pytest の組があります（{what}）")
+    return groups, total
+
+
+def write_local_times(out, paths):
+    """手元の検査が通った時の XML（3 つの組）から、手元の時間を書き直す。ほかの検査が同時に読むので、別の名前に書いてから置き換える"""
+    t = Counter()
+    for p in paths:
+        for c in ET.parse(p).iter("testcase"):
+            name = next(x for x in c.get("classname").split(".") if x.startswith("test_") or x.endswith("_test"))
+            t[f"{name}.py"] += float(c.get("time"))
+    out = Path(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_name(f"{out.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps({k: round(v, 1) for k, v in sorted(t.items())}, indent=1) + "\n", encoding="utf-8", newline="\n")
+    os.replace(tmp, out)
+    print(f"local times: {len(t)} files, {sum(t.values()):.0f}s -> {out}")
+
+
 def matrix(text, job):
     """ci.yml の仕事 job の `group: [a, b]`"""
     m = re.search(rf"^  {job}:\n((?:(?:    .*)?\n)+)", text, re.M)
@@ -77,11 +122,7 @@ def matrix(text, job):
 
 def check():
     files, times = pytest_files(), load_times()
-    groups, total = pytest_groups(files, times)
-    if not files or Counter(f for g in groups for f in g) != Counter(files):
-        die("pytest のファイルが、ちょうど 1 つの組に入っていません")
-    if not all(groups):
-        die("空の pytest の組があります")
+    groups, total = check_groups(files, times, "CI の組")
     text = CI.read_text(encoding="utf-8")
     for job, want in (("mjrl", [str(i + 1) for i in range(PYTEST_GROUPS)]), ("web-e2e", list(PLAYWRIGHT))):
         got = matrix(text, job)
@@ -162,6 +203,15 @@ def main(a):
     elif a[:1] == ["pytest"] and len(a) == 2 and a[1] in [str(i + 1) for i in range(PYTEST_GROUPS)]:
         for f in pytest_groups(pytest_files(), load_times())[0][int(a[1]) - 1]:
             print((TESTS / f).relative_to(ROOT).as_posix())
+    elif a[:1] == ["pytest-local"] and len(a) == 3 and a[1] in [str(i + 1) for i in range(PYTEST_GROUPS)]:
+        for f in pytest_groups(pytest_files(), local_times(a[2])[0])[0][int(a[1]) - 1]:
+            print((TESTS / f).relative_to(ROOT).as_posix())
+    elif a[:1] == ["check-local"] and len(a) == 2:
+        times, what = local_times(a[1])
+        _, total = check_groups(pytest_files(), times, "手元の組")
+        print(f"local pytest groups OK: {what}, {', '.join(f'{t:.0f}s' for t in total)}")
+    elif a[:1] == ["local-times"] and len(a) > 2:
+        write_local_times(a[1], a[2:])
     elif a == ["check"]:
         check()
     elif a == ["playwright-check"]:

@@ -39,6 +39,9 @@ CHECK_NICE=10                                # 検査の優先度（nice の値�
 KEEP_LOGS="${MJ_PUSH_KEEP_LOGS:-20}"         # 残す検査の記録の数（セッションの作業フォルダごと）
 LOG_MARK="mj-push-log"                       # push.sh が書いた記録の印（このファイルのあるフォルダだけを消す）
 TOKEN="" CHILD="" RC=0 TICKET="" PLACE="" PLACE_ID="" SLOT="" SLOT_SINCE="" WT="" LOW="" LOGS="" LOAD="" LOAD_START=""
+# 待った時間（秒。オーナー 2026-12-30）：枠（順番と空きメモリ、うち空きメモリの分）と鍵。検査の記録の mj-push-log に書く。
+# LOCK_LOG は、検査の後に鍵を待つ時に、その検査の記録（鍵を取ったら lock_wait= を足す）。鍵を検査の前に取った時（最後の回）は LOCK_WAIT_BEFORE に置き、次の記録に書く
+SLOT_WAIT="" MEM_WAIT="" LOCK_LOG="" LOCK_WAIT_BEFORE=""
 
 say() { echo "[push $(date +%T)] $*"; }
 die() { say "止まります：$*"; exit 1; }
@@ -319,7 +322,8 @@ drop_slot() {
 
 # 枠と空きメモリを一緒に待つ。見るのは札の先頭の人だけなので、2 人が同じ空きを見て同時に始めることはない。メモリを待つ間は枠を持たない
 take_slot() {
-  local t0 last="" n pid who mins empty others need f why
+  local t0 last="" n pid who mins empty others need f why ts mem_since=""
+  ts=$(date +%s) MEM_WAIT=0
   mkdir -p "$CHECKS" 2>/dev/null || die "検査の枠の場所を作れません：$CHECKS"
   take_ticket "$CHECKS_QUEUE"
   wait_turn "検査の枠の"
@@ -351,9 +355,15 @@ take_slot() {
         printf '%s\n' "$(my_pid)" >"$SLOT/pid"
         printf 'name=%s\ndir=%s\ntime=%s\nsince=%s\n' "$NAME" "$PWD" "$(date '+%F %T')" "$SLOT_SINCE" >"$SLOT/owner"
         drop_ticket # 枠を取ったら札は要らない（次の人が枠の前で待つ）
+        [ -z "$mem_since" ] || MEM_WAIT=$((MEM_WAIT + $(date +%s) - mem_since))
+        SLOT_WAIT=$(($(date +%s) - ts))
         return 0
       fi
+      mem_since="${mem_since:-$(date +%s)}"
       why="空きメモリが ${f} MB で、検査 $((others + 1)) つ目に要る ${need} GB に足りません。空くのを待っています"
+    fi
+    if [ -z "$empty" ] && [ -n "$mem_since" ]; then # 枠が埋まった：空きメモリを待った分はここまで
+      MEM_WAIT=$((MEM_WAIT + $(date +%s) - mem_since)) mem_since=""
     fi
     mins=$((($(date +%s) - t0) / 60))
     [ "$last" = "$mins ${empty:+m}" ] || say "$why（$mins 分）。検査中：${who:-なし}"
@@ -416,7 +426,11 @@ new_logs() {
   local root="$WT.logs" d n=0
   LOGS="$root/$(date +%Y%m%d-%H%M%S)-$(git -C "$WT" rev-parse --short HEAD)-$(my_pid)"
   mkdir -p "$LOGS" || die "検査の記録の場所を作れません：$LOGS"
-  printf 'name=%s\ncommit=%s\npid=%s\nstart=%s\n' "$NAME" "$(git -C "$WT" rev-parse HEAD)" "$(my_pid)" "$(date '+%F %T')" >"$LOGS/$LOG_MARK"
+  printf 'name=%s\ncommit=%s\npid=%s\nstart=%s\nslot_wait=%s\nmem_wait=%s\n' "$NAME" "$(git -C "$WT" rev-parse HEAD)" "$(my_pid)" "$(date '+%F %T')" \
+    "${SLOT_WAIT:-?}" "${MEM_WAIT:-?}" >"$LOGS/$LOG_MARK"
+  # 鍵を検査の前に取った時（最後の回は鍵を持ったまま検査する）は、その待ちもこの記録に書く
+  [ -z "$LOCK_WAIT_BEFORE" ] || echo "lock_wait=$LOCK_WAIT_BEFORE before_check" >>"$LOGS/$LOG_MARK"
+  LOCK_WAIT_BEFORE=""
   # 名前は時刻で始まるので、文字の逆順＝新しい順
   while IFS= read -r d; do
     [[ "$d" =~ ^[0-9]{8}-[0-9]{6}-[0-9a-f]+-[0-9]+$ ]] && [ -f "$root/$d/$LOG_MARK" ] || continue
@@ -745,6 +759,7 @@ run_check() {
   CHILD=""
   stop_load
   echo "end=$(date '+%F %T') rc=$RC" >>"$LOGS/$LOG_MARK"
+  [ -z "$TOKEN" ] && LOCK_LOG="$LOGS" # この後に鍵を待つなら、その待ちをこの記録に書く（鍵をもう持っていれば待たない）
   return "$RC"
 }
 
@@ -812,7 +827,8 @@ break_stale() {
 }
 
 acquire() {
-  local t0 last="" token pid since age who state
+  local t0 last="" token pid since age who state ta
+  ta=$(date +%s)
   if [ -n "$PLACE" ] && [ -e "$PLACE" ]; then
     TICKET="$PLACE" # 検査し直しの間も持っていた場所で待つ（keep_place）
     PLACE=""
@@ -852,6 +868,12 @@ acquire() {
   printf 'token=%s\nname=%s\ndir=%s\npid=%s\nsince=%s\ntime=%s\n' \
     "$TOKEN" "$NAME" "$PWD" "$(my_pid)" "$(date +%s)" "$(date '+%F %T')" >"$LOCK/owner"
   drop_ticket # 鍵を取ったら札は要らない（次の人が鍵の前で待つ）
+  if [ -n "$LOCK_LOG" ] && [ -d "$LOCK_LOG" ]; then
+    echo "lock_wait=$(($(date +%s) - ta))" >>"$LOCK_LOG/$LOG_MARK"
+  else
+    LOCK_WAIT_BEFORE=$(($(date +%s) - ta))
+  fi
+  LOCK_LOG=""
   say "鍵を取りました（$NAME）"
 }
 

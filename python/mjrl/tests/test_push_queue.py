@@ -3,6 +3,7 @@
 案 B（オーナー 2026-12-15）：検査は鍵の外で、写しごとの push 用の作業フォルダ（git worktree、`<写しの名前>-<道の印>`）で回る。
 pre-push フックは本物（.githooks/pre-push）を使い、検査した中身と同じものを push するときは検査を飛ばすことも確かめる。"""
 
+import json
 import os
 import re
 import shutil
@@ -1569,3 +1570,91 @@ def test_tree_stop_on_a_real_windows_tree(tmp_path):
         for p in (root, other):
             if p.poll() is None:
                 p.kill()
+
+
+# ---- 待った時間の記録（オーナー 2026-12-30）：枠（順番と空きメモリ）と鍵を待った秒を、検査の記録の mj-push-log に書く。
+# 待ちの長さの上限は見ない（混んだ PC では長くなるだけ）。テストは push.sh が「待っています」と言ったのを見てから、さらに 2 秒持ってから放すので、
+# 書かれた秒は 2 以上になる
+def push_mark(repos, repo):
+    (log,) = repos.load_logs(repo)[:1]
+    return dict(x.split("=", 1) for x in (log.parent / "mj-push-log").read_text(encoding="utf-8").splitlines() if "=" in x)
+
+
+def test_the_waits_for_a_slot_and_the_lock_are_in_the_record(repos):
+    a = repos.clone("a")
+    repos.commit(a, "fa")
+    owner = live_owner()
+    try:
+        slots_held = [put_slot(repos.tmp, n, owner.pid) for n in (1, 2)]
+        repos.put_lock(owner.pid, age=60)
+        p = repos.start(a, CHECK_SECONDS="0.3")
+        until(lambda: "検査の枠の空きを待っています" in p.out.read_text(encoding="utf-8"), "a waits for a slot")
+        time.sleep(2)
+        shutil.rmtree(slots_held[0])
+        until(lambda: "鍵の持ち主" in p.out.read_text(encoding="utf-8"), "a waits for the lock")
+        time.sleep(2)
+        shutil.rmtree(repos.lock)
+        rc, out = repos.finish(p)
+    finally:
+        owner.communicate(b"\n")
+    assert rc == 0, out
+    m = push_mark(repos, a)
+    assert int(m["slot_wait"]) >= 2 and int(m["mem_wait"]) == 0, m
+    assert int(m["lock_wait"]) >= 2, m
+
+
+def test_the_wait_for_free_memory_is_in_the_record(repos):
+    a = repos.clone("a")
+    repos.commit(a, "fa")
+    repos.free.write_text("1000", encoding="ascii")  # 8 GB ＋ 11 GB に足りない
+    p = repos.start(a, CHECK_SECONDS="0.3")
+    try:
+        until(lambda: "空きメモリが 1000 MB" in p.out.read_text(encoding="utf-8"), "a waits for memory")
+        time.sleep(2)
+        repos.free.write_text("64000", encoding="ascii")
+        rc, out = repos.finish(p)
+    finally:
+        stop_all([p])
+    assert rc == 0, out
+    m = push_mark(repos, a)
+    assert int(m["mem_wait"]) >= 2 and int(m["slot_wait"]) >= int(m["mem_wait"]), m
+    assert int(m["lock_wait"]) >= 0, m
+
+
+# ---- 手元の pytest の組（B1、オーナー 2026-12-30）：手元の時間の記録で分け、どのファイルもちょうど 1 つの組に入る。CI の組は CI の時間のまま
+def ci_groups(*a):
+    r = subprocess.run([sys.executable, "-I", "-X", "utf8", str(ROOT / "tools" / "ci_groups.py"), *a], capture_output=True, text=True, encoding="utf-8")
+    assert r.returncode == 0, r.stderr
+    return r.stdout
+
+
+def test_the_local_pytest_groups_use_the_local_times_and_cover_every_file_once(tmp_path):
+    ci = [ci_groups("pytest", g).split() for g in "123"]
+    files = sorted(f for g in ci for f in g)
+    # 手元では 1 つのファイルだけがとても長い形：そのファイルは 1 人だけの組になる
+    names = [Path(f).name for f in files]
+    heavy = names[-1]
+    local = tmp_path / "local.json"
+    local.write_text(json.dumps({n: (10000.0 if n == heavy else 1.0) for n in names}), encoding="utf-8")
+    got = [ci_groups("pytest-local", g, str(local)).split() for g in "123"]
+    assert sorted(f for g in got for f in g) == files  # ちょうど 1 回ずつ
+    (alone,) = [g for g in got if any(f.endswith(heavy) for f in g)]
+    assert len(alone) == 1, alone
+    assert "local pytest groups OK: local" in ci_groups("check-local", str(local))
+    # 記録がない・壊れている時は、CI の組と同じ
+    assert [ci_groups("pytest-local", g, str(tmp_path / "none.json")).split() for g in "123"] == ci
+    (tmp_path / "bad.json").write_text("{", encoding="utf-8")
+    assert [ci_groups("pytest-local", g, str(tmp_path / "bad.json")).split() for g in "123"] == ci
+    # CI の組（pytest <組>）は、手元の記録があっても変わらない
+    assert [ci_groups("pytest", g).split() for g in "123"] == ci
+
+
+def test_the_local_times_are_written_from_the_junit_files(tmp_path):
+    xml = tmp_path / "p.xml"
+    xml.write_text('<testsuites><testsuite><testcase classname="python.mjrl.tests.test_a" name="x" time="1.5"/>'
+                   '<testcase classname="python.mjrl.tests.test_a.K" name="y" time="2.0"/>'
+                   '<testcase classname="python.mjrl.tests.test_b" name="z" time="3"/></testsuite></testsuites>', encoding="utf-8")
+    out = tmp_path / "sub" / "local.json"
+    ci_groups("local-times", str(out), str(xml))
+    assert json.loads(out.read_text(encoding="utf-8")) == {"test_a.py": 3.5, "test_b.py": 3.0}
+    assert not list(out.parent.glob("*.tmp"))

@@ -91,7 +91,7 @@ rust_tests() {
 }
 py_tests() {
   local files
-  files="$("$PY" -I -X utf8 tools/ci_groups.py pytest "$1" | tr -d '\r')" && [ -n "$files" ] || return 1
+  files="$("$PY" -I -X utf8 tools/ci_groups.py pytest-local "$1" "$PY_TIMES_USED" | tr -d '\r')" && [ -n "$files" ] || return 1
   # shellcheck disable=SC2086 # ファイルの名前に空白はない
   # テストごとの結果を $LOGS/pytest-<組>.xml にも書く（回ごとに、通る・落ちる・飛ばされる・xfail をテストの名前で比べるため。オーナー 2026-12-27）
   MJ_CHECK_MJ_PY="$CHECK_MJ_PY" PYTHONPATH="$CHECK_MJ_PY" "$PY" -m uv run --frozen pytest $files -q -p no:cacheprovider --durations=5 \
@@ -114,6 +114,14 @@ rust_then_web() {
   echo $((SECONDS - t)) >"$LOGS/web.sec"
   [ "$r" -eq 0 ] && [ "$w" -eq 0 ]
 }
+# 手元の組は、手元の Windows の時間で分ける（B1、オーナー 2026-12-30。CI の組は CI の時間 .github/pytest-times.json のまま）。手元の時間の記録は
+# 全部のセッションで 1 つ（$MJ_PYTEST_TIMES_LOCAL、既定は ~/.mj-push-wt/pytest-times-local.json）。3 つの組が同じ分け方を使うよう、始める前に
+# この回の記録のフォルダへ写し（pytest-times-used.json）、それで分ける。pytest の 3 組が全部通った時だけ、この回の XML から書き直す
+PY_TIMES_LOCAL="${MJ_PYTEST_TIMES_LOCAL:-$HOME/.mj-push-wt/pytest-times-local.json}"
+PY_TIMES_USED="$LOGS/pytest-times-used.json"
+rm -f "$PY_TIMES_USED"
+[ ! -f "$PY_TIMES_LOCAL" ] || cp "$PY_TIMES_LOCAL" "$PY_TIMES_USED"
+"$PY" -I -X utf8 tools/ci_groups.py check-local "$PY_TIMES_USED" || exit 1
 step "tests (cargo then web, alongside pytest 3 groups; logs in $LOGS)"
 names=(rust pytest-1 pytest-2 pytest-3) pids=()
 # 途中で止められたら、並べたものも止める（push.sh からは木ごと taskkill される）
@@ -124,7 +132,7 @@ for g in 1 2 3; do
   py_tests "$g" >"$LOGS/pytest-$g.log" 2>&1 &
   pids+=($!)
 done
-bad=""
+bad="" py_bad=""
 for k in "${!names[@]}"; do
   if wait "${pids[$k]}"; then s=ok; else s=FAILED bad=1; fi
   if [ "${names[$k]}" = rust ]; then
@@ -137,8 +145,14 @@ for k in "${!names[@]}"; do
     echo "web: $s  $sum  ($(cat "$LOGS/web.sec" 2>/dev/null) 秒、cargo のテストの後)"
     continue
   fi
+  [ "$s" = ok ] || py_bad=1
   echo "${names[$k]}: $s  $(grep -aE '^ +Summary |^[0-9]+ (passed|failed).* in |^test result: FAILED' "$LOGS/${names[$k]}.log" | tail -1 | sed 's/^ *//')"
 done
+# pytest の 3 組が全部通った時だけ、手元の時間の記録を書き直す（落ちた・止まった回の時間は使わない。B1）
+if [ -z "$py_bad" ]; then
+  "$PY" -I -X utf8 tools/ci_groups.py local-times "$PY_TIMES_LOCAL" "$LOGS"/pytest-1.xml "$LOGS"/pytest-2.xml "$LOGS"/pytest-3.xml ||
+    echo "注意：手元の時間の記録を書き直せませんでした（検査の結果は変わりません）"
+fi
 if [ -n "$bad" ]; then
   grep -hE "^ +(FAIL|SIGABRT|ABORT|TIMEOUT|LEAK-FAIL) |panicked|^error|^FAILED |^ERROR " "$LOGS"/rust.log "$LOGS"/pytest-*.log | sort -u | head -40
   grep -hE " (FAIL|×) | error TS[0-9]+|ERR_PNPM" "$LOGS"/web.log | sort -u | head -20
