@@ -85,6 +85,25 @@ test("a change that moves another item: the engine repairs it and the notice win
   expect(errors).toEqual([]);
 });
 
+test("tenhou-yonma: kita and the manzu can be changed; turning kita on raises the rinshan limit to 8 with a notice (owner 2026-12-28, 12-30)", async ({ page }) => {
+  await page.route("**/models/index.json", (r) => r.fulfill({ json: { models: [] } }));
+  const errors = await open(page, "&rules=tenhou-yonma");
+  await page.locator("#rulesOpen").click();
+  await expect(row(page, "kita.mode").locator("select")).toBeEnabled();
+  await expect(row(page, "tiles.manzu").locator("select")).toBeEnabled();
+  // 萬子は全部か 1m・9m だけ（フィーバーの形は出さない）
+  expect(await row(page, "tiles.manzu").locator("option").evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value))).toEqual(["all", "terminals_only"]);
+  await expect(row(page, "kita.mandatory")).toHaveAttribute("data-inactive", "1");
+  await row(page, "kita.mode").locator("select").selectOption("nukidora");
+  await expect(page.locator("#rulesNotice")).toBeVisible();
+  await expect(page.locator("#rulesNoticeList li")).toHaveCount(1);
+  await expect(page.locator("#rulesNoticeList li")).toContainText("「4」から「8」に直しました（北抜きを入れたので、嶺上ツモの上限を 4 ＋ 抜ける牌の枚数にしました）");
+  await page.keyboard.press("Escape");
+  await expect(row(page, "wall.rinshan_max").locator("input")).toHaveValue("8");
+  await expect(row(page, "kita.mandatory")).not.toHaveAttribute("data-inactive", "1");
+  expect(errors).toEqual([]);
+});
+
 test("a change that a seated model cannot play: the seat becomes RuleBot with a notice; back to the value, the model can be chosen again; the length is one value in both windows", async ({ page }) => {
   // 写しがなくても回る：天鳳三麻・1 局戦に合うモデル 1 つ
   const ok = JSON.parse(readFileSync(join(here, "model-manifest-ok.json"), "utf8"));

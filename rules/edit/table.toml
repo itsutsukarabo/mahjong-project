@@ -281,9 +281,10 @@ basic = { "table.length" = ["single", "hanchan"] }
 title = "天鳳四麻"
 preset = "tenhou-yonma-v1"   # 凍結の版（フィーバー e8a610a1、GAME_RULES_EDIT §11 の 3）
 edit = true
-# 4 人では払いは standard・萬子は全部・北抜きなし（validate：rules.rs 1169〜1175・1391 行）
-fixed = ["table.num_players", "tiles.manzu", "table.tobi_single_kyoku", "points.tsumo_payment", "kita.mode"]
-values = { "kita.tiles" = ["N"] }
+# 4 人では払いは standard（validate の R3）。萬子と北抜きは選べる（R4・R15 はフィーバーが外した f4b47435。オーナー 2026-12-30）。
+# 萬子は全部か 1m・9m だけ（フィ萬・バ萬の形はフィーバーの決まりなので出さない：PLAN §2.5）
+fixed = ["table.num_players", "table.tobi_single_kyoku", "points.tsumo_payment"]
+values = { "kita.tiles" = ["N"], "tiles.manzu" = ["all", "terminals_only"] }
 # この基本では出さない。萬子の混一色の役満は三麻の決まり（四麻ではふつうの混一色。オーナー 2026-12-28）
 hidden = ["yaku.extra_yakuman"]
 basic = { "table.length" = ["hanchan"] }

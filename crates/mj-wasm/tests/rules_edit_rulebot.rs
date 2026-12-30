@@ -188,7 +188,44 @@ fn variants(t: &Table) -> Vec<Variant> {
             }
         }
         out.extend(pairs(base));
+        if base == "tenhou-yonma" {
+            out.extend(yonma_pairs(t));
+        }
     }
+    out
+}
+
+/// 四麻で段 1 の後に出した萬子・北抜き（オーナー 2026-12-30）の組。北抜きなしの四麻では `kita.*` は薄く出す項目なので、
+/// 北抜きを入れてから 1 つずつの値を入れる（王牌を残す形の `fixed_rinshan` の組と同じ考え）。1m・9m の萬子は、赤 5m を 0 にしてから
+fn yonma_pairs(t: &Table) -> Vec<Variant> {
+    use toml::Value as V;
+    let base = "tenhou-yonma";
+    let nuki = V::String("nukidora".into());
+    let on = t.edit(base, &single(), "kita.mode", nuki.clone()).unwrap();
+    let table = rules_to_table(&on.rules);
+    let mut out = Vec::new();
+    for key in t
+        .items()
+        .filter(|k| k.starts_with("kita.") && *k != "kita.mode")
+    {
+        if t.shown(base, key) != Some(Shown::Editable) {
+            continue;
+        }
+        for value in values_of(t, base, key, lookup(&table, key).unwrap()) {
+            out.push(Variant {
+                base,
+                pre: vec![("kita.mode", nuki.clone())],
+                key: key.to_string(),
+                value,
+            });
+        }
+    }
+    out.push(Variant {
+        base,
+        pre: vec![("tiles.red_fives.m", V::Integer(0))],
+        key: "tiles.manzu".into(),
+        value: V::String("terminals_only".into()),
+    });
     out
 }
 

@@ -5,7 +5,7 @@
 use mj_core::rules::{presets, rules_to_table};
 use mj_wasm::game::{Length, Preset};
 use mj_wasm::model::check_manifest_rules;
-use mj_wasm::rules_edit::{Edits, Handling, RELATIONS, Table};
+use mj_wasm::rules_edit::{Edits, Handling, RELATIONS, Table, because_text};
 use serde_json::Value;
 
 fn ed(pairs: &[(&str, toml::Value)]) -> Edits {
@@ -235,10 +235,11 @@ fn keys_the_table_does_not_allow_are_refused() {
         "cannot be changed in tenhou-sanma",
     );
     refused("tenhou-sanma", ed(&[("tiles.manzu", s("all"))]), "(fixed)");
+    // 四麻の萬子はフィーバーの形（フィ萬・バ萬）を出さない
     refused(
         "tenhou-yonma",
-        ed(&[("kita.mode", s("nukidora"))]),
-        "(fixed)",
+        ed(&[("tiles.manzu", s("ones_sevens_fi_ba"))]),
+        "is not one of",
     );
     refused(
         "tenhou-sanma",
@@ -649,7 +650,9 @@ fn the_view_lists_every_shown_item_with_its_state() {
         .collect();
     let k = |key: &str| *ky.iter().find(|i| i["key"] == key).unwrap();
     assert_eq!(k("kita.mandatory")["inactive"], "北抜きなしでは使いません");
-    assert_eq!(k("kita.mode")["state"], "fixed");
+    // 北抜きは四麻でも選べる（R15 はフィーバーが外した。オーナー 2026-12-30）
+    assert_eq!(k("kita.mode")["state"], "editable");
+    assert_eq!(k("tiles.manzu")["state"], "editable");
     // 萬子の混一色は三麻だけ：四麻の窓に出さず、変えるのも断る（オーナー 2026-12-28）
     assert_eq!(window_keys(&ky), shown_window(&t, "tenhou-yonma"));
     assert!(ky.iter().all(|i| i["key"] != "yaku.extra_yakuman"));
@@ -703,4 +706,121 @@ fn models_are_checked_against_the_detailed_rules_by_value() {
     let c = check(tm.edits);
     assert_eq!(c["ok"], true);
     assert!(c["notes"].to_string().contains("time.per_action"), "{c}");
+}
+
+/// 段 1 で固定していた四麻の萬子と北抜きを出す（R4・R15 はフィーバーが外した f4b47435。オーナー 2026-12-28・2026-12-30）
+#[test]
+fn yonma_can_take_terminals_only_manzu_and_kita() {
+    let t = Table::repo();
+    // 1m・9m だけの萬子は、赤 5m があると validate が断る（R5 は断る：直し方の表）。赤 5m を 0 にすれば通る
+    assert!(
+        t.edit(
+            "tenhou-yonma",
+            &Edits::new(),
+            "tiles.manzu",
+            s("terminals_only")
+        )
+        .is_err()
+    );
+    let no_red = t
+        .edit("tenhou-yonma", &Edits::new(), "tiles.red_fives.m", int(0))
+        .unwrap();
+    let m = t
+        .edit(
+            "tenhou-yonma",
+            &no_red.edits,
+            "tiles.manzu",
+            s("terminals_only"),
+        )
+        .unwrap();
+    assert!(m.fixed.is_empty(), "{:?}", m.fixed);
+    assert_eq!(
+        rules_to_table(&m.rules)["tiles"]["manzu"].as_str(),
+        Some("terminals_only")
+    );
+    // K1：北抜きを入れると、嶺上ツモの上限が 4 から 4 ＋ 北 4 枚 ＝ 8 に上がり、知らせる
+    let k = t
+        .edit("tenhou-yonma", &Edits::new(), "kita.mode", s("nukidora"))
+        .unwrap();
+    let fixed: Vec<_> = k
+        .fixed
+        .iter()
+        .map(|f| (f.key.as_str(), f.from.clone(), f.to.clone(), f.because))
+        .collect();
+    assert_eq!(fixed, [("wall.rinshan_max", int(4), int(8), "K1")]);
+    assert_eq!(
+        k.edits,
+        ed(&[("kita.mode", s("nukidora")), ("wall.rinshan_max", int(8))])
+    );
+    assert_eq!(
+        because_text("K1"),
+        "北抜きを入れたので、嶺上ツモの上限を 4 ＋ 抜ける牌の枚数にしました"
+    );
+    // 北の項目は薄く出さなくなる
+    let v = t.view("tenhou-yonma", &k.edits).unwrap();
+    let mandatory = v["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|g| g["items"].as_array().unwrap())
+        .find(|i| i["key"] == "kita.mandatory")
+        .unwrap()
+        .clone();
+    assert!(mandatory.get("inactive").is_none());
+    // 北抜きを切っても上限は下げない（決まりは上げる方だけ）
+    let off = t
+        .edit("tenhou-yonma", &k.edits, "kita.mode", s("none"))
+        .unwrap();
+    assert!(off.fixed.is_empty(), "{:?}", off.fixed);
+    assert_eq!(
+        rules_to_table(&off.rules)["wall"]["rinshan_max"].as_integer(),
+        Some(8)
+    );
+    // 上限がもう 8 以上なら直さない（天鳳三麻は 8 のまま。四麻で先に 10 にした時も 10 のまま）
+    let ten = t
+        .edit("tenhou-yonma", &Edits::new(), "wall.rinshan_max", int(10))
+        .unwrap();
+    let k10 = t
+        .edit("tenhou-yonma", &ten.edits, "kita.mode", s("nukidora"))
+        .unwrap();
+    assert!(k10.fixed.is_empty(), "{:?}", k10.fixed);
+    let sanma_off = t
+        .edit("tenhou-sanma", &Edits::new(), "kita.mode", s("none"))
+        .unwrap();
+    let sanma_on = t
+        .edit("tenhou-sanma", &sanma_off.edits, "kita.mode", s("nukidora"))
+        .unwrap();
+    assert!(sanma_on.fixed.is_empty(), "{:?}", sanma_on.fixed);
+    // 嶺上牌を別の列に持つ形では、上がった上限に合わせて列の枚数も上げる（R19 で上限を戻さない）
+    let layout = t
+        .edit(
+            "tenhou-yonma",
+            &Edits::new(),
+            "wall.layout",
+            s("fixed_rinshan"),
+        )
+        .unwrap();
+    assert_eq!(
+        rules_to_table(&layout.rules)["wall"]["rinshan_tiles"].as_integer(),
+        Some(4)
+    );
+    let both = t
+        .edit("tenhou-yonma", &layout.edits, "kita.mode", s("nukidora"))
+        .unwrap();
+    let fixed: Vec<_> = both
+        .fixed
+        .iter()
+        .map(|f| (f.key.as_str(), f.to.clone(), f.because))
+        .collect();
+    assert_eq!(
+        fixed,
+        [
+            ("wall.rinshan_max", int(8), "K1"),
+            ("wall.rinshan_tiles", int(8), "R19")
+        ]
+    );
+    // 北抜きの四麻も 1m・9m の四麻も、全部の値の形が validate を通る（自己対戦は the_variants_cover_every_editable_item）
+    let mut e = k.edits.clone();
+    e.extend(m.edits.clone());
+    assert!(t.rules_full("tenhou-yonma", &e).is_ok());
 }

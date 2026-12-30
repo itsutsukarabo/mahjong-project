@@ -330,11 +330,11 @@ fn values_and_fixed_must_name_shown_items_and_real_values() {
         ),
         "{p:?}"
     );
-    let p = problems_of(&edited(yonma_hidden, "hidden = [\"kita.mode\"]"));
+    let p = problems_of(&edited(yonma_hidden, "hidden = [\"points.tsumo_payment\"]"));
     assert!(
         has(
             &p,
-            "base.tenhou-yonma.hidden kita.mode is also in fixed or values"
+            "base.tenhou-yonma.hidden points.tsumo_payment is also in fixed or values"
         ),
         "{p:?}"
     );

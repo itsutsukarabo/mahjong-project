@@ -394,6 +394,7 @@ editable = [
   "points.min_han",
   "points.double_wind_pair_fu",
   "points.rinshan_tsumo_fu",
+  "tiles.manzu",
   "tiles.red_fives.m",
   "tiles.red_fives.p",
   "tiles.red_fives.s",
@@ -430,6 +431,7 @@ editable = [
   "dora.ippatsu_on_chankan",
   "dora.chankan_precedes_pending_kan_dora",
   "dora.kita_ron_precedes_pending_kan_dora",
+  "kita.mode",
   "kita.mandatory",
   "kita.after_pon",
   "kita.after_riichi",
@@ -502,8 +504,6 @@ fixed = [
   "table.num_players",
   "table.tobi_single_kyoku",
   "points.tsumo_payment",
-  "tiles.manzu",
-  "kita.mode",
 ]
 hidden = [
   "points.scoring",

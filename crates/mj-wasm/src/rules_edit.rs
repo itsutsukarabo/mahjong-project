@@ -4,7 +4,7 @@
 //! - 基本に変えた項目だけを重ねたルール（[`Table::rules_full`]）と、1 つの項目を変えてつられて変わる項目を直す口
 //!   （[`Table::edit`]、GAME_RULES_EDIT §2.2 の案 A）。項目どうしの関係は `Rules::validate` にあるものだけ（[`RELATIONS`]、S1-b）
 use mj_core::catalog::{self, Kind};
-use mj_core::rules::{Rules, lookup, presets, rules_from_table, rules_to_table, set_key};
+use mj_core::rules::{KitaMode, Rules, lookup, presets, rules_from_table, rules_to_table, set_key};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -725,6 +725,7 @@ pub fn because_text(id: &str) -> &'static str {
     match id {
         "R18" => "王牌の枚数は、ドラ表示牌の枠の 2 倍より少なくできません",
         "R21" => "1 手の時間も予備の時間も 0 なので、持ち時間をなしにしました",
+        "K1" => "北抜きを入れたので、嶺上ツモの上限を 4 ＋ 抜ける牌の枚数にしました",
         "R19" => {
             "嶺上牌の別の列は、山の形が fixed_rinshan の時だけ使い、嶺上ツモの上限はその枚数までです"
         }
@@ -904,6 +905,32 @@ impl Table {
                 );
             }
         }
+        // K1：北抜きを入れたら、嶺上ツモの上限を 4 ＋ 抜ける牌の枚数に上げる（足りない時だけ。下げない。validate の関係ではなく、
+        // オーナーの決め 2026-12-28：嶺上ツモの上限 ＝ 4 ＋ 抜ける牌の枚数、四麻で北 4 枚なら 8。上げなければ北 4 枚の後に槓できない）
+        let mut max_raised = false;
+        if key == "kita.mode"
+            && before.kita.mode != KitaMode::Nukidora
+            && lookup(&t, "kita.mode").and_then(toml::Value::as_str) == Some("nukidora")
+        {
+            let copies = lookup(&t, "tiles.copies")
+                .and_then(toml::Value::as_table)
+                .cloned()
+                .unwrap_or_default();
+            let nuki: i64 = lookup(&t, "kita.tiles")
+                .and_then(toml::Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(toml::Value::as_str)
+                        .map(|n| copies.get(n).and_then(toml::Value::as_integer).unwrap_or(4))
+                        .sum()
+                })
+                .unwrap_or(0);
+            let want = (4 + nuki).min(16);
+            if int(&t, "wall.rinshan_max") < want {
+                fix(&mut t, "wall.rinshan_max", toml::Value::Integer(want), "K1");
+                max_raised = true;
+            }
+        }
         // R19：嶺上牌の別の列は fixed_rinshan の時だけ（1 枚以上・上限 ≦ 枚数）、ほかの形では 0。変えた側でない方を直す
         let fixed_rinshan =
             lookup(&t, "wall.layout").and_then(toml::Value::as_str) == Some("fixed_rinshan");
@@ -921,7 +948,8 @@ impl Table {
                     "R19",
                 );
             } else if tiles >= 1 && max > tiles {
-                if key == "wall.rinshan_max" {
+                // 上限を上げた側（人が変えた・K1 が上げた）なら、列の枚数を上げる
+                if key == "wall.rinshan_max" || max_raised {
                     fix(
                         &mut t,
                         "wall.rinshan_tiles",
