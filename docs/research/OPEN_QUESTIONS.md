@@ -110,13 +110,6 @@
 - すすめ：c。今あるキーの動きを変えず、エンジンと観測がずれる卓を作らない。
 - 状態：答え：c。T2 では替えず、T4 の新しい形（tiles.set の卓）だけ牌の表で進める。tiles.copies の卓は今のまま（オーナー 2026-12-31）
 
-### Q-フィーバー-4：SESSION_RULES §6 と CLAUDE.md の、プロセスの止め方の食い違い（2026-12-31 05:31 JST）
-- 項目：12/31 04:40 の割り込みの 1（食い違う所は問いとして報告）
-- 問い：SESSION_RULES §6 は「`taskkill /T` のように親の番号だけでたどる止め方は使わない。起動した時刻で照合した木を親から 1 つずつ止める」。CLAUDE.md の「全部のセッションに共通の決まり」のプロセスの項は「Windows では `taskkill /T`」のまま。
-- 案：a：SESSION_RULES に合わせて、CLAUDE.md のその文を直す（オーナー）。b：CLAUDE.md のまま。
-- すすめ：a。フィーバーは 12/31 から §6 の形で止めている（T1 の測りの bench を、起動した時刻を確かめて 1 つずつ止めた）。push.sh の kill_tree_win も §6 と同じ形。
-- 状態：答え：a。CLAUDE.md のプロセスの止め方の文を、SESSION_RULES §6 に合わせて直す（taskkill /T は使わない。起動した時刻で照合した木を親から 1 つずつ止める）。直すのはフィーバー（オーナー 2026-12-31）。→ main の CLAUDE.md 45 行は、もう §6 に合わせてあった（12/31 06:50 JST に確かめた）。直す所は残っていない
-
 ### Q-フィーバー-5：詳細設定の表で「鳴いた手の祝儀」の false も選べるように（対戦への頼み、2026-12-31 06:52 JST）
 - 項目：12/31 の割り込みの 3 の D（門前祝儀と鳴き祝儀。CUSTOM_TILES_PLAN §5.3）
 - 問い：`chips.values.aka_when_open` の意味を広げる（true＝鳴き祝儀：鳴いた手にも全部の祝儀、false＝門前祝儀：鳴いたら役満の祝儀のほかは付かない。キーの名前は変えない）。詳細設定の出し方の表 `rules/edit/table.toml` の 389 行は `"chips.values.aka_when_open" = { true = "付く" }` で、false の言葉がない。表は対戦の持ち物なので、フィーバーは直さない。
@@ -124,6 +117,17 @@
 - 案：a：対戦が表を直す（オーナーが頼む）。b：フィーバーが直す（持ち物の外）。
 - すすめ：a（オーナーの割り込みのとおり）。
 - 状態：待ち（オーナーが対戦に頼む。game.log に kind=info で中身を書いた）
+
+### Q-フィーバー-6：T2 の「対局にならない枚数を断る」確かめの、詳細設定の表 RELATIONS の行（2026-12-31 08:32 JST）
+- 項目：12/31 02:40 の列の 6（段 2 の T2。CUSTOM_TILES_PLAN §2.4 の 1、Q4 の答え）
+- 問い：T2 で `Rules::validate` に確かめを 1 つ足した（手元の commit。言葉は `too few tiles for a game: {have} tiles, need >= {need} (13 x players + dead wall + one draw each)`、キーは `tiles.copies`・`table.num_players`・`wall.dead_wall`・`wall.rinshan_tiles`）。validate の言葉は全部、対戦の持ち物の `crates/mj-wasm/src/rules_edit.rs` の `RELATIONS` に行が要り、ないとテスト `every_validate_message_is_in_relations` が落ちる。そのため T2 を push できない。
+- この確かめは、今の牌のキーとカタログの範囲（`wall.dead_wall` は 0〜40、`wall.rinshan_tiles` は 0〜16。catalog.rs 622・652 行）では起きない。いちばん線に近い卓（萬子を 1m・9m だけにした四麻、108 枚）でも、王牌 40 で線は 13 × 4 ＋ 40 ＋ 4 ＝ 96 枚。新しい形（`tiles.set`、T4）で初めて起きる。
+- 案：
+  - a：フィーバーが T2 の commit で `RELATIONS` に `rel("R?", "table.num_players+tiles.copies+wall.dead_wall+wall.rinshan_tiles", "too few tiles for a game: …", NotReachable)` の 1 行を足す（番号は対戦が決める。D-159 の「作り直しは同じ commit」と同じ考え）。
+  - b：対戦に先に足してもらい、それが main に入ってから T2 を送る。
+  - c：T2 の確かめを、T4 の新しい形（`tiles.set` のある時）だけにする。今のキーでは validate を足さない。T2 は今の形では何も変えない区切りになる。
+- すすめ：a。起きない確かめの 1 行で、対戦の表の分け方（NotReachable）も決まっている。T4 で新しい形の卓が入る時に、対戦が直し方（断る）を見直す。
+- 状態：待ち（T2 の commit は手元。push しない）
 
 ## 対戦
 
