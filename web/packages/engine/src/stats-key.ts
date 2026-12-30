@@ -32,7 +32,8 @@ export async function tabKey(base: string, full: Readonly<Record<string, unknown
 }
 
 /**
- * 詳細設定のないルール（フィーバー三麻。rules_full が断る）のタブの鍵：基本 ＋ ":single"（フィーバー三麻はいつも 1 局戦、FS §1）。
- * サーバーの成績（hub.ts の statsOf）・画面の今の対局のタブ（main.ts の setNowTab）・テストの偽の部屋で同じ形にする
+ * rules_full が断るルール（詳細設定のない基本〔フィーバー三麻〕に変えた値の付いた形）のタブの鍵：基本 ＋ ":single"（フィーバー三麻はいつも 1 局戦、FS §1）。
+ * ふつうは来ない（フィーバー三麻の部屋は edits が空で rules_full を通り、tabKey の鍵になる。room-store は rules_full を通らない行を読まない）。
+ * 来た時もサーバーの成績（hub.ts の statsOf）・画面の今の対局のタブ（main.ts の setNowTab）・テストの偽の部屋で同じ鍵にする
  */
 export const plainTabKey = (base: string): string => `${base}:single`;

@@ -16,6 +16,8 @@ export const FORMS = [
   ["tenhou-yonma", "hanchan"],
 ] as const;
 export const ROOM = "ABCDEFGHJKLMNPQR";
+/** 終わった対局・成績のタブのルール（サーバーが残す形）：フィーバー三麻は詳細設定がないので edits は空（長さを入れると rules_full が断る） */
+export const formRules = (base: RoomRules["base"], length: string): RoomRules => ({ base, edits: base === "fever-sanma" ? {} : { "table.length": length } });
 /** 部屋のルール（第24版の {base, edits}）と、room に載る全部の値の要る所だけ（長さ・持ち時間） */
 export const roomRules = (base: string, length: string, time: { enabled: boolean; per_action: number; reserve: number }) => ({
   rules: { base, edits: { "table.length": length, "time.enabled": time.enabled, "time.per_action": time.per_action, "time.reserve": time.reserve } },
@@ -47,14 +49,14 @@ export async function fakeServer(page: Page, o: { tabs?: StatsTab[]; room?: Reco
     { seat: 2, kind: "ai", member: null, name: null, connected: true, standin: false },
     { seat: 3, kind: "open", member: null, name: null, connected: false, standin: false },
   ];
-  const games = Array.from({ length: 20 }, (_, i) => ({ game_id: `g${String(i).padStart(4, "0")}-0123456789abcdef`, rules: { base: FORMS[i % 4]![0], edits: { "table.length": FORMS[i % 4]![1] } }, ended_at: new Date(Date.UTC(2026, 11, 26, 3, i)).toISOString(), end: i % 5 === 4 ? "stopped" : "finished", log: i % 7 !== 6 }));
+  const games = Array.from({ length: 20 }, (_, i) => ({ game_id: `g${String(i).padStart(4, "0")}-0123456789abcdef`, rules: formRules(FORMS[i % 4]![0], FORMS[i % 4]![1]), ended_at: new Date(Date.UTC(2026, 11, 26, 3, i)).toISOString(), end: i % 5 === 4 ? "stopped" : "finished", log: i % 7 !== 6 }));
   const room = { ...{ type: "room", code: ROOM, host: 0, members, seats, state: "waiting", games, ...roomRules("tenhou-yonma", "hanchan", { enabled: true, per_action: 5, reserve: 10 }) }, ...o.room };
   const tabs: StatsTab[] =
     o.tabs ??
     (await Promise.all(
       FORMS.map(([rules, length]) =>
         tabOf(
-          { base: rules, edits: { "table.length": length } },
+          formRules(rules, length),
           members.map((m) => ({ member: m.member, name: m.name, games: 120, ranks: Array.from({ length: rules === "tenhou-yonma" ? 4 : 3 }, () => 30), mean_rank: 2.5, mean_score: -12345.5, total_score: -1481460, standin_games: 3 })),
         ),
       ),

@@ -15,13 +15,14 @@ const row = (member: number, name: string) => ({ member, name, games: 2, ranks: 
 const ROWS = [row(0, "あなた"), row(1, "友人")];
 
 async function lobby(page: Page) {
-  // 初めて打った順：基本のまま（半荘）→ 祝儀あり → 持ち点を変えた三麻 → 持ち点を変えた四麻 → 基本のまま（1 局戦）
+  // 初めて打った順：基本のまま（半荘）→ 祝儀あり → 持ち点を変えた三麻 → 持ち点を変えた四麻 → 基本のまま（1 局戦）→ フィーバー三麻
   const tabs = [
     await tabOf({ base: "tenhou-sanma", edits: { "table.length": "hanchan" } }, ROWS),
     await tabOf({ base: "tenhou-sanma", edits: { "table.length": "single", "chips.enabled": true, "chips.values.aka": 2 } }, ROWS, (r) => (r.member === 0 ? 7 : null)),
     await tabOf({ base: "tenhou-sanma", edits: { "table.length": "single", "points.starting": 30000 } }, ROWS),
     await tabOf({ base: "tenhou-yonma", edits: { "table.length": "hanchan", "points.starting": 30000 } }, ROWS.map((r) => ({ ...r, ranks: [1, 1, 0, 0] }))),
     await tabOf({ base: "tenhou-sanma", edits: { "table.length": "single" } }, ROWS),
+    await tabOf({ base: "fever-sanma", edits: {} }, ROWS),
   ];
   await page.setViewportSize({ width: 1920, height: 1080 });
   await fakeServer(page, { tabs });
@@ -36,7 +37,12 @@ async function lobby(page: Page) {
 
 test("tab names: the preset rules keep their names, the changed rules are 3麻① 3麻② 4麻① in the order first played", async ({ page }) => {
   await lobby(page);
-  await expect(page.locator("#lobbyStats [role=tab]")).toHaveText(["天鳳三麻・半荘", "3麻①", "3麻②", "4麻①", "天鳳三麻・1 局戦"]);
+  await expect(page.locator("#lobbyStats [role=tab]")).toHaveText(["天鳳三麻・半荘", "3麻①", "3麻②", "4麻①", "天鳳三麻・1 局戦", "フィーバー三麻・1 局戦"]);
+  // タブのルールの窓を読む間に、局を進める側の誤りが画面に出ない（web-snapshots 52795685600 の game-totals-room で
+  // 「fever-sanma has no detailed settings」が出た：フィーバー三麻に変えた値を読ませていた）
+  await page.locator("#lobbyStats [role=tab]").last().click();
+  await expect(page.locator("#error")).toHaveText("");
+  expect(await page.locator("#lobbyStats .stats-diff li").count()).toBe(0);
 });
 
 test("under a changed tab: the items changed from the base as name：value with the panel's short words and the long text on hover; no time; the preset tab has none", async ({ page }) => {

@@ -780,7 +780,7 @@ async function setNowTab(rules: RulesSpec): Promise<void> {
     const { full } = await client.rulesView(spec.base, spec.edits);
     nowTab = await tabKey(spec.base, full);
   } catch {
-    // 詳細設定のないルール（フィーバー三麻）はサーバーと同じ鍵（stats-key.ts の plainTabKey）
+    // rules_full が断るルール（フィーバー三麻に変えた値。ふつうは来ない）はサーバーと同じ鍵（stats-key.ts の plainTabKey）
     nowTab = plainTabKey(spec.base);
   }
   // 鍵が分かる前に描いた真ん中の通算（withTotals）を描き直す
@@ -794,7 +794,9 @@ function tabView(t: StatsTab, redraw: () => void): { view: RulesView | null; pre
   if (got === "loading") return null;
   if (got) return got;
   tabViews.set(t.key, "loading");
-  void Promise.all([client.rulesView(t.rules.base, t.rules.edits).catch(() => null), client.rulesView(t.rules.base, {}).catch(() => null)]).then(([now, preset]) => {
+  // 詳細設定のない基本（フィーバー三麻）は変えた値を窓に読ませない（局を進める側が断り、その誤りが画面に出るため。基本のままのタブなので違いの一覧も要らない）
+  const plain = formOf(t.rules.base)?.edit === false && Object.keys(t.rules.edits).length > 0;
+  void Promise.all([plain ? Promise.resolve(null) : client.rulesView(t.rules.base, t.rules.edits).catch(() => null), client.rulesView(t.rules.base, {}).catch(() => null)]).then(([now, preset]) => {
     tabViews.set(t.key, { view: now?.view ?? null, preset: preset?.view ?? null });
     redraw();
   });
