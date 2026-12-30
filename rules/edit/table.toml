@@ -386,7 +386,7 @@ basic = { "table.length" = ["single"] }
 "yakuman.kokushi_ron_on_ankan" = { true = "できる" }
 "yakuman.tenhou_win_tile" = { drawn = "第1ツモの牌", best = "いちばん高い牌" }
 "chips.enabled" = { true = "あり", false = "なし" }
-"chips.values.aka_when_open" = { true = "付く" }
+"chips.values.aka_when_open" = { true = "全部付く（鳴き祝儀）", false = "役満だけ（門前祝儀）" }
 "chips.values.kazoe_yakuman_counts" = { true = "付く", false = "付かない" }
 "log_visibility.ankan" = { open = "公開", closed = "本人だけ" }
 "log_visibility.ryukyoku_reveal" = { tenpai_only = "聴牌者だけ", all = "全員", none = "公開しない" }

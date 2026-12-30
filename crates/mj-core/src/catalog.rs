@@ -1654,7 +1654,7 @@ pub const CATALOG: &[Item] = &[
     },
     Item {
         key: "chips.values.aka_when_open",
-        title: "副露した手の赤牌の祝儀",
+        title: "鳴いた手の祝儀",
         kind: b("副露していても赤牌の祝儀が付く", "門前のときだけ付く"),
         desc: "",
         default: "true",

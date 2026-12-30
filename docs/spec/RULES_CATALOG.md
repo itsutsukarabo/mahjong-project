@@ -214,7 +214,7 @@
 | `chips.values.ippatsu` | 一発の祝儀<br>一発で和了したとき、支払う人1人あたり | 整数 | 0〜100（枚） | `1` | — | `chips.enabled` |
 | `chips.values.aka` | 赤牌の祝儀<br>和了した手の赤牌1枚あたり、支払う人1人あたり | 整数 | 0〜100（枚） | `1` | — | `chips.values.aka_when_open` |
 | `chips.values.ura` | 裏ドラの祝儀<br>裏ドラ1つあたり、支払う人1人あたり | 整数 | 0〜100（枚） | `1` | — | `chips.enabled` |
-| `chips.values.aka_when_open` | 副露した手の赤牌の祝儀 | 真偽値 | `true`：副露していても赤牌の祝儀が付く<br>`false`：門前のときだけ付く | `true` | — | `chips.values.aka` |
+| `chips.values.aka_when_open` | 鳴いた手の祝儀 | 真偽値 | `true`：副露していても赤牌の祝儀が付く<br>`false`：門前のときだけ付く | `true` | — | `chips.values.aka` |
 | `chips.values.yakuman_ron` | 役満のロンの祝儀<br>役満をロンしたとき、放銃者が払う枚数 | 整数 | 0〜100（枚） | `10` | — | `chips.values.kazoe_yakuman_counts` |
 | `chips.values.yakuman_tsumo_each` | 役満のツモの祝儀<br>役満をツモしたとき、支払う人1人あたり | 整数 | 0〜100（枚） | `5` | — | `chips.values.kazoe_yakuman_counts` |
 | `chips.values.kazoe_yakuman_counts` | 数え役満の役満祝儀 | 真偽値 | `true`：数え役満にも役満の祝儀が付く<br>`false`：数え役満には役満の祝儀が付かない | `false` | — | `points.kazoe_yakuman` |

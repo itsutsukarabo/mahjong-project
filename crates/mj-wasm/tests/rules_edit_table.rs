@@ -457,9 +457,9 @@ fn the_short_words_fit_the_panel() {
     }
     assert!(bad.is_empty(), "{bad:#?}");
     assert_eq!(missing, 0);
-    // 決まった 157 個（88 項目）。オーナーが直した 4 つ
+    // 決まった 157 個（88 項目）と、鳴いた手の祝儀の false の 1 つ（Q-フィーバー-5、オーナー 2026-12-31）。オーナーが直した 4 つ
     assert_eq!(t.short.len(), 88);
-    assert_eq!(t.short.values().map(|m| m.len()).sum::<usize>(), 157);
+    assert_eq!(t.short.values().map(|m| m.len()).sum::<usize>(), 158);
     let w = |k: &str, v: &str| t.short[k][v].as_str();
     assert_eq!(w("points.tsumo_payment", "split"), "北家の分を等分");
     assert_eq!(
@@ -467,6 +467,14 @@ fn the_short_words_fit_the_panel() {
         "本場は各自・供託は等分"
     );
     assert_eq!(w("draws.keishiki_tenpai", "any"), "役なし・4枚使いも可");
+    assert_eq!(
+        w("chips.values.aka_when_open", "true"),
+        "全部付く（鳴き祝儀）"
+    );
+    assert_eq!(
+        w("chips.values.aka_when_open", "false"),
+        "役満だけ（門前祝儀）"
+    );
     assert_eq!(
         w("draws.keishiki_tenpai", "yaku_required"),
         "役が要る（4枚使い不可）"

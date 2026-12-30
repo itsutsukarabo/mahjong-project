@@ -224,3 +224,47 @@ fn the_basic_window_comes_from_the_table() {
     let text = b[0]["basic"][0]["values"][0]["text"].as_str().unwrap();
     assert!(text.starts_with("1局戦"), "{text}");
 }
+
+/// 鳴いた手の祝儀（`chips.values.aka_when_open`、Q-フィーバー-5、オーナー 2026-12-31）：false（門前祝儀）も詳細設定で選べ、
+/// validate を通って牌譜の game_start.rules に残る。今のプリセットは全部 true（鳴き祝儀）のまま
+#[test]
+fn the_open_hand_chips_item_can_be_set_to_false_and_reaches_the_log() {
+    let t = Table::repo();
+    let edits = json!({"chips.enabled": true, "chips.values.aka_when_open": false});
+    let view = t
+        .view(
+            "tenhou-sanma",
+            &mj_wasm::rules_edit::edits_from_json(&edits.to_string()).unwrap(),
+        )
+        .unwrap();
+    let it = view["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|g| g["items"].as_array().unwrap())
+        .find(|i| i["key"] == "chips.values.aka_when_open")
+        .unwrap()
+        .clone();
+    assert_eq!(it["title"], "鳴いた手の祝儀");
+    assert_eq!(it["state"], "editable");
+    assert!(it.get("inactive").is_none(), "{it}");
+    assert_eq!(it["value"], false);
+    assert_eq!(it["kind"]["type"], "bool");
+    assert_eq!(it["kind"]["on_short"], "全部付く（鳴き祝儀）");
+    assert_eq!(it["kind"]["off_short"], "役満だけ（門前祝儀）");
+    let got = game_rules(start(
+        json!({"rules": {"base": "tenhou-sanma", "edits": edits}}),
+    ))
+    .unwrap();
+    assert_eq!(got, as_json(&full("tenhou-sanma", edits)));
+    assert_eq!(got["chips"]["values"]["aka_when_open"], false);
+    assert_eq!(got["chips"]["enabled"], true);
+    // 今のプリセットは全部 true（鳴き祝儀）
+    for p in [
+        mj_core::rules::presets::tenhou_sanma_v1(),
+        mj_core::rules::presets::tenhou_yonma_v1(),
+        mj_core::rules::presets::fever_sanma(),
+    ] {
+        assert!(p.chips.values.aka_when_open);
+    }
+}
