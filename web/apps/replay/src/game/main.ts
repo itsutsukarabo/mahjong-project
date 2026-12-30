@@ -20,8 +20,9 @@ import type { GameEnd, ReplayMeta, TableView } from "@mj/log-types";
 import { Flashes, type GameEndParts, ResultShow, type FlashUse, WIND_JA, captureRects, applyStates, css, ensureTileSprite, fixedAnchors, playCues, prepareTiles, readScoring, renderFixed, seatPosOf, tableKindNow, type FixedScreen, type TileStates, useTableRules } from "@mj/render-2d";
 import { type DrawnUse, type LogRules, cuesBetween } from "@mj/table-model";
 import { type GameAuto, gameAuto } from "./auto";
-import { placeOverlays } from "@mj/table-overlay";
-import { actionRects, fitScreen, gameRows, overPickedRect, placeAtRect, screenName, useView3d } from "./layout";
+import { placeOverlays, type Rect, screenFit } from "@mj/table-overlay";
+import { actionRects, fitScreen, gameRows, overPickedRect, placeAtRect, screenName, topButtons, useView3d, windowSize } from "./layout";
+import { type PanelBox, panelBox, renderRulesPanel } from "./rules-panel";
 import { type GL3D, type Screen3D, mountGL, render3D, rows3d } from "@mj/render-3d";
 import { type Bindings, DEFAULT_KEYS, FIXED_KEYS, KEY_ACTIONS, type KeyAction, actionOf, assign, keyFromEvent, keyLabel, loadKeys, saveKeys } from "./keys";
 import { HINT, HINT_NUKI_FEVER, type HandTile, type PickMode, actionButtons, calledKey, matched, multiPick, pickable, pickedActions, routesOf, sendsAtOnce, toggle } from "./pick";
@@ -406,16 +407,116 @@ const human = () => config?.human_seat ?? 0;
 let painted: FixedScreen | null = null;
 let scale = 1;
 
-/** 窓の大きさに合わせ、枠だけで場所が決まる部品（自動の設定・設定・退出・持ち時間）を置く */
+/** 枠だけで場所が決まる部品の矩形（fit で置いたもの。対局中のルールのパネルの場所を決めるのに使う） */
+let fitRects: Record<string, Rect> = {};
+
+/** 窓の大きさに合わせ、枠だけで場所が決まる部品（自動の設定・ルール・設定・退出・持ち時間）を置く */
 function fit(): void {
   scale = fitScreen($("screen"));
   const anchors = fixedAnchors();
   const { rects } = placeOverlays(anchors, gameRows());
+  fitRects = rects;
   AUTO.forEach((id, i) => placeAtRect($(id), rects[`auto-${i}`]!));
-  placeAtRect($("settings"), rects.settings!);
-  placeAtRect($("exit"), rects.exit!);
+  // 右上の並び：表の「設定」「退出」の枠に、ルール・設定・退出の 3 つ（GAME_UI §9.27）
+  const top = topButtons(rects.settings!, rects.exit!);
+  placeAtRect($("rulesBtn"), top.rules);
+  placeAtRect($("settings"), top.settings);
+  placeAtRect($("exit"), top.exit);
   placeAtRect($("clock"), rects.clock!);
   placeAtRect($("formTag"), rects["form-tag"]!);
+  if (panelOpen) placePanel();
+}
+
+// ---- 対局中のルールのパネル（GAME_UI §9.27、GAME_RULES_EDIT §8 の S1-g、オーナー 2026-12-30） ----
+// 卓の右の空きに出し、開いている間も対局は進む。空きが下限より狭い時は卓に重ね、1 人の対局は一時停止にし（幕は出す・メニューは出さない）、
+// 友人戦は自分の番の選択肢が届いたら閉じる
+let panelOpen = false;
+/** パネルが重ねる形で一時停止にしたか（閉じたら続ける） */
+let panelPaused = false;
+/** 描いてある中身のルール（同じなら描き直さない） */
+let panelFor = "";
+
+/**
+ * 今の窓の大きさでの、パネルの場所。卓の部品（席の札など）は描いた画面の矩形（3D では 3D の点から置いた所）、
+ * 右上の並びと持ち時間は fit で置いた所
+ */
+const panelNow = (): PanelBox => {
+  const own = { settings: fitRects.settings!, exit: fitRects.exit!, clock: fitRects.clock! };
+  return panelBox({ ...(painted?.rects ?? fitRects), ...own }, screenFit(...windowSize()), windowSize());
+};
+
+/** パネルを置く。重ねる形になったら（1 人の対局は）止め、横に戻ったら、パネルが止めた分だけ続ける */
+function placePanel(): void {
+  const b = panelNow();
+  const p = $("rulesPanel");
+  Object.assign(p.style, { left: `${b.x}px`, top: `${b.y}px`, width: `${b.w}px`, height: `${b.h}px` });
+  p.toggleAttribute("data-over", b.over);
+  if (b.over && !online && !paused) {
+    pause(false);
+    panelPaused = true;
+  } else if (!b.over && panelPaused) {
+    panelPaused = false;
+    resume();
+  }
+}
+
+/** パネルの中身：その対局のルール（エンジンの rules_edit_view と、基本の値の rules_edit_view を比べる）。フィーバー三麻は 1 行だけ */
+async function fillPanel(): Promise<void> {
+  if (!config) return;
+  const spec = config.rules;
+  const base = baseOf(spec);
+  const edits = typeof spec === "object" && spec !== null ? (spec.edits ?? {}) : {};
+  const key = JSON.stringify([base, edits]);
+  if (key === panelFor) return;
+  const body = $("rulesPanelBody");
+  $("rulesPanelNote").textContent = "";
+  if (!formOf(base)?.edit) {
+    $("rulesPanelBase").textContent = `${RULES_JA[base]}（詳細設定はありません）`;
+    body.replaceChildren();
+    $("rulesPanelExport").hidden = true;
+    panelFor = key;
+    return;
+  }
+  const [now, preset] = await Promise.all([client.rulesView(base, edits), client.rulesView(base, {})]);
+  if (!now.view || !config || JSON.stringify([baseOf(config.rules), edits]) !== key) return;
+  $("rulesPanelBase").textContent = now.view.title;
+  renderRulesPanel(body, now.view, preset.view);
+  $("rulesPanelExport").hidden = false;
+  panelFor = key;
+}
+
+async function openPanel(): Promise<void> {
+  if (!config || panelOpen) return;
+  panelOpen = true;
+  $("rulesBtn").setAttribute("aria-expanded", "true");
+  placePanel();
+  await fillPanel();
+  if (!panelOpen) return;
+  $("rulesPanel").hidden = false;
+  if (panelPaused) $("rulesPanelClose").focus();
+}
+
+function closePanel(): void {
+  if (!panelOpen) return;
+  panelOpen = false;
+  $("rulesPanel").hidden = true;
+  $("rulesBtn").setAttribute("aria-expanded", "false");
+  if (panelPaused) {
+    panelPaused = false;
+    resume();
+  }
+}
+
+/** 書き出す：その対局のルールの文字列を写す（GAME_RULES_EDIT §5 と同じ字） */
+function exportPanel(): void {
+  if (!config) return;
+  const spec = config.rules;
+  const edits = typeof spec === "object" && spec !== null ? (spec.edits ?? {}) : {};
+  void client.rulesStringOut(baseOf(spec), edits).then(async (text) => {
+    const note = (ok: boolean) => ($("rulesPanelNote").textContent = ok ? `写しました（${text.length} 字）` : `写せませんでした：${text}`);
+    if (navigator.clipboard) await navigator.clipboard.writeText(text).then(() => note(true), () => note(false));
+    else note(false);
+  });
 }
 
 /**
@@ -518,6 +619,7 @@ function draw(animate: boolean): void {
     hasFever(v) ? [...gameRows(), ...(gl3d ? rows3d(FEVER_ROWS_2D) : FEVER_ROWS_2D)] : gameRows(),
   );
   show.after(host);
+  if (panelOpen) placePanel();
   if (board !== v) markTotals(host);
   paintFeverNow(v);
   if (before) {
@@ -933,6 +1035,8 @@ function escape(): void {
   if (w === "rulesEdit") return $("rulesClose").click();
   if (w === "leave") return $("stay").click();
   if (w === "setup" || w === "online" || w === "lobby" || w === "startCheck" || w === "relink") return;
+  // ルールのパネル（一時停止のメニューが出ていない時）
+  if (panelOpen && $("menu").hidden) return closePanel();
   if (paused) return resume();
   if (mode) return void $("controls").querySelector<HTMLButtonElement>("button[data-cancel]")?.click();
   // オンラインの対局は止められない（ほかの人を待たせる）：設定の窓だけ開く
@@ -1160,6 +1264,8 @@ function onUpdate(u: GameUpdate): void {
   if (u.decision !== null && u.decision !== decision) modeMs = 0;
   decision = u.decision;
   choices = u.choices;
+  // 友人戦で卓に重ねたパネルは、自分の番の選択肢が届いたら閉じる（オーナー 2026-12-30）
+  if (online && choices && panelOpen && $("rulesPanel").hasAttribute("data-over")) closePanel();
   feverMarks = u.fever_reaches;
   nukiAll = u.nuki_all;
   nukiStopped = u.nuki_stopped;
@@ -1776,6 +1882,9 @@ function beginOnline(seat: number, { rules: detail }: RoomForm): void {
 function showTitle(): void {
   // 落ちたときの窓は残す（「タイトルへ」でだけ閉じる。読み込みの間に落ちたときも、タイトルの上に出したまま）
   for (const id of WINDOWS) if (id !== "crash") $(id).hidden = true;
+  panelOpen = false;
+  panelPaused = false;
+  $("rulesPanel").hidden = true;
   $("title").hidden = false;
   (!$("crash").hidden ? $("crashTitle") : $("titleStart")).focus();
 }
@@ -1807,7 +1916,7 @@ function timeText(t: TimeSetting | undefined | "invalid"): string {
 }
 
 // ---- 一時停止（§9.16-8・§9.21 P-1）：卓を不透明の幕で全部隠し、局を進める側（Worker）も止める ----
-function pause(): void {
+function pause(menu = true): void {
   if (paused || !config || online) return;
   paused = true;
   pausedAt = performance.now();
@@ -1822,13 +1931,21 @@ function pause(): void {
   $("pauseClock").textContent = c.hidden ? "" : m ? `1 手 ${m[1]} ＋ 予備 ${m[2]}` : `予備 ${t.replace("+", "")}`;
   $("pauseClock").hidden = c.hidden;
   $("pauseCover").hidden = false;
-  $("menu").hidden = false;
-  $("menuClose").focus();
+  // ルールのパネルを重ねて止めた時は、メニューを出さない（パネルを閉じると続く）
+  $("menu").hidden = !menu;
+  (menu ? $("menuClose") : $("rulesPanelClose")).focus();
 }
 
 /** 続ける：止めていた分を、画面の側の時間（描いてから押すまで・選ぶモード）からも引く。選ぶモードは止める前のまま */
 function resume(): void {
   if (!paused) return;
+  // パネルが重ねる形で止めていたなら、パネルも閉じる
+  if (panelPaused) {
+    panelPaused = false;
+    panelOpen = false;
+    $("rulesPanel").hidden = true;
+    $("rulesBtn").setAttribute("aria-expanded", "false");
+  }
   const d = performance.now() - pausedAt;
   paused = false;
   shownT += d;
@@ -2482,6 +2599,11 @@ function reset(): void {
   $("pauseCover").hidden = true;
   paused = false;
   delete document.body.dataset.paused;
+  panelOpen = false;
+  panelPaused = false;
+  panelFor = "";
+  $("rulesPanel").hidden = true;
+  $("rulesBtn").setAttribute("aria-expanded", "false");
   showError(null);
 }
 
@@ -2515,6 +2637,16 @@ function setup(): void {
   $("settings").onclick = () => (online ? openPrefs() : pause());
   $("menuClose").onclick = () => resume();
   $("openPrefs").onclick = () => openPrefs();
+  // ルールのパネル：右上の「ルール」で開け閉め。一時停止のメニューからは、メニューを閉じてパネルを出す（横に出せる大きさなら続ける、重ねる形なら止めたまま）
+  $("rulesBtn").onclick = () => (panelOpen ? closePanel() : void openPanel());
+  $("rulesPanelClose").onclick = () => closePanel();
+  $("rulesPanelExport").onclick = () => exportPanel();
+  $("menuRules").onclick = () => {
+    $("menu").hidden = true;
+    if (panelNow().over) panelPaused = true;
+    else resume();
+    void openPanel();
+  };
   $("quit").onclick = () => {
     leaveFromExit = false;
     $("leave").hidden = false;
@@ -2755,6 +2887,8 @@ declare global {
       resultWindow(): { kyoku_idx: number; event_idx: number; ok: boolean; open: boolean; pressed: boolean; left: number | null } | null;
       /** 一時停止しているか・今のキーの割り当て・音の設定と鳴らした数（§9.21） */
       paused(): boolean;
+      /** 対局中のルールのパネル（開いていなければ null）：場所（画面の px）・重ねる形か・中身を描いたか */
+      rulesPanel(): { over: boolean; x: number; y: number; w: number; h: number; by: string; shown: boolean } | null;
       keys(): Bindings;
       sound(): { prefs: ReturnType<AudioSettings["get"]>; se: { state: string; volume: number; played: Record<string, number> } | null; bgm: { state: string; volume: number } | null };
       /** 届いた結果の窓の知らせ（届いたまま。left はオンラインだけ、演出の間は null。open は 1 人の対局で演出が終わった知らせ）。2 つは同じもの */
@@ -2854,6 +2988,7 @@ if (__TEST_HOOKS__ && navigator.webdriver) window.__game = {
     return drawing || !win || !v || !winAtNow(v) ? null : { ...win };
   },
   paused: () => paused,
+  rulesPanel: () => (panelOpen ? { ...panelNow(), shown: !$("rulesPanel").hidden } : null),
   keys: () => keys,
   sound: () => ({ prefs: audio.get(), se: sound.se ? { ...sound.se.info } : null, bgm: sound.bgm ? { state: sound.bgm.info.state, volume: sound.bgm.info.volume } : null }),
   winWaits: () => [...winWaits],

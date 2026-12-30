@@ -1,0 +1,304 @@
+// 対局中のルールのパネル（GAME_UI §9.27、GAME_RULES_EDIT §8 の S1-g、オーナー 2026-12-30）：
+// - 右上の「ルール」で開き、基本から変えた項目を上に、その下に全部の項目をまとまりごとに（名前と値を 1 行ずつ）。押せる部品はない。書き出せる。
+//   フィーバー三麻は「フィーバー三麻（詳細設定はありません）」の 1 行だけ
+// - 卓の横の空き（下限 200px）に出し、手牌・選択肢のボタン・持ち時間・右上の並び・席の札・他家の帯に重ならない（8 つの大きさ × 2D・3D × 三麻・四麻・フィーバー三麻、
+//   選択肢のボタンが一番多い形。3D は写しの画素で、開く前と後の違いがパネルの中だけ・パネルの下は卓の外の色だけ）
+// - 下限より狭い大きさでは卓に重ねる：1 人の対局は一時停止（閉じると続く）、友人戦は自分の番の選択肢が届くと閉じる（テストがサーバーの役をする）
+// - 一時停止のメニューの「ルール」：メニューを閉じてパネルを出す（横なら続ける、重ねる形なら止めたまま）
+// PC の横画面だけ。3D の画素を読むため、WebGL を CPU で描く（手元の設定は --disable-gpu で描けない）
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import type { Page } from "@playwright/test";
+import { initSync, TableSession } from "@mj/engine/wasm";
+import { expect, hang, test } from "./guard";
+import { onFailure } from "./game-actions";
+import { fakeServer, roomRules } from "./fake-room";
+
+test.use(onFailure);
+test.use({ launchOptions: { args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] } });
+test.beforeEach(({}, info) => {
+  test.skip(info.project.name !== "pc", "PC の横画面で確かめる（窓の大きさはテストの中で決める）");
+});
+
+type R = { x: number; y: number; w: number; h: number };
+const hit = (a: R, b: R) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+/** 確かめる大きさ（オーナー 2026-12-30：測った 7 つと、横に長い 2560×1080）と、横に出せるか（下限 200px。rules-panel.test.ts の式と同じ数） */
+const SIZES: [w: number, h: number, side2d: boolean, side3d: boolean][] = [
+  [1280, 720, true, false],
+  [1366, 768, true, false],
+  [1920, 1080, true, true],
+  [2560, 1440, true, true],
+  [1920, 1200, true, true],
+  [1280, 960, true, false],
+  [1024, 768, false, false],
+  [2560, 1080, true, true],
+];
+
+/** 選択肢のボタンが一番多い形（7 つ）の、ルールごとの選択肢（打牌は本物の選択肢のまま） */
+const MOST: Record<string, { add: string[]; marks?: Record<string, { double: boolean }>; nukiAll?: number }> = {
+  "tenhou-yonma": { add: ["tsumo", "reach:9s", "kyushu", "ankan:1m", "pon:5p,5p", "chi:3s,4s", "pass"] },
+  "tenhou-sanma": { add: ["tsumo", "reach:9s", "kyushu", "ankan:1m", "pon:5p,5p", "kita", "pass"] },
+  "fever-sanma": { add: ["tsumo", "reach:9s", "reach:1p", "reach:2p", "ankan:1m", "kita"], marks: { "reach:1p": { double: false }, "reach:2p": { double: true } }, nukiAll: 2 },
+};
+
+/** エンジンで打って、席 0 に選択肢が来るたびの update（n 回分。2 つ目からは前の続き）。席 0 が人、ほかは RuleBot の手 */
+function untilChoices(rules: string, n = 1): Record<string, unknown>[] {
+  initSync({ module: readFileSync(createRequire(import.meta.url).resolve("@mj/engine/wasm-file")) });
+  const players = rules === "tenhou-yonma" ? ["あなた", "AI", "AI", "AI"] : ["あなた", "AI", "AI"];
+  const s = new TableSession(JSON.stringify({ rules, seed: "0x7", salt: "0".repeat(32), game_id: "rules-panel", players, engine_git: "test", length: "single", time: null }), new Uint8Array([0]));
+  try {
+    const out: Record<string, unknown>[] = [];
+    let from = 0;
+    for (let i = 0; i < 5000 && !s.is_over() && out.length < n; i++) {
+      const people = JSON.parse(s.humans()) as [number, string[]][];
+      if (people.some(([x]) => x === 0)) {
+        const u = JSON.parse(s.update(0, from)) as Record<string, unknown>;
+        out.push(u);
+        from += (u.events as unknown[]).length;
+        if (out.length >= n) break;
+      }
+      // 人の席の抜きは、ツモった牌なら選択肢の字が「:tsumogiri」付き（game-totals.spec の feverUntil と同じ）
+      const mine = people.map(([x, c]): [number, string] => {
+        const a = s.rulebot(x);
+        return [x, c.includes(`${a}:tsumogiri`) && a.startsWith("kita") ? `${a}:tsumogiri` : a];
+      });
+      const bots = (JSON.parse(s.opponents()) as [number, string[]][]).map(([x]): [number, string] => [x, s.rulebot(x)]);
+      s.act(JSON.stringify([...mine, ...bots]));
+    }
+    expect(out.length, "choices for seat 0").toBe(n);
+    return out;
+  } finally {
+    s.free();
+  }
+}
+
+/** 友人戦の卓（テストがサーバーの役）。更新は呼ぶ側が送る */
+async function onlineTable(page: Page, rules: string, w: number, h: number, view3d: boolean) {
+  await page.setViewportSize({ width: w, height: h });
+  const time = rules === "fever-sanma" ? { enabled: true, per_action: 3, reserve: 20 } : { enabled: true, per_action: 5, reserve: 10 };
+  const seats = (rules === "tenhou-yonma" ? [0, 1, 2, 3] : [0, 1, 2]).map((seat) => (seat === 0 ? { seat, kind: "human", member: 0, name: "あなた", connected: true, standin: false } : { seat, kind: "ai", member: null, name: null, connected: true, standin: false }));
+  const s = await fakeServer(page, { room: { members: [{ member: 0, name: "あなた", connected: true }], seats, ...roomRules(rules, "single", time), games: [] }, tabs: [] });
+  await page.goto(`/game.html?hideseed=1&anim=0&online=1${view3d ? "&view=3d" : ""}`);
+  await page.evaluate(() => window.__game.ready);
+  await page.locator("#titleOnline").click();
+  await page.locator("#onName").fill("あなた");
+  await page.locator("#onCreate").click();
+  await expect(page.locator("#lobby")).toBeVisible();
+  s.ws().send(JSON.stringify({ type: "started", seat: 0, rules: roomRules(rules, "single", time).rules }));
+  return s;
+}
+
+/**
+ * 開く前と後の写し（画面の px）を、ページの中で比べる（大きな配列をページの外へ出さない：出すと頁が止まり、友人戦の線の確かめが切れる）。
+ * lit：開く前、パネルの下にある明るい画素（明るさ 55 以上。測りと同じ物差し）。moved：パネルの外で、開く前と後で違う画素
+ */
+function comparePixels(page: Page, before: Buffer, after: Buffer, r: R): Promise<{ lit: number; moved: number; size: [number, number] }> {
+  return page.evaluate(async ({ a, b, r }) => {
+    const read = async (b64: string) => {
+      const img = await createImageBitmap(new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], { type: "image/png" }));
+      const c = new OffscreenCanvas(img.width, img.height);
+      const g = c.getContext("2d")!;
+      g.drawImage(img, 0, 0);
+      return { w: img.width, h: img.height, d: g.getImageData(0, 0, img.width, img.height).data };
+    };
+    const [p, q] = [await read(a), await read(b)];
+    const [x0, y0, x1, y1] = [Math.floor(r.x), Math.floor(r.y), Math.ceil(r.x + r.w), Math.ceil(r.y + r.h)];
+    let lit = 0;
+    let moved = 0;
+    for (let y = 0; y < p.h; y++) {
+      for (let x = 0; x < p.w; x++) {
+        const i = (y * p.w + x) * 4;
+        if (x >= x0 && x < x1 && y >= y0 && y < y1) {
+          if (0.2126 * p.d[i]! + 0.7152 * p.d[i + 1]! + 0.0722 * p.d[i + 2]! >= 55) lit++;
+        } else if (p.d[i] !== q.d[i] || p.d[i + 1] !== q.d[i + 1] || p.d[i + 2] !== q.d[i + 2]) moved++;
+      }
+    }
+    return { lit, moved, size: [q.w, q.h] as [number, number] };
+  }, { a: before.toString("base64"), b: after.toString("base64"), r });
+}
+
+/** 画面の部品の矩形（画面の px）：手牌・選択肢のボタン・持ち時間・右上の並び・自動の設定・対局の形・卓の DOM の葉（席の札・他家の帯の牌・河・中央の板。3D の canvas を除く） */
+const partsOf = (page: Page) =>
+  page.evaluate(() => {
+    const out: { id: string; x: number; y: number; w: number; h: number }[] = [];
+    const add = (id: string, e: Element) => {
+      const r = e.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== "hidden") out.push({ id, x: r.x, y: r.y, w: r.width, h: r.height });
+    };
+    for (const e of document.querySelectorAll("#table .slot")) add("slot", e);
+    // 席の札は枠ごと（葉の字だけでは、枠の右の端を見落とす）
+    for (const e of document.querySelectorAll("#table .plate")) add(`plate:${(e as HTMLElement).textContent}`, e);
+    for (const e of document.querySelectorAll("#controls > button")) add(`button:${(e as HTMLElement).dataset.kind}`, e);
+    for (const id of ["clock", "rulesBtn", "settings", "exit", "formTag", "autoWin", "noCalls", "autoDiscard", "autoNuki"]) {
+      const e = document.getElementById(id)!;
+      if (!e.hidden) add(id, e);
+    }
+    // 葉の要素（重ねる表示の層〔フィーバーの fv-layer〕は中身のない入れ物なので除く）
+    for (const e of document.querySelectorAll("#table *")) if (e.childElementCount === 0 && e.tagName !== "CANVAS" && !e.classList.contains("fv-layer")) add(`table:${e.className || e.tagName}`, e);
+    return out;
+  });
+
+for (const rules of ["tenhou-sanma", "tenhou-yonma", "fever-sanma"]) {
+  for (const view3d of [false, true]) {
+    test(`the panel does not cover the hand, the buttons, the clock or the table (${rules}, ${view3d ? "3D" : "2D"}, 8 sizes, the most buttons)`, async ({ page }) => {
+      test.setTimeout(hang(240_000));
+      const [first] = untilChoices(rules) as [Record<string, unknown>];
+      const most = MOST[rules]!;
+      const choices = [...(first.choices as string[]).filter((c) => c.startsWith("dahai:")), ...most.add];
+      const u = { ...first, choices, fever_reaches: most.marks ?? first.fever_reaches ?? null, nuki_all: most.nukiAll ?? 0 };
+      const s = await onlineTable(page, rules, 1920, 1080, view3d);
+      s.ws().send(JSON.stringify({ type: "update", ...u }));
+      await expect.poll(() => page.evaluate(() => window.__game.choices() !== null), { timeout: hang(30_000) }).toBe(true);
+      await expect(page.locator("#controls > button")).toHaveCount(7);
+      // 3D の四麻は、今は 2D の卓で描く（3D の卓は 3 席だけ）
+      const mode = (await page.evaluate(() => window.__game.view3d())).mode;
+      const drawn3d = view3d && rules !== "tenhou-yonma";
+      expect(mode).toBe(drawn3d ? "3d" : "2d");
+      for (const [w, h, side2d, side3d] of SIZES) {
+        const at = `${w}×${h}`;
+        await page.setViewportSize({ width: w, height: h });
+        // 置き直し（resize の 60 ms の後）を待つ
+        await expect.poll(() => page.evaluate(() => Math.round(window.__game.scale() * 1e4))).toBe(Math.round(Math.min(w / 1920, h / 1080) * 1e4));
+        await page.waitForTimeout(200);
+        const before = await page.screenshot();
+        await page.evaluate(() => document.getElementById("rulesBtn")!.click());
+        await expect(page.locator("#rulesPanel")).toBeVisible();
+        const p = (await page.evaluate(() => window.__game.rulesPanel()))!;
+        const side = drawn3d ? side3d : side2d;
+        expect(p.over, `${at}: over the table (left edge set by ${p.by}, x ${p.x})`).toBe(!side);
+        if (side) {
+          expect(p.w, at).toBeGreaterThanOrEqual(200);
+          expect(p.w, at).toBeLessThanOrEqual(360);
+          expect(p.x + p.w, at).toBeLessThanOrEqual(w);
+          const panel = { x: p.x, y: p.y, w: p.w, h: p.h };
+          const parts = await partsOf(page);
+          expect(parts.some((q) => q.id.startsWith("button:")), at).toBe(true);
+          expect(parts.filter((q) => hit(panel, q)).map((q) => q.id), `${at}: parts under the panel`).toEqual([]);
+          // 画素：開く前、パネルの下は卓の外の暗い色だけ。開く前と後の違いはパネルの中だけ
+          const { lit, moved, size } = await comparePixels(page, before, await page.screenshot(), panel);
+          expect(size).toEqual([w, h]);
+          expect(lit, `${at}: lit pixels of the table under the panel`).toBe(0);
+          expect(moved, `${at}: pixels changed outside the panel`).toBe(0);
+        }
+        await page.evaluate(() => document.getElementById("rulesBtn")!.click());
+        await expect(page.locator("#rulesPanel")).toBeHidden();
+      }
+    });
+  }
+}
+
+/** 1 人の対局（四麻・天鳳の基本。詳細設定で 1 つ変えてから始める） */
+async function solo(page: Page, w: number, h: number, query = "&rules=tenhou-yonma") {
+  await page.setViewportSize({ width: w, height: h });
+  await page.addInitScript(() => localStorage.setItem("game.ruleEdits", JSON.stringify({ base: "tenhou-yonma", edits: { "points.starting": 30000 } })));
+  await page.goto(`/game.html?seed=0x7&seat=0&botdelay=0&anim=0&winanim=0&hideseed=1&time=none&autostart=1${query}`);
+  await expect.poll(() => page.evaluate(() => window.__game.choices() !== null), { timeout: hang(30_000) }).toBe(true);
+}
+
+test("the panel lists the changed items first, then every item by group, as name and value lines; nothing to press; it exports", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await solo(page, 1920, 1080);
+  await page.locator("#rulesBtn").click();
+  const panel = page.locator("#rulesPanel");
+  await expect(panel).toBeVisible();
+  await expect(page.locator("#rulesBtn")).toHaveAttribute("aria-expanded", "true");
+  await expect(page.locator("#rulesPanelBase")).toHaveText("天鳳四麻");
+  const changed = panel.locator("section[data-group=changed]");
+  await expect(changed.locator("h3")).toHaveText(/^基本から変えた項目（\d+）$/);
+  // 変えた項目は 1 つ目のまとまり（持ち時間なし〔time=none〕も基本から変えた項目）
+  await expect(changed.locator('.rp-item[data-key="points.starting"] .rp-value')).toHaveText("30000 点");
+  const groups = await panel.locator("section:not([data-group=changed]) > h3").allTextContents();
+  expect(groups.length).toBeGreaterThan(3);
+  // どの項目も名前と値の 2 行（効かない項目は理由の 3 行目）
+  const items = await panel.locator("section:not([data-group=changed]) .rp-item").evaluateAll((es) => es.map((e) => [...e.children].map((c) => c.className)));
+  expect(items.length).toBeGreaterThan(50);
+  for (const c of items) expect(c.slice(0, 2)).toEqual(["rp-name", "rp-value"]);
+  expect(await panel.locator("#rulesPanelBody input, #rulesPanelBody select, #rulesPanelBody button").count()).toBe(0);
+  // 横に出した時は止めない（対局は進む）
+  expect(await page.evaluate(() => window.__game.paused())).toBe(false);
+  await page.locator("#rulesPanelExport").click();
+  await expect(page.locator("#rulesPanelNote")).toHaveText(/^写しました（\d+ 字）$/);
+  const text = await page.evaluate(() => navigator.clipboard.readText());
+  expect(text).toMatch(/^mjr1\./);
+  // 閉じる
+  await page.locator("#rulesPanelClose").click();
+  await expect(panel).toBeHidden();
+  await expect(page.locator("#rulesBtn")).toHaveAttribute("aria-expanded", "false");
+});
+
+test("fever-sanma: one line only", async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.goto("/game.html?seed=0x7&seat=0&botdelay=0&anim=0&winanim=0&hideseed=1&rules=fever-sanma&autostart=1");
+  await expect.poll(() => page.evaluate(() => window.__game.lines().length > 0), { timeout: hang(30_000) }).toBe(true);
+  await page.locator("#rulesBtn").click();
+  await expect(page.locator("#rulesPanelBase")).toHaveText("フィーバー三麻（詳細設定はありません）");
+  await expect(page.locator("#rulesPanelBody")).toBeEmpty();
+  await expect(page.locator("#rulesPanelExport")).toBeHidden();
+});
+
+test("a window under 200 px of room: the panel goes over the table and the game pauses until it closes (by the button or Esc)", async ({ page }) => {
+  await solo(page, 1024, 768);
+  await page.locator("#rulesBtn").click();
+  await expect(page.locator("#rulesPanel")).toBeVisible();
+  const p = (await page.evaluate(() => window.__game.rulesPanel()))!;
+  expect(p.over).toBe(true);
+  expect(await page.evaluate(() => window.__game.paused())).toBe(true);
+  // 卓を隠す幕は出す。メニューは出さない
+  await expect(page.locator("#pauseCover")).toBeVisible();
+  await expect(page.locator("#menu")).toBeHidden();
+  await page.locator("#rulesPanelClose").click();
+  await expect(page.locator("#rulesPanel")).toBeHidden();
+  expect(await page.evaluate(() => window.__game.paused())).toBe(false);
+  await expect(page.locator("#pauseCover")).toBeHidden();
+  await page.locator("#rulesBtn").click();
+  await expect(page.locator("#rulesPanel")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#rulesPanel")).toBeHidden();
+  expect(await page.evaluate(() => window.__game.paused())).toBe(false);
+});
+
+test("the pause menu's ルール: on a wide window it closes the menu and the game goes on; on a small one it stays paused", async ({ page }) => {
+  await solo(page, 1920, 1080);
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#menu")).toBeVisible();
+  await page.locator("#menuRules").click();
+  await expect(page.locator("#menu")).toBeHidden();
+  await expect(page.locator("#rulesPanel")).toBeVisible();
+  expect(await page.evaluate(() => window.__game.paused())).toBe(false);
+  await page.locator("#rulesPanelClose").click();
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await expect.poll(() => page.evaluate(() => window.__game.scale())).toBeLessThan(0.6);
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#menu")).toBeVisible();
+  await page.locator("#menuRules").click();
+  await expect(page.locator("#menu")).toBeHidden();
+  await expect(page.locator("#rulesPanel")).toBeVisible();
+  expect(await page.evaluate(() => window.__game.paused())).toBe(true);
+  await page.locator("#rulesPanelClose").click();
+  expect(await page.evaluate(() => window.__game.paused())).toBe(false);
+});
+
+test("online, over the table: the panel closes when the choices of your turn come; on the side it stays", async ({ page }) => {
+  const [first, next, third] = untilChoices("tenhou-sanma", 3) as [Record<string, unknown>, Record<string, unknown>, Record<string, unknown>];
+  const s = await onlineTable(page, "tenhou-sanma", 1024, 768, false);
+  s.ws().send(JSON.stringify({ type: "update", ...first }));
+  await expect.poll(() => page.evaluate(() => window.__game.choices() !== null), { timeout: hang(30_000) }).toBe(true);
+  await page.locator("#rulesBtn").click();
+  await expect(page.locator("#rulesPanel")).toBeVisible();
+  expect((await page.evaluate(() => window.__game.rulesPanel()))!.over).toBe(true);
+  // 友人戦は止めない
+  expect(await page.evaluate(() => window.__game.paused())).toBe(false);
+  s.ws().send(JSON.stringify({ type: "update", ...next }));
+  await expect(page.locator("#rulesPanel")).toBeHidden();
+  // 横に出せる大きさでは、選択肢が届いても閉じない
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await expect.poll(() => page.evaluate(() => window.__game.scale())).toBe(1);
+  await page.locator("#rulesBtn").click();
+  await expect(page.locator("#rulesPanel")).toBeVisible();
+  expect((await page.evaluate(() => window.__game.rulesPanel()))!.over).toBe(false);
+  s.ws().send(JSON.stringify({ type: "update", ...third }));
+  await expect.poll(() => page.evaluate(() => window.__game.lines().length)).toBe((first.events as unknown[]).length + (next.events as unknown[]).length + (third.events as unknown[]).length);
+  await page.waitForTimeout(300);
+  await expect(page.locator("#rulesPanel")).toBeVisible();
+});

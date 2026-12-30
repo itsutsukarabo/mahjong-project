@@ -60,6 +60,17 @@ export function placeAtRect(e: HTMLElement, r: Rect): void {
   e.style.height = `${r.h}px`;
 }
 
+/**
+ * 右上の並び（GAME_UI §9.27、オーナー 2026-12-30）：置き場所の表の「設定」「退出」の 2 つの枠（左の端から右の端まで）に、
+ * 「ルール」「設定」「退出」の 3 つを同じ幅・同じ間で並べる。間は表の 2 つの枠の間のまま
+ */
+export function topButtons(settings: Rect, exit: Rect): { rules: Rect; settings: Rect; exit: Rect } {
+  const gap = exit.x - (settings.x + settings.w);
+  const w = (exit.x + exit.w - settings.x - 2 * gap) / 3;
+  const at = (i: number): Rect => ({ x: settings.x + i * (w + gap), y: settings.y, w, h: settings.h });
+  return { rules: at(0), settings: at(1), exit: at(2) };
+}
+
 /** ボタンの幅（左から右へ。kinds はボタンの種類） */
 export function buttonWidths(kinds: readonly string[]): number[] {
   const full = kinds.length >= MAX_ACTIONS && kinds.some((k) => k in WIDE_BUTTON);

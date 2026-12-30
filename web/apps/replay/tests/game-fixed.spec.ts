@@ -37,8 +37,10 @@ const OVER: Record<string, R> = {
   "plate-top": [1329, 10, 190, 56],
   "plate-right": [1403, 740, 190, 56],
   "plate-self": [202, 840, 190, 52],
-  settings: [1601, 10, 130, 48],
-  exit: [1739, 10, 130, 48],
+  // 右上の並び：表の設定・退出の 2 つの枠（1601〜1869）に、ルール・設定・退出の 3 つ（GAME_UI §9.27）
+  rulesBtn: [1601, 10, 84, 48],
+  settings: [1693, 10, 84, 48],
+  exit: [1785, 10, 84, 48],
 };
 const CLOCK: R = [1426, 840, 170, 52];
 /** 人の席（対局の始めの席）→ 席 0〜2 の場所。三麻は北の場所が空く */
@@ -70,12 +72,12 @@ const measure = (page: Page) =>
     const over: Record<string, [number, number, number, number]> = {};
     for (const p of ["dora", "sticks"]) over[p] = r(document.querySelector(`#table .fx-overlay > [data-part=${p}]`)!);
     for (const e of document.querySelectorAll<HTMLElement>("#table .fx-overlay > .plate")) over[`plate-${places[seat]![Number(e.dataset.seat)]}`] = r(e);
-    for (const id of ["autoWin", "noCalls", "autoDiscard", "autoNuki", "settings", "exit"]) over[id] = r(document.getElementById(id)!);
+    for (const id of ["autoWin", "noCalls", "autoDiscard", "autoNuki", "rulesBtn", "settings", "exit"]) over[id] = r(document.getElementById(id)!);
     return {
       over,
       buttons: [...document.querySelectorAll<HTMLElement>("#controls button")].map((e) => ({ label: e.textContent!, r: r(e), cut: e.scrollWidth > e.clientWidth })),
       tiles: [...document.querySelectorAll<HTMLElement>("#table .fx-table .tile, #table .fx-front .tile")].map((e) => ({ key: e.dataset.key ?? "", r: r(e) })),
-      cut: [...document.querySelectorAll<HTMLElement>(".auto, #settings, #exit, #table .plate-name, #table .fx-overlay > .plate")].filter((e) => e.scrollWidth > e.clientWidth).map((e) => e.textContent),
+      cut: [...document.querySelectorAll<HTMLElement>(".auto, #rulesBtn, #settings, #exit, #table .plate-name, #table .fx-overlay > .plate")].filter((e) => e.scrollWidth > e.clientWidth).map((e) => e.textContent),
     };
   }, PLACES);
 

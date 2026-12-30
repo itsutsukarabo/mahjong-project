@@ -190,6 +190,27 @@
       #prefs .foot { position: absolute; left: 0; right: 0; bottom: 24px; display: flex; justify-content: center; pointer-events: none; }
       #prefs .foot button { pointer-events: auto; }
       #prefs .foot button { width: 300px; height: 64px; }
+      /* 対局中のルールのパネル（GAME_UI §9.27、GAME_RULES_EDIT §8 の S1-g、オーナー 2026-12-30）：#screen の外に、画面の px で置く（倍率をかけない。字は 14px）。
+         場所と幅は src/game/rules-panel.ts の panelBox（卓の右の空き。空きが 200px より狭い時は卓に重ねる：data-over） */
+      #rulesPanel { position: fixed; z-index: 50; box-sizing: border-box; display: flex; flex-direction: column; padding: 8px 10px; background: #121b26; border: 1px solid #3a4a5e; border-radius: 8px; font-size: 14px; line-height: 1.35; }
+      #rulesPanel[data-over] { z-index: 78; border: 2px solid #5f86b3; box-shadow: 0 8px 24px rgba(0,0,0,.5); }
+      /* 一時停止のメニューの間は、横のパネルも隠す（卓を隠す幕と同じ） */
+      body[data-paused] #rulesPanel:not([data-over]) { visibility: hidden; }
+      #rulesPanel .rp-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+      #rulesPanel h2 { margin: 0; font-size: 15px; }
+      #rulesPanel button { height: auto; margin: 0; padding: 3px 10px; font-size: 14px; border-width: 1px; }
+      #rulesPanelBase { margin: 4px 0 0; color: #c9d4e2; }
+      #rulesPanelBody { flex: 1; min-height: 0; overflow-y: auto; margin: 6px 0; padding-right: 4px; }
+      #rulesPanelBody h3 { margin: 10px 0 2px; font-size: 14px; color: #9fb0c3; }
+      #rulesPanelBody h3:first-child { margin-top: 0; }
+      #rulesPanelBody .rp-changed { border-left: 3px solid #ffd166; padding-left: 6px; }
+      #rulesPanelBody .rp-item { padding: 3px 0; border-bottom: 1px solid #26354a; }
+      #rulesPanelBody .rp-name { color: #9fb0c3; }
+      #rulesPanelBody .rp-value { overflow-wrap: anywhere; }
+      #rulesPanelBody .rp-item[data-inactive] { opacity: .6; }
+      #rulesPanelBody .rp-none { margin: 2px 0; color: #9fb0c3; }
+      #rulesPanel .rp-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+      #rulesPanelNote { color: #9fb0c3; }
       /* 画面には出さず、読み上げとテストが読む文（局の名前は中央の板に出ている） */
       .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     </style>
@@ -203,6 +224,7 @@
         <button id="autoDiscard" class="auto" role="switch" aria-checked="false" title="ツモった牌をそのまま切る。暗槓・抜きができる時も聞かずに切る（ツモ和了・ロンができるときは聞く）（Shift+3）"><span class="dot"></span>ツモ切り</button>
         <button id="autoNuki" class="auto" role="switch" aria-checked="false" title="北を抜けるたびに 1 枚ずつ抜く。嶺上牌で引いた北も抜く（和了・九種九牌もできるときは聞く）（Shift+4）"><span class="dot"></span>自動北抜き</button>
         <div id="formTag" aria-label="対局の形"></div>
+        <button id="rulesBtn" aria-controls="rulesPanel" aria-expanded="false">ルール</button>
         <button id="settings">設定</button>
         <button id="exit">退出</button>
         <div id="hint"></div>
@@ -325,6 +347,7 @@
         <div class="col">
           <button id="menuClose">続ける<span class="kbd">Esc</span></button>
           <button id="openPrefs">設定</button>
+          <button id="menuRules">ルール</button>
           <button id="quit">対局をやめる</button>
           <button id="closeApp" hidden>アプリを閉じる</button>
         </div>
@@ -368,6 +391,12 @@
       <span id="round" class="sr"></span>
       <span id="status" class="sr" aria-live="polite"></span>
     </div>
+    <aside id="rulesPanel" aria-label="この対局のルール" hidden>
+      <div class="rp-head"><h2>この対局のルール</h2><button id="rulesPanelClose">閉じる</button></div>
+      <p id="rulesPanelBase"></p>
+      <div id="rulesPanelBody"></div>
+      <div class="rp-foot"><button id="rulesPanelExport">書き出す</button><span id="rulesPanelNote" role="status"></span></div>
+    </aside>
     <script type="module" src="./src/game/main.ts"></script>
   </body>
 </html>
