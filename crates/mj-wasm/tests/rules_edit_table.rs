@@ -2,7 +2,7 @@
 //! カタログに項目を足したセッションは、同じコミットで表に 1 行足す（D-175、Q3）。足し忘れると `the_table_matches_the_catalog` が落ちる
 use mj_core::catalog::CATALOG;
 use mj_core::rules::presets;
-use mj_wasm::rules_edit::{ComboState, Shown, TABLE_TOML, Table};
+use mj_wasm::rules_edit::{ComboState, SHOWN_NAMES, Shown, TABLE_TOML, Table};
 
 fn problems_of(text: &str) -> Vec<String> {
     Table::parse(text).expect("parses").problems()
@@ -28,32 +28,129 @@ fn the_table_matches_the_catalog() {
     assert!(p.is_empty(), "rules/edit/table.toml:\n{}", p.join("\n"));
 }
 
-#[test]
-fn the_tenhou_split_is_46_hidden_3_fixed_128_editable_and_yonma_hides_one_more() {
-    let t = Table::repo();
-    assert_eq!(t.hidden.len(), 46);
-    let count = |base: &str, s: Shown| {
-        CATALOG
-            .iter()
-            .filter(|i| {
-                // 組の項目が動かすキーは、組の項目の状態で数える
-                let shown = if t.combo_keys().any(|k| k == i.key) {
-                    t.shown(base, "combo.no_furiten_riichi")
-                } else {
-                    t.shown(base, i.key)
-                };
-                shown == Some(s)
-            })
-            .count()
+/// 基本ごとの出し方の一覧（`rules/edit/shown.toml`、生成物）の場所
+fn shown_path() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rules/edit/shown.toml")
+}
+
+/// 一覧の文 `file` と表 `t` の違い（「基本 キー：一覧の状態 → 表の状態」）。同じなら空
+fn shown_moves(file: &str, t: &Table) -> Vec<String> {
+    let parsed: toml::Table = match toml::from_str(file) {
+        Ok(x) => x,
+        Err(e) => return vec![format!("shown.toml does not parse: {e}")],
     };
-    assert_eq!(count("tenhou-sanma", Shown::Hidden), 46);
-    assert_eq!(count("tenhou-sanma", Shown::Fixed), 3);
-    assert_eq!(count("tenhou-sanma", Shown::Editable), 128);
-    // 四麻は払い・北抜きも固定（validate の 4 人の関係）
-    // 萬子の混一色の役満（yaku.extra_yakuman）も出さない（三麻だけの決まり。オーナー 2026-12-28）
-    assert_eq!(count("tenhou-yonma", Shown::Hidden), 47);
-    assert_eq!(count("tenhou-yonma", Shown::Fixed), 5);
-    assert_eq!(count("tenhou-yonma", Shown::Editable), 125);
+    let state_of = |lists: &[Vec<String>; 3]| -> std::collections::BTreeMap<String, &'static str> {
+        SHOWN_NAMES
+            .iter()
+            .zip(lists)
+            .flat_map(|(n, keys)| keys.iter().map(move |k| (k.clone(), *n)))
+            .collect()
+    };
+    let mut out = Vec::new();
+    let now = t.shown_list();
+    for (base, lists) in &now {
+        let Some(b) = parsed.get(base).and_then(|v| v.as_table()) else {
+            out.push(format!("{base}: not in shown.toml"));
+            continue;
+        };
+        let was: [Vec<String>; 3] = SHOWN_NAMES.map(|n| {
+            b.get(n)
+                .and_then(|v| v.as_array())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str().map(String::from))
+                        .collect()
+                })
+                .unwrap_or_default()
+        });
+        let (was, is) = (state_of(&was), state_of(lists));
+        for (k, s) in &is {
+            match was.get(k) {
+                Some(w) if w == s => {}
+                Some(w) => out.push(format!("{base} {k}: {w} → {s}")),
+                None => out.push(format!("{base} {k}: (none) → {s}")),
+            }
+        }
+        for (k, w) in &was {
+            if !is.contains_key(k) {
+                out.push(format!("{base} {k}: {w} → (not in the catalog)"));
+            }
+        }
+    }
+    for base in parsed.keys().filter(|b| !now.contains_key(*b)) {
+        out.push(format!("{base}: in shown.toml but not a base of the table"));
+    }
+    out
+}
+
+/// 手で書いた数（46・3・128・125 など）の代わり：基本ごとの出し方を一覧のファイルと比べる（DEV_SETUP §6.2.3、オーナー 2026-12-30）。
+/// 表に行を足した時だけ `MJ_RULES_SHOWN_WRITE=1` で作り直す。落ちた時は、作り直す前に、動いたキーがなぜ動いたかを読む
+#[test]
+fn the_shown_list_file_matches_the_table() {
+    let t = Table::repo();
+    if std::env::var("MJ_RULES_SHOWN_WRITE").as_deref() == Ok("1") {
+        std::fs::write(shown_path(), t.shown_toml()).expect("writes rules/edit/shown.toml");
+        eprintln!("wrote {}", shown_path().display());
+        return;
+    }
+    let file = std::fs::read_to_string(shown_path())
+        .expect("rules/edit/shown.toml is there")
+        .replace("\r\n", "\n");
+    let moves = shown_moves(&file, &t);
+    assert!(
+        moves.is_empty(),
+        "基本ごとの出し方が rules/edit/shown.toml と違う（{} か所）:\n{}\n\n表に行を足したのなら、理由を確かめてから作り直す：MJ_RULES_SHOWN_WRITE=1 cargo test -p mj-wasm --test rules_edit_table\n表に行を足していないのに動いたのなら、作り直さずに、なぜ動いたかを調べる（DEV_SETUP §6.2.3）",
+        moves.len(),
+        moves.join("\n")
+    );
+    assert_eq!(
+        file,
+        t.shown_toml(),
+        "rules/edit/shown.toml の書き方だけが違う（中身は同じ）。作り直す：MJ_RULES_SHOWN_WRITE=1 cargo test -p mj-wasm --test rules_edit_table"
+    );
+}
+
+#[test]
+fn a_key_that_moved_is_named_with_where_it_was_and_where_it_is() {
+    let file = t_file();
+    // 天鳳の基本で出していた 1 項目を、どの基本でも出さない側に移した表
+    let moved = edited("hidden = [\n", "hidden = [\n  \"table.length\",\n");
+    let moved = Table::parse(&moved).expect("parses");
+    let m = shown_moves(&file, &moved);
+    assert!(
+        m.contains(&"tenhou-sanma table.length: editable → hidden".to_string()),
+        "{m:?}"
+    );
+    assert!(
+        m.contains(&"tenhou-yonma table.length: editable → hidden".to_string()),
+        "{m:?}"
+    );
+    assert_eq!(m.len(), 2, "{m:?}");
+    // 一覧から 1 行消した時も、そのキーの名前が出る（ファイルの最初の table.length はフィーバー三麻の hidden。基本は名前の順）
+    let short = file.replacen("  \"table.length\",\n", "", 1);
+    assert_eq!(
+        shown_moves(&short, &Table::repo()),
+        ["fever-sanma table.length: (none) → hidden"]
+    );
+    assert!(shown_moves(&file, &Table::repo()).is_empty());
+}
+
+fn t_file() -> String {
+    std::fs::read_to_string(shown_path())
+        .expect("rules/edit/shown.toml is there")
+        .replace("\r\n", "\n")
+}
+
+#[test]
+fn the_split_keeps_its_known_points() {
+    let t = Table::repo();
+    // どの基本でも出さない項目は、どの基本でも出さない
+    for base in t.base.keys() {
+        for k in &t.hidden {
+            assert_eq!(t.shown(base, k), Some(Shown::Hidden), "{base} {k}");
+        }
+    }
+    // 萬子の混一色の役満（yaku.extra_yakuman）は四麻に出さない（三麻だけの決まり。オーナー 2026-12-28）
     assert_eq!(
         t.shown("tenhou-yonma", "yaku.extra_yakuman"),
         Some(Shown::Hidden)
@@ -64,7 +161,8 @@ fn the_tenhou_split_is_46_hidden_3_fixed_128_editable_and_yonma_hides_one_more()
     );
     // フィーバー三麻は入口を出さない（PLAN §2.1）
     assert!(!t.base["fever-sanma"].edit);
-    assert_eq!(count("fever-sanma", Shown::Hidden), CATALOG.len());
+    assert!(t.shown_list()["fever-sanma"][..2].iter().all(Vec::is_empty));
+    assert_eq!(t.shown_list()["fever-sanma"][2].len(), CATALOG.len());
     assert_eq!(t.shown("no-such-base", "table.length"), None);
 }
 

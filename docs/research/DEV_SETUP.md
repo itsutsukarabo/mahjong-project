@@ -356,7 +356,7 @@ bash tools/realign.sh [--wip]                               # push の後に、�
 #### 6.2.3 キーの一覧の写し（F1-4 の 1 つ目の区切りで push が 2 回落ちた元）
 ルールのキーを足すと、mj-core（`rules.rs` の ADDED_KEYS・`catalog.rs`）のほかに、写しが 3 つある：`crates/mj-features/tests/f10_rules_v1.rs`（rules_ext に入るキーの一覧と既定の値）と `docs/spec/samples/make_sample_log.py`（ADDED_KEYS）と `crates/mj-features/src/obs/rules_x3.rs` の `RULES_EXT_COLUMNS`（rules_ext の列の名前と割る数。play のキー・値を足したら末尾に 1 行ずつ足す。足し忘れると `obs_rules_x3` の `the_list_covers_the_catalog_and_nothing_else` が落ちる。オーナー 2026-12-19）。
 
-カタログ（`crates/mj-core/src/catalog.rs`）にルールの項目を足すセッションは、対戦の詳細設定の出し方の表 `rules/edit/table.toml`（対戦の持ち物、D-175・GAME_RULES_EDIT §1）に行を足すのを同じコミットでしてよい（オーナー 2026-12-28、GAME_RULES_EDIT §10 の Q3）。出すなら `[[group]]` の `items` に、出さないなら `hidden` に足す。表に書かないと、mj-wasm の `rules_edit_table` の `the_table_matches_the_catalog` が落ちる（表に書いたキーがカタログにない時も落ちる）。
+カタログ（`crates/mj-core/src/catalog.rs`）にルールの項目を足すセッションは、対戦の詳細設定の出し方の表 `rules/edit/table.toml`（対戦の持ち物、D-175・GAME_RULES_EDIT §1）に行を足すのを同じコミットでしてよい（オーナー 2026-12-28、GAME_RULES_EDIT §10 の Q3）。出すなら `[[group]]` の `items` に、出さないなら `hidden` に足す。表に書かないと、mj-wasm の `rules_edit_table` の `the_table_matches_the_catalog` が落ちる（表に書いたキーがカタログにない時も落ちる）。表に行を足すセッションは、同じコミットで、基本ごとの出し方の一覧（`rules/edit/shown.toml`。基本ごとに「出す・固定・出さない」のキーを並べたもの）も作り直す。作り直しは `MJ_RULES_SHOWN_WRITE=1 cargo test -p mj-wasm --test rules_edit_table`。一覧と表が合わない時は、動いたキーと、この作り直しのコマンドを出して落ちる（`the_shown_list_file_matches_the_table`。前の手で書いた項目の数の代わり。オーナー 2026-12-30）。作り直すのは表に行を足した時だけにし、落ちた理由（動いたキー）を読まずに作り直さない。
 
 | 案 | 中身 | よい所 | 悪い所 |
 |---|---|---|---|

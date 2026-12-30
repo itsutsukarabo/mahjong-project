@@ -14,6 +14,9 @@ pub type Edits = BTreeMap<String, toml::Value>;
 /// リポジトリの表（ビルドに埋め込む）
 pub const TABLE_TOML: &str = include_str!("../../../rules/edit/table.toml");
 
+/// `rules/edit/shown.toml` の基本ごとの 3 つの一覧の名前（[`Table::shown_list`] の並び）
+pub const SHOWN_NAMES: [&str; 3] = ["editable", "fixed", "hidden"];
+
 /// 1 つの項目で 2 つ以上のキーを動かす項目の名前の頭（GAME_RULES_EDIT §1.5）
 pub const COMBO_PREFIX: &str = "combo.";
 
@@ -127,6 +130,54 @@ impl Table {
         } else {
             Shown::Editable
         })
+    }
+
+    /// 基本ごとに、カタログのキーを「出す・固定・出さない」に分けた一覧（カタログの順）。組の項目が動かすキーは、その組の項目の状態で数える。
+    /// `rules/edit/shown.toml` はこれを書き出したもの（DEV_SETUP §6.2.3。手で書いた数の代わり。オーナー 2026-12-30）
+    pub fn shown_list(&self) -> BTreeMap<String, [Vec<String>; 3]> {
+        let mut out = BTreeMap::new();
+        for base in self.base.keys() {
+            let mut lists: [Vec<String>; 3] = Default::default();
+            for item in catalog::CATALOG {
+                let combo = self
+                    .combo
+                    .iter()
+                    .find(|(_, c)| c.on.contains_key(item.key))
+                    .map(|(name, _)| format!("{COMBO_PREFIX}{name}"));
+                let s = self.shown(base, combo.as_deref().unwrap_or(item.key));
+                let i = match s {
+                    Some(Shown::Editable) => 0,
+                    Some(Shown::Fixed) => 1,
+                    _ => 2,
+                };
+                lists[i].push(item.key.to_string());
+            }
+            out.insert(base.clone(), lists);
+        }
+        out
+    }
+
+    /// [`Table::shown_list`] を `rules/edit/shown.toml` の形の文に
+    pub fn shown_toml(&self) -> String {
+        let mut s = String::from(
+            "# 基本ごとの詳細設定の出し方の一覧（生成物。手で直さない。DEV_SETUP §6.2.3、オーナー 2026-12-30）\n\
+             # 作り直し：MJ_RULES_SHOWN_WRITE=1 cargo test -p mj-wasm --test rules_edit_table\n\
+             # 作り直すのは、表（rules/edit/table.toml）に行を足した時だけ。テストが落ちた時は、作り直す前に、なぜ落ちたか（動いたキー）を読むこと\n",
+        );
+        for (base, lists) in self.shown_list() {
+            s.push_str(&format!("\n[{base}]\n"));
+            for (name, keys) in SHOWN_NAMES.iter().zip(&lists) {
+                s.push_str(&format!("{name} = ["));
+                if !keys.is_empty() {
+                    s.push('\n');
+                    for k in keys {
+                        s.push_str(&format!("  \"{k}\",\n"));
+                    }
+                }
+                s.push_str("]\n");
+            }
+        }
+        s
     }
 
     /// ルールの値が、組の項目 `name` の入・切のどちらか

@@ -95,7 +95,8 @@ fn every_validate_message_is_in_relations() {
         got, want,
         "Rules::validate changed: add the relation (keys and message) to RELATIONS (rules_edit.rs) and decide how the detailed settings handle it"
     );
-    assert_eq!(got.len(), 43);
+    // 数は書かない（RELATIONS と validate の言葉の一覧が同じことだけを確かめる。オーナー 2026-12-30）。空で通らないように
+    assert!(!got.is_empty());
     let repaired: Vec<&str> = RELATIONS
         .iter()
         .filter(|r| r.handling == Handling::Repair)
@@ -579,6 +580,29 @@ fn edits_round_trip_through_rules_full() {
     assert_eq!(e.len(), 9, "{e:?}");
 }
 
+/// 窓の項目のキー（並びは問わない）
+fn window_keys(items: &[&Value]) -> std::collections::BTreeSet<String> {
+    let keys: std::collections::BTreeSet<String> = items
+        .iter()
+        .map(|i| i["key"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(keys.len(), items.len(), "a key is twice in the window");
+    keys
+}
+
+/// 出し方の一覧で、基本 `base` の出す・固定のキー。組の項目が動かすキーは、組の項目（combo.*）1 つにまとめる
+fn shown_window(t: &Table, base: &str) -> std::collections::BTreeSet<String> {
+    let lists = &t.shown_list()[base];
+    let mut out = std::collections::BTreeSet::new();
+    for k in lists[0].iter().chain(&lists[1]) {
+        match t.combo.iter().find(|(_, c)| c.on.contains_key(k.as_str())) {
+            Some((name, _)) => out.insert(format!("combo.{name}")),
+            None => out.insert(k.clone()),
+        };
+    }
+    out
+}
+
 #[test]
 fn the_view_lists_every_shown_item_with_its_state() {
     let t = Table::repo();
@@ -589,7 +613,8 @@ fn the_view_lists_every_shown_item_with_its_state() {
         .iter()
         .flat_map(|g| g["items"].as_array().unwrap())
         .collect();
-    assert_eq!(items.len(), 130);
+    // 窓の項目は、出し方の一覧（rules/edit/shown.toml、表から作る）の出す・固定の項目と同じ（手で書いた数の代わり。DEV_SETUP §6.2.3）
+    assert_eq!(window_keys(&items), shown_window(&t, "tenhou-sanma"));
     let item = |k: &str| *items.iter().find(|i| i["key"] == k).unwrap();
     assert_eq!(item("tiles.manzu")["state"], "fixed");
     assert_eq!(item("table.length")["state"], "editable");
@@ -626,7 +651,7 @@ fn the_view_lists_every_shown_item_with_its_state() {
     assert_eq!(k("kita.mandatory")["inactive"], "北抜きなしでは使いません");
     assert_eq!(k("kita.mode")["state"], "fixed");
     // 萬子の混一色は三麻だけ：四麻の窓に出さず、変えるのも断る（オーナー 2026-12-28）
-    assert_eq!(ky.len(), 129);
+    assert_eq!(window_keys(&ky), shown_window(&t, "tenhou-yonma"));
     assert!(ky.iter().all(|i| i["key"] != "yaku.extra_yakuman"));
     assert_eq!(
         item("yaku.extra_yakuman")["kind"]["values"][0]["value"],
