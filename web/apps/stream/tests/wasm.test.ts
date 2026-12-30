@@ -1,4 +1,5 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import { promisify } from "node:util";
 import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,6 +8,10 @@ import { wasmSourcesCommit } from "../../../scripts/wasm-sources.mjs";
 import { hourTicks } from "../src/charts";
 import { gitEnv } from "../server/git-env";
 import { checkRemoteMain, checkWasm, compareWasm, parseLsRemote, remoteMain } from "../server/wasm-check";
+
+const execFileP = promisify(execFile);
+/** テストされるコード（wasmSourcesCommit）に渡す、止める形の git */
+const gitSync = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, env: gitEnv(), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
 
 // git はどれも gitEnv()（server/git-env.ts）の環境で打つ：pre-push のフックの中で回っても、GIT_DIR などで本物のリポジトリを相手にしない（オーナー 2026-12-27）
 // 一時のフォルダに git のリポジトリを作り、git を十数回（clone・fetch・merge を含む）起動するテストの、テストごとの上限。
@@ -35,30 +40,32 @@ describe("WASM build check at startup", () => {
 // ソースの範囲は build:wasm と同じ（web/scripts/wasm-sources.mjs の wasmSourcePaths。2026-12-15 オーナー・対戦の ade6de7）：
 // mj-wasm の依存をたどった mj-features だけを直したコミットで、作り直した WASM なら「古い」と出ない・作り直していなければ出る
 describe("WASM build check follows the same sources as build:wasm", () => {
-  const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, env: gitEnv(), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  // git は待つ形で呼ぶ（止める形で続けて呼ぶと、その間 vitest の worker が返事をできず、混んだ時に 60 秒を越えて「Timeout calling "onTaskUpdate"」で
+  // 落ちた：対戦の push.sh 25ba0b81、2026-12-31 05:05。テストされる checkWasm・wasmSourcesCommit の中の git は止める形のまま）
+  const git = async (cwd: string, ...args: string[]) => (await execFileP("git", args, { cwd, env: gitEnv(), encoding: "utf8" })).stdout.trim();
   const put = (root: string, path: string, text: string) => {
     mkdirSync(join(root, path, ".."), { recursive: true });
     writeFileSync(join(root, path), text);
   };
-  const commit = (root: string, msg: string) => {
-    git(root, "add", "-A");
-    git(root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", msg);
-    return git(root, "rev-parse", "HEAD");
+  const commit = async (root: string, msg: string) => {
+    await git(root, "add", "-A");
+    await git(root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", msg);
+    return await git(root, "rev-parse", "HEAD");
   };
   const stale = (msgs: string[]) => msgs.some((m) => m.includes("WASM が古い可能性があります"));
   // wasmSourcesCommit の git も、外した環境で打つ（既定の git は受け継いだ環境のまま。web/scripts/wasm-sources.mjs は配信の持ち物の外）
   const run = (cwd: string, args: string[]): string | null => {
     try {
-      return git(cwd, ...args);
+      return gitSync(cwd, ...args);
     } catch {
       return null;
     }
   };
 
-  it("a commit that only changes mj-features: quiet after rebuilding, a warning without rebuilding", () => {
+  it("a commit that only changes mj-features: quiet after rebuilding, a warning without rebuilding", async () => {
     const root = mkdtempSync(join(tmpdir(), "mj-wasm-check-"));
     try {
-      git(root, "init", "-q");
+      await git(root, "init", "-q");
       put(root, "Cargo.toml", "[workspace]\n");
       put(root, "Cargo.lock", "# lock\n");
       put(root, "crates/mj-wasm/Cargo.toml", '[package]\nname = "mj-wasm"\n\n[dependencies]\nmj-core = { path = "../mj-core" }\nmj-features = { path = "../mj-features" }\n');
@@ -68,7 +75,7 @@ describe("WASM build check follows the same sources as build:wasm", () => {
       put(root, "crates/mj-features/Cargo.toml", '[package]\nname = "mj-features"\n\n[dependencies]\nmj-core = { path = "../mj-core" }\n');
       put(root, "crates/mj-features/src/lib.rs", "// features v1\n");
       put(root, "docs/x.md", "doc\n");
-      const a = commit(root, "a");
+      const a = await commit(root, "a");
       const pkg = join(root, "pkg");
       const built = (c: string) => writeFileSync(join(pkg, "build-info.json"), JSON.stringify({ sources_commit: c, dirty: false }));
       mkdirSync(pkg);
@@ -78,11 +85,11 @@ describe("WASM build check follows the same sources as build:wasm", () => {
       expect(stale(checkWasm(root, pkg, join(root, "dist")))).toBe(false);
       // ソースでないファイルだけを直したコミット：古くない
       put(root, "docs/x.md", "doc 2\n");
-      commit(root, "docs only");
+      await commit(root, "docs only");
       expect(stale(checkWasm(root, pkg, join(root, "dist")))).toBe(false);
       // mj-features だけを直したコミット（前の固定の並び mj-core・mj-log・mj-wasm・Cargo.lock には入っていなかった）
       put(root, "crates/mj-features/src/lib.rs", "// features v2\n");
-      const b = commit(root, "features only");
+      const b = await commit(root, "features only");
       expect(stale(checkWasm(root, pkg, join(root, "dist"))), "not rebuilt: warns").toBe(true);
       expect(wasmSourcesCommit(root, run).commit).toBe(b);
       built(b);
@@ -95,7 +102,9 @@ describe("WASM build check follows the same sources as build:wasm", () => {
 
 // 「main にもっと新しい」は、main にあって手元に入っていないときだけ（2026-12-17。学習の起動で、もう入っている 5eaf026 を「新しい」と出した）
 describe("WASM build check against main", () => {
-  const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, env: gitEnv(), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  // git は待つ形で呼ぶ（止める形で続けて呼ぶと、その間 vitest の worker が返事をできず、混んだ時に 60 秒を越えて「Timeout calling "onTaskUpdate"」で
+  // 落ちた：対戦の push.sh 25ba0b81、2026-12-31 05:05。テストされる checkWasm・wasmSourcesCommit の中の git は止める形のまま）
+  const git = async (cwd: string, ...args: string[]) => (await execFileP("git", args, { cwd, env: gitEnv(), encoding: "utf8" })).stdout.trim();
   const isNewer = (m: string[]) => m.filter((x) => x.includes("main にもっと新しい"));
   const dirs: string[] = [];
   afterEach(() => dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true })));
@@ -104,11 +113,11 @@ describe("WASM build check against main", () => {
     mkdirSync(join(where, path, ".."), { recursive: true });
     writeFileSync(join(where, path), text);
   };
-  const commit = (where: string, path: string, text: string) => {
+  const commit = async (where: string, path: string, text: string) => {
     write(where, path, text);
-    git(where, "add", "-A");
-    git(where, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", text);
-    return git(where, "rev-parse", "HEAD");
+    await git(where, "add", "-A");
+    await git(where, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", text);
+    return await git(where, "rev-parse", "HEAD");
   };
 
   // GitHub の代わりの器（hub）・その写し（work）・作った WASM の印（pkg）の元は、1 回だけ git で作る（init・2 回の commit・clone）。
@@ -116,17 +125,17 @@ describe("WASM build check against main", () => {
   // 30 秒を超えた（学習の push の検査 2026-12-23 14:01。同じ形で手元は 1.4〜2.9 秒）。work の origin は「../hub」で、写しの中の器を指す
   let base = "";
   let first = "";
-  beforeAll(() => {
+  beforeAll(async () => {
     base = mkdtempSync(join(tmpdir(), "mj-wasm-base-"));
     const hub = join(base, "hub");
     mkdirSync(hub);
-    git(hub, "init", "-q", "-b", "main");
+    await git(hub, "init", "-q", "-b", "main");
     write(hub, "Cargo.toml", "[workspace]\n");
     write(hub, "Cargo.lock", "# lock\n");
     write(hub, "crates/mj-wasm/Cargo.toml", '[package]\nname = "mj-wasm"\n');
-    first = commit(hub, "crates/mj-wasm/src/lib.rs", "v1");
-    git(base, "clone", "-q", hub, join(base, "work"));
-    git(join(base, "work"), "remote", "set-url", "origin", "../hub");
+    first = await commit(hub, "crates/mj-wasm/src/lib.rs", "v1");
+    await git(base, "clone", "-q", hub, join(base, "work"));
+    await git(join(base, "work"), "remote", "set-url", "origin", "../hub");
     mkdirSync(join(base, "pkg"));
     writeFileSync(join(base, "pkg", "build-info.json"), JSON.stringify({ sources_commit: first, dirty: false }));
   }, GIT_MS);
@@ -146,64 +155,64 @@ describe("WASM build check against main", () => {
     return { top, hub, root, pkg, built, core: (w: string, t: string) => commit(w, "crates/mj-wasm/src/lib.rs", t), doc: (w: string, t: string) => commit(w, "docs/x.md", t), check: () => checkWasm(root, pkg, join(top, "dist")) };
   }
 
-  it("gives every test its own copy: a commit in one copy does not reach another copy or the base", () => {
+  it("gives every test its own copy: a commit in one copy does not reach another copy or the base", async () => {
     const a = setup();
     const b = setup();
     expect(a.top).not.toBe(b.top);
-    const tip = a.core(a.hub, "v2");
+    const tip = await a.core(a.hub, "v2");
     a.built(tip);
-    git(a.root, "fetch", "-q");
+    await git(a.root, "fetch", "-q");
     // a の作業フォルダの origin は a の器（写しの中の ../hub）を指す
-    expect(git(a.root, "rev-parse", "origin/main")).toBe(tip);
+    expect(await git(a.root, "rev-parse", "origin/main")).toBe(tip);
     // b と元は v1 のまま（器・作業フォルダ・WASM の印のどれも）
     for (const top of [b.top, base]) {
-      expect(git(join(top, "hub"), "rev-parse", "HEAD")).toBe(first);
-      expect(git(join(top, "work"), "rev-parse", "origin/main")).toBe(first);
-      expect(git(join(top, "work"), "ls-remote", "origin", "refs/heads/main").slice(0, 40)).toBe(first);
+      expect(await git(join(top, "hub"), "rev-parse", "HEAD")).toBe(first);
+      expect(await git(join(top, "work"), "rev-parse", "origin/main")).toBe(first);
+      expect((await git(join(top, "work"), "ls-remote", "origin", "refs/heads/main")).slice(0, 40)).toBe(first);
     }
     expect(b.check()).toEqual([]);
   }, GIT_MS);
 
-  it("says nothing when the local origin/main is the older one (the false notice of 2026-12-17)", () => {
+  it("says nothing when the local origin/main is the older one (the false notice of 2026-12-17)", async () => {
     const s = setup();
-    s.built(s.core(s.root, "v2")); // 作業フォルダの方が進んでいて、WASM もそこから作った。手元の origin/main は v1 のまま
+    s.built(await s.core(s.root, "v2")); // 作業フォルダの方が進んでいて、WASM もそこから作った。手元の origin/main は v1 のまま
     expect(s.check()).toEqual([]);
   }, GIT_MS);
-  it("says so when main has a source commit the folder lacks, and not for a commit of documents", () => {
+  it("says so when main has a source commit the folder lacks, and not for a commit of documents", async () => {
     const s = setup();
-    s.doc(s.hub, "doc");
-    git(s.root, "fetch", "-q");
+    await s.doc(s.hub, "doc");
+    await git(s.root, "fetch", "-q");
     expect(s.check()).toEqual([]);
-    const c = s.core(s.hub, "v2");
-    git(s.root, "fetch", "-q");
+    const c = await s.core(s.hub, "v2");
+    await git(s.root, "fetch", "-q");
     expect(isNewer(s.check())).toHaveLength(1);
     expect(isNewer(s.check())[0]).toContain(c.slice(0, 7));
     // 取り込んだだけで作り直していない：「WASM が古い」の方だけ
-    git(s.root, "merge", "-q", "--ff-only", "origin/main");
+    await git(s.root, "merge", "-q", "--ff-only", "origin/main");
     expect(isNewer(s.check())).toEqual([]);
     expect(s.check()[0]).toContain("WASM が古い可能性があります");
   }, GIT_MS);
-  it("asks the main of the remote without moving the local one; unfetched commits are not called a newer mj-core", () => {
+  it("asks the main of the remote without moving the local one; unfetched commits are not called a newer mj-core", async () => {
     const s = setup();
-    const local = git(s.root, "rev-parse", "origin/main");
+    const local = await git(s.root, "rev-parse", "origin/main");
     // GitHub の main の先頭は、本物の ls-remote を呼ばずに hub の main から取る（読み方は parseLsRemote のテスト。案 a）
-    expect(checkRemoteMain(s.root, s.pkg, git(s.hub, "rev-parse", "main"))).toEqual([]);
-    const tip = s.core(s.hub, "v2");
-    expect(git(s.hub, "rev-parse", "main")).toBe(tip);
+    expect(checkRemoteMain(s.root, s.pkg, await git(s.hub, "rev-parse", "main"))).toEqual([]);
+    const tip = await s.core(s.hub, "v2");
+    expect(await git(s.hub, "rev-parse", "main")).toBe(tip);
     const got = checkRemoteMain(s.root, s.pkg, tip);
     expect(got).toHaveLength(1);
     expect(got[0]).toContain(`取ってきていないコミットがあります（${tip.slice(0, 7)}）`);
-    expect(git(s.root, "rev-parse", "origin/main")).toBe(local);
+    expect(await git(s.root, "rev-parse", "origin/main")).toBe(local);
     // 中身だけ手元にあり、origin/main は古い：入っていない mj-core だと分かる
-    git(s.root, "fetch", "-q", s.hub, "main:refs/tmp/main");
-    git(s.root, "update-ref", "refs/remotes/origin/main", local);
+    await git(s.root, "fetch", "-q", s.hub, "main:refs/tmp/main");
+    await git(s.root, "update-ref", "refs/remotes/origin/main", local);
     expect(isNewer(checkRemoteMain(s.root, s.pkg, tip))).toHaveLength(1);
     // その後に取ってくれば、起動のときの確かめが知らせるので、裏の確かめはくり返さない
-    git(s.root, "fetch", "-q");
+    await git(s.root, "fetch", "-q");
     expect(isNewer(s.check())).toHaveLength(1);
     expect(checkRemoteMain(s.root, s.pkg, tip)).toEqual([]);
   }, GIT_MS);
-  it("reads the tip of main from the ls-remote output", () => {
+  it("reads the tip of main from the ls-remote output", async () => {
     const a = "0123456789abcdef0123456789abcdef01234567";
     // main の先頭がある（Windows の改行でも）
     expect(parseLsRemote(`${a}\trefs/heads/main\n`)).toBe(a);
@@ -220,7 +229,7 @@ describe("WASM build check against main", () => {
   });
   it("offline: compares with the local origin/main only and says so", async () => {
     const s = setup();
-    git(s.root, "remote", "set-url", "origin", join(s.top, "nowhere"));
+    await git(s.root, "remote", "set-url", "origin", join(s.top, "nowhere"));
     const tip = await remoteMain(s.root);
     expect(tip).toBeNull();
     const got = checkRemoteMain(s.root, s.pkg, tip);
