@@ -1,0 +1,7 @@
+# 5180 の serve の起動の引数（update-screen.ps1 が読む）。オーナーが C:\Users\tetsu\mahjong-stream-config\serve-args.txt に写して使う。
+# 「#」で始まる行は飛ばす。空白で区切った語を順に引数にする（パスに空白を入れない）。2026-12-31 の引数：
+--config C:/Users/tetsu/mahjong-stream-config/stream.config.json
+--run C:/Users/tetsu/mahjong-project/runs/fever1
+--run C:/Users/tetsu/mahjong-project/runs/fever2b
+--gen http://127.0.0.1:8793
+--gen-timeout 30000
