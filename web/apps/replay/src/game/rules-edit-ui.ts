@@ -108,6 +108,8 @@ function control(it: RuleItem, k: RuleKind, off: boolean, change: RuleChange): H
       s.setAttribute("aria-label", it.title);
       s.append(...k.values.map((v) => new Option(v.text, v.value)));
       s.value = String(it.value);
+      // 長い選択肢は閉じた欄では切れるので、マウスを乗せると選んだ値の全文が出る（窓は変えるたびに描き直すので、作る時の値でよい）
+      s.title = s.selectedOptions[0]?.text ?? "";
       s.disabled = off;
       s.onchange = () => {
         if (fresh(s, s.value)) change(it.key, s.value);

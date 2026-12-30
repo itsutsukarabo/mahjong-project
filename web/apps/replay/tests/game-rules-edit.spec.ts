@@ -164,6 +164,11 @@ test("a game with detailed settings: the worker gets {base, edits} and the log h
   // 値がエンジンに届いた印（長さは数えない）を待ってから、描き直した欄の値を見る（fill の直後の欄は、届く前から 40000）
   await expect(page.locator("#rulesNow")).toHaveText("詳細設定で 1 個の項目を基本の値から変えています");
   await expect(row(page, "points.starting").locator("input")).toHaveValue("40000");
+  // 選択肢の欄は、閉じたままでは切れる長い字も、マウスを乗せると全文が出る（title ＝ 選んだ値の字。変えた後の描き直しでも今の値）
+  const ext = row(page, "table.extension").locator("select");
+  await expect(ext).toHaveAttribute("title", await ext.evaluate((s: HTMLSelectElement) => s.selectedOptions[0]!.text));
+  expect((await ext.getAttribute("title"))!.length).toBeGreaterThan(40);
+  await expect(row(page, "table.length").locator("select")).toHaveAttribute("title", /^東風戦/);
   await page.locator("#rulesClose").click();
   await page.locator("#startBtn").click();
   await expect(page.locator("#setup")).toBeHidden();
