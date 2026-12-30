@@ -163,6 +163,34 @@ jobs:
           echo "MJ_FULL=1、release（debug-assertions・overflow-checks 付き）" >> "$GITHUB_STEP_SUMMARY"
           python -I -X utf8 tools/ci_groups.py slow-tests nextest.log 60 >> "$GITHUB_STEP_SUMMARY"
 
+  # ルールの詳細設定の自己対戦を、長さ 3 つ × 牌山の種 20 で（対戦の依頼、オーナー 2026-12-30）。push ごとの CI と手元の検査は
+  # 種 1 つ・1 局戦（変数がない時の形。crates/mj-wasm/tests/rules_edit_rulebot.rs の seeds()・lengths()）。ルールは天鳳三麻・天鳳四麻で、
+  # 詳細設定で変えられる値を 1 つずつ入れた形の全部（三麻 176 のうち 170、四麻 196 のうち 190。四麻の北抜きと、北抜きを入れて kita.* を
+  # 1 つずつ変えた形を含む）。360 の形 × 3 × 20 ＝ 21,600 対局。見込みは手元で 6〜8 分、CI でその 2 倍ほど［対戦の推測］。上限は組み立てを
+  # 含めて見込みの 2〜3 倍。落ちた時は、テストが落ちた形（基本・キー・値・長さ・種）を出す
+  rules-edit-rulebot:
+    name: rules edit self-play, 3 lengths x 20 seeds (ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rules-edit-rulebot
+
+      - name: build (release)
+        run: cargo test --release --locked -p mj-wasm --test rules_edit_rulebot --no-run
+
+      - name: rules edit self-play (single, tonpuu, hanchan; 20 seeds)
+        env:
+          MJ_RULES_EDIT_LENGTHS: single,tonpuu,hanchan
+          MJ_RULES_EDIT_SEEDS: "20"
+        run: cargo test --release --locked -p mj-wasm --test rules_edit_rulebot -- --nocapture
+
   # 配信画面の重さのテストの確かめ（web/apps/stream/tests/perf.spec.ts、STREAM_UI §3.10「CI の見張り」。2026-12-06 オーナーの許し）。
   # わざと遅くした 2 つ（CPU 4 倍遅くでコマごとに +14ms・2 秒ごとに 80ms 止める）を、今の判定が見つける（上限を超える）ことを確かめる。
   # 見つけたら合格、見逃したら失敗。ふつう・CPU 4 倍遅く・測り直しのテストも一緒に回る。差分テストのジョブとは独立
