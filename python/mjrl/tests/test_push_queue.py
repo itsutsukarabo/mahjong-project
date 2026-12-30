@@ -156,7 +156,7 @@ class Repos:
         p.out = Path(out.name)
         return p
 
-    def finish(self, p, seconds=300):
+    def finish(self, p, seconds=900):
         # 時間切れなら、途中までの出力・検査の記録・鍵を見せて落ちる。push.sh は残さない（鍵を待ち続けて 16 時間残ったことがある。2026-12-16）
         try:
             rc = p.wait(timeout=seconds)
@@ -186,6 +186,23 @@ class Repos:
     def started(self, name):
         return self.checks().count(["start", name])
 
+    def load_lines(self, repo):
+        """いちばん新しい検査の記録の load.log の行（まだなければ空）"""
+        logs = self.load_logs(repo)
+        return logs[0].read_text(encoding="utf-8").splitlines() if logs and logs[0].exists() else []
+
+    def check_while(self, repo, ready, what, *nth, **env):
+        """検査を門で止めたまま push.sh を回し、ready() が真になってから検査を終わらせ（nth 回目、既定は 1 回目）、終わりを待つ（B2、オーナー 2026-12-30）。
+        前は検査を決まった秒数（CHECK_SECONDS）だけ眠らせ、その間に負荷の記録が書かれる前提だった。PC が混むと記録の 1 回目より先に検査が終わり、
+        行がない・記録の子が起動していないで落ちた（2026-12-30 16:40〜17:16 の 2 本）"""
+        p = self.gated(repo, **env)
+        try:
+            until(ready, what)
+            self.open(repo.name, *(nth or (1,)))
+            return self.finish(p)
+        finally:
+            stop_all([p])
+
     def files(self):
         return set(self.git(self.tmp / "origin.git", "ls-tree", "-r", "--name-only", "main").split())
 
@@ -207,7 +224,7 @@ def repos(tmp_path):
     return Repos(tmp_path)
 
 
-def until(cond, what, seconds=180):
+def until(cond, what, seconds=600):
     end = time.time() + seconds
     while not cond():
         assert time.time() < end, what
@@ -1062,19 +1079,23 @@ def test_a_slow_recorder_does_not_hold_the_check(repos, stopped):
     a = repos.clone("a")
     repos.commit(a, "fa")
     env = dict(MJ_PUSH_LOAD_ID_DELAY="30", MJ_PUSH_LOAD_POLL="0.3")
-    t0 = time.time()
     if stopped:
-        # 1 回目の検査の間に空きを減らして止め、戻して 2 回目を通す
-        p = repos.start(a, CHECK_SECONDS="6", **env)
-        until(lambda: repos.started("a") >= 1, "check 1", 60)
-        repos.free.write_text("5000", encoding="utf-8")
-        until(lambda: has(p, "検査を止めました（1 回目）"), "stops", 60)
-        repos.free.write_text("100000", encoding="utf-8")
-        rc, out = repos.finish(p)
+        # 1 回目の検査を門で止めたまま空きを減らして止め、戻して 2 回目を通す（前は 6 秒眠る検査で、混むと減らす前に終わることがありえた）
+        p = repos.gated(a, **env)
+        try:
+            until(lambda: repos.started("a") >= 1, "check 1")
+            repos.free.write_text("5000", encoding="utf-8")
+            until(lambda: has(p, "検査を止めました（1 回目）"), "stops")
+            repos.free.write_text("100000", encoding="utf-8")
+            repos.open("a", 2)
+            rc, out = repos.finish(p)
+        finally:
+            stop_all([p])
     else:
-        rc, out = repos.finish(repos.start(a, CHECK_SECONDS="2", **env))
+        # 検査が始まったら終わらせる（load.id を書く前の 30 秒の遅れの中で、記録を止める）
+        rc, out = repos.check_while(a, lambda: repos.started("a") >= 1, "check 1", **env)
     assert rc == 0 and "fa" in repos.files(), out
-    assert time.time() - t0 < 120, out
+    # 前は「全体が 120 秒より短い」も見ていた（load.id を待たずに止めたことの代わり）。混むと長さは延びるので、止めた形（by=child）だけを見る
     logs = repos.load_logs(a)
     assert len(logs) == (2 if stopped else 1), logs
     marks = [(x.parent / "mj-push-log").read_text(encoding="utf-8") for x in logs]
@@ -1167,7 +1188,7 @@ def with_arg(text):
 def test_load_lines_are_written_during_the_check(repos):
     a = repos.clone("a")
     repos.commit(a, "fa")
-    rc, out = repos.finish(repos.start(a, CHECK_SECONDS="2"))
+    rc, out = repos.check_while(a, lambda: len(repos.load_lines(a)) >= 2, "two load lines")
     assert rc == 0 and "fa" in repos.files(), out
     (log,) = repos.load_logs(a)
     lines = log.read_text(encoding="utf-8").splitlines()
@@ -1185,14 +1206,14 @@ def test_npool_is_written_and_is_a_question_mark_when_it_cannot_be_read(repos):
     a = repos.clone("a")
     repos.commit(a, "fa")
     repos.npool_mb.write_text("25600", encoding="utf-8")
-    rc, out = repos.finish(repos.start(a, CHECK_SECONDS="2"))
+    rc, out = repos.check_while(a, lambda: repos.load_lines(a), "a load line")
     assert rc == 0, out
     (log,) = repos.load_logs(a)
     lines = log.read_text(encoding="utf-8").splitlines()
     assert lines and all(LOAD_LINE.fullmatch(x) and " commit=50000MB npool=25600MB top=" in x for x in lines), lines
     b = repos.clone("b")
     repos.commit(b, "fb")
-    rc, out = repos.finish(repos.start(b, CHECK_SECONDS="2", MJ_PUSH_NPOOL_MB_FILE=(repos.tmp / "no_such_file").as_posix()))
+    rc, out = repos.check_while(b, lambda: repos.load_lines(b), "a load line", MJ_PUSH_NPOOL_MB_FILE=(repos.tmp / "no_such_file").as_posix())
     assert rc == 0 and "fb" in repos.files(), out
     (log,) = repos.load_logs(b)
     lines = log.read_text(encoding="utf-8").splitlines()
@@ -1203,7 +1224,7 @@ def test_the_check_goes_on_when_the_load_cannot_be_read(repos):
     a = repos.clone("a")
     repos.commit(a, "fa")
     bad = repos.script("bad_sample.sh", "echo broken; exit 1")
-    rc, out = repos.finish(repos.start(a, CHECK_SECONDS="2", MJ_PUSH_LOAD_SAMPLE=bad.as_posix()))
+    rc, out = repos.check_while(a, lambda: repos.load_lines(a), "a load line", MJ_PUSH_LOAD_SAMPLE=bad.as_posix())
     assert rc == 0 and "fa" in repos.files(), out
     (log,) = repos.load_logs(a)
     lines = log.read_text(encoding="utf-8").splitlines()
@@ -1221,7 +1242,9 @@ def test_the_load_recorder_does_not_outlive_the_check(repos, fail):
     hang = repos.script(
         "hang_sample.sh", f'read -r w </proc/$$/winpid 2>/dev/null || w=$$; echo "$w" >>"{pids.as_posix()}"; exec sleep {mark}'
     )
-    rc, out = repos.finish(repos.start(a, CHECK_SECONDS="2", MJ_PUSH_LOAD_SAMPLE=hang.as_posix(), **({"CHECK_FAIL": "1"} if fail else {})))
+    # 固まる 1 回分が起動して PID を書いてから、検査を終わらせる（前は 2 秒眠るだけで、混むと起動の前に検査が終わった）
+    rc, out = repos.check_while(a, lambda: pids.exists() and pids.read_text().split(), "the sampler starts",
+                                MJ_PUSH_LOAD_SAMPLE=hang.as_posix(), **({"CHECK_FAIL": "1"} if fail else {}))
     assert (rc != 0) == fail, out
     got = [int(x) for x in pids.read_text().split()]
     assert got, "the sampler never started"
@@ -1233,7 +1256,7 @@ def test_the_load_recorder_does_not_outlive_the_check(repos, fail):
 def test_a_failed_check_reports_the_load(repos):
     a = repos.clone("a")
     repos.commit(a, "fa")
-    rc, out = repos.finish(repos.start(a, CHECK_SECONDS="2", CHECK_FAIL="1"))
+    rc, out = repos.check_while(a, lambda: len(repos.load_lines(a)) >= 3, "three load lines", CHECK_FAIL="1")
     assert rc == 1, out
     assert "検査の間の負荷（" in out and "終わりの前の 3 回：" in out and "CPU が一番高かった回：" in out, out
     assert re.search(r"^    \d{4}-\d\d-\d\d \d\d:\d\d:\d\d cpu=42% free=100000MB commit=50000MB npool=835MB top=x\(1,5%,Normal\)$", out, re.M), out
@@ -1244,7 +1267,8 @@ def test_the_real_sampler_writes_a_line(repos):
     """置き換えない本物（Windows は PowerShell、Linux は /proc/stat と ps）。数字が取れても取れなくても、形のとおりの行が書かれる"""
     a = repos.clone("a")
     repos.commit(a, "fa")
-    rc, out = repos.finish(repos.start(a, CHECK_SECONDS="12", MJ_PUSH_LOAD_SAMPLE="", MJ_PUSH_LOAD_POLL="1", MJ_PUSH_COMMIT_MB_FILE="", MJ_PUSH_NPOOL_MB_FILE=""))
+    rc, out = repos.check_while(a, lambda: repos.load_lines(a), "a real load line",
+                                MJ_PUSH_LOAD_SAMPLE="", MJ_PUSH_LOAD_POLL="1", MJ_PUSH_COMMIT_MB_FILE="", MJ_PUSH_NPOOL_MB_FILE="")
     assert rc == 0, out
     (log,) = repos.load_logs(a)
     lines = log.read_text(encoding="utf-8").splitlines()
