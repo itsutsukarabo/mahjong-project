@@ -152,7 +152,9 @@ async function open(page: Page, query = "", w = 1920, h = 1080, bare = false): P
   await page.setViewportSize({ width: w, height: h });
   await page.clock.setFixedTime(new Date((T0 + 5700) * 1000));
   await page.goto(`${bare ? bareBase : base}/?layout=fixed${query.includes("bgm=") ? "" : "&bgm=0&se=0"}&speed=100000&hold=100000&anim=0&page=charts${query}`);
-  await expect.poll(() => page.evaluate(() => window.__stream.current()), { timeout: 30_000 }).toBe(PT);
+  // 止まった時の打ち切りだけ（速さは確かめない）：ふだんは 1 秒以下。重い時（2026-12-31 03:3x、自分の push の検査と同じ時）に、
+  // 牌譜の読み込みが 4〜14 秒かかって 30 秒の待ちを越えたことがある（オーナー 2026-12-31）
+  await expect.poll(() => page.evaluate(() => window.__stream.current()), { timeout: 300_000 }).toBe(PT);
   await expect(page.locator("body")).toHaveAttribute("data-stats", bare ? "1" : "112");
   return errors;
 }
@@ -459,7 +461,7 @@ async function panelOver(page: Page, pages: readonly string[] = PAGES): Promise<
 for (const [table, id] of [["a table that pulls the north only", PT], ["a table that pulls more than the north", FEVER]] as const)
   for (const bare of [false, true])
     test(`${table}, ${bare ? "no data for the graphs" : "graphs with data"}: every credit is whole on every page with every tip, learning or paused`, async ({ page }) => {
-      test.setTimeout(180_000);
+      test.setTimeout(1_200_000); // 止まった時の打ち切りだけ（open の待ちと同じ。2026-12-31）
       const errors = await open(page, "&seat=0&tip=100000&bgm=1&se=sampled&vol=0&sevol=0&creditsec=100000", 1920, 1080, bare);
       if (id === FEVER) {
         await page.evaluate((i) => window.__stream.pick(i), id);
@@ -606,6 +608,10 @@ test("the current form: as the panel gets fuller it leaves out the happenings do
 // 今の形（既定）でも、フィーバーの牌の絵の表記が 1 行に入らず、使用許諾が「…」で切れていた（2026-12-17）
 for (const [w, h] of [[1920, 1080], [2560, 1440], [1280, 720]] as const)
   test(`the current form, a table that pulls more than the north: every credit is whole, its licence too, at ${w}×${h}`, async ({ page }) => {
+    // 高さ 800px 以下は表記を 1 つずつ入れ替える（main.ts の drawCredits）ので、6 つが一回りするのを待つ：creditsec 3 秒 × 5 回 ＝ 15 秒を
+    // 2 つのサーバーで約 30 秒（1280×720 だけ 32.5 秒、ほかは約 2 秒。テストの作りの遅さで、画面の作りは遅くない：2026-12-31 に読み込みの
+    // 段ごとに測って 1920×1080 と同じ 0.3〜0.7 秒）。上限は止まった時の打ち切りだけ
+    test.setTimeout(1_200_000);
     const errors = await open(page, "", w, h); // 数えるエラーの受け口
     for (const b of [base, bareBase]) {
       await page.clock.setFixedTime(new Date((T0 + 420 * 3600) * 1000)); // 休止中（欄が一番混む）
@@ -624,7 +630,7 @@ for (const [w, h] of [[1920, 1080], [2560, 1440], [1280, 720]] as const)
         return seen.size;
       };
       // 1 行ずつ全部（BGM と効果音は 1 行にまとまる）か、1 つずつの入れ替え
-      await expect.poll(look, { timeout: 40_000 }).toBe(want);
+      await expect.poll(look, { timeout: 300_000 }).toBe(want); // 止まった時の打ち切りだけ（ふだん 15 秒。重い時に 40 秒を越えた）
       expect([...seen].filter(([, ok]) => !ok)).toEqual([]);
       const all = [...seen.keys()].join();
       for (const x of ["手を加えたもの（FluffyStuff、CC0 1.0）", "Noto Serif JP（Adobe、SIL Open Font License 1.1）"]) expect(all).toContain(x);
