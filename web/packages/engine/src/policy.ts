@@ -7,6 +7,11 @@
 export interface Observation {
   seat: number;
   choices: string[];
+  /**
+   * 選択肢の全部に行動の番号がない時だけ（広い卓の、鳴いた後のフィ萬・バ萬の手出しなど）：方策に渡さずに打つ手（一番小さい手。学習の drop_idless と同じ）。
+   * この時、下のモデルの入力はない
+   */
+  auto?: string;
   policy: number[];
   /** MAX_EVENTS × 6（足りない行は −1） */
   events: number[];
@@ -59,6 +64,8 @@ export interface ModelManifest {
   update: number;
   inputs: { name: string; dtype: string; shape: (string | number)[] }[];
   outputs: { name: string }[];
+  /** 行動の数（325：今の卓、370：広い卓）。観測の mask・logits の長さで、番号 → 表記の表もこの数で選ぶ（actionName の 2 つ目） */
+  actions: { count: number };
   observation: { max_events: number };
 }
 
@@ -154,7 +161,7 @@ export class OnnxOpponent implements Opponent {
   constructor(
     private readonly model: PolicyModel,
     private readonly selection: Selection,
-    private readonly actionName: (id: number) => string,
+    private readonly actionName: (id: number, count: number) => string,
     private readonly timing: Timing,
   ) {
     this.name = `${model.manifest.experiment}@u${model.manifest.update}`;
@@ -163,7 +170,16 @@ export class OnnxOpponent implements Opponent {
   async choose(input: OpponentInput): Promise<string> {
     const t0 = performance.now();
     const o = input.observation();
+    if (o.auto !== undefined) {
+      if (!input.choices.includes(o.auto)) throw new Error(`${this.name}: ${o.auto} is not a choice (${input.choices.join(" ")})`);
+      this.timing.add(performance.now() - t0);
+      return o.auto;
+    }
+    // 観測の幅（ルールの卓の行動の数）と、モデルの行動の数が同じこと（確かめは model_check。違えば選ばずに止める）
+    const count = this.model.manifest.actions.count;
+    if (o.mask.length !== count) throw new Error(`${this.name}: the mask has ${o.mask.length} actions, the model ${count}`);
     const lg = await this.model.logits(observationRow(o));
+    if (lg.length < count) throw new Error(`${this.name}: ${lg.length} logits for ${count} actions`);
     const legal: number[] = [];
     o.mask.forEach((m, i) => {
       if (m) legal.push(i);
@@ -183,7 +199,7 @@ export class OnnxOpponent implements Opponent {
         }
       }
     }
-    const a = this.actionName(pick);
+    const a = this.actionName(pick, count);
     if (!input.choices.includes(a)) throw new Error(`${this.name} chose ${a}, not a choice (${input.choices.join(" ")})`);
     this.timing.add(performance.now() - t0);
     return a;

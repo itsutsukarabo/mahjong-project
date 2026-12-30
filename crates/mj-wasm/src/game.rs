@@ -621,12 +621,16 @@ impl Session {
             return Err("observations are for the opponents' seats".into());
         }
         let d = self.decision(seat)?;
+        // 番号のない手は外す（学習の drop_idless と同じ。今の卓では何も外さない）。全部に番号がなければ観測は作らない（`observation` の `auto`）
+        let choices = crate::model::drop_idless(self.game.rules(), &d.choices).map_err(|a| {
+            format!("no choice of seat {seat} has an action id ({a} is played as it is)")
+        })?;
         let k = self.game.current_kyoku();
         Ok(crate::model::ModelInputs::observe(
             &self.observer,
             k.events(),
             seat,
-            &d.choices,
+            &choices,
             &self.reward,
         ))
     }
@@ -634,6 +638,14 @@ impl Session {
     /// 相手の席の観測（JSON）：選択肢と、モデルの入力の全部
     pub fn observation(&self, seat: u8) -> Result<Value, String> {
         let d = self.decision(seat)?;
+        // 選択肢の全部に番号がない（広い卓だけ）：方策に渡さずに一番小さい手を打つ（学習の drop_idless と同じ）。モデルの入力は作らない
+        if let Err(a) = crate::model::drop_idless(self.game.rules(), &d.choices) {
+            return Ok(json!({
+                "seat": seat,
+                "choices": d.choices.iter().map(ToString::to_string).collect::<Vec<_>>(),
+                "auto": a.to_string(),
+            }));
+        }
         let mut v = self.model_inputs(seat)?.to_json();
         v["seat"] = json!(seat);
         v["choices"] = json!(

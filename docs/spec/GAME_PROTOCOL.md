@@ -361,8 +361,9 @@
   - `choices` は AI・ボットの表記（DECISION_POINTS §5。北抜きは `kita` 1 つ、D-147）。返すのはそのどれか
   - `random()` は `GameSession.sample_unit(seat)`：抽選に使う 0 以上 1 未満の乱数。**対局の種・席・判断の番号**（受け付けた `act` の数）と用途の名前の sha256 から作る（牌山の乱数とは別）。打ち手は `Math.random` を使わない。推論の小数の差で、PC が違えば抽選の結果が変わりうる［推測。違う PC での確かめは未実測］
   - `observation()` は `GameSession.observation(seat)`：選択肢と、モデルの入力の全部（ONNX_EXPORT §2.1 の `policy`・`events`・`events_len`・`mask`・`cand_x`・`cand_waits`・`opp_facts`・`table_facts`、2026-12-10 から `opp_facts_ext`〔相手ごとの足した事実 3 × 40、③ のモデルが読む。D-161〕）。モデルには manifest の `inputs` にある入力だけを渡す（今までのモデルには `opp_facts_ext` を渡さない）。作るのは mj-features の `Observer::observe` だけ（D-043）。mj-wasm がするのは学習の側（mj-py の `pack`）と同じ並べ方だけ（`events` を 192 行にして足りない行を −1、`events_len`、`cand_waits` を i64 に。`crates/mj-wasm/src/model.rs`）
+  - **番号のない手**（2026-12-31、フィーバー ② の AI の準備。版は上げない：局を進める側の中の受け口で、画面とのやり取りは変わらない）：観測を作る前に、選択肢から行動の番号のない手を外す（学習の環境の mj-py `env::drop_idless` と同じ。`model.rs` の `drop_idless`）。番号がないのは広い卓（行動 370 個）の、鳴いた後に抜けず、ほかに切れる牌がない時のフィ萬・バ萬の手出しなど（mj-features の `wide::actions_without_id`）。今の卓（325 個）では何も外さない。選択肢の全部に番号がなければ、観測は `{seat, choices, auto}` だけで、打ち手は推論せずに `auto`（一番小さい手。学習と同じ）を打つ
 - **RuleBot**（`RuleBotOpponent`）：観測を使わず、Worker の中のエンジンの `GameSession.rulebot(seat)`
-- **学習したモデル**（`OnnxOpponent`、段 G3）：Worker の中で onnxruntime-web（1.31.1 に固定、WASM・1 スレッド）。manifest の `inputs` の順・型・形でテンソルを作り（batch 1）、出力の logits の、使える行動の中から選ぶ。`selection`：`greedy`（logits の一番大きい行動、既定）／`sample`（softmax の確率で、`random()` を使って抽選）。番号 → 表記はエンジン（mj-wasm の `action_name`、ACTION_SPACE）。選んだ表記が選択肢になければ例外。同じモデルは席どうしで 1 つの InferenceSession を使い回す
+- **学習したモデル**（`OnnxOpponent`、段 G3）：Worker の中で onnxruntime-web（1.31.1 に固定、WASM・1 スレッド）。manifest の `inputs` の順・型・形でテンソルを作り（batch 1）、出力の logits の、使える行動の中から選ぶ。`selection`：`greedy`（logits の一番大きい行動、既定）／`sample`（softmax の確率で、`random()` を使って抽選）。番号 → 表記はエンジン（mj-wasm の `action_name(id, count)`、ACTION_SPACE。`count` は manifest の `actions.count`：325 は今の表、370 は広い表〔前の 325 個は同じ番号〕。2026-12-31）。観測の `mask` の長さが `actions.count` と違えば、選ばずに例外。選んだ表記が選択肢になければ例外。同じモデルは席どうしで 1 つの InferenceSession を使い回す
 - 待ち（§5.1）は打ち手ではなく局を進める側が決める（打ち手が速くても遅くても、見え方は同じ）
 
 ### 6.1 観測の報酬の区画（policy の 435〜440）
@@ -372,10 +373,10 @@
 ### 6.2 使えるモデルの確かめ（mj-wasm の `model_check`）
 次の全部が合うモデルだけ選べる（画面では選べない項目にし、理由を出す）：
 - `format` が `mj-onnx-policy/1`
-- ルール：manifest の `rules.preset`・`rules.overrides` から作ったルールと、対局のルール（選んだ形：天鳳三麻の 1 局戦か半荘。第29版から `rules_full(base, edits)` で作った全部の値：mj-wasm の `model_check_rules`）で、**打ち方に効く項目**（カタログの `Item::play`）が全部同じ（mj-core の `rules_diff::diff`、MODEL_CHECK_PLAN §2、2026-12-13）。違えば理由にキーの名前を出す（`rules differ from the game: table.length`）。持ち時間など効かない項目の違いは使えるままで、返り値の `notes` にだけ出す。今のモデルは 1 局戦で学んだので、半荘では選べない
+- ルール：manifest の `rules.preset`（読める名前は `model.rs` の `MANIFEST_PRESETS` の表だけ。今は `tenhou-sanma` ＝ 凍結した `tenhou-sanma-v1`。フィーバー三麻の名前と形は学習の書き出しの決まりを待つ）・`rules.overrides` から作ったルールと、対局のルール（選んだ形：天鳳三麻の 1 局戦か半荘。第29版から `rules_full(base, edits)` で作った全部の値：mj-wasm の `model_check_rules`）で、**打ち方に効く項目**（カタログの `Item::play`）が全部同じ（mj-core の `rules_diff::diff`、MODEL_CHECK_PLAN §2、2026-12-13）。違えば理由にキーの名前を出す（`rules differ from the game: table.length`）。持ち時間など効かない項目の違いは使えるままで、返り値の `notes` にだけ出す。今のモデルは 1 局戦で学んだので、半荘では選べない
 - ③ の半荘のモデル（manifest のルールが天鳳三麻の半荘）は半荘の対局でだけ選べる（1 局戦のモデルは半荘で、半荘のモデルは 1 局戦で選べない）
 - 確かめの資料の行ごとの局面の場所（`fixture.rows_file`、rows.json）がある（2026-12-10。ない古い書き出しは局面を作り直して確かめられないので使わない）
-- 行動の番号表の版：`actions.names_sha256`（325 個の表記を改行でつないだものの sha256）が、エンジン（mj-features の番号表）から作った値と同じ。違えば読み込まない
+- 行動の番号表の数と版：`actions.count` が対局のルールの卓の行動の数（mj-features の `wide::num_actions`：天鳳三麻 325、フィーバー三麻 370。2026-12-31 から。前は 325 に決め打ち）と同じで、`actions.names_sha256`（その数の表記を改行でつないだものの sha256）が、エンジン（mj-features の番号表）から作った値と同じ。違えば読み込まない。返り値の `engine` に `actions_count`
 - 観測の形：`policy_dim`（441）、`rule_feature_keys_sha256`、`max_events`（192）がエンジンと同じ。入力の名前が §6 の 9 つのどれか。`reward.spec` が `tenhou-sanma-7dan+`
 
 ### 6.3 モデルの写し

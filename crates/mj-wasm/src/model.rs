@@ -15,7 +15,8 @@ use mj_core::rules::{Rules, presets};
 use mj_core::rules_diff::{RuleDiff, diff};
 use mj_features::obs::{EVENT_FIELDS, MAX_EVENTS, Observer, RewardInput, rule_feature_keys};
 use mj_features::reward::{distribution, preset};
-use mj_features::{ActionId, NUM_ACTIONS, id_to_action};
+use mj_features::wide::{NUM_ACTIONS_WIDE, num_actions, wide_action_to_id, wide_id_to_action};
+use mj_features::{ActionId, NUM_ACTIONS, action_to_id, id_to_action};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -99,12 +100,22 @@ impl ModelInputs {
     }
 }
 
-/// 行動の番号表の版（manifest の `actions.names_sha256` と同じ作り：325 個の表記を改行でつないだものの sha256）
+/// 今の卓（325 個）の行動の番号表の版（manifest の `actions.names_sha256` と同じ作り：表記を改行でつないだものの sha256）
 pub fn actions_sha256() -> String {
-    let names: Vec<String> = (0..NUM_ACTIONS)
-        .map(|i| id_to_action(ActionId(i as u16)).to_string())
-        .collect();
-    hex(&Sha256::digest(names.join("\n").as_bytes()))
+    actions_sha256_for(NUM_ACTIONS).expect("the table of 325")
+}
+
+/// 行動の数（325：今の卓、370：広い卓。mj-features の `wide::num_actions`）の番号表の版。ほかの数は断る
+pub fn actions_sha256_for(count: usize) -> Result<String, String> {
+    let names = (0..count)
+        .map(|i| action_name_for(i, count))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(hex(&Sha256::digest(names.join("\n").as_bytes())))
+}
+
+/// そのルールの卓の行動の数（観測の mask の長さと同じ。ルールのキーから決まる：`wide::is_wide`）
+pub fn action_count(rules: &Rules) -> usize {
+    num_actions(rules)
 }
 
 /// ルールの特徴の項目の版（manifest の `observation.rule_feature_keys_sha256`）
@@ -116,18 +127,63 @@ fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-/// 番号 → 行動の表記（AI・ボットの表記）
+/// 番号 → 行動の表記（AI・ボットの表記）。今の卓の表（325 個）
 pub fn action_name(id: usize) -> Result<String, String> {
-    if id >= NUM_ACTIONS {
-        return Err(format!("action id {id} is out of 0..{NUM_ACTIONS}"));
+    action_name_for(id, NUM_ACTIONS)
+}
+
+/// 番号 → 行動の表記。表は行動の数（manifest の `actions.count`）で選ぶ：325 は今の表、370 は広い表（前の 325 個は同じ番号・同じ行動）
+pub fn action_name_for(id: usize, count: usize) -> Result<String, String> {
+    if count != NUM_ACTIONS && count != NUM_ACTIONS_WIDE {
+        return Err(format!(
+            "action count {count} is not {NUM_ACTIONS} or {NUM_ACTIONS_WIDE}"
+        ));
     }
-    Ok(id_to_action(ActionId(id as u16)).to_string())
+    if id >= count {
+        return Err(format!("action id {id} is out of 0..{count}"));
+    }
+    let id = ActionId(id as u16);
+    Ok(if count == NUM_ACTIONS {
+        id_to_action(id)
+    } else {
+        wide_id_to_action(id)
+    }
+    .to_string())
+}
+
+/// 番号のある選択肢だけ（そのルールの表で。学習の環境の mj-py `env::drop_idless` と同じ外し方）。
+/// 広い卓では、鳴いた後に抜けず、ほかに切れる牌がない時のフィ萬・バ萬の手出しなどに番号がない（mj-features の `wide::actions_without_id`）。
+/// 全部に番号がなければ `Err(一番小さい手)`：方策に渡さずにその手を打つ（学習と同じ）。今の卓（325 個）では全部の手に番号があり、何も外さない
+pub fn drop_idless(rules: &Rules, choices: &[Action]) -> Result<Vec<Action>, Action> {
+    let wide = num_actions(rules) == NUM_ACTIONS_WIDE;
+    let has_id = |a: &Action| {
+        if wide {
+            wide_action_to_id(a).is_some()
+        } else {
+            action_to_id(a).is_some()
+        }
+    };
+    let keep: Vec<Action> = choices.iter().filter(|a| has_id(a)).copied().collect();
+    if keep.is_empty() {
+        return Err(*choices.iter().min().expect("a decision has choices"));
+    }
+    Ok(keep)
 }
 
 /// manifest のルールの対局の形（rules.length：single か hanchan。ほかは None）
 pub fn manifest_length(m: &Value) -> Option<crate::game::Length> {
     crate::game::Length::parse(m["rules"]["length"].as_str()?).ok()
 }
+
+/// manifest のプリセットの名前と、学んだ時のルールを作る関数
+type ManifestPreset = (&'static str, fn() -> Rules);
+
+/// manifest の `rules.preset` の名前 → 学んだ時のルール（上書きの前）。名前はここだけで読む（コードの中でプリセットを決め打ちにしない）。
+/// フィーバー三麻の名前と形は学習の書き出しの決まりを待つ（ONNX_EXPORT にまだない。オーナー 2026-12-31 の項目 4）
+const MANIFEST_PRESETS: &[ManifestPreset] = &[
+    // manifest の "tenhou-sanma" は、学んだ時（2026-12-18 の直しの前）の値 ＝ 凍結した `tenhou-sanma-v1`
+    ("tenhou-sanma", presets::tenhou_sanma_v1),
+];
 
 /// この画面で扱える入力の名前（ONNX_EXPORT §2.1）
 pub const KNOWN_INPUTS: &[&str] = &[
@@ -165,13 +221,13 @@ pub fn check_manifest_rules(text: &str, game: &Rules) -> Value {
         problems.push(format!("format {} is not mj-onnx-policy/1", m["format"]));
     }
     // ルール：manifest のプリセットと上書きから作ったルールと、対局のルールで、打ち方に効く項目が全部同じ
+    let known = |p: Option<&str>| MANIFEST_PRESETS.iter().find(|(n, _)| Some(*n) == p);
     match (
-        m["rules"]["preset"].as_str(),
+        known(m["rules"]["preset"].as_str()),
         m["rules"]["overrides"].as_str(),
     ) {
-        (Some("tenhou-sanma"), Some(o)) => {
-            // manifest の "tenhou-sanma" は、学んだ時（2026-12-18 の直しの前）の値 ＝ 凍結した `tenhou-sanma-v1`
-            match std::panic::catch_unwind(|| presets::with(&presets::tenhou_sanma_v1(), o)) {
+        (Some((_, base)), Some(o)) => {
+            match std::panic::catch_unwind(|| presets::with(&base(), o)) {
                 Ok(r) => {
                     let (play, other): (Vec<_>, Vec<_>) =
                         diff(&r, game).into_iter().partition(|d| d.play);
@@ -190,13 +246,21 @@ pub fn check_manifest_rules(text: &str, game: &Rules) -> Value {
                 Err(_) => problems.push(format!("rules overrides cannot be read: {o:?}")),
             }
         }
-        (p, _) => problems.push(format!(
-            "rules preset {p:?} is not tenhou-sanma (the only rules of the game)"
+        (_, _) => problems.push(format!(
+            "rules preset {:?} is not {} (the only rules of the game)",
+            m["rules"]["preset"].as_str(),
+            MANIFEST_PRESETS
+                .iter()
+                .map(|(n, _)| *n)
+                .collect::<Vec<_>>()
+                .join(" or ")
         )),
     }
-    let engine_actions = actions_sha256();
+    // 行動の番号表：対局のルールの卓の数（325 か 370）の表と、manifest の数・版が同じ
+    let count = action_count(game);
+    let engine_actions = actions_sha256_for(count).expect("325 or 370");
     if m["actions"]["names_sha256"].as_str() != Some(engine_actions.as_str())
-        || m["actions"]["count"].as_u64() != Some(NUM_ACTIONS as u64)
+        || m["actions"]["count"].as_u64() != Some(count as u64)
     {
         problems.push(format!(
             "action table {} differs from the engine's {engine_actions}",
@@ -252,7 +316,7 @@ pub fn check_manifest_rules(text: &str, game: &Rules) -> Value {
         "problems": problems,
         "notes": notes,
         "inputs": inputs,
-        "engine": {"actions_sha256": engine_actions, "rule_feature_keys_sha256": rk, "policy_dim": dim, "max_events": MAX_EVENTS},
+        "engine": {"actions_sha256": engine_actions, "actions_count": count, "rule_feature_keys_sha256": rk, "policy_dim": dim, "max_events": MAX_EVENTS},
     })
 }
 

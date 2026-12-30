@@ -328,7 +328,7 @@ describe("the waits (GAME_UI 9.7)", () => {
 
 /** 抽選の相手：どの行動も同じ logits のモデル（softmax が一様になり、乱数だけで選ぶ） */
 const flat: PolicyModel = {
-  manifest: { experiment: "flat", update: 0, inputs: [], outputs: [{ name: "logits" }], observation: { max_events: 192 } },
+  manifest: { experiment: "flat", update: 0, inputs: [], outputs: [{ name: "logits" }], actions: { count: 325 }, observation: { max_events: 192 } },
   logits: () => Promise.resolve(new Float32Array(325)),
 };
 const sampler = () => new OnnxOpponent(flat, "sample", action_name, new Timing());

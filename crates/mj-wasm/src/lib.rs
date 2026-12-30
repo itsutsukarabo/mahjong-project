@@ -514,10 +514,11 @@ pub fn rules_edit_basic() -> String {
     rules_edit::Table::repo().basic_json().to_string()
 }
 
-/// 行動の番号（ACTION_SPACE）→ 表記（AI・ボットの表記）
+/// 行動の番号（ACTION_SPACE）→ 表記（AI・ボットの表記）。`count` はモデルの manifest の `actions.count`（325 か 370。省くと 325）
 #[wasm_bindgen]
-pub fn action_name(id: usize) -> Result<String, JsError> {
-    model::action_name(id).map_err(|e| JsError::new(&e))
+pub fn action_name(id: usize, count: Option<usize>) -> Result<String, JsError> {
+    model::action_name_for(id, count.unwrap_or(mj_features::NUM_ACTIONS))
+        .map_err(|e| JsError::new(&e))
 }
 
 /// 相手の観測の報酬の区画に既定で入れるプリセット（学習で最も多く使われたもの）
