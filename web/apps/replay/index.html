@@ -22,7 +22,9 @@
       #predictBtn { flex: none; white-space: nowrap; }
       #status { font-variant-numeric: tabular-nums; color: #8d9bad; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
       #menu { position: relative; }
-      #menu > summary { list-style: none; cursor: pointer; width: 32px; height: 28px; display: grid; place-items: center; border: 1px solid #3a4a5e; border-radius: 6px; background: #1d2938; font-size: 16px; }
+      /* 高さ 25px ＋ 枠 2px ＝ 帯の中の高さ 27px（36 − 上下の余白 8 − 下の線 1）にちょうど収め、上端を整数の 4px に（前の 28px は帯から上下に
+         1.5px はみ出し、上端が 2.5px で、写しの角の丸みが撮るたびに揺れることがあった。2026-12-31 オーナー） */
+      #menu > summary { list-style: none; cursor: pointer; width: 32px; height: 25px; display: grid; place-items: center; border: 1px solid #3a4a5e; border-radius: 6px; background: #1d2938; font-size: 16px; }
       #menu > summary::-webkit-details-marker { display: none; }
       .menu-body { position: absolute; z-index: 100; top: 34px; left: 0; width: min(360px, 92vw); max-height: 80vh; overflow: auto; background: #162130; border: 1px solid #3a4a5e; border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.5); }
       .menu-body fieldset { border: 1px solid #33445a; border-radius: 6px; display: flex; flex-direction: column; gap: 6px; padding: 6px 8px; margin: 0; }
