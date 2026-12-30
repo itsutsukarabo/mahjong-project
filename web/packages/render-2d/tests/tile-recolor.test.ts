@@ -13,6 +13,8 @@ import { survey } from "../scripts/tile-colors/survey.mjs";
 const here = dirname(fileURLToPath(import.meta.url));
 const scripts = join(here, "..", "scripts");
 const tiles = join(here, "..", "assets", "tiles");
+// 絵を 34 枚読むテストと、node で作り手のスクリプトを起こすテストの上限。止まった時の打ち切りだけ。速さは確かめない（オーナー 2026-12-30。GAME_UI の「経過時間で良し悪しを決めない。長さの上限は、止まったときの打ち切りだけに使う」と同じ）
+const STOP_MS = 60_000;
 const sets = JSON.parse(readFileSync(join(scripts, "tile-colors", "sets.json"), "utf8")) as Record<string, { body: string[]; keep: string[]; frame: string[]; file: string }>;
 const fluffy = sets.fluffy!;
 const SET = { body: fluffy.body, keep: fluffy.keep };
@@ -83,12 +85,12 @@ describe("the tile recolour function: what it reads and when it refuses", () => 
 });
 
 describe("the tile colour sets (sets.json) and the colour survey", () => {
-  it("covers every colour of the FluffyStuff pictures: each of the 34 tiles can be recoloured without stopping", () => {
+  it("covers every colour of the FluffyStuff pictures: each of the 34 tiles can be recoloured without stopping", { timeout: STOP_MS }, () => {
     for (const k of KINDS) expect(problems(readFileSync(join(tiles, "fluffy", fluffy.file.replace("{kind}", k)), "utf8"), SET, { frame: fluffy.frame.includes(k) }), k).toEqual([]);
     expect(fluffy.frame).toEqual(["Haku"]);
   });
 
-  it("surveys a folder: the colours in the bodies of the 34 FluffyStuff tiles are just the set's colour parts and ground", () => {
+  it("surveys a folder: the colours in the bodies of the 34 FluffyStuff tiles are just the set's colour parts and ground", { timeout: STOP_MS }, () => {
     const r = survey(join(tiles, "fluffy"));
     const names = new Set(KINDS.map((k) => `${k}.svg`));
     const inBody = new Set(r.colors.filter((c) => c.tiles.some((t) => names.has(t))).map((c) => c.color));
@@ -100,7 +102,7 @@ describe("the tile colour sets (sets.json) and the colour survey", () => {
     expect(r.odd).toEqual([]);
   });
 
-  it("stops the maker without writing anything when a new set has a colour missing from its list, naming the file and the colour", () => {
+  it("stops the maker without writing anything when a new set has a colour missing from its list, naming the file and the colour", { timeout: STOP_MS }, () => {
     const d = mkdtempSync(join(tmpdir(), "mj-tile-set-"));
     try {
       mkdirSync(join(d, "src"));

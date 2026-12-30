@@ -6,6 +6,8 @@ import { describe, expect, it } from "vitest";
 import { type LogRules, chipsEnabled, logRules, tableKind } from "../src/table-rules";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
+// 見本の牌譜を全部（25 本）読むテストの上限。止まった時の打ち切りだけ。速さは確かめない（オーナー 2026-12-30。GAME_UI の「経過時間で良し悪しを決めない。長さの上限は、止まったときの打ち切りだけに使う」と同じ）
+const STOP_MS = 60_000;
 const log = (...p: string[]) => logRules(readFileSync(join(root, ...p), "utf8"));
 const FIXTURES = ["web", "apps", "replay", "public", "fixtures"];
 /** 天鳳三麻の牌譜のルールに、キーを足す・替える */
@@ -91,7 +93,7 @@ describe("tableKind", () => {
     expect(tableKind(chipsLog("tenhou-yonma-chips-1"))).toEqual({ ...NORTH, nukiDora: false, chips: true });
   });
 
-  it("every log the replay screen ships with (tenhou, mahjong soul, four players) is as today, but the four-player one has no 抜きドラ", () => {
+  it("every log the replay screen ships with (tenhou, mahjong soul, four players) is as today, but the four-player one has no 抜きドラ", { timeout: STOP_MS }, () => {
     const logs = readdirSync(join(root, ...FIXTURES)).filter((f) => f.endsWith(".mjlog.jsonl"));
     expect(logs.length).toBeGreaterThan(5);
     for (const f of logs) {

@@ -51,11 +51,10 @@ describe("coloured tiles prepared ahead (red, silver, gold, rainbow)", () => {
     for (const f of readdirSync(colors).filter((x) => x.endsWith(".svg"))) expect(existsSync(join(tiles, "fever", f)) || existsSync(join(tiles, "fluffy", f.replace("-Red", "-Dora"))), f).toBe(false);
   });
 
-  // 枠を 20 秒にする根拠（2026-12-28）：このテストは 126 枚と元の絵を読む。ふつうの時は約 65 ms（手元、vitest の中で測った）だが、
-  // 学習の測りで CPU が 100% の時の push の検査（12/28 10:16 JST、学習の 5084a940 の web.log）では 7,018 ms かかり、既定の 5 秒で落ちた。
-  // 重い時はファイルを読むのが特に遅い（ファイルを読まないテストは約 19 倍、このテストは約 100 倍）ので、元の絵は種類ごとに 1 回だけ読む
-  // （読む回数 252 → 160）。それでも重い時は約 4.5 秒〔推測：7,018 ms × 160 / 252〕と 5 秒に近いので、測った 7.0 秒の約 3 倍を枠にする
-  it("keeps in the folder exactly the 126 made tiles, each listed in SOURCE.md and made by the script from its FluffyStuff picture", { timeout: 20_000 }, () => {
+  // 上限の 120 秒は、止まった時の打ち切りだけ。速さは確かめない（オーナー 2026-12-30。GAME_UI の「経過時間で良し悪しを決めない。長さの上限は、止まったときの打ち切りだけに使う」と同じ）。
+  // このテストは 126 枚と元の絵（34 枚）を読む。ふつうの時は 65〜188 ms（手元）だが、学習の測りで CPU が 100% の時の push の検査
+  // （12/28 10:16 JST、学習の 5084a940 の web.log）では 7,018 ms かかり、既定の 5 秒で落ちた（中身の違いではない）。元の絵は種類ごとに 1 回だけ読む（読む回数 252 → 160）
+  it("keeps in the folder exactly the 126 made tiles, each listed in SOURCE.md and made by the script from its FluffyStuff picture", { timeout: 120_000 }, () => {
     const made = KINDS.flatMap((k) => Object.values(index.tiles[k]!)).filter((p) => p.startsWith("colors/")).map((p) => p.slice(7));
     const origWhite = new Map<string, number>();
     const whiteOf = (kind: string) => {

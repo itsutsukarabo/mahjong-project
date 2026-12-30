@@ -9,7 +9,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { LOCAL_GIT_ENV, gitEnv, localGitEnvVars } from "../server/git-env";
 import { checkWasm } from "../server/wasm-check";
 
-const GIT_MS = 30_000; // wasm.test.ts と同じ（一時のリポジトリで git を何回も起動する）
+// 一時のリポジトリで git を何回も起動するテストの上限。wasm.test.ts と同じ。止まった時の打ち切りだけ。速さは確かめない（オーナー 2026-12-30。GAME_UI の「経過時間で良し悪しを決めない。長さの上限は、止まったときの打ち切りだけに使う」と同じ）
+const GIT_MS = 60_000;
 const dirs: string[] = [];
 const tmp = (p: string) => {
   const d = mkdtempSync(join(tmpdir(), p));
@@ -58,7 +59,7 @@ describe("git env: the variables that point git at a repository are taken off", 
     for (const k of localGitEnvVars()) expect(got).not.toHaveProperty(k);
     expect(got).toMatchObject({ GIT_TERMINAL_PROMPT: "0", PATH: "p", MJ_X: "1" });
     expect(env.GIT_DIR).toBe("/x/.git"); // 渡した env は変えない
-  });
+  }, GIT_MS);
 
   it(
     "before the fix, git in a temp folder under a hook's env writes to the repository GIT_DIR points at",

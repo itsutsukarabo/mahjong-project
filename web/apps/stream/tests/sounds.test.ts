@@ -29,8 +29,11 @@ function before(prev: TableView, v: TableView): { se: string | null; bgm: string
   return { se, bgm };
 }
 
+// WASM を読み、見本の牌譜を全部（11 本）1 歩ずつ回すテストの上限。止まった時の打ち切りだけ。速さは確かめない（オーナー 2026-12-30。GAME_UI の「経過時間で良し悪しを決めない。長さの上限は、止まったときの打ち切りだけに使う」と同じ）
+const STOP_MS = 60_000;
+
 describe("sounds of the table", () => {
-  it("every step of every fixture log sounds the same as before", () => {
+  it("every step of every fixture log sounds the same as before", { timeout: STOP_MS }, () => {
     initSync({ module: readFileSync(join(web, "packages", "engine", "pkg", "mj_wasm_bg.wasm")) });
     const count: Record<string, number> = {};
     // 1 手ごとに expect を呼ぶと約 2.2 万回になり、混んだ PC で 5 秒の上限を超えた（2026-12-25）。

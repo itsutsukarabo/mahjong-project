@@ -10,9 +10,10 @@ import { checkRemoteMain, checkWasm, compareWasm, parseLsRemote, remoteMain } fr
 
 // git はどれも gitEnv()（server/git-env.ts）の環境で打つ：pre-push のフックの中で回っても、GIT_DIR などで本物のリポジトリを相手にしない（オーナー 2026-12-27）
 // 一時のフォルダに git のリポジトリを作り、git を十数回（clone・fetch・merge を含む）起動するテストの、テストごとの上限。
-// 混んでいない時でも 1.3〜3.6 秒かかり、ほかの検査と重なると 5 秒を超えた（フィーバーの push の検査、2026-12-19 13:04〜13:32）。
-// 全体の testTimeout（5 秒）は変えない：ほかのテストの遅れは 5 秒で見つける（フィーバーの依頼 2026-12-19）
-const GIT_MS = 30_000;
+// 止まった時の打ち切りだけ。速さは確かめない（オーナー 2026-12-30。GAME_UI の「経過時間で良し悪しを決めない。長さの上限は、止まったときの打ち切りだけに使う」と同じ）。
+// 混んでいない時は 0.2〜1.3 秒（2026-12-30 手元）だが、ほかの検査と重なると 5 秒を超えた（フィーバーの push の検査、2026-12-19 13:04〜13:32）。
+// 全体の testTimeout（5 秒）は変えない：git を起こさないテストは、今までどおり既定の上限で回る（フィーバーの依頼 2026-12-19）
+const GIT_MS = 60_000;
 
 describe("WASM build check at startup", () => {
   const info = { sources_commit: "aaaaaaa1111", dirty: false };
