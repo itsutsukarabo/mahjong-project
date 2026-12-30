@@ -3,8 +3,9 @@
 // wall.rinshan_max = 8 を足したルールで、RuleBot の自己対戦。crates/mj-log/tests/f20_yonma_kita_logs.rs）。測りと決まりは stream/tests/kita-walk.ts
 // ・北を抜く前から、4 席とも北の置き場がある（天鳳四麻〔北抜きなし〕の牌譜では置き場がない）
 // ・北を抜いても、手牌の抜けた所より前の牌・今ある副露・ほかの席の牌が動かない（2026-12-10 オーナー）。
-//   スマホの縦画面の下の席だけは、最初の北を抜く時に手牌が動く（北の置き場の空きが北 1 枚と枚数より狭い。天鳳三麻の今の牌譜でも同じ 17.5px。
-//   縦画面は帯の作りが違うので、layout-stable.spec.ts も PC でだけ比べている）。スマホではそれ以外が動かないことを確かめる
+//   スマホの縦画面の下の席だけは、自分のツモ牌がある時とない時で手牌が 17.5px 動く（手牌の行がツモ牌の置き場を取らずに中央にそろえる。北抜きでも
+//   ツモの後からツモ牌がなくなるので動く。天鳳三麻の今の牌譜でも同じ。REPLAY_UI §7.5。直すのは段 1 の区切りの後）。縦画面は帯の作りが違うので、
+//   layout-stable.spec.ts も PC でだけ比べている。スマホでは、北を抜いた席 0 の手牌の他は動かないことを確かめる
 // ・牌の大きさが天鳳四麻と同じ、牌が画面からはみ出さない
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -36,16 +37,8 @@ test("yonma with the north pulled: the slot is kept from the start, pulling move
   expect(r.noSlot).toEqual([]);
   if (info.project.name === "pc") expect(r.moved).toEqual([]);
   else {
-    // 縦画面：下の席（席 0）の手牌が、その局で最初の北を抜く時にだけ動く（上の注）
-    const firsts = new Set(r.moved.map((x) => x.split(" ")[0]!));
+    // 縦画面：動くのは、北を抜いた席 0 の手牌だけ（上の注）
     expect(r.moved.filter((x) => !/ seat 0 pulled: h:0:\d+ /.test(x))).toEqual([]);
-    const evs = readFileSync(KITA_LOG, "utf8").trim().split("\n").map((l) => JSON.parse(l) as { type: string; kyoku_idx: number; event_idx: number; actor?: number });
-    const first = new Set<string>();
-    for (const k of new Set(evs.map((e) => e.kyoku_idx))) {
-      const e = evs.find((x) => x.kyoku_idx === k && x.type === "kita" && x.actor === 0);
-      if (e) first.add(`${k}:${e.event_idx}`);
-    }
-    expect([...firsts].filter((x) => !first.has(x))).toEqual([]);
   }
   expect(r.over).toEqual([]);
   for (const [seat, w] of Object.entries(r.widths)) expect(w, `seat ${seat}`).toEqual([plain.width[Number(seat)]]);
