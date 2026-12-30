@@ -161,6 +161,8 @@ test("a game with detailed settings: the worker gets {base, edits} and the log h
   await row(page, "table.length").locator("select").selectOption("tonpuu");
   await row(page, "points.starting").locator("input").fill("40000");
   await row(page, "points.starting").locator("input").dispatchEvent("change");
+  // 値がエンジンに届いた印（長さは数えない）を待ってから、描き直した欄の値を見る（fill の直後の欄は、届く前から 40000）
+  await expect(page.locator("#rulesNow")).toHaveText("詳細設定で 1 個の項目を基本の値から変えています");
   await expect(row(page, "points.starting").locator("input")).toHaveValue("40000");
   await page.locator("#rulesClose").click();
   await page.locator("#startBtn").click();

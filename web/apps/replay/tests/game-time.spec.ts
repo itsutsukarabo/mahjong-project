@@ -226,8 +226,9 @@ test("the time is a rule (GAME_PROTOCOL 29, Q13): changed in the detailed settin
   await expect(row("time.per_action").locator("input")).toHaveValue("0");
   // 1 つ変えるごとに窓を描き直すので、エンジンの答えが窓に出てから次の欄へ
   await set("time.per_action", "2.5");
-  await expect(row("time.per_action").locator("input")).toHaveValue("2.5");
+  // 値がエンジンに届いた印を待ってから、描き直した欄の値を見る（fill の直後の欄は、届く前から 2.5）
   await expect(page.locator("#rulesNow")).toHaveText("詳細設定で 1 個の項目を基本の値から変えています");
+  await expect(row("time.per_action").locator("input")).toHaveValue("2.5");
   await set("time.reserve", "12.3");
   await expect(page.locator("#rulesNow")).toHaveText("詳細設定で 2 個の項目を基本の値から変えています");
   await expect(page.locator("#rulesEditNote")).toHaveText("");

@@ -215,7 +215,8 @@ function checkFrames(all: Screen[]): void {
 }
 
 test("2 people and RuleBot on the real game screen: make a room, open the invite URL, play one kyoku to the end, and save the log", async ({ browser }) => {
-  const a = await host(browser, "主");
+  // 種を決める：乱数の配牌だと、RuleBot の始めのツモの九種九牌で、人が 1 度も打たずに終わることがある（1 局の終わりまで打つ確かめにならない）
+  const a = await host(browser, "主", { at: await serve({ MJ_GS_TEST_SEED: calmSeed("single") }) });
   // 招待の符号は # の後だけ（配る側の記録に残らない）
   expect(new URL(a.url).hash).toBe(`#room=${mine(a).room}`);
   expect(new URL(a.url).search).not.toContain(mine(a).room);
@@ -252,7 +253,7 @@ test("2 people and RuleBot on the real game screen: make a room, open the invite
   await expect(a.page.locator("#pauseCover")).toBeHidden();
   expect(await a.page.evaluate(() => window.__game.paused())).toBe(false);
   await a.page.locator("#prefsClose").click();
-  // 種は決めていない（サーバーが乱数で作る）ので、どの対局でも成り立つことだけを見る
+  // 種はサーバーの設定（MJ_GS_TEST_SEED）だけが持つ。牌の中身によらず成り立つことだけを見る
   await Promise.all([playOn(a), playOn(b)]);
   expect(lines(a).length).toBe(lines(b).length);
   expect(lines(a).at(-1)!.type).toBe("game_end");
@@ -339,6 +340,22 @@ test("the end screen (③-5): both press もう 1 ゲーム！ and the next game
   await Promise.all([a, b].map((s) => s.ctx.close()));
 });
 
+/** 知らせの欄（#error）に出た字を、出た順に window.__notices に書き留める（8 秒で消える知らせを、消えた後でも見られるように。画面のコードは変えない） */
+const keepNotices = async (p: Page): Promise<void> => {
+  await p.addInitScript(() => {
+    const w = window as unknown as { __notices: string[] };
+    w.__notices = [];
+    document.addEventListener("DOMContentLoaded", () => {
+      const e = document.getElementById("error")!;
+      new MutationObserver(() => {
+        const t = e.textContent ?? "";
+        if (t !== "" && w.__notices.at(-1) !== t) w.__notices.push(t);
+      }).observe(e, { childList: true, characterData: true, subtree: true });
+    });
+  });
+};
+const noticesOf = (s: Screen) => s.page.evaluate(() => (window as unknown as { __notices: string[] }).__notices);
+
 /** 卓の真ん中の各辺の点（字）と、今の卓の状態の点・名前（同じ時点）、「点は通算」の字の数 */
 const center = (s: Screen) =>
   s.page.evaluate(() => {
@@ -352,7 +369,8 @@ const center = (s: Screen) =>
 
 test("fever in a room (all uma 0): the center of the table shows the room's finished games of the form plus the points now, marked 通算; the end window keeps the game's own points (GAME_UI §10.2.22)", async ({ browser }) => {
   test.setTimeout(hang(240_000));
-  const a = await host(browser, "主", { rules: "fever-sanma" });
+  // 種を決める：2 局目の始めに RuleBot が九種九牌を宣言すると、真ん中の点を見る前に over() になりうる。2 局目も同じ種
+  const a = await host(browser, "主", { rules: "fever-sanma", at: await serve({ MJ_GS_TEST_SEED: calmSeed("single", "fever-sanma") }) });
   const b = await guest(browser, a.url, "友");
   await begin(a, b);
   await Promise.all([started(a), started(b)]);
@@ -414,7 +432,8 @@ test("a hanchan on two screens: a window after every win and draw, pressed by th
 
 test("3 people: one leaves in the middle; the others are told and play to the end", async ({ browser }) => {
   // 持ち時間は 1 手 600 秒 ＋ 予備 3600 秒：やめた人の番を待つなら、このテストの上限の中では終わらない
-  const a = await host(browser, "A", { people: "3", time: "600,3600" });
+  // 種を決める：3 人とも人の席。親だけが始めに聞かれ、どの席も 5 回は聞かれる種（親の判断で止まっている間にやめる、の形がいつも作れる）
+  const a = await host(browser, "A", { people: "3", time: "600,3600", at: await serve({ MJ_GS_TEST_SEED: calmSeed("single", "tenhou-sanma", [[0, 1, 2]]) }) });
   const b = await guest(browser, a.url, "B");
   const c = await guest(browser, a.url, "C");
   await begin(a, b, c);
@@ -444,10 +463,10 @@ test("3 people: one leaves in the middle; the others are told and play to the en
  * 東 1 局がすぐには終わらない半荘の種。乱数の配牌だと、RuleBot が始めのツモで九種九牌を宣言して、人が 1 度も聞かれずに局が終わることがある
  * （CI 49794358177）。RuleBot がどの席でも、始めに聞かれる人は 1 人で、ツモ切り・見送りで打つ東 1 局の中で、人はどちらも 5 回は聞かれる
  */
-function calmSeed(length: "single" | "hanchan" = "hanchan"): string {
+function calmSeed(length: "single" | "hanchan" = "hanchan", rules: "tenhou-sanma" | "fever-sanma" = "tenhou-sanma", sets: number[][] = [[1, 2], [0, 2], [0, 1]]): string {
   initSync({ module: readFileSync(createRequire(import.meta.url).resolve("@mj/engine/wasm-file")) });
   const calm = (seed: string, people: number[]) => {
-    const s = new TableSession(JSON.stringify({ rules: "tenhou-sanma", seed, salt: "0".repeat(32), game_id: "find", players: ["a", "b", "c"], engine_git: "test", length, time: null }), new Uint8Array(people));
+    const s = new TableSession(JSON.stringify({ rules, seed, salt: "0".repeat(32), game_id: "find", players: ["a", "b", "c"], engine_git: "test", length, time: null }), new Uint8Array(people));
     const asked = new Map(people.map((x) => [x, 0]));
     let first = 0;
     while (!s.is_over() && ((JSON.parse(s.position()) as [number, number] | null)?.[0] ?? 0) === 0) {
@@ -460,7 +479,7 @@ function calmSeed(length: "single" | "hanchan" = "hanchan"): string {
     s.free();
     return first === 1 && [...asked.values()].every((n) => n >= 5);
   };
-  for (let n = 1; n < 1000; n++) if ([[1, 2], [0, 2], [0, 1]].every((p) => calm(`0x${n.toString(16)}`, p))) return `0x${n.toString(16)}`;
+  for (let n = 1; n < 1000; n++) if (sets.every((p) => calm(`0x${n.toString(16)}`, p))) return `0x${n.toString(16)}`;
   throw new Error("no such game");
 }
 
@@ -582,9 +601,10 @@ test("a lost line comes back by itself with the same lines; after a reload the t
 
 test("a line that dies without a word (a phone that slept, Wi-Fi off): the screen notices by itself, and comes back to the seat", async ({ browser }) => {
   test.setTimeout(hang(120_000));
-  // 半荘で：1 局戦だと、始まってすぐの九種九牌（RuleBot）で、戻る前に終わることがある
-  const a = await host(browser, "A", { length: "hanchan" });
-  const b = await openPage(browser, `/game.html?port=${port}&anim=0`);
+  // 半荘で：1 局戦だと、始まってすぐの九種九牌（RuleBot）で、戻る前に終わることがある。そのうえ種も決める（東 1 局で人が 5 回は聞かれる）
+  const at = await serve({ MJ_GS_TEST_SEED: calmSeed() });
+  const a = await host(browser, "A", { length: "hanchan", at });
+  const b = await openPage(browser, `/game.html?port=${at}&anim=0`);
   // 初めの線だけを、途中から何も通さないようにする（どちらの側にも、切れた知らせは行かない）。asks・answers は画面の確かめ（hello）とその返事
   let dead = false;
   let n = 0;
@@ -647,18 +667,27 @@ test("a line that dies without a word (a phone that slept, Wi-Fi off): the scree
 test("three timeouts in a row: the person sees that RuleBot plays and takes the seat back; the others are told in words", async ({ browser }) => {
   test.setTimeout(hang(120_000));
   // 持ち時間はホストの設定（ここでは URL）から
-  const a = await host(browser, "A", { length: "hanchan", at: await serve({ MJ_GS_TEST_SEED: calmSeed() }), time: "0.3,0" });
+  // A の画面の知らせ（#error）は 8 秒で消えるので、出た字を全部ページの中に書き留める（重い時に、消えた後で見て落ちない）
+  const a = await host(browser, "A", { length: "hanchan", at: await serve({ MJ_GS_TEST_SEED: calmSeed() }), time: "0.3,0", before: keepNotices });
   await expect(a.page.locator("#lobbyForm")).toContainText("1 手 0.3 秒");
   const b = await guest(browser, a.url, "B");
   await begin(a, b);
   await Promise.all([a, b].map(started));
+  const bSeat = mine(b).seat;
+  /** A に届いた、対局中の部屋の様子のうち、B の席の最後のもの */
+  const bNow = () => playingSeats(a).at(-1)?.find((x) => x.seat === bSeat)?.standin;
   const go = playOn(a).catch(() => 0);
+  // 届いた状態で待つ：サーバーが B の席を RuleBot にした（部屋の様子）と、B の画面の印
+  await expect.poll(bNow, { timeout: hang(30_000) }).toBe(true);
   await expect(b.page.locator("#standin")).toBeVisible({ timeout: hang(30_000) });
-  await expect(a.page.locator("#error")).toContainText("B さんの代わりに RuleBot が打ちます", { timeout: hang(30_000) });
   await b.page.screenshot({ path: test.info().outputPath("standin.png") });
   await b.page.locator("#standinBack").click();
   await expect(b.page.locator("#standin")).toBeHidden();
-  await expect(a.page.locator("#error")).toContainText("B さんが戻りました");
+  await expect.poll(bNow, { timeout: hang(30_000) }).toBe(false);
+  // 知らせの文は、書き留めた記録で見る（この順に出た）
+  await expect.poll(() => noticesOf(a), { timeout: hang(10_000) }).toEqual(expect.arrayContaining(["B さんの代わりに RuleBot が打ちます", "B さんが戻りました"]));
+  const told = await noticesOf(a);
+  expect(told.indexOf("B さんの代わりに RuleBot が打ちます")).toBeLessThan(told.lastIndexOf("B さんが戻りました"));
   expect([...a.errors, ...b.errors]).toEqual([]);
   await Promise.all([a, b].map((s) => s.ctx.close()));
   await go;
