@@ -651,6 +651,10 @@ function selfEl(view: TableView, opts: RenderOptions, tiles: TileRenderer, turn:
   // 行の幅は画面の大きさだけで決め（牌の数で変えない：手牌は行の左端、副露・北は右端にそろえるので、牌の数が変わっても動かない）、
   // 卓の中央にそろえる（2026-12-10）
   if (m.layout === "landscape" && mode !== "center") row.style.width = `${Math.round(selfRowWidth(m))}px`;
+  // 縦画面（副露・北は上の段 .self-top）：行の幅を、手牌の一番広い形（14 枚とツモ牌の前の隙間 0.4 枚）に決めて、手牌を左端にそろえる。
+  // 前は幅を決めずに中央にそろえていたので、ツモ牌のある・ないで行の幅が 35px（ツモ牌 25px ＋ 隙間 10px）変わり、手牌が 17.5px 動いた。
+  // 鳴いて手牌が 3 枚減った時も、1.5 枚分動いた（2026-12-30 オーナー：段 1 の区切りを待たずに直す。REPLAY_UI §7.5）
+  if (m.layout === "portrait") row.style.width = `${Math.round(Math.min(m.width, 14.4 * m.hw))}px`;
   row.style.setProperty("--tw", `${m.hw}px`);
   row.style.setProperty("--th", `${m.hh}px`);
   for (const [k, v] of Object.entries(activeTiles?.vars?.(m.hw, activeScale) ?? {})) row.style.setProperty(k, v);

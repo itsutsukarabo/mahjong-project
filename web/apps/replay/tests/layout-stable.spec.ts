@@ -7,7 +7,12 @@
 //   （手出しで抜けた所を詰めるのは GAME_UI §2.1 のとおりで、抜けた所より後ろは動いてよい。ポン・槓で手から抜けたときも同じ）
 // - 副露：今ある副露は動かない（加槓で牌を足したその副露は除く）
 // - 抜いた北の置き場：動かない（三麻は北を抜く前から置き場を取っておく）
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { type Page, expect, test } from "@playwright/test";
+
+const here = dirname(fileURLToPath(import.meta.url));
 
 interface Snap {
   kyoku: number;
@@ -150,6 +155,62 @@ for (const [w, h, fit] of [[0, 0, "pon"], [1920, 1080, "pon"], [1920, 1080, "kan
     expect(maxGap).toBeGreaterThan(0);
     expect(maxGap).toBeLessThanOrEqual(8);
     info.annotations.push({ type: "max meld gap", description: `${maxGap}px` });
+  });
+}
+
+// 縦画面（スマホ、2026-12-30 オーナー：17.5px の直し）：下の席の手牌の行は幅を決めて左端にそろえる（副露・北は上の段 .self-top の右端）。
+// 前は行が中央にそろい、ツモ牌のある・ないで手牌が 17.5px、鳴いて 3 枚減ると 1.5 枚分動いた。三麻の半荘（ポン・北抜き・暗槓・加槓）と
+// 四麻の北抜きの牌譜（stream の tests/logs/yonma-kita）を、スマホの大きさ（phone の 390×844）と狭いスマホ（360×740）で 1 手ずつ進める
+for (const [log, w, h] of [["fixtures/rl-s3-hanchan.mjlog.jsonl", 0, 0], ["fixtures/rl-s3-hanchan.mjlog.jsonl", 360, 740], ["yonma", 0, 0]] as const) {
+  test(`portrait: the bottom hand, the melds and the north slot do not move as tiles are drawn, discarded and called (${log === "yonma" ? "four players with the north pulled" : "sanma hanchan"}, ${w ? `${w}×${h}` : "the project's size"})`, async ({ page }, info) => {
+    test.skip(info.project.name !== "phone", "縦画面（スマホ）で確かめる");
+    test.setTimeout(600_000);
+    if (w) await page.setViewportSize({ width: w, height: h });
+    if (log === "yonma") {
+      const text = readFileSync(join(here, "..", "..", "stream", "tests", "logs", "yonma-kita", "tenhou-yonma-kita-9.mjlog.jsonl"), "utf8");
+      await page.route("**/fixtures/dump.mjlog.jsonl", (r) => r.fulfill({ body: text, contentType: "text/plain" }));
+    }
+    await page.goto(`/?log=${log === "yonma" ? "fixtures/dump.mjlog.jsonl" : log}&anim=0&seat=0`);
+    await page.evaluate(() => window.__replay.ready);
+    await expect(page.locator("body")).toHaveAttribute("data-layout", "portrait");
+    const kyokus = await page.locator("#kyoku option").count();
+    expect(kyokus).toBeGreaterThan(1);
+    const problems: string[] = [];
+    const seen = new Set<string>();
+    const rows = new Set<string>();
+    for (let k = 0; k < kyokus; k++) {
+      await page.evaluate((x) => window.__replay.goto(x, 0), k);
+      let before = await snap(page);
+      for (;;) {
+        const movedOn = await page.evaluate(() => window.__replay.next());
+        if (!movedOn) break;
+        const after = await snap(page);
+        if (after.kyoku !== before.kyoku) break;
+        seen.add(after.type);
+        let kakanMeld: string | null = null;
+        if (after.type === "kakan" && after.actor !== null) {
+          const v = await page.evaluate(() => window.__replay.view()!.seats.map((s) => s.melds.map((m) => m.type)));
+          const i = v[after.actor]!.indexOf("kakan");
+          kakanMeld = i >= 0 ? `m:${after.actor}:${i}` : null;
+        }
+        // 下の席（席 0）だけを比べる：縦画面の他家の段は牌を見せない形（手牌の data-key がない席は比べない）
+        problems.push(...moved(before, after, kakanMeld, null).filter((x) => / [hm]:0:|kita of seat 0 /.test(x)));
+        rows.add(await page.evaluate(() => { const r = document.querySelector("#table .self-row")!.getBoundingClientRect(); return `${Math.round(r.left)}:${Math.round(r.width)}`; }));
+        before = after;
+      }
+    }
+    for (const t of ["tsumo", "dahai", "kita", "pon", "ankan", "kakan"]) expect([...seen], t).toContain(t);
+    expect(problems.slice(0, 20)).toEqual([]);
+    // 手牌の行は、どの手でも同じ場所・同じ幅（14 枚とツモ牌の前の隙間 0.4 枚）で、卓の中央
+    expect([...rows]).toHaveLength(1);
+    const c = await page.evaluate(() => {
+      const r = document.querySelector("#table .self-row")!.getBoundingClientRect();
+      const t = document.querySelector("#table")!.getBoundingClientRect();
+      const tw = document.querySelector("#table .self-row .slot")!.getBoundingClientRect().width;
+      return { gapL: r.left - t.left, gapR: t.right - r.right, width: r.width, tw };
+    });
+    expect(Math.abs(c.gapL - c.gapR)).toBeLessThanOrEqual(2);
+    expect(Math.abs(c.width - 14.4 * c.tw)).toBeLessThanOrEqual(1);
   });
 }
 

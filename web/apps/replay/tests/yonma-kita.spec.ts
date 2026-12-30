@@ -3,9 +3,8 @@
 // wall.rinshan_max = 8 を足したルールで、RuleBot の自己対戦。crates/mj-log/tests/f20_yonma_kita_logs.rs）。測りと決まりは stream/tests/kita-walk.ts
 // ・北を抜く前から、4 席とも北の置き場がある（天鳳四麻〔北抜きなし〕の牌譜では置き場がない）
 // ・北を抜いても、手牌の抜けた所より前の牌・今ある副露・ほかの席の牌が動かない（2026-12-10 オーナー）。
-//   スマホの縦画面の下の席だけは、自分のツモ牌がある時とない時で手牌が 17.5px 動く（手牌の行がツモ牌の置き場を取らずに中央にそろえる。北抜きでも
-//   ツモの後からツモ牌がなくなるので動く。天鳳三麻の今の牌譜でも同じ。REPLAY_UI §7.5。直すのは段 1 の区切りの後）。縦画面は帯の作りが違うので、
-//   layout-stable.spec.ts も PC でだけ比べている。スマホでは、北を抜いた席 0 の手牌の他は動かないことを確かめる
+//   スマホの縦画面も同じ（下の席の手牌の行は 2026-12-30 から幅を決めて左端にそろえる。前は 17.5px 動いた：REPLAY_UI §7.5。
+//   縦画面の 1 手ずつの確かめは layout-stable.spec.ts の portrait の形にもある）
 // ・牌の大きさが天鳳四麻と同じ、牌が画面からはみ出さない
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -35,11 +34,8 @@ test("yonma with the north pulled: the slot is kept from the start, pulling move
   const r = checkWalk(seen, plain);
   expect(r.pulls).toBe(31);
   expect(r.noSlot).toEqual([]);
-  if (info.project.name === "pc") expect(r.moved).toEqual([]);
-  else {
-    // 縦画面：動くのは、北を抜いた席 0 の手牌だけ（上の注）
-    expect(r.moved.filter((x) => !/ seat 0 pulled: h:0:\d+ /.test(x))).toEqual([]);
-  }
+  // PC もスマホの縦画面も、何も動かない（縦画面の下の席の手牌の行は 2026-12-30 から幅を決めて左端にそろえる。前は 17.5px 動いた：REPLAY_UI §7.5）
+  expect(r.moved).toEqual([]);
   expect(r.over).toEqual([]);
   for (const [seat, w] of Object.entries(r.widths)) expect(w, `seat ${seat}`).toEqual([plain.width[Number(seat)]]);
   expect(errors).toEqual([]);
