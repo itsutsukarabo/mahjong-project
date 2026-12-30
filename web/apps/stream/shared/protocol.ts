@@ -93,13 +93,17 @@ export interface SampleEntry {
   wallSeed?: string;
 }
 
-/** events.jsonl の1行（学習の開始・再開・停止・記念のモデルの保存）。種類・更新の番号・時刻だけ（チェックポイントのパスは送らない） */
+/** events.jsonl の1行（学習の開始・再開・停止・記念のモデルの保存）と、watchdog.jsonl の watchdog_end の行。種類・更新の番号・時刻・止めた理由・見張りの終わりの status だけ（チェックポイントのパスは送らない） */
 export interface TrainingEvent {
   event: string;
   update: number | null;
   time: number | null;
   /** 後戻り（rollback）の戻した先の更新 */
   to_update?: number;
+  /** stop の行の止めた理由（length_end・pillar2_plateau・gate・stop_rule・manual・error。python/mjrl/src/mjrl/train.py の train） */
+  reason?: string;
+  /** watchdog_end の行（watchdog.jsonl から）の status（done・interrupted・low_memory・deadline_after_crash・gave_up・eval_gave_up） */
+  status?: string;
 }
 
 /** curriculum.jsonl の最後の行と、その段で初めて目安に達した行（出来事の表示に使う） */

@@ -1,0 +1,53 @@
+// 学習の run が止まった時の帯の言葉（src/run-end.ts、STREAM_UI §3.4、オーナー 2026-12-31）
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import type { TrainingEvent } from "../shared/protocol";
+import { END_REASONS, HALT_REASONS, runEnd, runEndText, WATCHDOG_STATUSES } from "../src/run-end";
+
+const ev = (event: string, time: number, more: Partial<TrainingEvent> = {}): TrainingEvent => ({ event, update: 550, time, ...more });
+const start = ev("start", 1, { update: 0 });
+
+describe("runEnd", () => {
+  it("says the run ended for the end conditions and the update limits, when the watchdog ended with done or has not ended yet", () => {
+    for (const reason of END_REASONS) {
+      expect(runEnd([start, ev("stop", 10, { reason })])).toEqual({ kind: "ended", update: 550 });
+      expect(runEnd([start, ev("stop", 10, { reason }), ev("watchdog_end", 11, { update: null, status: "done" })])).toEqual({ kind: "ended", update: 550 });
+    }
+    expect(runEndText(runEnd([start, ev("stop", 10, { reason: "length_end" })]))).toBe("学習は終わりました（更新 550）");
+  });
+  it("says it is stopped for a manual stop, a stop rule or an error, and when the watchdog ended with another known status", () => {
+    for (const reason of HALT_REASONS) expect(runEnd([start, ev("stop", 10, { reason }), ev("watchdog_end", 11, { update: null, status: "done" })])).toEqual({ kind: "halted", update: 550 });
+    for (const status of WATCHDOG_STATUSES.filter((s) => s !== "done"))
+      expect(runEnd([start, ev("stop", 10, { reason: "length_end" }), ev("watchdog_end", 11, { update: null, status })])).toEqual({ kind: "halted", update: 550 });
+    expect(runEndText(runEnd([start, ev("stop", 10, { reason: "manual" })]))).toBe("止めています（更新 550）");
+  });
+  it("decides nothing after a start or resume, for unknown reasons or statuses, for a stop row without a reason, and with no stop", () => {
+    expect(runEnd([start, ev("stop", 10, { reason: "manual" }), ev("resume", 12)])).toBeNull();
+    expect(runEnd([start, ev("stop", 10, { reason: "length_end" }), ev("start", 12, { update: 0 })])).toBeNull();
+    expect(runEnd([start, ev("stop", 10, { reason: "some_new_reason" })])).toBeNull();
+    expect(runEnd([start, ev("stop", 10, { reason: "length_end" }), ev("watchdog_end", 11, { update: null, status: "new_status" })])).toBeNull();
+    expect(runEnd([start, ev("stop", 10, { reason: "length_end" }), ev("watchdog_end", 11, { update: null })])).toBeNull();
+    expect(runEnd([start, ev("stop", 10)])).toBeNull();
+    expect(runEnd([start])).toBeNull();
+    expect(runEndText(null)).toBeNull();
+  });
+  it("compares by time across the two files: a watchdog_end from before the last stop does not count, and a resume from before it does not either", () => {
+    // 前の回の見張りの終わり（gave_up）の後に再開して、更新の上限で終わった
+    expect(runEnd([start, ev("watchdog_end", 5, { update: null, status: "gave_up" }), ev("stop", 10, { reason: "length_end" })])).toEqual({ kind: "ended", update: 550 });
+    // 並びが時刻の順でなくても（watchdog の行は後ろに並ぶ）時刻で比べる
+    expect(runEnd([start, ev("stop", 10, { reason: "manual" }), ev("resume", 12), ev("watchdog_end", 5, { update: null, status: "done" })])).toBeNull();
+  });
+  it("keeps the value lists the same as the learning code (train.py, watchdog.py)", () => {
+    expect([...END_REASONS, ...HALT_REASONS].sort()).toEqual(["error", "gate", "length_end", "manual", "pillar2_plateau", "stop_rule"]);
+    expect([...WATCHDOG_STATUSES].sort()).toEqual(["deadline_after_crash", "done", "eval_gave_up", "gave_up", "interrupted", "low_memory"]);
+    // 学習のコードに書いてある値（読むだけ）：train の why の reason と stop_reason_of の返す値、watchdog の status
+    const src = new URL("../../../../python/mjrl/src/mjrl/", import.meta.url);
+    const train = readFileSync(new URL("train.py", src), "utf8");
+    const fn = train.slice(train.indexOf("def stop_reason_of"), train.indexOf("\n\n\n", train.indexOf("def stop_reason_of")));
+    const reasons = new Set([...train.matchAll(/why(?:: dict)? = \{"reason": "(\w+)"/g)].map((m) => m[1]!).concat([...fn.matchAll(/return "(\w+)"/g)].map((m) => m[1]!)));
+    expect([...reasons].sort()).toEqual([...END_REASONS, ...HALT_REASONS].sort());
+    const wd = readFileSync(new URL("watchdog.py", src), "utf8");
+    const statuses = new Set([...wd.matchAll(/status = "(\w+)"/g)].map((m) => m[1]!));
+    expect([...statuses].sort()).toEqual([...WATCHDOG_STATUSES].sort());
+  });
+});

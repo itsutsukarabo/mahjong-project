@@ -1,11 +1,13 @@
-// 学習の run が終わった時の配信の見え方（2026-12-30 オーナー：フィーバーの ② の run〔runs/fever2b〕が 12/31 の午前に終わる見込み）。
+// 学習の run が終わった時・止めている時の配信の見え方（2026-12-30・31 オーナー：フィーバーの ② の run〔runs/fever2b〕が 12/31 の午前に終わる見込み）。
 // run の終わりに学習が書くもの（前の run の記録を読んだ形。runs/fever2/events.jsonl の最後の行など）：
-// - events.jsonl に {"event": "stop", "update": …, "checkpoint": …, "reason": "manual", "by": "STOP", "stop_text": …}
-// - watchdog.jsonl に train_finished・stop_eval・watchdog_end（配信のサーバーは watchdog.jsonl を読まない）
+// - events.jsonl に {"event": "stop", "update": …, "checkpoint": …, "reason": …, "by": …, "stop_text": …}
+//   （reason は length_end・pillar2_plateau・gate・stop_rule・manual・error。python/mjrl/src/mjrl/train.py）
+// - watchdog.jsonl に train_finished・stop_eval・watchdog_end（status は done・interrupted など。python/mjrl/src/mjrl/watchdog.py）
 // - stats.jsonl は止めた更新で終わる（後の行が来ない）
-// 今の画面（このテストが確かめる形）：学習の出来事に「学習を止めた（更新 N）」、最後の統計から idle 秒（既定 600）たつと「⏸ 学習は休止中」の帯。
-// 終わったことを言う表示（「学習は終わりました」など）は今はない（STREAM_UI §3.4 の休止中の帯）
-// 見本：hora-net と同じ fever2b の 6 行の stats（更新 545〜550）と、前の run の形の events の行
+// 画面：学習の出来事に「学習を止めた（更新 N）」。最後の統計から idle 秒（既定 600）たつと帯が出て、その言葉は src/run-end.ts で決める
+// （STREAM_UI §3.4）：終わりの条件で止まった → 「学習は終わりました（更新 N）」、手で止めた → 「⏸ 止めています（更新 N）」、
+// 止めた後に再開した・知らない理由 → 今までの「⏸ 学習は休止中」
+// 見本：hora-net と同じ fever2b の 6 行の stats（更新 545〜550）と、前の run の形の events の行。見本ごとに配信のサーバーを 1 つ起動する
 import { type ChildProcess, execSync, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -23,46 +25,104 @@ const STATS = readFileSync(join(here, "logs", "hora-net", "stats-f2.jsonl"), "ut
 const LAST = JSON.parse(STATS.trim().split(NL).at(-1)!) as { update: number; time: number };
 const STOP_AT = LAST.time + 60;
 
-let dist = "";
-let run = "";
-let server: ChildProcess | null = null;
-let base = "";
+const S545 = JSON.parse(STATS.trim().split(NL)[0]!) as { update: number; time: number };
 
-test.beforeAll(async ({}, info) => {
-  dist = join(app, `dist-test-runend-${info.workerIndex}`);
-  execSync(`pnpm exec vite build --outDir ${dist} --emptyOutDir`, { cwd: app, stdio: "ignore" });
-  run = mkdtempSync(join(tmpdir(), "mj-stream-runend-"));
-  writeFileSync(join(run, "config.json"), JSON.stringify({ name: "runend", reward: { stage: "f2", score_scale: 20 } }));
-  writeFileSync(join(run, "stats.jsonl"), STATS);
-  // 前の run（fever2）の events の形：start → … → stop（手で止めた形）
-  const events = [
-    { event: "start", update: 0, time: LAST.time - 50_000 },
-    { event: "resume", update: 100, time: LAST.time - 40_000 },
-    { event: "stop", update: LAST.update, checkpoint: `runs\\runend\\ckpt\\u0000${LAST.update}.pt`, time: STOP_AT, reason: "manual", by: "STOP", stop_text: "manual: 見本" },
-  ];
-  writeFileSync(join(run, "events.jsonl"), events.map((e) => JSON.stringify(e)).join(NL) + NL);
-  writeFileSync(join(run, "watchdog.jsonl"), JSON.stringify({ time: STOP_AT + 20, event: "watchdog_end", status: "done", train_restarts: 0, eval_restarts: 0 }) + NL);
-  const p = join(run, "samples", "u0000550", "mjpy-1-1.fresh.sample");
-  mkdirSync(dirname(p), { recursive: true });
-  writeFileSync(`${p}.mjlog.jsonl`, readFileSync(fileURLToPath(KITA_LOG), "utf8"));
-  const port = testPort(7820, info.workerIndex);
-  server = spawn(process.execPath, [join(app, "server", "main.ts"), "--gen", "none", "--run", run, "--port", String(port), "--poll", "150", "--dist", dist], { stdio: ["ignore", "pipe", "pipe"] });
-  await new Promise<void>((resolve, reject) => {
+type Sample = { name: string; port: number; events: object[]; watchdog: object[]; bar: string; kind: string | null };
+const SAMPLES: Sample[] = [
+  {
+    // 更新の上限で終わった（max_updates）。見張りは done で終わる
+    name: "ended",
+    port: 7820,
+    events: [
+      { event: "start", update: 0, time: LAST.time - 50_000 },
+      { event: "stop", update: LAST.update, checkpoint: `runs\\runend\\ckpt\\u0000${LAST.update}.pt`, time: STOP_AT, reason: "length_end", by: "max_updates" },
+    ],
+    watchdog: [{ time: STOP_AT + 20, event: "watchdog_end", status: "done", train_restarts: 0, eval_restarts: 0 }],
+    bar: `学習は終わりました（更新 ${LAST.update}）`,
+    kind: "ended",
+  },
+  {
+    // 手で STOP を置いて止めた（前の run の fever2 の終わりと同じ形。見張りは学習が終わったので done）
+    name: "manual",
+    port: 7840,
+    events: [
+      { event: "start", update: 0, time: LAST.time - 50_000 },
+      { event: "resume", update: 100, time: LAST.time - 40_000 },
+      { event: "stop", update: LAST.update, checkpoint: `runs\\runend\\ckpt\\u0000${LAST.update}.pt`, time: STOP_AT, reason: "manual", by: "STOP", stop_text: "manual: 見本" },
+    ],
+    watchdog: [{ time: STOP_AT + 20, event: "watchdog_end", status: "done", train_restarts: 0, eval_restarts: 0 }],
+    bar: `⏸ 止めています（更新 ${LAST.update}）`,
+    kind: "halted",
+  },
+  {
+    // 手で止めた後に再開した（② の u401 の形）：止めていないので、今までの休止中
+    name: "resumed",
+    port: 7860,
+    events: [
+      { event: "start", update: 0, time: LAST.time - 50_000 },
+      { event: "stop", update: S545.update, time: S545.time + 1, reason: "manual", by: "STOP", stop_text: "manual: 見本" },
+      { event: "resume", update: S545.update, time: S545.time + 2 },
+    ],
+    watchdog: [],
+    bar: "⏸ 学習は休止中",
+    kind: null,
+  },
+  {
+    // 知らない理由（学習が後で足した値など）：決めないので、今までの休止中
+    name: "unknown",
+    port: 7880,
+    events: [
+      { event: "start", update: 0, time: LAST.time - 50_000 },
+      { event: "stop", update: LAST.update, time: STOP_AT, reason: "some_new_reason", by: "STOP" },
+    ],
+    watchdog: [{ time: STOP_AT + 20, event: "watchdog_end", status: "done", train_restarts: 0, eval_restarts: 0 }],
+    bar: "⏸ 学習は休止中",
+    kind: null,
+  },
+];
+
+let dist = "";
+const runs: string[] = [];
+const servers: ChildProcess[] = [];
+const bases = new Map<string, string>();
+
+const startServer = (run: string, port: number) => {
+  const server = spawn(process.execPath, [join(app, "server", "main.ts"), "--gen", "none", "--run", run, "--port", String(port), "--poll", "150", "--dist", dist], { stdio: ["ignore", "pipe", "pipe"] });
+  servers.push(server);
+  return new Promise<void>((resolve, reject) => {
     const t = setTimeout(() => reject(new Error("server did not start")), 20_000);
-    server!.stdout!.on("data", (b: Buffer) => {
+    server.stdout!.on("data", (b: Buffer) => {
       if (String(b).includes("stream: http")) {
         clearTimeout(t);
         resolve();
       }
     });
-    server!.on("exit", (c) => reject(new Error(`server exited ${c}`)));
+    server.on("exit", (c) => reject(new Error(`server exited ${c}`)));
   });
-  base = `http://127.0.0.1:${port}`;
+};
+
+test.beforeAll(async ({}, info) => {
+  dist = join(app, `dist-test-runend-${info.workerIndex}`);
+  execSync(`pnpm exec vite build --outDir ${dist} --emptyOutDir`, { cwd: app, stdio: "ignore" });
+  for (const sm of SAMPLES) {
+    const run = mkdtempSync(join(tmpdir(), `mj-stream-runend-${sm.name}-`));
+    runs.push(run);
+    writeFileSync(join(run, "config.json"), JSON.stringify({ name: `runend-${sm.name}`, reward: { stage: "f2", score_scale: 20 } }));
+    writeFileSync(join(run, "stats.jsonl"), STATS);
+    writeFileSync(join(run, "events.jsonl"), sm.events.map((e) => JSON.stringify(e)).join(NL) + NL);
+    if (sm.watchdog.length > 0) writeFileSync(join(run, "watchdog.jsonl"), sm.watchdog.map((e) => JSON.stringify(e)).join(NL) + NL);
+    const p = join(run, "samples", "u0000550", "mjpy-1-1.fresh.sample");
+    mkdirSync(dirname(p), { recursive: true });
+    writeFileSync(`${p}.mjlog.jsonl`, readFileSync(fileURLToPath(KITA_LOG), "utf8"));
+    const port = testPort(sm.port, info.workerIndex);
+    await startServer(run, port);
+    bases.set(sm.name, `http://127.0.0.1:${port}`);
+  }
 });
 
 test.afterAll(() => {
-  server?.kill();
-  if (run) rmSync(run, { recursive: true, force: true });
+  for (const s of servers) s.kill();
+  for (const r of runs) rmSync(r, { recursive: true, force: true });
   if (dist) rmSync(dist, { recursive: true, force: true });
 });
 
@@ -70,26 +130,36 @@ test.beforeEach(({}, info) => {
   test.skip(info.project.name !== "stream", "大きさはこのテストの中で決める");
 });
 
-const open = async (page: Page, now: number, layout = "") => {
+/** 欄に収まり、素材の出どころが欄の中にある（fixed-layout.spec.ts の panelFits と同じ見方） */
+const fits = (page: Page) =>
+  page.evaluate(() => {
+    const panel = document.getElementById("panel")!;
+    const a = panel.getBoundingClientRect();
+    const c = document.getElementById("credits")!.getBoundingClientRect();
+    return { over: panel.scrollHeight - panel.clientHeight, credits: c.height > 0 && c.top >= a.top && c.bottom <= a.bottom + 0.5 };
+  });
+
+const open = async (page: Page, sample: string, now: number, layout = "") => {
   await page.clock.setFixedTime(new Date(now * 1000));
   await page.setViewportSize({ width: 1920, height: 1080 });
-  await page.goto(`${base}/?bgm=0&se=0&speed=2000&hold=100000&anim=0&page=charts${layout}`);
+  await page.goto(`${bases.get(sample)}/?bgm=0&se=0&speed=2000&hold=100000&anim=0&page=charts${layout}`);
   await expect(page.locator("body")).toHaveAttribute("data-stats", "6", { timeout: 30_000 });
 };
 
-for (const layout of ["", "&layout=fixed&seat=0"]) {
-  test(`after the run stops: the events say 学習を止めた with the update, and the paused bar comes after idle seconds (${layout ? "fixed layout" : "today's layout"})`, async ({ page }) => {
-    // 止めた直後（最後の統計から 2 分）：出来事に止めた行、休止中の帯はまだ出ない
-    await open(page, STOP_AT + 60, layout);
-    await expect(page.locator("#ticker")).toContainText(`学習を止めた（更新 ${LAST.update}）`);
-    await expect(page.locator("#idle")).toBeHidden();
-    // 最後の統計から 600 秒より後：休止中の帯（終わったことを言う表示は今はない）
-    await open(page, STOP_AT + 3600, layout);
-    await expect(page.locator("#idle")).toBeVisible({ timeout: 30_000 });
-    await expect(page.locator("#idle")).toContainText("学習は休止中");
-    await expect(page.locator("#idle")).not.toContainText("終わ");
-    // グラフは止めた更新までの線のまま（和了局の収支も出る）、学習の出来事は止めた行が一番新しい
-    await expect(page.locator("#chart-avg_hora_points .title b")).toHaveText(/\d/);
-    await expect(page.locator("#ticker")).toContainText("学習を止めた");
-  });
-}
+for (const layout of ["", "&layout=fixed&seat=0"])
+  for (const sm of SAMPLES)
+    test(`after the run stops (${sm.name}): the bar after idle seconds says ${sm.bar} (${layout ? "fixed layout" : "today's layout"})`, async ({ page }) => {
+      // 止めた直後（最後の統計から 2 分）：帯はまだ出ない
+      await open(page, sm.name, STOP_AT + 60, layout);
+      if (sm.name !== "resumed") await expect(page.locator("#ticker")).toContainText(`学習を止めた（更新 ${LAST.update}）`);
+      await expect(page.locator("#idle")).toBeHidden();
+      // 最後の統計から 600 秒より後：帯の言葉は見本ごと
+      await open(page, sm.name, STOP_AT + 3600, layout);
+      await expect(page.locator("#idle")).toBeVisible({ timeout: 30_000 });
+      await expect(page.locator("#idleText")).toHaveText(sm.bar);
+      if (sm.kind) await expect(page.locator("body")).toHaveAttribute("data-run-end", sm.kind);
+      else await expect(page.locator("body")).not.toHaveAttribute("data-run-end", /./);
+      // グラフは止めた更新までの線のまま（和了局の収支も出る）。固定レイアウトでは帯が出ても欄に収まる
+      await expect(page.locator("#chart-avg_hora_points .title b")).toHaveText(/\d/);
+      if (layout) expect(await fits(page)).toEqual({ over: 0, credits: true });
+    });

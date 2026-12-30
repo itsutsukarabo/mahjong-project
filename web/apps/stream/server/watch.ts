@@ -480,6 +480,8 @@ export class RunWatcher {
   private rating: JsonlTail;
   private curriculum: JsonlTail;
   private events: JsonlTail;
+  /** watchdog.jsonl（学習の見張りの記録）。読むのは watchdog_end の行だけ（学習が終わったか・止めているかの帯。STREAM_UI §3.4） */
+  private watchdog: JsonlTail;
   private behavior: JsonlTail;
   private lineage: JsonlTail;
   private behaviorRows = new Map<number, BehaviorRow>();
@@ -499,6 +501,9 @@ export class RunWatcher {
   private metaMtime = -1;
   private config: Json | null = null;
   private eventRows: TrainingEvent[] = [];
+  /** events.jsonl の行と watchdog.jsonl の watchdog_end の行（送る時は eventRows の後ろに並べる） */
+  private eventFileRows: TrainingEvent[] = [];
+  private watchdogRows: TrainingEvent[] = [];
   private statsRows = new Map<number, StatsRow>();
   private evalRows = new Map<number, EvalRow>();
   private ratingLatest: RatingSnapshot | null = null;
@@ -523,6 +528,7 @@ export class RunWatcher {
     this.rating = new JsonlTail(join(dir, "rating.jsonl"));
     this.curriculum = new JsonlTail(join(dir, "curriculum.jsonl"));
     this.events = new JsonlTail(join(dir, "events.jsonl"));
+    this.watchdog = new JsonlTail(join(dir, "watchdog.jsonl"));
     this.behavior = new JsonlTail(join(dir, "behavior.jsonl"));
     this.behaviorFever = new JsonlTail(join(dir, "behavior_fever.jsonl"));
     this.stage3 = new JsonlTail(join(dir, "stage3_watch.jsonl"));
@@ -598,14 +604,28 @@ export class RunWatcher {
       if (reset || r) out.push({ type: "curriculum", run: this.index, latest: this.curriculumLatest });
     }
     {
-      const { reset, rows } = this.events.poll();
-      if (reset) this.eventRows = [];
-      const fresh = rows.flatMap((r) => {
+      const { reset: evReset, rows } = this.events.poll();
+      if (evReset) this.eventFileRows = [];
+      const freshEv = rows.flatMap((r): TrainingEvent[] => {
         const event = str(r.event);
         const to = num(r.to_update);
-        return event ? [{ event, update: num(r.update), time: num(r.time), ...(event === "rollback" && to !== null ? { to_update: to } : {}) }] : [];
+        const reason = str(r.reason);
+        return event
+          ? [{ event, update: num(r.update), time: num(r.time), ...(event === "rollback" && to !== null ? { to_update: to } : {}), ...(event === "stop" && reason !== null ? { reason } : {}) }]
+          : [];
       });
-      this.eventRows.push(...fresh);
+      this.eventFileRows.push(...freshEv);
+      // 見張りの終わりの行（status：done・interrupted・low_memory など。python/mjrl/src/mjrl/watchdog.py）
+      const wd = this.watchdog.poll();
+      if (wd.reset) this.watchdogRows = [];
+      const freshWd = wd.rows.flatMap((r): TrainingEvent[] => {
+        const status = str(r.status);
+        return str(r.event) === "watchdog_end" ? [{ event: "watchdog_end", update: null, time: num(r.time), ...(status !== null ? { status } : {}) }] : [];
+      });
+      this.watchdogRows.push(...freshWd);
+      const reset = evReset || wd.reset;
+      this.eventRows = [...this.eventFileRows, ...this.watchdogRows];
+      const fresh = [...freshEv, ...freshWd];
       if (reset || fresh.length > 0) out.push({ type: "events", run: this.index, reset, rows: reset ? this.eventRows : fresh });
       if (this.origin === undefined && fresh.some((e) => e.event === "init_from")) {
         this.origin = resolveOrigin(this.dir);

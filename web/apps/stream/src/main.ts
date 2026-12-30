@@ -27,6 +27,7 @@ import { CARD_BOXES, type FixedStage, cardOrder, createFixedStage, drawFixed, dr
 import { type Area, type ControlState, type Controls, createControls, kyokuName } from "./controls";
 import { type PlayingInfo, chooseFallback, playingInfo } from "./fallback";
 import { COLORS, downsample, lineChart, type Series } from "./charts";
+import { runEnd, runEndText } from "./run-end";
 
 const $ = <T extends HTMLElement>(id: string): T => {
   const e = document.getElementById(id);
@@ -518,6 +519,12 @@ function drawStatus(): void {
   if (idle) document.body.dataset.idle = "1";
   else delete document.body.dataset.idle;
   $("idleFor").textContent = idle && lastAny ? `最後の更新から ${span(idleFor!)}（${clock(lastAny.time)}）` : "";
+  // 帯の言葉：今の実験が終わりの条件で止まった・手で止めている時は、そう書く（src/run-end.ts。決めない時は今までの「休止中」。オーナー 2026-12-31）
+  const end = runEnd(run.events);
+  const endText = runEndText(end);
+  $("idleText").textContent = endText ? (end!.kind === "ended" ? endText : `⏸ ${endText}`) : "⏸ 学習は休止中";
+  if (end) document.body.dataset.runEnd = end.kind;
+  else delete document.body.dataset.runEnd;
   // 柱の形の段（pillar1.jsonl がある実験）：「最新の評価」は柱 1 の最新の行（CURRICULUM_V2 §17.8、オーナー 2026-12-23）
   const p1 = [...run.pillar1.values()].sort((a, b) => a.update - b.update).at(-1);
   if (p1) {

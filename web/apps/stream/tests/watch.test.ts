@@ -195,3 +195,24 @@ describe("behavior and lineage", () => {
     expect(l.by_mode.greedy).toEqual({ rulebot: 1000 });
   });
 });
+
+describe("RunWatcher events and the watchdog end (STREAM_UI §3.4)", () => {
+  it("sends the stop reason and the watchdog_end status, and nothing else of watchdog.jsonl", () => {
+    const w = new RunWatcher(dir);
+    writeFileSync(join(dir, "events.jsonl"), `${JSON.stringify({ event: "start", update: 0, time: 1 })}\n${JSON.stringify({ event: "stop", update: 9, checkpoint: "c:/x.pt", time: 5, reason: "length_end", by: "max_updates" })}\n`);
+    writeFileSync(join(dir, "watchdog.jsonl"), `${JSON.stringify({ event: "train_finished", time: 6 })}\n${JSON.stringify({ event: "watchdog_end", status: "done", time: 7, train_restarts: 0 })}\n`);
+    const ev = w.poll().filter((m) => m.type === "events");
+    const rows = ev.flatMap((m) => (m.type === "events" ? m.rows : []));
+    expect(rows).toEqual([
+      { event: "start", update: 0, time: 1 },
+      { event: "stop", update: 9, time: 5, reason: "length_end" },
+      { event: "watchdog_end", update: null, time: 7, status: "done" },
+    ]);
+    // 後から来た行だけを送り、つなぎ直した時（snapshot）は両方のファイルの行を全部
+    appendFileSync(join(dir, "events.jsonl"), `${JSON.stringify({ event: "resume", update: 9, time: 8 })}\n`);
+    const more = w.poll().flatMap((m) => (m.type === "events" ? m.rows : []));
+    expect(more).toEqual([{ event: "resume", update: 9, time: 8 }]);
+    const snap = w.snapshot().flatMap((m) => (m.type === "events" ? m.rows : []));
+    expect(snap.map((e) => e.event)).toEqual(["start", "stop", "resume", "watchdog_end"]);
+  });
+});
