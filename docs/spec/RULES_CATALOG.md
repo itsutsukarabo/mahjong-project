@@ -56,7 +56,7 @@
 
 | キー | 名前 | 型 | 取りうる値と意味 | 既定値 | 打ち方 | 関連項目 |
 |---|---|---|---|---|---|---|
-| `tiles.manzu` | 萬子<br>四麻は `all` だけ | 列挙 | `all`：萬子を1m〜9mまですべて使う（四麻）<br>`terminals_only`：2m〜8mを抜き、1m・9mだけを使う（三麻）。ドラは1m→9m→1mと回る<br>`ones_sevens_fi_ba`：1m・7m を各 4 枚、フィ萬・バ萬を各 2 枚（萬子 12 枚、フィーバーの三麻）。フィ萬・バ萬は 3m・5m の枠に置く。ドラは 1m→7m→1m、フィ萬・バ萬はどちらが表示でも両方 | `"terminals_only"` | 効く | `table.num_players`<br>`tiles.red_fives.m` |
+| `tiles.manzu` | 萬子<br>三麻でも四麻でも `all`・`terminals_only` を選べる（四麻で `terminals_only` にすると 5m がないので、赤 5m `tiles.red_fives.m` は 0）。`ones_sevens_fi_ba` は三麻だけ（フィーバーの三麻）。四麻は `all` だけという決まり（validate の R4）は 2026-12-30 に外した（f4b47435） | 列挙 | `all`：萬子を1m〜9mまですべて使う（四麻）<br>`terminals_only`：2m〜8mを抜き、1m・9mだけを使う（三麻）。ドラは1m→9m→1mと回る<br>`ones_sevens_fi_ba`：1m・7m を各 4 枚、フィ萬・バ萬を各 2 枚（萬子 12 枚、フィーバーの三麻）。フィ萬・バ萬は 3m・5m の枠に置く。ドラは 1m→7m→1m、フィ萬・バ萬はどちらが表示でも両方 | `"terminals_only"` | 効く | `table.num_players`<br>`tiles.red_fives.m` |
 | `tiles.red_fives.m` | 赤5mの枚数<br>萬子が `terminals_only` なら0 | 整数 | 0〜4（枚） | `0` | 効く | `tiles.manzu`<br>`chips.values.aka` |
 | `tiles.red_fives.p` | 赤5pの枚数 | 整数 | 0〜4（枚） | `1` | 効く | `chips.values.aka` |
 | `tiles.red_fives.s` | 赤5sの枚数 | 整数 | 0〜4（枚） | `1` | 効く | `chips.values.aka` |
@@ -131,7 +131,7 @@
 
 | キー | 名前 | 型 | 取りうる値と意味 | 既定値 | 打ち方 | 関連項目 |
 |---|---|---|---|---|---|---|
-| `kita.mode` | 北抜き<br>四麻は `none` だけ | 列挙 | `none`：北抜きなし（北はふつうの字牌）<br>`nukidora`：北抜きあり。北を抜いて脇に置くとドラになり、嶺上牌を1枚ツモる | `"nukidora"` | 効く | `table.num_players` |
+| `kita.mode` | 北抜き<br>三麻でも四麻でも選べる。北抜きを入れる時は、嶺上ツモの上限 `wall.rinshan_max` を 4 ＋ 抜ける牌の枚数にする（四麻で北 4 枚なら 8。上げないと、北を 4 枚抜いた後に槓できない）。ルールの詳細設定は、入れた時に上限を上げ、外した時に 4 に戻す（GAME_RULES_EDIT §2 の K1）。四麻は `none` だけという決まり（validate の R15）は 2026-12-30 に外した（f4b47435） | 列挙 | `none`：北抜きなし（北はふつうの字牌）<br>`nukidora`：北抜きあり。北を抜いて脇に置くとドラになり、嶺上牌を1枚ツモる | `"nukidora"` | 効く | `table.num_players` |
 | `kita.mandatory` | 北抜きの強制 | 真偽値 | `true`：北を持っていたら抜かなければならない（手牌に残せない）<br>`false`：抜くかどうかは任意。抜かずに手牌で使える | `false` | 効く | `kita.north_as_meld` |
 | `kita.after_pon` | ポンの直後の北抜き | 真偽値 | `true`：ポンの直後（打牌の前）に北を抜ける<br>`false`：ポンの直後は抜けない | `false` | 効く |  |
 | `kita.after_riichi` | 立直後の北抜き | 列挙 | `forbidden`：立直後は北を抜けない<br>`drawn_only`：立直後は、ツモってきた北だけを抜ける（抜かずにツモ切りも選べる） | `"drawn_only"` | 効く | `kita.mandatory` |
