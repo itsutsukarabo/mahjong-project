@@ -608,7 +608,10 @@ def test_a_recheck_keeps_the_place_in_line(repos):
 
 
 def test_the_place_in_line_is_returned_when_stopped(repos):
-    """検査し直しの間（鍵の順番の場所だけを持つ間）に止められても、その札は残らない（TERM で止める。終わりの処理が札を消す）"""
+    """検査し直しの間（鍵の順番の場所だけを持つ間）に止められても、その札は残らない（TERM で止める。終わりの処理が札を消す）。
+    a の検査し直し（2 回目の検査）は門で止めておき、合図はわざと 8 秒遅らせて送る。前は検査し直しを 3 秒で終わらせていたので、合図が遅れると
+    a が push まで済ませて終わり、rc=0 で落ちた（CI 52541436466、2026-12-29。Linux ではこの間が 3〜4 秒しかない。直す前の形に 20 秒の遅れを入れると
+    手元の Windows でも毎回落ちることを確かめた、2026-12-30）"""
     import threading
 
     owner, ps = live_owner(), []
@@ -628,14 +631,17 @@ def test_the_place_in_line_is_returned_when_stopped(repos):
         th = threading.Thread(target=let_go)
         th.start()
         out_a = repos.tmp / "a_push.out"
+        repos.open("a", 1)  # 1 回目の検査はすぐ終わる。2 回目（検査し直し）は門が開かないので、止められるまで終わらない
         code = (
             f'bash tools/push.sh --name session-a >"{out_a.as_posix()}" 2>&1 & p=$!; '
-            f'until grep -q "鍵の順番の場所は残してあります" "{out_a.as_posix()}" 2>/dev/null; do sleep 0.2; done; '
+            f'until grep -q "鍵の順番の場所は残してあります" "{out_a.as_posix()}" 2>/dev/null; do sleep 0.2; done; sleep 8; '
             f'ls "{repos.queue.as_posix()}" | wc -l | sed "s/^ */held=/"; kill -TERM $p; wait $p; echo "rc=$?"'
         )
-        out = repos.shell(a, code, CHECK_SECONDS="3")
+        out = repos.shell(a, code, CHECK_GATE=(repos.tmp / "gate").as_posix())
         th.join()
         assert "held=1" in out and "rc=143" in out, (out, out_a.read_text(encoding="utf-8"))
+        # 止めたのは検査し直しの途中（a の 2 回目の検査は始まったが終わっていない）
+        assert [x for x in repos.checks() if x[1] == "a"] == [["start", "a"], ["end", "a"], ["start", "a"]], repos.checks()
         assert repos.finish(ps[0])[0] == 0
     finally:
         owner.communicate(b"\n")
