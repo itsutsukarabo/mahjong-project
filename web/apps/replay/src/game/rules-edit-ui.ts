@@ -37,6 +37,20 @@ export function valueText(view: RulesView | null, key: string, v: unknown): stri
   return String(v);
 }
 
+/** パネルの短い言葉（選ぶ項目・真偽だけ。ない値があれば null で、長い文のまま出す） */
+export function shortText(it: RuleItem): string | null {
+  const k = it.kind;
+  const v = it.value;
+  if (k.type === "bool" && typeof v === "boolean") return (v ? k.on_short : k.off_short) ?? null;
+  if (k.type === "enum") return k.values.find((x) => x.value === v)?.short ?? null;
+  if (k.type === "set" && Array.isArray(v)) {
+    if (v.length === 0) return null;
+    const w = v.map((x) => k.values.find((y) => y.value === x)?.short);
+    return w.every((x) => x !== undefined) ? w.join("・") : null;
+  }
+  return null;
+}
+
 function findItem(view: RulesView | null, key: string): RuleItem | undefined {
   for (const g of view?.groups ?? []) for (const it of g.items) if (it.key === key) return it;
   return undefined;

@@ -17,6 +17,7 @@
     "./table-loop": "./src/table-loop.ts",
     "./win-wait": "./src/win-wait.ts",
     "./rules-string": "./src/rules-string.ts",
+    "./stats-key": "./src/stats-key.ts",
     "./wasm": "./pkg/mj_wasm.js",
     "./wasm-file": "./pkg/mj_wasm_bg.wasm",
     "./build-info": "./pkg/build-info.json"

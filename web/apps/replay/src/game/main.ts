@@ -18,11 +18,12 @@ import { type BasicForm, baseOf, type CrashRecord, type CrashReply, type ErrorCa
 import { itemTitle, renderRulesView, valueText } from "./rules-edit-ui";
 import type { GameEnd, ReplayMeta, TableView } from "@mj/log-types";
 import { Flashes, type GameEndParts, ResultShow, type FlashUse, WIND_JA, captureRects, applyStates, css, ensureTileSprite, fixedAnchors, playCues, prepareTiles, readScoring, renderFixed, seatPosOf, tableKindNow, type FixedScreen, type TileStates, useTableRules } from "@mj/render-2d";
-import { type DrawnUse, type LogRules, cuesBetween } from "@mj/table-model";
+import { type DrawnUse, type LogRules, cuesBetween, endChips } from "@mj/table-model";
 import { type GameAuto, gameAuto } from "./auto";
 import { placeOverlays, type Rect, screenFit } from "@mj/table-overlay";
 import { actionRects, fitScreen, gameRows, overPickedRect, placeAtRect, screenName, topButtons, useView3d, windowSize } from "./layout";
-import { type PanelBox, panelBox, renderRulesPanel } from "./rules-panel";
+import { changedItems, type PanelBox, panelBox, panelShort, renderRulesPanel } from "./rules-panel";
+import { plainTabKey, tabKey } from "@mj/engine/stats-key";
 import { type GL3D, type Screen3D, mountGL, render3D, rows3d } from "@mj/render-3d";
 import { type Bindings, DEFAULT_KEYS, FIXED_KEYS, KEY_ACTIONS, type KeyAction, actionOf, assign, keyFromEvent, keyLabel, loadKeys, saveKeys } from "./keys";
 import { HINT, HINT_NUKI_FEVER, type HandTile, type PickMode, actionButtons, calledKey, matched, multiPick, pickable, pickedActions, routesOf, sendsAtOnce, toggle } from "./pick";
@@ -536,7 +537,8 @@ function totalsOn(): boolean {
 function withTotals(v: TableView): TableView {
   if (!totalsOn()) return v;
   if (!over) {
-    const tab = statsNow.find((t) => t.rules === baseOf(config!.rules) && t.length === config!.length);
+    // 今の対局のタブ（ルールの値の指紋の鍵：S1-h。持ち時間だけが違う対局は同じタブ）
+    const tab = statsNow.find((t) => t.key === nowTab);
     totalBase = roomNow!.seats.map((s) => (s.kind === "human" && s.member !== null ? (tab?.rows.find((r) => r.member === s.member)?.total_score ?? 0) : 0));
   }
   const base = totalBase;
@@ -586,6 +588,9 @@ function draw(animate: boolean): void {
       // 窓の演出（裏ドラ・アリス・点。共通の部品の ResultShow、時間割は @mj/table-model の式。GAME_FRIEND_FLOW §7.1）。「牌の動き」を切ると全部を最初から
       resultStage: stage,
       resultNote: online && showResult && win?.ok && win.pressed ? "ほかの人を待っています" : undefined,
+      // 祝儀（GAME_PROTOCOL §5.8 第30版、S1-h A1）：局の最後の窓は、同じ update の kyoku_end の卓の祝儀を出す（牌譜の再生と同じ endChips）。
+      // 局の途中の和了の窓（フィーバーで局が続く・同時のロンの 1 人目）は、まだ kyoku_end が届いていないので出さない
+      resultChips: showResult ? endChips(states, shown) : null,
       // 対局の終わり（最後の結果の窓が閉じた後）：③-5 の 1 つの画面（GAME_FRIEND_FLOW §4 第5版。オンラインも 1 人用も同じ形）。
       // 順位・点数・精算（牌譜の game_end のまま）に、フィーバーの局のまとめ（before）と通算成績の場所（after、オンラインだけ）を同じ窓に入れる。
       // 窓のない 1 人の対局（テストの botdelay）の天鳳三麻だけは、局の結果を「閉じる」まで出さない
@@ -759,23 +764,94 @@ function statsPlace(): HTMLElement {
   box.dataset.part = "end-stats";
   const view = Object.assign(document.createElement("div"), { className: "stats-view" });
   box.append(Object.assign(document.createElement("h3"), { textContent: "通算成績" }), view);
-  if (config) paintStats(view, statsNow, { rules: baseOf(config.rules), length: config.length ?? "single" });
+  paintStats(view, statsNow, nowTab);
   return box;
+}
+
+/**
+ * 今の対局のタブの鍵（③-5 は今の対局のタブだけを出す）。サーバーと同じ stats-key.ts の tabKey で、今の対局のルールの全部の値から作る（S1-h）。
+ * 作れなければ null（③-5 は「まだ最後まで打った対局はありません」）
+ */
+let nowTab: string | null = null;
+async function setNowTab(rules: RulesSpec): Promise<void> {
+  nowTab = null;
+  const spec = typeof rules === "string" ? { base: rules, edits: {} } : { base: rules.base, edits: rules.edits ?? {} };
+  try {
+    const { full } = await client.rulesView(spec.base, spec.edits);
+    nowTab = await tabKey(spec.base, full);
+  } catch {
+    // 詳細設定のないルール（フィーバー三麻）はサーバーと同じ鍵（stats-key.ts の plainTabKey）
+    nowTab = plainTabKey(spec.base);
+  }
+  // 鍵が分かる前に描いた真ん中の通算（withTotals）を描き直す
+  if (config && states[shown]) draw(false);
+}
+
+/** 成績のタブのルールの窓の中身（名前の短い字・違いの一覧に使う）。鍵ごとに 1 回だけ読む。読めたら描き直す */
+const tabViews = new Map<string, { view: RulesView | null; preset: RulesView | null } | "loading">();
+function tabView(t: StatsTab, redraw: () => void): { view: RulesView | null; preset: RulesView | null } | null {
+  const got = tabViews.get(t.key);
+  if (got === "loading") return null;
+  if (got) return got;
+  tabViews.set(t.key, "loading");
+  void Promise.all([client.rulesView(t.rules.base, t.rules.edits).catch(() => null), client.rulesView(t.rules.base, {}).catch(() => null)]).then(([now, preset]) => {
+    tabViews.set(t.key, { view: now?.view ?? null, preset: preset?.view ?? null });
+    redraw();
+  });
+  return null;
+}
+
+/** 基本のままのルール（長さ・持ち時間・牌譜の公開範囲のほかを変えていない）か。このタブは今の名前（「天鳳三麻・半荘」）のまま（S1-h の B1） */
+const presetOnly = (t: StatsTab): boolean => Object.keys(t.rules.edits).every((k) => k === "table.length" || k.startsWith("time.") || k.startsWith("log_visibility."));
+/** ①〜⑳（その先は (21)…） */
+const circled = (n: number): string => (n >= 1 && n <= 20 ? String.fromCodePoint(0x2460 + n - 1) : `(${n})`);
+
+/**
+ * タブの名前（GAME_RULES_EDIT §6.1、S1-h の B1）：基本のままのルールは今の名前（「天鳳三麻・半荘」）。基本から変えたルールは、基本の短い名前
+ * （出し方の表の tab：「3麻」「4麻」）に、部屋の中で初めて打った順の番号（「3麻①」）。tabs はサーバーの順（初めて打った順）のまま渡す
+ */
+function tabName(t: StatsTab, tabs: readonly StatsTab[], short: string | null): string {
+  if (presetOnly(t)) return formText({ rules: t.rules.base, length: t.length });
+  const same = tabs.filter((x) => x.rules.base === t.rules.base && !presetOnly(x));
+  return `${short ?? RULES_JA[t.rules.base]}${circled(same.indexOf(t) + 1)}`;
+}
+
+/**
+ * タブの見出しの下の、基本から変えた項目の一覧（S1-h の D1）：「項目の名前：値」。値の言葉は対局中のパネル（S1-g）と同じ短い言葉で、
+ * マウスを乗せると長い文。持ち時間・牌譜の公開範囲はタブを分けないので出さない
+ */
+function tabDiff(v: { view: RulesView | null; preset: RulesView | null }): HTMLElement | null {
+  if (!v.view) return null;
+  const items = changedItems(v.view, v.preset).filter((it) => !it.key.startsWith("time.") && !it.key.startsWith("log_visibility."));
+  if (items.length === 0) return null;
+  const list = Object.assign(document.createElement("ul"), { className: "stats-diff" });
+  for (const it of items) {
+    const li = document.createElement("li");
+    li.dataset.key = it.key;
+    const w = panelShort(v.view, it);
+    const value = Object.assign(document.createElement("span"), { textContent: w.text });
+    if (w.long !== null) value.title = w.long;
+    li.append(`${it.title}：`, value);
+    list.append(li);
+  }
+  return list;
 }
 
 /**
  * 通算成績のタブと表を描く（② と ③-5 で同じもの。GAME_FRIEND_FLOW §5）。only があれば、そのタブだけ（打っていなくても出す）。
  * 選んだタブは要素の data-tab に持つ（描き直しても、届き直しても替わらない）。名前はほかの人が決めた字なので textContent で入れる
  */
-function paintStats(view: HTMLElement, tabs: StatsTab[], only?: Pick<StatsTab, "rules" | "length">): void {
-  const key = (t: Pick<StatsTab, "rules" | "length">) => `${t.rules}:${t.length}`;
-  const shown = only ? [tabs.find((t) => key(t) === key(only)) ?? { ...only, rows: [] }] : tabs;
+function paintStats(view: HTMLElement, tabs: StatsTab[], only?: string | null): void {
+  const key = (t: StatsTab) => t.key;
+  // ③-5（only）：今の対局のタブだけ。まだなければ空（鍵が作れない時も）
+  const shown = only === undefined ? tabs : tabs.filter((t) => t.key === only);
   const chosen = shown.find((t) => key(t) === view.dataset.tab) ?? shown[0];
   view.dataset.tab = chosen ? key(chosen) : "";
+  const redraw = () => paintStats(view, tabs, only);
   const bar = Object.assign(document.createElement("div"), { className: "stats-tabs" });
   bar.setAttribute("role", "tablist");
   for (const t of shown) {
-    const b = Object.assign(document.createElement("button"), { type: "button", textContent: formText(t) });
+    const b = Object.assign(document.createElement("button"), { type: "button", textContent: tabName(t, tabs, (tabView(t, redraw) as { view: RulesView | null } | null)?.view?.tab ?? null) });
     b.dataset.tab = key(t);
     b.setAttribute("role", "tab");
     b.setAttribute("aria-selected", String(t === chosen));
@@ -786,19 +862,24 @@ function paintStats(view: HTMLElement, tabs: StatsTab[], only?: Pick<StatsTab, "
     bar.append(b);
   }
   const parts: HTMLElement[] = [bar];
+  const seen = chosen && !presetOnly(chosen) ? tabView(chosen, redraw) : null;
+  const diff = seen ? tabDiff(seen) : null;
+  if (diff) parts.push(diff);
   if (!chosen?.rows.length) parts.push(Object.assign(document.createElement("p"), { className: "stats-note", textContent: "まだ最後まで打った対局はありません" }));
   else {
     const table = Object.assign(document.createElement("table"), { className: "stats-table" });
     const head = table.createTHead().insertRow();
     // 着順の列は席の数だけ（三麻 3・四麻 4。成績の行の ranks の長さ）
     const places = chosen.rows[0]!.ranks.map((_, i) => `${i + 1} 位`);
-    for (const h of ["名前", "対局", ...places, "平均着順", "平均点", "通算", "代わり"]) head.append(Object.assign(document.createElement("th"), { textContent: h }));
+    // 祝儀の列は祝儀のあるタブだけ（枚数。点に直した値は出さない：GAME_RULES_EDIT §6.2、PLAN §7）。分からない人は「—」
+    for (const h of ["名前", "対局", ...places, "平均着順", "平均点", "通算", ...(chosen.chips ? ["祝儀"] : []), "代わり"]) head.append(Object.assign(document.createElement("th"), { textContent: h }));
     const body = table.createTBody();
     for (const r of chosen.rows) {
       const tr = body.insertRow();
       tr.dataset.member = String(r.member);
       if (r.member === online?.member) tr.className = "me";
-      for (const v of [r.name, String(r.games), ...r.ranks.map(String), r.mean_rank.toFixed(2), Number.isInteger(r.mean_score) ? String(r.mean_score) : r.mean_score.toFixed(1), String(r.total_score), String(r.standin_games)]) tr.insertCell().textContent = v;
+      const chips = chosen.chips ? [r.chips_total === null ? "—" : String(r.chips_total)] : [];
+      for (const v of [r.name, String(r.games), ...r.ranks.map(String), r.mean_rank.toFixed(2), Number.isInteger(r.mean_score) ? String(r.mean_score) : r.mean_score.toFixed(1), String(r.total_score), ...chips, String(r.standin_games)]) tr.insertCell().textContent = v;
     }
     parts.push(table);
   }
@@ -866,6 +947,14 @@ function flashFor(v: TableView): void {
   if (u?.used === "drawn") flashes.add(u);
 }
 
+/** 最後に届いた update が「和了・流局、kyoku_end」で終わった（祝儀のあるルールの局の最後の窓の切り方、GAME_PROTOCOL §5.8 第30版） */
+let endHeld = false;
+
+/** 窓の時点から、まだ最後の kyoku_end へ進めない（窓を開ける側があって、窓の update が和了・流局のすぐ後の kyoku_end で終わった。
+ * 窓を閉じた後の update が kyoku_end〔と game_end〕だけの時は止めない：祝儀のないルール・対局の終わり） */
+const holdsEnd = (cur: TableView | undefined, next: TableView): boolean =>
+  endHeld && (!!online || !!pacing.win) && next === states[states.length - 1] && next.event_type === "kyoku_end" && !!cur && cur.kyoku_idx === next.kyoku_idx && (cur.event_type === "hora" || cur.event_type === "ryukyoku");
+
 /** 受け取った時点を 1 つずつ描き、描き終わったら操作を出す */
 async function drain(): Promise<void> {
   if (drawing) return;
@@ -876,6 +965,9 @@ async function drain(): Promise<void> {
       const cur = states[shown];
       const next = states[shown + 1]!;
       if (cur && next.kyoku_idx !== cur.kyoku_idx) closedResult = false;
+      // 祝儀のあるルールの局の最後の窓（GAME_PROTOCOL §5.8 第30版）：kyoku_end は窓の祝儀のために先に届くだけ。窓は和了・流局の時点に
+      // 出したまま、次の update が来るまで kyoku_end の時点へ進めない（窓が閉じたことは次の update で分かる）
+      if (holdsEnd(cur, next)) break;
       shown++;
       flashFor(states[shown]!);
       // 効果音と BGM の合図（配信と同じ受け口 soundsBetween：打牌・鳴き・立直・抜き・和了・流局）
@@ -1258,6 +1350,8 @@ function onUpdate(u: GameUpdate): void {
     states.push(s);
   }
   uses.push(...(u.uses as unknown as DrawnUse[]));
+  const tail = u.events.slice(-2).map((e) => e.type);
+  endHeld = tail.length === 2 && tail[1] === "kyoku_end" && (tail[0] === "hora" || tail[0] === "ryukyoku");
   // 全抜きが止まったら、人が打牌するか局が終わるまで、自動北抜きは止める
   if (u.events.some((e) => (e.type === "dahai" && e.actor === human()) || e.type === "kyoku_end")) heldNuki = false;
   if (u.nuki_stopped) heldNuki = true;
@@ -1728,7 +1822,7 @@ function wireOnline(c: OnlineClient): void {
         $("lobbyStatsRow").hidden = statsNow.length === 0;
         // ③-5 の成績の場所は、今の対局のルールと形のタブだけ（要素はそのまま：描き直しで消えない）
         const end = document.getElementById("endStats");
-        if (end && config) paintStats(end.querySelector<HTMLElement>(".stats-view")!, statsNow, { rules: baseOf(config.rules), length: config.length ?? "single" });
+        if (end) paintStats(end.querySelector<HTMLElement>(".stats-view")!, statsNow, nowTab);
         break;
       case "log":
         // ② の一覧から頼んだ牌譜（今の対局のものは、終わった時の onlineLog が受ける）
@@ -1868,6 +1962,8 @@ function beginOnline(seat: number, { rules: detail }: RoomForm): void {
   const time = same?.time as unknown as TimeSetting | undefined;
   const rules = detail.base;
   config = { seed: "", salt: "", engine_git: "", game_id: "", human_seat: seat, players: [], rules: detail, length, time };
+  // ③-5 の通算成績のタブ（今の対局のルールの鍵。S1-h）
+  void setNowTab(detail);
   hideSeed = parseInt(randomHex(4), 16);
   reset();
   opponentsNow = null;
@@ -2569,6 +2665,7 @@ function timeParam(): TimeSetting | undefined | "invalid" {
 function reset(): void {
   lines = [];
   states = [];
+  endHeld = false;
   uses = [];
   shown = -1;
   choices = null;
@@ -2843,6 +2940,8 @@ declare global {
     __game: {
       ready: Promise<void>;
       config(): GameConfig | null;
+      /** エンジンの詳細設定の窓の中身（パネル・成績のタブの言葉をテストが比べる） */
+      rulesViewOf(base: GameRules, edits: Record<string, unknown>): Promise<RulesView | null>;
       /** 今出している人の選択肢（描き終わって、操作を出しているときだけ） */
       choices(): string[] | null;
       over(): boolean;
@@ -2952,6 +3051,7 @@ const ready = (async () => {
 if (__TEST_HOOKS__ && navigator.webdriver) window.__game = {
   ready,
   config: () => config,
+  rulesViewOf: async (base, edits) => (await client.rulesView(base, edits)).view,
   choices: () => (choices && !drawing ? choices : null),
   over: () => over && !drawing,
   view: () => states[shown] ?? null,

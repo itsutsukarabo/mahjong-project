@@ -10,8 +10,17 @@ export interface WinAt {
   event_idx: number;
 }
 
+/**
+ * 窓の行（和了・流局）。祝儀のあるルールの局の最後の窓は、`update` が `kyoku_end` で終わるので、その 1 つ前（GAME_PROTOCOL §5.8 第30版、
+ * オーナー 2026-12-30 の A1：窓にその局の祝儀を出すため、`kyoku_end` まで送ってから切る）
+ */
+export function resultLine(events: readonly Record<string, unknown>[]): Record<string, unknown> | undefined {
+  const last = events.at(-1);
+  return last?.type === "kyoku_end" ? events.at(-2) : last;
+}
+
 export function winAt(events: readonly Record<string, unknown>[]): WinAt {
-  const e = events.at(-1);
+  const e = resultLine(events);
   if (e?.type !== "hora" && e?.type !== "ryukyoku") throw new Error(`the wait of a win comes after ${String(e?.type)}`);
   return { kyoku_idx: Number(e.kyoku_idx), event_idx: Number(e.event_idx) };
 }

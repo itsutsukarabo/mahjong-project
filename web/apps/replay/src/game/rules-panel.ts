@@ -2,7 +2,7 @@
 // 中身はエンジン（mj-wasm の rules_edit_view）が決めたまま。ここにルールの決まりを書かない（CLAUDE.md 原則 1）
 import type { RuleItem, RulesView } from "@mj/engine/game-protocol";
 import type { Rect } from "@mj/table-overlay";
-import { valueText } from "./rules-edit-ui";
+import { shortText, valueText } from "./rules-edit-ui";
 
 /**
  * パネルの幅（画面の px）。下限 200・字 14px（オーナーの決め 2026-12-30 の案 B）。上限は 360（オーナーの目安）。
@@ -61,13 +61,34 @@ export function panelValue(view: RulesView, it: RuleItem): string {
   return valueText(view, it.key, it.value);
 }
 
+/**
+ * パネルの値の字：短い言葉があればそれ（`rules/edit/table.toml` の `[short]`、オーナー 2026-12-30）。長い文（カタログの今の文、詳細設定の窓と同じ）は
+ * マウスを乗せた時（title）と、押した時（スマホ。値の下に出し、もう 1 度押すと隠す）に出す。新しい文は足さない
+ */
+export function panelShort(view: RulesView, it: RuleItem): { text: string; long: string | null } {
+  const long = panelValue(view, it);
+  const short = shortText(it);
+  return short === null || short === long ? { text: long, long: null } : { text: short, long };
+}
+
 function itemBox(view: RulesView, it: RuleItem): HTMLElement {
   const d = document.createElement("div");
   d.className = "rp-item";
   d.dataset.key = it.key;
   const name = Object.assign(document.createElement("div"), { className: "rp-name", textContent: it.title });
-  const value = Object.assign(document.createElement("div"), { className: "rp-value", textContent: panelValue(view, it) });
+  const v = panelShort(view, it);
+  const value = Object.assign(document.createElement("div"), { className: "rp-value", textContent: v.text });
   d.append(name, value);
+  if (v.long !== null) {
+    const long = v.long;
+    value.title = long;
+    value.dataset.long = "1";
+    value.addEventListener("click", () => {
+      const open = d.querySelector(".rp-long");
+      if (open) open.remove();
+      else value.after(Object.assign(document.createElement("div"), { className: "rp-long", textContent: long }));
+    });
+  }
   // 効かない項目（GAME_RULES_EDIT Q5）：薄く出し、理由を添える
   if (it.inactive !== undefined) {
     d.dataset.inactive = "1";

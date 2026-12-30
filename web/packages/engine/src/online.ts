@@ -4,8 +4,8 @@ import type { GameLength, GameMessage, GameRules, RulesDetail } from "./game-pro
 import type { ReplyMeta } from "./game";
 import type { WinAt } from "./win-wait";
 
-/** やり取りの版（GAME_PROTOCOL の版）。サーバーと違えば始めない（第19版：友人戦の流れ、第20版：結果の窓 F2、第22版：終わりの画面 F3、第23版：通算成績 F4、第24版：ルールの詳細設定 S1-f。§5.9） */
-export const ONLINE_PROTOCOL = 24;
+/** やり取りの版（GAME_PROTOCOL の版）。サーバーと違えば始めない（第19版：友人戦の流れ、第20版：結果の窓 F2、第22版：終わりの画面 F3、第23版：通算成績 F4、第24版：ルールの詳細設定 S1-f、第30版〔25〕：祝儀のあるルールの局の最後の窓に kyoku_end まで送る S1-h A1。§5.9・§5.8） */
+export const ONLINE_PROTOCOL = 25;
 /** 友人戦では持ち時間が要る（オーナーの決め 2026-12-29、案 A）：持ち時間なしのルールを、画面もサーバーも断る言葉 */
 export const NEED_TIME = "友人戦では持ち時間が要ります";
 
@@ -75,11 +75,21 @@ export interface StatsRow {
   total_score: number;
   /** その席を代わりの打ち手が 1 度でも打った対局の数（games に入っている） */
   standin_games: number;
+  /**
+   * 祝儀の枚数の合計（牌譜の game_end.chips_total の、その席の分の和。GAME_RULES_EDIT §6.2、S1-h の C1）。祝儀のないタブは 0。
+   * 枚数の分からない対局（新しい行の形の前の行で、牌譜も残っていない）が 1 つでもあれば null（画面は「—」）
+   */
+  chips_total: number | null;
 }
-/** 通算成績のタブ（ルール × 対局の形。打った形だけ） */
+/**
+ * 通算成績のタブ（GAME_PROTOCOL 第29版・第30版の stats、S1-h）。key：基本の名前 ＋ ":" ＋ time.*・log_visibility.* を除いた全部の値の指紋（stats-key.ts）。
+ * rules：そのタブの最初の対局のルール（見出しの名前と違いの一覧を作るため）。length はそのルールの table.length。chips：祝儀のあるルールか（祝儀の列を出す）
+ */
 export interface StatsTab {
-  rules: GameRules;
+  key: string;
+  rules: RoomRules;
   length: GameLength;
+  chips: boolean;
   rows: StatsRow[];
 }
 /** 1 部屋に覚える対局の数（古いものから忘れる） */

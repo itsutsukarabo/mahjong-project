@@ -3,8 +3,9 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import type { Page, WebSocketRoute } from "@playwright/test";
-import { initSync, TableSession } from "@mj/engine/wasm";
-import type { StatsTab } from "@mj/engine/online";
+import { initSync, rules_full, TableSession } from "@mj/engine/wasm";
+import type { RoomRules, StatsRow, StatsTab } from "@mj/engine/online";
+import { plainTabKey, tabKey } from "@mj/engine/stats-key";
 import { expect } from "./guard";
 
 export const LONG = "とても長い名前のメンバーさん１２"; // 16 字
@@ -23,6 +24,19 @@ export const roomRules = (base: string, length: string, time: { enabled: boolean
 });
 export const KEY = "k".repeat(43);
 
+/** 成績のタブ（サーバーと同じ鍵：エンジンの rules_full と stats-key.ts の tabKey。S1-h）。length は rules の table.length、chips は chips.enabled */
+export async function tabOf(rules: RoomRules, rows: Omit<StatsRow, "chips_total">[], chipsTotal: (r: Omit<StatsRow, "chips_total">) => number | null = () => 0): Promise<StatsTab> {
+  initSync({ module: readFileSync(createRequire(import.meta.url).resolve("@mj/engine/wasm-file")) });
+  let full: { table: { length: StatsTab["length"] }; chips: { enabled: boolean } };
+  try {
+    full = JSON.parse(rules_full(rules.base, JSON.stringify(rules.edits))) as typeof full;
+  } catch {
+    // 詳細設定のないルール（フィーバー三麻）はサーバーと同じ鍵
+    return { key: plainTabKey(rules.base), rules, length: "single", chips: false, rows: rows.map((r) => ({ ...r, chips_total: 0 })) };
+  }
+  return { key: await tabKey(rules.base, full), rules, length: full.table.length, chips: full.chips.enabled, rows: rows.map((r) => ({ ...r, chips_total: chipsTotal(r) })) };
+}
+
 /** テストがサーバーの役をする：hello に答え、部屋を作る・入るに entered・room を返し、stats に成績を返す（既定は中身が一番多い形。o で替える） */
 export async function fakeServer(page: Page, o: { tabs?: StatsTab[]; room?: Record<string, unknown> } = {}): Promise<{ ws: () => WebSocketRoute }> {
   let route: WebSocketRoute | null = null;
@@ -35,11 +49,16 @@ export async function fakeServer(page: Page, o: { tabs?: StatsTab[]; room?: Reco
   ];
   const games = Array.from({ length: 20 }, (_, i) => ({ game_id: `g${String(i).padStart(4, "0")}-0123456789abcdef`, rules: { base: FORMS[i % 4]![0], edits: { "table.length": FORMS[i % 4]![1] } }, ended_at: new Date(Date.UTC(2026, 11, 26, 3, i)).toISOString(), end: i % 5 === 4 ? "stopped" : "finished", log: i % 7 !== 6 }));
   const room = { ...{ type: "room", code: ROOM, host: 0, members, seats, state: "waiting", games, ...roomRules("tenhou-yonma", "hanchan", { enabled: true, per_action: 5, reserve: 10 }) }, ...o.room };
-  const tabs: StatsTab[] = o.tabs ?? FORMS.map(([rules, length]) => ({
-    rules,
-    length,
-    rows: members.map((m) => ({ member: m.member, name: m.name, games: 120, ranks: Array.from({ length: rules === "tenhou-yonma" ? 4 : 3 }, () => 30), mean_rank: 2.5, mean_score: -12345.5, total_score: -1481460, standin_games: 3 })),
-  }));
+  const tabs: StatsTab[] =
+    o.tabs ??
+    (await Promise.all(
+      FORMS.map(([rules, length]) =>
+        tabOf(
+          { base: rules, edits: { "table.length": length } },
+          members.map((m) => ({ member: m.member, name: m.name, games: 120, ranks: Array.from({ length: rules === "tenhou-yonma" ? 4 : 3 }, () => 30), mean_rank: 2.5, mean_score: -12345.5, total_score: -1481460, standin_games: 3 })),
+        ),
+      ),
+    ));
   await page.routeWebSocket(/\/ws$/, (ws) => {
     route = ws;
     ws.onMessage((raw) => {

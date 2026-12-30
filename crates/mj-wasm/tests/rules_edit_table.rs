@@ -398,3 +398,94 @@ fn order_and_basic_must_match_the_bases_and_the_catalog() {
         assert!(has(&p, want), "{to}: {p:?}");
     }
 }
+
+/// パネルの短い言葉（表の `[short]`、オーナー 2026-12-30）：カタログにある項目と値、12 字以下、同じ項目の中で重ならない。
+/// どこかの基本で出す項目の、今の文が 12 字を超える値には、どれも短い言葉がある（足し忘れると落ちる）
+#[test]
+fn the_short_words_fit_the_panel() {
+    use mj_core::catalog::{Kind, item};
+    let t = Table::repo();
+    let values = |k: Kind| -> Vec<(String, String)> {
+        match k {
+            Kind::Bool { on, off } => vec![
+                ("true".into(), on.to_string()),
+                ("false".into(), off.to_string()),
+            ],
+            Kind::Enum(v) | Kind::EnumSet(v) => v
+                .iter()
+                .map(|(a, b)| (a.to_string(), b.to_string()))
+                .collect(),
+            _ => vec![],
+        }
+    };
+    let mut bad = Vec::new();
+    for (key, words) in &t.short {
+        let Some(i) = item(key) else {
+            bad.push(format!("{key}: not a catalog key"));
+            continue;
+        };
+        let vs = values(i.kind);
+        let mut seen = std::collections::BTreeSet::new();
+        for (v, w) in words {
+            if !vs.iter().any(|(x, _)| x == v) {
+                bad.push(format!("{key} {v}: not a value"));
+            }
+            if w.chars().count() > 12 {
+                bad.push(format!("{key} {v}: {w} is longer than 12"));
+            }
+            if !seen.insert(w) {
+                bad.push(format!("{key}: {w} twice"));
+            }
+        }
+    }
+    let mut missing = 0;
+    for key in t.items().filter(|k| !k.starts_with("combo.")) {
+        for (v, text) in values(item(key).unwrap().kind) {
+            // どこかの基本で出す項目の、その基本で出す値（表の values）
+            let offered = t.order.iter().any(|b| {
+                t.shown(b, key).is_some_and(|s| s != Shown::Hidden)
+                    && t.base[b].values.get(key).is_none_or(|o| o.contains(&v))
+            });
+            if offered
+                && text.chars().count() > 12
+                && t.short.get(key).and_then(|m| m.get(&v)).is_none()
+            {
+                missing += 1;
+                bad.push(format!("{key} {v}: no short word for {text}"));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+    assert_eq!(missing, 0);
+    // 決まった 157 個（88 項目）。オーナーが直した 4 つ
+    assert_eq!(t.short.len(), 88);
+    assert_eq!(t.short.values().map(|m| m.len()).sum::<usize>(), 157);
+    let w = |k: &str, v: &str| t.short[k][v].as_str();
+    assert_eq!(w("points.tsumo_payment", "split"), "北家の分を等分");
+    assert_eq!(
+        w("calls.multi_ron_deposit", "split"),
+        "本場は各自・供託は等分"
+    );
+    assert_eq!(w("draws.keishiki_tenpai", "any"), "役なし・4枚使いも可");
+    assert_eq!(
+        w("draws.keishiki_tenpai", "yaku_required"),
+        "役が要る（4枚使い不可）"
+    );
+}
+
+/// 通算成績のタブの短い名前（S1-h の B1）：詳細設定のある基本には必ずあり、重ならない。view にも出る
+#[test]
+fn every_editable_base_has_a_tab_name() {
+    let t = Table::repo();
+    let mut seen = std::collections::BTreeSet::new();
+    for (name, b) in &t.base {
+        if b.edit {
+            assert!(!b.tab.is_empty(), "{name} has no tab name");
+            assert!(seen.insert(b.tab.clone()), "{name}: {} twice", b.tab);
+            let v = t.view(name, &Default::default()).unwrap();
+            assert_eq!(v["tab"], b.tab.as_str());
+        }
+    }
+    assert_eq!(t.base["tenhou-sanma"].tab, "3麻");
+    assert_eq!(t.base["tenhou-yonma"].tab, "4麻");
+}

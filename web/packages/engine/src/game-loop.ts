@@ -4,7 +4,7 @@
 import type { GameMessage, GameUpdate, HumanReply, TimingLine } from "./game-protocol";
 import type { InferStats, Observation, Opponent } from "./policy";
 import { type Clock, type Pacer, type WaitKind, realClock } from "./pacing";
-import { type WinAt, soloWindowOf, waitSoloWindow, winAt } from "./win-wait";
+import { type WinAt, resultLine, soloWindowOf, waitSoloWindow, winAt } from "./win-wait";
 
 /** 使うエンジンの口（mj-wasm の GameSession） */
 export interface Engine {
@@ -132,7 +132,7 @@ export async function runGame(s: Engine, opponent: (seat: number) => Opponent, h
       if (step.wait === "win" && pacer.pacing.win) {
         // 結果の窓（和了・流局のたび。オンラインと同じ窓：GAME_FRIEND_FLOW §8 第4版）。局を終える窓は OK まで、局が続く和了と
         // 同時のロンの 1 人目は演出 ＋ pacing.win。同時のロンの 1 人目：次に送る所がすぐ次の 1 行で、それも窓（table-loop.ts と同じ見分け方）
-        const line = u.events.at(-1)!;
+        const line = resultLine(u.events)!;
         const at = winAt(u.events);
         const next = plan[i + 1];
         const w = soloWindowOf(line, line.type === "hora" && next?.to === step.to + 1 && next.wait === "win", { gapMs: pacer.pacing.win, anim: pacer.pacing.anim });

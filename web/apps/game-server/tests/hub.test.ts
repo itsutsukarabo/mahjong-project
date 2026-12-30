@@ -314,7 +314,7 @@ describe("hub: the start window (③-1) and back to the room", () => {
     expect(a.of("room").at(-1)!.seats.map((s) => s.kind)).toEqual(["human", "ai", "human", "ai"]);
     a.lobby({ type: "stats" });
     await until(() => a.of("stats").length > 0, "stats");
-    const tab = a.of("stats").at(-1)!.tabs.find((t) => t.rules === "tenhou-yonma")!;
+    const tab = a.of("stats").at(-1)!.tabs.find((t) => t.rules.base === "tenhou-yonma")!;
     expect(tab.length).toBe("hanchan");
     expect(tab.rows.map((r) => r.ranks.length)).toEqual([4, 4]);
     expect(tab.rows.map((r) => r.ranks.reduce((x, y) => x + y, 0))).toEqual([1, 1]);

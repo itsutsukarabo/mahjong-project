@@ -931,6 +931,22 @@ impl Session {
         (x >> 11) as f64 / (1u64 << 53) as f64
     }
 
+    /// 行 `i` の後で切る所（次の行の番号）。祝儀のあるルールでは、局の最後の和了・流局（すぐ次の行が `kyoku_end`）の後に、
+    /// `kyoku_end` まで続けて送ってから切る（結果の窓に、その局の祝儀〔`kyoku_end.chips`〕を出すため。GAME_PROTOCOL §5.8 第30版、
+    /// オーナー 2026-12-30 の A1）。先に送るのは `kyoku_end` の 1 行だけ（その間にほかの行がある形・局の途中の和了は今までどおり）。
+    /// 祝儀のないルールは今までどおり、その行の後で切る
+    fn result_cut(&self, lines: &[Value], i: usize) -> usize {
+        let result = matches!(lines[i]["type"].as_str(), Some("hora" | "ryukyoku"));
+        let end_next = lines
+            .get(i + 1)
+            .is_some_and(|e| e["type"].as_str() == Some("kyoku_end"));
+        if result && end_next && self.game.rules().chips.enabled {
+            i + 2
+        } else {
+            i + 1
+        }
+    }
+
     /// まだ送っていない行（`from` から後ろ）の送り方（GAME_PROTOCOL §5.1）。相手に選択肢があったかが、分かれ方から分からないようにする：
     /// - 打牌で必ず切る（反応できる席がなくて、次のツモまで続けて進んでいても）。相手のツモ・ポンの後も必ず切る
     ///   （立直中のツモ切りのように、選ぶことなく進んでいても）
@@ -953,7 +969,10 @@ impl Session {
                 _ => None,
             };
             if wait.is_some() {
-                out.push(SendStep { to: i + 1, wait });
+                out.push(SendStep {
+                    to: self.result_cut(&lines, i),
+                    wait,
+                });
             }
         }
         let done = out.last().map_or(from, |s| s.to);
@@ -984,7 +1003,7 @@ impl Session {
                 _ => continue,
             };
             out.push(SendStep {
-                to: i + 1,
+                to: self.result_cut(&lines, i),
                 wait: Some(wait),
             });
         }

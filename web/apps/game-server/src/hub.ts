@@ -10,6 +10,7 @@ import { createHash, randomInt, timingSafeEqual } from "node:crypto";
 import { AGAIN_SECONDS, ONLINE_PROTOCOL, type OnlineMessage, ROOM_GAMES_MAX, type StatsRow, type StatsTab, type RoomRules } from "@mj/engine/online";
 import { type Clock, realClock } from "@mj/engine/pacing";
 import type { GameLength } from "@mj/engine/game-protocol";
+import { plainTabKey, tabKey } from "@mj/engine/stats-key";
 import { detailOf, fullOf } from "./engine.ts";
 import { Match, type MatchOptions } from "./match.ts";
 import { Budget, type ClientMessage, parseClient } from "./messages.ts";
@@ -157,7 +158,12 @@ export class Connection {
           });
           return;
         }
-        if (m.type === "stats") return this.send({ type: "stats", tabs: this.hub.statsOf(this.room) });
+        if (m.type === "stats") {
+          void this.hub.statsOf(this.room).then((tabs) => {
+            if (!this.closed) this.send({ type: "stats", tabs });
+          });
+          return;
+        }
         if (m.type === "again") {
           const why = this.hub.again(this.room, this.member);
           return why ? this.reject(why) : undefined;
@@ -284,6 +290,8 @@ export class Hub {
   private games = new WeakMap<Room, StoredGame[]>();
   /** 成績の行（最後まで終わった対局。部屋が残る間、全部） */
   private stats = new WeakMap<Room, StatLine[]>();
+  /** 前の成績の行の祝儀を牌譜から読んだ答え（game_id → 席ごとの枚数。null は分からない） */
+  private chipsRead = new Map<string, number[] | null>();
   private running = new Set<Match>();
   readonly rooms: Rooms;
   readonly opts: HubOptions;
@@ -542,33 +550,71 @@ export class Hub {
     return text === null ? "no log for this game" : { text };
   }
 
-  /** 通算成績のタブ（ルール × 対局の形。打った形だけ、初めて打った順。行はメンバーの番号の順、名前は今の名前） */
-  statsOf(room: Room): StatsTab[] {
-    const tabs = new Map<string, StatsTab & { sums: Map<number, { score: number; rank: number }> }>();
+  /**
+   * 通算成績のタブ（GAME_PROTOCOL 第29版・第30版、GAME_RULES_EDIT §6.1・§6.2、S1-h）：ルールの値の指紋（stats-key.ts の tabKey）ごと、初めて打った順。
+   * 持ち時間・牌譜の公開範囲だけが違う対局は同じタブ。rules はそのタブの最初の対局のルール。行はメンバーの番号の順、名前は今の名前。
+   * 祝儀（C1）：祝儀のあるタブだけ数える。新しい行は席ごとの chips、前の行は残してある牌譜の game_end.chips_total から読む時に埋める（ファイルは書き替えない）。
+   * どちらもない対局があれば、その人の chips_total は null
+   */
+  async statsOf(room: Room): Promise<StatsTab[]> {
+    type Sum = { score: number; rank: number; chips: number | null };
+    const tabs = new Map<string, StatsTab & { sums: Map<number, Sum> }>();
+    const keys = new Map<string, { key: string; length: GameLength; chips: boolean }>();
     for (const line of this.stats.get(room) ?? []) {
-      // タブは基本の名前 × 長さのまま（ルールの値の指紋の鍵は S1-h）
-      const length = lengthOf(line.rules);
-      const k = `${line.rules.base}:${length}`;
-      const tab = tabs.get(k) ?? { rules: line.rules.base, length, rows: [] as StatsRow[], sums: new Map() };
-      tabs.set(k, tab);
+      const id = JSON.stringify(line.rules);
+      let k = keys.get(id);
+      if (!k) {
+        const full = fullOf(line.rules);
+        // 読めたルールの行だけがここに来る（room-store が rules_full を通らない行を読まない）。通らなければ名前と長さで分ける
+        k = typeof full === "string" ? { key: plainTabKey(line.rules.base), length: "single", chips: false } : { key: await tabKey(line.rules.base, full), length: full.table!.length as GameLength, chips: full.chips?.enabled === true };
+        keys.set(id, k);
+      }
+      const tab = tabs.get(k.key) ?? { key: k.key, rules: line.rules, length: k.length, chips: k.chips, rows: [] as StatsRow[], sums: new Map<number, Sum>() };
+      tabs.set(k.key, tab);
+      const chips = tab.chips && line.seats.some((s) => s.chips === undefined) ? await this.chipsOf(line.game_id) : null;
       for (const s of line.seats) {
         let row = tab.rows.find((x) => x.member === s.member);
-        if (!row) tab.rows.push((row = { member: s.member, name: "", games: 0, ranks: Array<number>(seatsOf(line)).fill(0), mean_rank: 0, mean_score: 0, total_score: 0, standin_games: 0 }));
-        const sum = tab.sums.get(s.member) ?? { score: 0, rank: 0 };
+        if (!row) tab.rows.push((row = { member: s.member, name: "", games: 0, ranks: Array<number>(seatsOf(line)).fill(0), mean_rank: 0, mean_score: 0, total_score: 0, standin_games: 0, chips_total: 0 }));
+        const sum = tab.sums.get(s.member) ?? { score: 0, rank: 0, chips: 0 };
         tab.sums.set(s.member, sum);
         row.games++;
         row.ranks[s.rank - 1]!++;
         if (s.standin) row.standin_games++;
         sum.score += s.score;
         sum.rank += s.rank;
+        if (tab.chips) {
+          const c = s.chips ?? chips?.[s.seat];
+          sum.chips = sum.chips === null || c === undefined ? null : sum.chips + c;
+        }
       }
     }
     return [...tabs.values()].map(({ sums, ...tab }) => ({
       ...tab,
       rows: tab.rows
         .sort((a, b) => a.member - b.member)
-        .map((r) => ({ ...r, name: room.members[r.member]?.name ?? "", mean_rank: round(sums.get(r.member)!.rank / r.games), mean_score: round(sums.get(r.member)!.score / r.games), total_score: sums.get(r.member)!.score })),
+        .map((r) => {
+          const sum = sums.get(r.member)!;
+          return { ...r, name: room.members[r.member]?.name ?? "", mean_rank: round(sum.rank / r.games), mean_score: round(sum.score / r.games), total_score: sum.score, chips_total: tab.chips ? sum.chips : 0 };
+        }),
     }));
+  }
+
+  /** 前の成績の行の祝儀：残してある牌譜の game_end.chips_total（席ごと）。牌譜がない・読めなければ null。読んだ答えは覚える（ファイルは書き替えない） */
+  private async chipsOf(gameId: string): Promise<number[] | null> {
+    if (this.chipsRead.has(gameId)) return this.chipsRead.get(gameId)!;
+    const text = (await this.opts.records?.read(gameId).catch(() => null)) ?? null;
+    let got: number[] | null = null;
+    for (const t of text?.split("\n") ?? []) {
+      if (!t.includes('"game_end"')) continue;
+      try {
+        const e = JSON.parse(t) as { type?: string; chips_total?: unknown };
+        if (e.type === "game_end" && Array.isArray(e.chips_total) && e.chips_total.every((x) => Number.isInteger(x))) got = e.chips_total as number[];
+      } catch {
+        // 壊れた行は読まない
+      }
+    }
+    this.chipsRead.set(gameId, got);
+    return got;
   }
 
   /**
@@ -682,18 +728,18 @@ export class Hub {
 /** 平均を小数 2 桁に（表に出す値） */
 const round = (x: number) => Math.round(x * 100) / 100;
 
-/** 最後まで終わった対局の成績の行（人の席だけ）。牌譜の game_end の点と着順、game_start の standins（代わりの打ち手が打った席）から */
+/** 最後まで終わった対局の成績の行（人の席だけ）。牌譜の game_end の点と着順と祝儀の枚数（chips_total、S1-h の C1）、game_start の standins（代わりの打ち手が打った席）から */
 export function statLineOf(room: Room, r: { game_id: string; rules: Room["rules"]; ended_at: string }, log: string): StatLine | null {
-  let end: { scores?: number[]; ranks?: number[] } | undefined;
+  let end: { scores?: number[]; ranks?: number[]; chips_total?: number[] } | undefined;
   const away = new Set<number>();
   for (const text of log.split("\n")) {
     if (!text.trim()) continue;
-    const e = JSON.parse(text) as { type?: string; scores?: number[]; ranks?: number[]; standins?: { seat: number }[]; standin?: { seat: number } };
+    const e = JSON.parse(text) as { type?: string; scores?: number[]; ranks?: number[]; chips_total?: number[]; standins?: { seat: number }[]; standin?: { seat: number } };
     if (e.type === "game_start") for (const x of [...(e.standins ?? []), ...(e.standin ? [e.standin] : [])]) away.add(x.seat);
     if (e.type === "game_end") end = e;
   }
   if (!end?.scores || !end.ranks) return null;
-  const seats = room.seats.flatMap((s, seat) => (s.kind === "human" && s.member !== null ? [{ seat, member: s.member, name: s.name ?? room.members[s.member]!.name, score: end!.scores![seat]!, rank: end!.ranks![seat]!, standin: away.has(seat) }] : []));
+  const seats = room.seats.flatMap((s, seat) => (s.kind === "human" && s.member !== null ? [{ seat, member: s.member, name: s.name ?? room.members[s.member]!.name, score: end!.scores![seat]!, rank: end!.ranks![seat]!, standin: away.has(seat), ...(Number.isInteger(end!.chips_total?.[seat]) ? { chips: end!.chips_total![seat]! } : {}) }] : []));
   return { game_id: r.game_id, rules: r.rules, ended_at: r.ended_at, seats };
 }
 
@@ -705,10 +751,4 @@ export function rulesOf(m: Extract<ClientMessage, { type: "set_rules" }>): RoomR
   if (m.length !== undefined && m.length !== d.length) return `length ${m.length} differs from table.length ${d.length} of the rules`;
   if (m.time !== undefined && (m.time.per_action !== d.time.per_action || m.time.reserve !== d.time.reserve)) return "time differs from time.* of the rules";
   return m.rules;
-}
-
-/** 終わった対局のルールの長さ（table.length。成績のタブ） */
-export function lengthOf(rules: RoomRules): GameLength {
-  const f = fullOf(rules);
-  return typeof f === "string" ? "single" : (f.table!.length as GameLength);
 }

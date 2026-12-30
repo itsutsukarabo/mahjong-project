@@ -1,7 +1,7 @@
 // 待機中の部屋と通算成績が、サーバーを起動し直しても残ること（GAME_UI §10.2.21 の F4 の「入れ替えの後に戻ることのテスト」）。
 // Hub A で部屋を作って打ち、同じフォルダから Hub B を作る → 入室の鍵で戻ると、同じメンバー・ホスト・ルール・席（新しい席の鍵）・一覧・成績。
 // 打っている途中で止めた部屋は待機中に戻り、止めた対局は成績に入らない。成績のタブと表の数え方（GAME_FRIEND_FLOW §5）
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ManualClock } from "@mj/engine/manual-clock";
@@ -12,6 +12,8 @@ import { Budget } from "../src/messages.ts";
 import { Records } from "../src/records.ts";
 import { RoomStore, type StatLine } from "../src/room-store.ts";
 import { Rooms } from "../src/rooms.ts";
+import { tabKey } from "@mj/engine/stats-key";
+import { fullOf } from "../src/engine.ts";
 import { Player, TIME, until } from "./player.ts";
 
 let top: string;
@@ -25,8 +27,22 @@ afterEach(() => rmSync(top, { recursive: true, force: true }));
 const MATCH: HubOptions["match"] = { engineGit: "test", pacing: NO_PACING, seed: "0x5", log: (l) => said.push(l) };
 const FORM = { rules: "tenhou-sanma", length: "single", time: { ...TIME, per_action: 7 } } as const;
 /** FORM（古い形の set_rules）を直した {base, edits} */
-const FORM_RULES = { base: "tenhou-sanma", edits: { "table.length": "single", "time.enabled": true, "time.per_action": 7, "time.reserve": 20 } };
+const FORM_RULES = { base: "tenhou-sanma" as const, edits: { "table.length": "single", "time.enabled": true, "time.per_action": 7, "time.reserve": 20 } };
 const SANMA1 = { base: "tenhou-sanma" as const, edits: { "table.length": "single" } };
+
+/** stats を頼み、答えを待つ（成績の答えは、前の行の祝儀を牌譜から読むので後から届く：S1-h の C1） */
+async function stats(p: Player) {
+  const n = p.of("stats").length;
+  p.lobby({ type: "stats" });
+  await until(() => p.of("stats").length > n, "stats");
+  return p.of("stats").at(-1)!.tabs;
+}
+/** ルールのタブの鍵（サーバーと画面が使う stats-key.ts の tabKey） */
+async function keyOf(rules: StatLine["rules"]): Promise<string> {
+  const full = fullOf(rules);
+  if (typeof full === "string") throw new Error(full);
+  return tabKey(rules.base, full);
+}
 
 /** 起動 1 回分：同じフォルダの部屋と記録を読む Hub */
 function boot() {
@@ -62,9 +78,12 @@ describe("rooms kept in files: back after a restart", () => {
     await until(() => a.of("room").at(-1)!.host === b.member && a.of("room").at(-1)!.games.length === 1, "host passed");
     a.lobby({ type: "log" });
     const log = a.of("log").at(-1)!.text;
-    const end = log.split("\n").filter(Boolean).map((l) => JSON.parse(l) as { type: string; scores?: number[]; ranks?: number[] }).find((e) => e.type === "game_end")!;
-    a.lobby({ type: "stats" });
-    const statsA = a.of("stats").at(-1)!.tabs;
+    const end = log.split("\n").filter(Boolean).map((l) => JSON.parse(l) as { type: string; scores?: number[]; ranks?: number[]; chips_total?: number[] }).find((e) => e.type === "game_end")!;
+    const statsA = await stats(a);
+    // 新しい成績の行には、牌譜の game_end の chips_total を席ごとに書く（S1-h の C1。祝儀なしのルールは 0）
+    await A.idle();
+    const kept = readFileSync(join(top, "rooms", a.room, "stats.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as StatLine);
+    expect(kept.map((l) => l.seats.map((x) => x.chips))).toEqual([[0, 1].map((seat) => end.chips_total![seat])]);
     const roomA = a.of("room").at(-1)!;
     const oldKeys = [a.key, b.key];
     await A.idle();
@@ -86,14 +105,15 @@ describe("rooms kept in files: back after a restart", () => {
     expect(roomB).toEqual({ ...roomA, members: roomA.members.map((m) => ({ ...m, connected: true })), seats: roomA.seats.map((s) => ({ ...s, connected: true })) });
     expect([roomB.host, roomB.rules, roomB.state]).toEqual([b.member, FORM_RULES, "waiting"]);
     // 成績も同じ。人の席だけ（AI の席は入らない）。点と着順は牌譜の game_end のまま
-    b2.lobby({ type: "stats" });
-    const statsB = b2.of("stats").at(-1)!.tabs;
+    const statsB = await stats(b2);
     expect(statsB).toEqual(statsA);
     expect(statsB).toEqual([
       {
-        rules: FORM.rules,
+        key: await keyOf(FORM_RULES),
+        rules: FORM_RULES,
         length: FORM.length,
-        rows: [0, 1].map((seat) => ({ member: seat, name: ["主", "友人"][seat], games: 1, ranks: [1, 2, 3].map((r) => (end.ranks![seat] === r ? 1 : 0)), mean_rank: end.ranks![seat], mean_score: end.scores![seat], total_score: end.scores![seat], standin_games: 0 })),
+        chips: false,
+        rows: [0, 1].map((seat) => ({ member: seat, name: ["主", "友人"][seat], games: 1, ranks: [1, 2, 3].map((r) => (end.ranks![seat] === r ? 1 : 0)), mean_rank: end.ranks![seat], mean_score: end.scores![seat], total_score: end.scores![seat], standin_games: 0, chips_total: 0 })),
       },
     ]);
     // 一覧の牌譜は記録から取れる（前の起動の対局）
@@ -123,8 +143,7 @@ describe("rooms kept in files: back after a restart", () => {
     expect(room.state).toBe("waiting");
     expect(room.seats.map((s) => [s.kind, s.member])).toEqual([["human", a.member], ["human", b.member], ["ai", null]]);
     expect(room.games.map((g) => g.end)).toEqual(["server_stopped"]);
-    a2.lobby({ type: "stats" });
-    expect(a2.of("stats").at(-1)!.tabs).toEqual([]);
+    expect(await stats(a2)).toEqual([]);
     await B.idle();
   });
 
@@ -135,8 +154,7 @@ describe("rooms kept in files: back after a restart", () => {
     stranger.say({ type: "stats", member_key: "x".repeat(43) });
     expect(stranger.of("rejected").at(-1)!.message).toBe("not your room");
     expect(stranger.of("stats")).toEqual([]);
-    a.lobby({ type: "stats" });
-    expect(a.of("stats").at(-1)!.tabs).toEqual([]);
+    expect(await stats(a)).toEqual([]);
     await A.idle();
   });
 });
@@ -164,19 +182,96 @@ describe("the stats: tabs by rules and length, rows by member", () => {
     const B = boot();
     const p = new Player(B.hub);
     p.say({ type: "rejoin", room: room.code, member_key: made.value.memberKey });
-    p.lobby({ type: "stats" });
     // 通算（total_score）は送る時に成績の行から足す：前の版のファイル（total_score の欄はない）から読んでも、点の合計（40 − 10 ＝ 30 など）
-    expect(p.of("stats").at(-1)!.tabs).toEqual([
+    expect(await stats(p)).toEqual([
       {
-        rules: "tenhou-sanma",
+        key: await keyOf(SANMA1),
+        rules: SANMA1,
         length: "single",
+        chips: false,
         rows: [
-          { member: 0, name: "主", games: 2, ranks: [1, 1, 0], mean_rank: 1.5, mean_score: 15, total_score: 30, standin_games: 0 },
-          { member: 1, name: "友人", games: 2, ranks: [1, 0, 1], mean_rank: 2, mean_score: 5, total_score: 10, standin_games: 1 },
+          { member: 0, name: "主", games: 2, ranks: [1, 1, 0], mean_rank: 1.5, mean_score: 15, total_score: 30, standin_games: 0, chips_total: 0 },
+          { member: 1, name: "友人", games: 2, ranks: [1, 0, 1], mean_rank: 2, mean_score: 5, total_score: 10, standin_games: 1, chips_total: 0 },
         ],
       },
-      { rules: "fever-sanma", length: "single", rows: [{ member: 1, name: "友人", games: 1, ranks: [0, 1, 0], mean_rank: 2, mean_score: 5, total_score: 5, standin_games: 0 }] },
+      { key: await keyOf({ base: "fever-sanma", edits: {} }), rules: { base: "fever-sanma", edits: {} }, length: "single", chips: false, rows: [{ member: 1, name: "友人", games: 1, ranks: [0, 1, 0], mean_rank: 2, mean_score: 5, total_score: 5, standin_games: 0, chips_total: 0 }] },
     ]);
     expect(said, said.join(' | ')).toEqual([]);
   });
+
+  it("a tab is the rules without time.* and log_visibility.*: time alone does not split a tab, a chips value or the length does; the tab keeps the first game's rules", async () => {
+    const { room, made } = twoMembers();
+    const chips = (aka: number) => ({ base: "tenhou-sanma" as const, edits: { "table.length": "single", "chips.enabled": true, "chips.values.aka": aka } });
+    const lines = [
+      line(SANMA1, [[0, 10, 1, false]]),
+      line({ base: "tenhou-sanma", edits: { "table.length": "single", "time.enabled": true, "time.per_action": 7, "time.reserve": 20, "log_visibility.ankan": "closed" } }, [[0, 20, 2, false]]),
+      line(chips(1), [[0, 30, 1, false]], [3]),
+      line(chips(2), [[0, 40, 1, false]], [5]),
+      line({ base: "tenhou-sanma", edits: { "table.length": "hanchan" } }, [[0, 50, 3, false]]),
+    ];
+    const p = await bootWith(room, made, lines);
+    const tabs = await stats(p);
+    // 初めて打った順。持ち時間・牌譜の公開範囲だけが違う 2 つ目は 1 つ目のタブ（rules は 1 つ目の対局のもの）
+    expect(tabs.map((t) => [t.key, t.rules, t.length, t.chips, t.rows[0]!.games])).toEqual([
+      [await keyOf(SANMA1), SANMA1, "single", false, 2],
+      [await keyOf(chips(1)), chips(1), "single", true, 1],
+      [await keyOf(chips(2)), chips(2), "single", true, 1],
+      [await keyOf({ base: "tenhou-sanma", edits: { "table.length": "hanchan" } }), { base: "tenhou-sanma", edits: { "table.length": "hanchan" } }, "hanchan", false, 1],
+    ]);
+    expect(new Set(tabs.map((t) => t.key)).size).toBe(4);
+    expect(tabs[0]!.key).toMatch(/^tenhou-sanma:[0-9a-f]{12}$/);
+    // 祝儀のあるタブは枚数の合計、ないタブは 0
+    expect(tabs.map((t) => t.rows[0]!.chips_total)).toEqual([0, 3, 5, 0]);
+  });
+
+  it("chips of old lines come from the kept log's game_end.chips_total, or are unknown (null) without the log; the stats file is not rewritten", async () => {
+    const { room, made } = twoMembers();
+    const rules = { base: "tenhou-sanma" as const, edits: { "table.length": "single", "chips.enabled": true } };
+    const fresh = line(rules, [[0, 10, 1, false], [1, -10, 2, false]], [2, -1]);
+    const old = line(rules, [[0, 10, 1, false], [1, -10, 2, false]]);
+    const lost = line(rules, [[1, 5, 1, false]]);
+    // old の牌譜は残っている（席 0 が 4 枚・席 1 が −2 枚）。lost の牌譜はない
+    const records = new Records(join(top, "games"), { release: "t", pages: null, log: (l) => said.push(l) });
+    const log = [{ type: "game_start" }, { type: "game_end", scores: [10, -10, 0], ranks: [1, 2, 3], chips_total: [4, -2, -2] }].map((e) => JSON.stringify(e)).join("\n") + "\n";
+    records.save({ game_id: old.game_id, rules, started_at: "2026-12-20T00:00:00.000Z", ended_at: "2026-12-20T00:10:00.000Z", end: "finished", log, timing: "" });
+    await records.idle();
+    const file = join(top, "rooms", room.code, "stats.jsonl");
+    const p = await bootWith(room, made, [fresh, old, lost]);
+    const before = readFileSync(file, "utf8");
+    const tab = (await stats(p))[0]!;
+    expect(tab.chips).toBe(true);
+    // 主：新しい行の 2 ＋ 牌譜の 4 ＝ 6。友人：−1 ＋ −2 に、牌譜のない lost があるので分からない
+    expect(tab.rows.map((r) => [r.member, r.games, r.chips_total])).toEqual([
+      [0, 2, 6],
+      [1, 3, null],
+    ]);
+    expect(readFileSync(file, "utf8")).toBe(before);
+    expect(before.split("\n").filter(Boolean).map((l) => (JSON.parse(l) as StatLine).seats.map((x) => x.chips))).toEqual([[2, -1], [undefined, undefined], [undefined]]);
+  });
 });
+
+/** 主と友人の 2 人の部屋（成績の行は、ファイルに書いてから起動して読ませる） */
+function twoMembers() {
+  const rooms = new Rooms();
+  const made = rooms.create("主", "a".repeat(32));
+  if (!made.ok) throw new Error(made.reason);
+  const friend = rooms.enter(made.value.room.code, "友人", "b".repeat(32));
+  if (!friend.ok) throw new Error(friend.reason);
+  return { room: made.value.room, made: made.value };
+}
+
+/** 成績の 1 行（席 0 から順。chips は席ごとの祝儀の枚数〔新しい行〕。なければ前の行の形） */
+function line(rules: StatLine["rules"], seats: [number, number, number, boolean][], chips?: number[]): StatLine {
+  return { game_id: `online-20261220000000-${Math.random().toString(16).slice(2, 10).padEnd(8, "0")}`, rules, ended_at: "2026-12-20T00:00:00.000Z", seats: seats.map(([member, score, rank, standin], seat) => ({ seat, member, name: ["主", "友人"][member]!, score, rank, standin, ...(chips ? { chips: chips[seat]! } : {}) })) };
+}
+
+/** 部屋と成績の行をファイルに書いてから起動し、主として戻る */
+async function bootWith(room: ReturnType<typeof twoMembers>["room"], made: ReturnType<typeof twoMembers>["made"], lines: StatLine[]): Promise<Player> {
+  const store = new RoomStore(join(top, "rooms"), { pages: null, log: (l) => said.push(l) });
+  store.save(room, []);
+  for (const l of lines) store.addStats(room, l);
+  await store.idle();
+  const p = new Player(boot().hub);
+  p.say({ type: "rejoin", room: room.code, member_key: made.memberKey });
+  return p;
+}

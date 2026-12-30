@@ -101,12 +101,18 @@ export interface BasicForm {
 
 /** 詳細設定の窓の項目の種類（mj-wasm の rules_edit_view） */
 export type RuleKind =
-  | { type: "bool"; on: string; off: string }
+  | { type: "bool"; on: string; off: string; on_short?: string; off_short?: string }
   | { type: "int"; min: number; max: number; unit: string }
   | { type: "seconds"; max: number }
   | { type: "per_rank"; min: number; max: number; unit: string }
-  | { type: "enum"; values: { value: string; text: string }[] }
-  | { type: "set"; values: { value: string; text: string }[] };
+  | { type: "enum"; values: RuleValue[] }
+  | { type: "set"; values: RuleValue[] };
+/** 選ぶ項目の値。short はパネルの短い言葉（`rules/edit/table.toml` の `[short]`、オーナー 2026-12-30。ない値は text のまま） */
+export interface RuleValue {
+  value: string;
+  text: string;
+  short?: string;
+}
 export interface RuleItem {
   key: string;
   title: string;
@@ -121,6 +127,8 @@ export interface RuleItem {
 export interface RulesView {
   base: GameRules;
   title: string;
+  /** 通算成績のタブの短い名前（出し方の表の tab：「3麻」「4麻」。S1-h の B1。詳細設定のない基本は空） */
+  tab?: string;
   groups: { title: string; items: RuleItem[] }[];
   edits: Record<string, unknown>;
 }

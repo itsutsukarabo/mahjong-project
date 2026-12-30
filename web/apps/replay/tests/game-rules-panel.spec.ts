@@ -227,6 +227,40 @@ test("the panel lists the changed items first, then every item by group, as name
   await expect(page.locator("#rulesBtn")).toHaveAttribute("aria-expanded", "false");
 });
 
+test("the values are the short words of the table (12 characters or fewer); the long text of the catalog is on hover and shows under the value when pressed", async ({ page }) => {
+  await solo(page, 1920, 1080);
+  await page.locator("#rulesBtn").click();
+  const body = page.locator("#rulesPanelBody");
+  // 決まった短い言葉（rules/edit/table.toml の [short]、オーナー 2026-12-30）：天鳳四麻の半荘
+  const length = body.locator('section:not([data-group=changed]) .rp-item[data-key="table.length"] .rp-value');
+  await expect(length).toHaveText("東南戦（半荘）");
+  const long = await length.getAttribute("title");
+  expect(long).toBeTruthy();
+  expect(long).not.toBe("東南戦（半荘）");
+  // 長い文は詳細設定の窓と同じ文（エンジンの view の値の text）
+  const text = await page.evaluate(async () => {
+    const v = await window.__game.rulesViewOf("tenhou-yonma", { "points.starting": 30000 });
+    const it = v!.groups.flatMap((g) => g.items).find((x) => x.key === "table.length")!;
+    return it.kind.type === "enum" ? it.kind.values.find((x) => x.value === it.value)!.text : null;
+  });
+  expect(long).toBe(text);
+  // 短い言葉はどれも 12 字以下で、長い文があるものは点の下線と title
+  const words = await body.locator(".rp-value[data-long]").evaluateAll((es) => es.map((e): [string, string] => [e.textContent ?? "", e.getAttribute("title") ?? ""]));
+  expect(words.length).toBeGreaterThan(20);
+  for (const [w, t] of words) {
+    expect([...w].length, w).toBeLessThanOrEqual(12);
+    expect(t.length, w).toBeGreaterThan(0);
+  }
+  // 押すと値の下に長い文、もう 1 度押すと隠す（スマホ）
+  await length.click();
+  const shown = body.locator('section:not([data-group=changed]) .rp-item[data-key="table.length"] .rp-long');
+  await expect(shown).toHaveText(long!);
+  await length.click();
+  await expect(shown).toHaveCount(0);
+  // 短い言葉のない値（数）は今の文のまま
+  await expect(body.locator('.rp-item[data-key="points.starting"] .rp-value').first()).not.toHaveAttribute("data-long");
+});
+
 test("fever-sanma: one line only", async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto("/game.html?seed=0x7&seat=0&botdelay=0&anim=0&winanim=0&hideseed=1&rules=fever-sanma&autostart=1");

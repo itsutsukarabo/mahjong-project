@@ -111,6 +111,9 @@
       .stats-table th { font-weight: normal; opacity: 0.75; }
       .stats-table tr.me td:first-child { font-weight: bold; }
       .stats-note { margin: 6px 0 0; opacity: 0.75; }
+      /* 基本から変えた項目の一覧（成績のタブの見出しの下、S1-h の D1）。値に長い文がある時は点の下線（マウスを乗せると長い文） */
+      .stats-diff { margin: 6px 0 0; padding: 0 0 0 1.2em; font-size: 14px; opacity: 0.9; }
+      .stats-diff span[title] { text-decoration: underline dotted; text-underline-offset: 3px; cursor: help; }
       #lobbyStats { max-height: 300px; overflow: auto; }
       /* ③-5 の終わりの画面の通算成績（共通の部品の窓の中、明るい地。窓は縦の flex なので縮ませない） */
       .end-stats { flex-shrink: 0; margin: 10px 0 0; padding: 10px 0 0; border-top: 1px solid #c9c2b0; }
@@ -207,6 +210,8 @@
       #rulesPanelBody .rp-item { padding: 3px 0; border-bottom: 1px solid #26354a; }
       #rulesPanelBody .rp-name { color: #9fb0c3; }
       #rulesPanelBody .rp-value { overflow-wrap: anywhere; }
+      #rulesPanelBody .rp-value[data-long] { cursor: help; text-decoration: underline dotted #5f6f84; text-underline-offset: 3px; }
+      #rulesPanelBody .rp-long { margin-top: 2px; color: #c9d4e2; font-size: 13px; overflow-wrap: anywhere; }
       #rulesPanelBody .rp-item[data-inactive] { opacity: .6; }
       #rulesPanelBody .rp-none { margin: 2px 0; color: #9fb0c3; }
       #rulesPanel .rp-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

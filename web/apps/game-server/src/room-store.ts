@@ -38,6 +38,8 @@ export interface StatSeat {
   score: number;
   rank: number;
   standin: boolean;
+  /** その対局の祝儀の枚数（牌譜の game_end.chips_total の、この席の分。S1-h の C1 から書く。前の行にはない：読む時に牌譜から埋める） */
+  chips?: number;
 }
 /** 成績の 1 行（最後まで終わった対局だけ） */
 export interface StatLine {
@@ -189,7 +191,8 @@ function statOf(line: string, members: number): StatLine | null {
   const n = seatsOf({ rules });
   for (const s of j.seats) {
     if (!isObj(s) || !isInt(s.seat, 0, n) || !isInt(s.member, 0, members) || typeof s.name !== "string" || typeof s.score !== "number" || !isInt(s.rank, 1, n + 1) || typeof s.standin !== "boolean") return null;
-    seats.push({ seat: s.seat, member: s.member, name: s.name, score: s.score, rank: s.rank, standin: s.standin });
+    if (s.chips !== undefined && !Number.isInteger(s.chips)) return null;
+    seats.push({ seat: s.seat, member: s.member, name: s.name, score: s.score, rank: s.rank, standin: s.standin, ...(s.chips === undefined ? {} : { chips: s.chips as number }) });
   }
   return { game_id: j.game_id, rules, ended_at: j.ended_at, seats };
 }

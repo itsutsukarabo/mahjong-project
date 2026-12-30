@@ -9,7 +9,7 @@ import { asHuman, chooseAll, MOVE_MS, SHOWN_SLACK_MS } from "./game-loop";
 import type { GameMessage, GameUpdate, HumanReply, TimingLine } from "./game-protocol";
 import type { Opponent } from "./policy";
 import { type Clock, type Pacer, realClock, type WaitKind } from "./pacing";
-import { type WindowWaits, type WinAt, waitWindow, windowOf, winAt } from "./win-wait";
+import { type WindowWaits, type WinAt, resultLine, waitWindow, windowOf, winAt } from "./win-wait";
 
 /** 使うエンジンの口（mj-wasm の TableSession） */
 export interface TableEngine {
@@ -147,7 +147,7 @@ export async function runTable(s: TableEngine, seats: number[], opponent: (seat:
       if (step.wait === "win" && pacer.pacing.win && out.length) {
         // 結果の窓（和了・流局のたび）：残りは全部の席に同じものを送る（だれが・何人押したかは、輪にも来ない）。
         // 同時のロンの 1 人目：次に送る所がすぐ次の 1 行で、それも窓（和了）
-        const line = out[0]!.u.events.at(-1)!;
+        const line = resultLine(out[0]!.u.events)!;
         const at = winAt(out[0]!.u.events);
         const next = plan[i + 1];
         const w = windowOf(line, line.type === "hora" && next?.to === step.to + 1 && next.wait === "win", io.waits);

@@ -34,6 +34,10 @@ pub struct Table {
     pub base: BTreeMap<String, Base>,
     /// 基本の並び（画面の選択肢の順。GAME_PROTOCOL §2 第29版：`GAME_FORMS` の代わり）
     pub order: Vec<String>,
+    /// パネルで値に出す短い言葉（項目 → 値 → 言葉。値はカタログの値、真偽は `true`・`false`。オーナー 2026-12-30）。
+    /// 書かない値は今の文のまま。詳細設定の窓は使わない
+    #[serde(default)]
+    pub short: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -72,6 +76,9 @@ pub struct Base {
     /// 基本設定の窓にも出す項目と、そこで出す値（GAME_PROTOCOL §2 第29版。詳細設定の同じキーと 1 つの値：Q12）
     #[serde(default)]
     pub basic: BTreeMap<String, Vec<String>>,
+    /// 通算成績のタブの短い名前（「3麻」「4麻」。基本から変えたルールのタブは「3麻①」のように番号を付ける：GAME_RULES_EDIT §6.1、S1-h の B1）
+    #[serde(default)]
+    pub tab: String,
 }
 
 /// 項目の状態（基本ごと）
@@ -1106,16 +1113,35 @@ pub fn edits_json(e: &Edits) -> serde_json::Value {
 }
 
 /// 部品の型（カタログの `Kind`。列挙・集合は基本の出す値だけ）
-fn kind_json(kind: Kind, only: Option<&Vec<String>>) -> serde_json::Value {
+/// `short` はその項目のパネルの短い言葉（あれば値ごとに `short`、真偽は `on_short`・`off_short`）
+fn kind_json(
+    kind: Kind,
+    only: Option<&Vec<String>>,
+    short: Option<&BTreeMap<String, String>>,
+) -> serde_json::Value {
     use serde_json::json;
     let pick = |v: &[(&str, &str)]| -> Vec<serde_json::Value> {
         v.iter()
             .filter(|(s, _)| only.is_none_or(|o| o.iter().any(|x| x == s)))
-            .map(|(s, t)| json!({"value": s, "text": t}))
+            .map(|(s, t)| {
+                let mut o = json!({"value": s, "text": t});
+                if let Some(w) = short.and_then(|m| m.get(*s)) {
+                    o["short"] = json!(w);
+                }
+                o
+            })
             .collect()
     };
     match kind {
-        Kind::Bool { on, off } => json!({"type": "bool", "on": on, "off": off}),
+        Kind::Bool { on, off } => {
+            let mut o = json!({"type": "bool", "on": on, "off": off});
+            for (side, v) in [("on_short", "true"), ("off_short", "false")] {
+                if let Some(w) = short.and_then(|m| m.get(v)) {
+                    o[side] = json!(w);
+                }
+            }
+            o
+        }
         Kind::Int { min, max, unit } => {
             json!({"type": "int", "min": min, "max": max, "unit": unit})
         }
@@ -1247,7 +1273,7 @@ impl Table {
                             }
                             None => {
                                 let i = catalog::item(key).expect("checked by problems()");
-                                json!({"key": key, "title": i.title, "kind": kind_json(i.kind, b.values.get(key)),
+                                json!({"key": key, "title": i.title, "kind": kind_json(i.kind, b.values.get(key), self.short.get(key.as_str())),
                                        "value": lookup(&t, key).map(json_of)})
                             }
                         };
@@ -1262,7 +1288,7 @@ impl Table {
             })
             .collect();
         Ok(
-            json!({"base": base, "title": b.title, "groups": groups, "edits": edits_json(&self.edits_of(base, &rules)?)}),
+            json!({"base": base, "title": b.title, "tab": b.tab, "groups": groups, "edits": edits_json(&self.edits_of(base, &rules)?)}),
         )
     }
 }

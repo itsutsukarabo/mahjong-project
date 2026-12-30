@@ -8,7 +8,7 @@ import type { GameMessage, GameRules, GameUpdate } from "../src/game-protocol";
 import { DEFAULT_PACING, NO_PACING, Pacer, type Pacing, PausableClock, WIN_MS } from "../src/pacing";
 import { runTable, type TableEngine } from "../src/table-loop";
 import { RESULT_WAIT, resultWaitMs, showInputOf, showMs } from "@mj/table-model";
-import { soloWindowOf, waitSoloWindow, WINDOW_WAITS, waitWindow, windowOf, type WinAt } from "../src/win-wait";
+import { resultLine, soloWindowOf, waitSoloWindow, WINDOW_WAITS, waitWindow, windowOf, winAt, type WinAt } from "../src/win-wait";
 import { VirtualClock } from "./virtual-clock";
 
 beforeAll(async () => {
@@ -100,6 +100,21 @@ const DOUBLE_RON = 218;
 // 1 人の対局の輪（Worker。オーナー 2026-12-19、GAME_FRIEND_FLOW §8 第4版）：どのルールでも和了・流局のたびに、オンラインと同じ演出の窓。
 // 局を終える窓は OK まで（上限なし）、局が続くフィーバーの和了と同時のロンの 1 人目は 演出 ＋ 2 秒（OK で早く閉じる）。残りの秒は送らない
 const PRESS_LATE = 30_000;
+
+describe("the line of a window (GAME_PROTOCOL §5.8 第30版, S1-h A1)", () => {
+  it("is the last hora or ryukyoku; with chips the update of the last window ends with kyoku_end, which is skipped", () => {
+    const hora = { type: "hora", kyoku_idx: 2, event_idx: 40 };
+    const draw = { type: "ryukyoku", kyoku_idx: 3, event_idx: 70 };
+    const end = (k: number, i: number) => ({ type: "kyoku_end", kyoku_idx: k, event_idx: i });
+    expect(resultLine([{ type: "dahai" }, hora])).toBe(hora);
+    expect(resultLine([{ type: "dahai" }, hora, end(2, 41)])).toBe(hora);
+    expect(resultLine([draw, end(3, 71)])).toBe(draw);
+    expect(winAt([hora, end(2, 41)])).toEqual({ kyoku_idx: 2, event_idx: 40 });
+    expect(winAt([draw])).toEqual({ kyoku_idx: 3, event_idx: 70 });
+    // 窓は和了・流局の後だけ（kyoku_end の前がほかの行なら、送り方の誤り）
+    expect(() => winAt([{ type: "dahai", kyoku_idx: 0, event_idx: 1 }, end(0, 2)])).toThrow("the wait of a win comes after dahai");
+  });
+});
 
 describe("the windows of a game alone", () => {
   it("nobody presses: a fever win that goes on closes 2 s after the show; the win or the draw that ends the kyoku waits for OK (still open after 30 s)", async () => {

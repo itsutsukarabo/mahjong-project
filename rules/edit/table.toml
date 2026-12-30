@@ -269,6 +269,7 @@ off = { "riichi.furiten_riichi" = true, "riichi.auto_win_after_riichi" = false }
 
 [base.tenhou-sanma]
 title = "天鳳三麻"
+tab = "3麻"                  # 通算成績のタブの短い名前（S1-h の B1。基本から変えたルールは「3麻①」「3麻②」…）
 preset = "tenhou-sanma-v1"   # 凍結の版（D-173：対戦は当面これで打つ）
 edit = true
 # 見せるが押せない。tiles.manzu は段 1 では固定（Q6）、1 局戦の飛びは D-012
@@ -279,6 +280,7 @@ basic = { "table.length" = ["single", "hanchan"] }
 
 [base.tenhou-yonma]
 title = "天鳳四麻"
+tab = "4麻"
 preset = "tenhou-yonma-v1"   # 凍結の版（フィーバー e8a610a1、GAME_RULES_EDIT §11 の 3）
 edit = true
 # 4 人では払いは standard（validate の R3）。萬子と北抜きは選べる（R4・R15 はフィーバーが外した f4b47435。オーナー 2026-12-30）。
@@ -296,3 +298,96 @@ edit = false                 # 詳細設定の入口を出さない（持ち時�
 fixed = []
 values = {}
 basic = { "table.length" = ["single"] }
+
+# パネル（対局中のルールの画面、S1-g）で値に出す短い言葉（オーナー 2026-12-30：docs/research/PANEL_LABELS_PROPOSAL.md の 157 個、4 つを直して）。
+# 項目 → 値 → 言葉。値はカタログの値（真偽は "true"・"false"）。書かない値は今の文のまま。詳細設定の窓は今の長い文のまま（パネルだけ）。
+# テスト：crates/mj-wasm/tests/rules_edit_table.rs（12 字以下・同じ項目で重ならない・カタログにある項目と値）
+[short]
+"table.length" = { single = "1局戦", hanchan = "東南戦（半荘）" }
+"table.extension" = { none = "なし", sudden_death = "あり（サドンデス）" }
+"table.extension_threshold_counts_kyotaku" = { true = "供託を含める", false = "持ち点だけ" }
+"table.extension_renchan" = { continue = "連荘を続ける", end_if_reached = "届いていれば終わる" }
+"table.oorasu_stop" = { none = "なし（続行）", auto = "あり（トップなら終了）" }
+"table.tobi" = { none = "なし", below_zero = "0点未満で終了", zero_or_below = "0点以下で終了" }
+"table.tobi_single_kyoku" = { none = "なし", below_zero = "0点未満で終了", zero_or_below = "0点以下で終了" }
+"table.tie_break" = { seat_order = "起家に近い方が上", split = "ウマ・オカを等分" }
+"table.leftover_kyotaku" = { top = "トップが受け取る", discard = "誰も受け取らない" }
+"points.tsumo_payment" = { loss = "ツモ損", split = "北家の分を等分", standard = "四麻の払い" }
+"points.kiriage_mangan" = { true = "あり", false = "なし" }
+"points.rinshan_tsumo_fu" = { true = "2符を付ける", false = "付けない" }
+"tiles.manzu" = { all = "1m〜9m（全部）", terminals_only = "1m・9mだけ", ones_sevens_fi_ba = "1m・7m・フィ萬・バ萬" }
+"wall.layout" = { dead_wall_constant = "王牌を残す", fixed_rinshan = "嶺上牌を別の列に" }
+"wall.kan_dora_column_drawn" = { no_kan = "槓できない", kan_without_dora = "槓できる（ドラなし）" }
+"wall.haitei_on_last_rinshan" = { true = "両方付く", false = "嶺上開花だけ" }
+"calls.kuitan" = { true = "あり" }
+"calls.atozuke" = { true = "あり", false = "なし（片和了り禁止）" }
+"calls.kuikae" = { forbidden = "なし", suji_allowed = "筋だけ切れる" }
+"calls.haitei_call" = { true = "鳴ける" }
+"calls.kan_on_haitei" = { true = "できる", false = "できない" }
+"calls.multi_ron_deposit" = { upstream = "上家取り", split = "本場は各自・供託は等分" }
+"calls.daiminkan_rinshan_pao" = { true = "あり", false = "なし" }
+"calls.furiten_on_yakuless_pass" = { true = "見逃しになる", false = "見逃しにならない" }
+"riichi.requires_draw" = { true = "できない" }
+"calls.furiten_tsumo" = { true = "できる", false = "できない（禁止）" }
+"riichi.ankan_after_riichi" = { wait_unchanged = "待ちが変わらなければ", form_unchanged = "形も変わらなければ" }
+"riichi.no_deposit_on_deal_in" = { true = "出さない", false = "出す" }
+"riichi.pure_karaten_riichi" = { true = "できる", false = "できない" }
+"dora.ura" = { true = "あり" }
+"dora.kan_dora" = { true = "あり" }
+"dora.kan_ura" = { true = "あり" }
+"dora.kan_dora_timing" = { ankan_immediate = "暗槓だけ即乗り", all_delayed = "全部後めくり", ankan_immediate_after_pass = "暗槓は即・ほかは通過後" }
+"dora.kan_dora_on_kita" = { true = "北抜きでめくる", false = "めくらない" }
+"dora.ippatsu_on_chankan" = { true = "付く", false = "付かない" }
+"dora.chankan_precedes_pending_kan_dora" = { true = "槍槓が先（乗らない）", false = "先にめくる（乗る）" }
+"dora.kita_ron_precedes_pending_kan_dora" = { true = "ロンが先（乗らない）", false = "先にめくる（乗る）" }
+"kita.mode" = { none = "なし", nukidora = "あり（抜きドラ）" }
+"kita.mandatory" = { true = "強制", false = "任意" }
+"kita.after_pon" = { true = "抜ける" }
+"kita.after_riichi" = { drawn_only = "ツモった北だけ" }
+"kita.ron_on_kita" = { true = "できる" }
+"kita.ron_on_discard" = { true = "できる", false = "できない" }
+"kita.ron_counts_as_chankan" = { true = "付く" }
+"kita.breaks_ippatsu" = { true = "消える" }
+"kita.ippatsu_on_kita_ron" = { true = "付く", false = "付かない" }
+"kita.breaks_first_turn" = { true = "終わる" }
+"kita.north_as_meld" = { otakaze = "オタ風", yakuhai = "いつも役牌" }
+"kita.furiten" = { true = "捨て牌とみなす", false = "関わらない" }
+"kita.pon_north" = { false = "できない" }
+"kita.daiminkan_north" = { true = "できる", false = "できない" }
+"kita.ankan_north" = { false = "できない" }
+"kita.on_haitei" = { true = "抜ける" }
+"kita.discardable" = { false = "切れない" }
+"draws.kyushu_kyuhai" = { true = "あり" }
+"draws.suukaikan" = { true = "あり", false = "なし" }
+"draws.suukaikan_ron_only" = { true = "ロンだけ", false = "鳴きも聞く" }
+"draws.kita_after_fourth_kan_aborts" = { true = "流局する", false = "流局しない" }
+"draws.all_riichi" = { true = "流局" }
+"draws.same_wind_discards" = { true = "流局" }
+"draws.all_ron" = { true = "流局", false = "流局しない" }
+"draws.abortive_renchan" = { true = "連荘", false = "親流れ" }
+"draws.nagashi_mangan" = { true = "あり" }
+"draws.nagashi_value" = { mangan = "満貫", yakuman = "役満" }
+"draws.nagashi_payment" = { as_tsumo = "ツモと同じ", split_mangan = "ロンの点を等分" }
+"draws.nagashi_pays_honba" = { true = "受け取る" }
+"draws.nagashi_takes_kyotaku" = { true = "受け取る", false = "場に残す" }
+"draws.nagashi_with_own_calls" = { true = "成立する", false = "成立しない" }
+"draws.renchan" = { agari = "和了連荘", tenpai = "聴牌連荘", always = "流局なら連荘" }
+"draws.keishiki_tenpai" = { any = "役なし・4枚使いも可", no_pure_karaten = "4枚使いはノーテン", yaku_required = "役が要る（4枚使い不可）" }
+"draws.noten_declaration" = { true = "あり" }
+"yaku.extra_yakuman" = { manzu_honitsu = "萬子の混一色" }
+"yaku.riichi_only_ron_yakuman" = { true = "役満", false = "1翻" }
+"yakuman.composite" = { true = "あり" }
+"yakuman.double_special" = { true = "あり" }
+"yakuman.pao" = { daisangen = "大三元", daisuushii = "大四喜", suukantsu = "四槓子" }
+"yakuman.pao_ron_split" = { true = "半分ずつ" }
+"yakuman.pao_scope" = { full = "全額", pao_yaku_only = "包の役満の分だけ" }
+"yakuman.pao_honba" = { pao = "包の人が全部", normal = "ふつう" }
+"yakuman.pao_tsumo_honba" = { tsumo_total = "全員分の合計", ron_amount = "ロンと同じ額" }
+"yakuman.kokushi_ron_on_ankan" = { true = "できる" }
+"yakuman.tenhou_win_tile" = { drawn = "第1ツモの牌", best = "いちばん高い牌" }
+"chips.enabled" = { true = "あり", false = "なし" }
+"chips.values.aka_when_open" = { true = "付く" }
+"chips.values.kazoe_yakuman_counts" = { true = "付く", false = "付かない" }
+"log_visibility.ankan" = { open = "公開", closed = "本人だけ" }
+"log_visibility.ryukyoku_reveal" = { tenpai_only = "聴牌者だけ", all = "全員", none = "公開しない" }
+"time.enabled" = { true = "あり", false = "なし" }

@@ -9,7 +9,7 @@ import { initSync, TableSession } from "@mj/engine/wasm";
 import { createRequire } from "node:module";
 import { expect, test } from "./guard";
 import { onFailure } from "./game-actions";
-import { fakeServer, finishedYonma, roomRules } from "./fake-room";
+import { fakeServer, finishedYonma, roomRules, tabOf } from "./fake-room";
 
 test.use(onFailure);
 test.beforeEach(({}, info) => {
@@ -81,7 +81,7 @@ test("screenshot: the center of the table in the second game of a fever room sho
   const row = (member: number, name: string, total: number) => ({ member, name, games: 1, ranks: [1, 0, 0], mean_rank: 1, mean_score: total, total_score: total, standin_games: 0 });
   const s = await room(page, {
     room: { members, seats, ...roomRules("fever-sanma", "single", { enabled: true, per_action: 3, reserve: 20 }), games: [] },
-    tabs: [{ rules: "fever-sanma", length: "single", rows: [row(0, "あなた", 12345), row(1, "友人", -6789)] }],
+    tabs: [await tabOf({ base: "fever-sanma", edits: { "table.length": "single" } }, [row(0, "あなた", 12345), row(1, "友人", -6789)])],
   });
   await expect(page.locator("#lobbyStats .stats-table tbody tr")).toHaveCount(2);
   s.ws().send(JSON.stringify({ type: "started", seat: 0, rules: roomRules("fever-sanma", "single", { enabled: true, per_action: 3, reserve: 20 }).rules }));

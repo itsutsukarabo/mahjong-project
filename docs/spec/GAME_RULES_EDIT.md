@@ -248,10 +248,11 @@ PLAN §3.2・§8 のとおり、エンジンと同じ所に置いて、画面・
 
 ### 6.2 祝儀の表示（PLAN §7）
 
-- 祝儀のあるルール（`chips.enabled = true`）だけ、結果の窓・対局の終わりの窓・通算成績に、祝儀の枚数と点数に直した値（`chips.values.point_value` × 枚数）を、点数とは別の欄で出す（LOG_FORMAT §4.5 のとおり、牌譜は枚数だけ）
-- 局の結果の窓：和了者の行に `chips.items` の内訳（一発・赤・裏・役満）、全員の行にその局の移動（`chips.deltas`）
-- 対局の終わり：`chips_total` と点数に直した値。成績の表に「祝儀」の列（祝儀のあるタブだけ）
-- 結果の窓の祝儀の欄は、共通の部品（`@mj/table-overlay`）の持ち主の配信に依頼として書く（Q15 の答え。共通の部品は対戦から直さない）
+- 祝儀のあるルール（`chips.enabled = true`）だけ、結果の窓・対局の終わりの窓・通算成績に、**祝儀の枚数**を、点数とは別の欄で出す。**点に直した値の欄は出さない**（PLAN 8 版 §7、オーナー 2026-12-28。点数の欄には混ぜない。LOG_FORMAT §4.5 のとおり、牌譜は枚数だけ）。前の版のここの「`chips.values.point_value` × 枚数を出す」は PLAN と違っていたので消した（オーナー 2026-12-30）
+- 局の結果の窓：**祝儀の動きがあった局だけ**に祝儀の欄（PLAN §7）。和了者の行に `chips.items` の内訳（一発・赤・裏・役満）、全員の行にその局の移動（`chips.deltas`）。共通の部品（`@mj/render-2d` の結果の窓の `resultChips`）の欄を使う（牌譜の再生と同じ `endChips`）
+  - 窓に出す祝儀は、同じ局の `kyoku_end` の卓の `chips`。そのため祝儀のあるルールでは、局の最後の和了・流局の後に `kyoku_end` まで送ってから切る（S1-h A1、オーナー 2026-12-30。GAME_PROTOCOL §5.8 第30版）。局の途中の和了の窓（フィーバーで局が続く和了・同時のロンの 1 人目）には出さず、局の最後の窓に出す。祝儀のないルールは今までどおり
+- 対局の終わり：`chips_total`（枚数）。成績の表に「祝儀」の列（祝儀のあるタブだけ。枚数）
+- 通算成績：新しい成績の行に席ごとの `chips_total` を残す。前の行は、読む時に、残してある牌譜の `game_end.chips_total` から埋める。牌譜がなければ「—」。前のファイルは書き替えない（S1-h C1、オーナー 2026-12-30）
 
 ## 7. RuleBot のテスト（PLAN §3.3）
 
@@ -343,3 +344,38 @@ PLAN §3.2・§8 のとおり、エンジンと同じ所に置いて、画面・
 3. **PLAN §2.1「フィーバー三麻は持ち時間も変えられない」**：今はフィーバーにも PC の持ち時間の設定が効く（GAME_UI §9.16）。動きが変わる（§4.2、Q13）
 4. **PLAN §2.2「長さ（1 局戦・東風戦・半荘）」**：東風戦は今の対戦にない（mj-wasm の `Length`・TS の `GameLength` は `single`・`hanchan` だけ）。エンジン（mj-core）は持つので、mj-wasm と TS に足す（対戦の持ち物）
 5. PLAN §2.1 の天鳳三麻のプリセット `rules/tenhou-sanma-v1.toml`、§3.1 の `CATALOG` の 176 項目、§7 の LOG_FORMAT 155 行の `ADDED_KEYS`、§2.3 の `Item::play`・GAME_PROTOCOL §6.2 の `model_check`、§4.1 の `web/packages/render-2d/assets/tiles/colors/` は、今のコードと合っていた
+
+## 13. 段 1 の締めの表（2026-12-30、オーナーの頼み 2026-12-30 21:40 の項目 4）
+
+PLAN 8 版（`docs/spec/CUSTOM_RULES_PLAN.md`）の §2・§3・§6・§7・§8 の段 1 の行と、§8 の区切り S1-a〜S1-h。コミットは main のもの（`git log` で見た）。テストは主なものだけ。
+
+### 13.1 PLAN の行
+
+| PLAN | 中身 | コミット | テスト | 残り |
+|---|---|---|---|---|
+| §2.1 | 基本の 3 つ（天鳳三麻 v1・天鳳四麻・フィーバー三麻）、雀魂三麻は出さない、フィーバー三麻は詳細設定なし・持ち時間もプリセットのまま、古いフィーバーの部屋は読む時に直す | 19ed3eac（表）・911734e2（四麻）・82c71c0f（古いフィーバーの部屋） | `rules_edit_table.rs`（表とカタログ）、game-server `room-store.test.ts` | なし |
+| §2.2 | 長さ・持ち時間を詳細設定へ、友人戦は持ち時間が必ず、基本を替えても持ち時間を持ち越す | 76a9a3c9（第29版）・ad142c1e・7db85df2（S1-d）・d3b4b21d（S1-f） | `game.rs` の単体、Playwright `game-rules-edit.spec.ts`・`game-time.spec.ts`・`game-online.spec.ts` | なし |
+| §2.3 | 値で比べる、打ち方に効く項目で AI を外す、友人戦は空き席・1 人は RuleBot | 8db44407（`model_check_rules`）・7db85df2・d3b4b21d（`seat_cleared`） | `rules_edit_rules.rs`（モデルは値で比べる）、Playwright（AI が外れる・戻せる） | なし |
+| §2.4 | 1 人・友人戦の両方、友人戦はホストだけ・見るだけの窓、対局中のパネル（短い言葉・長い文） | 7db85df2・d3b4b21d・3465ad58（S1-g）・a6e2a5fe（写し）・短い言葉は S1-h と同じ push（下の §13.2） | Playwright `game-rules-panel.spec.ts`、`rules_edit_table.rs` の `the_short_words_fit_the_panel` | 牌の効果の一覧は段 3（GAME_TILES_UI） |
+| §2.5 | 天鳳の基本の上のフィーバー由来の項目（アリス系・リーチのみの役満・萬子の混一色・フリテンリーチ禁止・国士の暗槓ロン・山の形） | 19ed3eac・1bb0345e（山の形）・28ba6f19（四麻で萬子の混一色を出さない） | `rules_edit_rulebot.rs`（全部の値で RuleBot） | アリス系は今の `alice.*` が `fixed_rinshan`・han_linear を求める（§12 の 1）。新しいアリスは段 2（CUSTOM_TILES_PLAN T5） |
+| §2.6 | フリテンリーチ禁止（2 つのキーを 1 つの項目）・フリテンアガリ禁止（`calls.furiten_tsumo`） | 19ed3eac（組の項目）・a7241e39（キー、フィーバー） | `rules_edit_table.rs`（組の項目）、`rules_edit_rules.rs` | なし |
+| §2.7 | 人数の関係（R3 は残す・R4・R15 を外す）、四麻の北抜き | f4b47435（フィーバー）・911734e2・63d1c3f0・1ece1346（K1 の両方の向き・R5/R7） | `rules_edit_rules.rs`、Playwright `game-yonma.spec.ts`、配信・再生 f2a9f142 | なし |
+| §3.1 | 出し方の表とずれのテスト | 19ed3eac・f589eee2（shown.toml） | `rules_edit_table.rs` | なし |
+| §3.2 | つられて変わる項目を直して知らせる、validate を必ず通る | 8db44407・1ece1346・a4ed4759（向きごとの言葉） | `rules_edit_rules.rs`（`every_repair_says_which_way_it_went` ほか） | なし |
+| §3.3 | 出す値の全部で RuleBot が打てる | 6d7d9a90・1bb0345e | `rules_edit_rulebot.rs`（337 局） | 半荘の自己対戦は nightly に頼む案（フィーバーへの頼み、オーナーが渡す） |
+| §6 | 文字列（全部の値）・保存の一覧は作らない・部屋のファイル・サーバーの validate・成績のタブ（持ち時間だけは分けない、「4麻①」） | af5466cc（S1-e）・d3b4b21d・タブは S1-h | Rust `rules_edit_rules.rs`（往復）、game-server `rooms-kept.test.ts`、Playwright `game-stats-tabs.spec.ts` | 牌の設定の文字列は段 3 |
+| §7 | 牌譜に全部の値、祝儀は枚数だけ（点に直した欄は出さない）・動いた局だけ | 04e7fee1（結果の窓の祝儀の欄、配信）・S1-h（窓に kyoku_end の祝儀・成績の祝儀の列） | Rust `chips_cut.rs`、Playwright `game-chips-window.spec.ts`・`game-stats-tabs.spec.ts` | 新しい色・効果の牌譜の版・再生・配信は段 2・段 3 |
+| §8 段 1 | 上の全部 | — | — | 下の §13.2 |
+
+### 13.2 区切り（§8）
+
+| 区切り | コミット | テスト | 残り |
+|---|---|---|---|
+| S1-a | 19ed3eac | `rules_edit_table.rs` | なし |
+| S1-b | 8db44407・4efb231d | `rules_edit_rules.rs` | なし |
+| S1-c | 6d7d9a90・1bb0345e | `rules_edit_rulebot.rs`（8 本、337 局） | 半荘の自己対戦（nightly の頼み） |
+| S1-d | ad142c1e・7db85df2・b8827c3f・234db1ef・写し d3b59e9a | Playwright `game-rules-edit.spec.ts` ほか | なし |
+| S1-e | af5466cc・写し 0406eae9 | Rust の往復、Playwright | なし |
+| S1-f | 76a9a3c9（第29版）・d3b4b21d・82c71c0f・写し 7f113981 | game-server の単体、Playwright `game-online.spec.ts` | なし |
+| S1-g | 3465ad58・写し a6e2a5fe・短い言葉（S1-h と同じ push） | Playwright `game-rules-panel.spec.ts` | なし |
+| S1-h | （この節を足した push。GAME_PROTOCOL 第30版） | Rust `chips_cut.rs`、game-server `rooms-kept.test.ts`、Playwright `game-chips-window.spec.ts`・`game-stats-tabs.spec.ts`、写し（web-snapshots を 2 回撮ってバイトで同じ） | なし |
