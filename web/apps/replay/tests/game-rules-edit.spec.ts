@@ -85,7 +85,7 @@ test("a change that moves another item: the engine repairs it and the notice win
   expect(errors).toEqual([]);
 });
 
-test("tenhou-yonma: kita and the manzu can be changed; turning kita on raises the rinshan limit to 8 with a notice (owner 2026-12-28, 12-30)", async ({ page }) => {
+test("tenhou-yonma: kita and the manzu can be changed; kita on/off moves the rinshan limit 4 <-> 8 and terminals-only manzu sets red 5m to 0, each with a notice (owner 2026-12-28, 12-30)", async ({ page }) => {
   await page.route("**/models/index.json", (r) => r.fulfill({ json: { models: [] } }));
   const errors = await open(page, "&rules=tenhou-yonma");
   await page.locator("#rulesOpen").click();
@@ -97,10 +97,28 @@ test("tenhou-yonma: kita and the manzu can be changed; turning kita on raises th
   await row(page, "kita.mode").locator("select").selectOption("nukidora");
   await expect(page.locator("#rulesNotice")).toBeVisible();
   await expect(page.locator("#rulesNoticeList li")).toHaveCount(1);
-  await expect(page.locator("#rulesNoticeList li")).toContainText("「4」から「8」に直しました（北抜きを入れたので、嶺上ツモの上限を 4 ＋ 抜ける牌の枚数にしました）");
+  const k1 = "北抜きの有無に合わせて、嶺上ツモの上限を 4 ＋ 抜ける牌の枚数（北抜きなしなら 4）にしました";
+  await expect(page.locator("#rulesNoticeList li")).toContainText(`「4」から「8」に直しました（${k1}）`);
   await page.keyboard.press("Escape");
   await expect(row(page, "wall.rinshan_max").locator("input")).toHaveValue("8");
   await expect(row(page, "kita.mandatory")).not.toHaveAttribute("data-inactive", "1");
+  // 外すと 8 から 4 に戻して知らせる（オーナー 2026-12-30：入れて外せば基本と同じ）
+  await row(page, "kita.mode").locator("select").selectOption("none");
+  await expect(page.locator("#rulesNoticeList li")).toHaveCount(1);
+  await expect(page.locator("#rulesNoticeList li")).toContainText(`「8」から「4」に直しました（${k1}）`);
+  await page.keyboard.press("Escape");
+  await expect(row(page, "wall.rinshan_max").locator("input")).toHaveValue("4");
+  // 萬子を 1m・9m だけにすると、赤 5m を 1 から 0 にして知らせる。全部に戻すと 1 に戻す（オーナー 2026-12-30）
+  const r5 = "萬子に合わせて、赤 5m の枚数を直しました（5m のない萬子では 0 枚、5m を戻したら基本の枚数）";
+  await row(page, "tiles.manzu").locator("select").selectOption("terminals_only");
+  await expect(page.locator("#rulesNoticeList li")).toHaveCount(1);
+  await expect(page.locator("#rulesNoticeList li")).toContainText(`「1」から「0」に直しました（${r5}）`);
+  await page.keyboard.press("Escape");
+  await expect(row(page, "tiles.red_fives.m").locator("input")).toHaveValue("0");
+  await row(page, "tiles.manzu").locator("select").selectOption("all");
+  await expect(page.locator("#rulesNoticeList li")).toContainText(`「0」から「1」に直しました（${r5}）`);
+  await page.keyboard.press("Escape");
+  await expect(row(page, "tiles.red_fives.m").locator("input")).toHaveValue("1");
   expect(errors).toEqual([]);
 });
 

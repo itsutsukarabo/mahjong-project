@@ -456,7 +456,7 @@ const fn rel(
 /// `Rules::validate`（`crates/mj-core/src/rules.rs`）の確かめの全部。並びは validate の順。
 /// validate に確かめが足されると、テスト `every_validate_message_is_in_relations` が落ちる。
 /// mj-core の関係の番号（`Violation::id()`、2026-12-28 に main へ）も `keys` に持ち、番号ごとに直し方が 1 つに決まることをテストで確かめる
-/// （同じ番号の確かめが 2 つある所：萬子と赤 5m の 2 つは、どちらも断る）
+/// （同じ番号の確かめが 2 つある所：萬子と赤 5m の 2 つは、どちらも直す。萬子を変えた時に赤 5m を 0 にする：オーナー 2026-12-30）
 pub const RELATIONS: &[Relation] = {
     use Handling::*;
     &[
@@ -483,7 +483,7 @@ pub const RELATIONS: &[Relation] = {
             "R5",
             "tiles.manzu+tiles.red_fives.m",
             "tiles.red_fives.m must be 0 when 5m is not used",
-            Refuse,
+            Repair,
         ),
         rel("R6", "", "{key} must be <= 4", NotReachable),
         rel(
@@ -514,7 +514,7 @@ pub const RELATIONS: &[Relation] = {
             "R7",
             "tiles.manzu+tiles.red_fives.m",
             "tiles.red_fives.m must be 0 with ones_sevens_fi_ba (no 5m)",
-            Refuse,
+            Repair,
         ),
         rel(
             "R7",
@@ -725,7 +725,12 @@ pub fn because_text(id: &str) -> &'static str {
     match id {
         "R18" => "王牌の枚数は、ドラ表示牌の枠の 2 倍より少なくできません",
         "R21" => "1 手の時間も予備の時間も 0 なので、持ち時間をなしにしました",
-        "K1" => "北抜きを入れたので、嶺上ツモの上限を 4 ＋ 抜ける牌の枚数にしました",
+        "K1" => {
+            "北抜きの有無に合わせて、嶺上ツモの上限を 4 ＋ 抜ける牌の枚数（北抜きなしなら 4）にしました"
+        }
+        "R5" => {
+            "萬子に合わせて、赤 5m の枚数を直しました（5m のない萬子では 0 枚、5m を戻したら基本の枚数）"
+        }
         "R19" => {
             "嶺上牌の別の列は、山の形が fixed_rinshan の時だけ使い、嶺上ツモの上限はその枚数までです"
         }
@@ -905,18 +910,43 @@ impl Table {
                 );
             }
         }
-        // K1：北抜きを入れたら、嶺上ツモの上限を 4 ＋ 抜ける牌の枚数に上げる（足りない時だけ。下げない。validate の関係ではなく、
-        // オーナーの決め 2026-12-28：嶺上ツモの上限 ＝ 4 ＋ 抜ける牌の枚数、四麻で北 4 枚なら 8。上げなければ北 4 枚の後に槓できない）
+        // R5：萬子を 5m のない形にしたら赤 5m を 0 に（直し方は 1 つ：5m が山にない時に赤 5m だけ残ることはない）。
+        // 5m のある形に戻したら、赤 5m を基本の枚数に戻す（K1 と同じく、入れて戻せば基本と同じ値＝変えていない扱い：PLAN §2.3。
+        // オーナー 2026-12-30）。赤 5m の方を変えた時は直さない（validate が断る）
+        if key == "tiles.manzu" {
+            let has_five = |m: Option<&str>| m == Some("all");
+            let (was, now) = (
+                has_five(
+                    lookup(&rules_to_table(&before), "tiles.manzu").and_then(toml::Value::as_str),
+                ),
+                has_five(lookup(&t, "tiles.manzu").and_then(toml::Value::as_str)),
+            );
+            let red = int(&t, "tiles.red_fives.m");
+            if !now && red != 0 {
+                fix(&mut t, "tiles.red_fives.m", toml::Value::Integer(0), "R5");
+            } else if now && !was && red == 0 {
+                let base_red = self.preset(base)?.tiles.red_fives.m as i64;
+                if base_red != 0 {
+                    fix(
+                        &mut t,
+                        "tiles.red_fives.m",
+                        toml::Value::Integer(base_red),
+                        "R5",
+                    );
+                }
+            }
+        }
+        // K1：北抜きを入れたら、嶺上ツモの上限を 4 ＋ 抜ける牌の枚数に上げる（足りない時だけ）。外したら、上限がその値のままなら 4 に戻す
+        // （validate の関係ではなく、オーナーの決め 2026-12-28：嶺上ツモの上限 ＝ 4 ＋ 抜ける牌の枚数、四麻で北 4 枚なら 8。上げなければ北 4 枚の後に
+        // 槓できない。戻すのはオーナー 2026-12-30：入れて外せば基本と同じ値＝変えていない扱い〔PLAN §2.3〕。人が別の値にした上限は変えない）
         let mut max_raised = false;
-        if key == "kita.mode"
-            && before.kita.mode != KitaMode::Nukidora
-            && lookup(&t, "kita.mode").and_then(toml::Value::as_str) == Some("nukidora")
-        {
-            let copies = lookup(&t, "tiles.copies")
+        let mut max_lowered_from = None;
+        let nuki_max = |t: &toml::Table| {
+            let copies = lookup(t, "tiles.copies")
                 .and_then(toml::Value::as_table)
                 .cloned()
                 .unwrap_or_default();
-            let nuki: i64 = lookup(&t, "kita.tiles")
+            let nuki: i64 = lookup(t, "kita.tiles")
                 .and_then(toml::Value::as_array)
                 .map(|a| {
                     a.iter()
@@ -925,10 +955,21 @@ impl Table {
                         .sum()
                 })
                 .unwrap_or(0);
-            let want = (4 + nuki).min(16);
+            (4 + nuki).min(16)
+        };
+        let nuki_now = lookup(&t, "kita.mode").and_then(toml::Value::as_str) == Some("nukidora");
+        if key == "kita.mode" && before.kita.mode != KitaMode::Nukidora && nuki_now {
+            let want = nuki_max(&t);
             if int(&t, "wall.rinshan_max") < want {
                 fix(&mut t, "wall.rinshan_max", toml::Value::Integer(want), "K1");
                 max_raised = true;
+            }
+        }
+        if key == "kita.mode" && before.kita.mode == KitaMode::Nukidora && !nuki_now {
+            let (was, max) = (nuki_max(&t), int(&t, "wall.rinshan_max"));
+            if max == was && max > 4 {
+                fix(&mut t, "wall.rinshan_max", toml::Value::Integer(4), "K1");
+                max_lowered_from = Some(max);
             }
         }
         // R19：嶺上牌の別の列は fixed_rinshan の時だけ（1 枚以上・上限 ≦ 枚数）、ほかの形では 0。変えた側でない方を直す
@@ -945,6 +986,14 @@ impl Table {
                     &mut t,
                     "wall.rinshan_tiles",
                     toml::Value::Integer(max.max(1)),
+                    "R19",
+                );
+            } else if max_lowered_from == Some(tiles) && tiles > max {
+                // K1 が上限を戻した時、列の枚数が上がった上限のままなら一緒に戻す（入れて外せば基本と同じ）
+                fix(
+                    &mut t,
+                    "wall.rinshan_tiles",
+                    toml::Value::Integer(max),
                     "R19",
                 );
             } else if tiles >= 1 && max > tiles {

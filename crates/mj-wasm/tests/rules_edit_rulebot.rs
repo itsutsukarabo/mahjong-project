@@ -222,7 +222,8 @@ fn yonma_pairs(t: &Table) -> Vec<Variant> {
     }
     out.push(Variant {
         base,
-        pre: vec![("tiles.red_fives.m", V::Integer(0))],
+        // 赤 5m は R5 で 0 に直る（オーナー 2026-12-30）
+        pre: vec![],
         key: "tiles.manzu".into(),
         value: V::String("terminals_only".into()),
     });
