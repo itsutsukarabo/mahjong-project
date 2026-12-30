@@ -118,6 +118,9 @@ jobs:
           key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
 
       - name: Playwright browser
+        # 上限 20 分（いつもは 10〜30 秒、遅い時で 8.5 分。CI 52652635966 で apt-get update が azure の置き場の前で 6 時間止まり、
+        # job の上限まで待って cancelled になった。2026-12-30）
+        timeout-minutes: 20
         working-directory: web/apps/replay
         run: |
           # chromium に要らない Microsoft の apt の置き場を外す（403 を返すと apt-get update ごと落ちる。CI 49590439582）
