@@ -151,15 +151,131 @@ tree_of() {
   echo "$1"
 }
 
+# ---- Windows でプロセスの木を止める（kill_tree_win。オーナー 2026-12-30。taskkill /T の置き換え）
+# taskkill /T（と Git for Windows の terminate_process_tree）は、親の PID の番号（th32ParentProcessID）だけで子をたどる。親が先に終わって
+# その番号が別のプロセスに使い回されると、関係のないプロセスまで木に入る（2026-12-29 06:06 ごろに学習の木が消えた件の見込み）。
+# ここでは、起動した時刻で親子を照合してから止める（学習の tools/launch_hidden.py の tree・stop と同じ考え方。名前では絞らない）：
+#   1. 取る値：全部のプロセスの PID・親の PID・起動した時刻（Win32_Process の ProcessId・ParentProcessId・CreationDate。
+#      CreationDate は 1 µs の細かさ。UTC の Ticks で持つ）。根が見つからない・根の起動した時刻が渡された値と違う時は、何も止めない
+#   2. たどり方：根から幅優先で、親の PID が木の中の P と同じで、起動した時刻が P と同じか後のものだけを子として足す。P より前に起動したものは、
+#      番号が使い回される前の別のプロセスの子なので、たどらない（使い回しで紛れ込むプロセスは、必ずその親より前に起動している）
+#   3. 止める順：親から先に 1 つずつ（/T は使わない。葉から止めると、まだ生きている親が次の子を起こす）
+#   4. 止める直前の確かめ：その PID のプロセスを開いて（[Diagnostics.Process]::GetProcessById）、起動した時刻を 1 µs に切り捨てた値が
+#      1 の値と同じ時だけ、開いたものを止める（Kill。開いたハンドルで止めるので、確かめと止める間に番号が使い回されることはない）
+#   5. 見回し：止めた後、木の PID を親に持ち、起動した時刻がその親と同じか後のプロセス（止めている間に生まれた子）があれば、
+#      20 回まで、0.2 秒ごとに見回して止める（学習の launch_hidden.py の 56f14f3c と同じ）
+#   6. 記録：止めた PID（killed=）と止めなかった PID（skipped=、訳つき）を 1 行ずつ出す。push.sh はそれを記録の mj-push-log に書く
+# 起動した時刻の細かさ（2026-12-30 に手元で測った）：Get-Process は 100 ns、CreationDate は 1 µs。子は親の 3〜10 ms 後に起動していた。
+# 使い回しで紛れ込むプロセス X は、元の親が生きている間に起動し、元の親が終わってから、根が同じ番号で起動する。X と根が同じ 1 µs に入ることは
+# ないので、「同じか後」で取り違えない（「後」だけにすると、親と同じ 1 µs に起動した本当の子を落とす）
+# テスト用（test_push_queue.py）：MJ_KT_FAKE は偽のプロセスの一覧（1 行に「PID 親の PID 起動した時刻」。n 回目の一覧は「MJ_KT_FAKE.n」が
+# あればそれ）、止める代わりに MJ_KT_FAKE_KILLS に PID を書く。止める直前の確かめは MJ_KT_FAKE_NOW（同じ形）があればそれで見る。
+# MJ_KT_NO_TIME=1 は時刻の照合を外す（/T と同じたどり方。照合が要ることを確かめるテストだけで使う）
+KILL_TREE_PS='$ErrorActionPreference = "Continue"
+$fake = $env:MJ_KT_FAKE
+$noTime = ($env:MJ_KT_NO_TIME -eq "1")
+$script:n = 0
+function Read-Fake($f) {
+  $rows = @()
+  foreach ($l in [IO.File]::ReadAllLines($f)) {
+    $x = $l.Trim() -split "\s+"
+    if ($x.Count -ge 3) { $rows += [pscustomobject]@{ Id = [int]$x[0]; Parent = [int]$x[1]; Ticks = [long]$x[2] } }
+  }
+  return ,$rows
+}
+function Get-Snap {
+  $script:n++
+  if ($fake) {
+    $f = "$fake.$($script:n - 1)"
+    if (-not (Test-Path -LiteralPath $f)) { $f = $fake }
+    return Read-Fake $f
+  }
+  $rows = @()
+  foreach ($c in Get-CimInstance Win32_Process) {
+    if ($c.CreationDate) { $rows += [pscustomobject]@{ Id = [int]$c.ProcessId; Parent = [int]$c.ParentProcessId; Ticks = [long]$c.CreationDate.ToUniversalTime().Ticks } }
+  }
+  return ,$rows
+}
+# 止める直前の確かめと止める：起動した時刻が $ticks と同じ時だけ止める
+function Stop-Checked([int]$id, [long]$ticks) {
+  if ($fake) {
+    $now = $null
+    if ($env:MJ_KT_FAKE_NOW) { $now = (Read-Fake $env:MJ_KT_FAKE_NOW) | Where-Object { $_.Id -eq $id } | Select-Object -First 1 } else { $now = [pscustomobject]@{ Ticks = $ticks } }
+    if (-not $now) { return "skipped=$id gone" }
+    if ($now.Ticks -ne $ticks) { return "skipped=$id start-time-changed" }
+    Add-Content -LiteralPath $env:MJ_KT_FAKE_KILLS -Value "$id" -Encoding ascii
+    return "killed=$id"
+  }
+  try { $p = [Diagnostics.Process]::GetProcessById($id) } catch { return "skipped=$id gone" }
+  try {
+    $g = [long]$p.StartTime.ToUniversalTime().Ticks
+    # 1 µs に切り捨てる（整数で。double で割ると 18 桁の下の桁が丸められて、同じプロセスでも合わない）
+    if (($g - ($g % 10)) -ne $ticks) { return "skipped=$id start-time-changed" }
+    $p.Kill()
+    return "killed=$id"
+  } catch {
+    $why = $_.Exception.GetType().Name
+    try { if ($p.HasExited) { $why = "gone" } } catch {}
+    return "skipped=$id $why"
+  } finally { $p.Dispose() }
+}
+$root = [int]$env:MJ_KT_ROOT
+$snap = Get-Snap
+$r = $snap | Where-Object { $_.Id -eq $root } | Select-Object -First 1
+if (-not $r) { "skipped=$root root-gone"; exit 0 }
+if ($env:MJ_KT_ROOT_TICKS) {
+  $ok = $false
+  if ($fake) { $ok = ([long]$env:MJ_KT_ROOT_TICKS -eq $r.Ticks) } else { try { $ok = ((Get-Process -Id $root -ErrorAction Stop).StartTime.Ticks -eq [long]$env:MJ_KT_ROOT_TICKS) } catch { $ok = $false } }
+  if (-not $ok) { "skipped=$root root-start-time-differs"; exit 0 }
+}
+$known = @{}
+$known[$r.Id] = $r.Ticks
+$order = New-Object System.Collections.ArrayList
+[void]$order.Add($r)
+$i = 0
+while ($i -lt $order.Count) {
+  $p = $order[$i]
+  foreach ($c in $snap) {
+    if ($c.Parent -eq $p.Id -and $c.Id -ne $p.Id -and -not $known.ContainsKey($c.Id) -and ($noTime -or $c.Ticks -ge $p.Ticks)) {
+      $known[$c.Id] = $c.Ticks
+      [void]$order.Add($c)
+    }
+  }
+  $i++
+}
+foreach ($c in $order) { Stop-Checked $c.Id $c.Ticks }
+for ($k = 0; $k -lt 20; $k++) {
+  $late = @()
+  foreach ($c in (Get-Snap)) {
+    if ($known.ContainsKey($c.Parent) -and -not $known.ContainsKey($c.Id) -and $c.Id -ne $c.Parent -and ($noTime -or $c.Ticks -ge $known[$c.Parent])) { $late += $c }
+  }
+  if ($late.Count -eq 0) { break }
+  foreach ($c in $late) { $known[$c.Id] = $c.Ticks; Stop-Checked $c.Id $c.Ticks }
+  if (-not $fake) { Start-Sleep -Milliseconds 200 }
+}
+'
+
+# $1 の Windows の PID の木を、起動した時刻で照合してから止める（上の 1〜6）。$2 は根の起動した時刻（Get-Process の StartTime.Ticks。
+# 分かっている時だけ。違えば何も止めない）、$3 は記録の印。止めた・止めなかった PID は記録（$LOGS/$LOG_MARK）に tree_stop の行で残す
+kill_tree_win() {
+  local out
+  out="$(MJ_KT_ROOT="$1" MJ_KT_ROOT_TICKS="${2:-}" powershell.exe -NoProfile -NonInteractive -Command "$KILL_TREE_PS" </dev/null 2>/dev/null | tr -d '\r')"
+  if [ -n "$LOGS" ] && [ -d "$LOGS" ]; then
+    sed "/./!d; s/^/tree_stop $3 /" <<<"$out" >>"$LOGS/$LOG_MARK"
+  fi
+  printf '%s\n' "$out"
+}
+
 # 止められたとき：先に子（git push・検査）を止める。鍵を返した後に push が通らないように。
-# 止めるのはプロセスの木ごと（Windows は taskkill /T、CLAUDE.md の PID の決まり）。$CHILD はこの push.sh が起動して、まだ wait で
-# 刈り取っていない子なので、PID がほかのプロセスに使い回されていることはない（起動した時刻で確かめる代わり）
+# 止めるのはプロセスの木ごと（Windows は kill_tree_win、CLAUDE.md の PID の決まり）。$CHILD はこの push.sh が起動して、まだ wait で
+# 刈り取っていない子なので、根の PID がほかのプロセスに使い回されていることはない（根の起動した時刻で確かめる代わり）。根の下の子は、
+# kill_tree_win が起動した時刻で照合してたどる
 kill_child() {
   local w
   [ -n "$CHILD" ] || return 0
   w="$(cat "/proc/$CHILD/winpid" 2>/dev/null)"
-  if [ -n "$w" ] && command -v taskkill >/dev/null 2>&1; then
-    MSYS_NO_PATHCONV=1 taskkill /T /F /PID "$w" >/dev/null 2>&1
+  if [ -n "$w" ] && command -v powershell.exe >/dev/null 2>&1; then
+    kill_tree_win "$w" "" child >/dev/null
   fi
   # Linux など taskkill のない所：子の下の孫（git push・フック・検査）まで止める
   kill -TERM $(tree_of "$CHILD") 2>/dev/null
@@ -542,14 +658,14 @@ stop_load() {
     done
     read -r w t <"$LOGS/$LOAD_ID" 2>/dev/null
     if [ -n "$w" ] && [ -n "$t" ] && [ "$(win_start_ticks "$w")" = "$t" ]; then
-      MSYS_NO_PATHCONV=1 taskkill /T /F /PID "$w" >/dev/null 2>&1
+      kill_tree_win "$w" "$t" load >/dev/null
       echo "load_stopped=$w" >>"$LOGS/$LOG_MARK"
     elif kill -0 "$LOAD" 2>/dev/null; then
       # load.id がまだない・合わない：$LOAD は自分が起動して、まだ wait していない子なので、その番号はほかのプロセスに使い回されていない。
       # その子の Windows の PID（/proc/<PID>/winpid）で木ごと止める
       kw="$(cat "/proc/$LOAD/winpid" 2>/dev/null)"
       if [ -n "$kw" ]; then
-        MSYS_NO_PATHCONV=1 taskkill /T /F /PID "$kw" >/dev/null 2>&1
+        kill_tree_win "$kw" "" load >/dev/null
         echo "load_stopped=$kw by=child" >>"$LOGS/$LOG_MARK"
       else
         kill -KILL "$LOAD" 2>/dev/null
@@ -865,4 +981,6 @@ main() {
 
 # 取り込み・検査の間の書き替えでこのファイル自身が変わっても動くように、全部読み込んでから動かす。
 # exit は同じ行に置く（bash は main が終わってから次の行を読むので、別の行だと、書き替えた後のずれた位置を読む。2026-12-16）
+# テストが関数だけを読み込む時（MJ_PUSH_LIB=1 で source する）は、main を回さずに戻る
+[ -z "${MJ_PUSH_LIB:-}" ] || return 0
 main "$@"; exit

@@ -1454,3 +1454,118 @@ def test_wait_checks_gives_up_after_the_timeout(tmp_path):
         assert p.wait(60) == 64
     finally:
         stop_all([owner])
+
+
+# ---- kill_tree_win（Windows の木の止め方。起動した時刻で親子を照合する。オーナー 2026-12-30、push.sh の説明の 1〜6）
+needs_ps = pytest.mark.skipif(shutil.which("powershell.exe") is None, reason="kill_tree_win は Windows の PowerShell で動く")
+
+
+def kill_tree(tmp_path, root, snaps, ticks="", now=None, **env):
+    """偽のプロセスの一覧（snaps[0] は初めの一覧、snaps[n] は n 回目の見回しの一覧。足りなければ最後の一覧）で kill_tree_win を回す。
+    戻り値は（出力の行、止めた PID の順）"""
+    fake = tmp_path / "procs"
+    for i, rows in enumerate(snaps):
+        (tmp_path / f"procs.{i}").write_text("".join(f"{a} {b} {c}\n" for a, b, c in rows), encoding="ascii")
+    fake.write_text((tmp_path / f"procs.{len(snaps) - 1}").read_text(encoding="ascii"), encoding="ascii")
+    kills = tmp_path / "kills"
+    kills.unlink(missing_ok=True)
+    e = os.environ | env | {"MJ_KT_FAKE": str(fake), "MJ_KT_FAKE_KILLS": str(kills)}
+    if now is not None:
+        (tmp_path / "now").write_text("".join(f"{a} {b} {c}\n" for a, b, c in now), encoding="ascii")
+        e["MJ_KT_FAKE_NOW"] = str(tmp_path / "now")
+    code = 'export MJ_PUSH_LIB=1; source "$1"; LOGS=""; kill_tree_win "$2" "$3" t'
+    out = subprocess.run([BASH, "-c", code, "_", (ROOT / "tools" / "push.sh").as_posix(), str(root), ticks], env=e, capture_output=True, text=True, timeout=120)
+    got = [int(x) for x in kills.read_text(encoding="ascii").split()] if kills.exists() else []
+    return out.stdout.split(), got
+
+
+# 根 R（100）の下に、R より後に起動した子 A（101）と孫 B（102）。X（90）も親の番号は R だが、R より前に起動している
+# （R の番号が使い回される前の、別のプロセスの子）。X の子 X2（91）。関係のない U（200）
+TREE = [(1, 0, 10), (100, 1, 1000), (101, 100, 1100), (102, 101, 1200), (90, 100, 900), (91, 90, 950), (200, 1, 1050)]
+
+
+@needs_ps
+def test_tree_stop_follows_only_children_started_after_their_parent(tmp_path):
+    out, got = kill_tree(tmp_path, 100, [TREE])
+    assert got == [100, 101, 102], out  # 親から先に、1 つずつ
+    assert out == ["killed=100", "killed=101", "killed=102"], out
+
+
+@needs_ps
+def test_tree_stop_without_the_time_check_takes_the_reused_pid(tmp_path):
+    """わざと照合を外す（taskkill /T と同じ、親の番号だけでたどる）と、使い回しの X とその子まで止めてしまう（照合が要ることの確かめ）"""
+    _, got = kill_tree(tmp_path, 100, [TREE], MJ_KT_NO_TIME="1")
+    assert 90 in got and 91 in got, got
+
+
+@needs_ps
+def test_tree_stop_of_a_reused_parent_pid_leaves_the_older_root(tmp_path):
+    """2026-12-29 06:06 ごろの件の見込みの場面：学習の根 R（300）の親（すぐ終わった 50）の番号が、R より後に起動した別のプロセス Y に
+    使い回されている。Y を止めても、Y の子として R の木をたどらない"""
+    rows = [(1, 0, 10), (300, 50, 1000), (301, 300, 1100), (50, 1, 2000), (51, 50, 2100)]
+    out, got = kill_tree(tmp_path, 50, [rows])
+    assert got == [50, 51], out
+
+
+@needs_ps
+def test_tree_stop_also_stops_children_born_while_stopping(tmp_path):
+    """止めている間に生まれた子（親は木の中、起動した時刻は親より後）は見回して止める。親より前に起動したもの（番号の使い回し）は見回しでも取らない"""
+    late = TREE + [(103, 102, 1300), (92, 101, 1050)]
+    out, got = kill_tree(tmp_path, 100, [TREE, late, late + [(104, 103, 1400)]])
+    assert got == [100, 101, 102, 103, 104], out
+    assert 92 not in got
+
+
+@needs_ps
+def test_tree_stop_rechecks_the_start_time_just_before_stopping(tmp_path):
+    """止める直前に起動した時刻を見直す：一覧を取った後で A（101）の番号が別のプロセスに使い回されていれば、A は止めない"""
+    now = [r if r[0] != 101 else (101, 100, 5000) for r in TREE]
+    out, got = kill_tree(tmp_path, 100, [TREE], now=now)
+    assert 101 not in got and 100 in got, out
+    assert "skipped=101" in out and "start-time-changed" in out, out
+
+
+@needs_ps
+def test_tree_stop_needs_the_root_start_time_to_match(tmp_path):
+    out, got = kill_tree(tmp_path, 100, [TREE], ticks="999")
+    assert got == [] and out == ["skipped=100", "root-start-time-differs"], out
+    out, got = kill_tree(tmp_path, 100, [TREE], ticks="1000")
+    assert got == [100, 101, 102], out
+
+
+@needs_ps
+def test_tree_stop_on_a_real_windows_tree(tmp_path):
+    """本物のプロセス：python の木（子 2 つ、それぞれ孫 1 つ）を止めると全部いなくなり、木の外の python は残る"""
+    code = ("import subprocess, sys, time; "
+            "[subprocess.Popen([sys.executable, '-c', \"import subprocess,sys,time; subprocess.Popen([sys.executable,'-c','import time; time.sleep(120)']); time.sleep(120)\"]) for _ in range(2)]; "
+            "time.sleep(120)")
+    other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+    root = subprocess.Popen([sys.executable, "-c", code])
+    try:
+        def tree_pids():
+            out = subprocess.run(["powershell.exe", "-NoProfile", "-Command",
+                                  "Get-CimInstance Win32_Process | % { '' + $_.ProcessId + ' ' + $_.ParentProcessId }"],
+                                 capture_output=True, text=True, timeout=60).stdout.split()
+            kids: dict[int, list[int]] = {}
+            for a, b in zip(out[::2], out[1::2]):
+                kids.setdefault(int(b), []).append(int(a))
+            seen, todo = [], [root.pid]
+            while todo:
+                x = todo.pop()
+                seen.append(x)
+                todo += [k for k in kids.get(x, []) if k not in seen]
+            return seen
+
+        until(lambda: len(tree_pids()) >= 5, "the tree has started")
+        before = tree_pids()
+        code = 'export MJ_PUSH_LIB=1; source "$1"; LOGS=""; kill_tree_win "$2" "" t'
+        out = subprocess.run([BASH, "-c", code, "_", (ROOT / "tools" / "push.sh").as_posix(), str(root.pid)], capture_output=True, text=True, timeout=120).stdout
+        root.wait(30)
+        alive = subprocess.run(["powershell.exe", "-NoProfile", "-Command", "Get-Process | % { $_.Id }"], capture_output=True, text=True, timeout=60).stdout.split()
+        left = [p for p in before if str(p) in alive]
+        assert left == [], (left, before, out)
+        assert other.poll() is None, "木の外の python まで止まった"
+    finally:
+        for p in (root, other):
+            if p.poll() is None:
+                p.kill()
