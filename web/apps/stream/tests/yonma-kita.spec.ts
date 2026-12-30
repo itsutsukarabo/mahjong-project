@@ -82,7 +82,9 @@ const hold = (page: Page, m: { kyoku: number; event: number }) => page.evaluate(
 // 2560×1440 と固定レイアウトの 1280×720 は 2026-12-30 に足した（オーナー：まだ見ていない形）
 for (const [layout, w, h] of [["", 1920, 1080], ["", 1280, 720], ["", 2560, 1440], ["&layout=fixed", 1920, 1080], ["&layout=fixed", 1280, 720]] as const)
   test(`yonma with the north pulled: the slot is kept from the start, pulling moves nothing before it, the tiles are as big as tenhou yonma and stay on the screen (${layout ? `fixed layout ${w}×${h}` : `${w}×${h}`})`, async ({ page }) => {
-    test.setTimeout(300_000);
+    // 固定レイアウトの 1280×720 は、止まった時の打ち切りだけ（速さは確かめない）：1 つの時点は 1 本だけなら約 18 ms（1,120 の時点で 30 秒）だが、
+    // 重い時に 300 秒を越えて落ちた（2026-12-30 22:25 ごろ、workers 2・Idle）。1,200 秒（オーナー 2026-12-31）
+    test.setTimeout(layout && w === 1280 ? 1_200_000 : 300_000);
     const errors: string[] = [];
     page.on("pageerror", (e) => errors.push(String(e)));
     await open(page, layout, w, h);
