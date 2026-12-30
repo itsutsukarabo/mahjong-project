@@ -1592,18 +1592,23 @@ def test_tree_stop_needs_the_root_start_time_to_match(tmp_path):
 def test_tree_stop_on_a_real_windows_tree(tmp_path):
     """本物のプロセス：python の木（子 2 つ、それぞれ孫 1 つ）を止めると全部いなくなり、木の外の python は残る"""
     code = ("import subprocess, sys, time; "
-            "[subprocess.Popen([sys.executable, '-c', \"import subprocess,sys,time; subprocess.Popen([sys.executable,'-c','import time; time.sleep(120)']); time.sleep(120)\"]) for _ in range(2)]; "
-            "time.sleep(120)")
-    other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+            "[subprocess.Popen([sys.executable, '-c', \"import subprocess,sys,time; subprocess.Popen([sys.executable,'-c','import time; time.sleep(900)']); time.sleep(900)\"]) for _ in range(2)]; "
+            "time.sleep(900)")
+    # 眠りは、下の「いなくなるまで待つ」の打ち切り（300 秒）より長くする。止め損ねた木が、自分で終わって通ることのないように
+    other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(900)"])
     root = subprocess.Popen([sys.executable, "-c", code])
     try:
-        def tree_pids():
+        def snap():
+            """PID → (親の PID, 起動した時刻)"""
             out = subprocess.run(["powershell.exe", "-NoProfile", "-Command",
-                                  "Get-CimInstance Win32_Process | % { '' + $_.ProcessId + ' ' + $_.ParentProcessId }"],
+                                  "Get-CimInstance Win32_Process | % { '' + $_.ProcessId + ' ' + $_.ParentProcessId + ' ' + $_.CreationDate.ToUniversalTime().Ticks }"],
                                  capture_output=True, text=True, timeout=60).stdout.split()
+            return {int(a): (int(b), c) for a, b, c in zip(out[::3], out[1::3], out[2::3])}
+
+        def tree_pids():
             kids: dict[int, list[int]] = {}
-            for a, b in zip(out[::2], out[1::2]):
-                kids.setdefault(int(b), []).append(int(a))
+            for a, (b, _) in snap().items():
+                kids.setdefault(b, []).append(a)
             seen, todo = [], [root.pid]
             while todo:
                 x = todo.pop()
@@ -1613,12 +1618,17 @@ def test_tree_stop_on_a_real_windows_tree(tmp_path):
 
         until(lambda: len(tree_pids()) >= 5, "the tree has started")
         before = tree_pids()
+        born = {k: v[1] for k, v in snap().items() if k in before}
         code = 'export MJ_PUSH_LIB=1; source "$1"; LOGS=""; kill_tree_win "$2" "" t'
         out = subprocess.run([BASH, "-c", code, "_", (ROOT / "tools" / "push.sh").as_posix(), str(root.pid)], capture_output=True, text=True, timeout=120).stdout
         root.wait(30)
-        alive = subprocess.run(["powershell.exe", "-NoProfile", "-Command", "Get-Process | % { $_.Id }"], capture_output=True, text=True, timeout=60).stdout.split()
-        left = [p for p in before if str(p) in alive]
-        assert left == [], (left, before, out)
+        # 止めたプロセスが一覧から消えるのは、止めた後すぐとは限らない（混んだ PC で、12/31 05:39 に配信の手元で 5 つ残って落ちた）。
+        # いなくなるまで待ち、打ち切り（300 秒）は止まった時のためだけ。同じ PID の別のプロセスと取り違えないよう、起動した時刻でも比べる
+        def left():
+            now = snap()
+            return [p for p in before if p in now and now[p][1] == born.get(p)]
+
+        until(lambda: left() == [], f"the tree is gone: {before} {out}", seconds=300)
         assert other.poll() is None, "木の外の python まで止まった"
     finally:
         for p in (root, other):
@@ -1629,6 +1639,12 @@ def test_tree_stop_on_a_real_windows_tree(tmp_path):
 # ---- 待った時間の記録（オーナー 2026-12-30）：枠（順番と空きメモリ）と鍵を待った秒を、検査の記録の mj-push-log に書く。
 # 待ちの長さの上限は見ない（混んだ PC では長くなるだけ）。テストは push.sh が「待っています」と言ったのを見てから、さらに 2 秒持ってから放すので、
 # 書かれた秒は 2 以上になる
+def push_marks(repos, repo):
+    """その写しの検査の記録の mj-push-log の全部（新しい順とは限らない）"""
+    return [dict(x.split("=", 1) for x in (log.parent / "mj-push-log").read_text(encoding="utf-8").splitlines() if "=" in x)
+            for log in repos.load_logs(repo) if (log.parent / "mj-push-log").exists()]
+
+
 def push_mark(repos, repo):
     (log,) = repos.load_logs(repo)[:1]
     return dict(x.split("=", 1) for x in (log.parent / "mj-push-log").read_text(encoding="utf-8").splitlines() if "=" in x)
@@ -1848,7 +1864,10 @@ def test_mj_check_all_goes_from_push_sh_to_the_check_and_every_stage_is_chosen(r
         repos.git(a, "commit", "-q", "-m", name)
         rc, out = repos.finish(repos.start(a, MJ_CHECK_SELECT_ONLY="1", PATH=path, **more))
         assert rc == 0, out
-        m = push_mark(repos, a)
+        # その回の記録は、push した commit（mj-push-log の commit=）で選ぶ。記録のフォルダの名前は秒までの時刻なので、
+        # 2 回の push が同じ秒に収まると、名前の順では新しい方を選べない（CI 52830922268、12/31 05:11 JST の ubuntu で落ちた）
+        head = repos.git(repos.tmp / "origin.git", "rev-parse", "main").strip()
+        (m,) = [m for m in push_marks(repos, a) if m.get("commit") == head]
         marks.append((m.get("stages"), m.get("reason")))
     assert marks == [("gen,web", "gen: web/x.ts; web: web/x.ts"), (ALL_STAGES, "all (MJ_CHECK_ALL)")], marks
     assert repos.main_log()[:2] == ["web/y.ts", "web/x.ts"]
