@@ -35,11 +35,26 @@ pnpm --filter @mj/stream serve -- --run C:/Users/<you>/mahjong-project/runs/s2c 
 - `start` は `build` と `serve` を続けて行う（`pnpm --filter @mj/stream start -- --run …`）
 - **本番の設定ファイルは写しの外（例 `C:\Users\tetsu\mahjong-stream-config\stream.config.json`）に置き、`stream.config.example.json` は使わない**（オーナー 2026-12-26）。例のファイルはテストや配信のセッションの変更で中身が変わるため。本番の起動は `--config <写しの外の設定ファイル>` で
 - **main を取り込んだら、テストを回す前に `pnpm build:wasm` で WASM を作り直す**（2026-12-26、オーナー。作り直さずに `pnpm test` を回し、対戦の 2e79e3ac で足された WASM の関数がなく game-server の 97 本が `rules_shape is not a function` で落ちた抜けの防ぎ）。作り直しが要らないかは、`web/packages/engine/pkg/build-info.json` の `sources_commit` が今の `wasmSourcesCommit` と同じかで確かめる
-- **5180 の写しを新しくする台本**（`web/apps/stream/scripts/update-screen.ps1`、オーナー 2026-12-31）：写しのフォルダ（`C:\Users\tetsu\mahjong-screen`）で、今の serve を自分の窓で Ctrl+C で止めてから回す。
+- **5180 の写しを新しくする台本**（`web/apps/stream/scripts/update-screen.ps1`、オーナー 2026-12-31）：写しのフォルダ（`C:\Users\tetsu\mahjong-screen`）で回す。**手で `git pull` をしない**（台本が取り込む）。
   1. 一度だけ：`web\apps\stream\scripts\serve-args.example.txt` を `C:\Users\tetsu\mahjong-stream-config\serve-args.txt` に写す（serve の引数。「#」の行は飛ばす）
-  2. `powershell -ExecutionPolicy Bypass -File web\apps\stream\scripts\update-screen.ps1 -Start`（`-Start` なしなら、作り直して起動のコマンドを出すだけ）
-  3. 止まった時は最後の `STOP:` の行を見る：`dirty`（手で変えたファイルがある。何もしていない）・`ff`（早送りできない）・`build <段>`（作り直しが落ちた）・`args`（引数のファイルがない）
-  - することの順：`git status` で手で変えたファイル（追跡していないものも）がないか → `git fetch` → `git pull --ff-only origin main` → 前の位置から変わったファイルで要る作り直しだけ（`pnpm-lock.yaml` → `corepack pnpm install`、`crates/` → `corepack pnpm build:wasm`、何か変わったら `@mj/replay` と `@mj/stream` の build。何も変わっていなければ作り直さない）→ 引数のファイルを読んで serve を起動する（か、コマンドを出す）。自分が起動していないプロセスは止めない。テストは `tests/update-screen.test.ts`（一時の repo で、手で変えたファイル・早送りできない・作り直しの選び方）
+  2. オーナーの手順：今の serve を自分の窓で Ctrl+C で止める → `powershell -ExecutionPolicy Bypass -File web\apps\stream\scripts\update-screen.ps1 -Start` → OBS のブラウザソースの「キャッシュを更新」（`-Start` なしなら、作り直して起動のコマンドを出すだけ）
+  3. 止まった時は最後の `STOP:` の行と終了コードを見る：
+
+     | 終了コード | `STOP:` | 意味 |
+     |---|---|---|
+     | 2 | `dirty` | 手で変えたファイルがある（何もしていない） |
+     | 3 | `fetch`・`ff` | 取ってこられない・早送りできない |
+     | 4 | `build <段>` | 作り直しが落ちた（印は書かない。次に回すと、その段から先を選び直す） |
+     | 5 | `args` | serve の引数のファイルがない |
+     | 6 | `wasm-stale` | 作り直した後も WASM が今のソースから作られていない（serve を起動しない） |
+
+  - することの順：`git status` で手で変えたファイル（追跡していないものも）がないか → `git fetch` → `git pull --ff-only origin main` → 要る作り直しだけを選ぶ → 作り直す → 作り直しの後の確かめ → 印を書く → 引数のファイルを読んで serve を起動する（か、コマンドを出す）。自分が起動していないプロセスは止めない
+  - 作り直しを選ぶ元は「**前に作り直しが全部通った時の commit**」（印のファイル `node_modules\.mj-update-screen-built`。`node_modules/` は .gitignore に入っているので `git status` に出ない）。pull の前の位置とは比べない（2026-12-31 06:57、手で pull した後に回して「変わったファイル 0 個」で WASM と dist が古いまま起動した件から）。
+    - 印から今の HEAD までに変わったファイルで：`pnpm-lock.yaml` → `corepack pnpm install`、`crates/` → `corepack pnpm build:wasm`、何か変わっていれば `@mj/replay` と `@mj/stream` の build
+    - 印がない（初めて・読めない・その commit がない）時は全部（install・build:wasm・replay・stream）。初めの 1 回は全部を作り直す
+    - それとは別に、起動のときの確かめと同じ決まり（`server/wasm-stale.ts` が `server/wasm-check.ts` の `wasmFacts`・`needsWasmBuild` を呼ぶ。決まりを台本に別に書かない）で、WASM が今のソースから作られていなければ build:wasm・replay・stream を、配信画面の WASM が作った WASM と違えば replay・stream を必ず足す
+    - 作り直しが全部通り、作り直しの後の確かめ（同じ決まり）も通った時だけ、印に今の HEAD を書く
+  - テストは `tests/update-screen.test.ts`（一時の repo で、`-DryRun` の `PLAN:` の行を見る：手で変えたファイル・早送りできない・印がない・印が HEAD と同じで WASM も新しい・手で pull した後・途中で落ちた後〔`-DryRunFail <段>`〕・WASM が古い）。終了コード 6 は `-DryRun` では起きない（build:wasm を選んだ時は作っていないので確かめない）ので、テストにない
 - **学習の側が mj-core を変えたら**（ルールの項目が増えたなど）、`git pull --rebase` → `pnpm build:wasm` → `pnpm --filter @mj/stream build` で作り直す。作り直さないと、新しい牌譜を読めない（§3.7）
 - **起動のときの確かめ**：`pnpm build:wasm` は作ったときの WASM のソース（`web/scripts/wasm-sources.mjs` の `wasmSourcePaths`：mj-wasm の依存を全部たどったクレート・`rules/*.toml` など・Cargo.toml・Cargo.lock）を最後に変えたコミットを `web/packages/engine/pkg/build-info.json` の `sources_commit` に書く。起動のときの確かめ（`server/wasm-check.ts`）も同じ `wasmSourcePaths` で今のコミットを出し直す（2026-12-15。前は mj-core・mj-log・mj-wasm・Cargo.lock の固定の並びで、mj-features などを直すたびに誤って「古い」と出た）。サーバーは起動のときにそれを、今の作業フォルダの同じソースの最後のコミットと比べ、違えば「注意：WASM が古い可能性があります…」をコンソールに出す。「main にもっと新しい mj-core などがあります」は、**main にあって、作業フォルダにも WASM にも入っていないソースのコミットがあるときだけ**（2026-12-17。前は手元の `origin/main` と違うだけで出していて、手元の `origin/main` が古いと、もう入っているコミットを「新しい」と出した）。起動のときは手元の `origin/main` と比べ、起動の後に裏で GitHub の main の先頭も聞く（`git ls-remote`、読むだけ・5 秒まで。`--gen none` のときは聞かない）。答えの読み方は問い合わせと分けてある（`parseLsRemote`：「<40 桁>\trefs/heads/main」の行だけを読み、main がない・形が違うときは「確かめられない」と同じ扱い）。テストは本物の `ls-remote` を呼ぶのを「ネットに出られない」の 1 本だけにし、ほかは手元の hub の main の先頭を渡す（混んだ PC で 5 秒を超えたことがあるため。2026-12-26、案 a）。先頭が手元にないコミットなら「git fetch の後に分かります」、ネットに出られなければ「手元の origin/main とだけ比べています」と出す。配信画面（dist/）の WASM が pkg/ の WASM と違うとき（WASM を作り直した後に画面を作り直していない）も知らせる。知らせるだけで起動は止めない（`server/wasm-check.ts`）
 

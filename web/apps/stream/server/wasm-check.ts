@@ -19,6 +19,17 @@ export interface BuildInfo {
   built_at?: string;
 }
 
+/** WASM を作ったソースのコミットが、今の作業フォルダのソースのコミットと違う（起動の画面の「WASM が古い可能性があります」の決まり） */
+const builtFromOther = (info: BuildInfo, head: string | null): boolean => !!(head && info.sources_commit && info.sources_commit !== head);
+
+/** WASM を作り直す要があるか（5180 の写しを新しくする台本 scripts/update-screen.ps1 が使う。起動の画面と同じ決まり：compareWasm が
+ * 「情報がない」「古い可能性」「コミットしていない変更から作った」と出す時）。ソースのコミットが分からない時（git が使えない）は null */
+export function needsWasmBuild(info: BuildInfo | null, head: string | null): boolean | null {
+  if (!info || !info.sources_commit) return true;
+  if (!head) return null;
+  return builtFromOther(info, head) || !!info.dirty;
+}
+
 const newerText = (c: string) =>
   `main にもっと新しい mj-core などがあります（${c.slice(0, 7)}）。git pull --rebase のあと pnpm build:wasm で作り直してください（新しい牌譜のルールの項目を読めないことがあります）`;
 
@@ -29,7 +40,7 @@ export function compareWasm(info: BuildInfo | null, now: { head: string | null; 
   if (!info) {
     out.push("WASM を作ったときの情報（web/packages/engine/pkg/build-info.json）がありません。pnpm build:wasm で作り直すと、古いかどうかを確かめられます");
   } else {
-    if (now.head && info.sources_commit && info.sources_commit !== now.head) {
+    if (builtFromOther(info, now.head)) {
       out.push(`WASM が古い可能性があります：WASM は mj-core などの ${short(info.sources_commit)} の時点で作られ、今の作業フォルダは ${short(now.head)} です。pnpm build:wasm と pnpm --filter @mj/stream build で作り直してください`);
     }
     if (now.newer) out.push(newerText(now.newer));
@@ -95,8 +106,17 @@ export function checkRemoteMain(root: string, pkg: string, tip: string | null): 
   return newer && newer !== newerOn(root, local, info, sources) ? [newerText(newer)] : [];
 }
 
-/** 実際に確かめる（root はリポジトリの直下、pkg は web/packages/engine/pkg、dist は配信画面の dist） */
-export function checkWasm(root: string, pkg: string, dist: string): string[] {
+export interface WasmFacts {
+  info: BuildInfo | null;
+  /** 今の作業フォルダで、WASM のソースを最後に変えたコミット（build:wasm の sources_commit と同じたどり方）。分からない時は null */
+  head: string | null;
+  newer: string | null;
+  /** 配信画面（dist/）の WASM が pkg/ の WASM と同じか。dist に WASM がない・読めない時は null */
+  sameDist: boolean | null;
+}
+
+/** 確かめるための事実を集める（root はリポジトリの直下、pkg は web/packages/engine/pkg、dist は配信画面の dist） */
+export function wasmFacts(root: string, pkg: string, dist: string): WasmFacts {
   const info = readInfo(pkg);
   const sources = sourcesOf(root);
   const head = sources ? git(root, ["log", "-1", "--format=%H", "--", ...sources]) : null;
@@ -111,5 +131,11 @@ export function checkWasm(root: string, pkg: string, dist: string): string[] {
   } catch {
     sameDist = null;
   }
-  return compareWasm(info, { head, newer }, sameDist);
+  return { info, head, newer, sameDist };
+}
+
+/** 実際に確かめる（起動のときの確かめ。文の列を返す） */
+export function checkWasm(root: string, pkg: string, dist: string): string[] {
+  const f = wasmFacts(root, pkg, dist);
+  return compareWasm(f.info, { head: f.head, newer: f.newer }, f.sameDist);
 }
