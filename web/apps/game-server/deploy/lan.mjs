@@ -3,7 +3,7 @@
 //   node web/apps/game-server/deploy/lan.mjs check   ネットワークとファイアウォールを見て、この PC だけで試しに動かす（ほかの機械は受けない）
 //   node web/apps/game-server/deploy/lan.mjs start   家の LAN に向けて動かし、URL と合言葉を出す
 //   node web/apps/game-server/deploy/lan.mjs status
-//   node web/apps/game-server/deploy/lan.mjs stop    記録した PID と起動した時刻が合うものだけを、木ごと止める（途中の卓があれば止めない。--force で止める）
+//   node web/apps/game-server/deploy/lan.mjs stop    記録した PID と起動した時刻・実行ファイルが合うもの 1 つだけを止める（途中の卓があれば止めない。--force で止める）
 //   … build   今のコミットから作り直す（start は、作ったものがなければ作る）
 // 待ち受けるのは家の LAN の住所 1 つだけ。start は、ネットワークが「プライベート」で、ファイアウォールが「パブリック」で
 // node を受けない形のときにだけ動く。設定は見るだけで、変えない。合言葉は起動のたびに作り、画面に出すだけでどこにも残さない
@@ -105,10 +105,24 @@ export const windows = {
   network,
   rules,
   proc,
-  kill: (pid) => void execFileSync("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true }),
+  // 照合した PID 1 つだけを止める（/T を付けない。オーナー 2026-12-30）。サーバーは子のプロセスを作らない（AI は worker_threads、
+  // src/models.ts）ので、木ごと止める要はない。サーバーが子のプロセスを作るようになったら、止め方を考え直すこと
+  // （tests/lan.test.ts の「the server makes no child processes」が落ちて知らせる）
+  kill: (pid) => void execFileSync("taskkill", ["/PID", String(pid), "/F"], { stdio: "ignore", windowsHide: true }),
   app,
   say: (s) => console.log(s),
 };
+
+/**
+ * 記録したサーバーを止める。止める直前に、起動した時刻と実行ファイルをもう一度照合し、違えば止めずに例外（オーナー 2026-12-30）
+ * @param {Machine} m @param {Running} r
+ */
+export function killChecked(m, r) {
+  const p = m.proc(r.pid);
+  if (p === null || p.started !== r.started || p.path !== process.execPath)
+    throw new Error(`止めませんでした：PID ${r.pid} は記録したサーバーではありません（記録：起動 ${r.started}、${process.execPath}／今：${p ? `起動 ${p.started}、${p.path}` : "いない"}）`);
+  m.kill(r.pid);
+}
 
 /** @param {string} cmd @param {Machine} m @param {boolean} [force] 途中の卓があっても止める */
 export async function lan(cmd, m, force = false) {
@@ -149,7 +163,7 @@ export async function lan(cmd, m, force = false) {
   const stop = async () => {
     const r = running();
     if (r) {
-      m.kill(r.pid);
+      killChecked(m, r);
       for (let i = 0; running() || (await statusOf(r.url)); i++) {
         if (i >= 20) throw new Error(`止まりません（PID ${r.pid}、${r.url}）`);
         await new Promise((x) => setTimeout(x, 250));

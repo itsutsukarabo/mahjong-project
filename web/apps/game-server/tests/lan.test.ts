@@ -1,7 +1,7 @@
 // 家の LAN で試す台本（deploy/lan.mjs）：動かしてよいかの決め方と、check・start・status・stop を本物のサーバーのプロセスで。
 // ネットワークとファイアウォールの答えだけをにせものにし、127.0.0.1 で動かす（設定には触らない）
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,7 +9,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { soloFlow } from "./player.ts";
 import { ONLINE_PROTOCOL } from "@mj/engine/online";
 import { WebSocket } from "ws";
-import { lan, problems, windows } from "../deploy/lan.mjs";
+import { killChecked, lan, problems, windows } from "../deploy/lan.mjs";
 import { fullOf } from "../src/engine.ts";
 import { writeFakeModel } from "./fake-model.ts";
 
@@ -181,6 +181,51 @@ describe("check, start, status, stop with a real server", () => {
     } finally {
       other.kill();
     }
+  });
+
+  it("stop kills only the recorded process, and only when its start time and executable still match; not its children (2026-12-30)", async () => {
+    // 記録したプロセスの代わり：子の node を 1 つ作り、その PID を出してから眠る。子は detached で作る（Windows では、detached でない子は
+    // node〔libuv〕の job に入り、親が止まると一緒に止まるため。木ごと止めたか〔taskkill /T〕を見分けられない）
+    const parent = spawn(process.execPath, ["-e", `const c = require("node:child_process").spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore", detached: true, windowsHide: true }); console.log(c.pid); setInterval(() => {}, 1000);`], { stdio: ["ignore", "pipe", "ignore"] });
+    let child = 0;
+    try {
+      child = await new Promise<number>((resolve) => parent.stdout!.once("data", (d) => resolve(Number(String(d).trim()))));
+      const started = m.proc(parent.pid!)?.started;
+      expect([started, m.proc(child)]).not.toContain(null);
+      const r = { pid: parent.pid!, started: started!, url: "http://127.0.0.1:1/", release: "x" };
+      let kills = 0;
+      const counted = { ...m, kill: (pid: number) => void (kills++, m.kill(pid)) };
+      // 起動した時刻が違う・実行ファイルが違う・いない：止めずに例外
+      expect(() => killChecked(counted, { ...r, started: "2026-01-01T00:00:00.0000000Z" })).toThrow(/止めませんでした：PID \d+ は記録したサーバーではありません/);
+      expect(() => killChecked({ ...counted, proc: (pid) => { const p = m.proc(pid); return p && { ...p, path: "C:\\other\\node.exe" }; } }, r)).toThrow(/止めませんでした/);
+      expect(() => killChecked({ ...counted, proc: () => null }, r)).toThrow(/いない/);
+      expect([kills, m.proc(parent.pid!) !== null]).toEqual([0, true]);
+      // 合えば、その 1 つだけを止める。子は残る（木ごと止めない：/T を付けない）
+      killChecked(counted, r);
+      expect(kills).toBe(1);
+      for (let i = 0; m.proc(parent.pid!); i++) {
+        expect(i, "the recorded process is still running 5 s after the kill").toBeLessThan(20);
+        await new Promise((x) => setTimeout(x, 250));
+      }
+      await new Promise((x) => setTimeout(x, 500));
+      expect(m.proc(child), "the child of the recorded process was killed too").not.toBeNull();
+    } finally {
+      parent.kill();
+      if (child) try { process.kill(child); } catch { /* もういない */ }
+    }
+  });
+
+  it("the server makes no child processes (the AI runs in worker_threads), so stop needs to kill only the one (2026-12-30)", async () => {
+    // 子のプロセスを作るようになったら、lan.mjs の止め方（1 つだけを止める）を考え直すこと
+    const src = join(server, "src");
+    const uses = readdirSync(src).filter((f) => /child_process|cluster/.test(readFileSync(join(src, f), "utf8")));
+    expect(uses, "the server now uses child processes: rethink how lan.mjs stops it").toEqual([]);
+    if (process.platform !== "win32") return;
+    await lan("start", m);
+    const { pid } = record();
+    // 起動した時に Windows が付ける conhost（画面のない console）のほかに、子はない
+    const kids = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `@(Get-CimInstance Win32_Process -Filter 'ParentProcessId=${pid}' | Where-Object { $_.Name -ne 'conhost.exe' } | ForEach-Object { $_.Name }) -join ','`], { encoding: "utf8", windowsHide: true }).trim();
+    expect(kids).toBe("");
   });
 
   it("a server started by a test stops by itself when the test's process is gone (killed before its clean-up); the real start does not watch (2026-12-27)", async () => {
