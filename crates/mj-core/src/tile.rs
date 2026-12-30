@@ -92,11 +92,17 @@ impl fmt::Display for TileKind {
     }
 }
 
-/// 種類の中の別の牌の印（段 F1-1a）。並び順は 赤 → 虹 → 白ポッチ → フィ → バ → ふつう（同じ種類の中）
+/// 種類の中の別の牌の印（段 F1-1a）。並び順は 赤 → 銀 → 金 → 虹 → 白ポッチ → フィ → バ → ふつう（同じ種類の中）。
+/// 銀・金は牌の設定（CUSTOM_TILES_PLAN §2.1 の V1、段 2 の T1）で足した色。表記（T4 の LOG_FORMAT の案）が決まるまでは
+/// [`Tile::with_variant`] が断るので、まだ牌にならない。今の 6 つの互いの順は変えていない（配牌の並び・牌山の正規順が今と同じ）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Variant {
     /// 赤（5 は赤ドラ、7 はフィーバーの赤 7）
     Red,
+    /// 銀（牌の設定の色。T4 まで牌にならない）
+    Silver,
+    /// 金（牌の設定の色。T4 まで牌にならない）
+    Gold,
     /// 虹 7
     Rainbow,
     /// 白ポッチ
@@ -106,6 +112,28 @@ pub enum Variant {
     /// バ萬（5m の枠）
     Ba,
     Plain,
+}
+
+/// 印の数（[`Variant::ALL`] の長さ）
+pub const NUM_VARIANTS: usize = 8;
+
+impl Variant {
+    /// 全部の印（並び順）
+    pub const ALL: [Variant; NUM_VARIANTS] = [
+        Variant::Red,
+        Variant::Silver,
+        Variant::Gold,
+        Variant::Rainbow,
+        Variant::Pocchi,
+        Variant::Fi,
+        Variant::Ba,
+        Variant::Plain,
+    ];
+
+    /// [`Variant::ALL`] の中の番号（並び順と同じ）
+    pub fn index(self) -> usize {
+        self as usize
+    }
 }
 
 /// 1枚の牌（種類＋別の牌の印）。
@@ -136,6 +164,8 @@ impl Tile {
             Variant::Pocchi => kind.index() == 31,
             Variant::Fi => kind.index() == 2,
             Variant::Ba => kind.index() == 4,
+            // 銀・金の表記は T4（LOG_FORMAT の案）で決める。それまでは牌にしない
+            Variant::Silver | Variant::Gold => false,
         };
         ok.then_some(Self { kind, variant })
     }
@@ -200,6 +230,9 @@ impl fmt::Display for Tile {
             Variant::Red => f.write_str("r")?,
             Variant::Rainbow => f.write_str("n")?,
             Variant::Pocchi => f.write_str("p")?,
+            Variant::Silver | Variant::Gold => {
+                unreachable!("silver and gold tiles are not made until T4")
+            }
         }
         Ok(())
     }

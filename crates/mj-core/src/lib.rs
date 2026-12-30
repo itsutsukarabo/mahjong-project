@@ -17,6 +17,7 @@ pub mod scenario;
 pub mod score;
 pub mod shanten;
 pub mod tile;
+pub mod tile_table;
 pub mod wall;
 pub mod wall_layout;
 pub mod yaku;

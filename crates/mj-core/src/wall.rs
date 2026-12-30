@@ -54,18 +54,10 @@ pub fn kind_in_use(manzu: Manzu, k: TileKind) -> bool {
 }
 
 /// 種類ごとの牌の枚数（牌山の枚数。ルールの牌の決まり：`tiles.manzu` で決まる枚数を `tiles.copies` で置き替えたもの）。
-/// mj-core の中で種類ごとの枚数を使う所は、全部これを通す（1 種類 4 枚と決め打ちしない。オーナー 2026-12-20）
+/// mj-core の中で種類ごとの枚数を使う所は、全部これを通す（1 種類 4 枚と決め打ちしない。オーナー 2026-12-20）。
+/// 中身は牌の表（[`crate::tile_table::TileTable`]、段 2 の T1）の種類ごとの合計
 pub fn kind_copies(tiles: &TileRules) -> crate::tile::KindCounts {
-    let mut out = [0u8; crate::tile::NUM_KINDS];
-    for k in TileKind::all() {
-        out[k.index()] = copies_of(tiles.manzu, k);
-    }
-    for (name, &c) in &tiles.copies {
-        if let Ok(t) = name.parse::<Tile>() {
-            out[t.kind().index()] = c;
-        }
-    }
-    out
+    crate::tile_table::TileTable::of(tiles).kind_counts()
 }
 
 /// 受け入れ・良い形の数え方を、版 2 のための凍結の数え方（4 − 見えた枚数、[`crate::kyoku::SeatView::unseen_v2_frozen`]）にするルールか。
@@ -96,45 +88,9 @@ pub fn copies_of(manzu: Manzu, k: TileKind) -> u8 {
 }
 
 /// 使う牌の多重集合を正規順（種類の昇順、同じ種類では 赤 → 虹 → 白ポッチ → ふつう）で返す。
+/// 中身は牌の表（[`crate::tile_table::TileTable`]、段 2 の T1）
 pub fn tile_multiset(tiles: &TileRules) -> Vec<Tile> {
-    let mut out = Vec::with_capacity(136);
-    let per_suit = |c: &crate::rules::RedFives, s: Suit| match s {
-        Suit::Man => c.m,
-        Suit::Pin => c.p,
-        Suit::Sou => c.s,
-    };
-    let copies = kind_copies(tiles);
-    for k in TileKind::all().filter(|&k| copies[k.index()] > 0) {
-        // 別の牌の印の枚数（赤・虹・白ポッチ。並びの先から）
-        let (red, rainbow, pocchi) = match (k.suit(), k.num()) {
-            (Some(s), Some(5)) if !(tiles.manzu == Manzu::OnesSevensFiBa && s == Suit::Man) => {
-                (per_suit(&tiles.red_fives, s), 0, 0)
-            }
-            (Some(s), Some(7)) => (
-                per_suit(&tiles.red_sevens, s),
-                per_suit(&tiles.rainbow_sevens, s),
-                0,
-            ),
-            (None, _) if k.index() == 31 => (0, 0, tiles.pocchi),
-            _ => (0, 0, 0),
-        };
-        for i in 0..copies[k.index()] {
-            let v = if tiles.manzu == Manzu::OnesSevensFiBa && matches!(k.index(), 2 | 4) {
-                // フィ萬・バ萬（3m・5m の枠。表記 `Fm`・`Bm`）
-                Tile::nuki(k).variant()
-            } else if i < red {
-                Variant::Red
-            } else if i < red + rainbow {
-                Variant::Rainbow
-            } else if i < red + rainbow + pocchi {
-                Variant::Pocchi
-            } else {
-                Variant::Plain
-            };
-            out.push(Tile::with_variant(k, v).expect("variant allowed by rules validation"));
-        }
-    }
-    out
+    crate::tile_table::TileTable::of(tiles).tiles()
 }
 
 /// ドラ表示牌からドラの種類（1 つ。フィ萬・バ萬の表示だけ 2 つ：段 F1-1a、どちらが表示でも両方がドラ）
