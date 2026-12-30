@@ -315,6 +315,11 @@ fn read_action(
     if typ == "hora" && actor == Some(seat) {
         return Ok(Action::Ron);
     }
+    // 全員のロンの途中流局（draws.all_ron）：放銃者のほかの全員がロンを選んだ。牌譜には hora が残らない。
+    // 河底の宣言（下）より先に読む（前は見送りとして読み、牌が尽きた流局か次のツモになって食い違った）
+    if typ == "ryukyoku" && e["reason"] == "all_ron" && d.choices.contains(&Action::Ron) {
+        return Ok(Action::Ron);
+    }
     // 同時のロン：2人目以降の hora は次の次以降にある
     if typ == "hora"
         && next2.is_some_and(|n| n["type"] == "hora" && n["actor"].as_u64() == Some(seat))
