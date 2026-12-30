@@ -186,3 +186,64 @@ def test_stop_also_stops_children_born_while_stopping(tmp_path):
                            f"(Get-CimInstance Win32_Process | Where-Object {{ $_.CommandLine -match '{mark}' }}).Count"],
                           capture_output=True, text=True).stdout.strip()
     assert left in ("", "0"), left
+
+
+# launch_hidden の python と同じく、起動して記録したらすぐ終わる親（tools/launch_hidden.py の main と同じ形で launch を呼ぶ）
+LAUNCHER = """
+import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location("lh", sys.argv[1]); lh = importlib.util.module_from_spec(spec); spec.loader.exec_module(lh)
+from pathlib import Path
+d = Path(sys.argv[2])
+rec = lh.launch("root", [sys.executable, "-c", "import time; time.sleep(60)"], d / "root", d / "pids.jsonl", cwd=d, cpu=True,
+                hold_parent=sys.argv[3] == "1")
+print(json.dumps(rec))
+"""
+
+
+def _launch_from_short_parent(tmp_path, hold: bool) -> dict:
+    import gc
+    import subprocess
+
+    r = subprocess.run([sys.executable, "-c", LAUNCHER, spec.origin, str(tmp_path), "1" if hold else "0"], capture_output=True, text=True, check=True)
+    del r
+    gc.collect()  # この試しの側の、親へのハンドル（Popen）を閉じる
+    return lh.latest("root", tmp_path / "pids.jsonl")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows のプロセスの入れ物")
+def test_the_parent_pid_of_the_root_is_kept_after_the_launcher_ends(tmp_path):
+    """2026-12-30（12/29 06:06 の件）：すぐ終わる親の PID が使い回されると、その番号を親の番号でたどる止め方で根が巻き込まれる。
+    根が親を指す継がれるハンドルを持つので、親が終わった後も入れ物が残り（作られた時刻が記録と合う）、番号は使い回されない。根が終わると入れ物も消える"""
+    rec = _launch_from_short_parent(tmp_path, hold=True)
+    try:
+        assert rec["parent_held"] is True and rec["parent"] != rec["pid"]
+        assert lh.same_process(rec)
+        time.sleep(1)
+        got = lh.object_created(rec["parent"])
+        assert got is not None, "根の親の入れ物が残っていない（番号が空いた）"
+        created, alive = got
+        assert not alive  # 親（launch_hidden の python）は終わっている
+        assert abs(created - rec["parent_created"]) < 0.01  # 同じ入れ物（使い回されていない）
+        assert lh.created_at(rec["parent"]) is None  # 生きているプロセスとしてはいない
+    finally:
+        assert lh.stop("root", tmp_path / "pids.jsonl")[0]
+    end = time.time() + 10
+    while time.time() < end and lh.object_created(rec["parent"]) is not None and abs(lh.object_created(rec["parent"])[0] - rec["parent_created"]) < 0.01:
+        time.sleep(0.1)
+    got = lh.object_created(rec["parent"])
+    assert got is None or abs(got[0] - rec["parent_created"]) >= 0.01  # 入れ物を残していたのは根のハンドルだけ
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows のプロセスの入れ物")
+def test_without_the_handle_the_parent_pid_is_freed(tmp_path):
+    """ハンドルを継がせない前の形では、親が終わると入れ物が消え、番号が空く（上のテストの確かめが、この形では落ちる）"""
+    rec = _launch_from_short_parent(tmp_path, hold=False)
+    try:
+        assert rec["parent_held"] is False
+        end = time.time() + 10
+        while time.time() < end and (g := lh.object_created(rec["parent"])) is not None and abs(g[0] - rec["parent_created"]) < 0.01:
+            time.sleep(0.1)
+        g = lh.object_created(rec["parent"])
+        assert g is None or abs(g[0] - rec["parent_created"]) >= 0.01
+    finally:
+        assert lh.stop("root", tmp_path / "pids.jsonl")[0]

@@ -149,3 +149,34 @@ def test_real_process_tree():
     w.step()
     assert ch.pid not in w.watched
     assert any(r["event"] == "gone" and ch.pid in [x[0] for x in r["pids"]] for r in rows)
+
+
+def test_reuse_of_the_root_parent_pid_is_written():
+    """2026-12-30：根の親（すぐ終わる launch_hidden の python、PID 50・t=999）の番号を、別のプロセスが使い始めたら 1 回だけ書く。
+    同じ入れ物（作られた時刻が記録と合う）・番号がいない時・記録に親がない時は書かない"""
+    f = Fake(tree_procs())
+    rec = {"pid": 100, "created": 1000.0, "at": "x", "parent": 50, "parent_created": 999.0, "parent_held": True}
+    w = dw.Watch(rec, f.rows.append, f.snap, f.created)
+    assert w.start()
+    assert f.events("root_parent")[0]["pid"] == 50 and not f.events("root_parent_reused")
+    f.procs[50] = (1, "python.exe", 999.0)  # 根が残している親の入れ物（同じもの）
+    w.step(now=1100.0)
+    assert not f.events("root_parent_reused")
+    f.procs[50] = (7, "node.exe", 2000.0)  # 使い回し
+    w.step(now=2001.0)
+    w.step(now=2002.0)
+    got = f.events("root_parent_reused")
+    assert len(got) == 1 and got[0]["name"] == "node.exe" and got[0]["created"] == 2000.0 and got[0]["root"] == 100
+    f.procs[50] = (8, "bash.exe", 3000.0)  # 次の使い回し
+    w.step(now=3001.0)
+    assert [r["name"] for r in f.events("root_parent_reused")] == ["node.exe", "bash.exe"]
+    assert 50 not in w.watched  # 親の番号は木に数えない
+
+
+def test_old_records_without_the_parent_write_nothing_about_it():
+    f = Fake(tree_procs())
+    w = f.watch(100)
+    assert w.start()
+    f.procs[50] = (7, "node.exe", 2000.0)
+    w.step(now=2001.0)
+    assert not f.events("root_parent") and not f.events("root_parent_reused")

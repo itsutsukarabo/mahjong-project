@@ -7,6 +7,10 @@ PID の照合（オーナー 2026-12-29 21:35。前の形は使い回された P
 - 根：`launch_pids.jsonl` の記録（名前で一番新しいもの）の作られた時刻と、今のその PID の作られた時刻が 0.01 秒の内で合う時だけ見張る。合わなければ何もせずに終わる
 - 子：親が見張る木にいて、その親が今もいて作られた時刻が覚えた時刻と合い、子の作られた時刻が親より後の時だけ数える
 - 見張るプロセスの PID が別のプロセスに使い回されたら（作られた時刻が覚えた時刻と違う）、消えたとして書く
+- 根の親（2026-12-30、オーナー）：記録に `parent`・`parent_created`（launch_hidden.py が 12-30 から書く）があれば、その番号を
+  ほかのプロセス（作られた時刻が記録と違う生きているプロセス）が使い始めた時に `root_parent_reused` を書く（同じプロセスは 1 回だけ）。
+  その番号のプロセスが親の番号でたどる止め方で止められると、根が巻き込まれうる（12/29 06:06 の件）。launch_hidden.py が根に親の入れ物を
+  残すハンドルを継がせるので、直した後の起動では出ないはず
 
 使い方：python -X utf8 -m mjrl.deathwatch --run runs/fever2b --pids runs/launch_pids.jsonl --name fever2b_r3
 """
@@ -95,6 +99,9 @@ class Watch:
         self.recent: deque = deque()
         self.prev: dict[int, tuple[int, str]] = {}
         self.done = False
+        self.parent = rec.get("parent")
+        self.parent_created = rec.get("parent_created")
+        self.parent_seen: set[float] = set()  # 根の親の番号を使った、別のプロセスの作られた時刻
 
     def start(self) -> bool:
         """根の照合。通らなければ (False) 何も見張らない"""
@@ -107,6 +114,9 @@ class Watch:
             self.write({"event": "end", "reason": "root does not match the launch record (gone or PID reused)"})
             self.done = True
             return False
+        if self.parent is not None:
+            self.write({"event": "root_parent", "pid": self.parent, "created_rec": self.parent_created,
+                        "root_parent_now": cur.get(self.root, (None, "?"))[0], "held": self.rec.get("parent_held")})
         self.watched[self.root] = (c0, cur.get(self.root, (0, "?"))[1])
         self.write({"event": "watch", "pid": self.root, "parent": cur.get(self.root, (0, "?"))[0], "name": self.watched[self.root][1]})
         self.prev = cur
@@ -141,6 +151,7 @@ class Watch:
             for x in new:
                 self.recent.append((now, x))
                 self.write({"event": "new", "pid": x[0], "parent": x[1], "name": x[2], "parent_name": x[3]})
+        self._check_parent(cur)
         while self.recent and now - self.recent[0][0] > self.window_s:
             self.recent.popleft()
         if gone:
@@ -151,6 +162,19 @@ class Watch:
                 self.write({"event": "end", "reason": "root and all watched are gone"})
                 self.done = True
         self.prev = cur
+
+
+    def _check_parent(self, cur: dict[int, tuple[int, str]]) -> None:
+        """根の親の番号を、別の生きているプロセスが使っていれば書く（作られた時刻が記録と違うもの。同じプロセスは 1 回）"""
+        if self.parent is None or self.parent not in cur:
+            return
+        c = self.created(self.parent)
+        if c is None or same_time(c, self.parent_created) or c in self.parent_seen:
+            return
+        self.parent_seen.add(c)
+        pp, nm = cur[self.parent]
+        self.write({"event": "root_parent_reused", "pid": self.parent, "name": nm, "parent": pp, "created": c,
+                    "created_rec": self.parent_created, "root": self.root})
 
 
 def main(argv: list[str] | None = None) -> int:

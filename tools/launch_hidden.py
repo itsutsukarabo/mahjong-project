@@ -14,6 +14,12 @@
   重なり、親の番号でたどった優先度の変え方が csrss・wininit の下の 43 個を Idle にした。`taskkill /T` も親の番号だけでたどるので使わない。
   根は記録と照合し（PID と作られた時刻）、子は「親の番号が親の PID で、作られた時刻が親より後」のものだけをたどる。木の中に決まった名前
   （`ALLOWED_NAMES`、`--allow-name` で足せる）以外のプロセスがあれば、何も変えず・止めずに知らせる
+- 根の親の番号を守る（2026-12-30、オーナー。12/29 06:06 に runs/fever2b の木が消えた件）：この python はすぐ終わるので、前は根の親の
+  PID がすぐ空き、ほかのプロセスに使い回された（fever2b_r3 の根の親 27748 は、起動の後の 12 時間で 12 回）。その番号のプロセスが
+  親の番号でたどる止め方（`taskkill /T`、Git for Windows の terminate_process_tree など）で止められると、根も子として巻き込まれる。
+  Windows のプロセスの入れ物は、最後のハンドルが閉じるまで残り、その間は PID が使い回されない。そこで自分を指す継がれるハンドルを開き、
+  `handle_list` で根にだけ継がせる（ほかのハンドルは継がせない）。根が生きている間（根がそのハンドルを開いている間）、根の親の番号は
+  終わったこの python の入れ物を指したまま。記録には根の親（`parent`・`parent_created`）も書く
 """
 
 from __future__ import annotations
@@ -151,21 +157,66 @@ def created_at(pid: int) -> float | None:
         k.CloseHandle(h)
 
 
+def _self_handle() -> int:
+    """自分のプロセスを指す、継がれるハンドル（SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION）"""
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.OpenProcess.restype = ctypes.c_void_p
+    h = k.OpenProcess(0x00100000 | 0x1000, True, os.getpid())
+    if not h:
+        raise OSError(ctypes.get_last_error(), "OpenProcess（自分）")
+    return int(h)
+
+
+def _close(h: int) -> None:
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.CloseHandle.argtypes = [ctypes.c_void_p]
+    k.CloseHandle(h)
+
+
+def object_created(pid: int) -> tuple[float, bool] | None:
+    """PID のプロセスの入れ物の（作られた時刻, まだ動いているか）。終わっていても、誰かがハンドルを開いていれば入れ物は残る。なければ None"""
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.OpenProcess.restype = ctypes.c_void_p
+    k.GetProcessTimes.argtypes = [ctypes.c_void_p] + [ctypes.POINTER(ctypes.c_uint64)] * 4
+    k.GetExitCodeProcess.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)]
+    k.CloseHandle.argtypes = [ctypes.c_void_p]
+    h = k.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return None
+    try:
+        code = ctypes.c_uint32()
+        t = [ctypes.c_uint64() for _ in range(4)]
+        if not k.GetExitCodeProcess(h, ctypes.byref(code)) or not k.GetProcessTimes(h, *(ctypes.byref(x) for x in t)):
+            return None
+        return t[0].value / 1e7 - 11644473600, code.value == 259
+    finally:
+        k.CloseHandle(h)
+
+
 def same_process(rec: dict) -> bool:
     """記録のプロセスが今も同じものか（PID が使い回されていれば False）"""
     c = created_at(rec["pid"])
     return c is not None and rec.get("created") is not None and abs(c - rec["created"]) < 0.01
 
 
-def launch(name: str, cmd: list[str], log: Path, pids: Path, cwd: Path | None = None, cpu: bool = False) -> dict:
+def launch(name: str, cmd: list[str], log: Path, pids: Path, cwd: Path | None = None, cpu: bool = False, hold_parent: bool = True) -> dict:
+    """起動して記録する。hold_parent：根の親（この python）の番号を守るハンドルを根に継がせる（Windows だけ。False はテストで落ちることを見るため）"""
+    hold_parent = hold_parent and sys.platform == "win32"
     log.parent.mkdir(parents=True, exist_ok=True)
     pids.parent.mkdir(parents=True, exist_ok=True)
     env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
     if cpu:
         env["CUDA_VISIBLE_DEVICES"] = ""
-    with Path(f"{log}.out.log").open("ab") as out, Path(f"{log}.err.log").open("ab") as err:
-        p = subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.DEVNULL, stdout=out, stderr=err, env=env, creationflags=FLAGS)
+    keep = _self_handle() if hold_parent else None
+    try:
+        si = subprocess.STARTUPINFO(lpAttributeList={"handle_list": [keep]}) if keep else None
+        with Path(f"{log}.out.log").open("ab") as out, Path(f"{log}.err.log").open("ab") as err:
+            p = subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.DEVNULL, stdout=out, stderr=err, env=env, creationflags=FLAGS, startupinfo=si)
+    finally:
+        if keep:
+            _close(keep)  # 自分の側の写しは閉じる（根の側の写しが入れ物を残す）
     rec = {"name": name, "pid": p.pid, "created": created_at(p.pid), "at": time.strftime("%Y-%m-%d %H:%M:%S"),
+           "parent": os.getpid(), "parent_created": created_at(os.getpid()), "parent_held": bool(keep),
            "cwd": str(cwd or Path.cwd()), "cmd": cmd, "log": str(log)}  # fmt: skip
     with pids.open("a", encoding="utf-8", newline="\n") as f:
         f.write(json.dumps(rec, ensure_ascii=False) + "\n")
