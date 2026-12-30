@@ -53,3 +53,70 @@ test("screenshot yonma-kita", async ({ page }, info) => {
   await goto(page, SHOT);
   await expect(page).toHaveScreenshot("yonma-kita.png");
 });
+
+// まだ見ていなかった形（2026-12-30 オーナー）：牌譜の再生の PC の別の大きさ（1920×1080・1280×720）とスマホの横画面（844×390）でも、
+// 全部の時点で北の置き場がある・何も動かない・はみ出さない。結果の窓（和了 6 回・流局 3 回）と終わりの窓も、画面からはみ出さず、
+// 和了の窓の「抜きドラ」が牌譜の役の kita の翻と同じ（北を抜かずに和了した時は 0）
+const SIZES: Record<string, [number, number][]> = { pc: [[1920, 1080], [1280, 720]], phone: [[844, 390]] };
+for (const project of Object.keys(SIZES))
+  for (const [w, h] of SIZES[project]!) {
+    test(`yonma with the north pulled at ${w}×${h} (${project}): north slots, nothing moves, the tiles stay on the screen; the result and end windows fit and show 抜きドラ`, async ({ page }, info) => {
+      test.skip(info.project.name !== project, `${project} の project で見る`);
+      test.setTimeout(600_000);
+      await page.setViewportSize({ width: w, height: h });
+      const errors: string[] = [];
+      page.on("pageerror", (e) => errors.push(String(e)));
+      await open(page, PLAIN_YONMA_LOG);
+      await goto(page, { kyoku: 0, event: 0 });
+      const plain = await page.evaluate(measure);
+      await open(page, KITA_LOG);
+      const text = readFileSync(KITA_LOG, "utf8");
+      const seen = await walk(page, moments(text), goto);
+      const r = checkWalk(seen, plain);
+      expect(r.pulls).toBe(31);
+      expect(r.noSlot).toEqual([]);
+      expect(r.moved).toEqual([]);
+      expect(r.over).toEqual([]);
+      for (const [seat, wd] of Object.entries(r.widths)) expect(wd, `seat ${seat}`).toEqual([plain.width[Number(seat)]]);
+      // 結果の窓
+      const rows = text.trim().split("\n").map((l) => JSON.parse(l) as { type: string; kyoku_idx: number; event_idx: number; yaku?: { id: string; han?: number }[] });
+      const ends = rows.filter((x) => x.type === "hora" || x.type === "ryukyoku");
+      expect(ends.map((x) => x.type).sort()).toEqual(["hora", "hora", "hora", "hora", "hora", "hora", "ryukyoku", "ryukyoku", "ryukyoku"]);
+      const bad: string[] = [];
+      for (const e of ends) {
+        await goto(page, { kyoku: e.kyoku_idx, event: e.event_idx });
+        const win = await page.evaluate(() => {
+          const box = document.querySelector<HTMLElement>("[data-part=result]");
+          if (!box) return null;
+          const b = box.getBoundingClientRect();
+          const kita = [...box.querySelectorAll(".dora-item")].map((x) => x.textContent ?? "").filter((x) => x.startsWith("抜きドラ"));
+          return { l: b.left, t: b.top, r: b.right, b: b.bottom, sw: box.scrollWidth - box.clientWidth, kita };
+        });
+        const at = `${e.kyoku_idx}:${e.event_idx} ${e.type}`;
+        if (!win) {
+          bad.push(`${at}: no result window`);
+          continue;
+        }
+        if (win.l < -0.5 || win.t < -0.5 || win.r > w + 0.5 || win.b > h + 0.5 || win.sw > 1) bad.push(`${at}: window ${JSON.stringify(win)}`);
+        if (e.type === "hora") {
+          const han = e.yaku?.find((y) => y.id === "kita")?.han ?? 0;
+          // 和了の窓（ダブロンでなければ 1 つ）に「抜きドラ N」
+          if (JSON.stringify(win.kita) !== JSON.stringify([`抜きドラ ${han}`])) bad.push(`${at}: 抜きドラ ${JSON.stringify(win.kita)} (log ${han})`);
+        }
+      }
+      // 終わりの窓：最後の局の最後の行から 1 つ進める
+      const last = rows.filter((x) => x.kyoku_idx >= 0).at(-1)!;
+      await goto(page, { kyoku: last.kyoku_idx, event: last.event_idx });
+      await page.evaluate(() => window.__replay.next());
+      const end = await page.evaluate(() => {
+        const box = document.querySelector<HTMLElement>("[data-part=game-end]");
+        if (!box) return null;
+        const b = box.getBoundingClientRect();
+        return { l: b.left, t: b.top, r: b.right, b: b.bottom, sw: box.scrollWidth - box.clientWidth };
+      });
+      if (!end) bad.push("no game-end window");
+      else if (end.l < -0.5 || end.t < -0.5 || end.r > w + 0.5 || end.b > h + 0.5 || end.sw > 1) bad.push(`game-end ${JSON.stringify(end)}`);
+      expect(bad).toEqual([]);
+      expect(errors).toEqual([]);
+    });
+  }

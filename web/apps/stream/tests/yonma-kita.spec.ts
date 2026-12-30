@@ -79,8 +79,9 @@ const pick = async (page: Page, name: keyof typeof LOGS) => {
 };
 const hold = (page: Page, m: { kyoku: number; event: number }) => page.evaluate(({ e, k }) => window.__stream.hold(e, k), { e: m.event, k: m.kyoku });
 
-for (const [layout, w, h] of [["", 1920, 1080], ["", 1280, 720], ["&layout=fixed", 1920, 1080]] as const)
-  test(`yonma with the north pulled: the slot is kept from the start, pulling moves nothing before it, the tiles are as big as tenhou yonma and stay on the screen (${layout ? "fixed layout" : `${w}×${h}`})`, async ({ page }) => {
+// 2560×1440 と固定レイアウトの 1280×720 は 2026-12-30 に足した（オーナー：まだ見ていない形）
+for (const [layout, w, h] of [["", 1920, 1080], ["", 1280, 720], ["", 2560, 1440], ["&layout=fixed", 1920, 1080], ["&layout=fixed", 1280, 720]] as const)
+  test(`yonma with the north pulled: the slot is kept from the start, pulling moves nothing before it, the tiles are as big as tenhou yonma and stay on the screen (${layout ? `fixed layout ${w}×${h}` : `${w}×${h}`})`, async ({ page }) => {
     test.setTimeout(300_000);
     const errors: string[] = [];
     page.on("pageerror", (e) => errors.push(String(e)));
