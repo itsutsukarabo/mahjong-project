@@ -13,7 +13,7 @@ use crate::agari;
 use crate::event::*;
 use crate::rules::*;
 use crate::score::{self, PayCtx};
-use crate::tile::{KindCounts, NUM_KINDS, Tile, TileKind, Variant};
+use crate::tile::{KindCounts, NUM_KINDS, NUM_VARIANTS, Tile, TileKind, Variant};
 use crate::wall::Wall;
 use crate::yaku::{self, OpenKind, OpenSet, RiichiKind, WinInput, WinResult, Yaku};
 use std::sync::Arc;
@@ -207,22 +207,9 @@ impl Meld {
     }
 }
 
-/// 別の牌の印（赤 5・赤 7・虹 7・白ポッチ・フィ萬・バ萬。段 F1-1c・F1-5a）の付く牌の数
-const NUM_MARKED: usize = 12;
-
-/// 別の牌の印の付いた牌の番号（赤 5 の m・p・s が 0〜2、赤 7 が 3〜5、虹 7 が 6〜8、白ポッチが 9、フィ萬が 10、バ萬が 11）。ふつうの牌は None
-fn marked_slot(k: TileKind, v: Variant) -> Option<usize> {
-    let suit = k.index() / 9;
-    match (v, k.num()) {
-        (Variant::Red, Some(5)) => Some(suit),
-        (Variant::Red, Some(7)) => Some(3 + suit),
-        (Variant::Rainbow, Some(7)) => Some(6 + suit),
-        (Variant::Pocchi, None) if k.index() == 31 => Some(9),
-        (Variant::Fi, _) if k.index() == 2 => Some(10),
-        (Variant::Ba, _) if k.index() == 4 => Some(11),
-        _ => None,
-    }
-}
+/// 門前の牌の、種類 × 印ごとの枚数（段 2 の T1、CUSTOM_TILES_PLAN §2.2）。前は印の付く 12 の決まった枠（赤 5・赤 7・虹 7・
+/// 白ポッチ・フィ萬・バ萬）だけを持っていた。ふつうの牌（[`Variant::Plain`]）の欄は使わない（0 のまま。種類の枚数 `c` から引いて出す）
+type MarkCounts = [[u8; NUM_VARIANTS]; NUM_KINDS];
 
 /// 印の付いた牌の並び順（[`Tile::sort_key`]：赤 → 虹 → 白ポッチ → フィ → バ。ふつうの牌はその後）
 const MARKS: [Variant; 5] = [
@@ -236,8 +223,8 @@ const MARKS: [Variant; 5] = [
 #[derive(Debug, Clone)]
 struct Player {
     c: KindCounts,
-    /// 門前の牌のうち、別の牌の印の付いた牌の枚数（[`marked_slot`]。種類の枚数 `c` に含む）
-    marked: [u8; NUM_MARKED],
+    /// 門前の牌のうち、別の牌の印の付いた牌の枚数（種類 × 印。種類の枚数 `c` に含む）
+    marked: MarkCounts,
     melds: Vec<Meld>,
     kita: u8,
     /// 抜いた牌の種類ごとの枚数（合計は `kita`。D-171）
@@ -264,7 +251,7 @@ impl Player {
     fn new(hand: &[Tile]) -> Self {
         let mut p = Player {
             c: [0; NUM_KINDS],
-            marked: [0; NUM_MARKED],
+            marked: [[0; NUM_VARIANTS]; NUM_KINDS],
             melds: Vec::new(),
             kita: 0,
             nuki: [0; NUM_KINDS],
@@ -290,19 +277,24 @@ impl Player {
 
     fn add(&mut self, t: Tile) {
         self.c[t.kind().index()] += 1;
-        if let Some(i) = marked_slot(t.kind(), t.variant()) {
-            self.marked[i] += 1;
+        if t.variant() != Variant::Plain {
+            self.marked[t.kind().index()][t.variant().index()] += 1;
         }
     }
 
     /// 種類 `k` の、印 `v` の付いた牌の枚数
     fn marked_of(&self, k: TileKind, v: Variant) -> u8 {
-        marked_slot(k, v).map_or(0, |i| self.marked[i])
+        if v == Variant::Plain {
+            0
+        } else {
+            self.marked[k.index()][v.index()]
+        }
     }
 
     /// 種類 `k` のふつうの牌の枚数
     fn plain_of(&self, k: TileKind) -> u8 {
-        let marked: u8 = MARKS.iter().map(|&v| self.marked_of(k, v)).sum();
+        // ふつうの牌の欄は 0 なので、全部の欄の和が印の付いた牌の枚数
+        let marked: u8 = self.marked[k.index()].iter().sum();
         self.c[k.index()] - marked
     }
 
@@ -316,8 +308,8 @@ impl Player {
     fn remove(&mut self, t: Tile) {
         assert!(self.has(t), "tile {t} not in hand");
         self.c[t.kind().index()] -= 1;
-        if let Some(i) = marked_slot(t.kind(), t.variant()) {
-            self.marked[i] -= 1;
+        if t.variant() != Variant::Plain {
+            self.marked[t.kind().index()][t.variant().index()] -= 1;
         }
     }
 
@@ -395,7 +387,11 @@ impl Player {
             .filter(|t| t.is_red())
             .count() as u8;
         // 赤 5 だけ（赤 7 の翻は段 F1-2）
-        self.marked[..3].iter().sum::<u8>() + in_melds
+        FIVE_SUIT_KINDS
+            .iter()
+            .map(|&k| self.marked[k][Variant::Red.index()])
+            .sum::<u8>()
+            + in_melds
     }
 
     /// 手牌・副露の赤 7・虹 7 の枚数（段 F1-2）
@@ -408,8 +404,16 @@ impl Player {
                 .count() as u8
         };
         (
-            self.marked[3..6].iter().sum::<u8>() + melds(Variant::Red),
-            self.marked[6..9].iter().sum::<u8>() + melds(Variant::Rainbow),
+            SEVEN_KINDS
+                .iter()
+                .map(|&k| self.marked[k][Variant::Red.index()])
+                .sum::<u8>()
+                + melds(Variant::Red),
+            SEVEN_KINDS
+                .iter()
+                .map(|&k| self.marked[k][Variant::Rainbow.index()])
+                .sum::<u8>()
+                + melds(Variant::Rainbow),
         )
     }
 
@@ -469,6 +473,9 @@ pub struct Fever {
 
 /// 7m・7p・7s
 pub(crate) const SEVEN_KINDS: [usize; 3] = [6, 15, 24];
+
+/// 数牌の 5 の種類（m・p・s。赤 5 の数え方）
+const FIVE_SUIT_KINDS: [usize; 3] = [4, 13, 22];
 
 /// 枚数から数えたフィーバーの条件（FS §6、Q-A9）：手の中と暗槓の 7m・7p・7s の枚数 `sevens`（宣言牌を切った後）と、
 /// 種類ごとの抜いた枚数 `nuki`。発動するなら `Some(ダブルか)`。局の状態（もう始まっているか）は見ない。

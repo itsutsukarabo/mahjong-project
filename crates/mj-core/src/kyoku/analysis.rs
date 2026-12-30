@@ -880,7 +880,7 @@ impl Kyoku {
         let p = &self.players[usize::from(seat)];
         let mut pulled = p.nuki;
         pulled[NORTH] = 0;
-        let sevens = |v: Variant, held: usize| {
+        let sevens = |v: Variant| {
             [0, 1, 2].map(|s| {
                 let in_melds = p
                     .melds
@@ -888,13 +888,13 @@ impl Kyoku {
                     .flat_map(|m| m.tiles.iter())
                     .filter(|t| t.variant() == v && t.kind().index() == SEVEN_KINDS[s])
                     .count() as u8;
-                p.marked[held + s] + in_melds
+                p.marked[SEVEN_KINDS[s]][v.index()] + in_melds
             })
         };
         SeatExt {
             pulled,
-            red_sevens: sevens(Variant::Red, 3),
-            rainbow_sevens: sevens(Variant::Rainbow, 6),
+            red_sevens: sevens(Variant::Red),
+            rainbow_sevens: sevens(Variant::Rainbow),
             north_yakuhai: self.rules.kita.north_as_meld == NorthAsMeld::Yakuhai,
             fever: self.fever.map(|f| FeverSeen {
                 mine: f.seat == seat,
