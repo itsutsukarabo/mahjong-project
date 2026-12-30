@@ -90,7 +90,7 @@ for (const [layout, w, h] of [["", 1920, 1080], ["", 1280, 720], ["", 2560, 1440
     await open(page, layout, w, h);
     await pick(page, "plain");
     await hold(page, { kyoku: 0, event: 0 });
-    const plain = await page.evaluate(measure);
+    const plain = await page.evaluate(measure, {});
     // 北抜きのない天鳳四麻は、置き場を取らない（今のまま）
     expect(plain.slots).toBe(0);
     await pick(page, "kita");

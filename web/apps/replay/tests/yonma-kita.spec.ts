@@ -26,7 +26,7 @@ test("yonma with the north pulled: the slot is kept from the start, pulling move
   page.on("pageerror", (e) => errors.push(String(e)));
   await open(page, PLAIN_YONMA_LOG);
   await goto(page, { kyoku: 0, event: 0 });
-  const plain = await page.evaluate(measure);
+  const plain = await page.evaluate(measure, {});
   // 北抜きのない天鳳四麻は、置き場を取らない（今のまま）
   expect(plain.slots).toBe(0);
   await open(page, KITA_LOG);
@@ -53,8 +53,8 @@ test("screenshot yonma-kita", async ({ page }, info) => {
 // まだ見ていなかった形（2026-12-30 オーナー）：牌譜の再生の PC の別の大きさ（1920×1080・1280×720）とスマホの横画面（844×390）でも、
 // 全部の時点で北の置き場がある・何も動かない・はみ出さない。結果の窓（和了 6 回・流局 3 回）と終わりの窓も、画面からはみ出さず、
 // 和了の窓の「抜きドラ」が牌譜の役の kita の翻と同じ（北を抜かずに和了した時は 0）
-// スマホの横画面 844×390 は縦画面の配置で描き、下の席の手牌が卓の下で切れる（REPLAY_UI §3.4 の「スマホの横画面は対象外」）。はみ出しの確かめ
-// （kita-walk.ts の over）は左・上・右だけを見る（REPLAY_UI §7.5 の 2026-12-31 の訂正）
+// スマホの横画面 844×390 は縦画面の配置で描き、下の席の手牌が卓の下で切れる（REPLAY_UI §3.4 の「スマホの横画面は対象外」）。この形だけ、
+// はみ出しの確かめ（kita-walk.ts の over）で下を見ない（ほかは左・上・右・下）
 const SIZES: Record<string, [number, number][]> = { pc: [[1920, 1080], [1280, 720]], phone: [[844, 390]] };
 for (const project of Object.keys(SIZES))
   for (const [w, h] of SIZES[project]!) {
@@ -66,18 +66,18 @@ for (const project of Object.keys(SIZES))
       page.on("pageerror", (e) => errors.push(String(e)));
       await open(page, PLAIN_YONMA_LOG);
       await goto(page, { kyoku: 0, event: 0 });
-      const plain = await page.evaluate(measure);
+      // スマホの 844×390 は REPLAY_UI §3.4 で対象外の形（横画面の配置が高さに入らず縦画面の配置で縮めて描き、下の席の手牌が卓の下で切れる）。
+      // 下のはみ出しの確かめだけを飛ばす（オーナー 2026-12-31）。ほかの大きさでは下も見る
+      const opts = project === "phone" ? { bottom: false } : {};
+      const plain = await page.evaluate(measure, opts);
       await open(page, KITA_LOG);
       const text = readFileSync(KITA_LOG, "utf8");
-      const seen = await walk(page, moments(text), goto);
+      const seen = await walk(page, moments(text), goto, opts);
       const r = checkWalk(seen, plain);
       expect(r.pulls).toBe(31);
       expect(r.noSlot).toEqual([]);
-      // スマホの 844×390 は横画面の配置が高さに入らないので、縦画面の配置（render-2d の layout.ts の portrait）で描く。縦画面の下の席の
-      // 手牌はツモ牌のある・ないで動く（REPLAY_UI §7.5 の 17.5px。ここは牌が大きく 28px）ので、北を抜いた席 0 の手牌の他は動かないことを
-      // 確かめる（上の 1 つ目のテストと同じ見方）。縦画面の手牌の行の直し（REPLAY_UI §7.5）が main に入ったら、[] に戻す
-      if (project === "phone") expect(r.moved.filter((x) => !/ seat 0 pulled: h:0:\d+ /.test(x))).toEqual([]);
-      else expect(r.moved).toEqual([]);
+      // スマホの 844×390 も縦画面の配置で描くので、縦画面の手牌の行の直し（REPLAY_UI §7.5、2026-12-31 に main へ）の後は何も動かない
+      expect(r.moved).toEqual([]);
       expect(r.over).toEqual([]);
       for (const [seat, wd] of Object.entries(r.widths)) expect(wd, `seat ${seat}`).toEqual([plain.width[Number(seat)]]);
       // 結果の窓
