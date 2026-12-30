@@ -596,14 +596,20 @@ test("animation performance (PERF=1)", async ({ page }, info) => {
 
 // 上の帯のメニューのボタン「≡」は帯の中に収まり、上端が整数の px（2026-12-31 オーナー：前は帯から 1.5px はみ出し、上端が 2.5px で、
 // 写しの角の丸みが撮るたびに揺れることがあった〔web-snapshots の run 52774453657・52774483181 の sample-hora-phone〕）
-test("the menu button sits inside the top bar at a whole pixel", async ({ page }) => {
+test("the menu button, the kyoku and seat selects and the predict button sit inside the top bar at a whole pixel", async ({ page }) => {
   await open(page, "log=fixtures/sample.mjlog.jsonl&kyoku=0&event=21&anim=0");
+  // 「予測の確認」は予測の付いた注釈の時だけ出るので、確かめる間だけ出す（上の帯の高さの決まりは同じ。Q-配信-3、2026-12-31）
+  await page.evaluate(() => (document.getElementById("predictBtn")!.hidden = false));
   const r = await page.evaluate(() => {
     const bar = document.getElementById("topbar")!.getBoundingClientRect();
-    const b = document.querySelector<HTMLElement>("#menu > summary")!.getBoundingClientRect();
-    return { top: b.top, bottom: b.bottom, barTop: bar.top, barInner: bar.bottom - 1 };
+    return ["#menu > summary", "#kyoku", "#viewSeat", "#predictBtn"].map((q) => {
+      const b = document.querySelector<HTMLElement>(q)!.getBoundingClientRect();
+      return { q, top: b.top, bottom: b.bottom, barTop: bar.top, barInner: bar.bottom - 1 };
+    });
   });
-  expect(Number.isInteger(r.top), `top ${r.top}`).toBe(true);
-  expect(r.top).toBeGreaterThanOrEqual(r.barTop);
-  expect(r.bottom).toBeLessThanOrEqual(r.barInner);
+  for (const x of r) {
+    expect(Number.isInteger(x.top), `${x.q} top ${x.top}`).toBe(true);
+    expect(x.top, x.q).toBeGreaterThanOrEqual(x.barTop);
+    expect(x.bottom, x.q).toBeLessThanOrEqual(x.barInner);
+  }
 });

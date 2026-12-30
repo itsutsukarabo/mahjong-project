@@ -16,7 +16,9 @@
       button, select, input { font: inherit; color: inherit; }
       select, button { background: #1d2938; border: 1px solid #3a4a5e; border-radius: 6px; }
       #topbar { grid-area: top; display: flex; gap: 8px; align-items: center; padding: 4px 8px; height: 36px; box-sizing: border-box; background: #121b26; border-bottom: 1px solid #243244; }
-      #topbar select { height: 28px; padding: 0 4px; max-width: 46vw; }
+      /* 局・視点の選びと「予測の確認」も、メニューのボタンと同じく帯の中の高さ 27px にちょうど収め、上端を整数の 4px に
+         （前の 28px は上端が 3.5px。Q-配信-3 の答え a、2026-12-31 オーナー） */
+      #topbar select { height: 27px; padding: 0 4px; max-width: 46vw; }
       /* 狭い画面でも「予測の確認」が押せるように、ボタンがあるときだけ局・視点の選択を縮める（ないときの見た目は変えない） */
       #topbar:has(#predictBtn:not([hidden])) #kyoku, #topbar:has(#predictBtn:not([hidden])) #viewSeat { flex: 0 1 auto; min-width: 0; }
       #predictBtn { flex: none; white-space: nowrap; }
@@ -74,7 +76,7 @@
       </details>
       <select id="kyoku" aria-label="局"></select>
       <select id="viewSeat" aria-label="視点の席"></select>
-      <button id="predictBtn" type="button" hidden aria-pressed="false" title="AI の予測と全情報版の本当の値を並べて確かめる（予測の付いた注釈のときだけ）" style="height: 28px; padding: 0 8px; cursor: pointer">予測の確認</button>
+      <button id="predictBtn" type="button" hidden aria-pressed="false" title="AI の予測と全情報版の本当の値を並べて確かめる（予測の付いた注釈のときだけ）" style="height: 27px; padding: 0 8px; cursor: pointer">予測の確認</button>
       <span id="status"></span>
     </header>
     <main id="table"></main>
