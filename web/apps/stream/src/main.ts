@@ -50,7 +50,7 @@ const flashes = new Flashes();
 /** 下に置く席。URL で指定がなければ、牌譜ごとに学習している席（players の name が「<今の実験>@u…」の席）、なければ席 0 */
 setDealByLayout(params.get("dealby"));
 const SEAT: number | null = params.has("seat") ? num("seat", 0) : null;
-type Page = "charts" | "charts2" | "eval" | "behavior" | "fever" | "stage3" | "growth";
+type Page = "charts" | "charts2" | "charts3" | "eval" | "behavior" | "fever" | "stage3" | "growth";
 /** 固定レイアウト（?layout=fixed、GAME_UI §9.20）。既定は今の形 */
 const FIXED = params.get("layout") === "fixed";
 const PAGE: Page | "rotate" = ["charts", "behavior", "fever", "stage3", "growth"].includes(params.get("page") ?? "") ? (params.get("page") as Page) : "rotate";
@@ -247,7 +247,12 @@ const CHARTS: { key: keyof PlayRates; title: string; format: (v: number) => stri
   { key: "riichi_rate", title: "立直率", format: pct, tick: pctTick },
   { key: "call_rate", title: "副露率", format: pct, tick: pctTick },
   { key: "avg_hora_points", title: "平均打点", format: (v) => int(v) },
+  // 和了局の収支（2026-12-30 オーナー）：報酬が点の差の段の run の行にだけある（server/watch.ts の HORA_NET_BY_STAGE）。ない時は欄ごと出さない（horaNetShown）
+  { key: "hora_net", title: "和了局の収支", format: (v) => int(v) },
 ];
+
+/** 和了局の収支の欄を出すか：どれかの run の stats の行に欄がある（出す段の run。値が null の行も数える） */
+const horaNetShown = (): boolean => state.runs.some((r) => [...r.stats.values()].some((row) => "hora_net" in row.play));
 
 function chartBox(id: string, title: string, wide = false, parent = "charts"): HTMLElement {
   let box = document.getElementById(id);
@@ -361,20 +366,24 @@ function drawChartsNow(): void {
   });
   const allRows = state.runs.reduce((a, r) => a + r.stats.size, 0);
   for (const c of CHARTS) {
+    if (c.key === "hora_net" && !horaNetShown()) {
+      document.getElementById(`chart-${c.key}`)?.remove();
+      continue;
+    }
     const box = chartBox(`chart-${c.key}`, c.title);
     box.dataset.points = String(allRows);
     const plot = box.querySelector<HTMLElement>(".plot")!;
     // 実験をまたいで1本の線につなげる
     const line: [number, number][] = state.runs.flatMap((r, i) =>
       sortedStats(r).flatMap((row) => {
-        const v = row.play[c.key];
+        const v = row.play[c.key] ?? null;
         const x = T.x(i, row.update);
         return v === null || x === null ? [] : [[x, v] as [number, number]];
       }),
     );
     const dots: [number, number][] = state.runs.flatMap((r, i) =>
       sortedEvals(r).flatMap((e) => {
-        const v = vsRule(e)?.a[c.key];
+        const v = vsRule(e)?.a[c.key] ?? null;
         const x = T.x(i, e.update);
         return v === null || v === undefined || x === null ? [] : [[x, v] as [number, number]];
       }),
@@ -819,8 +828,8 @@ window.setInterval(() => {
   const hasF = hasFeverPage(feverRows());
   const hasG = state.runs.some((r) => r.pillar2.size > 0);
   // 固定レイアウト（GAME_UI §9.20）：学習の欄が小さいので、グラフ 1（和了率・放銃率・立直率）→ グラフ 2（副露率・平均打点・レーティング）→
-  // 最新の評価 → 打ち方の指標 → ③ の見張り を 1 つずつ
-  const order: Page[] = [...(fx ? (["charts", "charts2", "eval"] as Page[]) : (["charts"] as Page[])), ...(hasB ? (["behavior"] as Page[]) : []), ...(hasF ? (["fever"] as Page[]) : []), ...(has3 ? (["stage3"] as Page[]) : []), ...(hasG ? (["growth"] as Page[]) : [])];
+  // グラフ 3（和了局の収支。出す段の run だけ、2026-12-30 オーナーの案 A）→ 最新の評価 → 打ち方の指標 → ③ の見張り を 1 つずつ
+  const order: Page[] = [...(fx ? (["charts", "charts2", ...(horaNetShown() ? ["charts3"] : []), "eval"] as Page[]) : (["charts"] as Page[])), ...(hasB ? (["behavior"] as Page[]) : []), ...(hasF ? (["fever"] as Page[]) : []), ...(has3 ? (["stage3"] as Page[]) : []), ...(hasG ? (["growth"] as Page[]) : [])];
   showPage(order[(order.indexOf(page) + 1) % order.length] ?? "charts");
 }, PAGESEC * 1000);
 
@@ -831,7 +840,7 @@ const TIPS: [string, string][] = [
   ["放銃率", "1局のうちに振り込んだ割合"],
   ["立直率", "1局のうちに立直をかけた割合"],
   ["副露率", "1局のうちに鳴いた割合"],
-  ["平均打点", "和了したときの点数の平均"],
+  ["平均打点", "和了したときの手の点数の平均（レーキの前）"],
   ["レーティング", "強さの物差し。ボットが 1000"],
   ["評価", "同じ牌山で席を入れ替えて強さを測る"],
   ["最良のモデル", "評価で一番強かった AI"],
@@ -852,12 +861,15 @@ const TIPS: [string, string][] = [
   ["想定pt差", "選んだ手との想定ptの差"],
   // 判断カードの点差の欄（§3.2.3）。見る人は欄に指を合わせられないので（オーナー 2026-12-18）
   ["点差", "相手との差の動き。得・損は自分から見て"],
+  // 和了局の収支（2026-12-30 オーナー）。欄を出さない run では飛ばして次の説明を出す（drawTip）
+  ["和了局の収支", "和了した局の、レーキを引いた後の点の平均"],
 ];
 /** 判断カードが点の見込み（value_outlook.unit "points"）のときの「想定pt差」の代わり（2026-12-26 オーナー） */
 const POINTS_TIP: [string, string] = ["想定点差", "その手を選んだ時の、この局の点の見込みと、選んだ手との差（点）"];
 let tipIndex = 0;
 function drawTip(): void {
-  const i = tipIndex % TIPS.length;
+  let i = tipIndex % TIPS.length;
+  if (TIPS[i]![0] === "和了局の収支" && !horaNetShown()) i = (i + 1) % TIPS.length;
   const [k, v] = TIPS[i]![0] === "想定pt差" && reads?.points ? POINTS_TIP : TIPS[i]!;
   $("tip").innerHTML = `<b>${k}</b>：${v}`;
   $("tip").dataset.tip = String(i);
@@ -1768,6 +1780,8 @@ declare global {
       messages(): number;
       samples(): string[];
       stats(): number;
+      /** 届いた stats の行（全部の run、更新の順。テスト用） */
+      statsRows(): StatsRow[];
       /** 今の牌譜の最後まで飛ばす（次の牌譜へ進むのを確かめる） */
       finish(): Promise<void>;
       /** 自動再生を止めて、今の牌譜の決まった時点を出す（スナップショット用） */
@@ -1829,6 +1843,7 @@ window.__stream = {
   messages: () => messages,
   samples: () => state.samples.map((s) => s.id),
   stats: () => state.runs.reduce((a, r) => a + r.stats.size, 0),
+  statsRows: () => state.runs.flatMap((r) => sortedStats(r)),
   async finish() {
     if (!model) return;
     await model.gotoKyoku(model.meta.kyokus.length - 1, -1);
@@ -1906,7 +1921,7 @@ drawBehavior();
 drawTicker();
 drawTip();
 for (const t of document.querySelectorAll<HTMLElement>("#pagetabs [data-page]"))
-  t.onclick = () => showPage((["charts2", "eval", "behavior", "fever", "stage3", "growth"] as const).find((x) => x === t.dataset.page) ?? "charts");
+  t.onclick = () => showPage((["charts2", "charts3", "eval", "behavior", "fever", "stage3", "growth"] as const).find((x) => x === t.dataset.page) ?? "charts");
 showPage(page);
 connect();
 schedule(300);

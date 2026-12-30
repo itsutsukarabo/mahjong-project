@@ -357,6 +357,7 @@ async function panelFits(page: Page, now: number, idle: boolean): Promise<void> 
 test("every explanation of the words fits in one line in the fixed layout", async ({ page }) => {
   await open(page, "&seat=0&tip=1");
   const res = await tipWidths(page);
+  // 23 の説明のうち「和了局の収支」は、報酬が点の差の段（f2）の run だけ（この見本の run は段を書いていないので飛ばす。tests/hora-net.spec.ts）
   expect(res.texts.length).toBe(22);
   expect(res.over, JSON.stringify(res)).toEqual([]);
 });

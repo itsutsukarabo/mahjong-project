@@ -10,6 +10,12 @@ export interface PlayRates {
   riichi_rate: number | null;
   call_rate: number | null;
   avg_hora_points: number | null;
+  /**
+   * 和了局の収支：和了した局の、レーキを引いた後の持ち点の差の平均（学習の自己対戦の局。2026-12-30 オーナー）。stats.jsonl の
+   * reward.terminal_by_outcome.hora.mean × config.json の reward.score_scale。報酬が点の差 ÷ score_scale の段（server/watch.ts の
+   * HORA_NET_BY_STAGE）の run の stats の行にだけある（ない run では欄を出さない）。その更新で和了がなかった行は null
+   */
+  hora_net?: number | null;
 }
 
 /** stats.jsonl の1行（1更新）から */

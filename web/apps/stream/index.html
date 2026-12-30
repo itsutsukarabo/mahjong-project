@@ -261,7 +261,7 @@
       /* フィーバーの指標（2026-12-26）：fever の欄のある実験だけ */
       #pagetabs span[data-page="fever"] { display: none; }
       body[data-fever] #pagetabs span[data-page="fever"] { display: inline; }
-      #pagetabs span[data-page="stage3"], #pagetabs span[data-page="growth"], #pagetabs span[data-page="charts2"], #pagetabs span[data-page="eval"] { display: none; }
+      #pagetabs span[data-page="stage3"], #pagetabs span[data-page="growth"], #pagetabs span[data-page="charts2"], #pagetabs span[data-page="charts3"], #pagetabs span[data-page="eval"] { display: none; }
       body[data-stage3] #pagetabs span[data-page="stage3"] { display: inline; }
       body[data-growth] #pagetabs span[data-page="growth"] { display: inline; }
       .bh-head { display: flex; justify-content: space-between; gap: 0.5rem; font-size: max(0.64rem, var(--mj-min-font, 0px)); color: #c3c2b7; white-space: nowrap; }
@@ -390,7 +390,10 @@
       body[data-layout="fixed"] .stat .v { font-size: max(0.76rem, var(--mj-min-font, 0px)); }
       body[data-layout="fixed"] .stat .v small { font-size: max(0.52rem, var(--mj-min-font, 0px)); margin-left: 0.15rem; }
       body[data-layout="fixed"] #ratingWrap, body[data-layout="fixed"] #eval { display: none; }
-      body[data-layout="fixed"][data-page="charts"] #chart-call_rate, body[data-layout="fixed"][data-page="charts"] #chart-avg_hora_points { display: none; }
+      body[data-layout="fixed"][data-page="charts"] #chart-call_rate, body[data-layout="fixed"][data-page="charts"] #chart-avg_hora_points, body[data-layout="fixed"][data-page="charts"] #chart-hora_net { display: none; }
+      /* グラフ 2 には和了局の収支を入れない（入れると欄から 99px はみ出す。2026-12-30 の測り）。和了局の収支はグラフ 3 のページだけ（出す段の run だけ、オーナーの案 A） */
+      body[data-layout="fixed"][data-page="charts2"] #chart-hora_net { display: none; }
+      body[data-layout="fixed"][data-page="charts3"] #chart-hora_rate, body[data-layout="fixed"][data-page="charts3"] #chart-deal_in_rate, body[data-layout="fixed"][data-page="charts3"] #chart-riichi_rate, body[data-layout="fixed"][data-page="charts3"] #chart-call_rate, body[data-layout="fixed"][data-page="charts3"] #chart-avg_hora_points { display: none; }
       body[data-layout="fixed"][data-page="charts2"] #chart-hora_rate, body[data-layout="fixed"][data-page="charts2"] #chart-deal_in_rate, body[data-layout="fixed"][data-page="charts2"] #chart-riichi_rate { display: none; }
       body[data-layout="fixed"][data-page="charts2"] #ratingWrap { display: block; }
       body[data-layout="fixed"][data-page="eval"] #charts { display: none; }
@@ -460,7 +463,7 @@
           <div class="stat"><span class="k">最新の評価</span><span class="v" id="sEvalTime">—</span></div>
           <div class="stat"><span class="k">次の段へ</span><span class="v" id="sCurriculum">—</span></div>
         </div>
-        <div id="ctrl"><div id="pagetabs" role="tablist"><span data-page="charts" role="tab">打ち方のグラフ</span><span data-page="charts2" role="tab">グラフ 2</span><span data-page="eval" role="tab">最新の評価</span><span data-page="behavior" role="tab">打ち方の指標</span><span data-page="fever" role="tab">フィーバーの指標</span><span data-page="stage3" role="tab">③ の見張り</span><span data-page="growth" role="tab">伸びの見張り</span></div><span id="range"></span></div>
+        <div id="ctrl"><div id="pagetabs" role="tablist"><span data-page="charts" role="tab">打ち方のグラフ</span><span data-page="charts2" role="tab">グラフ 2</span><span data-page="charts3" role="tab">グラフ 3</span><span data-page="eval" role="tab">最新の評価</span><span data-page="behavior" role="tab">打ち方の指標</span><span data-page="fever" role="tab">フィーバーの指標</span><span data-page="stage3" role="tab">③ の見張り</span><span data-page="growth" role="tab">伸びの見張り</span></div><span id="range"></span></div>
         <div id="legend"><span><i></i>学習の対局</span><span><i class="dot"></i>評価での AI</span><span><i class="base"></i>ルールベースのボット（評価・レーティング 1000）</span></div>
         <div id="charts"></div>
         <div id="behavior"></div>

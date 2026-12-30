@@ -142,7 +142,29 @@ function slimGate(v: unknown): { gate?: EvalGate } {
   };
 }
 
-export function slimStats(r: Json): StatsRow | null {
+/**
+ * 報酬の段（config.json の reward.stage）→ 「和了局の収支」を出すか（2026-12-30 オーナー。決めるのはこの表だけ）。
+ * 出すのは、局の報酬が「レーキの後の点の差 ÷ score_scale」の段だけ（python/mjrl/src/mjrl/rollout.py 841〜845 行）。
+ * ほかの段は終わりの報酬が点の意味を持たない（f1 は和了の回数、1b は log をかけた値、2・3 は順位点など）。表にない段は出さない
+ */
+export const HORA_NET_BY_STAGE: Readonly<Record<string, boolean>> = { f2: true, f1: false, "1a": false, "1b": false, "2": false, "3": false };
+
+/**
+ * 和了局の収支（protocol の PlayRates.hora_net）：出す段なら、reward.terminal_by_outcome.hora.mean × config.json の reward.score_scale
+ * （python/mjrl の train.py 476 行・rollout.py 516〜519 行）。和了のなかった行（hora.n が 0）は null。出さない段・score_scale が読めない時は欄ごとない
+ */
+export function horaNet(r: Json, config: Json | null): { hora_net?: number | null } {
+  const reward = obj(config?.reward);
+  const stage = str(reward.stage);
+  const scale = num(reward.score_scale);
+  if (stage === null || HORA_NET_BY_STAGE[stage] !== true || scale === null || scale <= 0) return {};
+  const hora = obj(obj(obj(r.reward).terminal_by_outcome).hora);
+  const n = num(hora.n);
+  const mean = num(hora.mean);
+  return { hora_net: n !== null && n > 0 && mean !== null ? mean * scale : null };
+}
+
+export function slimStats(r: Json, config: Json | null = null): StatsRow | null {
   const update = num(r.update);
   if (update === null) return null;
   return {
@@ -153,7 +175,7 @@ export function slimStats(r: Json): StatsRow | null {
     ...stageName(r),
     kyokus: num(obj(r.totals).kyokus),
     kyokus_per_s: num(obj(r.throughput).kyokus_per_s),
-    play: rates(obj(obj(r.play).latest)),
+    play: { ...rates(obj(obj(r.play).latest)), ...horaNet(r, config) },
   };
 }
 
@@ -540,7 +562,7 @@ export class RunWatcher {
       }
       if (reset || fresh.length > 0) out.push({ type, run: this.index, reset, rows: reset ? [...map.values()] : fresh } as unknown as ServerMessage);
     };
-    series(this.stats, this.statsRows, slimStats, "stats");
+    series(this.stats, this.statsRows, (r) => slimStats(r, this.config), "stats");
     series(this.evals, this.evalRows, slimEval, "eval");
     {
       const { reset, rows } = this.rating.poll();

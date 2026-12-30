@@ -2,7 +2,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { JsonlTail, RunWatcher, slimBehavior, slimEval, slimLineage, slimStage3, slimStats } from "../server/watch";
+import { HORA_NET_BY_STAGE, horaNet, JsonlTail, RunWatcher, slimBehavior, slimEval, slimLineage, slimStage3, slimStats } from "../server/watch";
 
 let dir = "";
 beforeEach(() => {
@@ -62,6 +62,28 @@ describe("slimming", () => {
     const s = slimStats({ update: 5, elapsed: 60, stage: "1a", totals: { kyokus: 10 }, throughput: { kyokus_per_s: 2.5 }, play: { latest: { hora_rate: 0.2 } }, train: { loss: 1 } });
     expect(s).toEqual({ update: 5, time: null, elapsed: 60, stage: "1a", kyokus: 10, kyokus_per_s: 2.5, play: { hora_rate: 0.2, deal_in_rate: null, riichi_rate: null, call_rate: null, avg_hora_points: null } });
     expect(slimStats({ nothing: true })).toBeNull();
+  });
+  it("hora_net (和了局の収支): terminal_by_outcome.hora.mean × config.json's reward.score_scale, only for the stages in the table, none for a row without wins", () => {
+    // 見本：runs/fever2b の stats.jsonl の行の欄（2026-12-30 に読んだ値。score_scale 20）
+    const row = (mean: number, n: number) => ({ update: 7, stage: "f2", reward: { terminal_by_outcome: { hora: { mean, n }, deal_in: { mean: -1.34, n: 632 }, other: { mean: -0.39, n: 1364 } } }, play: { latest: { avg_hora_points: 22.6 } } });
+    const f2 = { reward: { stage: "f2", score_scale: 20 } };
+    expect(slimStats(row(1.321236559139785, 930), f2)!.play.hora_net).toBeCloseTo(26.4247, 3);
+    // score_scale は config.json から読む（決め打ちにしない）
+    expect(slimStats(row(1.5, 10), { reward: { stage: "f2", score_scale: 8 } })!.play.hora_net).toBe(12);
+    // その更新で和了がなかった行は値なし（0 にしない）。欄はある
+    const none = slimStats(row(0, 0), f2)!;
+    expect("hora_net" in none.play).toBe(true);
+    expect(none.play.hora_net).toBeNull();
+    // 出す段は表で 1 か所：f2 だけ。ほかの段・表にない段・段の書いていない config では欄ごとない
+    expect(Object.entries(HORA_NET_BY_STAGE).filter(([, v]) => v).map(([k]) => k)).toEqual(["f2"]);
+    for (const stage of ["f1", "1a", "1b", "2", "3", "f9", null]) {
+      const s = slimStats(row(1.3, 930), { reward: { stage, score_scale: 20 } })!;
+      expect("hora_net" in s.play, String(stage)).toBe(false);
+    }
+    expect("hora_net" in slimStats(row(1.3, 930))!.play).toBe(false);
+    // score_scale が読めない・0 以下なら出さない（点の意味にできない）
+    expect(horaNet(row(1.3, 930), { reward: { stage: "f2" } })).toEqual({});
+    expect(horaNet(row(1.3, 930), { reward: { stage: "f2", score_scale: 0 } })).toEqual({});
   });
   it("reads eval results per mode with RuleBot and the best model", () => {
     const vs = (a: number, b: number) => ({ metrics: { hora_rate: { a, b, diff: a - b, ci95: [0, 0.1] } }, counts: { a: { hora: 2, hora_points: 16000 }, b: { hora: 1, hora_points: 8000 } } });
