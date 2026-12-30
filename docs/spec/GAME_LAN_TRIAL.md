@@ -273,6 +273,48 @@ Get-ChildItem web/apps/game-server/out/lan/games -Directory | ForEach-Object { G
 
 全部やらなくてよい。先にするなら S1・S2・S3・A1・A2・A5・B1・B3、次に G1・G2・G5・G6・G8、その後に D1・F2・F4・G9・C2。F3・F4 の所は H1・H2・H5・H6・H7（H3・H4 は H2 の後に続けて）、1 人用の H8 は 1 台でいつでも。
 
+### 8.1 自動で確かめている所と、手で確かめる所（2026-12-31、オーナーの列の後ろの (1)）
+
+自動は、`web/apps/replay/tests/game-online.spec.ts`（2 つのブラウザの場面。CI の Linux と手元の PC の Chromium、1 台の中の 127.0.0.1）と、サーバーの単体テスト（`web/apps/game-server/tests/`）。
+自動にできないのは、**本物の端末と家の LAN でしか起きないこと**（iPhone の Safari・画面を消す・回線・音・読みやすさ・押しやすさ・lan.mjs の守り）。それは手で確かめる。
+
+| 番号 | 自動（テストの名前の頭） | 手で確かめること |
+|---|---|---|
+| S1・S2 | 「2 people and RuleBot on the real game screen」（招待の URL で入る・座る） | QR を iPhone のカメラで読む・2 台目の PC から家の LAN の住所で開く |
+| S3 | 同じ（③-1 の席と名前・「（あなた）」・OK の数え・全員の OK で配牌） | ― |
+| A1・A2 | 「a phone held sideways」（画面に収まる・押した所のボタンに当たる） | 字が読めるか・押し間違えないか（1〜5 の点。人が決める） |
+| A3 | 「LAN A3」（縦 → 横で線が切れず、描き直して打ち続ける） | iPhone を本当に回す（Safari の回転・アドレスバー） |
+| A4 | ― | 音（押すまで鳴らない・消音スイッチ）。ブラウザの音の決まりは端末ごと |
+| A5 | 「a hanchan on two screens」（和了・流局ごとに窓・0 で画面が押す・「次の局へ」なし） | 演出の見え方 |
+| A6 | 「three timeouts in a row」 | ― |
+| A7 | 「2 people and RuleBot…」（既定の持ち時間 3.0 ＋ 20 で 1 局） | 人が考えて打って時間切れにならないか |
+| B1・B3 | 「a line that dies without a word」・「a lost line comes back by itself」、サーバーの match.test（時間の内に戻る・過ぎて戻る） | iPhone の画面を本当に消す・Wi-Fi を本当に切る（OS が線を切るか・止めるかは端末で違う） |
+| B2 | 「LAN B2」（見えるようになった時にすぐ線を確かめる。見えない間は確かめない） | ほかのアプリに本当に移る（iOS がページを止める長さ） |
+| B4・B5 | 「a lost line comes back by itself…; after a reload the title leads back to the seat」 | Ctrl+Shift+T で開き直す |
+| B6 | 「LAN B6」（退出ですぐ RuleBot、「入った部屋」から戻ると次の判断から） | ― |
+| G1・G2 | 「a wrong invite, a full table and a lost server…」（ホストを渡す・ホストが出ても部屋が残る・戻ると始められる） | ホストがタブを閉じる（出るのではなく） |
+| G3 | 「LAN G3」（席から外す：両方の画面で空き・その人は部屋に残り、また座れる） | ― |
+| G4 | 部屋を作る形の全部（空いた席に RuleBot）・「a learned model on the server」 | ― |
+| G5 | 「LAN G5」（③-1 で OK を押さずにタブを閉じる → 始めから RuleBot、同じブラウザの新しいタブの「入った部屋」から戻る）、サーバーの hub.test（15 秒で代わり） | ― |
+| G6 | 「LAN G5」の後半・「a lost line comes back…」 | ― |
+| G7 | fever-result.spec（アリスの行・転落）・game-fever-play.spec | 1 枚ずつ返る見え方 |
+| G8 | サーバーの fever.test「nobody presses」（OK のある窓で 5 ＋ 7 秒、押さなければ RuleBot） | iPhone の画面を消したまま 15 秒（画面が押せない形は端末でしか作れない） |
+| G9 | 「the windows of a fever game for 2 people」 | ― |
+| H1 | game-shots.spec・game-totals.spec（終わりの画面の写し） | iPhone で切れないか |
+| H2・H4・H5 | 「the end screen (③-5)」 | 3 人で |
+| H3 | 「LAN H3」（1 人が押さない → 10 秒で「そろいませんでした」・押せない）、サーバーの hub.test | ― |
+| H6 | 「the end screen (③-5)」のタブ、サーバーの hub.test・stats の単体テスト | ― |
+| H7 | 「the server stops and starts again on the same folders」 | lan.mjs の stop → start で（同じフォルダ） |
+| H8 | game-hanchan.spec・game-fever-play.spec・end-window-parts.spec（1 人用の終わりの画面） | ― |
+| D1・D2 | 「a learned model on the server」（試しのモデル）、game-models.spec（本物のモデル。手元だけ） | 本物のモデルを lan.mjs の `MJ_GS_MODELS` で |
+| F1・F4 | 「fever for 2 people and RuleBot」 | ― |
+| F2 | ― （人 3 のフィーバーはまだ自動にない。人 2 ＋ RuleBot と同じ作り［推測］） | 3 人で |
+| F3 | game-reach.spec（フィーバーリーチのボタン・掛け声・知らせ） | 字が切れないか（iPhone） |
+| C1 | game-online.spec の部屋を作る・入る所の全部（`host`・`guest` の中で、記録の知らせの文が入口の上にあり、画面に収まる） | ― |
+| C2・C3 | サーバーの records.test（finished・abandoned の行） | 家の PC の `games` のフォルダを見る |
+| ―（知らせ） | 「three timeouts in a row」「3 people: one leaves」「a wrong invite…」 | ― |
+| E1 | ― | lan.mjs の stop → status（守りは家の PC でしか確かめられない） |
+
 ## 9. うまくいかないとき
 
 | 起きたこと | よくある原因と、見る所 |

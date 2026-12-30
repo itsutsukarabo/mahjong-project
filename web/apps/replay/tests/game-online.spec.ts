@@ -1258,3 +1258,148 @@ test("the detailed rules of a room (S1-f): the host changes them, everyone sees 
   expect([...a.errors, ...b.errors]).toEqual([]);
   await Promise.all([a, b].map((s) => s.ctx.close()));
 });
+
+// ---- 家の LAN の確かめ（GAME_LAN_TRIAL §8）のうち、2 つのブラウザの場面で自動にできる所（§8.1 の表。オーナー 2026-12-31 の列の後ろの (1)） ----
+
+/** タイトルの「友人と打つ」から部屋に戻る（同じブラウザの、新しいタブか、やめた後のタイトル）：招待の URL のままなら窓の「入る」、そうでなければ「入った部屋」の一覧から（comeBack と同じ分け方） */
+async function fromRooms(s: Screen): Promise<void> {
+  await s.page.evaluate(() => window.__game.ready);
+  await s.page.locator("#titleOnline").click();
+  if (new URL(s.page.url()).hash) await s.page.locator("#onJoin").click({ timeout: hang(5_000) });
+  else await s.page.locator("#onRooms button").first().click({ timeout: hang(5_000) });
+}
+
+test("LAN G3: the host takes a person off a seat: the seat is open on both screens, the person stays in the room and can sit again", async ({ browser }) => {
+  const a = await host(browser, "主");
+  const b = await guest(browser, a.url, "友");
+  const seat = await b.page.locator("#lobbySeats li", { hasText: "（あなた）" }).getAttribute("data-seat");
+  await seatRow(a, Number(seat)).locator("button.kick").click();
+  for (const s of [a, b]) await expect(seatRow(s, Number(seat))).toHaveAttribute("data-kind", "open");
+  await expect(b.page.locator("#lobbySeats li", { hasText: "（あなた）" })).toHaveCount(0);
+  await expect(a.page.locator("#lobbyMembers li", { hasText: "友" })).toHaveCount(1);
+  await expect(b.page.locator("#lobbyNote")).toHaveText("打つなら、空いた席の「座る」を押してください");
+  await expect(a.page.locator("#lobbyStart")).toBeDisabled();
+  await sit(b);
+  await expect(a.page.locator("#lobbyStart")).toBeEnabled();
+  expect([...a.errors, ...b.errors]).toEqual([]);
+  await Promise.all([a, b].map((s) => s.ctx.close()));
+});
+
+test("LAN H3: one person does not press もう 1 ゲーム！: after the 10 seconds the other is told そろいませんでした and cannot press", async ({ browser }) => {
+  test.setTimeout(hang(120_000));
+  const a = await host(browser, "主", { at: await serve({ MJ_GS_TEST_SEED: calmSeed("single") }) });
+  const b = await guest(browser, a.url, "友");
+  await begin(a, b);
+  await Promise.all([started(a), started(b)]);
+  await Promise.all([playOn(a), playOn(b)]);
+  await a.page.locator("#onAgain").click();
+  await expect(a.page.locator("#table [data-part=result-note]")).toHaveText("ほかの人を待っています");
+  // 数えはサーバーの 10 秒。待つのは届いた知らせ（again_off）と、その後の画面
+  await expect.poll(() => parse(a).some((m) => m.type === "again_off"), { timeout: hang(30_000) }).toBe(true);
+  await expect(a.page.locator("#table [data-part=result-note]")).toHaveText("そろいませんでした");
+  await expect(a.page.locator("#onAgain")).toBeDisabled();
+  await expect(b.page.locator("#onAgain")).toBeDisabled();
+  await expect(a.page.locator("#toLobby")).toBeEnabled();
+  expect(parse(a).filter((m) => m.type === "started")).toHaveLength(1);
+  await Promise.all([a, b].map((s) => s.ctx.close()));
+});
+
+test("LAN G5: a person closes the tab without OK in ③-1: the game starts with RuleBot in that seat, and a new tab of the same browser comes back to it", async ({ browser }) => {
+  test.setTimeout(hang(120_000));
+  const a = await host(browser, "主", { length: "hanchan", at: await serve({ MJ_GS_TEST_SEED: calmSeed() }) });
+  const b = await guest(browser, a.url, "友");
+  await a.page.locator("#lobbyStart").click();
+  await a.page.locator("#startOk").click();
+  await b.page.close();
+  // OK のない席は 15 秒で代わりが打って始まる（サーバー）。待つのは A に届いた、始まった後の部屋の様子
+  await started(a);
+  const other = () => playingSeats(a).at(-1)?.find((x) => x.seat !== mine(a).seat && (x as { kind?: string }).kind !== "ai");
+  await expect.poll(() => other()?.standin, { timeout: hang(30_000) }).toBe(true);
+  const go = playOn(a).catch(() => 0);
+  // 同じブラウザの新しいタブ：「入った部屋」から同じ席へ。次の判断から本人が打つ
+  const page = await b.ctx.newPage();
+  const frames: string[] = [];
+  page.on("websocket", (ws) => ws.on("framereceived", (f) => void frames.push(String(f.payload))));
+  await page.goto(`/game.html?port=${new URL(a.page.url()).searchParams.get("port")}&anim=0`);
+  const b2: Screen = { ctx: b.ctx, page, frames, errors: [] };
+  page.on("pageerror", (e) => b2.errors.push(String(e)));
+  await fromRooms(b2);
+  await expect.poll(() => parse(b2).filter((m) => m.type === "resumed").length, { timeout: hang(30_000) }).toBe(1);
+  await expect.poll(() => other()?.standin, { timeout: hang(60_000) }).toBe(false);
+  expect([...a.errors, ...b2.errors]).toEqual([]);
+  await Promise.all([a, b].map((s) => s.ctx.close()));
+  await go;
+});
+
+test("LAN B6: a person presses 退出 and comes back from 友人と打つ (入る on the invite URL): RuleBot plays at once, and the person plays again from the next decision", async ({ browser }) => {
+  test.setTimeout(hang(120_000));
+  const a = await host(browser, "主", { length: "hanchan", time: "600,3600", at: await serve({ MJ_GS_TEST_SEED: calmSeed() }) });
+  const b = await guest(browser, a.url, "友");
+  await begin(a, b);
+  await Promise.all([started(a), started(b)]);
+  const bSeat = mine(b).seat;
+  const bNow = () => playingSeats(a).at(-1)?.find((x) => x.seat === bSeat)?.standin;
+  await b.page.locator("#exit").click();
+  await b.page.locator("#leaveOk").click();
+  await expect(b.page.locator("#title")).toBeVisible();
+  // 持ち時間は 600 秒：待たずに代わったことが、その確かめ
+  await expect.poll(bNow, { timeout: hang(30_000) }).toBe(true);
+  const go = playOn(a).catch(() => 0);
+  await fromRooms(b);
+  await expect.poll(() => parse(b).filter((m) => m.type === "resumed").length, { timeout: hang(30_000) }).toBe(1);
+  await expect.poll(bNow, { timeout: hang(60_000) }).toBe(false);
+  expect([...a.errors, ...b.errors]).toEqual([]);
+  await Promise.all([a, b].map((s) => s.ctx.close()));
+  await go;
+});
+
+test("LAN B2: back from another app (the page becomes visible): the screen checks the line at once", async ({ browser }) => {
+  const a = await host(browser, "主");
+  // B の画面が送る確かめ（hello）を数える
+  let asks = 0;
+  const b = await openPage(browser, a.url.replace("#", "&anim=0#"), async (p) => {
+    p.on("websocket", (ws) => ws.on("framesent", (f) => void ((JSON.parse(String(f.payload)) as { type: string }).type === "hello" && asks++)));
+  });
+  await b.page.locator("#onName").fill("友");
+  await b.page.locator("#onJoin").click();
+  await expect(b.page.locator("#lobby")).toBeVisible();
+  const before = asks;
+  // 見えない間の知らせでは確かめない（ほかのアプリにいる間）
+  await b.page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await b.page.waitForTimeout(300);
+  expect(asks).toBe(before);
+  // 戻った：すぐ 1 回
+  await b.page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect.poll(() => asks).toBe(before + 1);
+  expect([...a.errors, ...b.errors]).toEqual([]);
+  await Promise.all([a, b].map((s) => s.ctx.close()));
+});
+
+test("LAN A3: a phone turned from upright to sideways in the middle of a game: the line stays, the table is drawn again in the new size, and play goes on", async ({ browser }) => {
+  test.setTimeout(hang(120_000));
+  const a = await host(browser, "主", { length: "hanchan", at: await serve({ MJ_GS_TEST_SEED: calmSeed() }) });
+  const b = await guest(browser, a.url, "友");
+  await begin(a, b);
+  await Promise.all([started(a), started(b)]);
+  await b.page.setViewportSize({ width: 390, height: 844 });
+  await b.page.waitForTimeout(500);
+  await b.page.setViewportSize({ width: 844, height: 390 });
+  const box = await b.page.locator("#table").boundingBox();
+  expect(box!.width).toBeLessThanOrEqual(844);
+  expect(box!.height).toBeLessThanOrEqual(390 + 1);
+  await expect(b.page.locator("#relink")).toBeHidden();
+  // 回した後も、両方が打てる：B の画面に届いた牌譜の行が 20 行より多く増える
+  const before = lines(b).length;
+  const go = Promise.all([playOn(a), playOn(b)]).catch(() => 0);
+  await expect.poll(() => lines(b).length - before, { timeout: hang(60_000) }).toBeGreaterThan(20);
+  expect(parse(b).filter((m) => m.type === "resumed")).toHaveLength(0);
+  expect([...a.errors, ...b.errors]).toEqual([]);
+  await Promise.all([a, b].map((s) => s.ctx.close()));
+  await go;
+});
