@@ -1306,16 +1306,19 @@ test("LAN H3: one person does not press もう 1 ゲーム！: after the 10 seco
 
 test("LAN G5: a person closes the tab without OK in ③-1: the game starts with RuleBot in that seat, and a new tab of the same browser comes back to it", async ({ browser }) => {
   test.setTimeout(hang(120_000));
-  const a = await host(browser, "主", { length: "hanchan", at: await serve({ MJ_GS_TEST_SEED: calmSeed() }) });
+  // 持ち時間は 1 手 2 秒 ＋ 予備 3 秒：窓の間に切れた席は「切れた席」として配牌から始まり（hub.ts の startOk）、代わりの印が付くのは
+  // その席の最初の判断の持ち時間が過ぎて（match.ts の cancelHuman）、その席のツモか局の終わりが届いた時（替わったことを遅らせて知らせる）。
+  // 既定の 3 ＋ 20 秒では CI で 30 秒を越えた（CI 52855380501）。A は始まったらすぐ打つ（A の時間切れで A が替わらないように）
+  const a = await host(browser, "主", { length: "hanchan", time: "2,3", at: await serve({ MJ_GS_TEST_SEED: calmSeed() }) });
   const b = await guest(browser, a.url, "友");
   await a.page.locator("#lobbyStart").click();
   await a.page.locator("#startOk").click();
   await b.page.close();
   // OK のない席は 15 秒で代わりが打って始まる（サーバー）。待つのは A に届いた、始まった後の部屋の様子
   await started(a);
-  const other = () => playingSeats(a).at(-1)?.find((x) => x.seat !== mine(a).seat && (x as { kind?: string }).kind !== "ai");
-  await expect.poll(() => other()?.standin, { timeout: hang(30_000) }).toBe(true);
   const go = playOn(a).catch(() => 0);
+  const other = () => playingSeats(a).at(-1)?.find((x) => x.seat !== mine(a).seat && (x as { kind?: string }).kind !== "ai");
+  await expect.poll(() => other()?.standin, { timeout: hang(60_000) }).toBe(true);
   // 同じブラウザの新しいタブ：「入った部屋」から同じ席へ。次の判断から本人が打つ
   const page = await b.ctx.newPage();
   const frames: string[] = [];
