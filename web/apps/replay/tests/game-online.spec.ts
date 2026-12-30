@@ -275,7 +275,9 @@ test("2 people and RuleBot on the real game screen: make a room, open the invite
 
 test("the end screen (③-5): both press もう 1 ゲーム！ and the next game starts with the quiet window; then one goes back to the room, the other is told, and the room lists both games with their logs", async ({ browser }) => {
   test.setTimeout(hang(150_000));
-  const a = await host(browser, "主");
+  // 種を決める：乱数の配牌だと、2 局目の始めのツモで RuleBot が九種九牌を宣言し、1 局戦がすぐ終わって over() が true になることがある
+  // （CI 52742842089。手元でも種 0x38 で 3 回に 1 回、同じ所で落ちた）。どの席の組でも、人が 5 回は聞かれる種（calmSeed）。2 局目も同じ種
+  const a = await host(browser, "主", { at: await serve({ MJ_GS_TEST_SEED: calmSeed("single") }) });
   const b = await guest(browser, a.url, "友");
   await begin(a, b);
   await Promise.all([started(a), started(b)]);
@@ -442,10 +444,10 @@ test("3 people: one leaves in the middle; the others are told and play to the en
  * 東 1 局がすぐには終わらない半荘の種。乱数の配牌だと、RuleBot が始めのツモで九種九牌を宣言して、人が 1 度も聞かれずに局が終わることがある
  * （CI 49794358177）。RuleBot がどの席でも、始めに聞かれる人は 1 人で、ツモ切り・見送りで打つ東 1 局の中で、人はどちらも 5 回は聞かれる
  */
-function calmSeed(): string {
+function calmSeed(length: "single" | "hanchan" = "hanchan"): string {
   initSync({ module: readFileSync(createRequire(import.meta.url).resolve("@mj/engine/wasm-file")) });
   const calm = (seed: string, people: number[]) => {
-    const s = new TableSession(JSON.stringify({ rules: "tenhou-sanma", seed, salt: "0".repeat(32), game_id: "find", players: ["a", "b", "c"], engine_git: "test", length: "hanchan", time: null }), new Uint8Array(people));
+    const s = new TableSession(JSON.stringify({ rules: "tenhou-sanma", seed, salt: "0".repeat(32), game_id: "find", players: ["a", "b", "c"], engine_git: "test", length, time: null }), new Uint8Array(people));
     const asked = new Map(people.map((x) => [x, 0]));
     let first = 0;
     while (!s.is_over() && ((JSON.parse(s.position()) as [number, number] | null)?.[0] ?? 0) === 0) {

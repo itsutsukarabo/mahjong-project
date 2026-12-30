@@ -244,3 +244,31 @@ test("the rules string (S1-e): a broken string, an unknown key and a newer versi
   }
   expect(errors).toEqual([]);
 });
+
+test("a late change event from a row that was drawn again, or with the value the row was drawn with, is not an edit (CI 52728246824)", async ({ page }) => {
+  await page.route("**/models/index.json", (r) => r.fulfill({ json: { models: [] } }));
+  const errors = await open(page);
+  await page.locator("#rulesOpen").click();
+  const input = (k: string) => row(page, k).locator("input");
+  // 描き直す前の欄を持っておく（ブラウザは欄から出た時にも change を出す。描き直しで外れた欄から、古い値が後から届く形を作る）
+  const old = await input("points.starting").elementHandle();
+  await input("points.starting").fill("30000");
+  await input("points.starting").dispatchEvent("change");
+  await expect(page.locator("#rulesNow")).toHaveText("詳細設定で 1 個の項目を基本の値から変えています");
+  expect(await old!.evaluate((e) => e.isConnected)).toBe(false);
+  await input("points.returning").fill("31000");
+  await input("points.returning").dispatchEvent("change");
+  await expect(page.locator("#rulesNow")).toHaveText("詳細設定で 2 個の項目を基本の値から変えています");
+  // CI の形：最後の変更の後に、外れた欄から基本の値（35000）の change と、今の欄から描いた時と同じ値の change が遅れて届く。どちらも変更にしない
+  // （直す前は、外れた欄の change で持ち点が基本の値に戻り、1 個になった）
+  await old!.evaluate((e) => {
+    (e as HTMLInputElement).value = "35000";
+    e.dispatchEvent(new Event("change"));
+  });
+  await input("points.starting").dispatchEvent("change");
+  // 区切り：次の変更の答えが窓に出た時、上の 2 つは並びの前にあるので、もう答えが出ている
+  await row(page, "chips.enabled").locator("button").click();
+  await expect(page.locator("#rulesNow")).toHaveText("詳細設定で 3 個の項目を基本の値から変えています");
+  await expect(input("points.starting")).toHaveValue("30000");
+  expect(errors).toEqual([]);
+});

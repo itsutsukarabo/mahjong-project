@@ -6,6 +6,10 @@ import { dirname, join, relative } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { type GitRun, wasmCrates, wasmSourcePaths, wasmSourcesCommit, wasmSourcesPrint } from "../../../../scripts/wasm-sources.mjs";
 
+// 止める上限だけ（速さの決まりではない）：git や多くのファイルを作るので、学習と同じ PC で低い優先度で回すと 5 秒の既定を越えることがある
+// （GAME_UI §8.5「PC の忙しさに頼らない」。手元の値は 30〜340 ms、2026-12-30）。遅くなったことは、この上限ではなく時間の記録で見る
+const STOP_MS = 60_000;
+
 let root = "";
 const put = (p: string, body: string) => {
   mkdirSync(dirname(join(root, p)), { recursive: true });
@@ -48,7 +52,7 @@ it("changes when a used crate, Cargo.lock or an included rules file changes", ()
     expect(wasmSourcesPrint(root).print, file).not.toBe(before);
   }
   expect(wasmSourcesPrint(root).print).not.toBe(p0);
-});
+}, STOP_MS);
 
 it("does not change for tests, crates mj-wasm does not use, files not included, or CRLF", () => {
   const p0 = wasmSourcesPrint(root);
@@ -58,7 +62,7 @@ it("does not change for tests, crates mj-wasm does not use, files not included, 
   put("crates/mj-wasm/src/lib.rs", "pub fn a() {}\r\n");
   expect(wasmSourcesPrint(root)).toEqual(p0);
   expect(p0.files).toBe(11); // 4 クレートの src と Cargo.toml、rules/t.toml、Cargo.toml・Cargo.lock
-});
+}, STOP_MS);
 
 // --- 関数の決まり（対戦の build-wasm.mjs と、配信の wasm-check.ts の両方が使う。変えるなら両方のセッションに知らせる） ---
 
@@ -146,7 +150,7 @@ it("wasmSourcesCommit moves on a commit that changes only mj-bots (or only an in
   put("crates/mj-core/tests/a.rs", "// t\n");
   commitAll("unrelated");
   expect(wasmSourcesCommit(root, fakeGit)).toEqual({ commit: c3, dirty: false });
-});
+}, STOP_MS);
 
 it("wasmSourcesCommit is null without git", () => {
   expect(wasmSourcesCommit(root, fakeGit)).toEqual({ commit: null, dirty: false });

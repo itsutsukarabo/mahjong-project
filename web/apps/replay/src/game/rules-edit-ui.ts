@@ -72,6 +72,10 @@ function numberInput(value: number, min: number, max: number, step: number, labe
 }
 
 function control(it: RuleItem, k: RuleKind, off: boolean, change: RuleChange): HTMLElement {
+  // 描き直した後の古い欄・描いた時と同じ値の change は、変更にしない。ブラウザは欄から出た時（blur）にも change を出すので、
+  // 描き直しで外れた欄や前の値のままの欄から、古い値の変更が後から届くことがある（CI 52728246824 の game-time.spec：
+  // 1 手 2.5 秒にした直後に、もう 2 回の変更が届き、基本の値に戻った）
+  const fresh = (e: Element, v: unknown): boolean => e.isConnected && JSON.stringify(v) !== JSON.stringify(it.value);
   switch (k.type) {
     case "bool": {
       const b = document.createElement("button");
@@ -80,7 +84,9 @@ function control(it: RuleItem, k: RuleKind, off: boolean, change: RuleChange): H
       b.setAttribute("aria-label", it.title);
       b.textContent = it.value === true ? k.on : k.off;
       b.disabled = off;
-      b.onclick = () => change(it.key, it.value !== true);
+      b.onclick = () => {
+        if (b.isConnected) change(it.key, it.value !== true);
+      };
       return b;
     }
     case "enum": {
@@ -89,14 +95,18 @@ function control(it: RuleItem, k: RuleKind, off: boolean, change: RuleChange): H
       s.append(...k.values.map((v) => new Option(v.text, v.value)));
       s.value = String(it.value);
       s.disabled = off;
-      s.onchange = () => change(it.key, s.value);
+      s.onchange = () => {
+        if (fresh(s, s.value)) change(it.key, s.value);
+      };
       return s;
     }
     case "int":
     case "seconds": {
       const wrap = document.createElement("label");
       const i = k.type === "int" ? numberInput(Number(it.value), k.min, k.max, 1, it.title, off) : numberInput(Number(it.value), 0, k.max, 0.1, it.title, off);
-      i.onchange = () => change(it.key, Number(i.value));
+      i.onchange = () => {
+        if (fresh(i, Number(i.value))) change(it.key, Number(i.value));
+      };
       wrap.append(i, k.type === "int" ? k.unit : "秒");
       return wrap;
     }
@@ -105,7 +115,11 @@ function control(it: RuleItem, k: RuleKind, off: boolean, change: RuleChange): H
       wrap.className = "perRank";
       const vs = Array.isArray(it.value) ? (it.value as number[]) : [];
       const inputs = vs.map((v, n) => numberInput(v, k.min, k.max, 1, `${it.title}（${n + 1} 位）`, off));
-      for (const i of inputs) i.onchange = () => change(it.key, inputs.map((x) => Number(x.value)));
+      for (const i of inputs)
+        i.onchange = () => {
+          const v = inputs.map((x) => Number(x.value));
+          if (fresh(i, v)) change(it.key, v);
+        };
       wrap.append(...inputs, k.unit);
       return wrap;
     }
@@ -123,7 +137,11 @@ function control(it: RuleItem, k: RuleKind, off: boolean, change: RuleChange): H
         l.append(c, v.text);
         return { l, c };
       });
-      for (const { c } of boxes) c.onchange = () => change(it.key, boxes.filter((b) => b.c.checked).map((b) => b.c.value));
+      for (const { c } of boxes)
+        c.onchange = () => {
+          const v = boxes.filter((b) => b.c.checked).map((b) => b.c.value);
+          if (fresh(c, v)) change(it.key, v);
+        };
       wrap.append(...boxes.map((b) => b.l));
       return wrap;
     }
