@@ -40,12 +40,12 @@ def free_gb() -> float:
 
 
 def _taskkill(pid: int) -> int:
-    """PID 1 つだけを止める（/T は付けない：SESSION_RULES §6 8 版）"""
+    """PID 1 つだけを止める（/T は付けない：決まりの文書の §6 8 版）"""
     return subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True, check=False, creationflags=CREATE_NO_WINDOW).returncode
 
 
 def kill_tree(rec: dict, kill=_taskkill) -> bool:
-    """記録のプロセスの木を止める。止まったら True。tools/launch_hidden.py の stop と同じ考え（SESSION_RULES §6 8 版、オーナー 2027-01-01）：
+    """記録のプロセスの木を止める。止まったら True。tools/launch_hidden.py の stop と同じ考え（決まりの文書の §6 8 版、オーナー 2027-01-01）：
     根は記録と照合し（PID と作られた時刻。PID の使い回しなら触らない）、子は「親の番号が木の中の PID で、作られた時刻が親より後」のものだけを
     たどる（`tree`）。決まった名前以外のプロセスが木にあれば止めない。親から先に 1 つずつ taskkill /F で止め、止める間に生まれた子も見回して止める。
     前は taskkill /T（親の番号だけでたどる）で、親が終わって番号が使い回されると、ほかのセッションのプロセスまで止めるおそれがあった"""

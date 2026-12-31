@@ -115,7 +115,7 @@ def test_real_processes_are_stopped_restarted_and_recorded(tmp_path):
 
 
 def test_kill_tree_never_uses_taskkill_T_and_stops_one_by_one_from_the_parent(monkeypatch):
-    """SESSION_RULES §6（8 版、オーナー 2027-01-01）：taskkill /T（親の番号だけでたどる）を使わない。根は記録と照合し、子は作られた時刻が
+    """決まりの文書の §6（8 版、オーナー 2027-01-01）：taskkill /T（親の番号だけでたどる）を使わない。根は記録と照合し、子は作られた時刻が
     親より後のものだけをたどって、親から先に 1 つずつ /F で止める。親より前に作られた子（親の番号が使い回される前の、ほかのプロセスの子）は止めない。
     前の形（taskkill /PID <根> /T /F を 1 回）では、この確かめが落ちる"""
     from importlib import util as iu
