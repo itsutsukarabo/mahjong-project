@@ -1,6 +1,7 @@
 // 動いているサーバーに、人の代わりの受け口をつないで卓を同時に回し、AI の判断が待ちに収まるか（場面ごと）とメモリを読む（GAME_UI §10.2.19）。
 // 待ち・通信は本物と同じ（bench.mjs は待ちを入れない上限の見積もり）。サーバーと同じ機械で、別の窓から回す。人はすぐツモ切り・見送りで答える
 // 使い方（web/apps/game-server で）：node bench/online.mjs --port 8800 --model s3@u560 --length hanchan --tables 5 --seconds 180
+//   フィーバー三麻：--rules fever-sanma --length single --model fever2b@u800（持ち時間はルールのまま。2026-12-31）
 // 合言葉は MJ_GS_HOST_PASSWORD から。サーバーは起動し直してから測る（数は起動してからの合計）
 import { WebSocket } from "ws";
 import { randomBytes } from "node:crypto";
@@ -10,7 +11,9 @@ const arg = (k, d) => {
   const i = process.argv.indexOf(`--${k}`);
   return i < 0 ? d : process.argv[i + 1];
 };
-const [port, tables, seconds, length, model] = [arg("port", "8800"), Number(arg("tables", 5)), Number(arg("seconds", 180)), arg("length", "hanchan"), arg("model", "")];
+const [port, tables, seconds, length, model, rules] = [arg("port", "8800"), Number(arg("tables", 5)), Number(arg("seconds", 180)), arg("length", "hanchan"), arg("model", ""), arg("rules", "tenhou-sanma")];
+// 持ち時間：天鳳三麻は今までの値。ほかのルールはルールのまま（time を送らない）
+const time = rules === "tenhou-sanma" ? { time: { enabled: true, per_action: 5, reserve: 10 } } : {};
 const status = async () => (await fetch(`http://127.0.0.1:${port}/status`)).json();
 // 版は画面と同じ ONLINE_PROTOCOL を読む（前は 17 の決め打ちで、版が上がると「reload the page」で始まらなかった。2026-12-31）
 const current = readFileSync(new URL("../../../packages/engine/src/online.ts", import.meta.url), "utf8").match(/export const ONLINE_PROTOCOL = (\d+);/)?.[1];
@@ -40,7 +43,7 @@ async function table() {
         if (m.type === "hello") say({ type: "create", name: "bench", player: randomBytes(16).toString("hex"), password: process.env.MJ_GS_HOST_PASSWORD || undefined });
         if (m.type === "rejected" || m.type === "error") (errors.push(m.message), ws.close());
         if (m.type === "entered")
-          for (const x of [{ type: "set_rules", rules: "tenhou-sanma", length, time: { enabled: true, per_action: 5, reserve: 10 } }, { type: "sit", seat: 0 }, { type: "set_seat", seat: 1, spec: ai }, { type: "set_seat", seat: 2, spec: ai }, { type: "start" }]) say({ ...x, member_key: m.member_key });
+          for (const x of [{ type: "set_rules", rules, length, ...time }, { type: "sit", seat: 0 }, { type: "set_seat", seat: 1, spec: ai }, { type: "set_seat", seat: 2, spec: ai }, { type: "start" }]) say({ ...x, member_key: m.member_key });
         if (m.type === "seated") key = m.seat_key;
         if (m.type === "start_check") say({ type: "start_ok" });
         // 結果の窓（F2）：数えが始まったら OK（画面が押すのと同じ）

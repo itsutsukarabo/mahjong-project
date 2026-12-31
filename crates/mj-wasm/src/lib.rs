@@ -564,4 +564,11 @@ impl FixtureCheck {
             .map(|v| v.to_string())
             .map_err(|e| JsError::new(&e))
     }
+
+    /// manifest のルールと報酬で突き合わせる（フィーバー三麻のモデルも。`model::match_fixture_manifest`）
+    pub fn run_manifest(&self, manifest_json: &str) -> Result<String, JsError> {
+        model::match_fixture_manifest(&self.inner, manifest_json)
+            .map(|v| v.to_string())
+            .map_err(|e| JsError::new(&e))
+    }
 }

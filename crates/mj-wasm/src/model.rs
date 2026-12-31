@@ -23,6 +23,18 @@ use sha2::{Digest, Sha256};
 /// 学習で使った報酬の抽選（manifest の `reward.spec`）
 pub const TRAINED_REWARD_SPEC: &str = "tenhou-sanma-7dan+";
 
+/// 報酬なし（manifest の `reward.spec` と報酬のプリセットの名前。フィーバー三麻の学習）
+pub const NO_REWARD: &str = "none";
+
+/// そのルールの対局で相手のモデルに入れる既定の報酬のプリセット：広い卓（フィーバー三麻）は報酬なし、ほかは `default_reward_preset`
+pub fn default_reward_preset_for(rules: &Rules) -> &'static str {
+    if num_actions(rules) == NUM_ACTIONS_WIDE {
+        NO_REWARD
+    } else {
+        default_reward_preset()
+    }
+}
+
 /// 既定の報酬のプリセット：`TRAINED_REWARD_SPEC` の抽選で重みの一番大きいもの（mj-features の `distribution` から選ぶ）
 pub fn default_reward_preset() -> &'static str {
     distribution(TRAINED_REWARD_SPEC)
@@ -36,6 +48,10 @@ pub fn default_reward_preset() -> &'static str {
 
 /// プリセットの名前 → 観測の報酬の入力（人数は対局のルールから）
 pub fn reward_input(preset_id: &str, rules: &Rules) -> Result<RewardInput, String> {
+    // 報酬なし（観測の reward 区画は 0）：フィーバー三麻の学習の形（manifest の reward.spec = "none"、2026-12-31）
+    if preset_id == NO_REWARD {
+        return Ok(mj_features::reward::NONE.input(rules.table.num_players));
+    }
     let p = preset(preset_id).ok_or_else(|| format!("unknown reward preset {preset_id}"))?;
     Ok(p.input(rules.table.num_players))
 }
@@ -54,6 +70,24 @@ pub struct ModelInputs {
     pub table_facts: Vec<f32>,
     /// 相手ごとの足した事実（3 × 40、2026-12-10 の ③ の準備〔D-161〕。読むモデルの manifest の inputs にあるときだけ渡す）
     pub opp_facts_ext: Vec<f32>,
+    /// 観測の版 3 の足した配列とフィーバーの事実（広い卓〔フィーバー三麻、行動 370〕だけ。学習の mj-py の `pack` と同じ並べ方。
+    /// フィーバー ② のモデル fever2b の入力、2026-12-31）
+    pub x3: Option<X3Inputs>,
+}
+
+/// 観測の版 3（OBS_V3_DESIGN §J）の足した配列とフィーバーの事実。並べ方は mj-py の `pack`（crates/mj-py/src/env.rs）と同じ
+#[derive(Debug, Clone, PartialEq)]
+pub struct X3Inputs {
+    pub state_x3: Vec<f32>,
+    /// MAX_EVENTS（events と同じ位置で、入れた行の後は 0）
+    pub events_x: Vec<i16>,
+    /// TILE_X3_ROWS（足りない分は −1）
+    pub tile_ids3: Vec<i8>,
+    /// TILE_X3_ROWS × 行の欄（足りない分は 0）。ONNX の型は float16（画面の側で直す）
+    pub tile_x3: Vec<f32>,
+    /// 枠 × ACT_X3_PER。ONNX の型は float16
+    pub act_x3: Vec<f32>,
+    pub fever_x: Vec<f32>,
 }
 
 impl ModelInputs {
@@ -65,8 +99,44 @@ impl ModelInputs {
         choices: &[Action],
         reward: &RewardInput,
     ) -> ModelInputs {
-        let o = obs.observe(events, seat, choices, reward);
+        Self::observe_for(obs, events, seat, choices, reward, false)
+    }
+
+    /// x3 なら、観測の版 3 の足した配列とフィーバーの事実も作る（広い卓のモデル。今の観測の値は `observe` と同じ）
+    pub fn observe_for(
+        obs: &Observer,
+        events: &[Event],
+        seat: u8,
+        choices: &[Action],
+        reward: &RewardInput,
+        x3: bool,
+    ) -> ModelInputs {
+        let (o, x) = if x3 {
+            let (o, x) = obs.observe_with_x3(events, seat, choices, reward);
+            (o, Some(x))
+        } else {
+            (obs.observe(events, seat, choices, reward), None)
+        };
         let kept = &o.events[..o.events.len().min(MAX_EVENTS)];
+        let x3 = x.map(|x| {
+            use mj_features::obs::TILE_X3_ROWS;
+            let per = obs.tile_x3_per();
+            let k = x.tile_ids.len().min(TILE_X3_ROWS);
+            let mut tile_ids3: Vec<i8> = x.tile_ids[..k].iter().map(|&i| i as i8).collect();
+            tile_ids3.resize(TILE_X3_ROWS, -1);
+            let mut tile_x3 = x.tile_x[..k * per].to_vec();
+            tile_x3.resize(TILE_X3_ROWS * per, 0.0);
+            let mut events_x: Vec<i16> = x.events_x.iter().take(kept.len()).copied().collect();
+            events_x.resize(MAX_EVENTS, 0);
+            X3Inputs {
+                state_x3: x.state_x,
+                events_x,
+                tile_ids3,
+                tile_x3,
+                act_x3: x.act_x,
+                fever_x: o.fever_x.clone(),
+            }
+        });
         let mut ev = Vec::with_capacity(MAX_EVENTS * EVENT_FIELDS);
         for t in kept {
             ev.extend_from_slice(t);
@@ -82,11 +152,12 @@ impl ModelInputs {
             opp_facts: o.opp_facts,
             table_facts: o.table_facts,
             opp_facts_ext: o.opp_facts_ext,
+            x3,
         }
     }
 
     pub fn to_json(&self) -> Value {
-        json!({
+        let mut v = json!({
             "policy": self.policy,
             "events": self.events,
             "events_len": self.events_len,
@@ -96,7 +167,16 @@ impl ModelInputs {
             "opp_facts": self.opp_facts,
             "table_facts": self.table_facts,
             "opp_facts_ext": self.opp_facts_ext,
-        })
+        });
+        if let Some(x) = &self.x3 {
+            v["state_x3"] = json!(x.state_x3);
+            v["events_x"] = json!(x.events_x);
+            v["tile_ids3"] = json!(x.tile_ids3);
+            v["tile_x3"] = json!(x.tile_x3);
+            v["act_x3"] = json!(x.act_x3);
+            v["fever_x"] = json!(x.fever_x);
+        }
+        v
     }
 }
 
@@ -175,14 +255,20 @@ pub fn manifest_length(m: &Value) -> Option<crate::game::Length> {
     crate::game::Length::parse(m["rules"]["length"].as_str()?).ok()
 }
 
-/// manifest のプリセットの名前と、学んだ時のルールを作る関数
-type ManifestPreset = (&'static str, fn() -> Rules);
+/// manifest のプリセットの名前と、学んだ時のルールを作る関数と、学んだ時の報酬（manifest の `reward.spec`）
+type ManifestPreset = (&'static str, fn() -> Rules, &'static str);
 
 /// manifest の `rules.preset` の名前 → 学んだ時のルール（上書きの前）。名前はここだけで読む（コードの中でプリセットを決め打ちにしない）。
-/// フィーバー三麻の名前と形は学習の書き出しの決まりを待つ（ONNX_EXPORT にまだない。オーナー 2026-12-31 の項目 4）
 const MANIFEST_PRESETS: &[ManifestPreset] = &[
     // manifest の "tenhou-sanma" は、学んだ時（2026-12-18 の直しの前）の値 ＝ 凍結した `tenhou-sanma-v1`
-    ("tenhou-sanma", presets::tenhou_sanma_v1),
+    (
+        "tenhou-sanma",
+        presets::tenhou_sanma_v1,
+        TRAINED_REWARD_SPEC,
+    ),
+    // フィーバー三麻（行動 370 の広い卓）。フィーバー ② のモデル fever2b（2026-12-31 の書き出し。オーナーの頼み 2026-12-31）。
+    // 報酬なしで学んだ（観測の reward 区画は 0。CURRICULUM_V2 §17.2）
+    ("fever-sanma", presets::fever_sanma, NO_REWARD),
 ];
 
 /// この画面で扱える入力の名前（ONNX_EXPORT §2.1）
@@ -196,6 +282,13 @@ pub const KNOWN_INPUTS: &[&str] = &[
     "opp_facts",
     "table_facts",
     "opp_facts_ext",
+    // 観測の版 3 とフィーバーの事実（広い卓のモデル。2026-12-31、fever2b）
+    "state_x3",
+    "events_x",
+    "tile_ids3",
+    "tile_x3",
+    "act_x3",
+    "fever_x",
 ];
 
 /// manifest.json がこの対局で使えるか。使えない理由の一覧（空なら使える）と、エンジンの側の値
@@ -221,12 +314,13 @@ pub fn check_manifest_rules(text: &str, game: &Rules) -> Value {
         problems.push(format!("format {} is not mj-onnx-policy/1", m["format"]));
     }
     // ルール：manifest のプリセットと上書きから作ったルールと、対局のルールで、打ち方に効く項目が全部同じ
-    let known = |p: Option<&str>| MANIFEST_PRESETS.iter().find(|(n, _)| Some(*n) == p);
+    let known = |p: Option<&str>| MANIFEST_PRESETS.iter().find(|(n, _, _)| Some(*n) == p);
+    let want_reward = known(m["rules"]["preset"].as_str()).map_or(TRAINED_REWARD_SPEC, |p| p.2);
     match (
         known(m["rules"]["preset"].as_str()),
         m["rules"]["overrides"].as_str(),
     ) {
-        (Some((_, base)), Some(o)) => {
+        (Some((_, base, _)), Some(o)) => {
             match std::panic::catch_unwind(|| presets::with(&base(), o)) {
                 Ok(r) => {
                     let (play, other): (Vec<_>, Vec<_>) =
@@ -251,7 +345,7 @@ pub fn check_manifest_rules(text: &str, game: &Rules) -> Value {
             m["rules"]["preset"].as_str(),
             MANIFEST_PRESETS
                 .iter()
-                .map(|(n, _)| *n)
+                .map(|(n, _, _)| *n)
                 .collect::<Vec<_>>()
                 .join(" or ")
         )),
@@ -305,9 +399,9 @@ pub fn check_manifest_rules(text: &str, game: &Rules) -> Value {
     if m["fixture"]["rows_file"].as_str().is_none() {
         problems.push("the export has no rows.json (fixture rows); export it again".into());
     }
-    if m["reward"]["spec"].as_str() != Some(TRAINED_REWARD_SPEC) {
+    if m["reward"]["spec"].as_str() != Some(want_reward) {
         problems.push(format!(
-            "reward spec {} is not {TRAINED_REWARD_SPEC}",
+            "reward spec {} is not {want_reward}",
             m["reward"]["spec"]
         ));
     }
@@ -434,9 +528,9 @@ impl Fixture {
             .ok_or_else(|| format!("{name} is not in index.json"))?;
         let width = match dtype.as_str() {
             "float32" | "int32" => 4,
-            "int16" => 2,
+            "int16" | "float16" => 2,
             "int64" => 8,
-            "bool" => 1,
+            "bool" | "int8" => 1,
             d => return Err(format!("{name}: dtype {d}")),
         };
         let want: usize = shape.iter().product::<usize>() * width;
@@ -455,7 +549,7 @@ impl Fixture {
         }
         let width = match dtype.as_str() {
             "float32" | "int32" => 4,
-            "int16" => 2,
+            "int16" | "float16" => 2,
             "int64" => 8,
             _ => 1,
         };
@@ -499,10 +593,82 @@ impl Fixture {
                 .collect()
         })
     }
+    fn i8s(&self, name: &str, r: usize) -> Option<Vec<i8>> {
+        self.row(name, r)
+            .map(|(_, b)| b.iter().map(|&x| x as i8).collect())
+    }
+    /// float16 の行を f32 で
+    fn f16s(&self, name: &str, r: usize) -> Option<Vec<f32>> {
+        self.row(name, r).map(|(_, b)| {
+            b.as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| f16_to_f32(u16::from_le_bytes(*c)))
+                .collect()
+        })
+    }
     fn bools(&self, name: &str, r: usize) -> Option<Vec<bool>> {
         self.row(name, r)
             .map(|(_, b)| b.iter().map(|&x| x != 0).collect())
     }
+}
+
+/// IEEE 754 の半精度（float16 のビット）→ f32
+pub fn f16_to_f32(h: u16) -> f32 {
+    let sign = u32::from(h >> 15) << 31;
+    let exp = u32::from((h >> 10) & 0x1f);
+    let frac = u32::from(h & 0x3ff);
+    let bits = match (exp, frac) {
+        (0, 0) => sign,
+        (0, f) => {
+            // 非正規数
+            let mut e = 127 - 15 + 1;
+            let mut f = f;
+            while f & 0x400 == 0 {
+                f <<= 1;
+                e -= 1;
+            }
+            sign | (e << 23) | ((f & 0x3ff) << 13)
+        }
+        (0x1f, f) => sign | 0x7f80_0000 | (f << 13),
+        (e, f) => sign | ((e + 127 - 15) << 23) | (f << 13),
+    };
+    f32::from_bits(bits)
+}
+
+/// f32 → 半精度に丸めて戻した値（最も近い偶数への丸め。fixture の float16 の列と比べるため）
+pub fn round_f16(x: f32) -> f32 {
+    let b = x.to_bits();
+    let sign = ((b >> 16) & 0x8000) as u16;
+    let e = ((b >> 23) & 0xff) as i32 - 127 + 15;
+    let m = b & 0x7f_ffff;
+    let h: u16 = if x.is_nan() {
+        0x7e00
+    } else if e >= 0x1f {
+        sign | 0x7c00
+    } else if e <= 0 {
+        if e < -10 {
+            sign
+        } else {
+            let m = m | 0x80_0000;
+            let shift = (14 - e) as u32;
+            let half = 1u32 << (shift - 1);
+            let mut v = m >> shift;
+            let rest = m & ((1 << shift) - 1);
+            if rest > half || (rest == half && v & 1 == 1) {
+                v += 1;
+            }
+            sign | v as u16
+        }
+    } else {
+        let mut v = ((e as u32) << 10) | (m >> 13);
+        let rest = m & 0x1fff;
+        if rest > 0x1000 || (rest == 0x1000 && v & 1 == 1) {
+            v += 1;
+        }
+        sign | v as u16
+    };
+    f16_to_f32(h)
 }
 
 /// fixture の局面を作り直して、作った入力と fixture の入力を比べる。rows.json（`Fixture::set_rows`、行ごとの対局の番号と牌山の種・
@@ -521,17 +687,59 @@ pub fn match_fixture_for(
     reward_offset: usize,
     length: crate::game::Length,
 ) -> Result<Value, String> {
-    let places = fx
-        .places
-        .as_ref()
-        .ok_or("the fixture has no rows.json (export it again)")?;
     let rules = crate::game::game_rules_for(length);
-    let obs = Observer::new(&rules);
     let presets: Vec<(&str, RewardInput)> = distribution(TRAINED_REWARD_SPEC)
         .expect("spec")
         .into_iter()
         .map(|(p, _)| (p.id, p.input(rules.table.num_players)))
         .collect();
+    match_fixture_rules(fx, reward_offset, &rules, &presets)
+}
+
+/// manifest のルール（プリセットと上書き）と報酬（`reward.spec`）で fixture の局面を作り直す（フィーバー三麻のモデルも。画面の確かめ）
+pub fn match_fixture_manifest(fx: &Fixture, manifest_json: &str) -> Result<Value, String> {
+    let m: Value =
+        serde_json::from_str(manifest_json).map_err(|e| format!("manifest.json: {e}"))?;
+    let name = m["rules"]["preset"].as_str();
+    let (_, base, spec) = MANIFEST_PRESETS
+        .iter()
+        .find(|(n, _, _)| Some(*n) == name)
+        .ok_or_else(|| format!("rules preset {name:?} is not known"))?;
+    let o = m["rules"]["overrides"].as_str().ok_or("rules.overrides")?;
+    let rules = std::panic::catch_unwind(|| presets::with(&base(), o))
+        .map_err(|_| format!("rules overrides cannot be read: {o:?}"))?;
+    let n = rules.table.num_players;
+    let list: Vec<(&'static str, RewardInput)> = if *spec == NO_REWARD {
+        vec![(NO_REWARD, reward_input(NO_REWARD, &rules)?)]
+    } else {
+        distribution(spec)
+            .ok_or_else(|| format!("reward spec {spec} is not known"))?
+            .into_iter()
+            .map(|(p, _)| (p.id, p.input(n)))
+            .collect()
+    };
+    let off = m["reward"]["section"]["offset"]
+        .as_u64()
+        .ok_or("reward.section.offset")? as usize;
+    match_fixture_rules(fx, off, &rules, &list)
+}
+
+/// そのルールで fixture の局面を作り直す。報酬の区画は presets のうち行と同じ値になるもの。広い卓（行動 370）なら
+/// 観測の版 3 の足した配列とフィーバーの事実も作って比べ（float16 の列は作った値を半精度に丸めて比べる）、行動は 370 の表で戻す
+pub fn match_fixture_rules(
+    fx: &Fixture,
+    reward_offset: usize,
+    rules: &Rules,
+    presets: &[(&'static str, RewardInput)],
+) -> Result<Value, String> {
+    let places = fx
+        .places
+        .as_ref()
+        .ok_or("the fixture has no rows.json (export it again)")?;
+    let rules = rules.clone();
+    let count = action_count(&rules);
+    let wide = count == NUM_ACTIONS_WIDE;
+    let obs = Observer::new(&rules);
     let names = fx.names();
     let has = |n: &str| names.iter().any(|x| x == n);
     // 対局の一覧（番号と牌山の種）と、行の引き方
@@ -576,11 +784,17 @@ pub fn match_fixture_for(
             let event_idx = k.events().len() as i32 - 1;
             let mut acts: Vec<(u8, Action)> = Vec::new();
             for d in game.decisions() {
+                // 番号のない手は外す（学習の drop_idless と同じ）。全部に番号がない判断は学習でも行にしない
+                let Ok(choices) = drop_idless(&rules, &d.choices) else {
+                    let a = *d.choices.iter().min().expect("a choice");
+                    acts.push((d.seat, a));
+                    continue;
+                };
                 let base = ModelInputs::observe(
                     &obs,
                     k.events(),
                     d.seat,
-                    &d.choices,
+                    &choices,
                     &RewardInput::default(),
                 );
                 let found = by_place
@@ -603,7 +817,7 @@ pub fn match_fixture_for(
                     sections = presets
                         .iter()
                         .map(|(_, ri)| {
-                            let x = ModelInputs::observe(&obs, k.events(), d.seat, &d.choices, ri);
+                            let x = ModelInputs::observe(&obs, k.events(), d.seat, &choices, ri);
                             reward_section(&x.policy, reward_offset)
                         })
                         .collect();
@@ -613,7 +827,7 @@ pub fn match_fixture_for(
                     None => ("(none)", RewardInput::default()),
                 };
                 *presets_used.entry(pid).or_default() += 1;
-                let mine = ModelInputs::observe(&obs, k.events(), d.seat, &d.choices, &ri);
+                let mine = ModelInputs::observe_for(&obs, k.events(), d.seat, &choices, &ri, wide);
                 let fdiff = |a: &[f32], b: &[f32]| {
                     a.iter().zip(b).map(|(x, y)| (x - y).abs()).fold(
                         if a.len() == b.len() {
@@ -656,14 +870,62 @@ pub fn match_fixture_for(
                             .is_some_and(|v| v == mine.cand_waits),
                     );
                 }
+                if let Some(x) = &mine.x3 {
+                    for (name, v) in [("state_x3", &x.state_x3), ("fever_x", &x.fever_x)] {
+                        if has(name) {
+                            put(name, fdiff(v, &fx.f32s(name, r).unwrap_or_default()));
+                        }
+                    }
+                    for (name, v) in [("tile_x3", &x.tile_x3), ("act_x3", &x.act_x3)] {
+                        if has(name) {
+                            let half: Vec<f32> = v.iter().map(|&a| round_f16(a)).collect();
+                            put(name, fdiff(&half, &fx.f16s(name, r).unwrap_or_default()));
+                        }
+                    }
+                    if has("events_x") {
+                        bad(
+                            "events_x",
+                            fx.i16s("events_x", r).is_some_and(|v| v == x.events_x),
+                        );
+                    }
+                    if has("tile_ids3") {
+                        bad(
+                            "tile_ids3",
+                            fx.i8s("tile_ids3", r).is_some_and(|v| v == x.tile_ids3),
+                        );
+                    }
+                } else if [
+                    "state_x3",
+                    "fever_x",
+                    "tile_x3",
+                    "act_x3",
+                    "events_x",
+                    "tile_ids3",
+                ]
+                .iter()
+                .any(|n| has(n))
+                {
+                    return Err(
+                        "the fixture has inputs of version 3 but the rules are not the wide table"
+                            .into(),
+                    );
+                }
                 // 行動：その行の PyTorch の logits の最大（使える行動の中）
                 let lg = fx.f32s("logits_torch", r).unwrap_or_default();
-                let best = (0..NUM_ACTIONS)
+                let best = (0..count)
                     .filter(|&i| mine.mask[i])
                     .max_by(|&a, &b| lg[a].total_cmp(&lg[b]))
                     .expect("a legal action");
                 argmax_from_rows += 1;
-                acts.push((d.seat, id_to_action(ActionId(best as u16))));
+                let id = ActionId(best as u16);
+                acts.push((
+                    d.seat,
+                    if wide {
+                        wide_id_to_action(id)
+                    } else {
+                        id_to_action(id)
+                    },
+                ));
             }
             if game.step(&acts).is_err() {
                 break;
@@ -1144,6 +1406,118 @@ mod tests {
             models.push((PathBuf::from(format!("m{i}")), with(path, v)));
             assert_eq!(newest_of_each_key(&models).len(), i + 2, "{path}");
         }
+    }
+
+    /// フィーバー ② のモデル（fever2b u800、2026-12-31 の書き出し。学習の知らせのとおり exports の外の
+    /// C:\Users\tetsu\mj-exports-next\fever2b\u800、環境変数 MJ_FEVER_EXPORT で替えられる）。なければ飛ばす（CI にはない）。
+    /// ①フィーバー三麻の 1 局戦のルールで使え、天鳳三麻では使えない、②fixture の 500 判断を種・席で作り直し、版 3 の配列と
+    /// フィーバーの事実まで、整数はぴったり・小数は 1e-6 以下（float16 の列は作った値を半精度に丸めて）、③既定の報酬（なし）が observed と同じ
+    #[test]
+    fn fever_model_observations_are_rebuilt_exactly() {
+        let dir = std::env::var("MJ_FEVER_EXPORT")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| PathBuf::from(r"C:\Users\tetsu\mj-exports-next\fever2b\u800"));
+        if !dir.join("manifest.json").is_file() {
+            eprintln!("skip: no fever export at {}", dir.display());
+            return;
+        }
+        let (fx, manifest) = load(&dir);
+        let text = manifest.to_string();
+        let rules = presets::with(
+            &presets::fever_sanma(),
+            manifest["rules"]["overrides"].as_str().unwrap(),
+        );
+        assert_eq!(action_count(&rules), NUM_ACTIONS_WIDE);
+        let c = check_manifest_rules(&text, &rules);
+        assert_eq!(c["ok"], true, "{c}");
+        assert_eq!(
+            check_manifest_for(&text, crate::game::Length::Single)["ok"],
+            false
+        );
+        let off = manifest["reward"]["section"]["offset"].as_u64().unwrap() as usize;
+        let ri = reward_input(default_reward_preset_for(&rules), &rules).unwrap();
+        let r = match_fixture_rules(&fx, off, &rules, &[(NO_REWARD, ri)]).unwrap();
+        eprintln!("fever2b u800: {r}");
+        assert_eq!(r["matched"], json!(fx.rows));
+        assert_eq!(r["content_mismatches"], 0);
+        let ints = r["int_mismatches"].as_object().unwrap();
+        for k in [
+            "events",
+            "events_len",
+            "mask",
+            "cand_waits",
+            "events_x",
+            "tile_ids3",
+        ] {
+            assert_eq!(ints.get(k), Some(&json!(0)), "{k}: {r}");
+        }
+        let floats = r["float_max_abs_diff"].as_object().unwrap();
+        for k in [
+            "policy",
+            "cand_x",
+            "opp_facts",
+            "table_facts",
+            "opp_facts_ext",
+            "state_x3",
+            "fever_x",
+            "tile_x3",
+            "act_x3",
+        ] {
+            let v = floats
+                .get(k)
+                .and_then(Value::as_f64)
+                .unwrap_or(f64::INFINITY);
+            assert!(v <= 1e-6, "{k} differs by {v}");
+        }
+        assert!(r["reward_presets"].get("(none)").is_none(), "{r}");
+        // 既定の報酬（なし）の区画は manifest の observed と同じ
+        let g = Game::new(rules.clone(), WallSource::Seed(1));
+        let d = &g.decisions()[0];
+        let obs = Observer::new(&rules);
+        let x = ModelInputs::observe_for(
+            &obs,
+            g.current_kyoku().events(),
+            d.seat,
+            &d.choices,
+            &ri,
+            true,
+        );
+        let observed: Vec<f32> = manifest["reward"]["section"]["observed"][0]["values"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_f64().unwrap() as f32)
+            .collect();
+        assert_eq!(reward_section(&x.policy, off), observed);
+        let x3 = x.x3.expect("x3 on the wide table");
+        assert_eq!(
+            x3.fever_x.len(),
+            manifest["observation"]["fever_x_dim"].as_u64().unwrap() as usize
+        );
+        assert_eq!(x3.tile_ids3.len(), 14);
+        assert_eq!(x3.events_x.len(), MAX_EVENTS);
+    }
+
+    #[test]
+    fn half_floats_round_to_nearest_even() {
+        for (x, h) in [
+            (1.0f32, 0x3c00u16),
+            (-2.0, 0xc000),
+            (0.0, 0),
+            (65504.0, 0x7bff),
+            (6.1035156e-5, 0x0400),
+        ] {
+            assert_eq!(f16_to_f32(h), x);
+            assert_eq!(round_f16(x), x);
+        }
+        // 1 + 2^-11 は 1 と 1 + 2^-10 のちょうど中：偶数の 1 へ。少し上なら上へ
+        assert_eq!(round_f16(1.0 + 2f32.powi(-11)), 1.0);
+        assert_eq!(
+            round_f16(1.0 + 2f32.powi(-11) + 2f32.powi(-20)),
+            1.0 + 2f32.powi(-10)
+        );
+        assert_eq!(round_f16(5.9604645e-8), 5.9604645e-8);
+        assert_eq!(round_f16(1e-9), 0.0);
     }
 
     /// 観測が同じこと（ONNX_EXPORT の fixture）：fixture の 500 判断を種・席で作り直し、整数はぴったり、小数は 1e-6 以下。

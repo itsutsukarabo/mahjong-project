@@ -413,3 +413,58 @@ describe.skipIf(!["s3@u560", "s2d@u1087"].every((d) => existsSync(join(REAL, d))
     }
   });
 });
+
+// フィーバー ② のモデル（fever2b u800、2026-12-31 の書き出し。git にはない：public/models/fever2b@u800 に写した PC だけ）。
+// 版 3 の入力（float16・int8 も）で PyTorch と同じ手になり、フィーバー三麻の卓で AI 2 人が最後まで打つ
+const FEVER_MODEL = "fever2b@u800";
+describe.skipIf(!existsSync(join(REAL, FEVER_MODEL)))("the fever model", () => {
+  it("in the server's inference thread it chooses as PyTorch did on the fixture, and two of it play a fever game to the end", async () => {
+    const d = fresh();
+    mkdirSync(join(d, FEVER_MODEL));
+    for (const f of ["manifest.json", "model.onnx"]) cpSync(join(REAL, FEVER_MODEL, f), join(d, FEVER_MODEL, f));
+    const real = await Models.load(d);
+    try {
+      expect(real.list).toEqual([{ id: FEVER_MODEL }]);
+      const infer = (m: number, x: ReturnType<typeof toInputs>) => (real as unknown as { infer(m: number, x: ReturnType<typeof toInputs>): Promise<{ logits: Float32Array }> }).infer(m, x).then((r) => r.logits);
+      const { manifest } = findModels(d)[0]!;
+      const at = join(REAL, FEVER_MODEL, "fixture");
+      const index = JSON.parse(readFileSync(join(at, "index.json"), "utf8")) as Record<string, { file: string; dtype: string; shape: number[] }>;
+      // 半精度はビットのまま（Uint16Array）、int8 は Int8Array：toInputs がそのまま渡す
+      const T = { float32: Float32Array, int16: Int16Array, int32: Int32Array, int64: BigInt64Array, bool: Uint8Array, float16: Uint16Array, int8: Int8Array } as const;
+      const all = Object.fromEntries(Object.entries(index).map(([k, v]) => [k, new T[v.dtype as keyof typeof T](new Uint8Array(readFileSync(join(at, v.file))).buffer)]));
+      const row = (k: string, n: number) => (all[k] as Float32Array).slice(n * (all[k]!.length / index[k]!.shape[0]!), (n + 1) * (all[k]!.length / index[k]!.shape[0]!));
+      const count = manifest.actions.count;
+      expect(count).toBe(370);
+      let worst = 0;
+      for (let n = 0; n < 500; n += 5) {
+        const got = await infer(0, toInputs(manifest, Object.fromEntries(manifest.inputs.map((x) => [x.name, row(x.name, n)]))));
+        expect(got.length).toBe(count);
+        const legal = Array.from(row("mask", n)).flatMap((m, a) => (m ? [a] : []));
+        const prob = (lg: ArrayLike<number>) => {
+          const top1 = Math.max(...legal.map((a) => lg[a]!));
+          const e = legal.map((a) => Math.exp(lg[a]! - top1));
+          const sum = e.reduce((x, y) => x + y, 0);
+          return e.map((x) => x / sum);
+        };
+        const [p, q] = [prob(got), prob(row("logits_torch", n))];
+        const diff = Math.max(...p.map((x, k) => Math.abs(x - q[k]!)));
+        worst = Math.max(worst, diff);
+        expect(diff, `row ${n}`).toBeLessThan(1e-4);
+        expect(p.indexOf(Math.max(...p)), `row ${n}`).toBe(q.indexOf(Math.max(...q)));
+      }
+      console.log(`fever model: 100 fixture rows, the largest probability difference ${worst}`);
+      const got: GameRecord[] = [];
+      const { ps, start, logs } = table([H, ai(FEVER_MODEL), ai(FEVER_MODEL)], { models: real, rules: "fever-sanma", record: (g) => got.push(g) });
+      start();
+      await Promise.all(ps.map((p) => p.ended));
+      expect(logs).toEqual([]);
+      expect(ps[0]!.of("error")).toEqual([]);
+      await until(() => got.length === 1, "recorded");
+      expect(got[0]!.end).not.toBe("model_error");
+      expect(() => check_full_log(got[0]!.log!)).not.toThrow();
+      console.log(`real-model timing ${FEVER_MODEL} fever-sanma: ${JSON.stringify(breakdown(got[0]!))}`);
+    } finally {
+      await real.close();
+    }
+  });
+});

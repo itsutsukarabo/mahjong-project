@@ -196,6 +196,9 @@ const TYPED: Record<string, (b: ArrayBuffer) => ArrayLike<number> | BigInt64Arra
   int32: (b) => new Int32Array(b),
   int64: (b) => new BigInt64Array(b),
   bool: (b) => new Uint8Array(b),
+  // 半精度はビットのまま（toInputs が Uint16Array をそのまま渡す）
+  float16: (b) => new Uint16Array(b),
+  int8: (b) => new Int8Array(b),
 };
 
 /** テスト用：fixture の局面を WASM で作り直して観測を比べ（mj-wasm の match_fixture。rows.json の種・席で）、fixture の入力を onnxruntime-web に入れて PyTorch の logits と比べる */
@@ -206,6 +209,7 @@ async function verifyModel(id: string, base: string): Promise<VerifyReport> {
     rules: { length?: string }; verification?: { prob_tolerance?: number };
     reward: { section: { offset: number } };
     inputs: { name: string }[];
+    actions: { count: number };
   };
   const index = (await (await fetch(new URL("fixture/index.json", dir))).json()) as Record<string, { file: string; dtype: string; shape: number[] }>;
   const raw: Record<string, ArrayBuffer> = {};
@@ -216,13 +220,16 @@ async function verifyModel(id: string, base: string): Promise<VerifyReport> {
   // 行ごとの対局の種・席・局・イベント（rows.json）で局面を作る（ない古い書き出しは作り直さない：run が例外）
   if (manifest.fixture.rows_file) fc.set_rows(await (await fetch(new URL(`fixture/${manifest.fixture.rows_file}`, dir))).text());
   // fixture の対局の形は manifest のルールのまま（③ のモデルは半荘）
-  const observation = JSON.parse(fc.run(manifest.reward.section.offset, manifest.rules.length === "hanchan" ? "hanchan" : "single")) as Record<string, unknown>;
+  // ルール・報酬は manifest のとおり（フィーバー三麻のモデルは広い卓・報酬なし）
+  const observation = JSON.parse(fc.run_manifest(JSON.stringify(manifest))) as Record<string, unknown>;
   fc.free();
   // 推論：1 行ずつ（batch 1、対局と同じ）
   const model = await loadModel(id, base);
   const arr: Record<string, ArrayLike<number> | BigInt64Array> = {};
   for (const [k, v] of Object.entries(index)) arr[k] = TYPED[v.dtype]!(raw[k]!);
   const rows = manifest.fixture.rows;
+  // 行動の数（325：今の卓、370：広い卓）
+  const n = manifest.actions.count;
   const width = (k: string) => index[k]!.shape.slice(1).reduce((a, b) => a * b, 1);
   const torch = arr.logits_torch as Float32Array;
   const mask = arr.mask as Uint8Array;
@@ -249,17 +256,17 @@ async function verifyModel(id: string, base: string): Promise<VerifyReport> {
     t.add(performance.now() - t0);
     let best = -1;
     let bestT = -1;
-    for (let i = 0; i < 325; i++) {
-      if (!mask[r * 325 + i]) continue;
-      maxDiff = Math.max(maxDiff, Math.abs(lg[i]! - torch[r * 325 + i]!));
+    for (let i = 0; i < n; i++) {
+      if (!mask[r * n + i]) continue;
+      maxDiff = Math.max(maxDiff, Math.abs(lg[i]! - torch[r * n + i]!));
       if (best < 0 || lg[i]! > lg[best]!) best = i;
-      if (bestT < 0 || torch[r * 325 + i]! > torch[r * 325 + bestT]!) bestT = i;
+      if (bestT < 0 || torch[r * n + i]! > torch[r * n + bestT]!) bestT = i;
     }
     if (best === bestT) agree++;
     const legal: number[] = [];
-    for (let i = 0; i < 325; i++) if (mask[r * 325 + i]) legal.push(i);
+    for (let i = 0; i < n; i++) if (mask[r * n + i]) legal.push(i);
     const po = softmax(lg, 0, legal);
-    const pt = softmax(torch, r * 325, legal);
+    const pt = softmax(torch, r * n, legal);
     for (let j = 0; j < legal.length; j++) maxProb = Math.max(maxProb, Math.abs(po[j]! - pt[j]!));
   }
   const tol = manifest.verification?.prob_tolerance ?? 1e-4;

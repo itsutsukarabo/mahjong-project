@@ -2222,7 +2222,14 @@ async function loadModels(keep = false): Promise<void> {
     if (stale()) return;
     models = [];
   }
-  $("modelsNote").textContent = UNTRAINED.includes(gameRules()) ? `${RULES_JA[gameRules()]}の AI はまだ学習していません（相手は RuleBot です）` : models.length === 0 ? "学習したモデルがありません（pnpm models で写すと選べます）。今は RuleBot だけ" : "";
+  // 学習していないルール → モデルが 1 つもない → このルールで使えるモデルがない（フィーバー三麻は fever2b から学習した。2026-12-31）
+  $("modelsNote").textContent = UNTRAINED.includes(gameRules())
+    ? `${RULES_JA[gameRules()]}の AI はまだ学習していません（相手は RuleBot です）`
+    : models.length === 0
+      ? "学習したモデルがありません（pnpm models で写すと選べます）。今は RuleBot だけ"
+      : models.some((m) => m.ok)
+        ? ""
+        : `${RULES_JA[gameRules()]}で使えるモデルがありません（相手は RuleBot です）`;
   for (const [i] of OPPONENTS) {
     const sel = `opp${i}`;
     const e = $<HTMLSelectElement>(sel);
@@ -2260,7 +2267,7 @@ const onlyLength = (rules: GameRules): string | null => {
   return ls.length === 1 && gameLength() === ls[0]!.value ? `${RULES_JA[rules]}は${/^\d/.test(one) ? " " : ""}${one}だけです` : null;
 };
 /** 学習したモデルがまだないルール（相手を選ぶ窓に、相手は RuleBot と書く） */
-const UNTRAINED: readonly GameRules[] = ["fever-sanma", "tenhou-yonma"];
+const UNTRAINED: readonly GameRules[] = ["tenhou-yonma"];
 /** 選んでいるルールの卓の形（モデルの確かめと一緒に受け取る。席の数・チーのキー）と、どの形のものか（`ルール:長さ`） */
 let shapeNow: RulesShape | null = null;
 let shapeFor = "";

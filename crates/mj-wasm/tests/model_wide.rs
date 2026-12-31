@@ -115,16 +115,31 @@ fn the_manifest_check_reads_the_count_from_the_rules() {
             .any(|p| p.starts_with("rules differ from the game")),
         "{f}"
     );
-    // 知らないプリセットの言葉は前と同じ
+    // 知らないプリセット。fever-sanma は 2026-12-31 から知っている（フィーバー ② のモデル fever2b）
     let mut m: Value = serde_json::from_str(&manifest(325, TABLE_325_SHA256)).unwrap();
-    m["rules"]["preset"] = json!("fever-sanma");
+    m["rules"]["preset"] = json!("nope");
     let u = check_manifest_rules(&m.to_string(), &tenhou);
     assert!(
         problems(&u).contains(
-            &"rules preset Some(\"fever-sanma\") is not tenhou-sanma (the only rules of the game)"
+            &"rules preset Some(\"nope\") is not tenhou-sanma or fever-sanma (the only rules of the game)"
                 .to_string()
         ),
         "{u}"
+    );
+    // fever-sanma の名札（報酬なし）は、天鳳三麻の卓ではルールが違うと断り、フィーバー三麻の卓ではルールの違いがない
+    m["rules"]["preset"] = json!("fever-sanma");
+    m["reward"]["spec"] = json!("none");
+    let t = problems(&check_manifest_rules(&m.to_string(), &tenhou));
+    assert!(
+        t.iter()
+            .any(|p| p.starts_with("rules differ from the game")),
+        "{t:?}"
+    );
+    let f = problems(&check_manifest_rules(&m.to_string(), &fever));
+    assert!(
+        !f.iter()
+            .any(|p| p.starts_with("rules") || p.starts_with("reward")),
+        "{f:?}"
     );
 }
 

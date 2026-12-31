@@ -23,6 +23,16 @@ export interface Observation {
   table_facts: number[];
   /** 相手ごとの足した事実（3 × 40、③ のモデルから。manifest の inputs にあるモデルにだけ渡す：toFeeds は manifest の入力だけを作る） */
   opp_facts_ext: number[];
+  /**
+   * 観測の版 3 の足した配列とフィーバーの事実（広い卓〔フィーバー三麻〕だけ。mj-wasm の ModelInputs::observe_for。fever2b のモデル、2026-12-31）。
+   * tile_x3・act_x3 は小数で届き、manifest の型（float16）に toInputs が直す
+   */
+  state_x3?: number[];
+  events_x?: number[];
+  tile_ids3?: number[];
+  tile_x3?: number[];
+  act_x3?: number[];
+  fever_x?: number[];
 }
 
 export interface OpponentInput {
@@ -77,7 +87,8 @@ export type Row = Record<string, ArrayLike<number> | ArrayLike<boolean> | BigInt
 /** 入力 1 つ（型付きの配列にしたもの。別のスレッドにもこのまま渡せる） */
 export interface Input {
   dtype: string;
-  data: Float32Array | Int16Array | Int32Array | BigInt64Array | Uint8Array;
+  /** float16 は半精度のビット（Uint16Array）、int8 は Int8Array */
+  data: Float32Array | Int16Array | Int32Array | BigInt64Array | Uint8Array | Uint16Array | Int8Array;
   dims: number[];
 }
 
@@ -102,6 +113,13 @@ export function toInputs(manifest: ModelManifest, row: Row): Record<string, Inpu
       case "int64":
         data = v instanceof BigInt64Array ? v : BigInt64Array.from(Array.from(v as ArrayLike<number>, (x) => BigInt(x)));
         break;
+      case "int8":
+        data = v instanceof Int8Array ? v : Int8Array.from(v as ArrayLike<number>);
+        break;
+      case "float16":
+        // Uint16Array はもう半精度のビット（fixture の列）。数の配列は最も近い偶数へ丸める（mj-wasm の round_f16 と同じ）
+        data = v instanceof Uint16Array ? v : Uint16Array.from(v as ArrayLike<number>, f32ToF16);
+        break;
       case "bool":
         data = v instanceof Uint8Array ? v : Uint8Array.from(v as ArrayLike<boolean>, (x) => (x ? 1 : 0));
         break;
@@ -111,6 +129,33 @@ export function toInputs(manifest: ModelManifest, row: Row): Record<string, Inpu
     out[inp.name] = { dtype: inp.dtype, data, dims };
   }
   return out;
+}
+
+const f32buf = new Float32Array(1);
+const u32buf = new Uint32Array(f32buf.buffer);
+/** f32 → IEEE 754 の半精度のビット（最も近い偶数への丸め） */
+export function f32ToF16(x: number): number {
+  f32buf[0] = x;
+  const b = u32buf[0]!;
+  const sign = (b >>> 16) & 0x8000;
+  const e = ((b >>> 23) & 0xff) - 127 + 15;
+  const m = b & 0x7fffff;
+  if (Number.isNaN(x)) return 0x7e00;
+  if (e >= 0x1f) return sign | 0x7c00;
+  if (e <= 0) {
+    if (e < -10) return sign;
+    const mm = m | 0x800000;
+    const shift = 14 - e;
+    const half = 1 << (shift - 1);
+    let v = mm >>> shift;
+    const rest = mm & ((1 << shift) - 1);
+    if (rest > half || (rest === half && (v & 1) === 1)) v += 1;
+    return sign | v;
+  }
+  let v = (e << 10) | (m >>> 13);
+  const rest = m & 0x1fff;
+  if (rest > 0x1000 || (rest === 0x1000 && (v & 1) === 1)) v += 1;
+  return sign | v;
 }
 
 /** 打ち手が使うモデルの口（OnnxModel。テストでは差し替える） */
@@ -131,6 +176,8 @@ export function observationRow(o: Observation): Row {
     opp_facts: o.opp_facts,
     table_facts: o.table_facts,
     opp_facts_ext: o.opp_facts_ext,
+    // 広い卓のモデルの入力（ない時は入れない：toInputs は manifest にある入力だけを作り、ないものはエラーにする）
+    ...(o.state_x3 ? { state_x3: o.state_x3, events_x: o.events_x!, tile_ids3: o.tile_ids3!, tile_x3: o.tile_x3!, act_x3: o.act_x3!, fever_x: o.fever_x! } : {}),
   };
 }
 

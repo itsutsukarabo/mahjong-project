@@ -22,7 +22,9 @@ const MODELS = existsSync(indexFile) ? (JSON.parse(readFileSync(indexFile, "utf8
 const has = (prefix: string) => MODELS.filter((m) => m.id.startsWith(prefix)).sort((a, b) => b.update - a.update)[0];
 
 /** 写したモデルの manifest（対局の形・書き出した時刻） */
-const manifestOf = (id: string) => JSON.parse(readFileSync(join(here, "..", "public", "models", id, "manifest.json"), "utf8")) as { rules: { length?: string }; exported_at: string };
+const manifestOf = (id: string) => JSON.parse(readFileSync(join(here, "..", "public", "models", id, "manifest.json"), "utf8")) as { rules: { preset?: string; length?: string }; exported_at: string };
+/** そのモデルの画面の URL のルール（フィーバー三麻のモデルはフィーバー三麻の卓。2026-12-31） */
+const rulesQuery = (id: string) => (manifestOf(id).rules.preset === "fever-sanma" ? "rules=fever-sanma&" : "");
 /** 写したモデルの manifest のルールの対局の形（③ から後のモデルは hanchan） */
 const lengthOf = (id: string): "single" | "hanchan" => (manifestOf(id).rules.length === "hanchan" ? "hanchan" : "single");
 /**
@@ -83,7 +85,7 @@ for (const m of MODELS.filter((x) => x.fixture)) {
     // 500 判断の推論をやり切るまで（速さの判定ではない。長さは、止まったときの打ち切りだけ）
     test.setTimeout(hang(900_000));
     // そのモデルの対局の形の画面で（半荘のモデルは半荘でだけ選べる）
-    await open(page, `botdelay=0&length=${lengthOf(m.id)}`);
+    await open(page, `botdelay=0&${rulesQuery(m.id)}length=${lengthOf(m.id)}`);
     // rows.json（行ごとの対局の種・席・局・イベント）のない古い書き出しは選べない（理由を出す）
     if (!existsSync(join(here, "..", "public", "models", m.id, "fixture", "rows.json"))) {
       const info = await page.evaluate((id) => window.__game.models().find((x) => x.id === id), m.id);
@@ -407,5 +409,56 @@ test("a whole hanchan against two ③ models on the game screen", async ({ page 
   expect(lines.filter((l) => l.type === "kyoku_start").length).toBe(betweens.size);
   expect(lines.at(-1)?.type).toBe("game_end");
   console.log(`hanchan vs ③ on the screen: ${betweens.size} kyoku`);
+  expect(errors).toEqual([]);
+});
+
+// フィーバー ② のモデル（fever2b、2026-12-31 の書き出し）：フィーバー三麻でだけ選べ、Worker の中で止まらずに合法手を打ち、判断の時間を測る
+const fever = () => MODELS.filter((m) => existsSync(join(here, "..", "public", "models", m.id, "manifest.json")) && manifestOf(m.id).rules.preset === "fever-sanma");
+
+test("the fever model can be chosen only for fever, and plays fever games inside the worker without stopping", async ({ page }) => {
+  const fm = fever()[0];
+  test.skip(!fm, "フィーバー三麻のモデルの写しがない（public/models/fever2b@u800）");
+  test.setTimeout(hang(900_000));
+  await open(page, "botdelay=0&rules=fever-sanma");
+  const list = await page.evaluate(() => window.__game.models());
+  for (const m of list) expect(m.ok, `${m.id}: ${m.problems.join(" ")}`).toBe(fever().some((x) => x.id === m.id));
+  await expect(page.locator("#modelsNote")).toHaveText("");
+  // 天鳳三麻では選べない
+  await open(page, "botdelay=0&rules=tenhou-sanma");
+  expect((await page.evaluate(() => window.__game.models())).find((x) => x.id === fm!.id)?.ok).toBe(false);
+  // フィーバー三麻を Worker の中で 20 局：fever2b・fever2b・RuleBot（人の席は RuleBot）。エンジンが合法手でない手を断れば errors に出る
+  const onnx = { kind: "onnx" as const, model: fm!.id, selection: "greedy" as const };
+  const r = await page.evaluate((seats) => window.__game.selfplay(20, 5100, seats, "single", "fever-sanma"), [onnx, onnx, { kind: "rulebot" as const }]);
+  console.log(`fever with ${fm!.id}: ${JSON.stringify(r)}`);
+  expect(r.errors).toEqual([]);
+  expect(r.games).toBe(20);
+  const t = await page.evaluate(() => window.__game.timing());
+  console.log(`fever decision time: ${JSON.stringify(t)}`);
+});
+
+test("a whole fever game against two fever models on the game screen", async ({ page }) => {
+  const fm = fever()[0];
+  test.skip(!fm, "フィーバー三麻のモデルの写しがない（public/models/fever2b@u800）");
+  test.setTimeout(hang(900_000));
+  await page.addInitScript(() => {
+    for (const k of ["autoWin", "noCalls", "autoDiscard"]) localStorage.setItem(`game.${k}`, "1");
+  });
+  const errors = await open(page, `rules=fever-sanma&seed=0x51&seat=0&botdelay=0&anim=0&winwait=2000&winanim=0&time=none&opp1=${fm!.id}&opp2=${fm!.id}&autostart=1`);
+  await expect(page.locator("#opponents")).toHaveText(`下家 ${shown(fm!.name)}・上家 ${shown(fm!.name)}`);
+  for (let i = 0; i < 2000; i++) {
+    const st = await page.evaluate(() => (!!window.__game.resultWindow()?.open ? "between" : window.__game.over() ? "over" : window.__game.choices() ? "choices" : "wait"));
+    if (st === "over") break;
+    if (st === "between") await page.locator("#winOk:not([disabled])").click();
+    else if (st === "choices") {
+      const ch = (await page.evaluate(() => window.__game.choices()))!;
+      const a = ch.find((c) => c.endsWith(":tsumogiri")) ?? ch.find((c) => c.startsWith("dahai:")) ?? ch.find((c) => c === "pass") ?? ch[0]!;
+      await page.evaluate((x) => window.__game.rawAct(x), a);
+    }
+    await page.waitForTimeout(150);
+  }
+  await expect.poll(() => page.evaluate(() => window.__game.over()), { timeout: hang(60_000) }).toBe(true);
+  const lines = (await page.evaluate(() => window.__game.lines())) as { type: string }[];
+  expect(lines.at(-1)?.type).toBe("game_end");
+  console.log(`fever vs ${fm!.id} on the screen: ${lines.length} lines, ${JSON.stringify(await page.evaluate(() => window.__game.timing()))}`);
   expect(errors).toEqual([]);
 });

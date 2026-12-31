@@ -398,6 +398,10 @@ test("a fever win that goes on closes 2 s after the show by itself; the window t
 
 test("choosing fever: one kyoku only, models are not offered, the note, the rules' own time, and the credits of the fever tiles", async ({ page }) => {
   const errors = watch(page);
+  // 写しがなくても回る：天鳳三麻のモデル 1 つだけの一覧（フィーバー三麻では選べない。フィーバー ② のモデルは学習した：2026-12-31）
+  const ok = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "model-manifest-ok.json"), "utf8"));
+  await page.route("**/models/index.json", (r) => r.fulfill({ json: { models: [{ id: "fit@u1", name: "fit@u1", role: "合う" }] } }));
+  await page.route("**/models/fit@u1/manifest.json", (r) => r.fulfill({ json: ok }));
   await page.goto("/game.html");
   await page.evaluate(() => window.__game.ready);
   await page.evaluate(() => (document.querySelector("#setup") as HTMLElement).hidden = false);
@@ -408,7 +412,8 @@ test("choosing fever: one kyoku only, models are not offered, the note, the rule
   }, v);
   await pickRules("fever-sanma");
   await expect(page.locator("#length")).toBeDisabled();
-  await expect(page.locator("#modelsNote")).toContainText("フィーバー三麻の AI はまだ学習していません");
+  await expect(page.locator("#modelsNote")).toHaveText("フィーバー三麻で使えるモデルがありません（相手は RuleBot です）");
+  await expect(page.locator("#opp1 option[value='fit@u1']")).toBeDisabled();
   await expect(page.locator("#timeNow")).toContainText("3.0");
   await expect(page.locator("#timeNow")).toContainText("20.0");
   // 出どころの窓：フィーバーを選んでいるときだけ、その牌の絵の項目が出る
@@ -420,6 +425,9 @@ test("choosing fever: one kyoku only, models are not offered, the note, the rule
   await pickRules("tenhou-sanma");
   await expect(page.locator("#length")).toBeEnabled();
   await expect(page.locator("#timeNow")).toHaveText("なし");
+  // 天鳳三麻ではそのモデルを選べ、注意の文は出ない
+  await expect(page.locator("#opp1 option[value='fit@u1']")).toBeEnabled();
+  await expect(page.locator("#modelsNote")).toHaveText("");
   expect(await credits()).not.toContain("tiles-fever");
   expect(errors).toEqual([]);
 });

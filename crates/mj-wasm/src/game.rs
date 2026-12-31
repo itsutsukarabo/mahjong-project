@@ -456,7 +456,7 @@ impl Session {
         let reward_preset = cfg
             .reward_preset
             .clone()
-            .unwrap_or_else(|| crate::model::default_reward_preset().to_string());
+            .unwrap_or_else(|| crate::model::default_reward_preset_for(&rules).to_string());
         let reward = crate::model::reward_input(&reward_preset, &rules)?;
         Ok(Session {
             game: Game::new(rules, WallSource::Seed(cfg.seed)),
@@ -626,12 +626,14 @@ impl Session {
             format!("no choice of seat {seat} has an action id ({a} is played as it is)")
         })?;
         let k = self.game.current_kyoku();
-        Ok(crate::model::ModelInputs::observe(
+        // 広い卓（フィーバー三麻）のモデルは観測の版 3 の足した配列とフィーバーの事実も読む（fever2b、2026-12-31）
+        Ok(crate::model::ModelInputs::observe_for(
             &self.observer,
             k.events(),
             seat,
             &choices,
             &self.reward,
+            crate::model::action_count(self.game.rules()) == mj_features::wide::NUM_ACTIONS_WIDE,
         ))
     }
 
