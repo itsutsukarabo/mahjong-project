@@ -56,6 +56,15 @@ export const FEVER_TILES_CREDIT: Credit = {
  * 「使用許諾」の全文の代わりに、版と IMSLP の頁の表（sounds/bgm/pieces/SOURCES.md）を置く
  */
 export const PIECE_CREDITS: Record<string, Credit> = {
+  "chopin-28-4": {
+    id: "bgm-piece-chopin-28-4",
+    use: "BGM の曲",
+    name: "F. Chopin 24 の前奏曲 作品 28 第 4 番 ホ短調",
+    author: "作曲はパブリックドメイン",
+    license: "打ち込みは自前",
+    url: "https://imslp.org/wiki/Preludes,_Op.28_(Chopin,_Fr%C3%A9d%C3%A9ric)",
+    licenseUrl: srcPieces,
+  },
   "bach-846": {
     id: "bgm-piece-bach-846",
     use: "BGM の曲",

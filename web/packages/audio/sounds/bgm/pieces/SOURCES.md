@@ -10,3 +10,4 @@
 | 鍵 | 曲 | 元の版 | IMSLP | Copyright の欄 |
 |---|---|---|---|---|
 | `bach-846` | J. S. Bach：平均律クラヴィーア曲集 第1巻 前奏曲 第1番 ハ長調 BWV 846（1722） | Bach-Gesellschaft Ausgabe 第 14 巻（Franz Kroll 校訂、Leipzig: Breitkopf und Härtel, 1866、版番号 B.W. XIV）3〜4 頁。表紙「Das Wohltemperirte Clavier. Erster Theil. 1722.」 | #02206（ファイル `BWV0846.pdf`）https://imslp.org/wiki/Prelude_and_Fugue_in_C_major,_BWV_846_(Bach,_Johann_Sebastian) | Public Domain |
+| `chopin-28-4` | F. Chopin：24 の前奏曲 作品 28 第 4 番 ホ短調（1838〜1839） | 初版（ドイツ。IMSLP の印「First edition (German)」）Leipzig: Breitkopf & Härtel, n.d.（ca.1839）、版番号 6088、7 頁。表紙「Vingt-quatre Préludes … Oeuvre 28 … Leipsic chez Breitkopf & Härtel」と頁の下の 6088 を写しで確かめた。弱起 ＋ 25 小節 | #85374 https://imslp.org/wiki/Preludes,_Op.28_(Chopin,_Fr%C3%A9d%C3%A9ric) | Public Domain |

@@ -1,6 +1,7 @@
 // BGM のピアノ曲（オーナー 2027-01-01、STREAM_UI §3.9）：曲のデータの形、繰り返しの時刻、鍵の読み方、設定の保存
 import { describe, expect, it } from "vitest";
-import { BGM_TRACKS, BGM_TRACK_NAMES, PIECES, PIECE_GAP_SEC, PIECE_VEL, type Piece, PiecePlayer, availableTracks, bgmTrackOf, tempoAt } from "../src/pieces";
+import { CHOPIN_LH_EIGHTH_BARS, midiOf } from "../src/pieces/chopin-28-4";
+import { BGM_TRACKS, BGM_TRACK_NAMES, PIECES, PIECE_GAP_SEC, PIECE_VEL, type Piece, type PieceNote, PiecePlayer, availableTracks, bgmTrackOf, tempoAt } from "../src/pieces";
 import { AudioSettings, DEFAULT_PREFS, type PrefsStorage, parsePatch } from "../src/settings";
 
 const memory = (init: Record<string, string> = {}): PrefsStorage & { data: Record<string, string> } => {
@@ -24,7 +25,7 @@ function problems(p: Piece): string[] {
     if (!(n.start >= 0 && n.len > 0 && n.start + n.len <= p.beats + 1e-9)) out.push(`${w}: start/len ${n.start}/${n.len} outside 0..${p.beats}`);
     if (!(n.vel >= PIECE_VEL.min && n.vel <= PIECE_VEL.max)) out.push(`${w}: vel ${n.vel}`);
     // 元の版の小節の番号：音はその小節の中で鳴り始める（打ち込みと写しを 1 小節ずつ突き合わせた印）
-    if (!(Number.isInteger(n.bar) && n.start >= (n.bar - 1) * p.beatsPerBar - 1e-9 && n.start < n.bar * p.beatsPerBar - 1e-9)) out.push(`${w}: not in bar ${n.bar}`);
+    if (!(Number.isInteger(n.bar) && n.start >= (n.bar - (p.firstBar ?? 1)) * p.beatsPerBar - 1e-9 && n.start < (n.bar - (p.firstBar ?? 1) + 1) * p.beatsPerBar - 1e-9)) out.push(`${w}: not in bar ${n.bar}`);
   });
   if (p.notes.length === 0) out.push("no notes");
   return out;
@@ -86,6 +87,31 @@ describe("BGM pieces", () => {
     expect(chord(23)).toEqual([44, 53, 59, 60, 62]);
     expect(chord(32)).toEqual([36, 48, 55, 58, 64]);
     expect(chord(35)).toEqual([36, 48, 64, 67, 72]);
+  });
+
+  it("chopin-28-4 has the pickup and the 25 bars of the Breitkopf 6088 first edition, chords as in the copy", () => {
+    const p = PIECES["chopin-28-4"]!;
+    expect(p.firstBar).toBe(0);
+    expect(p.beats).toBe(26 * 4);
+    const by = new Map<number, PieceNote[]>();
+    for (const n of p.notes) by.set(n.bar, [...(by.get(n.bar) ?? []), n]);
+    expect([...by.keys()].sort((x, y) => x - y)).toEqual(Array.from({ length: 26 }, (_, i) => i));
+    // 弱起：B4 の 8 分だけ（0 小節の最後の 8 分）
+    expect(by.get(0)!.map((n) => [n.pitch, n.start, n.len])).toEqual([[71, 3.5, 0.5]]);
+    // 左手の 8 分の和音は小節ごとに 8 つ（2 分音符の略記を 4 つに直した数）
+    for (const [bar, n] of CHOPIN_LH_EIGHTH_BARS) expect(n, `bar ${bar}`).toBe(8);
+    const chordAt = (bar: number, beat: number) => p.notes.filter((n) => n.bar === bar && Math.abs(n.start - (bar * 4 + beat)) < 1e-9).map((n) => n.pitch);
+    expect(midiOf("C4")).toBe(60);
+    // 写しと突き合わせた和音（右手の音も同じ拍にあれば入る）
+    expect(chordAt(1, 0.5)).toEqual(["G3", "B3", "E4"].map(midiOf));
+    expect(chordAt(2, 2)).toEqual(["F#3", "A3", "Eb4"].map(midiOf));
+    expect(chordAt(16, 2.5)).toEqual(["C#3", "E3", "A#3"].map(midiOf));
+    expect(chordAt(16, 3.5)).toEqual(["C3", "E3", "A3"].map(midiOf));
+    expect(chordAt(17, 2)).toEqual(["G3", "B3", "D#4", "F#4", "D#5"].map(midiOf));
+    expect(chordAt(24, 2)).toEqual(["B1", "F#2", "B2", "D#3", "F#3", "B3", "D#4"].map(midiOf));
+    expect(chordAt(25, 0)).toEqual(["E1", "E2", "E3", "G3", "B3", "E4"].map(midiOf));
+    // 8→9 小節のタイ：G#4 は 8 小節の 4 拍目から 2 拍、9 小節の頭に打ち直しはない
+    expect(p.notes.filter((n) => n.pitch === midiOf("G#4") && (n.bar === 8 || n.bar === 9)).map((n) => [n.bar, n.start, n.len])).toEqual([[8, 35, 2]]);
   });
 
   it("plays the piece to the end, rests about PIECE_GAP_SEC, then starts again from the top", () => {

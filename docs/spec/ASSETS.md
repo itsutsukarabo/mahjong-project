@@ -57,6 +57,17 @@
 - 置き場：`web/packages/audio/sounds/se/vcsl/`（`LICENSE.txt`・`SOURCES.md`）。STREAM_UI §3.11
 - 表記の文：効果音：Versilian Community Sample Library（Versilian Studios、CC0 1.0）
 
+### bgm-piece-chopin-28-4
+- 何に使っているか：BGM の曲（オーナー 2027-01-01、STREAM_UI §3.9「ピアノ曲」）。BGM の曲に `chopin-28-4` を選んで鳴らしているときだけ、画面の表記に出す（`activeCredits({ …, piece })`。自動〔auto〕のとき・BGM を消しているときは出さない）。鳴らす音は bgm-vcsl のピアノの録音だけ（新しい音のファイルはない）
+- 名前：F. Chopin 24 の前奏曲 作品 28 第 4 番 ホ短調
+- 作者：作曲はパブリックドメイン（F. Chopin、1838〜1839 年の作曲）
+- 使用許諾：打ち込みは自前（音の高さと長さを、下の元の版の写しから自前で写した表。強さ・テンポは自前。16 小節のターンは鳴らさない。強弱・ペダルなどの記号・録音・ネットの MIDI・他人の打ち込みは使っていない）
+- 配布元：https://imslp.org/wiki/Preludes,_Op.28_(Chopin,_Fr%C3%A9d%C3%A9ric)
+- 元の版：初版（ドイツ。IMSLP の印「First edition (German)」）、Leipzig: Breitkopf & Härtel, n.d.（ca.1839）、版番号 6088、7 頁。IMSLP #85374。IMSLP の頁の Copyright の欄：Public Domain（2027-01-01 に作品の頁で確かめた。表紙「Vingt-quatre Préludes … Oeuvre 28 … Leipsic chez Breitkopf & Härtel」と頁の下の版番号 6088 を写しで確かめた）。弱起 ＋ 25 小節
+- 取得日：2027-01-01（写しの PDF はオーナーが落としてこの PC に置いた物。リポジトリには入れない）
+- 置き場：`web/packages/audio/src/pieces/chopin-28-4.ts`（音の表。音ごとに元の版の小節の番号 `bar`、弱起は 0）、`web/packages/audio/sounds/bgm/pieces/SOURCES.md`
+- 表記の文：BGM の曲：F. Chopin 24 の前奏曲 作品 28 第 4 番 ホ短調（作曲はパブリックドメイン、打ち込みは自前）
+
 ### bgm-piece-bach-846
 - 何に使っているか：BGM の曲（オーナー 2027-01-01、STREAM_UI §3.9「ピアノ曲」）。BGM の曲に `bach-846` を選んで鳴らしているときだけ、画面の表記に出す（`activeCredits({ …, piece })`。自動〔auto〕のとき・BGM を消しているときは出さない）。鳴らす音は bgm-vcsl のピアノの録音だけ（新しい音のファイルはない）
 - 名前：J. S. Bach 平均律クラヴィーア曲集 第1巻 前奏曲 第1番 ハ長調 BWV 846
