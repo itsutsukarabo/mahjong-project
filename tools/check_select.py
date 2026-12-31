@@ -41,6 +41,9 @@ RULES = [
     (["crates/*", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "rules/*", "fixtures/*", "tools/*"], ALL),
     (["python/*", "pyproject.toml", "uv.lock"], {"gen", "mjpy", "pytest"}),
     (["web/*", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"], {"gen", "web"}),
+    # セッションの決まり・問いの箱（SESSION_RULES §3）：どのテストも読まない（2026-12-31 に git grep で確かめた）。生成物の突き合わせだけ回す
+    # （Q-フィーバー-14。12/31 の問いの箱だけの push で、web の段の配信のテストが重さで落ち、問いが main に入らなかった）
+    (["docs/research/OPEN_QUESTIONS.md", "docs/research/OPEN_QUESTIONS_DONE.md", "docs/research/SESSION_RULES.md"], {"gen"}),
     # docs を読むテスト：Rust（cargo のテスト）・web（credits・render-3d・配信の wasm.test.ts など）・python（test_learning_checks.py）
     (["docs/*", "*.md"], {"gen", "rust", "web", "mjpy", "pydocs"}),
     ([".github/workflows/*.yml"], {"ci"}),

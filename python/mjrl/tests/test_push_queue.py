@@ -30,6 +30,8 @@ else
 fi
 echo "end ${w%-*} $(date +%s%N)" >>"$CHECK_LOG"
 if [ -n "${CHECK_PRIORITY:-}" ]; then "$CHECK_PYTHON" -I "$CHECK_PRIORITY"; fi
+# フックが付けるスレッドの上限を書く（Q-フィーバー-14 の b）
+if [ -n "${CHECK_ENV_LOG:-}" ]; then echo "${OMP_NUM_THREADS:--} ${MKL_NUM_THREADS:--} ${RAYON_NUM_THREADS:--} ${MJ_CHECK_TEST_THREADS:--}" >>"$CHECK_ENV_LOG"; fi
 echo "said by ${w%-*}"
 if [ -n "${MJ_CHECK_LOGS:-}" ]; then echo "detail ${CHECK_FAIL:-ok}" >"$MJ_CHECK_LOGS/pytest-2.log"; fi
 [ -z "${CHECK_FAIL:-}" ]
@@ -416,6 +418,74 @@ def test_hook_still_checks_a_tree_that_was_not_checked(repos):
     r = subprocess.run(["git", "push", "origin", "HEAD:main"], cwd=wt, env=repos.env, capture_output=True, text=True, encoding="utf-8")
     assert r.returncode == 0, r.stderr
     assert [x[0] for x in repos.checks()] == ["start", "end"] and "検査を飛ばします" not in r.stdout + r.stderr
+
+
+def _hook_push(repos, cwd, *refspecs, **env):
+    # フックの付ける値を見るので、テストを回す所のスレッドの上限は渡さない
+    e = {k: v for k, v in repos.env.items() if k not in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "RAYON_NUM_THREADS")} | env
+    r = subprocess.run(["git", "push", "origin", *refspecs], cwd=cwd, env=e, capture_output=True, text=True, encoding="utf-8")
+    return r.returncode, r.stdout + r.stderr
+
+
+def _hook_env(repos):
+    script = repos.tmp / "priority.py"
+    script.write_text(PRIORITY, encoding="utf-8")
+    return {"CHECK_PRIORITY": script.as_posix(), "CHECK_PYTHON": Path(sys.executable).as_posix(),
+            "CHECK_ENV_LOG": (repos.tmp / "env.log").as_posix()}
+
+
+def test_hook_skips_the_check_for_a_push_that_only_deletes(repos):
+    """消すだけの push（送る側の sha が全部 0）は、送る中身がないので検査を回さない。消す ref と送る ref が混じれば検査する
+    （Q-フィーバー-14 の b、オーナー 2026-12-31。12/31 14:13 に仮のブランチを消す push の検査が重くした）"""
+    a = repos.clone("a")
+    repos.commit(a, "fa")
+    rc, out = _hook_push(repos, a, "HEAD:refs/heads/side", "HEAD:refs/heads/side2")
+    assert rc == 0, out
+    assert [x[0] for x in repos.checks()] == ["start", "end"]
+    rc, out = _hook_push(repos, a, "--delete", "side")
+    assert rc == 0, out
+    assert "消すだけの push なので、検査を飛ばします" in out
+    assert [x[0] for x in repos.checks()] == ["start", "end"]  # 増えない
+    assert "side" not in repos.git(repos.tmp / "origin.git", "branch", "--format=%(refname:short)").split()
+    rc, out = _hook_push(repos, a, ":side2", "HEAD:refs/heads/side3")
+    assert rc == 0, out
+    assert [x[0] for x in repos.checks()] == ["start", "end", "start", "end"] and "検査を飛ばします" not in out
+
+
+def test_hook_check_in_a_work_folder_runs_idle_with_thread_limits(repos):
+    """作業フォルダの git push の検査は、Idle の優先度（Linux は nice 19）・OMP/MKL 1・RAYON 2・cargo のテスト 6 本で回り、
+    検査の子も受け継ぐ。決まっている値はそのまま（Q-フィーバー-14 の b）"""
+    env = _hook_env(repos)
+    a = repos.clone("a")
+    repos.commit(a, "fa")
+    rc, out = _hook_push(repos, a, "HEAD:refs/heads/side", **env)
+    assert rc == 0, out
+    assert "検査を Idle の優先度で回します" in out
+    repos.commit(a, "fb")
+    rc, out = _hook_push(repos, a, "HEAD:refs/heads/side", RAYON_NUM_THREADS="3", MJ_CHECK_TEST_THREADS="4", **env)
+    assert rc == 0, out
+    assert (repos.tmp / "env.log").read_text().split("\n")[:2] == ["1 1 2 6", "1 1 3 4"]
+    idle = 0x40 if sys.platform == "win32" else 19
+    got = [int(v) for v in Path(f"{repos.check_log}.priority").read_text().split()]
+    assert got == [idle] * 4, got  # 検査と、検査の子。2 回
+
+
+def test_hook_check_in_the_push_sh_folder_keeps_its_priority_and_threads(repos):
+    """push.sh の push 用の作業フォルダ（~/.mj-push-wt）の中でフックが検査する時（印と違う中身）は、今までどおりの優先度・スレッド
+    （push.sh の検査は変えない。Q-フィーバー-14 の b）"""
+    env = _hook_env(repos)
+    a = repos.clone("a")
+    repos.commit(a, "fa")
+    rc, out = repos.finish(repos.start(a, "--dry-run"))
+    assert rc == 0, out
+    wt = next(iter(repos.worktrees()))
+    gitdir = Path(repos.git(wt, "rev-parse", "--absolute-git-dir").strip())
+    (gitdir / "mj-checked-tree").write_text("0" * 40 + "\n", encoding="utf-8")
+    rc, out = _hook_push(repos, wt, "HEAD:main", **env)
+    assert rc == 0, out
+    # 検査は回り、上限は付かない（優先度は起動した所のまま。テストを Idle で回すこともあるので、値は比べない）
+    assert [x[0] for x in repos.checks()][-2:] == ["start", "end"] and "Idle" not in out
+    assert (repos.tmp / "env.log").read_text().split("\n")[0] == "- - - -"
 
 
 def test_failed_check_returns_the_lock_and_does_not_push(repos):
@@ -1760,6 +1830,10 @@ def check_select(*files):
     ("package.json", "gen,web"),
     ("docs/spec/LOG_FORMAT.md", "gen,mjpy,rust,web,pydocs"),
     ("CLAUDE.md", "gen,mjpy,rust,web,pydocs"),
+    ("docs/research/OPEN_QUESTIONS.md", "gen"),  # 問いの箱・決まりの文書はどのテストも読まない（Q-フィーバー-14）
+    ("docs/research/OPEN_QUESTIONS_DONE.md", "gen"),
+    ("docs/research/SESSION_RULES.md", "gen"),
+    ("docs/research/DEV_SETUP.md", "gen,mjpy,rust,web,pydocs"),  # ほかの docs は今までどおり
     (".github/workflows/ci.yml", "ci"),
     (".github/pytest-times.json", ALL_STAGES),  # .github のほかは全部
     (".githooks/pre-push", ALL_STAGES),  # 表にない所は全部
@@ -1770,10 +1844,59 @@ def test_the_stages_follow_the_table(path, stages):
     assert got == stages, (path, reason)
 
 
+# 問いの箱・決まりの文書（check_select の表で gen だけの 3 つ。Q-フィーバー-14 の a）
+GEN_ONLY_DOCS = ("docs/research/OPEN_QUESTIONS.md", "docs/research/OPEN_QUESTIONS_DONE.md", "docs/research/SESSION_RULES.md")
+# 表とそのテストのほかに、名前を書いてよい所（文書の中は除く）
+GEN_ONLY_DOCS_NAMED_IN = {"tools/check_select.py", "python/mjrl/tests/test_push_queue.py"}
+COMMENT_STARTS = ("#", "//", "/*", "*", "--", "<!--")
+LISTS_DOCS = re.compile(r"(read_dir|glob|rglob|iterdir|readdirSync|readdir|walk|listdir|scandir)\b.{0,80}docs|docs.{0,80}(read_dir|glob|rglob|iterdir|readdirSync|readdir|walk|listdir|scandir)\b")
+
+
+def test_no_test_reads_the_docs_that_only_run_gen():
+    """OPEN_QUESTIONS.md・OPEN_QUESTIONS_DONE.md・SESSION_RULES.md を読むテストが 1 つもないこと（オーナー 2026-12-31、Q-フィーバー-14 の a の条件）。
+    この 3 つだけの直しは gen の段だけ回すので、読むテストが足されると、そのテストが検査で黙って回らなくなる。足されたらここが落ちる：
+    tools/check_select.py の表の行を直す（読む段を足す）合図。調べるのは git の中の文書（.md・docs/）のほかの全部のファイルで、
+    名前（拡張子なしでも）をコメントの外に書いている行と、docs のフォルダを並べて読む行"""
+    for f in GEN_ONLY_DOCS:
+        assert check_select(f)[0] == "gen", f  # この確かめが守っている表の行
+    files = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, check=True).stdout.decode("utf-8").split("\0")
+    names = sorted({Path(f).stem for f in GEN_ONLY_DOCS} | {"OPEN_QUESTIONS"})
+    named, lists = [], []
+    for f in files:
+        if not f or f.endswith(".md") or f.startswith("docs/") or f in GEN_ONLY_DOCS_NAMED_IN:
+            continue
+        path = ROOT / f
+        if not path.is_file() or path.stat().st_size > 4_000_000:
+            continue
+        text = path.read_bytes().decode("utf-8", errors="ignore")
+        for i, line in enumerate(text.splitlines(), 1):
+            code = line.strip()
+            if any(n in line for n in names) and not code.startswith(COMMENT_STARTS):
+                named.append(f"{f}:{i}: {code[:120]}")
+            if LISTS_DOCS.search(line):
+                lists.append(f"{f}:{i}: {code[:120]}")
+    assert not named, "問いの箱・決まりの文書を読む所がある（tools/check_select.py の表の行を直す）：\n" + "\n".join(named)
+    assert not lists, "docs のフォルダを並べて読む所がある（gen だけの 3 つも読む。tools/check_select.py の表の行を直す）：\n" + "\n".join(lists)
+
+
+def test_the_docs_guard_finds_a_test_that_reads_the_question_box(tmp_path):
+    # 上の確かめが、本当に読む所を見つけること（コメントの中の名前は数えない）
+    names = ["OPEN_QUESTIONS", "OPEN_QUESTIONS_DONE", "SESSION_RULES"]
+    def hits(line):
+        return any(n in line for n in names) and not line.strip().startswith(COMMENT_STARTS)
+    assert hits('  const s = readFileSync("../../docs/research/SESSION_RULES.md", "utf8");')
+    assert hits('    let t = include_str!("../../../docs/research/OPEN_QUESTIONS.md");')
+    assert not hits("  // SESSION_RULES §2.1 の 1")
+    assert not hits("    # OPEN_QUESTIONS の節")
+    assert LISTS_DOCS.search('for p in (ROOT / "docs").rglob("*.md"):')
+    assert LISTS_DOCS.search('fs.readdirSync(path.join(root, "docs", "research"))')
+
+
 def test_the_stages_of_a_mixed_diff_are_added_up():
     # python と web：両方の段。pydocs は pytest があれば要らない。ci は gen に入る
     assert check_select("python/mjrl/a.py", "web/x.ts")[0] == "gen,mjpy,web,pytest"
     assert check_select("docs/a.md", "python/mjrl/a.py")[0] == "gen,mjpy,rust,web,pytest"
+    assert check_select("docs/research/OPEN_QUESTIONS.md", "docs/spec/GAME_UI.md")[0] == "gen,mjpy,rust,web,pydocs"
     assert check_select(".github/workflows/ci.yml", "web/x.ts")[0] == "gen,web"
     # 1 つでも全部の行・表にない所があれば全部
     assert check_select("web/x.ts", "crates/a.rs")[0] == ALL_STAGES
