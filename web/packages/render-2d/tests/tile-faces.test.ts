@@ -5,8 +5,9 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { ALL_TILES } from "../src/tile-art";
-import { tileLabel } from "@mj/table-model";
-import { FEVER_TILES, atlasTiles, tileFace } from "../src/tile-faces";
+import { tileLabel, tileLabelOf } from "@mj/table-model";
+import { COLOR_KINDS, FEVER_TILES, atlasTiles, tileFace } from "../src/tile-faces";
+import COLOR_INDEX from "../assets/tiles/colors/index.json";
 import { FLUFFY_URLS, fluffyName } from "../src/tiles-fluffy";
 import { FEVER_URLS } from "../src/tiles-fever";
 
@@ -69,5 +70,60 @@ describe("tile faces", () => {
     }
     const src = readFileSync(join(assets, "fever", "SOURCE.md"), "utf8");
     for (const f of Object.keys(FEVER_URLS)) expect(src, f).toContain(`${f}.svg`);
+  });
+
+  // REPLAY_TILES_UI §6.1 の 1〜4（区切り R-1）：新しい色の絵は colors が真の時だけ。偽の時（今の牌譜）は前と同じ
+  const odd = ["3mr", "5pn", "5pg", "Nv", "Pn", "Cr", "Cg", "Er", "Fp", "7zr", "Xm", "?", "7mnr", "7mR", "fm", "5mv", "9sg"];
+  const today = [...ALL_TILES, ...FEVER_TILES, ...odd];
+
+  it("1: with colors off (today's logs) every notation keeps the answer it had, and the new colors get no art", () => {
+    for (const t of today) {
+      expect(tileFace(t, { colors: false }), t).toEqual(tileFace(t));
+      expect(tileFace(t, {}), t).toEqual(tileFace(t));
+    }
+    for (const t of ["5pg", "Nv", "Pn", "3mr", "Er", "Cg", "9sg"]) expect(tileFace(t), t).toBeNull();
+  });
+
+  it("2: with colors on, every picture of colors/index.json (135) is the face of its notation; pocchi stays, red chun has none", () => {
+    const suffix: Record<string, string> = { red: "r", silver: "v", gold: "g", rainbow: "n" };
+    const honor: Record<string, string> = { Ton: "E", Nan: "S", Shaa: "W", Pei: "N", Haku: "P", Hatsu: "F", Chun: "C" };
+    let n = 0;
+    for (const [name, byColor] of Object.entries(COLOR_INDEX.tiles as Record<string, Record<string, string>>)) {
+      const kind = honor[name] ?? `${name.slice(3)}${{ Man: "m", Pin: "p", Sou: "s" }[name.slice(0, 3)]}`;
+      for (const [color, path] of Object.entries(byColor)) {
+        const t = `${kind}${suffix[color]}`;
+        const f = tileFace(t, { colors: true });
+        expect(f, t).toEqual({ kind, mark: color, file: path.replace(/^.*\//, "").replace(/\.svg$/, "") });
+        expect(existsSync(join(assets, path)), path).toBe(true);
+        n++;
+      }
+    }
+    expect(n).toBe(135);
+    expect(COLOR_KINDS).toHaveLength(34);
+    // 今ある赤 5・赤 7・虹 7 は、今と同じ絵（index.json も同じファイルを指す）
+    for (const t of ["5mr", "5pr", "5sr", "7mr", "7pn", "7sn"]) expect(tileFace(t, { colors: true }), t).toEqual(tileFace(t));
+    expect(tileFace("Pp", { colors: true })).toEqual(tileFace("Pp"));
+    for (const t of ["Cr", "Fp", "?", "Xv", "5mx"]) expect(tileFace(t, { colors: true }), t).toBeNull();
+    for (const t of [...ALL_TILES, "Fm", "Bm"]) expect(tileFace(t, { colors: true }), t).toEqual(tileFace(t));
+  });
+
+  it("3: the atlas of today's logs is unchanged; a new log adds only the colored tiles of its tiles.set, in the order of index.json", () => {
+    expect(atlasTiles(false, undefined)).toEqual(ALL_TILES);
+    expect(atlasTiles(false, [])).toEqual(ALL_TILES);
+    expect(atlasTiles(true, [])).toEqual([...ALL_TILES, ...FEVER_TILES]);
+    // 重ね・今のマスにある赤 5・絵のない中の赤・ふつうの牌は足さない。種類の順 × 赤・銀・金・虹、白ポッチは最後
+    expect(atlasTiles(false, ["Nv", "5pg", "5pr", "Pp", "Cr", "5pg", "1mr", "Ng", "3s"])).toEqual([...ALL_TILES, "1mr", "5pg", "Nv", "Ng", "Pp"]);
+    expect(atlasTiles(true, ["7mr", "7mv"])).toEqual([...ALL_TILES, ...FEVER_TILES, "7mv"]);
+  });
+
+  it("4: names keep today's answers with colors off; with colors on every colored tile is named by its color", () => {
+    for (const t of today) expect(tileLabelOf(t, { colors: false }), t).toBe(tileLabel(t));
+    const on = (t: string) => tileLabelOf(t, { colors: true });
+    expect(["5pg", "Nv", "Pn", "3mr", "5sr", "7mn", "9sv", "Cg", "Er"].map(on)).toEqual(["金5筒", "銀北", "虹白", "赤3萬", "赤5索", "虹7萬", "銀9索", "金中", "赤東"]);
+    expect(["Pp", "Fm", "Bm", "1m", "N"].map(on)).toEqual(["白ポッチ", "フィ萬", "バ萬", "1萬", "北"]);
+    // 知らない表記（中の赤はエンジンが断る）はそのまま
+    expect(["Cr", "Xv", "5mx", "?"].map(on)).toEqual(["Cr", "Xv", "5mx", "?"]);
+    // 今の牌譜の画面には新しい名前が出ない
+    expect(["5pg", "Nv", "3mr"].map(tileLabel)).toEqual(["5pg", "Nv", "3mr"]);
   });
 });
