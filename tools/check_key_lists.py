@@ -101,6 +101,19 @@ def catalog_play(src: str) -> set[str]:
     return out
 
 
+def not_observed(src: str) -> set[str]:
+    """mj-features の obs.rs の NOT_OBSERVED（観測に入れない play の項目。新しい形の卓では AI を外すだけ。学習の持ち物、
+    Q-対戦-8 の答え 2）"""
+    m = re.search(r"pub const NOT_OBSERVED: &\[&str\] = &\[(.*?)\];", src, re.S)
+    return set(re.findall(r'"([^"]+)"', m.group(1))) if m else set()
+
+
+def missing_want(play: set[str], want: set[str], added, unobserved: set[str]) -> list[str]:
+    """カタログで play の ADDED_KEYS の項目のうち、f10 の want にないもの（NOT_OBSERVED の項目は want に足さないので求めない：
+    足すと RULES_EXT_COLUMNS の列も要り、観測が変わる。学習の頼み、2026-12-31 21:13）"""
+    return sorted(i for i in play if added(i) and i not in want and i not in unobserved)
+
+
 def main() -> int:
     rs = rust_added_keys((ROOT / "crates/mj-core/src/rules.rs").read_text(encoding="utf-8"))
     py = python_added_keys((ROOT / "docs/spec/samples/make_sample_log.py").read_text(encoding="utf-8"))
@@ -127,7 +140,11 @@ def main() -> int:
         # カタログの項目は ADDED_KEYS のキーそのものか、その下（tiles.red_sevens.m・yaku.han.chanta_closed）
         return item in keys or item.rsplit(".", 1)[0] in keys
 
-    for k in sorted(i for i in play if added(i) and i not in want):
+    obs = ROOT / "crates/mj-features/src/obs.rs"
+    unobserved = not_observed(obs.read_text(encoding="utf-8")) if obs.exists() else set()
+    for k in sorted(i for i in want if i in unobserved):
+        bad.append(f"f10_rules_v1.rs の want の {k} は obs.rs の NOT_OBSERVED（観測に入れない）にもある")
+    for k in missing_want(play, want, added, unobserved):
         bad.append(f"f10_rules_v1.rs の want に {k} がない（ADDED_KEYS のキーで、カタログで play）")
     for k in sorted(i for i in want if not added(i) and i not in NEW_VALUES):
         bad.append(f"f10_rules_v1.rs の want の {k} が rules.rs の ADDED_KEYS にない")

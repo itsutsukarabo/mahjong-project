@@ -2071,6 +2071,7 @@ fn full_kind(kind: Kind) -> (V1, Option<&'static [(&'static str, &'static str)]>
         Kind::IntPerRank { .. } => (V1::IntPerRank, None),
         Kind::Enum(vals) => (V1::Enum(&[]), Some(vals)),
         Kind::EnumSet(vals) => (V1::EnumSet(&[]), Some(vals)),
+        Kind::TileRows => unreachable!("NOT_OBSERVED の項目は観測に入れない"),
     }
 }
 

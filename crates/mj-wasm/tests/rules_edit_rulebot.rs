@@ -132,6 +132,7 @@ fn values_of(t: &Table, base: &str, key: &str, now: &toml::Value) -> Vec<toml::V
             out.push(V::Array(all.into_iter().map(V::String).collect()));
             out
         }
+        Kind::TileRows => unreachable!("tiles.set は段 3 まで出し方の表に出さない"),
         Kind::Int { min, max, .. } => vec![V::Integer(min), V::Integer(max)],
         Kind::Seconds { max } => vec![V::Float(0.0), V::Float(f64::from(max) / 10.0)],
         Kind::IntPerRank { min, max, .. } => {

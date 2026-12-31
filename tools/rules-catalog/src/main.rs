@@ -249,6 +249,9 @@ fn render_questions(preset_path: &str) -> Result<(String, usize), String> {
                     }
                     out.push_str("- [ ] どれもない\n");
                 }
+                Kind::TileRows => {
+                    out.push_str("- 回答：牌の行の表（牌・色・枚数・効果）を別に添える\n");
+                }
             }
             out.push_str("- [ ] その他（　　　　　　　　　　）\n- [ ] 分からない／ゲーム内の説明では確認できない\n\n");
         }

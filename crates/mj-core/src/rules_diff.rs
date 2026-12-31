@@ -5,7 +5,7 @@
 //! （`crates/mj-features/tests/rules_diff_matches_features.rs`）。
 
 use crate::catalog::{CATALOG, Item, Kind};
-use crate::rules::{Rules, lookup, rules_to_table};
+use crate::rules::{OMITTED_WHEN_EMPTY, Rules, lookup, rules_to_table};
 
 /// 値の違うキー
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,6 +73,16 @@ pub fn other_value(it: &Item, now: &toml::Value) -> Option<toml::Value> {
                 None => Some(V::Array(a[1..].to_vec())),
             }
         }
+        // 牌の行の列：空なら 1 行（ふつうの 1m を 4 枚）、空でなければ空の列
+        (Kind::TileRows, V::Array(a)) if a.is_empty() => {
+            let mut row = toml::Table::new();
+            row.insert("tile".into(), V::String("1m".into()));
+            row.insert("color".into(), V::String("plain".into()));
+            row.insert("count".into(), V::Integer(4));
+            row.insert("effects".into(), V::Array(vec![]));
+            Some(V::Array(vec![V::Table(row)]))
+        }
+        (Kind::TileRows, V::Array(_)) => Some(V::Array(vec![])),
         _ => None,
     }
 }
@@ -81,7 +91,14 @@ pub fn other_value(it: &Item, now: &toml::Value) -> Option<toml::Value> {
 #[doc(hidden)]
 pub fn with_other_value(base: &Rules, it: &Item) -> Option<Rules> {
     let mut t = rules_to_table(base);
-    let v = other_value(it, lookup(&t, it.key)?)?;
+    // 空の時に木に出ない項目（OMITTED_WHEN_EMPTY、空の tiles.set）は、空の列として読む
+    let empty = toml::Value::Array(vec![]);
+    let now = match lookup(&t, it.key) {
+        Some(v) => v,
+        None if OMITTED_WHEN_EMPTY.contains(&it.key) => &empty,
+        None => return None,
+    };
+    let v = other_value(it, now)?;
     crate::rules::set_key(&mut t, it.key, v);
     toml::Value::Table(t).try_into().ok()
 }

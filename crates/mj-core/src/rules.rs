@@ -1823,10 +1823,14 @@ impl Rules {
     }
 }
 
-/// `Rules` を埋めるのに必要な葉のキー（カタログの順）。
+/// `Rules` を埋めるのに必要な葉のキー（カタログの順）。[`OMITTED_WHEN_EMPTY`] も含む（書いてもよいキー）
 pub fn required_keys() -> impl Iterator<Item = &'static str> {
     catalog::CATALOG.iter().map(|i| i.key)
 }
+
+/// カタログの項目のうち、空の時はルールの木（[`rules_to_table`]）の葉のキーに出さず、プリセットの文書でも書かなくてよいもの
+/// （空の牌の設定。今の全部のプリセットと牌譜が変わらないように：D-147。カタログに足したのは Q-対戦-8 の答え 1a）
+pub const OMITTED_WHEN_EMPTY: &[&str] = &["tiles.set"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RulesError {
@@ -2061,7 +2065,7 @@ fn is_known_key(k: &str) -> bool {
 fn missing_keys(body: &toml::Table) -> Vec<String> {
     let have: BTreeSet<String> = leaf_keys(body).into_iter().collect();
     required_keys()
-        .filter(|k| !have.contains(*k))
+        .filter(|k| !have.contains(*k) && !OMITTED_WHEN_EMPTY.contains(k))
         .map(|k| k.to_string())
         .collect()
 }
@@ -2357,11 +2361,28 @@ mod tests {
     #[test]
     fn serialized_keys_equal_catalog_keys() {
         // 構造体の葉のキー ＝ カタログのキー
+        // 空の牌の設定（今の全部のプリセット）は葉に出ない（OMITTED_WHEN_EMPTY）
         for r in [tenhou_sanma(), mjsoul_sanma(), tenhou_yonma(), test_yonma()] {
             let got: BTreeSet<String> = leaf_keys(&rules_to_table(&r)).into_iter().collect();
-            let want: BTreeSet<String> = required_keys().map(String::from).collect();
+            let want: BTreeSet<String> = required_keys()
+                .filter(|k| !OMITTED_WHEN_EMPTY.contains(k))
+                .map(String::from)
+                .collect();
             assert_eq!(got, want);
         }
+        // 空でなければ葉に出る（カタログのキー全部）
+        let mut r = tenhou_sanma();
+        r.tiles.set = vec![TileSetRow {
+            tile: "1m".into(),
+            color: TileColor::Plain,
+            count: 4,
+            effects: vec![],
+        }];
+        let got: BTreeSet<String> = leaf_keys(&rules_to_table(&r)).into_iter().collect();
+        assert_eq!(
+            got,
+            required_keys().map(String::from).collect::<BTreeSet<_>>()
+        );
     }
 
     #[test]

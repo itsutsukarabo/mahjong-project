@@ -313,6 +313,16 @@ value = "m"
 tests = ["mj-core::kokushi_reads_7m_as_9m_and_uses_1m", "mj-core::four_7m_make_two_pairs_of_chiitoi", "mj-core::koutsu_of_7m_read_as_9m_counts_for_riichi_ankan", "mj-core::nagashi_counts_7m_as_a_terminal_only_with_the_key", "mj-core::the_engine_uses_the_forms_for_riichi"]
 
 [[case]]
+key = "tiles.set"
+value = "[]"
+tests = ["mj-core::presets_have_no_tile_set_and_read_no_effects", "mj-core::chips_of_presets_are_unchanged_for_both_values_of_aka_when_open"]
+
+[[case]]
+key = "tiles.set"
+value = "*"
+tests = ["mj-core::a_tile_set_table_makes_the_wall_and_effects", "mj-core::tile_set_validation_refuses_with_a_reason", "mj-core::tile_chips_are_added_then_multiplied", "mj-core::score_digit_follows_the_owner_table"]
+
+[[case]]
 key = "wall.dora_indicator_slots"
 value = "*"
 tests = ["mj-core::wall::tests::dora_indicator_slots_set_wall_layout"]

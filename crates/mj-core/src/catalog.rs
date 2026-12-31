@@ -30,6 +30,10 @@ pub enum Kind {
     Enum(&'static [(&'static str, &'static str)]),
     /// 列挙値の集合（配列）
     EnumSet(&'static [(&'static str, &'static str)]),
+    /// 牌の行の列（`tiles.set` の「牌・色・枚数・効果」の行、CUSTOM_TILES_PLAN §2.3）。範囲（1 種類 8 枚・合計 200 枚・効果の数・
+    /// 付けられる色）はカタログに書かず、エンジン（[`crate::rules::Rules::validate`] と効果の番号表 [`crate::effect::EFFECTS`]）だけが持つ
+    /// （Q-対戦-8 の答え 1a、オーナー 2026-12-31）
+    TileRows,
 }
 
 impl Kind {
@@ -41,6 +45,7 @@ impl Kind {
             Kind::IntPerRank { .. } => "整数の配列（人数分）",
             Kind::Enum(_) => "列挙",
             Kind::EnumSet(_) => "列挙の集合",
+            Kind::TileRows => "牌の行の列",
         }
     }
 
@@ -50,6 +55,8 @@ impl Kind {
             Kind::Bool { .. } => vec!["true", "false"],
             Kind::Int { .. } | Kind::IntPerRank { .. } | Kind::Seconds { .. } => vec!["*"],
             Kind::Enum(v) | Kind::EnumSet(v) => v.iter().map(|(s, _)| *s).collect(),
+            // 空（今の卓）と、空でない表（Q-対戦-8 の 1a）
+            Kind::TileRows => vec!["[]", "*"],
         }
     }
 }
@@ -604,6 +611,15 @@ pub const CATALOG: &[Item] = &[
         desc: "和了の判定で、その色の 7 を 1 枚ごとに 7 か 9 として読み、点数の最も高い読み方を使う（国士無双の 9、流し満貫の么九牌にも）。`m` は `tiles.manzu = \"ones_sevens_fi_ba\"`（8m も 9m もない萬子）のときだけ。2026-12-14 に足した（段 F1-2）。足す前の動作は空",
         default: "[]",
         related: &["tiles.manzu", "draws.nagashi_mangan"],
+        play: true,
+    },
+    Item {
+        key: "tiles.set",
+        title: "牌の設定（牌の行の列）",
+        kind: Kind::TileRows,
+        desc: "牌山の牌を「牌・色・枚数・効果」の行で決める（CUSTOM_TILES_PLAN §2.3、段 2 の T4）。行は `{ tile = \"5p\", color = \"red\", count = 1, effects = [[1, 1]] }` の形。空でなければ、牌山の牌と効果はこの表だけから作り、今の牌のキー（`tiles.manzu`・赤・白ポッチなど）は何もない値でなければ断る。範囲（1 種類 8 枚まで・合計 200 枚まで・効果の数）はエンジンが確かめる。空でない卓の牌譜は版 1.0（LOG_FORMAT §3.1）。観測には入れず、空でない卓では学んだ AI を外す（mj-features の `NOT_OBSERVED`、Q-対戦-8 の答え）。空の時はルールの木の葉のキーに出さない（[`crate::rules::OMITTED_WHEN_EMPTY`]）。2026-12-31 に足した。足す前の動作は空",
+        default: "[]",
+        related: &["tiles.manzu", "tiles.red_fives.m", "tiles.pocchi"],
         play: true,
     },
     // ---- wall
@@ -2148,6 +2164,10 @@ pub fn render_markdown() -> String {
                     .map(|(k, d)| format!("`{k}`：{d}"))
                     .collect::<Vec<_>>()
                     .join("<br>"),
+                Kind::TileRows => {
+                    "牌の行（牌・色・枚数・効果）の列。空の列（`[]`）なら今の牌のキーで山を作る"
+                        .to_string()
+                }
             };
             let desc = if it.desc.is_empty() {
                 String::new()

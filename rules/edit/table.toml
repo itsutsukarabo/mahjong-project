@@ -16,8 +16,10 @@ version = 1
 # （GAME_PROTOCOL §2 第29版：前の GAME_FORMS の代わり。オーナー 2026-12-28、1 つのことを 2 か所に書かない）
 order = ["tenhou-sanma", "fever-sanma", "tenhou-yonma"]
 
-# どの基本でも出さない（46 項目）。フィーバー由来（PLAN §2.5）と、段 2 で牌の設定にまとまる牌の項目
+# どの基本でも出さない（47 項目）。フィーバー由来（PLAN §2.5）と、段 2 で牌の設定にまとまる牌の項目
 hidden = [
+  # 牌の設定の行の列。段 3 まで出し方の表に出さない（Q-対戦-8 の 1a）
+  "tiles.set",
   # 点数の方式 han_linear とその点・1 翻の昇格
   "points.scoring",
   "points.ron_per_han",

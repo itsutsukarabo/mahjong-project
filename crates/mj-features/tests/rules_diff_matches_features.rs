@@ -4,7 +4,7 @@
 use mj_core::catalog::CATALOG;
 use mj_core::rules::presets;
 use mj_core::rules_diff::{same_play, with_other_value};
-use mj_features::obs::{rule_ext_features, rule_features};
+use mj_features::obs::{NOT_OBSERVED, rule_ext_features, rule_features};
 
 #[test]
 fn same_play_is_the_same_as_unchanged_rule_inputs() {
@@ -13,6 +13,12 @@ fn same_play_is_the_same_as_unchanged_rule_inputs() {
             let r = with_other_value(&base, it).unwrap_or_else(|| panic!("{}", it.key));
             let same = rule_features(&base) == rule_features(&r)
                 && rule_ext_features(&base) == rule_ext_features(&r);
+            // 観測に入れない play の項目（NOT_OBSERVED、今は tiles.set）：打ち方は違うが、ルールの入力は同じ
+            // （モデルが断る向きの食い違いで、安全の側。学習の答え 2027-01-01）
+            if NOT_OBSERVED.contains(&it.key) {
+                assert!(same && !same_play(&base, &r), "{}", it.key);
+                continue;
+            }
             assert_eq!(same, same_play(&base, &r), "{}", it.key);
         }
     }

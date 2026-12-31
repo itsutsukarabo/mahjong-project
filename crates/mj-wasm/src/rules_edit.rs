@@ -1210,6 +1210,8 @@ fn kind_json(
         }
         Kind::Enum(v) => json!({"type": "enum", "values": pick(v)}),
         Kind::EnumSet(v) => json!({"type": "set", "values": pick(v)}),
+        // 牌の行の列（tiles.set、Q-対戦-8 の 1a）。出し方は段 3 で対戦が決める
+        Kind::TileRows => json!({"type": "tile_rows"}),
     }
 }
 
