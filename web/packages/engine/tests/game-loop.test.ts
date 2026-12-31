@@ -6,7 +6,7 @@ import init, { GameSession, action_name } from "../pkg/mj_wasm.js";
 import { type Engine, type LoopIo, MOVE_MS, SHOWN_SLACK_MS, asHuman, runGame } from "../src/game-loop";
 import type { GameMessage, GameUpdate, HumanReply, TimingLine } from "../src/game-protocol";
 import { OnnxOpponent, type Opponent, type PolicyModel, RuleBotOpponent, Timing } from "../src/opponent";
-import { type Clock, DEFAULT_PACING, NO_PACING, Pacer, type Pacing, PausableClock, REPLACEMENT_MS, cryptoRandom } from "../src/pacing";
+import { type Clock, DEFAULT_PACING, NO_PACING, Pacer, type Pacing, PausableClock, REPLACEMENT_MS, cryptoRandom, realClock } from "../src/pacing";
 
 beforeAll(async () => {
   await init({ module_or_path: readFileSync(new URL("../pkg/mj_wasm_bg.wasm", import.meta.url)) });
@@ -119,7 +119,8 @@ async function play(o: Opts): Promise<{ posts: Post[]; log: string; human: numbe
     },
     winOk: async () => {},
     alive: () => true,
-  });
+    // 偽の時計を渡す（渡さないと runGame は本物の時計で、演出の待ちが本当に眠る。重い PC では起きるのが遅れる）
+  }, clock);
   const log = s.finished_log();
   s.free();
   return { posts, log, human, pacer, actions };
@@ -190,6 +191,29 @@ describe("the waits (GAME_UI 9.7)", () => {
     // この測り方で、漏れがあれば見つかること
     const r = ks(g.asked, g.not);
     expect(r.d).toBeGreaterThan(r.limit);
+  }, 60_000);
+
+  it("runs on the fake clock only: nothing waits on the real clock, whose timers wake late on a busy PC (2027-01-01)", async () => {
+    // 2027-01-01 02:02・02:44 の手元の確かめ（CPU 100%・Idle）で下のテストが 60 秒を越えた。play が runGame に偽の時計を渡しておらず、
+    // 和了・流局の演出の待ち（waitPhase）が本物の setTimeout で眠っていた（静かな時でも 40 局の 19 秒のうち 8 割が眠り）
+    const sleeps: number[] = [];
+    let nows = 0;
+    const { sleep, now } = realClock;
+    realClock.sleep = (ms) => (sleeps.push(ms), sleep(ms));
+    realClock.now = () => (nows++, now());
+    let ends = 0;
+    try {
+      for (let seed = 1; seed <= 5; seed++) {
+        const r = await play({ seed, humanThink: 5000 });
+        ends += r.posts.filter((p) => p.u.events.some((e) => e.type === "hora" || e.type === "ryukyoku")).length;
+      }
+    } finally {
+      Object.assign(realClock, { sleep, now });
+    }
+    // 結果の窓（演出の待ちのある所）を通っている
+    expect(ends).toBeGreaterThan(0);
+    expect(sleeps).toEqual([]);
+    expect(nows).toBe(0);
   }, 60_000);
 
   it("is measured from the discard: nothing is added when the human was slower", async () => {
