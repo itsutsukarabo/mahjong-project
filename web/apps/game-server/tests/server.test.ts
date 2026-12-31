@@ -77,7 +77,7 @@ describe("pages", () => {
     expect((await get("/game.html", { method: "POST" })).status).toBe(405);
   });
   it("shows the number of games only inside the server, not through Caddy", async () => {
-    expect(JSON.parse((await get("/status")).body)).toEqual({ release: "r1", playing: 0, sockets: 0, rss_mb: expect.any(Number), ai_waits: null, infer: null, records: null, rooms: null });
+    expect(JSON.parse((await get("/status")).body)).toEqual({ release: "r1", playing: 0, sockets: 0, rss_mb: expect.any(Number), ai_waits: null, infer: null, pace: { playing: [], done: [] }, records: null, rooms: null });
     expect((await get("/status", { headers: { "x-forwarded-for": "203.0.113.5" } })).status).toBe(404);
   });
   it("refuses a folder without the screen", async () => {

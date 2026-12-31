@@ -157,6 +157,7 @@ D4（置くか・どのモデルか）はフィーバー ② の結果を見て�
   - 糸が落ちた（Worker の `error`・`exit`）時も同じ：その時に推論していた推論（糸は 1 つずつ順に動かすので、並びの先頭）を頼んだ対局だけを止め、`late` は付けない
   - 作り直しが 3 回続けて失敗した時だけ、モデルは使えなくなる（一覧が空・モデルの部屋は `the models stopped working on the server` で断る。RuleBot の卓はできる）［自分で決めた所：糸が作れない時は推論できないため］
   - 隠さない：止めた回数・止めた対局・その時の `queue_ms`・`run_ms` は `/status` の `infer`（`max_ms`・`late`〔上限を越えた回数〕・`thread`〔糸が落ちた回数〕・`respawns`・`broken`・`waiting`・`stopped`〔新しい方から 50 まで：`game_id`・`model`・`at`・`why`・`queue_ms`・`run_ms`〕）と、サーバーの記録（標準エラーに `inference late: game <id> stopped (model <id>, queue_ms <ms>, run_ms <ms>)`、作り直しの行）に出す。対局の記録の `end` は `model_error`。`queue_ms`・`run_ms` はサーバーの中の見積もり：並びの先頭なら、前の答えから越えた時までを推論の時間とし、先頭でなければ全部を並んだ時間とする
+  - 人の席ごとの ping と平均の秒数（2026-12-31、GAME_PROTOCOL §5.6 第34版）は `/status` の `pace`（`playing`・`done`〔終わった新しい 20 局〕、席ごとの `ping_ms`・`screen_ms`・`side_ms` と数）と、対局の記録の timing（`ping` の行）に出す。プレイヤーには送らない（見せる所は Q-対戦-9）
   - テスト：`tests/models.test.ts` の「an answer later than the limit stops only the game that asked…」（わざと遅い糸〔6 回答えた後は黙る〕と 2 卓、上限 1 秒：①止まるのは 1 卓だけで `late: true`、②もう 1 卓は終わりまで、③新しい糸が答える、④`/status` の数と止めた対局）、「the inference thread dies…」（4 回目の頼みで糸を止める）。前の形（全部止めて壊れたまま）に戻すと 2 本とも落ちることを確かめた（2026-12-31）
 - 10 秒は、並んで待つ時間（`queue_ms`）も含む。卓が多い・CPU が遅いと、1 回の推論は速くても並ぶ時間で超えうる
 - 持ち時間（1 手 3.0 秒 ＋ 予備 20 秒）は人の席の上限で、AI の席の推論には効かない（AI の席は `runTable` の打ち手〔`opponent(id)` の `choose`〕で打ち、人の持ち時間の道〔`human`・`cancelHuman`〕は通らない：match.ts 131〜155 行）。AI の判断は、場面ごとの見せる待ち（`Pacer`）の中に収まれば、人には遅れが見えない（`bench/online.mjs` が数える「待ちに収まるか」）

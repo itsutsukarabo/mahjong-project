@@ -7,6 +7,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./auto": "./src/auto.ts",
+    "./pace": "./src/pace.ts",
     "./game": "./src/game.ts",
     "./game-protocol": "./src/game-protocol.ts",
     "./manual-clock": "./src/manual-clock.ts",

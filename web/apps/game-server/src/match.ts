@@ -6,6 +6,7 @@
 //   人が戻ったら、次の判断から返す。打った所は牌譜の standins に書く（オーナーの決定 2026-12-16）
 // - 人が全員切れたら、代わりの打ち手で少しだけ続け、だれも戻らなければ止める
 import { type GameAuto, SeatAutos } from "@mj/engine/auto";
+import { paceOf, type SeatPace } from "@mj/engine/pace";
 import { randomBytes } from "node:crypto";
 import type { GameMessage, GameUpdate, HumanReply, TimingLine } from "@mj/engine/game-protocol";
 import { type Clock, DEFAULT_PACING, Pacer, type Pacing, realClock } from "@mj/engine/pacing";
@@ -14,6 +15,9 @@ import type { Opponent } from "@mj/engine/policy";
 import { runTable, type StandinLine, type TableEngine, type TableReply } from "@mj/engine/table-loop";
 import type { WindowWaits, WinAt } from "@mj/engine/win-wait";
 import { tableSession } from "./engine.ts";
+
+/** 配牌の時の往復の測り（画面の受け口がすぐ pong を返す） */
+export type PingMessage = { type: "ping"; n: number };
 import { checkUpdate, LeakError } from "./guard.ts";
 import { InferError, InferLate, type Models } from "./models.ts";
 import type { GameEnd, GameRecord } from "./records.ts";
@@ -87,12 +91,12 @@ export class Match {
   /** 考えた時間の記録（GAME_UI §9.18・§10.2.20）。サーバーの中だけ */
   private readonly timing: (TimingLine | StandinLine)[] = [];
   private readonly room: Room;
-  private readonly post: (seat: number, m: GameMessage) => void;
+  private readonly post: (seat: number, m: GameMessage | PingMessage) => void;
   private readonly tell: (seat?: number) => void;
   private readonly opts: MatchOptions;
 
   /** tell：席の一覧（代わりの打ち手か）が変わった。seat があれば、その席の人にだけ送る */
-  constructor(room: Room, post: (seat: number, m: GameMessage) => void, tell: (seat?: number) => void, opts: MatchOptions) {
+  constructor(room: Room, post: (seat: number, m: GameMessage | PingMessage) => void, tell: (seat?: number) => void, opts: MatchOptions) {
     this.room = room;
     this.post = post;
     this.tell = tell;
@@ -251,6 +255,8 @@ export class Match {
     } else if (m.type === "win_wait") {
       if (this.win) this.win.last = m;
     } else if (m.type !== "clock" && m.type !== "rejected") throw new LeakError(`${m.type} is not sent during a game`);
+    // 配牌を配った時に往復を測る（pace.ts。どの席にも同じ時に送るので、手牌・判断には関係がない）
+    if (m.type === "update" && !this.gone.has(seat)) for (const e of m.events) if (e.type === "kyoku_start") this.ping(seat, Number(e.kyoku_idx));
     // 時間切れで替わったことは、この席のツモ・局の終わりの行と一緒に知らせる（その場で知らせると、鳴けた・和了れたことが分かる）
     if (m.type === "update") for (const x of this.untold) if (m.events.some((e) => e.type === "kyoku_end" || (e.type === "tsumo" && e.actor === x))) (this.untold.delete(x), this.tell());
     if (!this.gone.has(seat)) this.post(seat, m);
@@ -283,6 +289,32 @@ export class Match {
   }
 
   /** 画面が選択肢を描いた。今の判断の 1 回目だけ（まだ送っていない番号・前の番号は捨てる） */
+  /** 往復の測り：送った時刻（番号 → 席・局・時刻） */
+  private readonly pings = new Map<number, { seat: number; kyoku_idx: number; at: number }>();
+  private pingNo = 0;
+
+  private ping(seat: number, kyoku_idx: number): void {
+    const n = ++this.pingNo;
+    this.pings.set(n, { seat, kyoku_idx, at: this.clock.now() });
+    // update の後に送る（同じ受け口なので、届く順も update の後）
+    queueMicrotask(() => {
+      if (!this.stopped && !this.gone.has(seat)) this.post(seat, { type: "ping", n });
+    });
+  }
+
+  /** 往復の答え（その席に送った番号だけ。2 回目・ほかの席の番号は捨てる）。記録（timing）に ping の行を足す */
+  pong(seat: number, n: number): void {
+    const p = this.pings.get(n);
+    if (!p || p.seat !== seat) return;
+    this.pings.delete(n);
+    this.timing.push({ type: "ping", seat, kyoku_idx: p.kyoku_idx, ms: Math.round((this.clock.now() - p.at) * 10) / 10 });
+  }
+
+  /** 人の席ごとの ping と平均の秒数（オーナーだけが見る：/status と記録。pace.ts） */
+  pace(): { game_id: string; over: boolean; seats: SeatPace[] } {
+    return { game_id: this.gameId, over: this.over || this.stopped, seats: paceOf(this.timing as TimingLine[]) };
+  }
+
   /** 4 つの切り替えが届いた（GAME_PROTOCOL §5.6）。今その席が待っている判断の答えが決まれば、その答えで進む */
   auto(seat: number, a: GameAuto): void {
     if (this.seats.includes(seat)) this.autos.set(seat, a);

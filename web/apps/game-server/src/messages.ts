@@ -43,6 +43,8 @@ export type ClientMessage =
   | { type: "shown"; seat_key: string; decision: number }
   /** 4 つの切り替え（自動和了・鳴きなし・ツモ切り・自動北抜き。GAME_PROTOCOL §5.6）。サーバーが席ごとに持ち、決まる判断は聞かずに進める */
   | { type: "auto"; seat_key: string; auto: GameAuto }
+  /** 配牌の時の往復の測り（ping の n をそのまま返す。2026-12-31） */
+  | { type: "pong"; seat_key: string; n: number }
   /** 全情報版の牌譜：game_id なしは部屋の最後の対局（終わってから）、ありは ② の一覧の対局（部屋のメンバーならだれでも） */
   | { type: "log"; member_key: string; game_id?: string }
   /** ③-5「もう 1 ゲーム！」（対局に座っていた人だけ、押せる 10 秒の間だけ） */
@@ -87,6 +89,7 @@ const FIELDS: Record<ClientMessage["type"], { need: string[]; may?: string[] }> 
   nuki: { need: ["seat_key", "tiles", "decision"], may: ["screen_ms", "mode_ms", "by"] },
   shown: { need: ["seat_key", "decision"] },
   auto: { need: ["seat_key", "auto"] },
+  pong: { need: ["seat_key", "n"] },
   log: { need: ["member_key"], may: ["game_id"] },
   again: { need: ["member_key"] },
   to_lobby: { need: ["member_key"] },
@@ -192,6 +195,10 @@ export function parseClient(raw: string | Buffer): Parsed {
     case "shown":
       if (!str(v.seat_key, 64)) return bad("seat_key");
       if (!int(v.decision)) return bad("decision");
+      break;
+    case "pong":
+      if (!str(v.seat_key, 64)) return bad("seat_key");
+      if (!int(v.n)) return bad("n");
       break;
     case "auto":
       if (!str(v.seat_key, 64)) return bad("seat_key");

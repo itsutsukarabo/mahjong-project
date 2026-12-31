@@ -65,7 +65,14 @@ export type TimingLine =
       /** サーバーの推論の糸の中の、推論の時間（session.run）と、前の頼みの推論を待った時間。mj-timing/2 の任意の欄（2026-12-27。古い記録・1 人の対局にはない） */
       run_ms?: number;
       queue_ms?: number;
-    };
+      /**
+       * 人の席の判断の場面（2026-12-31 の任意の欄。古い記録にはない）：turn ＝ 自分の手番（ツモ・鳴きの後の選択肢）、call ＝ ほかの人の牌への判断（見送りがある）。
+       * 平均の秒数（pace.ts）の side_ms は turn だけで数える
+       */
+      scene?: "turn" | "call";
+    }
+  /** 配牌を配った時の、局を進める側とその人の画面との往復（ms。友人戦のサーバーの中にだけ残す。2026-12-31、pace.ts） */
+  | { type: "ping"; seat: number; kyoku_idx: number; ms: number };
 
 /**
  * AI の判断の時間の内わけ（記録の decision の行から）。AI の行でなければ null。run_ms・queue_ms のない行（古い記録・1 人の対局）は、

@@ -43,6 +43,8 @@ export class Player {
   pick: (u: Update) => string | null = (u) => u.choices!.find((c) => c.endsWith(":tsumogiri") && c.startsWith("dahai:")) ?? u.choices!.find((c) => c === "pass") ?? u.choices![0]!;
   /** 結果の窓（OK のある窓）の数えが始まったら OK を送る（画面が押すのと同じ。友人戦の F2） */
   autoOk = true;
+  /** 配牌の時の ping に pong を返す */
+  answerPing = true;
   /** OK を送った窓 */
   readonly pressed = new Set<string>();
   /** 届くたびに呼ぶ */
@@ -60,6 +62,8 @@ export class Player {
         if (m.type === "seated") [this.key, this.seat] = [m.seat_key, m.seat];
         if (m.type === "started" || m.type === "resumed") this.seat = m.seat;
         if (m.type === "start_check" && this.autoStart) setImmediate(() => this.say({ type: "start_ok", seat_key: this.key }));
+        // 往復の測り：画面の受け口と同じく、すぐ返す（answerPing を切ると返さない）
+        if (m.type === "ping" && this.answerPing) this.say({ type: "pong", seat_key: this.key, n: m.n });
         if (m.type === "error" || (m.type === "update" && m.over)) end();
         if (m.type === "win_wait" && "show_ms" in m && m.ok && m.left !== null && this.autoOk && !this.pressed.has(`${m.kyoku_idx}:${m.event_idx}`)) {
           this.pressed.add(`${m.kyoku_idx}:${m.event_idx}`);

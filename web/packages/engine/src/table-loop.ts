@@ -116,6 +116,8 @@ const TICK_MS = 100;
 /** 自分の手番の行動で切れる行：ほかの人への待ちを置く前に、打った本人にはすぐ見せる */
 const OWN_TURN = new Set(["dahai", "kita", "ankan", "kakan"]);
 const round1 = (x: number) => Math.round(x * 10) / 10;
+/** 人の判断の場面（記録の scene）：見送りがあればほかの人の牌への判断 */
+const sceneOf = (choices: readonly string[]): "turn" | "call" => (choices.includes("pass") ? "call" : "turn");
 
 export async function runTable(s: TableEngine, seats: number[], opponent: (seat: number) => Opponent, pacer: Pacer, io: TableIo, clock: Clock = realClock): Promise<void> {
   const time = s.time();
@@ -245,7 +247,7 @@ export async function runTable(s: TableEngine, seats: number[], opponent: (seat:
       if ("standin" in got || "nuki" in got || got.action !== a.auto) throw new Error(`seat ${seat}: the auto answer ${a.auto} was not taken`);
       const now = clock.now();
       const r = time === undefined ? null : (JSON.parse(s.clock(seat, 0)!) as ClockJson).reserve;
-      io.record?.({ type: "decision", decision: at, ...where, seat, by: "auto", action: a.auto, screen_ms: null, side_ms: round1(now - a.postedAt), used: r === null ? null : 0, reserve_after: r === null ? null : r / 10, timed_out: false, mode_ms: 0 });
+      io.record?.({ type: "decision", decision: at, ...where, seat, by: "auto", action: a.auto, scene: sceneOf(a.choices), screen_ms: null, side_ms: round1(now - a.postedAt), used: r === null ? null : 0, reserve_after: r === null ? null : r / 10, timed_out: false, mode_ms: 0 });
       return a.auto;
     }
     let start: number | null = null;
@@ -294,6 +296,7 @@ export async function runTable(s: TableEngine, seats: number[], opponent: (seat:
         seat,
         by: got?.by ?? "human",
         action,
+        scene: sceneOf(a.choices),
         screen_ms: got?.screen_ms ?? null,
         side_ms: round1((got?.at ?? now) - a.postedAt),
         used: spent ? (perAction - spent.move + (r0 - spent.reserve)) / 10 : null,

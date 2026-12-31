@@ -128,6 +128,8 @@ export type OnlineMessage =
   | { type: "start_check"; seats: { seat: number; member: number | null; name: string | null; kind: "human" | "ai" }[]; ok: boolean }
   /** ③-1 の残りの秒（サーバーが数える。画面は 0 が届いたら自分から start_ok を送る） */
   | { type: "start_wait"; left: number }
+  /** 配牌を配った時の往復の測り（2026-12-31、pace.ts）。画面の受け口は届いたらすぐ同じ番号の pong を返す（画面には渡さない） */
+  | { type: "ping"; n: number }
   /** 対局が始まった。待ちの範囲・種・塩は入れない */
   | ({ type: "started"; seat: number } & RoomForm)
   /** 打っている対局に入室の鍵で戻った。続けて、それまでの行の update（from は 0）が来る */
@@ -196,6 +198,8 @@ export class OnlineClient {
       if (this.closed) return;
       this.answered();
       const m = JSON.parse(String(ev.data)) as OnlineMessage;
+      // 往復の測り：すぐ返す（画面の描き直しを待たない）。画面には渡さない
+      if (m.type === "ping") return this.mine({ type: "pong", n: m.n });
       if (m.type === "entered") [this.memberKey, this.member, this.room] = [m.member_key, m.member, m.room];
       if (m.type === "seated") [this.seatKey, this.seat] = [m.seat_key, m.seat];
       if (m.type === "started" || m.type === "resumed") this.seat = m.seat;

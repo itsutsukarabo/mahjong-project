@@ -19,6 +19,8 @@ import { derive, type Member, type Room, type Rooms, seatsOf } from "./rooms.ts"
 import { keyHash, keyMatches, newSeatKey } from "./secrets.ts";
 
 export type ServerMessage = OnlineMessage;
+/** /status に出す、終わった対局の ping と平均の秒数の数 */
+export const PACE_KEPT = 20;
 
 export interface HubOptions {
   /** 部屋を作れる合言葉（空なら誰でも） */
@@ -178,6 +180,7 @@ export class Connection {
         const match = this.hub.match(this.room);
         // 切り替えは、対局がなければ捨てる（始める時の start_check・戻った時の resumed で画面が送り直す）
         if (m.type === "auto") return void match?.auto(this.seat, m.auto);
+        if (m.type === "pong") return void match?.pong(this.seat, m.n);
         if (!match) return this.reject("the game has not started");
         switch (m.type) {
           case "act":
@@ -295,6 +298,13 @@ export class Hub {
   /** 前の成績の行の祝儀を牌譜から読んだ答え（game_id → 席ごとの枚数。null は分からない） */
   private chipsRead = new Map<string, number[] | null>();
   private running = new Set<Match>();
+  /** 終わった対局の ping と平均の秒数（新しい順に PACE_KEPT まで。/status だけ。pace.ts） */
+  private readonly paced: ReturnType<Match["pace"]>[] = [];
+
+  /** /status の pace：打っている対局と、終わった対局（新しい PACE_KEPT 局）の、人の席ごとの値（オーナーだけが見る） */
+  paceStatus(): { playing: ReturnType<Match["pace"]>[]; done: ReturnType<Match["pace"]>[] } {
+    return { playing: [...this.running].map((m) => m.pace()), done: [...this.paced].reverse() };
+  }
   readonly rooms: Rooms;
   readonly opts: HubOptions;
   private readonly clock: Clock;
@@ -512,6 +522,8 @@ export class Hub {
     this.running.add(match);
     await match.run();
     this.running.delete(match);
+    this.paced.push(match.pace());
+    if (this.paced.length > PACE_KEPT) this.paced.shift();
     this.live.delete(room);
     this.keepGame(room, match);
     // 待機部屋に戻る（座っていた人は座ったまま。部屋の寿命は最後の入室から数えたまま：GAME_FRIEND_FLOW §1.1）

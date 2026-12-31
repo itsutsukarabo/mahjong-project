@@ -236,6 +236,7 @@ export async function runGame(s: Engine, opponent: (seat: number) => Opponent, h
       seat: humanSeat,
       by: got.timedOut ? "human" : (got.reply!.by ?? "human"),
       action,
+      scene: choices.includes("pass") ? "call" : "turn",
       screen_ms: got.timedOut ? null : (got.reply!.screen_ms ?? null),
       side_ms: round1((got.reply?.at ?? now) - postedAt),
       used: c ? (per - c.move + (r0! - c.reserve)) / 10 : null,

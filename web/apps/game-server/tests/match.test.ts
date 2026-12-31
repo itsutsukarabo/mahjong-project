@@ -664,3 +664,39 @@ describe("the four switches are held by the server (GAME_PROTOCOL 5.6, owner 202
     expect(ps[0]!.of("error")).toEqual([]);
   });
 });
+
+describe("ping and the average seconds of each person (owner 2026-12-31)", () => {
+  it("a ping after every deal to every person, kept in the record (timing) and the averages per seat in /status; another seat's number or a second pong counts nothing", async () => {
+    let timing = "";
+    const { ps, start, hub, logs } = table([H, H, AI], { length: "hanchan", record: (r) => void (timing = r.timing) });
+    const [a, b] = ps as [Player, Player];
+    // b は 1 回目の ping に、a の番号でも答える（ほかの席の番号は捨てる）・同じ番号を 2 度返す
+    b.on = (m) => {
+      if (m.type === "ping") {
+        const other = a.of("ping").at(-1);
+        if (other) b.say({ type: "pong", seat_key: b.key, n: other.n });
+        b.say({ type: "pong", seat_key: b.key, n: m.n });
+      }
+    };
+    start();
+    await Promise.all(ps.map((p) => p.ended));
+    await until(() => timing !== "", "the record");
+    const lines = timing.trim().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>);
+    const kyoku = a.lines().filter((e) => e.type === "kyoku_start").length;
+    expect(kyoku).toBeGreaterThan(3);
+    for (const p of ps) {
+      expect(p.of("ping").length).toBe(kyoku);
+      const mine = lines.filter((l) => l.type === "ping" && l.seat === p.seat);
+      expect(mine.map((l) => l.kyoku_idx)).toEqual([...Array(kyoku).keys()]);
+      for (const l of mine) expect(Number(l.ms)).toBeGreaterThanOrEqual(0);
+    }
+    // /status の pace（終わった対局）：人の席だけ、ping の回数は局の数
+    const done = hub.paceStatus().done;
+    expect(done).toHaveLength(1);
+    expect(done[0]!.seats.map((x) => [x.seat, x.pings])).toEqual(ps.map((p) => [p.seat, kyoku]).sort((x, y) => x[0]! - y[0]!));
+    for (const x of done[0]!.seats) expect(x.sides).toBeGreaterThan(0);
+    expect(logs).toEqual([]);
+    // 往復の測りは、ほかの席に何も足さない（ping は自分の席にだけ。中身は番号だけ）
+    for (const p of ps) for (const m of p.of("ping")) expect(Object.keys(m).sort()).toEqual(["n", "type"]);
+  });
+});
