@@ -659,6 +659,13 @@ W1 は `pile[live_end − 1]`・`pile[live_end − 3]`・… をめくる案だ�
   - 線と測り方（オーナー 2026-12-31、T2〜T7 のどれでも。Q-フィーバー-7・12）：線は、組ごとの「後 ÷ 前」の中央値で ＋2% 以内、digest と数えの行が前と後で同じ。
     測り方は `tools/speed_compare.py`：物差しは測るプロセスの CPU 時間（壁の時計ではない）、1 つの論理 CPU に固定、前と後を交互に 7 組、1 スレッド。
     同じ側どうしの幅（最大 ÷ 最小 − 1）が前・後のどちらかで 2% を超えたら「判定しない」で、時間をおいて測り直す（3 回続けて判定できなければ、数を報告する）。
+  - **線と測り方の改め（オーナー 2027-01-01、Q-フィーバー-16 の答え a。T2〜T7 のどれでも。測る前に書いて固定した）**：上の CPU 時間の測り方は、12/31 の T2・T3 の測りで 3 回続けて「判定しない」だった（この PC では同じ bin の CPU 時間が 3〜6 割揺れる。数は Q-フィーバー-16）。判定はこちらで決める。
+    - 物差し：valgrind の cachegrind の Ir（命令の数。`--cache-sim=no`）。WSL の Ubuntu 24.04 で、Linux 用に組み立てた bin を回す。1 スレッド（`RAYON_NUM_THREADS=1`・`OMP_NUM_THREADS=1`・`MKL_NUM_THREADS=1`、bot_bench は `--threads 1`）。
+    - 前と後は同じ入力：同じ種（`--seed 1`）・同じ局の数。局の数は **20 局**（`--games 20`）。ベンチは 4 つ：`obs_bench --rules tenhou-sanma`・`obs_bench --rules fever-sanma`・`bot_bench --mode game --rules tenhou-sanma`・`bot_bench --mode game --rules fever-sanma`。
+    - 組み立て：前と後を同じ設定（Rust 1.100.0〔rust-toolchain.toml〕・`--release --locked`・同じ features・`RUSTFLAGS` なし）。中身は Windows 側の `git archive <commit>` を WSL のホーム（`~/mj-speed/<commit>`）に広げたもの、`CARGO_TARGET_DIR` も WSL のホーム。
+    - 線：ベンチごとに「後の Ir ÷ 前の Ir」が 1.02 以下で、digest と数えの行（時間の数を伏せた後の出力）が前と後で同じなら通る。1.02 を超えたら通らない（測り直して揺れを隠さない）。
+    - 先に揺れないことを確かめる：前の側の同じ bin を 2 回回し、Ir が一致する（または差が 0.1% 以下）こと。合わなければ判定に進まず、2 回の数と考えられる元を報告して止まる。
+    - CPU 時間の測り方（`tools/speed_compare.py`）は、参考として結果を並べて残すが、判定には使わない。命令の数では、キャッシュや分岐の予測の効き目（同じ命令の数でも遅くなること）は数えない。
 - 学習の run への影響：
   - mj-core を main に入れても、学習の作業フォルダの run は、その run を始めた時に作った mj_py で動く。走っている run は変わらない。
   - 学習の作業フォルダに入れるのは、学習のセッションが run の間に決める（D-149 の手順：取り込み → `uv sync --reinstall-package mj-py` → D-147 の A テストを 1 回）。
