@@ -15,6 +15,7 @@
        - それとは別に、起動のときの確かめと同じ決まり（server/wasm-stale.ts → server/wasm-check.ts の needsWasmBuild）で WASM が今のソースから
          作られていなければ build:wasm・replay・stream を、配信画面の WASM が作った WASM と違えば replay・stream を必ず足す
        どれかが落ちたら止まる（終了コード 4。印は書かない）
+    台本の中で PowerShell のエラーが起きたら、そこで止まる（STOP: error、終了コード 7）
     4. 作り直しの後、serve を起動する前に、同じ決まりでもう一度確かめる。まだ WASM が古ければ止まる（終了コード 6）。通れば印に今の HEAD を書く
     5. serve の起動の引数を設定のファイル（-ArgsFile、既定 C:\Users\tetsu\mahjong-stream-config\serve-args.txt）から読み、起動のコマンドを出す
        （-Start なら起動する）。ファイルがなければ止まる（終了コード 5）。見本は台本の横の serve-args.example.txt
@@ -30,10 +31,17 @@ param(
   [string]$DryRunFail = ""
 )
 $ErrorActionPreference = "Continue"
+# 台本の中で PowerShell のエラー（引数の取り違えなど）が起きたら、黙って先へ進まずに止まる（終了コード 7）。git・node の stderr は 2>&1 で
+# 出力に入れるので、ここには来ない
+trap { Write-Output "[update-screen $(Get-Date -Format HH:mm:ss)] 台本の中でエラーが起きたので止まります：$_"; Write-Output "STOP: error"; exit 7 }
+# テスト用：-DryRunFail error で、台本の中のエラーを起こす（上の止まり方の確かめ）
+if ($DryRun -and $DryRunFail -eq "error") { Write-Error "test error (-DryRunFail error)" -ErrorAction Stop }
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch {}
 
 function Say([string]$text) { Write-Output "[update-screen $(Get-Date -Format HH:mm:ss)] $text" }
-function Git-Out { param([Parameter(ValueFromRemainingArguments = $true)][string[]]$GitArgs) $out = & git -C $Repo @GitArgs 2>&1; return ,@($out | ForEach-Object { "$_" }) }
+# git の引数は、そのまま git に渡す。param() を書かない関数にする（param の [Parameter()] があると高度な関数になり、共通の引数 -ErrorAction・
+# -ErrorVariable などを持つので、cat-file の -e がその略と取り違えられて git が回らなかった。2026-12-31 22:25 オーナーが見つけた件）
+function Git-Out { $out = & git -C $Repo @args 2>&1; return ,@($out | ForEach-Object { "$_" }) }
 
 # 1. 手で変えたファイル
 $dirty = Git-Out status --porcelain

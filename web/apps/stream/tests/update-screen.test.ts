@@ -124,6 +124,33 @@ describe.skipIf(!ps)("update-screen.ps1", () => {
     expect(line(r.out, "STOP:")).toBe("STOP: ff");
     expect(await git(screen, "rev-parse", "HEAD")).toBe(head);
   }, STOP_MS);
+  it("the mark's commit is checked with git cat-file -e as it is (not taken for -ErrorAction / -ErrorVariable): a mark at an older commit picks by the diff, a mark at a commit not in the repo rebuilds everything, and neither shows an error", async () => {
+    // 2026-12-31 22:25 オーナーが見つけた件：Git-Out が高度な関数で、-e が共通の引数の略と取り違えられ、git が回らなかった（前の git の終了コード 0 が残り、
+    // 印の commit がない時も「ある」として、全部の作り直しを選ばなかった）
+    const noError = (out: string) => expect(out).not.toMatch(/Git-Out|あいまい|ambiguous|ParameterBinding/);
+    buildWasm();
+    const old = await git(screen, "rev-parse", "HEAD");
+    await advance("web/x.ts");
+    mkdirSync(join(screen, "node_modules"), { recursive: true });
+    // ① 印の commit がある（前の位置）：差のファイルから選ぶ（web/x.ts だけ：replay・stream）
+    writeFileSync(markFile(), `${old}\n`);
+    let r = await run();
+    expect(r.code, r.out).toBe(0);
+    noError(r.out);
+    expect(line(r.out, "PLAN:"), r.out).toBe("PLAN: replay stream");
+    // ② 印の commit がリポジトリにない（40 桁の形だけ正しい）：全部
+    writeFileSync(markFile(), `${"0123456789abcdef".repeat(3).slice(0, 40)}\n`);
+    r = await run();
+    expect(r.code, r.out).toBe(0);
+    noError(r.out);
+    expect(line(r.out, "PLAN:"), r.out).toBe("PLAN: install wasm replay stream");
+  }, STOP_MS);
+  it("an error inside the script stops it with STOP: error and exit code 7, instead of going on", async () => {
+    const r = await run(["-DryRunFail", "error"]);
+    expect(r.code, r.out).toBe(7);
+    expect(line(r.out, "STOP:")).toBe("STOP: error");
+    expect(line(r.out, "PLAN:")).toBeNull();
+  }, STOP_MS);
   it("with no mark of a passed rebuild, rebuilds everything; with the mark at HEAD and a fresh WASM, nothing", async () => {
     buildWasm();
     // 印がない（初めて）：全部
