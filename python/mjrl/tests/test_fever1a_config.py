@@ -58,7 +58,7 @@ def test_only_the_decided_fields_differ_from_6b(cfg):
     b = _flat(load(CONFIGS / "r6b_cur_h.toml").to_dict())
     diff = {k for k in set(a) | set(b) if a.get(k) != b.get(k)}
     assert diff == {"name", "purpose", "stop_at_update", "seed", "env.seed", "env.torch_threads", "env.threads", "model.fever_opp",
-                    "ppo.band_floor_make", "ckpt.model_snapshots", "eval.torch_threads", "eval.env_threads", "recheck.reps", "recheck.per_update"}
+                    "ppo.band_floor_make", "ppo.h2d_rows", "ckpt.model_snapshots", "eval.torch_threads", "eval.env_threads", "recheck.reps", "recheck.per_update"}
 
 
 def test_three_updates_on_cpu(tmp_path):

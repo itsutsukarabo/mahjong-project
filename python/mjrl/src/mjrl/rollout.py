@@ -124,6 +124,29 @@ def take(t: dict[str, torch.Tensor], idx: torch.Tensor) -> dict[str, torch.Tenso
     return {k: v[idx] for k, v in t.items()}
 
 
+def row_putter(b: dict, keys, dev: torch.device, rows: bool):
+    """集めの 1 step の行を推論に渡す形（idx の行の dict を返す関数）。
+    rows=False：今までどおり、step の行を全部 GPU に移してから idx の行を取る（to_device ＋ take）。
+    rows=True（ppo.h2d_rows、CURRICULUM_V2 §18.5、オーナー 2027-01-01 の b）：CPU で idx の行だけを取り、その行だけを GPU に移す。
+    GPU に一度に載るのは推論 1 回分の行だけになる（打ち直しの卓は branch_chunk ずつ）。取る行と順は同じなので、渡る値は 1 ビットも同じ"""
+    if not rows:
+        t = to_device(b, keys, dev)
+        return lambda idx: take(t, torch.from_numpy(idx).to(dev))
+    tc = {k: torch.from_numpy(b[k]) for k in keys if k in b}
+
+    def put(idx: np.ndarray) -> dict[str, torch.Tensor]:
+        ix = torch.from_numpy(idx)
+        out = {}
+        for k, v in tc.items():
+            x = v[ix]
+            if dev.type == "cuda":
+                x = x.pin_memory().to(dev, non_blocking=True)
+            out[k] = x
+        return out
+
+    return put
+
+
 # イベント列の長さを切り上げる単位（形の種類を減らし、GPU のメモリの断片化を防ぐ）
 LEN_BUCKET = 16
 # 枝分かれの卓の行を一度に推論する行の数の上限（2026-12-10：③ の半荘では枝分かれの卓が局の終わりまで残り、大明槓を必ず抜き取ると
@@ -131,12 +154,12 @@ LEN_BUCKET = 16
 BRANCH_CHUNK = 4096
 
 
-def branch_probs(m: MjModel, t: dict[str, torch.Tensor], oi: np.ndarray, bf16: bool, dev: torch.device, chunk: int) -> np.ndarray:
+def branch_probs(m: MjModel, put, oi: np.ndarray, bf16: bool, dev: torch.device, chunk: int) -> np.ndarray:
     """枝分かれの卓の行 oi を chunk 行ずつ推論し、方策の確率をつなぐ（行の順は oi のまま）。
     RECHECK_CORRECT_PLAN §3.3（オーナー 2026-12-26）：集めの GPU の最大はこの推論 1 回の活性（u0 で 4,096 行・長さ 140 の 1 回が 4,680 MiB）。
-    chunk は recheck.branch_chunk（0 なら BRANCH_CHUNK）"""
+    chunk は recheck.branch_chunk（0 なら BRANCH_CHUNK）。put は row_putter の返す関数（idx の行の dict）"""
     return np.concatenate([
-        torch.softmax(forward(m, take(t, torch.from_numpy(oi[s:s + chunk]).to(dev)), bf16, critic=False).logits.float(), -1).cpu().numpy()
+        torch.softmax(forward(m, put(oi[s:s + chunk]), bf16, critic=False).logits.float(), -1).cpu().numpy()
         for s in range(0, len(oi), chunk)])
 
 
@@ -424,12 +447,12 @@ class Collector:
                     who[bi] = self.recheck.branch_models(b, bi)
                 learner = (who == LATEST) & nb
             with timer("h2d"):
-                t = to_device(b, row_keys(self.cfg), self.dev)
+                put = row_putter(b, row_keys(self.cfg), self.dev, cfg.ppo.h2d_rows)
             actions = np.zeros(len(table), np.int64)
             with timer("infer"), torch.no_grad():
                 li = np.nonzero(learner)[0]
                 if len(li):
-                    lt = take(t, torch.from_numpy(li).to(self.dev))
+                    lt = put(li)
                     lmask = b["mask"][li]
 
                     def watch(out, s0, s1, part):
@@ -448,14 +471,14 @@ class Collector:
                     greedy = logits.argmax(-1).cpu().numpy()
                 for v in np.unique(who[~learner & nb]):
                     oi = np.nonzero((who == v) & nb)[0]
-                    ot = take(t, torch.from_numpy(oi).to(self.dev))
+                    ot = put(oi)
                     olg, _ = chunked_forward(opponents[int(v)], ot, cfg.ppo.bf16, cfg.ppo.infer_chunk, critic=False)
                     actions[oi] = torch.distributions.Categorical(logits=olg).sample().cpu().numpy()
                 # 枝分かれの卓の行：打ち手ごとにまとめて推論し、共通乱数で選ぶ（D-093・D-099）
                 for v in np.unique(who[bi]) if len(bi) else ():
                     oi = bi[who[bi] == v]
                     m = model if int(v) == LATEST else opponents[int(v)]
-                    pr = branch_probs(m, t, oi, cfg.ppo.bf16, self.dev, cfg.recheck.branch_chunk or BRANCH_CHUNK)
+                    pr = branch_probs(m, put, oi, cfg.ppo.bf16, self.dev, cfg.recheck.branch_chunk or BRANCH_CHUNK)
                     actions[oi] = self.recheck.branch_actions(b, oi, pr)
                 # 抜き取り（枝分かれの卓は step の前に作る：判断ポイントが待っている間だけ複製できる）
                 if self.recheck is not None and len(li):

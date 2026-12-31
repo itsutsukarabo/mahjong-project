@@ -82,6 +82,8 @@ band_from = 10
 band_to = 50
 # Q-学習-3 の答え a：学習率の下限の段（方策の更新 101 から、total_updates 134 × decay_frac 0.75 ＝ 100.5）の帯を、101〜125 の実測から作る
 band_floor_make = [101, 125]
+# §18.5 の b（オーナー 2027-01-01）：集めの行を推論 1 回分ずつ GPU に移す（結果は 1 ビットも同じ。runs/fever1a_trial32 の u3 のメモリ不足の直し）
+h2d_rows = true
 # §8.7 の線 3（打ち比べ ÷ PPO の幹の勾配）を毎更新読むため（G5 の記録）
 grad_share_all = true
 
