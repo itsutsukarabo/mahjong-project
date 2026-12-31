@@ -251,8 +251,14 @@ describe("the games", () => {
       ps[0]!.lobby({ type: "log" });
       expect(g).toMatchObject({ rules: { base: rules }, end: "finished", log: ps[0]!.of("log")[0]!.text });
       expect(() => check_full_log(g.log!)).not.toThrow();
-      const [head, ...lines] = rows(g.timing) as unknown as [Record<string, unknown>, ...{ decision: number; kyoku_idx: number | null; event_idx: number | null; seat: number; by: string; action: string; side_ms?: number; infer_ms?: number }[]];
+      const [head, ...timed] = rows(g.timing) as unknown as [Record<string, unknown>, ...{ type: string; decision: number; kyoku_idx: number | null; event_idx: number | null; seat: number; by: string; action: string; side_ms?: number; infer_ms?: number }[]];
       expect(head).toMatchObject({ type: "timing_start", format: "mj-timing/2", game_id: g.game_id, human_seats: [0, 1] });
+      // 判断の行と、人の席の ping の行（配牌の時。GAME_PROTOCOL §5.6 第34版、2026-12-31）。ほかの形の行はない
+      const lines = timed.filter((l) => l.type === "decision");
+      const pings = timed.filter((l) => l.type === "ping") as unknown as { seat: number; kyoku_idx: number; ms: number }[];
+      expect(lines.length + pings.length).toBe(timed.length);
+      expect(new Set(pings.map((p) => p.seat))).toEqual(new Set([0, 1]));
+      for (const p of pings) expect(p.ms).toBeGreaterThanOrEqual(0);
       // 番号は戻らず、人の判断には時間があり、打牌は牌譜の次の行と合う
       const events = rows(g.log!) as unknown as { type: string; kyoku_idx: number; event_idx: number; actor?: number; pai?: string }[];
       let last = 0;
