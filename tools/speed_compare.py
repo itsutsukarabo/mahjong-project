@@ -139,6 +139,22 @@ def run_cpu_time(argv, out_path, until=None):
     物差しは Windows では QueryProcessCycleTime の数（単位は数え。比だけを使う）、ほかでは秒"""
     with open(out_path, "wb") as out:
         p = subprocess.Popen(argv, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+        if sys.platform != "win32":
+            # POSIX では子を刈り取る wait4 が CPU 時間を返す。先に p.wait() で刈り取ると wait4 が子を見つけられない
+            # （ChildProcessError。2026-12-31 の CI run 52932671352、ubuntu）。期限までは WNOHANG で見る
+            while True:
+                pid, status, ru = os.wait4(p.pid, os.WNOHANG if until is not None else 0)
+                if pid != 0:
+                    break
+                if time.monotonic() >= until:
+                    p.kill()  # 自分が起動した子
+                    os.wait4(p.pid, 0)
+                    p.returncode = -9
+                    raise Deadline()
+                time.sleep(0.05)
+            p.returncode = os.waitstatus_to_exitcode(status)
+            t = ru.ru_utime + ru.ru_stime
+            return t, p.returncode, t
         if until is not None:
             try:
                 p.wait(timeout=max(0.0, until - time.monotonic()))
@@ -146,27 +162,22 @@ def run_cpu_time(argv, out_path, until=None):
                 p.kill()  # 自分が起動した子（開いたハンドルで止める）
                 p.wait()
                 raise Deadline()
-        if sys.platform == "win32":
-            rc = p.wait()
-            import ctypes
-            from ctypes import wintypes
-            k = ctypes.WinDLL("kernel32", use_last_error=True)
-            ft = [wintypes.FILETIME() for _ in range(4)]
-            k.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
-            h = int(p._handle)
-            if not k.GetProcessTimes(h, *[ctypes.byref(f) for f in ft]):
-                raise OSError(ctypes.get_last_error(), "GetProcessTimes")
-            cyc = ctypes.c_uint64()
-            k.QueryProcessCycleTime.argtypes = [wintypes.HANDLE, ctypes.POINTER(ctypes.c_uint64)]
-            if not k.QueryProcessCycleTime(h, ctypes.byref(cyc)):
-                raise OSError(ctypes.get_last_error(), "QueryProcessCycleTime")
-            def secs(f):
-                return ((f.dwHighDateTime << 32) | f.dwLowDateTime) / 1e7
-            return float(cyc.value), rc, secs(ft[2]) + secs(ft[3])
-        _, status, ru = os.wait4(p.pid, 0)
-        p.returncode = os.waitstatus_to_exitcode(status)
-        t = ru.ru_utime + ru.ru_stime
-        return t, p.returncode, t
+        rc = p.wait()
+        import ctypes
+        from ctypes import wintypes
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        ft = [wintypes.FILETIME() for _ in range(4)]
+        k.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+        h = int(p._handle)
+        if not k.GetProcessTimes(h, *[ctypes.byref(f) for f in ft]):
+            raise OSError(ctypes.get_last_error(), "GetProcessTimes")
+        cyc = ctypes.c_uint64()
+        k.QueryProcessCycleTime.argtypes = [wintypes.HANDLE, ctypes.POINTER(ctypes.c_uint64)]
+        if not k.QueryProcessCycleTime(h, ctypes.byref(cyc)):
+            raise OSError(ctypes.get_last_error(), "QueryProcessCycleTime")
+        def secs(f):
+            return ((f.dwHighDateTime << 32) | f.dwLowDateTime) / 1e7
+        return float(cyc.value), rc, secs(ft[2]) + secs(ft[3])
 
 
 def uses_bin(argv):
