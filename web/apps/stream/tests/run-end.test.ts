@@ -1,6 +1,9 @@
 // 学習の run が止まった時の帯の言葉（src/run-end.ts、STREAM_UI §3.4、オーナー 2026-12-31）
-import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { RunWatcher } from "../server/watch";
 import type { TrainingEvent } from "../shared/protocol";
 import { END_REASONS, HALT_REASONS, LENGTH_END_BY, runEnd, runEndText, WATCHDOG_STATUSES } from "../src/run-end";
 
@@ -62,5 +65,44 @@ describe("runEnd", () => {
     const wd = readFileSync(new URL("watchdog.py", src), "utf8");
     const statuses = new Set([...wd.matchAll(/status = "(\w+)"/g)].map((m) => m[1]!));
     expect([...statuses].sort()).toEqual([...WATCHDOG_STATUSES].sort());
+  });
+});
+
+// 本物の run の記録の形（runs/fever2b、12/31 10:13 JST に u800 で止まった ② の、events.jsonl の 2・4・7・30・59〜61 行目と watchdog.jsonl の 13・29・46・47 行目をそのまま写した。
+// 読むだけで写した。CURRICULUM_V2 §17.8.22）。再開で消えた stop の行（Q-学習-4）があるので、resume の前に stop がなく、前の回の見張りの終わり（done）が 2 つある
+describe("the real record of the fever ② run (runs/fever2b)", () => {
+  const EVENTS = [
+    String.raw`{"event": "start", "update": 0, "time": 1798490900.7156653, "params": 4880442}`,
+    String.raw`{"event": "resume", "update": 10, "from": "runs\\fever2b\\ckpt\\u0000010.pt", "time": 1798493629.5097396}`,
+    String.raw`{"event": "resume", "update": 100, "from": "runs\\fever2b\\ckpt\\u0000100.pt", "time": 1798546975.9328341}`,
+    String.raw`{"event": "resume", "update": 401, "from": "runs\\fever2b\\ckpt\\u0000401.pt", "time": 1798608625.0277908}`,
+    String.raw`{"event": "eval_wait_start", "update": 800, "last_pillar2": 700, "lag": 100, "wait_lag_updates": 100, "gpu_allocated_mb": 433.6, "gpu_reserved_before_mb": 5850.0, "gpu_reserved_after_mb": 608.0, "time": 1798675858.796226}`,
+    String.raw`{"event": "eval_wait_end", "update": 800, "last_pillar2": 750, "seconds": 3740.6, "stopped": true, "time": 1798679599.4325335}`,
+    String.raw`{"event": "stop", "update": 800, "checkpoint": "runs\\fever2b\\ckpt\\u0000800.pt", "time": 1798679599.5844414, "reason": "pillar2_plateau", "by": "STOP", "stop_text": "pillar 2 plateau at u750: slope upper 0.0088 < eps 0.009823"}`,
+  ];
+  const WATCHDOG = [
+    `{"time": 1798513136.3158746, "at": "2026-12-29 11:58:56", "event": "watchdog_end", "status": "done", "train_restarts": 0, "eval_restarts": 0}`,
+    `{"time": 1798608511.5940528, "at": "2026-12-30 14:28:31", "event": "watchdog_end", "status": "done", "train_restarts": 0, "eval_restarts": 0}`,
+    `{"time": 1798685583.5970128, "at": "2026-12-31 11:53:03", "event": "exit", "proc": "eval", "code": 0}`,
+    `{"time": 1798685583.5970128, "at": "2026-12-31 11:53:03", "event": "watchdog_end", "status": "done", "train_restarts": 0, "eval_restarts": 0}`,
+  ];
+  const dirs: string[] = [];
+  afterEach(() => dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true })));
+  const eventsOf = (watchdog: readonly string[]) => {
+    const dir = mkdtempSync(join(tmpdir(), "mj-runend-real-"));
+    dirs.push(dir);
+    writeFileSync(join(dir, "events.jsonl"), `${EVENTS.join("\n")}\n`);
+    if (watchdog.length > 0) writeFileSync(join(dir, "watchdog.jsonl"), `${watchdog.join("\n")}\n`);
+    return new RunWatcher(dir, 0, false).poll().flatMap((m) => (m.type === "events" ? m.rows : []));
+  };
+  it("reads the stop line's reason and by through the server, and says the run ended at u800", () => {
+    const rows = eventsOf(WATCHDOG);
+    expect(rows.filter((r) => r.event === "stop")).toEqual([{ event: "stop", update: 800, time: 1798679599.5844414, reason: "pillar2_plateau", by: "STOP" }]);
+    expect(rows.filter((r) => r.event === "watchdog_end").map((r) => r.time)).toEqual([1798513136.3158746, 1798608511.5940528, 1798685583.5970128]);
+    expect(runEnd(rows)).toEqual({ kind: "ended", update: 800 });
+    expect(runEndText(runEnd(rows))).toBe("学習は終わりました（更新 800）");
+  });
+  it("also says it ended before the watchdog has written its end (10:13 to 11:53 JST)", () => {
+    expect(runEndText(runEnd(eventsOf(WATCHDOG.slice(0, 2))))).toBe("学習は終わりました（更新 800）");
   });
 });

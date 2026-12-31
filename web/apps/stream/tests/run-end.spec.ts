@@ -2,7 +2,8 @@
 // run の終わりに学習が書くもの（前の run の記録を読んだ形。runs/fever2/events.jsonl の最後の行など）：
 // - events.jsonl に {"event": "stop", "update": …, "checkpoint": …, "reason": …, "by": …, "stop_text": …}
 //   （reason は length_end・pillar2_plateau・gate・stop_rule・manual・error。python/mjrl/src/mjrl/train.py）
-// - watchdog.jsonl に train_finished・stop_eval・watchdog_end（status は done・interrupted など。python/mjrl/src/mjrl/watchdog.py）
+// - watchdog.jsonl に train_finished・stop_eval・watchdog_end（status は done・interrupted など。python/mjrl/src/mjrl/watchdog.py。行には time と at〔日本時間の字〕が付く）
+// 本物の ② の run（runs/fever2b、12/31 10:13 JST に u800 で止まった）の stop・watchdog_end の行と、同じ欄の形にしてある（run-end.test.ts にその行の写し）
 // - stats.jsonl は止めた更新で終わる（後の行が来ない）
 // 画面：学習の出来事に「学習を止めた（更新 N）」。最後の統計から idle 秒（既定 600）たつと帯が出て、その言葉は src/run-end.ts で決める
 // （STREAM_UI §3.4）：本当の終わり（stop_at_update・柱 2 の傾き・門）→ 「学習は終わりました（更新 N）」、時間の枠・手で止めた → 「⏸ 止めています（更新 N）」、
@@ -38,7 +39,7 @@ const SAMPLES: Sample[] = [
       { event: "stop_at_update", update: LAST.update, time: STOP_AT - 1 },
       { event: "stop", update: LAST.update, checkpoint: `runs\\runend\\ckpt\\u0000${LAST.update}.pt`, time: STOP_AT, reason: "length_end", by: "stop_at_update" },
     ],
-    watchdog: [{ time: STOP_AT + 20, event: "watchdog_end", status: "done", train_restarts: 0, eval_restarts: 0 }],
+    watchdog: [{ time: STOP_AT + 20, at: "2026-12-31 11:53:03", event: "watchdog_end", status: "done", train_restarts: 0, eval_restarts: 0 }],
     bar: `学習は終わりました（更新 ${LAST.update}）`,
     kind: "ended",
   },
@@ -50,7 +51,7 @@ const SAMPLES: Sample[] = [
       { event: "start", update: 0, time: LAST.time - 50_000 },
       { event: "stop", update: LAST.update, checkpoint: `runs\\runend\\ckpt\\u0000${LAST.update}.pt`, time: STOP_AT, reason: "pillar2_plateau", by: "STOP", stop_text: "pillar 2 plateau: 見本" },
     ],
-    watchdog: [{ time: STOP_AT + 20, event: "watchdog_end", status: "done", train_restarts: 0, eval_restarts: 0 }],
+    watchdog: [{ time: STOP_AT + 20, at: "2026-12-31 11:53:03", event: "watchdog_end", status: "done", train_restarts: 0, eval_restarts: 0 }],
     bar: `学習は終わりました（更新 ${LAST.update}）`,
     kind: "ended",
   },
@@ -62,7 +63,7 @@ const SAMPLES: Sample[] = [
       { event: "start", update: 0, time: LAST.time - 50_000 },
       { event: "stop", update: LAST.update, checkpoint: `runs\\runend\\ckpt\\u0000${LAST.update}.pt`, time: STOP_AT, reason: "length_end", by: "max_seconds" },
     ],
-    watchdog: [{ time: STOP_AT + 20, event: "watchdog_end", status: "done", train_restarts: 0, eval_restarts: 0 }],
+    watchdog: [{ time: STOP_AT + 20, at: "2026-12-31 11:53:03", event: "watchdog_end", status: "done", train_restarts: 0, eval_restarts: 0 }],
     bar: `⏸ 止めています（更新 ${LAST.update}）`,
     kind: "halted",
   },
@@ -75,7 +76,7 @@ const SAMPLES: Sample[] = [
       { event: "resume", update: 100, time: LAST.time - 40_000 },
       { event: "stop", update: LAST.update, checkpoint: `runs\\runend\\ckpt\\u0000${LAST.update}.pt`, time: STOP_AT, reason: "manual", by: "STOP", stop_text: "manual: 見本" },
     ],
-    watchdog: [{ time: STOP_AT + 20, event: "watchdog_end", status: "done", train_restarts: 0, eval_restarts: 0 }],
+    watchdog: [{ time: STOP_AT + 20, at: "2026-12-31 11:53:03", event: "watchdog_end", status: "done", train_restarts: 0, eval_restarts: 0 }],
     bar: `⏸ 止めています（更新 ${LAST.update}）`,
     kind: "halted",
   },
@@ -100,7 +101,7 @@ const SAMPLES: Sample[] = [
       { event: "start", update: 0, time: LAST.time - 50_000 },
       { event: "stop", update: LAST.update, time: STOP_AT, reason: "some_new_reason", by: "STOP" },
     ],
-    watchdog: [{ time: STOP_AT + 20, event: "watchdog_end", status: "done", train_restarts: 0, eval_restarts: 0 }],
+    watchdog: [{ time: STOP_AT + 20, at: "2026-12-31 11:53:03", event: "watchdog_end", status: "done", train_restarts: 0, eval_restarts: 0 }],
     bar: "⏸ 学習は休止中",
     kind: null,
   },
