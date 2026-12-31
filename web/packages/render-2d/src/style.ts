@@ -244,6 +244,16 @@ export const css = `
 }
 .result-tiles { display: inline-flex; gap: 1px; }
 .result-win { display: inline-flex; outline: 2px solid #d3192b; outline-offset: 1px; border-radius: 4px; }
+/* 和了牌と引いた牌の入れ替え（result.ts の winEl）：同じ場所に重ね、--win-swap の半分ずつ見せる。動きがない時は和了牌 */
+.result-win.win-swap { display: inline-grid; }
+.result-win.win-swap > * { grid-area: 1 / 1; }
+.result-win.win-swap > [data-swap=drawn] { visibility: hidden; }
+.result-win.win-swap:not([data-hold]) > [data-swap=pai] { animation: win-swap-a var(--win-swap) steps(1, end) infinite; }
+.result-win.win-swap:not([data-hold]) > [data-swap=drawn] { animation: win-swap-b var(--win-swap) steps(1, end) infinite; }
+.result-win.win-swap[data-hold=drawn] > [data-swap=pai] { visibility: hidden; }
+.result-win.win-swap[data-hold=drawn] > [data-swap=drawn] { visibility: visible; }
+@keyframes win-swap-a { 0% { visibility: visible; } 50% { visibility: hidden; } }
+@keyframes win-swap-b { 0% { visibility: hidden; } 50% { visibility: visible; } }
 .result-yaku { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 18px; font-size: ${minFont("13px")}; }
 .yaku-row { display: flex; justify-content: space-between; gap: 8px; }
 .yaku-han { font-variant-numeric: tabular-nums; }

@@ -117,3 +117,10 @@ export function resultWaitMs(windows: readonly ShowInput[], o: WaitOptions): { w
   const ms = windows.map((x, i) => showMs(x, o) + (i === windows.length - 1 ? o.okMs + o.spareMs : o.gapMs));
   return { windows: ms, total: ms.reduce((a, b) => a + b, 0) };
 }
+
+// ---- 和了牌の入れ替え（オーナー 2026-12-31 の割り込みの 4、LOG_FORMAT の hora.drawn） ----
+/** 引いた牌（hora.drawn）と和了牌（hora.pai）が違う時に、窓の和了牌の所で 2 つを入れ替える間（ms）。ルールによらずこの 1 つ */
+export const WIN_SWAP_MS = 500;
+/** 窓の和了牌の所に出す牌：[和了牌] か、引いた牌が違えば [和了牌, 引いた牌]（この順に WIN_SWAP_MS ずつ入れ替える） */
+export const winTiles = (h: { pai: string; drawn?: string | null }): [string] | [string, string] =>
+  h.drawn && h.drawn !== h.pai ? [h.pai, h.drawn] : [h.pai];

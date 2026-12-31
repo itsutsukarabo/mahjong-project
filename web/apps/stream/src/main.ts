@@ -9,7 +9,7 @@
 //   layout（fixed：固定レイアウト〔1920×1080 を 1 枚、卓は対戦と同じ。GAME_UI §9.20〕。既定は今の形）
 import { Engine } from "@mj/engine";
 import { useBundledFont } from "@mj/fonts";
-import { ALICE_MIN_HOLD_MS, AliceFlip, Flashes, captureRects, computeMetrics, css, ensureTileSprite, prepareTiles, playCues, render, resultKey as keyOf, tableKindNow, useTableRules } from "@mj/render-2d";
+import { ALICE_MIN_HOLD_MS, AliceFlip, Flashes, captureRects, computeMetrics, css, ensureTileSprite, holdWinSwap, prepareTiles, playCues, render, resultKey as keyOf, tableKindNow, useTableRules } from "@mj/render-2d";
 import { type Bgm, AudioSettings, DEFAULT_PREFS, type Se, Sound, bgmTone } from "@mj/audio";
 import { activeCredits, renderCredits } from "@mj/credits";
 import { ReplayModel, type SelectionMode, ShoutPhase, cuesBetween, detectSelectionMode, layoutAnnotation, logRules, parsePredictEntries, shoutPhaseMs, tableKind } from "@mj/table-model";
@@ -43,6 +43,8 @@ const num = (k: string, d: number) => {
 const SPEED = num("speed", 500);
 const HOLD = num("hold", 5000);
 const ANIM = params.get("anim") !== "0";
+/** 和了牌と引いた牌の入れ替え（REPLAY_UI §5.3）：swap=pai|drawn でどちらかに決める（写し用）。動きを切っている時は和了牌のまま */
+holdWinSwap(params.get("swap") === "drawn" ? "drawn" : params.get("swap") === "pai" || !ANIM ? "pai" : null);
 /** 重いときの手当て（STREAM_UI §3.10）：コマが続けて遅れたら、牌の動きを切り、BGM を軽い音色にする。autolight=0 で入れない */
 const AUTOLIGHT = params.get("autolight") !== "0";
 let lightMode = false;

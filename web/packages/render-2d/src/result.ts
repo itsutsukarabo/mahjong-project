@@ -1,6 +1,6 @@
 // 局の結果（和了・流局）と対局の終わりの窓。表示する値はすべて牌譜（hora・ryukyoku・game_end）に書かれたもの。
 import type { Chips, Hora, ReplayMeta, TableView } from "@mj/log-types";
-import { ALICE_FULL_ROW, type ResultStage } from "@mj/table-model";
+import { ALICE_FULL_ROW, type ResultStage, WIN_SWAP_MS, winTiles } from "@mj/table-model";
 import { DORA_COLUMNS, DORA_KINDS, REASON_JA, WIND_JA, YAKU_JA, doraHan, limitName, signed } from "./labels";
 import { el, meldEl } from "./dom";
 import { ALICE_MODE_JA, type AliceCell, type FeverHora, aliceCells, aliceFalls, aliceStepText, hanLinearText, horasUpTo, readHora, showAlice } from "./fever-win";
@@ -120,13 +120,37 @@ function deltasEl(view: TableView, deltas: number[], scores: number[]): HTMLElem
   return box;
 }
 
+/** 和了牌の入れ替えを止めて、どちらかに決める（写しのため。null なら入れ替える）。画面の起動の時に URL の swap=pai|drawn から決める */
+let winSwapHold: "pai" | "drawn" | null = null;
+export function holdWinSwap(hold: "pai" | "drawn" | null): void {
+  winSwapHold = hold;
+}
+
+/**
+ * 和了牌の所：引いた牌（hora.drawn）が和了牌（pai）と違う時は、2 つを同じ場所に重ね、WIN_SWAP_MS ずつ入れ替える（和了牌から。オーナー 2026-12-31 の割り込みの 4、
+ * LOG_FORMAT の hora.drawn）。入れ替えは CSS の動き（.win-swap）なので、窓が消えれば止まる。動きを止めた写し（Playwright の toHaveScreenshot）では和了牌、
+ * holdWinSwap で決めた時はその牌（data-hold）。違わない時は今までどおり 1 枚
+ */
+function winEl(h: Hora, tiles: TileRenderer): HTMLElement {
+  const list = winTiles(h);
+  const r = tilesRow(list, tiles, list.length > 1 ? "result-win win-swap" : "result-win");
+  if (list.length > 1) {
+    r.style.setProperty("--win-swap", `${2 * WIN_SWAP_MS}ms`);
+    const [a, b] = [...r.children] as HTMLElement[];
+    a!.dataset.swap = "pai";
+    b!.dataset.swap = "drawn";
+    if (winSwapHold) r.dataset.hold = winSwapHold;
+  }
+  return r;
+}
+
 /**
  * 和了形：手牌＋和了牌＋副露＋抜いた牌（抜きドラ。和了した人の席の kita を、抜いた順に。抜きのないルール・抜いていない時は何も足さない。
  * 流局の聴牌の画面には出さない。REPLAY_UI §5.3、オーナー 2026-12-31 の割り込みの 3）
  */
 function handEl(h: Hora, tiles: TileRenderer, places: number, kita: readonly string[] = []): HTMLElement {
   const hand = el("div", "result-hand");
-  hand.append(tilesRow(h.hand.tehai, tiles), tilesRow([h.pai], tiles, "result-win"));
+  hand.append(tilesRow(h.hand.tehai, tiles), winEl(h, tiles));
   const melds = el("span", "melds");
   for (const m of h.hand.melds) melds.append(meldEl(m, h.actor, places, tiles));
   hand.append(melds);

@@ -6,7 +6,7 @@
 import { Engine } from "@mj/engine";
 import type { TableView } from "@mj/log-types";
 import {
-  ALICE_MIN_HOLD_MS, AliceFlip, Flashes, captureRects, chooseLayout, computeMetrics, css, ensureTileSprite, prepareTiles, type LayoutKind, playCues, render, renderSide, resultKey, sideCss, useTableRules,
+  ALICE_MIN_HOLD_MS, AliceFlip, Flashes, captureRects, holdWinSwap, chooseLayout, computeMetrics, css, ensureTileSprite, prepareTiles, type LayoutKind, playCues, render, renderSide, resultKey, sideCss, useTableRules,
 } from "@mj/render-2d";
 import { type Cues, type DrawnUse, ReplayModel, type SelectionMode, ShoutPhase, cuesBetween, detectSelectionMode, layoutAnnotation, logRules, parsePredictEntries, shoutPhaseMs } from "@mj/table-model";
 import { PredictPanel, predictCss } from "./predict-panel";
@@ -47,6 +47,8 @@ const tilesReady = prepareTiles(new URLSearchParams(location.search).get("tiles"
 
 const engine = new Engine();
 const params = new URLSearchParams(location.search);
+/** 和了牌と引いた牌の入れ替え（REPLAY_UI §5.3）：swap=pai|drawn でどちらかに決める（写し用）。anim=0 で開いた時は和了牌のまま */
+holdWinSwap(params.get("swap") === "drawn" ? "drawn" : params.get("swap") === "pai" || params.get("anim") === "0" ? "pai" : null);
 /** 手牌と晒した牌の置き方（REPLAY_UI §3.1、2026-12-12）：?handblock=ends で前の形、?meldfit=kan で案 A（既定は 1 つのかたまり・案 B：2026-12-12 オーナーの決定） */
 const BLOCK = { handBlock: params.get("handblock") === "ends" ? "ends" : "center", meldFit: params.get("meldfit") === "kan" ? "kan" : "pon" } as const;
 let model: ReplayModel | null = null;

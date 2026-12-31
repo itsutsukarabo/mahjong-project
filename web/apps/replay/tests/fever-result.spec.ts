@@ -223,3 +223,45 @@ test("a double ron one win at a time (resultHora): each window has the whole han
   expect(warns).toHaveLength(1);
   expect(errors).toEqual([]);
 });
+
+test("when the drawn tile differs from the win tile, the two swap at the win tile every WIN_SWAP_MS; swap= holds one; no swap when they are the same", async ({ page }, info) => {
+  // オーナー 2026-12-31 の割り込みの 4（LOG_FORMAT の hora.drawn）：fever_full の 0 局 85 番目はツモの和了で、pai 7sr・drawn Pp
+  test.skip(info.project.name !== "pc", "画面の大きさによらない");
+  const h = HORAS.find((x) => x.kyoku_idx === 0 && x.event_idx === 85)!;
+  expect([h.pai, h.drawn]).toEqual(["7sr", "Pp"]);
+  const same = HORAS.find((x) => !x.drawn || x.drawn === x.pai)!;
+  /** 和了牌の所の牌と、動きの時刻（ms）ごとに見えている牌 */
+  const look = (times: number[]) =>
+    win(page).evaluate((w, times) => {
+      const box = w.querySelector<HTMLElement>(".result-hora:last-of-type .result-win")!;
+      const tiles = [...box.querySelectorAll<HTMLElement>("[data-tile]")];
+      const visible = () => tiles.filter((t) => getComputedStyle(t).visibility === "visible").map((t) => t.dataset.tile);
+      const anims = box.getAnimations({ subtree: true });
+      const at = times.map((ms) => {
+        for (const a of anims) a.currentTime = ms;
+        return visible();
+      });
+      return { tiles: tiles.map((t) => t.dataset.tile), swap: box.classList.contains("win-swap"), hold: box.dataset.hold ?? null, anims: anims.length, now: visible(), at };
+    }, times);
+  const goto = (k: number, e: number) => page.evaluate(([k, e]) => window.__replay.goto(k!, e!), [k, e]);
+  await open(page, LINES.join("\n"));
+  await goto(0, 85);
+  await expect(win(page)).toBeVisible();
+  expect(await look([0, 250, 499, 500, 750, 999, 1000, 1250])).toEqual({
+    tiles: ["7sr", "Pp"], swap: true, hold: null, anims: 2, now: ["7sr"],
+    at: [["7sr"], ["7sr"], ["7sr"], ["Pp"], ["Pp"], ["Pp"], ["7sr"], ["7sr"]],
+  });
+  // 写しのために決める：swap=drawn は引いた牌、swap=pai と anim=0 は和了牌のまま（動きなし）
+  for (const [q, shown] of [["&swap=drawn", "Pp"], ["&swap=pai", "7sr"], ["&anim=0", "7sr"]] as const) {
+    await open(page, LINES.join("\n"), q);
+    await goto(0, 85);
+    await expect(win(page)).toBeVisible();
+    const r = await look([]);
+    expect([r.hold, r.anims, r.now], q).toEqual([shown === "Pp" ? "drawn" : "pai", 0, [shown]]);
+  }
+  // 引いた牌が和了牌と同じ（欄がない）和了：1 枚だけで入れ替えない
+  await open(page, LINES.join("\n"));
+  await goto(same.kyoku_idx as number, same.event_idx);
+  await expect(win(page)).toBeVisible();
+  expect(await look([])).toEqual({ tiles: [same.pai], swap: false, hold: null, anims: 0, now: [same.pai], at: [] });
+});
