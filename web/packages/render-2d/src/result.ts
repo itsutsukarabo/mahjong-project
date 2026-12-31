@@ -120,13 +120,21 @@ function deltasEl(view: TableView, deltas: number[], scores: number[]): HTMLElem
   return box;
 }
 
-/** 和了形：手牌＋和了牌＋副露 */
-function handEl(h: Hora, tiles: TileRenderer, places: number): HTMLElement {
+/**
+ * 和了形：手牌＋和了牌＋副露＋抜いた牌（抜きドラ。和了した人の席の kita を、抜いた順に。抜きのないルール・抜いていない時は何も足さない。
+ * 流局の聴牌の画面には出さない。REPLAY_UI §5.3、オーナー 2026-12-31 の割り込みの 3）
+ */
+function handEl(h: Hora, tiles: TileRenderer, places: number, kita: readonly string[] = []): HTMLElement {
   const hand = el("div", "result-hand");
   hand.append(tilesRow(h.hand.tehai, tiles), tilesRow([h.pai], tiles, "result-win"));
   const melds = el("span", "melds");
   for (const m of h.hand.melds) melds.append(meldEl(m, h.actor, places, tiles));
   hand.append(melds);
+  if (kita.length > 0) {
+    const nuki = tilesRow([...kita], tiles, "result-tiles result-kita");
+    nuki.dataset.part = "kita";
+    hand.append(nuki);
+  }
   return hand;
 }
 
@@ -234,7 +242,7 @@ function linearHoraEl(view: TableView, h: Hora, tiles: TileRenderer, places: num
   const value = el("div", "result-value after-flip");
   value.append(el("span", "result-linear", text));
   if (h.pao !== undefined) value.append(el("span", "result-pao", `包：${seatName(view, h.pao)}`));
-  return [head, handEl(h, tiles, places), indicatorsEl(view, h, tiles, more.stage), ...yakuEls(h, more.stage), ...(alice ? [alice] : []), sum, value];
+  return [head, handEl(h, tiles, places, view.seats[h.actor]?.kita), indicatorsEl(view, h, tiles, more.stage), ...yakuEls(h, more.stage), ...(alice ? [alice] : []), sum, value];
 }
 
 function horaEl(view: TableView, h: Hora, tiles: TileRenderer, places: number, brief: boolean, more: ResultMore = {}): HTMLElement {
@@ -266,7 +274,7 @@ function horaEl(view: TableView, h: Hora, tiles: TileRenderer, places: number, b
   if (pay.honba > 0) payRow.append(el("span", "pay-extra pay-honba", `本場 +${pay.honba.toLocaleString("ja-JP")}`));
   if (pay.kyotaku > 0) payRow.append(el("span", "pay-extra pay-kyotaku", `供託 +${pay.kyotaku.toLocaleString("ja-JP")}`));
   if (payRow.childElementCount > 0) box.append(payRow);
-  box.append(handEl(h, tiles, places), ...yakuEls(h, more.stage));
+  box.append(handEl(h, tiles, places, view.seats[h.actor]?.kita), ...yakuEls(h, more.stage));
   const sum = el("div", "result-sum");
   sum.append(el("span", "", h.yakuman > 0 ? `役満 ×${h.yakuman}` : `${h.han}翻 ${h.fu}符`));
   box.append(sum);

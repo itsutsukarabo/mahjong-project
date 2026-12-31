@@ -58,7 +58,7 @@ test("screenshot yonma-kita", async ({ page }, info) => {
 const SIZES: Record<string, [number, number][]> = { pc: [[1920, 1080], [1280, 720]], phone: [[844, 390]] };
 for (const project of Object.keys(SIZES))
   for (const [w, h] of SIZES[project]!) {
-    test(`yonma with the north pulled at ${w}×${h} (${project}): north slots, nothing moves, the tiles stay on the screen; the result and end windows fit and show the dora sum`, async ({ page }, info) => {
+    test(`yonma with the north pulled at ${w}×${h} (${project}): north slots, nothing moves, the tiles stay on the screen; the result and end windows fit and show the dora sum and the winner's pulled norths`, async ({ page }, info) => {
       test.skip(info.project.name !== project, `${project} の project で見る`);
       test.setTimeout(600_000);
       await page.setViewportSize({ width: w, height: h });
@@ -85,6 +85,7 @@ for (const project of Object.keys(SIZES))
       const ends = rows.filter((x) => x.type === "hora" || x.type === "ryukyoku");
       expect(ends.map((x) => x.type).sort()).toEqual(["hora", "hora", "hora", "hora", "hora", "hora", "ryukyoku", "ryukyoku", "ryukyoku"]);
       const bad: string[] = [];
+      let pulledWins = 0;
       for (const e of ends) {
         await goto(page, { kyoku: e.kyoku_idx, event: e.event_idx });
         const win = await page.evaluate(() => {
@@ -92,7 +93,11 @@ for (const project of Object.keys(SIZES))
           if (!box) return null;
           const b = box.getBoundingClientRect();
           const dora = [...box.querySelectorAll(".dora-item")].map((x) => x.textContent ?? "");
-          return { l: b.left, t: b.top, r: b.right, b: b.bottom, sw: box.scrollWidth - box.clientWidth, dora };
+          // 和了形の抜いた牌（.result-kita）と、和了した人の席の kita（オーナー 2026-12-31 の割り込みの 3）
+          const kita = [...box.querySelectorAll<HTMLElement>(".result-hora")].map((x) => [...x.querySelectorAll<HTMLElement>(".result-kita [data-tile]")].map((t) => t.dataset.tile));
+          const seats = [...box.querySelectorAll<HTMLElement>(".result-hora")].map((x) => window.__replay.view()!.seats[Number(x.dataset.actor)]!.kita);
+          const anyKita = box.querySelectorAll(".result-kita").length;
+          return { l: b.left, t: b.top, r: b.right, b: b.bottom, sw: box.scrollWidth - box.clientWidth, dora, kita, seats, anyKita };
         });
         const at = `${e.kyoku_idx}:${e.event_idx} ${e.type}`;
         if (!win) {
@@ -105,7 +110,9 @@ for (const project of Object.keys(SIZES))
           const sum = (ids: string[]) => (e.yaku ?? []).filter((y) => ids.includes(y.id)).reduce((a, y) => a + (y.han ?? 0), 0);
           const want = [`ドラ ${sum(["dora", "aka", "kita", "red_seven", "rainbow_seven"])}`, `裏ドラ ${sum(["ura"])}`];
           if (JSON.stringify(win.dora) !== JSON.stringify(want)) bad.push(`${at}: ${JSON.stringify(win.dora)} (log ${JSON.stringify(want)})`);
-        }
+          if (JSON.stringify(win.kita) !== JSON.stringify(win.seats)) bad.push(`${at}: kita ${JSON.stringify(win.kita)} (seat ${JSON.stringify(win.seats)})`);
+          pulledWins += win.kita.filter((k) => k.length > 0).length;
+        } else if (win.anyKita > 0) bad.push(`${at}: kita in the ryukyoku window`);
       }
       // 終わりの窓：最後の局の最後の行から 1 つ進める
       const last = rows.filter((x) => x.kyoku_idx >= 0).at(-1)!;
@@ -120,6 +127,8 @@ for (const project of Object.keys(SIZES))
       if (!end) bad.push("no game-end window");
       else if (end.l < -0.5 || end.t < -0.5 || end.r > w + 0.5 || end.b > h + 0.5 || end.sw > 1) bad.push(`game-end ${JSON.stringify(end)}`);
       expect(bad).toEqual([]);
+      // 抜いてから和了した窓が少なくとも 1 つある（抜いた牌が並ぶ所を見ている）
+      expect(pulledWins).toBeGreaterThan(0);
       expect(errors).toEqual([]);
     });
   }

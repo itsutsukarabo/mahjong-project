@@ -2,6 +2,7 @@
 // ・同時のロンの窓（rulebot-double-ron-21 の 3 局目、112 番目の出来事）：1280×720・1920×1080・2560×1440・決まった配置のどれでも窓に入りきる。
 //   入りきらない時だけ、前の方の和了を 1 行（人・点）にする（render-2d の result.ts の fitEarlierHoras。オーナーの案 A）
 // ・和了の窓のドラは、どのルールでも「ドラ」（裏ドラのほかのドラの類の合計）と「裏ドラ」の 2 つ（オーナー 2026-12-31。前は抜きドラのない卓だけ抜きドラの行を出さなかった）
+// ・和了の窓の和了形に、和了した人が抜いた牌を並べる（オーナー 2026-12-31。抜きのないルール・流局の窓には出さない）
 import { type ChildProcess, execSync, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -156,4 +157,37 @@ test("the win windows show only ドラ (every dora kind but ura added up: dora, 
   }
   // 足し合わせた類が全部、少なくとも 1 回は出ている
   expect(Object.keys(seen).sort()).toEqual([...DORA_LIKE].sort());
+});
+
+test("the win window's hand shows the tiles the winner pulled (nuki), in the order of the log; none without nuki and none in the ryukyoku window", async ({ page }, info) => {
+  // オーナー 2026-12-31 の割り込みの 3：点数の窓の和了形に、和了した人が抜いた牌を並べる。抜きのないルール・流局の聴牌の画面には出さない
+  test.skip(info.project.name !== "stream", "大きさによらない");
+  test.setTimeout(240_000);
+  await open(page, 1920, 1080);
+  const tiles = () => page.locator("[data-part=result] .result-hora:last-of-type .result-kita [data-tile]").evaluateAll((x) => x.map((t) => (t as HTMLElement).dataset.tile));
+  let pulled = 0;
+  for (const name of NAMES) {
+    await pick(page, name);
+    const ev = events(name);
+    const pulls = (k: number, seat: number, before: number) => ev.filter((x) => x.type === "kita" && x.kyoku_idx === k && x.actor === seat && x.event_idx < before).map((x) => x.pai);
+    const wins = ev.filter((e) => e.type === "hora");
+    // 抜いてから和了したものを 2 つまでと、最初の和了
+    const pick2 = [...new Set([...wins.filter((h) => pulls(h.kyoku_idx, h.actor, h.event_idx).length > 0).slice(0, 2), wins[0]!])];
+    for (const h of pick2) {
+      await page.evaluate(({ n, k }) => window.__stream.stepTo(n, k), { n: h.event_idx, k: h.kyoku_idx });
+      await expect(page.locator("[data-part=result] .result-hora").first()).toBeVisible();
+      const want = pulls(h.kyoku_idx, h.actor, h.event_idx);
+      expect(await tiles(), `${name} ${h.kyoku_idx}:${h.event_idx}`).toEqual(want);
+      if (want.length > 0) pulled++;
+    }
+    if (YONMA.includes(name)) expect(ev.some((x) => x.type === "kita"), name).toBe(false);
+    // 流局の窓：抜いた人がいても出さない
+    const ry = ev.find((x) => x.type === "ryukyoku" && ev.some((y) => y.type === "kita" && y.kyoku_idx === x.kyoku_idx));
+    if (ry) {
+      await page.evaluate(({ n, k }) => window.__stream.stepTo(n, k), { n: ry.event_idx, k: ry.kyoku_idx });
+      await expect(page.locator("[data-part=result]")).toBeVisible();
+      await expect(page.locator("[data-part=result] .result-kita")).toHaveCount(0);
+    }
+  }
+  expect(pulled).toBeGreaterThan(0);
 });
