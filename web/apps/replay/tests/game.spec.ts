@@ -221,7 +221,9 @@ test("auto win, no calls and tsumogiri play a whole game without asking", async 
   });
   const errors = await open(page, "seed=0x8&seat=2&botdelay=0&anim=0");
   await expect.poll(() => page.evaluate(() => window.__game.over()), { timeout: hang(30_000) }).toBe(true);
-  const sent = await page.evaluate(() => window.__game.sent());
+  // 切り替えは局を進める側が持つ（GAME_PROTOCOL §5.6 第32版、2026-12-31）：画面は手を送らず、答えた手が update の auto で届く
+  expect(await page.evaluate(() => window.__game.sent())).toEqual([]);
+  const sent = (await page.evaluate(() => window.__game.autos())).map((x) => x.action);
   expect(sent.length).toBeGreaterThan(0);
   // ツモ切り・和了・見送りだけ（立直・鳴き・手出しはしない）
   for (const a of sent) expect(a === "tsumo" || a === "ron" || a === "pass" || /^dahai:[^:]+:tsumogiri$/.test(a), a).toBe(true);
