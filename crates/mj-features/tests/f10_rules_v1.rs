@@ -6,7 +6,7 @@ use mj_core::game::{Game, WallSource};
 use mj_core::policy::biased_choice;
 use mj_core::rules::{ADDED_KEYS, presets};
 use mj_features::obs::{
-    Observer, RULES_V1, RewardInput, rule_ext_keys, rule_feature_keys, rule_features,
+    NOT_OBSERVED, Observer, RULES_V1, RewardInput, rule_ext_keys, rule_feature_keys, rule_features,
 };
 use rand_chacha::ChaCha8Rng;
 use rand_core::SeedableRng;
@@ -39,6 +39,23 @@ fn rules_v1_table_is_frozen() {
 const RULES_V1_SPEC_SHA256: &str =
     "3c4ba1a90d501832e271a5d5e1f399199d75f0a6f58e959d5e146e08e88b2222";
 
+/// 観測に入れない項目（Q-対戦-8 の 2a）：表 `RULES_V1` になく、カタログにあれば打ち方に効く項目（AI を外す側に出る）。
+/// 一覧は重ならない
+#[test]
+fn not_observed_items_are_play_items_outside_the_table() {
+    let mut seen = std::collections::HashSet::new();
+    for k in NOT_OBSERVED {
+        assert!(seen.insert(*k), "{k} が 2 回ある");
+        assert!(
+            !RULES_V1.iter().any(|(v, _)| v == k),
+            "{k} は RULES_V1 にある"
+        );
+        if let Some(it) = CATALOG.iter().find(|i| i.key == *k) {
+            assert!(it.play, "{k} は打ち方に効く項目（play: true）");
+        }
+    }
+}
+
 #[test]
 fn every_play_item_is_in_rules_or_rules_ext_but_not_both() {
     let v1: Vec<&str> = RULES_V1.iter().map(|(k, _)| *k).collect();
@@ -53,6 +70,14 @@ fn every_play_item_is_in_rules_or_rules_ext_but_not_both() {
     for it in CATALOG.iter().filter(|i| i.play) {
         let in_v1 = v1.contains(&it.key);
         let in_ext = ext.iter().any(|e| e == it.key);
+        if NOT_OBSERVED.contains(&it.key) {
+            // 観測に入れない項目は、どちらの区画にもない（値ごとの列も）
+            let any_ext = ext
+                .iter()
+                .any(|e| e == it.key || e.starts_with(&format!("{}=", it.key)));
+            assert!(!in_v1 && !any_ext, "{} は観測に入れない", it.key);
+            continue;
+        }
         assert!(
             in_v1 ^ in_ext || (in_v1 && ext.iter().any(|e| e.starts_with(&format!("{}=", it.key)))),
             "{}",
