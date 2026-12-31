@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { type LogRules, chipsEnabled, logRules, tableKind } from "../src/table-rules";
+import { type LogRules, chipsEnabled, logRules, tableKind, tileSetOf } from "../src/table-rules";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
 // 見本の牌譜を全部（25 本）読むテストの上限。止まった時の打ち切りだけ。速さは確かめない（オーナー 2026-12-30。GAME_UI の「経過時間で良し悪しを決めない。長さの上限は、止まったときの打ち切りだけに使う」と同じ）
@@ -108,5 +108,52 @@ describe("tableKind", () => {
 describe("logRules", () => {
   it("text that does not start with game_start has no rules", () => {
     for (const t of ["", "x", "null", '{"type":"tsumo"}\n', '{"type":"game_start"}']) expect(logRules(t)).toBeNull();
+  });
+});
+
+// REPLAY_TILES_UI §6.1 の 5（区切り R-2 の前半）：牌の設定の新しい形（tiles.set、LOG_FORMAT §3.1）を読む。
+// 行の形は mj-core の rules.rs の TileSetRow（tile・color・count・effects）。牌譜の見本（版 1.0）はまだないので、
+// crates/mj-log/tests/t4_set_log.rs の set_table の色の行と同じ行を手で置く［仮：見本の牌譜ができたら、その 1 行目で確かめる］
+describe("tileSetOf", () => {
+  const set = [
+    { tile: "1m", color: "plain", count: 4, effects: [] },
+    { tile: "5p", color: "plain", count: 2 },
+    { tile: "5p", color: "gold", count: 2, effects: [[1, 1], [2, 2]] },
+    { tile: "7s", color: "silver", count: 1, effects: [[7, 0]] },
+    { tile: "E", color: "rainbow", count: 1, effects: [[8, 0]] },
+    { tile: "P", color: "red", count: 1, effects: [[1, 2]] },
+    { tile: "P", color: "pocchi", count: 1, effects: [[6, 1]] },
+    { tile: "3m", color: "fi", count: 1 },
+    { tile: "5m", color: "ba", count: 1 },
+  ];
+
+  it("a table with tiles.set uses the new colors and keeps its rows in order, keyed by the notation", () => {
+    const v = tileSetOf(withKeys({ tiles: { set } }));
+    expect(v.colors).toBe(true);
+    expect(v.rows).toEqual([
+      { tile: "1m", count: 4, effects: [] },
+      { tile: "5p", count: 2, effects: [] },
+      { tile: "5pg", count: 2, effects: [[1, 1], [2, 2]] },
+      { tile: "7sv", count: 1, effects: [[7, 0]] },
+      { tile: "En", count: 1, effects: [[8, 0]] },
+      { tile: "Pr", count: 1, effects: [[1, 2]] },
+      { tile: "Pp", count: 1, effects: [[6, 1]] },
+      { tile: "Fm", count: 1, effects: [] },
+      { tile: "Bm", count: 1, effects: [] },
+    ]);
+    // 新しい形の卓でも、ほかの問い（抜き・フィーバーの牌・祝儀）は今のキーだけで決まる
+    expect(tableKind(withKeys({ tiles: { set } }))).toEqual(NORTH);
+  });
+
+  it("rows it cannot read are kept as they are, not turned into another tile (the engine is the one that refuses them)", () => {
+    const v = tileSetOf(withKeys({ tiles: { set: [{ tile: "5p", color: "purple", count: 1 }, { tile: "E", color: "pocchi", count: 1 }, { color: "gold" }, 7] } }));
+    expect(v.rows.map((r) => r.tile)).toEqual(["5p?purple", "E?pocchi", "?", "?"]);
+  });
+
+  it("today's logs (an empty or missing tiles.set, every fixture of the replay screen) do not use the new colors", { timeout: STOP_MS }, () => {
+    for (const r of [null, undefined, {}, base, withKeys({ tiles: { set: [] } })]) expect(tileSetOf(r)).toEqual({ colors: false, rows: [] });
+    const logs = readdirSync(join(root, ...FIXTURES)).filter((f) => f.endsWith(".mjlog.jsonl"));
+    expect(logs.length).toBeGreaterThan(5);
+    for (const f of logs) expect(tileSetOf(log(...FIXTURES, f)), f).toEqual({ colors: false, rows: [] });
   });
 });

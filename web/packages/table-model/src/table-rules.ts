@@ -8,6 +8,9 @@
 //   対局の終わりの窓の祝儀の列が従う（CUSTOM_RULES_PLAN §7、オーナー 2026-12-28）。「フィーバーなら」とは決めない
 // 「牌譜 v0.7 か」はこのどちらとも違う問いで、決めるのは mj-log の format_version_for だけ（LOG_FORMAT §3.1。アリスだけのルールも 0.7）。
 // 足す前の動作と同じ値のキーは牌譜に書かれないことがあるので、ないキーは「今の三麻・四麻と同じ」と読む。
+// 牌の設定の新しい形（`tiles.set`。段 2 の T4）は tileSetOf が読む（REPLAY_TILES_UI §4.1）。
+
+import { COLOR_SUFFIX, FEVER_NOTATION } from "./tile-notation";
 
 /** game_start.rules の形（log-types の GameStart.rules） */
 export type LogRules = Record<string, Record<string, unknown>>;
@@ -46,4 +49,52 @@ export function logRules(text: string): LogRules | null {
   } catch {
     return null;
   }
+}
+
+/** 牌の設定の 1 行（`tiles.set` の行を、牌の表記を鍵にした形に直したもの。REPLAY_TILES_UI §4.1） */
+export interface TileRow {
+  /** 牌の表記（`5pg`・`Nv`・`Pp`・`1m`。tile.rs の表記と同じ） */
+  tile: string;
+  count: number;
+  /** 効果の番号と数の組（番号は mj-core の effect.rs の表） */
+  effects: [number, number][];
+}
+
+export interface TileSetView {
+  /** 新しい色の絵を使う卓か（tileFace・tileLabelOf の colors に渡す） */
+  colors: boolean;
+  /** tiles.set の行（牌譜の並びのまま）。今の牌譜では空 */
+  rows: TileRow[];
+}
+
+/** tiles.set の色（LOG_FORMAT §3.1 の `tiles.set`）→ 表記の接尾。白ポッチ・フィ萬・バ萬は表記そのものが変わる */
+const SET_COLOR: Record<string, (tile: string) => string | null> = {
+  plain: (t) => t,
+  red: (t) => `${t}${COLOR_SUFFIX.red}`,
+  silver: (t) => `${t}${COLOR_SUFFIX.silver}`,
+  gold: (t) => `${t}${COLOR_SUFFIX.gold}`,
+  rainbow: (t) => `${t}${COLOR_SUFFIX.rainbow}`,
+  pocchi: (t) => (t === "P" ? FEVER_NOTATION.pocchi : null),
+  fi: (t) => (t === "3m" ? FEVER_NOTATION.fi : null),
+  ba: (t) => (t === "5m" ? FEVER_NOTATION.ba : null),
+};
+
+/**
+ * 牌の設定の新しい形（`rules.tiles.set`）を読む。読むだけ：枚数の合計・断る組み合わせ・効果の効き方は確かめない（エンジンの仕事、原則 1）。
+ * colors は tiles.set が空でない時だけ真。版 1.0 と tiles.set が空でないことは mj-log が 1 対 1 に確かめる（LOG_FORMAT §3.1 の「読む版」：
+ * 合わない牌譜は断る）ので、画面は版の番号を見ない。形の読めない行は、違う牌にせず読めない印の表記（`5p?purple`・`?`）にして残す（画面は壊さない）
+ */
+export function tileSetOf(rules: LogRules | null | undefined): TileSetView {
+  const set = rules?.tiles?.set;
+  if (!Array.isArray(set) || set.length === 0) return { colors: false, rows: [] };
+  const rows = set.map((r): TileRow => {
+    const o = (typeof r === "object" && r !== null ? r : {}) as Record<string, unknown>;
+    const tile = typeof o.tile === "string" ? o.tile : null;
+    const color = typeof o.color === "string" ? o.color : "plain";
+    // 牌のない行は裏（`?`）、知らない色・その種類に付かない印は `<牌>?<色>`（どれも絵は null、名前はそのまま）
+    const name = tile === null ? "?" : (SET_COLOR[color]?.(tile) ?? `${tile}?${color}`);
+    const effects = Array.isArray(o.effects) ? o.effects.filter((e): e is [number, number] => Array.isArray(e) && e.length === 2 && e.every((x) => typeof x === "number")) : [];
+    return { tile: name, count: typeof o.count === "number" ? o.count : 0, effects };
+  });
+  return { colors: true, rows };
 }

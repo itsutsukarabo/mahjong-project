@@ -77,7 +77,7 @@
 
 ### 4.1 卓のルールの読み方（`table-rules.ts` に足す）
 
-- `tableRules`（今の `nukiDora`・`chips` など）に、次を足す：
+- `tableRules`（今の `nukiDora`・`chips` など）に、次を足す（作った形：別の口 `tileSetOf(rules)`。§8 の R-2）：
   - `colors: boolean`：新しい色の絵を使う卓か。牌譜の版が［仮］"1.0" で、`game_start.rules` に `tiles.set` がある時だけ真。
   - `tileSet: TileRow[]`：`tiles.set` の行（`{ tile, count, effects: [番号, 数][] }`。TILES_PLAN §2.3 の例 `{ tile = "5p", color = "gold", count = 1, effects = [[1, 2]] }`）を、表記（`5pg`）を鍵にした形に直したもの。［仮：行の欄の名前と色の書き方は T4 の schema で決まる。TS の型は `log-types/src/generated` から読む（D-159）］
 - 読むだけ：枚数の合計・断る組み合わせ・効果の効き方は確かめない（エンジンの仕事。原則 1）。知らない効果の番号は、名前を「効果 <番号>」にして出す（画面は壊さない。断るのはエンジンと mj-log の読み込み）。
@@ -170,7 +170,7 @@
 | 区切り | 中身 | 待つもの |
 |---|---|---|
 | R-1 | `tileFace(tile, { colors })`・`tileLabelOf(t, { colors })`・`atlasTiles(fever, colorTiles)` の広げ（`colors` は今どこからも真にならない）。単体テスト §6.1 の 1〜4 | なし（今の画面は変わらない。今の写しが変わらないことを確かめる）。**済み（2027-01-01）**：色の接尾は table-model の `COLOR_SUFFIX`（mj-core の tile.rs の T4 と同じ `r`・`v`・`g`・`n`）、絵の表は `colors/index.json` を読むだけ（絵のファイルはまだどの画面も読まない：`tile-colors.test.ts` の最後の確かめ） |
-| R-2 | `tableRules` の `colors`・`tileSet` と効果の名前の表。単体テスト §6.1 の 5・6 | T4（schema・版・表記）と、見本の牌譜 |
+| R-2 | `tableRules` の `colors`・`tileSet` と効果の名前の表。単体テスト §6.1 の 5・6 | T4（schema・版・表記）と、見本の牌譜。**前半は済み（2027-01-01）**：table-model の `tileSetOf(rules)` が `{ colors, rows }` を返す（`tableKind` の 4 つの問いとは別の口にした。今の `TableKind` の形を変えないため）。`colors` は `tiles.set` が空でない時だけ真（版 1.0 と 1 対 1 なのは mj-log が確かめる：LOG_FORMAT §3.1）。行は表記の鍵（`5pg`・`Pp`・`Fm`）。§6.1 の 5 は、見本の牌譜がまだないので t4_set_log.rs の行を手で置いて確かめた［仮］。**後半（効果の名前の表・§6.1 の 6）は Q-配信-4 の答え待ち** |
 | R-3 | 結果の窓の行（`TileDora`・祝儀の `tile`・`alice_hit`） | T4・T5 |
 | R-4 | 牌の効果の一覧（§3.1。卓の牌には印を付けない：R1 の答え E1） | GAME_TILES_UI と §7 の表を合わせること |
 | R-5 | 画面のテスト §6.2 と写し §6.3 | 見本の牌譜 |
