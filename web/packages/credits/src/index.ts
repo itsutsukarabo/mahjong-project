@@ -56,6 +56,15 @@ export const FEVER_TILES_CREDIT: Credit = {
  * 「使用許諾」の全文の代わりに、版と IMSLP の頁の表（sounds/bgm/pieces/SOURCES.md）を置く
  */
 export const PIECE_CREDITS: Record<string, Credit> = {
+  "schumann-traumerei": {
+    id: "bgm-piece-schumann-traumerei",
+    use: "BGM の曲",
+    name: "R. Schumann 子供の情景 作品 15 第 7 曲 トロイメライ",
+    author: "作曲はパブリックドメイン",
+    license: "打ち込みは自前",
+    url: "https://imslp.org/wiki/Kinderszenen,_Op.15_(Schumann,_Robert)",
+    licenseUrl: srcPieces,
+  },
   "chopin-28-4": {
     id: "bgm-piece-chopin-28-4",
     use: "BGM の曲",

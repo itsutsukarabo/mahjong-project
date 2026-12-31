@@ -9,15 +9,10 @@
 // - 12 小節の D♮5・15 小節の E♮3・24 小節の B♮2 の ♮ は念のための記号（同じ小節・前の小節の別の高さの変化の後）
 // - ペダル（17・18 小節の Ped.）は音の長さで表す。弱起は 0 小節（4 拍の小節の最後の 8 分）
 import type { Piece, PieceNote } from "./index";
+import { midiOf } from "./pitch";
 
-const NAME = /^([A-G])(#|b)?(-?\d)$/;
-const STEP: Record<string, number> = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
-/** 音の名前（"F#3"・"Eb4"。中央のド ＝ C4）を MIDI に */
-export function midiOf(name: string): number {
-  const m = NAME.exec(name);
-  if (!m) throw new Error(`bad note name ${name}`);
-  return 12 * (Number(m[3]) + 1) + STEP[m[1]!]! + (m[2] === "#" ? 1 : m[2] === "b" ? -1 : 0);
-}
+export { midiOf };
+
 
 /** 左手：[小節, [和音（下から）, 8 分の数][]]。8 分の和音を順に並べる（合わせて 8 つ） */
 const LH_EIGHTHS: [number, [string, number][]][] = [

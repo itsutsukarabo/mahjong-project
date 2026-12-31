@@ -2,6 +2,7 @@
 // 鳴らすのは VCSL のピアノの録音（sounds/bgm/vcsl/）だけ。録音・ネットの MIDI・他人の打ち込みは使わない。版と頁は docs/spec/ASSETS.md と sounds/bgm/pieces/SOURCES.md
 import { BACH_846 } from "./bach-846";
 import { CHOPIN_28_4 } from "./chopin-28-4";
+import { SCHUMANN_TRAUMEREI } from "./schumann-traumerei";
 
 // 選ぶ鍵：auto（composer.ts がその場で作る。今までどおり）と 3 曲。曲を選ぶと composer の代わりにその曲を頭から最後まで鳴らし、短い間を置いて繰り返す
 
@@ -9,6 +10,8 @@ import { CHOPIN_28_4 } from "./chopin-28-4";
 export interface PieceNote {
   /** 元の版の小節の番号（1 から。打ち込みと写しを 1 小節ずつ突き合わせるため。start はこの小節の中） */
   bar: number;
+  /** 繰り返しの記号で同じ小節を 2 回鳴らす曲の、何回目か（既定 1）。start は Piece.form の中のその回の小節 */
+  pass?: number;
   /** MIDI の音の高さ（中央のド ＝ 60） */
   pitch: number;
   start: number;
@@ -25,6 +28,8 @@ export interface Piece {
   beatsPerBar: number;
   /** データの最初の小節の、元の版の小節の番号（既定 1。弱起の曲は 0 で、弱起を 1 小節分に広げて最後の拍に置く） */
   firstBar?: number;
+  /** 鳴らす小節の順（元の版の番号）。繰り返しの記号のある曲だけ（既定は firstBar から順に 1 つずつ） */
+  form?: number[];
   /** 小節ごとのテンポ（4 分音符／分）。[小節の番号（0 から）, テンポ] を小節の順に。最初の小節は 0。次の行の小節の前まで同じテンポ */
   tempo: [number, number][];
   /** 曲の長さ（拍。最後の音の終わりではなく、最後の小節の終わり） */
@@ -49,7 +54,7 @@ export const PIECE_VEL = { min: 0.2, max: 0.5 } as const;
 export const PIECE_GAP_SEC = 4;
 
 /** 打ち込み終えた曲（打ち込みの元の写しを確かめてから足す。足すまでは、選んでも auto で鳴る） */
-export const PIECES: Partial<Record<BgmTrack, Piece>> = { "chopin-28-4": CHOPIN_28_4, "bach-846": BACH_846 };
+export const PIECES: Partial<Record<BgmTrack, Piece>> = { "chopin-28-4": CHOPIN_28_4, "bach-846": BACH_846, "schumann-traumerei": SCHUMANN_TRAUMEREI };
 
 /** 鍵の文（URL の bgmtrack・保存した値）を鍵に。知らない値・壊れた値は null（呼ぶ側で auto にする） */
 export function bgmTrackOf(x: unknown): BgmTrack | null {

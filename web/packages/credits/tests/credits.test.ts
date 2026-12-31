@@ -83,7 +83,8 @@ describe("credits", () => {
     expect(ids({ bgm: "synth", se: "synth", piece: "bach-846" })).toEqual(["tiles-fluffy", "bgm-piece-bach-846", "font-noto-sans-jp"]);
     expect(ids({ bgm: "off", se: "sampled", piece: "bach-846" })).toEqual(["tiles-fluffy", "se-vcsl", "font-noto-sans-jp"]);
     for (const c of Object.values(PIECE_CREDITS)) expect(creditText(c)).toMatch(/^BGM の曲：\S.* \S.*（作曲はパブリックドメイン、打ち込みは自前）$/);
-    expect(Object.keys(PIECE_CREDITS).sort()).toEqual(["bach-846", "chopin-28-4"]);
+    expect(Object.keys(PIECE_CREDITS).sort()).toEqual(["bach-846", "chopin-28-4", "schumann-traumerei"]);
+    expect(ids({ bgm: "sampled", se: "sampled", piece: "schumann-traumerei" })).toEqual(["tiles-fluffy", "bgm-piece-schumann-traumerei", "bgm-vcsl", "se-vcsl", "font-noto-sans-jp"]);
     expect(ids({ bgm: "sampled", se: "off", piece: "chopin-28-4" })).toEqual(["tiles-fluffy", "bgm-piece-chopin-28-4", "bgm-vcsl", "font-noto-sans-jp"]);
     expect(creditText(PIECE_CREDITS["bach-846"]!)).toBe("BGM の曲：J. S. Bach 平均律クラヴィーア曲集 第1巻 前奏曲 第1番 ハ長調 BWV 846（作曲はパブリックドメイン、打ち込みは自前）");
   });

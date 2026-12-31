@@ -1,6 +1,7 @@
 // BGM のピアノ曲（オーナー 2027-01-01、STREAM_UI §3.9）：曲のデータの形、繰り返しの時刻、鍵の読み方、設定の保存
 import { describe, expect, it } from "vitest";
 import { CHOPIN_LH_EIGHTH_BARS, midiOf } from "../src/pieces/chopin-28-4";
+import { SAME_AS } from "../src/pieces/schumann-traumerei";
 import { BGM_TRACKS, BGM_TRACK_NAMES, PIECES, PIECE_GAP_SEC, PIECE_VEL, type Piece, type PieceNote, PiecePlayer, availableTracks, bgmTrackOf, tempoAt } from "../src/pieces";
 import { AudioSettings, DEFAULT_PREFS, type PrefsStorage, parsePatch } from "../src/settings";
 
@@ -8,6 +9,14 @@ const memory = (init: Record<string, string> = {}): PrefsStorage & { data: Recor
   const data = { ...init };
   return { data, getItem: (k) => data[k] ?? null, setItem: (k, v) => void (data[k] = v) };
 };
+
+/** 元の版の小節（pass 回目）が、データの何番目の小節か（form がなければ firstBar から順に） */
+function slotOf(p: Piece, bar: number, pass: number): number {
+  if (!p.form) return bar - (p.firstBar ?? 1);
+  let k = 0;
+  for (let i = 0; i < p.form.length; i++) if (p.form[i] === bar && ++k === pass) return i;
+  return -1;
+}
 
 /** 曲のデータの決まり：ピアノの鍵盤の中（A0〜C8）、始まりの順、長さが正で曲の中、強さが p〜mp、4/4、テンポが小節の順 */
 function problems(p: Piece): string[] {
@@ -25,7 +34,15 @@ function problems(p: Piece): string[] {
     if (!(n.start >= 0 && n.len > 0 && n.start + n.len <= p.beats + 1e-9)) out.push(`${w}: start/len ${n.start}/${n.len} outside 0..${p.beats}`);
     if (!(n.vel >= PIECE_VEL.min && n.vel <= PIECE_VEL.max)) out.push(`${w}: vel ${n.vel}`);
     // 元の版の小節の番号：音はその小節の中で鳴り始める（打ち込みと写しを 1 小節ずつ突き合わせた印）
-    if (!(Number.isInteger(n.bar) && n.start >= (n.bar - (p.firstBar ?? 1)) * p.beatsPerBar - 1e-9 && n.start < (n.bar - (p.firstBar ?? 1) + 1) * p.beatsPerBar - 1e-9)) out.push(`${w}: not in bar ${n.bar}`);
+    // 繰り返しのある曲は form の中の、その回（pass）の小節
+    const slot = slotOf(p, n.bar, n.pass ?? 1);
+    if (!(Number.isInteger(n.bar) && slot >= 0 && n.start >= slot * p.beatsPerBar - 1e-9 && n.start < (slot + 1) * p.beatsPerBar - 1e-9)) out.push(`${w}: not in bar ${n.bar}${n.pass ? ` (pass ${n.pass})` : ""}`);
+  });
+  // 同じ高さの音が重ならない（同じ鍵を鳴らしている間に打ち直さない）
+  const ends = new Map<number, number>();
+  p.notes.forEach((n, i) => {
+    if ((ends.get(n.pitch) ?? -1) > n.start + 1e-9) out.push(`note ${i} (beat ${n.start}): pitch ${n.pitch} overlaps the previous one`);
+    ends.set(n.pitch, Math.max(ends.get(n.pitch) ?? -1, n.start + n.len));
   });
   if (p.notes.length === 0) out.push("no notes");
   return out;
@@ -112,6 +129,40 @@ describe("BGM pieces", () => {
     expect(chordAt(25, 0)).toEqual(["E1", "E2", "E3", "G3", "B3", "E4"].map(midiOf));
     // 8→9 小節のタイ：G#4 は 8 小節の 4 拍目から 2 拍、9 小節の頭に打ち直しはない
     expect(p.notes.filter((n) => n.pitch === midiOf("G#4") && (n.bar === 8 || n.bar === 9)).map((n) => [n.bar, n.start, n.len])).toEqual([[8, 35, 2]]);
+  });
+
+  it("schumann-traumerei has the pickup, the 24 bars of the Breitkopf 6016 first edition with bars 1-8 twice, chords as in the copy", () => {
+    const p = PIECES["schumann-traumerei"]!;
+    expect(p.firstBar).toBe(0);
+    expect(p.form).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 1, 2, 3, 4, 5, 6, 7, 8, ...Array.from({ length: 16 }, (_, i) => 9 + i)]);
+    expect(p.beats).toBe(33 * 4);
+    expect([...new Set(p.notes.map((n) => n.bar))].sort((x, y) => x - y)).toEqual(Array.from({ length: 25 }, (_, i) => i));
+    // 2 回目は 1〜8 小節だけで、1 回目と同じ音を 8 小節あと（32 拍あと）に
+    const key = (n: PieceNote) => `${n.bar}:${n.pitch}:${n.start - (n.pass === 2 ? 32 : 0)}:${n.len}`;
+    const second = p.notes.filter((n) => n.pass === 2);
+    expect([...new Set(second.map((n) => n.bar))].sort((x, y) => x - y)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(second.map(key).sort()).toEqual(p.notes.filter((n) => !n.pass && n.bar >= 1 && n.bar <= 8).map(key).sort());
+    // 弱起は C4 の 4 分音符だけ（0 小節の 4 拍目）
+    expect(p.notes.filter((n) => n.bar === 0).map((n) => [n.pitch, n.start, n.len])).toEqual([[60, 3, 1]]);
+    // 写しで同じ形と確かめた小節は、元の小節と同じ音を同じ拍で
+    const rel = (bar: number) => p.notes.filter((n) => n.bar === bar && !n.pass).map((n) => `${n.pitch}@${n.start - Math.floor(n.start / 4) * 4}/${n.len}`).sort();
+    for (const [b, same] of SAME_AS) expect(rel(b), `bar ${b}`).toEqual(rel(same));
+    // 写しと突き合わせた和音（その拍で打つ音。前から鳴っている音は入らない）
+    const slot = (bar: number) => p.form!.indexOf(bar);
+    const struck = (bar: number, beat: number) => p.notes.filter((n) => !n.pass && n.bar === bar && Math.abs(n.start - (slot(bar) * 4 + beat)) < 1e-9).map((n) => n.pitch);
+    const m = (names: string) => names.split(" ").map(midiOf);
+    expect(struck(1, 1)).toEqual(m("C3 F3 A3 C4"));
+    expect(struck(2, 0)).toEqual(m("F2 C3 A3 C5"));
+    expect(struck(6, 1)).toEqual(m("E4 G4 A4 A5"));
+    expect(struck(10, 1)).toEqual(m("D3 F#3 A4 Eb5"));
+    expect(struck(13, 0)).toEqual(m("Bb1 Bb4"));
+    expect(struck(14, 2.5)).toEqual(m("C#5"));
+    expect(struck(22, 1)).toEqual(m("G2 B2 B3 F4 G4 D5 A5"));
+    expect(struck(24, 2)).toEqual(m("F2 A3 C4 F4"));
+    // ♮：8 小節の B♮3（左手）・15 小節の B♮4（内声）・22 小節の B♮2 と B♮3。調号の Bb はほかの所
+    expect(p.notes.filter((n) => n.bar === 8 && n.pitch === midiOf("B3")).length).toBe(4);
+    expect(p.notes.some((n) => n.bar === 15 && n.pitch === midiOf("B4"))).toBe(true);
+    expect(p.notes.filter((n) => [1, 2, 3, 4, 13].includes(n.bar) && n.pitch % 12 === 11)).toEqual([]);
   });
 
   it("plays the piece to the end, rests about PIECE_GAP_SEC, then starts again from the top", () => {
