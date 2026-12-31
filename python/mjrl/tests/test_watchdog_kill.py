@@ -1,4 +1,4 @@
-"""watchdog の kill_tree（SESSION_RULES 8 版 §6、オーナー 2027-01-01）：taskkill /T を使わず、tools/launch_hidden.py --stop と同じ止め方で木ごと止める。
+"""watchdog の kill_tree（決まりの 8 版 §6、オーナー 2027-01-01）：taskkill /T を使わず、tools/launch_hidden.py --stop と同じ止め方で木ごと止める。
 - 子（uv の python.exe の形：子がさらに python.exe を起こす）と孫が両方止まり、taskkill の呼び出しに /T がない
 - 記録の作られた時刻が合わなければ（PID の使い回しの形）止めない"""
 

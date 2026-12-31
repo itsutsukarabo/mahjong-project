@@ -79,7 +79,7 @@ def launch_hidden():
 
 def kill_tree(c: "Child") -> None:
     """Windows では uv の仮想環境の python.exe が本物の python.exe を子として起動するので、木ごと落とす。
-    SESSION_RULES 8 版 §6（オーナー 2027-01-01）：taskkill /T は使わない（親の PID の番号だけでたどり、使い回された番号のほかのプロセスまで止めうる）。
+    決まりの 8 版 §6（オーナー 2027-01-01）：taskkill /T は使わない（親の PID の番号だけでたどり、使い回された番号のほかのプロセスまで止めうる）。
     止め方は tools/launch_hidden.py --stop と同じ：起動の時に run/watchdog_pids.jsonl に書いた PID と作られた時刻で照合し、作られた時刻が親より後の子だけを
     たどった木を、親から先に 1 つずつ taskkill /F で止める。照合が通らなければ止めない（events.jsonl に kill_refused）"""
     p = c.p

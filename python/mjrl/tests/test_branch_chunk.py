@@ -101,7 +101,8 @@ def test_broken_split_is_detected(tmp_path, monkeypatch, ref):
         pr = real(m, t, oi, bf16, dev, chunk)
         at = np.arange(chunk, len(oi), chunk)
         if len(at):
-            mk = t["mask"][torch.from_numpy(oi[at]).to(t["mask"].device)].float().cpu().numpy()
+            # t は rollout.row_putter の返す関数（行の番号 → その行の dict。§18.5.6 の b）
+            mk = t(oi[at])["mask"].float().cpu().numpy()
             pr[at] = mk / mk.sum(1, keepdims=True)
             hit.append(len(at))
         return pr

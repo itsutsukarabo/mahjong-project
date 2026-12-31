@@ -1,4 +1,4 @@
-"""stream_gen stop（SESSION_RULES 8 版 §6、オーナー 2027-01-01）：taskkill /T を使わず、tools/launch_hidden.py --stop と同じ止め方で
+"""stream_gen stop（決まりの 8 版 §6、オーナー 2027-01-01）：taskkill /T を使わず、tools/launch_hidden.py --stop と同じ止め方で
 見張り役と子を止める。pids.json に作られた時刻がない（直しの前に起動した）ときは止めない"""
 
 from __future__ import annotations

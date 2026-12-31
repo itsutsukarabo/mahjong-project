@@ -618,7 +618,7 @@ def supervise(a, argv: list[str]) -> None:
         p = subprocess.Popen(child_args)
         rec = {"supervisor": os.getpid(), "child": p.pid, "started_at": now_iso(), "port": a.port}
         if os.name == "nt":
-            # stop の照合に使う作られた時刻（SESSION_RULES 8 版 §6：tools/launch_hidden.py --stop と同じ止め方）
+            # stop の照合に使う作られた時刻（決まりの 8 版 §6：tools/launch_hidden.py --stop と同じ止め方）
             from .watchdog import launch_hidden
 
             lh = launch_hidden()
@@ -634,7 +634,7 @@ def supervise(a, argv: list[str]) -> None:
 
 def stop_cmd(a) -> bool:
     """pids.json に書いた自分のプロセス（見張り役と子）だけを止める。止め切れたら True。
-    Windows（SESSION_RULES 8 版 §6、オーナー 2027-01-01）：taskkill /T は使わず、tools/launch_hidden.py --stop と同じ止め方
+    Windows（決まりの 8 版 §6、オーナー 2027-01-01）：taskkill /T は使わず、tools/launch_hidden.py --stop と同じ止め方
     （PID と作られた時刻で照合し、作られた時刻が親より後の子だけをたどった木を親から先に 1 つずつ止める）。pids.json に作られた時刻がない
     （この直しの前に起動した）か、照合が通らなければ止めない（pids.json も残す）"""
     pf = Path(a.out) / "pids.json"
