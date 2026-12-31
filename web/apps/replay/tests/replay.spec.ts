@@ -200,8 +200,10 @@ test("animations run when enabled and nothing animates when disabled", async ({ 
 test("after a hora, the shout shows and the result window waits for the shout phase (SHOUT_PHASE_MS)", async ({ page }) => {
   // 演出フェーズ（@mj/table-model の SHOUT_PHASE_MS、ロン・ツモは 500 ms。REPLAY_UI §5.2）：1 手進んで和了の行に来たら、発声を出し、
   // その長さだけ点数の窓を出さない。時計を止めて、窓の前と後を見る
-  await page.clock.install();
+  // install だけでは時計が本当の時間で進む（配信の同じテストが CI で落ちた。run 52936509484）。1 手進める前に止める
+  await page.clock.install({ time: new Date("2026-12-31T00:00:00Z") });
   await open(page, "log=fixtures/sample.mjlog.jsonl&kyoku=0&event=20");
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 100));
   await page.keyboard.press("ArrowRight");
   await expect(page.locator("body")).toHaveAttribute("data-event", "21");
   const shout = page.locator(".shout");

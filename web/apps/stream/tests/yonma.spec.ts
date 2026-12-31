@@ -84,11 +84,13 @@ for (const layout of ["", "&layout=fixed"])
     // 演出フェーズ（@mj/table-model の SHOUT_PHASE_MS、ロンは 500 ms。REPLAY_UI §5.2）：同時のロンの 1 人目（111）に 1 手進んで来たら、
     // 発声を出し、その長さだけ点数の窓を出さない。2 人目（112）も同じ。時計を止めて前と後を見る
     test.skip(info.project.name !== "stream", "大きさはこのテストの中で変える");
-    await page.clock.install();
+    // install だけでは時計が本当の時間で進む（CI の遅い時に、確かめの間に 500 ms を越えた。run 52936509484）。1 手進める前に止める
+    await page.clock.install({ time: new Date("2026-12-31T00:00:00Z") });
     await page.setViewportSize({ width: 1920, height: 1080 });
     await page.goto(`${base}/?bgm=0&se=0&speed=2000&hold=100000&credits=0${layout}`);
     await expect.poll(() => page.evaluate(() => window.__stream.current()), { timeout: 30_000 }).not.toBeNull();
     await pick(page, DOUBLE.log);
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 100));
     const win = page.locator("[data-part=result]");
     for (const n of [DOUBLE.event - 1, DOUBLE.event]) {
       await page.evaluate(({ n, k }) => window.__stream.stepTo(n, k), { n, k: DOUBLE.kyoku });
