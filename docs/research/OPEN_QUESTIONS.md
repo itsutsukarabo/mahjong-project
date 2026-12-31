@@ -193,6 +193,22 @@
 - すすめ：a（測り方を変えずに済む）。a が難しければ b。
 - 状態：答え：測り方を替える（静かな時間は決めない）。線（中央値で +2% 以内、digest と数えの行が同じ）は変えない。測り方：①物差しは測るプロセスの CPU 時間（壁の時計ではない）、②測るプロセスを決まった 1 つの物理コアに固定する（affinity）、③前と後を交互に 7 組回し、組ごとの「後 ÷ 前」の中央値で判定する、④先に使えるかを確かめる：同じ側どうしの幅（最大 ÷ 最小 − 1）が前・後のどちらかで 2% を超えたら、その測りは「判定しない」とし、線の内とも外とも決めずに、時間をおいて測り直す（3 回続けて判定できなければ、測り直さずに数を報告する）。この測り方は、次に測る前のこの時点で固定する（オーナー 2026-12-31）
 
+### Q-フィーバー-14：push.sh・check.sh・pre-push フックの動きを 2 つ変えてよいか（12/31 の重さと、問いの箱だけの push で web が回った件から。2026-12-31 16:00 JST）
+- 項目：12/31 の自走の頼みの 5 の a・b（SESSION_RULES §9：動きを変える push は、全部のセッションへの知らせの文をオーナーに見せてから）
+- 調べた結果：
+  - 5 の a：14:13 の C:\mj-front の pytest 3 組（配信の 15:36 の知らせ：仮のブランチを消す `git push origin --delete` の pre-push フック）と、14:52 の C:\mj-game の pytest 6 本（対戦の 15:02 の知らせ：仮のブランチの push の pre-push フック）は、どちらも **作業フォルダの pre-push フックの check.sh** だった。push.sh の検査ではない（push.sh の記録 `~/.mj-push-wt/*.logs` に、その時刻の回がない。記録は各作業フォルダの `target/check-logs`）。フックの check.sh は、起動したセッションの優先度のまま（Normal）・スレッドの上限なしで、全部の段（pytest の 3 組を含む）を回す。消すだけの push でも回る。
+  - 5 の a の続き（バグ、自分で直した。§2.1 の 2 の考え方）：check.sh は `set -euo pipefail` で、web が型の検査で落ちて web.log に vitest の「Tests」の行がないと、まとめの grep の 1 で check.sh がその場で終わり、裏の pytest の組を待たずに残した（対戦の 15:04 の知らせ）。合う行がない時も先へ進むように直した（合否は変わらない）。テストを足し、直す前の check.sh では落ちることを確かめた。次の push に入れる。
+  - 5 の b：問いの箱だけの push で web の段が回ったのは、選び方の漏れではなく、表 `tools/check_select.py` が `docs/*` の全部に gen・rust・web・mjpy・pydocs を当てる作り（docs を読むテストがあるため）。`OPEN_QUESTIONS.md`・`OPEN_QUESTIONS_DONE.md`・`SESSION_RULES.md` を読むテストは 1 つもない（`git grep` で確かめた。update-screen.test.ts の説明の文に SESSION_RULES の名前が出るだけ）。14:16 の問いの箱だけの push の検査は、gen 約 2 分・cargo のテスト 279 秒・web 186 秒だった。
+- 案（どれも合否の決め方・枠の数・メモリの線は変えない）：
+  - a：`check_select.py` の表に、その 3 つの文書だけの行を足し、gen だけ回す（手元の commit e68c4fbc、テストの表に 4 行）。問いの箱だけの push の検査が約 10 分から約 2 分になる見込み［推測。gen の時間から］。
+  - b：pre-push フック（`.githooks/pre-push`）で、(1) 送る ref が全部消すもの（送る側の sha が 0）なら検査を飛ばす（送る中身がない）、(2) 検査を回す時は、フックの bash の優先度を Idle にし（PowerShell で自分の PID の PriorityClass を Idle に。子が受け継ぐ）、`OMP_NUM_THREADS=1`・`MKL_NUM_THREADS=1`・`RAYON_NUM_THREADS=2`・`MJ_CHECK_TEST_THREADS=6` を、決まっていなければ付けてから check.sh を回す（SESSION_RULES §6 の Idle・12 スレッド以下）。push.sh の検査（`~/.mj-push-wt`）の優先度とスレッドは変えない。
+  - c：a・b のどちらもしない。
+- 全部のセッションへの知らせの文（main に入ったら all.log に kind=changed で書く）：
+  - a：「問いの箱（OPEN_QUESTIONS.md・OPEN_QUESTIONS_DONE.md）と SESSION_RULES.md だけを変えた push の検査は、gen の段だけになった（tools/check_select.py）。ほかの docs は今までどおり」
+  - b：「作業フォルダの git push の pre-push フックは、(1) 消すだけの push では検査を回さない、(2) 回す時は Idle の優先度・OMP/MKL 1・RAYON 2・cargo のテスト 6 本で回す。push.sh の検査は変わらない」
+- すすめ：a と b の両方。a は止まりを減らし、b は 12/31 の重さの元（手で決まりを守る形）を道具の側で守る形にする。
+- 状態：待ち（a は手元の commit。b は答えの後に作る。check.sh の grep の直しは次の push に入れる）
+
 ## 対戦
 
 ### Q-対戦-1：サーバーの推論の上限 10 秒をどうするか（2026-12-31 04:55 JST）
