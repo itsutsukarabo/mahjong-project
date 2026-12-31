@@ -162,6 +162,20 @@
 - すすめ：a。線は変えず、重なりのない測りだけで決める。
 - 状態：答え：a。T2 を、Q-フィーバー-12 の測り方で測り直す（オーナー 2026-12-31）。→ 済み：Q-フィーバー-12 の測り方は 3 回続けて判定しなかったので、Q-フィーバー-16 の物差し（cachegrind の Ir）で測り、4 つのベンチとも線の内（後 ÷ 前 の最大 1.000024、出力は同じ。2027-01-01 01:02 JST）
 
+### Q-フィーバー-17：push.sh の push 用の作業フォルダを作る時の `git worktree prune`（SESSION_RULES 8 版 §6）を、自分の場所だけを作り直す形に替えてよいか（2027-01-01 01:40 JST）
+- 項目：SESSION_RULES 8 版 §6（共有の git で掃除をしない：`git worktree prune` を使わない）。`tools/push.sh` 792 行（`wt_prepare`）は、push 用の作業フォルダ（`~/.mj-push-wt/<作業フォルダの名前>-<hash>`）がまだない時だけ、`git worktree add` の前に `git worktree prune` を回す（消されたフォルダの記録が残っていると add が「missing but already registered worktree」で落ちるため）。prune はリポジトリの全部の作業の木の記録に効く。答えが出るまで 792 行はそのまま（オーナー 2027-01-01。初めて push する作業フォルダの時だけ回る）
+- 問い：prune をやめ、自分の場所 `$WT` の記録だけが残っている時（`git worktree list --porcelain` に `worktree $WT` があり、フォルダがない）に限って `git worktree add -f` で作り直す形にしてよいか（オーナーの方向の答え、2027-01-01）
+- 案：
+  - a：上の形。記録がなく、フォルダもない時は今までどおり `git worktree add`。フォルダがある時は今までどおり（同じリポジトリのものなら使い、違えば止まる）。記録だけがあってフォルダがない時は `git worktree add -f --detach "$WT" HEAD`（-f は「記録だけが残っている場所」の上書きを許すだけ。ほかの作業の木の記録には触らない）
+  - b：今のまま
+- テストの案（`python/mjrl/tests/test_push_queue.py`、仮のリポジトリで）：
+  - 自分の場所の記録だけが残っている（push の後に push 用の作業フォルダを消す）時、push.sh が作り直して push でき、`git worktree prune` を回さない（push.sh の文に prune の字がないことも、ファイルを読んで確かめる）
+  - 自分の場所の外に効かない：同じリポジトリに、フォルダを消した別の作業の木の記録（例 `~/elsewhere/gone`）と、フォルダのある別の作業の木を作っておき、push.sh の後も `git worktree list --porcelain` の行が、自分の場所のほかは前と同じ（消えた記録も残る）
+  - 記録もフォルダもない時は今までどおり作る（今のテストのまま）
+- 全部のセッションへの知らせの文（main に入ったら all.log に kind=changed で書く）：「tools/push.sh は、push 用の作業フォルダ（~/.mj-push-wt）を作る時に git worktree prune を回さなくなった（SESSION_RULES 8 版 §6）。自分の場所の記録だけが残っている時は、その場所だけを git worktree add -f で作り直す。ほかの作業の木の記録には触らない。push の仕方・検査・鍵・枠は変わらない。各セッションの作業フォルダでは、git pull（または realign）で取り込むまで前の形のまま」
+- すすめ：a
+- 状態：答え：案のとおり、条件 1〜3（自分の場所の外に効かないテストと、直す前に落ちることの確かめ・送る前の全部のセッションへの知らせ・T3・T2・T4 の後でよい）（オーナー 2027-01-01）
+
 ## 対戦
 
 ### Q-対戦-8：tiles.set（牌の設定の新しい形の卓）を詳細設定のカタログに出す形と、RELATIONS の tiles.set の 9 行の作り直し方（2026-12-31 16:10 JST）
