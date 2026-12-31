@@ -254,3 +254,14 @@
 
 
 ## 配信
+
+### Q-配信-1：BGM のピアノ曲の打ち込みの元にする楽譜の写しを、どう手に入れるか（2027-01-01 02:10 JST）
+- 項目：BGM のピアノ曲 3 つ（オーナー 2027-01-01：Chopin Op.28-4・Bach BWV 846・Schumann Op.15-7）
+- 問い：決まりは「IMSLP の Public Domain の古い版から、自分で音を打ち込む」。IMSLP の写し（PDF）の頁 `Special:ImagefromIndex/<番号>` は、JavaScript で先へ進む頁（「Redirecting...」）と同意の頁を通らないと開けず、こちらの道具（curl）では取れない（02:05 に 3 つとも同じ）。この仕組みを避けて取ることはしない。元の版の写しを、どう手に入れるか
+- 使いたい版（IMSLP の頁の一覧から。版の名前・年・番号は、写しを開いて表紙で確かめてから ASSETS.md に書く）：
+  - Chopin：#85374 Breitkopf & Härtel、版番号 6088、ca.1839（IMSLP の印「First edition (German)」）
+  - Bach：#02206 Bach-Gesellschaft Ausgabe 第 14 巻、Breitkopf & Härtel、1866、F. Kroll（BWV 846 だけ、5 頁）
+  - Schumann：#971706 Breitkopf und Härtel、版番号 6016、[1838]（IMSLP の印「First edition」）
+- 案：a. オーナーがブラウザで 3 つの PDF を落とし、`C:\Users\tetsu\mahjong-qa\imslp\` に置く。配信がそれを読んで（画で）打ち込み、1 小節ずつ写しと突き合わせる。PDF は git に入れない。b. 写しなしで、作曲そのもの（パブリックドメイン）を自分の知っている形で打ち込み、版の名前は書かない。決まりの「古い版から」に合わないので、すすめない。c. 別の版・別の場所（IMSLP 以外）の PD の写しを使う
+- すすめ：a。打ち込んだ音が元の版のどこと同じかを、小節の番号で突き合わせられる。待つ間は、曲のデータ以外（鳴らす部品・設定の項目・bgmtrack・クレジット・テスト）を先に作る。曲のデータは a の写しが来てから入れる
+- 状態：待ち
