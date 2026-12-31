@@ -7,6 +7,7 @@ pub mod action;
 pub mod agari;
 pub mod alice;
 pub mod catalog;
+pub mod effect;
 pub mod event;
 pub mod game;
 pub mod kyoku;

@@ -1,0 +1,10 @@
+# 牌の効果の番号の固定の写し（crates/mj-core/src/effect.rs の EFFECTS、CUSTOM_TILES_PLAN §5.1）。番号<TAB>名前。
+# 行を消す・変える・並べ替えると tests/effects_frozen.rs が落ちる。効果を足す時は、後ろに 1 行足すだけ
+1	dora
+2	chips
+3	alice_fall
+4	nuki_usable
+5	nuki_dead
+6	auto_tsumo
+7	chips_mul
+8	score_digit
