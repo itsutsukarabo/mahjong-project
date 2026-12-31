@@ -128,6 +128,15 @@ fn to_py<'py>(
                 .map_err(err)?
                 .into_pyarray(py),
         )?;
+        // フィーバーの観測の版 2（Q-学習-5 の答え）：`fever_opp=True` のときだけ（ほかはキーを出さない）
+        if inner.fever_opp() {
+            d.set_item(
+                "fever_opp",
+                Array2::from_shape_vec((n, mj_features::obs::FEVER_OPP), b.fever_opp)
+                    .map_err(err)?
+                    .into_pyarray(py),
+            )?;
+        }
     }
     d.set_item(
         "label_ron_by",
@@ -545,7 +554,7 @@ fn kyoku_end_dict<'py>(
 #[pymethods]
 impl VecEnv {
     #[new]
-    #[pyo3(signature = (rules="tenhou-sanma", num_tables=64, seed=0, threads=0, reward="tenhou-sanma-7dan+", record_logs=false, max_events=192, overrides="", first_game_index=0, schedule=None, debug_obs=false, player_names=None, reshuffles=None, obs_x=None, obs_x_f32=false, obs_x_seats=None, label_han_step=false, starts=None, start_bag=None, stop_at=None, skip_win=false))]
+    #[pyo3(signature = (rules="tenhou-sanma", num_tables=64, seed=0, threads=0, reward="tenhou-sanma-7dan+", record_logs=false, max_events=192, overrides="", first_game_index=0, schedule=None, debug_obs=false, player_names=None, reshuffles=None, obs_x=None, obs_x_f32=false, obs_x_seats=None, label_han_step=false, starts=None, start_bag=None, stop_at=None, skip_win=false, fever_opp=false))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         rules: &str,
@@ -569,6 +578,7 @@ impl VecEnv {
         start_bag: Option<Vec<Bound<'_, PyDict>>>,
         stop_at: Option<(u8, u8)>,
         skip_win: bool,
+        fever_opp: bool,
     ) -> PyResult<Self> {
         let rules = build_rules(rules, overrides)?;
         // obs_x：None・False は なし、True・2 は版 2、3 は版 3
@@ -586,6 +596,11 @@ impl VecEnv {
             // フィーバーの情報（`fever_x`）は広い卓の観測だけにある
             return Err(PyValueError::new_err(
                 "fever rules without the wide tile set are not supported by the environment (no fever_x)",
+            ));
+        }
+        if fever_opp && !mj_features::wide::is_wide(&rules) {
+            return Err(PyValueError::new_err(
+                "fever_opp needs a wide table (fever); other tables have no fever_opp",
             ));
         }
         if mj_features::wide::is_wide(&rules) && ver == 2 {
@@ -765,6 +780,7 @@ impl VecEnv {
                 skip_win,
                 start_bag,
                 stop_at,
+                fever_opp,
                 ..EnvConfig::new(rules, num_tables, seed, reward)
             }),
             obs_x_f32,
@@ -1324,6 +1340,15 @@ fn fever_x_sections() -> Vec<(String, usize)> {
         .collect()
 }
 
+/// フィーバーの観測の版 2 の `fever_opp` の区画（名前, 幅）の並び（mj_features::obs::FEVER_OPP_SECTIONS）
+#[pyfunction]
+fn fever_opp_sections() -> Vec<(String, usize)> {
+    mj_features::obs::FEVER_OPP_SECTIONS
+        .iter()
+        .map(|(n, w)| (n.to_string(), *w))
+        .collect()
+}
+
 /// 広い卓の足した牌の名前（牌の番号 37〜43 の順）
 #[pyfunction]
 fn wide_new_tile_names() -> Vec<String> {
@@ -1404,6 +1429,7 @@ fn mj_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(wide_action_names, m)?)?;
     m.add_function(wrap_pyfunction!(wide_new_tile_names, m)?)?;
     m.add_function(wrap_pyfunction!(fever_x_sections, m)?)?;
+    m.add_function(wrap_pyfunction!(fever_opp_sections, m)?)?;
     m.add_function(wrap_pyfunction!(after_kyoku, m)?)?;
     m.add_function(wrap_pyfunction!(reward_presets, m)?)?;
     m.add_function(wrap_pyfunction!(after_kyoku_batch, m)?)?;

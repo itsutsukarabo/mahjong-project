@@ -96,6 +96,9 @@ class ModelCfg:
     rank_start_points: int = 35000
     # CURRICULUM_V2 §17.2（フィーバーの①、2026-12-22）：広い卓の足した配列 `fever_x`（128）を状態トークンに足す（MLP）。広い卓（行動 370）の卓だけ
     fever_x: bool = False
+    # Q-学習-5 の答え（オーナー 2026-12-31）：フィーバーの観測の版 2。相手の抜きでの昇格の近さ `fever_opp`（24）も状態トークンに足す（MLP）。
+    # fever_x が要る。卓は mj_py.VecEnv(..., fever_opp=True)（x_env_kw が渡す）。false なら今の版（入力は 1 ビットも変わらない）
+    fever_opp: bool = False
     # CURRICULUM_V2 §16 の 1・3：ルールの配列 `rules_x3`（rules 129 ＋ rules_ext の固定の一覧）を状態トークンに足す（MLP）。値はルールで決まる定数
     # （`rules_x3_rules`・`rules_x3_overrides`。Config を読むときに env から入れる）。列の名前の一覧はモデルのファイルに残り（`rules_x3_keys`）、
     # 読み込むときに今の一覧の始まりと同じかを確かめる（mjrl.checkpoint.check_rules_x3）

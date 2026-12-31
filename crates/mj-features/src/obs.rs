@@ -28,7 +28,7 @@ mod fever;
 mod rules_x3;
 mod x;
 mod x3;
-pub use fever::{FEVER_X, FEVER_X_SECTIONS};
+pub use fever::{FEVER_OPP, FEVER_OPP_SECTIONS, FEVER_X, FEVER_X_SECTIONS};
 pub use rules_x3::{
     RULES_EXT_COLUMNS, RULES_EXT_POINTS_DIV, RULES_EXT_START, RULES_INT_DIV, RULES_V1_POINTS_DIV,
     RULES_X3_CLIP, rules_ext_catalog_columns, rules_x3, rules_x3_keys, rules_x3_len,
@@ -303,6 +303,9 @@ pub struct Observation {
     pub table_facts: Vec<f32>,
     /// F1-5b：フィーバーの卓の足した欄（[`FEVER_X`]、並びは [`FEVER_X_SECTIONS`]。見えている情報だけ）。広い卓でなければ空
     pub fever_x: Vec<f32>,
+    /// フィーバーの観測の版 2 の足した配列（広い卓だけ、ほかは空。[`FEVER_OPP_SECTIONS`]、Q-学習-5 の答え、オーナー 2026-12-31）。
+    /// `fever_x` は変えない。mj-py は `fever_opp=True` の時だけ返す
+    pub fever_opp: Vec<f32>,
 }
 
 /// D-151：相手ごとの事実の幅（安全 34 ＋ 立直 1 ＋ 門前の枚数 1）
@@ -389,6 +392,8 @@ pub struct Observer {
     /// 広い卓か（[`is_wide`]。牌の一覧を作るので 1 回だけ求める）と、足した牌ごとのルールの枚数
     wide: bool,
     new_copies: [u8; NEW_CANDS],
+    /// 牌の種類ごとのルールの枚数（`fever_opp` のまだ見えていない枚数に使う）
+    kind_copies: KindCounts,
 }
 
 /// 点の欄を割る数（FEVER_RULES_PLAN §20.7 の ◆17）：フィーバーの点数の方式（`points.scoring = "han_linear"`、和了の中央 22 点）は 100、
@@ -428,6 +433,7 @@ impl Observer {
                 }
                 n
             },
+            kind_copies: mj_core::wall::kind_copies(&rules.tiles),
         }
     }
 
@@ -490,8 +496,14 @@ impl Observer {
         } else {
             Vec::new()
         };
+        let fever_opp = if self.wide {
+            self.fever_opp(&st, seat)
+        } else {
+            Vec::new()
+        };
         let o = Observation {
             fever_x,
+            fever_opp,
             shanten,
             policy,
             events: tokens,

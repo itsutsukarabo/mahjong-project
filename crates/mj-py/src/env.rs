@@ -134,6 +134,9 @@ pub struct EnvConfig {
     /// CURRICULUM_V2 §14 の 3：(場風, その場の何局目か〔0 始まり〕)。始めてから局が替わってその局の始まりになった時点で卓を閉じる
     /// （連荘の間は続く。その前に対局が終われば普通の終局）。閉じた卓は `Finished::stopped` にその時の状態を付ける
     pub stop_at: Option<(u8, u8)>,
+    /// フィーバーの観測の版 2 の足した配列 `fever_opp`（`Batch::fever_opp`、広い卓だけ。Q-学習-5 の答え、オーナー 2026-12-31）を返す。
+    /// `fever_x` とほかの欄は変えない。false なら今まで
+    pub fever_opp: bool,
 }
 
 impl EnvConfig {
@@ -155,6 +158,7 @@ impl EnvConfig {
             skip_win: false,
             start_bag: None,
             stop_at: None,
+            fever_opp: false,
         }
     }
 }
@@ -206,6 +210,8 @@ pub struct Batch {
     pub table_facts: Vec<f32>,
     /// F1-5b：行 × `FEVER_X`（広い卓だけ。ほかは空）
     pub fever_x: Vec<f32>,
+    /// 行 × `FEVER_OPP`（広い卓で `EnvConfig::fever_opp` のときだけ。ほかは空）
+    pub fever_opp: Vec<f32>,
     /// OBS_V2（`obs_x` のときだけ）：行 × `STATE_X`・行 × max_events（`events` と同じ位置、足りない分は 0）・行 × `TILE_X`・行 × `ACT_X`
     pub state_x: Vec<f32>,
     pub events_x: Vec<i16>,
@@ -638,6 +644,8 @@ struct Row {
     table_facts: Vec<f32>,
     /// F1-5b：広い卓だけ（ほかは空）
     fever_x: Vec<f32>,
+    /// 広い卓だけ（ほかは空）
+    fever_opp: Vec<f32>,
     /// OBS_V2（`obs_x` のときだけ。ほかは None）
     x: Option<mj_features::obs::ObservationX>,
     /// 版 3（その席が版 3 のときだけ）
@@ -986,6 +994,11 @@ impl VecEnv {
     /// 広い卓か（[`is_wide`]）
     pub fn wide(&self) -> bool {
         self.wide
+    }
+
+    /// `fever_opp` を返すか（`EnvConfig::fever_opp`）
+    pub fn fever_opp(&self) -> bool {
+        self.cfg.fever_opp
     }
 
     /// 行動の数（合法手マスクの幅・方策の出力の幅）：ふつうのルールは 325、広い卓は 370（`mj_features::wide::num_actions`）
@@ -1758,6 +1771,9 @@ impl VecEnv {
             b.opp_facts_ext.extend(&r.opp_facts_ext);
             b.table_facts.extend(&r.table_facts);
             b.fever_x.extend(&r.fever_x);
+            if self.cfg.fever_opp {
+                b.fever_opp.extend(&r.fever_opp);
+            }
             let [v2, v3] = self.vers;
             if v2 {
                 match &r.x {
@@ -2304,6 +2320,7 @@ fn rows_of(cfg: &EnvConfig, key: &str, t: &Table, pos: usize) -> Vec<Row> {
                     opp_facts_ext: o.opp_facts_ext,
                     table_facts: o.table_facts,
                     fever_x: o.fever_x,
+                    fever_opp: o.fever_opp,
                     x,
                     x3,
                     ron_by,

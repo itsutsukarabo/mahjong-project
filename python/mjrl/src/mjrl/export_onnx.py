@@ -45,6 +45,9 @@ def x_inputs(model) -> list[str]:
     keys = list(X3_KEYS) if getattr(model, "obs_v3", False) else []
     if getattr(model, "wide", False):
         keys.append("fever_x")
+    # Q-学習-5：フィーバーの観測の版 2 のモデルだけ（今の版のモデルの入力の並びは変わらない）
+    if getattr(model, "fever_opp", False):
+        keys.append("fever_opp")
     return keys
 
 

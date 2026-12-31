@@ -39,7 +39,9 @@ TENSOR_KEYS = ("policy", "events", "events_len", "mask", "critic", "aux", "cand_
                # CURRICULUM_V2 §5：3 着確定の和了の印（mj-py は skip_win=True のときだけ返す。forward が方策の確率から外す）
                "skip_win",
                # CURRICULUM_V2 §17.2：広い卓（フィーバー）の足した配列（mj-py は広い卓のときだけ返す。ほかの卓の行には入らない）
-               "fever_x")
+               "fever_x",
+               # Q-学習-5：フィーバーの観測の版 2 の足した配列（mj-py は fever_opp=True のときだけ返す。model.fever_opp のモデルだけが読む）
+               "fever_opp")
 # 和了の行動の番号（mj_py.action_names() の 0・1。tests/test_skip_win.py で確かめる）
 ACT_TSUMO, ACT_RON = 0, 1
 RANK_KEYS = ("seat", "kyoku_start_scores", "kyoku_start_info", "kyotaku_now", "reward_rank_points", "reward_coef", "reward_base")
@@ -180,6 +182,9 @@ def forward(model: MjModel, t: dict[str, torch.Tensor], bf16: bool, critic: bool
     if getattr(model, "wide", False):
         # 広い卓のモデル：足した牌の打牌の候補（cand_logits）と model.fever_x が読む
         kw.setdefault("obs_x", {})["fever_x"] = t["fever_x"]
+        if getattr(model, "fever_opp", False):
+            if "fever_opp" in t:
+                kw["obs_x"]["fever_opp"] = t["fever_opp"]
     with torch.autocast(t["policy"].device.type, dtype=torch.bfloat16, enabled=bf16):
         out = model(
             t["policy"], t["events"][:, :ml], t["events_len"], t["mask"], t["critic"] if critic else None,
@@ -247,6 +252,8 @@ class Collector:
             **({"label_han_step": True} if getattr(cfg.model, "han_step_head", False) else {}),
             # recheck.record_push：押しの大きい判断の対局の牌譜を残す（record_all なら全部の判断の対局、RECHECK_CORRECT_PLAN §5.1）
             **({"record_logs": True} if cfg.recheck.enabled and cfg.recheck.record_picks and (cfg.recheck.record_push > 0 or cfg.recheck.record_all) else {}),
+            # Q-学習-5：model.fever_opp なら fever_opp を返させる（評価・柱・打ち比べの卓は x_env_kw が渡す）
+            **({"fever_opp": True} if getattr(cfg.model, "fever_opp", False) else {}),
         )
         self.seats = 4
         self.num_players = 3 if "sanma" in e.rules else 4

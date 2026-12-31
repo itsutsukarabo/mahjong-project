@@ -31,6 +31,21 @@ pub const FEVER_X_SECTIONS: [(&str, usize); 9] = [
 
 const PER_SEAT: usize = 11;
 
+/// 抜きでの昇格の条件を数える牌（`rules.fever.trigger_nuki` に入りうる牌。並びはこの順）
+const NUKI_KINDS: [KitaTile; 4] = [KitaTile::N, KitaTile::M1, KitaTile::Fi, KitaTile::Ba];
+
+/// フィーバーの観測の版 2 の足した配列 `fever_opp` の区画と長さ（Q-学習-5 の答え、オーナー 2026-12-31）。相手の席（自分から見た相対の席 1〜3。
+/// 三麻の 3 つ目は 0）ごとに、[`NUKI_KINDS`] の牌ごと：
+/// - `nuki_short`：抜きでの昇格の条件（`fever.trigger_nuki`、立直の後の抜きで入る `fever.promote_on_kita`）まで、その牌をあと何枚抜けばよいか / 4
+/// - `nuki_short_unseen`：その牌が足りない時（上が 0 でない時）だけ、その牌のまだ見えていない枚数 / 4（自分の手・河・鳴き・抜き・ドラ表示牌の外。足りなければ 0）
+///
+/// 条件の牌と枚数はルールのキーから読む（フィーバーのルールで決め打ちにしない）。7 での昇格（`trigger_sevens`）は相手の手の中が見えないので入れない
+pub const FEVER_OPP_SECTIONS: [(&str, usize); 2] =
+    [("nuki_short", 3 * 4), ("nuki_short_unseen", 3 * 4)];
+
+/// `fever_opp` の長さ
+pub const FEVER_OPP: usize = 24;
+
 /// `fever_x` の長さ
 pub const FEVER_X: usize = 128;
 
@@ -128,9 +143,50 @@ impl Observer {
     }
 }
 
+impl Observer {
+    /// `fever_opp`（[`FEVER_OPP_SECTIONS`]）
+    pub(super) fn fever_opp(&self, st: &State, seat: u8) -> Vec<f32> {
+        let n = st.riichi.len();
+        let want = &self.rules.fever.trigger_nuki;
+        let need = |t: &KitaTile| want.iter().filter(|x| *x == t).count() as u8;
+        let mut seen = st.visible;
+        for (k, x) in seen.iter_mut().enumerate() {
+            *x += st.own[k];
+        }
+        let mut short = [0f32; 3 * 4];
+        let mut unseen = [0f32; 3 * 4];
+        for r in 1..4 {
+            if r >= n {
+                continue;
+            }
+            let p = (usize::from(seat) + r) % n;
+            for (j, t) in NUKI_KINDS.iter().enumerate() {
+                let k = t.kind().index();
+                let miss = need(t).saturating_sub(st.nuki[p][k]);
+                let i = (r - 1) * 4 + j;
+                short[i] = f32::from(miss) / 4.0;
+                if miss > 0 {
+                    unseen[i] = f32::from(self.kind_copies[k].saturating_sub(seen[k])) / 4.0;
+                }
+            }
+        }
+        let mut f = Vec::with_capacity(FEVER_OPP);
+        f.extend(short);
+        f.extend(unseen);
+        debug_assert_eq!(f.len(), FEVER_OPP);
+        f
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sections_fill_fever_opp() {
+        let n: usize = FEVER_OPP_SECTIONS.iter().map(|s| s.1).sum();
+        assert_eq!(n, FEVER_OPP);
+    }
 
     #[test]
     fn sections_fill_fever_x() {

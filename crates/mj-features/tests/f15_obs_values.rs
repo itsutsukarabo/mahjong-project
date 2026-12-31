@@ -1542,3 +1542,115 @@ fn promotion_by_kita_reaches_the_observation() {
     );
     assert!(promotions >= want, "only {promotions} promotions by kita");
 }
+
+/// Q-学習-5 の答え（オーナー 2026-12-31）：フィーバーの観測の版 2 の `fever_opp`。手で作った局面で、相手の席ごとに
+/// 抜きでの昇格の条件（`fever.trigger_nuki` ＝ 1m・1m・Fm・Bm）まであと何枚か / 4 と、足りない牌のまだ見えていない枚数 / 4 を確かめる。
+/// 席 1 が 1m を 1 枚、席 2 が Fm を 1 枚抜いた後の、席 0 の観測。ふつうの卓では空
+#[test]
+fn fever_opp_counts_the_nuki_left_for_promotion() {
+    use mj_features::obs::{FEVER_OPP, FEVER_OPP_SECTIONS};
+    let rules = presets::fever_sanma();
+    let mut want = rules
+        .fever
+        .trigger_nuki
+        .iter()
+        .map(|t| t.kind().index())
+        .collect::<Vec<_>>();
+    want.sort();
+    let (m1, fm, bm) = (0usize, 2usize, 4usize);
+    assert_eq!(
+        want,
+        [m1, m1, fm, bm],
+        "the preset's trigger is 1m 1m Fm Bm"
+    );
+    let copies = mj_core::wall::kind_copies(&rules.tiles);
+    assert_eq!([copies[m1], copies[fm], copies[bm]], [4, 2, 2]);
+    let obs = Observer::new(&rules);
+    let Event::KyokuStart(s0) = start(&rules, "1p 2p 3p 4p 6p 7p 8p 9p 1s 1s 2s E E") else {
+        unreachable!()
+    };
+    let mut s = *s0;
+    // ドラ表示牌は抜きの牌でない牌にする（見えている枚数を手で数えるため）
+    s.dora_indicator = "S".parse().unwrap();
+    let kita = |actor: u8, pai: &str| Event::Kita {
+        actor,
+        pai: pai.parse().unwrap(),
+        tsumogiri: true,
+        fever: None,
+    };
+    let rinshan = |actor: u8, pai: &str| Event::Tsumo {
+        actor,
+        pai: pai.parse().unwrap(),
+        rinshan: true,
+    };
+    let ev = vec![
+        Event::KyokuStart(Box::new(s)),
+        draw(0, "W"),
+        cut(0, "W"),
+        draw(1, "1m"),
+        kita(1, "1m"),
+        rinshan(1, "C"),
+        cut(1, "C"),
+        draw(2, "Fm"),
+        kita(2, "Fm"),
+        rinshan(2, "C"),
+        cut(2, "C"),
+        draw(0, "F"),
+    ];
+    let o = obs.observe(&ev, 0, &[dahai("F")], &RewardInput::default());
+    assert_eq!(
+        FEVER_OPP_SECTIONS.iter().map(|s| s.1).sum::<usize>(),
+        FEVER_OPP
+    );
+    assert_eq!(o.fever_opp.len(), FEVER_OPP);
+    // 並び：相手（相対の席 1・2・3）× 牌（N・1m・Fm・Bm）
+    let short = &o.fever_opp[..12];
+    let unseen = &o.fever_opp[12..];
+    // 席 1：1m があと 1 枚、Fm・Bm が 1 枚ずつ。北は条件にない
+    assert_eq!(&short[0..4], &[0.0, 0.25, 0.25, 0.25]);
+    // 席 2：1m があと 2 枚、Fm は足りた、Bm が 1 枚
+    assert_eq!(&short[4..8], &[0.0, 0.5, 0.0, 0.25]);
+    // まだ見えていない枚数：1m は 4 − 抜かれた 1、Fm は 2 − 抜かれた 1、Bm は 2（足りない牌だけ）
+    assert_eq!(&unseen[0..4], &[0.0, 0.75, 0.25, 0.5]);
+    assert_eq!(&unseen[4..8], &[0.0, 0.75, 0.0, 0.5]);
+    // 三麻の 3 つ目の相手はない
+    assert!(short[8..].iter().chain(&unseen[8..]).all(|x| *x == 0.0));
+    // 自分の手の 1m も見えている枚数に入る（席 2 から見ると、席 0 の手の外の 1m は抜かれた 1 枚だけ見えている）
+    let o2 = obs.observe(&ev[..9], 2, &[], &RewardInput::default());
+    // 席 2 から見て、相対の席 1 は席 0（何も抜いていない）、2 は席 1
+    assert_eq!(&o2.fever_opp[0..4], &[0.0, 0.5, 0.25, 0.25]);
+    assert_eq!(&o2.fever_opp[4..8], &[0.0, 0.25, 0.25, 0.25]);
+    // 席 2 の見えていない枚数は、席 2 の配牌（手で決めていない）を引いて数える：1m は 4 − 抜かれた 1 − 手、Fm は 2 − 自分で抜いた 1 − 手
+    let Event::KyokuStart(s2) = &ev[0] else {
+        unreachable!()
+    };
+    let in_hand = |k: usize| {
+        s2.tehais[2]
+            .iter()
+            .filter(|t| t.kind().index() == k)
+            .count() as f32
+    };
+    let left = |c: f32| c.max(0.0) / 4.0;
+    assert_eq!(
+        &o2.fever_opp[12..16],
+        &[
+            0.0,
+            left(3.0 - in_hand(m1)),
+            left(1.0 - in_hand(fm)),
+            left(2.0 - in_hand(bm))
+        ]
+    );
+    // ふつうの卓（広い卓でない）は空
+    let plain = presets::tenhou_sanma();
+    let po = Observer::new(&plain);
+    let o3 = po.observe(
+        &[
+            start(&plain, "1p 2p 3p 4p 6p 7p 8p 9p 1s 1s 2s E E"),
+            draw(0, "F"),
+        ],
+        0,
+        &[dahai("F")],
+        &RewardInput::default(),
+    );
+    assert!(o3.fever_opp.is_empty() && o3.fever_x.is_empty());
+}

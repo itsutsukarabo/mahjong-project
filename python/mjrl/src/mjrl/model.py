@@ -275,6 +275,16 @@ class MjModel(nn.Module):
             import mj_py
 
             self.x_fever = mlp(sum(w for _, w in mj_py.fever_x_sections()), d, d)
+        # Q-学習-5 の答え（オーナー 2026-12-31）：フィーバーの観測の版 2 の足した配列 fever_opp（相手の抜きでの昇格の近さ）を状態トークンに足す。
+        # fever_x とは別の配列なので、今の版のモデル（fever_opp なし）の入力は変わらない
+        self.fever_opp = bool(getattr(cfg, "fever_opp", False))
+        self.x_fever_opp = None
+        if self.fever_opp:
+            if self.x_fever is None:
+                raise ValueError("model.fever_opp needs model.fever_x (a wide table)")
+            import mj_py
+
+            self.x_fever_opp = mlp(sum(w for _, w in mj_py.fever_opp_sections()), d, d)
         self.x_rules = None
         if getattr(cfg, "rules_x3", False):
             import mj_py
@@ -432,6 +442,10 @@ class MjModel(nn.Module):
             if xs is None or "fever_x" not in xs:
                 raise ValueError("model.fever_x needs fever_x (mj_py VecEnv on a fever table)")
             st = st + self.x_fever(xs["fever_x"].float())
+        if self.x_fever_opp is not None:
+            if xs is None or "fever_opp" not in xs:
+                raise ValueError("model.fever_opp needs fever_opp (mj_py VecEnv(..., fever_opp=True) on a fever table)")
+            st = st + self.x_fever_opp(xs["fever_opp"].float())
         if self.x_rules is not None:
             st = st + self.x_rules(self.rules_x3_vec).unsqueeze(0)
         if self.obs_v2 or self.obs_v3:
@@ -635,6 +649,9 @@ def x_env_kw(*objs) -> dict:
         out["obs_x"] = 3
     elif 2 in vers:
         out["obs_x"] = True
+    # Q-学習-5：設定（Config の model）かモデルが fever_opp を読むなら、mj-py に fever_opp を返させる（ほかの席の今の版のモデルは読まない）
+    if any(bool(getattr(x, "fever_opp", False)) for o in objs if o is not None for x in (o, getattr(o, "model", None)) if x is not None):
+        out["fever_opp"] = True
     # CURRICULUM_V2 §5：設定（Config）が 3 着確定の和了を外す（env.skip_win）なら、mj-py に印を作らせ、RuleBot の席もその和了をしない
     if any(getattr(getattr(o, "env", None), "skip_win", False) for o in objs if o is not None):
         out["skip_win"] = True
