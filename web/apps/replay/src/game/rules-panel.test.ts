@@ -1,7 +1,7 @@
 // 対局中のルールのパネルの場所（GAME_UI §9.27、オーナー 2026-12-30：下限 200px・上限 360px、狭ければ重ねる）と、右上の 3 つのボタン
 import { screenFit } from "@mj/table-overlay";
 import { describe, expect, it } from "vitest";
-import { topButtons } from "./layout";
+import { minFontPx, TOP_BUTTON, topButtons } from "./layout";
 import { PANEL, panelBox } from "./rules-panel";
 
 // 2D の表の形（1920×1080 の座標。手元の測り 2026-12-29 の 2D：右の空きの左の端 1593 ＝ 右の席の札の右の端）
@@ -66,5 +66,24 @@ describe("topButtons (GAME_UI 9.27)", () => {
     for (const r of [t.rules, t.settings, t.exit]) expect([r.y, r.h, Math.round(r.w * 100) / 100]).toEqual([10, 48, 84]);
     expect(t.settings.x - (t.rules.x + t.rules.w)).toBeCloseTo(8, 9);
     expect(t.exit.x - (t.settings.x + t.settings.w)).toBeCloseTo(8, 9);
+  });
+  it("does not grow at the PC sizes (the text floor is at most 21.6 px there)", () => {
+    for (const s of [1, 2 / 3, 600 / 1080]) expect(topButtons(RECTS_2D.settings, RECTS_2D.exit, minFontPx(s, 1))).toEqual(topButtons(RECTS_2D.settings, RECTS_2D.exit));
+  });
+  it("grows each to its own words at the text floor at phone sizes, keeping the right end and the gap (Q-対戦-6)", () => {
+    const f = minFontPx(375 / 1080, 1);
+    const t = topButtons(RECTS_2D.settings, RECTS_2D.exit, f);
+    [t.rules, t.settings, t.exit].forEach((r, i) => {
+      // 枠に入る方（設定・退出の 2 字）は今の幅 84 のまま
+      expect(r.w).toBeCloseTo(Math.max(84, TOP_BUTTON.wEm[i]! * f + TOP_BUTTON.edge), 9);
+      expect(r.h).toBeCloseTo(TOP_BUTTON.hEm * f + TOP_BUTTON.edge, 9);
+      expect(r.y).toBe(10);
+    });
+    expect(t.exit.x + t.exit.w).toBeCloseTo(1739 + 130, 9);
+    expect(t.settings.x - (t.rules.x + t.rules.w)).toBeCloseTo(8, 9);
+    expect(t.rules.w).toBeGreaterThan(84);
+    expect(t.rules.x).toBeLessThan(1601);
+    // 四麻の上の席の札（1329〜1519）の右に収まる
+    expect(t.rules.x).toBeGreaterThan(1329 + 190);
   });
 });

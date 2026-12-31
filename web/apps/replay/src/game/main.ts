@@ -21,7 +21,7 @@ import { Flashes, type GameEndParts, ResultShow, type FlashUse, WIND_JA, capture
 import { type DrawnUse, type LogRules, cuesBetween, endChips } from "@mj/table-model";
 import { type GameAuto, gameAuto } from "./auto";
 import { placeOverlays, type Rect, screenFit } from "@mj/table-overlay";
-import { actionRects, fitScreen, gameRows, overPickedRect, placeAtRect, screenName, topButtons, useView3d, windowSize } from "./layout";
+import { actionRects, fitScreen, gameRows, minFontPx, overPickedRect, placeAtRect, screenName, topButtons, useView3d, windowSize } from "./layout";
 import { changedItems, type PanelBox, panelBox, panelShort, renderRulesPanel } from "./rules-panel";
 import { plainTabKey, tabKey } from "@mj/engine/stats-key";
 import { type GL3D, type Screen3D, mountGL, render3D, rows3d } from "@mj/render-3d";
@@ -419,7 +419,9 @@ function fit(): void {
   fitRects = rects;
   AUTO.forEach((id, i) => placeAtRect($(id), rects[`auto-${i}`]!));
   // 右上の並び：表の「設定」「退出」の枠に、ルール・設定・退出の 3 つ（GAME_UI §9.27）
-  const top = topButtons(rects.settings!, rects.exit!);
+  // 字の下限で伸びた時は右の端から左へ（Q-対戦-6）。パネルの場所は伸びた並びの下から
+  const top = topButtons(rects.settings!, rects.exit!, minFontPx(scale, window.devicePixelRatio));
+  fitRects = { ...rects, settings: { ...top.rules, w: top.settings.x + top.settings.w - top.rules.x }, exit: top.exit };
   placeAtRect($("rulesBtn"), top.rules);
   placeAtRect($("settings"), top.settings);
   placeAtRect($("exit"), top.exit);

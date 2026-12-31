@@ -61,14 +61,29 @@ export function placeAtRect(e: HTMLElement, r: Rect): void {
 }
 
 /**
- * 右上の並び（GAME_UI §9.27、オーナー 2026-12-30）：置き場所の表の「設定」「退出」の 2 つの枠（左の端から右の端まで）に、
- * 「ルール」「設定」「退出」の 3 つを同じ幅・同じ間で並べる。間は表の 2 つの枠の間のまま
+ * 右上の 3 つのボタンの字と、字に合わせた一番小さい大きさ（Q-対戦-6 の答え a、オーナー 2026-12-31）。字は `max(font, 字の下限)`、
+ * 幅はそれぞれの字の数（ルール 3・設定 2・退出 2。em）＋枠と少しの余り（6px：枠 2px の左右と、字の幅の丸めの分）、高さは 1 行（em）＋同じ 6px。
+ * game.html の `#rulesBtn`・`#settings`・`#exit` の min-width・min-height と同じ値
  */
-export function topButtons(settings: Rect, exit: Rect): { rules: Rect; settings: Rect; exit: Rect } {
+export const TOP_BUTTON = { font: 20, wEm: [3, 2, 2], hEm: 1.5, edge: 6 } as const;
+
+/**
+ * 右上の並び（GAME_UI §9.27、オーナー 2026-12-30）：置き場所の表の「設定」「退出」の 2 つの枠（左の端から右の端まで）に、
+ * 「ルール」「設定」「退出」の 3 つを同じ幅・同じ間で並べる。間は表の 2 つの枠の間のまま。
+ * minFont（画面の座標の字の下限、minFontPx）で字が大きくなり枠に入らない時は、それぞれを字に合わせて伸ばし（幅は字の数で違う）、
+ * 右の端はそのままで左へ伸ばす（Q-対戦-6 の答え a。PC の 3 つの大きさでは伸びない。3 つを同じ幅にすると、3D の三麻の 667×375 で上の席の札に届く）
+ */
+export function topButtons(settings: Rect, exit: Rect, minFont = 0): { rules: Rect; settings: Rect; exit: Rect } {
   const gap = exit.x - (settings.x + settings.w);
-  const w = (exit.x + exit.w - settings.x - 2 * gap) / 3;
-  const at = (i: number): Rect => ({ x: settings.x + i * (w + gap), y: settings.y, w, h: settings.h });
-  return { rules: at(0), settings: at(1), exit: at(2) };
+  const right = exit.x + exit.w;
+  const even = (right - settings.x - 2 * gap) / 3;
+  const f = Math.max(TOP_BUTTON.font, minFont);
+  const ws = TOP_BUTTON.wEm.map((em) => Math.max(even, em * f + TOP_BUTTON.edge));
+  const h = Math.max(settings.h, TOP_BUTTON.hEm * f + TOP_BUTTON.edge);
+  const [rules, set, ex] = ws as [number, number, number];
+  const exitX = right - ex;
+  const setX = exitX - gap - set;
+  return { rules: { x: setX - gap - rules, y: settings.y, w: rules, h }, settings: { x: setX, y: settings.y, w: set, h }, exit: { x: exitX, y: settings.y, w: ex, h } };
 }
 
 /** ボタンの幅（左から右へ。kinds はボタンの種類） */

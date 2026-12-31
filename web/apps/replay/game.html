@@ -48,6 +48,9 @@
       #clock[data-state="reserve"] .bar { display: block; }
       /* キーで動かす手牌の印（←／→） */
       #table .slot[data-cursor] { outline: 3px solid #ffd166; outline-offset: 2px; border-radius: 6px; }
+      /* 右上の 3 つ（Q-対戦-6 の答え a）：字に下限、大きさは字に合わせる（src/game/layout.ts の TOP_BUTTON と同じ値。場所は topButtons で右の端から） */
+      #rulesBtn, #settings, #exit { font-size: max(20px, var(--mj-min-font, 0px)); padding: 0; min-width: calc(2em + 6px); min-height: calc(1.5em + 6px); }
+      #rulesBtn { min-width: calc(3em + 6px); }
       #own > #formTag { display: flex; align-items: center; padding: 0 14px; font-size: max(20px, var(--mj-min-font, 0px)); color: #9fb0c3; white-space: nowrap; pointer-events: none; }
       #own > #hint { display: flex; align-items: center; justify-content: flex-end; color: #c9d4e2; pointer-events: none; }
       /* 自動の設定：オン・オフは色だけでなく、丸の中の塗り・枠の太さ・字の太さで分ける（§9.8） */

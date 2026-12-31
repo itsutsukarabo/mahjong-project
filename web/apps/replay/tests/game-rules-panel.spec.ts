@@ -372,3 +372,54 @@ for (const [w, h] of [[1024, 768], [1280, 720]] as const)
         await page.screenshot({ path: `${dir}/full-${w}x${h}-${view3d ? "3d" : "2d"}.png` });
       }
     });
+
+// スマホの大きさ（横向き、devicePixelRatio 1）でも、右上の 3 つの字は下限（描かれる大きさ 12px）より小さくならず、ボタンは字に合わせて
+// 右の端から左へ伸びる。字はボタンからはみ出さず、ほかの部品（席の札・ドラ・自動の設定・持ち時間・行動のボタン・牌）と重ならない
+// （Q-対戦-6 の答え a、オーナー 2026-12-31。前は 844×390 で 7.22px。重なりは GAME_UI §9.10 の四角の確かめと同じ形）
+for (const [w, h] of [[844, 390], [667, 375]] as const)
+  for (const rules of ["tenhou-yonma", "tenhou-sanma"])
+    for (const view3d of [false, true])
+      test(`the three top buttons keep the text floor and grow to the left without touching anything at ${w}x${h} ${rules} ${view3d ? "3D" : "2D"}`, async ({ page }) => {
+        await solo(page, w, h, `&rules=${rules}${view3d ? "&view=3d" : ""}`);
+        const got = await page.evaluate(() => {
+          const k = window.__game.scale() * window.devicePixelRatio;
+          const box = (e: Element | Range) => {
+            const r = e.getBoundingClientRect();
+            return { x: r.x, y: r.y, w: r.width, h: r.height };
+          };
+          const tops = ["rulesBtn", "settings", "exit"].map((id) => {
+            const b = document.getElementById(id)!;
+            const range = document.createRange();
+            range.selectNodeContents(b);
+            return { id, r: box(b), t: box(range), real: parseFloat(getComputedStyle(b).fontSize) * k, clip: b.scrollWidth > b.clientWidth || b.scrollHeight > b.clientHeight, sizes: [b.scrollWidth, b.clientWidth, b.scrollHeight, b.clientHeight] };
+          });
+          const seen = (e: HTMLElement) => e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && e.getBoundingClientRect().width > 0;
+          const others = [
+            ...[...document.querySelectorAll<HTMLElement>("#own > *:not(#rulesBtn):not(#settings):not(#exit):not(#controls), #controls > button")].filter((e) => seen(e) && (e.id !== "hint" || e.textContent!.trim() !== "")),
+            ...document.querySelectorAll<HTMLElement>("#table .fx-overlay > *, #table .tile"),
+          ]
+            .filter(seen)
+            .map((e) => ({ id: e.id || e.dataset.part || e.className || e.tagName, r: box(e) }));
+          return { tops, others, win: [window.innerWidth, window.innerHeight] };
+        });
+        const near = (a: R, b: R) => Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) > 0.5 && Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > 0.5;
+        console.log(`top buttons ${w}x${h} ${rules} ${view3d ? "3D" : "2D"}: ${got.tops.map((g) => `${g.id} ${g.r.w.toFixed(1)}×${g.r.h.toFixed(1)} at ${g.r.x.toFixed(1)} 字 ${g.real.toFixed(2)}px`).join("・")}`);
+        expect(got.others.length).toBeGreaterThan(5);
+        for (const g of got.tops) {
+          expect(g.real, `${g.id} の字`).toBeGreaterThanOrEqual(12 - 0.01);
+          expect(g.clip, `${g.id} の字があふれる ${g.sizes.join(",")}`).toBe(false);
+          expect(g.t.x >= g.r.x - 0.5 && g.t.x + g.t.w <= g.r.x + g.r.w + 0.5 && g.t.y >= g.r.y - 0.5 && g.t.y + g.t.h <= g.r.y + g.r.h + 0.5, `${g.id} の字がボタンの外に出る ${JSON.stringify(g)}`).toBe(true);
+          expect(g.r.x >= 0 && g.r.y >= 0 && g.r.x + g.r.w <= got.win[0]! + 0.5 && g.r.y + g.r.h <= got.win[1]!, `${g.id} が窓の外`).toBe(true);
+          const touching = got.others.filter((o) => near(g.r, o.r)).map((o) => `${o.id} ${JSON.stringify(o.r)}`);
+          expect(touching, `${g.id} と重なる部品`).toEqual([]);
+        }
+        for (let i = 0; i + 1 < got.tops.length; i++) expect(near(got.tops[i]!.r, got.tops[i + 1]!.r)).toBe(false);
+        // 高さはそろい、幅は字の数に合わせる（ルールは 3 字、設定・退出は 2 字で同じ幅）
+        expect(new Set(got.tops.map((g) => g.r.h.toFixed(2))).size).toBe(1);
+        expect(got.tops[1]!.r.w).toBeCloseTo(got.tops[2]!.r.w, 1);
+        expect(got.tops[0]!.r.w).toBeGreaterThanOrEqual(got.tops[1]!.r.w);
+        await page.locator("#rulesBtn").click();
+        await expect(page.locator("#rulesPanel")).toBeVisible();
+        const panel = await page.locator("#rulesPanel").boundingBox();
+        for (const g of got.tops) expect(near(g.r, { x: panel!.x, y: panel!.y, w: panel!.width, h: panel!.height }), `${g.id} とルールのパネル`).toBe(false);
+      });

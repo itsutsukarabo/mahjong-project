@@ -120,7 +120,7 @@ for (const [w, h] of [[844, 390], [667, 375]] as const) {
       const page = await ctx.newPage();
       const root = await OPEN[id]!(page, "&time=none");
       await expect(page.locator(root)).toBeVisible();
-      // 窓の中の字だけ（窓の外の上のボタン 3 つは Q-対戦-6）
+      // 窓の中の字だけ（窓の外の上のボタン 3 つは game-rules-panel.spec.ts の「the three top buttons keep the text floor…」。Q-対戦-6）
       const all = await texts(page, root);
       expect(all.length, id).toBeGreaterThan(3);
       const fields = await page.evaluate((r) => {
