@@ -30,6 +30,8 @@ let seed = "";
 let screen = "";
 let argsFile = "";
 beforeEach(async () => {
+  // 用意は git を 10 回ほど起動するので、フックの既定の 10 秒では重い時に届かない（12/31 14:16〜14:26 JST、CPU 100% のフィーバーの push の検査）。
+  // テストと同じ、止まった時の打ち切りだけの上限 STOP_MS を付ける（SESSION_RULES §2.1 の 1）
   root = mkdtempSync(join(tmpdir(), "mj-update-screen-"));
   const origin = join(root, "origin.git");
   seed = join(root, "seed");
@@ -60,10 +62,11 @@ beforeEach(async () => {
   await git(screen, "checkout", "-q", "--detach");
   argsFile = join(root, "serve-args.txt");
   writeFileSync(argsFile, "# 見本\n--run C:/runs/a\n--gen http://127.0.0.1:1  --gen-timeout 30000\n");
-});
+}, STOP_MS);
 afterEach(() => {
-  if (root) rmSync(root, { recursive: true, force: true });
-});
+  // 打ち切られた git・PowerShell が少しの間フォルダをつかんでいる時（EPERM）は、やり直して消す
+  if (root) rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+}, STOP_MS);
 
 /** 写しの WASM を「今のソースから作った」形にする（build:wasm が書く build-info.json と同じ中身。決め方は wasmSourcesCommit） */
 const gitSync = (cwd: string, args: string[]): string | null => {
