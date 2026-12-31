@@ -159,6 +159,8 @@ test("a game with detailed settings: the worker gets {base, edits} and the log h
   for (const o of ["#opp1", "#opp2"]) await page.locator(o).selectOption("rulebot");
   await page.locator("#rulesOpen").click();
   await row(page, "table.length").locator("select").selectOption("tonpuu");
+  // 長さがエンジンに届いて窓を描き直すまで待つ（描き直しの前に打った欄は捨てられ、change が基本の値のまま届いた：CI run 52951567168、2026-12-31）
+  await expect(page.locator("#length option:checked")).toHaveText("東風戦");
   await row(page, "points.starting").locator("input").fill("40000");
   await row(page, "points.starting").locator("input").dispatchEvent("change");
   // 値がエンジンに届いた印（長さは数えない）を待ってから、描き直した欄の値を見る（fill の直後の欄は、届く前から 40000）
