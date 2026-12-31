@@ -1,0 +1,17 @@
+Copyright (c) 2026 五束ラボ. All rights reserved.
+
+このリポジトリのソースコード・文書・データ・設定（下に書く第三者の素材を除く）の著作権は、五束ラボに帰属します。
+著作権者の書面による許可なく、複製・改変・再配布・公開・販売・商用利用・ほかのソフトウェアやサービスへの組み込み・機械学習の学習データとしての利用をしてはいけません。
+GitHub の利用規約が公開のリポジトリについて認める範囲（GitHub の上での閲覧とフォーク）のほかは、どんな使い方も許可していません。
+
+第三者の素材（牌の絵・フォント・音など）は、それぞれの使用許諾に従います。素材ごとの出典と使用許諾は docs/spec/ASSETS.md と、各素材の置き場の LICENSE を見てください。
+
+---
+
+Copyright (c) 2026 五束ラボ. All rights reserved.
+
+The source code, documents, data and configuration in this repository (except the third-party assets noted below) are the property of the copyright holder.
+No permission is granted to copy, modify, redistribute, publish, sell, use commercially, incorporate into other software or services, or use as machine-learning training data, without prior written permission from the copyright holder.
+No use is permitted beyond what the GitHub Terms of Service allow for public repositories (viewing and forking on GitHub).
+
+Third-party assets (tile images, fonts, sounds, etc.) remain under their own licenses. See docs/spec/ASSETS.md and the LICENSE file in each asset folder.
