@@ -1,0 +1,347 @@
+//! 牌の設定の画面の口（段 3、GAME_TILES_UI §6。対戦の持ち物）：効果の番号表・CSV の読み書き・今の牌の表の見方。
+//!
+//! ルールの決まり（何枚まで・どの色が付くか・効果の範囲・組み合わせ）は mj-core（`Rules::validate`・`Tile::colored`・
+//! `effect::check_tile_effects`・`TileTable`）が決める。ここは CSV の形（列・番号の書き方・行の番号）と、mj-core の答えを
+//! 画面の形に並べるだけ（CLAUDE.md 原則 1）。今の牌のキーを `tiles.set` の行に直す所（G6・G3）は mj-core の関数を待つ
+//! （Q-対戦-10 の答えの (2)。ここでは作らない）
+use mj_core::effect::{self, EFFECTS};
+use mj_core::rules::{TileColor, TileSetRow};
+use mj_core::tile::{Tile, TileKind, Variant};
+use mj_core::tile_table::TileTable;
+use serde_json::{Value, json};
+
+/// 効果の番号表（GAME_TILES_UI §6 の `effects()`）。mj-core の `EFFECTS` から、同じ順に `{ id, name, title, max, made }`
+/// （Q-配信-4 の答え a：log-types の generated/effects.ts と同じ列・同じ順。手で写さない）
+pub fn effects_json() -> Value {
+    Value::Array(
+        EFFECTS
+            .iter()
+            .map(|r| json!({"id": r.id, "name": r.name, "title": r.title, "max": r.max, "made": r.made}))
+            .collect(),
+    )
+}
+
+/// CSV の色の列の言葉（GAME_TILES_UI §2.1）。英字は `TileColor` の名前（`plain`・`red` など）と、黒の `none`（§2.1 の英字）も読む
+const COLOR_WORDS: &[(TileColor, &str)] = &[
+    (TileColor::Plain, "なし"),
+    (TileColor::Red, "赤"),
+    (TileColor::Silver, "銀"),
+    (TileColor::Gold, "金"),
+    (TileColor::Rainbow, "虹"),
+    (TileColor::Pocchi, "白ポッチ"),
+    (TileColor::Fi, "フィ萬"),
+    (TileColor::Ba, "バ萬"),
+];
+
+fn color_word(c: TileColor) -> &'static str {
+    COLOR_WORDS
+        .iter()
+        .find(|(x, _)| *x == c)
+        .map(|(_, w)| *w)
+        .expect("every color has a word")
+}
+
+fn color_of(s: &str) -> Option<TileColor> {
+    COLOR_WORDS
+        .iter()
+        .find(|(_, w)| *w == s)
+        .map(|(c, _)| *c)
+        .or_else(|| TileColor::ALL.iter().copied().find(|c| c.as_str() == s))
+        .or((s == "none").then_some(TileColor::Plain))
+}
+
+/// 色の並び（黒 → 赤 → 銀 → 金 → 虹 → 白ポッチ。`TileColor` の並びのまま）
+fn color_index(c: TileColor) -> usize {
+    TileColor::ALL
+        .iter()
+        .position(|x| *x == c)
+        .expect("a color")
+}
+
+/// 行を画面と CSV の並び（牌の種類の順、同じ種類の中は色の順）に。種類の読めない行は後ろ（validate が断る）
+pub fn sorted(rows: &[TileSetRow]) -> Vec<TileSetRow> {
+    let mut out = rows.to_vec();
+    out.sort_by_key(|r| {
+        (
+            r.kind().map_or(usize::MAX, |k| k.index()),
+            color_index(r.color),
+        )
+    });
+    out
+}
+
+/// 見出しの行（書き出しは必ず付ける。G5）
+pub const CSV_HEADER: &str = "牌,色,枚数,効果,数";
+
+/// CSV に書き出す（GAME_TILES_UI §2.1・§2.4）。改行は CRLF。BOM は付けない（ファイルにする時に画面が付ける）。
+/// 効果の列は「番号:名前」（名前は `EFFECTS` の title）
+pub fn csv_write(rows: &[TileSetRow]) -> String {
+    let mut out = String::from(CSV_HEADER);
+    out.push_str("\r\n");
+    for r in sorted(rows) {
+        let mut cols = vec![
+            r.tile.clone(),
+            color_word(r.color).to_string(),
+            r.count.to_string(),
+        ];
+        for &(id, v) in &r.effects {
+            let name = effect::info_of(id).map_or("", |i| i.title);
+            cols.push(format!("{id}:{name}"));
+            cols.push(v.to_string());
+        }
+        out.push_str(&cols.join(","));
+        out.push_str("\r\n");
+    }
+    out
+}
+
+/// CSV の読めない所の 1 つ（行の番号は 1 から。見出しも 1 行に数える）
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CsvError {
+    pub line: usize,
+    pub message: String,
+}
+
+/// CSV を読む（GAME_TILES_UI §2.1・§2.3）。1 つでも読めない行があれば全部の間違いを返す（何も変えない）。
+/// ここで見るのは、行ごとの形（列・牌・色・数）と、mj-core が 1 つの牌だけで答えられる決まり（色が付く牌か・効果の番号と範囲と組み合わせ）、
+/// 同じ「牌 × 色」の 2 行。全体の決まり（1 種類の合計・牌山の合計・対局になるか）は、読んだ表を `tiles.set` にして validate が見る
+pub fn csv_read(text: &str) -> Result<Vec<TileSetRow>, Vec<CsvError>> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut rows: Vec<(usize, TileSetRow)> = Vec::new();
+    let mut errs = Vec::new();
+    for (i, raw) in text.split('\n').enumerate() {
+        let line = i + 1;
+        let raw = raw.strip_suffix('\r').unwrap_or(raw);
+        let mut cols: Vec<&str> = raw.split(',').map(str::trim).collect();
+        while cols.last().is_some_and(|c| c.is_empty()) {
+            cols.pop();
+        }
+        if cols.is_empty() || cols[0].starts_with('#') || (line == 1 && cols[0] == "牌") {
+            continue;
+        }
+        let mut err = |m: String| {
+            errs.push(CsvError {
+                line,
+                message: format!("{line} 行目：{m}"),
+            })
+        };
+        if cols.len() < 3 {
+            err("牌・色・枚数の 3 つが要ります".into());
+            continue;
+        }
+        let kind = cols[0]
+            .parse::<Tile>()
+            .ok()
+            .filter(|t| t.variant() == Variant::Plain && t.to_string() == cols[0])
+            .map(|t| t.kind());
+        let Some(kind) = kind else {
+            err(format!(
+                "牌「{}」は分かりません（1m〜9s・E S W N P F C）",
+                cols[0]
+            ));
+            continue;
+        };
+        let Some(color) = color_of(cols[1]) else {
+            err(format!(
+                "色「{}」は分かりません（なし・赤・銀・金・虹・白ポッチ）",
+                cols[1]
+            ));
+            continue;
+        };
+        if Tile::colored(kind, color.variant()).is_none() {
+            err(format!(
+                "{} に{}は付けられません",
+                cols[0],
+                color_word(color)
+            ));
+            continue;
+        }
+        let Ok(count) = cols[2].parse::<u8>() else {
+            err(format!("枚数は 0 以上の整数です（「{}」）", cols[2]));
+            continue;
+        };
+        let pairs = &cols[3..];
+        if pairs.len() % 2 == 1 {
+            err(format!(
+                "効果「{}」に数がありません",
+                pairs[pairs.len() - 1]
+            ));
+            continue;
+        }
+        let mut effects = Vec::new();
+        let mut bad = false;
+        for p in pairs.chunks(2) {
+            let id_text = p[0].split(':').next().unwrap_or("").trim();
+            let Some(id) = id_text
+                .parse::<u16>()
+                .ok()
+                .filter(|&id| effect::info_of(id).is_some())
+            else {
+                let known: Vec<String> = EFFECTS.iter().map(|r| r.id.to_string()).collect();
+                err(format!(
+                    "効果の番号「{id_text}」は分かりません（{}）",
+                    known.join("・")
+                ));
+                bad = true;
+                break;
+            };
+            let Ok(v) = p[1].parse::<u32>() else {
+                err(format!("効果 {id} の数は 0 以上の整数です（「{}」）", p[1]));
+                bad = true;
+                break;
+            };
+            effects.push((id, v));
+        }
+        if bad {
+            continue;
+        }
+        if let Err(m) = effect::check_tile_effects(&effects) {
+            err(m);
+            continue;
+        }
+        let row = TileSetRow {
+            tile: cols[0].to_string(),
+            color,
+            count,
+            effects,
+        };
+        if let Some((first, _)) = rows
+            .iter()
+            .find(|(_, r)| r.kind() == Some(kind) && r.color == color)
+        {
+            err(format!(
+                "{} の{}は {first} 行目にもあります",
+                cols[0],
+                color_word(color)
+            ));
+            continue;
+        }
+        rows.push((line, row));
+    }
+    if errs.is_empty() {
+        Ok(rows.into_iter().map(|(_, r)| r).collect())
+    } else {
+        Err(errs)
+    }
+}
+
+/// 牌の表の見方（GAME_TILES_UI §1.2 の下の合計。`tiles_view` の一部）：牌山の合計と、種類ごとの合計（色を足した数）。
+/// 数は mj-core の `TileTable` のもの（牌の設定の卓は `tiles.set` から、そうでない卓は今の牌のキーから）
+pub fn totals_json(table: &TileTable) -> Value {
+    let counts = table.kind_counts();
+    let kinds: Vec<Value> = TileKind::all()
+        .zip(counts.iter())
+        .map(|(k, &n)| json!({"tile": k.to_string(), "count": n}))
+        .collect();
+    json!({"tiles": counts.iter().map(|&n| u32::from(n)).sum::<u32>(), "kinds": kinds})
+}
+
+/// 行を JSON に（画面に渡す形。`tiles.set` の 1 行と同じ欄）
+pub fn rows_json(rows: &[TileSetRow]) -> Value {
+    serde_json::to_value(sorted(rows)).expect("rows are plain data")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(tile: &str, color: TileColor, count: u8, effects: &[(u16, u32)]) -> TileSetRow {
+        TileSetRow {
+            tile: tile.into(),
+            color,
+            count,
+            effects: effects.to_vec(),
+        }
+    }
+
+    #[test]
+    fn effects_are_the_engine_table_in_order() {
+        let v = effects_json();
+        let a = v.as_array().unwrap();
+        assert_eq!(a.len(), EFFECTS.len());
+        for (x, r) in a.iter().zip(EFFECTS) {
+            assert_eq!(
+                x,
+                &json!({"id": r.id, "name": r.name, "title": r.title, "max": r.max, "made": r.made})
+            );
+        }
+        assert_eq!(a[0]["title"], "ドラ");
+    }
+
+    #[test]
+    fn csv_round_trip_keeps_every_row() {
+        let rows = vec![
+            row("5p", TileColor::Gold, 1, &[(1, 2)]),
+            row("1m", TileColor::Plain, 4, &[]),
+            row("5p", TileColor::Plain, 3, &[]),
+            row("5p", TileColor::Red, 1, &[(1, 1), (2, 1)]),
+            row("P", TileColor::Pocchi, 1, &[]),
+        ];
+        let text = csv_write(&rows);
+        assert!(text.starts_with("牌,色,枚数,効果,数\r\n1m,なし,4\r\n5p,なし,3\r\n5p,赤,1,1:ドラ,1,2:祝儀,1\r\n5p,金,1,1:ドラ,2\r\n"));
+        assert!(text.ends_with("P,白ポッチ,1\r\n"));
+        assert_eq!(csv_read(&text).unwrap(), sorted(&rows));
+        // BOM 付き・LF だけ・見出しなし・注・空の行・行の終わりの空の列も同じに読む
+        let other = "\u{feff}# 注\n\n5p,金,1,1,2,,\n1m,none,4\n5p,なし,3\n5p,red,1,1:ドラ,1,2,1\nP,pocchi,1\n";
+        assert_eq!(sorted(&csv_read(other).unwrap()), sorted(&rows));
+    }
+
+    #[test]
+    fn csv_says_every_bad_line_with_its_number() {
+        let text = [
+            "牌,色,枚数,効果,数", // 1
+            "5p,なし",            // 2
+            "0m,なし,4",          // 3
+            "5p,緑,1",            // 4
+            "5p,金,x",            // 5
+            "5p,金,1,1:ドラ",     // 6
+            "5p,金,1,99,1",       // 7
+            "5p,金,1,1,20",       // 8
+            "5p,金,1,1,1,1,2",    // 9
+            "C,赤,1",             // 10
+            "W,白ポッチ,1",       // 11
+            "5p,金,1",            // 12
+            "5p,金,2",            // 13
+        ]
+        .join("\r\n");
+        let e = csv_read(&text).unwrap_err();
+        let lines: Vec<usize> = e.iter().map(|x| x.line).collect();
+        assert_eq!(lines, vec![2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13]);
+        let say = |l: usize| e.iter().find(|x| x.line == l).unwrap().message.clone();
+        assert_eq!(say(2), "2 行目：牌・色・枚数の 3 つが要ります");
+        assert_eq!(
+            say(3),
+            "3 行目：牌「0m」は分かりません（1m〜9s・E S W N P F C）"
+        );
+        assert_eq!(
+            say(4),
+            "4 行目：色「緑」は分かりません（なし・赤・銀・金・虹・白ポッチ）"
+        );
+        assert_eq!(say(5), "5 行目：枚数は 0 以上の整数です（「x」）");
+        assert_eq!(say(6), "6 行目：効果「1:ドラ」に数がありません");
+        assert!(
+            say(7).starts_with("7 行目：効果の番号「99」は分かりません（1・2・"),
+            "{}",
+            say(7)
+        );
+        // 範囲・2 回は mj-core の言葉のまま（check_tile_effects）
+        assert!(say(8).contains("must be 0..=13 (got 20)"), "{}", say(8));
+        assert!(say(9).contains("given twice"), "{}", say(9));
+        assert_eq!(say(10), "10 行目：C に赤は付けられません");
+        assert_eq!(say(11), "11 行目：W に白ポッチは付けられません");
+        assert_eq!(say(13), "13 行目：5p の金は 12 行目にもあります");
+    }
+
+    #[test]
+    fn totals_come_from_the_engine_table() {
+        let r = mj_core::rules::presets::by_name("tenhou-yonma").unwrap();
+        let t = totals_json(&TileTable::of(&r.tiles));
+        assert_eq!(t["tiles"], 136);
+        assert_eq!(t["kinds"].as_array().unwrap().len(), 34);
+        assert_eq!(t["kinds"][4], json!({"tile": "5m", "count": 4}));
+        let s = mj_core::rules::presets::by_name("tenhou-sanma").unwrap();
+        let t = totals_json(&TileTable::of(&s.tiles));
+        assert_eq!(t["tiles"], 108);
+        assert_eq!(t["kinds"][1], json!({"tile": "2m", "count": 0}));
+    }
+}

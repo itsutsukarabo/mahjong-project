@@ -14,6 +14,7 @@ pub mod drawn;
 pub mod game;
 pub mod model;
 pub mod rules_edit;
+pub mod tiles_edit;
 pub mod truth;
 
 #[wasm_bindgen]
@@ -457,6 +458,51 @@ pub fn rules_edit(base: &str, edits: &str, key: &str, value: &str) -> Result<Str
         }),
         Err(r) => json!({"ok": false, "refused": r}),
     }
+    .to_string())
+}
+
+/// 効果の番号表（GAME_TILES_UI §6 の `effects()`）：mj-core の `EFFECTS` の `{ id, name, title, max, made }` を同じ順に
+#[wasm_bindgen]
+pub fn tiles_effects() -> String {
+    tiles_edit::effects_json().to_string()
+}
+
+/// 牌の設定の行（`tiles.set` の値の JSON の列）を CSV に（GAME_TILES_UI §2。CRLF、BOM なし：ファイルにする時に画面が付ける）
+#[wasm_bindgen]
+pub fn tiles_csv_write(rows: &str) -> Result<String, JsError> {
+    let rows: Vec<mj_core::rules::TileSetRow> = serde_json::from_str(rows)?;
+    Ok(tiles_edit::csv_write(&rows))
+}
+
+/// CSV を読む（GAME_TILES_UI §2.3）：`{ok: true, rows}`（並べた行）か `{ok: false, errors: [{line, message}]}`（何も変えない）。
+/// 全体の決まり（合計・対局になるか）は、この行を `tiles.set` にした時の validate が見る
+#[wasm_bindgen]
+pub fn tiles_csv_read(text: &str) -> String {
+    use serde_json::json;
+    match tiles_edit::csv_read(text) {
+        Ok(rows) => json!({"ok": true, "rows": tiles_edit::rows_json(&rows)}),
+        Err(es) => json!({"ok": false, "errors": es.iter().map(|e| json!({"line": e.line, "message": e.message})).collect::<Vec<_>>()}),
+    }
+    .to_string()
+}
+
+/// 牌の表の合計（GAME_TILES_UI §1.2）：基本 `base` に `edits` を重ねたルールの牌山の合計と種類ごとの合計（mj-core の `TileTable`）。
+/// 牌の設定を使っているか（`using`）と、その行（`rows`、使っていなければ null）も
+#[wasm_bindgen]
+pub fn tiles_view(base: &str, edits: &str) -> Result<String, JsError> {
+    use serde_json::json;
+    let e = |e: String| JsError::new(&e);
+    let t = rules_edit::Table::repo();
+    let r = t
+        .rules_full(base, &rules_edit::edits_from_json(edits).map_err(e)?)
+        .map_err(e)?;
+    let table = mj_core::tile_table::TileTable::of(&r.tiles);
+    let using = !r.tiles.set.is_empty();
+    Ok(json!({
+        "using": using,
+        "rows": if using { tiles_edit::rows_json(&r.tiles.set) } else { serde_json::Value::Null },
+        "totals": tiles_edit::totals_json(&table),
+    })
     .to_string())
 }
 
