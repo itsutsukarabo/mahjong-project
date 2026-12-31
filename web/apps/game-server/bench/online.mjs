@@ -12,8 +12,11 @@ const arg = (k, d) => {
   return i < 0 ? d : process.argv[i + 1];
 };
 const [port, tables, seconds, length, model, rules] = [arg("port", "8800"), Number(arg("tables", 5)), Number(arg("seconds", 180)), arg("length", "hanchan"), arg("model", ""), arg("rules", "tenhou-sanma")];
-// 持ち時間：天鳳三麻は今までの値。ほかのルールはルールのまま（time を送らない）
-const time = rules === "tenhou-sanma" ? { time: { enabled: true, per_action: 5, reserve: 10 } } : {};
+// ルール：古い形（名前・長さ・持ち時間）。持ち時間は古い形では必ず要る（送らないと missing time で断られる。2026-12-31 の測りで見つけた）。
+// 天鳳三麻は今までの測りの値、フィーバー三麻はルールの値（tests/player.ts の FEVER_TIME と同じ。フィーバー三麻には詳細設定がなく {base, edits} では送れない）
+const TIMES = { "tenhou-sanma": { per_action: 5, reserve: 10 }, "fever-sanma": { per_action: 3, reserve: 20 } };
+if (!TIMES[rules]) throw new Error(`--rules ${rules}: the bench knows only ${Object.keys(TIMES).join(", ")}`);
+const setRules = { rules, length, time: { enabled: true, ...TIMES[rules] } };
 const status = async () => (await fetch(`http://127.0.0.1:${port}/status`)).json();
 // 版は画面と同じ ONLINE_PROTOCOL を読む（前は 17 の決め打ちで、版が上がると「reload the page」で始まらなかった。2026-12-31）
 const current = readFileSync(new URL("../../../packages/engine/src/online.ts", import.meta.url), "utf8").match(/export const ONLINE_PROTOCOL = (\d+);/)?.[1];
@@ -43,7 +46,7 @@ async function table() {
         if (m.type === "hello") say({ type: "create", name: "bench", player: randomBytes(16).toString("hex"), password: process.env.MJ_GS_HOST_PASSWORD || undefined });
         if (m.type === "rejected" || m.type === "error") (errors.push(m.message), ws.close());
         if (m.type === "entered")
-          for (const x of [{ type: "set_rules", rules, length, ...time }, { type: "sit", seat: 0 }, { type: "set_seat", seat: 1, spec: ai }, { type: "set_seat", seat: 2, spec: ai }, { type: "start" }]) say({ ...x, member_key: m.member_key });
+          for (const x of [{ type: "set_rules", ...setRules }, { type: "sit", seat: 0 }, { type: "set_seat", seat: 1, spec: ai }, { type: "set_seat", seat: 2, spec: ai }, { type: "start" }]) say({ ...x, member_key: m.member_key });
         if (m.type === "seated") key = m.seat_key;
         if (m.type === "start_check") say({ type: "start_ok" });
         // 結果の窓（F2）：数えが始まったら OK（画面が押すのと同じ）
