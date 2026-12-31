@@ -5,7 +5,7 @@ import { SeatAutos } from "./auto";
 import type { GameMessage, GameUpdate, HumanReply, TimingLine } from "./game-protocol";
 import type { InferStats, Observation, Opponent } from "./policy";
 import { type Clock, type Pacer, type WaitKind, realClock } from "./pacing";
-import { type WinAt, resultLine, soloWindowOf, waitSoloWindow, winAt } from "./win-wait";
+import { type WinAt, resultLine, soloWindowOf, waitPhase, waitSoloWindow, winAt } from "./win-wait";
 
 /** 使うエンジンの口（mj-wasm の GameSession） */
 export interface Engine {
@@ -147,6 +147,9 @@ export async function runGame(s: Engine, opponent: (seat: number) => Opponent, h
         const at = winAt(u.events);
         const next = plan[i + 1];
         const w = soloWindowOf(line, line.type === "hora" && next?.to === step.to + 1 && next.wait === "win", { gapMs: pacer.pacing.win, anim: pacer.pacing.anim });
+        // 演出フェーズ（発声の演出。長さは @mj/table-model の表）の後で窓を開ける：OK を待つ時間・めくり直しは、この後から
+        await waitPhase(w.phaseMs, clock, io.alive);
+        if (!io.alive()) return;
         await waitSoloWindow(at, w, io.winOk?.(at) ?? new Promise(() => {}), clock, io.post, io.alive);
         if (!io.alive()) return;
         // 窓の間は数えない：次の選択肢は窓の後から

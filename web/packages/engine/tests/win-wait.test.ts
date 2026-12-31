@@ -8,7 +8,7 @@ import type { GameMessage, GameRules, GameUpdate } from "../src/game-protocol";
 import { DEFAULT_PACING, NO_PACING, Pacer, type Pacing, PausableClock, WIN_MS } from "../src/pacing";
 import { runTable, type TableEngine } from "../src/table-loop";
 import { RESULT_WAIT, resultWaitMs, showInputOf, showMs } from "@mj/table-model";
-import { resultLine, soloWindowOf, waitSoloWindow, WINDOW_WAITS, waitWindow, windowOf, winAt, type WinAt } from "../src/win-wait";
+import { phaseMsOf, resultLine, soloWindowOf, waitSoloWindow, WINDOW_WAITS, waitWindow, windowOf, winAt, type WinAt } from "../src/win-wait";
 import { VirtualClock } from "./virtual-clock";
 
 beforeAll(async () => {
@@ -31,6 +31,8 @@ interface Opts {
   time?: { enabled: boolean; per_action: number; reserve: number };
   /** 人が考える時間（ms） */
   think?: number;
+  /** 人の席が複数の卓の窓の決まり（演出フェーズの表を替えるテスト） */
+  waits?: import("../src/win-wait").WindowWaits;
 }
 const WAITS: Pacing = { afterDiscard: [100, 100], turn: [50, 50], replacement: [20, 20] };
 
@@ -70,7 +72,7 @@ async function play(o: Opts): Promise<{ got: Map<number, Got[]>; log: string; cl
   // OK のない窓は約束を使わない（押しても早く進まない）。押す時間は OK のある窓だけで数える
   const windowOpen = (at: WinAt, ok: boolean) => (opened.push(ok), ok ? winOk(at) : new Promise<void>(() => {}));
   const windowClosed = (at: WinAt, pressed: boolean) => void closed.push({ at, pressed, t: base.t });
-  await base.run(runTable(s as unknown as TableEngine, seats, () => ({ name: "t", choose: async (i) => s.rulebot(i.seat) }), pacer, { post, human: (seat) => answer(s, seat), cancelHuman: () => {}, shown: async () => clock.now(), windowOpen, windowClosed, alive: () => true }, clock));
+  await base.run(runTable(s as unknown as TableEngine, seats, () => ({ name: "t", choose: async (i) => s.rulebot(i.seat) }), pacer, { post, human: (seat) => answer(s, seat), cancelHuman: () => {}, shown: async () => clock.now(), windowOpen, windowClosed, alive: () => true, ...(o.waits ? { waits: o.waits } : {}) }, clock));
   const log = s.finished_log();
   s.free();
   return { got, log, closed, opened };
@@ -85,10 +87,13 @@ const windowsOf = (g: Got[]) =>
     const hora = u.events.at(-1)!;
     const rest = g.slice(i + 1);
     const n = rest.findIndex((y) => y.m.type !== "win_wait");
-    const ticks = rest.slice(0, n).map((y) => ({ t: y.t - x.t, ...(y.m as GameMessage & { type: "win_wait" }) }));
+    // 窓の時刻は、演出フェーズ（和了の発声。表の長さ）の後から測る。窓の始めの win_wait は、和了の update からちょうどその長さの後
+    const ph = phaseMsOf(hora as Record<string, unknown>);
+    const ticks = rest.slice(0, n).map((y) => ({ t: y.t - x.t - ph, ...(y.m as GameMessage & { type: "win_wait" }) }));
     for (const k of ticks) expect([k.kyoku_idx, k.event_idx]).toEqual([hora.kyoku_idx, hora.event_idx]);
+    if (ticks.length) expect(ticks[0]!.t).toBe(0);
     const first = ticks[0] as { show_ms?: number; ok?: boolean } | undefined;
-    return [{ ticks: ticks.map((k) => [k.t, k.left]), next: rest[n]!.t - x.t, continues: hora.continues === true, type: String(hora.type), line: hora as Record<string, unknown>, show: first?.show_ms ?? 0, ok: first?.ok ?? false, at: { kyoku_idx: Number(hora.kyoku_idx), event_idx: Number(hora.event_idx) } }];
+    return [{ ticks: ticks.map((k) => [k.t, k.left]), next: rest[n]!.t - x.t - ph, phase: ph, continues: hora.continues === true, type: String(hora.type), line: hora as Record<string, unknown>, show: first?.show_ms ?? 0, ok: first?.ok ?? false, at: { kyoku_idx: Number(hora.kyoku_idx), event_idx: Number(hora.event_idx) } }];
   });
 /** 窓の残りを除いた中身（時刻なし） */
 const plain = (g: Got[]) => g.filter((x) => x.m.type !== "win_wait").map((x) => x.m);
@@ -200,7 +205,7 @@ describe("the windows of a game alone", () => {
     const c = new VirtualClock();
     const early = { now: c.now, sleep: (ms: number) => c.sleep(ms > 1 ? ms - 0.4 : ms) };
     const got: [number, boolean][] = [];
-    await c.run(waitSoloWindow({ kyoku_idx: 0, event_idx: 9 }, { showMs: 1500, closeMs: 2000 }, new Promise<void>(() => {}), early, (m) => void got.push([c.t, (m as { open?: boolean }).open === true]), () => true));
+    await c.run(waitSoloWindow({ kyoku_idx: 0, event_idx: 9 }, { phaseMs: 0, showMs: 1500, closeMs: 2000 }, new Promise<void>(() => {}), early, (m) => void got.push([c.t, (m as { open?: boolean }).open === true]), () => true));
     expect(got.map(([, o]) => o)).toEqual([false, true]);
     expect(Math.round(c.t)).toBe(3500);
   });
@@ -208,11 +213,12 @@ describe("the windows of a game alone", () => {
   it("the plan of a window alone: the same show as online; the kyoku's end waits for OK; a fever win that goes on and the first of two rons have 2 s", () => {
     const fever = { type: "hora", continues: true, ura_indicators: ["1p"], alice_flipped: [] };
     const end = { type: "hora", continues: false, ura_indicators: [] };
-    expect(soloWindowOf(fever, false)).toEqual({ showMs: showMs(showInputOf(fever)), closeMs: 2000 });
-    expect(soloWindowOf(end, true)).toEqual({ showMs: 600, closeMs: 2000 });
-    expect(soloWindowOf(end, false)).toEqual({ showMs: 600, closeMs: null });
-    expect(soloWindowOf({ type: "ryukyoku" }, false)).toEqual({ showMs: 0, closeMs: null });
-    expect(soloWindowOf(fever, false, { anim: false, gapMs: 600000 })).toEqual({ showMs: 0, closeMs: 600000 });
+    // 演出フェーズ：和了（ここは actor も target もない行なのでロン）は表の 500 ms、流局と演出なし（テスト）は 0
+    expect(soloWindowOf(fever, false)).toEqual({ phaseMs: 500, showMs: showMs(showInputOf(fever)), closeMs: 2000 });
+    expect(soloWindowOf(end, true)).toEqual({ phaseMs: 500, showMs: 600, closeMs: 2000 });
+    expect(soloWindowOf(end, false)).toEqual({ phaseMs: 500, showMs: 600, closeMs: null });
+    expect(soloWindowOf({ type: "ryukyoku" }, false)).toEqual({ phaseMs: 0, showMs: 0, closeMs: null });
+    expect(soloWindowOf(fever, false, { anim: false, gapMs: 600000 })).toEqual({ phaseMs: 0, showMs: 0, closeMs: 600000 });
     expect(windowOf(fever, false).showMs).toBe(soloWindowOf(fever, false).showMs);
     expect(NO_PACING.win ?? 0).toBe(0);
     expect(DEFAULT_PACING.win).toBe(2000);
@@ -322,9 +328,53 @@ describe("the windows of a table with people", () => {
     const c = new VirtualClock();
     const early = { now: c.now, sleep: (ms: number) => c.sleep(ms > 1 ? ms - 0.4 : ms) };
     const lefts: (number | null)[] = [];
-    const r = await c.run(waitWindow({ kyoku_idx: 0, event_idx: 9 }, { showMs: 700, ok: true, countMs: 3000, spareMs: 2000 }, new Promise<void>(() => {}), early, (m) => void lefts.push((m as { left: number | null }).left), () => true));
+    const r = await c.run(waitWindow({ kyoku_idx: 0, event_idx: 9 }, { phaseMs: 0, showMs: 700, ok: true, countMs: 3000, spareMs: 2000 }, new Promise<void>(() => {}), early, (m) => void lefts.push((m as { left: number | null }).left), () => true));
     expect(lefts).toEqual([null, 3, 2, 1, 0]);
     expect(r).toBe(false);
     expect(c.t).toBeGreaterThanOrEqual(5699);
+  });
+});
+
+// 演出フェーズ（オーナー 2026-12-31 の列の 1、GAME_PROTOCOL §5.8 第33版）：和了の後、表（@mj/table-model の SHOUT_PHASE_MS）の長さが過ぎてから
+// 窓を開ける。窓の OK を待つ時間・局が続くフィーバーの和了のめくり直し（窓の演出）は、その後から。ほかの待ちは変えない
+describe("the shout phase before a window (owner 2026-12-31)", () => {
+  const T = [0, 1, 2];
+  it("the length is read from the table: a win is 500 ms (ron and tsumo), a draw 0, and nothing with the show off", () => {
+    expect(phaseMsOf({ type: "hora", actor: 1, target: 0 })).toBe(500);
+    expect(phaseMsOf({ type: "hora", actor: 1, target: 1 })).toBe(500);
+    expect(phaseMsOf({ type: "ryukyoku" })).toBe(0);
+    expect(phaseMsOf({ type: "hora", actor: 1, target: 0 }, { anim: false })).toBe(0);
+    expect(phaseMsOf({ type: "hora", actor: 1, target: 0 }, { phase: { ron: 1200 } })).toBe(1200);
+    expect(phaseMsOf({ type: "hora", actor: 1, target: 1 }, { phase: { ron: 1200 } })).toBe(0);
+  });
+
+  it("during the phase no window comes and no OK counts; a longer table makes every window wait that much longer, and nothing else moves", async () => {
+    for (const seed of [8, DOUBLE_RON]) {
+      const base = await play({ seed, win: WIN_MS, seats: T, press: () => 300 });
+      const long = await play({ seed, win: WIN_MS, seats: T, press: () => 300, waits: { ...WINDOW_WAITS, phase: { ron: 1700, tsumo: 1700 } } });
+      expect(long.log).toBe(base.log);
+      for (const me of T) {
+        const g = long.got.get(me)!;
+        const wins = g.flatMap((x, i) => (isWin(x) && (x.m as GameUpdate).events.at(-1)!.type === "hora" ? [i] : []));
+        expect(wins.length).toBeGreaterThan(0);
+        for (const i of wins) {
+          // 和了の update の後、1.7 秒は何も来ない。その後に窓の始め（left: null）
+          const next = g[i + 1]!;
+          expect(next.m.type).toBe("win_wait");
+          expect((next.m as { left: number | null }).left).toBeNull();
+          expect(next.t - g[i]!.t).toBe(1700);
+        }
+        // 窓の中の時刻（窓の始めから測る）は表を替えても同じ：押す 0.3 秒・数えは窓の始めから。届く物の並びも同じ
+        const rel = (r: typeof base) => r.got.get(me)!.flatMap((x, i, a) => (x.m.type === "win_wait" ? [[x.t - a.slice(0, i).filter((y) => y.m.type === "win_wait" && (y.m as { left: number | null }).left === null && (y.m as WinAt).event_idx === (x.m as WinAt).event_idx).concat(x.m.type === "win_wait" && (x.m as { left: number | null }).left === null ? [x] : []).at(0)!.t, (x.m as { left: number | null }).left]] : []));
+        expect(rel(long)).toEqual(rel(base));
+        expect(plain(long.got.get(me)!)).toEqual(plain(base.got.get(me)!));
+      }
+      // ほかの待ち（打牌の後・手番）は変わらない：和了の窓の外の update の間の長さが同じ
+      const gaps = (r: typeof base) => {
+        const us = r.got.get(0)!.filter((x) => x.m.type === "update");
+        return us.slice(1).map((u, i) => [u.t - us[i]!.t, isWin(us[i]!)] as const).filter(([, w]) => !w).map(([d]) => d);
+      };
+      expect(gaps(long)).toEqual(gaps(base));
+    }
   });
 });
