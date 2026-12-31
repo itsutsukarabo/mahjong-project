@@ -412,6 +412,23 @@ impl Default for KanDoraColumnDrawn {
     }
 }
 
+/// 対局になる牌の合計の下限（段 2 の T2、CUSTOM_TILES_PLAN §2.4 の 1・Q4）：13 × 人数 ＋ 王牌 ＋ 人数（1 巡は回る）。
+/// 王牌は、`dead_wall_constant` なら `wall.dead_wall`、`fixed_rinshan` ならドラ表示・裏の 2 枚 ＋ 嶺上牌の列 `wall.rinshan_tiles`。
+/// 王牌が表示の枠より小さいなど、王牌の数が決まらない時は None（その誤りは validate の別の行が言う）
+pub fn min_tiles(num_players: u8, wall: &WallRules) -> Option<u32> {
+    let n = u32::from(num_players);
+    let dead = match wall.layout {
+        WallLayout::DeadWallConstant => {
+            if u16::from(wall.dead_wall) < 2 * u16::from(wall.dora_indicator_slots) {
+                return None;
+            }
+            u32::from(wall.dead_wall)
+        }
+        WallLayout::FixedRinshan => 2 + u32::from(wall.rinshan_tiles),
+    };
+    Some(13 * n + dead + n)
+}
+
 impl WallRules {
     /// `pile` の末尾に残す枚数（ハイテイの位置）＝王牌 −（ドラ表示の枠 ＋ 裏の枠）。
     /// 嶺上ツモは `pile` の末尾から取るので、嶺上を引くたびにハイテイが1枚手前にずれ、
@@ -1569,6 +1586,20 @@ impl Rules {
                 }
             }
         }
+        // 段 2 の T2：対局にならない枚数を断る（CUSTOM_TILES_PLAN §2.4 の 1、Q4 の答え）。配牌の後に、王牌のほかに
+        // 1 巡（人数ぶん）のツモが残ること。今の牌のキーは合計を変えないので、どのプリセットも通る
+        if let Some(need) = min_tiles(n, &self.wall) {
+            let have: u32 = crate::wall::kind_copies(&self.tiles)
+                .iter()
+                .map(|&x| u32::from(x))
+                .sum();
+            if have < need {
+                errs.push(
+                    &["tiles.copies", "table.num_players", "wall.dead_wall", "wall.rinshan_tiles"],
+                    format!("too few tiles for a game: {have} tiles, need >= {need} (13 x players + dead wall + one draw each)"),
+                );
+            }
+        }
         if usize::from(self.wall.dead_wall) < 2 * usize::from(self.wall.dora_indicator_slots) {
             errs.push(
                 &["wall.dead_wall", "wall.dora_indicator_slots"],
@@ -2013,6 +2044,55 @@ pub mod presets {
 mod tests {
     use super::presets::*;
     use super::*;
+
+    #[test]
+    fn too_few_tiles_for_a_game_are_refused() {
+        // 段 2 の T2（CUSTOM_TILES_PLAN §2.4 の 1、Q4）：合計 ≥ 13 × 人数 ＋ 王牌 ＋ 人数。どのプリセットも、ちょうどの線より多い
+        for text in [
+            TENHOU_SANMA,
+            MJSOUL_SANMA,
+            TENHOU_SANMA_V1,
+            MJSOUL_SANMA_V1,
+            FEVER_SANMA,
+            TENHOU_YONMA,
+            TENHOU_YONMA_V1,
+            TEST_YONMA,
+        ] {
+            let file = PresetFile::parse(text).unwrap();
+            let id = file.meta.id.clone();
+            let r = file.resolve(&[]).unwrap();
+            let need = min_tiles(r.table.num_players, &r.wall).unwrap();
+            let have: u32 = crate::wall::kind_copies(&r.tiles)
+                .iter()
+                .map(|&x| u32::from(x))
+                .sum();
+            assert!(have >= need, "{}: {have} < {need}", id);
+            // 王牌をちょうど線の上・下に動かす（dead_wall_constant は wall.dead_wall、fixed_rinshan は wall.rinshan_tiles）
+            for (extra, ok) in [(0u32, true), (1, false)] {
+                let mut c = r.clone();
+                let room = have - need + extra;
+                match c.wall.layout {
+                    WallLayout::DeadWallConstant => c.wall.dead_wall += u8::try_from(room).unwrap(),
+                    WallLayout::FixedRinshan => {
+                        c.wall.rinshan_tiles += u8::try_from(room).unwrap();
+                        c.wall.rinshan_max = c.wall.rinshan_max.min(c.wall.rinshan_tiles);
+                    }
+                }
+                let few = |e: &RulesError| match e {
+                    RulesError::Invalid(v) => v
+                        .iter()
+                        .any(|x| x.message.starts_with("too few tiles for a game")),
+                    _ => false,
+                };
+                match (c.validate(), ok) {
+                    (Ok(()), true) => {}
+                    (Err(e), true) => assert!(!few(&e), "{}: {e:?}", id),
+                    (Err(e), false) => assert!(few(&e), "{}: {e:?}", id),
+                    (Ok(()), false) => panic!("{}: one tile short must be refused", id),
+                }
+            }
+        }
+    }
 
     #[test]
     fn presets_are_complete_and_valid() {

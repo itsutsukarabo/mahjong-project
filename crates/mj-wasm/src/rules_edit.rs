@@ -663,6 +663,14 @@ pub const RELATIONS: &[Relation] = {
             "kita.tiles {} needs tiles.manzu = ones_sevens_fi_ba",
             NotReachable,
         ),
+        // 段 2 の T2（CUSTOM_TILES_PLAN §2.4 の 1）：今の牌のキーとカタログの範囲では、どのプリセットも足りる。
+        // T4 で新しい形の卓が入る時に、対戦が直し方を見直す（Q-フィーバー-6 の答え a、オーナー 2026-12-31）
+        rel(
+            "R26",
+            "table.num_players+tiles.copies+wall.dead_wall+wall.rinshan_tiles",
+            "too few tiles for a game: {have} tiles, need >= {need} (13 x players + dead wall + one draw each)",
+            NotReachable,
+        ),
         rel(
             "R18",
             "wall.dead_wall+wall.dora_indicator_slots",
