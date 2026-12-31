@@ -163,6 +163,7 @@ policy (440) ─ MLP → 1トークン（先頭に置く「状態トークン」
 - GPU の計算は完全には決定論的でないので、「再開の後に同じ数値を再現する」ことまでは求めない。「止めた時点の状態から続けられる」ことを保証する
 - 書き込みは一時ファイルに書いてから名前を変える（途中で落ちても壊れたチェックポイントを残さない）。直近 N 個とプール用の間引いたものを残す
 - テスト：短い学習を「止めずに回す」と「途中で止めて再開する」で、統計の履歴の行数と更新の回数が合い、プールの中身が同じこと
+- 記録の切り詰め：再開の時、stats.jsonl・events.jsonl・recheck_picks.jsonl は、チェックポイントに保存した行数まで切り詰める（同じ更新の行が 2 回入らないように）。events.jsonl の切る行（チェックポイントの後に書いた行。止めた時の stop の行〔train.py は stop の行を最後のチェックポイントの後に書く〕など）は、切る前に `events.truncated.jsonl` の後ろに 1 行ずつ残す：`{"truncated_at", "time", "checkpoint", "checkpoint_update", "kept_lines", "line_no", "line"}`（line は元の行の文字列そのまま。Q-学習-4、オーナー 2026-12-31：② の再開で u100・u401 の stop の行が消えた。テスト `test_resume_keeps_the_truncated_events_lines`、残さない形に戻すと落ちる）
 - **見張り役**（D-064、`mjrl.watchdog`）：学習と評価のプロセスを起動し、0 以外で終わったら（VRAM 不足の CUDA のエラーなど）15 秒待って同じ run-dir で起動し直す（学習は最新のチェックポイントから再開）。stats.jsonl が 20 分増えなければ止まったとみなして落として再開する。30 分のうちに 3 回を超えて落ちたら再開をやめて止まる（`give_up`）。評価のプロセスも同じ数え方で立ち上げ直しをやめる。やめた時は、`runs/<実験名>/STOP`（書き出し `watchdog_eval_stopwatch: `、止めた理由は stop_rule）を書いて学習も止める（`--eval-give-up stop`、既定。前の形〔評価なしで学習を続ける〕は `continue`。オーナー 2026-12-25：runs/fever2_trial で評価が u25 の柱 1 で 4 回落ちてやめた後、学習だけが u71 まで進んだ）。記録は `runs/<実験名>/watchdog.jsonl`（起動・終了のコードと標準エラーの最後の行・再開の回数）。学習の時間（`--hours`）は再開をまたいで数える
 - **集めの GPU の見張り（memwatch）**（2026-12-28、オーナー）：見張り役が既定で回す（`--collect-mem-line 0.90`、0 で回さない）。更新ごとに、集めの最大（stats の `gpu.torch_max_allocated_collect_mb`）を
   枠（config.json の `gpu.memory_fraction` × GPU の全部 `vram_total_mb_max`。0.45 × 16,303 MiB ＝ 7,336 MiB）と比べて `runs/<実験名>/memwatch.jsonl` に書き、線（90% ＝ 6,603 MiB）を越えたら

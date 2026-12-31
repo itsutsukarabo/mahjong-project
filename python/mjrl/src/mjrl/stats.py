@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from pathlib import Path
 
 import numpy as np
@@ -138,7 +139,10 @@ class JsonlLog:
         with open(self.path, "rb") as f:
             return sum(1 for _ in f)
 
-    def truncate(self, n: int) -> None:
+    def truncate(self, n: int, keep: Path | None = None, info: dict | None = None) -> None:
+        """n 行まで切り詰める。keep を渡すと、切り詰める行（n 行より後）を keep の後ろに 1 行ずつ残してから切る
+        （Q-学習-4、オーナー 2026-12-31：再開で events.jsonl の stop の行が消えたため）。残す行は
+        `{"truncated_at": 日時, "time": 秒, **info, "kept_lines": n, "line_no": 元の行の番号（1 から）, "line": 元の行の文字列（そのまま）}`"""
         if not self.path.exists():
             if n:
                 raise RuntimeError(f"{self.path} missing but checkpoint expects {n} lines")
@@ -147,6 +151,14 @@ class JsonlLog:
             rows = f.readlines()
         if len(rows) < n:
             raise RuntimeError(f"{self.path} has {len(rows)} lines, checkpoint expects {n}")
+        if keep is not None and len(rows) > n:
+            now = time.time()
+            at = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now))
+            with open(keep, "a", encoding="utf-8") as f:
+                for i, r in enumerate(rows[n:], start=n + 1):
+                    line = r.decode("utf-8", errors="replace").rstrip("\r\n")
+                    f.write(json.dumps({"truncated_at": at, "time": now, **(info or {}), "kept_lines": n, "line_no": i, "line": line},
+                                       ensure_ascii=False) + "\n")
         tmp = self.path.with_suffix(".tmp")
         with open(tmp, "wb") as f:
             f.writelines(rows[:n])

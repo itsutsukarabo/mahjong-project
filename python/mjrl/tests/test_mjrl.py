@@ -1769,3 +1769,49 @@ def test_stream_rules_option_overrides_config_rules(tmp_path):
         stem = g.games / f"{m['game_id']}.{m['selection']}"
         ev = [json.loads(x) for x in stem.with_name(stem.name + ".mjlog.jsonl").read_text(encoding="utf-8").splitlines()]
         assert ev[0]["type"] == "game_start" and ev[0]["rules"]["points"]["honba_ron"] == honba, ev[0]["rules"]["points"]
+
+
+def test_resume_keeps_the_truncated_events_lines(tmp_path):
+    """Q-学習-4（オーナー 2026-12-31）：再開でチェックポイントの後に書いた events.jsonl の行（止めた時の stop の行など）を切る時、
+    その行をそのままの文字列で、いつ・どのチェックポイントで切ったかと一緒に events.truncated.jsonl に残す。events.jsonl の中身は前と同じ形
+    （チェックポイントの行数まで ＋ resume の行）。切る行がない再開では events.truncated.jsonl を作らない。
+    残さない形（JsonlLog.truncate に keep を渡さない）に戻すと落ちる"""
+    over = dict(samples__every=0)
+    run = tmp_path / "r"
+    run_updates(run, tiny(**over), 2)
+    ev = run / "events.jsonl"
+    ck = checkpoint.latest(run / "ckpt")
+    assert ck is not None and ck.name == "u0000002.pt"
+    n_ck = checkpoint.load(ck, torch.device("cpu"))["events_lines"]
+    before = ev.read_text(encoding="utf-8").splitlines()
+    kept, tail = before[:n_ck], before[n_ck:]
+    # train(max_updates) も止めた時の stop の行（length_end・by max_updates）をチェックポイントの後に書く（② で消えた行と同じ形）
+    assert [json.loads(x)["event"] for x in tail] == ["stop"] and json.loads(tail[0])["by"] == "max_updates"
+    # 止めた時の行（train.py は stop の行をチェックポイントの後に書く）の代わり。日本語と JSON の中の改行の印もそのまま残るか
+    extra = [json.dumps({"event": "stop", "update": 2, "reason": "manual", "by": "STOP", "stop_text": "手で止める（テスト）\\n2 行目"},
+                        ensure_ascii=False),
+             json.dumps({"event": "x_after", "update": 2}, ensure_ascii=False)]
+    with open(ev, "a", encoding="utf-8") as f:
+        f.write("\n".join(extra) + "\n")
+    Trainer(tiny(**over), run)
+    tr = run / "events.truncated.jsonl"
+    rows = read_jsonl(tr)
+    assert [r["line"] for r in rows] == tail + extra, "切った行が、そのままの文字列で順に残る"
+    assert [r["line_no"] for r in rows] == list(range(len(kept) + 1, len(before) + len(extra) + 1))
+    assert {r["kept_lines"] for r in rows} == {len(kept)}
+    assert {r["checkpoint"] for r in rows} == {str(ck)} and {r["checkpoint_update"] for r in rows} == {2}
+    assert all(isinstance(r["time"], float) and len(r["truncated_at"]) == 19 for r in rows)
+    after = ev.read_text(encoding="utf-8").splitlines()
+    assert after[: len(kept)] == kept and len(after) == len(kept) + 1 and json.loads(after[-1])["event"] == "resume"
+    # 切る行がない再開（もう一度すぐ再開する。resume の行はチェックポイントの後の行なので、それだけが残る）
+    n = len(rows)
+    Trainer(tiny(**over), run)
+    rows2 = read_jsonl(tr)
+    assert len(rows2) == n + 1 and json.loads(rows2[-1]["line"])["event"] == "resume"
+    # 切る行がない時はファイルを作らない
+    run2 = tmp_path / "r2"
+    run_updates(run2, tiny(**over), 1)
+    (run2 / "events.jsonl").write_text("\n".join((run2 / "events.jsonl").read_text(encoding="utf-8").splitlines()[: checkpoint.load(
+        checkpoint.latest(run2 / "ckpt"), torch.device("cpu"))["events_lines"]]) + "\n", encoding="utf-8")
+    Trainer(tiny(**over), run2)
+    assert not (run2 / "events.truncated.jsonl").exists()

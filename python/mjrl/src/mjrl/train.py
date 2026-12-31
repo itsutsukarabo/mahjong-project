@@ -265,7 +265,10 @@ class Trainer:
         self.idless_total = {k: int(s.get("idless_total", {}).get(k, 0)) for k in IDLESS_KEYS}
         self.stage = s["stage"]
         self.stats_log.truncate(s["stats_lines"])
-        self.events_log.truncate(s["events_lines"])
+        # Q-学習-4（オーナー 2026-12-31）：切り詰める行（チェックポイントの後に書いた行。止めた時の stop の行など）を、
+        # いつ・どのチェックポイントで切ったかと一緒に events.truncated.jsonl に残してから切る（events.jsonl の中身は前と同じ）
+        self.events_log.truncate(s["events_lines"], keep=self.run / "events.truncated.jsonl",
+                                 info={"checkpoint": str(path), "checkpoint_update": int(s["update"])})
         if "picks_lines" in s:
             self.picks_log.truncate(s["picks_lines"])
         if "stage3" in s and self.collector.s3 is not None:
