@@ -185,3 +185,14 @@
   - b. 配信が 2 曲の push に、game-menu.spec の 3 か所の直しを入れる（上の例の形。持ち物の外なので許しが要る）。引き換え：対戦のテストの中身を配信が決める
 - すすめ：a。テストで何を確かめるかは持ち主が決める（持ち物の決まりどおり）。2 曲は手元で待たせても、ほかの項目は進められる
 - 状態：待ち
+
+### Q-配信-4：牌の効果の名前の表（REPLAY_TILES_UI §4.2）を、どこから・だれが作るか（2027-01-01 06:12 JST）
+- 項目：REPLAY_TILES_UI §8 の区切り R-2（§6.1 の 6「効果の名前の表が、生成した表と同じ」）。R-1（tileFace・tileLabelOf・atlasTiles の colors）と R-2 の前半（table-model の `tileSetOf`：`tiles.set` の行を表記の鍵で読む）は手元でできた（どの画面もまだ使わない）
+- わかったこと：効果の番号表は `crates/mj-core/src/effect.rs` の `EFFECTS`（番号・英字の名前・画面の言葉 `title`「ドラ」「祝儀」…・上限 `max`・`made`）。固定の写し `fixtures/effects/effects.txt` は番号と英字の名前だけで、画面の言葉がない。`web/packages/log-types/src/generated` は `cargo test -p mj-log --features ts --test ts_types`（MJ_UPDATE_TS=1）が作り、`EFFECTS` は今そこに出ていない。REPLAY_TILES_UI §4.2 に「手で写さない・作る道は重なる所なので、作る前にオーナーとフィーバーに報告する」と書いてある。GAME_TILES_UI の側は mj-wasm の `effects()` で同じ表を読む案（REPLAY_TILES_UI §7 の表、問い G7。今の `crates/mj-wasm/src` には `effects` がない：grep で 0 件）
+- 問い：効果の名前の表（番号 → 画面の言葉・上限）を web に出す道と、作るセッション
+- 案：
+  - a. mj-log の `ts_types` の生成に、`EFFECTS` から `generated/effects.ts`（`{ id, name, title, max, made }` の列）を書く 1 段を足す。作るのはフィーバー（mj-core の効果の持ち主）か、許しを得て配信。table-model は生成した表を読むだけ。mj-wasm の `effects()` も同じ表の行を返す形にそろえる（G7 のすすめと同じ）。引き換え：mj-log の生成（重なる所）を触る
+  - b. 表は mj-wasm の `effects()`（新しく作る。対戦の持ち物）だけから読む（再生の画面は wasm を読んでいるので、牌譜を開いた後に表を引く）。generated には出さない。引き換え：table-model の単体テストで表を引けず、§6.1 の 6 は wasm を読む確かめになる
+  - c. 配信が `fixtures/effects/effects.txt` と同じ形の写し（番号・名前・言葉）を web に手で置き、写しと `EFFECTS` が同じかを確かめるテストを mj-core に足す。引き換え：手で写す（§4.2 の決まりに反する）
+- すすめ：a。番号を足したら作り直すだけで画面に出る（§4.2）。対戦と同じ表を引ける。作るのは効果の持ち主のフィーバーが筋で、配信は読む側を作る
+- 状態：待ち。R-2 の後半（§6.1 の 6）とその後の R-3〜R-4 の効果の言葉はこの答えを待つ。R-1・R-2 の前半は答えを待たずに push する（画面は変わらない）
