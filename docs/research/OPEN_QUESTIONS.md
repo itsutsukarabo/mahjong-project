@@ -183,6 +183,17 @@
 - すすめ：a。線は変えず、重なりのない測りだけで決める。
 - 状態：待ち（T2 は手元、push しない。T3・T4 は T2 に頼らないので、main から作り直して進める）
 
+### Q-フィーバー-11：push.sh の検査が、ほかのセッションの持ち物のテストだけで落ちた時、push をし直してよいか（2026-12-31 14:35 JST）
+- 項目：SESSION_RULES §9・CLAUDE.md 35 行（push.sh が失敗したら、何も直さないまま回し直さない）
+- 問い：この問いの箱の push（edb0fe51、`docs/research/OPEN_QUESTIONS.md` だけ）の検査が、12/31 14:16〜14:26 JST に、配信の持ち物のテスト `web/apps/stream` の `tests/update-screen.test.ts > update-screen.ps1 > stops before fetching when a file was changed by hand (also an untracked one)` だけで落ちた（`Hook timed out in 10000ms`、続いて `EPERM`。web は 419 passed・1 failed）。その間 CPU は 100% で、重いのは mj-front の pytest の 3 組（PID 47432・39728・12120、14:13:20 起動、Normal の優先度、合わせて 800〜1300%）。記録は `~/.mj-push-wt/mahjong-fever-f12-e90c9066.logs/20261231-141619-edb0fe51-44696`。配信の stream.log に kind=red で書いた。
+  - CI の赤なら、ほかのセッションの持ち物だけで落ちた時は回し直さずに次へ進む（§9）。手元の push.sh の検査では、push しないと問いの箱も main に入らない。
+- 案：
+  - a：同じ中身の push は回し直さない。次に送る中身（T3 など）が揃った時に、それと一緒に 1 回 push する（新しい中身の push で、同じテストがまた通るかを見る。また落ちたら、もう一度止まって報告する）。
+  - b：配信がテストを直す（または重い処理の優先度を下げる）まで、フィーバーは push しない。
+  - c：重い処理が終わってから、同じ中身で 1 回だけ push し直す。
+- すすめ：a。揺れを隠すための回し直しはせず、問いの箱は次の中身と一緒に送る。それまでの問い（Q-8・Q-9・Q-10・この問い）は、報告の文に全部書く。
+- 状態：待ち（問いの箱の commit は手元。答えまで push しない）
+
 ## 対戦
 
 ### Q-対戦-1：サーバーの推論の上限 10 秒をどうするか（2026-12-31 04:55 JST）
