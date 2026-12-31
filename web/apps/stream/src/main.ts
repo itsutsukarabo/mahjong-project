@@ -10,7 +10,7 @@
 import { Engine } from "@mj/engine";
 import { useBundledFont } from "@mj/fonts";
 import { ALICE_MIN_HOLD_MS, AliceFlip, Flashes, captureRects, computeMetrics, css, ensureTileSprite, holdWinSwap, prepareTiles, playCues, render, resultKey as keyOf, tableKindNow, useTableRules } from "@mj/render-2d";
-import { type Bgm, AudioSettings, DEFAULT_PREFS, type Se, Sound, bgmTone, bgmTrackOf } from "@mj/audio";
+import { type Bgm, AudioSettings, DEFAULT_PREFS, PIECES, type Se, Sound, bgmTone, bgmTrackOf } from "@mj/audio";
 import { activeCredits, renderCredits } from "@mj/credits";
 import { ReplayModel, type SelectionMode, ShoutPhase, cuesBetween, detectSelectionMode, layoutAnnotation, logRules, parsePredictEntries, shoutPhaseMs, tableKind } from "@mj/table-model";
 import {
@@ -1989,6 +1989,8 @@ function drawCredits(fever: boolean): void {
     bgm: !BGM_ON ? "off" : params.get("bgm") === "synth" ? "synth" : "sampled",
     se: !SE_ON ? "off" : params.get("se") === "synth" ? "synth" : "sampled",
     fever,
+    // BGM の曲（STREAM_UI §3.9・§3.12）：曲を選んでいて、その曲の表があるときだけ出す（auto・まだない曲は出さない）
+    piece: PIECES[audioSettings.track()] ? audioSettings.track() : null,
   });
   // 既定：高さ 800px より大きい画面は全部を常に、低い画面（1280×720 など）は 1 行で入れ替える（右の欄の学習の出来事を 2 件以上残す）
   const cm = params.get("credits");

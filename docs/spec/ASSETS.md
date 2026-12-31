@@ -57,6 +57,17 @@
 - 置き場：`web/packages/audio/sounds/se/vcsl/`（`LICENSE.txt`・`SOURCES.md`）。STREAM_UI §3.11
 - 表記の文：効果音：Versilian Community Sample Library（Versilian Studios、CC0 1.0）
 
+### bgm-piece-bach-846
+- 何に使っているか：BGM の曲（オーナー 2027-01-01、STREAM_UI §3.9「ピアノ曲」）。BGM の曲に `bach-846` を選んで鳴らしているときだけ、画面の表記に出す（`activeCredits({ …, piece })`。自動〔auto〕のとき・BGM を消しているときは出さない）。鳴らす音は bgm-vcsl のピアノの録音だけ（新しい音のファイルはない）
+- 名前：J. S. Bach 平均律クラヴィーア曲集 第1巻 前奏曲 第1番 ハ長調 BWV 846
+- 作者：作曲はパブリックドメイン（J. S. Bach、1722 年の作曲）
+- 使用許諾：打ち込みは自前（音の高さと長さを、下の元の版の写しから自前で写した表。強さ・テンポは自前。校訂者の書き込み〔運指・強弱など〕・録音・ネットの MIDI・他人の打ち込みは使っていない）
+- 配布元：https://imslp.org/wiki/Prelude_and_Fugue_in_C_major,_BWV_846_(Bach,_Johann_Sebastian)
+- 元の版：Bach-Gesellschaft Ausgabe 第 14 巻（Franz Kroll 校訂）、Leipzig: Breitkopf und Härtel, 1866、版番号 B.W. XIV、3〜4 頁。IMSLP #02206（ファイル `BWV0846.pdf`）。IMSLP の頁の Copyright の欄：Public Domain（2027-01-01 に作品の頁で確かめた。表紙「Das Wohltemperirte Clavier. Erster Theil. 1722.」と頁の下の版番号 B.W. XIV を写しで確かめた）。35 小節（後の版の「Schwencke の小節」はない）
+- 取得日：2027-01-01（写しの PDF はオーナーが落としてこの PC に置いた物。リポジトリには入れない）
+- 置き場：`web/packages/audio/src/pieces/bach-846.ts`（音の表。音ごとに元の版の小節の番号 `bar`）、`web/packages/audio/sounds/bgm/pieces/SOURCES.md`（版と IMSLP の頁の表）
+- 表記の文：BGM の曲：J. S. Bach 平均律クラヴィーア曲集 第1巻 前奏曲 第1番 ハ長調 BWV 846（作曲はパブリックドメイン、打ち込みは自前）
+
 ### font-noto-sans-jp
 - 何に使っているか：字体（画面の文字）。配信・牌譜再生・対戦の画面は、今は PC に入っている字体を使う（配信の PC の Windows の `NotoSansJP-VF.ttf`。入っていない PC では Yu Gothic UI・メイリオ）。
   ネットにつながらない画面（Electron のアプリ）のために、同梱の字体も置く（2026-12-14、GAME_UI §8.4-6）：`web/packages/fonts/files/NotoSansJP-wght400-900.woff2`（**4.37 MB**。google/fonts の `NotoSansJP[wght].ttf` の太さの軸を 400〜900 に絞った woff2。字は全部残す）、使用許諾の文 `OFL-NotoSansJP.txt`、出どころ `SOURCE.md`。

@@ -1,0 +1,12 @@
+# BGM のピアノ曲の出どころ（web/packages/audio/src/pieces/）
+
+音のファイルはない。曲は音の高さ・始まり・長さ・強さの表（TypeScript）で、鳴らすのは VCSL のピアノの録音（`../vcsl/`、CC0 1.0）だけ。
+
+- 作曲はパブリックドメイン。打ち込みは自前で、IMSLP の Public Domain の古い版の写しから音（高さと長さ）だけを写した。校訂者の書き込み（運指・強弱・ペダルの記号など）は写していない。強さ・テンポは自前（p〜mp）
+- 録音・ネットの MIDI・他人の打ち込みは使っていない
+- 写しの PDF はリポジトリに入れていない（オーナーが落としてこの PC に置いた物を読んだだけ）
+- 打ち込んだ音には元の版の小節の番号（`bar`）が付いていて、1 小節ずつ写しと突き合わせた（2027-01-01）
+
+| 鍵 | 曲 | 元の版 | IMSLP | Copyright の欄 |
+|---|---|---|---|---|
+| `bach-846` | J. S. Bach：平均律クラヴィーア曲集 第1巻 前奏曲 第1番 ハ長調 BWV 846（1722） | Bach-Gesellschaft Ausgabe 第 14 巻（Franz Kroll 校訂、Leipzig: Breitkopf und Härtel, 1866、版番号 B.W. XIV）3〜4 頁。表紙「Das Wohltemperirte Clavier. Erster Theil. 1722.」 | #02206（ファイル `BWV0846.pdf`）https://imslp.org/wiki/Prelude_and_Fugue_in_C_major,_BWV_846_(Bach,_Johann_Sebastian) | Public Domain |

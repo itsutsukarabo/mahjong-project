@@ -4,7 +4,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { ALL_CREDITS, CREDITS, activeCredits, creditText } from "../src/index";
+import { ALL_CREDITS, CREDITS, PIECE_CREDITS, activeCredits, creditText } from "../src/index";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, "..", "..", "..", "..");
@@ -56,6 +56,15 @@ describe("credits", () => {
     expect(lic).toContain("This work is in the public domain");
     expect(lic).toContain("SIL OPEN FONT LICENSE Version 1.1");
     expect(existsSync(join(fever, "SOURCE.md"))).toBe(true);
+    // BGM の曲：版と IMSLP の頁の表があり、曲ごとに IMSLP の番号と頁が書いてある。音のファイルは置かない
+    const pieces = join(pub, "bgm", "pieces");
+    expect(readdirSync(pieces)).toEqual(["SOURCES.md"]);
+    const ps = readFileSync(join(pieces, "SOURCES.md"), "utf8");
+    for (const [k, c] of Object.entries(PIECE_CREDITS)) {
+      expect(ps, k).toContain(`\`${k}\``);
+      expect(ps, k).toContain(c.url);
+      expect(ps, k).toMatch(/#\d+/);
+    }
   });
 
   it("only the materials in use are credited (the BGM and SE recordings only when they are played)", () => {
@@ -67,5 +76,13 @@ describe("credits", () => {
     expect(ids({ bgm: "synth", se: "synth", fever: false })).toEqual(["tiles-fluffy", "font-noto-sans-jp"]);
     expect(ids({ bgm: "synth", se: "synth", fever: true })).toEqual(["tiles-fluffy", "tiles-fever", "font-noto-sans-jp"]);
     expect(CREDITS.map((c) => c.id)).not.toContain("tiles-fever");
+    // BGM の曲（オーナー 2027-01-01）：曲を鳴らしているときだけ（auto・BGM を消しているときは出さない）。文は決まった形
+    expect(ids({ bgm: "sampled", se: "sampled", piece: "auto" })).toEqual(["tiles-fluffy", "bgm-vcsl", "se-vcsl", "font-noto-sans-jp"]);
+    expect(ids({ bgm: "sampled", se: "sampled", piece: null })).toEqual(["tiles-fluffy", "bgm-vcsl", "se-vcsl", "font-noto-sans-jp"]);
+    expect(ids({ bgm: "sampled", se: "sampled", piece: "bach-846" })).toEqual(["tiles-fluffy", "bgm-piece-bach-846", "bgm-vcsl", "se-vcsl", "font-noto-sans-jp"]);
+    expect(ids({ bgm: "synth", se: "synth", piece: "bach-846" })).toEqual(["tiles-fluffy", "bgm-piece-bach-846", "font-noto-sans-jp"]);
+    expect(ids({ bgm: "off", se: "sampled", piece: "bach-846" })).toEqual(["tiles-fluffy", "se-vcsl", "font-noto-sans-jp"]);
+    for (const c of Object.values(PIECE_CREDITS)) expect(creditText(c)).toMatch(/^BGM の曲：\S.* \S.*（作曲はパブリックドメイン、打ち込みは自前）$/);
+    expect(creditText(PIECE_CREDITS["bach-846"]!)).toBe("BGM の曲：J. S. Bach 平均律クラヴィーア曲集 第1巻 前奏曲 第1番 ハ長調 BWV 846（作曲はパブリックドメイン、打ち込みは自前）");
   });
 });

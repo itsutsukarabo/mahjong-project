@@ -513,11 +513,11 @@ event_idx: 8（dahai）
 
 #### ピアノ曲（2027-01-01 オーナー。`?bgmtrack=`、対戦の画面は設定の項目）
 - 選べるもの：自動（`auto`、上の組み立て。既定）と 3 曲（ショパン 前奏曲 作品28 第4番 `chopin-28-4`・バッハ 平均律 第1巻 前奏曲 第1番 BWV 846 `bach-846`・シューマン 子供の情景 第7曲 トロイメライ `schumann-traumerei`）。曲を選ぶと、上の組み立ての代わりにその曲を頭から最後まで鳴らし、短い間（`PIECE_GAP_SEC` 4 秒を小節の長さで切り上げ）を置いて頭から繰り返す。`bgmmood`・`bgmseed`・`bgmtone` と対局の出来事の受け口（立直・和了・流局）は `auto` のときだけ効く
-- 曲のデータ：`web/packages/audio/src/pieces/`（音の高さ・始まり・長さ〔4 分音符 ＝ 1 拍〕・強さ。ペダルは音の長さで表す。小節ごとのテンポ）。作曲はパブリックドメイン。IMSLP の Public Domain の古い版（作曲者の生きていた頃か 19 世紀）の写しから自前で打ち込む（今の版の運指・強弱などの書き込みは写さない）。録音・ネットの MIDI・他人の打ち込みは使わない。版と頁は ASSETS.md と `sounds/bgm/pieces/SOURCES.md`。**打ち込みは写しを待っている（OPEN_QUESTIONS の Q-配信-1）。入るまでは、曲の鍵を選んでも `auto` で鳴り、設定の項目にも出さない（`availableTracks()`）**
+- 曲のデータ：`web/packages/audio/src/pieces/`（音の高さ・始まり・長さ〔4 分音符 ＝ 1 拍〕・強さ。ペダルは音の長さで表す。小節ごとのテンポ）。作曲はパブリックドメイン。IMSLP の Public Domain の古い版（作曲者の生きていた頃か 19 世紀）の写しから自前で打ち込む（今の版の運指・強弱などの書き込みは写さない）。録音・ネットの MIDI・他人の打ち込みは使わない。版と頁は ASSETS.md と `sounds/bgm/pieces/SOURCES.md`。写しはオーナーが置いた PDF（Q-配信-1 の答え a、2027-01-01）。表紙と IMSLP の Copyright の欄（Public Domain）を確かめてから打ち込む。音ごとに元の版の小節の番号（`bar`）を持ち、1 小節ずつ写しと突き合わせる（テストで音がその小節の中にあることを確かめる）。**入っている曲：`bach-846`（2027-01-01）。まだの曲は、鍵を選んでも `auto` で鳴り、設定の項目にも出さない（`availableTracks()`）**
 - 音色：VCSL のピアノの録音だけ（新しい音のファイルは足さない）。揺らぎ（ディレイ）を通さず残響だけ。録音が読めない時・`?bgm=synth` は三角波の和音の合成音。強さは p〜mp（`PIECE_VEL` 0.2〜0.5、テストで全部の音を確かめる）。音量は BGM の音量の設定に従う。重いときの軽い音色（§3.10）も同じに効く（残響を弱く）
 - 曲を替える：鳴っている時は約 1 秒（`TRACK_FADE_SEC`）で音を下げ、下げ終えた後の小節から新しい曲を頭から鳴らし、音量を戻す
 - 設定（`AudioSettings` の `track()`・`setTrack()`）：音量と同じ保存の文に `track` の欄で覚える（画面ごと）。前の版の保存（`track` なし）・知らない値・壊れた値は `auto`。URL の `bgmtrack` は覚えない（音量の引数と同じ）
-- クレジット：曲を鳴らしているときだけ「BGM の曲：<作曲者> <曲名>（作曲はパブリックドメイン、打ち込みは自前）」を出す（自動のときは今のまま）。曲を入れる commit で足す
+- クレジット：曲を鳴らしているときだけ「BGM の曲：<作曲者> <曲名>（作曲はパブリックドメイン、打ち込みは自前）」を出す（`activeCredits({ …, piece })`。自動のとき・まだない曲・BGM を消しているときは今のまま。§3.12）
 
 #### 明るさの案（2026-12-12。`?bgmtone=now|a|b|c`）
 - **2026-12-12 オーナーの決定：案 b を既定に**（聞き比べの録音で選んだ）。前の音は `?bgmtone=now` で残す。a・c も引数で鳴らせる（`composer.ts` の `bgmTone`。`Composer`・`Bgm` の引数の既定は now のままで、配信の画面が b を渡す）
@@ -852,7 +852,7 @@ event_idx: 8（dahai）
 - テスト（`tests/stream.spec.ts`）：`se=0`（と `bgm=0`）で録音を 1 つも読まない、既定は 9 ファイルを 1 回ずつ読んで sampled、`se=synth` は読まない、`sevol` が BGM と別、自動で進めると打牌で鳴り、打牌が一番多い
 
 ### 3.12 素材の出どころ（`@mj/credits`〔`web/packages/credits`〕。2026-12-12 オーナー：配信の規約違反を防ぐため）
-- 右の欄の一番下に小さく常に出す（`?credits=line`、既定）：「牌の絵：riichi-mahjong-tiles（FluffyStuff、CC0 1.0）」「BGM の楽器の録音・効果音：Versilian Community Sample Library（Versilian Studios、CC0 1.0）」「字体：Noto Sans JP（Google、SIL Open Font License 1.1）」。同じ素材は使い道をまとめる。使っていない素材は出さない（`bgm=0`・`bgm=synth` なら BGM の録音、`se=0`・`se=synth` なら効果音の録音を出さない）。フィーバーの牌が山に入る牌譜（`tableKind` の `feverTiles`、REPLAY_UI §7.5）のときだけ、フィーバーの牌の絵の出どころを足す
+- 右の欄の一番下に小さく常に出す（`?credits=line`、既定）：「牌の絵：riichi-mahjong-tiles（FluffyStuff、CC0 1.0）」「BGM の楽器の録音・効果音：Versilian Community Sample Library（Versilian Studios、CC0 1.0）」「字体：Noto Sans JP（Google、SIL Open Font License 1.1）」。同じ素材は使い道をまとめる。使っていない素材は出さない（`bgm=0`・`bgm=synth` なら BGM の録音、`se=0`・`se=synth` なら効果音の録音を出さない）。フィーバーの牌が山に入る牌譜（`tableKind` の `feverTiles`、REPLAY_UI §7.5）のときだけ、フィーバーの牌の絵の出どころを足す。BGM の曲（§3.9「ピアノ曲」）を鳴らしているときだけ、BGM の録音の前に曲の表記を足す
 - `?credits=rotate` は 1 行で 1 つずつ `creditsec` 秒（既定 12）ごとに入れ替える。案の写しで比べ、1920×1080・2560×1440 は常に全部見える `line`、高さ 800px 以下の画面は `rotate` を既定にした（1280×720 で `line` にすると、学習の出来事が 1 件しか入らない実験があった。前に直した「2 件以上」を守る）
 - 右の欄の大きさは変えないので、1920×1080 の学習の出来事は 4 件 → 3 件（実験を 2 つつないだときは 2 件）になった（出来事の行の方を減らす。素材の表記は切らない）
 - 1280×720 では、凡例が 2 行になる分、出来事が 1 件減ることがある（2026-12-26、オーナー了解）。グラフの凡例は入りきらない大きさでは項目ごとに折り返す（字を削らず、小さくもしない）。写しでは idle が 3 件 → 2 件、multirun が 4 件 → 3 件

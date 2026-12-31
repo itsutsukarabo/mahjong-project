@@ -6,6 +6,7 @@ import licBgm from "../../audio/sounds/bgm/vcsl/LICENSE.txt?url&no-inline";
 import licSe from "../../audio/sounds/se/vcsl/LICENSE.txt?url&no-inline";
 import licFont from "../../fonts/files/OFL-NotoSansJP.txt?url&no-inline";
 import licFever from "../../render-2d/assets/tiles/fever/LICENSE.md?url&no-inline";
+import srcPieces from "../../audio/sounds/bgm/pieces/SOURCES.md?url&no-inline";
 
 export interface Credit {
   /** 一覧の id（docs の一覧の見出しと同じ。突き合わせに使う） */
@@ -49,8 +50,25 @@ export const FEVER_TILES_CREDIT: Credit = {
   ],
 };
 
-/** docs の素材の一覧（ASSETS.md）にあるもの全部（いつも出す CREDITS と、フィーバーのときだけ出すもの） */
-export const ALL_CREDITS: Credit[] = [...CREDITS, FEVER_TILES_CREDIT];
+/**
+ * BGM のピアノ曲（オーナー 2027-01-01、STREAM_UI §3.9）：曲を鳴らしているときだけ出す（自動〔auto〕のときは出さない）。
+ * 鍵は @mj/audio の BgmTrack と同じ。表記の文は「BGM の曲：<作曲者> <曲名>（作曲はパブリックドメイン、打ち込みは自前）」。
+ * 「使用許諾」の全文の代わりに、版と IMSLP の頁の表（sounds/bgm/pieces/SOURCES.md）を置く
+ */
+export const PIECE_CREDITS: Record<string, Credit> = {
+  "bach-846": {
+    id: "bgm-piece-bach-846",
+    use: "BGM の曲",
+    name: "J. S. Bach 平均律クラヴィーア曲集 第1巻 前奏曲 第1番 ハ長調 BWV 846",
+    author: "作曲はパブリックドメイン",
+    license: "打ち込みは自前",
+    url: "https://imslp.org/wiki/Prelude_and_Fugue_in_C_major,_BWV_846_(Bach,_Johann_Sebastian)",
+    licenseUrl: srcPieces,
+  },
+};
+
+/** docs の素材の一覧（ASSETS.md）にあるもの全部（いつも出す CREDITS と、フィーバー・曲のときだけ出すもの） */
+export const ALL_CREDITS: Credit[] = [...CREDITS, FEVER_TILES_CREDIT, ...Object.values(PIECE_CREDITS)];
 
 /** 1 つの素材の表記の文（「牌の絵：riichi-mahjong-tiles（FluffyStuff、CC0 1.0）」） */
 export const creditText = (c: Pick<Credit, "use" | "name" | "author" | "license">): string => `${c.use}：${c.name}（${c.author}、${c.license}）`;
@@ -59,10 +77,13 @@ export const creditText = (c: Pick<Credit, "use" | "name" | "author" | "license"
  * 今の画面で使っている素材だけ（BGM・効果音を消していれば出さない。効果音を合成音にしていれば効果音は自前なので出さない。
  * BGM の合成音〔?bgm=synth〕は録音を使わないので出さない）
  */
-export function activeCredits(o: { bgm: "off" | "synth" | "sampled"; se: "off" | "synth" | "sampled"; fever?: boolean }): Credit[] {
+export function activeCredits(o: { bgm: "off" | "synth" | "sampled"; se: "off" | "synth" | "sampled"; fever?: boolean; piece?: string | null }): Credit[] {
   const list = CREDITS.filter((c) => (c.id === "bgm-vcsl" ? o.bgm === "sampled" : c.id === "se-vcsl" ? o.se === "sampled" : true));
   // フィーバーの牌を描く画面（prepareTiles の fever）では、牌の絵の次に出す
   if (o.fever) list.splice(1, 0, FEVER_TILES_CREDIT);
+  // BGM の曲（鳴らしている曲の鍵。BGM を消していれば出さない）：BGM の録音の前に出す
+  const pc = o.bgm !== "off" && o.piece ? PIECE_CREDITS[o.piece] : undefined;
+  if (pc) list.splice(list.findIndex((c) => c.id === "bgm-vcsl" || c.id === "se-vcsl" || c.id === "font-noto-sans-jp"), 0, pc);
   return list;
 }
 

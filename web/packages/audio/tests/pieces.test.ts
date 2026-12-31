@@ -23,6 +23,8 @@ function problems(p: Piece): string[] {
     if (i > 0 && n.start < p.notes[i - 1]!.start) out.push(`${w}: before the previous note`);
     if (!(n.start >= 0 && n.len > 0 && n.start + n.len <= p.beats + 1e-9)) out.push(`${w}: start/len ${n.start}/${n.len} outside 0..${p.beats}`);
     if (!(n.vel >= PIECE_VEL.min && n.vel <= PIECE_VEL.max)) out.push(`${w}: vel ${n.vel}`);
+    // 元の版の小節の番号：音はその小節の中で鳴り始める（打ち込みと写しを 1 小節ずつ突き合わせた印）
+    if (!(Number.isInteger(n.bar) && n.start >= (n.bar - 1) * p.beatsPerBar - 1e-9 && n.start < n.bar * p.beatsPerBar - 1e-9)) out.push(`${w}: not in bar ${n.bar}`);
   });
   if (p.notes.length === 0) out.push("no notes");
   return out;
@@ -40,23 +42,24 @@ const sample: Piece = {
   ],
   beats: 10,
   notes: [
-    { pitch: 60, start: 0, len: 1, vel: 0.3 },
-    { pitch: 64, start: 3.5, len: 2, vel: 0.3 },
-    { pitch: 67, start: 4, len: 4, vel: 0.4 },
-    { pitch: 72, start: 9, len: 1, vel: 0.35 },
+    { bar: 1, pitch: 60, start: 0, len: 1, vel: 0.3 },
+    { bar: 1, pitch: 64, start: 3.5, len: 2, vel: 0.3 },
+    { bar: 2, pitch: 67, start: 4, len: 4, vel: 0.4 },
+    { bar: 3, pitch: 72, start: 9, len: 1, vel: 0.35 },
   ],
 };
 
 describe("BGM pieces", () => {
   it("the check of piece data finds broken notes (and passes the sample)", () => {
     expect(problems(sample)).toEqual([]);
-    const bad: Piece = { ...sample, notes: [{ pitch: 10, start: 2, len: 0, vel: 0.9 }, { pitch: 60, start: 1, len: 20, vel: 0.3 }] };
+    const bad: Piece = { ...sample, notes: [{ bar: 1, pitch: 10, start: 2, len: 0, vel: 0.9 }, { bar: 3, pitch: 60, start: 1, len: 20, vel: 0.3 }] };
     expect(problems(bad)).toEqual([
       "note 0 (beat 2): pitch 10",
       "note 0 (beat 2): start/len 2/0 outside 0..10",
       "note 0 (beat 2): vel 0.9",
       "note 1 (beat 1): before the previous note",
       "note 1 (beat 1): start/len 1/20 outside 0..10",
+      "note 1 (beat 1): not in bar 3",
     ]);
   });
 
@@ -65,6 +68,24 @@ describe("BGM pieces", () => {
       expect(p!.id, k).toBe(k);
       expect(problems(p!), k).toEqual([]);
     }
+  });
+
+  it("bach-846 has the 35 bars of the BGA 1866 edition (no Schwencke bar), each bar's chord as in the copy", () => {
+    const p = PIECES["bach-846"]!;
+    // 元の版の小節の番号（1〜35）が全部あり、ほかの番号はない。1〜34 小節は 16 分音符 16 個ずつ（33・34 は保続の C2 と中の声を足す）
+    const by = new Map<number, number[]>();
+    for (const n of p.notes) by.set(n.bar, [...(by.get(n.bar) ?? []), n.pitch]);
+    expect([...by.keys()].sort((x, y) => x - y)).toEqual(Array.from({ length: 35 }, (_, i) => i + 1));
+    expect(p.beats).toBe(35 * 4);
+    for (let b = 1; b <= 32; b++) expect(by.get(b)!.length, `bar ${b}`).toBe(16);
+    // 写しと突き合わせた小節の和音（下から。半小節の 5 つの音）：1・5・22・23・32
+    const chord = (b: number) => [...new Set(by.get(b)!)].sort((x, y) => x - y);
+    expect(chord(1)).toEqual([60, 64, 67, 72, 76]);
+    expect(chord(5)).toEqual([60, 64, 69, 76, 81]);
+    expect(chord(22)).toEqual([42, 48, 57, 60, 63]);
+    expect(chord(23)).toEqual([44, 53, 59, 60, 62]);
+    expect(chord(32)).toEqual([36, 48, 55, 58, 64]);
+    expect(chord(35)).toEqual([36, 48, 64, 67, 72]);
   });
 
   it("plays the piece to the end, rests about PIECE_GAP_SEC, then starts again from the top", () => {

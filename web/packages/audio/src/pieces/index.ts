@@ -1,9 +1,13 @@
 // BGM のピアノ曲（オーナー 2027-01-01、STREAM_UI §3.9）：作曲はパブリックドメインの 3 曲を、IMSLP の Public Domain の古い版から自前で打ち込んだもの。
 // 鳴らすのは VCSL のピアノの録音（sounds/bgm/vcsl/）だけ。録音・ネットの MIDI・他人の打ち込みは使わない。版と頁は docs/spec/ASSETS.md と sounds/bgm/pieces/SOURCES.md
+import { BACH_846 } from "./bach-846";
+
 // 選ぶ鍵：auto（composer.ts がその場で作る。今までどおり）と 3 曲。曲を選ぶと composer の代わりにその曲を頭から最後まで鳴らし、短い間を置いて繰り返す
 
 /** 曲の 1 音。時刻と長さは 4 分音符を 1 とした拍（曲の頭から）。ペダルは音の長さで表す（ペダルの記号は持たない） */
 export interface PieceNote {
+  /** 元の版の小節の番号（1 から。打ち込みと写しを 1 小節ずつ突き合わせるため。start はこの小節の中） */
+  bar: number;
   /** MIDI の音の高さ（中央のド ＝ 60） */
   pitch: number;
   start: number;
@@ -42,7 +46,7 @@ export const PIECE_VEL = { min: 0.2, max: 0.5 } as const;
 export const PIECE_GAP_SEC = 4;
 
 /** 打ち込み終えた曲（打ち込みの元の写しを確かめてから足す。足すまでは、選んでも auto で鳴る） */
-export const PIECES: Partial<Record<BgmTrack, Piece>> = {};
+export const PIECES: Partial<Record<BgmTrack, Piece>> = { "bach-846": BACH_846 };
 
 /** 鍵の文（URL の bgmtrack・保存した値）を鍵に。知らない値・壊れた値は null（呼ぶ側で auto にする） */
 export function bgmTrackOf(x: unknown): BgmTrack | null {
