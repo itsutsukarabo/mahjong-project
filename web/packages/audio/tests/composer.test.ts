@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { type Bar, Composer, STYLES, bgmTone } from "../src/composer";
 
+/** 重い計算のテストの上限（Q-配信-2 の答え c、オーナー 2027-01-01） */
+const HEAVY_MS = 60_000;
 const run = (c: Composer, n: number): Bar[] => Array.from({ length: n }, () => c.next());
 const sig = (b: Bar) => `${b.chord.join(",")}|${b.melody.map((m) => `${m.step}:${m.midi}:${m.len}`).join(",")}`;
 
@@ -10,7 +12,9 @@ describe("BGM composer (STREAM_UI 3.9)", () => {
     expect(run(new Composer(5), 64).map(sig)).not.toEqual(run(new Composer(6), 64).map(sig));
   });
 
-  it("does not loop over three hours (no repeated 8-bar phrase)", () => {
+  // 上限 60 秒（HEAVY_MS）：壁の時計に頼る所がなく仕事の量が決まっている（CPU 約 20 ms）。CPU が 1 コアの約 1% しか回らない時だけ 5 秒を越えた
+  // （Q-配信-2、2027-01-01。engine の game-loop.test.ts:195 と同じ値）。速さの確かめではなく、止まった時の打ち切り
+  it("does not loop over three hours (no repeated 8-bar phrase)", { timeout: HEAVY_MS }, () => {
     // 72 bpm・4 拍で 1 小節 約 3.3 秒：3 時間 ≈ 3300 小節
     const bars = run(new Composer(42), 3300);
     const phrases = new Set<string>();
@@ -77,8 +81,10 @@ describe("BGM brightness proposals (bgmtone)", () => {
   it("now is exactly the current music (same seed, same bars)", () => {
     expect(run(new Composer(5), 200).map(sig)).toEqual(run(new Composer(5, 180, undefined, "now"), 200).map(sig));
   });
+  // 上限 60 秒（HEAVY_MS）：壁の時計に頼る所がなく仕事の量が決まっている（1 本 CPU 約 50 ms）。CPU が 1 コアの約 1% しか回らない時だけ 5 秒を越えた
+  // （Q-配信-2、2027-01-01。engine の game-loop.test.ts:195 と同じ値）。速さの確かめではなく、止まった時の打ち切り
   for (const mood of ["calm", "night", "dawn"]) {
-    it(`${mood}: the proposals lower the share of minor chords; b and c voice the chords higher and add no minor 7th on minor chords`, () => {
+    it(`${mood}: the proposals lower the share of minor chords; b and c voice the chords higher and add no minor 7th on minor chords`, { timeout: HEAVY_MS }, () => {
       const share: Record<string, number> = {};
       const low: Record<string, number> = {};
       for (const t of ["now", "a", "b", "c"] as const) {
@@ -86,13 +92,16 @@ describe("BGM brightness proposals (bgmtone)", () => {
         share[t] = minorShare(bars);
         low[t] = avg(bars.map((b) => Math.min(...b.chord)));
         if (t === "b" || t === "c") {
-          for (const b of bars) {
-            expect(Math.min(...b.chord)).toBeGreaterThanOrEqual(55);
+          // 外れた小節を集めて最後に 1 回で確かめる（1 小節ごとの expect は CPU の半分近くを使っていた。落ちた時は小節の番号と和音が出る）
+          const bad: string[] = [];
+          bars.forEach((b, i) => {
+            if (Math.min(...b.chord) < 55) bad.push(`${t} bar ${i}: lowest chord note ${Math.min(...b.chord)} < 55 [${b.chord.join(",")}]`);
             // 短和音（根音から短 3 度）に短 7 度（根音から 10 半音）を足さない
             const r = b.chord[0]! % 12;
             const rel = b.chord.map((c) => (((c - r) % 12) + 12) % 12);
-            if (!b.tension && rel.includes(3) && rel.includes(7)) expect(rel).not.toContain(10);
-          }
+            if (!b.tension && rel.includes(3) && rel.includes(7) && rel.includes(10)) bad.push(`${t} bar ${i}: minor chord with a minor 7th [${b.chord.join(",")}]`);
+          });
+          expect(bad).toEqual([]);
         }
       }
       console.log(`${mood}: minor-chord share ${JSON.stringify(Object.fromEntries(Object.entries(share).map(([k, v]) => [k, Math.round(v * 100)])))} %, lowest chord note ${JSON.stringify(Object.fromEntries(Object.entries(low).map(([k, v]) => [k, Math.round(v * 10) / 10])))}`);
