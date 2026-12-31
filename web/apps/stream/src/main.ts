@@ -12,7 +12,7 @@ import { useBundledFont } from "@mj/fonts";
 import { ALICE_MIN_HOLD_MS, AliceFlip, Flashes, captureRects, computeMetrics, css, ensureTileSprite, prepareTiles, playCues, render, resultKey as keyOf, tableKindNow, useTableRules } from "@mj/render-2d";
 import { type Bgm, AudioSettings, DEFAULT_PREFS, type Se, Sound, bgmTone } from "@mj/audio";
 import { activeCredits, renderCredits } from "@mj/credits";
-import { ReplayModel, type SelectionMode, cuesBetween, detectSelectionMode, layoutAnnotation, logRules, parsePredictEntries, tableKind } from "@mj/table-model";
+import { ReplayModel, type SelectionMode, ShoutPhase, cuesBetween, detectSelectionMode, layoutAnnotation, logRules, parsePredictEntries, shoutPhaseMs, tableKind } from "@mj/table-model";
 import {
   type BehaviorRow, type FeverRow, type Pillar1Row, type Pillar2Row, type PillarMeta, type Stage3Row, type EvalVs, type GenGame, type LineageSnapshot, type ModelOrigin, type CurriculumState, type EvalGate, type EvalRow, type Mode, type PlayRates, type RatingSnapshot, type SampleEntry, type ServerMessage, type StatsRow,
   type TrainingEvent, stageLabel, stageText,
@@ -1058,24 +1058,48 @@ const flip = new AliceFlip();
 function flipBefore(rk: string | null, animate: boolean): number | undefined {
   if (!model) return undefined;
   const ended = model.atEnd && !!model.meta.game_end && (gameEndShown || manual);
-  return flip.before(model.view, rk !== null && rk !== closedResult && !ended, animate && ANIM && !lightMode && HOLD >= ALICE_MIN_HOLD_MS);
+  return flip.before(model.view, resultShown(rk) && !ended, animate && ANIM && !lightMode && HOLD >= ALICE_MIN_HOLD_MS);
 }
 
 const resultKey = () => (model ? keyOf(model.view) : null);
 
+/** 演出フェーズ（@mj/table-model の SHOUT_PHASE_MS）：1 手進んで和了の行に来たら、発声を見せる間は点数の窓を出さない（REPLAY_UI §5.2） */
+const phase = new ShoutPhase();
+let phaseTimer: number | null = null;
+/** 結果の窓を出すか：閉じていない結果で、演出フェーズの中でない */
+const resultShown = (rk: string | null): boolean => rk !== null && rk !== closedResult && !phase.active(rk, performance.now());
+/** 1 手進んで動かす描き方で、和了の発声があれば演出フェーズを始め、終わったら窓を出して描き直す */
+function startPhase(animate: boolean): void {
+  if (!model || !animate || !ANIM || lightMode) return;
+  const rk = resultKey();
+  if (rk === null || rk === closedResult) return;
+  const now = performance.now();
+  const ms = shoutPhaseMs(cuesBetween(model.previous, model.view, { use: model.drawnUse }).shout?.kind);
+  if (ms <= 0 || phase.active(rk, now)) return;
+  phase.start(rk, ms, now);
+  if (phaseTimer !== null) window.clearTimeout(phaseTimer);
+  phaseTimer = window.setTimeout(() => {
+    phaseTimer = null;
+    phase.clear();
+    if (resultKey() === rk) draw(false, true);
+  }, ms);
+}
+
 /** 直前の描き直しで替えた席の札とカードの数（テストから読む） */
 let bandRedrawn = 0;
 
-function draw(animate = false): void {
+/** opening：演出フェーズが終わって点数の窓を出す描き方（窓の演出をする） */
+function draw(animate = false, opening = false): void {
   const t = performance.now();
-  timed("table", () => drawNow(animate));
+  timed("table", () => drawNow(animate, opening));
   if (animate) countMove(performance.now() - t);
 }
 
-function drawNow(animate = false): void {
+function drawNow(animate = false, opening = false): void {
   if (!model) return;
+  startPhase(animate);
   if (fx) {
-    drawNowFixed(fx, animate);
+    drawNowFixed(fx, animate, opening);
     return;
   }
   const host = $("table");
@@ -1091,7 +1115,7 @@ function drawNow(animate = false): void {
   const s = raw.seats[seat];
   const before = animate && ANIM && !lightMode ? captureRects(host) : null;
   const rk = resultKey();
-  const aliceShown = flipBefore(rk, animate);
+  const aliceShown = flipBefore(rk, animate || opening);
   render(host, v, {
     devMode: true, // 全情報版の牌譜：全員の手牌を表に出す
     viewSeat: seat,
@@ -1099,7 +1123,7 @@ function drawNow(animate = false): void {
     // 対局の終わりの窓（順位・精算）の名前も、席の札と同じ見せる名前に（半荘の牌譜。2026-12-10）
     meta: { ...model.meta, players: model.meta.players.map((p) => displayName(p, cur()).short) },
     ai: { show: true, loaded: true, annotation: mine && s ? layoutAnnotation(mine, s) : null, mode: selection, otherSeats: [] },
-    showResult: rk !== null && rk !== closedResult,
+    showResult: resultShown(rk),
     // その局の祝儀（祝儀のあるルールだけ。窓は和了・流局の行で出るが、祝儀は kyoku_end の卓にある。オーナー 2026-12-28）
     resultChips: model.endChips,
     aliceShown,
@@ -1150,7 +1174,7 @@ function setHtml(e: HTMLElement, html: string): void {
  * 固定レイアウトで描く（GAME_UI §9.20）：卓は renderFixed（対戦と同じ。手牌の下の線なし・牌ごとの状態なし）、
  * 判断カードは 3 つの枠、手牌ごとの確率は牌の上、選び方・価値・牌に結び付かない候補は状況の行。置き場所は矩形と手がかりの点だけで決める
  */
-function drawNowFixed(stage: FixedStage, animate: boolean): void {
+function drawNowFixed(stage: FixedStage, animate: boolean, opening = false): void {
   if (!model) return;
   const raw = model.view;
   const v = { ...raw, seats: raw.seats.map((x) => ({ ...x, name: displayName(x.name, cur()).short })) };
@@ -1158,12 +1182,12 @@ function drawNowFixed(stage: FixedStage, animate: boolean): void {
   const mine = model.annotations.find((a) => a.seat === seat);
   const before = animate && ANIM && !lightMode ? captureRects(stage.screen) : null;
   const rk = resultKey();
-  const aliceShown = flipBefore(rk, animate);
+  const aliceShown = flipBefore(rk, animate || opening);
   drawFixed(stage, v, {
     devMode: true,
     viewSeat: seat,
     meta: { ...model.meta, players: model.meta.players.map((p) => displayName(p, cur()).short) },
-    showResult: rk !== null && rk !== closedResult,
+    showResult: resultShown(rk),
     // その局の祝儀（祝儀のあるルールだけ。窓は和了・流局の行で出るが、祝儀は kyoku_end の卓にある。オーナー 2026-12-28）
     resultChips: model.endChips,
     aliceShown,
@@ -1385,7 +1409,7 @@ async function tick(): Promise<void> {
     draw(true);
     if (prevView) sound?.event(prevView, model.view);
     const nk = resultKey();
-    schedule(nk !== null && nk !== closedResult ? HOLD : speed);
+    schedule(nk !== null && nk !== closedResult ? HOLD + phase.left(performance.now()) : speed);
   } catch (e) {
     $("error").textContent = String(e instanceof Error ? e.message : e);
     model = null;

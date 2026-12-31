@@ -8,7 +8,7 @@ import type { TableView } from "@mj/log-types";
 import {
   ALICE_MIN_HOLD_MS, AliceFlip, Flashes, captureRects, chooseLayout, computeMetrics, css, ensureTileSprite, prepareTiles, type LayoutKind, playCues, render, renderSide, resultKey, sideCss, useTableRules,
 } from "@mj/render-2d";
-import { type Cues, type DrawnUse, ReplayModel, type SelectionMode, cuesBetween, detectSelectionMode, layoutAnnotation, logRules, parsePredictEntries } from "@mj/table-model";
+import { type Cues, type DrawnUse, ReplayModel, type SelectionMode, ShoutPhase, cuesBetween, detectSelectionMode, layoutAnnotation, logRules, parsePredictEntries, shoutPhaseMs } from "@mj/table-model";
 import { PredictPanel, predictCss } from "./predict-panel";
 
 const FIXTURES: [string, string, string | null][] = [
@@ -68,6 +68,9 @@ const flip = new AliceFlip();
 const hideSeed = params.get("hideseed") !== null ? Number(params.get("hideseed")) : Math.floor(Math.random() * 2 ** 31);
 /** 最後に動かした手がかり（テスト用） */
 let lastCues: Cues | null = null;
+/** 演出フェーズ（@mj/table-model の SHOUT_PHASE_MS）：和了の発声を見せる間は、点数の窓を出さない。1 手進んで動かした時だけ */
+const phase = new ShoutPhase();
+let phaseTimer: number | null = null;
 
 const speed = () => Number($<HTMLSelectElement>("speed").value || 400);
 const animOn = () => $<HTMLInputElement>("anim").checked;
@@ -77,7 +80,7 @@ const hiding = () => $<HTMLInputElement>("hide").checked;
 const resultVisible = () => {
   if (!model) return false;
   const k = resultKey(model.view);
-  return k !== null && k !== closedResult;
+  return k !== null && k !== closedResult && !phase.active(k, performance.now());
 };
 const gameEndVisible = () => !!model && model.atEnd && !!model.meta.game_end && !closedGameEnd;
 
@@ -91,8 +94,8 @@ function layoutKind(): LayoutKind {
   return chooseLayout(window.innerWidth, window.innerHeight);
 }
 
-/** 描く。animate なら、前の時点からの差でアニメーションする */
-function draw(animate = false): void {
+/** 描く。animate なら、前の時点からの差でアニメーションする。opening は演出フェーズが終わって点数の窓を出す描き方（窓の演出をする） */
+function draw(animate = false, opening = false): void {
   if (!model) return;
   const t0 = performance.now();
   const v = model.view;
@@ -109,10 +112,23 @@ function draw(animate = false): void {
   const s = v.seats[seat];
   const before = animate && animOn() ? captureRects(host) : null;
   const hide = hiding();
+  const cues = before ? cuesBetween(model.previous, v, { hidden: (x) => hide && x !== seat, seed: hideSeed, use: model.drawnUse }) : null;
+  // 和了の発声を見せる演出フェーズ：表の長さだけ点数の窓を出さず、終わったら窓を出して描き直す（REPLAY_UI §5.2）
+  const rk = resultKey(v);
+  const phaseMs = cues ? shoutPhaseMs(cues.shout?.kind) : 0;
+  if (rk !== null && rk !== closedResult && phaseMs > 0 && !phase.active(rk, t0)) {
+    phase.start(rk, phaseMs, t0);
+    if (phaseTimer !== null) window.clearTimeout(phaseTimer);
+    phaseTimer = window.setTimeout(() => {
+      phaseTimer = null;
+      phase.clear();
+      if (model && resultKey(model.view) === rk) draw(false, true);
+    }, phaseMs);
+  }
   // 伏せている間は、ほかの席の判断（選んだ打牌などから手牌が分かる）を出さない
   const shown = hide ? here.filter((a) => a.seat === seat) : here;
   // めくるのは 1 手進んで窓が出たときだけ。自動再生で窓が短いときは最初から全部見せる
-  const aliceShown = flip.before(v, resultVisible() && !gameEndVisible(), animate && animOn() && (timer === null || resultHold() >= ALICE_MIN_HOLD_MS));
+  const aliceShown = flip.before(v, resultVisible() && !gameEndVisible(), ((animate && animOn()) || opening) && (timer === null || resultHold() >= ALICE_MIN_HOLD_MS));
   render(host, v, {
     devMode: !hide,
     viewSeat: seat,
@@ -146,7 +162,7 @@ function draw(animate = false): void {
   if (before) {
     const d = timer !== null ? Math.min(MOVE_MS, Math.round(speed() * 0.6)) : MOVE_MS;
     const use = model.drawnUse;
-    lastCues = cuesBetween(model.previous, v, { hidden: (x) => hide && x !== seat, seed: hideSeed, use });
+    lastCues = cues!;
     perf.lastAnims = playCues(host, before, lastCues, { duration: d });
     if (use?.used === "drawn") flashes.add(use);
   } else {
@@ -199,7 +215,7 @@ function schedule(): void {
       return stop();
     }
     schedule();
-  }, resultVisible() ? resultHold() : speed());
+  }, resultVisible() ? resultHold() : phase.left(performance.now()) > 0 ? phase.left(performance.now()) + resultHold() : speed());
 }
 
 function play(): void {

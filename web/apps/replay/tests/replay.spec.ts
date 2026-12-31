@@ -197,6 +197,26 @@ test("animations run when enabled and nothing animates when disabled", async ({ 
   expect(still).toEqual({ anims: 0, running: 0, shout: false });
 });
 
+test("after a hora, the shout shows and the result window waits for the shout phase (SHOUT_PHASE_MS)", async ({ page }) => {
+  // 演出フェーズ（@mj/table-model の SHOUT_PHASE_MS、ロン・ツモは 500 ms。REPLAY_UI §5.2）：1 手進んで和了の行に来たら、発声を出し、
+  // その長さだけ点数の窓を出さない。時計を止めて、窓の前と後を見る
+  await page.clock.install();
+  await open(page, "log=fixtures/sample.mjlog.jsonl&kyoku=0&event=20");
+  await page.keyboard.press("ArrowRight");
+  await expect(page.locator("body")).toHaveAttribute("data-event", "21");
+  const shout = page.locator(".shout");
+  await expect(shout).toHaveCount(1);
+  expect(await shout.getAttribute("class")).toMatch(/shout-(ron|tsumo)/);
+  await expect(page.locator("[data-part=result]")).toHaveCount(0);
+  await page.clock.runFor(450);
+  await expect(page.locator("[data-part=result]")).toHaveCount(0);
+  await page.clock.runFor(100);
+  await expect(page.locator("[data-part=result]")).toBeVisible();
+  // 飛んで来た時（URL・戻る）は待たない
+  await open(page, "log=fixtures/sample.mjlog.jsonl&kyoku=0&event=21");
+  await expect(page.locator("[data-part=result]")).toBeVisible();
+});
+
 test("result window closes and autoplay holds then continues", async ({ page }) => {
   await open(page, "log=fixtures/sample.mjlog.jsonl&kyoku=0&event=21&anim=0");
   await expect(page.locator("[data-part=result]")).toBeVisible();
