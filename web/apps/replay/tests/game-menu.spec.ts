@@ -1,4 +1,5 @@
 // タイトル・設定の窓・キーの割り当て・一時停止・音（GAME_UI §9.21、段 S1-5・S1-4）
+import { BGM_TRACKS, BGM_TRACK_NAMES, availableTracks } from "@mj/audio";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -163,6 +164,11 @@ test("the settings window: sound, display and the automatic settings take effect
 });
 
 test("the BGM piece (GAME_UI 8.6-2): auto and the pieces that are in; the choice is kept and still chosen next time, its source is in the credits, and under automation nothing is loaded", async ({ page }) => {
+  // 出す鍵は @mj/audio の availableTracks から読む（打ち込みの入った曲が増えても、このテストは直さない。配信の 2027-01-01 06:05 の知らせ）
+  const tracks = availableTracks();
+  const piece = tracks.find((t) => t !== "auto")!;
+  const missing = BGM_TRACKS.find((t) => !tracks.includes(t));
+  expect(piece).toBeDefined();
   // 自動の操作の下で sound=1 を書かない：曲を選んでも録音を読まない（音を消すのは前のまま）
   const errors = await open(page, "botdelay=0");
   const creditIds = async () => {
@@ -171,32 +177,37 @@ test("the BGM piece (GAME_UI 8.6-2): auto and the pieces that are in; the choice
     await page.locator("#creditsClose").click();
     return ids;
   };
-  expect(await creditIds()).not.toContain("bgm-piece-bach-846");
+  expect((await creditIds()).filter((id) => id.startsWith("bgm-piece-"))).toEqual([]);
   await page.locator("#titlePrefs").click();
   const sel = page.locator("#bgmTrack");
-  // 出すのは自動と、打ち込みの入った曲だけ（@mj/audio の availableTracks。2027-01-01 は bach-846 だけ）
-  expect(await sel.locator("option").evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value))).toEqual(["auto", "bach-846"]);
-  await expect(sel.locator("option")).toHaveText(["自動（その場で作曲）", "バッハ：平均律クラヴィーア曲集 第1巻 前奏曲 第1番 ハ長調 BWV 846"]);
+  // 出すのは自動（先頭）と、打ち込みの入った曲だけ
+  expect(tracks[0]).toBe("auto");
+  expect(await sel.locator("option").evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value))).toEqual(tracks);
+  await expect(sel.locator("option")).toHaveText(tracks.map((t) => BGM_TRACK_NAMES[t]));
   await expect(sel).toHaveValue("auto");
-  await sel.selectOption("bach-846");
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("mj-audio:game") ?? "{}").track)).toBe("bach-846");
+  await sel.selectOption(piece);
+  await expect(sel).toHaveAttribute("title", BGM_TRACK_NAMES[piece]);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("mj-audio:game") ?? "{}").track)).toBe(piece);
   expect(await page.evaluate(() => window.__game.sound())).toMatchObject({ se: null, bgm: null });
   // 次に開いた時も選んだまま
-  await page.goto("/game.html?botdelay=0");
-  await page.evaluate(() => window.__game.ready);
-  await page.locator("#titlePrefs").click();
-  await expect(sel).toHaveValue("bach-846");
+  const reopen = async () => {
+    await page.goto("/game.html?botdelay=0");
+    await page.evaluate(() => window.__game.ready);
+    await page.locator("#titlePrefs").click();
+  };
+  await reopen();
+  await expect(sel).toHaveValue(piece);
   await page.locator("#prefsClose").click();
-  expect(await creditIds()).toContain("bgm-piece-bach-846");
+  expect(await creditIds()).toContain(`bgm-piece-${piece}`);
   expect(await page.evaluate(() => window.__game.sound())).toMatchObject({ se: null, bgm: null });
-  // 覚えた鍵が、まだ打ち込みのない曲なら（自動で鳴るので）自動を選んだ形で出し、曲の出どころも出さない
-  await page.evaluate(() => localStorage.setItem("mj-audio:game", JSON.stringify({ track: "chopin-28-4" })));
-  await page.goto("/game.html?botdelay=0");
-  await page.evaluate(() => window.__game.ready);
-  await page.locator("#titlePrefs").click();
-  await expect(sel).toHaveValue("auto");
-  await page.locator("#prefsClose").click();
-  expect(await creditIds()).not.toContain("bgm-piece-chopin-28-4");
+  // 覚えた値が知らない値・まだ打ち込みのない曲なら（自動で鳴るので）自動を選んだ形で出し、曲の出どころも出さない
+  for (const saved of ["nope", ...(missing ? [missing] : [])]) {
+    await page.evaluate((t) => localStorage.setItem("mj-audio:game", JSON.stringify({ track: t })), saved);
+    await reopen();
+    await expect(sel, saved).toHaveValue("auto");
+    await page.locator("#prefsClose").click();
+    expect((await creditIds()).filter((id) => id.startsWith("bgm-piece-")), saved).toEqual([]);
+  }
   expect(errors).toEqual([]);
 });
 
