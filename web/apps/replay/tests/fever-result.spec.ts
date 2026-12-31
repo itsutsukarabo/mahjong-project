@@ -2,6 +2,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Page, expect, test } from "@playwright/test";
+import { SHOUT_PHASE_MS } from "../../../packages/table-model/src/shout-phase";
 
 type Ev = Record<string, unknown> & { type: string; event_idx: number };
 const LINES = readFileSync(new URL("../../../../docs/spec/samples/fever_full.jsonl", import.meta.url), "utf8").trim().split("\n");
@@ -58,6 +59,9 @@ test("the tiles are flipped one by one within 1.2 s, and the points and the move
   const errors = await open(page, LINES.join("\n"), "&anim=1");
   await page.clock.pauseAt(new Date("2026-12-17T00:01:00Z"));
   await stepTo(page, HORAS[0]!.event_idx);
+  // 先に演出フェーズ（発声を見せる間、窓は出ない。REPLAY_UI §5.2）。めくりは窓が出てから数える
+  await expect(win(page)).toHaveCount(0);
+  await page.clock.runFor(Math.max(SHOUT_PHASE_MS.ron!, SHOUT_PHASE_MS.tsumo!));
   const now = () => win(page).evaluate((w) => ({ shown: [...w.querySelectorAll<HTMLElement>(".alice-cell")].filter((e) => getComputedStyle(e).visibility === "visible").length, after: [...w.querySelectorAll(".after-flip")].map((e) => getComputedStyle(e).visibility) }));
   const h0 = (await win(page).boundingBox())!.height;
   expect(await now()).toEqual({ shown: 0, after: ["hidden", "hidden", "hidden"] });
