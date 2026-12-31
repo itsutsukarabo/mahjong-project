@@ -66,6 +66,16 @@ function ruleRow(it: RuleItem, change: RuleChange): HTMLElement {
   const label = document.createElement("span");
   label.textContent = it.title;
   row.append(label, control(it, it.kind, off, change));
+  // 選ぶ項目で、欄に短い言葉を出した時は、選んだ値の全文を「理由」の行と同じ形で欄の下に出す（Q-対戦-4 の答え b）
+  if (it.kind.type === "enum") {
+    const v = it.kind.values.find((x) => x.value === String(it.value));
+    if (v?.short !== undefined && v.short !== v.text) {
+      const full = document.createElement("span");
+      full.className = "why full";
+      full.textContent = v.text;
+      row.append(full);
+    }
+  }
   // 変えられない項目（プリセットのまま）・効かない項目（Q5：薄く出し、理由を添える）
   const why = it.state === "fixed" ? "この基本では変えられません" : it.inactive;
   if (why) {
@@ -106,10 +116,17 @@ function control(it: RuleItem, k: RuleKind, off: boolean, change: RuleChange): H
     case "enum": {
       const s = document.createElement("select");
       s.setAttribute("aria-label", it.title);
-      s.append(...k.values.map((v) => new Option(v.text, v.value)));
+      // 欄の字はパネルの短い言葉（表の [short]）。ない値は今の文のまま。選んだ値の全文は欄の下の行と title に出す（Q-対戦-4 の答え b、オーナー 2026-12-31）
+      s.append(
+        ...k.values.map((v) => {
+          const o = new Option(v.short ?? v.text, v.value);
+          o.title = v.text;
+          return o;
+        }),
+      );
       s.value = String(it.value);
-      // 長い選択肢は閉じた欄では切れるので、マウスを乗せると選んだ値の全文が出る（窓は変えるたびに描き直すので、作る時の値でよい）
-      s.title = s.selectedOptions[0]?.text ?? "";
+      // 窓は変えるたびに描き直すので、作る時の値でよい
+      s.title = k.values.find((v) => v.value === String(it.value))?.text ?? "";
       s.disabled = off;
       s.onchange = () => {
         if (fresh(s, s.value)) change(it.key, s.value);

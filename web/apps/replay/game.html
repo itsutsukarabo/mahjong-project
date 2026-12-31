@@ -64,6 +64,8 @@
       .window { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 80; background: #162130; border: 2px solid #3a4a5e; border-radius: 14px; padding: 24px 32px; min-width: 640px; box-sizing: border-box; box-shadow: 0 12px 36px rgba(0,0,0,.5); max-height: calc(100% - 40px); }
       /* 窓が画面（#screen 1920×1080、overflow: hidden）より高くなったら、窓の中を縦に送る。送りは越えた窓にだけ（src/game/tall.ts が tall を付ける。収まる窓は写しも 1 バイトも変わらない。GAME_UI §9.25） */
       .window.tall { overflow-y: auto; }
+      /* 窓の中の字（札・名前・選択の欄・数と文字の欄・成績の表など、大きさを書いていない字は body の 20px を継ぐ）にも字の下限（Q-対戦-3 の答え a、オーナー 2026-12-31） */
+      .window { font-size: max(20px, var(--mj-min-font, 0px)); }
       .window h2 { margin: 0 0 14px; font-size: max(26px, var(--mj-min-font, 0px)); }
       .window .row { display: flex; gap: 12px; align-items: center; margin: 12px 0; }
       .window .row > span:first-child { width: 4em; flex: none; color: #8d9bad; }
@@ -80,6 +82,8 @@
       #rulesGroups .row { margin: 6px 0; flex-wrap: wrap; }
       #rulesGroups .row > span:first-child { width: 15em; }
       #rulesGroups .row[data-state="fixed"], #rulesGroups .row[data-inactive] { opacity: .55; }
+      /* 選んだ値の全文（欄の字は短い言葉。Q-対戦-4）：欄の下の行に出す */
+      #rulesGroups .why.full { flex-basis: 100%; }
       #rulesGroups .row button { height: 42px; margin: 0; padding: 0 16px; font-size: max(18px, var(--mj-min-font, 0px)); font-weight: 400; }
       #rulesGroups .row select { flex: 0 1 auto; min-width: 12em; max-width: 100%; }
       #rulesGroups .why, #rulesGroups .set label { color: #8d9bad; font-size: max(17px, var(--mj-min-font, 0px)); }
@@ -109,10 +113,12 @@
       .stats-table th, .stats-table td { padding: 3px 10px; text-align: right; border-bottom: 1px solid rgba(128, 128, 128, 0.35); }
       .stats-table th:first-child, .stats-table td:first-child { text-align: left; }
       .stats-table th { font-weight: normal; opacity: 0.75; }
+      /* 見出しは折らない。欄より広い時は横に送る（#lobbyStats は overflow: auto。Q-対戦-5 の答え a、オーナー 2026-12-31） */
+      .stats-table th { white-space: nowrap; }
       .stats-table tr.me td:first-child { font-weight: bold; }
       .stats-note { margin: 6px 0 0; opacity: 0.75; }
       /* 基本から変えた項目の一覧（成績のタブの見出しの下、S1-h の D1）。値に長い文がある時は点の下線（マウスを乗せると長い文） */
-      .stats-diff { margin: 6px 0 0; padding: 0 0 0 1.2em; font-size: 14px; opacity: 0.9; }
+      .stats-diff { margin: 6px 0 0; padding: 0 0 0 1.2em; font-size: max(14px, var(--mj-min-font, 0px)); opacity: 0.9; }
       .stats-diff span[title] { text-decoration: underline dotted; text-underline-offset: 3px; cursor: help; }
       #lobbyStats { max-height: 300px; overflow: auto; }
       /* ③-5 の終わりの画面の通算成績（共通の部品の窓の中、明るい地。窓は縦の flex なので縮ませない） */

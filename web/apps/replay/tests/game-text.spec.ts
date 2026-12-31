@@ -4,6 +4,7 @@ import type { Page } from "@playwright/test";
 import { expect, test } from "./guard";
 import { readFileSync } from "node:fs";
 import { onFailure } from "./game-actions";
+import { OPEN } from "./game-windows";
 
 test.use(onFailure);
 
@@ -17,12 +18,12 @@ test.beforeEach(({}, info) => {
 
 type Text = { where: string; text: string; real: number; css: number; cut: boolean };
 /** 見えている対戦の持ち物の字（#table の外）と、ボタンの隅のキー（::after）の、描かれる大きさ */
-async function texts(page: Page): Promise<Text[]> {
-  return page.evaluate(() => {
+async function texts(page: Page, root = "#screen"): Promise<Text[]> {
+  return page.evaluate((root) => {
     const scale = window.__game.scale();
     const dpr = window.devicePixelRatio;
     const out: Text[] = [];
-    const walker = document.createTreeWalker(document.getElementById("screen")!, NodeFilter.SHOW_TEXT);
+    const walker = document.createTreeWalker(document.querySelector(root)!, NodeFilter.SHOW_TEXT);
     for (let n = walker.nextNode(); n; n = walker.nextNode()) {
       const t = (n.textContent ?? "").trim();
       const el = n.parentElement!;
@@ -34,13 +35,13 @@ async function texts(page: Page): Promise<Text[]> {
       const box = el.closest("button") ?? el;
       out.push({ where: el.id || box.id || el.className || el.tagName, text: t.slice(0, 20), css, real: css * scale * dpr, cut: box.scrollWidth > box.clientWidth + 1 });
     }
-    for (const b of document.querySelectorAll<HTMLElement>("#controls > button[data-key]")) {
+    for (const b of document.querySelectorAll<HTMLElement>(`${root} #controls > button[data-key]`)) {
       if (!b.checkVisibility()) continue;
       const css = parseFloat(getComputedStyle(b, "::after").fontSize);
       out.push({ where: "key hint", text: b.dataset.key!, css, real: css * scale * dpr, cut: false });
     }
     return out;
-  });
+  }, root);
 }
 
 function check(all: Text[], where: string) {
@@ -109,3 +110,29 @@ test("a new devicePixelRatio re-computes the floor on resize", async ({ browser 
   await expect.poll(() => page.evaluate(() => parseFloat(getComputedStyle(document.getElementById("screen")!).getPropertyValue("--mj-fit-px")))).toBeCloseTo(12 / ((720 / 1080) * 1.5), 2);
   await ctx.close();
 });
+
+// 窓の中の字（札・名前・選択の欄・数と文字の欄・成績の表）もスマホの大きさで下限より小さくならない（Q-対戦-3 の答え a、オーナー 2026-12-31。
+// 前は大きさを書いていない字が body の 20px のままで、844×390 で 7〜8px ほどだった）。選択の欄の字は option の中なので、欄そのものの字の大きさで数える
+for (const [w, h] of [[844, 390], [667, 375]] as const) {
+  for (const id of ["lobby", "online", "rulesEdit", "rulesNotice", "setup"]) {
+    test(`text in the window ${id} is at least ${MIN} real px at ${w}×${h} (a phone on its side)`, async ({ browser }) => {
+      const ctx = await browser.newContext({ viewport: { width: w, height: h } });
+      const page = await ctx.newPage();
+      const root = await OPEN[id]!(page, "&time=none");
+      await expect(page.locator(root)).toBeVisible();
+      // 窓の中の字だけ（窓の外の上のボタン 3 つは Q-対戦-6）
+      const all = await texts(page, root);
+      expect(all.length, id).toBeGreaterThan(3);
+      const fields = await page.evaluate((r) => {
+        const scale = window.__game.scale();
+        return [...document.querySelectorAll<HTMLElement>(`${r} select, ${r} input`)]
+          .filter((e) => e.checkVisibility())
+          .map((e) => ({ where: e.id || e.getAttribute("aria-label") || e.tagName, text: e.tagName, css: parseFloat(getComputedStyle(e).fontSize), real: parseFloat(getComputedStyle(e).fontSize) * scale * window.devicePixelRatio, cut: false }));
+      }, root);
+      if (id !== "rulesNotice") expect(fields.length, id).toBeGreaterThan(0);
+      const small = [...all, ...fields].filter((x) => x.real < MIN - 0.01).map((x) => `${x.where} 「${x.text}」 ${x.real.toFixed(2)}px`);
+      expect(small, id).toEqual([]);
+      await ctx.close();
+    });
+  }
+}

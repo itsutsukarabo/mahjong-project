@@ -164,11 +164,18 @@ test("a game with detailed settings: the worker gets {base, edits} and the log h
   // 値がエンジンに届いた印（長さは数えない）を待ってから、描き直した欄の値を見る（fill の直後の欄は、届く前から 40000）
   await expect(page.locator("#rulesNow")).toHaveText("詳細設定で 1 個の項目を基本の値から変えています");
   await expect(row(page, "points.starting").locator("input")).toHaveValue("40000");
-  // 選択肢の欄は、閉じたままでは切れる長い字も、マウスを乗せると全文が出る（title ＝ 選んだ値の字。変えた後の描き直しでも今の値）
+  // 選択肢の欄の字はパネルの短い言葉、選んだ値の全文は欄の下の行と title（Q-対戦-4 の答え b。変えた後の描き直しでも今の値）
   const ext = row(page, "table.extension").locator("select");
-  await expect(ext).toHaveAttribute("title", await ext.evaluate((s: HTMLSelectElement) => s.selectedOptions[0]!.text));
-  expect((await ext.getAttribute("title"))!.length).toBeGreaterThan(40);
+  const full = await ext.getAttribute("title");
+  expect(full!.length).toBeGreaterThan(40);
+  expect((await ext.evaluate((s: HTMLSelectElement) => s.selectedOptions[0]!.text)).length).toBeLessThanOrEqual(12);
+  await expect(row(page, "table.extension").locator(".why.full")).toHaveText(full!);
   await expect(row(page, "table.length").locator("select")).toHaveAttribute("title", /^東風戦/);
+  // 短い言葉がない値（東風戦）は今の文のまま、下の行も出さない。ほかの値の字は短い言葉（1局戦）。数の欄の項目にも出さない
+  await expect(row(page, "table.length").locator("select option:checked")).toHaveText("東風戦（東場だけ）");
+  await expect(row(page, "table.length").locator("select option[value=single]")).toHaveText("1局戦");
+  await expect(row(page, "table.length").locator(".why.full")).toHaveCount(0);
+  await expect(row(page, "points.starting").locator(".why.full")).toHaveCount(0);
   await page.locator("#rulesClose").click();
   await page.locator("#startBtn").click();
   await expect(page.locator("#setup")).toBeHidden();
