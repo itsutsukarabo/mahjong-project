@@ -201,7 +201,9 @@ for k in "${!names[@]}"; do
     has web || continue
     [ "$(cat "$LOGS/web.rc" 2>/dev/null)" = 0 ] && s=ok || s=FAILED
     # vitest は組ごとに「Tests  N passed」を出すので足す
-    sum="$(grep -aE ' test: +Tests +[0-9]+' "$LOGS/web.log" | sed -E 's/.*Tests +//' | awk '{for(i=1;i<NF;i++){if($(i+1)~/^passed/)p+=$i;if($(i+1)~/^failed/)f+=$i;if($(i+1)~/^skipped/)k+=$i}} END{printf "%d passed, %d failed, %d skipped", p, f, k}')"
+    # web の型の検査などで落ちると「Tests」の行がない。grep の 1 で（pipefail と set -e で）ここで終わると、裏の pytest の組を待たずに残す
+    # （2026-12-31 14:55 の対戦の pre-push の検査）。合う行がない時は 0 と数える
+    sum="$( { grep -aE ' test: +Tests +[0-9]+' "$LOGS/web.log" || true; } | sed -E 's/.*Tests +//' | awk '{for(i=1;i<NF;i++){if($(i+1)~/^passed/)p+=$i;if($(i+1)~/^failed/)f+=$i;if($(i+1)~/^skipped/)k+=$i}} END{printf "%d passed, %d failed, %d skipped", p, f, k}')"
     echo "web: $s  $sum  ($(cat "$LOGS/web.sec" 2>/dev/null) 秒、cargo のテストの後)"
     continue
   fi
@@ -214,8 +216,8 @@ if [ -z "$py_bad" ] && has pytest; then
     echo "注意：手元の時間の記録を書き直せませんでした（検査の結果は変わりません）"
 fi
 if [ -n "$bad" ]; then
-  grep -hsE "^ +(FAIL|SIGABRT|ABORT|TIMEOUT|LEAK-FAIL) |panicked|^error|^FAILED |^ERROR " "$LOGS"/rust.log "$LOGS"/pytest-*.log | sort -u | head -40
-  grep -hsE " (FAIL|×) | error TS[0-9]+|ERR_PNPM" "$LOGS"/web.log | sort -u | head -20
+  grep -hsE "^ +(FAIL|SIGABRT|ABORT|TIMEOUT|LEAK-FAIL) |panicked|^error|^FAILED |^ERROR " "$LOGS"/rust.log "$LOGS"/pytest-*.log | sort -u | head -40 || true
+  grep -hsE " (FAIL|×) | error TS[0-9]+|ERR_PNPM" "$LOGS"/web.log | sort -u | head -20 || true
   echo "TESTS FAILED（くわしくは $LOGS）"
   exit 1
 fi

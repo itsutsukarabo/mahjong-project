@@ -1871,3 +1871,18 @@ def test_mj_check_all_goes_from_push_sh_to_the_check_and_every_stage_is_chosen(r
         marks.append((m.get("stages"), m.get("reason")))
     assert marks == [("gen,web", "gen: web/x.ts; web: web/x.ts"), (ALL_STAGES, "all (MJ_CHECK_ALL)")], marks
     assert repos.main_log()[:2] == ["web/y.ts", "web/x.ts"]
+
+
+def test_check_summary_does_not_end_the_check_when_a_log_has_no_matching_line(tmp_path):
+    # check.sh は set -euo pipefail。web が型の検査で落ちると web.log に vitest の「Tests」の行がなく、まとめの grep の 1 で check.sh が
+    # その場で終わり、裏の pytest の組を待たずに残した（2026-12-31 14:55、対戦の pre-push の検査）。まとめの行は、合う行がなくても先へ進む
+    text = (ROOT / "tools" / "check.sh").read_text(encoding="utf-8")
+    sum_line = next(x for x in text.splitlines() if x.startswith('    sum="$('))
+    bad_block = re.search(r'^if \[ -n "\$bad" \]; then\n.*?\nfi\n', text, re.S | re.M).group(0)
+    (tmp_path / "web.log").write_text("src/x.ts(1,1): error TS2322: no tests ran\n", encoding="utf-8")
+    (tmp_path / "rust.log").write_text("    Finished\n", encoding="utf-8")
+    script = "set -euo pipefail\nLOGS=\"$1\"\nbad=1\n" + sum_line.strip() + '\necho "sum=$sum"\n' + bad_block
+    r = subprocess.run([BASH, "-c", script, "x", tmp_path.as_posix()], capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert "sum=0 passed, 0 failed, 0 skipped" in r.stdout, (r.returncode, r.stdout, r.stderr)
+    assert "error TS2322" in r.stdout and "TESTS FAILED" in r.stdout, r.stdout
+    assert r.returncode == 1  # 落ちたことは変わらない
