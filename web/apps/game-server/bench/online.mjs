@@ -34,6 +34,7 @@ async function table() {
     await new Promise((done) => {
       const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, { headers: { origin: arg("origin", `http://127.0.0.1:${port}`) } });
       let key = "";
+      let member = "";
       const say = (m) => ws.readyState === 1 && ws.send(JSON.stringify({ ...m, ...(key ? { seat_key: key } : {}) }));
       const stop = setTimeout(() => ws.close(), Math.max(1, end - Date.now()));
       ws.on("close", () => (clearTimeout(stop), done()));
@@ -45,6 +46,7 @@ async function table() {
         // 部屋を作り、② で形を決めて席 0 に座り、ほかの席に AI を置いて始める。③-1 の窓には OK（GAME_PROTOCOL §5.9）
         if (m.type === "hello") say({ type: "create", name: "bench", player: randomBytes(16).toString("hex"), password: process.env.MJ_GS_HOST_PASSWORD || undefined });
         if (m.type === "rejected" || m.type === "error") (errors.push(m.message), ws.close());
+        if (m.type === "entered") member = m.member_key;
         if (m.type === "entered")
           for (const x of [{ type: "set_rules", ...setRules }, { type: "sit", seat: 0 }, { type: "set_seat", seat: 1, spec: ai }, { type: "set_seat", seat: 2, spec: ai }, { type: "start" }]) say({ ...x, member_key: m.member_key });
         if (m.type === "seated") key = m.seat_key;
@@ -52,7 +54,8 @@ async function table() {
         // 結果の窓（F2）：数えが始まったら OK（画面が押すのと同じ）
         if (m.type === "win_wait" && m.ok && m.left !== null) say({ type: "win_ok", kyoku_idx: m.kyoku_idx, event_idx: m.event_idx });
         if (m.type !== "update") return;
-        if (m.over) return (games++, ws.close());
+        // 終わったら同じ部屋で「もう一度」（毎回部屋を作ると、終わった部屋が残って 50 の上限に届く：2026-12-31、1 局戦のフィーバーで 905 秒目に too_many_rooms。again は部屋の操作なので seat_key を付けない）
+        if (m.over) return (games++, Date.now() < end ? ws.send(JSON.stringify({ type: "again", member_key: member })) : ws.close());
         if (!m.choices) return;
         say({ type: "shown", decision: m.decision });
         say({ type: "act", action: m.choices.find((c) => c.startsWith("dahai:") && c.endsWith(":tsumogiri")) ?? m.choices.find((c) => c === "pass") ?? m.choices[0], decision: m.decision });
