@@ -1,7 +1,7 @@
 // 天鳳四麻の牌譜を配信の画面で流す（S-1、オーナー 2026-12-27）。牌譜は tests/logs/tenhou-yonma/ の 6 つ（RuleBot・混ぜた打ち手の半荘。西入・飛び・同時のロン・チー・大明槓）。
 // ・同時のロンの窓（rulebot-double-ron-21 の 3 局目、112 番目の出来事）：1280×720・1920×1080・2560×1440・決まった配置のどれでも窓に入りきる。
 //   入りきらない時だけ、前の方の和了を 1 行（人・点）にする（render-2d の result.ts の fitEarlierHoras。オーナーの案 A）
-// ・抜きドラのない卓（kita.mode = "none"）の和了の窓に「抜きドラ」の行が出ない（table-model の tableKind の nukiDora）。天鳳三麻・フィーバー三麻では今までどおり出る
+// ・和了の窓のドラは、どのルールでも「ドラ」（裏ドラのほかのドラの類の合計）と「裏ドラ」の 2 つ（オーナー 2026-12-31。前は抜きドラのない卓だけ抜きドラの行を出さなかった）
 import { type ChildProcess, execSync, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -132,27 +132,28 @@ for (const [w, h, layout] of [[1280, 720, ""], [1920, 1080, ""], [2560, 1440, ""
     expect(errors).toEqual([]);
   });
 
-test("no 抜きドラ row in the win windows of tenhou yonma, which has no north; tenhou sanma and fever sanma keep it", async ({ page }, info) => {
+test("the win windows show only ドラ (every dora kind but ura added up: dora, red 5, red 7, rainbow 7, nuki dora) and 裏ドラ, in every rule", async ({ page }, info) => {
+  // オーナー 2026-12-31：ドラの欄は「ドラ」と「裏ドラ」の 2 つだけ（全部のルール）。「ドラ」は裏ドラのほかのドラの類の翻の合計（render-2d の DORA_KINDS）。
+  // 足す類はテストの中に別に書く（エンジンの Yaku::is_dora と同じ）。フィーバー三麻の見本には赤 5・赤 7・虹 7・抜きドラのある和了がある
   test.skip(info.project.name !== "stream", "大きさはこのテストの中で変える");
   test.setTimeout(240_000);
+  const DORA_LIKE = ["dora", "aka", "kita", "red_seven", "rainbow_seven"];
   await open(page, 1920, 1080);
-  const rows: Record<string, string[][]> = {};
+  const seen: Record<string, number> = {};
   for (const name of NAMES) {
     await pick(page, name);
     const wins = events(name).filter((e) => e.type === "hora");
     expect(wins.length, name).toBeGreaterThan(0);
-    rows[name] = [];
     for (const e of name === "sanma" || name === "fever" ? wins.slice(0, 2) : wins) {
       await page.evaluate(({ n, k }) => window.__stream.stepTo(n, k), { n: e.event_idx, k: e.kyoku_idx });
       await expect(page.locator("[data-part=result] .result-hora").first()).toBeVisible();
-      rows[name].push(await page.locator("[data-part=result] .result-hora:last-of-type .dora-item").allTextContents());
+      const items = await page.locator("[data-part=result] .result-hora:last-of-type .dora-item").allTextContents();
+      const yaku = (e.yaku ?? []) as { id: string; han?: number }[];
+      const sum = (ids: string[]) => yaku.filter((y) => ids.includes(y.id)).reduce((a, y) => a + (y.han ?? 0), 0);
+      expect(items, `${name} ${e.kyoku_idx}:${e.event_idx}`).toEqual([`ドラ ${sum(DORA_LIKE)}`, `裏ドラ ${sum(["ura"])}`]);
+      for (const y of yaku) if (DORA_LIKE.includes(y.id)) seen[y.id] = (seen[y.id] ?? 0) + 1;
     }
   }
-  for (const name of YONMA) {
-    expect(rows[name]!.length, name).toBeGreaterThan(3);
-    for (const r of rows[name]!) {
-      expect(r.map((x) => x.split(" ")[0]), name).toEqual(["ドラ", "赤ドラ", "裏ドラ"]);
-    }
-  }
-  for (const name of ["sanma", "fever"]) for (const r of rows[name]!) expect(r.map((x) => x.split(" ")[0]), name).toEqual(["ドラ", "赤ドラ", "裏ドラ", "抜きドラ"]);
+  // 足し合わせた類が全部、少なくとも 1 回は出ている
+  expect(Object.keys(seen).sort()).toEqual([...DORA_LIKE].sort());
 });

@@ -1,7 +1,7 @@
 // 局の結果（和了・流局）と対局の終わりの窓。表示する値はすべて牌譜（hora・ryukyoku・game_end）に書かれたもの。
 import type { Chips, Hora, ReplayMeta, TableView } from "@mj/log-types";
 import { ALICE_FULL_ROW, type ResultStage } from "@mj/table-model";
-import { DORA_IDS, REASON_JA, WIND_JA, YAKU_JA, limitName, signed } from "./labels";
+import { DORA_COLUMNS, DORA_KINDS, REASON_JA, WIND_JA, YAKU_JA, doraHan, limitName, signed } from "./labels";
 import { el, meldEl } from "./dom";
 import { ALICE_MODE_JA, type AliceCell, type FeverHora, aliceCells, aliceFalls, aliceStepText, hanLinearText, horasUpTo, readHora, showAlice } from "./fever-win";
 import { horaPayments } from "./payments";
@@ -133,17 +133,17 @@ function handEl(h: Hora, tiles: TileRenderer, places: number): HTMLElement {
 /** 役と翻数（ドラの類は分けて出す） */
 function yakuEls(h: Hora, stage?: ResultStage): [HTMLElement, HTMLElement] {
   const yaku = el("div", "result-yaku");
-  const doraIds: readonly string[] = DORA_IDS;
-  for (const y of h.yaku.filter((x) => !doraIds.includes(x.id))) {
+  for (const y of h.yaku.filter((x) => !(x.id in DORA_KINDS))) {
     const row = el("div", "yaku-row");
     row.append(el("span", "yaku-name", YAKU_JA[y.id] ?? y.id), el("span", "yaku-han", y.yakuman ? (y.yakuman === 1 ? "役満" : `${y.yakuman}倍役満`) : `${y.han ?? 0}翻`));
     yaku.append(row);
   }
   const dora = el("div", "result-dora");
-  // 抜きドラのない卓（天鳳四麻：kita.mode = "none"）では、抜きドラの行を出さない（table-model の tableKind の nukiDora）
-  for (const id of DORA_IDS.filter((x) => x !== "kita" || tableKindNow().nukiDora)) {
-    const y = h.yaku.find((x) => x.id === id);
-    const item = el("span", y ? "dora-item" : "dora-item dora-zero", `${YAKU_JA[id]} ${y?.han ?? 0}`);
+  // 「ドラ」（裏ドラのほかのドラの類の合計：ドラ・赤ドラ・抜きドラ・赤 7・虹 7 など、labels.ts の DORA_KINDS）と「裏ドラ」の 2 つだけ（オーナー 2026-12-31）
+  const han = doraHan(h.yaku);
+  for (const id of DORA_COLUMNS) {
+    const item = el("span", han[id] > 0 ? "dora-item" : "dora-item dora-zero", `${YAKU_JA[id]} ${han[id]}`);
+    item.dataset.dora = id;
     // 演出の窓：「裏ドラ N 翻」は表示牌を全部返してから明るくする（showStage が data-lit を替える）
     if (stage && id === "ura") {
       item.classList.add("dora-ura");

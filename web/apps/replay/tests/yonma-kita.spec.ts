@@ -52,13 +52,13 @@ test("screenshot yonma-kita", async ({ page }, info) => {
 
 // まだ見ていなかった形（2026-12-30 オーナー）：牌譜の再生の PC の別の大きさ（1920×1080・1280×720）とスマホの横画面（844×390）でも、
 // 全部の時点で北の置き場がある・何も動かない・はみ出さない。結果の窓（和了 6 回・流局 3 回）と終わりの窓も、画面からはみ出さず、
-// 和了の窓の「抜きドラ」が牌譜の役の kita の翻と同じ（北を抜かずに和了した時は 0）
+// 和了の窓のドラが「ドラ」（抜きドラも足した、裏ドラのほかのドラの類の合計）と「裏ドラ」の 2 つで、牌譜の役の翻と同じ（オーナー 2026-12-31）
 // スマホの横画面 844×390 は縦画面の配置で描き、下の席の手牌が卓の下で切れる（REPLAY_UI §3.4 の「スマホの横画面は対象外」）。この形だけ、
 // はみ出しの確かめ（kita-walk.ts の over）で下を見ない（ほかは左・上・右・下）
 const SIZES: Record<string, [number, number][]> = { pc: [[1920, 1080], [1280, 720]], phone: [[844, 390]] };
 for (const project of Object.keys(SIZES))
   for (const [w, h] of SIZES[project]!) {
-    test(`yonma with the north pulled at ${w}×${h} (${project}): north slots, nothing moves, the tiles stay on the screen; the result and end windows fit and show 抜きドラ`, async ({ page }, info) => {
+    test(`yonma with the north pulled at ${w}×${h} (${project}): north slots, nothing moves, the tiles stay on the screen; the result and end windows fit and show the dora sum`, async ({ page }, info) => {
       test.skip(info.project.name !== project, `${project} の project で見る`);
       test.setTimeout(600_000);
       await page.setViewportSize({ width: w, height: h });
@@ -91,8 +91,8 @@ for (const project of Object.keys(SIZES))
           const box = document.querySelector<HTMLElement>("[data-part=result]");
           if (!box) return null;
           const b = box.getBoundingClientRect();
-          const kita = [...box.querySelectorAll(".dora-item")].map((x) => x.textContent ?? "").filter((x) => x.startsWith("抜きドラ"));
-          return { l: b.left, t: b.top, r: b.right, b: b.bottom, sw: box.scrollWidth - box.clientWidth, kita };
+          const dora = [...box.querySelectorAll(".dora-item")].map((x) => x.textContent ?? "");
+          return { l: b.left, t: b.top, r: b.right, b: b.bottom, sw: box.scrollWidth - box.clientWidth, dora };
         });
         const at = `${e.kyoku_idx}:${e.event_idx} ${e.type}`;
         if (!win) {
@@ -101,9 +101,10 @@ for (const project of Object.keys(SIZES))
         }
         if (win.l < -0.5 || win.t < -0.5 || win.r > w + 0.5 || win.b > h + 0.5 || win.sw > 1) bad.push(`${at}: window ${JSON.stringify(win)}`);
         if (e.type === "hora") {
-          const han = e.yaku?.find((y) => y.id === "kita")?.han ?? 0;
-          // 和了の窓（ダブロンでなければ 1 つ）に「抜きドラ N」
-          if (JSON.stringify(win.kita) !== JSON.stringify([`抜きドラ ${han}`])) bad.push(`${at}: 抜きドラ ${JSON.stringify(win.kita)} (log ${han})`);
+          // 和了の窓（ダブロンでなければ 1 つ）のドラは「ドラ」（抜きドラも足した、裏ドラのほかのドラの類の合計）と「裏ドラ」の 2 つ（オーナー 2026-12-31）
+          const sum = (ids: string[]) => (e.yaku ?? []).filter((y) => ids.includes(y.id)).reduce((a, y) => a + (y.han ?? 0), 0);
+          const want = [`ドラ ${sum(["dora", "aka", "kita", "red_seven", "rainbow_seven"])}`, `裏ドラ ${sum(["ura"])}`];
+          if (JSON.stringify(win.dora) !== JSON.stringify(want)) bad.push(`${at}: ${JSON.stringify(win.dora)} (log ${JSON.stringify(want)})`);
         }
       }
       // 終わりの窓：最後の局の最後の行から 1 つ進める

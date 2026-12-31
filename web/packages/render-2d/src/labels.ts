@@ -80,8 +80,31 @@ export const YAKU_JA: Record<string, string> = {
   riichi_only: "リーチのみ",
 };
 
-/** ドラの類（結果の窓で、役と分けて翻数を出す） */
-export const DORA_IDS = ["dora", "aka", "ura", "kita"] as const;
+/**
+ * ドラの類の一覧（オーナー 2026-12-31）：役の id → 結果の窓のどちらの欄に足すか。窓は「ドラ」（裏ドラのほかのドラの類の翻の合計）と「裏ドラ」の 2 つだけ（全部のルール）。
+ * ドラの類かどうかはここだけで決める。エンジンの `Yaku::is_dora`（crates/mj-core/src/yaku.rs）と同じ id の組（テストで突き合わせる）。
+ * 牌の効果でドラの類が増えたら、ここに 1 行足す
+ */
+export const DORA_KINDS: Readonly<Record<string, "dora" | "ura">> = {
+  dora: "dora",
+  aka: "dora",
+  kita: "dora",
+  red_seven: "dora",
+  rainbow_seven: "dora",
+  ura: "ura",
+};
+/** 窓の 2 つの欄（この順で出す）。名前は YAKU_JA の dora・ura */
+export const DORA_COLUMNS = ["dora", "ura"] as const;
+
+/** 和了の役から、窓の 2 つの欄の翻（ドラの類の合計。表にない id は数えない） */
+export function doraHan(yaku: readonly { id: string; han?: number }[]): Record<(typeof DORA_COLUMNS)[number], number> {
+  const out = { dora: 0, ura: 0 };
+  for (const y of yaku) {
+    const k = DORA_KINDS[y.id];
+    if (k) out[k] += y.han ?? 0;
+  }
+  return out;
+}
 
 /**
  * 牌を抜くことの言葉（発声・行動の名前）。北だけを抜く三麻は「キタ」「北抜き」、北以外も抜く卓（フィーバーは 1 萬・フィ萬・バ萬）は
