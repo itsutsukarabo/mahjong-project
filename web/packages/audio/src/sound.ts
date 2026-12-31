@@ -63,7 +63,7 @@ export class Sound {
     if (bgm !== false) {
       if (!this.bgm && p.bgm.on) {
         const o = bgm ?? {};
-        const b = (this.bgm = new Bgm(p.bgm.volume / 100, o.seed, o.moodBars, o.rebuildBars, o.voice, o.brightness));
+        const b = (this.bgm = new Bgm(p.bgm.volume / 100, o.seed, o.moodBars, o.rebuildBars, o.voice, o.brightness, this.settings.track()));
         this.opts.onBgm?.(b);
         b.init().catch((e) => {
           console.warn("bgm", e);
@@ -71,6 +71,7 @@ export class Sound {
         });
       } else if (this.bgm) {
         this.bgm.setOn(p.bgm.on);
+        this.bgm.setTrack(this.settings.track());
         if (this.bgm.info.volume !== p.bgm.volume / 100) this.bgm.setVolume(p.bgm.volume / 100);
       }
     }

@@ -6,6 +6,7 @@
 import { type Bar, type Brightness, Composer, type Cue } from "./composer";
 import { type ToneNs, loadTone, toDb } from "./tone";
 import { BGM_FILES } from "./files";
+import { BGM_TRACK_NAMES, type BgmTrack, PIECES, type PieceBar, PiecePlayer } from "./pieces";
 
 
 export interface BgmState {
@@ -18,7 +19,12 @@ export interface BgmState {
   dropped: number;
   /** 音色：sampled（楽器の録音）・synth（合成音）。録音が読めなければ synth に戻る */
   voice: "sampled" | "synth";
+  /** 鳴らしている曲（auto は composer。曲のデータがない鍵を選んでも auto） */
+  track: BgmTrack;
 }
+
+/** 曲を替えるときに音を下げる秒（オーナー 2027-01-01：約 1 秒で下げてから、新しい曲を頭から） */
+export const TRACK_FADE_SEC = 1;
 
 /** 音色の選び方（?bgm=synth・?bgmpad=organ） */
 export interface BgmVoice {
@@ -34,6 +40,8 @@ const organFile = (note: string) => `bgm/organ/organ_${note.replace("#", "s")}.o
 /** 楽器と効果の 1 組（組み直しのたびに新しく作る） */
 interface Graph {
   play: (b: Bar, time: number) => void;
+  /** 曲の 1 小節（ピアノだけ。軽い音色でも同じ：残響を弱くするだけ） */
+  playPiece: (b: PieceBar, time: number) => void;
   dispose: () => void;
   /** 残響の濃さを変える（軽い音色の切り替え） */
   setWet: (v: number) => void;
@@ -83,13 +91,50 @@ export class Bgm {
   measure: <T>(name: string, f: () => T) => T = (_, f) => f();
   /** 消しているあいだは小節も作らない（setOn） */
   private on = true;
+  /** 曲（null なら composer） */
+  private player: PiecePlayer | null = null;
+  /** 選ばれた曲（替える途中は info.track と違う） */
+  private wanted: BgmTrack;
+  /** 音を下げ始めた時刻（AudioContext の秒。替える途中だけ） */
+  private fadeFrom: number | null = null;
 
   /** 読み込んだ録音（組み直しのたびに読み直さない。楽器には AudioBuffer を渡すので、楽器を捨てても録音は残る） */
   private buffers: Buffers | null = null;
 
-  constructor(volume: number, seed?: number, moodBars?: number, private rebuildBars = 180, private readonly voice: BgmVoice = { voice: "sampled", pad: "synth" }, brightness: Brightness = "now") {
+  constructor(volume: number, seed?: number, moodBars?: number, private rebuildBars = 180, private readonly voice: BgmVoice = { voice: "sampled", pad: "synth" }, brightness: Brightness = "now", track: BgmTrack = "auto") {
     this.composer = new Composer(seed, moodBars, undefined, brightness);
-    this.info = { state: "loading", volume, style: this.composer.style.name, bar: 0, dropped: 0, voice: voice.voice };
+    this.info = { state: "loading", volume, style: this.composer.style.name, bar: 0, dropped: 0, voice: voice.voice, track: "auto" };
+    this.wanted = track;
+    this.applyTrack();
+  }
+
+  /** 選ばれた曲に替える（曲は頭から。データのない鍵は auto） */
+  private applyTrack(): void {
+    const piece = PIECES[this.wanted];
+    this.player = piece ? new PiecePlayer(piece) : null;
+    this.info.track = piece ? this.wanted : "auto";
+    this.fadeFrom = null;
+  }
+
+  /**
+   * 曲を替える（設定の項目・URL の bgmtrack）。鳴っていれば約 1 秒（TRACK_FADE_SEC）で音を下げ、下げ終えた後の小節から新しい曲を頭から鳴らす。
+   * まだ鳴らしていなければ、すぐ替える
+   */
+  setTrack(t: BgmTrack): void {
+    if (t === this.wanted) return;
+    this.wanted = t;
+    const Tone = this.tone;
+    if (!Tone || !this.master || Tone.Transport.state !== "started") {
+      this.applyTrack();
+      return;
+    }
+    this.fadeFrom = Tone.getContext().rawContext.currentTime;
+    this.master.volume.rampTo(-80, TRACK_FADE_SEC);
+  }
+
+  /** 選んだ曲（替える途中でも、選ばれた方） */
+  get track(): BgmTrack {
+    return this.wanted;
   }
 
   /** 録音を読み込む（失敗したら null：合成音で鳴らす） */
@@ -113,7 +158,9 @@ export class Bgm {
     }
   }
 
+  /** 画面に出す名前（曲を鳴らしていれば曲の名前） */
   get styleLabel(): string {
+    if (this.info.track !== "auto") return BGM_TRACK_NAMES[this.info.track];
     return this.composer.style.label;
   }
 
@@ -129,6 +176,8 @@ export class Bgm {
   }
 
   private level(): void {
+    // 曲を替える途中（音を下げている）は、替え終えた時に今の音量へ戻す
+    if (this.fadeFrom !== null) return;
     this.master?.volume.rampTo(this.db, 0.2);
   }
 
@@ -220,7 +269,23 @@ export class Bgm {
     yield;
     const drone = new Tone.Synth({ oscillator: { type: "sine" }, envelope: { attack: 1.5, decay: 0, sustain: 1, release: 2 }, volume: -28 }).connect(reverb);
     yield;
+    // 曲（pieces/）のピアノ：揺らぎの効果（delay）を通さず、残響だけ。ペダルは音の長さで表すので、離す時間は短め
+    const solo = new Tone.Sampler({ urls: urls(buf.piano), release: 0.8, volume: -4 }).connect(reverb);
+    yield;
     const f = (m: number) => Tone.Frequency(m, "midi").toFrequency();
+    const playPiece = (b: PieceBar, time: number) => {
+      const t = Tone.Transport;
+      if (Math.abs(t.bpm.value - b.bpm) > 0.01) t.bpm.setValueAtTime(b.bpm, time);
+      const q = 60 / b.bpm;
+      const at = (x: number) => Math.max(x, Tone.getContext().rawContext.currentTime + 0.005);
+      for (const n of b.notes) {
+        try {
+          solo.triggerAttackRelease(f(n.pitch), n.len * q, at(time + n.at * q), n.vel);
+        } catch {
+          this.info.dropped++;
+        }
+      }
+    };
     const play = (b: Bar, time: number) => {
       const t = Tone.Transport;
       if (Math.abs(t.bpm.value - b.bpm) > 0.01) t.bpm.setValueAtTime(b.bpm, time);
@@ -254,8 +319,8 @@ export class Bgm {
       if (pedal !== null && !lt) safe(() => drone.triggerAttackRelease(f(pedal), barLen, at(time), 0.5));
       if (b.cadence) safe(() => bell.triggerAttackRelease(f(b.chord[0]! + 24), barLen, at(time + e * 2), 0.5));
     };
-    const parts = [trim, comp, reverb, delay, padFilter, pad, lead, bell, bassFilter, bass, drumBus, kick, snare, hat, drone];
-    return { play, dispose: () => parts.forEach((x) => x.dispose()), setWet: (v) => reverb.wet.rampTo(v, 1), light };
+    const parts = [trim, comp, reverb, delay, padFilter, pad, lead, bell, bassFilter, bass, drumBus, kick, snare, hat, drone, solo];
+    return { play, playPiece, dispose: () => parts.forEach((x) => x.dispose()), setWet: (v) => reverb.wet.rampTo(v, 1), light };
   }
 
   /** 合成音の組（?bgm=synth、録音が読めないとき） */
@@ -294,8 +359,25 @@ export class Bgm {
     yield;
     const drone = new Tone.Synth({ oscillator: { type: "sine" }, envelope: { attack: 1.5, decay: 0, sustain: 1, release: 2 }, volume: -26 }).connect(reverb);
     yield;
+    // 曲（pieces/）の合成音のピアノの代わり（録音が読めないとき・?bgm=synth）
+    const solo = new Tone.PolySynth(Tone.Synth, { oscillator: { type: "triangle" }, envelope: { attack: 0.005, decay: 0.8, sustain: 0.2, release: 0.8 }, volume: -12 }).connect(reverb);
+    solo.maxPolyphony = 16;
+    yield;
 
     const f = (m: number) => Tone.Frequency(m, "midi").toFrequency();
+    const playPiece = (b: PieceBar, time: number) => {
+      const t = Tone.Transport;
+      if (Math.abs(t.bpm.value - b.bpm) > 0.01) t.bpm.setValueAtTime(b.bpm, time);
+      const q = 60 / b.bpm;
+      const at = (x: number) => Math.max(x, Tone.getContext().rawContext.currentTime + 0.005);
+      for (const n of b.notes) {
+        try {
+          solo.triggerAttackRelease(f(n.pitch), n.len * q, at(time + n.at * q), n.vel);
+        } catch {
+          this.info.dropped++;
+        }
+      }
+    };
     /** 楽器ごとの最後に鳴らした時刻（この組の楽器の中で） */
     const last = new Map<string, number>();
     const play = (b: Bar, time: number) => {
@@ -341,8 +423,8 @@ export class Bgm {
       if (pedal !== null && !lt) safe(() => drone.triggerAttackRelease(f(pedal), barLen, after("drone", time), 0.5));
       if (b.cadence) safe(() => bell.triggerAttackRelease(f(b.chord[0]! + 24), barLen, after("bell", time + e * 2), 0.5));
     };
-    const parts = [comp, reverb, delay, padFilter, pad, lead, bell, bass, drumBus, kick, snare, hat, drone];
-    return { play, dispose: () => parts.forEach((x) => x.dispose()), setWet: (v) => reverb.wet.rampTo(v, 1), light };
+    const parts = [comp, reverb, delay, padFilter, pad, lead, bell, bass, drumBus, kick, snare, hat, drone, solo];
+    return { play, playPiece, dispose: () => parts.forEach((x) => x.dispose()), setWet: (v) => reverb.wet.rampTo(v, 1), light };
   }
 
   /** 次の組を、空いた時に部品を 1 つずつ作る（1 つずつを measure で測る：bgm-build） */
@@ -381,7 +463,8 @@ export class Bgm {
     }
     // 最初の組は鳴らし始める前にまとめて作る（小節の予約の外）
     this.graph = drain(this.build(Tone, master));
-    Tone.Transport.bpm.value = this.composer.tempo;
+    // 曲は最初の小節のテンポで始める（PiecePlayer を進めない）
+    Tone.Transport.bpm.value = this.player ? this.player.piece.tempo[0]![1] : this.composer.tempo;
     Tone.Transport.scheduleRepeat((time) => {
       // 1 小節を組み立てて音を予約する（画面の処理を止めていないかを measure で測る、STREAM_UI §3.10）
       const b = this.measure("bgm-bar", () => {
@@ -393,6 +476,18 @@ export class Bgm {
         if (this.barsPlayed > 0 && k === 0) this.swapDue = true;
         if (this.swapDue && this.next) this.swap();
         this.barsPlayed++;
+        // 曲を替える途中：音を下げ終えた後の最初の小節で替え、音量を戻す（新しい曲は頭から）
+        if (this.fadeFrom !== null && time >= this.fadeFrom + TRACK_FADE_SEC) {
+          this.applyTrack();
+          this.master?.volume.cancelScheduledValues(time);
+          this.master?.volume.setValueAtTime(-80, time);
+          this.master?.volume.linearRampToValueAtTime(this.db === -Infinity ? -80 : this.db, time + 0.05);
+        }
+        if (this.player) {
+          const pb = this.player.next();
+          this.graph?.playPiece(pb, time);
+          return { index: pb.bar, style: this.wanted };
+        }
         const bar = this.composer.next();
         this.graph?.play(bar, time);
         return bar;

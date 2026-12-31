@@ -1,0 +1,157 @@
+// BGM のピアノ曲（オーナー 2027-01-01、STREAM_UI §3.9）：曲のデータの形、繰り返しの時刻、鍵の読み方、設定の保存
+import { describe, expect, it } from "vitest";
+import { BGM_TRACKS, BGM_TRACK_NAMES, PIECES, PIECE_GAP_SEC, PIECE_VEL, type Piece, PiecePlayer, availableTracks, bgmTrackOf, tempoAt } from "../src/pieces";
+import { AudioSettings, DEFAULT_PREFS, type PrefsStorage, parsePatch } from "../src/settings";
+
+const memory = (init: Record<string, string> = {}): PrefsStorage & { data: Record<string, string> } => {
+  const data = { ...init };
+  return { data, getItem: (k) => data[k] ?? null, setItem: (k, v) => void (data[k] = v) };
+};
+
+/** 曲のデータの決まり：ピアノの鍵盤の中（A0〜C8）、始まりの順、長さが正で曲の中、強さが p〜mp、4/4、テンポが小節の順 */
+function problems(p: Piece): string[] {
+  const out: string[] = [];
+  if (p.beatsPerBar !== 4) out.push(`beatsPerBar ${p.beatsPerBar}`);
+  if (p.tempo[0]?.[0] !== 0) out.push("tempo does not start at bar 0");
+  p.tempo.forEach(([b, v], i) => {
+    if (i > 0 && b <= p.tempo[i - 1]![0]) out.push(`tempo bar ${b} out of order`);
+    if (!(v >= 20 && v <= 160)) out.push(`tempo ${v}`);
+  });
+  p.notes.forEach((n, i) => {
+    const w = `note ${i} (beat ${n.start})`;
+    if (!Number.isInteger(n.pitch) || n.pitch < 21 || n.pitch > 108) out.push(`${w}: pitch ${n.pitch}`);
+    if (i > 0 && n.start < p.notes[i - 1]!.start) out.push(`${w}: before the previous note`);
+    if (!(n.start >= 0 && n.len > 0 && n.start + n.len <= p.beats + 1e-9)) out.push(`${w}: start/len ${n.start}/${n.len} outside 0..${p.beats}`);
+    if (!(n.vel >= PIECE_VEL.min && n.vel <= PIECE_VEL.max)) out.push(`${w}: vel ${n.vel}`);
+  });
+  if (p.notes.length === 0) out.push("no notes");
+  return out;
+}
+
+/** 試しの曲：2 小節半（10 拍 → 3 小節）、60 → 最後の小節 40 */
+const sample: Piece = {
+  id: "bach-846",
+  composer: "試し",
+  title: "試し",
+  beatsPerBar: 4,
+  tempo: [
+    [0, 60],
+    [2, 40],
+  ],
+  beats: 10,
+  notes: [
+    { pitch: 60, start: 0, len: 1, vel: 0.3 },
+    { pitch: 64, start: 3.5, len: 2, vel: 0.3 },
+    { pitch: 67, start: 4, len: 4, vel: 0.4 },
+    { pitch: 72, start: 9, len: 1, vel: 0.35 },
+  ],
+};
+
+describe("BGM pieces", () => {
+  it("the check of piece data finds broken notes (and passes the sample)", () => {
+    expect(problems(sample)).toEqual([]);
+    const bad: Piece = { ...sample, notes: [{ pitch: 10, start: 2, len: 0, vel: 0.9 }, { pitch: 60, start: 1, len: 20, vel: 0.3 }] };
+    expect(problems(bad)).toEqual([
+      "note 0 (beat 2): pitch 10",
+      "note 0 (beat 2): start/len 2/0 outside 0..10",
+      "note 0 (beat 2): vel 0.9",
+      "note 1 (beat 1): before the previous note",
+      "note 1 (beat 1): start/len 1/20 outside 0..10",
+    ]);
+  });
+
+  it("every entered piece follows the rules (range, order, length, p-mp velocity, 4/4)", () => {
+    for (const [k, p] of Object.entries(PIECES)) {
+      expect(p!.id, k).toBe(k);
+      expect(problems(p!), k).toEqual([]);
+    }
+  });
+
+  it("plays the piece to the end, rests about PIECE_GAP_SEC, then starts again from the top", () => {
+    const pl = new PiecePlayer(sample);
+    // 曲は 3 小節。最後の小節のテンポ 40 で 1 小節 6 秒 → 間 4 秒は 1 小節
+    expect([pl.bars, pl.gapBars, pl.period]).toEqual([3, 1, 4]);
+    const bars = Array.from({ length: 9 }, () => pl.next());
+    expect(bars.map((b) => [b.loop, b.bar, b.gap, b.bpm])).toEqual([
+      [0, 0, false, 60],
+      [0, 1, false, 60],
+      [0, 2, false, 40],
+      [0, 3, true, 40],
+      [1, 0, false, 60],
+      [1, 1, false, 60],
+      [1, 2, false, 40],
+      [1, 3, true, 40],
+      [2, 0, false, 60],
+    ]);
+    // 音は始まりの拍の小節で、小節の頭からの拍で出る（小節をまたぐ長さはそのまま）。全部の音が 1 周に 1 回ずつ
+    expect(bars[0]!.notes).toEqual([
+      { pitch: 60, at: 0, len: 1, vel: 0.3 },
+      { pitch: 64, at: 3.5, len: 2, vel: 0.3 },
+    ]);
+    expect(bars[1]!.notes).toEqual([{ pitch: 67, at: 0, len: 4, vel: 0.4 }]);
+    expect(bars[2]!.notes).toEqual([{ pitch: 72, at: 1, len: 1, vel: 0.35 }]);
+    expect(bars[3]!.notes).toEqual([]);
+    expect(bars[4]!.notes).toEqual(bars[0]!.notes);
+    // 間の秒：曲の終わり（10 拍目）から次の頭まで ＝ 最後の小節の残り 2 拍 ＋ 間の 1 小節 ＝ (2 + 4) × 60/40 ＝ 9 秒 ≥ PIECE_GAP_SEC
+    const gapSec = ((pl.bars * 4 - sample.beats + pl.gapBars * 4) * 60) / tempoAt(sample, 2);
+    expect(gapSec).toBeGreaterThanOrEqual(PIECE_GAP_SEC);
+    // 速いテンポでは間が 2 小節以上になる（1 小節 2 秒 → 2 小節）
+    expect(new PiecePlayer({ ...sample, tempo: [[0, 120]] }).gapBars).toBe(2);
+  });
+
+  it("reads the track key from the URL or saved text; unknown or broken values are not a track", () => {
+    expect(BGM_TRACKS).toEqual(["auto", "chopin-28-4", "bach-846", "schumann-traumerei"]);
+    for (const t of BGM_TRACKS) {
+      expect(bgmTrackOf(t)).toBe(t);
+      expect(BGM_TRACK_NAMES[t].length).toBeGreaterThan(0);
+    }
+    for (const x of [null, undefined, "", "Auto", "bach", "chopin-28-4 ", 3, {}]) expect(bgmTrackOf(x), String(x)).toBeNull();
+  });
+
+  it("only entered pieces are offered in the settings (auto always first)", () => {
+    expect(availableTracks({})).toEqual(["auto"]);
+    expect(availableTracks({ "bach-846": sample })).toEqual(["auto", "bach-846"]);
+    expect(availableTracks()).toEqual(["auto", ...BGM_TRACKS.filter((t) => t !== "auto" && PIECES[t])]);
+  });
+});
+
+describe("BGM track setting", () => {
+  it("is auto by default, is saved with the volumes and read back per screen", () => {
+    const st = memory();
+    const a = new AudioSettings("game", DEFAULT_PREFS, {}, st);
+    expect(a.track()).toBe("auto");
+    a.set("bgm", { volume: 40 });
+    a.setTrack("schumann-traumerei");
+    expect(JSON.parse(st.data["mj-audio:game"]!)).toEqual({ bgm: { volume: 40 }, track: "schumann-traumerei" });
+    const b = new AudioSettings("game", DEFAULT_PREFS, {}, st);
+    expect([b.track(), b.get().bgm.volume]).toEqual(["schumann-traumerei", 40]);
+    expect(new AudioSettings("stream", DEFAULT_PREFS, {}, st).track()).toBe("auto");
+  });
+
+  it("old saved settings (no track) and broken values read as auto, without losing the volumes", () => {
+    const old = memory({ "mj-audio:game": JSON.stringify({ bgm: { volume: 60 }, se: { on: false } }) });
+    const a = new AudioSettings("game", DEFAULT_PREFS, {}, old);
+    expect([a.track(), a.get()]).toEqual(["auto", { bgm: { on: true, volume: 60 }, se: { on: false, volume: 35 } }]);
+    for (const t of ["mozart", "", 5, null, { id: "bach-846" }]) {
+      const st = memory({ "mj-audio:game": JSON.stringify({ bgm: { volume: 10 }, track: t }) });
+      expect(new AudioSettings("game", DEFAULT_PREFS, {}, st).track(), String(t)).toBe("auto");
+      expect(parsePatch(st.data["mj-audio:game"]!)).toEqual({ bgm: { volume: 10 } });
+    }
+    expect(new AudioSettings("game", DEFAULT_PREFS, {}, memory({ "mj-audio:game": "{" })).track()).toBe("auto");
+  });
+
+  it("the URL's track wins and is not saved until changed by hand; changing tells the listeners", () => {
+    const st = memory({ "mj-audio:stream": JSON.stringify({ track: "bach-846" }) });
+    const a = new AudioSettings("stream", DEFAULT_PREFS, { track: "chopin-28-4" }, st);
+    expect(a.track()).toBe("chopin-28-4");
+    a.set("se", { volume: 5 });
+    expect(JSON.parse(st.data["mj-audio:stream"]!).track).toBe("bach-846");
+    const heard: string[] = [];
+    a.onChange(() => heard.push(a.track()));
+    a.setTrack("auto");
+    expect(heard).toEqual(["auto"]);
+    expect(JSON.parse(st.data["mj-audio:stream"]!).track).toBe("auto");
+    // URL の壊れた値は使わない（保存した値か auto）
+    expect(new AudioSettings("stream", DEFAULT_PREFS, { track: "x" as never }, memory()).track()).toBe("auto");
+  });
+});

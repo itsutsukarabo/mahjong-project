@@ -1,4 +1,5 @@
-export { Bgm, type BgmState, type BgmVoice } from "./bgm";
+export { Bgm, type BgmState, type BgmVoice, TRACK_FADE_SEC } from "./bgm";
+export { BGM_TRACKS, BGM_TRACK_NAMES, type BgmTrack, PIECES, PIECE_GAP_SEC, PIECE_VEL, type Piece, type PieceBar, type PieceNote, PiecePlayer, availableTracks, bgmTrackOf, tempoAt } from "./pieces";
 export { type Brightness, type Cue, bgmTone } from "./composer";
 export { soundsBetween } from "./events";
 export { BGM_FILES, SE_FILES } from "./files";

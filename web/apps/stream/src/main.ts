@@ -10,7 +10,7 @@
 import { Engine } from "@mj/engine";
 import { useBundledFont } from "@mj/fonts";
 import { ALICE_MIN_HOLD_MS, AliceFlip, Flashes, captureRects, computeMetrics, css, ensureTileSprite, holdWinSwap, prepareTiles, playCues, render, resultKey as keyOf, tableKindNow, useTableRules } from "@mj/render-2d";
-import { type Bgm, AudioSettings, DEFAULT_PREFS, type Se, Sound, bgmTone } from "@mj/audio";
+import { type Bgm, AudioSettings, DEFAULT_PREFS, type Se, Sound, bgmTone, bgmTrackOf } from "@mj/audio";
 import { activeCredits, renderCredits } from "@mj/credits";
 import { ReplayModel, type SelectionMode, ShoutPhase, cuesBetween, detectSelectionMode, layoutAnnotation, logRules, parsePredictEntries, shoutPhaseMs, tableKind } from "@mj/table-model";
 import {
@@ -1975,6 +1975,8 @@ let sound: Sound | null = null;
 const audioSettings = new AudioSettings("stream", DEFAULT_PREFS, {
   ...(params.has("bgmvol") ? { bgm: { volume: num("bgmvol", 35) } } : {}),
   ...(params.has("sevol") ? { se: { volume: num("sevol", 35) } } : {}),
+  // BGM の曲（STREAM_UI §1・§3.9、オーナー 2027-01-01）：?bgmtrack=auto|chopin-28-4|bach-846|schumann-traumerei。知らない値は使わない（覚えた値か auto）
+  ...(bgmTrackOf(params.get("bgmtrack")) ? { track: bgmTrackOf(params.get("bgmtrack"))! } : {}),
 });
 // ---- 素材の出どころ（STREAM_UI §3.12）：?credits=line（既定）|rotate|0 ----
 let creditsFever: boolean | null = null;
