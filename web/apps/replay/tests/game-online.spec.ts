@@ -409,6 +409,59 @@ test("fever in a room (all uma 0): the center of the table shows the room's fini
   await Promise.all([a, b].map((s) => s.ctx.close()));
 });
 
+/**
+ * 人 1 人 ＋ RuleBot 2 つのフィーバーの 1 局戦の種：人がどの席でも（席はくじ）、ツモ切り・見送りで打って、1 局目の人の点が 0 で終わらず、
+ * 人が 5 回は聞かれる（始めの九種九牌などですぐ終わらない）。0 で終わると、真ん中の通算が正しくても 0 に見えて確かめにならない（オーナー 2026-12-31）
+ */
+function soloSeed(): string {
+  initSync({ module: readFileSync(createRequire(import.meta.url).resolve("@mj/engine/wasm-file")) });
+  const good = (seed: string, me: number) => {
+    const s = new TableSession(JSON.stringify({ rules: "fever-sanma", seed, salt: "0".repeat(32), game_id: "find", players: ["a", "b", "c"], engine_git: "test", length: "single", time: null }), new Uint8Array([me]));
+    let asked = 0;
+    while (!s.is_over()) {
+      const humans = JSON.parse(s.humans()) as [number, string[]][];
+      asked += humans.length;
+      const bots = (JSON.parse(s.opponents()) as [number, string[]][]).map(([x]): [number, string] => [x, s.rulebot(x)]);
+      s.act(JSON.stringify([...humans.map(([x, c]): [number, string] => [x, c.find((a) => a.startsWith("dahai:") && a.endsWith(":tsumogiri")) ?? c.find((a) => a === "pass") ?? c[0]!]), ...bots]));
+    }
+    const end = s.finished_log().trim().split("\n").map((l) => JSON.parse(l) as { type: string; scores?: number[] }).find((l) => l.type === "game_end");
+    s.free();
+    return asked >= 5 && !!end?.scores && end.scores[me] !== 0;
+  };
+  for (let n = 1; n < 1000; n++) if ([0, 1, 2].every((me) => good(`0x${n.toString(16)}`, me))) return `0x${n.toString(16)}`;
+  throw new Error("no such game");
+}
+
+test("fever in a room of 1 person and 2 RuleBots: in the 2nd game the center of the table shows the person's points of the 1st game plus the points now; the RuleBots show the points now (GAME_UI §10.2.22)", async ({ browser }) => {
+  // オーナーが 2026-12-31 20:10 に手元で見た形（友人戦・フィーバー三麻・人 1 人 ＋ RuleBot 2 つ・「もう 1 ゲーム！」の後の 2 局目で、真ん中の点が 0 のまま）。
+  // 人 2 人 ＋ RuleBot 1 つの形は上のテスト
+  test.setTimeout(hang(240_000));
+  const a = await host(browser, "主", { rules: "fever-sanma", at: await serve({ MJ_GS_TEST_SEED: soloSeed() }) });
+  await putAi(a, 1);
+  await begin(a);
+  await started(a);
+  const one = await center(a);
+  expect(one.mark).toBe(1);
+  await playOn(a);
+  const log = (await a.page.evaluate(() => window.__game.fullLog())).trim().split("\n").map((l) => JSON.parse(l) as { type: string; players?: { seat: number; name: string }[]; scores?: number[] });
+  const gs = log.find((l) => l.type === "game_start")!;
+  const ge = log.find((l) => l.type === "game_end")!;
+  const me = gs.players!.find((p) => p.name === "主")!;
+  const before = ge.scores![me.seat]!;
+  expect(before).not.toBe(0);
+  await a.page.locator("#onAgain").click();
+  await expect.poll(() => parse(a).filter((m) => m.type === "started").length, { timeout: hang(10_000) }).toBe(2);
+  await started(a);
+  // 2 局目：人の席は 1 局目の点 ＋ 今の点。RuleBot の席（成績の表に行がない）は今の点だけ。席はくじで替わるので、名前で合わせる
+  const want = (s: Awaited<ReturnType<typeof center>>) => s.shown.map(([seat]) => { const x = s.seats.find((y) => y.seat === seat)!; return [seat, ((x.name === "主" ? before : 0) + x.score).toLocaleString("ja-JP")]; });
+  let two = await center(a);
+  await expect.poll(async () => { two = await center(a); return two.mark === 1 && two.shown.length === 3 && JSON.stringify(two.shown) === JSON.stringify(want(two)); }, { timeout: hang(10_000) }).toBe(true).catch(() => undefined);
+  expect(two.shown).toEqual(want(two));
+  await a.page.screenshot({ path: test.info().outputPath("fever-solo-center-total.png") });
+  checkFrames([a]);
+  await a.ctx.close();
+});
+
 test("a hanchan on two screens: a window after every win and draw, pressed by the screens themselves at 0; no next-kyoku button; both screens end with the same lines", async ({ browser }) => {
   test.setTimeout(hang(240_000));
   // OK のある窓で、画面が自分から押すまで 1 秒（本当は 5 秒。演出と余り 7 秒は本当の長さ）
