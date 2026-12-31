@@ -841,6 +841,40 @@ def test_push_worktree_is_made_again_while_another_worktree_is_half_made(repos):
     assert "failed to read" in out and "fa" in repos.files(), out
 
 
+def worktree_records(repos, repo):
+    """git worktree list --porcelain の記録ごとの行（空の行で区切られた塊。HEAD の行は commit で動くので外す）"""
+    out = repos.git(repo, "worktree", "list", "--porcelain").replace("\r", "")
+    return ["\n".join(l for l in b.strip().splitlines() if not l.startswith("HEAD ")) for b in out.split("\n\n") if b.strip()]
+
+
+def test_push_worktree_is_made_again_when_only_its_record_is_left_and_other_records_stay(repos):
+    # push 用の作業フォルダを消して記録だけが残っている時、その場所だけを作り直して push まで進む。共有の git の掃除
+    # （git worktree prune）はしない：同じリポジトリのほかの作業の木の記録（フォルダを消したもの・あるもの）は前と同じ
+    # （SESSION_RULES 8 版 §6、Q-フィーバー-17 の答え。直す前の push.sh では、消したほかの木の記録が prune で消えて落ちた）
+    a = repos.clone("a")
+    repos.commit(a, "fa")
+    rc, out = repos.finish(repos.start(a))
+    assert rc == 0 and "作りました" in out, out
+    (wt,) = repos.worktrees()
+    gone, live = repos.worktree(a, "gone"), repos.worktree(a, "live")
+    shutil.rmtree(gone)
+    shutil.rmtree(wt)
+    others = [b for b in worktree_records(repos, a) if wt.name not in b]
+    assert any("gone" in b for b in others) and any("live" in b for b in others), others
+    repos.commit(a, "fa2")
+    rc, out = repos.finish(repos.start(a))
+    assert rc == 0 and "記録だけが残っています" in out and "作りました" in out, out
+    assert {"fa", "fa2"} <= repos.files()
+    assert [b for b in worktree_records(repos, a) if wt.name not in b] == others
+    assert wt.is_dir() and any(wt.name in b for b in worktree_records(repos, a))
+
+
+def test_push_sh_runs_no_worktree_prune():
+    # 共有の git の掃除をしない（SESSION_RULES 8 版 §6）：注でない行に git worktree prune がない
+    lines = (ROOT / "tools" / "push.sh").read_text(encoding="utf-8").splitlines()
+    assert [l for l in lines if "worktree prune" in l and not l.lstrip().startswith("#")] == []
+
+
 def test_third_try_checks_while_holding_the_lock_and_always_gets_in(repos):
     # 検査の間に 2 回続けて main が進んでも、3 回目は鍵を持ったまま検査するので、後から来た push は待ち、必ず入る（オーナー 2026-12-16）
     a, b, c = repos.clone("a"), repos.clone("b"), repos.clone("c")

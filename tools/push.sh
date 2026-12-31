@@ -789,13 +789,21 @@ wt_prepare() {
     [ "$common" = "$mine" ] || die "push 用の作業フォルダの場所に、このリポジトリのものでないフォルダがあります：$WT（中を確かめて移してください）"
     say "push 用の作業フォルダを使います：$WT"
   else
-    git worktree prune
+    # 自分の場所 $WT の記録だけが残っている（フォルダを消した後）時は、その場所だけを add -f で作り直す。共有の git の掃除
+    # （git worktree prune）はしない：ほかの作業の木の記録に触るため（SESSION_RULES 8 版 §6、Q-フィーバー-17 の答え）。
+    # -f が許すのは「記録だけが残っている場所」の上書きだけ（--detach なので、枝の重なりには関わらない）
+    local force="" rec
+    rec="$(cd "$WT_ROOT" && { pwd -W 2>/dev/null || pwd -P; })/$(basename "$WT")"
+    if git worktree list --porcelain | tr -d '\r' | grep -qixF "worktree $rec"; then
+      force="-f"
+      say "push 用の作業フォルダの記録だけが残っています。その場所だけを作り直します：$WT"
+    fi
     # 同じリポジトリのほかの作業の木が同時に作業フォルダを作っていると、その作りかけの記録（.git/worktrees/<名前>/ の中身がまだ空の
     # commondir）を読んで add が落ちる（fatal: failed to read ...commondir。2026-12-27 18:43 の検査の test_two_worktrees_...）。
     # 自分の作業フォルダがまだできていない時だけ、少し待って作り直す。できかけで残っていたら、自分が作ったと確かめられないので止まる
     local try
     for try in 1 2 3 4 5; do
-      run git worktree add -q --detach "$WT" HEAD && break
+      run git worktree add -q $force --detach "$WT" HEAD && break
       [ ! -e "$WT" ] && [ "$try" -lt 5 ] || die "push 用の作業フォルダを作れません：$WT"
       say "push 用の作業フォルダを作れませんでした（${try} 回目。同じリポジトリのほかの作業の木が、同時に作業フォルダを作っているところかもしれません）。1 秒後にもう一度作ります"
       sleep 1
