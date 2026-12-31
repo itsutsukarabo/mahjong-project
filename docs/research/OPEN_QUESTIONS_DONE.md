@@ -78,6 +78,35 @@
 
 ## 対戦
 
+### Q-対戦-8：tiles.set（牌の設定の新しい形の卓）を詳細設定のカタログに出す形と、RELATIONS の tiles.set の 9 行の作り直し方（2026-12-31 16:10 JST）
+- 項目：Q-フィーバー-13 の答え a（オーナー 2026-12-31）。段 3（GAME_TILES_UI の牌の設定の画面）を始める前に、対戦が案を出す。カタログ（`crates/mj-core/src/catalog.rs`、重なる所）の mj-core の側の足しは、案が決まった後にフィーバーが作る。対戦はカタログを直さない
+- 読んだ所：GAME_TILES_UI §1.1〜§1.3・§2.3・§6（G1〜G7 の答え）、CUSTOM_TILES_PLAN §2.3（`tiles.set` の行の形 `{ tile, color, count, effects = [[番号, 数]] }`・S1）、catalog.rs 12〜70 行（`Kind` は 1 つの値か値の集合だけ）、`crates/mj-wasm/src/rules_edit.rs` 440 行の `Handling`（Repair・Refuse・NotReachable）、Q-フィーバー-9（9 つの確かめの言葉、番号は全部 `tiles.set`、R27）
+- 問い 1：カタログの `tiles.set` の項目の形
+  - 案 1a（すすめ）：`Kind` に行の列の型を 1 つ足す（仮の名前 `Kind::TileRows`。型の名前は「牌の行の列」）。範囲（1 種類 8 枚・合計 200 枚・効果の数の範囲・選べる色）はカタログに書かず、エンジン（validate と効果の番号表 `EFFECTS`）だけが持ち、画面は §6 の `tiles_view` の行ごとの範囲で受ける（GAME_TILES_UI §1.2「範囲は画面に書かず、エンジンが返す」と同じ）。既定は `[]`、`play: true`（新しい形の卓では、学んだモデルの manifest と違うので AI が外れる：CUSTOM_TILES_PLAN §10 の 2）、テスト対応表の値は `[]` と `*`（空でない）。画面の部品は詳細設定の 1 行の部品ではなく、まとまり「牌の設定」の表（G1、GAME_TILES_UI §1.1〜§1.2。`rules_edit_view` の項目の一覧には `kind: "tiles"` の 1 行で出し、中身は `tiles_view` で描く）。出し方の表（対戦の持ち物）は、`rules/edit/table.toml` に `[[group]]`「牌の設定」（`tiles.set` だけ）を「牌と王牌」の下に足し、`rules/edit/shown.toml` で天鳳三麻・天鳳四麻の基本は出す（編集できる）、フィーバー三麻は出さない
+  - 案 1b：今の `Kind` で表す（種類 × 色ごとの整数のキー `tiles.count.5p.gold` など、効果もキーに分ける）。キーが 34 × 6 × 効果の数になり、牌譜の `rules`・ルールの文字列（S1-e）・学習の一覧（`f10_rules_v1.rs`・`RULES_EXT_COLUMNS`）が大きく増えるので、すすめない
+  - 1a で学習に頼むこと（学習の持ち物）：`play: true` の項目を足すと `check_key_lists.py` が学習の一覧の行を求める。観測には「`tiles.set` が空でないか」の 1 つの印だけを入れるか、観測に入れずに AI を外すだけにするかは、学習が決める（新しい形の卓で学んだモデルはまだない）
+- 問い 2：RELATIONS の `tiles.set` の 9 行（T4 で全部 NotReachable）を、画面から新しい形の卓を作れるようになった時にどう作り直すか
+  - 案 2a（すすめ）：確かめごとに、表の部品で起きないものは NotReachable のまま、起きるものだけを Repair か Refuse にする（下の表）。CSV の取り込み（§2.3）でだけ起きる確かめ（知らない牌・付けられない色・同じ牌と色の 2 行）は、`tiles_csv_read` が validate の前に行の番号つきで断るので、RELATIONS では NotReachable のままにする
+
+    | 確かめ（validate の順） | 段 3 の直し方 | 理由 |
+    |---|---|---|
+    | `{key} must be its plain value with tiles.set` | Repair | 「牌の設定を使う」で、今のキーから作った表（G6）に書き直し、今の牌のキーを何もない値に直して知らせる（表に移すだけで中身は変わらない）。使っている間、今の牌のキーの行は出さない（Hidden）ので、逆向きは起きない |
+    | `{key} is not supported with tiles.set yet` | Refuse | 抜き・アリス・フィーバー・自動ツモがオンの卓で「牌の設定を使う」を押した時。どちらを止めるかを画面が決められないので、理由を出して断る（T5・T6 で外れる行） |
+    | `{tile} is not a tile kind` | NotReachable | 表は 34 種類を全部いつも出す（§1.2）。CSV は行の番号つきで断る |
+    | `{tile} cannot be {color}` | NotReachable | 「＋ 色」は付けられる色だけを出す（中の赤・白以外の白ポッチを出さない）。CSV は同上 |
+    | `{tile} {color} is given twice` | NotReachable | 「＋ 色」はまだない色だけを出す。CSV は同上 |
+    | `{tile} {color}: {効果の確かめ}` | Refuse | 同じ効果を 2 回・効果 4 と 5 を同じ牌に（§1.3 の断りの例）。数の範囲は部品の範囲で起きない |
+    | `effect {id} is not supported yet` | NotReachable | 「＋ 効果」は使える効果だけを出す（`effects()` に使えるかの印を付けてもらう） |
+    | `{name} must be <= 8 in all colors` | Refuse | §1.3「1 種類 8 枚までです」 |
+    | `the number of tiles must be <= 200` | Refuse | §1.3「牌山の合計は 200 枚までです」 |
+
+    - 番号が 1 つ（`tiles.set`）の中で直し方が分かれるので、mj-wasm のテスト `each_violation_id_has_one_handling` の「同じ番号の確かめが 2 つ以上ある所」の一覧に、萬子と赤 5m と同じく理由つきで `tiles.set` を書く（対戦の持ち物。mj-core の番号は分けない）
+  - 案 2b：mj-core の `Violation::id()` を確かめごとに分ける（`tiles.set.plain`・`tiles.set.count` など）。番号ごとに直し方が 1 つになるが、mj-core（フィーバー）の直しが要り、T4 の牌譜の番号とも合わせ直すので、すすめない
+  - 作り直す時期：段 3 の commit（画面の部品と `tiles_edit` を作る時）と同じ commit で、対戦が RELATIONS を直す
+- すすめ：1a と 2a
+- 状態：済み。答え：1a と 2a。①カタログに「牌の行の列」の型を 1 つ足す（仮の名前 Kind::TileRows）。範囲はエンジンだけが持ち、画面は tiles_view の行ごとの範囲で受ける。②観測には tiles.set を入れず、新しい形の卓では AI を外すだけにする（D-147 で今の観測は 1 ビットも変えない。CUSTOM_TILES_PLAN §10）。③出し方（rules/edit/shown.toml）は、天鳳三麻・天鳳四麻の基本で出す。フィーバー三麻と雀魂三麻は出さない（雀魂三麻はプリセットとして持つだけ）。④RELATIONS の 9 行は、案 2a の表のとおり、段 3 の commit で作り直す（オーナー 2026-12-31）
+  - 続き：カタログの mj-core の側の足しはフィーバーが作る（対戦はカタログを直さない）。段 3 の作り（画面の部品・出し方の表・RELATIONS）は、[T4] とフィーバーのカタログの足しが main に入ってから
+
 ### Q-対戦-3：スマホの大きさで、窓の中の小さな字が読めない（2026-12-31 07:20 JST）
 - 項目：12/31 04:15 の列の後ろの (2)（ロビー・成績のタブ・詳細設定の窓の使いやすさ）
 - 問い：画面（1920×1080 の #screen）を縮めて出すので、844×390・667×375 では、見出し・ボタン・注は字の下限（`--mj-min-font`、game.html 18 行）で大きくなるが、次の字は下限がなく 7〜8 px ほどになる：待機部屋の「招待・URL・ルール・対局」の札と、席・メンバーの名前と「います」、ルールの選択の欄の字、詳細設定の窓の項目の名前（「人数」「対局の長さ」）と選択の欄・数の欄、「友人と打つ」の名前の欄と「入った部屋」の行。手元で撮った写し（Windows、2026-12-31）で見た［未実測：本物の iPhone では見ていない］

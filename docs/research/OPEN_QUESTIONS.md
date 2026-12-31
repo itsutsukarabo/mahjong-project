@@ -212,33 +212,6 @@
 - すすめ：a。卓の数は 3（友人の 1〜2 卓 ＋ 余り）。家の PC は 1 コアの速さが貸しサーバーより速い［推測、未実測］ので、条件に余りを持たせる
 - 状態：答え：a を直したもの。2 コア・考える卓の数 3 で、AI の 1 判断（queue_ms ＋ run_ms）の一番大きい値が 1 秒より下、99 % の点が 0.4 秒より下（打牌の後の待ち afterDiscard の下の端。これを越えると、ほかの人の画面で次が遅れ、AI に選択肢があったことが分かるため：GAME_PROTOCOL §5.1・§5.6）。待ちを越えた回数（late）も数えて報告に書く（オーナー 2026-12-31）
 
-### Q-対戦-8：tiles.set（牌の設定の新しい形の卓）を詳細設定のカタログに出す形と、RELATIONS の tiles.set の 9 行の作り直し方（2026-12-31 16:10 JST）
-- 項目：Q-フィーバー-13 の答え a（オーナー 2026-12-31）。段 3（GAME_TILES_UI の牌の設定の画面）を始める前に、対戦が案を出す。カタログ（`crates/mj-core/src/catalog.rs`、重なる所）の mj-core の側の足しは、案が決まった後にフィーバーが作る。対戦はカタログを直さない
-- 読んだ所：GAME_TILES_UI §1.1〜§1.3・§2.3・§6（G1〜G7 の答え）、CUSTOM_TILES_PLAN §2.3（`tiles.set` の行の形 `{ tile, color, count, effects = [[番号, 数]] }`・S1）、catalog.rs 12〜70 行（`Kind` は 1 つの値か値の集合だけ）、`crates/mj-wasm/src/rules_edit.rs` 440 行の `Handling`（Repair・Refuse・NotReachable）、Q-フィーバー-9（9 つの確かめの言葉、番号は全部 `tiles.set`、R27）
-- 問い 1：カタログの `tiles.set` の項目の形
-  - 案 1a（すすめ）：`Kind` に行の列の型を 1 つ足す（仮の名前 `Kind::TileRows`。型の名前は「牌の行の列」）。範囲（1 種類 8 枚・合計 200 枚・効果の数の範囲・選べる色）はカタログに書かず、エンジン（validate と効果の番号表 `EFFECTS`）だけが持ち、画面は §6 の `tiles_view` の行ごとの範囲で受ける（GAME_TILES_UI §1.2「範囲は画面に書かず、エンジンが返す」と同じ）。既定は `[]`、`play: true`（新しい形の卓では、学んだモデルの manifest と違うので AI が外れる：CUSTOM_TILES_PLAN §10 の 2）、テスト対応表の値は `[]` と `*`（空でない）。画面の部品は詳細設定の 1 行の部品ではなく、まとまり「牌の設定」の表（G1、GAME_TILES_UI §1.1〜§1.2。`rules_edit_view` の項目の一覧には `kind: "tiles"` の 1 行で出し、中身は `tiles_view` で描く）。出し方の表（対戦の持ち物）は、`rules/edit/table.toml` に `[[group]]`「牌の設定」（`tiles.set` だけ）を「牌と王牌」の下に足し、`rules/edit/shown.toml` で天鳳三麻・天鳳四麻の基本は出す（編集できる）、フィーバー三麻は出さない
-  - 案 1b：今の `Kind` で表す（種類 × 色ごとの整数のキー `tiles.count.5p.gold` など、効果もキーに分ける）。キーが 34 × 6 × 効果の数になり、牌譜の `rules`・ルールの文字列（S1-e）・学習の一覧（`f10_rules_v1.rs`・`RULES_EXT_COLUMNS`）が大きく増えるので、すすめない
-  - 1a で学習に頼むこと（学習の持ち物）：`play: true` の項目を足すと `check_key_lists.py` が学習の一覧の行を求める。観測には「`tiles.set` が空でないか」の 1 つの印だけを入れるか、観測に入れずに AI を外すだけにするかは、学習が決める（新しい形の卓で学んだモデルはまだない）
-- 問い 2：RELATIONS の `tiles.set` の 9 行（T4 で全部 NotReachable）を、画面から新しい形の卓を作れるようになった時にどう作り直すか
-  - 案 2a（すすめ）：確かめごとに、表の部品で起きないものは NotReachable のまま、起きるものだけを Repair か Refuse にする（下の表）。CSV の取り込み（§2.3）でだけ起きる確かめ（知らない牌・付けられない色・同じ牌と色の 2 行）は、`tiles_csv_read` が validate の前に行の番号つきで断るので、RELATIONS では NotReachable のままにする
-
-    | 確かめ（validate の順） | 段 3 の直し方 | 理由 |
-    |---|---|---|
-    | `{key} must be its plain value with tiles.set` | Repair | 「牌の設定を使う」で、今のキーから作った表（G6）に書き直し、今の牌のキーを何もない値に直して知らせる（表に移すだけで中身は変わらない）。使っている間、今の牌のキーの行は出さない（Hidden）ので、逆向きは起きない |
-    | `{key} is not supported with tiles.set yet` | Refuse | 抜き・アリス・フィーバー・自動ツモがオンの卓で「牌の設定を使う」を押した時。どちらを止めるかを画面が決められないので、理由を出して断る（T5・T6 で外れる行） |
-    | `{tile} is not a tile kind` | NotReachable | 表は 34 種類を全部いつも出す（§1.2）。CSV は行の番号つきで断る |
-    | `{tile} cannot be {color}` | NotReachable | 「＋ 色」は付けられる色だけを出す（中の赤・白以外の白ポッチを出さない）。CSV は同上 |
-    | `{tile} {color} is given twice` | NotReachable | 「＋ 色」はまだない色だけを出す。CSV は同上 |
-    | `{tile} {color}: {効果の確かめ}` | Refuse | 同じ効果を 2 回・効果 4 と 5 を同じ牌に（§1.3 の断りの例）。数の範囲は部品の範囲で起きない |
-    | `effect {id} is not supported yet` | NotReachable | 「＋ 効果」は使える効果だけを出す（`effects()` に使えるかの印を付けてもらう） |
-    | `{name} must be <= 8 in all colors` | Refuse | §1.3「1 種類 8 枚までです」 |
-    | `the number of tiles must be <= 200` | Refuse | §1.3「牌山の合計は 200 枚までです」 |
-
-    - 番号が 1 つ（`tiles.set`）の中で直し方が分かれるので、mj-wasm のテスト `each_violation_id_has_one_handling` の「同じ番号の確かめが 2 つ以上ある所」の一覧に、萬子と赤 5m と同じく理由つきで `tiles.set` を書く（対戦の持ち物。mj-core の番号は分けない）
-  - 案 2b：mj-core の `Violation::id()` を確かめごとに分ける（`tiles.set.plain`・`tiles.set.count` など）。番号ごとに直し方が 1 つになるが、mj-core（フィーバー）の直しが要り、T4 の牌譜の番号とも合わせ直すので、すすめない
-  - 作り直す時期：段 3 の commit（画面の部品と `tiles_edit` を作る時）と同じ commit で、対戦が RELATIONS を直す
-- すすめ：1a と 2a
-- 状態：待ち
 
 ### Q-対戦-9：人の席ごとの ping と平均の秒数を、プレイヤーにはどの画面で見せるか（2026-12-31 16:30 JST）
 - 項目：オーナー 2026-12-31 の列の 4（⑦）。測り（配牌の時の ping・画面で測った選択肢を描いてから決めるまで・局を進める側で測った手番の選択肢を送ってから答えが届くまで）と記録（考えた時間の記録の `ping` の行と `scene`）・`/status` の `pace` は作った（GAME_PROTOCOL §5.6 第34版、`web/packages/engine/src/pace.ts`）。プレイヤーに見せる形は `paceView`（自分の値と、全部のプレイヤーの平均だけ。ほかの人一人ずつの値は入れない）。答えまで、プレイヤーには何も送らない
