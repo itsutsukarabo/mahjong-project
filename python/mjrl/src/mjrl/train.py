@@ -539,7 +539,12 @@ class Trainer:
 
         # stats の update は学んだ後の番号（1 から）。方策の更新の番号は学んだ更新の番号（0 から）で数える
         pu = policy_update_index(self.cfg, self.update_idx - 1)
+        fl = p.band_floor_make
+        if fl and pu == int(fl[1]):
+            self._make_floor_band(int(fl[0]), int(fl[1]))
         if pu > p.band_to and (pu - p.band_to) % BAND_WATCH_EVERY == 0:
+            if fl and int(fl[0]) <= pu <= int(fl[1]):
+                return  # 下限の段の帯を作る窓の中は見ない
             self._watch_band(pu)
             return
         if pu != p.band_to:
@@ -559,17 +564,45 @@ class Trainer:
             (self.run / "STOP").write_text(f"ppo band: {', '.join(bad)} out of band\n", encoding="utf-8")
             print(f"STOP u{self.update_idx}: {', '.join(bad)} out of band {out}", flush=True)
 
+    def _make_floor_band(self, lo: int, hi: int) -> None:
+        """Q-学習-3 の a：下限の段の帯を、方策の更新の窓 [lo, hi] の近似 KL・クリップの割合の最小の 1/2 〜 最大の 2 倍（4 桁に丸める）で作る"""
+        from .ppo import policy_update_index
+
+        rows = [r for r in read_jsonl(self.run / "stats.jsonl")
+                if r.get("train", {}).get("phase") != "value_only" and lo <= policy_update_index(self.cfg, int(r["update"]) - 1) <= hi]
+        out = {"window": [lo, hi], "rows": len(rows)}
+        for key, name in (("approx_kl", "kl_band"), ("clip_frac", "clip_band")):
+            xs = [float(r["train"][key]) for r in rows if r.get("train", {}).get(key) is not None]
+            if xs:
+                out[name] = [float(f"{min(xs) / 2:.4g}"), float(f"{max(xs) * 2:.4g}")]
+                out[key] = {"min": min(xs), "max": max(xs), "median": float(np.median(xs))}
+        (self.run / "band_floor.json").write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
+        self.events_log.append({"event": "band_floor_made", "update": self.update_idx, "result": out, "time": time.time()})
+        print(f"band floor made u{self.update_idx}: {out}", flush=True)
+
+    def _bands_for(self, pu: int) -> tuple[list, list, str]:
+        """見張りの窓の終わり pu で使う帯（kl, clip, どの段か）。下限の段の帯は band_floor.json から読む（再開しても同じ）"""
+        p = self.cfg.ppo
+        fl = p.band_floor_make
+        if fl and pu > int(fl[1]):
+            f = self.run / "band_floor.json"
+            if f.exists():
+                d = json.loads(f.read_text(encoding="utf-8"))
+                return d.get("kl_band", []), d.get("clip_band", []), "floor"
+            return [], [], "floor_missing"
+        return p.kl_band, p.clip_band, "main"
+
     def _watch_band(self, pu: int) -> None:
         """G4（RECHECK_CORRECT_PLAN §8、オーナー 2026-12-26）：band_to の後も BAND_WATCH_EVERY 更新ごとに、直近 BAND_WATCH_EVERY 回の方策の更新の
         近似 KL・クリップの割合の中央値が帯の中かを確かめ、外れたら知らせるだけ（events.jsonl の band_watch と標準出力。STOP は置かない。学習率の決め方は変えない）。
         その窓で target_kl によって途中で止めた回数（train.kl_early_stop）も書く"""
         from .ppo import policy_update_index
 
-        p = self.cfg.ppo
         rows = [r for r in read_jsonl(self.run / "stats.jsonl")
                 if r.get("train", {}).get("phase") != "value_only" and pu - BAND_WATCH_EVERY < policy_update_index(self.cfg, int(r["update"]) - 1) <= pu]
         out = {}
-        for key, band in (("approx_kl", p.kl_band), ("clip_frac", p.clip_band)):
+        kl_b, clip_b, stage = self._bands_for(pu)
+        for key, band in (("approx_kl", kl_b), ("clip_frac", clip_b)):
             xs = [r["train"][key] for r in rows if r.get("train", {}).get(key) is not None]
             if not band or not xs:
                 continue
@@ -577,8 +610,11 @@ class Trainer:
             out[key] = {"median": med, "band": list(band), "rows": len(xs), "ok": band[0] <= med <= band[1]}
         early = sum(1 for r in rows if r.get("train", {}).get("kl_early_stop"))
         bad = [k for k, v in out.items() if not v["ok"]]
-        self.events_log.append({"event": "band_watch", "update": self.update_idx, "policy_update": pu, "result": out, "kl_early_stops": early,
-                                "rows": len(rows), "out_of_band": bad, "time": time.time()})
+        ev = {"event": "band_watch", "update": self.update_idx, "policy_update": pu, "result": out, "kl_early_stops": early,
+              "rows": len(rows), "out_of_band": bad, "time": time.time()}
+        if self.cfg.ppo.band_floor_make:
+            ev["band_stage"] = stage
+        self.events_log.append(ev)
         if bad:
             print(f"WARNING band watch u{self.update_idx}: {', '.join(bad)} out of band {out} (no STOP; G4)", flush=True)
 

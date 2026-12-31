@@ -185,6 +185,11 @@ class PpoCfg:
     clip_band: list = field(default_factory=list)
     band_from: int = 10
     band_to: int = 50
+    # Q-学習-3 の答え a（オーナー 2026-12-31）：学習率の下限の段の帯を、その段の始めの方策の更新の窓 [始め, 終わり]（両端を含む、方策の更新の番号）の
+    # 近似 KL・クリップの割合から作る（§8.1 の式：実測の最小の 1/2 〜 最大の 2 倍、4 桁に丸める）。作った帯は run の band_floor.json と events.jsonl の
+    # band_floor_made に残し、窓の終わりより後の見張り（_watch_band）はこの帯で見る。窓の中の見張りはしない。窓より前は kl_band・clip_band のまま。
+    # 知らせるだけで STOP は置かない（今の見張りと同じ）。空なら今まで
+    band_floor_make: list = field(default_factory=list)
 
 
 @dataclass
