@@ -1353,7 +1353,11 @@ function onUpdate(u: GameUpdate): void {
   endHeld = tail.length === 2 && tail[1] === "kyoku_end" && (tail[0] === "hora" || tail[0] === "ryukyoku");
   // 自動の設定（自動和了 → 自動北抜き → 鳴きなし → ツモ切り）は局を進める側が決める（§9.8、GAME_PROTOCOL §5.6）。答えた手が auto で届く
   autoTook = u.auto !== undefined && u.choices !== null;
-  if (autoTook) autos.push({ choices: [...u.choices!], action: u.auto! });
+  if (autoTook) {
+    autos.push({ choices: [...u.choices!], action: u.auto! });
+    // 落ちた時の記録にも人の答えとして残す（作り直しは記録の答えで人の席を打つ。局を進める側が決めた手も同じ判断の答え。2026-12-31）
+    if (u.decision !== null && !replies.some((r) => r.d === u.decision)) replies.push({ d: u.decision, a: u.auto! });
+  }
   if (u.decision !== null && u.decision !== decision) modeMs = 0;
   decision = u.decision;
   choices = u.choices;
@@ -2195,7 +2199,7 @@ async function loadModels(keep = false): Promise<void> {
   modelsFor = "";
   $<HTMLButtonElement>("startBtn").disabled = true;
   try {
-    const got = await client.checkModels({}, gameLength(), ruleSpec());
+    const got = await client.checkModels({}, lengthNow(), ruleSpec());
     if (stale()) return;
     shapeNow = got.shape;
     shapeFor = key;
@@ -2211,7 +2215,7 @@ async function loadModels(keep = false): Promise<void> {
     const index = (await res.json()) as { models: { id: string; name: string; role: string }[] };
     const manifests: Record<string, string> = {};
     for (const m of index.models) manifests[m.id] = await (await fetch(new URL(`${m.id}/manifest.json`, MODEL_BASE))).text();
-    const { results: checks } = await client.checkModels(manifests, gameLength(), ruleSpec());
+    const { results: checks } = await client.checkModels(manifests, lengthNow(), ruleSpec());
     if (stale()) return;
     models = index.models.map((m) => {
       const bad = unreadable.get(m.id);
@@ -2290,6 +2294,15 @@ let ruleWant = "tenhou-sanma";
 const pickRuleWant = (): GameRules => (GAME_RULES.includes(ruleWant as GameRules) ? (ruleWant as GameRules) : "tenhou-sanma");
 /** 選んだルールの長さ（ルールの table.length。基本設定の窓の「対局」と詳細設定は同じ 1 つの値：GAME_RULES_EDIT Q12） */
 const gameLength = (): GameLength => (ruleFull?.table?.length as GameLength | undefined) ?? "single";
+/**
+ * エンジンに渡す長さ：長さが 1 つだけの基本（フィーバー三麻・天鳳四麻。詳細設定で長さを変えていない時）はその長さ、ほかは gameLength。
+ * 重い時に、前のルールの全部の値（ruleFull）が残ったまま、フィーバー三麻に半荘を渡して確かめが落ち、「始める」が黙って何もしなかった
+ * （game-yonma.spec の setup window、2026-12-31。フィーバーのモデルを選べるようになって表に出た）
+ */
+const lengthNow = (): GameLength => {
+  const ls = basicLengths(gameRules());
+  return ls.length === 1 && !Object.keys(ruleEdits()).includes("table.length") ? (ls[0]!.value as GameLength) : gameLength();
+};
 /**
  * 人が選んだ長さ（覚えるのもこれ）。長さが 1 つだけの基本の間も覚えたままにして、長さを選べる基本に戻すと戻す
  * （オーナー 2026-12-27、GAME_UI §10.5）
@@ -2619,7 +2632,7 @@ function startGame(): void {
   if (formOf(gameRules())?.edit) store.set("game.ruleEdits", JSON.stringify({ base: gameRules(), edits: ruleEdits() }));
   config = newGameConfig({ seed: params.get("seed"), humanSeat: params.has("seat") ? Number(params.get("seat")) : null, names: NAMES, engineGit: buildInfo.sources_commit ?? "unknown", seats: n });
   // 長さはルールの table.length と同じ値（移る間の欄。GAME_PROTOCOL §2 第29版）
-  config.length = gameLength();
+  config.length = lengthNow();
   const spec = ruleSpec();
   // URL の time=（テスト用）：{base, edits} なら edits に入れる、名前の形（フィーバー三麻）なら今までどおり上書き
   const urlTime = timeParam();

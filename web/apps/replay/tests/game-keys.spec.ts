@@ -173,11 +173,12 @@ test("auto nuki: with every switch on, norths are taken one by one (the drawn on
   for (const s of [scenario("kita_drawn"), scenario("kita_hand"), scenario("nuki_all_stopped")]) {
     const errors = await open(page, q(s));
     await expect.poll(() => page.evaluate(() => window.__game.over()), { timeout: hang(30_000) }).toBe(true);
-    const sent = await page.evaluate(() => window.__game.sent());
+    // 4 つの切り替えは局を進める側が持つ（GAME_PROTOCOL §5.6 第32版、2026-12-31）：画面は手を送らず、答えた手が update の auto で届く
+    expect(await page.evaluate(() => window.__game.sent())).toEqual([]);
+    const autos = await page.evaluate(() => window.__game.autos());
+    const sent = autos.map((x) => x.action);
     for (const a of sent) expect(a === "tsumo" || a === "ron" || a === "pass" || a.startsWith("kita") || /^dahai:[^:]+:tsumogiri$/.test(a), a).toBe(true);
     // 人には聞いていない。抜けるときはいつも抜く（ツモった北を切るのは、抜きが選択肢にないとき〔海底〕だけ）
-    const autos = await page.evaluate(() => window.__game.autos());
-    expect(autos.map((x) => x.action)).toEqual(sent);
     for (const x of autos) if (x.choices.some((c) => c.startsWith("kita")) && !x.choices.includes("tsumo")) expect(x.action, `${x.choices}`).toBe(x.choices.includes("kita:tsumogiri") ? "kita:tsumogiri" : "kita");
     kitas += sent.filter((a) => a.startsWith("kita")).length;
     const lines = await page.evaluate(() => window.__game.lines());

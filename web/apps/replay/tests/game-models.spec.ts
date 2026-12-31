@@ -397,7 +397,9 @@ test("a whole hanchan against two ③ models on the game screen", async ({ page 
       await page.locator("#winOk:not([disabled])").click();
     } else if (st === "choices") {
       // 自動の切り替えで決まらない判断（まれ）は、選択肢の先頭のツモ切り・打牌・見送りを送る
-      const ch = (await page.evaluate(() => window.__game.choices()))!;
+      // 状態を読んだ後に、局を進める側の自動の切り替えが答えて選択肢が消えることがある（2026-12-31 から切り替えは局を進める側）
+      const ch = await page.evaluate(() => window.__game.choices());
+      if (!ch) continue;
       const a = ch.find((c) => c.endsWith(":tsumogiri")) ?? ch.find((c) => c.startsWith("dahai:")) ?? ch.find((c) => c === "pass") ?? ch[0]!;
       await page.evaluate((x) => window.__game.rawAct(x), a);
     }
@@ -450,7 +452,9 @@ test("a whole fever game against two fever models on the game screen", async ({ 
     if (st === "over") break;
     if (st === "between") await page.locator("#winOk:not([disabled])").click();
     else if (st === "choices") {
-      const ch = (await page.evaluate(() => window.__game.choices()))!;
+      // 状態を読んだ後に、局を進める側の自動の切り替えが答えて選択肢が消えることがある（2026-12-31 から切り替えは局を進める側）
+      const ch = await page.evaluate(() => window.__game.choices());
+      if (!ch) continue;
       const a = ch.find((c) => c.endsWith(":tsumogiri")) ?? ch.find((c) => c.startsWith("dahai:")) ?? ch.find((c) => c === "pass") ?? ch[0]!;
       await page.evaluate((x) => window.__game.rawAct(x), a);
     }
