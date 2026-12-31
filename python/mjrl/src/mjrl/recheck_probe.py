@@ -102,14 +102,25 @@ def group_ok(group: str, an_row: np.ndarray, k: int) -> bool:
 
 
 def collect_branch(model, cfg, games: int, seed: int, acts, layout, n_states: int, reps: int, dev: torch.device, max_tables: int, log=print,
-                   infer_chunk: int = 1024, group: str = "any") -> tuple[list[dict], dict]:
+                   infer_chunk: int = 1024, group: str = "any", saved: list[dict] | None = None, branch_seed: int | None = None,
+                   tol: float = 1e-4) -> tuple[list[dict], dict]:
     """自己対戦で局面を取り、その場で VecEnv.branch（R と D1、reps 回）を作って局の終わりまで打つ。戻り値は（局面、(局面, "R"|"D1", 回) → 結果）。
     infer_chunk：1 回の推論を分ける行の数（RECHECK_CORRECT_PLAN §8.8、オーナー 2026-12-28。分け方で結果は変わらない。test_probe_infer_chunk）
     group：局面の組（§8.11、オーナー 2026-12-28）。any は前の取り方のまま。ほかは、立直の候補のうち group_ok を満たし、その牌のダマの打牌も合法な
-    ものが 1 つ以上ある判断だけを取り（合わない判断では、その対局と席をまだ取っていないものとして進む）、その中で確率が一番大きい立直を R にする"""
+    ものが 1 つ以上ある判断だけを取り（合わない判断では、その対局と席をまだ取っていないものとして進む）、その中で確率が一番大きい立直を R にする。
+    saved（CURRICULUM_V2 §18.5 の陽性対照、オーナー 2027-01-01）：保存した局面（*_states.jsonl の行）と同じ（対局, 局, イベント, 席）の判断だけを
+    打ち直す（recollect と同じ突き合わせ：宣言牌・p_riichi（tol 以内）・fever_reach が保存した値と同じ。合わなければ外して穴埋めしない）。
+    n_states・max_tables は使わない（保存した局面は全部打ち直す）。局面の並びは保存した並び（states の saved_i）。
+    branch_seed：打ち直しの乱数の種（None なら seed。元の対局の乱数は seed のまま）"""
     assert group in GROUPS, group
+    bseed = seed if branch_seed is None else branch_seed
     off = {nm: o for nm, o, _ in layout}
     to = off["table"]
+    want = None
+    bad: dict[int, str] = {}
+    if saved is not None:
+        want = {(int(st["game"]), int(st["key"][0]), int(st["key"][1]), int(st["key"][2])): i for i, st in enumerate(saved)}
+        games = min(games, max(int(st["game"]) for st in saved) + 1)
     sched = [(i, mj_py.game_seed(seed, i), [False] * 3) for i in range(games)]
     env = rb.make_env(cfg, sched, debug=True)
     states: list[dict] = []
@@ -125,8 +136,10 @@ def collect_branch(model, cfg, games: int, seed: int, acts, layout, n_states: in
     t0 = time.time()
     b = env.observe()
     while not env.is_done:
-        if len(states) >= n_states and active == 0:
+        if want is None and len(states) >= n_states and active == 0:
             # 局面がそろい、打ち直しも全部終わった：残りの対局は打たない
+            break
+        if want is not None and len(states) + len(bad) >= len(want) and active == 0:
             break
         n = len(b["decision_id"])
         p = probs(model, b, dev, infer_chunk)
@@ -137,7 +150,7 @@ def collect_branch(model, cfg, games: int, seed: int, acts, layout, n_states: in
             kk, ev, s = int(b["kyoku_idx"][i]), int(b["event_idx"][i]), int(b["seat"][i])
             if isb[i]:
                 # 同じ回の R と D1 は同じ乱数（親の判断・回・局・イベント・席から）
-                u = rb.crn_uniform(seed, 1, int(b["branch_of"][i]), int(b["branch_rep"][i]), kk, ev, s)
+                u = rb.crn_uniform(bseed, 1, int(b["branch_of"][i]), int(b["branch_rep"][i]), kk, ev, s)
                 a[i] = rb.sample_crn(p[i], u)
                 continue
             g = int(b["game_id"][i])
@@ -152,15 +165,33 @@ def collect_branch(model, cfg, games: int, seed: int, acts, layout, n_states: in
             if group != "any":
                 ra = np.array([r for r in able if group_ok(group, an[i], int(acts.tile_kind[r]))], np.int64)
                 cnt["group_cond"] += bool(len(ra))
-            if (g, s) in taken or len(states) >= n_states:
-                continue
-            if group != "any":
-                if len(ra) == 0:
+            si = None
+            if want is not None:
+                si = want.get((g, kk, ev, s))
+                if si is None or len(ra) == 0:
                     continue
-            taken.add((g, s))
-            if active >= max_tables:
-                skipped_load += 1
-                continue
+                st0 = saved[si]
+                r_act = int(ra[np.argmax(p[i][ra])])
+                why = []
+                if r_act != int(st0["reach_action"]):
+                    why.append(f"reach_action {r_act} != {st0['reach_action']}")
+                if abs(float(p[i][r_act]) - float(st0["p_riichi"])) > tol:
+                    why.append(f"p_riichi {float(p[i][r_act]):.6g} != {st0['p_riichi']:.6g}")
+                if int(an[i, 252 + int(acts.tile_kind[r_act])]) != int(st0["fever_reach"]):
+                    why.append(f"fever_reach {int(an[i, 252 + int(acts.tile_kind[r_act])])} != {st0['fever_reach']}")
+                if why:
+                    bad[si] = "; ".join(why)
+                    continue
+            else:
+                if (g, s) in taken or len(states) >= n_states:
+                    continue
+                if group != "any":
+                    if len(ra) == 0:
+                        continue
+                taken.add((g, s))
+                if active >= max_tables:
+                    skipped_load += 1
+                    continue
             r_act = int(ra[np.argmax(p[i][ra])])
             d_act = int(acts.dahai_of_reach[r_act])
             if not b["mask"][i][d_act]:
@@ -168,7 +199,7 @@ def collect_branch(model, cfg, games: int, seed: int, acts, layout, n_states: in
             k = acts.tile_kind[r_act]
             oya = bool(b["policy"][i, to + 8] > 0.5)
             did = int(b["decision_id"][i])
-            made = env.branch(did, [r_act, d_act], reps, int(rb.crn_uniform(seed, g, s, 99) * 2**62))
+            made = env.branch(did, [r_act, d_act], reps, int(rb.crn_uniform(bseed, g, s, 99) * 2**62))
             active += made
             parent[did] = len(states)
             states.append({
@@ -181,6 +212,7 @@ def collect_branch(model, cfg, games: int, seed: int, acts, layout, n_states: in
                 "p_riichi": float(p[i][r_act]), "p_dama": float(p[i][d_act]),
                 "logp_riichi": float(np.log(max(p[i][r_act], 1e-30))), "logp_dama": float(np.log(max(p[i][d_act], 1e-30))),
                 "inputs": {kk2: np.array(b[kk2][i]) for kk2 in TENSOR_KEYS if kk2 in b},
+                **({"saved_i": si} if si is not None else {}),
             })
         b = env.step(b["decision_id"], a)
         fbr = [f for f in b["finished"] if f.get("branch") is not None]
@@ -208,7 +240,11 @@ def collect_branch(model, cfg, games: int, seed: int, acts, layout, n_states: in
     # - いつも成り立つ関係（2026-12-29、test_probe_infer_chunk）：元の対局は schedule の番号の順に、min(256, games) の卓で始まり、
     #   元の卓の対局が終わるとその卓で次の番号を始める（mj-py env.rs の start_games・next_spec。枝分かれの卓は終わると消え、次の対局を始めない）。
     #   なので、始めた対局の数 ＝ min(games, 卓の数 ＋ games_finished)、games_to_last_state ≦ それ
-    return states, {"results": results, "skipped_load": skipped_load, "steps": steps, "games_finished": games_done, "counts": cnt,
+    if want is not None:
+        for i in range(len(saved)):
+            if i not in bad and all(x.get("saved_i") != i for x in states):
+                bad[i] = "not reached"
+    return states, {"results": results, "skipped_load": skipped_load, "steps": steps, "games_finished": games_done, "counts": cnt, "bad": bad,
                     "games_to_last_state": (states[-1]["game"] + 1) if states else 0}
 
 
@@ -521,9 +557,15 @@ def main() -> None:
     ap.add_argument("--metric", choices=("reward", "fever_score"), default="reward", help="印と差の物差し（§8.14 は fever_score）")
     ap.add_argument("--recollect", default=None,
                     help="§8.13：保存した局面（*_states.jsonl）と同じ判断を、打ち直しなしで取り直して debug_analysis の [286, 320) を読み、G-a・G-b・G-c に分ける")
+    ap.add_argument("--positions", default=None,
+                    help="CURRICULUM_V2 §18.5 の陽性対照：保存した局面（*_states.jsonl）と同じ判断を取り直し、そこだけを --reps 回打ち直す")
+    ap.add_argument("--fever-reach", type=int, default=None, help="--positions の局面のうち、この fever_reach の局面だけ（§8.12.4 は 0）")
+    ap.add_argument("--branch-seed", type=int, default=None, help="打ち直しの乱数の種（なければ --seed。元の対局の乱数は --seed のまま）")
     a = ap.parse_args()
     if a.recollect:
         return main_recollect(a)
+    if a.positions:
+        return main_positions(a)
     if a.reps % 2 or a.reps < 4:
         raise SystemExit("--reps must be even and >= 4")
     # 合わせて a.threads（torch と卓に半分ずつ、interop 1。cpu_threads、オーナー 2026-12-28。前は両方に a.threads で合わせて 24）
@@ -576,6 +618,58 @@ def main() -> None:
         for st, m in zip(states, ms):
             f.write(json.dumps({k: v for k, v in st.items() if k != "inputs"} | {"mark": m}, ensure_ascii=False) + "\n")
     log(f"judge {json.dumps(res['judge'])}; {t1 - t0:.0f}s")
+
+
+POS_FRAC = 0.25  # §8.12.4・CURRICULUM_V2 §18.5 の陽性対照の線：D が局面の数のこの割合以上
+
+
+def judge_positive(pn: dict, n: int) -> dict:
+    """CURRICULUM_V2 §18.5 の陽性対照の線（オーナー 2027-01-01、§8.12.4）：D が符号の入れ替えの偶然より片側 p < .05 で多く、かつ局面の数の 25% 以上"""
+    need = int(np.ceil(POS_FRAC * n))
+    return {"n": n, "D": pn["D"], "perm_p": pn["p"], "need_D": need, "cond_perm": pn["p"] < ALPHA, "cond_frac": pn["D"] >= need,
+            "visible": bool(pn["p"] < ALPHA and pn["D"] >= need), "alpha": ALPHA, "frac": POS_FRAC}
+
+
+def main_positions(a) -> None:
+    """CURRICULUM_V2 §18.5 の陽性対照（学ばない）：§8.11 の組の保存した局面を、同じ種・重みで取り直し、--reps 回打ち直して D を数える"""
+    if a.reps % 2 or a.reps < 4:
+        raise SystemExit("--reps must be even and >= 4")
+    ct = cpu_threads.apply(a.threads)
+    meter = cpu_threads.CpuMeter()
+    rb.THREADS = ct["rayon"]
+    out = Path(a.out)
+    if (out / f"{a.name}.json").exists():
+        raise SystemExit(f"{out / a.name}.json exists")
+    out.mkdir(parents=True, exist_ok=True)
+    rows = [json.loads(ln) for ln in Path(a.positions).read_text(encoding="utf-8").splitlines() if ln.strip()]
+    saved = [{k: v for k, v in r.items() if k != "mark"} for r in rows]
+    if a.fever_reach is not None:
+        saved = [st for st in saved if int(st["fever_reach"]) == a.fever_reach]
+    group = saved[0]["group"]
+    cfg = from_dict(json.loads((Path(a.run) / "config.json").read_text(encoding="utf-8")))
+    dev = torch.device(a.device if a.device != "cuda" or torch.cuda.is_available() else "cpu")
+    if dev.type == "cuda":
+        torch.cuda.set_per_process_memory_fraction(0.2)
+    probe = mj_py.VecEnv(rules=cfg.env.rules, num_tables=1, seed=0, reward=cfg.env.reward, overrides=cfg.env.overrides())
+    model, upd = load_any(Path(a.model), cfg, dims_of(probe))
+    model = model.to(dev).eval()
+    acts = rb.acts_for(probe)
+    t0 = time.time()
+    states, br = collect_branch(model, cfg, a.games, a.seed, acts, probe.policy_layout, len(saved), a.reps, dev, a.max_tables,
+                                lambda s_: print(f"{a.name}: {s_}", flush=True), a.infer_chunk, group, saved=saved, branch_seed=a.branch_seed)
+    ms = marks(states, br["results"], a.reps, a.metric)
+    pn = perm_null(np.array([np.array(m["d1"]) - np.array(m["r"]) for m in ms]))
+    res = {"name": a.name, "positions": a.positions, "fever_reach": a.fever_reach, "model": a.model, "update": upd, "seed": a.seed,
+           "branch_seed": a.branch_seed, "reps": a.reps, "metric": a.metric, "group": group, "threads": a.threads, "cpu_threads": ct, "device": str(dev),
+           "infer_chunk": a.infer_chunk, "cpu": meter.result(), "seconds": time.time() - t0, "steps": br["steps"],
+           "gpu_max_allocated_mb": torch.cuda.max_memory_allocated() / 2**20 if dev.type == "cuda" else None,
+           "n_saved": len(saved), "n_got": len(states), "n_bad": len(br["bad"]), "bad": {str(k): v for k, v in sorted(br["bad"].items())},
+           "perm_null": pn, "judge_positive": judge_positive(pn, len(saved)), "table": count_table(ms), "summary": diff_summary(ms)}
+    (out / f"{a.name}.json").write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
+    with open(out / f"{a.name}_states.jsonl", "w", encoding="utf-8") as f:
+        for st, m in zip(states, ms):
+            f.write(json.dumps({k: v for k, v in st.items() if k != "inputs"} | {"mark": m}, ensure_ascii=False) + "\n")
+    print(f"{a.name}: got {len(states)} bad {len(br['bad'])} judge {json.dumps(res['judge_positive'])}", flush=True)
 
 
 MIN_GA = 100  # §8.13 の d：組 2 の G-a がこれに届かなければ線を判定しない
