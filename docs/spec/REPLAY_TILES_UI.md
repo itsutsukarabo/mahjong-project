@@ -85,7 +85,7 @@
 ### 4.2 効果の名前の表
 
 - 番号 → 名前（「ドラ」「祝儀」「転落カウント」「和了に使える抜き牌」「和了に使えない抜き牌」「自動ツモ」）と数の書き方（「＋2 翻」「1 枚」）。
-- 表はエンジンの `EFFECTS` から作って `log-types/src/generated` に置く（手で写さない。番号を足したら、作り直すだけで画面に出る）。［仮：作る道は T4 のフィーバーのセッションの区切りで決まる。重なる所なので、作る前にオーナーとフィーバーに報告する］
+- 表はエンジンの `EFFECTS` から作って `log-types/src/generated` に置く（手で写さない。番号を足したら、作り直すだけで画面に出る）。決まり（Q-配信-4 の答え a、オーナー 2027-01-01）：mj-log の型の生成（`ts_types`）が `generated/effects.ts`（`{ id, name, title, max, made }` の列）を書き出す。作るのはフィーバー。配信は読む側（table-model は生成した表を読むだけ、§6.1 の 6 は生成した表で確かめる）
 
 ### 4.3 牌の名前（`tileLabel`）
 
@@ -170,7 +170,7 @@
 | 区切り | 中身 | 待つもの |
 |---|---|---|
 | R-1 | `tileFace(tile, { colors })`・`tileLabelOf(t, { colors })`・`atlasTiles(fever, colorTiles)` の広げ（`colors` は今どこからも真にならない）。単体テスト §6.1 の 1〜4 | なし（今の画面は変わらない。今の写しが変わらないことを確かめる）。**済み（2027-01-01）**：色の接尾は table-model の `COLOR_SUFFIX`（mj-core の tile.rs の T4 と同じ `r`・`v`・`g`・`n`）、絵の表は `colors/index.json` を読むだけ（絵のファイルはまだどの画面も読まない：`tile-colors.test.ts` の最後の確かめ） |
-| R-2 | `tableRules` の `colors`・`tileSet` と効果の名前の表。単体テスト §6.1 の 5・6 | T4（schema・版・表記）と、見本の牌譜。**前半は済み（2027-01-01）**：table-model の `tileSetOf(rules)` が `{ colors, rows }` を返す（`tableKind` の 4 つの問いとは別の口にした。今の `TableKind` の形を変えないため）。`colors` は `tiles.set` が空でない時だけ真（版 1.0 と 1 対 1 なのは mj-log が確かめる：LOG_FORMAT §3.1）。行は表記の鍵（`5pg`・`Pp`・`Fm`）。§6.1 の 5 は、見本の牌譜がまだないので t4_set_log.rs の行を手で置いて確かめた［仮］。**後半（効果の名前の表・§6.1 の 6）は Q-配信-4 の答え待ち** |
+| R-2 | `tableRules` の `colors`・`tileSet` と効果の名前の表。単体テスト §6.1 の 5・6 | T4（schema・版・表記）と、見本の牌譜。**前半は済み（2027-01-01）**：table-model の `tileSetOf(rules)` が `{ colors, rows }` を返す（`tableKind` の 4 つの問いとは別の口にした。今の `TableKind` の形を変えないため）。`colors` は `tiles.set` が空でない時だけ真（版 1.0 と 1 対 1 なのは mj-log が確かめる：LOG_FORMAT §3.1）。行は表記の鍵（`5pg`・`Pp`・`Fm`）。§6.1 の 5 は、見本の牌譜がまだないので t4_set_log.rs の行を手で置いて確かめた［仮］。**後半（効果の名前の表・§6.1 の 6）は、フィーバーが `generated/effects.ts` を main に入れてから（Q-配信-4 の答え a）** |
 | R-3 | 結果の窓の行（`TileDora`・祝儀の `tile`・`alice_hit`） | T4・T5 |
 | R-4 | 牌の効果の一覧（§3.1。卓の牌には印を付けない：R1 の答え E1） | GAME_TILES_UI と §7 の表を合わせること |
 | R-5 | 画面のテスト §6.2 と写し §6.3 | 見本の牌譜 |

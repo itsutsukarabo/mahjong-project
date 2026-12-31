@@ -346,3 +346,24 @@
   - d. テストは変えず、重い時に web のテストを Idle で回さない（BelowNormal にする）決まりにする。持ち主はそれぞれのセッション
 - すすめ：c。b で余りを 2 倍にし、a で止まった時の打ち切りだけを残す。速さの確かめは別のテスト（STREAM_UI §3.10 の測り）が受け持つ。d は決まりの話なのでオーナーの決め
 - 状態：済み（5f8609c7）。答え（オーナー 2027-01-01 04:40）：c。1 小節ごとの expect を 1 つにまとめ、落ちた時にどの小節がどう外れたかが出るように。重い 4 本に 60 秒、横に 1〜2 行の理由（壁の時計に頼らない・仕事の量が決まっている・1 コアの約 1% の時だけ落ちる・engine の game-loop.test.ts:195 と同じ値）。§9 のとおり 0.05% の上限のジョブで、直す前に落ち直した後に通ることを確かめて報告する。d は採らない
+
+### Q-配信-3：ショパン・シューマンの 2 曲を入れると、対戦の game-menu.spec「the BGM piece」が落ちる。どちらが直すか（2027-01-01 06:04 JST）
+- 項目：オーナーの頼み（2027-01-01）BGM のピアノ曲の 3 曲の打ち込み（Q-配信-1 の答え a）。2 曲は手元の commit にある（e75a88a5 chopin-28-4・0a99e60e schumann-traumerei。main 7aafd829 の上。audio・credits の vitest は通る）
+- わかったこと：対戦の 7aafd829 の `web/apps/replay/tests/game-menu.spec.ts:165` は、曲の選びを「今は bach-846 だけ」の前提で確かめている。:178 の出す鍵 `["auto", "bach-846"]`、:179 の名前 2 つ、:193〜199 の「打ち込みのない chopin-28-4 を覚えていれば自動の形」。2 曲が入ると `availableTracks()` は 4 つになり、chopin-28-4 は打ち込みのある曲になるので、この 3 か所が落ちる［コードを読んで。Playwright では回していない＝未実測］。持ち主は対戦なので、配信は直していない。失敗する状態を main に送らないので、2 曲の push は止めている
+- 問い：このテストの直しを、どちらがするか
+- 案：
+  - a. 対戦のセッションが直す（例：出す鍵を `availableTracks()`、名前を `BGM_TRACK_NAMES` から作る。3 曲とも入ると「打ち込みのない曲」は起きないので、その確かめは知らない鍵〔例 "mozart"〕を覚えていた時に替えるか消す）。対戦の直しが main に入ってから、配信が 2 曲を push する。引き換え：対戦の手が空くまで 2 曲が待つ
+  - b. 配信が 2 曲の push に、game-menu.spec の 3 か所の直しを入れる（上の例の形。持ち物の外なので許しが要る）。引き換え：対戦のテストの中身を配信が決める
+- すすめ：a。テストで何を確かめるかは持ち主が決める（持ち物の決まりどおり）。2 曲は手元で待たせても、ほかの項目は進められる
+- 状態：済み（45d4d4e9）。答え：済み（対戦の直しで片付いた。オーナー 2027-01-01）。対戦が案 a と同じ形に自分で直し（ebe5c142・20767f5f）、配信はそれを取り込んで 2 曲を送った（7ef1791b・902f2fc5）
+
+### Q-配信-4：牌の効果の名前の表（REPLAY_TILES_UI §4.2）を、どこから・だれが作るか（2027-01-01 06:12 JST）
+- 項目：REPLAY_TILES_UI §8 の区切り R-2（§6.1 の 6「効果の名前の表が、生成した表と同じ」）。R-1（tileFace・tileLabelOf・atlasTiles の colors）と R-2 の前半（table-model の `tileSetOf`：`tiles.set` の行を表記の鍵で読む）は手元でできた（どの画面もまだ使わない）
+- わかったこと：効果の番号表は `crates/mj-core/src/effect.rs` の `EFFECTS`（番号・英字の名前・画面の言葉 `title`「ドラ」「祝儀」…・上限 `max`・`made`）。固定の写し `fixtures/effects/effects.txt` は番号と英字の名前だけで、画面の言葉がない。`web/packages/log-types/src/generated` は `cargo test -p mj-log --features ts --test ts_types`（MJ_UPDATE_TS=1）が作り、`EFFECTS` は今そこに出ていない。REPLAY_TILES_UI §4.2 に「手で写さない・作る道は重なる所なので、作る前にオーナーとフィーバーに報告する」と書いてある。GAME_TILES_UI の側は mj-wasm の `effects()` で同じ表を読む案（REPLAY_TILES_UI §7 の表、問い G7。今の `crates/mj-wasm/src` には `effects` がない：grep で 0 件）
+- 問い：効果の名前の表（番号 → 画面の言葉・上限）を web に出す道と、作るセッション
+- 案：
+  - a. mj-log の `ts_types` の生成に、`EFFECTS` から `generated/effects.ts`（`{ id, name, title, max, made }` の列）を書く 1 段を足す。作るのはフィーバー（mj-core の効果の持ち主）か、許しを得て配信。table-model は生成した表を読むだけ。mj-wasm の `effects()` も同じ表の行を返す形にそろえる（G7 のすすめと同じ）。引き換え：mj-log の生成（重なる所）を触る
+  - b. 表は mj-wasm の `effects()`（新しく作る。対戦の持ち物）だけから読む（再生の画面は wasm を読んでいるので、牌譜を開いた後に表を引く）。generated には出さない。引き換え：table-model の単体テストで表を引けず、§6.1 の 6 は wasm を読む確かめになる
+  - c. 配信が `fixtures/effects/effects.txt` と同じ形の写し（番号・名前・言葉）を web に手で置き、写しと `EFFECTS` が同じかを確かめるテストを mj-core に足す。引き換え：手で写す（§4.2 の決まりに反する）
+- すすめ：a。番号を足したら作り直すだけで画面に出る（§4.2）。対戦と同じ表を引ける。作るのは効果の持ち主のフィーバーが筋で、配信は読む側を作る
+- 状態：答え（オーナー 2027-01-01 07:50）：a。効果の名前の表は、mj-core の EFFECTS から mj-log の型の生成で web/packages/log-types/src/generated/effects.ts（{ id, name, title, max, made } の列）に書き出す。作るのはフィーバー（mj-log の生成は重なる所だが、オーナーが許した）。配信は作らない。配信は読む側を作る：table-model は生成した表を読むだけにし、REPLAY_TILES_UI §6.1 の 6 のテストを生成した表で確かめる形にする。手で写した表は置かない（§4.2）。フィーバーが main に入れて stream.log に kind=merged を書いたら、R-2 の後半と R-3〜R-4 の効果の言葉に進む
