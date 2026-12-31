@@ -1447,7 +1447,8 @@ impl Kyoku {
         let riichi = p.riichi.is_some();
         // 暗槓
         if kan_ok {
-            for k in TileKind::all().filter(|k| p.c[k.index()] == 4) {
+            // 手に 4 枚以上（5 枚以上の牌がある卓では 5 枚持ちも。4 枚を槓にして残りは手に残る。CUSTOM_TILES_PLAN §4.2）
+            for k in TileKind::all().filter(|k| p.c[k.index()] >= 4) {
                 // 抜きドラの牌の暗槓（`kita.ankan_north`）
                 if kita_mode && rules.kita.is_nuki_tile(k) && !rules.kita.ankan_north {
                     continue;
@@ -1461,9 +1462,21 @@ impl Kyoku {
             if !riichi {
                 for m in p.melds.iter().filter(|m| m.kind == MeldKind::Pon) {
                     let k = m.tiles[0].kind();
-                    // 手の 4 枚目（印の付いた牌ならその牌）
-                    if let Some(&t) = p.tiles_of(k).first() {
-                        out.push(Action::Kakan(t));
+                    // 手の 4 枚目（印の付いた牌ならその牌）。5 枚以上の牌がある卓で手に 2 枚以上ある時は、違う牌ごとに 1 つ
+                    // （CUSTOM_TILES_PLAN §4.2。4 枚までの卓は手に 1 枚だけなので今のまま）
+                    let tiles = p.tiles_of(k);
+                    if tiles.len() <= 1 {
+                        if let Some(&t) = tiles.first() {
+                            out.push(Action::Kakan(t));
+                        }
+                    } else {
+                        let mut seen: Vec<Tile> = Vec::new();
+                        for t in tiles {
+                            if !seen.contains(&t) {
+                                seen.push(t);
+                                out.push(Action::Kakan(t));
+                            }
+                        }
                     }
                 }
             }
@@ -1871,10 +1884,9 @@ impl Kyoku {
     }
 
     fn ankan(&mut self, actor: u8, k: TileKind) {
-        // D-146：ツモった牌の種類が槓の種類なら、4 枚目はツモった牌
-        let tsumogiri = self.drawn.is_some_and(|d| d.kind() == k);
-        let tiles = self.players[usize::from(actor)].tiles_of(k);
-        assert_eq!(tiles.len(), 4, "ankan needs four tiles");
+        let tiles = ankan_tiles(self.players[usize::from(actor)].tiles_of(k));
+        // D-146：ツモった牌が槓の 4 枚に入るなら、4 枚目はツモった牌（4 枚ちょうどなら、ツモった牌の種類が槓の種類か、と同じ）
+        let tsumogiri = self.drawn.is_some_and(|d| tiles.contains(&d));
         {
             let p = &mut self.players[usize::from(actor)];
             for t in &tiles {
@@ -1907,8 +1919,9 @@ impl Kyoku {
     }
 
     fn kakan(&mut self, actor: u8, t: Tile) {
-        // D-146：その種類の 4 枚目は 1 枚しかないので、ツモった牌の種類が同じならツモった牌
-        let tsumogiri = self.drawn.is_some_and(|d| d.kind() == t.kind());
+        // D-146：加えた牌がツモった牌そのものか（4 枚までの卓では手にその種類が 1 枚しかないので、ツモった牌の種類が同じか、と同じ。
+        // 5 枚以上の卓で手に 2 枚ある時も、加えた牌で決める。CUSTOM_TILES_PLAN §4.1）
+        let tsumogiri = self.drawn == Some(t);
         let consumed = {
             let p = &mut self.players[usize::from(actor)];
             p.remove(t);
@@ -2986,4 +2999,24 @@ pub(crate) fn pao_payment(
         }
     }
     None
+}
+
+/// 暗槓に晒す 4 枚（段 2 の T3、CUSTOM_TILES_PLAN §4.2 の K2）。`tiles` は手の中のその種類の牌（[`Player::tiles_of`] の並び）。
+/// 4 枚ちょうどなら全部。5 枚以上なら、効果のある牌を手に残し、同じなら並び順で後の牌を残す
+/// （効果の数の合計で比べるのは、効果の番号表を牌から読む T4 から。今は印のある牌を 1、ふつうの牌を 0 と数える）
+fn ankan_tiles(tiles: Vec<Tile>) -> Vec<Tile> {
+    assert!(tiles.len() >= 4, "ankan needs four tiles");
+    let keep = tiles.len() - 4;
+    if keep == 0 {
+        return tiles;
+    }
+    let value = |t: &Tile| u8::from(t.variant() != Variant::Plain);
+    // 手に残す牌：値が大きい順、同じなら後ろから
+    let mut order: Vec<usize> = (0..tiles.len()).collect();
+    order.sort_by(|&a, &b| value(&tiles[b]).cmp(&value(&tiles[a])).then(b.cmp(&a)));
+    let kept = &order[..keep];
+    (0..tiles.len())
+        .filter(|i| !kept.contains(i))
+        .map(|i| tiles[i])
+        .collect()
 }

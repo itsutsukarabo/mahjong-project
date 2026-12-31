@@ -400,6 +400,9 @@ pub struct Forms {
     in_use: u64,
     /// 種類ごとの牌の枚数（[`crate::wall::kind_copies`]。2026-12-20）
     copies: KindCounts,
+    /// 1 種類 5 枚以上の牌がある（段 2 の T3、CUSTOM_TILES_PLAN §4.1）。5 進の表は 4 枚までなので、
+    /// この時は表を使う今の関数を通さず、1 枚ずつ足して分解で調べる道（`waits_by`）を通る
+    many: bool,
 }
 
 impl Default for Forms {
@@ -411,6 +414,7 @@ impl Default for Forms {
             chiitoi_quads: false,
             in_use: 0,
             copies: [4; NUM_KINDS],
+            many: false,
         }
     }
 }
@@ -428,6 +432,7 @@ impl Forms {
             chiitoi_quads: rules.yaku.chiitoi_quads > 0,
             in_use: bits(&mut TileKind::all().filter(|&k| copies[k.index()] > 0)),
             copies,
+            many: copies.iter().any(|&n| n > 4),
         }
     }
 
@@ -438,9 +443,28 @@ impl Forms {
             .fold(0, |m, k| m | 1 << k.index())
     }
 
-    /// 今の関数と同じ答えになるルールか
+    /// 今の関数と同じ答えになるルールか（1 種類 5 枚以上の牌がある卓は、今の関数の待ちが 5 枚目を外すので違う）
     pub fn is_plain(&self) -> bool {
-        self.dead == 0 && self.kokushi_only == 0 && self.sevens == 0 && !self.chiitoi_quads
+        self.dead == 0
+            && self.kokushi_only == 0
+            && self.sevens == 0
+            && !self.chiitoi_quads
+            && !self.many
+    }
+
+    /// 1 種類 5 枚以上の牌がある卓か（段 2 の T3）
+    pub fn has_many(&self) -> bool {
+        self.many
+    }
+
+    /// 種類 `k` の牌を、手の中に全部（その種類の枚数）持っているか。4 枚までの卓は今のまま「手に 4 枚」
+    /// （`tiles.copies` で 3 枚にした種類の 3 枚持ちは、今の答えと同じく全部と見ない）。5 枚以上の種類は枚数と比べる
+    fn holds_all(&self, c: &KindCounts, k: usize) -> bool {
+        if self.copies[k] > 4 {
+            c[k] >= self.copies[k]
+        } else {
+            c[k] == 4
+        }
     }
 
     /// 同じ種類 4 枚を七対子の 2 組に数えるか（`yaku.chiitoi_quads > 0`）
@@ -603,9 +627,18 @@ impl Forms {
         if self.waits(c, closed) != 0 {
             return true;
         }
-        (0..NUM_KINDS).filter(|&k| c[k] == 4).any(|k| {
+        if !self.many {
+            // 4 枚までの卓は今のまま（Q-フィーバー-7 の答え a）
+            return (0..NUM_KINDS).filter(|&k| c[k] == 4).any(|k| {
+                let mut d = *c;
+                d[k] = 2;
+                self.is_standard_agari(&d)
+            });
+        }
+        // 形式の聴牌（純カラ）：手にその種類の全部があり、3 枚を刻子にして残りと「もう 1 枚」で和了の形
+        (0..NUM_KINDS).filter(|&k| self.holds_all(c, k)).any(|k| {
             let mut d = *c;
-            d[k] = 2;
+            d[k] -= 2;
             self.is_standard_agari(&d)
         })
     }

@@ -697,8 +697,14 @@ impl<'a, 'b> Ctx<'a, 'b> {
                 han: form_yaku_han(w.rules, Yaku::Chiitoitsu, true),
                 yakuman: 0,
             }];
-            // 4 枚使いの種類ごとに `yaku.chiitoi_quads`（Q-B3）
-            let quads = w.hand.iter().filter(|&&n| n == 4).count() as u8;
+            // 4 枚使いの種類ごとに `yaku.chiitoi_quads`（Q-B3）。6・8 枚（3・4 組）は、同じ種類の 2 組目から 1 組ごと
+            // （CUSTOM_TILES_PLAN §4.4、Q7 の答え。4 枚までは今のまま 1 種類に 1 つ）
+            let quads = w
+                .hand
+                .iter()
+                .filter(|&&n| n >= 4)
+                .map(|&n| n / 2 - 1)
+                .sum::<u8>();
             if quads > 0 {
                 items.push(YakuItem {
                     yaku: Yaku::ChiitoiQuads,

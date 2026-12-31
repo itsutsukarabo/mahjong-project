@@ -362,13 +362,32 @@ fn sets_only(calc: &ShantenCalc, hand: &KindCounts, melds: u8) -> i8 {
     }
 }
 
-/// 対々和の形（`m` 個の刻子・槓子がすでにある）のシャンテン数。手の中で (4 − m) 個の刻子と雀頭を作る
-fn toitoi_shanten(hand: &KindCounts, m: u8) -> i8 {
+/// 対々和の形（`m` 個の刻子・槓子がすでにある）のシャンテン数。手の中で (4 − m) 個の刻子と雀頭を作る。
+/// `copies` は 5 枚以上の牌がある卓（段 2 の T3）の牌の枚数：5 枚以上ある種類は、手の枚数を 3 枚ごとの刻子と残りに分けて数える
+/// （6 枚 ＝ 刻子 2 つ、5 枚 ＝ 刻子 ＋ 対子）。`None` と 4 枚までの種類は今のまま（3 枚より多い分は数えない）
+fn toitoi_shanten(hand: &KindCounts, m: u8, copies: Option<&KindCounts>) -> i8 {
     if m > 4 {
         return YAKU_IMPOSSIBLE;
     }
     let t = usize::from(4 - m);
-    let mut c: Vec<u8> = hand.iter().map(|&x| x.min(3)).collect();
+    let mut c: Vec<u8> = match copies {
+        // 4 枚までの卓は今のまま（Q-フィーバー-7 の答え a）
+        None => hand.iter().map(|&x| x.min(3)).collect(),
+        Some(cp) => {
+            let mut c = Vec::with_capacity(NUM_KINDS);
+            for (k, &x) in hand.iter().enumerate() {
+                if cp[k] > 4 {
+                    c.extend(std::iter::repeat_n(3, usize::from(x / 3)));
+                    if x % 3 > 0 {
+                        c.push(x % 3);
+                    }
+                } else {
+                    c.push(x.min(3));
+                }
+            }
+            c
+        }
+    };
     c.sort_unstable_by(|a, b| b.cmp(a));
     // 雀頭に使う種類を上から t+1 個のどれか（か、まだ持っていない種類）として、残りの上から t 個を刻子にする
     let mut best = i32::MAX;
@@ -455,7 +474,8 @@ impl SeatView {
         out[2] = yk.iter().filter(|&&k| hand[k] >= 2).count() as i8;
         // 対々和
         if set_kinds.iter().all(|&(kd, _)| kd != OpenKind::Chi) {
-            out[3] = calc.min_over_shapes(hand, |h| toitoi_shanten(h, melds));
+            let cp = calc.has_many().then(|| calc.copies());
+            out[3] = calc.min_over_shapes(hand, |h| toitoi_shanten(h, melds, cp));
         }
         // 混一色・清一色（色ごとの一番近いもの）
         for s in 0..3usize {
@@ -499,7 +519,8 @@ impl SeatView {
         }
         // 四暗刻（門前。暗槓は刻子として数える）
         if !open {
-            out[9] = calc.min_over_shapes(hand, |h| toitoi_shanten(h, melds));
+            let cp = calc.has_many().then(|| calc.copies());
+            out[9] = calc.min_over_shapes(hand, |h| toitoi_shanten(h, melds, cp));
         }
         // 一気通貫（色ごとの一番近いもの。チーした 123・456・789 は済み）
         for s in 0..3usize {
@@ -1583,13 +1604,13 @@ mod tests {
         for (x, c) in [(9, 3), (10, 3), (11, 3), (12, 2), (13, 2)] {
             h[x] = c;
         }
-        assert_eq!(toitoi_shanten(&h, 0), 0);
+        assert_eq!(toitoi_shanten(&h, 0, None), 0);
         // 全部ばらばらの 13 枚：5 組 × 2 + 雀頭 1 … 4 刻子（2 枚ずつ不足）＋雀頭（1 枚不足）− 1 = 8
         let mut s = [0u8; NUM_KINDS];
         for k in [9, 11, 13, 15, 17, 18, 20, 22, 24, 26, 27, 28, 29] {
             s[k] = 1;
         }
-        assert_eq!(toitoi_shanten(&s, 0), 8);
+        assert_eq!(toitoi_shanten(&s, 0, None), 8);
     }
 
     #[test]

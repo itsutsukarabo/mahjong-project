@@ -39,6 +39,8 @@ pub struct ShantenCalc {
     copies: KindCounts,
     /// 和了の形のルール（今の形のままのルールでは `None` で、数え方は変わらない）
     forms: Option<Forms>,
+    /// 1 種類 5 枚以上の牌がある卓か（段 2 の T3。作る時に 1 回だけ数える：Q-フィーバー-7 の答え a）
+    many: bool,
     /// 1色の枚数（5進数の符号）→ 分解の候補（パレート最小）
     cache: RefCell<HashMap<u32, Arc<[Mdg]>>>,
 }
@@ -162,6 +164,7 @@ impl ShantenCalc {
             in_use,
             copies,
             forms: None,
+            many: false,
             cache: RefCell::new(HashMap::new()),
         }
     }
@@ -184,8 +187,24 @@ impl ShantenCalc {
             let run = |lo: usize| lo / 9 == (lo + 2) / 9 && usable >> lo & 0b111 == 0b111;
             *alone = k >= 27 || !(k.saturating_sub(2)..=k).any(|lo| lo < 25 && run(lo));
         }
+        calc.many = forms.has_many();
         calc.forms = Some(forms);
         calc
+    }
+
+    /// 1 種類 5 枚以上の牌がある卓か（段 2 の T3。[`Forms::has_many`]）
+    pub fn has_many(&self) -> bool {
+        self.many
+    }
+
+    /// 種類ごとの牌の枚数
+    pub fn copies(&self) -> &KindCounts {
+        &self.copies
+    }
+
+    /// 種類 `k` を手に持てる上限：5 枚以上の牌がある卓では牌の枚数、ほかは今のまま 4
+    pub fn hand_limit(&self, k: usize) -> u8 {
+        if self.many { self.copies[k] } else { 4 }
     }
 
     /// 待ち（34 種のビット）。シャンテン数と同じ和了の形で数える
@@ -293,13 +312,36 @@ impl ShantenCalc {
             d: 0,
             g: 0,
         };
-        for k in 0..NUM_KINDS {
-            if self.honor_like[k] {
-                match c[k] {
-                    0 => {}
-                    1 => fixed.g += 1,
-                    2 => fixed.d += 1,
-                    _ => fixed.m += 1,
+        if self.many {
+            // 1 種類 5 枚以上の牌がある卓（段 2 の T3）だけ、5 枚以上の字牌を 3 枚ごとに面子、残りを対子・孤立と数える
+            // （5 枚 ＝ 面子 ＋ 対子、6 枚 ＝ 面子 2 つ）。4 枚までは下の今のまま（3・4 枚は面子 1 つ）
+            for k in 0..NUM_KINDS {
+                if self.honor_like[k] {
+                    match c[k] {
+                        0 => {}
+                        1 => fixed.g += 1,
+                        2 => fixed.d += 1,
+                        n if n >= 5 => {
+                            fixed.m += n / 3;
+                            match n % 3 {
+                                1 => fixed.g += 1,
+                                2 => fixed.d += 1,
+                                _ => {}
+                            }
+                        }
+                        _ => fixed.m += 1,
+                    }
+                }
+            }
+        } else {
+            for k in 0..NUM_KINDS {
+                if self.honor_like[k] {
+                    match c[k] {
+                        0 => {}
+                        1 => fixed.g += 1,
+                        2 => fixed.d += 1,
+                        _ => fixed.m += 1,
+                    }
                 }
             }
         }

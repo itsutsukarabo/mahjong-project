@@ -667,8 +667,16 @@ impl SeatView {
         }
         let unseen = self.shape_unseen();
         let mut out = 0u8;
+        // 手にその種類の全部がある種類は引けない（5 枚以上の牌がある卓は牌の表の枚数、ほかは今のまま 4 枚。段 2 の T3）。
+        // 5 枚以上の卓かは 1 回だけ読む（Q-フィーバー-7 の答え a）
+        let many = calc.has_many();
         for k in 0..NUM_KINDS {
-            if unseen[k] == 0 || hand[k] >= 4 {
+            let full = if many {
+                hand[k] >= calc.hand_limit(k)
+            } else {
+                hand[k] >= 4
+            };
+            if unseen[k] == 0 || full {
                 continue;
             }
             let mut h = *hand;
