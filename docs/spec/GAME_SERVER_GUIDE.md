@@ -179,6 +179,21 @@ D4（置くか・どのモデルか）はフィーバー ② の結果を見て�
 - メモリ（`/status` の rss）：始め 331 MB、終わり 249 MB
 - 5 の線（最大 1 秒・99 % 0.4 秒）には、天鳳三麻のモデルでは届いている（余り：最大で 7 倍以上〔130.3 ms でも〕、99 % で 8 倍以上）。限り：1 コアの速さは家の PC（6 の限り）、フィーバー ② のモデルは入力が 15 個（今の 9 個 ＋ 6）で重い［推測、未実測］。書き出しが来たら同じ形で測り直す
 
+### 2.11 手元での通しの確かめ（契約の前。対戦のセッション、2026-12-31）
+
+貸しサーバーに置く 1 つのファイル（§2.6 の「包む」）が、貸しサーバーと同じ道で動くかを、家の PC で確かめる。契約・登録・外とのつなぎはしない（127.0.0.1 だけ）。
+
+```
+pnpm --filter @mj/game-server run pack                                       # out/mj-game-<版>.tar.gz と sha256
+node web/apps/game-server/deploy/rehearse.mjs [out/mj-game-<版>.tar.gz] [--port 8805] [--keep]
+```
+
+- 中でしていること（`deploy/rehearse.mjs`）：`release.mjs` の `install`（sha256 の確かめ・展開・`current` の付け替え・新しい版が `/status` で答えるまで待つ）を、一時のフォルダを `/opt/mj-game` の代わりにして回す。サーバーは貸しサーバーと同じ形の設定で起動する（`MJ_GS_ORIGIN` は https の例の名前・16 字以上の合言葉〔起動のたびに作り、どこにも書かない〕・127.0.0.1 だけで待つ〔前に Caddy を置く形〕・`MJ_GS_PAGES`・`MJ_GS_LOGS`・`MJ_GS_ROOMS` は一時のフォルダの中。`mj-game.service` の `Environment` と同じ名前）
+- 確かめること：`/health`・画面（`/game.html`）・`/status`（打っている卓 0・モデルなし）・WebSocket の `hello`（正しい Origin は通り、違う Origin は 403）・部屋を作る（違う合言葉は断る）・同じ版をもう一度入れると断る・前の版がなければ戻さない
+- 終わり：起動したサーバー（台本が起動して PID を出した 1 つ）だけを止め、一時のフォルダ（台本が作ったもの）を消す（`--keep` なら残し、サーバーの記録 `server.log` を見られる）。全体で 120 秒たつと自分で止まる
+- **結果（2026-12-31 15:01 JST、家の PC、Windows 11、Node 24）**：包み `mj-game-20261231-0601-8fc8a03.tar.gz`（15.8 MB、sha256 `b6336ea6…`）で、上の 9 つが全部通った（サーバーは PID 45416、15:01:42 に起動して止めた）
+- 限り：Windows の上での確かめで、Ubuntu・systemd・Caddy・TLS・`ufw` は通らない（§2.5 の 2〜8 は貸しサーバーの上で初めて試す。未実測）。入れ替え（版 2 つ）と戻すは `tests/release.test.ts` が偽のサーバーで見る
+
 ## 3. 例のファイル（秘密の値は入れない）
 
 | ファイル | 中身 | 新しいか |
@@ -188,6 +203,7 @@ D4（置くか・どのモデルか）はフィーバー ② の結果を見て�
 | `web/apps/game-server/deploy/mj-game.service` | systemd（専用の利用者・書ける所・メモリの上限・できることを絞る） | 前から |
 | `web/apps/game-server/deploy/ufw.example.sh` | ファイアウォール（22・80・443 だけ） | 新しい（2026-12-30） |
 | `web/apps/game-server/deploy/sshd-mj-game.conf.example` | SSH は鍵だけ・root で入らない | 新しい（2026-12-30） |
+| `web/apps/game-server/deploy/rehearse.mjs` | 手元での通しの確かめ（§2.11。秘密は作ってその場で使うだけ） | 新しい（2026-12-31） |
 
 ## 4. オーナーに決めてもらったこと（2026-12-31）
 
