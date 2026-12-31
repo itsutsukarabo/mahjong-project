@@ -5,6 +5,7 @@
 // - 自分から「退出」した席は、すぐ代わりの打ち手（quit）。切れた席は、その判断の持ち時間（1 手と予備）の間は待ち、過ぎたらその判断から代わりの打ち手（RuleBot）が打つ。続けて 3 回時間切れの席も、次の判断から代わり。
 //   人が戻ったら、次の判断から返す。打った所は牌譜の standins に書く（オーナーの決定 2026-12-16）
 // - 人が全員切れたら、代わりの打ち手で少しだけ続け、だれも戻らなければ止める
+import { type GameAuto, SeatAutos } from "@mj/engine/auto";
 import { randomBytes } from "node:crypto";
 import type { GameMessage, GameUpdate, HumanReply, TimingLine } from "@mj/engine/game-protocol";
 import { type Clock, DEFAULT_PACING, Pacer, type Pacing, realClock } from "@mj/engine/pacing";
@@ -68,6 +69,8 @@ export class Match {
   private readonly cursor = new Map<number, number>();
   /** 席に送った最後の判断の番号 */
   private readonly asked = new Map<number, number>();
+  /** 人の席の 4 つの切り替え（輪が読む） */
+  private readonly autos = new SeatAutos();
   private readonly shownAt = new Map<string, number>();
   private readonly shownWait = new Map<string, (t: number) => void>();
   /**
@@ -170,6 +173,7 @@ export class Match {
         waits: this.opts.waits,
         alive: () => !this.stopped,
         record: (line) => void this.timing.push(line),
+        autos: this.autos,
       }, this.clock);
       if (!this.stopped) {
         const rows = this.standinRows();
@@ -279,6 +283,11 @@ export class Match {
   }
 
   /** 画面が選択肢を描いた。今の判断の 1 回目だけ（まだ送っていない番号・前の番号は捨てる） */
+  /** 4 つの切り替えが届いた（GAME_PROTOCOL §5.6）。今その席が待っている判断の答えが決まれば、その答えで進む */
+  auto(seat: number, a: GameAuto): void {
+    if (this.seats.includes(seat)) this.autos.set(seat, a);
+  }
+
   shown(seat: number, decision: number): void {
     const key = `${seat}:${decision}`;
     if (this.asked.get(seat) !== decision || this.shownAt.has(key)) return;

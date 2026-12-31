@@ -1,5 +1,6 @@
 // 対戦モードの画面の側の受け口（GAME_PROTOCOL）。局を進める側（game-worker.ts）に start・act・log を送り、update などを受け取る。
 // Phase 3 で対戦サーバーに置き換えるときは、同じ形のメッセージを WebSocket でやり取りする別の実装に替える。
+import type { GameAuto } from "./auto";
 import { DEFAULT_PACING, type Pacing, type PacingStats } from "./pacing";
 import type { BasicForm, CrashRecord, GameConfig, GameLength, GameMessage, GameRequest, GameRules, HumanReply, ModelCheck, OpponentSpec, RebuildResult, RulesEdited, RulesRead, RulesShape, RulesSpec, RulesView, SelfplayResult, TimingSummary, VerifyReport } from "./game-protocol";
 import type { WinAt } from "./win-wait";
@@ -55,8 +56,13 @@ export class GameClient {
   }
 
   /** opponents：相手の席（絶対席番号）→ 打ち手。pacing：待ちの長さ。modelBase：モデルのフォルダの親の URL（…/models/） */
-  start(config: GameConfig, opponents: Record<number, OpponentSpec>, pacing: Pacing = DEFAULT_PACING, modelBase = ""): void {
-    this.send({ op: "start", config, opponents: Object.fromEntries(Object.entries(opponents)), pacing, modelBase });
+  start(config: GameConfig, opponents: Record<number, OpponentSpec>, pacing: Pacing = DEFAULT_PACING, modelBase = "", auto?: GameAuto): void {
+    this.send({ op: "start", config, opponents: Object.fromEntries(Object.entries(opponents)), pacing, modelBase, ...(auto ? { auto } : {}) });
+  }
+
+  /** 4 つの切り替えが変わった（局を進める側が持つ。GAME_PROTOCOL §5.6） */
+  auto(a: GameAuto): void {
+    this.send({ op: "auto", auto: a });
   }
 
   /**

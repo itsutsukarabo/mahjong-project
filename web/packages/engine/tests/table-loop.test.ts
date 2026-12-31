@@ -8,6 +8,7 @@ import type { InferStats } from "../src/policy";
 import { DEFAULT_PACING, NO_PACING, Pacer, type Pacing } from "../src/pacing";
 import { VirtualClock } from "./virtual-clock";
 import { type AiDone, runTable, type TableEngine, type TableReply } from "../src/table-loop";
+import { type GameAuto, NO_AUTO, SeatAutos } from "../src/auto";
 
 beforeAll(async () => {
   await init({ module_or_path: readFileSync(new URL("../pkg/mj_wasm_bg.wasm", import.meta.url)) });
@@ -44,6 +45,8 @@ interface Opts {
   /** AI の打ち手が推論の内わけ（lastStats）を返す（サーバーの推論の糸の打ち手と同じ口） */
   aiStats?: InferStats;
   reply?: (seat: number, u: GameUpdate, s: TableSession, tries: number) => TableReply;
+  /** 席ごとの 4 つの切り替え（GAME_PROTOCOL §5.6）。clock は、途中で切り替えを変えるテストが使う */
+  autos?: (clock: VirtualClock) => SeatAutos;
 }
 interface Play {
   got: Map<number, Got[]>;
@@ -93,6 +96,7 @@ async function play(o: Opts): Promise<Play> {
     },
   });
   let alive = true;
+  const autos = o.autos?.(clock);
   await clock.run(
     runTable(engine as unknown as TableEngine, seats, () => ({ name: "t", choose: async (i) => {
       const ms = o.aiThinks?.(i.choices.includes("pass")) ?? 0;
@@ -123,6 +127,7 @@ async function play(o: Opts): Promise<Play> {
       windowOpen: async (at, ok) => void windows.push({ at: [at.kyoku_idx, at.event_idx], ok }),
       alive: () => alive,
       record: (l) => records.push(l as unknown as Record<string, unknown>),
+      ...(autos ? { autos } : {}),
     }, clock),
   ).catch(async (e) => {
     alive = false;
@@ -392,5 +397,97 @@ describe("the AI's thinking and the waits (GAME_UI 10.2.19)", () => {
     process.off("unhandledRejection", seen);
     expect(failed).toBe(3);
     expect(lost).toEqual([]);
+  }, 60_000);
+});
+
+describe("the four switches are held by the side that runs the game (GAME_PROTOCOL 5.6, owner 2026-12-31)", () => {
+  const ON: GameAuto = { autoWin: true, noCalls: true, autoDiscard: true, autoNuki: true };
+  const withAuto = (a: GameAuto) => () => {
+    const x = new SeatAutos();
+    x.set(0, a);
+    return x;
+  };
+  /** 席 0 に届いた update のうち、切り替えで答えた判断（判断の番号 → 手） */
+  const autoAnswers = (r: Play) => new Map(r.updates(0).flatMap((u) => (u.auto !== undefined ? [[u.decision!, u.auto] as const] : [])));
+
+  it("a decision the switches answer goes on at once, and the others get the same things at the same times as when the person answers at once", async () => {
+    let answered = 0;
+    for (let seed = 1; seed <= 12; seed++) {
+      const r = await play({ seed, autos: withAuto(ON) });
+      const by = autoAnswers(r);
+      answered += by.size;
+      // 同じ手を、人がすぐ（0 ms で）答えた対局
+      const same = await play({ seed, reply: (seat, u, s) => ({ action: seat === 0 && by.has(u.decision!) ? by.get(u.decision!)! : bot(s, seat, u), decision: u.decision! }) });
+      expect(r.log).toBe(same.log);
+      for (const me of [1, 2]) expect(r.got.get(me)).toEqual(same.got.get(me));
+      // 本人にも、届く時刻と中身は同じ（切り替えで答えた手の印 auto だけが足される）
+      expect(r.got.get(0)!.map(({ t, m }) => ({ t, m: m.type === "update" ? { ...m, auto: undefined } : m }))).toEqual(same.got.get(0)!.map(({ t, m }) => ({ t, m: m.type === "update" ? { ...m, auto: undefined } : m })));
+      for (const u of r.updates(0)) if (u.auto !== undefined) expect(u.choices).toContain(u.auto);
+      // 記録は by: "auto"
+      const autoRows = r.records.filter((x) => x.type === "decision" && x.seat === 0 && x.by === "auto");
+      expect(autoRows.length).toBe(by.size);
+    }
+    expect(answered).toBeGreaterThan(100);
+  }, 120_000);
+
+  it("the others cannot tell whether a person's switches are on: the same times with them on and off", async () => {
+    for (let seed = 1; seed <= 8; seed++) {
+      const on = await play({ seed, autos: withAuto({ ...NO_AUTO, noCalls: true }) });
+      const by = autoAnswers(on);
+      const off = await play({ seed, reply: (seat, u, s) => ({ action: seat === 0 && by.has(u.decision!) ? by.get(u.decision!)! : bot(s, seat, u), decision: u.decision! }) });
+      for (const me of [1, 2]) expect(on.got.get(me)!.map((g) => g.t)).toEqual(off.got.get(me)!.map((g) => g.t));
+    }
+  }, 60_000);
+
+  it("a decision the switches answer uses no time: no clock for it, and the reserve stays", async () => {
+    const time = { enabled: true, per_action: 5, reserve: 10 };
+    let n = 0;
+    for (let seed = 1; seed <= 6; seed++) {
+      const r = await play({ seed, time, autos: withAuto({ ...NO_AUTO, autoDiscard: true }) });
+      const rows = r.records.filter((x) => x.type === "decision" && x.seat === 0 && x.by === "auto");
+      for (const x of rows) {
+        expect(x.used).toBe(0);
+        expect(x.reserve_after).toBe(10);
+      }
+      n += rows.length;
+      // 切り替えで答えた update の後、次の update まで、その席に残りの時計（decision のある clock）は送らない
+      const g = r.got.get(0)!;
+      g.forEach((x, i) => {
+        if (x.m.type !== "update" || x.m.auto === undefined) return;
+        const next = g.findIndex((y, j) => j > i && y.m.type === "update");
+        expect(g.slice(i + 1, next < 0 ? undefined : next).some((y) => y.m.type === "clock" && y.m.decision !== null)).toBe(false);
+      });
+    }
+    expect(n).toBeGreaterThan(30);
+  }, 60_000);
+
+  it("a switch turned on while the person is thinking answers that decision then", async () => {
+    let hit = 0;
+    for (let seed = 1; seed <= 10; seed++) {
+      let armed = false;
+      const r = await play({
+        seed,
+        // 席 0 は鳴ける所で 5 秒考える。その最初の 1 回で、100 ms 後に「鳴きなし」を入れる
+        think: (seat, u) => (seat === 0 && u.choices!.includes("pass") ? 5000 : 0),
+        autos: (clock) => {
+          const x = new SeatAutos();
+          const orig = x.later.bind(x);
+          x.later = (seat, choices, turn) => {
+            if (seat === 0 && !armed && choices.includes("pass") && choices.every((c) => ["pass", "pon", "chi", "daiminkan"].includes(c.split(":")[0]!))) {
+              armed = true;
+              void clock.sleep(100).then(() => x.set(0, { ...NO_AUTO, noCalls: true }));
+            }
+            return orig(seat, choices, turn);
+          };
+          return x;
+        },
+      });
+      const row = r.records.find((x) => x.type === "decision" && x.seat === 0 && x.by === "auto");
+      if (!armed) continue;
+      hit++;
+      expect(row?.action).toBe("pass");
+      expect(Number(row?.side_ms)).toBeCloseTo(100, 0);
+    }
+    expect(hit).toBeGreaterThan(2);
   }, 60_000);
 });

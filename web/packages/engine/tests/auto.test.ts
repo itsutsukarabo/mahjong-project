@@ -1,7 +1,7 @@
 // 自動の設定（GAME_UI §9.8）の、DOM を使わない確かめ
 import { autoAction } from "@mj/table-model";
 import { describe, expect, test } from "vitest";
-import { type GameAuto, gameAuto } from "./auto";
+import { type GameAuto, gameAuto } from "../src/auto";
 
 const off: GameAuto = { autoWin: false, noCalls: false, autoDiscard: false, autoNuki: false };
 const on = (...k: (keyof GameAuto)[]): GameAuto => ({ ...off, ...Object.fromEntries(k.map((x) => [x, true])) });

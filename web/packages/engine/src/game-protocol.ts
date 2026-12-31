@@ -1,4 +1,5 @@
 // 対戦モードのやり取り（docs/spec/GAME_PROTOCOL.md）。画面はこの中身だけを使う（Phase 3 で対戦サーバーに置き換えても同じ）。
+import type { GameAuto } from "./auto";
 import type { TableView } from "@mj/log-types";
 import type { Pacing, PacingStats } from "./pacing";
 
@@ -161,12 +162,14 @@ export interface ModelCheck {
 
 export type GameRequest =
   /** opponents：相手の席（絶対席番号の文字列）→ 打ち手。modelBase：モデルのフォルダの親の URL（…/models/） */
-  | { op: "start"; config: GameConfig; opponents: Record<string, OpponentSpec>; pacing: Pacing; modelBase: string }
+  | { op: "start"; config: GameConfig; opponents: Record<string, OpponentSpec>; pacing: Pacing; modelBase: string; /** 人の席の 4 つの切り替え（省けば全部切る。§5.6） */ auto?: GameAuto }
   | ({ op: "act" } & Omit<HumanReply, "at">)
   /** 全抜き（"all"）か、選んだ牌（人の表記の並び）をまとめて抜く（GAME_PROTOCOL §3）。局を進める側が 1 枚ずつ送り、止まるかを決める */
   | ({ op: "nuki"; tiles: "all" | string[] } & Omit<HumanReply, "at" | "action">)
   /** 画面がその判断の選択肢を描いた（持ち時間はこの時から数える。GAME_UI §9.16-3） */
   | { op: "shown"; decision: number }
+  /** 4 つの切り替え（自動和了・鳴きなし・ツモ切り・自動北抜き）が変わった（GAME_PROTOCOL §5.6）。局を進める側が持ち、切り替えで決まる判断は聞かずに進める */
+  | { op: "auto"; auto: GameAuto }
   /** 一時停止・続ける（GAME_PROTOCOL §5.4）：止めている間は時計・待ち・相手の手番を進めず、update・clock を送らない */
   | { op: "pause" }
   | { op: "resume" }
@@ -231,6 +234,11 @@ export interface GameUpdate {
   /** 人の判断の番号（選択肢があるときだけ。act に付けて返す） */
   decision: number | null;
   over: boolean;
+  /**
+   * 局を進める側が、その席の切り替え（GAME_PROTOCOL §5.6 の auto）で決めて、聞かずに進めた手（choices の 1 つ）。その席にだけ届く。
+   * 画面はボタンを出さず、答えを送らない（送っても拒まれる）。エンジン（mj-wasm）の update にはなく、局を進める側が足す
+   */
+  auto?: string;
 }
 
 export interface SelfplayResult {

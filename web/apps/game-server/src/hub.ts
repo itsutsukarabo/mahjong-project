@@ -176,6 +176,8 @@ export class Connection {
         if (!this.room || !this.seatKeyHash || !keyMatches(m.seat_key, this.seatKeyHash)) return this.reject("not your seat");
         if (m.type === "start_ok") return this.hub.startOk(this.room, this.seat);
         const match = this.hub.match(this.room);
+        // 切り替えは、対局がなければ捨てる（始める時の start_check・戻った時の resumed で画面が送り直す）
+        if (m.type === "auto") return void match?.auto(this.seat, m.auto);
         if (!match) return this.reject("the game has not started");
         switch (m.type) {
           case "act":

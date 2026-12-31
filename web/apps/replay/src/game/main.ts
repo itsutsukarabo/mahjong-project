@@ -19,7 +19,7 @@ import { itemTitle, renderRulesView, valueText } from "./rules-edit-ui";
 import type { GameEnd, ReplayMeta, TableView } from "@mj/log-types";
 import { Flashes, type GameEndParts, ResultShow, type FlashUse, WIND_JA, captureRects, applyStates, css, ensureTileSprite, fixedAnchors, playCues, prepareTiles, readScoring, renderFixed, seatPosOf, tableKindNow, type FixedScreen, type TileStates, useTableRules } from "@mj/render-2d";
 import { type DrawnUse, type LogRules, cuesBetween, endChips } from "@mj/table-model";
-import { type GameAuto, gameAuto } from "./auto";
+import type { GameAuto } from "@mj/engine/auto";
 import { placeOverlays, type Rect, screenFit } from "@mj/table-overlay";
 import { actionRects, fitScreen, gameRows, minFontPx, overPickedRect, placeAtRect, screenName, topButtons, useView3d, windowSize } from "./layout";
 import { changedItems, type PanelBox, panelBox, panelShort, renderRulesPanel } from "./rules-panel";
@@ -197,6 +197,8 @@ let autos: { choices: string[]; action: string }[] = [];
 const AUTO = ["autoWin", "noCalls", "autoDiscard", "autoNuki"] as const;
 const isOn = (id: (typeof AUTO)[number]) => $(id).getAttribute("aria-checked") === "true";
 const settings = (): GameAuto => ({ autoWin: isOn("autoWin"), noCalls: isOn("noCalls"), autoDiscard: isOn("autoDiscard"), autoNuki: isOn("autoNuki") });
+/** 切り替えの値を局を進める側に送る（変えた時・始める時・戻った時。友人戦は席に座っている時だけ届く。GAME_PROTOCOL §5.6） */
+const sendAuto = (): void => link().auto(settings());
 /** 今の人の判断の番号（update の decision）。描いた判断・描いた時刻・選ぶモードにいた時間（§9.16・§9.18） */
 let decision: number | null = null;
 let shownFor = -1;
@@ -205,8 +207,8 @@ let modeMs = 0;
 let modeSince: number | null = null;
 /** 持ち時間の満タンの予備（0.1 秒の整数。始めの clock から） */
 let reserveFull = 0;
-/** この番に全抜きが止まった（人が打牌するまで、自動北抜きは抜かずに聞く。§9.8） */
-let heldNuki = false;
+/** 今の判断は、局を進める側が切り替えで答えた（update の auto。ボタンを出さず、答えを送らない。GAME_PROTOCOL §5.6） */
+let autoTook = false;
 /** キーで動かす手牌の印（区画のキー。←／→ で押せる牌の間を動く。§9.9） */
 let cursor: string | null = null;
 
@@ -1246,17 +1248,10 @@ function showControls(): void {
     wireBand();
     return;
   }
-  if (!choices || drawing) {
+  if (!choices || drawing || autoTook) {
     status(choices ? "" : "相手の番");
     showActions([]);
     wireBand();
-    return;
-  }
-  // 自動の設定（自動和了 → 自動北抜き → 鳴きなし → ツモ切り）。全抜きが止まった番は、和了のほかは聞く（§9.8）
-  const auto = gameAuto(choices, settings(), { stopped: nukiStopped, heldNuki });
-  if (auto) {
-    autos.push({ choices: [...choices], action: auto });
-    send(auto, "auto");
     return;
   }
   // 選択肢を描いた：持ち時間はこの時から（1 つの判断に 1 回だけ）
@@ -1356,9 +1351,9 @@ function onUpdate(u: GameUpdate): void {
   uses.push(...(u.uses as unknown as DrawnUse[]));
   const tail = u.events.slice(-2).map((e) => e.type);
   endHeld = tail.length === 2 && tail[1] === "kyoku_end" && (tail[0] === "hora" || tail[0] === "ryukyoku");
-  // 全抜きが止まったら、人が打牌するか局が終わるまで、自動北抜きは止める
-  if (u.events.some((e) => (e.type === "dahai" && e.actor === human()) || e.type === "kyoku_end")) heldNuki = false;
-  if (u.nuki_stopped) heldNuki = true;
+  // 自動の設定（自動和了 → 自動北抜き → 鳴きなし → ツモ切り）は局を進める側が決める（§9.8、GAME_PROTOCOL §5.6）。答えた手が auto で届く
+  autoTook = u.auto !== undefined && u.choices !== null;
+  if (autoTook) autos.push({ choices: [...u.choices!], action: u.auto! });
   if (u.decision !== null && u.decision !== decision) modeMs = 0;
   decision = u.decision;
   choices = u.choices;
@@ -1796,6 +1791,7 @@ function wireOnline(c: OnlineClient): void {
         break;
       case "start_check":
         showStartCheck(m);
+        sendAuto();
         break;
       case "start_wait":
         if (startAsked) $("startOk").textContent = `OK（${m.left}）`;
@@ -1808,6 +1804,7 @@ function wireOnline(c: OnlineClient): void {
         break;
       case "resumed":
         $("startCheck").hidden = true;
+        sendAuto();
         beginOnline(m.seat, m);
         jump = true;
         break;
@@ -2648,8 +2645,8 @@ function startGame(): void {
   const c = config;
   const fever = baseOf(c.rules) === "fever-sanma";
   // 牌の絵がそろってから始める（天鳳三麻を続けて打つときは、もうそろっているのですぐ）
-  if (tilesFor?.fever === fever) client.start(c, opponents, pacing, MODEL_BASE);
-  else void tiles(fever).then(() => config === c && client.start(c, opponents, pacing, MODEL_BASE));
+  if (tilesFor?.fever === fever) client.start(c, opponents, pacing, MODEL_BASE, settings());
+  else void tiles(fever).then(() => config === c && client.start(c, opponents, pacing, MODEL_BASE, settings()));
 }
 
 /**
@@ -2692,7 +2689,7 @@ function reset(): void {
   modeSince = null;
   reserveFull = 0;
   $("clock").hidden = true;
-  heldNuki = false;
+  autoTook = false;
   cursor = null;
   rejected = [];
   flashes.clear();
@@ -2722,7 +2719,8 @@ function setup(): void {
       set(!isOn(id));
       store.set(`game.${id}`, isOn(id) ? "1" : "0");
       if (!$("prefs").hidden) syncPrefs();
-      if (choices && !drawing) showControls();
+      // 値は局を進める側が持つ（今の判断の答えが決まれば、局を進める側が進める）
+      sendAuto();
     };
     // 設定の窓にも同じ 4 つ（押すと卓の左のボタンを押したのと同じ）
     const p = button("", () => e.click(), { auto: id });

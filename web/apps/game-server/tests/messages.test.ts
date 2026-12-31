@@ -32,6 +32,7 @@ describe("parseClient", () => {
       { type: "nuki", seat_key: KEY, tiles: "all", decision: 4 },
       { type: "nuki", seat_key: KEY, tiles: ["kita:tsumogiri", "kita"], decision: 4 },
       { type: "shown", seat_key: KEY, decision: 4 },
+      { type: "auto", seat_key: KEY, auto: { autoWin: true, noCalls: false, autoDiscard: true, autoNuki: false } },
       { type: "log", member_key: KEY },
       { type: "log", member_key: KEY, game_id: "online-20261220-abcd" },
       { type: "again", member_key: KEY },
@@ -65,6 +66,8 @@ describe("parseClient", () => {
     expect(ok({ type: "log", seat_key: KEY })).toEqual({ ok: false, error: "unknown field seat_key" });
     expect(ok({ type: "log", member_key: KEY, game_id: "" })).toEqual({ ok: false, error: "bad game_id" });
     expect(ok({ type: "again", member_key: KEY, seat: 0 })).toEqual({ ok: false, error: "unknown field seat" });
+    // 切り替えは 4 つの真偽値だけ（足りない・多い・真偽値でない形は断る）
+    for (const auto of [{ autoWin: true }, { autoWin: true, noCalls: false, autoDiscard: true, autoNuki: false, extra: true }, { autoWin: 1, noCalls: false, autoDiscard: true, autoNuki: false }, null, []]) expect(ok({ type: "auto", seat_key: KEY, auto }).ok).toBe(false);
   });
   it("takes no waiting range from a screen: pacing is refused in every kind (one person could speed up or slow down the others)", () => {
     const pacing = { afterDiscard: [0, 0], turn: [0, 0], replacement: [0, 0] };

@@ -1,6 +1,7 @@
 // 対局を進める輪（GAME_PROTOCOL §5.1）。Worker（game-worker.ts）が動かす。時計・乱数・画面とのやり取りを外から渡すので、
 // 偽の時計で試せる（tests/game-loop.test.ts）。ルールは書かない（原則1）：どこで切って送るかもエンジンの send_plan が決める。
 // 持ち時間（GAME_UI §9.16）：時計を読むのはここ（Worker）、残りと時間切れの行動を決めるのはエンジン（GameSession.clock・spend・timeout_action）。
+import { SeatAutos } from "./auto";
 import type { GameMessage, GameUpdate, HumanReply, TimingLine } from "./game-protocol";
 import type { InferStats, Observation, Opponent } from "./policy";
 import { type Clock, type Pacer, type WaitKind, realClock } from "./pacing";
@@ -39,6 +40,8 @@ export interface LoopIo {
   alive(): boolean;
   /** 考えた時間の記録の 1 行（GAME_UI §9.18。画面には対局が終わってから渡す） */
   record?(line: TimingLine): void;
+  /** 人の席の 4 つの切り替え（GAME_PROTOCOL §5.6）。切り替えで答えが決まる判断は、画面に聞かずに進める（持ち時間を使わない）。省けば全部切る */
+  autos?: SeatAutos;
 }
 
 type Pair = [number, string];
@@ -97,6 +100,9 @@ export async function runGame(s: Engine, opponent: (seat: number) => Opponent, h
   /** 一時停止の間だけ待つ Promise（動いていれば null。null で await しないこと：人の行動を待ち始める順が変わる） */
   const gate = () => clock.running?.() ?? null;
   const reserveNow = () => (JSON.parse(s.clock(0) ?? "null") as ClockJson | null)?.reserve;
+  const autos = io.autos ?? new SeatAutos();
+  /** 切り替えが、選択肢を送った時に決めた答え（聞かずに進める） */
+  let autoNow: string | null = null;
   if (timed) {
     // 初めの予備（相手の番の間は予備だけを薄く出す）
     const t = JSON.parse(s.time()!) as { reserve: number };
@@ -117,9 +123,14 @@ export async function runGame(s: Engine, opponent: (seat: number) => Opponent, h
       }
       const u = JSON.parse(s.update(sent, step.to)) as GameUpdate;
       sent = step.to;
+      const turn = autos.seen(humanSeat, u);
       if (u.choices !== null) {
-        human = io.human();
-        decision = u.decision!;
+        const asked = io.human();
+        const d = u.decision!;
+        autoNow = autos.decide(humanSeat, u.choices, turn);
+        // 切り替えで決まれば、その答え。決まらなければ画面の答えか、選択肢を送った後に切り替えが変わって決まった答えの早い方
+        human = autoNow !== null ? Promise.race([Promise.resolve<HumanReply>({ action: autoNow, by: "auto", decision: d }), asked]) : Promise.race([asked, autos.later(humanSeat, u.choices, turn).then((action): HumanReply => ({ action, by: "auto", decision: d, at: clock.now() }))]);
+        decision = d;
         choices = u.choices;
       }
       if (u.choices !== null) {
@@ -127,7 +138,7 @@ export async function runGame(s: Engine, opponent: (seat: number) => Opponent, h
         pausedAtPost = pausedMs();
         capAt = postedAt + u.states.length * MOVE_MS + SHOWN_SLACK_MS;
       }
-      io.post({ type: "update", ...u });
+      io.post({ type: "update", ...u, ...(u.choices !== null && autoNow !== null ? { auto: autoNow } : {}) });
       if (u.over) return;
       if (step.wait === "win" && pacer.pacing.win) {
         // 結果の窓（和了・流局のたび。オンラインと同じ窓：GAME_FRIEND_FLOW §8 第4版）。局を終える窓は OK まで、局が続く和了と
@@ -148,7 +159,7 @@ export async function runGame(s: Engine, opponent: (seat: number) => Opponent, h
     // 持ち時間の時計は、相手の推論と並べて動かす（推論の後から数え始めると、時計の出だしの遅れで相手に判断があったことが分かる）
     let start: number | null = null;
     const r0 = reserveNow();
-    let clocked = human !== null && timed ? withClock(human, () => start, (t) => (start = t)) : null;
+    let clocked = human !== null && timed && autoNow === null ? withClock(human, () => start, (t) => (start = t)) : null;
     const bots = await chooseAll(s, opponent, clock, (seat, action, ms) => io.record?.({ type: "decision", decision: at, ...where, seat, by: "ai", action, infer_ms: round1(ms) }));
     if (!io.alive()) return;
     if (human === null) {
@@ -158,11 +169,24 @@ export async function runGame(s: Engine, opponent: (seat: number) => Opponent, h
       s.act(JSON.stringify(next === undefined ? bots : [...bots, [humanSeat, next]]));
       continue;
     }
+    if (autoNow !== null) {
+      // 切り替えで答えた：持ち時間を使わず、残りも送らない
+      const action = autoNow;
+      autoNow = null;
+      await human;
+      if (!io.alive()) return;
+      const kept = timed ? (JSON.parse(s.clock(0)!) as ClockJson) : null;
+      s.act(JSON.stringify([...bots, [humanSeat, action]]));
+      record({ reply: { action, by: "auto" }, timedOut: false }, action, kept, r0, clock.now(), where, at);
+      byHuman = true;
+      continue;
+    }
     // 人の答え（持ち時間があれば、時計を進めながら待つ。拒んだ後も、時間は戻さずに続ける）
     for (;;) {
       const h = human;
       const got = timed ? await (clocked ?? withClock(h, () => start, (t) => (start = t))) : { reply: asReply(await h), timedOut: false };
       clocked = null;
+      autos.settle(humanSeat);
       if (!io.alive()) return;
       const now = clock.now();
       const elapsed = start === null ? 0 : Math.max(0, (got.reply?.at ?? now) - start);

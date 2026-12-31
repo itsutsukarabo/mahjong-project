@@ -2,6 +2,7 @@
 // 画面へ送るのは GameSession.update の中身（人の席から見てよいものだけ）と、終わった後の全情報版の牌譜だけ。
 // ルールは書かない（原則1）：選択肢も行動の確かめも、エンジン（mj-core）が行う。
 // 相手の打ち手は RuleBot（mj-bots）か、学習したモデル（ONNX、onnxruntime-web。G3）。推論もこの Worker の中で行う。
+import { SeatAutos } from "./auto";
 import init, { FixtureCheck, GameSession, action_name, check_full_log, model_check, rules_edit, rules_edit_basic, rules_edit_view, rules_full, rules_shape, rules_string_json, rules_string_read } from "../pkg/mj_wasm.js";
 import { type BasicForm, type GameConfig, type GameMessage, type GameRequest, type GameUpdate, type HumanReply, type ModelCheck, type OpponentSpec, type RulesEdited, type RulesRead, type RulesShape, type RulesView, type SelfplayResult, type TimeSetting, type TimingLine, type VerifyReport, rulesArg } from "./game-protocol";
 import { packRules, unpackRules } from "./rules-string";
@@ -20,6 +21,9 @@ let session: GameSession | null = null;
 let gen = 0;
 /** 人の行動を待っている間の受け口 */
 let humanWait: ((reply: HumanReply) => void) | null = null;
+/** 人の席の 4 つの切り替え（GAME_PROTOCOL §5.6。対局をまたいで持つ：画面は始める時と変えた時に送る） */
+let autos = new SeatAutos();
+let autoSeat = 0;
 /** 画面が選択肢を描いた時刻（判断の番号 → performance.now()）と、それを待っている輪 */
 const shownAt = new Map<number, number>();
 const shownWait = new Map<number, (t: number) => void>();
@@ -127,6 +131,7 @@ async function run(config: GameConfig, opponents: Record<string, OpponentSpec>, 
     },
     winOk: (at) => new Promise((ok) => (winWait = { at, ok })),
     alive: () => my === gen,
+    autos,
   }, clock);
 }
 
@@ -278,6 +283,9 @@ self.onmessage = async (ev: MessageEvent<GameRequest>) => {
         const my = ++gen;
         humanWait = null;
         winWait = null;
+        autos = new SeatAutos();
+        autoSeat = req.config.human_seat;
+        if (req.auto) autos.set(autoSeat, req.auto);
         // 対局の途中で落ちた（モデルを読めない・エンジンの例外）：その対局は続けられない
         run(req.config, req.opponents, req.pacing, req.modelBase, my).catch((e: unknown) => {
           if (my !== gen) return;
@@ -301,6 +309,9 @@ self.onmessage = async (ev: MessageEvent<GameRequest>) => {
         } else post({ type: "rejected", action: req.action, message: "no decision is waiting for you" });
         break;
       }
+      case "auto":
+        autos.set(autoSeat, req.auto);
+        break;
       case "pause":
         clock.pause();
         break;

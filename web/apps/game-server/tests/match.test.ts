@@ -626,3 +626,41 @@ describe("the check before sending (guard.ts)", () => {
 // 型の確かめ：受け口に渡る局の中身は、この 4 種類だけ
 const _kinds: Extract<GameMessage, { type: "update" | "clock" | "log" | "error" }>["type"][] = ["update", "clock", "log", "error"];
 void _kinds;
+
+describe("the four switches are held by the server (GAME_PROTOCOL 5.6, owner 2026-12-31)", () => {
+  it("a seat that sends its switches is not asked what they decide: the update carries the answer, the game goes on without the screen's answer, and the timing says auto", async () => {
+    let timing = "";
+    const { ps, start } = table([H, H, AI], { record: (r) => void (timing = r.timing) });
+    const [a, b] = ps as [Player, Player];
+    const ON = { autoWin: true, noCalls: true, autoDiscard: true, autoNuki: true };
+    // 窓が来たら切り替えを送る（画面と同じ）。auto の付いた判断には答えない
+    const usual = a.pick;
+    a.on = (m) => {
+      if (m.type === "start_check") a.say({ type: "auto", seat_key: a.key, auto: ON });
+    };
+    a.pick = (u) => (u.auto !== undefined ? null : usual(u));
+    start();
+    await Promise.all(ps.map((p) => p.ended));
+    const ups = a.of("update") as Update[];
+    const decided = ups.filter((u) => u.auto !== undefined);
+    expect(decided.length).toBeGreaterThan(5);
+    for (const u of decided) expect(u.choices).toContain(u.auto);
+    // もう 1 人には auto が付かない（切り替えを送っていない）
+    expect((b.of("update") as Update[]).some((u) => u.auto !== undefined)).toBe(false);
+    for (const p of ps) expect(p.of("error")).toEqual([]);
+    expect(a.of("rejected")).toEqual([]);
+    expect(a.over()).toBe(true);
+    // 考えた時間の記録：切り替えで答えた判断は by: "auto"・used 0（サーバーの中の記録）
+    await until(() => timing !== "", "the record");
+    const rows = timing.trim().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l.type === "decision" && l.seat === a.seat && l.by === "auto");
+    expect(rows.length).toBe(decided.length);
+    for (const r of rows) expect(r.used).toBe(0);
+  });
+
+  it("a switch sent without a game is dropped quietly", () => {
+    const { ps } = table([H, AI, AI]);
+    ps[0]!.say({ type: "auto", seat_key: ps[0]!.key, auto: { autoWin: true, noCalls: false, autoDiscard: false, autoNuki: false } });
+    expect(ps[0]!.of("rejected")).toEqual([]);
+    expect(ps[0]!.of("error")).toEqual([]);
+  });
+});

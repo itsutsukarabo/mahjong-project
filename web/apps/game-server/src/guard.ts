@@ -61,4 +61,6 @@ export function checkUpdate(seat: number, u: GameUpdate, choices: string[] | nul
   // 「フィーバーリーチ」の候補の印は自分の手の情報：選択肢のある席にだけ、その選択肢の分だけ
   if (u.fever_reaches !== undefined && (u.choices === null || Object.keys(u.fever_reaches).some((a) => !u.choices!.includes(a)))) throw new LeakError(`the fever marks are not those of the choices of seat ${seat}`);
   if (u.choices === null && (u.decision !== null || u.nuki_all !== 0)) throw new LeakError("a decision number without choices");
+  // 切り替えで答えた手は、その席の選択肢の 1 つだけ（GAME_PROTOCOL §5.6）
+  if (u.auto !== undefined && (u.choices === null || !u.choices.includes(u.auto))) throw new LeakError(`the auto answer is not a choice of seat ${seat}`);
 }

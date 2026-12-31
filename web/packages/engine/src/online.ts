@@ -1,11 +1,12 @@
 // オンライン対戦の、画面の側の受け口（GAME_PROTOCOL §5.6）。1 人の対局の GameClient（Worker）に当たるもので、サーバー（web/apps/game-server）と
 // WebSocket で話す。席の鍵はここが覚えて付けるので、画面は席の番号も鍵も送らない。待ちの範囲を送る口はない（サーバーが決める）
+import type { GameAuto } from "./auto";
 import type { GameLength, GameMessage, GameRules, RulesDetail } from "./game-protocol";
 import type { ReplyMeta } from "./game";
 import type { WinAt } from "./win-wait";
 
 /** やり取りの版（GAME_PROTOCOL の版）。サーバーと違えば始めない（第19版：友人戦の流れ、第20版：結果の窓 F2、第22版：終わりの画面 F3、第23版：通算成績 F4、第24版：ルールの詳細設定 S1-f、第30版〔25〕：祝儀のあるルールの局の最後の窓に kyoku_end まで送る S1-h A1。§5.9・§5.8） */
-export const ONLINE_PROTOCOL = 25;
+export const ONLINE_PROTOCOL = 26;
 /** 友人戦では持ち時間が要る（オーナーの決め 2026-12-29、案 A）：持ち時間なしのルールを、画面もサーバーも断る言葉 */
 export const NEED_TIME = "友人戦では持ち時間が要ります";
 
@@ -301,6 +302,10 @@ export class OnlineClient {
   }
   shown(decision: number): void {
     this.mine({ type: "shown", decision });
+  }
+  /** 4 つの切り替え（GAME_PROTOCOL §5.6）。変えた時と、始める時（start_check）・戻った時（resumed）に送る。サーバーが席ごとに持つ */
+  auto(a: GameAuto): void {
+    this.mine({ type: "auto", auto: a });
   }
   /** 結果の窓の OK（③-3。番号は win_wait のまま。GAME_PROTOCOL §5.9） */
   winOk(at: WinAt): void {

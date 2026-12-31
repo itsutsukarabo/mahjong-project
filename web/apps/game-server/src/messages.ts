@@ -2,6 +2,7 @@
 // 大きさ・形・欄の名前と型を決まりどおりに見て、知らない種類・知らない欄は拒む。どの席の人かは席の鍵で決め（rooms.ts）、
 // 行動は「今その席に判断があるか」（match.ts）・「判断の番号が今のものか・選択肢にあるか」（@mj/engine の runTable とエンジン）を見る。
 // サーバーでは受けない種類：selfplay・rebuild・verify_model（GAME_UI §9.24。手元の Worker だけのもの）
+import { type GameAuto, readAuto } from "@mj/engine/auto";
 import { GAME_RULES, type GameRules } from "@mj/engine/game-protocol";
 import type { RoomRules } from "@mj/engine/online";
 import type { Length, SeatSet, TimeSetting } from "./rooms.ts";
@@ -40,6 +41,8 @@ export type ClientMessage =
   | ({ type: "act"; seat_key: string; action: string; decision: number } & Times)
   | ({ type: "nuki"; seat_key: string; tiles: "all" | string[]; decision: number } & Times)
   | { type: "shown"; seat_key: string; decision: number }
+  /** 4 つの切り替え（自動和了・鳴きなし・ツモ切り・自動北抜き。GAME_PROTOCOL §5.6）。サーバーが席ごとに持ち、決まる判断は聞かずに進める */
+  | { type: "auto"; seat_key: string; auto: GameAuto }
   /** 全情報版の牌譜：game_id なしは部屋の最後の対局（終わってから）、ありは ② の一覧の対局（部屋のメンバーならだれでも） */
   | { type: "log"; member_key: string; game_id?: string }
   /** ③-5「もう 1 ゲーム！」（対局に座っていた人だけ、押せる 10 秒の間だけ） */
@@ -83,6 +86,7 @@ const FIELDS: Record<ClientMessage["type"], { need: string[]; may?: string[] }> 
   act: { need: ["seat_key", "action", "decision"], may: ["screen_ms", "mode_ms", "by"] },
   nuki: { need: ["seat_key", "tiles", "decision"], may: ["screen_ms", "mode_ms", "by"] },
   shown: { need: ["seat_key", "decision"] },
+  auto: { need: ["seat_key", "auto"] },
   log: { need: ["member_key"], may: ["game_id"] },
   again: { need: ["member_key"] },
   to_lobby: { need: ["member_key"] },
@@ -188,6 +192,10 @@ export function parseClient(raw: string | Buffer): Parsed {
     case "shown":
       if (!str(v.seat_key, 64)) return bad("seat_key");
       if (!int(v.decision)) return bad("decision");
+      break;
+    case "auto":
+      if (!str(v.seat_key, 64)) return bad("seat_key");
+      if (readAuto(v.auto) === null) return bad("auto");
       break;
     case "win_ok":
       if (!str(v.seat_key, 64)) return bad("seat_key");

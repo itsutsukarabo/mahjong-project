@@ -5,6 +5,7 @@
 // - 送るのは TableSession.update(席, …) の中身（その席の席視点版）だけ。ほかの人の席に判断があることは、どの中身にも出ない
 // - 切る所と待ち（Pacer）は卓に 1 つで、だれの行動でも同じ。待ちは送った時刻から測り、人が考える時間に重ねる
 // - 残る差（オーナーの決定 2026-12-15）：人が待ちより長く考えると次が遅れ、「だれかが考えている」ことは分かる。だれか・何を選べるかは分からない
+import { SeatAutos, type TurnState } from "./auto";
 import { asHuman, chooseAll, MOVE_MS, SHOWN_SLACK_MS } from "./game-loop";
 import type { GameMessage, GameUpdate, HumanReply, TimingLine } from "./game-protocol";
 import type { Opponent } from "./policy";
@@ -61,6 +62,11 @@ export interface TableIo {
   record?(line: TimingLine | StandinLine): void;
   /** AI の席の判断が全部済んだ（サーバーの中の記録だけ。だれにも送らない） */
   aiDone?(x: AiDone): void;
+  /**
+   * 席ごとの 4 つの切り替え（GAME_PROTOCOL §5.6）。切り替えで答えが決まる判断は、人に聞かずにその答えで進める（持ち時間を使わない）。
+   * 省けば全部切った形
+   */
+  autos?: SeatAutos;
 }
 
 /**
@@ -102,6 +108,8 @@ interface Asked {
   answer: Promise<TableReply>;
   postedAt: number;
   capAt: number;
+  /** 切り替えが、選択肢を送った時に決めた答え（聞かずに進める。持ち時間を使わない） */
+  auto: string | null;
 }
 
 const TICK_MS = 100;
@@ -116,11 +124,25 @@ export async function runTable(s: TableEngine, seats: number[], opponent: (seat:
   const cursor = new Map(seats.map((x) => [x, 0]));
   let sent = 0;
   let byHuman = false;
+  const autos = io.autos ?? new SeatAutos();
+  /** 席ごとの、最後に送った update の番の様子（切り替えが見る） */
+  const turns = new Map<number, TurnState>();
 
   const send = (seat: number, to: number): GameUpdate => {
     const u = JSON.parse(s.update(seat, cursor.get(seat)!, to)) as GameUpdate;
     cursor.set(seat, to);
+    turns.set(seat, autos.seen(seat, u));
     return u;
+  };
+  /**
+   * 人の判断の答え：切り替えで決まれば、その答え（ほかの人への送り方・時刻は、人がすぐ答えた時と同じ：待ちは Pacer が置く）。
+   * 決まらなければ人の答えか、選択肢を送った後に切り替えが変わって決まった答えの早い方
+   */
+  const ask = (seat: number, decision: number, choices: string[], auto: string | null): Promise<TableReply> => {
+    const asked = io.human(seat, decision);
+    if (auto !== null) return Promise.race([Promise.resolve<TableReply>({ action: auto, by: "auto", decision }), asked]);
+    const later = autos.later(seat, choices, turns.get(seat)!).then((action): TableReply => ({ action, by: "auto", decision, at: clock.now() }));
+    return Promise.race([asked, later]);
   };
 
   if (time !== undefined) {
@@ -140,9 +162,15 @@ export async function runTable(s: TableEngine, seats: number[], opponent: (seat:
       sent = step.to;
       const over = out.some((o) => o.u.over);
       const now = clock.now();
-      for (const { seat, u } of out)
-        if (u.choices !== null) asked.set(seat, { seat, choices: u.choices, decision: u.decision!, answer: io.human(seat, u.decision!), postedAt: now, capAt: now + u.states.length * MOVE_MS + SHOWN_SLACK_MS });
-      for (const { seat, u } of out) io.post(seat, { type: "update", ...u });
+      const decided = new Map<number, string>();
+      for (const { seat, u } of out) {
+        if (u.choices === null) continue;
+        const auto = autos.decide(seat, u.choices, turns.get(seat)!);
+        if (auto !== null) decided.set(seat, auto);
+        asked.set(seat, { seat, choices: u.choices, decision: u.decision!, answer: ask(seat, u.decision!, u.choices, auto), postedAt: now, capAt: now + u.states.length * MOVE_MS + SHOWN_SLACK_MS, auto });
+      }
+      // 切り替えで答えた判断も、選択肢はその席にだけ同じ形で送る（auto に答えの手。画面はボタンを出さず、答えを送らない）
+      for (const { seat, u } of out) io.post(seat, { type: "update", ...u, ...(decided.has(seat) ? { auto: decided.get(seat)! } : {}) });
       if (over && !(step.wait === "win" && pacer.pacing.win)) return;
       if (step.wait === "win" && pacer.pacing.win && out.length) {
         // 結果の窓（和了・流局のたび）：残りは全部の席に同じものを送る（だれが・何人押したかは、輪にも来ない）。
@@ -198,6 +226,7 @@ export async function runTable(s: TableEngine, seats: number[], opponent: (seat:
       const u = JSON.parse(s.update(seat, cursor.get(seat)!, first.to)) as GameUpdate;
       if (!OWN_TURN.has(String(u.events.at(-1)?.type)) || !u.events.every((e) => e.actor === seat)) continue;
       cursor.set(seat, first.to);
+      turns.set(seat, autos.seen(seat, u));
       io.post(seat, { type: "update", ...u });
     }
   }
@@ -205,10 +234,22 @@ export async function runTable(s: TableEngine, seats: number[], opponent: (seat:
   /** 席 1 つの答え（拒んだら待ち直す。時間は戻さない） */
   async function answer(a: Asked, at: number, where: { kyoku_idx: number | null; event_idx: number | null }): Promise<string> {
     const { seat } = a;
+    if (a.auto !== null) {
+      // 切り替えで答えた：持ち時間を使わず、残りも送らない（届く物はその席にも、人がすぐ答えた時と同じ）
+      const got = await a.answer;
+      autos.settle(seat);
+      if (!io.alive()) return "";
+      if ("standin" in got || "nuki" in got || got.action !== a.auto) throw new Error(`seat ${seat}: the auto answer ${a.auto} was not taken`);
+      const now = clock.now();
+      const r = time === undefined ? null : (JSON.parse(s.clock(seat, 0)!) as ClockJson).reserve;
+      io.record?.({ type: "decision", decision: at, ...where, seat, by: "auto", action: a.auto, screen_ms: null, side_ms: round1(now - a.postedAt), used: r === null ? null : 0, reserve_after: r === null ? null : r / 10, timed_out: false, mode_ms: 0 });
+      return a.auto;
+    }
     let start: number | null = null;
     const r0 = time === undefined ? 0 : (JSON.parse(s.clock(seat, 0)!) as ClockJson).reserve;
     for (;;) {
       const got = time === undefined ? await a.answer : await withClock(a, () => start, (t) => (start = t));
+      autos.settle(seat);
       if (!io.alive()) return "";
       if (got !== null && "standin" in got) {
         const action = asHuman(s.rulebot(seat), a.choices);
