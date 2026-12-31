@@ -4,6 +4,7 @@
 // 合言葉は MJ_GS_HOST_PASSWORD から。サーバーは起動し直してから測る（数は起動してからの合計）
 import { WebSocket } from "ws";
 import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
 
 const arg = (k, d) => {
   const i = process.argv.indexOf(`--${k}`);
@@ -11,7 +12,11 @@ const arg = (k, d) => {
 };
 const [port, tables, seconds, length, model] = [arg("port", "8800"), Number(arg("tables", 5)), Number(arg("seconds", 180)), arg("length", "hanchan"), arg("model", "")];
 const status = async () => (await fetch(`http://127.0.0.1:${port}/status`)).json();
-const protocol = Number(arg("protocol", 17));
+// 版は画面と同じ ONLINE_PROTOCOL を読む（前は 17 の決め打ちで、版が上がると「reload the page」で始まらなかった。2026-12-31）
+const current = readFileSync(new URL("../../../packages/engine/src/online.ts", import.meta.url), "utf8").match(/export const ONLINE_PROTOCOL = (\d+);/)?.[1];
+const protocol = Number(arg("protocol", current));
+// テスト用：使う版だけを出して終わる（tests/bench.test.ts）
+if (process.env.MJ_BENCH_SHOW_PROTOCOL) (console.log(`protocol ${protocol}`), process.exit(0));
 const end = Date.now() + seconds * 1000;
 let games = 0;
 let peak = 0;
