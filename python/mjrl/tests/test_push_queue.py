@@ -1658,6 +1658,34 @@ def test_tree_stop_needs_the_root_start_time_to_match(tmp_path):
     assert got == [100, 101, 102], out
 
 
+def walk_tree(snap: dict[int, tuple[int, str]], root: int) -> list[int]:
+    """snap（PID → (親の PID, 起動した時刻)）で root の木の PID をたどる。子は親より後に起動したものだけ（push.sh の kill_tree_win と同じ）。
+    親の PID の欄は、親が終わった後もそのまま残り、同じ番号が後で別のプロセスに使われると、その古い子が木の子に見える
+    （2027-01-01 02:2x、配信の push の検査で木に関わらない 10 個が入り、いなくなるのを 300 秒待って落ちた）"""
+    kids: dict[int, list[int]] = {}
+    for a, (b, t) in snap.items():
+        kids.setdefault(b, []).append(a)
+    seen, todo = [], [root]
+    while todo:
+        x = todo.pop()
+        seen.append(x)
+        todo += [k for k in kids.get(x, []) if k not in seen and k != x and x in snap and int(snap[k][1]) >= int(snap[x][1])]
+    return seen
+
+
+def test_walk_tree_leaves_out_older_processes_whose_parent_number_was_reused():
+    """木の根の番号を親の欄に持つが、根より前に起動したプロセス（番号の使い回し）は木に入れない。根より後の子・孫は入る"""
+    snap = {
+        100: (1, "500"),   # 根
+        101: (100, "600"),  # 子
+        102: (101, "700"),  # 孫
+        200: (100, "300"),  # 根より前に起動：前に 100 番だった別のプロセスの子
+        201: (200, "800"),  # その子（200 より後）も木の外
+        202: (101, "550"),  # 子 101 より前に起動：101 番の使い回し
+    }
+    assert sorted(walk_tree(snap, 100)) == [100, 101, 102]
+
+
 @needs_ps
 def test_tree_stop_on_a_real_windows_tree(tmp_path):
     """本物のプロセス：python の木（子 2 つ、それぞれ孫 1 つ）を止めると全部いなくなり、木の外の python は残る"""
@@ -1676,15 +1704,7 @@ def test_tree_stop_on_a_real_windows_tree(tmp_path):
             return {int(a): (int(b), c) for a, b, c in zip(out[::3], out[1::3], out[2::3])}
 
         def tree_pids():
-            kids: dict[int, list[int]] = {}
-            for a, (b, _) in snap().items():
-                kids.setdefault(b, []).append(a)
-            seen, todo = [], [root.pid]
-            while todo:
-                x = todo.pop()
-                seen.append(x)
-                todo += [k for k in kids.get(x, []) if k not in seen]
-            return seen
+            return walk_tree(snap(), root.pid)
 
         until(lambda: len(tree_pids()) >= 5, "the tree has started")
         before = tree_pids()
