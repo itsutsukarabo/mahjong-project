@@ -6,10 +6,12 @@ uv run python -m mjrl.export_onnx --run runs/s2d --latest --out-root exports    
 uv run python -m mjrl.export_onnx --verify exports/s2c/u1150                            # 書き出したものを確かめ直す
 
 - 入力は mj-features が作る席の観測のうち、方策に要るものだけ（policy・events・events_len・mask、候補ごとの項があれば cand_x、
-  予測の頭があれば cand_waits、案 1（predict_v2）なら opp_facts・table_facts）。価値の頭は入れない
+  予測の頭があれば cand_waits、案 1（predict_v2）なら opp_facts・table_facts）。価値の頭は入れない。
+  OBS_V3 のモデルは版 3 の配列（X3_KEYS）、広い卓（フィーバー、行動 370）のモデルは fever_x も（2026-12-31、Q-学習-1。OBS_V2 はまだ）
 - 案 1 の予測が方策に入るモデル（D-151・D-158）は、その予測の頭も方策の計算に含める（モデルの forward をそのまま書き出す）
 - 項目を足す前に学習したモデル（`adapt_policy`）は、足した項目の次元を外す処理も ONNX に入れる。入力は今の観測の次元のまま
-- 出力 `logits`（batch, 325）：使えない行動は −1e9。softmax が方策の確率
+- 出力 `logits`（batch, 行動の数）：使えない行動は −1e9。softmax が方策の確率。行動の数と名前は卓（VecEnv）の num_actions・env_action_names から
+  （ふつうのルールは 325、広い卓は 370）
 - 一緒に置くもの：`manifest.json`（実験・更新・ルール・報酬の設定と観測の報酬の区画の値・入力の形と順番・行動の番号表の版・確かめの結果）、
   `fixture/`（決まった種の局の判断ごとの入力と PyTorch の logits。入力ごとに 1 つの .bin〔リトルエンディアン〕と index.json）
 - 確かめ：fixture の全部の行で、ONNX Runtime（CPU）の logits と PyTorch の logits の差（合法手だけ）が上限以下で、最大確率の行動が全部同じ
@@ -35,11 +37,22 @@ PROB_TOLERANCE = 1e-4
 ILLEGAL = -1e9
 
 
+def x_inputs(model) -> list[str]:
+    """足した配列のうち方策の計算に要るもの（policy_inputs の後ろに付く順番）：OBS_V3 の版 3 の配列（X3_KEYS）と、広い卓の fever_x。
+    2026-12-31（Q-学習-1）：フィーバー三麻のモデル（obs_v3・広い卓 370）を書き出すため。ほかのモデルは空（今までの入力と同じ）"""
+    from .model import X3_KEYS
+
+    keys = list(X3_KEYS) if getattr(model, "obs_v3", False) else []
+    if getattr(model, "wide", False):
+        keys.append("fever_x")
+    return keys
+
+
 def policy_inputs(model) -> list[str]:
     """方策の計算に要る観測の名前（ONNX の入力の順番）"""
-    if getattr(model, "obs_v2", False) or getattr(model, "obs_v3", False):
-        # OBS_V2・OBS_V3：足した配列（state_x・events_x・tile_x・act_x、版 3 の配列）の書き出しと、配信・ブラウザ（WASM）の観測の口はまだない
-        raise NotImplementedError("ONNX export of obs_v2/obs_v3 models (OBS_V2/OBS_V3 arrays) is not implemented yet")
+    if getattr(model, "obs_v2", False):
+        # OBS_V2：足した配列（state_x・events_x・tile_x・act_x）の書き出しと、配信・ブラウザ（WASM）の観測の口はまだない（ONNX_EXPORT §6）
+        raise NotImplementedError("ONNX export of obs_v2 models (OBS_V2 arrays) is not implemented yet")
     keys = ["policy", "events", "events_len", "mask"]
     if model.cand_head is not None:
         keys.append("cand_x")
@@ -50,7 +63,7 @@ def policy_inputs(model) -> list[str]:
         if model.predict2.fact_width > 36:
             # 2026-12-10：足した事実を読むモデルだけ（今までのモデルの入力は変えない）
             keys.append("opp_facts_ext")
-    return keys
+    return keys + x_inputs(model)
 
 
 class PolicyLogits(torch.nn.Module):
@@ -60,11 +73,14 @@ class PolicyLogits(torch.nn.Module):
         super().__init__()
         self.model = model
         self.keys = keys
+        self.xkeys = x_inputs(model)
 
     def forward(self, *xs):
         t = dict(zip(self.keys, xs))
         extra = (t["opp_facts"], t["table_facts"], t.get("opp_facts_ext")) if self.model.predict2 is not None else ()
-        return self.model(t["policy"], t["events"], t["events_len"], t["mask"], None, t.get("cand_x"), t.get("cand_waits"), *extra).logits
+        # 足した配列は rollout.forward と同じ obs_x の辞書で渡す（足した配列のないモデルは今までと同じ呼び方）
+        kw = {"obs_x": {k: t[k] for k in self.xkeys}} if self.xkeys else {}
+        return self.model(t["policy"], t["events"], t["events_len"], t["mask"], None, t.get("cand_x"), t.get("cand_waits"), *extra, **kw).logits
 
 
 def sha256_file(p: Path) -> str:
@@ -75,18 +91,22 @@ def sha256_file(p: Path) -> str:
     return h.hexdigest()
 
 
-def actions_version() -> dict:
+def actions_version(env=None) -> dict:
+    """行動の番号表の版。env（VecEnv）を渡すとその卓の名札（env_action_names。広い卓は 370 個）から、渡さないと mj_py.action_names()（325 個）から。
+    ふつうのルールの卓では env_action_names は action_names と同じなので、今までのモデルの manifest は変わらない"""
     import mj_py
 
-    names = mj_py.action_names()
-    return {"count": len(names), "names_sha256": hashlib.sha256("\n".join(names).encode()).hexdigest(),
-            "spec": "docs/spec/ACTION_SPACE.md（D-038：番号は変えない。0〜324）"}
+    names = list(env.env_action_names()) if env is not None else mj_py.action_names()
+    spec = ("docs/spec/ACTION_SPACE.md（D-038：番号は変えない。0〜324）" if len(names) == mj_py.NUM_ACTIONS else
+            f"docs/spec/ACTION_SPACE.md（D-038：0〜324 は同じ番号）と広い卓の足した行動（325〜{len(names) - 1}、mj_py.wide_action_names）")
+    return {"count": len(names), "names_sha256": hashlib.sha256("\n".join(names).encode()).hexdigest(), "spec": spec}
 
 
 def collect(model, cfg, rows: int, seed: int) -> tuple[dict[str, np.ndarray], np.ndarray, list[dict]]:
     """決まった種の局をモデルの最大確率の行動で打ち、判断ごとの入力と PyTorch の logits（学習・評価と同じ `rollout.forward`、fp32）を集める"""
     import mj_py
 
+    from .model import x_env_kw
     from .rollout import TENSOR_KEYS, forward, to_device
 
     e = cfg.env
@@ -95,7 +115,7 @@ def collect(model, cfg, rows: int, seed: int) -> tuple[dict[str, np.ndarray], np
     games = max(8, rows // 20)
     sched = [(i, mj_py.game_seed(seed, i), [False] * n) for i in range(games)]
     env = mj_py.VecEnv(rules=e.rules, num_tables=min(16, games), seed=seed, threads=1, reward=e.reward, max_events=e.max_events,
-                       overrides=e.overrides(), schedule=sched)
+                       overrides=e.overrides(), schedule=sched, **x_env_kw(model))
     got: dict[str, list[np.ndarray]] = {k: [] for k in keys}
     logits: list[np.ndarray] = []
     meta: list[dict] = []
@@ -207,7 +227,9 @@ def export_model(model, cfg, out: Path, source: dict, rows: int = 500, seed: int
                       dynamic_shapes=(tuple({0: batch} for _ in keys),), opset_version=OPSET, external_data=False, verbose=False)
     save_fixture(out / "fixture", inputs, ref, meta)
     ver = check(onnx_path, inputs, ref)
-    probe = mj_py.VecEnv(rules=e.rules, num_tables=1, seed=0, reward=e.reward, overrides=e.overrides())
+    from .model import x_env_kw
+
+    probe = mj_py.VecEnv(rules=e.rules, num_tables=1, seed=0, reward=e.reward, overrides=e.overrides(), **x_env_kw(model))
     manifest = {
         "format": FORMAT,
         "experiment": source.get("experiment", cfg.name),
@@ -221,11 +243,12 @@ def export_model(model, cfg, out: Path, source: dict, rows: int = 500, seed: int
                    "ブラウザでは observed のどれか（学習で使った値）を入れる", "section": reward_section(inputs, probe.policy_layout)},
         "observation": {"policy_dim": int(probe.policy_dim), "policy_layout": [list(x) for x in probe.policy_layout],
                         "rule_feature_keys_sha256": hashlib.sha256("\n".join(mj_py.rule_feature_keys()).encode()).hexdigest(),
-                        "max_events": int(e.max_events), "events_padding": -1},
+                        "max_events": int(e.max_events), "events_padding": -1,
+                        **x_observation(model, probe, cfg)},
         "inputs": [{"name": k, "dtype": str(inputs[k].dtype), "shape": ["batch", *inputs[k].shape[1:]]} for k in keys],
-        "outputs": [{"name": "logits", "dtype": "float32", "shape": ["batch", int(mj_py.NUM_ACTIONS)],
+        "outputs": [{"name": "logits", "dtype": "float32", "shape": ["batch", int(probe.num_actions)],
                      "note": f"使えない行動は {ILLEGAL:g}。softmax が方策の確率"}],
-        "actions": actions_version(),
+        "actions": actions_version(probe),
         "onnx": {"file": "model.onnx", "sha256": sha256_file(onnx_path), "bytes": onnx_path.stat().st_size, "opset": OPSET,
                  "torch": torch.__version__, "onnxruntime": ort.__version__},
         "fixture": {"dir": "fixture", "rows": rows, "seed": seed, "selection": "最大確率の行動で打った自己対戦の全部の判断（先頭から rows 件）",
@@ -241,6 +264,28 @@ def export_model(model, cfg, out: Path, source: dict, rows: int = 500, seed: int
     if not ver["ok"]:
         raise RuntimeError(f"ONNX output differs from PyTorch: {ver}")
     return manifest
+
+
+def x_observation(model, probe, cfg) -> dict:
+    """足した配列を読むモデルだけ（2026-12-31、Q-学習-1）：観測の版（obs_x=3 の版 3）、広い卓の fever_x の区画、モデルの中の rules_x3 の元（入力ではない）。
+    足した配列のないモデルは空（今までの manifest と同じ）"""
+    import mj_py
+
+    out: dict = {}
+    if getattr(model, "obs_v3", False):
+        out["obs_ver"] = 3
+        out["obs_x_note"] = "VecEnv(obs_x=3) の版 3 の配列（OBS_V3_DESIGN §J）。events_x は events と同じ位置・長さ（使わない行は 0）"
+    if getattr(model, "wide", False):
+        out["wide"] = True
+        out["num_actions"] = int(probe.num_actions)
+        out["fever_x_sections"] = [list(x) for x in mj_py.fever_x_sections()]
+        out["fever_x_dim"] = int(sum(w for _, w in mj_py.fever_x_sections()))
+    if getattr(model, "x_rules", None) is not None:
+        c = cfg.model
+        out["rules_x3"] = {"note": "ルールの列はモデルの中の定数（学習の時のルールから作った。ONNX の入力ではない）",
+                           "keys_sha256": hashlib.sha256("\n".join(mj_py.rules_x3_keys()).encode()).hexdigest(),
+                           "rules": c.rules_x3_rules, "overrides": c.rules_x3_overrides}
+    return out
 
 
 def latest_checkpoint(run: Path, settle_seconds: float = 120.0) -> Path:

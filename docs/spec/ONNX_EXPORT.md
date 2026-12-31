@@ -25,14 +25,25 @@ uv run python -m mjrl.export_onnx --verify exports/s2c/u1150                    
 | `policy` | float32 | (batch, 441) | 全部 |
 | `events` | int16 | (batch, 192, 6)。使わない行は −1 | 全部 |
 | `events_len` | int32 | (batch) | 全部 |
-| `mask` | bool | (batch, 325) | 全部 |
+| `mask` | bool | (batch, 行動の数)。ふつうのルールは 325、広い卓（フィーバー）は 370 | 全部 |
 | `cand_x` | float32 | (batch, 837) | 候補ごとの項のあるモデル（s1b 以降） |
 | `cand_waits` | int64 | (batch, 107) | 予測の頭のあるモデル（s2a 以降） |
 | `opp_facts`・`table_facts` | float32 | (batch, 3, 36)・(batch, 4) | 案 1 のモデル（s2d） |
+| `opp_facts_ext` | float32 | (batch, 3, 40) | 足した事実を読むモデル（s3 以降。`opp_fact_width` 76） |
+| `state_x3` | float32 | (batch, 138)。形はフィーバー三麻のもの（以下 4 行も） | OBS_V3 のモデル（フィーバー三麻。`VecEnv(obs_x=3)` の版 3 の配列、OBS_V3_DESIGN §J） |
+| `events_x` | int16 | (batch, 192)。`events` と同じ位置、使わない行は 0 | OBS_V3 のモデル |
+| `tile_ids3` | int8 | (batch, 14) | OBS_V3 のモデル |
+| `tile_x3` | float16 | (batch, 14, 126) | OBS_V3 のモデル |
+| `act_x3` | float16 | (batch, 18, 83)。広い卓の枠の数（ふつうのルールは 12 枠） | OBS_V3 のモデル |
+| `fever_x` | float32 | (batch, 128)。区画は manifest の `observation.fever_x_sections` | 広い卓（行動 370）のモデル |
 
 - どの入力が要るかは `manifest.json` の `inputs`（順番もこのとおり）
 - **観測の報酬の区画**（`policy` の 435〜440、REWARD_CONFIG §5）：学習では席ごとに抽選した報酬のプリセットの値が入る（`tenhou-sanma-7dan+` なら `[1, 0, −1, 0, 0, 0]` など）。ブラウザでも `manifest.json` の `reward.section.observed` のどれかを入れる（全部 0 の `RewardInput::default()` は学習で見ていない値）
-- 出力 `logits`（float32、(batch, 325)）：使えない行動は −1e9。softmax が方策の確率。行動の番号は ACTION_SPACE（D-038）
+- 出力 `logits`（float32、(batch, 行動の数)）：使えない行動は −1e9。softmax が方策の確率。行動の番号は ACTION_SPACE（D-038）。
+  広い卓は 0〜324 が同じ番号で、325〜369 が足した行動（`mj_py.wide_action_names`）。行動の数と名前の表の sha256 は、卓（VecEnv）の
+  `num_actions`・`env_action_names` から manifest の `outputs`・`actions` に書く（2026-12-31、Q-学習-1。前は `mj_py.NUM_ACTIONS`〔325〕の決め打ち）
+- OBS_V3・広い卓のモデルの manifest の `observation` には、`obs_ver`（3）・`wide`・`num_actions`・`fever_x_sections`・`fever_x_dim`・
+  `rules_x3`（ルールの列の元。モデルの中の定数で、入力ではない）が足される。足した配列のないモデルの manifest は前と同じ
 
 ## 3. 確かめ（書き出すたびに行い、manifest の `verification` に書く。失敗なら書き出しを失敗にする）
 - fixture の全部の行を ONNX Runtime（Python、CPU）で 1 回に流し、**合法手の確率（合法手だけの softmax の後）の差の最大が 1e-4 以下**
@@ -50,6 +61,22 @@ uv run python -m mjrl.export_onnx --verify exports/s2c/u1150                    
 | s2c の最良（u1150） | `exports/s2c/u1150/` | 6 個 | 1.53e-5 ／ 1.34e-5 | 500/500 |
 | 基準 s2b-B/u300（元の作り） | `exports/s2b-B/u300/` | 6 個 | 1.53e-5 ／ 7.63e-6 | 500/500 |
 | s2d の最新（u410、書き出した時点） | `exports/s2d/u410/` | 8 個 | 2.29e-5 ／ 7.63e-6 | 500/500 |
+
+
+### 4.1 フィーバー三麻のモデル（2026-12-31、Q-学習-1）
+| モデル | 置き場所 | 入力 | 合法手の確率の差の最大（500 件／1 行ずつ 20 件） | logits の差の最大（記録だけ） | 最大確率の行動の一致 |
+|---|---|---|---|---|---|
+| fever2b の best.json（u800。`runs/fever2b/best.pt` ＝ u800 の EMA の重み、sha256 84d8c994…） | `C:/Users/tetsu/mj-exports-next/fever2b/u800/` | 15 個 | 3.56e-6 ／ 7.36e-7 | 2.57e-5 | 500/500 |
+
+- 置き場所は ③ のモデル（入力 opp_facts_ext が増えた時）と同じ形：対戦の受け口（manifest の読み方）ができるまでは `mahjong-dev/exports` に置かない
+  （そこは mj-wasm のテスト `fixture_observations_are_rebuilt_exactly` が全部のモデルを読む）。対戦は `MJ_EXPORTS` で指して試せる
+- 直し：`predict_v2.py` の段 B の、ONNX にできない 3 か所（長さがデータで決まる `torch.zeros(len(rows), …)` とその一部への書き込み、`torch.diag_embed`、
+  聴牌の人数をテンソルから float にする所）を、値が 1 ビットも同じ形に替えた（`tests/test_predict_v2.py` の `test_stage_b_onnx_forms_bit_equal`：
+  方策の logits・価値・予測の頭の全部の出力と全部の重みの勾配が、直す前の形と `torch.equal`。直す前の形に戻すと
+  `test_fever_wide_obs_v3_model_exports_and_matches_torch` が書き出しで落ちる〔predict_v2.py:217、2026-12-31 に確かめた〕）
+- 天鳳三麻の s3@u560 は、直す前と後のコードで書き出し直して比べた：fixture は全部のファイルがバイトで同じ、manifest は `onnx`（グラフが変わったので
+  sha256 と大きさ 19,078,501 → 17,754,320 バイト）のほかは同じ、500 件と 1 行ずつ 50 件の ONNX Runtime の logits がビットで同じ。
+  使っている `mahjong-dev/exports/s3/u560` は書き替えていない
 
 ## 5. 学習への影響
 - モデルの中の待ちのビットの取り出し（`model.wait_bits`）を、ONNX が受け付ける形（ビットのシフト → 2 のべき乗での整数の割り算と 2 の余り）に書き換えた。非負の整数では同じ値（テスト `test_wait_bits_equal_bit_shift`）。D-147・D-150 のテストのまま

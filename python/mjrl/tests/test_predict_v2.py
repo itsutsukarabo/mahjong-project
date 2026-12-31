@@ -313,3 +313,87 @@ def test_v2_predict_card_runs_under_bf16():
     m = MjModel(cfg.model, dims_of(env)).eval()
     res = card(m, cfg, 4, 7, torch.device("cpu"), 1, 2)
     assert res["tenpai"]["rows"] > 0 and 0.0 <= res["tenpai"]["brier"] <= 1.0
+
+
+def _stage_b_before_onnx(self, h, a, cand_x, table_facts, rows, acts, discard_kind, cf_index):
+    """2026-12-31 の直す前の stage_b（ONNX にできない torch.zeros(len(rows), …) と torch.diag_embed の形）。比べのためだけに残す"""
+    from mjrl.predict_v2 import HAN_STEPS, WIN_CLASSES
+
+    n = self.n
+    dk = discard_kind[acts]
+    is_d = dk >= 0
+    dkc = dk.clamp(min=0)
+    p_now = a["p_ron"][rows, :, dkc] * is_d.unsqueeze(-1).float()
+    deal_in = a["deal_in_kind"][rows, dkc] * is_d.float()
+    idx = cf_index[acts]
+    cx = cand_x[rows].float()
+    f = torch.where(idx >= 0, cx.gather(1, idx.clamp(min=0)), torch.zeros((), device=cx.device))
+    tf = table_facts[rows].float()
+    x = torch.cat([h[rows].float().detach(), self.act(acts), f, a["tenpai"][rows].detach(), p_now.detach(), deal_in.detach().unsqueeze(-1),
+                   tf], -1)
+    z = self.b_out(x)
+    wc = self.win_class(x.detach()).view(-1, n, WIN_CLASSES) if self.win_class is not None else None
+    hs = self.han_step(x.detach()).view(-1, n - 1, HAN_STEPS) if self.han_step is not None else None
+    later = torch.softmax(self.later(z), -1)
+    now = torch.zeros(len(rows), n + 1, device=z.device)
+    tot = p_now[:, : n - 1].detach().sum(-1, keepdim=True).clamp(min=1e-12)
+    now[:, 1:n] = deal_in.detach().unsqueeze(-1) * p_now[:, : n - 1].detach() / tot
+    winner = now + (1.0 - deal_in.detach()).unsqueeze(-1) * later
+    k0 = tf[:, 3] * self.stick
+    gain = torch.nn.functional.softplus(self.gain(z))
+    pay = self.payer(z).view(-1, n, n)
+    eye = torch.eye(n, device=z.device, dtype=torch.bool)
+    pay = torch.softmax(pay.masked_fill(eye.unsqueeze(0), -1e9), -1)
+    dgw = -gain.unsqueeze(-1) * pay
+    dgw = dgw + torch.diag_embed(gain + k0.unsqueeze(-1))
+    draw_t = a["draw_tenpai"][rows]
+    noten = noten_expectation(draw_t, tf[:, 2] if self.noten_mul == 1.0 else tf[:, 2] * self.noten_mul, n)
+    sticks = torch.cat([tf[:, 1:2], a["riichi"][rows, : n - 1]], -1) * self.stick
+    draw_delta = noten - sticks
+    delta = (winner[:, :n].unsqueeze(-1) * dgw).sum(1) + winner[:, n:] * draw_delta
+    logit = lambda p: torch.log(p.clamp(1e-7, 1 - 1e-7)) - torch.log1p(-p.clamp(1e-7, 1 - 1e-7))  # noqa: E731
+    return {"deal_in": logit(deal_in), "deal_in_prob": deal_in, "deal_in_by": p_now[:, : n - 1], "winner": torch.log(winner.clamp(min=1e-12)),
+            "winner_prob": winner, "delta_given_winner": dgw, "delta": delta, "delta_log": torch.sign(delta) * torch.log1p(delta.abs()),
+            "draw_delta": draw_delta, "later": later, **({"win_class": wc} if wc is not None else {}), **({"han_step": hs} if hs is not None else {})}
+
+
+def _flat(out) -> dict[str, torch.Tensor]:
+    d = {"logits": out.logits, "value": out.value}
+    for part, x in out.pred.items():
+        for k, v in (x.items() if isinstance(x, dict) else [("", x)]):
+            if isinstance(v, torch.Tensor):
+                d[f"{part}.{k}"] = v
+    return d
+
+
+@pytest.mark.parametrize("seed", [3, 11])
+def test_stage_b_onnx_forms_bit_equal(seed):
+    """2026-12-31（Q-学習-1）：stage_b の ONNX にできる形（cat の 0 の列・単位行列の位置で選ぶ対角）は、直す前の形と、
+    方策の logits・価値・予測の頭の全部の出力と、全部の重みの勾配が 1 ビットも同じ（学習・評価の出力が変わらない）"""
+    import types
+
+    from mjrl.predict_v2 import PredictV2
+
+    m, t = batch(seed=seed)
+    assert m.predict2 is not None
+    res = []
+    for old in (False, True):
+        m.zero_grad(set_to_none=True)
+        if old:
+            m.predict2.stage_b = types.MethodType(_stage_b_before_onnx, m.predict2)
+        out = forward(m, t, False, critic=True)
+        if old:
+            del m.predict2.stage_b
+        assert isinstance(m.predict2, PredictV2)
+        d = _flat(out)
+        loss = sum(v.float().sum() for v in d.values() if v is not None and v.dtype.is_floating_point and torch.isfinite(v).all())
+        loss.backward()
+        grads = {n: p.grad.clone() for n, p in m.named_parameters() if p.grad is not None}
+        res.append(({k: v.detach().clone() for k, v in d.items() if v is not None}, grads))
+    (d_new, g_new), (d_old, g_old) = res
+    assert d_new.keys() == d_old.keys() and len(d_new) > 10
+    for k in d_new:
+        assert torch.equal(d_new[k], d_old[k]), k
+    assert g_new.keys() == g_old.keys() and len(g_new) > 10
+    for k in g_new:
+        assert torch.equal(g_new[k], g_old[k]), k

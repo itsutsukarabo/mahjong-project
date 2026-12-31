@@ -60,7 +60,7 @@ def noten_expectation(t: torch.Tensor, total: torch.Tensor, n: int) -> torch.Ten
     for mask in range(1, 2**n - 1):
         bits = torch.tensor([(mask >> i) & 1 for i in range(n)], device=t.device, dtype=t.dtype)
         p = torch.prod(torch.where(bits.bool(), t, 1 - t), -1)  # (B,)
-        k = float(bits.sum())
+        k = float(bin(mask).count("1"))  # 聴牌の人数（2026-12-31：テンソルから読まない形に。ONNX の書き出しのため。値は bits.sum() と同じ）
         gain = torch.where(bits.bool(), total.unsqueeze(-1) / k, -total.unsqueeze(-1) / (n - k))
         out = out + p.unsqueeze(-1) * gain
     return out
@@ -214,9 +214,11 @@ class PredictV2(nn.Module):
         hs = self.han_step(x.detach()).view(-1, n - 1, HAN_STEPS) if self.han_step is not None else None
         # 和了する人（相対の席：自分 0・相手 1〜n−1・流局 n）
         later = torch.softmax(self.later(z), -1)
-        now = torch.zeros(len(rows), n + 1, device=z.device)
+        # 2026-12-31（ONNX の書き出し、Q-学習-1）：長さがデータで決まる torch.zeros(len(rows), …) と、その一部への書き込みをやめ、
+        # 0 の列と cat でつなぐ（値は前と 1 ビットも同じ。tests/test_predict_v2.py の test_stage_b_onnx_forms_bit_equal）
         tot = p_now[:, : n - 1].detach().sum(-1, keepdim=True).clamp(min=1e-12)
-        now[:, 1:n] = deal_in.detach().unsqueeze(-1) * p_now[:, : n - 1].detach() / tot
+        zero = torch.zeros_like(deal_in).unsqueeze(-1)  # (P, 1)
+        now = torch.cat([zero, deal_in.detach().unsqueeze(-1) * p_now[:, : n - 1].detach() / tot, zero], -1)  # (P, n + 1)
         winner = now + (1.0 - deal_in.detach()).unsqueeze(-1) * later
         # 和了した人ごとの点数の移動（点 ÷ delta_scale）：和了した人 ＝ 局の始めの供託 ＋ 打点、ほかの人が打点を分けて払う
         k0 = tf[:, 3] * self.stick
@@ -225,7 +227,8 @@ class PredictV2(nn.Module):
         eye = torch.eye(n, device=z.device, dtype=torch.bool)
         pay = torch.softmax(pay.masked_fill(eye.unsqueeze(0), -1e9), -1)  # 和了した人 w の行：ほかの人の払う割合
         dgw = -gain.unsqueeze(-1) * pay
-        dgw = dgw + torch.diag_embed(gain + k0.unsqueeze(-1))
+        # 2026-12-31：torch.diag_embed（ONNX にない）の代わりに、単位行列の位置で選ぶ（対角の外は +0 で diag_embed と同じ値）
+        dgw = dgw + torch.where(eye.unsqueeze(0), (gain + k0.unsqueeze(-1)).unsqueeze(-1), torch.zeros((), device=z.device, dtype=gain.dtype))
         # 流局したときの移動：聴牌料の期待値 − 払った立直棒（自分と立直している相手。相対の席の順）
         draw_t = a["draw_tenpai"][rows]
         noten = noten_expectation(draw_t, tf[:, 2] if self.noten_mul == 1.0 else tf[:, 2] * self.noten_mul, n)

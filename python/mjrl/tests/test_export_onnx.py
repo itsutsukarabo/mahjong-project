@@ -215,3 +215,65 @@ def test_check_judges_by_probability_not_logits(tmp_path, monkeypatch):
     monkeypatch.setattr(ort, "InferenceSession", fake(bad))
     v = ex.check(tmp_path / "x.onnx", {"mask": mask}, ref)
     assert v["max_prob_diff_legal"] > 1e-4 and not v["ok"]
+
+
+def _fever_model():
+    """フィーバー三麻の作り（obs_v3・広い卓 370・fever_x・rules_x3・予測の頭 predict_v2）の小さなモデル（test_wide_model の _cfg と同じ作り）"""
+    from mjrl.config import from_dict
+
+    cfg = from_dict({
+        "env": {"rules": "fever-sanma", "length": "single", "tables": 8},
+        "model": {"layers": 1, "d_model": 32, "heads": 2, "ff": 64, "cand_head": True, "cand_hidden": 16, "cand_v2": True, "cand_kan": True,
+                  "predict": True, "predict_v2": True, "predict_hidden": 32, "opp_fact_width": 76, "obs_v3": True, "han_step_head": True,
+                  "call_terms_v3": True, "fever_x": True, "rules_x3": True},
+    })
+    env = mj_py.VecEnv(rules="fever-sanma", num_tables=1, seed=0, threads=1, obs_x=3)
+    torch.manual_seed(0)
+    m = MjModel(cfg.model, dims_of(env))
+    with torch.no_grad():
+        for p in m.parameters():
+            p.add_(torch.randn_like(p) * 0.05)
+    return cfg, m.eval(), env
+
+
+@pytest.mark.skipif(not hasattr(mj_py, "wide_action_names"), reason="mj_py without the wide action names (rebuild mj-py)")
+def test_fever_wide_obs_v3_model_exports_and_matches_torch(tmp_path):
+    """2026-12-31（Q-学習-1）：フィーバー三麻の作りのモデルが書き出せ、ONNX Runtime の確率が PyTorch（rollout.forward）と 1e-4 以内、最大確率の行動が全部同じ。
+    入力は今までの 9 個と版 3 の配列（X3_KEYS）と fever_x の 15 個、行動の数と名前は卓（VecEnv）の名札から（370）。
+    predict_v2.py の段 B を直す前の形（torch.zeros(len(rows), …)・torch.diag_embed・bits.sum() を float にする所）に戻すと、書き出しで落ちる"""
+    from mjrl.model import X3_KEYS
+
+    cfg, m, env = _fever_model()
+    man = export_model(m, cfg, tmp_path / "fever", {"checkpoint": "(test)", "update": 0}, rows=60, seed=5)
+    v = man["verification"]
+    assert v["ok"], v
+    assert v["rows"] == 60 and v["argmax_agree"] == 1.0 and v["max_prob_diff_legal"] <= 1e-4 and v["illegal_all_masked"]
+    names = [x["name"] for x in man["inputs"]]
+    assert names == policy_inputs(m) == ["policy", "events", "events_len", "mask", "cand_x", "cand_waits", "opp_facts", "table_facts",
+                                         "opp_facts_ext", *X3_KEYS, "fever_x"]
+    shapes = {x["name"]: x["shape"] for x in man["inputs"]}
+    assert shapes["mask"] == ["batch", 370] and shapes["fever_x"] == ["batch", man["observation"]["fever_x_dim"]]
+    assert man["outputs"][0]["shape"] == ["batch", 370]
+    wide = list(env.env_action_names())
+    assert len(wide) == 370 and wide == list(mj_py.wide_action_names())
+    assert man["actions"]["count"] == 370
+    assert man["actions"]["names_sha256"] == __import__("hashlib").sha256("\n".join(wide).encode()).hexdigest()
+    o = man["observation"]
+    assert o["obs_ver"] == 3 and o["wide"] and o["num_actions"] == 370 and o["rules_x3"]["rules"] == "fever-sanma"
+    assert man["rules"]["preset"] == "fever-sanma"
+    assert verify(tmp_path / "fever")["ok"]
+
+
+def test_narrow_models_keep_the_325_action_table_and_inputs(tmp_path):
+    """2026-12-31：行動の表を卓の名札から読むようにしても、ふつうのルールの卓では今までと同じ（325 個・同じ sha256・足した入力なし・manifest に足した欄なし）"""
+    from mjrl.export_onnx import actions_version, x_inputs
+
+    cfg = cfg_with(*CASES["predict_v2_facts76"])
+    m = make(cfg)
+    e = cfg.env
+    env = mj_py.VecEnv(rules=e.rules, num_tables=1, seed=0, reward=e.reward, overrides=e.overrides())
+    assert actions_version(env) == actions_version() and actions_version()["count"] == 325
+    assert x_inputs(m) == [] and policy_inputs(m)[-1] == "opp_facts_ext"
+    man = export_model(m, cfg, tmp_path / "n", {"checkpoint": "(test)", "update": 0}, rows=20, seed=5)
+    assert not {"obs_ver", "wide", "fever_x_sections", "rules_x3"} & set(man["observation"])
+    assert man["outputs"][0]["shape"] == ["batch", 325]
