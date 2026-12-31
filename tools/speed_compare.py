@@ -15,6 +15,9 @@
      「判定しない」（線の内とも外とも決めない。時間をおいて測り直す。3 回続けて判定できなければ、測り直さずに数を報告する）
   5. 線：中央値が 1 ＋ `--line`（既定 2%）以下で、出力（`--mask` で時間の数を伏せた後）が前と後で同じなら「線の内」
 
+上限 `--deadline`（秒、既定 5400）を越えたら、回している測りを止めて「判定しない」で終わる（Idle の優先度で 1 つの CPU に固定すると、
+ほかの重い処理で CPU が 100% の間は少しも進まない。2026-12-31 15:35〜16:00 に 1 回目も終わらなかった）。
+
 結果は `--out` の summary.json と、標準出力（1 行ずつ：組ごとの比・中央値・幅・判定）。最後の行は `END <判定>`。
 終了コード：0 線の内、1 線の外、2 判定しない、3 使い方・起動の誤り。
 
@@ -127,11 +130,22 @@ def default_cpu():
     return max(0, n - 2) if n >= 2 else 0
 
 
-def run_cpu_time(argv, out_path):
+class Deadline(Exception):
+    pass
+
+
+def run_cpu_time(argv, out_path, until=None):
     """argv を回し、(物差しの CPU 時間, 終了コード, 参考の user ＋ kernel の秒)。出力（標準出力と標準エラー）は out_path へ。
     物差しは Windows では QueryProcessCycleTime の数（単位は数え。比だけを使う）、ほかでは秒"""
     with open(out_path, "wb") as out:
         p = subprocess.Popen(argv, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+        if until is not None:
+            try:
+                p.wait(timeout=max(0.0, until - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                p.kill()  # 自分が起動した子（開いたハンドルで止める）
+                p.wait()
+                raise Deadline()
         if sys.platform == "win32":
             rc = p.wait()
             import ctypes
@@ -186,6 +200,7 @@ def cmd_run(a):
     cpu = default_cpu() if a.cpu is None else a.cpu
     pinned = pin_self(cpu)
     print(f"pinned cpu={cpu} affinity={pinned} pairs={a.pairs} line={a.line} spread={a.spread} start={time.strftime('%Y-%m-%d %H:%M:%S')}", flush=True)
+    until = time.monotonic() + a.deadline
     times = {name: {"before": [], "after": []} for name, _ in a.bench}
     secs = {name: {"before": [], "after": []} for name, _ in a.bench}
     outputs = {name: {"before": set(), "after": set()} for name, _ in a.bench}
@@ -193,7 +208,13 @@ def cmd_run(a):
         for side in pair_order(i):
             for name, argv in a.bench:
                 path = out / f"{name}_{side}_{i + 1}.txt"
-                t, rc, sec = run_cpu_time(side_argv(argv, sides[side]), path)
+                try:
+                    t, rc, sec = run_cpu_time(side_argv(argv, sides[side]), path, until)
+                except Deadline:
+                    print(f"deadline {a.deadline}s passed at {name} {side} {i + 1} {time.strftime('%H:%M:%S')}", flush=True)
+                    (out / "summary.json").write_text(json.dumps({"verdict": NO_JUDGE, "deadline": a.deadline}), encoding="utf-8")
+                    print(f"END {NO_JUDGE}")
+                    return 2
                 if rc != 0:
                     print(f"{name} {side} {i + 1} exited with {rc} (see {path})", flush=True)
                     print("END error")
@@ -233,6 +254,7 @@ def main(argv):
     r.add_argument("--line", type=float, default=0.02)
     r.add_argument("--spread", type=float, default=0.02)
     r.add_argument("--mask", action="append", default=None)
+    r.add_argument("--deadline", type=float, default=5400.0)
     a = ap.parse_args(argv)
     if a.mask is None:
         a.mask = list(DEFAULT_MASKS)

@@ -108,14 +108,14 @@ def _side(tmp, name, n, digest):
     return d
 
 
-def _run(tmp, before, after, pairs=2):
+def _run(tmp, before, after, pairs=2, extra=()):
     # 測るのは直のプロセスだけ。venv の python.exe は本物の python を子に起動する入口なので、元の python を使う
     py = Path(getattr(sys, "_base_executable", sys.executable)).as_posix()
     tools = (ROOT / "tools").as_posix()
     out = tmp / "out"
     p = subprocess.run([sys.executable, "-I", "-X", "utf8", str(TOOL), "run", "--before", str(before), "--after", str(after),
                         "--out", str(out), "--pairs", str(pairs), "--cpu", "0",
-                        "--bench", f"w={py} -I {{bin}}/work.py x x {tools}"],
+                        "--bench", f"w={py} -I {{bin}}/work.py x x {tools}", *extra],
                        capture_output=True, text=True, encoding="utf-8", timeout=600)
     return p, out
 
@@ -161,3 +161,14 @@ def test_missing_binary_is_an_error(tmp_path):
                         "--out", str(tmp_path / "o"), "--bench", "x=nothing.exe --rules y"],
                        capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert p.returncode == 3 and p.stdout.splitlines()[-1] == "END error"
+
+
+def test_deadline_stops_the_running_measure_and_does_not_judge(tmp_path):
+    before = _side(tmp_path, "b", 10**12, "same")  # 終わらない仕事
+    after = _side(tmp_path, "a", 1000, "same")
+    t0 = __import__("time").monotonic()
+    p, out = _run(tmp_path, before, after, extra=("--deadline", "3"))
+    assert p.returncode == 2 and p.stdout.splitlines()[-1] == "END no_judge", p.stdout + p.stderr
+    assert any(x.startswith("deadline 3.0s passed at w before 1 ") for x in p.stdout.splitlines())
+    assert __import__("time").monotonic() - t0 < 60
+    assert json.loads((out / "summary.json").read_text(encoding="utf-8"))["verdict"] == "no_judge"
