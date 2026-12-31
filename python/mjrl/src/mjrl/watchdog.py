@@ -66,12 +66,30 @@ def reason_of(lines: list[str]) -> str:
     return lines[-1].strip()[:500] if lines else ""
 
 
-def kill_tree(p: subprocess.Popen) -> None:
-    """Windows では uv の仮想環境の python.exe が本物の python.exe を子として起動するので、木ごと落とす"""
-    if p.poll() is not None:
+def launch_hidden():
+    """tools/launch_hidden.py（止め方を 1 つにするため、同じ関数を使う）。リポジトリの根の tools から読む"""
+    import importlib.util
+
+    f = Path(__file__).resolve().parents[4] / "tools" / "launch_hidden.py"
+    spec = importlib.util.spec_from_file_location("launch_hidden", f)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+def kill_tree(c: "Child") -> None:
+    """Windows では uv の仮想環境の python.exe が本物の python.exe を子として起動するので、木ごと落とす。
+    SESSION_RULES 8 版 §6（オーナー 2027-01-01）：taskkill /T は使わない（親の PID の番号だけでたどり、使い回された番号のほかのプロセスまで止めうる）。
+    止め方は tools/launch_hidden.py --stop と同じ：起動の時に run/watchdog_pids.jsonl に書いた PID と作られた時刻で照合し、作られた時刻が親より後の子だけを
+    たどった木を、親から先に 1 つずつ taskkill /F で止める。照合が通らなければ止めない（events.jsonl に kill_refused）"""
+    p = c.p
+    if p is None or p.poll() is not None:
         return
     if os.name == "nt":
-        subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True)
+        ok, why = launch_hidden().stop(c.name, c.pids_file)
+        c.log.write({"event": "kill_tree", "proc": c.name, "pid": p.pid, "ok": ok, "why": why})
+        if not ok:
+            return
     else:
         p.kill()
     try:
@@ -89,6 +107,7 @@ class Child:
         self.started = 0.0
         self.crashes: deque[float] = deque()
         self.restarts = 0
+        self.pids_file = run / "watchdog_pids.jsonl"
 
     def start(self, args: list[str]) -> None:
         out = open(self.run / f"{self.name}.out.log", "ab")
@@ -105,6 +124,11 @@ class Child:
         self.started = time.time()
         with open(self.run / "pids.txt", "a", encoding="utf-8") as f:
             f.write(f"{self.name} {self.p.pid} {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
+        if os.name == "nt":
+            # kill_tree の照合に使う（tools/launch_hidden.py の記録と同じ形）
+            rec = {"name": self.name, "pid": self.p.pid, "created": launch_hidden().created_at(self.p.pid), "at": time.strftime("%Y-%m-%d %H:%M:%S")}
+            with open(self.pids_file, "a", encoding="utf-8", newline="\n") as f:
+                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
         self.log.write({"event": "start", "proc": self.name, "pid": self.p.pid, "args": args})
 
     def poll(self) -> int | None:
@@ -344,7 +368,7 @@ def main() -> None:
             if not train_done and train.poll() is None:
                 free = free_gb()
                 if free < a.min_free_gb:
-                    kill_tree(train.p)
+                    kill_tree(train)
                     log.write({"event": "low_memory", "proc": "train", "free_gb": round(free, 2), "min_free_gb": a.min_free_gb,
                                "stats_lines": stats_lines(run)})
                     status = "low_memory"
@@ -364,7 +388,7 @@ def main() -> None:
                 hung = code is None and now - last_progress > a.hang_minutes * 60
                 if hung:
                     log.write({"event": "hang", "proc": "train", "minutes_without_stats": round((now - last_progress) / 60, 1)})
-                    kill_tree(train.p)
+                    kill_tree(train)
                     code = train.poll()
                 if code is not None:
                     lines = tail(train.err_path)
@@ -454,7 +478,7 @@ def main() -> None:
                 try:
                     c.p.wait(timeout=300)
                 except subprocess.TimeoutExpired:
-                    kill_tree(c.p)
+                    kill_tree(c)
     log.write({"event": "watchdog_end", "status": status, "train_restarts": train.restarts, "eval_restarts": ev.restarts})
     sys.exit(0 if status == "done" else 1)
 
