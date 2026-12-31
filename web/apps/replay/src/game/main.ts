@@ -246,8 +246,8 @@ function showError(e: unknown): void {
  * 落ちたとき（GAME_UI §9.23、S1-6）：何が起きたかと、細かい理由（そのまま）と「タイトルへ」。その対局は続けられない
  * （「タイトルへ」で局を進める側を作り直す。WASM が読めなかったときも、作り直した側がもう一度読みにいく）
  */
-function crash(cause: ErrorCause | "connection", message: string, model?: string, mismatch = false): void {
-  const t = crashText(cause, model, mismatch);
+function crash(cause: ErrorCause | "connection", message: string, model?: string, mismatch = false, late = false): void {
+  const t = crashText(cause, model, mismatch, late);
   $("crashHead").textContent = t.head;
   $("crashWhat").textContent = t.what;
   $("crashDetail").textContent = message;
@@ -1390,7 +1390,7 @@ function connect(): GameClient {
       rejected.push(m.action);
       showError(`送れませんでした：${m.message}`);
     } else if (m.type === "error") {
-      if (m.fatal) crash(m.cause ?? "game", m.message, m.model, m.mismatch === true);
+      if (m.fatal) crash(m.cause ?? "game", m.message, m.model, m.mismatch === true, m.late === true);
       else showError(m.message);
     } else if (m.type === "loading") $("loading").hidden = m.done || !$("crash").hidden;
   });
@@ -1865,7 +1865,8 @@ function wireOnline(c: OnlineClient): void {
         break;
       case "error":
         reason = m.message;
-        if (config) crash(m.cause ?? "connection", m.cause ? m.message : onlineNote(m.message));
+        // late：サーバーの AI の推論が上限に間に合わず、この対局だけを止めた（Q-対戦-1 の答え b'）
+        if (config) crash(m.cause ?? "connection", m.cause ? m.message : onlineNote(m.message), undefined, false, m.late === true);
         else back(onlineNote(m.message));
         break;
     }

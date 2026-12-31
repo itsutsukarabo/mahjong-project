@@ -14,7 +14,7 @@ import { runTable, type StandinLine, type TableEngine, type TableReply } from "@
 import type { WindowWaits, WinAt } from "@mj/engine/win-wait";
 import { tableSession } from "./engine.ts";
 import { checkUpdate, LeakError } from "./guard.ts";
-import { InferError, type Models } from "./models.ts";
+import { InferError, InferLate, type Models } from "./models.ts";
 import type { GameEnd, GameRecord } from "./records.ts";
 import type { Room } from "./rooms.ts";
 
@@ -26,7 +26,7 @@ export const ALL_GONE_MS = 60_000;
 export interface MatchOptions {
   engineGit: string;
   /** 学習したモデル（AI の席に選べるもの。なければ RuleBot だけ） */
-  models?: Pick<Models, "list" | "refusal" | "problems" | "fits" | "opponent" | "waits">;
+  models?: Pick<Models, "list" | "refusal" | "problems" | "fits" | "opponent" | "waits"> & Partial<Pick<Models, "inferStatus">>;
   /** 待ちの範囲（既定は 1 人の対局と同じ。テストだけが替える） */
   pacing?: Pacing;
   clock?: Clock;
@@ -129,7 +129,7 @@ export class Match {
     const pacer = new Pacer(this.opts.pacing ?? DEFAULT_PACING, this.clock);
     try {
       const bot: Opponent = { name: "RuleBot", choose: async (i) => s.rulebot(i.seat) };
-      const ai = this.room.seats.map((x) => (x.kind === "ai" && x.model !== null ? this.opts.models!.opponent(x.model) : null));
+      const ai = this.room.seats.map((x) => (x.kind === "ai" && x.model !== null ? this.opts.models!.opponent(x.model, this.gameId) : null));
       await runTable(engine, this.seats, (seat) => ai[seat] ?? bot, pacer, {
         // サーバーの中で数えるだけ（だれにも送らない）
         aiDone: (x) => x.seats.some((i) => ai[i]) && this.opts.models!.waits.add(x),
@@ -184,7 +184,7 @@ export class Match {
       if (late) return;
       this.keep(e instanceof LeakError ? "leak" : e instanceof InferError ? "model_error" : "error");
       // 理由は送らない（中身から、ほかの席のことが分かるかもしれない）。AI が打てなくなったことだけは分ける（黙って RuleBot に替えない。GAME_UI §10.2.19）
-      for (const seat of this.seats) if (!this.gone.has(seat)) this.post(seat, { type: "error", message: "the game cannot go on", fatal: true, cause: e instanceof InferError ? "model" : "game" });
+      for (const seat of this.seats) if (!this.gone.has(seat)) this.post(seat, { type: "error", message: "the game cannot go on", fatal: true, cause: e instanceof InferError ? "model" : "game", ...(e instanceof InferLate ? { late: true as const } : {}) });
     } finally {
       // 部屋の状態（待機に戻す）は hub が決める
       try {

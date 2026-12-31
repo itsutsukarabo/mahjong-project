@@ -333,7 +333,7 @@ export type GameMessage =
    * worker（局を進める側そのものが止まった。Worker の error を画面の側の GameClient が同じ形にして渡す）
    */
   /** mismatch：相手のモデルが対局のルール・長さに合わないので始めなかった（cause は "model"。モデルは読めている。GAME_PROTOCOL §5） */
-  | { type: "error"; message: string; fatal?: boolean; cause?: ErrorCause; model?: string; mismatch?: true }
+  | { type: "error"; message: string; fatal?: boolean; cause?: ErrorCause; model?: string; mismatch?: true; late?: true }
   | { type: "selfplay"; result: SelfplayResult }
   /** shape：そのルールの卓の形（第29版で time をなくした：持ち時間は rules_view の full の time） */
   | { type: "models"; results: Record<string, ModelCheck>; shape: RulesShape; /** 問い合わせ（check_models）の番号 */ id?: number }

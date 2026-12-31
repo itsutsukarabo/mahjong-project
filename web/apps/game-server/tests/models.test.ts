@@ -2,14 +2,17 @@
 // モデルは小さな偽物（fake-model.ts。読み込みと推論の道は本物と同じ）。本物のモデルの確かめは最後の 1 本（写した PC だけ。CI には写しがないので飛ぶ）
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { EventEmitter } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { Worker } from "node:worker_threads";
 import { type Opponent, toInputs } from "@mj/engine/policy";
 import { check_full_log } from "@mj/engine/wasm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { fullOf } from "../src/engine.ts";
 import { AiWaits, findModels, InferError, Models } from "../src/models.ts";
+import type { InferJob, InferReply, InferSetup } from "../src/infer.ts";
 import type { MatchOptions } from "../src/match.ts";
 import type { GameRecord } from "../src/records.ts";
 import type { SeatSpec } from "../src/rooms.ts";
@@ -167,6 +170,32 @@ const wrapped = (choose: (o: Opponent, i: Parameters<Opponent["choose"]>[0]) => 
   },
 });
 
+/**
+ * 本物の推論の糸（infer.ts）を中に持ち、answers 回答えた後は黙る糸（わざと遅い糸）。dieAt があれば、その回の頼みで中の糸を止める（糸が落ちる）。
+ * Models から見ると Worker と同じ（message・error・exit・postMessage・terminate）
+ */
+function slowThread(setup: InferSetup, answers: number, onAnswer: () => void, dieAt?: number): Worker {
+  const real = new Worker(fileURLToPath(new URL("../src/infer.ts", import.meta.url)), { workerData: setup });
+  const fake = new EventEmitter() as EventEmitter & Pick<Worker, "postMessage" | "terminate">;
+  let asked = 0;
+  let done = 0;
+  real.on("message", (m: InferReply) => {
+    if ("ready" in m) return void fake.emit("message", m);
+    if (done >= answers) return;
+    done++;
+    onAnswer();
+    fake.emit("message", m);
+  });
+  real.on("error", (e) => fake.emit("error", e));
+  real.on("exit", (c) => fake.emit("exit", c));
+  fake.postMessage = (m: InferJob) => {
+    if (++asked === dieAt) return void real.terminate();
+    real.postMessage(m);
+  };
+  fake.terminate = () => real.terminate();
+  return fake as unknown as Worker;
+}
+
 describe("games with a learned model", () => {
   it.each([["single", SINGLE, [H, H, ai(SINGLE)]], ["hanchan", HANCHAN, [ai(HANCHAN), H, H]], ["single", SINGLE, [ai(SINGLE), H, ai(SINGLE)]]] as const)("%s with %s to the end; the log names the model and passes the check", async (length, id, seats) => {
     const { ps, start, logs } = table([...seats], { models, length });
@@ -262,23 +291,72 @@ describe("when the model cannot answer", () => {
     expect(fine.logs).toEqual([]);
   });
 
-  it("the inference thread dies: the game stops, the list gets empty, new rooms with a model are refused, RuleBot rooms still work", async () => {
-    const mine = await Models.load(both);
+  // Q-対戦-1 の答え b'（オーナー 2026-12-31）：上限を越えたら、その推論を頼んだ対局だけを止め（RuleBot に替えない）、糸を作り直し、
+  // ほかの卓の並んでいた推論は新しい糸に頼み直す。一覧は空にしない。止めた回数・対局・queue_ms・run_ms は /status（inferStatus）と記録に
+  it("an answer later than the limit stops only the game that asked; the thread is made again, the other table goes on with it, and the status counts it", async () => {
+    const logs: string[] = [];
+    const answered = [0, 0];
+    // 1 本目の糸は 6 回答えた後は黙る（わざと遅い糸）。2 本目からは本物のまま
+    const mine = await Models.load(both, { inferMaxMs: 1000, spawn: (setup, gen) => slowThread(setup, gen === 0 ? 6 : Infinity, () => answered[Math.min(gen, 1)]!++), log: (l) => logs.push(l) });
+    const got: GameRecord[] = [];
+    const a = table([H, H, ai(SINGLE)], { models: mine, record: (g) => got.push(g) });
+    const b = table([H, H, ai(SINGLE)], { models: mine, record: (g) => got.push(g), seed: "0x9" });
+    a.start();
+    b.start();
+    await Promise.all([...a.ps, ...b.ps].map((p) => p.ended));
+    await until(() => got.length === 2, "both recorded");
+    // ① 止まったのは 1 卓だけ（理由は「間に合わなかった」）、② もう 1 卓は終わりまで
+    const ends = got.map((g) => g.end).sort();
+    expect(ends).toEqual(["finished", "model_error"]);
+    const stoppedGame = got.find((g) => g.end === "model_error")!.game_id;
+    const late = a.ps[0]!.of("error").length ? a : b;
+    const fine = late === a ? b : a;
+    for (const p of late.ps) expect(p.of("error")).toEqual([{ type: "error", message: "the game cannot go on", fatal: true, cause: "model", late: true }]);
+    for (const p of fine.ps) {
+      expect(p.of("error")).toEqual([]);
+      expect(p.of("update").some((u) => (u as Update).over)).toBe(true);
+    }
+    // ③ 新しい糸が答えた（もう 1 卓の残りは全部 2 本目の糸）
+    expect(answered[0]).toBe(6);
+    expect(answered[1]).toBeGreaterThan(10);
+    // ④ 数と、止めた対局・その時の内わけ（並んだ時間 ＋ 推論の時間 ＝ 上限の 1 秒）
+    const st = mine.inferStatus();
+    expect(st).toMatchObject({ max_ms: 1000, late: 1, thread: 0, respawns: 1, broken: false, waiting: 0 });
+    expect(st.stopped).toHaveLength(1);
+    expect(st.stopped[0]).toMatchObject({ game_id: stoppedGame, model: SINGLE, why: "late" });
+    expect(st.stopped[0]!.queue_ms + st.stopped[0]!.run_ms).toBeGreaterThanOrEqual(999);
+    expect(logs.join("\n")).toMatch(new RegExp(`inference late: game ${stoppedGame} stopped \\(model ${SINGLE}, queue_ms [0-9.]+, run_ms [0-9.]+\\)`));
+    // 一覧は空にしない・モデルの部屋はまた作れる
+    expect(mine.list).toEqual(models.list);
+    expect(mine.refusal(SINGLE, { base: "tenhou-sanma", edits: { "table.length": "single" } })).toBeNull();
+    const again = table([H, H, ai(SINGLE)], { models: mine });
+    again.start();
+    await Promise.all(again.ps.map((p) => p.ended));
+    expect(again.ps[0]!.of("error")).toEqual([]);
+    await mine.close();
+  }, 120_000);
+
+  it("the inference thread dies: the game that was being thought about stops, the thread is made again, the list stays, new games with a model work", async () => {
+    const logs: string[] = [];
+    let gens = 0;
+    const mine = await Models.load(both, { spawn: (setup, gen) => ((gens = gen + 1), slowThread(setup, Infinity, () => {}, gen === 0 ? 4 : undefined)), log: (l) => logs.push(l) });
     const t = table([H, H, ai(SINGLE)], { models: mine });
-    const usual = t.ps[0]!.pick;
-    let n = 0;
-    t.ps[0]!.pick = (u) => (++n === 2 && void mine.close(), usual(u));
     t.start();
     await Promise.all(t.ps.map((p) => p.ended));
-    expect(t.ps[0]!.of("error")[0]).toMatchObject({ cause: "model" });
-    expect(mine.list).toEqual([]);
-    const q = table([H, H, ai(null)], { models: mine });
+    // 落ちた時は「間に合わなかった」ではない
+    expect(t.ps[0]!.of("error")).toEqual([{ type: "error", message: "the game cannot go on", fatal: true, cause: "model" }]);
+    // 作り直しは裏で（対局を止めるのが先）
+    await until(() => mine.inferStatus().respawns === 1, "the thread is made again");
+    expect(mine.inferStatus()).toMatchObject({ late: 0, thread: 1, respawns: 1, broken: false });
+    expect(gens).toBe(2);
+    expect(mine.list).toEqual(models.list);
+    const q = table([H, H, ai(SINGLE)], { models: mine });
     q.start();
     await Promise.all(q.ps.map((p) => p.ended));
     expect(q.ps[0]!.of("error")).toEqual([]);
-    q.ps[0]!.say({ type: "hello", protocol: q.ps[0]!.of("hello")[0]!.protocol, screen: "x" });
-    expect(mine.refusal(SINGLE, { base: "tenhou-sanma", edits: { "table.length": "single" } })).toMatch(/stopped working/);
-  });
+    expect(logs.join("\n")).toMatch(/inference thread: game .+ stopped/);
+    await mine.close();
+  }, 120_000);
 });
 
 // 本物のモデル（git にはない。pnpm models で写した PC だけ）：書き出しの確かめの資料で、PyTorch と同じ手になるか

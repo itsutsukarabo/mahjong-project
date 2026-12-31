@@ -31,7 +31,8 @@ if (cfg.rooms === null) {
 // 待ちなし・受け口ごとの数の上限なし（Playwright のテスト用。待ちなしの対局は人よりずっと速く、上限に当たる）：外に出さないときにだけ効く。画面からは変えられない
 const noWait = process.env.MJ_GS_TEST_NO_WAIT === "1" && cfg.origin === null;
 // 学習したモデル：1 つでも使えなければ、ここで止まる
-const models = cfg.models ? await Models.load(cfg.models) : undefined;
+// 推論が上限を越えた・糸が落ちた時は、その対局だけを止めて糸を作り直し、ここ（サーバーの記録）に 1 行ずつ書く（GAME_SERVER_GUIDE §2.10）
+const models = cfg.models ? await Models.load(cfg.models, { log: (l) => console.error(l) }) : undefined;
 // 待ちなしのテストで結果の窓を出す：MJ_GS_TEST_WIN（ms）は、OK のある窓で画面が自分から押すまでの長さ（本当は 5 秒）。演出・余り・OK のない窓は本当の長さ
 const testWin = noWait ? Number(process.env.MJ_GS_TEST_WIN ?? 0) : 0;
 const server = await startServer(cfg, {

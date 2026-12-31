@@ -17,11 +17,38 @@ import type { InferJob, InferReply, InferSetup } from "./infer.ts";
 
 /** 同時に載せる数の上限（メモリ：GAME_UI §10.2.19） */
 export const MODELS_MAX = 2;
-/** 1 回の推論を待つ上限。超えたら壊れたとみなす */
-const INFER_MAX_MS = 10_000;
+/**
+ * 1 回の推論を待つ上限（頼んでから答えまで。並ぶ時間 queue_ms も入る）。越えたら、その推論を頼んだ対局だけを止め、推論の糸を作り直す
+ * （Q-対戦-1 の答え b'、オーナー 2026-12-31。GAME_SERVER_GUIDE §2.10）
+ */
+export const INFER_MAX_MS = 10_000;
+/** 糸を作り直すのを続けて試す回数（全部だめなら、モデルは使えなくなる：一覧が空・モデルの部屋は断る） */
+const RESPAWN_TRIES = 3;
+/** /status に出す、止めた対局の数（新しい方から） */
+const STOPPED_KEEP = 50;
 
 /** 推論できなかった（対局は止める） */
 export class InferError extends Error {}
+/** 上限の時間に答えが来なかった（その対局だけを止める。画面には「AI の考えが間に合わなかった」と出す） */
+export class InferLate extends InferError {}
+
+/** 推論の上限を越えて止めた対局 1 つ（/status の infer.stopped。ms は 0.1 に丸める） */
+export interface InferStop {
+  game_id: string;
+  model: string;
+  at: string;
+  /** late：上限を越えた／thread：糸が落ちた時に推論していた */
+  why: "late" | "thread";
+  queue_ms: number;
+  run_ms: number;
+}
+/** Models.load の任意の設定（テストで上限を短くし、遅い糸を入れる） */
+export interface ModelsOptions {
+  inferMaxMs?: number;
+  /** 推論の糸を作る（既定は infer.ts）。gen は何番目の糸か（0 から） */
+  spawn?: (setup: InferSetup, gen: number) => Worker;
+  log?: (line: string) => void;
+}
 /** 推論の糸の 1 つの答え（logits と、糸の中で測った内わけ） */
 type Inferred = { logits: Float32Array } & InferStats;
 
@@ -86,53 +113,96 @@ export class AiWaits {
   }
 }
 
+/** 頼んだ推論 1 つ（答えを待つ間） */
+interface Job {
+  n: number;
+  model: number;
+  inputs: InferJob["inputs"];
+  game: string;
+  /** 今の糸に頼んだ時刻（作り直しの間は null） */
+  posted: number | null;
+  timer: ReturnType<typeof setTimeout> | null;
+  resolve: (x: Inferred) => void;
+  reject: (e: Error) => void;
+}
+
+/** 推論の糸を作り、全部のモデルを読み、1 回ずつ動かすまで待つ */
+function ready(worker: Worker): Promise<Worker> {
+  return new Promise((resolve, reject) => {
+    const why = (what: string) => reject(new Error(`the models cannot be run: ${what}`));
+    worker.once("message", () => resolve(worker));
+    worker.once("error", (e) => why(e instanceof Error ? e.message : String(e)));
+    worker.once("exit", (c) => why(`exit ${c}`));
+  });
+}
+
 export class Models {
   readonly waits = new AiWaits();
   private readonly loaded: Loaded[];
-  private readonly worker: Worker;
-  private readonly pending = new Map<number, { resolve: (x: Inferred) => void; reject: (e: Error) => void }>();
+  private readonly setup: InferSetup;
+  private readonly opts: ModelsOptions;
+  private readonly maxMs: number;
+  private worker: Worker;
+  private gen = 0;
+  /** 頼んだ順（糸は 1 つずつ順に動かすので、先頭が今動いている推論） */
+  private readonly pending = new Map<number, Job>();
   private n = 0;
+  /** 今の糸から最後に答えが来た時刻（先頭の推論が動き始めた時刻の見積もり） */
+  private lastReply = performance.now();
+  private respawning: Promise<void> | null = null;
+  private closed = false;
   private readonly checked = new Map<string, string[]>();
   private broken: InferError | null = null;
+  private readonly counts = { late: 0, thread: 0, respawns: 0 };
+  private readonly stopped: InferStop[] = [];
 
-  private constructor(loaded: Loaded[], worker: Worker) {
+  private constructor(loaded: Loaded[], setup: InferSetup, worker: Worker, opts: ModelsOptions) {
     this.loaded = loaded;
+    this.setup = setup;
+    this.opts = opts;
+    this.maxMs = opts.inferMaxMs ?? INFER_MAX_MS;
     this.worker = worker;
-    worker.on("message", (m: InferReply) => {
-      if ("ready" in m) return;
-      const p = this.pending.get(m.n);
-      this.pending.delete(m.n);
-      if ("error" in m) p?.reject(new InferError(m.error));
-      else p?.resolve({ logits: m.logits, run_ms: m.run_ms, queue_ms: m.queue_ms });
-    });
-    worker.on("error", (e) => this.fail(e instanceof Error ? e : new Error(String(e))));
-    worker.on("exit", (c) => this.fail(new Error(`the inference thread ended (${c})`)));
+    this.listen(worker);
   }
 
   /** 調べて、別のスレッドに全部読み込み、1 回ずつ動かすまで待つ */
-  static async load(dir: string): Promise<Models> {
+  static async load(dir: string, opts: ModelsOptions = {}): Promise<Models> {
     const loaded = findModels(dir);
     const setup: InferSetup = {
       wasm: ortWasm(),
       models: loaded.map(({ file, manifest }) => ({ file, output: manifest.outputs[0]?.name ?? "logits", warmup: warmup(manifest) as InferJob["inputs"] })),
     };
-    const worker = new Worker(entry, { workerData: setup });
-    // 読み終わる前の失敗は、ここで起動を止める（終わった後の失敗は constructor の受け口が見る）
-    await new Promise<void>((resolve, reject) => {
-      const why = (what: string) => reject(new Error(`the models cannot be run: ${what}`));
-      worker.once("message", () => resolve());
-      worker.once("error", (e) => why(e instanceof Error ? e.message : String(e)));
-      worker.once("exit", (c) => why(`exit ${c}`));
-    });
-    return new Models(loaded, worker);
+    // 読み終わる前の失敗は、ここで起動を止める（終わった後の失敗は listen の受け口が見る）
+    const worker = await ready(Models.spawn(setup, 0, opts));
+    return new Models(loaded, setup, worker, opts);
   }
 
-  /** 部屋を作る人に見せる一覧（壊れた後は空） */
+  private static spawn(setup: InferSetup, gen: number, opts: ModelsOptions): Worker {
+    return opts.spawn ? opts.spawn(setup, gen) : new Worker(entry, { workerData: setup });
+  }
+
+  private listen(worker: Worker): void {
+    worker.on("message", (m: InferReply) => {
+      if ("ready" in m || worker !== this.worker) return;
+      this.lastReply = performance.now();
+      const p = this.pending.get(m.n);
+      if (!p) return;
+      this.pending.delete(m.n);
+      if (p.timer) clearTimeout(p.timer);
+      if ("error" in m) p.reject(new InferError(m.error));
+      else p.resolve({ logits: m.logits, run_ms: m.run_ms, queue_ms: m.queue_ms });
+    });
+    const died = (what: string) => worker === this.worker && !this.closed && !this.respawning && this.lost("thread", what);
+    worker.on("error", (e) => died(e instanceof Error ? e.message : String(e)));
+    worker.on("exit", (c) => died(`the inference thread ended (${c})`));
+  }
+
+  /** 部屋を作る人に見せる一覧（糸を作り直せなくなった後は空） */
   get list(): ServerModel[] {
     return this.broken ? [] : this.loaded.map(({ id }) => ({ id }));
   }
 
-  /** そのルールで、モデルごとに使えるか（部屋の様子の models。壊れた後は空） */
+  /** そのルールで、モデルごとに使えるか（部屋の様子の models。糸を作り直せなくなった後は空） */
   fits(rules: RoomRules): ModelFit[] {
     return this.broken ? [] : this.loaded.map(({ id }) => ({ id, problems: this.problems(id, rules) }));
   }
@@ -159,40 +229,116 @@ export class Models {
     return p.length ? `this model does not play these rules: ${p.join(", ")}` : null;
   }
 
-  /** その席の打ち手（確率の一番高い手）。推論できなければ choose が失敗し、対局は止まる（RuleBot に替えない） */
-  opponent(id: string): Opponent {
+  /**
+   * その席の打ち手（確率の一番高い手）。推論できなければ choose が失敗し、対局は止まる（RuleBot に替えない）。
+   * game は対局の game_id（上限を越えて止めた対局として /status と記録に出す）
+   */
+  opponent(id: string, game = "?"): Opponent {
     const model = this.loaded.findIndex((x) => x.id === id);
     const { manifest } = this.loaded[model]!;
     // 直前の判断の推論の内わけ（推論の糸の中の推論の時間と順番待ち）。記録の decision の行の run_ms・queue_ms（GAME_PROTOCOL §5.4）
     let last: InferStats | null = null;
     const logits = async (row: Row) => {
-      const r = await this.infer(model, toInputs(manifest, row) as InferJob["inputs"]);
+      const r = await this.infer(model, toInputs(manifest, row) as InferJob["inputs"], game);
       last = { run_ms: r.run_ms, queue_ms: r.queue_ms };
       return r.logits;
     };
     return Object.assign(new OnnxOpponent({ manifest, logits }, "greedy", action_name, new Timing()), { lastStats: () => last });
   }
 
-  private infer(model: number, inputs: InferJob["inputs"]): Promise<Inferred> {
+  /** 推論の上限の扱いの数（/status の infer。サーバーの中だけ） */
+  inferStatus(): { max_ms: number; late: number; thread: number; respawns: number; broken: boolean; waiting: number; stopped: InferStop[] } {
+    return { max_ms: this.maxMs, ...this.counts, broken: this.broken !== null, waiting: this.pending.size, stopped: [...this.stopped] };
+  }
+
+  private infer(model: number, inputs: InferJob["inputs"], game: string): Promise<Inferred> {
     if (this.broken) return Promise.reject(this.broken);
+    if (this.closed) return Promise.reject(new InferError("the models are closed"));
     const n = ++this.n;
     return new Promise((resolve, reject) => {
-      const t = setTimeout(() => {
-        this.fail(new Error(`no answer from the inference thread in ${INFER_MAX_MS} ms`));
-        void this.worker.terminate();
-      }, INFER_MAX_MS);
-      this.pending.set(n, { resolve: (x) => (clearTimeout(t), resolve(x)), reject: (e) => (clearTimeout(t), reject(e)) });
-      this.worker.postMessage({ n, model, inputs } satisfies InferJob);
+      const job: Job = { n, model, inputs, game, posted: null, timer: null, resolve, reject };
+      this.pending.set(n, job);
+      // 作り直しの間は、糸ができてから頼む
+      if (!this.respawning) this.post(job);
     });
   }
 
-  private fail(e: Error): void {
-    this.broken ??= new InferError(e.message);
-    for (const p of this.pending.values()) p.reject(this.broken);
-    this.pending.clear();
+  private post(job: Job): void {
+    const now = performance.now();
+    // 糸が空いていれば、すぐ動き始める
+    if (this.pending.size === 1 || [...this.pending.values()].every((j) => j === job || j.posted === null)) this.lastReply = now;
+    job.posted = now;
+    job.timer = setTimeout(() => this.lost("late", `no answer from the inference thread in ${this.maxMs} ms`, job), this.maxMs);
+    this.worker.postMessage({ n: job.n, model: job.model, inputs: job.inputs } satisfies InferJob);
+  }
+
+  /**
+   * 推論が上限を越えた（late）か、糸が落ちた（thread）：その推論（late は越えた推論、thread は先頭の推論）を頼んだ対局だけを止め、
+   * 糸を作り直して、ほかの推論は新しい糸に頼み直す（落とさない）
+   */
+  private lost(why: "late" | "thread", what: string, job?: Job): void {
+    const head = this.pending.values().next().value as Job | undefined;
+    const hit = job ?? head;
+    if (hit) {
+      const now = performance.now();
+      // 糸は 1 つずつ順に動かす：先頭なら、前の答えから今までが推論の時間、それより前が並んだ時間。先頭でなければ、ずっと並んでいた
+      const posted = hit.posted ?? now;
+      const began = hit === head ? Math.max(posted, this.lastReply) : now;
+      const r = (v: number) => Math.round(v * 10) / 10;
+      const stop: InferStop = { game_id: hit.game, model: this.loaded[hit.model]!.id, at: new Date().toISOString(), why, queue_ms: r(began - posted), run_ms: r(now - began) };
+      this.pending.delete(hit.n);
+      if (hit.timer) clearTimeout(hit.timer);
+      this.counts[why]++;
+      this.stopped.push(stop);
+      if (this.stopped.length > STOPPED_KEEP) this.stopped.shift();
+      this.opts.log?.(`inference ${why}: game ${stop.game_id} stopped (model ${stop.model}, queue_ms ${stop.queue_ms}, run_ms ${stop.run_ms}): ${what}`);
+      hit.reject(why === "late" ? new InferLate(what) : new InferError(what));
+    }
+    this.respawn();
+  }
+
+  /** 糸を作り直す。並んでいた推論は、新しい糸ができたら頼み直す（上限の時間は頼み直した時から数える） */
+  private respawn(): void {
+    if (this.respawning || this.closed) return;
+    for (const j of this.pending.values()) {
+      if (j.timer) clearTimeout(j.timer);
+      j.timer = null;
+      j.posted = null;
+    }
+    const old = this.worker;
+    // 古い糸の答え・終わりは、もう見ない（listen は worker が今の糸かを見る）
+    this.respawning = (async () => {
+      void old.terminate();
+      for (let i = 1; i <= RESPAWN_TRIES && !this.closed; i++) {
+        try {
+          const w = await ready(Models.spawn(this.setup, ++this.gen, this.opts));
+          if (this.closed) return void w.terminate();
+          this.worker = w;
+          this.listen(w);
+          this.counts.respawns++;
+          this.opts.log?.(`inference thread ${this.gen} is running (${this.pending.size} waiting requests sent again)`);
+          this.respawning = null;
+          for (const j of [...this.pending.values()]) this.post(j);
+          return;
+        } catch (e) {
+          this.opts.log?.(`inference thread ${this.gen} could not start (${i}/${RESPAWN_TRIES}): ${e instanceof Error ? e.message : String(e)}`);
+        }
+      }
+      this.broken = new InferError("the inference thread could not be started again");
+      for (const j of this.pending.values()) j.reject(this.broken);
+      this.pending.clear();
+      this.respawning = null;
+    })();
   }
 
   async close(): Promise<void> {
+    this.closed = true;
+    for (const j of this.pending.values()) {
+      if (j.timer) clearTimeout(j.timer);
+      j.reject(new InferError("the models are closed"));
+    }
+    this.pending.clear();
+    await this.respawning;
     await this.worker.terminate();
   }
 }

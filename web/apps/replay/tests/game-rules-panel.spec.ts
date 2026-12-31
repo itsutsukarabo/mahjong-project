@@ -313,6 +313,22 @@ test("the pause menu's ルール: on a wide window it closes the menu and the ga
   expect(await page.evaluate(() => window.__game.paused())).toBe(false);
 });
 
+// オンラインで、サーバーの AI の推論が上限に間に合わず、その対局だけを止めた（error の late、Q-対戦-1 の答え b'、GAME_PROTOCOL §5.6 第31版）：
+// 止まった理由を画面に出す（late のない error は、今までどおり「動かなくなった」）。onlineTable（偽のサーバーの卓）を使うのでここに置く
+for (const late of [true, false])
+  test(`online: the server stops the game because its AI ${late ? "was too late" : "stopped working"}, and the screen says which`, async ({ page }) => {
+    const [first] = untilChoices("tenhou-sanma", 1) as [Record<string, unknown>];
+    const s = await onlineTable(page, "tenhou-sanma", 1920, 1080, false);
+    s.ws().send(JSON.stringify({ type: "update", ...first }));
+    await expect.poll(() => page.evaluate(() => window.__game.choices() !== null), { timeout: hang(30_000) }).toBe(true);
+    s.ws().send(JSON.stringify({ type: "error", message: "the game cannot go on", fatal: true, cause: "model", ...(late ? { late: true } : {}) }));
+    await expect(page.locator("#crash")).toBeVisible();
+    expect(await page.locator("#crash").getAttribute("data-cause")).toBe("model");
+    await expect(page.locator("#crashHead")).toHaveText("対局を続けられません");
+    if (late) await expect(page.locator("#crashWhat")).toContainText("サーバーの AI の考えが間に合わなかった");
+    else await expect(page.locator("#crashWhat")).toContainText("サーバーの AI が動かなくなった");
+  });
+
 test("online, over the table: the panel closes when the choices of your turn come; on the side it stays", async ({ page }) => {
   const [first, next, third] = untilChoices("tenhou-sanma", 3) as [Record<string, unknown>, Record<string, unknown>, Record<string, unknown>];
   const s = await onlineTable(page, "tenhou-sanma", 1024, 768, false);
