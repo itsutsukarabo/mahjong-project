@@ -165,8 +165,17 @@ test("the fixed layout shows 和了局の収支 alone on a graphs 3 page after g
   expect(await shownCharts(page)).toEqual(["chart-hora_net"]);
   expect(await fits(page)).toEqual({ over: 0, credits: true });
   // 回る順：グラフ 1 → グラフ 2 → グラフ 3 → 最新の評価 → グラフ 1
+  // 見始めた所から 9 ページが、どこから始まってもこの輪の順（重い時は開いてから見始めるまでに 1 ページ目が過ぎていることがある：
+  // 2026-12-31 23:3x 手元で ["charts2", …] から見えて落ちた。見始めを 1.5 秒遅らせた 2 回目で、その形をいつも確かめる）
+  const ring = ["charts", "charts2", "charts3", "eval"];
+  const inRing = (seen: string[]) => seen.length === 9 && ring.includes(seen[0]!) && seen.every((p, i) => p === ring[(ring.indexOf(seen[0]!) + i) % ring.length]);
   await open(page, "f2", "&layout=fixed&seat=0&pagesec=1", "");
-  expect((await turns(page)).slice(0, 9)).toEqual(["charts", "charts2", "charts3", "eval", "charts", "charts2", "charts3", "eval", "charts"]);
+  const first = await turns(page);
+  expect(inRing(first), JSON.stringify(first)).toBe(true);
+  await open(page, "f2", "&layout=fixed&seat=0&pagesec=1", "");
+  await page.waitForTimeout(1500);
+  const late = await turns(page);
+  expect(inRing(late), JSON.stringify(late)).toBe(true);
 });
 
 test("a run of another stage (1b) has no 和了局の収支: no graph, no word in the tips", async ({ page }) => {
