@@ -248,6 +248,8 @@ bash tools/check.sh
 - **回す段は、変えた所で選ぶ**（案 A、オーナー 2026-12-30）：
   - push.sh は、取り込んだ main の番号を `MJ_CHECK_BASE` で渡す。check.sh は、`tools/check_select.py` の表で、`BASE...HEAD` の変えた所から段（fmt・gen・ci・clippy・mjpy・rust・web・pytest・pydocs）を選ぶ。例：web だけなら gen・web、python だけなら gen・mjpy・pytest。Rust・rules・fixtures・tools と、表にない所は全部
   - 全部を回すのは、BASE がない時（pre-push のフック・手で `bash tools/check.sh` を回す時）と `MJ_CHECK_ALL=1` の時（例：`MJ_CHECK_ALL=1 bash tools/push.sh …`）。全部の検査は、push の後の CI と nightly
+  - 消すだけの push（送る側の sha が全部 0）では、フックは検査を回さない
+  - 作業フォルダの git push でフックが検査を回す時は、Idle の優先度（`nice -n 19`）・OMP/MKL 1・RAYON 2・cargo のテスト 6 本（決まっていればその値）。push.sh の push 用の作業フォルダ（`~/.mj-push-wt`）の中では今までどおり
   - 選んだ段と理由は、check.log の `== stages:` の行と、mj-push-log の `stages=`・`reason=` に残る
   - **手元で飛ばした段が CI か nightly で落ちたら、すぐ直し、その落ち方を捕まえる行を表に 1 本足す**（テストも付ける）
 - **`mj_py` は検査のたびに手元のコードから作る**（2026-12-13）：`target/check-mj-py/` に置き、Python のテストにだけ `PYTHONPATH` で使わせる。uv は `mj-core` などの変更では `.venv` の `mj_py` を作り直さないので、古いエンジンのまま D-147 の A テストが通ることがあった。`.venv` は入れ替えない（動いている学習が読み込んでいることがある）ので、手で `uv run` するときは今までどおり `uv sync --reinstall-package mj-py` が要る。変更がなければ 0.2 秒、`mj-core` を変えた後で 9 秒［実測：2026-12-13、CPU はほかの作業で混んだ状態］
