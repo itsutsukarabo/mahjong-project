@@ -616,7 +616,14 @@ def supervise(a, argv: list[str]) -> None:
     fails: list[float] = []
     while True:
         p = subprocess.Popen(child_args)
-        atomic_write(out / "pids.json", json.dumps({"supervisor": os.getpid(), "child": p.pid, "started_at": now_iso(), "port": a.port}))
+        rec = {"supervisor": os.getpid(), "child": p.pid, "started_at": now_iso(), "port": a.port}
+        if os.name == "nt":
+            # stop の照合に使う作られた時刻（SESSION_RULES 8 版 §6：tools/launch_hidden.py --stop と同じ止め方）
+            from .watchdog import launch_hidden
+
+            lh = launch_hidden()
+            rec |= {"supervisor_created": lh.created_at(os.getpid()), "child_created": lh.created_at(p.pid)}
+        atomic_write(out / "pids.json", json.dumps(rec))
         code = p.wait()
         now = time.time()
         fails = [t for t in fails if now - t < 600] + [now]
@@ -625,27 +632,49 @@ def supervise(a, argv: list[str]) -> None:
         time.sleep(min(60.0, 2.0 ** min(len(fails), 6)))
 
 
-def stop_cmd(a) -> None:
-    """pids.json に書いた自分のプロセス（見張り役と子）だけを止める"""
+def stop_cmd(a) -> bool:
+    """pids.json に書いた自分のプロセス（見張り役と子）だけを止める。止め切れたら True。
+    Windows（SESSION_RULES 8 版 §6、オーナー 2027-01-01）：taskkill /T は使わず、tools/launch_hidden.py --stop と同じ止め方
+    （PID と作られた時刻で照合し、作られた時刻が親より後の子だけをたどった木を親から先に 1 つずつ止める）。pids.json に作られた時刻がない
+    （この直しの前に起動した）か、照合が通らなければ止めない（pids.json も残す）"""
     pf = Path(a.out) / "pids.json"
     if not pf.exists():
         print("no pids.json")
-        return
+        return False
     pids = json.loads(pf.read_text(encoding="utf-8"))
+    ok_all = True
+    if os.name == "nt":
+        from .watchdog import launch_hidden
+
+        lh = launch_hidden()
+        recs = Path(a.out) / "stop_pids.jsonl"
     for k in ("supervisor", "child"):
         pid = pids.get(k)
         if not pid:
             continue
-        try:
-            if os.name == "nt":
-                # Windows の venv の python.exe は本体を子として起動するので、子まで止める（/T）
-                subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True)
-            else:
+        if os.name != "nt":
+            try:
                 os.kill(pid, 15)
-            print(f"stopped {k} {pid}")
-        except OSError as ex:
-            print(f"{k} {pid}: {ex}")
-    pf.unlink(missing_ok=True)
+                print(f"stopped {k} {pid}")
+            except OSError as ex:
+                print(f"{k} {pid}: {ex}")
+            continue
+        created = pids.get(f"{k}_created")
+        if created is None:
+            print(f"{k} {pid}: pids.json に作られた時刻がないので止めない（この直しの前に起動したもの。tools/launch_hidden.py --stop で止める）")
+            ok_all = False
+            continue
+        if lh.created_at(pid) is None and k == "child":
+            print(f"{k} {pid}: もういない（見張り役と一緒に止まった）")
+            continue
+        with open(recs, "a", encoding="utf-8", newline="\n") as f:
+            f.write(json.dumps({"name": k, "pid": pid, "created": created, "at": pids.get("started_at")}) + "\n")
+        ok, why = lh.stop(k, recs)
+        print(f"{k} {pid}: {why}")
+        ok_all = ok_all and ok
+    if ok_all:
+        pf.unlink(missing_ok=True)
+    return ok_all
 
 
 def main() -> None:
