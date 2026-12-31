@@ -173,7 +173,7 @@ test("the BGM piece (GAME_UI 8.6-2): auto and the pieces that are in; the choice
   const errors = await open(page, "botdelay=0");
   const creditIds = async () => {
     await page.locator("#titleCredits").click();
-    const ids = await page.locator("#creditList li").evaluateAll((ls) => ls.map((l) => (l as HTMLElement).dataset.id));
+    const ids = await page.locator("#creditList li").evaluateAll((ls) => ls.map((l) => (l as HTMLElement).dataset.id ?? ""));
     await page.locator("#creditsClose").click();
     return ids;
   };
