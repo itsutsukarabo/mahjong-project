@@ -173,7 +173,8 @@ test("a double ron one win at a time (resultHora): each window has the whole han
     };
   });
   const tiles = (HORAS[0]!.hand as { tehai: string[] }).tehai.length + 1 + (HORAS[0]!.hand as { melds: { consumed: string[]; pai?: string }[] }).melds.reduce((a, m) => a + m.consumed.length + (m.pai ? 1 : 0), 0);
-  const plain = (xs: string[]) => xs.filter((x) => !["dora", "aka", "ura", "kita"].includes(x)).length;
+  // 役の行に出るのはドラの類のほか（赤 7・虹 7 も「ドラ」に入る。オーナー 2026-12-31 の割り込みの 2）
+  const plain = (xs: string[]) => xs.filter((x) => !["dora", "aka", "ura", "kita", "red_seven", "rainbow_seven"].includes(x)).length;
   const FIRST = { actors: [0], full: [[0, tiles, plain(ids), 7]], points: ["134 点"], deltas: ["+134", "±0", "-134"], over: false };
   const SECOND = { actors: [0, 1], full: [[1, tiles, plain(ids.slice(1)), 7]], points: ["134 点", "110 点"], deltas: ["+134", "+110", "-244"], over: false };
   const setup = async (w: number, h: number, fever = false) => {
