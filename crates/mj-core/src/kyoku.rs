@@ -10,6 +10,7 @@
 
 use crate::action::Action;
 use crate::agari;
+use crate::effect::{Position, Site};
 use crate::event::*;
 use crate::rules::*;
 use crate::score::{self, PayCtx};
@@ -211,9 +212,12 @@ impl Meld {
 /// 白ポッチ・フィ萬・バ萬）だけを持っていた。ふつうの牌（[`Variant::Plain`]）の欄は使わない（0 のまま。種類の枚数 `c` から引いて出す）
 type MarkCounts = [[u8; NUM_VARIANTS]; NUM_KINDS];
 
-/// 印の付いた牌の並び順（[`Tile::sort_key`]：赤 → 虹 → 白ポッチ → フィ → バ。ふつうの牌はその後）
-const MARKS: [Variant; 5] = [
+/// 印の付いた牌の並び順（[`Tile::sort_key`]：赤 → 銀 → 金 → 虹 → 白ポッチ → フィ → バ。ふつうの牌はその後。
+/// 銀・金は牌の設定の卓だけ〔段 2 の T4〕で、今のキーの卓では 0 枚なので並びは前と同じ）
+const MARKS: [Variant; 7] = [
     Variant::Red,
+    Variant::Silver,
+    Variant::Gold,
     Variant::Rainbow,
     Variant::Pocchi,
     Variant::Fi,
@@ -327,7 +331,7 @@ impl Player {
         }
         for v in MARKS {
             for _ in 0..self.marked_of(k, v) {
-                out.push(Tile::with_variant(k, v).expect("marked tile"));
+                out.push(Tile::colored(k, v).expect("marked tile"));
             }
         }
         for _ in 0..self.plain_of(k) {
@@ -340,6 +344,16 @@ impl Player {
         let mut out = Vec::with_capacity(14);
         for k in TileKind::all() {
             self.push_tiles_of(k, &mut out);
+        }
+        out
+    }
+
+    /// 牌の効果を数える牌の全部（門前の牌と鳴いた面子の牌。牌の設定の卓の効き所の問い合わせに使う。段 2 の T4）。
+    /// ロンの和了牌は入っていない（呼ぶ側が足す）。抜いた牌は、牌の設定の卓ではまだ抜けない（validate が断る）
+    fn effect_tiles(&self) -> Vec<Tile> {
+        let mut out = self.tiles();
+        for m in &self.melds {
+            out.extend(m.tiles.iter().copied());
         }
         out
     }
@@ -1085,7 +1099,13 @@ impl Kyoku {
             Vec::new()
         };
         let dora = self.dora_kinds();
-        let aka = p.aka_total() + u8::from(!tsumo && win.is_red());
+        // 牌の設定の卓（段 2 の T4）：赤 5・赤 7・虹 7 の今の翻は使わず、牌の効果 1 を効き所「翻」から（Q12：役の名前は TileDora）
+        let set = !rules.tiles.set.is_empty();
+        let aka = if set {
+            0
+        } else {
+            p.aka_total() + u8::from(!tsumo && win.is_red())
+        };
         let w = WinInput {
             rules,
             hand: *hand,
@@ -1107,6 +1127,17 @@ impl Kyoku {
             aka,
             kita: p.kita,
         };
+        if set {
+            let extra = yaku::WinExtra {
+                nuki: p.nuki,
+                red_sevens: 0,
+                rainbow_sevens: 0,
+            };
+            let tiles = Self::win_effect_tiles(p, win, tsumo);
+            let table = crate::tile_table::TileTable::of(&rules.tiles);
+            let han = table.site_sum(Site::Han, &tiles, &Position::default());
+            return yaku::evaluate_ext_with(&w, &extra, u8::try_from(han).unwrap_or(u8::MAX));
+        }
         // 赤 7・虹 7（ロンの和了牌は手に入っていないので足す）
         let (red, rainbow) = p.seven_marks();
         let is7 = |v: Variant| !tsumo && win.variant() == v && win.kind().num() == Some(7);
@@ -1116,6 +1147,15 @@ impl Kyoku {
             rainbow_sevens: rainbow + u8::from(is7(Variant::Rainbow)),
         };
         yaku::evaluate_ext(&w, &extra)
+    }
+
+    /// 和了者 `p` の、牌の効果を数える牌の全部（ロンの和了牌を足す。段 2 の T4）
+    fn win_effect_tiles(p: &Player, win: Tile, tsumo: bool) -> Vec<Tile> {
+        let mut tiles = p.effect_tiles();
+        if !tsumo {
+            tiles.push(win);
+        }
+        tiles
     }
 
     /// 席 `seat` の人（手が `p`）の和了の状況（本物の和了の評価 `evaluate_player` と、観測の新しい版の `Kyoku::win_situation` の両方が使う）。
@@ -2380,6 +2420,8 @@ impl Kyoku {
         let rules = self.rules.clone();
         let sticks = self.kyotaku;
         let m = winners.len() as u32;
+        // 効果 8 の持ち点：この和了の点の受け取りより前（同時のロンでも、先の和了者の受け取りは入れない。§5.7）
+        let scores_before = self.scores.clone();
         // 白ポッチ（三元牌）を `tile` として和了するとき：点・アリス・`hora` の手牌を数える間だけ、ツモった牌を `tile` に替える
         let as_pocchi = match (loser, winners) {
             (None, &[w]) => self.drawn_as_pocchi(w).map(|d| (usize::from(w), d)),
@@ -2409,7 +2451,7 @@ impl Kyoku {
                 *s += d;
             }
             if rules.chips.enabled {
-                self.hora_chips(w, loser, &r);
+                self.hora_chips(w, loser, tile, &r, scores_before[usize::from(w)]);
             }
             let p = &self.players[usize::from(w)];
             let mut tehai = p.tiles();
@@ -2626,9 +2668,22 @@ impl Kyoku {
         score::hora_deltas(&self.rules, ctx, w, loser, r.base, pao, honba_on)
     }
 
-    fn hora_chips(&mut self, w: u8, loser: Option<u8>, r: &WinResult) {
-        let closed = self.players[usize::from(w)].closed();
-        let (d, items) = score::hora_chips(&self.rules, self.n, w, loser, r, closed);
+    fn hora_chips(&mut self, w: u8, loser: Option<u8>, tile: Tile, r: &WinResult, score: i32) {
+        let p = &self.players[usize::from(w)];
+        let closed = p.closed();
+        let (d, items) = if self.rules.tiles.set.is_empty() {
+            score::hora_chips(&self.rules, self.n, w, loser, r, closed)
+        } else {
+            // 牌の設定の卓（段 2 の T4）：牌の効果の祝儀（足す段・掛ける段）。ツモの和了牌は手の中にある
+            let tiles = Self::win_effect_tiles(p, tile, loser.is_none());
+            let table = crate::tile_table::TileTable::of(&self.rules.tiles);
+            let ct = score::ChipTiles {
+                table: &table,
+                tiles: &tiles,
+                pos: Position { score },
+            };
+            score::hora_chips_with(&self.rules, self.n, w, loser, r, closed, Some(&ct))
+        };
         for (x, y) in self.chip_deltas.iter_mut().zip(d) {
             *x += y;
         }

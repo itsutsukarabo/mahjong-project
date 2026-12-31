@@ -403,6 +403,8 @@ pub struct Forms {
     /// 1 種類 5 枚以上の牌がある（段 2 の T3、CUSTOM_TILES_PLAN §4.1）。5 進の表は 4 枚までなので、
     /// この時は表を使う今の関数を通さず、1 枚ずつ足して分解で調べる道（`waits_by`）を通る
     many: bool,
+    /// 牌の設定 `tiles.set` の卓（段 2 の T4）。枚数 0 の種類を待ちに数えないよう、今の表の道を通さない
+    set: bool,
 }
 
 impl Default for Forms {
@@ -415,6 +417,7 @@ impl Default for Forms {
             in_use: 0,
             copies: [4; NUM_KINDS],
             many: false,
+            set: false,
         }
     }
 }
@@ -433,6 +436,7 @@ impl Forms {
             in_use: bits(&mut TileKind::all().filter(|&k| copies[k.index()] > 0)),
             copies,
             many: copies.iter().any(|&n| n > 4),
+            set: !t.set.is_empty(),
         }
     }
 
@@ -450,6 +454,7 @@ impl Forms {
             && self.sevens == 0
             && !self.chiitoi_quads
             && !self.many
+            && !self.set
     }
 
     /// 1 種類 5 枚以上の牌がある卓か（段 2 の T3）

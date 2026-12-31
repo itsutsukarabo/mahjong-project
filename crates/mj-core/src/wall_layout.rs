@@ -249,6 +249,7 @@ mod tests {
                 kokushi_only: Vec::new(),
                 seven_as_nine: Vec::new(),
                 copies: Default::default(),
+                set: Vec::new(),
             },
             dora_indicator_slots: 1,
             layout: WallLayout::DeadWallConstant,

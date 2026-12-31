@@ -28,9 +28,12 @@ pub const FORMAT_VERSION_FEVER: &str = "0.9";
 pub const FORMAT_VERSION_FEVER_08: &str = "0.8";
 /// フィーバーのルールの牌譜の前の前の版。宣言の印（`reach.fever`）もない。読むだけで、書かない
 pub const FORMAT_VERSION_FEVER_OLD: &str = "0.7";
+/// 牌の設定の新しい形（`tiles.set` が空でない）の牌譜の版（段 2 の T4、Q-フィーバー-8 の答え、オーナー 2026-12-31。LOG_FORMAT §3.1）。
+/// 銀 `v`・金 `g` と、どの種類にも付く赤・虹の表記、祝儀の内訳 `tile`・`tile_mul`・`score_digit`、役 `TileDora` が出うる
+pub const FORMAT_VERSION_SET: &str = "1.0";
 /// 読める版
-pub const KNOWN_VERSIONS: [&str; 9] = [
-    "0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9",
+pub const KNOWN_VERSIONS: [&str; 10] = [
+    "0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9", "1.0",
 ];
 pub const HIDDEN: &str = "?";
 
@@ -52,6 +55,10 @@ fn err<T>(msg: impl Into<String>) -> Result<T, LogError> {
 /// 牌譜に書く版（LOG_FORMAT §3.1、オーナー 2026-12-16・2026-12-18）：フィーバーの欄・表記が出るルール（フィーバーの発動の条件・フィ萬とバ萬・虹 7・アリス）だけ 0.9。
 /// ほかは 0.6 のまま（天鳳三麻・雀魂三麻の牌譜は 1 バイトも変わらない）
 pub fn format_version_for(rules: &Rules) -> &'static str {
+    // 新しい形の卓は 1.0（今の 8 つのプリセットは tiles.set が空なので、下の 0.6・0.9 の決め方のまま）
+    if !rules.tiles.set.is_empty() {
+        return FORMAT_VERSION_SET;
+    }
     let r = &rules.tiles.rainbow_sevens;
     let fever = rules.fever.enabled()
         || rules.tiles.manzu == Manzu::OnesSevensFiBa
@@ -69,6 +76,21 @@ pub fn format_version_for(rules: &Rules) -> &'static str {
 /// 読める版か、版とルールが合うかを確かめる（LOG_FORMAT §3.1）。知らない版は黙って欄を捨てずに断る
 pub fn check_version(version: &str, rules: &Rules) -> Result<(), LogError> {
     known_version(version)?;
+    // 新しい形の卓 ↔ 1.0（どちらか片方だけなら断る）
+    match (!rules.tiles.set.is_empty(), version == FORMAT_VERSION_SET) {
+        (true, true) => return Ok(()),
+        (true, false) => {
+            return err(format!(
+                "牌の設定（tiles.set）の卓の牌譜なのに、版が {version} です（この卓の牌譜は {FORMAT_VERSION_SET}）"
+            ));
+        }
+        (false, true) => {
+            return err(format!(
+                "版 {FORMAT_VERSION_SET} は牌の設定（tiles.set）の卓の牌譜だけの版です"
+            ));
+        }
+        (false, false) => {}
+    }
     let fever = format_version_for(rules) == FORMAT_VERSION_FEVER;
     match (
         fever,

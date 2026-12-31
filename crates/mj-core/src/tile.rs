@@ -93,15 +93,15 @@ impl fmt::Display for TileKind {
 }
 
 /// 種類の中の別の牌の印（段 F1-1a）。並び順は 赤 → 銀 → 金 → 虹 → 白ポッチ → フィ → バ → ふつう（同じ種類の中）。
-/// 銀・金は牌の設定（CUSTOM_TILES_PLAN §2.1 の V1、段 2 の T1）で足した色。表記（T4 の LOG_FORMAT の案）が決まるまでは
-/// [`Tile::with_variant`] が断るので、まだ牌にならない。今の 6 つの互いの順は変えていない（配牌の並び・牌山の正規順が今と同じ）
+/// 銀・金は牌の設定（CUSTOM_TILES_PLAN §2.1 の V1、段 2 の T1）で足した色。牌になるのは牌の設定 `tiles.set` の卓だけ（段 2 の T4）。
+/// 今の 6 つの互いの順は変えていない（配牌の並び・牌山の正規順が今と同じ）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Variant {
     /// 赤（5 は赤ドラ、7 はフィーバーの赤 7）
     Red,
-    /// 銀（牌の設定の色。T4 まで牌にならない）
+    /// 銀（牌の設定 `tiles.set` の色。表記は末尾 `v`。Q23 の答え）
     Silver,
-    /// 金（牌の設定の色。T4 まで牌にならない）
+    /// 金（牌の設定 `tiles.set` の色。表記は末尾 `g`。Q23 の答え）
     Gold,
     /// 虹 7
     Rainbow,
@@ -155,7 +155,8 @@ impl Tile {
         })
     }
 
-    /// 別の牌の印を付けた牌。赤は 5・7、虹は 7、白ポッチは白、フィは 3m・バは 5m の枠だけ
+    /// 今のルールの牌のキーで作れる印を付けた牌。赤は 5・7、虹は 7、白ポッチは白、フィは 3m・バは 5m の枠だけ
+    /// （銀・金と、ほかの種類の赤・虹は、牌の設定の色 [`Tile::colored`]）
     pub fn with_variant(kind: TileKind, variant: Variant) -> Option<Self> {
         let ok = match variant {
             Variant::Plain => true,
@@ -164,8 +165,19 @@ impl Tile {
             Variant::Pocchi => kind.index() == 31,
             Variant::Fi => kind.index() == 2,
             Variant::Ba => kind.index() == 4,
-            // 銀・金の表記は T4（LOG_FORMAT の案）で決める。それまでは牌にしない
             Variant::Silver | Variant::Gold => false,
+        };
+        ok.then_some(Self { kind, variant })
+    }
+
+    /// 牌の設定（`tiles.set`、段 2 の T4、CUSTOM_TILES_PLAN §2.1）で作れる色の牌：赤・銀・金・虹はどの種類にも（中の赤は断る：
+    /// 絵がない、要件 §4.1）、白ポッチは白だけ、フィ・バは今のまま 3m・5m の枠だけ（フィーバー三麻だけの印）。
+    /// [`Tile::with_variant`] で作れる牌は、全部これでも作れる
+    pub fn colored(kind: TileKind, variant: Variant) -> Option<Self> {
+        let ok = match variant {
+            Variant::Red => kind.index() != 33,
+            Variant::Silver | Variant::Gold | Variant::Rainbow => true,
+            v => return Self::with_variant(kind, v),
         };
         ok.then_some(Self { kind, variant })
     }
@@ -230,9 +242,9 @@ impl fmt::Display for Tile {
             Variant::Red => f.write_str("r")?,
             Variant::Rainbow => f.write_str("n")?,
             Variant::Pocchi => f.write_str("p")?,
-            Variant::Silver | Variant::Gold => {
-                unreachable!("silver and gold tiles are not made until T4")
-            }
+            // 銀・金（Q23 の答え。牌の設定の卓だけ）
+            Variant::Silver => f.write_str("v")?,
+            Variant::Gold => f.write_str("g")?,
         }
         Ok(())
     }
@@ -265,11 +277,25 @@ impl FromStr for Tile {
             "Bm" => return Ok(Tile::nuki(TileKind(4))),
             _ => {}
         }
+        // 色の文字（末尾）。`p` は白ポッチ（上）だけ
+        let color = |c: u8| match c {
+            b'r' => Some(Variant::Red),
+            b'n' => Some(Variant::Rainbow),
+            b'v' => Some(Variant::Silver),
+            b'g' => Some(Variant::Gold),
+            _ => None,
+        };
         let b = s.as_bytes();
+        // 字牌の色（牌の設定の卓だけ。`Er`・`Nv`・`Pg` など）
+        if let [h, c] = b
+            && let Some(i) = HONOR_NAMES.iter().position(|&n| n.as_bytes() == [*h])
+            && let Some(v) = color(*c)
+        {
+            return Tile::colored(TileKind(27 + i as u8), v).ok_or_else(err);
+        }
         let (n, suit, variant) = match b {
             [n, su] => (*n, *su, Variant::Plain),
-            [n, su, b'r'] => (*n, *su, Variant::Red),
-            [n, su, b'n'] => (*n, *su, Variant::Rainbow),
+            [n, su, c] => (*n, *su, color(*c).ok_or_else(err)?),
             _ => return Err(err()),
         };
         let suit = match suit {
@@ -281,7 +307,7 @@ impl FromStr for Tile {
         if !(b'1'..=b'9').contains(&n) {
             return Err(err());
         }
-        Tile::with_variant(TileKind::number(suit, n - b'0'), variant).ok_or_else(err)
+        Tile::colored(TileKind::number(suit, n - b'0'), variant).ok_or_else(err)
     }
 }
 
@@ -339,11 +365,13 @@ mod tests {
 
     #[test]
     fn variants_only_on_allowed_kinds() {
-        assert!(
-            "6pr".parse::<Tile>().is_err()
-                && "5pn".parse::<Tile>().is_err()
-                && "Ep".parse::<Tile>().is_err()
-        );
+        // 今のルールの牌のキーで作れる印（with_variant）は今のまま。表記は牌の設定の色（colored、段 2 の T4）も読む
+        let k = |s: &str| s.parse::<Tile>().unwrap().kind();
+        assert!(Tile::with_variant(k("6p"), Variant::Red).is_none());
+        assert!(Tile::with_variant(k("5p"), Variant::Rainbow).is_none());
+        assert!(Tile::with_variant(k("5p"), Variant::Silver).is_none());
+        assert!(Tile::with_variant(k("E"), Variant::Red).is_none());
+        assert!("Ep".parse::<Tile>().is_err() && "Cr".parse::<Tile>().is_err());
         assert!(Tile::with_variant(TileKind::new(31).unwrap(), Variant::Pocchi).is_some());
         assert!(Tile::with_variant(TileKind::new(32).unwrap(), Variant::Pocchi).is_none());
         // 並び：赤 → 虹 → ふつう（同じ種類の中）
@@ -393,10 +421,52 @@ mod tests {
     #[test]
     fn rejects_invalid_notation() {
         for s in [
-            "0m", "5zr", "6pr", "Er", "x", "", "10m", "5m ", "5pn", "6sn", "Fp", "Pr", "7mR", "fm",
-            "FM", "Fs", "Bp", "Fmr",
+            "0m", "5zr", "x", "", "10m", "5m ", "Fp", "7mR", "fm", "FM", "Fs", "Bp", "Fmr", "Cr",
+            "Ep", "5mp", "Ex", "5pV", "Eg ", "Fmv", "Ppv",
         ] {
             assert!(s.parse::<Tile>().is_err(), "{s}");
+        }
+    }
+
+    /// 牌の設定の色の表記（段 2 の T4。Q23 の答え：銀 `v`・金 `g`。字牌は名前 ＋ 色の文字）
+    #[test]
+    fn colored_notation_round_trip() {
+        for s in [
+            "6pr", "Er", "5pn", "6sn", "Pr", "5pv", "5pg", "Ev", "Ng", "Pg", "Cg", "Cv", "Cn",
+            "1mv", "9sg",
+        ] {
+            let t: Tile = s.parse().unwrap();
+            assert_eq!(t.to_string(), s);
+            assert_eq!(Tile::colored(t.kind(), t.variant()), Some(t));
+        }
+        assert_eq!("5pg".parse::<Tile>().unwrap().variant(), Variant::Gold);
+        assert_eq!("Nv".parse::<Tile>().unwrap().variant(), Variant::Silver);
+        // 並び：赤 → 銀 → 金 → 虹 → ふつう
+        let order: Vec<Tile> = ["7sr", "7sv", "7sg", "7sn", "7s"]
+            .iter()
+            .map(|s| s.parse().unwrap())
+            .collect();
+        assert!(order.windows(2).all(|w| w[0] < w[1]));
+    }
+
+    /// 牌の設定の色の牌も含めて、表記は大文字・小文字を無視しても全部違う（段 2 の T4）
+    #[test]
+    fn colored_notations_differ_even_when_case_is_ignored() {
+        use std::collections::HashSet;
+        let all: Vec<String> = TileKind::all()
+            .flat_map(|k| {
+                Variant::ALL
+                    .into_iter()
+                    .filter_map(move |v| Tile::colored(k, v))
+            })
+            .map(|t| t.to_string())
+            .collect();
+        // ふつう 34、赤 33（中なし）、銀 34、金 34、虹 34、白ポッチ 1、フィ・バ 2
+        assert_eq!(all.len(), 34 + 33 + 34 + 34 + 34 + 1 + 2);
+        let lower: HashSet<String> = all.iter().map(|s| s.to_lowercase()).collect();
+        assert_eq!(lower.len(), all.len());
+        for s in &all {
+            assert_eq!(s.parse::<Tile>().unwrap().to_string(), *s);
         }
     }
 

@@ -576,14 +576,18 @@ fn readers_refuse_unknown_versions_and_versions_that_do_not_fit_the_rules() {
     };
     let fever = play(&presets::fever_sanma(), 1, 80);
     let tenhou = play(&presets::tenhou_sanma(), 1, 80);
-    for v in ["1.0", "x", ""] {
+    // 知らない版の例は 9.9（1.0 は T4 から牌の設定〔tiles.set〕の卓の版。LOG_FORMAT §3.1）
+    for v in ["9.9", "x", ""] {
         refused(&with(&fever, v), "読めません");
         refused(&with(&tenhou, v), "読めません");
     }
+    // 1.0 は tiles.set の卓の牌譜だけ：フィーバー・天鳳三麻の牌譜に付いていれば断る
+    refused(&with(&fever, "1.0"), "tiles.set");
+    refused(&with(&tenhou, "1.0"), "tiles.set");
     // 知らない版は、知らないルールのキーがあっても版の文で断る
-    let mut newer = with(&tenhou, "1.0");
+    let mut newer = with(&tenhou, "9.9");
     newer[0]["rules"]["table"]["no_such_key"] = json!(1);
-    refused(&newer, "1.0");
+    refused(&newer, "9.9");
     refused(&with(&fever, "0.6"), "試しのフィーバー");
     for v in ["0.7", "0.8", "0.9"] {
         refused(&with(&tenhou, v), "フィーバーのルールの牌譜だけ");

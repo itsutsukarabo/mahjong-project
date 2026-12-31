@@ -61,7 +61,7 @@ pub fn kind_copies(tiles: &TileRules) -> crate::tile::KindCounts {
 }
 
 /// 受け入れ・良い形の数え方を、版 2 のための凍結の数え方（4 − 見えた枚数、[`crate::kyoku::SeatView::unseen_v2_frozen`]）にするルールか。
-/// 凍結にするのは「`tiles.copies` の上書きがなく、広い卓でもない」時だけ。広い卓は、赤 7・虹 7・白ポッチの牌を使うか、
+/// 凍結にするのは「`tiles.copies` の上書きと牌の設定 `tiles.set` がなく、広い卓でもない」時だけ。広い卓は、赤 7・虹 7・白ポッチの牌を使うか、
 /// 北以外の抜きドラがある卓（mj-features の `is_wide` と同じ中身。ずれないことは mj-features のテストで確かめる）。
 /// ルールの名前では分けない。エンジン（`Kyoku::seat_view`）と観測（mj-features の `view_of`）の両方がこれで決める
 /// （フィーバー三麻は正しい数え方にする。オーナー 2026-12-21）
@@ -74,7 +74,11 @@ pub fn shape_counts_frozen(rules: &Rules) -> bool {
         Variant::Pocchi => true,
         _ => false,
     };
-    rules.tiles.copies.is_empty() && !nuki && !tile_multiset(&rules.tiles).iter().any(new_tile)
+    // 牌の設定 `tiles.set` の卓（段 2 の T4）も凍結にしない（CUSTOM_TILES_PLAN §10 の 3）
+    rules.tiles.set.is_empty()
+        && rules.tiles.copies.is_empty()
+        && !nuki
+        && !tile_multiset(&rules.tiles).iter().any(new_tile)
 }
 
 /// その種類の牌の枚数を、`tiles.manzu` だけから（ふつうは 4。フィ萬・バ萬は 2）。`tiles.copies` の上書きを見ないので、
@@ -105,6 +109,32 @@ pub fn dora_kinds_from_indicator(manzu: Manzu, indicator: TileKind) -> Vec<TileK
         }
     }
     vec![dora_from_indicator(manzu, indicator)]
+}
+
+/// ルールのドラ表示牌の次（段 2 の T4、Q-フィーバー-3 の答え c）：牌の設定 `tiles.set` の卓だけ、輪を牌の表の「枚数 > 0」の種類で進める
+/// （輪の中に枚数のある種類が表示の牌しかなければ、表示の牌そのもの）。今のキーの卓は [`dora_kinds_from_indicator`] のまま
+/// （`tiles.copies` の卓も今のまま）。フィーバー三麻の萬子（`ones_sevens_fi_ba`）の決まった行き先は、牌の設定の卓でも同じ
+pub fn dora_kinds_for(rules: &crate::rules::Rules, indicator: TileKind) -> Vec<TileKind> {
+    let manzu = rules.tiles.manzu;
+    if rules.tiles.set.is_empty() {
+        return dora_kinds_from_indicator(manzu, indicator);
+    }
+    if manzu == Manzu::OnesSevensFiBa && indicator.suit() == Some(Suit::Man) {
+        return dora_kinds_from_indicator(manzu, indicator);
+    }
+    let copies = kind_copies(&rules.tiles);
+    let (start, len) = match indicator.index() {
+        0..=26 => (indicator.index() / 9 * 9, 9),
+        27..=30 => (27, 4),
+        _ => (31, 3),
+    };
+    let mut i = indicator.index();
+    loop {
+        i = start + (i - start + 1) % len;
+        if copies[i] > 0 || i == indicator.index() {
+            return vec![TileKind::new(i as u8).expect("in range")];
+        }
+    }
 }
 
 /// ドラ表示牌からドラを求める（使われている種類の中で回る。三麻の 1m→9m→1m）。
@@ -250,6 +280,7 @@ mod tests {
                 kokushi_only: Vec::new(),
                 seven_as_nine: Vec::new(),
                 copies: Default::default(),
+                set: Vec::new(),
             },
             dora_indicator_slots: 5,
             layout: WallLayout::DeadWallConstant,
@@ -270,6 +301,7 @@ mod tests {
                 kokushi_only: Vec::new(),
                 seven_as_nine: Vec::new(),
                 copies: Default::default(),
+                set: Vec::new(),
             },
             dora_indicator_slots: 5,
             layout: WallLayout::DeadWallConstant,
@@ -289,6 +321,7 @@ mod tests {
             kokushi_only: Vec::new(),
             seven_as_nine: Vec::new(),
             copies: Default::default(),
+            set: Vec::new(),
         }
     }
 
@@ -351,6 +384,7 @@ mod tests {
                 kokushi_only: Vec::new(),
                 seven_as_nine: Vec::new(),
                 copies: Default::default(),
+                set: Vec::new(),
             };
             let set = tile_multiset(&tiles);
             assert_eq!(set.len(), 136);
@@ -489,6 +523,7 @@ mod tests {
                 kokushi_only: Vec::new(),
                 seven_as_nine: Vec::new(),
                 copies: Default::default(),
+                set: Vec::new(),
             };
             let set = tile_multiset(&tiles);
             let reds = |suit: &str| {

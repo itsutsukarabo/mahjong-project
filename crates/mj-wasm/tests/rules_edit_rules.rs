@@ -131,6 +131,7 @@ fn each_violation_id_has_one_handling() {
             "points.tsumo_payment+table.num_players",
             "tiles.copies",
             "tiles.manzu+tiles.red_fives.m",
+            "tiles.set",
             "wall.layout+wall.rinshan_tiles",
         ]
     );

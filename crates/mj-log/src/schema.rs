@@ -375,6 +375,22 @@ pub struct ChipItem {
     pub seat: u8,
     pub kind: String,
     pub count: i32,
+    /// 効いた牌（`kind` が `tile` の時だけ。牌の設定の新しい形の牌譜、版 1.0。LOG_FORMAT §4.5）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub pai: Option<String>,
+    /// 掛けた倍率（`kind` が `tile_mul` の時だけ。`count` は掛けて増えた分。版 1.0）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub mul: Option<u32>,
+    /// 数えた和了者の持ち点（`kind` が `score_digit` の時だけ。版 1.0）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub score: Option<i32>,
+    /// 持ち点の数字の一番大きいもの（`kind` が `score_digit` の時だけ。版 1.0）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub digit: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

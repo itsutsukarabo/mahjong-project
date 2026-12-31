@@ -69,6 +69,8 @@ pub fn yaku_name(y: Yaku) -> &'static str {
         // フィーバーのルールだけの役（段 F1-2）。差分テストは天鳳三麻・雀魂三麻だけなので出ない
         ChiitoiQuads | RedSeven | RainbowSeven | ChiitoiThreeQuads | SevensDoukou | Daisharin
         | ManzuHonitsu | RiichiOnly => "(fever only)",
+        // 牌の設定の卓（段 2 の T4）だけの役。RiichiEnv との比べには出ない
+        TileDora => "(tile set only)",
     }
 }
 

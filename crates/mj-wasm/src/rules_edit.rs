@@ -523,6 +523,57 @@ pub const RELATIONS: &[Relation] = {
             "tiles.red_fives.m must be 0 with ones_sevens_fi_ba (no 5m)",
             Repair,
         ),
+        // 牌の設定の新しい形の卓（段 2 の T4、tiles.set）の確かめ。詳細設定のカタログに tiles.set はまだなく、画面からは起きない
+        // （Q-フィーバー-9 の答え、オーナー 2026-12-31。カタログに出す形と、この 9 行の直し方は、対戦が段 3 の前に案を書く：Q-フィーバー-13）
+        rel(
+            "R27",
+            "tiles.set",
+            "tiles.set: {key} must be its plain value with tiles.set",
+            NotReachable,
+        ),
+        rel(
+            "R27",
+            "tiles.set",
+            "tiles.set: {key} is not supported with tiles.set yet",
+            NotReachable,
+        ),
+        rel(
+            "R27",
+            "tiles.set",
+            "tiles.set: {} is not a tile kind",
+            NotReachable,
+        ),
+        rel(
+            "R27",
+            "tiles.set",
+            "tiles.set: {} cannot be {}",
+            NotReachable,
+        ),
+        rel(
+            "R27",
+            "tiles.set",
+            "tiles.set: {} {} is given twice",
+            NotReachable,
+        ),
+        rel("R27", "tiles.set", "tiles.set: {} {}: {e}", NotReachable),
+        rel(
+            "R27",
+            "tiles.set",
+            "tiles.set: effect {id} is not supported yet",
+            NotReachable,
+        ),
+        rel(
+            "R27",
+            "tiles.set",
+            "tiles.set: {name} must be <= 8 in all colors (got {c})",
+            NotReachable,
+        ),
+        rel(
+            "R27",
+            "tiles.set",
+            "tiles.set: the number of tiles must be <= 200 (got {total})",
+            NotReachable,
+        ),
         rel(
             "R7",
             "tiles.copies",

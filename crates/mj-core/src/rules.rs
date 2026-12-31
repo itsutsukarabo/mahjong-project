@@ -8,7 +8,7 @@
 //! 足りない項目があれば全件を `RulesError::Missing` で返す。
 
 use crate::catalog;
-use crate::tile::TileKind;
+use crate::tile::{TileKind, Variant};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -250,6 +250,63 @@ pub struct TileRules {
     /// 足す前の動作は空（牌譜には、空なら書かない：[`ADDED_KEYS`]）。枚数は [`crate::wall::kind_copies`] だけが読む
     #[serde(default)]
     pub copies: BTreeMap<String, u8>,
+    /// 2026-12-31（段 2 の T4、CUSTOM_TILES_PLAN §2.3）：牌の設定。「牌・色・枚数・効果」の行の列（CSV の 1 行と同じ中身）。
+    /// 空でなければ、牌山の牌と効果はこの表だけから作り、今の牌のキーは何もない値でなければ断る（S1、Q2 の答え）。
+    /// 足す前の動作は空（今の全部のプリセット。牌譜には、空なら書かない：[`ADDED_KEYS`]）。
+    /// 空の列はルールの木（[`rules_to_table`]）の葉のキーに出さない（カタログの項目に足すかは Q-フィーバー-9。空の `tiles.copies` が葉にならないのと同じ）
+    #[serde(default)]
+    pub set: Vec<TileSetRow>,
+}
+
+rule_enum! {
+    /// 牌の設定の色（CUSTOM_TILES_PLAN §2.1。フィ・バはフィーバー三麻だけの印：`tiles.manzu = "ones_sevens_fi_ba"` の 3m・5m の枠）
+    TileColor {
+        Plain = "plain" => "ふつう（黒）",
+        Red = "red" => "赤（中は断る）",
+        Silver = "silver" => "銀",
+        Gold = "gold" => "金",
+        Rainbow = "rainbow" => "虹",
+        Pocchi = "pocchi" => "白ポッチ（白だけ）",
+        Fi = "fi" => "フィ萬（3m の枠、フィーバー三麻の萬子だけ）",
+        Ba = "ba" => "バ萬（5m の枠、フィーバー三麻の萬子だけ）",
+    }
+}
+
+impl TileColor {
+    /// エンジンの印
+    pub fn variant(self) -> Variant {
+        match self {
+            TileColor::Plain => Variant::Plain,
+            TileColor::Red => Variant::Red,
+            TileColor::Silver => Variant::Silver,
+            TileColor::Gold => Variant::Gold,
+            TileColor::Rainbow => Variant::Rainbow,
+            TileColor::Pocchi => Variant::Pocchi,
+            TileColor::Fi => Variant::Fi,
+            TileColor::Ba => Variant::Ba,
+        }
+    }
+}
+
+/// 牌の設定の 1 行（`{ tile = "5p", color = "gold", count = 1, effects = [[1, 2]] }`）
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TileSetRow {
+    /// 牌の種類（ふつうの牌の表記：`5p`・`E` など）
+    pub tile: String,
+    pub color: TileColor,
+    pub count: u8,
+    /// 効果（番号, 数）。番号は [`crate::effect::EFFECTS`]
+    #[serde(default)]
+    pub effects: Vec<(u16, u32)>,
+}
+
+impl TileSetRow {
+    /// 種類（ふつうの牌の表記でなければ None）
+    pub fn kind(&self) -> Option<TileKind> {
+        let t: crate::tile::Tile = self.tile.parse().ok()?;
+        (t.variant() == Variant::Plain && t.to_string() == self.tile).then(|| t.kind())
+    }
 }
 
 rule_enum! {
@@ -734,6 +791,8 @@ pub const ADDED_KEYS: &[(&str, &str)] = &[
     ("calls.daiminkan_rinshan_pao", "false"),
     // 2026-12-28：フリテンアガリ禁止（CUSTOM_TILES_PLAN §14、オーナー。今のプリセットはどれも true）
     ("calls.furiten_tsumo", "true"),
+    // 2026-12-31：牌の設定（段 2 の T4、CUSTOM_TILES_PLAN §2.3。今のプリセットはどれも空、空なら書き出さない）
+    ("tiles.set", "[]"),
 ];
 
 rule_enum! {
@@ -1289,6 +1348,106 @@ impl Rules {
                 "tiles.red_fives.m must be 0 with ones_sevens_fi_ba (no 5m)".into(),
             );
         }
+        // 段 2 の T4：牌の設定（CUSTOM_TILES_PLAN §2.3・§2.4・§5.1・§5.4。今のプリセットはどれも空で、ここを通らない）
+        if !t.set.is_empty() {
+            // S1（Q2 の答え）：今の牌のキーは何もない値（フィーバーのキー manzu = ones_sevens_fi_ba・kokushi_only・seven_as_nine は一緒に書ける）
+            let plain_marks = RedFives { m: 0, p: 0, s: 0 };
+            for (key, plain) in [
+                ("tiles.manzu", t.manzu != Manzu::TerminalsOnly),
+                ("tiles.red_fives", t.red_fives == plain_marks),
+                ("tiles.red_sevens", t.red_sevens == plain_marks),
+                ("tiles.rainbow_sevens", t.rainbow_sevens == plain_marks),
+                ("tiles.pocchi", t.pocchi == 0),
+                ("tiles.copies", t.copies.is_empty()),
+                ("tiles.dead", t.dead.is_empty()),
+                ("dora.red_seven_han", self.dora.red_seven_han == 0),
+                ("dora.rainbow_seven_han", self.dora.rainbow_seven_han == 0),
+            ] {
+                if !plain {
+                    errs.push(
+                        &["tiles.set"],
+                        format!("tiles.set: {key} must be its plain value with tiles.set"),
+                    );
+                }
+            }
+            // まだ作っていない所（抜き・新しいアリスと今のアリス・フィーバー・自動ツモは、T4 の後の区切りと T5・T6）
+            for (key, used) in [
+                ("kita.mode", self.kita.mode != KitaMode::None),
+                ("alice.enabled", self.alice.enabled),
+                ("fever", self.fever.enabled()),
+                (
+                    "pocchi.auto_tsumo_after_riichi",
+                    self.pocchi.auto_tsumo_after_riichi,
+                ),
+            ] {
+                if used {
+                    errs.push(
+                        &["tiles.set"],
+                        format!("tiles.set: {key} is not supported with tiles.set yet"),
+                    );
+                }
+            }
+            let mut seen: Vec<(TileKind, Variant)> = Vec::new();
+            let mut per_kind = [0u32; crate::tile::NUM_KINDS];
+            for r in &t.set {
+                let Some(k) = r.kind() else {
+                    errs.push(
+                        &["tiles.set"],
+                        format!("tiles.set: {} is not a tile kind", r.tile),
+                    );
+                    continue;
+                };
+                let v = r.color.variant();
+                let fi_ba = matches!(v, Variant::Fi | Variant::Ba);
+                if crate::tile::Tile::colored(k, v).is_none()
+                    || (fi_ba && t.manzu != Manzu::OnesSevensFiBa)
+                {
+                    errs.push(
+                        &["tiles.set"],
+                        format!("tiles.set: {} cannot be {}", r.tile, r.color.as_str()),
+                    );
+                }
+                if seen.contains(&(k, v)) {
+                    errs.push(
+                        &["tiles.set"],
+                        format!("tiles.set: {} {} is given twice", r.tile, r.color.as_str()),
+                    );
+                }
+                seen.push((k, v));
+                per_kind[k.index()] += u32::from(r.count);
+                if let Err(e) = crate::effect::check_tile_effects(&r.effects) {
+                    errs.push(
+                        &["tiles.set"],
+                        format!("tiles.set: {} {}: {e}", r.tile, r.color.as_str()),
+                    );
+                }
+                for &(id, _) in &r.effects {
+                    if crate::effect::info_of(id).is_some_and(|i| !i.made) {
+                        errs.push(
+                            &["tiles.set"],
+                            format!("tiles.set: effect {id} is not supported yet"),
+                        );
+                    }
+                }
+            }
+            // Q3 の答え：1 種類 8 枚、合計 200 枚まで
+            for (i, &c) in per_kind.iter().enumerate() {
+                if c > 8 {
+                    let name = TileKind::new(i as u8).expect("kind");
+                    errs.push(
+                        &["tiles.set"],
+                        format!("tiles.set: {name} must be <= 8 in all colors (got {c})"),
+                    );
+                }
+            }
+            let total: u32 = per_kind.iter().sum();
+            if total > 200 {
+                errs.push(
+                    &["tiles.set"],
+                    format!("tiles.set: the number of tiles must be <= 200 (got {total})"),
+                );
+            }
+        }
         // 種類ごとの枚数の上書き（2026-12-20）：牌の表記で、0〜4 枚（5 枚以上は和了の判定の表が数えられない：agari.rs の 5 進の表）。
         // 牌の合計は上書きの前と同じ（山の並べ方の枚数が変わらないように）。赤・虹・白ポッチは、その種類の枚数まで
         if !t.copies.is_empty() {
@@ -1299,8 +1458,12 @@ impl Rules {
                 .map(|&x| u32::from(x))
                 .sum();
             for (name, &c) in &t.copies {
+                // 今の牌のキーで作れる表記だけ（牌の設定の色の表記〔段 2 の T4〕は、前と同じく種類と見ない）
                 match name.parse::<crate::tile::Tile>() {
-                    Ok(x) if x.to_string() == *name => {}
+                    Ok(x)
+                        if x.to_string() == *name
+                            && crate::tile::Tile::with_variant(x.kind(), x.variant()).is_some() => {
+                    }
                     _ => errs.push(
                         &["tiles.copies"],
                         format!("tiles.copies: {name} is not a tile kind"),
@@ -1875,10 +2038,20 @@ pub fn rules_from_table(body: toml::Table) -> Result<Rules, RulesError> {
 
 /// `Rules` を TOML の木にする（キーはプリセットと同じ）。
 pub fn rules_to_table(rules: &Rules) -> toml::Table {
-    toml::Value::try_from(rules)
+    let mut t: toml::Table = toml::Value::try_from(rules)
         .expect("Rules serializes")
         .try_into()
-        .expect("Rules is a table")
+        .expect("Rules is a table");
+    // 空の牌の設定（段 2 の T4。今の全部のプリセット）は葉のキーに出さない（空の表 `tiles.copies` と同じ扱い）
+    if let Some(tiles) = t.get_mut("tiles").and_then(toml::Value::as_table_mut)
+        && tiles
+            .get("set")
+            .and_then(toml::Value::as_array)
+            .is_some_and(|a| a.is_empty())
+    {
+        tiles.remove("set");
+    }
+    t
 }
 
 fn is_known_key(k: &str) -> bool {

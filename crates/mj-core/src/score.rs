@@ -3,8 +3,11 @@
 //! ルールの項目：`points.tsumo_payment`・`honba_ron`・`honba_tsumo_each`・`noten_penalty_total`、
 //! `yakuman.pao_ron_split`・`pao_honba`・`pao_tsumo_honba`、`chips.*`。
 
+use crate::effect::{Position, Site, info_of};
 use crate::event::ChipItem;
 use crate::rules::{PaoHonba, PaoTsumoHonba, Rules, Scoring, TsumoPayment};
+use crate::tile::Tile;
+use crate::tile_table::TileTable;
 use crate::yaku::{WinResult, Yaku, round_up_100};
 
 /// 支払いの場面
@@ -200,7 +203,8 @@ pub fn noten_deltas(rules: &Rules, tenpai: &[bool]) -> Vec<i32> {
         .collect()
 }
 
-/// 祝儀の移動と内訳（`chips.enabled = true` のとき）。`closed` は和了者が門前か。
+/// 祝儀の移動と内訳（`chips.enabled = true` のとき）。`closed` は和了者が門前か（暗槓だけの手は門前）。今のキーの卓の道
+/// （[`hora_chips_with`] の牌の効果なし）
 pub fn hora_chips(
     rules: &Rules,
     n: u8,
@@ -209,18 +213,83 @@ pub fn hora_chips(
     r: &WinResult,
     closed: bool,
 ) -> (Vec<i32>, Vec<ChipItem>) {
+    hora_chips_with(rules, n, w, loser, r, closed, None)
+}
+
+/// 祝儀の計算に使う、和了者の牌と局面（牌の設定の卓だけ。段 2 の T4）
+pub struct ChipTiles<'a> {
+    pub table: &'a TileTable,
+    /// 和了者の牌の全部（手の中・ロンの和了牌・鳴いた面子・抜いた所。§5.6・§5.7「どこにあっても数える」）
+    pub tiles: &'a [Tile],
+    /// 局面の値（効果 8 の持ち点：立直棒を出した後、この和了の点の受け取りより前）
+    pub pos: Position,
+}
+
+/// 祝儀の移動と内訳。**足す段 → 掛ける段**の順（CUSTOM_TILES_PLAN §5.8、オーナー 2026-12-31 の E）。
+/// 門前祝儀（`aka_when_open = false`）の鳴いた手は、足す段で役満のほかを付けず、掛ける段を飛ばす（§5.3、オーナー 2026-12-31 の D）
+pub fn hora_chips_with(
+    rules: &Rules,
+    n: u8,
+    w: u8,
+    loser: Option<u8>,
+    r: &WinResult,
+    closed: bool,
+    tiles: Option<&ChipTiles>,
+) -> (Vec<i32>, Vec<ChipItem>) {
+    // 鳴き祝儀（true）は鳴いた手にも全部、門前祝儀（false）は鳴いたら役満の祝儀だけ
+    let all = closed || rules.chips.values.aka_when_open;
+    let mut per = chips_add(rules, loser, r, all, tiles);
+    if all {
+        chips_mul(&mut per, tiles);
+    }
+    settle(n, w, loser, per)
+}
+
+/// 祝儀の 1 つの内訳（払う人 1 人あたりの枚数）
+struct Per {
+    kind: &'static str,
+    count: u32,
+    pai: Option<Tile>,
+    mul: Option<u32>,
+    score: Option<i32>,
+    digit: Option<u32>,
+}
+
+impl Per {
+    fn new(kind: &'static str, count: u32, pai: Option<Tile>) -> Per {
+        Per {
+            kind,
+            count,
+            pai,
+            mul: None,
+            score: None,
+            digit: None,
+        }
+    }
+}
+
+/// 足す段：一発・赤・裏・役満と、牌の効き所「祝儀を足す」（効果 2・8 など。番号表の行で決まる）を、払う人 1 人あたりで並べる。
+/// `all` が偽（門前祝儀の鳴いた手）なら役満だけ
+fn chips_add(
+    rules: &Rules,
+    loser: Option<u8>,
+    r: &WinResult,
+    all: bool,
+    tiles: Option<&ChipTiles>,
+) -> Vec<Per> {
     let v = &rules.chips.values;
     let mut per = Vec::new();
-    if r.count(Yaku::Ippatsu) > 0 {
-        per.push(("ippatsu", u32::from(v.ippatsu)));
+    let mut push = |kind, count, pai| per.push(Per::new(kind, count, pai));
+    if all && r.count(Yaku::Ippatsu) > 0 {
+        push("ippatsu", u32::from(v.ippatsu), None);
     }
     let aka = u32::from(r.count(Yaku::Aka));
-    if aka > 0 && (closed || v.aka_when_open) {
-        per.push(("aka", aka * u32::from(v.aka)));
+    if all && aka > 0 {
+        push("aka", aka * u32::from(v.aka), None);
     }
     let ura = u32::from(r.count(Yaku::Ura));
-    if ura > 0 {
-        per.push(("ura", ura * u32::from(v.ura)));
+    if all && ura > 0 {
+        push("ura", ura * u32::from(v.ura), None);
     }
     if r.yakuman > 0 && (!r.kazoe || v.kazoe_yakuman_counts) {
         let c = if loser.is_some() {
@@ -228,26 +297,72 @@ pub fn hora_chips(
         } else {
             v.yakuman_tsumo_each
         };
-        per.push(("yakuman", u32::from(c)));
+        push("yakuman", u32::from(c), None);
     }
+    if all && let Some(ct) = tiles {
+        for h in ct.table.site_hits(Site::ChipsAdd, ct.tiles, &ct.pos) {
+            let kind = info_of(h.id).map_or("tile", |i| i.chip_kind);
+            let pai = (kind == "tile").then_some(h.tile);
+            // 同じ牌・同じ種類の当たりは 1 つの内訳にまとめる（牌の並びの順。牌を添えない種類は種類ごとに 1 つ）
+            match per.iter_mut().find(|p| p.kind == kind && p.pai == pai) {
+                Some(p) => p.count += h.amount,
+                None => {
+                    let mut p = Per::new(kind, h.amount, pai);
+                    if kind == "score_digit" {
+                        p.score = Some(ct.pos.score);
+                        p.digit = Some(h.amount);
+                    }
+                    per.push(p);
+                }
+            }
+        }
+    }
+    per
+}
+
+/// 掛ける段：払う人 1 人あたりの枚数（足す段の全部の和）に、1 ＋ 牌の効き所「祝儀を掛ける」の量の和（効果 7 なら枚数）を掛ける。
+/// 掛けて増えた分を内訳 `tile_mul` に足す
+fn chips_mul(per: &mut Vec<Per>, tiles: Option<&ChipTiles>) {
+    let Some(ct) = tiles else { return };
+    let hits = ct.table.site_hits(Site::ChipsMul, ct.tiles, &ct.pos);
+    let mul: u32 = hits.iter().map(|h| h.amount).sum();
+    if mul == 0 {
+        return;
+    }
+    let total: u32 = per.iter().map(|p| p.count).sum();
+    let kind = hits
+        .first()
+        .and_then(|h| info_of(h.id))
+        .map_or("tile_mul", |i| i.chip_kind);
+    let mut p = Per::new(kind, total * mul, None);
+    p.mul = Some(1 + mul);
+    per.push(p);
+}
+
+/// 払う人ごとに動かす（ロンは放銃者、ツモは和了者のほかの全員が、内訳ごとに `count` を払う）
+fn settle(n: u8, w: u8, loser: Option<u8>, per: Vec<Per>) -> (Vec<i32>, Vec<ChipItem>) {
     let payers: Vec<u8> = match loser {
         Some(l) => vec![l],
         None => (0..n).filter(|&s| s != w).collect(),
     };
     let mut deltas = vec![0i32; usize::from(n)];
     let mut items = Vec::new();
-    for (kind, count) in per {
-        if count == 0 {
+    for p in per {
+        if p.count == 0 {
             continue;
         }
         for &ps in &payers {
-            deltas[usize::from(ps)] -= count as i32;
-            deltas[usize::from(w)] += count as i32;
+            deltas[usize::from(ps)] -= p.count as i32;
+            deltas[usize::from(w)] += p.count as i32;
         }
         items.push(ChipItem {
             seat: w,
-            kind,
-            count,
+            kind: p.kind,
+            count: p.count,
+            pai: p.pai,
+            mul: p.mul,
+            score: p.score,
+            digit: p.digit,
         });
     }
     (deltas, items)

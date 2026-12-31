@@ -10,7 +10,7 @@
 use crate::agari::{self, Decomp, Forms, Set};
 use crate::rules::{ExtraYakuman, NorthAsMeld, Rules, Scoring};
 use crate::tile::{KindCounts, NUM_KINDS, TileKind};
-use crate::wall::dora_kinds_from_indicator;
+use crate::wall::dora_kinds_for;
 
 /// 副露（手の外の面子）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -146,6 +146,8 @@ pub enum Yaku {
     ManzuHonitsu,
     /// リーチのみの出和了（役満、`yaku.riichi_only_ron_yakuman`。FS §3）
     RiichiOnly,
+    /// 牌の設定（`tiles.set`）の卓の、牌の効果 1 のドラ（段 2 の T4、Q12 の答え。今のルールの赤・赤 7・虹 7 は今の名前のまま）
+    TileDora,
 }
 
 impl Yaku {
@@ -211,13 +213,20 @@ impl Yaku {
             Daisharin => "daisharin",
             ManzuHonitsu => "manzu_honitsu",
             RiichiOnly => "riichi_only",
+            TileDora => "tile_dora",
         }
     }
 
     pub fn is_dora(self) -> bool {
         matches!(
             self,
-            Yaku::Dora | Yaku::Aka | Yaku::Ura | Yaku::Kita | Yaku::RedSeven | Yaku::RainbowSeven
+            Yaku::Dora
+                | Yaku::Aka
+                | Yaku::Ura
+                | Yaku::Kita
+                | Yaku::RedSeven
+                | Yaku::RainbowSeven
+                | Yaku::TileDora
         )
     }
 }
@@ -461,6 +470,8 @@ struct Ctx<'a, 'b> {
     nuki: &'b KindCounts,
     /// 赤 7・虹 7 の枚数（段 F1-2）
     extra: &'b WinExtra,
+    /// 牌の設定の卓の、牌の効果 1 の翻（段 2 の T4。今のキーの卓は 0）
+    tile_dora: u8,
     forms: Forms,
     /// ドラを数える牌の種類ごとの枚数（手牌・副露。7m を 9m と読んでも読む前の牌で数える、Q-A16）
     dora_counts: KindCounts,
@@ -488,6 +499,7 @@ impl<'a, 'b> Ctx<'a, 'b> {
         w: &'b WinInput<'a>,
         nuki: &'b KindCounts,
         extra: &'b WinExtra,
+        tile_dora: u8,
         forms: Forms,
         dora_counts: KindCounts,
     ) -> Self {
@@ -511,6 +523,7 @@ impl<'a, 'b> Ctx<'a, 'b> {
             w,
             nuki,
             extra,
+            tile_dora,
             forms,
             dora_counts,
             closed,
@@ -534,13 +547,12 @@ impl<'a, 'b> Ctx<'a, 'b> {
 
     fn dora_items(&self) -> Vec<YakuItem> {
         let rules = self.w.rules;
-        let manzu = rules.tiles.manzu;
         let c = self.dora_counts;
         let count_for = |inds: &[TileKind]| -> (u8, u8) {
             let mut n = 0u8;
             let mut pulled = 0u8;
             for ind in inds {
-                for dk in dora_kinds_from_indicator(manzu, *ind) {
+                for dk in dora_kinds_for(rules, *ind) {
                     let d = dk.index();
                     n += c[d];
                     pulled += self.nuki[d];
@@ -576,6 +588,7 @@ impl<'a, 'b> Ctx<'a, 'b> {
         for (y, han) in [
             (Yaku::RedSeven, red_sevens),
             (Yaku::RainbowSeven, rainbow_sevens),
+            (Yaku::TileDora, self.tile_dora),
         ] {
             if han > 0 {
                 out.push(YakuItem {
@@ -1264,6 +1277,12 @@ pub fn mark_han(rules: &Rules, aka: u8, x: &WinExtra) -> [u8; 3] {
 /// 7 を 9 と読む読み方（手牌・副露・和了牌）を全部試して、点数の最も高いものを返す（FS §2、Q-A7）。
 /// ドラは読み替える前の牌で数える（Q-A16）
 pub fn evaluate_ext(w: &WinInput, x: &WinExtra) -> Option<WinResult> {
+    evaluate_ext_with(w, x, 0)
+}
+
+/// [`evaluate_ext`] に、牌の設定の卓の牌の効果 1 の翻（`tile_dora`。役の名前 `TileDora`、段 2 の T4）を足したもの。
+/// 今のキーの卓は 0 で、[`evaluate_ext`] と同じ
+pub fn evaluate_ext_with(w: &WinInput, x: &WinExtra, tile_dora: u8) -> Option<WinResult> {
     let closed = w.sets.iter().all(|s| !s.is_open()) && w.sets.is_empty();
     let forms = Forms::of(w.rules);
     if !forms.is_agari(&w.hand, closed) {
@@ -1271,7 +1290,7 @@ pub fn evaluate_ext(w: &WinInput, x: &WinExtra) -> Option<WinResult> {
     }
     let dora_counts = counts_with_sets(&w.hand, w.sets);
     if forms.is_plain() {
-        return Ctx::new(w, &x.nuki, x, forms, dora_counts)
+        return Ctx::new(w, &x.nuki, x, tile_dora, forms, dora_counts)
             .evaluate()
             .map(|r| riichi_only_ron(w, r));
     }
@@ -1288,7 +1307,7 @@ pub fn evaluate_ext(w: &WinInput, x: &WinExtra) -> Option<WinResult> {
                     sets: &sets,
                     ..w.clone()
                 };
-                if let Some(r) = Ctx::new(&w2, &x.nuki, x, forms, dora_counts).evaluate()
+                if let Some(r) = Ctx::new(&w2, &x.nuki, x, tile_dora, forms, dora_counts).evaluate()
                     && best
                         .as_ref()
                         .is_none_or(|b| (r.base, r.han, r.fu) > (b.base, b.han, b.fu))

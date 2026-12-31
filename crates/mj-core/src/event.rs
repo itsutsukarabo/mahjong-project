@@ -207,9 +207,17 @@ pub struct Ryukyoku {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChipItem {
     pub seat: u8,
-    /// `ippatsu` / `aka` / `ura` / `yakuman`
+    /// `ippatsu` / `aka` / `ura` / `yakuman`。牌の設定の卓（段 2 の T4）は、効果の番号表の `chip_kind`（`tile`・`score_digit`・`tile_mul`）も
     pub kind: &'static str,
     pub count: u32,
+    /// 効いた牌（牌の設定の卓の `tile` だけ。今の種類は None）
+    pub pai: Option<crate::tile::Tile>,
+    /// 掛けた倍率（`tile_mul` だけ：1 ＋ 効果 7 などの量の和。`count` は掛けて増えた分）
+    pub mul: Option<u32>,
+    /// 数えた和了者の持ち点（`score_digit` だけ。和了の前の点）
+    pub score: Option<i32>,
+    /// 持ち点の数字の一番大きいもの（`score_digit` だけ。`count` ＝ `digit` × 効いた牌の数）
+    pub digit: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

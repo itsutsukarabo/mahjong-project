@@ -78,6 +78,8 @@ export const YAKU_JA: Record<string, string> = {
   daisharin: "大車輪",
   manzu_honitsu: "萬子のホンイツ",
   riichi_only: "リーチのみ",
+  // 牌の設定の卓の牌の効果 1 の翻（段 2 の T4、Yaku::TileDora。名前は配信が決めた、2027-01-01）
+  tile_dora: "牌のドラ",
 };
 
 /**
@@ -91,6 +93,7 @@ export const DORA_KINDS: Readonly<Record<string, "dora" | "ura">> = {
   kita: "dora",
   red_seven: "dora",
   rainbow_seven: "dora",
+  tile_dora: "dora",
   ura: "ura",
 };
 /** 窓の 2 つの欄（この順で出す）。名前は YAKU_JA の dora・ura */

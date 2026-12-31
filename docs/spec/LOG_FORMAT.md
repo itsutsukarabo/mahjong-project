@@ -1,4 +1,4 @@
-# LOG FORMAT — 牌譜（イベント列）形式 v0.9
+# LOG FORMAT — 牌譜（イベント列）形式 v1.0
 
 状態：**承認済みの方針（D-014・D-017・D-022・D-028・D-066・D-068・D-146）と、オーナーの決定（2026-12-16・2026-12-18、フィーバー）に基づく v0.9**。天鳳三麻・雀魂三麻の牌譜は `"0.6"` のまま（§3.1）。
 
@@ -13,6 +13,7 @@
 | 0.7 | **フィーバーのルールの牌譜だけ**（2026-12-16、オーナー。FEVER_RULES_PLAN §16）。書く範囲と読む版の決まり（§3.1）／牌の表記：フィ萬 `Fm`・バ萬 `Bm`、虹 7 `7mn`・`7pn`・`7sn`（§3）／任意の欄：`reach_accepted.fever`、`hora` の `continues`・`drawn`・`alice_mode`・`alice_hits`・`alice_steps`、`ryukyoku.tenpai_bonus`（§4.7）。0.6 の牌譜の欄の意味と並びは変えていない。天鳳三麻・雀魂三麻の牌譜は 1 バイトも変わらない |
 | 0.8 | **フィーバーのルールの牌譜だけ**（2026-12-16、オーナー。FEVER_RULES_PLAN §19）。任意の欄を 1 つ足した：`reach.fever`（「フィーバーリーチ」の宣言の印、§4.7）。ほかは 0.7 と同じで、0.7 の牌譜も読める。注釈の任意の欄 `fever_reaches`（§6）も同じ時に足した。天鳳三麻・雀魂三麻の牌譜は `"0.6"` のままで、1 バイトも変わらない |
 | 0.9 | **フィーバーのルールの牌譜だけ**（2026-12-18、オーナー。RULES_SOURCE_FEVER §6）。任意の欄を 1 つ足した：`kita.fever`（立直の後の抜きでフィーバーに入る・ダブルに上がる印、§4.7。ルールのキー `fever.promote_on_kita`）。ほかは 0.8 と同じで、0.7・0.8 の牌譜も読める（その頃のルールには `fever.promote_on_kita` などのキーがなく、ない＝前の動きとして打ち直せる）。卓の状態の欄 `hand_open`・`tsumo_hora`（§4.7）も同じ時に足した。天鳳三麻・雀魂三麻の牌譜は `"0.6"` のままで、1 バイトも変わらない |
+| 1.0 | **牌の設定の新しい形（`rules.tiles.set` が空でない）の牌譜だけ**（2026-12-31、オーナー。Q-フィーバー-8 の答え、段 2 の T4、CUSTOM_TILES_PLAN §12）。銀 `v`・金 `g` と、どの種類にも付く赤・虹の表記（§3）、`tiles.set`（§4.3）、祝儀の内訳 `tile`・`tile_mul`・`score_digit` と欄 `pai`・`mul`・`score`・`digit`（§4.5）、役 `TileDora`（§4.1 の `hora.yaku`）。今の 8 つのプリセットの牌譜は `"0.6"`・`"0.9"` のままで、1 バイトも変わらない |
 | 0.4 | v0.3 の「局進行の実装に合わせた追加」（`hora.pao`、役満の `{id, yakuman}`、`melds` に暗槓、`ryukyoku.actor`、`game_end.settlement`・`tobi`）をオーナーが承認した（D-028）。**ルールの変更に合わせた追加**：後めくりのカンドラを打牌が通った後にめくるルール（`rules.dora.kan_dora_timing = "ankan_immediate_after_pass"`）での `dora` の位置（§4.1。打牌がロンされたら `dora` は出ない）／天和で和了牌を選ぶルール（`rules.yakuman.tenhou_win_tile = "best"`）では `hora.pai` が直前の `tsumo` の牌と違うことがある／`rules` に足したキー（`yakuman.pao_scope`・`pao_honba`・`pao_tsumo_honba`・`tenhou_win_tile`、`draws.keishiki_tenpai` は真偽値から文字列に） |
 
 ---
@@ -41,12 +42,13 @@
 - 牌：MJAI と同じ文字列。`1m`〜`9m`、`1p`〜`9p`、`1s`〜`9s`、`E S W N`（東南西北）、`P F C`（白發中）、赤は末尾 `r`（`5mr`, `5pr`, `5sr`）。非公開は `"?"`
   - フィーバーの牌：赤 7 `7mr`・`7pr`・`7sr`、虹 7 `7mn`・`7pn`・`7sn`、白ポッチ `Pp`、フィ萬 `Fm`・バ萬 `Bm`（v0.7）。どの牌も、大文字・小文字を無視しても重ならない。フィ萬・バ萬は `3m`・`5m` とは書かない
   - 行動の表記（注釈の `decision`・`choices`）の牌も同じ：`kita:Fm`・`dahai:7pn` など
+  - 牌の設定の新しい形の牌（v1.0、§3.1）：銀は末尾 `v`（`5pv`・`Ev`）、金は末尾 `g`（`5pg`・`Ng`）。赤・虹はどの種類にも付く（`6pr`・`Er`・`5pn`。中の赤 `Cr` は断る：中は元から赤い）。字牌の色は字牌の名前 ＋ 色の文字。白ポッチ `Pp` は今のまま。大文字・小文字を無視しても全部の表記が重ならない（`crates/mj-core/src/tile.rs` のテスト）。この表記が出るのは版 1.0 の牌譜だけ
 - 手牌の並び：種類の昇順、同じ種類では赤が先（`mj-core` の `Tile` の順序）
 - 席：`actor`/`target`/`seat` は**絶対席番号** `0..num_players-1`（席 0 = 起家）。点数・祝儀の配列は絶対席番号順
 
 ### 3.1 版（`game_start.format_version`）
-- **書く版**：フィーバーのルールの牌譜は `"0.9"`、ほかは `"0.6"`。フィーバーのルールとは、`fever.trigger_sevens > 0` か `fever.trigger_nuki` が空でない（発動の条件がある）、`tiles.manzu = "ones_sevens_fi_ba"`、`tiles.rainbow_sevens` が 1 枚以上、`alice.enabled = true` のどれかに当たるもの（フィ萬・バ萬・虹・アリスだけを使う試しのルールも含む）。決めるのは `mj_log` の 1 か所（`format_version_for`）
-- **読む版**：`"0.1"`〜`"0.9"`。フィーバーのルールの牌譜は `"0.7"`・`"0.8"`・`"0.9"`（0.7 には宣言の印 `reach.fever` がないので、フィーバーになる立直かは `reach_accepted` まで分からない。0.7・0.8 には `kita.fever` がなく、あれば断る）。知らない版の牌譜は、版の番号を書いた文で断る（黙って欄を捨てない）。`mj-log` の検査・再生・変換（redact）・卓の再生が見る。欄のない入力は 0.6 とみなす
+- **書く版**：牌の設定の新しい形（`rules.tiles.set` が空でない）の牌譜は `"1.0"`（2026-12-31、Q-フィーバー-8。フィーバーのキーを一緒に書いても 1.0）。ほかは、フィーバーのルールの牌譜は `"0.9"`、ほかは `"0.6"`（今の 8 つのプリセットは tiles.set が空なので、今の版のまま）。フィーバーのルールとは、`fever.trigger_sevens > 0` か `fever.trigger_nuki` が空でない（発動の条件がある）、`tiles.manzu = "ones_sevens_fi_ba"`、`tiles.rainbow_sevens` が 1 枚以上、`alice.enabled = true` のどれかに当たるもの（フィ萬・バ萬・虹・アリスだけを使う試しのルールも含む）。決めるのは `mj_log` の 1 か所（`format_version_for`）
+- **読む版**：`"0.1"`〜`"0.9"` と `"1.0"`。`"1.0"` なのに新しい形でない牌譜と、新しい形なのに `"1.0"` でない牌譜は、どちらも断る。再生・対戦の画面は、牌譜を mj-wasm（`mj-log`）で読むので、版の読み分けは `mj_log::check_version` の 1 か所（テスト `crates/mj-log/tests/t4_set_log.rs`）。フィーバーのルールの牌譜は `"0.7"`・`"0.8"`・`"0.9"`（0.7 には宣言の印 `reach.fever` がないので、フィーバーになる立直かは `reach_accepted` まで分からない。0.7・0.8 には `kita.fever` がなく、あれば断る）。知らない版の牌譜は、版の番号を書いた文で断る（黙って欄を捨てない）。`mj-log` の検査・再生・変換（redact）・卓の再生が見る。欄のない入力は 0.6 とみなす
 - **ルールと版が合わない牌譜は断る**：フィーバーのルールなのに 0.6 以前と書いてあるもの（0.7 より前に試しで作った牌譜。フィ萬が `3m`、虹 7 が `7mR` だった）は読み替えない。フィーバーのルールでないのに `"0.7"`・`"0.8"`・`"0.9"` と書いてあるものも断る
 
 ## 4. イベント
@@ -114,6 +116,7 @@
     点数の合計の式は「`scores` の合計 ＋ 供託 × `points.riichi_deposit` ＋ それまでの局の `rake` の合計 ＝ `points.starting` × 人数」（レーキのない牌譜では今の式と同じ）。`hora.deltas`・`ryukyoku.deltas` の合計は今までどおり 0
   - `rules.points.scoring = "han_linear"` の和了：`hora.fu` は 0、`hora.limit` は `none`（役満でない）か `yakuman`。`hora.han` は役とドラの翻の合計（1 翻の昇格〔`points.one_han_promote_to`〕の前の値）、`hora.points` は昇格・役満の翻（`yakuman.han_value`・`suuankou_han`）を使った後の点
   - 新しい役の `id`：`chiitoi_quads`（4 枚使いの七対子の足す翻）、`red_seven`・`rainbow_seven`（ドラ）、`chiitoi_three_quads`・`sevens_doukou`・`daisharin`・`manzu_honitsu`・`riichi_only`（役満）
+  - 版 1.0（牌の設定の新しい形の卓、2026-12-31）の役の `id`：`tile_dora`（牌の効果 1 の翻。ドラと同じく役の翻にはならない。CUSTOM_TILES_PLAN の Q12）。効果 4・5 の抜きの翻は今の `kita` のまま（Q30）。`kita` の行の `pai` は、色の付いた表記（§3、例 `Ng`）もとる。行の形・欄は変えない
   - `ryukyoku.reason` の値 `nagashi_yakuman`（`rules.draws.nagashi_value = "yakuman"` の流し。`deltas` は役満のツモと同じ払い。`nagashi_mangan` と同じく聴牌料のやりとりはない）
   - `hora.alice_flipped`（牌の列、段 F1-3）：アリス（`rules.alice.enabled = true`）の立直の和了でめくった牌を、めくった順に。牌の表記は §3（赤 7 `7pr`・虹 7 `7pn`・フィ萬 `Fm`・バ萬 `Bm` など）。めくれる牌がなければ空の列。立直していない和了・アリスのないルールでは書かない。ダブロンはそれぞれの `hora` に（2 人とも同じ位置からめくる）。並びは山（`kyoku_start.wall.pile`）と位置から決まり、再生（`replay_strict`）で確かめる（テスト `f13_alice_log.rs`）。`hora.points`・`deltas` はヒットの点（ロン：ヒット × `points.ron_per_hit`、ツモ：支払う人それぞれヒット × `points.tsumo_each_per_hit`）を含む。ヒット数・判定の種類は §4.7
 - **1 局戦（`rules.table.length = "single"`）の本場の欄**（2026-12-14、オーナーの決定 案 H1。フィーバーに限らない）：`kyoku_start.honba` は常に 0。`kyoku_end.honba_next`・`renchan` は次の局がないので使わない（エンジンが「続けるとしたら」の値を書く。形式・値は今までと同じ）
@@ -152,7 +155,7 @@
 
 ### 4.3 ルールとシード
 - `game_start.rules`：`mj-core::rules::Rules` をそのまま JSON にしたもの（**全項目必須**。プリセット名ではなく値そのものを書く）。キーは `rules/*.toml` と同じ
-- **形式 0.6 の後に足したキー**（`mj-core::rules::ADDED_KEYS`、2026-12-07 から：`calls.kan_on_haitei`・`kita.on_haitei`・`kita.discardable`。2026-12-11 から `tiles.red_sevens`・`rainbow_sevens`・`pocchi`、2026-12-12 から `wall.layout`・`wall.rinshan_tiles`・`wall.kan_dora_column_drawn` と `time.enabled`・`time.per_action`・`time.reserve`、2026-12-13 から `kita.tiles`・`kita.replacement_draw`・`kita.ron_on_kita_hands`・`wall.haitei_on_last_rinshan`、2026-12-14 から `tiles.dead`・`tiles.kokushi_only`・`tiles.seven_as_nine`・`yaku.chiitoi_quads`・`yaku.han`・`yaku.extra_yakuman`・`dora.red_seven_han`・`dora.rainbow_seven_han`・`points.scoring`・`points.ron_per_han`・`points.tsumo_each_per_han`・`points.one_han_promote_to`・`yakuman.han_value`・`yakuman.suuankou_han`・`yaku.riichi_only_ron_yakuman`・`rake.mode`・`rake.min`・`rake.unit`・`rake.max`・`draws.nagashi_value`・`alice.enabled`・`alice.mode_pocchi_ippatsu_tsumo`・`alice.mode_ippatsu_tsumo`・`alice.mode_other`・`alice.fall_start`・`alice.hits_on_yakuman`・`points.ron_per_hit`・`points.tsumo_each_per_hit`、2026-12-15 から `fever.trigger_sevens`・`fever.trigger_nuki`・`fever.double_both`・`fever.double_two_sevens`・`fever.double_all_nuki`・`fever.tenpai_bonus_each`・`rake.fever_per_win`・`rake.fever_max`・`fever.double_sangen_as_pocchi`・`pocchi.auto_tsumo_after_riichi`、2026-12-18 から `dora.chankan_precedes_pending_kan_dora`・`dora.kita_ron_precedes_pending_kan_dora`・`draws.kita_after_fourth_kan_aborts`〔D-173。直した天鳳三麻・雀魂三麻はこのうち足す前と違う値のキーを書く。凍結した `tenhou-sanma-v1`・`mjsoul-sanma-v1` は全部足す前の値〕と `riichi.auto_win_after_riichi`・`fever.promote_on_kita`・`fever.auto_kan_kita`、2026-12-19 から `pocchi.win_tile`・`yakuman.suuankou_han_tanki`〔フィーバーのルールだけ足す前と違う値〕、2026-12-20 から `tiles.copies`〔種類ごとの枚数の上書き。牌の表記 → 0〜4 枚、牌の合計は上書きの前と同じ。今のプリセットは使わず、種類ごとの枚数を決め打ちしない守りのテストの試しのルールだけ。空なら書き出さない。カタログと rules_x3 には入れていない。本物のルールで使う時に考え直す（オーナー 2026-12-20）〕、2026-12-26 から `calls.daiminkan_rinshan_pao`〔大明槓の嶺上開花の責任払い。今のプリセットはどれも false〕、2026-12-28 から `calls.furiten_tsumo`〔false はフリテンアガリ禁止。今のプリセットはどれも true〕）は、足す前の動作の値（`ADDED_KEYS` の表）と同じなら**書かない**。読むときは、ないキーをその値で読む（`Rules` の serde の既定値）。これで、足す前の牌譜も読め、天鳳三麻・雀魂三麻の牌譜は足す前と 1 バイトも同じ（`mj_log::write::rules_json`、テスト `crates/mj-log/tests/f10_added_keys.rs`・`golden_games.rs`）。違う値のキーがある牌譜は、足す前の読み手（`deny_unknown_fields`）では読めない
+- **形式 0.6 の後に足したキー**（`mj-core::rules::ADDED_KEYS`、2026-12-07 から：`calls.kan_on_haitei`・`kita.on_haitei`・`kita.discardable`。2026-12-11 から `tiles.red_sevens`・`rainbow_sevens`・`pocchi`、2026-12-12 から `wall.layout`・`wall.rinshan_tiles`・`wall.kan_dora_column_drawn` と `time.enabled`・`time.per_action`・`time.reserve`、2026-12-13 から `kita.tiles`・`kita.replacement_draw`・`kita.ron_on_kita_hands`・`wall.haitei_on_last_rinshan`、2026-12-14 から `tiles.dead`・`tiles.kokushi_only`・`tiles.seven_as_nine`・`yaku.chiitoi_quads`・`yaku.han`・`yaku.extra_yakuman`・`dora.red_seven_han`・`dora.rainbow_seven_han`・`points.scoring`・`points.ron_per_han`・`points.tsumo_each_per_han`・`points.one_han_promote_to`・`yakuman.han_value`・`yakuman.suuankou_han`・`yaku.riichi_only_ron_yakuman`・`rake.mode`・`rake.min`・`rake.unit`・`rake.max`・`draws.nagashi_value`・`alice.enabled`・`alice.mode_pocchi_ippatsu_tsumo`・`alice.mode_ippatsu_tsumo`・`alice.mode_other`・`alice.fall_start`・`alice.hits_on_yakuman`・`points.ron_per_hit`・`points.tsumo_each_per_hit`、2026-12-15 から `fever.trigger_sevens`・`fever.trigger_nuki`・`fever.double_both`・`fever.double_two_sevens`・`fever.double_all_nuki`・`fever.tenpai_bonus_each`・`rake.fever_per_win`・`rake.fever_max`・`fever.double_sangen_as_pocchi`・`pocchi.auto_tsumo_after_riichi`、2026-12-18 から `dora.chankan_precedes_pending_kan_dora`・`dora.kita_ron_precedes_pending_kan_dora`・`draws.kita_after_fourth_kan_aborts`〔D-173。直した天鳳三麻・雀魂三麻はこのうち足す前と違う値のキーを書く。凍結した `tenhou-sanma-v1`・`mjsoul-sanma-v1` は全部足す前の値〕と `riichi.auto_win_after_riichi`・`fever.promote_on_kita`・`fever.auto_kan_kita`、2026-12-19 から `pocchi.win_tile`・`yakuman.suuankou_han_tanki`〔フィーバーのルールだけ足す前と違う値〕、2026-12-20 から `tiles.copies`〔種類ごとの枚数の上書き。牌の表記 → 0〜4 枚、牌の合計は上書きの前と同じ。今のプリセットは使わず、種類ごとの枚数を決め打ちしない守りのテストの試しのルールだけ。空なら書き出さない。カタログと rules_x3 には入れていない。本物のルールで使う時に考え直す（オーナー 2026-12-20）〕、2026-12-26 から `calls.daiminkan_rinshan_pao`〔大明槓の嶺上開花の責任払い。今のプリセットはどれも false〕、2026-12-28 から `calls.furiten_tsumo`〔false はフリテンアガリ禁止。今のプリセットはどれも true〕、2026-12-31 から `tiles.set`〔牌の設定の新しい形の卓の、牌ごとの行の列。行は `{"tile": "5p", "color": "gold", "count": 1, "effects": [[1, 2]]}`（`color` は `plain`・`red`・`silver`・`gold`・`rainbow`・`pocchi`・`fi`・`ba`、`effects` は効果の番号と数の組。番号は `crates/mj-core/src/effect.rs` の表）。足す前の値は空の列で、空なら書かない。空でない牌譜は版 1.0（§3.1）。詳細設定のカタログにはまだない（Q-フィーバー-13）〕）は、足す前の動作の値（`ADDED_KEYS` の表）と同じなら**書かない**。読むときは、ないキーをその値で読む（`Rules` の serde の既定値）。これで、足す前の牌譜も読め、天鳳三麻・雀魂三麻の牌譜は足す前と 1 バイトも同じ（`mj_log::write::rules_json`、テスト `crates/mj-log/tests/f10_added_keys.rs`・`golden_games.rs`）。違う値のキーがある牌譜は、足す前の読み手（`deny_unknown_fields`）では読めない
 - **`rules.time`（対戦の持ち時間、D-168）**：区画ごと足したので、3 つのキーが全部既定（`false`・`0.0`・`0.0`）なら `time` の区画も書かない。`per_action`・`reserve` は秒の小数（0.1 刻み。読むときは整数も可、0.1 の倍数でない値・負の値は読まない）。使った時間・残り時間は牌譜に書かない。TS の型は `TimeRules`（`rules.time` を読むときに使う）
 - `game_start.seed.rng`：牌山の作り方
   - `"chacha8-v1"`：`game_seed`（u64 を `"0x…"` の16進文字列）と `kyoku_idx` から `mj-core::wall::generate_wall` で生成（定義は `crates/mj-core/src/wall.rs` の冒頭）
@@ -179,10 +182,21 @@
 | イベント | フィールド | 内容 |
 |---|---|---|
 | `kyoku_end` | `chips.deltas` | int[人数]。その局の祝儀の枚数の移動（合計 0）。`rules.chips.enabled = false` のときは全員 0 |
-| `kyoku_end` | `chips.items` | `[{seat, kind, count}]`。`kind` は `ippatsu` / `aka` / `ura` / `yakuman`。和了者が受け取った枚数の内訳（`count` は1人あたり） |
+| `kyoku_end` | `chips.items` | `[{seat, kind, count}]`。`kind` は `ippatsu` / `aka` / `ura` / `yakuman`。和了者が受け取った枚数の内訳（`count` は1人あたり）。版 1.0 の牌譜は、牌の効果の内訳も出る（下の表） |
 | `game_end` | `chips_total` | int[人数]。対局全体の祝儀の枚数の合計 |
 
 点数への換算（`rules.chips.values.point_value`）は表示側で行い、牌譜には枚数だけを書く。
+
+牌の効果の祝儀の内訳（版 1.0 だけ。2026-12-31、Q-フィーバー-8。計算は足す段 → 掛ける段の順、CUSTOM_TILES_PLAN §5.8）：
+
+| `kind` | 足す欄 | 内容 |
+|---|---|---|
+| `tile` | `pai` | 効果 2（祝儀の牌）。和了の手の中のその牌 1 枚あたりの数の和。同じ牌は 1 行にまとめる |
+| `score_digit` | `score`・`digit` | 効果 8。`score` は数えた和了者の持ち点（和了の点を受け取る前）、`digit` はその数字の一番大きいもの。`count` ＝ `digit` × 効いた牌の数 |
+| `tile_mul` | `mul` | 効果 7。足す段の全部の和に `mul`（1 ＋ 効果 7 の数の和）を掛け、**増えた分**を `count` に書く |
+
+- 門前祝儀（`chips.aka_when_open = false`）で鳴いた手の和了は、`yakuman` のほかの内訳（一発・赤・裏・牌の効果）を出さず、掛ける段もない
+- 欄 `pai`・`mul`・`score`・`digit` は、その `kind` の時だけ書く。今の内訳（`ippatsu`・`aka`・`ura`・`yakuman`）には付かない（今の牌譜は変わらない）
 
 ### 4.6 牌山のコミットと塩（`wall_commit`, `wall_salt`）
 - `wall_commit = "sha256:" + hex(sha256(wall_salt ‖ canonical_json({"haipai": tehais, "wall": wall})))`

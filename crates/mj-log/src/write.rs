@@ -246,7 +246,7 @@ pub fn event_body(e: &Event) -> Value {
                 "type": "kyoku_end", "reason": k.reason, "scores": k.scores, "kyotaku": k.kyotaku,
                 "honba_next": k.honba_next, "renchan": k.renchan,
                 "chips": {"deltas": k.chip_deltas,
-                          "items": k.chip_items.iter().map(|c| json!({"seat": c.seat, "kind": c.kind, "count": c.count})).collect::<Vec<_>>()},
+                          "items": k.chip_items.iter().map(chip_item_json).collect::<Vec<_>>()},
             });
             // レーキはレーキのあるルール（フィーバー）の牌譜にだけ書く（天鳳三麻・雀魂三麻の牌譜は変わらない）
             if let Some(r) = &k.rake {
@@ -337,4 +337,22 @@ pub fn rules_json(rules: &mj_core::rules::Rules) -> serde_json::Value {
         }
     }
     v
+}
+
+/// 祝儀の内訳の 1 行。牌・倍率・持ち点・数字の欄は、ある時だけ書く（牌の設定の新しい形の牌譜、版 1.0。今の牌譜は今のまま：LOG_FORMAT §4.5）
+fn chip_item_json(c: &mj_core::event::ChipItem) -> Value {
+    let mut o = json!({"seat": c.seat, "kind": c.kind, "count": c.count});
+    if let Some(t) = c.pai {
+        o["pai"] = json!(t.to_string());
+    }
+    if let Some(m) = c.mul {
+        o["mul"] = json!(m);
+    }
+    if let Some(x) = c.score {
+        o["score"] = json!(x);
+    }
+    if let Some(d) = c.digit {
+        o["digit"] = json!(d);
+    }
+    o
 }
