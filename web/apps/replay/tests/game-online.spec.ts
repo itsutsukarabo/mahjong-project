@@ -462,6 +462,74 @@ test("fever in a room of 1 person and 2 RuleBots: in the 2nd game the center of 
   await a.ctx.close();
 });
 
+/** LAN の http（lan.mjs の http://192.168.x.x:8800。安全でない場所）で開いた画面と同じく、crypto.subtle がない形にする（2026-12-31 オーナーの件） */
+const noSubtle = async (p: Page): Promise<void> => {
+  await p.addInitScript(() => Object.defineProperty(globalThis.crypto, "subtle", { value: undefined, configurable: true }));
+};
+
+test("the owner's room (2026-12-31): pages without crypto.subtle (the LAN over http); the host sits only after another member played 2 games; in the host's 2nd game its own seat shows the 1st game's points plus the points now, from the start, marked 通算 (GAME_UI §10.2.22)", async ({ browser }) => {
+  // 前は：画面の鍵（stats-key.ts の tabKey）が crypto.subtle で sha256 を取っていて、ない画面では投げて plainTabKey に落ち、サーバーの鍵と食い違って、
+  // 前の合計を ?? 0 で黙って 0 にし、「点は通算」の字を出したまま、真ん中が対局の点だけになった（オーナーが lan.mjs の部屋で見た形。CI は 127.0.0.1 で安全な場所なので起きなかった）
+  test.setTimeout(hang(420_000));
+  const a = await openPage(browser, `/game.html?port=${await serve({ MJ_GS_TEST_SEED: soloSeed() })}&anim=0`, noSubtle);
+  expect(await a.page.evaluate(() => globalThis.crypto.subtle)).toBeUndefined();
+  const warns: string[] = [];
+  a.page.on("console", (m) => void (m.type() === "warning" && warns.push(m.text())));
+  await a.page.locator("#titleOnline").click();
+  await a.page.locator("#onName").fill("主");
+  await a.page.locator("#onCreate").click();
+  await expect(a.page.locator("#lobby")).toBeVisible();
+  await a.page.locator("#lobbyRules").selectOption("fever-sanma");
+  const url = await a.page.locator("#lobbyUrl").inputValue();
+  // ほかのメンバーが先に座って 2 局打つ（ホストは座らない）
+  const b = await openPage(browser, url.replace("#", "&anim=0#"), noSubtle);
+  await b.page.locator("#onName").fill("友");
+  await b.page.locator("#onJoin").click();
+  await expect(b.page.locator("#lobby")).toBeVisible();
+  await sit(b, 0);
+  await putAi(a, 1);
+  await putAi(a, 2);
+  const starts = (s: Screen) => parse(s).filter((m) => m.type === "started").length;
+  await a.page.locator("#lobbyStart").click();
+  await b.page.locator("#startOk").click();
+  await started(b);
+  await playOn(b);
+  await b.page.locator("#onAgain").click();
+  await expect.poll(() => starts(b), { timeout: hang(20_000) }).toBe(2);
+  await started(b);
+  await playOn(b);
+  await b.page.locator("#toLobby").click();
+  await expect(b.page.locator("#lobby")).toBeVisible();
+  // ホストが友を席から外して座る。ホストの 1 局目（前の対局はない：通算 ＝ 今の点）
+  await expect(a.page.locator("#lobby")).toBeVisible();
+  await seatRow(a, (await a.page.evaluate(() => [...document.querySelectorAll<HTMLElement>("#lobbySeats li")].findIndex((li) => li.dataset.kind === "human")))).locator("button.kick").click();
+  await sit(a);
+  await a.page.locator("#lobbyStart").click();
+  await a.page.locator("#startOk").click();
+  await started(a);
+  await expect.poll(async () => (await center(a)).mark, { timeout: hang(10_000) }).toBe(1);
+  const one = await center(a);
+  for (const [seat, text] of one.shown) expect(text).toBe(one.seats.find((x) => x.seat === seat)!.score.toLocaleString("ja-JP"));
+  await playOn(a);
+  const log = (await a.page.evaluate(() => window.__game.fullLog())).trim().split("\n").map((l) => JSON.parse(l) as { type: string; players?: { seat: number; name: string }[]; scores?: number[] });
+  const before = log.find((l) => l.type === "game_end")!.scores![log.find((l) => l.type === "game_start")!.players!.find((p) => p.name === "主")!.seat]!;
+  expect(before).not.toBe(0);
+  await a.page.locator("#onAgain").click();
+  await expect.poll(() => starts(a), { timeout: hang(20_000) }).toBe(2);
+  await started(a);
+  // ホストの 2 局目：字が出た時から、自分の席は 1 局目の点 ＋ 今の点（始めも 0 でない）。RuleBot の席は今の点だけ。字と中身が合わない形を一度も出さない
+  const want = (x: Awaited<ReturnType<typeof center>>) => x.shown.map(([seat]) => { const y = x.seats.find((z) => z.seat === seat)!; return [seat, ((y.name === "主" ? before : 0) + y.score).toLocaleString("ja-JP")]; });
+  await expect.poll(async () => (await center(a)).mark, { timeout: hang(10_000) }).toBe(1);
+  const two = await center(a);
+  expect(two.shown).toEqual(want(two));
+  const me = two.seats.find((x) => x.name === "主")!;
+  expect(two.shown.find(([seat]) => seat === me.seat)![1]).not.toBe("0");
+  expect(warns.filter((w) => w.includes("真ん中の通算"))).toEqual([]);
+  await a.page.screenshot({ path: test.info().outputPath("owner-room-center-total.png") });
+  checkFrames([a, b]);
+  await Promise.all([a, b].map((s) => s.ctx.close()));
+});
+
 test("a hanchan on two screens: a window after every win and draw, pressed by the screens themselves at 0; no next-kyoku button; both screens end with the same lines", async ({ browser }) => {
   test.setTimeout(hang(240_000));
   // OK のある窓で、画面が自分から押すまで 1 秒（本当は 5 秒。演出と余り 7 秒は本当の長さ）

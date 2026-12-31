@@ -538,12 +538,38 @@ function totalsOn(): boolean {
   const uma = gs?.rules?.points?.uma;
   return Array.isArray(uma) && uma.length > 0 && uma.every((x) => x === 0);
 }
+/** 前の合計が分からなかった理由を、対局ごとに 1 度だけコンソールに残す（同じ理由を描くたびに出さない） */
+let totalsWarned = "";
+function totalsUnknown(why: string): null {
+  if (totalsWarned !== why) {
+    totalsWarned = why;
+    console.warn(`真ん中の通算：前の合計が分からないので、この対局の点のまま出します（${why}）`);
+  }
+  return null;
+}
+/**
+ * 前の対局までの合計（席ごと）。分からない時は null（字を出さずに、その対局の点のまま出す：字と中身が合わない形を作らない。2026-12-31 オーナー）。
+ * 分からない時：今の対局のタブの鍵がまだない、今の一覧の局数の成績がまだ届いていない、同じルールの終わった対局が一覧にあるのにタブが見つからない
+ * （画面とサーバーの鍵の食い違い。前は ?? 0 で黙って 0 にしていて、LAN の http で crypto.subtle がない画面で真ん中が対局の点だけになった）
+ */
+function totalsBase(): number[] | null {
+  if (nowTab === null) return null;
+  if (statsGot !== roomNow!.games.length) return null;
+  const tab = statsNow.find((t) => t.key === nowTab);
+  if (!tab) {
+    const r = config!.rules;
+    const spec = typeof r === "string" || r === undefined ? { base: r, edits: {} } : { base: r.base, edits: r.edits ?? {} };
+    const same = roomNow!.games.some((g) => g.end === "finished" && JSON.stringify({ base: g.rules.base, edits: g.rules.edits ?? {} }) === JSON.stringify(spec));
+    if (same) return totalsUnknown(`今の対局のタブ ${nowTab} が成績にない。成績のタブ：${statsNow.map((t) => t.key).join("・") || "なし"}`);
+  }
+  // タブがない（この形の終わった対局がまだない）・行がない（そのメンバーはこの形をまだ最後まで打っていない）時は、前の合計が本当に 0
+  return roomNow!.seats.map((s) => (s.kind === "human" && s.member !== null ? (tab?.rows.find((r) => r.member === s.member)?.total_score ?? 0) : 0));
+}
 function withTotals(v: TableView): TableView {
   if (!totalsOn()) return v;
   if (!over) {
     // 今の対局のタブ（ルールの値の指紋の鍵：S1-h。持ち時間だけが違う対局は同じタブ）
-    const tab = statsNow.find((t) => t.key === nowTab);
-    totalBase = roomNow!.seats.map((s) => (s.kind === "human" && s.member !== null ? (tab?.rows.find((r) => r.member === s.member)?.total_score ?? 0) : 0));
+    totalBase = totalsBase();
   }
   const base = totalBase;
   if (!base) return v;
@@ -1474,6 +1500,8 @@ let roomNow: RoomView | null = null;
 /** 通算成績（サーバーの stats のまま）と、頼んだ時の一覧の局数（局数が増えたら頼み直す。-1 はまだ頼んでいない） */
 let statsNow: StatsTab[] = [];
 let statsAsked = -1;
+/** 届いた成績が、頼んだ時の一覧の局数のどれか（-1 はまだ届いていない。真ん中の通算は、今の局数の成績が届くまで字を出さない） */
+let statsGot = -1;
 
 
 /** 受け口を閉じて忘れる（この後に届くもの・切れた知らせは見ない） */
@@ -1485,6 +1513,7 @@ function dropOnline(): void {
   roomNow = null;
   statsNow = [];
   statsAsked = -1;
+  statsGot = -1;
   o?.close();
 }
 
@@ -1823,6 +1852,9 @@ function wireOnline(c: OnlineClient): void {
         break;
       case "stats":
         statsNow = m.tabs;
+        statsGot = statsAsked;
+        // 対局の途中に届いた成績で、真ん中の通算を描き直す（届く前は字を出していない）
+        if (config && states[shown] && !over) draw(false);
         paintStats($("lobbyStats"), statsNow);
         $("lobbyStatsRow").hidden = statsNow.length === 0;
         // ③-5 の成績の場所は、今の対局のルールと形のタブだけ（要素はそのまま：描き直しで消えない）
@@ -2693,6 +2725,7 @@ function reset(): void {
   choices = null;
   over = false;
   totalBase = null;
+  totalsWarned = "";
   jump = false;
   $("standin").hidden = true;
   closedResult = false;
