@@ -162,6 +162,44 @@ test("the settings window: sound, display and the automatic settings take effect
   expect(errors).toEqual([]);
 });
 
+test("the BGM piece (GAME_UI 8.6-2): auto and the pieces that are in; the choice is kept and still chosen next time, its source is in the credits, and under automation nothing is loaded", async ({ page }) => {
+  // 自動の操作の下で sound=1 を書かない：曲を選んでも録音を読まない（音を消すのは前のまま）
+  const errors = await open(page, "botdelay=0");
+  const creditIds = async () => {
+    await page.locator("#titleCredits").click();
+    const ids = await page.locator("#creditList li").evaluateAll((ls) => ls.map((l) => (l as HTMLElement).dataset.id));
+    await page.locator("#creditsClose").click();
+    return ids;
+  };
+  expect(await creditIds()).not.toContain("bgm-piece-bach-846");
+  await page.locator("#titlePrefs").click();
+  const sel = page.locator("#bgmTrack");
+  // 出すのは自動と、打ち込みの入った曲だけ（@mj/audio の availableTracks。2027-01-01 は bach-846 だけ）
+  expect(await sel.locator("option").evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value))).toEqual(["auto", "bach-846"]);
+  await expect(sel.locator("option")).toHaveText(["自動（その場で作曲）", "バッハ：平均律クラヴィーア曲集 第1巻 前奏曲 第1番 ハ長調 BWV 846"]);
+  await expect(sel).toHaveValue("auto");
+  await sel.selectOption("bach-846");
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("mj-audio:game") ?? "{}").track)).toBe("bach-846");
+  expect(await page.evaluate(() => window.__game.sound())).toMatchObject({ se: null, bgm: null });
+  // 次に開いた時も選んだまま
+  await page.goto("/game.html?botdelay=0");
+  await page.evaluate(() => window.__game.ready);
+  await page.locator("#titlePrefs").click();
+  await expect(sel).toHaveValue("bach-846");
+  await page.locator("#prefsClose").click();
+  expect(await creditIds()).toContain("bgm-piece-bach-846");
+  expect(await page.evaluate(() => window.__game.sound())).toMatchObject({ se: null, bgm: null });
+  // 覚えた鍵が、まだ打ち込みのない曲なら（自動で鳴るので）自動を選んだ形で出し、曲の出どころも出さない
+  await page.evaluate(() => localStorage.setItem("mj-audio:game", JSON.stringify({ track: "chopin-28-4" })));
+  await page.goto("/game.html?botdelay=0");
+  await page.evaluate(() => window.__game.ready);
+  await page.locator("#titlePrefs").click();
+  await expect(sel).toHaveValue("auto");
+  await page.locator("#prefsClose").click();
+  expect(await creditIds()).not.toContain("bgm-piece-chopin-28-4");
+  expect(errors).toEqual([]);
+});
+
 test("keys: choose an action, press a key; a key in use swaps; Esc, F11 and Ctrl are refused; the buttons show the new key; reset brings the table back", async ({ page }) => {
   const s = scenario("kita_drawn");
   const errors = await open(page, `autostart=1&seed=${s.seed}&seat=${s.seat}&botdelay=0&anim=0&hideseed=1`);

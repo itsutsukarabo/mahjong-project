@@ -9,7 +9,7 @@
 // testclock=1（局を進める側の時計を、テストが window.__game.testClock で進めるまで止める。テスト用の入口がある所だけ）
 // online=1（「友人と打つ」を出す。サーバーはこの頁と同じ所の /ws）・port（この PC のサーバーの番号。ほかの PC のサーバーは URL で選べない）・#room=（招待の符号）
 // 画面のつながり（§9.21）：タイトル →「対局を始める」→ 相手を選ぶ窓 → 対局 → 終局の窓の「タイトルへ」。対局中は Esc・「設定」で一時停止
-import { AudioSettings, type ChannelSettings, Sound } from "@mj/audio";
+import { AudioSettings, BGM_TRACK_NAMES, type BgmTrack, type ChannelSettings, PIECES, Sound, availableTracks } from "@mj/audio";
 import buildInfo from "@mj/engine/build-info";
 import { GameClient, newGameConfig, randomHex } from "@mj/engine/game";
 import { NEED_TIME, type OnlineMessage, OnlineClient, type PublicSeat, type RoomForm, type RoomRules, type RoomView, type ServerModel, type StatsTab, type Ticket } from "@mj/engine/online";
@@ -307,7 +307,8 @@ function downloadCrash(): void {
 /** 出どころ・使用許諾（タイトルの隅から）：中身は @mj/credits（配信のセッションの持ち物、ASSETS.md と同じ）。フィーバーを選んでいるか、その絵を読んだ後は、フィーバーの牌の絵の出どころも出す */
 function openCredits(): void {
   $("creditList").replaceChildren(
-    ...activeCredits({ bgm: "sampled", se: "sampled", fever: gameRules() === "fever-sanma" || feverSeen }).map((c) => {
+    // 曲を選んでいて、その曲の打ち込みがある時だけ、曲の出どころも出す（打ち込みのない鍵は auto で鳴る）
+    ...activeCredits({ bgm: "sampled", se: "sampled", fever: gameRules() === "fever-sanma" || feverSeen, piece: PIECES[audio.track()] ? audio.track() : null }).map((c) => {
       const li = document.createElement("li");
       li.dataset.id = c.id;
       const url = document.createElement("span");
@@ -2100,6 +2101,13 @@ function syncPrefs(): void {
     $<HTMLInputElement>(`${c}Vol`).value = String(p[c].volume);
     $(`${c}Val`).textContent = String(p[c].volume);
   }
+  // BGM の曲（GAME_UI §8.6-2）：自動と、打ち込みの入った曲だけを出す。覚えた鍵がまだ打ち込みのない曲なら、自動で鳴るので自動を選んだ形で出す
+  const tracks = availableTracks();
+  const sel = $<HTMLSelectElement>("bgmTrack");
+  if (sel.options.length !== tracks.length) sel.replaceChildren(...tracks.map((t) => Object.assign(document.createElement("option"), { value: t, textContent: BGM_TRACK_NAMES[t] })));
+  sel.value = tracks.includes(audio.track()) ? audio.track() : "auto";
+  // 長い曲の名前は欄で切れるので、全部を指した時に出す
+  sel.title = BGM_TRACK_NAMES[sel.value as BgmTrack];
   const full = !!document.fullscreenElement || (window.innerWidth === screen.width && window.innerHeight === screen.height);
   $("winMode").setAttribute("aria-pressed", String(!full));
   $("fullMode").setAttribute("aria-pressed", String(full));
@@ -2892,6 +2900,10 @@ function setup(): void {
     };
     if (c === "se") vol.onchange = () => sound.se?.play("dahai");
   }
+  $<HTMLSelectElement>("bgmTrack").onchange = (e) => {
+    audio.setTrack((e.target as HTMLSelectElement).value as BgmTrack);
+    syncPrefs();
+  };
   // 表示：窓・フルスクリーン（アプリの F11・Alt+Enter と同じ見た目になる）、牌の動き
   $("fullMode").onclick = () => void document.documentElement.requestFullscreen?.().catch(() => {}).finally(syncPrefs);
   $("winMode").onclick = () => void (document.fullscreenElement ? document.exitFullscreen() : Promise.resolve()).catch(() => {}).finally(syncPrefs);

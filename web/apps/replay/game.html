@@ -182,6 +182,7 @@
       #prefs button[aria-pressed="true"], #prefs button[role="switch"][aria-checked="true"] { border: 3px solid #ffd166; font-weight: 700; background: #2a2a1c; }
       #prefs input[type="range"] { width: 260px; accent-color: #ffd166; }
       #bgmOn, #seOn { width: 150px; }
+      #bgmTrack { width: 470px; height: 42px; font-size: max(20px, var(--mj-min-font, 0px)); text-overflow: ellipsis; }
       #prefs .val { width: 2.5em; text-align: right; font-variant-numeric: tabular-nums; }
       #prefs .autos { display: grid; grid-template-columns: 264px 264px; gap: 8px; }
       #prefs .autos .auto { height: 52px; margin: 0; font-weight: 400; }
@@ -384,6 +385,7 @@
           <div>
             <h3>音</h3>
             <div class="row"><span>BGM</span><button id="bgmOn" role="switch" aria-checked="true">鳴らす</button><input id="bgmVol" type="range" min="0" max="100" step="1" aria-label="BGM の音量" /><span class="val" id="bgmVal"></span></div>
+            <div class="row"><span>曲</span><select id="bgmTrack" aria-label="BGM の曲"></select></div>
             <div class="row"><span>効果音</span><button id="seOn" role="switch" aria-checked="true">鳴らす</button><input id="seVol" type="range" min="0" max="100" step="1" aria-label="効果音の音量" /><span class="val" id="seVal"></span></div>
             <h3>表示</h3>
             <div class="row seg" role="group" aria-label="画面"><span>画面</span><button id="winMode" aria-pressed="true">窓</button><button id="fullMode" aria-pressed="false">フルスクリーン</button></div>
