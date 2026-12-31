@@ -112,3 +112,52 @@ def test_real_processes_are_stopped_restarted_and_recorded(tmp_path):
         if g.rec:
             sg.kill_tree(g.rec)
         time.sleep(0.2)
+
+
+def test_kill_tree_never_uses_taskkill_T_and_stops_one_by_one_from_the_parent(monkeypatch):
+    """SESSION_RULES §6（8 版、オーナー 2027-01-01）：taskkill /T（親の番号だけでたどる）を使わない。根は記録と照合し、子は作られた時刻が
+    親より後のものだけをたどって、親から先に 1 つずつ /F で止める。親より前に作られた子（親の番号が使い回される前の、ほかのプロセスの子）は止めない。
+    前の形（taskkill /PID <根> /T /F を 1 回）では、この確かめが落ちる"""
+    from importlib import util as iu
+
+    lh_spec = iu.spec_from_file_location("launch_hidden_t", TOOL.parent / "launch_hidden.py")
+    lh = iu.module_from_spec(lh_spec)
+    lh_spec.loader.exec_module(lh)
+    created = {10: 100.0, 11: 105.0, 12: 50.0, 13: 106.0}
+    procs = [(10, 1, "python.exe"), (11, 10, "python.exe"), (12, 10, "python.exe"), (13, 11, "node.exe")]
+    alive = set(created)
+    calls: list[list[str]] = []
+
+    def run(cmd, **kw):
+        calls.append([str(x) for x in cmd])
+        if "/T" not in cmd:
+            alive.discard(int(cmd[cmd.index("/PID") + 1]))
+        else:
+            alive.clear()
+        return subprocess.CompletedProcess(cmd, 0)
+
+    rec = {"pid": 10, "created": 100.0, "at": "t"}
+    monkeypatch.setattr(sg.subprocess, "run", run)
+    monkeypatch.setattr(sg, "same_process", lambda r: r["pid"] in alive and abs(created[r["pid"]] - r["created"]) < 0.01)
+    monkeypatch.setattr(sg, "created_at", lambda pid: created[pid] if pid in alive else None, raising=False)
+    monkeypatch.setattr(sg, "processes", lambda: [p for p in procs if p[0] in alive], raising=False)
+    monkeypatch.setattr(sg, "tree", lambda r: lh.tree(r, [p for p in procs if p[0] in alive], lambda pid: created[pid] if pid in alive else None), raising=False)
+    monkeypatch.setattr(sg.time, "sleep", lambda s: None)
+    assert sg.kill_tree(rec)
+    assert all("/T" not in c for c in calls), calls
+    assert [int(c[c.index("/PID") + 1]) for c in calls] == [10, 11, 13]
+    assert 12 in alive  # 親より前に作られた（番号の使い回しの前の）子は止めない
+
+
+def test_kill_tree_leaves_a_reused_pid_alone(monkeypatch):
+    """記録と作られた時刻が違う（PID の使い回し）なら、何も止めない"""
+    calls = []
+    monkeypatch.setattr(sg.subprocess, "run", lambda cmd, **kw: calls.append(cmd))
+    monkeypatch.setattr(sg, "same_process", lambda r: False)
+    assert sg.kill_tree({"pid": 10, "created": 1.0, "at": "t"}) and calls == []
+
+
+def test_the_tool_has_no_taskkill_T():
+    """台本の中に taskkill の /T を書かない（コメントの説明を除く、呼び出しの引数として）"""
+    src = TOOL.read_text(encoding="utf-8")
+    assert '"/T"' not in src and "'/T'" not in src

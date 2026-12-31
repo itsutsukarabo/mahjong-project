@@ -23,7 +23,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from launch_hidden import CREATE_NO_WINDOW, launch, same_process  # noqa: E402
+from launch_hidden import ALLOWED_NAMES, CREATE_NO_WINDOW, check_names, created_at, launch, processes, same_process, tree  # noqa: E402
 
 STOP_GB, RESUME_GB, HOLD = 10.0, 18.0, 300.0
 
@@ -39,11 +39,38 @@ def free_gb() -> float:
     return m.avail / 2**30
 
 
-def kill_tree(rec: dict) -> bool:
-    """記録のプロセスの木を止める。記録と違うプロセス（PID の使い回し）なら触らない。止まったら True"""
-    if same_process(rec):
-        subprocess.run(["taskkill", "/PID", str(rec["pid"]), "/T", "/F"], capture_output=True, creationflags=CREATE_NO_WINDOW)
-    return not same_process(rec)
+def _taskkill(pid: int) -> int:
+    """PID 1 つだけを止める（/T は付けない：SESSION_RULES §6 8 版）"""
+    return subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True, check=False, creationflags=CREATE_NO_WINDOW).returncode
+
+
+def kill_tree(rec: dict, kill=_taskkill) -> bool:
+    """記録のプロセスの木を止める。止まったら True。tools/launch_hidden.py の stop と同じ考え（SESSION_RULES §6 8 版、オーナー 2027-01-01）：
+    根は記録と照合し（PID と作られた時刻。PID の使い回しなら触らない）、子は「親の番号が木の中の PID で、作られた時刻が親より後」のものだけを
+    たどる（`tree`）。決まった名前以外のプロセスが木にあれば止めない。親から先に 1 つずつ taskkill /F で止め、止める間に生まれた子も見回して止める。
+    前は taskkill /T（親の番号だけでたどる）で、親が終わって番号が使い回されると、ほかのセッションのプロセスまで止めるおそれがあった"""
+    if not same_process(rec):
+        return True
+    t, _ = tree(rec)
+    if t is None or check_names(t, ALLOWED_NAMES):
+        return not same_process(rec)
+    known = {pid: cc for pid, cc, _ in t}
+    for pid, cc, _ in t:
+        if (c := created_at(pid)) is not None and abs(c - cc) < 0.01:
+            kill(pid)
+    for _ in range(20):
+        late = [(pid, c) for pid, ppid, nm in processes() if ppid in known and pid not in known and nm in ALLOWED_NAMES and (c := created_at(pid)) is not None and c >= known[ppid]]
+        if not late:
+            break
+        for pid, c in late:
+            known[pid] = c
+            kill(pid)
+        time.sleep(0.2)
+    for _ in range(50):
+        if not same_process(rec):
+            return True
+        time.sleep(0.1)
+    return False
 
 
 def port_of(cmd: list[str]) -> int | None:
