@@ -51,6 +51,31 @@
 - すすめ：a。揺れを隠すための回し直しはせず、問いの箱は次の中身と一緒に送る。それまでの問い（Q-8・Q-9・Q-10・この問い）は、報告の文に全部書く。
 - 状態：済み（この commit）。答え：a を基本にし、例外を 1 つ足す。他のセッションの持ち物のテストだけで落ち、そのことを持ち主の知らせの置き場に kind=red で書いた後なら、(i) そのテストの持ち主の直しが main に入った後、または (ii) 負荷が下がった後（CPU が下がる門を置く）に、同じ中身で 1 回だけ push し直してよい。2 回目も同じテストで落ちたら、もう回し直さずに報告する（オーナー 2026-12-31）
 
+### Q-フィーバー-14：push.sh・check.sh・pre-push フックの動きを 2 つ変えてよいか（12/31 の重さと、問いの箱だけの push で web が回った件から。2026-12-31 16:00 JST）
+- 項目：12/31 の自走の頼みの 5 の a・b（SESSION_RULES §9：動きを変える push は、全部のセッションへの知らせの文をオーナーに見せてから）
+- 調べた結果：
+  - 5 の a：14:13 の C:\mj-front の pytest 3 組（配信の 15:36 の知らせ：仮のブランチを消す `git push origin --delete` の pre-push フック）と、14:52 の C:\mj-game の pytest 6 本（対戦の 15:02 の知らせ：仮のブランチの push の pre-push フック）は、どちらも **作業フォルダの pre-push フックの check.sh** だった。push.sh の検査ではない（push.sh の記録 `~/.mj-push-wt/*.logs` に、その時刻の回がない。記録は各作業フォルダの `target/check-logs`）。フックの check.sh は、起動したセッションの優先度のまま（Normal）・スレッドの上限なしで、全部の段（pytest の 3 組を含む）を回す。消すだけの push でも回る。
+  - 5 の a の続き（バグ、自分で直した。§2.1 の 2 の考え方）：check.sh は `set -euo pipefail` で、web が型の検査で落ちて web.log に vitest の「Tests」の行がないと、まとめの grep の 1 で check.sh がその場で終わり、裏の pytest の組を待たずに残した（対戦の 15:04 の知らせ）。合う行がない時も先へ進むように直した（合否は変わらない）。テストを足し、直す前の check.sh では落ちることを確かめた。次の push に入れる。
+  - 5 の b：問いの箱だけの push で web の段が回ったのは、選び方の漏れではなく、表 `tools/check_select.py` が `docs/*` の全部に gen・rust・web・mjpy・pydocs を当てる作り（docs を読むテストがあるため）。`OPEN_QUESTIONS.md`・`OPEN_QUESTIONS_DONE.md`・`SESSION_RULES.md` を読むテストは 1 つもない（`git grep` で確かめた。update-screen.test.ts の説明の文に SESSION_RULES の名前が出るだけ）。14:16 の問いの箱だけの push の検査は、gen 約 2 分・cargo のテスト 279 秒・web 186 秒だった。
+- 案（どれも合否の決め方・枠の数・メモリの線は変えない）：
+  - a：`check_select.py` の表に、その 3 つの文書だけの行を足し、gen だけ回す（手元の commit e68c4fbc、テストの表に 4 行）。問いの箱だけの push の検査が約 10 分から約 2 分になる見込み［推測。gen の時間から］。
+  - b：pre-push フック（`.githooks/pre-push`）で、(1) 送る ref が全部消すもの（送る側の sha が 0）なら検査を飛ばす（送る中身がない）、(2) 検査を回す時は、フックの bash の優先度を Idle にし（PowerShell で自分の PID の PriorityClass を Idle に。子が受け継ぐ）、`OMP_NUM_THREADS=1`・`MKL_NUM_THREADS=1`・`RAYON_NUM_THREADS=2`・`MJ_CHECK_TEST_THREADS=6` を、決まっていなければ付けてから check.sh を回す（SESSION_RULES §6 の Idle・12 スレッド以下）。push.sh の検査（`~/.mj-push-wt`）の優先度とスレッドは変えない。
+  - c：a・b のどちらもしない。
+- 全部のセッションへの知らせの文（main に入ったら all.log に kind=changed で書く）：
+  - a：「問いの箱（OPEN_QUESTIONS.md・OPEN_QUESTIONS_DONE.md）と SESSION_RULES.md だけを変えた push の検査は、gen の段だけになった（tools/check_select.py）。ほかの docs は今までどおり」
+  - b：「作業フォルダの git push の pre-push フックは、(1) 消すだけの push では検査を回さない、(2) 回す時は Idle の優先度・OMP/MKL 1・RAYON 2・cargo のテスト 6 本で回す。push.sh の検査は変わらない」
+- すすめ：a と b の両方。a は止まりを減らし、b は 12/31 の重さの元（手で決まりを守る形）を道具の側で守る形にする。
+- 状態：答え：a と b の両方。a には条件を 1 つ付ける：OPEN_QUESTIONS.md・OPEN_QUESTIONS_DONE.md・SESSION_RULES.md を読むテストが 1 つもないことを確かめるテストを足す（後で誰かがこの文書を読むテストを足した時に、gen だけの選び方が黙って漏れにならないように。足されたらそのテストが落ちて、表を直す合図になる）。b は案のとおり（消すだけの push は検査を飛ばす、回す時は Idle・OMP/MKL 1・RAYON 2・cargo のテスト 6 本。push.sh の検査は変えない）。知らせの文は案の a・b のとおり（オーナー 2026-12-31）。→ 済み（この commit で作った：check_select の表の行、確かめのテスト test_no_test_reads_the_docs_that_only_run_gen、.githooks/pre-push、テスト 3 本）
+
+### Q-フィーバー-13（対戦へ）：tiles.set（牌の設定の新しい形の卓）を、詳細設定のカタログ（`crates/mj-core/src/catalog.rs`）と画面に、誰がいつ出すか（2026-12-31 15:40 JST）
+- 項目：Q-フィーバー-9 の答え（「カタログは段 3 の前に決める」の、誰がいつ決めるかを問いの箱に書く）。段 3 は対戦の持ち物
+- 問い：T4 で `tiles.set` の確かめ 9 つは、RELATIONS に NotReachable（詳細設定からは起きない）で入る。今の詳細設定のカタログには `tiles.set` の項目がなく、ルールの木（`rules_to_table`）にも、空の時は出さない。段 3 で画面から新しい形の卓を作る時に、(1) カタログに項目を足す形（値の型・範囲・画面の部品）、(2) RELATIONS の 9 行を NotReachable から作り直すか、を決める必要がある。カタログは重なる所（CLAUDE.md）。
+- 案：
+  - a：対戦が段 3 を始める前に、カタログの項目と RELATIONS の直し方の案を、この問いの状態に書く（または対戦の節の問いにする）。カタログの mj-core の側の足し（項目の行・値の確かめ）は、対戦の案に合わせてフィーバーが作る。
+  - b：フィーバーが先にカタログの項目の案を出し、対戦が画面の側を合わせる。
+- すすめ：a（画面の部品と RELATIONS は対戦の持ち物で、段 3 の作りに合わせる方が、作り直しが少ない）。
+- 状態：済み（対戦が Q-対戦-8 で案を出した、29c3d07）
+
 ## 対戦
 
 ### Q-対戦-3：スマホの大きさで、窓の中の小さな字が読めない（2026-12-31 07:20 JST）
