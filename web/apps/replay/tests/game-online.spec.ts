@@ -791,6 +791,12 @@ test("three timeouts in a row: the person sees that RuleBot plays and takes the 
   // A の画面の知らせ（#error）は 8 秒で消えるので、出た字を全部ページの中に書き留める（重い時に、消えた後で見て落ちない）
   const a = await host(browser, "A", { length: "hanchan", at: await serve({ MJ_GS_TEST_SEED: calmSeed() }), time: "0.3,0", before: keepNotices });
   await expect(a.page.locator("#lobbyForm")).toContainText("1 手 0.3 秒");
+  // 飛びなし：B の席を RuleBot に替えた後、知らせ・戻るまでの間に対局が終わらないように。重い時は A も 3 回続けて時間切れになって RuleBot が打ち、
+  // 種を選んでも打ち方が変わる（2026-12-31：東 1 局 1 本場で A が飛んで終わり、B の画面の #standin が終局で消えて、5 回に 2 回落ちた。配信の知らせも 2 回）
+  await a.page.locator("#lobbyDetail").click();
+  await ruleRow(a.page, "table.tobi").locator("select").selectOption("none");
+  await a.page.locator("#rulesClose").click();
+  await expect(a.page.locator("#lobbyForm")).toContainText("項目を変えています");
   const b = await guest(browser, a.url, "B");
   await begin(a, b);
   await Promise.all([a, b].map(started));
