@@ -3001,6 +3001,8 @@ declare global {
       /** 今出している人の選択肢（描き終わって、操作を出しているときだけ） */
       choices(): string[] | null;
       over(): boolean;
+      /** テスト・調べ用：over() の中身（over と描いている途中か）と、描いた時点・届いた時点の数（2027-01-01：配信の通し打ちで、終わりの窓が出ているのに over() が 10 分 false のままだった件を調べるため） */
+      drawState(): { over: boolean; drawing: boolean; shown: number; states: number; endHeld: boolean };
       view(): TableView | null;
       lines(): Record<string, unknown>[];
       sent(): string[];
@@ -3110,6 +3112,7 @@ if (__TEST_HOOKS__ && navigator.webdriver) window.__game = {
   rulesViewOf: async (base, edits) => (await client.rulesView(base, edits)).view,
   choices: () => (choices && !drawing ? choices : null),
   over: () => over && !drawing,
+  drawState: () => ({ over, drawing, shown, states: states.length, endHeld }),
   view: () => states[shown] ?? null,
   lines: () => lines,
   sent: () => sent,

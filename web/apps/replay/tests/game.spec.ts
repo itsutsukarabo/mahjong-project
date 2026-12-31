@@ -221,6 +221,9 @@ test("auto win, no calls and tsumogiri play a whole game without asking", async 
   });
   const errors = await open(page, "seed=0x8&seat=2&botdelay=0&anim=0");
   await expect.poll(() => page.evaluate(() => window.__game.over()), { timeout: hang(30_000) }).toBe(true);
+  // over() の中身（drawState）：終わった時は描き終わっていて、最後の時点を描いている
+  const st = await page.evaluate(() => window.__game.drawState());
+  expect(st).toMatchObject({ over: true, drawing: false, shown: st.states - 1 });
   // 切り替えは局を進める側が持つ（GAME_PROTOCOL §5.6 第32版、2026-12-31）：画面は手を送らず、答えた手が update の auto で届く
   expect(await page.evaluate(() => window.__game.sent())).toEqual([]);
   const sent = (await page.evaluate(() => window.__game.autos())).map((x) => x.action);
