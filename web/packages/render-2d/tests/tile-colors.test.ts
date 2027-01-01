@@ -5,6 +5,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { atlasTiles } from "../src/tile-faces";
 import { FEVER_URLS } from "../src/tiles-fever";
 import { FLUFFY_URLS } from "../src/tiles-fluffy";
 
@@ -83,13 +84,16 @@ describe("coloured tiles prepared ahead (red, silver, gold, rainbow)", () => {
     expect(origWhite.size).toBe(34);
   });
 
-  it("is not wired to any screen yet: no picture of the folder is loaded, and no screen asks for the new colors", () => {
+  it("is loaded only for a tile set table (tiles.set): the fixed sets never read the folder, and only atlas.ts asks for the new colors", () => {
     for (const u of [...Object.values(FLUFFY_URLS), ...Object.values(FEVER_URLS)]) expect(u).not.toContain("/colors/");
     for (const f of ["atlas.ts", "tiles-fever.ts", "tiles-fluffy.ts", "index.ts"]) expect(readFileSync(join(here, "..", "src", f), "utf8"), f).not.toContain("tiles/colors");
-    // tileFace は表（index.json）だけを読む（区切り R-1。絵のファイルは読まない）。新しい色の絵（tileFace の colors: true）は、どの画面もまだ求めない。
-    // 名前（tileLabelOf の colors: true）は絵を読まないので使ってよい（祝儀の内訳の tile の牌の名前。R-3）
+    // tileFace は表（index.json）を読み、絵のファイルは colorUrl だけが指す（R-5）。絵を読むのは atlas.ts の loadTileSet で、
+    // 牌の設定の卓（useTableRules が tileSetOf の行から渡す色の牌）の分だけ。名前（tileLabelOf の colors: true）は絵を読まないので、どこで使ってもよい
     const faces = readFileSync(join(here, "..", "src", "tile-faces.ts"), "utf8");
-    expect(faces.match(/tiles\/colors\/[^"'\s)]*/g)).toEqual(["tiles/colors/index.json", "tiles/colors/index.json"]);
-    for (const f of readdirSync(join(here, "..", "src"))) expect(readFileSync(join(here, "..", "src", f), "utf8"), f).not.toMatch(/tileFace\([^)]*colors:\s*true/);
+    expect(faces.match(/tiles\/colors\/[^"'\s)]*/g)).toEqual(["tiles/colors/index.json", "tiles/colors/index.json", "tiles/colors/${file}.svg`,"]);
+    for (const f of readdirSync(join(here, "..", "src")).filter((n) => n !== "atlas.ts")) expect(readFileSync(join(here, "..", "src", f), "utf8"), f).not.toMatch(/tileFace\([^)]*colors:\s*true/);
+    // 色の牌を渡さなければ、一枚絵の並びは今までと同じ（今の牌譜・今のプリセット）
+    expect(atlasTiles(false, [])).toEqual(atlasTiles(false));
+    expect(atlasTiles(true, [])).toEqual(atlasTiles(true));
   });
 });

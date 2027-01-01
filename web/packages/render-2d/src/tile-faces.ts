@@ -99,3 +99,11 @@ export function atlasTiles(fever: boolean, colorTiles?: readonly string[]): stri
 }
 
 const COLOR_SUFFIX_OF: Record<TileColor, string> = Object.fromEntries(Object.entries(COLOR_OF_SUFFIX).map(([x, c]) => [c, x])) as Record<TileColor, string>;
+
+/**
+ * 色の牌の絵（colors/ の SVG、tileFace の colors の file）の URL。読むのは牌の設定の卓（tiles.set）で、その卓に出る色の牌の分だけ
+ * （atlas.ts の loadTileSet。REPLAY_TILES_UI §2.1、R-5）。ファイルの名前は index.json の表から来たものだけを渡す
+ */
+export function colorUrl(file: string): string {
+  return new URL(`../assets/tiles/colors/${file}.svg`, import.meta.url).href;
+}

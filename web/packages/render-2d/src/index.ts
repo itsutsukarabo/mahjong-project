@@ -6,7 +6,7 @@ export { type TileState, type TileStates, applyStates } from "./states";
 export { FLASH_DIM, FLASH_FADE_MS, FLASH_HOLD_MS, type FlashUse, Flashes, afterShout, captureRects, flashElement, playCues, type PlayOptions, type Rects } from "./anim";
 export { type HandBlock, type LayoutKind, type LayoutOptions, type MeldFit, type Metrics, ROT, type Seating, chooseLayout, computeMetrics, meldGapMin, relPos, seatPlaces, slotMeldGap, slotMeldW, tileH } from "./layout";
 export { type TileOptions, type TileRenderer, ensureTileSprite, rebuildTileSprite, svgTiles, tileKind, tilesNow, useTiles } from "./tiles";
-export { type AtlasRenderer, type TileAtlas, type TileImages, type TileSetId, ATLAS_COLS, ATLAS_ROWS, atlasJson, buildTileAtlas, createAtlasTiles, loadTileSet, prepareTiles, tileSvg, useTableRules } from "./atlas";
+export { type AtlasRenderer, type TileAtlas, type TileImages, type TileSetId, ATLAS_COLS, ATLAS_ROWS, atlasJson, buildTileAtlas, colorTilesOf, createAtlasTiles, loadTileSet, prepareTiles, tileSvg, useTableRules } from "./atlas";
 export { FLUFFY_URLS, fluffyName } from "./tiles-fluffy";
 export { FEVER_URLS } from "./tiles-fever";
 export { FEVER_TILES, type TileFace, type TileMark, atlasTiles, tileFace } from "./tile-faces";

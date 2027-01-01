@@ -4,10 +4,10 @@
 // 一枚絵は大きさの段（既定は牌の幅 32・64・128 画素）ごとに、縦向きと横向き（左に 90° 倒したもの）の 2 枚。
 // 一枚絵は同じ大きさのマス（10 列）に並べるので、背景の位置を % で書けば、牌をどの大きさで見せても同じ書き方で済む。
 import { ALL_TILES, ART_H, ART_W, TILE_STYLE, type TileStyle, tileArt } from "./tile-art";
-import { atlasTiles, tileFace } from "./tile-faces";
+import { atlasTiles, colorUrl, tileFace } from "./tile-faces";
 import { FEVER_URLS } from "./tiles-fever";
 import { FLUFFY_URLS, fluffyName } from "./tiles-fluffy";
-import { type LogRules, tableKind } from "@mj/table-model";
+import { type LogRules, tableKind, tileSetOf } from "@mj/table-model";
 import { setScoring, setTableKind, tableKindNow } from "./table-kind";
 import { type TileOptions, type TileRenderer, ensureTileSprite, svgTiles, tileKind, useTiles } from "./tiles";
 
@@ -72,18 +72,27 @@ function drawFluffyFace(ctx: CanvasRenderingContext2D, front: HTMLImageElement, 
  * 牌の絵の一式を読む。fever のときだけ、フィーバーの牌の絵（tiles-fever.ts）も読む（天鳳三麻・雀魂三麻では読まない）。
  * フィーバーの牌は自前の絵（own）にないので、own でも FluffyStuff の形（表の地＋手を加えた模様）で描く
  */
-export async function loadTileSet(id: TileSetId, st: TileStyle = TILE_STYLE, fever = false): Promise<TileImages> {
+export async function loadTileSet(id: TileSetId, st: TileStyle = TILE_STYLE, fever = false, colorTiles: readonly string[] = []): Promise<TileImages> {
   const feverImgs = new Map<string, HTMLImageElement>();
   if (fever) await Promise.all(Object.entries(FEVER_URLS).map(async ([k, u]) => feverImgs.set(k, await loadImage(u))));
+  // 牌の設定の卓（tiles.set）の色の牌：colors/ の絵（白ポッチは fever/ の絵）を、その卓に出る牌の分だけ読む（REPLAY_TILES_UI §2.1、R-5）
+  const colorFiles = new Map<string, string>();
+  for (const t of colorTiles) {
+    const f = tileFace(t, { colors: true });
+    if (f) colorFiles.set(t, f.file);
+  }
+  await Promise.all(
+    [...new Set(colorFiles.values())].filter((f) => !feverImgs.has(f)).map(async (f) => feverImgs.set(f, await loadImage(FEVER_URLS[f] ?? colorUrl(f)))),
+  );
   if (id === "own") {
     const imgs = new Map<string, HTMLImageElement>();
     await Promise.all(ALL_TILES.map(async (t) => imgs.set(t, await loadImage(svgUrl(t, st)))));
-    const front = fever ? await loadImage(FLUFFY_URLS.Front!) : null;
+    const front = fever || colorFiles.size > 0 ? await loadImage(FLUFFY_URLS.Front!) : null;
     return {
       id,
       draw(ctx, tile, x, y, w, h) {
-        const f = front && !imgs.has(tile) ? tileFace(tile) : null;
-        if (f && feverImgs.has(f.file)) drawFluffyFace(ctx, front!, feverImgs.get(f.file), x, y, w, h);
+        const file = colorFiles.get(tile) ?? (front && !imgs.has(tile) ? tileFace(tile)?.file : undefined);
+        if (file && feverImgs.has(file) && front) drawFluffyFace(ctx, front, feverImgs.get(file), x, y, w, h);
         else ctx.drawImage(imgs.get(tile) ?? imgs.get("?")!, x, y, w, h);
       },
     };
@@ -96,7 +105,7 @@ export async function loadTileSet(id: TileSetId, st: TileStyle = TILE_STYLE, fev
   return {
     id,
     draw(ctx, tile, x, y, w, h) {
-      const name = fluffyName(tile);
+      const name = colorFiles.get(tile) ?? fluffyName(tile);
       if (name === null || !imgs.has(name)) {
         ctx.drawImage(back, x, y, w, h);
         return;
@@ -166,23 +175,24 @@ export function buildTileAtlas(set: TileImages, cellW: number, tiles: string[] =
  * opts.fever：フィーバーの牌（赤 7・虹 7・白ポッチ・フィ萬・バ萬。tile-faces.ts の FEVER_TILES）も一枚絵に入れる（GAME_UI §10.1.7）。
  * 入れないとき（既定）の一枚絵・読むファイルは今までと同じ。svg（<use>）にはフィーバーの絵がなく、裏の絵になる
  */
-export async function prepareTiles(kind: string | null = null, levels?: number[], opts: { fever?: boolean } = {}): Promise<TileRenderer> {
+export async function prepareTiles(kind: string | null = null, levels?: number[], opts: { fever?: boolean; colorTiles?: readonly string[] } = {}): Promise<TileRenderer> {
   ensureTileSprite();
   const fever = opts.fever ?? tableKindNow().feverTiles;
-  const mine = { kind, levels, fever };
+  const colorTiles = [...(opts.colorTiles ?? [])];
+  const mine = { kind, levels, fever, colorTiles };
   prepared = mine;
   if (kind === "svg") {
     useTiles(svgTiles);
     return svgTiles;
   }
-  const r = await createAtlasTiles({ set: kind === "own" ? "own" : "fluffy", ...(levels ? { levels } : {}), ...(fever ? { fever: true } : {}) });
+  const r = await createAtlasTiles({ set: kind === "own" ? "own" : "fluffy", ...(levels ? { levels } : {}), ...(fever ? { fever: true } : {}), ...(colorTiles.length ? { colorTiles } : {}) });
   // 作っている間に別の一枚絵を頼まれていたら、後から頼まれた方を残す
   if (prepared === mine) useTiles(r);
   return r;
 }
 
 /** 最後に頼まれた一枚絵（useTableRules が、フィーバーの牌を足して作り直すのに使う） */
-let prepared: { kind: string | null; levels: number[] | undefined; fever: boolean } | null = null;
+let prepared: { kind: string | null; levels: number[] | undefined; fever: boolean; colorTiles: string[] } | null = null;
 
 /**
  * これから描く卓のルール（牌譜の 1 行目。table-model の logRules）を渡す。table-model の tableKind が決め、抜きの言葉（nukiMany）と牌の絵
@@ -193,7 +203,20 @@ export async function useTableRules(rules: LogRules | null | undefined): Promise
   const kind = tableKind(rules);
   setTableKind(kind);
   setScoring(rules);
-  if (kind.feverTiles && prepared && !prepared.fever) await prepareTiles(prepared.kind, prepared.levels, { fever: true });
+  // 牌の設定の卓（tiles.set）の色の牌（5pg・Nv など）も、一枚絵になければ足して作り直す（R-5。足した牌は残す）
+  const more = colorTilesOf(rules).filter((t) => !prepared?.colorTiles.includes(t));
+  if (prepared && ((kind.feverTiles && !prepared.fever) || more.length > 0))
+    await prepareTiles(prepared.kind, prepared.levels, { fever: prepared.fever || kind.feverTiles, colorTiles: [...prepared.colorTiles, ...more] });
+}
+
+/**
+ * 牌の設定の卓（tiles.set）の、色の絵を使う牌（牌譜の並び、重なりなし）。今の牌譜（tiles.set が空）・絵のない表記（`5p?purple`・中の赤）は入らない。
+ * 白ポッチ（Pp）は入る（今の卓ではフィーバーの絵の一式で出るが、tiles.set の卓ではこの形で足す）
+ */
+export function colorTilesOf(rules: LogRules | null | undefined): string[] {
+  const set = tileSetOf(rules);
+  if (!set.colors) return [];
+  return [...new Set(set.rows.map((r) => r.tile))].filter((t) => (tileFace(t, { colors: true })?.mark ?? "") !== "");
 }
 
 /** 保存用の json（一枚絵の大きさと位置） */
@@ -214,10 +237,11 @@ export interface AtlasRenderer extends TileRenderer {
  * 一枚絵で牌を描く TileRenderer を作る。levels は一枚絵の牌の幅（画素）の段。
  * 牌を見せる幅 × devicePixelRatio 以上の一番小さい段を使う（縮める割合を小さくして、小さな牌でもぼやけにくく）
  */
-export async function createAtlasTiles(opts: { set?: TileSetId; levels?: number[]; dpr?: number; style?: TileStyle; fever?: boolean } = {}): Promise<AtlasRenderer> {
+export async function createAtlasTiles(opts: { set?: TileSetId; levels?: number[]; dpr?: number; style?: TileStyle; fever?: boolean; colorTiles?: readonly string[] } = {}): Promise<AtlasRenderer> {
   const id = opts.set ?? "fluffy";
-  const images = await loadTileSet(id, opts.style, opts.fever ?? false);
-  const tiles = atlasTiles(opts.fever ?? false);
+  const tiles = atlasTiles(opts.fever ?? false, [...(opts.colorTiles ?? [])]);
+  const colored = new Set(tiles.filter((t) => (opts.colorTiles ?? []).includes(t)));
+  const images = await loadTileSet(id, opts.style, opts.fever ?? false, [...colored]);
   const dpr = opts.dpr ?? (typeof window === "undefined" ? 1 : window.devicePixelRatio || 1);
   const levels = await Promise.all(
     [...(opts.levels ?? [32, 64, 128])].sort((a, b) => a - b).map(async (cellW) => {
@@ -243,7 +267,7 @@ export async function createAtlasTiles(opts: { set?: TileSetId; levels?: number[
       const known = index.has(tile) ? tile : "?";
       const e = document.createElement("span");
       e.className = ["tile", "tile-a", `tile-${tileKind(known)}`, ...(o.classes ?? [])].join(" ");
-      const mark = tileFace(known)?.mark;
+      const mark = tileFace(known, { colors: colored.has(known) })?.mark;
       if (mark === "red" || mark === "rainbow") e.classList.add(`tile-${mark}`);
       if (o.sideways) e.classList.add("tile-sideways");
       if (o.dim) e.classList.add("tile-dim");
