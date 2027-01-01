@@ -675,27 +675,26 @@ impl Session {
         }
         let mut out = Vec::with_capacity(actions.len());
         for (seat, s) in actions {
-            let d = ds
-                .iter()
-                .find(|d| d.seat == *seat)
-                .ok_or_else(|| format!("seat {seat} has no decision now"))?;
+            if !ds.iter().any(|d| d.seat == *seat) {
+                return Err(format!("seat {seat} has no decision now"));
+            }
             if out.iter().any(|(x, _)| x == seat) {
                 return Err(format!("two actions for seat {seat}"));
             }
-            let a = if self.is_human(*seat) {
-                let a = Action::parse_human(s).map_err(|e| e.to_string())?;
-                if !self.game.current_kyoku().human_choices(*seat).contains(&a) {
+            // 行動は、その席の今の選択肢から表記で引く（mj-core の choice_named。牌の設定の卓の抜き kita:<牌> は、表記を読むだけでは
+            // 今の形の卓の抜きと分けられない：T4e）。引けない時は、前と同じく読めない表記はその理由、読めて選択肢にないものは「選択肢にない」
+            let human = self.is_human(*seat);
+            let a = match self.game.current_kyoku().choice_named(*seat, s, human) {
+                Some(a) => a,
+                None if human => {
+                    Action::parse_human(s).map_err(|e| e.to_string())?;
                     return Err(format!("{s} is not a choice of seat {seat}"));
                 }
-                a
-            } else {
-                let a: Action = s
-                    .parse()
-                    .map_err(|e: mj_core::action::ParseActionError| e.to_string())?;
-                if !d.choices.contains(&a) {
+                None => {
+                    s.parse::<Action>()
+                        .map_err(|e: mj_core::action::ParseActionError| e.to_string())?;
                     return Err(format!("{s} is not a choice of seat {seat}"));
                 }
-                a
             };
             out.push((*seat, a));
         }
@@ -719,23 +718,37 @@ impl Session {
     fn nuki_tiles(&self, seat: u8) -> VecDeque<String> {
         let k = self.game.current_kyoku();
         let counts = k.concealed_counts(seat);
+        let tiles = k.concealed(seat);
         let choices = k.human_choices(seat);
         let north: TileKind = "N".parse::<Tile>().expect("north").kind();
+        // 抜く牌：今の形の卓は種類（北・kita.tiles の種類）、牌の設定の卓は種類 × 印の牌（KitaPai、色の付いた抜き牌：T4e）
+        #[derive(PartialEq)]
+        enum Nuki {
+            Kind(TileKind),
+            Pai(Tile),
+        }
         let kinds = choices.iter().filter_map(|a| match *a {
-            Action::KitaFrom { tsumogiri } => Some((north, tsumogiri)),
-            Action::KitaTileFrom { kind, tsumogiri } => Some((kind, tsumogiri)),
+            Action::KitaFrom { tsumogiri } => Some((Nuki::Kind(north), tsumogiri)),
+            Action::KitaTileFrom { kind, tsumogiri } => Some((Nuki::Kind(kind), tsumogiri)),
+            Action::KitaPaiFrom { tile, tsumogiri } => Some((Nuki::Pai(tile), tsumogiri)),
             _ => None,
         });
         let (drawn, hand): (Vec<_>, Vec<_>) = kinds.partition(|(_, tsumogiri)| *tsumogiri);
+        let name = |n: &Nuki, tsumogiri: bool| match *n {
+            Nuki::Kind(kind) => Action::nuki_from(kind, tsumogiri).to_string(),
+            Nuki::Pai(tile) => Action::KitaPaiFrom { tile, tsumogiri }.to_string(),
+        };
         let mut out = VecDeque::new();
-        for (kind, _) in &drawn {
-            out.push_back(Action::nuki_from(*kind, true).to_string());
+        for (n, _) in &drawn {
+            out.push_back(name(n, true));
         }
-        for (kind, _) in &hand {
-            let n = usize::from(counts[kind.index()])
-                - usize::from(drawn.iter().any(|(d, _)| d == kind));
-            for _ in 0..n {
-                out.push_back(Action::nuki_from(*kind, false).to_string());
+        for (n, _) in &hand {
+            let have = match *n {
+                Nuki::Kind(kind) => usize::from(counts[kind.index()]),
+                Nuki::Pai(tile) => tiles.iter().filter(|t| **t == tile).count(),
+            };
+            for _ in 0..have - usize::from(drawn.iter().any(|(d, _)| d == n)) {
+                out.push_back(name(n, false));
             }
         }
         out
@@ -2567,6 +2580,77 @@ mod tests {
         let ch = s.pending().human.unwrap();
         assert!(!ch.iter().any(|c| c == "dahai:N:tsumogiri"), "{ch:?}");
         assert_eq!(s.timeout_action().unwrap(), "kita:tsumogiri");
+    }
+
+    /// 牌の設定の卓（T4e、フィーバーの t4e_nuki_pai.rs の gold_north と同じ卓）：天鳳三麻を牌の設定の行に直し、北を黒 2 枚と金 2 枚
+    /// （効果 4 を 1）にした卓。validate は今は北抜き × tiles.set を断るので、卓を直に作る
+    fn gold_north_session(hand: &str, draws: &str, rinshan: &str) -> Session {
+        use mj_core::rules::{TileColor, TileSetRow, presets, tile_set_rows_of};
+        let mut rules = tile_set_rows_of(&presets::tenhou_sanma()).rules;
+        rules.tiles.set.retain(|x| x.tile != "N");
+        for (color, effects) in [(TileColor::Plain, vec![]), (TileColor::Gold, vec![(4, 1)])] {
+            rules.tiles.set.push(TileSetRow {
+                tile: "N".into(),
+                color,
+                count: 2,
+                effects,
+            });
+        }
+        let mut s = Session::new(cfg(1, 0)).unwrap();
+        let sc = mj_core::scenario::Scenario::new(rules.clone(), &[hand, J1, J2])
+            .draws(draws)
+            .rinshan(rinshan);
+        s.game = Game::new(rules, WallSource::Manual(vec![sc.wall()]));
+        s
+    }
+
+    /// 人の席で、色の付いた抜き牌（金の北）を抜ける（T4e、オーナー 2027-01-01 11:50）：選択肢に kita:Ng・kita:Ng:tsumogiri が出て、
+    /// act が受け、全抜きはツモった金の北から手牌の金の北まで拾う。黒の北はふつうの字牌（抜きに入らない）。
+    /// 直す前（act が parse_human で読み、nuki_tiles が KitaPaiFrom を拾わない形）は、act が「選択肢にない」で、全抜きが 0 枚で断った
+    #[test]
+    fn a_human_pulls_the_colored_nuki_tiles_on_a_tile_set_table() {
+        let hand = "1m 9m 1p 2p 3p 4s 5s 6s E S W N Ng";
+        // 1 つずつ：ツモった金の北を抜き、嶺上の後に手牌の金の北を抜く
+        let mut s = gold_north_session(hand, "Ng", "E S");
+        let ch = s.pending().human.unwrap();
+        for c in ["kita:Ng", "kita:Ng:tsumogiri"] {
+            assert!(ch.iter().any(|x| x == c), "{c}: {ch:?}");
+        }
+        assert!(
+            !ch.iter()
+                .any(|x| x == "kita" || x == "kita:tsumogiri" || x == "kita:N"),
+            "{ch:?}"
+        );
+        s.act(&[(0, "kita:Ng:tsumogiri".into())]).unwrap();
+        let ch = s.pending().human.unwrap();
+        assert!(ch.iter().any(|x| x == "kita:Ng"), "{ch:?}");
+        assert!(!ch.iter().any(|x| x == "kita:Ng:tsumogiri"), "{ch:?}");
+        s.act(&[(0, "kita:Ng".into())]).unwrap();
+        let pulled: Vec<(String, bool)> = s
+            .game
+            .current_kyoku()
+            .events()
+            .iter()
+            .filter_map(|e| match e {
+                Event::Kita { pai, tsumogiri, .. } => Some((pai.to_string(), *tsumogiri)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            pulled,
+            [("Ng".to_string(), true), ("Ng".to_string(), false)]
+        );
+        // 黒の北は抜けない：今の形の北抜き（kita）は読めるが選択肢にない。読めない表記は、前と同じくその理由で断る
+        let e = s.act(&[(0, "kita".into())]).unwrap_err();
+        assert!(e.contains("is not a choice"), "{e}");
+        let e = s.act(&[(0, "kita:N".into())]).unwrap_err();
+        assert!(e.contains("invalid action"), "{e}");
+        // 全抜き：ツモった金の北が先、手牌の金の北が後。黒の北は入らない
+        let mut s = gold_north_session(hand, "Ng", "E S");
+        assert_eq!(s.nuki_all().unwrap(), "kita:Ng:tsumogiri");
+        s.act(&[(0, "kita:Ng:tsumogiri".into())]).unwrap();
+        assert_eq!(s.nuki_next().as_deref(), Some("kita:Ng"));
+        assert_eq!(s.nuki_next(), None);
     }
 
     /// 決定論：時間切れで決まった対局と、同じ行動を人が送った対局で、牌譜の出来事が同じ（違うのは rules.time だけ）

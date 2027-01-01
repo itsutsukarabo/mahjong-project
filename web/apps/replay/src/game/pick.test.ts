@@ -119,3 +119,17 @@ describe("fever nuki tiles", () => {
     expect(matched(r, h, ["d:0"])).toBe("kita:1m:tsumogiri");
   });
 });
+
+describe("colored nuki tiles on a tile settings table (T4e, kita:<tile>)", () => {
+  test("only the gold north is pulled: the plain north in the hand cannot be picked, the drawn and the hand gold norths are told apart, and 全抜き takes both", () => {
+    const choices = ["kita:Ng", "kita:Ng:tsumogiri", "dahai:N", "dahai:Ng"];
+    expect(actionButtons(choices).find((b) => b.kind === "nuki")).toMatchObject({ mode: "nuki" });
+    const r = routesOf(choices, "nuki");
+    const h = [{ key: "h:0", tile: "N", drawn: false }, { key: "h:1", tile: "Ng", drawn: false }, { key: "d:0", tile: "Ng", drawn: true }];
+    expect([...pickable(r, h, [], multiPick("nuki"))].sort()).toEqual(["d:0", "h:1"]);
+    expect(matched(r, h, ["h:1"])).toBe("kita:Ng");
+    expect(matched(r, h, ["d:0"])).toBe("kita:Ng:tsumogiri");
+    expect(matched(r, h, ["h:0"])).toBeNull();
+    expect(pickedActions(r, h, ["d:0", "h:1"])).toEqual(["kita:Ng:tsumogiri", "kita:Ng"]);
+  });
+});
