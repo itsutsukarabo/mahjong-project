@@ -156,29 +156,6 @@
 - すすめ：a。詳細設定からは起きない確かめで、表の分け方も T2 と同じ。カタログは学習の一覧に触るので、詳細設定が使う段 3 の前でよい。
 - 状態：答え：a。tiles.set の確かめの 9 行と、テストの同じ番号の一覧の 1 行を、フィーバーの T4 の commit で、NotReachable で足してよい。「カタログは段 3 の前に決める」は、誰がいつ決めるかを、問いの箱に書く（段 3 は対戦の持ち物なので、対戦への問いになるなら対戦の節に書く）（オーナー 2026-12-31）
 
-### Q-フィーバー-22：push.sh の検査で pytest の組が止まった時に、枠を何時間も持ち続けないようにするか（2027-01-01 17:55 JST）
-- 項目：tools/check.sh（フィーバーの持ち物）。今日 15:24 に起動した対戦の push.sh（PID 29680）の pytest-3 が 15:31 から止まり、17:55 でも検査の枠（~/.mj-push-lock.checks）を持ったまま。ほかのセッションの確かめ・push が全部待っている（配信の 17:47 の知らせ）
-- 今の形：check.sh は pytest の 3 組を裏で回し、全部が終わるのを待つだけ（`tools/check.sh:188`）。組にもテストにも時間の上限がない。pytest-timeout は入っていない。止まったのは学習のテスト `test_eval_threads_wait.py::test_stop_while_waiting_ends_the_training` とみられる［推測：pytest-3.log の点 40 個の後の 41 番目］。pytest の出力は点だけなので、ログからはどのテストかが分からない
-- 問い：check.sh に止まった時の手当てを入れるか
-- 案：
-  - a：2 つ入れる。(1) pytest に `-o faulthandler_timeout=600`（pytest に元からある。1 つのテストが 10 分を越えたら、全部のスレッドの traceback をログに書く。止めはしない）。(2) 組ごとに上限を持つ：その組の見込みの時間（pytest-times-used.json の組の和）の 3 倍か 60 分の大きい方を越えたら、その組の pytest を止め（check.sh が起動して記録した PID を、起動の時刻で確かめてから、木を親から先に 1 つずつ。`taskkill /T` は使わない。SESSION_RULES 8 版 §6）、「pytest-N: TIMEOUT」で検査を落とす。落ちた後は今までどおり、何も直さずに回し直さない
-  - b：(1) だけ（どのテストかは分かるが、枠は持ったまま）
-  - c：入れない（止まった時は、そのセッションが自分で止める）
-- すすめ：a。止まったテストの名前がログに残り、枠が 1 時間ほどで空く。今の検査の通り方・落ち方は変わらない（止まらない限り上限に当たらない。今日の組の時間は 14〜18 分）
-- 答えを待つ間：対戦のプロセスには触らない（game.log で知らせた）。学習にテストを見るよう learn.log で頼んだ
-- 状態：答え待ち
-
-### Q-フィーバー-23：T5 の新しいアリスの 4 つのキーを、段 2 のうちにカタログへ足してよいか（2027-01-01 18:40 JST）
-- 項目：カタログ（`crates/mj-core/src/catalog.rs`、重なる所）と、学習の観測の `rules_ext`（`crates/mj-features/src/obs.rs:2050` の `NOT_OBSERVED`、学習の持ち物）
-- 前提が崩れた所：17:05 の答え (1) では、カタログに `alice.hit_chips`（play:false）と `alice.on_*`（play:true）を入れるのは段 3 だった（CUSTOM_TILES_PLAN §10-2、638 行）。しかし、ルールの木を読む所はカタログにないキーを断る（`rules.rs:2202-2208` の `rules_from_table`、`is_known_key` はカタログだけを見る `rules.rs:2246`）。T5 の 4 つのキーを `Rules` に足すと、今のプリセットの木にも葉が出るので、`presets::with` を使う mj-core のテスト 21 本が `Unknown(["alice.hit_chips", "alice.on_closed", "alice.on_open", "alice.on_riichi"])` で落ちた（`cargo test -p mj-core --lib`、1/1 18:25 JST、T5 の作業の木）。新しいアリスの卓の牌譜も、`game_start.rules` を読めず、再生できない
-- 問い：段 2 の T5 で、カタログに 4 つの項目を足すか
-- 案：
-  - a：T5 と同じ commit で、カタログに足す。`alice.on_riichi`・`alice.on_closed`・`alice.on_open` は play:true、`alice.hit_chips` は play:false（§10-2 のとおり。T4 の `tiles.set` と同じ形：f2e6fa67 の RULES_CATALOG.md・coverage.toml・rules/edit の 2 つの toml・rules-catalog）。そのままでは `alice.on_*` が `rules_ext` に列として入り、観測の形が変わる（`obs_rules_x3.rs:52` のテストも落ちる）。そこで、学習の `NOT_OBSERVED` に `alice.on_*` の 3 つを足してもらう（`tiles.set` と同じ。今の 8 つのプリセットの観測は 1 ビットも変わらない。AI の確かめはカタログの play:true の項目を比べるので、新しいアリスの卓では AI が外れる）。`NOT_OBSERVED` の 1 行は学習が書くか、学習の許しを得てフィーバーが同じ commit で書く
-  - b：段 2 ではカタログに足さない。4 つのキーは既定の値のとき木に書かない形にし（`tiles.copies` と同じ）、Rust の中だけで使う。新しいアリスの卓の牌譜は段 3 まで再生できない（T5 の牌譜のテストは段 3 へ回す）
-- すすめ：a。牌譜が全部の工程の契約で、再生できない卓を作らないため。rules/edit の 2 つの toml（対戦・配信が読む）で新しいキーを見せるか（shown）は、b の形でも a の形でも段 3 で決める
-- 答えを待つ間：T5 は作業の木に置いたまま（commit も push もしない）。T4e-ii は対戦の game.rs を待っている
-- 状態：答え待ち
-
 ## 対戦
 
 ### Q-対戦-1：サーバーの推論の上限 10 秒をどうするか（2026-12-31 04:55 JST）
