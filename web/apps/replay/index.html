@@ -37,6 +37,14 @@
       body[data-layout="portrait"] #side, body[data-narrow] #side { display: none; }
       #tileEffectsWin { position: fixed; z-index: 60; top: 44px; left: 50%; transform: translateX(-50%); width: min(92vw, 360px); max-height: 70vh; overflow: auto; background: #111a24; border: 1px solid #36506b; border-radius: 8px; padding: 10px; box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; }
       #tileEffectsWin[hidden] { display: none; }
+      /* 牌の効果の一覧（render-2d の tileEffectsEl、REPLAY_TILES_UI §3.1）：再生の右の欄と窓だけ。部品は対戦のパネルと共通なので、見た目は置き場ごとに書く（render-2d の css に入れると対戦の写しが変わる） */
+      .tile-effects { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #dfe7f0; }
+      .tile-effects-head { font-weight: 700; }
+      .tile-effects-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+      .tile-effects-pic { --tw: 22px; --th: 29px; display: inline-flex; }
+      .tile-effects-name { min-width: 4em; }
+      .tile-effects-count { color: #8d9bad; }
+      .tile-effects-list { flex: 1 1 8em; }
       #tileEffectsClose { align-self: flex-end; }
       #controls { grid-area: controls; display: flex; gap: 6px; align-items: center; justify-content: center; padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); background: #121b26; border-top: 1px solid #243244; box-sizing: border-box; }
       #controls button { min-width: 56px; height: 48px; font-size: 16px; padding: 0 10px; cursor: pointer; }
