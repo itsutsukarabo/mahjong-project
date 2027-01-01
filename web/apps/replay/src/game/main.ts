@@ -1901,6 +1901,11 @@ function wireOnline(c: OnlineClient): void {
         break;
       case "rejected":
         sentRules = null;
+        // 友人戦の詳細設定の窓を開いていれば、サーバーが断った理由を窓に出し、窓を部屋の値で描き直す（Q-対戦-13 の答え a の条件 1）
+        if (!config && rulesOnline && !$("rulesEdit").hidden) {
+          $("rulesEditNote").textContent = `部屋のルールは変わりませんでした：${onlineNote(m.message)}`;
+          paintRulesEdit();
+        }
         if (config) {
           rejected.push(m.action ?? "");
           showError(`送れませんでした：${m.message}`);
@@ -2463,8 +2468,8 @@ function paintRulesEdit(): void {
 let tilesOpen = false;
 
 /**
- * 牌の設定のまとまり（GAME_TILES_UI §1）を「牌と王牌」のまとまりの下に置く。友人戦の部屋の窓では、まだ見るだけ
- * （行の変更を部屋のルールに送る形は作っていない）
+ * 牌の設定のまとまり（GAME_TILES_UI §1）を「牌と王牌」のまとまりの下に置く。友人戦の部屋の窓では、待機中のホストだけが変えられる
+ * （行の変更はエンジンの tiles_edit が直し、答えの edits を部屋に送る。サーバーは rules_full で確かめる：Q-対戦-13 の答え a）
  */
 function placeTiles(box: HTMLElement, view: RulesView, look: boolean): void {
   if (!view.tiles) return;
@@ -2480,18 +2485,11 @@ function placeTiles(box: HTMLElement, view: RulesView, look: boolean): void {
   const after = [...box.querySelectorAll<HTMLElement>(":scope > .ruleGroup")].find((g) => g.querySelector("h3")?.textContent === "牌と王牌");
   if (after) after.after(sec);
   else box.append(sec);
-  if (rulesOnline && !look) {
-    for (const e of sec.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>("input, select, button")) e.disabled = true;
-    const n = document.createElement("p");
-    n.className = "why";
-    n.textContent = "友人戦の部屋では、牌の設定はまだ見るだけです";
-    sec.querySelector(".tilesBody")?.prepend(n);
-  }
 }
 
 /** 牌の設定のまとまりの 1 つの変更（行の操作はエンジンの tiles_edit。答えと知らせは詳細設定の 1 つの項目と同じ） */
 function editTiles(op: TileOp): Promise<void> {
-  if (rulesOnline) return Promise.resolve();
+  if (rulesOnline) return queued(() => doOnlineEdit("tiles.set", null, true, (b, e) => client.tilesEdit(b, e, op)));
   const base = gameRules();
   return queued(() => doEditRule(base, "tiles.set", null, true, (e) => client.tilesEdit(base, e, op)));
 }
@@ -2545,14 +2543,14 @@ async function refreshOnlineRules(r: RoomView): Promise<void> {
  * 友人戦のホストが詳細設定を 1 つ変える：直すのはエンジン（rules_edit）、持ち時間なしは画面でも断る、全部の値を送る（サーバーは確かめるだけ）。
  * 直した項目はホストの画面にだけ知らせる（ほかの人には部屋の値が変わるだけ：GAME_PROTOCOL 第29版）。使えなくなった AI の席はサーバーが空けて全員に知らせる
  */
-async function doOnlineEdit(key: string, value: unknown, notify: boolean): Promise<void> {
+async function doOnlineEdit(key: string, value: unknown, notify: boolean, ask?: (base: GameRules, edits: Record<string, unknown>) => Promise<RulesEdited>): Promise<void> {
   const c = online;
   if (!c || !roomNow || !onlineHost()) return;
   const { base, edits } = hostRules();
   const before = onlineView;
   let r: RulesEdited;
   try {
-    r = await client.rulesEdit(base, edits, key, value);
+    r = await (ask ? ask(base, edits) : client.rulesEdit(base, edits, key, value));
   } catch (e) {
     r = { ok: false, refused: String(e) };
   }

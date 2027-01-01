@@ -1388,6 +1388,78 @@ test("the detailed rules of a room (S1-f): the host changes them, everyone sees 
   await Promise.all([a, b].map((s) => s.ctx.close()));
 });
 
+const tileRowOf = (p: Page, tile: string, color: string) => p.locator(`#tilesGroup .tileRow[data-tile="${tile}"][data-color="${color}"]`);
+
+test("the tile settings of a room (GAME_TILES_UI §1, Q-対戦-13 a): the host changes the rows and imports a CSV, the others see the same tiles and can only look; a set the server refuses keeps the room's rules and tells the host why", async ({ browser }) => {
+  // サーバーが断る形を作る：ホストの画面のエンジンが受けた変更の set_rules に、tiles.set と一緒には使えない赤 5 の項目を足して送る
+  // （画面のエンジンと同じ validate なので、画面からは作れない。サーバーの rules_full が断ることを見る）
+  let spoil = false;
+  const a = await host(browser, "主", {
+    before: async (p) => {
+      await p.routeWebSocket(/\/ws$/, (ws) => {
+        const server = ws.connectToServer();
+        ws.onMessage((m) => {
+          const j = JSON.parse(String(m)) as { type: string; rules?: { edits: Record<string, unknown> } };
+          if (spoil && j.type === "set_rules" && j.rules) {
+            spoil = false;
+            j.rules.edits["tiles.red_fives.m"] = 1;
+            server.send(JSON.stringify(j));
+          } else server.send(m);
+        });
+        server.onMessage((m) => ws.send(m));
+        ws.onClose(() => {});
+        server.onClose(() => {});
+      });
+    },
+  });
+  const b = await guest(browser, a.url, "友", { sit: false });
+  await a.page.locator("#lobbyRules").selectOption("tenhou-yonma");
+  for (const s of [a, b]) await expect(s.page.locator("#lobbyForm")).toContainText("天鳳四麻");
+  // ホストが使う（G6）：赤 5 の 3 つの項目は 0 に直したと、ホストの画面にだけ知らせる
+  await a.page.locator("#lobbyDetail").click();
+  await a.page.locator("#tilesGroup .fold").click();
+  await a.page.locator("#tilesUse").click();
+  await expect(a.page.locator("#rulesNoticeList li")).toHaveCount(3);
+  await a.page.keyboard.press("Escape");
+  for (const s of [a, b]) await expect(s.page.locator("#lobbyForm")).toContainText("詳細設定で 4 個の項目を変えています");
+  // ほかの人は見るだけ：同じ行が出て、畳む見出しのほかは押せない
+  await b.page.locator("#lobbyDetail").click();
+  await b.page.locator("#tilesGroup .fold").click();
+  await expect(b.page.locator("#tilesGroup .tilesNow")).toContainText("牌の設定を使っています");
+  await expect(tileRowOf(b.page, "5p", "red").locator(".chip")).toHaveAttribute("title", "ドラ ＋1");
+  await expect(b.page.locator("#tilesGroup input:enabled, #tilesGroup select:enabled, #tilesGroup button:enabled:not(.fold)")).toHaveCount(0);
+  // ホストが行を足すと、開いたままのほかの人の窓にもすぐに出る
+  await a.page.locator("#tilesAddTile").selectOption("5p");
+  await a.page.locator("#tilesAddColor").selectOption("gold");
+  await a.page.locator("#tilesAdd").click();
+  for (const s of [a, b]) await expect(tileRowOf(s.page, "5p", "gold").locator("input.tileCount")).toHaveValue("1");
+  await expect(b.page.locator("#tilesGroup .tilesTotal")).toHaveText("牌山の合計 137 枚");
+  // CSV の取り込みも同じ道で部屋に送る（1 人の対局と同じ）
+  const csv = ["牌,色,枚数,効果,数", ...[..."mps"].flatMap((x) => [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `${n}${x}`)).concat(["E", "S", "W", "N", "P", "F", "C"]).map((k) => `${k},なし,4`)].join("\r\n");
+  await a.page.locator("#tilesFile").setInputFiles({ name: "t.csv", mimeType: "text/csv", buffer: Buffer.from(`\ufeff${csv}`) });
+  await expect(a.page.locator("#rulesEditNote")).toHaveText("CSV を取り込みました（34 行）");
+  for (const s of [a, b]) {
+    await expect(s.page.locator("#tilesGroup .tileRow")).toHaveCount(34);
+    await expect(tileRowOf(s.page, "5p", "gold")).toHaveCount(0);
+  }
+  // サーバーが断る：部屋のルールは変わらず、ホストの窓に理由が出て、窓は部屋の値に戻る
+  // 人と同じく、入れて Tab で決める（fill の後に change を手で送ると、欄を離れた時にもう 1 度 change が来て、同じ値を断られずに送り直す）
+  spoil = true;
+  await tileRowOf(a.page, "1m", "plain").locator("input.tileCount").fill("3");
+  await tileRowOf(a.page, "1m", "plain").locator("input.tileCount").press("Tab");
+  await expect(a.page.locator("#rulesEditNote")).toContainText("部屋のルールは変わりませんでした：");
+  await expect(a.page.locator("#rulesEditNote")).toContainText("tiles.set");
+  expect(spoil).toBe(false);
+  for (const s of [a, b]) await expect(tileRowOf(s.page, "1m", "plain").locator("input.tileCount")).toHaveValue("4");
+  await expect(b.page.locator("#tilesGroup .tilesTotal")).toHaveText("牌山の合計 136 枚");
+  // 断られた後も、次の変更は通る
+  await tileRowOf(a.page, "1m", "plain").locator("input.tileCount").fill("3");
+  await tileRowOf(a.page, "1m", "plain").locator("input.tileCount").press("Tab");
+  for (const s of [a, b]) await expect(tileRowOf(s.page, "1m", "plain").locator("input.tileCount")).toHaveValue("3");
+  expect([...a.errors, ...b.errors]).toEqual([]);
+  await Promise.all([a, b].map((s) => s.ctx.close()));
+});
+
 // ---- 家の LAN の確かめ（GAME_LAN_TRIAL §8）のうち、2 つのブラウザの場面で自動にできる所（§8.1 の表。オーナー 2026-12-31 の列の後ろの (1)） ----
 
 /** タイトルの「友人と打つ」から部屋に戻る（同じブラウザの、新しいタブか、やめた後のタイトル）：招待の URL のままなら窓の「入る」、そうでなければ「入った部屋」の一覧から（comeBack と同じ分け方） */
