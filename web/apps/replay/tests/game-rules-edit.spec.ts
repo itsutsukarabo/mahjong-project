@@ -400,15 +400,17 @@ test("the tile settings group (GAME_TILES_UI §1, 段 3): folded under 牌と王
   expect(errors).toEqual([]);
 });
 
-test("the tile settings group on tenhou-sanma: 牌の設定を使う is refused with the engine's reason (kita), and nothing changes (Q-対戦-10 の答えの (1))", async ({ page }) => {
+test("the tile settings group on tenhou-sanma: 牌の設定を使う is refused with the engine's reason (the fixed manzu), and nothing changes (Q-対戦-10 の答えの (1))", async ({ page }) => {
   await page.route("**/models/index.json", (r) => r.fulfill({ json: { models: [] } }));
   const errors = await open(page, "&rules=tenhou-sanma");
   await page.locator("#rulesOpen").click();
   await page.locator("#tilesGroup .fold").click();
   await expect(page.locator("#tilesGroup .tilesTotal")).toHaveText("牌山の合計 108 枚");
   await page.locator("#tilesUse").click();
-  await expect(page.locator("#rulesEditNote")).toContainText("変えられませんでした：invalid rules: ");
-  await expect(page.locator("#rulesEditNote")).toContainText("tiles.set: kita.mode is not supported with tiles.set yet");
+  // 断りの理由はエンジンの言葉のまま。北抜き × tiles.set の断りはフィーバーの T4e-ii（10f73225）で外れ、今は天鳳三麻の萬子の欄が固定なので
+  // 断る（Q-フィーバー-25 の (4)。画面から使えないのは前と同じ）
+  await expect(page.locator("#rulesEditNote")).toContainText("変えられませんでした：");
+  await expect(page.locator("#rulesEditNote")).toContainText("tiles.manzu cannot be changed in tenhou-sanma (fixed)");
   await expect(page.locator("#tilesGroup .tilesNow")).toContainText("今の牌の形");
   await expect(page.locator("#rulesNow")).toHaveText("");
   await expect(page.locator("#rulesNotice")).toBeHidden();
