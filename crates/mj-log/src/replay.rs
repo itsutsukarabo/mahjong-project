@@ -198,6 +198,13 @@ fn replay_inner(events: &[Value], strict: bool) -> Result<Vec<ReplayedDecision>,
                     (Action::KitaTile(kind), Some(t)) if k.nuki_choice_ok(d.seat, kind, t) => {
                         Action::nuki_from(kind, t)
                     }
+                    // 牌の設定の卓の牌を持つ抜きも同じ（段 2 の T4e）
+                    (Action::KitaPai(pai), Some(t)) if k.nuki_pai_choice_ok(d.seat, pai, t) => {
+                        Action::KitaPaiFrom {
+                            tile: pai,
+                            tsumogiri: t,
+                        }
+                    }
                     _ => a,
                 };
                 acts.push((d.seat, play));
@@ -289,6 +296,11 @@ fn read_action(
             "kakan" => Action::Kakan(tile(&e["pai"])?),
             "kita" => {
                 let t = tile(&e["pai"])?;
+                // 牌の設定 `tiles.set` の卓（版 1.0 の牌譜だけ。段 2 の T4e、CUSTOM_TILES_PLAN §5.5）：エンジンが牌を持つ抜き `KitaPai` を
+                // 出している時だけ、その牌で読む（色の付いた牌 `Ng` なども）。今の形の卓の選択肢には `KitaPai` が出ないので、今の牌譜の読み方は変わらない
+                if d.choices.contains(&Action::KitaPai(t)) {
+                    return Ok(Action::KitaPai(t));
+                }
                 let a = Action::nuki(t.kind());
                 if t != Tile::nuki(t.kind()) {
                     return err(format!("cannot read a nuki tile from {e}"));

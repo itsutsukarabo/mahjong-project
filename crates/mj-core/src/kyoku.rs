@@ -233,6 +233,8 @@ struct Player {
     kita: u8,
     /// 抜いた牌の種類ごとの枚数（合計は `kita`。D-171）
     nuki: KindCounts,
+    /// 抜いた牌の列（抜いた順。牌の設定の卓だけ。段 2 の T4e、CUSTOM_TILES_PLAN §5.5 の 4。今の形の卓では空）
+    pulled: Vec<Tile>,
     discards: Vec<Tile>,
     discard_mask: u64,
     /// 河が么九牌だけで、鳴かれていない（流し満貫の条件）
@@ -259,6 +261,7 @@ impl Player {
             melds: Vec::new(),
             kita: 0,
             nuki: [0; NUM_KINDS],
+            pulled: Vec::new(),
             discards: Vec::new(),
             discard_mask: 0,
             nagashi: true,
@@ -300,6 +303,14 @@ impl Player {
         // ふつうの牌の欄は 0 なので、全部の欄の和が印の付いた牌の枚数
         let marked: u8 = self.marked[k.index()].iter().sum();
         self.c[k.index()] - marked
+    }
+
+    /// 牌 `t`（種類 × 印）の門前の枚数
+    fn count_of(&self, t: Tile) -> u8 {
+        match t.variant() {
+            Variant::Plain => self.plain_of(t.kind()),
+            v => self.marked_of(t.kind(), v),
+        }
     }
 
     fn has(&self, t: Tile) -> bool {
@@ -547,6 +558,8 @@ pub struct Kyoku {
     rules: Arc<Rules>,
     /// 和了の形のルール（`tiles.dead`・`kokushi_only`・`seven_as_nine`・`yaku.chiitoi_quads`。段 F1-2）
     forms: agari::Forms,
+    /// 牌の設定の卓の抜ける牌（段 2 の T4e。`tiles.set` があって `kita.mode = "nukidora"` の卓だけ。今の形の卓は None で、今の抜きの道を通る）
+    nuki_set: Option<crate::tile_table::NukiTable>,
     n: u8,
     bakaze: u8,
     honba: u32,
@@ -602,6 +615,11 @@ impl Kyoku {
         assert_eq!(setup.scores.len(), usize::from(n));
         let reserve = rules.wall.reserve();
         let forms = agari::Forms::of(&rules);
+        let nuki_set = if rules.tiles.set.is_empty() || rules.kita.mode != KitaMode::Nukidora {
+            None
+        } else {
+            crate::tile_table::TileTable::of(&rules.tiles).nuki_table()
+        };
         let players: Vec<Player> = setup
             .wall
             .haipai
@@ -609,6 +627,9 @@ impl Kyoku {
             .map(|h| {
                 let mut p = Player::new(h);
                 p.update_waits(&forms);
+                if dead_held(nuki_set.as_ref(), &p, None) {
+                    p.waits = 0;
+                }
                 p
             })
             .collect();
@@ -616,6 +637,7 @@ impl Kyoku {
         let back = pile.len();
         let mut k = Kyoku {
             forms,
+            nuki_set,
             n,
             bakaze: setup.bakaze,
             honba: setup.honba,
@@ -738,6 +760,15 @@ impl Kyoku {
         };
         let mut out: Vec<Action> = Vec::new();
         for a in &d.choices {
+            // 牌の設定の卓の抜き（T4e）：ツモった牌か手牌の牌か
+            if let Action::KitaPai(t) = *a {
+                for tsumogiri in [false, true] {
+                    if self.nuki_pai_choice_ok(seat, t, tsumogiri) {
+                        out.push(Action::KitaPaiFrom { tile: t, tsumogiri });
+                    }
+                }
+                continue;
+            }
             let kind = match *a {
                 Action::Kita => Some(north()),
                 Action::KitaTile(k) => Some(k),
@@ -781,6 +812,45 @@ impl Kyoku {
         }
     }
 
+    /// [`Kyoku::nuki_choice_ok`] と同じで、牌の設定の卓の抜き（[`Action::KitaPai`]、種類 × 印の牌 `t`。段 2 の T4e）
+    pub fn nuki_pai_choice_ok(&self, seat: u8, t: Tile, tsumogiri: bool) -> bool {
+        let offered = self
+            .decisions
+            .iter()
+            .any(|d| d.seat == seat && d.choices.contains(&Action::KitaPai(t)));
+        if !offered {
+            return false;
+        }
+        let p = &self.players[usize::from(seat)];
+        let drawn = self.drawn == Some(t);
+        if tsumogiri {
+            drawn
+        } else {
+            p.riichi.is_none() && p.count_of(t) > u8::from(drawn)
+        }
+    }
+
+    /// 席 `seat` の今の選択肢の中から、表記（[`Action`] の `Display`）が `name` の行動を探す（段 2 の T4e）。`human` なら人の選択肢
+    /// （[`Kyoku::human_choices`]）、そうでなければ判断ポイントの選択肢。牌の設定の卓の抜き `kita:<牌>` は、表記だけでは今の形の卓の
+    /// 行動（`KitaTile`）と分けられないので、画面・通信から受け取った表記はここで行動に直す。見つからなければ None
+    pub fn choice_named(&self, seat: u8, name: &str, human: bool) -> Option<Action> {
+        let choices = if human {
+            self.human_choices(seat)
+        } else {
+            self.decisions
+                .iter()
+                .find(|d| d.seat == seat)
+                .map(|d| d.choices.clone())
+                .unwrap_or_default()
+        };
+        choices.into_iter().find(|a| a.to_string() == name)
+    }
+
+    /// 牌 `t` が牌の設定の卓の抜ける牌か（今の形の卓はいつも false）
+    fn nuki_pai(&self, t: Tile) -> bool {
+        self.nuki_set.as_ref().is_some_and(|n| n.is_nuki(t))
+    }
+
     /// 判断ポイントのすべての席の行動を受け取って進める。
     pub fn step(&mut self, actions: &[(u8, Action)]) -> Result<(), EngineError> {
         if self.decisions.is_empty() {
@@ -801,6 +871,8 @@ impl Kyoku {
                 [Action::KitaTileFrom { kind, tsumogiri }]
                     if d.choices.contains(&Action::KitaTile(*kind))
                         && self.nuki_choice_ok(d.seat, *kind, *tsumogiri) => {}
+                [Action::KitaPaiFrom { tile, tsumogiri }]
+                    if self.nuki_pai_choice_ok(d.seat, *tile, *tsumogiri) => {}
                 [a] => return Err(EngineError(format!("seat {}: {a} is not a choice", d.seat))),
                 _ => {
                     return Err(EngineError(format!(
@@ -1068,6 +1140,13 @@ impl Kyoku {
         houtei: bool,
     ) -> Option<WinResult> {
         let p = &self.players[usize::from(seat)];
+        // Q34 の別の道：一部の色だけが効果 5 の種類の、その色の牌が手（ロンなら和了牌も）にあれば和了の形にならない
+        if let Some(n) = &self.nuki_set
+            && n.partial_dead != 0
+            && (dead_held(Some(n), p, None) || (!tsumo && n.is_partial_dead(win)))
+        {
+            return None;
+        }
         let r = self.evaluate_player(rules, p, seat, hand, win, tsumo, rinshan, chankan, houtei)?;
         if !self.rules.calls.atozuke && !p.closed() && !self.all_waits_have_yaku(seat, hand, win) {
             return None;
@@ -1128,13 +1207,20 @@ impl Kyoku {
             kita: p.kita,
         };
         if set {
+            // 牌の設定の卓の抜きの翻（段 2 の T4e、§5.5 の 4。役 `Kita` のまま、Q30）：抜いた牌 1 枚ごとの効果 4・5 の数の和。
+            // `kita.dora_per_kita` は既定の 1 のまま（validate）なので、役の数え `kita × dora_per_kita` に和をそのまま入れる
+            let table = crate::tile_table::TileTable::of(&rules.tiles);
+            let nuki_han = table.site_sum(Site::Nuki, &p.pulled, &Position::default());
+            let mut w = w;
+            w.kita = u8::try_from(nuki_han).unwrap_or(u8::MAX);
             let extra = yaku::WinExtra {
                 nuki: p.nuki,
                 red_sevens: 0,
                 rainbow_sevens: 0,
             };
-            let tiles = Self::win_effect_tiles(p, win, tsumo);
-            let table = crate::tile_table::TileTable::of(&rules.tiles);
+            // 効果 1（ドラ）は、抜いた所の牌にも効く（§5.2）
+            let mut tiles = Self::win_effect_tiles(p, win, tsumo);
+            tiles.extend(p.pulled.iter().copied());
             let han = table.site_sum(Site::Han, &tiles, &Position::default());
             return yaku::evaluate_ext_with(&w, &extra, u8::try_from(han).unwrap_or(u8::MAX));
         }
@@ -1410,19 +1496,49 @@ impl Kyoku {
         let mut out = Vec::new();
         let kita_mode = rules.kita.mode == KitaMode::Nukidora;
         // 抜きドラの牌で、手に持っているもの（種類の順）
-        let held_nuki: Vec<TileKind> = TileKind::all()
-            .filter(|&k| kita_mode && p.c[k.index()] > 0 && rules.kita.is_nuki_tile(k))
-            .collect();
+        // 牌の設定の卓（段 2 の T4e）は、種類でなく牌（種類 × 印）で抜く。今の形の卓の種類の一覧は空にする
+        let set = self.nuki_set.as_ref();
+        let held_nuki: Vec<TileKind> = if set.is_some() {
+            Vec::new()
+        } else {
+            TileKind::all()
+                .filter(|&k| kita_mode && p.c[k.index()] > 0 && rules.kita.is_nuki_tile(k))
+                .collect()
+        };
+        let held_pai: Vec<Tile> = set.map_or_else(Vec::new, |n| {
+            p.distinct_tiles()
+                .into_iter()
+                .filter(|&t| n.is_nuki(t))
+                .collect()
+        });
         if let Some((forbidden, kind)) = after_call {
             // 鳴いた後：打牌（喰い替えの牌を除く）、北抜き（ポンの後、ルールで許すとき）
             // 抜けるか・切れる牌の種類は観測（OBS_V3_DESIGN §J.11 の (a)）と同じ関数で
-            let kita_ok = kita_mode
-                && kita_after_call_ok(
-                    rules,
-                    kind == MeldKind::Pon,
-                    &p.c,
-                    self.can_rinshan_on_turn(rules.kita.on_haitei),
-                );
+            let wall_ok = self.can_rinshan_on_turn(rules.kita.on_haitei);
+            if let Some(n) = set {
+                let kita_ok = kind == MeldKind::Pon
+                    && rules.kita.after_pon
+                    && !held_pai.is_empty()
+                    && wall_ok;
+                if kita_ok {
+                    out.extend(held_pai.iter().map(|&t| Action::KitaPai(t)));
+                }
+                let mut cands: Vec<(Tile, bool)> = p
+                    .distinct_tiles()
+                    .into_iter()
+                    .filter(|&t| self.kuikae_ok(forbidden, t))
+                    .map(|t| (t, false))
+                    .collect();
+                set_nuki_discard_filter(rules, n, &mut cands, kita_ok, true);
+                out.extend(cands.into_iter().map(|(t, _)| Action::Dahai {
+                    tile: t,
+                    tsumogiri: false,
+                }));
+                out.sort();
+                return out;
+            }
+            let kita_ok =
+                kita_mode && kita_after_call_ok(rules, kind == MeldKind::Pon, &p.c, wall_ok);
             if kita_ok {
                 out.extend(held_nuki.iter().map(|&k| Action::nuki(k)));
             }
@@ -1490,7 +1606,18 @@ impl Kyoku {
             // 手に 4 枚以上（5 枚以上の牌がある卓では 5 枚持ちも。4 枚を槓にして残りは手に残る。CUSTOM_TILES_PLAN §4.2）
             for k in TileKind::all().filter(|k| p.c[k.index()] >= 4) {
                 // 抜きドラの牌の暗槓（`kita.ankan_north`）
-                if kita_mode && rules.kita.is_nuki_tile(k) && !rules.kita.ankan_north {
+                if set.is_none()
+                    && kita_mode
+                    && rules.kita.is_nuki_tile(k)
+                    && !rules.kita.ankan_north
+                {
+                    continue;
+                }
+                // 牌の設定の卓（Q28）：抜ける牌を入れない 4 枚がある時だけ（槓にする 4 枚は `ankan_pick` が抜ける牌を除いて選ぶ）
+                if let Some(n) = set
+                    && !rules.kita.ankan_north
+                    && p.tiles_of(k).iter().filter(|t| !n.is_nuki(**t)).count() < 4
+                {
                     continue;
                 }
                 if riichi && !self.riichi_ankan_ok(actor, k, drawn) {
@@ -1534,7 +1661,18 @@ impl Kyoku {
         } else {
             Vec::new()
         };
-        let kita_ok = !nuki.is_empty();
+        // 牌の設定の卓（T4e）：牌で。立直の後はツモった牌だけ
+        let pai: Vec<Tile> = if set.is_some() && self.can_rinshan_on_turn(rules.kita.on_haitei) {
+            held_pai
+                .into_iter()
+                .filter(|&t| {
+                    !riichi || (rules.kita.after_riichi == KitaAfterRiichi::DrawnOnly && drawn == t)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let kita_ok = !nuki.is_empty() || !pai.is_empty();
         // フィーバーの人は選ばない（元の文「誰も選択の余地がない」、`fever.auto_kan_kita`、オーナー 2026-12-18）：できる暗槓は必ず行い、抜きドラの牌は必ず抜く。
         // 抜きドラの牌は暗槓できない（`kita.ankan_north = false`）ので、2 つが同時に出ることはない
         if rules.fever.auto_kan_kita && self.fever.is_some_and(|f| f.seat == actor) {
@@ -1544,8 +1682,12 @@ impl Kyoku {
             if let Some(&k) = nuki.first() {
                 return vec![Action::nuki(k)];
             }
+            if let Some(&t) = pai.first() {
+                return vec![Action::KitaPai(t)];
+            }
         }
         out.extend(nuki.iter().map(|&k| Action::nuki(k)));
+        out.extend(pai.iter().map(|&t| Action::KitaPai(t)));
         // 打牌（立直中はツモ切りだけ）
         let mut discards: Vec<(Tile, bool)> = Vec::new();
         if riichi {
@@ -1559,11 +1701,15 @@ impl Kyoku {
             discards.push((drawn, true));
         }
         // 抜きドラの決まり（観測と同じ関数。立直中にツモった北を抜けないときは、ほかに切れる牌がないので切れる）
-        let kinds = discards
-            .iter()
-            .fold(0u64, |m, (t, _)| m | 1 << t.kind().index());
-        let ok = nuki_discard_filter(rules, kinds, kita_ok, false);
-        discards.retain(|(t, _)| ok >> t.kind().index() & 1 == 1);
+        if let Some(n) = set {
+            set_nuki_discard_filter(rules, n, &mut discards, kita_ok, false);
+        } else {
+            let kinds = discards
+                .iter()
+                .fold(0u64, |m, (t, _)| m | 1 << t.kind().index());
+            let ok = nuki_discard_filter(rules, kinds, kita_ok, false);
+            discards.retain(|(t, _)| ok >> t.kind().index() & 1 == 1);
+        }
         // 立直
         let can_riichi = !riichi
             && p.closed()
@@ -1574,6 +1720,7 @@ impl Kyoku {
                 let mut c = p.c;
                 c[t.kind().index()] -= 1;
                 let tenpai = self.forms.is_tenpai(&c, p.melds.is_empty())
+                    && !dead_held(set, p, Some(t))
                     && (rules.riichi.pure_karaten_riichi
                         || self.forms.waits(&c, p.melds.is_empty()) != 0);
                 let furiten_ok = rules.riichi.furiten_riichi
@@ -1647,7 +1794,11 @@ impl Kyoku {
             // ロン
             let can_ron = match kind {
                 RespondKind::Discard => {
-                    (!rules.kita.is_nuki_tile(k) || rules.kita.ron_on_discard)
+                    (if self.nuki_set.is_some() {
+                        !self.nuki_pai(tile)
+                    } else {
+                        !rules.kita.is_nuki_tile(k)
+                    } || rules.kita.ron_on_discard)
                         && self.ron_result(s, tile, false, houtei).is_some()
                 }
                 RespondKind::Kakan => self.ron_result(s, tile, true, false).is_some(),
@@ -1689,9 +1840,17 @@ impl Kyoku {
             {
                 let n = p.c[ki];
                 // 捨てられた抜きドラの牌のポン・大明槓（`kita.pon_north`・`kita.daiminkan_north`）
-                let nuki = rules.kita.mode == KitaMode::Nukidora && rules.kita.is_nuki_tile(k);
+                let nuki = match &self.nuki_set {
+                    // 牌の設定の卓（Q28）：抜ける牌が入る面子だけに効かせる。手から出す牌は下で絞る
+                    Some(_) => self.nuki_pai(tile),
+                    None => rules.kita.mode == KitaMode::Nukidora && rules.kita.is_nuki_tile(k),
+                };
                 let can_pon = !nuki || rules.kita.pon_north;
-                let can_daiminkan = !nuki || rules.kita.daiminkan_north;
+                let can_daiminkan = (!nuki || rules.kita.daiminkan_north)
+                    && self.nuki_set.as_ref().is_none_or(|ns| {
+                        rules.kita.daiminkan_north
+                            || p.tiles_of(k).iter().filter(|t| !ns.is_nuki(**t)).count() >= 3
+                    });
                 if can_daiminkan
                     && n >= 3
                     && self.kan_total() < 4
@@ -1702,6 +1861,10 @@ impl Kyoku {
                 }
                 if can_pon && n >= 2 {
                     for (a, b) in self.pon_pairs(p, k) {
+                        // 牌の設定の卓（Q28）：`kita.pon_north` でなければ、抜ける牌を出すポンはない
+                        if !rules.kita.pon_north && (self.nuki_pai(a) || self.nuki_pai(b)) {
+                            continue;
+                        }
                         // 喰い替えで切る牌がなくなるポンはできない
                         let mut rest = p.clone();
                         rest.remove(a);
@@ -1735,7 +1898,8 @@ impl Kyoku {
             let decl = kind == RespondKind::Discard
                 && houtei
                 && rules.draws.noten_declaration
-                && self.forms.is_tenpai(&p.c, p.melds.is_empty());
+                && self.forms.is_tenpai(&p.c, p.melds.is_empty())
+                && !dead_held(self.nuki_set.as_ref(), p, None);
             if !opts.is_empty() || decl {
                 opts.push(Action::Pass);
                 if decl {
@@ -1752,7 +1916,9 @@ impl Kyoku {
             && self.fever.is_none_or(|f| f.seat == actor)
         {
             let p = &self.players[usize::from(actor)];
-            if self.forms.is_tenpai(&p.c, p.melds.is_empty()) {
+            if self.forms.is_tenpai(&p.c, p.melds.is_empty())
+                && !dead_held(self.nuki_set.as_ref(), p, None)
+            {
                 out.push((actor, vec![Action::DeclareTenpai, Action::DeclareNoten]));
             }
         }
@@ -1843,6 +2009,14 @@ impl Kyoku {
                 self.kita(actor, k, tsumogiri, rinshan)
             }
             Action::KitaTileFrom { kind, tsumogiri } => self.kita(actor, kind, tsumogiri, rinshan),
+            // 牌の設定の卓（T4e）：牌で抜く。AI・ボットは、ツモった牌がその牌ならツモった牌
+            Action::KitaPai(t) => {
+                let tsumogiri = self.drawn == Some(t);
+                self.kita_pai(actor, t, tsumogiri, rinshan)
+            }
+            Action::KitaPaiFrom { tile, tsumogiri } => {
+                self.kita_pai(actor, tile, tsumogiri, rinshan)
+            }
             other => panic!("{other} is not a turn action"),
         }
     }
@@ -1870,6 +2044,14 @@ impl Kyoku {
             p.furiten_temp = false;
             p.first_discard_done = true;
             p.update_waits(&self.forms);
+        }
+        // Q34 の別の道（一部の色だけが効果 5 の種類）：その色の牌を持つ間は待ちがない
+        if dead_held(
+            self.nuki_set.as_ref(),
+            &self.players[usize::from(actor)],
+            None,
+        ) {
+            self.players[usize::from(actor)].waits = 0;
         }
         // 立直している他家には、この牌は現物になる（ロンしなければ。現物の計算、D-087）
         let bit = 1u64 << tile.kind().index();
@@ -1924,7 +2106,14 @@ impl Kyoku {
     }
 
     fn ankan(&mut self, actor: u8, k: TileKind) {
-        let tiles = ankan_tiles(self.players[usize::from(actor)].tiles_of(k));
+        let mut held = self.players[usize::from(actor)].tiles_of(k);
+        // 牌の設定の卓（Q28）：`kita.ankan_north` でなければ、抜ける牌を槓に入れない（選択肢は、入れない 4 枚がある時だけ出る）
+        if let Some(n) = &self.nuki_set
+            && !self.rules.kita.ankan_north
+        {
+            held.retain(|t| !n.is_nuki(*t));
+        }
+        let tiles = ankan_tiles(held);
         // D-146：ツモった牌が槓の 4 枚に入るなら、4 枚目はツモった牌（4 枚ちょうどなら、ツモった牌の種類が槓の種類か、と同じ）
         let tsumogiri = self.drawn.is_some_and(|d| tiles.contains(&d));
         {
@@ -2012,12 +2201,21 @@ impl Kyoku {
 
     /// 抜きドラ `kind` を抜く。`rinshan` は、この手番の引きを（判定の上で）嶺上牌のツモとして扱っているか
     fn kita(&mut self, actor: u8, kind: TileKind, tsumogiri: bool, rinshan: bool) {
-        let tile = Tile::nuki(kind);
+        self.kita_pai(actor, Tile::nuki(kind), tsumogiri, rinshan);
+    }
+
+    /// 牌 `tile` を抜く（今の形の卓は `Tile::nuki(種類)`、牌の設定の卓は効果 4・5 の付いた牌。段 2 の T4e）
+    fn kita_pai(&mut self, actor: u8, tile: Tile, tsumogiri: bool, rinshan: bool) {
+        let kind = tile.kind();
+        let set = self.nuki_set.is_some();
         {
             let p = &mut self.players[usize::from(actor)];
             p.remove(tile);
             p.kita += 1;
             p.nuki[kind.index()] += 1;
+            if set {
+                p.pulled.push(tile);
+            }
             // 抜いた牌を捨て牌とみなすルールなら、その牌の待ちはフリテン（`kita.furiten`）
             if self.rules.kita.furiten {
                 p.discard_mask |= 1 << kind.index();
@@ -2313,6 +2511,12 @@ impl Kyoku {
             Action::Chi(x, y) => (MeldKind::Chi, vec![x, y]),
             Action::Daiminkan => {
                 let mut held = self.players[usize::from(s)].tiles_of(tile.kind());
+                // 牌の設定の卓（Q28）：`kita.daiminkan_north` でなければ、抜ける牌を出さない
+                if let Some(n) = &self.nuki_set
+                    && !self.rules.kita.daiminkan_north
+                {
+                    held.retain(|t| !n.is_nuki(*t));
+                }
                 held.truncate(3);
                 (MeldKind::Daiminkan, held)
             }
@@ -2700,7 +2904,7 @@ impl Kyoku {
     pub fn tenpai_by_rule(&self, s: u8) -> bool {
         let p = &self.players[usize::from(s)];
         let closed = p.melds.is_empty();
-        if !self.forms.is_tenpai(&p.c, closed) {
+        if !self.forms.is_tenpai(&p.c, closed) || dead_held(self.nuki_set.as_ref(), p, None) {
             return false;
         }
         match self.rules.draws.keishiki_tenpai {
@@ -2876,6 +3080,7 @@ impl Kyoku {
             .map(|s| {
                 let p = &self.players[usize::from(s)];
                 self.forms.is_tenpai(&p.c, p.melds.is_empty())
+                    && !dead_held(self.nuki_set.as_ref(), p, None)
             })
             .collect();
         self.emit(Event::Ryukyoku(Box::new(Ryukyoku {
@@ -2962,6 +3167,45 @@ pub fn kuikae_forbidden(rules: &Rules, called: TileKind, chi: Option<(TileKind, 
         }
     }
     m
+}
+
+/// Q34 の別の道（段 2 の T4e）：一部の色だけが効果 5 の種類の、効果 5 の牌を席 `p` が門前に持つか（`minus` はその牌を 1 枚除いて数える。
+/// 切る前の立直の聴牌の確かめなど）。牌の設定の卓でない・そういう種類がない卓はいつも false
+fn dead_held(n: Option<&crate::tile_table::NukiTable>, p: &Player, minus: Option<Tile>) -> bool {
+    let Some(n) = n else { return false };
+    if n.partial_dead == 0 {
+        return false;
+    }
+    agari::mask_kinds(n.partial_dead).any(|k| {
+        Variant::ALL.iter().any(|&v| {
+            n.dead[k.index()] >> v.index() & 1 == 1
+                && Tile::colored(k, v).is_some_and(|t| p.count_of(t) > u8::from(minus == Some(t)))
+        })
+    })
+}
+
+/// [`nuki_discard_filter`] の牌の設定の卓の形（段 2 の T4e、§5.5 の 3 の `kita.mandatory`・`kita.discardable`）：種類でなく牌
+/// （種類 × 印）で絞る。抜ける牌でない同じ種類の牌（例 黒の北）はいつも切れる。決まりは今の形と同じ：
+/// 鳴いた後に抜けて `mandatory` なら打牌はない、ツモの後に抜けて `mandatory` なら抜ける牌は切れない、`discardable = false` なら
+/// 抜ける牌は切れない（ほかに切れる牌がなく、抜けもしなければ切れる）
+fn set_nuki_discard_filter(
+    rules: &Rules,
+    n: &crate::tile_table::NukiTable,
+    cands: &mut Vec<(Tile, bool)>,
+    kita_ok: bool,
+    after_call: bool,
+) {
+    let must_kita = kita_ok && rules.kita.mandatory;
+    if after_call && must_kita {
+        cands.clear();
+        return;
+    }
+    if must_kita {
+        cands.retain(|(t, _)| !n.is_nuki(*t));
+    }
+    if !rules.kita.discardable && (kita_ok || cands.iter().any(|(t, _)| !n.is_nuki(*t))) {
+        cands.retain(|(t, _)| !n.is_nuki(*t));
+    }
 }
 
 /// 抜きドラの牌の種類（ビット。`kita.mode = "nukidora"` の卓だけ。ほかは 0）

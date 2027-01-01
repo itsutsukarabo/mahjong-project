@@ -268,6 +268,11 @@ impl RuleBot {
         {
             return *a;
         }
+        // 牌の設定の卓（段 2 の T4e、Q29 の答え）：抜ける牌が 2 つ以上なら、効果 4・5 の数の合計が大きい方から。同じなら並び順で先の牌
+        // （選択肢は並び順）。今の形の卓には `KitaPai` が出ないので、今の打ち方は変わらない
+        if let Some(a) = best_nuki_pai(k.rules(), ch) {
+            return a;
+        }
         if !folding {
             for a in ch {
                 if let Action::Ankan(t) = a {
@@ -441,4 +446,34 @@ fn isolation(hand: &KindCounts, k: usize) -> u8 {
         (true, false) => 2,
         _ => 0,
     }
+}
+
+/// [`RuleBot::choose`] の牌の設定の卓の抜き（Q29）：選択肢の `KitaPai` のうち、効果 4・5 の数（効き所 `Nuki`）の合計が最も大きいもの。
+/// 同じなら選択肢の並びで先のもの。`KitaPai` がなければ None
+fn best_nuki_pai(rules: &Rules, ch: &[Action]) -> Option<Action> {
+    let pai: Vec<mj_core::tile::Tile> = ch
+        .iter()
+        .filter_map(|a| match a {
+            Action::KitaPai(t) => Some(*t),
+            _ => None,
+        })
+        .collect();
+    if pai.is_empty() {
+        return None;
+    }
+    let table = mj_core::tile_table::TileTable::of(&rules.tiles);
+    let value = |t: mj_core::tile::Tile| {
+        table.site_sum(
+            mj_core::effect::Site::Nuki,
+            &[t],
+            &mj_core::effect::Position::default(),
+        )
+    };
+    let mut best = pai[0];
+    for &t in &pai[1..] {
+        if value(t) > value(best) {
+            best = t;
+        }
+    }
+    Some(Action::KitaPai(best))
 }

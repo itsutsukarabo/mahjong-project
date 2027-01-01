@@ -170,6 +170,56 @@ impl TileTable {
         self.count[k.index()][v.index()]
     }
 
+    /// 抜ける牌の表（段 2 の T4e、CUSTOM_TILES_PLAN §5.5 の 1）：効果 4・5（効き所 [`Site::Nuki`]）の付いた (種類, 印)。
+    /// 牌の設定の卓でなければ、または抜ける牌が 1 つもなければ None
+    pub fn nuki_table(&self) -> Option<NukiTable> {
+        if !self.from_set {
+            return None;
+        }
+        let has = |e: &[(u16, u32)], site: Site| {
+            e.iter().any(|&(id, _)| {
+                info_of(id).is_some_and(|i| i.sites.iter().any(|&(s, _)| s == site))
+            })
+        };
+        let mut n = NukiTable {
+            nuki: [0; NUM_KINDS],
+            dead: [0; NUM_KINDS],
+            kinds: 0,
+            uniform_dead: 0,
+            partial_dead: 0,
+        };
+        for ((k, v), e) in &self.effects {
+            if self.count(*k, *v) == 0 || !has(e, Site::Nuki) {
+                continue;
+            }
+            n.nuki[k.index()] |= 1 << v.index();
+            n.kinds |= 1 << k.index();
+            if has(e, Site::Unusable) {
+                n.dead[k.index()] |= 1 << v.index();
+            }
+        }
+        if n.kinds == 0 {
+            return None;
+        }
+        for k in TileKind::all() {
+            let i = k.index();
+            if n.dead[i] == 0 {
+                continue;
+            }
+            // 山にある色の全部が効果 5 なら種類ごと（今の `tiles.dead` と同じ道）、一部の色だけなら Q34 の別の道
+            let present = Variant::ALL
+                .iter()
+                .filter(|v| self.count(k, **v) > 0)
+                .fold(0u8, |m, v| m | 1 << v.index());
+            if present & !n.dead[i] == 0 {
+                n.uniform_dead |= 1 << i;
+            } else {
+                n.partial_dead |= 1 << i;
+            }
+        }
+        Some(n)
+    }
+
     /// 種類ごとの牌の枚数（印の合計）
     pub fn kind_counts(&self) -> KindCounts {
         std::array::from_fn(|k| self.count[k].iter().sum())
@@ -187,6 +237,34 @@ impl TileTable {
             }
         }
         out
+    }
+}
+
+/// 牌の設定の卓の、抜ける牌の表（[`TileTable::nuki_table`]。段 2 の T4e）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NukiTable {
+    /// 種類ごとの、抜ける印（[`Variant::index`] のビット。効果 4 か 5）
+    pub nuki: [u8; NUM_KINDS],
+    /// 種類ごとの、和了の形に使えない印（効果 5）
+    pub dead: [u8; NUM_KINDS],
+    /// 抜ける牌のある種類（ビット）
+    pub kinds: u64,
+    /// 山にある色の全部が効果 5 の種類（ビット。和了の形の [`crate::agari::Forms`] の `dead` に入る）
+    pub uniform_dead: u64,
+    /// 一部の色だけが効果 5 の種類（ビット。Q34 の答えの別の道：その色の牌を手に持つ間は和了の形にならない）
+    pub partial_dead: u64,
+}
+
+impl NukiTable {
+    /// 牌 `t` を抜けるか
+    pub fn is_nuki(&self, t: Tile) -> bool {
+        self.nuki[t.kind().index()] >> t.variant().index() & 1 == 1
+    }
+
+    /// 牌 `t` が、一部の色だけが効果 5 の種類の、効果 5 の牌か（Q34 の別の道で見る牌）
+    pub fn is_partial_dead(&self, t: Tile) -> bool {
+        self.partial_dead >> t.kind().index() & 1 == 1
+            && self.dead[t.kind().index()] >> t.variant().index() & 1 == 1
     }
 }
 

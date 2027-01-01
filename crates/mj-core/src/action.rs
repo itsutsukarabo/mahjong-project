@@ -31,6 +31,14 @@ pub enum Action {
         kind: TileKind,
         tsumogiri: bool,
     },
+    /// 段 2 の T4e（CUSTOM_TILES_PLAN §5.5 の 2、Q26 の答え）：牌の設定 `tiles.set` の卓で、効果 4・5 の付いた牌（種類 × 色）を抜く。
+    /// AI・ボットの行動（ツモった牌がその牌ならツモった牌）。表記 `kita:<牌>`（例 `kita:Ng`）。番号はない。今の形の卓には出ない（D-147）
+    KitaPai(Tile),
+    /// 人が打つときだけの [`Action::KitaPai`]（D-148 と同じ。`kita:<牌>` は手牌の牌、`kita:<牌>:tsumogiri` はツモった牌）
+    KitaPaiFrom {
+        tile: Tile,
+        tsumogiri: bool,
+    },
     Daiminkan,
     /// 手から出す2枚（並びは牌の順）
     Pon(Tile, Tile),
@@ -83,7 +91,9 @@ impl Action {
             Action::Kita
             | Action::KitaFrom { .. }
             | Action::KitaTile(_)
-            | Action::KitaTileFrom { .. } => 5,
+            | Action::KitaTileFrom { .. }
+            | Action::KitaPai(_)
+            | Action::KitaPaiFrom { .. } => 5,
             Action::Daiminkan => 6,
             Action::Pon(..) => 7,
             Action::Chi(..) => 8,
@@ -114,6 +124,9 @@ impl Action {
             Action::KitaTileFrom { kind, tsumogiri } => {
                 (r, Some(Tile::nuki(kind)), None, tsumogiri)
             }
+            // 牌の設定の卓の抜き（T4e）：今の抜きの行動と鳴きの鍵に重ならない形（AI は 2 つの牌と true、人は 1 つ目が None）
+            Action::KitaPai(t) => (r, Some(t), Some(t), true),
+            Action::KitaPaiFrom { tile, tsumogiri } => (r, None, Some(tile), tsumogiri),
             Action::Pon(a, b) | Action::Chi(a, b) => (r, Some(a), Some(b), false),
             Action::Reach { tile, tsumogiri } | Action::Dahai { tile, tsumogiri } => {
                 (r, Some(tile), None, tsumogiri)
@@ -154,6 +167,15 @@ impl fmt::Display for Action {
                 kind,
                 tsumogiri: true,
             } => write!(f, "kita:{}:tsumogiri", Tile::nuki(*kind)),
+            Action::KitaPai(tile)
+            | Action::KitaPaiFrom {
+                tile,
+                tsumogiri: false,
+            } => write!(f, "kita:{tile}"),
+            Action::KitaPaiFrom {
+                tile,
+                tsumogiri: true,
+            } => write!(f, "kita:{tile}:tsumogiri"),
             Action::Daiminkan => write!(f, "daiminkan"),
             Action::Pon(a, b) => write!(f, "pon:{a},{b}"),
             Action::Chi(a, b) => write!(f, "chi:{a},{b}"),

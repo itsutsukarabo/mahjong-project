@@ -651,6 +651,7 @@ W1 は `pile[live_end − 1]`・`pile[live_end − 3]`・… をめくる案だ�
 | T7 | （段 1 で mj-core に置くと決まったら）つられて変わる項目を直す道（下） | 変えない | 全部の項目・値で、直した後が `validate` を通る |
 
 - T4 の行にあった「種類 × 色の抜き（§5.5）」は、T4（627a0f2c）で作らずに残し、区切りの番号を決めていなかった（フィーバーの書き落とし）。T4e に移した（Q-フィーバー-19 の答え a、オーナー 2027-01-01）。T4d・T4e も T2〜T7 と同じ決まり（D-147・速さの線・直す前に落ちるテスト）で作る。
+- T4e は i と ii に分けた（オーナー 2027-01-01 11:50、対戦の頼み）。T4e-i は行動 `KitaPai`・`KitaPaiFrom`・表記から行動を探す `Kyoku::choice_named`・エンジンの抜き（§5.5 の 1〜4、Q28・Q29・Q31・Q34）・牌譜の再生の腕（replay.rs）・LOG_FORMAT の 1 文で、validate の「kita.mode is not supported with tiles.set yet」と効果 4・5 の made = false は残す。T4e-ii は、対戦が mj-wasm の game.rs（人の色の抜き）を入れた後に、断りを外して効果 4・5 を made にし、`kita.tiles`・`dora_per_kita` が既定でなければ断る（人の席に `kita:Ng` が出るのに押すと断られ、対局が止まるのを避けるため）。
 - 区切りごとに push.sh で検査する（D-147 の A テストを含む）。
 - **牌の項目のキーを消す・名前を変える時**（対戦の GAME_RULES_EDIT §11 の 6 の頼み）：
   - 対戦の「出し方の表」のテストが落ちる。

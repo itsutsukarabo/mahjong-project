@@ -428,8 +428,17 @@ impl Forms {
         let copies = crate::wall::kind_copies(t);
         let bits =
             |ks: &mut dyn Iterator<Item = TileKind>| ks.fold(0u64, |m, k| m | 1 << k.index());
+        // 牌の設定の卓（段 2 の T4e）：山にある色の全部が効果 5 の種類は、今の `tiles.dead` と同じく種類ごとに使えない。
+        // 一部の色だけが効果 5 の種類（Q34）は、ここに入れず、局が席の手で見る（`Kyoku` の別の道）
+        let set_dead = if t.set.is_empty() || rules.kita.mode != crate::rules::KitaMode::Nukidora {
+            0
+        } else {
+            crate::tile_table::TileTable::of(t)
+                .nuki_table()
+                .map_or(0, |n| n.uniform_dead)
+        };
         Forms {
-            dead: bits(&mut t.dead.iter().map(|x| x.kind())),
+            dead: bits(&mut t.dead.iter().map(|x| x.kind())) | set_dead,
             kokushi_only: bits(&mut t.kokushi_only.iter().map(|x| x.kind())),
             sevens: bits(&mut t.seven_as_nine.iter().map(|x| x.seven())),
             chiitoi_quads: rules.yaku.chiitoi_quads > 0,

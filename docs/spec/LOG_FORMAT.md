@@ -64,7 +64,7 @@
 | `chi` / `pon` / `daiminkan` | `actor`, `target`, `pai`, `consumed` |
 | `ankan` | `actor`, `consumed`, `tsumogiri`（v0.6） |
 | `kakan` | `actor`, `pai`（加えた牌）, `consumed`（元のポンの3枚）, `tsumogiri`（v0.6） |
-| `kita` | `actor`, `pai`, `tsumogiri`（v0.6）, `fever`（任意。立直の後のこの抜きでフィーバーに入る・ダブルに上がるとき〔v0.9〕、§4.7） |
+| `kita` | `actor`, `pai`, `tsumogiri`（v0.6）, `fever`（任意。立直の後のこの抜きでフィーバーに入る・ダブルに上がるとき〔v0.9〕、§4.7）。`pai` は色の付いた表記（例 `Ng`）もとる。`tiles.set` の卓の版 1.0 だけ（段 2 の T4e） |
 | `dora` | `dora_indicator` |
 | `hora` | `actor`, `target`（ツモは actor と同じ）, `pai`（和了牌）, `hand{tehai, melds}`, `yaku`（役は `{id, han}`、役満は `{id, yakuman}`＝倍数）, `han`（合計。役満なら 0）, `fu`, `yakuman`（役満の倍数の合計。数え役満は 1）, `limit`（任意。点数の区分、下の注）, `points`（和了者が受け取る手の値。本場・供託を除く）, `ura_indicators`（立直していなければ空）, `alice_flipped`（任意。アリスでめくった牌、下のフィーバーの注）, `alice_mode`・`alice_hits`・`alice_steps`・`drawn`・`continues`（v0.7、§4.7）, `pao`（包の人。あるときだけ）, `deltas`, `scores` |
 | `ryukyoku` | §4.4（九種九牌なら宣言者 `actor`。フィーバーに入った局なら `tenpai_bonus`〔v0.7、§4.7〕） |
