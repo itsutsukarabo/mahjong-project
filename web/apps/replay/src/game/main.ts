@@ -14,8 +14,9 @@ import buildInfo from "@mj/engine/build-info";
 import { GameClient, newGameConfig, randomHex } from "@mj/engine/game";
 import { NEED_TIME, type OnlineMessage, OnlineClient, type PublicSeat, type RoomForm, type RoomRules, type RoomView, type ServerModel, type StatsTab, type Ticket } from "@mj/engine/online";
 import { DEFAULT_PACING, type Pacing } from "@mj/engine/pacing";
-import { type BasicForm, baseOf, type CrashRecord, type CrashReply, type ErrorCause, type FeverReaches, GAME_RULES, type GameConfig, type GameLength, type GameMessage, type GameRules, type GameUpdate, type ModelCheck, type OpponentSpec, type RulesEdited, type RulesRead, type RulesShape, type RulesSpec, type RulesView, type TimeSetting } from "@mj/engine/game-protocol";
+import { type BasicForm, baseOf, type CrashRecord, type CrashReply, type ErrorCause, type FeverReaches, GAME_RULES, type GameConfig, type GameLength, type GameMessage, type GameRules, type GameUpdate, type ModelCheck, type OpponentSpec, type RulesEdited, type RulesRead, type RulesShape, type RulesSpec, type RulesView, type TileOp, type TimeSetting } from "@mj/engine/game-protocol";
 import { itemTitle, renderRulesView, valueText } from "./rules-edit-ui";
+import { CSV_BAD_CODE, csvFile, decodeCsv, tilesSection } from "./tiles-edit-ui";
 import type { GameEnd, ReplayMeta, TableView } from "@mj/log-types";
 import { Flashes, type GameEndParts, ResultShow, type FlashUse, WIND_JA, captureRects, applyStates, css, ensureTileSprite, fixedAnchors, playCues, prepareTiles, readScoring, renderFixed, seatPosOf, tableKindNow, type FixedScreen, type TileStates, useTableRules } from "@mj/render-2d";
 import { type DrawnUse, type LogRules, cuesBetween, endChips } from "@mj/table-model";
@@ -2434,10 +2435,74 @@ function paintRulesEdit(): void {
   const box = $("rulesGroups");
   const top = box.scrollTop;
   renderRulesView(box, view, (key, value) => void editRule(key, value));
+  if (view.tiles) placeTiles(box, view, look);
   if (look) for (const e of box.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>("input, select, button")) e.disabled = true;
+  // 畳む見出しは、見るだけの窓でも押せる
+  const fold = box.querySelector<HTMLButtonElement>("#tilesGroup .fold");
+  if (fold) fold.disabled = false;
   for (const id of ["rulesReset", "rulesImport"]) $(id).hidden = look;
   $<HTMLInputElement>("rulesString").readOnly = look;
   box.scrollTop = top;
+}
+
+/** 牌の設定のまとまりを開いているか（窓を描き直しても残す。初めは畳む：GAME_TILES_UI §1.1） */
+let tilesOpen = false;
+
+/**
+ * 牌の設定のまとまり（GAME_TILES_UI §1）を「牌と王牌」のまとまりの下に置く。友人戦の部屋の窓では、まだ見るだけ
+ * （行の変更を部屋のルールに送る形は作っていない）
+ */
+function placeTiles(box: HTMLElement, view: RulesView, look: boolean): void {
+  if (!view.tiles) return;
+  const sec = tilesSection(view.tiles, tilesOpen, {
+    op: (o) => void editTiles(o),
+    importFile: (f) => void importTilesCsv(f),
+    exportCsv: () => void exportTilesCsv(view),
+    fold: (o) => {
+      tilesOpen = o;
+      paintRulesEdit();
+    },
+  });
+  const after = [...box.querySelectorAll<HTMLElement>(":scope > .ruleGroup")].find((g) => g.querySelector("h3")?.textContent === "牌と王牌");
+  if (after) after.after(sec);
+  else box.append(sec);
+  if (rulesOnline && !look) {
+    for (const e of sec.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>("input, select, button")) e.disabled = true;
+    const n = document.createElement("p");
+    n.className = "why";
+    n.textContent = "友人戦の部屋では、牌の設定はまだ見るだけです";
+    sec.querySelector(".tilesBody")?.prepend(n);
+  }
+}
+
+/** 牌の設定のまとまりの 1 つの変更（行の操作はエンジンの tiles_edit。答えと知らせは詳細設定の 1 つの項目と同じ） */
+function editTiles(op: TileOp): Promise<void> {
+  if (rulesOnline) return Promise.resolve();
+  const base = gameRules();
+  return queued(() => doEditRule(base, "tiles.set", null, true, (e) => client.tilesEdit(base, e, op)));
+}
+
+/** CSV を取り込む（GAME_TILES_UI §2.3）：読めない行が 1 つでもあれば何も変えず、全部の行の理由を出す。読めたら tiles.set を変える（validate が断れば、その理由） */
+async function importTilesCsv(f: File): Promise<void> {
+  const text = decodeCsv(await f.arrayBuffer());
+  if (text === null) return void ($("rulesEditNote").textContent = `取り込めませんでした：${CSV_BAD_CODE}`);
+  const r = await client.tilesCsvIn(text);
+  if (!r.ok) return void ($("rulesEditNote").textContent = `取り込めませんでした：${r.errors.map((e) => e.message).join("／")}`);
+  await editRule("tiles.set", r.rows);
+  if ($("rulesEditNote").textContent === "") $("rulesEditNote").textContent = `CSV を取り込みました（${r.rows.length} 行）`;
+}
+
+/** CSV に書き出す（GAME_TILES_UI §2.4：BOM 付きの UTF-8・CRLF） */
+async function exportTilesCsv(view: RulesView): Promise<void> {
+  const rows = view.tiles?.rows;
+  if (!rows) return;
+  const { name, blob } = csvFile(await client.tilesCsvOut(rows), view.base, new Date());
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+  $("rulesEditNote").textContent = `CSV に書き出しました（${name}）`;
 }
 
 /** 詳細設定の窓が友人戦の部屋のものか（待機部屋の「詳細設定」「ルールを見る」から開いた） */
@@ -2525,11 +2590,13 @@ function queued<T>(f: () => Promise<T>): Promise<T> {
   return p;
 }
 
-async function doEditRule(base: GameRules, key: string, value: unknown, notify: boolean): Promise<void> {
+/** ask：エンジンへの頼み（書かなければ項目 key を value にする rules_edit。牌の設定の行の変更は tiles_edit） */
+async function doEditRule(base: GameRules, key: string, value: unknown, notify: boolean, ask?: (edits: Record<string, unknown>) => Promise<RulesEdited>): Promise<void> {
   const before = ruleView;
   let r: RulesEdited;
   try {
-    r = await client.rulesEdit(base, editsOf.get(base) ?? {}, key, value);
+    const edits = editsOf.get(base) ?? {};
+    r = await (ask ? ask(edits) : client.rulesEdit(base, edits, key, value));
   } catch (e) {
     r = { ok: false, refused: String(e) };
   }

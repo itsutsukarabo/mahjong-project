@@ -288,3 +288,121 @@ test("a late change event from a row that was drawn again, or with the value the
   await expect(input("points.starting")).toHaveValue("30000");
   expect(errors).toEqual([]);
 });
+
+/** 牌の設定の CSV（黒 4 枚ずつの 34 行、見出し付き） */
+const KINDS = [..."mps"].flatMap((s) => [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `${n}${s}`)).concat(["E", "S", "W", "N", "P", "F", "C"]);
+const plainCsv = (): string => ["牌,色,枚数,効果,数", ...KINDS.map((k) => `${k},なし,4`)].join("\r\n");
+const tileRow = (page: Page, tile: string, color: string) => page.locator(`#tilesGroup .tileRow[data-tile="${tile}"][data-color="${color}"]`);
+
+async function setCount(page: Page, tile: string, color: string, n: number): Promise<void> {
+  const i = tileRow(page, tile, color).locator("input.tileCount");
+  await i.fill(String(n));
+  await i.dispatchEvent("change");
+}
+
+test("the tile settings group (GAME_TILES_UI §1, 段 3): folded under 牌と王牌; a CSV is refused with the engine's reason until red fives are 0, then rows change one at a time, a refusal keeps the table, export and import give the same table, and stopping goes back to the base tiles", async ({ page }) => {
+  await page.route("**/models/index.json", (r) => r.fulfill({ json: { models: [] } }));
+  const errors = await open(page, "&rules=tenhou-yonma");
+  await page.locator("#rulesOpen").click();
+  const group = page.locator("#tilesGroup");
+  // 「牌と王牌」のまとまりのすぐ下に、畳んで置く
+  expect(await group.evaluate((g) => g.previousElementSibling?.querySelector("h3")?.textContent)).toBe("牌と王牌");
+  await expect(group.locator(".fold")).toHaveAttribute("aria-expanded", "false");
+  await expect(group.locator(".tilesBody")).toHaveCount(0);
+  await group.locator(".fold").click();
+  await expect(group.locator(".tilesNow")).toContainText("今の牌の形（基本のまま）");
+  await expect(group.locator(".tilesTotal")).toHaveText("牌山の合計 136 枚");
+  const note = page.locator("#rulesEditNote");
+  // 使えるかはエンジンの答え（Q-対戦-10 の答えの (1)）：赤 5 が今の牌の項目に残っていれば、validate の理由で断り、何も変えない
+  await page.locator("#tilesFile").setInputFiles({ name: "t.csv", mimeType: "text/csv", buffer: Buffer.from(`\ufeff${plainCsv()}`) });
+  await expect(note).toContainText("変えられませんでした：");
+  await expect(note).toContainText("tiles.red_fives must be its plain value with tiles.set");
+  await expect(group.locator(".tilesNow")).toContainText("今の牌の形");
+  // 1 つ変えるたびに窓を描き直すので、変えた数がエンジンに届いたのを見てから次へ（描き直しで外れた欄の change は変更にしない：CI 52728246824）。
+  // 届く前に欄が替わった時は、新しい欄でもう一度（同じ値の change は変更にしない）
+  for (const [i, s] of ["m", "p", "s"].entries()) {
+    await expect(async () => {
+      const input = row(page, `tiles.red_fives.${s}`).locator("input");
+      await input.fill("0");
+      await input.dispatchEvent("change");
+      await expect(page.locator("#rulesNow")).toHaveText(`詳細設定で ${i + 1} 個の項目を基本の値から変えています`, { timeout: 3000 });
+    }).toPass();
+  }
+  await page.locator("#tilesFile").setInputFiles({ name: "t.csv", mimeType: "text/csv", buffer: Buffer.from(`\ufeff${plainCsv()}`) });
+  await expect(note).toHaveText("CSV を取り込みました（34 行）");
+  await expect(group.locator(".tilesNow")).toContainText("牌の設定を使っています");
+  await expect(group.locator(".tileRow")).toHaveCount(34);
+  await expect(group.locator(".tilesTotal")).toHaveText("牌山の合計 136 枚");
+  // 1 つずつ変える：黒の 5p を 3 枚に、赤の 5p を足して、ドラ ＋1 を付ける
+  await setCount(page, "5p", "plain", 3);
+  await expect(group.locator(".tilesTotal")).toHaveText("牌山の合計 135 枚");
+  await page.locator("#tilesAddTile").selectOption("5p");
+  await page.locator("#tilesAddColor").selectOption("red");
+  await page.locator("#tilesAdd").click();
+  await expect(group.locator(".tileRow")).toHaveCount(35);
+  await expect(group.locator(".tilesTotal")).toHaveText("牌山の合計 136 枚");
+  await expect(tileRow(page, "5p", "plain")).toContainText("枚（計 4）");
+  await tileRow(page, "5p", "red").locator("select.addEffect").selectOption("1");
+  await expect(tileRow(page, "5p", "red").locator(".chip")).toHaveAttribute("title", "ドラ ＋1");
+  // 断る時は validate の言葉のまま、表は変えない（黒 8 ＋ 赤 1 で 9 枚）
+  await setCount(page, "5p", "plain", 8);
+  await expect(note).toContainText("tiles.set: 5p must be <= 8 in all colors (got 9)");
+  await expect(tileRow(page, "5p", "plain").locator("input.tileCount")).toHaveValue("3");
+  // 読めない行は全部の行の番号と理由（Shift_JIS の「紫」も読む）。何も変えない
+  // 見出しのない Shift_JIS の CSV（「紫」は 8E 87、「なし」は 82 C8 82 B5）
+  const sjisBad = Buffer.concat([Buffer.from("5p,"), Buffer.from([0x8e, 0x87]), Buffer.from(",1\r\n9z,"), Buffer.from([0x82, 0xc8, 0x82, 0xb5]), Buffer.from(",1\r\n")]);
+  await page.locator("#tilesFile").setInputFiles({ name: "bad.csv", mimeType: "text/csv", buffer: sjisBad });
+  await expect(note).toContainText("取り込めませんでした：");
+  await expect(note).toContainText("1 行目：色「紫」は分かりません");
+  await expect(note).toContainText("2 行目：牌「9z」は分かりません");
+  await page.locator("#tilesFile").setInputFiles({ name: "bad2.csv", mimeType: "text/csv", buffer: Buffer.from([0xfd, 0xfe, 0xff]) });
+  await expect(note).toHaveText("取り込めませんでした：UTF-8 か Shift_JIS の CSV を選んでください");
+  await expect(group.locator(".tileRow")).toHaveCount(35);
+  // 書き出し：BOM 付きの UTF-8・CRLF、見出し、効果は「番号:名前」。そのまま取り込むと同じ表
+  const [download] = await Promise.all([page.waitForEvent("download"), page.locator("#tilesExport").click()]);
+  expect(download.suggestedFilename()).toMatch(/^tiles-tenhou-yonma-\d{8}\.csv$/);
+  const bytes = readFileSync(await download.path());
+  expect([...bytes.subarray(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
+  const text = bytes.subarray(3).toString("utf8");
+  expect(text.startsWith("牌,色,枚数,効果,数\r\n1m,なし,4\r\n")).toBe(true);
+  expect(text).toContain("\r\n5p,なし,3\r\n5p,赤,1,1:ドラ,1\r\n");
+  // やめる：行を空にし、今の牌の項目（赤 5）を基本の値に戻して知らせる
+  await page.locator("#tilesStop").click();
+  await expect(page.locator("#rulesNoticeList li")).toHaveCount(3);
+  await expect(page.locator("#rulesNoticeList li").first()).toContainText("「0」から「1」に直しました（牌の設定をやめたので、今の牌の項目を基本の値に戻しました）");
+  await page.keyboard.press("Escape");
+  await expect(group.locator(".tilesNow")).toContainText("今の牌の形");
+  await expect(page.locator("#rulesNow")).toHaveText("");
+  // 使う（G6）：今の牌をエンジン（tile_set_rows_of）が行に直す。赤 5 の項目は 0 にして知らせる
+  await page.locator("#tilesUse").click();
+  await expect(page.locator("#rulesNoticeList li")).toHaveCount(3);
+  await expect(page.locator("#rulesNoticeList li").first()).toContainText("「1」から「0」に直しました（牌の設定を使うので、今の牌の項目は何もない値にしました。牌は牌の設定の表で決めます）");
+  await page.keyboard.press("Escape");
+  await expect(group.locator(".tilesNow")).toContainText("牌の設定を使っています");
+  await expect(group.locator(".tilesTotal")).toHaveText("牌山の合計 136 枚");
+  await expect(tileRow(page, "5p", "red").locator(".chip")).toHaveAttribute("title", "ドラ ＋1");
+  await expect(tileRow(page, "5p", "plain").locator("input.tileCount")).toHaveValue("3");
+  await page.locator("#tilesFile").setInputFiles({ name: "back.csv", mimeType: "text/csv", buffer: bytes });
+  await expect(note).toHaveText("CSV を取り込みました（35 行）");
+  await expect(group.locator(".tileRow")).toHaveCount(35);
+  await expect(tileRow(page, "5p", "red").locator(".chip")).toHaveAttribute("title", "ドラ ＋1");
+  // 畳んでも、描き直しても畳んだまま
+  await group.locator(".fold").click();
+  await expect(group.locator(".tilesBody")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("the tile settings group on tenhou-sanma: 牌の設定を使う is refused with the engine's reason (kita), and nothing changes (Q-対戦-10 の答えの (1))", async ({ page }) => {
+  await page.route("**/models/index.json", (r) => r.fulfill({ json: { models: [] } }));
+  const errors = await open(page, "&rules=tenhou-sanma");
+  await page.locator("#rulesOpen").click();
+  await page.locator("#tilesGroup .fold").click();
+  await expect(page.locator("#tilesGroup .tilesTotal")).toHaveText("牌山の合計 108 枚");
+  await page.locator("#tilesUse").click();
+  await expect(page.locator("#rulesEditNote")).toContainText("変えられませんでした：invalid rules: ");
+  await expect(page.locator("#rulesEditNote")).toContainText("tiles.set: kita.mode is not supported with tiles.set yet");
+  await expect(page.locator("#tilesGroup .tilesNow")).toContainText("今の牌の形");
+  await expect(page.locator("#rulesNow")).toHaveText("");
+  await expect(page.locator("#rulesNotice")).toBeHidden();
+  expect(errors).toEqual([]);
+});

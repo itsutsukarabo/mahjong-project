@@ -95,3 +95,24 @@ test("screenshot @game-shot: the result window and the end of a tenhou-sanma sin
   await settle(page, "end");
   await shoot(page, info, "game-end-tenhou-sanma");
 });
+
+test("screenshot @game-shot: the tile settings group in use (tenhou-yonma, GAME_TILES_UI §1)", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.route("**/models/index.json", (r) => r.fulfill({ json: { models: [] } }));
+  await page.goto("/game.html?botdelay=0&anim=0&time=none&rules=tenhou-yonma");
+  await page.evaluate(() => window.__game.ready);
+  await page.locator("#titleStart").click();
+  await page.locator("#rulesOpen").click();
+  await page.locator("#tilesGroup .fold").click();
+  await page.locator("#tilesUse").click();
+  await expect(page.locator("#rulesNoticeList li")).toHaveCount(3);
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#tilesGroup .tilesNow")).toContainText("牌の設定を使っています");
+  // 効果の札と色の行が見えるように、赤の 5p にドラを 2 にして、5s の金を足す
+  await page.locator('#tilesGroup .tileRow[data-tile="5p"][data-color="red"] .chip input').fill("2");
+  await page.locator('#tilesGroup .tileRow[data-tile="5p"][data-color="red"] .chip input').dispatchEvent("change");
+  await expect(page.locator('#tilesGroup .tileRow[data-tile="5p"][data-color="red"] .chip')).toHaveAttribute("title", "ドラ ＋2");
+  await page.locator('#tilesGroup .tileRow[data-tile="4p"][data-color="plain"]').evaluate((e) => e.scrollIntoView({ block: "start" }));
+  await settle(page, "rulesEdit");
+  await shoot(page, info, "game-tiles-group-tenhou-yonma");
+});

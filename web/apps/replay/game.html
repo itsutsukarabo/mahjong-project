@@ -91,6 +91,18 @@
       #rulesGroups .row select { flex: 0 1 auto; min-width: 12em; max-width: 100%; }
       #rulesGroups .why, #rulesGroups .set label { color: #8d9bad; font-size: max(17px, var(--mj-min-font, 0px)); }
       #rulesGroups .set { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+      /* 牌の設定のまとまり（GAME_TILES_UI §1）：見出しを押すと畳める。字は 14px 以上 */
+      #rulesGroups .tilesGroup h3 .fold { all: unset; cursor: pointer; font: inherit; }
+      #rulesGroups .tilesGroup h3 .fold:focus-visible { outline: 2px solid #8fb4ff; }
+      #rulesGroups .tileRow { gap: 8px 12px; align-items: center; }
+      #rulesGroups .row.tileRow > span.tileName { width: 9em; box-sizing: border-box; }
+      #rulesGroups .row.tileRow:not([data-color="plain"]) > span.tileName { padding-left: 1.5em; }
+      #rulesGroups .tileRow input[type="number"] { width: 5em; }
+      #rulesGroups .tileRow .chips { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
+      #rulesGroups .tileRow .chip { display: inline-flex; gap: 6px; align-items: center; border: 1px solid #4a5a70; border-radius: 6px; padding: 2px 8px; }
+      #rulesGroups .tileRow .chip button { height: 32px; padding: 0 10px; }
+      #rulesGroups .tileRow select.addEffect { min-width: 7em; }
+      #rulesGroups .tilesTotal { font-size: max(18px, var(--mj-min-font, 0px)); margin: 8px 0; }
       #rulesNoticeList { max-width: 900px; font-size: max(19px, var(--mj-min-font, 0px)); }
       .window button.small { height: 42px; margin: 0; font-size: max(18px, var(--mj-min-font, 0px)); font-weight: 400; padding: 0 14px; }
       .window .note { color: #8d9bad; font-size: max(17px, var(--mj-min-font, 0px)); margin: 8px 0; max-width: 760px; }

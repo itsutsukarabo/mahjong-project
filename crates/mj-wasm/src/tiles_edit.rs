@@ -11,7 +11,9 @@ use mj_core::tile_table::TileTable;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::rules_edit::{Edited, Edits, TILES_SET, Table};
+use crate::rules_edit::{Edited, Edits, Fixed, TILES_SET, Table};
+use mj_core::catalog;
+use mj_core::rules::{Rules, lookup, rules_from_table, rules_to_table, set_key, tile_set_rows_of};
 
 /// 効果の番号表（GAME_TILES_UI §6 の `effects()`）。mj-core の `EFFECTS` から、同じ順に `{ id, name, title, max, made }`
 /// （Q-配信-4 の答え a：log-types の generated/effects.ts と同じ列・同じ順。手で写さない）
@@ -277,6 +279,10 @@ pub enum Op {
         color: TileColor,
         id: u16,
     },
+    /// 牌の設定を使う：今の牌のキーを行に直す（G6。直すのは mj-core の `tile_set_rows_of`）
+    Use,
+    /// 牌の設定をやめる：行を空にして、今の牌のキーを基本の値に戻す
+    Stop,
 }
 
 fn one() -> u8 {
@@ -293,6 +299,7 @@ pub fn apply(rows: &[TileSetRow], op: &Op) -> Result<Vec<TileSetRow>, String> {
         | Op::Count { tile, color, .. }
         | Op::Effect { tile, color, .. }
         | Op::EffectRemove { tile, color, .. } => (tile.as_str(), *color),
+        Op::Use | Op::Stop => return Err("牌の設定を使う・やめるは行の変更ではありません".into()),
     };
     let at = out.iter().position(|r| r.tile == tile && r.color == color);
     let missing = || format!("{tile} の{}の行はありません", color_word(color));
@@ -328,6 +335,7 @@ pub fn apply(rows: &[TileSetRow], op: &Op) -> Result<Vec<TileSetRow>, String> {
                 None => r.effects.push((*id, *value)),
             }
         }
+        Op::Use | Op::Stop => unreachable!("返した"),
         Op::EffectRemove { id, .. } => {
             let r = &mut out[at.ok_or_else(missing)?];
             let n = r.effects.len();
@@ -346,10 +354,93 @@ pub fn apply(rows: &[TileSetRow], op: &Op) -> Result<Vec<TileSetRow>, String> {
 /// 基本 `base` の `edits` のルールで、牌の設定の行の列に `op` をして、`tiles.set` を変える（`Table::edit` と同じ形：
 /// つられて直す項目は `fixed`、断る時は `Err(理由)` で何も変えない。理由は validate などの言葉のまま）
 pub fn edit(table: &Table, base: &str, edits: &Edits, op: &Op) -> Result<Edited, String> {
+    match op {
+        Op::Use => return use_tiles(table, base, edits),
+        Op::Stop => return stop_tiles(table, base, edits),
+        _ => {}
+    }
     let now = table.rules_full(base, edits)?;
     let rows = apply(&now.tiles.set, op)?;
     let v = toml::Value::try_from(&rows).map_err(|e| e.to_string())?;
     table.edit(base, edits, TILES_SET, v)
+}
+
+/// 牌の設定を使った時の知らせ（今の牌の項目を直した向き）
+pub const SAY_USE: &str =
+    "牌の設定を使うので、今の牌の項目は何もない値にしました。牌は牌の設定の表で決めます";
+/// 牌の設定をやめた時の知らせ
+pub const SAY_STOP: &str = "牌の設定をやめたので、今の牌の項目を基本の値に戻しました";
+
+/// 牌の設定を使う（G6）：今のルールの牌を mj-core の `tile_set_rows_of` で行に直す。その卓が validate を通らなければ、その理由で断る
+fn use_tiles(table: &Table, base: &str, edits: &Edits) -> Result<Edited, String> {
+    let now = table.rules_full(base, edits)?;
+    if !now.tiles.set.is_empty() {
+        return Err("もう牌の設定を使っています".into());
+    }
+    let got = tile_set_rows_of(&now);
+    if !got.problems.is_empty() {
+        let m: Vec<&str> = got.problems.iter().map(|p| p.message.as_str()).collect();
+        return Err(format!("invalid rules: {}", m.join("; ")));
+    }
+    changed(table, base, &now, &got.rules, SAY_USE)
+}
+
+/// 牌の設定をやめる：行を空にし、使う時に何もない値にする今の牌のキー（基本の卓を `tile_set_rows_of` で直した時に変わるキー）を、
+/// 基本の値に戻す。どのキーを戻すかは mj-core の答えから決める（キーの一覧をここに書かない）
+fn stop_tiles(table: &Table, base: &str, edits: &Edits) -> Result<Edited, String> {
+    let now = table.rules_full(base, edits)?;
+    if now.tiles.set.is_empty() {
+        return Err("牌の設定を使っていません".into());
+    }
+    let preset = table.preset(base)?;
+    let (p, q) = (
+        rules_to_table(&preset),
+        rules_to_table(&tile_set_rows_of(&preset).rules),
+    );
+    let mut t = rules_to_table(&now);
+    set_key(&mut t, TILES_SET, toml::Value::Array(Vec::new()));
+    for i in catalog::CATALOG.iter().filter(|i| i.key != TILES_SET) {
+        if let Some(v) = lookup(&p, i.key)
+            && lookup(&q, i.key) != Some(v)
+        {
+            set_key(&mut t, i.key, v.clone());
+        }
+    }
+    let after = rules_from_table(t).map_err(|e| e.to_string())?;
+    changed(table, base, &now, &after, SAY_STOP)
+}
+
+/// `before` から `after` にした詳細設定（表で変えられる値の中か・validate を `rules_full` で確かめる）。
+/// `tiles.set` のほかに変わった項目は `fixed` に入れて知らせる
+fn changed(
+    table: &Table,
+    base: &str,
+    before: &Rules,
+    after: &Rules,
+    text: &str,
+) -> Result<Edited, String> {
+    let edits = table.edits_of(base, after)?;
+    let rules = table.rules_full(base, &edits)?;
+    let (b, a) = (rules_to_table(before), rules_to_table(&rules));
+    let fixed = catalog::CATALOG
+        .iter()
+        .filter(|i| i.key != TILES_SET)
+        .filter_map(|i| {
+            let (from, to) = (lookup(&b, i.key)?, lookup(&a, i.key)?);
+            (from != to).then(|| Fixed {
+                key: i.key.to_string(),
+                from: from.clone(),
+                to: to.clone(),
+                because: "G6",
+                text: text.to_string(),
+            })
+        })
+        .collect();
+    Ok(Edited {
+        rules,
+        edits,
+        fixed,
+    })
 }
 
 #[cfg(test)]
@@ -649,7 +740,10 @@ mod tests {
         }
         assert!(refused);
         assert!(t.rules_full("tenhou-yonma", &z).is_ok());
-        // tiles.set を空（基本の値）にすれば edits から落ちる
+        // 詳細設定の窓の中身も作れる（牌の設定を使っている時も）
+        let v = t.view("tenhou-yonma", &x.edits).unwrap();
+        assert!(v["edits"].get(TILES_SET).is_some());
+        // tiles.set を空（基本の値）にすれば edits から落ちる（やめる時の形は use_and_stop の方）
         let w = t
             .edit(
                 "tenhou-yonma",
@@ -659,5 +753,61 @@ mod tests {
             )
             .unwrap();
         assert!(!w.edits.contains_key(TILES_SET));
+    }
+
+    #[test]
+    fn use_and_stop_go_through_the_engine() {
+        let t = Table::repo();
+        let e = Edits::new();
+        // 天鳳四麻：今の牌（黒 ＋ 赤 5 が 1 枚ずつ）を行に直す。赤 5 の項目は 1 → 0 にして知らせる
+        let x = edit(&t, "tenhou-yonma", &e, &Op::Use).unwrap();
+        assert_eq!(
+            x.rules.tiles.set,
+            tile_set_rows_of(&t.preset("tenhou-yonma").unwrap()).rows
+        );
+        assert_eq!(TileTable::of(&x.rules.tiles).tiles().len(), 136);
+        let keys: Vec<&str> = x.fixed.iter().map(|f| f.key.as_str()).collect();
+        assert_eq!(
+            keys,
+            [
+                "tiles.red_fives.m",
+                "tiles.red_fives.p",
+                "tiles.red_fives.s"
+            ]
+        );
+        assert!(x.fixed.iter().all(|f| f.from == toml::Value::Integer(1)
+            && f.to == toml::Value::Integer(0)
+            && f.text == SAY_USE));
+        assert!(x.edits.contains_key(TILES_SET));
+        assert_eq!(
+            TileTable::of(&x.rules.tiles).kind_counts(),
+            TileTable::of(&t.preset("tenhou-yonma").unwrap().tiles).kind_counts()
+        );
+        assert_eq!(
+            edit(&t, "tenhou-yonma", &x.edits, &Op::Use).unwrap_err(),
+            "もう牌の設定を使っています"
+        );
+        // やめる：行を空にして、赤 5 を基本の 1 に戻す（edits は基本のまま＝空）
+        let y = edit(&t, "tenhou-yonma", &x.edits, &Op::Stop).unwrap();
+        assert!(y.edits.is_empty(), "{:?}", y.edits);
+        assert_eq!(y.fixed.len(), 3);
+        assert!(
+            y.fixed
+                .iter()
+                .all(|f| f.to == toml::Value::Integer(1) && f.text == SAY_STOP)
+        );
+        assert_eq!(
+            edit(&t, "tenhou-yonma", &y.edits, &Op::Stop).unwrap_err(),
+            "牌の設定を使っていません"
+        );
+        // 天鳳三麻：北抜きがあるうちは、mj-core の答えの理由で断る
+        let no = edit(&t, "tenhou-sanma", &e, &Op::Use).unwrap_err();
+        assert!(no.starts_with("invalid rules: "), "{no}");
+        assert!(
+            no.contains("tiles.set: kita.mode is not supported with tiles.set yet"),
+            "{no}"
+        );
+        // 行の操作の口に使う・やめるは来ない
+        assert!(apply(&[], &Op::Use).is_err());
     }
 }

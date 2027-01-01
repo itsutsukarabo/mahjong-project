@@ -818,7 +818,7 @@ fn r5_back(n: i64) -> String {
 }
 
 impl Table {
-    fn base_of(&self, base: &str) -> Result<&Base, String> {
+    pub fn base_of(&self, base: &str) -> Result<&Base, String> {
         self.base
             .get(base)
             .ok_or_else(|| format!("{base} is not a base of the rules table"))

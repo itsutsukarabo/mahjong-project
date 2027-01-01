@@ -1362,7 +1362,9 @@ test("the detailed rules of a room (S1-f): the host changes them, everyone sees 
   await expect(ruleRow(b.page, "chips.enabled").locator("button")).toHaveAttribute("aria-checked", "true");
   await expect(ruleRow(b.page, "chips.enabled").locator("button")).toBeDisabled();
   await expect(ruleRow(b.page, "time.per_action").locator("input")).toHaveValue("5");
-  await expect(b.page.locator("#rulesGroups input:enabled, #rulesGroups select:enabled, #rulesGroups button:enabled")).toHaveCount(0);
+  // 押せるのは、牌の設定のまとまりを畳む見出しだけ（見るだけの窓でも開ける：GAME_TILES_UI §1.1）
+  await expect(b.page.locator("#rulesGroups input:enabled, #rulesGroups select:enabled, #rulesGroups button:enabled:not(.fold)")).toHaveCount(0);
+  await expect(b.page.locator("#tilesGroup .fold")).toBeEnabled();
   for (const id of ["#rulesReset", "#rulesImport"]) await expect(b.page.locator(id)).toBeHidden();
   await expect(b.page.locator("#rulesExport")).toBeVisible();
   // 開いたまま、ホストが変えるとすぐに出る

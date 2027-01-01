@@ -425,16 +425,19 @@ pub fn rules_string_read(json: &str) -> String {
     .to_string()
 }
 
-/// 詳細設定の窓の中身（`rules_edit::Table::view`）
+/// 詳細設定の窓の中身（`rules_edit::Table::view`）。
+/// 牌の設定のまとまりを出す基本（出し方の表の `tiles = true`）では、`tiles` に `tiles_view` と同じ中身を入れる（GAME_TILES_UI §1）
 #[wasm_bindgen]
 pub fn rules_edit_view(base: &str, edits: &str) -> Result<String, JsError> {
     let e = |e: String| JsError::new(&e);
     let t = rules_edit::Table::repo();
-    Ok(
-        t.view(base, &rules_edit::edits_from_json(edits).map_err(e)?)
-            .map_err(e)?
-            .to_string(),
-    )
+    let mut v = t
+        .view(base, &rules_edit::edits_from_json(edits).map_err(e)?)
+        .map_err(e)?;
+    if t.base_of(base).map_err(e)?.tiles {
+        v["tiles"] = serde_json::from_str(&tiles_view(base, edits)?)?;
+    }
+    Ok(v.to_string())
 }
 
 /// 詳細設定の 1 つの項目を変える（`rules_edit::Table::edit`）。

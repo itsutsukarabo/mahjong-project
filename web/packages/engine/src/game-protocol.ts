@@ -139,7 +139,34 @@ export interface RulesView {
   tab?: string;
   groups: { title: string; items: RuleItem[] }[];
   edits: Record<string, unknown>;
+  /** 牌の設定のまとまり（出し方の表の tiles = true の基本だけ。mj-wasm の tiles_view：GAME_TILES_UI §1） */
+  tiles?: TilesView;
 }
+/** 牌の設定の 1 行（ルールの tiles.set の値。色は mj-core の名前、効果は [番号, 数]） */
+export interface TileSetRow {
+  tile: string;
+  color: "plain" | "red" | "silver" | "gold" | "rainbow" | "pocchi" | "fi" | "ba";
+  count: number;
+  effects: [number, number][];
+}
+/** 今の牌の表（mj-wasm の tiles_view）：牌の設定を使っているか・その行（使っていなければ null）・牌山の合計と種類ごとの合計 */
+export interface TilesView {
+  using: boolean;
+  rows: TileSetRow[] | null;
+  totals: { tiles: number; kinds: { tile: string; count: number }[] };
+}
+/** 牌の設定のまとまりの 1 つの変更（mj-wasm の tiles_edit の op：GAME_TILES_UI §1.3） */
+export type TileOp =
+  | { op: "add"; tile: string; color: TileSetRow["color"]; count?: number }
+  | { op: "remove"; tile: string; color: TileSetRow["color"] }
+  | { op: "count"; tile: string; color: TileSetRow["color"]; count: number }
+  | { op: "effect"; tile: string; color: TileSetRow["color"]; id: number; value: number }
+  | { op: "effect_remove"; tile: string; color: TileSetRow["color"]; id: number }
+  /** 牌の設定を使う（今の牌を行に直す：mj-core の tile_set_rows_of、G6）・やめる（今の牌の項目を基本の値に戻す） */
+  | { op: "use" }
+  | { op: "stop" };
+/** CSV を読んだ結果（mj-wasm の tiles_csv_read）：並べた行か、読めない行の番号と理由の全部（何も変えない） */
+export type TilesCsvRead = { ok: true; rows: TileSetRow[] } | { ok: false; errors: { line: number; message: string }[] };
 /** ルールの文字列を読んだ結果：基本と edits か、何も変えない理由（画面に出す言葉） */
 export type RulesRead = { ok: true; base: GameRules; edits: Record<string, unknown> } | { ok: false; reason: string };
 /** 1 つの項目を変えた結果（mj-wasm の rules_edit）。fixed：つられて直した項目（知らせの窓に全部出す） */
@@ -191,6 +218,12 @@ export type GameRequest =
   | { op: "rules_view"; base: GameRules; edits: Record<string, unknown>; id: number }
   /** 詳細設定の 1 つの項目を変える（rules_edit） */
   | { op: "rules_edit"; base: GameRules; edits: Record<string, unknown>; key: string; value: unknown; id: number }
+  /** 牌の設定のまとまりの 1 つの変更（tiles_edit。答えは rules_edited） */
+  | { op: "tiles_edit"; base: GameRules; edits: Record<string, unknown>; tileOp: TileOp; id: number }
+  /** 牌の設定の行を CSV に（tiles_csv_write。BOM は画面が付ける） */
+  | { op: "tiles_csv_out"; rows: TileSetRow[]; id: number }
+  /** CSV を読む（tiles_csv_read） */
+  | { op: "tiles_csv_in"; text: string; id: number }
   /** ルールの文字列を作る（GAME_RULES_EDIT §5：rules_string_json を包む） */
   | { op: "rules_string_out"; base: GameRules; edits: Record<string, unknown>; id: number }
   /** ルールの文字列を読む（包みを外して rules_string_read） */
@@ -356,6 +389,8 @@ export type GameMessage =
   /** view：詳細設定の窓（フィーバー三麻は null）。full：全部の値（table.length・time など） */
   | { type: "rules_view"; view: RulesView | null; full: Record<string, Record<string, unknown>>; id: number }
   | { type: "rules_edited"; result: RulesEdited; id: number }
+  | { type: "tiles_csv"; text: string; id: number }
+  | { type: "tiles_csv_read"; result: TilesCsvRead; id: number }
   | { type: "rules_string"; text: string; id: number }
   | { type: "rules_string_read"; result: RulesRead; id: number }
   | { type: "verify"; report: VerifyReport }
