@@ -77,6 +77,10 @@ export function slotAction(choices: string[], slotDahai: string, mode: BandMode)
   if (mode === "dahai") a = slotDahai;
   else if (mode === "reach") a = `reach:${tile}${tg ? ":tsumogiri" : ""}`;
   else {
+    // 牌の設定の卓（tiles.set）は、エンジンが抜く牌を表記で名指す（kita:<牌>・kita:<牌>:tsumogiri。T4e-i、LOG_FORMAT の kita の行）。
+    // どの牌を抜けるかは選択肢だけで決め、色を画面で決め打ちにしない。名指しがなければ今の形の卓の北（kita・kita:tsumogiri）
+    const named = tg ? `kita:${tile}:tsumogiri` : `kita:${tile}`;
+    if (choices.includes(named)) return named;
     if (tile !== "N") return null;
     a = tg ? "kita:tsumogiri" : "kita";
   }

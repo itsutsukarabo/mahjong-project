@@ -52,6 +52,15 @@ describe("slotAction", () => {
     expect(slotAction(ch, "dahai:N", "kita")).toBe("kita");
     expect(slotAction(ch, "dahai:1p", "kita")).toBeNull();
   });
+  it("kita on a tiles.set table: the engine names the tile (kita:<tile>, kita:<tile>:tsumogiri; T4e-i), and only what it offers", () => {
+    const set = ["dahai:Ng", "dahai:Nv:tsumogiri", "dahai:N", "kita:Ng", "kita:Nv:tsumogiri"];
+    expect(slotAction(set, "dahai:Ng", "kita")).toBe("kita:Ng");
+    expect(slotAction(set, "dahai:Nv:tsumogiri", "kita")).toBe("kita:Nv:tsumogiri");
+    // 黒の北は、その卓では抜く牌でない（選択肢にない）。今の形の「kita」にも落とさない
+    expect(slotAction(set, "dahai:N", "kita")).toBeNull();
+    expect(slotAction(set, "dahai:Nv", "kita")).toBeNull();
+    expect(gameButtons(set)).toContainEqual({ label: "北抜き", mode: "kita" });
+  });
 });
 
 describe("autoAction", () => {
