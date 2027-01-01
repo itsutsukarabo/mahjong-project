@@ -114,6 +114,24 @@ describe("logRules", () => {
 // REPLAY_TILES_UI §6.1 の 5（区切り R-2 の前半）：牌の設定の新しい形（tiles.set、LOG_FORMAT §3.1）を読む。
 // 行の形は mj-core の rules.rs の TileSetRow（tile・color・count・effects）。牌譜の見本（版 1.0）はまだないので、
 // crates/mj-log/tests/t4_set_log.rs の set_table の色の行と同じ行を手で置く［仮：見本の牌譜ができたら、その 1 行目で確かめる］
+describe("tileSetOf on the sample tiles.set log (web/apps/replay/tests/tile-set)", () => {
+  it("reads colors and the 41 rows of the sample: 34 plain kinds and 7 coloured rows with their effects", () => {
+    const v = tileSetOf(log("web", "apps", "replay", "tests", "tile-set", "tenhou-yonma-set.mjlog.jsonl"));
+    expect(v.colors).toBe(true);
+    expect(v.rows).toHaveLength(41);
+    expect(v.rows.filter((r) => r.effects.length > 0).map((r) => [r.tile, r.count, r.effects])).toEqual([
+      ["5mr", 1, [[1, 1]]],
+      ["5pg", 1, [[1, 1], [2, 2]]],
+      ["5sr", 1, [[1, 1], [2, 1]]],
+      ["1pg", 2, [[8, 0]]],
+      ["7sn", 2, [[7, 0]]],
+      ["Nv", 1, [[2, 1]]],
+      ["Eg", 1, [[1, 2]]],
+    ]);
+    expect(v.rows.reduce((a, r) => a + r.count, 0)).toBe(136);
+  });
+});
+
 describe("tileSetOf", () => {
   const set = [
     { tile: "1m", color: "plain", count: 4, effects: [] },
