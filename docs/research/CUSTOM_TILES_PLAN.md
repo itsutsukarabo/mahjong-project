@@ -253,6 +253,9 @@ pub enum Effect { Dora = 1, Chips = 2, AliceFall = 3, NukiUsable = 4, NukiDead =
     - `aka_when_open` を真・偽の両方に替えたルールでも 1 を回す。プリセットの値だけだと、片方の値の道しか通らないため。
     - **`aka_when_open` を false にした今のプリセットの局面も 1 に足す**（オーナー 2026-12-31 の E）：今の false の関数と、広げた後の false の関数で、`chip_items`・`chip_deltas` が全部同じこと（今ある祝儀の種類では同じ、上）。
   - 暗槓だけの手は門前として扱う（今の `closed()`、`kyoku.rs:362-364`）。
+- **抜いた牌の祝儀（オーナー 2027-01-01 14:35）**：牌の設定の卓で、効果 2 の付いた牌を抜いて和了った時は、その祝儀を数える。抜いた牌は、祝儀でも手の中の牌と同じに扱う（§5.2 で効果 1 の翻を抜いた牌に効かせたのと同じ考え）。効果 7・8 など祝儀に掛かる効果の段（§5.8 の足す段 → 掛ける段）も、手の中の牌と同じ順で効かせる。
+  - 門前祝儀（`aka_when_open = false`）の「鳴いたか」は今の決まりのまま：北抜きは鳴きに数えない（今の `closed()` は副露の面子だけを見る。抜いた牌は `Player` の別の列 `pulled` にあり、面子ではない）。
+  - 作るのは T4e-ii（T4e-i は抜いた牌の祝儀を数えない形。直す前の形で落ちるテストを同じ commit で足す）。配信の点数の窓の祝儀の内訳（`chipItemText`）に出るかは、main に入った時に stream.log で知らせる。
 - 牌譜の祝儀の行（LOG_FORMAT §4.5 の `kind`）：今の赤は `aka` のまま。新しい形の牌は `tile`（牌の表記を添える）にする（§8）。
 - 効果 2 を付けたのに `chips.enabled = false` の時：要件 §3.2 の「つられて変わる項目」に入れ、祝儀をありに直して知らせる（Q16 の答え）。
 
@@ -635,6 +638,7 @@ W1 は `pile[live_end − 1]`・`pile[live_end − 3]`・… をめくる案だ�
      - 今の `tiles.copies` はカタログになく、diff に出ない（`rules.rs:710` の ADDED_KEYS だけ）。試しのキーのままなら困らないが、メモに残す。
   3. mj-core の側では、`shape_counts_frozen`（`wall.rs:76-86`）の条件に「`tiles.set` が空」を足す。新しい形の卓が凍結の数え方を使わないようにするため。
      - mj-features の `is_wide` と一致することは `shape_counts_frozen.rs` が確かめている。`is_wide` に何を足すかは学習が決める。
+  4. **牌の設定の卓で AI を使えるようにする時に直す所**（T4e-i で見つけた。今は牌の設定の卓では AI が外れるので直さない。オーナー 2027-01-01 14:35）：`crates/mj-core/src/kyoku/analysis.rs:1016` の `rules.kita.is_nuki_tile` と、`kyoku/outlook.rs`・`kyoku/fever_outlook.rs` の `nuki_kinds(rules)` は、牌の設定の卓でも `kita.tiles` を**種類で**読む。色の付いた牌だけが抜ける卓（§5.5）では、黒の北も抜ける牌と数える。`analysis.rs` は重なる所、outlook は観測の側なので、直す前に報告する。
 
 ## 11. 区切りの順と、学習の run への影響（k）
 
