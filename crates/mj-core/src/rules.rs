@@ -286,6 +286,20 @@ impl TileColor {
             TileColor::Ba => Variant::Ba,
         }
     }
+
+    /// エンジンの印から（[`TileColor::variant`] の逆）
+    pub fn of_variant(v: Variant) -> Self {
+        match v {
+            Variant::Plain => TileColor::Plain,
+            Variant::Red => TileColor::Red,
+            Variant::Silver => TileColor::Silver,
+            Variant::Gold => TileColor::Gold,
+            Variant::Rainbow => TileColor::Rainbow,
+            Variant::Pocchi => TileColor::Pocchi,
+            Variant::Fi => TileColor::Fi,
+            Variant::Ba => TileColor::Ba,
+        }
+    }
 }
 
 /// 牌の設定の 1 行（`{ tile = "5p", color = "gold", count = 1, effects = [[1, 2]] }`）
@@ -1826,6 +1840,122 @@ impl Rules {
 /// `Rules` を埋めるのに必要な葉のキー（カタログの順）。[`OMITTED_WHEN_EMPTY`] も含む（書いてもよいキー）
 pub fn required_keys() -> impl Iterator<Item = &'static str> {
     catalog::CATALOG.iter().map(|i| i.key)
+}
+
+/// [`tile_set_rows_of`] の答え
+#[derive(Debug, Clone, PartialEq)]
+pub struct TileSetRowsOf {
+    /// 牌の設定の行（牌の種類の順、同じ種類では印の並び順 [`Variant::ALL`]。0 枚の色は書かない）
+    pub rows: Vec<TileSetRow>,
+    /// その行で書いた卓：`tiles.set` に `rows` を入れ、今の牌のキーを何もない値にしたもの（S1、Q2 の答え）。ほかのキーは元のまま
+    pub rules: Rules,
+    /// `rules` が今の [`Rules::validate`] を通らない理由（通れば空）。抜き・アリス・フィーバー・自動ツモのある卓や、
+    /// まだ作っていない効果（made でない 3〜6）が行にある時など。言葉と関係の番号は validate と同じ
+    pub problems: Vec<Violation>,
+}
+
+/// 今の牌のキーを、牌の設定 `tiles.set` の行に直す（段 2 の T4d、CUSTOM_TILES_PLAN §2.3 の「今のキー → 表に入る所」の表。
+/// Q-フィーバー-19 の答え a、オーナー 2027-01-01）。枚数と色は [`crate::tile_table::TileTable::of`] と同じ。効果は：
+/// 赤 5 は効果 1 の 1 と（祝儀があって `chips.values.aka` が 1 以上なら）効果 2 の `chips.values.aka`、赤 7・虹 7 は効果 1 の
+/// `dora.red_seven_han`・`rainbow_seven_han`（0 なら付けない）、抜く牌（`kita.mode` が `none` でない時の `kita.tiles` の種類の
+/// 全部の色。`tiles.kokushi_only` の種類は除く）は効果 4（`tiles.dead` にあれば 5）の `kita.dora_per_kita`、虹 7 は `alice` があって `fall_start = rainbow_count` なら
+/// 効果 3 の 1、白ポッチは `pocchi.auto_tsumo_after_riichi` なら効果 6。`tiles.set` がもうある卓は、その行をそのまま返す。
+/// どこの動きも変えない（呼ぶのは段 3 の画面の初めの表 G6 と、対局中の牌の一覧 G3）
+pub fn tile_set_rows_of(rules: &Rules) -> TileSetRowsOf {
+    use crate::effect::Effect;
+    let rows = if !rules.tiles.set.is_empty() {
+        rules.tiles.set.clone()
+    } else {
+        let t = &rules.tiles;
+        let table = crate::tile_table::TileTable::of(t);
+        let alice_rainbow =
+            rules.alice.enabled && rules.alice.fall_start == AliceFallStart::RainbowCount;
+        let nuki: Vec<TileKind> = if rules.kita.mode == KitaMode::None {
+            Vec::new()
+        } else {
+            rules.kita.tiles.iter().map(|k| k.kind()).collect()
+        };
+        let mut rows = Vec::new();
+        for k in TileKind::all() {
+            for v in Variant::ALL {
+                let count = table.count(k, v);
+                if count == 0 {
+                    continue;
+                }
+                let num = k.suit().and(k.num());
+                let mut effects: Vec<(u16, u32)> = Vec::new();
+                let mut add = |e: Effect, n: u32| effects.push((e as u16, n));
+                match (v, num) {
+                    (Variant::Red, Some(5)) => {
+                        add(Effect::Dora, 1);
+                        if rules.chips.enabled && rules.chips.values.aka > 0 {
+                            add(Effect::Chips, u32::from(rules.chips.values.aka));
+                        }
+                    }
+                    (Variant::Red, Some(7)) if rules.dora.red_seven_han > 0 => {
+                        add(Effect::Dora, u32::from(rules.dora.red_seven_han));
+                    }
+                    (Variant::Rainbow, Some(7)) => {
+                        if rules.dora.rainbow_seven_han > 0 {
+                            add(Effect::Dora, u32::from(rules.dora.rainbow_seven_han));
+                        }
+                        if alice_rainbow {
+                            add(Effect::AliceFall, 1);
+                        }
+                    }
+                    (Variant::Pocchi, _) if rules.pocchi.auto_tsumo_after_riichi => {
+                        add(Effect::AutoTsumo, 0);
+                    }
+                    _ => {}
+                }
+                // フィーバーの 1m（tiles.kokushi_only）は効果 4・5 のどちらにも当たらない（§2.3。kokushi_only のキーで表す）
+                if nuki.contains(&k) && !t.kokushi_only.iter().any(|x| x.kind() == k) {
+                    let dead = t.dead.iter().any(|d| d.kind() == k);
+                    let e = if dead {
+                        Effect::NukiDead
+                    } else {
+                        Effect::NukiUsable
+                    };
+                    add(e, u32::from(rules.kita.dora_per_kita));
+                }
+                rows.push(TileSetRow {
+                    tile: crate::tile::Tile::plain(k).to_string(),
+                    color: TileColor::of_variant(v),
+                    count,
+                    effects,
+                });
+            }
+        }
+        rows
+    };
+    let mut r = rules.clone();
+    r.tiles.set = rows.clone();
+    // S1：今の牌のキーは何もない値（萬子の ones_sevens_fi_ba・kokushi_only・seven_as_nine はフィーバーの決まりなのでそのまま）
+    if r.tiles.manzu == Manzu::TerminalsOnly {
+        r.tiles.manzu = Manzu::All;
+    }
+    let plain = RedFives { m: 0, p: 0, s: 0 };
+    r.tiles.red_fives = plain.clone();
+    r.tiles.red_sevens = plain.clone();
+    r.tiles.rainbow_sevens = plain;
+    r.tiles.pocchi = 0;
+    r.tiles.copies.clear();
+    r.tiles.dead.clear();
+    r.dora.red_seven_han = 0;
+    r.dora.rainbow_seven_han = 0;
+    let problems = match r.validate() {
+        Ok(()) => Vec::new(),
+        Err(RulesError::Invalid(v)) => v,
+        Err(e) => vec![Violation {
+            keys: vec!["tiles.set"],
+            message: e.to_string(),
+        }],
+    };
+    TileSetRowsOf {
+        rows,
+        rules: r,
+        problems,
+    }
 }
 
 /// カタログの項目のうち、空の時はルールの木（[`rules_to_table`]）の葉のキーに出さず、プリセットの文書でも書かなくてよいもの
