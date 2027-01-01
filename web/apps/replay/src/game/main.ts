@@ -1565,12 +1565,14 @@ async function goOnline(then: (c: OnlineClient, name: string) => void, needName 
  * 友人戦では持ち時間が要るので、プリセットが「持ち時間なし」の基本（天鳳の 2 つ）でも持ち時間を持ち越す（オーナー 2026-12-29、案 A）
  */
 function sendRules(time?: TimeSetting): Promise<void> {
+  // 選び口の値は呼んだ時に読む（順番待ちの間に届いた部屋の知らせが、選び口を部屋の値で描き直すことがある：CI 53151895298）
+  const picked = { rules: $<HTMLSelectElement>("lobbyRules").value, length: $<HTMLSelectElement>("lobbyLength").value };
   return queued(async () => {
     const c = online;
     if (!c || !roomNow || roomNow.host !== c.member) return;
     if (forms.length === 0) await loadForms().catch(() => undefined);
-    const base = pickRules($<HTMLSelectElement>("lobbyRules").value);
-    const length = $<HTMLSelectElement>("lobbyLength").value;
+    const base = pickRules(picked.rules);
+    const length = picked.length;
     store.set("game.onForm", JSON.stringify({ rules: base, length }));
     const t = time ?? hostTime();
     sendRoomRules(await carried(base, t, basicLengths(base).some((l) => l.value === length) ? length : undefined));
@@ -2948,7 +2950,9 @@ function setup(): void {
   // 長さは詳細設定の table.length と同じ 1 つの値（Q12）。知らせの窓は出さない（基本設定の窓と同じ）
   $("lobbyLength").onchange = () => {
     store.set("game.onForm", JSON.stringify({ rules: $<HTMLSelectElement>("lobbyRules").value, length: $<HTMLSelectElement>("lobbyLength").value }));
-    void queued(() => doOnlineEdit("table.length", $<HTMLSelectElement>("lobbyLength").value, false));
+    // 選んだ値をここで読む（sendRules と同じわけ）
+    const length = $<HTMLSelectElement>("lobbyLength").value;
+    void queued(() => doOnlineEdit("table.length", length, false));
   };
   $("lobbyStart").onclick = () => online?.start();
   $("startOk").onclick = () => pressStart();

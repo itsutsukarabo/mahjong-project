@@ -604,6 +604,33 @@ function calmSeed(length: "single" | "hanchan" = "hanchan", rules: "tenhou-sanma
   throw new Error("no such game");
 }
 
+test("the rules and the length the host picks in the room are sent as picked, even if a room message draws the pickers again before the edit runs (CI 53151895298)", async ({ browser }) => {
+  // CI の遅い時：選んだ変更は順番待ち（queued）で動き、その前に届いた部屋の知らせ（前の変更の返事）が選び口を部屋の値で描き直すと、
+  // 描き直した後の値（前の値）を送って、選んだものが消えた（F4 のテストの host の「天鳳三麻・半荘」が 15 秒出なかった）。
+  // 描き直しを、選んだ直後の同じ同期の処理の中で値を戻すことで作る（順番待ちの変更は then の後に動く）
+  const a = await host(browser, "主");
+  const pick = (id: string, value: string, back: string) =>
+    a.page.evaluate(
+      ([id, value, back]) => {
+        const e = document.getElementById(id!) as HTMLSelectElement;
+        e.value = value!;
+        e.dispatchEvent(new Event("change"));
+        e.value = back!;
+      },
+      [id, value, back],
+    );
+  await pick("lobbyRules", "fever-sanma", "tenhou-sanma");
+  await expect(a.page.locator("#lobbyForm")).toContainText("フィーバー三麻・1 局戦");
+  await pick("lobbyRules", "tenhou-sanma", "fever-sanma");
+  await expect(a.page.locator("#lobbyForm")).toContainText("天鳳三麻・1 局戦");
+  await pick("lobbyLength", "hanchan", "single");
+  await expect(a.page.locator("#lobbyForm")).toContainText("天鳳三麻・半荘");
+  // 部屋の値で描き直した選び口
+  await expect(a.page.locator("#lobbyLength")).toHaveValue("hanchan");
+  expect(a.errors).toEqual([]);
+  await a.ctx.close();
+});
+
 test("the server stops and starts again on the same folders: both come back to the room with the same rules and host, the game in the list with its log, and the stats; the next game starts (F4)", async ({ browser }) => {
   test.setTimeout(hang(180_000));
   // このテストが作って消すフォルダ（部屋と記録）
