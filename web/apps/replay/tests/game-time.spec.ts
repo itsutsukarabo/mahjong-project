@@ -224,13 +224,17 @@ test("the time is a rule (GAME_PROTOCOL 29, Q13): changed in the detailed settin
   await set("time.per_action", "600.1");
   await expect(page.locator("#rulesEditNote")).toContainText("変えられませんでした");
   await expect(row("time.per_action").locator("input")).toHaveValue("0");
-  // 1 つ変えるごとに窓を描き直すので、エンジンの答えが窓に出てから次の欄へ
-  await set("time.per_action", "2.5");
-  // 値がエンジンに届いた印を待ってから、描き直した欄の値を見る（fill の直後の欄は、届く前から 2.5）
-  await expect(page.locator("#rulesNow")).toHaveText("詳細設定で 1 個の項目を基本の値から変えています");
+  // 1 つ変えるごとに窓を描き直すので、エンジンの答えが窓に出てから次の欄へ。断った後の描き直しが遅れて来ると、入れた欄ごと
+  // 替わって変更が届かない（CI 53087490189、1/1 13:18 JST）ので、エンジンに届いた印（変えた項目の数）が出るまで入れ直す
+  await expect(async () => {
+    await set("time.per_action", "2.5");
+    await expect(page.locator("#rulesNow")).toHaveText("詳細設定で 1 個の項目を基本の値から変えています", { timeout: 2_000 });
+  }).toPass();
   await expect(row("time.per_action").locator("input")).toHaveValue("2.5");
-  await set("time.reserve", "12.3");
-  await expect(page.locator("#rulesNow")).toHaveText("詳細設定で 2 個の項目を基本の値から変えています");
+  await expect(async () => {
+    await set("time.reserve", "12.3");
+    await expect(page.locator("#rulesNow")).toHaveText("詳細設定で 2 個の項目を基本の値から変えています", { timeout: 2_000 });
+  }).toPass();
   await expect(page.locator("#rulesEditNote")).toHaveText("");
   await row("time.enabled").locator("button").click();
   await expect(row("time.enabled").locator("button")).toHaveAttribute("aria-checked", "true");
