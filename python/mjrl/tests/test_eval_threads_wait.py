@@ -103,22 +103,44 @@ def _trainer(tmp_path, lag):
     return tr, run
 
 
+# 学習が待つ間の上限（テストが止まらないための物。ふだんは数秒で終わる）
+TRAIN_LIMIT_S = 300
+
+
+def _read_beat(path, tries=200):
+    """EVAL_WAIT を読む。学習は 0.05 秒ごとに os.replace で置き換えるので、Windows では置き換えの最中に開くと
+    PermissionError・FileNotFoundError になることがある（1/1 に手元で 1 回の読みの約 0.4%）。少し待って読み直す"""
+    for i in range(tries):
+        try:
+            with open(path, encoding="utf-8") as f:
+                return json.loads(f.read())
+        except (OSError, json.JSONDecodeError):
+            if i == tries - 1:
+                raise
+            time.sleep(0.02)
+
+
 def _when_waiting(run, fn, timeout=600):
-    """学習が待ち始めたら（EVAL_WAIT ができたら）fn を呼ぶ（評価のプロセスの代わり）"""
+    """学習が待ち始めたら（EVAL_WAIT ができたら）fn を呼ぶ（評価のプロセスの代わり）。
+    読みで何が起きても fn は呼ぶ（呼ばないと学習が待ち続けて、テストが止まる：2027-01-01 15:31 の push の検査）。起きたことは seen["error"]"""
     seen = {}
 
     def go():
-        t0 = time.time()
-        while not (run / "EVAL_WAIT").exists():
-            if time.time() - t0 > timeout:
-                return
-            time.sleep(0.02)
-        time.sleep(0.3)
-        with open(run / "EVAL_WAIT", encoding="utf-8") as f:
-            seen["beat"] = json.loads(f.read())
-        seen["fresh"] = watchdog.eval_waiting(run, 60.0)
-        seen["stats"] = len(read_jsonl(run / "stats.jsonl"))
-        fn()
+        try:
+            t0 = time.time()
+            while not (run / "EVAL_WAIT").exists():
+                if time.time() - t0 > timeout:
+                    seen["error"] = "EVAL_WAIT did not appear"
+                    return
+                time.sleep(0.02)
+            time.sleep(0.3)
+            seen["beat"] = _read_beat(run / "EVAL_WAIT")
+            seen["fresh"] = watchdog.eval_waiting(run, 60.0)
+            seen["stats"] = len(read_jsonl(run / "stats.jsonl"))
+        except Exception as e:  # noqa: BLE001 — 何が起きても下で fn を呼ぶ
+            seen["error"] = repr(e)
+        finally:
+            fn()
 
     th = threading.Thread(target=go, daemon=True)
     th.start()
@@ -133,8 +155,9 @@ def test_training_waits_for_pillar2_and_goes_on_when_it_catches_up(tmp_path):
             f.write(json.dumps({"update": 4}) + "\n")
 
     th, seen = _when_waiting(run, p2_done)
-    tr.train(max_updates=6, log_every=0)
+    tr.train(max_updates=6, max_seconds=TRAIN_LIMIT_S, log_every=0)
     th.join(5)
+    assert "error" not in seen, seen
     # u4 を終えた所で待ち（4 − 0 ≥ 4）、柱 2 の u4 が終わったら u6 まで進む（6 − 4 ＜ 4）
     assert seen["beat"]["update"] == 4 and seen["beat"]["last_pillar2"] == 0 and seen["fresh"] and seen["stats"] == 4
     st = read_jsonl(run / "stats.jsonl")
@@ -154,15 +177,38 @@ def test_skipped_pillar2_points_count_as_done(tmp_path):
     assert tr.last_pillar2() == 8  # p2_every 4：u6 は柱 2 の点でないので数えない、u8 は数える
 
 
-def test_stop_while_waiting_ends_the_training(tmp_path):
+def _stop_while_waiting(tmp_path, limit_s=TRAIN_LIMIT_S):
     tr, run = _trainer(tmp_path, 2)
     th, seen = _when_waiting(run, lambda: (run / "STOP").write_text("manual\n", encoding="utf-8"))
-    tr.train(max_updates=6, log_every=0)
+    tr.train(max_updates=6, max_seconds=limit_s, log_every=0)
     th.join(5)
+    assert "error" not in seen, seen
     assert [r["update"] for r in read_jsonl(run / "stats.jsonl")] == [1, 2]
     ev = read_jsonl(run / "events.jsonl")
     end = [r for r in ev if r["event"] == "eval_wait_end"]
     assert len(end) == 1 and end[0]["stopped"] and ev[-1]["event"] == "stop" and not (run / "EVAL_WAIT").exists()
+    assert ev[-1]["by"] == "STOP", ev[-1]  # 時間の上限でなく、STOP で止まった
+
+
+def test_stop_while_waiting_ends_the_training(tmp_path):
+    _stop_while_waiting(tmp_path)
+
+
+def test_stop_while_waiting_when_the_beat_file_is_busy(tmp_path, monkeypatch):
+    """2027-01-01 15:31 の push の検査で止まった形：EVAL_WAIT を開いた時に、置き換えの最中で PermissionError・FileNotFoundError になる。
+    前の形はスレッドがそこで死んで STOP を書かず、学習が待ち続けた（上限がないと止まる。ここでは 30 秒の上限で止まって落ちる）"""
+    import builtins
+
+    real_open, fails = builtins.open, [PermissionError(13, "Access is denied"), FileNotFoundError(2, "gone"), PermissionError(13, "Access is denied")]
+
+    def busy_open(file, *a, **kw):
+        if os.path.basename(str(file)) == "EVAL_WAIT" and fails:
+            raise fails.pop(0)
+        return real_open(file, *a, **kw)
+
+    monkeypatch.setattr(builtins, "open", busy_open)
+    _stop_while_waiting(tmp_path, limit_s=30)
+    assert not fails  # 3 回とも当たった
 
 
 def test_default_does_not_wait(tmp_path):
