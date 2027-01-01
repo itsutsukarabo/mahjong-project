@@ -9,6 +9,7 @@
 # - hidden：どの基本でも出さない項目（プリセットの値のまま）。カタログのキーはどれも、items・hidden・combo のどれか 1 か所にだけ出る
 # - [base.<名前>]：基本（start.config.rules の名前）ごとの決まり。preset は値の元（凍結の版の meta.id）。
 #   fixed は見せるが押せない、hidden はこの基本では出さない（書かなければ空）、values は列挙・集合の出す値
+#   tiles = true の基本だけ「牌の設定」のまとまりを出し、tiles.set（上の hidden）をそこから変えられる（GAME_TILES_UI §1.1）
 # テスト：crates/mj-wasm/tests/rules_edit_table.rs（カタログとずれたら落ちる）
 version = 1
 
@@ -274,6 +275,7 @@ title = "天鳳三麻"
 tab = "3麻"                  # 通算成績のタブの短い名前（S1-h の B1。基本から変えたルールは「3麻①」「3麻②」…）
 preset = "tenhou-sanma-v1"   # 凍結の版（D-173：対戦は当面これで打つ）
 edit = true
+tiles = true                 # 詳細設定の窓に「牌の設定」のまとまりを出す（GAME_TILES_UI §1.1。使えるかは validate が決める）
 # 見せるが押せない。tiles.manzu は段 1 では固定（Q6）、1 局戦の飛びは D-012
 fixed = ["table.num_players", "tiles.manzu", "table.tobi_single_kyoku"]
 # 列挙・集合の値のうち出すものだけ（書かない項目は全部の値）
@@ -285,6 +287,7 @@ title = "天鳳四麻"
 tab = "4麻"
 preset = "tenhou-yonma-v1"   # 凍結の版（フィーバー e8a610a1、GAME_RULES_EDIT §11 の 3）
 edit = true
+tiles = true                 # 詳細設定の窓に「牌の設定」のまとまりを出す（GAME_TILES_UI §1.1。使えるかは validate が決める）
 # 4 人では払いは standard（validate の R3）。萬子と北抜きは選べる（R4・R15 はフィーバーが外した f4b47435。オーナー 2026-12-30）。
 # 萬子は全部か 1m・9m だけ（フィ萬・バ萬の形はフィーバーの決まりなので出さない：PLAN §2.5）
 fixed = ["table.num_players", "table.tobi_single_kyoku", "points.tsumo_payment"]

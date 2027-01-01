@@ -11,6 +11,9 @@ use std::collections::{BTreeMap, BTreeSet};
 /// 変えた項目（カタログのキー → 値）。基本のプリセットと違う値だけ
 pub type Edits = BTreeMap<String, toml::Value>;
 
+/// 牌の設定の行の列のキー（GAME_TILES_UI。項目の一覧には出さない）
+pub const TILES_SET: &str = "tiles.set";
+
 /// リポジトリの表（ビルドに埋め込む）
 pub const TABLE_TOML: &str = include_str!("../../../rules/edit/table.toml");
 
@@ -76,6 +79,10 @@ pub struct Base {
     /// 基本設定の窓にも出す項目と、そこで出す値（GAME_PROTOCOL §2 第29版。詳細設定の同じキーと 1 つの値：Q12）
     #[serde(default)]
     pub basic: BTreeMap<String, Vec<String>>,
+    /// 詳細設定の窓に「牌の設定」のまとまりを出すか（GAME_TILES_UI §1.1：天鳳三麻・天鳳四麻）。出す基本だけ、出し方の表で
+    /// 出さない `tiles.set` を `tiles_edit` の口から変えられる（使えるかは validate が決める：Q-対戦-10 の答えの (1)）
+    #[serde(default)]
+    pub tiles: bool,
     /// 通算成績のタブの短い名前（「3麻」「4麻」。基本から変えたルールのタブは「3麻①」のように番号を付ける：GAME_RULES_EDIT §6.1、S1-h の B1）
     #[serde(default)]
     pub tab: String,
@@ -834,6 +841,14 @@ impl Table {
     /// 基本 `base` で、キー `key` を値 `v` にしてよいか（表で変えられる・出す値の中・北抜きの牌の最後の 1 つ）
     fn allowed(&self, base: &str, key: &str, v: &toml::Value) -> Result<(), String> {
         let b = self.base_of(base)?;
+        // 牌の設定の行の列は、項目の一覧に出さず、牌の設定のまとまり（tiles_edit）から変える
+        if key == TILES_SET {
+            return if b.tiles {
+                Ok(())
+            } else {
+                Err(format!("{key} cannot be changed in {base}"))
+            };
+        }
         let editable = match self.combo_with(key) {
             Some((name, _)) => self.shown(base, &format!("{COMBO_PREFIX}{name}")),
             None => self.shown(base, key),

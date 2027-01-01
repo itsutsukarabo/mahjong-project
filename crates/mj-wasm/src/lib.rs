@@ -441,13 +441,18 @@ pub fn rules_edit_view(base: &str, edits: &str) -> Result<String, JsError> {
 /// `{ok: true, edits, fixed: [{key, from, to, because, text}]}` か `{ok: false, refused}`（何も変えない。理由は validate などの言葉）
 #[wasm_bindgen]
 pub fn rules_edit(base: &str, edits: &str, key: &str, value: &str) -> Result<String, JsError> {
-    use serde_json::json;
     let e = |e: String| JsError::new(&e);
     let t = rules_edit::Table::repo();
     let edits = rules_edit::edits_from_json(edits).map_err(e)?;
     let v: serde_json::Value = serde_json::from_str(value)?;
     let v = toml::Value::try_from(v).map_err(|x| JsError::new(&x.to_string()))?;
-    Ok(match t.edit(base, &edits, key, v) {
+    Ok(edited_json(t.edit(base, &edits, key, v)).to_string())
+}
+
+/// `Table::edit` の答えを `{ok: true, edits, fixed}` か `{ok: false, refused}` に
+fn edited_json(x: Result<rules_edit::Edited, String>) -> serde_json::Value {
+    use serde_json::json;
+    match x {
         Ok(x) => json!({
             "ok": true,
             "edits": rules_edit::edits_json(&x.edits),
@@ -458,7 +463,6 @@ pub fn rules_edit(base: &str, edits: &str, key: &str, value: &str) -> Result<Str
         }),
         Err(r) => json!({"ok": false, "refused": r}),
     }
-    .to_string())
 }
 
 /// 効果の番号表（GAME_TILES_UI §6 の `effects()`）：mj-core の `EFFECTS` の `{ id, name, title, max, made }` を同じ順に
@@ -504,6 +508,18 @@ pub fn tiles_view(base: &str, edits: &str) -> Result<String, JsError> {
         "totals": tiles_edit::totals_json(&table),
     })
     .to_string())
+}
+
+/// 牌の設定のまとまりの 1 つの変更（GAME_TILES_UI §1.3・§6、`tiles_edit::Op` の JSON：`{"op": "count", "tile": "5p", "color": "red", "count": 2}` など）。
+/// 答えは `rules_edit` と同じ形：`{ok: true, edits, fixed}` か `{ok: false, refused}`（何も変えない。理由は validate などの言葉のまま）。
+/// 描き直す行と合計は、新しい `edits` で `tiles_view` を呼んで取る
+#[wasm_bindgen]
+pub fn tiles_edit(base: &str, edits: &str, op: &str) -> Result<String, JsError> {
+    let e = |e: String| JsError::new(&e);
+    let t = rules_edit::Table::repo();
+    let edits = rules_edit::edits_from_json(edits).map_err(e)?;
+    let op: tiles_edit::Op = serde_json::from_str(op)?;
+    Ok(edited_json(tiles_edit::edit(&t, base, &edits, &op)).to_string())
 }
 
 /// 学習したモデルが詳細設定のルールで使えるか（`model::check_manifest_rules` をそのまま。GAME_RULES_EDIT §3）

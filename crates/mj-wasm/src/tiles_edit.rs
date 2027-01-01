@@ -8,7 +8,10 @@ use mj_core::effect::{self, EFFECTS};
 use mj_core::rules::{TileColor, TileSetRow};
 use mj_core::tile::{Tile, TileKind, Variant};
 use mj_core::tile_table::TileTable;
+use serde::Deserialize;
 use serde_json::{Value, json};
+
+use crate::rules_edit::{Edited, Edits, TILES_SET, Table};
 
 /// 効果の番号表（GAME_TILES_UI §6 の `effects()`）。mj-core の `EFFECTS` から、同じ順に `{ id, name, title, max, made }`
 /// （Q-配信-4 の答え a：log-types の generated/effects.ts と同じ列・同じ順。手で写さない）
@@ -241,6 +244,114 @@ pub fn rows_json(rows: &[TileSetRow]) -> Value {
     serde_json::to_value(sorted(rows)).expect("rows are plain data")
 }
 
+/// 牌の設定のまとまりの 1 つの変更（GAME_TILES_UI §1.3。`tiles_edit` の `op`、`{"op": "count", "tile": "5p", "color": "red", "count": 2}` の形）。
+/// 行は牌 × 色で指す。色は mj-core の名前（`plain`・`red` など）
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum Op {
+    /// 行を足す（「＋ 色」。枚数を書かなければ 1 枚）
+    Add {
+        tile: String,
+        color: TileColor,
+        #[serde(default = "one")]
+        count: u8,
+    },
+    /// 行を消す
+    Remove { tile: String, color: TileColor },
+    /// 枚数を変える。黒の行は表に出ていなくても（0 枚の種類）変えられる
+    Count {
+        tile: String,
+        color: TileColor,
+        count: u8,
+    },
+    /// 効果を足す・数を変える
+    Effect {
+        tile: String,
+        color: TileColor,
+        id: u16,
+        value: u32,
+    },
+    /// 効果を消す
+    EffectRemove {
+        tile: String,
+        color: TileColor,
+        id: u16,
+    },
+}
+
+fn one() -> u8 {
+    1
+}
+
+/// 行の列に 1 つの変更をする（並べた列）。行が見つからない・2 つになる時だけここで断り、枚数・色・効果の決まりは
+/// 変えた列を `tiles.set` にした時の validate が見る
+pub fn apply(rows: &[TileSetRow], op: &Op) -> Result<Vec<TileSetRow>, String> {
+    let mut out = rows.to_vec();
+    let (tile, color) = match op {
+        Op::Add { tile, color, .. }
+        | Op::Remove { tile, color }
+        | Op::Count { tile, color, .. }
+        | Op::Effect { tile, color, .. }
+        | Op::EffectRemove { tile, color, .. } => (tile.as_str(), *color),
+    };
+    let at = out.iter().position(|r| r.tile == tile && r.color == color);
+    let missing = || format!("{tile} の{}の行はありません", color_word(color));
+    match op {
+        Op::Add { count, .. } => {
+            if at.is_some() {
+                return Err(format!("{tile} の{}の行はもうあります", color_word(color)));
+            }
+            out.push(TileSetRow {
+                tile: tile.into(),
+                color,
+                count: *count,
+                effects: Vec::new(),
+            });
+        }
+        Op::Remove { .. } => {
+            out.remove(at.ok_or_else(missing)?);
+        }
+        Op::Count { count, .. } => match at {
+            Some(i) => out[i].count = *count,
+            None if color == TileColor::Plain => out.push(TileSetRow {
+                tile: tile.into(),
+                color,
+                count: *count,
+                effects: Vec::new(),
+            }),
+            None => return Err(missing()),
+        },
+        Op::Effect { id, value, .. } => {
+            let r = &mut out[at.ok_or_else(missing)?];
+            match r.effects.iter_mut().find(|(i, _)| i == id) {
+                Some(e) => e.1 = *value,
+                None => r.effects.push((*id, *value)),
+            }
+        }
+        Op::EffectRemove { id, .. } => {
+            let r = &mut out[at.ok_or_else(missing)?];
+            let n = r.effects.len();
+            r.effects.retain(|(i, _)| i != id);
+            if r.effects.len() == n {
+                return Err(format!(
+                    "{tile} の{}に効果 {id} はありません",
+                    color_word(color)
+                ));
+            }
+        }
+    }
+    Ok(sorted(&out))
+}
+
+/// 基本 `base` の `edits` のルールで、牌の設定の行の列に `op` をして、`tiles.set` を変える（`Table::edit` と同じ形：
+/// つられて直す項目は `fixed`、断る時は `Err(理由)` で何も変えない。理由は validate などの言葉のまま）
+pub fn edit(table: &Table, base: &str, edits: &Edits, op: &Op) -> Result<Edited, String> {
+    let now = table.rules_full(base, edits)?;
+    let rows = apply(&now.tiles.set, op)?;
+    let v = toml::Value::try_from(&rows).map_err(|e| e.to_string())?;
+    table.edit(base, edits, TILES_SET, v)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -343,5 +454,210 @@ mod tests {
         let t = totals_json(&TileTable::of(&s.tiles));
         assert_eq!(t["tiles"], 108);
         assert_eq!(t["kinds"][1], json!({"tile": "2m", "count": 0}));
+    }
+
+    fn op(json: &str) -> Op {
+        serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn ops_change_one_row_and_keep_the_order() {
+        let rows = vec![
+            row("5p", TileColor::Plain, 3, &[]),
+            row("1m", TileColor::Plain, 4, &[]),
+        ];
+        let got = apply(&rows, &op(r#"{"op":"add","tile":"5p","color":"gold"}"#)).unwrap();
+        assert_eq!(
+            got,
+            vec![
+                row("1m", TileColor::Plain, 4, &[]),
+                row("5p", TileColor::Plain, 3, &[]),
+                row("5p", TileColor::Gold, 1, &[])
+            ]
+        );
+        let got = apply(
+            &got,
+            &op(r#"{"op":"effect","tile":"5p","color":"gold","id":1,"value":2}"#),
+        )
+        .unwrap();
+        let got = apply(
+            &got,
+            &op(r#"{"op":"effect","tile":"5p","color":"gold","id":1,"value":3}"#),
+        )
+        .unwrap();
+        assert_eq!(got[2], row("5p", TileColor::Gold, 1, &[(1, 3)]));
+        let got = apply(
+            &got,
+            &op(r#"{"op":"effect_remove","tile":"5p","color":"gold","id":1}"#),
+        )
+        .unwrap();
+        assert_eq!(got[2], row("5p", TileColor::Gold, 1, &[]));
+        // 黒の行は表になくても（0 枚の種類）枚数を変えられる
+        let got = apply(
+            &got,
+            &op(r#"{"op":"count","tile":"2m","color":"plain","count":4}"#),
+        )
+        .unwrap();
+        assert_eq!(got[1], row("2m", TileColor::Plain, 4, &[]));
+        let got = apply(&got, &op(r#"{"op":"remove","tile":"5p","color":"gold"}"#)).unwrap();
+        assert_eq!(got.len(), 3);
+        // 見つからない・2 つになる時だけここで断る
+        for (o, says) in [
+            (
+                r#"{"op":"add","tile":"1m","color":"plain"}"#,
+                "1m のなしの行はもうあります",
+            ),
+            (
+                r#"{"op":"remove","tile":"9s","color":"plain"}"#,
+                "9s のなしの行はありません",
+            ),
+            (
+                r#"{"op":"count","tile":"5s","color":"red","count":1}"#,
+                "5s の赤の行はありません",
+            ),
+            (
+                r#"{"op":"effect","tile":"5s","color":"red","id":1,"value":1}"#,
+                "5s の赤の行はありません",
+            ),
+            (
+                r#"{"op":"effect_remove","tile":"1m","color":"plain","id":2}"#,
+                "1m のなしに効果 2 はありません",
+            ),
+        ] {
+            assert_eq!(apply(&got, &op(o)), Err(says.to_string()), "{o}");
+        }
+    }
+
+    /// 天鳳四麻で赤 5 を 0 にした（今の牌のキーが何もない値の）形に、黒 4 枚ずつの 136 枚の行を入れた詳細設定
+    fn yonma_with_rows() -> Edits {
+        let rows: Vec<TileSetRow> = (0..mj_core::tile::NUM_KINDS as u8)
+            .map(|i| {
+                row(
+                    &TileKind::new(i).unwrap().to_string(),
+                    TileColor::Plain,
+                    4,
+                    &[],
+                )
+            })
+            .collect();
+        let mut e = Edits::new();
+        for s in ["m", "p", "s"] {
+            e.insert(format!("tiles.red_fives.{s}"), toml::Value::Integer(0));
+        }
+        e.insert(TILES_SET.into(), toml::Value::try_from(&rows).unwrap());
+        e
+    }
+
+    #[test]
+    fn tiles_set_goes_through_the_engine() {
+        let t = Table::repo();
+        let e = yonma_with_rows();
+        // 牌の設定のまとまりを出す基本では、出し方の表で出さない tiles.set も詳細設定に入る（validate を通る形なら）
+        let r = t.rules_full("tenhou-yonma", &e).unwrap();
+        assert_eq!(TileTable::of(&r.tiles).tiles().len(), 136);
+        // 黒の 5p を 3 枚に、赤の 5p を 1 枚足す：136 枚のまま、edits の tiles.set が変わる
+        let x = edit(
+            &t,
+            "tenhou-yonma",
+            &e,
+            &op(r#"{"op":"count","tile":"5p","color":"plain","count":3}"#),
+        )
+        .unwrap();
+        let x = edit(
+            &t,
+            "tenhou-yonma",
+            &x.edits,
+            &op(r#"{"op":"add","tile":"5p","color":"red"}"#),
+        )
+        .unwrap();
+        assert!(x.fixed.is_empty());
+        let table = TileTable::of(&x.rules.tiles);
+        assert_eq!(table.tiles().len(), 136);
+        assert_eq!(table.count(TileKind::new(13).unwrap(), Variant::Red), 1);
+        let five_p = TileKind::new(13).unwrap();
+        assert_eq!(five_p.to_string(), "5p");
+        assert!(
+            x.rules
+                .tiles
+                .set
+                .contains(&row("5p", TileColor::Red, 1, &[]))
+        );
+        assert_eq!(t.rules_full("tenhou-yonma", &x.edits).unwrap(), x.rules);
+        // 断る時は validate の言葉のまま、何も変えない
+        let no = edit(
+            &t,
+            "tenhou-yonma",
+            &x.edits,
+            &op(r#"{"op":"count","tile":"5p","color":"plain","count":8}"#),
+        );
+        assert_eq!(
+            no.unwrap_err(),
+            "invalid rules: tiles.set: 5p must be <= 8 in all colors (got 9)"
+        );
+        let no = edit(
+            &t,
+            "tenhou-yonma",
+            &x.edits,
+            &op(r#"{"op":"effect","tile":"5p","color":"red","id":3,"value":1}"#),
+        );
+        assert_eq!(
+            no.unwrap_err(),
+            "invalid rules: tiles.set: effect 3 is not supported yet"
+        );
+        // 赤 5 が今の牌のキーに残っていれば、validate の理由で断る（今の基本のままでは使えない：Q-対戦-10 の答えの (1)）
+        let mut keep_red = e.clone();
+        keep_red.remove("tiles.red_fives.m");
+        let no = t.rules_full("tenhou-yonma", &keep_red).unwrap_err();
+        assert!(
+            no.contains("tiles.set: tiles.red_fives must be its plain value with tiles.set"),
+            "{no}"
+        );
+        // 天鳳三麻も、北抜きがあるうちは validate が断る
+        let no = t.rules_full("tenhou-sanma", &e).unwrap_err();
+        assert!(
+            no.contains("tiles.set: kita.mode is not supported with tiles.set yet"),
+            "{no}"
+        );
+        // 牌の設定を出さない基本（詳細設定のないフィーバー三麻）では入らない
+        assert!(t.rules_full("fever-sanma", &e).is_err());
+        // 行を消す：赤の 5p を消すと 135 枚
+        let y = edit(
+            &t,
+            "tenhou-yonma",
+            &x.edits,
+            &op(r#"{"op":"remove","tile":"5p","color":"red"}"#),
+        )
+        .unwrap();
+        assert_eq!(TileTable::of(&y.rules.tiles).tiles().len(), 135);
+        // 牌山が配牌と王牌に足りなくなる形も validate の言葉で断る（黒の 34 行を 2 枚ずつ：68 枚）
+        let mut z = y.edits.clone();
+        let mut refused = false;
+        for k in 0..mj_core::tile::NUM_KINDS as u8 {
+            let o = Op::Count {
+                tile: TileKind::new(k).unwrap().to_string(),
+                color: TileColor::Plain,
+                count: 2,
+            };
+            match edit(&t, "tenhou-yonma", &z, &o) {
+                Ok(w) => z = w.edits,
+                Err(e) => {
+                    assert!(e.contains("too few tiles for a game"), "{e}");
+                    refused = true;
+                    break;
+                }
+            }
+        }
+        assert!(refused);
+        assert!(t.rules_full("tenhou-yonma", &z).is_ok());
+        // tiles.set を空（基本の値）にすれば edits から落ちる
+        let w = t
+            .edit(
+                "tenhou-yonma",
+                &y.edits,
+                TILES_SET,
+                toml::Value::Array(vec![]),
+            )
+            .unwrap();
+        assert!(!w.edits.contains_key(TILES_SET));
     }
 }
