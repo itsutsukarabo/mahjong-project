@@ -156,6 +156,21 @@
 - すすめ：a。詳細設定からは起きない確かめで、表の分け方も T2 と同じ。カタログは学習の一覧に触るので、詳細設定が使う段 3 の前でよい。
 - 状態：答え：a。tiles.set の確かめの 9 行と、テストの同じ番号の一覧の 1 行を、フィーバーの T4 の commit で、NotReachable で足してよい。「カタログは段 3 の前に決める」は、誰がいつ決めるかを、問いの箱に書く（段 3 は対戦の持ち物なので、対戦への問いになるなら対戦の節に書く）（オーナー 2026-12-31）
 
+### Q-フィーバー-25：T4e-ii で北抜き × tiles.set の断りを外すと落ちる対戦のテスト 3 か所と、RELATIONS の 2 行を、フィーバーが T4e-ii の commit で直してよいか（2027-01-01 23:02 JST）
+- 項目：T4e-ii（CUSTOM_TILES_PLAN §5.5 の 3 の表、オーナー 2027-01-01 11:50 の分け方）。validate の「tiles.set: kita.mode is not supported with tiles.set yet」を外し、効果 4・5 を made にし、新しい断り「tiles.set: kita.mode = nukidora needs a tile with effect 4 or 5」「tiles.set: effect 4 or 5 needs kita.mode = nukidora」と、`kita.tiles`・`kita.dora_per_kita` の S1 の断り（must be its plain value with tiles.set）を足す。mj-core・mj-log の私のテストは直して通った（新しい t4_tile_set は直す前の main で落ちることを確かめた）
+- 前提が崩れた所：対戦の持ち物の次の所が落ちる（手元で試しに直し、mj-wasm の全部のテストが通ることを確かめた。commit はしていない）
+  1. `crates/mj-wasm/src/rules_edit.rs` の RELATIONS：新しい断り 2 つの行（R27、NotReachable。validate の順に合わせ、「{key} is not supported with tiles.set yet」の行の前）
+  2. `crates/mj-wasm/src/tiles_edit.rs:701`（Q-フィーバー-24 の答えの形）：made が偽の効果として効果 6（自動ツモ、上限 0）が選ばれ、値 1 が範囲の断りも出す。値を `i.max.min(1)` にする（T6 の後も同じ形で通る）
+  3. 同 `:730`：天鳳三麻の断りの理由が「kita.mode = nukidora needs a tile with effect 4 or 5」に変わる（元の manzu の断りはそのまま）。待つ言葉と注を替える
+  4. 同 `:827`：天鳳三麻で「使う」の断りが「tiles.manzu cannot be changed in tenhou-sanma (fixed)」に変わる。萬子の欄が詳細設定で固定なので、画面から牌の設定を使えないのは今と同じ（断られることは変わらず、理由だけ変わる）
+- 問い：1〜4 をフィーバーが T4e-ii の commit で入れてよいか
+- 案：
+  - a：フィーバーが T4e-ii の同じ commit で入れる（対戦の了解を game.log で取る）。main に入ったら game.log に kind=merged
+  - b：対戦が直す（T4e-ii の push は対戦の直しが main に入ってから。ただし直しは断りを外した後でないと通らないので、同じ commit でないと一度赤になる）
+- すすめ：a。テストの意味（断る時は理由を出す）は変わらず、理由の言葉と例だけが替わる
+- 答えを待つ間：T4e-ii は作業の木に置いたまま（送らない）。次の列の test_push_queue の揺れの調べ（私の持ち物）に進む
+- 状態：答え待ち
+
 ## 対戦
 
 ### Q-対戦-1：サーバーの推論の上限 10 秒をどうするか（2026-12-31 04:55 JST）
