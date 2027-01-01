@@ -5,8 +5,8 @@
 //! (2) 金の北だけ抜ける卓（黒の北は効果なしのふつうの字牌）：抜く行の `pai` は全部 `Ng`、黒の北は切られる。牌譜は厳しい再生を通る。
 //!     直す前の replay.rs（`kita` の行を `Action::nuki(種類)` だけで読む形）では、この牌譜の再生が落ちる（`cannot read a nuki tile`）。
 //!
-//! T4e-i の間は、validate が `tiles.set` と `kita.mode` の組を断る（対戦の game.rs が追いつくまで。オーナー 2027-01-01 11:50）。
-//! ここの卓は validate を通さずに Game を直に作る（Game・Kyoku の new は validate を呼ばない）。今ある牌譜の固定の写しが同じに
+//! T4e-i の間は validate が `tiles.set` と `kita.mode` の組を断っていた。T4e-ii（対戦の game.rs 037741c3 の後）からは P′ も validate を通る
+//! （`p_prime` が確かめる）。卓は今までどおり Game を直に作る。今ある牌譜の固定の写しが同じに
 //! 再生されることは `golden_games.rs`・`f20_yonma_kita_logs.rs`・`f18_kita_fever_log.rs` が見る。
 
 use mj_bots::{Player, RuleBot};
@@ -60,22 +60,11 @@ fn play_with(rules: &Rules, seed: u64, choose: &mut Chooser) -> Vec<Value> {
     game_log(&g, &meta, &mut |k| format!("{:032x}", 0x74e0 + k))
 }
 
-/// P′：今の形の P を牌の設定の行に直した卓。validate を通らない理由は、T4e-i で残す断り（北抜き・効果 4）だけ
+/// P′：今の形の P を牌の設定の行に直した卓。T4e-ii からは validate を通る（北抜き × `tiles.set` の断りを外し、効果 4・5 を作った）
 fn p_prime(p: &Rules) -> Rules {
     let out = tile_set_rows_of(p);
-    for v in &out.problems {
-        assert!(
-            v.message
-                .contains("kita.mode is not supported with tiles.set yet")
-                || v.message.contains("effect 4 is not supported yet"),
-            "{}",
-            v.message
-        );
-    }
-    assert!(
-        !out.problems.is_empty(),
-        "北抜きの卓は T4e-i の間は断られる"
-    );
+    assert!(out.problems.is_empty(), "{:?}", out.problems);
+    out.rules.validate().expect("P′ は validate を通る");
     out.rules
 }
 

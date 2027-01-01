@@ -4,7 +4,7 @@
 use mj_core::effect::{Position, Site};
 use mj_core::event::ChipItem;
 use mj_core::rules::{
-    KitaMode, Manzu, RedFives, Rules, RulesError, TileColor, TileSetRow, presets,
+    KitaMode, KitaTile, Manzu, RedFives, Rules, RulesError, TileColor, TileSetRow, presets,
 };
 use mj_core::score::{ChipTiles, hora_chips, hora_chips_with};
 use mj_core::tile::{Tile, TileKind};
@@ -134,17 +134,32 @@ fn tile_set_validation_refuses_with_a_reason() {
     let mut r = set_sanma(&[]);
     r.tiles.copies.insert("1p".into(), 3);
     has(&r, "tiles.copies must be its plain value");
-    // まだ作っていない所
+    // 抜き（T4e-ii、CUSTOM_TILES_PLAN §5.5 の 3 の表）：nukidora なら効果 4・5 の牌が要り、効果 4・5 の牌があるなら nukidora が要る
     let mut r = set_sanma(&[]);
     r.kita.mode = KitaMode::Nukidora;
-    has(&r, "kita.mode is not supported with tiles.set yet");
+    has(&r, "kita.mode = nukidora needs a tile with effect 4 or 5");
+    has(
+        &set_sanma(&[row("N", TileColor::Gold, 1, &[(4, 1)])]),
+        "effect 4 or 5 needs kita.mode = nukidora",
+    );
+    has(
+        &set_sanma(&[row("N", TileColor::Silver, 1, &[(5, 1)])]),
+        "effect 4 or 5 needs kita.mode = nukidora",
+    );
+    let mut r = set_sanma(&[row("N", TileColor::Gold, 1, &[(4, 1)])]);
+    r.kita.mode = KitaMode::Nukidora;
+    assert_eq!(errors(&r), Vec::<String>::new());
+    // 抜ける牌と抜きの翻は表から決めるので、kita.tiles・kita.dora_per_kita は既定の値でなければ断る（S1）
+    let mut r2 = r.clone();
+    r2.kita.tiles.push(KitaTile::M1);
+    has(&r2, "kita.tiles must be its plain value");
+    let mut r2 = r.clone();
+    r2.kita.dora_per_kita = 2;
+    has(&r2, "kita.dora_per_kita must be its plain value");
+    // まだ作っていない所
     let mut r = set_sanma(&[]);
     r.alice.enabled = true;
     has(&r, "alice.enabled is not supported");
-    has(
-        &set_sanma(&[row("N", TileColor::Gold, 1, &[(4, 1)])]),
-        "effect 4 is not supported yet",
-    );
     has(
         &set_sanma(&[row("P", TileColor::Pocchi, 1, &[(6, 0)])]),
         "effect 6 is not supported yet",

@@ -1218,9 +1218,8 @@ impl Kyoku {
                 red_sevens: 0,
                 rainbow_sevens: 0,
             };
-            // 効果 1（ドラ）は、抜いた所の牌にも効く（§5.2）
-            let mut tiles = Self::win_effect_tiles(p, win, tsumo);
-            tiles.extend(p.pulled.iter().copied());
+            // 効果 1（ドラ）は、抜いた所の牌にも効く（§5.2。抜いた牌は `win_effect_tiles` に入る）
+            let tiles = Self::win_effect_tiles(p, win, tsumo);
             let han = table.site_sum(Site::Han, &tiles, &Position::default());
             return yaku::evaluate_ext_with(&w, &extra, u8::try_from(han).unwrap_or(u8::MAX));
         }
@@ -1235,9 +1234,11 @@ impl Kyoku {
         yaku::evaluate_ext(&w, &extra)
     }
 
-    /// 和了者 `p` の、牌の効果を数える牌の全部（ロンの和了牌を足す。段 2 の T4）
+    /// 和了者の牌の全部：手の中・鳴いた面子・抜いた牌（牌の設定の卓の `pulled`。翻〔§5.2〕にも祝儀〔§5.3、オーナー 2027-01-01 14:35〕にも
+    /// 手の中の牌と同じに効く）・ロンの和了牌。今の形の卓は `pulled` が空
     fn win_effect_tiles(p: &Player, win: Tile, tsumo: bool) -> Vec<Tile> {
         let mut tiles = p.effect_tiles();
+        tiles.extend(p.pulled.iter().copied());
         if !tsumo {
             tiles.push(win);
         }

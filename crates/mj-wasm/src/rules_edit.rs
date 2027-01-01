@@ -538,6 +538,19 @@ pub const RELATIONS: &[Relation] = {
             "tiles.set: {key} must be its plain value with tiles.set",
             NotReachable,
         ),
+        // 段 2 の T4e-ii：抜きと効果 4・5 の組（CUSTOM_TILES_PLAN §5.5 の 3 の表）
+        rel(
+            "R27",
+            "tiles.set",
+            "tiles.set: kita.mode = nukidora needs a tile with effect 4 or 5",
+            NotReachable,
+        ),
+        rel(
+            "R27",
+            "tiles.set",
+            "tiles.set: effect 4 or 5 needs kita.mode = nukidora",
+            NotReachable,
+        ),
         rel(
             "R27",
             "tiles.set",

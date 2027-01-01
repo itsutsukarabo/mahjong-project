@@ -150,14 +150,9 @@ fn problems_are_the_reasons_validate_gives() {
         let out = tile_set_rows_of(&r);
         let ok = out.rules.validate().is_ok();
         assert_eq!(ok, out.problems.is_empty(), "{name}: {:?}", out.problems);
-        if r.kita.mode != KitaMode::None {
-            assert!(
-                out.problems.iter().any(
-                    |p| p.message == "tiles.set: kita.mode is not supported with tiles.set yet"
-                ),
-                "{name}: {:?}",
-                out.problems
-            );
+        // 北抜きの卓も、T4e-ii からは断らない（抜く種類の全部の色に効果 4・5 が付くので nukidora の条件を満たす）
+        if r.kita.mode != KitaMode::None && !r.alice.enabled && !r.fever.enabled() {
+            assert!(out.problems.is_empty(), "{name}: {:?}", out.problems);
         }
     }
     let out = tile_set_rows_of(&presets::tenhou_yonma());

@@ -1423,6 +1423,9 @@ impl Rules {
                 ("tiles.dead", t.dead.is_empty()),
                 ("dora.red_seven_han", self.dora.red_seven_han == 0),
                 ("dora.rainbow_seven_han", self.dora.rainbow_seven_han == 0),
+                // T4e-ii（§5.5 の 3 の表）：抜ける牌と抜きの翻は表の効果 4・5 から決めるので、この 2 つは読まない
+                ("kita.tiles", self.kita.tiles == north_only()),
+                ("kita.dora_per_kita", self.kita.dora_per_kita == 1),
             ] {
                 if !plain {
                     errs.push(
@@ -1431,9 +1434,26 @@ impl Rules {
                     );
                 }
             }
-            // まだ作っていない所（抜き・新しいアリスと今のアリス・フィーバー・自動ツモは、T4 の後の区切りと T5・T6）
+            // 抜き（T4e-ii、§5.5 の 3 の表の kita.mode の行）：nukidora なら効果 4・5 の牌が 1 つ以上要り、効果 4・5 の牌があるのに none なら断る
+            let nuki_rows = t.set.iter().any(|r| {
+                r.effects.iter().any(|&(id, _)| {
+                    id == crate::effect::Effect::NukiUsable.id()
+                        || id == crate::effect::Effect::NukiDead.id()
+                })
+            });
+            match (self.kita.mode != KitaMode::None, nuki_rows) {
+                (true, false) => errs.push(
+                    &["tiles.set"],
+                    "tiles.set: kita.mode = nukidora needs a tile with effect 4 or 5".into(),
+                ),
+                (false, true) => errs.push(
+                    &["tiles.set"],
+                    "tiles.set: effect 4 or 5 needs kita.mode = nukidora".into(),
+                ),
+                _ => {}
+            }
+            // まだ作っていない所（今のアリス・フィーバー・自動ツモ：T6 の後の区切り）
             for (key, used) in [
-                ("kita.mode", self.kita.mode != KitaMode::None),
                 ("alice.enabled", self.alice.enabled),
                 ("fever", self.fever.enabled()),
                 (

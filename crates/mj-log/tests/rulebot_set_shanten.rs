@@ -6,7 +6,7 @@
 //!     天鳳三麻・雀魂三麻で 2m〜8m があるとみなす）では、P と違う牌を切って落ちる。
 //! (2) 今の 8 つのプリセットの打ち方は 1 局も変わらない：RuleBot の自己対戦の牌譜の sha256 が、直す前の形で取った値と同じ。
 //!
-//! P′ の北抜きの卓は、T4e-i の間は validate が断る（北抜き × `tiles.set`）。ここでは validate を通さずに Game を直に作る。
+//! P′ の北抜きの卓は、T4e-ii からは validate を通る（`p_prime` が確かめる）。卓は今までどおり Game を直に作る。
 
 use mj_bots::{Player, RuleBot};
 use mj_core::game::{Game, WallSource};
@@ -37,18 +37,11 @@ fn play(rules: &Rules, seed: u64) -> Vec<Value> {
     game_log(&g, &meta, &mut |k| format!("{:032x}", 0x5e70 + k))
 }
 
-/// P′：今の形の P を牌の設定の行に直した卓。validate を通らない理由は、T4e-i で残す断り（北抜き・効果 4）だけ
+/// P′：今の形の P を牌の設定の行に直した卓。T4e-ii からは validate を通る（北抜き × `tiles.set` の断りを外し、効果 4・5 を作った）
 fn p_prime(p: &Rules) -> Rules {
     let out = tile_set_rows_of(p);
-    for v in &out.problems {
-        assert!(
-            v.message
-                .contains("kita.mode is not supported with tiles.set yet")
-                || v.message.contains("effect 4 is not supported yet"),
-            "{}",
-            v.message
-        );
-    }
+    assert!(out.problems.is_empty(), "{:?}", out.problems);
+    out.rules.validate().expect("P′ は validate を通る");
     out.rules
 }
 

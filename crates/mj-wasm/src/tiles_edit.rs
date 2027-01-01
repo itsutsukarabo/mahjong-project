@@ -694,8 +694,9 @@ mod tests {
                 "tenhou-yonma",
                 &x.edits,
                 &op(&format!(
-                    r#"{{"op":"effect","tile":"5p","color":"red","id":{},"value":1}}"#,
-                    i.id
+                    r#"{{"op":"effect","tile":"5p","color":"red","id":{},"value":{}}}"#,
+                    i.id,
+                    i.max.min(1)
                 )),
             );
             assert_eq!(
@@ -724,10 +725,10 @@ mod tests {
             no.contains("tiles.set: tiles.red_fives must be its plain value with tiles.set"),
             "{no}"
         );
-        // 天鳳三麻も、北抜きがあるうちは validate が断る
+        // 天鳳三麻は、北抜きに使う効果 4・5 の牌がこの行にないので validate が断る（T4e-ii、CUSTOM_TILES_PLAN §5.5 の 3 の表）
         let no = t.rules_full("tenhou-sanma", &e).unwrap_err();
         assert!(
-            no.contains("tiles.set: kita.mode is not supported with tiles.set yet"),
+            no.contains("tiles.set: kita.mode = nukidora needs a tile with effect 4 or 5"),
             "{no}"
         );
         // 牌の設定を出さない基本（詳細設定のないフィーバー三麻）では入らない
@@ -821,13 +822,9 @@ mod tests {
             edit(&t, "tenhou-yonma", &y.edits, &Op::Stop).unwrap_err(),
             "牌の設定を使っていません"
         );
-        // 天鳳三麻：北抜きがあるうちは、mj-core の答えの理由で断る
+        // 天鳳三麻：萬子の欄（tiles.manzu）が詳細設定で固定なので、今の牌を行に直せず断る（T4e-ii で北抜きの断りを外した後）
         let no = edit(&t, "tenhou-sanma", &e, &Op::Use).unwrap_err();
-        assert!(no.starts_with("invalid rules: "), "{no}");
-        assert!(
-            no.contains("tiles.set: kita.mode is not supported with tiles.set yet"),
-            "{no}"
-        );
+        assert_eq!(no, "tiles.manzu cannot be changed in tenhou-sanma (fixed)");
         // 行の操作の口に使う・やめるは来ない
         assert!(apply(&[], &Op::Use).is_err());
     }

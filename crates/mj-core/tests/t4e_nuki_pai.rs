@@ -282,3 +282,62 @@ fn a_ron_on_the_pulled_gold_north_counts_effect_one_but_not_four() {
     assert_eq!(han_of(&k, Yaku::TileDora), 1);
     assert_eq!(han_of(&k, Yaku::Kita), 0);
 }
+
+/// 他家の打牌を待って、席 0 の番まで既定の行動で進める
+fn until_seat0(k: &mut Kyoku) {
+    while !k.decisions().iter().any(|d| d.seat == 0) {
+        let acts: Vec<(u8, Action)> = k
+            .decisions()
+            .iter()
+            .map(|d| (d.seat, default_action(&d.choices)))
+            .collect();
+        k.step(&acts).unwrap();
+    }
+}
+
+/// 席 0 が金の北を 2 枚抜いてツモ和了した局の、祝儀の内訳（席・種類・牌・枚数）
+fn chips_after_pulling_two(gold: &[(u16, u32)]) -> Vec<(u8, &'static str, Option<Tile>, u32)> {
+    let mut r = gold_north(gold);
+    r.chips.enabled = true;
+    let h0 = "Ng Ng N 1p 2p 3p 4p 5p 6p 7s 8s 9s E";
+    let h1 = "1m 9m 1p 2p 3p 4s 5s 6s S W P F C";
+    let h2 = "1m 9m 7p 8p 9p 1s 2s 3s S W P F C";
+    let mut k = Scenario::new(r, &[h0, h1, h2])
+        .draws("E")
+        .rinshan("N E")
+        .kyoku();
+    act_named(&mut k, 0, "kita:Ng", false);
+    until_seat0(&mut k);
+    act_named(&mut k, 0, "kita:Ng", false);
+    until_seat0(&mut k);
+    act_named(&mut k, 0, "tsumo", false);
+    let end = k
+        .events()
+        .iter()
+        .find_map(|e| match e {
+            Event::KyokuEnd(x) => Some(&**x),
+            _ => None,
+        })
+        .expect("kyoku end");
+    end.chip_items
+        .iter()
+        .map(|c| (c.seat, c.kind, c.pai, c.count))
+        .collect()
+}
+
+/// 抜いた牌の祝儀（オーナー 2027-01-01 14:35、CUSTOM_TILES_PLAN §5.3）：効果 2 の付いた金の北を抜いて和了ると、その祝儀を数える
+/// （手の中の牌と同じ）。効果 7 の掛ける段も抜いた牌に効く（足す段 → 掛ける段の順）。直す前の形（祝儀の牌に抜いた牌を入れない）では
+/// 内訳に金の北が出ずに落ちる
+#[test]
+fn the_chips_of_a_pulled_tile_count_like_a_tile_in_hand() {
+    // 金の北 1 枚ごとに効果 4 を 1・効果 2 を 3：抜いた 2 枚で 6 枚
+    assert_eq!(
+        chips_after_pulling_two(&[(4, 1), (2, 3)]),
+        vec![(0, "tile", Some(t("Ng")), 6)]
+    );
+    // 効果 2 を 1・効果 7（枚数で掛ける）：足す段 2、掛ける段 ×(1 ＋ 2) で増えた分 4
+    assert_eq!(
+        chips_after_pulling_two(&[(4, 1), (2, 1), (7, 0)]),
+        vec![(0, "tile", Some(t("Ng")), 2), (0, "tile_mul", None, 4)]
+    );
+}

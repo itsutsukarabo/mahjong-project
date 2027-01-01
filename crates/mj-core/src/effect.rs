@@ -142,7 +142,8 @@ pub const EFFECTS: &[EffectInfo] = &[
         13,
         &[(Site::Nuki, Amount::Value)],
         "",
-        false,
+        // 段 2 の T4e-ii で作った（抜ける牌と抜きの翻。T4e-i のエンジンの抜きを validate が通す）
+        true,
     ),
     row(
         Effect::NukiDead,
@@ -151,7 +152,8 @@ pub const EFFECTS: &[EffectInfo] = &[
         13,
         &[(Site::Nuki, Amount::Value), (Site::Unusable, Amount::One)],
         "",
-        false,
+        // 段 2 の T4e-ii で作った（抜ける牌と抜きの翻。T4e-i のエンジンの抜きを validate が通す）
+        true,
     ),
     row(
         Effect::AutoTsumo,
@@ -408,8 +410,8 @@ mod tests {
             sites(Effect::ScoreDigit),
             &[(Site::ChipsAdd, Amount::MaxDigitOfScore)]
         );
-        // まだ作っていない効果（4・5・6）は made が偽（validate が断る）。3 は T5 で作った
+        // まだ作っていない効果（6）は made が偽（validate が断る）。3 は T5、4・5 は T4e-ii で作った
         let made: Vec<u16> = EFFECTS.iter().filter(|r| r.made).map(|r| r.id).collect();
-        assert_eq!(made, [1, 2, 3, 7, 8]);
+        assert_eq!(made, [1, 2, 3, 4, 5, 7, 8]);
     }
 }
