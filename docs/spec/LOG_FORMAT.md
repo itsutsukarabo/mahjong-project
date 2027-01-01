@@ -213,7 +213,7 @@
 | `reach_accepted` | `fever` | `{"double": bool}` | この立直でフィーバーに入ったとき | `actor` がフィーバーに入った。`double` はダブルフィーバー。**立直が成り立った時**に書く（宣言牌でロンされたらフィーバーに入らず、書かない）。前の `reach.fever` と同じ値 |
 | `kita` | `fever` | `{"double": bool}` | 立直が成り立った後の抜きで、発動の条件（ダブルの条件）を満たしたとき（v0.9、`rules.fever.promote_on_kita = true`） | フィーバーの人でなければ、この抜きでフィーバーに入る（`double` はダブルフィーバー）。フィーバーの人なら、ダブルに上がる（`double` は必ず true）。**入るのは抜きが通った時**で、抜きがロン（国士無双）されたら入らない（次の行が `hora`）。`reach_accepted.fever` のような発動の行は別にない。立直の後の抜きは選択肢が 1 つで自動なので、判断の行（注釈）はない |
 | `hora` | `continues` | bool | `rules.fever` に発動の条件があるルールの和了で必ず | true なら、この和了の後も局が続く（フィーバーの人の和了）。次に来るのは、ツモ和了なら和了した人のツモ切りの `dahai`、ロンなら打った人の次の席の `tsumo`（山が尽きていれば `ryukyoku`。後めくりの `dora` が先に入ることがある）。false なら次は、同時和了のほかの `hora` か `kyoku_end` |
-| `hora` | `drawn` | 牌 | `pai` と違う牌を引いてツモ和了したとき | 実際に引いた牌（白ポッチ、ダブルフィーバーの三元牌）。`pai` は和了牌として選んだ牌。局が続くときにツモ切りするのは `drawn` の牌。天和で和了牌を選ぶルール（`rules.yakuman.tenhou_win_tile = "best"`）には使わない |
+| `hora` | `drawn` | 牌 | `pai` と違う牌を引いてツモ和了したとき | 実際に引いた牌（白ポッチ、ダブルフィーバーの三元牌、牌の設定の卓の効果 6 の牌〔立直の後の自動ツモ。`pai` は黒の牌〕）。`pai` は和了牌として選んだ牌。局が続くときにツモ切りするのは `drawn` の牌。天和で和了牌を選ぶルール（`rules.yakuman.tenhou_win_tile = "best"`）には使わない |
 | `hora` | `alice_mode` | string | `alice_flipped` があるとき | 使った判定：`alice_alice`・`tulip_alice`・`tulip_tulip`（`rules.alice.mode_*` の値） |
 | `hora` | `alice_hits` | int | 同上 | ヒットの合計 |
 | `hora` | `alice_steps` | `[{"hits": int, "fall": bool}]` | 同上 | めくった 1 枚ごとの、足したヒットと、転落カウントが減ったか。`alice_flipped` と同じ順・同じ数。`hits` の合計は `alice_hits` |

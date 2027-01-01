@@ -276,6 +276,18 @@
 - 答えを待つ間：T4e-ii は作業の木に置いたまま（送らない）。次の列の test_push_queue の揺れの調べ（私の持ち物）に進む
 - 状態：答えた（オーナー 2027-01-01 23:15：直してよい。T4・T5 と同じ形）。フィーバーが T4e-ii の同じ commit で、rules_edit.rs の RELATIONS に 2 行、tiles_edit.rs のテスト 3 か所（701 の値を min(1, 上限) にする直しを含む）を直す。条件：(1) 対戦の了解を待ってから送る（fever.log 23:03 で了解済み）、(2) 送る前に対戦の game.rs の直し（bb9e3ecb、037741c3 の回）が main にあることを確かめる、(3) 手元で mj-wasm の全部のテストと mj-core・mj-log のテスト、速さの線（4 つのベンチ）を回す。web は push.sh の検査に任せる、(4) main に入ったら game.log に kind=merged で直した対戦の所と新しい断り 4 つの言葉、stream.log に三麻・北抜きの見本の牌譜が作れるようになったことを書く。slow-recorder の push.sh の記録の行の直しは案のとおりで、T4e-ii と分けて送る（送る前に all.log に kind=changed）
 
+### Q-フィーバー-26：T6 の自動ツモの牌譜の `hora.drawn` の説明に「効果 6 の牌」を足してよいか（LOG_FORMAT と mj-log の schema の注、2027-01-02 03:15 JST）
+- 項目：T6（CUSTOM_TILES_PLAN §7、効果 6）。エンジンの直しとテストは作業の木の commit 211f118f にある（手元の確かめ中）。牌の設定の卓で効果 6 の牌をツモって黒の牌で和了すると、牌譜の `hora` の行は今の白ポッチと同じく `pai` に選んだ黒の牌、`drawn` に引いた効果 6 の牌（例 `Pg`）を書く。欄も版の決め方も変わらない
+- 前提が崩れた所：`drawn` の説明が白ポッチと三元牌だけを挙げている。`docs/spec/LOG_FORMAT.md` 216 行（「実際に引いた牌（白ポッチ、ダブルフィーバーの三元牌）」）と `crates/mj-log/src/schema.rs` 333 行の注（「白ポッチ・三元牌を `pai` の牌として和了したときだけ」）。どちらも重なる所で、今ある行の書き替えになる（新しいキー・値・理由の行の足しではない）ので、先に聞く
+- 問い：T6 の commit で、この 2 か所に「牌の設定の卓の効果 6 の牌」を足してよいか（schema.rs の注は generated の型の注にも出るので、同じ commit で generated を作り直す。D-159）
+- 案：
+  - a：T6 と同じ commit で足す（1 語の足し。欄の意味は「`pai` と違う牌を引いてツモ和了した時に実際に引いた牌」のままで変わらない）
+  - b：T6 は説明を変えずに送り、説明は後で別の commit にする
+  - c：変えない
+- すすめ：a。読む人が牌の設定の卓の牌譜を見た時に、`drawn` が白ポッチ以外でも出ることが分かる
+- 答えを待つ間：T6 は説明を変えずに手元の確かめと速さの線まで進め、送るのは答えの後にする（a なら足してから送る）
+- 状態：答えた（オーナー 2027-01-02 07:35：a）。T6 の commit で LOG_FORMAT §4.7 の `hora.drawn` の行と schema.rs の注に「牌の設定の卓の効果 6 の牌」を足し、generated（Hora.ts）を同じ commit で作り直す。欄の意味と版は変えない。説明が動きと合うことをテストで確かめる（効果 6 の牌を引いて別の牌として和了った時に drawn が入り、同じ牌として和了った時は入らない。t6_auto_tsumo の hora_drawn_is_written_only_when_the_gold_white_wins_as_another_tile）。main に入ったら stream.log と game.log に kind=merged（牌の設定の卓では hora.drawn に色の付いた牌が入ることがある。配信の点数の窓は pai と drawn を入れ替えて出している〔ad1dcdf1〕ので、色の絵で出るかを配信が確かめる）
+
 ## 対戦
 
 ### Q-対戦-8：tiles.set（牌の設定の新しい形の卓）を詳細設定のカタログに出す形と、RELATIONS の tiles.set の 9 行の作り直し方（2026-12-31 16:10 JST）

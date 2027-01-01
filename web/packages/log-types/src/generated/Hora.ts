@@ -27,7 +27,7 @@ alice_hits?: number,
  */
 alice_steps?: Array<AliceStep>, pao?: number, 
 /**
- * 実際に引いた牌。白ポッチ・三元牌を `pai` の牌として和了したときだけ（v0.7）
+ * 実際に引いた牌。白ポッチ・三元牌・牌の設定の卓の効果 6 の牌を `pai` の牌として和了したときだけ（v0.7）
  */
 drawn?: string, 
 /**

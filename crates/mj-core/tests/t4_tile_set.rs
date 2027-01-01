@@ -160,10 +160,14 @@ fn tile_set_validation_refuses_with_a_reason() {
     let mut r = set_sanma(&[]);
     r.alice.enabled = true;
     has(&r, "alice.enabled is not supported");
-    has(
-        &set_sanma(&[row("P", TileColor::Pocchi, 1, &[(6, 0)])]),
-        "effect 6 is not supported yet",
+    // 効果 6 は T6 で作った（白ポッチの色に付けても通る）。自動ツモのキーは牌の設定の卓では読まない（S1）
+    assert_eq!(
+        errors(&set_sanma(&[row("P", TileColor::Pocchi, 1, &[(6, 0)])])),
+        Vec::<String>::new()
     );
+    let mut r = set_sanma(&[row("P", TileColor::Pocchi, 1, &[(6, 0)])]);
+    r.pocchi.auto_tsumo_after_riichi = true;
+    has(&r, "pocchi.auto_tsumo_after_riichi must be its plain value");
     // 行の確かめ
     has(
         &set_sanma(&[row("5pr", TileColor::Gold, 1, &[])]),

@@ -1426,6 +1426,15 @@ impl Rules {
                 // T4e-ii（§5.5 の 3 の表）：抜ける牌と抜きの翻は表の効果 4・5 から決めるので、この 2 つは読まない
                 ("kita.tiles", self.kita.tiles == north_only()),
                 ("kita.dora_per_kita", self.kita.dora_per_kita == 1),
+                // T6（§7）：自動ツモは表の効果 6 から決め、和了牌の選び方は牌の設定の卓の決まり（黒の牌だけ）なので、この 2 つは読まない
+                (
+                    "pocchi.auto_tsumo_after_riichi",
+                    !self.pocchi.auto_tsumo_after_riichi,
+                ),
+                (
+                    "pocchi.win_tile",
+                    self.pocchi.win_tile == PocchiWinTile::default(),
+                ),
             ] {
                 if !plain {
                     errs.push(
@@ -1452,14 +1461,10 @@ impl Rules {
                 ),
                 _ => {}
             }
-            // まだ作っていない所（今のアリス・フィーバー・自動ツモ：T6 の後の区切り）
+            // まだ作っていない所（今のアリス・フィーバー：T6 の後の区切り）
             for (key, used) in [
                 ("alice.enabled", self.alice.enabled),
                 ("fever", self.fever.enabled()),
-                (
-                    "pocchi.auto_tsumo_after_riichi",
-                    self.pocchi.auto_tsumo_after_riichi,
-                ),
             ] {
                 if used {
                     errs.push(
@@ -2018,6 +2023,9 @@ pub fn tile_set_rows_of(rules: &Rules) -> TileSetRowsOf {
     r.tiles.dead.clear();
     r.dora.red_seven_han = 0;
     r.dora.rainbow_seven_han = 0;
+    // 白ポッチの自動ツモは行の効果 6 に入れた（T6 からは牌の設定の卓ではキーを読まず、S1 で何もない値を求める）。
+    // `pocchi.win_tile` は牌の設定の卓の選び方と違うので、既定の値でなければそのまま残し、validate の理由に出す
+    r.pocchi.auto_tsumo_after_riichi = false;
     let problems = match r.validate() {
         Ok(()) => Vec::new(),
         Err(RulesError::Invalid(v)) => v,

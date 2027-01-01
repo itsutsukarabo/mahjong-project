@@ -251,6 +251,10 @@ struct Player {
     first_discard_done: bool,
     pao: Vec<(PaoYaku, u8)>,
     declared_noten: bool,
+    /// 牌の設定の卓の自動ツモ（段 2 の T6、CUSTOM_TILES_PLAN §7）：効果 6 の牌を黒の和了牌に替えて数えている間の、その効果 6 の牌。
+    /// 替えた牌は手の形からは外れるが、その牌のほかの効果（ドラ・祝儀・転落など）はどの場合も効く（オーナー 2026-12-31 の A）ので、
+    /// 効果を数える牌（[`Kyoku::win_effect_tiles`]）と新しいアリスの転落の数えにだけ入れる。ほかの時と今の形の卓は、いつも None
+    auto_tsumo_from: Option<Tile>,
 }
 
 impl Player {
@@ -275,6 +279,7 @@ impl Player {
             first_discard_done: false,
             pao: Vec::new(),
             declared_noten: false,
+            auto_tsumo_from: None,
         };
         for t in hand {
             p.add(*t);
@@ -1242,6 +1247,8 @@ impl Kyoku {
         if !tsumo {
             tiles.push(win);
         }
+        // 自動ツモで黒の牌に替えた効果 6 の牌（T6）：その牌のほかの効果も効く
+        tiles.extend(p.auto_tsumo_from);
         tiles
     }
 
@@ -1274,6 +1281,13 @@ impl Kyoku {
     /// ダブルフィーバーの人の三元牌（`fever.double_sangen_as_pocchi`）
     fn drawn_as_pocchi(&self, seat: u8) -> Option<Tile> {
         let t = self.drawn?;
+        if !self.rules.tiles.set.is_empty() {
+            // 牌の設定の卓（段 2 の T6、§7）：立直した人が、効果 6（効き所「自動ツモ」）の付いた牌をツモった時。種類・色は問わない。
+            // フィーバーは牌の設定の卓では使えない（validate）ので、三元牌の道はない
+            self.players[usize::from(seat)].riichi?;
+            let table = crate::tile_table::TileTable::of(&self.rules.tiles);
+            return (table.site_sum(Site::AutoTsumo, &[t], &Position::default()) > 0).then_some(t);
+        }
         if t.kind().index() < 31 || self.players[usize::from(seat)].riichi.is_none() {
             return None;
         }
@@ -1289,6 +1303,9 @@ impl Kyoku {
     /// 印は、その種類に赤があれば赤、なければふつうの牌（虹にはしない）
     fn pocchi_win_tile(&self, seat: u8, rinshan: bool) -> Option<Tile> {
         let drawn = self.drawn_as_pocchi(seat)?;
+        if !self.rules.tiles.set.is_empty() {
+            return self.auto_tsumo_win_tile(seat, drawn, rinshan);
+        }
         let mut rest = self.players[usize::from(seat)].clone();
         rest.remove(drawn);
         let tiles = &self.rules.tiles;
@@ -1326,6 +1343,70 @@ impl Kyoku {
             };
             if best.is_none_or(|(g, _)| key > g) {
                 best = Some((key, t));
+            }
+        }
+        best.map(|(_, t)| t)
+    }
+
+    /// 牌の設定の卓の自動ツモの和了牌（段 2 の T6、CUSTOM_TILES_PLAN §7）。候補は、和了の形になる種類（手に 4 枚ある種類の 5 枚目も。
+    /// 今の白ポッチと同じ `waits_with_fifth`）の**黒の牌**（色がなく〔`Plain`〕、効果の付いていない牌）だけ。牌の表に黒の牌が 0 枚の種類と、
+    /// 黒の牌に効果のある種類は候補にしない（Q20 の答え）。選び方（要件 §4.5）は、1. 和了の点（裏ドラを含む）が一番高いもの、
+    /// 2. 同じなら、和了者の祝儀が一番多いもの、3. それでも同じなら、牌の並び順（1m から）で先のもの。
+    /// 効果 6 の牌そのもののほかの効果は、どの候補でも同じだけ付く（[`Player::auto_tsumo_from`]）。候補がなければ None で、ふつうのツモとして続ける（Q21 の答え）
+    fn auto_tsumo_win_tile(&self, seat: u8, drawn: Tile, rinshan: bool) -> Option<Tile> {
+        let table = crate::tile_table::TileTable::of(&self.rules.tiles);
+        let s = usize::from(seat);
+        let mut rest = self.players[s].clone();
+        rest.remove(drawn);
+        rest.auto_tsumo_from = Some(drawn);
+        let mut best: Option<((i32, i32), Tile)> = None;
+        for k in agari::mask_kinds(self.forms.waits_with_fifth(&rest.c, rest.melds.is_empty())) {
+            let t = Tile::plain(k);
+            if table.count(k, Variant::Plain) == 0 || !table.effects_of(t).is_empty() {
+                continue;
+            }
+            let mut p = rest.clone();
+            p.add(t);
+            let Some(r) =
+                self.evaluate_player(&self.rules, &p, seat, &p.c, t, true, rinshan, false, false)
+            else {
+                continue;
+            };
+            // 点と祝儀は本物の和了（`win_payment`・`hora_chips`）と同じ数え方：新しいアリスのヒットは祝儀だけ、今のアリスは点
+            let hits = self.alice_for(&p, t, true).map_or(0, |a| a.hits);
+            let point_hits = if self.rules.alice.enabled { hits } else { 0 };
+            let points = self.hora_gain(seat, None, &r, None, true, point_hits).0[s];
+            let chips = if self.rules.chips.enabled {
+                let alice_hits = if self.rules.alice.new_alice() {
+                    hits
+                } else {
+                    0
+                };
+                let tiles = Self::win_effect_tiles(&p, t, true);
+                let ct = score::ChipTiles {
+                    table: &table,
+                    tiles: &tiles,
+                    pos: Position {
+                        score: self.scores[s],
+                    },
+                };
+                score::hora_chips_alice(
+                    &self.rules,
+                    self.n,
+                    seat,
+                    None,
+                    &r,
+                    p.closed(),
+                    Some(&ct),
+                    alice_hits,
+                )
+                .0[s]
+            } else {
+                0
+            };
+            // 種類は 1m からの順に見るので、同じ値の時は先の牌が残る
+            if best.is_none_or(|(g, _)| (points, chips) > g) {
+                best = Some(((points, chips), t));
             }
         }
         best.map(|(_, t)| t)
@@ -2635,6 +2716,10 @@ impl Kyoku {
         if let Some((w, d)) = as_pocchi {
             self.players[w].remove(d);
             self.players[w].add(tile);
+            // 牌の設定の卓（T6）：替えた効果 6 の牌のほかの効果は、点・祝儀・転落にそのまま効く
+            if !rules.tiles.set.is_empty() {
+                self.players[w].auto_tsumo_from = Some(d);
+            }
         }
         for (i, &w) in winners.iter().enumerate() {
             let tsumo = loser.is_none();
@@ -2719,6 +2804,7 @@ impl Kyoku {
         if let Some((w, d)) = as_pocchi {
             self.players[w].remove(tile);
             self.players[w].add(d);
+            self.players[w].auto_tsumo_from = None;
         }
         self.kyotaku = 0;
         let ura_shown = self.fever.map_or(0, |_| self.ura_tiles().len() as u8);
@@ -2899,7 +2985,10 @@ impl Kyoku {
             .collect()
         };
         let table = crate::tile_table::TileTable::of(&self.rules.tiles);
-        let fall = table.site_sum(Site::AliceFall, &hand, &Position::default());
+        // 転落カウントは、自動ツモで黒の牌に替えた効果 6 の牌の効果 3 も数える（T6。めくった牌との当たりは替えた後の手で見る）
+        let mut fall_tiles = hand.clone();
+        fall_tiles.extend(p.auto_tsumo_from);
+        let fall = table.site_sum(Site::AliceFall, &fall_tiles, &Position::default());
         let fi_ba = self.rules.tiles.manzu == crate::rules::Manzu::OnesSevensFiBa;
         Some(crate::alice::run(mode, fall, &row, &hand, fi_ba))
     }

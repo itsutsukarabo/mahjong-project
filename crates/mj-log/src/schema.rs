@@ -329,7 +329,7 @@ pub struct Hora {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub pao: Option<u8>,
-    /// 実際に引いた牌。白ポッチ・三元牌を `pai` の牌として和了したときだけ（v0.7）
+    /// 実際に引いた牌。白ポッチ・三元牌・牌の設定の卓の効果 6 の牌を `pai` の牌として和了したときだけ（v0.7）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub drawn: Option<String>,
