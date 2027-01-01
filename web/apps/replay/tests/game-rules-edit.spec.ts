@@ -338,6 +338,11 @@ test("the tile settings group (GAME_TILES_UI §1, 段 3): folded under 牌と王
   await expect(group.locator(".tilesTotal")).toHaveText("牌山の合計 135 枚");
   await page.locator("#tilesAddTile").selectOption("5p");
   await page.locator("#tilesAddColor").selectOption("red");
+  // 選んだ後に窓を描き直しても、選んだ牌と色のまま（前は 1m に戻り、1m の赤が足された。ここでは畳んで開き直して描き直す）
+  await group.locator(".fold").click();
+  await group.locator(".fold").click();
+  await expect(page.locator("#tilesAddTile")).toHaveValue("5p");
+  await expect(page.locator("#tilesAddColor")).toHaveValue("red");
   await page.locator("#tilesAdd").click();
   await expect(group.locator(".tileRow")).toHaveCount(35);
   await expect(group.locator(".tilesTotal")).toHaveText("牌山の合計 136 枚");

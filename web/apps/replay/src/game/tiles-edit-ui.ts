@@ -184,6 +184,12 @@ function effectChip(r: TileSetRow, id: number, value: number, h: TilesHandlers):
   return chip;
 }
 
+/**
+ * 「色の行を足す」で選んでいる牌と色。窓は 1 つ変えるたびに描き直す（前の変更の答えが、選んでいる間に届くこともある）ので、
+ * 描き直しても選んだものを残す（残さないと、選んだ 5p が 1m に戻り、押すと 1m の行が足された：2027-01-01 の game-rules-edit.spec）
+ */
+const addPick: { tile: string; color: TileSetRow["color"] } = { tile: "", color: "red" };
+
 /** 色の行を足す：牌（34 種類）と色を選んで足す。足せるかはエンジンが決める（中の赤・白ポッチの牌など） */
 function addLine(view: TilesView, h: TilesHandlers): HTMLElement {
   const line = document.createElement("div");
@@ -196,6 +202,14 @@ function addLine(view: TilesView, h: TilesHandlers): HTMLElement {
   color.id = "tilesAddColor";
   color.setAttribute("aria-label", "足す行の色");
   color.append(...COLOR_WORDS.filter(([c]) => c !== "plain").map(([c, w]) => new Option(w, c)));
+  if (view.totals.kinds.some((k) => k.tile === addPick.tile)) tile.value = addPick.tile;
+  color.value = addPick.color;
+  tile.onchange = () => {
+    addPick.tile = tile.value;
+  };
+  color.onchange = () => {
+    addPick.color = color.value as TileSetRow["color"];
+  };
   const add = button("＋ 色の行を足す", () => h.op({ op: "add", tile: tile.value, color: color.value as TileSetRow["color"] }));
   add.id = "tilesAdd";
   line.append(tile, color, add);
