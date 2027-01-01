@@ -10,6 +10,7 @@ export { type AtlasRenderer, type TileAtlas, type TileImages, type TileSetId, AT
 export { FLUFFY_URLS, fluffyName } from "./tiles-fluffy";
 export { FEVER_URLS } from "./tiles-fever";
 export { FEVER_TILES, type TileFace, type TileMark, atlasTiles, tileFace } from "./tile-faces";
+export { type TileEffectLine, tileEffectLines, tileEffectsEl } from "./tile-effects";
 export { tileArt, ALL_TILES, TILE_STYLE, type TileStyle } from "./tile-art";
 export { YAKU_JA, REASON_JA, WIND_JA, actionLabel, limitName, pct, shoutLabel } from "./labels";
 export { tableKindNow } from "./table-kind";

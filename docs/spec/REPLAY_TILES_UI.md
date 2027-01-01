@@ -161,7 +161,7 @@
   | 効果の名前（長い文） | `log-types` の generated（§4.2。作る道は T4） | mj-wasm の `effects()`（mj-core の番号表を返す。§6） | 1 つの表（generated）にそろえ、mj-wasm の `effects()` も同じ表から作る |
   | 効果の短い言葉（パネル用） | 使わない（再生の右の欄は長い文） | 出し方の表の `[short]`（問い G4） | 対戦の側（画面の言葉は対戦の持ち物） |
   | 牌の効果の一覧の 1 行（牌の絵・名前・枚数・効果） | render-2d の部品（R4 の答え） | S1-g のパネル（`rules-panel.ts`）の中で描く（§4） | 1 行の描き方は render-2d の部品にして共通、パネルの中の置き場・短い言葉と長い文の出し方は対戦 |
-  | 一覧の中身 | 牌譜の `tiles.set`（table-model が読む） | 対局中は mj-wasm の `tiles_view` | 入口は違ってよい（牌譜と対局中）。1 行の部品に渡す形（牌・色・枚数・効果の番号と数）を 1 つに決める［仮の形（T4 で決まる）］ |
+  | 一覧の中身 | 牌譜の `tiles.set`（table-model が読む） | 対局中は mj-wasm の `tiles_view` | 入口は違ってよい（牌譜と対局中）。1 行の部品に渡す形は table-model の `TileRow`（`{ tile: 表記, count, effects: [番号, 数][] }`）の 1 つに決めた（配信、2027-01-01）。対局中の `tiles.set` の生の行（`{ tile, color, count, effects }`、mj-wasm の `tiles_view` の行）は `tileSetOf({ tiles: { set: rows } }).rows` で直す |
   | 牌の設定の画面・CSV・文字列 | 作らない | 対戦だけ | 違いはない |
   | 今の基本の牌（赤 5・北など）の効果を一覧に出すか | 出さない（新しい版の牌譜の時だけ一覧を出す：§3.1） | 出す案（問い G3） | 決まり（Q-配信-2 の答え a、オーナー 2026-12-31）：牌譜の再生の一覧には出さない。対戦の対局中のパネルには出す（対戦の持ち物。GAME_TILES_UI の G3 との合わせは対戦の側で） |
 
@@ -172,7 +172,7 @@
 | R-1 | `tileFace(tile, { colors })`・`tileLabelOf(t, { colors })`・`atlasTiles(fever, colorTiles)` の広げ（`colors` は今どこからも真にならない）。単体テスト §6.1 の 1〜4 | なし（今の画面は変わらない。今の写しが変わらないことを確かめる）。**済み（2027-01-01）**：色の接尾は table-model の `COLOR_SUFFIX`（mj-core の tile.rs の T4 と同じ `r`・`v`・`g`・`n`）、絵の表は `colors/index.json` を読むだけ（絵のファイルはまだどの画面も読まない：`tile-colors.test.ts` の最後の確かめ） |
 | R-2 | `tableRules` の `colors`・`tileSet` と効果の名前の表。単体テスト §6.1 の 5・6 | T4（schema・版・表記）と、見本の牌譜。**前半は済み（2027-01-01）**：table-model の `tileSetOf(rules)` が `{ colors, rows }` を返す（`tableKind` の 4 つの問いとは別の口にした。今の `TableKind` の形を変えないため）。`colors` は `tiles.set` が空でない時だけ真（版 1.0 と 1 対 1 なのは mj-log が確かめる：LOG_FORMAT §3.1）。行は表記の鍵（`5pg`・`Pp`・`Fm`）。§6.1 の 5 は、見本の牌譜がまだないので t4_set_log.rs の行を手で置いて確かめた［仮］。**後半も済み（2027-01-01）**：効果の名前の表は生成した `generated/effects.ts` を読むだけ（§4.2、Q-配信-4 の答え a） |
 | R-3 | 結果の窓の行（`TileDora`・祝儀の `tile`・`alice_hit`） | T4・T5。**T4 の分は済み（2027-01-01）**：役 `tile_dora` は「牌のドラ」でドラの欄に足す（render-2d の `YAKU_JA`・`DORA_KINDS`）。祝儀の内訳は render-2d の `chipItemText`：`tile` は効いた牌の色つきの名前（「金5筒 2」）、`tile_mul` は「掛け ×2 ＋3」、`score_digit` は「点の数字 8 → 4」（配信が決めた）。`alice_hit` は T5 を待つ（今は `kind` のまま出る）。見本の牌譜での画面の確かめは R-5 |
-| R-4 | 牌の効果の一覧（§3.1。卓の牌には印を付けない：R1 の答え E1） | GAME_TILES_UI と §7 の表を合わせること |
+| R-4 | 牌の効果の一覧（§3.1。卓の牌には印を付けない：R1 の答え E1） | GAME_TILES_UI と §7 の表を合わせること。**部品は済み（2027-01-01）**：render-2d の `tileEffectLines(rows)`（効果のある行だけ、牌譜の並びのまま、色つきの名前・「2 枚」・`effectText` の言葉）と `tileEffectsEl(rows, tiles)`（`.tile-effects`、効果のある行がなければ null）。渡す形は table-model の `TileRow` の 1 つ（§7）。絵は画面が渡す `TileRenderer` が描く（部品は `tileFace` を呼ばない）。再生の右の欄・スマホの窓（R5 の答え）へのつなぎと見た目は、見本の牌譜ができてから R-5 と一緒に |
 | R-5 | 画面のテスト §6.2 と写し §6.3 | 見本の牌譜 |
 
 ## 9. オーナーの答え（2026-12-31）
