@@ -1,7 +1,7 @@
 // 牌の設定の卓（tiles.set、版 1.0）の牌譜の再生（REPLAY_TILES_UI §6.2、区切り R-5）。見本の牌譜 tests/tile-set/tenhou-yonma-set.mjlog.jsonl を ?log= で開く
 // ・牌の効果の一覧：横画面は右の欄、どの画面も上の帯のメニューの「牌の効果」から小さな窓（R5 の答え）。効果のある 7 行。今の牌譜では出さない
 // ・卓の色の牌は裏の絵にならない、結果の窓の役「牌のドラ」と祝儀の内訳（tile・tile_mul・score_digit）の言葉
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Page, expect, test } from "@playwright/test";
@@ -87,3 +87,13 @@ test("a tiles.set log: through every event, no tile in a hand, river or meld is 
   expect(bad.slice(0, 5)).toEqual([]);
   expect(errors).toEqual([]);
 });
+
+// 写し（REPLAY_TILES_UI §6.3）：色の牌が河（金1筒・赤5索）と手牌（金5筒など）に出た局面と、結果の窓（ドラ 2・祝儀の内訳）。CI（ubuntu）で撮ったものだけを正とする
+for (const [name, kyoku, event] of [["tile-set-table", 2, 122], ["tile-set-result", 2, 124]] as const)
+  test(`screenshot ${name}`, async ({ page }, info) => {
+    test.skip(process.platform !== "linux", "snapshots are taken on the ubuntu CI");
+    const file = fileURLToPath(new URL(`./__screenshots__/${name}-${info.project.name}.png`, import.meta.url));
+    test.skip(!existsSync(file) && !process.env.UPDATE_SNAPSHOTS, `no committed snapshot ${name}-${info.project.name}.png yet`);
+    await open(page, `&kyoku=${kyoku}&event=${event}&anim=0`);
+    await expect(page).toHaveScreenshot(`${name}.png`);
+  });
