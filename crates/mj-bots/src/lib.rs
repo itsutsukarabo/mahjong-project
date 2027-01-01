@@ -201,8 +201,16 @@ pub struct RuleBot {
 
 impl RuleBot {
     pub fn new(rules: &Rules) -> Self {
+        // 牌の設定 `tiles.set` の卓は、`tiles.manzu` ではなく牌の設定の枚数で数える（`tiles.manzu` は設定の卓では `All` のままなので、
+        // ない牌〔天鳳三麻の 2m〜8m など〕をあるとみなしていた。T4 からの不具合、オーナー 2027-01-01 14:35）。
+        // 今のプリセットは `tiles.set` が空なので、今と同じ表
+        let calc = if rules.tiles.set.is_empty() {
+            ShantenCalc::new(rules.tiles.manzu)
+        } else {
+            ShantenCalc::for_rules(rules)
+        };
         Self {
-            calc: ShantenCalc::new(rules.tiles.manzu),
+            calc,
             no_furiten_riichi: !rules.calls.furiten_tsumo,
             nuki_furiten: rules.kita.furiten,
             fever: FeverPlay::of(rules),
