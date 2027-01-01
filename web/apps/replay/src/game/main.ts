@@ -688,7 +688,12 @@ let feverSeen = false;
  */
 function setKind(rules: LogRules | null): void {
   // 卓の形はすぐに替わる。牌の絵は、始める前に読んであれば何もしない
-  useTableRules(rules).catch((e: unknown) => console.warn("tiles", e));
+  // 牌の設定の卓の色の牌（5pg・Nv など）は、一枚絵を作り直した後に絵になる（配信の cf25c641）。作り直しの間に描いた卓は裏のままなので、済んだら描き直す
+  useTableRules(rules)
+    .then(() => {
+      if (config && states[shown]) draw(false);
+    })
+    .catch((e: unknown) => console.warn("tiles", e));
   const kind = tableKindNow();
   feverSeen ||= kind.feverTiles;
   fit();

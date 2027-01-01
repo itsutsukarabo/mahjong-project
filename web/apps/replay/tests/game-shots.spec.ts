@@ -136,3 +136,27 @@ test("screenshot @game-shot: the rules panel with the tiles of this game (tenhou
   await settle(page, "table");
   await shoot(page, info, "game-panel-tiles-tenhou-yonma");
 });
+
+test("screenshot @game-shot: the rules panel with colored tiles of this game (tenhou-yonma with tiles.set: gold 5p and silver N, GAME_TILES_UI §4)", async ({ page }, info) => {
+  // 色の牌の絵は、共通の一枚絵が tiles.set の色の牌を足す形（配信の cf25c641、Q-対戦-12）から。
+  // 赤 5 は入れない：tiles.set の赤 5（5pr）は fluffy/ の絵で、今の共通の部品は colors/ で探して一枚絵の作り直しごと落ちる（配信に頼んだ、1/1 13:10）
+  const kinds = [..."mps"].flatMap((x) => [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `${n}${x}`)).concat(["E", "S", "W", "N", "P", "F", "C"]);
+  const set = kinds.map((t) => ({ tile: t, color: "plain", count: t === "5p" ? 2 : 4, effects: [] as number[][] }));
+  set.splice(kinds.indexOf("5p") + 1, 0, { tile: "5p", color: "gold", count: 2, effects: [[1, 2]] });
+  set.splice(kinds.indexOf("N") + 2, 0, { tile: "N", color: "silver", count: 1, effects: [[1, 1]] });
+  set[kinds.indexOf("N") + 1]!.count = 3;
+  const edits = { "tiles.red_fives.m": 0, "tiles.red_fives.p": 0, "tiles.red_fives.s": 0, "tiles.set": set };
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.route("**/models/index.json", (r) => r.fulfill({ json: { models: [] } }));
+  await page.addInitScript((e) => localStorage.setItem("game.ruleEdits", JSON.stringify({ base: "tenhou-yonma", edits: e })), edits);
+  await page.goto("/game.html?seed=0x7&seat=0&botdelay=0&anim=0&winanim=0&hideseed=1&time=none&autostart=1&rules=tenhou-yonma");
+  await expect.poll(() => page.evaluate(() => window.__game.choices() !== null), { timeout: hang(30_000) }).toBe(true);
+  await page.locator("#rulesBtn").click();
+  const rows = page.locator("#rulesPanelBody > section[data-group=tiles] .tile-effects-row");
+  await expect(rows).toHaveCount(2);
+  // 金の 5 筒・銀の北も裏の絵でない（パネルも卓も。卓の手牌は、一枚絵を作り直した後に描き直す。前は配った時の裏のままだった：銀の北）
+  await expect(rows.locator(".tile-effects-pic .tile-back")).toHaveCount(0);
+  await expect(page.locator("#table .tile-back[data-tile]:not([data-tile='?'])")).toHaveCount(0);
+  await settle(page, "table");
+  await shoot(page, info, "game-panel-tiles-colors-tenhou-yonma");
+});
