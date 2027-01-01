@@ -1,6 +1,6 @@
 // 表示用の文字列の表（役の id → 日本語名など）。ルールの処理ではない（どの役が付くか・何点かは牌譜に書かれている）。
-import type { FeverStart, Hora } from "@mj/log-types";
-import type { ShoutKind } from "@mj/table-model";
+import type { ChipItem, FeverStart, Hora } from "@mj/log-types";
+import { type ShoutKind, tileLabelOf } from "@mj/table-model";
 import { tableKindNow } from "./table-kind";
 
 export const WIND_JA: Record<string, string> = { E: "東", S: "南", W: "西", N: "北" };
@@ -195,3 +195,18 @@ export function actionLabel(action: string, fever?: FeverStart | null): { verb: 
 export const pct = (p: number | null): string => (p === null ? "—" : p >= 0.995 ? "100" : p < 0.005 ? "0" : (p * 100).toFixed(0));
 
 export const signed = (v: number): string => (v > 0 ? `+${v.toLocaleString("ja-JP")}` : v.toLocaleString("ja-JP"));
+
+/** 祝儀の内訳の名前（LOG_FORMAT §4.5 の `kind`。今の 4 つ） */
+export const CHIP_JA: Readonly<Record<string, string>> = { ippatsu: "一発", aka: "赤", ura: "裏", yakuman: "役満" };
+
+/**
+ * 祝儀の内訳の 1 つの言葉（結果の窓の「〇〇：赤 1・裏 2（1 人あたりの枚数）」の 1 つ。REPLAY_TILES_UI §4.4・§8 の R-3）。
+ * 牌の設定の卓（版 1.0）の内訳は欄を添える：`tile` は効いた牌の名前（色つき。「金5筒 2」）、`tile_mul` は倍率と増えた分（「掛け ×2 ＋3」）、
+ * `score_digit` は持ち点の一番大きい数字と枚数（「点の数字 8 → 4」）。言葉は配信が決めた（2027-01-01）。知らない `kind` はそのまま
+ */
+export function chipItemText(it: ChipItem): string {
+  if (it.kind === "tile") return `${it.pai ? tileLabelOf(it.pai, { colors: true }) : "牌"} ${it.count}`;
+  if (it.kind === "tile_mul") return `掛け${it.mul === undefined ? "" : ` ×${it.mul}`} ＋${it.count}`;
+  if (it.kind === "score_digit") return `点の数字${it.digit === undefined ? "" : ` ${it.digit}`} → ${it.count}`;
+  return `${CHIP_JA[it.kind] ?? it.kind} ${it.count}`;
+}

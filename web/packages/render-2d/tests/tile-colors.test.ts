@@ -86,9 +86,10 @@ describe("coloured tiles prepared ahead (red, silver, gold, rainbow)", () => {
   it("is not wired to any screen yet: no picture of the folder is loaded, and no screen asks for the new colors", () => {
     for (const u of [...Object.values(FLUFFY_URLS), ...Object.values(FEVER_URLS)]) expect(u).not.toContain("/colors/");
     for (const f of ["atlas.ts", "tiles-fever.ts", "tiles-fluffy.ts", "index.ts"]) expect(readFileSync(join(here, "..", "src", f), "utf8"), f).not.toContain("tiles/colors");
-    // tileFace は表（index.json）だけを読む（区切り R-1。絵のファイルは読まない）。新しい色を使う卓（colors: true）は、どの画面もまだ渡さない
+    // tileFace は表（index.json）だけを読む（区切り R-1。絵のファイルは読まない）。新しい色の絵（tileFace の colors: true）は、どの画面もまだ求めない。
+    // 名前（tileLabelOf の colors: true）は絵を読まないので使ってよい（祝儀の内訳の tile の牌の名前。R-3）
     const faces = readFileSync(join(here, "..", "src", "tile-faces.ts"), "utf8");
     expect(faces.match(/tiles\/colors\/[^"'\s)]*/g)).toEqual(["tiles/colors/index.json", "tiles/colors/index.json"]);
-    for (const f of readdirSync(join(here, "..", "src"))) expect(readFileSync(join(here, "..", "src", f), "utf8"), f).not.toMatch(/colors:\s*true/);
+    for (const f of readdirSync(join(here, "..", "src"))) expect(readFileSync(join(here, "..", "src", f), "utf8"), f).not.toMatch(/tileFace\([^)]*colors:\s*true/);
   });
 });

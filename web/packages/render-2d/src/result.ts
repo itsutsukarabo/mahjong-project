@@ -1,7 +1,7 @@
 // 局の結果（和了・流局）と対局の終わりの窓。表示する値はすべて牌譜（hora・ryukyoku・game_end）に書かれたもの。
 import type { Chips, Hora, ReplayMeta, TableView } from "@mj/log-types";
 import { ALICE_FULL_ROW, type ResultStage, WIN_SWAP_MS, winTiles } from "@mj/table-model";
-import { DORA_COLUMNS, DORA_KINDS, REASON_JA, WIND_JA, YAKU_JA, doraHan, limitName, signed } from "./labels";
+import { DORA_COLUMNS, DORA_KINDS, REASON_JA, WIND_JA, YAKU_JA, chipItemText, doraHan, limitName, signed } from "./labels";
 import { el, meldEl } from "./dom";
 import { ALICE_MODE_JA, type AliceCell, type FeverHora, aliceCells, aliceFalls, aliceStepText, hanLinearText, horasUpTo, readHora, showAlice } from "./fever-win";
 import { horaPayments } from "./payments";
@@ -412,8 +412,6 @@ export function resultEl(view: TableView, tiles: TileRenderer, onClose?: () => v
   return box;
 }
 
-const CHIP_JA: Record<string, string> = { ippatsu: "一発", aka: "赤", ura: "裏", yakuman: "役満" };
-
 /**
  * 祝儀の欄（CUSTOM_RULES_PLAN §7、オーナー 2026-12-28）：席ごとの枚数の増減（点の増減と同じ色の決まり）と、和了した人ごとの内訳
  * （chips.items の count は 1 人あたり。LOG_FORMAT §4.5）。点には直さない。点の増減の表には混ぜない
@@ -429,7 +427,7 @@ function chipsEl(view: TableView, chips: Chips): HTMLElement {
     box.append(row);
   });
   const bySeat = new Map<number, string[]>();
-  for (const it of chips.items) bySeat.set(it.seat, [...(bySeat.get(it.seat) ?? []), `${CHIP_JA[it.kind] ?? it.kind} ${it.count}`]);
+  for (const it of chips.items) bySeat.set(it.seat, [...(bySeat.get(it.seat) ?? []), chipItemText(it)]);
   for (const [seat, list] of bySeat) {
     const row = el("div", "chips-items", `${seatName(view, seat)}：${list.join("・")}（1 人あたりの枚数）`);
     row.dataset.seat = String(seat);
