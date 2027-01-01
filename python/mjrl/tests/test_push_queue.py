@@ -655,14 +655,24 @@ def watch_lines(trace, low=None):
     return [x for x in lines if low is None or x.startswith(f"f={low} ")]
 
 
+def stop_own(p):
+    """自分が起動して、まだ wait していない Popen の木を止める。Windows は tools/run_deadline.py の stop_tree（木を写し、子は親より後に
+    作られた物だけ、親から先に 1 つずつ、止める直前に作られた時刻を確かめる。/T は使わない：決まりの文書 8 版 §6）。根の作られた時刻は
+    今読む：Popen が根のハンドルを持っていて、まだ wait していないので、根の番号はほかのプロセスに使い回されていない"""
+    if sys.platform == "win32":
+        m = _deadline_mod()
+        t = m.ctime(p.pid)
+        if t is not None:
+            m.stop_tree(p.pid, t)
+    else:
+        p.kill()
+
+
 def stop_all(ps):
-    # 落ちたテストが、鍵を待ち続ける push.sh を残さない（Windows はツリーごと）
+    # 落ちたテストが、鍵を待ち続ける push.sh を残さない（木ごと。stop_own）
     for p in ps:
         if p.poll() is None:
-            if sys.platform == "win32":
-                subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True)
-            else:
-                p.kill()
+            stop_own(p)
             p.wait()
 
 
@@ -1509,11 +1519,9 @@ def fake_work(tmp):
 
 
 def stop_tree(p):
-    """自分が起動した Popen だけを、木ごと止める"""
-    if sys.platform == "win32":
-        subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True)
-    else:
-        p.kill()
+    """自分が起動した Popen だけを、木ごと止める（stop_own）"""
+    if p.poll() is None:
+        stop_own(p)
     p.wait(30)
 
 
@@ -2261,6 +2269,51 @@ def test_check_sh_runs_each_pytest_group_under_the_limit_and_says_timeout():
     rd = (ROOT / "tools" / "run_deadline.py").read_text(encoding="utf-8")
     assert "taskkill" not in rd[rd.index('"""', rd.index('"""') + 3) + 3 :]
 
+
+
+def test_the_tests_stop_their_own_trees_without_taskkill():
+    """このファイルのテストは、自分が起動した木を taskkill（/T も）で止めない（決まりの文書 8 版 §6。前は stop_all・stop_tree が
+    taskkill /T /F を使っていた）。止めるのは stop_own（run_deadline.py の stop_tree）だけ"""
+    s = Path(__file__).read_text(encoding="utf-8")
+    assert not re.search(r'\[\s*"task' + r'kill"', s)
+    assert "stop_own(p)" in s
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows のプロセスの木")
+def test_stop_own_stops_the_whole_own_tree_and_nothing_else(tmp_path):
+    """stop_own：自分が起動した python の木（venv の python.exe はその下にもう 1 つ python を起こす。その下に眠る子）を止めると、
+    木の全部がいなくなり、木の外の python は残る"""
+    mark = tmp_path / "child.pid"
+    other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(300)"])
+    child = f"import os, time; open({str(mark)!r}, 'w').write(str(os.getpid())); time.sleep(300)"
+    root = subprocess.Popen([sys.executable, "-c", f"import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', {child!r}]); time.sleep(300)"])
+    try:
+        until(lambda: mark.exists() and mark.read_text().strip().isdigit(), "the child has started", seconds=120)
+        leaf = int(mark.read_text().strip())
+        par, now = _parents(), win_procs()
+        tree = [root.pid]
+        for pid in tree:
+            tree += [c for c, q in par.items() if q == pid and c not in tree and now.get(c, 0) >= now.get(pid, 0)]
+        assert leaf in tree, (leaf, tree)
+        pairs = [(c, now[c]) for c in tree if c in now]
+        stop_own(root)
+        root.wait(30)
+        # 一覧から消えるのは止めた後すぐとは限らない（test_tree_stop_on_a_real_windows_tree と同じ）。300 秒は「消えるまで待つ」の上限
+        until(lambda: not [k for k in pairs if same_alive(*k)], f"the tree is gone: {pairs}", seconds=300)
+        assert other.poll() is None, "木の外の python まで止まった"
+    finally:
+        for p in (root, other):
+            if p.poll() is None:
+                p.kill()
+                p.wait(30)
+
+
+def _parents():
+    """Windows の PID → 親の PID"""
+    out = subprocess.run(["powershell.exe", "-NoProfile", "-Command",
+                          "Get-CimInstance Win32_Process | % { '' + $_.ProcessId + ' ' + $_.ParentProcessId }"],
+                         capture_output=True, text=True, timeout=60).stdout.split()
+    return {int(a): int(b) for a, b in zip(out[::2], out[1::2])}
 
 def test_group_seconds_are_the_group_totals(tmp_path):
     times = tmp_path / "t.json"
