@@ -100,22 +100,86 @@ fn rulebot_plays_the_same_on_the_old_and_new_forms_of_a_table() {
 /// 直す前の形（2027-01-01、main 94280921）で取った、RuleBot の自己対戦の牌譜の sha256（種 1・2）。
 /// 天鳳四麻と天鳳四麻 v1 は同じ値（ルールが同じで、版の名前は牌譜に入らない［推測］）
 const DIGESTS: &[(&str, u64, &str)] = &[
-    ("tenhou-sanma", 1, "01d88e40d1711266fb6901c7552db9da763be429ac862f189a866292bf96e11a"),
-    ("tenhou-sanma", 2, "c54a21265a07eda77a734738eeef596e7663dea5005375deecc7e139add30d20"),
-    ("mjsoul-sanma", 1, "21aca34084b6063704992f16613ceddc5c6183230bc8bce9549ff319b28cad73"),
-    ("mjsoul-sanma", 2, "76a6fe262a0723d02c6b25722cce2c37f11274e657412eb660861eae51907dc0"),
-    ("tenhou-sanma-v1", 1, "68250eb3479c01ca6bb9589a0ead9ab387048bfcff58c1e9c9c1bc2483c4e1a0"),
-    ("tenhou-sanma-v1", 2, "1e78bac283f918cb0f3a5c0df8be7d46d893774131eaa43fc0808fcc07d629b6"),
-    ("mjsoul-sanma-v1", 1, "a79c6d6eaddb6568c0b12256b06efd7dccf91a48281d5dd38ea787730942c288"),
-    ("mjsoul-sanma-v1", 2, "2194bd1a7392b93e91af25ac41004a9a1e0858c5cd1ed343c1238d3b3a9500a3"),
-    ("fever-sanma", 1, "eed952e023434aeab02103eab2ee3b853b34e78f0b05451ace8004e3057f6a45"),
-    ("fever-sanma", 2, "32bcac1b460201af4cdc35d8583bd6b26671543281cbb159c0c519a8cba2bd47"),
-    ("tenhou-yonma", 1, "697c84f6313f1c20408cc6ae24f1a63b232d04937db38063ee1e49e8ff73b261"),
-    ("tenhou-yonma", 2, "37ad2f1ada78c066113bc3fdbfb4a090aac9ca7f9ed9b29e6c911fdac2534958"),
-    ("tenhou-yonma-v1", 1, "697c84f6313f1c20408cc6ae24f1a63b232d04937db38063ee1e49e8ff73b261"),
-    ("tenhou-yonma-v1", 2, "37ad2f1ada78c066113bc3fdbfb4a090aac9ca7f9ed9b29e6c911fdac2534958"),
-    ("test-yonma", 1, "2d0f751ea511341e055313421c62ee0c8a46a38f7ead237c78892b8aaec3dafa"),
-    ("test-yonma", 2, "ba9e0cb5e40a15cab9c9de558f05e8363558d2bb5590eb9381388b2450afc3d7"),
+    (
+        "tenhou-sanma",
+        1,
+        "01d88e40d1711266fb6901c7552db9da763be429ac862f189a866292bf96e11a",
+    ),
+    (
+        "tenhou-sanma",
+        2,
+        "c54a21265a07eda77a734738eeef596e7663dea5005375deecc7e139add30d20",
+    ),
+    (
+        "mjsoul-sanma",
+        1,
+        "21aca34084b6063704992f16613ceddc5c6183230bc8bce9549ff319b28cad73",
+    ),
+    (
+        "mjsoul-sanma",
+        2,
+        "76a6fe262a0723d02c6b25722cce2c37f11274e657412eb660861eae51907dc0",
+    ),
+    (
+        "tenhou-sanma-v1",
+        1,
+        "68250eb3479c01ca6bb9589a0ead9ab387048bfcff58c1e9c9c1bc2483c4e1a0",
+    ),
+    (
+        "tenhou-sanma-v1",
+        2,
+        "1e78bac283f918cb0f3a5c0df8be7d46d893774131eaa43fc0808fcc07d629b6",
+    ),
+    (
+        "mjsoul-sanma-v1",
+        1,
+        "a79c6d6eaddb6568c0b12256b06efd7dccf91a48281d5dd38ea787730942c288",
+    ),
+    (
+        "mjsoul-sanma-v1",
+        2,
+        "2194bd1a7392b93e91af25ac41004a9a1e0858c5cd1ed343c1238d3b3a9500a3",
+    ),
+    (
+        "fever-sanma",
+        1,
+        "eed952e023434aeab02103eab2ee3b853b34e78f0b05451ace8004e3057f6a45",
+    ),
+    (
+        "fever-sanma",
+        2,
+        "32bcac1b460201af4cdc35d8583bd6b26671543281cbb159c0c519a8cba2bd47",
+    ),
+    (
+        "tenhou-yonma",
+        1,
+        "697c84f6313f1c20408cc6ae24f1a63b232d04937db38063ee1e49e8ff73b261",
+    ),
+    (
+        "tenhou-yonma",
+        2,
+        "37ad2f1ada78c066113bc3fdbfb4a090aac9ca7f9ed9b29e6c911fdac2534958",
+    ),
+    (
+        "tenhou-yonma-v1",
+        1,
+        "697c84f6313f1c20408cc6ae24f1a63b232d04937db38063ee1e49e8ff73b261",
+    ),
+    (
+        "tenhou-yonma-v1",
+        2,
+        "37ad2f1ada78c066113bc3fdbfb4a090aac9ca7f9ed9b29e6c911fdac2534958",
+    ),
+    (
+        "test-yonma",
+        1,
+        "2d0f751ea511341e055313421c62ee0c8a46a38f7ead237c78892b8aaec3dafa",
+    ),
+    (
+        "test-yonma",
+        2,
+        "ba9e0cb5e40a15cab9c9de558f05e8363558d2bb5590eb9381388b2450afc3d7",
+    ),
 ];
 
 fn digest(log: &[Value]) -> String {
