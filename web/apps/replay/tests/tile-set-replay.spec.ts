@@ -1,6 +1,7 @@
 // 牌の設定の卓（tiles.set、版 1.0）の牌譜の再生（REPLAY_TILES_UI §6.2、区切り R-5）。見本の牌譜 tests/tile-set/tenhou-yonma-set.mjlog.jsonl を ?log= で開く
 // ・牌の効果の一覧：横画面は右の欄、どの画面も上の帯のメニューの「牌の効果」から小さな窓（R5 の答え）。効果のある 7 行。今の牌譜では出さない
 // ・卓の色の牌は裏の絵にならない、結果の窓の役「牌のドラ」と祝儀の内訳（tile・tile_mul・score_digit）の言葉
+// ・抜いた牌：北抜きの卓（天鳳四麻 ＋ kita.mode nukidora）の見本 tests/tile-set/tenhou-yonma-kita-set.mjlog.jsonl で、抜いた北の置き場の牌が裏にならず、銀の北（Nv）は黒の北と違う絵で出る
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,13 +9,14 @@ import { type Page, expect, test } from "@playwright/test";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const SAMPLE = readFileSync(join(here, "tile-set", "tenhou-yonma-set.mjlog.jsonl"), "utf8");
+const KITA = readFileSync(join(here, "tile-set", "tenhou-yonma-kita-set.mjlog.jsonl"), "utf8");
 const NAMES = ["赤5萬", "金5筒", "赤5索", "金1筒", "虹7索", "銀北", "金東"];
 
-async function open(page: Page, query = ""): Promise<string[]> {
+async function open(page: Page, query = "", body = SAMPLE): Promise<string[]> {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
-  await page.route("**/tile-set-sample.mjlog.jsonl", (r) => r.fulfill({ body: SAMPLE, contentType: "application/json" }));
+  await page.route("**/tile-set-sample.mjlog.jsonl", (r) => r.fulfill({ body, contentType: "application/json" }));
   await page.goto(`/?log=tile-set-sample.mjlog.jsonl${query}`);
   await page.evaluate(() => window.__replay.ready);
   await expect(page.locator("#error")).toHaveText("");
@@ -85,6 +87,40 @@ test("a tiles.set log: through every event, no tile in a hand, river or meld is 
     return out;
   });
   expect(bad.slice(0, 5)).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("a tiles.set log with kita: the pulled norths are never drawn as a back, and the silver north has its own picture (pc)", async ({ page }, info) => {
+  test.skip(info.project.name !== "pc", "pc の窓だけ（全部の行を進めるので重い）");
+  test.setTimeout(240_000);
+  const kyoku = KITA.split("\n").filter((l) => l.includes('"type":"kyoku_start"')).length;
+  const pulls = KITA.split("\n").filter((l) => l.includes('"type":"kita"'));
+  expect(pulls.filter((l) => l.includes('"pai":"Nv"')).length).toBeGreaterThan(0);
+  const errors = await open(page, "&kyoku=0&event=0", KITA);
+  const got = await page.evaluate(async (kyoku) => {
+    const bad: string[] = [];
+    const pos: Record<string, Set<string>> = { N: new Set(), Nv: new Set() };
+    let shown = 0;
+    for (let k = 0; k < kyoku; k++) {
+      await window.__replay.goto(k, 0);
+      do {
+        for (const t of document.querySelectorAll<HTMLElement>('#table [data-part="kita"] .tile')) {
+          shown++;
+          const p = window.__replay.position()!;
+          if (t.classList.contains("tile-back") || !(t.dataset.tile! in pos)) bad.push(`${p.kyoku}:${p.event} ${t.dataset.tile} ${t.className}`);
+          else pos[t.dataset.tile!]!.add(t.style.backgroundPosition);
+        }
+        if (window.__replay.position()!.kyoku !== k) break;
+      } while (await window.__replay.next());
+    }
+    return { bad, shown, N: [...pos.N!], Nv: [...pos.Nv!] };
+  }, kyoku);
+  expect(got.bad.slice(0, 5)).toEqual([]);
+  expect(got.shown).toBeGreaterThan(0);
+  // 銀の北が抜いた所に 1 度は出て、黒の北とは一枚絵の違うマス（1 つずつ）
+  expect(got.Nv.length).toBe(1);
+  expect(got.N.length).toBe(1);
+  expect(got.Nv[0]).not.toBe(got.N[0]);
   expect(errors).toEqual([]);
 });
 
