@@ -107,6 +107,29 @@ def schedule(cfg: Config, update: int) -> tuple[float, float]:
     return lr, ent
 
 
+def kl_uniform_coef(cfg: Config, update: int) -> float:
+    """CURRICULUM_V2 §18.6（B、Q-学習-9。オーナー 2027-01-01 22:50）：合法手の一様な分布との KL(一様 ‖ π) の重み β。
+    ppo.kl_uniform が 0 なら 0（項を足さない。今の学習と同じ）。方策の更新 u（policy_update_index）が kl_uniform_hold より前は β0 のまま、
+    その後は β0 × (hold ÷ u)^kl_uniform_power で 0 に近づける。kl_uniform_zero_at（> 0）からは 0。価値だけの期間は 0"""
+    p = cfg.ppo
+    if p.kl_uniform <= 0:
+        return 0.0
+    u = policy_update_index(cfg, update)
+    if u < 0 or (p.kl_uniform_zero_at > 0 and u >= p.kl_uniform_zero_at):
+        return 0.0
+    h = max(p.kl_uniform_hold, 1)
+    return p.kl_uniform if u < h else p.kl_uniform * (h / u) ** p.kl_uniform_power
+
+
+def kl_uniform_rows(logp_all: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
+    """行ごとの KL(一様 ‖ π) ＝ −(1/m) Σ_{合法手 a} log π(a) − log m（m は合法手の数。合法手の外は数えない）。
+    ロジット c についての勾配は p_c − 1/m（合法手）・p_c（合法手の外。ロジットが −1e9 なので 0）で、損失を下げる向きの押しは β (1/m − p_c)。
+    合法手が 1 つの行は 0"""
+    m = mask.sum(-1).clamp(min=1).to(logp_all.dtype)
+    s = torch.where(mask, logp_all, torch.zeros_like(logp_all)).sum(-1)
+    return -s / m - torch.log(m)
+
+
 def capped_backward(model, loss: torch.Tensor, cap: float) -> torch.Tensor:
     """D-172：今ある勾配（ほかの損失の和）に loss の勾配を足す。loss の勾配の大きさは、今ある勾配の大きさの cap 倍までに縮める（向きは同じ）。
     掛けた倍率を返す。今ある勾配が 0 なら縮めない"""
@@ -179,6 +202,7 @@ def update(
     if value_only(cfg, update_idx):
         return value_only_update(cfg, model, opt, rows, ret, train, update_idx, gen)
     lr, ent_coef = schedule(cfg, update_idx)
+    klu_coef = kl_uniform_coef(cfg, update_idx)
     # "warmup_floor" のウォームアップの 1 回目は lr ÷ warmup_updates なので、組ごとの学習率の割合は段の始めの lr に対して取る
     lr0 = p.lr if p.schedule_form == "warmup_floor" else schedule(cfg, 0)[0]
     for g in opt.param_groups:
@@ -298,6 +322,11 @@ def update(
                     pl = predict_losses(out.pred, t, num_players, keys=("yaku", "deal_in"))
                 aux_total = aux_total + sum(getattr(cfg.predict_loss, k) * v for k, v in pl.items())
             loss = pg + p.vf_coef * vf - ent_coef * ent + aux_total + p.call_ent_coef * call_floor
+            klu = None
+            if klu_coef > 0:
+                # §18.6（B）：β が 0 の時は項を作らない（今の学習と同じ計算の順）
+                klu = kl_uniform_rows(logp_all, t["mask"]).mean()
+                loss = loss + klu_coef * klu
             # D-138：結果の予測（D-116）と抜き取り再検証（D-099）の別の行の forward は、今のミニバッチの backward の後に回して、
             # 勾配を足し合わせる（勾配は和の勾配と同じ。勾配のクリップと opt.step は両方の後に 1 回）。2 つの計算のグラフが同時に
             # メモリに載らないので、学習の GPU メモリの最大が下がる
@@ -315,6 +344,8 @@ def update(
                 terms = {"policy": pg, "value": p.vf_coef * vf, "entropy": -ent_coef * ent}
                 if p.call_ent_coef > 0 and bool(n_call > 0):
                     terms["call_floor"] = p.call_ent_coef * call_floor
+                if klu is not None:
+                    terms["kl_uniform"] = klu_coef * klu
                 terms |= {k: aux_w[k] * aux[k] for k in AUX_NAMES}
                 terms |= {f"predict_{k}": getattr(cfg.predict_loss, k) * v for k, v in pl.items()}
                 gshare = grad_norms(terms, trunk)
@@ -405,6 +436,8 @@ def update(
                     "call_entropy_sum": call_ent.sum(),
                     "call_below_floor": ((ent_rows < p.call_ent_floor) & is_call).float().sum(),
                 }
+                if klu is not None:
+                    parts["kl_uniform"] = klu
                 rk = row_kinds(t["mask"])
                 ok = rk >= 0
                 ek = torch.zeros(len(ENT_KINDS), device=ent_rows.device)
@@ -493,6 +526,8 @@ def update(
 
         heads_post = _heads_check(model, rows, idx_all, ret_t, pred_new, num_players, p, update_idx)
         out |= flat("fresh", heads_pre) | flat("post", heads_post)
+    if klu_coef > 0:
+        out["kl_uniform_coef"] = klu_coef
     out |= {"nonfinite_skipped": skipped, "lr": lr, "ent_coef": ent_coef, "epochs_run": stopped_epoch, "minibatches": count, "train_rows": len(idx_all), "grad_share_minibatches": gcount,
             "branch_weight_sum": branch_sum, "outcome_delta_weight_sum": outcome_sum}
     if hs_acc:

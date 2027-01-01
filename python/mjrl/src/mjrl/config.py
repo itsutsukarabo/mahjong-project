@@ -167,6 +167,13 @@ class PpoCfg:
     # D-070：ポン・大明槓ができる判断にだけ、エントロピーの下限の損失 call_ent_coef × max(0, call_ent_floor − H) を足す
     # （その判断の行の平均。0 で足さない）
     call_ent_coef: float = 0.0
+    # CURRICULUM_V2 §18.6（B、Q-学習-9。オーナー 2027-01-01 22:50）：合法手の一様な分布との KL(一様 ‖ π) の重み β（ppo.kl_uniform_coef）。
+    # 0 なら足さない（今の学習と同じ）。方策の更新 u < kl_uniform_hold は kl_uniform、その後は kl_uniform × (hold ÷ u)^kl_uniform_power、
+    # kl_uniform_zero_at（> 0）からは 0
+    kl_uniform: float = 0.0
+    kl_uniform_hold: int = 1
+    kl_uniform_power: float = 0.5
+    kl_uniform_zero_at: int = 0
     call_ent_floor: float = 0.3
     # ---- CURRICULUM_V2 §8.1・§13.5（オーナー 2026-12-18）：新しい段の学習率・エントロピーの形。既定（"linear"）は今までどおり
     # "linear"：学習率・エントロピー係数を実験の長さで線形に下げる（D-136）。

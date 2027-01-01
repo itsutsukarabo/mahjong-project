@@ -1,0 +1,191 @@
+# CURRICULUM_V2 §18.6 の B（Q-学習-9。オーナー 2027-01-01 22:50：B を先に回す、β が 0 に近づく形に限る）：フィーバー① を u0 から、
+# 正す仕組みを合法手の一様な分布との KL(一様 ‖ π)（ppo.kl_uniform）にして回す。打ち直し（recheck）は使わない。
+# fever1a.toml（A）の写しで、違う所は name・purpose・種・[recheck] enabled false・[watch] recheck false・[ppo] の kl_uniform の 4 つだけ
+# （A と B の違いを正す仕組みだけにする。観測の版 2・帯の見張りの直し・学習率・エントロピー・報酬・門は A と同じ）
+name = "fever1u"
+purpose = """
+CURRICULUM_V2 §18.6 の B：フィーバー① を u0 から（報酬 f1、学習率とエントロピーは前の ① と同じ）。正す仕組みは合法手の一様な分布との
+KL(一様 ‖ π)（β は u10 まで 0.1、その後 0.1 × 10/u、u150 から 0）。打ち直しは使わない。決めの線は CURRICULUM_V2 §18.6 に回す前に固定した
+"""
+stop_at_update = 240
+device = "cuda"
+# fever1（21）・fever2（22）・r6b・fever1a（31）と重ならない値
+seed = 32
+
+[env]
+# 本物のプリセット（牌譜 v0.9 の 3 つのキーが true）。持ち点は 0 から（rules/fever-sanma.toml の points.starting）
+rules = "fever-sanma"
+length = "single"
+tables = 512
+# fever1（20261223）・fever2（20261224）・fever1a（20261231）と重ならない値
+seed = 20270102
+# 学習のプロセスは合わせて 12（T2：torch 4・卓 8。fever2b と同じ）
+torch_threads = 4
+threads = 8
+# 報酬なし（オーナー 2026-12-23、CURRICULUM_V2 §17.2）：観測の reward 区画は 0、終わりの報酬（rewards・rewards_normalized）の値は持たない
+# （mj-py の dict に鍵を置かないので、読む所があれば KeyError で落ちる）。評価の reward・reward_2 は記録しない。フィーバーの報酬は [reward] の f1
+reward = "none"
+
+[model]
+layers = 4
+d_model = 256
+heads = 8
+ff = 1024
+cand_head = true
+cand_hidden = 64
+cand_v2 = true
+cand_kan = true
+predict = true
+predict_v2 = true
+opp_fact_width = 76
+yakuhai_fixed = true
+tenpai_bce = true
+obs_v2 = false
+obs_v3 = true
+han_step_head = true
+call_terms_v3 = true
+# §17.2・§16 の 1・3：広い卓の足した配列とルールの配列を状態トークンに足す（行動 370 は卓から決まる）
+fever_x = true
+# runs/fever1 の config.json と同じ（u83 で直した値。RECHECK_CORRECT_PLAN §8.4 の 0 の測りもこの値）
+delta_scale = 20.0
+rules_x3 = true
+# Q-学習-5 の答え：フィーバーの観測の版 2（相手の抜きでの昇格の近さ fever_opp。fever_x は今のまま）
+fever_opp = true
+
+[ppo]
+steps_per_update = 128
+minibatch = 512
+epochs = 2
+length_grouped = true
+adv_norm = "batch"
+gamma = 0.995
+lam = 0.95
+clip = 0.2
+call_ent_coef = 0.0
+# 新① と同じ（§8.1：ゼロから 3e-4、10 更新のウォームアップ、予定 134 の 3/4 の u100 で 3e-5 に下げきる）
+schedule_form = "warmup_floor"
+lr = 3e-4
+lr_final = 3e-5
+warmup_updates = 10
+total_updates = 134
+decay_frac = 0.75
+ent_coef = 0.01
+ent_coef_final = 0.001
+ent_hold = 50
+ent_decay_end = 150
+value_only_updates = 0
+# 新① と同じ帯（§8.1 の表の 3e-4、ゼロから）。広げない（D-169）
+kl_band = [0.0024, 0.042]
+clip_band = [0.027, 0.54]
+band_from = 10
+band_to = 50
+# Q-学習-3 の答え a：学習率の下限の段（方策の更新 101 から、total_updates 134 × decay_frac 0.75 ＝ 100.5）の帯を、101〜125 の実測から作る
+band_floor_make = [101, 125]
+# §18.5 の b（オーナー 2027-01-01）：集めの行を推論 1 回分ずつ GPU に移す（結果は 1 ビットも同じ。runs/fever1a_trial32 の u3 のメモリ不足の直し）
+h2d_rows = true
+# §8.7 の線 3（打ち比べ ÷ PPO の幹の勾配）を毎更新読むため（G5 の記録）。B では KL の項の勾配の割合（terms の kl_uniform）も読む
+grad_share_all = true
+# §18.6 の B：KL(一様 ‖ π) の重み β。方策の更新 u < 10 は 0.1、u ≥ 10 は 0.1 × (10/u)^1、u150 から 0（理由と見込みは §18.6）
+kl_uniform = 0.1
+kl_uniform_hold = 10
+kl_uniform_power = 1.0
+kl_uniform_zero_at = 150
+
+[reward]
+stage = "f1"
+stage_name = "フィーバーの①"
+shanten_coef = 0.1
+
+[pool]
+self_only = true
+
+[ckpt]
+every = 10
+keep = 3
+# fever1 と同じ（強さの線で fever1 の同じ更新と比べる）に、確かめの局面の組の u10 を足した
+model_snapshots = [10, 25, 50, 75, 100, 125, 134, 150, 175, 200, 225, 240]
+
+[samples]
+every = 10
+fresh_half = true
+games = 2
+games_sample = 2
+games_greedy = 4
+
+[eval]
+every = 25
+# §17.2：2,000 牌山（δ ＝ sd × 0.065 の見分けの強さ。牌山の数は sd に依らず約 1,855）
+walls = 2000
+duplicate = true
+memorials = 0
+gate = "vs_past_best"
+adopt = "significant"
+# §17.1：フィーバーの① は 4 回
+gate_streak = 4
+gate_min_updates = 100
+stop_training_on_gate = true
+ema_decay = 0.9
+light_every = 0
+predict_games = 400
+behavior_games = 600
+# 評価のプロセス：torch 2・卓 8（学習 12 と合わせて 22、オーナーの了解の例外）
+torch_threads = 2
+env_threads = 8
+
+[predict_loss]
+winner = 0.05
+delta = 0.05
+outcome_every = 8
+outcome_buffer_updates = 4
+outcome_rows_per_update = 16000
+branch_per_update = 0.05
+win_class = 0.05
+han_step = 0.05
+
+[recheck]
+# 形は 6b（RECHECK_CORRECT_PLAN §8、r6b_cur_h）と同じ：S/E（se_sign_agree false）・案 L（strength "logit"、sigma_ref は u0 の 0 の測りの値 §8.5）・H・
+# branch_chunk 1024（§3.3）。違うのは reps・per_update（§8.12 の力の直し）と coef（この形で測り直す）だけ（CURRICULUM_V2 §18.5）
+# §18.6 の B：打ち直しは使わない（下の値は A の写しのまま残すが、enabled false なので使われない）
+enabled = false
+selection = "uniform"
+per_update = 1000
+frac = 0.0005
+cands = "all"
+call_pairs = true
+strength = "logit"
+# §2.1 の H：候補ごとに、今の位置が s の向きに |s| まで届いたら押さない
+logit_stop = true
+sigma_ref = 0.05387879257882586
+se_split = true
+se_sign_agree = false
+# §18.5 の力の直し（§8.12 の案 a ＋ c1）：1 局面 64 回（S 32・E 32）、1 更新に打ち直す判断の見込み 1,000（3 更新の試しで決める。§18.5）
+reps = 64
+target_center = "now"
+weight_once = true
+target_form = "linear"
+spread = true
+rows_per_minibatch = 32
+# §2.4 の決まりで、この力の形で測り直す（§18.5。測るまでの仮の値は 6b と同じ 0.3）
+coef = 0.3
+max_per_step = 16
+branch_chunk = 1024
+record_picks = true
+record_all = true
+
+[watch]
+# 打ち直しがないので、打ち直しの記録の見張りも使わない
+recheck = false
+# §2.1 の H の見張り（知らせるだけ）。§8.7 の線 2 の物差しと同じ
+logit_spread = true
+
+[gpu]
+memory_fraction = 0.45
+eval_memory_fraction = 0.1
+alloc_conf = "expandable_segments:True"
+grad_checkpoint = true
+
+[aux]
+opp_hand = 0.3
+opp_shanten = 0.3
+opp_tenpai = 0.3
+opp_waits = 0.3
