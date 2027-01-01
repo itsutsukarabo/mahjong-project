@@ -188,6 +188,42 @@ test("nuki: the button appears only over the picked norths, in the row of the bu
   expect(mine.map((l) => l.tsumogiri)).toEqual([true, false]);
 });
 
+test("nuki on a tile-set table (T4e): a gold north and a plain north are picked by their own names, and the gold one is pulled as Ng", async ({ page }) => {
+  // 天鳳四麻に北抜きと、効果 4（和了に使える抜き牌）の付いた北 黒 2・金 2（フィーバーの T4e-ii〔10f73225〕で北抜き × tiles.set が使える）。
+  // 種 0xf は親（人）の配牌に金の北と黒の北が 1 枚ずつ（天鳳三麻は萬子の欄が固定なので牌の設定を使えない）
+  const kinds = [..."mps"].flatMap((x) => [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `${n}${x}`)).concat(["E", "S", "W", "N", "P", "F", "C"]);
+  const set = kinds.map((t) => ({ tile: t, color: "plain", count: t === "N" ? 2 : 4, effects: t === "N" ? [[4, 1]] : ([] as number[][]) }));
+  set.splice(kinds.indexOf("N") + 1, 0, { tile: "N", color: "gold", count: 2, effects: [[4, 1]] });
+  const edits = { "kita.mode": "nukidora", "tiles.red_fives.m": 0, "tiles.red_fives.p": 0, "tiles.red_fives.s": 0, "tiles.set": set };
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.addInitScript((e) => localStorage.setItem("game.ruleEdits", JSON.stringify({ base: "tenhou-yonma", edits: e })), edits);
+  await page.goto("/game.html?autostart=1&seed=0xf&seat=0&botdelay=0&anim=0&hideseed=1&time=none&rules=tenhou-yonma");
+  await ready(page);
+  const choices = (await page.evaluate(() => window.__game.choices()))!;
+  expect(choices.filter((c) => c.startsWith("kita"))).toEqual(["kita:Ng", "kita:N"]);
+  // 金の北も黒の北も表の絵（裏でない）
+  await expect(page.locator('#table .slot[data-action="dahai:Ng"] .tile-back')).toHaveCount(0);
+  await page.locator('#controls button[data-kind="nuki"]').click();
+  await expect(page.locator("#hint")).toContainText("抜く北を選んで");
+  // 選んだ牌の名前のままの行動（金の北は kita:Ng、黒の北は kita:N）
+  await pickTile(page, "Ng");
+  expect((await look(page)).buttons[0]!.action).toBe("kita:Ng");
+  await pickTile(page, "N");
+  expect((await look(page)).buttons[0]!.action).toBe("kita:Ng+kita:N");
+  await page.locator('#table .slot[data-action="dahai:N"]').click();
+  expect((await look(page)).buttons[0]!.action).toBe("kita:Ng");
+  await page.locator("#controls button[data-over]").click();
+  await expect.poll(() => page.evaluate(() => window.__game.sent().at(-1))).toBe("kita:Ng");
+  await page.waitForFunction(() => window.__game.choices() !== null || window.__game.over());
+  const mine = (await page.evaluate(() => window.__game.lines())).filter((l) => l.type === "kita" && l.actor === 0);
+  expect(mine.map((l) => (l as { pai?: string }).pai)).toEqual(["Ng"]);
+  // 抜いた後も、黒の北は選択肢に残る
+  expect((await page.evaluate(() => window.__game.choices()))?.filter((c) => c.startsWith("kita"))).toContain("kita:N");
+  expect(errors).toEqual([]);
+});
+
 test("nuki all: one press takes every north held, one by one, then asks again", async ({ page }) => {
   const s = scenario("kita_drawn");
   await open(page, s);
