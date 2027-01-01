@@ -125,6 +125,9 @@ jobs:
         run: |
           # chromium に要らない Microsoft の apt の置き場を外す（403 を返すと apt-get update ごと落ちる。CI 49590439582）
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* /etc/apt/sources.list.d/azure-cli.*
+          # apt の取り込みが止まった置き場の前で待ち続けないよう、30 秒で諦めて次の置き場へ・3 回まで取り直す
+          # （CI 53093285691、1/1 14:15 JST：azure の置き場の Packages を 20 分待って段の上限で止まった）
+          printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\n' | sudo tee /etc/apt/apt.conf.d/99mj-timeouts > /dev/null
           if [ "${{ steps.pw-cache.outputs.cache-hit }}" = "true" ]; then
             npx playwright install-deps chromium
           else

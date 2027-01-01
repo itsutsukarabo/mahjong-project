@@ -2063,3 +2063,27 @@ def test_check_summary_does_not_end_the_check_when_a_log_has_no_matching_line(tm
     assert "sum=0 passed, 0 failed, 0 skipped" in r.stdout, (r.returncode, r.stdout, r.stderr)
     assert "error TS2322" in r.stdout and "TESTS FAILED" in r.stdout, r.stdout
     assert r.returncode == 1  # 落ちたことは変わらない
+
+
+def test_every_playwright_install_in_the_workflows_sets_apt_timeouts_first():
+    # apt に時間の上限がないと、止まった置き場の前で待ち続ける（CI 52652635966 は 6 時間、CI 53093285691〔2027-01-01 14:15 JST〕は
+    # azure の置き場の Packages を 20 分待って「Playwright browser」の段の上限で止まった）。playwright の install（apt を使う）の前に、
+    # 同じ段で 30 秒の上限と 3 回の取り直しを apt の設定に書く
+    conf = "sudo tee /etc/apt/apt.conf.d/99mj-timeouts"
+    seen = 0
+    for wf in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+        lines = wf.read_text(encoding="utf-8").splitlines()
+        for i, line in enumerate(lines):
+            if "npx playwright install" not in line:
+                continue
+            seen += 1
+            # 同じ run の塊（上へたどって「run: |」まで）に、設定を書く行がある
+            j = i
+            while j > 0 and "run: |" not in lines[j]:
+                j -= 1
+            block = lines[j:i]
+            assert any(conf in x for x in block), f"{wf.name}:{i + 1}"
+            text = next(x for x in block if conf in x)
+            for key in ('Acquire::Retries "3"', 'Acquire::http::Timeout "30"', 'Acquire::https::Timeout "30"'):
+                assert key in text, (wf.name, key)
+    assert seen >= 5, seen  # ci.yml の 2 つ・nightly・stream-soak・web-snapshots
