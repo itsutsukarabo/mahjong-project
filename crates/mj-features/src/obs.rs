@@ -415,10 +415,27 @@ const N_REWARD: usize = 6;
 const N_CRITIC: usize = 3 * 34 + 34 + 34 + 3;
 
 impl Observer {
+    /// シャンテン数・待ちの答えを覚えない観測（[`ShantenCalc::with_memo`] を使わない前の道）。
+    /// 覚える道と答えが同じことを比べるテスト（tests/obs_memo_same.rs）のためのもの
+    #[doc(hidden)]
+    pub fn without_memo(rules: &Rules) -> Self {
+        Self {
+            calc: ShantenCalc::for_rules(rules),
+            ..Self::new(rules)
+        }
+    }
+
+    /// シャンテン数・待ちの答えを覚える観測か（[`Self::without_memo`] は偽）
+    #[doc(hidden)]
+    pub fn memo_on(&self) -> bool {
+        self.calc.has_memo()
+    }
+
     pub fn new(rules: &Rules) -> Self {
         Self {
             rules: rules.clone(),
-            calc: ShantenCalc::for_rules(rules),
+            // 1 行の観測で同じ手を何度も数えるので覚える（行ごとに `forget`。答えは覚えない時と同じ）
+            calc: ShantenCalc::for_rules(rules).with_memo(),
             forms: Forms::of(rules),
             rule_features: rule_features(rules),
             scale: points_scale(rules),
@@ -478,6 +495,7 @@ impl Observer {
         choices: &[Action],
         reward: &RewardInput,
     ) -> (Observation, State) {
+        self.calc.forget();
         let view = seat_view(&self.rules, events, seat);
         let (critic, aux) = self.hidden(events, seat);
         let (st, tokens) = self.replay(&view, seat);

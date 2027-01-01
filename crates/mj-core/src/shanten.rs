@@ -43,6 +43,15 @@ pub struct ShantenCalc {
     many: bool,
     /// 1色の枚数（5進数の符号）→ 分解の候補（パレート最小）
     cache: RefCell<HashMap<u32, Arc<[Mdg]>>>,
+    /// 頼んだ時だけ覚える答え（[`Self::with_memo`]）。`new`・`for_rules` では `None` で、今の道のまま
+    memo: Option<RefCell<Memo>>,
+}
+
+/// [`ShantenCalc::shanten`]・[`ShantenCalc::waits`] の答えの覚え（手と副露の数・門前かが鍵。ルールは計算器が持つので鍵に入れない）
+#[derive(Debug, Clone, Default)]
+struct Memo {
+    shanten: HashMap<(KindCounts, u8), i8>,
+    waits: HashMap<(KindCounts, bool), u64>,
 }
 
 /// 面子・搭子・孤立牌の数。
@@ -166,6 +175,28 @@ impl ShantenCalc {
             forms: None,
             many: false,
             cache: RefCell::new(HashMap::new()),
+            memo: None,
+        }
+    }
+
+    /// 同じ手の [`Self::shanten`]・[`Self::waits`] の答えを覚える計算器にする（観測を作る所だけが使う。
+    /// 1 行の観測で同じ手を何度も数えるため）。答えは覚えない時と同じ。覚えは [`Self::forget`] で捨てる
+    pub fn with_memo(mut self) -> Self {
+        self.memo = Some(RefCell::new(Memo::default()));
+        self
+    }
+
+    /// 覚える計算器か（[`Self::with_memo`]）
+    pub fn has_memo(&self) -> bool {
+        self.memo.is_some()
+    }
+
+    /// 覚えた答えを捨てる（覚えない計算器では何もしない）
+    pub fn forget(&self) {
+        if let Some(m) = &self.memo {
+            let mut m = m.borrow_mut();
+            m.shanten.clear();
+            m.waits.clear();
         }
     }
 
@@ -209,6 +240,18 @@ impl ShantenCalc {
 
     /// 待ち（34 種のビット）。シャンテン数と同じ和了の形で数える
     pub fn waits(&self, hand: &KindCounts, closed: bool) -> u64 {
+        let Some(memo) = &self.memo else {
+            return self.waits_uncached(hand, closed);
+        };
+        if let Some(&w) = memo.borrow().waits.get(&(*hand, closed)) {
+            return w;
+        }
+        let w = self.waits_uncached(hand, closed);
+        memo.borrow_mut().waits.insert((*hand, closed), w);
+        w
+    }
+
+    fn waits_uncached(&self, hand: &KindCounts, closed: bool) -> u64 {
         match &self.forms {
             // 引けない種類（使わない種類・手にその種類の全部がある種類）は待ちにしない（1 種類 4 枚のルールでは `agari::waits` のまま）
             None => {
@@ -235,6 +278,18 @@ impl ShantenCalc {
 
     /// 一般形・七対子・国士無双の最小。`melds` は副露（暗槓を含む）の数。
     pub fn shanten(&self, hand: &KindCounts, melds: u8) -> i8 {
+        let Some(memo) = &self.memo else {
+            return self.shanten_uncached(hand, melds);
+        };
+        if let Some(&s) = memo.borrow().shanten.get(&(*hand, melds)) {
+            return s;
+        }
+        let s = self.shanten_uncached(hand, melds);
+        memo.borrow_mut().shanten.insert((*hand, melds), s);
+        s
+    }
+
+    fn shanten_uncached(&self, hand: &KindCounts, melds: u8) -> i8 {
         let mut s = self.shanten_standard(hand, melds);
         if melds == 0 {
             s = s.min(self.closed_forms(hand));
@@ -513,6 +568,57 @@ mod tests {
 
     fn names(v: &[TileKind]) -> Vec<String> {
         v.iter().map(|k| k.to_string()).collect()
+    }
+
+    /// 覚える計算器（`with_memo`）の答えは、副露の数・門前かが違う同じ手でも、覚えない計算器と同じ。`forget` で覚えが空になる
+    #[test]
+    fn memo_keeps_melds_and_closed_apart() {
+        for rules in [
+            crate::rules::presets::tenhou_sanma(),
+            crate::rules::presets::fever_sanma(),
+        ] {
+            let plain = ShantenCalc::for_rules(&rules);
+            let memo = ShantenCalc::for_rules(&rules).with_memo();
+            let hands = [
+                "19m19p19s1234567z",
+                "19m19p19s123456z",
+                "1199m1199p1199s7z",
+                "99m123p45678s",
+                "123m456p789s1112z",
+            ];
+            // 2 回ずつ：1 回目は覚え、2 回目は覚えから引く
+            for _ in 0..2 {
+                for h in hands.map(hand) {
+                    for m in 0..=2 {
+                        assert_eq!(memo.shanten(&h, m), plain.shanten(&h, m), "{h:?} {m}");
+                    }
+                    for closed in [true, false] {
+                        assert_eq!(
+                            memo.waits(&h, closed),
+                            plain.waits(&h, closed),
+                            "{h:?} {closed}"
+                        );
+                    }
+                }
+            }
+            let h = hand("19m19p19s1234567z");
+            assert_ne!(
+                plain.shanten(&h, 0),
+                plain.shanten(&h, 1),
+                "the test needs melds to matter"
+            );
+            let h = hand("19m19p19s1234567z");
+            assert_ne!(
+                plain.waits(&h, true),
+                plain.waits(&h, false),
+                "the test needs closed to matter"
+            );
+            let m = memo.memo.as_ref().expect("memo");
+            assert!(!m.borrow().shanten.is_empty() && !m.borrow().waits.is_empty());
+            memo.forget();
+            assert!(m.borrow().shanten.is_empty() && m.borrow().waits.is_empty());
+            assert!(plain.memo.is_none());
+        }
     }
 
     #[test]

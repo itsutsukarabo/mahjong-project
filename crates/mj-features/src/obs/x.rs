@@ -104,6 +104,7 @@ fn yaku_fields(d: &[i8; YAKU_DIST]) -> [f32; YAKU_DIST] {
 impl Observer {
     /// OBS_V2 の足した配列（[`ObservationX`]）。引数は [`Observer::observe`] と同じ
     pub fn observe_x(&self, events: &[Event], seat: u8, choices: &[Action]) -> ObservationX {
+        self.calc.forget();
         let view = seat_view(&self.rules, events, seat);
         let (st, tokens) = self.replay(&view, seat);
         debug_assert_eq!(st.token_red.len(), tokens.len());
