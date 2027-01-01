@@ -203,8 +203,10 @@ test("nuki on a tile-set table (T4e): a gold north and a plain north are picked 
   await ready(page);
   const choices = (await page.evaluate(() => window.__game.choices()))!;
   expect(choices.filter((c) => c.startsWith("kita"))).toEqual(["kita:Ng", "kita:N"]);
-  // 金の北も黒の北も表の絵（裏でない）
-  await expect(page.locator('#table .slot[data-action="dahai:Ng"] .tile-back')).toHaveCount(0);
+  // 金の北は金の絵、黒の北は黒の絵（render-2d の data-face、配信の 894a7c38：描いた絵のファイルの名前。色の違う絵・裏はここで落ちる）
+  const faces = () => page.evaluate(() => Object.fromEntries(["Ng", "N"].map((t) => [t, [...document.querySelectorAll<HTMLElement>(`#table .slot[data-action="dahai:${t}"] .tile`)].map((e) => e.dataset.face ?? "")])));
+  // 色の牌の一枚絵は卓のルールを読んでから作り直す（render-2d の useTableRules）ので、初めの一瞬は金の北が裏で描かれる。作り直した後を待つ
+  await expect.poll(faces).toEqual({ Ng: ["Pei-Gold"], N: ["Pei"] });
   await page.locator('#controls button[data-kind="nuki"]').click();
   await expect(page.locator("#hint")).toContainText("抜く北を選んで");
   // 選んだ牌の名前のままの行動（金の北は kita:Ng、黒の北は kita:N）
@@ -219,6 +221,9 @@ test("nuki on a tile-set table (T4e): a gold north and a plain north are picked 
   await page.waitForFunction(() => window.__game.choices() !== null || window.__game.over());
   const mine = (await page.evaluate(() => window.__game.lines())).filter((l) => l.type === "kita" && l.actor === 0);
   expect(mine.map((l) => (l as { pai?: string }).pai)).toEqual(["Ng"]);
+  // 抜いた金の北は、人の席の抜き牌の所に金の絵で並ぶ（手牌の金の北はなくなる）
+  await expect.poll(() => page.evaluate(() => [...document.querySelectorAll<HTMLElement>('#table .tile[data-face="Pei-Gold"]')].map((e) => e.closest(".slot") === null))).toEqual([true]);
+  await expect.poll(faces).toEqual({ Ng: [], N: ["Pei"] });
   // 抜いた後も、黒の北は選択肢に残る
   expect((await page.evaluate(() => window.__game.choices()))?.filter((c) => c.startsWith("kita"))).toContain("kita:N");
   expect(errors).toEqual([]);
