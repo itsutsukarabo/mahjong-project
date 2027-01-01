@@ -4,8 +4,8 @@
 // ?nuki=N 北以外も抜く卓（フィーバー三麻）で、抜いた牌を N 枚（0〜8）にする ?rows=stream で、対戦だけの行の代わりに配信だけの行を出す
 // ?font=bundled 同梱の字体（@mj/fonts）を読み込んでから描く
 import type { Meld, ReplayMeta, SeatView, TableView } from "@mj/log-types";
-import { type FixedOptions, type FixedScreen, type LayoutOptions, ResultShow, type TileStates, type RenderOptions, applyStates, captureRects, computeMetrics, css, ensureTileSprite, paintOverlay, paintSelfHand, playCues, prepareTiles, render, renderFixed, tableKindNow, useTableRules } from "@mj/render-2d";
-import { type CueOptions, cuesBetween } from "@mj/table-model";
+import { type FixedOptions, type FixedScreen, type LayoutOptions, ResultShow, type TileStates, type RenderOptions, applyStates, captureRects, computeMetrics, css, ensureTileSprite, paintOverlay, paintSelfHand, playCues, prepareTiles, render, renderFixed, tableKindNow, tileEffectsEl, tilesNow, useTableRules } from "@mj/render-2d";
+import { type CueOptions, cuesBetween, tileSetOf } from "@mj/table-model";
 import { useBundledFont } from "@mj/fonts";
 import { GAME_ROWS_2D, SHARED_ROWS_2D, STREAM_ROWS_2D, actionRows2D, nukiRows, screenFit } from "@mj/table-overlay";
 
@@ -117,6 +117,8 @@ declare global {
       scale(): number;
       /** 卓のルール（牌譜の 1 行目の rules）。和了の窓の点の書き方が変わる */
       rules(rules: unknown): Promise<unknown>;
+      /** 牌の効果の一覧（render-2d の tileEffectsEl。対戦の対局中のパネルと同じ部品）を、今の牌の描き方（tilesNow）で host に描く（REPLAY_TILES_UI §3.1） */
+      effects(host: HTMLElement, rules: unknown): boolean;
       tile(key: string): ReturnType<FixedScreen["anchors"]["tile"]>;
       states(s: TileStates): number;
       /** 卓を描かずに、重ねる表示だけ・手前の手牌だけを host に描く */
@@ -157,6 +159,11 @@ window.__fixed = {
   showRedraw: () => redrawShow?.(),
   scale: () => scale,
   rules: async (r) => useTableRules(r as Parameters<typeof useTableRules>[0]),
+  effects(host, r) {
+    const box = tileEffectsEl(tileSetOf(r as Parameters<typeof tileSetOf>[0]).rows, tilesNow());
+    host.replaceChildren(...(box ? [box] : []));
+    return box !== null;
+  },
   tile: (key) => last.anchors.tile(key),
   states: (s) => applyStates(screen, s),
   overlayOnly: (host, rects) => paintOverlay(host, view, rects, options()),
