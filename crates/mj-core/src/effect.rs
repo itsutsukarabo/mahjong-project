@@ -132,7 +132,8 @@ pub const EFFECTS: &[EffectInfo] = &[
         13,
         &[(Site::AliceFall, Amount::Value)],
         "",
-        false,
+        // 段 2 の T5 で作った（新しいアリスの転落カウントの初期値）
+        true,
     ),
     row(
         Effect::NukiUsable,
@@ -407,8 +408,8 @@ mod tests {
             sites(Effect::ScoreDigit),
             &[(Site::ChipsAdd, Amount::MaxDigitOfScore)]
         );
-        // まだ作っていない効果（3・4・5・6）は made が偽（validate が断る）
+        // まだ作っていない効果（4・5・6）は made が偽（validate が断る）。3 は T5 で作った
         let made: Vec<u16> = EFFECTS.iter().filter(|r| r.made).map(|r| r.id).collect();
-        assert_eq!(made, [1, 2, 7, 8]);
+        assert_eq!(made, [1, 2, 3, 7, 8]);
     }
 }

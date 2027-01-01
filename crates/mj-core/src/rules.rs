@@ -807,6 +807,11 @@ pub const ADDED_KEYS: &[(&str, &str)] = &[
     ("calls.furiten_tsumo", "true"),
     // 2026-12-31：牌の設定（段 2 の T4、CUSTOM_TILES_PLAN §2.3。今のプリセットはどれも空、空なら書き出さない）
     ("tiles.set", "[]"),
+    // 2027-01-01：新しいアリス（段 2 の T5、CUSTOM_TILES_PLAN §6.1。今のプリセットはどれも none）
+    ("alice.on_riichi", "\"none\""),
+    ("alice.on_closed", "\"none\""),
+    ("alice.on_open", "\"none\""),
+    ("alice.hit_chips", "1"),
 ];
 
 rule_enum! {
@@ -1089,6 +1094,24 @@ pub struct AliceRules {
     pub fall_start: AliceFallStart,
     /// 役満の和了にもヒットの点を足す（Q-A18 の A）。リーチのみの出和了は、ヒットがあれば役満でなくなる（FS §3）ので別
     pub hits_on_yakuman: bool,
+    /// 新しいアリス（段 2 の T5、CUSTOM_TILES_PLAN §6.1）：立直して門前の和了でめくるか・どの判定か。2027-01-01 に足した。足す前の動作は `none`
+    pub on_riichi: NewAlice,
+    /// 新しいアリス：立直していない門前の和了（暗槓だけの手も門前）
+    pub on_closed: NewAlice,
+    /// 新しいアリス：副露した手の和了
+    pub on_open: NewAlice,
+    /// 新しいアリスの 1 ヒットあたりの祝儀の枚数（祝儀の種類 `alice_hit`。点には足さない。CUSTOM_TILES_PLAN §6.1、Q17・Q-フィーバー-21 の答え）。
+    /// 2027-01-01 に足した。足す前の動作は 1（新しいアリスのない卓では使わない）
+    pub hit_chips: u8,
+}
+
+impl AliceRules {
+    /// 新しいアリス（`on_riichi`・`on_closed`・`on_open` のどれか）を使う卓か
+    pub fn new_alice(&self) -> bool {
+        [self.on_riichi, self.on_closed, self.on_open]
+            .iter()
+            .any(|m| *m != NewAlice::None)
+    }
 }
 
 impl Default for AliceRules {
@@ -1101,6 +1124,10 @@ impl Default for AliceRules {
             mode_other: AliceMode::AliceAlice,
             fall_start: AliceFallStart::RainbowCount,
             hits_on_yakuman: false,
+            on_riichi: NewAlice::None,
+            on_closed: NewAlice::None,
+            on_open: NewAlice::None,
+            hit_chips: 1,
         }
     }
 }
@@ -1191,6 +1218,26 @@ rule_enum! {
         AliceAlice = "alice_alice" => "ヒットはアリス（同じ牌）、アリスで外れたら転落カウント −1",
         TulipAlice = "tulip_alice" => "ヒットはチューリップ（同じ種類で ±1）、アリスで外れたら（チューリップでヒットしても）転落カウント −1",
         TulipTulip = "tulip_tulip" => "ヒットはチューリップ、チューリップで外れたときだけ転落カウント −1",
+    }
+}
+
+rule_enum! {
+    /// 新しいアリスの判定（ヒットと転落は同じ判定。CUSTOM_TILES_PLAN §6.1）
+    NewAlice {
+        None = "none" => "めくらない",
+        Tulip = "tulip" => "チューリップ（ヒットも転落も、同じ種類で ±1）",
+        Alice = "alice" => "アリス（ヒットも転落も、同じ牌）",
+    }
+}
+
+impl NewAlice {
+    /// 今の判定の種類に当てる（`alice` は `alice_alice`、`tulip` は `tulip_tulip`。§6.1）。`none` は None
+    pub fn mode(self) -> Option<AliceMode> {
+        match self {
+            NewAlice::None => None,
+            NewAlice::Tulip => Some(AliceMode::TulipTulip),
+            NewAlice::Alice => Some(AliceMode::AliceAlice),
+        }
     }
 }
 
@@ -1621,6 +1668,14 @@ impl Rules {
                     "points.scoring",
                 ],
                 "draws.nagashi_value mangan needs points.scoring fu_han (han_linear has no mangan)"
+                    .into(),
+            );
+        }
+        // 段 2 の T5：新しいアリス（`alice.on_*`）は、今のアリス（`alice.enabled`、フィーバー）と一緒に使えない（CUSTOM_TILES_PLAN §6.1）
+        if self.alice.enabled && self.alice.new_alice() {
+            errs.push(
+                &["alice.enabled", "alice.on_riichi"],
+                "alice.on_riichi, alice.on_closed and alice.on_open must be none with alice.enabled"
                     .into(),
             );
         }

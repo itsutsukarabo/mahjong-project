@@ -13,7 +13,7 @@ export interface EffectRow {
 export const EFFECTS: readonly EffectRow[] = [
   { id: 1, name: "dora", title: "ドラ", max: 13, made: true },
   { id: 2, name: "chips", title: "祝儀", max: 100, made: true },
-  { id: 3, name: "alice_fall", title: "転落カウント", max: 13, made: false },
+  { id: 3, name: "alice_fall", title: "転落カウント", max: 13, made: true },
   { id: 4, name: "nuki_usable", title: "和了に使える抜き牌", max: 13, made: false },
   { id: 5, name: "nuki_dead", title: "和了に使えない抜き牌", max: 13, made: false },
   { id: 6, name: "auto_tsumo", title: "自動ツモ", max: 0, made: false },

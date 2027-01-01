@@ -55,8 +55,9 @@ fn err<T>(msg: impl Into<String>) -> Result<T, LogError> {
 /// 牌譜に書く版（LOG_FORMAT §3.1、オーナー 2026-12-16・2026-12-18）：フィーバーの欄・表記が出るルール（フィーバーの発動の条件・フィ萬とバ萬・虹 7・アリス）だけ 0.9。
 /// ほかは 0.6 のまま（天鳳三麻・雀魂三麻の牌譜は 1 バイトも変わらない）
 pub fn format_version_for(rules: &Rules) -> &'static str {
-    // 新しい形の卓は 1.0（今の 8 つのプリセットは tiles.set が空なので、下の 0.6・0.9 の決め方のまま）
-    if !rules.tiles.set.is_empty() {
+    // 新しい形の卓（tiles.set か新しいアリス alice.on_*。段 2 の T4・T5）は 1.0。今の 8 つのプリセットはどちらもないので、
+    // 下の 0.6・0.9 の決め方のまま（Q-フィーバー-8 の答えの 2）
+    if new_form(rules) {
         return FORMAT_VERSION_SET;
     }
     let r = &rules.tiles.rainbow_sevens;
@@ -73,20 +74,25 @@ pub fn format_version_for(rules: &Rules) -> &'static str {
     }
 }
 
+/// 版 1.0 で書く新しい形の卓か：牌の設定 `tiles.set` があるか、新しいアリス（`alice.on_*` のどれかが `none` でない）
+fn new_form(rules: &Rules) -> bool {
+    !rules.tiles.set.is_empty() || rules.alice.new_alice()
+}
+
 /// 読める版か、版とルールが合うかを確かめる（LOG_FORMAT §3.1）。知らない版は黙って欄を捨てずに断る
 pub fn check_version(version: &str, rules: &Rules) -> Result<(), LogError> {
     known_version(version)?;
     // 新しい形の卓 ↔ 1.0（どちらか片方だけなら断る）
-    match (!rules.tiles.set.is_empty(), version == FORMAT_VERSION_SET) {
+    match (new_form(rules), version == FORMAT_VERSION_SET) {
         (true, true) => return Ok(()),
         (true, false) => {
             return err(format!(
-                "牌の設定（tiles.set）の卓の牌譜なのに、版が {version} です（この卓の牌譜は {FORMAT_VERSION_SET}）"
+                "牌の設定（tiles.set）か新しいアリス（alice.on_*）の卓の牌譜なのに、版が {version} です（この卓の牌譜は {FORMAT_VERSION_SET}）"
             ));
         }
         (false, true) => {
             return err(format!(
-                "版 {FORMAT_VERSION_SET} は牌の設定（tiles.set）の卓の牌譜だけの版です"
+                "版 {FORMAT_VERSION_SET} は牌の設定（tiles.set）か新しいアリス（alice.on_*）の卓の牌譜だけの版です"
             ));
         }
         (false, false) => {}

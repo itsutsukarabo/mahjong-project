@@ -2655,7 +2655,20 @@ impl Kyoku {
                 *s += d;
             }
             if rules.chips.enabled {
-                self.hora_chips(w, loser, tile, &r, scores_before[usize::from(w)]);
+                // 新しいアリスのヒット（祝儀の種類 `alice_hit`。今のアリスのヒットは点なので 0。段 2 の T5）
+                let alice_hits = if rules.alice.new_alice() {
+                    alice.as_ref().map_or(0, |a| a.hits)
+                } else {
+                    0
+                };
+                self.hora_chips(
+                    w,
+                    loser,
+                    tile,
+                    &r,
+                    scores_before[usize::from(w)],
+                    alice_hits,
+                );
             }
             let p = &self.players[usize::from(w)];
             let mut tehai = p.tiles();
@@ -2765,8 +2778,12 @@ impl Kyoku {
         // 段 F1-3：アリス（立直した人の和了。裏ドラは `evaluate_win` で開いた後）
         let alice = self.alice_for(p, tile, tsumo);
         let hits = alice.as_ref().map_or(0, |a| a.hits);
-        // リーチのみの出和了は、1 ヒットでもしたら役満にしない（立直 1 翻、昇格なし。FS §3）
-        let r = if hits > 0 && r.yaku.iter().any(|y| y.yaku == Yaku::RiichiOnly) {
+        // リーチのみの出和了は、1 ヒットでもしたら役満にしない（立直 1 翻、昇格なし。FS §3）。今のアリス（`alice.enabled`）だけ：
+        // 新しいアリスはヒットがあっても役満のまま（CUSTOM_TILES_PLAN §6.1、要件 §2.5）
+        let r = if self.rules.alice.enabled
+            && hits > 0
+            && r.yaku.iter().any(|y| y.yaku == Yaku::RiichiOnly)
+        {
             let mut plain = (*self.rules).clone();
             plain.yaku.riichi_only_ron_yakuman = false;
             self.evaluate_win_with(&plain, w, &hand, tile, tsumo, rinshan, chankan, houtei)?
@@ -2780,7 +2797,9 @@ impl Kyoku {
                 .flatten()
                 .map(|s| (s, r.base))
         });
-        let (deltas, points) = self.hora_gain(w, loser, &r, pao, honba_on, hits);
+        // 新しいアリスのヒットは祝儀だけで、点には足さない（§6.1。祝儀は `hora_chips`）
+        let point_hits = if self.rules.alice.enabled { hits } else { 0 };
+        let (deltas, points) = self.hora_gain(w, loser, &r, pao, honba_on, point_hits);
         Some((r, alice, pao, deltas, points))
     }
 
@@ -2788,6 +2807,9 @@ impl Kyoku {
     /// 手牌は手の中の牌・和了牌・暗槓（Q-A25）・抜きドラ。めくる列はカンドラの表示牌の左の列から、まだツモっていない上段だけ（Q-A3・A6）。
     /// 毎回同じ位置から（ダブロンも。Q-A5）
     fn alice_for(&self, p: &Player, tile: Tile, tsumo: bool) -> Option<crate::alice::AliceRun> {
+        if self.rules.alice.new_alice() {
+            return self.new_alice_for(p, tile, tsumo);
+        }
         if !self.rules.alice.enabled || !self.fixed_rinshan() || p.riichi.is_none() {
             return None;
         }
@@ -2816,6 +2838,69 @@ impl Kyoku {
         let pocchi = tsumo && self.drawn.is_some_and(|d| d.variant() == Variant::Pocchi);
         let mode = crate::alice::mode_for(&self.rules.alice, tsumo, ippatsu, pocchi);
         Some(crate::alice::run_with(&self.rules, mode, &row, &hand))
+    }
+
+    /// 段 2 の T5：新しいアリス（CUSTOM_TILES_PLAN §6.1）。立直して門前は `on_riichi`、立直していない門前（暗槓だけも）は `on_closed`、
+    /// 副露した手は `on_open`。ヒットと転落は同じ判定。手牌は手の中・和了牌・副露・抜いた牌（今の `alice_for` と同じ範囲。牌の設定の卓は
+    /// 抜いた牌の列そのもの）。転落カウントの初期値は手牌の効果 3 の数の和。めくる列は、`fixed_rinshan` なら今のアリスと同じ、
+    /// 天鳳の山の形（`dead_wall_constant`）なら §15.3 の順（[`crate::alice::dead_wall_spots`]）
+    fn new_alice_for(&self, p: &Player, tile: Tile, tsumo: bool) -> Option<crate::alice::AliceRun> {
+        let a = &self.rules.alice;
+        let which = if p.riichi.is_some() {
+            a.on_riichi
+        } else if p.closed() {
+            a.on_closed
+        } else {
+            a.on_open
+        };
+        let mode = which.mode()?;
+        let mut hand = p.tiles();
+        if !tsumo {
+            hand.push(tile);
+        }
+        for m in &p.melds {
+            hand.extend(m.tiles.iter().copied());
+        }
+        if self.nuki_set.is_some() {
+            hand.extend(p.pulled.iter().copied());
+        } else {
+            for k in TileKind::all() {
+                hand.extend(std::iter::repeat_n(
+                    Tile::nuki(k),
+                    usize::from(p.nuki[k.index()]),
+                ));
+            }
+        }
+        let row: Vec<Tile> = if self.fixed_rinshan() {
+            let layout = crate::wall_layout::FixedRinshan {
+                pile_len: self.pile.len(),
+                rinshan_tiles: self.rinshan.len(),
+            };
+            let columns = (self.pile.len() - self.back) / 2;
+            crate::alice::row(&layout, &self.pile, self.front, columns)
+        } else {
+            let w = &self.rules.wall;
+            let kans: usize = self.kans.iter().map(|&k| usize::from(k)).sum();
+            crate::alice::dead_wall_spots(
+                self.pile.len(),
+                self.front,
+                usize::from(self.rinshan_draws),
+                kans,
+                usize::from(w.rinshan_max),
+                usize::from(w.dead_wall),
+                usize::from(w.dora_indicator_slots),
+            )
+            .into_iter()
+            .filter_map(|s| match s {
+                crate::alice::Spot::Dora(m) => self.dora_indicators.get(m).copied(),
+                crate::alice::Spot::Pile(i) => self.pile.get(i).copied(),
+            })
+            .collect()
+        };
+        let table = crate::tile_table::TileTable::of(&self.rules.tiles);
+        let fall = table.site_sum(Site::AliceFall, &hand, &Position::default());
+        let fi_ba = self.rules.tiles.manzu == crate::rules::Manzu::OnesSevensFiBa;
+        Some(crate::alice::run(mode, fall, &row, &hand, fi_ba))
     }
 
     /// 包の人と、包の対象の役満の基本点
@@ -2872,11 +2957,19 @@ impl Kyoku {
         score::hora_deltas(&self.rules, ctx, w, loser, r.base, pao, honba_on)
     }
 
-    fn hora_chips(&mut self, w: u8, loser: Option<u8>, tile: Tile, r: &WinResult, score: i32) {
+    fn hora_chips(
+        &mut self,
+        w: u8,
+        loser: Option<u8>,
+        tile: Tile,
+        r: &WinResult,
+        score: i32,
+        alice_hits: u32,
+    ) {
         let p = &self.players[usize::from(w)];
         let closed = p.closed();
         let (d, items) = if self.rules.tiles.set.is_empty() {
-            score::hora_chips(&self.rules, self.n, w, loser, r, closed)
+            score::hora_chips_alice(&self.rules, self.n, w, loser, r, closed, None, alice_hits)
         } else {
             // 牌の設定の卓（段 2 の T4）：牌の効果の祝儀（足す段・掛ける段）。ツモの和了牌は手の中にある
             let tiles = Self::win_effect_tiles(p, tile, loser.is_none());
@@ -2886,7 +2979,16 @@ impl Kyoku {
                 tiles: &tiles,
                 pos: Position { score },
             };
-            score::hora_chips_with(&self.rules, self.n, w, loser, r, closed, Some(&ct))
+            score::hora_chips_alice(
+                &self.rules,
+                self.n,
+                w,
+                loser,
+                r,
+                closed,
+                Some(&ct),
+                alice_hits,
+            )
         };
         for (x, y) in self.chip_deltas.iter_mut().zip(d) {
             *x += y;

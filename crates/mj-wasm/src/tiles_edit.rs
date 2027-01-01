@@ -685,16 +685,37 @@ mod tests {
             no.unwrap_err(),
             "invalid rules: tiles.set: 5p must be <= 8 in all colors (got 9)"
         );
+        // まだ作っていない効果（made が偽）は、番号の小さいものを 1 つ選んで断りを確かめる。効果を決め打ちにしない：
+        // 区切りごとに作る効果が増えても替え直さない（Q-フィーバー-24 の答え、オーナー 2027-01-01 20:55）
+        // made が偽の効果がもうない時（全部の効果を作り終えた時）は、この確かめを行わない
+        if let Some(i) = EFFECTS.iter().find(|i| !i.made) {
+            let no = edit(
+                &t,
+                "tenhou-yonma",
+                &x.edits,
+                &op(&format!(
+                    r#"{{"op":"effect","tile":"5p","color":"red","id":{},"value":1}}"#,
+                    i.id
+                )),
+            );
+            assert_eq!(
+                no.unwrap_err(),
+                format!(
+                    "invalid rules: tiles.set: effect {} is not supported yet",
+                    i.id
+                )
+            );
+        }
+        // 表の外の番号は、知らない効果として断る
+        assert!(EFFECTS.iter().all(|i| i.id != 99));
         let no = edit(
             &t,
             "tenhou-yonma",
             &x.edits,
-            &op(r#"{"op":"effect","tile":"5p","color":"red","id":3,"value":1}"#),
+            &op(r#"{"op":"effect","tile":"5p","color":"red","id":99,"value":1}"#),
         );
-        assert_eq!(
-            no.unwrap_err(),
-            "invalid rules: tiles.set: effect 3 is not supported yet"
-        );
+        let no = no.unwrap_err();
+        assert!(no.contains("effect 99 is not known"), "{no}");
         // 赤 5 が今の牌のキーに残っていれば、validate の理由で断る（今の基本のままでは使えない：Q-対戦-10 の答えの (1)）
         let mut keep_red = e.clone();
         keep_red.remove("tiles.red_fives.m");

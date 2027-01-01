@@ -624,6 +624,14 @@ pub const RELATIONS: &[Relation] = {
             "draws.nagashi_value mangan needs points.scoring fu_han (han_linear has no mangan)",
             NotReachable,
         ),
+        // 新しいアリス（段 2 の T5、CUSTOM_TILES_PLAN §6.1）を今のアリスと一緒に使う卓。alice.on_* はまだカタログになく、画面からは起きない
+        // （Q-フィーバー-21 の答え (3)、オーナー 2027-01-01 17:05。行の扱いは段 3 で対戦が決める）
+        rel(
+            "R10",
+            "alice.enabled+alice.on_riichi",
+            "alice.on_riichi, alice.on_closed and alice.on_open must be none with alice.enabled",
+            NotReachable,
+        ),
         rel(
             "R10",
             "alice.enabled+wall.layout",

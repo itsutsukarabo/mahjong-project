@@ -98,7 +98,10 @@ ADDED_KEYS = [("calls.kan_on_haitei", False), ("kita.on_haitei", False), ("kita.
               ("calls.daiminkan_rinshan_pao", False),
               # 2026-12-28：フリテンアガリ禁止（CUSTOM_TILES_PLAN §14）
               ("calls.furiten_tsumo", True),
-              ("tiles.set", [])]
+              ("tiles.set", []),
+              # 2027-01-01：新しいアリス（段 2 の T5、CUSTOM_TILES_PLAN §6.1）
+              ("alice.on_riichi", "none"), ("alice.on_closed", "none"), ("alice.on_open", "none"),
+              ("alice.hit_chips", 1)]
 
 
 def tile_multiset(rules):

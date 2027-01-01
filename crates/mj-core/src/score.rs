@@ -236,9 +236,40 @@ pub fn hora_chips_with(
     closed: bool,
     tiles: Option<&ChipTiles>,
 ) -> (Vec<i32>, Vec<ChipItem>) {
+    hora_chips_alice(rules, n, w, loser, r, closed, tiles, 0)
+}
+
+/// [`hora_chips_with`] に、新しいアリスのヒット `alice_hits`（段 2 の T5、CUSTOM_TILES_PLAN §6.1）を足したもの。
+/// ヒット × `alice.hit_chips` を祝儀の種類 `alice_hit` で足す段に入れる（門前祝儀の鳴いた手では付かない。役満でも数える。効果 7 は掛かる）
+#[allow(clippy::too_many_arguments)]
+pub fn hora_chips_alice(
+    rules: &Rules,
+    n: u8,
+    w: u8,
+    loser: Option<u8>,
+    r: &WinResult,
+    closed: bool,
+    tiles: Option<&ChipTiles>,
+    alice_hits: u32,
+) -> (Vec<i32>, Vec<ChipItem>) {
     // 鳴き祝儀（true）は鳴いた手にも全部、門前祝儀（false）は鳴いたら役満の祝儀だけ
     let all = closed || rules.chips.values.aka_when_open;
     let mut per = chips_add(rules, loser, r, all, tiles);
+    if all && alice_hits > 0 {
+        // 足す段の、牌の効き所の前（一発・赤・裏・役満の後）
+        let at = per
+            .iter()
+            .position(|p| !matches!(p.kind, "ippatsu" | "aka" | "ura" | "yakuman"))
+            .unwrap_or(per.len());
+        per.insert(
+            at,
+            Per::new(
+                "alice_hit",
+                alice_hits * u32::from(rules.alice.hit_chips),
+                None,
+            ),
+        );
+    }
     if all {
         chips_mul(&mut per, tiles);
     }

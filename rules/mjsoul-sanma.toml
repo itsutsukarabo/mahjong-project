@@ -195,6 +195,10 @@ mode_ippatsu_tsumo = "tulip_alice"       # 本PJ（今の動作のまま。2026-
 mode_other = "alice_alice"               # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-3）
 fall_start = "rainbow_count"             # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-3）
 hits_on_yakuman = false                  # 本PJ（今の動作のまま。2026-12-14 に足したキー、段 F1-3）
+on_riichi = "none"                       # 本PJ（今の動作のまま。2027-01-01 に足したキー、段 2 の T5）
+on_closed = "none"                       # 本PJ（今の動作のまま。2027-01-01 に足したキー、段 2 の T5）
+on_open = "none"                         # 本PJ（今の動作のまま。2027-01-01 に足したキー、段 2 の T5）
+hit_chips = 1                            # 本PJ（今の動作のまま。2027-01-01 に足したキー、段 2 の T5）
 
 [fever]
 trigger_sevens = 0                       # 本PJ（今の動作のまま。2026-12-15 に足したキー、段 F1-4）

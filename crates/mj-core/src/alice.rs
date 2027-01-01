@@ -161,3 +161,56 @@ pub fn run_with(rules: &Rules, mode: AliceMode, row: &[Tile], hand: &[Tile]) -> 
     let fi_ba = rules.tiles.manzu == Manzu::OnesSevensFiBa;
     run(mode, fall_start(&rules.alice, hand), row, hand, fi_ba)
 }
+
+/// 新しいアリス（段 2 の T5、CUSTOM_TILES_PLAN §6・§15.3）でめくる所：ドラ表示の枠（`dora_indicators` の添字）か、ツモ山の位置（`pile` の添字）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Spot {
+    Dora(usize),
+    Pile(usize),
+}
+
+/// 天鳳の山の形（`dead_wall_constant`）の卓の、新しいアリスのめくる順（§15.3 の決まり、オーナー 2026-12-29）。
+///
+/// - `pile_len` ＝ L（ツモ山の長さ）、`front` ＝ 通常のツモで引いた枚数、`rinshan_draws` ＝ 嶺上を引いた回数（槓 ＋ 抜き）、
+///   `kans` ＝ 槓の回数（めくり始めは槓の数で決める、Q39）、`r` ＝ `wall.rinshan_max`、`dead_wall` ＝ `wall.dead_wall`、`slots` ＝ `wall.dora_indicator_slots`
+/// - 卓の上の王牌は、嶺上牌の列 `r` 枚とドラ表示の列 `c` ＝ ⌊(王牌 − r) ÷ 2⌋ 列（§15.1 の d）。ツモ山の海底の側から j 列目（ツj）の上段は
+///   `pile[L − 4 − 2j]`。嶺上を 2j 回引くとツj の列が王牌に入り、`c + j` ≤ 枠の数なら、その列がカンドラの枠 D(c+j)
+///   （エンジンの `dora_indicators[c + j − 1]`）になる（§15.2 の当てはめ）
+/// - めくる順：1. まだ出ていないカンドラの枠 D(k+2)〜Dc、2・3. ツ1・ツ2・… の上段を海底の側から（王牌に入ってカンドラの枠になった列は、
+///   まだ出ていなければその枠の牌。出ていれば飛ばす）。上段だけ。通常のツモで引いた所に着いたら終わり
+#[allow(clippy::too_many_arguments)]
+pub fn dead_wall_spots(
+    pile_len: usize,
+    front: usize,
+    rinshan_draws: usize,
+    kans: usize,
+    r: usize,
+    dead_wall: usize,
+    slots: usize,
+) -> Vec<Spot> {
+    let c = (dead_wall.saturating_sub(r) / 2).min(slots);
+    let shown = kans + 1;
+    let mut out: Vec<Spot> = (shown + 1..=c).map(|m| Spot::Dora(m - 1)).collect();
+    for j in 1.. {
+        let slot = c + j;
+        if slot <= slots && rinshan_draws >= 2 * j {
+            // 王牌に入ってカンドラの枠になった列
+            if slot > shown {
+                out.push(Spot::Dora(slot - 1));
+            }
+            continue;
+        }
+        let Some(i) = pile_len.checked_sub(4 + 2 * j) else {
+            break;
+        };
+        if i < front {
+            break;
+        }
+        // 嶺上で引かれた牌（§15.3：嶺上牌の列はめくらないので、この決まりの卓では起きない。念のため飛ばす）
+        if i + rinshan_draws >= pile_len {
+            continue;
+        }
+        out.push(Spot::Pile(i));
+    }
+    out
+}

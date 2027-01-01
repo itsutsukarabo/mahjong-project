@@ -2065,7 +2065,13 @@ fn features_v1(v1: &[(&str, V1)], t: &toml::Table, scale: f32) -> Vec<f32> {
 /// カタログで打ち方に効く（`play: true`）が、観測（`rules`・`rules_ext`・版 3 の `rules_x3`）に入れない項目。
 /// 既定でない値の卓ではモデルを使わない（AI を外す、GAME_RULES_EDIT §3）。D-147 で今の観測を 1 ビットも変えないため。
 /// `tiles.set`：Q-対戦-8 の答え 1a・2a（オーナー 2026-12-31、CUSTOM_TILES_PLAN §10）。`tools/check_key_lists.py`（フィーバーの持ち物）は、この一覧のキーに f10_rules_v1.rs の want の行を求めない（読む形はフィーバーが足す）
-pub const NOT_OBSERVED: &[&str] = &["tiles.set"];
+/// `alice.on_*`：段 2 の T5 の新しいアリス（Q-フィーバー-23 の答え a、オーナー 2027-01-01 18:50。学習の了解 learn.log 18:49）
+pub const NOT_OBSERVED: &[&str] = &[
+    "tiles.set",
+    "alice.on_riichi",
+    "alice.on_closed",
+    "alice.on_open",
+];
 
 /// カタログの項目の、`v1` での形（`v1` にない項目は None）と、`rules_ext` に入る形（[`NOT_OBSERVED`] は入れない）
 fn ext_parts<'a>(cat: &'a [Item], v1: &[(&str, V1)]) -> Vec<(&'a Item, Option<V1>)> {

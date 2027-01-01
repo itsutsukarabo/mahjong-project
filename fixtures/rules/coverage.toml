@@ -963,6 +963,56 @@ value = "false"
 tests = ["mj-core::yakuman_hits_follow_the_key", "mj-core::tenhou_hora_has_no_alice"]
 
 [[case]]
+key = "alice.on_riichi"
+value = "none"
+tests = ["mj-core::a_closed_tsumo_flips_from_beside_the_dora_indicator_and_pays_chips_only"]
+
+[[case]]
+key = "alice.on_riichi"
+value = "tulip"
+tests = ["mj-core::riichi_only_ron_stays_yakuman_with_new_alice_hits"]
+
+[[case]]
+key = "alice.on_riichi"
+value = "alice"
+tests = ["mj-core::the_old_and_new_alice_cannot_be_used_together", "mj-log::rulebot_games_on_a_new_alice_table_replay_and_show_alice_chips"]
+
+[[case]]
+key = "alice.on_closed"
+value = "none"
+tests = ["mj-core::a_closed_tsumo_flips_from_beside_the_dora_indicator_and_pays_chips_only"]
+
+[[case]]
+key = "alice.on_closed"
+value = "tulip"
+tests = ["mj-log::rulebot_games_on_a_new_alice_table_replay_and_show_alice_chips"]
+
+[[case]]
+key = "alice.on_closed"
+value = "alice"
+tests = ["mj-core::a_closed_tsumo_flips_from_beside_the_dora_indicator_and_pays_chips_only"]
+
+[[case]]
+key = "alice.on_open"
+value = "none"
+tests = ["mj-core::a_closed_tsumo_flips_from_beside_the_dora_indicator_and_pays_chips_only"]
+
+[[case]]
+key = "alice.on_open"
+value = "tulip"
+tests = ["mj-log::rulebot_games_on_a_new_alice_table_replay_and_show_alice_chips"]
+
+[[case]]
+key = "alice.on_open"
+value = "alice"
+tests = ["mj-core::an_open_hand_on_a_closed_chips_table_flips_but_gets_no_alice_chips"]
+
+[[case]]
+key = "alice.hit_chips"
+value = "*"
+tests = ["mj-core::a_closed_tsumo_flips_from_beside_the_dora_indicator_and_pays_chips_only"]
+
+[[case]]
 key = "log_visibility.ankan"
 value = "open"
 tests = ["mj-log::log_visibility_ankan_open_and_closed"]

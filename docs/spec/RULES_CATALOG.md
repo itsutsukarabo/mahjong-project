@@ -9,7 +9,7 @@
 - テスト対応表：`fixtures/rules/coverage.toml`。下の「値」の行ごとに、その分岐を確かめるテストを対応付ける（数値の項目は1つ以上）
 - 「打ち方」：打ち方に効く項目（RL の観測のルール設定に入れる。D-042）。全項目に必須の印（`Item::play`）で、付け忘れはコンパイルエラーになる
 
-項目数：**178**、テスト対応表の行数（項目 × 値）：**320**
+項目数：**182**、テスト対応表の行数（項目 × 値）：**330**
 
 ## A. 対局の形（`table`）
 
@@ -242,6 +242,10 @@
 | `alice.mode_other` | そのほかの立直の和了のアリスの判定<br>パターン C（ロン・一発でないツモ。FS §4）。値の意味は `alice.mode_pocchi_ippatsu_tsumo`。フィーバーは `alice_alice`。2026-12-14 に足した（段 F1-3） | 列挙 | `alice_alice`：ヒットはアリス（同じ牌）、アリスで外れたら転落カウント −1<br>`tulip_alice`：ヒットはチューリップ（同じ種類で ±1）、アリスで外れたら（チューリップでヒットしても）転落カウント −1<br>`tulip_tulip`：ヒットはチューリップ、チューリップで外れたときだけ転落カウント −1 | `"alice_alice"` | 効く | `alice.enabled` |
 | `alice.fall_start` | 転落カウントの初期値<br>FS §4「アガリ時の手牌（抜きドラ含む）にある虹ドラの枚数からスタート」。暗槓の虹 7 も数える（Q-A25 の A）。フィーバーは `rainbow_count`。2026-12-14 に足した（段 F1-3） | 列挙 | `rainbow_count`：転落カウントの初期値は、和了した手牌（暗槓・抜きドラ・和了牌を含む）の虹 7 の枚数<br>`zero`：転落カウントの初期値は 0（1 度外れたら終わり） | `"rainbow_count"` | 効く | `alice.enabled` |
 | `alice.hits_on_yakuman` | 役満の和了のアリスのヒット<br>Q-A18。リーチのみの出和了（`yaku.riichi_only_ron_yakuman`）は、ヒットが 1 以上なら役満でなくなり立直 1 翻（昇格なし）になる（FS §3）ので、このキーに関係しない。フィーバーは `true`。2026-12-14 に足した（段 F1-3）。足す前の動作は `false`（アリスがない） | 真偽値 | `true`：役満の和了にもヒットの点を足す（例：立直した四暗刻単騎のロン 40 翻 × 2 ＋ 2 ヒット × 2 ＝ 84 点）<br>`false`：役満の和了にはヒットの点を足さない（めくりはする） | `false` | 効く | `alice.enabled`<br>`yaku.riichi_only_ron_yakuman` |
+| `alice.on_riichi` | 新しいアリス（立直して門前の和了）<br>新しいアリス（段 2 の T5、CUSTOM_TILES_PLAN §6.1）。立直して門前（暗槓だけの手も門前）の和了でアリスをめくるか・どの判定か（ヒットも転落も同じ判定）。転落カウントの初期値は手牌（手の中・和了牌・副露・抜いた牌）の効果 3 の数の合計。ヒットは祝儀だけ（`alice.hit_chips`、祝儀の種類 `alice_hit`）で点には足さない。めくる所は山の形ごと（§6.2、天鳳の山の形は §15.3）。`alice.enabled`（今のアリス）とは一緒に使えない（`Rules::validate`）。観測には入れず、`none` でない卓では学んだ AI を外す（mj-features の `NOT_OBSERVED`）。どれかが `none` でない卓の牌譜は版 1.0（LOG_FORMAT §3.1）。段 2 でカタログに入れた（ルールの木を読む所がカタログにないキーを断るため。Q-フィーバー-23、オーナー 2027-01-01）。2027-01-01 に足した。足す前の動作は `none` | 列挙 | `none`：めくらない<br>`tulip`：チューリップ（ヒットも転落も、同じ種類で ±1）<br>`alice`：アリス（ヒットも転落も、同じ牌） | `"none"` | 効く | `alice.on_riichi`<br>`alice.on_closed`<br>`alice.on_open`<br>`alice.hit_chips` |
+| `alice.on_closed` | 新しいアリス（立直していない門前の和了）<br>新しいアリス（段 2 の T5、CUSTOM_TILES_PLAN §6.1）。立直していない門前の和了でアリスをめくるか・どの判定か（ヒットも転落も同じ判定）。転落カウントの初期値は手牌（手の中・和了牌・副露・抜いた牌）の効果 3 の数の合計。ヒットは祝儀だけ（`alice.hit_chips`、祝儀の種類 `alice_hit`）で点には足さない。めくる所は山の形ごと（§6.2、天鳳の山の形は §15.3）。`alice.enabled`（今のアリス）とは一緒に使えない（`Rules::validate`）。観測には入れず、`none` でない卓では学んだ AI を外す（mj-features の `NOT_OBSERVED`）。どれかが `none` でない卓の牌譜は版 1.0（LOG_FORMAT §3.1）。段 2 でカタログに入れた（ルールの木を読む所がカタログにないキーを断るため。Q-フィーバー-23、オーナー 2027-01-01）。2027-01-01 に足した。足す前の動作は `none` | 列挙 | `none`：めくらない<br>`tulip`：チューリップ（ヒットも転落も、同じ種類で ±1）<br>`alice`：アリス（ヒットも転落も、同じ牌） | `"none"` | 効く | `alice.on_riichi`<br>`alice.on_closed`<br>`alice.on_open`<br>`alice.hit_chips` |
+| `alice.on_open` | 新しいアリス（副露した手の和了）<br>新しいアリス（段 2 の T5、CUSTOM_TILES_PLAN §6.1）。副露した手の和了でアリスをめくるか・どの判定か（ヒットも転落も同じ判定）。転落カウントの初期値は手牌（手の中・和了牌・副露・抜いた牌）の効果 3 の数の合計。ヒットは祝儀だけ（`alice.hit_chips`、祝儀の種類 `alice_hit`）で点には足さない。めくる所は山の形ごと（§6.2、天鳳の山の形は §15.3）。`alice.enabled`（今のアリス）とは一緒に使えない（`Rules::validate`）。観測には入れず、`none` でない卓では学んだ AI を外す（mj-features の `NOT_OBSERVED`）。どれかが `none` でない卓の牌譜は版 1.0（LOG_FORMAT §3.1）。段 2 でカタログに入れた（ルールの木を読む所がカタログにないキーを断るため。Q-フィーバー-23、オーナー 2027-01-01）。2027-01-01 に足した。足す前の動作は `none` | 列挙 | `none`：めくらない<br>`tulip`：チューリップ（ヒットも転落も、同じ種類で ±1）<br>`alice`：アリス（ヒットも転落も、同じ牌） | `"none"` | 効く | `alice.on_riichi`<br>`alice.on_closed`<br>`alice.on_open`<br>`alice.hit_chips` |
+| `alice.hit_chips` | 新しいアリスの 1 ヒットあたりの祝儀<br>新しいアリス（`alice.on_*`）の 1 ヒットあたりの祝儀の枚数（祝儀の種類 `alice_hit`、足す段。効果 7 の掛ける段は掛かる。役満の和了でも数える。門前祝儀 `chips.values.aka_when_open = false` の卓では鳴いた手のヒットは祝儀にならない）。払う人はほかの祝儀と同じ。`chips.enabled = true` のときだけ効く。CUSTOM_TILES_PLAN §6.1、Q17・Q-フィーバー-21 の答え。2027-01-01 に足した。足す前の動作は 1（新しいアリスのない卓では使わない） | 整数 | 0〜100（枚） | `1` | — | `alice.on_riichi`<br>`alice.on_closed`<br>`alice.on_open`<br>`chips.enabled` |
 
 ## H'''. フィーバー（`fever`、段 F1-4）
 

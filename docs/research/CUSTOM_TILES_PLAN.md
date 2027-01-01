@@ -400,7 +400,7 @@ pub enum Effect { Dora = 1, Chips = 2, AliceFall = 3, NukiUsable = 4, NukiDead =
 | `alice.on_riichi` | `none`・`tulip`・`alice` | `none` |
 | `alice.on_closed` | 同上（立直していない門前の和了） | `none` |
 | `alice.on_open` | 同上（副露した手の和了） | `none` |
-| `chips.values.alice_hit` | 1 ヒットあたりの祝儀の枚数 | 1（Q17 の答え） |
+| `alice.hit_chips` | 1 ヒットあたりの祝儀の枚数（Q-フィーバー-21 の答え (1)：計画の `chips.values.alice_hit` は 3 段で、牌譜に書かない仕組み `ADDED_KEYS` が 2 段だけなので、アリスの区画に置いた。オーナー 2027-01-01 17:05） | 1（Q17 の答え） |
 
 - 3 つとも `none` なら牌譜に書かない（ADDED_KEYS）。今の `alice.enabled = true`（フィーバー）とは一緒に使えない（validate で断る）。
 - **天鳳の山の形（`dead_wall_constant`）と `points.scoring = "fu_han"` で動く**（対戦の GAME_RULES_EDIT §11 の 5 の頼み）。
@@ -413,8 +413,9 @@ pub enum Effect { Dora = 1, Chips = 2, AliceFall = 3, NukiUsable = 4, NukiDead =
   - フィ萬・バ萬の特例（`fi_ba`）は、フィーバーの萬子でない卓では偽になる。
   - 今の `AliceMode`（`alice_alice`・`tulip_alice`・`tulip_tulip`）の `alice_alice`・`tulip_tulip` が、新しい `alice`・`tulip` に当たる。
 - 転落カウントの初期値：手牌（手の中・和了牌・副露・抜いた牌。今の `alice_for` と同じ範囲、`kyoku.rs:2513-2523`）の効果 3 の数の合計。
-- ヒットは祝儀：ヒット × `chips.values.alice_hit`。払う人は、ほかの祝儀と同じ（ロンは放銃者、ツモは全員が同じ枚数。`score.rs:203-254`）。点には足さない。
-  - `alice_hit` を足すと、アリスを選んだ時に祝儀が要る（要件 §4.4）。その直しは段 1 の「つられて変わる項目」（§10）。
+- ヒットは祝儀：ヒット × `alice.hit_chips`（祝儀の種類 `alice_hit`、足す段。効果 7 の掛ける段は掛かる。Q-フィーバー-21 の答え (2)）。払う人は、ほかの祝儀と同じ（ロンは放銃者、ツモは全員が同じ枚数。`score.rs:203-254`）。点には足さない。
+  - 門前祝儀（`chips.values.aka_when_open = false`）の卓で `alice.on_open` にアリスを付けた時：鳴いた手のヒットは祝儀にならない（§5.3）。めくりと転落（効果 3 の転落カウント）はそのまま効き、和了の行の `alice_*` の欄には出る（オーナー 2027-01-01 17:05。テストで確かめる）。
+  - `alice.hit_chips` を足すと、アリスを選んだ時に祝儀が要る（要件 §4.4）。その直しは段 1 の「つられて変わる項目」（§10）。
 - リーチのみの出和了の役満：新しいアリスでは、ヒットがあっても役満のまま（要件 §2.5）。今のコードは、アリスのヒットがあれば必ず 1 翻に戻す（`kyoku.rs:2486-2492`）。これを「今のアリス（`alice.enabled`）の時だけ」に絞る。フィーバー三麻の動作は変わらない。
 - 役満の時のヒット（今の `alice.hits_on_yakuman`）：新しいアリスでも祝儀を数える（Q18 の答え。祝儀なので点の上限に当たらない）。
 
@@ -585,8 +586,8 @@ W1 は `pile[live_end − 1]`・`pile[live_end − 3]`・… をめくる案だ�
     - 例：`Fm`（フィ萬）と `F` ＋ 接尾 `m` が重ならないよう、接尾に `m`・`p`・`s` 以外を使う。`Pp` は白ポッチだけ。
     - `v`・`g` は、数牌の色の文字・字牌の名前（E S W N P F C）・今の接尾（r n p）のどれとも重ならない。
 - `game_start.rules`：`tiles.set` と新しいアリスのキーを足す（ADDED_KEYS：既定の値なら書かない）。効果は番号と数の組で書く。
-- 祝儀の行（LOG_FORMAT §4.5）：`kind` に `tile`（効果 2。牌の表記つき）と `alice_hit` を足す。効果 7・8 の種類（案：`tile_mul`・`score_digit`、§5.8）も足す（オーナー 2026-12-31 の E）。
-- 和了の行：新しいアリスでも、今の `alice_flipped`・`alice_mode`・`alice_hits`・`alice_steps` の欄を使う。`alice_mode` の値に `tulip`・`alice` を足す。
+- 祝儀の行（LOG_FORMAT §4.5）：`kind` に `tile`（効果 2。牌の表記つき）と `alice_hit`（`count` ＝ ヒット × `alice.hit_chips`。Q-フィーバー-21 の答え (2)）を足す。効果 7・8 の種類（案：`tile_mul`・`score_digit`、§5.8）も足す（オーナー 2026-12-31 の E）。
+- 和了の行：新しいアリスでも、今の `alice_flipped`・`alice_mode`・`alice_hits`・`alice_steps` の欄を使う。`alice_mode` は今の値のまま書く（`alice` は `alice_alice`、`tulip` は `tulip_tulip`）。前の案の「`alice_mode` の値に `tulip`・`alice` を足す」は、Q-フィーバー-21 の答え (2)（オーナー 2027-01-01 17:05）で取らないことにした。新しいアリスの牌譜は版 1.0 なので、版で今のアリスと分けられる。
 - 形式の版（Q24 の答え、オーナー 2026-12-28）：**新しい牌や効果を使った牌譜だけを新しい版にする。今のルールの牌譜は、版の字も含めて 1 バイトも変えない**。フィーバーの牌譜だけを 0.7 にした時と同じ形にする。全部の牌譜の版を上げる形は使わない。
   - 今の決め方（`crates/mj-log/src/lib.rs:51-67`、`format_version_for`）：
     - フィーバーの欄・表記が出るルール（フィーバーの発動の条件・フィ萬とバ萬・虹 7・アリス）は "0.9"（`FORMAT_VERSION_FEVER`）。
@@ -634,7 +635,8 @@ W1 は `pile[live_end − 1]`・`pile[live_end − 3]`・… をめくる案だ�
      - mj-py の `VecEnv::new` の確かめ（`crates/mj-py/src/py.rs:585-595` の並び）と `Observer::new` で呼ぶ。
      - 断る時は理由の文を返して止め、黙って読まない。
   2. AI の確かめ（`model_check`、`crates/mj-wasm/src/model.rs:157-220`）は、`rules_diff::diff` でカタログの項目だけを比べる（`rules_diff.rs:19-29`）。
-     - **新しいキーは、カタログに `play: true` で足す**（`tiles.set`・新しいアリスの 3 つ。`chips.values.alice_hit` は祝儀なので `play: false`）。そうすれば、詳細設定の牌の卓では AI が外れる（要件 §2.3）。
+     - **新しいキーは、カタログに `play: true` で足す**（`tiles.set`・新しいアリスの 3 つ `alice.on_*`。`alice.hit_chips` は祝儀なので `play: false`。**同じアリスの区画でも、`alice.on_*` は `play: true`、`alice.hit_chips` は `play: false` で、扱いを混ぜない**。オーナー 2027-01-01 17:05）。そうすれば、詳細設定の牌の卓では AI が外れる（要件 §2.3）。
+       - 新しいアリスの 4 つのキーは、**段 2 の T5 でカタログに入れた**。ルールの木を読む所（`rules_from_table`）がカタログにないキーを断るため（Q-フィーバー-23、オーナー 2027-01-01）。17:05 の答え（Q-フィーバー-21）の「段 3 でカタログに足す」は、この答えで改めた。`alice.on_*` は観測に入れない（学習の `NOT_OBSERVED`）。詳細設定の表（`rules/edit/table.toml`）では 4 つとも `hidden` に置き、段 3 で対戦が出し方を決めるまで人は選べない。
      - 今の `tiles.copies` はカタログになく、diff に出ない（`rules.rs:710` の ADDED_KEYS だけ）。試しのキーのままなら困らないが、メモに残す。
   3. mj-core の側では、`shape_counts_frozen`（`wall.rs:76-86`）の条件に「`tiles.set` が空」を足す。新しい形の卓が凍結の数え方を使わないようにするため。
      - mj-features の `is_wide` と一致することは `shape_counts_frozen.rs` が確かめている。`is_wide` に何を足すかは学習が決める。

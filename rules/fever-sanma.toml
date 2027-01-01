@@ -189,6 +189,10 @@ mode_ippatsu_tsumo = "tulip_alice"       # FS §4（パターン B）
 mode_other = "alice_alice"               # FS §4（パターン C）
 fall_start = "rainbow_count"             # FS §4・FA（手の虹 7 の枚数）
 hits_on_yakuman = true                   # オーナー確認（2026-12-14）Q-A18
+on_riichi = "none"                       # 本PJ（今の動作のまま。2027-01-01 に足したキー、段 2 の T5）
+on_closed = "none"                       # 本PJ（今の動作のまま。2027-01-01 に足したキー、段 2 の T5）
+on_open = "none"                         # 本PJ（今の動作のまま。2027-01-01 に足したキー、段 2 の T5）
+hit_chips = 1                            # 本PJ（今の動作のまま。2027-01-01 に足したキー、段 2 の T5）
 
 [fever]
 trigger_sevens = 3                       # FS §6
