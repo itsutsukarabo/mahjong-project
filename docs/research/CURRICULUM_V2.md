@@ -1652,3 +1652,7 @@
   目的：u150 の後にふつうの PPO だけでまた寄りきりへ戻るのか（正せたが戻った）、一度も正せなかったのかを、次に A を回すかを決める時に見分けるため
   - B が u150 より前に門で終わった時は、u150 の重みがないので測らず、そう書く
   - 判定は、§18.6.4 の線 P・S・F のまま、終わりの重みで行う（この記録で線を変えない）
+- **1 回目の起動は止まった**（07:38:51〜07:40:47 JST）：評価のプロセスが起動の確かめ（`evaluate.apply_eval_threads`）で 4 回落ちた（`eval.torch_threads・eval.env_threads を使う時は eval.priority = 'idle'`）。
+  watchdog が `eval_gave_up` で学習を止め、学習は u2 で終わった（終了コード 0）。元は `fever1u.toml`（`fever1a.toml` の写し）に `eval.priority = "idle"` がなかったこと（A の試しは評価のプロセスなしで回したので出なかった）。
+  両方の設定に `priority = "idle"` を足し、configs の全部の設定で起動の確かめを通すテスト（`test_every_config_passes_the_eval_thread_check`）を足した。学習の中身は変わらない。
+  その記録は `runs/fever1u_abort0102` に移して残し、直した commit の木で `runs/fever1u` を u0 から起動し直す（同じ種）

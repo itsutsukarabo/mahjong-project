@@ -131,6 +131,8 @@ behavior_games = 600
 # 評価のプロセス：torch 2・卓 8（学習 12 と合わせて 22、オーナーの了解の例外）
 torch_threads = 2
 env_threads = 8
+# 評価のプロセスのスレッドを決める時は Idle が要る（evaluate.apply_eval_threads。2027-01-02 07:39 に fever1u の評価がこれで 4 回落ちた）
+priority = "idle"
 
 [predict_loss]
 winner = 0.05

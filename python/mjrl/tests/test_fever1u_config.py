@@ -37,3 +37,15 @@ def test_the_fixed_beta_shape():
     assert kl_uniform_coef(c, 100) == pytest.approx(0.01)
     assert kl_uniform_coef(c, 149) == pytest.approx(0.1 * 10 / 149)
     assert kl_uniform_coef(c, 150) == kl_uniform_coef(c, 240) == 0.0
+
+
+@pytest.mark.parametrize("path", sorted(p for p in CONFIGS.glob("*.toml") if p.name != "decided_values.toml"), ids=lambda p: p.name)
+def test_every_config_passes_the_eval_thread_check(path, monkeypatch):
+    """評価のプロセスが起動の時にする確かめ（evaluate.apply_eval_threads）を、設定を書いた時に通す。
+    2027-01-02 07:39：fever1u.toml（fever1a.toml の写し）に eval.priority = "idle" がなく、評価が 4 回落ちて watchdog が学習を止めた"""
+    from mjrl import cpu_threads
+    from mjrl.evaluate import apply_eval_threads
+
+    # スレッドの数をこのテストのプロセスに入れない（確かめの分かれ道だけを通す）
+    monkeypatch.setattr(cpu_threads, "apply_split", lambda torch_n, rayon_n: {"torch": torch_n, "rayon": rayon_n})
+    apply_eval_threads(load(path))
