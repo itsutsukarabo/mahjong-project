@@ -82,7 +82,7 @@ export async function loadTileSet(id: TileSetId, st: TileStyle = TILE_STYLE, fev
     if (f) colorFiles.set(t, f.file);
   }
   await Promise.all(
-    [...new Set(colorFiles.values())].filter((f) => !feverImgs.has(f)).map(async (f) => feverImgs.set(f, await loadImage(FEVER_URLS[f] ?? colorUrl(f)))),
+    [...new Set(colorFiles.values())].filter((f) => !feverImgs.has(f)).map(async (f) => feverImgs.set(f, await loadImage(colorFileUrl(f)))),
   );
   if (id === "own") {
     const imgs = new Map<string, HTMLImageElement>();
@@ -217,6 +217,15 @@ export function colorTilesOf(rules: LogRules | null | undefined): string[] {
   const set = tileSetOf(rules);
   if (!set.colors) return [];
   return [...new Set(set.rows.map((r) => r.tile))].filter((t) => (tileFace(t, { colors: true })?.mark ?? "") !== "");
+}
+
+/**
+ * 色の牌の絵のファイルの名前（tileFace の colors の file）→ URL。colors/index.json の表は、赤 5 を fluffy/ の今の赤ドラの絵（Pin5-Dora など）、
+ * 白ポッチを fever/ の絵で指すので、fluffy・fever の一式にある名前はそちらを先に引き、ほかは colors/ の絵（対戦の 13:01 の知らせ：
+ * 赤 5 の行があると colorUrl("Pin5-Dora") を引いて一枚絵の作り直しが落ちていた）
+ */
+export function colorFileUrl(file: string): string {
+  return FLUFFY_URLS[file] ?? FEVER_URLS[file] ?? colorUrl(file);
 }
 
 /** 保存用の json（一枚絵の大きさと位置） */

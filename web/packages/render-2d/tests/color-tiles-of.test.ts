@@ -33,3 +33,19 @@ describe("colorTilesOf", () => {
     for (const f of files) expect(colorTilesOf(logRules(readFileSync(join(dir, f), "utf8"))), f).toEqual([]);
   });
 });
+
+describe("colorFileUrl", () => {
+  it("引く先：赤 5 は fluffy/ の今の赤ドラの絵、白ポッチは fever/ の絵、ほかの色の牌は colors/ の絵（index.json の表のとおり）", async () => {
+    const { colorFileUrl } = await import("../src/atlas");
+    const { tileFace } = await import("../src/tile-faces");
+    const index = JSON.parse(readFileSync(join(root, "web", "packages", "render-2d", "assets", "tiles", "colors", "index.json"), "utf8")) as { tiles: Record<string, Record<string, string>> };
+    const paths = Object.values(index.tiles).flatMap((c) => Object.values(c));
+    for (const t of ["5mr", "5pr", "5sr", "5pg", "Nv", "7sn", "Er", "Pp"]) {
+      const f = tileFace(t, { colors: true })!.file;
+      const url = colorFileUrl(f);
+      const want = paths.find((p) => p.replace(/^.*\//, "").replace(/\.svg$/, "") === f) ?? `fever/${f}.svg`;
+      expect(url, t).toContain(`/${want.replace(/^.*\//, "")}`);
+      expect(url, t).toContain(`/${want.split("/")[0]}/`);
+    }
+  });
+});
