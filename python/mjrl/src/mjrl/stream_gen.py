@@ -692,7 +692,7 @@ def check_cmd(a) -> int:
             print(json.dumps({"ok": False, "run": a.run, "error": scrub(repr(ex))}, ensure_ascii=False), flush=True)
             return 1
     print(json.dumps({"ok": True, "run": a.run, "model": g.st.model_label, "model_file": g.st.model_file, "model_weights": g.st.model_weights,
-                      "players": meta.get("players"), **runtime_info(False)}, ensure_ascii=False), flush=True)
+                      "players": meta.get("players"), **runtime_info(g.ranker is not None, points_outlook(g.cfg))}, ensure_ascii=False), flush=True)
     return 0
 
 

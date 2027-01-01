@@ -121,3 +121,18 @@ def test_stage3_annotations_do_not_use_the_point_outlook(tmp_path, monkeypatch):
     vos = [c["value_outlook"] for r in rows if "predict" in r for c in r["predict"]["candidates"]]
     assert vos and all("unit" not in v and "value_points" not in v for v in vos)
     assert all("unit" not in r["predict"]["value_outlook"] for r in rows if "predict" in r)
+
+
+def test_the_check_reports_the_same_annotation_extras_as_serve(tmp_path, capsys):
+    """stream_gen check（入れ替えの前の確かめ）の JSON の annotation_extras は、serve の /api/status と同じ（2027-01-02：前は いつも []）"""
+    import argparse
+
+    from mjrl.stream_gen import Generator, check_cmd
+
+    run = fever2_run(tmp_path)
+    a = argparse.Namespace(run=str(run), out=str(tmp_path / "o"), seats="latest,latest,latest", modes="greedy", threads=1, keep=10,
+                           no_predict_detail=False, max_lag=0, rules=None)
+    assert check_cmd(a) == 0
+    r = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    g = Generator(run, tmp_path / "out2", ["latest"] * 3, ["greedy"], threads=1, keep=10, min_ckpt_age=0)
+    assert r["annotation_extras"] == g.status()["annotation_extras"] == ["value_outlook_points", "gap"]
